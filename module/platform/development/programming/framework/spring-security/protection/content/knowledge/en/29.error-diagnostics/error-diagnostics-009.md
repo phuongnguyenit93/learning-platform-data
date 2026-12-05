@@ -1,11 +1,11 @@
-# Header bị thiếu trên tài nguyên đã bỏ qua security chain
+# Missing Headers on Resources That Bypassed the Security Chain
 
-> **Chương:** Chẩn đoán lỗi  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Tình huống: trang HTML có security headers, file JavaScript thì không
+## 1. Scenario: HTML Pages Have Security Headers, JavaScript Files Do Not
 
-Một ứng dụng Spring Boot dùng Spring Security để bảo vệ web UI. Response từ `GET /dashboard` có các header:
+A Spring Boot application uses Spring Security to protect its web UI. The response from `GET /dashboard` includes these headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -16,14 +16,14 @@ Cache-Control: no-cache, no-store, max-age=0, must-revalidate
 Content-Security-Policy: default-src 'self'; object-src 'none'
 ~~~
 
-Nhưng một tài nguyên được tải từ cùng host:
+Yet a resource loaded from the same host:
 
 ~~~http
 GET /assets/app.8ac4e1.js HTTP/1.1
 Host: app.example.com
 ~~~
 
-lại nhận:
+receives:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -31,7 +31,7 @@ Content-Type: application/javascript
 Cache-Control: public, max-age=31536000, immutable
 ~~~
 
-Không thấy `X-Content-Type-Options: nosniff` trên JavaScript; các tài nguyên nằm dưới `/assets/**` cũng không đi qua các filter Spring Security. Developer tìm thấy cấu hình:
+`X-Content-Type-Options: nosniff` is absent on the JavaScript file; requests under `/assets/**` also never pass through Spring Security filters. A developer finds this configuration:
 
 ~~~java
 @Bean
@@ -41,56 +41,56 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ~~~
 
-**Đây có thể là nguyên nhân trực tiếp:** `web.ignoring()` khiến các request khớp pattern không được xử lý qua security filter chain thông thường, trong đó có filter viết HTTP security headers. Một request **được phép truy cập công khai** không nhất thiết phải **bỏ qua toàn bộ bộ lọc bảo mật**.
+**This can be the direct cause:** `web.ignoring()` prevents matching requests from passing through the normal security filter chain, including the filter that writes HTTP security headers. A resource **permitted for public access** does not need to **bypass the entire security filter stack**.
 
-Tuy nhiên, không thể chỉ nhìn thấy một header thiếu rồi kết luận do `web.ignoring()`. CSP không được Spring Security bật mặc định, HSTS có điều kiện HTTPS, cache headers có thể được ứng dụng chủ động ghi đè, và CDN hoặc web server có thể phục vụ tài nguyên **ngoài đường đi Spring**.
+However, you cannot conclude `web.ignoring()` is the cause merely by spotting one missing header. CSP is not enabled by default in Spring Security, HSTS depends on HTTPS, cache headers may be intentionally overridden by the app, and a CDN or web server may serve assets **outside Spring's path altogether**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `permitAll()` với `web.ignoring()` và với một URL không khớp bất kỳ security chain nào.
-2. Hiểu vai trò của `HeaderWriterFilter` (Servlet) và `HttpHeaderWriterWebFilter` (Reactive).
-3. Xác định header nào là mặc định, header nào cần cấu hình, header nào chỉ có ý nghĩa trên HTTPS hoặc HTML.
-4. Tìm đúng nguồn thiếu header: matcher, nhiều chains, static handler, reverse proxy/CDN, response redirect/error hoặc custom filter.
-5. Sửa cấu hình Spring Security **Servlet và WebFlux** mà không mở public API, không vô hiệu CSRF, CORS và bảo vệ session.
-6. Viết kiểm thử MockMvc, WebTestClient, curl và Playwright trên đường public.
+1. Distinguish `permitAll()` from `web.ignoring()` and from a URL matching no security chain at all.
+2. Understand the roles of `HeaderWriterFilter` (Servlet) and `HttpHeaderWriterWebFilter` (Reactive).
+3. Identify which headers are defaults, which require explicit configuration, and which only make sense on HTTPS or HTML.
+4. Locate the exact cause of missing headers: matchers, multiple chains, static handlers, reverse proxy/CDN, redirect/error responses, or custom filters.
+5. Fix Spring Security **Servlet and WebFlux** configurations without opening private APIs or disabling CSRF, CORS, and session protection.
+6. Write tests using MockMvc, WebTestClient, curl, and Playwright against the public path.
 
-## 2. “Được phép truy cập” và “không đi qua security chain” là hai việc khác nhau
+## 2. "Permitted to Access" and "Bypassing the Security Chain" Are Two Different Things
 
-Trong Spring Security, authorization quyết định ai được phép dùng tài nguyên. Security filters còn thực hiện nhiều công việc khác: viết security headers, quản lý security context, xử lý CORS/CSRF khi cần, authentication entry points, logout, session hoặc exception handling.
+In Spring Security, authorization decides who may use a resource. Security filters also perform many other tasks: writing security headers, managing security context, handling CORS/CSRF when needed, authentication entry points, logout, session management, and exception handling.
 
-### Đối chiếu cốt lõi
+### Core Comparison
 
-| Cách cấu hình | Request đi qua Spring Security filters? | Authorization | Security headers của chain? |
+| Configuration | Request Traverses Spring Security Filters? | Authorization | Chain's Security Headers? |
 |---|---|---|---|
-| `requestMatchers("/assets/**").permitAll()` trong một chain khớp | **Có** | Cho phép mọi người | Thường có, nếu header writer được bật |
-| `web.ignoring().requestMatchers("/assets/**")` (Servlet) | **Không đi qua các filter bảo mật thông thường** cho path bị ignore | Không áp rule authorization của chain | Không được Spring Security header writer bảo đảm |
-| URL không khớp `securityMatcher` của bất kỳ chain nào | Không có matching security chain để áp header | Các rule của chain khác không áp dụng | Không có header writer từ chain đó |
-| Web server/CDN trả file trước khi request tới Spring | Không đi qua Spring | Chính sách thuộc server/CDN | Phải do server/CDN chịu trách nhiệm |
-| Một chain khớp nhưng `headers().disable()` | Có, nhưng thiếu cơ chế ghi headers tương ứng | Theo chain | Có thể thiếu do chủ ý cấu hình |
+| `requestMatchers("/assets/**").permitAll()` in a matching chain | **Yes** | Allows everyone | Usually present if header writers are enabled |
+| `web.ignoring().requestMatchers("/assets/**")` (Servlet) | **Skips normal security filters** for ignored paths | Chain authorization rules do not apply | Not guaranteed by Spring Security header writers |
+| URL matches no chain's `securityMatcher` | No matching security chain to apply headers | Other chains' rules do not apply | No header writers from those chains |
+| Web server/CDN serves file before reaching Spring | Does not reach Spring | Policy belongs to server/CDN | Server/CDN is responsible |
+| A chain matches, yet `headers().disable()` is set | Yes, but header-writing mechanism is disabled | Per chain | Missing by explicit configuration |
 
-**Quy tắc dễ nhớ:** `permitAll()` bỏ rào **quyết định quyền truy cập**, không tự bỏ những security filters khác. `ignoring()` là một **bypass filter chain** trong Servlet; cần sử dụng rất thận trọng.
+**Rule of thumb:** `permitAll()` removes the **access-control gate**, without removing other security filters. `ignoring()` is a **filter-chain bypass** in Servlet; use it with extreme caution.
 
-### Sơ đồ hai đường đi
+### Two-Path Diagram
 
 ~~~mermaid
 flowchart TD
-    A[GET /assets/app.js] --> B{Bị web.ignoring hoặc ngoài mọi chain?}
-    B -- Có --> C[Spring Security header writer không xử lý]
-    C --> D[Static handler / container / proxy trả tài nguyên]
-    B -- Không --> E[Matching SecurityFilterChain]
-    E --> F[HeaderWriterFilter và các filters áp dụng]
-    F --> G[Authorization permitAll cho assets]
-    G --> H[Static handler trả tài nguyên]
-    H --> I[Response được ghi headers theo chain]
+    A[GET /assets/app.js] --> B{Ignored by web.ignoring or outside all chains?}
+    B -- Yes --> C[Spring Security header writer does not run]
+    C --> D[Static handler / container / proxy returns resource]
+    B -- No --> E[Matching SecurityFilterChain]
+    E --> F[HeaderWriterFilter and active filters]
+    F --> G[Authorization permitAll for assets]
+    G --> H[Static handler serves resource]
+    H --> I[Response written with chain headers]
 ~~~
 
-Sơ đồ mang tính khái niệm; việc các headers được ghi lúc nào phụ thuộc filter và cách response commit. Nội dung cần kiểm chứng trên **response thực tế**, đặc biệt khi có proxy hoặc caching.
+This diagram is conceptual; when headers are written depends on the filter and when the response commits. Always verify on **actual responses**, especially when proxies or caching are involved.
 
-## 3. Servlet: web.ignoring() thực sự bỏ qua những gì?
+## 3. Servlet: What Does web.ignoring() Actually Skip?
 
-Một cấu hình cũ khá phổ biến:
+A common legacy configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -108,19 +108,19 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ~~~
 
-Khi đó request tới các đường này có thể được phục vụ bình thường bởi `ResourceHttpRequestHandler` của Spring MVC hoặc static resources của servlet container, **nhưng không chạy các Spring Security filters của matching path**.
+Requests to these paths can still be served normally by Spring MVC's `ResourceHttpRequestHandler` or the servlet container's static resources, **but without running Spring Security filters for the matching path**.
 
-Điều này có thể làm thiếu:
+This can omit:
 
-- Header `X-Content-Type-Options: nosniff` mà Spring Security lẽ ra thêm.
-- HSTS trên HTTPS nếu header writer Spring là nguồn ghi.
-- Header `X-Frame-Options` hoặc chính sách khác khi có liên quan.
-- CSP, `Referrer-Policy`, `Permissions-Policy` hoặc custom headers **nếu bạn đã cấu hình chúng trong Spring Security chain**.
-- CORS processing hoặc các chức năng filter khác đã đặt **trong** Spring Security chain, nếu chúng phù hợp route bị ignore.
+- `X-Content-Type-Options: nosniff` that Spring Security would otherwise add.
+- HSTS on HTTPS if Spring's header writer was the issuer.
+- `X-Frame-Options` or other relevant policies.
+- CSP, `Referrer-Policy`, `Permissions-Policy`, or custom headers **if configured on the Spring Security chain**.
+- CORS processing or other filter functions placed **inside** the Spring Security chain, when relevant to the ignored route.
 
-Không phải mọi mục trong danh sách đều phải xuất hiện trên mọi file. Ví dụ **CSP response header trên một file JS không tương đương CSP trên HTML document**; trang HTML mới là nơi chính sách tải script/style/fetch thường được áp dụng. Cần đánh giá **header cụ thể và loại tài nguyên cụ thể**.
+Not every item on this list must appear on every file. For example, **a CSP response header on a JS file is not equivalent to CSP on an HTML document**; the HTML document is where script/style/fetch loading policies normally apply. Evaluate **the specific header on the specific resource type**.
 
-### Một phản ví dụ nguy hiểm
+### A Dangerous Anti-Pattern
 
 ~~~java
 @Bean
@@ -130,11 +130,11 @@ WebSecurityCustomizer dangerousIgnoring() {
 }
 ~~~
 
-Nếu `/api/**` chứa endpoints cần xác thực, cấu hình này có thể bỏ qua các phòng vệ Spring Security cho toàn bộ API. **Không dùng `ignoring()` để “sửa 401”, “bỏ CSRF” hoặc cho API công khai**. Hãy chọn một `SecurityFilterChain` khớp và khai báo authorization/CSRF theo threat model.
+If `/api/**` contains endpoints requiring authentication, this configuration strips Spring Security defenses from the entire API. **Never use `ignoring()` to "fix 401", "skip CSRF", or expose public APIs.** Select a matching `SecurityFilterChain` and configure authorization/CSRF per your threat model.
 
-## 4. Sửa Servlet: permitAll cho tài nguyên công khai, giữ filter chain
+## 4. Fixing Servlet: permitAll for Public Resources, Keeping the Filter Chain
 
-Thay vì bỏ qua chain cho assets, một cấu hình Spring Security Servlet minh họa:
+Instead of bypassing the chain for assets, an illustrative Spring Security Servlet configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -163,111 +163,111 @@ public class WebSecurityConfig {
 
         http.formLogin(Customizer.withDefaults());
         http.csrf(Customizer.withDefaults());
-        // Không disable headers: giữ các header writers mặc định.
+        // Do not disable headers: preserve default header writers.
         return http.build();
     }
 }
 ~~~
 
-**Điều kiện quan trọng:** không còn một `WebSecurityCustomizer` khác đang ignore chính các assets này. `permitAll()` ở một chain **không có tác dụng** nếu request đã bị ignore trước khi chain được lựa chọn.
+**Critical condition:** no other `WebSecurityCustomizer` still ignores these exact assets. `permitAll()` on a chain **has no effect** if the request was already ignored before chain selection.
 
-### Vì sao giải pháp này có ý nghĩa?
+### Why Does This Solution Make Sense?
 
-Với GET `/assets/app.js`:
+For `GET /assets/app.js`:
 
-1. Request khớp security chain.
-2. `HeaderWriterFilter` có cơ hội áp security header writers.
-3. Authorization cho phép tài nguyên mà không cần authentication.
-4. Static handler phục vụ file nếu nó tồn tại.
+1. The request matches the security chain.
+2. `HeaderWriterFilter` has the opportunity to apply security header writers.
+3. Authorization permits the resource without requiring login.
+4. The static handler serves the file if it exists.
 
-Không cần yêu cầu login để bảo vệ headers. **Public asset vẫn có thể được tải bởi anonymous users và được áp headers từ security chain.**
+You do not need to require login to apply security headers. **Public assets can still be fetched by anonymous users while receiving headers from the security chain.**
 
-### Nếu API và UI có nhiều security chains
+### If API and UI Use Multiple Security Chains
 
-Code trên giả định một chain web tổng quát. Ứng dụng có API chain, admin chain và web chain cần xem **chain nào thực sự match assets**, không copy một đoạn `requestMatchers().permitAll()` vào chain không bao giờ xử lý `/assets/**`.
+The code above assumes a single general web chain. Applications with separate API, admin, and web chains must check **which chain actually matches assets**, rather than pasting `requestMatchers().permitAll()` into a chain that never matches `/assets/**`.
 
-## 5. Spring Security ghi những HTTP security headers nào?
+## 5. Which HTTP Security Headers Does Spring Security Write?
 
-Spring Security hỗ trợ các HTTP security headers phổ biến. Nhưng **mặc định có thể khác giữa phiên bản, stack và cấu hình**. Với một ứng dụng Servlet hiện đại dùng Spring Security defaults, nhóm tiêu biểu:
+Spring Security supports common HTTP security headers, though **defaults vary by version, stack, and configuration**. In a modern Servlet application using Spring Security defaults, a typical set includes:
 
-| Header | Giá trị ví dụ | Ý nghĩa | Có nên kỳ vọng trên mọi response? |
+| Header | Example Value | Meaning | Expected on Every Response? |
 |---|---|---|---|
-| `X-Content-Type-Options` | `nosniff` | Hạn chế MIME sniffing | Thường hữu ích trên JS/CSS và nhiều tài nguyên |
-| `X-Frame-Options` | `DENY` | Giảm nguy cơ frame embedding của document | Có ích nhất cho response có thể render như document |
-| `Cache-Control` | `no-cache, no-store, max-age=0, must-revalidate` | Hạn chế lưu phản hồi nhạy cảm | **Không áp dụng máy móc cho fingerprinted static assets** |
-| `Pragma`/`Expires` | `no-cache`/`0` | Cùng nhóm cache control | Tùy header writer và response caching |
-| `Strict-Transport-Security` | `max-age=31536000 ; includeSubDomains` | Yêu cầu browser tiếp tục dùng HTTPS | **Chỉ trên HTTPS** và theo chính sách HSTS |
-| `X-XSS-Protection` | Thường `0` trong cấu hình hiện đại | Tắt bộ lọc XSS cũ dễ có hành vi không mong muốn | Tùy phiên bản/header writer |
-| `Content-Security-Policy` | `default-src 'self'; object-src 'none'` | Ràng buộc hành vi tài nguyên và script của document | **Không mặc định bật CSP** |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | Hạn chế referrer data | Cần cấu hình nếu muốn bảo đảm |
-| `Permissions-Policy` | `geolocation=(), camera=()` | Hạn chế browser features | Cần cấu hình nếu muốn bảo đảm |
+| `X-Content-Type-Options` | `nosniff` | Restricts MIME sniffing | Usually helpful on JS/CSS and many assets |
+| `X-Frame-Options` | `DENY` | Mitigates frame embedding of documents | Most useful for responses renderable as documents |
+| `Cache-Control` | `no-cache, no-store, max-age=0, must-revalidate` | Limits caching of sensitive responses | **Do not apply mechanically to fingerprinted static assets** |
+| `Pragma`/`Expires` | `no-cache`/`0` | Companion cache controls | Depends on header writer and response caching |
+| `Strict-Transport-Security` | `max-age=31536000 ; includeSubDomains` | Instructs browsers to stick to HTTPS | **HTTPS only** and per HSTS policy |
+| `X-XSS-Protection` | Often `0` in modern setups | Disables legacy XSS filter prone to unintended behavior | Depends on version/header writer |
+| `Content-Security-Policy` | `default-src 'self'; object-src 'none'` | Constrains resource and script behavior of documents | **CSP is not enabled by default** |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer leakage | Must be configured if desired |
+| `Permissions-Policy` | `geolocation=(), camera=()` | Restricts browser features | Must be configured if desired |
 
-**Không có một bộ headers duy nhất áp cứng cho mọi response.** Ví dụ `Strict-Transport-Security` không được browser xử lý khi gửi qua HTTP; Spring Security thường chỉ thêm trên secure request. CSP cần được thiết kế cho HTML document và các response loại liên quan, không thể dùng mặc định một policy phức tạp cho mọi app.
+**There is no single rigid header set for every response.** For example, `Strict-Transport-Security` is ignored by browsers over HTTP; Spring Security normally adds it only on secure requests. CSP must be tailored for HTML documents and relevant responses rather than forcing one complex default onto every app.
 
-### Vắng header không đồng nghĩa luôn bị bypass
+### An Absent Header Does Not Always Mean Bypass
 
-Ví dụ:
+For example:
 
-- Không có CSP: ứng dụng có thể **chưa cấu hình CSP**.
-- Không có HSTS trên HTTP local: đó có thể là **hành vi theo điều kiện HTTPS**.
-- Có `Cache-Control: public, max-age=31536000, immutable` trên JS có hash trong filename: **có thể là chính sách cache hợp lệ**.
-- Không có ACAO trên response same-origin: **CORS không nhất thiết phải phát header khi không có cross-origin request**.
-- Không có `X-Frame-Options` trên image do CDN: cần xem image đó có thực sự được phục vụ bởi Spring hay không và nguy cơ cụ thể, thay vì suy rằng security hoàn toàn tắt.
+- Missing CSP: the app may simply **not have configured CSP yet**.
+- Missing HSTS on local HTTP: that may be **expected HTTPS-conditional behavior**.
+- `Cache-Control: public, max-age=31536000, immutable` on hashed-filename JS: **may be an intentional caching policy**.
+- Missing ACAO on same-origin responses: **CORS need not emit headers without a cross-origin request**.
+- Missing `X-Frame-Options` on a CDN-served image: verify whether Spring actually served that image and assess actual risk before assuming security is turned off.
 
-**Chỉ kết luận missing do filter bypass khi có đối chứng path cùng header policy và xác nhận filter không chạy trên path đó.**
+**Conclude a filter bypass caused the missing header only after comparing against a path sharing the same header policy and confirming the filter did not run.**
 
-## 6. HeaderWriterFilter: lý do permitAll vẫn được áp headers
+## 6. HeaderWriterFilter: Why permitAll Still Receives Headers
 
-Trên **Servlet**, Spring Security sử dụng `HeaderWriterFilter` (trong `org.springframework.security.web.header`) để áp danh sách `HeaderWriter`.
+On **Servlet**, Spring Security uses `HeaderWriterFilter` (in `org.springframework.security.web.header`) to apply a list of `HeaderWriter` instances.
 
-Một flow khái niệm:
+Conceptual flow:
 
 ~~~text
 Browser GET /assets/app.js
   -> Servlet container / proxy
   -> Spring Security FilterChainProxy
-  -> SecurityFilterChain phù hợp
+  -> Matching SecurityFilterChain
   -> HeaderWriterFilter / header writers
-  -> Các filter authentication/CSRF/authorization khi áp dụng
+  -> Authentication/CSRF/authorization filters as applicable
   -> MVC ResourceHttpRequestHandler
-  -> HTTP response + headers đã được writer áp
+  -> HTTP response + writer-applied headers
 ~~~
 
-Authorization `permitAll()` **không dừng `HeaderWriterFilter`**. Nếu chỉ thay `authenticated()` thành `permitAll()` trên assets, header writer vẫn có cơ hội ghi header.
+`permitAll()` authorization **does not stop `HeaderWriterFilter`**. Changing `authenticated()` to `permitAll()` on assets still lets the header writer emit headers.
 
-### Header writers có thể không ghi đè cache policy do ứng dụng đã đặt
+### Header Writers May Not Override App-Defined Cache Policies
 
-Trong một số cấu hình, Spring Security cache-control writer không ghi đè `Cache-Control` đã có. Với static resources có filename được fingerprint, ResourceHandler/CDN có thể cố ý cấp:
+In some configurations, Spring Security's cache-control writer does not overwrite an existing `Cache-Control` header. For fingerprinted static files, `ResourceHandler` or a CDN may deliberately emit:
 
 ~~~http
 Cache-Control: public, max-age=31536000, immutable
 ~~~
 
-Đừng đổi tất cả assets sang `no-store` chỉ để thấy chính xác một header trong scanner. **Header security và header caching có thể có mục tiêu khác nhau**: cache tốt cho asset bất biến, trong khi HTML/session/CSRF response thường cần chính sách cache riêng.
+Do not force all assets to `no-store` just to satisfy a literal scanner check. **Security headers and caching headers can have distinct goals**: aggressive caching fits immutable assets, while HTML/session/CSRF responses need dedicated cache policies.
 
-## 7. Những header cần chú ý trên HTML, JavaScript và tài nguyên khác
+## 7. Headers to Inspect on HTML, JavaScript, and Other Resources
 
-| Loại response | Header đáng kiểm tra | Ghi chú |
+| Response Type | Headers Worth Checking | Notes |
 |---|---|---|
-| HTML page | CSP, X-Frame-Options hoặc CSP `frame-ancestors`, Referrer-Policy, HSTS qua HTTPS | Đánh giá chính sách trên **document** |
-| JavaScript bundle | `X-Content-Type-Options: nosniff`, Content-Type JS phù hợp, cache policy phù hợp | Không cần copy CSP của HTML vào JS để HTML được bảo vệ |
-| CSS bundle | `nosniff`, Content-Type CSS, cache cho fingerprint assets | CSP `style-src` thường được quyết định bởi HTML |
-| Images/fonts | Content-Type, cache, CORS/CORP khi có dùng cross-origin | Tùy loại resource và browser context |
-| JSON API | `nosniff`, Content-Type, cache/no-store nếu nhạy cảm, CORS nếu browser cross-origin | Không nhầm CORS với header security mặc định |
-| Trang login/logout/CSRF bootstrap | Cache hạn chế, CSP phù hợp, framing/referrer policy, HSTS trên HTTPS | Có state và dữ liệu nhạy cảm |
-| Redirect/error page | HSTS/headers phù hợp và CORS khi API yêu cầu | Response có thể sinh trước controller |
+| HTML page | CSP, `X-Frame-Options` or CSP `frame-ancestors`, `Referrer-Policy`, HSTS over HTTPS | Evaluate policy on **the document** |
+| JavaScript bundle | `X-Content-Type-Options: nosniff`, valid JS `Content-Type`, appropriate cache policy | Copying HTML's CSP onto JS is not how HTML is protected |
+| CSS bundle | `nosniff`, CSS `Content-Type`, caching for fingerprinted assets | CSP `style-src` is normally governed by the HTML |
+| Images/fonts | `Content-Type`, cache, CORS/CORP when loaded cross-origin | Depends on resource type and browser context |
+| JSON API | `nosniff`, `Content-Type`, cache/`no-store` if sensitive, CORS for cross-origin browsers | Do not confuse CORS with default security headers |
+| Login/logout/CSRF bootstrap pages | Restrictive caching, proper CSP, framing/referrer policies, HSTS on HTTPS | Involves state and sensitive data |
+| Redirect/error pages | HSTS/relevant headers and CORS when required by API | Response may be produced before controller |
 
-**CSP trên HTML khác CSP trên file .js.** Chính sách `script-src` của document điều khiển script được tải/chạy; đặt `Content-Security-Policy` trên script file riêng không tự thay thế CSP của HTML document.
+**CSP on HTML differs from CSP on a `.js` file.** The document's `script-src` policy governs which scripts load/execute; putting `Content-Security-Policy` on an individual script file does not substitute for the HTML document's CSP.
 
-## 8. HSTS có điều kiện HTTPS: không thấy trên HTTP chưa chắc là lỗi chain
+## 8. HSTS Is HTTPS-Conditional: Absence on HTTP Is Not Necessarily a Chain Bug
 
-HSTS là một trường hợp rất dễ bị hiểu sai khi đánh giá scanner:
+HSTS is easily misread in scanner reports:
 
 ~~~http
 GET http://localhost:8080/assets/app.js
 ~~~
 
-Không nên kỳ vọng `Strict-Transport-Security` từ một URL HTTP local. Với HTTPS:
+Do not expect `Strict-Transport-Security` from a local HTTP URL. Over HTTPS:
 
 ~~~http
 GET https://app.example.com/assets/app.js
@@ -276,27 +276,27 @@ HTTP/1.1 200 OK
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Trong một hệ thống đúng, HSTS có thể được phát tại CDN/reverse proxy thay vì Spring. Điều quan trọng là **browser nhận header HSTS trên HTTPS public**, và chính sách domain/subdomains đã được review.
+In a properly designed deployment, HSTS may be emitted at the CDN/reverse proxy instead of Spring. What matters is that **the browser receives HSTS over public HTTPS**, and domain/subdomain scope has been reviewed.
 
-### Khi Spring nằm sau proxy kết thúc TLS
+### When Spring Sits Behind a TLS-Terminating Proxy
 
 ~~~text
 Browser HTTPS
-  -> Reverse proxy terminate TLS
-  -> HTTP upstream Spring Boot
+  -> Reverse proxy terminates TLS
+  -> HTTP upstream to Spring Boot
 ~~~
 
-Nếu Spring nhìn request như HTTP và không được cấu hình forwarded headers **từ proxy đáng tin**, header HSTS của Spring có thể không được áp như mong đợi. Dù assets đi qua security chain, HSTS vẫn có thể thiếu.
+If Spring sees the request as plain HTTP and lacks trusted forwarded-header configuration, Spring's HSTS writer may not apply as expected. Even when assets pass through the security chain, HSTS can still be absent.
 
-**Đừng tự đặt `X-Forwarded-Proto: https` từ client** để ép HSTS. Phải kiểm soát trust boundary: proxy làm sạch forwarded headers do client cung cấp và tạo giá trị chính xác. Nếu edge sở hữu HSTS, test trên response public; không bắt origin HTTP nội bộ tự thể hiện như HTTPS một cách mù quáng.
+**Never send `X-Forwarded-Proto: https` from untrusted clients** to force HSTS. Enforce the trust boundary: the proxy must strip client-supplied forwarded headers and set authoritative values. If the edge owns HSTS, test on the public response rather than blindly making an internal HTTP origin pretend to be HTTPS.
 
-### Đừng copy includeSubDomains/preload khi chưa đánh giá
+### Do Not Copy includeSubDomains/preload Without Review
 
-`includeSubDomains` và HSTS preload có thể ảnh hưởng các subdomain chưa sẵn sàng HTTPS. Chúng là quyết định triển khai ở cấp host/domain, không phải cách sửa từng file JS thiếu header.
+`includeSubDomains` and HSTS preload can break subdomains not yet ready for HTTPS. They are host/domain-level deployment decisions, not quick fixes for a JS file missing a header.
 
-## 9. Những đường đi không tới Spring Security dù không có web.ignoring()
+## 9. Paths That Never Reach Spring Security Even Without web.ignoring()
 
-Giả sử API được chạy sau CDN và reverse proxy:
+Suppose the API runs behind a CDN and reverse proxy:
 
 ~~~mermaid
 flowchart LR
@@ -305,27 +305,27 @@ flowchart LR
     P --> S[Spring Security]
     S --> M[Spring MVC/WebFlux]
     E --> C[Cached static asset]
-    P --> F[File hệ thống do nginx phục vụ]
+    P --> F[Filesystem served by nginx]
 ~~~
 
-Một file `/assets/app.js` có thể được trả bởi:
+A file `/assets/app.js` may be returned by:
 
-1. **Spring MVC ResourceHttpRequestHandler** — request có thể đi qua Servlet filter chain nếu không bị ignore.
-2. **Servlet container default servlet** — có thể đi qua một phần filters hoặc không, tùy mapping và dispatch.
-3. **Spring WebFlux resource handler** — đi qua WebFilters nếu request được router chuyển vào stack tương ứng.
-4. **Nginx/Apache static file location** — Spring hoàn toàn không nhận request.
-5. **CDN cache hit** — Spring không xử lý request lần này, headers phụ thuộc cached response và edge policies.
-6. **Object storage/static hosting** — tài nguyên được host ngoài Spring, Spring headers không liên quan.
+1. **Spring MVC `ResourceHttpRequestHandler`** — passes through Servlet filters unless ignored.
+2. **Servlet container default servlet** — may pass through some or no filters depending on mappings and dispatch.
+3. **Spring WebFlux resource handler** — passes through `WebFilter` instances when routed into that stack.
+4. **Nginx/Apache static file location** — Spring never receives the request at all.
+5. **CDN cache hit** — Spring does not handle this request; headers come from the cached object and edge rules.
+6. **Object storage/static hosting** — hosted completely outside Spring; Spring headers are irrelevant.
 
-Vì vậy một `SecurityFilterChain` hoàn hảo cũng không thể thêm header vào file đang được nginx hoặc CDN phục vụ **mà không đi qua Spring**.
+Hence even a flawless `SecurityFilterChain` cannot add headers to a file served by nginx or a CDN **without hitting Spring**.
 
-### Câu hỏi định vị đầu tiên
+### First Locator Question
 
-**GET /assets/app.js có xuất hiện trong origin Spring access log không?** Nếu không, hãy theo đường CDN/proxy/static server trước. Nếu có, tiếp tục tìm selected security chain và header writer.
+**Does `GET /assets/app.js` appear in Spring origin's access log?** If not, inspect the CDN/proxy/static server first. If it does, look at the selected security chain and header writers.
 
-## 10. Servlet nhiều SecurityFilterChain: tài nguyên khớp chain nào?
+## 10. Multiple SecurityFilterChains in Servlet: Which Chain Matches the Resource?
 
-Không cần dùng `web.ignoring()` vẫn có thể xảy ra trường hợp **không có security chain nào match** một path. Ví dụ:
+Even without `web.ignoring()`, **no security chain might match** a path. Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -354,9 +354,9 @@ SecurityFilterChain adminChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Trong ví dụ này, `/assets/**` không khớp `/api/**` hay `/admin/**`. Nếu **không có chain fallback**, tài nguyên ấy không nhận HTTP security headers **từ hai security chains trên**, dù không xuất hiện `web.ignoring()`.
+Here, `/assets/**` matches neither `/api/**` nor `/admin/**`. Without a **fallback chain**, that resource receives no HTTP security headers **from those two chains**, even with zero `web.ignoring()` config.
 
-### Bổ sung fallback chain có mục đích
+### Adding a Purposeful Fallback Chain
 
 ~~~java
 import org.springframework.security.config.Customizer;
@@ -364,8 +364,8 @@ import org.springframework.security.config.Customizer;
 @Bean
 @Order(3)
 SecurityFilterChain webFallback(HttpSecurity http) throws Exception {
-    // Không khai báo securityMatcher -> áp dụng cho các request
-    // chưa được chain có thứ tự cao hơn match.
+    // No securityMatcher declared -> applies to requests
+    // not matched by higher-priority chains.
     http.authorizeHttpRequests(auth -> auth
         .requestMatchers("/assets/**", "/css/**", "/images/**")
             .permitAll()
@@ -377,25 +377,25 @@ SecurityFilterChain webFallback(HttpSecurity http) throws Exception {
 }
 ~~~
 
-**Lưu ý:** fallback chain phải giữ chính sách authentication, CSRF, headers và các quy tắc phù hợp. Không tạo một fallback `anyRequest().permitAll()` để “cho assets đi qua” vì nó có thể vô tình mở các endpoints chưa được gán vào chain khác.
+**Note:** the fallback chain must keep authentication, CSRF, headers, and appropriate rules intact. Never create an `anyRequest().permitAll()` fallback just to "let assets through", as that can accidentally expose endpoints not yet assigned to another chain.
 
-### Quy tắc first-match
+### First-Match Rule
 
-Spring Security chọn **security chain đầu tiên phù hợp**, không cộng dồn toàn bộ headers của các chains. Nếu API chain áp `securityMatcher("/api/**")` nhưng `/api/assets/**` thực ra chứa tài nguyên tĩnh, path đó có thể vào API chain thay vì fallback; muốn biết headers, phải xem chính sách của **chain được chọn**.
+Spring Security picks the **first matching security chain**; it does not combine headers across chains. If the API chain sets `securityMatcher("/api/**")` while `/api/assets/**` actually holds static files, those files enter the API chain rather than the fallback; inspect the policy of **the selected chain**.
 
-Các điểm cần kiểm tra:
+Checks:
 
-1. Thứ tự `@Order`.
-2. Phạm vi `securityMatcher`.
-3. Authorization `requestMatchers` **bên trong** chain.
-4. Header writer có bật/được tùy biến trong chain đó không.
-5. Có `web.ignoring()` hoặc filter registration bypass ở tầng cao hơn không.
+1. `@Order` ordering.
+2. `securityMatcher` scope.
+3. Authorization `requestMatchers` **inside** the chain.
+4. Whether header writers are enabled/customized in that chain.
+5. Whether `web.ignoring()` or a higher-level filter registration bypasses it.
 
-**Phân biệt:** `securityMatcher()` chọn chain xử lý request; `requestMatchers().permitAll()` chọn **quyết định authorization khi chain đã được chọn**. Nhầm hai tầng matcher sẽ dẫn tới chẩn đoán sai.
+**Distinguish:** `securityMatcher()` picks the chain handling the request; `requestMatchers().permitAll()` sets the **authorization decision once that chain is selected**. Confusing the two levels leads to wrong diagnoses.
 
-## 11. Đặt chính sách headers khác nhau theo từng chain một cách có chủ đích
+## 11. Deliberately Configuring Different Header Policies per Chain
 
-Một số hệ thống cần CSP khác giữa trang quản trị, web app và API. Có thể cấu hình trên **chain phù hợp**, nhưng phải bảo đảm assets không nằm ngoài toàn bộ các chains:
+Some systems need different CSPs across admin pages, web apps, and APIs. Configure them on the **matching chain**, while ensuring assets do not fall outside all chains:
 
 ~~~java
 import org.springframework.security.config.Customizer;
@@ -425,73 +425,73 @@ SecurityFilterChain siteChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ví dụ **chỉ có ý nghĩa khi chain này thực sự match route**, không bị một catch-all chain ưu tiên cao hơn xử lý, và không có WebSecurityCustomizer ignore assets. Trong ứng dụng thực, CSP cần xét nguồn script/style/fonts/connect, nonce hoặc hash theo frontend. Cấu hình này chỉ minh họa cách **header writer được gắn vào chain**, không bảo đảm mọi SPA có thể chạy nguyên trạng với CSP đã cho.
+This example **only works if this chain actually matches the route**, is not shadowed by a higher-priority catch-all chain, and no `WebSecurityCustomizer` ignores the assets. In real apps, CSP must account for script/style/font/connect sources, nonces, or hashes needed by the frontend. This snippet only shows **attaching a header writer to a chain**, not a guarantee every SPA runs verbatim under that policy.
 
-### Không chép CSP vào file JS để “sửa CSP trên trang”
+### Do Not Copy CSP onto JS Files to "Fix Page CSP"
 
-Đối với HTML document, CSP thông thường được lấy từ response của **HTML**, giúp browser quyết định script, style và connection nào được phép. Một request `GET /assets/app.js` có thể không cần CSP header giống HTML, nhưng vẫn có thể cần `nosniff` và MIME type chuẩn.
+For HTML documents, CSP is normally taken from the **HTML response**, telling the browser which scripts, styles, and connections are allowed. `GET /assets/app.js` may not need the same CSP header as HTML, though it still benefits from `nosniff` and a valid MIME type.
 
-**Vì vậy bài toán chẩn đoán có hai lớp:**
+**Thus, diagnosis has two layers:**
 
-- Asset có đi qua security chain không, và những headers nào lẽ ra writer phải cấp?
-- Header đó có **ý nghĩa bảo vệ** ở chính loại response đó không?
+- Did the asset traverse a security chain, and which headers should the writer have emitted?
+- Does that header carry **protective meaning** on that exact response type?
 
-Đừng lấy yêu cầu “mọi file phải có cùng bộ headers” thay cho thiết kế security controls phù hợp.
+Never replace thoughtful security control design with "every file must carry identical headers".
 
-## 12. Header configuration bị disable trên một chain
+## 12. Header Configuration Disabled on a Chain
 
-Nếu developer cấu hình:
+If a developer configures:
 
 ~~~java
 http.headers(headers -> headers.disable());
 ~~~
 
-thì những HTTP security headers từ Spring Security sẽ bị vô hiệu hóa trên chain ấy. Request **vẫn đi qua** authentication/authorization/CSRF filters tùy cấu hình, nhưng header writer mặc định không còn thực thi.
+then HTTP security headers from Spring Security are disabled on that chain. Requests **still traverse** authentication/authorization/CSRF filters as configured, yet default header writers no longer run.
 
-Đây là nguyên nhân hoàn toàn khác với `web.ignoring()`:
+This cause is completely distinct from `web.ignoring()`:
 
-| Tình huống | Có matching chain? | HeaderWriterFilter/headers | Authorization/CSRF |
+| Situation | Matching Chain? | `HeaderWriterFilter`/headers | Authorization/CSRF |
 |---|---|---|---|
-| `web.ignoring()` | Request bị đưa ra ngoài normal security filter chains | Bị bỏ qua | Bị bỏ qua |
-| Không có matching chain | Không | Không áp dụng | Không áp dụng từ chain |
-| `headers().disable()` | Có | Bị disable | Có thể vẫn hoạt động |
-| `permitAll()` | Có | Vẫn có thể hoạt động | Authorization công khai; các filters khác vẫn chạy |
+| `web.ignoring()` | Request excluded from normal security filter chains | Bypassed | Bypassed |
+| No matching chain | No | Not applied | Not applied from chains |
+| `headers().disable()` | Yes | Disabled | May still run |
+| `permitAll()` | Yes | Can still run | Public authorization; other filters still run |
 
-Đừng “sửa” bằng cách xóa tất cả security configuration rồi dựa vào proxy headers không có hợp đồng rõ ràng. Nếu thực sự cần một proxy sở hữu headers, ghi rõ cấu hình, các routes, HTTPS và cách test public responses; Spring Security headers có thể được bật lại có chọn lọc.
+Do not "fix" this by deleting all security configuration and relying on undocumented proxy headers. If a proxy genuinely owns headers, document the config, routes, HTTPS behavior, and public-response tests; Spring Security headers can be re-enabled selectively.
 
-### Cũng cần tìm cấu hình writer cụ thể bị tắt
+### Also Look for Individual Disabled Writers
 
-Ví dụ `frameOptions(frame -> frame.disable())` chỉ ảnh hưởng header liên quan framing, không chứng minh toàn bộ security chain bị bypass. Khi thiếu **một header duy nhất**, kiểm tra cấu hình của **chính header đó** và default version trước khi tìm `ignoring()`.
+For instance, `frameOptions(frame -> frame.disable())` affects only framing headers and does not prove the entire security chain was bypassed. When **a single header** is missing, check that specific header's config and version defaults before hunting for `ignoring()`.
 
-## 13. Spring Boot mặc định không bảo đảm một fallback chain trong mọi cấu hình
+## 13. Spring Boot Defaults Do Not Guarantee a Fallback Chain in Every Setup
 
-Khi ứng dụng Spring Boot có Spring Security dependency nhưng developer **tự khai báo các `SecurityFilterChain` beans**, phần auto-configuration bảo mật mặc định có thể thay đổi hoặc không còn cung cấp catch-all chain như trước.
+When a Spring Boot app includes Spring Security and the developer **declares custom `SecurityFilterChain` beans**, default security auto-configuration may back off and stop providing a catch-all chain.
 
-Ví dụ một API bean chỉ bảo vệ `/api/**` không có nghĩa Spring Boot sẽ tự tạo thêm chain web cho mọi path.
+For example, declaring one bean protecting `/api/**` does not make Spring Boot automatically create a second web chain for all other paths.
 
-**Cách kiểm tra đáng tin:**
+**Reliable checks:**
 
-- Tìm các bean `SecurityFilterChain` đã được khởi tạo trong ứng dụng.
-- Xem `securityMatcher` và `@Order`.
-- Bật log chain selection có kiểm soát.
-- Test trực tiếp GET tài nguyên ngoài API chain.
-- Không suy từ việc “Spring Boot có dependency security” rằng mọi response đều có security headers.
+- List all instantiated `SecurityFilterChain` beans in the application.
+- Inspect `securityMatcher` and `@Order`.
+- Enable controlled chain-selection logging.
+- Test direct GET requests to resources outside the API chain.
+- Never assume "Spring Security is on the classpath" guarantees every response carries security headers.
 
-**Chưa có matching chain không đồng nghĩa application hoàn toàn không có filters ngoài Spring Security.** Servlet container, reverse proxy hoặc custom filters có thể vẫn thêm headers riêng; chỉ có thể kết luận **Spring Security header writers từ chain không được áp**.
+**No matching chain does not mean the app has zero filters outside Spring Security.** The servlet container, reverse proxy, or custom filters may still emit headers; you can only conclude **Spring Security's chain header writers did not apply**.
 
-## 14. Spring Security Reactive/WebFlux: không áp dụng WebSecurityCustomizer Servlet
+## 14. Spring Security Reactive/WebFlux: Servlet WebSecurityCustomizer Does Not Apply
 
-WebFlux không sử dụng Servlet `HttpServletRequest`, `HttpSecurity` hay `WebSecurityCustomizer` theo cách Servlet. Nó dùng:
+WebFlux does not use Servlet's `HttpServletRequest`, `HttpSecurity`, or `WebSecurityCustomizer`. Instead it uses:
 
-- `SecurityWebFilterChain` và `ServerHttpSecurity`.
-- `WebFilterChainProxy` để xử lý các security web filters theo matcher.
-- `HttpHeaderWriterWebFilter` cho HTTP response security headers.
-- `ServerWebExchangeMatcher` để chọn Reactive security chain.
-- `WebSession` và các thành phần reactive cho session.
+- `SecurityWebFilterChain` and `ServerHttpSecurity`.
+- `WebFilterChainProxy` to execute security web filters by matcher.
+- `HttpHeaderWriterWebFilter` for HTTP response security headers.
+- `ServerWebExchangeMatcher` to select a Reactive security chain.
+- `WebSession` and reactive session components.
 
-Nếu một WebFlux application chỉ khai báo một chain cho `/api/**`, assets `/assets/**` có thể **không khớp bất kỳ security chain nào**. Khi đó WebFlux resource handler vẫn trả file, nhưng security header writer trong API chain không xử lý file ấy.
+If a WebFlux app declares only a chain for `/api/**`, `/assets/**` may **match no security chain at all**. WebFlux's resource handler still serves the files, yet the API chain's security header writer never processes them.
 
-### Ví dụ chain chỉ áp dụng cho API
+### Example API-Only Chain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -513,11 +513,11 @@ SecurityWebFilterChain apiChain(ServerHttpSecurity http) {
 }
 ~~~
 
-Code chỉ áp dụng cho `/api/**`; **không tự bảo vệ `/assets/**` bằng headers**. Nếu không có fallback chain, hãy bổ sung một chain đúng chức năng, không sao chép `WebSecurityCustomizer` từ Servlet vào Reactive code.
+This code applies solely to `/api/**`; it **does not automatically add headers to `/assets/**`**. If no fallback chain exists, add an appropriate fallback chain rather than copying Servlet `WebSecurityCustomizer` into Reactive code.
 
-## 15. WebFlux fallback: permitAll assets nhưng vẫn qua security filters
+## 15. WebFlux Fallback: permitAll Assets While Still Traversing Security Filters
 
-Một ví dụ bổ sung:
+Companion example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -529,7 +529,7 @@ import org.springframework.security.web.server.SecurityWebFilterChain;
 @Bean
 @Order(2)
 SecurityWebFilterChain webFallback(ServerHttpSecurity http) {
-    // Không giới hạn securityMatcher: fallback match các route còn lại.
+    // No securityMatcher restriction: fallback matches remaining routes.
     http.authorizeExchange(auth -> auth
         .pathMatchers("/assets/**", "/css/**", "/images/**")
             .permitAll()
@@ -542,9 +542,9 @@ SecurityWebFilterChain webFallback(ServerHttpSecurity http) {
 }
 ~~~
 
-Khi `GET /assets/app.js` đi vào fallback chain, `HttpHeaderWriterWebFilter` có thể áp security headers của chain, trong khi authorization vẫn cho anonymous tải file. Các headers được cấu hình trên **Reactive chain**, không phải Servlet `HeaderWriterFilter`.
+When `GET /assets/app.js` enters the fallback chain, `HttpHeaderWriterWebFilter` applies the chain's security headers while authorization permits anonymous downloads. Headers are configured on the **Reactive chain**, not Servlet `HeaderWriterFilter`.
 
-### Nếu cần CSP trên WebFlux HTML
+### When CSP Is Needed on WebFlux HTML
 
 ~~~java
 http.headers(headers -> headers
@@ -556,82 +556,82 @@ http.headers(headers -> headers
 );
 ~~~
 
-Đây là ví dụ cú pháp Spring Security WebFlux phù hợp với các phiên bản có cấu hình `contentSecurityPolicy` theo lambda DSL. Hãy đối chiếu API/version thực tế và kiểm thử response HTML. **CSP không được tự phát chỉ vì bạn dùng WebFlux hoặc `permitAll()`**.
+This shows Spring Security WebFlux syntax for versions supporting lambda-DSL `contentSecurityPolicy`. Verify APIs against your exact version and test HTML responses. **CSP is not emitted automatically just by using WebFlux or `permitAll()`.**
 
-### Đừng suy mọi response Reactive đều đi qua fallback
+### Do Not Assume Every Reactive Response Passes Through the Fallback
 
-Nếu Spring Cloud Gateway hoặc một static server trả file **trước WebFlux handler**, security WebFilters trong ứng dụng API không có cơ hội ghi header. Cần kiểm tra request thật có đi vào ứng dụng hay không.
+If Spring Cloud Gateway or a static server returns the file **before the WebFlux handler**, security `WebFilter`s inside the API app never get a chance to write headers. Verify whether requests actually reach the app.
 
-## 16. CORS và static resources: một trường hợp khác của filter bypass
+## 16. CORS and Static Resources: Another Side Effect of Filter Bypass
 
-Nếu assets được dùng từ frontend origin khác, CORS có thể liên quan đến việc browser đọc tài nguyên hoặc dùng font/canvas/API theo quy tắc riêng. Việc ignore assets khỏi Spring Security có thể đồng thời bỏ qua **CORS processing được cấu hình bên trong chain**.
+If assets are consumed from another frontend origin, CORS can affect resource loading or font/canvas/API usage under browser rules. Ignoring assets in Spring Security can simultaneously bypass **CORS processing configured inside the chain**.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /assets/font.woff2 HTTP/1.1
 Origin: https://frontend.example.com
 ~~~
 
-Nếu yêu cầu CORS cho font và chỉ có Spring Security chain quản lý CORS, một request bị ignore có thể không nhận `Access-Control-Allow-Origin` thích hợp.
+If CORS is required for the font and only the Spring Security chain manages CORS, an ignored request may fail to receive `Access-Control-Allow-Origin`.
 
-**Nhưng không phải mọi image/script tải từ origin khác đều cần CORS theo cùng cách**. Việc browser cho phép nhúng tài nguyên, đọc nội dung tài nguyên và gửi request credentials là những hành vi khác nhau. Hãy test **đúng loại tài nguyên và cơ chế browser thực sử dụng**.
+**However, not every cross-origin image or script uses CORS identically.** Embedding a resource, reading its bytes, and sending credentials follow distinct rules. Test **the exact resource type and browser mechanism in use**.
 
-### Preflight không nhất thiết xảy ra
+### Preflight Does Not Always Happen
 
-GET một JS bundle thông thường có thể không có OPTIONS preflight, dù response headers bị thiếu. Không thấy OPTIONS **không chứng minh CORS config đã được áp** hay assets đã đi qua chain. Kiểm tra request/response thực của chính tài nguyên.
+A normal GET for a JS bundle may trigger no OPTIONS preflight even when response headers are missing. Absence of OPTIONS **does not prove CORS config applied** or that assets traversed the chain. Inspect the actual request/response for that resource.
 
-## 17. Authentication, CSRF và headers cần được chẩn đoán riêng
+## 17. Authentication, CSRF, and Headers Must Be Diagnosed Separately
 
-Một form submit POST có thể bị 403 vì CSRF hoặc authorization; một JS bundle GET bị thiếu `nosniff` có thể vẫn trả 200 và tải được. Đây là những vấn đề khác nhau:
+A form POST returning 403 due to CSRF or authorization vs. a JS bundle GET returning 200 without `nosniff` are separate issues:
 
-| Quan sát | Kiểm tra trước |
+| Observation | Check First |
 |---|---|
-| Public JS 200 nhưng thiếu `nosniff` | Có matching chain/header writer hoặc do CDN phục vụ? |
-| HTML authenticated thiếu CSP | CSP đã được cấu hình trên chain HTML chưa? |
-| POST 403 sau login | CSRF token/session/auth; không mặc định do headers thiếu |
-| OPTIONS preflight 401 | CORS trước authentication, đúng chain/proxy? |
-| API 401 nhưng thiếu ACAO | CORS error response path và filter order |
+| Public JS 200 yet missing `nosniff` | Matching chain/header writer, or served by CDN? |
+| Authenticated HTML missing CSP | Is CSP configured on the HTML chain? |
+| POST 403 after login | CSRF token/session/auth; do not assume missing headers caused it |
+| OPTIONS preflight 401 | CORS before authentication, right chain/proxy? |
+| API 401 missing ACAO | CORS error response path and filter order |
 | HTTP 400 `RequestRejectedException` | Servlet HTTP firewall/URL normalization |
-| HTTPS document không có HSTS | Header writer/HSTS config, proxy/TLS, secure request? |
-| Asset có cache public lâu | Filename immutable/caching có chủ ý hay lộ data? |
+| HTTPS document missing HSTS | Header writer/HSTS config, proxy/TLS, secure request? |
+| Asset has long public cache | Intentional immutable hashed filename, or leaking data? |
 
-Không bỏ CSRF để “làm assets chạy”, cũng không dùng `web.ignoring()` như giải pháp cho CORS hoặc authentication. Nếu tài nguyên cần công khai, ưu tiên **một matching chain với `permitAll()`** để giữ các lớp bảo vệ phù hợp.
+Never drop CSRF to "make assets work", and never use `web.ignoring()` to solve CORS or authentication. If a resource must be public, prefer **a matching chain with `permitAll()`** to retain appropriate defenses.
 
-## 18. DevTools: xác nhận response asset đang được phục vụ từ đâu
+## 18. DevTools: Confirming Where the Asset Response Came From
 
-Trong browser DevTools → Network, chọn đúng tài nguyên bị nghi thiếu header. Ghi:
+In browser DevTools → Network, select the resource suspected of missing headers. Record:
 
-| Thông tin | Câu hỏi |
+| Field | Question |
 |---|---|
-| Request URL | Là URL public của Spring, CDN hay host static riêng? |
-| Scheme và hostname | HTTPS hay HTTP, có redirect hoặc host chuyển đổi không? |
-| HTTP method và status | GET thật trả 200, 304 từ cache, 302 redirect, 404 hay 403? |
-| Response Headers | Chính xác header nào thiếu, header nào có? |
-| `Content-Type` | Có phù hợp với .js/.css/.html không? |
-| `Cache-Control`/`Age`/cache status | Có phải response từ CDN/browser cache? |
-| Response source/remote address | Edge, service worker, proxy hay origin? |
-| Initiator/document URL | Asset được nhúng từ trang HTML nào? |
-| Security header trên **HTML document** | CSP/HSTS/framing policy của trang có được áp không? |
+| Request URL | Is it Spring's public URL, a CDN, or a separate static host? |
+| Scheme and hostname | HTTPS or HTTP; any redirects or host changes? |
+| HTTP method and status | Real GET 200, cached 304, 302 redirect, 404, or 403? |
+| Response Headers | Exactly which headers are missing vs. present? |
+| `Content-Type` | Does it match `.js`/`.css`/`.html` properly? |
+| `Cache-Control`/`Age`/cache status | Served from CDN or browser cache? |
+| Response source/remote address | Edge, service worker, proxy, or origin? |
+| Initiator/document URL | Which HTML page embedded the asset? |
+| Security headers on **HTML document** | Are the page's CSP/HSTS/framing policies applied? |
 
-**Không lấy headers của HTML áp đặt cho request JS mà không xét ngữ nghĩa.** Với CSP, thường phải quan sát response HTML. Với `nosniff` hoặc MIME type JS, quan sát chính response JS.
+**Do not impose HTML header expectations onto JS requests without considering semantics.** For CSP, inspect the HTML response. For `nosniff` or JS MIME types, inspect the JS response itself.
 
-### Cache có thể che nguồn header thật
+### Caching Can Hide the Real Header Source
 
-Nếu tài nguyên được phục vụ từ memory cache, disk cache hoặc service worker, một thay đổi ở Spring origin có thể chưa xuất hiện trong response mà browser sử dụng.
+If a resource is served from memory cache, disk cache, or a service worker, changes at Spring origin may not yet appear in the response the browser uses.
 
-Để tạo đối chứng:
+To run a clean control check:
 
-1. Mở browser context mới hoặc kiểm soát cache trong DevTools.
-2. Gọi lại chính URL public, tránh query cache-busting bừa bãi cho asset fingerprint có chính sách riêng.
-3. Kiểm tra status và cache source, không chỉ một dòng header.
-4. Đối chiếu với curl hoặc integration test theo cùng URL và TLS.
+1. Open a new browser context or disable cache in DevTools.
+2. Request the exact public URL, avoiding arbitrary cache-busting queries on fingerprinted assets with dedicated policies.
+3. Inspect status and cache source, not just one header line.
+4. Cross-check with curl or integration tests against the same URL and TLS.
 
-Một `304 Not Modified` không có toàn bộ body/headers giống response 200 vì HTTP cache sẽ kết hợp metadata theo quy tắc caching. Đừng đánh giá thiếu header chỉ từ một response 304; cần xem **representation thực sự được browser dùng** và header policy trên lần 200/updated response.
+A `304 Not Modified` lacks the full body/headers of a 200 response because HTTP caching merges metadata per caching rules. Do not judge missing headers from a 304 alone; inspect **the actual representation the browser uses** and header policies on a fresh 200 response.
 
-## 19. Curl: lấy đúng response GET và so các paths
+## 19. Curl: Fetching Real GET Responses and Comparing Paths
 
-Ví dụ với môi trường staging/production được phép:
+Examples in an authorized staging/production environment:
 
 ~~~bash
 curl -i 'https://app.example.com/'
@@ -639,7 +639,7 @@ curl -i 'https://app.example.com/assets/app.8ac4e1.js'
 curl -i 'https://app.example.com/login'
 ~~~
 
-Tìm:
+Look for:
 
 ~~~http
 X-Content-Type-Options: nosniff
@@ -649,66 +649,66 @@ Content-Security-Policy: ...
 Cache-Control: ...
 ~~~
 
-**Không sử dụng `curl -I` làm phép thử duy nhất.** `-I` gửi HEAD, trong khi application filter matcher, static handler, proxy hoặc CDN có thể xử lý HEAD khác GET. Hãy đo **GET thực tế** đang lỗi, rồi thêm HEAD như phép kiểm tra phụ nếu cần.
+**Do not use `curl -I` as your sole check.** `-I` sends `HEAD`, whereas application filter matchers, static handlers, proxies, or CDNs may handle `HEAD` differently from `GET`. Measure the **actual failing `GET`**, then optionally run `HEAD` as a secondary check.
 
-### So origin và public path
+### Comparing Origin and Public Path
 
-Trong hệ thống có proxy:
+In a proxied deployment:
 
 ~~~text
 Public URL: https://app.example.com/assets/app.js
 Origin internal: http://spring-service:8080/assets/app.js
 ~~~
 
-Gửi cùng GET qua đường public và đường origin **được phép trong môi trường kiểm thử**. So:
+Send the same GET via public path and origin **where authorized in a test environment**. Compare:
 
-| Origin response | Public response | Khả năng |
+| Origin Response | Public Response | Possibility |
 |---|---|---|
-| Có nosniff | Có nosniff | Đường đi có header đúng |
-| Có nosniff | Thiếu nosniff | Proxy/CDN loại hoặc cache phiên bản cũ |
-| Thiếu nosniff | Có nosniff | Header được thêm ở edge (có thể là kiến trúc chủ ý) |
-| Thiếu cả hai | Thiếu security chain, writer disable hoặc cấu hình edge thiếu |
-| Origin không nhận GET | File có thể được phục vụ tại edge/static host, không đi vào Spring |
+| Has `nosniff` | Has `nosniff` | Path delivers expected header |
+| Has `nosniff` | Missing `nosniff` | Proxy/CDN stripped it or served stale cache |
+| Missing `nosniff` | Has `nosniff` | Edge added the header (may be intentional design) |
+| Missing in both | Missing security chain, disabled writer, or missing edge config |
+| Origin never receives GET | File likely served by edge/static host without hitting Spring |
 
-Không gọi trực tiếp private origin nếu không có quyền. Thay bằng access logs/trace ID/hop-by-hop header snapshots có kiểm soát. Nếu proxy đổi `Host` và path, xác nhận hai request được so thực sự tương đương.
+Do not call private origins directly without authorization. Use controlled access logs, trace IDs, and hop-by-hop header snapshots instead. If the proxy changes `Host` and path, verify the two compared requests are truly equivalent.
 
-### Curl không mô phỏng hoàn toàn browser
+### Curl Does Not Fully Emulate a Browser
 
-`curl` không tự áp CSP, HSTS, preflight, SameSite, service worker hoặc browser cache như người dùng. Nó rất hữu ích để đọc HTTP headers, nhưng cần browser E2E cho hiệu ứng bảo vệ thực tế.
+`curl` does not enforce CSP, HSTS, preflights, `SameSite`, service workers, or browser caching like a real user's browser. It is great for inspecting raw HTTP headers, while browser E2E tests are still needed for actual enforcement effects.
 
-## 20. Logging: tìm đúng filter chain thay vì suy từ HTTP 200
+## 20. Logging: Finding the Exact Filter Chain Instead of Guessing from HTTP 200
 
-Ở dev/staging, bật log tạm:
+In dev/staging, temporarily enable logging:
 
 ~~~properties
 logging.level.org.springframework.security=DEBUG
 
-# Chẩn đoán Servlet FilterChainProxy và selected filters.
+# Diagnose Servlet FilterChainProxy and selected filters.
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 
-# Chẩn đoán Reactive security web filter proxy.
+# Diagnose Reactive security web filter proxy.
 logging.level.org.springframework.security.web.server.WebFilterChainProxy=TRACE
 ~~~
 
-Tên logger và chi tiết phát ra phụ thuộc Spring Security version. TRACE có thể nhiều dữ liệu, **không bật rộng/lâu dài ở production**. Đối chiếu với access logs tại nginx/CDN và request ID.
+Exact logger names and output depend on your Spring Security version. TRACE can be verbose, so **never leave it enabled broadly/long-term in production**. Correlate with nginx/CDN access logs and request IDs.
 
-### Cách diễn giải
+### How to Interpret
 
-| Dấu vết | Cách hiểu |
+| Trace | Interpretation |
 |---|---|
-| Asset xuất hiện trong origin access log, nhưng không có selected security chain | Có thể ignored/no matching chain hoặc logging thiếu; xác minh config |
-| Asset chọn một chain và HeaderWriterFilter có mặt | Header vẫn có thể thiếu vì writer config/HTTPS/proxy |
-| HTML vào chain A, assets vào chain B | Chính sách headers có thể khác nhau |
-| Asset không vào Spring origin | Edge/static server có thể sở hữu response |
-| `headers().disable()` trong chain khớp | Có filter chain nhưng header writer bị disable |
-| HSTS chỉ thiếu trên HTTP origin | Kiểm tra HTTPS public/forwarded scheme |
-| CSP thiếu ở HTML dù HeaderWriterFilter hoạt động | CSP writer có được bật đúng chain không? |
+| Asset appears in origin access log, yet no selected security chain | Likely ignored/no matching chain or logging gap; check config |
+| Asset selects a chain and `HeaderWriterFilter` is present | Header can still be absent due to writer config/HTTPS/proxy |
+| HTML enters chain A, assets enter chain B | Header policies may differ between chains |
+| Asset never hits Spring origin | Edge/static server likely owns the response |
+| `headers().disable()` in matching chain | Filter chain runs, yet header writers are disabled |
+| HSTS missing only on HTTP origin | Check public HTTPS/forwarded scheme |
+| CSP missing on HTML while `HeaderWriterFilter` runs | Is CSP writer enabled on that exact chain? |
 
-Không nhất thiết mỗi request đều có log line “đã viết header” trong framework. **Response headers thực và selected chain** cùng quan trọng hơn việc đoán từ một chuỗi log không xuất hiện.
+The framework does not necessarily print a "wrote header" log line per request. **Actual response headers and the selected chain** matter more than guessing from an absent log message.
 
-## 21. MockMvc: fixture chứng minh asset vẫn được phục vụ công khai
+## 21. MockMvc: Fixture Proving Assets Are Still Served Publicly
 
-Để test mà không cần thêm file JS vào project, có thể tạo **controller chỉ dùng trong lab/test profile**:
+To test without adding JS files to the project, you can add a **lab/test-profile-only controller**:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -735,9 +735,9 @@ class AssetLabController {
 }
 ~~~
 
-Tạo test integration dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để ứng dụng thật sự gắn Spring Security filters. **Không dùng `MockMvcBuilders.standaloneSetup(...)` rồi mặc nhiên kết luận Spring Security đã chạy**.
+Write integration tests using `@SpringBootTest` and `@AutoConfigureMockMvc` so the app genuinely wires Spring Security filters. **Do not use `MockMvcBuilders.standaloneSetup(...)` and assume Spring Security ran.**
 
-### Test với cấu hình permitAll
+### Testing with permitAll Configuration
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -767,17 +767,17 @@ class PublicAssetHeadersTest {
 }
 ~~~
 
-Test giả định:
+Assumptions:
 
-- Controller fixture `/assets/lab.js` có trong application test context.
-- Không có `web.ignoring()` cho path này.
-- Một matching `SecurityFilterChain` bật default headers và `permitAll()` cho assets.
+- Controller fixture `/assets/lab.js` exists in the test application context.
+- No `web.ignoring()` applies to this path.
+- A matching `SecurityFilterChain` keeps default headers enabled and grants `permitAll()` to assets.
 
-Kết quả PASS chứng minh **anonymous request nhận JS và `nosniff`** trong môi trường MockMvc. Nó không chứng minh CDN/HTTPS browser đã phát đúng headers ngoài public path.
+A pass proves **anonymous requests receive the JS and `nosniff`** inside MockMvc. It does not prove a CDN or HTTPS browser receives the right headers on the public path.
 
-### Test HTML và CSP do ta bật riêng
+### Testing HTML and Explicitly Enabled CSP
 
-Nếu chain đã khai báo CSP writer:
+If the chain configures a CSP writer:
 
 ~~~java
 mockMvc.perform(get("/public/page"))
@@ -785,11 +785,11 @@ mockMvc.perform(get("/public/page"))
     .andExpect(header().exists("Content-Security-Policy"));
 ~~~
 
-Không viết assertion CSP này vào test mặc định chưa cấu hình CSP, vì Spring Security **không tự thêm CSP cho mọi app**.
+Do not put this CSP assertion into a default test without configuring CSP, because Spring Security **does not add CSP automatically to every app**.
 
-## 22. MockMvc: thử tái hiện lỗi do web.ignoring() để xác định nguyên nhân
+## 22. MockMvc: Reproducing the web.ignoring() Bug to Confirm Root Cause
 
-Trong **một test configuration riêng** cố ý cấu hình ignore:
+In a **separate test configuration** intentionally configuring ignore:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -797,13 +797,13 @@ import org.springframework.security.config.annotation.web.configuration.WebSecur
 
 @Bean
 WebSecurityCustomizer ignoredAssetsForNegativeTest() {
-    // PHẢN VÍ DỤ CHỈ DÙNG TRONG TEST — không triển khai production.
+    // ANTI-PATTERN FOR TESTING ONLY — never deploy to production.
     return web -> web.ignoring()
         .requestMatchers("/assets/**");
 }
 ~~~
 
-Test so sánh:
+Comparison test:
 
 ~~~java
 import org.springframework.test.web.servlet.MvcResult;
@@ -817,58 +817,58 @@ assertTrue(ignored.getResponse()
     .getHeaders("X-Content-Type-Options").isEmpty());
 ~~~
 
-Kết quả trên chỉ là **kỳ vọng trong một test context đã chủ động loại Security header writer và không có filter/proxy khác thêm header**. Không phải mọi ignored response ngoài thực tế đều thiếu `nosniff`: web server, CDN hoặc filter khác có thể cung cấp.
+This result is **expected only in a test context that deliberately excluded the Security header writer with no other filter/proxy adding headers**. Not every ignored response in production lacks `nosniff`: a web server, CDN, or another filter may still supply it.
 
-### Không để hai cấu hình cùng hoạt động trong một test
+### Keep Both Configurations Out of the Same Test Context
 
-Để test đối chứng đúng, cần **hai application contexts hoặc hai profiles riêng**:
+To run a proper control comparison, use **two separate application contexts or profiles**:
 
-- Context A: assets chỉ `permitAll()`, không ignore.
-- Context B: assets bị `web.ignoring()` (âm tính).
+- Context A: assets use `permitAll()` only, not ignored.
+- Context B: assets use `web.ignoring()` (negative control).
 
-Không khai báo đồng thời `@Bean WebSecurityCustomizer` ignore trong cùng context rồi mong `permitAll()` “thắng”. Khi ignore đã được áp dụng, authorization matcher phía sau không khôi phục security chain.
+Do not declare the `@Bean WebSecurityCustomizer` ignore bean in the same context and expect `permitAll()` to "win". Once ignore applies, downstream authorization matchers cannot restore the security chain.
 
-### Đối chứng phải gồm cả hành vi anonymous
+### Control Tests Must Include Anonymous Behavior
 
-Test không chỉ headers: cả A và B đều có thể trả HTTP 200 anonymous. Chính điều này giải thích vì sao chỉ kiểm tra “static assets tải được” không phát hiện đường đi đã bỏ qua Spring Security.
+Test more than headers: both A and B can return HTTP 200 anonymously. That explains why checking only "static assets load" fails to catch paths bypassing Spring Security.
 
-## 23. MockMvc: nhiều chains và route public chưa chắc có header
+## 23. MockMvc: Multiple Chains and Public Routes Missing Headers
 
-Một test regression nên bao phủ ít nhất:
+A regression suite should cover at least:
 
 ~~~text
 GET /assets/lab.js  -> public, nosniff present
-GET /public/page    -> public, HTML header policy đúng
-GET /admin/home     -> unauthorized nếu anonymous
-GET /api/private    -> unauthorized nếu anonymous
+GET /public/page    -> public, right HTML header policy
+GET /admin/home     -> unauthorized when anonymous
+GET /api/private    -> unauthorized when anonymous
 ~~~
 
-Các route sau chỉ là **tên minh họa**; authentication entry point có thể trả 401 hoặc 302 tùy Basic/Bearer/form login, không ép mọi hệ thống một status.
+These latter routes are **illustrative names**; authentication entry points may return 401 or 302 depending on Basic/Bearer/form login rather than forcing one status across all systems.
 
-### Test một path không khớp chain
+### Testing an Unmatched Path
 
-Tạo một test context với **chỉ API chain** `securityMatcher("/api/**")`. Với controller fixture `/assets/lab.js`:
+Create a test context with **only an API chain** `securityMatcher("/api/**")`. With the `/assets/lab.js` fixture:
 
 ~~~java
 MvcResult result = mockMvc.perform(get("/assets/lab.js"))
     .andExpect(status().isOk())
     .andReturn();
 
-// Nếu không có fallback chain và không có nguồn header khác,
-// expected result trong negative test là không có nosniff.
+// Without a fallback chain or other header source,
+// the negative test expects nosniff to be absent.
 boolean hasNosniff =
     result.getResponse().containsHeader("X-Content-Type-Options");
 ~~~
 
-Quan sát giá trị `hasNosniff` và selected chain logs. Nếu test thực nhận nosniff, có thể một fallback/auto-configured chain hoặc custom header filter vẫn tồn tại; điều đó đòi hỏi điều tra, **không “sửa test” bằng cách bỏ assertion**.
+Inspect `hasNosniff` and chain-selection logs. If `nosniff` unexpectedly appears, an auto-configured fallback chain or custom header filter may still be active; investigate rather than "fixing the test" by deleting the assertion.
 
-### Kiểm tra không mở nhầm API
+### Verify APIs Were Not Accidentally Opened
 
-Khi thêm fallback chain, test rằng các endpoints chưa được cấp quyền **vẫn đòi authentication**. Một fallback `anyRequest().permitAll()` có thể làm header xuất hiện nhưng làm mất quyền truy cập; đó không phải bản sửa an toàn.
+When adding a fallback chain, verify that unauthorized endpoints **still require authentication**. An `anyRequest().permitAll()` fallback can make headers appear while silently opening private endpoints; that is never a safe fix.
 
-## 24. WebTestClient: chứng minh Reactive public asset vẫn nhận headers
+## 24. WebTestClient: Proving Reactive Public Assets Still Receive Headers
 
-Với WebFlux, có thể dùng cùng ý tưởng controller fixture `GET /assets/lab.js`:
+In WebFlux, you can use the same `GET /assets/lab.js` fixture idea:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -888,9 +888,9 @@ class ReactiveAssetLabController {
 }
 ~~~
 
-Controller trả `ResponseEntity<String>` đồng bộ; WebFlux vẫn có thể xử lý kiểu return này. Trong ứng dụng Reactive thật, không dùng Servlet classes cho WebFlux route. Nếu muốn return reactive type, có thể dùng `Mono<ResponseEntity<String>>` nhưng không cần chỉ để kiểm tra response header.
+The controller returns synchronous `ResponseEntity<String>`; WebFlux handles that return type cleanly. In real Reactive apps, never use Servlet classes for WebFlux routes. You can return `Mono<ResponseEntity<String>>` if desired, though it is not required solely to test response headers.
 
-### WebTestClient với security WebFilters
+### WebTestClient with Security WebFilters
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -917,17 +917,17 @@ class ReactivePublicAssetHeadersTest {
 }
 ~~~
 
-**Điều kiện:** ứng dụng chạy WebFlux, test client bind đúng security web filter chain, fixture có tồn tại, fallback chain xử lý assets và default headers chưa bị disable. Nếu test chỉ bind trực tiếp một controller bằng chế độ mock không tích hợp Spring Security, nó có thể bỏ qua cả `WebFilterChainProxy` và gây false negative.
+**Conditions:** the app runs WebFlux, the test client binds the security web filter chain, the fixture exists, the fallback chain covers assets, and default headers are not disabled. Binding WebTestClient directly to a standalone controller in mock mode without Spring Security bypasses `WebFilterChainProxy` and yields false negatives.
 
-### Negative case: chỉ có API SecurityWebFilterChain
+### Negative Case: API-Only SecurityWebFilterChain
 
-Trong một application context **chỉ có** `securityMatcher(pathMatchers("/api/**"))` và không có fallback chain, request `/assets/lab.js` có thể trả 200 mà thiếu nosniff từ Spring Security.
+In an application context containing **only** `securityMatcher(pathMatchers("/api/**"))` with no fallback chain, `/assets/lab.js` can return 200 without `nosniff` from Spring Security.
 
-**Không biến negative setup thành production config.** Mục tiêu test là cô lập nguyên nhân, sau đó đưa fallback chain hoặc điều chỉnh security matcher đúng phạm vi.
+**Never turn that negative setup into production config.** The test isolates the cause; then add a fallback chain or scope security matchers properly.
 
-## 25. WebTestClient: HSTS trên HTTPS không kiểm tra bằng mock HTTP một cách mù quáng
+## 25. WebTestClient: Do Not Blindly Test Production HTTPS HSTS with Mock HTTP
 
-Một WebTestClient được bind trực tiếp vào mock server request có thể sử dụng URI scheme `http` mặc định. Khi đó:
+A WebTestClient bound directly to a mock server may use `http` as the default URI scheme. Then:
 
 ~~~java
 webTestClient.get()
@@ -936,21 +936,21 @@ webTestClient.get()
     .expectStatus().isOk();
 ~~~
 
-không đủ để kết luận HSTS đúng hay sai trong **production HTTPS**. HSTS writer có thể chỉ thêm header trên secure requests.
+cannot verify HSTS behavior in **production HTTPS**. The HSTS writer may emit the header only on secure requests.
 
-### Phương án kiểm tra đáng tin
+### Reliable Testing Approach
 
-1. Dùng HTTP integration test qua **HTTPS embedded server hoặc HTTPS staging/public endpoint** có certificate hợp lệ.
-2. Gửi GET tới đúng public hostname.
-3. Assert HSTS header khi chính sách yêu cầu.
-4. Kiểm tra `includeSubDomains` và `max-age` theo quyết định đã review.
-5. Nếu HSTS do edge sở hữu, test **qua edge**, không chỉ gọi HTTP origin.
+1. Run HTTP integration tests against an **HTTPS embedded server or HTTPS staging/public endpoint** with valid certificates.
+2. Send GET to the exact public hostname.
+3. Assert the HSTS header when required by policy.
+4. Check `includeSubDomains` and `max-age` against reviewed policy.
+5. If the edge owns HSTS, test **through the edge**, not only against an HTTP origin.
 
-Một kiểm tra chỉ tìm “HSTS present” chưa đủ: giá trị `max-age=0` thực chất yêu cầu bỏ HSTS policy, còn `includeSubDomains` có tác động triển khai rộng.
+Checking merely "HSTS present" is incomplete: `max-age=0` actually tells browsers to remove HSTS, while `includeSubDomains` has broad deployment impact.
 
-### Test bằng WebTestClient với base URL HTTPS
+### Testing with WebTestClient Against an HTTPS Base URL
 
-Khi WebTestClient được cấu hình trỏ tới HTTPS endpoint thật, có thể test:
+When WebTestClient points to a real HTTPS endpoint, you can assert:
 
 ~~~java
 webTestClient.get()
@@ -960,16 +960,16 @@ webTestClient.get()
     .expectHeader().exists("Strict-Transport-Security");
 ~~~
 
-Điều kiện là `webTestClient` **đã được bind tới HTTPS public/staging** và endpoint thực sự được HSTS policy áp dụng. Đừng sao chép assertion này vào mock HTTP WebTestClient rồi kết luận Spring Security lỗi khi test fail.
+This assumes `webTestClient` **is bound to public/staging HTTPS** and the HSTS policy covers that endpoint. Never paste this assertion onto a mock HTTP WebTestClient and blame Spring Security when it fails.
 
-## 26. Browser E2E: headers trên document và resource thực
+## 26. Browser E2E: Headers on Real Documents and Subresources
 
-Một bài kiểm thử Playwright có thể so HTML với JS asset:
+A Playwright test can compare HTML against a JS asset:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
-test("HTML và JS public được phục vụ với headers phù hợp",
+test("public HTML and JS are served with expected headers",
   async ({ page }) => {
     const origin = "https://app.example.test";
 
@@ -982,7 +982,7 @@ test("HTML và JS public được phục vụ với headers phù hợp",
     const htmlHeaders = documentResponse.headers();
     expect(htmlHeaders["x-content-type-options"]).toBe("nosniff");
 
-    // Chỉ assert CSP khi ứng dụng lab thực sự đã cấu hình CSP.
+    // Assert CSP only when the lab application actually configures CSP.
     expect(htmlHeaders["content-security-policy"]).toContain(
       "default-src"
     );
@@ -996,15 +996,15 @@ test("HTML và JS public được phục vụ với headers phù hợp",
 });
 ~~~
 
-**Giới hạn:** `page.request.get()` dùng APIRequestContext của Playwright, **không phải subresource request do browser render**. Nó giúp kiểm tra response headers của URL public; muốn chứng minh browser áp header theo ngữ cảnh nhúng script hoặc CSP, cần để document **thực sự tải JS** và theo dõi Network/browser behavior.
+**Limitation:** `page.request.get()` uses Playwright's `APIRequestContext`, **not a subresource request triggered by browser rendering**. It helps inspect response headers on public URLs; to verify browser enforcement of headers during script embedding or CSP, have the document **actually load the JS** and monitor Network/browser behavior.
 
-### Để chứng minh resource được browser tải
+### Proving the Browser Loaded the Resource
 
-Trong test fixture HTML, nhúng:
+In the HTML test fixture, embed:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Security Headers Lab</title></head>
 <body>
   <script src="/assets/lab.js"></script>
@@ -1012,7 +1012,7 @@ Trong test fixture HTML, nhúng:
 </html>
 ~~~
 
-Rồi dùng Playwright quan sát resource response:
+Then use Playwright to observe the subresource response:
 
 ~~~javascript
 const jsResponsePromise = page.waitForResponse(response =>
@@ -1027,62 +1027,62 @@ expect(jsResponse.headers()["x-content-type-options"])
   .toBe("nosniff");
 ~~~
 
-Đây là đoạn code bổ sung **trong một test đã có biến `page`**; fixture phải thực sự nhúng script và CSP cho phép `script-src` tương ứng. Browser/engine có thể cache resource, vì thế cần kiểm soát cache và request events khi test. Không kết luận script không tải **chỉ vì** một event không được bắt; cũng phải xem CSP/MIME/network logs.
+This snippet belongs **inside a test that already provides `page`**; the fixture must actually embed the script and CSP must allow the matching `script-src`. Browsers/engines may cache resources, so control caching and request listeners during tests. Do not conclude a script failed to load **solely** because a listener missed it; check CSP/MIME/network logs too.
 
-### Không bật tùy chọn bỏ qua web security
+### Never Enable Flags That Disable Web Security
 
-Không chạy browser với flag tắt CORS/CSP hoặc bỏ kiểm tra TLS để làm test xanh. Mục tiêu là xác minh **hành vi browser mặc định trên đường HTTPS thật**.
+Never run browsers with flags disabling CORS/CSP or skipping TLS checks just to turn tests green. The goal is verifying **default browser behavior over real HTTPS**.
 
-## 27. So sánh cùng một header ở nhiều response paths
+## 27. Comparing the Same Header Across Multiple Response Paths
 
-Một bài chẩn đoán tốt có **ma trận theo đường đi**:
+A thorough diagnosis builds a **per-path matrix**:
 
-| URL path | Loại tài nguyên | Nguồn response | Selected chain? | Header cần xem |
+| URL Path | Resource Type | Response Source | Selected Chain? | Headers to Inspect |
 |---|---|---|---|---|
-| `/public/page` | HTML | Spring MVC/WebFlux | Web fallback | CSP, nosniff, framing, cache, HSTS HTTPS |
-| `/assets/lab.js` | JavaScript | Spring MVC/WebFlux fixture | Web fallback | Content-Type, nosniff, cache |
-| `/assets/app.hash.js` | JS cacheable | CDN/origin | Có thể không | nosniff tại public response, correct MIME, cache |
-| `/api/private` | JSON API | Spring API chain | API chain | nosniff, cache/no-store nếu cần, CORS theo Origin |
-| `/login` | HTML | Spring web chain | Web chain | framing/CSP, cache, HSTS HTTPS |
-| `/error` hoặc 404 page | HTML/error | Dispatcher/container/proxy | Tùy nguồn | Các headers có ý nghĩa cho error response |
-| `/favicon.ico` | Image/icon | Static handler/CDN | Tùy route | Content-Type, cache, header policy thích hợp |
+| `/public/page` | HTML | Spring MVC/WebFlux | Web fallback | CSP, `nosniff`, framing, cache, HTTPS HSTS |
+| `/assets/lab.js` | JavaScript | Spring MVC/WebFlux fixture | Web fallback | `Content-Type`, `nosniff`, cache |
+| `/assets/app.hash.js` | Cacheable JS | CDN/origin | Possibly no | `nosniff` on public response, valid MIME, cache |
+| `/api/private` | JSON API | Spring API chain | API chain | `nosniff`, cache/`no-store` if needed, CORS per Origin |
+| `/login` | HTML | Spring web chain | Web chain | framing/CSP, cache, HTTPS HSTS |
+| `/error` or 404 page | HTML/error | Dispatcher/container/proxy | Depends on source | Headers relevant to error responses |
+| `/favicon.ico` | Image/icon | Static handler/CDN | Depends on route | `Content-Type`, cache, appropriate header policy |
 
-**Đừng dùng một URL duy nhất làm đại diện cho toàn bộ app**. Tài nguyên và chain có thể khác nhau, response 404/500 cũng có thể do component khác tạo.
+**Never treat a single URL as representative of the entire app.** Resources and chains vary, and 404/500 responses can be generated by different components.
 
-### Response status không phải bản đồ đầy đủ của filter order
+### Response Status Is Not a Complete Map of Filter Order
 
-Một file JS `200 OK` có thể do Spring ResourceHandler, nginx hay CDN trả. Một tài nguyên `404 Not Found` có thể vẫn đi qua security chain (và vẫn có headers). **Status không tự chứng minh selected chain**.
+A `200 OK` JS file may come from Spring `ResourceHandler`, nginx, or a CDN. A `404 Not Found` may still traverse the security chain (and carry security headers). **Status alone does not prove which chain ran.**
 
-## 28. Header thiếu chỉ trên response lỗi hoặc redirect
+## 28. Headers Missing Only on Error or Redirect Responses
 
-Khi GET asset thành công có headers nhưng lỗi thì thiếu, cần xác định response được tạo ở đâu:
+When asset GET 200 has headers while errors lack them, find where the response was created:
 
 ~~~text
-GET /assets/app.js          -> 200 từ Spring -> nosniff present
-GET /assets/missing.js      -> 404 từ nginx  -> nosniff absent
-GET /assets/private.js      -> 302 login     -> headers tùy chain
-GET /api/private            -> 401 từ proxy  -> Spring không xử lý
+GET /assets/app.js          -> 200 from Spring -> nosniff present
+GET /assets/missing.js      -> 404 from nginx  -> nosniff absent
+GET /assets/private.js      -> 302 login       -> headers depend on chain
+GET /api/private            -> 401 from proxy  -> Spring never ran
 ~~~
 
-Nếu response 404/500 do servlet container error dispatch hoặc gateway trả trước/ngoài selected chain, header writer của application có thể không được gọi cho response ấy. Ngược lại, một error response do Spring Security entry point tạo **trong chain** có thể vẫn nhận security headers khi writer hoạt động.
+If a 404/500 response comes from servlet container error dispatch or a gateway outside the selected chain, the application's header writer may not run for that response. Conversely, an error response generated by a Spring Security entry point **inside the chain** can still receive security headers if writers are active.
 
-**Hướng sửa:** xác định nguồn lỗi, mapping/dispatch và owner của headers. Không tự thêm header writer mới trong từng exception handler nếu điều đó tạo headers trùng hoặc policy bất nhất.
+**Fix direction:** locate error origin, mapping/dispatch, and header ownership. Do not add custom header writers inside every exception handler if that creates duplicate headers or inconsistent policies.
 
-### Dispatcher types và filter registration
+### Dispatcher Types and Filter Registration
 
-Servlet filters có thể được đăng ký cho những dispatcher types nhất định như `REQUEST`, `ASYNC`, `ERROR`. Nếu `ERROR` dispatch không đi qua chain tương tự, response lỗi có thể thiếu header mà request thường có.
+Servlet filters can be registered for specific dispatcher types such as `REQUEST`, `ASYNC`, and `ERROR`. If `ERROR` dispatch does not traverse the same chain, error responses may lack headers present on normal requests.
 
-Hãy kiểm tra filter registration của ứng dụng **trong phiên bản Spring Boot đang dùng**, thay vì mặc định mọi error dispatch đều qua cùng filter set. Đừng tự thay đổi dispatcher types thiếu kiểm soát: điều đó có thể ảnh hưởng việc security filters chạy lại, error handling và request wrappers.
+Inspect your app's filter registrations **in your exact Spring Boot version**, rather than assuming every error dispatch traverses the same filter set. Never blindly alter dispatcher types: that impacts security filter re-execution, error handling, and request wrappers.
 
-## 29. Spring Boot PathRequest: tiện ích matcher không buộc phải dùng ignoring()
+## 29. Spring Boot PathRequest: A Matcher Helper That Does Not Force ignoring()
 
-Spring Boot cung cấp tiện ích chọn các vị trí static resource phổ biến:
+Spring Boot provides a utility targeting common static resource locations:
 
 ~~~java
 import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
 ~~~
 
-Một cấu hình thường thấy:
+A frequently seen setup:
 
 ~~~java
 @Bean
@@ -1094,9 +1094,9 @@ WebSecurityCustomizer ignoringCommonStaticResources() {
 }
 ~~~
 
-**Điểm dễ bị bỏ qua:** `PathRequest.toStaticResources().atCommonLocations()` chỉ giúp tạo matcher; hành vi **ignore** đến từ `web.ignoring()`. Không phải API PathRequest tự quyết định phải bỏ toàn bộ security filters.
+**Easily missed detail:** `PathRequest.toStaticResources().atCommonLocations()` merely creates a matcher; the **ignore** behavior comes from `web.ignoring()`. The `PathRequest` API itself does not force skipping all security filters.
 
-### Sử dụng matcher đó trong permitAll
+### Using That Matcher with permitAll
 
 ~~~java
 import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
@@ -1116,18 +1116,18 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ở đây matcher static resource được dùng trong **authorization của security chain**, nên request vẫn đi qua chain nếu có matcher phạm vi phù hợp và không bị ignore ở đâu khác. Nếu ứng dụng dùng đường `/assets/**` riêng ngoài những common locations, khai báo thêm matcher rõ ràng.
+Here the static-resource matcher is used in **security chain authorization**, so requests still traverse the chain when scoped properly and not ignored elsewhere. If the app serves `/assets/**` outside common locations, add an explicit matcher for it too.
 
-### Những điểm cần xác minh
+### Points to Verify
 
-- PathRequest này dành cho **Spring Boot Servlet**; không mang nguyên vào WebFlux.
-- “Common locations” phụ thuộc Spring Boot conventions, không bảo đảm bao phủ CDN path hoặc custom resource chain.
-- Resource handler có thể có cache policy riêng, đừng xóa cache optimization khi đổi ignore sang permitAll.
-- Nếu có nhiều chains, matcher cần nằm trong chain thực sự xử lý static resources.
+- This `PathRequest` targets **Spring Boot Servlet**; do not copy it directly into WebFlux.
+- "Common locations" follow Spring Boot conventions and do not cover CDN paths or custom resource chains automatically.
+- The resource handler may have its own cache policy; do not break cache optimizations when switching from ignore to `permitAll`.
+- With multiple chains, place the matcher in the chain that actually handles static resources.
 
-## 30. Kịch bản A — CSS/JS được ignore, HTML có nosniff/CSP
+## 30. Scenario A — CSS/JS Ignored, While HTML Has nosniff/CSP
 
-**Triệu chứng:** scanner phát hiện:
+**Symptom:** a scanner reports:
 
 ~~~text
 GET /dashboard         -> 200, nosniff present, CSP present
@@ -1135,7 +1135,7 @@ GET /css/site.css      -> 200, nosniff missing
 GET /js/app.js         -> 200, nosniff missing
 ~~~
 
-Trong code:
+In code:
 
 ~~~java
 @Bean
@@ -1145,44 +1145,44 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ~~~
 
-**Chẩn đoán có kiểm chứng:**
+**Verified diagnosis:**
 
-1. Xác nhận hai assets thực sự được Spring origin phục vụ, không phải CDN.
-2. Kiểm tra FilterChainProxy logs: asset paths có bị ignore?
-3. So với một path public `permitAll()` vẫn vào chain và nhận nosniff.
-4. Kiểm tra có header writer ở chain đó không; không vội sửa CSP vì thiếu `nosniff`.
+1. Confirm both assets are actually served by Spring origin, not a CDN.
+2. Check `FilterChainProxy` logs: are the asset paths ignored?
+3. Compare against a `permitAll()` public path that still traverses the chain and receives `nosniff`.
+4. Confirm header writers are enabled on that chain; do not rush to edit CSP because `nosniff` is missing.
 
-**Cách sửa:** gỡ ignore cho các path phù hợp; đưa `/css/**` và `/js/**` vào `permitAll()` trong matching chain. Xác minh asset vẫn tải anonymous, đúng MIME type, cache policy và nosniff.
+**How to fix:** remove the ignore rules for those paths; move `/css/**` and `/js/**` into `permitAll()` on the matching chain. Verify assets still load anonymously with proper MIME types, caching policy, and `nosniff`.
 
-**Không chỉ kiểm tra GET 200.** Sau sửa, test rằng trang login vẫn load CSS/JS khi anonymous, và API/admin khác vẫn yêu cầu quyền.
+**Do not check only GET 200.** After fixing, verify the login page still loads CSS/JS anonymously and private API/admin routes still enforce permissions.
 
-## 31. Kịch bản B — API chain và admin chain đều đúng, assets không khớp chain nào
+## 31. Scenario B — API Chain and Admin Chain Are Valid, Assets Match Neither Chain
 
-**Triệu chứng:** không tìm thấy `web.ignoring()`, nhưng file `/assets/app.js` thiếu security headers và backend nhận GET.
+**Symptom:** no `web.ignoring()` exists, yet `/assets/app.js` lacks security headers while the backend logs the GET.
 
-Application có:
+The app defines:
 
 ~~~text
 Chain @Order(1): /api/**
 Chain @Order(2): /admin/**
-Không có chain fallback
+No fallback chain
 ~~~
 
-**Nguyên nhân:** security matcher không bao phủ static resources; authorization của các chain đó chưa từng được đánh giá cho `/assets/**`.
+**Root cause:** security matchers do not cover static resources; authorization rules on those chains were never evaluated for `/assets/**`.
 
-**Cách kiểm tra:** bật chain selection logs và gọi GET assets, kiểm tra beans/`@Order`/`securityMatcher`. Không chỉ tìm `requestMatchers("/assets/**").permitAll()` ở một class bất kỳ — nó có thể nằm trong chain bị giới hạn `/api/**` nên không bao giờ match.
+**How to verify:** enable chain-selection logs while fetching assets, and inspect beans/`@Order`/`securityMatcher`. Do not look only for `requestMatchers("/assets/**").permitAll()` in an arbitrary config class — it may live inside a chain scoped to `/api/**` and never match.
 
-**Sửa:** thêm một chain fallback cho web paths, công khai assets và login, yêu cầu authentication ở các route còn lại. Giữ header writers được bật. Test ít nhất assets, login, API private và admin protected.
+**Fix:** add a fallback chain for web paths, permitting assets and login while requiring authentication for remaining routes. Keep header writers enabled. Test at minimum assets, login, private API, and protected admin routes.
 
-### Tại sao không tạo fallback permitAll toàn bộ?
+### Why Not Create an All-PermitAll Fallback?
 
-Nếu route nghiệp vụ mới chưa được gán vào API/admin chain, `anyRequest().permitAll()` có thể mở nó công khai. Bản sửa đúng nên dùng **default-deny hoặc authenticated fallback phù hợp**, không chỉ làm scanner “hết thiếu header”.
+If a new business route has not yet been assigned to the API or admin chain, `anyRequest().permitAll()` would silently expose it publicly. The right fix uses a **default-deny or authenticated fallback**, rather than just silencing scanner warnings.
 
-## 32. Kịch bản C — WebFlux có securityMatcher chỉ cho API
+## 32. Scenario C — WebFlux Uses securityMatcher Only for the API
 
-**Triệu chứng:** cùng Spring Boot project nhưng chọn WebFlux, JSON API có `X-Content-Type-Options`, còn CSS/JS phục vụ bởi WebFlux resource handler không có.
+**Symptom:** in a WebFlux Spring Boot project, JSON APIs carry `X-Content-Type-Options`, while CSS/JS served by the WebFlux resource handler do not.
 
-Cấu hình:
+Configuration:
 
 ~~~java
 http.securityMatcher(
@@ -1190,131 +1190,131 @@ http.securityMatcher(
 );
 ~~~
 
-Nếu không có `SecurityWebFilterChain` khác bao phủ assets, Reactive `HttpHeaderWriterWebFilter` sẽ không được áp cho paths ấy.
+Without another `SecurityWebFilterChain` covering assets, Reactive `HttpHeaderWriterWebFilter` will not run for those paths.
 
-**Cách sửa:** tạo fallback `SecurityWebFilterChain` công khai resources bằng `pathMatchers(...).permitAll()`, giữ default headers và bảo vệ các routes còn lại. Kiểm thử bằng WebTestClient gắn WebFlux security và browser public path.
+**How to fix:** add a fallback `SecurityWebFilterChain` permitting resources with `pathMatchers(...).permitAll()`, keeping default headers enabled and protecting remaining routes. Verify with WebTestClient wired with WebFlux security and a browser check on the public path.
 
-**Tránh nhầm stack:** việc thêm Servlet `WebSecurityCustomizer` vào ứng dụng WebFlux không phải cách cấu hình security matching cho Reactive WebFilters. Đọc đúng các beans/filters của WebFlux.
+**Avoid stack confusion:** adding Servlet `WebSecurityCustomizer` to a WebFlux app does not configure security matching for Reactive `WebFilter`s. Inspect actual WebFlux beans/filters.
 
-## 33. Kịch bản D — HSTS thiếu vì proxy TLS, không phải assets bị ignore
+## 33. Scenario D — HSTS Missing Due to TLS Proxy, Not Ignored Assets
 
-**Triệu chứng:** scanner ở HTTPS public thấy HSTS thiếu trên một vài paths, nhưng local HTTP origin và MockMvc đều không có HSTS. Developer kết luận ngay security chain bỏ qua assets.
+**Symptom:** a scanner hitting public HTTPS finds HSTS missing on certain paths, while local HTTP origin and MockMvc also lack HSTS. A developer immediately assumes the security chain bypassed assets.
 
-**Điều tra:**
+**Investigation:**
 
-1. HTTPS response public có HSTS trên **HTML** không?
-2. Nguồn HSTS theo thiết kế là Spring hay CDN/edge?
-3. Spring có nhìn request là secure qua forwarded headers đáng tin không?
-4. Assets đi qua Spring hay được CDN trả từ cache?
-5. Một response 301 từ HTTP sang HTTPS có bị nhầm với HTTPS response thực không?
+1. Does public HTTPS return HSTS on **HTML**?
+2. Is Spring or the CDN/edge supposed to issue HSTS by design?
+3. Does Spring see the request as secure via trusted forwarded headers?
+4. Do assets reach Spring, or are they served from CDN cache?
+5. Was a 301 HTTP-to-HTTPS redirect mistaken for a real HTTPS response?
 
-**Hướng sửa:** nếu edge sở hữu HSTS, cấu hình nhất quán trên các HTTPS responses thích hợp của host. Nếu Spring sở hữu, bảo đảm secure request detection qua proxy tin cậy và matching security chain. Test HTTPS public; không ép HSTS trên HTTP upstream bằng header giả do client gửi.
+**Fix direction:** if the edge owns HSTS, configure it consistently across applicable HTTPS responses for that host. If Spring owns it, ensure secure-request detection via trusted proxies and a matching security chain. Test public HTTPS; never force HSTS on an HTTP upstream using client-supplied spoofed headers.
 
-**Không tắt `Secure` cookie, HSTS hoặc CSP để giải quyết một vấn đề route/header.** HSTS là security policy domain-level cần đánh giá subdomain và khả năng triển khai HTTPS đầy đủ.
+**Never disable `Secure` cookies, HSTS, or CSP to work around a routing/header bug.** HSTS is a domain-level security policy requiring subdomain and full-HTTPS readiness review.
 
-## 34. Kịch bản E — CDN phục vụ assets nên Spring headers không xuất hiện
+## 34. Scenario E — CDN Serves Assets So Spring Headers Never Appear
 
-**Triệu chứng:**
+**Symptom:**
 
 ~~~text
 GET /dashboard       -> Spring Boot -> nosniff present
 GET /assets/app.js   -> CDN cache HIT -> nosniff absent
 ~~~
 
-**Phép thử:**
+**Checks:**
 
-- Ghi URL thực, response source và cache hit/miss.
-- So asset origin headers với asset qua CDN.
-- Xem CDN có giữ/drop headers khi cache hay khi dùng stale object không.
-- Nếu static file trên object storage, xác định chính sách metadata/header tại object store/CDN.
-- Test GET lần đầu và lần sau qua public endpoint sau khi đã cập nhật cache đúng.
+- Record the exact URL, response source, and cache hit/miss.
+- Compare asset headers at origin vs. through the CDN.
+- Check whether the CDN preserves/drops headers when caching or serving stale objects.
+- If static files live on object storage, inspect metadata/header policies at the object store/CDN.
+- Test first and subsequent GETs on the public endpoint after proper cache invalidation.
 
-**Sửa đúng tầng:** cấu hình headers tại CDN/static hosting hoặc bảo đảm nó giữ headers phù hợp từ origin. Thay `web.ignoring()` bằng `permitAll()` trong Spring **không thể sửa** một response hoàn toàn không đi qua Spring.
+**Fix the right layer:** configure headers at the CDN/static host or ensure it preserves matching headers from origin. Switching `web.ignoring()` to `permitAll()` in Spring **cannot fix** responses that never reach Spring.
 
-### Cache và khả năng cập nhật security header
+### Caching and Security Header Updates
 
-Một bundle có tên hash được cache lâu có thể tiếp tục được edge phát với header cũ. Khi thay đổi policy, phải có chiến lược versioning/invalidation phù hợp; không tự ghi `Cache-Control: no-store` cho mọi asset để né cache nếu không có lý do bảo mật.
+A long-cached hashed bundle can continue being served by the edge with older headers. When updating policies, use proper versioning/invalidation rather than blindly setting `Cache-Control: no-store` on every asset just to dodge cache without a security reason.
 
-## 35. Kịch bản F — “Thiếu CSP trên JS” thực ra CSP của HTML đã hoạt động
+## 35. Scenario F — "Missing CSP on JS" When HTML CSP Already Protects the Page
 
-**Triệu chứng:** công cụ quét tất cả HTTP responses và đánh dấu “missing Content-Security-Policy” trên `app.js`, `style.css`, images và fonts.
+**Symptom:** a tool scans every HTTP response and flags "missing Content-Security-Policy" on `app.js`, `style.css`, images, and fonts.
 
-**Điều tra kỹ thuật:**
+**Technical investigation:**
 
-1. Xác định CSP của HTML document tải những resources ấy.
-2. Kiểm tra `script-src`, `style-src`, `connect-src`, `img-src`, `font-src` có phù hợp chính sách không.
-3. Xem browser Console và violation reports thực tế.
-4. Kiểm tra header `nosniff`/MIME type riêng trên JavaScript/CSS.
-5. Phân biệt một scanner rule quá rộng với lỗi bảo mật thực.
+1. Check the CSP on the HTML document loading those resources.
+2. Verify `script-src`, `style-src`, `connect-src`, `img-src`, and `font-src` match your policy.
+3. Inspect the browser Console and real violation reports.
+4. Separately check `nosniff` and MIME types on JavaScript/CSS.
+5. Distinguish an overly broad scanner rule from a real security gap.
 
-**Kết luận có thể đúng:** HTML đã có CSP phù hợp; CSP trên một file JS **không phải cách truyền policy script-src cho document**. Vẫn cần xem resource đó có đi qua security chain hay CDN, nhưng không tự coi mọi response thiếu CSP là cùng một lỗi.
+**Potentially valid conclusion:** the HTML already enforces an appropriate CSP; putting CSP on a JS file **is not how `script-src` is delivered to documents**. Still verify whether the asset traverses a security chain or CDN, without treating every CSP-less response as the exact same bug.
 
-### Trường hợp vẫn cần điều tra
+### When Further Investigation Is Still Needed
 
-Nếu một path dưới `/assets/**` lại trả **HTML** (ví dụ SPA fallback, tài liệu HTML, preview page), CSP hoặc framing policy trên response HTML đó có thể quan trọng. **Phân loại theo Content-Type và cách browser sử dụng response**, không chỉ theo đuôi URL.
+If a path under `/assets/**` actually returns **HTML** (such as an SPA fallback, HTML document, or preview page), CSP and framing policies on that HTML response matter. **Classify by `Content-Type` and how the browser uses the response**, not merely by URL prefix.
 
-## 36. Kịch bản G — Public resources tải được nhưng API private bị ignore theo pattern rộng
+## 36. Scenario G — Public Resources Load, Yet Private APIs Were Ignored by a Broad Pattern
 
-**Triệu chứng:** sau khi “sửa” bằng:
+**Symptom:** after "fixing" with:
 
 ~~~java
 return web -> web.ignoring().requestMatchers("/**");
 ~~~
 
-mọi tài nguyên load nhanh hơn, nhưng API private không yêu cầu authentication và security headers cũng biến mất.
+all assets load faster, yet private APIs stop requiring authentication and security headers vanish.
 
-**Đây là một lỗi an ninh nghiêm trọng hơn missing header.** Bypass toàn bộ Spring Security khiến authorization, authentication, CSRF và các security filters khác không bảo vệ endpoints tương ứng.
+**This is a far more severe security flaw than a missing header.** Bypassing all of Spring Security strips authorization, authentication, CSRF, and all other security filters from those endpoints.
 
-**Khắc phục:** bỏ pattern ignore quá rộng, thiết kế security matchers cho đúng public assets và protected APIs, dùng `permitAll()` hẹp và `authenticated()` hoặc `denyAll()` cho routes còn lại. Kiểm thử:
+**Remediation:** remove the overly broad ignore pattern, design security matchers separating public assets from protected APIs, use narrow `permitAll()`, and keep `authenticated()` or `denyAll()` on remaining routes. Test:
 
 ~~~text
 GET /assets/lab.js anonymous    -> 200 + nosniff
-GET /login anonymous            -> 200 theo cấu hình
-GET /api/private anonymous      -> bị từ chối
-POST /api/private không CSRF    -> bị từ chối nếu flow yêu cầu CSRF
-GET /admin/home anonymous       -> bị từ chối
+GET /login anonymous            -> 200 per config
+GET /api/private anonymous      -> rejected
+POST /api/private without CSRF  -> rejected when flow requires CSRF
+GET /admin/home anonymous       -> rejected
 ~~~
 
-HTTP status của các route bị từ chối phụ thuộc form login (302), Basic/Bearer (401) hoặc authorization (403). Không ép tất cả thành 403.
+The status on rejected routes depends on form login (302), Basic/Bearer (401), or authorization (403). Do not force all of them to 403.
 
-## 37. Bảng chẩn đoán nhanh: cái gì thiếu, ở đâu, và vì sao?
+## 37. Quick Diagnostic Table: What Is Missing, Where, and Why?
 
-| Quan sát | Giả thuyết ưu tiên | Phép thử phân biệt |
+| Observation | Priority Hypothesis | Discriminating Test |
 |---|---|---|
-| HTML có nosniff, JS thiếu; cả hai do Spring trả | Assets bị ignore hoặc không match chain | FilterChainProxy logs, WebSecurityCustomizer, fallback chain |
-| Có bean `WebSecurityCustomizer` ignore CSS/JS | Servlet security filters bị bypass cho paths ấy | Bỏ ignore trong test context, dùng permitAll |
-| Không có `web.ignoring()` nhưng assets thiếu headers | Không có matching chain hoặc headers disabled | Xem securityMatcher/@Order/selected chain |
-| Security chain có `permitAll()` nhưng thiếu nosniff | HeaderWriterFilter không chạy, disable hoặc custom writer | Xem selected filters, response origin/public |
-| Chỉ thiếu CSP, các default headers vẫn có | CSP chưa được cấu hình cho đúng HTML chain | Kiểm tra ContentSecurityPolicy config và HTML response |
-| Chỉ thiếu HSTS trên HTTP local | HSTS chỉ áp dụng cho secure response | Test HTTPS public, forwarding và edge policy |
-| Chỉ thiếu HSTS trên HTTPS sau proxy | Scheme detection/edge policy/cache | So HTTPS public, proxy and origin |
-| JS có `Cache-Control: public, immutable` | Có thể là cache policy có chủ ý | Kiểm tra fingerprinted asset vs HTML/token |
-| Chỉ CDN cache HIT thiếu header | CDN giữ/drop header hoặc cached object cũ | So cache hit/miss, public/origin |
-| 404/500 thiếu header, 200 có | Nguồn error response khác | Dispatcher types, gateway error handling |
-| OPTIONS không có ACAO | CORS filter/matcher hoặc Origin không hợp lệ | Preflight logs, CORS policy, path |
-| JavaScript bị CSP chặn, không có asset GET | CSP `script-src`/`connect-src` trên HTML | Browser Console và CSP document |
-| Response có header nhưng browser vẫn chặn script | MIME type sai cùng nosniff, CSP hoặc CORP | Network Content-Type, browser violation |
-| API private trả 200 anonymous sau sửa config | Ignore/matcher quá rộng | Authorization negative regression test |
-| WebFlux API có headers, assets không | Không có fallback SecurityWebFilterChain | Matchers, HttpHeaderWriterWebFilter |
-| Response đã có headers ở Spring nhưng thiếu public | Proxy/CDN rewrite, cache hoặc custom edge | So cùng request origin/public |
+| HTML has `nosniff`, JS lacks it; both served by Spring | Assets ignored or unmatched by any chain | `FilterChainProxy` logs, `WebSecurityCustomizer`, fallback chain |
+| `WebSecurityCustomizer` ignores CSS/JS | Servlet security filters bypassed for those paths | Remove ignore in test context, use `permitAll` |
+| No `web.ignoring()`, yet assets lack headers | No matching chain or headers disabled | Check `securityMatcher`/`@Order`/selected chain |
+| Chain has `permitAll()`, yet `nosniff` missing | `HeaderWriterFilter` skipped, disabled, or custom writer | Inspect selected filters, origin/public responses |
+| Only CSP missing; default headers present | CSP not configured on the HTML chain | Inspect `ContentSecurityPolicy` config and HTML response |
+| HSTS missing only on local HTTP | HSTS applies only to secure responses | Test public HTTPS, forwarding, and edge policy |
+| HSTS missing on HTTPS behind proxy | Scheme detection/edge policy/cache | Compare public HTTPS, proxy, and origin |
+| JS has `Cache-Control: public, immutable` | Likely intentional cache policy | Distinguish fingerprinted assets from HTML/tokens |
+| Only CDN cache HIT lacks header | CDN drops headers or serves stale cached object | Compare cache hit/miss, public/origin |
+| 404/500 lacks header while 200 has it | Different error response source | Dispatcher types, gateway error handling |
+| OPTIONS lacks ACAO | CORS filter/matcher or invalid Origin | Preflight logs, CORS policy, path |
+| JS blocked by CSP, no asset GET occurs | HTML CSP `script-src`/`connect-src` | Browser Console and document CSP |
+| Response has headers yet browser blocks script | Wrong MIME type with `nosniff`, CSP, or CORP | Network `Content-Type`, browser violation |
+| Private API returns 200 anonymously after config edit | Overly broad ignore/matcher | Authorization negative regression tests |
+| WebFlux API has headers, assets do not | Missing fallback `SecurityWebFilterChain` | Matchers, `HttpHeaderWriterWebFilter` |
+| Spring has headers, public path lacks them | Proxy/CDN rewrite, cache, or custom edge | Compare identical request at origin/public |
 
-**Không suy từ một header thiếu rằng toàn bộ security chain đã mất.** Nếu `X-Content-Type-Options`, `Cache-Control` và framing headers đều biến mất trên cùng một path nhưng xuất hiện ở paths khác cùng server, khả năng bypass/chain selection đáng kiểm tra. Nếu chỉ một header thiếu, kiểm tra **điều kiện và cấu hình riêng của header ấy** trước.
+**Do not infer from one missing header that the entire security chain vanished.** If `X-Content-Type-Options`, `Cache-Control`, and framing headers all disappear on one path while appearing on other paths from the same server, suspect a bypass or chain-selection bug. If only one header is missing, check **that header's specific conditions and configuration** first.
 
-## 38. Runbook tám bước: từ request public tới header writer
+## 38. Eight-Step Runbook: From Public Request to Header Writer
 
 ~~~mermaid
 flowchart TD
-    A[Header thiếu trên một tài nguyên] --> B{Response thực do Spring trả?}
-    B -- Không --> C[CDN, static server, object storage, edge headers]
-    B -- Có --> D{Request bị ignore?}
-    D -- Có --> E[Thay ignore hẹp bằng matching chain + permitAll]
-    D -- Không --> F{Có SecurityFilterChain match path?}
-    F -- Không --> G[Thêm hoặc chỉnh fallback chain an toàn]
-    F -- Có --> H{Header writer được bật?}
-    H -- Không --> I[Bật hoặc cấu hình header policy đúng chain]
-    H -- Có --> J{Header có điều kiện hoặc bị ghi đè?}
-    J -- Có --> K[HTTPS, Content-Type, cache, proxy, error path]
-    J -- Không --> L[Kiểm tra custom filters và actual response]
+    A[Header missing on a resource] --> B{Did Spring serve the actual response?}
+    B -- No --> C[CDN, static server, object storage, edge headers]
+    B -- Yes --> D{Was the request ignored?}
+    D -- Yes --> E[Replace narrow ignore with matching chain + permitAll]
+    D -- No --> F{Does a SecurityFilterChain match the path?}
+    F -- No --> G[Add or adjust a safe fallback chain]
+    F -- Yes --> H{Is header writer enabled?}
+    H -- No --> I[Enable or configure header policy on right chain]
+    H -- Yes --> J{Is header conditional or overwritten?}
+    J -- Yes --> K[HTTPS, Content-Type, cache, proxy, error path]
+    J -- No --> L[Inspect custom filters and actual response]
     C --> M[Positive/negative regression tests]
     E --> M
     G --> M
@@ -1323,41 +1323,41 @@ flowchart TD
     L --> M
 ~~~
 
-### Bước 1 — Xác định chính xác header và loại response
+### Step 1 — Identify the Exact Header and Response Type
 
-Chọn một URL thực, GET thực, scheme/host/path, Content-Type, status và security header đang thiếu. Ghi loại tài nguyên: HTML, JS, CSS, JSON, font/image hay redirect/error. **Không đặt mục tiêu “mọi URL có mọi header” khi chưa xét ngữ nghĩa.**
+Pick a real URL, real GET, scheme/host/path, `Content-Type`, status, and the missing security header. Note the resource type: HTML, JS, CSS, JSON, font/image, or redirect/error. **Never aim for "every URL has every header" without checking semantics.**
 
-### Bước 2 — Đọc headers qua public HTTPS
+### Step 2 — Read Headers Over Public HTTPS
 
-Dùng DevTools/curl để xem response cuối cùng. Nếu có CDN, ghi cache hit/miss và response source. HSTS đo trên HTTPS, CSP trên HTML; kiểm tra GET thay vì chỉ HEAD.
+Use DevTools/curl to inspect the final response. If a CDN sits in front, record cache hit/miss and response source. Measure HSTS on HTTPS and CSP on HTML; test with GET rather than HEAD alone.
 
-### Bước 3 — Truy vết nguồn response
+### Step 3 — Trace the Response Source
 
-Đối chiếu edge → proxy → Spring origin qua request ID/timestamp. Nếu response không đi qua Spring, chuyển đến cấu hình server/CDN; không thay Spring `HttpSecurity` để chữa một file do nginx trả.
+Correlate edge → proxy → Spring origin via request ID/timestamp. If the response never hit Spring, move to server/CDN configuration; do not edit Spring `HttpSecurity` to fix a file served by nginx.
 
-### Bước 4 — Kiểm tra ignoring trước
+### Step 4 — Check Ignoring First
 
-Trong Servlet, tìm `WebSecurityCustomizer` và `web.ignoring()` trên đúng path. Đặc biệt chú ý pattern `/**`, `/assets/**`, `PathRequest.toStaticResources().atCommonLocations()`. Không đọc nhầm `permitAll()` là ignore.
+In Servlet, search for `WebSecurityCustomizer` and `web.ignoring()` matching the path. Watch closely for `/**`, `/assets/**`, and `PathRequest.toStaticResources().atCommonLocations()`. Do not mistake `permitAll()` for ignore.
 
-### Bước 5 — Kiểm tra selected chain và order
+### Step 5 — Check Selected Chain and Order
 
-Xem `SecurityFilterChain.securityMatcher`/`@Order` hoặc Reactive `SecurityWebFilterChain` matcher/order. Nếu không có chain phù hợp, thêm fallback an toàn cho resources; nếu chọn nhầm chain, sửa matcher/order thay vì làm tất cả public.
+Inspect `SecurityFilterChain.securityMatcher`/`@Order` or Reactive `SecurityWebFilterChain` matcher/order. If no chain matches, add a secure fallback chain for resources; if the wrong chain matched, fix matcher/order rather than making everything public.
 
-### Bước 6 — Kiểm tra writer và điều kiện của header
+### Step 6 — Check Writers and Header Conditions
 
-Servlet: `HeaderWriterFilter`/`HttpSecurity.headers(...)`. Reactive: `HttpHeaderWriterWebFilter`/`ServerHttpSecurity.headers(...)`. Xác minh có `headers().disable()` hoặc một writer cụ thể bị disable; CSP/Referrer/Permissions có cần bật riêng không; HSTS có secure request không.
+Servlet: `HeaderWriterFilter`/`HttpSecurity.headers(...)`. Reactive: `HttpHeaderWriterWebFilter`/`ServerHttpSecurity.headers(...)`. Check for `headers().disable()` or individually disabled writers; verify whether CSP/Referrer/Permissions must be enabled explicitly; check secure-request detection for HSTS.
 
-### Bước 7 — Đối chiếu caching, error và proxy
+### Step 7 — Compare Caching, Error Paths, and Proxies
 
-Nếu origin có header mà public thiếu, xem edge. Nếu chỉ 404/500 thiếu, xem error response source/dispatcher. Nếu header bị ghi đè bởi cache policy custom, xác định behavior có chủ ý hay không.
+If origin has the header while public lacks it, check the edge. If only 404/500 lacks it, check the error response source/dispatcher. If a custom cache policy overwrote a header, confirm whether that behavior is intentional.
 
-### Bước 8 — Sửa nhỏ nhất và test cả bảo vệ khác
+### Step 8 — Apply Minimal Fix and Test Other Defenses
 
-Thay ignore bằng permitAll hẹp, bổ sung fallback chain hoặc header writer thích hợp. Kiểm thử lại anonymous assets, private API authorization, CSRF của unsafe requests, CSP của HTML, MIME/nosniff của JS, HTTPS HSTS và cache policy.
+Replace ignore with narrow `permitAll`, add a fallback chain, or enable the proper header writer. Re-test anonymous assets, private API authorization, CSRF on unsafe requests, HTML CSP, JS MIME/`nosniff`, HTTPS HSTS, and caching policies.
 
-### Mẫu ghi nhận sự cố không lộ bí mật
+### Redacted Incident Record Template
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Request ID | `req-asset-42` |
 | URL | `GET https://app.example.com/assets/app.hash.js` |
@@ -1366,99 +1366,99 @@ Thay ignore bằng permitAll hẹp, bổ sung fallback chain hoặc header write
 | Expected header | `X-Content-Type-Options: nosniff` |
 | Actual header | `missing` |
 | Security chain | `ignored by /assets/**` |
-| Proposed fix | `permitAll()` trong fallback chain |
-| Regression | Anonymous GET 200 + nosniff; API private vẫn protected |
+| Proposed fix | `permitAll()` in fallback chain |
+| Regression | Anonymous GET 200 + `nosniff`; private API remains protected |
 
-Không ghi session IDs, bearer tokens, CSRF token values, cookie bodies, mật khẩu hoặc phản hồi cá nhân hóa trong ticket.
+Never include session IDs, bearer tokens, CSRF token values, cookie bodies, passwords, or personalized responses in tickets.
 
-## 39. Anti-pattern: sửa thiếu header bằng cách phá bảo vệ
+## 39. Anti-Patterns: Fixing Missing Headers by Breaking Protections
 
-| Cách sửa sai | Nguy cơ | Cách đúng |
+| Wrong Fix | Risk | Right Approach |
 |---|---|---|
-| `web.ignoring("/**")` để tránh authorization | Toàn bộ endpoints bỏ qua Spring Security | Matching chains + permitAll hẹp |
-| Bỏ security matcher để mọi path public | Có thể vô tình lộ API/admin | Fallback authenticated/denyAll, permit chỉ tài nguyên công khai |
-| `headers().disable()` để tắt header “khó chịu” | Mất nhiều headers mặc định cùng lúc | Sửa writer cụ thể, review header policy |
-| Cấu hình CSP tùy tiện trên mọi JS/CSS mà không xem HTML | Không giải quyết CSP của document, có thể gây lỗi | Thiết kế CSP từ HTML và nhu cầu browser |
-| Bắt mọi asset có `Cache-Control: no-store` | Mất tối ưu caching không cần thiết | Cache immutable cho fingerprint assets, no-store cho dữ liệu nhạy cảm |
-| Đòi HSTS trên HTTP origin local | Kiểm thử sai điều kiện secure request | Test HTTPS public/edge |
-| Tự thêm `X-Forwarded-Proto: https` do client gửi | Forwarded-header spoofing | Proxy đáng tin làm sạch và thiết lập header |
-| Chỉ sửa Spring khi CDN trả assets | Thay đổi không đến người dùng | Đặt headers tại CDN/static host |
-| Dùng `permitAll()` toàn API để giữ header | Mở endpoints ngoài ý muốn | Phân quyền API riêng, public assets riêng |
-| Tắt CSRF/CORS vì JS bundle không tải | Chữa sai lớp, giảm bảo vệ | Kiểm tra Content-Type/nosniff/CSP và path |
-| Tắt StrictHttpFirewall vì static URL bị reject | Mở bề mặt URL/path confusion | Sửa path/encoding, review ngoại lệ hẹp |
-| Log toàn Cookie/Authorization để tìm chain | Rò credentials | Chỉ log request ID, chain, presence flags |
-| Chỉ chạy unit test controller rồi khẳng định headers OK | Không có Security filters trong standalone test | MockMvc/WebTestClient integration + public browser |
-| Chỉ kiểm tra 200, bỏ qua 404/500/redirect | Header thiếu trên response path khác | Test success/failure/error routes |
-| Sửa header scanner mà bỏ test authentication | Có thể mở lỗ hổng nghiêm trọng | Regression security positive và negative |
+| `web.ignoring("/**")` to avoid authorization | All endpoints bypass Spring Security | Matching chains + narrow `permitAll` |
+| Dropping security matchers to make every path public | Can accidentally expose APIs/admin | Authenticated/`denyAll` fallback; permit only public resources |
+| `headers().disable()` to turn off an "annoying" header | Drops many default headers at once | Configure specific writers; review header policy |
+| Adding arbitrary CSP onto all JS/CSS without checking HTML | Does not solve document CSP and can cause errors | Design CSP around HTML and browser needs |
+| Forcing `Cache-Control: no-store` on every asset | Loses valid caching optimizations | Immutable cache for fingerprinted assets, `no-store` for sensitive data |
+| Demanding HSTS on a local HTTP origin | Tests the wrong secure-request condition | Test public HTTPS/edge |
+| Trusting client-sent `X-Forwarded-Proto: https` | Forwarded-header spoofing | Trusted proxy strips and sets authoritative headers |
+| Editing Spring only when CDN serves the assets | Changes never reach users | Configure headers on the CDN/static host |
+| Using `permitAll()` on the whole API to keep headers | Exposes endpoints unintentionally | Authorize API separately from public assets |
+| Disabling CSRF/CORS because a JS bundle fails to load | Fixes the wrong layer, reduces protection | Check `Content-Type`/`nosniff`/CSP and paths |
+| Disabling `StrictHttpFirewall` when a static URL fails | Opens URL/path confusion surface | Fix path/encoding; review narrow exceptions |
+| Logging full `Cookie`/`Authorization` to find chains | Leaks credentials | Log only request ID, chain, presence flags |
+| Running standalone controller unit tests to verify headers | No security filters run in standalone setup | MockMvc/WebTestClient integration + public browser |
+| Checking only 200 and ignoring 404/500/redirects | Headers missing on alternate response paths | Test success/failure/error routes |
+| Fixing scanner warnings without testing authentication | Can open critical vulnerabilities | Positive and negative security regression tests |
 
-**Một cấu hình tốt không nhất thiết áp mọi header giống nhau cho HTML, JS, JSON và images.** Nhưng những headers đã được thiết kế có ý nghĩa bảo vệ phải được phát **ở đúng tầng** và **trên đúng responses**, kể cả các public resources.
+**A sound configuration does not necessarily emit identical headers on HTML, JS, JSON, and images.** However, headers designed to provide security must be emitted **at the right layer** and **on the right responses**, including public resources.
 
-## 40. Bài thực hành tổng hợp: tái hiện và khắc phục header bị thiếu
+## 40. Comprehensive Practice Lab: Reproducing and Fixing Missing Headers
 
-**Bối cảnh:** tạo Spring Boot lab với `GET /public/page` trả HTML, `GET /assets/lab.js` trả JavaScript, `GET /api/private` cần authentication, `POST /api/change` cần authentication và CSRF với browser session. Triển khai một phiên bản Servlet, một phiên bản WebFlux và thêm reverse proxy HTTPS trong môi trường staging được kiểm soát.
+**Context:** Build a Spring Boot lab with `GET /public/page` returning HTML, `GET /assets/lab.js` returning JavaScript, `GET /api/private` requiring authentication, and `POST /api/change` requiring authentication and CSRF with browser sessions. Implement a Servlet version and a WebFlux version, and place an HTTPS reverse proxy in a controlled staging setup.
 
-### Bước thực hành
+### Practice Steps
 
-1. **Baseline:** xác minh trang HTML và JS có `X-Content-Type-Options: nosniff` khi đi qua matching security chain; CSP chỉ assert sau khi đã cấu hình trên HTML.
-2. **Servlet negative:** tạo profile test với `WebSecurityCustomizer web.ignoring("/assets/**")`. Gọi GET JS anonymous bằng MockMvc, so headers với `/public/page`. Ghi selected chain.
-3. **Servlet fix:** bỏ ignore, dùng `requestMatchers("/assets/**").permitAll()` trong chain khớp. Test JS vẫn HTTP 200 anonymous và có nosniff.
-4. **Không làm mất bảo vệ:** gọi `/api/private` anonymous, xác nhận vẫn bị authentication yêu cầu; `POST /api/change` thiếu token vẫn bị CSRF từ chối khi flow áp CSRF.
-5. **Multi-chain negative:** chỉ tạo API/admin security chains, bỏ fallback; quan sát GET JS vẫn 200 nhưng thiếu headers từ security chain.
-6. **Multi-chain fix:** thêm fallback chain bảo vệ các paths còn lại; assets và login permitAll, những route khác authenticated theo thiết kế. Test chain order.
-7. **HeaderWriter disabled:** trong một test profile, disable HTTP headers của selected chain; xác nhận khác biệt so với `ignoring()`: authorization/CSRF vẫn có thể hoạt động.
-8. **CSP đúng context:** bật CSP trên HTML, test document response; xem JS bundle có nosniff/MIME đúng mà không yêu cầu nó mang y hệt CSP document.
-9. **HSTS:** đo HTTPS staging public, so HTTP origin. Nếu đi qua proxy, cấu hình forwarded headers đáng tin hoặc HSTS tại edge; không bắt HTTP origin phát HSTS để test xanh.
-10. **Caching:** dùng file `app.hash.js` với policy cache phù hợp, không áp no-store máy móc. So lần lấy từ CDN cache hit và miss.
-11. **Reactive negative:** chỉ khai báo `SecurityWebFilterChain` cho `/api/**`. Dùng WebTestClient đo asset thiếu header do không match chain.
-12. **Reactive fix:** thêm fallback `SecurityWebFilterChain` với `permitAll()` assets. Test WebTestClient thấy nosniff và API vẫn được bảo vệ.
-13. **Browser:** dùng Playwright tải HTML và JS trên HTTPS public; so response headers từ document và asset, kiểm tra browser Console khi MIME/CSP không phù hợp.
-14. **Error route:** tạo 404 từ static server/edge rồi so với error response Spring; xác định header owner cho từng loại response.
-15. **Bàn giao:** lập bảng URL, status, Content-Type, source, selected chain, intended headers, actual headers, nguyên nhân, cách sửa và regression PASS/FAIL.
+1. **Baseline:** verify both HTML and JS include `X-Content-Type-Options: nosniff` when traversing a matching security chain; assert CSP only after configuring it on HTML.
+2. **Servlet negative:** create a test profile with `WebSecurityCustomizer web.ignoring("/assets/**")`. Fetch the JS anonymously with MockMvc, compare headers with `/public/page`, and note the selected chain.
+3. **Servlet fix:** remove ignore and use `requestMatchers("/assets/**").permitAll()` in a matching chain. Verify JS still returns HTTP 200 anonymously with `nosniff`.
+4. **Preserve protections:** call `/api/private` anonymously and confirm authentication is still required; verify `POST /api/change` without a token is still rejected by CSRF when CSRF applies.
+5. **Multi-chain negative:** define only API/admin security chains with no fallback; observe JS GET still returning 200 while missing security-chain headers.
+6. **Multi-chain fix:** add a fallback chain protecting remaining paths; permit assets and login while requiring authentication elsewhere per design. Test chain order.
+7. **HeaderWriter disabled:** in a test profile, disable HTTP headers on the selected chain; confirm how it differs from `ignoring()`: authorization/CSRF can still run.
+8. **Context-appropriate CSP:** enable CSP on HTML and test the document response; verify the JS bundle has `nosniff`/valid MIME without forcing it to mirror document CSP.
+9. **HSTS:** measure public staging HTTPS vs. HTTP origin. Behind a proxy, configure trusted forwarded headers or edge HSTS rather than forcing HTTP origin to emit HSTS to pass tests.
+10. **Caching:** serve `app.hash.js` with an appropriate cache policy instead of mechanically forcing `no-store`. Compare CDN cache hit vs. miss.
+11. **Reactive negative:** declare only a `SecurityWebFilterChain` for `/api/**`. Use WebTestClient to observe the asset missing headers due to matching no chain.
+12. **Reactive fix:** add a fallback `SecurityWebFilterChain` with `permitAll()` for assets. Verify `nosniff` with WebTestClient while keeping the API protected.
+13. **Browser:** use Playwright to load HTML and JS over public HTTPS; compare response headers on document vs. asset and inspect the Console for MIME/CSP errors.
+14. **Error route:** trigger a 404 from the static server/edge and compare against a Spring error response; identify the header owner for each.
+15. **Handover:** compile a table listing URL, status, `Content-Type`, source, selected chain, intended headers, actual headers, root cause, fix, and regression PASS/FAIL.
 
-### Mẫu kết quả kiểm tra
+### Expected Test Results Template
 
-| Tình huống | GET asset public | Security header từ Spring | Đánh giá |
+| Scenario | Public Asset GET | Security Headers from Spring | Assessment |
 |---|---|---|---|
-| Servlet permitAll trong matching chain | 200 | Thường có theo config | Hướng đúng |
-| Servlet web.ignoring | 200 | Không được chain bảo đảm | Cần review nếu header dựa vào Spring |
-| Không matching chain | 200 nếu handler phục vụ | Không có từ các chains khác | Thiếu fallback hoặc sai matcher |
-| Chain match nhưng headers disabled | Có thể 200 | Không có từ disabled writers | Sửa header policy |
-| Reactive fallback với permitAll | 200 | Có thể có default headers | Hướng đúng |
-| CDN tự phục vụ asset | 200 | Spring không tham gia | Edge phải chịu trách nhiệm |
-| HTTPS edge HSTS present | 200 | Có thể không cần Spring sở hữu HSTS | Đo public HTTPS |
-| JS có immutable cache | 200 | nosniff có thể có, cache public | Không nhất thiết phải no-store |
+| Servlet `permitAll` in matching chain | 200 | Usually present per config | Correct approach |
+| Servlet `web.ignoring` | 200 | Not guaranteed by chain | Needs review if headers rely on Spring |
+| No matching chain | 200 if handler serves it | Absent from other chains | Missing fallback or wrong matcher |
+| Chain matches, headers disabled | May be 200 | Absent from disabled writers | Fix header policy |
+| Reactive fallback with `permitAll` | 200 | Can include default headers | Correct approach |
+| CDN serves asset directly | 200 | Spring is not involved | Edge must own headers |
+| HTTPS edge emits HSTS | 200 | Spring may not need to own HSTS | Measure public HTTPS |
+| JS has immutable cache | 200 | `nosniff` can be present; public cache | Does not need `no-store` |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `permitAll()` và `web.ignoring()` không tương đương?
-2. `HeaderWriterFilter` làm gì, và tại sao ignored path không nhận header từ nó?
-3. Khi dùng `PathRequest.toStaticResources().atCommonLocations()`, điều gì mới quyết định ignore hay permitAll?
-4. Vì sao một `SecurityFilterChain` chỉ match `/api/**` không tự áp headers cho `/assets/**`?
-5. Khác biệt giữa `securityMatcher()` và `requestMatchers(...).permitAll()` là gì?
-6. Tại sao fallback `anyRequest().permitAll()` có thể nguy hiểm?
-7. Trường hợp nào `headers().disable()` khác với ignore?
-8. Những headers nào Spring Security thường áp mặc định, header nào phải bật riêng?
-9. Vì sao không nên giả định CSP của HTML phải được copy vào file JS?
-10. Vì sao `X-Content-Type-Options: nosniff` đáng kiểm tra trên JS/CSS?
-11. Tại sao HSTS không xuất hiện trên HTTP origin chưa chắc là lỗi?
-12. Khi proxy terminate TLS, Spring phải tin forwarded headers từ đâu?
-13. Vì sao `Cache-Control: public, immutable` có thể hợp lệ trên file JS có hash?
-14. Những nguồn nào có thể phục vụ asset mà không bao giờ gọi Spring?
-15. Vì sao MockMvc standaloneSetup không đủ chứng minh Spring Security header writers hoạt động?
-16. Test âm tính với ignoring nên được cô lập ở context nào?
-17. Tại sao một WebTestClient mock HTTP không đủ chứng minh HSTS trên HTTPS?
-18. Trong WebFlux, lớp nào chịu trách nhiệm security header writer?
-19. Vì sao WebFlux không dùng `WebSecurityCustomizer` như Servlet?
-20. Nếu CDN cache hit thiếu nosniff nhưng Spring origin có, cần sửa tầng nào?
-21. Vì sao một 304 không nên được đánh giá như response 200 độc lập?
-22. Nếu 404 thiếu headers nhưng 200 có, nên kiểm tra những request paths nào?
-23. Tại sao file JS có HTTP 200 vẫn có thể bị browser chặn vì MIME/CSP?
-24. Khi đổi ignore thành permitAll, kiểm thử nào xác minh API private chưa bị mở?
+1. Why are `permitAll()` and `web.ignoring()` not equivalent?
+2. What does `HeaderWriterFilter` do, and why do ignored paths receive no headers from it?
+3. When using `PathRequest.toStaticResources().atCommonLocations()`, what actually decides between ignoring and `permitAll`?
+4. Why does a `SecurityFilterChain` matching only `/api/**` not automatically apply headers to `/assets/**`?
+5. What is the difference between `securityMatcher()` and `requestMatchers(...).permitAll()`?
+6. Why can an `anyRequest().permitAll()` fallback be dangerous?
+7. How does `headers().disable()` differ from ignoring?
+8. Which headers does Spring Security typically apply by default, and which must be enabled explicitly?
+9. Why should you not assume HTML's CSP must be copied onto JS files?
+10. Why is `X-Content-Type-Options: nosniff` worth checking on JS/CSS?
+11. Why is HSTS absent on an HTTP origin not necessarily a bug?
+12. When a proxy terminates TLS, where must Spring trust forwarded headers from?
+13. Why can `Cache-Control: public, immutable` be valid on hashed JS filenames?
+14. Which components can serve an asset without ever invoking Spring?
+15. Why is MockMvc `standaloneSetup` insufficient to prove Spring Security header writers work?
+16. In what kind of context should negative tests for ignoring be isolated?
+17. Why is a mock HTTP WebTestClient insufficient to prove HSTS on HTTPS?
+18. In WebFlux, which class serves as the security header writer?
+19. Why does WebFlux not use Servlet's `WebSecurityCustomizer`?
+20. If a CDN cache hit lacks `nosniff` while Spring origin has it, which layer needs fixing?
+21. Why should a 304 not be evaluated as if it were a standalone 200 response?
+22. If 404 responses lack headers while 200 responses have them, which request paths should you inspect?
+23. Why can a JS file with HTTP 200 still be blocked by the browser due to MIME/CSP?
+24. When switching from ignore to `permitAll`, which tests verify that private APIs were not opened?
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-**Header bị thiếu trên tài nguyên đã bỏ qua security chain** thường xuất hiện khi cấu hình Servlet dùng `web.ignoring()` cho static resources, hoặc khi request không khớp bất kỳ security chain nào. `permitAll()` là cách **cho phép truy cập công khai mà vẫn đi qua Spring Security filters** nếu chain match. Trên Servlet, kiểm tra `HeaderWriterFilter` và `SecurityFilterChain`; trên Reactive/WebFlux, kiểm tra `HttpHeaderWriterWebFilter` và `SecurityWebFilterChain`.
+**Missing headers on resources that bypassed the security chain** commonly appear when Servlet configurations use `web.ignoring()` for static assets or when requests match no security chain at all. `permitAll()` is the right way to **allow public access while still traversing Spring Security filters** on a matching chain. On Servlet, inspect `HeaderWriterFilter` and `SecurityFilterChain`; on Reactive/WebFlux, inspect `HttpHeaderWriterWebFilter` and `SecurityWebFilterChain`.
 
-Nhưng phải **đánh giá đúng header trên đúng response**: `nosniff` hữu ích cho JS/CSS có MIME type phù hợp; CSP chủ yếu được xác định trên HTML document; HSTS kiểm tra trên HTTPS public; cache policy của fingerprinted static assets có thể khác hoàn toàn HTML/session/CSRF. Một asset do nginx/CDN phục vụ ngoài Spring phải nhận header từ **chính tầng phục vụ nó**, không thể kỳ vọng Spring Security tự tác động lên response ấy.
+Always **evaluate the right header on the right response**: `nosniff` protects JS/CSS alongside accurate MIME types; CSP is primarily evaluated on HTML documents; HSTS is verified over public HTTPS; and caching policies for fingerprinted static assets legitimately differ from HTML/session/CSRF responses. Assets served by nginx/CDN outside Spring must receive headers from **the layer actually serving them**, not from Spring Security.
 
-Quy trình đúng trong `SPRING_SECURITY_HTTP_PROTECTION` là **xác minh nguồn response → kiểm tra ignoring/chain matcher → kiểm tra header writer và điều kiện header → sửa nhỏ nhất → kiểm thử cả security headers lẫn authentication, authorization, CSRF, CORS và bảo vệ session**. Không đánh đổi một bộ security filters lấy việc public resource tải được hoặc một scanner hết cảnh báo.
+The right workflow in `SPRING_SECURITY_HTTP_PROTECTION` is **confirm response source → check ignoring/chain matchers → check header writers and header conditions → apply minimal fix → regression-test security headers alongside authentication, authorization, CSRF, CORS, and session protection**. Never trade away a full security filter stack just to let a public resource load or silence a scanner warning.

@@ -1,47 +1,47 @@
-# Dữ liệu phiên, dữ liệu theo dõi hết hạn và các khóa phụ trợ
+# Session Data, Expiration Tracking Data, and Auxiliary Keys
 
-Spring Session có thể lưu session trong Redis để nhiều instance ứng dụng cùng đọc và cập nhật. Một session không chỉ là một key chứa thuộc tính. Đặc biệt với RedisIndexedSessionRepository, Spring Session còn duy trì các key phụ để theo dõi thời điểm hết hạn, phát sự kiện vòng đời và tra cứu session theo principal.
+Spring Session can store sessions in Redis so multiple application instances can read and update them together. A session is not just a single key holding attributes. Specifically with RedisIndexedSessionRepository, Spring Session also maintains auxiliary keys to track expiration times, publish lifecycle events, and look up sessions by principal.
 
-Hiểu cấu trúc dữ liệu này giúp phân biệt thời điểm session hết hạn về mặt logic với thời điểm Redis xóa key vật lý. Điều đó cũng giúp chẩn đoán các trường hợp session đã hết hạn nhưng hash vẫn còn, index chưa được dọn, hoặc sự kiện hết hạn không được phát như mong đợi.
+Understanding this data structure helps distinguish when a session expires logically from when Redis deletes the physical key. It also helps diagnose cases where a session has expired yet its hash still exists, an index has not been cleaned up, or an expiration event is not emitted as expected.
 
-Bài này tập trung vào ba nhóm dữ liệu: hash lưu nội dung session, các key theo dõi expiration và các cấu trúc phụ trợ như index principal. Các tên key minh họa dựa trên namespace mặc định phổ biến của Spring Session; tên và chi tiết nội bộ có thể thay đổi theo repository, phiên bản và cấu hình. Ứng dụng nên thao tác qua API Spring Session thay vì phụ thuộc trực tiếp vào cấu trúc key nội bộ.
+This lesson focuses on three groups of data: the hash storing session contents, expiration tracking keys, and auxiliary structures such as the principal index. The illustrative key names are based on Spring Session's common default namespace; actual names and internal details can vary by repository, version, and configuration. Applications should operate through the Spring Session API rather than depending directly on internal key structures.
 
-## 1. Một session có thể tương ứng với nhiều key Redis
+## 1. One Session Can Correspond to Multiple Redis Keys
 
-Ở mức ứng dụng, lập trình viên làm việc với HttpSession: tạo session, đọc thuộc tính, cập nhật dữ liệu hoặc invalidate session. Ở tầng Redis, repository chuyển trạng thái đó thành các key và cấu trúc dữ liệu phù hợp.
+At the application level, developers work with HttpSession: creating a session, reading attributes, updating data, or invalidating the session. At the Redis layer, the repository translates that state into appropriate keys and data structures.
 
-Với RedisIndexedSessionRepository, một session có thể liên quan tới:
+With RedisIndexedSessionRepository, a session may involve:
 
-| Nhóm dữ liệu | Key minh họa | Vai trò |
+| Data group | Illustrative key | Role |
 |---|---|---|
-| Hash session | spring:session:sessions:<session-id> | Lưu thời điểm tạo, lần truy cập gần nhất, timeout và các thuộc tính session |
-| Key đánh dấu hết hạn | spring:session:sessions:expires:<session-id> | Có TTL tương ứng thời điểm session hết hạn logic, dùng để kích hoạt xử lý expiration |
-| Set theo phút hết hạn | spring:session:expirations:<minute-bucket> | Gom các key expiration theo khoảng thời gian để tác vụ nền truy cập và hỗ trợ phát notification |
-| Index principal | spring:session:index:... | Ánh xạ principal name hoặc giá trị index khác tới session ID |
-| Kênh sự kiện | spring:session:channel:... | Truyền thông báo vòng đời giữa các instance đang lắng nghe |
+| Session hash | spring:session:sessions:<session-id> | Stores creation time, last access time, timeout, and session attributes |
+| Expiration marker key | spring:session:sessions:expires:<session-id> | Has a TTL matching the logical expiration time, used to trigger expiration processing |
+| Expiration minute bucket set | spring:session:expirations:<minute-bucket> | Groups expiration keys by time interval so background tasks can touch them and help emit notifications |
+| Principal index | spring:session:index:... | Maps a principal name or other indexed value to session IDs |
+| Event channel | spring:session:channel:... | Delivers lifecycle notifications across listening instances |
 
-Tên chính xác của từng key và nội dung bên trong là chi tiết triển khai của repository. Chẳng hạn, tên index có thể chứa tên chỉ mục và giá trị principal; cấu trúc kênh phụ thuộc sự kiện được phát. Không nên tự xây dựng logic ứng dụng dựa trên việc phân tích chuỗi key.
+The exact key names and internal contents are implementation details of the repository. For example, an index key name may include the index name and the principal value; the channel structure depends on the emitted event. Do not build application logic based on parsing key strings.
 
-Điểm quan trọng là hash session và key theo dõi expiration có vòng đời khác nhau. Session có thể đã hết hạn logic trong khi hash vẫn còn tồn tại thêm một khoảng thời gian để Spring Session hoàn tất xử lý sự kiện và dọn các cấu trúc phụ trợ.
+The key point is that the session hash and the expiration tracking key have different lifecycles. A session may already be logically expired while its hash remains for an extra period so Spring Session can finish event processing and clean up auxiliary structures.
 
-## 2. Hash session lưu dữ liệu gì?
+## 2. What Data Does the Session Hash Store?
 
-Hash là nơi lưu trạng thái session. Với namespace mặc định, key thường có dạng:
+The hash is where session state is stored. With the default namespace, the key typically has the form:
 
 ~~~text
 spring:session:sessions:<session-id>
 ~~~
 
-Các trường nội bộ thường bao gồm:
+Internal fields typically include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| creationTime | Thời điểm session được tạo |
-| lastAccessedTime | Thời điểm session được truy cập gần nhất |
-| maxInactiveInterval | Khoảng thời gian không hoạt động tối đa |
-| sessionAttr:<name> | Giá trị của từng thuộc tính session |
+| creationTime | Time when the session was created |
+| lastAccessedTime | Time when the session was last accessed |
+| maxInactiveInterval | Maximum inactive interval |
+| sessionAttr:<name> | Value of each session attribute |
 
-Ví dụ, một session có thể chứa:
+For example, a session might contain:
 
 ~~~text
 creationTime = 2026-11-26T08:00:00Z
@@ -51,100 +51,100 @@ sessionAttr:SPRING_SECURITY_CONTEXT = ...
 sessionAttr:app.activeCartId = ...
 ~~~
 
-Đây là mô tả khái niệm; giá trị thực được tuần tự hóa theo cấu hình repository. Một số thuộc tính có thể là byte array thay vì chuỗi dễ đọc. Không giả định rằng có thể đọc toàn bộ hash bằng mắt hoặc sửa trực tiếp một trường bằng redis-cli.
+This is a conceptual representation; actual values are serialized according to the repository configuration. Some attributes may be byte arrays rather than human-readable strings. Do not assume you can visually read the entire hash or edit a field directly using redis-cli.
 
-Hash có thể chứa SecurityContext, dữ liệu người dùng và trạng thái ứng dụng. Vì vậy, không đưa kết quả HGETALL hoặc nội dung thuộc tính session vào log công khai. Khi kiểm tra production, ưu tiên quan sát metadata, TTL và số lượng key; chỉ đọc giá trị chi tiết trong môi trường kiểm thử được kiểm soát.
+The hash can contain SecurityContext, user data, and application state. Therefore, never print HGETALL output or session attribute contents into public logs. When inspecting production, prioritize observing metadata, TTL, and key counts; only read detailed values in controlled test environments.
 
-## 3. Thời điểm hết hạn logic được tính thế nào?
+## 3. How Is the Logical Expiration Time Calculated?
 
-Spring Session sử dụng thời gian không hoạt động tối đa, thường gọi là maxInactiveInterval. Về khái niệm, thời điểm hết hạn được xác định từ lần truy cập gần nhất cộng với khoảng không hoạt động tối đa:
+Spring Session uses a maximum inactivity duration, commonly called maxInactiveInterval. Conceptually, the expiration time is determined by adding the maximum inactive interval to the last accessed time:
 
 ~~~text
 expirationTime = lastAccessedTime + maxInactiveInterval
 ~~~
 
-Ví dụ:
+For example:
 
-| Giá trị | Thời điểm |
+| Value | Timestamp / Duration |
 |---|---|
 | lastAccessedTime | 10:00:00 |
-| maxInactiveInterval | 30 phút |
+| maxInactiveInterval | 30 minutes |
 | expirationTime | 10:30:00 |
 
-Nếu người dùng tiếp tục gửi request có session hợp lệ lúc 10:20, thời điểm truy cập được cập nhật và expirationTime được tính lại. Khi đó, session có thể tiếp tục hợp lệ đến 10:50.
+If the user sends another valid session request at 10:20, the access time is updated and expirationTime is recalculated. The session can then remain valid until 10:50.
 
-Đây là idle timeout, không phải absolute lifetime. Nếu nghiệp vụ yêu cầu session phải hết hạn sau một khoảng cố định kể từ khi đăng nhập, kể cả khi người dùng vẫn hoạt động, ứng dụng cần bổ sung chính sách absolute timeout riêng. Chỉ đặt maxInactiveInterval không tạo ra giới hạn tuổi tuyệt đối của session.
+This is an idle timeout, not an absolute lifetime. If business requirements dictate that a session must expire after a fixed period since login even while the user remains active, the application must implement a separate absolute timeout policy. Setting maxInactiveInterval alone does not enforce an absolute session age limit.
 
-### TTL được làm mới khi nào?
+### When Is TTL Refreshed?
 
-Trong ứng dụng Servlet, Spring Session filter tải session và cập nhật thời điểm truy cập theo vòng đời request. Khi thay đổi session được lưu xuống repository, repository cập nhật dữ liệu và thời hạn key tương ứng. Chi tiết thời điểm ghi còn chịu ảnh hưởng của FlushMode và SaveMode.
+In a Servlet application, the Spring Session filter loads the session and updates the access time during the request lifecycle. When session changes are saved to the repository, the repository updates the data and corresponding key expirations. Exact write timing is also influenced by FlushMode and SaveMode.
 
-Với cấu hình lưu theo ON_SAVE, thay đổi thường được ghi khi session được lưu ở cuối request. Với IMMEDIATE, repository ghi thay đổi sớm hơn. Dù dùng chế độ nào, ứng dụng không nên suy luận rằng mọi request HTTP đều làm mới mọi session: request có thể không mang session ID, không truy cập session hoặc không được filter xử lý như một request sử dụng session.
+With ON_SAVE mode, changes are usually written when the session is saved at the end of the request. With IMMEDIATE, the repository writes changes earlier. Regardless of mode, applications should not assume every HTTP request refreshes every session: a request may not carry a session ID, may not access the session, or may not be processed by the filter as a session-using request.
 
-Nếu session không còn tồn tại hoặc đã hết hạn, việc gửi lại cookie cũ không khôi phục session. Ứng dụng phải xử lý request như không có session hợp lệ và áp dụng quy trình xác thực phù hợp.
+If a session no longer exists or has expired, resending the old cookie does not restore the session. The application must handle the request as having no valid session and apply the appropriate authentication flow.
 
-## 4. Vì sao cần key đánh dấu hết hạn riêng?
+## 4. Why Is a Separate Expiration Marker Key Needed?
 
-Redis hỗ trợ TTL trên key, nhưng thời điểm một key hết hạn và thời điểm Redis thực sự xóa key không nhất thiết trùng nhau.
+Redis supports TTL on keys, but the time a key expires and the time Redis actually deletes the key do not necessarily match.
 
-Redis sử dụng cả hai cơ chế:
+Redis uses both mechanisms:
 
-- **Passive expiration:** khi một client truy cập key đã quá hạn, Redis phát hiện và loại bỏ key.
-- **Active expiration:** Redis chạy các chu kỳ nền để kiểm tra một phần key có TTL và loại bỏ các key đã hết hạn.
+- **Passive expiration:** when a client accesses an expired key, Redis detects it and removes the key.
+- **Active expiration:** Redis runs background cycles to sample a subset of keys with TTL and remove expired keys.
 
-Vì vậy, key hết TTL có thể vẫn tồn tại vật lý trong một khoảng thời gian trước khi Redis phát hiện và xóa nó. Nếu Spring Session chỉ dựa vào việc hash session biến mất đúng một thời điểm, việc phát sự kiện hết hạn và dọn index sẽ khó kiểm soát.
+As a result, a key whose TTL has elapsed can still physically exist for a while before Redis detects and removes it. If Spring Session relied solely on the session hash disappearing at an exact moment, publishing expiration events and cleaning up indexes would be difficult to control.
 
-RedisIndexedSessionRepository sử dụng key expiration riêng cho mỗi session. Key thường có dạng:
+RedisIndexedSessionRepository uses a separate expiration key per session. The key typically takes the form:
 
 ~~~text
 spring:session:sessions:expires:<session-id>
 ~~~
 
-Key này được đặt TTL tương ứng với thời điểm session hết hạn logic. Khi key expiration hết hạn, Redis có thể phát keyspace notification để Spring Session xử lý sự kiện hết hạn.
+This key is given a TTL matching the session's logical expiration time. When the expiration key expires, Redis can emit a keyspace notification so Spring Session processes the expiration event.
 
-Trong khi đó, hash session chính có thể được giữ lâu hơn thời điểm hết hạn logic, thường thêm khoảng 5 phút trong cơ chế Redis indexed. Khoảng lưu thêm này cho listener cơ hội tải thông tin session cần thiết khi xử lý expiration event và dọn index. Do đó:
+Meanwhile, the main session hash can be kept longer than the logical expiration time, commonly by an extra 5 minutes in the indexed Redis mechanism. This extra retention window gives listeners an opportunity to load the required session information when handling the expiration event and cleaning up indexes. Therefore:
 
-- Hash còn tồn tại không chứng minh session vẫn hợp lệ.
-- TTL của hash có thể dài hơn TTL logic của session.
-- API repository mới là nơi ứng dụng nên dùng để kiểm tra session còn hợp lệ hay không.
+- The hash still existing does not prove the session is still valid.
+- The hash's TTL can be longer than the session's logical TTL.
+- The repository API is what the application must use to determine whether a session is still valid.
 
-Khoảng giữ thêm là chi tiết triển khai, không phải cam kết để ứng dụng lưu thêm dữ liệu hoặc tiếp tục cho phép người dùng sử dụng session.
+The extra retention period is an implementation detail, not a guarantee for the application to store more data or keep allowing users to use the session.
 
-## 5. Set theo phút hỗ trợ theo dõi expiration
+## 5. Minute Sets Support Expiration Tracking
 
-Redis có thể trì hoãn việc phát expiration notification cho tới khi key được truy cập hoặc được chu kỳ active expiration xử lý. Để hỗ trợ việc phát hiện expiration đúng hơn, RedisIndexedSessionRepository còn dùng các set gom key expiration theo khoảng thời gian.
+Redis may delay emitting an expiration notification until a key is accessed or processed by an active expiration cycle. To help detect expirations more reliably, RedisIndexedSessionRepository also uses sets that group expiration keys by time interval.
 
-Key set có dạng minh họa:
+An illustrative set key looks like:
 
 ~~~text
 spring:session:expirations:<minute-bucket>
 ~~~
 
-Set chứa tham chiếu tới những key expiration dự kiến hết hạn trong khoảng phút tương ứng. Tác vụ nền chạy định kỳ có thể đọc set của khoảng thời gian cần xử lý và truy cập các key expiration đó. Nếu key đã quá hạn nhưng chưa được Redis chủ động xử lý, thao tác truy cập có thể khiến Redis nhận ra key hết hạn và phát notification.
+The set holds references to expiration keys expected to expire within that minute bucket. A periodic background task can read the set for the target time window and access those expiration keys. If a key has passed its deadline but has not yet been actively removed by Redis, touching it prompts Redis to recognize the expiration and emit a notification.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart TD
-    A[Session được lưu] --> B[Ghi hash session]
-    B --> C[Tạo key expiration với TTL]
-    C --> D[Thêm key expiration vào set theo phút]
-    D --> E[Đến khoảng thời gian cleanup]
-    E --> F[Tác vụ nền truy cập các key expiration]
-    F --> G{Key đã hết hạn?}
-    G -->|Có| H[Redis phát expiration notification]
-    G -->|Chưa| I[Tiếp tục theo dõi]
-    H --> J[Spring Session xử lý expiration]
-    J --> K[Dọn index và phát sự kiện phù hợp]
+    A[Session is saved] --> B[Write session hash]
+    B --> C[Create expiration key with TTL]
+    C --> D[Add expiration key to minute set]
+    D --> E[Cleanup window arrives]
+    E --> F[Background task touches expiration keys]
+    F --> G{Key expired?}
+    G -->|Yes| H[Redis emits expiration notification]
+    G -->|No| I[Continue tracking]
+    H --> J[Spring Session handles expiration]
+    J --> K[Clean up indexes and publish appropriate event]
 ~~~
 
-Set theo phút là cấu trúc theo dõi phụ trợ. Nó không phải danh sách session còn hoạt động và cũng không thay thế TTL của key expiration. Không dùng set này để hiển thị danh sách người dùng đang đăng nhập.
+The minute set is an auxiliary tracking structure. It is not a list of active sessions, nor does it replace the expiration key's TTL. Do not use this set to display a list of currently logged-in users.
 
-Tác vụ nền và notification có thể chạy trễ so với thời điểm hết hạn dự kiến. Vì vậy, ứng dụng phải kiểm tra hiệu lực session thông qua repository ở mỗi request; không dựa vào thời điểm event để cấp quyền.
+Background tasks and notifications may run later than the expected expiration time. Therefore, the application must verify session validity through the repository on every request; do not rely on event timing to grant access.
 
-## 6. Các index và kênh sự kiện liên quan
+## 6. Related Indexes and Event Channels
 
-Ngoài dữ liệu expiration, RedisIndexedSessionRepository có thể duy trì index principal. Ví dụ, một principal có nhiều session:
+In addition to expiration data, RedisIndexedSessionRepository can maintain a principal index. For example, one principal having multiple sessions:
 
 ~~~text
 principal: linh.nguyen
@@ -153,128 +153,128 @@ principal: linh.nguyen
   -> session-C
 ~~~
 
-Index cho phép gọi findByPrincipalName để tìm các session của người dùng. Khi session bị xóa hoặc hết hạn, repository cần cập nhật index để không giữ liên kết cũ mãi mãi.
+The index enables calling findByPrincipalName to find a user's sessions. When a session is deleted or expires, the repository needs to update the index so stale associations are not kept forever.
 
-Các kênh Redis Pub/Sub hỗ trợ truyền sự kiện vòng đời giữa các instance. Ứng dụng có thể lắng nghe SessionCreatedEvent, SessionDeletedEvent hoặc SessionExpiredEvent để thực hiện tác vụ phụ như cập nhật số liệu hoặc dọn tài nguyên gắn với phiên.
+Redis Pub/Sub channels help deliver lifecycle events across instances. Applications can listen to SessionCreatedEvent, SessionDeletedEvent, or SessionExpiredEvent to perform side tasks such as updating metrics or cleaning up session-bound resources.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Hash session chứa dữ liệu của phiên.
-- Key expiration và set theo phút hỗ trợ nhận biết thời điểm hết hạn.
-- Principal index hỗ trợ tra cứu theo danh tính.
-- Pub/Sub channel truyền thông báo vòng đời.
+- The session hash stores the session's data.
+- The expiration key and minute set help detect expiration timing.
+- The principal index supports lookups by identity.
+- Pub/Sub channels deliver lifecycle notifications.
 
-Không phải repository Redis nào cũng có đầy đủ index và event. RedisSessionRepository đơn giản tập trung vào lưu và tìm session theo ID; RedisIndexedSessionRepository cung cấp khả năng index principal và cơ chế sự kiện liên quan. Hãy xác nhận implementation đang dùng trước khi dựa vào các key phụ này.
+Not every Redis repository includes full indexing and events. The simpler RedisSessionRepository focuses on storing and finding sessions by ID; RedisIndexedSessionRepository provides principal indexing and related event mechanisms. Verify which implementation is in use before relying on these auxiliary keys.
 
-## 7. Cấu hình Redis keyspace notification
+## 7. Configuring Redis Keyspace Notifications
 
-Để Spring Session nhận expiration event từ Redis, Redis cần bật keyspace notification phù hợp. Cấu hình thường dùng cho RedisIndexedSessionRepository là:
+For Spring Session to receive expiration events from Redis, Redis needs appropriate keyspace notifications enabled. A common configuration for RedisIndexedSessionRepository is:
 
 ~~~text
 CONFIG SET notify-keyspace-events Egx
 ~~~
 
-Trong chuỗi cấu hình:
+In this configuration string:
 
-- E bật keyevent notification.
-- g bật các sự kiện generic cần thiết.
-- x bật sự kiện expired.
+- E enables keyevent notifications.
+- g enables required generic events.
+- x enables expired events.
 
-Nếu Redis được quản lý hoặc ứng dụng không có quyền chạy CONFIG, quản trị viên có thể cấu hình notification ở phía Redis. Khi ứng dụng không được phép tự cấu hình Redis, có thể khai báo ConfigureRedisAction.NO_OP theo hướng dẫn Spring Session để bỏ qua thao tác CONFIG lúc khởi động. NO_OP không bật notification; Redis vẫn phải được quản trị viên cấu hình đúng.
+If Redis is managed or the application lacks permission to run CONFIG, an administrator can configure notifications on the Redis side. When the application is not permitted to auto-configure Redis, ConfigureRedisAction.NO_OP can be declared per Spring Session guidance to skip running CONFIG at startup. NO_OP does not enable notifications; Redis must still be configured properly by an administrator.
 
-Không nên thay đổi notify-keyspace-events trên Redis production mà chưa kiểm tra tác động tới các ứng dụng khác. Đây là cấu hình cấp Redis server, có thể ảnh hưởng các subscriber khác. Hãy xác nhận cấu hình thực tế và các quyền ACL liên quan trước khi triển khai.
+Do not change notify-keyspace-events on production Redis without checking the impact on other applications. This is a Redis server-level setting that can affect other subscribers. Verify actual configuration and related ACL permissions before deploying.
 
-### Sự kiện không phải hàng đợi bền vững
+### Events Are Not a Durable Queue
 
-Redis keyspace notification và Pub/Sub có thể mất thông báo khi listener mất kết nối hoặc ứng dụng đang dừng. Không dùng SessionExpiredEvent làm bằng chứng duy nhất để thực hiện giao dịch nghiệp vụ quan trọng, ghi nhận kiểm toán bắt buộc hoặc thu hồi quyền trên một hệ thống khác.
+Redis keyspace notifications and Pub/Sub can drop notifications when a listener disconnects or the application is stopped. Never use SessionExpiredEvent as the sole proof to execute critical business transactions, mandatory audit logging, or permission revocation on another system.
 
-Listener nên ngắn, idempotent và có thể xử lý lặp lại. Nếu nghiệp vụ yêu cầu xử lý chắc chắn, hãy ghi sự kiện vào cơ chế bền vững riêng như transactional outbox hoặc hàng đợi có lưu trữ.
+Listeners should be short, idempotent, and safe to retry. If business logic requires guaranteed processing, record events in a separate durable mechanism such as a transactional outbox or a persistent queue.
 
-## 8. Trình tự lưu, truy cập và hết hạn session
+## 8. Sequence of Saving, Accessing, and Expiring a Session
 
-Có thể mô tả vòng đời một session trong Redis indexed theo các bước:
+A session's lifecycle in indexed Redis can be described in these steps:
 
-1. Request đầu tiên yêu cầu tạo session.
-2. Spring Session tạo session object và repository lưu hash session.
-3. Repository tạo key expiration có TTL theo maxInactiveInterval.
-4. Repository đưa key expiration vào set của minute bucket tương ứng.
-5. Nếu session có principal, repository duy trì index principal.
-6. Request tiếp theo tải session, cập nhật lastAccessedTime và tính lại thời điểm hết hạn.
-7. Khi lưu session, repository cập nhật hash, TTL và dữ liệu theo dõi expiration.
-8. Khi session hết hạn, key expiration có thể phát notification.
-9. Listener xử lý expiration, phát event phù hợp và dọn liên kết index.
-10. Hash session chính được Redis dọn sau thời hạn lưu thêm.
+1. The initial request asks to create a session.
+2. Spring Session creates the session object and the repository saves the session hash.
+3. The repository creates an expiration key with a TTL based on maxInactiveInterval.
+4. The repository adds the expiration key to the corresponding minute bucket set.
+5. If the session has a principal, the repository maintains the principal index.
+6. A subsequent request loads the session, updates lastAccessedTime, and recalculates the expiration time.
+7. When saving the session, the repository updates the hash, TTL, and expiration tracking data.
+8. When the session expires, the expiration key can emit a notification.
+9. The listener handles the expiration, publishes the appropriate event, and cleans up index links.
+10. The main session hash is cleaned up by Redis after the extra retention period.
 
-Đây là mô hình khái niệm. Thứ tự lệnh Redis, transaction/pipeline và thời điểm lưu chính xác phụ thuộc phiên bản repository. Ứng dụng không nên dựa vào thứ tự thao tác nội bộ để xây dựng logic nghiệp vụ.
+This is a conceptual model. Exact Redis command ordering, transactions/pipelines, and save timing depend on the repository version. Applications should not rely on internal operation ordering to build business logic.
 
-## 9. Quan sát TTL và key trong Redis
+## 9. Inspecting TTL and Keys in Redis
 
-Có thể dùng redis-cli để quan sát metadata trong môi trường kiểm thử hoặc khi vận hành có kiểm soát.
+You can use redis-cli to inspect metadata in a test environment or during controlled operations.
 
-Liệt kê key theo namespace bằng SCAN:
+List keys by namespace using SCAN:
 
 ~~~bash
 redis-cli --scan --pattern 'spring:session:sessions:*'
 ~~~
 
-Tìm key expiration:
+Find expiration keys:
 
 ~~~bash
 redis-cli --scan --pattern 'spring:session:sessions:expires:*'
 ~~~
 
-Kiểm tra TTL của một key đã biết:
+Check the TTL of a known key:
 
 ~~~bash
 redis-cli PTTL 'spring:session:sessions:expires:<session-id>'
 ~~~
 
-PTTL trả thời gian còn lại tính bằng millisecond. Các kết quả đặc biệt thường gặp:
+PTTL returns remaining time in milliseconds. Common special return values:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| Số dương | Số millisecond còn lại trước khi key hết hạn |
-| -1 | Key tồn tại nhưng không có expiration |
-| -2 | Key không tồn tại |
+| Positive number | Milliseconds remaining before the key expires |
+| -1 | The key exists but has no expiration |
+| -2 | The key does not exist |
 
-Đừng so sánh TTL của hash session với TTL key expiration rồi kết luận repository sai. Hash có thể được giữ thêm để phục vụ xử lý expiration; marker mới thể hiện thời điểm hết hạn logic gần nhất trong cơ chế indexed.
+Do not compare the session hash TTL against the expiration key TTL and conclude the repository is broken. The hash may be kept longer to support expiration handling; the marker reflects the nearest logical expiration time in the indexed mechanism.
 
-Tránh chạy KEYS trên keyspace production lớn. KEYS có thể chặn Redis trong lúc quét. SCAN phù hợp hơn cho thao tác quan sát từng phần, nhưng vẫn cần giới hạn tần suất và xử lý cursor đúng cách.
+Avoid running KEYS on a large production keyspace. KEYS can block Redis while scanning. SCAN is more appropriate for partial inspection, though you still need to rate-limit it and handle cursors properly.
 
-Không dùng HGETALL để in toàn bộ hash session production. Hash có thể chứa SecurityContext hoặc thông tin cá nhân. Nếu cần kiểm tra, hãy dùng môi trường thử nghiệm với dữ liệu giả hoặc chỉ quan sát TYPE, TTL và số lượng key.
+Do not use HGETALL to print entire production session hashes. Hashes may contain SecurityContext or personal information. If inspection is necessary, use a test environment with synthetic data or only check TYPE, TTL, and key counts.
 
-## 10. Chẩn đoán các tình huống expiration
+## 10. Diagnosing Expiration Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Session không còn được dùng nhưng hash vẫn tồn tại | Hash được giữ thêm sau thời điểm hết hạn logic | Kiểm tra key expiration và gọi findById qua repository |
-| Session hết hạn nhưng event không đến | Keyspace notification chưa bật, listener mất kết nối hoặc event bị bỏ lỡ | Kiểm tra notify-keyspace-events, subscription và log listener |
-| Principal index còn ID cũ | Cleanup chưa hoàn tất hoặc notification bị mất | Kiểm tra session bằng repository; xác minh cấu hình notification và index |
-| Session hết hạn sớm | TTL bị refresh sai, request không đi qua cùng repository hoặc Redis eviction | So sánh lastAccessedTime, maxInactiveInterval và eviction metrics |
-| Một instance thấy session, instance khác không thấy | Namespace, Redis endpoint hoặc serializer khác nhau | So sánh cấu hình runtime giữa các node |
-| Key phụ tăng bất thường | Cleanup không hoạt động, session tạo quá nhiều hoặc TTL chưa được áp dụng | Theo dõi số lượng key theo prefix và kiểm tra tác vụ nền |
-| Event đến trễ | Redis expiration không đảm bảo đúng thời điểm từng millisecond | Kiểm tra TTL, notification và lịch cleanup; không dựa event để cấp quyền |
+| Session can no longer be used but hash still exists | Hash is retained past logical expiration time | Check the expiration key and call findById through the repository |
+| Session expired but event did not arrive | Keyspace notifications not enabled, listener disconnected, or event missed | Check notify-keyspace-events, subscriptions, and listener logs |
+| Principal index still holds old IDs | Cleanup has not completed or notification was lost | Verify sessions via the repository; check notification and index configuration |
+| Session expires prematurely | TTL refreshed improperly, request not routed through same repository, or Redis eviction | Compare lastAccessedTime, maxInactiveInterval, and eviction metrics |
+| One instance sees the session, another does not | Different namespace, Redis endpoint, or serializer | Compare runtime configuration across nodes |
+| Auxiliary keys grow abnormally | Cleanup not running, too many sessions created, or TTL not applied | Track key counts by prefix and inspect background tasks |
+| Events arrive late | Redis expiration does not guarantee millisecond-exact timing | Check TTL, notifications, and cleanup schedule; do not rely on events for access control |
 
-Khi điều tra, cần xác định repository có thực sự trả session hợp lệ hay không. Nếu findById trả null, request phải được xem như không có session hợp lệ, kể cả khi hash vật lý vẫn còn trong Redis. Nếu Redis timeout hoặc lỗi kết nối, đó là lỗi hạ tầng chứ không phải session hết hạn.
+When investigating, determine whether the repository actually returns a valid session. If findById returns null, the request must be treated as having no valid session, even if the physical hash still exists in Redis. If Redis times out or fails to connect, that is an infrastructure failure rather than session expiration.
 
-## 11. Kiểm thử dữ liệu phiên và key expiration
+## 11. Testing Session Data and Expiration Keys
 
-Một bộ integration test nên xác nhận cả session logic lẫn cấu trúc expiration.
+An integration test suite should verify both session logic and expiration structures.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test case | How to run | Expected result |
 |---|---|---|
-| Tạo session | Lưu session qua repository | Hash session được tạo |
-| Đặt timeout ngắn | Cấu hình maxInactiveInterval ngắn trong test | Repository coi session hết hạn sau khoảng không hoạt động |
-| Làm mới session | Truy cập session trước khi hết hạn | lastAccessedTime và thời điểm hết hạn được cập nhật |
-| Không hoạt động | Không gửi request quá timeout | findById không trả session hợp lệ |
-| Kiểm tra key expiration | Quan sát marker trong Redis test | Marker có TTL phù hợp với expiration logic |
-| Kiểm tra hash giữ thêm | So sánh TTL hash với marker | Hash có thể tồn tại lâu hơn thời điểm hết hạn logic |
-| Principal index | Tạo session có principal | findByPrincipalName trả đúng session |
-| Xóa chủ động | Gọi deleteById | Session bị xóa và index được cập nhật |
-| Expiration event | Bật keyspace notification và lắng nghe event | Listener nhận sự kiện hết hạn theo cơ chế repository |
-| Redis mất kết nối | Ngắt kết nối trong test tích hợp | Lỗi hạ tầng được nhận diện riêng |
+| Session creation | Save a session through the repository | Session hash is created |
+| Short timeout | Configure a short maxInactiveInterval in test | Repository treats session as expired after the inactivity period |
+| Session refresh | Access session before expiration | lastAccessedTime and expiration time are updated |
+| Inactivity | Send no requests past timeout | findById does not return a valid session |
+| Check expiration key | Inspect the marker in test Redis | Marker has a TTL matching logical expiration |
+| Check retained hash | Compare hash TTL with marker | Hash may persist longer than logical expiration |
+| Principal index | Create session with a principal | findByPrincipalName returns the right session |
+| Explicit deletion | Call deleteById | Session is deleted and index is updated |
+| Expiration event | Enable keyspace notifications and listen for events | Listener receives expiration event per repository mechanism |
+| Redis disconnection | Disconnect in integration test | Infrastructure failure is identified separately |
 
-Ví dụ kiểm thử API repository:
+Repository API test example:
 
 ~~~java
 Session session = repository.createSession();
@@ -285,50 +285,50 @@ String id = session.getId();
 
 assertThat(repository.findById(id)).isNotNull();
 
-// Chờ hết hạn bằng polling có giới hạn trong integration test.
+// Wait for expiration with bounded polling in an integration test.
 await().atMost(Duration.ofSeconds(5))
        .untilAsserted(() ->
            assertThat(repository.findById(id)).isNull()
        );
 ~~~
 
-Ví dụ này cần một repository và Redis test environment đã cấu hình. Không dùng sleep cố định dài trong unit test; polling với timeout giúp test ổn định hơn. Tùy API và phiên bản, kiểu generic của Session có thể khác, nhưng nguyên tắc là kiểm tra hiệu lực qua repository chứ không chỉ nhìn key có còn trong Redis hay không.
+This example requires a configured repository and Redis test environment. Do not use long fixed sleeps in unit tests; bounded polling makes tests more reliable. Depending on the API and version, the Session generic type may differ, but the principle is to check validity through the repository rather than merely checking whether a key still exists in Redis.
 
-Để kiểm tra event, đăng ký listener test nhận SessionExpiredEvent, bật notification trong Redis test container và chờ event với thời hạn hữu hạn. Không dùng một event listener mock làm bằng chứng rằng Redis production đã bật notification đúng.
+To test events, register a test listener for SessionExpiredEvent, enable notifications in the Redis test container, and wait for the event with a finite timeout. Do not use a mocked event listener as proof that production Redis has notifications properly enabled.
 
-## 12. Những điều không nên làm với key nội bộ
+## 12. What Not to Do with Internal Keys
 
-Các key session và expiration là cấu trúc do repository quản lý. Tránh:
+Session and expiration keys are structures managed by the repository. Avoid:
 
-- Tự tạo key có tiền tố spring:session rồi mong Spring Session coi đó là session hợp lệ.
-- Xóa key expiration hoặc set theo phút để ép event xảy ra.
-- Sửa TTL trực tiếp trên hash session mà không cập nhật marker và index liên quan.
-- Xóa index principal trực tiếp bằng SREM hoặc DEL khi chưa hiểu toàn bộ vòng đời.
-- Dùng KEYS * để quét production.
-- Dùng FLUSHDB hoặc FLUSHALL để dọn session của một ứng dụng.
-- Dựa vào sự kiện Pub/Sub để bảo đảm một hành động nghiệp vụ được thực hiện đúng một lần.
-- Dựa vào hash còn tồn tại để cho phép request tiếp tục dùng session.
+- Manually creating keys prefixed with spring:session and expecting Spring Session to treat them as valid sessions.
+- Deleting the expiration key or minute set to force an event to fire.
+- Editing the TTL directly on the session hash without updating the related marker and index.
+- Removing principal index entries directly with SREM or DEL without understanding the full lifecycle.
+- Using KEYS * to scan production.
+- Using FLUSHDB or FLUSHALL to clean up one application's sessions.
+- Relying on Pub/Sub events to guarantee a business action executes exactly once.
+- Relying on a surviving hash to allow requests to keep using a session.
 
-Nếu cần thu hồi một session, dùng SessionRepository.deleteById hoặc cơ chế logout phù hợp. Nếu cần thu hồi theo principal, dùng FindByIndexNameSessionRepository khi repository hỗ trợ. API giúp repository cập nhật các key và index liên quan theo logic nội bộ.
+If you need to revoke a session, use SessionRepository.deleteById or the appropriate logout mechanism. If you need to revoke by principal, use FindByIndexNameSessionRepository when supported by the repository. The API ensures the repository updates related keys and indexes according to internal logic.
 
-## 13. Checklist vận hành expiration
+## 13. Expiration Operations Checklist
 
-Trước khi triển khai Spring Session Redis lên production, hãy xác nhận:
+Before deploying Spring Session Redis to production, confirm:
 
-- Namespace được đặt riêng cho ứng dụng và môi trường; mọi instance cùng ứng dụng dùng một namespace.
-- maxInactiveInterval phù hợp với chính sách đăng nhập.
-- Cookie timeout và server-side timeout được thiết kế riêng nhưng nhất quán.
-- Hiểu hash session và key expiration có vòng đời khác nhau.
-- Redis keyspace notification được bật nếu repository indexed cần event expiration.
-- Tác vụ nền và listener có thể kết nối tới Redis, và log lỗi được theo dõi.
-- ACL cho phép key pattern, command và Pub/Sub channel cần thiết.
-- Không phụ thuộc event expiration cho giao dịch nghiệp vụ bền vững.
-- Có metric về số session, lookup miss, key phụ, TTL, Redis memory và lỗi listener.
-- Integration test xác nhận session hết hạn logic, index được dọn và event hoạt động trên topology tương tự production.
+- The namespace is isolated per application and environment; all instances of the same application share one namespace.
+- maxInactiveInterval aligns with the login policy.
+- Cookie timeout and server-side timeout are designed separately yet consistently.
+- You understand that the session hash and expiration key have different lifecycles.
+- Redis keyspace notifications are enabled if the indexed repository requires expiration events.
+- Background tasks and listeners can connect to Redis, and error logs are monitored.
+- ACLs permit required key patterns, commands, and Pub/Sub channels.
+- Durable business transactions do not depend on expiration events.
+- Metrics exist for session counts, lookup misses, auxiliary keys, TTL, Redis memory, and listener errors.
+- Integration tests confirm logical session expiration, index cleanup, and working events on a production-like topology.
 
-Khi đọc dữ liệu Redis, hãy nhớ ba lớp: hash session chứa trạng thái, expiration marker và bucket theo phút giúp theo dõi thời điểm hết hạn, còn index và channel hỗ trợ tra cứu cùng thông báo vòng đời. Redis có thể giữ một số key vật lý thêm sau khi session hết hạn logic; điều đó là một phần của cơ chế xử lý expiration. Ứng dụng cần dựa vào repository để xác định session hợp lệ, đồng thời vận hành notification và cleanup đúng cách để các cấu trúc phụ trợ không bị tồn đọng.
+When inspecting Redis data, keep the three layers in mind: the session hash holds state, the expiration marker and minute buckets track expiration timing, and indexes and channels support lookups and lifecycle notifications. Redis may retain some physical keys after a session logically expires; that is part of expiration processing. Applications should rely on the repository to determine valid sessions while operating notifications and cleanup properly so auxiliary structures do not accumulate.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [RedisIndexedSessionRepository Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/data/redis/RedisIndexedSessionRepository.html)
@@ -336,4 +336,3 @@ Khi đọc dữ liệu Redis, hãy nhớ ba lớp: hash session chứa trạng t
 - [Redis — EXPIRE command](https://redis.io/docs/latest/commands/expire/)
 - [Redis — Keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/)
 - [Redis — PTTL command](https://redis.io/docs/latest/commands/pttl/)
-

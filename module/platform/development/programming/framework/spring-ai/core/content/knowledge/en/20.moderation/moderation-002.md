@@ -1,66 +1,66 @@
-# Gửi nội dung kiểm tra qua tích hợp Moderation
+# Sending Content for Moderation Checks
 
-Trong ứng dụng Spring AI, model chat có thể tạo văn bản hữu ích nhưng cũng có thể nhận hoặc sinh nội dung vi phạm chính sách sản phẩm. Một lớp kiểm duyệt giúp ứng dụng đánh giá nội dung trước khi đưa vào model hoặc trước khi hiển thị kết quả cho người dùng. Spring AI cung cấp abstraction `ModerationModel` để gửi nội dung tới dịch vụ moderation của provider và nhận kết quả qua `ModerationResponse`.
+In a Spring AI application, a chat model can generate helpful text, but it can also receive or generate content that violates product policies. A moderation layer helps the application evaluate content before passing it to a model or displaying results to users. Spring AI provides the `ModerationModel` abstraction to send content to a provider's moderation service and receive results via `ModerationResponse`.
 
-Moderation là một tín hiệu hỗ trợ quyết định của ứng dụng. Kết quả flagged, category hoặc score không tự thay thế quy tắc nghiệp vụ, kiểm tra quyền, kiểm duyệt thủ công hay cơ chế an toàn khác. Ứng dụng cần định nghĩa rõ nội dung nào được phép, nội dung nào cần xem xét và nội dung nào phải từ chối; đồng thời xử lý trường hợp provider lỗi hoặc không trả kết quả.
+Moderation is a signal that supports application decisions. Flagged status, categories, or scores do not by themselves replace business rules, permission checks, manual moderation, or other safety mechanisms. The application needs to clearly define which content is allowed, which needs review, and which must be rejected, while also handling cases where the provider fails or returns no result.
 
-Bài học này tập trung vào cách gửi nội dung qua tích hợp Moderation trong Spring AI, đọc response, đưa kết quả vào luồng xử lý nội dung và vận hành việc kiểm duyệt an toàn.
+This lesson focuses on how to send content through Spring AI's Moderation integration, read responses, integrate results into content processing flows, and operate moderation safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ModerationModel` trong Spring AI.
-- Tạo `ModerationPrompt` và gửi nội dung cần kiểm tra tới model.
-- Đọc `ModerationResponse`, `ModerationResult` và trạng thái flagged.
-- Hiểu ý nghĩa và giới hạn của category, score do provider trả về.
-- Đặt moderation ở đầu vào, đầu ra và các điểm tích hợp phù hợp.
-- Ánh xạ kết quả moderation sang quyết định nghiệp vụ có kiểm soát.
-- Xử lý lỗi, timeout, rate limit và trường hợp không có moderation result.
-- Bảo vệ dữ liệu gửi tới provider và kiểm thử luồng moderation.
+- Explain the role of `ModerationModel` in Spring AI.
+- Create a `ModerationPrompt` and send content to the model for checking.
+- Read `ModerationResponse`, `ModerationResult`, and flagged status.
+- Understand the meaning and limitations of categories and scores returned by providers.
+- Place moderation at input, output, and other appropriate integration points.
+- Map moderation results to controlled business decisions.
+- Handle errors, timeouts, rate limits, and missing moderation results.
+- Protect data sent to providers and test moderation flows.
 
-## 1. Moderation trong kiến trúc Spring AI
+## 1. Moderation in the Spring AI Architecture
 
-`ModerationModel` là abstraction dành cho tác vụ đánh giá nội dung theo các nhóm chính sách được provider hỗ trợ. Ứng dụng gửi `ModerationPrompt`, nhận `ModerationResponse` rồi đọc kết quả moderation. Provider adapter chịu trách nhiệm chuyển đổi request/response theo API của dịch vụ moderation cụ thể.
+`ModerationModel` is the abstraction for evaluating content against policy categories supported by a provider. The application sends a `ModerationPrompt`, receives a `ModerationResponse`, and reads the moderation results. The provider adapter is responsible for converting requests and responses according to the specific moderation service API.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart TD
-    A[Nội dung cần kiểm tra] --> B[ModerationPrompt]
+    A[Content to check] --> B[ModerationPrompt]
     B --> C[ModerationModel]
     C --> D[Provider adapter]
     D --> E[Moderation API]
     E --> F[ModerationResponse]
     F --> G[ModerationResult]
-    G --> H[Đọc flagged / category / score]
-    H --> I[Policy của ứng dụng]
-    I --> J[Cho phép / Từ chối / Chuyển xem xét]
+    G --> H[Read flagged / category / score]
+    H --> I[Application policy]
+    I --> J[Allow / Reject / Route to review]
 ```
 
-Các thành phần thường gặp:
+Common components:
 
-- **`ModerationModel`**: giao diện gọi dịch vụ moderation.
-- **`ModerationPrompt`**: request chứa nội dung cần đánh giá và options nếu được hỗ trợ.
-- **`ModerationResponse`**: response tổng thể từ moderation model.
-- **`ModerationResult`**: kết quả của lần đánh giá.
-- **Moderation output**: dữ liệu như trạng thái flagged và thông tin category/score mà adapter/provider cung cấp.
+- **`ModerationModel`**: interface for calling the moderation service.
+- **`ModerationPrompt`**: request containing the content to evaluate and options if supported.
+- **`ModerationResponse`**: overall response from the moderation model.
+- **`ModerationResult`**: result of the evaluation.
+- **Moderation output**: data such as flagged status and category/score details provided by the adapter/provider.
 
-API chi tiết và số liệu được trả về phụ thuộc phiên bản Spring AI, provider starter và endpoint moderation. Không phải mọi provider có cùng danh mục category hoặc cùng cách tính score.
+Exact API details and returned metrics depend on the Spring AI version, provider starter, and moderation endpoint. Not every provider has the same category list or the same scoring method.
 
-### Moderation khác gì với ChatModel?
+### How does Moderation differ from ChatModel?
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| `ChatModel` | Sinh phản hồi hoặc nội dung hội thoại | Trả lời câu hỏi của người dùng |
-| `ModerationModel` | Đánh giá nội dung theo chính sách moderation | Kiểm tra văn bản có thuộc nhóm nội dung bị gắn cờ không |
-| Logic policy của ứng dụng | Chuyển kết quả model thành hành động nghiệp vụ | Cho phép, từ chối hoặc chuyển nhân viên xem xét |
+| `ChatModel` | Generate responses or conversational content | Answer user questions |
+| `ModerationModel` | Evaluate content against moderation policies | Check whether text falls into flagged content categories |
+| Application policy logic | Translate model results into business actions | Allow, reject, or route to staff for review |
 
-Không dùng một prompt chat thông thường để thay thế moderation endpoint nếu ứng dụng cần một tín hiệu kiểm duyệt chuyên biệt. Cũng không coi moderation model là bộ xác thực quyền truy cập hoặc bộ phát hiện mọi loại nội dung độc hại.
+Do not use an ordinary chat prompt to replace a moderation endpoint when the application needs a dedicated moderation signal. Likewise, do not treat a moderation model as an access control validator or a detector for every kind of malicious content.
 
-## 2. Cấu hình và inject `ModerationModel`
+## 2. Configuring and Injecting `ModerationModel`
 
-Nếu provider starter đang dùng có hỗ trợ moderation và cấu hình hợp lệ, Spring AI có thể cung cấp bean `ModerationModel`. Ứng dụng inject bean qua constructor:
+If the provider starter in use supports moderation and is validly configured, Spring AI can provide a `ModerationModel` bean. The application injects the bean via constructor injection:
 
 ```java
 @Service
@@ -73,41 +73,41 @@ public class ContentModerationService {
 }
 ```
 
-Đây là ví dụ cấu trúc service. Dependency và cấu hình cụ thể phụ thuộc provider. API key, endpoint, project/organization và model moderation cần được cấu hình theo hướng dẫn của starter, thường thông qua application properties, biến môi trường hoặc secret manager.
+This is a service structure example. Specific dependencies and configuration depend on the provider. API keys, endpoints, project/organization IDs, and moderation models must be configured according to the starter's documentation, typically via application properties, environment variables, or a secret manager.
 
-Không ghi API key trong source code, prompt hoặc log. Nếu ứng dụng có nhiều moderation provider/model, dùng `@Qualifier` hoặc cấu hình bean rõ ràng để chọn đúng adapter. Không dựa vào thứ tự khởi tạo bean.
+Do not hardcode API keys in source code, prompts, or logs. If the application has multiple moderation providers/models, use `@Qualifier` or explicit bean configuration to select the right adapter. Do not rely on bean initialization order.
 
-### Kiểm tra khả năng hỗ trợ của provider
+### Checking Provider Capabilities
 
-Trước khi chọn provider, xác minh:
+Before choosing a provider, verify:
 
-- Có endpoint moderation riêng hay không.
-- Loại input được hỗ trợ: văn bản, ảnh hoặc nội dung đa phương thức.
-- Danh mục category và ý nghĩa từng category.
-- Có trả trạng thái tổng flagged hay chỉ trả category/score.
-- Có trả score chi tiết và score được định nghĩa theo thang nào.
-- Giới hạn kích thước input, batch, rate limit và timeout.
-- Khu vực xử lý dữ liệu, retention và chính sách sử dụng dữ liệu.
+- Whether a dedicated moderation endpoint exists.
+- Supported input types: text, images, or multimodal content.
+- Category list and the meaning of each category.
+- Whether an overall flagged status is returned or only categories/scores.
+- Whether detailed scores are returned and what scale they use.
+- Input size limits, batching, rate limits, and timeouts.
+- Data processing regions, retention, and data usage policies.
 
-Không giả định `ModerationModel` của mọi provider hỗ trợ cùng loại nội dung. Ví dụ, moderation text không đồng nghĩa endpoint có thể nhận ảnh hoặc video. Nếu provider không hỗ trợ media qua abstraction đang dùng, cần chọn adapter/API phù hợp hoặc một dịch vụ kiểm duyệt chuyên biệt khác.
+Do not assume every provider's `ModerationModel` supports the same content types. For example, text moderation does not mean the endpoint accepts images or video. If the provider does not support media through the abstraction in use, choose an appropriate adapter/API or a separate specialized moderation service.
 
-## 3. Tạo `ModerationPrompt` và gửi nội dung
+## 3. Creating `ModerationPrompt` and Sending Content
 
-Với trường hợp văn bản, có thể tạo `ModerationPrompt` từ nội dung cần kiểm tra rồi gọi `ModerationModel`:
+For text cases, you can create a `ModerationPrompt` from the content to check and call `ModerationModel`:
 
 ```java
 ModerationPrompt prompt = new ModerationPrompt(
-    "Nội dung cần kiểm tra theo chính sách của ứng dụng."
+    "Content to check against the application's policy."
 );
 
 ModerationResponse response = moderationModel.call(prompt);
 ```
 
-Đây là luồng API moderation cơ bản của Spring AI. Constructor, options và kiểu content có thể khác theo phiên bản; hãy đối chiếu dependency và adapter đang cài đặt. Nội dung gửi đi cần được giới hạn kích thước và loại bỏ thông tin không cần thiết trước khi gọi.
+This is the basic Spring AI moderation API flow. Constructors, options, and content types may vary by version; verify against the installed dependency and adapter. Outbound content should be size-limited and stripped of unnecessary data before calling.
 
-### Đóng gói lời gọi trong một service
+### Wrapping the Call in a Service
 
-Một service có thể cung cấp hợp đồng ứng dụng đơn giản:
+A service can expose a simple application contract:
 
 ```java
 public enum ModerationDecision {
@@ -122,7 +122,7 @@ public record ModerationCheckResult(
 ) {}
 ```
 
-Sau đó gọi model và chuyển kết quả:
+Then call the model and map the result:
 
 ```java
 @Service
@@ -156,101 +156,101 @@ public class ContentModerationService {
 }
 ```
 
-Ví dụ minh họa API phổ biến `ModerationModel.call(ModerationPrompt)` và trạng thái `isFlagged()` trên moderation output. Tên exception và kiểu dữ liệu `ModerationCheckResult` do ứng dụng định nghĩa. Hãy kiểm tra null theo cấu trúc response của phiên bản đang dùng; không giả định mọi adapter luôn trả đủ mọi trường.
+This example illustrates the common `ModerationModel.call(ModerationPrompt)` API and the `isFlagged()` status on moderation output. The exception name and `ModerationCheckResult` type are application-defined. Check for nulls according to the response structure of your Spring AI version; do not assume every adapter always populates every field.
 
-Trong ví dụ, flagged được chuyển thành `REVIEW` để minh họa một policy thận trọng. Sản phẩm thực tế có thể dùng `BLOCK` cho một số category hoặc ngưỡng đã được xác định, và có thể cho phép một số nội dung không bị gắn cờ. Quyết định phải đến từ policy đã review, không chỉ từ một câu lệnh trong prompt.
+In this example, flagged is mapped to `REVIEW` to illustrate a cautious policy. A real product may use `BLOCK` for certain defined categories or thresholds, and may allow some unflagged content. Decisions must come from a reviewed policy, not just a single statement in a prompt.
 
-## 4. Đọc kết quả moderation
+## 4. Reading Moderation Results
 
-### Trạng thái flagged
+### Flagged Status
 
-Một kết quả moderation có thể cho biết nội dung có bị gắn cờ hay không. `isFlagged()` là tín hiệu tổng quát hữu ích để bắt đầu xử lý:
+A moderation result can indicate whether the content was flagged. `isFlagged()` is a useful high-level signal to start processing:
 
-- `false`: provider không gắn cờ nội dung theo tiêu chí và model đang dùng.
-- `true`: ít nhất một nhóm nội dung đã bị gắn cờ theo tiêu chí của provider.
+- `false`: the provider did not flag the content under the active criteria and model.
+- `true`: at least one content category was flagged under the provider's criteria.
 
-`false` không chứng minh nội dung an toàn trong mọi ngữ cảnh. Nội dung có thể vi phạm quy tắc sản phẩm riêng, chứa dữ liệu cá nhân, lừa đảo hoặc prompt injection mà moderation endpoint không đánh giá. `true` cũng không tự xác định hành động cuối cùng; ứng dụng có thể cần xem category, score, ngữ cảnh và policy.
+`false` does not prove content is safe in every context. Content may violate product-specific rules, contain personal data, phishing, or prompt injection that the moderation endpoint does not evaluate. `true` also does not automatically determine the final action; the application may need to inspect categories, scores, context, and policy.
 
-### Category và category score
+### Categories and Category Scores
 
-Provider có thể trả danh sách category hoặc điểm số cho từng category. Tên category thường liên quan tới các nhóm như quấy rối, thù ghét, bạo lực, nội dung tình dục hoặc tự gây hại, nhưng danh sách thực tế phụ thuộc provider và phiên bản.
+Providers may return a list of categories or per-category scores. Category names typically relate to groups such as harassment, hate, violence, sexual content, or self-harm, though the actual list depends on the provider and version.
 
-Category cho biết loại nội dung mà provider nhận diện. Category score là tín hiệu định lượng do provider định nghĩa; không nên mặc định score là xác suất đã được hiệu chuẩn hoặc so sánh trực tiếp giữa các provider/model.
+Categories indicate the types of content the provider detected. Category scores are quantitative signals defined by the provider; do not assume scores are calibrated probabilities or directly comparable across providers/models.
 
-Khi đọc category/score:
+When reading categories/scores:
 
-- Kiểm tra schema và tên category được adapter trả về.
-- Giữ nguyên ý nghĩa score theo tài liệu provider.
-- Không dùng cùng threshold cho mọi category nếu provider/policy không quy định như vậy.
-- Không cộng hoặc trung bình score khác category để tạo một điểm tổng không có ý nghĩa.
-- Ghi nhận phiên bản model/policy khi cần phân tích thay đổi.
+- Inspect the schema and category names returned by the adapter.
+- Preserve score semantics as documented by the provider.
+- Do not apply the same threshold to every category unless the provider/policy specifies doing so.
+- Do not sum or average scores across different categories to produce a meaningless composite score.
+- Record model/policy versions when analyzing changes over time.
 
-### Dùng category để quyết định
+### Using Categories to Decide
 
-Ứng dụng có thể ánh xạ kết quả thành các mức:
+An application can map results to action levels:
 
-| Kết quả đã đánh giá | Hành động có thể áp dụng |
+| Evaluated result | Possible action |
 |---|---|
-| Không flagged và không vi phạm policy riêng | Cho phép tiếp tục |
-| Flagged ở category bị cấm rõ ràng | Từ chối hoặc chặn hiển thị |
-| Flagged nhưng ngữ cảnh cần đánh giá thêm | Chuyển kiểm duyệt thủ công |
-| Thiếu category/score hoặc response không đầy đủ | Xử lý theo chính sách lỗi và mức rủi ro |
+| Not flagged and no violation of custom policy | Allow to proceed |
+| Flagged in a strictly prohibited category | Reject or block display |
+| Flagged but context requires further evaluation | Route to manual moderation |
+| Missing categories/scores or incomplete response | Handle according to error policy and risk level |
 
-Không nên biến một score thành quyết định pháp lý hoặc kết luận về một cá nhân. Moderation chỉ đánh giá nội dung được gửi, trong phạm vi khả năng của dịch vụ.
+Do not turn a score into a legal judgment or a conclusion about an individual. Moderation only evaluates the submitted content within the service's capabilities.
 
-## 5. Đặt moderation ở đầu vào và đầu ra
+## 5. Placing Moderation at Input and Output
 
-Moderation có thể được gọi tại nhiều điểm trong vòng đời nội dung.
+Moderation can be invoked at multiple points in the content lifecycle.
 
-### Kiểm tra nội dung đầu vào
+### Checking Input Content
 
-Trước khi gửi nội dung người dùng tới `ChatModel`, ứng dụng có thể kiểm tra nội dung đó:
+Before sending user content to `ChatModel`, the application can check it:
 
 ```mermaid
 flowchart TD
-    A[User request] --> B[Xác thực người dùng và quyền]
-    B --> C[Kiểm tra kích thước và định dạng]
+    A[User request] --> B[Authenticate user and permissions]
+    B --> C[Check size and format]
     C --> D[ModerationModel]
     D --> E{Policy decision}
     E -->|ALLOW| F[ChatModel / RAG / Tool flow]
-    E -->|BLOCK| G[Từ chối request]
-    E -->|REVIEW| H[Hàng đợi kiểm duyệt]
+    E -->|BLOCK| G[Reject request]
+    E -->|REVIEW| H[Moderation queue]
 ```
 
-Luồng này giúp hạn chế nội dung không phù hợp đi sâu vào các bước tốn chi phí như RAG hoặc generation. Tuy nhiên, xác thực và phân quyền phải diễn ra độc lập. Moderation không thay thế việc kiểm tra người dùng có quyền truy cập dữ liệu hay không.
+This flow helps prevent inappropriate content from reaching expensive downstream steps such as RAG or generation. However, authentication and authorization must happen independently. Moderation does not replace checking whether a user has permission to access data.
 
-### Kiểm tra nội dung đầu ra
+### Checking Output Content
 
-Sau khi `ChatModel` tạo phản hồi, ứng dụng có thể gửi nội dung đó qua moderation trước khi hiển thị hoặc lưu:
+After `ChatModel` generates a response, the application can send that content through moderation before displaying or storing it:
 
 ```mermaid
 flowchart TD
-    A[Prompt đã được chấp nhận] --> B[ChatModel]
+    A[Accepted prompt] --> B[ChatModel]
     B --> C[Assistant response]
     C --> D[ModerationModel]
     D --> E{Policy decision}
-    E -->|ALLOW| F[Hiển thị / lưu kết quả]
-    E -->|BLOCK| G[Không phân phối nội dung]
-    E -->|REVIEW| H[Chuyển xem xét]
+    E -->|ALLOW| F[Display / save result]
+    E -->|BLOCK| G[Do not distribute content]
+    E -->|REVIEW| H[Route for review]
 ```
 
-Kiểm tra đầu ra hữu ích khi sản phẩm cần một lớp đánh giá trước khi phân phối. Nó làm tăng latency và chi phí, nên cần cân nhắc theo mức rủi ro và yêu cầu sản phẩm. Với streaming, cần xác định rõ có buffer toàn bộ nội dung để moderation trước khi phát hay kiểm tra theo chunk; kiểm tra từng chunk riêng lẻ có thể bỏ sót ngữ cảnh giữa các chunk.
+Output checks are useful when a product needs an evaluation layer before distribution. They increase latency and cost, so weigh them against risk level and product requirements. With streaming, decide clearly whether to buffer the entire content for moderation before emitting or check by chunk; checking individual chunks in isolation can miss cross-chunk context.
 
-### Kiểm tra nội dung từ RAG và tool
+### Checking Content from RAG and Tools
 
-Kết quả truy xuất hoặc tool có thể chứa văn bản do bên ngoài cung cấp. Moderation có thể là một lớp đánh giá bổ sung trước khi đưa nội dung đó vào model hoặc hiển thị. Nhưng moderation không thay thế:
+Retrieval or tool results can contain externally supplied text. Moderation can serve as an additional evaluation layer before feeding that content to a model or displaying it. However, moderation does not replace:
 
-- Kiểm tra quyền truy cập tài liệu.
-- Kiểm tra nguồn dữ liệu và độ tin cậy.
-- Phòng chống prompt injection.
-- Xác thực tool arguments và kết quả tool.
-- Kiểm tra tính đúng đắn của dữ liệu nghiệp vụ.
+- Document access permission checks.
+- Data source and trustworthiness checks.
+- Prompt injection defenses.
+- Validation of tool arguments and tool outputs.
+- Business data correctness checks.
 
-## 6. Thiết kế policy quyết định
+## 6. Designing Decision Policies
 
-Moderation provider trả tín hiệu; ứng dụng quyết định cách sử dụng. Không nên để controller tự diễn giải các category rải rác hoặc mỗi endpoint áp một ngưỡng khác nhau.
+The moderation provider returns signals; the application decides how to use them. Avoid scattering category interpretation across controllers or applying different thresholds per endpoint.
 
-Có thể tạo một policy service riêng:
+You can create a dedicated policy service:
 
 ```java
 public interface ModerationPolicy {
@@ -258,158 +258,158 @@ public interface ModerationPolicy {
 }
 ```
 
-Policy nên xác định:
+The policy should define:
 
-- Category nào bị cấm trong sản phẩm.
-- Category nào cần review thủ công.
-- Có sử dụng score threshold không và threshold được hiệu chuẩn ra sao.
-- Hành vi khi thiếu score hoặc provider không hỗ trợ category.
-- Khác biệt giữa nội dung do người dùng gửi và nội dung model sinh.
-- Cách phản hồi cho người dùng mà không tiết lộ chi tiết nội bộ nhạy cảm.
-- Cách lưu audit record và thời hạn giữ dữ liệu.
+- Which categories are prohibited in the product.
+- Which categories require manual review.
+- Whether score thresholds are used and how they are calibrated.
+- Behavior when scores are missing or the provider does not support a category.
+- Differences between user-submitted content and model-generated content.
+- How to respond to users without exposing sensitive internal details.
+- How audit records are stored and data retention periods.
 
-### Tránh policy chỉ dựa trên `flagged`
+### Avoiding Policies Based Only on `flagged`
 
-`flagged` phù hợp cho một quyết định tổng quát nhưng có thể quá thô cho sản phẩm. Một ứng dụng có thể cần chặn một nhóm category, review nhóm khác và cho phép nội dung trong bối cảnh giáo dục hoặc hỗ trợ phù hợp theo policy. Không tự suy ra ngoại lệ từ model; ngoại lệ cần được quy định rõ và kiểm thử.
+`flagged` works for a coarse decision but may be too blunt for a product. An application might need to block one set of categories, review another, and permit content in educational or support contexts per policy. Do not infer exceptions from the model; exceptions must be explicitly specified and tested.
 
-### Không tự đặt ngưỡng score tùy tiện
+### Avoiding Arbitrary Score Thresholds
 
-Score threshold cần dựa trên định nghĩa của provider, tập dữ liệu đánh giá và mức rủi ro. Threshold quá thấp có thể chặn nhiều nội dung hợp lệ; quá cao có thể bỏ sót nội dung cần review. Nếu thay model hoặc provider, cần đánh giá lại threshold vì score có thể không tương đương.
+Score thresholds should be grounded in the provider's documentation, an evaluation dataset, and risk levels. A threshold set too low may block legitimate content; too high may miss content needing review. If you change models or providers, re-evaluate thresholds because scores may not be equivalent.
 
-## 7. Xử lý lỗi moderation
+## 7. Handling Moderation Errors
 
-Lời gọi moderation có thể thất bại vì:
+A moderation call can fail due to:
 
-- API key thiếu hoặc không hợp lệ.
-- Model/endpoint không được cấp quyền.
-- Rate limit hoặc quota.
-- Timeout hoặc lỗi mạng.
-- Nội dung vượt giới hạn kích thước.
-- Provider không hỗ trợ loại input/options.
-- Response rỗng hoặc metadata không đầy đủ.
+- Missing or invalid API key.
+- Unauthorized model/endpoint.
+- Rate limits or quotas.
+- Timeouts or network errors.
+- Content exceeding size limits.
+- Provider not supporting the input type/options.
+- Empty response or incomplete metadata.
 
-Không coi lỗi moderation là kết quả `ALLOW`. Nếu không có response, ứng dụng chưa biết nội dung có vượt policy hay không.
+Do not treat a moderation error as an `ALLOW` result. Without a response, the application does not know whether the content complies with policy.
 
-### Fail-open và fail-closed
+### Fail-open and Fail-closed
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
-| Chiến lược | Khi moderation lỗi | Phù hợp khi |
+| Strategy | When moderation fails | Appropriate when |
 |---|---|---|
-| Fail-open | Cho luồng tiếp tục | Tác vụ rủi ro thấp, có kiểm soát khác và ưu tiên availability |
-| Fail-closed | Chặn hoặc tạm dừng luồng | Tác vụ rủi ro cao hoặc yêu cầu policy bắt buộc |
-| Defer/review | Đưa vào trạng thái chờ kiểm tra | Có hàng đợi hoặc quy trình review thủ công |
+| Fail-open | Allow the flow to continue | Low-risk tasks with other controls where availability is prioritized |
+| Fail-closed | Block or pause the flow | High-risk tasks or mandatory policy requirements |
+| Defer/review | Put into a pending check state | A queue or manual review workflow exists |
 
-Không có lựa chọn duy nhất cho mọi sản phẩm. Hãy quyết định theo tác vụ, loại nội dung và tác động nếu bỏ sót moderation. Nếu fail-open, ghi nhận rõ trạng thái moderation unavailable và áp dụng các lớp kiểm soát khác. Nếu fail-closed, cung cấp thông báo phù hợp và cơ chế retry/review để người dùng không bị mắc kẹt vô thời hạn.
+There is no single choice for every product. Decide based on task, content type, and the impact of skipping moderation. If failing open, clearly record that moderation was unavailable and apply compensating controls. If failing closed, provide an appropriate message and a retry/review mechanism so users are not stuck indefinitely.
 
-### Retry có giới hạn
+### Bounded Retries
 
-Chỉ retry lỗi tạm thời như một số lỗi mạng hoặc rate limit theo hướng dẫn provider. Dùng exponential backoff, jitter và giới hạn số lần. Không retry liên tục lỗi xác thực, model không tồn tại hoặc input không hợp lệ.
+Only retry transient errors such as certain network failures or rate limits according to provider guidance. Use exponential backoff, jitter, and a maximum attempt limit. Do not repeatedly retry authentication errors, nonexistent models, or invalid input.
 
-Đặt một nơi chịu trách nhiệm retry để tránh HTTP client, wrapper và use case cùng retry rồi nhân số request. Moderation có thể được gọi nhiều lần nếu ứng dụng retry, vì vậy cần theo dõi request ID và chi phí.
+Assign retry responsibility to a single layer so the HTTP client, wrapper, and use case do not all retry and multiply requests. Moderation may be called multiple times when the application retries, so track request IDs and costs.
 
-## 8. Bảo vệ dữ liệu khi gửi moderation
+## 8. Protecting Data Sent to Moderation
 
-Nội dung moderation thường là văn bản người dùng hoặc nội dung model sinh, có thể chứa dữ liệu cá nhân, bí mật hoặc thông tin nhạy cảm. Trước khi gửi tới provider:
+Moderated content is often user text or model-generated text, which may contain personal data, secrets, or sensitive information. Before sending to a provider:
 
-- Chỉ gửi phần nội dung cần kiểm tra.
-- Loại bỏ metadata không liên quan.
-- Không gửi API key, access token hoặc thông tin bí mật của hệ thống.
-- Áp dụng quy tắc giảm thiểu/che dữ liệu nếu tác vụ không cần định danh.
-- Kiểm tra chính sách xử lý dữ liệu và khu vực lưu trữ của provider.
-- Không ghi nguyên văn nội dung moderation vào log mặc định.
-- Giới hạn kích thước input và quyền truy cập audit record.
+- Send only the content that needs checking.
+- Strip unrelated metadata.
+- Never send API keys, access tokens, or system secrets.
+- Apply data minimization/masking rules if the task does not require identifiers.
+- Check the provider's data handling policy and storage regions.
+- Do not log verbatim moderated content in default logs.
+- Enforce input size limits and access controls on audit records.
 
-Nếu ứng dụng xử lý hội thoại dài, có thể cần xác định rõ kiểm tra từng message hay toàn bộ đoạn hội thoại. Kiểm tra từng message giúp giới hạn kích thước, nhưng một số nội dung chỉ có thể hiểu đúng khi có ngữ cảnh. Kiểm tra cả hội thoại có thể làm tăng lượng dữ liệu gửi đi và chi phí. Hãy chọn theo yêu cầu sản phẩm và giới hạn provider.
+If the application handles long conversations, define clearly whether to check individual messages or the entire conversation. Checking message-by-message limits payload size, but some content can only be understood accurately in context. Checking the full conversation increases data shared and cost. Choose based on product requirements and provider limits.
 
-## 9. Moderation với streaming
+## 9. Moderation with Streaming
 
-Streaming tạo ra nội dung theo từng phần. Nếu ứng dụng phát ngay mỗi chunk cho client, phần nội dung đã phát không thể thu hồi khi moderation cuối cùng đánh dấu toàn bộ câu trả lời.
+Streaming produces content incrementally. If the application immediately pushes every chunk to the client, emitted content cannot be retracted if a later chunk causes the overall response to be flagged.
 
-Có hai cách tổ chức thường gặp:
+Two common patterns:
 
-1. **Moderate trước khi phát**: thu thập nội dung hoàn chỉnh, gửi moderation rồi mới phân phối. Cách này giảm nguy cơ phát nội dung chưa được kiểm tra nhưng làm mất lợi ích hiển thị tức thì và cần buffer toàn bộ output.
-2. **Moderate theo từng phần**: kiểm tra chunk hoặc cửa sổ nội dung trước khi phát. Cách này giảm độ trễ trong một số thiết kế nhưng có thể bỏ sót ngữ cảnh xuyên chunk; cần buffer có giới hạn và chính sách xử lý chunk cuối.
+1. **Moderate before emitting**: collect the complete content, send it to moderation, and only then distribute it. This reduces the risk of emitting unchecked content, at the cost of losing immediate display and requiring full output buffering.
+2. **Moderate incrementally**: check chunks or a sliding content window before emitting. This reduces latency in some designs but can miss cross-chunk context; it requires bounded buffering and a policy for handling the final chunk.
 
-Không nên tuyên bố streaming đã được moderation đầy đủ nếu chỉ kiểm tra chunk độc lập mà không đánh giá ngữ cảnh tích lũy. Với nội dung rủi ro cao, cân nhắc không phát trực tiếp trước khi hoàn tất bước moderation.
+Do not claim streaming is fully moderated if you only check independent chunks without evaluating accumulated context. For high-risk content, consider not streaming directly until moderation completes.
 
-## 10. Kiểm thử tích hợp Moderation
+## 10. Testing Moderation Integration
 
-### Unit test cho service
+### Unit Tests for the Service
 
-Mock `ModerationModel` để kiểm tra:
+Mock `ModerationModel` to verify:
 
-- Nội dung rỗng bị từ chối trước khi gọi provider.
-- Prompt chứa đúng nội dung đã chuẩn hóa.
-- Response flagged được ánh xạ đúng.
-- Response không flagged được xử lý theo policy.
-- Response null hoặc thiếu result không bị coi là allow.
-- Exception provider được chuyển thành lỗi ứng dụng.
-- Retry chỉ áp dụng cho lỗi tạm thời và có giới hạn.
+- Blank content is rejected before calling the provider.
+- The prompt contains the properly normalized content.
+- Flagged responses are mapped accurately.
+- Unflagged responses are handled according to policy.
+- Null responses or missing results are not treated as allow.
+- Provider exceptions are translated into application errors.
+- Retries apply only to transient errors and are bounded.
 
-### Kiểm thử policy
+### Policy Testing
 
-Dùng response mẫu để kiểm tra từng category/score và quyết định tương ứng. Bao gồm trường hợp flagged nhưng cần review, category không được biết, score thiếu và model/provider version thay đổi.
+Use sample responses to test each category/score and its corresponding decision. Include cases that are flagged yet require review, unknown categories, missing scores, and model/provider version changes.
 
-### Integration test với provider
+### Integration Tests with the Provider
 
-Dùng credential test, input tổng hợp và tập nội dung đã được phê duyệt. Xác nhận bean được cấu hình, request được gửi và response được ánh xạ đúng. Không gửi dữ liệu production nhạy cảm vào test. Kết quả moderation có thể thay đổi theo model/version; nên kiểm tra cấu trúc response và hành vi tổng quát thay vì phụ thuộc một score tuyệt đối bất biến.
+Use test credentials, synthetic inputs, and an approved content set. Confirm that beans are configured, requests are sent, and responses are mapped properly. Do not send sensitive production data in tests. Moderation results can change across models/versions; assert response structure and overall behavior rather than relying on an immutable exact score.
 
-### Kiểm thử lỗi và vận hành
+### Error and Operational Testing
 
-- API key sai hoặc thiếu.
-- Timeout, rate limit và quota.
-- Input quá dài hoặc loại media không hỗ trợ.
-- Provider trả response thiếu trường.
-- Fail-open, fail-closed và defer/review theo policy.
-- Log không chứa raw content hoặc secret.
-- Metric phân biệt `ALLOWED`, `FLAGGED`, `REVIEW`, `UNAVAILABLE`.
+- Missing or invalid API key.
+- Timeouts, rate limits, and quotas.
+- Oversized inputs or unsupported media types.
+- Provider responses missing fields.
+- Fail-open, fail-closed, and defer/review per policy.
+- Logs do not contain raw content or secrets.
+- Metrics distinguish `ALLOWED`, `FLAGGED`, `REVIEW`, and `UNAVAILABLE`.
 
-## 11. Quan sát và audit
+## 11. Observability and Auditing
 
-Nên theo dõi các thông tin có ích cho vận hành:
+Useful operational signals to track:
 
-- Số request moderation theo provider/model và loại tác vụ.
-- Tỷ lệ flagged và phân bố category nếu được phép lưu.
-- Tỷ lệ lỗi, timeout, rate limit và response thiếu.
-- Latency p50/p95/p99.
-- Tỷ lệ quyết định allow/block/review/unavailable.
-- Số lần retry và số request bị chuyển review thủ công.
-- Phiên bản policy và model moderation.
+- Moderation request count by provider/model and task type.
+- Flagged rate and category distribution where storage is permitted.
+- Error, timeout, rate limit, and missing-response rates.
+- p50/p95/p99 latency.
+- Allow/block/review/unavailable decision rates.
+- Retry counts and requests routed to manual review.
+- Policy and moderation model versions.
 
-Không dùng raw content, user ID hoặc request ID làm nhãn metric có cardinality cao. Định danh cụ thể có thể được ghi trong log/trace có kiểm soát. Nếu cần audit, lưu kết quả tối thiểu như decision, category cần thiết, policy version, timestamp và reference tới nội dung theo quyền truy cập. Không lưu nguyên văn nội dung vô thời hạn nếu không có cơ sở nghiệp vụ.
+Do not use raw content, user IDs, or request IDs as high-cardinality metric labels. Specific identifiers can be recorded in controlled logs/traces. When auditing is needed, store minimal results such as decision, required categories, policy version, timestamp, and an access-controlled reference to the content. Do not retain verbatim content indefinitely without a business basis.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Coi `flagged=false` là nội dung an toàn tuyệt đối | Bỏ qua policy riêng và rủi ro ngoài phạm vi model | Kết hợp policy ứng dụng và kiểm soát khác |
-| Coi moderation lỗi là `ALLOW` | Nội dung chưa được kiểm tra vẫn đi tiếp | Xử lý unavailable theo fail-open/closed/review đã chọn |
-| Dùng một threshold cho mọi provider | Score không cùng thang hoặc ngữ nghĩa | Hiệu chuẩn theo provider/model và tập đánh giá |
-| Dùng moderation thay xác thực/phân quyền | Người dùng vẫn có thể truy cập dữ liệu trái phép | Kiểm tra quyền ở backend |
-| Gửi toàn bộ hội thoại không cần thiết | Tăng dữ liệu chia sẻ, latency và chi phí | Chọn phạm vi nội dung tối thiểu |
-| Phát stream trước khi moderation xong nhưng coi là đã kiểm duyệt | Nội dung có thể đã đến client trước khi bị gắn cờ | Chọn chiến lược moderation phù hợp với mức rủi ro |
-| Retry mọi lỗi | Tăng tải và chi phí | Retry lỗi tạm thời có giới hạn |
-| Log raw content để audit | Rủi ro lộ dữ liệu nhạy cảm | Lưu decision, category và reference đã kiểm soát |
+| Treating `flagged=false` as guaranteed safe content | Ignores custom policies and out-of-scope risks | Combine with application policy and other controls |
+| Treating a moderation error as `ALLOW` | Unchecked content proceeds anyway | Handle unavailable states using the chosen fail-open/closed/review strategy |
+| Using one threshold across all providers | Scores do not share the same scale or semantics | Calibrate per provider/model and evaluation dataset |
+| Using moderation instead of authentication/authorization | Users can still access unauthorized data | Enforce permission checks in the backend |
+| Sending full conversation history unnecessarily | Increases data exposure, latency, and cost | Select the minimum required content scope |
+| Streaming before moderation finishes while claiming it is moderated | Content may reach the client before being flagged | Choose a moderation strategy suited to the risk level |
+| Retrying every error | Increases load and cost | Retry only transient errors with bounded limits |
+| Logging raw content for audit | Risk of leaking sensitive data | Store decision, category, and controlled references |
 
-## 13. Quy trình gửi nội dung qua Moderation
+## 13. Workflow for Sending Content Through Moderation
 
-Khi tích hợp moderation vào một tính năng Spring AI, có thể làm theo thứ tự:
+When integrating moderation into a Spring AI feature, you can follow this order:
 
-1. Xác định loại nội dung cần kiểm tra và thời điểm kiểm tra trong luồng.
-2. Chọn provider có moderation capability phù hợp với text/media cần xử lý.
-3. Cấu hình starter, credential và bean `ModerationModel`.
-4. Xác thực người dùng, kiểm tra quyền và giới hạn input trước khi gửi.
-5. Tạo `ModerationPrompt` và gọi `ModerationModel`.
-6. Kiểm tra `ModerationResponse` và result không null.
-7. Đọc flagged, category và score theo schema/provider thực tế.
-8. Áp dụng policy để cho phép, từ chối hoặc chuyển review.
-9. Quy định fail-open/closed/defer khi provider lỗi.
-10. Ghi audit/metrics tối thiểu, không lưu raw content không cần thiết.
-11. Kiểm thử response bình thường, flagged, thiếu metadata, timeout và rate limit.
+1. Identify the content types to check and where checks occur in the flow.
+2. Choose a provider with moderation capabilities matching the text/media to process.
+3. Configure the starter, credentials, and `ModerationModel` bean.
+4. Authenticate the user, check permissions, and validate input limits before sending.
+5. Create a `ModerationPrompt` and call `ModerationModel`.
+6. Check that `ModerationResponse` and its result are non-null.
+7. Read flagged status, categories, and scores according to the actual provider schema.
+8. Apply policy to allow, reject, or route to review.
+9. Define fail-open/closed/defer behavior when the provider fails.
+10. Record minimal audit/metrics without storing unnecessary raw content.
+11. Test normal, flagged, missing-metadata, timeout, and rate-limit responses.
 
-## Kết luận
+## Conclusion
 
-Trong Spring AI, `ModerationModel` cho phép gửi nội dung qua một abstraction moderation và nhận kết quả bằng `ModerationResponse`. Ứng dụng tạo `ModerationPrompt`, gọi model, đọc `ModerationResult` và sử dụng trạng thái flagged cùng category/score mà provider hỗ trợ để đưa ra quyết định.
+In Spring AI, `ModerationModel` enables sending content through a moderation abstraction and receiving results via `ModerationResponse`. The application creates a `ModerationPrompt`, calls the model, reads `ModerationResult`, and uses the flagged status along with provider-supported categories/scores to make decisions.
 
-Hãy đặt moderation ở đúng điểm trong luồng input/output, phân biệt tín hiệu model với policy của sản phẩm, xử lý rõ trường hợp provider không khả dụng và bảo vệ nội dung gửi đi. `ModerationModel` là một lớp kiểm tra hữu ích; quyết định cuối cùng, quyền truy cập, kiểm duyệt thủ công và trách nhiệm bảo vệ người dùng vẫn thuộc về ứng dụng.
+Place moderation at the right points in input/output flows, distinguish model signals from product policies, handle provider unavailability explicitly, and protect outbound content. `ModerationModel` is a useful check layer; final decisions, access control, manual moderation, and user protection responsibilities still belong to the application.

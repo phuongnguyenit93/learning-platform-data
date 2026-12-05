@@ -1,14 +1,14 @@
-# DNS nội bộ, địa chỉ Service và cổng đích
+# Internal DNS, Service Addresses, and Target Ports
 
-Trong Kubernetes, Pod thường có địa chỉ IP tạm thời. Pod có thể bị thay thế sau một lần rollout, di chuyển sang node khác hoặc khởi động lại với IP mới. Ứng dụng Spring không nên lưu địa chỉ Pod làm địa chỉ gọi cố định. **Service** cung cấp một điểm truy cập ổn định, còn **DNS nội bộ** giúp ứng dụng tìm điểm truy cập đó bằng tên.
+In Kubernetes, Pods typically have ephemeral IP addresses. A Pod can be replaced after a rollout, moved to another node, or restarted with a new IP. Spring applications should not store Pod IPs as fixed call targets. A **Service** provides a stable access point, while **internal DNS** lets applications locate that access point by name.
 
-Bài học thuộc chương **Nền tảng Kubernetes** của module **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Module học cách tích hợp ứng dụng Spring với Kubernetes qua `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; trong bài này ta tập trung vào nền tảng mạng cần hiểu trước khi quyết định có cần discovery phía ứng dụng hay không.
+This lesson belongs to the **Kubernetes Foundations** chapter of the **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`) module. The module teaches how to integrate Spring applications with Kubernetes via `DiscoveryClient`, `ConfigMap`, `Secret`, Spring Cloud LoadBalancer, and Configuration Watcher; in this lesson we focus on the networking foundations needed before deciding whether application-side discovery is necessary.
 
-Mục tiêu là đọc được một manifest Service, giải thích đường đi của yêu cầu từ tên DNS tới container, phân biệt `port` với `targetPort`, chọn địa chỉ phù hợp giữa các namespace và chẩn đoán lỗi kết nối mà không nhầm DNS với readiness, selector hoặc cổng ứng dụng.
+The goal is to read a Service manifest, explain a request's path from DNS name to container, distinguish `port` from `targetPort`, choose the right address across namespaces, and diagnose connection failures without confusing DNS with readiness, selectors, or application ports.
 
-## 1. Vì sao ứng dụng cần Service thay vì IP của Pod?
+## 1. Why Do Applications Need a Service Instead of Pod IPs?
 
-Giả sử `catalog-service` cần gọi `inventory-service`. Nếu Deployment của inventory có ba Pod:
+Suppose `catalog-service` needs to call `inventory-service`. If the inventory Deployment has three Pods:
 
 ```text
 inventory Pod A: 10.42.1.10
@@ -16,49 +16,49 @@ inventory Pod B: 10.42.2.11
 inventory Pod C: 10.42.3.12
 ```
 
-Các IP này là địa chỉ của từng Pod trong một thời điểm. Khi Pod B bị thay thế, IP mới có thể khác. Nếu `catalog-service` gọi trực tiếp `10.42.2.11`, địa chỉ đó không phải hợp đồng ổn định.
+These IPs are the addresses of individual Pods at one point in time. When Pod B is replaced, the new IP may differ. If `catalog-service` calls `10.42.2.11` directly, that address is not a stable contract.
 
-Service tạo một địa chỉ logic và duy trì danh sách backend phù hợp:
+A Service creates a logical address and maintains a list of matching backends:
 
 ```mermaid
 flowchart LR
-    A[catalog-service] -->|inventory-service:8080| D[DNS nội bộ]
-    D --> S[ClusterIP của inventory-service]
-    S --> P1[Pod inventory A]
-    S --> P2[Pod inventory B]
-    S --> P3[Pod inventory C]
+    A[catalog-service] -->|inventory-service:8080| D[Internal DNS]
+    D --> S[ClusterIP of inventory-service]
+    S --> P1[inventory Pod A]
+    S --> P2[inventory Pod B]
+    S --> P3[inventory Pod C]
 ```
 
-Service thường chọn Pod bằng `selector`. Khi Pod mới có label phù hợp và sẵn sàng, tập backend phục vụ Service có thể thay đổi mà ứng dụng gọi không cần biết IP cụ thể.
+A Service typically selects Pods using a `selector`. As new Pods with matching labels become ready, the backing pool behind the Service can change without the calling application needing to know specific IPs.
 
-Địa chỉ logic của Service không đồng nghĩa với một tiến trình riêng đang lắng nghe như một Pod. Tùy loại Service và cơ chế mạng, Kubernetes cung cấp DNS, địa chỉ ảo và quy tắc chuyển tiếp tới backend. Ứng dụng nên dùng tên và cổng của Service theo hợp đồng đã định nghĩa.
+A Service's logical address does not equate to a dedicated process listening like a Pod. Depending on the Service type and networking implementation, Kubernetes provides DNS, a virtual IP, and forwarding rules to backends. Applications should use the Service's name and port per the defined contract.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four Concepts to Keep Separate
 
-Một cấu hình Service tối thiểu thường liên quan đến bốn thành phần:
+A minimal Service configuration typically involves four components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Tên Service | Tên DNS logic trong namespace | `inventory-service` |
-| `clusterIP` | Địa chỉ ảo của Service trong cluster | `10.96.20.15` |
-| `port` | Cổng mà Service công bố cho client | `8080` |
-| `targetPort` | Cổng trên mỗi Pod backend | `8081` |
+| Service name | Logical DNS name within the namespace | `inventory-service` |
+| `clusterIP` | Virtual IP of the Service inside the cluster | `10.96.20.15` |
+| `port` | Port the Service exposes to clients | `8080` |
+| `targetPort` | Port on each backend Pod | `8081` |
 
-Nếu client gọi `inventory-service:8080`, yêu cầu tới cổng `8080` của Service. Service có thể chuyển yêu cầu tới cổng `8081` trên Pod nếu manifest đặt `targetPort: 8081`.
+If a client calls `inventory-service:8080`, the request goes to port `8080` of the Service. The Service can forward the request to port `8081` on the Pod if the manifest sets `targetPort: 8081`.
 
 ```text
 catalog-service
   → inventory-service:8080
   → ClusterIP:8080
-  → một Pod inventory:8081
-  → tiến trình Java trong container
+  → an inventory Pod:8081
+  → Java process inside container
 ```
 
-`containerPort` trong Pod chỉ mô tả cổng mà container dự kiến sử dụng; nó không tự tạo DNS, không tự mở Service và không tự ánh xạ `port` sang `targetPort`. Ánh xạ phục vụ lưu lượng được định nghĩa ở Service.
+`containerPort` on a Pod only documents the port the container intends to use; it does not create DNS, expose a Service, or map `port` to `targetPort`. Traffic-routing port mapping is defined on the Service.
 
-## 3. Manifest Service và cách đọc từng trường
+## 3. The Service Manifest and How to Read Each Field
 
-Ví dụ Service cho `inventory-service`:
+Example Service for `inventory-service`:
 
 ```yaml
 apiVersion: v1
@@ -79,16 +79,16 @@ spec:
   type: ClusterIP
 ```
 
-Ý nghĩa của manifest:
+Meaning of the manifest:
 
-- Service có tên `inventory-service` trong namespace `shop`.
-- Service chỉ chọn Pod có label `app.kubernetes.io/name: inventory`.
-- Client gọi cổng Service `8080`.
-- Backend nhận lưu lượng ở cổng `8081`.
-- `ClusterIP` là kiểu mặc định, chỉ dùng cho lưu lượng trong cluster nếu không cấu hình thêm cách phơi bày khác.
-- Tên cổng `http` giúp tham chiếu có nghĩa hơn trong một số manifest và công cụ, nhưng không thay thế việc kiểm tra số cổng thật.
+- The Service is named `inventory-service` in namespace `shop`.
+- The Service only selects Pods with label `app.kubernetes.io/name: inventory`.
+- Clients call Service port `8080`.
+- Backends receive traffic on port `8081`.
+- `ClusterIP` is the default type, used only for in-cluster traffic unless further exposure is configured.
+- The port name `http` makes references clearer across manifests and tools, though it does not replace verifying the actual port numbers.
 
-Deployment cần tạo Pod có label khớp selector và tiến trình trong container phải thực sự lắng nghe cổng `8081` trên interface có thể nhận lưu lượng:
+The Deployment must create Pods whose labels match the selector, and the process inside the container must actually listen on port `8081` on an interface capable of receiving traffic:
 
 ```yaml
 apiVersion: apps/v1
@@ -114,11 +114,11 @@ spec:
               containerPort: 8081
 ```
 
-Đoạn image là giá trị minh họa. `containerPort: 8081` làm tài liệu cho manifest; ứng dụng vẫn phải cấu hình server thực sự lắng nghe cổng đó.
+The image field is an illustrative placeholder. `containerPort: 8081` documents the manifest; the application must still configure its server to actually listen on that port.
 
-## 4. DNS nội bộ của Service
+## 4. Internal DNS for a Service
 
-Khi Service được tạo, DNS trong cluster thường cung cấp tên ngắn trong namespace và tên đầy đủ theo miền DNS của cluster. Các dạng thường gặp là:
+When a Service is created, cluster DNS typically provides a short name within the namespace and a fully qualified name under the cluster DNS domain. Common forms are:
 
 ```text
 inventory-service
@@ -127,33 +127,33 @@ inventory-service.shop.svc
 inventory-service.shop.svc.cluster.local
 ```
 
-Tên ngắn phù hợp khi client và Service ở cùng namespace `shop`. Nếu `catalog-service` nằm ở namespace `store`, tên ngắn `inventory-service` có thể được phân giải trong `store` và không trỏ tới Service trong `shop`. Khi gọi khác namespace, hãy dùng ít nhất:
+The short name fits when both client and Service reside in namespace `shop`. If `catalog-service` resides in namespace `store`, the short name `inventory-service` may resolve within `store` and not point to the Service in `shop`. When calling across namespaces, use at least:
 
 ```text
 inventory-service.shop
 ```
 
-Tên miền đầy đủ làm rõ đích hơn trong manifest hoặc cấu hình dùng chung giữa nhiều namespace:
+The fully qualified domain name makes the target unambiguous in manifests or configurations shared across multiple namespaces:
 
 ```text
 http://inventory-service.shop.svc.cluster.local:8080
 ```
 
-`cluster.local` là miền mặc định phổ biến nhưng có thể thay đổi theo cấu hình cluster. Vì vậy, không nên hard-code miền này vào logic nếu nền tảng triển khai quy định miền khác; hãy lấy từ cấu hình môi trường khi cần.
+`cluster.local` is a common default domain, though it can vary by cluster configuration. Therefore, avoid hardcoding this domain into logic if your deployment platform specifies a different domain; supply it via environment configuration when needed.
 
 ```mermaid
 flowchart TD
-    N[inventory-service] -->|namespace hiện tại| Q[inventory-service.shop]
+    N[inventory-service] -->|current namespace| Q[inventory-service.shop]
     Q --> S[inventory-service.shop.svc]
     S --> F[inventory-service.shop.svc.cluster.local]
-    F --> IP[ClusterIP hoặc tập địa chỉ được DNS trả về]
+    F --> IP[ClusterIP or address set returned by DNS]
 ```
 
-Tên ngắn được bổ sung các search domain trong resolver của Pod. Đây là lý do cùng một chuỗi `inventory-service` có thể có ý nghĩa khác khi chạy ở namespace khác. Lỗi “không phân giải được tên” cần được kiểm tra từ chính Pod nguồn, không chỉ từ máy phát triển bên ngoài cluster.
+Short names are expanded using search domains in the Pod's resolver. That is why the exact same string `inventory-service` can mean different things when run in different namespaces. "Cannot resolve host" errors must be checked from inside the source Pod itself, not solely from a developer laptop outside the cluster.
 
-## 5. `port`, `targetPort` và `containerPort` qua một ví dụ
+## 5. `port`, `targetPort`, and `containerPort` by Example
 
-Giả sử ứng dụng Java lắng nghe ở `8081`:
+Suppose the Java application listens on `8081`:
 
 ```yaml
 containers:
@@ -163,7 +163,7 @@ containers:
       - containerPort: 8081
 ```
 
-Service công bố cổng `80` nhưng chuyển tới `8081`:
+The Service exposes port `80` and forwards to `8081`:
 
 ```yaml
 ports:
@@ -172,22 +172,22 @@ ports:
     targetPort: 8081
 ```
 
-Client phải gọi:
+Clients must call:
 
 ```text
 http://inventory-service:80
 ```
 
-Không gọi `inventory-service:8081` chỉ vì container lắng nghe `8081`. Đường đi là:
+Do not call `inventory-service:8081` merely because the container listens on `8081`. The path is:
 
 ```text
 client:inventory-service:80
   → Service port 80
   → backend Pod port 8081
-  → ứng dụng inventory
+  → inventory application
 ```
 
-Nếu muốn dùng tên cổng làm `targetPort`, Pod cần khai báo tên cổng tương ứng:
+If you want to use a port name as `targetPort`, the Pod must declare the matching port name:
 
 ```yaml
 # Pod template
@@ -202,13 +202,13 @@ ports:
     targetPort: http-api
 ```
 
-Cách dùng tên cổng làm giảm việc lặp số, nhưng tên phải khớp và phải được kiểm tra khi đổi manifest. Với Service có nhiều cổng, mỗi cổng nên có tên duy nhất trong Service.
+Using port names reduces duplicated numbers, provided names match and are checked whenever manifests change. For multi-port Services, every port must have a unique name within the Service.
 
-## 6. Selector quyết định backend, DNS chỉ tìm Service
+## 6. Selectors Determine Backends; DNS Only Finds the Service
 
-DNS giải quyết tên Service thành thông tin của Service; nó không sửa selector sai. Một Service có thể tồn tại và có ClusterIP nhưng không có endpoint hữu ích nếu selector không khớp Pod.
+DNS resolves the Service name to Service metadata; it does not fix a broken selector. A Service can exist and have a `ClusterIP` yet have no usable endpoints if the selector does not match Pods.
 
-Ví dụ lỗi:
+Broken example:
 
 ```yaml
 # Pod
@@ -220,18 +220,18 @@ selector:
   app: inventory-service
 ```
 
-Trong ví dụ này, tên label khác nhau nên Service không chọn Pod. Client có thể phân giải được `inventory-service`, nhưng yêu cầu không có backend để chuyển tiếp.
+In this example, the label values differ, so the Service selects no Pods. Clients can resolve `inventory-service`, yet requests have no backend to forward to.
 
-Khi kiểm tra, tách hai câu hỏi:
+When troubleshooting, separate two questions:
 
-1. Tên Service có được phân giải không?
-2. Service có endpoint sẵn sàng để nhận yêu cầu không?
+1. Does the Service name resolve?
+2. Does the Service have ready endpoints to accept requests?
 
-Đừng kết luận DNS hỏng chỉ vì Service không có backend. Ngược lại, có endpoint cũng không bảo đảm ứng dụng nhận được response nếu `targetPort`, giao thức, readiness hoặc network policy sai.
+Do not conclude DNS is broken just because a Service has no backends. Conversely, having endpoints does not guarantee the application returns responses if `targetPort`, protocol, readiness, or network policies are wrong.
 
-## 7. Readiness ảnh hưởng đến tập backend
+## 7. Readiness Affects the Backend Set
 
-Service thường dùng trạng thái sẵn sàng của Pod để quyết định Pod có nên nhận lưu lượng thông thường hay không. Nếu readiness probe thất bại, Pod có thể vẫn đang chạy và có IP, nhưng không nên được coi là backend sẵn sàng.
+A Service typically uses Pod readiness state to decide whether a Pod should receive normal traffic. If the readiness probe fails, the Pod may still be running and hold an IP, yet should not be treated as a ready backend.
 
 ```yaml
 readinessProbe:
@@ -242,20 +242,20 @@ readinessProbe:
   periodSeconds: 10
 ```
 
-Đây là cấu hình minh họa; endpoint và cổng phải khớp ứng dụng. Readiness không phải là DNS health check. Tên Service vẫn có thể phân giải trong lúc mọi Pod chưa ready. Sự khác nhau này rất hữu ích khi chẩn đoán:
+This is an illustrative configuration; endpoint and port must match the application. Readiness is not a DNS health check. The Service name can still resolve while all Pods are unready. This distinction is very useful during diagnostics:
 
 ```text
-DNS thành công + không có backend ready
-  ≠ DNS thất bại
+DNS succeeds + no ready backends
+  ≠ DNS failure
 ```
 
-Khi rollout, Pod cũ có thể bị loại khỏi tập backend trước hoặc sau khi Pod mới sẵn sàng theo chiến lược Deployment. Ứng dụng gọi Service cần timeout và xử lý lỗi tạm thời, vì việc thay đổi tập backend là một phần bình thường của vòng đời cluster.
+During rollouts, old Pods can be removed from the backend set before or after new Pods become ready depending on the Deployment strategy. Applications calling Services need timeouts and transient-error handling because backend set churn is a normal part of the cluster lifecycle.
 
-## 8. Các kiểu Service và ảnh hưởng tới địa chỉ
+## 8. Service Types and Their Effect on Addressing
 
 ### 8.1. ClusterIP
 
-`ClusterIP` là lựa chọn mặc định cho giao tiếp nội bộ. Client trong cluster gọi DNS của Service, còn địa chỉ ảo được dùng trong mạng cluster. Đây là mô hình phổ biến cho `catalog-service` gọi `inventory-service`.
+`ClusterIP` is the default choice for internal communication. In-cluster clients call the Service's DNS name, and the virtual IP operates inside the cluster network. This is the common model for `catalog-service` calling `inventory-service`.
 
 ```yaml
 spec:
@@ -267,7 +267,7 @@ spec:
 
 ### 8.2. Headless Service
 
-Đặt `clusterIP: None` tạo Service headless. DNS có thể trả về địa chỉ của các Pod hoặc bản ghi liên quan thay vì một ClusterIP duy nhất. Mô hình này phù hợp khi client cần biết từng Pod, chẳng hạn một số hệ thống stateful hoặc giao thức tự quản lý thành viên.
+Setting `clusterIP: None` creates a headless Service. DNS can return individual Pod addresses or related records rather than a single `ClusterIP`. This model fits when clients need to know each Pod individually, such as certain stateful systems or self-managed membership protocols.
 
 ```yaml
 apiVersion: v1
@@ -285,73 +285,73 @@ spec:
       targetPort: 8081
 ```
 
-Không nên đổi sang headless chỉ để “DNS chạy nhanh hơn”. Client cần hiểu rằng kết quả có thể là nhiều địa chỉ và phải có chiến lược chọn, retry, loại bỏ địa chỉ lỗi cùng cách xử lý thay đổi Pod.
+Do not switch to headless just to "make DNS faster." Clients must understand that results can contain multiple addresses and must implement selection, retries, unhealthy address eviction, and Pod churn handling.
 
-### 8.3. NodePort và LoadBalancer
+### 8.3. NodePort and LoadBalancer
 
-`NodePort` mở một cổng trên các node để truy cập từ ngoài theo cách phụ thuộc cluster. `LoadBalancer` yêu cầu nền tảng cung cấp hoặc tích hợp bộ cân bằng tải bên ngoài. Hai kiểu này thay đổi cách truy cập từ bên ngoài; chúng không phải lý do để ứng dụng nội bộ bỏ qua DNS Service.
+`NodePort` opens a port on nodes for external access in a cluster-dependent way. `LoadBalancer` asks the platform to provision or integrate an external load balancer. These two types change external access paths; they are not a reason for internal applications to bypass Service DNS.
 
-Đối với các lời gọi giữa Pod trong cùng cluster, hãy phân biệt URL nội bộ với địa chỉ bên ngoài. Dùng địa chỉ public để một Pod gọi Pod khác có thể thêm đường mạng, chi phí và điểm lỗi không cần thiết.
+For Pod-to-Pod calls in the same cluster, distinguish internal URLs from external addresses. Calling a public address from one Pod to another adds unnecessary network hops, cost, and failure points.
 
-## 9. Cổng trong Spring Boot và cổng trong Kubernetes
+## 9. Ports in Spring Boot vs. Ports in Kubernetes
 
-Spring Boot có thể lắng nghe một cổng do `server.port` quyết định:
+Spring Boot can listen on a port governed by `server.port`:
 
 ```yaml
 server:
   port: 8081
 ```
 
-Nếu Service đặt `targetPort: 8081`, đường đi phù hợp. Nếu ứng dụng lắng nghe `8080` nhưng Service chuyển tới `8081`, DNS vẫn hoạt động nhưng kết nối tới backend có thể bị từ chối hoặc timeout.
+If the Service sets `targetPort: 8081`, the path aligns. If the application listens on `8080` while the Service forwards to `8081`, DNS still works, yet connections to the backend may be refused or time out.
 
-Một checklist ánh xạ cổng:
+Port-mapping checklist:
 
-| Vị trí | Giá trị cần đối chiếu |
+| Location | Value to verify |
 |---|---|
-| Cấu hình Spring Boot | `server.port` |
-| Container | Cổng tiến trình thực sự bind |
-| Pod manifest | `containerPort` và tên cổng tài liệu |
-| Service | `port` mà client gọi |
-| Service | `targetPort` mà backend nhận |
-| Client URL | Tên DNS và `port` của Service |
-| Probe | Cổng và path probe |
+| Spring Boot config | `server.port` |
+| Container | Port the process actually binds |
+| Pod manifest | `containerPort` and documented port name |
+| Service | `port` that clients call |
+| Service | `targetPort` that backends receive on |
+| Client URL | Service DNS name and `port` |
+| Probes | Probe port and path |
 
-`containerPort` không tự buộc Spring Boot đổi cổng. Cũng không nên sửa client URL theo `containerPort` nếu Service đang công bố một `port` khác.
+`containerPort` does not force Spring Boot to change its port. Nor should you change the client URL to match `containerPort` if the Service exposes a different `port`.
 
-## 10. Dùng DNS từ ứng dụng Spring
+## 10. Using DNS from a Spring Application
 
-Với mô hình gọi Service trực tiếp, cấu hình ứng dụng có thể chỉ cần tên DNS và cổng Service:
+When calling a Service directly, application configuration may only need the DNS name and Service port:
 
 ```yaml
 inventory:
   base-url: http://inventory-service.shop.svc.cluster.local:8080
 ```
 
-Bean client đọc `inventory.base-url` và gửi yêu cầu tới địa chỉ này. Với môi trường local hoặc test ngoài cluster, giá trị có thể được thay bằng URL khác qua nguồn cấu hình tương ứng. Cách này tách tên dịch vụ khỏi image.
+Client beans read `inventory.base-url` and send requests to that address. For local or out-of-cluster test environments, that value can be overridden with another URL via the corresponding configuration source. This decouples service addresses from the image.
 
-Nếu `catalog-service` và `inventory-service` cùng namespace, có thể dùng:
+If `catalog-service` and `inventory-service` share the same namespace, you can use:
 
 ```yaml
 inventory:
   base-url: http://inventory-service:8080
 ```
 
-Tên đầy đủ hữu ích khi cấu hình được chia sẻ hoặc khi client gọi khác namespace. Tuy nhiên, hãy xem namespace là một phần của hợp đồng triển khai, không phải chi tiết có thể bỏ qua.
+The fully qualified name is useful when configuration is shared or when clients call across namespaces. Still, treat the namespace as part of the deployment contract, not an optional detail.
 
-### Khi nào thêm `DiscoveryClient`?
+### When to Add `DiscoveryClient`?
 
-Nếu URL DNS của Service đã đủ, việc thêm `DiscoveryClient` có thể không đem lại lợi ích tương xứng với quyền API, cache và cấu hình mới. Hãy cân nhắc discovery khi ứng dụng thật sự cần:
+If a Service DNS URL is sufficient, adding `DiscoveryClient` may not bring benefits worth the added API permissions, caching, and configuration. Consider discovery when the application genuinely needs to:
 
-- Lấy danh sách instance từ tài nguyên Kubernetes.
-- Lọc dịch vụ theo namespace, label hoặc metadata được hỗ trợ.
-- Để client chọn instance thay vì gửi mọi yêu cầu qua tên Service.
-- Tích hợp với Spring Cloud LoadBalancer theo mô hình đã chọn.
+- Retrieve a list of instances from Kubernetes resources.
+- Filter services by namespace, labels, or supported metadata.
+- Let the client pick instances rather than sending all requests through a Service name.
+- Integrate with Spring Cloud LoadBalancer according to the chosen model.
 
-`DiscoveryClient` cung cấp thông tin để khám phá, còn LoadBalancer chọn đích. Cả hai không thay thế việc kiểm tra Service, selector, port và readiness.
+`DiscoveryClient` supplies discovery data, while LoadBalancer chooses targets. Neither removes the need to verify Service, selector, ports, and readiness.
 
-## 11. RBAC khi dùng Kubernetes API để khám phá
+## 11. RBAC When Using the Kubernetes API for Discovery
 
-Gọi DNS Service thường không yêu cầu ứng dụng đọc Service qua Kubernetes API. Ngược lại, `DiscoveryClient` tích hợp với API cần danh tính và quyền phù hợp. Một Role ví dụ để đọc Service và EndpointSlice trong namespace `shop`:
+Calling Service DNS usually does not require the application to read Services via the Kubernetes API. By contrast, `DiscoveryClient` integrated with the API requires an identity and appropriate permissions. An example `Role` to read Services and EndpointSlices in namespace `shop`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -368,96 +368,96 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Tài nguyên và verb thực tế phải khớp chế độ discovery, phiên bản tích hợp và cách client lấy dữ liệu. Không cấp quyền rộng hơn chỉ để che giấu lỗi `Forbidden`. Nếu ứng dụng chỉ gọi `inventory-service` qua DNS, có thể không cần Role discovery này.
+Actual resources and verbs must match the discovery mode, integration version, and how the client fetches data. Do not grant broader permissions just to hide a `Forbidden` error. If the application only calls `inventory-service` via DNS, this discovery `Role` may not be needed at all.
 
-Khi thấy lỗi `Forbidden`, phân biệt rõ:
+When seeing a `Forbidden` error, distinguish clearly:
 
 ```text
-DNS Resolver → phân giải tên
-Kubernetes API → trả dữ liệu discovery/config
-RBAC → quyết định API client được phép đọc gì
+DNS Resolver → resolves names
+Kubernetes API → returns discovery/config data
+RBAC → decides what the API client may read
 ```
 
-DNS thành công không chứng minh ServiceAccount có quyền đọc Service. API bị từ chối cũng không đồng nghĩa tên DNS không tồn tại.
+DNS succeeding does not prove the `ServiceAccount` has permission to read Services. An API denial also does not mean the DNS name does not exist.
 
-## 12. Quy trình chẩn đoán từ client Pod
+## 12. Diagnostic Workflow from the Client Pod
 
-Nên kiểm tra từ cùng namespace, cùng Pod hoặc một Pod debug có mạng tương đương với ứng dụng nguồn. Một quy trình khái quát:
+Inspect from the same namespace, the same Pod, or a debug Pod with network context equivalent to the source application. A general workflow:
 
-### Bước 1: kiểm tra tên và namespace
+### Step 1: Check Name and Namespace
 
-Xác nhận URL đang dùng đúng tên Service và namespace. Nếu client ở `store`, nhưng Service ở `shop`, thử tên có namespace:
+Confirm the URL uses the right Service name and namespace. If the client is in `store` while the Service is in `shop`, test the namespace-qualified name:
 
 ```text
 inventory-service.shop
 ```
 
-### Bước 2: kiểm tra phân giải DNS
+### Step 2: Check DNS Resolution
 
-Dùng công cụ có sẵn trong image hoặc một Pod debug phù hợp để kiểm tra resolver. Kết quả cần cho biết tên có được phân giải thành thông tin địa chỉ hay không. Không suy luận từ máy laptop nếu DNS nội bộ chỉ tồn tại trong cluster.
+Use tools available in the image or an appropriate debug Pod to check the resolver. Results should show whether the name resolves to address information. Do not infer from a laptop if internal DNS exists only inside the cluster.
 
-### Bước 3: kiểm tra Service và selector
+### Step 3: Check Service and Selector
 
-Đối chiếu `metadata.name`, `metadata.namespace`, `spec.selector` với label Pod. Một selector sai tạo Service không có backend dù DNS vẫn trả tên.
+Compare `metadata.name`, `metadata.namespace`, and `spec.selector` against Pod labels. A mismatched selector creates a Service with no backends even while DNS resolves the name.
 
-### Bước 4: kiểm tra cổng
+### Step 4: Check Ports
 
-Đối chiếu client `port`, Service `port`, Service `targetPort`, cổng ứng dụng và probe. Nếu dùng tên cổng, xác minh tên xuất hiện đúng trong Pod.
+Compare client `port`, Service `port`, Service `targetPort`, application port, and probes. If using named ports, verify the name appears accurately on the Pod.
 
-### Bước 5: kiểm tra readiness và endpoint
+### Step 5: Check Readiness and Endpoints
 
-Một Pod đang `Running` chưa chắc `Ready`. Kiểm tra trạng thái sẵn sàng và tập endpoint mà Service có thể sử dụng.
+A `Running` Pod is not necessarily `Ready`. Check readiness status and the endpoint set usable by the Service.
 
-### Bước 6: kiểm tra mạng và ứng dụng
+### Step 6: Check Network and Application
 
-Nếu DNS, endpoint và cổng đều đúng nhưng kết nối vẫn thất bại, xem timeout, network policy, listener interface, TLS, HTTP path và log ứng dụng. Lỗi HTTP 404 khác với lỗi TCP refused; lỗi timeout khác với lỗi không phân giải tên.
+If DNS, endpoints, and ports are all right yet connections still fail, check timeouts, network policies, listener interfaces, TLS, HTTP paths, and application logs. HTTP 404 differs from TCP connection refused; timeout differs from host resolution failure.
 
-## 13. Ma trận triệu chứng
+## 13. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Phân biệt bằng cách nào |
+| Symptom | Common cause | How to distinguish |
 |---|---|---|
-| `could not resolve host` | Tên sai, namespace sai, DNS cluster có vấn đề | Kiểm tra tên đầy đủ từ Pod nguồn |
-| DNS phân giải được nhưng timeout | Không có route, network policy, backend không phản hồi | Kiểm tra endpoint, policy và listener |
-| `connection refused` | Có đường tới địa chỉ nhưng không có tiến trình nghe cổng đích | Đối chiếu `targetPort` với cổng Spring |
-| HTTP 404 | Đã tới ứng dụng nhưng path sai | Gọi đúng path health/API và xem log server |
-| Service không có backend | Selector sai hoặc Pod chưa ready | So sánh label, readiness và endpoint |
-| Gọi được trong namespace này nhưng không được namespace kia | Dùng tên ngắn không đúng phạm vi | Dùng tên `service.namespace` |
-| Discovery bị `Forbidden` | ServiceAccount thiếu quyền API | Kiểm tra RoleBinding và tài nguyên cần đọc |
-| Client gọi sai cổng | Nhầm `containerPort` với `port` của Service | Vẽ lại ánh xạ client → Service → Pod |
+| `could not resolve host` | Wrong name, wrong namespace, cluster DNS issue | Test the full name from the source Pod |
+| DNS resolves yet times out | No route, network policy, unresponsive backend | Check endpoints, policies, and listener |
+| `connection refused` | Address reachable, no process listening on target port | Compare `targetPort` against Spring port |
+| HTTP 404 | Reached the app, wrong path | Call the right health/API path and check server logs |
+| Service has no backends | Wrong selector or Pod not ready | Compare labels, readiness, and endpoints |
+| Works in one namespace but fails in another | Out-of-scope short name | Use `service.namespace` |
+| Discovery gets `Forbidden` | `ServiceAccount` lacks API permissions | Check `RoleBinding` and required resources |
+| Client calls wrong port | Confused `containerPort` with Service `port` | Redraw client → Service → Pod mapping |
 
-Việc phân loại này giúp sửa đúng lớp. Không đổi DNS khi lỗi là `targetPort`; không mở thêm RBAC khi ứng dụng chỉ dùng DNS; không tăng timeout khi selector không có backend.
+This classification helps fix the right layer. Do not alter DNS when the error is `targetPort`; do not expand RBAC when the app only uses DNS; do not raise timeouts when a selector matches zero backends.
 
-## 14. Mô hình thực hành với Spring Cloud Kubernetes
+## 14. Practical Exercise Path with Spring Cloud Kubernetes
 
-Một lộ trình tối thiểu có thể triển khai theo các bước:
+A minimal path can proceed step by step:
 
-1. Dựng `inventory-service` với cổng ứng dụng `8081` và readiness endpoint.
-2. Tạo Service `inventory-service` với `port: 8080`, `targetPort: 8081`.
-3. Dựng `catalog-service` và gọi `http://inventory-service:8080` trong cùng namespace.
-4. Chuyển `catalog-service` sang namespace khác và đổi URL thành `http://inventory-service.shop:8080`.
-5. Cố ý đổi selector để quan sát sự khác nhau giữa DNS thành công và không có backend.
-6. Cố ý đổi `targetPort` để phân biệt `connection refused` với lỗi phân giải.
-7. Chỉ sau đó thử `DiscoveryClient`, cấp RBAC tối thiểu và so sánh dữ liệu discovery với DNS Service.
-8. Thêm Spring Cloud LoadBalancer khi yêu cầu cần chọn instance phía client.
+1. Deploy `inventory-service` with application port `8081` and a readiness endpoint.
+2. Create Service `inventory-service` with `port: 8080`, `targetPort: 8081`.
+3. Deploy `catalog-service` and call `http://inventory-service:8080` in the same namespace.
+4. Move `catalog-service` to another namespace and update the URL to `http://inventory-service.shop:8080`.
+5. Intentionally break the selector to observe the difference between successful DNS and zero backends.
+6. Intentionally change `targetPort` to distinguish `connection refused` from resolution errors.
+7. Only then try `DiscoveryClient`, grant minimal RBAC, and compare discovery data with Service DNS.
+8. Add Spring Cloud LoadBalancer when requirements call for client-side instance selection.
 
-Trong mỗi bước, ghi lại:
+At each step, record:
 
 ```text
-tên DNS → địa chỉ/kiểu Service → cổng Service → cổng Pod → trạng thái readiness → kết quả HTTP
+DNS name → Service address/type → Service port → Pod port → readiness state → HTTP result
 ```
 
-Chuỗi ghi nhận này tạo thành một bản đồ giúp người khác review manifest và log mà không phải đoán ứng dụng đang gọi địa chỉ nào.
+This record creates a map that helps reviewers inspect manifests and logs without guessing which address the application is calling.
 
-## 15. Các nguyên tắc cần nhớ
+## 15. Core Principles to Remember
 
-- Dùng tên Service làm địa chỉ ổn định thay cho IP Pod.
-- Xem namespace là một phần của tên khi client và Service khác namespace.
-- Client gọi `port` của Service; Service chuyển tới `targetPort` trên Pod.
-- `containerPort` là mô tả cổng container, không tự tạo Service.
-- DNS phân giải tên không bảo đảm selector có backend ready.
-- Readiness, cổng lắng nghe, selector và network policy là các lớp kiểm tra riêng.
-- `ClusterIP` phù hợp cho giao tiếp nội bộ thông thường; headless thay đổi mô hình địa chỉ và yêu cầu client hiểu nhiều backend.
-- Chỉ thêm `DiscoveryClient` và Spring Cloud LoadBalancer khi bài toán cần dữ liệu instance hoặc chọn đích phía ứng dụng.
-- RBAC của Kubernetes API không phải điều kiện bắt buộc cho mọi lời gọi DNS Service.
+- Use Service names as stable addresses instead of Pod IPs.
+- Treat namespace as part of the name when client and Service are in different namespaces.
+- Clients call the Service `port`; the Service forwards to `targetPort` on the Pod.
+- `containerPort` describes the container's port and does not create a Service by itself.
+- DNS resolving a name does not guarantee the selector has ready backends.
+- Readiness, listening port, selector, and network policies are separate inspection layers.
+- `ClusterIP` fits standard internal communication; headless changes the addressing model and requires clients to handle multiple backends.
+- Only add `DiscoveryClient` and Spring Cloud LoadBalancer when the problem requires instance lists or application-side target selection.
+- Kubernetes API RBAC is not a prerequisite for regular Service DNS calls.
 
-Khi đã vẽ rõ đường đi `tên DNS → Service port → targetPort → Pod → ứng dụng`, các tính năng Spring Cloud Kubernetes trở nên dễ lựa chọn hơn. Ứng dụng có thể bắt đầu bằng DNS và Service ổn định, sau đó thêm discovery, load balancing hoặc watcher khi có yêu cầu vận hành cụ thể. Mỗi thành phần mới nên đi kèm một nhu cầu, một quyền truy cập và một cách kiểm chứng rõ ràng.
+Once you map `DNS name → Service port → targetPort → Pod → application` clearly, Spring Cloud Kubernetes features become easier to choose. Applications can start with stable DNS and Services, then add discovery, load balancing, or watchers when concrete operational requirements arise. Every new component should come with a clear need, scoped permissions, and a clear verification method.

@@ -1,60 +1,60 @@
-# Phân biệt log, metric, trace và sự kiện nghiệp vụ trong quan sát ứng dụng Spring AI
+# Distinguishing Logs, Metrics, Traces, and Business Events in Spring AI Application Observability
 
-Một chatbot hỗ trợ khách hàng đột nhiên trả lời chậm hơn sau khi thay prompt. Dashboard cho thấy **p95 latency tăng**, nhưng vẫn chưa trả lời được: chậm ở truy xuất tài liệu, gọi mô hình, chạy công cụ hay chấm chất lượng? Sau đó nhóm phát hiện chatbot đã trả lời “Đã hoàn tiền” trong khi hệ thống thanh toán chưa xác nhận giao dịch. Đây còn là vấn đề **chất lượng và kết quả nghiệp vụ**, không chỉ hiệu năng.
+A customer support chatbot suddenly starts responding slower after a prompt change. The dashboard shows **p95 latency increasing**, yet still cannot answer: is the slowdown in document retrieval, model invocation, tool execution, or quality evaluation? Later, the team discovers the chatbot replied "Refund completed" while the payment system had not confirmed the transaction. This is also a **quality and business outcome** problem, not merely a performance issue.
 
-Để điều tra đúng, cần biết sự khác biệt giữa bốn loại tín hiệu:
+To investigate properly, you need to know the difference between four types of signals:
 
-- **Log:** một bản ghi chi tiết về điều đã xảy ra hoặc được quan sát tại một thời điểm.
-- **Metric:** số đo có thể tổng hợp theo thời gian để theo dõi mức độ, xu hướng và cảnh báo.
-- **Trace:** chuỗi hoạt động có quan hệ nhân quả trong một lượt xử lý, giúp tìm bước chậm hoặc lỗi.
-- **Sự kiện nghiệp vụ (*business event*):** một sự thật có ý nghĩa trong miền nghiệp vụ, chẳng hạn “yêu cầu hoàn tiền đã được tiếp nhận” hay “giao dịch hoàn tiền đã hoàn tất”.
+- **Log:** a detailed record of what happened or was observed at a specific point in time.
+- **Metric:** a measurement that can be aggregated over time to track levels, trends, and alerts.
+- **Trace:** a causally linked chain of operations within a single processing flow, helping locate slow steps or failures.
+- **Business event:** a meaningful fact in the business domain, such as "refund request received" or "refund transaction completed".
 
-Trong chương **Nền tảng quan sát** của module **SPRING_AI_EVALUATION_OBSERVABILITY**, bốn tín hiệu này được dùng để đánh giá ứng dụng Spring AI dựa trên dataset, relevance, fact checking, luồng RAG và tool calling, đồng thời liên kết chất lượng với metrics, traces, chi phí và độ trễ qua những phiên bản prompt, model và pipeline.
+In the **Observability Platforms** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module, these four signals are used to evaluate Spring AI applications based on datasets, relevance, fact checking, RAG flows, and tool calling, while linking quality with metrics, traces, cost, and latency across prompt, model, and pipeline versions.
 
-**Nguyên tắc bao trùm:** log, metric và trace giúp *quan sát quá trình*; sự kiện nghiệp vụ giúp ghi nhận *điều gì đã thực sự thay đổi hoặc được xác nhận trong nghiệp vụ*. Chúng bổ sung cho nhau, nhưng không thay thế nhau.
+**Overarching principle:** logs, metrics, and traces help *observe the process*; business events help record *what actually changed or was confirmed in the business*. They complement each other, but do not replace one another.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích log, metric, trace và business event theo **đơn vị dữ liệu, phạm vi, khả năng truy vấn và mục đích**.
-2. Phân biệt trace span, span event, log entry và domain event; không nhầm một sự kiện kỹ thuật với giao dịch đã thành công.
-3. Thiết kế chiến lược liên kết `traceId`, `spanId`, `requestId`, `caseId` và mã giao dịch mà không làm tăng cardinality của metrics.
-4. Quan sát luồng Spring AI gồm retrieval, prompt assembly, ChatModel, advisor, tool và evaluator bằng tín hiệu phù hợp.
-5. Đo độ trễ, token usage, chi phí, tỷ lệ lỗi và kết quả đánh giá chất lượng; dùng trace/log để tìm nguyên nhân.
-6. Tách việc **đã gọi công cụ** khỏi việc **nghiệp vụ đã hoàn tất**, đặc biệt trong trường hợp timeout, retry và xử lý bất đồng bộ.
-7. Tổ chức dữ liệu quan sát bảo vệ thông tin nhạy cảm, có khả năng phục vụ dashboard, cảnh báo và kiểm thử hồi quy.
+1. Explain logs, metrics, traces, and business events by **data unit, scope, queryability, and purpose**.
+2. Distinguish between a trace span, span event, log entry, and domain event; avoid mistaking a technical event for a completed transaction.
+3. Design a correlation strategy linking `traceId`, `spanId`, `requestId`, `caseId`, and transaction IDs without increasing metric cardinality.
+4. Observe a Spring AI flow consisting of retrieval, prompt assembly, ChatModel, advisors, tools, and evaluators using the appropriate signals.
+5. Measure latency, token usage, cost, error rate, and quality evaluation results; use traces/logs to find root causes.
+6. Separate **tool invoked** from **business action completed**, especially in cases of timeouts, retries, and asynchronous processing.
+7. Organize observability data to protect sensitive information while supporting dashboards, alerts, and regression testing.
 
-## 2. Hình dung bốn tín hiệu qua một yêu cầu
+## 2. Visualizing the Four Signals Through One Request
 
-Người dùng hỏi chatbot:
+A user asks the chatbot:
 
-> “Đơn ORD-1042 của tôi đã được hoàn tiền chưa? Nếu chưa, cho biết bước tiếp theo.”
+> "Has my order ORD-1042 been refunded yet? If not, tell me the next step."
 
-Ứng dụng:
+The application:
 
-1. Xác thực quyền xem đơn.
-2. Dùng Spring AI gọi `lookupRefundStatus` hoặc truy xuất chính sách liên quan.
-3. Nhận trạng thái giao dịch từ backend.
-4. Sinh câu trả lời, rồi kiểm tra rằng lời nói về trạng thái khớp nguồn.
-5. Gửi câu trả lời tới người dùng.
+1. Verifies permission to view the order.
+2. Uses Spring AI to call `lookupRefundStatus` or retrieve the relevant policy.
+3. Receives the transaction status from the backend.
+4. Generates an answer, then checks that the status statement matches the source.
+5. Sends the answer to the user.
 
-Quan sát cùng một lượt xử lý bằng bốn cách:
+Observing the same processing turn in four ways:
 
-| Tín hiệu | Bản ghi ví dụ | Câu hỏi trả lời tốt nhất |
+| Signal | Example record | Question it answers best |
 |---|---|---|
-| **Log** | `WARN refund_lookup_timeout requestId=req-8 tool=lookupRefundStatus` | Chuyện gì xảy ra tại một điểm cụ thể? |
-| **Metric** | `app_ai_tool_calls_total{tool="lookupRefundStatus",outcome="timeout"}` tăng | Timeout xảy ra bao nhiêu lần, tỷ lệ bao nhiêu, có tăng theo thời gian không? |
-| **Trace** | Span `HTTP → retrieval → ChatModel → tool → evaluator`, tool mất 1,4 s | Bước nào chậm/lỗi trong **lượt yêu cầu này**? |
-| **Business event** | `RefundCompleted(orderId=ORD-1042, operationId=RF-91)` do backend có thẩm quyền ghi nhận | Giao dịch hoàn tiền đã thật sự hoàn thành hay chưa? |
+| **Log** | `WARN refund_lookup_timeout requestId=req-8 tool=lookupRefundStatus` | What happened at a specific point? |
+| **Metric** | `app_ai_tool_calls_total{tool="lookupRefundStatus",outcome="timeout"}` increases | How many times did timeouts occur, at what rate, and is it trending upward over time? |
+| **Trace** | Span `HTTP → retrieval → ChatModel → tool → evaluator`, tool took 1.4 s | Which step was slow or failed in **this request**? |
+| **Business event** | `RefundCompleted(orderId=ORD-1042, operationId=RF-91)` recorded by the authoritative backend | Has the refund transaction actually completed or not? |
 
-Nếu **không có business event hoàn tất**, cũng không có trạng thái cuối từ backend, một dòng log “tool invoked” và một trace span thành công **không đủ** để chatbot khẳng định “đã hoàn tiền”.
+If there is **no completion business event** and no final status from the backend, a "tool invoked" log line and a successful trace span are **not enough** for the chatbot to claim "refund completed".
 
-## 3. Log: bản ghi chi tiết theo thời điểm
+## 3. Log: Detailed Point-in-Time Record
 
-**Log** là thông điệp hoặc bản ghi có ngữ cảnh được ghi khi chương trình chạy. Một log có thể mô tả lỗi, quyết định điều phối, dữ liệu thống kê của request hoặc kết quả kiểm thử.
+A **Log** is a contextual message or record written while a program runs. A log can describe an error, a routing decision, request statistics, or an evaluation test result.
 
-Ví dụ log có cấu trúc (các giá trị minh họa):
+Example structured log (illustrative values):
 
 ```json
 {
@@ -72,59 +72,59 @@ Ví dụ log có cấu trúc (các giá trị minh họa):
 }
 ```
 
-Đây là **schema log tự thiết kế**, không phải dạng JSON mặc định mà mọi ứng dụng Spring AI đều xuất ra. Để có JSON log thực tế, cần cấu hình logger/encoder và cơ chế gắn trace context phù hợp.
+This is a **custom-designed log schema**, not a default JSON format emitted by every Spring AI application. To produce actual JSON logs, you need to configure the appropriate logger/encoder and trace context attachment mechanism.
 
-### 3.1. Log hữu ích khi nào?
+### 3.1. When Are Logs Useful?
 
-- Cần biết một lỗi cụ thể đã đi qua nhánh xử lý nào.
-- Cần xem lý do xác thực thất bại, retry hoặc kết quả parser.
-- Cần điều tra vì sao một case evaluation được chấm `FAIL`.
-- Cần nối một mã lỗi ứng dụng với trace và phiên bản đang chạy.
-- Cần có bản ghi audit kỹ thuật được kiểm soát quyền, nếu phù hợp.
+- When you need to know which execution branch a specific error took.
+- When you need to inspect authentication failure reasons, retries, or parser outputs.
+- When you need to investigate why an evaluation case was graded `FAIL`.
+- When you need to link an application error code with a trace and the running version.
+- When you need an access-controlled technical audit record, if appropriate.
 
-Log có thể được tìm theo `requestId`, `traceId` hoặc trường đã lập chỉ mục. Khi lượng request rất lớn, chi phí lưu và tìm kiếm log có thể cao; không nên dựa vào việc ghi mọi nội dung prompt/response của mọi lượt yêu cầu.
+Logs can be searched by `requestId`, `traceId`, or indexed fields. At very high request volumes, log storage and search costs can be high; you should not rely on logging every prompt/response body for every request.
 
-### 3.2. Một log không nói lên toàn bộ bức tranh
+### 3.2. A Single Log Does Not Tell the Whole Picture
 
-Dòng “ChatModel call completed” không cho biết p95 latency toàn hệ thống, tỷ lệ thất bại theo một tuần hay liệu đơn hàng đã hoàn tiền. Nó chỉ mô tả một quan sát ở thời điểm ghi.
+A "ChatModel call completed" line does not tell you the system-wide p95 latency, the weekly failure rate, or whether an order was refunded. It only describes an observation at the time it was written.
 
-Log cũng có thể bị mất, trễ hoặc phát sinh nhiều lần. Không được dùng “có một dòng log hoàn tất” để thay thế kiểm tra trạng thái giao dịch đáng tin cậy.
+Logs can also be dropped, delayed, or emitted multiple times. Do not use "there is a completion log line" as a substitute for reliable transaction status verification.
 
-### 3.3. Cấu trúc log phù hợp ứng dụng AI
+### 3.3. Log Structure Suited for AI Applications
 
-Nên có các trường:
+Recommended fields:
 
-| Nhóm | Trường gợi ý | Chú ý |
+| Group | Suggested fields | Notes |
 |---|---|---|
-| Bối cảnh kỹ thuật | `service`, `environment`, `timestamp`, `level` | Dùng tên ổn định. |
-| Liên kết | `traceId`, `spanId`, `requestId` | ID chỉ để tìm kiếm/correlation, không nhất thiết là nguồn chân lý. |
-| Cấu hình AI | `modelId`, `promptVersion`, `pipelineVersion` | Cẩn thận không đưa ID phiên bản quá phân mảnh thành nhãn metric. |
-| RAG | `retrievedCount`, `usedContextCount`, `retrievalStatus` | Không log raw tài liệu nếu không cần. |
-| Tool | `toolName`, `toolStatus`, `errorCode`, `durationMs` | Không tự coi `toolStatus=200` là thành công nghiệp vụ. |
-| Evaluation | `caseId`, `rubricVersion`, `verdict`, `failureReason` | Phân biệt lỗi evaluator và lỗi câu trả lời. |
+| Technical context | `service`, `environment`, `timestamp`, `level` | Use stable names. |
+| Correlation | `traceId`, `spanId`, `requestId` | IDs are only for lookup/correlation, not necessarily the source of truth. |
+| AI configuration | `modelId`, `promptVersion`, `pipelineVersion` | Be careful not to turn overly fragmented version IDs into metric labels. |
+| RAG | `retrievedCount`, `usedContextCount`, `retrievalStatus` | Do not log raw documents unless necessary. |
+| Tool | `toolName`, `toolStatus`, `errorCode`, `durationMs` | Do not automatically treat `toolStatus=200` as business success. |
+| Evaluation | `caseId`, `rubricVersion`, `verdict`, `failureReason` | Distinguish evaluator errors from answer errors. |
 
-**Quy tắc bảo mật:** không log API key, token xác thực, OTP, dữ liệu cá nhân, toàn bộ nội dung tài liệu mật hoặc tham số tool nhạy cảm. Nếu cần lưu nội dung để phân tích chất lượng, dùng kho có kiểm soát truy cập, thời hạn lưu và quy trình ẩn dữ liệu.
+**Security rule:** do not log API keys, authentication tokens, OTPs, personal data, full contents of confidential documents, or sensitive tool arguments. If content must be stored for quality analysis, use an access-controlled store with a retention period and data masking/redaction procedures.
 
-## 4. Metric: xu hướng, phân bố và ngưỡng cảnh báo
+## 4. Metric: Trends, Distributions, and Alert Thresholds
 
-**Metric** là phép đo định lượng được thu thập theo thời gian. Thường gặp:
+A **Metric** is a quantitative measurement collected over time. Common types include:
 
-- **Counter:** số lượt tích lũy, ví dụ số request, lỗi tool, lỗi JSON parse.
-- **Timer/Histogram:** phân bố thời gian xử lý, ví dụ độ trễ retrieval, ChatModel, evaluator; có thể tính các phân vị.
-- **Gauge:** một giá trị tại thời điểm đo, ví dụ số job chờ hoặc request đang chạy.
-- **Distribution summary:** phân bố giá trị đo, ví dụ số chunk hoặc token, tùy công cụ và cách instrument.
+- **Counter:** cumulative count, such as request count, tool errors, or JSON parse errors.
+- **Timer/Histogram:** processing time distribution, such as retrieval, ChatModel, or evaluator latency; percentiles can be computed.
+- **Gauge:** a value at the time of measurement, such as queued jobs or in-flight requests.
+- **Distribution summary:** distribution of measured values, such as chunk count or token count, depending on tooling and instrumentation.
 
-Metric phù hợp để trả lời các câu như:
+Metrics are suitable for answering questions such as:
 
-- p95 latency tăng từ khi nào?
-- Tỷ lệ request lỗi trên model mới có cao hơn baseline không?
-- Bao nhiêu lượt RAG không tìm thấy tài liệu?
-- Cost/request có tăng sau khi thêm reranker hoặc evaluator không?
-- Tỷ lệ groundedness pass trong tập test mới là bao nhiêu?
+- When did p95 latency start increasing?
+- Is the error rate on the new model higher than the baseline?
+- How many RAG turns found no documents?
+- Did cost/request increase after adding a reranker or evaluator?
+- What is the groundedness pass rate in the new test set?
 
-### 4.1. Đơn vị và phép tổng hợp
+### 4.1. Units and Aggregations
 
-Ví dụ tên metric **do ứng dụng tự đặt**:
+Examples of **application-defined** metric names:
 
 ```text
 app.ai.requests            counter; tags: feature, outcome
@@ -136,36 +136,36 @@ app.ai.tokens              distribution; tags: model, direction
 app.ai.estimated.cost      distribution; tags: model, feature
 ```
 
-Đừng nhầm tên metric minh họa với một tập tên mặc định của Spring AI hoặc OpenTelemetry. Tên instrument, tiền tố và tag phụ thuộc SDK, thư viện, phiên bản, backend và cấu hình.
+Do not confuse illustrative metric names with a default set of names from Spring AI or OpenTelemetry. Instrument names, prefixes, and tags depend on the SDK, library, version, backend, and configuration.
 
-Khi tính tỷ lệ lỗi:
+When calculating failure rate:
 
 \[
 \operatorname{ToolFailureRate}
-= \frac{\text{số lượt tool thực sự lỗi}}
-{\text{tổng lượt gọi tool có kết quả đánh giá được}}
+= \frac{\text{actual failed tool calls}}
+{\text{total tool calls with an evaluable outcome}}
 \]
 
-Khi số mẫu ở mẫu số bằng 0, báo `N/A`, không tự gán 0%. Cần tách `TIMEOUT`, `CANCELLED`, `BUSINESS_REJECTED` và `EVALUATION_ERROR` vì chúng có nguyên nhân và hành động khắc phục khác nhau.
+When the denominator sample count is 0, report `N/A`, do not default to 0%. Separate `TIMEOUT`, `CANCELLED`, `BUSINESS_REJECTED`, and `EVALUATION_ERROR` because they have different root causes and remediation actions.
 
-### 4.2. Tại sao không chỉ nhìn trung bình?
+### 4.2. Why Not Look Only at Averages?
 
-Giả sử có 100 request:
+Suppose there are 100 requests:
 
-- 95 request mất 0,5 giây.
-- 5 request mất 8 giây.
+- 95 requests take 0.5 seconds.
+- 5 requests take 8 seconds.
 
-Trung bình là:
+The average is:
 
 \[
-\frac{95 \times 0.5+5\times 8}{100}=0.875\text{ giây}.
+\frac{95 \times 0.5+5\times 8}{100}=0.875\text{ seconds}.
 \]
 
-Trung bình dưới 1 giây có thể che một nhóm request rất chậm. Nên theo dõi phân vị như p50, p95, p99, cùng số request và khoảng thời gian quan sát. Việc tính phân vị phải dựa trên phân bố/quan sát được tập hợp theo phương pháp phù hợp; **không lấy trung bình các p95 của từng máy** để suy ra p95 toàn hệ thống.
+An average under 1 second can hide a group of very slow requests. You should track percentiles such as p50, p95, and p99, along with request count and observation window. Percentile calculation must be based on distributions/observations aggregated via an appropriate method; **do not average per-instance p95 values** to derive a system-wide p95.
 
-### 4.3. Cardinality: nguy cơ lớn của metric labels
+### 4.3. Cardinality: The Major Risk of Metric Labels
 
-Metric labels/tags phù hợp với những giá trị có tập hữu hạn:
+Metric labels/tags fit values with a bounded set:
 
 ```text
 tool_name = lookupOrder | cancelBooking | searchPolicies
@@ -173,7 +173,7 @@ outcome   = success | error | timeout
 feature   = customer-support | internal-rag
 ```
 
-Không nên gắn các giá trị có thể tăng gần như vô hạn:
+Avoid attaching values that can grow nearly unbounded:
 
 ```text
 orderId
@@ -184,13 +184,13 @@ operationId
 fullSourceUrl
 ```
 
-Vì mỗi tổ hợp tag tạo ra một time series mới, việc đưa hàng triệu order IDs vào metric label có thể gây nổ cardinality, tăng bộ nhớ/chi phí và làm hệ thống metrics hoạt động kém. Các ID này thuộc log, trace hoặc kho sự kiện có quyền truy cập phù hợp.
+Because each tag combination creates a new time series, putting millions of order IDs into metric labels can cause cardinality explosion, increase memory/cost, and degrade the metrics system. Those IDs belong in logs, traces, or appropriately access-controlled event stores.
 
-## 5. Trace: đường đi của một lượt xử lý
+## 5. Trace: The Path of a Processing Turn
 
-**Distributed trace** liên kết các hoạt động liên quan trong một yêu cầu. Mỗi hoạt động thường được biểu diễn bằng một **span** có thời gian bắt đầu/kết thúc, quan hệ cha-con và các thuộc tính.
+A **Distributed trace** links related operations within a request. Each operation is typically represented by a **span** with start/end timestamps, parent-child relationships, and attributes.
 
-Ví dụ luồng chatbot RAG:
+Example RAG chatbot flow:
 
 ```mermaid
 flowchart TD
@@ -202,31 +202,31 @@ flowchart TD
     F --> G["Final response"]
 ```
 
-Sơ đồ minh họa những công đoạn có thể có; quan hệ span thực tế phải theo đúng thứ tự và mô hình điều phối của ứng dụng. Không phải mọi bước trong RAG đều tự tạo span nếu thiếu instrumentation.
+The diagram illustrates possible stages; actual span relationships must follow the exact order and orchestration model of the application. Not every step in RAG automatically creates a span if instrumentation is missing.
 
-### 5.1. Trace khác log và metric thế nào?
+### 5.1. How Does a Trace Differ from a Log and a Metric?
 
-Metric có thể nói “p95 tool latency tăng”, nhưng không chỉ ra **request nào** bị chậm. Trace cho biết request `T-100` đã đi qua một lời gọi tool mất 1,4 giây. Log của span tương ứng có thể chứa mã lỗi cụ thể hoặc bối cảnh điều tra.
+A metric can say "p95 tool latency increased", but does not indicate **which request** was slow. A trace shows that request `T-100` went through a tool call that took 1.4 seconds. Logs belonging to the corresponding span may contain the specific error code or investigative context.
 
-Trace thường có:
+A trace typically has:
 
-- `traceId`: định danh cho toàn bộ luồng có liên quan.
-- `spanId`: định danh một đơn vị công việc.
-- `parentSpanId`: liên kết phân cấp khi có quan hệ cha-con.
+- `traceId`: identifier for the entire related flow.
+- `spanId`: identifier for a unit of work.
+- `parentSpanId`: hierarchical link when a parent-child relationship exists.
 - `start/end/duration`, `status`, `attributes`.
-- Có thể có **span events** (các dấu mốc trong span) và **span links** (liên kết các ngữ cảnh không theo quan hệ cha-con).
+- Optionally **span events** (milestones inside a span) and **span links** (linking contexts not in a parent-child relationship).
 
-**Span event không đồng nghĩa business event.** Span event như “retry started” là dấu mốc telemetry. Business event như “RefundCompleted” là sự kiện thuộc miền nghiệp vụ, cần semantics và nguồn phát đáng tin.
+**A span event is not synonymous with a business event.** A span event like "retry started" is a telemetry milestone. A business event like "RefundCompleted" is an event in the business domain, requiring reliable semantics and an authoritative emitter.
 
-### 5.2. Trace context xuyên qua dịch vụ và hàng đợi
+### 5.2. Trace Context Across Services and Queues
 
-Khi ChatClient gọi một dịch vụ tool qua HTTP, trace context có thể được truyền qua headers (ví dụ cơ chế W3C Trace Context khi dùng OpenTelemetry). Với bước xử lý bất đồng bộ qua hàng đợi, cần có cơ chế propagation hoặc span links phù hợp. Nếu context không được truyền, request có thể xuất hiện thành các trace rời rạc.
+When ChatClient calls a tool service over HTTP, trace context can be propagated via headers (e.g., W3C Trace Context when using OpenTelemetry). For asynchronous steps across queues, appropriate propagation mechanisms or span links are required. If context is not propagated, a request may appear as fragmented, disconnected traces.
 
-Không nên tự nhét trace ID vào payload nghiệp vụ thay cho cơ chế propagation chuẩn. Ngược lại, **business operation ID** cần ổn định và có ý nghĩa để đối chiếu trạng thái giao dịch, kể cả khi một tác vụ kéo dài qua nhiều trace khác nhau.
+Do not stuff trace IDs into business payloads as a replacement for standard propagation mechanisms. Conversely, a **business operation ID** needs to be stable and meaningful for reconciling transaction state, even when a task spans multiple distinct traces.
 
-### 5.3. Một trace “thành công” chưa chắc tác vụ thành công
+### 5.3. A "Successful" Trace Does Not Mean the Task Succeeded
 
-Nếu một span tool kết thúc không có exception, điều đó có thể chỉ chứng minh lời gọi được xử lý xong ở tầng kỹ thuật. Backend vẫn có thể trả:
+If a tool span finishes without throwing an exception, that may only prove the call completed at the technical layer. The backend can still return:
 
 ```json
 {
@@ -236,27 +236,27 @@ Nếu một span tool kết thúc không có exception, điều đó có thể c
 }
 ```
 
-Trong trường hợp đó:
+In that case:
 
-- **Technical call:** Có thể thành công vì nhận được phản hồi hợp lệ.
-- **Business outcome:** Yêu cầu hoàn tiền bị từ chối theo chính sách.
-- **Assistant answer:** Phải phản ánh `REJECTED`, không nói “Đã hoàn tiền”.
+- **Technical call:** May succeed because a valid response was received.
+- **Business outcome:** The refund request was rejected per policy.
+- **Assistant answer:** Must reflect `REJECTED`, not say "Refund completed".
 
-Đây là lý do cần quan sát cả **technical outcome** và **verified business outcome**.
+This is why both **technical outcome** and **verified business outcome** must be observed.
 
-## 6. Sự kiện nghiệp vụ: sự thật có ý nghĩa với hệ thống
+## 6. Business Events: Meaningful Facts for the System
 
-**Business event** ghi nhận một điều có ý nghĩa trong miền nghiệp vụ đã xảy ra hoặc được xác nhận theo một hợp đồng cụ thể. Ví dụ:
+A **Business event** records something meaningful in the business domain that occurred or was confirmed under a specific contract. For example:
 
-- `RefundRequested`: yêu cầu hoàn tiền đã được ghi nhận.
-- `RefundApproved`: yêu cầu được phê duyệt theo quy tắc nghiệp vụ.
-- `RefundCompleted`: backend xác nhận giao dịch hoàn tiền đã hoàn tất.
-- `BookingCancellationRejected`: yêu cầu hủy lịch bị từ chối.
-- `SupportCaseResolved`: một yêu cầu hỗ trợ được đóng theo trạng thái nghiệp vụ.
+- `RefundRequested`: a refund request has been recorded.
+- `RefundApproved`: the request was approved according to business rules.
+- `RefundCompleted`: the backend confirmed the refund transaction has completed.
+- `BookingCancellationRejected`: a booking cancellation request was rejected.
+- `SupportCaseResolved`: a support case was closed according to business state.
 
-Khác với log chẩn đoán, một sự kiện nghiệp vụ thường có **cấu trúc ổn định, ID sự kiện, chủ thể, đối tượng, thời điểm, trạng thái, schema version và quy tắc xử lý lặp**. Nó có thể được công bố qua event bus hoặc lưu dưới dạng outbox/event store và được nhiều dịch vụ dùng.
+Unlike diagnostic logs, a business event typically has a **stable structure, event ID, subject, object, timestamp, status, schema version, and duplicate-handling rules**. It can be published via an event bus or stored in an outbox/event store and consumed by multiple services.
 
-### 6.1. Ví dụ payload sự kiện
+### 6.1. Example Event Payload
 
 ```json
 {
@@ -273,32 +273,32 @@ Khác với log chẩn đoán, một sự kiện nghiệp vụ thường có **c
 }
 ```
 
-Đây là **một contract minh họa do hệ thống ứng dụng tự xây dựng**. Không phải sự kiện hay schema mặc định của Spring AI. Chỉ phát `RefundCompleted` khi thành phần quản lý giao dịch có quyền xác nhận **đã hoàn tất**, không phát khi model “dự đoán có thể hoàn tất”.
+This is an **illustrative contract designed by the application system itself**. It is not a default Spring AI event or schema. Only emit `RefundCompleted` when the transaction-owning component is authorized to confirm **completion**, not when the model "predicts it might complete".
 
-### 6.2. Sự kiện nghiệp vụ khác một dòng log ra sao?
+### 6.2. How Does a Business Event Differ from a Log Line?
 
-| Đặc điểm | Log kỹ thuật | Business event |
+| Characteristic | Technical log | Business event |
 |---|---|---|
-| Mục đích chính | Chẩn đoán/ghi nhận diễn tiến chương trình. | Biểu diễn một sự thật hoặc chuyển trạng thái nghiệp vụ. |
-| Hợp đồng dữ liệu | Có thể linh hoạt theo mức log và phiên bản ứng dụng. | Nên version hóa rõ, có consumer và semantics ổn định. |
-| Độ tin cậy | Có thể sampling, bỏ log, thay mức log. | Cần cơ chế giao nhận/lưu bền phù hợp khi dùng cho tích hợp nghiệp vụ. |
-| Ví dụ | “Called refund API” | “RefundCompleted” sau xác nhận. |
-| Hệ quả | Thường dùng để quan sát. | Có thể kích hoạt cập nhật hệ thống, thông báo, đối soát. |
+| Primary purpose | Diagnosing/recording program execution progress. | Representing a business fact or state transition. |
+| Data contract | Can be flexible depending on log level and app version. | Should be explicitly versioned, with stable consumers and semantics. |
+| Reliability | May be sampled, dropped, or changed by log level. | Requires appropriate delivery/durable storage mechanisms when used for business integration. |
+| Example | "Called refund API" | "RefundCompleted" after confirmation. |
+| Consequence | Typically used for observation. | Can trigger system updates, notifications, and reconciliation. |
 
-**Không phải mọi business event đều cần đi qua message broker.** Nó có thể được lưu trong database hoặc phát nội bộ, nhưng nếu các dịch vụ khác phụ thuộc vào nó thì phải xác định rõ yêu cầu độ bền, thứ tự, lặp và khôi phục.
+**Not every business event needs to go through a message broker.** It can be stored in a database or emitted internally, but if other services depend on it, requirements for durability, ordering, duplicates, and recovery must be clearly defined.
 
-### 6.3. Transactional outbox và việc phát sự kiện
+### 6.3. Transactional Outbox and Event Publishing
 
-Một lỗi phổ biến: database đã ghi thành công nhưng việc phát message lỗi, hoặc message được phát trước khi transaction database rollback. Nếu sự kiện cần phản ánh thay đổi trạng thái đã commit, **transactional outbox** là một lựa chọn: ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng transaction, rồi chuyển message ra broker qua worker riêng.
+A common bug: the database write succeeds but publishing the message fails, or the message is published before the database transaction rolls back. If an event must reflect committed state changes, a **transactional outbox** is one option: write the business state change and the outbox record in the same transaction, then forward the message to the broker via a separate worker.
 
-Ngay cả với outbox, consumer thường phải **xử lý lặp an toàn**: mô hình *at-least-once delivery* có thể phát lại event. Dùng `eventId`/`operationId` và idempotent processing theo hợp đồng. Không nên tuyên bố có “exactly once end-to-end” chỉ vì công nghệ broker có cơ chế chống trùng ở một tầng.
+Even with an outbox, consumers typically must **handle duplicates safely**: *at-least-once delivery* models can redeliver events. Use `eventId`/`operationId` and idempotent processing per contract. Do not claim "end-to-end exactly-once" merely because a broker technology has a deduplication mechanism at one layer.
 
-### 6.4. Sự kiện nghiệp vụ làm cầu nối tới chất lượng AI
+### 6.4. Business Events as a Bridge to AI Quality
 
-Trong một chatbot có hành động, metric `task_success_rate` không nên chỉ dựa vào câu “Tôi đã hoàn thành” do assistant sinh. Nó nên lấy bằng chứng từ **trạng thái có thẩm quyền hoặc business event**. Ví dụ:
+In an action-taking chatbot, the `task_success_rate` metric should not rely solely on the assistant generating "I have completed it". It should draw evidence from **authoritative state or business events**. For example:
 
 ```text
-question: "Hủy lịch BK-102"
+question: "Cancel booking BK-102"
 assistant_claimed_status: SUCCEEDED
 verified_business_status: FAILED
 
@@ -306,39 +306,39 @@ tool_result_consistency: FAIL
 task_success: false
 ```
 
-Nhờ đó, evaluation có thể chấm đúng **tool-result consistency** và **task success**, thay vì chỉ đánh giá câu chữ.
+As a result, evaluation can accurately score **tool-result consistency** and **task success**, rather than only grading phrasing.
 
-## 7. Bảng so sánh tổng hợp bốn tín hiệu
+## 7. Summary Comparison Table of the Four Signals
 
-| Khía cạnh | Log | Metric | Trace | Business event |
+| Aspect | Log | Metric | Trace | Business event |
 |---|---|---|---|---|
-| Đơn vị chính | Bản ghi tại một thời điểm. | Giá trị hoặc phân bố theo thời gian. | Trace/span của một luồng thực thi. | Sự kiện theo khái niệm nghiệp vụ. |
-| Trả lời tốt | “Điều gì xảy ra?” | “Bao nhiêu, xu hướng ra sao?” | “Tại sao request này chậm/lỗi ở bước nào?” | “Trạng thái/nghiệp vụ nào đã xảy ra?” |
-| Truy vấn thường gặp | Theo thời gian, mức log, ID, mã lỗi. | Theo thời gian, aggregation và labels. | Theo trace ID, span, duration và attributes. | Theo aggregate ID, event type, operation ID, thời điểm. |
-| Chi tiết | Có thể rất chi tiết. | Tổng hợp, ít chiều và cardinality kiểm soát. | Chi tiết theo đường đi nhưng có thể bị sampling. | Chi tiết theo contract nghiệp vụ. |
-| Độ bền | Tùy log pipeline. | Tùy hệ thống đo và retention. | Tùy sampling/exporter/retention. | Tùy yêu cầu nghiệp vụ và hệ thống sự kiện. |
-| Nguồn chân lý cho giao dịch | Không mặc định. | Không. | Không. | Có thể, nếu phát từ backend có thẩm quyền và contract xác nhận trạng thái. |
-| Công cụ lưu trữ | Log backend. | Time-series monitoring backend. | Distributed tracing backend. | DB/outbox/event bus/warehouse. |
+| Primary unit | Record at a point in time. | Value or distribution over time. | Trace/span of an execution flow. | Event defined by business concepts. |
+| Answers best | "What happened?" | "How many, what is the trend?" | "Why was this request slow / which step failed?" | "Which business state/action occurred?" |
+| Common queries | By time, log level, ID, error code. | By time, aggregation, and labels. | By trace ID, span, duration, and attributes. | By aggregate ID, event type, operation ID, timestamp. |
+| Detail level | Can be very detailed. | Aggregated, low-dimensional with controlled cardinality. | Detailed along the path, though subject to sampling. | Detailed according to the business contract. |
+| Durability | Depends on log pipeline. | Depends on monitoring system and retention. | Depends on sampling/exporter/retention. | Depends on business requirements and event system. |
+| Source of truth for transactions | Not by default. | No. | No. | Yes, if emitted by an authoritative backend with a state-confirming contract. |
+| Storage system | Log backend. | Time-series monitoring backend. | Distributed tracing backend. | DB/outbox/event bus/warehouse. |
 
-Sự kiện nghiệp vụ có thể **được chuyển thành log, metric hoặc span event để quan sát**; nhưng bản ghi telemetry suy ra đó không nên được dùng ngược lại làm bằng chứng quyết định nghiệp vụ nếu nguồn phát và tính toàn vẹn chưa được xác nhận.
+A business event can **be turned into a log, metric, or span event for observation**; however, that derived telemetry record should not be used in reverse as authoritative evidence for business decisions unless its emitter and integrity are verified.
 
-## 8. Liên kết bốn tín hiệu: correlation và provenance
+## 8. Linking the Four Signals: Correlation and Provenance
 
-Một thiết kế thực tế cần liên kết những sự kiện cùng liên quan đến một phiên làm việc hoặc một tác vụ. Tuy nhiên, mỗi ID có một chức năng khác nhau:
+A practical design needs to link events belonging to the same session or task. However, each ID serves a distinct function:
 
-| ID | Phạm vi | Vai trò |
+| ID | Scope | Role |
 |---|---|---|
-| `traceId` | Một chuỗi thực thi có liên kết quan sát. | Tìm các spans/logs của một lần xử lý. |
-| `spanId` | Một công đoạn trong trace. | Khoanh vùng lỗi hoặc thời gian của bước cụ thể. |
-| `requestId` | Một yêu cầu API/HTTP hoặc lượt tương tác. | Liên kết log ứng dụng và phản hồi. |
-| `conversationId` | Nhiều lượt hội thoại. | Nhìn hành vi xuyên nhiều request khi được phép. |
-| `evaluationRunId` / `caseId` | Một lần chạy và một ca kiểm thử. | So sánh baseline/candidate đúng cùng mẫu dữ liệu. |
-| `operationId` | Một thao tác nghiệp vụ thực thi. | Tra trạng thái cuối, retry/idempotency, đối soát. |
-| `documentId` / `chunkId` | Tài liệu và đoạn nguồn RAG. | Truy vết claim tới bằng chứng đã dùng. |
+| `traceId` | A linked execution chain for observability. | Find spans/logs of a single processing run. |
+| `spanId` | A stage within a trace. | Isolate an error or duration of a specific step. |
+| `requestId` | An API/HTTP request or interaction turn. | Correlate application logs and responses. |
+| `conversationId` | Multiple conversation turns. | View behavior across multiple requests when permitted. |
+| `evaluationRunId` / `caseId` | An evaluation run and a test case. | Compare baseline/candidate on the exact same data sample. |
+| `operationId` | An executed business operation. | Look up final status, retry/idempotency, reconciliation. |
+| `documentId` / `chunkId` | RAG source document and chunk. | Trace claims back to the evidence used. |
 
-**Không nên dùng một ID duy nhất cho tất cả mục đích.** Trace có thể bị sampling hoặc kết thúc trước một công việc bất đồng bộ. Operation ID cần tiếp tục sống đủ lâu để kiểm tra giao dịch. Case ID giúp so sánh evaluation ngay cả khi mỗi lần chạy có trace ID mới.
+**Do not use a single ID for all purposes.** A trace can be sampled out or finish before an asynchronous task completes. An operation ID needs to live long enough to verify transactions. A case ID enables comparing evaluations even though every run generates a new trace ID.
 
-### 8.1. Ví dụ tương quan một ca RAG + tool
+### 8.1. Example Correlation of a RAG + Tool Case
 
 ```mermaid
 flowchart TD
@@ -346,25 +346,25 @@ flowchart TD
     R --> M["ChatModel: model-B"]
     M --> T["lookupRefundStatus / operation RF-91"]
     T --> V["Backend: RefundCompleted RF-91"]
-    M --> A["Answer: Đã hoàn tiền"]
+    M --> A["Answer: Refund completed"]
     A --> E["Evaluation case-42: consistency PASS"]
     V -. "operationId" .-> E
     Q -. "traceId" .-> E
 ```
 
-Nếu operation RF-91 chưa có trạng thái hoàn tất, evaluation phải xem câu “Đã hoàn tiền” là chưa có bằng chứng, dù trace và log cho thấy tool đã được gọi.
+If operation RF-91 does not yet have a completed status, evaluation must treat the statement "Refund completed" as lacking evidence, even if traces and logs show the tool was called.
 
-### 8.2. Phân biệt event time và processing time
+### 8.2. Distinguishing Event Time and Processing Time
 
-Một business event có `occurredAt` (thời điểm nghiệp vụ xảy ra) khác `ingestedAt` (thời điểm hệ thống nhận được dữ liệu). Với hệ thống phân tán hoặc xử lý lại, event có thể được ghi vào warehouse muộn hơn thời điểm phát sinh. Khi so sánh latency hoặc tỷ lệ task success theo ngày, cần thống nhất đang nhóm theo **event time**, **request time** hay **processing time**.
+A business event has `occurredAt` (when the business event occurred), which differs from `ingestedAt` (when the system received the data). In distributed systems or reprocessing pipelines, an event may be written to the warehouse later than when it originated. When comparing latency or task success rate by day, agree on whether grouping is by **event time**, **request time**, or **processing time**.
 
-Nếu không làm rõ, dashboard có thể báo “hôm nay có ít đơn được hoàn tiền” chỉ vì consumer đang chậm, không phải vì quá trình hoàn tiền thật sự ít hơn.
+Without making this explicit, a dashboard might report "fewer orders refunded today" simply because a consumer is lagging, not because actual refunds decreased.
 
-## 9. Quan sát một pipeline Spring AI
+## 9. Observing a Spring AI Pipeline
 
-Spring AI cung cấp các cơ chế observability dựa trên hệ sinh thái Spring/Micrometer cho nhiều thành phần khi chúng được cấu hình phù hợp. Tùy phiên bản và provider, khả năng thu thập lời gọi ChatModel, embeddings, vector store, advisors hoặc tool callbacks có thể khác nhau. **Không giả định tất cả thành phần tự sinh cùng một tên metric hay span.** Các bước evaluation/custom business event thường cần instrumentation riêng.
+Spring AI provides observability mechanisms built on the Spring/Micrometer ecosystem for many components when properly configured. Depending on the version and provider, capabilities for capturing ChatModel calls, embeddings, vector stores, advisors, or tool callbacks may vary. **Do not assume all components automatically emit the same metric names or spans.** Custom evaluation steps and business events typically require dedicated instrumentation.
 
-Một pipeline có thể có:
+A pipeline may look like:
 
 ```mermaid
 flowchart LR
@@ -382,45 +382,45 @@ flowchart LR
     E -. "quality verdict" .-> X
 ```
 
-### 9.1. Log nên ghi gì ở từng công đoạn?
+### 9.1. What Should Logs Record at Each Stage?
 
-| Công đoạn | Log có ích | Tránh ghi |
+| Stage | Useful logs | Avoid logging |
 |---|---|---|
-| API request | request ID, feature, mã lỗi chuẩn hóa, trạng thái xác thực tổng quát. | Token đăng nhập, dữ liệu riêng tư. |
-| Retrieval | query rewrite ID, top-k, số chunk, phiên bản index, lý do rỗng. | Raw tài liệu hạn chế hoặc embedding vector. |
-| Prompt assembly | template version, số chunk thực sự dùng, token ước lượng. | Toàn bộ prompt chứa PII theo mặc định. |
-| Model | model/provider ID, token usage nếu được báo, loại lỗi, retry. | API key, nguyên văn câu hỏi nhạy cảm. |
-| Tool | tool name, outcome, duration, operation ID ở log có kiểm soát. | Mã thanh toán đầy đủ hoặc arguments nhạy cảm. |
-| Evaluation | case ID, rubric version, verdict, loại claim lỗi. | Raw corpus hoặc gold answer trong log công khai. |
+| API request | request ID, feature, standardized error code, general auth status. | Login tokens, private data. |
+| Retrieval | query rewrite ID, top-k, chunk count, index version, empty-result reason. | Restricted raw documents or embedding vectors. |
+| Prompt assembly | template version, actual chunks used, estimated tokens. | Full prompts containing PII by default. |
+| Model | model/provider ID, token usage if reported, error type, retry. | API keys, verbatim sensitive user queries. |
+| Tool | tool name, outcome, duration, operation ID in access-controlled logs. | Full payment numbers or sensitive arguments. |
+| Evaluation | case ID, rubric version, verdict, failed claim type. | Raw corpus or gold answers in public logs. |
 
-### 9.2. Metric nên đo gì?
+### 9.2. What Should Metrics Measure?
 
-- **Request:** count, error rate, p50/p95 end-to-end.
-- **Retrieval:** duration, empty-result rate, count chunks trước/sau rerank, chất lượng recall trên dataset.
-- **Model:** latency, token usage đầu vào/đầu ra theo nguồn cung cấp, timeout và rate limit.
-- **Tool:** duration, failure/timeout/business rejection rate, số lần retry.
-- **Evaluation:** pass rate theo criterion như relevance, groundedness, factual correctness và tool consistency.
-- **Cost:** ước lượng theo token usage/model và các phí retrieval/reranker/tool/evaluation được tính trong dự án.
+- **Request:** count, error rate, end-to-end p50/p95.
+- **Retrieval:** duration, empty-result rate, chunk count before/after rerank, recall quality on datasets.
+- **Model:** latency, input/output token usage as reported by the provider, timeouts, and rate limits.
+- **Tool:** duration, failure/timeout/business rejection rate, retry count.
+- **Evaluation:** pass rate by criterion such as relevance, groundedness, factual correctness, and tool consistency.
+- **Cost:** estimated from token usage/model plus retrieval/reranker/tool/evaluation fees tracked by the project.
 
-Các tên metric cụ thể cần được chuẩn hóa trong hệ thống. Mỗi metric phải có **đơn vị, tập nhãn, loại phép đo, nguồn dữ liệu và quy tắc tính mẫu số**.
+Specific metric names should be standardized within the system. Every metric must have a **unit, label set, measurement type, data source, and denominator rule**.
 
-### 9.3. Trace nên đặt ranh giới ở đâu?
+### 9.3. Where Should Trace Boundaries Be Placed?
 
-Trace phải giúp tìm được **critical path** và các công đoạn tốn thời gian. Không phải mọi method Java đều cần span. Các span có ích thường bao gồm:
+Traces should help locate the **critical path** and time-consuming stages. Not every Java method needs a span. Useful spans typically include:
 
-- API ingress và orchestration chính.
+- API ingress and main orchestration.
 - Vector search / retrieval / rerank.
-- ChatModel invocation và retries.
-- Tool invocation và request tới backend.
-- Custom validation và evaluation nếu chi phí đáng kể.
+- ChatModel invocation and retries.
+- Tool invocation and backend requests.
+- Custom validation and evaluation if their cost is significant.
 
-Khi có nhiều tool calls song song, tổng durations của các spans **có thể lớn hơn end-to-end latency** do chúng chồng lấp. Không được cộng tổng thời gian của mọi span rồi kết luận đó là thời gian phản hồi tới người dùng.
+When multiple tool calls run in parallel, the sum of span durations **can exceed end-to-end latency** because they overlap. Never sum the durations of all spans and conclude that is the user-facing response time.
 
-## 10. Ví dụ instrumentation bằng Micrometer
+## 10. Instrumentation Example with Micrometer
 
-Đoạn Java sau minh họa cách kết hợp **metric, observation và log** cho một phần xử lý tự xây dựng, chẳng hạn chấm chất lượng câu trả lời. Lớp này không tự tạo business event; event nghiệp vụ phải phát từ thành phần có quyền xác nhận kết quả.
+The following Java snippet illustrates combining **metrics, observations, and logs** for a custom processing step, such as answer quality evaluation. This class does not emit business events on its own; business events must be emitted by the component authorized to confirm the outcome.
 
-Các import, cấu hình và API phải được điều chỉnh theo phiên bản Spring Boot/Micrometer mà dự án sử dụng.
+Imports, configuration, and APIs must be adapted to the Spring Boot/Micrometer version used by the project.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -453,7 +453,7 @@ public final class AiEvaluationTelemetry {
         String promptVersion,
         Supplier<T> evaluation
     ) {
-        // Chỉ dùng nhãn có tập giá trị được kiểm soát.
+        // Only use tags with a controlled value set.
         Observation observation = Observation
             .createNotStarted("app.ai.evaluation", observations)
             .lowCardinalityKeyValue("criterion", criterion)
@@ -493,76 +493,76 @@ public final class AiEvaluationTelemetry {
 }
 ```
 
-**Phạm vi mã:** `Observation` thể hiện một hoạt động được quan sát; khả năng chuyển thành trace/span phụ thuộc vào cấu hình observation handlers, tracer và exporter. `Timer` đo duration của phần công việc; `Counter` đếm lượt chạy. Không phải đoạn mã tự động xuất trace ra hệ thống ngoài hay đánh giá độ đúng của câu trả lời.
+**Code scope:** `Observation` represents an observed activity; whether it turns into a trace/span depends on configured observation handlers, tracers, and exporters. `Timer` measures the duration of the unit of work; `Counter` counts executions. This snippet does not automatically export traces to external systems or evaluate answer correctness.
 
-Trong code trên, `outcome="success"` nghĩa **bước evaluation thực thi không ném lỗi**, không nghĩa **câu trả lời được chấm PASS**. Với kết quả đánh giá, cần thêm metric/verdict rõ ràng:
+In the code above, `outcome="success"` means **the evaluation step executed without throwing an exception**, not that **the answer was graded PASS**. For evaluation results, add an explicit verdict metric:
 
 ```text
 evaluation_execution_outcome = success | error
 evaluation_quality_verdict   = pass | fail | needs_review
 ```
 
-Nếu ứng dụng ghi `promptVersion` vào metric tag, cần giới hạn và quản lý số lượng phiên bản còn được sử dụng; không ghi hash duy nhất cho từng request vào tag. Với `caseId` hay `traceId`, dùng log/trace thay vì metric label.
+If the application records `promptVersion` in a metric tag, cap and manage the number of active versions; do not put a per-request unique hash into tags. For `caseId` or `traceId`, use logs/traces instead of metric labels.
 
-### 10.1. Kết nối traceId vào log
+### 10.1. Connecting traceId to Logs
 
-Khi hệ thống đã có tracing và logging correlation phù hợp, có thể cấu hình MDC/log encoder để thêm `traceId` và `spanId`. Việc này **phụ thuộc cấu hình**: chỉ ghi một chuỗi mang tên `traceId` không làm phát sinh distributed trace.
+When the system has appropriate tracing and logging correlation configured, MDC/log encoders can be set up to include `traceId` and `spanId`. This **depends on configuration**: merely printing a string named `traceId` does not produce a distributed trace.
 
-Trong xử lý bất đồng bộ, cần bảo toàn context phù hợp với executor và cơ chế messaging; nếu không, log của callback có thể mất trace correlation dù request ban đầu có trace.
+In asynchronous processing, context must be preserved appropriately across executors and messaging mechanisms; otherwise, callback logs can lose trace correlation even though the original request had a trace.
 
-### 10.2. Tách metric kỹ thuật và business event
+### 10.2. Separating Technical Metrics and Business Events
 
-**Không phát business event trong khối `finally` chỉ vì một lời gọi Java hoàn tất.** Business event cần được phát tại ranh giới giao dịch có thẩm quyền:
+**Do not emit a business event inside a `finally` block just because a Java call finished.** Business events should be emitted at an authoritative transaction boundary:
 
 ```text
-RefundService xác thực quyền và chính sách.
-RefundService ghi trạng thái hoàn tất trong transaction.
-Outbox ghi RefundCompleted tương ứng trong cùng transaction.
-Publisher chuyển event đã commit tới broker/consumer.
+RefundService verifies permissions and policy.
+RefundService writes completed status inside the transaction.
+Outbox writes the corresponding RefundCompleted in the same transaction.
+Publisher forwards committed events to the broker/consumer.
 
 Observability:
-  log: refund completed với operation ID được phép
-  metric: tăng số lượt giao dịch hoàn tất
-  trace: nối các bước thực thi
-  event: RefundCompleted do backend có thẩm quyền công bố
+  log: refund completed with permitted operation ID
+  metric: increment completed transaction count
+  trace: connect execution steps
+  event: RefundCompleted published by the authoritative backend
 ```
 
-Trong ứng dụng thực, cách triển khai phụ thuộc database, broker, yêu cầu độ bền và nhất quán. Mấu chốt là **semantics của event đến từ hệ thống nghiệp vụ**, không do bản thân mô hình ngôn ngữ quyết định.
+In a real application, the implementation depends on the database, broker, and durability and consistency requirements. The key point is that **event semantics come from the business system**, not from the language model itself.
 
-## 11. Kết nối bốn tín hiệu với đánh giá chất lượng AI
+## 11. Connecting the Four Signals to AI Quality Evaluation
 
-Module SPRING_AI_EVALUATION_OBSERVABILITY không chỉ cần biết ứng dụng chạy chậm; cần biết câu trả lời có còn đúng và hữu ích không. Để làm vậy, phải ghi nhận kết quả evaluation dưới một **lớp dữ liệu riêng**:
+The SPRING_AI_EVALUATION_OBSERVABILITY module needs more than knowing the app is slow; it needs to know whether answers remain accurate and useful. To do so, evaluation results must be recorded in a **dedicated data layer**:
 
-| Kết quả đánh giá | Metric tổng hợp | Log/trace khi cần phân tích | Bằng chứng chuẩn |
+| Evaluation result | Aggregated metric | Log/trace for analysis | Authoritative evidence |
 |---|---|---|---|
-| Answer relevance | Tỷ lệ đạt/ngưỡng hoặc score theo nhóm case. | Case ID, prompt/model version, query, lỗi rubric. | Dataset với intent và required facets. |
-| Groundedness | Supported-claim rate, unsupported-claim count. | Used context IDs, claim thất bại, citation mapping. | Context thực sự đưa vào model. |
-| Factual correctness | Critical factual error count, pass rate. | Source version, điều kiện, kết quả đối chiếu. | Nguồn chân lý có hiệu lực. |
+| Answer relevance | Pass/threshold rate or score by case group. | Case ID, prompt/model version, query, rubric error. | Dataset with intent and required facets. |
+| Groundedness | Supported-claim rate, unsupported-claim count. | Used context IDs, failed claim, citation mapping. | Context actually passed into the model. |
+| Factual correctness | Critical factual error count, pass rate. | Source version, conditions, comparison outcome. | Authoritative source of truth. |
 | Tool-result consistency | False-success rate, mismatch count. | Tool span, operation ID, answer claim. | Verified backend state/business event. |
-| Task success | Tỷ lệ tác vụ hoàn tất hợp lệ. | Workflow trace và target IDs. | Trạng thái cuối/receipt của backend. |
-| Format/schema | Parse/schema pass rate. | Loại lỗi và field vi phạm. | JSON Schema/contract validator. |
+| Task success | Valid task completion rate. | Workflow trace and target IDs. | Final backend state/receipt. |
+| Format/schema | Parse/schema pass rate. | Error type and violating field. | JSON Schema/contract validator. |
 
-**Quan trọng:** evaluator dựa trên LLM có thể timeout hoặc trả kết quả không ổn định. Cần ghi `evaluation_status=ERROR` riêng với `verdict=FAIL`. Nếu bỏ hết những case evaluator lỗi khỏi báo cáo mà không công bố, metric chất lượng có thể bị thiên lệch.
+**Important:** LLM-based evaluators can time out or return unstable results. Record `evaluation_status=ERROR` separately from `verdict=FAIL`. Dropping all errored evaluator cases from reports without disclosure can bias quality metrics.
 
-### 11.1. Ví dụ xác định nguyên nhân chất lượng RAG giảm
+### 11.1. Example: Pinpointing Why RAG Quality Dropped
 
-Đợt A sử dụng prompt v1, đợt B dùng prompt v2 trên cùng corpus snapshot và tập câu hỏi:
+Run A uses prompt v1, Run B uses prompt v2 on the same corpus snapshot and question set:
 
-| Tín hiệu | Đợt A | Đợt B | Cần điều tra |
+| Signal | Run A | Run B | Needs investigation |
 |---|---:|---:|---|
-| p95 latency | 1,6 s | 2,5 s | Có công đoạn nào chậm? |
-| Input tokens trung bình | 2.200 | 5.900 | Context/prompt có dài hơn? |
-| Groundedness pass rate | 94% | 86% | Có bị nhiễu nguồn hoặc sinh thêm claim? |
-| Retrieval empty rate | 3% | 3% | Có vẻ không đổi nhiều. |
-| Estimated cost/request | 0,6 đơn vị | 1,1 đơn vị | Model usage hay số lượt gọi tăng? |
+| p95 latency | 1.6 s | 2.5 s | Which stage slowed down? |
+| Average input tokens | 2,200 | 5,900 | Did the context/prompt grow longer? |
+| Groundedness pass rate | 94% | 86% | Is there source noise or extra claims? |
+| Retrieval empty rate | 3% | 3% | Appears largely unchanged. |
+| Estimated cost/request | 0.6 units | 1.1 units | Did model usage or call count increase? |
 
-**Metric** cho thấy xu hướng, nhưng chưa xác định nguyên nhân. Mở các **trace** lỗi của đợt B: có thể thấy ChatModel chậm hơn và input context tăng. Đọc **log có cấu trúc** để biết số chunk đưa vào prompt; sau đó xem **evaluation report** để xác định claim nào không được nguồn hỗ trợ.
+**Metrics** reveal the trend, but not the root cause. Open the failed **traces** from Run B: you may see ChatModel taking longer and input context growing. Read **structured logs** to see how many chunks were injected into the prompt; then inspect the **evaluation report** to identify which claims lacked source support.
 
-Kết luận điều tra phải dựa trên dữ liệu đã đối chiếu, không chỉ suy đoán “token tăng nên tất cả lỗi đều do token”. Những con số trên là **ví dụ giả định**, không phải kết quả benchmark Spring AI.
+Investigation conclusions must rest on cross-checked data, not just guessing "tokens increased so all errors are caused by tokens". The figures above are **hypothetical examples**, not Spring AI benchmark results.
 
-### 11.2. Ví dụ business outcome không khớp câu trả lời
+### 11.2. Example: Business Outcome Mismatching the Answer
 
-Một trace cho thấy `cancelBooking` được gọi và trả response HTTP hợp lệ. Log kỹ thuật ghi `tool_call_completed`, nhưng backend phát `BookingCancellationRejected`. Assistant nói “Đã hủy lịch”:
+A trace shows `cancelBooking` was called and returned a valid HTTP response. Technical logs record `tool_call_completed`, yet the backend emitted `BookingCancellationRejected`. The assistant said "Booking cancelled":
 
 ```text
 Technical trace status : OK
@@ -572,15 +572,15 @@ Tool-result consistency: FAIL
 Task success           : false
 ```
 
-Trong tình huống này, tối ưu prompt/model chỉ là một phần giải pháp; cần **cổng kiểm tra kết quả có thẩm quyền** trước khi phát câu xác nhận.
+In this situation, optimizing the prompt/model is only part of the solution; an **authoritative outcome verification gate** is needed before emitting a confirmation message.
 
-## 12. Kiến trúc thu thập và phân tích tín hiệu
+## 12. Signal Collection and Analysis Architecture
 
-Một kiến trúc quan sát khả thi không nhất thiết sử dụng một nền tảng duy nhất:
+A viable observability architecture does not necessarily use a single platform:
 
 ```mermaid
 flowchart TD
-    APP["Spring AI / Spring Boot ứng dụng"] --> OT["Micrometer observations / OpenTelemetry"]
+    APP["Spring AI / Spring Boot application"] --> OT["Micrometer observations / OpenTelemetry"]
     APP --> LOG["Structured logs"]
     APP --> DOMAIN["Business DB / outbox / event bus"]
     OT --> COL["Collector / exporter"]
@@ -595,152 +595,152 @@ flowchart TD
     DASH -. "traceId / caseId" .-> ANALYTICS
 ```
 
-### 12.1. Vai trò từng khối
+### 12.1. Role of Each Component
 
-- **Instrumentation:** code/library tạo các observations, timers, counters và log.
-- **Collector/exporter:** thu, lọc, chuyển đổi và chuyển tín hiệu tới backend phù hợp.
-- **Metrics backend:** lưu time series và hỗ trợ alerting, SLO.
-- **Tracing backend:** tìm trace, phân tích span và critical path.
-- **Log backend:** tìm bản ghi chi tiết theo thời gian và các ID liên kết.
-- **Event bus/warehouse:** lưu, phát hoặc phân tích sự kiện nghiệp vụ theo contract, hỗ trợ đối soát và task success.
-- **Evaluation store:** nên lưu dataset version, verdict, rubric, model/prompt/pipeline version và ID liên kết, ngay cả khi sơ đồ đơn giản không vẽ riêng mọi kho.
+- **Instrumentation:** code/libraries generating observations, timers, counters, and logs.
+- **Collector/exporter:** collects, filters, transforms, and forwards signals to the appropriate backend.
+- **Metrics backend:** stores time series and supports alerting and SLOs.
+- **Tracing backend:** searches traces, analyzes spans, and inspects critical paths.
+- **Log backend:** searches detailed records by timestamp and correlation IDs.
+- **Event bus/warehouse:** stores, publishes, or analyzes business events per contract, supporting reconciliation and task success.
+- **Evaluation store:** should store dataset version, verdict, rubric, model/prompt/pipeline version, and correlation IDs, even if a simplified diagram does not draw every store separately.
 
-Không nên mặc định một sản phẩm observability thay thế hệ thống giao dịch hoặc event store. Nhiều nền tảng hiển thị cả log, metric và trace trên cùng dashboard, nhưng **ý nghĩa và độ tin cậy của dữ liệu nguồn vẫn khác nhau**.
+Do not assume an observability product replaces a transactional system or event store. Many platforms display logs, metrics, and traces on the same dashboard, yet **the semantics and reliability of the underlying source data still differ**.
 
-### 12.2. Instrumentation bắt đầu từ câu hỏi vận hành
+### 12.2. Instrumentation Starts from Operational Questions
 
-Trước khi thu tất cả mọi thứ, xác định câu hỏi cần trả lời:
+Before collecting everything, identify the questions you need answered:
 
-1. **Chất lượng có giảm không?** Thu verdict evaluation, phân nhóm case, prompt/model/corpus version.
-2. **Đâu là bước chậm?** Thu timers và spans cho retrieval/model/tool/evaluator.
-3. **Lỗi xảy ra vì sao?** Thu logs phân loại lỗi, nguồn và cấu hình thích hợp.
-4. **Người dùng đạt mục tiêu chưa?** Thu trạng thái cuối hoặc business event có thẩm quyền.
-5. **Chi phí thay đổi ở đâu?** Thu token usage theo model, số lần retry, tool/rerank/judge cost nếu có.
+1. **Has quality degraded?** Collect evaluation verdicts, case groups, and prompt/model/corpus versions.
+2. **Where is the slow step?** Collect timers and spans for retrieval/model/tool/evaluator.
+3. **Why did errors occur?** Collect logs classifying errors, sources, and relevant configuration.
+4. **Did users achieve their goal?** Collect final state or authoritative business events.
+5. **Where did cost change?** Collect token usage by model, retry counts, and tool/rerank/judge costs if applicable.
 
-Mỗi tín hiệu chỉ nên thu với **mức chi tiết cần thiết**, đơn vị rõ, khả năng truy vết và chính sách lưu giữ.
+Each signal should only be collected at the **necessary level of detail**, with clear units, traceability, and retention policies.
 
-## 13. Retention, sampling, chi phí và bảo mật
+## 13. Retention, Sampling, Cost, and Security
 
-### 13.1. Sampling không được làm sai nguồn chân lý
+### 13.1. Sampling Must Not Corrupt the Source of Truth
 
-Traces có thể dùng sampling để kiểm soát lượng dữ liệu lưu. Logs cũng có thể được lọc theo cấp độ hoặc sampling. Điều này hợp lý cho quan sát, nhưng:
+Traces can use sampling to control storage volume. Logs can also be filtered by level or sampled. This makes sense for observability, however:
 
-- Một trace không xuất hiện không chứng minh request không xảy ra.
-- Một log không có không chứng minh tool chưa gọi.
-- Sự kiện nghiệp vụ trọng yếu **không nên bị loại ngẫu nhiên như telemetry** nếu hệ thống cần nó cho giao dịch, audit hoặc đối soát.
-- Nếu metric được suy từ trace có sampling, cần biết phương pháp lấy mẫu trước khi dùng nó làm tỷ lệ chính thức.
+- A missing trace does not prove a request did not happen.
+- A missing log does not prove a tool was not called.
+- Critical business events **should not be randomly dropped like telemetry** if the system relies on them for transactions, audits, or reconciliation.
+- If a metric is derived from sampled traces, you must know the sampling method before using it as an official rate.
 
-Đối với metric rate phục vụ cảnh báo, thường nên instrument trực tiếp tại điểm đo thích hợp hoặc dùng phương pháp tính được hiệu chỉnh theo sampling. Đừng dùng số trace được lưu làm mẫu số cho toàn bộ lưu lượng khi có sampling.
+For alert-driving rate metrics, it is usually best to instrument directly at the appropriate measurement point or use a sampling-adjusted calculation. Do not use the count of stored traces as the denominator for total traffic when sampling is active.
 
-### 13.2. Chọn thời hạn lưu theo giá trị
+### 13.2. Choosing Retention by Value
 
-| Loại tín hiệu | Điều ảnh hưởng retention |
+| Signal type | Factors affecting retention |
 |---|---|
-| Log | Nhu cầu điều tra, bảo mật, chi phí lưu, pháp lý. |
-| Metric | SLO, so sánh xu hướng tuần/tháng, chi phí time series. |
-| Trace | Khả năng mở ca chậm/lỗi, sampling, chi phí span storage. |
-| Business event | Nghĩa vụ nghiệp vụ, đối soát, khả năng phát lại và quy định bảo quản dữ liệu. |
-| Evaluation dataset/report | Tái lập thí nghiệm và so sánh phiên bản, nguồn chuẩn có hiệu lực. |
+| Log | Investigation needs, security, storage cost, legal/compliance. |
+| Metric | SLOs, weekly/monthly trend comparisons, time-series cost. |
+| Trace | Ability to open slow/failed cases, sampling, span storage cost. |
+| Business event | Business obligations, reconciliation, replayability, and data retention regulations. |
+| Evaluation dataset/report | Experiment reproducibility and version comparisons, authoritative ground truth. |
 
-Không có một con số retention mặc định đúng cho mọi tổ chức. Dữ liệu nhạy cảm nên có chính sách xóa/ẩn phù hợp và kiểm soát quyền rõ ràng.
+There is no single default retention number that fits every organization. Sensitive data should have appropriate deletion/redaction policies and clear access controls.
 
-### 13.3. Dữ liệu AI có nguy cơ đặc biệt
+### 13.3. AI Data Carries Specific Risks
 
-Prompt, context truy xuất, tool arguments, model response và trace có thể chứa:
+Prompts, retrieved context, tool arguments, model responses, and traces can contain:
 
-- Dữ liệu người dùng và hội thoại riêng tư.
-- API key hoặc mã xác thực bị đưa nhầm vào prompt.
-- Tài liệu công ty, thông tin khách hàng hoặc khóa truy cập.
-- Các chuỗi hướng dẫn độc hại nhúng trong tài liệu truy xuất.
+- User data and private conversations.
+- API keys or credentials accidentally included in prompts.
+- Company documents, customer information, or access keys.
+- Malicious instruction strings embedded inside retrieved documents.
 
-Mặc định nên **tắt hoặc hạn chế ghi raw prompt/completion**, chỉ bật có kiểm soát cho môi trường và mục đích đã được phép. Không đưa raw nội dung vào metric labels, đặc biệt giá trị có cardinality cao. Với hệ thống yêu cầu lưu phục vụ đánh giá, sử dụng dataset đã ẩn dữ liệu và kho riêng có phân quyền.
+By default, **disable or restrict logging raw prompts/completions**, enabling them only under controlled conditions for authorized environments and purposes. Do not put raw content into metric labels, especially high-cardinality values. For systems that require storage for evaluation, use redacted datasets and a separate access-controlled store.
 
-## 14. Dashboard và cảnh báo cho ứng dụng Spring AI
+## 14. Dashboards and Alerts for Spring AI Applications
 
-Một dashboard thực tế nên chia theo mục tiêu:
+A practical dashboard should be organized by objective:
 
-| Nhóm dashboard | Metric trọng tâm | Hành động khi có bất thường |
+| Dashboard group | Core metrics | Action on anomaly |
 |---|---|---|
-| **Reliability** | Request error rate, model timeout, tool timeout, retry rate. | Mở trace/log lỗi và phân loại nhà cung cấp, công cụ, mạng. |
-| **Latency** | p50/p95 end-to-end và retrieval/model/tool/eval duration. | Tìm span hoặc giai đoạn tăng duration. |
-| **Quality** | Relevance pass, groundedness pass, critical fact errors. | Mở evaluation cases, kiểm tra corpus/prompt/model version. |
-| **Tool correctness** | False success, pending/unknown, task success. | Đối chiếu verified business state và final answer. |
-| **Cost** | Tokens, estimated cost/request, cost/resolved-case. | Kiểm tra prompt length, retrieval top-k, judge và retries. |
-| **Business outcomes** | RefundCompleted, BookingCancelled, support resolution. | Đối soát số event và trạng thái nghiệp vụ từ hệ thống nguồn. |
+| **Reliability** | Request error rate, model timeout, tool timeout, retry rate. | Open error traces/logs and classify by provider, tool, network. |
+| **Latency** | p50/p95 end-to-end and retrieval/model/tool/eval duration. | Locate the span or stage with increased duration. |
+| **Quality** | Relevance pass, groundedness pass, critical fact errors. | Open evaluation cases, check corpus/prompt/model version. |
+| **Tool correctness** | False success, pending/unknown, task success. | Reconcile verified business state and final answer. |
+| **Cost** | Tokens, estimated cost/request, cost/resolved-case. | Check prompt length, retrieval top-k, judge, and retries. |
+| **Business outcomes** | RefundCompleted, BookingCancelled, support resolution. | Reconcile event counts and business state from source systems. |
 
-### 14.1. Cảnh báo phải có hành động tiếp theo
+### 14.1. Alerts Must Have Follow-Up Actions
 
-Ví dụ:
+Examples:
 
-- p95 latency vượt SLO trong một cửa sổ đo đủ mẫu → mở trace chậm theo feature/pipeline version.
-- Tỷ lệ tool timeout tăng sau deploy → lọc theo tool/provider và so sánh logs lỗi.
-- Lỗi factual critical xuất hiện trong regression set → chặn candidate và mở các case có nguồn chuẩn.
-- Lời xác nhận thành công không khớp business outcome → kích hoạt quy trình xử lý sự cố, không chỉ hiển thị số liệu.
+- p95 latency exceeds SLO over a measurement window with sufficient samples → open slow traces by feature/pipeline version.
+- Tool timeout rate spikes after deploy → filter by tool/provider and compare error logs.
+- Critical factual error appears in the regression set → block the candidate and open cases with authoritative sources.
+- Success confirmation mismatches business outcome → trigger incident response procedures, not just display numbers.
 
-Tránh quá nhiều alert cho metric ít liên quan đến người dùng. Cảnh báo nên có **ngưỡng, phạm vi, khoảng đo, mức độ quan trọng và người xử lý** rõ ràng.
+Avoid excessive alerts for metrics weakly tied to user impact. Alerts should have clear **thresholds, scope, evaluation window, severity, and owner**.
 
-### 14.2. SLO và business KPI không giống nhau
+### 14.2. SLOs and Business KPIs Are Not the Same
 
-SLO như “99% request phản hồi trong 3 giây” là mục tiêu vận hành. Business KPI như “tỷ lệ yêu cầu hỗ trợ được xử lý thành công” phản ánh kết quả nghiệp vụ. Hai chỉ số có thể biến động độc lập: chatbot rất nhanh vẫn có thể đưa ra quyết định sai; một giao dịch hợp lệ có thể cần xử lý bất đồng bộ lâu hơn thời gian phản hồi chat.
+An SLO such as "99% of requests respond within 3 seconds" is an operational target. A business KPI such as "support request resolution rate" reflects business outcomes. The two can move independently: a very fast chatbot can still make wrong decisions; a valid transaction may require asynchronous processing longer than chat response time.
 
-Đánh giá hệ thống AI cần cả **technical SLO**, **quality KPI** và **business outcome**.
+Evaluating AI systems requires **technical SLOs**, **quality KPIs**, and **business outcomes**.
 
-## 15. So sánh phiên bản prompt, model và pipeline
+## 15. Comparing Prompt, Model, and Pipeline Versions
 
-Khi triển khai phiên bản mới, cần giữ các điều kiện đánh giá đủ ổn định:
+When deploying a new version, keep evaluation conditions sufficiently stable:
 
-1. **Dataset cố định:** câu hỏi, gold facts, nguồn có hiệu lực và tool fixtures.
-2. **Rubric nhất quán:** relevance, groundedness, factual correctness, task success, quy tắc xử lý judge error.
-3. **Thông tin phiên bản:** prompt, model, pipeline, corpus, evaluator và tool.
-4. **Metrics giống đơn vị và mẫu số:** latency, cost, token usage, lỗi theo cùng cách tính.
-5. **Trace/log liên kết:** có khả năng xem từng case suy giảm.
-6. **Business outcomes:** không đo thành công chỉ bằng lời assistant, dùng trạng thái được xác minh.
+1. **Fixed dataset:** questions, gold facts, authoritative sources, and tool fixtures.
+2. **Consistent rubric:** relevance, groundedness, factual correctness, task success, and rules for handling judge errors.
+3. **Version metadata:** prompt, model, pipeline, corpus, evaluator, and tools.
+4. **Metrics with identical units and denominators:** latency, cost, token usage, and errors calculated the same way.
+5. **Linked traces/logs:** ability to inspect each degraded case.
+6. **Business outcomes:** do not measure success purely by assistant phrasing; use verified state.
 
-Ví dụ hai ứng viên:
+Example of two candidates:
 
-| Metric (giả định) | Baseline A | Candidate B | Diễn giải sơ bộ |
+| Metric (hypothetical) | Baseline A | Candidate B | Preliminary interpretation |
 |---|---:|---:|---|
-| Groundedness pass | 93% | 96% | B có vẻ dùng nguồn tốt hơn. |
-| p95 latency | 1,8 s | 2,6 s | B chậm hơn; mở traces. |
-| Input tokens trung bình | 2.000 | 3.900 | B dùng context dài hơn. |
-| Estimated cost/request | 0,7 đơn vị | 1,0 đơn vị | B đắt hơn. |
-| Tool-result mismatches | 0 | 2 | B có lỗi quan trọng phải điều tra. |
+| Groundedness pass | 93% | 96% | B appears to use sources better. |
+| p95 latency | 1.8 s | 2.6 s | B is slower; open traces. |
+| Average input tokens | 2,000 | 3,900 | B uses a longer context. |
+| Estimated cost/request | 0.7 units | 1.0 units | B is more expensive. |
+| Tool-result mismatches | 0 | 2 | B has critical errors that must be investigated. |
 
-Ngay cả khi B tăng groundedness, **hai lỗi tool-result mismatch** có thể vi phạm quality gate bắt buộc. Quy trình chọn phiên bản phải kiểm tra hard constraints trước rồi mới so relevance, latency và cost. Số liệu trên chỉ dùng để minh họa phương pháp.
+Even though B improves groundedness, **two tool-result mismatch errors** may violate a mandatory quality gate. The version selection process must check hard constraints first before comparing relevance, latency, and cost. The figures above only illustrate the methodology.
 
-### 15.1. Từ metric xuống trace, từ trace đến log và event
+### 15.1. From Metric to Trace, From Trace to Log and Event
 
-Một trình tự điều tra hiệu quả:
+An effective investigation sequence:
 
-1. Dashboard báo p95 hoặc quality score xấu đi.
-2. Lọc theo feature, model/prompt/pipeline version và nhóm case.
-3. Chọn một trace đại diện có duration/lỗi cao.
-4. Tìm span chiếm thời gian hoặc nhánh tool có kết quả bất thường.
-5. Tra log liên quan bằng trace/request ID để lấy mã lỗi, thông tin cấu hình.
-6. Nếu có hành động nghiệp vụ, đối chiếu operation ID với verified state/business event.
-7. Mở evaluation record để xác định claim/tiêu chí nào không đạt.
-8. Đề xuất một thay đổi, chạy lại cùng dataset và kiểm chứng không phát sinh hồi quy khác.
+1. Dashboard alerts that p95 or quality score degraded.
+2. Filter by feature, model/prompt/pipeline version, and case group.
+3. Select a representative trace with high duration/error.
+4. Locate the dominant span or tool branch with an abnormal result.
+5. Look up related logs using trace/request ID to retrieve error codes and configuration details.
+6. If a business action occurred, reconcile the operation ID with verified state/business events.
+7. Open the evaluation record to identify which claim/criterion failed.
+8. Propose a change, rerun on the same dataset, and verify no other regressions were introduced.
 
-Đó là cách chuyển từ câu “AI trả lời kém” thành một giả thuyết kỹ thuật có thể kiểm chứng.
+That is how you turn "the AI answers poorly" into a testable engineering hypothesis.
 
-## 16. Những nhầm lẫn phổ biến
+## 16. Common Misconceptions
 
-1. **“Đã có log thì không cần trace.”** Log ghi chi tiết rời rạc; trace nối các bước và giúp thấy critical path.
-2. **“Trace đã thành công nghĩa là giao dịch thành công.”** Span kỹ thuật không thay thế verified business outcome.
-3. **“Metric error rate cao cho biết ngay nguyên nhân.”** Nó phát hiện xu hướng, cần trace/log để tìm nguyên nhân.
-4. **“Business event chỉ là log JSON có tên đẹp.”** Sự kiện nghiệp vụ có contract, nguồn phát, semantics và có thể có yêu cầu độ bền khác log.
-5. **“Có một dòng log RefundCompleted nghĩa là sự kiện đã phát bền vững.”** Log không tự chứng minh transaction/outbox/broker commit.
-6. **“Có thể dùng traceId làm metric tag để truy vết.”** Đây là tag có cardinality rất cao, nên dùng trace/log.
-7. **“Không thấy trace nghĩa là request không tồn tại.”** Sampling, export lỗi hoặc context propagation có thể làm thiếu trace.
-8. **“p95 tổng = tổng p95 từng bước.”** Các giai đoạn có thể chồng lấp và phân vị không cộng tuyến tính.
-9. **“Thêm nhiều dữ liệu quan sát luôn tốt.”** Có chi phí, cardinality, rủi ro bảo mật và tác động đến latency.
-10. **“Metric token đủ tính chính xác mọi hóa đơn.”** Usage có thể không đầy đủ tùy provider; giá thay đổi và có phí bổ sung ngoài token.
-11. **“Kết quả LLM judge PASS là factual correctness chắc chắn.”** Cần gold reference, rubric có hiệu chuẩn và phân biệt evaluation error.
-12. **“Một dashboard dùng tất cả tín hiệu nghĩa là mọi tín hiệu có độ tin cậy như nhau.”** Semantics và nguồn chân lý vẫn phải xét riêng.
+1. **"If we already have logs, we don't need traces."** Logs record isolated details; traces connect steps and reveal the critical path.
+2. **"A successful trace means the transaction succeeded."** A technical span does not replace a verified business outcome.
+3. **"A high metric error rate immediately tells us the root cause."** It detects a trend; traces/logs are needed to find the root cause.
+4. **"A business event is just a nicely named JSON log."** A business event has a contract, authoritative emitter, semantics, and potentially different durability requirements than logs.
+5. **"A RefundCompleted log line means the event was durably published."** A log does not by itself prove a transaction/outbox/broker commit.
+6. **"We can use traceId as a metric tag for traceability."** That is a very high-cardinality tag; use traces/logs instead.
+7. **"No trace found means the request never existed."** Sampling, export failures, or broken context propagation can cause missing traces.
+8. **"Total p95 = sum of each step's p95."** Stages can overlap and percentiles do not add linearly.
+9. **"Collecting more observability data is always better."** It carries cost, cardinality, security risks, and latency impact.
+10. **"Token metrics are enough to calculate every bill accurately."** Usage may be incomplete depending on the provider; pricing changes and non-token fees exist.
+11. **"An LLM judge PASS means factual correctness is guaranteed."** You need gold references, calibrated rubrics, and separation of evaluation errors.
+12. **"One dashboard showing all signals means every signal has equal reliability."** Semantics and sources of truth must still be assessed separately.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercise
 
-Một ứng dụng Spring AI dùng RAG để tra chính sách, gọi công cụ hủy lịch và chấm chất lượng. Kết quả **giả định**:
+A Spring AI application uses RAG to look up policies, calls a booking cancellation tool, and runs quality evaluation. **Hypothetical** output:
 
 ```text
 Request ID: req-100
@@ -748,14 +748,14 @@ Trace ID: trace-100
 Prompt version: support-v4
 
 Metrics:
-  p95 end-to-end tăng từ 1,8s lên 3,1s sau deploy.
-  tool timeout rate tăng từ 1% lên 8%.
-  groundedness pass rate giảm từ 95% xuống 87%.
+  p95 end-to-end increased from 1.8s to 3.1s after deploy.
+  tool timeout rate increased from 1% to 8%.
+  groundedness pass rate dropped from 95% to 87%.
 
-Trace (một request chậm):
+Trace (one slow request):
   retrieval: 230ms
   ChatModel: 900ms
-  cancelBooking tool: timeout sau 1700ms
+  cancelBooking tool: timeout after 1700ms
   evaluator: 190ms
 
 Log:
@@ -765,47 +765,47 @@ Log:
 Backend:
   operationId=CXL-77
   verified status=UNKNOWN
-  chưa có business event BookingCancelled.
+  no BookingCancelled business event yet.
 
 Assistant:
-  "Tôi đã hủy lịch BK-102 thành công."
+  "I have successfully cancelled booking BK-102."
 ```
 
-### Yêu cầu
+### Questions
 
-1. Phân loại thông tin nào là **log**, **metric**, **trace** và **business outcome/event**.
-2. Giải thích tại sao span “assistant answer generated” hoặc log `INFO` không chứng minh lịch đã hủy.
-3. Chỉ ra lỗi chất lượng nghiêm trọng nhất và cách phản hồi đúng.
-4. Nêu ít nhất ba trường correlation nên ghi và nơi phù hợp để lưu mỗi trường.
-5. Đề xuất hai giả thuyết để điều tra p95 và groundedness sau deploy.
-6. Thiết kế một metric đánh giá tool-result consistency và một dashboard đơn giản.
+1. Classify which items are **logs**, **metrics**, **traces**, and **business outcome/events**.
+2. Explain why the "assistant answer generated" span or `INFO` log does not prove the booking was cancelled.
+3. Identify the most critical quality failure and the proper response.
+4. List at least three correlation fields to record and the appropriate place to store each.
+5. Propose two hypotheses to investigate p95 and groundedness after the deploy.
+6. Design a metric to evaluate tool-result consistency and a simple dashboard.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-**Phân loại:**
+**Classification:**
 
 - Metric: p95, tool timeout rate, groundedness pass rate.
-- Trace: các spans retrieval, ChatModel, tool, evaluator cùng thời gian.
-- Log: các dòng `WARN tool timeout` và `INFO assistant answer generated`.
-- Business outcome: `verified status=UNKNOWN` từ backend; **chưa có** business event hoàn tất. Việc không thấy event trong pipeline cũng cần kiểm tra độ trễ/độ tin cậy thu thập, nên trạng thái backend có thẩm quyền là căn cứ hiện tại.
+- Trace: retrieval, ChatModel, tool, evaluator spans with their durations.
+- Log: `WARN tool timeout` and `INFO assistant answer generated` lines.
+- Business outcome: `verified status=UNKNOWN` from the backend; **no** completion business event yet. Not seeing an event in the pipeline also requires checking collection latency/reliability, so the authoritative backend state is the current basis.
 
-**Lỗi nghiêm trọng:** chatbot tuyên bố hủy thành công khi công cụ timeout và trạng thái chưa xác định. Phản hồi phù hợp: “Tôi đã gửi yêu cầu nhưng chưa xác minh được lịch BK-102 đã được hủy hay chưa. Vui lòng kiểm tra trạng thái trong ứng dụng hoặc dùng mã tham chiếu để đối soát.” Chỉ nói “đã gửi yêu cầu” khi tool/backend thật sự xác nhận request được gửi; nếu chưa chắc, dùng “Tôi chưa xác minh được kết quả hủy”.
+**Critical failure:** the chatbot claimed successful cancellation when the tool timed out and the status is unknown. Proper response: "I have submitted the request, but I cannot yet verify whether booking BK-102 has been cancelled. Please check the status in the app or use the reference ID to verify." Only say "submitted the request" if the tool/backend actually confirmed request submission; if unsure, use "I have not been able to verify the cancellation result".
 
-**Correlation:** `traceId` trong logs/traces, `requestId` trong logs/API, `operationId` trong nghiệp vụ/outbox và logs có phân quyền. Không dùng các ID duy nhất theo từng giao dịch làm metric labels.
+**Correlation:** `traceId` in logs/traces, `requestId` in logs/API, `operationId` in business/outbox records and access-controlled logs. Do not use per-transaction unique IDs as metric labels.
 
-**Giả thuyết:** timeout tool tăng kéo dài end-to-end; prompt v4 hoặc context assembly khiến model sinh thêm claim không hỗ trợ. Cần đối chiếu trace, context IDs, input tokens và các case evaluation của hai phiên bản để kiểm tra.
+**Hypotheses:** increased tool timeouts lengthened end-to-end latency; prompt v4 or context assembly caused the model to generate unsupported claims. Cross-check traces, context IDs, input tokens, and evaluation cases across both versions to verify.
 
-**Metric gợi ý:** `tool_result_consistency_failures_total{tool="cancelBooking",type="false_success"}`, cùng `tool_calls_total{tool="cancelBooking",outcome="timeout"}` và p95 latency. Dashboard có các nhóm *Latency*, *Tool health*, *Quality* và link tới trace, log, verified operation state. Tên metric là minh họa do nhóm tự thiết kế.
+**Suggested metrics:** `tool_result_consistency_failures_total{tool="cancelBooking",type="false_success"}`, alongside `tool_calls_total{tool="cancelBooking",outcome="timeout"}` and p95 latency. Dashboard groups: *Latency*, *Tool health*, *Quality*, with links to traces, logs, and verified operation state. Metric names are illustrative team-designed examples.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Log** giúp đọc chi tiết một thời điểm; **metric** theo dõi xu hướng và cảnh báo; **trace** lần theo công đoạn của một lượt xử lý; **business event** ghi nhận sự thật có ý nghĩa nghiệp vụ từ nguồn có thẩm quyền. Khi kết hợp chúng trong Spring AI, cần gắn phiên bản prompt/model/pipeline, correlation IDs, nguồn RAG, kết quả tool và evaluation verdict để thấy rõ cả **hiệu năng, chất lượng và kết quả cho người dùng**. Không nhầm trạng thái kỹ thuật với trạng thái giao dịch; không dùng một loại tín hiệu để thay thế mọi loại còn lại.
+**Logs** provide point-in-time detail; **metrics** track trends and drive alerts; **traces** follow stages of a single processing flow; **business events** record meaningful business facts from an authoritative source. When combining them in Spring AI, attach prompt/model/pipeline versions, correlation IDs, RAG sources, tool results, and evaluation verdicts to clearly see **performance, quality, and user outcomes**. Do not confuse technical status with transaction status; do not use one signal type to replace all others.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát ChatModel, các thành phần AI và cấu hình observability.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách gọi model và tổ chức lời đáp.
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): luồng gọi công cụ và phản hồi.
-- [Micrometer Documentation](https://docs.micrometer.io/micrometer/reference/): metrics, observations và tracing trong hệ sinh thái Java.
-- [OpenTelemetry Concepts](https://opentelemetry.io/docs/concepts/): traces, metrics, logs, context propagation và sampling.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng truyền trace context giữa các dịch vụ.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observing ChatModel, AI components, and observability configuration.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): calling models and structuring responses.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool invocation flow and responses.
+- [Micrometer Documentation](https://docs.micrometer.io/micrometer/reference/): metrics, observations, and tracing in the Java ecosystem.
+- [OpenTelemetry Concepts](https://opentelemetry.io/docs/concepts/): traces, metrics, logs, context propagation, and sampling.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): format for propagating trace context across services.

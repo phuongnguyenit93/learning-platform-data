@@ -1,72 +1,72 @@
-# RxJava3CrudRepository và RxJava3SortingRepository theo mô-đun hỗ trợ
+# RxJava3CrudRepository and RxJava3SortingRepository by Supporting Module
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and Scope
 
-Trong chương **Repository reactive** của module **Spring Data Commons**, bài này giải thích cách khai báo repository dùng RxJava 3 cho CRUD và sắp xếp dữ liệu.
+In the **Reactive Repositories** chapter of the **Spring Data Commons** module, this lesson explains how to declare repositories using RxJava 3 for CRUD and sorting data.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Kết hợp đúng `RxJava3CrudRepository` và `RxJava3SortingRepository`.
-- Đọc hợp đồng của `Single`, `Maybe`, `Flowable` và `Completable`.
-- Chọn một mô-đun có hỗ trợ repository reactive tương ứng.
-- Ghép thao tác đọc, sửa và lưu mà không tự tách subscription.
-- Phân biệt sorting, giới hạn kết quả và phân trang.
-- Kiểm tra cả giá trị, trường hợp rỗng và tín hiệu lỗi.
+- Combine `RxJava3CrudRepository` and `RxJava3SortingRepository` properly.
+- Read the contracts of `Single`, `Maybe`, `Flowable`, and `Completable`.
+- Choose a module that supports the corresponding reactive repositories.
+- Compose read, modify, and save operations without detaching the subscription.
+- Distinguish between sorting, result limiting, and pagination.
+- Test values, empty cases, and error signals.
 
-Ví dụ chính dùng MongoDB reactive. Phần đối chiếu Cassandra cho thấy một abstraction chung không xóa bỏ giới hạn truy vấn của từng kho dữ liệu.
+The primary example uses reactive MongoDB. The Cassandra comparison shows that a common abstraction does not eliminate the query limitations of each data store.
 
-## 2. Commons định nghĩa hợp đồng, mô-đun cung cấp triển khai
+## 2. Commons Defines the Contract; Modules Provide the Implementation
 
-Hai interface có package:
+The two interfaces belong to this package:
 
 ~~~java
 import org.springframework.data.repository.reactive.RxJava3CrudRepository;
 import org.springframework.data.repository.reactive.RxJava3SortingRepository;
 ~~~
 
-Chúng thuộc Spring Data Commons, nhưng Commons không tự tạo kết nối database hoặc triển khai truy vấn cho mọi store.
+They belong to Spring Data Commons, but Commons does not create database connections or implement queries for every store on its own.
 
-Có thể hình dung các tầng:
+You can visualize the layers as:
 
 ~~~text
-Repository ứng dụng dùng kiểu RxJava 3
-    -> repository factory của mô-đun reactive hỗ trợ
-    -> mapping và thực thi truy vấn của mô-đun
-    -> driver, kết nối và database
+Application repository using RxJava 3 types
+    -> repository factory of the supporting reactive module
+    -> mapping and query execution of the module
+    -> driver, connection, and database
 ~~~
 
-Việc biên dịch được một interface chỉ chứng minh kiểu Java hợp lệ. Để dùng được lúc chạy, còn cần đúng mô-đun, driver, hạ tầng repository và cấu hình kết nối.
+Merely compiling an interface only proves that the Java types are valid. To use it at runtime, you also need the right module, driver, repository infrastructure, and connection configuration.
 
-Một thư viện có API reactive không tự đồng nghĩa nó cung cấp mọi loại repository reactive. Cần đọc tài liệu của mô-đun và phiên bản đang dùng.
+A library having a reactive API does not automatically mean it provides every kind of reactive repository. Always read the documentation of the module and version in use.
 
-### 2.1. Hai ví dụ mô-đun có hỗ trợ được công bố
+### 2.1. Two Published Supporting Module Examples
 
-| Mô-đun | Hỗ trợ được mô tả | Giới hạn cần giữ rõ |
+| Module | Documented Support | Limitations to Keep Clear |
 | --- | --- | --- |
-| Spring Data MongoDB reactive | Repository dùng các interface RxJava 3 và chuyển đổi wrapper qua hạ tầng reactive | Cần MongoDB Reactive Streams driver; truy vấn và index theo MongoDB |
-| Spring Data Cassandra reactive | Repository có thể dùng các interface RxJava 3 | Truy vấn, ordering và cách phân trang chịu mô hình dữ liệu Cassandra |
+| Spring Data MongoDB reactive | Repositories use RxJava 3 interfaces and convert wrappers via reactive infrastructure | Requires the MongoDB Reactive Streams driver; queries and indexes follow MongoDB |
+| Spring Data Cassandra reactive | Repositories can use RxJava 3 interfaces | Queries, ordering, and pagination follow the Cassandra data model |
 
-Tài liệu MongoDB liệt kê hai interface RxJava 3 và mô tả việc chuyển đổi wrapper phía sau repository. Xem [Spring Data MongoDB: Repositories](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/repositories.html).
+The MongoDB documentation lists the two RxJava 3 interfaces and describes wrapper conversion behind the repository. See [Spring Data MongoDB: Repositories](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/repositories.html).
 
-Tài liệu Cassandra cũng liệt kê chúng trong phần reactive repositories. Xem [Spring Data Cassandra: Reactive Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html#cassandra.reactive.repositories).
+The Cassandra documentation also lists them under reactive repositories. See [Spring Data Cassandra: Reactive Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html#cassandra.reactive.repositories).
 
-Không suy ra từ bảng rằng một câu truy vấn sắp xếp bất kỳ có cùng khả năng thực thi trên cả hai store.
+Do not infer from the table that an arbitrary sorting query has the same execution capability on both stores.
 
-### 2.2. Bọc lời gọi blocking không thay đổi driver
+### 2.2. Wrapping Blocking Calls Does Not Change the Driver
 
-Ví dụ sau chỉ bọc một lời gọi đồng bộ:
+The following example only wraps a synchronous call:
 
 ~~~java
 Single.fromCallable(() -> blockingRepository.findById(id));
 ~~~
 
-Nó chưa biến `blockingRepository` thành repository RxJava 3 do mô-đun reactive cung cấp. Nếu thực thi trên một scheduler khác, lời gọi database bên trong vẫn có thể chiếm thread để chờ I/O.
+It does not turn `blockingRepository` into an RxJava 3 repository provided by a reactive module. Even if executed on another scheduler, the underlying database call can still occupy a thread waiting on I/O.
 
-Cần phân biệt việc đổi kiểu trả về hoặc chuyển thread với việc dùng một đường truy cập dữ liệu được mô-đun thiết kế cho reactive.
+Distinguish between changing return types or switching threads versus using a data access path designed by the module to be reactive.
 
-## 3. CRUD và sorting cần được kết hợp tường minh
+## 3. CRUD and Sorting Must Be Combined Explicitly
 
-Một repository có cả hai nhóm chức năng:
+A repository with both capability groups:
 
 ~~~java
 public interface CustomerRepository
@@ -75,11 +75,11 @@ public interface CustomerRepository
 }
 ~~~
 
-Từ Spring Data 3.0, các sorting repository không còn tự kế thừa CRUD repository tương ứng. Vì vậy, chỉ extends `RxJava3SortingRepository` không cung cấp sẵn toàn bộ `save`, `findById` hoặc `deleteById`.
+Starting with Spring Data 3.0, sorting repositories no longer automatically extend the corresponding CRUD repository. Therefore, extending only `RxJava3SortingRepository` does not automatically provide `save`, `findById`, or `deleteById`.
 
-Xem [Spring Data Commons: Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+See [Spring Data Commons: Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-Nếu muốn dùng lại tổ hợp này trong nhiều repository, có thể khai báo một base interface:
+If you want to reuse this combination across multiple repositories, you can declare a base interface:
 
 ~~~java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -93,13 +93,13 @@ public interface RxCrudAndSortRepository<T, ID>
 }
 ~~~
 
-Sau đó repository cụ thể extends base này. `@NoRepositoryBean` cho biết đây là interface trung gian, chưa phải repository của một domain type cụ thể.
+Then concrete repositories extend this base interface. `@NoRepositoryBean` indicates that this is an intermediate interface, not yet a repository for a specific domain type.
 
-Không ghép thêm `CrudRepository` đồng bộ vào cùng interface chỉ để lấy CRUD: các method cùng tên và tham số có thể có kiểu trả về không tương thích.
+Do not also extend synchronous `CrudRepository` in the same interface just to obtain CRUD: methods with the same name and parameters may have incompatible return types.
 
-## 4. Đọc đúng các kiểu RxJava 3
+## 4. Reading RxJava 3 Types Accurately
 
-Các import dùng trong bài:
+Imports used in this lesson:
 
 ~~~java
 import io.reactivex.rxjava3.core.Completable;
@@ -108,28 +108,28 @@ import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.core.Single;
 ~~~
 
-Chúng khác package với RxJava 2. Cần dependency RxJava 3 tương thích với bộ Spring Data đang dùng, thường được nhận diện bằng tọa độ `io.reactivex.rxjava3:rxjava`.
+These use a different package from RxJava 2. You need an RxJava 3 dependency compatible with the Spring Data version in use, typically identified by the coordinate `io.reactivex.rxjava3:rxjava`.
 
-| Kiểu | Hợp đồng kết quả thành công | Ví dụ phù hợp |
+| Type | Success Result Contract | Suitable Examples |
 | --- | --- | --- |
-| `Single<T>` | Có đúng một giá trị | Entity sau lưu, số lượng, kết quả tồn tại |
-| `Maybe<T>` | Có một giá trị hoặc hoàn tất rỗng | Tìm theo id có thể không thấy |
-| `Flowable<T>` | Có từ không đến nhiều phần tử, hỗ trợ backpressure | Nhiều entity |
-| `Completable` | Hoàn tất không có giá trị dữ liệu | Thao tác xóa |
+| `Single<T>` | Exactly one value | Saved entity, count, existence check |
+| `Maybe<T>` | One value or empty completion | Find by ID that may not be found |
+| `Flowable<T>` | Zero to many elements, supports backpressure | Multiple entities |
+| `Completable` | Completion without a data value | Delete operations |
 
-Mỗi kiểu còn có thể kết thúc bằng lỗi. Không dùng một giá trị `null` để mô phỏng kết quả rỗng trong luồng RxJava.
+Each type can also terminate with an error. Do not use a `null` value to simulate an empty result in RxJava streams.
 
-Với `Maybe`, một lần không tìm thấy là nhánh hoàn tất rỗng. Với `Single`, hợp đồng thành công phải có một giá trị. Do đó, lựa chọn kiểu trả về quyết định cách caller phải xử lý kết quả.
+With `Maybe`, a not-found lookup takes the empty completion branch. With `Single`, the success contract requires a value. Thus, the return type choice dictates how callers must handle the result.
 
-Đối với custom query, kiểu trả về một phần tử không biến một điều kiện không duy nhất thành duy nhất. Nếu query có nhiều kết quả trong khi hợp đồng chỉ cho tối đa một, cần xử lý theo lỗi và quy tắc của mô-đun.
+For custom queries, a single-element return type does not turn a non-unique condition into a unique one. If a query yields multiple results when the contract allows at most one, handle it according to the error and module rules.
 
-## 5. Những chữ ký CRUD cần nắm
+## 5. CRUD Signatures to Know
 
-Các method tiêu biểu của `RxJava3CrudRepository<T, ID>`:
+Representative methods of `RxJava3CrudRepository<T, ID>`:
 
-| Method | Kiểu trả về |
+| Method | Return Type |
 | --- | --- |
-| `save(S entity)`, với `S extends T` | `Single<S>` |
+| `save(S entity)`, where `S extends T` | `Single<S>` |
 | `saveAll(Iterable<S> entities)` | `Flowable<S>` |
 | `saveAll(Flowable<S> entityStream)` | `Flowable<S>` |
 | `findById(ID id)` | `Maybe<T>` |
@@ -139,21 +139,21 @@ Các method tiêu biểu của `RxJava3CrudRepository<T, ID>`:
 | `count()` | `Single<Long>` |
 | `deleteById(ID id)`, `delete(T entity)` | `Completable` |
 
-Dùng entity trả về từ `save` cho bước tiếp theo; đường lưu có thể trả một instance đã được cập nhật khác với object đầu vào.
+Use the entity returned from `save` for the next step; the save path may return an updated instance different from the input object.
 
-`findAllById` có thể trả ít phần tử hơn số id đầu vào nếu có id không tồn tại, và không bảo đảm giữ thứ tự các id được truyền vào.
+`findAllById` may return fewer elements than the number of input IDs if some IDs do not exist, and does not guarantee preserving the order of the supplied IDs.
 
-`Completable` từ `deleteById` không mang số bản ghi bị xóa. Không tìm thấy id có thể được bỏ qua theo hợp đồng method.
+`Completable` from `deleteById` does not carry the count of deleted records. Missing IDs may be ignored according to the method contract.
 
-Xem [RxJava3CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/RxJava3CrudRepository.html).
+See [RxJava3CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/RxJava3CrudRepository.html).
 
-Các kiểu tham số reactive cũng cần đọc theo đúng overload. Ví dụ, `saveAll` trong bảng nhận `Flowable`, không phải mọi wrapper RxJava đều có thể truyền trực tiếp vào vị trí đó.
+Reactive parameter types must also be read according to the exact overload. For example, `saveAll` in the table accepts `Flowable`; not every RxJava wrapper can be passed directly into that parameter.
 
-## 6. Ví dụ MongoDB: model, repository và hạ tầng
+## 6. MongoDB Example: Model, Repository, and Infrastructure
 
-### 6.1. Model tối giản
+### 6.1. Minimal Model
 
-Ví dụ dùng record bất biến với id do ứng dụng cấp:
+The example uses an immutable record with an application-assigned ID:
 
 ~~~java
 package com.example.rxcustomers;
@@ -185,9 +185,9 @@ public record Customer(
 }
 ~~~
 
-Các public type trong ví dụ nằm trong các file Java riêng khi đưa vào project. Ví dụ giả định Java 17 trở lên và phiên bản Spring Data có hỗ trợ mapping record tương ứng.
+The public types in the example reside in separate Java files when placed in a project. The example assumes Java 17 or higher and a Spring Data version supporting record mapping accordingly.
 
-### 6.2. Repository có CRUD, sorting và derived query
+### 6.2. Repository with CRUD, Sorting, and Derived Query
 
 ~~~java
 package com.example.rxcustomers;
@@ -208,11 +208,11 @@ public interface CustomerRepository
 }
 ~~~
 
-Derived query ở đây dùng khả năng của MongoDB repository. Commons cung cấp abstraction chung, còn mô-đun phân tích và thực thi query theo store.
+The derived query here uses MongoDB repository capabilities. Commons provides the shared abstraction, while the module parses and executes the query according to the store.
 
-### 6.3. Cấu hình reactive MongoDB tường minh
+### 6.3. Explicit Reactive MongoDB Configuration
 
-Ứng dụng cần dependency mô-đun MongoDB reactive, MongoDB Reactive Streams driver và RxJava 3 tương thích. Cấu hình tối giản:
+The application requires the reactive MongoDB module dependency, the MongoDB Reactive Streams driver, and compatible RxJava 3. Minimal configuration:
 
 ~~~java
 package com.example.rxcustomers;
@@ -247,17 +247,17 @@ public class MongoRxConfiguration {
 }
 ~~~
 
-Lưu ý import `MongoClient` từ package `com.mongodb.reactivestreams.client`. Một client đồng bộ có tên class tương tự không thay thế được hạ tầng reactive này.
+Note the `MongoClient` import from the `com.mongodb.reactivestreams.client` package. A synchronous client with a similar class name cannot replace this reactive infrastructure.
 
-Cấu hình dùng cơ sở dữ liệu minh họa cục bộ. Nếu project đã có auto-configuration hoặc cấu hình client riêng, cần tích hợp theo cấu trúc project thay vì tạo trùng các bean.
+The configuration uses a local demonstration database. If the project already has auto-configuration or its own client configuration, integrate according to the project structure rather than creating duplicate beans.
 
-Khi có nhiều mô-đun Spring Data, dùng mapping và phạm vi scan rõ ràng để repository được gắn đúng factory.
+When multiple Spring Data modules are present, use explicit mapping and scan scopes so repositories are bound to the right factory.
 
-## 7. Ghép thao tác đọc, sửa và lưu
+## 7. Composing Read, Modify, and Save Operations
 
-### 7.1. Chuyển nhánh không tìm thấy thành lỗi nghiệp vụ
+### 7.1. Turning the Not-Found Branch into a Business Error
 
-Một lỗi ứng dụng:
+An application exception:
 
 ~~~java
 package com.example.rxcustomers;
@@ -271,7 +271,7 @@ public class CustomerNotFoundException
 }
 ~~~
 
-Service trả lại chuỗi reactive cho caller:
+The service returns the reactive chain to the caller:
 
 ~~~java
 package com.example.rxcustomers;
@@ -323,48 +323,48 @@ public class CustomerService {
 }
 ~~~
 
-`requireById` chủ động đổi hợp đồng từ “không hoặc một khách hàng” sang “một khách hàng hoặc lỗi”. Không cần sửa chữ ký `findById` của repository từ `Maybe` sang `Single`.
+`requireById` intentionally shifts the contract from "zero or one customer" to "one customer or error". You do not need to change the repository's `findById` signature from `Maybe` to `Single`.
 
-`Single.defer` trì hoãn việc tạo nguồn bên trong đến lúc subscribe. Nếu việc gọi repository bên trong ném lỗi do tham số không hợp lệ, lỗi cũng được đưa vào quá trình thực thi nguồn đó.
+`Single.defer` defers creating the inner source until subscription time. If calling the repository inside throws due to invalid arguments, the error is also routed into that source's execution.
 
-`rename` tạo một Customer mới rồi ghép publisher lưu bằng `flatMap`. Caller nhận kết quả lưu thay vì object được tự dựng làm kết quả giả định.
+`rename` constructs a new `Customer` and chains the save publisher using `flatMap`. The caller receives the saved result rather than a locally constructed object assumed to be the result.
 
-### 7.2. Không tách subscription bên trong service
+### 7.2. Do Not Detach Subscriptions Inside Services
 
-Một cách làm gây mất liên kết:
+An approach that breaks linkage:
 
 ~~~java
 repository.save(customer).subscribe();
 return Single.just(customer);
 ~~~
 
-Hai dòng này tạo một subscription riêng cho thao tác lưu rồi trả ngay một nguồn khác. Caller có thể nhận object trước khi việc lưu hoàn tất; lỗi lưu cũng không còn là lỗi của nguồn được trả về.
+These two lines create a separate subscription for the save operation and immediately return an unrelated source. The caller may receive the object before saving finishes; save errors also cease to belong to the returned source.
 
-Cách ghép phù hợp trong tình huống này:
+The appropriate composition in this situation:
 
 ~~~java
 return repository.save(customer);
 ~~~
 
-Khi cần đọc rồi lưu, dùng chuỗi `flatMap` như service ở trên. Việc subscribe cuối cùng thuộc ranh giới thực thi được ứng dụng chọn.
+When you need to read and then save, use a `flatMap` chain as in the service above. The final subscription belongs to the execution boundary chosen by the application.
 
-### 7.3. Read-modify-write chưa mặc nhiên nguyên tử
+### 7.3. Read-Modify-Write Is Not Inherently Atomic
 
-Ví dụ đổi tên có một lần đọc và một lần lưu. Không thể kết luận toàn bộ thao tác có tính nguyên tử hoặc đã ngăn được hai request ghi đè nhau chỉ vì chúng nằm trong một chuỗi RxJava.
+The rename example performs one read and one save. You cannot conclude the overall operation is atomic or prevents two requests from overwriting each other merely because they sit in one RxJava chain.
 
-Nếu cần optimistic locking, transaction hoặc update có điều kiện, phải thiết kế theo khả năng của store. Một annotation transaction kiểu imperative cũng không tự bao phủ mọi tác vụ sẽ chạy sau đó khi subscribe.
+If optimistic locking, transactions, or conditional updates are required, design them according to the store's capabilities. Imperative-style transaction annotations also do not automatically cover all work that runs later upon subscription.
 
-## 8. Sorting không đồng nghĩa phân trang
+## 8. Sorting Does Not Mean Pagination
 
-`RxJava3SortingRepository` cung cấp:
+`RxJava3SortingRepository` provides:
 
 ~~~java
 Flowable<T> findAll(Sort sort);
 ~~~
 
-`sort` có thể là `Sort.unsorted()` nhưng không được là `null`. Xem [RxJava3SortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/RxJava3SortingRepository.html).
+`sort` may be `Sort.unsorted()` but must not be `null`. See [RxJava3SortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/RxJava3SortingRepository.html).
 
-Ví dụ trong một thành phần đã inject `CustomerRepository repository`:
+Example inside a component with `CustomerRepository repository` injected:
 
 ~~~java
 Sort sort = Sort.by(
@@ -375,103 +375,103 @@ Flowable<Customer> ordered =
         repository.findAll(sort);
 ~~~
 
-Tên trong `Sort` là tên property của model được mapping theo mô-đun. Trong ví dụ MongoDB, property id có mapping tương ứng với định danh document.
+Names in `Sort` are property names of the model mapped by the module. In the MongoDB example, the `id` property maps to the document identifier.
 
-Thêm id làm tiêu chí phụ giúp có thứ tự xác định giữa các khách hàng có cùng tên, với điều kiện dữ liệu và quy tắc so sánh không thay đổi. Điều đó chưa tạo ra một snapshot bất biến nếu dữ liệu tiếp tục được sửa giữa các lần đọc.
+Adding `id` as a secondary criterion provides deterministic ordering among customers with the same name, assuming data and collation rules do not change. That alone does not create an immutable snapshot if data continues to be modified between reads.
 
-### 8.1. Không có sẵn findAll(Pageable) từ interface sorting này
+### 8.1. findAll(Pageable) Is Not Built Into This Sorting Interface
 
-Không suy ra `Page<Customer>` hoặc một method `findAll(Pageable)` chỉ từ việc extends `RxJava3SortingRepository`.
+Do not assume `Page<Customer>` or a `findAll(Pageable)` method exists simply by extending `RxJava3SortingRepository`.
 
-Nếu cần giới hạn số kết quả, thiết kế query theo khả năng của mô-đun. Một ví dụ method giới hạn tĩnh có thể khai báo trong repository MongoDB ở trên:
+If you need to limit the number of results, design the query according to the module's capabilities. An example statically limited query method you can declare in the MongoDB repository above:
 
 ~~~java
 Flowable<Customer>
 findTop20ByActiveTrueOrderByDisplayNameAscIdAsc();
 ~~~
 
-Đây là query method dành cho ví dụ MongoDB, không phải method mà mọi sorting repository đều cung cấp sẵn.
+This is a query method for the MongoDB example, not a method provided automatically by every sorting repository.
 
-### 8.2. take và sorted nằm ở tầng nào?
+### 8.2. Which Layer Do take and sorted Operate In?
 
 ~~~java
 repository.findAll(sort).take(20);
 ~~~
 
-`take(20)` giới hạn số phần tử đi tiếp trong luồng và có thể hủy upstream sau khi đủ. Không từ đó suy ra query database đã được viết lại thành limit tối ưu đúng bằng 20.
+`take(20)` limits the number of elements passing downstream and can cancel upstream once satisfied. Do not infer from this that the database query was rewritten into an optimal limit of 20.
 
-Tương tự, `Flowable.sorted(comparator)` sắp xếp ở phía xử lý luồng, khác với yêu cầu store thực thi `Sort`. Với nguồn lớn, việc cần gom dữ liệu để sắp xếp tại ứng dụng có thể làm tăng bộ nhớ và độ trễ.
+Similarly, `Flowable.sorted(comparator)` sorts on the stream-processing side, unlike asking the store to execute `Sort`. With large sources, collecting data to sort in the application can increase memory usage and latency.
 
-Nếu muốn tổng số phần tử cùng dữ liệu của một trang, thường cần thêm thiết kế query/count và quy tắc nhất quán. Hai kết quả đọc riêng có thể khác nhau khi dữ liệu đang thay đổi.
+If you need both a total element count and a page of data, additional query/count design and consistency rules are generally needed. Two separate reads can differ while data is changing.
 
-## 9. Lưu nhiều phần tử, backpressure và bộ nhớ
+## 9. Saving Multiple Elements, Backpressure, and Memory
 
-Có thể truyền một tập hữu hạn hoặc một nguồn `Flowable`:
+You can pass a finite collection or a `Flowable` source:
 
 ~~~java
 Flowable<Customer> saved = repository.saveAll(
         Flowable.fromIterable(customers));
 ~~~
 
-Biến `customers` ở đây là một tập Customer không chứa null. Nguồn trả về phát các entity sau lưu.
+The `customers` variable here is a collection of `Customer` without nulls. The returned source emits the saved entities.
 
-Không suy ra `saveAll` luôn tạo đúng một lệnh bulk tại database. Cách triển khai, callback và khả năng tối ưu thuộc mô-đun.
+Do not assume `saveAll` always produces a single bulk command at the database. Implementation, callbacks, and optimization capabilities belong to the module.
 
-Tương tự, lưu nhiều phần tử không mặc nhiên có một transaction chung. Nếu một phần tử thất bại, cần biết những thao tác nào đã xảy ra và chính sách ứng dụng cần áp dụng.
+Similarly, saving multiple elements does not automatically share a single transaction. If one element fails, you need to know which operations occurred and which application policy applies.
 
-Backpressure của `Flowable` giúp downstream biểu đạt nhu cầu phần tử. Nó không tự chứng minh query rẻ, database không phải sort nhiều dữ liệu hoặc ứng dụng sẽ không gom toàn bộ kết quả.
+Backpressure on `Flowable` lets downstream express element demand. It does not by itself prove that the query is cheap, that the database avoids sorting large datasets, or that the application will not buffer all results.
 
-Ví dụ:
+For example:
 
 ~~~java
 Single<java.util.List<Customer>> all =
         repository.findAll().toList();
 ~~~
 
-Đây là yêu cầu tập hợp toàn bộ kết quả vào một List. Nó làm mất lợi ích xử lý từng phần tử nếu dữ liệu rất lớn.
+This requests gathering all results into a `List`. It defeats element-by-element streaming if the dataset is very large.
 
-Khi cần xử lý từng lần lưu theo thứ tự ở tầng ứng dụng, có thể chọn:
+When you need to process each save sequentially in order at the application layer, you can choose:
 
 ~~~java
 Flowable<Customer> savedInSequence =
         input.concatMapSingle(repository::save);
 ~~~
 
-`input` là một `Flowable<Customer>`. Cách ghép này tuần tự hóa các nguồn lưu bên trong theo luồng đó; nó không bổ sung transaction hoặc bảo đảm nghiệp vụ giữa các request khác nhau.
+`input` is a `Flowable<Customer>`. This composition serializes the inner save sources within that stream; it does not add transactions or business guarantees across different requests.
 
-## 10. Subscription, lỗi và chuyển đổi thư viện
+## 10. Subscriptions, Errors, and Library Conversions
 
-### 10.1. Tạo chuỗi chưa phải xác nhận thao tác đã hoàn tất
+### 10.1. Creating a Chain Does Not Confirm Completion
 
 ~~~java
 Single<Customer> operation =
         repository.save(customer);
 ~~~
 
-Với đường repository reactive, caller đang có một nguồn để thực thi. Chỉ giữ biến `operation` rồi bỏ đi không phải bằng chứng dữ liệu đã được lưu.
+With a reactive repository path, the caller holds a source ready to be executed. Merely keeping the `operation` variable and discarding it is not proof that data was saved.
 
-Không đồng nhất mọi kiểu RxJava với nguồn cold có cùng hành vi. Cache, nguồn hot hoặc nguồn được ứng dụng tự tạo có thể có vòng đời khác. Cần hiểu nguồn cụ thể và số lần subscribe.
+Do not treat all RxJava types as cold sources with identical behavior. Caches, hot sources, or application-created sources can have different lifecycles. Understand the specific source and subscription count.
 
-Subscribe lại một chuỗi có ghi dữ liệu hoặc dùng `retry` có thể thực hiện lại tác vụ. Việc đó cần phù hợp với idempotency và các tác động phụ.
+Re-subscribing to a chain that writes data or using `retry` can re-execute the task. Doing so must align with idempotency and side effects.
 
-### 10.2. Không biến lỗi kỹ thuật thành kết quả rỗng ngoài ý muốn
+### 10.2. Do Not Unintentionally Turn Technical Errors into Empty Results
 
-Ví dụ cần cân nhắc:
+An example to weigh carefully:
 
 ~~~java
 repository.findById(id)
         .onErrorComplete();
 ~~~
 
-Nếu mọi lỗi bị chuyển thành hoàn tất rỗng, lỗi kết nối có thể bị nhìn giống một khách hàng không tồn tại.
+If every error is converted into empty completion, a connection failure can look identical to a nonexistent customer.
 
-Chỉ chuyển lỗi thành fallback khi hợp đồng ứng dụng thực sự cho phép. Cần giữ được khác biệt giữa “không có dữ liệu”, “dữ liệu không hợp lệ” và “không thực thi được thao tác”.
+Only convert errors into fallbacks when the application contract genuinely permits it. Preserve the distinction between "no data", "invalid data", and "operation failed to execute".
 
-Ngoài tín hiệu lỗi trong luồng, một API cũng có thể kiểm tra tham số ngay lúc được gọi. Không mặc định mọi lỗi Java chỉ xuất hiện sau subscribe.
+In addition to stream error signals, an API can validate arguments eagerly when called. Do not assume every Java exception only surfaces after subscription.
 
-### 10.3. Chuyển sang Reactor tại ranh giới khi cần
+### 10.3. Converting to Reactor at Boundaries When Needed
 
-Nếu một tầng khác dùng Reactor, có thể chuyển qua Reactive Streams mà không blocking:
+If another layer uses Reactor, you can bridge via Reactive Streams without blocking:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -484,48 +484,48 @@ Flux<Customer> many = Flux.from(
         repository.findAll());
 ~~~
 
-`Flowable` là một Reactive Streams publisher. `Single`, `Maybe` và `Completable` có các hợp đồng RxJava riêng; không truyền trực tiếp chúng vào mọi API nhận `Publisher` rồi giả định sẽ biên dịch.
+`Flowable` is a Reactive Streams publisher. `Single`, `Maybe`, and `Completable` have their own RxJava contracts; do not pass them directly into every API expecting a `Publisher` and assume it will compile.
 
-Ví dụ chuyển `Maybe` thành `Flowable` trước khi đưa vào `Mono.from`, giữ được trường hợp không hoặc một kết quả.
+For example, converting `Maybe` to `Flowable` before passing to `Mono.from` preserves the zero-or-one result semantics.
 
-Tránh rải chuyển đổi qua lại khắp logic nghiệp vụ. Chọn ranh giới rõ cho tầng dùng RxJava và tầng dùng Reactor.
+Avoid scattering conversions back and forth throughout business logic. Establish clear boundaries for the RxJava layer and the Reactor layer.
 
-`blockingGet` hoặc `blockingAwait` làm caller chờ theo cách blocking. Không chèn chúng vào service reactive chỉ để lấy giá trị cho dễ viết chuỗi lệnh đồng bộ.
+`blockingGet` or `blockingAwait` causes the caller to wait in a blocking manner. Do not insert them into reactive services merely to extract values for synchronous-style code.
 
-## 11. Giới hạn cụ thể của mô-đun vẫn có hiệu lực
+## 11. Module-Specific Limits Still Apply
 
 ### 11.1. MongoDB
 
-Trong ví dụ, sorting và derived query được thực thi theo mapping MongoDB. Cần xem index, chi phí truy vấn và quy tắc so sánh tên.
+In the example, sorting and derived queries execute according to MongoDB mapping. Consider indexes, query cost, and name collation rules.
 
-Nếu cùng ứng dụng có cả client blocking và reactive, cần cấu hình đúng hạ tầng cho từng đường truy cập. Việc một repository dùng RxJava không khiến một thao tác blocking khác trong callback trở nên non-blocking.
+If the same application uses both blocking and reactive clients, configure the proper infrastructure for each access path. A repository using RxJava does not make another blocking operation inside a callback non-blocking.
 
 ### 11.2. Cassandra
 
-Tài liệu Cassandra có hỗ trợ các interface RxJava 3, nhưng điều đó không biến Cassandra thành nơi hỗ trợ offset và ordering tùy ý trên mọi cột.
+The Cassandra documentation includes support for RxJava 3 interfaces, but that does not turn Cassandra into a store supporting arbitrary offsets and ordering on every column.
 
-Thiết kế query phải theo partition key, clustering columns và khả năng CQL. Một `Sort` hợp lệ về kiểu Java có thể không hợp lệ với schema hoặc điều kiện truy vấn cụ thể.
+Query design must follow partition keys, clustering columns, and CQL capabilities. A `Sort` that is valid in Java types may be invalid for a specific schema or query condition.
 
-Cassandra có cách truy cập trang dựa trên khả năng phân trang của store; không sao chép nguyên giả định `PageRequest` offset của một store khác. Tài liệu repository Cassandra giải thích giới hạn của kiểu phân trang limit/offset cổ điển.
+Cassandra accesses pages based on the store's paging capabilities; do not copy offset-based `PageRequest` assumptions directly from another store. The Cassandra repository documentation explains the limits of classic limit/offset paging.
 
-### 11.3. Checklist lựa chọn theo khả năng thực tế
+### 11.3. Capability-Based Selection Checklist
 
-Trước khi chọn repository, cần trả lời được:
+Before choosing a repository, answer:
 
-1. Mô-đun và phiên bản đang dùng có công bố hỗ trợ repository RxJava 3 không?
-2. Hạ tầng reactive nào tạo repository bean và dùng driver nào?
-3. Model được mapping vào store nào?
-4. Query cần dùng có được mô-đun hỗ trợ không?
-5. Sorting, limit và phân trang có phù hợp schema và index không?
-6. Có yêu cầu transaction hoặc kiểm soát cạnh tranh vượt quá hợp đồng CRUD không?
+1. Do the module and version in use document support for RxJava 3 repositories?
+2. Which reactive infrastructure creates the repository bean and which driver is used?
+3. Which store is the model mapped to?
+4. Are the needed queries supported by the module?
+5. Do sorting, limits, and pagination fit the schema and indexes?
+6. Are there transaction or concurrency control requirements beyond the CRUD contract?
 
-Không cần thêm mọi mô-đun reactive vào project. Chỉ cấu hình đường truy cập phục vụ kho dữ liệu đã chọn.
+You do not need to add every reactive module to the project. Only configure the access path serving the chosen data store.
 
-## 12. Kiểm tra tín hiệu và kết quả lưu
+## 12. Testing Signals and Save Results
 
-Ví dụ dưới dùng JUnit Jupiter và RxJava test consumer, với `repository` là repository thật của môi trường kiểm tra MongoDB. Các snippet đặt trong test class đã được cấu hình inject repository.
+The examples below use JUnit Jupiter and the RxJava test consumer, where `repository` is a real repository in a MongoDB test environment. The snippets belong inside a test class configured to inject the repository.
 
-### 12.1. Id không tồn tại hoàn tất rỗng
+### 12.1. Non-Existent ID Completes Empty
 
 ~~~java
 import java.util.UUID;
@@ -544,9 +544,9 @@ void missingIdCompletesWithoutValue() {
 }
 ~~~
 
-Id ngẫu nhiên cần thuộc môi trường dữ liệu kiểm tra do test kiểm soát. `assertResult()` không có phần tử mong đợi diễn đạt nhánh hoàn tất rỗng thành công.
+The random ID must belong to test data controlled by the test. `assertResult()` with no expected elements expresses the successful empty completion branch.
 
-### 12.2. Lưu rồi đọc lại cùng id
+### 12.2. Save and Read Back with the Same ID
 
 ~~~java
 @Test
@@ -572,53 +572,53 @@ void savesAndReadsCustomer() {
 }
 ~~~
 
-Test dùng instance sau lưu để lấy id cho readback. Thời hạn năm giây chỉ là giá trị minh họa cho môi trường kiểm tra; cần chọn giới hạn phù hợp với hạ tầng thực tế.
+The test uses the saved instance to obtain the ID for readback. The five-second timeout is merely an illustrative value for a test environment; choose a limit appropriate for real infrastructure.
 
-Đây là các thao tác ghi vào dữ liệu test, nên test suite cần cơ chế cô lập và dọn fixture riêng.
+These operations write to test data, so the test suite needs its own isolation and fixture cleanup mechanism.
 
-### 12.3. Các tình huống cần bổ sung
+### 12.3. Additional Scenarios to Cover
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Chỉ kế thừa sorting | Không giả định có CRUD từ interface đó |
-| `findById` không thấy | `Maybe` rỗng, không nhầm với lỗi kết nối |
-| Service bắt buộc có khách hàng | Nhánh rỗng thành lỗi nghiệp vụ đã chọn |
-| Nhiều tên trùng nhau | Sorting có tiêu chí phụ xác định theo yêu cầu |
-| `findAllById` có id thiếu | Không giả định đủ số lượng hoặc đúng thứ tự đầu vào |
-| Lỗi trong chuỗi lưu | Caller nhận lỗi qua nguồn được trả về |
-| Query vượt giới hạn store | Có kiểm tra theo mô-đun, không chỉ kiểm tra kiểu Java |
-| Luồng read-modify-write cạnh tranh | Chính sách version hoặc transaction đáp ứng yêu cầu |
+| Extending sorting only | Do not assume CRUD comes from that interface |
+| `findById` not found | Empty `Maybe`, not confused with connection error |
+| Service requires customer | Empty branch becomes the chosen business error |
+| Duplicate names | Sorting has a deterministic secondary criterion as required |
+| `findAllById` with missing IDs | Do not assume full count or input order |
+| Error in save chain | Caller receives the error through the returned source |
+| Query exceeding store limits | Tested against the module, not just Java compilation |
+| Concurrent read-modify-write flow | Version or transaction policy satisfies requirements |
 
-Mock repository hữu ích cho logic service, nhưng không chứng minh repository factory chấp nhận RxJava 3, driver hoạt động hoặc query chạy đúng trên database.
+Mocking repositories is useful for service logic, but does not prove that the repository factory accepts RxJava 3, that the driver works, or that queries run properly against the database.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 | --- | --- |
-| Có class interface nhưng không tạo được bean | Thiếu mô-đun hỗ trợ, sai scanner, thiếu driver hoặc cấu hình kết nối |
-| Không thấy method `save` | Chỉ extends `RxJava3SortingRepository` |
-| Không khớp kiểu `Single` hoặc `Maybe` | Import RxJava khác thế hệ hoặc đổi sai hợp đồng trả về |
-| Dữ liệu chưa lưu nhưng service đã trả thành công | Tự subscribe bên trong rồi trả một nguồn không liên kết |
-| Không tìm thấy dữ liệu nhưng chờ một giá trị | Chưa xử lý nhánh `Maybe` rỗng |
-| Giao diện không có `findAll(Pageable)` | Nhầm sorting fragment với repository phân trang đồng bộ |
-| Tốn nhiều bộ nhớ khi đọc dữ liệu | Gom toàn bộ bằng `toList` hoặc sort ở phía ứng dụng |
-| Sort bị database từ chối | Điều kiện truy vấn, property hoặc schema không hỗ trợ |
-| Có tác vụ bị thực hiện lại | Nhiều subscription hoặc retry trên chuỗi có side effect |
-| Luồng reactive vẫn chặn thread | Có `blockingGet`, lời gọi driver blocking hoặc tác vụ đồng bộ trong callback |
+| Interface exists but bean creation fails | Missing supporting module, wrong scanner, missing driver, or missing connection config |
+| `save` method is missing | Only extending `RxJava3SortingRepository` |
+| Type mismatch for `Single` or `Maybe` | Importing a different RxJava generation or wrongly changing return contracts |
+| Data not saved yet but service returns success | Subscribing internally and returning an unlinked source |
+| Data missing yet expecting a value | Unhandled empty `Maybe` branch |
+| Interface lacks `findAll(Pageable)` | Confusing the sorting fragment with a synchronous paging repository |
+| High memory usage when reading data | Gathering all items with `toList` or sorting on the application side |
+| Sort rejected by database | Query conditions, properties, or schema do not support it |
+| Task executes multiple times | Multiple subscriptions or retry on a chain with side effects |
+| Reactive stream still blocks threads | `blockingGet`, blocking driver calls, or synchronous tasks inside callbacks |
 
-Bắt đầu chẩn đoán từ mô-đun và kiểu trả về, sau đó kiểm tra điểm subscribe và đường thực thi I/O. Chỉ đổi tên interface hoặc thêm scheduler chưa giải quyết được sai khác của các tầng này.
+Start troubleshooting from the module and return types, then inspect the subscription point and I/O execution path. Simply renaming interfaces or adding schedulers will not fix mismatches across these layers.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Thực hiện trên MongoDB reactive hoặc mô-đun khác đã xác minh hỗ trợ:
+Implement on reactive MongoDB or another module with verified support:
 
-1. Khai báo model với id và các trường cần truy vấn.
-2. Tạo repository kế thừa cả hai interface RxJava 3.
-3. Lưu một entity và dùng kết quả lưu để đọc lại.
-4. Kiểm tra trường hợp id không tồn tại bằng `Maybe`.
-5. Viết service đổi tên với chuỗi đọc, chuyển đổi và lưu.
-6. Truy vấn nhiều entity có sorting và tiêu chí phụ.
-7. Phân biệt một query có giới hạn tại store với thao tác `take` trên luồng.
-8. Ghi rõ khả năng và giới hạn query của mô-đun đã chọn.
+1. Declare a model with an ID and queryable fields.
+2. Create a repository extending both RxJava 3 interfaces.
+3. Save an entity and use the save result to read it back.
+4. Test the non-existent ID case with `Maybe`.
+5. Write a rename service with a read, transform, and save chain.
+6. Query multiple entities with sorting and a secondary tie-breaker.
+7. Distinguish a store-limited query from `take` on the stream.
+8. Document the query capabilities and limits of the chosen module.
 
-Bài thực hành đạt yêu cầu khi bạn giải thích được **vì sao mô-đun tạo được repository**, **mỗi kiểu RxJava biểu đạt kết quả gì**, **ai subscribe**, và **sorting được thực thi ở tầng nào**, đồng thời đọc lại được dữ liệu đã lưu qua chính repository đó.
+The practice exercise is complete when you can explain **why the module can instantiate the repository**, **what result each RxJava type expresses**, **who subscribes**, and **which layer performs sorting**, while reading back the saved data through that same repository.

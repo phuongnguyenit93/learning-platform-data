@@ -1,14 +1,14 @@
-# Schema tham số cấp phát, cập nhật instance và tạo binding
+# Parameter schemas for provisioning, updating instances, and creating bindings
 
-Trong Open Service Broker API (OSB API), platform gửi cấu hình riêng của dịch vụ qua field `parameters` trong JSON body của các request provision, update và binding. Vì mỗi service plan có thể nhận một tập tham số khác nhau, broker cần công bố cấu trúc và quy tắc của các tham số đó trong catalog để platform có thể tạo biểu mẫu, hướng dẫn người dùng và kiểm tra dữ liệu trước khi gửi request.
+In the Open Service Broker API (OSB API), the platform sends service-specific configuration via the `parameters` field in the JSON body of provision, update, and binding requests. Because each service plan can accept a different set of parameters, the broker needs to publish the structure and rules of those parameters in the catalog so the platform can generate forms, guide users, and validate input before sending requests.
 
-OSB sử dụng JSON Schema để mô tả các tham số đầu vào. Schema giúp platform và broker hiểu cùng một contract: tên field, kiểu dữ liệu, field bắt buộc, giá trị hợp lệ và giới hạn. Broker vẫn phải kiểm tra dữ liệu ở phía server trước khi thay đổi tài nguyên, bởi dữ liệu đến từ client không bao giờ được xem là đáng tin chỉ vì platform đã hiển thị một biểu mẫu dựa trên schema.
+OSB uses JSON Schema to describe input parameters. A schema helps the platform and broker share the same contract: field names, data types, required fields, valid values, and limits. The broker must still validate data on the server side before modifying resources, because data coming from a client must never be treated as trustworthy solely because the platform rendered a form based on a schema.
 
-## 1. `parameters` là gì?
+## 1. What are `parameters`?
 
-`parameters` là một JSON object chứa cấu hình riêng của service instance hoặc service binding. Đây là phần dữ liệu do service broker định nghĩa theo từng dịch vụ và plan, không phải một tập field cố định được OSB quy định cho mọi broker.
+`parameters` is a JSON object containing service instance- or service binding-specific configuration. This is data defined by the service broker per service and plan, not a fixed set of fields mandated by OSB for all brokers.
 
-Ví dụ, một PostgreSQL service có thể nhận các tham số khi provision:
+For example, a PostgreSQL service might accept the following parameters during provisioning:
 
 ```json
 {
@@ -22,17 +22,17 @@ Ví dụ, một PostgreSQL service có thể nhận các tham số khi provision
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `service_id` và `plan_id` là field giao thức OSB để xác định offering và plan.
-- `parameters` là object cấu hình nghiệp vụ do broker định nghĩa.
-- `storage_gb`, `region` và `high_availability` là các field riêng của dịch vụ PostgreSQL giả định.
+- `service_id` and `plan_id` are OSB protocol fields identifying the offering and plan.
+- `parameters` is the business configuration object defined by the broker.
+- `storage_gb`, `region`, and `high_availability` are fields specific to the hypothetical PostgreSQL service.
 
-Không đưa các field giao thức như `service_id`, `plan_id`, `context` hoặc `bind_resource` vào schema `parameters`. Chúng có vị trí và ý nghĩa riêng trong request OSB.
+Do not place protocol fields such as `service_id`, `plan_id`, `context`, or `bind_resource` inside the `parameters` schema. They have their own locations and semantics in an OSB request.
 
-## 2. Schema được công bố ở đâu trong catalog?
+## 2. Where are schemas published in the catalog?
 
-OSB đặt `schemas` bên trong từng **Service Plan**, bởi các plan khác nhau có thể chấp nhận tập tham số khác nhau. Cấu trúc tổng quát như sau:
+OSB places `schemas` inside each **Service Plan**, because different plans may accept different sets of parameters. The overall structure is as follows:
 
 ```text
 Service Offering
@@ -48,27 +48,27 @@ Service Offering
                 └── parameters: JSON Schema
 ```
 
-| Nhánh schema | Áp dụng cho request | Mục đích |
+| Schema branch | Applies to request | Purpose |
 |---|---|---|
-| `schemas.service_instance.create.parameters` | `PUT /v2/service_instances/{instance_id}` | Mô tả cấu hình khi provision instance |
-| `schemas.service_instance.update.parameters` | `PATCH /v2/service_instances/{instance_id}` | Mô tả cấu hình khi cập nhật instance |
-| `schemas.service_binding.create.parameters` | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Mô tả tùy chọn khi tạo binding |
+| `schemas.service_instance.create.parameters` | `PUT /v2/service_instances/{instance_id}` | Describes configuration when provisioning an instance |
+| `schemas.service_instance.update.parameters` | `PATCH /v2/service_instances/{instance_id}` | Describes configuration when updating an instance |
+| `schemas.service_binding.create.parameters` | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Describes options when creating a binding |
 
-Các nhánh schema là tùy chọn. Broker có thể chỉ công bố schema create nếu không hỗ trợ update, hoặc chỉ công bố schema binding khi plan cho phép bind. Không có schema không có nghĩa là `parameters` bị cấm; nó có nghĩa catalog không cung cấp mô tả JSON Schema cho nhánh đó.
+Schema branches are optional. A broker may publish only the create schema if it does not support updates, or only publish the binding schema when the plan allows binding. Omitting a schema does not mean `parameters` are forbidden; it simply means the catalog does not provide a JSON Schema description for that branch.
 
-Schema thuộc về plan, không phải schema chung cho toàn bộ service definition. Ví dụ, plan `standard` có thể giới hạn dung lượng 10–200 GB, trong khi plan `enterprise` cho phép 100–5000 GB và thêm cấu hình high availability.
+Schemas belong to a plan, not as a shared schema across the entire service definition. For example, a `standard` plan might limit storage to 10–200 GB, while an `enterprise` plan allows 100–5000 GB and adds high-availability configuration.
 
-## 3. JSON Schema trong OSB
+## 3. JSON Schema in OSB
 
-Trong mỗi nhánh, object `parameters` chứa một JSON Schema mô tả chính object tham số mà platform sẽ gửi. OSB yêu cầu:
+In each branch, the `parameters` object contains a JSON Schema describing the exact parameter object the platform will send. OSB requires:
 
-- Nếu catalog có khai báo schema cho parameters, platform **MUST** hỗ trợ tối thiểu JSON Schema Draft 4.
-- Platform **SHOULD** sẵn sàng hỗ trợ các phiên bản JSON Schema mới hơn.
-- Khóa `$schema` **MUST** xuất hiện để xác định phiên bản JSON Schema.
-- Schema **MUST NOT** chứa external reference (`$ref` trỏ ra ngoài schema).
-- Schema không được lớn hơn 64 KB.
+- If the catalog declares a schema for parameters, the platform **MUST** support at least JSON Schema Draft 4.
+- Platforms **SHOULD** be prepared to support newer versions of JSON Schema.
+- The `$schema` key **MUST** be present to identify the JSON Schema version.
+- The schema **MUST NOT** contain external references (`$ref` pointing outside the schema).
+- The schema must not exceed 64 KB.
 
-Ví dụ phần đầu của schema Draft 4:
+Example header of a Draft 4 schema:
 
 ```json
 {
@@ -86,42 +86,42 @@ Ví dụ phần đầu của schema Draft 4:
 }
 ```
 
-Schema trên quy định `parameters` phải là object, có field `storage_gb` kiểu integer trong khoảng 10 đến 500, bắt buộc phải có field này và không chấp nhận field ngoài danh sách `properties`.
+The schema above specifies that `parameters` must be an object, contain an integer `storage_gb` field between 10 and 500, require this field, and disallow any fields outside the `properties` list.
 
-### 3.1. Các keyword thường dùng
+### 3.1. Commonly used keywords
 
-| Keyword | Ý nghĩa | Ví dụ |
+| Keyword | Meaning | Example |
 |---|---|---|
-| `$schema` | Khai báo phiên bản JSON Schema | `http://json-schema.org/draft-04/schema#` |
-| `type` | Kiểu dữ liệu của object hoặc property | `object`, `string`, `integer`, `number`, `boolean`, `array` |
-| `properties` | Định nghĩa các field hợp lệ | `storage_gb`, `region` |
-| `required` | Danh sách field bắt buộc | `["storage_gb", "region"]` |
-| `additionalProperties` | Có chấp nhận field chưa khai báo hay không | `false` |
-| `enum` | Tập giá trị được phép | `["read-only", "read-write"]` |
-| `minimum`, `maximum` | Giới hạn số | `minimum: 10` |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi | `minLength: 3` |
-| `pattern` | Biểu thức chính quy cho chuỗi | `^[a-z][a-z0-9-]*$` |
-| `items` | Schema cho từng phần tử trong array | `items: {"type":"string"}` |
-| `minItems`, `maxItems` | Giới hạn số phần tử array | `maxItems: 5` |
-| `minimum`, `maximum` | Giới hạn giá trị số; `exclusiveMinimum` và `exclusiveMaximum` dùng boolean trong Draft 4 để loại trừ biên | `minimum: 1`, `exclusiveMinimum: true` |
+| `$schema` | Declares the JSON Schema version | `http://json-schema.org/draft-04/schema#` |
+| `type` | Data type of the object or property | `object`, `string`, `integer`, `number`, `boolean`, `array` |
+| `properties` | Defines valid fields | `storage_gb`, `region` |
+| `required` | List of required fields | `["storage_gb", "region"]` |
+| `additionalProperties` | Whether undeclared fields are accepted | `false` |
+| `enum` | Set of allowed values | `["read-only", "read-write"]` |
+| `minimum`, `maximum` | Numeric limits | `minimum: 10` |
+| `minLength`, `maxLength` | String length limits | `minLength: 3` |
+| `pattern` | Regular expression for strings | `^[a-z][a-z0-9-]*$` |
+| `items` | Schema for each element in an array | `items: {"type":"string"}` |
+| `minItems`, `maxItems` | Array element count limits | `maxItems: 5` |
+| `minimum`, `maximum` | Numeric value bounds; `exclusiveMinimum` and `exclusiveMaximum` use booleans in Draft 4 to exclude bounds | `minimum: 1`, `exclusiveMinimum: true` |
 
-Nên mô tả schema vừa đủ để platform tạo form dễ hiểu và kiểm tra các ràng buộc tĩnh. Những điều kiện phụ thuộc trạng thái hiện tại, quota, quyền của người dùng hoặc khả năng của provider vẫn phải được kiểm tra trong nghiệp vụ broker.
+Describe schemas well enough for the platform to build intuitive forms and validate static constraints. Conditions that depend on current state, quotas, user permissions, or provider capabilities must still be validated in the broker's business logic.
 
-### 3.2. `required` và `additionalProperties`
+### 3.2. `required` and `additionalProperties`
 
-`required` là mảng tên property bắt buộc. Nếu `storage_gb` nằm trong `required`, request không có field này phải bị từ chối khi broker xác thực schema.
+`required` is an array of mandatory property names. If `storage_gb` is in `required`, a request missing this field must be rejected when the broker validates against the schema.
 
-`additionalProperties: false` ngăn người dùng gửi nhầm field hoặc field không được hỗ trợ. Tuy nhiên, nếu broker cần khả năng mở rộng hoặc tương thích ngược, có thể không đặt giá trị này hoặc thiết kế schema cho phép field mở rộng. Khi thay đổi schema theo hướng chặt hơn, cần đánh giá những request cũ mà platform hoặc người dùng vẫn đang gửi.
+`additionalProperties: false` prevents users from sending misspelled or unsupported fields. However, if the broker needs extensibility or backward compatibility, you can omit this setting or design the schema to allow extension fields. When tightening a schema, evaluate existing requests that platforms or users may still be sending.
 
-### 3.3. Default, format và validation động
+### 3.3. Default, format, and dynamic validation
 
-Trong JSON Schema Draft 4, `default` là metadata gợi ý giá trị mặc định cho client; chỉ khai báo `default` không bảo đảm validator tự chèn giá trị đó vào object. Nếu broker muốn dùng giá trị mặc định, cần áp dụng rõ ràng trong logic nghiệp vụ và lưu giá trị thực tế đã chọn.
+In JSON Schema Draft 4, `default` is metadata suggesting a default value to clients; simply declaring `default` does not guarantee a validator will automatically inject that value into the object. If the broker wants to use default values, it must apply them explicitly in business logic and persist the actual chosen value.
 
-Các kiểm tra `format` như email hoặc hostname có thể được validator triển khai khác nhau. Với các điều kiện quan trọng, hãy kiểm tra thêm bằng logic ứng dụng. JSON Schema cũng không thể tự xác định một region còn quota hay một plan có thể nâng cấp từ trạng thái hiện tại hay không; các điều kiện này cần truy vấn dữ liệu runtime.
+`format` checks such as email or hostname may be implemented differently across validators. For critical constraints, perform additional validation in application logic. JSON Schema also cannot determine on its own whether a region still has quota or whether a plan can be upgraded from its current state; these conditions require querying runtime data.
 
-## 4. Schema cho provision instance
+## 4. Schema for instance provisioning
 
-`service_instance.create.parameters` mô tả cấu hình gửi trong request provision. Ví dụ, một plan PostgreSQL yêu cầu vùng triển khai và dung lượng lưu trữ, đồng thời cho phép bật high availability:
+`service_instance.create.parameters` describes the configuration sent in a provision request. For example, a PostgreSQL plan requires a deployment region and storage capacity while allowing high availability to be enabled:
 
 ```json
 {
@@ -131,7 +131,7 @@ Các kiểm tra `format` như email hoặc hostname có thể được validator
     "storage_gb": {
       "type": "integer",
       "title": "Storage (GB)",
-      "description": "Dung lượng database cần cấp phát.",
+      "description": "Database storage capacity to provision.",
       "minimum": 10,
       "maximum": 500
     },
@@ -150,9 +150,9 @@ Các kiểm tra `format` như email hoặc hostname có thể được validator
 }
 ```
 
-Khi platform hỗ trợ hiển thị schema, người dùng có thể thấy trường nhập dung lượng, danh sách chọn region và checkbox high availability. Broker vẫn phải kiểm tra dung lượng có phù hợp với quota của tenant, region có đang hoạt động và plan có cho phép high availability hay không.
+When a platform supports rendering schemas, users can see a storage input field, a region selector list, and a high-availability checkbox. The broker must still verify whether the storage fits the tenant's quota, whether the region is active, and whether the plan permits high availability.
 
-Request tương ứng:
+Corresponding request:
 
 ```http
 PUT /v2/service_instances/pg-orders-01
@@ -177,13 +177,13 @@ X-Broker-API-Version: 2.16
 }
 ```
 
-Nếu `parameters` không có trong request, broker không có cấu hình do người dùng cung cấp qua field này và cần áp dụng chính sách mặc định của service. Nếu có object nhưng thiếu field bắt buộc theo schema, broker nên trả lỗi validation trước khi bắt đầu cấp phát tài nguyên.
+If `parameters` is absent from the request, the broker has no user-supplied configuration via this field and must apply the service's default policy. If the object is present but missing a schema-required field, the broker should return a validation error before starting resource provisioning.
 
-## 5. Schema cho update instance
+## 5. Schema for instance update
 
-`service_instance.update.parameters` mô tả tham số được phép gửi khi cập nhật instance. Đây là schema riêng, có thể khác schema create. Một số tham số chỉ được chọn lúc tạo tài nguyên; một số tham số khác có thể thay đổi sau khi instance đã hoạt động.
+`service_instance.update.parameters` describes parameters allowed when updating an instance. This is a separate schema and can differ from the create schema. Some parameters can only be chosen at resource creation time; others can be changed after the instance is running.
 
-Ví dụ schema update cho phép thay đổi dung lượng và bật/tắt backup:
+Example update schema allowing storage resizing and toggling backups:
 
 ```json
 {
@@ -203,7 +203,7 @@ Ví dụ schema update cho phép thay đổi dung lượng và bật/tắt backu
 }
 ```
 
-Ở đây không khai báo `required`, vì người dùng có thể chỉ muốn thay đổi một trong hai tham số. Ví dụ request chỉ tăng dung lượng:
+Here `required` is omitted because a user may only want to change one of the two parameters. Example request to only increase storage:
 
 ```http
 PATCH /v2/service_instances/pg-orders-01?accepts_incomplete=true
@@ -221,17 +221,17 @@ X-Broker-API-Version: 2.16
 }
 ```
 
-OSB quy định nếu field `parameters` hoàn toàn không xuất hiện trong request update, broker **MUST NOT** thay đổi parameters của instance do request đó. Nếu `parameters` có mặt, platform gửi các giá trị người dùng yêu cầu thay đổi; platform không nên tự gửi lại toàn bộ tham số hiện tại nếu người dùng không chọn thay đổi chúng. Vì vậy, broker cần xác định rõ semantics của từng tham số, ví dụ cập nhật một phần hay thay thế một nhóm cấu hình, và giữ hành vi nhất quán.
+OSB specifies that if the `parameters` field is completely absent from an update request, the broker **MUST NOT** modify the instance's parameters as a result of that request. If `parameters` is present, the platform sends the values the user requested to change; the platform should not automatically resend all current parameters if the user did not choose to change them. Therefore, the broker needs to clearly define the semantics of each parameter, such as partial updates versus replacing a configuration group, and keep behavior consistent.
 
-`previous_values` cung cấp thông tin trước khi cập nhật, thường hữu ích khi chuyển plan. Nó không phải object `parameters` mới và không thay thế schema update. Broker phải kiểm tra thay đổi có hợp lệ với trạng thái instance hiện tại, quota, plan đích và các operation đang chạy hay không.
+`previous_values` provides pre-update information, which is often useful when switching plans. It is not the new `parameters` object and does not replace the update schema. The broker must verify whether the change is valid given the current instance state, quota, target plan, and any in-progress operations.
 
-Nếu update có thể mất thời gian, broker cần xử lý theo quy tắc asynchronous OSB: chỉ trả `202 Accepted` khi request cho phép async bằng `accepts_incomplete=true`, lưu operation và cung cấp trạng thái qua endpoint `last_operation`.
+If the update may take time, the broker must follow OSB asynchronous rules: only return `202 Accepted` when the request allows async via `accepts_incomplete=true`, persist the operation, and expose status via the `last_operation` endpoint.
 
-## 6. Schema cho tạo binding
+## 6. Schema for binding creation
 
-`service_binding.create.parameters` mô tả tùy chọn khi tạo binding. Các tham số này thường điều chỉnh quyền hoặc cách ứng dụng sử dụng instance, không phải cấu hình cấp phát database gốc.
+`service_binding.create.parameters` describes options when creating a binding. These parameters typically adjust permissions or how an application uses the instance, rather than the underlying database provisioning configuration.
 
-Ví dụ, ứng dụng được chọn quyền `read-only` hoặc `read-write` và giới hạn connection pool:
+For example, an application can select `read-only` or `read-write` permissions and a connection pool limit:
 
 ```json
 {
@@ -254,7 +254,7 @@ Ví dụ, ứng dụng được chọn quyền `read-only` hoặc `read-write` v
 }
 ```
 
-Request binding:
+Binding request:
 
 ```http
 PUT /v2/service_instances/pg-orders-01/service_bindings/bind-orders-api
@@ -279,13 +279,13 @@ X-Broker-API-Version: 2.16
 }
 ```
 
-`bind_resource` cung cấp thông tin platform về consumer hoặc route; `parameters` chứa tùy chọn riêng do người dùng chọn cho binding. Broker phải kiểm tra cả hai nguồn dữ liệu theo chính sách bảo mật. Không nên để client tự truyền password hoặc token tùy ý nếu broker có thể tự sinh credentials và quản lý vòng đời thu hồi.
+`bind_resource` provides platform information about the consumer or route; `parameters` contains user-selected options specific to the binding. The broker must validate both data sources according to security policies. Clients should not be allowed to pass arbitrary passwords or tokens if the broker can generate credentials itself and manage revocation lifecycles.
 
-Nếu plan không bindable, platform không được gửi yêu cầu binding. Nếu plan bindable, broker xử lý schema binding create riêng với schema provision và update.
+If a plan is not bindable, the platform must not send binding requests. If the plan is bindable, the broker handles the binding create schema separately from provision and update schemas.
 
-## 7. Catalog JSON đầy đủ cho một plan
+## 7. Complete JSON catalog for a plan
 
-Ví dụ sau đặt cả ba schema trong object `schemas` của plan `standard`:
+The following example places all three schemas in the `schemas` object of the `standard` plan:
 
 ```json
 {
@@ -369,21 +369,21 @@ Ví dụ sau đặt cả ba schema trong object `schemas` của plan `standard`:
 }
 ```
 
-Một platform hỗ trợ schema có thể đọc nhánh tương ứng theo operation và plan đã chọn. Không dùng schema create để validate update hoặc binding; mỗi operation có schema riêng.
+A schema-aware platform can read the corresponding branch for the selected operation and plan. Do not reuse the create schema to validate updates or bindings; each operation has its own schema.
 
-## 8. Khai báo schema bằng Spring Cloud Open Service Broker
+## 8. Declaring schemas with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker biểu diễn schema bằng các model trong package `org.springframework.cloud.servicebroker.model.catalog`:
+Spring Cloud Open Service Broker represents schemas using models in the `org.springframework.cloud.servicebroker.model.catalog` package:
 
-| Model | Trách nhiệm |
+| Model | Responsibility |
 |---|---|
-| `MethodSchema` | Giữ JSON Schema cho parameters của một operation |
-| `ServiceInstanceSchema` | Chứa schema create và update của instance |
-| `ServiceBindingSchema` | Chứa schema create của binding |
-| `Schemas` | Gom schema instance và binding cho một plan |
-| `Plan` | Gắn `Schemas` vào plan được công bố trong catalog |
+| `MethodSchema` | Holds the JSON Schema for an operation's parameters |
+| `ServiceInstanceSchema` | Contains instance create and update schemas |
+| `ServiceBindingSchema` | Contains the binding create schema |
+| `Schemas` | Groups instance and binding schemas for a plan |
+| `Plan` | Attaches `Schemas` to a plan published in the catalog |
 
-Ví dụ sử dụng API model của Spring Cloud Open Service Broker 4.4.1:
+Example using the Spring Cloud Open Service Broker 4.4.1 model API:
 
 ```java
 import java.util.List;
@@ -451,13 +451,13 @@ Plan standardPlan = Plan.builder()
         .build();
 ```
 
-Đoạn code minh họa cách tạo các model catalog và gắn schema vào `Plan`. Các map bên trong là JSON Schema thông thường, vì vậy có thể được xây dựng từ cấu hình, file JSON hoặc code. Khi dùng phiên bản thư viện khác 4.4.1, cần đối chiếu constructor và builder tương ứng trong API docs của phiên bản đó.
+The snippet demonstrates how to instantiate catalog models and attach schemas to a `Plan`. The inner maps represent standard JSON Schema structures, so they can be built from configuration, JSON files, or code. When using a library version other than 4.4.1, verify the corresponding constructors and builders in that version's API docs.
 
-## 9. Đọc và validate parameters trong service implementation
+## 9. Reading and validating parameters in the service implementation
 
-Spring Cloud Open Service Broker ánh xạ JSON body thành request model rồi chuyển request cho service interface. Với request parameterized, `AsyncParameterizedServiceInstanceRequest.getParameters()` cung cấp `Map<String, Object>` đã được chuyển từ JSON object. Tài liệu API của framework nêu rõ broker chịu trách nhiệm xác thực nội dung parameters về tính đúng đắn và khả năng áp dụng; việc platform đã dùng schema để dựng form không thay thế bước kiểm tra này.
+Spring Cloud Open Service Broker deserializes the JSON body into request models and passes them to the service interface. For parameterized requests, `AsyncParameterizedServiceInstanceRequest.getParameters()` provides a `Map<String, Object>` converted from the JSON object. The framework's API documentation explicitly states that the broker is responsible for validating parameter contents for correctness and applicability; the fact that a platform used the schema to build a form does not replace this check.
 
-Ví dụ luồng provision:
+Example provisioning flow:
 
 ```java
 @Service
@@ -485,95 +485,95 @@ public class PostgreSqlInstanceService implements ServiceInstanceService {
 }
 ```
 
-`ParameterValidator` và `ProvisioningUseCase` là abstraction do ứng dụng xây dựng, không phải class mặc định của Spring Cloud Open Service Broker. Đây là skeleton minh họa luồng xử lý; imports và các phương thức interface khác được lược bỏ. Ví dụ tập trung vào việc lấy parameters, validate theo plan và chỉ sau đó mới gọi use case cấp phát. Với request update và binding, dùng validator riêng tương ứng với schema của operation đó.
+`ParameterValidator` and `ProvisioningUseCase` are application-defined abstractions, not default Spring Cloud Open Service Broker classes. This is an illustrative skeleton showing the processing flow; imports and other interface methods are omitted. The example focuses on extracting parameters, validating them against the plan, and only then invoking the provisioning use case. For update and binding requests, use separate validators matching those operations' schemas.
 
-### 9.1. Các lớp kiểm tra nên thực hiện
+### 9.1. Layers of validation to perform
 
-1. **Cấu trúc JSON:** `parameters` phải là object nếu được gửi; kiểm tra kiểu dữ liệu và cấu trúc lồng nhau.
-2. **Schema theo plan và operation:** kiểm tra field bắt buộc, enum, giới hạn số, độ dài và field không được phép.
-3. **Quy tắc nghiệp vụ:** kiểm tra quota, region, khả năng của provider, quyền người dùng và giới hạn của plan.
-4. **Trạng thái tài nguyên:** kiểm tra instance đang ở trạng thái cho phép update hoặc binding; tránh xung đột với operation đang chạy.
-5. **An toàn dữ liệu:** lọc log, giới hạn kích thước, chống injection ở các adapter và bảo vệ secrets.
+1. **JSON structure:** `parameters` must be an object if provided; verify data types and nested structures.
+2. **Plan- and operation-specific schema:** check required fields, enums, numeric bounds, lengths, and disallowed fields.
+3. **Business rules:** check quotas, regions, provider capabilities, user permissions, and plan limits.
+4. **Resource state:** verify the instance is in a state that allows updates or bindings; avoid conflicts with in-progress operations.
+5. **Data safety:** filter logs, limit payload sizes, prevent injection in adapters, and protect secrets.
 
-JSON Schema giúp xác định dữ liệu có đúng hình dạng hay không. Nó không thay thế kiểm tra quyền, kiểm tra quota hoặc kiểm tra trạng thái tài nguyên.
+JSON Schema helps verify whether data has the expected shape. It does not replace authorization checks, quota checks, or resource state checks.
 
-### 9.2. Xử lý lỗi validation
+### 9.2. Handling validation errors
 
-Nếu request sai cấu trúc hoặc thiếu dữ liệu bắt buộc, broker nên trả `400 Bad Request` với mô tả dễ hiểu và không bắt đầu provision/update/binding. Nếu cấu trúc hợp lệ nhưng yêu cầu không thể thực hiện theo trạng thái hiện tại hoặc vượt giới hạn nghiệp vụ, broker có thể trả lỗi phù hợp theo đặc tả, chẳng hạn `422 Unprocessable Entity` cho một thay đổi không được hỗ trợ.
+If a request is malformed or missing required data, the broker should return `400 Bad Request` with a clear description and not start provisioning/updating/binding. If the structure is valid but the request cannot be fulfilled given the current state or exceeds business limits, the broker can return an appropriate error per the specification, such as `422 Unprocessable Entity` for an unsupported change.
 
-Khi trả lỗi `4xx`, tài nguyên broker phải không thay đổi về mặt ngữ nghĩa do request bị từ chối. Vì vậy, nên validate trước side effect; nếu phải gọi provider trước để xác minh một điều kiện động, cần thiết kế transaction, compensation hoặc cơ chế đối soát thích hợp.
+When returning a `4xx` error, broker resources must remain semantically unchanged by the rejected request. Therefore, validate before side effects; if a provider must be called first to verify a dynamic condition, design appropriate transactions, compensation, or reconciliation mechanisms.
 
-## 10. Khác biệt giữa create, update và binding
+## 10. Differences between create, update, and binding
 
-| Tiêu chí | Provision | Update | Binding |
+| Criterion | Provision | Update | Binding |
 |---|---|---|---|
 | Schema | `service_instance.create` | `service_instance.update` | `service_binding.create` |
 | Endpoint | `PUT /v2/service_instances/{id}` | `PATCH /v2/service_instances/{id}` | `PUT /v2/service_instances/{id}/service_bindings/{binding_id}` |
-| Mục tiêu | Cấu hình tài nguyên mới | Thay đổi cấu hình instance hiện có | Cấu hình quyền hoặc thông tin sử dụng cho consumer |
-| Ví dụ parameters | `storage_gb`, `region`, `high_availability` | `storage_gb`, `backup_enabled` | `access_mode`, `connection_pool` |
-| Trạng thái ảnh hưởng | Chưa có instance hoặc ID đã tồn tại | Instance phải ở trạng thái có thể update | Instance phải tồn tại và cho phép bind |
-| Xử lý async | Có thể cần `accepts_incomplete=true` | Có thể cần `accepts_incomplete=true` | Có thể cần `accepts_incomplete=true` |
+| Goal | Configure a new resource | Modify configuration of an existing instance | Configure permissions or usage details for a consumer |
+| Example parameters | `storage_gb`, `region`, `high_availability` | `storage_gb`, `backup_enabled` | `access_mode`, `connection_pool` |
+| Affected state | Instance does not exist yet or ID already exists | Instance must be in an updatable state | Instance must exist and allow binding |
+| Async handling | May require `accepts_incomplete=true` | May require `accepts_incomplete=true` | May require `accepts_incomplete=true` |
 
-Không nên tái sử dụng một schema duy nhất cho cả ba operation chỉ vì chúng có một vài field trùng nhau. Tách schema giúp broker thể hiện rõ field nào chỉ có ý nghĩa khi provision, field nào có thể cập nhật và field nào chỉ điều khiển quyền của consumer.
+Do not reuse a single schema across all three operations merely because they share a few overlapping fields. Separating schemas lets the broker clearly express which fields only make sense during provisioning, which fields can be updated, and which fields only control consumer permissions.
 
-## 11. Tương thích schema và tiến hóa API
+## 11. Schema compatibility and API evolution
 
-Schema được platform lấy từ catalog và có thể được cache. Khi thay đổi schema, cần xem đó là thay đổi contract với client:
+Schemas are fetched by the platform from the catalog and may be cached. When changing a schema, treat it as a contract change with clients:
 
-- Thêm property tùy chọn thường ít phá vỡ tương thích hơn thêm property bắt buộc.
-- Thu hẹp `enum`, giảm `maximum`, tăng `minimum` hoặc bật `additionalProperties: false` có thể khiến request cũ không còn hợp lệ.
-- Đổi kiểu dữ liệu của property có thể làm hỏng biểu mẫu, client và automation đã tạo dựa trên catalog trước đó.
-- Xóa property đang được sử dụng có thể làm người dùng không thể update hoặc tạo binding với cấu hình cũ.
-- Schema phải nằm trong giới hạn kích thước và không dùng external `$ref`.
+- Adding optional properties is generally less breaking than adding required properties.
+- Narrowing an `enum`, lowering `maximum`, raising `minimum`, or enabling `additionalProperties: false` can render previously valid requests invalid.
+- Changing a property's data type can break forms, clients, and automation generated from an earlier catalog.
+- Removing a property currently in use can prevent users from updating or creating bindings with their existing configuration.
+- Schemas must remain within size limits and must not use external `$ref`.
 
-Khi cần thay đổi lớn, cân nhắc tạo plan hoặc phiên bản offering mới thay vì làm schema hiện tại không tương thích đột ngột. Giữ ổn định service ID và plan ID của tài nguyên đang tồn tại để platform tiếp tục quản lý các instance cũ.
+When major changes are needed, consider introducing a new plan or offering version instead of abruptly making the current schema incompatible. Keep service IDs and plan IDs stable for existing resources so the platform can continue managing older instances.
 
-## 12. Bảo mật khi xử lý tham số
+## 12. Security when handling parameters
 
-Parameters có thể chứa dữ liệu nhạy cảm như tên người dùng, thông tin billing hoặc cấu hình kết nối. Một số nguyên tắc cần áp dụng:
+Parameters may contain sensitive data such as usernames, billing details, or connection configuration. Apply the following principles:
 
-- Không ghi toàn bộ `parameters` vào log hoặc tracing khi chưa lọc dữ liệu nhạy cảm.
-- Không trả lại các giá trị nhạy cảm trong fetch instance nếu không cần thiết; OSB cho phép broker bỏ qua một phần hoặc toàn bộ parameters khi fetch vì lý do bảo mật.
-- Không dùng schema làm cơ chế phân quyền. Người dùng có thể sửa request trực tiếp dù platform đã ẩn field trên giao diện.
-- Giới hạn kích thước request, độ sâu object và số phần tử array để tránh tiêu thụ tài nguyên quá mức.
-- Chuẩn hóa và validate mọi giá trị trước khi ghép vào câu lệnh SQL, shell command hoặc request gửi tới provider.
-- Tách tham số cấu hình instance khỏi credentials của binding; credentials nên do broker sinh và quản lý vòng đời thu hồi khi có thể.
+- Do not write full `parameters` to logs or traces without filtering sensitive data.
+- Do not return sensitive values when fetching an instance if unnecessary; OSB allows brokers to omit some or all parameters on fetch for security reasons.
+- Do not use schemas as an authorization mechanism. Users can modify requests directly even if the platform hides a field in the UI.
+- Limit request size, object nesting depth, and array element counts to prevent excessive resource consumption.
+- Sanitize and validate every value before interpolating it into SQL statements, shell commands, or requests sent to providers.
+- Separate instance configuration parameters from binding credentials; credentials should be generated by the broker and managed through a revocation lifecycle whenever possible.
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Error | Consequence | Remedy |
 |---|---|---|
-| Đặt `schemas` ở cấp service thay vì plan | Catalog không theo đúng cấu trúc OSB | Đặt schema trong object plan tương ứng |
-| Dùng chung create schema cho update và binding | Platform hiển thị hoặc kiểm tra sai field | Khai báo từng nhánh operation riêng |
-| Thiếu `$schema` | Catalog không đáp ứng yêu cầu JSON Schema của OSB | Khai báo URI Draft 4 hoặc phiên bản được hỗ trợ |
-| Dùng external `$ref` | Schema không tuân thủ giới hạn OSB | Nhúng schema cần thiết trực tiếp vào object |
-| Tin rằng platform đã validate nên broker không cần kiểm tra | Request trực tiếp có thể vượt qua UI validation | Validate ở phía broker trước side effect |
-| Đặt `required` cho mọi field update | Người dùng không thể gửi thay đổi một phần | Chỉ bắt buộc field thật sự cần trong update |
-| Coi `default` tự động được áp dụng | Giá trị thực tế khác với điều người viết schema kỳ vọng | Áp dụng default rõ ràng trong nghiệp vụ |
-| Dùng JSON Schema để kiểm tra quota runtime | Dữ liệu hợp lệ về cấu trúc nhưng không thể cấp phát | Kiểm tra quota và trạng thái trong use case |
-| Ghi secrets trong parameters vào log | Lộ thông tin truy cập hoặc dữ liệu billing | Redact log và quản lý secret an toàn |
+| Placing `schemas` at the service level instead of the plan level | Catalog does not conform to OSB structure | Place schemas inside the corresponding plan object |
+| Reusing the create schema for update and binding | Platform displays or validates the wrong fields | Declare each operation branch separately |
+| Missing `$schema` | Catalog fails OSB JSON Schema requirements | Declare Draft 4 URI or a supported version |
+| Using external `$ref` | Schema violates OSB constraints | Inline the required schema directly inside the object |
+| Assuming platform validation means the broker need not validate | Direct requests can bypass UI validation | Validate on the broker side before side effects |
+| Setting `required` on every update field | Users cannot submit partial updates | Only require fields strictly needed in updates |
+| Assuming `default` is automatically applied | Actual value differs from what the schema author expected | Apply defaults explicitly in business logic |
+| Using JSON Schema to check runtime quotas | Structurally valid data cannot be provisioned | Check quotas and state in the use case |
+| Logging secrets from parameters | Leaks access credentials or billing data | Redact logs and manage secrets securely |
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-- [ ] Mỗi schema được đặt trong `schemas` của đúng Service Plan.
-- [ ] Tách `service_instance.create`, `service_instance.update` và `service_binding.create`.
-- [ ] Mỗi JSON Schema có `$schema` và tuân thủ Draft 4 trở lên theo khả năng platform.
-- [ ] Không có external `$ref`; kích thước schema không vượt 64 KB.
-- [ ] `properties`, `required`, `enum`, giới hạn số và `additionalProperties` phản ánh đúng contract.
-- [ ] Broker validate parameters theo operation và plan ở phía server.
-- [ ] Broker kiểm tra thêm quota, quyền, trạng thái instance và điều kiện provider.
-- [ ] Request update không có field `parameters` thì không làm thay đổi parameters hiện tại.
-- [ ] Giá trị mặc định được áp dụng rõ ràng trong code nếu cần.
-- [ ] Log và response không để lộ dữ liệu nhạy cảm.
-- [ ] Kiểm thử request hợp lệ, thiếu field, sai kiểu, sai enum, vượt giới hạn và field không được phép.
+- [ ] Each schema is placed inside `schemas` of the appropriate Service Plan.
+- [ ] `service_instance.create`, `service_instance.update`, and `service_binding.create` are separated.
+- [ ] Every JSON Schema includes `$schema` and conforms to Draft 4 or higher per platform support.
+- [ ] No external `$ref`; schema size does not exceed 64 KB.
+- [ ] `properties`, `required`, `enum`, numeric bounds, and `additionalProperties` accurately reflect the contract.
+- [ ] The broker validates parameters per operation and plan on the server side.
+- [ ] The broker also verifies quotas, permissions, instance state, and provider preconditions.
+- [ ] Update requests without a `parameters` field leave existing parameters unchanged.
+- [ ] Default values are applied explicitly in code when needed.
+- [ ] Logs and responses do not expose sensitive data.
+- [ ] Tests cover valid requests, missing fields, wrong types, invalid enums, out-of-range values, and disallowed fields.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Open Service Broker API Specification v2.16 — Catalog, Service Plan và Schemas](https://github.com/cloudfoundry/servicebroker/blob/v2.16/spec.md)
+- [Open Service Broker API Specification v2.16 — Catalog, Service Plan and Schemas](https://github.com/cloudfoundry/servicebroker/blob/v2.16/spec.md)
 - [JSON Schema Draft 4](https://json-schema.org/draft-04/schema)
 - [Spring Cloud Open Service Broker 4.4.1 — Plan API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/Plan.html)
 - [Spring Cloud Open Service Broker 4.4.1 — MethodSchema API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/MethodSchema.html)
 - [Spring Cloud Open Service Broker 4.4.1 — Schemas API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/Schemas.html)
 - [Spring Cloud Open Service Broker 4.4.1 — AsyncParameterizedServiceInstanceRequest API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/AsyncParameterizedServiceInstanceRequest.html)
 
-Ví dụ JSON Schema trong bài sử dụng Draft 4 và ví dụ Java dựa trên model catalog của Spring Cloud Open Service Broker 4.4.1. Khi triển khai, hãy chọn phiên bản thư viện tương thích với Spring Boot và dependency management của dự án.
+JSON Schema examples in this lesson use Draft 4, and Java examples are based on the Spring Cloud Open Service Broker 4.4.1 catalog models. When implementing, select library versions compatible with your project's Spring Boot and dependency management setup.

@@ -1,71 +1,71 @@
-# Kiểm thử thứ tự ưu tiên ConfigMap và Secret
+# Testing ConfigMap and Secret Precedence
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, việc kiểm thử cấu hình cần trả lời hai câu hỏi khác nhau: ứng dụng có nạp đúng nguồn hay không, và nguồn nào quyết định giá trị khi nhiều nơi cùng khai báo một key.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, configuration testing must answer two distinct questions: does the application load the right sources, and which source determines the value when multiple places declare the same key?
 
-Bài học này tập trung vào ConfigMap và Secret được Spring Cloud Kubernetes đưa vào Spring Environment. Sau bài học, bạn có thể:
+This lesson focuses on ConfigMaps and Secrets brought into the Spring `Environment` by Spring Cloud Kubernetes. After this lesson, you will be able to:
 
-- Viết ca kiểm thử có xung đột giá trị thật sự giữa hai nguồn.
-- Chứng minh cả ConfigMap và Secret đã được nạp trước khi kết luận về ưu tiên.
-- Kiểm tra giá trị hiệu lực qua Environment và bean cấu hình.
-- Tách ưu tiên giữa hai nguồn Kubernetes khỏi ưu tiên toàn cục của Spring Boot.
-- Kiểm soát profile, namespace, fixture, vòng đời context và cấu hình máy chạy test.
-- Phân biệt thứ tự ưu tiên với lỗi quyền, dữ liệu thiếu và hành vi refresh.
+- Write test cases with real value conflicts between two sources.
+- Prove both ConfigMap and Secret were loaded before concluding precedence.
+- Verify effective values through both the `Environment` and configuration beans.
+- Separate precedence between two Kubernetes sources from global Spring Boot precedence.
+- Control profiles, namespaces, fixtures, context lifecycles, and test-runner configuration.
+- Distinguish precedence from permission errors, missing data, and refresh behavior.
 
-Các ví dụ chỉ dùng giá trị tổng hợp, không dùng thông tin xác thực thật. Chúng là hướng dẫn thực hành, không phải kết quả test đã chạy trong repository hiện tại.
+The examples use synthetic values only, never real credentials. They are hands-on guides, not test runs already executed in the current repository.
 
-## 1. Xác định chính xác quy tắc cần kiểm thử
+## 1. Define the Exact Rule Under Test
 
-Khi ConfigMap và Secret cùng được nạp qua cơ chế PropertySource của Spring Cloud Kubernetes và cùng cung cấp một property, **giá trị từ ConfigMap có ưu tiên cao hơn Secret**. Không suy luận rằng Secret luôn thắng vì chứa dữ liệu nhạy cảm. Xem [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/order_of_configMaps_and_secrets.html).
+When a ConfigMap and a Secret are both loaded through Spring Cloud Kubernetes's PropertySource mechanism and both supply the same property, **the ConfigMap value takes higher precedence than the Secret**. Do not assume Secrets always win because they hold sensitive data. See [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/order_of_configMaps_and_secrets.html).
 
-Ví dụ:
+Example:
 
-| Nguồn | Key | Giá trị tổng hợp |
+| Source | Key | Synthetic Value |
 | --- | --- | --- |
 | ConfigMap | `demo.precedence.winner` | `from-configmap` |
-| Secret, sau giải mã | `demo.precedence.winner` | `from-secret` |
-| Giá trị mặc định của ứng dụng | `demo.precedence.winner` | `from-default` |
+| Secret, after decoding | `demo.precedence.winner` | `from-secret` |
+| Application default value | `demo.precedence.winner` | `from-default` |
 
-Nếu không có nguồn ưu tiên cao hơn can thiệp, kết quả mong đợi là `from-configmap`.
+Without a higher-precedence source intervening, the expected result is `from-configmap`.
 
-Cần giới hạn phát biểu này vào đúng cơ chế nạp. Nếu Secret được đưa thành biến môi trường của tiến trình còn ConfigMap được nạp bằng Config Data, bạn đang so sánh hai loại PropertySource khác. Khi cả hai được đưa qua `envFrom`, quy tắc của PodSpec lại là một tầng khác nữa.
+Keep this statement scoped to the exact loading mechanism. If the Secret is injected as a process environment variable while the ConfigMap is loaded via Config Data, you are comparing two different PropertySource types. When both are injected via `envFrom`, PodSpec ordering is yet another layer.
 
-Một tên tài nguyên Kubernetes không mang theo “độ ưu tiên” chung cho mọi cách tiêu thụ.
+A Kubernetes resource kind does not carry a universal “precedence” across every consumption method.
 
-## 2. Tách ba tầng ưu tiên
+## 2. Separate Three Precedence Layers
 
-| Tầng | Ví dụ xung đột | Cách thiết kế test |
+| Layer | Conflict Example | Test Design Approach |
 | --- | --- | --- |
-| Bên trong một nguồn | Key phẳng và key trong file cấu hình nhúng | Dùng một ConfigMap/Secret, thay một yếu tố |
-| Giữa các nguồn Kubernetes | ConfigMap và Secret cùng key | Cùng tên key, giá trị khác, chứng minh cả hai đã nạp |
-| Toàn bộ Environment | Config Data và command-line argument | Giữ nguồn Kubernetes, thêm đúng một override bên ngoài |
+| Inside one source | Flat key vs. key inside embedded config file | Use one ConfigMap/Secret, change one factor |
+| Between Kubernetes sources | ConfigMap and Secret share a key | Same key name, different values, prove both loaded |
+| Entire Environment | Config Data vs. command-line argument | Keep Kubernetes sources, add a single external override |
 
-Với Config Data, cấu hình import được xử lý theo quy tắc Spring Boot; command-line argument, Java system property và biến môi trường có thể có ưu tiên cao hơn dữ liệu import. Cơ chế bootstrap cũ cần được kiểm thử riêng, theo release đang dùng. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+With Config Data, imported config follows Spring Boot rules; command-line arguments, Java system properties, and environment variables can outrank imported data. The legacy bootstrap mechanism must be tested separately according to your active release. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Không trộn tất cả tầng trong test đầu tiên. Nếu vừa bật profile, vừa dùng nhiều ConfigMap, vừa đặt giá trị tại `@SpringBootTest(properties = ...)`, kết quả khó chỉ ra quy tắc nào đã được xác minh.
+Do not mix every layer in the first test. If you enable profiles, multiple ConfigMaps, and `@SpringBootTest(properties = ...)` all at once, the outcome makes it hard to tell which rule was verified.
 
-## 3. Thiết kế fixture chống kết quả đỗ giả
+## 3. Designing Fixtures Against False Passes
 
-Chỉ kiểm tra `winner=from-configmap` là chưa đủ. Nếu Secret bị tắt hoặc không được đọc, assertion đó vẫn có thể đỗ.
+Checking only `winner=from-configmap` is insufficient. If Secrets are disabled or failed to load, that assertion can still pass.
 
-Fixture nên có một key trùng và một key riêng cho mỗi nguồn:
+The fixture should include one overlapping key and one unique marker key per source:
 
 | Key | ConfigMap | Secret |
 | --- | --- | --- |
 | `demo.precedence.winner` | `from-configmap` | `from-secret` |
-| `demo.probe.configmap-marker` | `cm-loaded` | Không có |
-| `demo.probe.secret-marker` | Không có | `secret-loaded` |
+| `demo.probe.configmap-marker` | `cm-loaded` | Absent |
+| `demo.probe.secret-marker` | Absent | `secret-loaded` |
 
-Ba assertion nền tảng:
+Three baseline assertions:
 
-1. Marker ConfigMap đọc được với giá trị dự kiến.
-2. Marker Secret đọc được với giá trị dự kiến.
-3. Key trùng nhận giá trị từ ConfigMap.
+1. ConfigMap marker is readable with its expected value.
+2. Secret marker is readable with its expected value.
+3. The overlapping key receives the value from the ConfigMap.
 
-Khi cần chẩn đoán sâu hơn, xem các PropertySource ứng viên có chứa key trùng. Marker chứng minh nguồn được nạp; ứng viên chứa giá trị khác nhau giúp phát hiện lỗi fixture hoặc nhầm key.
+For deeper diagnosis, inspect candidate PropertySources containing the overlapping key. Markers prove sources loaded; candidates holding distinct values catch fixture or key-naming bugs.
 
-Manifest tương đương cho bài lab:
+Equivalent manifest for the lab:
 
 ```yaml
 apiVersion: v1
@@ -88,39 +88,39 @@ stringData:
   demo.probe.secret-marker: "secret-loaded"
 ```
 
-ConfigMap và Secret được phép cùng tên vì khác loại tài nguyên. Trong manifest, `stringData` thuận tiện cho dữ liệu tổng hợp. Phản hồi đọc Secret từ API thường sử dụng `data` với giá trị mã hóa base64; mock HTTP phải phản ánh dạng đọc này.
+ConfigMap and Secret may share the same name because they are distinct resource kinds. In manifests, `stringData` is convenient for synthetic data. Secret read responses from the API typically use `data` with base64-encoded values; HTTP mocks must reflect that read representation.
 
-Không dùng cùng một chuỗi cho key trùng ở cả hai nguồn. Khi hai bên đều là `enabled`, test không thể chứng minh nguồn nào thắng.
+Never use the same string for the overlapping key in both sources. When both sides say `enabled`, the test cannot prove which source won.
 
-## 4. Lập ma trận kiểm thử trước khi viết mã
+## 4. Build a Test Matrix Before Writing Code
 
-Bắt đầu bằng các ca độc lập:
+Start with independent cases:
 
-| Mã ca | Thiết lập key trùng | Kết quả mong đợi | Điều kiện bổ sung |
+| Case ID | Overlapping Key Setup | Expected Outcome | Additional Condition |
 | --- | --- | --- | --- |
-| P1 | Có ở cả ConfigMap và Secret | `from-configmap` | Cả hai marker tồn tại |
-| P2 | Chỉ Secret có key, ConfigMap vẫn có marker | `from-secret` | ConfigMap vẫn được nạp |
-| P3 | Cả hai không có key, vẫn có marker | `from-default` | Hai nguồn vẫn được nạp |
-| P4 | P1 và command-line override | `from-cli` | Hai nguồn Kubernetes vẫn tồn tại |
-| P5 | Tắt Secret có chủ đích | Marker Secret không có | Không dùng ca này để kết luận ưu tiên |
-| P6 | ConfigMap có chuỗi rỗng tại key trùng | Kiểm tra rõ chính sách giá trị rỗng | Không tự coi chuỗi rỗng là key không tồn tại |
-| P7 | API Secret trả 403 | Kết quả theo chính sách fail-fast | Không gọi đây là “Secret ưu tiên thấp” |
+| P1 | Present in both ConfigMap and Secret | `from-configmap` | Both markers exist |
+| P2 | Present only in Secret; ConfigMap still has marker | `from-secret` | ConfigMap is still loaded |
+| P3 | Absent from both; markers still present | `from-default` | Both sources are still loaded |
+| P4 | P1 plus command-line override | `from-cli` | Both Kubernetes sources still exist |
+| P5 | Intentionally disable Secrets | Secret marker missing | Do not use this case to conclude precedence |
+| P6 | ConfigMap has empty string at overlapping key | Explicitly verify empty-value policy | Do not assume empty string means absent key |
+| P7 | Secret API returns 403 | Outcome matches fail-fast policy | Do not label this “Secret has lower precedence” |
 
-P1–P4 kiểm tra việc giải quyết giá trị. P5 là ca đối chứng cho cơ chế bật/tắt nguồn. P7 kiểm tra lỗi tải cấu hình. Chúng không thay thế nhau.
+P1–P4 test value resolution. P5 is a control case for enabling/disabling a source. P7 tests config-loading errors. They do not substitute for one another.
 
-Với key chỉ có ở Secret, P2 xác nhận nguồn ưu tiên thấp hơn vẫn cung cấp những property không bị che. Ưu tiên được áp dụng theo key, không có nghĩa toàn bộ Secret bị loại bỏ khi có ConfigMap.
+For keys present only in the Secret, P2 confirms the lower-precedence source still supplies unshadowed properties. Precedence applies per key; it does not mean the entire Secret is discarded when a ConfigMap exists.
 
-## 5. Chọn môi trường cho bài kiểm thử
+## 5. Choosing the Test Environment
 
-Ví dụ chính dùng:
+The main example uses:
 
-- Java 17 trở lên và JUnit Jupiter.
-- Spring Boot với Config Data.
+- Java 17 or higher and JUnit Jupiter.
+- Spring Boot with Config Data.
 - `spring-cloud-starter-kubernetes-fabric8-config`.
-- Fabric8 Kubernetes Mock Server ở CRUD mode.
-- Một context Spring mới được mở và đóng trong từng test.
+- Fabric8 Kubernetes Mock Server in CRUD mode.
+- A fresh Spring context opened and closed per test.
 
-Tọa độ dependency tối thiểu, với phiên bản được BOM tương thích của dự án quản lý:
+Minimal dependency coordinates, with versions managed by the project's compatible BOM:
 
 ```xml
 <dependency>
@@ -139,23 +139,23 @@ Tọa độ dependency tối thiểu, với phiên bản được BOM tương th
 </dependency>
 ```
 
-Nếu BOM của dự án không quản lý artifact mock, khai báo phiên bản phù hợp với Fabric8 client được resolve thực tế. Không thêm một mock server mới hơn tùy ý rồi bỏ qua xung đột dependency.
+If the project's BOM does not manage the mock artifact, declare a version matching the resolved Fabric8 client. Do not arbitrarily add a newer mock server and ignore dependency conflicts.
 
-Mã dùng các API Config Data và thuộc tính có trong nhánh Spring Cloud Kubernetes 3.3.x; khi áp dụng cho release khác, đối chiếu BOM, metadata cấu hình và tài liệu của release đó. Có thể xem [resolver Fabric8 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigDataLocationResolver.java) để hiểu việc client được tạo trong giai đoạn Config Data.
+The code uses Config Data APIs and properties from the Spring Cloud Kubernetes 3.3.x branch; when applying to another release, check that release's BOM, configuration metadata, and docs. You can inspect [Fabric8 3.3.3 resolver](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8ConfigDataLocationResolver.java) to see how the client is constructed during the Config Data phase.
 
-Nếu ứng dụng dùng Kubernetes Java Client, giữ nguyên ma trận và assertion nhưng thay mock/client đúng implementation. Không chuyển ứng dụng sang Fabric8 chỉ để chạy một ví dụ test.
+If your application uses the Kubernetes Java Client, keep the same matrix and assertions while swapping the mock/client to match your implementation. Do not switch the application to Fabric8 just to run a sample test.
 
-## 6. Ví dụ tích hợp: khởi động Spring thật với fixture API
+## 6. Integration Example: Starting Real Spring with API Fixtures
 
-### 6.1. Vì sao không chỉ mock MapPropertySource?
+### 6.1. Why Not Just Mock MapPropertySource?
 
-Một test tự tạo hai map rồi dùng `addFirst(...)` chỉ kiểm tra thứ tự bạn vừa lập trình. Nó không xác minh loader Spring Cloud Kubernetes, giải mã Secret hoặc binding vào bean.
+A test that creates two maps and calls `addFirst(...)` only tests the order you just scripted. It does not verify the Spring Cloud Kubernetes loader, Secret decoding, or bean binding.
 
-Ví dụ dưới đây seed tài nguyên vào API mock trước khi gọi `SpringApplication.run(...)`. Spring dùng starter thật để tải cấu hình. Không có `@SpringBootTest` nên không phụ thuộc context được khởi tạo trước phần thiết lập fixture.
+The example below seeds resources into the mock API before calling `SpringApplication.run(...)`. Spring uses the real starter to load configuration. Avoiding `@SpringBootTest` ensures the context is not initialized before fixture setup.
 
-Trong tiến trình test riêng, tắt autoconfiguration kubeconfig của Fabric8 bằng tùy chọn JVM `-Dkubernetes.disable.autoConfig=true`. URL mock và namespace vẫn được truyền tường minh. Đây là cấu hình dành cho runner kiểm thử, không phải thay đổi cấu hình triển khai của ứng dụng.
+In a dedicated test process, disable Fabric8 kubeconfig autoconfiguration via JVM option `-Dkubernetes.disable.autoConfig=true`. The mock URL and namespace are still passed explicitly. This is a test-runner setting, not an application deployment change.
 
-### 6.2. Lớp kiểm thử P1–P4
+### 6.2. Test Class for P1–P4
 
 ```java
 package example.precedence;
@@ -287,7 +287,7 @@ class ConfigMapSecretPrecedenceTest {
 
         StandardEnvironment environment = new StandardEnvironment();
 
-        // Cô lập PropertySource của Spring khỏi giá trị máy chạy test.
+        // Isolate Spring's PropertySources from test runner host values.
         environment.getPropertySources().remove(
             StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         environment.getPropertySources().remove(
@@ -307,7 +307,7 @@ class ConfigMapSecretPrecedenceTest {
         options.put("spring.cloud.bootstrap.enabled", "false");
         options.put("spring.profiles.active", "precedence-test");
 
-        // Không nạp application.yaml mặc định của module hiện tại.
+        // Do not load the current module's default application.yaml.
         options.put("spring.config.location",
             "optional:classpath:/precedence-no-default-config/");
         options.put("spring.config.import", "kubernetes:");
@@ -383,28 +383,28 @@ class ConfigMapSecretPrecedenceTest {
 }
 ```
 
-### 6.3. Những điều ví dụ chủ động kiểm soát
+### 6.3. What the Example Deliberately Controls
 
-- API mock và fixture có trước thời điểm loader Config Data chạy.
-- Mỗi ca có tài nguyên và context riêng theo vòng đời extension/test.
-- Secret được bật cả tính năng lẫn việc đọc qua API.
-- Namespace, tên tài nguyên và prefix được đặt rõ.
-- Profile-specific source bị tắt để tránh đưa thêm nguồn vào P1.
-- Chỉ P4 đặt key mục tiêu trên command line.
-- Giá trị hiệu lực được kiểm tra ở Environment và bean `@ConfigurationProperties`.
-- Context được đóng trước khi extension dừng mock.
+- The mock API and fixtures exist before the Config Data loader runs.
+- Each case gets isolated resources and context tied to the extension/test lifecycle.
+- Secrets have both the feature and API reading enabled.
+- Namespace, resource names, and prefix settings are explicitly configured.
+- Profile-specific sources are disabled to keep extra sources out of P1.
+- Only P4 passes the target key on the command line.
+- Effective values are verified in both `Environment` and the `@ConfigurationProperties` bean.
+- The context closes before the extension stops the mock.
 
-Việc bỏ hai PropertySource hệ thống trong ví dụ nhằm cô lập logic Spring. Nó không có nghĩa mọi thư viện Java ngừng đọc trực tiếp system property hoặc môi trường; vì vậy runner Fabric8 vẫn cần được cấu hình riêng, tránh kubeconfig/proxy cá nhân.
+Removing the two system PropertySources in the example isolates Spring logic. It does not mean every Java library stops reading system properties or environment variables directly; therefore, the Fabric8 runner still needs dedicated configuration to avoid personal kubeconfig/proxy settings.
 
-Các option được ghép bằng Map rồi mới chuyển thành arguments. Điều này cho phép thay một tùy chọn mà không truyền trùng cùng tên command-line option.
+Options are assembled in a `Map` before converting to arguments. That lets you override one option without passing duplicate command-line options with the same name.
 
-Giá trị `from-default` trong ví dụ đến từ `SpringApplication.setDefaultProperties(...)`. Nó không đại diện cho mọi vị trí `application.yaml`. Muốn kiểm tra thứ tự giữa file khai báo import và dữ liệu import, hãy thêm một test dùng file cấu hình riêng cho đúng đường đi đó.
+The `from-default` value in the example comes from `SpringApplication.setDefaultProperties(...)`. It does not represent every `application.yaml` location. To test precedence between the file declaring the import and the imported data, add a test using a dedicated config file for that exact path.
 
-## 7. Quan sát nguồn ứng viên mà không khóa cứng tên nội bộ
+## 7. Inspecting Candidate Sources Without Hardcoding Internal Names
 
-Khi P1 thất bại, chỉ nhìn giá trị cuối cùng có thể chưa đủ. Bạn cần biết ConfigMap và Secret đã cung cấp key trùng chưa.
+When P1 fails, looking only at the final value may not be enough. You need to know whether ConfigMap and Secret both supplied the overlapping key.
 
-Có thể bổ sung helper sau vào lớp test để chỉ xem key tổng hợp của bài lab:
+You can add the following helper to the test class strictly for inspecting the lab's synthetic key:
 
 ```java
 record Candidate(String sourceName, Object value) {
@@ -433,7 +433,7 @@ static void collect(
         return;
     }
 
-    // Adapter tổng hợp có thể ủy quyền về chính các nguồn bên dưới.
+    // Composite adapter may delegate back to the underlying sources.
     if ("configurationProperties".equals(source.getName())) {
         return;
     }
@@ -445,7 +445,7 @@ static void collect(
 }
 ```
 
-Ví dụ assertion bổ sung cho P1:
+Example additional assertion for P1:
 
 ```java
 List<Candidate> found =
@@ -459,48 +459,48 @@ assertTrue(found.stream()
         "from-secret".equals(candidate.value())));
 ```
 
-Đây là assertion về sự hiện diện của ứng viên, không thay thế assertion giá trị cuối cùng. Không phụ thuộc vào chỉ số cố định như “PropertySource thứ ba” hoặc tên chứa chính xác một chuỗi nội bộ của provider.
+This asserts candidate presence rather than replacing the final-value assertion. Do not rely on fixed indices like “the third PropertySource” or names matching an exact internal provider string.
 
-Helper này chỉ dành cho giá trị tổng hợp. Với cấu hình thật, chẩn đoán nên ghi tên nguồn và sự hiện diện của key, tránh ghi nội dung Secret vào log hay báo cáo thất bại.
+This helper is strictly for synthetic values. With real configs, diagnostics should log source names and key presence while avoiding writing Secret contents to logs or failure reports.
 
-## 8. Ngăn các override trong test làm che mất kết quả
+## 8. Preventing Test Overrides from Masking Results
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 @SpringBootTest(properties = {
     "demo.precedence.winner=from-configmap"
 })
 class MisleadingPrecedenceTest {
-    // Assertion winner == from-configmap có thể đỗ
-    // dù ConfigMap và Secret đều chưa được nạp.
+    // Assertion winner == from-configmap can pass
+    // even if neither ConfigMap nor Secret was loaded.
 }
 ```
 
-Giá trị test đã quyết định kết quả trước khi bạn quan sát tương quan của hai nguồn Kubernetes. Tương tự, `@TestPropertySource` hoặc `@DynamicPropertySource` có thể che key mục tiêu.
+The test property decided the outcome before you observed the relationship between the two Kubernetes sources. Similarly, `@TestPropertySource` or `@DynamicPropertySource` can shadow the target key.
 
-Dùng thuộc tính test để đặt URL mock, namespace và cờ loader. Chỉ đặt key mục tiêu ở tầng override khi chính tầng đó là đối tượng của ca kiểm thử, như P4.
+Use test properties to configure the mock URL, namespace, and loader flags. Only place the target key in an override layer when that exact layer is the subject of the test case, as in P4.
 
-Đối với biến môi trường và system property, viết test riêng với môi trường/tiến trình được kiểm soát. Bộ test chính đã loại hai PropertySource đó nên không chứng minh các quy tắc của chúng. Xem [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) trước khi xây dựng assertion ưu tiên toàn cục.
+For environment variables and system properties, write separate tests with a controlled environment/process. Because the main suite removes those two PropertySources, it does not prove their rules. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) before asserting global precedence.
 
-Không mô phỏng một biến môi trường bằng cách đổi tên một MapPropertySource rồi kết luận relaxed binding của biến môi trường thật đã được kiểm tra.
+Never simulate an environment variable by renaming a `MapPropertySource` and conclude that real environment variable relaxed binding has been verified.
 
-## 9. Tăng dần độ phức tạp: format, profile và nhiều nguồn
+## 9. Scaling Complexity Incrementally: Formats, Profiles, and Multiple Sources
 
-Sau khi P1–P4 ổn định, mở rộng từng chiều:
+Once P1–P4 are stable, expand one dimension at a time:
 
-| Chiều mở rộng | Fixture gợi ý | Điều cần giữ cố định |
+| Expansion Dimension | Suggested Fixture | What to Hold Constant |
 | --- | --- | --- |
-| File nhúng | `application.yaml` hoặc `application.properties` trong data | Không thêm key phẳng trùng ngoài ý muốn |
-| Profile | Giá trị base và giá trị của một profile | Profile active được truyền rõ |
-| Nhiều ConfigMap | Hai nguồn có thứ tự khai báo tường minh | Chưa thêm Secret trong bước đầu |
-| Nhiều Secret | Nguồn có key trùng và marker riêng | Namespace và cách chọn nguồn |
-| Prefix | Hai nguồn có prefix khác nhau | Key sau prefix được xác định trước |
-| Nhiều namespace | Cùng tên tài nguyên, giá trị khác | Danh sách namespace mục tiêu |
+| Embedded files | `application.yaml` or `application.properties` inside `data` | Avoid unintended overlapping flat keys |
+| Profiles | Base values and one profile's values | Active profile passed explicitly |
+| Multiple ConfigMaps | Two sources with explicit declaration order | Omit Secrets in the initial step |
+| Multiple Secrets | Sources with overlapping key and distinct markers | Namespace and source-selection settings |
+| Prefixes | Two sources with distinct prefixes | Keys after prefixes known beforehand |
+| Multiple namespaces | Same resource name, different values | Target namespace list |
 
-Spring Cloud Kubernetes có quy tắc riêng khi xử lý dữ liệu phẳng, file nhúng, profile-specific source và danh sách source. Vì vậy, kết quả của một fixture đơn giản không tự chứng minh mọi tổ hợp này. Đối chiếu [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) khi tạo ma trận bổ sung.
+Spring Cloud Kubernetes has specific rules for flat data, embedded files, profile-specific sources, and source lists. Therefore, results from a simple fixture do not automatically prove all these combinations. Cross-check [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) when building an expanded matrix.
 
-Ví dụ fixture riêng cho kiểm thử file YAML nhúng:
+Example fixture for testing an embedded YAML file:
 
 ```yaml
 apiVersion: v1
@@ -517,107 +517,107 @@ data:
         configmap-marker: cm-loaded
 ```
 
-Secret tương ứng phải cung cấp nội dung cấu hình đúng định dạng sau giải mã. Đừng nhầm base64 của cả file YAML với từng giá trị property.
+The matching Secret must provide well-formed configuration content after decoding. Do not confuse base64-encoding an entire YAML file with per-property values.
 
-Nếu bật prefix khiến hai key trở thành `public.demo.precedence.winner` và `private.demo.precedence.winner`, chúng không còn là cùng một property. Test khi đó cần xác nhận cả hai tên hiệu lực thay vì gọi đó là xung đột giữa ConfigMap và Secret.
+If enabling prefixes turns two keys into `public.demo.precedence.winner` and `private.demo.precedence.winner`, they are no longer the same property. Tests should then assert both effective names instead of calling it a ConfigMap-vs-Secret conflict.
 
-## 10. Phân biệt thiếu key, chuỗi rỗng và lỗi tải nguồn
+## 10. Distinguishing Missing Keys, Empty Strings, and Source Loading Errors
 
-### 10.1. Key không tồn tại
+### 10.1. Non-Existent Keys
 
-P2 bỏ key mục tiêu khỏi ConfigMap nhưng giữ marker ConfigMap. Nhờ vậy, kết quả từ Secret chứng minh fallback theo key; nó không dựa vào việc tắt toàn bộ ConfigMap.
+P2 removes the target key from the ConfigMap while keeping the ConfigMap marker. Thus, getting the value from the Secret proves per-key fallback rather than relying on disabling ConfigMaps altogether.
 
-P3 giữ marker ở cả hai nguồn rồi bỏ key mục tiêu ở cả hai. Đây là cách chứng minh default được dùng vì key không có, thay vì vì loader không hoạt động.
+P3 keeps markers in both sources and omits the target key from both. This proves the default applies because the key is absent, not because loaders failed to run.
 
-### 10.2. Chuỗi rỗng không phải key bị xóa
+### 10.2. Empty String Is Not a Deleted Key
 
-Nếu ConfigMap có `demo.precedence.winner: ""`, cần quan sát cả giá trị thô và giá trị bean. Không tự suy ra Secret được chọn chỉ vì giá trị ConfigMap không có nội dung.
+If a ConfigMap contains `demo.precedence.winner: ""`, inspect both the raw value and the bean value. Do not assume the Secret will be selected just because the ConfigMap value has no text.
 
-Nếu ứng dụng yêu cầu chuỗi không rỗng, bổ sung validation phù hợp ở bean cấu hình và test kết quả khởi động thất bại. Đó là chính sách hợp lệ dữ liệu, tách với cơ chế tìm nguồn thắng.
+If the application requires a non-empty string, add appropriate validation on the configuration bean and test the resulting startup failure. That is a data-validity policy, separate from winning-source resolution.
 
-### 10.3. HTTP 403 không phải ưu tiên thấp
+### 10.3. HTTP 403 Is Not Lower Precedence
 
-Để kiểm tra 403, dùng expectation/dispatcher phù hợp với request GET/LIST mà provider thực sự gửi. Giữ các tài nguyên còn lại hợp lệ và đặt fail-fast/retry theo mục tiêu test.
+To test 403, configure an expectation/dispatcher matching the GET/LIST requests the provider actually sends. Keep other resources valid and set fail-fast/retry flags per test goal.
 
-Nếu context phải thất bại, assert việc khởi động thất bại và nguyên nhân trong chuỗi exception thay vì phụ thuộc toàn bộ thông báo lỗi. Nếu thiết kế cho phép bỏ qua nguồn không đọc được, kiểm tra hành vi đó có chủ đích.
+If the context must fail, assert startup failure and the root cause in the exception chain instead of matching full error message text. If design allows skipping unreadable sources, test that behavior intentionally.
 
-API Secret không được đọc chỉ vì bạn đã tạo Secret. Cần bật cơ chế đọc tương ứng và cung cấp quyền trong môi trường thật. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Secret API reading does not happen simply because you created a Secret. You must enable the corresponding reader and grant permissions in the real environment. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-## 11. Không dùng thời điểm apply để suy ra thứ tự ưu tiên
+## 11. Never Infer Precedence from Apply Order
 
-Một bài kiểm thử có thể tạo Secret trước rồi ConfigMap sau. Kết quả ConfigMap thắng không có nghĩa “tài nguyên tạo sau sẽ ghi đè”.
+A test might create the Secret first and the ConfigMap second. The ConfigMap winning does not mean “the later-created resource overrides”.
 
-Thứ tự ưu tiên do cơ chế cấu hình quyết định, không phải thời gian tạo, `resourceVersion`, tuổi tài nguyên hay thứ tự in ra của `kubectl get`.
+Precedence is governed by configuration mechanics, not creation timestamps, `resourceVersion`, resource age, or `kubectl get` output order.
 
-Có thể thêm một ca đối chứng đổi thứ tự seed hai tài nguyên nhưng giữ nguyên cấu hình loader và các giá trị. Kết quả giải quyết key vẫn cần tuân theo cùng quy tắc đã xác định.
+You can add a control case that reverses the seeding order of the two resources while keeping loader config and values unchanged. Key resolution must still follow the exact same rule.
 
-Tương tự, gọi `get configmap` trước `get secret` trong mã kiểm tra không mô phỏng thứ tự PropertySource của Spring. Hãy để loader thật thực hiện đường nạp của nó.
+Similarly, calling `get configmap` before `get secret` in test code does not simulate Spring PropertySource order. Let the real loader execute its loading path.
 
-## 12. Tách kiểm thử lúc khởi động khỏi kiểm thử cập nhật cấu hình
+## 12. Separating Startup Tests from Configuration Refresh Tests
 
-Bốn ca chính mở context mới cho từng fixture. Chúng chứng minh ưu tiên tại thời điểm khởi động.
+The four core cases open a fresh context per fixture. They prove precedence at startup time.
 
-Nếu ứng dụng dùng Configuration Watcher hoặc cơ chế refresh, cần kịch bản riêng:
+If the application uses Configuration Watcher or a refresh mechanism, write a separate scenario:
 
-1. Nạp cả hai nguồn, xác nhận ConfigMap đang thắng và Secret có marker.
-2. Đổi giá trị key trùng chỉ trong Secret.
-3. Chờ cơ chế cập nhật theo điều kiện có thời hạn.
-4. Xác nhận giá trị hiệu lực vẫn do ConfigMap quyết định.
-5. Bỏ key trùng khỏi ConfigMap theo cơ chế được hỗ trợ.
-6. Xác nhận giá trị chuyển sang Secret sau refresh hoặc sau khởi động lại, đúng với thiết kế.
+1. Load both sources; confirm ConfigMap wins and Secret marker is present.
+2. Change the overlapping key's value only in the Secret.
+3. Wait conditionally with a deadline for the update mechanism.
+4. Confirm the effective value is still determined by the ConfigMap.
+5. Remove the overlapping key from the ConfigMap using a supported mechanism.
+6. Confirm the value switches to the Secret after refresh or restart, matching design.
 
-Không kết luận bước 5 luôn có hiệu lực trên bean đang chạy. Xóa property, rebind và refresh có giới hạn theo loại bean và cơ chế được dùng; test phải bao phủ hành vi ứng dụng thực tế. Nếu dự án cập nhật cấu hình bằng rollout, tạo Pod/context mới thay vì giả định refresh tồn tại.
+Do not conclude step 5 always takes effect on a running bean. Property removal, rebinding, and refresh have limitations depending on bean type and active mechanism; tests must cover actual application behavior. If the project updates configuration via rollouts, create new Pods/contexts rather than assuming refresh exists.
 
-Thông báo “đã nhận sự kiện ConfigMap” hoặc một POST refresh thành công chưa chứng minh bean phục vụ yêu cầu đã đổi giá trị.
+A log stating “ConfigMap event received” or a successful refresh POST does not yet prove request-serving beans changed their values.
 
-Khi ConfigMap/Secret được tiêu thụ qua biến môi trường hoặc volume, viết test tương ứng cơ chế đó. Đừng dùng kết quả PropertySource qua API để suy ra tiến trình nhận biến môi trường mới hay kubelet đã đồng bộ file.
+When ConfigMaps/Secrets are consumed via environment variables or volumes, write tests matching that mechanism. Do not use API PropertySource results to infer a process picked up new environment variables or kubelet synced files.
 
-## 13. Phạm vi mock và kiểm tra trên Kubernetes thật
+## 13. Scope of Mocks vs. Real Kubernetes Checks
 
-Mock API giúp kiểm tra loader, cấu trúc dữ liệu và thứ tự ưu tiên mà không cần một cluster hoàn chỉnh. Nó không xác nhận:
+Mock APIs verify loaders, data structures, and precedence without requiring a full cluster. They do not verify:
 
-- ServiceAccount thật có quyền đọc ConfigMap/Secret.
-- Role/RoleBinding đúng namespace và đúng verb.
-- Admission hoặc chính sách bảo mật cho phép triển khai.
-- Volume projection và độ trễ cập nhật trên Pod.
-- Những khác biệt cấu hình giữa image thử nghiệm và image release.
+- Real ServiceAccounts have permissions to read ConfigMaps/Secrets.
+- Roles/RoleBindings specify the right namespace and verbs.
+- Admission or security policies permit deployment.
+- Volume projection and update propagation delay on Pods.
+- Configuration differences between test images and release images.
 
-Một smoke test trên namespace lab nên sử dụng đúng image, ServiceAccount và cơ chế nạp của triển khai. Tạo fixture không nhạy cảm, xác minh marker và giá trị qua hành vi ứng dụng hoặc endpoint nội bộ được thiết kế cho quan sát.
+A smoke test in a lab namespace should use the deployment's real image, ServiceAccount, and loading mechanism. Create non-sensitive fixtures and verify markers and values through application behavior or an internal observation endpoint.
 
-Không mở toàn bộ Actuator Environment hoặc công khai Secret chỉ để kiểm tra ưu tiên. Chỉ cần quan sát marker tổng hợp và nguồn quyết định trong phạm vi được phép.
+Do not expose the full Actuator Environment or leak Secrets just to test precedence. Observing synthetic markers and the winning source within authorized scope is enough.
 
-Nếu ứng dụng không dùng DiscoveryClient, LoadBalancer hoặc Watcher trong đường nạp cấu hình này, không bật chúng chỉ để hoàn thành test. Giữ phạm vi vừa đủ để kiểm thử quy tắc đang xét.
+If the application does not use DiscoveryClient, LoadBalancer, or Watcher along this config-loading path, do not enable them just to finish tests. Keep scope tight enough to verify the rule in question.
 
-## 14. Chẩn đoán khi kết quả khác dự kiến
+## 14. Diagnosing Unexpected Outcomes
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra trước |
+| Symptom | First Cause to Inspect |
 | --- | --- |
-| ConfigMap thắng nhưng marker Secret thiếu | Secret bị tắt, đọc API chưa bật, sai tên/namespace hoặc lỗi quyền |
-| Cả hai marker thiếu | Import chưa chạy, thiếu starter, sai URL hoặc context khởi động trước fixture |
-| Marker đủ nhưng giá trị là `from-default` | Sai key, prefix, format hoặc fixture không chứa key mục tiêu |
-| Giá trị đến từ test/CLI | Key bị đặt tại nguồn ưu tiên cao hơn |
-| Environment đúng nhưng bean khác | Prefix binding, conversion, bean cũ hoặc thời điểm khởi tạo |
-| Đúng khi chạy riêng, sai khi chạy cả bộ | Context cache, tài nguyên chung, system property hoặc fixture rò giữa các test |
-| Chỉ sai khi bật profile | Có nguồn profile hoặc file nhúng khác đang tham gia |
-| 403 bị hiểu là “không có key” | Chính sách bỏ qua lỗi tải nguồn che mất nguyên nhân |
-| Test treo hoặc chạy quá lâu | Retry, timeout, request nền hoặc tài nguyên chưa đóng |
+| ConfigMap wins yet Secret marker is missing | Secrets disabled, API read not enabled, wrong name/namespace, or permission error |
+| Both markers are missing | Import did not run, missing starter, wrong URL, or context started before fixtures |
+| Markers present yet value is `from-default` | Wrong key, prefix, format, or fixture missing target key |
+| Value comes from test/CLI | Key set in a higher-precedence source |
+| `Environment` is right yet bean differs | Prefix binding, conversion, stale bean, or initialization timing |
+| Passes alone, fails in full suite | Context caching, shared resources, system properties, or leaked fixtures between tests |
+| Fails only when profile is active | Another profile source or embedded file participating |
+| 403 treated as “missing key” | Ignore-error policy masking source loading failure |
+| Test hangs or runs too long | Retries, timeouts, background requests, or unclosed resources |
 
-Khi điều tra, ghi rõ provider, release, import mode, namespace, active profiles, tên nguồn và key tổng hợp. Không sửa kỳ vọng test theo giá trị hiện tại trước khi xác định nguồn nào đã tham gia.
+When investigating, record provider, release, import mode, namespace, active profiles, source names, and synthetic keys. Never rewrite test expectations to match observed values before determining which sources participated.
 
-Với tên PropertySource nội bộ thay đổi giữa các phiên bản, ưu tiên assertion về hành vi và sự hiện diện của dữ liệu hơn assertion toàn bộ tên chuỗi.
+Since internal PropertySource names change across versions, prefer assertions on behavior and data presence over exact full-string source names.
 
-## 15. Bài tập và tiêu chí hoàn thành
+## 15. Exercises and Completion Criteria
 
-Thực hiện trong module lab được cấu hình đúng dependency:
+Execute in a lab module configured with the right dependencies:
 
-1. Chạy P1–P4 và ghi nhận cả giá trị Environment lẫn bean.
-2. Tắt Secret có chủ đích rồi chứng minh assertion marker trong P1 phát hiện vấn đề.
-3. Đổi thứ tự tạo hai tài nguyên; giải thích vì sao đó không phải cơ chế ưu tiên.
-4. Thêm ca ConfigMap có chuỗi rỗng và xác định chính sách validation của ứng dụng.
-5. Chuyển fixture sang YAML nhúng, sau đó thêm một profile có giá trị khác.
-6. Viết một test phân biệt lỗi tải Secret với trường hợp Secret không có key.
-7. Nêu một kiểm tra trên cluster thật mà mock không thay thế được.
+1. Run P1–P4 and verify both `Environment` and bean values.
+2. Intentionally disable Secrets and prove the marker assertion in P1 catches the gap.
+3. Reverse resource creation order; explain why creation order is not the precedence mechanism.
+4. Add a ConfigMap case with an empty string and define the application's validation policy.
+5. Switch fixtures to embedded YAML, then add a profile with a different value.
+6. Write a test distinguishing a Secret-loading error from a Secret missing the key.
+7. Name one check on a real cluster that mocks cannot replace.
 
-Bộ kiểm thử hoàn thành mục tiêu khi chứng minh được **hai nguồn thực sự được nạp**, **giá trị nào thắng tại key trùng**, **key riêng vẫn tồn tại**, và **override ngoài Kubernetes được kiểm tra có chủ đích**.
+The test suite meets its goal when it proves **both sources actually loaded**, **which value wins on overlapping keys**, **unique keys remain intact**, and **non-Kubernetes overrides are tested intentionally**.
 
-Khi thay BOM, provider hoặc cơ chế từ bootstrap sang Config Data, chạy lại các ca hợp đồng này. Chúng giúp phát hiện thay đổi hành vi cấu hình trước khi nó ảnh hưởng đến các Pod đang triển khai.
+Whenever you change BOMs, providers, or switch from bootstrap to Config Data, re-run these contract tests. They catch config behavior shifts before they impact deployed Pods.

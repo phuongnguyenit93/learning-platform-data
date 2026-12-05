@@ -1,26 +1,26 @@
-# Mối liên hệ giữa Session, repository, HttpSession và WebSession
+# Relationship Between Session, Repository, HttpSession, and WebSession
 
-HTTP không tự ghi nhớ trạng thái giữa hai request. Trình duyệt gửi một request độc lập cho mỗi lần truy cập, vì vậy ứng dụng cần một cơ chế để nhận ra các request tiếp theo thuộc cùng một phiên làm việc. **Session** là phiên làm việc đó: một tập dữ liệu có thời hạn, được nhận diện bằng một mã phiên (session ID). Trình duyệt thường giữ mã này trong cookie; dữ liệu của phiên được lưu ở phía máy chủ.
+HTTP does not automatically remember state between two requests. The browser sends an independent request for each access, so the application needs a mechanism to recognize subsequent requests belonging to the same working session. A **Session** is that working session: a time-bounded dataset identified by a session identifier (session ID). The browser usually keeps this ID in a cookie; the session data is stored on the server side.
 
-Spring Session quản lý vòng đời và nơi lưu dữ liệu phiên. Nó tách phần ứng dụng sử dụng session khỏi cách session được lưu, nhờ vậy nhiều instance Spring có thể đọc và cập nhật cùng một phiên qua Redis, JDBC hoặc một kho lưu trữ được hỗ trợ khác. Để hiểu cách các thành phần phối hợp, cần phân biệt bốn khái niệm: `Session`, repository, `HttpSession` và `WebSession`.
+Spring Session manages the lifecycle and storage location of session data. It decouples the part of the application using the session from how the session is stored, enabling multiple Spring instances to read and update the same session via Redis, JDBC, or another supported store. To understand how the components collaborate, it is necessary to distinguish four concepts: `Session`, repository, `HttpSession`, and `WebSession`.
 
-## 1. Session là dữ liệu của một phiên làm việc
+## 1. Session Is the Data of a Working Session
 
-Trong Spring Session, `org.springframework.session.Session` là abstraction mô tả một phiên. Một session thường có:
+In Spring Session, `org.springframework.session.Session` is the abstraction describing a session. A session typically has:
 
-- **ID**: định danh phiên; đây là giá trị mà client gửi lại trong những request tiếp theo.
-- **Creation time**: thời điểm phiên được tạo.
-- **Last accessed time**: thời điểm phiên được truy cập gần nhất.
-- **Max inactive interval**: khoảng thời gian không hoạt động tối đa trước khi phiên hết hạn.
-- **Attributes**: các cặp tên–giá trị mà ứng dụng lưu trong phiên, chẳng hạn mã giỏ hàng hoặc một phần trạng thái đăng nhập.
+- **ID**: the session identifier; this is the value the client sends back in subsequent requests.
+- **Creation time**: the timestamp when the session was created.
+- **Last accessed time**: the timestamp when the session was most recently accessed.
+- **Max inactive interval**: the maximum period of inactivity before the session expires.
+- **Attributes**: name–value pairs that the application stores in the session, such as a cart ID or part of login state.
 
-Session là dữ liệu logic của ứng dụng, không đồng nghĩa với cookie hay một kết nối TCP. Cookie thường chỉ mang session ID. Khi nhận được ID, máy chủ dùng nó để tìm dữ liệu phiên trong repository. Nếu client không gửi ID hợp lệ, hoặc phiên đã hết hạn hay bị xóa, ứng dụng có thể tạo một phiên mới khi cần.
+A session is logical application data, not synonymous with a cookie or a TCP connection. The cookie usually carries only the session ID. When receiving the ID, the server uses it to look up session data in the repository. If the client does not send a valid ID, or the session has expired or been deleted, the application can create a new session when needed.
 
-Không nên xem session là nơi lưu mọi dữ liệu của người dùng. Dữ liệu hồ sơ, đơn hàng và các thông tin nghiệp vụ lâu dài vẫn nên thuộc về cơ sở dữ liệu phù hợp. Session thích hợp cho trạng thái ngắn hạn gắn với quá trình tương tác, và nên giữ đủ nhỏ để giảm chi phí đọc, ghi, tuần tự hóa và truyền dữ liệu giữa các instance.
+A session should not be treated as the storage location for all user data. Profile data, orders, and long-lived business information still belong in an appropriate database. Sessions are suited for short-lived state tied to an interaction flow, and should be kept small enough to reduce the cost of reading, writing, serialization, and transferring data across instances.
 
-## 2. Repository quản lý việc tạo, đọc, lưu và xóa Session
+## 2. Repository Manages Creating, Reading, Saving, and Deleting Sessions
 
-Repository là ranh giới giữa mô hình session và cơ chế lưu trữ. Với ứng dụng Servlet, Spring Session cung cấp abstraction đồng bộ `SessionRepository<S extends Session>`. Các thao tác cốt lõi của nó gồm:
+The repository is the boundary between the session model and the storage mechanism. For Servlet applications, Spring Session provides the synchronous abstraction `SessionRepository<S extends Session>`. Its core operations include:
 
 ```java
 public interface SessionRepository<S extends Session> {
@@ -31,11 +31,11 @@ public interface SessionRepository<S extends Session> {
 }
 ```
 
-Ứng dụng thường không gọi trực tiếp các phương thức này trong controller. Thành phần tích hợp của Spring Session gọi repository khi cần tạo phiên, khôi phục phiên từ ID, lưu thay đổi hoặc xóa phiên. Repository quyết định cách chuyển đổi session thành dữ liệu lưu trữ và cách tìm lại dữ liệu đó.
+Applications typically do not call these methods directly in controllers. Spring Session's integration component invokes the repository when it needs to create a session, restore a session from an ID, save changes, or delete a session. The repository determines how a session is converted into stored data and how that data is retrieved.
 
-Một implementation có thể lưu session trong Redis; implementation khác có thể dùng JDBC. Khi các instance cùng kết nối đến một repository dùng chung, instance A có thể tạo hoặc cập nhật session và instance B có thể tìm lại session đó bằng cùng ID. Điều này giúp trạng thái phiên không phụ thuộc vào bộ nhớ riêng của một tiến trình.
+One implementation may store sessions in Redis; another implementation may use JDBC. When instances connect to a shared repository, instance A can create or update a session and instance B can look up that same session using the same ID. This frees session state from depending on a single process's private memory.
 
-Với ứng dụng reactive, Spring Session có `ReactiveSessionRepository<S extends Session>`. Các thao tác trả về kiểu reactive như `Mono`, để việc truy cập kho dữ liệu không buộc luồng xử lý WebFlux phải chặn (block) một thread:
+For reactive applications, Spring Session provides `ReactiveSessionRepository<S extends Session>`. Operations return reactive types such as `Mono` so accessing the data store does not force WebFlux processing threads to block a thread:
 
 ```java
 public interface ReactiveSessionRepository<S extends Session> {
@@ -46,46 +46,46 @@ public interface ReactiveSessionRepository<S extends Session> {
 }
 ```
 
-Vì vậy, repository không phải bản thân session và cũng không phải Redis hay cơ sở dữ liệu. Nó là abstraction cung cấp các thao tác trên session; implementation cụ thể mới kết nối abstraction đó với kho lưu trữ.
+Therefore, the repository is neither the session itself nor Redis or the database. It is the abstraction providing operations on sessions; concrete implementations connect that abstraction to the storage backend.
 
-## 3. HttpSession là API session của Servlet
+## 3. HttpSession Is the Servlet Session API
 
-`jakarta.servlet.http.HttpSession` (hoặc `javax.servlet.http.HttpSession` ở các thế hệ Servlet cũ) là API mà ứng dụng Servlet và Spring MVC quen thuộc sử dụng. Controller có thể gọi `getAttribute`, `setAttribute`, `removeAttribute`, `invalidate` hoặc `setMaxInactiveInterval` mà không cần biết dữ liệu đang nằm trong bộ nhớ của servlet container hay trong Redis.
+`jakarta.servlet.http.HttpSession` (or `javax.servlet.http.HttpSession` in older Servlet generations) is the familiar API used by Servlet and Spring MVC applications. Controllers can call `getAttribute`, `setAttribute`, `removeAttribute`, `invalidate`, or `setMaxInactiveInterval` without needing to know whether the data lives in the servlet container's memory or in Redis.
 
-Spring Session kết nối API này với repository thông qua `SessionRepositoryFilter`. Filter đặt một request wrapper quanh request Servlet. Khi mã ứng dụng gọi `request.getSession()` hoặc nhận `HttpSession` trong controller, wrapper cung cấp một đối tượng `HttpSession` được Spring Session quản lý. Các thao tác trên `HttpSession` được chuyển thành thao tác trên đối tượng `Session` tương ứng trong repository.
+Spring Session connects this API to the repository via `SessionRepositoryFilter`. The filter places a request wrapper around the Servlet request. When application code calls `request.getSession()` or receives `HttpSession` in a controller, the wrapper supplies an `HttpSession` object managed by Spring Session. Operations on `HttpSession` are translated into operations on the corresponding `Session` object in the repository.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
-1. Trình duyệt gửi request kèm cookie chứa session ID.
-2. `SessionRepositoryFilter` dùng `HttpSessionIdResolver` để lấy ID từ request, thường thông qua cookie.
-3. Filter tìm session trong repository. Nếu không tìm thấy session còn hiệu lực, một session mới sẽ được tạo khi ứng dụng yêu cầu tạo session.
-4. Ứng dụng tiếp tục sử dụng API Servlet quen thuộc là `HttpSession`.
-5. Khi thuộc tính hoặc metadata thay đổi, Spring Session ghi nhận thay đổi và lưu session theo cơ chế flush của cấu hình, thường trong quá trình hoàn tất response.
-6. Request sau có thể đến một instance khác. Instance đó dùng cùng repository để tải lại session theo ID.
+1. The browser sends a request accompanied by a cookie containing the session ID.
+2. `SessionRepositoryFilter` uses `HttpSessionIdResolver` to extract the ID from the request, typically via a cookie.
+3. The filter looks up the session in the repository. If no valid session is found, a new session is created when the application requests session creation.
+4. The application continues using the familiar Servlet `HttpSession` API.
+5. When attributes or metadata change, Spring Session tracks the changes and saves the session according to the configuration's flush mechanism, typically during response completion.
+6. A subsequent request may hit a different instance. That instance uses the same repository to reload the session by ID.
 
 ```mermaid
 flowchart TD
-    B[Trình duyệt: cookie chứa session ID] --> F[SessionRepositoryFilter]
+    B[Browser: cookie containing session ID] --> F[SessionRepositoryFilter]
     F --> H[HttpServletRequest / HttpSession]
-    H --> A[Ứng dụng Spring MVC]
+    H --> A[Spring MVC Application]
     F <--> R[SessionRepository]
-    R <--> S[(Redis hoặc JDBC dùng chung)]
+    R <--> S[(Shared Redis or JDBC)]
     A --> H
 ```
 
-Ví dụ cấu hình Redis cho ứng dụng Servlet:
+Example Redis configuration for a Servlet application:
 
 ```java
 @Configuration
 @EnableRedisHttpSession
 class ServletSessionConfiguration {
-    // Ứng dụng cần có RedisConnectionFactory được cấu hình.
+    // The application needs a configured RedisConnectionFactory.
 }
 ```
 
-`@EnableRedisHttpSession` bật tích hợp Spring Session với Redis và đăng ký filter quản lý `HttpSession`. Trong ứng dụng Spring Boot, `RedisConnectionFactory` thường được cung cấp từ cấu hình kết nối Redis của ứng dụng. Nếu dùng JDBC, hãy chọn cấu hình Spring Session JDBC tương ứng và chuẩn bị `DataSource` cùng schema mà phiên bản đang dùng yêu cầu.
+`@EnableRedisHttpSession` enables Spring Session integration with Redis and registers the filter managing `HttpSession`. In a Spring Boot application, `RedisConnectionFactory` is typically provided from the application's Redis connection configuration. If using JDBC, choose the corresponding Spring Session JDBC configuration and prepare the `DataSource` and schema required by the version in use.
 
-Controller vẫn thao tác qua `HttpSession`:
+Controllers still operate via `HttpSession`:
 
 ```java
 @GetMapping("/cart")
@@ -96,25 +96,25 @@ public String cart(HttpSession session) {
 }
 ```
 
-Controller không cần biết thuộc tính `itemCount` được lưu trong Redis hay JDBC. Điều kiện quan trọng là `SessionRepositoryFilter` phải được áp dụng trước những filter hoặc thành phần khác có thể truy cập session; nếu một thành phần đọc session trước filter, nó có thể vô tình sử dụng session của servlet container thay vì session do Spring Session quản lý.
+The controller does not need to know whether the `itemCount` attribute is stored in Redis or JDBC. An important requirement is that `SessionRepositoryFilter` must be applied before other filters or components that may access the session; if a component reads the session before the filter, it may inadvertently use the servlet container's session instead of the one managed by Spring Session.
 
-## 4. WebSession là API session của Spring WebFlux
+## 4. WebSession Is the Spring WebFlux Session API
 
-Ứng dụng WebFlux không sử dụng `HttpSession` làm API session chính. WebFlux cung cấp `org.springframework.web.server.WebSession`, được truy cập từ `ServerWebExchange`. Việc lấy session là một thao tác reactive: `ServerWebExchange.getSession()` trả về `Mono<WebSession>`.
+WebFlux applications do not use `HttpSession` as their primary session API. WebFlux provides `org.springframework.web.server.WebSession`, accessed from `ServerWebExchange`. Obtaining the session is a reactive operation: `ServerWebExchange.getSession()` returns `Mono<WebSession>`.
 
-`WebSession` cung cấp ID, attributes, thời điểm tạo và truy cập gần nhất, thời gian không hoạt động tối đa, cùng các thao tác lưu, vô hiệu hóa và đổi ID. Một `WebSessionStore` chịu trách nhiệm tìm hoặc tạo WebSession cho request. Spring Session tích hợp lớp này với `ReactiveSessionRepository`, nhờ đó dữ liệu WebSession có thể nằm trong một kho dùng chung.
+`WebSession` provides the ID, attributes, creation and last-accessed times, max idle time, as well as save, invalidate, and change-ID operations. A `WebSessionStore` is responsible for finding or creating a `WebSession` for the request. Spring Session integrates this layer with `ReactiveSessionRepository`, allowing `WebSession` data to reside in a shared store.
 
-Ví dụ cấu hình Redis cho WebFlux:
+Example Redis configuration for WebFlux:
 
 ```java
 @Configuration
 @EnableRedisWebSession
 class ReactiveSessionConfiguration {
-    // Ứng dụng cần có ReactiveRedisConnectionFactory được cấu hình.
+    // The application needs a configured ReactiveRedisConnectionFactory.
 }
 ```
 
-Ví dụ sử dụng session trong một handler WebFlux:
+Example of using a session in a WebFlux handler:
 
 ```java
 @GetMapping("/cart")
@@ -124,57 +124,57 @@ public Mono<String> cart(ServerWebExchange exchange) {
         Integer count = (Integer) attributes.get("itemCount");
         attributes.put("itemCount", count == null ? 1 : count + 1);
 
-        return session.save().thenReturn("Đã cập nhật giỏ hàng");
+        return session.save().thenReturn("Cart updated");
     });
 }
 ```
 
-Đoạn mã thao tác với `WebSession` bên trong chuỗi reactive và trả về `Mono`. Không gọi `block()` để chờ session trong một request WebFlux thông thường, vì việc đó có thể chặn thread xử lý và làm mất lợi ích của mô hình reactive.
+The snippet operates on `WebSession` inside a reactive chain and returns a `Mono`. Do not call `block()` to wait for the session in a normal WebFlux request, as doing so can block the processing thread and defeat the benefits of the reactive model.
 
-## 5. Bốn khái niệm liên kết với nhau như thế nào?
+## 5. How Do the Four Concepts Connect?
 
-| Khái niệm | Thuộc lớp nào | Vai trò | Thường xuất hiện ở đâu? |
+| Concept | Layer | Role | Where Does It Usually Appear? |
 |---|---|---|---|
-| `Session` | Mô hình dữ liệu Spring Session | Đại diện dữ liệu và metadata của một phiên | Bên trong Spring Session và repository |
-| `SessionRepository` | Abstraction lưu trữ đồng bộ | Tạo, tìm, lưu và xóa `Session` | Tích hợp Servlet |
-| `HttpSession` | API Servlet | Giao diện để mã ứng dụng Servlet thao tác session | Spring MVC và ứng dụng Servlet |
-| `WebSession` | API Spring WebFlux | Giao diện reactive để ứng dụng WebFlux thao tác session | WebFlux |
+| `Session` | Spring Session data model | Represents data and metadata of a session | Inside Spring Session and repository |
+| `SessionRepository` | Synchronous storage abstraction | Creates, finds, saves, and deletes `Session` | Servlet integration |
+| `HttpSession` | Servlet API | Interface for Servlet application code to manipulate sessions | Spring MVC and Servlet apps |
+| `WebSession` | Spring WebFlux API | Reactive interface for WebFlux apps to manipulate sessions | WebFlux |
 
-Trong ứng dụng Servlet, `HttpSession` là giao diện mà controller nhìn thấy; `SessionRepositoryFilter` kết nối giao diện đó với `SessionRepository`; repository đọc và ghi đối tượng `Session` trong kho lưu trữ. Trong ứng dụng WebFlux, `WebSession` là giao diện mà handler nhìn thấy; `WebSessionStore` kết nối nó với `ReactiveSessionRepository`; repository reactive lưu và khôi phục dữ liệu session.
+In a Servlet application, `HttpSession` is the interface seen by controllers; `SessionRepositoryFilter` connects that interface to `SessionRepository`; the repository reads and writes `Session` objects in the data store. In a WebFlux application, `WebSession` is the interface seen by handlers; `WebSessionStore` connects it to `ReactiveSessionRepository`; the reactive repository saves and restores session data.
 
 ```mermaid
 flowchart LR
-    subgraph Servlet[Ứng dụng Servlet]
+    subgraph Servlet[Servlet Application]
         H[HttpSession] --> F[SessionRepositoryFilter]
         F --> SR[SessionRepository]
     end
-    subgraph Reactive[Ứng dụng WebFlux]
+    subgraph Reactive[WebFlux Application]
         W[WebSession] --> WS[WebSessionStore]
         WS --> RR[ReactiveSessionRepository]
     end
-    SR --> D[(Kho dữ liệu phiên)]
+    SR --> D[(Session data store)]
     RR --> D
 ```
 
-Hai nhánh trên mô tả hai cách tích hợp riêng. `HttpSession` và `WebSession` không phải hai tên gọi thay thế cho cùng một interface: chúng thuộc hai mô hình xử lý request khác nhau, có kiểu API và cách quản lý vòng đời khác nhau. Không ép kiểu một đối tượng từ API này sang API kia. Nếu một hệ thống có cả Servlet và WebFlux, việc chia sẻ session giữa hai phần cần được thiết kế rõ ràng về repository, định dạng dữ liệu, namespace, cách phân giải ID và cookie; không nên mặc định rằng chỉ cần trỏ cả hai vào cùng một Redis là mọi chi tiết sẽ tương thích.
+The two branches above describe two distinct integration paths. `HttpSession` and `WebSession` are not interchangeable names for the same interface: they belong to two different request-processing models with different API styles and lifecycle management. Do not cast an object from one API to the other. If a system contains both Servlet and WebFlux applications, sharing sessions between the two parts must be explicitly designed around repository, data format, namespace, ID resolution, and cookies; do not assume that merely pointing both to the same Redis will make every detail compatible.
 
-## 6. Những điểm cần chú ý khi vận hành
+## 6. Operational Points to Watch
 
-**Session ID là thông tin nhạy cảm.** Ai sở hữu một ID còn hiệu lực có thể có quyền sử dụng phiên tương ứng. Khi dùng cookie, cần bật HTTPS và cấu hình thuộc tính phù hợp như `Secure`, `HttpOnly` và `SameSite`. Không ghi session ID vào log công khai, URL hoặc dữ liệu phân tích không được bảo vệ. `HttpSessionIdResolver` cho phép Spring Session xác định cách nhận và gửi ID; cookie là lựa chọn phổ biến cho trình duyệt, còn header resolver có thể phù hợp với một số client API.
+**The Session ID is sensitive information.** Anyone holding a valid ID may have the ability to use the corresponding session. When using cookies, enable HTTPS and configure appropriate attributes such as `Secure`, `HttpOnly`, and `SameSite`. Never write session IDs into public logs, URLs, or unprotected analytics data. `HttpSessionIdResolver` allows Spring Session to define how IDs are received and sent; cookies are the common choice for browsers, while a header resolver may suit some API clients.
 
-**Thời hạn cookie và thời hạn session là hai việc khác nhau.** Cookie quyết định trình duyệt giữ và gửi ID trong bao lâu; thời gian không hoạt động của session quyết định máy chủ còn chấp nhận dữ liệu phiên trong bao lâu. Với Servlet, `HttpSession.setMaxInactiveInterval` dùng số giây. Với WebFlux, `WebSession.setMaxIdleTime` dùng `Duration`. Cấu hình TTL của kho lưu trữ phải phù hợp với chính sách hết hạn session.
+**Cookie lifetime and session lifetime are two different things.** The cookie dictates how long the browser keeps and sends the ID; session inactivity timeout dictates how long the server continues accepting the session data. For Servlet, `HttpSession.setMaxInactiveInterval` takes seconds. For WebFlux, `WebSession.setMaxIdleTime` takes a `Duration`. The store's TTL configuration must match the session expiration policy.
 
-**Kho dùng chung giải quyết trạng thái cục bộ, nhưng không tự giải quyết mọi xung đột đồng thời.** Hai request đồng thời có thể cùng đọc một giá trị, sau đó ghi hai kết quả khác nhau. Cách lưu, flush và xử lý cập nhật phụ thuộc repository cùng cấu hình; không nên giả định mọi thao tác đọc–sửa–ghi đều nguyên tử. Tránh lưu đối tượng mutable lớn hoặc dữ liệu cần giao dịch phức tạp trong session. Với Redis hoặc JDBC, cũng cần kiểm tra chiến lược tuần tự hóa, khả năng tương thích giữa các phiên bản ứng dụng và kích thước attributes.
+**A shared store solves local state, but does not automatically solve all concurrency conflicts.** Two concurrent requests can read the same value and then write two different results. How saves, flushes, and updates are handled depends on the repository and configuration; do not assume every read–modify–write operation is atomic. Avoid storing large mutable objects or data requiring complex transactions in the session. With Redis or JDBC, also verify the serialization strategy, compatibility across application versions, and attribute sizes.
 
-**Đăng xuất phải vô hiệu hóa session.** Trong Servlet, ứng dụng thường gọi `HttpSession.invalidate()`. Trong WebFlux, gọi `WebSession.invalidate()` và tiếp tục chuỗi reactive mà phương thức trả về. Khi xác thực thành công, cần đổi session ID theo cơ chế phù hợp của stack để giảm nguy cơ session fixation. Việc xóa cookie phía client và xóa dữ liệu phía repository cần phối hợp đúng với resolver và cấu hình đang sử dụng.
+**Logout must invalidate the session.** In Servlet, applications typically call `HttpSession.invalidate()`. In WebFlux, call `WebSession.invalidate()` and continue the reactive chain returned by the method. Upon successful authentication, rotate the session ID according to the stack's appropriate mechanism to mitigate session fixation risks. Client-side cookie removal and repository-side data deletion must align properly with the active resolver and configuration.
 
-Khi kiểm thử triển khai nhiều instance, hãy tạo session qua instance A, gửi lại cùng cookie hoặc ID qua instance B và xác nhận B đọc được dữ liệu vừa lưu. Tiếp tục kiểm tra session hết hạn theo TTL, đăng xuất trên một instance rồi truy cập qua instance khác, đổi ID sau xác thực và các request đồng thời cập nhật cùng một thuộc tính. Các bài kiểm thử này xác nhận cả đường đi từ API đến repository lẫn hành vi thực tế của kho dữ liệu dùng chung.
+When testing a multi-instance deployment, create a session via instance A, resend the same cookie or ID through instance B, and verify B can read the saved data. Continue testing session TTL expiration, logout on one instance followed by access on another instance, ID rotation after authentication, and concurrent requests updating the same attribute. These tests validate both the path from API to repository and the real-world behavior of the shared data store.
 
-## 7. Chọn API phù hợp với ứng dụng
+## 7. Choosing the Right API for Your Application
 
-- Với Spring MVC hoặc ứng dụng Servlet, dùng `HttpSession` trong mã ứng dụng và cấu hình Spring Session để kết nối nó với `SessionRepository` phù hợp.
-- Với Spring WebFlux, dùng `WebSession` và các kiểu reactive; cấu hình `ReactiveSessionRepository` cùng `WebSessionStore` tương ứng.
-- Chọn Redis, JDBC hoặc implementation khác theo yêu cầu về độ trễ, độ bền dữ liệu, vận hành và hạ tầng. Thay đổi repository không nên buộc controller phải biết chi tiết lưu trữ.
-- Chỉ đưa vào session dữ liệu ngắn hạn cần thiết cho các request tiếp theo; quản lý timeout, serialization, bảo mật ID và hành vi đồng thời như một phần của thiết kế.
+- For Spring MVC or Servlet applications, use `HttpSession` in application code and configure Spring Session to connect it to an appropriate `SessionRepository`.
+- For Spring WebFlux, use `WebSession` and reactive types; configure `ReactiveSessionRepository` and the corresponding `WebSessionStore`.
+- Choose Redis, JDBC, or another implementation based on latency requirements, durability, operations, and infrastructure. Changing the repository should not force controllers to know storage details.
+- Put only short-lived data needed for subsequent requests into the session; treat timeout management, serialization, ID security, and concurrency behavior as part of the design.
 
-Khi nắm rõ các ranh giới này, có thể đọc kiến trúc Spring Session theo một hướng nhất quán: API (`HttpSession` hoặc `WebSession`) là cách ứng dụng tương tác với phiên; repository là nơi quản lý việc lưu và truy xuất; `Session` là dữ liệu phiên mà repository xử lý; kho như Redis hoặc JDBC giữ dữ liệu để các instance cùng truy cập.
+Once these boundaries are clear, you can read Spring Session's architecture in a consistent way: the API (`HttpSession` or `WebSession`) is how the application interacts with the session; the repository manages saving and retrieval; `Session` is the session data handled by the repository; and a store like Redis or JDBC holds the data so instances can access it together.

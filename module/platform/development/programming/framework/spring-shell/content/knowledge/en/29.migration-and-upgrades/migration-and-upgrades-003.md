@@ -1,64 +1,64 @@
-# Nâng phụ thuộc Spring Framework, Spring Boot và Java đồng bộ
+# Upgrading Spring Framework, Spring Boot, and Java in Sync
 
-Khi nâng cấp một ứng dụng Spring Shell, không nên xem phiên bản Spring Framework, Spring Boot và Java là ba con số độc lập. Spring Boot được phát hành cùng một phiên bản nền của Spring Framework và một bộ dependency đã được kiểm thử. Spring Shell cũng có ma trận tương thích với Spring Boot. Java, Maven hoặc Gradle phải đáp ứng yêu cầu của phiên bản Boot được chọn. Nếu chỉ thay một dependency trong khi các thành phần còn lại giữ ở thế hệ cũ, ứng dụng có thể biên dịch được nhưng lỗi khi khởi động, chạy command hoặc đóng gói.
+When upgrading a Spring Shell application, do not treat Spring Framework, Spring Boot, and Java versions as three independent numbers. Spring Boot is released with a baseline version of Spring Framework and a tested set of dependencies. Spring Shell also maintains a compatibility matrix with Spring Boot. Java, Maven, or Gradle must satisfy the requirements of the chosen Boot version. Changing only one dependency while keeping the others on an older generation can allow the application to compile yet fail at startup, command execution, or packaging.
 
-Cách nâng cấp an toàn là chọn một bộ phiên bản tương thích trước, để Spring Boot BOM quản lý Spring Framework và phần lớn thư viện Spring, khai báo phiên bản Spring Shell theo ma trận chính thức, rồi đặt Java toolchain và runtime trong phạm vi hỗ trợ. Sau đó nâng cấp theo từng bước, kiểm tra dependency tree và chạy kiểm thử trên artifact thực tế.
+The safe upgrade approach is to choose a compatible version tuple first, let the Spring Boot BOM manage Spring Framework and most Spring libraries, declare the Spring Shell version according to the official matrix, and set the Java toolchain and runtime within the supported range. Then upgrade step by step, inspect the dependency tree, and run tests against the real artifact.
 
-Bài viết tập trung vào Spring Shell 3.4.x/4.0.x, Spring Boot 3.4.x/3.5.x/4.0.x, Spring Framework 6.2.x/7.0.x và Java 17 trở lên. Các phiên bản cụ thể trong ví dụ là mốc tham khảo theo tài liệu phát hành hiện hành; khi bắt đầu dự án mới, hãy kiểm tra maintenance release và ma trận hỗ trợ mới nhất.
+This article focuses on Spring Shell 3.4.x/4.0.x, Spring Boot 3.4.x/3.5.x/4.0.x, Spring Framework 6.2.x/7.0.x, and Java 17 and above. Specific versions in the examples are reference milestones from current release documentation; when starting a new project, check the latest maintenance releases and support matrix.
 
-## Hiểu quan hệ giữa các phiên bản
+## Understanding Relationships Between Versions
 
-Ba thành phần có vai trò khác nhau:
+The three components play distinct roles:
 
-- **Java** cung cấp compiler, bytecode và runtime mà ứng dụng cần chạy. JDK dùng để build và JRE/JDK trong môi trường triển khai đều phải tương thích.
-- **Spring Framework** cung cấp container, dependency injection, transaction, event, resource và các API nền.
-- **Spring Boot** tích hợp Framework cùng các thư viện khác, cung cấp auto-configuration, starters, plugin và một bộ dependency đã được quản lý.
-- **Spring Shell** xây dựng mô hình command, parser, terminal, component và runner trên nền Spring; phiên bản của nó phải tương thích với dòng Spring Boot được hỗ trợ.
+- **Java** provides the compiler, bytecode, and runtime the application needs to run. Both the JDK used to build and the JRE/JDK in the deployment environment must be compatible.
+- **Spring Framework** provides the container, dependency injection, transactions, events, resources, and core APIs.
+- **Spring Boot** integrates the Framework with other libraries, providing auto-configuration, starters, plugins, and a managed set of dependencies.
+- **Spring Shell** builds the command model, parser, terminal, components, and runners on top of Spring; its version must be compatible with a supported Spring Boot line.
 
-Quan hệ phụ thuộc có thể hình dung như sau:
+The dependency relationships can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    J[Java JDK và runtime] --> B[Spring Boot]
-    B --> F[Spring Framework do Boot BOM quản lý]
-    B --> D[Dependency được Boot BOM quản lý]
-    B --> S[Spring Shell tương thích với Boot]
-    S --> C[Command, parser và terminal APIs]
-    M[Maven hoặc Gradle] --> J
+    J[Java JDK and runtime] --> B[Spring Boot]
+    B --> F[Spring Framework managed by Boot BOM]
+    B --> D[Dependencies managed by Boot BOM]
+    B --> S[Spring Shell compatible with Boot]
+    S --> C[Command, parser, and terminal APIs]
+    M[Maven or Gradle] --> J
     M --> B
     M --> S
 ```
 
-Spring Boot BOM là điểm quản lý trung tâm của phần lớn dependency. Spring Shell có phiên bản phát hành riêng, nên cần chọn theo ma trận tương thích rồi khai báo rõ. Java và build tool được chọn theo yêu cầu hệ thống của dòng Boot.
+The Spring Boot BOM is the central management point for most dependencies. Spring Shell has its own release versioning, so it should be selected from the compatibility matrix and declared explicitly. Java and build tools are chosen according to the system requirements of the Boot line.
 
-## Ma trận tương thích tham khảo
+## Reference Compatibility Matrix
 
-Ma trận Spring Shell công bố các dòng Spring Boot được hỗ trợ như sau:
+The Spring Shell matrix publishes supported Spring Boot lines as follows:
 
-| Spring Shell | Spring Boot tương thích được công bố | Spring Framework nền | Java theo yêu cầu Spring Boot |
+| Spring Shell | Published compatible Spring Boot | Baseline Spring Framework | Java per Spring Boot requirements |
 | --- | --- | --- | --- |
-| 3.4.x | 3.4.x và 3.5.x | 6.2.x | Boot 3.4: Java 17–24; Boot 3.5: Java 17–25 |
+| 3.4.x | 3.4.x and 3.5.x | 6.2.x | Boot 3.4: Java 17–24; Boot 3.5: Java 17–25 |
 | 4.0.x | 4.0.x | 7.0.x | Java 17–27 |
 
-Các yêu cầu patch hiện hành minh họa sự khác biệt giữa các dòng:
+Current patch requirements illustrate differences across lines:
 
-| Spring Boot patch | Spring Framework tối thiểu theo system requirements | Java được hỗ trợ |
+| Spring Boot patch | Minimum Spring Framework per system requirements | Supported Java |
 | --- | --- | --- |
-| 3.4.13 | 6.2.15 trở lên | 17 đến 24 |
-| 3.5.16 | 6.2.19 trở lên | 17 đến 25 |
-| 4.0.10 | 7.0.11 trở lên | 17 đến 27 |
+| 3.4.13 | 6.2.15 or later | 17 to 24 |
+| 3.5.16 | 6.2.19 or later | 17 to 25 |
+| 4.0.10 | 7.0.11 or later | 17 to 27 |
 
-Boot BOM sẽ chọn patch Framework cụ thể đã được quản lý cho release đó. Cột “tối thiểu” trong tài liệu system requirements không phải lời khuyên để tự thêm một phiên bản Framework khác vào build.
+The Boot BOM selects the specific managed Framework patch for that release. The "minimum" column in system requirements documentation is not advice to manually pin a different Framework version in your build.
 
-Tại thời điểm biên soạn, tài liệu Spring Boot cũng liệt kê Boot 4.2.0 với Spring Framework 7.1.0 trở lên và Java 17–27. Tuy nhiên, ma trận tương thích Spring Shell được công bố ở trên chỉ liệt kê cặp Boot 4.0.x với Shell 4.0.x, chưa nêu rõ Boot 4.1.x hoặc 4.2.x. Nếu muốn dùng các dòng Boot mới hơn, hãy xác nhận ma trận Spring Shell mới nhất hoặc release notes tương ứng trước khi ghép phiên bản; không suy ra tương thích chỉ vì cả hai cùng có major version 4.
+At the time of writing, Spring Boot documentation also lists Boot 4.2.0 with Spring Framework 7.1.0 or later and Java 17–27. However, the Spring Shell compatibility matrix published above only lists Boot 4.0.x paired with Shell 4.0.x, without explicitly listing Boot 4.1.x or 4.2.x. If you want to use newer Boot lines, verify the latest Spring Shell matrix or corresponding release notes before pairing versions; do not infer compatibility just because both share major version 4.
 
-Java 17 là mức tối thiểu trong các dòng Boot nêu trên. Java 21 hoặc 25 có thể là lựa chọn phù hợp nếu tất cả thư viện, plugin, agent và môi trường triển khai hỗ trợ. Nếu dự án còn phải chạy trên Boot 3.4.x, không dùng JDK 25 vì dòng này chỉ công bố hỗ trợ đến Java 24.
+Java 17 is the minimum across the Boot lines above. Java 21 or 25 can be a good choice if all libraries, plugins, agents, and deployment environments support it. If the project still needs to run on Boot 3.4.x, do not use JDK 25 because that line only declares support up to Java 24.
 
-## Vì sao không nên tự pin Spring Framework?
+## Why Should You Not Pin Spring Framework Manually?
 
-Mỗi release Spring Boot được gắn với một phiên bản nền của Spring Framework. `spring-boot-dependencies` BOM quản lý phiên bản của các module như `spring-core`, `spring-context`, `spring-beans`, `spring-aop` và các thư viện liên quan. Khi nâng Boot, BOM cập nhật chúng theo một bộ đã được kiểm thử.
+Each Spring Boot release is tied to a baseline Spring Framework version. The `spring-boot-dependencies` BOM manages versions for modules like `spring-core`, `spring-context`, `spring-beans`, `spring-aop`, and related libraries. When upgrading Boot, the BOM updates them as a tested set.
 
-Ví dụ, tránh khai báo phiên bản Framework riêng như sau:
+For example, avoid declaring a separate Framework version like this:
 
 ```xml
 <dependency>
@@ -68,9 +68,9 @@ Ví dụ, tránh khai báo phiên bản Framework riêng như sau:
 </dependency>
 ```
 
-Nếu ứng dụng vẫn dùng Spring Boot 3.5.x, khai báo này có thể đưa một module Framework 7 vào cùng bộ dependency dựa trên Framework 6.2. Kết quả có thể là `NoSuchMethodError`, `ClassNotFoundException`, lỗi auto-configuration hoặc lỗi chỉ xuất hiện trong một đường chạy cụ thể.
+If the application still uses Spring Boot 3.5.x, this declaration can mix a Framework 7 module into a dependency set based on Framework 6.2. The result can be `NoSuchMethodError`, `ClassNotFoundException`, auto-configuration errors, or failures that only surface along a specific execution path.
 
-Khi dùng Spring Boot, khai báo dependency Spring mà không ghi version để BOM chọn phiên bản:
+When using Spring Boot, declare Spring dependencies without a version so the BOM selects the version:
 
 ```xml
 <dependency>
@@ -79,36 +79,36 @@ Khi dùng Spring Boot, khai báo dependency Spring mà không ghi version để 
 </dependency>
 ```
 
-Chỉ override phiên bản Framework khi có lý do kỹ thuật cụ thể, đã xác minh tương thích và có kiểm thử đầy đủ. Với ứng dụng thông thường, hãy nâng Spring Boot patch/minor phù hợp để nhận bộ Framework đã được quản lý.
+Only override the Framework version when there is a specific technical reason, compatibility has been verified, and thorough testing is in place. For normal applications, upgrade the appropriate Spring Boot patch/minor to receive the managed Framework set.
 
-## Chọn một bộ phiên bản trước khi sửa build
+## Choose a Version Tuple Before Editing the Build
 
-Trước khi cập nhật `pom.xml` hoặc `build.gradle`, lập một bảng mục tiêu:
+Before updating `pom.xml` or `build.gradle`, create a target table:
 
-| Thành phần | Giá trị cần xác định |
+| Component | Value to determine |
 | --- | --- |
-| Spring Shell | Dòng tương thích với Boot, ví dụ 3.4.x hoặc 4.0.x |
-| Spring Boot | Một maintenance release thuộc dòng được hỗ trợ |
-| Spring Framework | Để Boot BOM chọn, không đặt riêng trong build |
-| Java | JDK dùng để compile/test và runtime triển khai |
-| Maven/Gradle | Wrapper đạt yêu cầu của Boot mục tiêu |
-| Spring Cloud hoặc portfolio khác | Release train tương thích với Boot mục tiêu |
-| Database driver, logging, test library | Phiên bản hỗ trợ Java và Boot mục tiêu |
+| Spring Shell | Line compatible with Boot, e.g., 3.4.x or 4.0.x |
+| Spring Boot | A maintenance release within a supported line |
+| Spring Framework | Let Boot BOM choose, do not set separately in build |
+| Java | JDK used for compile/test and deployment runtime |
+| Maven/Gradle | Wrapper meeting target Boot requirements |
+| Spring Cloud or other portfolios | Release train compatible with target Boot |
+| Database driver, logging, test library | Versions supporting target Java and Boot |
 
-Ví dụ hai bộ mục tiêu:
+Example of two target tuples:
 
-| Mục tiêu | Spring Shell | Spring Boot | Framework do BOM quản lý | Java mẫu |
+| Goal | Spring Shell | Spring Boot | BOM-managed Framework | Sample Java |
 | --- | --- | --- | --- | --- |
-| Duy trì thế hệ 3 | 3.4.3 | 3.5.16 | 6.2.x | 21 |
-| Nâng lên thế hệ 4 | 4.0.4 | 4.0.10 | 7.0.x | 21 hoặc 25 |
+| Maintain generation 3 | 3.4.3 | 3.5.16 | 6.2.x | 21 |
+| Upgrade to generation 4 | 4.0.4 | 4.0.10 | 7.0.x | 21 or 25 |
 
-Các phiên bản patch minh họa cần được kiểm tra lại với compatibility matrix và release notes khi áp dụng. Không trộn Spring Shell 4 với Boot 3.x hoặc Spring Shell 3.4 với Boot 4.x chỉ vì build có thể resolve dependency.
+Illustrative patch versions should be re-checked against the compatibility matrix and release notes when applying. Do not mix Spring Shell 4 with Boot 3.x or Spring Shell 3.4 with Boot 4.x simply because the build happens to resolve dependencies.
 
-## Quản lý phiên bản bằng Maven
+## Managing Versions with Maven
 
-### Dùng `spring-boot-starter-parent`
+### Using `spring-boot-starter-parent`
 
-Với Spring Boot 3.5.x và Spring Shell 3.4.x, một POM tối giản có thể khai báo:
+With Spring Boot 3.5.x and Spring Shell 3.4.x, a minimal POM can declare:
 
 ```xml
 <parent>
@@ -149,9 +149,9 @@ Với Spring Boot 3.5.x và Spring Shell 3.4.x, một POM tối giản có thể
 </dependencies>
 ```
 
-Parent của Spring Boot cung cấp dependency management từ `spring-boot-dependencies`, mặc định cấu hình Java compiler và các thiết lập Maven phù hợp. Phiên bản Spring Shell được khai báo riêng vì nó không phải một module được quản lý tự động bởi Spring Boot BOM.
+The Spring Boot parent provides dependency management from `spring-boot-dependencies`, default Java compiler settings, and appropriate Maven configurations. The Spring Shell version is declared separately because it is not a module automatically managed by the Spring Boot BOM.
 
-Khi chuyển sang Spring Boot 4.0.x và Spring Shell 4.0.x, thay hai version mục tiêu, giữ Java ở một phiên bản được cả môi trường build và runtime hỗ trợ:
+When moving to Spring Boot 4.0.x and Spring Shell 4.0.x, update the two target versions and keep Java at a version supported by both build and runtime environments:
 
 ```xml
 <parent>
@@ -179,11 +179,11 @@ Khi chuyển sang Spring Boot 4.0.x và Spring Shell 4.0.x, thay hai version m�
 </dependencyManagement>
 ```
 
-Các dependency Spring Framework vẫn không cần version riêng. Hãy kiểm tra lại tên starter và module theo migration guide của Spring Shell 4 nếu dự án trước đó khai báo `spring-shell-standard`, `spring-shell-autoconfigure` hoặc JLine trực tiếp.
+Spring Framework dependencies still do not need separate versions. Check starter and module names against the Spring Shell 4 migration guide if the project previously declared `spring-shell-standard`, `spring-shell-autoconfigure`, or JLine directly.
 
-### Dùng BOM khi không kế thừa Boot parent
+### Using BOM Without Inheriting the Boot Parent
 
-Nếu dự án đã có parent POM riêng, có thể import Spring Boot BOM trong `dependencyManagement`:
+If the project already has its own parent POM, you can import the Spring Boot BOM in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -199,13 +199,13 @@ Nếu dự án đã có parent POM riêng, có thể import Spring Boot BOM tron
 </dependencyManagement>
 ```
 
-Sau đó dependency Spring Boot và Spring Framework được quản lý theo BOM. Nếu cần khai báo version Spring Shell, dùng property riêng hoặc version trực tiếp trên dependency Shell.
+Spring Boot and Spring Framework dependencies are then managed by the BOM. If you need to declare a Spring Shell version, use a dedicated property or declare the version directly on the Shell dependency.
 
-Trong multi-module Maven, đặt BOM ở parent/root POM để các module con nhận cùng dependency management. Không khai báo các phiên bản `spring-core` hoặc `spring-context` khác nhau ở từng module con.
+In multi-module Maven projects, place the BOM in the parent/root POM so submodules receive consistent dependency management. Do not declare different versions of `spring-core` or `spring-context` across submodules.
 
-## Quản lý phiên bản bằng Gradle
+## Managing Versions with Gradle
 
-Gradle có thể sử dụng plugin `io.spring.dependency-management` hoặc native BOM support. Ví dụ với native BOM:
+Gradle can use the `io.spring.dependency-management` plugin or native BOM support. Example using native BOM support:
 
 ```groovy
 plugins {
@@ -231,7 +231,7 @@ dependencies {
 }
 ```
 
-Khi chuyển sang thế hệ 4, cập nhật đồng bộ Boot plugin, BOM và Spring Shell:
+When moving to generation 4, update the Boot plugin, BOM, and Spring Shell in sync:
 
 ```groovy
 plugins {
@@ -254,21 +254,21 @@ dependencies {
 }
 ```
 
-Không khai báo một version `spring-context` khác để “sửa” lỗi resolve. Hãy kiểm tra dependency insight để biết module nào đang kéo phiên bản xung đột.
+Do not declare a different `spring-context` version to "fix" a resolution error. Inspect dependency insight to identify which module is pulling in the conflicting version.
 
-Nếu dùng plugin `io.spring.dependency-management`, plugin Spring Boot có thể tự import BOM tương ứng. Trong trường hợp đó, không cần import cùng BOM lần thứ hai. Chọn một cách quản lý và giữ cấu hình nhất quán giữa các module.
+If using the `io.spring.dependency-management` plugin, the Spring Boot plugin can automatically import the corresponding BOM. In that case, you do not need to import the same BOM a second time. Pick one management approach and keep configuration consistent across modules.
 
-## Đồng bộ Java ở compile, test và runtime
+## Synchronize Java Across Compile, Test, and Runtime
 
-Chỉ đổi `JAVA_HOME` trên máy phát triển là chưa đủ. Một dự án có thể compile bằng JDK mới nhưng tạo bytecode cho Java cũ; test có thể chạy bằng JDK khác; Docker image lại chứa JRE thấp hơn. Cần xác định rõ:
+Changing `JAVA_HOME` on a developer machine alone is not enough. A project might compile with a new JDK yet emit bytecode for an older Java version; tests might run on a different JDK; a Docker image might contain an older JRE. Clearly specify:
 
-- JDK mà IDE và Maven/Gradle wrapper sử dụng.
-- Java toolchain mà compiler và test task sử dụng.
-- `--release` hoặc `java.version` quyết định API/bytecode mục tiêu.
-- JRE/JDK trên máy chủ hoặc base image triển khai.
-- Java version của agent CI và môi trường đóng gói native image nếu có.
+- The JDK used by the IDE and Maven/Gradle wrapper.
+- The Java toolchain used by compiler and test tasks.
+- `--release` or `java.version`, which determines target APIs and bytecode.
+- The JRE/JDK on the server or deployment base image.
+- The Java version of CI agents and native image packaging environments if used.
 
-Với Maven dùng Spring Boot parent, đặt:
+With Maven using the Spring Boot parent, set:
 
 ```xml
 <properties>
@@ -276,7 +276,7 @@ Với Maven dùng Spring Boot parent, đặt:
 </properties>
 ```
 
-Với Gradle, dùng toolchain:
+With Gradle, use a toolchain:
 
 ```groovy
 java {
@@ -290,73 +290,73 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Toolchain giúp build chọn JDK đúng. `options.release` giới hạn API và bytecode theo release đã chọn. Khi triển khai, runtime phải hỗ trợ class file và API mà ứng dụng sử dụng. Ví dụ build target Java 21 thì không thể chạy trên Java 17.
+The toolchain ensures the build selects the right JDK. `options.release` restricts APIs and bytecode to the chosen release. At deployment, the runtime must support the class files and APIs used by the application. For example, a build targeting Java 21 cannot run on Java 17.
 
-Nên dùng Maven Wrapper hoặc Gradle Wrapper và commit cấu hình wrapper. Nhờ vậy CI và máy phát triển dùng cùng phiên bản build tool, thay vì phụ thuộc Maven/Gradle cài toàn cục.
+Use Maven Wrapper or Gradle Wrapper and commit the wrapper configuration. That way CI and developer machines use the same build tool version rather than relying on globally installed Maven/Gradle.
 
-## Chọn Maven và Gradle phù hợp với Boot mục tiêu
+## Choose Maven and Gradle Compatible with Target Boot
 
-System requirements của các dòng Boot cũng giới hạn build tool:
+The system requirements of Boot lines also constrain build tools:
 
 | Spring Boot | Maven | Gradle |
 | --- | --- | --- |
-| 3.4.x / 3.5.x | 3.6.3 trở lên | 7.x (7.6.4 trở lên) hoặc 8.x (8.4 trở lên) |
-| 4.0.x | 3.6.3 trở lên | 8.x (8.14 trở lên) hoặc 9.x |
+| 3.4.x / 3.5.x | 3.6.3 or later | 7.x (7.6.4 or later) or 8.x (8.4 or later) |
+| 4.0.x | 3.6.3 or later | 8.x (8.14 or later) or 9.x |
 
-Nếu nâng lên Boot 4.0, hãy cập nhật Gradle Wrapper trước khi chạy build trên CI. Một máy phát triển có Gradle mới hơn nhưng CI dùng wrapper cũ vẫn có thể thất bại ở bước cấu hình plugin trước khi biên dịch Java.
+If upgrading to Boot 4.0, update the Gradle Wrapper before running CI builds. A developer machine with a newer Gradle can succeed while CI using an older wrapper fails at plugin configuration before compiling Java.
 
-Không chỉ cập nhật `distributionUrl`; hãy kiểm tra plugin Gradle, Maven plugin, annotation processor, test plugin, code formatter, static analysis và plugin đóng gói có hỗ trợ Java/Boot mục tiêu hay không.
+Do not only update `distributionUrl`; verify that Gradle plugins, Maven plugins, annotation processors, test plugins, code formatters, static analysis tools, and packaging plugins support the target Java/Boot versions.
 
-## Nâng cấp theo từng thế hệ
+## Upgrade Generation by Generation
 
-### Trường hợp đang dùng Spring Shell 3.4.x và Boot 3.4.x
+### When Currently Using Spring Shell 3.4.x and Boot 3.4.x
 
-Một lộ trình ít rủi ro là nâng cấp patch trong thế hệ 3 trước:
+A low-risk path is to upgrade patches within generation 3 first:
 
-1. Nâng Boot 3.4.x lên maintenance release mới nhất còn phù hợp với hệ thống.
-2. Nâng Shell lên maintenance release 3.4.x tương ứng.
-3. Để BOM chọn Spring Framework 6.2.x.
-4. Giữ Java trong phạm vi hỗ trợ của Boot 3.4; tài liệu 3.4.13 hỗ trợ đến Java 24.
-5. Cập nhật test, plugin và driver, sau đó chạy toàn bộ smoke test.
+1. Upgrade Boot 3.4.x to the latest maintenance release suitable for your system.
+2. Upgrade Shell to the corresponding 3.4.x maintenance release.
+3. Let the BOM select Spring Framework 6.2.x.
+4. Keep Java within Boot 3.4's supported range; 3.4.13 docs support up to Java 24.
+5. Update tests, plugins, and drivers, then run the full smoke test suite.
 
-Nếu mục tiêu là chuẩn bị cho Boot 4, chuyển tiếp qua Boot 3.5.x trước. Spring Boot khuyến nghị nâng ứng dụng lên bản 3.5.x mới nhất, xử lý deprecated API và kiểm tra dependency bên ngoài trước khi sang 4.0. Spring Shell cũng khuyến nghị nâng lên bản 3.4.x mới nhất trước khi chuyển Shell 4.
+If the goal is preparing for Boot 4, move through Boot 3.5.x first. Spring Boot recommends upgrading applications to the latest 3.5.x, resolving deprecated APIs, and checking external dependencies before moving to 4.0. Spring Shell likewise recommends upgrading to the latest 3.4.x before moving to Shell 4.
 
-### Trường hợp đang dùng Spring Boot 3.5.x
+### When Currently Using Spring Boot 3.5.x
 
-Boot 3.5.x và Spring Shell 3.4.x là cặp tương thích được công bố. Boot BOM quản lý Spring Framework 6.2.x. Dòng Boot 3.5 hỗ trợ Java 17–25 theo system requirements hiện hành.
+Boot 3.5.x and Spring Shell 3.4.x are a published compatible pair. The Boot BOM manages Spring Framework 6.2.x. The Boot 3.5 line supports Java 17–25 per current system requirements.
 
-Đây là điểm dừng phù hợp nếu ứng dụng chưa thể chuyển major version do thư viện bên thứ ba, Spring Cloud, môi trường triển khai hoặc mã nguồn còn phụ thuộc API cũ.
+This is a good stopping point if the application cannot yet move to a major version due to third-party libraries, Spring Cloud, deployment environments, or code still relying on older APIs.
 
-### Trường hợp chuyển sang Spring Boot 4.0.x
+### When Moving to Spring Boot 4.0.x
 
-Spring Shell 4 dựa trên Spring Framework 7 và yêu cầu Spring Boot 4 trở lên khi tích hợp với Boot. Với ma trận tương thích hiện hành, cặp được liệt kê là Spring Shell 4.0.x với Spring Boot 4.0.x.
+Spring Shell 4 is based on Spring Framework 7 and requires Spring Boot 4 or later when integrating with Boot. In the current compatibility matrix, the listed pair is Spring Shell 4.0.x with Spring Boot 4.0.x.
 
-Trước khi nâng:
+Before upgrading:
 
-- Nâng ứng dụng lên Boot 3.5.x mới nhất và Shell 3.4.x mới nhất.
-- Xóa hoặc thay thế các API đã deprecated trong Boot 3.x.
-- Kiểm tra thư viện ngoài BOM như Spring Cloud, SDK, database driver và plugin.
-- Xác nhận JDK, Maven/Gradle và runtime image đáp ứng yêu cầu Boot 4.
-- Đọc migration guide Boot 4 và Spring Shell 4, vì đây là hai thay đổi major độc lập.
+- Upgrade the application to the latest Boot 3.5.x and latest Shell 3.4.x.
+- Remove or replace APIs deprecated in Boot 3.x.
+- Check libraries outside the BOM such as Spring Cloud, SDKs, database drivers, and plugins.
+- Verify that the JDK, Maven/Gradle, and runtime image meet Boot 4 requirements.
+- Read both the Boot 4 and Spring Shell 4 migration guides, as these are two independent major changes.
 
-Sau đó cập nhật Boot BOM/plugin lên 4.0.x, Shell lên 4.0.x, và để BOM chọn Spring Framework 7.0.x.
+Then update the Boot BOM/plugin to 4.0.x, Shell to 4.0.x, and let the BOM select Spring Framework 7.0.x.
 
-## Những thay đổi cần rà soát khi nâng Spring Shell 3 lên 4
+## Changes to Review When Upgrading Spring Shell 3 to 4
 
-Nâng dependency không chỉ là thay version trong POM. Spring Shell 4 có các thay đổi lớn:
+Upgrading dependencies is not just changing version numbers in the POM. Spring Shell 4 introduces major changes:
 
-| Khu vực | Spring Shell 3.x | Spring Shell 4.x |
+| Area | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
 | Programming model | `@ShellComponent`, `@ShellMethod`, `@ShellOption` | `@Command`, `@Option`, `@Argument` |
-| Command scanning trong Spring Boot | Thường dùng `@EnableCommand`/`@CommandScan` | Tự động scan command trong Boot; `@CommandScan` bị loại bỏ |
-| `spring-shell-core` | Phụ thuộc Spring Boot và JLine theo cấu hình module | Không còn phụ thuộc Boot/JLine |
-| Auto-configuration module | `spring-shell-autoconfigure` | Đổi tên `spring-shell-core-autoconfigure` |
-| JLine | Có trong starter/một số dependency mặc định | Thêm `spring-shell-jline` khi cần JLine |
-| Standard command modules | Có `spring-shell-standard` và `spring-shell-standard-commands` | Đã hợp nhất vào core |
-| API package | `org.springframework.shell` và `org.springframework.shell.standard` | Nhiều API chuyển dưới `org.springframework.shell.core` |
-| Test infrastructure | API test của 3.x | Test utilities được thiết kế lại |
+| Command scanning in Spring Boot | Typically uses `@EnableCommand`/`@CommandScan` | Automatic command scanning in Boot; `@CommandScan` removed |
+| `spring-shell-core` | Depends on Spring Boot and JLine depending on module config | No longer depends on Boot/JLine |
+| Auto-configuration module | `spring-shell-autoconfigure` | Renamed to `spring-shell-core-autoconfigure` |
+| JLine | Included in starter/some default dependencies | Add `spring-shell-jline` when JLine is needed |
+| Standard command modules | Has `spring-shell-standard` and `spring-shell-standard-commands` | Consolidated into core |
+| API packages | `org.springframework.shell` and `org.springframework.shell.standard` | Many APIs moved under `org.springframework.shell.core` |
+| Test infrastructure | 3.x test APIs | Redesigned test utilities |
 
-Ví dụ một command legacy:
+Example of a legacy command:
 
 ```java
 @ShellComponent
@@ -369,7 +369,7 @@ public class GreetingCommands {
 }
 ```
 
-Trong Spring Shell 4, chuyển sang mô hình command mới theo migration guide:
+In Spring Shell 4, migrate to the new command model per the migration guide:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -379,32 +379,32 @@ import org.springframework.shell.core.command.annotation.Option;
 @Component
 public class GreetingCommands {
 
-    @Command(name = "hello", description = "Chào một người dùng")
+    @Command(name = "hello", description = "Greet a user")
     public String hello(@Option(longName = "name") String name) {
         return "Hello " + name;
     }
 }
 ```
 
-Đây là thay đổi source code cần xử lý cùng lúc với dependency. Hãy rà soát import, command registration, availability, exception mapping, completion provider, runner, test client và TUI module. Nếu ứng dụng cần JLine history, line editing hoặc terminal UI, kiểm tra dependency `spring-shell-jline` thay vì giả định core đã kéo JLine vào.
+These are source code changes to address alongside dependencies. Review imports, command registration, availability, exception mapping, completion providers, runners, test clients, and TUI modules. If the application needs JLine history, line editing, or terminal UI, check the `spring-shell-jline` dependency rather than assuming core brings JLine in.
 
-## Kiểm tra dependency tree sau khi nâng
+## Check the Dependency Tree After Upgrading
 
-Sau khi cập nhật build, xác minh phiên bản thực tế được resolve.
+After updating the build, verify the actual resolved versions.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework,org.springframework.boot,org.springframework.shell
 ```
 
-Để xem POM hiệu lực và dependency management:
+To inspect the effective POM and dependency management:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -413,117 +413,117 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency spring-shell --configuration runtimeClasspath
 ```
 
-Kiểm tra các điểm sau:
+Verify the following points:
 
-- Chỉ có một dòng Spring Framework tương thích với Boot mục tiêu.
-- Các module `spring-core`, `spring-context`, `spring-beans` và `spring-aop` cùng dòng Framework.
-- Các module `spring-boot` và starter cùng dòng Boot.
-- Spring Shell thuộc dòng tương thích trong matrix.
-- Không có dependency cũ kéo ngược Framework hoặc Boot version ngoài BOM.
-- Không có thư viện test hoặc plugin build yêu cầu Java cao hơn runtime đã chọn.
+- Only one Spring Framework line is present, matching the target Boot version.
+- `spring-core`, `spring-context`, `spring-beans`, and `spring-aop` modules belong to the same Framework line.
+- `spring-boot` and starter modules belong to the same Boot line.
+- Spring Shell belongs to the compatible line in the matrix.
+- No older dependency pulls in an older or out-of-BOM Framework or Boot version.
+- No test library or build plugin requires a higher Java version than the chosen runtime.
 
-Nếu dependency tree cho thấy một module bị chọn version khác BOM, tìm dependency cha đã kéo nó vào. Dùng `dependencyManagement`/constraints có chủ đích hoặc nâng thư viện cha; không thêm một version override khác mà không biết nguyên nhân.
+If the dependency tree shows a module resolved to a version different from the BOM, locate the parent dependency pulling it in. Use intentional `dependencyManagement`/constraints or upgrade the parent library; do not add another version override without knowing the root cause.
 
-## Kiểm tra Spring Cloud và các thư viện ngoài BOM
+## Check Spring Cloud and Libraries Outside the BOM
 
-Spring Boot BOM quản lý nhiều thư viện, nhưng không phải mọi dự án Spring đều được quản lý bởi cùng BOM. Spring Cloud có release train riêng; SDK bên thứ ba, database driver, native image plugin và công cụ quan sát cũng có lịch phát hành riêng.
+The Spring Boot BOM manages many libraries, but not every Spring project is managed by the same BOM. Spring Cloud has its own release train; third-party SDKs, database drivers, native image plugins, and observability tools also follow their own release schedules.
 
-Khi nâng Boot:
+When upgrading Boot:
 
-- Tra compatibility matrix của Spring Cloud với dòng Boot mục tiêu.
-- Chọn Spring Cloud BOM phù hợp nếu ứng dụng dùng Spring Cloud.
-- Kiểm tra release notes của Spring Data, Spring Security, Spring Integration, Spring Batch và các module đang dùng nếu có thay đổi major.
-- Kiểm tra các thư viện tự pin version trong `dependencyManagement`, Gradle constraints hoặc version catalog.
-- Kiểm tra plugin compile/test/packaging và image build có hỗ trợ JDK mới.
+- Check the Spring Cloud compatibility matrix against the target Boot line.
+- Select the matching Spring Cloud BOM if the application uses Spring Cloud.
+- Check release notes for Spring Data, Spring Security, Spring Integration, Spring Batch, and other used modules for major changes.
+- Check libraries manually pinned in `dependencyManagement`, Gradle constraints, or version catalogs.
+- Verify that compile/test/packaging plugins and image builders support the new JDK.
 
-Không giả định một thư viện tương thích chỉ vì nó resolve thành công. Resolver kiểm tra được sự tồn tại của artifact và ràng buộc version, nhưng không chứng minh binary compatibility hoặc hành vi runtime.
+Do not assume a library is compatible just because it resolves successfully. The resolver checks artifact existence and version constraints, not binary compatibility or runtime behavior.
 
-## Kiểm thử sau khi nâng cấp
+## Testing After Upgrading
 
-Nâng cấp nên được xác minh qua nhiều tầng:
+Upgrades should be verified across multiple layers:
 
-| Tầng kiểm thử | Điều cần xác minh |
+| Test layer | What to verify |
 | --- | --- |
-| Compile | Source/API tương thích với Java và Framework mục tiêu |
-| Unit test | Service, parser, converter và validation hoạt động |
-| Spring context test | Auto-configuration, bean wiring và command registration đúng |
-| Shell test | `help`, option, availability, exception resolver và output đúng |
-| Interactive test | REPL, prompt, completion, history và TUI nếu có |
-| Non-interactive test | Exit code, stdout/stderr và script/batch runner đúng |
-| Integration test | Database, HTTP client, security và transaction hoạt động |
-| Package test | Executable JAR hoặc container chạy bằng runtime JDK mục tiêu |
+| Compile | Source/APIs compatible with target Java and Framework |
+| Unit tests | Services, parsers, converters, and validation work |
+| Spring context tests | Auto-configuration, bean wiring, and command registration are correct |
+| Shell tests | `help`, options, availability, exception resolvers, and outputs are correct |
+| Interactive tests | REPL, prompt, completion, history, and TUI if present |
+| Non-interactive tests | Exit codes, stdout/stderr, and script/batch runners are correct |
+| Integration tests | Database, HTTP clients, security, and transactions work |
+| Packaging tests | Executable JAR or container runs on the target runtime JDK |
 
-Một lệnh kiểm tra cơ bản:
+A basic verification command:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew clean check bootJar
 ```
 
-Sau khi test pass, chạy artifact đã đóng gói:
+After tests pass, run the packaged artifact:
 
 ```bash
 java -jar target/application.jar version
 java -jar target/application.jar help
 ```
 
-Điều chỉnh tên file JAR và command theo ứng dụng. Nếu ứng dụng hỗ trợ interactive shell, chạy thêm một phiên terminal thật hoặc test harness để xác minh prompt và input; một command non-interactive thành công không chứng minh REPL hoạt động.
+Adjust the JAR filename and commands to match your application. If the application supports an interactive shell, run an additional real terminal session or test harness to verify prompt and input; a successful non-interactive command does not prove the REPL works.
 
-## Phát hiện và xử lý lỗi tương thích
+## Detecting and Resolving Compatibility Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Runtime Java thấp hơn bytecode được build | Đồng bộ JDK runtime với toolchain/release |
-| `NoSuchMethodError` trong Spring | Các module Framework bị trộn version hoặc dependency override | Kiểm tra BOM và dependency tree |
-| `ClassNotFoundException` cho API Spring Shell | Module/package đã đổi hoặc module cần thiết không còn được kéo tự động | Đọc migration guide và thêm starter/module đúng |
-| Không tìm thấy command sau khi nâng Shell 4 | Còn dùng annotation legacy hoặc command scan cũ | Chuyển sang `@Command` và quy tắc registration 4.x |
-| Không có JLine history/terminal editing | Core 4 không kéo JLine mặc định | Thêm starter hoặc `spring-shell-jline` |
-| Maven/Gradle không cấu hình được plugin | Wrapper hoặc plugin chưa đạt yêu cầu của Boot mục tiêu | Nâng wrapper và plugin tương ứng |
-| Test fail sau khi nâng Boot 4 | Test framework hoặc API đã thay đổi | Cập nhật test dependencies và migration code |
-| Spring Cloud không tương thích | Release train không khớp Boot | Chọn Cloud BOM theo compatibility matrix |
-| Build pass nhưng production lỗi | Runtime JDK, env config hoặc dependency khác CI | Chạy smoke test trên image/JAR phát hành |
+| `UnsupportedClassVersionError` | Runtime Java is lower than compiled bytecode | Align runtime JDK with toolchain/release |
+| `NoSuchMethodError` in Spring | Framework modules have mixed versions or dependency overrides | Check BOM and dependency tree |
+| `ClassNotFoundException` for Spring Shell API | Module/package changed or needed module is no longer transitive | Read migration guide and add proper starter/module |
+| Commands not found after Shell 4 upgrade | Still using legacy annotations or old command scanning | Migrate to `@Command` and 4.x registration rules |
+| Missing JLine history/terminal editing | Core 4 does not pull JLine by default | Add starter or `spring-shell-jline` |
+| Maven/Gradle fails to configure plugins | Wrapper or plugin does not meet target Boot requirements | Upgrade wrapper and corresponding plugins |
+| Tests fail after Boot 4 upgrade | Test framework or APIs changed | Update test dependencies and migrate test code |
+| Spring Cloud incompatible | Release train does not match Boot | Choose Cloud BOM per compatibility matrix |
+| Build passes but production fails | Runtime JDK, env config, or dependencies differ from CI | Run smoke tests on released image/JAR |
 
-Khi có `NoSuchMethodError` hoặc `ClassNotFoundException`, ghi lại class và method bị lỗi, xem dependency tree để tìm JAR thực sự cung cấp class đó, rồi xác định dependency nào kéo phiên bản sai. Không chữa bằng cách thêm ngẫu nhiên một JAR mới vào classpath.
+When encountering `NoSuchMethodError` or `ClassNotFoundException`, note the failing class and method, inspect the dependency tree to find which JAR actually provides that class, and determine which dependency pulled the wrong version. Do not try to fix it by randomly adding another JAR to the classpath.
 
-## Chiến lược triển khai và rollback
+## Deployment and Rollback Strategy
 
-Với một major upgrade, hãy tạo một nhánh migration riêng và giữ commit nâng cấp có thể đảo ngược. Trước khi phát hành:
+For a major upgrade, create a dedicated migration branch and keep upgrade commits reversible. Before releasing:
 
-1. Ghi lại bộ phiên bản hiện tại và kết quả build/test baseline.
-2. Cập nhật JDK và build tool trong CI, rồi xác minh build cũ vẫn chạy trên JDK mục tiêu nếu có thể.
-3. Nâng Boot patch/minor trong dòng hiện tại và xử lý deprecated API.
-4. Nâng Spring Shell trong dòng tương thích.
-5. Chạy test và triển khai staging để xác minh hành vi.
-6. Khi sẵn sàng, nâng Boot/Shell major cùng các thay đổi Framework và source code cần thiết.
-7. Chạy smoke test trên artifact mới và lưu dependency tree làm bằng chứng phát hành.
-8. Giữ artifact, cấu hình và image trước nâng cấp để có thể rollback.
+1. Record the current version tuple and baseline build/test results.
+2. Update JDK and build tools in CI, then verify the old build still runs on the target JDK if possible.
+3. Upgrade Boot patch/minor within the current line and address deprecated APIs.
+4. Upgrade Spring Shell within the compatible line.
+5. Run tests and deploy to staging to verify behavior.
+6. When ready, upgrade Boot/Shell major versions along with required Framework and source changes.
+7. Run smoke tests on the new artifact and archive the dependency tree as release evidence.
+8. Keep pre-upgrade artifacts, configurations, and images for rollback.
 
-Nếu schema database hoặc định dạng dữ liệu bị thay đổi, rollback binary đơn thuần có thể không đủ. Thiết kế migration dữ liệu theo hướng tương thích ngược hoặc có kế hoạch phục hồi riêng trước khi triển khai.
+If database schemas or data formats changed, a binary rollback alone may not suffice. Design data migrations to be backward-compatible or prepare a dedicated recovery plan before deployment.
 
-## Checklist nâng cấp đồng bộ
+## Synchronized Upgrade Checklist
 
-- [ ] Xác định chính xác Spring Shell, Spring Boot, Spring Framework, Java và build tool hiện tại.
-- [ ] Chọn tuple phiên bản theo compatibility matrix Spring Shell/Boot.
-- [ ] Để Spring Boot BOM quản lý Spring Framework và các dependency Spring.
-- [ ] Khai báo phiên bản Spring Shell theo dòng được hỗ trợ.
-- [ ] Đặt Java toolchain, compiler release và runtime trong cùng phạm vi hỗ trợ.
-- [ ] Nâng Maven/Gradle Wrapper đạt yêu cầu của Boot mục tiêu.
-- [ ] Kiểm tra Spring Cloud và dependency ngoài BOM.
-- [ ] Xử lý deprecated API trước khi chuyển Boot major.
-- [ ] Rà soát breaking changes của Spring Shell, Framework và Boot.
-- [ ] Chạy dependency tree/insight để tìm version conflict.
-- [ ] Chạy clean verify/check và test interactive/non-interactive.
-- [ ] Chạy smoke test trên JAR hoặc container đã đóng gói.
-- [ ] Lưu artifact cũ, dependency report và phương án rollback.
+- [ ] Accurately identify current Spring Shell, Spring Boot, Spring Framework, Java, and build tool versions.
+- [ ] Select a version tuple per the Spring Shell/Boot compatibility matrix.
+- [ ] Let the Spring Boot BOM manage Spring Framework and Spring dependencies.
+- [ ] Declare the Spring Shell version from the supported line.
+- [ ] Configure Java toolchain, compiler release, and runtime within the same supported range.
+- [ ] Upgrade Maven/Gradle Wrapper to meet target Boot requirements.
+- [ ] Check Spring Cloud and dependencies outside the BOM.
+- [ ] Address deprecated APIs before moving to Boot major.
+- [ ] Review breaking changes across Spring Shell, Framework, and Boot.
+- [ ] Run dependency tree/insight to detect version conflicts.
+- [ ] Run clean verify/check and interactive/non-interactive tests.
+- [ ] Run smoke tests on the packaged JAR or container.
+- [ ] Archive old artifacts, dependency reports, and rollback plan.
 
-Nâng Spring Framework, Spring Boot và Java đồng bộ bắt đầu bằng việc chọn một bộ phiên bản tương thích. Boot BOM quản lý Framework; Spring Shell được chọn theo compatibility matrix; Java và build tool phải đáp ứng system requirements của Boot. Khi đi từ Spring Shell 3.4/Boot 3.5 sang Shell 4/Boot 4, hãy nâng trên từng thế hệ, xử lý breaking changes và xác minh dependency tree cùng artifact cuối trước khi phát hành.
+Upgrading Spring Framework, Spring Boot, and Java in sync starts by choosing a compatible version tuple. The Boot BOM manages the Framework; Spring Shell is chosen per the compatibility matrix; Java and build tools must satisfy Boot's system requirements. When moving from Spring Shell 3.4/Boot 3.5 to Shell 4/Boot 4, upgrade generation by generation, handle breaking changes, and verify the dependency tree and final artifact before release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – Spring Boot compatibility matrix](https://github.com/spring-projects/spring-shell/wiki/Spring-Boot-compatibility)
 - [Spring Shell v4 migration guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)

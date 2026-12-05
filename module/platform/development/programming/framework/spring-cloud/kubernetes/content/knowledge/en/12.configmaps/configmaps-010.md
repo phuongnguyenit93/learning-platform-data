@@ -1,76 +1,76 @@
-# Đọc ConfigMap từ volume thay vì gọi Kubernetes API
+# Reading ConfigMaps from Volumes Instead of Calling the Kubernetes API
 
-Trong chương **ConfigMap** của **SPRING_CLOUD_KUBERNETES**, ứng dụng không nhất thiết phải có Kubernetes client chỉ để nhận cấu hình. Kubernetes có thể lấy ConfigMap, đưa dữ liệu vào volume của Pod, rồi Spring Boot đọc các tệp đó bằng cơ chế Config Data.
+In the **ConfigMap** chapter of **SPRING_CLOUD_KUBERNETES**, an application does not necessarily need a Kubernetes client solely to receive configuration. Kubernetes can fetch the ConfigMap, project the data into a Pod volume, and then Spring Boot reads those files using its Config Data mechanism.
 
-Cách này phù hợp khi bạn muốn ứng dụng sử dụng cấu hình dưới dạng tệp, giới hạn nhu cầu truy cập Kubernetes API và quản lý thay đổi bằng quy trình triển khai. Nếu ứng dụng còn dùng DiscoveryClient, Spring Cloud LoadBalancer hoặc Configuration Watcher, cần đánh giá riêng nhu cầu của từng tính năng; việc đọc ConfigMap từ volume không tự loại bỏ mọi lời gọi API khác.
+This approach fits when you want the application to consume configuration as files, minimize Kubernetes API access requirements, and manage changes through deployment workflows. If the application also uses DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher, evaluate each feature's requirements separately; reading ConfigMaps from a volume does not automatically eliminate all other API calls.
 
-## 1. Đường đi của dữ liệu khác nhau ở đâu?
+## 1. Where does the data path differ?
 
-### Đọc trực tiếp qua API
+### Reading directly via API
 
 ```text
-Tiến trình ứng dụng
+Application process
     -> Kubernetes client
     -> Kubernetes API
     -> ConfigMap
     -> Spring Environment
 ```
 
-Ứng dụng phải có thư viện, thông tin truy cập và quyền cho các thao tác API thực sự được thực hiện.
+The application must have the library, connection details, and permissions for the API operations actually performed.
 
-### Đọc từ volume
+### Reading from a volume
 
 ```text
-ConfigMap trong namespace của Pod
-    -> Kubernetes chuẩn bị volume
-    -> Tệp trong container
+ConfigMap in the Pod's namespace
+    -> Kubernetes prepares the volume
+    -> Files inside the container
     -> Spring Boot Config Data
     -> Spring Environment
 ```
 
-Tiến trình Java mở tệp như các tệp cấu hình bên ngoài thông thường. Nó không cần quyền `get`, `list` hoặc `watch` ConfigMap qua Kubernetes API chỉ để đọc các tệp đã được mount.
+The Java process opens files just like ordinary external configuration files. It does not need `get`, `list`, or `watch` permissions on ConfigMaps via the Kubernetes API simply to read mounted files.
 
-Điều này không có nghĩa Kubernetes không dùng API ở phía hạ tầng. Kubernetes vẫn chịu trách nhiệm lấy dữ liệu và cung cấp volume; ứng dụng chuyển trách nhiệm truy xuất nguồn sang nền tảng.
+This does not mean Kubernetes skips using APIs at the infrastructure layer. Kubernetes remains responsible for retrieving data and provisioning the volume; the application delegates source retrieval responsibility to the platform.
 
-## 2. Chọn hình thức dữ liệu trước khi viết import
+## 2. Choose the data representation before writing the import
 
-Có hai hình thức phổ biến:
+There are two common representations:
 
-| Hình thức trong ConfigMap | Kết quả trong volume | Cách Spring Boot đọc |
+| Form in ConfigMap | Result in volume | How Spring Boot reads it |
 | --- | --- | --- |
-| Một khóa chứa toàn bộ `application.yaml` hoặc `application.properties` | Một tệp cấu hình có cấu trúc | Import tệp bằng `file:` |
-| Mỗi khóa là một thuộc tính | Nhiều tệp, mỗi tệp chứa một giá trị | Import thư mục bằng `configtree:` |
+| One key holds an entire `application.yaml` or `application.properties` | One structured configuration file | Import file with `file:` |
+| Each key is a single property | Multiple files, each holding one value | Import directory with `configtree:` |
 
-Ví dụ hình thức thứ nhất:
+Example of the first form:
 
 ```text
 /etc/checkout/application.yaml
-    nội dung là tài liệu YAML
+    content is a YAML document
 ```
 
-Ví dụ hình thức thứ hai:
+Example of the second form:
 
 ```text
 /etc/checkout-kv/checkout.request-timeout
-    nội dung là "2s"
+    content is "2s"
 
 /etc/checkout-kv/checkout.currency
-    nội dung là "VND"
+    content is "VND"
 ```
 
-Không hoán đổi hai cách import mà không đổi cách tổ chức dữ liệu. Một tệp YAML hoàn chỉnh không tự trở thành nhiều thuộc tính chỉ vì đặt nó trong thư mục được import bằng `configtree:`.
+Do not swap the two import styles without changing the data organization. A complete YAML file does not automatically turn into individual properties merely by placing it in a directory imported with `configtree:`.
 
-Các ví dụ dưới đây dùng cơ chế Config Data của Spring Boot, có từ thế hệ Spring Boot 2.4. Dự án cần chọn bộ phiên bản Spring Boot và Spring Cloud tương thích với các tính năng Spring Cloud Kubernetes còn sử dụng.
+The examples below use Spring Boot's Config Data mechanism, available since Spring Boot 2.4. Projects must select Spring Boot and Spring Cloud versions compatible with any Spring Cloud Kubernetes features still in use.
 
-## 3. Phương án A: mount một tệp YAML hoàn chỉnh
+## 3. Option A: mounting a complete YAML file
 
-Giả sử `checkout-service` cần ba thuộc tính không bí mật:
+Suppose `checkout-service` needs three non-secret properties:
 
-- Địa chỉ dịch vụ thanh toán.
-- Timeout cho lời gọi thanh toán.
-- Mã phiên bản cấu hình để quan sát quá trình triển khai.
+- Payment service address.
+- Timeout for payment calls.
+- A configuration version marker for observing rollouts.
 
-### Bước 1: tạo ConfigMap
+### Step 1: create the ConfigMap
 
 ```yaml
 apiVersion: v1
@@ -86,16 +86,16 @@ data:
       config-version: "v1"
 ```
 
-Có hai lớp YAML:
+There are two YAML layers:
 
-1. YAML bên ngoài định nghĩa đối tượng ConfigMap.
-2. Chuỗi sau `application.yaml: |` là nội dung tệp mà Spring Boot sẽ phân tích.
+1. The outer YAML defines the ConfigMap object.
+2. The string following `application.yaml: |` is the file content that Spring Boot will parse.
 
-Kubernetes không phân tích nội dung chuỗi này theo mô hình thuộc tính của Spring. ConfigMap được chấp nhận không chứng minh tài liệu bên trong có cú pháp hoặc ý nghĩa hợp lệ đối với ứng dụng.
+Kubernetes does not parse this string content according to Spring's property model. An accepted ConfigMap does not prove the inner document has valid syntax or valid semantics for the application.
 
-Tên khóa `application.yaml` sẽ được ánh xạ thành tên tệp khi mount. Tên ConfigMap là `checkout-file-config`, được tham chiếu trong manifest Pod; không có bước tự chọn ConfigMap theo `spring.application.name` ở đường đọc volume này.
+The `application.yaml` key will be mapped as the filename when mounted. The ConfigMap name is `checkout-file-config`, referenced in the Pod manifest; there is no automatic ConfigMap selection by `spring.application.name` in this volume-reading path.
 
-### Bước 2: mount tệp vào container
+### Step 2: mount the file into the container
 
 ```yaml
 apiVersion: apps/v1
@@ -130,30 +130,30 @@ spec:
                 path: application.yaml
 ```
 
-Image trong ví dụ là chỗ giữ cho tài liệu, cần thay bằng image của ứng dụng khi thực hành.
+The image in the example is a documentation placeholder and should be replaced with your application image during practice.
 
-Mẫu Pod này được thiết kế cho ứng dụng không gọi Kubernetes API. Vì vậy, nó không tự mount ServiceAccount token. Nếu vẫn cần discovery hoặc một tích hợp API khác, phải điều chỉnh thiết lập danh tính và quyền tương ứng.
+This Pod template is designed for an application that does not call the Kubernetes API. Therefore, it does not mount a ServiceAccount token automatically. If discovery or another API integration is still needed, adjust identity and permission settings accordingly.
 
-Các điểm quan trọng của volume:
+Key details of the volume:
 
-- ConfigMap và Pod ở cùng namespace `shop`.
-- `configMap.name` chọn đối tượng Kubernetes cần mount.
-- `items[].key` chọn khóa dữ liệu.
-- `items[].path` đặt đường dẫn tương đối bên trong volume.
-- `mountPath` chọn thư mục volume xuất hiện trong container.
-- `readOnly: true` thể hiện ứng dụng chỉ đọc dữ liệu cấu hình.
+- The ConfigMap and Pod are in the same `shop` namespace.
+- `configMap.name` selects the Kubernetes object to mount.
+- `items[].key` selects the data key.
+- `items[].path` sets the relative path inside the volume.
+- `mountPath` sets the directory where the volume appears inside the container.
+- `readOnly: true` expresses that the application only reads configuration data.
 
-Sau khi mount, ứng dụng nhìn thấy:
+After mounting, the application sees:
 
 ```text
 /etc/checkout/application.yaml
 ```
 
-Manifest không dùng `subPath`; sự khác biệt này quan trọng khi nguồn được cập nhật.
+The manifest does not use `subPath`; this distinction matters when the source is updated.
 
-### Bước 3: import tệp bằng Spring Boot
+### Step 3: import the file with Spring Boot
 
-Trong cấu hình khởi động của ứng dụng, chẳng hạn `application.yml` đóng gói trong image:
+In the application's startup configuration, such as `application.yml` packaged inside the image:
 
 ```yaml
 spring:
@@ -171,19 +171,19 @@ spring:
         enabled: false
 ```
 
-Đường dẫn import phải khớp với đường dẫn trong container, không phải đường dẫn trên máy phát triển.
+The import path must match the path inside the container, not a path on the developer workstation.
 
-Các cờ dưới `spring.cloud.kubernetes` dành cho trường hợp ứng dụng vẫn có những thư viện tương ứng trên classpath nhưng mẫu này không cần các chức năng đó. Nếu chỉ dùng Spring Boot để đọc tệp và không dùng Spring Cloud Kubernetes, không cần thêm starter Kubernetes chỉ để hoàn thành việc import này.
+The flags under `spring.cloud.kubernetes` cover the case where the application still has those libraries on the classpath while this sample does not need those features. If using only Spring Boot to read files without Spring Cloud Kubernetes, there is no need to add a Kubernetes starter just to perform this import.
 
-Trong phương án này, không giữ thêm `spring.config.import: "kubernetes:"` để nạp lại chính ConfigMap đó qua API. Nếu không có nhu cầu khác, hai đường nạp chỉ làm tăng cấu hình và tạo thêm khả năng ghi đè khó giải thích.
+In this option, do not also keep `spring.config.import: "kubernetes:"` to load that same ConfigMap again via the API. Without another reason, two loading paths only bloat configuration and create hard-to-explain override potential.
 
-Không đặt thông tin import duy nhất vào chính tệp chưa được tìm thấy. Spring cần biết `/etc/checkout/application.yaml` từ một nguồn đã có sẵn trước khi đọc tệp này.
+Do not place the import instruction solely inside the file that has not yet been located. Spring needs to learn about `/etc/checkout/application.yaml` from a source already available before reading that file.
 
-## 4. Phương án B: mỗi khóa trở thành một tệp thuộc tính
+## 4. Option B: each key becomes a property file
 
-Nếu cấu hình được quản lý dưới dạng cặp khóa–giá trị, có thể dùng `configtree:`.
+If configuration is managed as key-value pairs, `configtree:` can be used.
 
-### ConfigMap dạng từng thuộc tính
+### ConfigMap with individual properties
 
 ```yaml
 apiVersion: v1
@@ -197,7 +197,7 @@ data:
   checkout.config-version: "v1"
 ```
 
-Thay phần mount và nguồn volume tương ứng trong Pod bằng:
+Replace the corresponding mount and volume source sections in the Pod with:
 
 ```yaml
 volumeMounts:
@@ -213,7 +213,7 @@ volumes:
       name: checkout-key-config
 ```
 
-Đây là các mảnh cấu hình thay thế ở đúng vị trí trong Deployment, không phải hai manifest độc lập. Trong ví dụ này, các khóa của ConfigMap được mount thành tệp trong thư mục:
+These are replacement configuration fragments at their respective positions in the Deployment, not two standalone manifests. In this example, the ConfigMap keys are mounted as files in the directory:
 
 ```text
 /etc/checkout-kv/
@@ -222,7 +222,7 @@ volumes:
     checkout.config-version
 ```
 
-Import thư mục:
+Import the directory:
 
 ```yaml
 spring:
@@ -230,25 +230,25 @@ spring:
     import: "configtree:/etc/checkout-kv/"
 ```
 
-Giữ các lựa chọn tắt chức năng API không cần dùng như phương án trước. Không cần giữ import tệp của phương án A nếu bạn đã chuyển hoàn toàn sang phương án B.
+Keep the options disabling unused API features as in the previous option. Do not keep Option A's file import if you have switched completely to Option B.
 
-Với `configtree:`, tên tệp trở thành tên thuộc tính, nội dung tệp trở thành giá trị. Tệp `checkout.request-timeout` chứa `2s` cung cấp thuộc tính `checkout.request-timeout=2s`.
+With `configtree:`, the filename becomes the property name, and the file content becomes the value. A file `checkout.request-timeout` containing `2s` supplies the property `checkout.request-timeout=2s`.
 
-### Lỗi chọn sai cách import
+### Errors from choosing the wrong import style
 
-| Dữ liệu thực tế | Cách import sai | Kết quả dễ gặp |
+| Actual data | Wrong import style | Likely outcome |
 | --- | --- | --- |
-| Một tệp `application.yaml` chứa nhiều thuộc tính | Import thư mục bằng `configtree:` | Không nhận được các thuộc tính lồng trong YAML như mong muốn |
-| Nhiều tệp, mỗi tệp chứa một giá trị | Import một tệp giá trị như tài liệu YAML | Không có cấu trúc thuộc tính mong đợi |
-| Tệp nằm ở `/etc/checkout/application.yaml` | Import `/config/application.yaml` | Không tìm thấy tệp tại đường dẫn đã khai báo |
+| Single `application.yaml` file containing many properties | Import directory with `configtree:` | Nested properties inside YAML are not parsed as expected |
+| Multiple files, each holding one value | Import a single-value file as a YAML document | Expected property structure is missing |
+| File located at `/etc/checkout/application.yaml` | Import `/config/application.yaml` | File not found at declared path |
 
-Hãy bắt đầu từ cách Kubernetes tạo tệp, rồi chọn bộ đọc phù hợp của Spring Boot.
+Start from how Kubernetes creates the files, then choose the matching Spring Boot reader.
 
-## 5. Binding vẫn giống các nguồn cấu hình Spring khác
+## 5. Binding still works like other Spring configuration sources
 
-Sau khi đọc tệp, dữ liệu tham gia Spring Environment. Bean ứng dụng không cần biết giá trị đến từ volume hay từ một nguồn API.
+After reading the files, the data enters the Spring Environment. Application beans do not need to know whether values came from a volume or an API source.
 
-Ví dụ đối tượng cấu hình với Java 17, Spring Boot 3 và Bean Validation:
+Example configuration object with Java 17, Spring Boot 3, and Bean Validation:
 
 ```java
 package com.example.checkout;
@@ -269,92 +269,92 @@ public record CheckoutProperties(
 }
 ```
 
-Đăng ký bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc cơ chế đăng ký thuộc tính tương đương. Dự án cần thư viện validation thích hợp để thực hiện các ràng buộc đã khai báo.
+Register it via `@ConfigurationPropertiesScan` on the application class or an equivalent property registration mechanism. The project needs an appropriate validation library to enforce the declared constraints.
 
-Các ràng buộc trên phát hiện giá trị thiếu, nhưng chưa bảo đảm mọi điều kiện nghiệp vụ. Ví dụ:
+The constraints above catch missing values, yet do not guarantee all business conditions. For example:
 
-- Timeout `0s` có thể hợp lệ về kiểu nhưng không phù hợp với client của bạn.
-- Một URI hợp lệ về cú pháp không chứng minh Service đích tồn tại.
-- Một địa chỉ trỏ sai môi trường có thể bind thành công.
+- A timeout of `0s` may be type-valid yet unsuitable for your client.
+- A syntactically valid URI does not prove the target Service exists.
+- An address pointing to the wrong environment can bind successfully.
 
-Vì vậy, kiểm tra kiểu dữ liệu, ràng buộc nghiệp vụ và khả năng sử dụng tài nguyên là các bước khác nhau.
+Therefore, type checking, business constraints, and resource usability are separate steps.
 
-Việc nạp Config Data diễn ra trước khi các bean ứng dụng thông thường được tạo. Không cần gọi Kubernetes API trong constructor để “điền thêm” các thuộc tính đã được import từ volume.
+Config Data loading occurs before ordinary application beans are constructed. Do not call the Kubernetes API in a constructor to "fill in" properties already imported from a volume.
 
-### Giá trị từ tệp chưa chắc là giá trị cuối cùng
+### Values from files may not be final values
 
-Một biến môi trường như `CHECKOUT_REQUESTTIMEOUT`, theo quy tắc chuyển tên thuộc tính sang biến môi trường của Spring Boot, có thể cung cấp `checkout.request-timeout`. Các nguồn cấu hình có thứ tự ưu tiên cao hơn có thể ghi đè giá trị từ tệp.
+An environment variable such as `CHECKOUT_REQUESTTIMEOUT`, following Spring Boot's rules for mapping property names to environment variables, can supply `checkout.request-timeout`. Configuration sources with higher precedence can override values from files.
 
-Khi tệp ghi `2s` nhưng bean nhận giá trị khác, cần kiểm tra các lớp cấu hình hiệu lực trước khi kết luận volume mount sai.
+When a file says `2s` but the bean receives a different value, check effective configuration layers before concluding the volume mount failed.
 
-Trong bài thực hành, tránh đặt cùng thuộc tính ở nhiều nguồn nếu mục tiêu chỉ là xác nhận việc đọc tệp.
+In practice exercises, avoid setting the same property in multiple sources if the goal is solely to verify file reading.
 
-## 6. Quyền truy cập: giảm quyền API, vẫn bảo vệ tệp và Pod
+## 6. Access permissions: reduce API permissions while still protecting files and Pods
 
-Đọc volume không đòi ứng dụng có Role đọc ConfigMap qua API chỉ cho mục đích đó. Tuy nhiên, vẫn có các ranh giới quyền khác:
+Reading volumes does not require the application to have a Role to read ConfigMaps via the API for that purpose. However, other permission boundaries still apply:
 
-| Chủ thể hoặc tài nguyên | Điều cần quản lý |
+| Subject or resource | What to govern |
 | --- | --- |
-| Người hoặc pipeline tạo ConfigMap | Có quyền thay đổi cấu hình ứng dụng |
-| Người có quyền tạo/sửa Pod | Có thể điều chỉnh nguồn mount hoặc workload được chạy |
-| Container trong Pod | Chỉ mount dữ liệu vào container thực sự cần |
-| Người có quyền truy cập container | Có thể đọc tệp theo quyền hệ điều hành và công cụ được cấp |
-| Tiến trình Java | Cần quyền đọc đường dẫn cấu hình |
-| Tính năng API khác của ứng dụng | Vẫn cần danh tính và RBAC riêng |
+| Person or pipeline creating the ConfigMap | Has permission to change application configuration |
+| Principal allowed to create/edit Pods | Can alter mount sources or workloads being run |
+| Containers in the Pod | Mount data only into containers that actually need it |
+| Principal with access to the container | Can read files according to OS permissions and available tools |
+| Java process | Needs read permission on the configuration path |
+| Other API features of the application | Still require their own identity and RBAC |
 
-`readOnly: true` ngăn ứng dụng sử dụng mount theo hướng ghi như một vùng dữ liệu thông thường. Nó không ngăn Kubernetes cập nhật nội dung volume từ phía nền tảng.
+`readOnly: true` prevents the application from using the mount as a writable area for ordinary data. It does not prevent Kubernetes from updating volume contents from the platform side.
 
-Không dùng thư mục mount cấu hình để ghi log, cache hoặc tệp tạm. Việc ghi một tệp trong container cũng không phải cơ chế cập nhật ngược đối tượng ConfigMap trong Kubernetes.
+Do not use the mounted configuration directory to write logs, cache, or temporary files. Writing a file inside the container is also not a mechanism for updating the ConfigMap object back in Kubernetes.
 
-### Trường hợp vẫn cần DiscoveryClient
+### When DiscoveryClient is still needed
 
-Nếu ứng dụng đọc cấu hình qua volume nhưng dùng DiscoveryClient gọi Kubernetes API:
+If an application reads configuration via volumes yet uses DiscoveryClient to call the Kubernetes API:
 
-1. Giữ cơ chế đọc tệp cho ConfigMap.
-2. Chỉ bật tính năng discovery cần dùng.
-3. Cung cấp danh tính API cho client theo môi trường.
-4. Cấp RBAC cho tài nguyên và thao tác discovery thực sự cần thiết.
-5. Không cấp thêm quyền đọc Secret hoặc ConfigMap qua API chỉ vì ứng dụng có Kubernetes client.
+1. Keep the file-reading mechanism for ConfigMaps.
+2. Enable only the discovery feature needed.
+3. Provide API identity for the client appropriate to the environment.
+4. Grant RBAC only for the resources and operations discovery actually needs.
+5. Do not grant extra Secret or ConfigMap API read permissions simply because the application has a Kubernetes client.
 
-Trong trường hợp này, không áp dụng nguyên xi `automountServiceAccountToken: false` của mẫu không gọi API nếu client đang cần token được mount để xác thực. Phải xem xét toàn bộ cấu hình xác thực thay vì chỉ một chức năng đọc tệp.
+In this case, do not copy `automountServiceAccountToken: false` verbatim from the non-API sample if the client relies on the mounted token to authenticate. Review the entire authentication setup rather than only a single file-reading feature.
 
-### Dữ liệu bí mật vẫn thuộc Secret
+### Sensitive data still belongs in Secrets
 
-ConfigMap không phù hợp để chứa mật khẩu, token hoặc khóa riêng. Việc chuyển sang volume không biến ConfigMap thành kho bí mật.
+ConfigMaps are unsuitable for storing passwords, tokens, or private keys. Switching to volumes does not turn a ConfigMap into a secret store.
 
-Nếu cần cả ConfigMap và Secret, có thể mount chúng ở các thư mục riêng rồi import theo cơ chế tệp phù hợp. Khi đó cần quản lý quyền tệp, truy cập Pod, việc ghi log và vòng đời xoay vòng bí mật; không chỉ xem xét RBAC của ứng dụng.
+If both ConfigMaps and Secrets are needed, you can mount them in separate directories and import them via appropriate file mechanisms. In doing so, manage file permissions, Pod access, logging, and secret rotation lifecycles; do not look solely at application RBAC.
 
-## 7. Tệp được cập nhật không có nghĩa bean tự thay đổi
+## 7. An updated file does not mean beans change automatically
 
-Volume ConfigMap thông thường có thể được Kubernetes cập nhật khi đối tượng nguồn thay đổi. Việc phân phối không nhất thiết tức thời; nó phụ thuộc cơ chế đồng bộ và cache của Kubernetes.
+Standard ConfigMap volumes can be updated by Kubernetes when the source object changes. Delivery is not necessarily instantaneous; it depends on Kubernetes synchronization and caching mechanisms.
 
-Có ít nhất bốn trạng thái cần quan sát:
+There are at least four states to observe:
 
 ```text
-ConfigMap đã có giá trị mới
-    -> tệp trong volume đã có giá trị mới
-    -> Spring đã đọc lại nguồn
-    -> bean sử dụng giá trị mới
+ConfigMap has new value
+    -> file in volume has new value
+    -> Spring has re-read the source
+    -> bean uses new value
 ```
 
-Không bỏ qua các bước ở giữa.
+Do not skip the intermediate steps.
 
-| Sự kiện | Điều có thể kết luận | Điều chưa thể kết luận |
+| Event | What can be concluded | What cannot yet be concluded |
 | --- | --- | --- |
-| ConfigMap được cập nhật thành công | Đối tượng Kubernetes đã đổi | Tệp của mọi Pod đã đổi |
-| Tệp trong container đã đổi | Volume của container đó đã nhận dữ liệu mới | Environment đã được nạp lại |
-| Environment đã được cập nhật bởi một cơ chế riêng | Các lần tra cứu tương ứng có thể thấy giá trị mới | Mọi trường và đối tượng đã tạo đều đã đổi |
-| Client được tạo lại hoặc hỗ trợ tái cấu hình thành công | Thành phần đó có thể dùng cấu hình mới | Mọi Pod và thành phần khác đều đã hoàn tất chuyển đổi |
+| ConfigMap updated successfully | Kubernetes object changed | Every Pod's files have changed |
+| File inside container changed | That container's volume received new data | Environment has been reloaded |
+| Environment updated by a separate mechanism | Corresponding lookups can see new values | All fields and already-created objects changed |
+| Client recreated or successfully reconfigured | That component can use the new configuration | All Pods and other components completed the switch |
 
-Spring Boot xử lý `spring.config.import` trong giai đoạn nạp Config Data. Một tệp bên ngoài thay đổi không tự kích hoạt việc đọc lại tất cả cấu hình và tạo lại mọi bean.
+Spring Boot processes `spring.config.import` during the Config Data loading phase. An external file changing does not automatically trigger re-reading all configuration and recreating every bean.
 
-Ví dụ, HTTP client đã nhận timeout `2s` khi khởi tạo có thể tiếp tục dùng `2s` dù tệp đã ghi `5s`. Tương tự, một đối tượng thuộc tính bất biến đã tạo không tự đổi các thành phần bên trong.
+For example, an HTTP client that received a `2s` timeout at initialization can continue using `2s` even after the file reads `5s`. Similarly, an immutable properties object already constructed does not mutate its internal fields on its own.
 
-Nếu ứng dụng tự mở và giữ một luồng đọc tệp, còn phải xét hành vi của handle tệp khi Kubernetes thay thế dữ liệu volume. Không giả định một handle cũ luôn phản ánh nội dung mới của đường dẫn. Với Config Data, cách an toàn về mặt hiểu biết là coi lần nạp khởi động tạo ra cấu hình của instance đó, trừ khi có cơ chế cập nhật được thiết kế rõ ràng.
+If the application opens and holds its own file-reading stream, you must also consider file-handle behavior when Kubernetes replaces volume data. Do not assume an old handle always reflects the path's new content. With Config Data, the safe mental model is to treat the startup load as producing the configuration for that instance, unless an explicit update mechanism has been designed.
 
-## 8. Vì sao nên tránh subPath nếu cần nhận cập nhật tệp?
+## 8. Why avoid subPath if you need file updates?
 
-Mount `subPath` thường được dùng để đặt riêng một tệp vào một thư mục có sẵn:
+`subPath` mounts are commonly used to place a single file into an existing directory:
 
 ```yaml
 volumeMounts:
@@ -364,76 +364,76 @@ volumeMounts:
     readOnly: true
 ```
 
-Đây là một cách mount khác với mount cả thư mục trong ví dụ chính. Với ConfigMap được mount bằng `subPath`, container không nhận cập nhật tự động của nguồn theo cách volume ConfigMap thông thường.
+This is a different mounting style from mounting an entire directory as in the main example. For a ConfigMap mounted using `subPath`, the container does not receive automatic source updates the way standard ConfigMap volumes do.
 
-Có hai lý do độc lập khiến cấu hình mới chưa được dùng:
+There are two independent reasons new configuration is not yet used:
 
-1. `subPath` khiến tệp mount không nhận cập nhật tự động.
-2. Dù tệp nhận cập nhật, Spring vẫn cần cơ chế đọc lại và áp dụng giá trị.
+1. `subPath` prevents the mounted file from receiving automatic updates.
+2. Even when the file receives updates, Spring still needs a mechanism to re-read and apply the values.
 
-Chuyển từ `subPath` sang mount thư mục chỉ giải quyết lớp thứ nhất. Nó không tự tạo cơ chế refresh cho Spring.
+Switching from `subPath` to a directory mount only solves the first layer. It does not automatically create a refresh mechanism for Spring.
 
-### Mount thư mục cũng có điều cần chú ý
+### Directory mounts also have caveats
 
-Mount volume lên một thư mục có sẵn trong image làm các tệp bên dưới vị trí đó bị che khuất trong góc nhìn của container tại mount point. Vì vậy, nên chọn một thư mục riêng như `/etc/checkout`, không mount bừa lên thư mục chứa JAR hoặc các tài nguyên khác của ứng dụng.
+Mounting a volume onto an existing directory inside the image hides files underneath that location from the container's view at the mount point. Therefore, pick a dedicated directory like `/etc/checkout`, and do not mount indiscriminately over directories holding JARs or other application assets.
 
-Nếu muốn chọn một vài khóa, dùng `items` để kiểm soát tệp được đưa vào volume thay vì chỉ dựa vào tên thư mục.
+If you want to select only a few keys, use `items` to control which files enter the volume rather than relying solely on directory names.
 
-Không sửa trực tiếp các symlink và cấu trúc nội bộ mà Kubernetes dùng để trình bày volume. Ứng dụng nên đọc các đường dẫn được mount theo giao diện tệp, còn thay đổi nguồn được thực hiện qua quy trình quản lý ConfigMap.
+Do not directly modify the symlinks and internal structure Kubernetes uses to present the volume. The application should read mounted paths through the file interface, while source changes happen through ConfigMap management workflows.
 
-## 9. Chọn cơ chế áp dụng thay đổi
+## 9. Choosing a mechanism to apply changes
 
-### Lựa chọn 1: rollout có kiểm soát
+### Choice 1: controlled rollout
 
-Đây là lựa chọn rõ ràng khi ứng dụng không cần cập nhật nóng:
+This is the straightforward choice when the application does not require hot updates:
 
-1. Chuẩn bị cấu hình mới.
-2. Kiểm tra cú pháp và các thuộc tính bắt buộc.
-3. Cập nhật ConfigMap hoặc tạo ConfigMap có tên phiên bản mới.
-4. Kích hoạt rollout bằng quy trình triển khai.
-5. Xác nhận instance mới đọc đúng phiên bản.
-6. Chỉ chuyển đủ lưu lượng khi readiness đáp ứng yêu cầu.
-7. Giữ khả năng khôi phục phù hợp trước khi dọn nguồn cũ.
+1. Prepare the new configuration.
+2. Validate syntax and required properties.
+3. Update the ConfigMap or create a ConfigMap with a new versioned name.
+4. Trigger a rollout through the deployment pipeline.
+5. Confirm new instances read the right version.
+6. Route full traffic only once readiness meets requirements.
+7. Retain proper rollback capability before cleaning up the old source.
 
-Chỉ cập nhật nội dung ConfigMap không tự thay đổi Pod template của Deployment và không tự bảo đảm có rollout.
+Updating ConfigMap content alone does not alter the Deployment's Pod template and does not automatically trigger a rollout.
 
-Để ranh giới phiên bản rõ hơn, có thể tạo `checkout-file-config-v2` rồi sửa `volumes[].configMap.name` trong Pod template. Instance mới được tạo sẽ tham chiếu nguồn mới.
+For clearer version boundaries, you can create `checkout-file-config-v2` and update `volumes[].configMap.name` in the Pod template. Newly created instances will reference the new source.
 
-Một cách khác là quy trình triển khai thay đổi annotation trong Pod template dựa trên nội dung cấu hình. Annotation không tự tính checksum; công cụ triển khai phải thực sự cập nhật nó.
+Another approach is having the deployment tool update an annotation in the Pod template based on configuration content. Annotations do not compute checksums automatically; the deployment tool must actually update them.
 
-Nếu dùng ConfigMap bất biến, thay đổi nội dung cần một nguồn mới theo khả năng của Kubernetes. Tên phiên bản và cơ chế bất biến nên được thiết kế cùng quy trình khôi phục.
+If using immutable ConfigMaps, changing content requires a new resource per Kubernetes rules. Versioned names and immutability should be designed alongside rollback procedures.
 
-### Lựa chọn 2: cập nhật nóng có thiết kế
+### Choice 2: intentionally designed hot updates
 
-Nếu bắt buộc đổi timeout hoặc một tham số lúc ứng dụng đang chạy, phải có câu trả lời cho từng bước:
+If changing a timeout or parameter while the application is running is mandatory, you must have an answer for every step:
 
-- Ai phát hiện thay đổi tệp hoặc đối tượng nguồn?
-- Ai nạp lại dữ liệu vào ứng dụng?
-- Thuộc tính nào được bind lại hoặc tạo lại?
-- Client nào hỗ trợ thay đổi mà không cần restart?
-- Xử lý giá trị không hợp lệ và khôi phục thế nào?
-- Các yêu cầu đang thực hiện được bảo vệ ra sao?
+- Who detects changes to files or source objects?
+- Who reloads the data into the application?
+- Which properties are rebound or recreated?
+- Which clients support changing without a restart?
+- How are invalid values handled and rolled back?
+- How are in-flight requests protected?
 
-Configuration Watcher có thể tham gia quy trình phản ứng với thay đổi nếu được triển khai và cấu hình phù hợp. Nó không phải hệ quả tự động của việc mount volume, và không bảo đảm mọi bean hoặc pool kết nối hỗ trợ refresh.
+Configuration Watcher can participate in reacting to changes if deployed and configured appropriately. It is not an automatic consequence of mounting a volume, and it does not guarantee every bean or connection pool supports refresh.
 
-Không bật đồng thời nhiều cơ chế theo dõi chỉ vì chúng đều có chữ “reload”. Phải biết cơ chế nào phát hiện, cơ chế nào áp dụng và quyền nào được dùng. Với yêu cầu chỉ đọc cấu hình lúc startup, không cần thêm Watcher để thay thế một rollout đã được chấp nhận.
+Do not enable multiple watching mechanisms simultaneously just because they all mention "reload." Know which mechanism detects changes, which applies them, and which permissions are used. When requirements only call for reading configuration at startup, there is no need to add a Watcher to replace an already accepted rollout.
 
-## 10. Nguồn bắt buộc và nguồn tùy chọn
+## 10. Mandatory sources vs. optional sources
 
-Trong phương án A, ConfigMap, khóa `application.yaml` và tệp import đều được xem là bắt buộc.
+In Option A, the ConfigMap, the `application.yaml` key, and the imported file are all treated as mandatory.
 
-Có nhiều lớp lỗi khác nhau:
+There are multiple failure layers:
 
-| Tình huống | Giai đoạn có thể phát hiện |
+| Scenario | Stage where it can be detected |
 | --- | --- |
-| Không có ConfigMap mà volume bắt buộc tham chiếu | Kubernetes chuẩn bị volume; container có thể chưa chạy được |
-| Có ConfigMap nhưng thiếu khóa đã liệt kê trong `items` | Chuẩn bị volume khi khóa không được đánh dấu tùy chọn |
-| Volume mount ở đường dẫn khác với import | Spring Boot không tìm thấy tài nguyên cần nạp |
-| YAML bên trong sai cú pháp | Spring Boot phân tích Config Data |
-| Thiếu thuộc tính bắt buộc | Binding hoặc validation của ứng dụng |
-| Giá trị hợp lệ về kiểu nhưng không dùng được | Tạo hoặc sử dụng thành phần phụ thuộc |
+| Referenced mandatory ConfigMap does not exist | Kubernetes prepares the volume; container may not start yet |
+| ConfigMap exists, but key listed in `items` is missing | Volume preparation when the key is not marked optional |
+| Volume mounted at a different path than import | Spring Boot cannot find the resource to load |
+| Inner YAML has syntax errors | Spring Boot parses Config Data |
+| Required property is missing | Application binding or validation |
+| Value is type-valid yet unusable | Creating or using dependent components |
 
-Có thể cho phép thiếu tệp bằng:
+Missing files can be allowed with:
 
 ```yaml
 spring:
@@ -441,66 +441,66 @@ spring:
     import: "optional:file:/etc/checkout/application.yaml"
 ```
 
-Nhưng `optional:` ở đây chỉ ảnh hưởng đến việc tìm tài nguyên theo cơ chế import. Nó không tự làm volume Kubernetes trở thành tùy chọn và không biến các thuộc tính bắt buộc thành không bắt buộc.
+However, `optional:` here only affects resource lookup by the import mechanism. It does not automatically make the Kubernetes volume optional, nor does it turn mandatory properties into optional ones.
 
-Ngược lại, đánh dấu nguồn volume là tùy chọn ở phía Kubernetes không tự làm Spring chấp nhận thiếu tệp nếu import vẫn yêu cầu tệp đó.
+Conversely, marking a volume source optional on the Kubernetes side does not make Spring tolerate a missing file if the import still requires that file.
 
-Chỉ chọn tùy chọn khi ứng dụng có giá trị mặc định hoặc trạng thái giảm chức năng được thiết kế rõ ràng. Không che lỗi thiếu cấu hình production bằng cách âm thầm dùng một đích của môi trường khác.
+Choose optionality only when the application has well-designed defaults or degraded-mode behavior. Do not mask missing production configuration by silently falling back to an endpoint from another environment.
 
-## 11. Theo dõi startup, readiness và phiên bản cấu hình
+## 11. Monitoring startup, readiness, and configuration version
 
-Một container Running chưa chứng minh cấu hình đã hợp lệ. Ứng dụng có thể còn khởi tạo, thiếu một thành phần lazy hoặc chưa thử kết nối phụ thuộc bắt buộc.
+A Running container does not prove the configuration is valid. The application may still be initializing, missing a lazy component, or not yet having tried connecting to a mandatory dependency.
 
-Có thể dùng `checkout.config-version` như một dấu hiệu không bí mật:
+You can use `checkout.config-version` as a non-secret marker:
 
 ```text
 Pod A: config-version=v1
 Pod B: config-version=v2
 ```
 
-Dấu hiệu này giúp nhận biết các instance trong rollout đang dùng phiên bản nào. Cần phân biệt giá trị đọc trực tiếp từ tệp với giá trị bean đang sử dụng; đặt tên log đủ rõ để không nhầm hai lớp.
+This marker helps identify which version instances in a rollout are using. Distinguish the value read directly from the file from the value currently used by beans; name log entries clearly enough not to confuse the two layers.
 
-Readiness nên phản ánh điều kiện cần để ứng dụng phục vụ lưu lượng theo chính sách của hệ thống. Nếu thiếu một cấu hình bắt buộc khiến chức năng chính không thể hoạt động, không nên chỉ dựa vào việc tiến trình Java còn sống.
+Readiness should reflect the conditions required for the application to serve traffic under system policy. If a missing mandatory configuration prevents core functionality from working, do not rely solely on whether the Java process is alive.
 
-Startup probe có thể dành thời gian cho quá trình khởi động. Liveness không nên thất bại chỉ vì mọi lỗi tạm thời của dịch vụ bên ngoài, nếu restart không giải quyết được nguyên nhân.
+A startup probe can allow time for startup. Liveness should not fail simply on every transient external service error if restarting does not resolve the root cause.
 
-Khi hai Pod cùng dùng một ConfigMap đang được cập nhật, chúng có thể nhận tệp mới hoặc áp dụng giá trị ở những thời điểm khác nhau. Không coi thay đổi một đối tượng cấu hình là một giao dịch đồng bộ trên toàn bộ ứng dụng phân tán.
+When two Pods share a ConfigMap currently being updated, they may receive the new file or apply values at different times. Do not treat updating a configuration object as a synchronous transaction across an entire distributed application.
 
-## 12. Bài thực hành với đường đọc volume
+## 12. Practice exercise for the volume-reading path
 
-Thực hiện trong môi trường học tập với dữ liệu không bí mật. Chọn phương án A trước để chỉ có một tệp cần quan sát.
+Perform this in a learning environment with non-secret data. Choose Option A first so there is only one file to observe.
 
-| Thử nghiệm | Cách quan sát | Kết luận cần đạt |
+| Test | How to observe | Conclusion to reach |
 | --- | --- | --- |
-| Khởi động với `config-version=v1` | Xem thuộc tính đã bind và trạng thái khởi động | Tệp được đọc vào ứng dụng |
-| Đổi đường import sang một tệp không có | Xem lỗi startup | Đường dẫn container phải khớp import |
-| Viết timeout sai định dạng | Xem lỗi chuyển kiểu | Mount thành công chưa bảo đảm binding thành công |
-| Bỏ ConfigMap bắt buộc trước khi tạo Pod | Xem sự kiện volume và trạng thái container | Kubernetes có thể chặn từ trước lúc Java chạy |
-| Đổi nguồn sang `v2` khi Pod còn chạy | Quan sát tệp sau khi được đồng bộ và giá trị bean | Tệp mới không chứng minh bean đã cập nhật |
-| Rollout sau khi chuẩn bị `v2` | Xem cấu hình hiệu lực ở instance mới | Lần startup mới nạp cấu hình mới |
-| Thử mount bằng `subPath` rồi đổi nguồn | So sánh với mount thư mục | Không trông chờ cập nhật tự động của tệp `subPath` |
+| Start with `config-version=v1` | Inspect bound properties and startup status | File is read into the application |
+| Point import path to a nonexistent file | Inspect startup error | Container path must match import |
+| Write timeout in invalid format | Inspect type conversion error | Successful mount does not guarantee successful binding |
+| Omit mandatory ConfigMap before creating Pod | Inspect volume events and container status | Kubernetes can block before Java even runs |
+| Change source to `v2` while Pod is running | Observe file after sync and bean value | New file does not prove the bean updated |
+| Roll out after preparing `v2` | Inspect effective config on new instance | New startup loads the new configuration |
+| Try mounting with `subPath` then update source | Compare with directory mount | Do not expect automatic updates on `subPath` files |
 
-Sau đó chuyển sang phương án B:
+Then switch to Option B:
 
-1. Tạo ConfigMap có các khóa thuộc tính riêng.
-2. Mount vào `/etc/checkout-kv`.
-3. Đổi import sang `configtree:/etc/checkout-kv/`.
-4. Giữ đối tượng `CheckoutProperties` như cũ.
-5. Xác nhận rằng mã sử dụng thuộc tính không phải biết hình thức lưu dữ liệu.
+1. Create a ConfigMap with individual property keys.
+2. Mount it at `/etc/checkout-kv`.
+3. Change import to `configtree:/etc/checkout-kv/`.
+4. Keep the `CheckoutProperties` object unchanged.
+5. Confirm that property-consuming code does not need to know how data was stored.
 
-Nếu giữ `automountServiceAccountToken: false` trong mẫu không có tính năng API khác, việc đọc và binding từ volume vẫn không đòi ứng dụng được cấp Role đọc ConfigMap. Đây là đặc điểm của đường đọc tệp; không suy rộng sang một ứng dụng vẫn dùng discovery qua API.
+If you keep `automountServiceAccountToken: false` in a sample with no other API features, reading and binding from the volume still does not require granting the application a Role to read ConfigMaps. That is a trait of the file-reading path; do not generalize it to an application still using API-based discovery.
 
-## 13. Chẩn đoán nhanh các lỗi thường gặp
+## 13. Quick triage for common errors
 
-| Dấu hiệu | Nguyên nhân nên xét | Hướng xử lý |
+| Symptom | Causes to consider | Resolution |
 | --- | --- | --- |
-| Pod chưa khởi động container | Nguồn hoặc khóa bắt buộc chưa có, lỗi chuẩn bị volume | Kiểm tra tham chiếu và sự kiện Pod |
-| Spring báo thiếu tệp cấu hình | Import khác đường mount hoặc tên tệp | Đối chiếu `mountPath`, `items.path` và đường import |
-| Tệp có dữ liệu nhưng thuộc tính không xuất hiện | Chọn sai `file:`/`configtree:` hoặc sai cấu trúc | Chọn bộ đọc theo hình thức dữ liệu |
-| Bean nhận giá trị khác tệp | Có nguồn cấu hình ghi đè | Kiểm tra giá trị hiệu lực và nguồn sở hữu |
-| Tệp không đổi sau khi ConfigMap đổi | Dùng `subPath`, nguồn bất biến hoặc chưa đến lúc đồng bộ | Kiểm tra kiểu mount và cơ chế cập nhật |
-| Tệp đã đổi nhưng ứng dụng vẫn dùng giá trị cũ | Chưa có đường nạp lại hoặc bean giữ trạng thái cũ | Rollout hoặc triển khai cơ chế cập nhật được hỗ trợ |
-| Log vẫn có lỗi Kubernetes API | Còn import API hoặc tính năng khác đang gọi API | Xác định thành phần gọi, tắt phần không cần hoặc cấp quyền đúng nhu cầu |
-| Không đọc được tệp do quyền hệ điều hành | Danh tính tiến trình và quyền tệp/thư mục không phù hợp | Kiểm tra quyền thực tế trong container |
+| Pod has not started container | Missing mandatory source or key, volume preparation error | Check references and Pod events |
+| Spring reports missing configuration file | Import differs from mount path or filename | Cross-check `mountPath`, `items.path`, and import path |
+| File has data, yet properties do not appear | Wrong choice of `file:`/`configtree:` or wrong structure | Choose the reader matching the data form |
+| Bean receives a different value from the file | Overriding configuration source present | Check effective values and owning source |
+| File does not change after ConfigMap changes | Using `subPath`, immutable source, or sync pending | Check mount style and update mechanism |
+| File changed, yet app still uses old values | No reload path or bean holds old state | Roll out or deploy a supported update mechanism |
+| Logs still show Kubernetes API errors | Remaining API import or another feature calling API | Identify calling component, disable unused parts, or grant needed permissions |
+| Cannot read file due to OS permissions | Process identity and file/directory permissions mismatch | Inspect actual permissions inside the container |
 
-Chọn volume khi giao diện tệp đáp ứng yêu cầu triển khai của bạn. Cấu hình đúng đường mount, dùng đúng bộ đọc, kiểm tra các thuộc tính bắt buộc và quyết định rõ cách áp dụng thay đổi. Với cách phân chia này, Spring Cloud Kubernetes chỉ cần đảm nhiệm những tính năng Kubernetes mà ứng dụng thực sự sử dụng.
+Choose volumes when a file interface meets your deployment requirements. Configure the right mount path, use the right reader, validate mandatory properties, and explicitly decide how changes are applied. With this separation, Spring Cloud Kubernetes only handles the Kubernetes features the application genuinely uses.

@@ -1,38 +1,38 @@
-# org.springframework.amqp.core.Message và MessageProperties
+# org.springframework.amqp.core.Message and MessageProperties
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring AMQP**, producer thường dùng **RabbitTemplate** gửi message qua exchange, broker định tuyến theo routing key và binding đến queue, còn consumer xử lý bằng **@RabbitListener**. Để xây dựng hệ thống bất đồng bộ đáng tin cậy, chúng ta cần hiểu chính xác **message mang dữ liệu gì**, **metadata nằm ở đâu**, **metadata nào được broker bổ sung lúc giao nhận** và **thành phần nào chịu trách nhiệm chuyển đổi payload**.
+In **Spring AMQP**, producers typically use **RabbitTemplate** to send messages through an exchange, the broker routes them according to routing keys and bindings to queues, and consumers process them using **@RabbitListener**. To build reliable asynchronous systems, we need to understand precisely **what data a message carries**, **where metadata lives**, **which metadata is added by the broker during delivery**, and **which component is responsible for payload conversion**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **org.springframework.amqp.core.Message**, **MessageProperties**, **org.springframework.messaging.Message** và message của RabbitMQ Java Client.
-2. Tạo message từ **byte[] body** và **MessageProperties**, đọc content type, encoding, headers, messageId, correlationId, deliveryMode.
-3. Phân biệt metadata do **producer cung cấp** với metadata Spring bổ sung khi **consumer nhận**.
-4. Dùng **RabbitTemplate.send**, **convertAndSend** và **@RabbitListener** để làm việc với message thô hoặc payload đã chuyển đổi.
-5. Thiết kế event envelope, kiểm soát lỗi giải mã, hỗ trợ retry, dead-letter và idempotency mà không nhầm header với bảo đảm giao nhận.
+1. Distinguish between **org.springframework.amqp.core.Message**, **MessageProperties**, **org.springframework.messaging.Message**, and RabbitMQ Java Client messages.
+2. Construct a message from **byte[] body** and **MessageProperties**, and read content type, encoding, headers, messageId, correlationId, and deliveryMode.
+3. Distinguish between metadata **provided by the producer** and metadata added by Spring when **received by the consumer**.
+4. Use **RabbitTemplate.send**, **convertAndSend**, and **@RabbitListener** to work with raw messages or converted payloads.
+5. Design an event envelope, handle decoding errors, and support retry, dead-lettering, and idempotency without confusing headers with delivery guarantees.
 
-## 1. Message trong Spring AMQP là gì?
+## 1. What is a Message in Spring AMQP?
 
-Hai lớp trung tâm của bài học nằm trong package **org.springframework.amqp.core**:
+The two central classes of this lesson reside in the **org.springframework.amqp.core** package:
 
 ~~~java
 org.springframework.amqp.core.Message
 org.springframework.amqp.core.MessageProperties
 ~~~
 
-**Message** biểu diễn một thông điệp AMQP có **hai phần chính**:
+**Message** represents an AMQP message with **two main parts**:
 
-- **body:** dữ liệu thô kiểu **byte[]**; có thể chứa văn bản UTF-8, JSON, dữ liệu nhị phân hoặc định dạng khác.
-- **messageProperties:** đối tượng **MessageProperties** lưu metadata của thông điệp như contentType, contentEncoding, messageId, correlationId, deliveryMode, headers và thông tin nhận message.
+- **body:** raw data of type **byte[]**; it can contain UTF-8 text, JSON, binary data, or another format.
+- **messageProperties:** a **MessageProperties** object storing message metadata such as contentType, contentEncoding, messageId, correlationId, deliveryMode, headers, and message delivery information.
 
-Spring AMQP cung cấp constructor cơ bản:
+Spring AMQP provides the basic constructor:
 
 ~~~java
 Message(byte[] body, MessageProperties messageProperties)
 ~~~
 
-Hình dung cấu trúc:
+Visualizing the structure:
 
 ~~~mermaid
 flowchart LR
@@ -47,22 +47,22 @@ flowchart LR
     Q --> L["@RabbitListener"]
 ~~~
 
-**Message không có generic type**: đây không phải **Message&lt;OrderCreated&gt;**. Body của AMQP Message luôn được biểu diễn ở dạng byte array, còn việc biến JSON thành Java object là trách nhiệm của **MessageConverter** hoặc code giải mã do ứng dụng viết.
+**Message does not have a generic type**: it is not **Message&lt;OrderCreated&gt;**. The body of an AMQP Message is always represented as a byte array, while turning JSON into a Java object is the responsibility of a **MessageConverter** or decoding code written by the application.
 
-### Phân biệt các lớp có tên tương tự
+### Distinguishing similarly named classes
 
-| Kiểu dữ liệu | Thuộc thư viện | Đặc điểm | Khi dùng |
+| Data type | Library | Characteristics | When to use |
 | --- | --- | --- | --- |
-| **org.springframework.amqp.core.Message** | Spring AMQP | Chứa **byte[]** và **MessageProperties** | Làm việc trực tiếp với RabbitTemplate.send hoặc listener cần message thô |
-| **org.springframework.amqp.core.MessageProperties** | Spring AMQP | Metadata cho một AMQP Message | Đọc/ghi content type, headers, định danh, trường giao nhận |
-| **org.springframework.messaging.Message&lt;T&gt;** | Spring Messaging | Payload kiểu **T** và MessageHeaders | @RabbitListener hoặc tầng abstraction đã chuyển đổi |
-| **com.rabbitmq.client.Delivery** | RabbitMQ Java Client | Envelope, properties và body của lần giao message | Dùng trực tiếp RabbitMQ Java Client thay vì wrapper Spring |
+| **org.springframework.amqp.core.Message** | Spring AMQP | Contains **byte[]** and **MessageProperties** | Working directly with RabbitTemplate.send or a listener that needs the raw message |
+| **org.springframework.amqp.core.MessageProperties** | Spring AMQP | Metadata for an AMQP Message | Reading/writing content type, headers, identifiers, delivery fields |
+| **org.springframework.messaging.Message&lt;T&gt;** | Spring Messaging | Payload of type **T** and MessageHeaders | @RabbitListener or a converted abstraction layer |
+| **com.rabbitmq.client.Delivery** | RabbitMQ Java Client | Envelope, properties, and body of a message delivery | Using RabbitMQ Java Client directly instead of the Spring wrapper |
 
-Không import nhầm **org.springframework.messaging.Message** khi muốn gọi **message.getBody()** kiểu byte array; kiểu Spring Messaging dùng **getPayload()**.
+Do not accidentally import **org.springframework.messaging.Message** when you want to call **message.getBody()** for a byte array; the Spring Messaging type uses **getPayload()**.
 
-## 2. Body là byte[]: content type không tự giải mã dữ liệu
+## 2. Body is byte[]: content type does not automatically decode data
 
-Một message JSON có thể chứa byte:
+A JSON message might contain bytes:
 
 ~~~json
 {
@@ -74,7 +74,7 @@ Một message JSON có thể chứa byte:
 }
 ~~~
 
-Ở tầng AMQP, JSON ở trên được mã hóa thành **byte[]**. **MessageProperties.contentType="application/json"** chỉ là thông tin mô tả cách hiểu body; RabbitMQ không tự parse JSON, kiểm tra schema hay biến nó thành Java object.
+At the AMQP layer, the JSON above is encoded into **byte[]**. **MessageProperties.contentType="application/json"** is only metadata describing how to interpret the body; RabbitMQ does not automatically parse JSON, validate the schema, or convert it into a Java object.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -98,53 +98,53 @@ System.out.println(decoded);
 System.out.println(message.getMessageProperties().getContentType());
 ~~~
 
-**Giữ contentType khớp dữ liệu thực**:
+**Keep contentType aligned with the actual data**:
 
-| Body | Content type điển hình | Lưu ý |
+| Body | Typical content type | Notes |
 | --- | --- | --- |
-| Văn bản thuần | **text/plain** | Cần thống nhất charset; UTF-8 là lựa chọn phổ biến |
-| JSON | **application/json** | Cần schema và parser/JSON converter phù hợp |
-| XML | **application/xml** | Cần converter/parser XML phù hợp |
-| Protobuf | **application/x-protobuf** hoặc loại đã thỏa thuận | Phải chia sẻ schema và version giữa producer/consumer |
-| Binary tùy ý | **application/octet-stream** | Không cố giải mã thành String |
+| Plain text | **text/plain** | Needs an agreed charset; UTF-8 is the common choice |
+| JSON | **application/json** | Needs a matching schema and JSON parser/converter |
+| XML | **application/xml** | Needs a matching XML converter/parser |
+| Protobuf | **application/x-protobuf** or an agreed type | Must share schema and version between producer/consumer |
+| Arbitrary binary | **application/octet-stream** | Do not attempt to decode as a String |
 
-**contentEncoding** (ví dụ **UTF-8**) mô tả encoding; nó không phải cờ tự động nén dữ liệu. Nếu body được nén gzip, hai bên phải thống nhất format, header nhận diện và xử lý giải nén/giới hạn kích thước.
+**contentEncoding** (for example **UTF-8**) describes the encoding; it is not a flag that automatically compresses data. If the body is gzip-compressed, both sides must agree on the format, identifying headers, and decompression/size-limit handling.
 
-**Không suy luận rằng body là JSON chỉ vì header nói vậy.** Consumer vẫn cần parse, validate, kiểm tra schemaVersion và xử lý dữ liệu không hợp lệ.
+**Do not assume the body is valid JSON just because the header says so.** The consumer still needs to parse, validate, check schemaVersion, and handle invalid data.
 
-## 3. MessageProperties gồm những nhóm metadata nào?
+## 3. What metadata groups does MessageProperties contain?
 
-**MessageProperties** tập hợp phần lớn metadata mà code Spring AMQP thao tác. Một số thuộc tính tương ứng với trường trong **AMQP BasicProperties**; những thuộc tính khác là thông tin được Spring điền khi nhận và dispatch message.
+**MessageProperties** gathers most of the metadata that Spring AMQP code manipulates. Some properties correspond to fields in **AMQP BasicProperties**; others are populated by Spring when receiving and dispatching a message.
 
-### 3.1. Nhóm mô tả payload và định danh
+### 3.1. Payload description and identification group
 
-| Thuộc tính / getter | Ý nghĩa | Ví dụ |
+| Property / getter | Meaning | Example |
 | --- | --- | --- |
-| **contentType / getContentType()** | MIME type của body | **application/json** |
-| **contentEncoding / getContentEncoding()** | Charset hoặc encoding theo hợp đồng | **UTF-8** |
-| **contentLength / getContentLength()** | Metadata độ dài, nếu có | **128** |
-| **messageId / getMessageId()** | ID do publisher/converter/ứng dụng gán | **event-1001** |
-| **correlationId / getCorrelationId()** | Liên kết message với request/workflow | **checkout-2026-1001** |
-| **type / getType()** | Chuỗi mô tả kiểu message theo hợp đồng | **order.created** |
-| **timestamp / getTimestamp()** | Thời điểm được publisher gán nếu có | **Date** |
-| **appId / getAppId()** | Dấu hiệu nguồn phát nếu được gán | **order-service** |
-| **replyTo / getReplyTo()** | Địa chỉ hồi đáp cho mô hình request/reply | Tên queue hoặc địa chỉ reply-to |
+| **contentType / getContentType()** | MIME type of the body | **application/json** |
+| **contentEncoding / getContentEncoding()** | Charset or encoding per contract | **UTF-8** |
+| **contentLength / getContentLength()** | Length metadata, if present | **128** |
+| **messageId / getMessageId()** | ID assigned by publisher/converter/application | **event-1001** |
+| **correlationId / getCorrelationId()** | Links the message to a request/workflow | **checkout-2026-1001** |
+| **type / getType()** | String describing message type per contract | **order.created** |
+| **timestamp / getTimestamp()** | Timestamp assigned by publisher if set | **Date** |
+| **appId / getAppId()** | Source application indicator if assigned | **order-service** |
+| **replyTo / getReplyTo()** | Reply address for request/reply patterns | Queue name or reply-to address |
 
-**messageId và correlationId không tự được RabbitMQ bảo đảm tính duy nhất.** Nếu ứng dụng cần idempotency, producer phải sinh **eventId ổn định** và consumer phải thực sự lưu/so sánh ID đã xử lý. CorrelationId dùng cho liên kết các bước của cùng một workflow; không mặc nhiên là khóa duy nhất của từng event.
+**messageId and correlationId are not automatically guaranteed to be unique by RabbitMQ.** If the application needs idempotency, the producer must generate a **stable eventId** and the consumer must actually persist/compare processed IDs. CorrelationId is used to link steps of the same workflow; it is not implicitly a unique key for each event.
 
-**contentLength không nên dùng thay cho message.getBody().length** khi xử lý body thực tế: nếu code tạo message thủ công, metadata độ dài có thể vắng hoặc không phản ánh dữ liệu đã thay đổi. Đo byte thực tế khi kiểm tra kích thước.
+**contentLength should not be used instead of message.getBody().length** when processing the actual body: if code constructs messages manually, length metadata may be absent or fail to reflect modified data. Measure the actual bytes when checking size.
 
-### 3.2. Nhóm điều khiển giao nhận
+### 3.2. Delivery control group
 
-| Thuộc tính | Ý nghĩa | Giới hạn cần biết |
+| Property | Meaning | Limitations to know |
 | --- | --- | --- |
-| **deliveryMode** | PERSISTENT hoặc NON_PERSISTENT | Chỉ đặt persistent không tự bảo đảm message tồn tại qua mọi sự cố |
-| **priority** | Độ ưu tiên message | Chỉ có ý nghĩa với loại queue và cấu hình hỗ trợ priority |
-| **expiration** | TTL riêng của message, biểu diễn bằng chuỗi mili-giây theo AMQP 0.9.1 | Không thay thế queue TTL hoặc retry policy |
-| **userId** | Thuộc tính AMQP user-id nếu được gửi | Broker có thể kiểm tra user-id theo ngữ cảnh; không coi là token xác thực nghiệp vụ |
-| **headers** | Bảng key/value tùy chọn | Không phải mọi kiểu Java object đều chuyển đổi an toàn sang AMQP field table |
+| **deliveryMode** | PERSISTENT or NON_PERSISTENT | Setting persistent alone does not guarantee a message survives every failure |
+| **priority** | Message priority | Only meaningful for queue types and configurations that support priority |
+| **expiration** | Per-message TTL, represented as a millisecond string per AMQP 0.9.1 | Does not replace queue TTL or a retry policy |
+| **userId** | AMQP user-id property if sent | The broker may verify user-id per connection context; do not treat it as a business auth token |
+| **headers** | Custom key/value table | Not every Java object type converts safely into an AMQP field table |
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -153,23 +153,23 @@ import org.springframework.amqp.core.MessageProperties;
 MessageProperties props = new MessageProperties();
 props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
 props.setPriority(5);
-props.setExpiration("60000"); // TTL per-message: 60.000 ms.
+props.setExpiration("60000"); // Per-message TTL: 60,000 ms.
 props.setMessageId("event-1001");
 props.setCorrelationId("checkout-2026-1001");
 props.setAppId("order-service");
 props.setType("order.created");
 ~~~
 
-**Các điều kiện phía broker vẫn quyết định kết quả**:
+**Broker-side conditions still determine the outcome**:
 
-- Message persistent cần queue/topology phù hợp, publisher confirms và chính sách broker để đạt độ tin cậy cần thiết.
-- Priority chỉ có tác dụng khi loại queue hỗ trợ và **x-max-priority** được cấu hình phù hợp (chẳng hạn classic priority queue); không đặt priority rồi mặc nhiên kỳ vọng mọi stream/quorum queue đổi thứ tự.
-- Per-message **expiration="60000"** không phải “đợi 60 giây rồi tự retry”. Khi hết hạn, message có thể bị loại hoặc dead-letter nếu queue có DLX và điều kiện áp dụng; thứ tự và thời điểm thực tế tùy chính sách queue.
-- Thay đổi metadata trên message đã publish **không thay đổi bản copy đang nằm trên RabbitMQ**; phải publish message mới nếu cần payload/properties mới.
+- Persistent messages require appropriate queue/topology setup, publisher confirms, and broker policies to achieve the needed durability.
+- Priority only takes effect when the queue type supports it and **x-max-priority** is configured appropriately (such as a classic priority queue); do not set priority and assume every stream/quorum queue reorders messages.
+- Per-message **expiration="60000"** does not mean “wait 60 seconds and automatically retry”. When expired, the message may be dropped or dead-lettered if the queue has a DLX and conditions apply; actual ordering and timing depend on queue policy.
+- Mutating metadata on an already-published message **does not alter the copy residing in RabbitMQ**; you must publish a new message if a new payload or properties are needed.
 
-### 3.3. Nhóm headers tùy biến
+### 3.3. Custom headers group
 
-**MessageProperties.getHeaders()** cung cấp Map chứa các header ngoài nhóm AMQP properties chuẩn.
+**MessageProperties.getHeaders()** provides a Map containing headers outside the standard AMQP properties group.
 
 ~~~java
 MessageProperties props = new MessageProperties();
@@ -181,43 +181,43 @@ String eventType = props.getHeader("eventType");
 Object schemaVersion = props.getHeaders().get("schemaVersion");
 ~~~
 
-Các trường trong headers phù hợp với dữ liệu nhỏ dùng để **định tuyến, tương thích schema, truy vết và hỗ trợ chính sách xử lý**. Không đưa toàn bộ object nghiệp vụ, token đăng nhập hoặc dữ liệu nhạy cảm vào headers.
+Fields in headers are suitable for small data used for **routing, schema compatibility, tracing, and processing policies**. Do not put entire business objects, login tokens, or sensitive data into headers.
 
-Phân biệt:
+Distinguish:
 
-- **props.setHeader("eventType", ...)** thêm header tùy biến vào AMQP message.
-- **props.setContentType(...)** thiết lập thuộc tính MIME chuẩn của message.
-- **rabbitTemplate.send(exchange, routingKey, message)** quyết định **đích publish**; routing key không tự lấy từ một custom header tên **routingKey**.
-- **headers exchange** mới có thể dùng headers để match theo binding; direct/topic exchange thường dựa trên routing key.
+- **props.setHeader("eventType", ...)** adds a custom header to the AMQP message.
+- **props.setContentType(...)** sets the standard MIME property of the message.
+- **rabbitTemplate.send(exchange, routingKey, message)** determines the **publish destination**; the routing key is not automatically taken from a custom header named **routingKey**.
+- Only a **headers exchange** can use headers to match via bindings; direct/topic exchanges normally rely on the routing key.
 
-Một số Spring converter thêm header phục vụ chuyển đổi type, ví dụ **__TypeId__** và các header liên quan. Chúng là **metadata của converter**, không phải sự thay thế cho trường **eventType** và **schemaVersion** trong hợp đồng nghiệp vụ.
+Some Spring converters add headers for type conversion, such as **__TypeId__** and related headers. These are **converter metadata**, not a substitute for **eventType** and **schemaVersion** fields in a business contract.
 
-## 4. Metadata nào xuất hiện khi consumer nhận message?
+## 4. What metadata appears when the consumer receives a message?
 
-AMQP có **envelope của lần giao message**, bao gồm exchange/routing key và delivery tag. Spring gộp các thông tin quan sát được khi giao nhận vào **MessageProperties** của message nhận được, bên cạnh properties do publisher gửi.
+AMQP has a **delivery envelope**, including the exchange/routing key and delivery tag. Spring merges the observed delivery details into the **MessageProperties** of the received message alongside properties sent by the publisher.
 
-| Getter khi nhận | Nó phản ánh gì? | Nên dùng để làm gì? |
+| Getter on receive | What does it reflect? | What should it be used for? |
 | --- | --- | --- |
-| **getReceivedExchange()** | Exchange nơi message đến trong lần giao nhận | Chẩn đoán định tuyến |
-| **getReceivedRoutingKey()** | Routing key mà broker cung cấp cho delivery | Chẩn đoán hoặc xử lý nhiều loại event |
-| **getConsumerQueue()** | Queue nơi consumer nhận message | Log và phân loại nguồn |
-| **getConsumerTag()** | Consumer tag của lần subscribe | Chẩn đoán listener/consumer |
-| **getDeliveryTag()** | Delivery tag của **channel nhận hiện tại** | Chỉ dùng cùng channel đó để ACK/NACK nếu manual ack |
-| **isRedelivered()** | Cờ broker cho biết delivery có được đánh dấu gửi lại | Quan sát; không phải bằng chứng đầy đủ về trùng nghiệp vụ |
-| **getReceivedDeliveryMode()** | Delivery mode được nhận từ wire | Phân biệt metadata inbound và thuộc tính dùng khi publish |
+| **getReceivedExchange()** | The exchange from which the message arrived in this delivery | Routing diagnostics |
+| **getReceivedRoutingKey()** | The routing key provided by the broker for the delivery | Diagnostics or handling multiple event types |
+| **getConsumerQueue()** | The queue from which the consumer received the message | Logging and source classification |
+| **getConsumerTag()** | Consumer tag of the subscription | Listener/consumer diagnostics |
+| **getDeliveryTag()** | Delivery tag of the **current receiving channel** | Only use on that same channel for ACK/NACK when using manual ack |
+| **isRedelivered()** | Broker flag indicating whether the delivery is marked as redelivered | Observation; not complete proof of business duplication |
+| **getReceivedDeliveryMode()** | Delivery mode received from the wire | Distinguishing inbound metadata from properties used when publishing |
 
-Những trường này thường **không được producer tự đặt** bằng cách gắn header tùy ý. Chúng mô tả **bối cảnh lần nhận**. Một message được dead-letter rồi đi qua exchange/queue khác có thể được giao dưới routing key và thông tin nhận khác lần trước.
+These fields are typically **not set by the producer** via arbitrary custom headers. They describe the **delivery context**. A message that has been dead-lettered and routed through another exchange/queue may be delivered under a different routing key and delivery info than before.
 
-### Vì sao deliveryTag không phải messageId?
+### Why is deliveryTag not a messageId?
 
-**deliveryTag** chỉ có ý nghĩa **trong phạm vi một AMQP channel**, dùng cùng Channel khi xác nhận. Nếu mất kết nối hoặc message được giao lại, deliveryTag có thể thay đổi. Không dùng deliveryTag làm eventId, idempotency key hoặc correlationId.
+**deliveryTag** is only meaningful **within the scope of a single AMQP channel**, used with that same Channel when acknowledging. If the connection drops or the message is redelivered, the deliveryTag can change. Do not use deliveryTag as an eventId, idempotency key, or correlationId.
 
-**redelivered=true** chỉ cho biết RabbitMQ gắn cờ message được giao lại. Trùng nghiệp vụ còn có thể xuất phát từ **producer publish lại cùng event**, retry hoặc outbox gửi lặp; khi đó redelivered có thể là false. Chống trùng phải dựa vào **định danh nghiệp vụ ổn định**.
+**redelivered=true** only tells you RabbitMQ flagged the message as redelivered. Business duplicates can also come from the **producer republishing the same event**, retries, or an outbox sending twice; in those cases redelivered can be false. Deduplication must rely on a **stable business identifier**.
 
-### Không trộn properties lúc publish với lúc nhận
+### Do not mix publish-time properties with receive-time properties
 
 ~~~text
-Producer tạo:
+Producer creates:
   body, contentType, contentEncoding, messageId,
   correlationId, deliveryMode, headers, ...
 
@@ -225,21 +225,21 @@ RabbitTemplate:
   basic.publish(exchange, routingKey, body + BasicProperties)
 
 RabbitMQ:
-  exchange định tuyến đến queue qua binding
+  exchange routes to queue via binding
 
-Consumer nhận:
-  body + properties từ publisher
+Consumer receives:
+  body + properties from publisher
   + receivedExchange + receivedRoutingKey
   + consumerQueue + consumerTag + deliveryTag + redelivered
 ~~~
 
-Chữ **routing key** trong lời gọi publish là tham số của phương thức **send**, còn **receivedRoutingKey** là thông tin về lần giao nhận. Không giả định mọi trường trong MessageProperties đều là thuộc tính được gửi nguyên vẹn từ producer.
+The **routing key** in the publish call is an argument to the **send** method, whereas **receivedRoutingKey** is information about the delivery. Do not assume every field in MessageProperties is a property sent intact by the producer.
 
-## 5. Ví dụ Spring AMQP: khai báo topology và gửi Message thủ công
+## 5. Spring AMQP Example: declaring topology and manually sending a Message
 
-Ví dụ này dùng **Spring Boot 3.x** và **spring-boot-starter-amqp**. Với các nhánh Spring Boot khác, kiểm tra dependency/starter tương ứng; logic lớp **Message** và **MessageProperties** vẫn là trọng tâm.
+This example uses **Spring Boot 3.x** and **spring-boot-starter-amqp**. For other Spring Boot branches, check the corresponding dependency/starter; the logic of **Message** and **MessageProperties** remains the core focus.
 
-### 5.1. Dependency và topology
+### 5.1. Dependency and topology
 
 ~~~xml
 <dependency>
@@ -279,9 +279,9 @@ public class OrderAmqpTopology {
 }
 ~~~
 
-Queue này nhận **order.created**, **order.paid** và các routing key có hai thành phần tương tự. Binding **order.*** không tự khớp chuỗi nhiều cấp như **order.payment.completed**; cần dùng binding khác hoặc **order.#** nếu muốn khớp nhiều cấp. Để chạy, broker phải có RabbitMQ AMQP 0.9.1, tài khoản kết nối hợp lệ và **RabbitAdmin**/provisioning khai báo topology.
+This queue receives **order.created**, **order.paid**, and similar two-segment routing keys. The binding **order.*** does not automatically match multi-level strings like **order.payment.completed**; use a different binding or **order.#** if multi-level matching is desired. To run, the broker must support RabbitMQ AMQP 0.9.1 with valid connection credentials and **RabbitAdmin**/provisioning to declare the topology.
 
-### 5.2. Producer chủ động tạo cả body và MessageProperties
+### 5.2. Producer explicitly building both body and MessageProperties
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -330,13 +330,13 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Trong ví dụ minh họa này, **orderId** nên được validate/serialize bằng JSON library ở ứng dụng thực, thay vì ghép chuỗi JSON; đoạn code chỉ nhằm cho thấy **new Message(body, props)**. Dữ liệu orderId chứa dấu nháy kép hay ký tự đặc biệt sẽ cần JSON serialization đúng chuẩn.
+In this illustrative example, **orderId** should be validated/serialized using a JSON library in a real application rather than concatenating JSON strings; the snippet is only meant to show **new Message(body, props)**. OrderId values containing double quotes or special characters will require proper JSON serialization.
 
-**RabbitTemplate.send** nhận **Message đã được tạo sẵn**; nó không cần suy đoán payload Java cần chuyển thành byte như thế nào. Bên gửi có toàn quyền đặt contentType, messageId và headers trong phạm vi AMQP cho phép.
+**RabbitTemplate.send** accepts a **pre-built Message**; it does not need to guess how a Java payload should be converted into bytes. The sender has full control to set contentType, messageId, and headers within AMQP limits.
 
-**Không đồng nhất việc send() trả về với thành công end-to-end.** Để producer biết broker đã nhận publish cần **publisher confirms**, và để phát hiện message không route tới queue cần **mandatory + returns** hoặc cơ chế tương ứng. Queue durable và message persistent cũng không thể tự thay thế thiết kế retry/outbox.
+**Do not equate send() returning with end-to-end success.** For the producer to know the broker accepted the publish, **publisher confirms** are required, and to detect unroutable messages that did not reach a queue, **mandatory + returns** or an equivalent mechanism is needed. Durable queues and persistent messages alone also cannot replace retry/outbox design.
 
-### 5.3. Consumer đọc Message thô
+### 5.3. Consumer reading raw Message
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -365,30 +365,30 @@ public class AuditOrderListener {
                 props.getReceivedRoutingKey(),
                 props.getConsumerQueue());
 
-        // Thực tế: parse JSON, kiểm tra schema và ghi audit vào DB
-        // với cơ chế idempotency theo eventId.
+        // In production: parse JSON, validate schema, and write audit to DB
+        // with an idempotency mechanism keyed by eventId.
         log.debug("Payload size={} bytes", message.getBody().length);
     }
 }
 ~~~
 
-Ở đây listener nhận **org.springframework.amqp.core.Message** để có cả body và properties. Nếu chỉ cần nội dung nghiệp vụ dạng DTO, hãy dùng **MessageConverter** rồi nhận payload đã giải mã thay vì mọi listener tự parse byte[].
+Here the listener receives **org.springframework.amqp.core.Message** to access both the body and properties. If you only need business content as a DTO, use a **MessageConverter** and receive the decoded payload instead of having every listener parse byte[] manually.
 
-**Không log nguyên body khi có dữ liệu nhạy cảm.** Ví dụ chỉ log ID, type, routing key và kích thước. Khi phải lưu raw message để chẩn đoán, cần giới hạn truy cập, thời gian lưu và cơ chế che dữ liệu nhạy cảm.
+**Do not log the entire body when it contains sensitive data.** For example, log only the ID, type, routing key, and size. When raw messages must be persisted for diagnostics, restrict access, limit retention, and mask sensitive fields.
 
-## 6. send() và convertAndSend() khác nhau thế nào?
+## 6. How do send() and convertAndSend() differ?
 
-Hai API của **RabbitTemplate** dùng cùng hạ tầng AMQP nhưng chia trách nhiệm khác nhau:
+These two **RabbitTemplate** APIs share the same AMQP infrastructure but divide responsibilities differently:
 
-| API | Đầu vào | Ai tạo byte[] và MessageProperties? | Phù hợp |
+| API | Input | Who creates byte[] and MessageProperties? | Best suited for |
 | --- | --- | --- | --- |
-| **send(exchange, key, Message)** | AMQP Message thô | **Ứng dụng tự tạo** | Cần kiểm soát chính xác payload và metadata |
-| **convertAndSend(exchange, key, Object)** | Đối tượng Java | **MessageConverter** | Payload đơn giản hoặc DTO với converter phù hợp |
-| **convertAndSend(..., MessagePostProcessor)** | Đối tượng Java + callback chỉnh Message | Converter tạo Message, post-processor điều chỉnh trước publish | Muốn thêm headers/messageId sau khi convert |
-| **receive(queueName)** | Tên queue | Trả về **AMQP Message thô** | Đọc body và metadata từ queue |
-| **receiveAndConvert(queueName)** | Tên queue | **MessageConverter** chuyển Message thành Java object | Cần dữ liệu đã được giải mã |
+| **send(exchange, key, Message)** | Raw AMQP Message | **Application builds it directly** | Needing exact control over payload and metadata |
+| **convertAndSend(exchange, key, Object)** | Java object | **MessageConverter** | Simple payloads or DTOs with a suitable converter |
+| **convertAndSend(..., MessagePostProcessor)** | Java object + Message-editing callback | Converter builds Message, post-processor adjusts before publish | Adding headers/messageId after conversion |
+| **receive(queueName)** | Queue name | Returns **raw AMQP Message** | Reading body and metadata from a queue |
+| **receiveAndConvert(queueName)** | Queue name | **MessageConverter** turns Message into Java object | Needing already-decoded data |
 
-### 6.1. MessagePostProcessor để thêm metadata
+### 6.1. MessagePostProcessor for adding metadata
 
 ~~~java
 import java.util.UUID;
@@ -411,13 +411,13 @@ rabbitTemplate.convertAndSend(
         });
 ~~~
 
-Với **SimpleMessageConverter** mặc định, đầu vào String thường được mã hóa theo charset đã cấu hình và được gắn content type dạng text, nên listener nhận **String** có thể hoạt động trực tiếp.
+With the default **SimpleMessageConverter**, a String input is typically encoded using the configured charset and tagged with a text content type, so a listener expecting **String** can work directly.
 
-**MessagePostProcessor** có thể sửa Message do converter tạo, nhưng không biến JSON string thành Java DTO và cũng không chứng minh message đã được gửi thành công. Nếu muốn đổi kiểu body cần thực sự convert lại dữ liệu.
+**MessagePostProcessor** can modify the Message produced by the converter, but it does not turn a JSON string into a Java DTO and does not prove the message was sent successfully. If you need to change the body format, the data must actually be re-converted.
 
-### 6.2. MessageConverter và lựa chọn format
+### 6.2. MessageConverter and format choices
 
-Spring AMQP có interface:
+Spring AMQP defines the interface:
 
 ~~~java
 public interface MessageConverter {
@@ -426,21 +426,21 @@ public interface MessageConverter {
 }
 ~~~
 
-**SimpleMessageConverter** là converter thường được RabbitTemplate dùng mặc định nếu không cấu hình loại khác:
+**SimpleMessageConverter** is the converter RabbitTemplate uses by default when no other converter is configured:
 
-- **String:** chuyển sang byte array, đặt content type phù hợp với text.
-- **byte[]:** giữ dạng binary.
-- **Serializable:** có hỗ trợ Java serialization theo chính sách an toàn được cấu hình, nhưng không nên chọn Java native serialization làm hợp đồng liên dịch vụ.
-- Khi nhận, converter dựa vào content type và encoding để quyết định trả **String**, **byte[]** hoặc object khác.
+- **String:** converts to a byte array, setting a text-appropriate content type.
+- **byte[]:** kept as binary.
+- **Serializable:** supports Java serialization subject to configured security policies, though Java native serialization should not be chosen as an inter-service contract.
+- On receive, the converter inspects content type and encoding to decide whether to return **String**, **byte[]**, or another object.
 
-Với hệ thống nhiều service, **JSON converter** thường phù hợp hơn cho DTO và schema độc lập với implementation Java. Tên converter phụ thuộc nhánh Spring AMQP:
+For multi-service systems, a **JSON converter** is usually better suited for DTOs and schemas independent of Java implementation details. The converter name depends on the Spring AMQP branch:
 
-| Nhánh thư viện | JSON converter thường dùng | Ghi chú |
+| Library branch | Commonly used JSON converter | Notes |
 | --- | --- | --- |
-| **Spring AMQP 3.x** | **Jackson2JsonMessageConverter** | Dựa trên Jackson 2 |
-| **Spring AMQP 4.x** | **JacksonJsonMessageConverter** | Dựa trên Jackson 3; kiểm tra cấu hình và API đúng nhánh |
+| **Spring AMQP 3.x** | **Jackson2JsonMessageConverter** | Based on Jackson 2 |
+| **Spring AMQP 4.x** | **JacksonJsonMessageConverter** | Based on Jackson 3; verify configuration and APIs for the branch |
 
-Ví dụ cấu hình minh họa với **Spring AMQP 3.x**:
+Illustrative configuration example for **Spring AMQP 3.x**:
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -457,22 +457,22 @@ class JsonMessageConfig {
 }
 ~~~
 
-Khi dùng JSON converter, đảm bảo producer và consumer thống nhất converter, expected payload type, Content-Type, các class/record có thể giải mã và quy tắc evolution của schema. Với **@RabbitListener** nhận DTO, converter của listener container cũng phải đúng; một bean converter ở context **không bảo đảm mọi custom listener factory tự dùng đúng converter** nếu factory được tạo thủ công. Nên kiểm tra cấu hình của RabbitTemplate và RabbitListenerContainerFactory.
+When using a JSON converter, ensure producer and consumer agree on the converter, expected payload type, Content-Type, deserializable classes/records, and schema evolution rules. For **@RabbitListener** methods receiving DTOs, the listener container's converter must also match; having a converter bean in the context **does not guarantee every custom listener factory automatically uses it** if the factory is created manually. Verify the configuration of both RabbitTemplate and RabbitListenerContainerFactory.
 
-### 6.3. Vì sao chỉ đổi contentType chưa đủ?
+### 6.3. Why just changing contentType is not enough
 
-Giả sử producer gọi **convertAndSend(String json)** với SimpleMessageConverter rồi dùng post-processor đổi **contentType** thành **application/json**. Body vẫn là **byte[] chứa JSON text**. Phía nhận với SimpleMessageConverter, contentType không phải text có thể khiến payload sau conversion là **byte[]**, nên listener khai báo **String** có thể không xử lý như mong muốn.
+Suppose a producer calls **convertAndSend(String json)** with SimpleMessageConverter and then uses a post-processor to change **contentType** to **application/json**. The body is still **byte[] containing JSON text**. On the receiving side with SimpleMessageConverter, a non-text contentType can cause the converted payload to be **byte[]**, so a listener declaring **String** may not behave as expected.
 
-Vì vậy cần chọn một trong hai đường rõ ràng:
+Therefore, choose one of two clear paths:
 
-1. **Raw message:** tạo body JSON bằng serializer, đặt application/json, listener nhận **Message** và parse có kiểm soát.
-2. **Typed message:** dùng JSON MessageConverter ở cả hai phía và listener nhận DTO đúng contract.
+1. **Raw message:** build the JSON body with a serializer, set application/json, have the listener receive **Message**, and parse in a controlled way.
+2. **Typed message:** use a JSON MessageConverter on both sides and have the listener receive a DTO matching the contract.
 
-Không được coi **contentType** là thao tác biến đổi dữ liệu.
+Never treat **contentType** as a data transformation operation.
 
-## 7. @RabbitListener có thể nhận những gì từ Message?
+## 7. What can @RabbitListener receive from a Message?
 
-Một method **@RabbitListener** có thể nhận **Message**, **MessageProperties**, **com.rabbitmq.client.Channel**, **@Header**, **@Headers** hoặc payload đã được converter giải mã.
+A **@RabbitListener** method can receive **Message**, **MessageProperties**, **com.rabbitmq.client.Channel**, **@Header**, **@Headers**, or the payload decoded by a converter.
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -495,27 +495,27 @@ public class OrderHeaderListener {
 }
 ~~~
 
-Trong một ứng dụng, chọn **một listener chính** để thực hiện tác động nghiệp vụ trên queue đó. Nếu đồng thời bật **AuditOrderListener** ở mục 5.3 và **OrderHeaderListener** ở đây trên cùng queue, chúng trở thành **competing consumers**: mỗi message được giao cho một consumer, không mặc nhiên cho cả hai. Dùng queue khác nếu mỗi chức năng phải nhận một bản sao sự kiện.
+Within an application, choose **one primary listener** to perform business side effects on that queue. If both **AuditOrderListener** from section 5.3 and **OrderHeaderListener** here are enabled simultaneously on the same queue, they become **competing consumers**: each message is delivered to one consumer, not both by default. Use separate queues if each function must receive its own copy of the event.
 
-Để nhận **@Header**, phải chắc chắn header tồn tại hoặc khai báo tùy chọn mặc định/required=false khi hệ thống có nhiều phiên bản producer. Ví dụ **@Header("eventType")** sẽ không tự sinh giá trị eventType từ routing key.
+To receive **@Header**, ensure the header is present or declare a default value / required=false when the system has multiple producer versions. For example, **@Header("eventType")** will not automatically derive an eventType value from the routing key.
 
-**org.springframework.messaging.Message&lt;T&gt;** là abstraction khác, có thể được Spring AMQP dựng sau conversion; trong trường hợp đó dùng **getPayload()** và **getHeaders()** theo Spring Messaging. Không trộn hai kiểu trong cùng một ví dụ mà không nêu rõ.
+**org.springframework.messaging.Message&lt;T&gt;** is a different abstraction that Spring AMQP can construct after conversion; in that case use **getPayload()** and **getHeaders()** per Spring Messaging. Do not mix the two types in the same example without explicitly stating so.
 
-## 8. MessageProperties trong ACK/NACK và redelivery
+## 8. MessageProperties in ACK/NACK and redelivery
 
-Để hiểu vòng đời message, hãy phân biệt ba lớp xác nhận:
+To understand the message lifecycle, distinguish three layers of acknowledgement:
 
-| Hoạt động | Ai xác nhận cho ai? | Metadata liên quan |
+| Operation | Who acknowledges whom? | Related metadata |
 | --- | --- | --- |
-| **Publisher confirm** | Broker phản hồi publisher | Channel publish/confirm sequence, callback của producer |
-| **Consumer ACK/NACK** | Consumer phản hồi broker về một delivery | **deliveryTag trên channel nhận** |
-| **Hoàn tất nghiệp vụ** | Ứng dụng xác nhận đã commit tác động ở DB/hệ thống ngoài | **eventId**, trạng thái transaction, idempotency record |
+| **Publisher confirm** | Broker acknowledges publisher | Publish channel/confirm sequence, producer callback |
+| **Consumer ACK/NACK** | Consumer acknowledges broker for a delivery | **deliveryTag on the receiving channel** |
+| **Business completion** | Application confirms DB/external side effects committed | **eventId**, transaction state, idempotency record |
 
-**MessageProperties.getDeliveryTag()** chỉ hữu ích khi callback đang xử lý message nhận qua channel. Không dùng deliveryTag của lần nhận cũ để ACK trên connection/channel mới.
+**MessageProperties.getDeliveryTag()** is only useful while the callback is processing the message received on that channel. Do not use a deliveryTag from an earlier delivery to ACK on a new connection/channel.
 
-### Ví dụ manual acknowledgement
+### Manual acknowledgement example
 
-Nếu listener factory được cấu hình **AcknowledgeMode.MANUAL**, listener có thể tự ACK khi nghiệp vụ đã xử lý:
+If the listener factory is configured with **AcknowledgeMode.MANUAL**, the listener can explicitly ACK once business logic has been processed:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -538,36 +538,36 @@ public class ManualAckAuditListener {
             processAndCommitAudit(message);
             channel.basicAck(tag, false);
         } catch (RuntimeException ex) {
-            // Không requeue vô hạn. Cần cấu hình DLX/quy trình lỗi.
+            // Do not requeue infinitely. Configure DLX/error handling flow.
             channel.basicNack(tag, false, false);
         }
     }
 
     private void processAndCommitAudit(Message message) {
-        // Thay bằng kiểm tra schema + ghi DB có idempotency.
+        // Replace with schema validation + DB write with idempotency.
     }
 }
 ~~~
 
-**Đây là ví dụ minh họa manual ack, không được bật song song với các listener ví dụ khác trên cùng queue nếu muốn quan sát một xử lý duy nhất.** Phải thực sự cấu hình bean **manualAckFactory** ở chế độ MANUAL trước khi chạy. **basicNack(tag, false, false)** báo broker không requeue; message chỉ được dead-letter nếu queue có DLX và điều kiện phù hợp, nếu không có thể bị loại. Với lỗi tạm thời, thiết kế retry/backoff riêng; đừng chọn requeue vô hạn gây vòng lặp nóng.
+**This is an illustrative manual ack example and must not be enabled alongside other example listeners on the same queue if you want to observe a single handler.** You must actually configure the **manualAckFactory** bean in MANUAL mode before running. **basicNack(tag, false, false)** tells the broker not to requeue; the message is only dead-lettered if the queue has a DLX and matching conditions, otherwise it may be dropped. For transient errors, design dedicated retry/backoff; avoid infinite requeue loops that spin rapidly.
 
-Trong **AcknowledgeMode.AUTO** của Spring listener container, thường không cần code tự gọi basicAck: container ACK khi handler hoàn tất thành công; khi handler ném exception, cách reject/requeue phụ thuộc error handling. **AUTO không phải broker ACK trước khi code nghiệp vụ chạy**.
+In Spring listener container's **AcknowledgeMode.AUTO**, application code usually does not call basicAck itself: the container ACKs when the handler completes successfully; when the handler throws an exception, reject/requeue behavior depends on error handling. **AUTO does not mean the broker ACKs before business code runs**.
 
-### redelivered không đủ để chống trùng
+### redelivered is not enough for deduplication
 
 ~~~text
-T0: Consumer nhận event E, deliveryTag = 15
-T1: Consumer ghi DB thành công
-T2: Connection mất trước khi broker nhận ACK
-T3: Broker giao lại E, deliveryTag mới có thể = 1 trên channel mới
-T4: Consumer phải nhận ra eventId của E đã xử lý
+T0: Consumer receives event E, deliveryTag = 15
+T1: Consumer writes to DB successfully
+T2: Connection drops before broker receives ACK
+T3: Broker redelivers E, new deliveryTag may be = 1 on a new channel
+T4: Consumer must recognize that E's eventId was already processed
 ~~~
 
-Message bị giao lại có thể mang cờ **redelivered**, nhưng publisher cũng có thể publish cùng event hai lần với cờ này false. **Idempotency phải dựa trên eventId nghiệp vụ**, không dựa duy nhất vào redelivered hay deliveryTag.
+A redelivered message may carry the **redelivered** flag, but a publisher might also publish the same event twice with this flag set to false. **Idempotency must be based on the business eventId**, not solely on redelivered or deliveryTag.
 
-## 9. Thiết kế hợp đồng thông điệp có thể tiến hóa
+## 9. Designing an evolvable message contract
 
-Trong hệ thống nhiều service, cấu trúc dữ liệu phải ổn định theo thời gian và có quy tắc nâng cấp version. Ví dụ payload:
+In multi-service systems, data structures must remain stable over time and have clear versioning rules. Example payload:
 
 ~~~json
 {
@@ -585,7 +585,7 @@ Trong hệ thống nhiều service, cấu trúc dữ liệu phải ổn định 
 }
 ~~~
 
-Có thể song song gắn metadata:
+Metadata can be attached alongside it:
 
 ~~~text
 contentType:   application/json
@@ -598,121 +598,121 @@ headers:
   schemaVersion: 2
 ~~~
 
-Một số thông tin xuất hiện cả trong body và metadata là **có chủ đích**: header giúp định tuyến/quan sát nhanh, body giữ **hợp đồng nghiệp vụ tự chứa** cho lưu trữ, replay hoặc chuyển broker. Tuy vậy, việc lặp lại thông tin phải nhất quán; nếu **schemaVersion trong header khác body**, consumer cần chính sách từ chối hoặc phát hiện sai lệch.
+Having certain fields appear in both the body and metadata is **intentional**: headers enable fast routing and observability, while the body keeps a **self-contained business contract** for storage, replay, or broker migration. However, duplicated values must stay consistent; if **schemaVersion in the header differs from the body**, the consumer needs a policy to reject or detect the mismatch.
 
-| Trường | Đặt ở đâu? | Lý do |
+| Field | Where to place it? | Reason |
 | --- | --- | --- |
-| **eventId** | Trong body; có thể gắn messageId tương ứng | Là khóa idempotency bền vững khi republish |
-| **eventType** | Trong body; có thể lặp ở header/type | Cho phép dispatch và quan sát |
-| **schemaVersion** | Trong body; có thể lặp ở header | Xử lý tương thích định dạng |
-| **occurredAt** | Trong body | Thời điểm nghiệp vụ xảy ra; khác lúc broker nhận |
-| **aggregateVersion** | Trong body nếu nghiệp vụ cần thứ tự | Kiểm tra event đến muộn hoặc sai thứ tự |
-| **correlationId** | Property/header và log/tracing | Nối nhiều bước của một workflow |
-| **deliveryTag** | Chỉ có trong metadata của lần nhận | ACK/NACK; không đưa vào event envelope |
+| **eventId** | In the body; can also be set as messageId | Durable idempotency key across republishes |
+| **eventType** | In the body; can repeat in header/type | Enables dispatching and observability |
+| **schemaVersion** | In the body; can repeat in header | Handles format compatibility |
+| **occurredAt** | In the body | Business occurrence time; differs from broker receive time |
+| **aggregateVersion** | In the body if business logic needs ordering | Detects late or out-of-order events |
+| **correlationId** | Property/header and logs/tracing | Links multiple steps of a workflow |
+| **deliveryTag** | Only in receive-time metadata | ACK/NACK; never include in the event envelope |
 
-### Quy tắc tiến hóa schema
+### Schema evolution rules
 
-1. **Phân biệt trường bắt buộc và tùy chọn.** Đặt default rõ ràng cho consumer cũ khi thêm trường mới.
-2. **Không tự ý đổi ý nghĩa của trường cũ.** Nếu đơn vị đổi từ đồng sang xu hoặc tên trạng thái khác nghĩa, cần version schema và bước migration.
-3. **Consumer phải xử lý schema không hỗ trợ.** Log định danh, đưa vào luồng lỗi có kiểm soát và cảnh báo; không retry vô hạn.
-4. **Không phụ thuộc vào tên Java class trong message xuyên dịch vụ.** Dùng eventType/schemaVersion theo hợp đồng đa ngôn ngữ, tránh ràng buộc với header **__TypeId__** của converter.
-5. **Kiểm soát kích thước body/headers.** Message quá lớn làm tăng sử dụng bộ nhớ, network và nguy cơ trễ/timeout ở listener.
+1. **Distinguish required and optional fields.** Define clear defaults for older consumers when adding new fields.
+2. **Never silently change the meaning of an existing field.** If units change from dollars to cents or status names change meaning, bump the schema version and plan a migration step.
+3. **Consumers must handle unsupported schemas.** Log the identifier, route to a controlled error flow, and alert; do not retry indefinitely.
+4. **Do not depend on Java class names in cross-service messages.** Use eventType/schemaVersion under a language-agnostic contract, avoiding coupling to converter **__TypeId__** headers.
+5. **Control body and header sizes.** Overly large messages increase memory usage, network traffic, and the risk of listener latency or timeouts.
 
-## 10. Headers khi retry, dead-letter và quan sát
+## 10. Headers during retry, dead-lettering, and observability
 
-Khi một message bị reject/nack hoặc hết hạn trong queue được cấu hình dead-letter phù hợp, RabbitMQ có thể gửi message tới **dead-letter exchange (DLX)**. Lần giao nhận sau có thể kèm metadata/header về lịch sử chết, thường được quan sát qua **x-death**.
+When a message is rejected/nacked or expires in a queue configured with a proper dead-letter setup, RabbitMQ can forward the message to a **dead-letter exchange (DLX)**. Subsequent deliveries may carry metadata/headers about the dead-letter history, commonly observed via **x-death**.
 
-| Thông tin | Mục đích | Điều không nên suy luận |
+| Information | Purpose | What not to infer |
 | --- | --- | --- |
-| **x-death** | Ghi lịch sử dead-letter theo nhóm lý do/queue | Không phải luôn có, không phải cơ chế tính retry duy nhất |
-| **receivedExchange/receivedRoutingKey** | Cho biết delivery hiện tại đến từ đâu | Không nhất thiết là exchange/routing ban đầu nếu đã DLX |
-| **eventId/messageId** | Truy vết và chống trùng | RabbitMQ không tự bảo đảm ID được publisher gán |
-| **correlationId** | Nối luồng xử lý giữa các service | Không tự báo transaction thành công |
-| **redelivered** | Phát hiện dấu hiệu broker giao lại | Không bao quát publisher gửi trùng |
+| **x-death** | Records dead-letter history grouped by reason/queue | Not always present, not the sole retry-counting mechanism |
+| **receivedExchange/receivedRoutingKey** | Shows where the current delivery came from | Not necessarily the original exchange/routing key after DLX |
+| **eventId/messageId** | Tracing and deduplication | RabbitMQ does not automatically guarantee publisher-assigned IDs |
+| **correlationId** | Links processing flows across services | Does not by itself indicate transaction success |
+| **redelivered** | Detects broker redelivery signals | Does not cover duplicate publishes by the producer |
 
-**Không dựa vào việc tăng một header retryCount là đủ để có retry có giới hạn.** Header chỉ ghi thông tin; cần thành phần **đọc, cập nhật và thực thi** chính sách retry, backoff, số lần tối đa, kênh lỗi và giám sát. Nếu lỗi không thể phục hồi (invalid JSON, schema chưa hỗ trợ), nên cách ly message thay vì thử lại vô hạn.
+**Do not assume incrementing a retryCount header alone gives you bounded retries.** A header only stores data; you need a component that **reads, updates, and enforces** the retry policy, backoff, max attempts, error channel, and monitoring. For unrecoverable errors (invalid JSON, unsupported schema), quarantine the message rather than retrying forever.
 
-### Quan sát message trong môi trường thật
+### Observing messages in production
 
-Khi log hoặc trace:
+When logging or tracing:
 
-- Ghi **eventId, eventType, schemaVersion, correlationId**, tên queue và routing key khi phù hợp.
-- Ghi thời gian xử lý, kết quả ACK/NACK, số lần retry, DLQ và trạng thái transaction nghiệp vụ.
-- Không log toàn bộ body nếu có thông tin khách hàng, token, số tài khoản hoặc nội dung nhạy cảm.
-- Không tin dữ liệu trong header/body là đã được xác thực chỉ vì đến từ RabbitMQ; kiểm soát quyền publisher, vhost, TLS và validate payload.
+- Record **eventId, eventType, schemaVersion, correlationId**, queue name, and routing key where appropriate.
+- Record processing duration, ACK/NACK outcome, retry count, DLQ routing, and business transaction status.
+- Do not log the full body if it contains customer details, tokens, account numbers, or sensitive content.
+- Do not trust data in headers/body as authenticated simply because it came from RabbitMQ; enforce publisher permissions, vhosts, TLS, and payload validation.
 
-**MessageProperties có thể thay đổi trong bộ nhớ Java**, nhưng việc log/chỉnh object nhận được không thay đổi bản tin đã lưu trên broker. Muốn phát một phiên bản message mới cần publish lại với body/properties mong muốn và chiến lược idempotency đúng.
+**MessageProperties can be mutated in Java memory**, but logging or editing the received object does not alter the message stored on the broker. To emit a new version of a message, republish it with the desired body/properties and a proper idempotency strategy.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 | --- | --- | --- |
-| Listener nhận **byte[]** thay vì String | Content type không tương thích với SimpleMessageConverter | Đồng bộ contentType/encoding và converter; hoặc nhận raw Message rồi parse |
-| **MessageConversionException** | Body không đúng format/schema hoặc converter không khớp | Validate JSON, cấu hình converter, xử lý lỗi có giới hạn |
-| **@Header("eventType")** thiếu giá trị | Producer không gửi custom header | Thống nhất contract hoặc khai báo header không bắt buộc |
-| Không lấy được routing key bằng **getHeader("routingKey")** | Routing key là tham số publish/delivery envelope | Dùng **getReceivedRoutingKey()** trên message nhận |
-| JSON lỗi khi orderId có dấu nháy kép | Ghép chuỗi JSON thủ công | Dùng JSON serializer, validate |
-| messageId luôn null | Producer không gán | Sinh **eventId** ổn định rồi gán **messageId** nếu cần |
-| Dùng deliveryTag làm khóa chống trùng | DeliveryTag chỉ có ý nghĩa trong một channel | Dùng eventId và dữ liệu idempotency |
-| Message persistent nhưng vẫn mất | Chưa có queue/topology/publisher confirm phù hợp hoặc sự cố vượt chính sách độ bền | Dùng queue durable, confirms, returns, retry/outbox |
-| NACK không đưa được message vào DLQ | Queue chưa cấu hình DLX/binding tương ứng | Kiểm tra topology dead-letter và reject/requeue semantics |
-| Xử lý event bị lặp sau sự cố | ACK chưa đến broker hoặc producer publish lại | Idempotent consumer, outbox và kiểm tra eventId |
+| Listener receives **byte[]** instead of String | Content type incompatible with SimpleMessageConverter | Align contentType/encoding and converter; or receive raw Message and parse |
+| **MessageConversionException** | Body does not match format/schema or converter mismatch | Validate JSON, configure converter, handle errors with bounded retries |
+| **@Header("eventType")** is missing | Producer did not send the custom header | Standardize the contract or mark the header as optional |
+| Cannot get routing key via **getHeader("routingKey")** | Routing key is a publish parameter / delivery envelope field | Use **getReceivedRoutingKey()** on the received message |
+| Broken JSON when orderId contains quotes | Manual JSON string concatenation | Use a JSON serializer and validate |
+| messageId is always null | Producer did not set it | Generate a stable **eventId** and assign **messageId** if needed |
+| Using deliveryTag as deduplication key | DeliveryTag is only valid within one channel | Use eventId and idempotency storage |
+| Message is persistent yet still lost | Missing durable queue/topology/publisher confirms or failure exceeds durability policy | Use durable queues, confirms, returns, retry/outbox |
+| NACK does not route message to DLQ | Queue lacks matching DLX/binding configuration | Check dead-letter topology and reject/requeue semantics |
+| Event processed twice after a crash | ACK did not reach broker or producer republished | Idempotent consumer, outbox, and eventId checks |
 
-### Quy trình chẩn đoán ngắn
+### Short diagnostic checklist
 
-1. Xác định đang làm việc với **AMQP Message thô** hay **Spring Messaging Message đã convert**.
-2. Xem **body bytes**, **contentType**, **contentEncoding** và **MessageConverter** đang áp dụng.
-3. Kiểm tra các trường **messageId, correlationId, headers** producer thực sự gán.
-4. Ở consumer, kiểm tra **receivedRoutingKey, consumerQueue, deliveryTag** thay vì suy luận từ custom header.
-5. Phân loại lỗi **publish/routing**, **convert**, **nghiệp vụ**, **ACK/NACK** hoặc **retry/DLX** để xử lý đúng tầng.
+1. Determine whether you are working with a **raw AMQP Message** or a **converted Spring Messaging Message**.
+2. Inspect the **body bytes**, **contentType**, **contentEncoding**, and active **MessageConverter**.
+3. Check which **messageId, correlationId, and headers** fields the producer actually set.
+4. On the consumer, inspect **receivedRoutingKey, consumerQueue, and deliveryTag** rather than inferring them from custom headers.
+5. Classify errors into **publish/routing**, **conversion**, **business logic**, **ACK/NACK**, or **retry/DLX** to handle them at the right layer.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercises
 
-### Bài 1 — Tạo và đọc Message
+### Exercise 1 — Create and read a Message
 
-Tạo JSON string cho event **OrderCreated**, convert UTF-8 thành byte[], tạo MessageProperties với **application/json**, messageId, correlationId và hai custom headers. Tạo **new Message(body, props)** rồi in **getBody().length**, **getContentType()**, **getHeaders()**. Giải thích vì sao Message không phải **Message&lt;OrderCreated&gt;**.
+Create a JSON string for an **OrderCreated** event, convert it to UTF-8 byte[], build MessageProperties with **application/json**, messageId, correlationId, and two custom headers. Create **new Message(body, props)** and print **getBody().length**, **getContentType()**, and **getHeaders()**. Explain why Message is not **Message&lt;OrderCreated&gt;**.
 
-### Bài 2 — So sánh send và convertAndSend
+### Exercise 2 — Compare send and convertAndSend
 
-Publish cùng một nội dung theo hai cách: **RabbitTemplate.send** với Message tự tạo và **RabbitTemplate.convertAndSend(String)**. Cho consumer nhận raw Message và so sánh **contentType**, headers, messageId và body. Dùng MessagePostProcessor gắn custom header cho convertAndSend.
+Publish the same content in two ways: **RabbitTemplate.send** with a manually created Message and **RabbitTemplate.convertAndSend(String)**. Have a consumer receive the raw Message and compare **contentType**, headers, messageId, and body. Use a MessagePostProcessor to attach a custom header for convertAndSend.
 
-### Bài 3 — Metadata publish so với receive
+### Exercise 3 — Publish metadata vs. receive metadata
 
-Publish vào topic exchange **orders.events** với routing key **order.created**, bind queue **orders.events.audit**. Trong listener, in **receivedExchange**, **receivedRoutingKey**, **consumerQueue** và **deliveryTag**. Tại sao các trường này không nên được producer gắn bằng custom header?
+Publish to the topic exchange **orders.events** with routing key **order.created**, bound to queue **orders.events.audit**. Inside the listener, print **receivedExchange**, **receivedRoutingKey**, **consumerQueue**, and **deliveryTag**. Why should these fields not be attached by the producer as custom headers?
 
-### Bài 4 — Kiểm chứng giải mã
+### Exercise 4 — Verify decoding behavior
 
-Gửi cùng chuỗi JSON nhưng lần đầu để contentType **text/plain**, lần sau **application/json**, sử dụng SimpleMessageConverter. Quan sát **receiveAndConvert** hoặc listener với converter tương ứng. Thiết kế lại để hai phía dùng JSON converter và nhận DTO theo schema ổn định.
+Send the same JSON string first with contentType **text/plain**, then with **application/json**, using SimpleMessageConverter. Observe **receiveAndConvert** or a listener with the corresponding converter. Redesign both sides to use a JSON converter and receive a DTO following a stable schema.
 
-### Bài 5 — Crash trước khi ACK
+### Exercise 5 — Crash before ACK
 
-Thiết kế consumer ghi eventId vào bảng **processed_events** có unique constraint cùng transaction với việc ghi audit. Giả lập database commit thành công rồi process crash trước ACK. Cho message được giao lại và chứng minh không tạo dữ liệu audit trùng.
+Design a consumer that writes eventId into a **processed_events** table with a unique constraint in the same transaction as the audit write. Simulate a successful database commit followed by a process crash before ACK. Let the message be redelivered and demonstrate that no duplicate audit record is created.
 
-### Bài 6 — Xử lý schema version sai
+### Exercise 6 — Handle an invalid schema version
 
-Publish event có **schemaVersion=999** nhưng consumer chỉ hiểu 1 và 2. Thiết kế cách từ chối có kiểm soát, log eventId/correlationId, ghi lỗi và đưa message tới DLQ nếu được cấu hình. Giải thích vì sao retry vô hạn không giải quyết payload không tương thích.
+Publish an event with **schemaVersion=999** while the consumer only understands 1 and 2. Design a controlled rejection mechanism, log eventId/correlationId, record the error, and route the message to a DLQ if configured. Explain why infinite retries do not solve an incompatible payload.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. **Message** của Spring AMQP có mấy thành phần cốt lõi? Body có kiểu dữ liệu gì?
-2. **contentType** và **contentEncoding** khác nhau thế nào? Chúng có tự biến body thành DTO không?
-3. Sự khác nhau giữa **messageId**, **correlationId** và **deliveryTag**?
-4. **getReceivedRoutingKey()** khác custom header tên **routingKey** ở điểm nào?
-5. Khi nào dùng **send**, khi nào dùng **convertAndSend** và **MessagePostProcessor**?
-6. Vì sao thiết lập deliveryMode **PERSISTENT** không đủ bảo đảm end-to-end?
-7. **redelivered=false** có chứng minh event chưa từng được xử lý hay chưa?
-8. Nếu một event phải replay sau nhiều tháng, nên lưu eventType và schemaVersion ở đâu để contract vẫn dễ hiểu?
+1. How many core components does a Spring AMQP **Message** have? What is the data type of the body?
+2. How do **contentType** and **contentEncoding** differ? Do they automatically turn the body into a DTO?
+3. What is the difference between **messageId**, **correlationId**, and **deliveryTag**?
+4. How does **getReceivedRoutingKey()** differ from a custom header named **routingKey**?
+5. When should you use **send**, **convertAndSend**, and **MessagePostProcessor**?
+6. Why is setting deliveryMode **PERSISTENT** not enough for end-to-end reliability?
+7. Does **redelivered=false** prove an event has never been processed?
+8. If an event must be replayed months later, where should eventType and schemaVersion be stored so the contract remains clear?
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Spring AMQP API — Message](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/core/Message.html): constructor, body và MessageProperties.
-- [Spring AMQP API — MessageProperties](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/core/MessageProperties.html): content type, headers, delivery metadata, messageId và correlationId.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): SimpleMessageConverter, JSON converter, chuyển đổi chiều gửi/nhận và chú ý an toàn.
-- [Spring AMQP — Annotated Endpoint Method Signature](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable-signature.html): @RabbitListener nhận raw Message, MessageProperties, Channel, @Header và payload.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/confirms.html): giới hạn của send và cơ chế xác nhận publish.
-- [RabbitMQ — AMQP 0.9.1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): message, exchange, queue, binding, routing key và delivery.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK theo channel và publisher confirms.
+- [Spring AMQP API — Message](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/core/Message.html): constructor, body, and MessageProperties.
+- [Spring AMQP API — MessageProperties](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/core/MessageProperties.html): content type, headers, delivery metadata, messageId, and correlationId.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): SimpleMessageConverter, JSON converters, outbound/inbound conversion, and security notes.
+- [Spring AMQP — Annotated Endpoint Method Signature](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable-signature.html): @RabbitListener receiving raw Message, MessageProperties, Channel, @Header, and payload.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/confirms.html): limitations of send and publish confirmation mechanisms.
+- [RabbitMQ — AMQP 0.9.1 Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): message, exchange, queue, binding, routing key, and delivery.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): per-channel ACK/NACK and publisher confirms.
 
 ---
 
-**Ghi nhớ:** **org.springframework.amqp.core.Message = byte[] body + MessageProperties**. Body mang dữ liệu; properties mang contentType, encoding, headers, định danh và metadata giao nhận. **RabbitTemplate.send** gửi Message có sẵn, **convertAndSend** dùng MessageConverter, **@RabbitListener** có thể nhận raw Message hoặc payload đã convert. **DeliveryTag thuộc một channel**, còn **eventId/messageId** giúp theo dõi nghiệp vụ; tự đặt headers hoặc deliveryMode **không thay thế** publisher confirms, ACK/NACK, retry, dead-letter và idempotency.
+**Key takeaway:** **org.springframework.amqp.core.Message = byte[] body + MessageProperties**. The body carries data; properties carry contentType, encoding, headers, identifiers, and delivery metadata. **RabbitTemplate.send** sends a pre-built Message, **convertAndSend** uses a MessageConverter, and **@RabbitListener** can receive either a raw Message or a converted payload. **DeliveryTag belongs to a channel**, while **eventId/messageId** supports business tracking; setting headers or deliveryMode alone **does not replace** publisher confirms, ACK/NACK, retry, dead-lettering, and idempotency.

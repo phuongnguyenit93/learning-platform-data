@@ -1,36 +1,36 @@
-# WebTestClient với máy chủ giả lập khác với kết nối HTTP thật
+# WebTestClient with a Mock Server vs. a Real HTTP Connection
 
-## 1. Cùng một API kiểm thử được ở hai cấp độ
+## 1. The Same API Tested at Two Levels
 
-Trong chương **Thiết lập WebTestClient** của module **SPRING_SECURITY_TESTING**, WebTestClient là client kiểm thử HTTP dành cho Spring WebFlux. Nó có thể gửi request đến một web handler được dựng trong bộ nhớ hoặc kết nối tới một HTTP server đang chạy. Hai cách này đều dùng API fluent giống nhau, nhưng chúng kiểm chứng những lớp khác nhau của ứng dụng.
+In the **WebTestClient Setup** chapter of the **SPRING_SECURITY_TESTING** module, WebTestClient is the HTTP test client for Spring WebFlux. It can send requests to an in-memory web handler or connect to a running HTTP server. Both approaches use the same fluent API, but they verify different layers of the application.
 
-**Máy chủ giả lập (mock server)** chạy pipeline WebFlux trong cùng tiến trình test, không mở cổng TCP. Cách này nhanh, thuận tiện để kiểm tra controller, WebFilter, Spring Security và cách ứng dụng tạo response. **Kết nối HTTP thật** gửi request qua connector của server đang chạy, đi qua socket và HTTP stack thực tế; nó phù hợp để kiểm tra cấu hình server, giao tiếp mạng, cookie, header và tích hợp ở cấp HTTP.
+A **mock server** runs the WebFlux pipeline in the same test process without opening a TCP port. This approach is fast and convenient for testing controllers, WebFilters, Spring Security, and how the application builds responses. A **real HTTP connection** sends requests through the running server's connector, passing over real sockets and the HTTP stack; it is suitable for testing server configuration, network communication, cookies, headers, and HTTP-level integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bindToController, bindToApplicationContext và bindToServer.
-- Dựng WebTestClient với Spring Security cho mock WebFlux server.
-- Kết nối WebTestClient tới ứng dụng đang chạy bằng RANDOM_PORT hoặc một URL thật.
-- Biết khi nào dùng mockUser/mockJwt và khi nào phải gửi credentials hoặc bearer token qua HTTP.
-- Chọn cấp độ kiểm thử phù hợp với câu hỏi cần xác minh.
-- Tránh kết luận về mạng, cookie hoặc TLS chỉ từ một mock server trong bộ nhớ.
+- Distinguish between bindToController, bindToApplicationContext, and bindToServer.
+- Set up WebTestClient with Spring Security for a mock WebFlux server.
+- Connect WebTestClient to a running application using RANDOM_PORT or a real URL.
+- Know when to use mockUser/mockJwt and when to send credentials or a bearer token over HTTP.
+- Choose the right testing level for the question you need to verify.
+- Avoid drawing conclusions about networking, cookies, or TLS from an in-memory mock server alone.
 
-## 2. Hai cách chạy WebTestClient
+## 2. Two Ways to Run WebTestClient
 
-### Mock server: gọi WebFlux pipeline trong bộ nhớ
+### Mock server: invoking the WebFlux pipeline in memory
 
-Với mock server, WebTestClient gửi request trực tiếp vào WebHandler hoặc controller đã được dựng cho test. Không có TCP socket và không cần khởi động HTTP connector như Reactor Netty hay Tomcat.
+With a mock server, WebTestClient sends requests directly to a WebHandler or controller built for the test. There is no TCP socket and no need to start an HTTP connector such as Reactor Netty or Tomcat.
 
-Các cách dựng thường gặp:
+Common setup methods:
 
-| Cách dựng | Phạm vi được kiểm thử | Điểm cần chú ý |
+| Setup Method | Scope Tested | Points to Note |
 | --- | --- | --- |
-| **bindToController(...)** | Một hoặc nhiều controller được chỉ định | Kiểu kiểm thử hẹp; không tự động nạp toàn bộ cấu hình ứng dụng |
-| **bindToRouterFunction(...)** | RouterFunction và handler chức năng | Phù hợp với functional endpoints; filter và security cần được cấu hình đúng |
-| **bindToApplicationContext(...)** | WebFlux application context, WebHandler và các WebFilter đã cấu hình | Thích hợp để kiểm tra Spring Security cùng controller trong context ứng dụng |
-| **bindToServer()** | Kết nối tới HTTP server đang chạy | Cần URL/port của server; request đi qua HTTP connector thực |
+| **bindToController(...)** | One or more specified controllers | Narrow test scope; does not automatically load the full application configuration |
+| **bindToRouterFunction(...)** | RouterFunction and functional handlers | Suitable for functional endpoints; filters and security must be configured appropriately |
+| **bindToApplicationContext(...)** | WebFlux application context, WebHandler, and configured WebFilters | Suitable for testing Spring Security together with controllers in the application context |
+| **bindToServer()** | Connects to a running HTTP server | Requires the server URL/port; requests go through a real HTTP connector |
 
-Khi dùng **bindToApplicationContext**, nên áp dụng **springSecurity()** để tích hợp Spring Security WebFilterChainProxy vào mock WebTestClient setup:
+When using **bindToApplicationContext**, you should apply **springSecurity()** to integrate Spring Security's WebFilterChainProxy into the mock WebTestClient setup:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
@@ -46,11 +46,11 @@ WebTestClient client = WebTestClient
         .build();
 ~~~
 
-Cách này vẫn chạy WebFilter chain và các quy tắc bảo mật của ứng dụng, nhưng không đi qua TCP, TLS handshake, connector hay reverse proxy. Nếu chỉ dùng **bindToController**, không nên mặc định rằng security configuration của toàn application context đã được đưa vào client.
+This approach still runs the WebFilter chain and the application's security rules, but does not pass through TCP, a TLS handshake, a connector, or a reverse proxy. If you only use **bindToController**, you should not assume that the security configuration of the entire application context has been included in the client.
 
-### Kết nối HTTP thật: gọi server đang chạy
+### Real HTTP connection: calling a running server
 
-Với **bindToServer()**, WebTestClient hoạt động như một HTTP client. Nó gửi request tới địa chỉ server, ví dụ:
+With **bindToServer()**, WebTestClient acts as an HTTP client. It sends requests to a server address, for example:
 
 ~~~java
 WebTestClient client = WebTestClient
@@ -59,7 +59,7 @@ WebTestClient client = WebTestClient
         .build();
 ~~~
 
-Server phải được khởi động trước. Trong test Spring Boot, cách thuận tiện là dùng **@SpringBootTest(webEnvironment = RANDOM_PORT)** và **@AutoConfigureWebTestClient** để Spring Boot cung cấp WebTestClient trỏ tới server được khởi chạy cho test.
+The server must be started beforehand. In a Spring Boot test, a convenient approach is to use **@SpringBootTest(webEnvironment = RANDOM_PORT)** and **@AutoConfigureWebTestClient** so Spring Boot provides a WebTestClient pointing to the server started for the test.
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -71,29 +71,29 @@ class RealHttpServerTest {
 }
 ~~~
 
-Với cách này, request đi qua HTTP server thật của ứng dụng. Trong dự án WebFlux dùng Reactor Netty, nó đi qua Netty HTTP server; cấu hình connector, codec, cổng, header và cookie thực tế được tham gia vào quá trình xử lý.
+With this approach, requests go through the application's real HTTP server. In a WebFlux project using Reactor Netty, it passes through the Netty HTTP server; the actual connector configuration, codecs, port, headers, and cookies participate in request processing.
 
-## 3. Sơ đồ đường đi của request
+## 3. Request Path Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Test gọi WebTestClient"] --> B{"Chọn cách bind"}
-    B -->|"bindToApplicationContext"| C["Mock WebHandler trong bộ nhớ"]
+    A["Test calls WebTestClient"] --> B{"Choose bind mode"}
+    B -->|"bindToApplicationContext"| C["In-memory mock WebHandler"]
     C --> D["WebFilter chain / Spring Security"]
-    D --> E["Controller hoặc RouterFunction"]
-    E --> F["Response trả trực tiếp cho test"]
+    D --> E["Controller or RouterFunction"]
+    E --> F["Response returned directly to test"]
     B -->|"bindToServer"| G["HTTP client connector"]
     G --> H["TCP / HTTP server connector"]
     H --> I["WebFilter chain / Spring Security"]
-    I --> J["Controller hoặc RouterFunction"]
-    J --> K["HTTP response qua mạng về test"]
+    I --> J["Controller or RouterFunction"]
+    J --> K["HTTP response over network to test"]
 ~~~
 
-Cả hai đường đi đều có thể kiểm tra logic controller và Spring Security. Điểm khác biệt là mock server bỏ qua lớp truyền tải mạng và HTTP connector. Vì vậy, kết quả mock server không chứng minh được server thật có bind đúng port, xử lý TLS đúng, nhận header/cookie qua mạng hoặc hoạt động đúng sau reverse proxy.
+Both paths can test controller logic and Spring Security. The difference is that the mock server skips the network transport layer and HTTP connector. Therefore, mock server results do not prove that the real server binds to the right port, handles TLS properly, receives headers/cookies over the network, or works properly behind a reverse proxy.
 
-## 4. Chuẩn bị ứng dụng WebFlux mẫu
+## 4. Preparing a Sample WebFlux Application
 
-Ví dụ dùng **Spring Boot 3.x**, **Spring Security 6.x**, Spring WebFlux, JUnit 5 và spring-security-test. Các dependency chính:
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring WebFlux, JUnit 5, and spring-security-test. Key dependencies:
 
 ~~~kotlin
 dependencies {
@@ -105,11 +105,11 @@ dependencies {
 }
 ~~~
 
-Không thêm spring-boot-starter-web cùng lúc nếu mục tiêu là ứng dụng WebFlux thuần; Spring Boot có thể ưu tiên MVC khi cả hai web starter cùng có mặt.
+Do not add spring-boot-starter-web at the same time if the goal is a pure WebFlux application; Spring Boot may prioritize MVC when both web starters are present.
 
-### 4.1. Cấu hình bảo mật
+### 4.1. Security Configuration
 
-Ứng dụng mẫu dùng HTTP Basic cho endpoint GET /api/me. HTTP Basic giúp ví dụ tập trung vào việc gửi credentials trên request, không phụ thuộc session đăng nhập.
+The sample application uses HTTP Basic for the GET /api/me endpoint. HTTP Basic keeps the example focused on sending credentials on the request without depending on a login session.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -150,9 +150,9 @@ class SecurityConfig {
 }
 ~~~
 
-Mật khẩu **{noop}secret** chỉ dùng trong ví dụ test để không làm phần cấu hình encoder che khuất chủ đề. Ứng dụng thực tế phải dùng PasswordEncoder phù hợp và quản lý credentials an toàn.
+The password **{noop}secret** is only used in test examples so that encoder configuration does not obscure the main topic. Real-world applications must use an appropriate PasswordEncoder and manage credentials securely.
 
-### 4.2. Controller Reactive
+### 4.2. Reactive Controller
 
 ~~~java
 import java.security.Principal;
@@ -176,11 +176,11 @@ class ApiController {
 }
 ~~~
 
-Endpoint /api/me yêu cầu Authentication. Với HTTP Basic, request phải gửi Authorization header hợp lệ. Request không có credentials sẽ bị từ chối bằng 401 theo entry point mặc định của Basic authentication.
+The /api/me endpoint requires Authentication. With HTTP Basic, the request must send a valid Authorization header. Requests without credentials are rejected with 401 according to the default Basic authentication entry point.
 
-## 5. Dựng mock server từ application context
+## 5. Building a Mock Server from the Application Context
 
-Mock server phù hợp khi muốn kiểm tra WebFlux filter chain và controller mà không cần mở cổng mạng. Ví dụ sau dùng application context và áp dụng Spring Security:
+A mock server is suitable when you want to test the WebFlux filter chain and controllers without opening a network port. The following example uses the application context and applies Spring Security:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity;
@@ -239,18 +239,18 @@ class MockWebTestClientTest {
 }
 ~~~
 
-Trong test này:
+In this test:
 
-- **@SpringBootTest(webEnvironment = MOCK)** nạp application context mà không khởi động HTTP server thật.
-- **bindToApplicationContext(...)** dựng mock WebTestClient từ WebFlux context.
-- **apply(springSecurity())** thêm cấu hình Spring Security cho mock exchange.
-- Header Basic được gửi bằng **setBasicAuth(...)**, nên authentication filter vẫn kiểm tra username/password theo cấu hình ứng dụng.
+- **@SpringBootTest(webEnvironment = MOCK)** loads the application context without starting a real HTTP server.
+- **bindToApplicationContext(...)** builds a mock WebTestClient from the WebFlux context.
+- **apply(springSecurity())** adds Spring Security configuration for the mock exchange.
+- The Basic header is sent via **setBasicAuth(...)**, so the authentication filter still validates the username/password according to the application configuration.
 
-Có thể dùng **mutateWith(mockUser())** hoặc **mutateWith(mockJwt())** trong các test authorization phù hợp. Các configurer đó tạo Authentication cho test để kiểm tra quy tắc truy cập. Chúng không thay thế việc kiểm tra credentials hoặc token được gửi qua HTTP và được server xác minh.
+You can use **mutateWith(mockUser())** or **mutateWith(mockJwt())** in appropriate authorization tests. Those configurers create an Authentication for the test to verify access rules. They do not replace testing credentials or tokens sent over HTTP and verified by the server.
 
-### 5.1. Khi dùng bindToController
+### 5.1. When Using bindToController
 
-Ví dụ hẹp:
+Narrow example:
 
 ~~~java
 WebTestClient client = WebTestClient
@@ -258,13 +258,13 @@ WebTestClient client = WebTestClient
         .build();
 ~~~
 
-Cách này hữu ích cho kiểm thử controller độc lập, nhưng không tự nạp toàn bộ Spring application context. Nếu cần kiểm tra Spring Security, phải cấu hình các WebFilter/security chain tương ứng hoặc chuyển sang **bindToApplicationContext** để test theo cấu hình ứng dụng.
+This approach is useful for testing a controller in isolation, but it does not automatically load the entire Spring application context. If you need to test Spring Security, you must configure the corresponding WebFilters/security chain or switch to **bindToApplicationContext** to test with the application configuration.
 
-Đừng kết luận endpoint production được bảo vệ chỉ vì một test bindToController trả 401 hoặc 200; cần xác minh đúng filter chain đang chạy trong test.
+Do not conclude that a production endpoint is protected just because a bindToController test returns 401 or 200; verify that the intended filter chain is actually running in the test.
 
-## 6. Kết nối HTTP thật bằng Spring Boot RANDOM_PORT
+## 6. Real HTTP Connection with Spring Boot RANDOM_PORT
 
-Khi muốn kiểm tra server thật, để Spring Boot khởi động ứng dụng trên một cổng ngẫu nhiên và inject WebTestClient:
+When you want to test a real server, let Spring Boot start the application on a random port and inject WebTestClient:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -300,7 +300,7 @@ class RealWebTestClientTest {
 }
 ~~~
 
-WebTestClient được Spring Boot cấu hình để kết nối tới server đang chạy. Có thể dùng **bindToServer()** thủ công khi test cần một server ngoài application context:
+WebTestClient is configured by Spring Boot to connect to the running server. You can use **bindToServer()** manually when a test needs a server outside the application context:
 
 ~~~java
 WebTestClient client = WebTestClient
@@ -309,30 +309,30 @@ WebTestClient client = WebTestClient
         .build();
 ~~~
 
-Khi dùng bindToServer, test chịu trách nhiệm bảo đảm server đã sẵn sàng và URL đúng. Với RANDOM_PORT, Spring Boot quản lý việc chọn port và khởi động server trong vòng đời test.
+When using bindToServer, the test is responsible for ensuring the server is ready and the URL is correct. With RANDOM_PORT, Spring Boot manages choosing the port and starting the server within the test lifecycle.
 
-**Không gọi apply(springSecurity()) trên client kết nối server thật.** Security WebFilter chain đã nằm trong ứng dụng đang chạy. Hãy gửi credentials hoặc token qua header/cookie như một client HTTP bình thường.
+**Do not call apply(springSecurity()) on a client connected to a real server.** The Security WebFilter chain is already inside the running application. Send credentials or tokens via headers/cookies like a normal HTTP client.
 
-## 7. Những điều mock server và HTTP thật kiểm tra khác nhau
+## 7. Differences in What Mock Server and Real HTTP Test
 
-| Hạng mục | Mock server trong bộ nhớ | Kết nối HTTP thật |
+| Item | In-Memory Mock Server | Real HTTP Connection |
 | --- | --- | --- |
-| Controller và handler | Có | Có |
-| WebFilter và Spring Security chain | Có nếu setup đầy đủ | Có, từ server đang chạy |
-| TCP socket và HTTP connector | Không | Có |
-| Port binding và server startup | Không | Có |
-| TLS handshake và certificate | Không | Có nếu server test bật HTTPS |
-| Cookie và Set-Cookie | Kiểm tra response logic được | Kiểm tra qua HTTP stack thật; vẫn cần client gửi lại cookie |
-| Header và body serialization | Kiểm tra trong pipeline mock | Kiểm tra qua HTTP connector thực |
-| Reverse proxy/load balancer | Không | Chỉ có nếu môi trường test đưa các thành phần đó vào |
-| Tốc độ và chi phí | Thường nhanh hơn | Thường chậm và cần quản lý server |
-| Phạm vi lỗi được phát hiện | Logic WebFlux/security | Logic cùng lỗi tích hợp HTTP/server/network |
+| Controllers and handlers | Yes | Yes |
+| WebFilter and Spring Security chain | Yes if fully configured | Yes, from the running server |
+| TCP socket and HTTP connector | No | Yes |
+| Port binding and server startup | No | Yes |
+| TLS handshake and certificate | No | Yes if the test server enables HTTPS |
+| Cookie and Set-Cookie | Can test response logic | Tested through the real HTTP stack; client still needs to send cookies back |
+| Header and body serialization | Tested within the mock pipeline | Tested through the real HTTP connector |
+| Reverse proxy/load balancer | No | Only if the test environment includes those components |
+| Speed and cost | Usually faster | Usually slower and requires server management |
+| Scope of defects detected | WebFlux/security logic | Logic plus HTTP/server/network integration issues |
 
-Mock server vẫn là một test có giá trị, không phải một mô phỏng controller giả đơn giản. Khi bindToApplicationContext, nó có thể chạy WebHandler, WebFilter và SecurityWebFilterChain của application context. Nhưng nó không thể chứng minh hành vi của lớp mạng vì lớp đó không được khởi động.
+A mock server is still a valuable test, not just a simple fake controller stub. When bound via bindToApplicationContext, it can execute the WebHandler, WebFilter, and SecurityWebFilterChain from the application context. However, it cannot prove network-layer behavior because that layer is not started.
 
-## 8. Mock authentication không giống credentials thật trên HTTP
+## 8. Mock Authentication Is Not the Same as Real Credentials over HTTP
 
-Spring Security Test có các tiện ích Reactive:
+Spring Security Test provides Reactive utilities:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -351,22 +351,22 @@ client.mutateWith(mockJwt().jwt(jwt -> jwt.subject("alice")))
         .expectStatus().isOk();
 ~~~
 
-Các configurer này rất hữu ích để kiểm tra authorization với một principal hoặc JWT đã dựng sẵn. Chúng tác động vào mock exchange/test security context; không xác minh rằng server thật đã đọc và xác minh Authorization header trên đường truyền.
+These configurers are very useful for testing authorization with a pre-built principal or JWT. They modify the mock exchange/test security context; they do not verify that the real server reads and validates the Authorization header over the wire.
 
-Khi test **HTTP thật**, hãy gửi thông tin xác thực thực tế:
+When testing **real HTTP**, send actual authentication information:
 
-- HTTP Basic: dùng **headers.setBasicAuth(username, password)**.
-- Bearer JWT: gửi **Authorization: Bearer <token>** bằng token test được ký bằng khóa phù hợp với JwtDecoder/JWK cấu hình.
-- OAuth2 login: kiểm thử redirect/callback và session/cookie theo flow thực tế hoặc dùng test chuyên biệt cho mock authentication khi chỉ kiểm tra authorization.
-- Cookie session: lấy Set-Cookie từ response login rồi gửi lại cookie ở request tiếp theo.
+- HTTP Basic: use **headers.setBasicAuth(username, password)**.
+- Bearer JWT: send **Authorization: Bearer <token>** using a test token signed with a key matching the configured JwtDecoder/JWK.
+- OAuth2 login: test redirects/callbacks and session/cookies according to the real flow, or use dedicated mock authentication tests when only testing authorization.
+- Cookie session: extract Set-Cookie from the login response and send the cookie back on subsequent requests.
 
-Với JWT, **mockJwt() không kiểm tra chữ ký, issuer, audience hoặc expiration của token thật**. Nếu cần kiểm tra decoder, hãy tạo token hợp lệ cho test hoặc cấu hình test JWK/decoder và gửi bearer token qua HTTP thật.
+With JWT, **mockJwt() does not verify the signature, issuer, audience, or expiration of a real token**. If you need to test the decoder, generate a valid test token or configure a test JWK/decoder and send the bearer token over real HTTP.
 
-## 9. Cookie, session và nhiều request
+## 9. Cookies, Sessions, and Multiple Requests
 
-WebTestClient không nên được xem như một trình duyệt luôn tự động lưu cookie giữa mọi lần exchange. Khi cần kiểm tra session persistence, lấy cookie từ response đăng nhập rồi gửi lại ở request tiếp theo.
+WebTestClient should not be treated like a browser that automatically stores cookies across every exchange. When you need to test session persistence, extract the cookie from the login response and send it back on the next request.
 
-Ví dụ ý tưởng cho một endpoint login trả Set-Cookie:
+Conceptual example for a login endpoint that returns Set-Cookie:
 
 ~~~java
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
@@ -392,49 +392,49 @@ client.get()
         .expectStatus().isOk();
 ~~~
 
-Tên cookie trong ví dụ là **SESSION** minh họa. Tên thực tế phụ thuộc WebSessionIdResolver và cấu hình ứng dụng. Nếu ứng dụng dùng Spring Session hoặc cookie tên khác, hãy lấy đúng cookie từ response login. CSRF cũng cần được xử lý theo cấu hình của ứng dụng khi gửi request thay đổi trạng thái.
+The cookie name **SESSION** in the example is illustrative. The actual name depends on WebSessionIdResolver and the application configuration. If the application uses Spring Session or a differently named cookie, extract the exact cookie from the login response. CSRF must also be handled according to the application configuration when sending state-changing requests.
 
-Đoạn login này giả định ứng dụng đã bật form login. Nếu CSRF đang bật, POST /login phải mang CSRF token hợp lệ; phần thân form ở trên chỉ rút gọn để làm rõ cách trích và gửi lại cookie. Ví dụ không chạy nguyên trạng với cấu hình HTTP Basic ở mục 4.
+This login snippet assumes form login is enabled in the application. If CSRF is enabled, POST /login must carry a valid CSRF token; the form body above is abbreviated to highlight extracting and resending the cookie. The example will not run as-is with the HTTP Basic configuration in section 4.
 
-Ở mock server, cách này kiểm tra logic session/cookie trong WebFlux pipeline. Ở HTTP server thật, nó kiểm tra thêm cách cookie được phát và gửi qua HTTP connector. Muốn kiểm tra browser áp dụng Secure, SameSite và Domain theo đúng quy tắc, cần kiểm thử với browser hoặc HTTP client có hỗ trợ cookie jar và cấu hình tương ứng.
+On a mock server, this approach tests session/cookie logic inside the WebFlux pipeline. On a real HTTP server, it additionally tests how cookies are issued and sent through the HTTP connector. To verify that a browser enforces Secure, SameSite, and Domain according to spec, you need to test with a browser or an HTTP client that supports a cookie jar and matching rules.
 
-## 10. Chọn cấp độ test theo câu hỏi
+## 10. Choosing the Test Level by Question
 
-| Câu hỏi | Cách phù hợp |
+| Question | Appropriate Approach |
 | --- | --- |
-| Controller trả body đúng không? | bindToController hoặc bindToApplicationContext |
-| Spring Security WebFilter chain có chặn anonymous không? | bindToApplicationContext + springSecurity() |
-| Role hoặc authority có được xử lý đúng không? | Mock server + mockUser/mockJwt |
-| HTTP Basic credentials có được xác minh bởi ứng dụng không? | Mock server với Authorization Basic; HTTP thật nếu cần xác minh connector |
-| Server có bind port và khởi động đúng không? | RANDOM_PORT hoặc bindToServer |
-| Header/cookie có đi qua HTTP connector đúng không? | Kết nối HTTP thật |
-| TLS certificate và HTTPS hoạt động đúng không? | Server thật với HTTPS và client cấu hình trust phù hợp |
-| Reverse proxy hoặc load balancer có chuyển tiếp header đúng không? | Test tích hợp trong môi trường có proxy |
-| JWT signature và issuer được xác minh đúng không? | Gửi token thật qua resource server và kiểm tra decoder |
+| Does the controller return the right body? | bindToController or bindToApplicationContext |
+| Does the Spring Security WebFilter chain block anonymous requests? | bindToApplicationContext + springSecurity() |
+| Are roles or authorities handled properly? | Mock server + mockUser/mockJwt |
+| Are HTTP Basic credentials verified by the application? | Mock server with Authorization Basic; real HTTP if you need to verify the connector |
+| Does the server bind the port and start properly? | RANDOM_PORT or bindToServer |
+| Do headers/cookies pass through the HTTP connector properly? | Real HTTP connection |
+| Do TLS certificates and HTTPS work properly? | Real server with HTTPS and a client with matching trust configuration |
+| Does a reverse proxy or load balancer forward headers properly? | Integration tests in an environment with the proxy |
+| Are JWT signature and issuer verified properly? | Send a real token through the resource server and test the decoder |
 
-Không cần dùng HTTP server thật cho mọi test. Hãy dùng mock server cho nhiều test logic để phản hồi nhanh; thêm test HTTP thật cho những rủi ro nằm ở server, connector, cookie, TLS hoặc tích hợp mạng.
+You do not need a real HTTP server for every test. Use the mock server for many logic tests to get fast feedback; add real HTTP tests for risks in the server, connector, cookies, TLS, or network integration.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mock server trả 200 dù thiếu security | Dùng bindToController mà không gắn filter chain | Dùng bindToApplicationContext + springSecurity() hoặc cấu hình filter rõ ràng |
-| Mock server trả 404 cho endpoint đã có | Context test không nạp controller/router hoặc sai base path | Kiểm tra application context và mapping |
-| Security config không có hiệu lực trong mock test | Chưa apply springSecurity() hoặc context không có SecurityWebFilterChain | Kiểm tra setup và bean security |
-| Real server test không kết nối được | Server chưa khởi động, sai port hoặc WebTestClient không trỏ đúng base URL | Dùng RANDOM_PORT + AutoConfigureWebTestClient hoặc kiểm tra URL |
-| mockJwt() pass nhưng token thật bị từ chối | Mock JWT bỏ qua việc xác minh chữ ký/token decoder | Gửi JWT test hợp lệ qua Authorization header |
-| Cookie có trong response nhưng request sau không đăng nhập | Không gửi lại cookie, sai tên cookie hoặc session đã hết hạn | Trích cookie response và gắn vào request kế tiếp |
-| Test pass mock nhưng fail HTTP thật | Lỗi connector, serialization, cookie, port, TLS hoặc cấu hình môi trường | Bổ sung test ở cấp HTTP thật để khoanh vùng |
-| Dùng apply(springSecurity()) với bindToServer | Nhầm mock configurer với client HTTP thật | Chỉ áp dụng springSecurity() cho mock WebTestClient setup |
+| Mock server returns 200 despite missing security | Using bindToController without attaching the filter chain | Use bindToApplicationContext + springSecurity() or configure filters explicitly |
+| Mock server returns 404 for an existing endpoint | Test context does not load the controller/router or uses the wrong base path | Check the application context and mappings |
+| Security config has no effect in mock test | springSecurity() was not applied or context lacks SecurityWebFilterChain | Check the setup and security bean |
+| Real server test cannot connect | Server not started, wrong port, or WebTestClient not pointing to the right base URL | Use RANDOM_PORT + AutoConfigureWebTestClient or check the URL |
+| mockJwt() passes but real token is rejected | Mock JWT skips signature/token decoder verification | Send a valid test JWT via the Authorization header |
+| Cookie is in the response but the next request is not logged in | Cookie not resent, wrong cookie name, or session expired | Extract the response cookie and attach it to the next request |
+| Test passes on mock but fails on real HTTP | Connector, serialization, cookie, port, TLS, or environment config issue | Add real HTTP level tests to isolate the issue |
+| Calling apply(springSecurity()) with bindToServer | Confusing the mock configurer with a real HTTP client | Apply springSecurity() only to mock WebTestClient setups |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-1. Dựng WebTestClient bằng bindToApplicationContext và apply(springSecurity()). Gửi GET /api/me không credentials và xác minh 401.
-2. Gửi HTTP Basic credentials hợp lệ qua mock server; xác minh endpoint trả username alice.
-3. Viết một test bindToController riêng và quan sát khác biệt khi chưa tích hợp SecurityWebFilterChain.
-4. Chạy ứng dụng bằng RANDOM_PORT, inject WebTestClient và lặp lại hai ca anonymous/authenticated qua HTTP connector thật.
-5. Với API JWT, so sánh mockJwt() trên mock server với request gửi Authorization Bearer token thật tới server đang chạy.
-6. Nếu ứng dụng có session cookie, lấy Set-Cookie từ response login và gửi lại ở request sau; so sánh kết quả mock server và HTTP thật.
-7. Nếu triển khai HTTPS, bổ sung test HTTP thật xác minh certificate và trust configuration.
+1. Build a WebTestClient using bindToApplicationContext and apply(springSecurity()). Send GET /api/me without credentials and verify 401.
+2. Send valid HTTP Basic credentials through the mock server; verify the endpoint returns the username alice.
+3. Write a separate bindToController test and observe the difference when SecurityWebFilterChain is not integrated.
+4. Run the application with RANDOM_PORT, inject WebTestClient, and repeat both anonymous and authenticated cases over the real HTTP connector.
+5. For a JWT API, compare mockJwt() on a mock server with a request sending a real Authorization Bearer token to a running server.
+6. If the application uses session cookies, extract Set-Cookie from the login response and resend it on the next request; compare results between mock server and real HTTP.
+7. If deploying HTTPS, add a real HTTP test verifying the certificate and trust configuration.
 
-Một bộ test WebTestClient tốt cần phân biệt rõ **logic của WebFlux/Spring Security** với **hành vi của HTTP server và mạng**. Mock server giúp kiểm tra nhanh pipeline trong application context; kết nối HTTP thật xác minh thêm connector, cookie, header, port và các thành phần vận chuyển. Chọn đúng cấp độ giúp kết quả test trả lời chính xác câu hỏi cần kiểm chứng.
+A good WebTestClient test suite clearly separates **WebFlux/Spring Security logic** from **HTTP server and network behavior**. The mock server provides fast verification of the pipeline inside the application context; a real HTTP connection additionally verifies the connector, cookies, headers, port, and transport components. Choosing the right level ensures test results accurately answer the question you need to verify.

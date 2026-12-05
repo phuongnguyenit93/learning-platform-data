@@ -1,77 +1,77 @@
-# Làm sạch khoảng trắng, nội dung lặp và các phần không có giá trị tìm kiếm
+# Cleaning Whitespace, Repeated Content, and Low-Value Segments
 
-Chất lượng tìm kiếm ngữ nghĩa phụ thuộc trực tiếp vào nội dung được đưa vào embedding. Tài liệu nguồn thường chứa khoảng trắng thừa, dòng trống, header/footer lặp lại, menu điều hướng, thông báo cookie, nội dung trùng lặp hoặc các đoạn không giúp trả lời câu hỏi. Nếu đưa nguyên trạng tất cả nội dung đó vào pipeline, vector có thể phản ánh nhiễu, số chunk tăng không cần thiết và chi phí embedding cao hơn.
+Semantic search quality depends directly on the content fed into embedding. Source documents often contain extra whitespace, blank lines, repeated headers/footers, navigation menus, cookie banners, duplicate content, or segments that do not help answer questions. If all of that content is fed into the pipeline as-is, vectors may reflect noise, chunk counts increase unnecessarily, and embedding costs rise.
 
-Trong Spring AI, việc làm sạch thường được đặt ở bước tiền xử lý hoặc DocumentTransformer, trước khi chia tài liệu thành chunk và tạo embedding. Mục tiêu là giữ lại thông tin có giá trị tìm kiếm, chuẩn hóa cách biểu diễn và loại bỏ phần dư thừa theo quy tắc có thể kiểm soát. Làm sạch quá mạnh cũng nguy hiểm: có thể xóa mất tiêu đề, mã lỗi, bảng, đoạn code hoặc điều kiện nghiệp vụ quan trọng.
+In Spring AI, cleaning is typically placed in a preprocessing step or a `DocumentTransformer`, before splitting documents into chunks and generating embeddings. The goal is to retain search-worthy information, standardize its representation, and remove redundant parts according to controllable rules. Overly aggressive cleaning is also dangerous: it can accidentally strip titles, error codes, tables, code snippets, or important business conditions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn hóa khoảng trắng và ký tự Unicode mà không phá vỡ cấu trúc nội dung.
-- Nhận diện và loại bỏ boilerplate, nội dung rỗng hoặc không có giá trị tìm kiếm.
-- Phân biệt trùng lặp chính xác với trùng lặp gần đúng.
-- Thiết kế khóa deduplication có xét tenant và phạm vi quyền truy cập.
-- Đặt bước làm sạch đúng vị trí trong ingestion pipeline của Spring AI.
-- Theo dõi chất lượng, phiên bản quy tắc làm sạch và tác động đến retrieval.
+- Normalize whitespace and Unicode characters without breaking content structure.
+- Identify and remove boilerplate, empty content, or low-value text.
+- Distinguish exact duplicates from near-duplicates.
+- Design deduplication keys that account for tenant and access scope.
+- Place the cleaning step in the right position within a Spring AI ingestion pipeline.
+- Track quality, cleaning rule versions, and retrieval impact.
 
-## 1. Vì sao cần làm sạch trước khi embedding?
+## 1. Why Clean Before Embedding?
 
-Embedding model biến văn bản thành vector. Mô hình không tự biết phần nào là nội dung chính, phần nào chỉ là giao diện trang web hoặc ký tự lỗi do OCR. Nếu đầu vào chứa nhiều nhiễu, vector có thể bị ảnh hưởng bởi những từ xuất hiện lặp lại nhưng không liên quan đến chủ đề.
+An embedding model turns text into vectors. The model does not inherently know which parts are main content and which parts are just web UI chrome or OCR artifacts. If the input contains heavy noise, vectors can be skewed by words that appear repeatedly yet are unrelated to the topic.
 
-Ví dụ một trang hướng dẫn có thể chứa:
+For example, a guide page might contain:
 
 ~~~text
-Trang chủ | Sản phẩm | Tài liệu | Đăng nhập
+Home | Products | Docs | Sign In
 
-Hướng dẫn khôi phục mật khẩu
+Password Recovery Guide
 
-Người dùng chọn “Quên mật khẩu” và nhập địa chỉ email đã đăng ký.
+Users select “Forgot Password” and enter their registered email address.
 
-Chấp nhận cookie để tiếp tục
-Trang chủ | Sản phẩm | Tài liệu | Đăng nhập
-© Công ty ABC - Tất cả quyền được bảo lưu
+Accept cookies to continue
+Home | Products | Docs | Sign In
+© ABC Company - All rights reserved
 ~~~
 
-Phần có giá trị tìm kiếm là tiêu đề và hướng dẫn khôi phục mật khẩu. Menu, banner cookie và footer không giúp trả lời câu hỏi “Làm thế nào để khôi phục mật khẩu?”. Nếu các phần giao diện xuất hiện trong hàng nghìn trang, chúng còn tạo ra một lượng lớn nội dung lặp.
+The search-worthy parts are the title and the password recovery instructions. The menu, cookie banner, and footer do not help answer the question “How do I recover my password?”. If these UI elements appear across thousands of pages, they also generate a large amount of repeated content.
 
-Làm sạch có thể giảm nhiễu trong embedding, giảm token phải xử lý, hạn chế kết quả top-k bị chiếm bởi bản sao và giúp content hash ổn định hơn giữa các lần ingestion. Tuy nhiên, làm sạch không tự động bảo đảm retrieval tốt hơn. Một đoạn tưởng như phụ vẫn có thể chứa thông tin quan trọng trong một lĩnh vực cụ thể, vì vậy cần đánh giá trên tập câu hỏi và tài liệu đại diện.
+Cleaning can reduce embedding noise, lower the number of tokens to process, prevent top-k results from being crowded out by duplicates, and keep content hashes more stable across ingestion runs. However, cleaning does not automatically guarantee better retrieval. A seemingly minor passage may still contain crucial details in a specific domain, so it must be evaluated against a representative set of queries and documents.
 
-## 2. Vị trí của bước làm sạch trong Spring AI ETL
+## 2. Where Cleaning Sits in Spring AI ETL
 
-Một pipeline thường có các bước:
+A pipeline typically consists of the following steps:
 
-1. Đọc dữ liệu từ file, database, API hoặc hệ thống nghiệp vụ.
-2. Trích xuất nội dung có cấu trúc từ nguồn.
-3. Chuẩn hóa khoảng trắng, Unicode và định dạng văn bản.
-4. Loại bỏ boilerplate hoặc phần không có giá trị theo quy tắc nguồn.
-5. Phát hiện nội dung trùng lặp ở cấp tài liệu.
-6. Chia nội dung thành chunk.
-7. Chuẩn hóa và phát hiện chunk trùng lặp nếu cần.
-8. Tạo embedding và ghi vào VectorStore.
+1. Read data from files, databases, APIs, or business systems.
+2. Extract structured content from the source.
+3. Normalize whitespace, Unicode, and text formatting.
+4. Remove boilerplate or low-value segments based on source-specific rules.
+5. Detect duplicate content at the document level.
+6. Split content into chunks.
+7. Normalize and deduplicate chunks if needed.
+8. Generate embeddings and write to VectorStore.
 
 ~~~mermaid
 flowchart TD
-    A[Nguồn dữ liệu] --> B[DocumentReader]
-    B --> C[Trích xuất nội dung]
-    C --> D[Chuẩn hóa Unicode và whitespace]
-    D --> E[Loại boilerplate và nội dung rỗng]
-    E --> F[Deduplicate tài liệu]
+    A[Data source] --> B[DocumentReader]
+    B --> C[Extract content]
+    C --> D[Normalize Unicode and whitespace]
+    D --> E[Remove boilerplate and empty content]
+    E --> F[Deduplicate documents]
     F --> G[DocumentTransformer / chunking]
-    G --> H[Deduplicate chunk nếu cần]
+    G --> H[Deduplicate chunks if needed]
     H --> I[EmbeddingModel]
     I --> J[VectorStore]
 ~~~
 
-Spring AI cung cấp các abstraction DocumentReader, DocumentTransformer và DocumentWriter. Có thể đặt bộ làm sạch trong một DocumentTransformer, hoặc dùng service tiền xử lý riêng nếu cần cấu hình theo loại nguồn. TokenTextSplitter có thể thực hiện chia chunk sau khi nội dung đã được làm sạch.
+Spring AI provides the DocumentReader, DocumentTransformer, and DocumentWriter abstractions. You can place the cleaner inside a DocumentTransformer, or use a dedicated preprocessing service if configuration per source type is needed. TokenTextSplitter can perform chunking after the content has been cleaned.
 
-Thứ tự có ý nghĩa. Nếu chia chunk trước khi xóa header/footer lặp, các phần dư thừa có thể chiếm token trong từng chunk. Nếu chỉ deduplicate sau khi embedding, hệ thống đã tốn chi phí tạo vector cho những nội dung lặp. Tuy nhiên, cần kiểm tra lại ở cấp chunk vì hai tài liệu khác nhau có thể chứa cùng một đoạn trích.
+Order matters. If you chunk before removing repeated headers/footers, redundant elements can eat up tokens in every chunk. If you only deduplicate after embedding, the system has already paid the cost of generating vectors for known duplicate content. Still, re-checking at the chunk level is worthwhile because two different documents may share an identical excerpt.
 
-## 3. Chuẩn hóa khoảng trắng và ký tự Unicode
+## 3. Normalizing Whitespace and Unicode Characters
 
-Mục tiêu của chuẩn hóa là đưa những cách biểu diễn tương đương về dạng ổn định mà không làm thay đổi ý nghĩa hoặc cấu trúc cần thiết.
+The goal of normalization is to bring equivalent representations into a stable form without altering meaning or necessary structure.
 
-### 3.1. Chuẩn hóa xuống dòng
+### 3.1. Normalizing Line Endings
 
-Nguồn trên Windows thường dùng CRLF, trong khi một số hệ thống dùng LF hoặc CR. Nên chuyển chúng về LF để content hash và diff ổn định:
+Windows sources often use CRLF, while other systems use LF or CR. Convert them to LF so content hashes and diffs remain consistent:
 
 ~~~java
 String normalized = text
@@ -79,17 +79,17 @@ String normalized = text
     .replace('\r', '\n');
 ~~~
 
-Giữ xuống dòng giữa tiêu đề, đoạn văn, danh sách và bảng. Không gộp toàn bộ văn bản thành một dòng vì ranh giới đoạn giúp splitter và embedding giữ được ngữ cảnh.
+Preserve line breaks between headings, paragraphs, lists, and tables. Do not collapse an entire document onto a single line because paragraph boundaries help splitters and embeddings preserve context.
 
-### 3.2. Khoảng trắng ngang và dòng trống
+### 3.2. Horizontal Whitespace and Blank Lines
 
-Các nguồn có thể chứa nhiều dấu cách liên tiếp, tab, non-breaking space hoặc dòng trống quá dài. Với văn bản thông thường, có thể chuyển non-breaking space thành dấu cách, gộp khoảng trắng ngang, xóa khoảng trắng ở đầu/cuối dòng và giới hạn nhóm dòng trống liên tiếp.
+Sources may contain consecutive spaces, tabs, non-breaking spaces, or overly long runs of blank lines. For regular prose, you can convert non-breaking spaces to regular spaces, collapse horizontal whitespace, trim leading/trailing spaces per line, and cap consecutive blank lines.
 
-Không áp dụng cùng một phép gộp khoảng trắng cho mọi loại nội dung. Khoảng trắng đầu dòng trong code block, bảng căn cột hoặc dữ liệu có định dạng cố định có thể mang ý nghĩa. Nếu nguồn chứa code, hãy nhận diện và giữ nguyên vùng code block.
+Do not apply the same whitespace-collapsing rule to all content types. Leading indentation in code blocks, aligned columns in tables, or fixed-width data can carry semantic meaning. If a source contains code, detect and preserve code block regions.
 
-### 3.3. Chuẩn hóa Unicode
+### 3.3. Unicode Normalization
 
-Một ký tự nhìn giống nhau có thể được biểu diễn bằng một code point dựng sẵn hoặc một chuỗi ký tự gốc cộng dấu kết hợp. Chuẩn hóa Unicode NFC giúp đưa các biểu diễn tương đương về dạng thống nhất, hữu ích cho so sánh và hash.
+A visually identical character can be represented either as a precomposed code point or as a base character plus combining marks. Unicode NFC normalization brings equivalent representations into a unified form, which is helpful for comparisons and hashing.
 
 ~~~java
 import java.text.Normalizer;
@@ -97,59 +97,59 @@ import java.text.Normalizer;
 String normalized = Normalizer.normalize(text, Normalizer.Form.NFC);
 ~~~
 
-NFKC mạnh hơn NFC và có thể chuyển một số ký tự tương thích thành dạng chuẩn chung. Không dùng NFKC máy móc cho mọi dữ liệu, đặc biệt khi nội dung có code, công thức, mã định danh hoặc ký hiệu mà sự khác biệt hình thức có ý nghĩa.
+NFKC is stronger than NFC and may fold certain compatibility characters into a canonical form. Do not apply NFKC blindly to all data, especially when content includes code, formulas, identifiers, or symbols where visual distinctions matter.
 
-### 3.4. Ký tự điều khiển và ký tự vô hình
+### 3.4. Control Characters and Invisible Characters
 
-OCR, PDF parser hoặc copy/paste có thể tạo ký tự điều khiển, BOM, zero-width space hoặc soft hyphen. Cần xác định rõ nguồn và tác động trước khi loại bỏ.
+OCR, PDF parsers, or copy/paste can introduce control characters, BOMs, zero-width spaces, or soft hyphens. Identify the source and impact clearly before stripping them.
 
-- BOM ở đầu văn bản thường có thể bỏ.
-- Non-breaking space thường có thể đổi thành dấu cách.
-- Zero-width space có thể là rác trong một số nguồn, nhưng ZWJ có thể cần cho emoji hoặc hệ chữ phức tạp.
-- Soft hyphen có thể là dấu ngắt dòng do dàn trang; xóa hay nối từ cần dựa trên ngữ cảnh.
-- Không xóa mọi ký tự Unicode format/control bằng một regex rộng.
+- A BOM at the start of text can usually be removed.
+- Non-breaking spaces can usually be converted to regular spaces.
+- Zero-width spaces may be noise in some sources, but ZWJ may be required for emojis or complex scripts.
+- Soft hyphens may be typesetting line-break markers; whether to delete or join words depends on context.
+- Do not strip all Unicode format/control characters using a broad regex.
 
-Đối với tiếng Việt, cần giữ dấu thanh và dấu kết hợp đúng cách. Không loại bỏ dấu hoặc chuyển chữ về ASCII để “đơn giản hóa” văn bản, vì điều đó làm mất thông tin ngôn ngữ và có thể làm thay đổi tên riêng, thuật ngữ.
+For Vietnamese text, tone marks and combining diacritics must be preserved accurately. Do not strip diacritics or transliterate to ASCII to “simplify” text, as doing so loses linguistic information and can alter proper nouns and terminology.
 
-## 4. Loại bỏ boilerplate và nội dung không có giá trị tìm kiếm
+## 4. Removing Boilerplate and Low-Value Content
 
-Boilerplate là nội dung lặp lại theo mẫu của nguồn, thường không thuộc nội dung chính. Ví dụ gồm menu điều hướng, breadcrumb, nút đăng nhập, banner cookie, quảng cáo, header/footer lặp, số trang đứng riêng, script/style, thông báo đang tải và dòng OCR rác.
+Boilerplate is templated, recurring content from a source that usually falls outside the main content. Examples include navigation menus, breadcrumbs, login buttons, cookie banners, ads, repeated headers/footers, standalone page numbers, script/style tags, loading messages, and garbled OCR lines.
 
-### 4.1. Ưu tiên xử lý theo cấu trúc nguồn
+### 4.1. Prioritize Source-Structure Processing
 
-Nếu nguồn là HTML, nên dùng HTML parser hoặc content extractor để chọn vùng nội dung chính. Có thể loại các vùng nav, footer, header, aside, script, style hoặc banner theo cấu trúc DOM, nhưng cần kiểm tra trang thực tế vì một số trang đặt nội dung bài viết trong main, article hoặc cấu trúc tùy chỉnh.
+If the source is HTML, use an HTML parser or content extractor to select the main content region. You can drop nav, footer, header, aside, script, style, or banner regions based on the DOM structure, though you should inspect actual pages since some sites place article content inside main, article, or custom containers.
 
-Nếu nguồn là PDF, cần phân biệt header/footer lặp với tiêu đề chương, số hiệu điều khoản hoặc chú thích có giá trị. Có thể phát hiện dòng xuất hiện ở cùng vị trí trên nhiều trang, nhưng không xóa chỉ vì một dòng xuất hiện nhiều lần.
+If the source is PDF, distinguish repeated headers/footers from chapter titles, clause numbers, or valuable footnotes. You can detect lines appearing in the same position across many pages, but never delete a line simply because it occurs multiple times.
 
-Nếu nguồn là database hoặc API nghiệp vụ, loại bỏ field giao diện và field không phục vụ retrieval ngay trong mapper. Chỉ ghép các trường thực sự có ý nghĩa như title, description, resolution, notes hoặc nội dung hướng dẫn.
+If the source is a database or business API, exclude UI fields and fields irrelevant to retrieval right inside the mapper. Only assemble genuinely meaningful fields such as title, description, resolution, notes, or instructional content.
 
-### 4.2. Quy tắc boilerplate theo nguồn
+### 4.2. Source-Specific Boilerplate Rules
 
-Nên cấu hình quy tắc riêng cho từng nguồn thay vì dùng một danh sách từ khóa toàn cục.
+Configure rules per source rather than using a global keyword blocklist.
 
-| Nguồn | Quy tắc có thể áp dụng | Nội dung cần bảo toàn |
+| Source | Applicable Rules | Content to Preserve |
 |---|---|---|
-| Website nội bộ | Bỏ menu, cookie banner, footer và nút điều hướng | Tiêu đề, nội dung bài, cảnh báo, liên kết tham khảo |
-| PDF nhiều trang | Bỏ header/footer lặp đã xác minh, số trang đứng riêng | Số điều khoản, tiêu đề mục, chú thích và bảng |
-| CRM | Bỏ nhãn UI như Edit, Save, trạng thái tải | Mô tả sự cố, trao đổi, cách xử lý và trạng thái nghiệp vụ |
-| Ticket hỗ trợ | Bỏ chữ ký email lặp nếu không có giá trị | Mã lỗi, bước tái hiện, nguyên nhân và cách khắc phục |
-| Log hệ thống | Bỏ dòng heartbeat hoặc log trùng theo chính sách | Timestamp, severity, trace ID và thông điệp lỗi |
+| Internal website | Strip menus, cookie banners, footers, and nav buttons | Titles, article body, warnings, reference links |
+| Multi-page PDF | Strip verified repeated headers/footers and standalone page numbers | Clause numbers, section headings, footnotes, and tables |
+| CRM | Strip UI labels like Edit, Save, loading states | Incident descriptions, discussions, resolutions, and business status |
+| Support tickets | Strip repeated email signatures if low-value | Error codes, reproduction steps, root cause, and workarounds |
+| System logs | Strip heartbeat lines or duplicate logs per policy | Timestamp, severity, trace ID, and error message |
 
-### 4.3. Không có giá trị tìm kiếm không đồng nghĩa với ngắn
+### 4.3. Low-Value Does Not Mean Short
 
-Không nên loại một Document chỉ vì nó ít ký tự. Một mã lỗi, tên sản phẩm, giá trị cấu hình hoặc dòng cảnh báo có thể là câu trả lời chính xác cho truy vấn.
+Do not discard a Document just because it has few characters. An error code, product name, configuration value, or warning line can be the exact answer to a query.
 
-Nên dùng tiêu chí theo loại nội dung: văn bản rỗng sau chuẩn hóa, chỉ còn boilerplate đã xác minh, chỉ chứa ký tự rác hoặc thông báo lỗi của bộ trích xuất, nội dung ngoài phạm vi nghiệp vụ hoặc bản sao đã được xử lý theo chính sách deduplication.
+Use criteria tailored to the content type: text that is empty after normalization, contains only verified boilerplate, consists solely of garbage characters or extractor error messages, falls out of business scope, or is a duplicate already handled by deduplication policy.
 
-Nếu cần ngưỡng độ dài tối thiểu, hãy đặt riêng theo document type và đánh giá trên tập dữ liệu. Không áp dụng một ngưỡng chung cho văn bản, code, bảng, mã lỗi và log.
+If a minimum length threshold is needed, set it per document type and evaluate it on the dataset. Never apply a single threshold across prose, code, tables, error codes, and logs.
 
-## 5. Phát hiện nội dung trùng lặp
+## 5. Detecting Duplicate Content
 
-Nội dung trùng lặp làm tăng số vector và có thể khiến top-k chứa nhiều bản sao của cùng một thông tin. Cần phân biệt trùng lặp chính xác và trùng lặp gần đúng.
+Duplicate content inflates vector counts and can cause top-k results to contain multiple copies of the same information. It is important to distinguish exact duplicates from near-duplicates.
 
-### 5.1. Trùng lặp chính xác
+### 5.1. Exact Duplicates
 
-Hai nội dung trùng lặp chính xác khi văn bản sau chuẩn hóa giống nhau. Có thể dùng SHA-256 để tạo content hash:
+Two pieces of content are exact duplicates when their text after normalization is identical. SHA-256 can be used to compute a content hash:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -169,44 +169,44 @@ static String sha256(String text) {
 }
 ~~~
 
-Hash cần được tính sau khi áp dụng cùng quy tắc chuẩn hóa. Nếu tính hash trên văn bản thô, hai nội dung giống nhau nhưng khác line ending hoặc non-breaking space có thể tạo ra hash khác nhau.
+The hash must be computed after applying the same normalization rules. Computing hashes on raw text can cause identical content differing only by line endings or non-breaking spaces to produce different hashes.
 
-### 5.2. Trùng lặp gần đúng
+### 5.2. Near-Duplicates
 
-Hai tài liệu có thể cùng ý nghĩa nhưng khác một vài từ, dấu câu, ngày tháng hoặc phần header. Hash chính xác sẽ không phát hiện được chúng.
+Two documents may share the same meaning while differing in a few words, punctuation, dates, or headers. Exact hashing will not catch them.
 
-Một số kỹ thuật:
+Common techniques:
 
-- **Shingling:** chia văn bản thành các chuỗi token liên tiếp rồi so sánh tập shingle.
-- **MinHash:** ước lượng Jaccard similarity giữa các tập shingle.
-- **SimHash:** tạo fingerprint để tìm văn bản gần nhau theo Hamming distance.
-- **Embedding similarity:** so sánh vector để tìm các đoạn gần về ngữ nghĩa.
+- **Shingling:** splitting text into sequences of consecutive tokens and comparing shingle sets.
+- **MinHash:** estimating Jaccard similarity between shingle sets.
+- **SimHash:** generating fingerprints to find nearby texts via Hamming distance.
+- **Embedding similarity:** comparing vectors to find semantically close passages.
 
-Near-duplicate detection cần ngưỡng và tập kiểm tra. Hai hướng dẫn tương tự có thể khác nhau ở phiên bản, sản phẩm hoặc điều kiện áp dụng; gộp chúng chỉ vì similarity cao có thể làm mất chi tiết quan trọng. Không dùng embedding similarity như bằng chứng duy nhất để xóa dữ liệu.
+Near-duplicate detection requires thresholds and validation sets. Two similar guides might differ by version, product, or applicability conditions; merging them solely due to high similarity can lose critical details. Do not rely on embedding similarity as the sole evidence to delete data.
 
-### 5.3. Deduplication ở cấp tài liệu và cấp chunk
+### 5.3. Document-Level vs. Chunk-Level Deduplication
 
-Deduplication cấp tài liệu giúp tránh nạp nhiều bản sao của cùng một nguồn trước khi chunking. Deduplication cấp chunk phát hiện các đoạn trùng nhau giữa nhiều tài liệu, ví dụ cùng một đoạn chính sách được trích dẫn trong nhiều trang.
+Document-level deduplication avoids ingesting multiple copies of the same source before chunking. Chunk-level deduplication detects overlapping segments across different documents, such as the same policy paragraph quoted across multiple pages.
 
-Hai cấp có mục tiêu khác nhau. Nếu bỏ qua cấp chunk, một bộ sưu tập có nhiều tài liệu lặp một đoạn boilerplate vẫn có thể tạo ra nhiều vector giống nhau. Ngược lại, deduplication toàn tài liệu không phát hiện các đoạn chung trong những tài liệu có phần nội dung còn lại khác nhau.
+The two levels serve different purposes. Skipping chunk-level deduplication in a collection where multiple documents repeat a boilerplate paragraph can still yield many identical vectors. Conversely, whole-document deduplication will miss shared passages embedded in documents whose remaining content differs.
 
-## 6. Khóa deduplication phải xét phạm vi dữ liệu
+## 6. Deduplication Keys Must Account for Data Scope
 
-Không nên chỉ dùng content hash làm khóa duy nhất cho toàn hệ thống nhiều tenant. Cùng một đoạn văn có thể xuất hiện trong hai tenant nhưng quyền truy cập và nguồn gốc khác nhau.
+Never use only the content hash as a global unique key in a multi-tenant system. The same paragraph may appear under two tenants with different access permissions and origins.
 
-Một khóa deduplication an toàn hơn có thể kết hợp:
+A safer deduplication key can combine:
 
     dedup_key = tenant_id + access_scope + source_type + content_hash
 
-Các thành phần phải phản ánh chính sách chia sẻ dữ liệu của ứng dụng. Nếu cùng nội dung được phép dùng chung giữa nhiều tenant, đó phải là quyết định nghiệp vụ rõ ràng và có mô hình phân quyền tương ứng.
+The components must reflect the application's data-sharing policy. If the same content is permitted to be shared across tenants, that must be an explicit business decision backed by a corresponding authorization model.
 
-Không tự động gộp metadata của hai bản ghi chỉ vì text giống nhau. Việc gộp có thể trộn tenant, ACL, ngày hiệu lực hoặc nguồn gốc. Nếu muốn lưu một bản nội dung dùng chung, cần giữ quan hệ provenance riêng để có thể truy vết tất cả nguồn và áp dụng quyền truy cập đúng.
+Do not automatically merge metadata from two records just because their text matches. Merging can mix up tenants, ACLs, effective dates, or origins. If you want to store a single shared copy of content, maintain separate provenance links so all sources can be traced and proper access controls applied.
 
-Ví dụ, hai tài liệu có cùng nội dung “Quy trình đặt lại mật khẩu” nhưng một tài liệu thuộc tenant A và tài liệu còn lại thuộc tenant B. Nếu chỉ giữ một vector và metadata của tenant A, kết quả cho tenant B có thể bị thiếu hoặc lộ thông tin tùy cách filter. Khóa deduplication phải tôn trọng ranh giới truy cập.
+For example, suppose two documents share the same text “Password reset procedure”, but one belongs to tenant A and the other to tenant B. Keeping only one vector with tenant A's metadata could cause tenant B's queries to miss results or leak data depending on filter logic. Deduplication keys must respect access boundaries.
 
-## 7. Deduplicate trong DocumentTransformer
+## 7. Deduplicating in a DocumentTransformer
 
-Sau khi chuẩn hóa nội dung và tính hash, có thể dùng một tập key để bỏ bản sao chính xác trong cùng một batch. Ví dụ dưới đây giả định danh sách đầu vào đã được làm sạch và mỗi Document có metadata theo schema của ứng dụng:
+After normalizing content and computing hashes, a set of keys can filter out exact duplicates within the same batch. The example below assumes the input list has already been cleaned and each Document carries metadata matching the application's schema:
 
 ~~~java
 import java.util.ArrayList;
@@ -241,89 +241,89 @@ public List<Document> deduplicate(List<Document> documents) {
 }
 ~~~
 
-Đoạn mã chỉ deduplicate trong lần gọi hiện tại vì tập seen nằm trong bộ nhớ. Với nhiều batch hoặc nhiều worker, cần kho hash bền vững hoặc cơ chế unique key ở tầng lưu trữ để tránh bản sao xuyên batch. Cần canonicalize access_scope nếu nó là danh sách hoặc object; gọi toString() trên collection không phải lúc nào cũng tạo biểu diễn ổn định.
+This snippet only deduplicates within the current invocation because the `seen` set lives in memory. Across multiple batches or multiple workers, a persistent hash store or storage-layer unique key mechanism is required to prevent cross-batch duplicates. Canonicalize `access_scope` if it is a list or object; calling `toString()` on a collection does not always yield a deterministic representation.
 
-Ví dụ giữ bản xuất hiện đầu tiên và không tự gộp metadata của bản sao. Nếu cần giữ tất cả source ID, hãy lưu quan hệ duplicate/provenance ở một nơi phù hợp hoặc chỉ deduplicate trong cùng source ID. Không bỏ nguồn gốc chỉ để giảm số vector.
+This example keeps the first occurrence and does not automatically merge metadata from duplicates. If all source IDs must be retained, store duplicate/provenance relationships in an appropriate store or deduplicate only within the same source ID. Never drop provenance solely to reduce vector count.
 
-## 8. Làm sạch trước và sau khi chia chunk
+## 8. Cleaning Before and After Chunking
 
-Làm sạch cấp tài liệu nên xử lý những yếu tố có thể xác định trước khi chunking: Unicode và line ending, header/footer hoặc menu lặp, script/style và nội dung giao diện, đoạn trống và nội dung chỉ có boilerplate, bản sao toàn tài liệu.
+Document-level cleaning should handle factors identifiable prior to chunking: Unicode and line endings, repeated headers/footers or menus, scripts/styles and UI elements, blank paragraphs and boilerplate-only content, and whole-document duplicates.
 
-Sau khi chia chunk, có thể bỏ chunk rỗng, loại chunk trùng chính xác trong cùng phạm vi quyền truy cập, kiểm tra chunk vượt giới hạn token, gắn source ID/chunk index/content hash và giữ tiêu đề hoặc breadcrumb cần thiết để chunk có ngữ cảnh độc lập.
+After splitting into chunks, you can drop empty chunks, remove exact duplicate chunks within the same access scope, check for chunks exceeding token limits, attach source ID/chunk index/content hash, and retain necessary titles or breadcrumbs so each chunk remains self-contained in context.
 
-Không xóa tiêu đề ở cấp tài liệu nếu tiêu đề cần được lặp lại trong từng chunk để giữ ngữ cảnh. Một chiến lược thường dùng là thêm title hoặc heading vào metadata, hoặc ghép heading gần nhất vào nội dung chunk theo quy tắc rõ ràng.
+Do not strip document-level titles if titles need to be repeated in each chunk to preserve context. A common strategy is adding the title or heading to metadata, or prepending the nearest heading to chunk content according to a clear rule.
 
-## 9. Bảo toàn nội dung có giá trị
+## 9. Preserving Valuable Content
 
-Một bộ làm sạch tốt phải biết điều gì cần giữ. Những nội dung sau có thể ngắn hoặc lặp về hình thức nhưng vẫn có giá trị:
+A good cleaner must know what to keep. The following items may look short or repetitive in form yet remain highly valuable:
 
-- Mã lỗi, mã sản phẩm, tên API và tên cấu hình.
-- Điều khoản, số mục, số phiên bản và ngày hiệu lực.
-- Bảng thông số, giới hạn và đơn vị đo.
-- Đoạn code, command line và log lỗi.
-- Cảnh báo an toàn, điều kiện áp dụng và ngoại lệ.
-- Tiêu đề và đường dẫn phân cấp của tài liệu.
-- Chú thích hình ảnh hoặc mô tả biểu đồ.
+- Error codes, product SKUs, API names, and configuration keys.
+- Clauses, section numbers, version numbers, and effective dates.
+- Specification tables, limits, and units of measurement.
+- Code snippets, CLI commands, and error logs.
+- Safety warnings, applicability conditions, and exceptions.
+- Document titles and hierarchical paths.
+- Image captions or chart descriptions.
 
-Không xóa mọi dòng lặp bằng một rule đơn giản. Một cảnh báo pháp lý có thể xuất hiện ở nhiều tài liệu nhưng vẫn quan trọng với từng tài liệu. Một heading lặp có thể là cấu trúc chương. Hãy phân biệt boilerplate của giao diện với nội dung nghiệp vụ được lặp có chủ đích.
+Never delete every repeated line with a naive rule. A legal warning may appear across many documents while remaining critical to each one. A repeated heading may reflect chapter structure. Distinguish UI boilerplate from intentionally repeated business content.
 
-Nếu không chắc một đoạn có giá trị hay không, nên gắn nhãn để đánh giá hoặc giữ lại trong giai đoạn đầu. Có thể so sánh retrieval trước và sau khi áp dụng rule rồi mới mở rộng phạm vi loại bỏ.
+When unsure whether a segment has value, tag it for review or retain it initially. Compare retrieval before and after applying the rule before expanding the removal scope.
 
-## 10. Đo lường hiệu quả làm sạch
+## 10. Measuring Cleaning Effectiveness
 
-Không chỉ đo số ký tự bị xóa. Một rule làm sạch tốt cần giảm nhiễu nhưng giữ hoặc cải thiện chất lượng truy xuất.
+Do not measure only the number of characters removed. A good cleaning rule must reduce noise while maintaining or improving retrieval quality.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Documents read | Số Document đầu vào |
-| Documents retained | Số Document được giữ sau làm sạch |
-| Empty/boilerplate dropped | Số Document bị loại vì rỗng hoặc chỉ còn boilerplate |
-| Exact duplicates removed | Số bản sao chính xác bị loại |
-| Characters/tokens before and after | Mức giảm nội dung và token |
-| Chunks before/after | Ảnh hưởng của làm sạch đến số chunk |
-| Embedding tokens/cost | Chi phí embedding trước và sau |
-| Recall@k, Precision@k, MRR, nDCG | Chất lượng retrieval |
-| Latency | Thời gian truy xuất |
+| Documents read | Number of input Documents |
+| Documents retained | Number of Documents kept after cleaning |
+| Empty/boilerplate dropped | Number of Documents dropped for being empty or boilerplate-only |
+| Exact duplicates removed | Number of exact duplicates removed |
+| Characters/tokens before and after | Reduction in content and tokens |
+| Chunks before/after | Impact of cleaning on chunk count |
+| Embedding tokens/cost | Embedding cost before and after |
+| Recall@k, Precision@k, MRR, nDCG | Retrieval quality |
+| Latency | Query latency |
 
-Nên tạo một tập đánh giá gồm truy vấn thực tế và tài liệu liên quan. Chạy cùng pipeline với rule cũ và rule mới, so sánh chất lượng top-k, số chunk và chi phí. Nếu số token giảm nhưng Recall@k cũng giảm, rule có thể đã loại bỏ thông tin cần thiết.
+Build an evaluation dataset consisting of realistic queries and relevant documents. Run the same pipeline with the old and new rules, comparing top-k quality, chunk counts, and cost. If token count drops but Recall@k also drops, the rule may have stripped essential information.
 
-### Canary và rollback
+### Canary and Rollback
 
-Khi thay đổi rule làm sạch:
+When changing cleaning rules:
 
-1. Tăng phiên bản cleaning rule, ví dụ cleaning-v2.
-2. Chạy thử trên một tập tài liệu đại diện.
-3. So sánh text trước/sau, hash, số chunk và retrieval metrics.
-4. Kiểm tra các trường hợp biên như code, bảng, tiếng Việt và PDF OCR.
-5. Triển khai trên một phần dữ liệu hoặc collection thử nghiệm.
-6. Chỉ thay profile/index chính sau khi kết quả đạt tiêu chí.
-7. Giữ khả năng chạy lại bằng source ID và phiên bản rule.
+1. Bump the cleaning rule version, e.g., `cleaning-v2`.
+2. Run a trial on a representative document sample.
+3. Compare before/after text, hashes, chunk counts, and retrieval metrics.
+4. Check edge cases such as code, tables, Vietnamese text, and OCR PDFs.
+5. Deploy on a subset of data or a staging collection.
+6. Only switch the primary profile/index after results meet criteria.
+7. Maintain re-run capability via source ID and rule version.
 
-Nếu rule mới làm thay đổi nội dung embedding, hash và vector tương ứng cũng thay đổi. Cần re-embed các tài liệu bị ảnh hưởng thay vì chỉ cập nhật metadata cleaning_version.
+If the new rule alters embedded content, the corresponding hashes and vectors also change. Affected documents must be re-embedded rather than merely updating the `cleaning_version` metadata.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Gộp toàn bộ văn bản thành một dòng | Mất ranh giới đoạn, heading và danh sách | Chuẩn hóa khoảng trắng nhưng giữ cấu trúc |
-| Xóa mọi ký tự Unicode vô hình | Có thể phá chữ viết, emoji hoặc ký hiệu nối | Xử lý theo code point và theo nguồn |
-| Dùng regex xóa HTML phức tạp | Có thể xóa nhầm nội dung hoặc để sót script/style | Dùng parser và content extractor |
-| Xóa mọi dòng xuất hiện nhiều lần | Mất heading, cảnh báo hoặc điều khoản có giá trị | Chỉ xóa boilerplate đã xác minh |
-| Loại nội dung chỉ vì quá ngắn | Mất mã lỗi, tên API hoặc giá trị cấu hình | Dùng quy tắc theo document type |
-| Hash trên văn bản thô | Bỏ sót bản sao khác line ending/whitespace | Chuẩn hóa trước khi hash |
-| Dedup chỉ bằng content hash toàn cục | Có thể trộn tenant hoặc phạm vi quyền | Đưa scope/ACL vào dedup key |
-| Gộp metadata của bản sao tùy tiện | Sai nguồn gốc hoặc quyền truy cập | Giữ provenance và quy tắc canonical rõ ràng |
-| Chỉ dedup sau embedding | Tốn chi phí cho nội dung đã biết là trùng | Dedup trước embedding và bổ sung kiểm tra ở cấp chunk |
-| Không version hóa cleaning rule | Khó giải thích vì sao vector thay đổi | Ghi cleaning_version và content_hash |
+| Collapsing all text onto one line | Loses paragraph, heading, and list boundaries | Normalize whitespace while preserving structure |
+| Stripping all invisible Unicode chars | Can break scripts, emojis, or joiners | Handle per code point and per source |
+| Using regex to strip complex HTML | Can delete real content or miss scripts/styles | Use a parser and content extractor |
+| Deleting every line appearing multiple times | Loses valuable headings, warnings, or clauses | Only delete verified boilerplate |
+| Dropping content just for being short | Loses error codes, API names, or config values | Use rules per document type |
+| Hashing raw text | Misses duplicates differing in line endings/whitespace | Normalize before hashing |
+| Deduplicating by global content hash only | Can mix tenants or access scopes | Include scope/ACL in dedup key |
+| Arbitrarily merging duplicate metadata | Corrupts provenance or access permissions | Keep provenance and clear canonical rules |
+| Deduplicating only after embedding | Wastes cost on already-known duplicates | Deduplicate before embedding and re-check at chunk level |
+| Not versioning cleaning rules | Hard to explain why vectors changed | Record `cleaning_version` and `content_hash` |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Làm sạch giúp embedding tập trung vào nội dung có giá trị tìm kiếm, giảm nhiễu và chi phí.
-- Chuẩn hóa line ending, khoảng trắng và Unicode cần giữ cấu trúc đoạn, bảng và code.
-- Boilerplate nên được nhận diện theo nguồn; không xóa máy móc nội dung lặp.
-- Nội dung ngắn vẫn có thể rất quan trọng như mã lỗi, tên API và cảnh báo.
-- Exact dedup có thể dùng SHA-256 sau chuẩn hóa; near-duplicate cần kỹ thuật và ngưỡng riêng.
-- Dedup key phải xét tenant và access scope; không gộp metadata hoặc provenance tùy tiện.
-- Làm sạch tài liệu trước chunking và kiểm tra lại chunk sau khi chia.
-- Ghi content_hash và cleaning_version để hỗ trợ idempotency, audit và re-embedding.
-- Đánh giá rule bằng retrieval metrics, token, số chunk và chi phí trước khi triển khai rộng.
+- Cleaning helps embeddings focus on search-worthy content, reducing noise and cost.
+- Normalizing line endings, whitespace, and Unicode must preserve paragraph, table, and code structure.
+- Boilerplate should be identified per source; never blindly delete repeated content.
+- Short content can still be critical, such as error codes, API names, and warnings.
+- Exact deduplication can use SHA-256 after normalization; near-duplicates require dedicated techniques and thresholds.
+- Deduplication keys must account for tenant and access scope; never merge metadata or provenance arbitrarily.
+- Clean documents before chunking and re-check chunks after splitting.
+- Record `content_hash` and `cleaning_version` to support idempotency, auditing, and re-embedding.
+- Evaluate rules using retrieval metrics, token counts, chunk counts, and cost before broad rollout.

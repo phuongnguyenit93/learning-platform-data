@@ -1,21 +1,21 @@
-# Quản lý trạng thái khi nhiều tác vụ dùng chung bean
+# Managing State When Multiple Tasks Share Beans
 
-## 1. Vì sao trạng thái dùng chung dễ gây lỗi?
+## 1. Why does shared state easily cause bugs?
 
-Trong ứng dụng Spring Shell, command và service thường được đăng ký thành Spring bean. Mặc định, một bean có scope `singleton`: Spring tạo một instance cho mỗi bean definition trong một `ApplicationContext` và tái sử dụng instance đó ở những nơi inject bean.
+In a Spring Shell application, commands and services are usually registered as Spring beans. By default, a bean has `singleton` scope: Spring creates one instance per bean definition in an `ApplicationContext` and reuses that instance wherever the bean is injected.
 
-Điều này phù hợp với service không giữ trạng thái theo từng lần gọi. Ví dụ, `ProjectService` có thể dùng chung repository, cấu hình và client HTTP để xử lý nhiều yêu cầu. Rủi ro xuất hiện khi bean singleton lưu dữ liệu thay đổi theo từng command hoặc từng tác vụ:
+This works well for services that hold no per-invocation state. For example, `ProjectService` can share repositories, configuration, and HTTP clients to handle many requests. Risk appears when a singleton bean stores data that changes per command or per task:
 
-- Tác vụ A ghi tên tệp hiện tại vào field; tác vụ B ghi đè field đó trước khi A đọc lại.
-- Hai tác vụ cùng tăng một biến đếm và làm mất cập nhật.
-- Một danh sách mutable được sửa đồng thời trong lúc command khác đang duyệt.
-- Tác vụ nền tiếp tục chạy sau khi command khởi tạo đã trả về, khiến trạng thái thay đổi ngoài thời điểm người dùng dự kiến.
+- Task A writes the current filename into a field; task B overwrites that field before A reads it back.
+- Two tasks increment a counter concurrently and lose updates.
+- A mutable list is modified concurrently while another command iterates over it.
+- A background task keeps running after the launching command returns, mutating state outside the timeframe the user expects.
 
-Spring quản lý vòng đời và việc inject bean; điều đó không tự làm cho object thread-safe. Nếu một bean được nhiều command hoặc tác vụ dùng chung, chính thiết kế bean phải xác định dữ liệu nào bất biến, dữ liệu nào thuộc riêng từng tác vụ và dữ liệu nào cần đồng bộ.
+Spring manages bean lifecycle and injection; that alone does not make an object thread-safe. If a bean is shared by multiple commands or tasks, the bean's own design must specify what data is immutable, what belongs exclusively to each task, and what requires synchronization.
 
-## 2. Bean singleton trong ứng dụng Spring Shell
+## 2. Singleton beans in Spring Shell applications
 
-Trong mô hình annotation, lớp command được đăng ký như Spring component. Ví dụ:
+In the annotation model, command classes are registered as Spring components. Example:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -31,30 +31,30 @@ public class ProjectCommands {
 }
 ~~~
 
-`@ShellComponent` là component được Spring quản lý. Nếu không chỉ định scope khác, bean này dùng scope mặc định `singleton`. Những service được inject vào command cũng thường là singleton.
+`@ShellComponent` is a Spring-managed component. Unless another scope is specified, this bean uses the default `singleton` scope. Services injected into commands are also typically singletons.
 
-Không nên kết luận rằng mọi command trong một phiên shell luôn chạy song song. Một phiên REPL có thể xử lý command theo trình tự. Tuy nhiên, các tác vụ nền có thể chồng lấp nếu ứng dụng dùng `TaskExecutor`, `@Async`, scheduler, listener hoặc một luồng xử lý riêng. Khi nhiều tác vụ đang chạy, chúng có thể gọi cùng một service singleton cùng lúc.
+Do not conclude that all commands in a shell session always run sequentially. A REPL session may process commands one after another. However, background tasks can overlap if the application uses `TaskExecutor`, `@Async`, schedulers, listeners, or separate processing threads. When multiple tasks are running, they can invoke the same singleton service concurrently.
 
-Vì vậy, hãy thiết kế bean dùng chung an toàn ngay cả khi các lần gọi xảy ra đồng thời. Không lưu dữ liệu tạm của một lần thực thi vào field của command hoặc service singleton.
+Therefore, design shared beans to be safe even when calls occur concurrently. Never store temporary per-execution data in fields of singleton commands or services.
 
-## 3. Phân biệt dữ liệu cấu hình, dữ liệu nghiệp vụ và trạng thái tác vụ
+## 3. Distinguishing configuration data, business data, and task state
 
-Trước khi chọn scope hoặc cơ chế đồng bộ, hãy phân loại dữ liệu:
+Before choosing a scope or synchronization mechanism, classify your data:
 
-| Loại dữ liệu | Ví dụ | Cách quản lý phù hợp |
+| Data kind | Example | Appropriate management |
 |---|---|---|
-| Cấu hình dùng chung | URL API, giới hạn retry, tên môi trường mặc định | Bean singleton bất biến hoặc snapshot chỉ đọc. |
-| Logic nghiệp vụ | Tính giá, kiểm tra quyền, đọc repository | Service singleton stateless. |
-| Dữ liệu đầu vào một lần gọi | Đường dẫn tệp, project ID, tùy chọn export | Tham số method hoặc request object riêng. |
-| Trạng thái của một tác vụ nền | Task ID, tiến độ, trạng thái, lỗi | Task context riêng và registry theo task ID. |
-| Trạng thái chia sẻ cần cập nhật đồng thời | Bộ đếm, cache, registry | Atomic type, concurrent collection hoặc lock theo bất biến. |
-| Trạng thái cần tồn tại sau khi tiến trình dừng | Lịch sử import, job đang chờ, kết quả xử lý | Database hoặc kho lưu trữ bền vững. |
+| Shared configuration | API URL, retry limit, default environment name | Immutable singleton bean or read-only snapshot. |
+| Business logic | Price calculation, permission check, repository query | Stateless singleton service. |
+| Single-invocation input | File path, project ID, export options | Method parameters or dedicated request object. |
+| State of one background task | Task ID, progress, status, error | Dedicated task context and task-ID registry. |
+| Shared state updated concurrently | Counters, caches, registries | Atomic types, concurrent collections, or invariant-scoped locks. |
+| State that must survive process exit | Import history, pending jobs, processing results | Database or durable storage. |
 
-Một nguyên tắc hữu ích là giữ service singleton không có state thay đổi theo từng lần gọi; truyền dữ liệu của lần gọi qua tham số. Nếu cần theo dõi nhiều tác vụ, lưu từng trạng thái theo ID thay vì giữ một biến `currentTask` duy nhất.
+A helpful rule is keeping singleton services free of per-invocation mutable state; pass per-call data via parameters. If you need to track multiple tasks, store each task's state by ID instead of holding a single `currentTask` variable.
 
-## 4. Ví dụ lỗi: lưu dữ liệu của lần gọi trong field singleton
+## 4. Bug example: storing per-invocation data in a singleton field
 
-Đoạn code sau có race condition nếu hai tác vụ cùng dùng bean:
+The following code has a race condition if two tasks share the bean:
 
 ~~~java
 @Service
@@ -70,9 +70,9 @@ public class ExportService {
 }
 ~~~
 
-Giả sử tác vụ A gọi `export("a.csv")`, sau đó tác vụ B gọi `export("b.csv")` trước khi A thực hiện `writeFile(...)`. Field `currentFile` có thể đã thành `b.csv`, khiến A ghi nhầm tệp.
+Suppose task A calls `export("a.csv")`, then task B calls `export("b.csv")` before A executes `writeFile(...)`. The `currentFile` field may now be `b.csv`, causing A to write to the wrong file.
 
-Sửa bằng cách chuyển dữ liệu tạm thành biến cục bộ:
+Fix this by turning temporary data into local variables:
 
 ~~~java
 @Service
@@ -85,11 +85,11 @@ public class ExportService {
 }
 ~~~
 
-Mỗi lần gọi có stack frame và biến cục bộ riêng. Bean vẫn được chia sẻ nhưng không chia sẻ dữ liệu tạm giữa các lần gọi. Nếu `prepareFile(...)` hoặc `writeFile(...)` sử dụng một collaborator mutable khác, collaborator đó cũng cần được kiểm tra về thread safety.
+Each invocation gets its own stack frame and local variables. The bean is still shared without sharing temporary data across calls. If `prepareFile(...)` or `writeFile(...)` uses another mutable collaborator, verify that collaborator's thread safety as well.
 
-## 5. Truyền request object riêng cho từng tác vụ
+## 5. Passing a dedicated request object per task
 
-Khi một command nhận nhiều tham số, gom chúng thành một request object bất biến. Record phù hợp vì các thành phần của record là final:
+When a command receives many parameters, group them into an immutable request object. Records fit well because record components are final:
 
 ~~~java
 import java.nio.file.Path;
@@ -103,45 +103,45 @@ public record ExportRequest(
 }
 ~~~
 
-Service nhận request qua tham số:
+The service receives the request as a parameter:
 
 ~~~java
 @Service
 public class ExportService {
 
     public ExportReceipt export(ExportRequest request) {
-        // Chỉ dùng dữ liệu của request này trong lần gọi hiện tại.
+        // Use only this request's data for the current invocation.
         Path source = request.source();
         Path destination = request.destination();
-        // Đọc source, chuyển đổi và ghi destination.
+        // Read source, transform, and write destination.
         return new ExportReceipt(destination, "COMPLETED");
     }
 }
 ~~~
 
-`ExportReceipt` là kiểu kết quả của ứng dụng. Request không được lưu vào field mutable của service. Nếu hai command gọi `export(...)` cùng lúc với hai request khác nhau, mỗi lần gọi sử dụng đúng dữ liệu được truyền vào.
+`ExportReceipt` is an application result type. The request is never stored in a mutable field of the service. If two commands call `export(...)` concurrently with two different requests, each call operates strictly on the data passed to it.
 
-Không phải object nào cũng tự động an toàn chỉ vì được truyền qua tham số. Nếu request chứa một `List` mutable, caller vẫn có thể sửa list trong lúc service đang đọc. Hãy dùng collection bất biến hoặc sao chép dữ liệu ở ranh giới nhận request khi cần.
+Not every object becomes safe simply by being passed as a parameter. If a request contains a mutable `List`, the caller could still mutate the list while the service reads it. Use immutable collections or defensive copies at the request boundary when needed.
 
-## 6. Chọn scope phù hợp cho bean có trạng thái
+## 6. Choosing the right scope for stateful beans
 
-Spring Framework hỗ trợ các scope chính:
+Spring Framework supports several core scopes:
 
-| Scope | Ý nghĩa | Phù hợp với CLI thông thường? |
+| Scope | Meaning | Suitable for typical CLI? |
 |---|---|---|
-| `singleton` | Một instance cho mỗi bean definition trong một container | Có, cho service stateless và registry dùng chung có đồng bộ. |
-| `prototype` | Tạo instance mới mỗi lần container được yêu cầu lấy bean | Có thể dùng để tạo object stateful cho một tác vụ. |
-| `request` | Một instance cho mỗi HTTP request | Không có sẵn trong Spring ApplicationContext thông thường của CLI. |
-| `session` | Một instance cho mỗi HTTP session | Không có sẵn trong CLI không chạy trong web context. |
-| `application`, `websocket` | Gắn với vòng đời web tương ứng | Không phải scope theo command hoặc theo tác vụ CLI. |
+| `singleton` | One instance per bean definition per container | Yes, for stateless services and synchronized shared registries. |
+| `prototype` | Creates a new instance each time the container is asked for the bean | Can be used to create a stateful object for one task. |
+| `request` | One instance per HTTP request | Not available in a standard CLI Spring ApplicationContext. |
+| `session` | One instance per HTTP session | Not available in CLIs running without a web context. |
+| `application`, `websocket` | Bound to corresponding web lifecycles | Not a per-command or per-CLI-task scope. |
 
-Scope `request` và `session` được thiết kế cho web-aware `ApplicationContext`. Không nên gắn `@RequestScope` hoặc `@SessionScope` vào command rồi mong Spring Shell tự tạo một scope theo từng lần nhập lệnh.
+The `request` and `session` scopes are designed for web-aware `ApplicationContext`s. Do not annotate a command with `@RequestScope` or `@SessionScope` expecting Spring Shell to create a scope per entered command.
 
-### Prototype không tự tạo một instance mới ở mỗi lần gọi method
+### Prototype does not automatically create a new instance on every method call
 
-Một lỗi thường gặp là inject prototype bean trực tiếp vào singleton:
+A common mistake is injecting a prototype bean directly into a singleton:
 
-Hai lớp trong ví dụ được đặt ở hai file Java riêng.
+The two classes in this example are placed in separate Java files.
 
 ~~~java
 @Component
@@ -161,11 +161,11 @@ public class ImportCoordinator {
 }
 ~~~
 
-Trong ví dụ này, Spring tạo một `ImportContext` khi khởi tạo `ImportCoordinator` và inject instance đó vào singleton. Singleton giữ cùng instance đó trong suốt vòng đời của nó. Prototype dependency không được tự resolve lại mỗi khi gọi một method của coordinator.
+In this example, Spring creates one `ImportContext` when instantiating `ImportCoordinator` and injects that single instance into the singleton. The singleton retains that same instance for its entire lifetime. The prototype dependency is not automatically re-resolved on each coordinator method call.
 
-Nếu cần yêu cầu instance prototype mới tại thời điểm chạy, dùng `ObjectProvider`:
+If you need a fresh prototype instance at runtime, use `ObjectProvider`:
 
-Ví dụ dưới đây cũng gồm hai lớp ở hai file riêng: `ImportContext.java` và `ImportCoordinator.java`.
+The example below also consists of two classes in separate files: `ImportContext.java` and `ImportCoordinator.java`.
 
 ~~~java
 import java.util.UUID;
@@ -201,16 +201,16 @@ public class ImportCoordinator {
 }
 ~~~
 
-Mỗi lần gọi `getObject()` yêu cầu Spring tạo một prototype instance mới. Coordinator nhận context đó rồi truyền nó vào worker tương ứng; không lưu nó vào một field duy nhất dùng chung cho mọi task. Ví dụ chỉ minh họa cách lấy instance; ứng dụng cần bổ sung method khởi chạy task và xử lý context theo nhu cầu.
+Each call to `getObject()` asks Spring to create a new prototype instance. The coordinator obtains that context and passes it to the corresponding worker; it does not store it in a single field shared across all tasks. The example only illustrates obtaining the instance; the application must add methods to launch tasks and manage the context as needed.
 
-Spring không quản lý đầy đủ lifecycle sau khi prototype bean đã được giao cho client: destruction callbacks không được tự gọi như với singleton. Nếu prototype giữ file handle, stream hoặc tài nguyên cần đóng, code sở hữu instance phải cleanup rõ ràng. Với dữ liệu thuần như request hoặc task snapshot, một object Java mới tạo trực tiếp bằng constructor thường đơn giản hơn việc khai báo prototype bean.
+Spring does not manage the full lifecycle of a prototype bean once handed to a client: destruction callbacks are not invoked automatically as with singletons. If a prototype holds file handles, streams, or closeable resources, the owning code must clean them up explicitly. For pure data like requests or task snapshots, creating a plain Java object via constructor is often simpler than declaring a prototype bean.
 
-## 7. Quản lý trạng thái nhiều tác vụ bằng task ID
+## 7. Managing multi-task state by task ID
 
-Nếu CLI chạy nhiều tác vụ nền, mỗi tác vụ cần một định danh riêng. Registry singleton có thể quản lý trạng thái theo ID bằng `ConcurrentHashMap`. Giá trị nên là immutable record để người đọc không quan sát một object đang bị sửa từng field.
+If a CLI runs multiple background tasks, each task needs its own identifier. A singleton registry can manage state by ID using `ConcurrentHashMap`. Stored values should be immutable records so readers never observe an object mid-mutation.
 
 ~~~java
-// Đặt enum này trong TaskStatus.java.
+// Place this enum in TaskStatus.java.
 public enum TaskStatus {
     QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED
 }
@@ -220,7 +220,7 @@ public enum TaskStatus {
 import java.time.Instant;
 import java.util.UUID;
 
-// Đặt record này trong TaskSnapshot.java.
+// Place this record in TaskSnapshot.java.
 public record TaskSnapshot(
         UUID id,
         TaskStatus status,
@@ -261,11 +261,11 @@ public class TaskRegistry {
 
     public TaskSnapshot create(UUID id, int total) {
         TaskSnapshot initial = new TaskSnapshot(
-                id, TaskStatus.QUEUED, 0, total, "Đang chờ", Instant.now());
+                id, TaskStatus.QUEUED, 0, total, "Waiting", Instant.now());
 
         TaskSnapshot previous = tasks.putIfAbsent(id, initial);
         if (previous != null) {
-            throw new IllegalStateException("Task ID đã tồn tại: " + id);
+            throw new IllegalStateException("Task ID already exists: " + id);
         }
         return initial;
     }
@@ -273,16 +273,16 @@ public class TaskRegistry {
     public TaskSnapshot markRunning(UUID id) {
         return tasks.compute(id, (key, current) -> {
             if (current == null || current.status() != TaskStatus.QUEUED) {
-                throw new IllegalStateException("Không thể chuyển task sang RUNNING: " + id);
+                throw new IllegalStateException("Cannot transition task to RUNNING: " + id);
             }
-            return current.withStatus(TaskStatus.RUNNING, "Đang xử lý");
+            return current.withStatus(TaskStatus.RUNNING, "Processing");
         });
     }
 
     public TaskSnapshot updateProgress(UUID id, int completed, String message) {
         return tasks.compute(id, (key, current) -> {
             if (current == null || current.status() != TaskStatus.RUNNING) {
-                throw new IllegalStateException("Task không ở trạng thái RUNNING: " + id);
+                throw new IllegalStateException("Task is not in RUNNING state: " + id);
             }
             int bounded = Math.max(0, Math.min(completed, current.total()));
             int monotonic = Math.max(current.completed(), bounded);
@@ -293,17 +293,17 @@ public class TaskRegistry {
     public TaskSnapshot finish(UUID id) {
         return tasks.compute(id, (key, current) -> {
             if (current == null || current.status() != TaskStatus.RUNNING) {
-                throw new IllegalStateException("Không thể hoàn tất task: " + id);
+                throw new IllegalStateException("Cannot finish task: " + id);
             }
-            return current.withProgress(current.total(), "Hoàn tất")
-                    .withStatus(TaskStatus.SUCCEEDED, "Hoàn tất");
+            return current.withProgress(current.total(), "Complete")
+                    .withStatus(TaskStatus.SUCCEEDED, "Complete");
         });
     }
 
     public TaskSnapshot fail(UUID id, String safeMessage) {
         return tasks.compute(id, (key, current) -> {
             if (current == null) {
-                throw new IllegalArgumentException("Không tìm thấy task: " + id);
+                throw new IllegalArgumentException("Task not found: " + id);
             }
             return current.withStatus(TaskStatus.FAILED, safeMessage);
         });
@@ -319,15 +319,15 @@ public class TaskRegistry {
 }
 ~~~
 
-`ConcurrentHashMap.compute(...)` thực hiện cập nhật nguyên tử cho một key. `TaskSnapshot` là immutable, nên command đọc snapshot cũ hoặc mới hoàn chỉnh thay vì đọc object đang bị sửa dở. Cơ chế này bảo vệ thao tác trên từng task ID; nó không tạo transaction nguyên tử cho nhiều task ID cùng lúc.
+`ConcurrentHashMap.compute(...)` performs atomic updates per key. Because `TaskSnapshot` is immutable, commands read either the complete old snapshot or the complete new snapshot rather than a partially modified object. This protects operations on each individual task ID; it does not create an atomic transaction across multiple task IDs.
 
-Hàm được truyền vào `compute(...)` nên ngắn và chỉ tính snapshot mới. Không gọi database, API mạng hoặc chờ tác vụ khác bên trong hàm này vì thao tác đó có thể giữ cơ chế đồng bộ của map lâu hơn cần thiết.
+Functions passed to `compute(...)` should be short and only compute the new snapshot. Never call databases, network APIs, or wait on other tasks inside this function because doing so holds the map's synchronization locks longer than necessary.
 
-Ví dụ trên là registry trong bộ nhớ của một tiến trình. Dữ liệu sẽ mất khi CLI kết thúc và không được chia sẻ giữa nhiều instance ứng dụng. Nếu cần lịch sử, resume sau restart hoặc nhiều worker trên nhiều tiến trình, hãy lưu task state trong database hoặc một kho lưu trữ dùng chung.
+The example above is an in-memory registry for a single process. Data is lost when the CLI exits and is not shared across application instances. If you need history, post-restart resumption, or multiple workers across processes, store task state in a database or shared store.
 
-## 8. Chạy tác vụ nền bằng TaskExecutor
+## 8. Running background tasks with TaskExecutor
 
-Spring cung cấp `TaskExecutor` để gửi công việc sang executor do container quản lý. Cấu hình một thread pool có giới hạn:
+Spring provides `TaskExecutor` to submit work to a container-managed executor. Configure a bounded thread pool:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -351,9 +351,9 @@ public class TaskExecutionConfiguration {
 }
 ~~~
 
-Queue có giới hạn giúp ứng dụng không nhận vô hạn công việc khi worker đang bận. Cần xác định cách xử lý khi queue đầy: từ chối task, báo người dùng thử lại hoặc ghi trạng thái thất bại. Không nên âm thầm bỏ task.
+A bounded queue prevents the application from accepting unlimited work while workers are busy. Decide how to handle a full queue: reject the task, ask the user to retry, or record a failure status. Never drop tasks silently.
 
-Coordinator tạo ID và trạng thái trước khi gửi tác vụ:
+The coordinator creates the ID and initial status before submitting the task:
 
 ~~~java
 import java.nio.file.Path;
@@ -388,7 +388,7 @@ public class ImportTaskLauncher {
             executor.execute(() -> run(id, source));
         }
         catch (TaskRejectedException ex) {
-            registry.fail(id, "Hàng đợi tác vụ đang đầy; hãy thử lại sau");
+            registry.fail(id, "Task queue is full; please try again later");
         }
 
         return id;
@@ -402,19 +402,19 @@ public class ImportTaskLauncher {
             registry.finish(id);
         }
         catch (Exception ex) {
-            // Ghi stack trace vào log; chỉ đưa thông báo an toàn vào trạng thái hiển thị.
+            // Write stack trace to logs; put only a safe message in displayed status.
             log.error("Import task {} failed", id, ex);
-            registry.fail(id, "Import thất bại. Kiểm tra log theo task ID để biết chi tiết.");
+            registry.fail(id, "Import failed. Check logs by task ID for details.");
         }
     }
 }
 ~~~
 
-`ImportWorker`, logger `log` và callback tiến độ là các thành phần ứng dụng cần khai báo. `ImportTaskLauncher` là singleton nhưng không lưu task ID hiện tại trong field; mỗi task ID được truyền rõ ràng vào `run(...)`. Nếu queue từ chối task, registry chuyển task đó sang `FAILED` thay vì để nó ở trạng thái `QUEUED` mãi mãi.
+`ImportWorker`, logger `log`, and progress callbacks are application components you declare. `ImportTaskLauncher` is a singleton yet stores no current task ID in a field; each task ID is passed explicitly into `run(...)`. If the queue rejects a task, the registry marks that task `FAILED` instead of leaving it stuck in `QUEUED` forever.
 
-## 9. Gắn transaction vào đúng luồng thực thi
+## 9. Attaching transactions to the right execution thread
 
-Nếu worker ghi dữ liệu database, đặt ranh giới transaction trong service được gọi từ worker:
+If a worker writes to a database, place transaction boundaries on the service called from the worker:
 
 ~~~java
 import java.nio.file.Path;
@@ -432,19 +432,19 @@ public class ImportWorker {
 
     @Transactional
     public void importFile(Path source, ProgressReporter progress) {
-        // Đọc dữ liệu, validate và ghi database.
-        // Gọi progress.report(...) khi cần cập nhật tiến độ.
+        // Read data, validate, and write to database.
+        // Call progress.report(...) when progress updates are needed.
     }
 }
 ~~~
 
-Lời gọi `worker.importFile(...)` từ task executor diễn ra trên worker thread. Khi lời gọi đi qua Spring proxy, transaction của phương thức bắt đầu trên thread đó. Không mở transaction trong command thread rồi mong worker thread tự kế thừa transaction; transaction context thông thường được gắn với thread thực thi.
+The `worker.importFile(...)` call from the task executor runs on a worker thread. When the call passes through the Spring proxy, that method's transaction starts on that worker thread. Never open a transaction on the command thread expecting a worker thread to inherit it; transaction contexts are normally bound to the executing thread.
 
-Với tác vụ rất dài, một transaction bao trùm toàn bộ tệp có thể giữ connection và lock quá lâu. Khi đó, cân nhắc xử lý theo batch, mỗi batch có transaction riêng, lưu checkpoint và thiết kế khả năng chạy lại an toàn. `TaskRegistry` trong bộ nhớ chỉ theo dõi tiến độ hiển thị; trạng thái commit thực tế phải được xác định từ dữ liệu bền vững.
+For very long tasks, a single transaction spanning an entire file can hold connections and locks for too long. In that case, consider batching with a separate transaction per batch, saving checkpoints, and designing safe reruns. The in-memory `TaskRegistry` only tracks displayed progress; actual committed state must be determined from durable storage.
 
-## 10. Hiển thị trạng thái task từ Spring Shell command
+## 10. Displaying task status from Spring Shell commands
 
-Command chỉ nhận request, gọi launcher và đọc snapshot từ registry:
+The command simply receives requests, calls the launcher, and reads snapshots from the registry:
 
 ~~~java
 import java.nio.file.Path;
@@ -465,37 +465,37 @@ public class ImportCommands {
         this.registry = registry;
     }
 
-    @ShellMethod(key = "import start", value = "Bắt đầu import ở chế độ nền")
+    @ShellMethod(key = "import start", value = "Start import in background mode")
     public String start(@ShellOption("--file") String file) {
         UUID id = launcher.start(Path.of(file), 1000);
-        return "Đã gửi tác vụ import. Task ID: " + id;
+        return "Submitted import task. Task ID: " + id;
     }
 
-    @ShellMethod(key = "task status", value = "Xem trạng thái một tác vụ")
+    @ShellMethod(key = "task status", value = "View status of a task")
     public String status(@ShellOption("--id") UUID id) {
         return registry.find(id)
                 .map(task -> task.status() + " - " + task.completed()
                         + "/" + task.total() + " - " + task.message())
-                .orElse("Không tìm thấy task " + id);
+                .orElse("Task not found: " + id);
     }
 }
 ~~~
 
-Số dòng `1000` trong ví dụ chỉ là dữ liệu minh họa; ứng dụng thực tế nên xác định tổng số bản ghi khi kiểm tra tệp hoặc dùng tiến độ theo giai đoạn. Command không giữ biến `currentTask` dùng chung. Người dùng có thể theo dõi nhiều tác vụ bằng ID riêng.
+The row count `1000` in the example is illustrative; real applications should determine total records while validating the file or use stage-based progress. The command holds no shared `currentTask` variable. Users can track multiple tasks by their distinct IDs.
 
-## 11. Khi nào dùng synchronized, atomic và concurrent collection?
+## 11. When to use synchronized, atomics, and concurrent collections?
 
-Chọn công cụ theo loại bất biến cần bảo vệ:
+Choose tools according to the invariant being protected:
 
-| Công cụ | Dùng khi | Giới hạn |
+| Tool | When to use | Limitations |
 |---|---|---|
-| `AtomicInteger`, `AtomicLong` | Một giá trị số cần cập nhật nguyên tử | Không bảo vệ một nhóm nhiều field như một đơn vị. |
-| `AtomicReference<T>` | Thay thế một snapshot immutable | Phải tạo snapshot mới; không làm object mutable bên trong tự thread-safe. |
-| `ConcurrentHashMap` | Nhiều thread thêm, đọc hoặc cập nhật map | Các thao tác nhiều key không tự thành một transaction. |
-| `synchronized` | Một đoạn code ngắn cần bảo vệ nhiều thao tác trên cùng monitor | Có thể gây chờ; chỉ phối hợp các caller dùng cùng monitor. |
-| `Lock` | Cần chính sách khóa rõ hơn, timeout hoặc điều kiện chờ | Cần unlock trong `finally`. |
+| `AtomicInteger`, `AtomicLong` | A single numeric value needing atomic updates | Does not protect multiple fields together as one unit. |
+| `AtomicReference<T>` | Swapping an immutable snapshot | Must create a new snapshot; does not make mutable inner objects thread-safe. |
+| `ConcurrentHashMap` | Multiple threads adding, reading, or updating map entries | Multi-key operations are not automatically a single transaction. |
+| `synchronized` | A short block needing to protect multiple steps on the same monitor | Can cause contention; coordinates only callers sharing the same monitor. |
+| `Lock` | Need explicit lock policies, timeouts, or wait conditions | Must unlock in `finally`. |
 
-Ví dụ dùng `AtomicLong` cho bộ đếm toàn cục:
+Example using `AtomicLong` for a global counter:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -516,13 +516,13 @@ public class ImportMetrics {
 }
 ~~~
 
-Nếu cần thay đổi hai giá trị phải luôn nhất quán với nhau, một atomic riêng cho từng field không đủ. Hãy gom chúng vào một immutable record và cập nhật qua `AtomicReference.updateAndGet(...)`, hoặc bảo vệ đoạn cập nhật bằng lock.
+If two values must always change consistently together, separate atomics per field are not enough. Group them into an immutable record and update via `AtomicReference.updateAndGet(...)`, or protect the update block with a lock.
 
-Không giữ lock trong lúc chờ người dùng nhập liệu, gọi API từ xa hoặc đọc một tệp lớn. Hãy thực hiện phần I/O ngoài vùng khóa và chỉ khóa đoạn cập nhật trạng thái nhỏ nhất có thể.
+Never hold a lock while waiting for user input, calling a remote API, or reading a large file. Perform I/O outside locked regions and keep the locked state-update section as small as possible.
 
-## 12. @Async và những lưu ý về proxy
+## 12. @Async and proxy considerations
 
-Ngoài việc gọi `TaskExecutor` trực tiếp, Spring hỗ trợ `@Async`. Bật hỗ trợ async bằng `@EnableAsync`:
+Besides calling `TaskExecutor` directly, Spring supports `@Async`. Enable async support with `@EnableAsync`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -534,7 +534,7 @@ public class AsyncConfiguration {
 }
 ~~~
 
-Sau đó đánh dấu method cần chạy bất đồng bộ:
+Then annotate the method that should run asynchronously:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -553,74 +553,74 @@ public class ReportService {
 }
 ~~~
 
-Lời gọi trả về `CompletableFuture`, cho phép caller tiếp tục làm việc và lấy kết quả sau. Nếu có lỗi, lỗi được quan sát qua future khi caller chờ hoặc kết hợp future. Với method `void`, exception không được trả về caller; cần cấu hình `AsyncUncaughtExceptionHandler` nếu cần xử lý tập trung.
+The call returns a `CompletableFuture`, letting the caller continue working and retrieve the result later. If an error occurs, it is observed via the future when the caller awaits or composes it. For `void` methods, exceptions are not returned to the caller; configure an `AsyncUncaughtExceptionHandler` if centralized handling is needed.
 
-Mặc định, `@Async` dùng proxy mode. Lời gọi phải đi qua proxy Spring; gọi một method `@Async` từ method khác trong cùng object (self-invocation) không kích hoạt async advice. Một service riêng được inject vào command hoặc coordinator thường giúp ranh giới này rõ ràng.
+By default, `@Async` uses proxy mode. Calls must pass through the Spring proxy; calling an `@Async` method from another method on the same object (self-invocation) does not trigger async advice. A dedicated service injected into the command or coordinator keeps this boundary clear.
 
-## 13. Không dùng ThreadLocal làm nơi lưu task context mặc định
+## 13. Do not use ThreadLocal as default storage for task context
 
-`ThreadLocal` gắn dữ liệu với thread hiện tại, không gắn với một tác vụ logic. Khi dùng thread pool:
+`ThreadLocal` binds data to the current thread, not to a logical task. When using a thread pool:
 
-- Tác vụ có thể chạy trên thread khác với thread nhận command.
-- Một thread được tái sử dụng cho nhiều tác vụ.
-- Callback hoặc continuation có thể chạy trên thread khác.
-- Giá trị cũ có thể còn lại nếu code không gọi `remove()` trong `finally`.
+- A task may run on a different thread from the one that received the command.
+- One thread is reused across many tasks.
+- Callbacks or continuations may execute on another thread.
+- Stale values can linger if code fails to call `remove()` in `finally`.
 
-Vì vậy, không nên đặt task ID, project hiện tại, người dùng hiện tại hoặc request nghiệp vụ vào `ThreadLocal` rồi mong chúng tự theo tác vụ qua executor. Truyền context tường minh qua tham số là cách dễ kiểm tra nhất.
+Therefore, never put task IDs, current projects, current users, or business requests in `ThreadLocal` expecting them to follow a task across an executor. Passing context explicitly via parameters is the most testable approach.
 
-`TaskDecorator` của Spring có thể bọc một `Runnable` trước khi executor thực thi. Nó hữu ích để truyền ngữ cảnh kỹ thuật như MDC correlation ID hoặc trace context khi đã có chính sách capture/restore/clear rõ ràng. Decorator không biến ThreadLocal thành scope theo task và không nên thay thế request object.
+Spring's `TaskDecorator` can wrap a `Runnable` before the executor runs it. It is useful for propagating technical context such as MDC correlation IDs or trace context when a clear capture/restore/clear policy exists. Decorators do not turn ThreadLocal into a per-task scope and should not replace request objects.
 
-Spring có `SimpleThreadScope`, nhưng scope này không được đăng ký mặc định. Javadoc cũng lưu ý nó không tự cleanup object gắn với thread. Thread scope còn gắn với thread pool worker thay vì vòng đời logic của task, nên thường không phải lựa chọn tốt để cô lập trạng thái từng tác vụ trong CLI.
+Spring includes `SimpleThreadScope`, but this scope is not registered by default. Its Javadoc also notes that it does not automatically clean up thread-bound objects. Furthermore, thread scope binds to pool worker threads rather than logical task lifecycles, so it is usually not a good choice for isolating per-task state in a CLI.
 
-## 14. Dữ liệu trong bộ nhớ và dữ liệu bền vững
+## 14. In-memory data vs. durable data
 
-Một `ConcurrentHashMap` an toàn với truy cập đồng thời trong một JVM nhưng không bảo đảm dữ liệu sống qua lần chạy tiếp theo. Khi CLI đóng, trạng thái task trong map mất đi. Nếu ứng dụng cần:
+A `ConcurrentHashMap` is safe for concurrent access inside one JVM but does not preserve data across runs. When the CLI closes, task state in the map disappears. If your application needs to:
 
-- Tiếp tục tác vụ sau khi tiến trình khởi động lại.
-- Cho phép nhiều instance CLI hoặc worker cùng xem trạng thái.
-- Lưu lịch sử, audit và kết quả lỗi.
-- Ngăn hai tiến trình cùng xử lý một job.
+- Resume tasks after process restarts.
+- Let multiple CLI or worker instances inspect the same status.
+- Retain history, audits, and failure outcomes.
+- Prevent two processes from processing the same job simultaneously.
 
-thì cần lưu trạng thái vào database hoặc kho lưu trữ dùng chung. Có thể dùng bảng job với ID, trạng thái, tiến độ, thời điểm cập nhật và version. Dùng optimistic locking hoặc câu lệnh cập nhật có điều kiện để tránh hai worker cùng chuyển trạng thái không hợp lệ.
+then state must be stored in a database or shared store. Use a job table with ID, status, progress, update timestamp, and version. Use optimistic locking or conditional updates so two workers cannot perform conflicting status transitions.
 
-Đừng nhầm transaction database với khóa Java. `synchronized` chỉ bảo vệ các thread trong cùng một JVM và cùng monitor; nó không ngăn một tiến trình khác hoặc một máy khác ghi cùng bản ghi. Ràng buộc database, transaction và cơ chế claim job mới bảo vệ được bất biến ở phạm vi lưu trữ dùng chung.
+Do not confuse database transactions with Java locks. `synchronized` only coordinates threads within the same JVM on the same monitor; it does not prevent another process or host from writing to the same record. Database constraints, transactions, and job-claiming mechanisms protect invariants across shared storage.
 
-## 15. Kiểm thử khi nhiều tác vụ dùng chung bean
+## 15. Testing when multiple tasks share beans
 
-Kiểm thử tuần tự thường không phát hiện race condition. Hãy tạo tình huống có chồng lấp thực sự bằng `CountDownLatch`, `CyclicBarrier` hoặc executor trong test.
+Sequential tests rarely uncover race conditions. Create genuine overlap in tests using `CountDownLatch`, `CyclicBarrier`, or an executor.
 
-Các trường hợp nên có:
+Scenarios to cover:
 
-1. Hai lần gọi cùng một singleton service với hai request khác nhau không làm lẫn dữ liệu.
-2. Nhiều task ID được tạo và cập nhật đồng thời; không mất hoặc ghi đè trạng thái của task khác.
-3. Các cập nhật tiến độ cho cùng một task tuân thủ quy tắc trạng thái và không giảm ngoài dự kiến.
-4. Queue đầy được báo rõ và không để task mắc ở `QUEUED`.
-5. Exception trong worker chuyển đúng task sang `FAILED` và được ghi log.
-6. Command `task status` đọc snapshot trong khi worker đang cập nhật mà không gặp lỗi truy cập collection.
-7. Prototype context lấy qua `ObjectProvider` tạo instance mới cho mỗi lần yêu cầu.
-8. Transaction bắt đầu trong worker thread và rollback khi worker thất bại.
-9. Shutdown chờ hoặc hủy tác vụ theo chính sách executor đã cấu hình.
-10. Nếu trạng thái phải bền vững, khởi động lại ứng dụng không làm mất dữ liệu job đã lưu.
+1. Two concurrent calls to the same singleton service with different requests never mix data.
+2. Multiple task IDs are created and updated concurrently without losing or overwriting another task's state.
+3. Progress updates for a single task follow state rules and never regress unexpectedly.
+4. A full queue is reported clearly without leaving tasks stuck in `QUEUED`.
+5. Exceptions in workers transition the right task to `FAILED` and get logged.
+6. The `task status` command reads snapshots while workers update without collection access errors.
+7. Prototype contexts fetched via `ObjectProvider` yield a fresh instance per request.
+8. Transactions start on the worker thread and roll back when the worker fails.
+9. Shutdown waits for or cancels tasks according to the configured executor policy.
+10. When state must be durable, restarting the application does not lose persisted job records.
 
-Để phát hiện lỗi field dùng chung, có thể cố ý chặn hai task tại một điểm bằng latch để buộc chúng xen kẽ. Kiểm tra kết quả cuối cùng theo từng ID, không chỉ kiểm tra tổng số task đã chạy.
+To catch shared-field bugs, intentionally pause two tasks at a point using a latch to force interleaving. Verify final outcomes per ID rather than merely checking the total number of executed tasks.
 
-## 16. Quy trình chọn cách quản lý state
+## 16. Process for choosing a state management strategy
 
-1. Xác định bean nào được nhiều command hoặc tác vụ dùng chung.
-2. Xóa dữ liệu tạm theo lần gọi khỏi field của singleton; chuyển thành biến cục bộ hoặc request object.
-3. Dùng immutable object cho cấu hình và snapshot trạng thái.
-4. Nếu cần object stateful riêng cho từng task, tạo context riêng và truyền theo task; chỉ dùng prototype khi thật sự cần Spring tạo object.
-5. Dùng `ObjectProvider` nếu singleton cần yêu cầu prototype instance mới ở thời điểm chạy.
-6. Dùng atomic hoặc concurrent collection cho thao tác chia sẻ phù hợp; khóa các bất biến nhiều bước.
-7. Đặt transaction ở service được gọi trong worker thread.
-8. Dùng database nếu trạng thái cần bền vững hoặc chia sẻ giữa nhiều tiến trình.
-9. Kiểm thử với các tác vụ chạy chồng lấp và xác nhận không có state leakage.
+1. Identify which beans are shared across multiple commands or tasks.
+2. Remove per-invocation temporary data from singleton fields; move it to local variables or request objects.
+3. Use immutable objects for configuration and status snapshots.
+4. If each task needs its own stateful object, create a dedicated context and pass it with the task; use prototype scope only when Spring genuinely needs to construct the object.
+5. Use `ObjectProvider` if a singleton needs to request a fresh prototype instance at runtime.
+6. Use atomics or concurrent collections for suitable shared operations; lock multi-step invariants.
+7. Place transactions on services invoked on worker threads.
+8. Use a database if state must be durable or shared across multiple processes.
+9. Test with overlapping tasks and verify there is no state leakage.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Shell, command và service thường là singleton bean, vì vậy nhiều tác vụ có thể dùng chung một instance. Bean singleton an toàn khi giữ cấu hình và logic stateless; dữ liệu riêng của một lần thực thi nên nằm trong biến cục bộ hoặc request/task context được truyền tường minh. Khi cần theo dõi nhiều tác vụ nền, dùng ID riêng và registry thread-safe với snapshot immutable. `prototype` chỉ tạo instance mới khi container được yêu cầu; inject trực tiếp prototype vào singleton không làm nó tự đổi instance ở mỗi lần gọi. Với trạng thái chia sẻ, chọn atomic, concurrent collection hoặc lock theo bất biến; với dữ liệu cần tồn tại sau restart hoặc chia sẻ giữa nhiều tiến trình, dùng kho lưu trữ bền vững.
+In Spring Shell, commands and services are usually singleton beans, meaning multiple tasks can share one instance. Singleton beans are safe when holding configuration and stateless logic; per-execution data belongs in local variables or explicitly passed request/task contexts. When tracking multiple background tasks, use distinct IDs and thread-safe registries with immutable snapshots. `prototype` scope creates a new instance only when requested from the container; injecting a prototype directly into a singleton does not swap instances per call. For shared state, choose atomics, concurrent collections, or locks suited to your invariants; for data that must survive restarts or be shared across processes, use durable storage.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Command Registration](https://docs.spring.io/spring-shell/reference/3.4/commands/registration.html)
 - [Spring Framework 6.2 – Bean Scopes](https://docs.spring.io/spring-framework/reference/6.2/core/beans/factory-scopes.html)

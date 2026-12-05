@@ -1,19 +1,19 @@
-# COUNT, COLLECT, DISTINCT và tổng hợp kết quả
+# COUNT, COLLECT, DISTINCT, and Result Aggregation
 
-Khi truy vấn đồ thị Neo4j, kết quả ban đầu thường có nhiều dòng: mỗi dòng tương ứng với một node, relationship hoặc một đường đi khớp với mẫu `MATCH`. Trong nhiều nghiệp vụ, ứng dụng không cần toàn bộ các dòng đó mà cần một con số, một danh sách hoặc một nhóm kết quả đã được tóm tắt. Cypher cung cấp các phép tổng hợp như `count()`, `collect()`, `sum()`, `avg()`, `min()` và `max()` để thực hiện việc này.
+When querying a Neo4j graph, the initial result often consists of many rows: each row corresponds to a node, a relationship, or a path matching the `MATCH` pattern. In many business scenarios, the application does not need all of those individual rows, but rather a count, a list, or grouped summary statistics. Cypher provides aggregate functions such as `count()`, `collect()`, `sum()`, `avg()`, `min()`, and `max()` to accomplish this.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào cách tổng hợp dữ liệu đồ thị trước khi đưa kết quả về ứng dụng Java. Các ví dụ dùng mô hình phim–diễn viên: node `Person`, node `Movie` và relationship có hướng `(:Person)-[:ACTED_IN]->(:Movie)`. Relationship `ACTED_IN` có thể chứa thuộc tính `roles` mô tả vai diễn. Đây là nền tảng để hiểu cách đếm diễn viên, lập danh sách phim và tạo thống kê theo từng nhóm.
+This lesson is part of the **SPRING_DATA_NEO4J** module and focuses on aggregating graph data before returning results to the Java application. The examples use a movie–actor model: `Person` nodes, `Movie` nodes, and the directed relationship `(:Person)-[:ACTED_IN]->(:Movie)`. The `ACTED_IN` relationship can include a `roles` property describing the roles played. This is the foundation for understanding how to count actors, build movie lists, and generate per-group statistics.
 
-## 1. Từ các dòng MATCH đến kết quả tổng hợp
+## 1. From MATCH Rows to Aggregated Results
 
-Xét truy vấn tìm người tham gia diễn xuất trong phim:
+Consider a query finding people who acted in movies:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN p.name AS actor, m.title AS movie;
 ```
 
-Mỗi cặp người–phim khớp với `MATCH` tạo ra một dòng kết quả. Nếu một diễn viên tham gia ba phim, tên người đó xuất hiện trên ba dòng. Tổng hợp cho phép thu gọn các dòng này thành số lượng hoặc danh sách.
+Each person–movie pair matching `MATCH` produces a result row. If an actor appears in three movies, that person's name appears on three rows. Aggregation lets you collapse these rows into a count or a list.
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -23,16 +23,16 @@ RETURN p.name AS actor,
 ORDER BY actor;
 ```
 
-Kết quả có một dòng cho mỗi giá trị `actor`, kèm số phim và danh sách tiêu đề. Điểm quan trọng là Cypher nhóm dữ liệu dựa trên các biểu thức không nằm trong hàm tổng hợp. Trong ví dụ này, `p.name` là biểu thức nhóm; `count(m)` và `collect(m.title)` được tính riêng cho từng nhóm.
+The output has one row per `actor` value, along with the movie count and a list of titles. The key principle is that Cypher groups data by the expressions that are not wrapped in an aggregate function. In this example, `p.name` is the grouping expression; `count(m)` and `collect(m.title)` are evaluated separately for each group.
 
-## 2. COUNT: đếm dòng và đếm giá trị
+## 2. COUNT: Counting Rows and Counting Values
 
-`count()` trả về số lượng. Cần phân biệt hai cách dùng phổ biến:
+`count()` returns a count. Distinguish between its two common usages:
 
-- `count(*)` đếm số dòng đầu vào, kể cả khi một biểu thức trong dòng có giá trị `null`.
-- `count(expression)` đếm số dòng mà biểu thức có giá trị khác `null`.
+- `count(*)` counts the number of input rows, even if an expression in the row evaluates to `null`.
+- `count(expression)` counts the number of rows where the expression evaluates to a non-`null` value.
 
-Ví dụ, đếm số relationship diễn xuất trong đồ thị:
+For example, counting acting relationships in the graph:
 
 ```cypher
 MATCH (p:Person)-[credit:ACTED_IN]->(m:Movie)
@@ -41,11 +41,11 @@ RETURN count(*) AS actingCredits,
        count(p) AS matchedPeople;
 ```
 
-Với mẫu `MATCH` này, `p`, `credit` và `m` đều phải tồn tại nên ba giá trị thường bằng nhau. Dù vậy, `count(*)` và `count(expression)` vẫn có ý nghĩa khác nhau khi truy vấn có `OPTIONAL MATCH` hoặc biểu thức có thể là `null`.
+With this `MATCH` pattern, `p`, `credit`, and `m` must all exist, so the three counts are equal. Even so, `count(*)` and `count(expression)` have distinct meanings when a query uses `OPTIONAL MATCH` or when an expression can be `null`.
 
-### 2.1. Đếm node duy nhất
+### 2.1. Counting Unique Nodes
 
-Một node có thể xuất hiện trên nhiều dòng nếu nó tham gia nhiều relationship hoặc nhiều đường đi. Nếu mục tiêu là đếm số người khác nhau, hãy dùng `DISTINCT` bên trong `count()`:
+A node can appear on multiple rows if it participates in multiple relationships or multiple paths. If the goal is to count distinct people, use `DISTINCT` inside `count()`:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
@@ -53,11 +53,11 @@ RETURN count(p) AS actingRows,
        count(DISTINCT p) AS uniqueActors;
 ```
 
-`actingRows` đếm số dòng khớp, còn `uniqueActors` đếm số node `Person` khác nhau. Nên đếm node khi câu hỏi nghiệp vụ nói về số thực thể. `count(DISTINCT p.name)` đếm các giá trị tên khác nhau; cách đó có thể khác với số node nếu dữ liệu cho phép hai người có cùng tên.
+`actingRows` counts the matching rows, whereas `uniqueActors` counts distinct `Person` nodes. Count nodes when the business question asks for the number of entities. `count(DISTINCT p.name)` counts distinct name values; that can differ from the node count if the data allows two people with the same name.
 
-### 2.2. Đếm theo từng nhóm
+### 2.2. Counting per Group
 
-Để biết mỗi phim có bao nhiêu diễn viên, đặt thuộc tính phim ở ngoài hàm tổng hợp và đặt phép đếm bên trong:
+To find how many actors each movie has, place the movie property outside the aggregate function and put the count inside:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -66,9 +66,9 @@ RETURN m.title AS movie,
 ORDER BY actorCount DESC, movie;
 ```
 
-Mỗi giá trị `m.title` tạo thành một nhóm. `count(DISTINCT p)` đếm số node diễn viên duy nhất trong nhóm đó. `ORDER BY` sắp xếp phim theo số diễn viên giảm dần; `movie` là tiêu chí phụ để kết quả có thứ tự ổn định khi số diễn viên bằng nhau.
+Each `m.title` value forms a group. `count(DISTINCT p)` counts the unique actor nodes within that group. `ORDER BY` sorts movies by actor count descending; `movie` acts as a tie-breaker so the order stays stable when actor counts are equal.
 
-Có thể nhóm theo nhiều biểu thức. Ví dụ, nếu cần thống kê theo năm phát hành và tiêu đề:
+You can group by multiple expressions. For example, if you need statistics by release year and title:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -78,11 +78,11 @@ RETURN m.released AS released,
 ORDER BY released, movie;
 ```
 
-Mỗi tổ hợp `released` và `movie` là một nhóm. Bất kỳ biểu thức nào xuất hiện trong `RETURN` mà không được đặt trong hàm tổng hợp đều tham gia xác định nhóm. Vì vậy, thêm `p.name` vào `RETURN` sẽ làm nhóm nhỏ hơn, thường thành một nhóm cho từng người trong từng phim.
+Each combination of `released` and `movie` forms a group. Any expression appearing in `RETURN` outside an aggregate function participates in defining the grouping key. Therefore, adding `p.name` to `RETURN` creates finer-grained groups—typically one group per person per movie.
 
-### 2.3. COUNT kết hợp OPTIONAL MATCH
+### 2.3. COUNT Combined with OPTIONAL MATCH
 
-`OPTIONAL MATCH` giữ lại node đã tìm được ngay cả khi không có relationship phù hợp; các biến không khớp được gán `null`. Điều này ảnh hưởng trực tiếp đến cách đếm.
+`OPTIONAL MATCH` preserves a matched node even when no matching relationship exists; unmatched variables are bound to `null`. This directly affects counting.
 
 ```cypher
 MATCH (p:Person)
@@ -93,11 +93,11 @@ RETURN p.name AS person,
 ORDER BY person;
 ```
 
-Với một người không có phim, `OPTIONAL MATCH` vẫn tạo một dòng cho người đó, trong đó `m` là `null`. Vì thế `count(*)` là `1`, còn `count(m)` là `0`. Khi muốn đếm số phim liên quan, `count(m)` thường phản ánh đúng ý nghĩa nghiệp vụ hơn.
+For a person with no movies, `OPTIONAL MATCH` still emits one row for that person, in which `m` is `null`. Thus `count(*)` is `1`, while `count(m)` is `0`. When counting related movies, `count(m)` usually reflects the business meaning accurately.
 
-## 3. COLLECT: gom giá trị thành danh sách
+## 3. COLLECT: Gathering Values into a List
 
-`collect(expression)` gom các giá trị khác `null` trong một nhóm thành một danh sách. Ví dụ, lập danh sách phim của mỗi diễn viên:
+`collect(expression)` gathers non-`null` values within a group into a list. For example, listing each actor's movies:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -106,7 +106,7 @@ RETURN p.name AS actor,
 ORDER BY actor;
 ```
 
-Nếu cùng một tiêu đề xuất hiện nhiều lần trong nhóm, danh sách có thể chứa giá trị lặp. Dùng `collect(DISTINCT expression)` khi cần danh sách giá trị duy nhất:
+If the same title appears multiple times in a group, the list can contain duplicate values. Use `collect(DISTINCT expression)` when you need a list of unique values:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -115,7 +115,7 @@ RETURN p.name AS actor,
 ORDER BY actor;
 ```
 
-`collect()` cũng có thể gom node, thuộc tính hoặc map. Gom map hữu ích khi ứng dụng cần trả về một danh sách các cấu trúc dữ liệu gọn:
+`collect()` can also gather nodes, properties, or maps. Collecting maps is useful when the application needs to return a list of compact data structures:
 
 ```cypher
 MATCH (p:Person)-[credit:ACTED_IN]->(m:Movie)
@@ -128,11 +128,11 @@ RETURN p.name AS actor,
 ORDER BY actor;
 ```
 
-Mỗi phần tử trong `filmography` là một map có các khóa `title`, `released` và `roles`. Cách này giữ thông tin vai diễn gắn với đúng phim. Nếu chỉ gom `m.title` thì dữ liệu về relationship `ACTED_IN` sẽ không có trong danh sách trả về.
+Each element in `filmography` is a map with keys `title`, `released`, and `roles`. This keeps role details paired with the corresponding movie. If you only collect `m.title`, data from the `ACTED_IN` relationship is absent from the returned list.
 
-### 3.1. COLLECT và giá trị null
+### 3.1. COLLECT and null Values
 
-`collect()` bỏ qua các giá trị `null`. Kết hợp với `OPTIONAL MATCH`, điều này cho phép trả về danh sách rỗng cho người chưa tham gia phim nào:
+`collect()` ignores `null` values. Combined with `OPTIONAL MATCH`, this allows returning an empty list for people who have not acted in any movie yet:
 
 ```cypher
 MATCH (p:Person)
@@ -143,11 +143,11 @@ RETURN p.name AS person,
 ORDER BY person;
 ```
 
-Khi không có phim phù hợp, `count(m)` trả về `0` và `collect(m.title)` trả về danh sách rỗng `[]`, vì biểu thức `m.title` là `null` và bị bỏ qua. Đây thường là dạng kết quả thuận tiện cho tầng dịch vụ hoặc API vì mỗi người vẫn xuất hiện trong kết quả.
+When there are no matching movies, `count(m)` returns `0` and `collect(m.title)` returns an empty list `[]`, because `m.title` evaluates to `null` and is ignored. This is often a convenient output shape for the service or API layer since every person still appears in the result.
 
-### 3.2. Kiểm soát thứ tự trong danh sách
+### 3.2. Controlling Order Inside a List
 
-Không nên mặc định thứ tự phần tử do `collect()` tạo ra là thứ tự nghiệp vụ mong muốn. Nếu danh sách cần có thứ tự, hãy sắp xếp các dòng đầu vào ngay trước bước tổng hợp:
+Do not assume that the element order produced by `collect()` matches your desired business order. If the list needs a specific order, sort the input rows immediately before the aggregation step:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -157,13 +157,13 @@ RETURN p.name AS actor,
        collect(m.title) AS moviesByRelease;
 ```
 
-`WITH` chuyển các dòng khớp sang bước tiếp theo; `ORDER BY` sắp xếp các dòng đó trước khi `collect()` gom chúng thành danh sách. Nếu thứ tự không mang ý nghĩa trong nghiệp vụ, không cần thêm bước sắp xếp vì nó có thể làm tăng chi phí truy vấn.
+`WITH` passes the matched rows to the next step; `ORDER BY` sorts those rows before `collect()` gathers them into a list. If element order has no business meaning, avoid adding a sort step because it can increase query cost.
 
-## 4. DISTINCT: loại bỏ kết quả trùng lặp
+## 4. DISTINCT: Removing Duplicate Results
 
-`DISTINCT` không phải là một hàm tổng hợp độc lập. Đây là từ khóa yêu cầu Cypher chỉ giữ lại các giá trị hoặc tổ hợp giá trị duy nhất tại vị trí sử dụng. Có ba cách dùng thường gặp.
+`DISTINCT` is not a standalone aggregate function. It is a keyword instructing Cypher to keep only unique values or unique combinations of values at the point where it is applied. There are three common usages.
 
-### 4.1. DISTINCT trong RETURN
+### 4.1. DISTINCT in RETURN
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
@@ -171,16 +171,16 @@ RETURN DISTINCT p.name AS actor
 ORDER BY actor;
 ```
 
-Truy vấn trả về các tên diễn viên duy nhất, dù một người có thể tham gia nhiều phim. Nếu cần danh sách node duy nhất thay vì danh sách tên, hãy trả về `p`:
+The query returns unique actor names, even if a person acted in multiple movies. If you need a list of unique nodes instead of unique names, return `p`:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
 RETURN DISTINCT p AS actor;
 ```
 
-Hai truy vấn này không hoàn toàn tương đương về ý nghĩa. `DISTINCT p.name` gộp các node có cùng tên thành một giá trị; `DISTINCT p` phân biệt các node theo danh tính node.
+These two queries are not identical in meaning. `DISTINCT p.name` collapses nodes sharing the same name into one value; `DISTINCT p` distinguishes nodes by node identity.
 
-### 4.2. DISTINCT bên trong COUNT và COLLECT
+### 4.2. DISTINCT Inside COUNT and COLLECT
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -188,11 +188,11 @@ RETURN count(DISTINCT p) AS actorCount,
        collect(DISTINCT m.title) AS movieTitles;
 ```
 
-Ở đây `count(DISTINCT p)` đếm node người duy nhất và `collect(DISTINCT m.title)` tạo danh sách tiêu đề duy nhất. Mỗi biểu thức áp dụng tính duy nhất cho đầu vào của chính phép tổng hợp đó.
+Here `count(DISTINCT p)` counts unique person nodes and `collect(DISTINCT m.title)` builds a list of unique titles. Each expression applies uniqueness to the inputs of its own aggregation.
 
-### 4.3. DISTINCT trong WITH
+### 4.3. DISTINCT in WITH
 
-`WITH DISTINCT` loại bỏ dòng trùng trước khi chuyển dữ liệu sang bước tiếp theo:
+`WITH DISTINCT` eliminates duplicate rows before passing data to the next step:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
@@ -200,22 +200,22 @@ WITH DISTINCT p
 RETURN count(p) AS actorCount;
 ```
 
-Kết quả tương đương về mục tiêu đếm người với `count(DISTINCT p)` trong ví dụ đơn giản. Dùng `WITH DISTINCT` khi cần tiếp tục xử lý tập node đã khử trùng lặp ở các bước sau, chẳng hạn nối thêm một mẫu quan hệ hoặc tính toán nhiều thống kê trên cùng tập dữ liệu.
+For the simple goal of counting people, the result matches `count(DISTINCT p)`. Use `WITH DISTINCT` when you need to continue processing the deduplicated set of nodes in later steps, such as traversing another relationship pattern or computing multiple statistics over the same dataset.
 
-## 5. Các hàm tổng hợp thường dùng
+## 5. Common Aggregate Functions
 
-Ngoài `count()` và `collect()`, Cypher còn có các hàm tổng hợp số học và so sánh. Các hàm này thường bỏ qua giá trị `null` khi tính trên biểu thức.
+Besides `count()` and `collect()`, Cypher provides numeric and comparison aggregate functions. These functions generally ignore `null` values when evaluating expressions.
 
-| Hàm | Công dụng | Ví dụ |
+| Function | Purpose | Example |
 |---|---|---|
-| `count(expr)` | Đếm số giá trị khác `null` | `count(m)` |
-| `collect(expr)` | Gom giá trị thành danh sách | `collect(m.title)` |
-| `sum(expr)` | Tính tổng giá trị số | `sum(m.released)` |
-| `avg(expr)` | Tính trung bình giá trị số | `avg(m.released)` |
-| `min(expr)` | Lấy giá trị nhỏ nhất | `min(m.released)` |
-| `max(expr)` | Lấy giá trị lớn nhất | `max(m.released)` |
+| `count(expr)` | Counts non-`null` values | `count(m)` |
+| `collect(expr)` | Gathers values into a list | `collect(m.title)` |
+| `sum(expr)` | Sums numeric values | `sum(m.released)` |
+| `avg(expr)` | Averages numeric values | `avg(m.released)` |
+| `min(expr)` | Finds the minimum value | `min(m.released)` |
+| `max(expr)` | Finds the maximum value | `max(m.released)` |
 
-Ví dụ thống kê khoảng năm phát hành và năm trung bình của các phim có diễn viên:
+Example computing the release-year range and average year of movies with actors:
 
 ```cypher
 MATCH (:Person)-[:ACTED_IN]->(m:Movie)
@@ -225,7 +225,7 @@ RETURN count(DISTINCT m) AS movieCount,
        avg(m.released) AS averageReleaseYear;
 ```
 
-Các hàm tổng hợp này tính trên những dòng được tạo ra bởi `MATCH`. Vì một phim có thể xuất hiện trên nhiều dòng nếu có nhiều diễn viên, ví dụ dùng `count(DISTINCT m)` để đếm node phim duy nhất. `min`, `max` và `avg` trên `m.released` không bị thay đổi bởi việc một năm xuất hiện nhiều lần đối với min/max, nhưng trung bình có thể bị ảnh hưởng nếu một phim xuất hiện lặp. Nếu muốn trung bình theo từng phim, cần khử trùng lặp phim trước khi tính:
+These aggregate functions compute over the rows produced by `MATCH`. Since a movie can appear on multiple rows if it has multiple actors, the example uses `count(DISTINCT m)` to count unique movie nodes. `min` and `max` on `m.released` are unaffected by a year appearing multiple times, whereas `avg` can be skewed if a movie appears repeatedly. If you want the average per unique movie, deduplicate movies before computing:
 
 ```cypher
 MATCH (:Person)-[:ACTED_IN]->(m:Movie)
@@ -234,11 +234,11 @@ RETURN count(m) AS movieCount,
        avg(m.released) AS averageReleaseYear;
 ```
 
-## 6. Dùng WITH để chia các bước tổng hợp
+## 6. Using WITH to Split Aggregation Steps
 
-`WITH` chuyển các biến và biểu thức được chọn sang phần tiếp theo của truy vấn. Nó đặc biệt hữu ích khi cần lọc theo kết quả tổng hợp, đổi mức nhóm hoặc tính nhiều bước liên tiếp.
+`WITH` passes selected variables and expressions to the next part of the query. It is particularly helpful when filtering on aggregated results, changing grouping granularity, or computing multiple sequential steps.
 
-Ví dụ, tìm các phim có ít nhất hai diễn viên:
+For example, finding movies with at least two actors:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -248,16 +248,16 @@ RETURN m.title AS movie, actorCount
 ORDER BY actorCount DESC, movie;
 ```
 
-Trình tự xử lý là:
+Processing sequence:
 
-1. `MATCH` tạo các dòng người–phim.
-2. `WITH` nhóm theo `m` và tính số diễn viên duy nhất cho từng phim.
-3. `WHERE` sau `WITH` lọc các nhóm dựa trên `actorCount`.
-4. `RETURN` định dạng kết quả cuối cùng.
+1. `MATCH` produces person–movie rows.
+2. `WITH` groups by `m` and computes the unique actor count per movie.
+3. `WHERE` after `WITH` filters groups based on `actorCount`.
+4. `RETURN` formats the final output.
 
-Điều kiện `WHERE` sau `MATCH` lọc các dòng đầu vào trước khi tổng hợp; điều kiện `WHERE` sau `WITH` có thể lọc các nhóm dựa trên giá trị tổng hợp đã tính. Đây là điểm cần nhớ khi viết truy vấn thống kê.
+A `WHERE` clause after `MATCH` filters input rows before aggregation; a `WHERE` clause after `WITH` can filter groups based on the computed aggregate values. Keep this distinction in mind when writing statistical queries.
 
-Có thể đổi mức nhóm qua nhiều bước. Ví dụ, trước tiên gom phim theo từng diễn viên, sau đó trả về số phim trong danh sách:
+You can change grouping levels across multiple steps. For example, first collect movies per actor, then return the count of movies in the list:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -268,35 +268,35 @@ RETURN p.name AS actor,
 ORDER BY movieCount DESC, actor;
 ```
 
-Ở bước `WITH`, mỗi người có một danh sách tiêu đề phim. `size(movies)` tính số phần tử trong danh sách đã gom. Trong ví dụ này, `movieCount` tương ứng với số tiêu đề phim duy nhất vì `collect(DISTINCT m.title)` đã loại bỏ tiêu đề trùng.
+At the `WITH` step, each person has a list of movie titles. `size(movies)` computes the number of elements in the collected list. In this example, `movieCount` equals the number of unique movie titles because `collect(DISTINCT m.title)` already removed duplicate titles.
 
-## 7. Những lỗi thường gặp khi tổng hợp
+## 7. Common Mistakes When Aggregating
 
-**Đếm dòng thay vì đếm thực thể.** Một người xuất hiện trên nhiều dòng khi tham gia nhiều phim. Nếu yêu cầu là số người, dùng `count(DISTINCT p)` thay vì `count(*)`.
+**Counting rows instead of counting entities.** A person appears on multiple rows when acting in multiple movies. If the requirement asks for the number of people, use `count(DISTINCT p)` instead of `count(*)`.
 
-**Nhầm tên duy nhất với node duy nhất.** `count(DISTINCT p.name)` đếm giá trị tên; `count(DISTINCT p)` đếm node. Chọn biểu thức theo định nghĩa thực thể trong miền nghiệp vụ.
+**Confusing unique names with unique nodes.** `count(DISTINCT p.name)` counts name values; `count(DISTINCT p)` counts nodes. Choose the expression matching how entities are defined in your domain.
 
-**Quên ảnh hưởng của OPTIONAL MATCH.** Một node không có relationship vẫn tạo một dòng với biến relationship hoặc node đích là `null`. `count(*)` có thể đếm dòng này, trong khi `count(m)` bỏ qua `null`.
+**Forgetting the effect of OPTIONAL MATCH.** A node without relationships still produces a row where the relationship or target node variable is `null`. `count(*)` counts that row, whereas `count(m)` ignores `null`.
 
-**Để danh sách có phần tử trùng.** `collect(m.title)` gom mọi giá trị khác `null`; thêm `DISTINCT` nếu danh sách cần các giá trị duy nhất. Cũng cần xác định nên loại trùng theo node hay theo thuộc tính.
+**Leaving duplicate elements in lists.** `collect(m.title)` gathers every non-`null` value; add `DISTINCT` if the list requires unique values. Also decide whether deduplication should be by node or by property.
 
-**Đưa quá nhiều biểu thức vào RETURN.** Mỗi biểu thức không tổng hợp đều tham gia nhóm. Thêm một thuộc tính có thể làm một nhóm bị chia thành nhiều nhóm nhỏ, khiến số đếm thay đổi.
+**Putting too many expressions in RETURN.** Every non-aggregated expression participates in grouping. Adding an extra property can split one group into multiple smaller groups, changing the counts.
 
-**Giả định danh sách luôn có thứ tự.** Hãy sắp xếp đầu vào trước `collect()` nếu thứ tự là yêu cầu của nghiệp vụ.
+**Assuming lists are always ordered.** Sort the input before `collect()` if ordering is a business requirement.
 
-**Làm phình số dòng khi MATCH nhiều nhánh quan hệ.** Nếu cùng lúc khớp nhiều quan hệ độc lập từ một node, các dòng kết hợp có thể nhân lên. Khi đó số đếm và danh sách có thể bị lặp. Xem lại mẫu truy vấn, dùng `DISTINCT` đúng chỗ hoặc tách các bước bằng `WITH` để mỗi phép tổng hợp nhận đúng tập dòng cần xử lý.
+**Multiplying row counts when matching multiple relationship branches.** If you match multiple independent relationships from one node at the same time, combined rows can multiply. Counts and lists can end up with duplicates. Review the query pattern, apply `DISTINCT` in the right place, or separate steps with `WITH` so each aggregation receives the exact row set it needs.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercises
 
-Sử dụng đồ thị `Person`, `Movie` và `ACTED_IN` để thực hiện các yêu cầu sau:
+Use the `Person`, `Movie`, and `ACTED_IN` graph to complete the following tasks:
 
-1. Đếm tổng số relationship `ACTED_IN` trong đồ thị.
-2. Đếm số diễn viên duy nhất và so sánh với số dòng khớp của mẫu `MATCH`.
-3. Với mỗi phim, trả về tiêu đề và số diễn viên duy nhất; sắp xếp theo số diễn viên giảm dần.
-4. Với mỗi diễn viên, tạo danh sách tiêu đề phim không trùng bằng `collect(DISTINCT ...)`.
-5. Dùng `OPTIONAL MATCH` để hiển thị cả người chưa tham gia phim nào; kiểm tra khác biệt giữa `count(*)` và `count(m)`.
-6. Tạo danh sách map gồm tiêu đề phim, năm phát hành và `roles` của mỗi diễn viên.
-7. Dùng `WITH` để tìm những diễn viên tham gia từ hai phim trở lên.
-8. Tính năm phát hành trung bình của các phim duy nhất và giải thích vì sao cần loại trùng node phim trước khi tính.
+1. Count the total number of `ACTED_IN` relationships in the graph.
+2. Count the number of unique actors and compare it with the number of rows matched by the `MATCH` pattern.
+3. For each movie, return the title and the number of unique actors; sort by actor count descending.
+4. For each actor, build a deduplicated list of movie titles using `collect(DISTINCT ...)`.
+5. Use `OPTIONAL MATCH` to include people who have not acted in any movie; check the difference between `count(*)` and `count(m)`.
+6. Build a list of maps containing movie title, release year, and `roles` for each actor.
+7. Use `WITH` to find actors who have appeared in two or more movies.
+8. Compute the average release year of unique movies and explain why movie nodes must be deduplicated before computing.
 
-Khi hoàn thành, bạn cần giải thích được một truy vấn đang tổng hợp theo nhóm nào, biểu thức nào quyết định tính duy nhất, và `null` ảnh hưởng ra sao đến kết quả. Đây là kỹ năng quan trọng khi xây dựng repository hoặc truy vấn `@Query` trong Spring Data Neo4j: kết quả trả về phải phản ánh đúng số thực thể và cấu trúc dữ liệu mà nghiệp vụ cần.
+Once finished, you should be able to explain which group a query aggregates by, which expression governs uniqueness, and how `null` affects the output. This is an essential skill when building repositories or `@Query` queries in Spring Data Neo4j: returned results must accurately reflect the entity counts and data structures required by the business logic.

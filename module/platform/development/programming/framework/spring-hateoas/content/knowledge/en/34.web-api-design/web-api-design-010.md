@@ -1,87 +1,87 @@
-# Đánh giá API design
+# Reviewing API Design
 
-Đánh giá thiết kế Web API là quá trình kiểm tra xem hợp đồng HTTP có giúp client hiểu đúng tài nguyên, thực hiện đúng thao tác, xử lý lỗi và tiến hóa an toàn hay không. Một API có thể chạy đúng trong demo nhưng vẫn khó dùng nếu URL bộc lộ cấu trúc nội bộ, method HTTP sai ngữ nghĩa, response không nhất quán, link hypermedia thiếu quan hệ rõ ràng hoặc lỗi không thể được client xử lý tự động.
+Reviewing a Web API design is the process of checking whether the HTTP contract enables clients to understand resources accurately, perform operations properly, handle errors, and evolve safely. An API may work fine in a demo yet still be hard to use if URLs expose internal structure, HTTP methods violate semantics, responses are inconsistent, hypermedia links lack clear relationships, or errors cannot be processed automatically by clients.
 
-Với Spring HATEOAS, việc đánh giá còn cần xem xét representation model, link relation, URI template và affordance. Những thành phần này giúp client khám phá tài nguyên và hành động từ response. Chúng chỉ có giá trị khi phản ánh đúng khả năng mà server thực sự hỗ trợ, được kiểm tra quyền ở mỗi request và giữ ổn định như một phần của hợp đồng API.
+With Spring HATEOAS, a review must also examine representation models, link relations, URI templates, and affordances. These components let clients discover resources and actions from responses. They only deliver value when they accurately reflect capabilities the server truly supports, enforce permissions on every request, and remain stable as part of the API contract.
 
-Bài học này đưa ra một quy trình review có thể áp dụng cho API mới hoặc API đang vận hành. Bạn sẽ đánh giá mô hình tài nguyên, URI, HTTP semantics, representation và content negotiation, hypermedia, lỗi, bảo mật, hiệu năng, khả năng tương thích và kiểm thử. Cuối bài có ví dụ review một API đơn hàng, bảng chấm điểm và checklist dùng trong pull request.
+This lesson outlines a review workflow applicable to new or running APIs. You will evaluate resource models, URIs, HTTP semantics, representations and content negotiation, hypermedia, error handling, security, performance, backward compatibility, and testability. At the end, you will find a sample review of an orders API, a scoring rubric, and a pull-request checklist.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phạm vi và tiêu chí của một buổi review API design.
-- Đánh giá cách mô hình hóa resource, collection, quan hệ và URI.
-- Kiểm tra method, status code, header và tính idempotent theo HTTP semantics.
-- Đánh giá representation, media type và content negotiation.
-- Kiểm tra link relation, URI template và affordance trong Spring HATEOAS.
-- Đánh giá cách API mô tả lỗi bằng Problem Details.
-- Phát hiện rủi ro bảo mật ở object, property, function và luồng nghiệp vụ.
-- Kiểm tra caching, concurrency, pagination và giới hạn tài nguyên.
-- Nhận diện thay đổi phá vỡ tương thích và lập contract test.
-- Sử dụng rubric để ghi nhận bằng chứng, mức độ rủi ro và hướng khắc phục.
+- Define the scope and criteria for an API design review.
+- Evaluate how resources, collections, relationships, and URIs are modeled.
+- Verify methods, status codes, headers, and idempotency against HTTP semantics.
+- Evaluate representations, media types, and content negotiation.
+- Inspect link relations, URI templates, and affordances in Spring HATEOAS.
+- Evaluate how the API represents errors using Problem Details.
+- Identify security risks at object, property, function, and business-flow levels.
+- Check caching, concurrency, pagination, and resource limits.
+- Spot breaking compatibility changes and establish contract tests.
+- Use a rubric to record evidence, risk severity, and remediation guidance.
 
-## 1. Mục tiêu của một API design review
+## 1. Objectives of an API Design Review
 
-Một buổi review không chỉ hỏi endpoint có trả đúng JSON hay không. Cần xem toàn bộ hành trình của client:
+A review does not merely ask whether an endpoint returns valid JSON. It examines the entire client journey:
 
-1. Client bắt đầu từ một URI hoặc entry point đã biết.
-2. Client nhận representation và hiểu resource hiện tại.
-3. Client khám phá link và các thao tác có thể thực hiện.
-4. Client gửi request với method, header và payload phù hợp.
-5. Client hiểu kết quả thành công hoặc lỗi.
-6. Client có thể tiếp tục làm việc khi server thay đổi implementation mà không phá hợp đồng đã công bố.
+1. The client starts from a known URI or entry point.
+2. The client receives a representation and understands the current resource.
+3. The client discovers links and available operations.
+4. The client sends a request with the right method, headers, and payload.
+5. The client understands success or error outcomes.
+6. The client can continue working when the server changes its implementation without breaking the published contract.
 
-Một API tốt cần đáp ứng các nhóm chất lượng sau:
+A well-designed API should satisfy the following quality areas:
 
-| Nhóm | Câu hỏi review |
+| Area | Review question |
 |---|---|
-| Resource model | API có mô tả đúng các khái niệm và ranh giới nghiệp vụ không? |
-| HTTP semantics | Method, status code và header có đúng ngữ nghĩa không? |
-| Representation | Client có hiểu dữ liệu và media type được trả về không? |
-| Hypermedia | Client có khám phá được link và thao tác từ response không? |
-| Error handling | Lỗi có mã HTTP và chi tiết máy đọc được không? |
-| Security | API có bảo vệ dữ liệu và hành động theo quyền không? |
-| Reliability | API có xử lý retry, concurrency, cache và giới hạn tải hợp lý không? |
-| Evolution | Thay đổi có giữ tương thích và có contract test không? |
+| Resource model | Does the API accurately model business concepts and boundaries? |
+| HTTP semantics | Are methods, status codes, and headers semantically sound? |
+| Representation | Can clients understand the returned data and media types? |
+| Hypermedia | Can clients discover links and operations from responses? |
+| Error handling | Do errors provide proper HTTP codes and machine-readable details? |
+| Security | Does the API protect data and actions according to permissions? |
+| Reliability | Does the API handle retries, concurrency, caching, and load limits properly? |
+| Evolution | Do changes preserve compatibility and have contract tests? |
 
-Review nên dựa trên bằng chứng: request/response mẫu, controller mapping, representation assembler, cấu hình Spring HATEOAS, test và tài liệu API. Không đánh giá một endpoint chỉ từ tên method hoặc một ảnh chụp JSON.
+Reviews should rely on concrete evidence: sample requests/responses, controller mappings, representation assemblers, Spring HATEOAS configuration, tests, and API documentation. Never evaluate an endpoint solely from a method name or a single JSON snapshot.
 
-### 1.1. Phân biệt design review và implementation review
+### 1.1. Distinguishing Design Review from Implementation Review
 
-Design review kiểm tra hợp đồng mà client nhìn thấy: URI, method, media type, relation, payload, status, lỗi và quy tắc tương thích.
+A design review inspects the contract visible to clients: URIs, methods, media types, relations, payloads, statuses, errors, and compatibility rules.
 
-Implementation review kiểm tra cách code thực hiện hợp đồng: transaction, query, validation, mapping, exception handling, logging và bảo mật.
+An implementation review inspects how code fulfills that contract: transactions, queries, validation, mapping, exception handling, logging, and security enforcement.
 
-Hai hoạt động liên quan nhưng không thay thế nhau. Một controller có code sạch vẫn có thể công bố API sai ngữ nghĩa; một hợp đồng API tốt cũng có thể được triển khai kém hiệu quả hoặc thiếu an toàn.
+These two activities are related but do not replace each other. Clean controller code can still publish a semantically flawed API; conversely, a strong API contract can still be implemented inefficiently or insecurely.
 
-## 2. Xác định use case và client trước khi đánh giá endpoint
+## 2. Identify Use Cases and Clients Before Evaluating Endpoints
 
-Trước khi xem URL, hãy xác định ai sử dụng API và họ cần hoàn thành công việc gì.
+Before examining URLs, determine who uses the API and what tasks they need to accomplish.
 
-Ví dụ hệ thống đơn hàng có các client:
+For example, an order system might serve these clients:
 
-- Ứng dụng mua sắm: xem đơn, theo dõi giao hàng, yêu cầu hủy.
-- Ứng dụng hỗ trợ: tra cứu đơn, xem lịch sử và xử lý khiếu nại.
-- Dịch vụ thanh toán: nhận yêu cầu thanh toán và gửi trạng thái.
-- Công cụ quản trị: tìm kiếm và thực hiện các thao tác được cấp quyền.
+- Shopping app: view orders, track deliveries, request cancellations.
+- Support app: look up orders, inspect history, handle complaints.
+- Payment service: accept payment requests and report statuses.
+- Admin tool: search and execute privileged operations.
 
-Cùng một domain có thể có nhiều representation hoặc affordance khác nhau theo vai trò và trạng thái. Review cần kiểm tra từng use case, không giả định một response phù hợp cho mọi client.
+The same domain may expose different representations or affordances depending on role and state. Reviews must verify each use case rather than assuming one response suits every client.
 
-Có thể lập bảng use case:
+You can build a use-case table:
 
-| Actor | Tác vụ | Resource liên quan | Điều kiện |
+| Actor | Task | Related resources | Condition |
 |---|---|---|---|
-| Customer | Xem đơn hàng | Order | Chủ sở hữu đơn |
-| Customer | Yêu cầu hủy | Order, Cancellation | Đơn còn cho phép hủy |
-| Support agent | Xem lịch sử | Order, OrderHistory | Có quyền hỗ trợ |
-| Payment service | Ghi nhận thanh toán | Payment | Xác thực service-to-service |
+| Customer | View order | Order | Owner of the order |
+| Customer | Request cancellation | Order, Cancellation | Order still allows cancellation |
+| Support agent | View history | Order, OrderHistory | Holds support permission |
+| Payment service | Record payment | Payment | Service-to-service authentication |
 
-Bảng này giúp phát hiện endpoint hoặc link được công bố mà không có use case rõ ràng, đồng thời tìm ra hành động cần phụ thuộc vào trạng thái nghiệp vụ.
+This table helps spot endpoints or links advertised without a clear use case, and identifies actions that depend on business state.
 
-## 3. Đánh giá resource model và URI
+## 3. Evaluating the Resource Model and URIs
 
-REST API nên mô hình hóa các khái niệm nghiệp vụ thành resource có định danh. URI định danh resource; HTTP method mô tả thao tác áp dụng lên target resource.
+A REST API should model domain concepts as identifiable resources. URIs identify resources; HTTP methods describe the operation applied to the target resource.
 
-Ví dụ:
+Example:
 
 ~~~text
 /orders
@@ -91,43 +91,43 @@ Ví dụ:
 /orders/42/cancellations
 ~~~
 
-Các URI này biểu diễn collection, một order và các tài nguyên liên quan.
+These URIs represent a collection, an order, and related resources.
 
-### 3.1. Kiểm tra ranh giới resource
+### 3.1. Checking Resource Boundaries
 
-Với mỗi URI, hãy hỏi:
+For each URI, ask:
 
-- Nó đại diện cho một khái niệm nghiệp vụ có thể nhận diện không?
-- Resource có vòng đời hoặc trạng thái riêng không?
-- Quan hệ với resource cha có rõ ràng không?
-- Client có cần định danh resource sau khi tạo không?
-- Có đang bộc lộ tên bảng, tên schema hoặc cấu trúc package nội bộ không?
+- Does it represent a recognizable business concept?
+- Does the resource have its own lifecycle or state?
+- Is its relationship to the parent resource clear?
+- Does the client need an identifier for the resource after creation?
+- Is it exposing internal table names, schema names, or package structures?
 
-Ví dụ, orders là collection resource. Một cancellation request có thể là resource riêng nếu hệ thống lưu trạng thái yêu cầu, thời điểm tạo, người yêu cầu và kết quả xử lý. Nếu hủy chỉ là một lệnh không có vòng đời riêng, endpoint action có thể phù hợp hơn, nhưng cần xác định rõ ngữ nghĩa và phản hồi.
+For example, `orders` is a collection resource. A cancellation request can be its own resource if the system stores request status, creation timestamp, requester, and processing outcome. If cancellation is simply a command without an independent lifecycle, an action endpoint may fit better, provided its semantics and response are clearly defined.
 
-### 3.2. URI nên ổn định và dễ dự đoán
+### 3.2. URIs Should Be Stable and Predictable
 
-Các quy ước thường hữu ích:
+Useful conventions include:
 
-- Dùng danh từ cho resource, ví dụ /orders và /customers.
-- Dùng một quy tắc nhất quán cho số nhiều, chữ thường và dấu phân cách.
-- Dùng path variable cho định danh resource.
-- Dùng query parameter cho lọc, tìm kiếm, phân trang và sắp xếp.
-- Tránh đưa tên bảng hoặc chi tiết triển khai vào URI công khai.
+- Use nouns for resources, such as `/orders` and `/customers`.
+- Use one consistent rule for plurals, lowercase letters, and separators.
+- Use path variables for resource identifiers.
+- Use query parameters for filtering, searching, pagination, and sorting.
+- Avoid putting table names or implementation details into public URIs.
 
-Không có một quy tắc số nhiều duy nhất bắt buộc cho mọi API. Điều cần review là tính nhất quán và khả năng duy trì URI sau khi implementation thay đổi.
+No single pluralization rule is mandatory for all APIs. What reviewers check is consistency and the ability to keep URIs stable when the implementation changes.
 
-### 3.3. Không dùng GET để thực hiện thay đổi trạng thái
+### 3.3. Never Use GET to Perform State Changes
 
-Một endpoint như:
+An endpoint like:
 
 ~~~http
 GET /orders/42/cancel
 ~~~
 
-là dấu hiệu thiết kế sai nếu request thực sự hủy đơn hàng. GET là method an toàn; crawler, prefetcher hoặc cache có thể tự động gửi request GET.
+is a design smell if the request actually cancels an order. `GET` is a safe method; crawlers, prefetchers, or caches may send `GET` requests automatically.
 
-Một thiết kế rõ hơn là tạo cancellation request:
+A clearer design creates a cancellation request:
 
 ~~~http
 POST /orders/42/cancellations
@@ -138,27 +138,27 @@ Content-Type: application/json
 }
 ~~~
 
-Hoặc dùng một mô hình action resource đã được định nghĩa trong hợp đồng. Điểm review là thao tác làm thay đổi trạng thái phải dùng method có semantics phù hợp, và client phải hiểu được kết quả của thao tác.
+Or use a contractually defined action resource model. The review point is that state-changing operations must use a method with matching semantics, and clients must understand the outcome.
 
-### 3.4. Kiểm tra query contract
+### 3.4. Reviewing the Query Contract
 
-Query parameter cần có tên và ý nghĩa ổn định. Ví dụ:
+Query parameters need stable names and meanings. Example:
 
 ~~~http
 GET /orders?status=shipped&createdAfter=2026-01-01&page=0&size=20
 ~~~
 
-Review các câu hỏi:
+Review questions:
 
-- Filter nào được hỗ trợ?
-- Nhiều filter kết hợp theo AND hay OR?
-- Giá trị không hợp lệ trả lỗi nào?
-- Có giới hạn kích thước trang không?
-- Thứ tự mặc định có ổn định không?
-- Có hỗ trợ cursor pagination khi collection rất lớn không?
-- URI template có công bố đúng các biến server xử lý không?
+- Which filters are supported?
+- Do multiple filters combine using AND or OR?
+- What error is returned for invalid values?
+- Is there a maximum page size limit?
+- Is the default sort order deterministic?
+- Is cursor pagination supported when collections grow very large?
+- Do URI templates advertise the exact variables the server handles?
 
-Với Spring HATEOAS, link template có thể công bố query variable:
+With Spring HATEOAS, link templates can declare query variables:
 
 ~~~java
 UriTemplate template = UriTemplate.of("/orders")
@@ -170,7 +170,7 @@ UriTemplate template = UriTemplate.of("/orders")
 Link search = Link.of(template, IanaLinkRelations.SEARCH);
 ~~~
 
-Các import cần thiết:
+Required imports:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -179,58 +179,58 @@ import org.springframework.hateoas.TemplateVariable;
 import org.springframework.hateoas.UriTemplate;
 ~~~
 
-Một template không được công bố supplier nếu endpoint không nhận hoặc không xử lý biến đó. Link phải phản ánh hợp đồng thực tế.
+A template must not advertise a parameter if the endpoint does not accept or handle that variable. Links must reflect the actual contract.
 
-## 4. Đánh giá HTTP method và status code
+## 4. Evaluating HTTP Methods and Status Codes
 
-HTTP method là nguồn ngữ nghĩa chính của request. Review không chỉ kiểm tra mapping annotation mà còn xem hành vi thực tế có đúng method được công bố hay không.
+The HTTP method is the primary source of request semantics. A review checks not only mapping annotations, but also whether actual behavior matches the advertised method.
 
-| Method | Ý nghĩa review | Câu hỏi cần kiểm tra |
+| Method | Review meaning | Verification question |
 |---|---|---|
-| GET | Đọc representation hiện tại | Có gây thay đổi trạng thái nghiệp vụ không? |
-| HEAD | Đọc metadata tương tự GET | Header có nhất quán với GET không? |
-| POST | Xử lý nội dung hoặc tạo subordinate resource | Response có chỉ rõ kết quả và resource mới không? |
-| PUT | Tạo hoặc thay thế trạng thái target theo semantics PUT | Request có biểu diễn đầy đủ trạng thái mong muốn không? |
-| PATCH | Thay đổi một phần target | Patch format và semantics có được xác định không? |
-| DELETE | Xóa hoặc loại bỏ quan hệ của target | Kết quả và khả năng retry có rõ không? |
-| OPTIONS | Khám phá giao thức được hỗ trợ | Có cần công bố Allow hoặc CORS policy không? |
+| GET | Read the current representation | Does it cause any business state changes? |
+| HEAD | Read metadata equivalent to GET | Are headers consistent with GET? |
+| POST | Process content or create a subordinate resource | Does the response clearly indicate the outcome and new resource? |
+| PUT | Create or replace target state per PUT semantics | Does the request supply the complete desired state? |
+| PATCH | Partially modify the target | Are the patch format and semantics clearly defined? |
+| DELETE | Delete or remove the target relationship | Are the outcome and retry behavior clear? |
+| OPTIONS | Discover supported protocol options | Should `Allow` or CORS policy be advertised? |
 
-### 4.1. Safe và idempotent
+### 4.1. Safe and Idempotent
 
-Hai khái niệm này ảnh hưởng trực tiếp đến retry, crawler, cache và client library:
+These two properties directly impact retries, crawlers, caches, and client libraries:
 
-- Safe: client không yêu cầu thay đổi trạng thái của resource. GET, HEAD, OPTIONS và TRACE được định nghĩa là safe trong HTTP.
-- Idempotent: gửi cùng một request nhiều lần có cùng hiệu ứng dự kiến như gửi một lần. PUT và DELETE là idempotent theo semantics HTTP; POST thường không được mặc định là idempotent.
+- Safe: the client does not request any state change on the resource. `GET`, `HEAD`, `OPTIONS`, and `TRACE` are defined as safe in HTTP.
+- Idempotent: sending the same request multiple times has the same intended effect as sending it once. `PUT` and `DELETE` are idempotent per HTTP semantics; `POST` is not idempotent by default.
 
-Ví dụ, client gửi POST tạo đơn hàng nhưng mất kết nối trước khi nhận response. Tự động gửi lại có thể tạo đơn hàng thứ hai. API cần thiết kế cơ chế xử lý retry phù hợp nếu use case yêu cầu, chẳng hạn idempotency key được định nghĩa rõ, lưu kết quả theo key và thời hạn hiệu lực.
+For example, a client sends a `POST` to create an order and loses the connection before receiving the response. Automatic retries could create a duplicate order. The API should design appropriate retry handling when required by the use case, such as a well-defined idempotency key storing the result by key and expiration window.
 
-Không nên tuyên bố POST idempotent chỉ vì service đang kiểm tra trùng dữ liệu ở một số trường hợp. Cần xác định chính xác khóa idempotency, phạm vi áp dụng và hành vi khi cùng key được gửi với payload khác.
+Do not declare `POST` idempotent merely because a service happens to check duplicates in some cases. Define the exact idempotency key, its scope, and behavior when the same key is sent with a different payload.
 
-### 4.2. Status code phải phản ánh kết quả HTTP
+### 4.2. Status Codes Must Reflect HTTP Outcomes
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-| Tình huống | Status thường phù hợp |
+| Scenario | Typically appropriate status |
 |---|---|
-| GET thành công có representation | 200 OK |
-| Tạo resource thành công | 201 Created và thường có Location |
-| Request được nhận để xử lý bất đồng bộ | 202 Accepted |
-| Thành công không có response body | 204 No Content |
-| Request sai cú pháp hoặc cấu trúc | 400 Bad Request |
-| Chưa xác thực | 401 Unauthorized, thường kèm `WWW-Authenticate` |
-| Không có quyền | 403 Forbidden |
-| Resource không tồn tại hoặc không được tiết lộ | 404 Not Found |
-| Xung đột với trạng thái hiện tại | 409 Conflict |
-| Điều kiện request không thỏa | 412 Precondition Failed |
-| Nội dung hợp lệ về cú pháp nhưng không xử lý được | 422 Unprocessable Content |
-| Lỗi server không dự kiến | 500 Internal Server Error |
-| Dịch vụ tạm thời không sẵn sàng | 503 Service Unavailable |
+| Successful GET with representation | `200 OK` |
+| Resource created successfully | `201 Created`, usually with `Location` |
+| Request accepted for asynchronous processing | `202 Accepted` |
+| Success with no response body | `204 No Content` |
+| Syntactically or structurally invalid request | `400 Bad Request` |
+| Unauthenticated | `401 Unauthorized`, usually with `WWW-Authenticate` |
+| Unauthorized | `403 Forbidden` |
+| Resource does not exist or is not disclosed | `404 Not Found` |
+| Conflict with current state | `409 Conflict` |
+| Request precondition not met | `412 Precondition Failed` |
+| Syntactically valid content that cannot be processed | `422 Unprocessable Content` |
+| Unexpected server error | `500 Internal Server Error` |
+| Service temporarily unavailable | `503 Service Unavailable` |
 
-Không dùng 200 OK cho mọi tình huống rồi đặt success=false trong body. Generic HTTP client, cache, proxy và monitoring dựa vào status code để hiểu kết quả.
+Do not return `200 OK` for every outcome with `success=false` inside the body. Generic HTTP clients, caches, proxies, and monitoring rely on status codes to interpret outcomes.
 
-### 4.3. Location sau khi tạo resource
+### 4.3. Location After Creating a Resource
 
-Khi POST tạo resource mới, response thường nên chỉ ra URI của resource bằng header Location:
+When `POST` creates a new resource, the response should normally indicate the resource's URI via the `Location` header:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -238,20 +238,20 @@ Location: /orders/42
 Content-Type: application/hal+json
 ~~~
 
-Body có thể chứa representation mới với link self. Client có thể tiếp tục điều hướng từ resource vừa tạo.
+The body can contain the new representation with a `self` link. Clients can continue navigating from the newly created resource.
 
-### 4.4. Cập nhật đồng thời và conditional request
+### 4.4. Concurrent Updates and Conditional Requests
 
-Nếu hai client cùng đọc một order rồi cập nhật, request đến sau có thể ghi đè thay đổi của request trước. ETag và conditional request giúp phát hiện tình huống này.
+If two clients read the same order and both update it, the later request can overwrite the earlier one's changes. `ETag` and conditional requests help detect this conflict.
 
-Ví dụ server trả:
+For example, the server returns:
 
 ~~~http
 HTTP/1.1 200 OK
 ETag: "order-42-v7"
 ~~~
 
-Client cập nhật với:
+The client updates with:
 
 ~~~http
 PUT /orders/42
@@ -259,68 +259,68 @@ If-Match: "order-42-v7"
 Content-Type: application/json
 ~~~
 
-Nếu resource đã thay đổi và ETag không còn khớp, server có thể trả 412 Precondition Failed. Cơ chế này giúp ngăn lost update thay vì âm thầm ghi đè.
+If the resource has changed and the `ETag` no longer matches, the server can return `412 Precondition Failed`. This prevents lost updates instead of silently overwriting data.
 
-## 5. Đánh giá representation và content negotiation
+## 5. Evaluating Representations and Content Negotiation
 
-Representation là dữ liệu mà client nhận được tại một thời điểm. Nó không nhất thiết giống entity hoặc database row.
+A representation is the data a client receives at a given point in time. It does not have to mirror an entity or database row.
 
-Với Spring HATEOAS, các kiểu thường gặp:
+With Spring HATEOAS, common model types include:
 
-| Kiểu | Mục đích |
+| Type | Purpose |
 |---|---|
-| RepresentationModel<T> | Base model có thể gắn link |
-| EntityModel<T> | Bọc một payload cùng link |
-| CollectionModel<T> | Biểu diễn collection |
-| PagedModel<T> | Biểu diễn collection có thông tin phân trang |
+| `RepresentationModel<T>` | Base model capable of holding links |
+| `EntityModel<T>` | Wraps a single payload along with links |
+| `CollectionModel<T>` | Represents a collection |
+| `PagedModel<T>` | Represents a collection with pagination metadata |
 
-Không nên để entity persistence tự động trở thành hợp đồng công khai nếu nó chứa trường nội bộ, quan hệ không phù hợp hoặc thay đổi thường xuyên. Representation DTO giúp kiểm soát dữ liệu và ổn định hợp đồng.
+Avoid letting persistence entities automatically become the public contract when they contain internal fields, unsuitable relationships, or change frequently. Representation DTOs help control exposed data and stabilize the contract.
 
-### 5.1. Kiểm tra media type
+### 5.1. Checking Media Types
 
-Client gửi Accept để yêu cầu representation mong muốn. Server trả Content-Type cho biết media type thực tế.
+Clients send `Accept` to request their preferred representation. The server returns `Content-Type` indicating the actual media type.
 
-Ví dụ HAL:
+HAL example:
 
 ~~~http
 GET /orders/42
 Accept: application/hal+json
 ~~~
 
-HAL-FORMS có media type riêng:
+HAL-FORMS has its own media type:
 
 ~~~http
 GET /orders/42
 Accept: application/prs.hal-forms+json
 ~~~
 
-HAL và HAL-FORMS không phải hai tên thay thế cho cùng một định dạng. HAL công bố resource và link; HAL-FORMS bổ sung _templates để mô tả form thao tác.
+HAL and HAL-FORMS are not interchangeable names for the same format. HAL advertises resources and links; HAL-FORMS adds `_templates` to describe operation forms.
 
-Review cần xác nhận:
+Reviews should confirm:
 
-- API hỗ trợ media type nào?
-- Accept không được hỗ trợ xử lý thế nào?
-- Content-Type của request body có được kiểm tra bằng consumes không?
-- Client có thể phân biệt response HAL và HAL-FORMS không?
-- Cache có tính đến Vary: Accept khi response thay đổi theo media type không?
+- Which media types does the API support?
+- How are unsupported `Accept` headers handled?
+- Is the request body's `Content-Type` validated via `consumes`?
+- Can clients distinguish HAL and HAL-FORMS responses?
+- Do caches account for `Vary: Accept` when responses vary by media type?
 
-### 5.2. Representation không nên lộ implementation detail
+### 5.2. Representations Must Not Leak Implementation Details
 
-Kiểm tra JSON response có chứa:
+Check JSON responses for:
 
-- Tên bảng hoặc khóa ngoại chỉ dùng trong persistence.
-- Trường nội bộ như passwordHash, access token hoặc secret.
-- Lazy proxy hoặc object graph không kiểm soát.
-- Trường có thể thay đổi theo refactor mà client không cần biết.
-- Dữ liệu cá nhân vượt quá nhu cầu của use case.
+- Table names or foreign keys used only for persistence.
+- Internal fields like `passwordHash`, access tokens, or secrets.
+- Lazy proxies or uncontrolled object graphs.
+- Fields likely to change during refactors that clients do not need.
+- Personal data exceeding what the use case requires.
 
-Dùng request DTO và response representation riêng khi payload đầu vào/đầu ra có mục đích khác nhau. Validation của request không nên dựa vào việc entity có thể được deserialize.
+Use separate request DTOs and response representations when input and output payloads serve different purposes. Request validation should never rely on whether an entity happens to deserialize.
 
-## 6. Đánh giá hypermedia với Spring HATEOAS
+## 6. Evaluating Hypermedia with Spring HATEOAS
 
-HATEOAS có ý nghĩa khi representation giúp client khám phá tài nguyên và hành động tiếp theo. Chỉ thêm một link self vào JSON chưa đủ để chứng minh API đã hỗ trợ workflow hypermedia.
+HATEOAS adds value when representations help clients discover downstream resources and actions. Merely adding a `self` link to JSON is not enough to claim an API supports hypermedia workflows.
 
-Một representation order có thể chứa:
+An order representation might contain:
 
 ~~~json
 {
@@ -341,19 +341,19 @@ Một representation order có thể chứa:
 }
 ~~~
 
-Review các điểm sau:
+Review checklist items:
 
-- Link self trỏ đúng resource đang biểu diễn.
-- Relation mô tả đúng ý nghĩa của target.
-- Link không được hard-code từ client hoặc từ một route không ổn định.
-- Link quan hệ được công bố khi có ý nghĩa trong ngữ cảnh.
-- Client có thể theo link để tiếp tục workflow.
-- Relation chuẩn IANA được ưu tiên khi định nghĩa phù hợp.
-- Custom relation có định danh ổn định và được mô tả rõ.
+- Does the `self` link point to the resource being represented?
+- Do relations accurately describe target meaning?
+- Are links free from client-side hardcoding or unstable routes?
+- Are relationship links advertised when meaningful in context?
+- Can clients follow links to continue the workflow?
+- Are IANA standard relations preferred when their definitions fit?
+- Do custom relations have stable identifiers and clear documentation?
 
-### 6.1. Dùng WebMvcLinkBuilder để tránh lặp URI
+### 6.1. Using WebMvcLinkBuilder to Avoid Duplicating URIs
 
-Spring HATEOAS cung cấp WebMvcLinkBuilder và methodOn(...) để xây link từ controller mapping:
+Spring HATEOAS provides `WebMvcLinkBuilder` and `methodOn(...)` to construct links from controller mappings:
 
 ~~~java
 Link self = linkTo(
@@ -361,13 +361,13 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Cách này giúp link theo mapping hiện tại của controller. Review nên phát hiện các chuỗi URI bị lặp rải rác trong controller, assembler và service.
+This keeps links aligned with current controller mappings. Reviews should catch hardcoded URI strings scattered across controllers, assemblers, and services.
 
-Lưu ý: tham số method thông thường không tự động trở thành query template variable. methodOn(...) chủ yếu dùng mapping và path variable để tạo URI. Query parameter cần được khai báo và xử lý theo cơ chế phù hợp.
+Note: ordinary method parameters do not automatically become query template variables. `methodOn(...)` primarily uses mappings and path variables to generate URIs. Query parameters must be declared and handled through an appropriate mechanism.
 
-### 6.2. Dùng RepresentationModelAssembler để tập trung mapping
+### 6.2. Using RepresentationModelAssembler to Centralize Mapping
 
-Khi nhiều endpoint trả cùng một resource, assembler giúp thống nhất payload và link:
+When multiple endpoints return the same resource, an assembler keeps payloads and links consistent:
 
 ~~~java
 @Component
@@ -392,7 +392,7 @@ class OrderModelAssembler
 }
 ~~~
 
-Các import chính:
+Key imports:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -404,13 +404,13 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Đây là ví dụ minh họa. Trong ứng dụng thật, assembler có thể thêm link theo trạng thái order, relation tới customer, payment hoặc cancellation. Review cần bảo đảm cùng một loại resource không có cách tạo link khác nhau ở từng controller mà không có lý do.
+This is an illustrative example. In a real application, the assembler can add links based on order state, relations to customers, payments, or cancellations. Reviews should ensure the same resource type does not build links differently across controllers without good reason.
 
-### 6.3. Kiểm tra affordance và hành động khả dụng
+### 6.3. Reviewing Affordances and Available Actions
 
-Một order đang PENDING có thể cho phép yêu cầu hủy; order đã SHIPPED có thể không còn khả năng đó. Affordance cho phép server mô tả method và input mà client có thể gửi.
+A `PENDING` order may allow requesting cancellation; a `SHIPPED` order may no longer offer that capability. Affordances let the server describe the method and input clients can submit.
 
-Ví dụ:
+Example:
 
 ~~~java
 Link self = linkTo(
@@ -426,7 +426,7 @@ if (order.canRequestCancellation()) {
 return EntityModel.of(representation, self);
 ~~~
 
-Controller method được trỏ tới có thể khai báo trong controller có base mapping `/orders`:
+The target controller method can be declared on a controller with base mapping `/orders`:
 
 ~~~java
 @RestController
@@ -440,13 +440,13 @@ class OrderController {
 ResponseEntity<?> cancel(
         @PathVariable UUID id,
         @Valid @RequestBody CancelOrderRequest request) {
-    // Xác thực quyền, kiểm tra trạng thái và tạo cancellation request.
+    // Verify permissions, check state, and create the cancellation request.
     return ResponseEntity.accepted().build();
 }
 }
 ~~~
 
-Các import liên quan đến affordance và request:
+Imports related to affordances and requests:
 
 ~~~java
 import java.util.UUID;
@@ -468,31 +468,31 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Khi client yêu cầu HAL-FORMS, affordance có thể được chuyển thành template mô tả HTTP method, target và properties.
+When a client requests HAL-FORMS, the affordance can be rendered into a template describing the HTTP method, target, and properties.
 
-Review cần hỏi:
+Reviews should ask:
 
-- Hành động có được công bố đúng theo trạng thái nghiệp vụ không?
-- Input model có chỉ chứa trường client được phép gửi không?
-- consumes có khớp với contentType được mô tả không?
-- Template có phản ánh đúng method và target của controller không?
-- Server có kiểm tra quyền và trạng thái lại khi nhận request không?
+- Is the action advertised properly according to business state?
+- Does the input model contain only fields clients are permitted to send?
+- Does `consumes` match the advertised `contentType`?
+- Does the template accurately reflect the controller's method and target?
+- Does the server re-verify permissions and state when receiving the request?
 
-Ẩn affordance chỉ cải thiện trải nghiệm client. Nó không thay thế authorization ở server.
+Hiding an affordance only improves client UX. It does not replace server-side authorization.
 
-### 6.4. Kiểm tra link sau khi qua reverse proxy
+### 6.4. Checking Links Behind a Reverse Proxy
 
-Nếu ứng dụng chạy sau proxy hoặc load balancer, link absolute có thể được dựng từ host nội bộ nếu forwarded header không được xử lý đúng. Ngược lại, tin forwarded header từ nguồn không đáng tin có thể tạo link giả mạo.
+If the application runs behind a proxy or load balancer, absolute links may be built from the internal host if forwarded headers are not handled properly. Conversely, trusting forwarded headers from untrusted sources can allow forged links.
 
-Review deployment cần xác nhận proxy được tin cậy và forwarded header handling được cấu hình đúng. Không bật xử lý forwarded header một cách mù quáng trên mọi request từ Internet.
+Deployment reviews must verify that proxies are trusted and forwarded header handling is configured accurately. Never blindly enable forwarded header processing for arbitrary requests from the Internet.
 
-## 7. Đánh giá lỗi bằng Problem Details
+## 7. Evaluating Errors with Problem Details
 
-Status code cho biết loại kết quả HTTP tổng quát. Body lỗi nên giúp client nhận diện loại vấn đề và biết cách khắc phục.
+Status codes communicate the broad HTTP outcome class. Error bodies should help clients identify the problem type and understand how to recover.
 
-RFC 9457 định nghĩa Problem Details cho HTTP API, sử dụng JSON media type application/problem+json. Spring HATEOAS cũng có kiểu Problem để tạo response theo định dạng này.
+RFC 9457 defines Problem Details for HTTP APIs using the `application/problem+json` JSON media type. Spring HATEOAS also includes a `Problem` type for building responses in this format.
 
-Ví dụ lỗi validation:
+Validation error example:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -515,47 +515,47 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| type | URI định danh loại problem |
-| title | Mô tả ngắn, ổn định cho loại problem |
-| status | Status code được gắn với problem |
-| detail | Giải thích cho lần xảy ra cụ thể |
-| instance | Định danh occurrence |
-| Extension members | Dữ liệu máy đọc được dành riêng cho problem type |
+| `type` | URI identifying the problem type |
+| `title` | Short, stable summary of the problem type |
+| `status` | Status code associated with the problem |
+| `detail` | Explanation for this specific occurrence |
+| `instance` | Occurrence identifier |
+| Extension members | Machine-readable data specific to the problem type |
 
-Review cần xác nhận:
+Reviews should verify:
 
-- HTTP status vẫn phản ánh lỗi chính xác.
-- type ổn định và mô tả một loại problem.
-- detail giúp client sửa request, không tiết lộ stack trace.
-- Client không phải parse câu văn trong detail để tìm mã lỗi.
-- Extension field có tên và kiểu dữ liệu ổn định.
-- Không đưa secret, SQL, tên class hoặc thông tin nội bộ vào response.
+- The HTTP status accurately reflects the error.
+- `type` is stable and identifies a single problem kind.
+- `detail` helps clients fix the request without exposing stack traces.
+- Clients do not have to parse prose inside `detail` to extract error codes.
+- Extension fields have stable names and data types.
+- No secrets, SQL, class names, or internal info appear in error responses.
 
-Nếu lỗi hoàn toàn chung và status code đã đủ nghĩa, không cần tạo một problem type riêng cho mọi trường hợp.
+When an error is completely generic and the status code is already self-explanatory, there is no need to invent a custom problem type for every case.
 
-## 8. Đánh giá bảo mật của API
+## 8. Reviewing API Security
 
-Bảo mật phải được review ở từng resource, property và thao tác. Việc API có authentication không đồng nghĩa các request đều được authorization đúng.
+Security must be reviewed across resources, properties, and operations. Having API authentication does not guarantee that requests are properly authorized.
 
-### 8.1. Object-level authorization
+### 8.1. Object-Level Authorization
 
-Với endpoint:
+For an endpoint:
 
 ~~~http
 GET /orders/42
 ~~~
 
-server phải xác minh người dùng hiện tại được phép đọc order 42. Không được coi việc client biết ID là bằng chứng sở hữu hoặc quyền truy cập.
+the server must verify that the current user is permitted to read order 42. Never treat knowledge of an ID as proof of ownership or access rights.
 
-Kiểm tra tương tự cho PUT, PATCH, DELETE, download file và mọi endpoint nhận object identifier.
+Apply the same check to `PUT`, `PATCH`, `DELETE`, file downloads, and every endpoint accepting an object identifier.
 
-### 8.2. Property-level authorization và mass assignment
+### 8.2. Property-Level Authorization and Mass Assignment
 
-Nếu request nhận trực tiếp entity, client có thể thử gửi thêm trường như:
+If a request binds directly to an entity, a client might attempt to send extra fields such as:
 
 ~~~json
 {
@@ -565,138 +565,138 @@ Nếu request nhận trực tiếp entity, client có thể thử gửi thêm tr
 }
 ~~~
 
-Một API chỉ cho phép cập nhật địa chỉ giao hàng không được bind các trường trạng thái hoặc người phê duyệt từ payload này.
+An API intended only to update the delivery address must not bind status or approver fields from this payload.
 
-Dùng request DTO chỉ chứa trường cho phép, validate dữ liệu và kiểm tra quyền ở server. Không dựa vào UI hoặc projection để ngăn client gửi property khác.
+Use request DTOs containing only permitted fields, validate inputs, and enforce permissions on the server. Do not rely on the UI or projections to prevent clients from submitting other properties.
 
-### 8.3. Function-level authorization
+### 8.3. Function-Level Authorization
 
-Các hành động như approve, refund, cancel hoặc export cần kiểm tra quyền riêng. Một người dùng có thể được phép đọc order nhưng không có quyền hoàn tiền.
+Actions such as approve, refund, cancel, or export require dedicated permission checks. A user might be permitted to read orders without having permission to issue refunds.
 
-Review mọi affordance và endpoint action, xác nhận quyền ở server được áp dụng cả khi client gọi URI trực tiếp.
+Review every affordance and action endpoint, confirming server-side authorization holds even when clients call URIs directly.
 
-### 8.4. Giới hạn tài nguyên và luồng nghiệp vụ
+### 8.4. Resource Limits and Business Flows
 
-API cần giới hạn:
+The API should enforce limits on:
 
-- Kích thước request body và upload.
-- Page size, số filter và độ dài query.
-- Số lần gọi các thao tác tốn kém.
-- Tần suất tạo tài khoản, đặt hàng, gửi OTP hoặc hoàn tiền.
-- Số request đồng thời và thời gian xử lý.
+- Request body and upload sizes.
+- Page size, filter count, and query length.
+- Call rates for expensive operations.
+- Frequency of account creation, order placement, OTP dispatch, or refunds.
+- Concurrent requests and processing timeouts.
 
-Các luồng nhạy cảm có thể cần rate limit, quota, xác minh bổ sung hoặc kiểm soát chống tự động hóa. Đánh giá theo rủi ro nghiệp vụ thay vì chỉ dựa trên số endpoint.
+Sensitive flows may require rate limits, quotas, additional verification, or anti-automation controls. Assess risk based on business impact rather than endpoint count alone.
 
-### 8.5. Kiểm tra URL do client cung cấp
+### 8.5. Validating Client-Supplied URLs
 
-Nếu API nhận URL để tải ảnh, gọi webhook hoặc nhập dữ liệu từ xa, cần đánh giá SSRF. Không truy cập URL tùy ý mà không có allowlist, kiểm tra địa chỉ IP/redirect và giới hạn giao thức phù hợp.
+If the API accepts URLs to fetch images, invoke webhooks, or import remote data, evaluate SSRF risk. Never access arbitrary URLs without allowlisting, IP/redirect validation, and protocol restrictions.
 
-### 8.6. Không dùng link hypermedia làm cơ chế bảo mật
+### 8.6. Never Use Hypermedia Links as a Security Mechanism
 
-Server có thể không công bố link refund nếu user không có quyền hoàn tiền. Tuy vậy, client có thể tự gửi request đến endpoint nếu biết URI.
+The server can omit a `refund` link when a user lacks refund permission. Even so, a client can call the endpoint directly if it knows the URI.
 
-Authorization phải được kiểm tra trên từng request. Link chỉ giúp client hiểu hành động đang được công bố trong representation hiện tại.
+Authorization must be enforced on every request. Links only communicate which actions are advertised in the current representation.
 
-## 9. Đánh giá caching, concurrency và hiệu năng
+## 9. Evaluating Caching, Concurrency, and Performance
 
-Một API design review cần kiểm tra khả năng vận hành khi dữ liệu lớn, nhiều client truy cập đồng thời và response được cache qua intermediary.
+An API design review must examine operational behavior under large datasets, concurrent clients, and intermediary caching.
 
-### 9.1. Cache policy và validator
+### 9.1. Cache Policies and Validators
 
-GET response có thể được cache khi chính sách cho phép. Review:
+`GET` responses can be cached when policy allows. Review:
 
-- Cache-Control có phù hợp với dữ liệu công khai hoặc riêng tư không?
-- Response có chứa dữ liệu người dùng mà shared cache không được lưu không?
-- ETag hoặc Last-Modified có giúp kiểm tra thay đổi không?
-- Vary có liệt kê header làm thay đổi representation như Accept hoặc Accept-Language không?
-- Response thay đổi theo quyền có được cache an toàn không?
+- Does `Cache-Control` match public vs. private data?
+- Does the response contain user data that shared caches must not store?
+- Do `ETag` or `Last-Modified` validators help check for changes?
+- Does `Vary` list headers that alter representations, such as `Accept` or `Accept-Language`?
+- Are permission-dependent responses cached safely?
 
-Không dùng một cache policy giống nhau cho mọi resource. Dữ liệu nhạy cảm hoặc cá nhân thường cần chính sách riêng.
+Never apply the same cache policy blindly across all resources. Sensitive or personal data typically requires stricter policies.
 
-### 9.2. Pagination và collection lớn
+### 9.2. Pagination and Large Collections
 
-Không nên trả hàng trăm nghìn phần tử trong một response. API cần xác định page size tối đa, thứ tự ổn định và link điều hướng.
+Never return hundreds of thousands of items in a single response. The API must define a maximum page size, deterministic ordering, and navigation links.
 
-Với Spring HATEOAS, PagedModel có thể biểu diễn collection cùng metadata trang và các link như first, prev, next, last.
+With Spring HATEOAS, `PagedModel` can represent collections with page metadata and links such as `first`, `prev`, `next`, and `last`.
 
-Review các trường hợp:
+Review cases:
 
-- Collection rỗng có representation rõ ràng.
-- Page size vượt giới hạn bị từ chối hoặc giới hạn theo chính sách.
-- Sort field được allowlist.
-- Pagination không bỏ sót hoặc lặp item khi dữ liệu thay đổi trong quá trình duyệt.
-- Link next và prev phản ánh chính xác query hiện tại.
+- Empty collections have a clear representation.
+- Oversized page requests are rejected or capped by policy.
+- Sort fields are allowlisted.
+- Pagination does not skip or duplicate items when data changes during traversal.
+- `next` and `prev` links accurately preserve the active query.
 
-### 9.3. Tránh N+1 và payload quá lớn
+### 9.3. Avoiding N+1 Queries and Oversized Payloads
 
-Representation có nhiều embedded resource có thể thuận tiện cho client nhưng cũng làm tăng query và payload. Review bằng dữ liệu có quy mô thực tế:
+Representations with many embedded resources can be convenient for clients while driving up database queries and payload sizes. Review using realistic data volumes:
 
-- Số query khi đọc collection.
-- Số association được tải.
-- Kích thước response.
-- Thời gian serialize.
-- Số link hoặc embedded object cho mỗi item.
+- Query count when reading a collection.
+- Number of associations loaded.
+- Response payload size.
+- Serialization time.
+- Number of links or embedded objects per item.
 
-Chỉ embed dữ liệu cần cho use case. Có thể công bố link tới resource liên quan để client tải khi cần, thay vì luôn nhúng toàn bộ graph.
+Embed only data required by the use case. Advertise links to related resources so clients can fetch them on demand instead of embedding the full graph every time.
 
-### 9.4. Retry và xử lý bất đồng bộ
+### 9.4. Retries and Asynchronous Processing
 
-Nếu thao tác mất nhiều thời gian, cân nhắc trả 202 Accepted cùng link đến resource theo dõi trạng thái công việc. Client có thể poll resource đó hoặc theo link callback nếu hợp đồng hỗ trợ.
+If an operation takes a long time, consider returning `202 Accepted` with a link to a status-tracking resource. Clients can poll that resource or rely on a callback if supported by the contract.
 
-Đừng giữ request đồng bộ lâu chỉ để client chờ. Đừng khuyến khích client retry POST không có cơ chế chống tạo trùng khi kết quả lần đầu chưa rõ.
+Avoid holding synchronous requests open for long waits. Never encourage clients to retry `POST` without duplicate-prevention mechanisms when the first attempt's outcome is uncertain.
 
-## 10. Đánh giá khả năng tiến hóa của hợp đồng
+## 10. Evaluating Contract Evolvability
 
-API sẽ thay đổi theo nghiệp vụ. Review cần xác định thay đổi nào có thể triển khai mà không làm client cũ hỏng.
+The API will change as business requirements evolve. A review should identify which changes can be deployed without breaking existing clients.
 
-Các thay đổi thường có rủi ro phá vỡ:
+Changes that commonly carry breaking risks:
 
-- Xóa hoặc đổi tên field.
-- Đổi kiểu dữ liệu của field.
-- Thay query parameter hoặc ngữ nghĩa filter.
-- Thêm field bắt buộc vào request cũ.
-- Đổi method, status code hoặc media type.
-- Xóa relation mà client đang theo.
-- Đổi ý nghĩa của custom relation.
-- Thay đổi mặc định sort hoặc pagination mà không công bố.
-- Đổi response shape của collection hoặc embedded resource.
+- Removing or renaming fields.
+- Changing a field's data type.
+- Changing query parameters or filter semantics.
+- Adding a required field to an existing request.
+- Changing methods, status codes, or media types.
+- Removing a relation clients follow.
+- Changing the meaning of a custom relation.
+- Changing default sorting or pagination silently.
+- Changing the response shape of collections or embedded resources.
 
-Các thay đổi thường dễ tương thích hơn nếu client bỏ qua dữ liệu chưa biết:
+Changes that are usually more compatible when clients ignore unknown data:
 
-- Thêm field response tùy chọn.
-- Thêm link relation mới.
-- Thêm affordance tùy chọn.
-- Thêm một filter mới mà không đổi nghĩa filter cũ.
+- Adding optional response fields.
+- Adding new link relations.
+- Adding optional affordances.
+- Adding a new filter without changing existing filter semantics.
 
-Đây không phải bảo đảm tuyệt đối. Một client có thể dùng schema strict hoặc phụ thuộc thứ tự field. Cần kiểm tra cách client tiêu thụ representation trước khi kết luận thay đổi là an toàn.
+These are not absolute guarantees. A client may enforce strict schemas or rely on field ordering. Inspect how clients consume representations before concluding a change is safe.
 
-### 10.1. Giữ relation ổn định qua thay đổi URL
+### 10.1. Keeping Relations Stable Across URL Changes
 
-Client hypermedia nên tìm link theo relation và theo href server công bố. Nếu endpoint chuyển từ /orders/42/history sang /order-history/42, relation mô tả lịch sử đơn hàng có thể giữ nguyên nếu ngữ nghĩa không đổi.
+Hypermedia clients should look up links by relation and follow server-advertised hrefs. If an endpoint moves from `/orders/42/history` to `/order-history/42`, the relation describing order history can remain unchanged if its semantics remain intact.
 
-Không tái sử dụng một relation cho ý nghĩa mới. Nếu ngữ nghĩa thay đổi không tương thích, định nghĩa relation mới và có kế hoạch chuyển đổi.
+Never reuse an existing relation for a new meaning. When semantics change incompatibly, define a new relation and plan a migration.
 
-### 10.2. Versioning là quyết định hợp đồng
+### 10.2. Versioning Is a Contract Decision
 
-Có thể version API bằng URI, media type hoặc một chiến lược tương thích có kiểm soát. Không có một lựa chọn phù hợp cho mọi hệ thống.
+An API can be versioned via URI, media type, or a controlled compatibility strategy. No single choice fits every system.
 
-Review cần xác nhận:
+Reviews should confirm:
 
-- Khi nào một thay đổi cần version mới?
-- Client cũ được hỗ trợ trong bao lâu?
-- Có chính sách deprecation và thông báo thời điểm ngừng hỗ trợ không?
-- Có contract test cho từng phiên bản đang vận hành không?
-- Hypermedia link có dẫn client đến resource cùng phiên bản hoặc profile phù hợp không?
+- When does a change require a new version?
+- How long are older clients supported?
+- Is there a deprecation policy and clear notice of end-of-support?
+- Are contract tests maintained for every active version?
+- Do hypermedia links guide clients to matching versioned resources or profiles?
 
-Không version mọi endpoint theo phản xạ nếu có thể giữ tương thích. Cũng không âm thầm thay đổi semantics của một phiên bản đang được client sử dụng.
+Do not version every endpoint reflexively if compatibility can be preserved. Conversely, do not silently alter the semantics of a version currently used by clients.
 
-## 11. Đánh giá khả năng kiểm thử và tài liệu
+## 11. Evaluating Testability and Documentation
 
-Một API dễ review cần có bằng chứng kiểm thử cho hợp đồng, không chỉ unit test cho service.
+A reviewable API needs automated tests covering its contract, not just unit tests for services.
 
-### 11.1. Contract test bằng MockMvc
+### 11.1. Contract Tests with MockMvc
 
-Ví dụ kiểm tra một order resource:
+Example testing an order resource:
 
 ~~~java
 mvc.perform(get("/orders/{id}", orderId)
@@ -707,7 +707,7 @@ mvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$.status").value("PENDING"));
 ~~~
 
-Các import chính:
+Key imports:
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
@@ -719,47 +719,47 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Test nên xác nhận cả status, media type, field quan trọng và link relation. Không chỉ kiểm tra body chứa một chuỗi JSON bất kỳ.
+Tests should verify status, media type, key fields, and link relations—not merely check that the body contains some arbitrary JSON string.
 
-### 11.2. Kiểm thử affordance và trạng thái
+### 11.2. Testing Affordances and States
 
-Nếu cancellation chỉ khả dụng khi order đang pending, test hai trạng thái:
+If cancellation is only available when an order is pending, test both states:
 
-- PENDING: representation công bố affordance yêu cầu hủy.
-- SHIPPED: representation không công bố affordance đó.
+- `PENDING`: the representation advertises the cancellation affordance.
+- `SHIPPED`: the representation omits that affordance.
 
-Sau đó gọi trực tiếp endpoint trong cả hai trạng thái để xác nhận server từ chối thao tác không hợp lệ. Test link và test authorization/state transition là hai kiểm tra riêng.
+Then call the endpoint directly in both states to confirm the server rejects invalid operations. Testing links and testing authorization/state transitions are two distinct checks.
 
-### 11.3. Kiểm thử lỗi và header
+### 11.3. Testing Errors and Headers
 
-Ngoài JSON body, hãy kiểm tra:
+Beyond JSON bodies, verify:
 
-- Status code.
-- Content-Type application/problem+json khi trả Problem Details.
-- Location sau khi tạo resource.
-- ETag và phản hồi conditional request.
-- Cache-Control và Vary.
-- Allow nếu cần cho method discovery.
-- Retry-After trong trường hợp server yêu cầu client chờ.
+- Status codes.
+- `Content-Type: application/problem+json` when returning Problem Details.
+- `Location` after creating resources.
+- `ETag` and conditional request responses.
+- `Cache-Control` and `Vary`.
+- `Allow` where needed for method discovery.
+- `Retry-After` when the server asks clients to wait.
 
-### 11.4. Tài liệu và ví dụ
+### 11.4. Documentation and Examples
 
-Tài liệu nên có:
+Documentation should cover:
 
-- Entry point hoặc cách khám phá API.
-- Media type được hỗ trợ.
-- Authentication và authorization model.
-- Request/response mẫu.
-- Error model và problem type.
-- Query parameter, pagination và sort contract.
-- Link relation và affordance quan trọng.
-- Rate limit, retry và versioning policy.
+- Entry point or how to discover the API.
+- Supported media types.
+- Authentication and authorization model.
+- Sample requests and responses.
+- Error model and problem types.
+- Query parameter, pagination, and sorting contracts.
+- Key link relations and affordances.
+- Rate-limiting, retry, and versioning policies.
 
-OpenAPI có thể mô tả endpoint, schema và status code. Với API hypermedia, tài liệu cũng cần giải thích semantics của relation, URI template và cách client khám phá workflow.
+OpenAPI can describe endpoints, schemas, and status codes. For hypermedia APIs, documentation must also explain relation semantics, URI templates, and how clients discover workflows.
 
-## 12. Ví dụ review một API đơn hàng
+## 12. Sample Review of an Orders API
 
-Giả sử API ban đầu có các endpoint:
+Suppose an initial API exposes these endpoints:
 
 ~~~text
 GET    /orders/42/cancel
@@ -768,7 +768,7 @@ GET    /orders?state=all
 GET    /orders/42
 ~~~
 
-Response của GET /orders/42:
+Response from `GET /orders/42`:
 
 ~~~json
 {
@@ -780,18 +780,18 @@ Response của GET /orders/42:
 }
 ~~~
 
-Một số vấn đề có thể nhận diện:
+Issues we can identify:
 
-| Vấn đề | Rủi ro | Hướng sửa |
+| Issue | Risk | Remediation |
 |---|---|---|
-| GET /cancel làm thay đổi trạng thái | Crawler hoặc prefetch có thể hủy đơn | Dùng POST cho cancellation request |
-| POST /updateStatus nhận trạng thái tùy ý | Client có thể tự đặt trạng thái nghiệp vụ | Thiết kế transition cụ thể và kiểm tra quyền |
-| state=all không mô tả rõ filter | Query contract khó mở rộng | Dùng filter rõ nghĩa và tài liệu hóa |
-| cancelUrl là field tự ghép | Client phải tự hiểu URL | Công bố link relation hoặc affordance |
-| Password hash xuất hiện trong response | Lộ dữ liệu nhạy cảm | Loại bỏ khỏi representation |
-| canCancel có thể lệch với server state | UI hiển thị hành động không còn hợp lệ | Dùng affordance để mô tả, server vẫn xác minh |
+| `GET /cancel` mutates state | Crawlers or prefetchers can cancel orders | Use `POST` for cancellation requests |
+| `POST /updateStatus` accepts arbitrary statuses | Clients can set arbitrary business states | Design explicit transitions and enforce permissions |
+| `state=all` lacks clear filter semantics | Query contract is hard to extend | Use explicit, documented filters |
+| `cancelUrl` is an ad-hoc field | Clients must interpret custom URL fields | Advertise standard/custom link relations or affordances |
+| Password hash appears in response | Sensitive data exposure | Remove from the representation |
+| `canCancel` can drift from server state | UI shows invalid actions | Use affordances to advertise, while server still validates |
 
-Một thiết kế có thể được cải thiện:
+An improved design:
 
 ~~~text
 GET    /orders
@@ -800,7 +800,7 @@ POST   /orders/42/cancellations
 GET    /orders/42/cancellations/{cancellationId}
 ~~~
 
-Representation order:
+Order representation:
 
 ~~~json
 {
@@ -817,9 +817,9 @@ Representation order:
 }
 ~~~
 
-Nếu order đang cho phép yêu cầu hủy, server có thể gắn affordance POST vào link self. Client HAL-FORMS có thể khám phá template và các property được phép gửi. Khi order chuyển sang trạng thái không thể hủy, affordance không còn được công bố.
+When the order allows cancellation requests, the server can attach a `POST` affordance to the `self` link. HAL-FORMS clients can discover the template and allowed properties. Once the order moves to a non-cancellable state, the affordance is no longer advertised.
 
-Khi client submit:
+When the client submits:
 
 ~~~http
 POST /orders/42/cancellations
@@ -830,105 +830,104 @@ Content-Type: application/json
 }
 ~~~
 
-Server phải xác minh quyền sở hữu, kiểm tra trạng thái order và validate reason. Nếu tạo cancellation resource, trả 201 Created cùng Location; nếu nhận một công việc bất đồng bộ, trả 202 Accepted cùng link theo dõi trạng thái.
+The server must verify ownership, check order state, and validate `reason`. If it creates a cancellation resource, return `201 Created` with `Location`; if it accepts an asynchronous job, return `202 Accepted` with a link to track status.
 
-Thiết kế này làm rõ resource cancellation và dùng method HTTP phù hợp với hành động thay đổi trạng thái.
+This design clarifies the cancellation resource and uses HTTP methods appropriate for state-changing actions.
 
-## 13. Rubric chấm điểm API design
+## 13. API Design Scoring Rubric
 
-Có thể dùng rubric dưới đây để review nhất quán giữa các endpoint. Mỗi nhóm được chấm từ 0 đến 2:
+Use the rubric below for consistent reviews across endpoints. Each category is scored from 0 to 2:
 
-- 0: thiếu, sai ngữ nghĩa hoặc có rủi ro nghiêm trọng.
-- 1: có một phần nhưng thiếu nhất quán hoặc thiếu bằng chứng.
-- 2: rõ ràng, nhất quán và có test hoặc tài liệu chứng minh.
+- 0: missing, semantically wrong, or carries severe risk.
+- 1: partially present but inconsistent or lacking evidence.
+- 2: clear, consistent, and backed by tests or documentation.
 
-| Nhóm | Điểm cần xem xét |
+| Category | Review focus |
 |---|---|
-| Resource model và URI | Resource, collection, quan hệ và query contract rõ ràng |
-| HTTP semantics | Method, status, header, safe/idempotent đúng |
-| Representation | DTO, media type và content negotiation phù hợp |
-| Hypermedia | Relation, link, template và affordance chính xác |
-| Error handling | Status và Problem Details nhất quán |
-| Security | Authentication, object/property/function authorization, giới hạn tải |
-| Reliability và performance | Cache, ETag, pagination, retry, query và payload |
-| Evolution và testing | Tương thích, versioning, contract test và tài liệu |
+| Resource model and URIs | Clear resources, collections, relationships, and query contract |
+| HTTP semantics | Accurate methods, statuses, headers, safe/idempotent behavior |
+| Representations | Appropriate DTOs, media types, and content negotiation |
+| Hypermedia | Accurate relations, links, templates, and affordances |
+| Error handling | Consistent status codes and Problem Details |
+| Security | Authentication, object/property/function authorization, resource limits |
+| Reliability and performance | Caching, ETag, pagination, retries, queries, and payload sizes |
+| Evolution and testing | Compatibility, versioning, contract tests, and documentation |
 
-Tổng tối đa là 16 điểm. Có thể dùng cách diễn giải nội bộ sau:
+The maximum score is 16. You can use this internal interpretation guide:
 
-| Tổng điểm | Đánh giá tham khảo |
+| Total score | Reference assessment |
 |---|---|
-| 0–7 | Cần thiết kế lại các phần cốt lõi |
-| 8–11 | Có thể dùng thử trong phạm vi hạn chế sau khi xử lý rủi ro |
-| 12–14 | Thiết kế tương đối vững, cần hoàn tất các điểm còn thiếu |
-| 15–16 | Có bằng chứng tốt trên các nhóm review |
+| 0–7 | Core design areas need redesign |
+| 8–11 | Usable in limited scope after addressing identified risks |
+| 12–14 | Relatively solid design; finish missing items |
+| 15–16 | Strong evidence across all review categories |
 
-Điểm số không thay thế đánh giá rủi ro. Một lỗi nghiêm trọng về authorization, rò rỉ dữ liệu hoặc method HTTP gây side effect vẫn cần được xử lý trước khi phát hành dù tổng điểm cao.
+Scores do not replace risk judgment. A critical authorization flaw, data leak, or side-effecting `GET` must still block release regardless of a high total score.
 
-Mỗi nhận xét review nên ghi:
+Each review comment should record:
 
-1. Bằng chứng: endpoint, request/response, đoạn code hoặc test.
-2. Tác động: client, dữ liệu hoặc luồng nghiệp vụ bị ảnh hưởng.
-3. Mức độ: blocker, high, medium hoặc low theo chính sách nhóm.
-4. Đề xuất: thay đổi hợp đồng hoặc implementation cụ thể.
-5. Cách xác nhận: test hoặc tiêu chí nghiệm thu.
+1. Evidence: endpoint, request/response, code snippet, or test.
+2. Impact: affected clients, data, or business flows.
+3. Severity: blocker, high, medium, or low per team policy.
+4. Recommendation: specific contract or implementation change.
+5. Verification: test or acceptance criteria.
 
-## 14. Checklist dùng trong pull request
+## 14. Pull Request Checklist
 
-Có thể dùng checklist sau khi review một API mới hoặc thay đổi API hiện có.
+Use this checklist when reviewing a new API or changes to an existing API.
 
-### Resource và HTTP
+### Resources and HTTP
 
-- [ ] Resource phản ánh đúng khái niệm nghiệp vụ.
-- [ ] URI không phụ thuộc tên bảng hoặc package nội bộ.
-- [ ] Query parameter có ý nghĩa và giới hạn rõ ràng.
-- [ ] GET không gây thay đổi trạng thái nghiệp vụ.
-- [ ] POST, PUT, PATCH và DELETE dùng đúng semantics.
-- [ ] Status code phản ánh kết quả thực tế.
-- [ ] Tạo resource có Location khi phù hợp.
-- [ ] Retry và idempotency được thiết kế cho thao tác cần thiết.
+- [ ] Resources accurately reflect business concepts.
+- [ ] URIs do not depend on internal table or package names.
+- [ ] Query parameters have clear meanings and limits.
+- [ ] `GET` does not mutate business state.
+- [ ] `POST`, `PUT`, `PATCH`, and `DELETE` follow HTTP semantics.
+- [ ] Status codes reflect actual outcomes.
+- [ ] Resource creation includes `Location` when appropriate.
+- [ ] Retries and idempotency are designed for operations that need them.
 
-### Representation và hypermedia
+### Representations and Hypermedia
 
-- [ ] Response không lộ entity field hoặc dữ liệu nhạy cảm.
-- [ ] Accept và Content-Type được xử lý nhất quán.
-- [ ] Link self trỏ đúng resource.
-- [ ] Relation phản ánh đúng ý nghĩa của target.
-- [ ] URI template chỉ công bố biến được hỗ trợ.
-- [ ] Affordance phản ánh đúng method, target và input.
-- [ ] Hành động phụ thuộc trạng thái được công bố phù hợp.
-- [ ] Server kiểm tra lại quyền và trạng thái khi nhận request.
+- [ ] Responses do not expose entity internals or sensitive data.
+- [ ] `Accept` and `Content-Type` are handled consistently.
+- [ ] The `self` link points to the right resource.
+- [ ] Relations accurately reflect target semantics.
+- [ ] URI templates advertise only supported variables.
+- [ ] Affordances accurately reflect method, target, and inputs.
+- [ ] State-dependent actions are advertised conditionally.
+- [ ] The server re-checks permissions and state upon receiving requests.
 
-### Errors, security và operations
+### Errors, Security, and Operations
 
-- [ ] Status code và Problem Details có cấu trúc nhất quán.
-- [ ] Authorization được kiểm tra theo object, property và function.
-- [ ] Request DTO không cho mass assignment ngoài ý muốn.
-- [ ] Có giới hạn payload, pagination, query và rate.
-- [ ] Cache policy, ETag và Vary phù hợp.
-- [ ] Không để lỗi tiết lộ stack trace hoặc secret.
-- [ ] Forwarded header chỉ được tin từ proxy được kiểm soát.
+- [ ] Status codes and Problem Details follow a consistent structure.
+- [ ] Authorization is enforced at object, property, and function levels.
+- [ ] Request DTOs prevent unintended mass assignment.
+- [ ] Payload, pagination, query, and rate limits are enforced.
+- [ ] Cache policies, `ETag`, and `Vary` are configured properly.
+- [ ] Errors never leak stack traces or secrets.
+- [ ] Forwarded headers are trusted only from controlled proxies.
 
-### Evolution và tests
+### Evolution and Tests
 
-- [ ] Thay đổi response/query/link được đánh giá tương thích.
-- [ ] Custom relation giữ URI và ngữ nghĩa ổn định.
-- [ ] Contract test kiểm tra status, media type, payload và link.
-- [ ] Có test cho state transition và authorization.
-- [ ] Có test cho lỗi, conditional request và cache header khi cần.
-- [ ] Tài liệu request/response và workflow được cập nhật.
+- [ ] Response, query, and link changes are assessed for compatibility.
+- [ ] Custom relations maintain stable URIs and semantics.
+- [ ] Contract tests verify status, media types, payloads, and links.
+- [ ] Tests cover state transitions and authorization.
+- [ ] Tests cover errors, conditional requests, and cache headers where needed.
+- [ ] Request/response and workflow documentation is updated.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Đánh giá API design cần nhìn hợp đồng từ góc độ client và vận hành: resource có được mô hình hóa rõ ràng không, HTTP method và status code có đúng ngữ nghĩa không, representation có ổn định không, hypermedia có giúp khám phá workflow không, lỗi có thể được xử lý bằng máy không, và bảo mật có được kiểm tra tại server không.
+Reviewing an API design requires examining the contract from both the client and operational perspectives: whether resources are modeled clearly, HTTP methods and status codes are semantically sound, representations are stable, hypermedia helps discover workflows, errors are machine-readable, and security is enforced on the server.
 
-Trong Spring HATEOAS, RepresentationModel, EntityModel, CollectionModel, WebMvcLinkBuilder và affordance giúp xây dựng hợp đồng hypermedia. Review cần xác nhận link và template phản ánh đúng endpoint, trạng thái và input; đồng thời không coi việc ẩn link là cơ chế phân quyền. Khi kết hợp contract test, Problem Details, conditional request, cache policy và quy tắc tương thích, nhóm có thể phát hiện sớm những thiết kế gây khó khăn cho client trước khi API được phát hành.
+In Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel`, `WebMvcLinkBuilder`, and affordances help build hypermedia contracts. Reviews must confirm that links and templates accurately reflect endpoints, state, and inputs—while never treating omitted links as authorization. Combining contract tests, Problem Details, conditional requests, cache policies, and compatibility discipline lets teams catch client-hostile designs before an API ships.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/): representation model, link relation, URI template, controller link builder, affordance, HAL, HAL-FORMS và Problem Details.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): method semantics, safe/idempotent, status code, content negotiation và conditional request.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): định dạng lỗi máy đọc được application/problem+json.
-- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): link relation và thuộc tính liên kết.
-- [OWASP API Security Top 10](https://owasp.org/www-project-api-security/): các nhóm rủi ro như broken object/property/function authorization, unrestricted resource consumption và SSRF.
-- [Spring Framework — Web MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html): nền tảng request mapping, request handling và response handling của Spring MVC.
-
+- [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/): representation models, link relations, URI templates, controller link builders, affordances, HAL, HAL-FORMS, and Problem Details.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): method semantics, safe/idempotent methods, status codes, content negotiation, and conditional requests.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): machine-readable `application/problem+json` error format.
+- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): link relations and link attributes.
+- [OWASP API Security Top 10](https://owasp.org/www-project-api-security/): risk categories such as broken object/property/function authorization, unrestricted resource consumption, and SSRF.
+- [Spring Framework — Web MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html): request mapping, request handling, and response handling foundations in Spring MVC.

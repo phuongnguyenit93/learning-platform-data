@@ -1,64 +1,64 @@
-# Vai trò của Spring AI giữa ứng dụng, mô hình và nhà cung cấp
+# The Role of Spring AI Between Application, Model, and Provider
 
-Khi một ứng dụng Spring Boot cần dùng AI tạo sinh, ứng dụng phải gửi ngữ cảnh và yêu cầu đến một mô hình, nhận kết quả rồi đưa kết quả đó vào luồng nghiệp vụ. Ứng dụng cũng phải xử lý những khác biệt giữa các dịch vụ AI: cách xác thực, định dạng request, tùy chọn sinh nội dung, streaming và lỗi từ API.
+When a Spring Boot application needs generative AI, it must send context and a request to a model, receive the result, and bring that result into the business flow. The application must also handle differences across AI services: authentication mechanisms, request formats, generation options, streaming, and API errors.
 
-Spring AI đứng ở giữa ứng dụng và các nhà cung cấp mô hình. Thư viện đưa ra các API Java quen thuộc để ứng dụng làm việc với mô hình, đồng thời cung cấp các phần tích hợp riêng cho từng nhà cung cấp. Nhờ đó, mã nghiệp vụ có thể tập trung vào mục đích của yêu cầu AI thay vì tự xây dựng HTTP request cho từng dịch vụ.
+Spring AI sits between the application and model providers. The library provides familiar Java APIs for the application to work with models while offering dedicated integrations for each provider. As a result, business code can focus on the intent of the AI request rather than manually building HTTP requests for each service.
 
-## 1. Phân biệt ứng dụng, Spring AI, nhà cung cấp và mô hình
+## 1. Distinguishing Application, Spring AI, Provider, and Model
 
-Bốn thành phần này có trách nhiệm khác nhau:
+These four components have distinct responsibilities:
 
-| Thành phần | Vai trò | Ví dụ trách nhiệm |
+| Component | Role | Example Responsibilities |
 | --- | --- | --- |
-| Ứng dụng Spring Boot | Điều phối nghiệp vụ và quyết định khi nào cần AI | Kiểm tra quyền, lấy dữ liệu sản phẩm, tạo ngữ cảnh, gọi AI và kiểm tra kết quả trước khi trả về người dùng |
-| Spring AI | Cung cấp abstraction và API Java thống nhất | Biểu diễn prompt, gọi mô hình, nhận response, hỗ trợ streaming và chuyển đổi đầu ra có cấu trúc |
-| Nhà cung cấp (provider) | Cung cấp dịch vụ hoặc runtime để truy cập mô hình | Xác thực, endpoint, giới hạn sử dụng, tính phí, triển khai và các tính năng riêng của dịch vụ |
-| Mô hình (model) | Thực hiện suy luận trên đầu vào để sinh đầu ra | Hiểu yêu cầu, tạo văn bản, phân tích hình ảnh hoặc thực hiện tác vụ theo khả năng của mô hình |
+| Spring Boot application | Orchestrates business logic and decides when AI is needed | Check permissions, fetch product data, build context, call AI, and validate results before returning to the user |
+| Spring AI | Provides unified Java abstractions and APIs | Represent prompts, invoke models, receive responses, support streaming, and convert structured output |
+| Provider | Provides the service or runtime to access models | Authentication, endpoints, usage limits, billing, deployment, and service-specific features |
+| Model | Performs inference on input to generate output | Understand requests, generate text, analyze images, or perform tasks according to the model's capabilities |
 
-Ví dụ, một ứng dụng có thể dùng Spring AI để gọi một mô hình chat do OpenAI, Azure OpenAI, Anthropic, Amazon Bedrock hoặc một máy chủ Ollama cung cấp. Tên nhà cung cấp cho biết dịch vụ hoặc runtime được gọi; tên model cho biết mô hình hay deployment cụ thể được chọn trong dịch vụ đó. Hai khái niệm này không đồng nghĩa: một nhà cung cấp có thể cung cấp nhiều model, và cùng một họ model có thể được truy cập qua những hình thức triển khai khác nhau.
+For example, an application can use Spring AI to call a chat model provided by OpenAI, Azure OpenAI, Anthropic, Amazon Bedrock, or an Ollama server. The provider name indicates the service or runtime being called; the model name indicates the specific model or deployment chosen within that service. These two concepts are not synonymous: a single provider can offer many models, and the same model family can be accessed through different deployment forms.
 
-Spring AI không phải là mô hình AI và cũng không tự lưu trữ mọi mô hình. Nó là lớp tích hợp giúp ứng dụng giao tiếp với mô hình thông qua API và implementation tương ứng.
+Spring AI is not an AI model, nor does it host models itself. It is an integration layer that helps the application communicate with models through corresponding APIs and implementations.
 
-## 2. Spring AI nằm ở đâu trong kiến trúc
+## 2. Where Spring AI Sits in the Architecture
 
-Luồng gọi chat thường đi qua các lớp sau:
+A chat invocation flow typically passes through the following layers:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Spring Boot\nnghiệp vụ và dữ liệu] --> B[Spring AI API\nChatClient / ChatModel]
-    B --> C[Provider integration\nimplementation cụ thể]
-    C --> D[API hoặc runtime của provider]
-    D --> E[Mô hình được chọn]
+    A[Spring Boot application\nbusiness logic and data] --> B[Spring AI API\nChatClient / ChatModel]
+    B --> C[Provider integration\nconcrete implementation]
+    C --> D[Provider API or runtime]
+    D --> E[Selected model]
     E --> D --> C --> B --> A
 ```
 
-Ở chiều gửi đi, ứng dụng chuẩn bị câu hỏi và ngữ cảnh. Spring AI biểu diễn chúng thành request theo abstraction chung, implementation của provider chuyển request sang giao thức và định dạng mà dịch vụ đó yêu cầu, rồi dịch vụ chuyển đầu vào đến model được chọn. Ở chiều trả về, dữ liệu từ provider được chuyển thành các kiểu response của Spring AI để ứng dụng xử lý.
+On the outbound path, the application prepares the question and context. Spring AI represents them as a request under common abstractions, the provider implementation translates the request into the protocol and format required by that service, and the service routes the input to the selected model. On the return path, data from the provider is converted into Spring AI response types for the application to process.
 
-Ranh giới này có ý nghĩa thực tế:
+This boundary has practical significance:
 
-- Ứng dụng giữ quyền kiểm soát nghiệp vụ: dữ liệu nào được phép gửi, người dùng nào được gọi AI, kết quả cần được xác thực ra sao và khi nào phải từ chối.
-- Spring AI gom các thao tác phổ biến vào API Java và che đi nhiều khác biệt giao tiếp giữa các provider.
-- Provider integration đảm nhiệm chi tiết tích hợp của dịch vụ cụ thể, bao gồm cấu hình endpoint, xác thực, ánh xạ tùy chọn và chuyển đổi dữ liệu.
-- Provider và model quyết định khả năng thực tế, giới hạn, độ trễ và chất lượng đầu ra.
+- The application retains control over business rules: which data is allowed to be sent, which users can invoke AI, how results must be validated, and when to reject them.
+- Spring AI groups common operations into Java APIs and hides many communication differences across providers.
+- Provider integration handles service-specific integration details, including endpoint configuration, authentication, option mapping, and data conversion.
+- The provider and model determine actual capabilities, limits, latency, and output quality.
 
-Vì vậy, thay provider thường không đòi hỏi viết lại toàn bộ nghiệp vụ, nhưng vẫn có thể cần điều chỉnh cấu hình, tùy chọn và cách xử lý những tính năng riêng của model.
+Consequently, switching providers usually does not require rewriting all business logic, though it may still require adjusting configuration, options, and handling of model-specific features.
 
-## 3. Các API nền tảng của Spring AI
+## 3. Core APIs of Spring AI
 
-Các kiểu API thường gặp tạo thành một chuỗi từ yêu cầu đến kết quả:
+Common API types form a chain from request to result:
 
-| API | Ý nghĩa | Khi nào dùng |
+| API | Meaning | When to Use |
 | --- | --- | --- |
-| `ChatModel` | Abstraction cấp thấp để gọi một mô hình chat | Khi cần kiểm soát trực tiếp `Prompt`, `ChatOptions` hoặc response |
-| `ChatClient` | API fluent cấp cao, giúp xây dựng lời gọi chat dễ đọc | Trong service nghiệp vụ cần ghép system message, user message, template, output và streaming |
-| `Prompt` | Biểu diễn đầu vào gửi đến mô hình, thường gồm các message và tùy chọn | Khi tạo request rõ ràng hoặc gọi trực tiếp `ChatModel` |
-| `ChatResponse` | Kết quả có cấu trúc trả về từ `ChatModel`, có thể chứa một hay nhiều generation và metadata | Khi cần đọc nội dung, thông tin model hoặc metadata của lần sinh |
+| `ChatModel` | Low-level abstraction for calling a chat model | When you need direct control over `Prompt`, `ChatOptions`, or responses |
+| `ChatClient` | High-level fluent API for building readable chat calls | In business services that compose system messages, user messages, templates, output, and streaming |
+| `Prompt` | Represents the input sent to the model, typically consisting of messages and options | When constructing requests explicitly or calling `ChatModel` directly |
+| `ChatResponse` | Structured result returned from `ChatModel`, containing one or more generations and metadata | When you need to read content, model info, or generation metadata |
 
-`ChatClient` thường được xây dựng dựa trên một `ChatModel`. Có thể hiểu `ChatClient` là giao diện tiện dụng cho luồng ứng dụng; `ChatModel` là hợp đồng gọi mô hình mà implementation của provider thực hiện.
+`ChatClient` is typically built on top of a `ChatModel`. You can think of `ChatClient` as the convenient interface for application flows, while `ChatModel` is the model-calling contract implemented by the provider integration.
 
-### ChatModel: hợp đồng gọi mô hình
+### ChatModel: The Model-Invocation Contract
 
-`ChatModel` cung cấp cách gọi mô hình qua một abstraction chung. Với lời gọi đồng bộ, ứng dụng truyền vào `Prompt` và nhận về `ChatResponse`:
+`ChatModel` provides a way to invoke a model through a common abstraction. For a synchronous call, the application passes a `Prompt` and receives a `ChatResponse`:
 
 ```java
 import org.springframework.ai.chat.messages.UserMessage;
@@ -84,11 +84,11 @@ class DirectChatService {
 }
 ```
 
-Ví dụ tập trung vào đường đi cơ bản của dữ liệu. Trong ứng dụng thật, cần kiểm tra đầu vào, bổ sung chỉ dẫn hệ thống và ngữ cảnh được phép chia sẻ, đồng thời xử lý trường hợp response không có nội dung như mong đợi. Cấu hình provider tương ứng phải được cung cấp để Spring Boot tạo implementation `ChatModel`.
+This example focuses on the basic data path. In a real application, you must validate inputs, add system instructions and permitted context, and handle cases where the response lacks expected content. Matching provider configuration must also be supplied so Spring Boot can create the `ChatModel` implementation.
 
-### ChatClient: API thuận tiện cho mã nghiệp vụ
+### ChatClient: A Convenient API for Business Code
 
-Với phần lớn service ứng dụng, `ChatClient` giúp lời gọi rõ ràng hơn. Khi dùng starter của một provider và cấu hình hợp lệ, Spring AI có thể cung cấp `ChatClient.Builder` dựa trên `ChatModel` đã được cấu hình:
+For most application services, `ChatClient` makes calls clearer. When using a provider starter with valid configuration, Spring AI can supply a `ChatClient.Builder` backed by the configured `ChatModel`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -105,7 +105,7 @@ class AiConfiguration {
 }
 ```
 
-Service nghiệp vụ có thể sử dụng client đó:
+A business service can use that client:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -122,7 +122,7 @@ class SupportAnswerService {
 
     String answer(String question) {
         return chatClient.prompt()
-                .system("Bạn là trợ lý hỗ trợ khách hàng. Trả lời rõ ràng và không tự bịa chính sách.")
+                .system("You are a customer support assistant. Answer clearly and do not fabricate policies.")
                 .user(question)
                 .call()
                 .content();
@@ -130,62 +130,62 @@ class SupportAnswerService {
 }
 ```
 
-`ChatClient` giúp ghép nhiều phần của một prompt theo cách dễ đọc. Ứng dụng vẫn chịu trách nhiệm quyết định nội dung system message, dữ liệu nào được đưa vào user message và cách kiểm tra câu trả lời.
+`ChatClient` helps compose multiple parts of a prompt in a readable way. The application remains responsible for deciding system message content, what data enters the user message, and how to validate the answer.
 
-### Prompt và ChatResponse: hai đầu của một lần gọi
+### Prompt and ChatResponse: Both Ends of a Call
 
-`Prompt` mô tả điều ứng dụng gửi đi. Một prompt có thể chứa nhiều message với vai trò khác nhau, chẳng hạn system message định hướng hành vi và user message chứa yêu cầu hiện tại. Tùy provider và model, request còn có thể mang các `ChatOptions` như model được chọn, giới hạn token đầu ra hoặc tham số điều khiển cách sinh.
+`Prompt` describes what the application sends. A prompt can contain multiple messages with different roles, such as a system message guiding behavior and a user message holding the current request. Depending on the provider and model, the request can also carry `ChatOptions` such as the chosen model, output token limits, or generation control parameters.
 
-`ChatResponse` mô tả điều nhận về. Response chứa các generation; mỗi generation có output và có thể kèm metadata. Với ví dụ đơn giản, `getResult().getOutput().getText()` lấy văn bản của generation đầu tiên. Khi cần xử lý nhiều lựa chọn, lý do kết thúc hoặc thông tin sử dụng token, hãy đọc các phần tương ứng của response thay vì chỉ lấy chuỗi nội dung.
+`ChatResponse` describes what is received back. The response contains generations; each generation has an output and may include metadata. For simple cases, `getResult().getOutput().getText()` retrieves the text of the first generation. When you need to handle multiple choices, finish reasons, or token usage info, inspect the corresponding parts of the response instead of taking only the content string.
 
-## 4. Provider integration giúp ứng dụng thay đổi đến mức nào?
+## 4. How Much Portability Does Provider Integration Give?
 
-Mỗi provider có implementation `ChatModel` riêng. Starter tương ứng thường cung cấp dependency, auto-configuration và các thuộc tính để thiết lập API key, endpoint, model cùng tùy chọn mặc định. Ứng dụng chọn một starter phù hợp, cấu hình thông tin kết nối qua cơ chế cấu hình của Spring Boot và inject abstraction cần dùng.
+Each provider has its own `ChatModel` implementation. The corresponding starter typically supplies dependencies, auto-configuration, and properties for configuring API keys, endpoints, models, and default options. The application chooses an appropriate starter, configures connection details through Spring Boot's configuration mechanism, and injects the required abstraction.
 
-Khi chuyển sang provider khác, các phần có thể giữ nguyên thường là service sử dụng `ChatClient`, cấu trúc prompt và phần lớn logic nghiệp vụ. Những phần cần xem xét lại gồm:
+When switching to another provider, the parts that can usually stay unchanged are services using `ChatClient`, prompt structures, and most business logic. The parts that need review include:
 
-- Dependency và thuộc tính cấu hình của provider mới.
-- Tên model hoặc deployment, giới hạn token, giá trị mặc định và các `ChatOptions` được hỗ trợ.
-- Khả năng streaming, structured output, function calling và đầu vào đa phương thức.
-- Cách provider trả lỗi, giới hạn tốc độ, metadata và thông tin usage.
-- Yêu cầu về vùng lưu trữ dữ liệu, quyền riêng tư, mạng nội bộ và chính sách vận hành.
+- Dependencies and configuration properties for the new provider.
+- Model or deployment names, token limits, default values, and supported `ChatOptions`.
+- Streaming, structured output, function calling, and multimodal input capabilities.
+- How the provider returns errors, rate limits, metadata, and usage information.
+- Requirements around data storage regions, privacy, internal networks, and operational policies.
 
-Abstraction giúp giảm phụ thuộc vào giao thức cụ thể, nhưng không làm mọi provider có hành vi giống hệt nhau. Nếu ứng dụng phụ thuộc vào một tính năng riêng, hãy kiểm tra implementation và model đích có hỗ trợ tính năng đó hay không, rồi cô lập phần cấu hình hoặc logic đặc thù ở một ranh giới rõ ràng.
+Abstractions help reduce coupling to a specific protocol, but they do not make every provider behave identically. If an application relies on a specific feature, verify whether the target implementation and model support that feature, and isolate provider-specific configuration or logic behind a clear boundary.
 
-## 5. Những khả năng đi qua cùng ranh giới tích hợp
+## 5. Capabilities Crossing the Integration Boundary
 
-Sau khi có `ChatClient` hoặc `ChatModel`, ứng dụng có thể sử dụng các khả năng của Spring AI tùy theo provider và model:
+Once you have a `ChatClient` or `ChatModel`, the application can use Spring AI capabilities depending on the provider and model:
 
-- **Prompt template:** chèn dữ liệu nghiệp vụ vào mẫu prompt để tạo request nhất quán. Dữ liệu đưa vào template vẫn phải được kiểm tra và giới hạn.
-- **Streaming:** nhận nội dung theo từng phần để giao diện có thể hiển thị dần. Với `ChatClient`, luồng nội dung có thể được lấy qua `stream().content()`; tầng web cần chuyển tiếp luồng và xử lý hủy kết nối.
-- **Structured output:** chuyển kết quả sang DTO hoặc kiểu Java bằng cơ chế chuyển đổi đầu ra. Cần kiểm tra dữ liệu sau chuyển đổi vì nội dung do mô hình sinh không mặc nhiên hợp lệ.
-- **Đa phương thức:** gửi thêm loại dữ liệu như hình ảnh hoặc âm thanh khi API, provider và model được chọn hỗ trợ. Không phải mọi model chat đều xử lý mọi phương thức đầu vào.
+- **Prompt templates:** inject business data into prompt templates to build consistent requests. Data passed into templates must still be validated and bounded.
+- **Streaming:** receive content incrementally so the UI can display progress gradually. With `ChatClient`, the content stream can be obtained via `stream().content()`; the web layer must forward the stream and handle cancellation.
+- **Structured output:** convert results into DTOs or Java types via output conversion mechanisms. Data must be validated after conversion because model-generated content is not inherently valid.
+- **Multimodal:** send additional data types such as images or audio when supported by the API, provider, and selected model. Not all chat models handle every input modality.
 
-Các tính năng này là năng lực của cả chuỗi tích hợp. API chung có thể cung cấp cách biểu diễn thống nhất, nhưng khả năng cuối cùng vẫn phụ thuộc vào provider, model, phiên bản thư viện và cấu hình đang chạy.
+These features are capabilities of the entire integration chain. Common APIs can provide a unified representation, but final capability still depends on the provider, model, library version, and running configuration.
 
-## 6. Ranh giới trách nhiệm khi vận hành
+## 6. Operational Responsibility Boundaries
 
-Đặt Spring AI ở giữa không có nghĩa là giao toàn bộ quyết định cho thư viện. Ứng dụng cần giữ các trách nhiệm sau:
+Putting Spring AI in the middle does not mean handing all decisions over to the library. The application must retain the following responsibilities:
 
-1. **Bảo vệ dữ liệu:** chỉ gửi dữ liệu cần thiết; loại bỏ bí mật, thông tin xác thực và dữ liệu cá nhân không cần cho tác vụ. API key nên được cấp qua biến môi trường hoặc hệ thống quản lý bí mật, không ghi cứng vào mã nguồn.
-2. **Kiểm soát kết quả:** coi văn bản và structured output là dữ liệu chưa đáng tin cậy. Kiểm tra schema, quyền truy cập, quy tắc nghiệp vụ và các hành động có tác động trước khi sử dụng kết quả.
-3. **Xử lý lỗi theo nguồn:** phân biệt lỗi cấu hình hoặc xác thực, lỗi mạng, timeout, giới hạn tốc độ, lỗi từ provider và trường hợp model trả về nội dung rỗng hay không phù hợp. Chỉ retry khi thao tác có thể lặp an toàn; dùng backoff và giới hạn số lần thử.
-4. **Quan sát chi phí và chất lượng:** ghi nhận provider, model, thời gian xử lý, trạng thái, token usage nếu có và kết quả đánh giá phù hợp. Không ghi toàn bộ prompt hoặc response chứa dữ liệu nhạy cảm vào log.
-5. **Kiểm thử có kiểm soát:** kiểm thử logic nghiệp vụ bằng mock hoặc implementation giả của abstraction, sau đó chạy một số integration test có chủ đích với provider thật. Không nên yêu cầu câu trả lời văn bản phải giống từng ký tự giữa các lần chạy.
+1. **Data protection:** send only necessary data; strip secrets, credentials, and personal data not needed for the task. API keys should be supplied via environment variables or a secret management system, never hardcoded in source code.
+2. **Result control:** treat text and structured output as untrusted data. Validate schemas, access permissions, business rules, and impactful actions before using results.
+3. **Error handling by source:** distinguish configuration or authentication errors, network errors, timeouts, rate limits, provider errors, and cases where the model returns empty or inappropriate content. Only retry when an operation is safe to repeat; use backoff and limit retry attempts.
+4. **Cost and quality observability:** record provider, model, processing duration, status, token usage if available, and appropriate evaluation results. Do not log full prompts or responses containing sensitive data.
+5. **Controlled testing:** test business logic with mocks or fake implementations of abstractions, then run targeted integration tests against a real provider. Do not expect text answers to match character-for-character across runs.
 
-Đầu ra của mô hình có tính không tất định: cùng một prompt vẫn có thể cho kết quả khác nhau do tham số sinh, phiên bản model, cập nhật phía provider hoặc ngữ cảnh vận hành. Vì vậy, kiểm thử nên xác minh cấu trúc, các ràng buộc và hành vi nghiệp vụ quan trọng thay vì so sánh toàn bộ câu chữ với một chuỗi cố định.
+Model outputs are non-deterministic: the same prompt can yield different results due to generation parameters, model versions, provider-side updates, or operational context. Therefore, tests should verify structure, constraints, and key business behaviors rather than comparing full wording against a fixed string.
 
-## 7. Cách chọn điểm tích hợp cho một tác vụ
+## 7. Choosing an Integration Point for a Task
 
-Khi thiết kế một tính năng AI, hãy bắt đầu từ hợp đồng nghiệp vụ: đầu vào nào được phép, kết quả cần ở dạng gì, sai số nào chấp nhận được và tác vụ cần phản hồi đồng bộ hay streaming. Sau đó chọn provider và model dựa trên chất lượng cho tác vụ, hỗ trợ ngôn ngữ và phương thức dữ liệu, độ trễ, chi phí, giới hạn, vị trí xử lý dữ liệu và yêu cầu bảo mật.
+When designing an AI feature, start from the business contract: which inputs are permitted, what format the output needs, what error margin is acceptable, and whether the task requires synchronous responses or streaming. Then select a provider and model based on task quality, language and modality support, latency, cost, limits, data processing location, and security requirements.
 
-Trong mã ứng dụng, ưu tiên inject `ChatClient` cho luồng hội thoại thông thường. Dùng `ChatModel` trực tiếp khi cần làm việc ở mức `Prompt`, `ChatOptions` hoặc `ChatResponse` chi tiết hơn. Giữ phần chọn provider và cấu hình model ở cấu hình triển khai; giữ quy tắc nghiệp vụ, kiểm tra dữ liệu và chính sách sử dụng AI trong lớp ứng dụng.
+In application code, prefer injecting `ChatClient` for standard conversational flows. Use `ChatModel` directly when you need finer-grained control over `Prompt`, `ChatOptions`, or `ChatResponse`. Keep provider selection and model configuration in deployment configuration; keep business rules, data validation, and AI usage policies in the application layer.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Trong kiến trúc trên, thành phần nào chịu trách nhiệm chuyển request chung của Spring AI sang giao thức riêng của một dịch vụ AI?
-2. `ChatClient` và `ChatModel` khác nhau ở vai trò nào?
-3. Vì sao thay provider có thể giữ nguyên phần lớn service nhưng vẫn cần kiểm tra lại tính năng structured output hoặc streaming?
-4. Vì sao ứng dụng phải kiểm tra kết quả do mô hình sinh ra trước khi dùng kết quả để thực hiện nghiệp vụ?
+1. In the architecture above, which component is responsible for translating Spring AI's generic request into an AI service's specific protocol?
+2. How do `ChatClient` and `ChatModel` differ in their roles?
+3. Why might switching providers keep most services intact while still requiring a check on structured output or streaming capabilities?
+4. Why must an application validate model-generated results before using them to execute business logic?
 
-Nếu có thể giải thích được đường đi từ service Spring Boot qua `ChatClient`/`ChatModel`, provider integration, dịch vụ provider đến model và ngược lại, bạn đã nắm được vị trí cũng như trách nhiệm cốt lõi của Spring AI.
+If you can explain the path from a Spring Boot service through `ChatClient`/`ChatModel`, provider integration, and the provider service to the model and back, you have grasped the core position and responsibilities of Spring AI.

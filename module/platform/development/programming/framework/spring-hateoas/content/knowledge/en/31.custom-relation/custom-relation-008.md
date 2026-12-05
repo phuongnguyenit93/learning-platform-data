@@ -1,12 +1,12 @@
-# Tài liệu custom relation
+# Documenting Custom Relations
 
-Một API xử lý đơn hàng có thể cung cấp liên kết để phê duyệt đơn, yêu cầu hoàn tiền hoặc mở hồ sơ kiểm tra. Những quan hệ này mang ý nghĩa riêng của nghiệp vụ nên không phải lúc nào cũng có relation chuẩn trong IANA Link Relations Registry. Khi đó, API cần định nghĩa custom link relation và tài liệu hóa ý nghĩa của nó để client biết link context liên hệ với target như thế nào.
+An order-processing API may expose links to approve an order, request a refund, or open a review case. These relationships carry domain-specific business meaning, so standard relations do not always exist for them in the IANA Link Relations Registry. In such cases, the API needs to define custom link relations and document their meaning so clients know how the link context relates to the target.
 
-Một custom relation tốt có định danh ổn định, mô tả rõ hướng context–target, điều kiện xuất hiện và cách sử dụng target. Spring HATEOAS biểu diễn relation bằng `LinkRelation`; với HAL, ứng dụng có thể dùng CURIE để rút gọn extension relation URI trong `_links`. Tài liệu relation là hợp đồng ngữ nghĩa cho client và đội phát triển, không chỉ là ghi chú trong code.
+A good custom relation has a stable identifier, clearly describes the context–target direction, states its appearance conditions, and explains how to use the target. Spring HATEOAS represents relations with `LinkRelation`; for HAL, applications can use CURIEs to shorten extension relation URIs in `_links`. Relation documentation is a semantic contract for clients and development teams, not merely comments in code.
 
-## Custom relation là gì?
+## What Is a Custom Relation?
 
-Link relation mô tả mối quan hệ giữa resource đang chứa link (*context*) và resource mà link trỏ đến (*target*). Ví dụ, representation của đơn hàng có thể chứa link `approve` đến endpoint phê duyệt đơn hàng.
+A link relation describes the relationship between the resource containing the link (*context*) and the resource the link points to (*target*). For example, an order representation may contain an `approve` link pointing to the order approval endpoint.
 
 ```text
 Order resource (context)
@@ -16,33 +16,33 @@ Order resource (context)
 Approval endpoint (target)
 ```
 
-Custom relation là relation do ứng dụng hoặc tổ chức định nghĩa để diễn đạt ngữ nghĩa chưa được một relation chuẩn đáp ứng. Ví dụ:
+A custom relation is a relation defined by an application or organization to express semantics not satisfied by a standard relation. Examples:
 
-- `approve`: target cho phép bắt đầu quy trình phê duyệt đơn hàng.
-- `request-refund`: target dùng để yêu cầu hoàn tiền.
-- `risk-assessment`: target cung cấp kết quả đánh giá rủi ro cho hồ sơ hiện tại.
-- `shipment-label`: target cung cấp nhãn vận chuyển gắn với lô hàng.
+- `approve`: the target allows initiating the order approval workflow.
+- `request-refund`: the target is used to request a refund.
+- `risk-assessment`: the target provides the risk assessment result for the current case.
+- `shipment-label`: the target provides the shipping label attached to a shipment.
 
-Relation không phải URI của target. Relation trả lời câu hỏi “target có ý nghĩa gì đối với context?”; `href` mới là URI để client điều hướng đến target.
+A relation is not the target's URI. A relation answers the question "what does the target mean relative to the context?"; `href` is the URI for clients to navigate to the target.
 
-## Khi nào cần custom relation?
+## When Are Custom Relations Needed?
 
-Trước khi tạo relation riêng, hãy tìm trong IANA registry xem relation chuẩn có diễn đạt đúng ngữ nghĩa hay không. Nếu đã có relation phù hợp, nên tái sử dụng relation chuẩn để client có thể hiểu mà không cần một định nghĩa riêng của ứng dụng.
+Before creating a custom relation, search the IANA registry to see if a standard relation already expresses the right semantics. If a suitable relation exists, reuse the standard relation so clients can understand it without an application-specific definition.
 
-Custom relation phù hợp khi:
+Custom relations are appropriate when:
 
-- Quan hệ mang ý nghĩa nghiệp vụ đặc thù của sản phẩm hoặc tổ chức.
-- Không có IANA relation nào diễn đạt chính xác quan hệ context–target.
-- Client cần phân biệt target này với các resource liên quan khác.
-- API muốn công bố một capability hoặc quan hệ chuyên biệt qua hypermedia.
+- The relationship carries business meaning specific to a product or organization.
+- No IANA relation accurately expresses the context–target relationship.
+- Clients need to distinguish this target from other related resources.
+- The API wants to advertise a specialized capability or relationship via hypermedia.
 
-Không tạo custom relation chỉ để đổi tên một relation chuẩn. Ví dụ, nếu target thật sự là tài liệu trợ giúp của context, dùng `help`; nếu target là collection chứa resource hiện tại, cân nhắc `collection`. Relation riêng chỉ nên xuất hiện khi có ý nghĩa riêng cần được duy trì.
+Do not create a custom relation merely to rename a standard relation. For example, if the target is truly help documentation for the context, use `help`; if the target is the collection containing the current resource, consider `collection`. Custom relations should appear only when distinct semantics need to be maintained.
 
-## Chọn định danh cho custom relation
+## Choosing an Identifier for a Custom Relation
 
-RFC 8288 phân biệt registered relation type và extension relation type. Registered relation dùng token đã đăng ký trong IANA. Extension relation dùng URI xác định duy nhất ngữ nghĩa của relation.
+RFC 8288 distinguishes registered relation types from extension relation types. Registered relations use tokens registered with IANA. Extension relations use URIs that uniquely identify the relation's semantics.
 
-Ví dụ extension relation URI:
+Example extension relation URIs:
 
 ```text
 https://api.example.com/rels/approve
@@ -50,75 +50,75 @@ https://api.example.com/rels/request-refund
 https://api.example.com/rels/risk-assessment
 ```
 
-Nên dùng URI thuộc quyền kiểm soát của tổ chức định nghĩa relation. Dùng URI chữ thường và giữ nguyên định danh trong suốt vòng đời relation. URI có thể trỏ đến trang tài liệu giải thích semantics, nhưng client không nên tự động truy cập URI relation mỗi khi gặp link; URI này là định danh ngữ nghĩa, không phải endpoint nghiệp vụ.
+Use a URI controlled by the organization defining the relation. Use lowercase URIs and keep the identifier stable throughout the relation's lifecycle. The URI can point to a documentation page explaining the semantics, though clients should not automatically fetch the relation URI every time they encounter a link; this URI is a semantic identifier, not a business endpoint.
 
-Không dùng URL target thay cho relation URI. Ví dụ:
+Do not use the target URL in place of the relation URI. Example:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Relation URI | `https://api.example.com/rels/approve` | Định danh ý nghĩa “đây là thao tác phê duyệt của đơn hàng”. |
-| Target URI | `/api/orders/ord-1042/approval` | Endpoint mà client có thể điều hướng đến. |
+| Relation URI | `https://api.example.com/rels/approve` | Identifies the meaning "this is the approval operation for the order". |
+| Target URI | `/api/orders/ord-1042/approval` | The endpoint the client can navigate to. |
 
-Hai URI có vòng đời khác nhau. Target URI có thể thay đổi theo từng đơn hàng hoặc phiên bản route; relation URI nên ổn định để client tiếp tục nhận diện cùng một ngữ nghĩa.
+The two URIs have different lifecycles. The target URI may vary per order or route version; the relation URI should stay stable so clients continue recognizing the same semantics.
 
-### Token ngắn và extension URI
+### Short Tokens and Extension URIs
 
-Một số định dạng hoặc API nội bộ chấp nhận relation token ngắn như `approve`. Cách này dễ đọc nhưng có nguy cơ trùng tên và không tự cung cấp định danh toàn cục. Theo mô hình extension relation của RFC 8288, relation riêng nên được định danh bằng URI.
+Some internal formats or APIs accept short relation tokens like `approve`. This is easy to read, but risks name collisions and does not provide a globally unique identifier on its own. Following the RFC 8288 extension relation model, custom relations should be identified by URIs.
 
-Với HAL, CURIE cho phép biểu diễn URI relation dài bằng một tên rút gọn như `acme:approve`. CURIE là dạng viết gọn có thể mở rộng về URI đầy đủ; nó không tạo ra một semantics mới và không thay thế tài liệu relation.
+With HAL, CURIEs allow representing long relation URIs using a shortened name such as `acme:approve`. A CURIE is a compact form that expands back to the full URI; it does not create new semantics and does not replace relation documentation.
 
-## Tài liệu hóa semantics của relation
+## Documenting Relation Semantics
 
-Mỗi custom relation cần một định nghĩa có thể được đọc độc lập với implementation. Hãy mô tả quan hệ từ context đến target, không chỉ ghi “dùng để phê duyệt”.
+Every custom relation needs a definition that can be read independently of the implementation. Describe the relationship from context to target, rather than merely writing "used to approve".
 
-Ví dụ định nghĩa relation `approve`:
+Example definition of the `approve` relation:
 
-| Mục | Định nghĩa |
+| Item | Definition |
 | --- | --- |
 | Relation URI | `https://api.example.com/rels/approve` |
-| CURIE trong HAL | `acme:approve` |
-| Context | Một resource đơn hàng. |
-| Target | Endpoint bắt đầu quy trình phê duyệt đơn hàng đó. |
-| Semantics | Target cho phép người dùng có quyền bắt đầu phê duyệt đơn hàng nếu trạng thái hiện tại hỗ trợ. |
-| Điều kiện xuất hiện | Đơn hàng ở trạng thái `PENDING_APPROVAL` và người dùng có quyền phê duyệt. |
-| HTTP method | `POST` theo hợp đồng endpoint ví dụ. |
-| Request media type | `application/json` nếu target cần body; có thể không cần body nếu endpoint được thiết kế như action resource. |
-| Kết quả | Trả representation của trạng thái phê duyệt hoặc resource tác vụ. |
-| Lỗi quan trọng | `403` khi không đủ quyền, `409` khi trạng thái không còn cho phép phê duyệt. |
+| CURIE in HAL | `acme:approve` |
+| Context | An order resource. |
+| Target | Endpoint that starts the approval workflow for that order. |
+| Semantics | The target allows an authorized user to initiate order approval if the current state supports it. |
+| Appearance condition | The order is in `PENDING_APPROVAL` status and the user has approval permission. |
+| HTTP method | `POST` per the example endpoint contract. |
+| Request media type | `application/json` if the target requires a body; may omit a body if the endpoint is designed as an action resource. |
+| Result | Returns a representation of the approval status or task resource. |
+| Key errors | `403` when lacking permission, `409` when state no longer permits approval. |
 
-Đây là ví dụ hợp đồng của ứng dụng. Nếu API thực tế dùng method, body hoặc status code khác, tài liệu phải phản ánh đúng endpoint đang được công bố.
+This is an example application contract. If the actual API uses a different method, body, or status code, the documentation must accurately reflect the published endpoint.
 
-Một trang relation nên trả lời ít nhất các câu hỏi sau:
+A relation page should answer at least the following questions:
 
-1. Relation định danh điều gì?
-2. Context nào có thể chứa relation này?
-3. Target đại diện cho resource hoặc capability nào?
-4. Quan hệ có hướng như thế nào từ context đến target?
-5. Một context có thể có một hay nhiều link cùng relation?
-6. Điều kiện nào khiến link xuất hiện hoặc biến mất?
-7. Target hỗ trợ method và media type nào?
-8. Client cần quyền gì và có thể nhận những lỗi nào?
-9. Semantics có ổn định qua các phiên bản API không?
+1. What does the relation identify?
+2. Which contexts can contain this relation?
+3. Which resource or capability does the target represent?
+4. What is the direction of the relationship from context to target?
+5. Can a context contain one or multiple links with the same relation?
+6. Which conditions cause the link to appear or disappear?
+7. Which methods and media types does the target support?
+8. What permissions does the client need and what errors can it receive?
+9. Are the semantics stable across API versions?
 
-Không suy ra thêm ý nghĩa chỉ từ việc relation xuất hiện hoặc có nhiều link cùng relation. Nếu một relation được phép xuất hiện nhiều lần, tài liệu cần nói rõ các target khác nhau như thế nào.
+Do not infer additional meaning solely from the fact that a relation appears or has multiple links with the same relation. If a relation is allowed to appear multiple times, the documentation must clarify how the targets differ.
 
-## Viết định nghĩa relation theo context và target
+## Writing Relation Definitions by Context and Target
 
-Định nghĩa nên dùng câu chủ động và xác định rõ hai đầu liên kết.
+Definitions should use active voice and clearly identify both ends of the link.
 
-Ví dụ chưa đủ rõ:
+Unclear example:
 
-> `approve`: link để phê duyệt.
+> `approve`: link to approve.
 
-Ví dụ rõ hơn:
+Clearer example:
 
-> Từ một đơn hàng đang chờ phê duyệt, relation `approve` trỏ đến endpoint cho phép người dùng có quyền bắt đầu quy trình phê duyệt đơn hàng đó. Link chỉ được công bố khi trạng thái đơn hàng cho phép thao tác. Client gửi POST đến target; server kiểm tra lại quyền và trạng thái tại thời điểm xử lý.
+> From an order pending approval, the `approve` relation points to the endpoint that allows an authorized user to initiate the approval workflow for that order. The link is published only when the order's state allows the operation. The client sends POST to the target; the server re-verifies permissions and state at processing time.
 
-Định nghĩa thứ hai giúp client hiểu context, target, điều kiện và giới hạn của thao tác. Nó cũng tránh hiểu nhầm link là một lệnh đã được thực thi.
+The second definition helps clients understand the context, target, conditions, and limits of the operation. It also prevents misinterpreting the link as an already-executed command.
 
-## Tạo custom relation trong Spring HATEOAS
+## Creating Custom Relations in Spring HATEOAS
 
-Spring HATEOAS cung cấp `LinkRelation` để biểu diễn relation chuẩn và custom. `LinkRelation.of(String)` tạo relation từ một chuỗi. Với custom relation tuân theo extension relation URI, dùng URI đầy đủ:
+Spring HATEOAS provides `LinkRelation` to represent both standard and custom relations. `LinkRelation.of(String)` creates a relation from a string. For custom relations following extension relation URIs, use the full URI:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -133,9 +133,9 @@ final class OrderRelations {
 }
 ```
 
-Tách relation thành hằng giúp tránh lặp chuỗi và giảm nguy cơ sai chính tả. Tên hằng Java là chi tiết implementation; giá trị URI mới là định danh được công bố trong hợp đồng.
+Extracting relations into constants prevents string duplication and reduces typo risk. The Java constant name is an implementation detail; the URI value is the identifier published in the contract.
 
-Thêm link vào representation:
+Adding a link to a representation:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -150,7 +150,7 @@ if (order.canBeApproved() && authorization.canApprove(order)) {
 }
 ```
 
-Ví dụ dùng URI tương đối để minh họa. Trong ứng dụng Spring MVC, nên tạo target từ controller mapping bằng `WebMvcLinkBuilder` để tránh hard-code path:
+This example uses a relative URI for illustration. In a Spring MVC application, derive the target from the controller mapping using `WebMvcLinkBuilder` to avoid hardcoding paths:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -161,13 +161,13 @@ model.add(linkTo(methodOn(OrderApprovalController.class)
     .withRel(OrderRelations.APPROVE));
 ```
 
-`methodOn(...)` ghi nhận mapping controller và tham số để xây URI. Nó không gọi method controller và không thực hiện thao tác phê duyệt. Điều kiện `canBeApproved()` và `authorization.canApprove(...)` chỉ minh họa chính sách công bố link; endpoint vẫn phải kiểm tra lại quyền và trạng thái khi nhận request.
+`methodOn(...)` records the controller mapping and arguments to build the URI. It does not invoke the controller method or perform the approval action. The `canBeApproved()` and `authorization.canApprove(...)` conditions only illustrate the link publishing policy; the endpoint must still re-verify permissions and state upon receiving a request.
 
-## Dùng CURIE để rút gọn relation URI trong HAL
+## Using CURIEs to Shorten Relation URIs in HAL
 
-Nếu mọi custom relation đều được serialize bằng URI dài, HAL representation có thể khó đọc. CURIE cho phép định nghĩa một prefix và URI template để biểu diễn extension relation ngắn gọn.
+If every custom relation were serialized as a long URI, HAL representations could become hard to read. CURIEs allow defining a prefix and URI template to represent extension relations concisely.
 
-Ví dụ cấu hình một `CurieProvider`:
+Example configuring a `CurieProvider`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -191,9 +191,9 @@ class HypermediaConfiguration {
 }
 ```
 
-Prefix `acme` đại diện cho URI template `https://api.example.com/rels/{rel}`. Khi serializer HAL áp dụng CURIE provider, relation URI `https://api.example.com/rels/approve` có thể được biểu diễn bằng `acme:approve`.
+The `acme` prefix represents the URI template `https://api.example.com/rels/{rel}`. When the HAL serializer applies the CURIE provider, the relation URI `https://api.example.com/rels/approve` can be represented as `acme:approve`.
 
-Ví dụ HAL sau khi serialize:
+Example HAL after serialization:
 
 ```json
 {
@@ -215,25 +215,25 @@ Ví dụ HAL sau khi serialize:
 }
 ```
 
-Client mở rộng `acme:approve` theo CURIE khai báo trong `curies` để nhận diện relation URI đầy đủ. CURIE chỉ là cách biểu diễn ngắn gọn trong HAL; trong code, relation vẫn nên được tạo bằng URI đầy đủ.
+Clients expand `acme:approve` using the CURIE declared in `curies` to identify the full relation URI. A CURIE is only a compact representation in HAL; in code, relations should still be created with full URIs.
 
-Spring HATEOAS `DefaultCurieProvider` hỗ trợ một URI template và prefix; ứng dụng có thể cung cấp một bean `CurieProvider`. Theo API hiện hành, chỉ nên cấu hình một CurieProvider trong application scope. Nếu dùng nhiều namespace, cấu hình map CURIE phù hợp và kiểm thử serializer.
+Spring HATEOAS `DefaultCurieProvider` supports a URI template and prefix; the application can provide a `CurieProvider` bean. Under the current API, only one `CurieProvider` should be configured per application scope. If using multiple namespaces, configure an appropriate CURIE map and test the serializer.
 
-CURIE là tính năng của HAL. Không giả định mọi media type khác như HAL-FORMS hoặc JSON tùy chỉnh sẽ serialize relation theo cùng dạng prefix.
+CURIEs are a HAL feature. Do not assume other media types such as HAL-FORMS or custom JSON will serialize relations using the same prefix format.
 
-## Phân biệt custom link relation với @Relation
+## Distinguishing Custom Link Relations from @Relation
 
-Spring HATEOAS có nhiều abstraction mang tên relation nhưng phục vụ các mục đích khác nhau.
+Spring HATEOAS has several abstractions with "relation" in their names that serve different purposes.
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| `LinkRelation` | Đại diện relation của một link bất kỳ, gồm IANA hoặc custom. | `https://api.example.com/rels/approve` |
-| `IanaLinkRelations` | Hằng cho relation đã đăng ký trong IANA. | `IanaLinkRelations.SELF`, `IanaLinkRelations.NEXT`. |
-| `CurieProvider` | Rút gọn extension relation URI khi serialize HAL. | `acme:approve`. |
-| `@Relation` | Định nghĩa relation cho item và collection khi biểu diễn embedded resource. | `itemRelation = "order"`, `collectionRelation = "orders"`. |
-| `LinkRelationProvider` | Xác định item/collection relation dựa trên kiểu resource. | Từ `OrderView` suy ra relation item/collection. |
+| `LinkRelation` | Represents the relation of any link, whether IANA or custom. | `https://api.example.com/rels/approve` |
+| `IanaLinkRelations` | Constants for relations registered in IANA. | `IanaLinkRelations.SELF`, `IanaLinkRelations.NEXT`. |
+| `CurieProvider` | Shortens extension relation URIs when serializing HAL. | `acme:approve`. |
+| `@Relation` | Defines item and collection relations when representing embedded resources. | `itemRelation = "order"`, `collectionRelation = "orders"`. |
+| `LinkRelationProvider` | Determines item/collection relations based on resource type. | Derives item/collection relations from `OrderView`. |
 
-Ví dụ `@Relation`:
+Example of `@Relation`:
 
 ```java
 import java.util.UUID;
@@ -245,86 +245,86 @@ public record OrderView(UUID id, String status) {
 }
 ```
 
-Annotation này giúp serializer đặt item trong `_embedded.orders`. Nó không định nghĩa action relation `approve` và không thay thế `LinkRelation` khi thêm custom link vào `_links`.
+This annotation helps the serializer place items inside `_embedded.orders`. It does not define the `approve` action relation and does not replace `LinkRelation` when adding custom links to `_links`.
 
-Tương tự, custom `LinkRelationProvider` được dùng khi cần tùy biến cách framework xác định relation theo loại resource. Không cần triển khai provider chỉ để thêm một link custom vào một representation; dùng `LinkRelation` và `Link` là đủ.
+Similarly, a custom `LinkRelationProvider` is used when customizing how the framework determines relations by resource type. There is no need to implement a provider just to add a custom link to a representation; using `LinkRelation` and `Link` is sufficient.
 
-## Tài liệu relation nên được tổ chức thế nào?
+## How Should Relation Documentation Be Organized?
 
-Có thể duy trì một danh mục relation trong tài liệu API. Mỗi relation có một trang hoặc một mục riêng, được tham chiếu từ tài liệu tổng quan hypermedia.
+You can maintain a relation catalog in the API documentation. Each relation has a dedicated page or section referenced from the hypermedia overview documentation.
 
-Một bảng danh mục có thể gồm:
+A catalog table can include:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Relation URI | Định danh đầy đủ và ổn định. |
-| CURIE | Tên rút gọn nếu API dùng HAL CURIE. |
-| Tên dễ đọc | Tên nghiệp vụ để người phát triển trao đổi. |
-| Context type | Loại representation có thể phát relation. |
-| Target meaning | Resource hoặc capability mà target đại diện. |
-| Availability | Trạng thái/quyền cần có để link xuất hiện. |
-| Method/media type | Cách tương tác với target. |
-| Response/error | Kết quả và lỗi client cần xử lý. |
-| Version/deprecation | Trạng thái hỗ trợ và kế hoạch ngừng dùng. |
+| Relation URI | Full, stable identifier. |
+| CURIE | Shortened name if the API uses HAL CURIEs. |
+| Readable name | Business name for developer communication. |
+| Context type | Representation type that may emit the relation. |
+| Target meaning | Resource or capability the target represents. |
+| Availability | Required state/permissions for the link to appear. |
+| Method/media type | How to interact with the target. |
+| Response/error | Outcomes and errors the client must handle. |
+| Version/deprecation | Support status and retirement plan. |
 
-Ví dụ danh mục:
+Example catalog:
 
-| Relation | Context | Target | Điều kiện |
+| Relation | Context | Target | Condition |
 | --- | --- | --- | --- |
-| `acme:approve` | Đơn hàng | Endpoint bắt đầu phê duyệt | Đơn đang chờ phê duyệt và user có quyền. |
-| `acme:request-refund` | Đơn hàng đã thanh toán | Endpoint tạo yêu cầu hoàn tiền | Đơn đủ điều kiện hoàn tiền. |
-| `acme:risk-assessment` | Hồ sơ giao dịch | Resource kết quả đánh giá rủi ro | Đánh giá đã được tạo và user được phép xem. |
+| `acme:approve` | Order | Endpoint starting approval | Order is pending approval and user has permission. |
+| `acme:request-refund` | Paid order | Endpoint creating a refund request | Order is eligible for refund. |
+| `acme:risk-assessment` | Transaction case | Risk assessment result resource | Assessment has been generated and user is allowed to view it. |
 
-Không để định nghĩa relation chỉ tồn tại trong comment của assembler. Client và các nhóm tích hợp cần một nguồn tài liệu ổn định, có thể tra cứu độc lập.
+Do not let relation definitions live only in assembler comments. Clients and integration teams need a stable documentation source that can be consulted independently.
 
-## Versioning và tiến hóa semantics
+## Versioning and Semantic Evolution
 
-Relation URI nên ổn định lâu dài. Việc thay đổi route target không nhất thiết cần đổi relation URI vì relation mô tả ngữ nghĩa, không mô tả vị trí endpoint.
+Relation URIs should remain stable long-term. Changing a target route does not necessarily require changing the relation URI because the relation describes semantics, not the endpoint location.
 
-Nếu chỉ thay đổi cách triển khai target nhưng semantics không đổi, giữ relation URI và cập nhật tài liệu tương tác nếu cần. Nếu semantics thay đổi không tương thích, ví dụ `approve` trước đây bắt đầu một bước phê duyệt nhưng nay lại tự động chấp thuận đơn, hãy tạo relation URI mới thay vì âm thầm đổi ý nghĩa cũ.
+If only the target's implementation changes while semantics stay the same, keep the relation URI and update interaction documentation if needed. If semantics change incompatibly—for instance, if `approve` previously initiated an approval step but now immediately finalizes order acceptance—create a new relation URI rather than silently changing the old meaning.
 
-Khi deprecate relation:
+When deprecating a relation:
 
-1. Đánh dấu relation cũ deprecated trong danh mục.
-2. Công bố relation mới và cách chuyển đổi.
-3. Có thể công bố đồng thời link cũ và mới trong giai đoạn chuyển tiếp nếu semantics cho phép.
-4. Theo dõi client usage và thông báo thời điểm ngừng cung cấp.
-5. Chỉ gỡ relation cũ theo chính sách versioning đã công bố.
+1. Mark the old relation as deprecated in the catalog.
+2. Publish the new relation and migration guidance.
+3. Optionally publish both the old and new links during a transition period if semantics permit.
+4. Monitor client usage and announce the sunset date.
+5. Remove the old relation only according to the published versioning policy.
 
-Không tái sử dụng một relation URI đã ngừng dùng cho ý nghĩa khác. Một URI relation phải tiếp tục nhận diện cùng một semantics.
+Do not reuse a retired relation URI for a different meaning. A relation URI must continue identifying the same semantics.
 
-## Tài liệu relation và tài liệu API endpoint
+## Relation Documentation vs. API Endpoint Documentation
 
-Trang relation mô tả ngữ nghĩa liên kết; tài liệu endpoint mô tả chi tiết HTTP operation. Hai phần liên quan nhưng không thay thế nhau.
+A relation page describes link semantics; endpoint documentation describes HTTP operation details. The two are related, but do not replace each other.
 
-| Tài liệu relation | Tài liệu endpoint |
+| Relation Documentation | Endpoint Documentation |
 | --- | --- |
-| Context và target có quan hệ gì? | Route cụ thể là gì? |
-| Khi nào relation xuất hiện? | Request cần path/query/header/body nào? |
-| Target đại diện cho capability/resource nào? | Method, media type và schema cụ thể là gì? |
-| Semantics của relation có ổn định không? | Status code, response schema và lỗi nào được trả? |
+| How are context and target related? | What is the exact route? |
+| When does the relation appear? | What path/query/headers/body does the request need? |
+| What capability/resource does the target represent? | What are the specific method, media type, and schema? |
+| Are the relation semantics stable? | What status codes, response schemas, and errors are returned? |
 
-OpenAPI có thể mô tả endpoint và schema request/response. Tuy nhiên, nó không thay thế việc công bố link relation trong representation runtime. Ngược lại, link relation không nhất thiết chứa đầy đủ schema và mọi quy tắc validation của endpoint. Dùng cả hai để hỗ trợ client tĩnh lẫn client hypermedia.
+OpenAPI can describe endpoints and request/response schemas. However, it does not replace advertising link relations in runtime representations. Conversely, a link relation does not have to contain full schemas and every endpoint validation rule. Use both to support both static and hypermedia clients.
 
-## Bảo mật khi công bố custom relation
+## Security When Publishing Custom Relations
 
-Custom relation có thể mô tả capability nhạy cảm như phê duyệt, hoàn tiền hoặc khóa tài khoản. Việc link xuất hiện có thể tiết lộ resource đang ở trạng thái nào hoặc người dùng có quyền gì.
+Custom relations can describe sensitive capabilities such as approval, refunds, or locking accounts. The mere appearance of a link can reveal what state a resource is in or what permissions a user holds.
 
-Trước khi công bố link, hãy kiểm tra:
+Before publishing a link, verify:
 
-- User hiện tại có quyền nhìn thấy capability hay không.
-- Trạng thái resource có cho phép target được sử dụng không.
-- Target có nằm trong tenant và phạm vi dữ liệu đúng không.
-- Link có tiết lộ thông tin nhạy cảm qua URI hoặc query string không.
-- Cache có thể trả link của user/tenant này cho user/tenant khác không.
+- Whether the current user has permission to see the capability.
+- Whether the resource state allows the target to be used.
+- Whether the target is within the right tenant and data scope.
+- Whether the link leaks sensitive information via its URI or query string.
+- Whether caching could serve one user/tenant's links to another user/tenant.
 
-Việc không công bố link không thay thế authorization ở endpoint. Client có thể tự tạo request đến target URI hoặc dùng một response cũ. Endpoint luôn phải xác thực, phân quyền và kiểm tra trạng thái khi nhận request.
+Omitting a link does not replace endpoint authorization. Clients can craft requests directly to the target URI or replay an older response. Endpoints must always authenticate, authorize, and validate state when receiving requests.
 
-## Kiểm thử custom relation
+## Testing Custom Relations
 
-Kiểm thử nên xác nhận cả relation trong model Java và cách relation được serialize trong media type mà API công bố.
+Tests should verify both the relation in the Java model and how the relation is serialized in the API's published media type.
 
-### Unit test relation
+### Unit Testing a Relation
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -342,9 +342,9 @@ assertThat(model.getRequiredLink(approve).getHref())
     .endsWith("/api/orders/ord-1042/approval");
 ```
 
-Test này xác nhận relation và target URI trong representation model. Cần có test riêng cho trường hợp đơn hàng không đủ điều kiện để bảo đảm link không xuất hiện.
+This test verifies the relation and target URI in the representation model. Include a separate test for cases where the order does not meet the conditions to ensure the link does not appear.
 
-### Kiểm tra HAL với CURIE
+### Testing HAL with CURIEs
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -361,48 +361,48 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .exists());
 ```
 
-Test này giả định `DefaultCurieProvider` đã được đăng ký và đơn hàng đủ điều kiện phê duyệt. Nếu ứng dụng không dùng CURIE, kiểm tra key relation theo cách serialize extension URI của cấu hình HAL thực tế.
+This test assumes `DefaultCurieProvider` is registered and the order is eligible for approval. If the application does not use CURIEs, verify the relation key according to how the actual HAL configuration serializes extension URIs.
 
-### Kiểm tra semantics và quyền
+### Testing Semantics and Permissions
 
-Nên kiểm tra:
+Check the following:
 
-- Relation URI/CURIE đúng với danh mục đã công bố.
-- Target URI trỏ đến đúng resource hoặc capability.
-- Link chỉ xuất hiện khi điều kiện nghiệp vụ và quyền được đáp ứng.
-- Endpoint target từ chối request trực tiếp khi user không đủ quyền.
-- Nhiều link cùng relation được xử lý theo cardinality đã tài liệu hóa.
-- Relation mới và cũ cùng tồn tại đúng trong giai đoạn deprecation nếu có.
-- HAL response có CURIE declaration và relation key nhất quán.
+- Relation URIs/CURIEs match the published catalog.
+- Target URIs point to the right resource or capability.
+- Links appear only when business conditions and permissions are satisfied.
+- Target endpoints reject direct requests when the user lacks permission.
+- Multiple links sharing a relation are handled according to documented cardinality.
+- New and old relations coexist properly during deprecation periods, if applicable.
+- HAL responses have consistent CURIE declarations and relation keys.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| Dùng chuỗi token riêng không có namespace | Dễ trùng tên và khó dùng giữa nhiều API. | Dùng extension relation URI và CURIE khi cần rút gọn trong HAL. |
-| Dùng target URI làm relation | Client nhầm định danh ngữ nghĩa với endpoint cụ thể. | Tách relation URI và `href` target. |
-| Chỉ ghi tên relation mà không định nghĩa context/target | Client không biết quan hệ được hiểu theo hướng nào. | Mô tả semantics từ context đến target. |
-| Tài liệu hóa relation như một lệnh đã thực thi | Client có thể hiểu link là kết quả thay vì capability. | Nêu rõ link chỉ công bố target; request mới thực hiện thao tác. |
-| Đổi semantics nhưng giữ relation URI | Client cũ hiểu sai hành vi. | Tạo relation URI mới khi thay đổi không tương thích. |
-| Nhầm `@Relation` với custom link relation | Embedded relation và action relation bị cấu hình sai. | Dùng `@Relation` cho item/collection embedding; `LinkRelation` cho link. |
-| Coi CURIE là một relation mới | Client không mở rộng được relation về URI chuẩn. | Khai báo CURIE và giữ URI đầy đủ làm định danh. |
-| Dùng relation để thay thế tài liệu endpoint | Client thiếu method, schema và lỗi cụ thể. | Liên kết tài liệu relation với OpenAPI/endpoint docs. |
-| Chỉ ẩn link để bảo mật | Client vẫn có thể gọi target trực tiếp. | Authorization độc lập ở endpoint. |
+| Using un-namespaced custom token strings | Easy name collisions and hard to share across APIs. | Use extension relation URIs and CURIEs when shortening in HAL. |
+| Using the target URI as the relation | Clients confuse semantic identifiers with concrete endpoints. | Separate the relation URI from the target `href`. |
+| Listing only the relation name without defining context/target | Clients do not know which direction the relationship goes. | Describe semantics from context to target. |
+| Documenting a relation as an already-executed command | Clients may treat the link as a result rather than a capability. | Clarify that the link only advertises the target; the request performs the action. |
+| Changing semantics while keeping the relation URI | Existing clients misinterpret behavior. | Create a new relation URI for incompatible changes. |
+| Confusing `@Relation` with custom link relations | Embedded relations and action relations are misconfigured. | Use `@Relation` for item/collection embedding; `LinkRelation` for links. |
+| Treating a CURIE as a new relation | Clients fail to expand the relation back to its canonical URI. | Declare CURIEs and keep the full URI as the identifier. |
+| Using relations to replace endpoint documentation | Clients lack specific methods, schemas, and errors. | Link relation docs with OpenAPI/endpoint docs. |
+| Relying solely on hiding links for security | Clients can still call the target directly. | Enforce independent authorization at the endpoint. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Custom relation diễn đạt ngữ nghĩa riêng giữa link context và target.
-- Ưu tiên IANA relation nếu có relation chuẩn phù hợp; nếu không, dùng extension relation URI theo RFC 8288.
-- Relation URI và target URI là hai thành phần khác nhau, có vòng đời khác nhau.
-- Tài liệu relation cần nêu context, target, semantics, điều kiện xuất hiện, cardinality, method/media type, quyền và lỗi.
-- Dùng `LinkRelation.of(...)` để tạo custom relation trong Spring HATEOAS.
-- Dùng `CurieProvider`/`DefaultCurieProvider` để rút gọn extension relation URI khi serialize HAL.
-- CURIE là dạng viết gọn của URI relation, không phải một semantics khác.
-- `@Relation` và `LinkRelationProvider` phục vụ embedded item/collection naming; custom link relation dùng `LinkRelation`.
-- Giữ relation URI ổn định; tạo URI mới nếu semantics thay đổi không tương thích.
-- Kiểm thử relation trong model, HAL serialization, target URI, điều kiện công bố và authorization.
+- Custom relations express specialized semantics between the link context and target.
+- Prefer IANA relations when a matching standard relation exists; otherwise, use extension relation URIs per RFC 8288.
+- Relation URIs and target URIs are two distinct components with separate lifecycles.
+- Relation documentation must state context, target, semantics, appearance conditions, cardinality, method/media type, permissions, and errors.
+- Use `LinkRelation.of(...)` to create custom relations in Spring HATEOAS.
+- Use `CurieProvider`/`DefaultCurieProvider` to shorten extension relation URIs during HAL serialization.
+- A CURIE is a compact representation of a relation URI, not separate semantics.
+- `@Relation` and `LinkRelationProvider` handle embedded item/collection naming; custom link relations use `LinkRelation`.
+- Keep relation URIs stable; create a new URI if semantics change incompatibly.
+- Test relations in models, HAL serialization, target URIs, publishing conditions, and authorization.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 8288 – Web Linking, Section 2.1](https://www.rfc-editor.org/rfc/rfc8288.html#section-2.1)
 - [IANA Link Relations Registry](https://www.iana.org/assignments/link-relations/link-relations.xhtml)

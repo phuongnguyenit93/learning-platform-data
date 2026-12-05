@@ -1,29 +1,29 @@
-# Ghi lại điều kiện tái hiện tối thiểu
+# Recording Minimal Reproduction Conditions
 
-Trong chương **Test failure** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, một báo cáo lỗi chỉ ghi “`Scenario` timeout” hoặc “`ApplicationContext` không khởi động” chưa đủ để người khác sửa và ngăn hồi quy. Cần lưu **điều kiện nhỏ nhất khiến cùng một failure xuất hiện một cách kiểm chứng được**: mã nguồn/phiên bản, test nằm ở module nào, bootstrap mode, stimulus, dữ liệu, transaction, cấu hình và bằng chứng *expected/actual*.
+In the **Test failure** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module, a bug report stating only "`Scenario` timeout" or "`ApplicationContext` failed to start" is not enough for someone else to fix it and prevent regressions. You must record the **smallest set of conditions that reliably produces the same verifiable failure**: source code/versions, which module the test sits in, bootstrap mode, stimulus, data, transactions, configuration, and *expected/actual* evidence.
 
-Đây không phải yêu cầu tạo một bản sao thu nhỏ của toàn bộ ứng dụng production. Mục tiêu là **giữ nguyên cơ chế gây lỗi, bỏ những điều kiện không liên quan**, và tạo được phép đối chứng: điều kiện gây lỗi thì test đỏ; chỉ thay yếu tố nghi vấn thì test có kết quả khác đúng như dự đoán.
+This is not a demand to clone the entire production application in miniature. The goal is **preserving the failure-causing mechanism while stripping away unrelated conditions**, and creating a controlled comparison: under the failing condition, the test is red; changing only the suspected factor yields the predicted different outcome.
 
-Kết thúc bài, người học có thể viết một *minimal reproducible example* (MRE) cho lỗi Spring Modulith, xây dựng Java/JUnit test có thể tái hiện và một test đối chứng, ghi thông tin môi trường có chọn lọc, chứng minh tính lặp lại của lỗi, bảo vệ module boundary bằng `ApplicationModules.verify()` và đưa test hồi quy vào CI.
+By the end of this lesson, you will be able to write a *minimal reproducible example* (MRE) for a Spring Modulith failure, build a reproducible Java/JUnit test and a control test, record selective environment facts, prove failure repeatability, protect module boundaries with `ApplicationModules.verify()`, and turn regression tests into CI checks.
 
-## 1. Hợp đồng của một bản tái hiện tối thiểu
+## 1. The Contract of a Minimal Reproduction
 
-Một bản tái hiện tối thiểu phải trả lời **sáu câu hỏi**, không chỉ mô tả triệu chứng:
+A minimal reproduction must answer **six questions**, not merely describe symptoms:
 
-| Câu hỏi | Nội dung phải ghi | Ví dụ Spring Modulith |
+| Question | What must be recorded | Spring Modulith example |
 | --- | --- | --- |
-| **Đang kiểm chứng điều gì?** | Hợp đồng nghiệp vụ hoặc quy tắc kiến trúc | “Khi `OrderSubmitted` được phát và `billing` listener hoạt động, một `InvoiceCreated` cùng `orderId` được publish” |
-| **Stimulus nào gây lỗi?** | Method, input, transaction, số lần gọi, thứ tự | `orders.submit(orderId)` một lần |
-| **Test được khởi động thế nào?** | Test class/package, `@ApplicationModuleTest` mode, profiles, property | `com.example.shop.orders`, `STANDALONE` |
-| **Môi trường và state nào thiết yếu?** | JDK/Boot/Modulith, DB nếu dùng, fixture, clock, executor | Không DB; không async; event có UUID |
-| **Expected vs actual là gì?** | Số/kiểu event, exception, trạng thái, assertion fail | Expected `InvoiceCreated`; actual không thấy trước timeout |
-| **Làm sao tái hiện và đối chứng?** | Một lệnh test cụ thể, điều kiện pass/fail, thay đổi duy nhất | Đặt test consumer ở `billing` sẽ thấy listener |
+| **What is being verified?** | Business contract or architectural rule | "When `OrderSubmitted` is emitted and `billing` listener is active, an `InvoiceCreated` with the same `orderId` is published" |
+| **Which stimulus triggers the failure?** | Method, inputs, transaction, call count, order | `orders.submit(orderId)` once |
+| **How is the test bootstrapped?** | Test class/package, `@ApplicationModuleTest` mode, profiles, properties | `com.example.shop.orders`, `STANDALONE` |
+| **Which environment and state are essential?** | JDK/Boot/Modulith, DB if used, fixtures, clock, executor | No DB; no async; event carries UUID |
+| **What is Expected vs. Actual?** | Event count/type, exception, state, failed assertion | Expected `InvoiceCreated`; actual none seen before timeout |
+| **How to reproduce and control?** | Exact test command, pass/fail criteria, single-variable change | Placing consumer test in `billing` sees the listener |
 
-**“Tối thiểu” không có nghĩa “ít dòng nhất”.** Nếu bỏ annotation `@ApplicationModuleTest` hoặc chuyển test sang package khác làm biến mất nguyên nhân gốc, bản rút gọn đã **đổi bài toán**. Ngược lại, nếu lỗi vẫn xuất hiện khi bỏ controller, HTTP, database, broker và giao diện thì những phần ấy không thuộc điều kiện tối thiểu.
+**“Minimal” does not mean “fewest lines”.** If removing `@ApplicationModuleTest` or moving the test to another package makes the root cause disappear, your reduction **changed the problem**. Conversely, if the failure still occurs when removing controllers, HTTP, databases, brokers, and UI, those pieces do not belong in the minimal conditions.
 
-### 1.1. Đặt tên cho failure fingerprint
+### 1.1. Naming the Failure Fingerprint
 
-*Fingerprint* là tổ hợp dấu hiệu giúp biết ta đang tái hiện **cùng loại lỗi** chứ không phải tạo một lỗi khác:
+A *fingerprint* is a combination of signals ensuring you are reproducing **the same failure**, not creating a different error:
 
 ```text
 Fingerprint: SCENARIO_OUTCOME_NOT_OBSERVED
@@ -36,48 +36,48 @@ Consumer listener in context: absent
 Failure phase: Scenario waiting / timeout
 ```
 
-Đây là **mẫu dữ kiện giả định** cho ví dụ bài học, không phải log từ một lần chạy thực tế. Mỗi mục cần được xác minh khi áp dụng trong repository của bạn.
+This is a **hypothetical sample record** for the lesson's example, not output from an actual run. Each field must be verified when applied in your own repository.
 
-Nếu khi rút gọn test lại chuyển sang `Failed to load ApplicationContext` do thiếu `DataSource`, fingerprint **đã đổi**. Không được báo “đã tái hiện cùng lỗi” chỉ vì cả hai đều làm CI đỏ.
+If reducing the test shifts it to `Failed to load ApplicationContext` due to a missing `DataSource`, the fingerprint **has changed**. Never report "reproduced the same failure" merely because both turned CI red.
 
-### 1.2. Có thể ít thông tin nhưng phải đủ để thử lại
+### 1.2. Concise Yet Sufficient to Retry
 
-Một bản ghi kém:
+A poor note:
 
 ```text
-Build đỏ trên CI. Test chờ event, lâu quá. Local thỉnh thoảng xanh.
+Build red on CI. Test waiting for event, too slow. Sometimes green locally.
 ```
 
-Một bản ghi có giá trị:
+A valuable note:
 
 ```text
 Test: com.example.shop.orders.OrdersModuleReproTests#consumerOutcomeTimesOut
 Bootstrap mode: STANDALONE
-Stimulus: orders.submit(UUID mới)
-Source event: đúng 1 OrderSubmitted theo orderId
-Expected: InvoiceCreated với cùng orderId
-Actual: Scenario không quan sát được event kết quả trong thời hạn
-Control: test chuyển sang billing module, listener được nạp, outcome xuất hiện
-Root-cause hypothesis: consumer nằm ngoài orders test context
+Stimulus: orders.submit(fresh UUID)
+Source event: exactly 1 OrderSubmitted for orderId
+Expected: InvoiceCreated with same orderId
+Actual: Scenario did not observe outcome event within timeout
+Control: test moved to billing module, listener loaded, outcome appeared
+Root-cause hypothesis: consumer sits outside orders test context
 ```
 
-Thông tin về build tool và phiên bản cụ thể được bổ sung ở mục 2. Không ghi “test đỏ” thay cho kết quả quan sát được.
+Build tool details and exact versions are added in section 2. Never write "test red" instead of actual observed results.
 
-## 2. Đóng băng môi trường, nguồn mã và bằng chứng trước khi sửa
+## 2. Freeze Environment, Source, and Evidence Before Fixing
 
-Khi một lỗi vừa xảy ra, **đừng sửa ngay rồi mới cố nhớ cấu hình lúc lỗi**. Trước tiên lưu một mốc có thể quay lại:
+Right when a failure happens, **do not edit immediately and try to recall the failing setup later**. First capture a reproducible checkpoint:
 
-- **Revision:** commit hash và branch/tag đã chạy; có sửa đổi local chưa commit không?
-- **Toolchain:** JDK vendor/version, Spring Boot, Spring Modulith, JUnit/Jupiter, wrapper Maven/Gradle; không chỉ ghi “Java 17+”.
-- **Lệnh chạy:** class/method filter và tùy chọn thực sự đã dùng, thư mục project, profiles, system properties, environment variables **đã chọn lọc**.
-- **Context:** package test, annotation/bootstrap mode, test configuration/import, bean có mặt/vắng mặt, custom module detection nếu có.
-- **Data:** input, correlation ID, trạng thái fixture và trạng thái DB đã commit hay chưa.
-- **Thời gian/đồng thời:** số lần chạy, CI runner, async executor, timeout, timezone/clock nếu có ảnh hưởng.
-- **Bằng chứng:** exception gốc, assertion expected/actual, stack trace đoạn liên quan, log theo cùng ID.
+- **Revision:** commit hash and branch/tag tested; are there uncommitted local edits?
+- **Toolchain:** JDK vendor/version, Spring Boot, Spring Modulith, JUnit/Jupiter, Maven/Gradle wrapper; do not write just "Java 17+".
+- **Command run:** class/method filters and exact flags used, project directory, profiles, system properties, and **selected** environment variables.
+- **Context:** test package, annotations/bootstrap mode, test configs/imports, present/absent beans, custom module detection if any.
+- **Data:** inputs, correlation IDs, fixture state, and whether DB state committed.
+- **Timing/concurrency:** run count, CI runner, async executor, timeouts, timezone/clock if relevant.
+- **Evidence:** root exceptions, expected/actual assertions, relevant stack trace slices, logs sharing the same ID.
 
-### 2.1. Mẫu manifest không bịa số phiên bản
+### 2.1. Manifest Template Without Fabricating Version Numbers
 
-Ghi dữ liệu theo **giá trị quan sát thực**; dưới đây là mẫu để điền, **không phải kết quả đã thu thập**:
+Record **actually observed values**; below is a blank template to fill in, **not collected results**:
 
 ```yaml
 reproduction:
@@ -105,13 +105,13 @@ reproduction:
   evidence: "<minimal-stacktrace-and-observed-events>"
 ```
 
-Manifest này là **nội dung hướng dẫn trong bài Markdown**; người học có thể lưu cùng PR/issue dưới định dạng nhóm sử dụng, nhưng không cần thêm file cho bài học hiện tại.
+This manifest is **instructional content inside this Markdown lesson**; learners can attach it to PRs/issues in their team's format, without needing to create extra files for this lesson.
 
-Đừng copy toàn bộ `application-prod.yml`, JWT, credential, URL DB nội bộ, thông tin khách hàng hoặc email. Thay bằng **tên property, trạng thái bật/tắt và giá trị đã ẩn**. Điều kiện tái hiện phải hữu ích mà không phát tán bí mật.
+Never paste full `application-prod.yml`, JWTs, credentials, internal DB URLs, customer details, or emails. Replace them with **property names, on/off states, and redacted values**. Reproduction conditions must be useful without leaking secrets.
 
-### 2.2. Lệnh ghi nhận công cụ nên chạy tại repository thật
+### 2.2. Tool-Capturing Commands to Run in a Real Repository
 
-Với Maven Wrapper trên môi trường Unix:
+With Maven Wrapper on Unix:
 
 ```bash
 java -version
@@ -119,7 +119,7 @@ java -version
 ./mvnw -Dtest=OrdersModuleReproTests test
 ```
 
-Với Gradle Wrapper:
+With Gradle Wrapper:
 
 ```bash
 java -version
@@ -127,49 +127,49 @@ java -version
 ./gradlew test --tests "com.example.shop.orders.OrdersModuleReproTests"
 ```
 
-Trên PowerShell/Windows, tùy repository có thể dùng `.\mvnw.cmd` hoặc `.\gradlew.bat` tương ứng. **Đây là lệnh minh họa cho môi trường thực hành; chưa được chạy khi soạn bài này.** Không mặc định cả Maven lẫn Gradle đều tồn tại. Chỉ lưu **một lệnh thực sự tái hiện** từ build tool đã chọn.
+On PowerShell/Windows, depending on the repository, use `.\mvnw.cmd` or `.\gradlew.bat`. **These are illustrative commands for a hands-on environment; none were run while authoring this lesson.** Do not assume both Maven and Gradle exist. Record **the one command that actually reproduces** the failure from your chosen build tool.
 
-Nếu test fail khi chạy cả suite nhưng pass khi lọc một class, ghi **cả hai lệnh** và thứ tự thực thi nếu nó là điều kiện của lỗi. Không tuyên bố test “không tái hiện” chỉ vì đã thay đổi cách khởi động.
+If a test fails in the full suite yet passes when filtered to one class, record **both commands** and execution order if that order triggers the bug. Never declare a test "non-reproducible" simply because you changed how it was invoked.
 
-## 3. Rút gọn từ failure lớn tới phép thử nhỏ nhất mà không đổi cơ chế
+## 3. Reducing from a Large Failure to the Smallest Test Without Changing the Mechanism
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. **Giữ một failure cố định:** ví dụ `Scenario` không thấy `InvoiceCreated`; chưa chuyển sang lỗi context khác.
-2. **Loại bỏ UI/HTTP:** nếu service có thể được gọi trực tiếp và vẫn fail, không cần controller trong MRE.
-3. **Loại bỏ database:** nếu listener chỉ publish event và lỗi vẫn xảy ra, không cần JPA, migration hay Testcontainers.
-4. **Giữ cấu trúc module thật sự quan trọng:** package `orders` và `billing`, vị trí test, bootstrap mode, public event type.
-5. **Giữ đúng một stimulus:** một `orderId`, một `OrderSubmitted`; không trộn thêm nhiều event.
-6. **Giữ một assertion có thể phân biệt:** nguồn publish có, outcome không có.
-7. **Thêm phép đối chứng:** test ở `billing` nhìn thấy listener và outcome, giữ nguyên event contract.
-8. **Ghi thay đổi đã loại bỏ:** để người khác hiểu vì sao MRE không có DB hoặc broker mà vẫn giữ cùng failure.
+1. **Keep one failure fixed:** e.g., `Scenario` misses `InvoiceCreated`; do not drift into a different context error.
+2. **Remove UI/HTTP:** if calling the service directly still fails, omit controllers from the MRE.
+3. **Remove databases:** if the listener only publishes an event and the failure still occurs, omit JPA, migrations, and Testcontainers.
+4. **Preserve essential module structure:** `orders` and `billing` packages, test location, bootstrap mode, public event types.
+5. **Keep exactly one stimulus:** one `orderId`, one `OrderSubmitted`; avoid mixing extra events.
+6. **Keep distinguishable assertions:** source published exists, outcome absent.
+7. **Add a control check:** a test in `billing` sees the listener and outcome under the same event contract.
+8. **Document what was stripped:** so others know why the MRE omits DB/broker while keeping the same failure.
 
-| Thành phần của ứng dụng lớn | Giữ trong MRE? | Vì sao |
+| Component of larger app | Keep in MRE? | Why |
 | --- | --- | --- |
-| `OrderSubmitted` public event | Có | Stimulus nguồn |
-| `InvoiceCreated` result event | Có | Outcome bị chờ |
-| `billing` listener | Có | Consumer thiếu trong test context |
-| Package/module ownership | Có | Quyết định `@ApplicationModuleTest` bootstrap scope |
-| `@ApplicationModuleTest` ở `orders` | Có | Điều kiện làm consumer vắng mặt |
-| Controller REST | Không | Không ảnh hưởng event registration |
-| Database/payment gateway | Không | Listener mẫu không dùng |
-| Retry/async executor | Không | Failure vẫn tái hiện với listener đồng bộ |
-| Transaction | Không | Listener mẫu dùng `@EventListener`, không cần commit |
+| `OrderSubmitted` public event | Yes | Source stimulus |
+| `InvoiceCreated` outcome event | Yes | Awaited outcome |
+| `billing` listener | Yes | Consumer absent from test context |
+| Package/module ownership | Yes | Determines `@ApplicationModuleTest` bootstrap scope |
+| `@ApplicationModuleTest` in `orders` | Yes | Condition causing consumer absence |
+| REST controller | No | Does not affect event registration |
+| Database/payment gateway | No | Unused by sample listener |
+| Retry/async executor | No | Failure still reproduces with synchronous listener |
+| Transactions | No | Sample listener uses `@EventListener`, needs no commit |
 
-**Quy tắc dừng rút gọn:** nếu bỏ một thành phần khiến failure biến mất hoặc đổi sang lỗi khác, thành phần đó có khả năng là điều kiện thiết yếu. Nếu bỏ mà failure giữ nguyên, tiếp tục thử loại bỏ những chi tiết không cần cho chẩn đoán.
+**Stopping rule for reduction:** if removing a component makes the failure disappear or turn into a different error, that component is likely an essential condition. If removing it leaves the failure intact, keep stripping details unneeded for diagnosis.
 
-### 3.1. Có cả đối chứng âm và dương
+### 3.1. Include Both Negative and Positive Controls
 
-Một test không nhận `InvoiceCreated` trong orders chưa đủ để biết **listener implementation có lỗi không**. Đối chứng:
+A test not receiving `InvoiceCreated` in `orders` is insufficient to tell **whether the listener implementation is broken**. Controls:
 
-- **Âm:** trong `orders` `STANDALONE`, source event có nhưng consumer không được bootstrap.
-- **Dương:** trong `billing` `STANDALONE`, listener thực có trong context và phát `InvoiceCreated` với cùng input.
+- **Negative:** in `orders` `STANDALONE`, source event exists yet consumer is not bootstrapped.
+- **Positive:** in `billing` `STANDALONE`, the real listener exists in context and emits `InvoiceCreated` for the same input.
 
-Đối chứng không phải để “chứng minh production hoàn toàn đúng”; nó chỉ cô lập biến **vị trí/module bootstrap của test**.
+Controls do not "prove all of production is right"; they isolate the **test location/bootstrap module** variable.
 
-## 4. MRE Java: hai module, hai event, một listener
+## 4. Java MRE: Two Modules, Two Events, One Listener
 
-Giả sử ứng dụng Spring Boot ở package gốc `com.example.shop`, dùng Spring Modulith dependency/test starter và JUnit/AssertJ do nền tảng test quản lý. Cấu trúc tối thiểu:
+Assume a Spring Boot application under root package `com.example.shop`, using Spring Modulith dependencies/test starter and JUnit/AssertJ managed by the test platform. Minimal structure:
 
 ```text
 src/main/java/com/example/shop/
@@ -189,7 +189,7 @@ src/test/java/com/example/shop/
     └── BillingModuleControlTests.java
 ```
 
-### 4.1. Application root
+### 4.1. Application Root
 
 ```java
 package com.example.shop;
@@ -206,11 +206,11 @@ public class ShopApplication {
 }
 ```
 
-Vị trí root quan trọng: các module mặc định là những subpackage trực tiếp dưới `com.example.shop`, nên `orders` và `billing` được nhận diện là hai application modules riêng. Nếu dự án dùng detection strategy tùy chỉnh thì ghi rõ trong manifest; không mặc định mọi cấu trúc package đều có cùng ý nghĩa.
+Root placement matters: default modules are direct subpackages beneath `com.example.shop`, so `orders` and `billing` are recognized as two distinct application modules. If your project uses a custom detection strategy, record it in the manifest; do not assume every package layout carries the same semantics.
 
-### 4.2. Event và publisher của orders
+### 4.2. Event and Publisher of orders
 
-Tệp `orders/OrderSubmitted.java`:
+File `orders/OrderSubmitted.java`:
 
 ```java
 package com.example.shop.orders;
@@ -221,7 +221,7 @@ public record OrderSubmitted(UUID orderId) {
 }
 ```
 
-Tệp `orders/Orders.java`:
+File `orders/Orders.java`:
 
 ```java
 package com.example.shop.orders;
@@ -247,11 +247,11 @@ public class Orders {
 }
 ```
 
-Publisher này **không import lớp nội bộ của `billing`**. Ta có thể kiểm chứng nó publish đúng một event nguồn ngay cả khi không có listener consumer trong context.
+This publisher **imports no internal classes of `billing`**. We can verify it emits exactly one source event even with zero consumer listeners in the context.
 
-### 4.3. Event kết quả và listener của billing
+### 4.3. Outcome Event and Listener of billing
 
-Tệp `billing/InvoiceCreated.java`:
+File `billing/InvoiceCreated.java`:
 
 ```java
 package com.example.shop.billing;
@@ -262,7 +262,7 @@ public record InvoiceCreated(UUID orderId) {
 }
 ```
 
-Tệp `billing/internal/InvoiceListener.java`:
+File `billing/internal/InvoiceListener.java`:
 
 ```java
 package com.example.shop.billing.internal;
@@ -290,20 +290,20 @@ public class InvoiceListener {
 }
 ```
 
-Listener sử dụng **`@EventListener` đồng bộ**; không có `@Async`, không có `@TransactionalEventListener`, không có DB. Đây là quyết định có chủ đích để tối giản: nếu test ở `orders` vẫn không nhận `InvoiceCreated`, không thể quy nguyên nhân cho thread pool, isolation hay thiếu commit trong **MRE này**.
+The listener uses a **synchronous `@EventListener`**; no `@Async`, no `@TransactionalEventListener`, no DB. This is an intentional simplification: if the test in `orders` still misses `InvoiceCreated`, the cause cannot be blamed on thread pools, isolation, or missing commits in **this MRE**.
 
-Mã compile-time của consumer phụ thuộc public event ở producer:
+The consumer's compile-time code depends on the producer's public event:
 
 ```text
-Dependency tĩnh: billing -> orders
-Luồng event:     orders -> billing
+Static dependency: billing -> orders
+Event flow:        orders -> billing
 ```
 
-Chiều phụ thuộc tĩnh khác chiều giao event. Do đó, mở `DIRECT_DEPENDENCIES` từ `orders` **không mặc định tải module `billing`**.
+Static dependency direction differs from event delivery direction. Consequently, enabling `DIRECT_DEPENDENCIES` from `orders` **does not default to loading `billing`**.
 
-## 5. Tạo test tái hiện đúng failure và ghi bằng chứng trước timeout
+## 5. Creating a Test Reproducing the Exact Failure and Capturing Pre-Timeout Evidence
 
-Tệp `src/test/java/com/example/shop/orders/OrdersModuleReproTests.java`:
+File `src/test/java/com/example/shop/orders/OrdersModuleReproTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -333,8 +333,8 @@ class OrdersModuleReproTests {
     void sourceEventExistsButBillingBeanIsOutsideScope(
             PublishedEvents events) {
 
-        // Trong demo, InvoiceListener mặc định có bean name
-        // "invoiceListener", nhưng orders STANDALONE không tải billing.
+        // In the demo, InvoiceListener defaults to bean name
+        // "invoiceListener", yet orders STANDALONE does not load billing.
         assertThat(context.containsBean("invoiceListener"))
                 .isFalse();
 
@@ -347,7 +347,7 @@ class OrdersModuleReproTests {
                 .hasSize(1);
     }
 
-    @Disabled("Mở test này có chủ đích để quan sát timeout MRE")
+    @Disabled("Enable intentionally to observe MRE timeout")
     @Test
     void consumerOutcomeTimesOut(Scenario scenario) {
         UUID orderId = UUID.randomUUID();
@@ -364,22 +364,22 @@ class OrdersModuleReproTests {
 }
 ```
 
-**Cách sử dụng:** test đầu nên pass trong `orders` `STANDALONE` vì source event vẫn được publish, còn consumer bean không thuộc scope. Test thứ hai **cố ý bị `@Disabled`** để không làm pipeline bình thường đỏ; khi cần tái hiện timeout, tạm bỏ annotation `@Disabled` và chạy đúng method. Sau khi thu bằng chứng, khôi phục annotation hoặc bỏ test cố ý thất bại khỏi suite chính.
+**Usage:** the first test should pass in `orders` `STANDALONE` because the source event still publishes while the consumer bean sits outside scope. The second test is **intentionally `@Disabled`** so normal pipelines stay green; when reproducing the timeout, temporarily remove `@Disabled` and run that exact method. After collecting evidence, restore the annotation or remove the intentionally failing test from the main suite.
 
-Trước khi kết luận, ghi rõ hai điều **đã kiểm tra**:
+Before drawing conclusions, explicitly record two **verified** facts:
 
-1. Context của `orders` không có bean `invoiceListener` theo bean name mặc định của class minh họa. Với dự án đặt tên bean tùy chỉnh, phải chọn phép introspection phù hợp.
-2. `PublishedEvents` ghi nhận một `OrderSubmitted` đúng `orderId` trong test nguồn.
+1. The `orders` context lacks `invoiceListener` under the sample class's default bean name. For projects using custom bean naming, pick an appropriate introspection check.
+2. `PublishedEvents` recorded one `OrderSubmitted` matching `orderId` in the source test.
 
-Đừng thay bằng:
+Never substitute:
 
 ```java
 assertThat(events.ofType(InvoiceCreated.class)).isEmpty();
 ```
 
-rồi khẳng định “lỗi chắc chắn do module scope” nếu chưa kiểm tra listener có được tạo không. Không có outcome cũng có thể do event type, filter, exception hoặc transaction trong một hệ thống khác.
+and claim "the bug is definitely module scope" without checking whether the listener was created. An absent outcome in another system could stem from event types, filters, exceptions, or transactions.
 
-### 5.1. Báo cáo expected/actual chính xác
+### 5.1. Reporting Accurate Expected/Actual
 
 ```text
 Test: OrdersModuleReproTests#consumerOutcomeTimesOut
@@ -394,25 +394,25 @@ Expected failure in enabled demo test:
   Scenario waits for InvoiceCreated until timeout
 ```
 
-Các dòng trên mô tả **dự kiến của ví dụ**, không phải output từ build đã được chạy. Trong báo cáo bug thật, thay “Expected failure” bằng exception và failure excerpt thu được từ lần chạy thực; nêu timeout thực tế theo cấu hình của dự án thay vì đoán một giá trị mặc định.
+The lines above describe the **expected behavior of the example**, not output from an executed build. In a real bug report, replace "Expected failure" with the exact exception and failure excerpt captured from your actual run, and state the project's actual configured timeout instead of guessing a default.
 
-### 5.2. Vì sao test class và package là dữ liệu bắt buộc?
+### 5.2. Why Are Test Class and Package Mandatory Details?
 
-Nếu chuyển chính test chờ event sang `com.example.shop.billing`, `@ApplicationModuleTest` sẽ bootstrap **billing**; listener trở thành bean thuộc module đang test. Đây không đơn thuần là đổi tên file: đó là thay đổi **phạm vi application module**.
+Moving the exact same event-waiting test into `com.example.shop.billing` makes `@ApplicationModuleTest` bootstrap **billing**; the listener becomes a bean in the module under test. That is not merely renaming a file: it changes **the application module scope**.
 
-Muốn có MRE chính xác, phải lưu:
+For an accurate MRE, always record:
 
-- `package` statement của test, không chỉ folder tên “tests”.
-- Annotation và `BootstrapMode`, kể cả trường hợp dùng default `STANDALONE`.
-- Kiểu source event, result event và nơi định nghĩa chúng.
-- Listener thuộc module nào và dùng cơ chế đăng ký nào.
-- Predicate `matching` theo khóa tương quan.
+- The test's `package` statement, not just a folder named "tests".
+- Annotations and `BootstrapMode`, even when using default `STANDALONE`.
+- Source event type, result event type, and where they are defined.
+- Which module owns the listener and its registration mechanism.
+- The `matching` predicate by correlation key.
 
-Nếu thiếu một trong các dữ kiện ấy, người nhận báo cáo có thể chạy test trong một context **khác** rồi thấy kết quả khác, dù cả hai đang nhìn cùng một source file nghiệp vụ.
+Missing any one of these facts lets the report recipient run the test in a **different** context and see a different outcome while staring at the exact same business source file.
 
-## 6. Đối chứng dương trong consumer module: giữ hợp đồng, đổi scope
+## 6. Positive Control in the Consumer Module: Hold Contract Fixed, Change Scope
 
-Tệp `src/test/java/com/example/shop/billing/BillingModuleControlTests.java`:
+File `src/test/java/com/example/shop/billing/BillingModuleControlTests.java`:
 
 ```java
 package com.example.shop.billing;
@@ -471,53 +471,53 @@ class BillingModuleControlTests {
 }
 ```
 
-**Phép đối chứng này có giá trị ở chỗ:**
+**Why this control is valuable:**
 
-- Vẫn dùng public event `OrderSubmitted` và `orderId` để kích hoạt cùng loại công việc.
-- Không thay đổi production implementation của `InvoiceListener`.
-- Test ở **billing** có listener thực trong scope, quan sát `InvoiceCreated`.
-- Phân biệt “listener implementation không xử lý được `OrderSubmitted`” với “listener không nằm trong context của bài test `orders`”.
+- Uses the exact same public `OrderSubmitted` event and `orderId` to trigger the same work.
+- Does not modify `InvoiceListener`'s production implementation.
+- The test in **billing** includes the real listener in scope and observes `InvoiceCreated`.
+- Separates "listener implementation fails to handle `OrderSubmitted`" from "listener sits outside the `orders` test context".
 
-Kết luận **được phép** sau khi thực sự chạy các test:
+**Permitted** conclusion once both tests have actually run:
 
-> Trong mô hình hai module này, `orders`-only bootstrap không đưa consumer billing vào context; module test trong `billing` có listener và quan sát được outcome. Vì vậy, việc chờ outcome billing từ `orders` `STANDALONE` là sai phạm vi kiểm thử.
+> In this two-module model, `orders`-only bootstrap omits the billing consumer from the context; the module test inside `billing` contains the listener and observes the outcome. Therefore, waiting for billing's outcome from `orders` `STANDALONE` is a test scope mismatch.
 
-Kết luận **không được phép**:
+**Impermissible** conclusion:
 
-> Toàn bộ production integration chắc chắn đúng, không còn khả năng lỗi DB, retry hoặc deployment profile.
+> Full production integration is definitely bug-free, with zero possibility of DB, retry, or deployment profile bugs.
 
-Control này không khởi động producer service thật `Orders` trong billing test; nó gửi **public event làm stimulus**. Test toàn tuyến từ service thật tới listener thật, database và transaction (nếu có) vẫn là trách nhiệm của integration gate khác.
+This control does not start the real producer service `Orders` inside the billing test; it sends the **public event as stimulus**. End-to-end tests from real service to real listener, database, and transactions (if any) remain the responsibility of another integration gate.
 
-### 6.1. Khi đối chứng không đạt, phải cập nhật giả thuyết
+### 6.1. When the Control Fails, Update Your Hypothesis
 
-Nếu `BillingModuleControlTests#listenerIsRegistered` cũng không thấy bean, kiểm tra:
+If `BillingModuleControlTests#listenerIsRegistered` also fails to find the bean, inspect:
 
-- `@Component`/`@Bean` có đăng ký listener không?
-- Class có nằm đúng package module `billing` không?
-- `@Profile`/`@ConditionalOnProperty` có loại bean trong test không?
-- Có `Failed to load ApplicationContext` vì dependency của listener thiếu không?
-- Test build có cùng source revision/versions với lần lỗi gốc không?
+- Does `@Component`/`@Bean` register the listener?
+- Is the class placed in the proper `billing` module package?
+- Did `@Profile`/`@ConditionalOnProperty` exclude the bean in tests?
+- Was there a `Failed to load ApplicationContext` due to a missing dependency of the listener?
+- Does the test build match the exact source revision/versions of the original failure?
 
-**Không ép** lỗi mới vào giả thuyết cũ “chỉ sai test scope”. Một MRE tốt phải có khả năng **bác bỏ** giả thuyết nếu control không diễn ra như dự đoán.
+**Do not force** a new failure into the old "only wrong test scope" hypothesis. A good MRE must be able to **falsify** your hypothesis if the control does not behave as predicted.
 
-## 7. Ghi điều kiện dữ liệu, transaction và cơ sở dữ liệu khi chúng thực sự cần
+## 7. Record Data, Transaction, and Database Conditions When Actually Required
 
-Ví dụ ``orders → billing` ở trên không cần database hoặc transaction. Nhưng nếu failure gốc liên quan `@TransactionalEventListener(AFTER_COMMIT)`, việc bỏ transaction sẽ **xóa mất điều kiện gây lỗi**. Khi ấy bản tái hiện tối thiểu **phải giữ** ranh giới commit/rollback.
+The `orders → billing` example above needed no database or transactions. However, if the original failure involves `@TransactionalEventListener(AFTER_COMMIT)`, removing transactions **erases the failure-causing condition**. In that case, the minimal reproduction **must preserve** the commit/rollback boundary.
 
-### 7.1. Danh sách dữ kiện transaction tối thiểu
+### 7.1. Minimal Transaction Checklist
 
-| Dữ kiện | Cách ghi | Vì sao quan trọng |
+| Fact | How to record | Why it matters |
 | --- | --- | --- |
-| Event được publish trong transaction nào? | Manager và ranh giới method/template | `AFTER_COMMIT` chỉ kích hoạt sau commit thành công |
-| Method test có `@Transactional` không? | Có/không; rollback mặc định | Test-managed transaction có thể chưa kết thúc khi chờ |
-| `TransactionTemplate` có sở hữu transaction không? | Propagation và có outer transaction không | `REQUIRED` có thể chỉ tham gia transaction ngoài |
-| Transaction có commit thật không? | Kết quả được xác minh, không chỉ “active” | Transaction active không chứng minh commit |
-| Listener có transaction riêng không? | Propagation/transaction manager của listener | DB side effect có thể chưa bền vững |
-| Reader của test dùng transaction nào? | Connection, isolation, cache nếu liên quan | Reader khác không thấy row chưa commit |
+| Which transaction publishes the event? | Manager and method/template boundary | `AFTER_COMMIT` fires only after clean commit |
+| Does test method have `@Transactional`? | Yes/no; default rollback | Test-managed tx may stay open during wait |
+| Does `TransactionTemplate` own the tx? | Propagation and whether outer tx exists | `REQUIRED` may merely join outer tx |
+| Did the transaction truly commit? | Verified outcome, not merely "active" | Active tx does not prove commit |
+| Does the listener open its own tx? | Listener's propagation/tx manager | DB side effects may remain non-durable |
+| Which tx does the test reader use? | Connection, isolation, cache if relevant | Separate readers miss uncommitted rows |
 
-### 7.2. Mẫu tối thiểu ghi rõ commit trước bước chờ
+### 7.2. Minimal Pattern Explicitly Committing Before Waiting
 
-**Biến thể thay thế**: khi listener dùng `@TransactionalEventListener(AFTER_COMMIT)` và có `PlatformTransactionManager` thực:
+**Alternative variant**: when the listener uses `@TransactionalEventListener(AFTER_COMMIT)` and a real `PlatformTransactionManager` exists:
 
 ```java
 TransactionTemplate tx =
@@ -535,9 +535,9 @@ scenario.stimulate(() ->
                         .isEqualTo(orderId));
 ```
 
-Đây là **thân integration test minh họa**, không phải code dùng trực tiếp với listener `@EventListener` của mục 4. Để dùng với `AFTER_COMMIT`, phải thay listener theo hợp đồng tương ứng, cung cấp transaction manager và không đặt một test transaction bao ngoài chưa commit. Nếu `TransactionTemplate` mặc định `REQUIRED` tham gia transaction của `@Transactional` test, nó có thể trả về **mà chưa commit transaction ngoài**, nên nguyên nhân timeout vẫn còn.
+This is an **illustrative integration test body**, not code to pair directly with section 4's `@EventListener`. To use with `AFTER_COMMIT`, switch the listener per contract, provide a transaction manager, and avoid wrapping the test in an uncommitted outer transaction. If `TransactionTemplate` with default `REQUIRED` joins an `@Transactional` test's transaction, it can return **without committing the outer transaction**, keeping the timeout cause intact.
 
-Một đối chứng âm cho transaction:
+A negative control for transactions:
 
 ```java
 tx.executeWithoutResult(status -> {
@@ -546,39 +546,39 @@ tx.executeWithoutResult(status -> {
 });
 ```
 
-Với listener `AFTER_COMMIT`, rollback không kích hoạt callback pha ấy. Đây là **đoạn mô tả trường hợp kiểm thử**, không tự chứng minh không có outcome nếu test chưa kiểm soát những nguồn event khác; dùng ID riêng và trạng thái quan sát được.
+For an `AFTER_COMMIT` listener, rollback never triggers that phase's callback. This snippet **illustrates a test case** and does not by itself prove zero outcomes unless other event sources are controlled; use unique IDs and observable state.
 
-### 7.3. Với JPA, seed chưa commit không phải fixture nhìn thấy ở mọi thread
+### 7.3. With JPA, Uncommitted Seeds Are Not Visible Across All Threads
 
-MRE cho `JpaObjectRetrievalFailureException`, FK lỗi hoặc “listener không thấy order” cần ghi:
+An MRE for `JpaObjectRetrievalFailureException`, FK errors, or "listener cannot see order" must record:
 
-- Schema/migration và database dialect: H2, PostgreSQL hoặc hệ thống thực sự được dùng.
-- Entity/relationship tối thiểu, parent row và child row, có cascade hay không.
-- `save`, `flush`, `clear`, `commit` đã xảy ra ở bước nào.
-- `@Sql` script/fixture tạo dữ liệu gì, ID nào, thứ tự insert nào.
-- Listener dùng thread/transaction khác không; có thể nhìn thấy dữ liệu seed không.
+- Schema/migrations and database dialect: H2, PostgreSQL, or whatever is actually used.
+- Minimal entities/relationships, parent row and child row, cascades if any.
+- At which step `save`, `flush`, `clear`, and `commit` occurred.
+- What data `@Sql` scripts/fixtures create, which IDs, and insert order.
+- Whether the listener uses another thread/transaction and can see seeded data.
 
-Nếu fixture trong một test-managed transaction chưa commit mà listener async cần query DB qua connection khác, listener có thể không thấy row. Thay database bằng `ConcurrentHashMap` sẽ làm lỗi biến mất **vì đã thay mất điều kiện visibility**, không chứng minh JPA production đúng.
+If a fixture sits inside an uncommitted test-managed transaction while an async listener queries the DB over another connection, the listener may miss the row. Replacing the database with a `ConcurrentHashMap` makes the failure vanish **because you erased the visibility condition**, not because production JPA works.
 
-**Không bịa production SQL hay migration** trong MRE nếu chưa có bằng chứng. Chỉ giữ một schema/fixture nhỏ phản ánh đúng constraint dẫn đến failure, và nêu rõ khi database giả lập có khác biệt dialect.
+**Never fabricate production SQL or migrations** in an MRE without evidence. Keep only a small schema/fixture reflecting the exact constraint causing the failure, and note any dialect differences in simulated databases.
 
-## 8. Điều kiện bất đồng bộ, flaky và thứ tự chạy phải được tái hiện có kiểm soát
+## 8. Async, Flaky, and Order-Dependent Conditions Must Be Reproduced Deterministically
 
-Đối với lỗi chỉ xuất hiện trên CI hoặc khi chạy song song, “chạy lại vài lần thấy đỏ” chưa phải tái hiện ổn định. Cần ghi rõ **điều kiện lịch thực thi**, số lần thử và cách biết mọi worker đã hoàn tất.
+For errors appearing only on CI or under parallel runs, "re-ran a few times and saw red" is not a stable reproduction. Record **execution scheduling conditions**, trial counts, and how you know all workers finished.
 
-### 8.1. Trước tiên phân biệt ba loại failure
+### 8.1. First Distinguish Three Failure Patterns
 
-| Mẫu lỗi | Điều cần giữ trong MRE | Điều không nên làm |
+| Failure pattern | What to keep in the MRE | What to avoid |
 | --- | --- | --- |
-| Race khi hai request cùng tạo bản ghi | Cùng business key, thread/barrier, điểm đọc/ghi có cạnh tranh | `Thread.sleep(100)` để “hy vọng” trùng |
-| `@Async` listener chậm | Executor/queue, event ID, checkpoint completion, timeout | Assert `isEmpty()` ngay sau publish rồi kết luận sẽ không có event |
-| Test A ảnh hưởng test B | Context cache, singleton state, cùng ID, thứ tự/parallel mode | Chạy riêng một test rồi kết luận không có bug |
+| Race when two requests insert the same record | Same business key, threads/barriers, competing read/write point | `Thread.sleep(100)` "hoping" for collision |
+| Slow `@Async` listener | Executor/queue, event ID, completion checkpoint, timeout | Asserting `isEmpty()` right after publish and assuming no event |
+| Test A pollutes Test B | Context cache, singleton state, shared ID, run order/parallel mode | Running a single test alone and declaring no bug |
 
-Một `Scenario` đã thấy **một** event kết quả không chứng minh sẽ không xuất hiện duplicate về sau. Nếu muốn kiểm tra không có duplicate, MRE cần một mốc **quiescence**: tất cả công việc liên quan đã hoàn tất, hoặc database có unique constraint/business invariant được kiểm tra.
+`Scenario` observing **one** outcome event does not prove no duplicate arrives later. To verify zero duplicates, an MRE needs a **quiescence** point: all related work finished, or DB unique constraints/business invariants checked.
 
-### 8.2. Dùng latch để tái hiện race thay vì phụ thuộc sleep
+### 8.2. Use a Latch to Reproduce Races Instead of Relying on Sleep
 
-Ví dụ **unit test cô lập một race có chủ đích**, không cần Spring context. Một guard bị lỗi thực hiện “check rồi add” không nguyên tử; test dùng barrier để ép cả hai thread cùng quan sát trạng thái chưa có ID:
+Example **unit test isolating an intentional race** with no Spring context needed. A buggy guard performs non-atomic "check then add"; the test uses a barrier to force both threads to observe the ID as absent simultaneously:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -610,7 +610,7 @@ class DuplicateAcceptanceReproTests {
                 }
                 if (wasAbsent) {
                     accepted.add(orderId);
-                    return true; // Lỗi: trả true theo snapshot cũ.
+                    return true; // Bug: returns true based on stale snapshot.
                 }
                 return false;
             };
@@ -625,8 +625,8 @@ class DuplicateAcceptanceReproTests {
             assertThat(first.get(5, TimeUnit.SECONDS)).isTrue();
             assertThat(second.get(5, TimeUnit.SECONDS)).isTrue();
 
-            // Một ID trong Set nhưng có HAI accepted decisions:
-            // nếu cả hai caller publish event thì có duplicate.
+            // One ID in the Set yet TWO accepted decisions:
+            // if both callers emit an event, duplicates occur.
             assertThat(accepted).containsExactly(orderId);
         } finally {
             proceed.countDown();
@@ -636,13 +636,13 @@ class DuplicateAcceptanceReproTests {
 }
 ```
 
-Test trên **mô tả và xác nhận bug có chủ đích**, nên nó assert rằng **cả hai lời gọi đều trả true** khi bị barrier ép cùng qua chỗ sai. Nó không phải regression test để chấp nhận code production lỗi.
+The test above **deliberately demonstrates and confirms the bug**, so it asserts **both calls return true** when forced past the race point by the barrier. It is not a regression test endorsing broken production code.
 
-Để sửa implementation trong ứng dụng, thay check-then-act bằng thao tác nguyên tử phù hợp (ví dụ `accepted.add(orderId)` ở một JVM; với nhiều instances, dùng database unique constraint/atomic insert). **Regression test sau sửa** phải assert **chỉ một accepted decision**, rồi event/business side effect đúng số lần. Lúc đó test chứng minh điều kiện đã thay đổi, chứ không chỉ chờ may rủi của scheduler.
+To fix the application implementation, replace check-then-act with an appropriate atomic operation (e.g., `accepted.add(orderId)` in one JVM; across multiple instances, a DB unique constraint/atomic insert). The **post-fix regression test** must assert **only one accepted decision**, followed by the exact expected event/side-effect counts. Then the test proves the condition changed rather than relying on scheduler luck.
 
-### 8.3. Ghi số lần chạy và phân bố thất bại
+### 8.3. Record Run Counts and Failure Distribution
 
-Với lỗi flaky, ghi như mẫu:
+For flaky failures, record using a template:
 
 ```text
 Runs: <n>
@@ -655,14 +655,14 @@ Correlation IDs: <IDs recorded per failed run>
 Failure fingerprint: <consistent / multiple fingerprints>
 ```
 
-Nếu 5/20 lần chạy fail, ghi **5/20**, không chỉ “thỉnh thoảng”. Nếu trong các lần fail có **hai root causes khác nhau**, tách thành hai reproduction records. Đừng gộp `NoSuchBeanDefinitionException` và `Scenario` timeout thành một case chỉ vì cùng test class.
+If 5 out of 20 runs fail, write **5/20**, not just "intermittent". If failing runs exhibit **two distinct root causes**, split them into two reproduction records. Never merge `NoSuchBeanDefinitionException` and `Scenario` timeouts into one case merely because they occurred in the same test class.
 
-## 9. Mẫu báo cáo MRE có thể gửi ngay cho reviewer/prime
+## 9. MRE Report Template Ready for Reviewers/Triage
 
-Sau khi rút gọn, kết quả nên gồm **một gói thông tin ngắn đủ thử lại**:
+After reduction, the output should form a **concise packet sufficient to re-run**:
 
 ```yaml
-title: "Scenario không thấy InvoiceCreated ở orders STANDALONE"
+title: "Scenario did not observe InvoiceCreated in orders STANDALONE"
 scope: "Spring Modulith application-module test"
 revision: "<actual-commit-id>"
 environment:
@@ -694,9 +694,9 @@ control:
 conclusion: "<confirmed cause, or explicitly unresolved>"
 ```
 
-**Không điền kết quả “pass”, số lần fail hay version theo trí nhớ.** Mẫu cung cấp chỗ lưu, còn giá trị trong một issue thật phải đến từ build logs, code/config đúng revision và các phép kiểm đã thực hiện. Không gửi stack trace 2.000 dòng nếu 20 dòng `Caused by` gần lỗi gốc và một đường dẫn log đầy đủ đã đủ để điều tra.
+**Never fill in "pass", failure counts, or versions from memory.** The template provides placeholders; values in a real issue must come from build logs, code/config at the exact revision, and executed checks. Do not paste a 2,000-line stack trace when 20 `Caused by` lines near the root error plus a full log link suffice for investigation.
 
-### 9.1. Phần tối thiểu cần dán vào pull request
+### 9.1. Minimal Section to Paste into a Pull Request
 
 ```text
 Contract:
@@ -722,11 +722,11 @@ Change proposed:
   keep orders publisher contract independent.
 ```
 
-Kết luận chỉ trở thành **confirmed** khi những quan sát trong mục `Observed`/`Control` đã được thực thi và hỗ trợ kết luận. Trước đó ghi “hypothesis” là đúng kỹ thuật.
+A conclusion becomes **confirmed** only after the observations in `Observed`/`Control` were executed and support it. Until then, labeling it "hypothesis" is technically sound.
 
-### 9.2. Giữ nguyên dữ kiện nhưng bỏ bí mật
+### 9.2. Preserve Facts While Redacting Secrets
 
-Khi báo lỗi nội bộ, tránh đính kèm token, password, DSN nguyên vẹn, thông tin khách hàng hoặc payload có PII. Thay:
+When reporting internal bugs, avoid attaching tokens, passwords, full DSNs, customer info, or PII payloads. Substitute:
 
 ```text
 DB_URL = jdbc:postgresql://<redacted-host>/<redacted-db>
@@ -734,13 +734,13 @@ Profile = test
 Feature flag notifications.enabled = false
 ```
 
-Nếu host thực tế không liên quan đến failure, không cần ghi tên host. Nếu lỗi liên quan topology/multiple datasources, ghi **vai trò** và quan hệ giữa các datasource mà không tiết lộ chi tiết nhạy cảm.
+If the real hostname is irrelevant to the failure, omit it. If the bug involves topology/multiple datasources, describe the **roles** and relationships between datasources without exposing sensitive details.
 
-## 10. Kiểm chứng lại, tích hợp CI và bài tập tự thực hiện
+## 10. Re-Verification, CI Integration, and Hands-On Exercises
 
-### 10.1. Ba phép kiểm độc lập nên đi cùng nhau
+### 10.1. Three Independent Checks That Belong Together
 
-**Architecture test** không khởi động listener; nó kiểm tra quy tắc module:
+**The architecture test** does not start listeners; it checks module rules:
 
 ```java
 package com.example.shop;
@@ -757,69 +757,69 @@ class ArchitectureVerificationTests {
 }
 ```
 
-**Publisher module test** ở `orders` xác nhận `OrderSubmitted` đúng count/payload bằng `PublishedEvents`. **Consumer module test** ở `billing` xác nhận listener thực được bootstrap và tạo `InvoiceCreated` bằng `Scenario`. Nếu cần kiểm tra luồng xuyên module với transaction và persistence, thêm **integration test** có đủ module/hạ tầng thật.
+**The publisher module test** in `orders` confirms `OrderSubmitted` count/payload using `PublishedEvents`. **The consumer module test** in `billing` confirms the real listener bootstraps and emits `InvoiceCreated` using `Scenario`. When cross-module flows with transactions and persistence must be verified, add an **integration test** with the required modules and real infrastructure.
 
-| Gate | Có thể chứng minh | Không thể tự chứng minh |
+| Gate | What it can prove | What it cannot prove on its own |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Dependency/API boundary và cycle hợp lệ | Listener bean tồn tại trong runtime |
-| `orders` `@ApplicationModuleTest` + `PublishedEvents` | Source event được publish đúng ID/count | Billing consumer đã chạy |
-| `billing` `@ApplicationModuleTest` + `Scenario` | Consumer xử lý source event trong context đó | Toàn bộ pipeline production đã hoạt động |
-| Transaction + DB integration | Commit, repository visibility, outcome theo contract | External delivery exactly-once nếu không test |
-| MRE/issue record | Người khác biết điều kiện và kết quả phải kiểm tra | Tự động sửa bug khi chưa có root cause |
+| `ApplicationModules.verify()` | Dependency/API boundaries and cycle freedom | Listener bean exists at runtime |
+| `orders` `@ApplicationModuleTest` + `PublishedEvents` | Source event emitted with right ID/count | Billing consumer executed |
+| `billing` `@ApplicationModuleTest` + `Scenario` | Consumer handles source event in that context | Full production pipeline works |
+| Transaction + DB integration | Commit, repository visibility, contract outcome | External exactly-once delivery if untested |
+| MRE/issue record | Others know exact conditions and checks to run | Automatically fixes bug without root cause |
 
-**Lưu ý về kiến trúc:** Trong ví dụ, `billing.internal.InvoiceListener` import event public `orders.OrderSubmitted`, không import internal implementation của orders. Nếu test bị đặt sai module, không “sửa” bằng cách mở component scanning toàn app để làm xanh rồi vô tình làm mất ý nghĩa module isolation.
+**Architectural note:** In this example, `billing.internal.InvoiceListener` imports the public `orders.OrderSubmitted` event, not `orders`'s internal implementations. If a test was placed in the wrong module, never "fix" it by turning on app-wide component scanning just to make it pass while quietly destroying module isolation.
 
-### 10.2. Đưa bản tái hiện thành regression test, không giữ cố tình fail trong CI
+### 10.2. Turning Reproductions into Regression Tests Without Leaving Intentional Failures in CI
 
-Quy trình đóng issue:
+Issue-closing workflow:
 
-1. Lưu bản MRE fail có fingerprint và điều kiện tái hiện.
-2. Xác nhận root cause bằng đối chứng, không chỉ suy từ timeout.
-3. Sửa **ít nhất một nguyên nhân đã được kiểm chứng**.
-4. Chuyển MRE thành test **pass khi code/cấu hình đúng**, fail khi hồi quy quay lại.
-5. Chạy riêng test, rồi chạy suite có architecture/module/integration gates thích hợp.
-6. Cập nhật báo cáo bằng **kết quả thực tế** sau sửa và commit tương ứng.
+1. Record the failing MRE with its fingerprint and reproduction conditions.
+2. Confirm the root cause with a control rather than guessing from a timeout.
+3. Fix **at least one verified root cause**.
+4. Convert the MRE into a test that **passes when code/config are right** and fails if the regression returns.
+5. Run the test individually, then run the suite with appropriate architecture/module/integration gates.
+6. Update the report with **actual post-fix results** and the corresponding commit.
 
-Với failure do test đặt sai module, một hướng sửa tốt là giữ test `orders` chỉ assert **event nguồn**, chuyển test `InvoiceCreated` sang `billing` như đối chứng mục 6; xóa hoặc giữ disabled test lỗi **ngoài CI** theo quy ước đội. Với bug production thật, test hồi quy phải chạy **implementation lỗi trước đây**, không mock chính method cần chứng minh.
+For a failure caused by placing a test in the wrong module, a clean fix keeps the `orders` test asserting only the **source event**, moves the `InvoiceCreated` test to `billing` like section 6's control, and deletes or keeps disabled failing repro tests **out of CI** per team convention. For genuine production bugs, the regression test must exercise the **previously buggy implementation**, never mocking the method it needs to prove.
 
-### 10.3. Lệnh test có thể dùng sau khi tạo MRE
+### 10.3. Test Commands Usable After Creating the MRE
 
-Maven Wrapper (khi repository dùng Maven):
+Maven Wrapper (when the repository uses Maven):
 
 ```bash
 ./mvnw -Dtest=OrdersModuleReproTests#sourceEventExistsButBillingBeanIsOutsideScope test
 ./mvnw -Dtest=BillingModuleControlTests test
 ```
 
-Gradle Wrapper (khi repository dùng Gradle):
+Gradle Wrapper (when the repository uses Gradle):
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.OrdersModuleReproTests"
 ./gradlew test --tests "com.example.shop.billing.BillingModuleControlTests"
 ```
 
-Lưu ý `@Disabled` test timeout ở mục 5: để quan sát failure có chủ đích, tạm bỏ `@Disabled` rồi lọc **đúng method `consumerOutcomeTimesOut`**; nếu chạy cả class với test cố ý fail đang bật, lệnh test sẽ đỏ theo thiết kế. **Không có lệnh nào ở đây đã được chạy khi soạn bài.** Tên wrapper và filter phải đối chiếu build system thực tế; nếu dùng Spring Boot/Modulith phiên bản khác, cần giữ version đúng của nguồn đang tái hiện.
+Note on the `@Disabled` timeout test in section 5: to observe the failure intentionally, temporarily remove `@Disabled` and filter **specifically to `consumerOutcomeTimesOut`**; running the whole class with the intentionally failing test enabled will turn the command red by design. **None of these commands were run while authoring this lesson.** Wrapper names and filters must match your actual build system; if using different Spring Boot/Modulith versions, preserve the exact versions of the source being reproduced.
 
-### 10.4. Bài tập rèn kỹ năng
+### 10.4. Skill-Building Exercises
 
-1. **Tạo fingerprint:** từ một stack trace `NoSuchBeanDefinitionException`, ghi bean type, test package, bootstrap mode, phase. Không phán lỗi production khi context chưa khởi động.
-2. **Rút gọn `Scenario` timeout:** bỏ HTTP/DB/async khỏi ví dụ orders–billing, kiểm tra failure vẫn do consumer nằm ngoài `orders` `STANDALONE`.
-3. **Đối chứng dương:** chạy `BillingModuleControlTests`, ghi bean count, source event count và result event theo cùng `orderId`.
-4. **Đổi một biến:** chuyển vị trí test chờ consumer (không đổi listener code), quan sát kết quả. Ghi kết luận có giới hạn.
-5. **Đối chứng phản bác:** bỏ `@Component` khỏi `InvoiceListener` và xem consumer control fail; cập nhật giả thuyết thay vì kết luận test scope duy nhất gây lỗi.
-6. **Transaction case:** dùng listener `AFTER_COMMIT`, thử với test-managed transaction rollback và transaction commit thật. Ghi transaction boundary như một thành phần của MRE.
-7. **Fixture case:** seed entity chưa commit rồi đọc từ async listener; phân biệt thiếu dữ liệu với không nhìn thấy dữ liệu.
-8. **Race case:** dùng `CountDownLatch` tái hiện check-then-act; sửa bằng atomic operation và viết regression assertion chỉ một acceptance.
-9. **Flaky case:** ghi số lần fail/tổng lần chạy, thứ tự suite, parallel mode, correlation ID và failure fingerprint riêng.
-10. **CI handoff:** điền mẫu mục 9 với revision/version/log thực, chuyển thành test pass sau sửa và giữ `ApplicationModules.verify()` độc lập.
+1. **Create a fingerprint:** from a `NoSuchBeanDefinitionException` stack trace, record bean type, test package, bootstrap mode, and phase. Do not blame production before the context even starts.
+2. **Reduce a `Scenario` timeout:** strip HTTP/DB/async from the orders–billing example and verify the failure still happens because the consumer lies outside `orders` `STANDALONE`.
+3. **Positive control:** run `BillingModuleControlTests`, recording bean count, source event count, and outcome event matching the same `orderId`.
+4. **Change one variable:** move the consumer-waiting test (without touching listener code) and observe the result. Write a bounded conclusion.
+5. **Falsifying control:** remove `@Component` from `InvoiceListener` and watch the consumer control fail; update your hypothesis rather than insisting test scope alone caused the bug.
+6. **Transaction case:** use an `AFTER_COMMIT` listener, testing a rolling-back test-managed transaction vs. a real committed transaction. Record the transaction boundary as part of the MRE.
+7. **Fixture case:** seed an uncommitted entity then read from an async listener; separate missing data from invisible data.
+8. **Race case:** use `CountDownLatch` to reproduce check-then-act; fix with an atomic operation and write a regression assertion requiring a single acceptance.
+9. **Flaky case:** record failure count / total runs, suite order, parallel mode, correlation IDs, and distinct failure fingerprints.
+10. **CI handoff:** fill in section 9's template with real revision/versions/logs, turn it into a passing post-fix test, and keep `ApplicationModules.verify()` independent.
 
-**Tiêu chí hoàn thành:** người học có thể giao cho một đồng nghiệp **một lệnh, một test, một stimulus, một fingerprint và một phép đối chứng** đủ để tự tái hiện cùng lỗi; biết xác định dữ kiện nào được đo, dữ kiện nào còn giả thuyết, và biến MRE thành regression test có ích.
+**Completion criteria:** the learner can hand a teammate **one command, one test, one stimulus, one fingerprint, and one control** sufficient to reproduce the same error independently; distinguishes measured facts from hypotheses; and turns the MRE into a useful regression test.
 
-### Kết luận
+### Conclusion
 
-**Ghi lại điều kiện tái hiện tối thiểu** là kỹ năng điều tra failure, không phải thao tác rút ngắn stack trace. Với Spring Modulith, các chi tiết như `package` của test, `@ApplicationModuleTest` bootstrap mode, chiều phụ thuộc module, thời điểm transaction commit và listener registration **có thể chính là nguyên nhân**. Hãy giữ những điều kiện ấy, loại bỏ hạ tầng không liên quan, ghi expected/actual theo correlation ID và kiểm tra bằng đối chứng độc lập. Một MRE tốt giúp phân biệt **lỗi setup của test**, **lỗi production behavior**, **lỗi kiến trúc** và **lỗi quan sát async** mà không làm xanh giả quality gate.
+**Recording minimal reproduction conditions** is a failure-investigation discipline, not simply shortening a stack trace. With Spring Modulith, details like the test's `package`, `@ApplicationModuleTest` bootstrap mode, module dependency direction, transaction commit timing, and listener registration **can themselves be the root cause**. Preserve those conditions, strip unrelated infrastructure, record expected/actual by correlation ID, and verify via independent controls. A solid MRE separates **test setup errors**, **production behavior bugs**, **architectural violations**, and **async observation mistakes** without creating false greens in quality gates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

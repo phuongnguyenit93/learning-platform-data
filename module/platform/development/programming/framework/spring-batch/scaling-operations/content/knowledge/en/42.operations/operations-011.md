@@ -1,62 +1,62 @@
-# Postmortem sau sự cố Spring Batch: từ dữ kiện đến cải tiến vận hành
+# Spring Batch Post-Incident Postmortems: From Evidence to Operational Improvements
 
-Trong hệ thống xử lý dữ liệu lớn, sự cố Spring Batch không chỉ là một job có trạng thái `FAILED`. Job có thể chạy quá SLA, một partition đứng yên, retry tạo tải đột biến, restart bỏ sót hoặc xử lý trùng dữ liệu, hay một thay đổi về số worker khiến cơ sở dữ liệu cạn kết nối. Sau khi khôi phục dịch vụ, đội vận hành cần trả lời **điều gì đã xảy ra, tác động thực tế là gì, vì sao các cơ chế bảo vệ không ngăn được sự cố và thay đổi nào sẽ giảm xác suất tái diễn**.
+In large-scale data processing systems, a Spring Batch incident is not merely a job ending with `FAILED`. A job can miss its SLA, a partition can stall, retries can trigger load spikes, restarts can miss or double-process records, or a worker-count bump can exhaust database connections. Once service is restored, the operations team must answer **what happened, what the true impact was, why existing safeguards did not stop it, and which changes will lower the probability of recurrence**.
 
-Bài học thuộc chương **Vận hành** của module **SPRING_BATCH_SCALING_OPERATIONS**, tập trung vào cách vận hành Spring Batch khi mở rộng bằng multi-threaded step, parallel steps, partitioning hoặc worker phân tán. Cách viết postmortem dưới đây kết nối các vấn đề đặc thù của mô hình mở rộng — thread safety, queue, bottleneck tài nguyên, retry/restart và tính đúng đắn dữ liệu — với quy trình điều tra có thể lặp lại.
+This lesson belongs to the **Operations** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, focusing on operating Spring Batch when scaled via multi-threaded steps, parallel steps, partitioning, or distributed workers. The postmortem approach below connects challenges specific to scaling—thread safety, queues, resource bottlenecks, retry/restart, and data correctness—to a repeatable investigation process.
 
-## 1. Postmortem là gì, khi nào cần thực hiện?
+## 1. What Is a Postmortem, and When Should You Write One?
 
-**Postmortem** là tài liệu phân tích sau sự cố, dựa trên bằng chứng, nhằm làm rõ diễn biến và cải tiến hệ thống. Nó khác với nhật ký xử lý sự cố theo thời gian thực: nhật ký trả lời *đã thao tác gì*, còn postmortem giải thích *vì sao sự cố hình thành và điều gì cần thay đổi*.
+A **postmortem** is an evidence-backed post-incident analysis designed to clarify what unfolded and drive systemic improvements. It differs from a real-time incident log: the incident log answers *what actions were taken*, while the postmortem explains *how the incident formed and what must change*.
 
-Nên thực hiện postmortem khi có một trong các dấu hiệu sau:
+Run a postmortem whenever any of the following occur:
 
-- Job vượt thời hạn bàn giao dữ liệu hoặc làm ảnh hưởng hệ thống hạ nguồn.
-- Có mất dữ liệu, ghi trùng, sai số liệu, sai phạm vi partition hoặc kết quả không thể đối soát.
-- Retry/restart gây vòng lặp lỗi, khởi chạy trùng hoặc khiến worker không thể tiến triển.
-- Queue tích tụ, partition đứng lâu, deadlock, connection pool cạn, CPU/memory bị ép hoặc worker chết hàng loạt.
-- Người vận hành phải can thiệp thủ công đáng kể, kể cả khi kết quả cuối cùng vẫn đúng.
-- Sự cố lặp lại hoặc được phát hiện nhờ khách hàng/hệ thống hạ nguồn thay vì cảnh báo nội bộ.
+- A job misses its data delivery deadline or impacts downstream systems.
+- Data loss, duplicate writes, wrong calculations, shifted partition scopes, or irreconcilable outputs occur.
+- Retries/restarts trigger error loops, duplicate launches, or leave workers unable to make progress.
+- Queues back up, partitions stall for long periods, deadlocks occur, connection pools exhaust, CPU/memory thrash, or workers crash repeatedly.
+- Operators had to intervene manually to a significant degree, even if the final output ended up correct.
+- An incident recurs or is discovered by customers/downstream systems rather than internal alerts.
 
-Một bản postmortem hiệu quả có **phạm vi rõ ràng, diễn biến có mốc thời gian, tác động định lượng, phân biệt sự thật với giả thuyết, nguyên nhân và yếu tố góp phần, biện pháp phục hồi, hành động có người chịu trách nhiệm và cách xác minh hiệu quả**. Văn phong nên trung lập, tập trung vào thiết kế, tín hiệu và quyết định trong bối cảnh lúc đó; tránh quy trách nhiệm cá nhân.
+An effective postmortem includes **clear scope, a timestamped timeline, quantified impact, separation of facts from hypotheses, root causes and contributing factors, remediation steps, owned action items, and verification criteria**. Keep the tone neutral, focusing on design, signals, and decisions made in that context—avoid blaming individuals.
 
-## 2. Định nghĩa phạm vi và tác động trước khi phân tích nguyên nhân
+## 2. Define Scope and Impact Before Analyzing Root Cause
 
-Mỗi postmortem cần một định danh sự cố và tập execution có liên quan. Ví dụ, một job xử lý giao dịch có thể trải qua lần chạy thất bại và một hoặc nhiều lần restart, nhưng các lần đó không nhất thiết tương ứng với cùng `JOB_EXECUTION_ID`.
+Every postmortem needs an incident identifier and its associated executions. For example, a transaction-processing job may undergo a failed attempt and one or more restarts, which will have distinct `JOB_EXECUTION_ID`s.
 
-| Thông tin | Câu hỏi phải trả lời | Ví dụ minh họa |
+| Field | Question to answer | Illustrative example |
 | --- | --- | --- |
-| Mã sự cố | Tài liệu này nói về sự cố nào? | `INC-BATCH-042` |
-| Job / môi trường | Workload bị ảnh hưởng ở đâu? | `settlementImport`, production |
-| Job instance | Nhóm lần chạy nào có cùng tham số nhận diện? | `JOB_INSTANCE_ID = 812` |
-| Các lần chạy | Những lần nào lỗi, được restart, đã phục hồi? | `JOB_EXECUTION_ID = 1451, 1452` |
-| Phạm vi bước | Manager step, worker step, partition nào? | `importWorker:partition0..11` |
-| Khách hàng / hệ thống phụ thuộc | Ai phải chờ hoặc nhận dữ liệu sai? | Báo cáo đối soát cuối ngày |
-| Tác động định lượng | Trễ bao lâu, bao nhiêu bản ghi bị ảnh hưởng? | 12 phút trễ; 2 triệu bản ghi đến muộn |
-| Độ tin cậy của tác động | Đã đối soát hay chỉ ước tính? | Đối soát khóa nghiệp vụ hoàn tất |
+| Incident ID | Which incident does this document cover? | `INC-BATCH-042` |
+| Job / environment | Where was the workload impacted? | `settlementImport`, production |
+| Job instance | Which logical run shares identifying parameters? | `JOB_INSTANCE_ID = 812` |
+| Execution attempts | Which runs failed, restarted, and recovered? | `JOB_EXECUTION_ID = 1451, 1452` |
+| Step scope | Which manager step, worker step, and partitions? | `importWorker:partition0..11` |
+| Customers / dependents | Who waited or received bad data? | End-of-day reconciliation report |
+| Quantified impact | How late, and how many records affected? | 12 minutes late; 2 million records delayed |
+| Impact confidence | Reconciled or only estimated? | Business-key reconciliation complete |
 
-**Phân loại tác động** ít nhất theo ba chiều: **availability/timeliness** (không có dữ liệu hoặc giao trễ), **correctness** (mất, trùng, sai giá trị) và **resource/cost** (CPU, DB, broker, retry, ảnh hưởng workload khác). Một job báo `COMPLETED` chỉ chứng minh luồng batch đã hoàn tất theo cơ chế framework; không đủ để khẳng định kết quả nghiệp vụ chính xác.
+**Classify impact** across at least three dimensions: **availability/timeliness** (unavailable or late data), **correctness** (missing, duplicate, or incorrect values), and **resource/cost** (CPU, DB, broker, retries, impact on sibling workloads). A job reporting `COMPLETED` only proves batch execution finished per framework rules; it is insufficient to certify business accuracy.
 
-Tránh mô tả mơ hồ như “rất nhiều partition lỗi”. Thay bằng “4/12 partition `FAILED` trong lần chạy 1451; 8 partition `COMPLETED`; trạng thái sau restart được xác minh trong lần chạy 1452”. Khi chưa biết số bản ghi thiếu/trùng, ghi rõ **đang xác minh**, phương pháp xác minh và người phụ trách; không kết luận an toàn trước khi có bằng chứng.
+Avoid vague statements like "many partitions failed." Write instead: "4/12 partitions `FAILED` in execution 1451; 8 partitions `COMPLETED`; post-restart state verified in execution 1452." When missing or duplicate counts are not yet known, explicitly state **under verification**, the verification method, and the owner—never declare safety before having evidence.
 
-## 3. Bảo toàn bằng chứng ngay sau khi hệ thống ổn định
+## 3. Preserve Evidence Immediately Once the System Stabilizes
 
-Sau khi giảm tác động tức thời, thu thập bằng chứng **theo mốc thời gian thống nhất** (nên dùng UTC, ghi rõ múi giờ nếu hiển thị giờ địa phương). Tập bằng chứng tối thiểu:
+After mitigating immediate impact, gather evidence on a **unified timeline** (prefer UTC, noting timezones explicitly if displaying local time). Minimum evidence set:
 
-1. **Spring Batch metadata:** `JOB_INSTANCE_ID`, toàn bộ `JOB_EXECUTION_ID` liên quan, `STEP_EXECUTION_ID`, `STEP_NAME`, trạng thái, thời gian bắt đầu/kết thúc, `EXIT_CODE`, `EXIT_MESSAGE`, bộ đếm read/write/skip/rollback/commit.
-2. **Thông tin triển khai:** phiên bản ứng dụng, thay đổi cấu hình `gridSize`, `TaskExecutor`, kích thước chunk, pool kết nối, số pod/consumer, thời điểm rollout hoặc feature toggle.
-3. **Log và trace:** exception đầu tiên, log dispatch partition, timeout/retry, correlation ID, thông tin failover; giữ thứ tự sự kiện và định danh worker.
-4. **Metrics có timestamp:** throughput, thời gian mỗi chunk/partition, active threads, queue depth, broker ready/unacked, consumer count, DB connection active/pending, lock wait, CPU/memory, GC, tỉ lệ lỗi.
-5. **Bằng chứng nghiệp vụ:** số bản ghi nguồn/đích, đối chiếu theo partition và khóa nghiệp vụ, watermark, checkpoint, kiểm tra duplicate và tác động hệ thống hạ nguồn.
-6. **Thao tác vận hành:** lệnh stop/restart, scaling, thay đổi cấu hình, rollback, thông báo và các giả thuyết đã thử.
+1. **Spring Batch metadata:** `JOB_INSTANCE_ID`, all related `JOB_EXECUTION_ID`s, `STEP_EXECUTION_ID`, `STEP_NAME`, statuses, start/end times, `EXIT_CODE`, `EXIT_MESSAGE`, and read/write/skip/rollback/commit counters.
+2. **Deployment details:** application version, configuration changes (`gridSize`, `TaskExecutor`, chunk size, connection pools, pod/consumer counts), rollout timestamps, or feature toggles.
+3. **Logs and traces:** initial exceptions, partition dispatch logs, timeouts/retries, correlation IDs, failover events; preserve event ordering and worker identities.
+4. **Timestamped metrics:** throughput, per-chunk/partition durations, active threads, queue depths, broker ready/unacked counts, consumer counts, DB active/pending connections, lock waits, CPU/memory, GC, and error rates.
+5. **Business evidence:** source/target record counts, per-partition and business-key reconciliations, watermarks, checkpoints, duplicate checks, and downstream impact.
+6. **Operational actions:** stop/restart commands, scaling actions, config edits, rollbacks, communications, and hypotheses tested.
 
-Dùng kho lưu trữ sự cố có quyền truy cập phù hợp; hạn chế sao chép dữ liệu cá nhân, thông tin xác thực, nội dung payload hoặc tham số job nhạy cảm vào báo cáo. Gắn liên kết tới log/trace/dashboard có chính sách lưu giữ, cùng snapshot quan trọng khi dữ liệu metrics có thể hết hạn.
+Use an incident repository with appropriate access controls; minimize copying personal data, credentials, raw payloads, or sensitive job parameters into reports. Link to retained logs/traces/dashboards, and save key snapshots before metric retention expires.
 
-### Truy vấn metadata bằng SQL
+### Querying metadata with SQL
 
-Với schema Spring Batch mặc định, có thể lấy trạng thái của **một lần chạy cụ thể** như sau:
+With the default Spring Batch schema, retrieve the status of a **specific execution** as follows:
 
 ```sql
--- :jobExecutionId là tham số bind của SQL client/JDBC.
+-- :jobExecutionId is a SQL client/JDBC bind parameter.
 SELECT
     je.JOB_EXECUTION_ID,
     je.JOB_INSTANCE_ID,
@@ -70,7 +70,7 @@ FROM BATCH_JOB_EXECUTION je
 WHERE je.JOB_EXECUTION_ID = :jobExecutionId;
 ```
 
-Truy vấn chi tiết step và các partition thuộc lần chạy đó:
+Query step and partition details for that execution:
 
 ```sql
 SELECT
@@ -94,9 +94,9 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_NAME, se.STEP_EXECUTION_ID;
 ```
 
-Đối với một nhóm partition, thêm điều kiện phù hợp với quy ước đặt tên trong ứng dụng, chẳng hạn `AND se.STEP_NAME LIKE 'importWorker:%'`. Tên partition phụ thuộc cấu hình, nên **không mặc định mọi partition đều có tên theo mẫu này**. Các bảng có thể dùng prefix khác `BATCH_`; SQL trên dùng cú pháp named parameter và cần được điều chỉnh theo client/DB thực tế.
+For a specific partition group, add a filter matching your application's naming convention, such as `AND se.STEP_NAME LIKE 'importWorker:%'`. Partition names depend on configuration, so **do not assume every partition follows this pattern**. Tables may use a prefix other than `BATCH_`; the SQL above uses named parameters and must be adapted to your client/DB.
 
-Để so sánh các lần chạy của **cùng job instance**:
+To compare runs of the **same job instance**:
 
 ```sql
 SELECT
@@ -110,245 +110,245 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY je.JOB_EXECUTION_ID;
 ```
 
-Các bộ đếm và trạng thái trong repository phản ánh tiến trình đã được framework ghi nhận tại thời điểm chụp. Chúng không thay thế bằng chứng về số bản ghi thực tế trong hệ thống đích, đặc biệt khi writer gọi API ngoài transaction hoặc khi nhiều worker cùng ghi chung một tài nguyên.
+Repository counters and statuses reflect framework-recorded progress at snapshot time. They do not replace direct proof of records in target systems, especially when writers call external APIs outside transactions or multiple workers write to shared resources.
 
-## 4. Lập timeline có thể kiểm chứng
+## 4. Build a Verifiable Timeline
 
-Timeline nên theo dạng **thời điểm → sự kiện quan sát được → nguồn chứng cứ → hệ quả/quyết định**. Đừng gộp thời gian *lỗi bắt đầu*, *hệ thống phát hiện*, *người vận hành xác nhận*, *thực hiện giảm tác động* và *dữ liệu thực sự phục hồi* thành một mốc “đã xử lý”.
+Format timelines as **timestamp → observable event → evidence source → consequence/decision**. Never collapse *when failure began*, *when monitoring detected it*, *when operators acknowledged it*, *when mitigation ran*, and *when data actually recovered* into a single "resolved" timestamp.
 
-Ví dụ giả định (tất cả thời gian là UTC):
+Hypothetical example (all times UTC):
 
-| Thời điểm | Sự kiện | Bằng chứng |
+| Time | Event | Evidence |
 | --- | --- | --- |
-| 01:00 | `settlementImport` khởi chạy, dự kiến 12 partition | `BATCH_JOB_EXECUTION`, log manager |
-| 01:03 | Worker active tăng; DB pool luôn chạm mức tối đa | Metrics executor và HikariCP |
-| 01:05 | Xuất hiện timeout khi chờ kết nối; một số worker bắt đầu thất bại | Stack trace, `BATCH_STEP_EXECUTION` |
-| 01:08 | Cảnh báo job chậm được phát; đội on-call tiếp nhận | Alert history, incident channel |
-| 01:11 | Hạn chế retry tự động trong phạm vi được kiểm soát | Thay đổi runtime, log |
-| 01:24 | Áp dụng cấu hình concurrency đã được xác nhận an toàn | Deployment/config audit |
-| 01:30 | Restart theo quy trình và đối chiếu partition cần chạy lại | `JOB_EXECUTION_ID` mới, metadata |
-| 01:42 | Job hoàn tất; xác minh đầu ra theo khóa nghiệp vụ | Job status, reconciliation report |
+| 01:00 | `settlementImport` launched, planning 12 partitions | `BATCH_JOB_EXECUTION`, manager logs |
+| 01:03 | Active workers rose; DB pool pinned at maximum | Executor and HikariCP metrics |
+| 01:05 | Connection acquisition timeouts began; several workers started failing | Stack traces, `BATCH_STEP_EXECUTION` |
+| 01:08 | Slow-job alert fired; on-call acknowledged | Alert history, incident channel |
+| 01:11 | Throttled automatic retries within controlled scope | Runtime change, logs |
+| 01:24 | Applied concurrency config verified as safe | Deployment/config audit |
+| 01:30 | Executed controlled restart and verified partitions to rerun | New `JOB_EXECUTION_ID`, metadata |
+| 01:42 | Job finished; outputs verified by business key | Job status, reconciliation report |
 
-Ví dụ trên có SLA phải bàn giao trước **01:30 UTC**, nên thời gian trễ là **12 phút**, dù hệ thống bắt đầu có lỗi trước đó. Nếu log các máy lệch đồng hồ, dùng NTP/trace và thông tin thứ tự sự kiện để điều chỉnh, đồng thời ghi lại sai số; không gán chính xác đến mili giây khi nguồn không đủ tin cậy.
+Here the SLA required delivery before **01:30 UTC**, resulting in a **12-minute** delay even though errors began earlier. If machine clocks drift across logs, use NTP/trace data and causal ordering to align them while noting uncertainty—do not claim millisecond precision when sources lack synchronized clocks.
 
-Có thể biểu diễn quy trình điều tra:
+The investigation flow can be represented as:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện và xác nhận tác động] --> B[Giảm tác động và phục hồi an toàn]
-    B --> C[Chốt phạm vi execution, partition và dữ liệu]
-    C --> D[Thu thập metadata, log, metrics, thay đổi cấu hình]
-    D --> E[Dựng timeline; kiểm tra giả thuyết]
-    E --> F[Viết cơ chế lỗi, nguyên nhân và yếu tố góp phần]
-    F --> G[Hành động cải tiến có owner và bằng chứng nghiệm thu]
-    G --> H[Kiểm chứng bằng test, diễn tập và quan sát sản xuất]
+    A[Detect and confirm impact] --> B[Mitigate impact and recover safely]
+    B --> C[Lock execution, partition, and data scope]
+    C --> D[Collect metadata, logs, metrics, config changes]
+    D --> E[Build timeline; test hypotheses]
+    E --> F[Document failure mechanism, root cause, contributing factors]
+    F --> G[Define owned action items with acceptance evidence]
+    G --> H[Verify via tests, drills, and production telemetry]
 ```
 
-## 5. Tìm nguyên nhân: sự kiện khởi phát, cơ chế lỗi và yếu tố góp phần
+## 5. Identifying Causes: Trigger, Failure Mechanism, and Contributing Factors
 
-Một postmortem tốt tách ít nhất bốn lớp:
+A strong postmortem separates at least four layers:
 
-| Lớp phân tích | Nội dung | Minh họa |
+| Analysis layer | Content | Illustration |
 | --- | --- | --- |
-| **Trigger** | Điều gì làm sự cố bắt đầu tại thời điểm đó? | Rollout tăng số worker đồng thời |
-| **Failure mechanism** | Chuỗi kỹ thuật cụ thể dẫn tới tác động | Concurrency vượt capacity DB → timeout mượn connection → retry → thêm tải |
-| **Contributing factors** | Vì sao hệ thống dễ bị tổn thương / phát hiện chậm? | Thiếu chỉ số pool pending, không có load test sát sản xuất |
-| **Detection / mitigation gaps** | Cơ chế phát hiện và giới hạn thiệt hại thiếu gì? | Chỉ alert khi job `FAILED`, không cảnh báo backlog và deadline |
+| **Trigger** | What initiated the incident at that moment? | Rollout increasing concurrent worker count |
+| **Failure mechanism** | Exact technical chain leading to impact | Concurrency exceeded DB capacity → connection acquire timeouts → retries → heavier load |
+| **Contributing factors** | Why was the system vulnerable or slow to detect it? | Missing pool pending metric; no production-scale load test |
+| **Detection / mitigation gaps** | What was missing to detect or bound damage? | Alerted only on job `FAILED`, missing backlog and deadline alerts |
 
-Nên xuất phát từ **dữ kiện** rồi lập giả thuyết, kiểm tra bằng timeline và metrics. Tránh ghi “DB chậm là nguyên nhân gốc” nếu chưa biết vì sao DB chậm, tại sao worker không được giới hạn và vì sao cảnh báo không phát sớm.
+Start from **facts**, form hypotheses, and test them against timelines and metrics. Avoid stopping at "DB slow was the root cause" without explaining why the DB slowed, why workers were uncapped, and why alerts failed to fire earlier.
 
-Ví dụ phân tích chuỗi nguyên nhân:
+Example causal chain analysis:
 
-1. Tham số concurrency của worker được tăng nhằm giảm thời gian hoàn tất.
-2. Pool kết nối cơ sở dữ liệu không được tăng tương ứng, trong khi có workload khác dùng chung.
-3. Nhiều worker giữ connection khi xử lý chunk; các worker còn lại chờ pool và timeout.
-4. Retry của một số thao tác tiếp tục gia tăng số lần truy cập, làm hàng đợi và độ trễ lớn hơn.
-5. Dashboard không có tín hiệu “connection pending + throughput giảm”; cảnh báo chỉ xuất hiện sau khi tiến độ đã suy giảm.
+1. Worker concurrency parameters were raised to shorten completion time.
+2. The database connection pool was not scaled proportionally while sibling workloads shared the DB.
+3. Active workers held connections during chunk processing; remaining workers waited on the pool and timed out.
+4. Retries of timed-out operations added further DB attempts, growing queues and latency.
+5. Dashboards lacked a combined "connection pending + falling throughput" signal; alerts fired only after progress collapsed.
 
-Hành động sửa phải khớp **từng cơ chế có bằng chứng**: giới hạn concurrency theo ngân sách DB; kiểm thử tải với throughput và lock contention; đặt timeout/retry/backoff có giới hạn; thêm cảnh báo sớm; và xác minh hiệu quả bằng phép đo. “Nhắc mọi người cẩn thận khi scale” không giải quyết được điều kiện kỹ thuật đã tạo sự cố.
+Remediation actions must match **each evidenced mechanism**: cap concurrency to the DB budget, load-test throughput and lock contention, enforce bounded timeouts/retries/backoff, add leading alerts, and verify impact via measurements. "Remind everyone to be careful when scaling" does not fix the technical conditions that caused the incident.
 
-### Đánh giá bằng chứng và sự không chắc chắn
+### Weighing evidence and uncertainty
 
-Phân biệt trong báo cáo:
+Distinguish explicitly in the report:
 
-- **Đã xác nhận:** có log timeout chờ connection tại 01:05 và metric pending tăng cùng thời điểm.
-- **Có khả năng cao:** tăng concurrency là yếu tố làm tình trạng pool nghiêm trọng hơn; cần đối chiếu chính xác phiên bản cấu hình được áp dụng.
-- **Chưa xác minh:** retry có tạo duplicate side effects ở API ngoài hay không; cần đối soát idempotency key.
-- **Đã loại trừ bằng kiểm tra:** không có deadlock được DB ghi nhận trong khoảng thời gian sự cố (nếu đã tra đúng hệ thống và khoảng thời gian).
+- **Confirmed:** connection wait timeout logs appeared at 01:05 alongside rising pending metrics.
+- **Highly likely:** increased concurrency worsened pool exhaustion; exact applied config version must still be cross-checked.
+- **Unverified:** whether retries caused duplicate side effects in the external API; requires idempotency-key reconciliation.
+- **Ruled out by evidence:** zero DB deadlocks recorded during the incident window (provided the right DB and window were queried).
 
-Dùng mức độ chắc chắn phù hợp; một dashboard trống vì mất metrics không chứng minh tài nguyên hoạt động bình thường.
+Calibrate certainty accurately; an empty dashboard caused by dropped metrics never proves resources were healthy.
 
-## 6. Checklist nguyên nhân đặc thù khi scale Spring Batch
+## 6. Scaling-Specific Root-Cause Checklist for Spring Batch
 
-| Kiến trúc / tính năng | Dấu hiệu cần điều tra | Bằng chứng hoặc câu hỏi quyết định |
+| Architecture / feature | Symptoms to investigate | Evidence or decisive questions |
 | --- | --- | --- |
-| **Multi-threaded step** | Kết quả trùng, thứ tự không ổn định, reader dùng state chung | Reader/processor/writer có thread-safe? State/connection/transaction có bị chia sẻ sai? |
-| **Parallel steps** | Một step hoàn tất sớm nhưng job vẫn chậm hoặc fail | Step phụ thuộc lẫn nhau? Có cạnh tranh DB/CPU/I/O giữa các flow? |
-| **Local partitioning** | Nhiều partition `STARTING`, queue chờ, executor reject | `gridSize`, số partition thực tế, active/queued threads, queue capacity, rejection policy? |
-| **Remote partitioning** | Message tích tụ, consumer biến mất, kết quả về trễ | Ready/unacked/redelivery, worker heartbeat, broker ack, dispatch timeout, worker logs? |
-| **Partition skew** | Vài partition chạy lâu hơn hẳn số còn lại | Dải dữ liệu phân không đều? Hot keys, range scans, lock contention? |
-| **Retry / skip** | Retry storm, số skip bất thường, tăng `ROLLBACK_COUNT` | Retryable exception đúng chưa? backoff, retry limit, skip limit, idempotency? |
-| **Restart** | Chạy lại một phần dữ liệu, bị trùng hoặc bỏ sót | `ExecutionContext`, checkpoint, identifying job params, writer idempotency, partition key ổn định? |
-| **Triển khai worker** | Phiên bản worker không đồng nhất, lỗi serialization/config | Image digest, config version, rolling deployment, compatibility của payload và schema? |
-| **Resource exhaustion** | Hết connection, OOM, CPU throttle, GC dài | Pool waits, container limit, DB locks, thread dump, heap/GC metrics, giới hạn kết nối? |
+| **Multi-threaded step** | Duplicate outputs, unstable ordering, shared-state reader | Are reader/processor/writer thread-safe? Is state/connection/TX improperly shared? |
+| **Parallel steps** | One step finishes early while job stays slow or fails | Step dependencies? DB/CPU/I/O contention across concurrent flows? |
+| **Local partitioning** | Many `STARTING` partitions, queued tasks, executor rejections | `gridSize`, actual partitions, active/queued threads, queue capacity, rejection policy? |
+| **Remote partitioning** | Growing message backlog, vanishing consumers, late results | Ready/unacked/redeliveries, worker heartbeats, broker acks, dispatch timeouts, worker logs? |
+| **Partition skew** | A few partitions run vastly longer than siblings | Uneven data slices? Hot keys, range scans, lock contention? |
+| **Retry / skip** | Retry storms, abnormal skips, climbing `ROLLBACK_COUNT` | Accurate retryable exceptions? Backoff, retry limit, skip limit, idempotency? |
+| **Restart** | Reprocesses partial data, duplicates or drops records | `ExecutionContext`, checkpoints, identifying job params, writer idempotency, stable partition keys? |
+| **Worker deployment** | Mixed worker versions, serialization/config errors | Image digests, config versions, rolling deploy state, payload/schema compatibility? |
+| **Resource exhaustion** | Connection exhaustion, OOM, CPU throttling, long GC | Pool waits, container limits, DB locks, thread dumps, heap/GC metrics, connection caps? |
 
-Để phân biệt **partition pending** với partition đã bắt đầu nhưng mắc kẹt, phải phối hợp metadata `StepExecution` với executor/broker và tiến độ xử lý. Spring Batch không có `BatchStatus.PENDING` chính thức; `STARTING` có thể là **ứng viên chờ** nhưng không đủ để kết luận nguyên nhân. `STARTED` mà không có tiến độ cũng cần điều tra, song không tự động là pending. Khi postmortem, mô tả rõ quy tắc phân loại và nguồn dữ liệu.
+To distinguish a **pending partition** from one that started and wedged, combine `StepExecution` metadata with executor/broker state and processing progress. Spring Batch has no official `BatchStatus.PENDING`; `STARTING` may indicate a **pending candidate** but cannot prove the cause alone. `STARTED` with zero progress also warrants investigation, yet is not automatically pending. In your postmortem, document the classification rule and data sources clearly.
 
-## 7. Kiểm chứng đúng đắn dữ liệu và khả năng restart
+## 7. Verifying Data Correctness and Restartability
 
-Khắc phục một job bằng việc restart rồi thấy `COMPLETED` vẫn để ngỏ câu hỏi quan trọng: **dữ liệu có đầy đủ và không trùng không?** Cần một chiến lược đối soát độc lập, phù hợp với nghiệp vụ:
+Recovering a job via restart and seeing `COMPLETED` still leaves a crucial question open: **is the data complete and free of duplicates?** You need an independent reconciliation strategy aligned with business rules:
 
-| Phép kiểm tra | Mục đích | Lưu ý |
+| Verification check | Purpose | Notes |
 | --- | --- | --- |
-| Đếm nguồn/đích theo khoảng thời gian và partition | Phát hiện thiếu hoặc tăng bất thường | Có thể khác nếu processor lọc bản ghi; tính riêng `FILTER_COUNT` |
-| So khớp khóa nghiệp vụ | Phát hiện thiếu hoặc trùng | Dùng khóa định danh ổn định, tránh chỉ dựa vào số dòng |
-| Kiểm tra checksum hoặc tổng nghiệp vụ | Phát hiện sai giá trị âm thầm | Chọn hàm tổng hợp/chuẩn hóa phù hợp |
-| Kiểm tra watermark/checkpoint | Xác minh resume đúng điểm | Phân biệt checkpoint đã commit và trạng thái bộ nhớ |
-| Đối chiếu event/API ngoài | Xác minh side effect | API ngoài không tự động rollback theo transaction của batch |
-| Kiểm tra hậu quả ở hệ thống hạ nguồn | Xác minh impact đã hết | Báo cáo và cache có thể cần refresh lại |
+| Source/target counts by time window and partition | Catch missing rows or unexpected spikes | May differ if processors filter records; track `FILTER_COUNT` separately |
+| Business-key matching | Detect missing or duplicate items | Use stable identifying keys; avoid relying on row counts alone |
+| Checksums or business totals | Catch silent value corruption | Choose appropriate aggregation/normalization functions |
+| Watermark/checkpoint inspection | Verify resume started at the right point | Distinguish committed checkpoints from in-memory state |
+| External event/API reconciliation | Verify non-DB side effects | External APIs do not auto-roll back with batch transactions |
+| Downstream impact verification | Confirm residual impact cleared | Reports and caches may need refreshing |
 
-Mô hình xử lý an toàn thường cần **idempotency** ở ranh giới ghi kết quả. Ví dụ, khi ghi vào bảng tổng hợp, đặt unique constraint trên `(business_date, business_key)` và sử dụng upsert có quy tắc nghiệp vụ rõ ràng; khi gọi dịch vụ ngoài, truyền idempotency key bền vững để retry không nhân đôi side effect. Key phải gắn với **đơn vị nghiệp vụ cần xử lý đúng một lần**, không đơn thuần là `STEP_EXECUTION_ID` vì identifier của execution có thể thay đổi qua restart.
+Safe processing models normally enforce **idempotency** at write boundaries. For example, when writing to summary tables, place a unique constraint on `(business_date, business_key)` and use upserts governed by business rules; when calling external services, pass durable idempotency keys so retries never duplicate side effects. Keys must bind to the **logical business unit that must happen once**, not merely `STEP_EXECUTION_ID`, since execution IDs change across restarts.
 
 ```text
-Idempotency key (minh họa):
+Idempotency key (illustrative):
 settlement:{businessDate}:{transactionId}:{operationType}
 
-Không nên dùng:
+Avoid using:
 settlement:{jobExecutionId}:{transactionId}
-# Vì restart thường tạo JobExecution mới cho cùng công việc.
+# Because restarts typically create a new JobExecution for the same work.
 ```
 
-Cần xác định transaction boundary của reader/processor/writer, kích thước chunk, chính sách skip/retry, cách cập nhật `ExecutionContext`, và tính ổn định của partition key khi restart. Với remote partitioning, cơ chế gửi/nhận thông điệp có thể dẫn tới redelivery; xử lý trùng phải được thiết kế để an toàn, thay vì giả định mỗi message luôn chỉ được giao đúng một lần.
+Define transaction boundaries across reader/processor/writer, chunk size, skip/retry policies, `ExecutionContext` persistence, and partition key stability across restarts. With remote partitioning, messaging transports can trigger redeliveries; design duplicate handling to be safe rather than assuming every message is delivered strictly once.
 
-Nếu phát hiện dữ liệu sai, ghi rõ **kế hoạch bù trừ (compensation)**, tập bản ghi ảnh hưởng, tiêu chuẩn đối soát, cách chống xử lý trùng khi chạy lại và người phê duyệt thao tác ảnh hưởng dữ liệu. Không khởi chạy một job mới với tham số nhận diện tùy tiện chỉ để “né” trạng thái failed của execution cũ: việc đó có thể tạo `JobInstance` khác và làm mất cơ chế restart dự kiến.
+If bad data is found, document the **compensation plan**, affected record set, reconciliation criteria, duplicate-prevention controls on rerun, and data-change approver. Never launch a new job with arbitrary identifying parameters merely to "dodge" a failed execution state: that creates a separate `JobInstance` and discards intended restart semantics.
 
-## 8. Mẫu postmortem dùng trực tiếp
+## 8. Ready-to-Use Postmortem Template
 
-Nhóm có thể áp dụng mẫu dưới đây và điều chỉnh theo mức độ nghiêm trọng. Phần chưa có bằng chứng phải ghi “Chưa xác minh” và gắn người phụ trách.
+Teams can adopt the template below and scale depth to incident severity. Mark unconfirmed items as "Unverified" with an assigned owner.
 
 ```markdown
-# Postmortem: [Mã sự cố] — [Tên ngắn gọn]
+# Postmortem: [Incident ID] — [Short Title]
 
-- Trạng thái báo cáo: Draft / Reviewed / Closed
-- Ngày và múi giờ: [YYYY-MM-DD, UTC]
-- Job / môi trường / phiên bản: [...]
+- Report status: Draft / Reviewed / Closed
+- Date and timezone: [YYYY-MM-DD, UTC]
+- Job / environment / version: [...]
 - JOB_INSTANCE_ID: [...]
-- Các JOB_EXECUTION_ID liên quan: [...]
-- Chủ trì điều tra / người rà soát: [...]
-- Mức độ ảnh hưởng / SLA: [...]
+- Related JOB_EXECUTION_IDs: [...]
+- Investigation lead / reviewers: [...]
+- Severity / SLA impact: [...]
 
-## Tóm tắt và tác động
-- Điều gì xảy ra (2–4 câu, không suy đoán):
-- Bắt đầu ảnh hưởng / phát hiện / giảm tác động / phục hồi:
-- Số partition, records, hệ thống và người dùng bị ảnh hưởng:
-- Kết quả đối soát dữ liệu (phương pháp + bằng chứng):
-- Những điều còn chưa chắc chắn:
+## Summary and Impact
+- What happened (2–4 factual sentences, no speculation):
+- Impact start / detection / mitigation / recovery timestamps:
+- Affected partitions, records, systems, and users:
+- Data reconciliation result (method + evidence):
+- Open uncertainties:
 
 ## Timeline (UTC)
-| Thời điểm | Quan sát / quyết định | Nguồn chứng cứ |
+| Time | Observation / decision | Evidence source |
 | --- | --- | --- |
 | ... | ... | ... |
 
-## Phân tích
+## Analysis
 - Trigger:
-- Cơ chế lỗi (quan hệ nhân quả có chứng cứ):
-- Yếu tố góp phần:
-- Vì sao cảnh báo/giới hạn tải chưa ngăn sự cố:
-- Giả thuyết đã kiểm tra và kết luận:
-- Những tín hiệu còn thiếu:
+- Failure mechanism (evidence-backed causal chain):
+- Contributing factors:
+- Why alerts/load limits failed to prevent the incident:
+- Hypotheses tested and conclusions:
+- Missing telemetry signals:
 
-## Ứng phó và phục hồi
-- Biện pháp giảm tác động đã thực hiện:
-- Thay đổi concurrency, retries, timeout hoặc deployment:
-- Cách xác nhận restart an toàn:
-- Kết quả đối soát đầu ra và tác động còn tồn:
+## Response and Recovery
+- Mitigations applied:
+- Concurrency, retry, timeout, or deployment changes:
+- How safe restart was verified:
+- Output reconciliation results and residual impact:
 
-## Điều đã hiệu quả / Điều cần cải thiện
-- Cơ chế đã giúp phát hiện hoặc hạn chế thiệt hại:
-- Điểm gây chậm xử lý hoặc tăng mức độ ảnh hưởng:
+## What Worked Well / What Needs Improvement
+- Mechanisms that helped detect or limit damage:
+- Factors that slowed triage or widened impact:
 
-## Hành động phòng ngừa
-| Action ID | Việc cụ thể | Owner | Hạn | Cách kiểm chứng |
+## Preventive Actions
+| Action ID | Specific deliverable | Owner | Due date | Verification method |
 | --- | --- | --- | --- | --- |
 | A1 | ... | ... | ... | ... |
 
-## Kiểm tra sau khi đóng
-- Test/load test/chaos drill đã chạy:
-- Metrics xác nhận hiệu quả:
-- Rủi ro tồn đọng và kế hoạch xử lý:
-- Liên kết dashboard, log, incident ticket, PR, kết quả đối soát:
+## Post-Closure Verification
+- Tests/load tests/chaos drills executed:
+- Metrics confirming effectiveness:
+- Residual risks and tracking plan:
+- Links to dashboards, logs, incident ticket, PRs, reconciliation evidence:
 ```
 
-Mẫu không thay thế bằng chứng thực tế. Nên liên kết trực tiếp tới `JOB_EXECUTION_ID`, truy vấn đã dùng (không lộ bí mật), biểu đồ metrics có thời gian và kết quả đối soát có thể kiểm tra lại.
+A template never substitutes for real evidence. Link directly to `JOB_EXECUTION_ID`s, queries executed (scrubbed of secrets), timestamped metric charts, and verifiable reconciliation results.
 
-## 9. Ví dụ postmortem đã điền: tăng worker làm cạn DB pool
+## 9. Filled-In Postmortem Example: Scaling Workers Exhausted the DB Pool
 
-**Đây là tình huống minh họa, không phải dữ liệu của một hệ thống cụ thể.**
+**This is an illustrative scenario, not telemetry from a real production system.**
 
-**Tóm tắt:** Job `settlementImport` chia 2 triệu bản ghi thành 12 partition. Sau một lần triển khai, giới hạn thực thi đồng thời tăng từ 4 lên 12 nhưng pool kết nối chia sẻ vẫn giữ tối đa 6. Hàng đợi chờ DB connection tăng, một số chunk timeout và job thất bại. Kết quả bàn giao trễ 12 phút so với SLA. Đội vận hành phục hồi bằng cách điều chỉnh concurrency, thực hiện restart có kiểm soát và đối soát đầu ra.
+**Summary:** Job `settlementImport` splits 2 million records into 12 partitions. After a deployment, concurrency was raised from 4 to 12 while the shared connection pool stayed capped at 6. DB connection waits climbed, several chunks timed out, and the job failed. Delivery missed SLA by 12 minutes. Operations recovered by throttling concurrency back, executing a controlled restart, and reconciling outputs.
 
-**Tác động:** trong `JOB_EXECUTION_ID=1451`, 8/12 partition `COMPLETED`, 4/12 `FAILED`. Các bản ghi của bốn partition lỗi đến đích chậm. Dữ liệu cuối cùng được bàn giao tại 01:42 UTC thay vì 01:30 UTC; sau restart và kiểm tra toàn bộ khóa nghiệp vụ trong phạm vi công việc, không phát hiện bản ghi thiếu hoặc trùng. Mức độ an toàn này dựa trên đối soát của tình huống minh họa, không thể suy ra chỉ từ status `COMPLETED`.
+**Impact:** in `JOB_EXECUTION_ID=1451`, 8/12 partitions `COMPLETED` and 4/12 `FAILED`. Records from the four failed partitions arrived late. Final data was delivered at 01:42 UTC instead of 01:30 UTC; after restart and full business-key checks within scope, zero missing or duplicate records were found. This safety claim rests on reconciliation in the illustrative scenario and cannot be inferred solely from `COMPLETED`.
 
-**Bằng chứng:** sự thay đổi concurrency xuất hiện trong lịch sử cấu hình trước 01:00; từ 01:03 pool hoạt động ở mức tối đa và số thread chờ connection tăng; timeout bắt đầu lúc 01:05; `ROLLBACK_COUNT` của các partition lỗi tăng; throughput giảm. DB metrics không cho thấy deadlock trong khoảng điều tra; từ đó nhóm tập trung vào tranh chấp connection và retry.
+**Evidence:** the concurrency bump appeared in config history prior to 01:00; starting at 01:03, pool usage pinned at max while threads waiting on connections rose; timeouts began at 01:05; `ROLLBACK_COUNT` rose on failing partitions while throughput fell. DB metrics showed zero deadlocks during the incident window, focusing investigation on connection contention and retries.
 
-**Cơ chế lỗi:** số partition chạy đồng thời vượt ngân sách connection thực tế. Khi một số worker chờ mượn connection, chúng chiếm worker threads và kéo dài chunk; retry của các thao tác timeout làm hệ thống tiếp tục chịu tải. Việc thiếu alert trên `connection pending` và throughput khiến đội phản ứng khi job đã mất đáng kể thời gian.
+**Failure mechanism:** concurrent active partitions exceeded the true connection budget. As workers waited to borrow connections, they tied up worker threads and stretched chunk durations; retries on timed-out operations kept load elevated. Lacking alerts on `connection pending` plus throughput meant the team engaged only after significant time was lost.
 
-**Khôi phục:** giảm concurrency về mức đã đo có đủ DB capacity, kiểm tra các partition hoàn tất và trạng thái lỗi, rồi dùng restart chuẩn của Spring Batch với cùng job instance khi điều kiện cho phép. Đội đối soát dữ liệu theo khóa nghiệp vụ, kiểm tra side effects và xác nhận tác động hạ nguồn trước khi đóng sự cố.
+**Recovery:** lowered concurrency back to a level verified within DB capacity, inspected completed partitions and failure states, and triggered standard Spring Batch restart on the same job instance once preconditions held. The team reconciled outputs by business key, verified side effects, and confirmed downstream systems caught up before closing.
 
 **Action items:**
 
-| ID | Hành động | Owner (vai trò) | Hạn minh họa | Tiêu chí hoàn tất |
+| ID | Action | Owner (role) | Illustrative due date | Completion criteria |
 | --- | --- | --- | --- | --- |
-| A1 | Ràng buộc số worker đồng thời với ngân sách connection pool, có headroom cho workload khác | Platform | T+2 ngày | Load test không có connection timeout tại tải mục tiêu |
-| A2 | Thêm alert kết hợp queue backlog, throughput và DB pool pending | SRE | T+5 ngày | Diễn tập cho thấy cảnh báo phát trước khi trễ SLA |
-| A3 | Chuẩn hóa retry limit, backoff và phân loại exception DB | Batch team | T+7 ngày | Fault injection không gây retry storm; lỗi không retry được thất bại nhanh |
-| A4 | Bổ sung test restart với partition fail giữa chunk và writer idempotent | Batch team | T+10 ngày | Đối soát không thiếu/trùng trong kịch bản fault |
-| A5 | Bổ sung bước rà soát capacity và rollback trong checklist rollout | Release owner | T+7 ngày | Thay đổi concurrency bắt buộc kèm kết quả capacity test |
+| A1 | Bind max concurrent workers to connection pool budget with headroom for sibling workloads | Platform | T+2 days | Load test passes with zero connection timeouts at target rate |
+| A2 | Add composite alert combining queue backlog, throughput, and DB pool pending | SRE | T+5 days | Drill confirms alert fires before SLA breach |
+| A3 | Standardize retry limits, backoff, and DB exception classification | Batch team | T+7 days | Fault injection produces zero retry storms; non-retryables fail fast |
+| A4 | Add restart tests covering mid-chunk partition failures and idempotent writers | Batch team | T+10 days | Reconciliation finds zero missing/duplicate rows in fault scenario |
+| A5 | Add capacity review and rollback steps to rollout checklist | Release owner | T+7 days | Concurrency changes require attached capacity-test evidence |
 
-Lưu ý: các mốc `T+...` là ví dụ thời hạn tính từ lúc chốt postmortem; khi áp dụng cần chuyển thành ngày cụ thể và chỉ định **một người chịu trách nhiệm** cho mỗi hành động. Biện pháp “giảm concurrency” là cách khôi phục tức thời; giải pháp dài hạn còn phải xử lý capacity planning, retry, quan sát và các trường hợp dữ liệu sai.
+Note: `T+...` offsets are illustrative deadlines counted from postmortem sign-off; convert them into concrete dates and assign **a single accountable person** per action. "Lowering concurrency" was an immediate mitigation; long-term prevention requires capacity planning, retry governance, observability, and bad-data handling.
 
-## 10. Hành động cải tiến có thể nghiệm thu
+## 10. Verifiable Improvement Actions
 
-Action item nên mô tả **thay đổi quan sát được** thay vì ý định. Viết “Thêm cảnh báo khi queue depth tăng ba chu kỳ liên tiếp và throughput bằng 0 trong khi job đang `STARTED`, có kiểm thử alert” cụ thể hơn “Cải thiện monitoring”. Ngưỡng thực tế phải được hiệu chỉnh theo kích thước partition, thời gian chunk, thời gian cold start và SLA.
+Action items must describe **observable system changes** rather than vague intentions. Writing "Add an alert firing when queue depth rises for three consecutive intervals with zero throughput while job is `STARTED`, tested via chaos drill" is far better than "Improve monitoring." Tune thresholds to partition size, chunk duration, cold-start latency, and SLAs.
 
-Ưu tiên các nhóm hành động:
+Prioritize action categories:
 
-1. **Ngăn lỗi tái diễn:** bảo vệ thread safety, khóa nghiệp vụ, idempotency, giới hạn concurrency, connection budget, retry/backoff, cấu hình timeout.
-2. **Giảm tác động:** circuit breaker hoặc backpressure khi áp dụng được, khả năng stop/restart an toàn, cách ly workload, rollback cấu hình đã kiểm chứng.
-3. **Phát hiện sớm:** throughput, partition tiến triển, retry/rollback, queue backlog, trạng thái worker, DB pool pending, tỉ lệ chậm SLA.
-4. **Rút ngắn phục hồi:** runbook theo `JOB_EXECUTION_ID`, dashboard theo partition, quy trình đối soát, thao tác khôi phục được diễn tập.
-5. **Kiểm chứng cải tiến:** test concurrency, fault injection, load test có tải hạ nguồn, diễn tập chết worker và restart trong điều kiện giới hạn tài nguyên.
+1. **Prevent recurrence:** thread safety guards, business keys, idempotency, concurrency caps, connection budgets, retries/backoff, explicit timeouts.
+2. **Limit blast radius:** circuit breakers or backpressure where applicable, safe stop/restart controls, workload isolation, verified config rollbacks.
+3. **Detect earlier:** throughput, partition progress, retries/rollbacks, queue backlogs, worker health, DB pool pending, SLA burn rates.
+4. **Shorten recovery:** runbooks keyed by `JOB_EXECUTION_ID`, per-partition dashboards, automated reconciliation scripts, practiced recovery drills.
+5. **Verify improvements:** concurrency tests, fault injection, load tests with downstream traffic, worker-kill drills, and resource-constrained restarts.
 
-Mỗi action nên có **owner, thời hạn, tiêu chí nghiệm thu và bằng chứng**: pull request, cấu hình đang áp dụng, kết quả test hoặc đồ thị quan sát sau rollout. Nếu hành động bị hoãn, ghi rủi ro tồn tại và người quyết định.
+Every action needs an **owner, due date, acceptance criteria, and proof**: pull request, live config, test report, or post-rollout metric graphs. If an action is deferred, record the accepted risk and decision maker.
 
-## 11. Đo chất lượng ứng phó và học từ nhiều sự cố
+## 11. Measuring Response Quality and Learning Across Incidents
 
-Để so sánh nhiều postmortem, nhóm có thể theo dõi:
+To compare multiple postmortems over time, teams can track:
 
-| Chỉ số | Cách hiểu / cách đo |
+| Metric | Definition / measurement |
 | --- | --- |
-| **Time to detect** | Từ lúc ảnh hưởng bắt đầu đến lúc hệ thống phát hiện được; ghi rõ mốc nào là ước tính |
-| **Time to mitigate** | Từ lúc phát hiện đến khi có biện pháp giảm tác động hiệu quả |
-| **Time to restore** | Từ lúc ảnh hưởng bắt đầu đến khi dữ liệu/dịch vụ đáp ứng tiêu chí phục hồi |
-| **SLA breach duration** | Thời gian vượt hạn bàn giao đã thỏa thuận |
-| **Max queue backlog** | Độ sâu queue lớn nhất tại cùng thời gian đo, phân biệt ready và in-flight |
-| **Partition skew** | Độ chênh lệch thời lượng/khối lượng giữa partition; dùng percentile thay vì chỉ trung bình |
-| **Retry/rollback pressure** | Tỉ lệ retry, rollback, timeout trên đơn vị công việc |
-| **Data reconciliation result** | Số bản ghi thiếu/trùng/sai còn lại sau phục hồi |
-| **Action completion** | Hành động đã nghiệm thu đúng hạn và đã chứng minh hiệu quả |
+| **Time to detect** | From impact start until system detection; mark any estimated timestamps |
+| **Time to mitigate** | From detection until effective impact-reducing mitigation takes effect |
+| **Time to restore** | From impact start until data/service meets recovery criteria |
+| **SLA breach duration** | Duration past the agreed delivery deadline |
+| **Max queue backlog** | Peak queue depth at matching timestamp, separating ready vs. in-flight |
+| **Partition skew** | Duration/volume spread across partitions; use percentiles rather than averages alone |
+| **Retry/rollback pressure** | Ratio of retries, rollbacks, and timeouts per unit of work |
+| **Data reconciliation result** | Residual missing/duplicate/corrupt records post-recovery |
+| **Action completion** | Actions accepted on time with proven effectiveness |
 
-Không dùng riêng MTTR để đánh giá con người; số liệu phục hồi phụ thuộc độ phức tạp và tác động của sự cố. Quan trọng hơn là **cải thiện tốc độ phát hiện, độ tin cậy dữ liệu và khả năng khôi phục có thể kiểm chứng**.
+Never use MTTR alone to evaluate individuals; recovery duration depends heavily on incident complexity and blast radius. What matters is **improving detection speed, data reliability, and verifiable recoverability**.
 
-Một postmortem được xem là **đủ điều kiện đóng** khi tác động đã được định lượng và đối soát, timeline có bằng chứng, cơ chế lỗi được giải thích ở mức có thể hành động, các điều chưa chắc chắn được ghi rõ, và hành động phòng ngừa có owner cùng tiêu chí nghiệm thu. Việc triển khai action có thể diễn ra sau khi báo cáo được phê duyệt; nên tiếp tục theo dõi cho đến khi kiểm chứng hiệu quả trong môi trường phù hợp.
+A postmortem is **eligible to close** once impact is quantified and reconciled, the timeline is backed by evidence, the failure mechanism is explained at an actionable level, open uncertainties are documented, and preventive actions have owners and acceptance criteria. Implementation of actions can proceed after report sign-off; continue tracking until verified in the appropriate environment.
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Một batch job có 16 partition chạy trên 4 remote workers. Sau triển khai, broker báo 12 message ready, 4 in-flight. Repository hiển thị 4 partition `STARTED`, 12 partition `STARTING`; 10 phút sau có 2 partition `FAILED`, hệ thống hạ nguồn báo dữ liệu thiếu. Trong log có `connection timeout` và redelivery. Đội đã restart job, cuối cùng trạng thái `COMPLETED`.
+A batch job has 16 partitions running across 4 remote workers. After a deployment, the broker reports 12 ready messages and 4 in-flight. The repository shows 4 partitions `STARTED` and 12 `STARTING`; 10 minutes later, 2 partitions become `FAILED`, and downstream systems report missing data. Logs show `connection timeout` and redeliveries. The team restarted the job, which eventually reached `COMPLETED`.
 
-Hãy lập đề cương postmortem gồm: (a) phạm vi các `JOB_EXECUTION_ID` cần thu thập; (b) ít nhất ba giả thuyết về cơ chế lỗi kèm loại bằng chứng phân biệt; (c) cách xác định 12 partition thực sự đang chờ hay đã nhận việc; (d) cách kiểm tra dữ liệu sau restart; (e) ba action item có tiêu chí nghiệm thu.
+Draft a postmortem outline covering: (a) which `JOB_EXECUTION_ID`s must be collected; (b) at least three failure-mechanism hypotheses along with distinguishing evidence; (c) how to tell whether the 12 partitions are genuinely queued or already picked up; (d) how to verify post-restart data; and (e) three action items with acceptance criteria.
 
-**Gợi ý:** kiểm tra các lần chạy cũ/mới cùng `JOB_INSTANCE_ID`; đối chiếu `StepExecution` với ready/in-flight, consumer health và trace dispatch; kiểm tra kết nối DB, số worker, timeout/retry và khoảng commit; đối soát khóa nghiệp vụ/side effect thay vì chỉ tin `COMPLETED`; đặt action về capacity test, alert theo tiến độ và restart/idempotency test. Những dữ kiện đã cho **chưa đủ** để khẳng định duy nhất một nguyên nhân, và redelivery không tự chứng minh có ghi trùng.
+**Hints:** inspect old and new executions under the same `JOB_INSTANCE_ID`; correlate `StepExecution` with ready/in-flight counts, consumer health, and dispatch traces; inspect DB connections, worker counts, timeouts/retries, and commit intervals; reconcile business keys and side effects rather than trusting `COMPLETED`; write action items for capacity testing, progress-based alerts, and restart/idempotency testing. The facts provided **are insufficient** to confirm a single root cause, and redelivery alone does not prove duplicate writes occurred.
 
 ---
 
-**Điểm cần mang vào vận hành:** postmortem tốt kết nối **execution cụ thể → dòng thời gian có bằng chứng → tác động nghiệp vụ → cơ chế kỹ thuật → hành động được kiểm chứng**. Đối với Spring Batch scaling, phải cùng lúc xem trạng thái step/partition, luồng dispatch, tài nguyên hệ thống và tính đúng đắn dữ liệu sau retry/restart. Cách làm này giúp biến một lần chữa sự cố thành thay đổi đo được cho các lần chạy tiếp theo.
+**Operational takeaway:** a strong postmortem connects **specific executions → evidence-backed timeline → business impact → technical mechanism → verified actions**. For scaled Spring Batch, inspect step/partition states, dispatch pipelines, system resources, and post-retry/restart data correctness together. Doing so turns every incident firefight into measurable improvements for future runs.

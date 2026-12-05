@@ -1,24 +1,24 @@
-# Identifier mặc định từ package hoặc tên module
+# Default Identifier from Package or Module Name
 
-Spring Modulith gán một định danh logic cho mỗi application module để phân biệt module trong mô hình kiến trúc và tham chiếu module đó trong các quy tắc dependency. Theo quy ước mặc định, identifier được suy ra từ tên package gốc của module. Ví dụ, module có base package `com.example.shop.inventory` thường có identifier `inventory`.
+Spring Modulith assigns a logical identifier to each application module to distinguish modules in the architectural model and reference them in dependency rules. By default convention, the identifier is derived from the module's root package name. For example, a module with base package `com.example.shop.inventory` typically has the identifier `inventory`.
 
-Identifier logic khác với tên package đầy đủ và tên hiển thị. Package đầy đủ là namespace Java dùng trong câu lệnh `package` và `import`; identifier là tên ngắn dùng để nhận diện module; `displayName` là nhãn dễ đọc dành cho tài liệu hoặc báo cáo. Từ Spring Modulith 1.3.0, có thể khai báo identifier tường minh bằng thuộc tính `id` của `@ApplicationModule`, nhờ đó giữ tên module ổn định khi package được đổi tên.
+The logical identifier differs from the full package name and the display name. The full package is the Java namespace used in `package` and `import` statements; the identifier is the short name used to identify the module; `displayName` is a human-readable label for documentation or reports. Since Spring Modulith 1.3.0, you can explicitly declare an identifier using the `id` attribute of `@ApplicationModule`, keeping the module name stable when the package is renamed.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, identifier giúp xác định module, khai báo `allowedDependencies` và giữ các tham chiếu kiến trúc dễ hiểu qua những lần refactor. Bài học này giải thích quy tắc mặc định, cách đặt `id` và cách quản lý thay đổi package mà không làm thay đổi danh tính logic của module.
+In `SPRING_MODULITH_MODULE_MODEL`, identifiers help identify modules, declare `allowedDependencies`, and keep architectural references understandable across refactorings. This lesson explains the default rules, how to set `id`, and how to manage package changes without altering the module's logical identity.
 
-## 1. Ba tên cần phân biệt
+## 1. Three Names to Distinguish
 
-Giả sử module tồn kho được đặt tại package `com.example.shop.inventory`:
+Suppose the inventory module is placed in the package `com.example.shop.inventory`:
 
-| Khái niệm | Giá trị ví dụ | Mục đích |
+| Concept | Example value | Purpose |
 |---|---|---|
-| Base package | `com.example.shop.inventory` | Namespace Java chứa các lớp của module |
-| Module identifier | `inventory` | Định danh logic của application module |
-| Display name | `Inventory Management` | Tên dễ đọc trong tài liệu hoặc báo cáo |
+| Base package | `com.example.shop.inventory` | Java namespace containing the module's classes |
+| Module identifier | `inventory` | Logical identifier of the application module |
+| Display name | `Inventory Management` | Human-readable name in documentation or reports |
 
-Ba giá trị có thể liên quan nhưng không thay thế cho nhau. Java compiler sử dụng package đầy đủ để phân giải kiểu. Spring Modulith sử dụng identifier để nhận diện module và tham chiếu module trong metadata. Display name phục vụ người đọc.
+The three values can be related, but they do not substitute for one another. The Java compiler uses the full package to resolve types. Spring Modulith uses the identifier to identify the module and reference it in metadata. The display name serves human readers.
 
-Ví dụ một module có thể được khai báo như sau:
+For example, a module can be declared as follows:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -27,11 +27,11 @@ Ví dụ một module có thể được khai báo như sau:
 package com.example.shop.inventory;
 ```
 
-Vì không đặt `id`, identifier được suy ra theo quy ước từ package gốc của module: `inventory`. `displayName` là `Inventory Management`, còn base package vẫn là `com.example.shop.inventory`.
+Because `id` is not set, the identifier is derived by convention from the module's root package: `inventory`. `displayName` is `Inventory Management`, while the base package remains `com.example.shop.inventory`.
 
-## 2. Identifier mặc định được suy ra từ package
+## 2. Default Identifier Derived from the Package
 
-Với cấu trúc module theo package, Spring Modulith thường lấy tên package gốc module làm logical name mặc định. Ví dụ:
+With a package-based module structure, Spring Modulith typically uses the module's root package name as the default logical name. For example:
 
 ```text
 com.example.shop
@@ -41,16 +41,16 @@ com.example.shop
 └── customer
 ```
 
-Các identifier mặc định tương ứng là:
+The corresponding default identifiers are:
 
-| Base package | Identifier mặc định |
+| Base package | Default identifier |
 |---|---|
 | `com.example.shop.inventory` | `inventory` |
 | `com.example.shop.order` | `order` |
 | `com.example.shop.payment` | `payment` |
 | `com.example.shop.customer` | `customer` |
 
-Identifier này là tên ngắn mà các module khác dùng khi khai báo dependency. Ví dụ, `order` có thể cho phép phụ thuộc vào module `inventory` bằng `allowedDependencies = "inventory"`.
+This identifier is the short name that other modules use when declaring dependencies. For example, `order` can allow a dependency on the `inventory` module using `allowedDependencies = "inventory"`.
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -59,11 +59,11 @@ Identifier này là tên ngắn mà các module khác dùng khi khai báo depend
 package com.example.shop.order;
 ```
 
-Khai báo này tham chiếu identifier của module cung cấp, không phải tên lớp triển khai và cũng không phải tên đầy đủ `com.example.shop.inventory`.
+This declaration references the providing module's identifier, not an implementation class name and not the full name `com.example.shop.inventory`.
 
-## 3. Đặt identifier tường minh bằng `id`
+## 3. Setting an Explicit Identifier with `id`
 
-Khi muốn tên module không phụ thuộc vào tên package, có thể khai báo `id` trong `@ApplicationModule` tại `package-info.java` của module:
+When you want the module name to be independent of the package name, you can declare `id` in `@ApplicationModule` inside the module's `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -73,13 +73,13 @@ Khi muốn tên module không phụ thuộc vào tên package, có thể khai b�
 package com.example.shop.stock;
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Base package là `com.example.shop.stock`.
-- Identifier tường minh là `inventory`.
-- Display name là `Inventory Management`.
+- The base package is `com.example.shop.stock`.
+- The explicit identifier is `inventory`.
+- The display name is `Inventory Management`.
 
-Module vẫn nằm trong package `stock`, nhưng danh tính logic của nó là `inventory`. Module tiêu thụ tiếp tục tham chiếu identifier `inventory` trong `allowedDependencies`:
+The module still resides in the `stock` package, but its logical identity is `inventory`. Consuming modules continue to reference the `inventory` identifier in `allowedDependencies`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -88,50 +88,50 @@ Module vẫn nằm trong package `stock`, nhưng danh tính logic của nó là 
 package com.example.shop.order;
 ```
 
-Đặt `id` hữu ích khi tên package phản ánh cách tổ chức kỹ thuật hoặc cần được thay đổi, trong khi tên module đã trở thành một phần của hợp đồng kiến trúc mà nhiều module khác tham chiếu.
+Setting `id` is useful when the package name reflects technical organization or needs to be changed, while the module name has already become part of an architectural contract referenced by many other modules.
 
-## 4. Vì sao identifier ổn định quan trọng khi refactor package?
+## 4. Why Is a Stable Identifier Important When Refactoring Packages?
 
-Nếu không khai báo `id`, identifier mặc định gắn với tên package module. Giả sử ban đầu module có package:
+If `id` is not declared, the default identifier is tied to the module package name. Suppose a module initially has the package:
 
 ```text
 com.example.shop.inventory
 ```
 
-Identifier mặc định là `inventory`. Sau khi nhóm phát triển đổi package thành:
+The default identifier is `inventory`. After the development team renames the package to:
 
 ```text
 com.example.shop.stock
 ```
 
-identifier mặc định có thể đổi thành `stock`. Các metadata tham chiếu identifier cũ, ví dụ `allowedDependencies = "inventory"`, cần được xem xét và cập nhật theo tên mới.
+the default identifier may change to `stock`. Metadata referencing the old identifier, such as `allowedDependencies = "inventory"`, must be reviewed and updated to the new name.
 
-Nếu muốn giữ danh tính logic `inventory`, khai báo `id` tường minh trước hoặc trong quá trình refactor:
+If you want to keep the logical identity `inventory`, declare an explicit `id` before or during the refactoring:
 
 ```java
 @org.springframework.modulith.ApplicationModule(id = "inventory")
 package com.example.shop.stock;
 ```
 
-Khi package được chuyển từ `inventory` sang `stock`, identifier vẫn là `inventory`. Các consumer đang phụ thuộc vào identifier này không phải đổi chuỗi dependency chỉ vì package provider được tổ chức lại.
+When the package is moved from `inventory` to `stock`, the identifier remains `inventory`. Consumers depending on this identifier do not have to change dependency strings just because the provider package was reorganized.
 
-Lưu ý: giữ identifier không có nghĩa là toàn bộ refactor tự động không cần cập nhật. Các câu lệnh `import`, package declaration, cấu hình component scan, vị trí resource và những tham chiếu Java tới kiểu đã chuyển package vẫn cần được cập nhật theo namespace mới.
+Note: keeping the identifier does not mean the entire refactoring requires no updates. `import` statements, package declarations, component scan configurations, resource locations, and Java references to types whose package moved still need to be updated to the new namespace.
 
-## 5. So sánh identifier mặc định và identifier tường minh
+## 5. Comparing Default Identifiers and Explicit Identifiers
 
-| Tiêu chí | Identifier mặc định | Identifier tường minh |
+| Criterion | Default identifier | Explicit identifier |
 |---|---|---|
-| Nguồn giá trị | Suy ra từ tên package gốc module | Thuộc tính `id` của `@ApplicationModule` |
-| Ví dụ | Package `com.example.shop.inventory` → `inventory` | Package `com.example.shop.stock` với `id = "inventory"` |
-| Phụ thuộc vào package name | Có | Không phụ thuộc trực tiếp vào tên package sau khi đã đặt `id` |
-| Khi đổi package | Identifier mặc định có thể đổi theo | Identifier giữ nguyên nếu `id` không đổi |
-| Khi phù hợp | Package name đã ổn định và phản ánh đúng module | Module cần danh tính ổn định qua refactor hoặc tên package không nên là hợp đồng |
+| Value source | Derived from the module's root package name | The `id` attribute of `@ApplicationModule` |
+| Example | Package `com.example.shop.inventory` → `inventory` | Package `com.example.shop.stock` with `id = "inventory"` |
+| Depends on package name | Yes | Not directly dependent on the package name once `id` is set |
+| When renaming the package | The default identifier may change accordingly | The identifier stays the same if `id` is unchanged |
+| When appropriate | The package name is stable and accurately reflects the module | The module needs a stable identity across refactorings, or the package name should not be the contract |
 
-Không cần đặt `id` cho mọi module. Nếu package đã mang tên nghiệp vụ ổn định và không có lý do tách biệt danh tính logic, identifier mặc định đơn giản và dễ hiểu.
+You do not need to set `id` for every module. If a package already carries a stable business name and there is no reason to separate the logical identity, the default identifier is simple and easy to understand.
 
-## 6. Identifier được dùng trong `allowedDependencies`
+## 6. Identifiers Used in `allowedDependencies`
 
-`allowedDependencies` tham chiếu module thông qua identifier. Ví dụ, module `order` phụ thuộc module `inventory`:
+`allowedDependencies` references modules via their identifiers. For example, the `order` module depends on the `inventory` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -140,9 +140,9 @@ Không cần đặt `id` cho mọi module. Nếu package đã mang tên nghiệp
 package com.example.shop.order;
 ```
 
-Nếu `inventory` sử dụng identifier mặc định từ package `com.example.shop.inventory`, chuỗi `inventory` khớp identifier đó.
+If `inventory` uses the default identifier from the package `com.example.shop.inventory`, the string `inventory` matches that identifier.
 
-Nếu provider đổi package thành `com.example.shop.stock` nhưng khai báo `id = "inventory"`, consumer vẫn tham chiếu `inventory`:
+If the provider changes its package to `com.example.shop.stock` while declaring `id = "inventory"`, the consumer still references `inventory`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -151,18 +151,18 @@ Nếu provider đổi package thành `com.example.shop.stock` nhưng khai báo `
 package com.example.shop.stock;
 ```
 
-Consumer không cần thay đổi `allowedDependencies` chỉ vì base package provider đã đổi.
+The consumer does not need to change `allowedDependencies` solely because the provider's base package changed.
 
-### Dependency tới Named Interface
+### Dependencies on Named Interfaces
 
-Identifier module cũng là phần đầu của cú pháp dependency tới named interface. Giả sử module `inventory` công bố package `spi`:
+The module identifier is also the first part of the dependency syntax for named interfaces. Suppose the `inventory` module exposes the `spi` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.stock.spi;
 ```
 
-Consumer khai báo:
+The consumer declares:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -171,13 +171,13 @@ Consumer khai báo:
 package com.example.shop.order;
 ```
 
-Phần `inventory` là module identifier; phần `spi` là tên named interface. Tên package đầy đủ `com.example.shop.stock.spi` không được dùng thay cho chuỗi `inventory::spi` trong metadata dependency.
+The `inventory` part is the module identifier; the `spi` part is the named interface name. The full package name `com.example.shop.stock.spi` is not used in place of `inventory::spi` in dependency metadata.
 
-## 7. `displayName` không phải identifier
+## 7. `displayName` Is Not an Identifier
 
-`displayName` phục vụ việc trình bày tên module cho con người. Nó không thay thế `id` và không phải chuỗi cần dùng trong `allowedDependencies`.
+`displayName` serves to present the module name for human readers. It does not replace `id` and is not the string to use in `allowedDependencies`.
 
-Ví dụ:
+Example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -187,46 +187,46 @@ Ví dụ:
 package com.example.shop.stock;
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- Identifier là `inventory`.
-- Display name là `Stock and Availability Management`.
-- Base package là `com.example.shop.stock`.
+- The identifier is `inventory`.
+- The display name is `Stock and Availability Management`.
+- The base package is `com.example.shop.stock`.
 
-Consumer vẫn khai báo `allowedDependencies = "inventory"`. Nếu nhóm chỉnh `displayName` thành `Inventory`, identifier không vì thế mà thay đổi.
+The consumer still declares `allowedDependencies = "inventory"`. If the team edits `displayName` to `Inventory`, the identifier does not change because of that.
 
-Hãy chọn display name để người đọc hiểu trách nhiệm module. Hãy chọn identifier ngắn, ổn định và phù hợp cho metadata kiến trúc. Tránh dùng display name có dấu cách làm giá trị dependency.
+Choose a display name so readers understand the module's responsibility. Choose a short, stable identifier suitable for architectural metadata. Avoid using a display name containing spaces as a dependency value.
 
-## 8. Chọn identifier tốt
+## 8. Choosing a Good Identifier
 
-Identifier là tên logic được tham chiếu ở nhiều nơi, vì vậy nên tuân theo một quy ước nhất quán:
+An identifier is a logical name referenced in many places, so it should follow a consistent convention:
 
-- **Ngắn và có nghĩa nghiệp vụ:** `inventory`, `order`, `customer`, `pricing`.
-- **Ổn định:** tránh gắn identifier với tên nhóm, tên cá nhân, tên sprint hoặc chi tiết triển khai tạm thời.
-- **Duy nhất trong mô hình ứng dụng:** tránh hai module có cùng identifier gây mơ hồ khi tham chiếu.
-- **Nhất quán về cách viết:** dùng một kiểu chữ và quy ước đặt tên thống nhất trong toàn ứng dụng.
-- **Không lạm dụng display name:** identifier nên là token dễ dùng trong `allowedDependencies`; display name dành cho câu chữ dễ đọc.
+- **Short and business-meaningful:** `inventory`, `order`, `customer`, `pricing`.
+- **Stable:** avoid tying identifiers to team names, personal names, sprint names, or temporary implementation details.
+- **Unique within the application model:** avoid two modules having the same identifier, which causes ambiguity when referenced.
+- **Consistent in formatting:** use a single casing style and naming convention across the entire application.
+- **Do not misuse display names:** an identifier should be an easy-to-use token in `allowedDependencies`; display names are for readable prose.
 
-Ví dụ, nếu package là `com.example.shop.inventory.persistence`, đó thường là package con thuộc module `inventory`, không nên đặt identifier module là `persistence` chỉ vì package này chứa repository. Chỉ tạo module riêng khi có ranh giới trách nhiệm và dependency thực sự độc lập.
+For example, if the package is `com.example.shop.inventory.persistence`, it is usually a sub-package belonging to the `inventory` module; you should not set a module identifier to `persistence` just because that package contains repositories. Only create a separate module when there is a genuinely independent responsibility and dependency boundary.
 
-## 9. Lưu ý tương thích phiên bản
+## 9. Version Compatibility Notes
 
-Thuộc tính `id` của `@ApplicationModule` được hỗ trợ từ Spring Modulith 1.3.0. Các phiên bản 1.2.x như 1.2.10 chưa có thuộc tính này trong annotation. Nếu mã nguồn dùng:
+The `id` attribute of `@ApplicationModule` has been supported since Spring Modulith 1.3.0. Earlier 1.2.x versions such as 1.2.10 do not have this attribute on the annotation. If the source code uses:
 
 ```java
 @org.springframework.modulith.ApplicationModule(id = "inventory")
 package com.example.shop.stock;
 ```
 
-nhưng dự án đang dùng phiên bản chưa hỗ trợ `id`, compiler sẽ báo không tìm thấy thuộc tính annotation tương ứng.
+but the project uses a version that does not support `id`, the compiler will report that the corresponding annotation attribute cannot be found.
 
-Trước khi dùng identifier tường minh, hãy kiểm tra phiên bản Spring Modulith do BOM hoặc dependency management của dự án quản lý. Không nên nâng riêng một module Spring Modulith mà bỏ qua sự đồng bộ phiên bản giữa các artifact trong cùng bộ thư viện.
+Before using an explicit identifier, check the Spring Modulith version managed by the project's BOM or dependency management. Do not upgrade a single Spring Modulith module on its own while ignoring version alignment across artifacts in the same library suite.
 
-Nếu dự án đang dùng phiên bản cũ, có thể tiếp tục dùng identifier mặc định từ package và lên kế hoạch cập nhật phiên bản trước khi áp dụng `id` tường minh.
+If the project is on an older version, you can continue using the default identifier derived from the package and plan a version upgrade before adopting an explicit `id`.
 
-## 10. Kiểm tra identifier trong mô hình module
+## 10. Checking Identifiers in the Module Model
 
-Sau khi khai báo package và metadata, tạo mô hình bằng `ApplicationModules`:
+After declaring packages and metadata, build the model with `ApplicationModules`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -235,9 +235,9 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Đầu ra mô hình giúp kiểm tra module được phát hiện, package gốc và thông tin nhận diện tương ứng. Khi module có `id` tường minh, hãy xác nhận identifier thể hiện đúng tên logic mong muốn.
+The model output helps verify the discovered modules, root packages, and corresponding identification details. When a module has an explicit `id`, confirm that the identifier shows the desired logical name.
 
-Có thể đưa kiểm tra cấu trúc vào test:
+Structural checks can be added to tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -252,56 +252,56 @@ class ModuleIdentifierTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc như dependency được cho phép, truy cập package nội bộ và dependency cycle. Nếu đổi identifier, kiểm tra này giúp phát hiện các tham chiếu dependency chưa được cập nhật.
+`verify()` checks architectural rules such as allowed dependencies, internal package access, and dependency cycles. If an identifier is changed, this check helps catch dependency references that have not been updated.
 
-## 11. Quy trình refactor package mà giữ identifier ổn định
+## 11. Workflow for Refactoring a Package While Keeping the Identifier Stable
 
-Giả sử module `inventory` cần chuyển từ package `com.example.shop.inventory` sang `com.example.shop.stock`, nhưng các module consumer vẫn nên tham chiếu tên `inventory`.
+Suppose the `inventory` module needs to move from package `com.example.shop.inventory` to `com.example.shop.stock`, while consumer modules should still reference the name `inventory`.
 
-1. **Xác định identifier hiện tại.** Kiểm tra module đang dùng identifier mặc định hay `id` tường minh.
-2. **Chọn tên logic cần giữ.** Xác nhận `inventory` vẫn là tên phù hợp với trách nhiệm module.
-3. **Khai báo `id` tường minh.** Đặt `@ApplicationModule(id = "inventory")` trong `package-info.java` của package mới.
-4. **Di chuyển package và cập nhật import.** Refactor các lớp sang `com.example.shop.stock`; cập nhật tham chiếu Java và cấu hình liên quan.
-5. **Giữ dependency metadata.** Các consumer tiếp tục dùng `inventory` hoặc `inventory::spi` nếu đó là identifier đã giữ.
-6. **Kiểm tra named interfaces.** Bảo đảm package metadata và tên named interface vẫn đúng sau khi di chuyển.
-7. **Chạy kiểm tra kiến trúc.** Dùng `ApplicationModules.verify()` để xác nhận module và dependency được nhận diện đúng.
-8. **Kiểm thử runtime.** Xác nhận component scan, bean registration và các luồng nghiệp vụ vẫn hoạt động sau refactor.
+1. **Identify the current identifier.** Check whether the module is using a default identifier or an explicit `id`.
+2. **Choose the logical name to preserve.** Confirm that `inventory` is still an appropriate name for the module's responsibility.
+3. **Declare an explicit `id`.** Set `@ApplicationModule(id = "inventory")` in the `package-info.java` of the new package.
+4. **Move the package and update imports.** Refactor the classes to `com.example.shop.stock`; update Java references and related configurations.
+5. **Keep dependency metadata.** Consumers continue using `inventory` or `inventory::spi` if that is the preserved identifier.
+6. **Verify named interfaces.** Ensure package metadata and named interface names remain correct after the move.
+7. **Run architectural verification.** Use `ApplicationModules.verify()` to confirm modules and dependencies are recognized properly.
+8. **Run runtime tests.** Confirm component scanning, bean registration, and business flows still work after the refactoring.
 
-Identifier ổn định giảm số thay đổi trong metadata kiến trúc, nhưng không thay thế việc cập nhật namespace Java và kiểm thử ứng dụng.
+A stable identifier reduces the number of changes in architectural metadata, but does not replace updating the Java namespace and testing the application.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Identifier là tên package đầy đủ | Identifier là tên logic của module; base package là namespace Java. |
-| Identifier luôn là `displayName` | `displayName` chỉ phục vụ trình bày; dependency tham chiếu identifier. |
-| Đổi package không ảnh hưởng identifier mặc định | Identifier mặc định suy ra từ package có thể đổi khi package module đổi tên. |
-| Đặt `id` sẽ giữ nguyên package Java | `id` giữ danh tính logic; package declaration và import vẫn thay đổi khi refactor. |
-| `allowedDependencies` dùng base package đầy đủ | Nó tham chiếu module identifier, ví dụ `inventory` hoặc `inventory::spi`. |
-| Đổi `displayName` cần sửa dependency | Thay đổi display name không thay đổi identifier. |
-| Mọi module đều cần `id` tường minh | Chỉ cần khi muốn tách danh tính logic khỏi tên package hoặc cần giữ ID ổn định qua refactor. |
-| Thuộc tính `id` có ở mọi phiên bản Spring Modulith | `id` được hỗ trợ từ Spring Modulith 1.3.0; cần kiểm tra phiên bản trước khi dùng. |
+| The identifier is the full package name | The identifier is the module's logical name; the base package is the Java namespace. |
+| The identifier is always `displayName` | `displayName` is for presentation only; dependencies reference the identifier. |
+| Renaming a package does not affect the default identifier | Default identifiers derived from the package can change when the module package is renamed. |
+| Setting `id` keeps the Java package unchanged | `id` preserves the logical identity; package declarations and imports still change when refactoring. |
+| `allowedDependencies` uses the full base package | It references the module identifier, such as `inventory` or `inventory::spi`. |
+| Changing `displayName` requires editing dependencies | Changing the display name does not change the identifier. |
+| Every module needs an explicit `id` | It is only needed when separating logical identity from the package name or keeping the ID stable across refactorings. |
+| The `id` attribute exists in all Spring Modulith versions | `id` is supported since Spring Modulith 1.3.0; check your version before using it. |
 
-## 13. Checklist quản lý module identifier
+## 13. Checklist for Managing Module Identifiers
 
-- [ ] Xác định base package và identifier mặc định của module.
-- [ ] Phân biệt identifier với tên package đầy đủ và `displayName`.
-- [ ] Dùng identifier trong `allowedDependencies` và named-interface dependency.
-- [ ] Chọn `id` tường minh nếu module cần giữ danh tính logic qua refactor package.
-- [ ] Bảo đảm identifier duy nhất và theo quy ước đặt tên thống nhất.
-- [ ] Kiểm tra phiên bản Spring Modulith hỗ trợ thuộc tính `id`.
-- [ ] Cập nhật package declaration, import và cấu hình liên quan khi di chuyển package.
-- [ ] Giữ dependency metadata nếu identifier không đổi.
-- [ ] Quan sát mô hình bằng `ApplicationModules`.
-- [ ] Chạy `ApplicationModules.verify()` và kiểm thử Spring context sau refactor.
+- [ ] Identify the module's base package and default identifier.
+- [ ] Distinguish the identifier from the full package name and `displayName`.
+- [ ] Use the identifier in `allowedDependencies` and named-interface dependencies.
+- [ ] Choose an explicit `id` if the module needs to keep its logical identity across package refactorings.
+- [ ] Ensure the identifier is unique and follows a consistent naming convention.
+- [ ] Verify that your Spring Modulith version supports the `id` attribute.
+- [ ] Update package declarations, imports, and related configurations when moving a package.
+- [ ] Keep dependency metadata unchanged if the identifier has not changed.
+- [ ] Inspect the model using `ApplicationModules`.
+- [ ] Run `ApplicationModules.verify()` and Spring context tests after refactoring.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Theo quy ước mặc định, Spring Modulith suy ra module identifier từ tên package gốc của application module. Identifier là tên logic ngắn được dùng để nhận diện module và tham chiếu trong `allowedDependencies`; nó khác với base package Java và `displayName`.
+By default convention, Spring Modulith derives a module identifier from the root package name of the application module. The identifier is a short logical name used to identify the module and reference it in `allowedDependencies`; it is distinct from the Java base package and `displayName`.
 
-Khi cần giữ danh tính module ổn định qua refactor package, có thể khai báo `@ApplicationModule(id = "...")` từ Spring Modulith 1.3.0. Ví dụ, module chuyển từ package `inventory` sang `stock` vẫn có thể giữ identifier `inventory`, nhờ đó các consumer tiếp tục tham chiếu cùng một tên logic. Hãy dùng identifier có ý nghĩa và ổn định, kiểm tra phiên bản thư viện, cập nhật namespace Java sau refactor và chạy `ApplicationModules.verify()` để xác nhận dependency metadata vẫn hợp lệ.
+When you need to keep a module's identity stable across package refactorings, you can declare `@ApplicationModule(id = "...")` starting in Spring Modulith 1.3.0. For example, a module moving from the `inventory` package to `stock` can still retain the `inventory` identifier, allowing consumers to continue referencing the same logical name. Use meaningful and stable identifiers, check library versions, update Java namespaces after refactoring, and run `ApplicationModules.verify()` to confirm that dependency metadata remains valid.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — `@ApplicationModule` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

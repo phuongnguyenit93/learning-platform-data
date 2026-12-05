@@ -1,24 +1,24 @@
-# Yêu cầu khởi tạo đối tượng và giới hạn với mô hình bất biến
+# Object Instantiation Requirements and Limitations with Immutable Models
 
-> **Chương:** Ánh xạ thực thể  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng mô hình repository và ánh xạ entry phân cấp sang Java; hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Entity Mapping  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP using the repository model and mapping hierarchical entries to Java; understanding DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời Spring LDAP Object-Directory Mapping (ODM) khi đọc một LDAP entry thành Java object.
-2. Xác định yêu cầu constructor và field mapping của entity ODM.
-3. Giải thích vì sao Java record, constructor-only class và field final không phải lựa chọn trực tiếp phù hợp với default ODM.
-4. Dùng đúng @Entry, @Id, @Attribute, @DnAttribute và @Transient.
-5. Tách entity mutable dùng ở tầng LDAP khỏi domain model bất biến dùng trong nghiệp vụ.
-6. Chuyển đổi giữa ODM entity, immutable record và command object một cách tường minh.
-7. Xử lý DN, attribute tùy chọn, multi-valued attribute và conversion.
-8. Kiểm thử việc khởi tạo, đọc, ghi, cập nhật và các giới hạn của mô hình entity.
+1. Describe the Spring LDAP Object-Directory Mapping (ODM) lifecycle when reading an LDAP entry into a Java object.
+2. Identify constructor and field mapping requirements for an ODM entity.
+3. Explain why Java records, constructor-only classes, and `final` fields are not directly suited to default ODM.
+4. Use `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient` accurately.
+5. Separate the mutable entity used at the LDAP layer from the immutable domain model used in business logic.
+6. Explicitly convert between ODM entities, immutable records, and command objects.
+7. Handle DNs, optional attributes, multi-valued attributes, and conversions.
+8. Test instantiation, reads, writes, updates, and entity model limitations.
 
-## 1. Bài toán: domain muốn bất biến, ODM cần materialize entity
+## 1. The Problem: Domain Wants Immutability, ODM Needs to Materialize Entities
 
-Một ứng dụng quản lý nhân viên muốn biểu diễn hồ sơ bằng một kiểu bất biến:
+An employee management application wants to represent profiles with an immutable type:
 
 ```java
 public record Person(
@@ -29,80 +29,80 @@ public record Person(
 ) {}
 ```
 
-Record có nhiều ưu điểm ở tầng domain: dữ liệu được truyền rõ ràng, các field không thay đổi sau khi tạo, equals/hashCode và accessor được sinh tự động. Tuy nhiên, khi dùng Spring LDAP ODM, câu hỏi không chỉ là Java có thể tạo object này không mà còn là:
+Records offer many advantages in the domain layer: data is passed explicitly, fields cannot change after creation, and `equals`/`hashCode` and accessors are generated automatically. However, when using Spring LDAP ODM, the question is not just whether Java can construct this object, but also:
 
-- ODM tạo instance bằng cách nào?
-- DN và LDAP attributes được ghi vào object bằng cơ chế nào?
-- Object có constructor phù hợp không?
-- Các field có thể được mapper gán giá trị sau khi tạo không?
-- Entity có thể được ghi ngược về directory không?
+- How does ODM create an instance?
+- By what mechanism are DNs and LDAP attributes populated into the object?
+- Does the object have a suitable constructor?
+- Can fields be assigned by the mapper after construction?
+- Can the entity be written back to the directory?
 
-Spring LDAP ODM sử dụng mô hình ánh xạ riêng của Spring LDAP. Nó không tự động dùng toàn bộ cơ chế constructor materialization của Spring Data Commons ở các module khác.
+Spring LDAP ODM uses Spring LDAP's own mapping model. It does not automatically apply Spring Data Commons' full constructor materialization mechanism found in other modules.
 
-**Quyết định thiết kế của bài:** dùng một ODM entity mutable, có constructor không tham số công khai và các field có thể được mapper gán. Sau khi đọc LDAP, chuyển entity thành immutable domain record. Khi ghi, chuyển command/domain object thành ODM entity mới.
+**Design decision for this lesson:** use a mutable ODM entity with a public no-argument constructor and mapper-assignable fields. After reading from LDAP, convert the entity into an immutable domain record. When writing, convert the command/domain object into a new ODM entity.
 
-Như vậy, lớp tích hợp LDAP đáp ứng cách materialize của ODM, trong khi nghiệp vụ vẫn sử dụng kiểu bất biến.
+That way, the LDAP integration layer satisfies ODM's materialization requirements while business logic continues to use immutable types.
 
-## 2. Phân biệt Spring LDAP ODM với object mapping của các module Spring Data khác
+## 2. Distinguishing Spring LDAP ODM from Object Mapping in Other Spring Data Modules
 
-Tên Spring Data LDAP dễ khiến người học nghĩ rằng entity sẽ được materialize giống hệt Spring Data JDBC, MongoDB hoặc các module sử dụng Spring Data Commons object mapping.
+The name Spring Data LDAP easily leads learners to assume entities materialize identically to Spring Data JDBC, MongoDB, or other modules using Spring Data Commons object mapping.
 
-Cần tách hai cơ chế:
+Separate the two mechanisms:
 
-| Cơ chế | Vai trò | Cách khởi tạo cần hiểu |
+| Mechanism | Role | Instantiation Behavior to Understand |
 | --- | --- | --- |
-| **Spring LDAP ODM** | Map LDAP entry sang class có annotation trong org.springframework.ldap.odm.annotations | Default mapper yêu cầu entity có constructor không tham số công khai và gán dữ liệu vào field |
-| **Spring Data Commons object mapping** | Cơ chế mapping chung được một số Spring Data module sử dụng | Có thể chọn constructor/factory method, record canonical constructor và property population theo quy tắc riêng |
-| **Mapper tự viết** (ContextMapper, AttributesMapper) | Chuyển dữ liệu LDAP sang kiểu Java do ứng dụng định nghĩa | Ứng dụng tự gọi constructor hoặc factory method phù hợp |
+| **Spring LDAP ODM** | Maps LDAP entries to classes annotated in `org.springframework.ldap.odm.annotations` | Default mapper requires entities to have a public no-argument constructor and assigns data to fields |
+| **Spring Data Commons object mapping** | Shared mapping mechanism used by several Spring Data modules | Can pick constructors/factory methods, record canonical constructors, and property population per its own rules |
+| **Custom mappers** (`ContextMapper`, `AttributesMapper`) | Converts LDAP data into application-defined Java types | The application invokes an appropriate constructor or factory method itself |
 
-Spring LDAP ODM cung cấp các phương thức object mapping trên LdapOperations, ví dụ:
+Spring LDAP ODM provides object mapping methods on `LdapOperations`, for example:
 
-- findByDn(Name dn, Class<T> clazz);
-- findOne(LdapQuery query, Class<T> clazz);
-- find(LdapQuery query, Class<T> clazz);
-- findAll(Class<T> clazz);
-- create(Object entry), update(Object entry) và delete(Object entry).
+- `findByDn(Name dn, Class<T> clazz)`;
+- `findOne(LdapQuery query, Class<T> clazz)`;
+- `find(LdapQuery query, Class<T> clazz)`;
+- `findAll(Class<T> clazz)`;
+- `create(Object entry)`, `update(Object entry)`, and `delete(Object entry)`.
 
-LdapTemplate sử dụng ObjectDirectoryMapper để thực hiện mapping. Các entity được quản lý phải dùng annotation ODM của Spring LDAP. Spring Data LDAP repository cũng dựa trên mô hình này; tài liệu repository yêu cầu dùng org.springframework.ldap.odm.annotations.Id, không thay bằng annotation @Id của Spring Data.
+`LdapTemplate` uses `ObjectDirectoryMapper` to perform mapping. Managed entities must use Spring LDAP's ODM annotations. Spring Data LDAP repositories also build on this model; repository documentation requires `org.springframework.ldap.odm.annotations.Id`, not Spring Data's `@Id` annotation.
 
-Đây là điểm quan trọng: **đừng lấy hướng dẫn immutable constructor mapping của một Spring Data module khác rồi áp thẳng vào Spring LDAP ODM.**
+This is a critical point: **do not take immutable constructor mapping guides from another Spring Data module and apply them directly to Spring LDAP ODM.**
 
-Nguồn: [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html), [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html), [Spring Data — Object Mapping Fundamentals](https://docs.spring.io/spring-data/ldap/reference/data-commons/4.2/object-mapping.html).
+Sources: [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html), [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html), [Spring Data — Object Mapping Fundamentals](https://docs.spring.io/spring-data/ldap/reference/data-commons/4.2/object-mapping.html).
 
-## 3. Vòng đời khởi tạo và ánh xạ của default ODM
+## 3. Instantiation and Mapping Lifecycle of Default ODM
 
-Khi LdapTemplate materialize một entry thành ODM entity, có thể hình dung các bước chính:
+When `LdapTemplate` materializes an entry into an ODM entity, the main steps can be visualized as:
 
 ```mermaid
 flowchart TD
-    A["LDAP Search / Lookup"] --> B["Nhận DN, objectClass và attributes"]
-    B --> C["Kiểm tra metadata @Entry / @Id"]
-    C --> D["Tạo entity bằng public no-arg constructor"]
-    D --> E["Gán DN vào field @Id"]
-    E --> F["Đọc các field mapping"]
-    F --> G["Convert LDAP value sang Java type"]
-    G --> H["Gán giá trị vào field"]
-    H --> I["Trả ODM entity cho ứng dụng"]
-    I --> J["Validate và chuyển sang immutable domain object"]
+    A["LDAP Search / Lookup"] --> B["Receive DN, objectClass, and attributes"]
+    B --> C["Check @Entry / @Id metadata"]
+    C --> D["Instantiate entity via public no-arg constructor"]
+    D --> E["Assign DN to @Id field"]
+    E --> F["Read field mappings"]
+    F --> G["Convert LDAP value to Java type"]
+    G --> H["Assign value to field"]
+    H --> I["Return ODM entity to application"]
+    I --> J["Validate and convert to immutable domain object"]
 ```
 
-Với default ObjectDirectoryMapper, entity phải có **public zero-argument constructor**. Mapper tạo object trước, sau đó gán DN và các field được ánh xạ. Cách này khác constructor materialization, nơi toàn bộ dữ liệu được truyền vào constructor ngay từ đầu.
+With the default `ObjectDirectoryMapper`, an entity must have a **public zero-argument constructor**. The mapper instantiates the object first, then populates the DN and mapped fields. This differs from constructor materialization, where all data is passed into the constructor upfront.
 
-Điều đó dẫn tới một số hệ quả:
+This leads to several consequences:
 
-- Constructor có tham số duy nhất không thay thế được constructor không tham số mà ODM cần.
-- Field final không phải đích ghi phù hợp cho mapper gán sau khi tạo object.
-- Invariant được kiểm tra trong constructor có thể chưa phản ánh trạng thái cuối cùng, vì field được populate sau đó.
-- Entity cần có kiểu field tương thích với LDAP value hoặc có converter phù hợp.
-- Các field không thuộc dữ liệu LDAP phải được đánh dấu @Transient.
+- A parameterized-only constructor cannot replace the no-argument constructor ODM requires.
+- A `final` field is not a suitable write target for the mapper to assign after object creation.
+- Invariants checked inside the constructor will not yet reflect final state, since fields are populated afterward.
+- The entity needs field types compatible with LDAP values or appropriate converters.
+- Non-LDAP fields must be marked with `@Transient`.
 
-Nên xem ODM entity như một integration data structure có lifecycle do mapper quản lý. Không nên đặt toàn bộ invariant nghiệp vụ vào constructor của entity này.
+Treat an ODM entity as an integration data structure whose lifecycle is managed by the mapper. Do not put all business invariants into this entity's constructor.
 
-## 4. Các annotation và kiểu dữ liệu bắt buộc
+## 4. Required Annotations and Data Types
 
-### 4.1. @Entry: khai báo object classes
+### 4.1. `@Entry`: declaring object classes
 
-@Entry đặt ở cấp class để mô tả các LDAP objectClass mà entity quản lý:
+`@Entry` is placed at the class level to describe the LDAP `objectClass` values managed by the entity:
 
 ```java
 @Entry(
@@ -119,28 +119,28 @@ public class PersonEntry {
 }
 ```
 
-base là phần DN gốc tương đối với base path của ContextSource. objectClasses phải phù hợp với schema và loại entry cần quản lý.
+`base` is the root DN portion relative to `ContextSource`'s base path. `objectClasses` must match the schema and entry type being managed.
 
-Nếu class ánh xạ attribute thuộc inetOrgPerson, cần khai báo object classes tương ứng trong chuỗi kế thừa mà directory sử dụng. Khi tạo entry mới, ODM dùng object classes đã khai báo trong @Entry; server vẫn kiểm tra schema và các attribute bắt buộc.
+If the class maps attributes belonging to `inetOrgPerson`, declare the corresponding object classes in the inheritance chain used by the directory. When creating a new entry, ODM uses the object classes declared in `@Entry`; the server still validates the schema and mandatory attributes.
 
-Không khai báo object class chỉ dựa trên tên Java class. Hãy kiểm tra LDIF thực tế và schema trên directory đích.
+Do not declare object classes based solely on Java class names. Inspect actual LDIF and the schema on the target directory.
 
-### 4.2. @Id: DN phải dùng Name
+### 4.2. `@Id`: DN must use `Name`
 
-Field @Id biểu diễn Distinguished Name của entry và phải có kiểu javax.naming.Name hoặc kiểu dẫn xuất phù hợp:
+The `@Id` field represents the entry's Distinguished Name and must have type `javax.naming.Name` or an appropriate subtype:
 
 ```java
 @Id
 private Name dn;
 ```
 
-Không dùng String làm field @Id của ODM chỉ vì DN thường được hiển thị dưới dạng chuỗi. DN có cấu trúc RDN và escaping; Name giữ representation phù hợp cho thao tác LDAP.
+Do not use `String` for an ODM `@Id` field simply because DNs are commonly displayed as strings. DNs have RDN structure and escaping; `Name` preserves the proper representation for LDAP operations.
 
-Spring Data LDAP repository cũng dùng Name làm kiểu ID mặc định của entity ODM.
+Spring Data LDAP repositories also use `Name` as the default ID type for ODM entities.
 
-### 4.3. @Attribute: ánh xạ LDAP attribute
+### 4.3. `@Attribute`: mapping LDAP attributes
 
-@Attribute dùng khi tên field Java khác tên attribute LDAP hoặc cần khai báo kiểu/syntax:
+`@Attribute` is used when the Java field name differs from the LDAP attribute name or when type/syntax declarations are needed:
 
 ```java
 @Attribute(name = "cn")
@@ -150,22 +150,22 @@ private String commonName;
 private String email;
 ```
 
-Nếu không có annotation thay đổi mapping, field thường được map theo chính tên field. Vì vậy hãy kiểm tra mọi field trong class: một field nội bộ có tên trùng với attribute LDAP có thể vô tình bị ghi xuống directory.
+Without an annotation altering the mapping, fields are normally mapped by their field name. Therefore, inspect every field in the class: an internal field whose name happens to match an LDAP attribute could accidentally be written to the directory.
 
-### 4.4. @DnAttribute: lấy giá trị từ RDN
+### 4.4. `@DnAttribute`: extracting values from RDNs
 
-@DnAttribute lấy giá trị từ thành phần của DN thay vì chỉ đọc attribute thông thường:
+`@DnAttribute` extracts a value from a DN component instead of merely reading a regular attribute:
 
 ```java
 @DnAttribute(value = "uid")
 private String uid;
 ```
 
-Chỉ field kiểu String được hỗ trợ cho @DnAttribute. Có thể chọn theo tên RDN hoặc theo index. Khi dùng index, giá trị name bị bỏ qua.
+Only `String` fields are supported for `@DnAttribute`. Components can be selected by RDN name or by `index`. When `index` is used, the `value` name is ignored.
 
-@DnAttribute không tự loại field khỏi attribute mapping. Field vẫn được map thành LDAP attribute theo tên field, trừ khi được đánh dấu thêm @Transient.
+`@DnAttribute` does not automatically exclude the field from attribute mapping. The field is still mapped as an LDAP attribute by field name unless also annotated with `@Transient`.
 
-Nếu bạn muốn lưu giá trị lấy từ DN nhưng không muốn ghi thành LDAP attribute riêng:
+If you want to capture a value from the DN without writing it as a separate LDAP attribute:
 
 ```java
 @DnAttribute(value = "ou")
@@ -173,20 +173,20 @@ Nếu bạn muốn lưu giá trị lấy từ DN nhưng không muốn ghi thành
 private String organizationalUnit;
 ```
 
-Khi cần ODM tự tính DN để create/update, phải khai báo các thành phần DN bằng @DnAttribute(index = ...) theo đúng thứ tự mà phiên bản Spring LDAP sử dụng. Nếu chưa cần cơ chế đó, cách dễ kiểm soát hơn là gán Name tường minh vào field @Id.
+When you need ODM to compute DNs automatically for create/update, declare DN components with `@DnAttribute(index = ...)` in the exact order used by your Spring LDAP version. When that mechanism is not needed, explicitly assigning `Name` to the `@Id` field is easier to control.
 
-### 4.5. @Transient: loại field khỏi persistence mapping
+### 4.5. `@Transient`: excluding fields from persistence mapping
 
 ```java
 @Transient
 private String displayLabel;
 ```
 
-Dùng @Transient cho field tính toán, cache cục bộ, dữ liệu phục vụ UI hoặc field không có LDAP attribute tương ứng.
+Use `@Transient` for computed fields, local caches, UI data, or fields with no corresponding LDAP attribute.
 
-## 5. Xây dựng ODM entity có thể được khởi tạo
+## 5. Building an Instantiable ODM Entity
 
-Ví dụ entry nhân viên:
+Example employee entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -280,22 +280,22 @@ public class PersonEntry {
 }
 ```
 
-Các điểm cần chú ý:
+Points to note:
 
-- PersonEntry là public và có constructor không tham số public.
-- Field dn dùng Name, không phải String.
-- uid lấy từ RDN uid và đồng thời vẫn được map theo tên field thành LDAP attribute uid.
-- telephoneNumbers là collection cho attribute nhiều giá trị.
-- displayLabel không được ghi xuống LDAP vì có @Transient.
-- Field không phải final, để mapper có thể gán giá trị sau khi tạo object.
+- `PersonEntry` is `public` and has a `public` no-argument constructor.
+- The `dn` field uses `Name`, not `String`.
+- `uid` is extracted from the `uid` RDN and simultaneously mapped by field name to the `uid` LDAP attribute.
+- `telephoneNumbers` is a collection for a multi-valued attribute.
+- `displayLabel` is not written to LDAP because of `@Transient`.
+- Fields are non-`final` so the mapper can assign values after instantiation.
 
-ODM dùng field metadata để map. Getter/setter vẫn hữu ích cho code ứng dụng, nhưng không nên hiểu rằng chỉ cần có setter là có thể bỏ constructor hoặc dùng final field.
+ODM uses field metadata for mapping. Getters/setters are useful for application code, though you should not assume having setters lets you omit the no-arg constructor or use `final` fields.
 
-## 6. Vì sao constructor-only class và record không phù hợp trực tiếp?
+## 6. Why Constructor-Only Classes and Records Do Not Fit Directly
 
-### 6.1. Constructor có tham số duy nhất
+### 6.1. Parameterized-only constructors
 
-Ví dụ:
+Example:
 
 ```java
 @Entry(objectClasses = {"inetOrgPerson", "person", "top"})
@@ -318,9 +318,9 @@ public class ImmutablePersonEntry {
 }
 ```
 
-Class này không có public constructor không tham số. Default ODM không thể khởi tạo theo lifecycle mà nó yêu cầu. Khi class được quản lý, metadata validation có thể báo entity thiếu zero-argument constructor; nếu đi đến bước instantiate, việc tạo instance cũng thất bại.
+This class lacks a public no-argument constructor. Default ODM cannot instantiate it under its required lifecycle. When the class is managed, metadata validation may report the entity lacks a zero-argument constructor; if it reaches instantiation, instance creation will fail as well.
 
-### 6.2. Java record
+### 6.2. Java records
 
 ```java
 @Entry(objectClasses = {"inetOrgPerson", "person", "top"})
@@ -331,28 +331,28 @@ public record PersonRecord(
 ) {}
 ```
 
-Record chỉ có canonical constructor; các component là final. Record phù hợp khi ứng dụng tự tạo object bằng constructor, nhưng không phải entity ODM trực tiếp theo default ObjectDirectoryMapper.
+A record only has a canonical constructor; its components are `final`. Records work well when the application instantiates objects directly via constructors, but are not direct ODM entities for default `ObjectDirectoryMapper`.
 
-### 6.3. Field final không phải giải pháp
+### 6.3. `final` fields are not a solution
 
-Một số kỹ thuật reflection có thể thay đổi một số final field trong những tình huống nhất định của JVM. Không nên dựa vào hành vi đó làm contract persistence:
+Certain reflection techniques can mutate some `final` fields under specific JVM conditions. Never rely on such behavior as a persistence contract:
 
-- ODM gán field sau constructor;
-- final field được thiết kế để không thay đổi sau khi object được tạo;
-- khả năng truy cập final field có thể chịu ảnh hưởng bởi runtime/module access;
-- object có thể đã được constructor dùng để tính toán invariant từ giá trị ban đầu;
-- kết quả có thể khác giữa JDK và môi trường triển khai.
+- ODM assigns fields after the constructor runs;
+- `final` fields are designed to remain unchanged after object creation;
+- `final` field accessibility can be affected by runtime/module access controls;
+- the object's constructor may already have computed invariants from initial values;
+- results can vary across JDKs and deployment environments.
 
-**Không thiết kế ODM entity dựa trên giả định rằng reflection sẽ sửa được mọi final field.**
+**Do not design ODM entities assuming reflection can mutate every `final` field.**
 
-## 7. Giữ domain model bất biến bằng một lớp chuyển đổi
+## 7. Keeping the Domain Model Immutable with a Mapping Layer
 
-Không cần làm domain object mutable chỉ để tương thích với ODM. Tách hai kiểu:
+You do not need to make domain objects mutable just to satisfy ODM. Separate the two types:
 
-- PersonEntry: mutable, thuộc adapter LDAP và tuân theo ODM.
-- Person: immutable, thuộc application/domain layer.
+- `PersonEntry`: mutable, belongs to the LDAP adapter and conforms to ODM.
+- `Person`: immutable, belongs to the application/domain layer.
 
-Ví dụ domain record:
+Example domain record:
 
 ```java
 package com.example.directory.domain;
@@ -376,7 +376,7 @@ public record Person(
 }
 ```
 
-Mapper một chiều từ ODM entity sang domain object:
+One-way mapper from ODM entity to domain object:
 
 ```java
 package com.example.directory.mapping;
@@ -402,7 +402,7 @@ public final class PersonMapper {
 }
 ```
 
-Ứng dụng truy vấn bằng LdapTemplate, sau đó chuyển ngay kết quả:
+The application queries with `LdapTemplate` and converts results immediately:
 
 ```java
 package com.example.directory.service;
@@ -443,21 +443,21 @@ public class PersonDirectoryService {
 }
 ```
 
-Từ thời điểm chuyển đổi xong, phần còn lại của ứng dụng chỉ nhận Person bất biến. Không để PersonEntry rò rỉ ra controller, message event hoặc business service.
+From the moment conversion finishes, the rest of the application receives only immutable `Person` instances. Never let `PersonEntry` leak into controllers, message events, or business services.
 
-### Vì sao cách tách này hữu ích?
+### Why is this separation valuable?
 
-1. Mapper ODM có một class phù hợp với cách khởi tạo và field population.
-2. Domain object có constructor thể hiện invariant.
-3. Ứng dụng không thể vô tình thay đổi dữ liệu sau khi đọc.
-4. Thay đổi annotation LDAP không buộc thay đổi public domain API.
-5. Có thể thay LDAP bằng nguồn dữ liệu khác mà không đổi kiểu domain.
+1. The ODM mapper gets a class matching its instantiation and field-population model.
+2. The domain object gets a constructor that enforces invariants.
+3. The application cannot accidentally mutate data after reading.
+4. Changes to LDAP annotations do not force changes to public domain APIs.
+5. LDAP can be swapped for another data source without changing domain types.
 
-## 8. Khi không cần ODM: map thẳng LDAP result sang immutable record
+## 8. When ODM Is Not Needed: Map LDAP Results Directly to an Immutable Record
 
-Nếu use case chỉ đọc và không cần LdapTemplate.find(..., Entity.class), bạn có thể dùng ContextMapper hoặc AttributesMapper để gọi constructor của record trực tiếp.
+If a use case is read-only and does not need `LdapTemplate.find(..., Entity.class)`, you can use `ContextMapper` or `AttributesMapper` to call the record's constructor directly.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -501,26 +501,26 @@ public class PersonReadRepository {
 }
 ```
 
-Đây là mapping do ứng dụng viết, không phải ODM. Constructor của record được gọi trực tiếp nên không cần no-argument constructor cho record đó.
+This is application-written mapping, not ODM. The record's constructor is invoked directly, so that record needs no zero-argument constructor.
 
-Nếu cần multi-valued attributes, hãy đọc chúng qua API attribute phù hợp của DirContextOperations/JNDI và convert rõ ràng. Không thay dữ liệu nhiều giá trị bằng List.of() trong production nếu use case cần chúng.
+If multi-valued attributes are needed, read them through appropriate `DirContextOperations`/JNDI attribute APIs and convert explicitly. Do not replace multi-valued data with `List.of()` in production when the use case needs them.
 
-### Chọn cách nào?
+### Which approach to choose?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| CRUD entry qua LdapTemplate.create/update/delete | ODM entity |
-| Spring Data LDAP repository | ODM entity theo annotation Spring LDAP |
-| Read-only projection sang record | ContextMapper/AttributesMapper |
-| Domain model có invariant và collection bất biến | Immutable record/class ở tầng domain |
-| Mapping binary hoặc kiểu đặc thù | ODM + converter, hoặc mapper tự viết |
-| Không muốn annotation LDAP xuất hiện trong domain | Giữ annotation ở adapter entity |
+| Entry CRUD via `LdapTemplate.create`/`update`/`delete` | ODM entity |
+| Spring Data LDAP repository | ODM entity with Spring LDAP annotations |
+| Read-only projection to a record | `ContextMapper`/`AttributesMapper` |
+| Domain model with invariants and immutable collections | Immutable record/class in the domain layer |
+| Mapping binary or specialized types | ODM + converters, or custom mapper |
+| Keeping LDAP annotations out of the domain | Keep annotations on the adapter entity |
 
-## 9. Tạo và cập nhật entry: chuyển command sang ODM entity
+## 9. Creating and Updating Entries: Converting Commands to ODM Entities
 
-Đối với thao tác ghi, ứng dụng nên nhận một command/domain object, xác thực dữ liệu, rồi tạo PersonEntry mới.
+For write operations, the application should accept a command/domain object, validate the data, and create a new `PersonEntry`.
 
-Ví dụ command:
+Command example:
 
 ```java
 package com.example.directory.domain;
@@ -533,7 +533,7 @@ public record CreatePersonCommand(
 ) {}
 ```
 
-Mapper từ command sang ODM entity:
+Mapper from command to ODM entity:
 
 ```java
 package com.example.directory.mapping;
@@ -568,7 +568,7 @@ public final class PersonWriteMapper {
 }
 ```
 
-Service ghi:
+Write service:
 
 ```java
 import org.springframework.ldap.core.LdapOperations;
@@ -603,52 +603,52 @@ public class PersonWriteService {
 }
 ```
 
-LdapNameBuilder tạo DN theo cấu trúc RDN; không nối chuỗi DN bằng dấu phẩy. Ví dụ trên giả định base ContextSource tương thích với DN tương đối ou=people,uid=... và schema cho phép entry đó.
+`LdapNameBuilder` constructs DNs using RDN structure; never concatenate DN strings with commas. The example above assumes `ContextSource`'s base is compatible with the relative DN `ou=people,uid=...` and that the schema permits the entry.
 
-Khi dùng @DnAttribute(index = ...) đầy đủ, ODM có thể tính DN từ các field RDN. Khi chưa cấu hình đủ các thành phần DN hoặc muốn kiểm soát chính xác naming context, gán Name vào @Id như ví dụ sẽ rõ ràng hơn.
+When all `@DnAttribute(index = ...)` annotations are configured, ODM can compute the DN from RDN fields. When DN components are not fully configured or you want exact control over the naming context, assigning `Name` to `@Id` as shown is clearer.
 
-### Lưu ý về update
+### Note on updates
 
-Nếu thay đổi field tham gia DN, đây có thể là thao tác rename/move entry, không chỉ là sửa attribute. Cần kiểm tra @DnAttribute, DN hiện tại và DN đích; kiểm thử trên directory test trước khi ghi production.
+If a DN-participating field changes, it may trigger an entry rename/move operation rather than just an attribute update. Check `@DnAttribute`, current DN, and target DN; test against a test directory before writing to production.
 
-Nếu field không thuộc DN như mail thay đổi, DN vẫn giữ nguyên. Không dùng email làm DN chỉ để đơn giản hóa mapper.
+If a non-DN field such as `mail` changes, the DN remains unchanged. Do not use email as the DN merely to simplify the mapper.
 
-## 10. Attribute tùy chọn, collection và conversion
+## 10. Optional Attributes, Collections, and Conversion
 
-### 10.1. Attribute có thể vắng mặt
+### 10.1. Attributes can be absent
 
-Không phải LDAP attribute nào cũng có mặt trên mọi entry. Ví dụ mail có thể tùy chọn:
+Not every LDAP attribute exists on every entry. For example, `mail` may be optional:
 
 ```java
 @Attribute(name = "mail")
 private String email;
 ```
 
-Mapper có thể để field là null nếu attribute không tồn tại hoặc không được trả về. Vì vậy:
+The mapper can leave the field `null` if the attribute does not exist or is not returned. Therefore:
 
-- Không gọi email.toLowerCase() khi chưa kiểm tra null.
-- Phân biệt attribute tùy chọn với attribute bắt buộc theo nghiệp vụ.
-- Validate sau khi materialize nếu cần bảo đảm dữ liệu bắt buộc.
-- Không tự tạo giá trị mặc định rồi ghi ngược về LDAP nếu chưa có policy.
+- Do not call `email.toLowerCase()` without a null check.
+- Distinguish optional attributes from business-required attributes.
+- Validate after materialization if mandatory data must be guaranteed.
+- Do not fabricate default values and write them back to LDAP without an explicit policy.
 
-### 10.2. Attribute nhiều giá trị
+### 10.2. Multi-valued attributes
 
-LDAP cho phép attribute có nhiều giá trị. Ví dụ telephoneNumber, memberOf hoặc uniqueMember có thể được biểu diễn bằng collection Java nếu schema/server và mapping type phù hợp.
+LDAP allows attributes to hold multiple values. For example, `telephoneNumber`, `memberOf`, or `uniqueMember` can be represented by Java collections when compatible with schema/server and mapping types.
 
 ```java
 @Attribute(name = "telephoneNumber")
 private List<String> telephoneNumbers = new ArrayList<>();
 ```
 
-Không khai báo String cho attribute có thể có nhiều giá trị rồi giả định chỉ có một. Cần kiểm tra collection type và converter với version Spring LDAP đang dùng.
+Do not declare `String` for an attribute that can hold multiple values and assume there is only one. Verify collection types and converters with your Spring LDAP version.
 
-### 10.3. Binary và kiểu Java đặc thù
+### 10.3. Binary and specialized Java types
 
-Một số attribute là binary, ví dụ ảnh/chứng thư hoặc identifier dạng byte. Không ép tất cả LDAP value thành String. @Attribute hỗ trợ khai báo mapping/syntax; ObjectDirectoryMapper cũng hỗ trợ ConversionService để đăng ký converter phù hợp.
+Some attributes are binary, such as photos/certificates or byte identifiers. Do not force all LDAP values into `String`. `@Attribute` supports mapping/syntax declarations; `ObjectDirectoryMapper` also supports `ConversionService` for registering custom converters.
 
-Với Spring Boot, custom Converter bean có thể được sử dụng bởi cấu hình ODM do Boot cung cấp. Khi tự cấu hình LdapTemplate, có thể cung cấp ObjectDirectoryMapper được cấu hình ConversionService.
+With Spring Boot, custom `Converter` beans can be picked up by Boot's ODM configuration. When configuring `LdapTemplate` manually, provide an `ObjectDirectoryMapper` configured with `ConversionService`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Component
@@ -666,11 +666,11 @@ public class DirectoryStatusConverter
 }
 ```
 
-AccountStatus là enum của ứng dụng. Khi dùng converter hai chiều để ghi LDAP, cần định nghĩa converter chiều ngược lại và xử lý giá trị không nhận diện được. Không giả định một converter đọc tự động đủ cho create/update.
+`AccountStatus` is an application enum. When using bidirectional converters to write to LDAP, define the reverse converter and handle unrecognized values. Do not assume a read converter alone suffices for create/update.
 
-## 11. Constructor không phải nơi duy nhất để bảo vệ invariant
+## 11. Constructors Are Not the Only Place to Enforce Invariants
 
-Với immutable domain object, constructor có thể là nơi kiểm tra invariant vì mọi field được truyền vào cùng lúc:
+With immutable domain objects, constructors can enforce invariants because all fields are passed together:
 
 ```java
 public record Person(
@@ -689,9 +689,9 @@ public record Person(
 }
 ```
 
-Nhưng ODM entity được populate sau khi constructor chạy. Do đó không nên giả định constructor của PersonEntry đã thấy dữ liệu LDAP hoàn chỉnh.
+However, ODM entities are populated after the constructor executes. Therefore, never assume `PersonEntry`'s constructor sees complete LDAP data.
 
-Có thể đặt một bước validation sau mapping:
+You can add a post-mapping validation step:
 
 ```java
 public final class PersonEntryValidator {
@@ -714,7 +714,7 @@ public final class PersonEntryValidator {
 }
 ```
 
-Sau đó mới chuyển sang domain record:
+Then convert to the domain record:
 
 ```java
 PersonEntry entry = ldap.findByDn(dn, PersonEntry.class);
@@ -722,11 +722,11 @@ PersonEntryValidator.validate(entry);
 Person person = PersonMapper.toDomain(entry);
 ```
 
-Điều này giúp phân biệt lỗi mapping/schema với lỗi invariant nghiệp vụ.
+This helps distinguish mapping/schema errors from business invariant errors.
 
-## 12. Repository và ODM: annotation phải đúng namespace
+## 12. Repositories and ODM: Annotations Must Use the Right Namespace
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import java.util.List;
@@ -740,42 +740,41 @@ public interface PersonRepository
 }
 ```
 
-Entity PersonEntry phải dùng annotation ODM của Spring LDAP:
+The `PersonEntry` entity must use Spring LDAP ODM annotations:
 
-- org.springframework.ldap.odm.annotations.Entry;
-- org.springframework.ldap.odm.annotations.Id;
-- org.springframework.ldap.odm.annotations.Attribute;
-- org.springframework.ldap.odm.annotations.DnAttribute;
-- org.springframework.ldap.odm.annotations.Transient.
+- `org.springframework.ldap.odm.annotations.Entry`;
+- `org.springframework.ldap.odm.annotations.Id`;
+- `org.springframework.ldap.odm.annotations.Attribute`;
+- `org.springframework.ldap.odm.annotations.DnAttribute`;
+- `org.springframework.ldap.odm.annotations.Transient`.
 
-Đừng thay @Id bằng annotation cùng tên của org.springframework.data.annotation.Id. Spring Data LDAP repository dùng mapping layer của Spring LDAP và yêu cầu ID có kiểu javax.naming.Name.
+Do not replace `@Id` with the identically named `org.springframework.data.annotation.Id`. Spring Data LDAP repositories use Spring LDAP's mapping layer and require an ID of type `javax.naming.Name`.
 
-Repository giúp giảm boilerplate cho CRUD/query, nhưng không thay đổi giới hạn khởi tạo của ODM entity. Nếu PersonEntry không có constructor/field model phù hợp, việc gọi repository vẫn gặp vấn đề mapping tương tự LdapTemplate.find().
+Repositories reduce boilerplate for CRUD/queries, but do not change ODM entity instantiation limits. If `PersonEntry` lacks a suitable constructor/field model, calling the repository will hit the same mapping issues as `LdapTemplate.find()`.
 
-Theo tài liệu Spring Data LDAP, paging và sorting không được hỗ trợ theo cách repository thông thường do đặc thù LDAP protocol.
+Per Spring Data LDAP documentation, paging and sorting are not supported in the conventional repository manner due to LDAP protocol specifics.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| ODM báo thiếu zero-argument constructor | Class chỉ có constructor tham số hoặc constructor không public | Thêm public no-arg constructor cho ODM entity |
-| Không khởi tạo được Java record | Record không có no-arg constructor; component là final | Dùng mutable ODM entity hoặc mapper trực tiếp sang record |
-| Field luôn null | Sai tên attribute, thiếu @Attribute, attribute không có hoặc ACL không trả | Kiểm tra LDAP entry, annotation và requested/visible attributes |
-| Field final không được populate | ODM cần gán field sau constructor | Dùng field không final trong ODM entity |
-| Field nội bộ bị ghi xuống LDAP | Mọi field thường được map theo tên mặc định | Đánh dấu @Transient |
-| DN không được tính đúng | @DnAttribute thiếu index hoặc index sai | Kiểm tra thứ tự RDN/base và cung cấp Name tường minh |
-| @DnAttribute không map kiểu UUID | Annotation chỉ hỗ trợ String | Lấy DN value thành String rồi convert ở mapper/domain |
-| Create entry bị schema violation | objectClasses hoặc attribute bắt buộc không đúng schema | Kiểm tra schema/LDIF và @Entry |
-| Multi-valued attribute mất giá trị | Dùng scalar type hoặc converter sai | Dùng collection phù hợp và test nhiều values |
-| Repository không nhận ID | Dùng nhầm Spring Data @Id hoặc field ID không phải Name | Dùng ODM @Id và javax.naming.Name |
-| Constructor tạo default nhưng field sau đó đổi | ODM populate field sau constructor | Không đặt invariant cuối cùng chỉ trong constructor ODM |
-| Domain object bị sửa ngoài ý muốn | Trả ODM entity mutable ra ngoài service | Map sang immutable domain record |
+| ODM reports missing zero-argument constructor | Class only has parameterized constructors or a non-public constructor | Add a public no-arg constructor to the ODM entity |
+| Cannot instantiate Java record | Records lack no-arg constructors; components are `final` | Use a mutable ODM entity or map directly to the record |
+| `final` field is never populated | ODM must assign fields after constructor execution | Use non-`final` fields in ODM entities |
+| Internal field gets written to LDAP | All regular fields map by name by default | Mark with `@Transient` |
+| DN is not computed properly | `@DnAttribute` missing `index` or wrong `index` | Check RDN/base order and supply `Name` explicitly |
+| `@DnAttribute` fails to map `UUID` | Annotation only supports `String` | Extract DN value as `String` then convert in mapper/domain |
+| Creating entry fails with schema violation | `objectClasses` or mandatory attributes mismatch schema | Check schema/LDIF and `@Entry` |
+| Multi-valued attribute loses values | Used scalar type or wrong converter | Use an appropriate collection and test multiple values |
+| Repository rejects ID | Wrongly used Spring Data `@Id` or non-`Name` ID field | Use ODM `@Id` and `javax.naming.Name` |
+| Constructor sets default but field changes afterward | ODM populates fields after constructor | Do not rely solely on ODM constructors for final invariants |
+| Domain object mutated unexpectedly | Returned mutable ODM entity outside the service | Map to an immutable domain record |
 
-## 14. Kiểm thử constructor và mapping
+## 14. Testing Constructors and Mappings
 
-Nên có unit test kiểm tra cấu trúc entity trước khi kết nối directory.
+Have unit tests checking entity structure before connecting to a directory.
 
-### 14.1. Kiểm tra constructor không tham số
+### 14.1. Checking the no-argument constructor
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -795,9 +794,9 @@ class PersonEntryConstructionTest {
 }
 ```
 
-Test này kiểm tra shape của class. Nó chưa chứng minh schema hoặc LDAP mapping hoạt động.
+This test checks class shape. It does not prove schema or LDAP mapping works.
 
-### 14.2. Test mapper sang immutable domain
+### 14.2. Testing the mapper to an immutable domain model
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -829,102 +828,102 @@ class PersonMapperTest {
 }
 ```
 
-### 14.3. Integration test với LDAP
+### 14.3. Integration tests with LDAP
 
-Trên embedded LDAP hoặc directory test, kiểm tra:
+On an embedded LDAP server or test directory, verify:
 
-1. findByDn materialize đúng entity;
-2. findOne và find map đúng @Entry/@Attribute;
-3. DN được gán vào field @Id;
-4. @DnAttribute đọc đúng RDN;
-5. Attribute tùy chọn thiếu không làm mapper crash ngoài ý muốn;
-6. Multi-valued attribute map đủ giá trị;
-7. create dùng object classes và attributes đúng schema;
-8. update thay đổi attribute đúng;
-9. delete chỉ xóa fixture trong test directory;
-10. Entity thiếu public no-arg constructor bị từ chối;
-11. Entity dùng final/constructor-only fields không được coi là mô hình ODM được hỗ trợ;
-12. Record immutable vẫn hoạt động khi map bằng ContextMapper tự viết.
+1. `findByDn` materializes the entity accurately;
+2. `findOne` and `find` map `@Entry`/`@Attribute` properly;
+3. DN is assigned to the `@Id` field;
+4. `@DnAttribute` reads the RDN accurately;
+5. Missing optional attributes do not crash the mapper unexpectedly;
+6. Multi-valued attributes map all values;
+7. `create` uses schema-compliant object classes and attributes;
+8. `update` modifies attributes accurately;
+9. `delete` removes only fixtures in the test directory;
+10. Entities lacking a public no-arg constructor are rejected;
+11. Entities using `final`/constructor-only fields are not treated as supported ODM models;
+12. Immutable records still work when mapped via a custom `ContextMapper`.
 
-### Ma trận test
+### Test matrix
 
-| Test | Dữ liệu/kịch bản | Kỳ vọng |
+| Test | Data/Scenario | Expectation |
 | --- | --- | --- |
-| **T1** | Entity có public no-arg constructor | ODM quản lý class |
-| **T2** | Entity chỉ có constructor tham số | ODM báo lỗi khởi tạo/metadata |
-| **T3** | Entity là record | Không dùng trực tiếp với default ODM |
-| **T4** | @Id Name hợp lệ | DN được map đúng |
-| **T5** | @Id String | Metadata validation thất bại |
-| **T6** | @Transient trên field nội bộ | Field không được ghi thành LDAP attribute |
-| **T7** | @DnAttribute với String | RDN được map vào field |
-| **T8** | @DnAttribute với kiểu khác String | Metadata validation thất bại |
-| **T9** | Attribute tùy chọn không tồn tại | Field giữ trạng thái vắng mặt/null theo mapping |
-| **T10** | Multi-valued attribute | Collection nhận đủ giá trị |
-| **T11** | Schema thiếu object class | Create/update bị directory từ chối |
-| **T12** | Mapper sang domain record | Domain object được tạo qua constructor |
-| **T13** | Repository dùng sai @Id namespace | Repository mapping không hoạt động đúng |
-| **T14** | Custom converter hai chiều | Read/write chuyển kiểu đúng |
-| **T15** | DN field thay đổi | Kiểm tra rename/move semantics, không chỉ attribute modify |
+| **T1** | Entity with public no-arg constructor | ODM manages the class |
+| **T2** | Entity with parameterized constructor only | ODM reports instantiation/metadata error |
+| **T3** | Entity is a record | Not directly usable with default ODM |
+| **T4** | Valid `@Id Name` | DN mapped accurately |
+| **T5** | `@Id String` | Metadata validation fails |
+| **T6** | `@Transient` on internal field | Field is not written as an LDAP attribute |
+| **T7** | `@DnAttribute` with `String` | RDN mapped to field |
+| **T8** | `@DnAttribute` with non-`String` type | Metadata validation fails |
+| **T9** | Optional attribute absent | Field stays absent/null per mapping |
+| **T10** | Multi-valued attribute | Collection receives all values |
+| **T11** | Schema missing object class | Create/update rejected by directory |
+| **T12** | Mapper to domain record | Domain object created via constructor |
+| **T13** | Repository using wrong `@Id` namespace | Repository mapping fails to work properly |
+| **T14** | Bidirectional custom converter | Read/write converts types accurately |
+| **T15** | DN field changes | Check rename/move semantics, not just attribute modify |
 
-## 15. Hướng dẫn lựa chọn mô hình theo use case
+## 15. Guide to Choosing a Model by Use Case
 
-| Use case | Thiết kế phù hợp |
+| Use Case | Appropriate Design |
 | --- | --- |
-| Ứng dụng nhỏ, CRUD LDAP đơn giản | ODM entity mutable với public no-arg constructor |
-| Domain cần bất biến nghiêm ngặt | ODM entity ở adapter, immutable domain model ở application layer |
-| Chỉ đọc và muốn trả record | ContextMapper/AttributesMapper gọi constructor trực tiếp |
-| Cần map attribute kiểu đặc biệt | ODM ConversionService/custom converter hoặc mapper tự viết |
-| Cần logic DN phức tạp | Tạo Name bằng LdapNameBuilder, kiểm tra @DnAttribute và rename behavior |
-| Entity có nhiều invariant nghiệp vụ | Validate sau ODM mapping rồi tạo domain object |
-| Repository Spring Data LDAP | Entity dùng đúng annotation ODM và ID kiểu Name |
+| Small application, simple LDAP CRUD | Mutable ODM entity with public no-arg constructor |
+| Domain requires strict immutability | ODM entity in adapter, immutable domain model in application layer |
+| Read-only and want to return records | `ContextMapper`/`AttributesMapper` calling constructor directly |
+| Need to map specialized attribute types | ODM `ConversionService`/custom converters or custom mapper |
+| Need complex DN logic | Construct `Name` with `LdapNameBuilder`, verify `@DnAttribute` and rename behavior |
+| Entity has rich business invariants | Validate after ODM mapping then construct domain object |
+| Spring Data LDAP repository | Entity using proper ODM annotations and `Name` ID type |
 
-Không có yêu cầu phải dùng ODM cho mọi query. LdapTemplate.search với mapper tùy chỉnh là lựa chọn phù hợp khi entity LDAP không nên trở thành model domain.
+There is no requirement to use ODM for every query. `LdapTemplate.search` with a custom mapper is the right choice when LDAP entities should not become domain models.
 
-## 16. Checklist thiết kế entity
+## 16. Entity Design Checklist
 
-- [ ] Entity có @Entry và khai báo object classes phù hợp schema.
-- [ ] Field @Id dùng javax.naming.Name.
-- [ ] Default ODM entity có public no-argument constructor.
-- [ ] Các field cần mapper populate không khai báo final.
-- [ ] Field không thuộc LDAP được đánh dấu @Transient.
-- [ ] @Attribute chỉ rõ tên LDAP khi khác tên Java.
-- [ ] @DnAttribute chỉ dùng với field String.
-- [ ] Hiểu @DnAttribute cũng map thành LDAP attribute nếu không có @Transient.
-- [ ] Multi-valued attribute dùng collection và converter tương thích.
-- [ ] Attribute tùy chọn được xử lý null.
-- [ ] Invariant nghiệp vụ được validate sau khi ODM materialize.
-- [ ] Entity mutable không rò rỉ qua domain/API boundary.
-- [ ] Immutable record được tạo qua mapper/constructor riêng.
-- [ ] Repository dùng annotation ODM của Spring LDAP, không dùng nhầm Spring Data @Id.
-- [ ] Có integration test cho constructor, DN, schema, conversion và CRUD.
+- [ ] Entity has `@Entry` and declares schema-compliant object classes.
+- [ ] `@Id` field uses `javax.naming.Name`.
+- [ ] Default ODM entity has a public no-argument constructor.
+- [ ] Fields populated by the mapper are not declared `final`.
+- [ ] Non-LDAP fields are marked `@Transient`.
+- [ ] `@Attribute` specifies the LDAP name when it differs from the Java name.
+- [ ] `@DnAttribute` is used only on `String` fields.
+- [ ] Understand `@DnAttribute` also maps as an LDAP attribute unless `@Transient` is added.
+- [ ] Multi-valued attributes use compatible collections and converters.
+- [ ] Optional attributes handle `null`.
+- [ ] Business invariants are validated after ODM materialization.
+- [ ] Mutable entities do not leak across domain/API boundaries.
+- [ ] Immutable records are constructed via dedicated mappers/constructors.
+- [ ] Repositories use Spring LDAP ODM annotations, not Spring Data `@Id`.
+- [ ] Integration tests cover constructors, DNs, schemas, conversions, and CRUD.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-**Câu 1.** Vì sao một Java record không phải ODM entity trực tiếp phù hợp với default Spring LDAP ODM?  
-**Đáp án:** Record chỉ có canonical constructor và component final; default ODM tạo instance bằng public constructor không tham số rồi populate field sau đó.
+**Question 1.** Why is a Java record not a direct ODM entity suitable for default Spring LDAP ODM?  
+**Answer:** Records only have a canonical constructor and `final` components; default ODM instantiates via a public no-argument constructor and populates fields afterward.
 
-**Câu 2.** Field @Id của Spring LDAP ODM nên dùng kiểu gì?  
-**Đáp án:** javax.naming.Name, vì ID biểu diễn DN có cấu trúc.
+**Question 2.** Which type should a Spring LDAP ODM `@Id` field use?  
+**Answer:** `javax.naming.Name`, because the ID represents a structured DN.
 
-**Câu 3.** @DnAttribute hỗ trợ field kiểu UUID trực tiếp không?  
-**Đáp án:** Không. Field @DnAttribute chỉ hỗ trợ String; có thể chuyển đổi sau ở mapper/domain layer.
+**Question 3.** Does `@DnAttribute` support `UUID` fields directly?  
+**Answer:** No. `@DnAttribute` fields only support `String`; conversion can happen later in the mapper/domain layer.
 
-**Câu 4.** @DnAttribute có tự ngăn field được ghi thành LDAP attribute không?  
-**Đáp án:** Không. Field vẫn được map theo tên field, trừ khi được đánh dấu thêm @Transient.
+**Question 4.** Does `@DnAttribute` automatically prevent a field from being written as an LDAP attribute?  
+**Answer:** No. The field is still mapped by field name unless also annotated with `@Transient`.
 
-**Câu 5.** Có nên đặt invariant cuối cùng trong constructor của ODM entity không?  
-**Đáp án:** Không nên dựa vào đó, vì ODM populate các field sau constructor. Hãy validate sau mapping rồi tạo domain object.
+**Question 5.** Should final invariants be placed inside an ODM entity's constructor?  
+**Answer:** Do not rely on that, because ODM populates fields after the constructor runs. Validate after mapping and then construct the domain object.
 
-**Câu 6.** Muốn giữ domain bất biến nhưng vẫn dùng Spring Data LDAP repository, nên làm gì?  
-**Đáp án:** Dùng ODM entity mutable làm adapter/repository type, rồi chuyển sang immutable domain model ở service boundary.
+**Question 6.** To keep the domain immutable while still using Spring Data LDAP repositories, what should you do?  
+**Answer:** Use a mutable ODM entity as the adapter/repository type, then convert to an immutable domain model at the service boundary.
 
-**Câu 7.** @Transient có tác dụng gì?  
-**Đáp án:** Loại field khỏi LDAP persistence mapping, thích hợp cho computed/internal state.
+**Question 7.** What does `@Transient` do?  
+**Answer:** Excludes the field from LDAP persistence mapping, making it suitable for computed/internal state.
 
-**Câu 8.** Nếu chỉ cần đọc LDAP vào record, có bắt buộc phải dùng ODM không?  
-**Đáp án:** Không. Có thể dùng ContextMapper hoặc AttributesMapper và tự gọi constructor của record.
+**Question 8.** If you only need to read LDAP into a record, is ODM mandatory?  
+**Answer:** No. You can use `ContextMapper` or `AttributesMapper` and invoke the record's constructor yourself.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html)
 - [Spring LDAP — ObjectDirectoryMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/core/ObjectDirectoryMapper.html)
@@ -934,4 +933,3 @@ Không có yêu cầu phải dùng ODM cho mọi query. LdapTemplate.search vớ
 - [Spring Data — Object Mapping Fundamentals](https://docs.spring.io/spring-data/ldap/reference/data-commons/4.2/object-mapping.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html)
-

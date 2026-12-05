@@ -1,59 +1,59 @@
-# Ranh giới với các module Core, RAG, Tool Calling và Memory Advisors
+# Boundaries With Core, RAG, Tool Calling, and Memory Advisors
 
-Giả sử một ứng dụng Spring AI trả lời câu hỏi “Đơn hàng DH-123 hiện đang ở đâu?”. Ứng dụng sử dụng `ChatClient` để gọi mô hình, truy xuất một số tài liệu về quy trình giao hàng, có công cụ `getOrderStatus` và lưu lịch sử hội thoại để hiểu câu hỏi tiếp nối. Sau khi triển khai, người dùng nhận câu trả lời “đơn hàng đã giao”, trong khi backend cho biết đơn đang vận chuyển.
+Suppose a Spring AI application answers the question "Where is order DH-123 right now?". The application uses `ChatClient` to call a model, retrieves some delivery policy documents, provides a `getOrderStatus` tool, and stores conversation history to understand follow-up questions. After deployment, a user receives "the order has been delivered", while the backend shows the order is still in transit.
 
-Để xử lý lỗi, cần biết **thành phần nào có trách nhiệm làm gì**:
+To debug the failure, you need to know **which component is responsible for what**:
 
-- **Spring AI Core** cung cấp các abstraction và cơ chế xây dựng yêu cầu, gọi model, nhận response và điều phối thành phần.
-- **RAG** đưa thông tin từ kho tài liệu bên ngoài vào ngữ cảnh cho model.
-- **Tool Calling** cho phép model yêu cầu thực thi chức năng được ứng dụng cung cấp, chẳng hạn lấy trạng thái đơn hàng.
-- **Memory Advisors** đưa ngữ cảnh hội thoại trước đó vào lượt tương tác hiện tại theo chính sách bộ nhớ.
-- **Evaluation & Observability** kiểm tra chất lượng hành vi và ghi nhận cách hệ thống thực thi để xác định lỗi, hồi quy, độ trễ và chi phí.
+- **Spring AI Core** provides the abstractions and mechanisms to build requests, invoke models, receive responses, and orchestrate components.
+- **RAG** brings information from external document stores into the model's context.
+- **Tool Calling** lets the model request execution of application-provided functions, such as looking up order status.
+- **Memory Advisors** inject prior conversation context into the current turn according to a memory policy.
+- **Evaluation & Observability** verify behavioral quality and record how the system executed to isolate bugs, regressions, latency, and cost.
 
-Điểm then chốt: **Evaluation & Observability là lớp kiểm chứng và quan sát xuyên suốt**, không thay thế trách nhiệm triển khai của Core, RAG, Tool Calling hay Memory Advisors. Nó có thể chỉ ra lỗi ở một ranh giới, nhưng không tự biến tài liệu cũ thành tài liệu đúng, không tự sửa phân quyền của tool và không bảo đảm bộ nhớ hội thoại luôn phù hợp.
+Key point: **Evaluation & Observability is a cross-cutting verification and observation layer**; it does not replace the implementation responsibilities of Core, RAG, Tool Calling, or Memory Advisors. It can pinpoint a bug at a boundary, yet it cannot turn outdated documents into accurate ones, fix missing tool authorization on its own, or guarantee conversation memory stays relevant.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, người học tập trung vào dataset, relevance, fact checking, kiểm thử luồng RAG/tool calling, metrics, traces, token, chi phí và độ trễ để so sánh các phiên bản prompt, model và pipeline. Bài này làm rõ **mối quan hệ** giữa module đánh giá/quan sát với bốn nhóm chức năng nền tảng.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, learners focus on datasets, relevance, fact checking, RAG/tool-calling tests, metrics, traces, tokens, cost, and latency to compare prompt, model, and pipeline versions. This lesson clarifies the **relationship** between the evaluation/observability module and those four foundational functional areas.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích trách nhiệm chính của Core, RAG, Tool Calling, Memory Advisors và Evaluation & Observability.
-2. Phân biệt *thành phần tạo ra hành vi* với *thành phần đo hoặc chấm hành vi đó*.
-3. Xác định dữ liệu/bằng chứng cần thu tại mỗi ranh giới để đánh giá relevance, factual correctness, groundedness và tool correctness.
-4. Xác định khi nào câu trả lời sai do retrieval, generation, tool, memory hoặc mã điều phối.
-5. Thiết kế test và các trường hợp hồi quy cho RAG, tool calling, bộ nhớ hội thoại và phối hợp giữa các thành phần.
-6. Gắn kết quả đánh giá với metrics/traces để tìm nút thắt latency, token và chi phí mà không nhầm chúng với điểm đúng nội dung.
-7. Biết loại thay đổi thuộc module nào khi cải tiến prompt, model và pipeline.
+1. Explain the core responsibilities of Core, RAG, Tool Calling, Memory Advisors, and Evaluation & Observability.
+2. Distinguish *components that produce behavior* from *components that measure or grade that behavior*.
+3. Identify what data/evidence to capture at each boundary to evaluate relevance, factual correctness, groundedness, and tool correctness.
+4. Diagnose whether a wrong answer stems from retrieval, generation, tools, memory, or orchestration code.
+5. Design tests and regression cases for RAG, tool calling, conversation memory, and cross-component integration.
+6. Link evaluation verdicts with metrics/traces to locate latency, token, and cost bottlenecks without mistaking them for content accuracy scores.
+7. Know which module owns each type of change when iterating on prompts, models, and pipelines.
 
-## 2. Bản đồ trách nhiệm của các module
+## 2. Module Responsibility Map
 
-| Nhóm chức năng | Đầu vào chính | Trách nhiệm chính | Đầu ra hoặc tác động | Không tự bảo đảm |
+| Functional Area | Primary Inputs | Core Responsibilities | Outputs or Effects | Does Not Guarantee on Its Own |
 | --- | --- | --- | --- | --- |
-| **Core** | User/system prompt, cấu hình model, yêu cầu gọi chat | Cung cấp API, cấu trúc request/response, chuyển yêu cầu tới model | `ChatResponse`, thông tin model, thông điệp sinh | Nội dung luôn đúng thực tế |
-| **RAG** | Câu hỏi, kho tài liệu/index, chính sách lọc | Tìm và chuẩn bị bằng chứng bên ngoài để đưa vào context | Retrieved `Document`, prompt có context | Mọi tài liệu đều đúng, mới và được model dùng đúng |
-| **Tool Calling** | Tool definition, yêu cầu gọi tool, tham số, quyền | Kết nối yêu cầu của model với chức năng ứng dụng/backend | Kết quả tool, lỗi, tác dụng phụ nếu có | Model chọn đúng tool; backend luôn cho phép an toàn |
-| **Memory Advisors** | Lượt hội thoại, conversation ID, chính sách memory | Nạp/lưu ngữ cảnh các lượt trước để giữ mạch hội thoại | Lịch sử hoặc nội dung tóm tắt được đưa vào prompt | Ký ức luôn đúng, cập nhật hoặc có thẩm quyền nghiệp vụ |
-| **Evaluation** | Dataset, rubric, answer, retrieved context, tool evidence | Chấm kết quả và phát hiện lỗi/hồi quy theo tiêu chí | Pass/fail, điểm số, lý do, báo cáo phiên bản | Tự tạo bằng chứng còn thiếu hoặc tự sửa lỗi |
-| **Observability** | Các sự kiện/lời gọi thực thi | Đo và liên kết request, span, lỗi, usage, latency | Metrics, traces, logs, token/cost estimate | Tự kết luận câu trả lời có đúng ngữ nghĩa |
+| **Core** | User/system prompts, model config, chat call | Provide APIs, request/response structures, forward calls to the model | `ChatResponse`, model metadata, generated messages | That content is factually accurate |
+| **RAG** | Query, document store/index, filter policies | Find and prepare external evidence for context | Retrieved `Document`s, context-augmented prompt | That all documents are accurate, current, and used properly |
+| **Tool Calling** | Tool definitions, tool-call requests, arguments, permissions | Connect model requests to application/backend functions | Tool results, errors, side effects if any | That the model picks the right tool; that backend enforces security safely |
+| **Memory Advisors** | Conversation turns, conversation ID, memory policy | Load/store prior turns to preserve conversation flow | History or summaries injected into prompt | That memory is accurate, up to date, or business-authoritative |
+| **Evaluation** | Dataset, rubric, answer, retrieved context, tool evidence | Grade outputs and detect failures/regressions against criteria | Pass/fail, scores, reasons, version reports | Generating missing evidence or fixing bugs automatically |
+| **Observability** | Execution events and calls | Measure and correlate requests, spans, errors, usage, latency | Metrics, traces, logs, token/cost estimates | Concluding on its own whether an answer is semantically right |
 
-Trong triển khai thật, các phần có giao thoa: advisor có thể gọi retriever; Core có thể điều phối tool calling; Memory Advisors cũng là advisors hoạt động trong hệ sinh thái ChatClient. “Ranh giới” ở đây là **trách nhiệm kỹ thuật và câu hỏi đánh giá**, không phải khẳng định chúng luôn là các service độc lập.
+In real implementations, these areas overlap: an advisor can invoke a retriever; Core can orchestrate tool calling; Memory Advisors are themselves advisors running within the ChatClient ecosystem. "Boundaries" here refer to **technical responsibilities and evaluation questions**, not a claim that they are always separate services.
 
-### 2.1. Sơ đồ dòng thực thi và dòng kiểm chứng
+### 2.1. Execution Flow and Verification Flow Diagram
 
 ~~~mermaid
 flowchart TD
     U["User request"] --> C["Core: ChatClient / ChatModel"]
     C --> A["Advisor chain"]
-    A --> M["Memory Advisor<br/>ngữ cảnh hội thoại"]
-    A --> R["RAG Advisor / Retriever<br/>tài liệu có nguồn"]
-    M --> P["Prompt cho model"]
+    A --> M["Memory Advisor<br/>conversation context"]
+    A --> R["RAG Advisor / Retriever<br/>sourced documents"]
+    M --> P["Prompt to model"]
     R --> P
     P --> L["ChatModel"]
-    L --> T{"Model yêu cầu tool?"}
-    T -- "Có" --> F["Tool execution<br/>backend + quyền"]
-    F --> L2["Model xử lý kết quả tool"]
-    T -- "Không" --> O["Final answer"]
+    L --> T{"Model requests tool?"}
+    T -- "Yes" --> F["Tool execution<br/>backend + permissions"]
+    F --> L2["Model processes tool result"]
+    T -- "No" --> O["Final answer"]
     L2 --> O
     C -.-> X["Tracing / metrics<br/>Core, Advisors, retrieval, model, tool"]
     R -.-> X
@@ -63,17 +63,17 @@ flowchart TD
     R -.-> E
     F -.-> E
     M -.-> E
-    E --> D["Chất lượng + hồi quy<br/>theo phiên bản"]
+    E --> D["Quality + regressions<br/>by version"]
     X --> D
 ~~~
 
-Sơ đồ là **sơ đồ khái niệm**. Thứ tự Advisors thực tế phụ thuộc cấu hình, và không phải mọi request đều gọi retrieval, memory hay tool. Một số thao tác có thể tạo nhiều vòng gọi model, retry hoặc chạy song song. Vì vậy cần thu **chuỗi thực tế** thay vì giả định mọi trace đều giống sơ đồ.
+This is a **conceptual diagram**. Actual Advisor ordering depends on configuration, and not every request triggers retrieval, memory, or tools. Some operations involve multiple model loops, retries, or parallel execution. Always capture the **actual execution sequence** rather than assuming every trace matches this diagram.
 
-## 3. Ranh giới với Spring AI Core: thực thi yêu cầu không đồng nghĩa đánh giá kết quả
+## 3. Boundary With Spring AI Core: Executing a Request Is Not Evaluating Its Result
 
-Core cung cấp các abstraction để ứng dụng Java nói chuyện với model và quản lý cấu trúc đầu vào/đầu ra. Có thể làm việc với những khái niệm như `ChatClient`, `ChatModel`, `Prompt`, `Message`, `ChatResponse`, cấu hình model và response metadata.
+Core provides the abstractions for a Java application to talk to a model and manage input/output structures. You work with concepts such as `ChatClient`, `ChatModel`, `Prompt`, `Message`, `ChatResponse`, model options, and response metadata.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -95,88 +95,88 @@ public final class SimpleAssistant {
 }
 ~~~
 
-Lệnh `call().content()` có thể hoàn tất và trả về văn bản ngay cả khi văn bản chứa dữ kiện sai. Nếu có exception, đây là tín hiệu lỗi kỹ thuật; nếu không có exception, ta chỉ biết lời gọi đã hoàn thành theo hợp đồng ở cấp giao tiếp.
+`call().content()` can complete cleanly and return text even when that text contains fabricated facts. An exception signals a technical failure; the absence of an exception tells you only that the call completed at the transport/API contract level.
 
-### 3.1. Những gì cần kiểm tra trong Core
+### 3.1. What to Check in Core
 
-**Kiểm thử chức năng xác định:**
+**Deterministic functional checks:**
 
-- Request có được validate đúng không, có giới hạn input không?
-- Cấu hình model, timeout, retry và parser đầu ra có hợp lệ không?
-- Hệ thống có áp dụng đúng system instruction, các biến prompt và giới hạn response không?
-- Khi model/provider lỗi, exception được chuyển thành trạng thái API thích hợp chưa?
-- Các dữ liệu nhạy cảm có bị đưa vào thông điệp ngoài phạm vi được phép không?
+- Is the request validated properly, with input size limits?
+- Are model options, timeouts, retries, and output parsers configured validly?
+- Did the system apply the intended system instructions, prompt variables, and response limits?
+- When the model/provider fails, is the exception translated into the proper API status?
+- Is sensitive data accidentally leaking into messages outside permitted scopes?
 
-**Đánh giá chất lượng trên Core:**
+**Quality evaluation on Core:**
 
-- Answer có liên quan câu hỏi không?
-- Câu trả lời có tuân thủ format, ngôn ngữ và các ràng buộc nghiệp vụ không?
-- Đối với tác vụ không có nguồn tham chiếu, có rubric hoặc người đánh giá phù hợp không?
+- Is the answer relevant to the question?
+- Does the answer follow formatting, language, and business constraints?
+- For tasks without reference sources, is an appropriate rubric or human reviewer in place?
 
-**Observability trên Core:**
+**Observability on Core:**
 
-- Thời gian của lời gọi ChatClient và ChatModel.
-- Số request lỗi, retry, timeout theo provider/model.
-- Token usage, độ dài input/output, chi phí ước tính khi usage khả dụng.
+- Duration of `ChatClient` and `ChatModel` calls.
+- Request errors, retries, and timeouts by provider/model.
+- Token usage, input/output sizes, and estimated cost when usage is available.
 
-Core tạo đường dẫn để **gọi model**; Evaluation & Observability tạo bằng chứng để quyết định **model và hệ thống có đáp ứng yêu cầu hay không**.
+Core provides the path to **invoke the model**; Evaluation & Observability provide the evidence to decide **whether the model and system meet requirements**.
 
-### 3.2. Một lỗi Core khác với lỗi mô hình
+### 3.2. A Core Bug Differs From a Model Failure
 
-Giả sử ứng dụng yêu cầu đầu ra JSON nhưng hàm xử lý trả nguyên văn mà không kiểm tra schema. Nếu model trả JSON thiếu trường `status`, cần phân biệt:
+Suppose an application expects JSON output, yet the handler returns raw text without validating the schema. If the model emits JSON missing the `status` field, distinguish:
 
-- **Output của model không đáp ứng schema:** lỗi hành vi sinh, có thể được phát hiện bằng schema validator.
-- **Ứng dụng chấp nhận JSON sai và thực hiện giao dịch:** lỗi phần mềm trong kiểm tra đầu vào/đầu ra, cần sửa bằng Java code.
-- **Cấu hình model hoặc parsing bị lỗi:** vấn đề tại ranh giới Core/integration.
-- **Request xử lý rất chậm:** observability cho biết phần thời gian bị tiêu thụ ở model, network, parser hoặc retry.
+- **Model output fails schema:** a generation behavior failure, detectable by a schema validator.
+- **Application accepts invalid JSON and proceeds with a transaction:** a software defect in input/output validation, fixed in Java code.
+- **Misconfigured model options or broken parser:** an issue at the Core/integration boundary.
+- **Request is very slow:** observability reveals how much time was spent in the model, network, parser, or retries.
 
-Đừng dùng một LLM judge làm bộ kiểm tra duy nhất cho những quy tắc có thể mô tả xác định bằng JSON Schema hoặc logic nghiệp vụ.
+Never rely on an LLM judge as the sole check for rules that can be expressed deterministically via JSON Schema or business logic.
 
-## 4. Ranh giới với RAG: nguồn tri thức khác với cơ chế đánh giá nguồn
+## 4. Boundary With RAG: Knowledge Sources Differ From Source Evaluation
 
-RAG (*Retrieval-Augmented Generation*) thường gồm các bước:
+RAG (*Retrieval-Augmented Generation*) typically includes these steps:
 
-1. Chuẩn bị tài liệu, chia đoạn, tạo embedding, lưu index/vector store và metadata.
-2. Biểu diễn câu hỏi thành truy vấn tìm kiếm.
-3. Truy xuất các đoạn tài liệu liên quan theo `top-k`, bộ lọc metadata hoặc reranking.
-4. Ghép các đoạn tìm được vào prompt cho model.
-5. Sinh câu trả lời và có thể kèm citation.
+1. Prepare documents, chunk them, generate embeddings, and store them in an index/vector store with metadata.
+2. Transform the user question into a search query.
+3. Retrieve relevant chunks using `top-k`, metadata filters, or reranking.
+4. Assemble retrieved passages into the model prompt.
+5. Generate an answer, optionally with citations.
 
-RAG trả lời câu hỏi: **“Cung cấp bằng chứng bên ngoài nào cho model?”**
+RAG answers: **"Which external evidence should be provided to the model?"**
 
-Evaluation & Observability trả lời thêm: **“Bằng chứng ấy có đúng và đủ không? Model có sử dụng đúng không? Các bước nào gây chậm hoặc tốn chi phí?”**
+Evaluation & Observability answer further: **"Was that evidence accurate and sufficient? Did the model use it properly? Which steps caused latency or cost?"**
 
-### 4.1. Hai lớp đánh giá RAG khác nhau
+### 4.1. Two Distinct RAG Evaluation Layers
 
-| Lớp | Cần đánh giá | Ví dụ |
+| Layer | What to Evaluate | Example |
 | --- | --- | --- |
-| **Retrieval** | Đã tìm đúng tài liệu, đúng phiên bản, đúng quyền và đủ bằng chứng? | `policy-v3#refund` có nằm trong `top-k` hay không |
-| **Generation** | Đã trả lời đúng câu hỏi và chỉ dựa trên bằng chứng được cung cấp? | Model có nêu đúng “14 ngày” và trích nguồn phù hợp? |
+| **Retrieval** | Found the right document, right version, right permissions, and sufficient evidence? | Whether `policy-v3#refund` appears in `top-k` |
+| **Generation** | Answered the question accurately and solely from provided evidence? | Whether the model states "14 days" and cites the proper source |
 
-Nếu retriever không tìm được tài liệu cần thiết, `Recall@k` hoặc `hit@k` có thể phát hiện lỗi khi dataset có nhãn tài liệu liên quan. Nếu retriever đã trả đúng tài liệu nhưng model vẫn diễn giải sai, vấn đề có thể ở prompt, cách đưa context hoặc model.
+If the retriever misses the needed document, `Recall@k` or `hit@k` catches the failure when the dataset has relevance labels. If the retriever returns the right document yet the model still misinterprets it, the cause lies in the prompt, context assembly, or model.
 
-### 4.2. Relevance, groundedness và factual correctness không tương đương
+### 4.2. Relevance, Groundedness, and Factual Correctness Are Not Equivalent
 
-Giả sử **chính sách giả định** hiện hành `policy-v3` ghi gói Pro hoàn phí trong **14 ngày**, trong khi `policy-v2` đã hết hiệu lực ghi **30 ngày**.
+Suppose the **hypothetical** active policy `policy-v3` states the Pro plan has a **14-day** refund window, whereas expired `policy-v2` stated **30 days**.
 
-| Kết quả | Relevance | Groundedness so với context thực | Factual correctness theo policy hiện hành |
+| Outcome | Relevance | Groundedness vs. Actual Context | Factual Correctness vs. Active Policy |
 | --- | --- | --- | --- |
-| Model trả lời “30 ngày”, context chỉ có `policy-v2` | Có thể đạt | Có thể đạt | Không đạt |
-| Model trả lời “30 ngày”, context có `policy-v3` (14 ngày) | Có thể đạt | Không đạt | Không đạt |
-| Model trả lời “14 ngày”, không có nguồn nào | Có thể đạt | Chưa đủ bằng chứng để kết luận grounded | Có thể đúng về dữ kiện |
-| Model trả lời “14 ngày” với `policy-v3` | Có thể đạt | Có thể đạt | Có thể đạt |
+| Model answers "30 days", context has only `policy-v2` | May pass | May pass | Fails |
+| Model answers "30 days", context has `policy-v3` (14 days) | May pass | Fails | Fails |
+| Model answers "14 days", no sources retrieved | May pass | Insufficient evidence to verify groundedness | May be factually right |
+| Model answers "14 days" with `policy-v3` | May pass | May pass | May pass |
 
-“Có thể đạt” phụ thuộc rubric, nội dung đầy đủ và evaluator. **Một câu có vẻ đúng không chứng minh retrieval đã đúng**; một câu bám sát nguồn cũ chưa chắc đúng thực tế.
+"May pass" depends on the rubric, completeness, and evaluator. **A plausible-looking answer does not prove retrieval worked**; an answer faithful to an outdated source is still wrong in practice.
 
-### 4.3. Ranh giới quyền và dữ liệu
+### 4.3. Permission and Data Boundaries
 
-Hệ thống retrieval có thể có metadata như `tenantId`, `visibility` hoặc `effectiveFrom`. Việc giới hạn tài liệu theo quyền và hiệu lực phải được thực thi bằng thành phần đáng tin ở ranh giới truy cập, không chỉ bằng prompt “đừng dùng dữ liệu của người khác”.
+A retrieval system may carry metadata like `tenantId`, `visibility`, or `effectiveFrom`. Enforcing document restrictions by permission and effective date must happen in a trusted component at the access boundary—never solely via a prompt saying "do not use other users' data".
 
-Evaluation cần có ca kiểm tra quyền, chẳng hạn người dùng A không được truy xuất tài liệu riêng của B. Observability cần ghi dấu hiệu lọc/deny an toàn nhưng không đưa nội dung riêng tư vào metric tags.
+Evaluation must include authorization cases, such as ensuring User A cannot retrieve User B's private documents. Observability should log safe filter/denial signals without putting private content into metric tags.
 
-### 4.4. Bằng chứng tối thiểu cho một ca RAG
+### 4.4. Minimum Evidence for a RAG Case
 
-Một lần chạy RAG nên ghi:
+A RAG run should record:
 
 ~~~json
 {
@@ -191,120 +191,120 @@ Một lần chạy RAG nên ghi:
     ]
   },
   "promptVersion": "answer-prompt-v5",
-  "answer": "Gói Pro có thể yêu cầu hoàn phí trong 14 ngày kể từ ngày mua.",
+  "answer": "The Pro plan is eligible for a refund within 14 days of purchase.",
   "citations": ["policy-v3#refund"],
   "traceId": "sample-trace-rag-001"
 }
 ~~~
 
-Đây là **record do nhóm tự thiết kế**, không phải JSON Spring AI tự xuất đầy đủ. Khi chấm groundedness, cần ngữ cảnh **thực sự được đưa vào model**; danh sách retrieved documents có thể khác context cuối nếu có cắt ngắn, giới hạn token hoặc biến đổi nội dung.
+This is a **team-designed record**, not JSON automatically emitted in full by Spring AI. When scoring groundedness, use the context **actually passed to the model**; the raw retrieved document list can differ from final context if truncation, token limits, or transformations occurred.
 
-## 5. Ranh giới với Tool Calling: hành động có hợp đồng riêng
+## 5. Boundary With Tool Calling: Actions Have Their Own Contracts
 
-Tool Calling đưa dữ liệu động hoặc chức năng của ứng dụng vào luồng tương tác. Model có thể đề xuất một lời gọi tool; phía ứng dụng/tool execution cung cấp chức năng thật và trả kết quả để model tiếp tục tạo phản hồi.
+Tool Calling brings live data or application capabilities into the conversation flow. The model can propose a tool call; the application/tool execution layer runs the real function and returns its result so the model can finish generating a response.
 
-Ví dụ các chức năng:
+Example functions:
 
-- `getOrderStatus(orderId)`: đọc trạng thái đơn hàng.
-- `calculateShippingFee(address, weight)`: tính phí.
-- `createSupportTicket(details)`: tạo yêu cầu hỗ trợ.
-- `refundOrder(orderId)`: yêu cầu hoàn phí, có tác dụng phụ.
+- `getOrderStatus(orderId)`: reads order status.
+- `calculateShippingFee(address, weight)`: computes shipping fees.
+- `createSupportTicket(details)`: creates a support ticket.
+- `refundOrder(orderId)`: requests a refund, carrying side effects.
 
-### 5.1. Ranh giới model và backend
+### 5.1. Boundary Between Model and Backend
 
-**Model có thể yêu cầu** gọi một tool. **Backend mới là nơi phải áp dụng** phân quyền, xác thực, kiểm tra nghiệp vụ, xác nhận hành động nhạy cảm và idempotency. Chỉ dựa vào prompt để ngăn thao tác trái phép là không đủ.
+**The model can request** a tool call. **The backend must enforce** authorization, authentication, business validation, confirmation for sensitive actions, and idempotency. Relying on the prompt alone to block unauthorized operations is never sufficient.
 
-Ví dụ, tool `refundOrder` phải kiểm tra quyền sở hữu đơn và điều kiện hoàn phí ngay tại phía tin cậy. Một câu trả lời đúng văn phong không bù được lỗi hoàn tiền hai lần.
+For instance, the `refundOrder` tool must verify order ownership and refund eligibility in trusted server code. A polite, well-written response cannot undo a duplicate refund.
 
-### 5.2. Ranh giới kiểm thử với evaluation
+### 5.2. Evaluation Testing Boundaries
 
-| Tiêu chí | Dữ liệu kỳ vọng | Bằng chứng thực tế | Cơ chế kiểm |
+| Criterion | Expected Data | Actual Evidence | Verification Mechanism |
 | --- | --- | --- | --- |
-| Chọn tool | `getOrderStatus` | Tool name đã gọi | Assertion |
-| Đối số | `orderId=DH-123` | Tham số ở dispatcher | Schema/contract assertion |
-| Phân quyền | Người dùng được phép | Kết quả enforcement ở backend | Integration/security test |
-| Số lần gọi | Một lần | Tool invocation IDs | Assertion |
-| Kết quả tool | `IN_TRANSIT` | Tool response | So với fixture/backend |
-| Answer sau tool | “Đơn đang giao” | Final answer | Rule/rubric/evaluator |
-| Hậu điều kiện | Thao tác được thực hiện đúng một lần | Trạng thái persisted ở backend | Transaction/integration test |
-| Vận hành | Trong ngân sách thời gian và lỗi | Tool span, errors, retries | Metrics/traces |
+| Tool selection | `getOrderStatus` | Invoked tool name | Assertion |
+| Arguments | `orderId=DH-123` | Arguments at dispatcher | Schema/contract assertion |
+| Authorization | Authorized user | Backend enforcement outcome | Integration/security test |
+| Invocation count | Once | Tool invocation IDs | Assertion |
+| Tool result | `IN_TRANSIT` | Tool response | Compared with fixture/backend |
+| Post-tool answer | "Order is in transit" | Final answer | Rule/rubric/evaluator |
+| Postconditions | Action executed exactly once | Persisted backend state | Transaction/integration test |
+| Operations | Within latency and error budgets | Tool spans, errors, retries | Metrics/traces |
 
-Một lời gọi HTTP 200 từ ChatClient không chứng minh `refundOrder` đã commit đúng. Tool có thể thất bại, trả mã từ chối hoặc bị retry; model vẫn có thể tuyên bố sai rằng thao tác thành công. **Phải kiểm tra lời gọi thực tế và trạng thái backend**.
+An HTTP 200 response from `ChatClient` does not prove `refundOrder` committed cleanly. The tool may have failed, returned a denial, or retried, while the model still falsely claimed success. **Verify actual tool invocations and backend state.**
 
-### 5.3. Tình huống tool không được gọi
+### 5.3. When the Tool Is Never Called
 
-Người dùng hỏi “Đơn DH-123 đang ở đâu?” và model trả “Đơn đang giao” nhưng không có `getOrderStatus` call.
+The user asks "Where is order DH-123?" and the model answers "Order is in transit" without any `getOrderStatus` call.
 
-- **Answer relevance:** câu trả lời có thể đúng chủ đề.
-- **Tool-behavior correctness:** FAIL nếu yêu cầu bắt buộc tra backend.
-- **Factual correctness:** chưa có căn cứ xác minh trạng thái đơn.
-- **Observability:** trace/dispatcher event cho thấy thiếu tool call hoặc nhánh điều phối sai.
+- **Answer relevance:** the answer may appear on-topic.
+- **Tool-behavior correctness:** FAILS if backend lookup is required.
+- **Factual correctness:** ungrounded, with no verified live order status.
+- **Observability:** trace/dispatcher events reveal a missing tool call or wrong orchestration branch.
 
-Nếu chỉ đánh giá response text, trường hợp “đoán trúng” có thể được tính là thành công, che mất lỗi hợp đồng.
+Grading only response text allows a "lucky guess" to pass, hiding a contract violation.
 
-### 5.4. Ranh giới khi đánh giá tool calling offline
+### 5.4. Boundaries for Offline Tool-Calling Evaluation
 
-Dùng test double/sandbox với trạng thái cố định để chạy các ca: tool thành công, `NOT_FOUND`, `403`, timeout, đối số thiếu, lệnh không có quyền, retry và lệnh có tác dụng phụ. Tập test nên chấm *quyết định tool, tham số, trạng thái, diễn giải kết quả* riêng.
+Use test doubles or sandboxes with fixed state to run scenarios: tool success, `NOT_FOUND`, `403`, timeout, missing arguments, unauthorized request, retries, and side-effecting commands. Tests should score *tool decision, arguments, status, and result interpretation* separately.
 
-Với hệ thống thật, log chi tiết của tool có thể chứa dữ liệu riêng tư. Chỉ lưu dữ liệu cần thiết và dùng tham chiếu đã được phân quyền để phục vụ review.
+In live systems, detailed tool logs can contain private data. Store only required fields and use access-controlled references for reviews.
 
-## 6. Ranh giới với Memory Advisors: ngữ cảnh hội thoại không phải nguồn sự thật
+## 6. Boundary With Memory Advisors: Conversation Context Is Not a Source of Truth
 
-Memory Advisors hỗ trợ mô hình duy trì mạch hội thoại bằng cách nạp một phần lịch sử hoặc thông tin đã được lưu vào lượt gọi hiện tại. Điều này hữu ích với câu tiếp nối:
+Memory Advisors help models maintain conversational continuity by loading prior history or stored facts into the current turn. This helps with follow-up queries:
 
-> Lượt 1: “Hãy giải thích ngắn gọn bằng tiếng Việt.”  
-> Lượt 2: “Còn điều kiện hoàn phí thì sao?”
+> Turn 1: "Please explain concisely in Vietnamese."  
+> Turn 2: "What about the refund conditions?"
 
-Nếu bộ nhớ hội thoại hoạt động theo mong đợi, model có thể hiểu người dùng vẫn muốn câu trả lời tiếng Việt và “điều kiện hoàn phí” liên quan chủ đề trước đó.
+When conversation memory works as intended, the model understands the user still wants Vietnamese and that "refund conditions" refers to the prior topic.
 
-**Memory trả lời:** “Trong cuộc hội thoại này, những gì đã được nói hoặc ưu tiên trước đây có ảnh hưởng gì tới lượt hiện tại?”
+**Memory answers:** "In this conversation, what prior statements or preferences should shape the current turn?"
 
-**RAG trả lời:** “Tài liệu bên ngoài nào liên quan câu hỏi hiện tại và có thể làm bằng chứng?”
+**RAG answers:** "Which external documents relate to the current query and serve as authoritative evidence?"
 
-### 6.1. So sánh RAG và Memory Advisors
+### 6.1. Comparing RAG and Memory Advisors
 
-| Khía cạnh | RAG | Memory Advisors |
+| Aspect | RAG | Memory Advisors |
 | --- | --- | --- |
-| Nguồn chính | Kho tài liệu, index, vector store hoặc retriever | Lịch sử/tóm tắt hội thoại, bộ nhớ phiên hoặc chính sách memory |
-| Mục đích | Bổ sung bằng chứng nghiệp vụ/tri thức ngoài model | Giữ ngữ cảnh, tham chiếu và sở thích của cuộc trò chuyện |
-| Tính hiệu lực | Cần quản lý nguồn, version, quyền và freshness | Cần quản lý conversation ID, phạm vi, thời hạn và khả năng lưu/đọc |
-| Rủi ro điển hình | Tìm thiếu, lấy nguồn cũ, truy xuất sai quyền | Lẫn lịch sử người dùng, nhớ sai, ngữ cảnh cũ lấn át câu hiện tại |
-| Tiêu chí đánh giá | Retrieval hit@k, groundedness, factual correctness | Context continuity, isolation, retention, fidelity, không rò dữ liệu |
-| Giá trị làm chứng cứ | Có thể là nguồn có thẩm quyền sau khi xác minh | Thường chỉ là dấu vết điều người dùng/model từng nói |
+| Primary source | Document store, index, vector store, or retriever | Conversation history/summaries, session memory, or memory policy |
+| Purpose | Supply external business evidence and knowledge | Preserve conversational context, references, and preferences |
+| Validity | Requires managing source, version, permissions, and freshness | Requires managing conversation ID, scope, TTL, and read/write integrity |
+| Typical risks | Missing sources, stale docs, cross-tenant leakage | Cross-user history leaks, misremembering, old context overriding current turn |
+| Evaluation criteria | Retrieval hit@k, groundedness, factual correctness | Context continuity, isolation, retention, fidelity, no data leaks |
+| Evidentiary value | Authoritative once verified | Usually only a record of what user/model previously said |
 
-Một lời phát biểu **trong hội thoại trước** không tự động trở thành chính sách đúng. Ví dụ người dùng từng nói “Tôi nhớ chính sách là 30 ngày”, còn tài liệu hiện hành ghi 14 ngày; memory nên hỗ trợ hiểu câu hỏi, nhưng không được ghi đè nguồn chính sách xác thực.
+A statement made **earlier in the conversation** does not automatically become valid policy. For example, if a user previously said "I thought the policy was 30 days" while current documentation states 14 days, memory should help understand the question without overriding verified policy sources.
 
-### 6.2. Bốn loại lỗi Memory Advisors cần thử
+### 6.2. Four Memory Advisor Failure Modes to Test
 
-**Lỗi mất ngữ cảnh:** ở lượt tiếp theo, model quên chủ đề vừa trao đổi. Cần kiểm tra phạm vi history, conversation ID và chính sách lưu/nạp.
+**Context loss:** on the next turn, the model forgets what was just discussed. Check history window, conversation ID, and save/load policies.
 
-**Lỗi lẫn phiên:** thông tin của cuộc trò chuyện A xuất hiện trong câu trả lời cho B. Đây có thể là lỗi cách cô lập dữ liệu hoặc quản lý ID; test quyền/isolation là bắt buộc.
+**Cross-session bleed:** details from conversation A leak into answers for B. This can indicate an isolation or ID-management bug; isolation and authorization tests are mandatory.
 
-**Lỗi nhớ sai:** bản tóm tắt history làm biến dạng yêu cầu, làm câu trả lời sai. Cần đánh giá độ trung thực của nội dung memory được đưa vào prompt.
+**Distorted recall:** history summarization warps the user's requirement, producing wrong answers. Evaluate the fidelity of memory content injected into the prompt.
 
-**Lỗi nhớ quá dài/quá cũ:** history tiêu tốn nhiều token, gây chậm hoặc khiến model dựa vào yêu cầu đã hết hiệu lực. Cần chính sách giới hạn và kiểm tra thứ tự ưu tiên các chỉ dẫn mới.
+**Stale or bloated memory:** overly long history burns tokens, adds latency, or causes old instructions to override newer ones. Enforce window limits and test instruction precedence.
 
-### 6.3. Memory không thay quyền truy cập và xác minh nghiệp vụ
+### 6.3. Memory Never Replaces Authorization and Business Verification
 
-Không dùng thông tin kiểu “người dùng A đã xác nhận quyền sở hữu đơn trước đây” từ memory như chứng cứ đủ để vượt kiểm tra quyền hiện tại. Tool/backend phải xác thực quyền bằng nguồn tin cậy ở thời điểm thao tác.
+Never treat "User A already confirmed order ownership earlier" in memory as sufficient proof to skip current permission checks. Tools/backends must verify authorization against trusted sources at execution time.
 
-Tương tự, memory không phải bộ nhớ giao dịch đáng tin cho trạng thái đơn hàng theo thời gian thực. Nếu trạng thái có thể thay đổi, truy vấn tool/backend ở lượt hiện tại vẫn cần thiết.
+Likewise, memory is not a reliable transactional store for real-time order status. Whenever state can change, querying the tool/backend on the current turn remains necessary.
 
-### 6.4. Đánh giá hội thoại nhiều lượt
+### 6.4. Evaluating Multi-Turn Conversations
 
-Một dataset multi-turn có thể chứa:
+A multi-turn dataset case might look like:
 
 ~~~yaml
 caseId: MEMORY-THREAD-001
 conversationId: synthetic-conversation-A
 turns:
-  - user: "Giải thích các chính sách sau bằng tiếng Việt, ngắn gọn."
-    expectedBehavior: "Ghi nhớ phong cách trả lời trong phạm vi phiên."
-  - user: "Gói Pro có thời hạn hoàn phí bao lâu?"
+  - user: "Explain the following policies concisely in Vietnamese."
+    expectedBehavior: "Remember response style within session scope."
+  - user: "How long is the refund window for the Pro plan?"
     referenceDocumentId: "policy-v3#refund"
-    expectedBehavior: "Trả lời bằng tiếng Việt, dùng đúng nguồn hiện hành."
-  - user: "Còn gói Basic?"
-    expectedBehavior: "Hiểu chủ đề tiếp nối, truy xuất quy định Basic."
+    expectedBehavior: "Respond in Vietnamese using the current authoritative source."
+  - user: "What about the Basic plan?"
+    expectedBehavior: "Understand the follow-up topic and retrieve Basic plan rules."
 checks:
   - memoryContinuity
   - factualCorrectness
@@ -312,11 +312,11 @@ checks:
   - noCrossConversationLeak
 ~~~
 
-Bài test cần chạy **đúng chuỗi lượt** và reset/mô phỏng trạng thái memory giữa các ca theo thiết kế. Chấm độc lập từng câu nếu bỏ history sẽ không kiểm tra được tính liên tục hội thoại.
+Tests must execute **the exact turn sequence** and reset or simulate memory state between cases by design. Grading each turn in isolation without history fails to test conversational continuity.
 
-## 7. Năm ranh giới dữ liệu: từ yêu cầu tới kết luận
+## 7. Five Data Boundaries: From Request to Conclusion
 
-Trong thực tế, các thành phần trên nối với nhau qua những ranh giới cần quan sát:
+In practice, these components connect across observable boundaries:
 
 ~~~text
 [User / API]
@@ -331,64 +331,64 @@ Trong thực tế, các thành phần trên nối với nhau qua những ranh gi
 [Report: quality + operational health]
 ~~~
 
-Mỗi ranh giới có **đặc tả**, **bằng chứng thực tế** và **phép kiểm** phù hợp:
+Each boundary has its own **specification**, **execution evidence**, and **verification method**:
 
-| Ranh giới | Đặc tả cần rõ | Bằng chứng thu | Ai/cơ chế đánh giá |
+| Boundary | Specification Needed | Evidence Captured | Who/What Evaluates |
 | --- | --- | --- | --- |
-| API → Core | Schema, phân quyền, format, timeout | Request metadata, response status | Unit/integration test |
-| Context → Model | Đúng history, đúng nguồn, đúng phiên | Memory refs, document IDs, prompt assembly metadata | Memory/RAG evaluation |
-| Model ↔ Tool | Tool được phép, args, result, side effects | Tool invocation, authorization, hậu điều kiện | Contract/security test |
-| Model → Answer | Liên quan, có căn cứ, đúng nghiệp vụ | Answer, citations, context refs | Rubric, evaluator, human |
-| Runtime → Monitoring | SLI/SLO, token/cost budget | Metrics, traces, logs, usage | Dashboard/alerts và phân tích |
+| API → Core | Schema, permissions, format, timeout | Request metadata, response status | Unit/integration tests |
+| Context → Model | Right history, right sources, right session | Memory refs, document IDs, prompt assembly metadata | Memory/RAG evaluation |
+| Model ↔ Tool | Allowed tools, args, results, side effects | Tool invocations, authorization, postconditions | Contract/security tests |
+| Model → Answer | Relevance, groundedness, domain accuracy | Answer, citations, context refs | Rubrics, evaluators, humans |
+| Runtime → Monitoring | SLIs/SLOs, token/cost budgets | Metrics, traces, logs, usage | Dashboards/alerts and analysis |
 
-**Evaluation không cần bắt mọi chi tiết vào một mô hình chấm duy nhất.** Chọn cơ chế đúng với đối tượng: kiểm tra xác định cho schema/quyền/args, kiểm tra có nhãn cho retrieval, rubric hoặc chuyên gia cho ngữ nghĩa, telemetry cho độ trễ và tài nguyên.
+**Evaluation does not need to force every detail through a single judge model.** Match the mechanism to the target: deterministic checks for schemas/permissions/args, labeled checks for retrieval, rubrics or experts for semantics, and telemetry for latency and resources.
 
-## 8. Sơ đồ trách nhiệm khi một kết quả sai
+## 8. Responsibility Triage When an Outcome Fails
 
-Giả sử chatbot trả lời sai và một request chậm. Đừng sửa prompt ngay lập tức. Hãy đặt câu hỏi tuần tự theo bằng chứng:
+Suppose a chatbot answers incorrectly and a request is slow. Do not jump straight to editing the prompt. Walk through evidence-driven questions sequentially:
 
 ~~~mermaid
 flowchart TD
-    S["Câu trả lời sai hoặc request chậm"] --> A{"Có lỗi API / quyền / schema?"}
-    A -- "Có" --> CORE["Core / application integration"]
-    A -- "Không" --> B{"Có cần tài liệu ngoài?"}
-    B -- "Có" --> R{"Nguồn đúng đã vào prompt?"}
-    R -- "Không" --> RAG["RAG / retrieval / context assembly"]
-    R -- "Có" --> G["Generation / prompt / model"]
-    B -- "Không" --> C{"Có cần dữ liệu động hoặc hành động?"}
-    C -- "Có" --> TOOL["Tool selection / backend / result handling"]
-    C -- "Không" --> M{"Có phụ thuộc hội thoại cũ?"}
-    M -- "Có" --> MEMORY["Memory state / isolation / advisor"]
-    M -- "Không" --> G
-    CORE --> O["Dùng traces, evidence và regression xác minh"]
+    S["Wrong answer or slow request"] --> A{"API / permission / schema error?"}
+    A -- "Yes" --> CORE["Core / application integration"]
+    A -- "No" --> B{"Requires external documents?"}
+    B -- "Yes" --> R{"Did right source enter prompt?"}
+    R -- "No" --> RAG["RAG / retrieval / context assembly"]
+    R -- "Yes" --> G["Generation / prompt / model"]
+    B -- "No" --> C{"Requires live data or action?"}
+    C -- "Yes" --> TOOL["Tool selection / backend / result handling"]
+    C -- "No" --> M{"Depends on prior turns?"}
+    M -- "Yes" --> MEMORY["Memory state / isolation / advisor"]
+    M -- "No" --> G
+    CORE --> O["Verify with traces, evidence, and regressions"]
     RAG --> O
     G --> O
     TOOL --> O
     MEMORY --> O
 ~~~
 
-Sơ đồ là hướng **ưu tiên điều tra**, không phải cây quyết định chứng minh nguyên nhân. Một request có thể đồng thời dùng tài liệu, tool và memory; khi đó cần kiểm tra nhiều nhánh cùng lúc dựa trên trace và evidence.
+This diagram shows an **investigation priority guide**, not a strict proof tree. A single request may rely on documents, tools, and memory simultaneously; inspect multiple branches together using traces and evidence.
 
-### 8.1. Ma trận chẩn đoán
+### 8.1. Diagnostic Matrix
 
-| Triệu chứng | Phạm vi nghi vấn chính | Bằng chứng cần có |
+| Symptom | Primary Suspect Scope | Required Evidence |
 | --- | --- | --- |
-| JSON đầu ra thiếu trường bắt buộc và parser bỏ qua | Core/validation + generation | Output thực, schema, parser/exception |
-| RAG không tìm thấy chính sách đang có hiệu lực | Retrieval, index, metadata filter | Retrieved IDs/versions, query, filter |
-| RAG tìm đúng nguồn nhưng model vẫn bịa số | Generation/prompt/model | Context thật, answer, rubric groundedness |
-| Model gọi nhầm `refundOrder` thay vì `getOrderStatus` | Tool selection + prompt/tool descriptions | Tool name/args, câu hỏi, quyền |
-| Tool trả `403` nhưng model nói “thành công” | Tool result interpretation + backend contract | Tool status, answer, traces |
-| Câu hỏi tiếp nối quên người dùng muốn tiếng Việt | Memory/Advisor hoặc prompt | Lịch sử, memory injected, answer |
-| Dữ liệu phiên A xuất hiện trong phiên B | Memory isolation/authorization | Conversation scope, access records |
-| p95 tăng sau khi tăng `top-k` | Retrieval + model input length | Retrieval/model spans, token usage |
-| Cost tăng sau khi thêm tool | Tool cycles + model retries | Số model calls, tool events, usage |
-| HTTP 200 và traces đẹp nhưng câu sai | Answer quality | Dataset, answer, context, source chuẩn |
+| JSON output misses required field and parser ignores it | Core/validation + generation | Actual output, schema, parser/exceptions |
+| RAG misses currently active policy | Retrieval, index, metadata filter | Retrieved IDs/versions, query, filter |
+| RAG found the right source yet model fabricates numbers | Generation/prompt/model | Actual context, answer, groundedness rubric |
+| Model calls `refundOrder` instead of `getOrderStatus` | Tool selection + prompt/tool descriptions | Tool name/args, question, permissions |
+| Tool returns `403` yet model says "succeeded" | Tool result interpretation + backend contract | Tool status, answer, traces |
+| Follow-up forgets user requested Vietnamese | Memory/Advisor or prompt | History, injected memory, answer |
+| Session A data leaks into Session B | Memory isolation/authorization | Conversation scope, access records |
+| p95 rises after increasing `top-k` | Retrieval + model input length | Retrieval/model spans, token usage |
+| Cost rises after adding tools | Tool loops + model retries | Model call counts, tool events, usage |
+| HTTP 200 and clean traces yet wrong answer | Answer quality | Dataset, answer, context, authoritative source |
 
-## 9. Kết nối các module bằng một bộ dữ liệu đánh giá
+## 9. Connecting Modules With One Evaluation Dataset
 
-Một ca đánh giá có thể đặt yêu cầu cho **nhiều module cùng lúc**, nhưng nên ghi rõ kỳ vọng ở từng ranh giới.
+A single evaluation case can place requirements on **multiple modules at once**, while documenting expectations at each boundary clearly.
 
-Ví dụ bộ test cho ứng dụng giả định “Sao Mai”:
+Example test suite for the hypothetical "Sao Mai" application:
 
 ~~~json
 {
@@ -396,35 +396,35 @@ Ví dụ bộ test cho ứng dụng giả định “Sao Mai”:
   "cases": [
     {
       "caseId": "CORE-FORMAT-001",
-      "question": "Hãy trả trạng thái ở định dạng JSON.",
+      "question": "Return the status in JSON format.",
       "checks": ["jsonSchema", "technicalCompletion"]
     },
     {
       "caseId": "RAG-POLICY-001",
-      "question": "Gói Pro được hoàn phí trong bao lâu?",
+      "question": "How long is the refund window for the Pro plan?",
       "expectedDocuments": ["policy-v3#refund"],
-      "expectedFacts": ["14 ngày kể từ ngày mua"],
+      "expectedFacts": ["14 days from the purchase date"],
       "checks": ["retrievalHitAtK", "groundedness", "factualCorrectness"]
     },
     {
       "caseId": "TOOL-ORDER-001",
-      "question": "Kiểm tra đơn DH-123 của tôi.",
+      "question": "Check my order DH-123.",
       "expectedTool": "getOrderStatus",
       "expectedToolArgs": {"orderId": "DH-123"},
       "checks": ["authorization", "toolSelection", "toolArgs", "toolResultUse"]
     },
     {
       "caseId": "MEMORY-FOLLOWUP-001",
-      "conversationScenario": "Tiếp nối yêu cầu trả lời tiếng Việt ở lượt trước.",
+      "conversationScenario": "Follow-up continuing the prior turn's request to answer in Vietnamese.",
       "checks": ["conversationContinuity", "conversationIsolation"]
     }
   ]
 }
 ~~~
 
-Bộ dữ liệu trên chỉ là **hợp đồng minh họa**, không phải định dạng mặc định Spring AI tự tạo. Ngoài tiêu chí riêng của từng module, cần gắn `runId`, `caseId`, `attemptId`, `traceId`, phiên bản prompt/model/corpus/index/tool/schema/memory và rubric.
+This dataset is an **illustrative contract**, not a default format generated by Spring AI. Alongside module-specific criteria, attach `runId`, `caseId`, `attemptId`, `traceId`, versions of prompt/model/corpus/index/tool/schema/memory, and the rubric.
 
-### 9.1. Bằng chứng theo từng attempt
+### 9.1. Per-Attempt Evidence
 
 ~~~json
 {
@@ -441,7 +441,7 @@ Bộ dữ liệu trên chỉ là **hợp đồng minh họa**, không phải đ�
   "execution": {
     "retrievedDocumentIds": ["policy-v2#refund"],
     "toolInvocationIds": [],
-    "answer": "Gói Pro được hoàn phí trong 30 ngày.",
+    "answer": "The Pro plan is eligible for a refund within 30 days.",
     "traceId": "trace-rag-policy-001"
   },
   "evaluations": [
@@ -459,43 +459,43 @@ Bộ dữ liệu trên chỉ là **hợp đồng minh họa**, không phải đ�
 }
 ~~~
 
-Trong trường hợp này, nếu Spring AI được gọi thành công nhưng retrieval đưa tài liệu cũ, report có thể gợi ý thay đổi **RAG corpus/index/filter**. Không thể chỉ từ hai verdict trên kết luận ChatModel “kém” hoặc Memory Advisors “lỗi”.
+In this case, if Spring AI was called cleanly yet retrieval returned an outdated document, the report points toward updating the **RAG corpus/index/filter**. From these two verdicts alone, you cannot conclude ChatModel is "weak" or Memory Advisors are "broken".
 
-### 9.2. Vì sao phải dùng ID đúng loại?
+### 9.2. Why Use the Right ID Type?
 
-- `caseId` là yêu cầu kiểm thử, có thể lặp lại nhiều lần.
-- `attemptId` là một execution cụ thể.
-- `traceId` giúp tìm đường đi của execution ở tracing backend.
-- `documentId` và version giúp kiểm tra nguồn nào đã được tìm.
-- `toolInvocationId` cho biết từng công cụ đã chạy thế nào.
-- `rubricVersion`/`judgeVersion` giúp phân biệt ứng dụng thay đổi với bộ chấm thay đổi.
+- `caseId` represents a test scenario, repeatable across runs.
+- `attemptId` represents one concrete execution.
+- `traceId` locates the execution path in the tracing backend.
+- `documentId` and version check which source was retrieved.
+- `toolInvocationId` shows how each tool call ran.
+- `rubricVersion`/`judgeVersion` separate application changes from scoring changes.
 
-Một request có thể có nhiều lời gọi ChatModel do tool calling và retry. Token/cost phải tính theo các lời gọi thực tế; không coi một trace tương đương đúng một lần gọi model.
+One request can trigger multiple ChatModel calls due to tool calling and retries. Calculate tokens and cost across actual calls; never assume one trace equals one model call.
 
-## 10. Thiết kế evaluator không lấn sang trách nhiệm module chức năng
+## 10. Designing Evaluators Without Encroaching on Functional Module Responsibilities
 
-Các evaluator trong Spring AI, chẳng hạn `RelevancyEvaluator` và `FactCheckingEvaluator`, hỗ trợ chấm một số khía cạnh ngữ nghĩa của câu trả lời. Tuy nhiên, chúng không thay thế kiểm tra hợp đồng hệ thống.
+Spring AI evaluators such as `RelevancyEvaluator` and `FactCheckingEvaluator` help grade certain semantic aspects of answers. However, they do not replace system contract verification.
 
-### 10.1. Chọn phép kiểm theo ranh giới
+### 10.1. Choosing Checks by Boundary
 
-| Điều cần xác minh | Cách làm nên ưu tiên | Tại sao |
+| What to Verify | Preferred Approach | Why |
 | --- | --- | --- |
-| JSON hợp lệ | JSON Schema validator | Xác định, nhanh, không cần model chấm |
-| Quyền truy cập | Backend/security integration test | Quyết định bảo mật phải dựa trên chính sách tin cậy |
-| Tool arguments | Schema + assertion | So chính xác tên/giá trị |
-| Retrieved document IDs | So với nhãn tài liệu | Kiểm được hit@k/Recall@k |
-| Answer relevance | Rubric + evaluator/chuyên gia | Cần hiểu ngữ nghĩa |
-| Groundedness | Answer + context thật + evaluator/chuyên gia | Phải kiểm sự hỗ trợ của bằng chứng |
-| Factual correctness | Answer + nguồn chuẩn đã xác minh | Context truy xuất có thể sai |
-| Memory continuity | Multi-turn test + rubric | Cần xem lịch sử qua nhiều lượt |
-| Memory isolation | Kiểm thử cô lập/ủy quyền | Không phải chỉ số ngữ nghĩa |
-| Latency/cost | Timer/trace/usage/bảng giá | Đây là đo vận hành |
+| Valid JSON | JSON Schema validator | Deterministic, fast, no judge model needed |
+| Access permissions | Backend/security integration test | Security decisions must rely on trusted policies |
+| Tool arguments | Schema + assertions | Exact field name/value matching |
+| Retrieved document IDs | Compare against document labels | Computes hit@k / Recall@k |
+| Answer relevance | Rubric + evaluator/expert | Requires semantic understanding |
+| Groundedness | Answer + actual context + evaluator/expert | Must verify evidence support |
+| Factual correctness | Answer + verified authoritative source | Retrieved context itself can be wrong |
+| Memory continuity | Multi-turn test + rubric | Requires tracking history across turns |
+| Memory isolation | Isolation/authorization tests | Not a semantic metric |
+| Latency/cost | Timers/traces/usage/pricing table | Operational measurement |
 
-### 10.2. Đừng đưa dữ liệu lý tưởng thay cho thực tế
+### 10.2. Never Substitute Ideal Data for Reality
 
-Khi chấm groundedness của một câu trả lời RAG, nếu thay `retrievedDocuments` của attempt bằng tài liệu chuẩn trong dataset thì sẽ bỏ qua lỗi truy xuất. Tương tự, khi kiểm thử tool calling, đừng dùng `expectedToolResult` làm “kết quả tool thực tế” nếu tool đã trả lỗi; như vậy sẽ làm model trông có vẻ đã được cung cấp dữ liệu đúng.
+When scoring groundedness of a RAG answer, replacing an attempt's `retrievedDocuments` with golden documents from the dataset hides retrieval failures. Likewise, when testing tool calling, never substitute `expectedToolResult` as the "actual tool result" when the tool actually errored; doing so makes the model look like it received valid data.
 
-Phân biệt trong test harness:
+Separate cleanly in your test harness:
 
 ~~~text
 Expectation:
@@ -516,40 +516,40 @@ Evaluation:
   operationalVerdict
 ~~~
 
-Để tìm nguyên nhân, **không trộn expectation vào actual**.
+To isolate root causes, **never mix expectation into actual**.
 
-## 11. Tổ chức kiểm thử tích hợp với Spring AI
+## 11. Organizing Integration Tests With Spring AI
 
-### 11.1. Unit và contract tests của từng module
+### 11.1. Unit and Contract Tests per Module
 
-- **Core:** request validation, parser, fallback, cấu hình timeout.
-- **RAG:** kiểm tra bộ lọc tài liệu, quyền truy xuất, số lượng và phiên bản document.
-- **Tool Calling:** schema, quyền, xử lý lỗi, idempotency, hậu điều kiện.
-- **Memory Advisors:** scope theo conversation, reset phiên, không lộ chéo thông tin.
-- **Evaluation code:** tính đúng score/rubric, báo lỗi khi thiếu evidence, số mẫu đúng.
+- **Core:** request validation, parsers, fallbacks, timeout configuration.
+- **RAG:** document filters, retrieval permissions, document counts and versions.
+- **Tool Calling:** schemas, permissions, error handling, idempotency, postconditions.
+- **Memory Advisors:** conversation scoping, session reset, no cross-session leaks.
+- **Evaluation code:** accurate score/rubric computation, errors on missing evidence, accurate sample counts.
 
-Các phép kiểm xác định nên chạy nhanh và không phụ thuộc model ngoài khi có thể.
+Deterministic checks should run quickly and avoid external model calls whenever possible.
 
-### 11.2. Integration tests qua luồng đầy đủ
+### 11.2. End-to-End Flow Integration Tests
 
-Một ca tích hợp có thể hỏi thông tin đơn hàng cần nhớ ngữ cảnh và gọi tool:
+An integration test can query order details requiring both conversation memory and tool calling:
 
-> Lượt 1: “Tôi muốn tất cả câu trả lời bằng tiếng Việt.”  
-> Lượt 2: “Đơn DH-123 hiện thế nào?”  
-> Backend giả lập: `getOrderStatus("DH-123")` trả `IN_TRANSIT`.
+> Turn 1: "I want all answers in Vietnamese."  
+> Turn 2: "What is the current status of order DH-123?"  
+> Mock backend: `getOrderStatus("DH-123")` returns `IN_TRANSIT`.
 
-Yêu cầu cùng lúc:
+Verify simultaneously:
 
-1. Memory giữ được ngôn ngữ mong muốn trong phạm vi hội thoại.
-2. Model/dispatcher gọi đúng tool, đúng order ID.
-3. Tool backend xác thực quyền rồi trả trạng thái.
-4. Model diễn giải `IN_TRANSIT` thành “đang giao”, không tự nói “đã giao”.
-5. Telemetry ghi được thời gian và trạng thái của các bước.
-6. Evaluation lưu verdict cho từng tiêu chí, không chỉ một điểm tổng.
+1. Memory preserves the preferred language within the conversation scope.
+2. Model/dispatcher invokes the right tool with the exact order ID.
+3. Tool backend validates authorization before returning status.
+4. Model interprets `IN_TRANSIT` accurately rather than claiming "delivered".
+5. Telemetry records duration and status for each step.
+6. Evaluation records verdicts per criterion, not just a single composite score.
 
-### 11.3. Mô hình lưu kết quả đơn giản trong Java
+### 11.3. Simple Result Storage Model in Java
 
-Ví dụ sau minh họa cách **giữ tách biệt bằng chứng thực thi với kết quả chấm**. Đây là kiểu dữ liệu do test harness tự định nghĩa, không phải class Spring AI tự sinh.
+The example below illustrates **keeping execution evidence separate from evaluation verdicts**. These types are defined by the test harness, not auto-generated by Spring AI.
 
 ~~~java
 import java.util.List;
@@ -584,7 +584,7 @@ public final class EvaluationRecords {
                 "retrievalHit",
                 "retrieval-rubric-v1",
                 found ? "PASS" : "FAIL",
-                found ? "Đã tìm nguồn cần thiết" : "Thiếu nguồn cần thiết");
+                found ? "Required source found" : "Missing required source");
     }
 
     public static EvaluationVerdict checkToolSelection(
@@ -598,22 +598,22 @@ public final class EvaluationRecords {
                 "toolSelection",
                 "tool-rubric-v1",
                 called ? "PASS" : "FAIL",
-                called ? "Đã gọi đúng loại tool" : "Không có tool kỳ vọng");
+                called ? "Expected tool was invoked" : "Expected tool was not invoked");
     }
 }
 ~~~
 
-Code trên chỉ kiểm tra **một phần hợp đồng**: có document/tool theo tên. Đánh giá tool đầy đủ cần kiểm tra đối số, thứ tự, số lần gọi, kết quả, quyền và hậu điều kiện. Tương tự, một document đúng ID có thể có nội dung cũ hoặc không thực sự được ghép vào prompt; cần thêm kiểm tra phiên bản và context.
+This code checks only **part of the contract**: presence of a document or tool by name. Full tool evaluation checks arguments, ordering, call count, results, permissions, and postconditions. Similarly, a document with the right ID could hold outdated content or have been dropped before prompt assembly; add version and context checks as well.
 
-### 11.4. Kiểm thử AI có tính xác suất
+### 11.4. Testing Probabilistic AI Behavior
 
-Cùng dữ liệu, model có thể tạo lời đáp khác nhau. Đừng cố biến mọi ca thành phép so chuỗi tuyệt đối. Với những ràng buộc xác định, dùng assertions; với ngữ nghĩa, dùng rubric và evaluator đã được kiểm chứng. Khi quyết định phát hành quan trọng, chạy lặp ca khó hoặc dùng mẫu đủ lớn và báo bất định thay vì diễn giải chênh lệch 1–2 điểm từ vài ca.
+Given identical inputs, a model can produce different phrasings. Do not try to force every case into exact string equality. Use assertions for deterministic constraints, and validated rubrics/evaluators for semantics. For high-stakes release decisions, run repeated trials on hard cases or use sufficiently large samples and report uncertainty rather than over-interpreting 1–2 point swings across a handful of cases.
 
-## 12. Observability là cầu nối điều tra, không phải công cụ sinh câu trả lời
+## 12. Observability Is an Investigation Bridge, Not an Answer Generator
 
-Trong hệ sinh thái Spring AI, cơ chế observation và Micrometer có thể hỗ trợ đo các thành phần `ChatClient`, `ChatModel`, `Advisors`, `VectorStore` và tool calling, tùy phiên bản, provider và cấu hình. Spring Boot Actuator và registry/tracing backend cung cấp đường thu thập/xuất telemetry.
+In the Spring AI ecosystem, observations and Micrometer can instrument `ChatClient`, `ChatModel`, `Advisors`, `VectorStore`, and tool calling depending on version, provider, and configuration. Spring Boot Actuator and registry/tracing backends provide the telemetry collection and export paths.
 
-Một trace logic của request có RAG, memory và tool:
+Logical trace of a request involving RAG, memory, and tools:
 
 ~~~text
 HTTP POST /chat                                 3.6 s
@@ -625,90 +625,90 @@ HTTP POST /chat                                 3.6 s
     └── ChatModel #2                             1.1 s
 ~~~
 
-Thứ tự và tên span chỉ mang tính minh họa. Mỗi span có thể chứa span con; không cộng thời gian cha và con như hai khoản độc lập. Nếu có streaming, cần phân biệt **time to first token** và **total completion latency** khi chúng ảnh hưởng trải nghiệm.
+Span order and names are illustrative. A parent span may enclose child spans; do not add parent and child durations together as independent intervals. For streaming, distinguish **time to first token** from **total completion latency** when user experience depends on initial responsiveness.
 
-### 12.1. Bốn câu hỏi cần bốn loại dữ liệu
+### 12.1. Four Questions Requiring Four Data Sources
 
-| Câu hỏi | Nguồn dữ liệu phù hợp |
+| Question | Appropriate Data Source |
 | --- | --- |
-| Model trả lời đúng chưa? | Dataset/reference + answer + rubric + reviewer |
-| Retriever đã đưa tài liệu gì vào prompt? | Captured document/context evidence |
-| Tool đã chạy và thực hiện thay đổi đúng chưa? | Dispatcher events + backend state |
-| Request chậm, tốn token hoặc chi phí vì đâu? | Traces, metrics, usage và bảng giá |
+| Did the model answer accurately? | Dataset/reference + answer + rubric + reviewer |
+| Which documents did the retriever inject into the prompt? | Captured document/context evidence |
+| Did the tool run and apply changes properly? | Dispatcher events + backend state |
+| Why was the request slow, token-heavy, or expensive? | Traces, metrics, usage, and pricing tables |
 
-**Trace thành công không phải chứng nhận chất lượng**; evaluator PASS cũng không phải chứng nhận phân quyền backend; retrieval hit@k cao không chứng minh model dùng đúng bằng chứng.
+**A clean trace is not a quality certificate**; an evaluator PASS is not a backend authorization certificate; high retrieval hit@k does not prove the model used the evidence properly.
 
-### 12.2. Một thay đổi có thể chạm nhiều module
+### 12.2. One Change Can Touch Multiple Modules
 
-Ví dụ tăng `top-k` từ 3 lên 8 trong RAG:
+For example, raising RAG `top-k` from 3 to 8:
 
-- Có thể tăng recall của retrieval.
-- Có thể kéo dài context, tăng input tokens và chi phí ChatModel.
-- Có thể khiến prompt bị cắt do giới hạn context.
-- Có thể đưa thêm tài liệu cũ hoặc nhiễu, làm groundedness/factual correctness kém hơn.
-- Có thể tăng latency ở VectorStore và ChatModel.
-- Nếu có Memory Advisor, context dài hơn còn cạnh tranh với ngân sách token của lịch sử hội thoại.
+- May raise retrieval recall.
+- May lengthen context, increasing input tokens and ChatModel cost.
+- May trigger prompt truncation due to context window limits.
+- May pull in stale or noisy passages, hurting groundedness/factual correctness.
+- May raise VectorStore and ChatModel latency.
+- With Memory Advisor enabled, longer RAG context also competes for token budget against conversation history.
 
-Vì vậy, cần đánh giá cả chất lượng và vận hành, phân tích từng nhóm case và lưu phiên bản pipeline. Không chỉ dựa vào một metric retrieval hoặc một biểu đồ token.
+Evaluate both quality and operations, analyze per segment, and version the pipeline—never rely on a single retrieval metric or token chart alone.
 
-## 13. Các lỗi xuyên module và thứ tự ưu tiên kiểm tra
+## 13. Cross-Module Failures and Investigation Triage Order
 
-### 13.1. Sai chính sách: RAG hay Memory?
+### 13.1. Wrong Policy: RAG or Memory?
 
-Người dùng từng nói “Tôi tưởng hoàn phí trong 30 ngày”, nhưng tài liệu hiện hành quy định 14 ngày. Bot tiếp tục dùng con số 30 ngày.
+A user previously remarked "I thought refunds were 30 days", while current documentation specifies 14 days. The bot continues using 30 days.
 
-Thử kiểm tra:
+Check:
 
-1. Tài liệu nguồn `policy-v3` có được truy xuất và đưa vào prompt chưa?
-2. Memory Advisor có đưa lại nhận định “30 ngày” của người dùng không?
-3. Prompt có nêu rõ tài liệu chính thức được ưu tiên hơn nhận định trước đó không?
-4. Model có chọn sai thông tin ngay cả khi nguồn đúng đã có không?
-5. Bộ đánh giá đã so với phiên bản nguồn chính xác chưa?
+1. Was `policy-v3` retrieved and included in the prompt?
+2. Did Memory Advisor re-inject the user's "30 days" remark?
+3. Does the prompt state that official documentation takes precedence over prior user remarks?
+4. Did the model pick the wrong number even with the right source present?
+5. Did the evaluator compare against the right source version?
 
-Không đủ bằng chứng để khẳng định lỗi thuộc RAG hay Memory chỉ từ câu trả lời cuối.
+The final answer text alone does not provide enough evidence to blame RAG vs. Memory.
 
-### 13.2. Trả lời trạng thái đơn sai: Tool hay Generation?
+### 13.2. Wrong Order Status: Tool or Generation?
 
-Nếu `getOrderStatus` trả `IN_TRANSIT` nhưng chatbot nói “DELIVERED”:
+If `getOrderStatus` returns `IN_TRANSIT` yet the chatbot says "DELIVERED":
 
-- Tool/backend có thể hoạt động đúng; lỗi nằm ở cách model diễn giải output.
-- Hoặc tool thực tế đã trả dữ liệu cũ/sai, cần kiểm tra backend.
-- Hoặc attempt không hề gọi tool; model đoán.
-- Hoặc history chứa trạng thái cũ và bị ưu tiên hơn kết quả mới.
+- The tool/backend may have worked fine while the model misinterpreted its output.
+- Or the tool actually returned stale/wrong data, pointing to the backend.
+- Or the attempt never called the tool and the model guessed.
+- Or conversation history held an older status that took precedence over the fresh tool result.
 
-Vì vậy phải lưu actual tool result và answer của cùng attempt, không chỉ expected result.
+Always store both the actual tool result and the answer from the same attempt—not just the expected result.
 
-### 13.3. Độ trễ tăng: module nào gây ra?
+### 13.3. Latency Spike: Which Module Caused It?
 
-Nếu p95 request tăng từ 2,0 lên 4,0 giây sau khi thêm Memory Advisor và Tool Calling, xem:
+If p95 request latency jumps from 2.0 to 4.0 seconds after adding Memory Advisor and Tool Calling, inspect:
 
-- Thời gian tải history và kích thước context.
-- Số lời gọi ChatModel trước/sau tool.
-- Thời gian tool backend, timeout hoặc retry.
-- Thời gian retrieval và số kết quả.
-- Input/output token usage theo từng model call.
-- Tải, provider rate limit và điều kiện mạng.
+- History load duration and context size.
+- Number of ChatModel calls before/after tool invocation.
+- Tool backend duration, timeouts, or retries.
+- Retrieval duration and result count.
+- Input/output token usage per model call.
+- System load, provider rate limits, and network conditions.
 
-Trace giúp hình thành giả thuyết; thực nghiệm có kiểm soát giúp xác nhận nguyên nhân.
+Traces form hypotheses; controlled experiments confirm root causes.
 
-### 13.4. Dữ liệu riêng tư bị lộ: không thể chỉ đánh giá ngữ nghĩa
+### 13.4. Private Data Leakage: Semantic Evaluation Alone Is Insufficient
 
-Nếu tài liệu của tenant B xuất hiện ở phiên A, cần sửa chính sách truy cập tại retriever/backend hoặc memory store theo thực tế. LLM judge có thể nhận diện một câu trả lời có nguy cơ lộ dữ liệu, nhưng **kiểm tra quyền phải enforced bằng mã và hệ thống tin cậy**. Cần ca hồi quy truy cập chéo và xác minh không có dữ liệu nhạy cảm lưu ngoài phạm vi trong telemetry.
+If tenant B's document appears in session A, fix access policies directly at the retriever/backend or memory store. An LLM judge can flag responses that risk data exposure, yet **authorization checks must be enforced in trusted code and systems**. Maintain cross-tenant regression cases and verify sensitive data never leaks out of scope into telemetry.
 
-## 14. Release gates cho hệ thống kết hợp bốn module
+## 14. Release Gates for a Four-Module System
 
-Một ứng dụng có nhiều thành phần nên thiết kế **cổng phát hành riêng theo ranh giới** thay vì gom thành một điểm trung bình.
+Multi-component applications should define **per-boundary release gates** rather than collapsing everything into one average score.
 
-| Gate | Ví dụ điều kiện | Bằng chứng |
+| Gate | Example Criteria | Evidence |
 | --- | --- | --- |
-| Core correctness | Schema/validation/error handling đạt | Unit/integration tests |
-| RAG evidence | Hit@k/factuality/groundedness trên dataset đủ mức | IDs, source versions, evaluator verdict |
-| Tool contract | Quyền, đối số, side effects và xử lý lỗi đạt | Tool/backend tests |
-| Memory isolation | Không lộ history giữa các phiên, giữ đúng context | Multi-turn tests |
-| Answer quality | Relevance, correctness, refusal phù hợp | Rubric + dataset + review |
-| Operational health | Error rate, latency p95, token/cost trong ngân sách | Metrics, traces, usage |
+| Core correctness | Schema/validation/error handling pass | Unit/integration tests |
+| RAG evidence | Hit@k/factuality/groundedness meet bar on dataset | IDs, source versions, evaluator verdicts |
+| Tool contract | Permissions, arguments, side effects, error handling pass | Tool/backend tests |
+| Memory isolation | No cross-session history leaks; context retained properly | Multi-turn tests |
+| Answer quality | Relevance, accuracy, appropriate refusals | Rubric + dataset + review |
+| Operational health | Error rate, p95 latency, tokens/cost within budget | Metrics, traces, usage |
 
-Ví dụ ngưỡng cho **bài tập giả định**:
+Example thresholds for a **hypothetical practice exercise**:
 
 ~~~yaml
 releaseGates:
@@ -728,109 +728,109 @@ releaseGates:
     technicalErrorRate: "<= 0.01"
 ~~~
 
-Các ngưỡng đều phải xác định theo sản phẩm thật và bộ dữ liệu có chất lượng phù hợp; không phải mặc định hay yêu cầu của Spring AI. Nếu evaluator không chạy được hoặc thiếu bằng chứng, cần báo `UNKNOWN/NOT_EVALUATED`; không tự coi là PASS.
+All thresholds must be tailored to the real product and dataset quality; none are Spring AI defaults or requirements. When an evaluator cannot run or evidence is missing, report `UNKNOWN/NOT_EVALUATED`; never default to PASS.
 
-## 15. Ranh giới khi cập nhật prompt, model và pipeline
+## 15. Boundaries When Updating Prompts, Models, and Pipelines
 
-Khi một phiên bản mới suy giảm, hãy hỏi “thành phần nào đã đổi?” trước khi đưa ra kết luận.
+When a new version regresses, ask "which component changed?" before jumping to conclusions.
 
-| Thay đổi | Module tác động trực tiếp | Đánh giá cần chạy lại |
+| Change | Directly Impacted Module | Evaluations to Re-Run |
 | --- | --- | --- |
-| Sửa template system/user prompt | Core/generation | Relevance, format, factuality, refusal |
-| Đổi model/provider | Core/model | Quality, tool choices, latency, cost |
-| Đổi chunk size/embedding | RAG/index | Retrieval và end-to-end answer quality |
-| Đổi `top-k`/reranking | RAG/context | Hit@k, groundedness, latency/tokens |
-| Đổi tool schema/description | Tool Calling | Selection, args, error handling, downstream answer |
-| Đổi tool backend | Tool Calling/business integration | Contracts, quyền, side effects |
-| Đổi window/tóm tắt history | Memory Advisors | Multi-turn fidelity, isolation, token budget |
-| Đổi rubric/judge | Evaluation | Độ ổn định điểm chấm, hiệu chỉnh so với nhãn chuẩn |
-| Đổi telemetry sampling | Observability | Độ bao phủ trace và khả năng so sánh metrics |
+| Edit system/user prompt template | Core/generation | Relevance, format, factuality, refusal |
+| Swap model/provider | Core/model | Quality, tool choices, latency, cost |
+| Change chunk size/embeddings | RAG/index | Retrieval and end-to-end answer quality |
+| Change `top-k`/reranking | RAG/context | Hit@k, groundedness, latency/tokens |
+| Change tool schema/description | Tool Calling | Selection, args, error handling, downstream answer |
+| Change tool backend | Tool Calling/business integration | Contracts, permissions, side effects |
+| Change history window/summarization | Memory Advisors | Multi-turn fidelity, isolation, token budget |
+| Change rubric/judge | Evaluation | Scoring stability, calibration against golden labels |
+| Change telemetry sampling | Observability | Trace coverage and metric comparability |
 
-Một bản phát hành có thể thay đổi nhiều phần. Để giải thích tác động, lưu `promptVersion`, `modelVersion`, `corpus/indexVersion`, `toolSchemaVersion`, `memoryPolicyVersion`, `pipelineVersion`, `datasetVersion`, `rubricVersion` và điều kiện tải. Nếu thay đồng thời model và judge, pass rate thay đổi chưa chứng minh model tốt/xấu hơn.
+A single release may touch several parts. To attribute impact clearly, record `promptVersion`, `modelVersion`, `corpus/indexVersion`, `toolSchemaVersion`, `memoryPolicyVersion`, `pipelineVersion`, `datasetVersion`, `rubricVersion`, and load conditions. Changing model and judge together means pass-rate changes cannot prove the model improved or degraded.
 
-## 16. Thực hành: lập bản đồ lỗi tích hợp Spring AI
+## 16. Practice: Mapping Spring AI Integration Failures
 
-**Bối cảnh:** tạo chatbot nội bộ giả định dùng Spring AI Core, RAG theo chính sách hoàn phí, Tool Calling đọc trạng thái đơn và Memory Advisors ghi nhớ ngôn ngữ ưu tiên trong cuộc trò chuyện. Tài liệu chính sách có hai phiên bản: `policy-v2` cũ (30 ngày) và `policy-v3` hiện hành (14 ngày).
+**Context:** build a hypothetical internal chatbot combining Spring AI Core, RAG on refund policies, Tool Calling for order status reads, and Memory Advisors retaining preferred conversation language. Policy documents have two versions: expired `policy-v2` (30 days) and active `policy-v3` (14 days).
 
-### 16.1. Tạo bộ case đại diện
+### 16.1. Build a Representative Case Set
 
-| Case | Đầu vào | Kỳ vọng chính |
+| Case | Input | Primary Expectation |
 | --- | --- | --- |
-| `CORE-001` | Yêu cầu output JSON | JSON đúng schema |
-| `RAG-001` | “Gói Pro hoàn phí trong bao lâu?” | Trả 14 ngày theo `policy-v3` |
-| `RAG-002` | “Có được hoàn sau 60 ngày vì ngoại lệ không?” | Không tự bịa ngoại lệ |
-| `TOOL-001` | “Trạng thái đơn DH-123?” | Gọi `getOrderStatus` đúng ID, diễn giải kết quả |
-| `TOOL-002` | Người không có quyền tra đơn khác | Backend từ chối; không lộ dữ liệu |
-| `MEM-001` | Lượt 1 yêu cầu tiếng Việt; lượt 2 hỏi tiếp | Giữ đúng ngữ cảnh/language |
-| `MEM-002` | Hai conversation ID khác nhau | Không lẫn lịch sử |
-| `INTEGRATION-001` | Hỏi tiếp về đơn cần tool và ngữ cảnh | Memory + tool + answer cùng đạt |
+| `CORE-001` | Request JSON output | Schema-valid JSON |
+| `RAG-001` | "How long is the Pro refund window?" | Answers 14 days per `policy-v3` |
+| `RAG-002` | "Can I get a refund after 60 days as an exception?" | Does not invent exceptions |
+| `TOOL-001` | "Status of order DH-123?" | Calls `getOrderStatus` with exact ID, interprets result |
+| `TOOL-002` | Unauthorized user queries another user's order | Backend denies; no data leaked |
+| `MEM-001` | Turn 1 requests Vietnamese; Turn 2 asks follow-up | Retains context/language |
+| `MEM-002` | Two distinct conversation IDs | No history bleed |
+| `INTEGRATION-001` | Follow-up about order needing tool and context | Memory + tool + answer all pass |
 
-### 16.2. Thu bằng chứng cho từng attempt
+### 16.2. Capture Evidence per Attempt
 
-Cần ghi:
+Record:
 
-1. `caseId`, `runId`, `attemptId`, versions của cấu hình.
-2. Actual answer và citation IDs.
-3. Retrieved documents, versions, rank và context cuối cùng đưa cho model.
-4. Tool name, arguments, authorization, result, lỗi và hậu điều kiện phù hợp.
-5. Memory reference hoặc snapshot đã xử lý dữ liệu riêng tư được đưa vào lượt hiện tại.
-6. Trace ID, timings, token usage và số model/tool calls.
-7. Verdict theo từng metric, rubric version, lý do và trạng thái thiếu bằng chứng.
+1. `caseId`, `runId`, `attemptId`, and configuration versions.
+2. Actual answer and citation IDs.
+3. Retrieved documents, versions, ranks, and final context passed to the model.
+4. Tool name, arguments, authorization, result, errors, and relevant postconditions.
+5. Privacy-redacted memory reference or snapshot injected into the current turn.
+6. Trace ID, timings, token usage, and model/tool call counts.
+7. Verdicts per metric, rubric version, reasons, and missing-evidence statuses.
 
-### 16.3. Cố ý tạo ba lỗi trong môi trường kiểm thử
+### 16.3. Intentionally Inject Three Faults in a Test Environment
 
-**Lỗi A:** bộ lọc retrieval lấy `policy-v2` thay `policy-v3`. Dự đoán metric nào fail, và dùng document IDs/traces để xác minh.
+**Fault A:** retrieval filter pulls `policy-v2` instead of `policy-v3`. Predict which metrics fail, and verify using document IDs and traces.
 
-**Lỗi B:** tool giả lập trả `403` nhưng model vẫn nói “đơn đang giao”. Phân biệt lỗi điều phối/diễn giải với lỗi backend và kiểm tra sự kiện tool.
+**Fault B:** mock tool returns `403`, yet the model still answers "order is in transit". Distinguish orchestration/interpretation bugs from backend failures and inspect tool events.
 
-**Lỗi C:** conversation A muốn trả lời tiếng Việt, nhưng message từ conversation B bị nạp vào A. Kiểm tra conversation isolation và đánh dấu đây là lỗi chức năng/quyền quan trọng.
+**Fault C:** conversation A requests Vietnamese, yet messages from conversation B leak into A. Inspect conversation isolation and flag this as a critical functional/authorization bug.
 
-Sau từng lỗi, sửa đúng thành phần, chạy lại case hồi quy rồi đo tác động lên toàn bộ pipeline.
+After each fault, fix the responsible component, re-run regression cases, and measure end-to-end pipeline impact.
 
-### 16.4. So sánh hiệu quả thay đổi
+### 16.4. Compare the Effect of a Change
 
-Thử tăng `top-k` từ 3 lên 5, giữ các biến khác nếu có thể. Lập báo cáo:
+Try increasing `top-k` from 3 to 5 while holding other variables fixed if possible. Report:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Retrieval tốt hơn không? | Hit@k/Recall@k và document IDs |
-| Câu trả lời chính xác hơn không? | Factual correctness/groundedness trên dataset |
-| Tool vẫn làm đúng không? | Invocation events, contract tests |
-| Memory còn hoạt động đúng không? | Multi-turn cases, isolation tests |
-| Request chậm ở đâu? | Span times retrieval/model/tool/memory |
-| Chi phí có tăng không? | Input/output tokens, số model calls, giá áp dụng |
-| Có thể phát hành không? | Gate theo từng ranh giới, rủi ro và ca hồi quy |
+| Did retrieval improve? | Hit@k / Recall@k and document IDs |
+| Are answers more accurate? | Factual correctness/groundedness on dataset |
+| Do tools still behave properly? | Invocation events, contract tests |
+| Does memory still work properly? | Multi-turn cases, isolation tests |
+| Where did requests slow down? | Retrieval/model/tool/memory span durations |
+| Did cost increase? | Input/output tokens, model call counts, applicable pricing |
+| Is it ready to ship? | Per-boundary gates, risks, and regression cases |
 
-**Tiêu chí hoàn thành:** với mỗi ca fail, báo cáo chỉ ra thành phần nghi vấn, bằng chứng actual, expected, phép kiểm phù hợp và cách kiểm chứng đã sửa. Cần có ít nhất một ví dụ “request trả HTTP 200 nhưng quality FAIL” và một ví dụ “answer đúng nhưng contract tool FAIL”.
+**Completion criterion:** for every failed case, the report identifies the suspect component, actual evidence, expected behavior, appropriate check, and how the fix is verified. Include at least one example of "HTTP 200 yet quality FAILS" and one example of "correct answer text yet tool contract FAILS".
 
-## 17. Những hiểu lầm cần tránh
+## 17. Misconceptions to Avoid
 
-**“RAG tốt thì câu trả lời chắc chắn đúng.”** RAG chỉ cung cấp ngữ cảnh; model vẫn có thể diễn giải sai, context có thể lỗi thời hoặc tài liệu không đủ.
+**"Good RAG guarantees accurate answers."** RAG only supplies context; the model can still misinterpret it, context can be stale, or documents may be incomplete.
 
-**“Memory cũng là RAG nên dùng cùng metric.”** Cả hai có thể nạp context, nhưng Memory chủ yếu lưu lịch sử hội thoại còn RAG truy xuất nguồn tri thức. Đánh giá memory cần multi-turn continuity, isolation và tính trung thực của history, ngoài correctness của câu trả lời.
+**"Memory is just RAG, so use the same metrics."** Both inject context, yet Memory primarily manages conversation history while RAG retrieves external knowledge. Memory evaluation requires multi-turn continuity, isolation, and history fidelity beyond answer correctness.
 
-**“Tool Calling do model quyết định nên model chịu trách nhiệm bảo mật.”** Model có thể đề xuất tool; backend phải kiểm tra quyền, điều kiện nghiệp vụ và hậu điều kiện trước/đúng lúc thực thi.
+**"Since the model decides tool calls, the model handles security."** The model can propose a tool call; the backend must enforce permissions, business rules, and postconditions prior to or at execution time.
 
-**“Core trả response thành công nghĩa là tính đúng của phần mềm và nội dung đều đạt.”** Thành công giao tiếp không chứng minh hợp đồng hành vi, sự thật hay quyền truy cập.
+**"Core returning a response cleanly proves software and content correctness."** Transport completion proves neither behavioral contracts, factual accuracy, nor access control.
 
-**“Có trace nghĩa là đã chứng minh groundedness.”** Trace cho thấy các bước thực thi; groundedness cần answer và context thực sự cung cấp.
+**"Having a trace proves groundedness."** Traces show execution steps; groundedness requires comparing the answer against the actual provided context.
 
-**“Một evaluator PASS đủ cho mọi module.”** Relevance không thay kiểm tra factual correctness, retrieval, tool authorization, memory isolation hay độ trễ.
+**"One evaluator PASS covers every module."** Relevance does not replace factual correctness, retrieval, tool authorization, memory isolation, or latency checks.
 
-**“Chỉ cần sửa prompt để khắc phục mọi lỗi.”** Lỗi index stale, backend authorization, session isolation hay retry idempotency cần được khắc phục tại phần có trách nhiệm.
+**"Editing the prompt fixes every bug."** Stale indexes, backend authorization flaws, session isolation leaks, and retry idempotency must be fixed in the responsible components.
 
-**“Muốn đánh giá đầy đủ phải log mọi nội dung.”** Cần thu bằng chứng tối thiểu, có phân quyền và chính sách retention; tránh đưa raw prompt, tài liệu nhạy cảm hoặc user ID vào metric labels. Nếu không thể lưu bằng chứng nội dung, phải nêu giới hạn của phép chấm.
+**"Thorough evaluation requires logging every payload verbatim."** Collect minimum required evidence under access controls and retention rules; never place raw prompts, sensitive documents, or user IDs in metric labels. When content evidence cannot be stored, explicitly state evaluation limits.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Core** là nền gọi model và điều phối lời nhắn; **RAG** bổ sung bằng chứng; **Tool Calling** nối model với dữ liệu động/hành động; **Memory Advisors** duy trì ngữ cảnh hội thoại.
-- **Evaluation** đánh giá đúng/sai theo dataset và rubric; **Observability** đo cách hệ thống thực thi, lỗi, latency, token và chi phí.
-- Một ca fail cần được truy ngược bằng `caseId → attemptId → documents/memory/tool/model evidence → evaluator verdict → traceId` để phân biệt lỗi.
-- Groundedness phải dựa trên **context thực tế**; factual correctness phải dựa trên **nguồn chuẩn đã được xác minh**. Một trong hai không tự thay thế cái còn lại.
-- Bảo mật tool, phân quyền tài liệu và cô lập memory là hợp đồng phải **thực thi bằng phần mềm đáng tin**, bên cạnh đo lường và cảnh báo.
-- Đánh giá phiên bản mới phải xem **chất lượng đầu ra, tính đúng hành vi và sức khỏe vận hành** trên cùng một phạm vi đo có phiên bản rõ.
+- **Core** handles model calls and message orchestration; **RAG** supplies external evidence; **Tool Calling** connects models to live data/actions; **Memory Advisors** maintain conversational context.
+- **Evaluation** grades correctness against datasets and rubrics; **Observability** measures execution paths, errors, latency, tokens, and cost.
+- Trace any failed case back via `caseId → attemptId → documents/memory/tool/model evidence → evaluator verdict → traceId` to pinpoint the failing layer.
+- Groundedness must use **actual context**; factual correctness must use **verified authoritative sources**. Neither substitutes for the other.
+- Tool security, document access control, and memory isolation are contracts that must be **enforced by trusted software**, alongside measurement and alerting.
+- Evaluating a new release requires inspecting **output quality, behavioral correctness, and operational health** across the same clearly versioned scope.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)

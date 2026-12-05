@@ -1,221 +1,221 @@
-# Đặc tính xác suất và giới hạn tái lập kết quả
+# Probabilistic Nature and Limits of Reproducibility
 
-Một mô hình ngôn ngữ lớn (LLM) không tra cứu sẵn một câu trả lời cố định cho mỗi câu hỏi. Khi sinh nội dung, mô hình tính phân phối xác suất cho token tiếp theo dựa trên prompt và những token đã sinh, sau đó bộ giải mã chọn token theo chiến lược được cấu hình. Vì vậy, cùng một yêu cầu có thể tạo ra nhiều câu trả lời khác nhau dù chúng đều hợp lý.
+A large language model (LLM) does not look up a fixed, pre-stored answer for each question. When generating content, the model computes a probability distribution for the next token based on the prompt and the tokens already generated, and the decoder then selects a token according to the configured strategy. Consequently, the exact same request can yield multiple different answers even when all of them are reasonable.
 
-Đặc tính này ảnh hưởng trực tiếp đến cách xây dựng ứng dụng Spring Boot dùng Spring AI. Một lời gọi `ChatClient` hoặc `ChatModel` là một lần yêu cầu mô hình sinh kết quả; nó không phải một hàm thuần luôn trả về cùng một giá trị với cùng đầu vào. Muốn kiểm soát chất lượng, ứng dụng cần xác định điều gì phải ổn định, đo lường kết quả qua nhiều lần chạy và kiểm tra các ràng buộc nghiệp vụ sau khi nhận response.
+This characteristic directly shapes how you build Spring Boot applications with Spring AI. Calling `ChatClient` or `ChatModel` is asking a model to generate an output; it is not a pure function that always returns the exact same value for the same input. To control quality, the application needs to define what must stay stable, measure outputs across multiple runs, and validate business constraints after receiving the response.
 
-## 1. Vì sao LLM sinh kết quả theo xác suất?
+## 1. Why Do LLMs Generate Probabilistic Outputs?
 
-LLM thường sinh văn bản theo từng token. Token có thể là một từ, một phần của từ, dấu câu hoặc đơn vị văn bản khác tùy tokenizer. Ở bước \(t\), mô hình ước lượng xác suất token tiếp theo dựa trên prompt và chuỗi token đã có:
+LLMs typically generate text token by token. A token can be a word, part of a word, punctuation, or another text unit depending on the tokenizer. At step \(t\), the model estimates the probability of the next token given the prompt and the existing token sequence:
 
 \[
 P(x_t \mid x_1, x_2, \ldots, x_{t-1}, prompt)
 \]
 
-Mô hình không nhất thiết chọn token có xác suất cao nhất. Bộ giải mã có thể lấy mẫu từ phân phối xác suất để tạo ra sự đa dạng. Sau khi chọn một token, hệ thống đưa token đó vào ngữ cảnh và tính phân phối cho bước tiếp theo. Một lựa chọn ở đầu câu có thể làm thay đổi toàn bộ phần văn bản phía sau.
+The model does not necessarily pick the highest-probability token. The decoder can sample from the probability distribution to introduce diversity. Once a token is selected, the system appends it to the context and computes the distribution for the next step. A single choice early in a sentence can change the entire text that follows.
 
-Ví dụ, với câu hỏi “Hãy gợi ý một tên cho ứng dụng quản lý thư viện”, mô hình có thể đề xuất “Sách Mở”, “Thư Viện Số” hoặc “BookNest”. Các kết quả khác nhau vẫn có thể đáp ứng đúng mục tiêu. Với yêu cầu trích xuất mã đơn hàng hoặc trả về một trường trạng thái theo quy tắc chặt chẽ, sự thay đổi tương tự có thể gây lỗi nghiệp vụ.
+For example, given the prompt "Suggest a name for a library management application", the model might propose "OpenBook", "Digital Library", or "BookNest". Different outputs can still satisfy the goal. For a request to extract an order ID or return a status field under strict rules, similar variation can cause a business failure.
 
-Do đó, cần phân biệt hai thuộc tính:
+Therefore, two properties must be distinguished:
 
-- **Tính xác suất:** mô hình biểu diễn nhiều khả năng tiếp theo và quá trình giải mã có thể chọn các nhánh khác nhau.
-- **Tính đúng đắn:** kết quả có đáp ứng dữ kiện, định dạng và quy tắc của tác vụ hay không.
+- **Probabilistic nature:** the model represents multiple possible continuations and decoding can take different branches.
+- **Correctness:** whether the result satisfies the facts, format, and rules of the task.
 
-Một kết quả đa dạng không mặc nhiên sai; một kết quả nghe trôi chảy cũng không mặc nhiên đúng. Độ lưu loát của câu trả lời không phải bằng chứng về độ chính xác.
+A varied output is not automatically wrong; a fluent output is not automatically right either. Fluency of an answer is not proof of accuracy.
 
-## 2. Những tham số ảnh hưởng đến mức độ biến thiên
+## 2. Parameters That Influence Variability
 
-Các tham số giải mã điều chỉnh cách chọn token. Tên và phạm vi hỗ trợ cụ thể có thể khác giữa provider hoặc model; cần kiểm tra tài liệu của implementation đang dùng.
+Decoding parameters govern how tokens are selected. Exact names and supported ranges can vary across providers or models; check the documentation of the implementation in use.
 
 ### Temperature
 
-Temperature điều chỉnh độ tập trung của phân phối xác suất trước khi lấy mẫu. Có thể hình dung phép biến đổi thường gặp như sau:
+Temperature adjusts how concentrated the probability distribution is before sampling. You can picture the common transformation as:
 
 \[
 P_T(i) = \frac{\exp(z_i/T)}{\sum_j \exp(z_j/T)}
 \]
 
-Trong đó \(z_i\) là điểm số (logit) của token \(i\), còn \(T\) là temperature dương. Khi \(T\) giảm, chênh lệch giữa các token có điểm số khác nhau được nhấn mạnh hơn và phân phối tập trung hơn. Khi \(T\) tăng, xác suất được dàn đều hơn, tạo điều kiện cho các lựa chọn ít phổ biến xuất hiện.
+Where \(z_i\) is the score (logit) of token \(i\), and \(T\) is a positive temperature. As \(T\) decreases, differences between tokens with different scores are amplified and the distribution becomes sharper. As \(T\) increases, probabilities flatten out, giving less common choices a higher chance of appearing.
 
-Trong thực tế:
+In practice:
 
-- Temperature thấp thường phù hợp hơn với tác vụ cần câu trả lời nhất quán, như phân loại hoặc trích xuất theo mẫu.
-- Temperature cao thường hữu ích khi cần nhiều ý tưởng hoặc cách diễn đạt sáng tạo.
-- Temperature thấp không chứng minh câu trả lời đúng và cũng không bảo đảm hai lần gọi giống hệt nhau.
+- Low temperature is generally better suited for tasks needing consistent answers, such as classification or template-based extraction.
+- High temperature is generally useful when you want diverse ideas or creative phrasing.
+- Low temperature does not prove an answer is accurate, nor does it guarantee two calls will be identical.
 
-Một số API dùng giá trị đặc biệt như `0` để chọn giải mã tham lam hoặc chế độ ít ngẫu nhiên. Cách diễn giải chính xác của giá trị này phụ thuộc provider và model; không nên suy ra rằng mọi nền tảng đều bảo đảm tính tất định khi đặt temperature bằng 0.
+Some APIs use a special value such as `0` to select greedy decoding or a minimal-randomness mode. The exact interpretation of this value depends on the provider and model; do not assume every platform guarantees determinism when temperature is set to 0.
 
-### Top-p và top-k
+### Top-p and Top-k
 
-`top-p` (nucleus sampling) giới hạn tập token ứng viên vào nhóm nhỏ nhất có tổng xác suất tích lũy đạt ngưỡng \(p\), rồi lấy mẫu trong nhóm đó. Ngưỡng thấp thường thu hẹp lựa chọn; ngưỡng cao giữ lại nhiều lựa chọn hơn.
+`top-p` (nucleus sampling) restricts the candidate token set to the smallest group whose cumulative probability reaches a threshold \(p\), then samples from that group. A lower threshold generally narrows the choices; a higher threshold retains more candidates.
 
-`top-k` giới hạn lựa chọn vào \(k\) token có điểm số cao nhất. Khi provider hỗ trợ cả hai, chúng có thể cùng tác động đến tập ứng viên. Không phải API nào cũng hỗ trợ `top-k`, và một số provider khuyến nghị chỉ điều chỉnh một tham số lấy mẫu tại một thời điểm để dễ đánh giá tác động.
+`top-k` restricts selection to the \(k\) highest-scoring tokens. When a provider supports both, they can jointly shape the candidate set. Not every API supports `top-k`, and some providers recommend tuning only one sampling parameter at a time so its impact is easier to evaluate.
 
-### Các tham số khác
+### Other Parameters
 
-Giới hạn token đầu ra, penalty lặp từ, cấu hình dừng và chế độ JSON có thể ảnh hưởng độ dài hoặc hình thức kết quả. Chúng không tự xác minh sự thật. Ví dụ, giới hạn đầu ra thấp có thể khiến câu trả lời bị cắt; yêu cầu JSON có thể giúp tạo cấu trúc dễ phân tích nhưng không bảo đảm các giá trị bên trong hợp lệ với nghiệp vụ.
+Output token limits, repetition penalties, stop sequences, and JSON mode can influence output length or form. They do not verify facts on their own. For instance, a low output limit can truncate an answer; requesting JSON can help produce a parseable structure, yet it does not guarantee the values inside are valid for the business domain.
 
-Trong Spring AI, các tùy chọn được biểu diễn qua abstraction như `ChatOptions` hoặc tùy chọn riêng của provider. Cần xác nhận model đang dùng có hỗ trợ từng tham số và provider có thực sự áp dụng chúng hay không. Giá trị mặc định có thể khác nhau giữa các nhà cung cấp.
+In Spring AI, options are represented through abstractions such as `ChatOptions` or provider-specific option classes. Verify that the active model supports each parameter and that the provider actually honors it. Default values can differ across providers.
 
-## 3. Vì sao cùng cấu hình vẫn có thể cho kết quả khác?
+## 3. Why Can the Same Configuration Still Produce Different Results?
 
-Ngay cả khi prompt và tham số giải mã giống nhau, kết quả vẫn có thể thay đổi vì nhiều lớp nguyên nhân.
+Even when the prompt and decoding parameters are identical, results can still vary due to multiple layers of causes.
 
-| Nguồn biến thiên | Ví dụ | Cách kiểm soát |
+| Source of variation | Example | How to control |
 | --- | --- | --- |
-| Lấy mẫu token | Nhiều token có xác suất đáng kể ở một bước | Chọn chiến lược giải mã và tham số phù hợp với mục tiêu |
-| Model hoặc deployment thay đổi | Alias model trỏ sang phiên bản mới hoặc provider cập nhật model | Ghi nhận định danh model/deployment và phiên bản nếu provider cung cấp; quản lý thay đổi có chủ đích |
-| Hạ tầng suy luận | Khác biệt phép tính số thực, phần cứng, batching hoặc cấu hình serving | Dùng môi trường và deployment được kiểm soát khi có yêu cầu tái lập cao; vẫn đo lường đầu ra |
-| Ngữ cảnh đầu vào thay đổi | Lịch sử hội thoại, dữ liệu truy xuất, thời gian hiện tại hoặc system prompt khác | Lưu phiên bản prompt và dấu vết ngữ cảnh cần thiết; cố định dữ liệu thử nghiệm |
-| Công cụ và hệ thống bên ngoài | Kết quả tìm kiếm, API nghiệp vụ hoặc tool call thay đổi | Ghi nhận phiên bản công cụ và dữ liệu trả về phù hợp; dùng fixture trong kiểm thử |
-| Điều phối request | Retry, chạy song song, cắt ngắn streaming hoặc thứ tự kết quả khác nhau | Định nghĩa chính sách retry, timeout, hủy luồng và hợp nhất kết quả rõ ràng |
+| Token sampling | Multiple tokens carry significant probability at a step | Choose a decoding strategy and parameters aligned with the goal |
+| Model or deployment changes | A model alias points to a newer version or the provider updates the model | Record the model/deployment identifier and version if exposed by the provider; manage changes deliberately |
+| Inference infrastructure | Floating-point arithmetic differences, hardware, batching, or serving configuration | Use controlled environments and deployments when high reproducibility is required; still measure outputs |
+| Changing input context | Different conversation history, retrieved data, current time, or system prompt | Version prompts and log necessary context traces; freeze test fixtures |
+| Tools and external systems | Search results, business APIs, or tool calls return different data | Record tool versions and relevant returned payloads; use fixtures in tests |
+| Request orchestration | Retries, parallel execution, streaming truncation, or differing result order | Define clear policies for retries, timeouts, stream cancellation, and result merging |
 
-Một điểm thường bị bỏ sót là prompt không chỉ gồm câu hỏi người dùng. Nó có thể gồm system message, lịch sử hội thoại, nội dung được truy xuất, dữ liệu chèn từ template, mô tả công cụ và các metadata liên quan. Nếu một phần trong số đó thay đổi, hai request không còn thực sự giống nhau.
+An often-overlooked point is that a prompt is not just the user's question. It can include the system message, conversation history, retrieved content, template-interpolated data, tool descriptions, and related metadata. If any part of that changes, two requests are no longer truly identical.
 
-Tên model dạng alias có thể đại diện cho model được cập nhật theo thời gian. Nếu provider không cung cấp snapshot cố định, ứng dụng có thể không tái tạo được chính xác môi trường suy luận cũ. Ngoài ra, các hệ thống phục vụ model phân tán có thể có khác biệt số học nhỏ; trong một quá trình sinh từng token, khác biệt nhỏ ban đầu có thể dẫn đến nhánh token khác.
+Aliased model names may represent models updated over time. If a provider does not offer pinned snapshots, the application may not be able to recreate the exact prior inference environment. Furthermore, distributed model serving systems can exhibit minor numerical differences; in token-by-token generation, a tiny early difference can lead down a different token branch.
 
-## 4. Hiểu đúng về tái lập kết quả
+## 4. Understanding Reproducibility Properly
 
-“Tái lập” có nhiều mức. Trước khi đặt tiêu chí kiểm thử, hãy nói rõ cần tái lập điều gì:
+"Reproducibility" has multiple levels. Before defining test criteria, specify clearly what needs to be reproduced:
 
-1. **Tái lập request:** tạo lại cùng nội dung message, prompt template, ngữ cảnh, model và tùy chọn.
-2. **Tái lập môi trường:** dùng cùng provider, model hoặc snapshot, API version, cấu hình và công cụ phụ trợ.
-3. **Tái lập chính xác đầu ra:** nhận lại chuỗi token hoặc nội dung giống từng ký tự.
-4. **Tái lập hành vi:** kết quả có thể diễn đạt khác nhưng vẫn đúng schema, dữ kiện, giới hạn và mục tiêu nghiệp vụ.
+1. **Request reproducibility:** recreating the exact same message content, prompt template, context, model, and options.
+2. **Environment reproducibility:** using the same provider, model or snapshot, API version, configuration, and auxiliary tools.
+3. **Exact output reproducibility:** receiving the exact same token sequence or character-for-character content.
+4. **Behavioral reproducibility:** outputs may be phrased differently while still complying with the schema, facts, constraints, and business goals.
 
-Hai mức đầu có thể được cải thiện đáng kể bằng cách quản lý cấu hình và dữ liệu đầu vào. Mức thứ ba thường khó bảo đảm với dịch vụ LLM được quản lý bởi provider. Mức thứ tư thường là tiêu chí thực tế hơn cho ứng dụng: hệ thống cần hoạt động đúng trong một miền chấp nhận được, thay vì đòi mọi câu chữ phải giống nhau.
+The first two levels can be substantially improved by managing configuration and input data. The third level is often difficult to guarantee with provider-managed LLM services. The fourth level is usually the more practical criterion for applications: the system must operate accurately within an acceptable envelope rather than demanding identical wording every time.
 
-### Seed có giải quyết được vấn đề không?
+### Does a Seed Solve the Problem?
 
-Một số API cung cấp `seed` để giúp tạo kết quả ổn định hơn khi các điều kiện khác giữ nguyên. Tuy nhiên:
+Some APIs expose a `seed` parameter to help produce more consistent outputs when other conditions stay the same. However:
 
-- Provider hoặc model có thể không hỗ trợ seed.
-- Seed thường là gợi ý cho quá trình lấy mẫu, không phải cam kết tái lập tuyệt đối.
-- Cập nhật model, serving stack, phần cứng hoặc cấu hình có thể làm thay đổi kết quả.
-- Hai request khác prompt, lịch sử, dữ liệu truy xuất hoặc tùy chọn thì không thể được coi là cùng một phép thử chỉ vì seed giống nhau.
+- A provider or model may not support `seed`.
+- `seed` is usually a best-effort hint to the sampling process, not a promise of absolute determinism.
+- Model updates, serving stack changes, hardware, or configuration differences can still alter results.
+- Two requests with different prompts, history, retrieved data, or options cannot be treated as the same trial merely because they share a seed.
 
-Vì vậy, hãy xem seed là một phần metadata giúp điều tra và so sánh, không phải cơ chế bảo đảm kết quả cố định. Nếu provider không hỗ trợ seed, không tự giả định rằng Spring AI có thể tạo ra bảo đảm đó ở tầng abstraction.
+Therefore, treat `seed` as metadata that aids investigation and comparison, not a mechanism guaranteeing fixed outputs. If a provider does not support `seed`, do not assume Spring AI can synthesize that guarantee at the abstraction layer.
 
-## 5. Thiết kế ứng dụng Spring AI quanh đầu ra không tất định
+## 5. Designing Spring AI Applications Around Non-Deterministic Outputs
 
-Ứng dụng nên coi response từ model là dữ liệu cần được kiểm tra trước khi dùng. Có thể tổ chức luồng xử lý như sau:
+Applications should treat a model response as untrusted data that must be validated before use. You can structure the processing flow as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu nghiệp vụ] --> B[Kiểm tra quyền và dữ liệu đầu vào]
-    B --> C[Tạo prompt và ngữ cảnh có phiên bản]
-    C --> D[Gọi ChatClient hoặc ChatModel]
-    D --> E[Nhận response]
-    E --> F[Kiểm tra cấu trúc và ràng buộc]
-    F -->|Hợp lệ| G[Áp dụng quy tắc nghiệp vụ]
-    F -->|Không hợp lệ| H[Xử lý lỗi hoặc yêu cầu tạo lại có giới hạn]
-    G --> I[Trả kết quả và ghi metadata an toàn]
+    A[Receive business request] --> B[Validate permissions and input data]
+    B --> C[Build versioned prompt and context]
+    C --> D[Call ChatClient or ChatModel]
+    D --> E[Receive response]
+    E --> F[Validate structure and constraints]
+    F -->|Valid| G[Apply business rules]
+    F -->|Invalid| H[Handle error or bounded regeneration]
+    G --> I[Return result and log safe metadata]
     H --> I
 ```
 
-Một service có thể gọi `ChatClient` như sau:
+A service can invoke `ChatClient` like this:
 
 ```java
 String answer = chatClient.prompt()
-        .system("Bạn là trợ lý hỗ trợ. Chỉ dùng dữ kiện được cung cấp; nêu rõ khi thiếu thông tin.")
+        .system("You are a support assistant. Use only the provided facts; state clearly when information is missing.")
         .user(question)
         .call()
         .content();
 ```
 
-Lời gọi trên chỉ lấy nội dung văn bản. Nó không xác nhận rằng câu trả lời có căn cứ hoặc phù hợp với chính sách. Sau khi nhận kết quả, tầng ứng dụng cần thực hiện những kiểm tra tương ứng với tác vụ, chẳng hạn:
+The call above only retrieves the text content. It does not confirm that the answer is grounded or compliant with policy. After receiving the output, the application layer needs to perform checks suited to the task, such as:
 
-- Kiểm tra nội dung không rỗng và nằm trong giới hạn độ dài.
-- Với structured output, phân tích dữ liệu, kiểm tra schema, kiểu, trường bắt buộc và miền giá trị.
-- Với câu trả lời dựa trên tài liệu, kiểm tra nguồn trích dẫn và xác minh các dữ kiện quan trọng.
-- Với đề xuất hành động hoặc tool call, kiểm tra quyền của người dùng, tham số, phạm vi tác động và tính idempotent trước khi thực thi.
-- Khi không đủ dữ kiện, trả trạng thái cần bổ sung thông tin hoặc chuyển cho người có trách nhiệm thay vì tự suy diễn.
+- Check that content is non-empty and within length bounds.
+- For structured output, parse the data and validate schema, types, required fields, and value ranges.
+- For document-grounded answers, verify source citations and confirm key facts.
+- For proposed actions or tool calls, verify user permissions, arguments, blast radius, and idempotency before execution.
+- When evidence is insufficient, return a status requesting more information or escalate to an accountable person rather than guessing.
 
-Prompt rõ ràng, template có phiên bản, ví dụ định dạng và ràng buộc đầu ra giúp giảm lỗi. Tuy nhiên, prompt chỉ hướng dẫn model; nó không thay thế xác thực ở tầng ứng dụng.
+Clear prompts, versioned templates, format examples, and output constraints reduce errors. Still, a prompt only guides the model; it does not replace validation at the application layer.
 
-## 6. Kiểm thử khi không thể so sánh chuỗi một cách cứng nhắc
+## 6. Testing When Rigid String Comparison Fails
 
-Một unit test kiểm tra logic nghiệp vụ không nên phụ thuộc vào một lần gọi model thật. Hãy thay `ChatModel` hoặc lớp tích hợp bằng mock/fake để cung cấp response xác định, rồi kiểm tra ứng dụng xử lý response như thế nào. Cách này giúp xác minh các nhánh như nội dung rỗng, JSON sai cấu trúc, trường thiếu, từ chối, timeout hoặc lỗi provider mà không chịu ảnh hưởng của biến thiên sinh nội dung.
+A unit test verifying business logic should not depend on a real model call. Replace `ChatModel` or the integration layer with a mock or fake that returns deterministic responses, then test how the application handles those responses. This lets you verify branches such as empty content, malformed JSON, missing fields, refusals, timeouts, or provider errors without interference from generation variability.
 
-Với kiểm thử tích hợp, cần phân biệt một số loại tiêu chí:
+For integration testing, distinguish several categories of criteria:
 
-| Loại kiểm thử | Điều cần xác minh | Cách đánh giá phù hợp |
+| Test category | What to verify | Appropriate evaluation method |
 | --- | --- | --- |
-| Kiểm tra hợp đồng | API được cấu hình đúng, request đến đúng provider/model, response có thể đọc | Kiểm tra trạng thái, kiểu dữ liệu, metadata và khả năng parse |
-| Kiểm tra schema | Đầu ra theo định dạng yêu cầu | Parse JSON/DTO và xác thực schema, trường bắt buộc, miền giá trị |
-| Kiểm tra ràng buộc | Nội dung không vi phạm điều kiện quan trọng | Kiểm tra quy tắc, giới hạn, nguồn dẫn và điều kiện nghiệp vụ |
-| Đánh giá chất lượng | Câu trả lời hữu ích, đúng và phù hợp | Bộ dữ liệu đánh giá, rubric, chấm điểm nhiều lần và rà soát của con người |
-| Kiểm thử hồi quy | Chất lượng có suy giảm sau khi đổi prompt/model/provider không | So sánh chỉ số theo tập mẫu và ngưỡng chấp nhận |
+| Contract check | API is configured properly, requests reach the right provider/model, response is readable | Verify status, data types, metadata, and parseability |
+| Schema check | Output follows the requested format | Parse JSON/DTO and validate schema, required fields, value ranges |
+| Constraint check | Content does not violate critical conditions | Verify rules, limits, source citations, and business invariants |
+| Quality evaluation | Answer is helpful, accurate, and appropriate | Evaluation datasets, rubrics, multi-run scoring, and human review |
+| Regression testing | Whether quality degraded after changing prompt/model/provider | Compare metrics on a sample suite against acceptance thresholds |
 
-### Tránh golden test quá cứng
+### Avoid Overly Rigid Golden Tests
 
-Golden test lưu một câu trả lời mẫu rồi yêu cầu lần chạy sau phải giống từng ký tự. Cách này phù hợp với hàm tất định hoặc fixture giả, nhưng dễ gây báo lỗi giả với LLM. Thay vào đó, có thể kiểm tra các bất biến:
+Golden tests store one sample answer and require subsequent runs to match character for character. That works well for deterministic functions or fake fixtures, but causes false failures with LLMs. Instead, assert invariants:
 
-- Có đủ trường bắt buộc và đúng kiểu dữ liệu.
-- Không vượt giới hạn số lượng hoặc độ dài.
-- Chỉ chọn một giá trị trong tập nhãn hợp lệ.
-- Có trích dẫn cho các nhận định cần dẫn nguồn.
-- Không đưa ra hành động vượt quyền hoặc thiếu xác nhận.
-- Đạt ngưỡng chất lượng trên một tập ví dụ đại diện.
+- All required fields are present with valid data types.
+- Item counts and lengths do not exceed limits.
+- Only values from the allowed label set are chosen.
+- Citations accompany claims that require sources.
+- No unauthorized actions or unconfirmed state changes are proposed.
+- Quality thresholds are met across a representative example set.
 
-Nếu vẫn cần so sánh nội dung, dùng tiêu chí ngữ nghĩa hoặc rubric đã hiệu chỉnh, đồng thời cho phép các cách diễn đạt tương đương. Công cụ dùng LLM để chấm một LLM khác cũng có thể thay đổi kết quả và có thiên lệch; cần hiệu chuẩn với đánh giá của con người và theo dõi sai lệch.
+If content comparison is still needed, use semantic criteria or a calibrated rubric while allowing equivalent phrasing. Using an LLM to judge another LLM can also vary and exhibit bias; calibrate it against human judgment and monitor drift.
 
-### Đánh giá qua nhiều lần chạy
+### Evaluating Across Multiple Runs
 
-Với tác vụ có tính biến thiên, chạy cùng bộ dữ liệu qua nhiều lần và đo tỷ lệ đạt tiêu chí. Nếu có \(n\) lần chạy và \(s\) lần đạt, tỷ lệ quan sát được là:
+For tasks with variability, run the same dataset multiple times and measure the pass rate against your criteria. If there are \(n\) runs and \(s\) passes, the observed rate is:
 
 \[
 \hat{p} = \frac{s}{n}
 \]
 
-Ví dụ, nếu 46 trong 50 lần chạy đạt toàn bộ điều kiện, tỷ lệ quan sát là 92%. Con số này mô tả các lần thử đã thực hiện; nó không chứng minh hệ thống luôn đạt 92% trong mọi dữ liệu hoặc môi trường. Cần chọn kích thước mẫu theo rủi ro và chi phí, dùng tập dữ liệu đại diện, theo dõi khoảng tin cậy khi so sánh tỷ lệ và bổ sung đánh giá định tính cho lỗi nghiêm trọng.
+For example, if 46 out of 50 runs satisfy all conditions, the observed pass rate is 92%. This number describes the trials actually executed; it does not prove the system will always achieve 92% on every dataset or environment. Choose sample sizes based on risk and cost, use representative datasets, track confidence intervals when comparing rates, and supplement with qualitative review for severe failures.
 
-## 7. Ghi nhận đủ thông tin để điều tra và tái tạo request
+## 7. Capturing Enough Information to Investigate and Reproduce Requests
 
-Khi cần hiểu vì sao hai lần gọi khác nhau, chỉ lưu prompt cuối cùng thường chưa đủ. Tùy chính sách dữ liệu, nên ghi nhận metadata có thể giúp tái lập request:
+When you need to understand why two calls differed, saving only the final prompt is rarely enough. Subject to data policy, log metadata that helps reconstruct the request:
 
-- Provider, định danh model/deployment và API version nếu có.
-- Phiên bản prompt template, system instruction và phiên bản ứng dụng.
-- Các tham số giải mã: temperature, top-p, top-k, giới hạn token, seed nếu được hỗ trợ và các tùy chọn liên quan.
-- Ngữ cảnh hội thoại, phiên bản tập dữ liệu hoặc chỉ mục truy xuất và định danh các công cụ đã gọi.
-- Thời điểm, correlation ID, thời gian xử lý, trạng thái, retry count và token usage nếu provider trả về.
-- Kết quả kiểm tra schema hoặc rubric, cùng phiên bản bộ đánh giá.
+- Provider, model/deployment identifier, and API version if available.
+- Prompt template version, system instruction version, and application version.
+- Decoding parameters: temperature, top-p, top-k, token limits, seed if supported, and related options.
+- Conversation context, dataset or retrieval index version, and identifiers of invoked tools.
+- Timestamp, correlation ID, duration, status, retry count, and token usage if returned by the provider.
+- Schema validation or rubric check outcomes, along with evaluator version.
 
-Không nên ghi mặc định toàn bộ prompt, response hoặc dữ liệu truy xuất vào log nếu chúng có thể chứa thông tin cá nhân, bí mật kinh doanh hay thông tin xác thực. Có thể dùng ID, phiên bản, hash hoặc bản ghi đã khử nhạy cảm để liên kết lần chạy. Quy định quyền truy cập, thời hạn lưu và cơ chế xóa dữ liệu theo chính sách của hệ thống.
+Do not log entire prompts, responses, or retrieved documents by default if they may contain personal data, trade secrets, or credentials. Use IDs, versions, hashes, or redacted records to correlate runs. Enforce access controls, retention periods, and deletion mechanisms per system policy.
 
-Trong ứng dụng Spring AI, `ChatResponse` và metadata đi kèm có thể cung cấp một phần thông tin về lần sinh, tùy provider. Phần còn lại như phiên bản template, định danh dữ liệu truy xuất và correlation ID thuộc trách nhiệm của ứng dụng. Không phải provider nào cũng trả về cùng một mức chi tiết.
+In a Spring AI application, `ChatResponse` and its metadata can supply part of the generation details depending on the provider. The rest—such as template versions, retrieved data IDs, and correlation IDs—is the application's responsibility. Not every provider returns the same level of detail.
 
-## 8. Retry, streaming và các tác động vận hành
+## 8. Retries, Streaming, and Operational Implications
 
-Retry một request sinh nội dung có thể tạo ra một câu trả lời khác. Cần phân biệt lỗi vận chuyển với kết quả sinh không đạt yêu cầu:
+Retrying a generation request can produce a different answer. Distinguish transport errors from generated outputs that fail requirements:
 
-- Với lỗi tạm thời như timeout hoặc giới hạn tốc độ, có thể retry theo backoff, giới hạn số lần và ngân sách thời gian.
-- Với kết quả không đạt schema hoặc thiếu dữ kiện, chỉ yêu cầu sinh lại khi có chiến lược sửa prompt rõ ràng và số lần thử bị giới hạn. Ghi nhận lần thử và lý do.
-- Với thao tác có tác động như tạo đơn, hoàn tiền hoặc gửi thông báo, không tự thực hiện lại chỉ vì model trả kết quả khác. Cần idempotency key, kiểm tra trạng thái và xác nhận theo quy trình nghiệp vụ.
+- For transient errors such as timeouts or rate limits, retry with backoff, capped attempts, and a time budget.
+- For outputs failing schema checks or missing facts, regenerate only when you have a clear prompt-repair strategy and a strict attempt cap. Log the attempt and reason.
+- For side-effecting operations such as creating orders, issuing refunds, or sending notifications, do not re-execute merely because the model returned a different output. Require idempotency keys, state checks, and confirmation according to business workflows.
 
-Streaming cũng có đặc điểm riêng: ứng dụng nhận từng phần nội dung trước khi biết kết quả cuối cùng. Không nên xem một đoạn văn bản đang phát là câu trả lời đã được xác thực. Nếu cần kiểm tra toàn bộ JSON, quyền hoặc chính sách trước khi hiển thị hay thực thi, hãy tích lũy luồng, xác nhận kết thúc thành công, phân tích và kiểm tra trước khi sử dụng. Nếu hiển thị dần cho người dùng, giao diện nên thể hiện trạng thái đang tạo và xử lý rõ trường hợp luồng bị hủy hoặc lỗi giữa chừng.
+Streaming also has distinct traits: the application receives partial content before knowing the final outcome. Never treat an in-flight text fragment as a validated answer. If full JSON, permissions, or policies must be checked before display or execution, accumulate the stream, confirm clean completion, parse, and validate before acting on it. If rendering incrementally to users, the UI should show an in-progress state and clearly handle mid-stream cancellations or errors.
 
-## 9. Chọn mức ổn định phù hợp với tác vụ
+## 9. Choosing the Right Stability Level for the Task
 
-Không phải mọi tác vụ đều cần cùng một mức kiểm soát:
+Not every task requires the same level of control:
 
-| Tác vụ | Hướng thiết kế |
+| Task | Design direction |
 | --- | --- |
-| Brainstorm tên hoặc ý tưởng | Cho phép độ đa dạng cao; đánh giá tính hữu ích và phù hợp |
-| Tóm tắt tài liệu | Giữ ngữ cảnh và nguồn ổn định; kiểm tra độ bao phủ, dữ kiện và trích dẫn |
-| Phân loại theo tập nhãn cố định | Giới hạn tập giá trị, chọn cấu hình ít biến thiên và xác thực nhãn đầu ra |
-| Trích xuất trường dữ liệu | Dùng schema rõ ràng, xác thực kiểu và giá trị; xử lý trường thiếu hoặc không chắc chắn |
-| Quyết định ảnh hưởng quyền lợi hoặc tài chính | Dùng quy tắc xác định cho phần quyết định cốt lõi, yêu cầu kiểm chứng và phê duyệt phù hợp |
+| Brainstorming names or ideas | Allow high diversity; evaluate usefulness and fit |
+| Summarizing documents | Keep context and sources stable; verify coverage, facts, and citations |
+| Classification against a fixed label set | Constrain allowed values, choose low-variance settings, and validate the output label |
+| Extracting data fields | Use an explicit schema, validate types and values; handle missing or uncertain fields |
+| Decisions affecting entitlements or finances | Use deterministic rules for core decision logic; require verification and proper approval |
 
-Nếu một kết quả phải tuyệt đối nhất quán theo quy tắc, hãy thực hiện quyết định đó bằng mã nghiệp vụ, truy vấn dữ liệu hoặc hệ thống quy tắc có thể kiểm chứng. Có thể dùng LLM để diễn giải, tóm tắt hoặc đề xuất; kết quả cuối cùng vẫn phải qua kiểm tra xác định.
+If an outcome must be strictly consistent with deterministic rules, implement that decision in business code, database queries, or a verifiable rules engine. You can use an LLM to explain, summarize, or propose; the final outcome must still pass deterministic checks.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao một thay đổi ở token đầu tiên có thể làm phần còn lại của câu trả lời khác đi?
-2. Temperature thấp có bảo đảm đầu ra đúng và giống hệt giữa các lần gọi không? Giải thích.
-3. Phân biệt tái lập request, tái lập môi trường, tái lập chính xác đầu ra và tái lập hành vi.
-4. Vì sao seed không phải cam kết tái lập tuyệt đối?
-5. Với một service Spring AI trả về JSON, những kiểm tra nào cần thực hiện trước khi dùng JSON đó trong nghiệp vụ?
-6. Vì sao unit test nên dùng mock/fake model, còn đánh giá chất lượng cần bộ dữ liệu và nhiều lần chạy?
+1. Why can a change in the very first token make the rest of the answer diverge?
+2. Does a low temperature guarantee accurate and identical outputs across calls? Explain.
+3. Distinguish request reproducibility, environment reproducibility, exact output reproducibility, and behavioral reproducibility.
+4. Why is `seed` not a guarantee of strict reproducibility?
+5. For a Spring AI service returning JSON, what checks should be run before using that JSON in business logic?
+6. Why should unit tests use mock/fake models, whereas quality evaluation needs a dataset and multiple runs?
 
-Khi thiết kế ứng dụng Spring AI, hãy đặt tiêu chí thành công ở mức phù hợp với tác vụ: giữ request và môi trường có thể truy vết, đo chất lượng qua nhiều lần chạy, xác thực đầu ra và bảo vệ các quy tắc nghiệp vụ bằng kiểm tra xác định. Đó là cách làm việc thực tế với một hệ thống sinh nội dung có tính xác suất.
+When designing a Spring AI application, set success criteria appropriate to the task: keep requests and environments traceable, measure quality across multiple runs, validate outputs, and protect business rules with deterministic checks. That is the practical way to work with a probabilistic content-generation system.

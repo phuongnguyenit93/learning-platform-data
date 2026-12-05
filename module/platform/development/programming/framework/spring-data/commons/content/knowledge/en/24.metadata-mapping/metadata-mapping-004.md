@@ -1,46 +1,46 @@
-# IdentifierAccessor và cách đọc định danh
+# IdentifierAccessor and How to Read Identifiers
 
-Trong hạ tầng ánh xạ của Spring Data Commons, `IdentifierAccessor` cung cấp một cách đọc định danh từ một đối tượng miền mà không buộc code gọi phải biết tên field, tên getter hoặc chi tiết truy cập thuộc tính. Accessor được lấy từ metadata của entity và gắn với một đối tượng cụ thể.
+In Spring Data Commons' mapping infrastructure, `IdentifierAccessor` provides a way to read an identifier from a domain object without forcing calling code to know field names, getter names, or property access details. The accessor is obtained from entity metadata and bound to a specific object.
 
-Abstraction này hữu ích khi xây các thành phần dùng chung như xử lý sự kiện, bộ chuyển đổi hoặc tiện ích metadata. Thay vì luôn tìm một field tên `id`, thành phần dùng mapping metadata để hỏi: “Định danh của đối tượng này là gì?”.
+This abstraction is useful when building shared components such as event handlers, converters, or metadata utilities. Instead of always looking for a field named `id`, the component uses mapping metadata to ask: "What is this object's identifier?"
 
-Việc đọc định danh cần được phân biệt với sinh ID, kiểm tra bản ghi có tồn tại, xác định entity mới và chuyển đổi ID sang biểu diễn của store. Bài học làm rõ các ranh giới đó, dùng MongoDB làm ví dụ cho metadata triển khai cụ thể.
+Reading an identifier must be distinguished from ID generation, checking whether a record exists, determining whether an entity is new, and converting an ID into its store representation. This lesson clarifies those boundaries, using MongoDB as an example of concrete metadata implementation.
 
-## 1. Hợp đồng nhỏ của IdentifierAccessor
+## 1. The Minimal Contract of IdentifierAccessor
 
-Interface thuộc package:
+The interface belongs to the package:
 
 ```java
 import org.springframework.data.mapping.IdentifierAccessor;
 ```
 
-Hai phương thức cần nắm:
+Two methods to know:
 
-| Phương thức | Kiểu kết quả | Khi không có định danh |
+| Method | Result Type | When There Is No Identifier |
 | --- | --- | --- |
-| `getIdentifier()` | `Object`, có thể null | Trả null |
-| `getRequiredIdentifier()` | `Object` bắt buộc khác null | Ném `IllegalStateException` |
+| `getIdentifier()` | `Object`, nullable | Returns null |
+| `getRequiredIdentifier()` | Non-null required `Object` | Throws `IllegalStateException` |
 
-`IdentifierAccessor` không có tham số generic cho kiểu ID. Vì vậy, kết quả được khai báo là `Object`, dù giá trị thực tế có thể là `String`, `Long`, UUID hoặc một kiểu định danh khác.
+`IdentifierAccessor` has no generic parameter for the ID type. Therefore, the result is declared as `Object`, even though the actual value may be a `String`, `Long`, UUID, or another identifier type.
 
-Ví dụ với một accessor đã được lấy đúng cách:
+Example with a properly obtained accessor:
 
 ```java
 Object nullableId = accessor.getIdentifier();
 Object requiredId = accessor.getRequiredIdentifier();
 ```
 
-Không có ID là một trạng thái mà `getIdentifier()` cho phép biểu diễn. Biến thể required được dùng khi tại thời điểm đó ứng dụng yêu cầu đối tượng phải có định danh.
+Lacking an ID is a state that `getIdentifier()` allows representing. The required variant is used when, at that moment, the application requires the object to have an identifier.
 
-### “Required” chỉ yêu cầu có giá trị
+### "Required" Only Requires Having a Value
 
-`getRequiredIdentifier()` không phải một bộ validation nghiệp vụ. Nếu accessor trả một chuỗi rỗng hoặc một số 0 khác null, phương thức required không tự hiểu rằng giá trị đó không hợp lệ đối với mọi miền nghiệp vụ.
+`getRequiredIdentifier()` is not a business validator. If the accessor returns an empty string or a non-null zero, the required method does not assume that value is invalid for all business domains.
 
-Nó cũng không xác minh ID là duy nhất, thuộc đúng tenant hoặc trỏ tới một bản ghi đang tồn tại. Những yêu cầu đó phải được giải quyết ở lớp thích hợp của ứng dụng và store.
+It also does not verify that the ID is unique, belongs to the right tenant, or points to an existing record. Those requirements must be handled at the appropriate application and store layers.
 
-## 2. Lấy accessor từ PersistentEntity
+## 2. Obtaining an Accessor from PersistentEntity
 
-Cách dùng thông thường là để metadata cung cấp accessor:
+The usual approach is to let metadata provide the accessor:
 
 ```java
 import org.springframework.data.mapping.IdentifierAccessor;
@@ -50,38 +50,38 @@ IdentifierAccessor accessor = persistentEntity.getIdentifierAccessor(entity);
 Object id = accessor.getIdentifier();
 ```
 
-Trong đoạn mã, `persistentEntity` là metadata phù hợp với domain type và `entity` là đối tượng cụ thể của domain type đó.
+In this snippet, `persistentEntity` is metadata matching the domain type and `entity` is a specific object of that domain type.
 
-Luồng trách nhiệm có thể hình dung như sau:
+The flow of responsibilities can be visualized as:
 
 ```text
-MappingContext của module
+Module's MappingContext
           |
           v
-PersistentEntity cho domain type
+PersistentEntity for the domain type
           |
-          +--> Thuộc tính nào là ID?
-          +--> Dùng cơ chế truy cập nào?
-          +--> Có chiến lược accessor chuyên biệt không?
-          |
-          v
-IdentifierAccessor gắn với một entity
+          +--> Which property is the ID?
+          +--> Which access mechanism is used?
+          +--> Is there a specialized accessor strategy?
           |
           v
-Giá trị định danh hoặc trạng thái không có ID
+IdentifierAccessor bound to an entity
+          |
+          v
+Identifier value or missing-ID state
 ```
 
-Không nên khởi tạo một implementation nội bộ của accessor chỉ để bỏ qua metadata. Cách truy cập phù hợp có thể phụ thuộc field, property, mô hình bất biến hoặc các đặc điểm mà module đã xử lý.
+You should not instantiate an internal accessor implementation just to bypass metadata. The appropriate access method may depend on fields, properties, an immutable model, or other characteristics handled by the module.
 
-### Phân biệt metadata dùng chung và accessor gắn với object
+### Distinguish Shared Metadata from Object-Bound Accessors
 
-Một `PersistentEntity` mô tả một domain type và có thể được mapping context quản lý, tái sử dụng. Một accessor lại được tạo cho một đối tượng cụ thể.
+A `PersistentEntity` describes a domain type and can be managed and reused by the mapping context. An accessor, by contrast, is created for a specific object.
 
-Không lưu một accessor của đơn hàng A vào một field dùng chung rồi dùng nó để đọc ID của đơn hàng B. Lời gọi `getIdentifier()` không nhận entity mới; nó đọc định danh qua đối tượng mà accessor đang gắn với.
+Do not store an accessor for order A in a shared field and then use it to read the ID of order B. Calling `getIdentifier()` does not take a new entity; it reads the identifier from the object the accessor is bound to.
 
-## 3. Ví dụ MongoDB: thuộc tính ID không có tên là id
+## 3. MongoDB Example: ID Property Not Named id
 
-### 3.1. Mô hình minh họa
+### 3.1. Illustrative Model
 
 ```java
 package example.orders;
@@ -123,13 +123,13 @@ public class PurchaseOrder {
 }
 ```
 
-Thuộc tính định danh Java là `orderNumber`, được đánh dấu bằng annotation mà mapping MongoDB hỗ trợ. Không có field tên `id`.
+The Java identifier property is `orderNumber`, marked with the annotation supported by MongoDB mapping. There is no field named `id`.
 
-Ví dụ này thuộc module MongoDB. Không áp annotation `org.springframework.data.annotation.Id` cho JPA rồi mặc định nó thay thế `jakarta.persistence.Id`; mỗi module nhận diện mapping theo cơ chế của mình.
+This example belongs to the MongoDB module. Do not apply `org.springframework.data.annotation.Id` to JPA and assume it replaces `jakarta.persistence.Id`; each module recognizes mappings using its own mechanism.
 
-### 3.2. Lấy metadata và đọc ID
+### 3.2. Retrieving Metadata and Reading the ID
 
-Giả sử thành phần đã được ứng dụng cung cấp `MongoMappingContext mappingContext` từ cấu hình MongoDB:
+Suppose the component has been provided `MongoMappingContext mappingContext` from the application's MongoDB configuration:
 
 ```java
 import org.springframework.data.mapping.IdentifierAccessor;
@@ -141,7 +141,7 @@ MongoPersistentEntity<?> metadata =
 
 PurchaseOrder order = new PurchaseOrder(
     "ORD-2026-0042",
-    "Đơn hàng bàn phím"
+    "Keyboard order"
 );
 
 IdentifierAccessor accessor = metadata.getIdentifierAccessor(order);
@@ -150,9 +150,9 @@ Object id = accessor.getIdentifier();
 Object requiredId = accessor.getRequiredIdentifier();
 ```
 
-Ở đây cả `id` và `requiredId` đều chứa giá trị Java `"ORD-2026-0042"`. Metadata giúp code tìm đúng thuộc tính đã được ánh xạ làm định danh, không phải tự dò một field có tên cố định.
+Here both `id` and `requiredId` hold the Java value `"ORD-2026-0042"`. Metadata helps the code locate the exact property mapped as the identifier, rather than hunting for a field with a hardcoded name.
 
-Nếu cần biết tên thuộc tính Java để mô tả metadata, có thể kiểm tra:
+If you need to know the Java property name to describe the metadata, you can check:
 
 ```java
 if (metadata.hasIdProperty()) {
@@ -160,51 +160,51 @@ if (metadata.hasIdProperty()) {
 }
 ```
 
-Trong mô hình trên, tên đó là `orderNumber`. Việc kiểm tra có thuộc tính ID giúp tránh giả định mọi domain type đều khai báo một property định danh thông thường.
+In the model above, that name is `orderNumber`. Checking whether an ID property exists avoids assuming every domain type declares a standard identifier property.
 
-### 3.3. ID null trước khi lưu
+### 3.3. Null ID Before Saving
 
 ```java
-PurchaseOrder pending = new PurchaseOrder(null, "Đơn hàng mới");
+PurchaseOrder pending = new PurchaseOrder(null, "New order");
 IdentifierAccessor pendingAccessor = metadata.getIdentifierAccessor(pending);
 
 Object idBeforeSave = pendingAccessor.getIdentifier();
 ```
 
-`idBeforeSave` là null. Đọc ID không tự kích hoạt cơ chế sinh định danh, không thực hiện insert và không tự gọi repository.
+`idBeforeSave` is null. Reading the ID does not trigger an identifier generation mechanism, perform an insert, or invoke a repository.
 
-Nếu tiếp tục gọi `pendingAccessor.getRequiredIdentifier()`, phương thức báo lỗi vì yêu cầu có ID chưa được đáp ứng. Điều này khác với lỗi không tìm được metadata của `PurchaseOrder`.
+If you go on to call `pendingAccessor.getRequiredIdentifier()`, the method throws an error because the requirement to have an ID is not satisfied. This differs from failing to find metadata for `PurchaseOrder`.
 
-## 4. Không nhầm tên thuộc tính Java với tên lưu trữ
+## 4. Do Not Confuse Java Property Name with Storage Name
 
-Trong ví dụ MongoDB, thuộc tính Java `orderNumber` đóng vai trò định danh và được hạ tầng mapping ánh xạ tới trường định danh của document.
+In the MongoDB example, the Java property `orderNumber` serves as the identifier and is mapped by the mapping infrastructure to the document's identifier field.
 
-Cần giữ rõ các lớp thông tin:
+Keep these layers of information clear:
 
-| Thông tin | Ví dụ | Nơi chịu trách nhiệm |
+| Information | Example | Responsible Layer |
 | --- | --- | --- |
-| Tên thuộc tính Java | `orderNumber` | Domain model và mapping metadata |
-| Giá trị Java đọc từ object | `"ORD-2026-0042"` | IdentifierAccessor |
-| Tên trường định danh trong MongoDB | `_id` | Quy tắc mapping của MongoDB |
-| Biểu diễn vật lý của giá trị | String, ObjectId hoặc dạng phù hợp với mapping | Converter và store |
+| Java property name | `orderNumber` | Domain model and mapping metadata |
+| Java value read from object | `"ORD-2026-0042"` | IdentifierAccessor |
+| Identifier field name in MongoDB | `_id` | MongoDB mapping rules |
+| Physical representation of value | String, ObjectId, or mapping-appropriate form | Converter and store |
 
-`IdentifierAccessor` đọc giá trị trong mô hình Java. Nó không mặc định trả về giá trị đã được converter chuyển sang dạng BSON hoặc kiểu vật lý của một database khác.
+`IdentifierAccessor` reads the value in the Java model. It does not by default return a value converted by a converter into BSON or the physical type of another database.
 
-Chẳng hạn, với một mapping cho phép chuyển ID Java dạng String sang một biểu diễn khác khi ghi, việc đọc qua accessor vẫn phải được hiểu ở tầng object. Không tự ép kết quả sang kiểu lưu trữ vật lý chỉ vì biết store đang dùng kiểu đó ở phía dưới.
+For instance, with a mapping that converts a String Java ID into another representation when writing, reading via the accessor must still be interpreted at the object layer. Do not cast the result directly to the physical storage type just because you know the store uses that type underneath.
 
-Tương tự, không đưa tên `_id` vào code reflection để tìm field trong `PurchaseOrder`. Tên lưu trữ và tên thuộc tính không phải một khái niệm.
+Similarly, do not pass `_id` into reflection code to search for a field in `PurchaseOrder`. Storage name and property name are not the same concept.
 
-## 5. Chọn nullable hay required theo đúng thời điểm
+## 5. Choosing Nullable vs. Required at the Right Time
 
-### 5.1. Đọc nullable khi chưa có ID là trạng thái hợp lệ
+### 5.1. Nullable Read When Lacking an ID Is a Valid State
 
-Những tình huống phù hợp gồm:
+Suitable situations include:
 
-- Đối tượng mới chưa đi qua cơ chế sinh ID.
-- Thành phần chẩn đoán cần mô tả có hay chưa có định danh.
-- Logic chuẩn bị dữ liệu cần giữ nguyên sự khác biệt giữa thiếu ID và có ID.
+- A new object that has not yet gone through an ID generation mechanism.
+- A diagnostic component needing to report whether an identifier is present or absent.
+- Data preparation logic needing to preserve the distinction between missing an ID and having an ID.
 
-Có thể chuyển giá trị nullable thành Optional tại ranh giới tiện ích:
+You can convert the nullable value to an Optional at a utility boundary:
 
 ```java
 import java.util.Optional;
@@ -212,43 +212,43 @@ import java.util.Optional;
 Optional<Object> id = Optional.ofNullable(accessor.getIdentifier());
 ```
 
-Optional rỗng ở đây có nghĩa accessor không cung cấp ID khác null. Nó không có nghĩa đối tượng không tồn tại trong bộ nhớ hoặc chắc chắn không có bản ghi tương ứng trong database.
+An empty Optional here means the accessor did not provide a non-null ID. It does not mean the object does not exist in memory or that no corresponding record exists in the database.
 
-### 5.2. Đọc required khi hợp đồng đã yêu cầu ID
+### 5.2. Required Read When the Contract Already Expects an ID
 
-Ví dụ, sau một bước lưu thành công theo hợp đồng của store, thành phần tiếp theo có thể cần ID để tạo thông tin tham chiếu. Khi đó, yêu cầu bắt buộc được diễn đạt rõ hơn bằng:
+For example, after a successful save step under the store's contract, the next component may need the ID to build reference information. In that case, the mandatory requirement is expressed more clearly with:
 
 ```java
 Object id = accessor.getRequiredIdentifier();
 ```
 
-Nếu ID vẫn thiếu, lỗi làm lộ một giả định chưa được đáp ứng thay vì tạo một chuỗi giả như `"null"`.
+If the ID is still missing, the error exposes an unmet assumption instead of producing a fake string like `"null"`.
 
-Không dùng:
+Do not use:
 
 ```java
 String id = String.valueOf(accessor.getIdentifier());
 ```
 
-để xử lý mọi kiểu ID và mọi trường hợp vắng mặt. Với giá trị null, `String.valueOf(...)` tạo chuỗi `"null"`, làm mất thông tin rằng chưa có định danh. Với ID phức hợp, chuỗi `toString()` cũng chưa chắc là định dạng dùng để tra cứu hoặc truyền qua API.
+to handle all ID types and absence cases. For a null value, `String.valueOf(...)` produces the string `"null"`, losing the fact that no identifier exists yet. For composite IDs, `toString()` is also not guaranteed to be the format used for lookups or API transport.
 
-## 6. Quản lý kiểu dữ liệu khi kết quả là Object
+## 6. Managing Data Types When the Result Is Object
 
-Ép kiểu chỉ an toàn khi đã biết mapping và kiểu ID:
+Casting is safe only when the mapping and ID type are already known:
 
 ```java
 Object rawId = accessor.getRequiredIdentifier();
 
 if (!(rawId instanceof String)) {
-    throw new IllegalStateException("Mong đợi định danh Java kiểu String");
+    throw new IllegalStateException("Expected Java identifier of type String");
 }
 
 String orderNumber = (String) rawId;
 ```
 
-Không ép sang `Long` chỉ vì các entity khác trong hệ thống dùng ID số. Domain type khác nhau có thể có ID khác nhau.
+Do not cast to `Long` just because other entities in the system use numeric IDs. Different domain types can have different IDs.
 
-Một tiện ích dùng chung có thể nhận kiểu mong đợi và kiểm tra tường minh:
+A shared utility can accept the expected type and verify explicitly:
 
 ```java
 import java.util.Objects;
@@ -266,13 +266,13 @@ public final class IdentifierReaders {
             Object entity,
             Class<ID> expectedIdType) {
 
-        Objects.requireNonNull(metadata, "metadata không được null");
-        Objects.requireNonNull(entity, "entity không được null");
-        Objects.requireNonNull(expectedIdType, "Thiếu kiểu ID mong đợi");
+        Objects.requireNonNull(metadata, "metadata must not be null");
+        Objects.requireNonNull(entity, "entity must not be null");
+        Objects.requireNonNull(expectedIdType, "Missing expected ID type");
 
         if (expectedIdType.isPrimitive()) {
             throw new IllegalArgumentException(
-                "Dùng kiểu wrapper khi kiểm tra kiểu của giá trị ID"
+                "Use a wrapper type when checking the type of the ID value"
             );
         }
 
@@ -284,7 +284,7 @@ public final class IdentifierReaders {
 
         if (!expectedIdType.isInstance(rawId)) {
             throw new IllegalStateException(
-                "Kiểu ID thực tế không khớp với kiểu Java mong đợi"
+                "Actual ID type does not match expected Java type"
             );
         }
 
@@ -293,7 +293,7 @@ public final class IdentifierReaders {
 }
 ```
 
-Sử dụng với metadata MongoDB ở ví dụ:
+Using it with the MongoDB metadata in the example:
 
 ```java
 Optional<String> orderNumber = IdentifierReaders.read(
@@ -303,44 +303,44 @@ Optional<String> orderNumber = IdentifierReaders.read(
 );
 ```
 
-Tiện ích phân biệt hai trạng thái: thiếu giá trị ID trả Optional rỗng; có ID nhưng sai kiểu là lỗi. Không nuốt lỗi kiểu dữ liệu rồi trả Optional rỗng, vì như vậy cấu hình sai bị biến thành trạng thái vắng mặt bình thường.
+The utility distinguishes two states: missing ID value returns an empty Optional; having an ID of the wrong type is an error. Do not swallow type errors and return an empty Optional, as that turns a misconfiguration into a normal absent state.
 
-`Long.class` phù hợp khi kiểm tra một giá trị được trả về dưới dạng object; `long.class` không biểu diễn một wrapper instance cho `Class.isInstance(...)`. Đó là lý do helper từ chối kiểu primitive làm kiểu mong đợi.
+`Long.class` is appropriate when checking a value returned as an object; `long.class` does not represent a wrapper instance for `Class.isInstance(...)`. That is why the helper rejects primitive types as the expected type.
 
-Helper này chỉ đọc và kiểm tra kiểu. Nó không chuyển String sang UUID, không parse ID số và không thay converter của store.
+This helper only reads and checks types. It does not convert a String to a UUID, parse numeric IDs, or replace the store's converters.
 
-## 7. Trường hợp có ID property, Persistable hoặc không có ID
+## 7. Cases: With ID Property, Persistable, or Without ID
 
-Metadata phổ biến trong Commons, như `BasicPersistentEntity`, có thể cung cấp accessor theo đặc điểm của domain type. Không phải mọi trường hợp đều đơn giản là đọc một field có annotation.
+Common metadata in Commons, such as `BasicPersistentEntity`, can provide accessors based on the domain type's characteristics. Not every case is simply reading an annotated field.
 
-### 7.1. Domain type có thuộc tính định danh được ánh xạ
+### 7.1. Domain Type with a Mapped Identifier Property
 
-Accessor có thể dùng cơ chế truy cập property của mapping infrastructure để đọc đúng giá trị. Thuộc tính có thể được truy cập qua field hoặc property theo metadata và khả năng của module.
+The accessor can use the mapping infrastructure's property access mechanism to read the right value. The property may be accessed via field or property according to metadata and module capabilities.
 
-Lợi ích là thành phần gọi không phải tự giải quyết mọi khác biệt giữa field private, getter hay cơ chế truy cập được tối ưu. Tuy vậy, mapping sai vẫn có thể gây lỗi; accessor không tự sửa một domain model không tương thích với store.
+The benefit is that the caller does not have to handle every difference between private fields, getters, or optimized access mechanisms on its own. Still, incorrect mapping can cause errors; an accessor does not automatically fix a domain model that is incompatible with the store.
 
-### 7.2. Domain type triển khai Persistable
+### 7.2. Domain Type Implementing Persistable
 
-Commons có interface `Persistable<ID>` với `getId()` và `isNew()`. Trong metadata hỗ trợ chiến lược này, accessor có thể lấy định danh bằng hợp đồng `getId()` của đối tượng.
+Commons has the `Persistable<ID>` interface with `getId()` and `isNew()`. In metadata supporting this strategy, the accessor can obtain the identifier via the object's `getId()` contract.
 
-Do đó, chỉ tìm một field ID bằng reflection có thể bỏ qua cách đọc mà metadata đã lựa chọn. Cũng không nên kết luận mọi kiểu không có ID property thông thường đều không thể có định danh qua một cơ chế accessor được hỗ trợ.
+Therefore, merely looking for an ID field via reflection can miss the reading mechanism selected by metadata. Nor should you conclude that any type lacking a conventional ID property cannot have an identifier via a supported accessor mechanism.
 
-`Persistable.getId()` và `Persistable.isNew()` là hai thông tin khác nhau. Một entity có ID được ứng dụng gán trước vẫn có thể chủ động được coi là mới theo chiến lược vòng đời của nó.
+`Persistable.getId()` and `Persistable.isNew()` are two different pieces of information. An entity with an application-preassigned ID can still intentionally be treated as new according to its lifecycle strategy.
 
-### 7.3. Không có định danh mà accessor có thể cung cấp
+### 7.3. No Identifier That the Accessor Can Provide
 
-Với một đối tượng thông thường không có mapping ID và không có cơ chế định danh thay thế mà metadata hỗ trợ, accessor có thể biểu diễn trạng thái không có ID. `getIdentifier()` trả null; biến thể required báo lỗi.
+For a plain object with no ID mapping and no alternative identifier mechanism supported by metadata, the accessor can represent the missing-ID state. `getIdentifier()` returns null; the required variant throws an error.
 
-Không nhầm điều này với việc store hoàn toàn không có định danh vật lý. Chẳng hạn, một document có thể có trường định danh ở phía lưu trữ nhưng domain type không ánh xạ giá trị đó trở lại một thuộc tính. Đọc định danh từ object và kiểm tra cấu trúc document là hai công việc khác nhau.
+Do not confuse this with the store having no physical identifier at all. For instance, a document might have an identifier field on the storage side while the domain type does not map that value back to a property. Reading an identifier from an object and inspecting document structure are two separate tasks.
 
-## 8. Accessor không phải snapshot và không chuyển sang instance mới
+## 8. Accessor Is Neither a Snapshot Nor Transferable to a New Instance
 
-Accessor gắn với object được truyền vào lúc lấy nó. Không coi việc tạo accessor là thao tác sao chép sâu trạng thái entity.
+An accessor is bound to the object passed when obtaining it. Do not treat creating an accessor as a deep copy of entity state.
 
-Với đối tượng mutable và cơ chế truy cập property thông thường:
+With a mutable object and standard property access:
 
 ```java
-PurchaseOrder order = new PurchaseOrder("ORD-A", "Đơn mẫu");
+PurchaseOrder order = new PurchaseOrder("ORD-A", "Sample order");
 IdentifierAccessor accessor = metadata.getIdentifierAccessor(order);
 
 Object firstRead = accessor.getIdentifier();
@@ -350,15 +350,15 @@ order.setOrderNumber("ORD-B");
 Object laterRead = accessor.getIdentifier();
 ```
 
-Ví dụ thể hiện vì sao không nên xem accessor như một snapshot ID bất biến. Việc cố ý thay ID của entity đã lưu còn có ý nghĩa persistence riêng và không phải thao tác được khuyến khích trong luồng nghiệp vụ.
+This example shows why an accessor should not be treated as an immutable ID snapshot. Deliberately changing the ID of an already-saved entity also carries distinct persistence implications and is not a recommended operation in business flows.
 
-Nếu cần giữ giá trị ở một thời điểm để so sánh, hãy giữ giá trị đã đọc theo hợp đồng của kiểu ID, thay vì giữ accessor rồi giả định lần đọc sau chắc chắn phản ánh trạng thái cũ.
+If you need to retain a value at a point in time for comparison, retain the read value according to the ID type's contract, rather than holding the accessor and assuming subsequent reads will reflect the old state.
 
-### Đối tượng bất biến hoặc kết quả save là instance khác
+### Immutable Objects or Save Returning a Different Instance
 
-Một số luồng lưu hoặc cập nhật trả về instance khác với đầu vào. Accessor của instance cũ không tự chuyển sang instance mới.
+Some save or update flows return a different instance from the input. The old instance's accessor does not automatically switch to the new instance.
 
-Ví dụ repository MongoDB có thể khai báo:
+For example, a MongoDB repository might declare:
 
 ```java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -368,7 +368,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Sau thao tác lưu, đọc trên kết quả trả về:
+After saving, read from the returned result:
 
 ```java
 PurchaseOrder saved = repository.save(pending);
@@ -378,105 +378,105 @@ Object savedId = metadata
     .getRequiredIdentifier();
 ```
 
-`repository` là `PurchaseOrderRepository` được ứng dụng cung cấp. Đoạn mã giả định cơ chế lưu thành công đã tạo hoặc giữ một ID phù hợp với mapping. Việc sử dụng `saved` tuân theo hợp đồng repository thay vì dựa vào giả định rằng instance đầu vào luôn được cập nhật tại chỗ.
+`repository` is the `PurchaseOrderRepository` provided by the application. This snippet assumes a successful save created or preserved a mapping-compliant ID. Using `saved` adheres to the repository contract rather than relying on the assumption that the input instance is always mutated in place.
 
-Accessor chỉ có chức năng đọc ID. Khi cần ghi thuộc tính trong hạ tầng mapping, đó là trách nhiệm khác, có thể liên quan `PersistentPropertyAccessor` và cơ chế cập nhật object của module. Không tìm một setter ID trên `IdentifierAccessor` vì interface này không định nghĩa thao tác đó.
+The accessor only has the responsibility of reading the ID. When a property needs to be written in the mapping infrastructure, that is a separate responsibility, potentially involving `PersistentPropertyAccessor` and the module's object-update mechanism. Do not look for an ID setter on `IdentifierAccessor`, as that interface does not define one.
 
-## 9. Không dùng IdentifierAccessor để suy ra isNew
+## 9. Do Not Use IdentifierAccessor to Infer isNew
 
-Một cách suy luận quá đơn giản là:
+An overly simplistic inference is:
 
 ```java
 boolean isNew = accessor.getIdentifier() == null;
 ```
 
-Dòng này chỉ thể hiện một quy tắc do người viết tự đặt. Nó không bảo đảm giống chiến lược mới của repository đang dùng.
+This line only expresses a rule invented by the author. It is not guaranteed to match the newness strategy of the repository in use.
 
-Trạng thái mới có thể được xác định từ:
+New state can be determined from:
 
-- ID theo quy tắc của module.
-- Thuộc tính version với cách xử lý primitive hoặc wrapper tương ứng.
+- ID according to module rules.
+- Version property with corresponding primitive or wrapper handling.
 - `Persistable.isNew()`.
-- Một chiến lược metadata tùy chỉnh được hạ tầng sử dụng.
+- A custom metadata strategy used by the infrastructure.
 
-Vì vậy, nếu cần đúng quyết định mà repository dùng, phải sử dụng abstraction trạng thái mới phù hợp như `EntityInformation.isNew(...)` hoặc cơ chế mapping tương ứng của module, thay vì tự suy từ một lần đọc ID.
+Therefore, if you need the exact decision used by the repository, use the appropriate new-state abstraction such as `EntityInformation.isNew(...)` or the module's corresponding mapping mechanism, instead of inferring it from a single ID read.
 
-Cũng không có chiều suy ngược rằng ID khác null thì bản ghi chắc chắn tồn tại. Một assigned ID có thể đã được đặt trước lần ghi đầu tiên; một đối tượng khác có thể mang ID của bản ghi đã bị xóa.
+There is also no reverse implication that a non-null ID guarantees the record exists. An assigned ID may have been set before the first write; another object may carry the ID of a deleted record.
 
-`IdentifierAccessor` không cung cấp hợp đồng kiểm tra tồn tại trong database. Nếu một trường hợp sử dụng cần tra cứu tồn tại, đó là một thao tác truy cập store riêng và vẫn phải xét khả năng dữ liệu thay đổi giữa các lần đọc, ghi.
+`IdentifierAccessor` does not provide a contract to check existence in the database. If a use case requires an existence check, that is a separate store-access operation and still must account for data changing between reads and writes.
 
-## 10. Phân biệt với EntityInformation và PersistentPropertyAccessor
+## 10. Distinguishing from EntityInformation and PersistentPropertyAccessor
 
-| Abstraction | Phạm vi chính | Điều không nên suy ra |
+| Abstraction | Primary Scope | What Not to Infer |
 | --- | --- | --- |
-| `IdentifierAccessor` | Đọc ID từ một object đã gắn với accessor | Không tự quyết định entity mới hoặc sinh ID |
-| `EntityInformation<T, ID>` | Thông tin kiểu miền, kiểu ID, cách lấy ID và trạng thái mới | Không phải bản thân object entity |
-| `PersistentEntity` | Metadata mapping của một domain type và cách lấy accessor | Không bảo đảm mọi object được truyền vào đều tương thích |
-| `PersistentPropertyAccessor` | Truy cập các thuộc tính theo mapping, gồm các khả năng khác với chỉ đọc ID | Không tự cấp quyền sửa dữ liệu |
-| Converter của store | Chuyển đổi giữa biểu diễn Java và biểu diễn lưu trữ | Không đồng nhất với việc đọc nguyên giá trị ID từ object |
+| `IdentifierAccessor` | Reads ID from an object bound to the accessor | Does not decide new-entity state or generate IDs |
+| `EntityInformation<T, ID>` | Domain type info, ID type, ID extraction, and new state | Not the entity object itself |
+| `PersistentEntity` | Mapping metadata of a domain type and how to obtain accessors | Does not guarantee every passed object is compatible |
+| `PersistentPropertyAccessor` | Accesses properties per mapping, including capabilities beyond ID reading | Does not grant data modification permissions |
+| Store converter | Converts between Java representation and storage representation | Not equivalent to reading the raw ID value from an object |
 
-Các phương thức required cũng không nên bị gộp thành một API duy nhất. `IdentifierAccessor.getRequiredIdentifier()` và `EntityInformation.getRequiredId(entity)` có tên, kiểu khai báo và hợp đồng lỗi riêng. Khi viết tầng tích hợp, xử lý đúng abstraction đang dùng thay vì bắt lỗi theo tên gần giống nhau.
+Required methods should also not be conflated into a single API. `IdentifierAccessor.getRequiredIdentifier()` and `EntityInformation.getRequiredId(entity)` have different names, declared types, and error contracts. When writing an integration layer, handle the exact abstraction in use instead of catching errors based on similar-sounding names.
 
-Trong một ứng dụng JPA, metadata chuyên biệt của JPA có thể là điểm truy cập phù hợp hơn cho một số nhu cầu. Không giả định mọi JPA entity đều được quản lý bằng `MongoMappingContext` hoặc có cùng cơ chế lấy metadata như ví dụ document trong bài.
+In a JPA application, JPA-specific metadata may be a more suitable entry point for some needs. Do not assume every JPA entity is managed by `MongoMappingContext` or uses the same metadata-retrieval mechanism as the document example in this lesson.
 
-## 11. Chọn domain type và xử lý proxy đúng cách
+## 11. Selecting the Domain Type and Handling Proxies Properly
 
-Lấy metadata bằng runtime class của object có thể gây nhầm khi object là proxy hoặc một lớp do framework tạo ra. Tên runtime class chưa chắc chính là domain type mà mapping context được cấu hình quản lý.
+Obtaining metadata using an object's runtime class can cause errors when the object is a proxy or a framework-generated class. The runtime class name is not necessarily the domain type that the mapping context is configured to manage.
 
-Nếu thành phần đã biết repository hoặc domain type, nên dùng thông tin đó để tìm metadata phù hợp:
+If the component already knows the repository or domain type, use that information to find the appropriate metadata:
 
 ```java
 MongoPersistentEntity<?> metadata =
     mappingContext.getRequiredPersistentEntity(PurchaseOrder.class);
 ```
 
-Đây không phải yêu cầu luôn hardcode lớp trong mọi thành phần dùng chung. Một tiện ích tổng quát có thể nhận domain type hoặc metadata từ nơi đã biết ngữ cảnh, thay vì tự suy bằng `object.getClass()` trong mọi trường hợp.
+This is not a requirement to always hardcode the class in every shared component. A generic utility can accept the domain type or metadata from a caller that already knows the context, rather than always inferring via `object.getClass()`.
 
-Nếu truyền object sai loại vào metadata, hãy coi đó là lỗi hợp đồng. Không bắt lỗi rồi trả null như thể entity chỉ chưa có ID.
+If an incompatible object is passed to metadata, treat it as a contract error. Do not catch the error and return null as if the entity merely lacked an ID.
 
-Cần phân biệt tối thiểu các tình huống:
+At minimum, distinguish these situations:
 
-| Tình huống | Cách diễn giải |
+| Situation | Interpretation |
 | --- | --- |
-| Không lấy được metadata cho domain type cần xử lý | Vấn đề tra cứu hoặc cấu hình mapping |
-| Metadata và object không tương thích | Lỗi chọn kiểu hoặc truyền đối tượng |
-| Có accessor nhưng ID chưa được gán | Trạng thái giá trị vắng mặt có thể hợp lệ |
-| Có ID nhưng kiểu khác dự kiến | Sai giả định kiểu hoặc mapping cần được đối chiếu |
-| Đọc required trong lúc ID còn thiếu | Yêu cầu bắt buộc có ID chưa được đáp ứng |
+| Unable to obtain metadata for target domain type | Lookup issue or mapping configuration issue |
+| Metadata and object are incompatible | Type selection or object passing error |
+| Accessor exists but ID is unassigned | Missing-value state may be valid |
+| ID exists but type differs from expected | Wrong type assumption or mapping needs verification |
+| Required read while ID is still missing | Mandatory ID requirement is not satisfied |
 
-Việc tách những tình huống này giúp lỗi cấu hình không bị che thành một Optional rỗng thông thường.
+Separating these situations prevents configuration errors from being masked as a normal empty Optional.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Không đọc được ID khi field tên khác id | Tự tìm field bằng tên cố định | Dùng metadata và IdentifierAccessor |
-| Ép kiểu gây ClassCastException | Giả định mọi entity dùng cùng kiểu ID | Kiểm tra kiểu Java mong đợi trước khi cast |
-| ID bị biến thành chuỗi `"null"` | Dùng String.valueOf để xử lý vắng mặt | Giữ null, Optional hoặc yêu cầu required theo hợp đồng |
-| ID vẫn thiếu sau khi tạo accessor | Tưởng accessor tự sinh định danh | Xác định đúng thời điểm và cơ chế gán ID của store |
-| Đọc ID cũ sau một thao tác trả instance mới | Giữ accessor của object đầu vào | Lấy accessor cho kết quả mà thao tác trả về |
-| Một request đọc ID của request khác | Chia sẻ accessor gắn với object qua trạng thái dùng chung | Tạo accessor theo object của lần xử lý |
-| ID Java bị ép sang kiểu BSON hoặc SQL | Nhầm đọc giá trị với chuyển đổi lưu trữ | Để converter thực hiện nhiệm vụ ánh xạ |
-| Entity bị phân loại mới sai | Tự coi ID null là toàn bộ chiến lược isNew | Dùng cơ chế xác định mới của module |
-| Metadata lookup thất bại với proxy | Suy domain type từ runtime class không phù hợp | Dùng domain type hoặc metadata từ ngữ cảnh quản lý |
-| Lỗi mapping bị báo thành không có ID | Bắt mọi exception rồi trả null | Tách lỗi cấu hình, lỗi kiểu và giá trị chưa có |
+| Cannot read ID when field is not named id | Searching for a field by hardcoded name | Use metadata and IdentifierAccessor |
+| Cast causes ClassCastException | Assuming all entities use the same ID type | Check expected Java type before casting |
+| ID turns into string `"null"` | Using String.valueOf to handle absence | Preserve null, Optional, or required contract |
+| ID still missing after creating accessor | Assuming accessor auto-generates identifiers | Identify the store's proper ID assignment timing and mechanism |
+| Reading old ID after operation returning new instance | Keeping the input object's accessor | Obtain an accessor for the returned result |
+| One request reads another request's ID | Sharing an object-bound accessor via shared state | Create accessor per object for the current operation |
+| Java ID cast to BSON or SQL type | Confusing value reading with storage conversion | Let the converter perform mapping |
+| Entity misclassified as new | Treating null ID as the entire isNew strategy | Use the module's new-state determination mechanism |
+| Metadata lookup fails with proxy | Inferring domain type from inappropriate runtime class | Use domain type or metadata from the managing context |
+| Mapping error reported as missing ID | Catching all exceptions and returning null | Separate configuration errors, type errors, and absent values |
 
-Đọc ID cũng không xác nhận quyền truy cập hoặc quyền ghi. Một entity có định danh hợp lệ vẫn có thể thuộc phạm vi người gọi không được sửa; kiểm tra đó cần nằm trong luồng nghiệp vụ phù hợp.
+Reading an ID also does not verify read or write permissions. An entity with a valid identifier may still fall outside what the caller is authorized to modify; such checks belong in the appropriate business flow.
 
-## 13. Tự thực hành đối chiếu cách đọc định danh
+## 13. Self-Practice to Compare Identifier Reading
 
-Dùng một module đã cấu hình mapping phù hợp và lần lượt quan sát:
+Use a module with properly configured mapping and observe each case in turn:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 | --- | --- |
-| Thuộc tính ID tên `orderNumber` | Accessor lấy đúng giá trị dù không có field tên id |
-| Đối tượng có ID null | getIdentifier trả null, không tự sinh ID |
-| Cùng object được đọc bằng biến thể required | Trạng thái thiếu ID được báo rõ bằng lỗi hợp đồng |
-| ID có giá trị nhưng không đúng kiểu helper mong đợi | Không bị biến thành Optional rỗng |
-| Tên thuộc tính Java khác tên trường lưu trữ | Giá trị đọc ở tầng Java không bị nhầm với tên hoặc kiểu vật lý |
-| Entity dùng assigned ID trước khi lưu | Có ID chưa chứng minh tồn tại trong store |
-| Object được thay bằng kết quả save | Accessor mới gắn với đúng instance cần đọc |
-| Metadata nhận object khác domain type | Lỗi kiểu được tách khỏi trường hợp chưa có ID |
-| Domain type triển khai Persistable | Hiểu cơ chế đọc getId mà metadata hỗ trợ và sự độc lập với isNew |
+| ID property named `orderNumber` | Accessor retrieves the right value despite having no field named id |
+| Object with null ID | getIdentifier returns null; does not auto-generate ID |
+| Same object read via required variant | Missing-ID state is clearly reported via contract error |
+| ID has a value but not the type helper expects | Not turned into an empty Optional |
+| Java property name differs from storage field name | Value read at Java layer is not confused with physical name or type |
+| Entity uses assigned ID before saving | Having an ID does not prove existence in the store |
+| Object replaced by save result | New accessor binds to the actual instance to read |
+| Metadata receives object of another domain type | Type error is separated from missing-ID case |
+| Domain type implements Persistable | Understand metadata-supported getId reading and independence from isNew |
 
-`IdentifierAccessor` giữ việc đọc định danh nhỏ và rõ: nhận accessor phù hợp từ metadata, đọc giá trị trên đúng object, rồi xử lý trạng thái có hoặc chưa có ID theo hợp đồng của bước hiện tại. Những quyết định về sinh ID, chuyển đổi lưu trữ, trạng thái mới và quyền thao tác dữ liệu cần được giao cho đúng thành phần của Spring Data và ứng dụng.
+`IdentifierAccessor` keeps identifier reading small and clear: obtain the appropriate accessor from metadata, read the value on the right object, and handle present or absent ID states according to the current step's contract. Decisions about ID generation, storage conversion, newness state, and data-operation permissions belong to the appropriate components of Spring Data and the application.

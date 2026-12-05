@@ -1,24 +1,24 @@
-# Khai báo bằng @RepositoryDefinition
+# Declaring with @RepositoryDefinition
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Data, một interface thường được nhận diện là repository thông qua việc kế thừa `Repository<T, ID>` hoặc một interface dẫn xuất. Spring Data Commons còn cung cấp một cách khai báo khác: đặt annotation `@RepositoryDefinition` lên interface và chỉ rõ kiểu domain cùng kiểu định danh.
+In Spring Data, an interface is usually recognized as a repository by extending `Repository<T, ID>` or a derived interface. Spring Data Commons also provides another way to declare it: placing the `@RepositoryDefinition` annotation on the interface and explicitly specifying the domain type and identifier type.
 
-Cách khai báo này phù hợp khi bạn muốn mô tả repository mà không đưa một interface Spring Data vào hệ kế thừa của chính interface đó. Bạn vẫn có thể chọn các method CRUD, khai báo derived queries và sử dụng những khả năng mà module lưu trữ hỗ trợ.
+This declaration style is suitable when you want to describe a repository without introducing a Spring Data interface into that interface's own inheritance hierarchy. You can still selectively declare CRUD methods, declare derived queries, and use the capabilities supported by the storage module.
 
-Bài học thuộc chương **Giao diện repository** của module SPRING_DATA_COMMONS. Sau bài học, bạn có thể:
+This lesson belongs to the **Repository Interfaces** chapter of the SPRING_DATA_COMMONS module. After this lesson, you will be able to:
 
-- Khai báo đúng `domainClass` và `idClass`.
-- Thiết kế một repository chỉ công khai những thao tác cần thiết.
-- Phân biệt metadata repository với mapping và cơ chế thực thi truy vấn.
-- Giải thích khác biệt giữa `@RepositoryDefinition`, `@Repository` và việc kế thừa `Repository`.
-- Nhận diện các lỗi thường gặp khi kết hợp annotation với scanning, method tùy biến và nhiều module lưu trữ.
+- Declare `domainClass` and `idClass` accurately.
+- Design a repository that exposes only the operations needed.
+- Distinguish repository metadata from mapping and query execution mechanisms.
+- Explain the differences between `@RepositoryDefinition`, `@Repository`, and extending `Repository`.
+- Identify common pitfalls when combining the annotation with scanning, custom methods, and multiple storage modules.
 
-## 1. Hai cách cung cấp metadata cho repository
+## 1. Two Ways to Supply Repository Metadata
 
-### 1.1. Cách dựa vào hệ kế thừa
+### 1.1. The Inheritance-Based Approach
 
-Một interface có thể kế thừa marker interface của Spring Data:
+An interface can extend Spring Data's marker interface:
 
 ~~~java
 import org.springframework.data.repository.Repository;
@@ -28,13 +28,13 @@ public interface ProductLookupRepository
 }
 ~~~
 
-Hai tham số kiểu cho hạ tầng biết repository quản lý `Product` với ID kiểu `Long`.
+The two type parameters tell the infrastructure that the repository manages `Product` with an ID of type `Long`.
 
-Bản thân `Repository` không tự khai báo toàn bộ method CRUD. Nếu muốn những method đó xuất hiện trong API, bạn cần khai báo chúng hoặc kế thừa một interface cung cấp chúng, chẳng hạn `CrudRepository`.
+`Repository` itself does not declare all CRUD methods. If you want those methods to appear in the API, you need to declare them or extend an interface that provides them, such as `CrudRepository`.
 
-### 1.2. Cách dựa vào RepositoryDefinition
+### 1.2. The RepositoryDefinition-Based Approach
 
-Thay vì kế thừa `Repository`, bạn có thể khai báo:
+Instead of extending `Repository`, you can declare:
 
 ~~~java
 import org.springframework.data.repository.RepositoryDefinition;
@@ -47,22 +47,22 @@ public interface ProductLookupRepository {
 }
 ~~~
 
-Annotation cung cấp metadata cần thiết về domain và ID. Interface ở đây không có mệnh đề `extends Repository<...>`.
+The annotation provides the necessary metadata about the domain and ID. Here, the interface has no `extends Repository<...>` clause.
 
-Hai đoạn trên là hai phương án thay thế cho cùng một interface, không phải hai file có cùng tên cần đặt cạnh nhau trong dự án.
+The two snippets above are alternative approaches for the same interface, not two files with the same name to be placed side by side in a project.
 
-**Điểm cốt lõi:** `@RepositoryDefinition` thay thế cách xác định metadata domain/ID qua marker interface. Annotation không tự thêm những method mà bạn chưa khai báo và không tự cung cấp một engine truy cập dữ liệu.
+**Core point:** `@RepositoryDefinition` replaces specifying domain/ID metadata via the marker interface. The annotation does not automatically add methods you have not declared and does not by itself supply a data access engine.
 
-## 2. Ý nghĩa của domainClass và idClass
+## 2. Meaning of domainClass and idClass
 
-| Thuộc tính | Giá trị trong ví dụ | Ý nghĩa |
+| Attribute | Value in example | Meaning |
 | --- | --- | --- |
-| `domainClass` | `Product.class` | Kiểu domain mà repository quản lý. |
-| `idClass` | `Long.class` | Kiểu định danh của domain đó. |
+| `domainClass` | `Product.class` | The domain type managed by the repository. |
+| `idClass` | `Long.class` | The identifier type of that domain. |
 
-Hai thuộc tính cần được khai báo rõ ràng. Chúng mô tả kiểu Java, không phải tên bảng, tên collection hay tên bean.
+Both attributes must be explicitly specified. They describe Java types, not table names, collection names, or bean names.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RepositoryDefinition(
@@ -74,27 +74,27 @@ public interface ProductLookupRepository {
 }
 ~~~
 
-Để khai báo nhất quán, cần đối chiếu cả ba phần:
+To keep the declaration consistent, check all three parts:
 
-1. Domain được chỉ định là `Product`.
-2. Mapping của `Product` xác định ID kiểu `Long`.
-3. Method tìm theo ID nhận tham số `Long` và trả dữ liệu phù hợp với `Product`.
+1. The specified domain is `Product`.
+2. The mapping of `Product` defines an ID of type `Long`.
+3. The lookup-by-ID method takes a `Long` parameter and returns data matching `Product`.
 
-Annotation không tạo ràng buộc generic ở mức trình biên dịch giữa tất cả những phần này. Nếu đổi `idClass` thành `String.class` nhưng vẫn để ID entity và method là `Long`, mã có thể vẫn vượt qua kiểm tra cú pháp Java trong khi metadata repository đã mâu thuẫn.
+The annotation does not create a compiler-level generic constraint across all these parts. If you change `idClass` to `String.class` while leaving the entity ID and method parameter as `Long`, the code may still pass Java syntax checks while the repository metadata is already inconsistent.
 
-Không nên trông chờ một loại lỗi duy nhất sẽ luôn xuất hiện ngay lúc khởi động khi khai báo sai kiểu. Thời điểm phát hiện còn phụ thuộc module, method được sử dụng và cấu hình khởi tạo.
+Do not expect a single error type to always appear immediately at startup when declaring the wrong type. Detection timing also depends on the module, the methods used, and initialization configuration.
 
-### idClass không phải cấu hình sinh ID
+### idClass Is Not an ID Generation Configuration
 
-`idClass = Long.class` không có nghĩa ID được tự tăng, cũng không có nghĩa Commons tự tạo ID cho đối tượng.
+`idClass = Long.class` does not mean the ID is auto-incremented, nor does it mean Commons automatically generates IDs for objects.
 
-Với JPA, cơ chế sinh ID được quyết định qua mapping như `@GeneratedValue`. Với một module khác, kiểu và cơ chế ID có thể khác.
+With JPA, the ID generation mechanism is determined through mapping such as `@GeneratedValue`. With another module, the ID type and mechanism may differ.
 
-Thuộc tính `idClass` của `@RepositoryDefinition` cũng không thay thế annotation JPA `@IdClass` cho định danh tổng hợp. Nếu domain có ID tổng hợp, phải cấu hình mapping tương ứng và khai báo đúng kiểu ID mà repository thực sự sử dụng.
+The `idClass` attribute of `@RepositoryDefinition` also does not replace JPA's `@IdClass` annotation for composite identifiers. If the domain has a composite ID, you must configure the corresponding mapping and declare the exact ID type the repository actually uses.
 
-## 3. Ví dụ domain dùng với JPA
+## 3. Domain Example Used with JPA
 
-Để làm rõ cách metadata và mapping phối hợp, phần thực hành chọn Spring Data JPA. Giả định dự án đã có dependency JPA, datasource và bộ phiên bản tương thích. Mỗi lớp public bên dưới được đặt trong file cùng tên.
+To make how metadata and mapping work together concrete, the hands-on section uses Spring Data JPA. Assume the project already has the JPA dependency, a datasource, and compatible versions. Each public class below is placed in a file of the same name.
 
 File `domain/Product.java`:
 
@@ -144,13 +144,13 @@ public class Product {
 }
 ~~~
 
-Các annotation import từ `jakarta.persistence` thuộc JPA. Chúng mô tả entity, bảng, cột và định danh trong ví dụ này.
+The annotations imported from `jakarta.persistence` belong to JPA. They describe the entity, table, columns, and identifier in this example.
 
-`@RepositoryDefinition` sẽ được đặt lên interface repository, không thay thế `@Entity` trên domain. Nếu chỉ khai báo repository metadata mà thiếu mapping hợp lệ cho công nghệ đang dùng, repository vẫn có thể không hoạt động.
+`@RepositoryDefinition` is placed on the repository interface; it does not replace `@Entity` on the domain. If you only declare repository metadata without valid mapping for the technology in use, the repository may still fail to work.
 
-Trong ví dụ JPA/H2 thông thường, có thể dùng chiến lược IDENTITY như trên. Khi chọn cơ sở dữ liệu hoặc module khác, cần chọn mapping và chiến lược ID phù hợp; không suy ra chúng từ annotation repository.
+In a typical JPA/H2 example, an IDENTITY strategy as shown above can be used. When choosing another database or module, select an appropriate mapping and ID strategy; do not infer them from the repository annotation.
 
-## 4. Công khai một API chỉ có các thao tác đọc
+## 4. Exposing an API with Read-Only Operations
 
 File `repository/ProductLookupRepository.java`:
 
@@ -177,83 +177,83 @@ public interface ProductLookupRepository {
 }
 ~~~
 
-Interface này có ba method và không kế thừa toàn bộ API CRUD:
+This interface has three methods and does not inherit the full CRUD API:
 
-| Method | Cách hiểu |
+| Method | Interpretation |
 | --- | --- |
-| `findById(Long)` | Tìm một sản phẩm theo định danh; dùng hợp đồng method CRUD phù hợp. |
-| `existsById(Long)` | Kiểm tra sự tồn tại theo định danh; dùng hợp đồng method CRUD phù hợp. |
-| `findByActiveTrue(Pageable)` | Truy vấn suy ra từ tên method, có yêu cầu phân trang. |
+| `findById(Long)` | Looks up a product by identifier; uses the matching CRUD method contract. |
+| `existsById(Long)` | Checks existence by identifier; uses the matching CRUD method contract. |
+| `findByActiveTrue(Pageable)` | Query derived from the method name, with a pagination request. |
 
-Bên gọi có thể tìm sản phẩm và lấy trang sản phẩm đang hoạt động. Bên gọi không thể gọi `save`, `deleteById` hay `deleteAll` thông qua kiểu `ProductLookupRepository` vì chúng không xuất hiện trong API đã khai báo.
+Callers can look up products and retrieve pages of active products. Callers cannot invoke `save`, `deleteById`, or `deleteAll` through the `ProductLookupRepository` type because they do not appear in the declared API.
 
-Đây là **sự giới hạn API ở mức kiểu Java**. Nó không tự tạo một chính sách cấm ghi trên toàn bộ hệ thống. Một thành phần khác vẫn có thể ghi dữ liệu qua repository khác, EntityManager, template hoặc kết nối cơ sở dữ liệu mà nó được phép sử dụng.
+This is **API restriction at the Java type level**. It does not itself establish a system-wide write-prohibition policy. Another component can still write data through another repository, `EntityManager`, a template, or a database connection it is permitted to use.
 
-Cũng không nên suy ra rằng entity trả về trở thành bất biến chỉ vì repository chỉ công khai thao tác đọc. Trạng thái quản lý entity và tác động của việc thay đổi nó vẫn phụ thuộc công nghệ cùng ranh giới transaction.
+Nor should you infer that returned entities become immutable merely because the repository only exposes read operations. Entity management state and the effects of mutating it still depend on the technology and transaction boundaries.
 
-## 5. Những method này được thực thi bằng cách nào?
+## 5. How Are These Methods Executed?
 
-Annotation không yêu cầu lập trình viên tự tạo implementation cho mọi method. Hạ tầng repository của module sẽ xem method thuộc nhóm xử lý nào.
+The annotation does not require developers to manually implement every method. The module's repository infrastructure determines which processing category each method belongs to.
 
 ~~~mermaid
 flowchart TD
-    A["Interface có RepositoryDefinition"] --> B["Metadata domain và ID"]
-    B --> C["Factory repository của module lưu trữ"]
-    C --> D["Method CRUD khớp hợp đồng"]
+    A["Interface with RepositoryDefinition"] --> B["Domain and ID metadata"]
+    B --> C["Storage module repository factory"]
+    C --> D["Contract-matching CRUD method"]
     C --> E["Query method"]
-    C --> F["Hành vi tùy biến có implementation"]
-    D --> G["Triển khai cơ sở của module"]
-    E --> H["Tạo hoặc lấy truy vấn theo cơ chế của module"]
-    F --> I["Phần triển khai tùy biến đã đăng ký"]
+    C --> F["Custom behavior with implementation"]
+    D --> G["Module's base implementation"]
+    E --> H["Create or look up query via module's mechanism"]
+    F --> I["Registered custom implementation"]
 ~~~
 
-Sơ đồ thể hiện những nhóm trách nhiệm chính, không phải mọi interceptor hoặc bước xử lý nội bộ.
+The diagram illustrates the main responsibility groups, not every interceptor or internal processing step.
 
-### 5.1. Method CRUD được khai báo chọn lọc
+### 5.1. Selectively Declared CRUD Methods
 
-Khi một method được khai báo phù hợp với hợp đồng CRUD mà module cung cấp, hạ tầng có thể chuyển lời gọi đến triển khai cơ sở của module.
+When a method is declared matching the CRUD contract provided by the module, the infrastructure can route calls to the module's base implementation.
 
-Ví dụ, khai báo:
+For example, declaring:
 
 ~~~java
 Optional<Product> findById(Long id);
 ~~~
 
-không cần một lớp `ProductLookupRepositoryImpl` chỉ để triển khai lại thao tác tìm theo ID.
+does not need a `ProductLookupRepositoryImpl` class just to re-implement the lookup-by-ID operation.
 
-Khi sao chép method CRUD, cách dễ kiểm soát là giữ chữ ký phù hợp với hợp đồng Spring Data đang dùng. Không tự đổi tên method hoặc tạo kiểu trả về bất kỳ rồi mặc định rằng factory sẽ nhận ra cùng một thao tác.
+When copying CRUD methods, the most predictable practice is to keep signatures aligned with the Spring Data contract in use. Do not rename the method or invent an arbitrary return type and assume the factory will recognize the same operation.
 
-Một số kiểu trả về tương thích được hỗ trợ theo cơ chế repository, nhưng cần xét đúng method và module. Việc Java cho phép bạn khai báo một method không đồng nghĩa hạ tầng có thể thực thi nó theo ý định.
+Some compatible return types are supported by the repository mechanism, depending on the specific method and module. The fact that Java lets you declare a method does not guarantee the infrastructure can execute it as intended.
 
-### 5.2. Derived query vẫn là derived query
+### 5.2. Derived Queries Are Still Derived Queries
 
-Method:
+The method:
 
 ~~~java
 Page<Product> findByActiveTrue(Pageable pageable);
 ~~~
 
-diễn đạt điều kiện thuộc tính `active` bằng `true`. Trong ví dụ, `active` tồn tại trên entity, còn `Pageable` là tham số điều khiển phân trang.
+expresses a condition that the `active` property equals `true`. In the example, `active` exists on the entity, and `Pageable` is the parameter controlling pagination.
 
-Commons cung cấp hạ tầng chung như phân tích method và các kiểu phân trang. Module JPA chịu trách nhiệm tạo truy vấn theo mapping JPA. Khi chuyển sang kho dữ liệu khác, cần xác nhận module đó hỗ trợ dạng truy vấn và phân trang tương ứng.
+Commons provides shared infrastructure such as method parsing and pagination types. The JPA module is responsible for building the query according to JPA mapping. When moving to another data store, confirm that the module supports the corresponding query and pagination forms.
 
-`@RepositoryDefinition` không mở rộng tập toán tử truy vấn của một module và không làm một method sai tên thuộc tính trở nên hợp lệ.
+`@RepositoryDefinition` does not expand a module's set of query operators and does not make a method with a misspelled property name valid.
 
-### 5.3. Một method nghiệp vụ bất kỳ chưa có implementation
+### 5.3. An Arbitrary Business Method Without an Implementation
 
-Giả sử thêm:
+Suppose you add:
 
 ~~~java
 void rebuildCatalogIndex();
 ~~~
 
-Việc đặt `@RepositoryDefinition` không tự tạo thuật toán xây dựng lại chỉ mục danh mục.
+Placing `@RepositoryDefinition` does not automatically generate an algorithm to rebuild the catalog index.
 
-Nếu method không được nhận diện là thao tác cơ sở, không có truy vấn khai báo phù hợp và không có phần triển khai tùy biến, repository có thể thất bại khi tạo hoặc khi phân giải method. Thời điểm báo lỗi có thể bị trì hoãn theo cấu hình khởi tạo.
+If a method is not recognized as a base operation, has no valid declared query, and has no custom implementation, the repository may fail during creation or method resolution. Error reporting timing may be deferred depending on initialization configuration.
 
-Với hành vi tùy biến, dùng cơ chế như repository fragment và cung cấp implementation tương ứng. Với truy vấn khai báo, sử dụng annotation hoặc cơ chế query của đúng module; chẳng hạn `@Query` của JPA không phải một annotation truy vấn chung cho mọi kho dữ liệu.
+For custom behavior, use a mechanism such as a repository fragment and provide the corresponding implementation. For declared queries, use the annotation or query mechanism of the right module; for example, JPA's `@Query` is not a universal query annotation for every data store.
 
-## 6. Inject repository vào service
+## 6. Injecting the Repository into a Service
 
 File `ProductCatalogService.java`:
 
@@ -280,7 +280,7 @@ public class ProductCatalogService {
     public Product requireProduct(Long id) {
         return repository.findById(id)
             .orElseThrow(() -> new IllegalArgumentException(
-                "Không tìm thấy sản phẩm: " + id
+                "Product not found: " + id
             ));
     }
 
@@ -297,30 +297,30 @@ public class ProductCatalogService {
 }
 ~~~
 
-Cách inject và gọi repository không khác về bản chất so với repository khai báo qua hệ kế thừa. Bên gọi phụ thuộc vào interface ứng dụng; Spring Data cung cấp bean repository nếu cấu hình và metadata hợp lệ.
+Injecting and calling the repository is fundamentally no different from a repository declared via inheritance. The caller depends on the application interface; Spring Data provides the repository bean if the configuration and metadata are valid.
 
-`PageRequest` dùng chỉ số trang bắt đầu từ 0 và yêu cầu kích thước trang dương. Thứ tự theo tên rồi ID giúp phân biệt các sản phẩm có cùng tên; việc duy trì kết quả ổn định khi dữ liệu thay đổi còn phụ thuộc đặc tính truy vấn và kho dữ liệu.
+`PageRequest` uses a 0-based page index and requires a positive page size. Sorting by name then ID helps distinguish products with the same name; maintaining stable results while data changes also depends on query characteristics and the data store.
 
-Không cần thêm annotation `@Repository` lên interface chỉ để constructor injection hoạt động. Điều kiện quan trọng là interface đã được hạ tầng repository đúng module phát hiện và đăng ký.
+You do not need to add `@Repository` to the interface just for constructor injection to work. The critical requirement is that the interface is detected and registered by the appropriate module's repository infrastructure.
 
-## 7. Điều kiện để interface được đăng ký thành bean
+## 7. Conditions for the Interface to Be Registered as a Bean
 
-### 7.1. Phải có module lưu trữ cụ thể
+### 7.1. A Concrete Storage Module Must Be Present
 
-Chỉ có dependency `spring-data-commons` để import `@RepositoryDefinition` chưa tạo ra một repository truy cập JPA, MongoDB hoặc cơ sở dữ liệu bất kỳ.
+Having only the `spring-data-commons` dependency to import `@RepositoryDefinition` does not create a repository accessing JPA, MongoDB, or any database.
 
-Để ví dụ hoạt động bằng JPA, cần:
+For the example to work with JPA, you need:
 
-- Module Spring Data JPA và các thành phần JPA liên quan.
-- Datasource cùng cấu hình persistence phù hợp.
-- Entity mapping hợp lệ.
-- Cấu hình phát hiện repository bao gồm interface đã khai báo.
+- The Spring Data JPA module and related JPA components.
+- A datasource along with appropriate persistence configuration.
+- Valid entity mapping.
+- Repository detection configuration covering the declared interface.
 
-Spring Boot starter phù hợp thường giúp cung cấp dependency và cấu hình tự động. Annotation repository không thay thế những điều kiện đó.
+An appropriate Spring Boot starter usually provides the dependencies and auto-configuration. The repository annotation does not replace those requirements.
 
-### 7.2. Repository phải nằm trong phạm vi scanning
+### 7.2. The Repository Must Be Within Scanning Scope
 
-Một cấu trúc package phù hợp với cấu hình Boot thông thường:
+A package structure compatible with typical Boot configuration:
 
 ~~~text
 com.example.catalog
@@ -332,7 +332,7 @@ com.example.catalog
         ProductLookupRepository
 ~~~
 
-Lớp ứng dụng có thể khai báo:
+The application class can declare:
 
 ~~~java
 package com.example.catalog;
@@ -349,7 +349,7 @@ public class CatalogApplication {
 }
 ~~~
 
-Khi repository nằm ở ngoài phạm vi mặc định hoặc ứng dụng cần cấu hình rõ ràng, có thể cấu hình quét repository JPA, ví dụ:
+When the repository sits outside the default scope or the application requires explicit configuration, you can configure JPA repository scanning, for example:
 
 ~~~java
 package com.example.catalog;
@@ -366,21 +366,21 @@ public class JpaRepositoryConfiguration {
 }
 ~~~
 
-Đây là ví dụ cấu hình repository tường minh khi cần; không bắt buộc thêm vào mọi ứng dụng Boot đã được tự cấu hình đúng.
+This is an example of explicit repository configuration when needed; it is not mandatory in every Boot application that is already properly auto-configured.
 
-`basePackageClasses` xác định package dùng làm mốc quét repository. Nó không tự thay thế cấu hình entity scanning hoặc tạo datasource. Nếu entity cũng nằm ngoài phạm vi mặc định, phải cấu hình phần entity tương ứng.
+`basePackageClasses` specifies the package used as the anchor for repository scanning. It does not replace entity scanning configuration or create a datasource. If entities also sit outside the default scope, configure entity scanning accordingly.
 
-### 7.3. Không dùng stereotype thay cho repository definition
+### 7.3. Do Not Use a Stereotype Instead of a Repository Definition
 
-Một interface chỉ có `@Repository` không tự nhận được implementation repository Spring Data. Component scanning thông thường không tự hiện thực những method abstract của một interface tùy ý.
+An interface annotated only with `@Repository` does not automatically receive a Spring Data repository implementation. Regular component scanning does not automatically implement abstract methods of an arbitrary interface.
 
-Điều này khác với việc Spring Data nhận diện một repository candidate, đọc domain/ID metadata và tạo proxy thông qua factory của module.
+This differs from Spring Data recognizing a repository candidate, reading domain/ID metadata, and creating a proxy via the module's factory.
 
-## 8. Nếu cần thêm thao tác ghi
+## 8. If You Need to Add Write Operations
 
-Bạn có thể chủ động thêm method ghi vào interface, hoặc tạo một interface riêng phục vụ nhu cầu ghi.
+You can deliberately add write methods to the interface, or create a separate interface dedicated to write needs.
 
-Ví dụ một repository ghi:
+Example of a write repository:
 
 ~~~java
 package com.example.catalog.repository;
@@ -400,42 +400,42 @@ public interface ProductCommandRepository {
 }
 ~~~
 
-Chữ ký generic của `save` giữ cách diễn đạt quen thuộc của hợp đồng CRUD: nhận một kiểu con phù hợp và trả lại kiểu đó.
+The generic signature of `save` retains the familiar expression of the CRUD contract: accepting a compatible subtype and returning that type.
 
-Repository này chỉ công khai những method đã khai báo. Annotation không tự bổ sung `findAll`, `count` hay `saveAll`.
+This repository exposes only the declared methods. The annotation does not automatically add `findAll`, `count`, or `saveAll`.
 
-Hai repository đọc và ghi có thể cùng quản lý một domain nếu cấu hình của ứng dụng cho phép, nhưng cách tách đó là quyết định thiết kế API. Không cần tách chúng chỉ vì chọn `@RepositoryDefinition`.
+Read and write repositories can both manage the same domain if the application's configuration allows, though such separation is an API design choice. You do not have to split them merely because you chose `@RepositoryDefinition`.
 
-Với `save`, vẫn nên sử dụng đối tượng trả về khi cần trạng thái sau lưu. Với JPA, ranh giới transaction và cơ chế persist/merge vẫn có vai trò như khi dùng repository kế thừa `CrudRepository`. Đổi cách khai báo repository không thay đổi bản chất thao tác lưu.
+With `save`, you should still use the returned object when you need post-save state. With JPA, transaction boundaries and `persist`/`merge` mechanics still play the same role as when using a repository extending `CrudRepository`. Changing how the repository is declared does not change the nature of the save operation.
 
-## 9. So sánh các lựa chọn khai báo
+## 9. Comparing Declaration Options
 
-| Lựa chọn | Cách cung cấp domain/ID | Method xuất hiện trong API | Điểm cần cân nhắc |
+| Option | How domain/ID is supplied | Methods appearing in API | Points to consider |
 | --- | --- | --- | --- |
-| `extends Repository<Product, Long>` | Qua tham số generic của interface cha. | Những method do bạn hoặc interface cha khác khai báo. | Phù hợp nếu chấp nhận marker interface Spring Data trong hệ kế thừa. |
-| `@RepositoryDefinition` | Qua `domainClass` và `idClass`. | Những method do bạn hoặc interface cha ứng dụng khai báo. | Không cần kế thừa marker nhưng vẫn dùng annotation Spring Data. |
-| `extends CrudRepository<Product, Long>` | Qua tham số generic. | Có sẵn tập method CRUD của interface này. | Tiện khi muốn công khai tập CRUD tương ứng. |
-| `extends JpaRepository<Product, Long>` | Qua hệ interface của Spring Data JPA. | Có API do hệ interface JPA cung cấp. | Gắn với module JPA và các khả năng của nó. |
-| Chỉ đặt `@Repository` trên interface tùy ý | Không cung cấp metadata repository Spring Data theo cách này. | Không tự tạo implementation cho method abstract. | Không thay thế marker interface hoặc `@RepositoryDefinition`. |
+| `extends Repository<Product, Long>` | Via the parent interface's generic parameters. | Methods declared by you or another parent interface. | Suitable if accepting Spring Data's marker interface in the inheritance hierarchy. |
+| `@RepositoryDefinition` | Via `domainClass` and `idClass`. | Methods declared by you or application parent interfaces. | No need to extend the marker, though still uses a Spring Data annotation. |
+| `extends CrudRepository<Product, Long>` | Via generic parameters. | Comes with that interface's CRUD method set. | Convenient when you want to expose the corresponding CRUD set. |
+| `extends JpaRepository<Product, Long>` | Via Spring Data JPA's interface hierarchy. | Has the API provided by the JPA interface hierarchy. | Tied to the JPA module and its capabilities. |
+| Placing only `@Repository` on an arbitrary interface | Does not supply Spring Data repository metadata this way. | Does not auto-generate implementations for abstract methods. | Does not replace the marker interface or `@RepositoryDefinition`. |
 
-Hai điểm dễ bỏ sót:
+Two easily overlooked points:
 
-- Chọn `@RepositoryDefinition` không làm interface hoàn toàn độc lập với Spring Data, vì annotation vẫn đến từ Commons.
-- Selective API không phải đặc quyền của annotation. Bạn cũng có thể chỉ kế thừa `Repository` rồi khai báo chọn lọc những method cần thiết.
+- Choosing `@RepositoryDefinition` does not make the interface completely independent of Spring Data, because the annotation still comes from Commons.
+- Selective APIs are not exclusive to the annotation. You can also just extend `Repository` and selectively declare the methods you need.
 
-### Khác biệt khi sử dụng generic bound trong mã ứng dụng
+### Difference When Using Generic Bounds in Application Code
 
-Nếu một utility của ứng dụng yêu cầu kiểu tham số phải kế thừa `Repository<?, ?>`, interface chỉ dùng `@RepositoryDefinition` không thỏa generic bound đó ở mức khai báo Java.
+If an application utility requires a type parameter to extend `Repository<?, ?>`, an interface using only `@RepositoryDefinition` does not satisfy that generic bound at the Java declaration level.
 
-Annotation không làm thay đổi quan hệ kế thừa của kiểu. Vì vậy, cần cân nhắc các utility, interface nền hoặc quy ước kiến trúc của dự án trước khi chọn cách khai báo.
+An annotation does not alter a type's inheritance relationships. Therefore, consider utilities, base interfaces, or architectural conventions of the project before choosing the declaration style.
 
-Đánh giá theo kiểu interface mà mã ứng dụng sử dụng, không dựa vào chi tiết implementation hoặc tập interface phụ mà một proxy runtime có thể mang theo.
+Evaluate based on the interface type your application code uses, not on implementation details or auxiliary interfaces a runtime proxy might carry.
 
-## 10. Tái sử dụng hợp đồng giữa nhiều domain
+## 10. Reusing Contracts Across Multiple Domains
 
-Hai thuộc tính `domainClass` và `idClass` nhận class literal. Không thể khai báo một annotation tổng quát bằng `T.class` hoặc `ID.class` để nó tự thay đổi theo từng domain.
+The `domainClass` and `idClass` attributes accept class literals. You cannot declare a generic annotation using `T.class` or `ID.class` so that it adapts automatically per domain.
 
-Một lựa chọn là để interface dùng chung chỉ chứa các chữ ký generic:
+One option is to let a shared interface contain only generic signatures:
 
 ~~~java
 package com.example.catalog.repository;
@@ -450,7 +450,7 @@ public interface LookupOperations<T, ID> {
 }
 ~~~
 
-Sau đó interface cụ thể khai báo metadata và kế thừa hợp đồng đó:
+Then the concrete interface declares metadata and extends that contract:
 
 ~~~java
 package com.example.catalog.repository;
@@ -471,53 +471,53 @@ public interface ProductLookupRepository
 }
 ~~~
 
-Đây là biến thể thay thế cho `ProductLookupRepository` đã khai báo trước đó. Method kế thừa từ `LookupOperations` vẫn là một phần API của repository; annotation không che giấu chúng.
+This is an alternative variant to the `ProductLookupRepository` declared earlier. Methods inherited from `LookupOperations` remain part of the repository's API; the annotation does not hide them.
 
-Interface `LookupOperations` ở đây không kế thừa `Repository` và không có `@RepositoryDefinition`, nên không được thiết kế như một repository candidate độc lập theo cơ chế phát hiện thông thường.
+Here, `LookupOperations` neither extends `Repository` nor carries `@RepositoryDefinition`, so it is not designed as a standalone repository candidate under normal discovery mechanisms.
 
-Nếu thay sang cách xây dựng base repository có kế thừa `Repository<T, ID>`, annotation `@NoRepositoryBean` thường được dùng để ngăn hạ tầng tạo bean cho interface nền chưa gắn domain cụ thể. `@NoRepositoryBean` có mục đích khác với `@RepositoryDefinition`: một bên loại interface nền khỏi việc tạo repository bean, một bên cung cấp metadata cho một repository.
+If instead you build a base repository extending `Repository<T, ID>`, the `@NoRepositoryBean` annotation is typically used to prevent the infrastructure from creating a bean for a base interface not yet bound to a concrete domain. `@NoRepositoryBean` serves a different purpose from `@RepositoryDefinition`: one excludes a base interface from repository bean creation, while the other supplies metadata for a repository.
 
-## 11. Ứng dụng dùng nhiều module lưu trữ
+## 11. Applications Using Multiple Storage Modules
 
-`@RepositoryDefinition` có domain và ID nhưng không có thuộc tính chọn “JPA”, “MongoDB” hay tên datasource. Annotation không tự quyết định kho dữ liệu cho repository.
+`@RepositoryDefinition` specifies domain and ID, but has no attribute to select "JPA", "MongoDB", or a datasource name. The annotation does not decide the data store for a repository on its own.
 
-Khi nhiều module Spring Data cùng được cấu hình, cần đảm bảo interface được module đúng quản lý. Những yếu tố liên quan gồm:
+When multiple Spring Data modules are configured together, ensure each interface is managed by the right module. Relevant factors include:
 
-- Phạm vi scanning của từng cấu hình repository.
-- Dấu hiệu mapping của domain theo công nghệ lưu trữ.
-- Các interface chuyên biệt của module nếu dùng cách kế thừa.
-- Cấu hình persistence và transaction manager tương ứng khi ứng dụng có nhiều nguồn dữ liệu.
+- Scanning scope of each repository configuration.
+- Domain mapping markers per storage technology.
+- Module-specific interfaces if using the inheritance approach.
+- Corresponding persistence and transaction manager configuration when the application has multiple data sources.
 
-Interface chỉ dùng `@RepositoryDefinition` không cung cấp dấu hiệu module thông qua hệ kế thừa như một interface trực tiếp mở rộng `JpaRepository`. Hạ tầng có thể cần dựa thêm vào mapping và cấu hình quét.
+An interface using only `@RepositoryDefinition` does not provide a module cue via inheritance the way an interface directly extending `JpaRepository` does. The infrastructure may need to rely further on mappings and scanning configuration.
 
-Ví dụ domain mang `@Entity` là một dấu hiệu liên quan tới JPA, nhưng không nên coi một annotation domain là lời giải cho mọi cấu hình nhiều module. Khi một domain mang dấu hiệu mapping của nhiều công nghệ hoặc nhiều vùng quét chồng nhau, cần làm rõ cấu hình thay vì mong Commons tự đoán ý định.
+For example, a domain carrying `@Entity` is a cue related to JPA, but do not treat a domain annotation as the complete answer for every multi-module setup. When a domain carries mapping markers for multiple technologies or scanning regions overlap, make configuration explicit rather than expecting Commons to guess intent.
 
-Khả năng truy vấn, projection, Query by Example hay auditing cũng tiếp tục phụ thuộc mức hỗ trợ và cách tích hợp của từng module. `@RepositoryDefinition` không tự kích hoạt những tính năng đó.
+Query capabilities, projections, Query by Example, or auditing also continue to depend on each module's support level and integration. `@RepositoryDefinition` does not automatically enable those features.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Không import được `RepositoryDefinition`. | Dependency chưa đưa Commons vào compile classpath hoặc bộ dependency chưa phù hợp. | Kiểm tra dependency của module ứng dụng và cách quản lý phiên bản. |
-| Không inject được repository. | Thiếu module lưu trữ, ngoài vùng quét hoặc metadata không hợp lệ. | Kiểm tra cấu hình tạo repository và package cụ thể. |
-| Repository không có method `save` khi viết service. | Interface không khai báo hoặc kế thừa method đó. | Bổ sung đúng hợp đồng nếu API cần ghi, hoặc dùng repository ghi phù hợp. |
-| Lỗi tạo query cho một method nghiệp vụ. | Method không phải CRUD phù hợp và chưa có query hay implementation tùy biến. | Thiết kế derived query đúng hoặc cung cấp cơ chế triển khai tương ứng. |
-| Method tìm theo ID gặp lỗi kiểu dữ liệu. | `idClass`, mapping ID và chữ ký method không nhất quán. | Đối chiếu cả ba thay vì chỉ sửa tham số method. |
-| Nhiều module tranh chấp một repository. | Phạm vi quét chồng nhau hoặc dấu hiệu nhận diện module mơ hồ. | Tách vùng repository và cấu hình module rõ ràng. |
-| Đã bỏ method ghi nhưng dữ liệu vẫn bị sửa ở nơi khác. | Việc giới hạn interface không phải giới hạn ghi của toàn hệ thống. | Xem thành phần thực hiện ghi và ranh giới transaction thực tế. |
+| Cannot import `RepositoryDefinition`. | Dependencies do not bring Commons onto the compile classpath or dependency alignment is wrong. | Check module dependencies and version management. |
+| Cannot inject the repository. | Missing storage module, outside scanning scope, or invalid metadata. | Check repository creation configuration and specific packages. |
+| Repository lacks `save` method when writing a service. | The interface neither declares nor inherits that method. | Add the right contract if the API needs writes, or use an appropriate write repository. |
+| Query creation error for a business method. | The method is not a matching CRUD operation and lacks a query or custom implementation. | Design a valid derived query or provide the corresponding implementation mechanism. |
+| Lookup-by-ID method hits a type error. | `idClass`, ID mapping, and method signature are inconsistent. | Reconcile all three instead of changing only the method parameter. |
+| Multiple modules compete for one repository. | Overlapping scanning scopes or ambiguous module detection signals. | Separate repository regions and configure modules explicitly. |
+| Write methods were removed, yet data is still modified elsewhere. | Restricting an interface is not a system-wide write restriction. | Inspect which component performs writes and the actual transaction boundaries. |
 
-Thông báo lỗi cụ thể có thể khác giữa module và phiên bản. Đọc nguyên nhân gốc và đối chiếu trách nhiệm của từng thành phần, không mặc định annotation là nguyên nhân của mọi lỗi repository.
+Specific error messages may vary across modules and versions. Read the root cause and check each component's responsibility rather than assuming the annotation causes every repository error.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Hãy thiết kế repository tra cứu đơn hàng, với domain `Order` có ID `Long`, yêu cầu:
+Design an order lookup repository for domain `Order` with ID `Long`, meeting these requirements:
 
-1. Có thể tìm một đơn theo ID.
-2. Có thể kiểm tra một đơn có tồn tại hay không.
-3. Không công khai API xóa.
-4. Không kế thừa một interface Spring Data.
+1. Can find an order by ID.
+2. Can check whether an order exists.
+3. Does not expose delete APIs.
+4. Does not extend a Spring Data interface.
 
-Một khai báo đáp ứng yêu cầu có dạng:
+A declaration meeting the requirements looks like:
 
 ~~~java
 import java.util.Optional;
@@ -535,16 +535,16 @@ public interface OrderLookupRepository {
 }
 ~~~
 
-`Order` là domain của bài tập và cần có mapping tương ứng với module lưu trữ mà bạn chọn.
+`Order` is the exercise domain and must have mapping corresponding to your chosen storage module.
 
-Tự phân tích các thay đổi sau:
+Analyze the following changes yourself:
 
-| Thay đổi | Hệ quả cần nhận diện |
+| Change | Consequence to recognize |
 | --- | --- |
-| Thêm `void deleteById(Long id)`. | API Java bắt đầu công khai thao tác xóa; annotation không tự ngăn điều đó. |
-| Chỉ đổi `idClass` thành `String.class`. | Metadata mâu thuẫn nếu ID domain vẫn là `Long`. |
-| Thêm `void exportReport()` mà không có implementation. | Annotation không tự tạo hành vi xuất báo cáo. |
-| Chuyển interface ra ngoài vùng quét. | Repository có thể không còn được đăng ký thành bean. |
-| Chuyển từ JPA sang kho dữ liệu khác. | Có thể giữ ý định API, nhưng phải đánh giá mapping, module, ID và khả năng thực thi. |
+| Add `void deleteById(Long id)`. | The Java API now exposes a delete operation; the annotation does not prevent it. |
+| Change only `idClass` to `String.class`. | Metadata becomes inconsistent if the domain ID is still `Long`. |
+| Add `void exportReport()` without an implementation. | The annotation does not generate report-exporting behavior. |
+| Move the interface outside the scanning scope. | The repository may no longer be registered as a bean. |
+| Switch from JPA to another data store. | The API intent can stay, but mapping, module, ID, and execution support must be re-evaluated. |
 
-Tiêu chí của một khai báo đúng là metadata domain/ID nhất quán, API phản ánh đúng nhu cầu, module lưu trữ nhận diện được repository và mỗi method có cơ chế thực thi phù hợp. Khi những điều này rõ ràng, `@RepositoryDefinition` trở thành một lựa chọn khai báo repository có chủ đích trong hệ abstraction chung của Spring Data.
+The criteria for a sound declaration are consistent domain/ID metadata, an API reflecting actual needs, a storage module able to recognize the repository, and a proper execution mechanism for every method. Once these are clear, `@RepositoryDefinition` becomes a deliberate repository declaration option within Spring Data's shared abstraction model.

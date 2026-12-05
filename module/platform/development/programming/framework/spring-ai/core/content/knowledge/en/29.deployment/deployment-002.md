@@ -1,12 +1,12 @@
-# Kiểm tra khả năng truy cập dịch vụ và yêu cầu mạng
+# Verifying Service Reachability and Network Requirements
 
-Ứng dụng Spring Boot tích hợp Spring AI cần kết nối được với nhiều thành phần: client hoặc hệ thống nội bộ gọi vào ứng dụng, database và message broker, dịch vụ quản lý secret, cùng endpoint của AI provider. Một ứng dụng có thể khởi động thành công nhưng vẫn không gọi được model vì DNS, route, firewall, proxy, TLS hoặc chính sách egress của môi trường triển khai. Vì vậy, kiểm tra khả năng truy cập cần xác minh từng chặng từ đúng môi trường chạy ứng dụng, không chỉ kiểm tra máy phát triển.
+A Spring Boot application integrated with Spring AI needs to connect to several components: clients or internal systems calling the application, databases and message brokers, secret management services, and AI provider endpoints. An application can start up successfully yet still fail to call a model due to DNS, routing, firewall, proxy, TLS, or egress policies in the deployment environment. Therefore, reachability checks must verify each hop from the actual environment where the application runs, not only from a developer workstation.
 
-Với Spring AI, request đến provider thường là kết nối outbound từ workload Spring Boot. Credential đúng không giúp ích nếu container không phân giải được hostname, không mở được kết nối TCP, không hoàn tất TLS hoặc bị proxy/network policy chặn. Ngược lại, kết nối TCP/TLS thành công cũng chưa chứng minh API request hợp lệ hay model có quyền truy cập. Cần tách kiểm tra mạng, xác thực, endpoint và khả năng phục vụ model thành các bước riêng.
+With Spring AI, requests to providers are typically outbound connections from the Spring Boot workload. Valid credentials do not help if a container cannot resolve the hostname, cannot open a TCP connection, cannot complete TLS, or is blocked by a proxy or network policy. Conversely, a successful TCP/TLS connection does not prove the API request is valid or that the model is authorized. Network, authentication, endpoint, and model-serving checks must be separated into distinct steps.
 
-## 1. Xác định các luồng mạng của ứng dụng
+## 1. Mapping Application Network Flows
 
-Trước khi kiểm tra, lập sơ đồ những thành phần cần giao tiếp:
+Before testing, diagram the components that need to communicate:
 
 ```mermaid
 flowchart LR
@@ -18,173 +18,173 @@ flowchart LR
     A -->|DNS query| N[DNS resolver]
 ```
 
-Các luồng thường gặp:
+Common flows:
 
-| Luồng | Chiều kết nối | Cần xác minh |
+| Flow | Connection direction | What to verify |
 |---|---|---|
 | Client → Spring Boot | Inbound | DNS/service discovery, ingress, port, TLS, authentication |
 | Spring Boot → AI provider | Outbound | DNS, route, egress policy, proxy, TCP, TLS, endpoint |
-| Spring Boot → Database | Outbound nội bộ | DNS/service name, port, TLS, credential, network policy |
-| Spring Boot → Queue | Outbound nội bộ | Broker address, port, protocol, TLS và authentication |
-| Spring Boot → Secret manager | Outbound | Workload identity, DNS, TLS và quyền đọc secret |
-| Spring Boot → Observability | Outbound | Collector endpoint, protocol, firewall và proxy |
+| Spring Boot → Database | Internal outbound | DNS/service name, port, TLS, credentials, network policy |
+| Spring Boot → Queue | Internal outbound | Broker address, port, protocol, TLS, and authentication |
+| Spring Boot → Secret manager | Outbound | Workload identity, DNS, TLS, and secret read permissions |
+| Spring Boot → Observability | Outbound | Collector endpoint, protocol, firewall, and proxy |
 
-Không mở mọi luồng mạng theo kiểu allow-all để xử lý sự cố. Xác định hostname, port, protocol, nguồn và đích cụ thể, sau đó chỉ cho phép những luồng cần thiết.
+Do not open all network flows with allow-all rules to troubleshoot an issue. Identify the specific hostname, port, protocol, source, and destination, then permit only the required flows.
 
-## 2. Phân biệt DNS, TCP, TLS và HTTP
+## 2. Distinguishing DNS, TCP, TLS, and HTTP
 
-Một request HTTPS phụ thuộc nhiều lớp:
+An HTTPS request depends on multiple layers:
 
-1. **DNS:** hostname được phân giải thành địa chỉ IP phù hợp.
-2. **Routing:** workload có route đến IP đích qua network interface/gateway.
-3. **Firewall/egress policy:** kết nối được cho phép qua các lớp kiểm soát mạng.
-4. **TCP:** kết nối đến đúng port được thiết lập.
-5. **TLS:** handshake hoàn tất, certificate chain và hostname được xác minh.
-6. **HTTP:** request đến đúng host/path và nhận response.
-7. **Application/provider:** credential, model, quota, payload và quyền truy cập hợp lệ.
+1. **DNS:** the hostname resolves to an appropriate IP address.
+2. **Routing:** the workload has a route to the destination IP via a network interface/gateway.
+3. **Firewall/egress policy:** the connection is permitted across network control layers.
+4. **TCP:** a connection to the target port is established.
+5. **TLS:** the handshake completes, and the certificate chain and hostname are verified.
+6. **HTTP:** the request reaches the right host/path and receives a response.
+7. **Application/provider:** credentials, model, quota, payload, and access permissions are valid.
 
-Lỗi ở một lớp không thể kết luận từ kết quả của lớp khác. Ví dụ:
+A failure at one layer cannot be inferred from the result of another layer. For example:
 
-- DNS resolve thành công không chứng minh port 443 có thể truy cập.
-- TCP connect thành công không chứng minh certificate hợp lệ.
-- TLS handshake thành công không chứng minh API key đúng.
-- HTTP 401/403 cho thấy request đã đến một HTTP endpoint nhưng xác thực/quyền có vấn đề.
-- HTTP 404 có thể là sai path hoặc endpoint không hỗ trợ route, không nhất thiết là lỗi mạng.
-- HTTP 429 thường liên quan rate limit/quota, không phải DNS hoặc firewall.
+- Successful DNS resolution does not prove port 443 is reachable.
+- A successful TCP connect does not prove the certificate is valid.
+- A successful TLS handshake does not prove the API key is correct.
+- HTTP 401/403 indicates the request reached an HTTP endpoint, but authentication/authorization has an issue.
+- HTTP 404 may indicate a wrong path or unsupported route, not necessarily a network failure.
+- HTTP 429 is typically related to rate limits/quotas, not DNS or firewalls.
 
-Phân loại lỗi theo lớp giúp chuyển đúng thông tin cho nhóm ứng dụng, platform, network hoặc provider.
+Classifying errors by layer helps route the right information to the application, platform, network, or provider team.
 
-## 3. Kiểm tra từ đúng môi trường chạy
+## 3. Testing from the Actual Runtime Environment
 
-Kết quả kiểm tra trên laptop không đại diện cho container hoặc pod production. Các môi trường có thể khác nhau về:
+Test results on a laptop do not represent a production container or pod. Environments can differ in:
 
-- DNS resolver và search domain.
-- Route table, NAT gateway và public/private subnet.
-- Firewall, security group và network policy.
-- Proxy, service mesh sidecar và egress gateway.
-- Trust store, CA certificate và TLS inspection.
-- Runtime image, JDK version và cipher/protocol được hỗ trợ.
-- Secret, workload identity và endpoint theo region.
+- DNS resolvers and search domains.
+- Route tables, NAT gateways, and public/private subnets.
+- Firewalls, security groups, and network policies.
+- Proxies, service mesh sidecars, and egress gateways.
+- Trust stores, CA certificates, and TLS inspection.
+- Runtime images, JDK versions, and supported ciphers/protocols.
+- Secrets, workload identities, and regional endpoints.
 
-Hãy chạy diagnostic từ đúng container, pod, VM hoặc network namespace của workload. Nếu không có shell trong production, dùng một diagnostic job/pod được phê duyệt với cùng network policy và DNS settings; không tạo một workload có quyền rộng hơn ứng dụng chỉ để kiểm tra.
+Run diagnostics from the workload's actual container, pod, VM, or network namespace. If no shell is available in production, use an approved diagnostic job/pod with the same network policies and DNS settings; never create a workload with broader permissions than the application solely for testing.
 
-Ghi lại môi trường, timestamp, hostname, port, kết quả từng lớp và correlation ID. Không đưa API key, token hoặc prompt thật vào lệnh kiểm tra.
+Record the environment, timestamp, hostname, port, per-layer results, and correlation ID. Never include real API keys, tokens, or prompts in diagnostic commands.
 
-## 4. Kiểm tra hostname và DNS
+## 4. Verifying Hostname and DNS
 
-Đảm bảo hostname cấu hình trong provider base URL có thể phân giải từ workload. Ví dụ trên Linux:
+Ensure the hostname configured in the provider base URL resolves from the workload. Example on Linux:
 
 ```bash
 getent hosts api.example-provider.com
 nslookup api.example-provider.com
 ```
 
-Trên Windows/PowerShell:
+On Windows/PowerShell:
 
 ```powershell
 Resolve-DnsName api.example-provider.com
 ```
 
-Các hostname trên chỉ là ví dụ. Thay bằng hostname endpoint thực tế đã được cấu hình và phê duyệt. Không kiểm tra bằng cách tự suy đoán hostname từ tên provider; endpoint có thể khác theo region, deployment, private link hoặc gateway nội bộ.
+The hostnames above are examples only. Replace them with the actual configured and approved endpoint hostname. Do not test by guessing a hostname from the provider name; endpoints can vary by region, deployment, private link, or internal gateway.
 
-Khi DNS lỗi, kiểm tra:
+When DNS fails, check:
 
-- Resolver được cấu hình trong container/VM.
-- DNS server có thể truy cập qua mạng hiện tại.
-- Search domain hoặc hostname có bị ghép sai không.
-- Private DNS zone có được liên kết với đúng VPC/VNet/cluster không.
-- Record có đúng region/deployment và còn hiệu lực không.
-- DNS cache có giữ record cũ sau khi thay đổi endpoint không.
+- The resolver configured inside the container/VM.
+- Whether the DNS server is reachable over the current network.
+- Whether search domains or hostnames are concatenated incorrectly.
+- Whether the private DNS zone is linked to the right VPC/VNet/cluster.
+- Whether the record matches the right region/deployment and is still valid.
+- Whether DNS caches are holding stale records after an endpoint change.
 
-Nếu hostname trả nhiều IP, kiểm tra route và firewall cho các địa chỉ mà runtime thực sự sử dụng. Không cố định IP provider trong code nếu provider dùng DNS/load balancing; điều đó có thể làm hỏng failover hoặc trỏ đến địa chỉ đã thay đổi.
+If a hostname returns multiple IPs, check routes and firewalls for the addresses the runtime actually uses. Do not hardcode provider IPs in code if the provider uses DNS/load balancing; doing so can break failover or point to changed addresses.
 
-## 5. Kiểm tra route và TCP port
+## 5. Verifying Routes and TCP Ports
 
-Sau khi DNS phân giải, kiểm tra workload có mở được TCP connection đến port cần thiết hay không. HTTPS thường dùng port 443, nhưng endpoint nội bộ hoặc proxy có thể dùng port khác.
+After DNS resolves, verify whether the workload can open a TCP connection to the required port. HTTPS commonly uses port 443, though internal endpoints or proxies may use another port.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Test-NetConnection api.example-provider.com -Port 443
 ```
 
-Trên Linux có thể dùng công cụ sẵn có như nc:
+On Linux, you can use available tools such as nc:
 
 ```bash
 nc -vz -w 5 api.example-provider.com 443
 ```
 
-Kết quả TCP chỉ cho biết kết nối đến port có thiết lập được hay không. Nó không xác minh TLS, HTTP path, API key hoặc model availability.
+The TCP result only tells you whether a connection to the port can be established. It does not verify TLS, the HTTP path, the API key, or model availability.
 
-Nếu TCP thất bại, xem xét:
+If TCP fails, examine:
 
-- Egress firewall hoặc security group.
+- Egress firewalls or security groups.
 - Kubernetes NetworkPolicy.
-- NAT gateway hoặc route đến internet/private endpoint.
-- Proxy bắt buộc nhưng ứng dụng chưa cấu hình.
-- Destination port bị chặn ở network perimeter.
-- Endpoint chỉ cho phép private network hoặc IP allowlist.
-- Service mesh egress rule hoặc gateway policy.
+- NAT gateways or routes to the internet/private endpoint.
+- Mandatory proxies that the application has not configured.
+- Destination ports blocked at the network perimeter.
+- Endpoints that allow only private networks or IP allowlists.
+- Service mesh egress rules or gateway policies.
 
-Không yêu cầu mở toàn bộ outbound traffic nếu chỉ một hostname/port cần thiết. Làm việc với network/platform team để tạo allowlist có phạm vi rõ ràng.
+Do not request opening all outbound traffic if only a single hostname/port is needed. Work with the network/platform team to create a tightly scoped allowlist.
 
-## 6. Kiểm tra TLS và certificate
+## 6. Verifying TLS and Certificates
 
-HTTPS cần TLS handshake thành công. Kiểm tra certificate chain, hostname/SAN, thời hạn, CA trust và đồng hồ hệ thống. Trên Linux có thể dùng:
+HTTPS requires a successful TLS handshake. Check the certificate chain, hostname/SAN, validity period, CA trust, and system clock. On Linux you can use:
 
 ```bash
 openssl s_client -connect api.example-provider.com:443 \
   -servername api.example-provider.com -verify_return_error
 ```
 
-Tham số servername gửi SNI để server chọn certificate phù hợp. Nếu endpoint dùng private CA hoặc TLS inspection, workload cần trust đúng CA theo policy của tổ chức. Không tắt certificate validation để sửa lỗi TLS.
+The servername parameter sends SNI so the server selects the appropriate certificate. If the endpoint uses a private CA or TLS inspection, the workload must trust the appropriate CA per organizational policy. Never disable certificate validation to fix TLS errors.
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Certificate hết hạn hoặc chưa có hiệu lực.
-- Hostname không khớp certificate.
-- Thiếu intermediate CA.
-- JDK trust store không chứa CA được yêu cầu.
-- Runtime image có CA bundle cũ.
-- Proxy/TLS inspection thay certificate nhưng workload không trust CA nội bộ.
-- System clock sai làm kiểm tra validity thất bại.
+- Expired or not-yet-valid certificates.
+- Hostname mismatch with the certificate.
+- Missing intermediate CA.
+- The JDK trust store does not contain the required CA.
+- The runtime image has an outdated CA bundle.
+- A proxy/TLS inspection replaces the certificate, but the workload does not trust the internal CA.
+- Incorrect system clock causing validity checks to fail.
 
-Không dùng cấu hình bỏ qua hostname verification hoặc trust-all certificates trong production. Cách đó biến lỗi kết nối thành lỗ hổng man-in-the-middle.
+Never use configurations that skip hostname verification or trust all certificates in production. That turns a connectivity error into a man-in-the-middle vulnerability.
 
-## 7. Kiểm tra HTTP endpoint an toàn
+## 7. Verifying HTTP Endpoints Safely
 
-Sau khi DNS, TCP và TLS hoạt động, kiểm tra HTTP đến base URL hoặc health endpoint được provider công bố. Không phải provider nào cũng hỗ trợ HEAD hoặc một path /health chung. Một response 404/405 vẫn có thể chứng minh request đã đến HTTP server, nhưng không chứng minh API inference hoạt động.
+Once DNS, TCP, and TLS work, check HTTP against the base URL or health endpoint published by the provider. Not every provider supports HEAD or a common /health path. A 404/405 response can still prove the request reached the HTTP server, though it does not prove the inference API works.
 
-Ví dụ chỉ kiểm tra HTTP response header:
+Example checking only HTTP response headers:
 
 ```bash
 curl -I --connect-timeout 5 --max-time 10 \
   https://api.example-provider.com/
 ```
 
-Với endpoint API, dùng health/status endpoint chính thức nếu provider có cung cấp. Không gửi API key vào lệnh được lưu trong shell history hoặc chia sẻ qua ticket. Nếu cần xác minh authentication thật, dùng cơ chế secret injection an toàn và tránh bật verbose logging chứa Authorization header.
+For API endpoints, use the official health/status endpoint if the provider offers one. Do not pass API keys into commands saved in shell history or shared in tickets. If real authentication needs verification, use secure secret injection and avoid enabling verbose logging that exposes Authorization headers.
 
-Đọc status code theo ngữ cảnh:
+Interpret status codes in context:
 
-| Kết quả | Điều có thể chỉ ra | Hướng kiểm tra |
+| Result | What it may indicate | Where to check |
 |---|---|---|
-| DNS resolution error | Không phân giải hostname | DNS resolver, private zone, record |
-| Connection refused | Host có phản hồi nhưng port không nhận kết nối | Port, endpoint, proxy, firewall |
-| Connection timeout | Không hoàn tất TCP trong thời hạn | Route, egress, allowlist, network path |
-| TLS/certificate error | Handshake hoặc xác minh certificate thất bại | CA, SAN, SNI, clock, TLS policy |
-| HTTP 401 | Endpoint nhận request nhưng credential không hợp lệ/thiếu | Secret, auth scheme, key scope |
-| HTTP 403 | Request bị từ chối theo quyền/policy | Project, deployment, region, IP policy |
-| HTTP 404/405 | Path/method có thể không đúng hoặc không hỗ trợ | Base URL, API path, provider docs |
+| DNS resolution error | Hostname cannot be resolved | DNS resolver, private zone, records |
+| Connection refused | Host responds, but the port refuses connections | Port, endpoint, proxy, firewall |
+| Connection timeout | TCP did not complete within the deadline | Route, egress, allowlist, network path |
+| TLS/certificate error | Handshake or certificate verification failed | CA, SAN, SNI, clock, TLS policy |
+| HTTP 401 | Endpoint received request, but credentials are invalid/missing | Secret, auth scheme, key scope |
+| HTTP 403 | Request rejected by permissions/policy | Project, deployment, region, IP policy |
+| HTTP 404/405 | Path/method may be wrong or unsupported | Base URL, API path, provider docs |
 | HTTP 429 | Rate limit/quota | Usage, quota, retry policy |
-| HTTP 5xx | Provider/gateway gặp lỗi | Provider status, retry/backoff |
+| HTTP 5xx | Provider/gateway error | Provider status, retry/backoff |
 
-Không đưa toàn bộ response body vào log nếu có thể chứa thông tin nhạy cảm. Chuẩn hóa error code và lưu request ID do provider trả về khi cần điều tra.
+Do not log the entire response body if it may contain sensitive information. Normalize error codes and capture provider-returned request IDs when investigation is needed.
 
-## 8. Xác minh endpoint và cấu hình Spring AI
+## 8. Verifying Endpoints and Spring AI Configuration
 
-Spring AI provider starter thường cấu hình model, API key và có thể cả base URL/endpoint qua externalized configuration. Tên property phụ thuộc integration và phiên bản Spring AI.
+Spring AI provider starters typically configure the model, API key, and possibly the base URL/endpoint via externalized configuration. Property names depend on the integration and Spring AI version.
 
-Ví dụ minh họa cho một provider:
+Illustrative example for a provider:
 
 ```yaml
 spring:
@@ -197,80 +197,80 @@ spring:
           model: ${AI_CHAT_MODEL}
 ```
 
-Đây là ví dụ cấu trúc; hãy xác minh property thực tế trong version starter của dự án. Không mặc định mọi provider dùng cùng property hoặc cùng cách ghép base URL và API path.
+This is a structural example; verify the actual properties in your project's starter version. Do not assume all providers use the same properties or assemble base URLs and API paths the same way.
 
-Kiểm tra các điểm:
+Check these items:
 
-- Base URL có scheme https trong production khi provider yêu cầu TLS.
-- Hostname và path đúng với endpoint/model deployment.
-- Không có slash/path bị ghép lặp hoặc thiếu.
-- Model ID thuộc project/region/deployment đang dùng.
-- Credential tương ứng đúng endpoint và project.
-- Không vô tình dùng endpoint staging trong production hoặc ngược lại.
-- Không để request client có thể ghi đè base URL tùy ý.
+- The base URL uses the https scheme in production when the provider requires TLS.
+- The hostname and path match the endpoint/model deployment.
+- No duplicate or missing slashes/paths occur during URL concatenation.
+- The model ID belongs to the active project/region/deployment.
+- Credentials correspond to the exact endpoint and project.
+- Staging endpoints are not accidentally used in production or vice versa.
+- Client requests cannot arbitrarily override the base URL.
 
-Với nhiều ChatModel, ghi nhận mapping rõ giữa bean, provider, endpoint và model ID. Không suy luận rằng một bean ChatModel hoạt động chỉ vì bean khác trong cùng ứng dụng kết nối được.
+With multiple ChatModels, document a clear mapping between bean, provider, endpoint, and model ID. Do not assume one ChatModel bean works simply because another bean in the same application can connect.
 
-## 9. Proxy và egress gateway
+## 9. Proxies and Egress Gateways
 
-Một số môi trường doanh nghiệp bắt buộc outbound HTTPS qua proxy. Khi đó, kiểm tra:
+Some enterprise environments require outbound HTTPS through a proxy. In that case, verify:
 
-- Proxy hostname/port phân giải và truy cập được.
-- Runtime/JDK hoặc HTTP client được Spring AI sử dụng có cấu hình proxy đúng.
-- Proxy cho phép CONNECT đến hostname/port provider.
-- Proxy authentication được cấp an toàn.
-- TLS inspection/CA policy tương thích với runtime trust store.
-- Proxy không loại bỏ hoặc sửa các header cần thiết.
-- Không chuyển Authorization header sang host khác qua redirect.
+- The proxy hostname/port resolves and is reachable.
+- The runtime/JDK or HTTP client used by Spring AI has the proxy configured properly.
+- The proxy allows CONNECT to the provider hostname/port.
+- Proxy authentication is supplied securely.
+- TLS inspection/CA policies are compatible with the runtime trust store.
+- The proxy does not strip or alter required headers.
+- Authorization headers are not forwarded to another host via redirects.
 
-Không giả định đặt biến HTTPS_PROXY luôn đủ cho mọi Java HTTP client. Cách cấu hình proxy phụ thuộc HTTP client và provider integration mà ứng dụng sử dụng. Kiểm tra tài liệu runtime/client; nếu Spring AI dùng HTTP client tùy chỉnh, cấu hình đúng builder/client tương ứng.
+Do not assume setting HTTPS_PROXY is always sufficient for every Java HTTP client. How proxy configuration works depends on the HTTP client and provider integration the application uses. Check the runtime/client documentation; if Spring AI uses a custom HTTP client, configure the corresponding builder/client properly.
 
-Nếu tổ chức dùng egress gateway hoặc service mesh, kiểm tra cả policy route, SNI/host allowlist, timeout và observability tại gateway. Request có thể qua proxy được nhưng vẫn bị gateway từ chối theo policy.
+If the organization uses an egress gateway or service mesh, also check routing policies, SNI/host allowlists, timeouts, and observability at the gateway. A request can pass through a proxy yet still be rejected by the gateway per policy.
 
-## 10. Firewall, security group và network policy
+## 10. Firewalls, Security Groups, and Network Policies
 
-Lập danh sách kết nối tối thiểu cho workload:
+Compile a minimal connectivity list for the workload:
 
-| Source | Destination | Protocol/port | Mục đích |
+| Source | Destination | Protocol/port | Purpose |
 |---|---|---|---|
-| Application pod | DNS resolver | UDP/TCP 53 hoặc resolver endpoint được cấu hình | DNS |
+| Application pod | DNS resolver | UDP/TCP 53 or configured resolver endpoint | DNS |
 | Application pod | AI provider/gateway | TCP 443 | HTTPS inference |
-| Application pod | Database | Port database được cấu hình | Persistence |
-| Application pod | Secret manager | TCP 443 | Nạp credential |
-| Application pod | Telemetry collector | Port/protocol collector | Logs, metrics, traces |
+| Application pod | Database | Configured database port | Persistence |
+| Application pod | Secret manager | TCP 443 | Load credentials |
+| Application pod | Telemetry collector | Collector port/protocol | Logs, metrics, traces |
 
-Các port trong bảng là ví dụ phổ biến; dùng port thực tế của nền tảng. Với Kubernetes, NetworkPolicy có thể giới hạn ingress và egress theo namespace, pod selector, IP block hoặc port. Cần kiểm tra CNI có thực thi NetworkPolicy hay không; chỉ tạo YAML không đảm bảo chính sách được áp dụng nếu CNI không hỗ trợ.
+The ports in the table are common examples; use the actual ports of your platform. In Kubernetes, NetworkPolicy can restrict ingress and egress by namespace, pod selector, IP block, or port. Verify whether the CNI enforces NetworkPolicy; creating YAML alone does not guarantee the policy is enforced if the CNI does not support it.
 
-Security group/firewall ở cloud có thể là stateful hoặc stateless và có quy tắc khác nhau. Đảm bảo response traffic và ephemeral ports được xử lý theo thiết kế. Không mở inbound port cho provider nếu ứng dụng chỉ cần gọi outbound API.
+Cloud security groups/firewalls may be stateful or stateless and follow different rules. Ensure return traffic and ephemeral ports are handled per design. Do not open inbound ports for the provider if the application only needs to make outbound API calls.
 
-## 11. Kiểm tra private endpoint và IP allowlist
+## 11. Verifying Private Endpoints and IP Allowlists
 
-Một số deployment AI dùng private endpoint hoặc chỉ cho phép IP nguồn đã đăng ký. Khi đó:
+Some AI deployments use private endpoints or permit only registered source IPs. In those cases:
 
-- Workload phải nằm trong VPC/VNet hoặc mạng được peering đúng.
-- Private DNS phải trỏ hostname đến private IP phù hợp.
-- Route table phải đưa traffic qua network path được phê duyệt.
-- Security group/network ACL cho phép port cần thiết.
-- Provider/gateway đã allowlist đúng egress IP hoặc NAT address.
-- Region và resource endpoint khớp cấu hình.
+- The workload must reside in the properly peered VPC/VNet or network.
+- Private DNS must point the hostname to the appropriate private IP.
+- Route tables must direct traffic over the approved network path.
+- Security groups/network ACLs must allow the required port.
+- The provider/gateway has allowlisted the exact egress IP or NAT address.
+- Region and resource endpoints match the configuration.
 
-Địa chỉ IP public của pod/container có thể không phải IP mà provider nhìn thấy; traffic thường đi qua NAT gateway, firewall hoặc proxy. Xác minh egress IP thực tế từ nền tảng và đăng ký đúng địa chỉ theo policy.
+A pod/container's public IP address may not be the IP the provider sees; traffic often traverses a NAT gateway, firewall, or proxy. Verify the actual egress IP from the platform and register the exact address according to policy.
 
-Không dùng IP tĩnh của một lần DNS lookup để thay thế hostname nếu provider yêu cầu hostname/SNI. Private endpoint cần giữ đúng hostname để TLS certificate và routing hoạt động.
+Do not replace a hostname with a static IP from a single DNS lookup if the provider requires a hostname/SNI. Private endpoints need the correct hostname so TLS certificates and routing work properly.
 
-## 12. Kiểm tra service discovery và truy cập inbound
+## 12. Verifying Service Discovery and Inbound Access
 
-Ngoài outbound đến AI provider, cần xác minh client có thể gọi vào Spring Boot:
+In addition to outbound access to AI providers, verify that clients can call Spring Boot:
 
-1. Ứng dụng bind đúng interface và port.
-2. Container port được publish hoặc service targetPort đúng.
-3. Readiness probe chỉ đánh dấu ready khi ứng dụng đủ điều kiện phục vụ.
-4. Ingress/API gateway trỏ đúng service và path.
-5. DNS nội bộ/public trỏ đến ingress phù hợp.
-6. TLS certificate, hostname và route được cấu hình đúng.
-7. Authentication/authorization được áp dụng ở gateway hoặc ứng dụng.
+1. The application binds to the right interface and port.
+2. The container port is published or the service targetPort is correct.
+3. The readiness probe marks ready only when the application is fit to serve traffic.
+4. The ingress/API gateway points to the right service and path.
+5. Internal/public DNS points to the appropriate ingress.
+6. TLS certificates, hostnames, and routes are configured properly.
+7. Authentication/authorization is enforced at the gateway or application.
 
-Ví dụ cấu hình server:
+Example server configuration:
 
 ```yaml
 server:
@@ -278,42 +278,42 @@ server:
   address: 0.0.0.0
 ```
 
-Trong container, bind 0.0.0.0 thường cần thiết để nhận kết nối từ network namespace khác. Không expose port trực tiếp ra internet nếu ứng dụng cần đi qua ingress/gateway được kiểm soát.
+In containers, binding to 0.0.0.0 is usually required to accept connections from other network namespaces. Do not expose ports directly to the internet if the application must go through a controlled ingress/gateway.
 
-Kiểm tra service name/namespace trong Kubernetes hoặc service discovery của nền tảng. DNS nội bộ có thể phân giải service name khác với hostname từ bên ngoài cluster.
+Verify the service name/namespace in Kubernetes or your platform's service discovery. Internal DNS may resolve service names differently from hostnames outside the cluster.
 
-## 13. Health check không đồng nghĩa kiểm tra đầy đủ provider
+## 13. Health Checks Do Not Equal Full Provider Verification
 
-Health endpoint cần phản ánh trạng thái ứng dụng phù hợp với mục tiêu của nó:
+Health endpoints must reflect application state in a way that matches their purpose:
 
-- **Liveness:** process còn sống và không bị kẹt đến mức cần restart.
-- **Readiness:** instance có thể nhận traffic nghiệp vụ.
-- **Startup:** ứng dụng đã hoàn tất khởi tạo cần thiết.
-- **Dependency check:** dependency cụ thể có thể truy cập khi cần.
+- **Liveness:** the process is alive and not wedged to the point of needing a restart.
+- **Readiness:** the instance can serve business traffic.
+- **Startup:** the application has completed required initialization.
+- **Dependency check:** a specific dependency is reachable when needed.
 
-Không nên gọi model sinh nội dung ở mỗi lần health probe. Việc đó có thể phát sinh chi phí, làm tăng quota usage, gây rate limit và khiến liveness phụ thuộc sự cố provider. Một provider tạm thời không khả dụng không nhất thiết có nghĩa JVM cần restart.
+Do not invoke a generative model on every health probe. Doing so incurs cost, consumes quota, triggers rate limits, and ties liveness to provider incidents. A temporarily unavailable provider does not necessarily mean the JVM needs to restart.
 
-Nếu có dependency health check, cân nhắc kiểm tra cấu hình, DNS/TCP/TLS hoặc một endpoint status nhẹ được provider hỗ trợ. Đặt timeout ngắn, cache kết quả trong thời gian phù hợp và tách trạng thái dependency khỏi liveness. Health indicator cụ thể có thể cần được ứng dụng tự triển khai; không giả định mọi Spring AI starter đều cung cấp provider health check sẵn.
+If you include a dependency health check, consider checking configuration, DNS/TCP/TLS, or a lightweight status endpoint supported by the provider. Use short timeouts, cache results for an appropriate duration, and decouple dependency status from liveness. Specific health indicators may need to be implemented by the application; do not assume every Spring AI starter ships a built-in provider health check.
 
-## 14. Smoke test kết nối provider
+## 14. Provider Connectivity Smoke Tests
 
-Smoke test là một phép kiểm tra nhỏ chạy sau deploy hoặc theo lịch để xác minh đường đi thực tế. Có thể gồm:
+A smoke test is a small check executed after deployment or on a schedule to verify the live path. It can include:
 
-1. Đọc provider/model config đã được bind.
-2. Xác minh hostname/endpoint hợp lệ và thuộc allowlist.
-3. Kiểm tra DNS/TLS theo cách không gửi dữ liệu nhạy cảm.
-4. Thực hiện một request nhẹ đến endpoint status hoặc model nếu policy cho phép.
-5. Kiểm tra HTTP status, provider request ID và response structure.
-6. Không ghi prompt, credential hoặc response nhạy cảm vào log.
-7. Báo kết quả theo provider/model/region và timestamp.
+1. Reading the bound provider/model configuration.
+2. Verifying the hostname/endpoint is valid and on the allowlist.
+3. Checking DNS/TLS without sending sensitive data.
+4. Sending a lightweight request to a status endpoint or model if policy permits.
+5. Verifying HTTP status, provider request ID, and response structure.
+6. Not logging prompts, credentials, or sensitive responses.
+7. Reporting results by provider/model/region and timestamp.
 
-Nếu smoke test dùng model call thật, chọn prompt vô hại, giới hạn output token và tần suất. Không chạy smoke test quá thường xuyên hoặc từ từng pod khi autoscaling nếu có thể tạo chi phí/quota spike.
+If a smoke test uses a real model call, choose a benign prompt, cap output tokens, and limit frequency. Do not run smoke tests too often or from every pod during autoscaling if that could trigger cost/quota spikes.
 
-Một smoke test kết nối không chứng minh chất lượng model. Chất lượng output thuộc evaluation pipeline riêng.
+A connectivity smoke test does not prove model quality. Output quality belongs to a separate evaluation pipeline.
 
-## 15. Ví dụ kiểm tra DNS và TLS bằng Java
+## 15. Example: Checking DNS and TLS in Java
 
-Có thể tạo diagnostic utility nội bộ để kiểm tra DNS và TLS handshake mà không gọi inference:
+You can create an internal diagnostic utility to test DNS and the TLS handshake without calling inference:
 
 ```java
 import javax.net.ssl.SSLSocket;
@@ -325,7 +325,7 @@ public class EndpointNetworkCheck {
     public void check(String hostname, int port) throws Exception {
         InetAddress[] addresses = InetAddress.getAllByName(hostname);
         if (addresses.length == 0) {
-            throw new IllegalStateException("Không có DNS address");
+            throw new IllegalStateException("No DNS address");
         }
 
         SSLSocketFactory factory =
@@ -335,95 +335,95 @@ public class EndpointNetworkCheck {
                 hostname, port)) {
             socket.setSoTimeout(5_000);
             socket.startHandshake();
-            System.out.println("TLS handshake thành công");
+            System.out.println("TLS handshake succeeded");
         }
     }
 }
 ```
 
-Ví dụ chỉ minh họa DNS lookup và TLS handshake qua default JSSE trust configuration. Production diagnostic cần giới hạn hostname bằng allowlist, kiểm soát timeout cả DNS/connect, không in địa chỉ hoặc thông tin nhạy cảm nếu policy không cho phép, và không expose endpoint tùy ý qua API công khai. createSocket(hostname, port) dùng hostname để xác minh certificate; nếu tự kết nối bằng IP cần cấu hình SNI/hostname verification chính xác.
+This example illustrates only a DNS lookup and TLS handshake using the default JSSE trust configuration. Production diagnostics must restrict hostnames with an allowlist, enforce timeouts on both DNS and connect, avoid printing addresses or sensitive information if policy forbids it, and never expose arbitrary endpoints via a public API. createSocket(hostname, port) uses the hostname to verify the certificate; if connecting by IP directly, configure SNI/hostname verification explicitly.
 
-Không dùng utility này thay cho HTTP/API smoke test. TLS thành công chỉ xác minh được một phần đường kết nối.
+Do not use this utility as a substitute for HTTP/API smoke tests. Successful TLS verifies only part of the connection path.
 
-## 16. Kiểm tra HTTP request thực tế từ Spring AI
+## 16. Verifying Live HTTP Requests from Spring AI
 
-Khi DNS/TCP/TLS pass nhưng ChatClient vẫn lỗi, kiểm tra request thực tế ở các lớp:
+When DNS/TCP/TLS pass yet ChatClient still fails, inspect the actual request across layers:
 
-- Provider base URL và API path.
-- HTTP client mà starter sử dụng.
-- Credential source và auth header.
+- Provider base URL and API path.
+- The HTTP client used by the starter.
+- Credential source and auth header.
 - Model/deployment ID.
-- Request payload, media type và options.
-- Timeout, retry và proxy configuration.
-- Provider status code, request ID và response mapping.
+- Request payload, media type, and options.
+- Timeout, retry, and proxy configuration.
+- Provider status code, request ID, and response mapping.
 
-Có thể dùng HTTP client instrumentation hoặc provider request ID để chẩn đoán. Không bật wire logging toàn bộ ở production nếu có thể ghi Authorization header, prompt, file URL hoặc dữ liệu người dùng. Nếu cần debug tạm thời, redaction phải được xác minh trước và quyền truy cập log phải giới hạn.
+You can use HTTP client instrumentation or the provider request ID to diagnose. Do not enable full wire logging in production if it could record Authorization headers, prompts, file URLs, or user data. If temporary debugging is required, verify redaction beforehand and restrict log access.
 
-Nếu chỉ một provider bean lỗi trong khi provider khác hoạt động, so sánh endpoint, region, credential scope và network allowlist của từng bean. Đừng kết luận toàn bộ egress bị chặn chỉ từ một integration.
+If only one provider bean fails while another provider works, compare each bean's endpoint, region, credential scope, and network allowlist. Never conclude that all egress is blocked from a single integration alone.
 
-## 17. Timeout và giới hạn thời gian theo từng chặng
+## 17. Timeouts and Per-Hop Time Limits
 
-Một request AI có thể mất thời gian ở DNS, connect, TLS, chờ response và đọc body/stream. Cần phân biệt:
+An AI request spends time in DNS, connect, TLS, waiting for a response, and reading the body/stream. Distinguish:
 
 - DNS resolution timeout.
 - TCP connect timeout.
 - TLS handshake timeout.
 - Response/read timeout.
-- Tổng deadline nghiệp vụ.
-- Timeout ở gateway, ingress hoặc load balancer.
+- Total business deadline.
+- Gateway, ingress, or load balancer timeout.
 
-Nếu gateway timeout ngắn hơn provider timeout, client có thể nhận lỗi dù provider vẫn đang xử lý. Nếu retry bắt đầu trước khi request cũ dừng, có thể phát sinh nhiều request và chi phí. Đặt timeout theo task/model và đảm bảo tổng deadline, retry budget cùng timeout của các lớp được phối hợp.
+If the gateway timeout is shorter than the provider timeout, the client may receive an error even though the provider is still processing. If a retry begins before the previous request stops, multiple requests and extra costs can result. Set timeouts per task/model and ensure the overall deadline, retry budget, and per-layer timeouts are coordinated.
 
-Streaming cần read/idle timeout phù hợp vì kết nối mở lâu. Không dùng cùng một timeout ngắn cho tác vụ phân loại nhanh và tác vụ tạo nội dung dài nếu yêu cầu khác nhau.
+Streaming needs appropriate read/idle timeouts because connections stay open longer. Do not use the same short timeout for a quick classification task and a long content-generation task if requirements differ.
 
-## 18. Connection pooling, keep-alive và tải đồng thời
+## 18. Connection Pooling, Keep-Alive, and Concurrency
 
-HTTP client có thể dùng connection pool và keep-alive để giảm chi phí thiết lập kết nối. Khi tải tăng, cần quan sát:
+HTTP clients can use connection pools and keep-alive to reduce connection-setup overhead. As load increases, monitor:
 
-- Số connection đang dùng và đang chờ.
+- Active and waiting connections.
 - Pool acquisition timeout.
-- Connection reuse và stale connection.
+- Connection reuse and stale connections.
 - DNS refresh/TTL behavior.
-- Socket timeout và connection eviction.
-- Số request đồng thời theo provider/model.
+- Socket timeouts and connection eviction.
+- Concurrent requests per provider/model.
 
-Không tạo HTTP client mới cho từng request nếu integration hỗ trợ client dùng chung. Ngược lại, không chia sẻ một pool không giới hạn giữa các provider có quota/latency khác nhau mà không đo lường. Giới hạn concurrency và bulkhead giúp một provider chậm không làm cạn tài nguyên của các tác vụ khác.
+Do not create a new HTTP client per request if the integration supports a shared client. Conversely, do not share an unbounded pool across providers with different quotas/latencies without measuring. Concurrency limits and bulkheads prevent a slow provider from exhausting resources for other tasks.
 
-## 19. Kiểm tra từ container và Kubernetes pod
+## 19. Checking from Containers and Kubernetes Pods
 
-Trong container, kiểm tra:
+In containers, check:
 
-- Image có công cụ chẩn đoán cần thiết hay không; production image tối giản có thể không có curl, nslookup hoặc openssl.
-- DNS /etc/resolv.conf, route và network namespace.
-- CA bundle và JDK trust store.
-- Environment/proxy variables được runtime cấp.
-- NetworkPolicy và egress gateway áp dụng cho pod.
-- Secret mount/injection có đúng quyền và giá trị hay không.
+- Whether the image contains the necessary diagnostic tools; minimal production images may lack curl, nslookup, or openssl.
+- DNS /etc/resolv.conf, routes, and network namespace.
+- The CA bundle and JDK trust store.
+- Environment/proxy variables supplied by the runtime.
+- NetworkPolicy and egress gateways applied to the pod.
+- Whether secret mounts/injections have the right permissions and values.
 
-Không cài công cụ tùy tiện hoặc thay đổi production container để chẩn đoán nếu policy không cho phép. Dùng ephemeral debug container/job đã được phê duyệt và áp dụng network identity tương đương khi cần.
+Do not install arbitrary tools or modify production containers for diagnostics if policy prohibits it. Use an approved ephemeral debug container/job with an equivalent network identity when needed.
 
-Nếu dùng Kubernetes, xem xét readiness/liveness probe, Service, EndpointSlice, ingress, NetworkPolicy và DNS service. Một pod có thể resolve service nội bộ nhưng không resolve public/private provider endpoint do DNS forwarding khác nhau.
+In Kubernetes, inspect readiness/liveness probes, Services, EndpointSlices, ingresses, NetworkPolicies, and the DNS service. A pod may resolve internal services yet fail to resolve public/private provider endpoints due to differing DNS forwarding.
 
-## 20. Kiểm tra proxy và trust store trong Java runtime
+## 20. Checking Proxies and Trust Stores in the Java Runtime
 
-Java application có thể dùng HTTP client có cấu hình proxy và trust store riêng. Những yếu tố cần xác minh:
+A Java application may use an HTTP client with its own proxy and trust store configuration. Items to verify:
 
-- JDK/JRE version và TLS protocols được bật.
-- javax.net.ssl.trustStore nếu ứng dụng dùng trust store riêng.
-- CA certificates trong container image.
-- Proxy configuration của HTTP client thực tế.
-- Hostname verification và SNI.
+- JDK/JRE version and enabled TLS protocols.
+- javax.net.ssl.trustStore if the application uses a custom trust store.
+- CA certificates inside the container image.
+- Proxy configuration of the actual HTTP client.
+- Hostname verification and SNI.
 - Clock synchronization.
 
-Không in system properties hoặc environment đầy đủ ra log vì có thể chứa credential/proxy password. Khi cần kiểm tra, chỉ log tên cấu hình và trạng thái đã được redacted.
+Do not print full system properties or environment variables to logs because they may contain credentials/proxy passwords. When inspection is required, log only configuration names and redacted statuses.
 
-Nếu dùng private CA, phân phối CA certificate qua image/configuration được kiểm soát và quản lý vòng đời certificate. Không tải CA từ URL tùy ý lúc runtime rồi tự tin tưởng nó.
+If using a private CA, distribute the CA certificate via a controlled image/configuration and manage the certificate lifecycle. Never download a CA from an arbitrary URL at runtime and blindly trust it.
 
-## 21. Phân biệt lỗi mạng và lỗi provider/application
+## 21. Distinguishing Network Errors from Provider/Application Errors
 
-Chuẩn hóa lỗi để dashboard và alert phân biệt được nguyên nhân:
+Standardize errors so dashboards and alerts distinguish root causes:
 
-| Nhóm lỗi | Dấu hiệu | Nhóm xử lý |
+| Error group | Symptoms | Handling team |
 |---|---|---|
 | DNS | Unknown host, resolver timeout | DNS/platform |
 | Network route | Connect timeout, no route | Network/platform |
@@ -436,86 +436,86 @@ Chuẩn hóa lỗi để dashboard và alert phân biệt được nguyên nhân
 | Provider service | 5xx/request ID | Provider status/retry policy |
 | Application request | 400/schema/model unsupported | Application integration |
 
-Một số exception có thể bọc nhiều nguyên nhân. Ghi root cause đã làm sạch, HTTP status, provider request ID, hostname alias và correlation ID; không ghi secret hoặc payload nhạy cảm.
+Some exceptions wrap multiple causes. Record the sanitized root cause, HTTP status, provider request ID, hostname alias, and correlation ID; never record secrets or sensitive payloads.
 
-## 22. Bảo mật khi kiểm tra khả năng truy cập
+## 22. Security During Reachability Checks
 
-Diagnostic endpoint và script kiểm tra mạng có thể trở thành công cụ dò mạng nội bộ nếu nhận hostname tùy ý. Hãy:
+Diagnostic endpoints and network check scripts can become internal network scanning tools if they accept arbitrary hostnames. Be sure to:
 
-- Chỉ cho phép kiểm tra hostname/port từ allowlist cấu hình server.
-- Không cung cấp endpoint public để proxy request tùy ý.
-- Không trả DNS/IP nội bộ cho người dùng không có quyền.
-- Không cho phép redirect sang host không tin cậy.
-- Không tắt TLS validation.
-- Không ghi credential hoặc Authorization header.
-- Giới hạn tần suất, timeout và quyền chạy diagnostic.
-- Lưu audit record cho thao tác kiểm tra production.
+- Allow checking hostnames/ports only from a server-configured allowlist.
+- Never provide a public endpoint that proxies arbitrary requests.
+- Never return internal DNS/IPs to unauthorized users.
+- Disallow redirects to untrusted hosts.
+- Never disable TLS validation.
+- Never log credentials or Authorization headers.
+- Rate-limit, timeout, and restrict permissions for running diagnostics.
+- Keep audit records for production diagnostic operations.
 
-Kiểm tra mạng phải tuân theo quy trình vận hành của tổ chức. Không quét port hoặc dò dải IP ngoài phạm vi được phép.
+Network testing must follow organizational operating procedures. Do not scan ports or probe IP ranges outside the authorized scope.
 
-## 23. Observability cho kết nối provider
+## 23. Observability for Provider Connectivity
 
-Theo dõi metric theo provider/model/region ở mức cardinality hợp lý:
+Track metrics by provider/model/region at reasonable cardinality:
 
-- DNS/connect/TLS failure count.
-- HTTP status và normalized error code.
-- Connect latency, TLS handshake time, time to first token và total latency.
-- Request timeout, retry và circuit breaker state.
-- Provider request ID trong trace/log có kiểm soát.
-- Pool exhaustion và proxy/gateway errors.
-- Success rate theo deployment/region.
+- DNS/connect/TLS failure counts.
+- HTTP status and normalized error codes.
+- Connect latency, TLS handshake time, time to first token, and total latency.
+- Request timeouts, retries, and circuit breaker state.
+- Provider request IDs in controlled traces/logs.
+- Pool exhaustion and proxy/gateway errors.
+- Success rate by deployment/region.
 
-Không dùng API key, raw URL chứa token, prompt hoặc user ID làm metric label. Có thể dùng provider alias, model ID đã chuẩn hóa và operation type. Đặt alert cho tỷ lệ lỗi tăng, latency p95/p99, provider unreachable và pool saturation.
+Never use API keys, raw URLs containing tokens, prompts, or user IDs as metric labels. You may use provider aliases, normalized model IDs, and operation types. Set alerts for elevated error rates, p95/p99 latency, unreachable providers, and pool saturation.
 
-## 24. Runbook chẩn đoán theo thứ tự
+## 24. Ordered Diagnostic Runbook
 
-Khi ứng dụng không gọi được model, đi theo trình tự:
+When the application cannot call a model, follow this sequence:
 
-1. Xác nhận lỗi xảy ra ở môi trường nào và từ workload nào.
-2. Xác minh provider base URL, hostname, port và model deployment.
-3. Kiểm tra DNS từ đúng container/pod.
-4. Kiểm tra route, TCP port và egress/firewall.
-5. Kiểm tra proxy/egress gateway.
-6. Kiểm tra TLS certificate, trust store, SNI và clock.
-7. Kiểm tra HTTP endpoint/path và status.
-8. Kiểm tra credential, project, region, quota và model permission.
-9. Kiểm tra request payload, timeout, retry và response mapping.
-10. Ghi nhận provider request ID/correlation ID và chuyển đúng nhóm xử lý.
+1. Confirm which environment and which workload experienced the error.
+2. Verify the provider base URL, hostname, port, and model deployment.
+3. Check DNS from the actual container/pod.
+4. Check routing, TCP port, and egress/firewall.
+5. Check proxy/egress gateway.
+6. Check TLS certificates, trust store, SNI, and clock.
+7. Check HTTP endpoint/path and status.
+8. Check credentials, project, region, quota, and model permissions.
+9. Check request payload, timeout, retry, and response mapping.
+10. Record the provider request ID/correlation ID and escalate to the right team.
 
-Mỗi bước nên lưu kết quả pass/fail và timestamp. Nếu DNS fail, chưa cần điều tra structured output. Nếu HTTP 401, không tiếp tục thay đổi firewall khi đường kết nối đã tới endpoint.
+Record pass/fail results and timestamps at each step. If DNS fails, there is no need to investigate structured output yet. If HTTP returns 401, stop changing firewall rules since the connection already reached the endpoint.
 
-## 25. Bài thực hành: xác minh kết nối từ môi trường triển khai
+## 25. Hands-on Exercise: Verifying Connectivity from the Deployment Environment
 
-Triển khai một Spring Boot service dùng Spring AI đến provider được phê duyệt:
+Deploy a Spring Boot service using Spring AI to an approved provider:
 
-1. Ghi lại base URL, model ID, port và region trong cấu hình không chứa secret.
-2. Lập bảng luồng inbound/outbound và xin allowlist cần thiết.
-3. Chạy DNS lookup từ đúng container/pod.
-4. Kiểm tra TCP connect đến endpoint port.
-5. Xác minh TLS certificate/SNI bằng trust store của runtime.
-6. Kiểm tra HTTP status hoặc health endpoint được provider công bố.
-7. Chạy một smoke test inference có giới hạn token và không dùng dữ liệu nhạy cảm.
-8. Mô phỏng DNS lỗi, egress block, TLS trust failure, 401, 403, 429 và timeout; xác minh error classification.
-9. Kiểm tra readiness/liveness không gọi model liên tục.
-10. Ghi metric và runbook để nhóm vận hành xác định lớp lỗi.
+1. Record the base URL, model ID, port, and region in non-secret configuration.
+2. Document inbound/outbound flows and request the necessary allowlists.
+3. Run a DNS lookup from the actual container/pod.
+4. Test TCP connectivity to the endpoint port.
+5. Verify the TLS certificate/SNI using the runtime's trust store.
+6. Check the HTTP status or provider-published health endpoint.
+7. Run a token-limited inference smoke test without sensitive data.
+8. Simulate DNS failure, egress block, TLS trust failure, 401, 403, 429, and timeout; verify error classification.
+9. Verify readiness/liveness probes do not call the model continuously.
+10. Document metrics and a runbook so operations can pinpoint the failing layer.
 
-Bài thực hành hoàn thành khi workload có thể truy cập đúng provider endpoint theo policy, phân biệt được lỗi mạng với lỗi credential/quota/API và có hướng chẩn đoán từ môi trường triển khai thực tế.
+The exercise is complete when the workload can reach the right provider endpoint per policy, distinguish network failures from credential/quota/API errors, and has a diagnostic procedure from the real deployment environment.
 
-## 26. Checklist tự đánh giá
+## 26. Self-Assessment Checklist
 
-- [ ] Tôi liệt kê được inbound, outbound và internal network flows của ứng dụng.
-- [ ] Tôi phân biệt DNS, routing, TCP, TLS, HTTP và provider/application errors.
-- [ ] Tôi kiểm tra từ đúng container, pod hoặc VM đang chạy ứng dụng.
-- [ ] Tôi xác minh hostname, private DNS, route, NAT và egress allowlist.
-- [ ] Tôi kiểm tra TCP port mà không coi đó là bằng chứng API hoạt động.
-- [ ] Tôi xác minh certificate, CA trust, hostname và SNI; không tắt TLS validation.
-- [ ] Tôi kiểm tra base URL, API path, model ID, region và credential scope.
-- [ ] Tôi cấu hình proxy/egress gateway cho HTTP client thực tế.
-- [ ] Tôi kiểm soát firewall, security group và Kubernetes NetworkPolicy.
-- [ ] Tôi phân biệt liveness, readiness, dependency health và smoke test.
-- [ ] Tôi đặt timeout/deadline phù hợp với provider và streaming.
-- [ ] Tôi theo dõi connection pool, retry, latency và provider request ID.
-- [ ] Tôi bảo vệ diagnostic endpoint, log và secret trong quá trình kiểm tra.
-- [ ] Tôi có runbook phân loại và chuyển lỗi đến đúng nhóm xử lý.
+- [ ] I can list the application's inbound, outbound, and internal network flows.
+- [ ] I distinguish DNS, routing, TCP, TLS, HTTP, and provider/application errors.
+- [ ] I test from the actual container, pod, or VM running the application.
+- [ ] I verify hostnames, private DNS, routes, NAT, and egress allowlists.
+- [ ] I test TCP ports without treating that as proof the API works.
+- [ ] I verify certificates, CA trust, hostnames, and SNI; I never disable TLS validation.
+- [ ] I verify the base URL, API path, model ID, region, and credential scope.
+- [ ] I configure proxies/egress gateways for the actual HTTP client.
+- [ ] I control firewalls, security groups, and Kubernetes NetworkPolicies.
+- [ ] I distinguish liveness, readiness, dependency health, and smoke tests.
+- [ ] I set timeouts/deadlines appropriate for the provider and streaming.
+- [ ] I monitor connection pools, retries, latency, and provider request IDs.
+- [ ] I protect diagnostic endpoints, logs, and secrets during testing.
+- [ ] I have a runbook to classify and escalate errors to the right team.
 
-Khi hoàn thành checklist, người học có thể xác minh đường kết nối của ứng dụng Spring AI từ môi trường triển khai đến provider, phát hiện lỗi ở đúng lớp mạng hoặc ứng dụng và thiết lập kiểm tra sức khỏe cùng quy trình vận hành an toàn.
+Once you complete the checklist, you can verify a Spring AI application's connectivity path from the deployment environment to the provider, pinpoint failures at the exact network or application layer, and establish safe health checks and operational procedures.

@@ -1,21 +1,21 @@
-# Config-first và discovery-first trong mô hình bootstrap
+# Config-First and Discovery-First in the Bootstrap Model
 
-Trong mô hình bootstrap cũ của Spring Cloud Config Client, ứng dụng phải tìm được Config Server trước khi có thể tải cấu hình tập trung. Có hai cách định vị server phổ biến: **config-first**, trong đó client biết trước URI của Config Server; và **discovery-first**, trong đó client hỏi service registry để tìm một instance Config Server theo service ID.
+In the legacy bootstrap model of Spring Cloud Config Client, the application must locate the Config Server before it can download centralized configuration. There are two common server discovery approaches: **config-first**, where the client knows the Config Server URI ahead of time; and **discovery-first**, where the client queries a service registry to look up a Config Server instance by service ID.
 
-Hai cách đều phục vụ cùng mục tiêu lấy cấu hình theo application, profile và label. Điểm khác nhau nằm ở bước tìm địa chỉ Config Server, các thành phần hạ tầng cần có và cách xử lý khi service registry hoặc Config Server chưa sẵn sàng. Chọn đúng mô hình giúp quá trình khởi động dễ dự đoán và tránh tạo vòng phụ thuộc giữa Config Server, service registry và các ứng dụng.
+Both approaches serve the same goal of fetching configuration by application, profile, and label. The difference lies in how the Config Server address is resolved, which infrastructure components are required, and how failures are handled when the service registry or Config Server is not yet available. Choosing the right model keeps startup predictable and avoids circular dependencies between the Config Server, service registry, and applications.
 
-## 1. Bootstrap context trong Config Client cũ
+## 1. Bootstrap Context in the Legacy Config Client
 
-Ở mô hình legacy, Spring Cloud tạo một bootstrap context để nạp các thuộc tính cần thiết cho quá trình khởi tạo ứng dụng chính. Config Client sử dụng context này để tìm Config Server, gửi yêu cầu cấu hình và thêm các remote `PropertySource` vào `Environment`.
+In the legacy model, Spring Cloud creates a bootstrap context to load properties required to initialize the main application. The Config Client uses this context to locate the Config Server, send configuration requests, and add remote `PropertySource` instances into the `Environment`.
 
-Các thuộc tính cần thiết để tìm server phải có sẵn trước khi gọi Config Server. Chúng thường được đặt trong `bootstrap.yml` hoặc được cung cấp qua biến môi trường/tham số khởi chạy. Ví dụ, client cần biết:
+The properties needed to locate the server must be available before calling the Config Server. They are typically placed in `bootstrap.yml` or supplied via environment variables/startup arguments. For example, the client needs to know:
 
-- `spring.application.name`: tên ứng dụng mà Config Server sẽ tìm cấu hình.
-- URI Config Server nếu dùng config-first.
-- Cấu hình service discovery và service ID nếu dùng discovery-first.
-- Thông tin xác thực và TLS cần thiết để truy cập hạ tầng.
+- `spring.application.name`: the application name for which the Config Server looks up configuration.
+- The Config Server URI if using config-first.
+- Service discovery settings and service ID if using discovery-first.
+- Authentication and TLS details required to access the infrastructure.
 
-Luồng bootstrap tổng quát:
+General bootstrap flow:
 
 ```mermaid
 flowchart TD
@@ -31,13 +31,13 @@ flowchart TD
     I --> J[Create main application context]
 ```
 
-Config-first và discovery-first là hai chiến lược định vị Config Server trong giai đoạn bootstrap. Chúng không thay đổi ý nghĩa của application, profile hay label trong yêu cầu cấu hình.
+Config-first and discovery-first are two strategies for locating the Config Server during the bootstrap phase. They do not change the meaning of application, profile, or label in the configuration request.
 
-## 2. Config-first: khai báo URI trực tiếp
+## 2. Config-First: Declaring the URI Directly
 
-Với config-first, client biết địa chỉ Config Server từ trước. Đây là cách đơn giản nhất khi địa chỉ server ổn định hoặc được cung cấp qua cấu hình triển khai.
+With config-first, the client knows the Config Server address in advance. This is the simplest approach when the server address is stable or provided via deployment configuration.
 
-Ví dụ `bootstrap.yml` của client:
+Client `bootstrap.yml` example:
 
 ```yaml
 spring:
@@ -49,34 +49,34 @@ spring:
       fail-fast: true
 ```
 
-Client kết nối trực tiếp đến URI đã khai báo. Config Server tiếp nhận yêu cầu cho `orders-service` và profile đang hoạt động, sau đó đọc backend cấu hình và trả về các property source.
+The client connects directly to the declared URI. The Config Server receives the request for `orders-service` and the active profile, reads the configuration backend, and returns the property sources.
 
-Ưu điểm của config-first:
+Advantages of config-first:
 
-- Không cần service registry để tìm Config Server.
-- Ít thành phần phụ thuộc trong giai đoạn bootstrap.
-- Dễ kiểm tra bằng `curl`, log và cấu hình mạng.
-- Phù hợp với địa chỉ DNS ổn định, service nội bộ hoặc môi trường nhỏ.
+- No service registry is required to locate the Config Server.
+- Fewer dependencies during the bootstrap phase.
+- Easy to verify with `curl`, logs, and network configuration.
+- Well-suited for stable DNS addresses, internal services, or small environments.
 
-Giới hạn của config-first:
+Limitations of config-first:
 
-- Client phải biết URI chính xác.
-- Khi Config Server đổi hostname, cổng hoặc topology, cần cập nhật cấu hình client hay cấu hình triển khai.
-- Nếu có nhiều instance Config Server, cần có một địa chỉ ổn định phía trước, chẳng hạn DNS, load balancer hoặc service virtual IP.
+- The client must know the exact URI.
+- When the Config Server changes hostname, port, or topology, client configuration or deployment configuration must be updated.
+- If there are multiple Config Server instances, a stable address must sit in front of them, such as DNS, a load balancer, or a service virtual IP.
 
-Có thể cung cấp URI qua biến môi trường thay vì cố định trong file:
+The URI can be supplied via an environment variable instead of hardcoding it in the file:
 
 ```bash
 SPRING_CLOUD_CONFIG_URI=https://config.example.internal
 ```
 
-Với HTTPS, client cần tin cậy chứng chỉ của server và kiểm tra hostname. Timeout, TLS và xác thực là các cấu hình riêng; chỉ khai báo URI không tự giải quyết những yêu cầu đó.
+With HTTPS, the client must trust the server certificate and validate the hostname. Timeouts, TLS, and authentication are separate settings; declaring the URI alone does not address those requirements.
 
-## 3. Discovery-first: tìm Config Server qua service registry
+## 3. Discovery-First: Locating Config Server via a Service Registry
 
-Với discovery-first, client không cần biết trước URI cụ thể của Config Server. Client truy vấn service registry, tìm service ID của Config Server rồi sử dụng địa chỉ instance được registry công bố.
+With discovery-first, the client does not need to know a specific Config Server URI in advance. The client queries the service registry, looks up the Config Server's service ID, and uses an instance address published by the registry.
 
-Ví dụ `bootstrap.yml` của client dùng Eureka:
+Example client `bootstrap.yml` using Eureka:
 
 ```yaml
 spring:
@@ -95,25 +95,25 @@ eureka:
       defaultZone: http://eureka.internal:8761/eureka/
 ```
 
-Hai thuộc tính quan trọng:
+Two important properties:
 
-- `spring.cloud.config.discovery.enabled: true` bật việc tìm Config Server thông qua `DiscoveryClient`.
-- `spring.cloud.config.discovery.service-id` chỉ định service ID cần tra cứu. Giá trị mặc định thường là `configserver`; khai báo tường minh giúp tránh nhầm tên giữa các môi trường.
+- `spring.cloud.config.discovery.enabled: true` enables locating the Config Server through `DiscoveryClient`.
+- `spring.cloud.config.discovery.service-id` specifies the service ID to look up. The default value is typically `configserver`; declaring it explicitly helps avoid name mismatches across environments.
 
-Client cũng cần dependency discovery client tương ứng, ví dụ `spring-cloud-starter-netflix-eureka-client` khi dùng Eureka. Với Consul hoặc registry khác, dùng starter và cấu hình tương ứng của hệ sinh thái đó.
+The client also needs the corresponding discovery client dependency, such as `spring-cloud-starter-netflix-eureka-client` when using Eureka. For Consul or other registries, use the starter and configuration for that ecosystem.
 
-Discovery-first hữu ích khi:
+Discovery-first is useful when:
 
-- Config Server có nhiều instance và địa chỉ instance có thể thay đổi.
-- Hạ tầng đã có service registry làm nguồn khám phá dịch vụ chung.
-- Muốn client tìm Config Server theo service ID thay vì lưu địa chỉ vật lý.
-- Các môi trường có topology khác nhau nhưng dùng chung tên dịch vụ.
+- The Config Server has multiple instances and instance addresses can change.
+- The infrastructure already has a service registry as a shared service discovery source.
+- You want clients to locate the Config Server by service ID rather than storing physical addresses.
+- Environments have different topologies while sharing the same service name.
 
-Đổi lại, discovery-first tạo thêm một phụ thuộc trong quá trình bootstrap: client phải truy cập được registry trước khi lấy được cấu hình từ Config Server.
+In return, discovery-first introduces an extra dependency during bootstrap: the client must be able to reach the registry before fetching configuration from the Config Server.
 
-## 4. Đăng ký Config Server vào registry
+## 4. Registering the Config Server with the Registry
 
-Để client tìm thấy Config Server, chính Config Server phải đăng ký với service registry. Ví dụ cấu hình Eureka ở phía Config Server:
+For clients to discover the Config Server, the Config Server itself must register with the service registry. Example Eureka configuration on the Config Server side:
 
 ```yaml
 server:
@@ -136,17 +136,17 @@ eureka:
     prefer-ip-address: true
 ```
 
-Ứng dụng server cũng cần bật Config Server bằng `@EnableConfigServer` và có dependency discovery client. Tên `spring.application.name` phải khớp service ID mà client tra cứu, trong ví dụ là `configserver`.
+The server application must also enable Config Server with `@EnableConfigServer` and include the discovery client dependency. `spring.application.name` must match the service ID looked up by clients—in this example, `configserver`.
 
-`prefer-ip-address: true` chỉ phù hợp khi địa chỉ IP được registry công bố có thể truy cập từ các client. Trong môi trường container hoặc Kubernetes, cần cân nhắc hostname/service DNS mà các client có thể phân giải được. Địa chỉ instance không thể truy cập sẽ khiến discovery trả về kết quả nhưng client vẫn không kết nối được.
+`prefer-ip-address: true` is only appropriate when the IP address published by the registry is reachable from clients. In container or Kubernetes environments, consider using a hostname/service DNS that clients can resolve. An unreachable instance address causes discovery to return a result while the client still fails to connect.
 
-Khi có nhiều Config Server instance, registry công bố các instance đang đăng ký. Việc chọn instance hoặc cân bằng tải phụ thuộc discovery client, load-balancer và cấu hình của phiên bản Spring Cloud đang sử dụng. Hãy xác minh hành vi thực tế thay vì giả định rằng mọi client luôn được phân phối đồng đều.
+When there are multiple Config Server instances, the registry publishes the registered instances. Instance selection or load balancing depends on the discovery client, load balancer, and configuration of the Spring Cloud version in use. Verify actual behavior instead of assuming every client is always distributed evenly.
 
-## 5. Những gì phải có sẵn trước khi tải remote config
+## 5. What Must Be Available Before Loading Remote Config
 
-Discovery-first không loại bỏ nhu cầu cấu hình ban đầu. Client cần có đủ thông tin để kết nối service registry, bởi vì chính Config Server mới là nơi cung cấp cấu hình tập trung.
+Discovery-first does not eliminate the need for initial configuration. The client needs sufficient information to connect to the service registry, because the Config Server itself is what provides centralized configuration.
 
-Ví dụ, các thuộc tính sau phải có sẵn trong bootstrap context hoặc nguồn cấu hình sớm tương đương:
+For example, the following properties must be available in the bootstrap context or an equivalent early configuration source:
 
 ```yaml
 spring:
@@ -164,26 +164,26 @@ eureka:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
 ```
 
-Các thuộc tính dùng để tìm registry không thể chỉ nằm trong remote Config Server repository mà client chưa truy cập được. Nếu client cần Config Server để biết địa chỉ Eureka, nhưng lại cần Eureka để tìm Config Server, hệ thống sẽ rơi vào vòng phụ thuộc.
+Properties used to locate the registry cannot live solely inside the remote Config Server repository that the client cannot yet reach. If the client needs the Config Server to learn the Eureka address, yet needs Eureka to locate the Config Server, the system falls into a circular dependency.
 
-Vì vậy, hãy giữ các thông tin tối thiểu như registry URI, truststore và credential truy cập registry trong bootstrap configuration hoặc trong cơ chế triển khai an toàn. Các cấu hình nghiệp vụ còn lại có thể được nạp từ Config Server sau khi kết nối thành công.
+Therefore, keep minimal details such as the registry URI, truststore, and registry access credentials in bootstrap configuration or a secure deployment mechanism. Remaining business configuration can be loaded from the Config Server after a successful connection.
 
-## 6. So sánh config-first và discovery-first
+## 6. Comparing Config-First and Discovery-First
 
-| Tiêu chí | Config-first | Discovery-first |
+| Criterion | Config-first | Discovery-first |
 |---|---|---|
-| Cách tìm server | Dùng URI đã khai báo trong client. | Tra cứu service ID trong registry. |
-| Phụ thuộc bootstrap | Config Server và mạng đến URI. | Service registry, discovery client, Config Server và mạng đến instance. |
-| Thay đổi địa chỉ instance | Cần cập nhật URI hoặc hạ tầng DNS/load balancer. | Registry cập nhật danh sách instance; client tra cứu theo service ID. |
-| Số thành phần cần cấu hình | Ít hơn. | Nhiều hơn do cần registry và discovery integration. |
-| Phù hợp | Địa chỉ ổn định, môi trường đơn giản. | Hệ thống có service discovery và nhiều instance động. |
-| Rủi ro chính | URI lỗi thời hoặc endpoint không sẵn sàng. | Registry không sẵn sàng, đăng ký sai service ID hoặc instance không thể truy cập. |
+| Server lookup method | Uses a URI declared on the client. | Looks up a service ID in the registry. |
+| Bootstrap dependencies | Config Server and network access to the URI. | Service registry, discovery client, Config Server, and network access to instances. |
+| Instance address changes | Requires updating the URI or DNS/load balancer infrastructure. | Registry updates the instance list; client looks up by service ID. |
+| Number of components to configure | Fewer. | More, due to requiring registry and discovery integration. |
+| Best suited for | Stable addresses, simple environments. | Systems with service discovery and multiple dynamic instances. |
+| Main risks | Stale URI or unavailable endpoint. | Registry unavailable, wrong service ID registered, or unreachable instance. |
 
-Không có lựa chọn nào luôn tốt hơn. Nếu hệ thống chưa có service registry, config-first thường dễ vận hành hơn. Nếu discovery đã là nền tảng chuẩn của hệ thống và Config Server có nhiều instance động, discovery-first có thể giảm việc quản lý URI tĩnh ở từng client.
+Neither option is universally better. If a system does not yet have a service registry, config-first is usually easier to operate. If discovery is already a standard platform layer and the Config Server has multiple dynamic instances, discovery-first can reduce managing static URIs on each client.
 
-## 7. Xác thực, TLS và bảo vệ thông tin bootstrap
+## 7. Authentication, TLS, and Protecting Bootstrap Information
 
-Config Server thường cung cấp cấu hình nội bộ, vì vậy endpoint có thể yêu cầu xác thực. Trong mô hình bootstrap cũ, client có thể khai báo username/password hoặc credential tương ứng trong bootstrap configuration:
+The Config Server typically serves internal configuration, so its endpoints may require authentication. In the legacy bootstrap model, the client can declare a username/password or corresponding credentials in bootstrap configuration:
 
 ```yaml
 spring:
@@ -193,17 +193,17 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ```
 
-Giá trị thực nên được cung cấp từ secret manager hoặc cơ chế quản lý bí mật của nền tảng. Không commit mật khẩu, token hoặc private key trong repository cấu hình.
+Actual values should be provided from a secret manager or the platform's secret management mechanism. Never commit passwords, tokens, or private keys to configuration repositories.
 
-Với discovery-first, registry chỉ cung cấp thông tin instance; nó không thay thế xác thực giữa client và Config Server. Client vẫn cần credential hoặc cơ chế token phù hợp để gọi endpoint cấu hình. Nếu registry công bố URI HTTPS, client phải tin cậy chứng chỉ của Config Server.
+With discovery-first, the registry only provides instance metadata; it does not replace authentication between the client and Config Server. The client still needs credentials or an appropriate token mechanism to call configuration endpoints. If the registry advertises an HTTPS URI, the client must trust the Config Server's certificate.
 
-Đồng thời bảo vệ kết nối đến registry. Dùng TLS và thông tin xác thực riêng nếu service registry yêu cầu. Tránh công bố thông tin nhạy cảm trong metadata instance, log discovery hoặc health details.
+Also secure the connection to the registry. Use TLS and separate authentication credentials if the service registry requires them. Avoid exposing sensitive information in instance metadata, discovery logs, or health details.
 
-## 8. Fail-fast, retry và thời gian khởi động
+## 8. Fail-Fast, Retry, and Startup Time
 
-Trong bootstrap cũ, `spring.cloud.config.fail-fast: true` yêu cầu ứng dụng báo lỗi khởi động khi không lấy được cấu hình từ xa theo điều kiện của Config Client. Điều này phù hợp khi cấu hình tập trung là điều kiện bắt buộc để dịch vụ hoạt động an toàn.
+In legacy bootstrap, `spring.cloud.config.fail-fast: true` tells the application to fail startup if remote configuration cannot be fetched under the Config Client's conditions. This is appropriate when centralized configuration is mandatory for the service to operate safely.
 
-Có thể cấu hình retry nếu ứng dụng có dependency và cấu hình phù hợp với phiên bản Spring Cloud đang dùng:
+Retry can be configured if the application has dependencies and settings compatible with the Spring Cloud version in use:
 
 ```yaml
 spring:
@@ -217,47 +217,47 @@ spring:
         multiplier: 1.5
 ```
 
-Retry có thể giúp vượt qua gián đoạn ngắn khi Config Server hoặc registry vừa khởi động. Tuy nhiên, retry không thay thế readiness check hay xử lý phụ thuộc đúng thứ tự. Nếu registry không hoạt động lâu, client discovery-first vẫn không thể tìm Config Server; tăng số lần thử chỉ kéo dài thời gian chờ.
+Retry can help survive brief interruptions when the Config Server or registry is still starting up. However, retry does not replace readiness checks or proper dependency ordering. If the registry stays down for a long time, a discovery-first client still cannot locate the Config Server; increasing attempts only extends the wait time.
 
-Khi thiết kế thời gian khởi động, hãy tính cả thời gian truy cập registry, tìm instance, kết nối Config Server, đọc backend cấu hình và các lần retry. Cần phối hợp connect timeout, read timeout, retry và ngân sách startup của nền tảng.
+When budgeting startup time, account for accessing the registry, resolving instances, connecting to the Config Server, reading the configuration backend, and retry attempts. Coordinate connect timeout, read timeout, retry, and the platform's startup budget.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Client kết nối sai địa chỉ Config Server | URI config-first lỗi thời hoặc sai port. | Kiểm tra `spring.cloud.config.uri`, DNS và cấu hình triển khai. |
-| Discovery không tìm thấy `configserver` | Server chưa đăng ký, service ID không khớp hoặc registry chưa cập nhật. | Kiểm tra `spring.application.name` phía server và `discovery.service-id` phía client. |
-| Registry trả về instance nhưng client không kết nối được | Hostname/IP quảng bá không thể truy cập từ client. | Kiểm tra metadata instance, DNS, route mạng và cổng server. |
-| Client không thể truy cập registry lúc bootstrap | Registry URI, credential hoặc TLS chưa được cấu hình cục bộ. | Đặt thông tin tối thiểu trong bootstrap configuration và kiểm tra kết nối registry. |
-| Ứng dụng khởi động theo vòng phụ thuộc | Registry hoặc Config Server lại cần cấu hình từ chính Config Server để khởi động. | Tách cấu hình hạ tầng tối thiểu khỏi remote config. |
-| Config Server tìm được nhưng trả `401`/`403` | Credential hoặc quyền truy cập endpoint sai. | Kiểm tra xác thực Config Server riêng với xác thực registry. |
-| Client lấy được cấu hình ở một môi trường nhưng không ở môi trường khác | URI, service ID, DNS hoặc registry namespace khác nhau. | So sánh bootstrap properties và service registration giữa môi trường. |
+| Client connects to wrong Config Server address | Stale config-first URI or wrong port. | Check `spring.cloud.config.uri`, DNS, and deployment configuration. |
+| Discovery cannot find `configserver` | Server not registered, mismatched service ID, or registry not updated yet. | Check `spring.application.name` on server and `discovery.service-id` on client. |
+| Registry returns instance but client cannot connect | Advertised hostname/IP is unreachable from client. | Check instance metadata, DNS, network routes, and server port. |
+| Client cannot reach registry during bootstrap | Registry URI, credentials, or TLS not configured locally. | Put minimal details in bootstrap configuration and verify registry connectivity. |
+| Application startup hits circular dependency | Registry or Config Server itself needs config from Config Server to start. | Separate minimal infrastructure config from remote config. |
+| Config Server found but returns `401`/`403` | Incorrect credentials or endpoint access permissions. | Check Config Server authentication separately from registry authentication. |
+| Client gets config in one environment but not another | URI, service ID, DNS, or registry namespace differs. | Compare bootstrap properties and service registration across environments. |
 
-## 10. Quy trình chẩn đoán theo từng bước
+## 10. Step-by-Step Diagnostic Procedure
 
-Khi client không lấy được cấu hình, hãy xác định đang dùng config-first hay discovery-first trước khi kiểm tra:
+When a client fails to fetch configuration, identify whether config-first or discovery-first is being used before investigating:
 
-1. **Kiểm tra bootstrap mode:** xác nhận ứng dụng có bật bootstrap context theo phiên bản đang dùng và `bootstrap.yml` được nạp.
-2. **Kiểm tra application:** xác nhận `spring.application.name` đúng với tên file cấu hình và tên client yêu cầu.
-3. **Nếu config-first:** kiểm tra URI, DNS, port, TLS, authentication và khả năng truy cập trực tiếp từ runtime client.
-4. **Nếu discovery-first:** kiểm tra kết nối registry, discovery client, service ID, instance đăng ký và địa chỉ instance được quảng bá.
-5. **Kiểm tra Config Server:** gọi health endpoint và xác minh server có thể đọc backend Git/Native.
-6. **Kiểm tra request:** xác nhận profile, label và Environment response chứa các property source mong muốn.
-7. **Kiểm tra log:** đối chiếu log client, registry và Config Server theo cùng timestamp để tìm bước thất bại đầu tiên.
+1. **Check bootstrap mode:** confirm the application enables the bootstrap context per the version in use and that `bootstrap.yml` is loaded.
+2. **Check application:** confirm `spring.application.name` matches the configuration file name and what the client requests.
+3. **If config-first:** check URI, DNS, port, TLS, authentication, and direct reachability from the client runtime.
+4. **If discovery-first:** check registry connectivity, discovery client, service ID, registered instances, and advertised instance addresses.
+5. **Check Config Server:** call the health endpoint and verify the server can read its Git/Native backend.
+6. **Check request:** confirm the profile, label, and Environment response contain the expected property sources.
+7. **Check logs:** correlate client, registry, and Config Server logs by timestamp to find the first failing step.
 
-Với config-first, có thể kiểm tra endpoint trực tiếp:
+With config-first, you can test the endpoint directly:
 
 ```bash
 curl -i http://config-server.internal:8888/orders-service/prod/main
 ```
 
-Với discovery-first, trước hết kiểm tra registry có đăng ký service ID `configserver` và trả về địa chỉ instance hợp lệ. Sau đó thử gọi Environment API bằng địa chỉ instance đó từ cùng môi trường mạng của client.
+With discovery-first, first verify that the registry has registered service ID `configserver` and returns valid instance addresses. Then test calling the Environment API using that instance address from the client's network environment.
 
-## 11. Bootstrap cũ và Config Data API
+## 11. Legacy Bootstrap vs. Config Data API
 
-Config-first và discovery-first trong bài học này tập trung vào mô hình bootstrap context cũ, thường dùng `bootstrap.yml`, `spring.cloud.config.uri` và các thuộc tính `spring.cloud.config.discovery.*`.
+Config-first and discovery-first in this lesson focus on the legacy bootstrap context model, typically using `bootstrap.yml`, `spring.cloud.config.uri`, and `spring.cloud.config.discovery.*` properties.
 
-Các ứng dụng Spring Boot hiện đại thường dùng Config Data API với `spring.config.import`:
+Modern Spring Boot applications typically use the Config Data API with `spring.config.import`:
 
 ```yaml
 spring:
@@ -267,24 +267,24 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Config Data API có cơ chế nạp cấu hình và thứ tự property source khác bootstrap cũ. Một số khả năng discovery và thuộc tính liên quan vẫn phụ thuộc release train và cách tích hợp discovery client. Khi chuyển đổi, không nên sao chép nguyên cấu hình bootstrap sang Config Data API mà không kiểm tra tài liệu phiên bản đang sử dụng.
+The Config Data API has a different configuration loading mechanism and property source ordering than legacy bootstrap. Some discovery capabilities and related properties still depend on the release train and discovery client integration. When migrating, do not copy bootstrap configuration verbatim to the Config Data API without checking the documentation for the version in use.
 
-Với dự án legacy, cần xác nhận bootstrap context được bật. Ở các phiên bản Spring Cloud cũ, bootstrap thường được kích hoạt theo mặc định; ở các thế hệ Spring Boot/Spring Cloud mới hơn, có thể cần `spring-cloud-starter-bootstrap` hoặc cấu hình tương ứng để bật lại. Hãy dùng đúng hướng dẫn của release train trong dự án.
+For legacy projects, ensure the bootstrap context is enabled. In older Spring Cloud versions, bootstrap was typically enabled by default; in newer Spring Boot/Spring Cloud generations, `spring-cloud-starter-bootstrap` or corresponding configuration may be required to re-enable it. Follow the exact guide for the release train in your project.
 
-## 12. Chọn chiến lược phù hợp
+## 12. Choosing the Right Strategy
 
-Chọn **config-first** khi Config Server có URI ổn định, môi trường ít thay đổi hoặc tổ chức muốn giữ bootstrap đơn giản. Một DNS alias hoặc load balancer ổn định có thể giúp che giấu thay đổi instance mà không cần service discovery ở client.
+Choose **config-first** when the Config Server has a stable URI, environments change infrequently, or the organization wants to keep bootstrap simple. A stable DNS alias or load balancer can hide instance changes without requiring client-side service discovery.
 
-Chọn **discovery-first** khi hệ thống đã vận hành registry đáng tin cậy, Config Server có thể scale hoặc thay đổi instance thường xuyên và client có thể truy cập registry ngay từ bootstrap. Đảm bảo Config Server đăng ký đúng service ID, instance quảng bá địa chỉ có thể truy cập và registry không phụ thuộc vòng ngược vào cấu hình mà nó giúp phân phối.
+Choose **discovery-first** when the system already operates a reliable registry, the Config Server may scale or change instances frequently, and clients can access the registry right at bootstrap time. Ensure the Config Server registers under the correct service ID, instances advertise reachable addresses, and the registry does not circularly depend on configuration it helps distribute.
 
-Với cả hai mô hình, hãy quản lý rõ cấu hình bootstrap tối thiểu, bảo vệ credential, thiết lập timeout/retry hợp lý và kiểm tra request theo application/profile/label trước khi đưa thay đổi vào production.
+In both models, explicitly manage minimal bootstrap configuration, protect credentials, set sensible timeouts/retries, and test requests by application/profile/label before rolling out changes to production.
 
-## 13. Tổng kết
+## 13. Summary
 
-- Config-first dùng URI Config Server được khai báo sẵn, thường qua `spring.cloud.config.uri` trong bootstrap configuration.
-- Discovery-first dùng `spring.cloud.config.discovery.enabled: true` và `service-id` để tìm Config Server qua service registry.
-- Discovery-first cần discovery client và Config Server phải đăng ký dưới service ID mà client tra cứu.
-- Thông tin truy cập registry phải có sẵn trước khi lấy remote config; không đặt cấu hình cần thiết để tìm Config Server chỉ trong chính Config Server.
-- Config Server discovery không thay thế xác thực, TLS hoặc kiểm tra địa chỉ instance có thể truy cập.
-- `fail-fast`, retry và timeout cần phối hợp với khả năng sẵn sàng của registry, Config Server và backend.
-- Khi chuyển từ bootstrap cũ sang Config Data API, kiểm tra lại cơ chế nạp và discovery theo phiên bản Spring Cloud đang dùng.
+- Config-first uses a pre-declared Config Server URI, typically via `spring.cloud.config.uri` in bootstrap configuration.
+- Discovery-first uses `spring.cloud.config.discovery.enabled: true` and `service-id` to locate the Config Server through a service registry.
+- Discovery-first requires a discovery client, and the Config Server must register under the service ID looked up by clients.
+- Registry access details must be available before fetching remote config; do not place settings needed to locate the Config Server solely inside the Config Server itself.
+- Config Server discovery does not replace authentication, TLS, or verifying reachable instance addresses.
+- `fail-fast`, retry, and timeouts must align with the availability of the registry, Config Server, and backend.
+- When migrating from legacy bootstrap to the Config Data API, re-verify the loading mechanism and discovery behavior for your Spring Cloud version.

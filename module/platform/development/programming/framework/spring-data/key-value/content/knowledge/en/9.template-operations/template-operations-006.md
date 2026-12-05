@@ -1,16 +1,16 @@
-# Cập nhật đối tượng bằng update và xử lý khóa chưa tồn tại
+# Updating Objects with update and Handling Non-Existent Keys
 
-## Bối cảnh
+## Context
 
-Trong Spring Data KeyValue, `KeyValueTemplate` cung cấp API thao tác trực tiếp với entity thông qua `KeyValueOperations`. Khi tạo dữ liệu, ứng dụng thường dùng `insert`; khi thay đổi dữ liệu đã có, ứng dụng có thể dùng `update`. Tuy nhiên, cách xử lý khi key chưa tồn tại phụ thuộc vào ngữ nghĩa của adapter đang dùng.
+In Spring Data KeyValue, `KeyValueTemplate` provides an API for operating directly on entities through `KeyValueOperations`. When creating data, applications normally use `insert`; when modifying existing data, applications can use `update`. However, how a non-existent key is handled depends on the semantics of the adapter in use.
 
-Với `MapKeyValueAdapter`, thao tác ghi cuối cùng dựa trên `Map.put`. Theo ngữ nghĩa của Java Map, `put` thêm entry mới nếu key chưa có và thay thế value nếu key đã tồn tại. Vì vậy, khi dùng Map adapter, gọi `update` với một key chưa tồn tại có thể tạo entry mới. Nếu nghiệp vụ yêu cầu chỉ được cập nhật bản ghi đã tồn tại, service cần kiểm tra điều kiện đó và hiểu rõ giới hạn đồng thời của thao tác kiểm tra rồi cập nhật.
+With `MapKeyValueAdapter`, the underlying write operation relies on `Map.put`. By Java Map semantics, `put` adds a new entry if the key is absent and replaces the value if the key already exists. Therefore, when using the Map adapter, calling `update` with a non-existent key can create a new entry. If business rules require updating only an existing record, the service must check that condition and understand the concurrency limits of check-then-update operations.
 
-Module `SPRING_DATA_KEY_VALUE` thực hành entity, keyspace, `KeyValueTemplate`, repository và lưu trữ Map. Bài này dùng entity `Customer` để phân biệt `insert` với `update`, giải thích các overload của API và xây dựng cách xử lý khi khóa chưa tồn tại.
+The `SPRING_DATA_KEY_VALUE` module covers entities, keyspaces, `KeyValueTemplate`, repositories, and Map storage. This lesson uses a `Customer` entity to distinguish `insert` from `update`, explain the API overloads, and design handling for missing keys.
 
-## 1. Entity và cấu hình template
+## 1. Entity and Template Configuration
 
-Ví dụ sử dụng một entity khách hàng có ID tường minh:
+The example uses a customer entity with an explicit ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -56,7 +56,7 @@ public class Customer {
 }
 ```
 
-`@KeySpace("customers")` xác định namespace chứa khách hàng; `@Id` xác định key của từng entity. Template cần một adapter để giao tiếp với store:
+`@KeySpace("customers")` defines the namespace holding customers; `@Id` identifies each entity's key. The template needs an adapter to communicate with the store:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -75,20 +75,20 @@ class KeyValueConfiguration {
 }
 ```
 
-Trong các ví dụ tiếp theo, service inject `KeyValueOperations`. Đây là interface được triển khai bởi `KeyValueTemplate`, nên service không phải phụ thuộc trực tiếp vào lớp template cụ thể.
+In the following examples, services inject `KeyValueOperations`. This is the interface implemented by `KeyValueTemplate`, so services do not have to depend directly on the concrete template class.
 
-## 2. Phân biệt insert và update
+## 2. Distinguishing insert and update
 
-Hai thao tác có mục đích khác nhau:
+The two operations serve different purposes:
 
-| Thao tác | Mục đích | Hành vi với Map adapter |
+| Operation | Purpose | Behavior with Map adapter |
 | --- | --- | --- |
-| `insert(id, entity)` | Thêm một entity với key chỉ định | Từ chối nếu key đã tồn tại; không ghi đè bản ghi cũ |
-| `insert(entity)` | Thêm entity và để cơ chế ID của template cấp ID nếu cần | Thêm mới; ID được gán theo cấu hình generator khi phù hợp |
-| `update(id, entity)` | Ghi entity tại key chỉ định | Ghi đè value nếu key tồn tại; với Map adapter, `put` cũng tạo entry nếu key chưa có |
-| `update(entity)` | Cập nhật entity dựa trên ID trong entity | Dùng ID của entity làm key; với Map adapter, key thiếu vẫn có thể được tạo |
+| `insert(id, entity)` | Add an entity with the specified key | Rejects if key already exists; does not overwrite old record |
+| `insert(entity)` | Add an entity and let the template's ID mechanism assign an ID if needed | Inserts new entry; ID is assigned per generator configuration when applicable |
+| `update(id, entity)` | Write entity at the specified key | Overwrites value if key exists; with Map adapter, `put` also creates an entry if key is absent |
+| `update(entity)` | Update entity based on the ID inside the entity | Uses the entity's ID as key; with Map adapter, a missing key can still be created |
 
-Ví dụ thêm mới:
+Insert example:
 
 ```java
 Customer customer = new Customer(
@@ -99,9 +99,9 @@ Customer customer = new Customer(
 operations.insert(customer.getId(), customer);
 ```
 
-`insert` phù hợp khi ứng dụng muốn bảo đảm key chưa được sử dụng. Nếu key đã tồn tại, Spring Data KeyValue báo lỗi trùng key thay vì âm thầm thay thế value.
+`insert` is appropriate when the application wants to ensure the key is not yet in use. If the key already exists, Spring Data KeyValue reports a duplicate key error instead of silently replacing the value.
 
-Ví dụ cập nhật:
+Update example:
 
 ```java
 Customer customer = operations
@@ -112,36 +112,36 @@ customer.setEmail("an.new@example.com");
 operations.update(customer);
 ```
 
-Ở đây, service đọc entity, thay đổi thuộc tính và ghi lại entity bằng `update`. Với Map adapter, thao tác ghi đặt value mới tại key tương ứng.
+Here, the service reads the entity, updates a property, and writes the entity back with `update`. With the Map adapter, the write places the new value at the corresponding key.
 
-## 3. Hai overload của update
+## 3. Two Overloads of update
 
-`KeyValueOperations` cung cấp hai cách gọi:
+`KeyValueOperations` provides two ways to invoke update:
 
 ```java
 operations.update(customer);
 operations.update("customer-42", customer);
 ```
 
-`update(customer)` lấy ID từ entity thông qua metadata mapping. Dùng overload này khi object đã có ID đúng và ID đó là định danh mà service muốn cập nhật.
+`update(customer)` extracts the ID from the entity via mapping metadata. Use this overload when the object already carries the correct ID and that ID is the identifier the service intends to update.
 
-`update(id, customer)` nhận key tường minh. Hãy bảo đảm `id` đúng với ID nghiệp vụ của entity. Nếu truyền `id` khác với `customer.getId()`, dữ liệu có thể được ghi dưới key được truyền trong khi thuộc tính ID bên trong object lại thể hiện giá trị khác. Sự lệch này làm cho việc đọc, cập nhật hoặc xóa về sau khó dự đoán.
+`update(id, customer)` accepts an explicit key. Ensure `id` matches the entity's business ID. Passing an `id` different from `customer.getId()` can write the data under the passed key while the internal ID property inside the object holds a different value. That mismatch makes subsequent reads, updates, or deletes unpredictable.
 
-Với cả hai overload, ID và entity không được null. `update` không phải nơi cấp ID cho entity mới; nếu cần ID được sinh tự động, hãy dùng luồng `insert(entity)` và kiểm tra ID được gán trên object trả về.
+For both overloads, the ID and entity must be non-null. `update` is not where new entities are assigned generated IDs; if auto-generated IDs are needed, use the `insert(entity)` flow and inspect the assigned ID on the returned object.
 
-## 4. Điều gì xảy ra khi key chưa tồn tại?
+## 4. What Happens When the Key Does Not Exist?
 
-Tên phương thức `update` dễ khiến người đọc nghĩ rằng thao tác luôn yêu cầu bản ghi đã tồn tại. Cần tách hợp đồng ở tầng template khỏi hành vi cụ thể của adapter.
+The method name `update` easily leads readers to assume the operation always requires an existing record. You must separate the template-layer contract from specific adapter behavior.
 
-`KeyValueTemplate` giao việc ghi cho `KeyValueAdapter`. Với `MapKeyValueAdapter`, adapter ghi qua Map; API `put(id, item, keyspace)` thêm object tại key đã cho. Theo quy tắc `Map.put`:
+`KeyValueTemplate` delegates writes to `KeyValueAdapter`. With `MapKeyValueAdapter`, the adapter writes through a Map; the `put(id, item, keyspace)` API inserts the object at the given key. Under `Map.put` rules:
 
-- Nếu key đã có, value cũ được thay bằng value mới.
-- Nếu key chưa có, một entry mới được tạo.
-- Giá trị trả về của `Map.put` là value trước đó; nếu key chưa có thì kết quả là `null`.
+- If the key exists, the old value is replaced with the new value.
+- If the key does not exist, a new entry is created.
+- The return value of `Map.put` is the previous value; if the key did not exist, the result is `null`.
 
-Do đó, với Map adapter, `update(id, entity)` có hành vi gần với *upsert*: key có thì thay thế, key chưa có thì thêm. Không nên khái quát hành vi này cho mọi adapter. Adapter khác có thể có cách triển khai riêng, và ứng dụng cần kiểm tra tài liệu của backend đang sử dụng.
+Thus, with the Map adapter, `update(id, entity)` behaves close to an *upsert*: replace if present, insert if absent. Do not generalize this behavior to all adapters. Another adapter may have its own implementation, and the application must check the documentation of the backend in use.
 
-Ví dụ gọi update trực tiếp với ID mới:
+Example calling update directly with a new ID:
 
 ```java
 Customer customer = new Customer(
@@ -152,11 +152,11 @@ Customer customer = new Customer(
 operations.update("customer-99", customer);
 ```
 
-Với Map adapter, lời gọi này có thể tạo key `customer-99` dù trước đó chưa có bản ghi. Nếu yêu cầu nghiệp vụ là “không tìm thấy thì báo lỗi”, không gọi update trực tiếp mà không kiểm tra điều kiện đó.
+With the Map adapter, this call can create key `customer-99` even if no record existed beforehand. If the business requirement is "fail if not found," do not call update directly without checking that condition.
 
-## 5. Kiểm tra key trước khi cập nhật
+## 5. Checking the Key Before Updating
 
-API `findById` trả về `Optional`, vì vậy có thể dùng nó để phân biệt bản ghi có tồn tại hay không:
+The `findById` API returns `Optional`, so it can be used to distinguish whether a record exists:
 
 ```java
 import java.util.Optional;
@@ -182,9 +182,9 @@ public class CustomerService {
 }
 ```
 
-`CustomerNotFoundException` là exception do ứng dụng định nghĩa. Cách làm này thể hiện rõ chính sách: chỉ cập nhật khi service tìm được entity. Nếu key không tồn tại, service dừng trước khi gọi `update`.
+`CustomerNotFoundException` is an application-defined exception. This pattern clearly expresses the policy: only update when the service finds the entity. If the key does not exist, the service stops before calling `update`.
 
-Đối với API cập nhật nhiều trường, nên nhận một command/DTO chứa các trường được phép thay đổi, đọc entity hiện tại, áp dụng các thay đổi lên entity rồi ghi lại:
+For APIs updating multiple fields, accept a command/DTO containing the mutable fields, load the current entity, apply the changes to that entity, and write it back:
 
 ```java
 public Customer updateCustomer(String id, UpdateCustomerCommand command) {
@@ -198,25 +198,25 @@ public Customer updateCustomer(String id, UpdateCustomerCommand command) {
 }
 ```
 
-`UpdateCustomerCommand` là kiểu dữ liệu đầu vào của ứng dụng. Ví dụ này ghi lại toàn bộ entity sau khi thay đổi. Không nên tạo entity mới chỉ chứa một vài field rồi gọi `update` nếu không muốn các thuộc tính còn lại bị ghi thành `null` hoặc giá trị mặc định.
+`UpdateCustomerCommand` is an application input type. This example writes back the entire entity after modification. Do not construct a new entity populated with only a few fields and call `update` unless you intend for the remaining properties to be overwritten with `null` or default values.
 
-## 6. Update là thay thế value, không mặc định là patch
+## 6. Update Replaces the Value; It Is Not a Patch by Default
 
-Trong Map adapter, value là đối tượng được lưu tại key. Khi gọi `update`, adapter ghi object được truyền vào. Vì vậy, cần phân biệt:
+In the Map adapter, the value is the object stored at the key. When calling `update`, the adapter writes the passed object. Therefore, distinguish between:
 
-- **Thay thế entity:** tạo hoặc tải một object đầy đủ rồi ghi object đó tại key.
-- **Patch một phần:** chỉ thay đổi một số thuộc tính, giữ nguyên những thuộc tính còn lại.
+- **Replacing the entity:** constructing or loading a complete object and writing that object at the key.
+- **Partial patch:** modifying only selected properties while keeping the remaining properties intact.
 
-`KeyValueOperations.update` không nên được hiểu như một lệnh tự động merge từng field với value cũ. Nếu muốn cập nhật một phần, cách rõ ràng là đọc entity hiện tại, thay đổi đúng field và gọi update với entity hoàn chỉnh.
+`KeyValueOperations.update` should not be understood as a command that automatically merges each field with the old value. To perform a partial update, the clear approach is to read the current entity, update the exact fields, and call update with the complete entity.
 
-Ví dụ không nên dùng cho cập nhật email đơn lẻ:
+Example of what to avoid for a single-email update:
 
 ```java
 Customer partial = new Customer("customer-42", null, "new@example.com");
 operations.update(partial);
 ```
 
-Nếu object này thay thế value cũ, `fullName` có thể bị ghi thành `null`. Thay vào đó, đọc object hiện có và chỉ thay đổi email:
+If this object replaces the old value, `fullName` can be overwritten with `null`. Instead, read the existing object and change only the email:
 
 ```java
 Customer current = operations.findById("customer-42", Customer.class)
@@ -226,20 +226,20 @@ current.setEmail("new@example.com");
 operations.update(current);
 ```
 
-Một số backend cung cấp API partial update riêng. Hãy sử dụng API đó khi cần cập nhật trường có chọn lọc và backend hỗ trợ; đừng suy ra tính năng patch từ phương thức `update` tổng quát.
+Some backends provide dedicated partial-update APIs. Use those APIs when selective field updates are needed and the backend supports them; do not infer patch semantics from the generic `update` method.
 
-## 7. Xử lý từng chính sách khi không tìm thấy key
+## 7. Handling Each Policy When a Key Is Not Found
 
-Ứng dụng nên chọn hành vi dựa trên yêu cầu nghiệp vụ:
+Applications should choose behavior based on business requirements:
 
-| Chính sách | Cách triển khai | Trường hợp sử dụng |
+| Policy | Implementation | Use Case |
 | --- | --- | --- |
-| Báo không tìm thấy | `findById` rồi ném exception hoặc trả kết quả not found | API cập nhật entity bắt buộc phải tồn tại |
-| Tạo mới nếu chưa có | Dùng `insert` khi chưa có, `update` khi đã có theo quy trình được kiểm soát | Nghiệp vụ cho phép create-or-update |
-| Ghi đè bất kể trước đó có hay không | Gọi `update` trực tiếp với Map adapter | Dữ liệu dạng cache hoặc trạng thái có thể tái tạo |
-| Bỏ qua nếu không tồn tại | Kiểm tra trước và trả kết quả không thay đổi | Thao tác best-effort hoặc đồng bộ dữ liệu tùy chọn |
+| Report not found | `findById` then throw exception or return not-found result | APIs updating entities that must exist |
+| Create if missing | Use `insert` when absent, `update` when present in a controlled flow | Business rules allowing create-or-update |
+| Overwrite regardless of prior existence | Call `update` directly with Map adapter | Cache-like data or reconstructible state |
+| Ignore if non-existent | Check beforehand and return an unchanged result | Best-effort operations or optional data synchronization |
 
-Ví dụ service trả về `Optional` để caller quyết định:
+Example service returning `Optional` so the caller decides:
 
 ```java
 public Optional<Customer> tryUpdateEmail(String id, String email) {
@@ -255,16 +255,16 @@ public Optional<Customer> tryUpdateEmail(String id, String email) {
 }
 ```
 
-Trong REST API, controller có thể chuyển `Optional.empty()` thành HTTP 404. Với lệnh nội bộ, service có thể dùng exception miền nghiệp vụ hoặc kết quả kiểu `UpdateResult` để mô tả rõ trạng thái.
+In a REST API, a controller can translate `Optional.empty()` into HTTP 404. For internal commands, the service can use a business exception or an `UpdateResult`-style outcome to clearly describe the state.
 
-## 8. Phân biệt khóa chưa tồn tại và ID không hợp lệ
+## 8. Distinguishing Non-Existent Keys from Invalid IDs
 
-Hai trường hợp này khác nhau:
+These two cases are distinct:
 
-- **ID không hợp lệ:** ID là `null`, rỗng hoặc sai định dạng theo quy tắc của ứng dụng. Nên từ chối trước khi truy cập store.
-- **ID hợp lệ nhưng chưa tồn tại:** ID có định dạng đúng, nhưng `findById` trả về `Optional.empty()`.
+- **Invalid ID:** the ID is `null`, blank, or fails the application's format rules. Reject it before accessing the store.
+- **Valid but non-existent ID:** the ID is properly formatted, but `findById` returns `Optional.empty()`.
 
-Ví dụ kiểm tra đầu vào:
+Input validation example:
 
 ```java
 private void validateId(String id) {
@@ -274,11 +274,11 @@ private void validateId(String id) {
 }
 ```
 
-Không dùng một ID rỗng hoặc null để biểu diễn “chưa tìm thấy”. `KeyValueOperations` yêu cầu ID không null trong các thao tác theo key. Định dạng ID cụ thể như UUID, mã nghiệp vụ hoặc chuỗi có prefix cần được kiểm tra ở tầng service.
+Do not use a blank or null ID to represent "not found." `KeyValueOperations` requires non-null IDs for key-based operations. Specific ID formats such as UUIDs, business codes, or prefixed strings must be validated at the service layer.
 
-## 9. Vấn đề đồng thời khi kiểm tra rồi cập nhật
+## 9. Concurrency Issues in Check-Then-Update
 
-Đoạn mã sau thể hiện đúng chính sách về mặt logic:
+The following snippet expresses the policy logically:
 
 ```java
 if (operations.findById(id, Customer.class).isEmpty()) {
@@ -288,23 +288,23 @@ if (operations.findById(id, Customer.class).isEmpty()) {
 operations.update(id, customer);
 ```
 
-Nhưng đây là hai thao tác riêng biệt. Một thread khác có thể xóa key sau bước `findById` và trước khi `update` chạy. Với Map adapter, `update` có thể tạo lại entry vừa bị xóa. Đây là race condition giữa bước kiểm tra và bước ghi.
+However, these are two separate operations. Another thread could delete the key after `findById` and before `update` executes. With the Map adapter, `update` could recreate the entry that was just deleted. This is a race condition between the check step and the write step.
 
-`ConcurrentHashMap` bảo vệ các thao tác trên cấu trúc Map theo hợp đồng của nó, nhưng không biến chuỗi “đọc rồi ghi” thành một thao tác nguyên tử. Nếu nghiệp vụ yêu cầu chắc chắn key vẫn tồn tại tại thời điểm ghi, cần một cơ chế đồng bộ bao trùm cả quy trình hoặc một adapter/backend cung cấp thao tác có điều kiện/atomic phù hợp.
+`ConcurrentHashMap` protects Map-structure operations under its contract, but it does not turn a "read-then-write" sequence into an atomic operation. If business rules require guaranteeing the key still exists at write time, you need synchronization spanning the entire workflow or an adapter/backend offering conditional/atomic operations.
 
-Khóa `synchronized` trong một service chỉ điều phối các thread cùng dùng monitor trong một JVM. Nó không bảo vệ dữ liệu khi có nhiều instance ứng dụng, process khác hoặc client khác cùng truy cập backend. Với hệ thống nhiều instance, hãy dùng primitive nguyên tử, transaction hoặc cơ chế khóa do backend hỗ trợ; không dựa vào kiểm tra trước như một bảo đảm phân tán.
+A `synchronized` lock inside a service only coordinates threads sharing the same monitor within a single JVM. It does not protect data when multiple application instances, separate processes, or other clients access the backend concurrently. In multi-instance systems, use atomic primitives, transactions, or backend-supported locking; do not rely on a pre-check as a distributed guarantee.
 
-## 10. Xử lý lỗi và phản hồi từ service
+## 10. Error Handling and Service Responses
 
-Nên biểu diễn rõ các kết quả có thể xảy ra:
+Possible outcomes should be represented clearly:
 
-- Cập nhật thành công: trả entity sau cập nhật hoặc DTO phản hồi.
-- Không tìm thấy: trả lỗi miền nghiệp vụ hoặc `Optional.empty()`.
-- ID không hợp lệ: trả lỗi validation.
-- Trùng key khi insert: chuyển lỗi duplicate thành phản hồi phù hợp, chẳng hạn HTTP 409.
-- Lỗi adapter: chuyển thành lỗi hạ tầng, ghi log có ngữ cảnh và áp dụng chính sách retry chỉ khi thao tác an toàn.
+- Successful update: return the updated entity or response DTO.
+- Not found: return a domain error or `Optional.empty()`.
+- Invalid ID: return a validation error.
+- Duplicate key on insert: translate the duplicate error into an appropriate response, such as HTTP 409.
+- Adapter failure: translate into an infrastructure error, log with context, and apply a retry policy only when the operation is safe.
 
-Ví dụ controller có thể ánh xạ lỗi không tìm thấy thành HTTP 404:
+Controller example mapping not-found errors to HTTP 404:
 
 ```java
 @PutMapping("/{id}/email")
@@ -317,19 +317,19 @@ public ResponseEntity<CustomerResponse> updateEmail(
 }
 ```
 
-`CustomerNotFoundException` có thể được xử lý tập trung bằng `@ControllerAdvice`. Cách tổ chức này giúp service giữ quy tắc nghiệp vụ, còn controller tập trung vào HTTP.
+`CustomerNotFoundException` can be handled centrally with `@ControllerAdvice`. This organization keeps business rules in the service while controllers focus on HTTP concerns.
 
-## 11. Kiểm thử hành vi với key đã có và key còn thiếu
+## 11. Testing Behavior with Present and Missing Keys
 
-Kiểm thử nên xác nhận cả hai nhánh:
+Tests should verify both branches:
 
-1. Khi key đã tồn tại, `update` thay value và lần đọc tiếp theo trả về dữ liệu mới.
-2. Khi key chưa tồn tại, hành vi của Map adapter được xác nhận là tạo entry khi gọi `update` trực tiếp.
-3. Service áp dụng chính sách strict update phải trả not found trước khi ghi nếu không tìm thấy entity.
-4. `insert` với key đã tồn tại phải báo duplicate thay vì ghi đè.
-5. Khi cập nhật một field, các field khác vẫn được giữ nguyên vì service sửa entity hiện có.
+1. When the key already exists, `update` replaces the value and the subsequent read returns the new data.
+2. When the key does not exist, Map adapter behavior is verified to create an entry when calling `update` directly.
+3. A service enforcing a strict update policy must return not-found before writing if the entity is missing.
+4. `insert` with an existing key must report a duplicate instead of overwriting.
+5. When updating a single field, other fields remain intact because the service modifies the existing entity.
 
-Ví dụ kiểm thử cho Map adapter và template đã được Spring cấu hình:
+Test example for the Map adapter and Spring-configured template:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -358,38 +358,38 @@ class CustomerUpdateTest {
 }
 ```
 
-Test này minh họa hành vi của Map adapter. Trong bộ test thực tế, cần dùng ID riêng, cô lập dữ liệu giữa các test và xác nhận cấu hình đang dùng đúng `MapKeyValueAdapter`. Không dùng kết quả này để khẳng định adapter khác cũng có cùng hành vi.
+This test illustrates Map adapter behavior. In a real test suite, use isolated IDs, clean up data between tests, and confirm the configuration actually uses `MapKeyValueAdapter`. Do not use this result to claim that another adapter exhibits the same behavior.
 
-## 12. Quy trình lựa chọn thao tác
+## 12. Operation Selection Workflow
 
-Khi xây dựng service, có thể áp dụng quy tắc sau:
+When building services, you can apply the following flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận entity và ID] --> B{ID hợp lệ?}
-    B -->|Không| C[Từ chối validation]
-    B -->|Có| D{Mục đích là tạo mới?}
-    D -->|Có| E[insert]
-    E --> F{Key đã tồn tại?}
-    F -->|Có| G[Xử lý duplicate]
-    F -->|Không| H[Hoàn tất tạo mới]
-    D -->|Không, cập nhật| I[findById]
-    I --> J{Có entity?}
-    J -->|Không| K[Not found hoặc chính sách create]
-    J -->|Có| L[Thay đổi entity hiện có]
+    A[Receive entity and ID] --> B{Valid ID?}
+    B -->|No| C[Reject validation]
+    B -->|Yes| D{Intent is create?}
+    D -->|Yes| E[insert]
+    E --> F{Key exists?}
+    F -->|Yes| G[Handle duplicate]
+    F -->|No| H[Complete creation]
+    D -->|No, update| I[findById]
+    I --> J{Entity found?}
+    J -->|No| K[Not found or create policy]
+    J -->|Yes| L[Modify existing entity]
     L --> M[update]
-    M --> N[Trả entity đã cập nhật]
+    M --> N[Return updated entity]
 ```
 
-Sơ đồ thể hiện chính sách strict update phổ biến. Nếu nghiệp vụ muốn upsert, hãy mô tả rõ điều đó trong tên phương thức service, chẳng hạn `saveOrUpdate`, để caller hiểu key chưa tồn tại sẽ tạo bản ghi mới.
+The diagram illustrates a common strict-update policy. If business logic calls for upsert, state that clearly in the service method name, such as `saveOrUpdate`, so callers understand that a non-existent key will create a new record.
 
-## Kết luận
+## Conclusion
 
-`insert` và `update` thể hiện hai ý định khác nhau: thêm mới và ghi thay đổi. `insert` của Spring Data KeyValue kiểm tra key trùng và báo lỗi; `update` chuyển object tới adapter để ghi. Với Map adapter, thao tác ghi dựa trên `Map.put`, nên key chưa tồn tại sẽ được tạo mới. Đây là lý do không nên dựa vào tên `update` để giả định thao tác chỉ sửa bản ghi đã có.
+`insert` and `update` express two distinct intents: adding new data and writing changes. Spring Data KeyValue's `insert` checks for duplicate keys and fails; `update` forwards the object to the adapter for writing. With the Map adapter, writing relies on `Map.put`, so a non-existent key is created anew. This is why you should not rely on the name `update` to assume the operation only modifies existing records.
 
-Nếu nghiệp vụ yêu cầu strict update, hãy tìm entity bằng `findById`, xử lý trường hợp `Optional.empty()`, sửa object hiện có rồi gọi `update`. Cách kiểm tra này vẫn có khoảng thời gian race giữa đọc và ghi; khi tính đúng đắn phụ thuộc vào việc key không bị thay đổi đồng thời, cần cơ chế atomic/transaction/lock phù hợp với adapter và phạm vi triển khai. Với backend khác, luôn xác minh semantics của adapter trước khi dựa vào hành vi khi key chưa tồn tại.
+If business logic requires strict updates, look up the entity with `findById`, handle `Optional.empty()`, modify the existing object, and then call `update`. This check still leaves a race window between read and write; when correctness depends on the key not changing concurrently, use an atomic/transaction/locking mechanism appropriate to the adapter and deployment scope. With other backends, always verify adapter semantics before relying on missing-key behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)

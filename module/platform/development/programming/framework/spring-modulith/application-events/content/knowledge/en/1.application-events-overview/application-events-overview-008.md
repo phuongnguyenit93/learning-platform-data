@@ -1,64 +1,64 @@
-# Luồng xử lý cơ bản của application events trong Spring Modulith
+# Basic Flow of Application Events in Spring Modulith
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Trong ứng dụng dùng **Spring Modulith**, mỗi application module phụ trách một phần nghiệp vụ và cần giữ ranh giới phụ thuộc rõ ràng. **Application events** cho phép module phát thông báo về một sự kiện đã xảy ra; những module quan tâm tự đăng ký xử lý, thay vì module phát sự kiện phải gọi trực tiếp từng module còn lại.
+In an application built with **Spring Modulith**, each application module handles a part of the business domain and must keep clear dependency boundaries. **Application events** allow a module to announce that an occurrence has happened; interested modules subscribe to handle it on their own instead of the publishing module directly calling every other module.
 
-Ví dụ: module `orders` tiếp nhận đơn hàng; module `notifications` gửi thông báo xác nhận. Khi đơn hàng được tạo, `orders` chỉ phát `OrderPlaced`. `notifications` tự quyết định phải làm gì khi nhận sự kiện đó. Cách phối hợp này giảm phụ thuộc trực tiếp và giúp mở rộng thêm các phản ứng nghiệp vụ mà không phải sửa luồng tạo đơn hàng.
+For example, the `orders` module accepts orders, and the `notifications` module sends confirmation notices. When an order is created, `orders` simply publishes `OrderPlaced`. `notifications` decides for itself what to do upon receiving that event. This coordination reduces direct dependencies and allows adding new business reactions without modifying the order-creation flow.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các thành phần **publisher → event → event infrastructure → listener** và trách nhiệm của từng thành phần.
-- Theo dõi thời điểm phát sự kiện, commit transaction và thời điểm listener được thực thi.
-- Viết một luồng cơ bản sử dụng `ApplicationEventPublisher` và `@ApplicationModuleListener`.
-- Chọn cách lắng nghe phù hợp với yêu cầu nhất quán dữ liệu và biết các điểm có thể xảy ra lỗi.
+- Identify the **publisher → event → event infrastructure → listener** components and each one's responsibility.
+- Trace the timing of event publishing, transaction commit, and listener execution.
+- Write a basic flow using `ApplicationEventPublisher` and `@ApplicationModuleListener`.
+- Choose a listening mechanism suited to data consistency requirements and recognize potential failure points.
 
-## 2. Bốn thành phần trong luồng
+## 2. Four Components in the Flow
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Publisher** | Thực hiện nghiệp vụ chính rồi công bố sự kiện | `CheckoutService` trong `orders` |
-| **Event** | Dữ liệu bất biến mô tả việc **đã xảy ra**, được công bố như hợp đồng giữa các module | `OrderPlaced(orderId, occurredAt)` |
-| **Event infrastructure** | Cơ chế sự kiện của Spring nhận và phân phối sự kiện đến các listener đã đăng ký; cơ chế giao dịch có thể hoãn việc gọi listener | `ApplicationEventPublisher`, event multicaster, transaction synchronization |
-| **Listener** | Phản ứng với event theo trách nhiệm của module nhận | `OrderNotificationListener` trong `notifications` |
+| **Publisher** | Executes the primary business logic and announces the event | `CheckoutService` in `orders` |
+| **Event** | Immutable data describing what **has happened**, exposed as a cross-module contract | `OrderPlaced(orderId, occurredAt)` |
+| **Event infrastructure** | Spring's event mechanism receiving and dispatching events to registered listeners; transaction support can defer listener invocation | `ApplicationEventPublisher`, event multicaster, transaction synchronization |
+| **Listener** | Reacts to the event according to the receiving module's responsibilities | `OrderNotificationListener` in `notifications` |
 
-Thông điệp `OrderPlaced` nên nói về **sự kiện trong quá khứ**, không chứa mệnh lệnh như “hãy gửi email ngay”. Module phát không cần biết có bao nhiêu listener và chúng triển khai nghiệp vụ gì.
+The `OrderPlaced` message should state **a past occurrence**, without imperative commands like "send email now." The publishing module does not need to know how many listeners exist or what business logic they execute.
 
-Cần phân biệt: `ApplicationEventPublisher` mặc định là **cơ chế sự kiện bên trong một ứng dụng Spring**, không tự đưa thông điệp lên Kafka/RabbitMQ và không tự bảo đảm lưu bền vững. Spring Modulith bổ sung cách tổ chức listener và cơ chế theo dõi việc công bố sự kiện khi được cấu hình phù hợp.
+Keep in mind: by default, `ApplicationEventPublisher` is an **in-process event mechanism within a single Spring application**—it does not automatically send messages to Kafka/RabbitMQ or guarantee durable persistence. Spring Modulith adds listener organization and publication tracking when appropriately configured.
 
-## 3. Minh họa luồng từ yêu cầu đến listener
+## 3. Illustrating the Flow from Request to Listener
 
-Giả sử người dùng đặt hàng. Luồng mong muốn là: lưu đơn hàng thành công, sau đó module thông báo xử lý sự kiện.
+Suppose a user places an order. The desired flow is: save the order successfully, then let the notifications module process the event.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Client as Người dùng
+    actor Client as Client
     participant Orders as Orders: CheckoutService
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     participant Publisher as ApplicationEventPublisher
     participant TX as Transaction synchronization
     participant Notify as Notifications: Listener
 
     Client->>Orders: placeOrder(...)
-    Orders->>DB: Lưu Order (chưa commit)
+    Orders->>DB: Save Order (uncommitted)
     Orders->>Publisher: publishEvent(OrderPlaced)
-    Publisher->>TX: Đăng ký listener AFTER_COMMIT
-    Publisher-->>Orders: Trả quyền điều khiển
+    Publisher->>TX: Register AFTER_COMMIT listener
+    Publisher-->>Orders: Return control
     Orders->>DB: COMMIT transaction
-    DB-->>TX: Commit thành công
-    TX-->>Notify: Kích hoạt listener sau commit
-    Note over Notify: @ApplicationModuleListener xử lý async<br/>và dùng transaction mới
-    Notify->>Notify: Gửi thông báo / ghi kết quả
+    DB-->>TX: Commit succeeded
+    TX-->>Notify: Trigger post-commit listener
+    Note over Notify: @ApplicationModuleListener runs async<br/>and uses a new transaction
+    Notify->>Notify: Send notification / record outcome
 ```
 
-Sơ đồ mô tả cấu hình với `@ApplicationModuleListener`. Khi sử dụng `@EventListener` thông thường, listener thường được gọi **ngay trong lúc `publishEvent(...)` đang chạy** (theo cấu hình mặc định đồng bộ), trước khi transaction tạo đơn hàng commit. Vì vậy không thể xem mọi loại listener là tương đương.
+This diagram shows configuration with `@ApplicationModuleListener`. When using a plain `@EventListener`, the listener is typically invoked **immediately while `publishEvent(...)` is running** (under default synchronous behavior), before the order-creation transaction commits. Therefore, not all listener types can be treated as equivalent.
 
-Nếu transaction lưu đơn hàng **rollback**, listener `@ApplicationModuleListener` được đăng ký theo pha `AFTER_COMMIT` sẽ không thực hiện nghiệp vụ sau commit. Điều này tránh gửi thông báo về một đơn hàng chưa được lưu thành công.
+If the order-saving transaction **rolls back**, an `@ApplicationModuleListener` registered for the `AFTER_COMMIT` phase will not execute its post-commit work. This prevents sending a notification for an order that was never successfully persisted.
 
-## 4. Triển khai ví dụ tối giản
+## 4. Implementing a Minimal Example
 
-Đặt `orders` và `notifications` thành hai package module dưới package gốc của ứng dụng Spring Boot:
+Place `orders` and `notifications` as two module packages under the Spring Boot application's root package:
 
 ```text
 com.example.shop
@@ -70,9 +70,9 @@ com.example.shop
     └── OrderNotificationListener.java
 ```
 
-Theo mô hình phát hiện module mặc định của Spring Modulith, các package con trực tiếp của package ứng dụng có thể đóng vai trò application module. Event `public` được đặt tại package gốc `orders` để các module khác có thể tham chiếu như phần API được công khai; các chi tiết lưu trữ nội bộ của `orders` không cần bị lộ ra ngoài.
+Under Spring Modulith's default module detection model, direct subpackages of the application package can serve as application modules. The `public` event is placed in the `orders` root package so other modules can reference it as part of the exposed API; `orders`'s internal persistence details do not need to be exposed.
 
-### Bước 1 — Khai báo event bất biến
+### Step 1 — Declare an immutable event
 
 ```java
 package com.example.shop.orders;
@@ -84,9 +84,9 @@ public record OrderPlaced(UUID orderId, Instant occurredAt) {
 }
 ```
 
-`record` là lựa chọn gọn trong Java hiện đại: có constructor và accessor, đồng thời giữ dữ liệu event bất biến ở cấp tham chiếu. Chỉ đưa vào event những thông tin module nhận thật sự cần; tránh truyền trực tiếp entity JPA vì entity có trạng thái quản lý persistence và có thể chứa quan hệ lazy.
+`record` is a concise choice in modern Java: it provides a constructor and accessors while keeping event data shallowly immutable. Include only the data receiving modules truly need; avoid passing JPA entities directly because entities carry persistence-managed state and may contain lazy relationships.
 
-### Bước 2 — Publisher lưu dữ liệu và phát sự kiện
+### Step 2 — Publisher persists data and emits the event
 
 ```java
 package com.example.shop.orders;
@@ -123,18 +123,18 @@ public class CheckoutService {
 }
 ```
 
-`OrderRepository`, `Order` và `CreateOrderCommand` ở đây đại diện cho các kiểu nghiệp vụ của module `orders`; triển khai entity và repository được lược bớt để tập trung vào luồng sự kiện.
+`OrderRepository`, `Order`, and `CreateOrderCommand` here represent domain types of the `orders` module; entity and repository implementations are omitted to focus on the event flow.
 
-Trong method này:
+In this method:
 
-1. `@Transactional` mở phạm vi transaction cho thao tác tạo đơn.
-2. `orderRepository.save(...)` ghi dữ liệu trong transaction đang diễn ra.
-3. `publishEvent(...)` công bố `OrderPlaced` cho cơ chế sự kiện của Spring. **Lệnh này tự nó không có nghĩa transaction đã commit**.
-4. Khi method kết thúc bình thường, transaction manager mới tiến hành commit. Listener sau commit chỉ được kích hoạt khi pha commit thành công.
+1. `@Transactional` opens a transaction scope for creating the order.
+2. `orderRepository.save(...)` writes data within the active transaction.
+3. `publishEvent(...)` publishes `OrderPlaced` to Spring's event mechanism. **This call by itself does not mean the transaction has committed**.
+4. Only when the method completes normally does the transaction manager commit. Post-commit listeners are triggered only if the commit phase succeeds.
 
-Một publisher có thể công bố nhiều loại event. Không cần biết tên, số lượng hoặc thứ tự nghiệp vụ của các module listener.
+A publisher can emit multiple event types without knowing the names, count, or business ordering of listener modules.
 
-### Bước 3 — Module khác tiếp nhận qua `@ApplicationModuleListener`
+### Step 3 — Another module receives via `@ApplicationModuleListener`
 
 ```java
 package com.example.shop.notifications;
@@ -159,30 +159,30 @@ class OrderNotificationListener {
 }
 ```
 
-`NotificationService` là dịch vụ nội bộ của module `notifications`; ví dụ giả định dịch vụ này biết cách tra cứu thông tin cần thiết thông qua API công khai thích hợp và gửi thông báo. `notifications` không cần gọi trực tiếp `CheckoutService` để yêu cầu phát sự kiện, và `orders` không phụ thuộc vào `NotificationService`.
+`NotificationService` is an internal service of the `notifications` module; the example assumes this service knows how to look up required information via an appropriate public API and send the notification. `notifications` does not need to call `CheckoutService` directly to ask for events, and `orders` does not depend on `NotificationService`.
 
-Trong Spring Modulith, `@ApplicationModuleListener` là annotation tiện ích dành cho listener của module: nó tích hợp cơ chế **transactional event listener sau commit**, **thực thi bất đồng bộ** và **một transaction mới cho xử lý listener**. Listener vì thế phù hợp với tác vụ phụ có thể xử lý riêng sau khi nghiệp vụ chính đã được xác nhận. Để sử dụng annotation này, dự án cần có dependency Spring Modulith tương ứng cùng hạ tầng Spring cần thiết.
+In Spring Modulith, `@ApplicationModuleListener` is a convenience annotation designed for module listeners: it integrates **post-commit transactional event listener semantics**, **asynchronous execution**, and **a new transaction for listener execution**. The listener is therefore suited for secondary tasks that can run separately after the primary business action is confirmed. To use this annotation, the project needs the corresponding Spring Modulith dependency and required Spring infrastructure.
 
-### Bước 4 — Kiểm tra luồng thực thi
+### Step 4 — Verify the execution flow
 
-Với một lệnh tạo đơn thành công, kết quả mong đợi là:
+For a successful order-creation command, the expected results are:
 
-- Một `Order` được commit vào cơ sở dữ liệu.
-- Một `OrderPlaced` được phát với `orderId` tương ứng.
-- Listener của `notifications` nhận event **sau commit** rồi thực hiện gửi thông báo.
-- Phía gọi `placeOrder(...)` không phải chờ nghiệp vụ gửi thông báo hoàn tất khi listener chạy bất đồng bộ.
+- One `Order` is committed to the database.
+- One `OrderPlaced` is published with the matching `orderId`.
+- The `notifications` listener receives the event **after commit** and sends the notification.
+- The caller of `placeOrder(...)` does not wait for notification delivery to finish when the listener runs asynchronously.
 
-Nếu `placeOrder(...)` ném exception khiến transaction rollback, xử lý sau commit của listener không được kích hoạt. Nếu việc gửi thông báo thất bại **sau khi đơn đã commit**, bản ghi đơn hàng không bị rollback ngược; cần xử lý lỗi của listener riêng.
+If `placeOrder(...)` throws an exception causing the transaction to roll back, the listener's post-commit work is not triggered. If sending the notification fails **after the order has already committed**, the order record is not rolled back; listener failures must be handled separately.
 
-## 5. Phân biệt ba kiểu lắng nghe thường gặp
+## 5. Distinguishing Three Common Listening Styles
 
-| Cách đăng ký | Thời điểm thực thi thông thường | Quan hệ với transaction tạo event | Tình huống phù hợp |
+| Registration style | Typical execution timing | Relation to event-creating transaction | Suitable scenario |
 |---|---|---|---|
-| `@EventListener` | Ngay khi Spring phân phối event; mặc định đồng bộ | Nếu listener chạy cùng thread thì nằm trong transaction hiện có | Logic tức thời cần cùng phạm vi xử lý, phép kiểm tra nội bộ |
-| `@TransactionalEventListener(phase = AFTER_COMMIT)` | Sau khi transaction publisher commit thành công | Không tự mở transaction mới; nếu cần ghi DB sau commit, phải cấu hình transaction riêng | Phản ứng chỉ khi dữ liệu chính được commit |
-| `@ApplicationModuleListener` | Sau commit, bất đồng bộ theo cơ chế Spring Modulith | Thực thi bằng transaction mới | Giao tiếp giữa module cho công việc phụ độc lập, có thể xử lý sau |
+| `@EventListener` | Immediately when Spring dispatches the event; synchronous by default | If the listener runs on the same thread, it runs inside the existing transaction | Immediate logic needing the same execution scope, internal checks |
+| `@TransactionalEventListener(phase = AFTER_COMMIT)` | After the publisher transaction commits successfully | Does not open a new transaction automatically; if writing to the DB post-commit, configure a separate transaction | Reactions only when primary data commits |
+| `@ApplicationModuleListener` | Post-commit, asynchronous per Spring Modulith semantics | Executes inside a new transaction | Cross-module communication for independent secondary work that can run afterward |
 
-Ví dụ Spring Framework thuần với `AFTER_COMMIT`:
+Plain Spring Framework example with `AFTER_COMMIT`:
 
 ```java
 @Component
@@ -190,56 +190,56 @@ class AuditListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void on(OrderPlaced event) {
-        // Ghi nhận phản ứng sau khi đơn hàng đã commit.
-        // Nếu ghi dữ liệu qua DB, cần mở transaction riêng.
+        // Record reaction after the order has committed.
+        // If writing to the DB, open a separate transaction.
     }
 }
 ```
 
-Các import tương ứng gồm `org.springframework.transaction.event.TransactionalEventListener` và `org.springframework.transaction.event.TransactionPhase`. Mặc định, `@TransactionalEventListener` chỉ tham gia khi event được phát trong một transaction đang hoạt động; trường hợp không có transaction, listener không được gọi trừ khi bật `fallbackExecution`.
+The corresponding imports are `org.springframework.transaction.event.TransactionalEventListener` and `org.springframework.transaction.event.TransactionPhase`. By default, `@TransactionalEventListener` participates only when the event is published inside an active transaction; without a transaction, the listener is not called unless `fallbackExecution` is enabled.
 
-**Lưu ý về tên annotation:** `@ApplicationModuleListener` tạo trải nghiệm thuận tiện, nhưng không làm cho toàn bộ listener trong ứng dụng tự động trở thành listener bất đồng bộ hoặc bảo đảm mỗi event chỉ được xử lý đúng một lần.
+**Note on annotation behavior:** `@ApplicationModuleListener` provides a convenient experience, but it does not automatically make every listener in the application asynchronous or guarantee each event is processed strictly once.
 
-## 6. Những tình huống lỗi và kết quả thực tế
+## 6. Failure Scenarios and Real-World Outcomes
 
-| Tình huống | Điều xảy ra | Hướng xử lý |
+| Scenario | What happens | How to handle |
 |---|---|---|
-| Publisher lỗi trước commit | Transaction chính rollback; listener sau commit không được kích hoạt | Xử lý lỗi nghiệp vụ/transaction tại module publisher |
-| `@EventListener` đồng bộ ném exception ngay khi `publishEvent` | Exception có thể lan về publisher và làm transaction chính rollback nếu không được xử lý | Chỉ dùng đồng bộ khi thực sự muốn gắn số phận hai bước |
-| Listener sau commit gửi email thất bại | Transaction tạo đơn đã commit; lỗi listener không thể hoàn tác commit đã thành công | Ghi log, thiết kế retry và xử lý trùng lặp |
-| Service dừng sau commit nhưng trước khi listener xử lý xong | Công việc sau commit có nguy cơ bị bỏ lỡ nếu không có cơ chế theo dõi và khôi phục | Cấu hình **Event Publication Registry** với kho lưu trữ hỗ trợ, kiểm tra publication chưa hoàn tất |
-| Listener được thực hiện lại | Hiệu ứng phụ có thể bị lặp như gửi hai email hay cộng điểm hai lần | Dùng khóa nghiệp vụ/ID event để bảo đảm tính **idempotent** |
+| Publisher fails before commit | Main transaction rolls back; post-commit listeners are not triggered | Handle business/transaction errors in the publisher module |
+| Synchronous `@EventListener` throws an exception right during `publishEvent` | Exception can propagate back to publisher and roll back the main transaction if unhandled | Use synchronous listeners only when you intentionally couple both steps' fate |
+| Post-commit listener fails to send email | Order creation transaction already committed; listener failure cannot undo a completed commit | Log errors, design retries and duplicate protection |
+| Service stops after commit before listener finishes | Post-commit work risks being missed if there is no tracking and recovery mechanism | Configure the **Event Publication Registry** with a supported storage backend; monitor incomplete publications |
+| Listener is re-executed | Side effects can repeat, such as sending two emails or awarding points twice | Use business keys/event IDs to ensure **idempotency** |
 
-### Event Publication Registry nằm ở đâu trong luồng?
+### Where does the Event Publication Registry fit in the flow?
 
-Spring Modulith hỗ trợ **Event Publication Registry** để theo dõi việc công bố event đến các transactional listener. Khi sử dụng phần tích hợp lưu trữ thích hợp (chẳng hạn JDBC hoặc JPA theo phiên bản đang dùng), ứng dụng có thể lưu trạng thái publication và phát hiện những lần xử lý chưa hoàn tất để kích hoạt xử lý lại.
+Spring Modulith supports the **Event Publication Registry** to track event publications to transactional listeners. When using an appropriate persistence integration (such as JDBC or JPA depending on your version), the application can store publication state and detect unfinished deliveries to trigger reprocessing.
 
-Cần phân biệt hai bước: **phát event** chỉ khởi tạo việc phân phối; **hoàn thành xử lý listener** là trạng thái khác. Registry hữu ích để khôi phục công việc giữa hai bước này nhưng không loại bỏ khả năng xử lý trùng lặp, cũng không tự thay thế cơ chế nhắn tin liên tiến trình. Cấu hình kho lưu trữ, chính sách retry và cách quan sát publication sẽ được học riêng trong các bài nâng cao.
+Distinguish two steps: **publishing an event** only initiates dispatch; **completing listener execution** is a separate state. The registry helps recover work between these two steps, but it does not eliminate duplicate processing possibilities, nor does it replace inter-process messaging. Storage configuration, retry policies, and observing publications are covered in advanced lessons.
 
-## 7. Nguyên tắc giữ ranh giới module
+## 7. Principles for Preserving Module Boundaries
 
-**Sự kiện là hợp đồng giữa các module.** Thiết kế event nên ổn định, có ý nghĩa nghiệp vụ và hạn chế phụ thuộc vào chi tiết triển khai:
+**Events are contracts between modules.** Event design should be stable, business-meaningful, and minimize coupling to implementation details:
 
-- Đặt event dùng chung trong API công khai của module phát; cho module nhận phụ thuộc vào kiểu event, tránh truy cập trực tiếp repository hay service nội bộ của module phát.
-- Đặt tên theo **sự việc đã xảy ra**, ví dụ `OrderPlaced`, `PaymentCompleted`, thay vì mệnh lệnh `SendConfirmationEmail`.
-- Ưu tiên payload nhỏ, bất biến, có định danh nghiệp vụ. Khi cần truy vấn chi tiết, dùng API công khai phù hợp và cân nhắc dữ liệu có thể thay đổi giữa lúc phát với lúc xử lý.
-- Với listener chạy sau commit và bất đồng bộ, không giả định thứ tự hoàn tất hoặc thời gian phản hồi; cân nhắc idempotency, retry và quan sát lỗi.
-- Nếu nhiều bước bắt buộc thành công hoặc thất bại **cùng một transaction**, cần đánh giá có nên sử dụng cơ chế đồng bộ/thao tác nội bộ khác thay vì chuyển toàn bộ sang listener bất đồng bộ.
+- Place shared events in the publishing module's public API; let receiving modules depend on the event type while avoiding direct access to internal repositories or services of the publishing module.
+- Name events after **what happened**, such as `OrderPlaced` or `PaymentCompleted`, rather than imperative commands like `SendConfirmationEmail`.
+- Prefer small, immutable payloads with business identifiers. When extra details must be queried, use an appropriate public API and account for data potentially changing between publish time and handling time.
+- With post-commit, async listeners, do not assume completion order or response latency; plan for idempotency, retries, and error observability.
+- If multiple steps must succeed or fail **in the same transaction**, evaluate using synchronous calls or internal orchestration rather than pushing everything into async listeners.
 
-## 8. Cách kiểm thử và quan sát
+## 8. How to Test and Observe
 
-Tách kiểm tra thành ba câu hỏi để dễ phát hiện lỗi:
+Split verification into three questions to make bugs easier to locate:
 
-1. **Publisher có phát event đúng không?** Trong kiểm thử module `orders`, tạo đơn hàng và xác nhận một `OrderPlaced` có `orderId` chính xác. Spring Modulith cung cấp hỗ trợ kiểm thử module như `@ApplicationModuleTest` và khả năng thu thập event đã phát.
-2. **Listener có xử lý đúng không?** Trong kiểm thử `notifications`, gọi listener với một `OrderPlaced` mẫu và xác nhận dịch vụ thông báo được gọi đúng tham số. Kiểm thử thêm khi dịch vụ thông báo thất bại hoặc event bị nhận lại.
-3. **Luồng transaction có đúng không?** Kiểm thử tích hợp rằng transaction rollback không kích hoạt tác vụ `AFTER_COMMIT`, và việc listener lỗi sau commit không đảo ngược đơn hàng đã lưu.
+1. **Does the publisher emit the right event?** In an `orders` module test, create an order and verify an `OrderPlaced` with the right `orderId`. Spring Modulith provides module testing support such as `@ApplicationModuleTest` and published-event capture.
+2. **Does the listener handle it properly?** In a `notifications` test, invoke the listener with a sample `OrderPlaced` and verify the notification service is called with the expected arguments. Also test when the notification service fails or the event is redelivered.
+3. **Is the transaction flow accurate?** Write integration tests verifying that transaction rollback does not trigger `AFTER_COMMIT` work, and that a listener failure post-commit does not revert the persisted order.
 
-Trong môi trường vận hành, đặt log có `eventType` và `orderId` tại chỗ phát và chỗ nhận để đối chiếu; nếu bật registry, theo dõi số publication chưa hoàn tất và nguyên nhân xử lý thất bại. Không ghi toàn bộ payload chứa dữ liệu nhạy cảm vào log.
+In operational environments, log `eventType` and `orderId` at both publish and receive sites for correlation; if the registry is enabled, monitor incomplete publication counts and failure causes. Never log full payloads containing sensitive data.
 
-## 9. Tổng kết luồng xử lý
+## 9. Summary of the Processing Flow
 
-Luồng cơ bản của Spring Modulith application events có thể ghi nhớ theo chuỗi:
+The basic flow of Spring Modulith application events can be remembered as this sequence:
 
-**Nghiệp vụ thay đổi trạng thái → publisher tạo event bất biến → Spring phân phối/đăng ký listener → transaction commit → listener sau commit xử lý theo trách nhiệm module nhận.**
+**Business logic transitions state → publisher constructs immutable event → Spring dispatches/registers listener → transaction commits → post-commit listener handles according to receiving module's responsibility.**
 
-Trong ví dụ đặt hàng, `orders` quyết định **khi nào** `OrderPlaced` xảy ra; `notifications` quyết định **phản ứng gì** với sự kiện đó. Chọn `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` theo thời điểm xử lý và ràng buộc transaction. Khi xử lý sau commit có tác động quan trọng, bổ sung lưu vết publication, retry và idempotency để tăng độ tin cậy của luồng sự kiện.
+In the order example, `orders` decides **when** `OrderPlaced` happens; `notifications` decides **how to react** to that event. Choose `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` based on execution timing and transaction constraints. When post-commit processing has critical side effects, add publication persistence, retries, and idempotency to strengthen the reliability of the event flow.

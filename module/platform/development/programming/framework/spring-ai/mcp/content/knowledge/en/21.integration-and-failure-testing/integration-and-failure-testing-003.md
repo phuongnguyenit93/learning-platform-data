@@ -1,41 +1,41 @@
-# Kiểm thử Streamable HTTP cho cả WebMVC và WebFlux
+# Testing Streamable HTTP for Both WebMVC and WebFlux
 
-Trong **Spring AI MCP** (**Model Context Protocol**), một ứng dụng có thể triển khai **MCP Server** qua **Streamable HTTP**, cho phép **MCP Client** và **Spring AI ChatClient** khám phá tools, đọc resources, lấy prompts hoặc gọi nghiệp vụ từ xa. Nếu dịch vụ được viết trên **Spring WebMVC**, request thường đi qua nền tảng **Servlet**. Nếu dùng **Spring WebFlux**, request đi qua pipeline **reactive** với các đặc điểm riêng về luồng dữ liệu, backpressure, cancellation và quản lý tài nguyên. Cả hai đều có thể cung cấp cùng hợp đồng MCP nhưng dễ gặp **lỗi tích hợp khác nhau**.
+In **Spring AI MCP** (**Model Context Protocol**), an application can expose an **MCP Server** over **Streamable HTTP**, allowing an **MCP Client** and **Spring AI ChatClient** to discover tools, read resources, fetch prompts, or invoke remote business operations. If the service is built on **Spring WebMVC**, requests usually flow through the **Servlet** stack. If it uses **Spring WebFlux**, requests flow through a **reactive** pipeline with distinct characteristics around data streams, backpressure, cancellation, and resource management. Both can fulfill the same MCP contract while running into **different integration bugs**.
 
-Một unit test của service **get_stock()** có thể chứng minh tồn kho được tính đúng, nhưng không cho biết HTTP POST đến endpoint MCP có được nhận không, header giao thức có được xử lý đúng không, SSE có bị giữ/buffer bởi proxy không, phiên kết nối có bị nhầm giữa hai user không, hoặc WebFlux có vô tình chạy một thao tác blocking trên event loop không. Những vấn đề đó cần **kiểm thử tích hợp với HTTP thật**, kèm các tình huống cố ý gây lỗi.
+A unit test of the **get_stock()** service may prove inventory is calculated properly, yet it does not tell you whether an HTTP POST to the MCP endpoint is accepted, whether protocol headers are handled correctly, whether SSE is buffered by a proxy, whether a session mixes up two users, or whether WebFlux accidentally runs a blocking operation on the event loop. Those issues require **real HTTP integration testing**, combined with deliberate failure injection.
 
-Bài học thuộc chương **Kiểm thử tích hợp và các tình huống lỗi** của module **SPRING_AI_MCP**. Chúng ta xây một **ma trận kiểm thử chung** áp dụng cho cả **WebMVC và WebFlux**, rồi xác định những điểm cần test khác nhau: controller/handler, filter chain, lifecycle, HTTP request/response, SSE, session, timeout, cancellation và giới hạn tài nguyên. Bài cũng hướng dẫn dùng JUnit 5, Spring Boot test với **RANDOM_PORT**, MockMvc/WebTestClient, MCP Client thật, test doubles và fault injection, nhằm kiểm tra hợp đồng tools/resources/prompts mà không phụ thuộc một mô hình AI sống.
+This lesson belongs to the **Integration Testing and Failure Scenarios** chapter of the **SPRING_AI_MCP** module. We build a **shared test matrix** applicable to both **WebMVC and WebFlux**, then identify runtime-specific checks: controllers/handlers, filter chains, lifecycle, HTTP request/response, SSE, sessions, timeouts, cancellation, and resource limits. The lesson also guides using JUnit 5, Spring Boot tests with **RANDOM_PORT**, MockMvc/WebTestClient, real MCP Clients, test doubles, and fault injection to verify tools/resources/prompts contracts without depending on a live AI model.
 
-**Nguyên tắc quan trọng:** **“MCP handler chạy” chưa chứng minh “Streamable HTTP hoạt động đúng”.** Kiểm thử WebMVC/WebFlux cần bao phủ **wire protocol**, ranh giới security, luồng kết nối và hành vi khi lỗi. Đồng thời **không mặc định mọi phiên bản MCP có cùng initialize/session/GET/SSE/header contract**: test phải khóa **protocol revision, Spring AI/MCP SDK và transport configuration** mà ứng dụng thực sự chạy.
+**Key principle:** **"The MCP handler ran" does not prove "Streamable HTTP works properly".** Testing WebMVC/WebFlux must cover the **wire protocol**, security boundaries, connection lifecycles, and failure behavior. At the same time, **never assume every MCP version shares the same initialize/session/GET/SSE/header contract**: tests must lock the **protocol revision, Spring AI/MCP SDK, and transport configuration** the application actually runs.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **unit test**, **adapter test**, **MCP contract test** và **HTTP transport integration test**.
-2. Giải thích khác biệt cần kiểm chứng giữa **Spring WebMVC (Servlet)** và **Spring WebFlux (reactive)** khi cùng cung cấp Streamable HTTP.
-3. Chọn đúng công cụ: **MockMvc**, **WebTestClient**, **Java HttpClient**, **MCP Java SDK Client** và các test doubles.
-4. Dựng test server qua **@SpringBootTest(webEnvironment = RANDOM_PORT)** để kiểm tra request HTTP thật.
-5. Kiểm tra HTTP **POST**, phản hồi JSON hoặc SSE, **GET** stream và **DELETE** session **khi revision/mode hỗ trợ**.
-6. Kiểm tra initialize/discovery và lifecycle **theo phiên bản** thay vì gắn cứng header/session đời cũ.
-7. Xác minh tool discovery, **tools/call**, **resources/read**, **prompts/get**, JSON Schema và result/error mapping.
-8. Kiểm tra **HTTP auth, Origin, tenant/user context, header propagation và TLS/proxy boundary**.
-9. Gây lỗi network, timeout, client disconnect, slow consumer, cancel, server restart và session invalidation.
-10. So sánh **hành vi công khai tương đương** trên WebMVC/WebFlux mà không ép chúng có cùng implementation.
-11. Thiết kế test chống **resource leak**, request starvation, dữ liệu lẫn giữa các session và thao tác ghi trùng.
-12. Xây test matrix, CI strategy và tiêu chí nghiệm thu có thể tái chạy.
+1. Distinguish **unit tests**, **adapter tests**, **MCP contract tests**, and **HTTP transport integration tests**.
+2. Explain the differences that must be verified between **Spring WebMVC (Servlet)** and **Spring WebFlux (reactive)** when serving Streamable HTTP.
+3. Choose the right tools: **MockMvc**, **WebTestClient**, **Java HttpClient**, **MCP Java SDK Client**, and test doubles.
+4. Boot a test server via **@SpringBootTest(webEnvironment = RANDOM_PORT)** to test real HTTP requests.
+5. Verify HTTP **POST**, JSON or SSE responses, **GET** streams, and **DELETE** sessions **when supported by the revision/mode**.
+6. Test initialize/discovery and lifecycle **per version** rather than hardcoding legacy headers/sessions.
+7. Verify tool discovery, **tools/call**, **resources/read**, **prompts/get**, JSON Schemas, and result/error mapping.
+8. Test **HTTP auth, Origin, tenant/user context, header propagation, and TLS/proxy boundaries**.
+9. Inject network errors, timeouts, client disconnects, slow consumers, cancellations, server restarts, and session invalidation.
+10. Compare **equivalent public behavior** across WebMVC and WebFlux without forcing identical implementations.
+11. Design tests guarding against **resource leaks**, request starvation, cross-session data leaks, and duplicate writes.
+12. Build a repeatable test matrix, CI strategy, and acceptance criteria.
 
-## 2. Tình huống: một MCP contract, hai HTTP runtimes
+## 2. Scenario: One MCP Contract, Two HTTP Runtimes
 
-Giả sử đội phát triển có **warehouse-mcp** với cùng hợp đồng nghiệp vụ nhưng cần hỗ trợ hai kiểu triển khai:
+Suppose a team builds **warehouse-mcp** with the same business contract while supporting two deployment stacks:
 
-| Bản triển khai | Nền tảng | Công dụng | Tính năng cần kiểm chứng |
+| Deployment | Stack | Purpose | Capabilities to Verify |
 |---|---|---|---|
-| **warehouse-mcp-mvc** | Spring Boot + WebMVC/Servlet. | Server nội bộ với các service đồng bộ. | POST, JSON/SSE, session, Servlet request lifecycle, blocking I/O, auth filters. |
-| **warehouse-mcp-flux** | Spring Boot + WebFlux/reactive. | Server xử lý nhiều kết nối I/O và stream. | POST, reactive publisher, SSE, cancellation, nonblocking I/O, auth filters. |
-| **warehouse-host** | Spring AI ChatClient + MCP Client. | Trợ lý gọi tools/resources/prompts. | Discovery, tool routing, result parsing, lỗi, deadline và quyền. |
+| **warehouse-mcp-mvc** | Spring Boot + WebMVC/Servlet. | Internal server with synchronous services. | POST, JSON/SSE, session, Servlet request lifecycle, blocking I/O, auth filters. |
+| **warehouse-mcp-flux** | Spring Boot + WebFlux/reactive. | Server handling high-concurrency I/O and streams. | POST, reactive publishers, SSE, cancellation, nonblocking I/O, auth filters. |
+| **warehouse-host** | Spring AI ChatClient + MCP Client. | Assistant calling tools/resources/prompts. | Discovery, tool routing, result parsing, errors, deadlines, and permissions. |
 
-Hai server cung cấp chức năng nghiệp vụ minh họa:
+Both servers expose illustrative business capabilities:
 
 ~~~text
 Tool get_stock:
@@ -47,33 +47,33 @@ Tool reserve_stock:
   output: reservationId, status
 
 Resource docs://warehouse/packing-policy:
-  nội dung quy trình đóng gói
+  packing procedure contents
 
 Prompt packing_assistant:
-  mẫu hướng dẫn hỏi về đóng gói
+  instruction template for packing queries
 ~~~
 
-Người dùng yêu cầu:
+User request:
 
-> Kiểm tra tồn kho SKU-18 tại HCM và nhắc tôi quy trình đóng gói.
+> Check stock for SKU-18 at HCM and remind me of the packing policy.
 
-Host có thể chọn tool **get_stock** và resource chính sách. Với yêu cầu này, test không cần gọi LLM thật: có thể dùng **MCP Client test** gửi request có cấu trúc hoặc fake model xác định. Nội dung cần xác minh là **cả hai server trả cùng dữ liệu hợp lệ và cùng quy tắc quyền**, dù cách xử lý concurrency/stream khác nhau.
+The Host can pick the **get_stock** tool and the policy resource. For this requirement, tests do not need a live LLM: an **MCP Client test** can send structured requests or use a deterministic fake model. What must be verified is that **both servers return the same valid data and enforce the same permission rules**, even though their concurrency/streaming internals differ.
 
-### 2.1. Mục tiêu parity không phải code giống nhau
+### 2.1. Parity Means Semantic Equivalence, Not Identical Code
 
-**WebMVC** có thể dùng Servlet async request và executor cho SSE; **WebFlux** dùng reactive pipeline, cancellation signal và event-loop. Cả hai có thể đạt cùng kết quả JSON-RPC mà không dùng cùng class hoặc threading model.
+**WebMVC** may use Servlet async requests and an executor for SSE; **WebFlux** uses reactive pipelines, cancellation signals, and an event loop. Both can produce identical JSON-RPC outcomes without sharing the same classes or threading model.
 
-Một bài test parity đúng so sánh:
+A proper parity test compares:
 
-- Tên tool/resource/prompt.
-- Input/output schemas và semantics.
-- JSON-RPC/HTTP behavior theo cùng protocol revision.
-- Authentication/authorization và lỗi.
-- Thời gian hoàn tất, khả năng stream, cleanup trong giới hạn.
+- Tool/resource/prompt names.
+- Input/output schemas and semantics.
+- JSON-RPC/HTTP behavior under the same protocol revision.
+- Authentication/authorization and errors.
+- Completion bounds, streaming behavior, and cleanup within limits.
 
-Nó **không nên assert cả hai server dùng cùng thread name, event-loop hoặc internal exception class**.
+It **must not assert that both servers use the same thread names, event loops, or internal exception classes**.
 
-## 3. Kiến trúc kiểm thử nhiều tầng
+## 3. Multi-Layer Testing Architecture
 
 ~~~mermaid
 flowchart TD
@@ -89,42 +89,42 @@ flowchart TD
     WIRE["HTTP headers/stream capture"] --> HTTP
 ~~~
 
-Không nhất thiết dựng cả hai server trong **cùng một JVM test class**. Thực tế, việc chứa cả WebMVC và WebFlux auto-configuration trong một classpath có thể khiến Spring Boot chọn một web application type không như mong muốn. Tốt hơn là **hai test source sets/modules, hoặc hai application configurations được tách biệt rõ**.
+You do not need to boot both servers inside the **same JVM test class**. In fact, placing both WebMVC and WebFlux auto-configurations on a single classpath can cause Spring Boot to choose an unintended web application type. It is better to use **two separate test source sets/modules, or two clearly isolated application configurations**.
 
-### 3.1. Phân biệt tầng kiểm thử
+### 3.1. Distinguishing Test Layers
 
-| Tầng | Dùng server HTTP thật? | Dùng LLM thật? | Xác minh điều gì? |
+| Layer | Uses Real HTTP Server? | Uses Real LLM? | What It Verifies |
 |---|---|---|---|
-| **Domain unit test** | Không. | Không. | Quy tắc tồn kho, quyền nghiệp vụ, idempotency tuần tự. |
-| **MCP adapter/component test** | Có thể không. | Không. | Mapping tool arguments, result, error. |
-| **MockMvc slice test** | Không mở socket thật. | Không. | Servlet mapping, filters, status/serialization trong mock request pipeline. |
-| **WebTestClient bind-to-controller/context** | Không nhất thiết mở socket thật. | Không. | WebFlux handlers, security chain, codecs theo test binding. |
-| **Real HTTP integration test** | **Có**. | Không. | Bind address, headers, POST/GET/DELETE, SSE, connection lifecycle. |
-| **MCP Client↔Server contract test** | Thường có để kiểm transport. | Không. | Khả năng giao tiếp của SDK với server và MCP method/result schema. |
-| **Proxy/network fault test** | Có, kèm proxy/emulator. | Không. | Buffering, disconnect, retries, timeouts, reverse-proxy headers. |
-| **ChatClient fake-model test** | Có thể dùng server test. | Không. | ToolCallback exposure, quyền, routing và kết quả. |
-| **Live-model evaluation** | Tùy kịch bản. | Có. | Model chọn tool và trình bày kết quả. |
+| **Domain unit test** | No. | No. | Stock rules, business permissions, sequential idempotency. |
+| **MCP adapter/component test** | Possibly not. | No. | Mapping tool arguments, results, errors. |
+| **MockMvc slice test** | No real socket opened. | No. | Servlet mappings, filters, status/serialization in mock pipeline. |
+| **WebTestClient bind-to-controller/context** | Not necessarily a real socket. | No. | WebFlux handlers, security chain, codecs via test binding. |
+| **Real HTTP integration test** | **Yes**. | No. | Bound address, headers, POST/GET/DELETE, SSE, connection lifecycle. |
+| **MCP Client↔Server contract test** | Usually yes, to check transport. | No. | SDK interoperability with server and MCP method/result schemas. |
+| **Proxy/network fault test** | Yes, with proxy/emulator. | No. | Buffering, disconnects, retries, timeouts, reverse-proxy headers. |
+| **ChatClient fake-model test** | Can use test server. | No. | ToolCallback exposure, permissions, routing, and results. |
+| **Live-model evaluation** | Scenario-dependent. | Yes. | Model tool selection and answer presentation. |
 
-**MockMvc PASS không chứng minh SSE qua mạng thật PASS.** **WebTestClient bindToApplicationContext PASS cũng không thay được test với một cổng HTTP đang lắng nghe**, đặc biệt khi cần kiểm proxy, stream flush và socket disconnect.
+**MockMvc PASS does not prove SSE over a real network PASSes.** **WebTestClient bindToApplicationContext PASS does not replace testing against a listening HTTP port**, especially for proxy behavior, stream flushing, and socket disconnects.
 
-### 3.2. Bộ test chung và test đặc thù
+### 3.2. Shared Suites vs. Runtime-Specific Suites
 
-Để dễ bảo trì, tách:
+For maintainability, split suites as follows:
 
 ~~~text
 ContractSuite:
-  initialize/discovery theo revision
+  initialize/discovery per revision
   tools/list, tools/call
   resources/read, prompts/get
-  input/output schema
+  input/output schemas
   authentication/authorization
   JSON-RPC error mapping
 
 HttpTransportSuite:
-  headers, POST response type
-  GET/SSE nếu hỗ trợ
-  session lifecycle theo mode
-  timeout, disconnect, payload limit
+  headers, POST response types
+  GET/SSE if supported
+  session lifecycle per mode
+  timeouts, disconnects, payload limits
 
 MvcSpecificSuite:
   Servlet filter chain, async lifecycle
@@ -135,17 +135,17 @@ FluxSpecificSuite:
   cancel/backpressure, no event-loop blocking
 
 ParitySuite:
-  cùng inputs → cùng outcomes theo contract
+  same inputs -> same outcomes per contract
 ~~~
 
-## 4. Chốt phiên bản và cấu hình trước khi viết assertion
+## 4. Lock Versions and Configuration Before Writing Assertions
 
-Không có **một test mặc định duy nhất** cho mọi phiên bản MCP. Spring AI/MCP Java SDK và bản đặc tả được thương lượng có thể thay đổi cả handshake, HTTP headers, session semantics và method availability.
+There is no **single default test** for every MCP version. Spring AI/MCP Java SDK and the negotiated specification revision can alter the handshake, HTTP headers, session semantics, and method availability.
 
-Một manifest kiểm thử do ứng dụng tự quản lý:
+An application-managed test manifest:
 
 ~~~yaml
-# Hồ sơ test: KHÔNG phải Spring AI configuration chuẩn.
+# Test profile: NOT standard Spring AI configuration.
 mcp-integration-test:
   spring-ai-version: "pinned-by-build"
   mcp-java-sdk-version: "resolved-by-build"
@@ -161,73 +161,73 @@ mcp-integration-test:
   supports-session-termination: "discovered-or-configured"
 ~~~
 
-Các phiên bản cần đọc từ **dependency graph được resolve** của bài build, không chỉ property dependency được khai báo. Riêng bài Knowledge hiện tại mô tả **chiến lược**, không tự chạy build hoặc khẳng định một nhánh Spring AI cụ thể có tính năng nào.
+Versions must be read from the build's **resolved dependency graph**, not just declared dependency properties. This Knowledge lesson describes **strategy**; it does not run a build or claim which features exist on a specific Spring AI branch.
 
-### 4.1. Những khác biệt theo protocol revision
+### 4.1. Differences Across Protocol Revisions
 
-Trong các bản Streamable HTTP có **initialize** và session state, client có thể trao đổi **MCP-Protocol-Version**, nhận **Mcp-Session-Id** từ server stateful và phải gửi session ID đúng ở các requests sau. Một server stateless hoặc revision mới có thể **không dùng cùng session/initialize contract**.
+In Streamable HTTP revisions featuring **initialize** and session state, clients may exchange **MCP-Protocol-Version**, receive **Mcp-Session-Id** from a stateful server, and must send that session ID on subsequent requests. A stateless server or newer revision may **not use the same session/initialize contract**.
 
-Vì vậy:
+Therefore:
 
-- Với **protocol có initialize**, test handshake/initialized và protocol negotiation theo contract.
-- Với **protocol không có initialize trong revision được chọn**, test cơ chế metadata/discovery tương ứng, **không hardcode initialize** chỉ để được 200.
-- Với **server stateful cấp session**, kiểm tra session assignment, routing và invalidation.
-- Với **stateless mode không cấp session**, không fail test chỉ vì thiếu Mcp-Session-Id.
-- Nếu **GET SSE** hoặc **DELETE session** không được hỗ trợ trong mode đã chọn, test phải ghi **NOT_APPLICABLE/UNSUPPORTED** và kiểm response phù hợp, thay vì ép nó PASS.
+- For **protocols with initialize**, test the handshake/initialized flow and protocol negotiation per contract.
+- For **protocols without initialize in the target revision**, test the corresponding metadata/discovery mechanism; **do not hardcode initialize** just to get HTTP 200.
+- For **stateful servers issuing sessions**, verify session assignment, routing, and invalidation.
+- For **stateless mode issuing no sessions**, do not fail tests merely for lacking Mcp-Session-Id.
+- If **GET SSE** or **DELETE session** is unsupported in the chosen mode, record **NOT_APPLICABLE/UNSUPPORTED** and assert the appropriate response rather than forcing PASS.
 
-Một cấu hình Spring AI có tên **STATELESS** trên một release không tự chứng minh tương thích với mọi stateless protocol revision mới. **Test wire behavior trên chính release mục tiêu**.
+A Spring AI configuration named **STATELESS** in one release does not automatically prove compatibility with every newer stateless protocol revision. **Test wire behavior on the exact target release.**
 
-### 4.2. Khóa contract ở mức người dùng nhìn thấy
+### 4.2. Lock the Contract at the User-Visible Level
 
-Bài test không nên chỉ so nguyên response JSON string. Các trường như **request ID**, SSE event formatting hoặc thứ tự JSON keys có thể thay đổi hợp lệ. Hãy parse JSON-RPC response, assert **id correlation, result shape, isError/outputSchema, headers bắt buộc và outcome nghiệp vụ**.
+Tests should not compare raw JSON response strings byte-for-byte. Fields like **request ID**, SSE event formatting, or JSON key order can validly vary. Parse JSON-RPC responses and assert **id correlation, result shape, isError/outputSchema, required headers, and business outcomes**.
 
-Các trường/headers tùy chọn phải được đánh giá theo **contract target**, không bắt mọi transport trả cùng một optional field.
+Optional fields/headers must be evaluated against the **target contract**, without forcing every transport to emit identical optional fields.
 
-## 5. Những phần của Streamable HTTP cần thử
+## 5. What Parts of Streamable HTTP to Test
 
-### 5.1. HTTP request–response
+### 5.1. HTTP Request–Response
 
-Một MCP Client có thể gửi JSON-RPC request qua **HTTP POST** tới endpoint MCP. Server có thể trả response dạng **application/json** hoặc **text/event-stream** theo hợp đồng/negotiation phù hợp.
+An MCP Client may send JSON-RPC requests via **HTTP POST** to the MCP endpoint. The server may reply with **application/json** or **text/event-stream** depending on the contract/negotiation.
 
-Các thuộc tính cần kiểm tra:
+Properties to verify:
 
-| Thành phần | Ý nghĩa | Assertion đề xuất |
+| Component | Meaning | Suggested Assertion |
 |---|---|---|
-| **Request path** | Endpoint MCP được cấu hình, thường ví dụ /mcp. | Không bị 404 vì sai path, không lộ endpoint admin. |
-| **HTTP method** | POST cho JSON-RPC requests trong Streamable HTTP profile. | Method được server nhận đúng. |
-| **Content-Type** | Body JSON khi gửi POST. | Server parse chính xác, từ chối media type không phù hợp. |
-| **Accept** | Client thể hiện có thể nhận JSON/SSE theo revision. | Negotiation không làm biến dạng result. |
-| **Protocol version header** | Khi revision yêu cầu, khớp negotiation. | Không chấp nhận phiên bản sai tùy tiện. |
-| **Session header** | Nếu server stateful có session. | Session ID được dùng và kiểm đúng owner. |
-| **Authorization** | Bearer/service identity theo policy. | Token hợp lệ, scope và audience đúng. |
-| **Origin/Host** | Bảo vệ local/browser scenarios. | Origin không hợp lệ bị chặn. |
-| **Response status/body** | Kết quả JSON-RPC hoặc lỗi phù hợp. | Parse, correlation và error taxonomy đúng. |
+| **Request path** | Configured MCP endpoint, e.g. /mcp. | No 404 due to wrong path; no admin endpoints exposed. |
+| **HTTP method** | POST for JSON-RPC requests in Streamable HTTP profile. | Method accepted properly by server. |
+| **Content-Type** | JSON body on POST requests. | Server parses cleanly and rejects unsupported media types. |
+| **Accept** | Client advertises JSON/SSE support per revision. | Negotiation does not corrupt results. |
+| **Protocol version header** | When required by revision, matches negotiation. | Rejects invalid versions rather than accepting arbitrarily. |
+| **Session header** | When stateful server issues sessions. | Session ID used and owner-checked. |
+| **Authorization** | Bearer/service identity per policy. | Valid token, scopes, and audience verified. |
+| **Origin/Host** | Protects local/browser scenarios. | Untrusted origins blocked. |
+| **Response status/body** | Valid JSON-RPC result or error. | Proper parsing, correlation, and error taxonomy. |
 
-### 5.2. SSE trong Streamable HTTP
+### 5.2. SSE in Streamable HTTP
 
-**Server-Sent Events (SSE)** có thể được dùng để stream messages đến client. Cần phân biệt:
+**Server-Sent Events (SSE)** may be used to stream messages to the client. Distinguish carefully:
 
-- **SSE response cho POST** nếu server quyết định stream.
-- **SSE stream mở qua GET** nếu revision/mode hỗ trợ.
-- **Legacy HTTP+SSE transport** là loại transport khác, không nên trộn contract vào bài Streamable HTTP.
+- **SSE response to POST** when the server elects to stream.
+- **SSE stream opened via GET** if supported by the revision/mode.
+- **Legacy HTTP+SSE transport** is a separate transport type; do not mix its contract into Streamable HTTP tests.
 
-Với SSE, test phải quan sát **Content-Type**, framing, event/message delivery, flush, request ID correlation, thứ tự trong phạm vi được bảo đảm, giới hạn stream và cleanup khi client đóng. Không phải mọi tools/call đều bắt buộc trả SSE; một server có thể trả JSON thông thường nếu phù hợp.
+For SSE, tests must observe **Content-Type**, framing, event/message delivery, flushing, request ID correlation, ordering guarantees where applicable, stream limits, and cleanup when the client closes. Not every tools/call must return SSE; a server may return plain JSON when appropriate.
 
-### 5.3. Session termination
+### 5.3. Session Termination
 
-Với protocol/mode stateful hỗ trợ HTTP **DELETE** để kết thúc session, cần test:
+In stateful protocols/modes supporting HTTP **DELETE** to terminate a session, verify:
 
-- Chỉ session của caller tương ứng được đóng.
-- DELETE không thể dùng session ID của người khác để chấm dứt phiên.
-- Sau khi kết thúc, requests cũ bị xử lý theo protocol.
-- Các tài nguyên server-side được giải phóng.
-- Nếu DELETE không được hỗ trợ, test mong response phù hợp và không coi đó là lỗi nếu mode không hứa support.
+- Only the caller's own session is closed.
+- DELETE cannot use another user's session ID to terminate their session.
+- After termination, stale session requests are handled per protocol.
+- Server-side resources are released.
+- If DELETE is unsupported, expect the appropriate response and do not treat it as a bug unless the mode promised support.
 
-**Session ID không phải Bearer token**. Trên những profile yêu cầu xác thực từng request, session hợp lệ nhưng token thiếu/sai phải bị từ chối.
+**A Session ID is not a Bearer token.** On profiles requiring per-request authentication, a valid session with a missing/invalid token must be rejected.
 
-## 6. Test fixture: nghiệp vụ xác định và trạng thái được reset
+## 6. Test Fixture: Deterministic Business Logic and Resettable State
 
-Để so sánh WebMVC/WebFlux, cần cùng một **test dataset** và các backend có thể reset.
+To compare WebMVC and WebFlux fairly, use the same **test dataset** and resettable backends.
 
 ~~~text
 Tenant: tenant-hcm
@@ -249,7 +249,7 @@ Users:
   staff-han:  stock:read, warehouse=HAN
 ~~~
 
-Thử request:
+Sample request:
 
 ~~~json
 {
@@ -261,46 +261,46 @@ Thử request:
 }
 ~~~
 
-Kỳ vọng **availableQuantity=42** trong result được parse/validate. Đối với **reserve_stock**, dùng **requestId khác nhau cho mỗi test độc lập** hoặc reset idempotency store đúng cách.
+Expect **availableQuantity=42** in the parsed/validated result. For **reserve_stock**, use a **distinct requestId per independent test** or reset the idempotency store cleanly.
 
-### 6.1. Tránh database chung gây test flaky
+### 6.1. Avoiding Shared Database Flakiness
 
-Nếu chạy WebMVC và WebFlux tests song song trên một DB chung, test reservation có thể thay đổi tồn kho của test khác. Chọn một trong các cách:
+Running WebMVC and WebFlux tests concurrently against a shared DB lets reservation tests mutate stock seen by other tests. Choose one of:
 
-- Test database riêng từng suite/instance.
-- Transaction rollback nếu dữ liệu chỉ được thay đổi trong cùng transaction test và không có request xuyên thread/process cần commit.
-- Seed/reset có khóa và quản lý lifecycle rõ.
-- Testcontainers hoặc database riêng với schema riêng, theo policy CI.
+- Separate test database per suite/instance.
+- Transaction rollback only if changes occur within the same test transaction without cross-thread/process commits.
+- Locked seed/reset with explicit lifecycle management.
+- Testcontainers or isolated databases/schemas per CI policy.
 
-**Không giả định @Transactional trên test method tự rollback dữ liệu do HTTP server thread/process khác commit.** Với **RANDOM_PORT** và real HTTP, request được xử lý ở server thread/transaction khác test method; phải quản lý reset bằng fixture thật.
+**Never assume @Transactional on a test method rolls back data committed by a separate HTTP server thread/process.** With **RANDOM_PORT** and real HTTP, requests execute on server threads/transactions outside the test method; manage resets via real fixtures.
 
-### 6.2. Cố định clock và external dependencies
+### 6.2. Pin Clocks and External Dependencies
 
-Nếu nghiệp vụ tính thời gian dự kiến giao hàng, inject **Clock.fixed** hoặc fake external gateway. Không cần gọi API shipping thật để kiểm tra HTTP transport. Server cần trả kết quả **xác định**, để lỗi tích hợp không bị che bởi giá trị bên ngoài biến động.
+If business logic computes estimated delivery times, inject **Clock.fixed** or fake external gateways. Do not call real shipping APIs to test HTTP transport. The server must return **deterministic** results so integration failures are never masked by fluctuating external values.
 
-## 7. Chọn công cụ kiểm thử đúng mục tiêu
+## 7. Picking the Right Testing Tool for Each Goal
 
-| Công cụ | Tốt cho | Không chứng minh một mình |
+| Tool | Best For | Does Not Prove Alone |
 |---|---|---|
-| **JUnit Jupiter 5** | Test runner, assertions, lifecycle. | Tính đúng của HTTP nếu không có server. |
-| **MockMvc** | Servlet MVC mapping, filters, response body. | Socket, actual SSE flush/proxy behavior. |
-| **WebTestClient.bindToApplicationContext** | Reactive handler, codecs, security context. | Real network/proxy/keepalive behavior. |
-| **WebTestClient.bindToServer** | Test HTTP thật, có thể dùng cả MVC/Flux. | MCP SDK compatibility nếu không dùng SDK. |
-| **Java HttpClient** | Raw status/headers/body/connection behavior không phụ thuộc Spring Test. | Business correctness nếu không parse/check backend. |
-| **MCP Java SDK Client** | Conformance ở mức protocol/client-server interaction. | Proxy/TLS/Origin negative cases nếu SDK không cho kiểm soát raw headers. |
-| **Testcontainers** | DB, proxy, external test services có lifecycle ổn định. | LLM tool-selection accuracy. |
-| **WireMock/Toxiproxy** | Giả lỗi HTTP, delay, 503, disconnect tùy khả năng tool. | Database transaction semantics khi không có DB thật. |
+| **JUnit Jupiter 5** | Test runner, assertions, lifecycle. | HTTP correctness without a server. |
+| **MockMvc** | Servlet MVC mappings, filters, response bodies. | Sockets, actual SSE flushing/proxy behavior. |
+| **WebTestClient.bindToApplicationContext** | Reactive handlers, codecs, security context. | Real network/proxy/keepalive behavior. |
+| **WebTestClient.bindToServer** | Real HTTP testing for both MVC and Flux. | MCP SDK compatibility unless SDK is used. |
+| **Java HttpClient** | Raw status/headers/body/connection behavior independent of Spring Test. | Business correctness without parsing/backend checks. |
+| **MCP Java SDK Client** | Protocol-level conformance and client-server interaction. | Negative Proxy/TLS/Origin cases if SDK hides raw header control. |
+| **Testcontainers** | Databases, proxies, external test services with stable lifecycles. | LLM tool-selection accuracy. |
+| **WireMock/Toxiproxy** | Injecting HTTP errors, delays, 503, disconnects as supported. | Real database transaction semantics without a real DB. |
 | **StepVerifier** | Reactor Flux/Mono termination, cancellation, timing. | Servlet thread/resource behavior. |
-| **Awaitility** | Chờ điều kiện async hữu hạn thay Thread.sleep. | Bảo đảm không có race nếu điều kiện test yếu. |
+| **Awaitility** | Bounded async waiting instead of Thread.sleep. | Race-freedom if the test condition itself is weak. |
 
-Sự lựa chọn được định hướng theo **câu hỏi test**. Để chứng minh Streamable HTTP parity, nên có **bộ test đi qua socket thật** và **bộ test MCP Client↔Server**, không chỉ một tập MockMvc.
+Tool choice follows the **test question**. To prove Streamable HTTP parity, maintain **a suite hitting real sockets** and **an MCP Client↔Server suite**, not just MockMvc tests.
 
-## 8. Mẫu test server chạy trên RANDOM_PORT
+## 8. Test Server Template Running on RANDOM_PORT
 
-Spring Boot có cơ chế khởi động HTTP server thật ở cổng ngẫu nhiên.
+Spring Boot provides support for launching a real HTTP server on an ephemeral port.
 
 ~~~java
-// Đối với module WebMVC; package/import tùy dự án.
+// For the WebMVC module; package/imports depend on project.
 @SpringBootTest(
     classes = WarehouseMcpMvcApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
@@ -317,10 +317,10 @@ class MvcMcpHttpContractTest {
 }
 ~~~
 
-Tương tự với WebFlux:
+Similarly for WebFlux:
 
 ~~~java
-// Đối với module WebFlux; không trộn cấu hình servlet và reactive.
+// For the WebFlux module; do not mix servlet and reactive configurations.
 @SpringBootTest(
     classes = WarehouseMcpFluxApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
@@ -337,31 +337,31 @@ class FluxMcpHttpContractTest {
 }
 ~~~
 
-**WarehouseMcpMvcApplication** và **WarehouseMcpFluxApplication** là tên ứng dụng minh họa do dự án phải định nghĩa. Thực tế có thể dùng các test configuration tương đương. Cần chọn starter **Spring AI MCP Server** đúng stack và transport theo version mà dự án khóa; **không dùng class/config tên gợi ý này làm bằng chứng rằng Spring AI có API cụ thể**.
+**WarehouseMcpMvcApplication** and **WarehouseMcpFluxApplication** are illustrative application names defined by your project. Equivalent test configurations can be used. Choose the **Spring AI MCP Server** starter matching your stack and transport per your pinned version; **do not treat these illustrative class/config names as proof of specific Spring AI APIs**.
 
-### 8.1. Vì sao RANDOM_PORT quan trọng?
+### 8.1. Why RANDOM_PORT Matters
 
-- Không đụng cổng cứng đang được dev/CI sử dụng.
-- Yêu cầu được xử lý bởi HTTP server thật.
-- Có thể kiểm tra stream/connection lifecycle.
-- Gần đường đi production hơn mock request pipeline.
-- Giúp phát hiện sự khác biệt về bind address/path/context root.
+- Avoids collisions on hardcoded ports used by devs/CI.
+- Requests pass through a real HTTP server.
+- Enables testing stream/connection lifecycles.
+- Mirrors production paths closer than mock request pipelines.
+- Surfaces differences in bind addresses, paths, and context roots.
 
-Tuy nhiên, RANDOM_PORT **không tự mô phỏng reverse proxy, HTTPS hay load balancer**. Những lớp đó cần test topology riêng.
+However, RANDOM_PORT **does not automatically simulate reverse proxies, HTTPS, or load balancers**. Those layers require dedicated topology tests.
 
-### 8.2. Web application type phải rõ ràng
+### 8.2. Keep the Web Application Type Unambiguous
 
-Nếu classpath chứa cả MVC và WebFlux dependencies, Spring Boot có thể không chọn runtime mong muốn. Nên:
+If both MVC and WebFlux dependencies sit on the classpath, Spring Boot may pick an unexpected runtime. Instead:
 
-- Tách Maven/Gradle module hoặc test application cấu hình rõ.
-- Chỉ chứa starter server phù hợp trong suite.
-- Xác minh **ApplicationContext loại Servlet hay Reactive**.
-- Đánh dấu test không đúng stack là **INVALID_TEST_SETUP**, không ghi PASS.
-- Không dùng @WebMvcTest để thay @SpringBootTest RANDOM_PORT trong bộ wire tests.
+- Split Maven/Gradle modules or isolated test application configs.
+- Include only the intended server starter in each suite.
+- Verify **whether the ApplicationContext is Servlet or Reactive**.
+- Mark mismatched-stack tests as **INVALID_TEST_SETUP**, never PASS.
+- Do not substitute @WebMvcTest for @SpringBootTest RANDOM_PORT in wire test suites.
 
-## 9. Raw HTTP test: nhìn trực tiếp status, headers và stream
+## 9. Raw HTTP Tests: Inspecting Status, Headers, and Streams Directly
 
-Một test dùng **java.net.http.HttpClient** giúp quan sát HTTP mà không phụ thuộc codec của Spring Test.
+A test using **java.net.http.HttpClient** observes raw HTTP without Spring Test codec abstractions.
 
 ~~~java
 import java.net.URI;
@@ -386,8 +386,8 @@ class RawMcpHttpTest {
 
     @Test
     void initializeIsAcceptedForPinned2025Revision() throws Exception {
-        // CHỈ dùng khi server target còn dùng initialize.
-        // Protocol revision và request body là fixture cụ thể.
+        // ONLY use when the target server still requires initialize.
+        // Protocol revision and request body are specific fixtures.
         String requestBody = """
             {
               "jsonrpc": "2.0",
@@ -418,8 +418,8 @@ class RawMcpHttpTest {
             .POST(HttpRequest.BodyPublishers.ofString(requestBody))
             .build();
 
-        // BodyHandlers.ofInputStream tránh đọc vô hạn nếu
-        // server trả event-stream sống lâu.
+        // BodyHandlers.ofInputStream avoids blocking forever if
+        // the server returns a long-lived event-stream.
         HttpResponse<java.io.InputStream> response = client.send(
             request,
             HttpResponse.BodyHandlers.ofInputStream()
@@ -435,7 +435,7 @@ class RawMcpHttpTest {
                 || contentType.startsWith("text/event-stream")
         );
 
-        // Đóng response stream ngay để không giữ kết nối.
+        // Close response stream immediately to avoid holding the connection.
         try (var body = response.body()) {
             assertNotNull(body);
         }
@@ -443,33 +443,33 @@ class RawMcpHttpTest {
 }
 ~~~
 
-**Đây là test mẫu dành cho một revision 2025 có initialize** và endpoint minh họa **/mcp**, không áp cho mọi MCP revision/mode. Class này cũng cần cấu hình đúng ứng dụng test và auth của dự án. Một implementation có thể yêu cầu state/session hoặc response dạng SSE; **đọc status/header là bước đầu**, chưa chứng minh đã parse/correlate initialize result. Bộ suite chính cần thêm parser/giao tiếp MCP SDK.
+**This sample test targets a 2025 revision with initialize** and illustrative endpoint **/mcp**; it does not apply universally to every MCP revision/mode. The class also requires valid project test app and auth configuration. An implementation may require session state or return an SSE response; **checking status/headers is only step one** and does not prove initialize results were parsed/correlated. Your main suite needs a parser and MCP SDK communication.
 
-### 9.1. Chú ý response status của notification
+### 9.1. Watch Notification Response Statuses
 
-JSON-RPC **notification** không có **id** và không mong JSON-RPC response như request thông thường. HTTP status có thể khác (ví dụ 202 Accepted theo contract). Đừng áp assertion **mọi POST đều HTTP 200**. Xây fixtures phân biệt **request**, **notification**, **batch nếu protocol hỗ trợ**, invalid JSON và method errors.
+A JSON-RPC **notification** has no **id** and expects no standard JSON-RPC response. Its HTTP status may differ (e.g., 202 Accepted per contract). Do not assert **every POST returns HTTP 200**. Build fixtures distinguishing **requests**, **notifications**, **batches if supported by the protocol**, invalid JSON, and method errors.
 
-### 9.2. Đừng đọc nguyên SSE đến EOF
+### 9.2. Never Read an Entire SSE Stream to EOF
 
-Một SSE stream có thể tồn tại lâu hoặc không kết thúc cho tới khi client đóng. Test gọi **BodyHandlers.ofString()** rồi chờ toàn body có thể treo. Hãy:
+An SSE stream may stay open long-term or until the client closes it. Tests calling **BodyHandlers.ofString()** to wait for the full body can hang. Instead:
 
-- Dùng streaming response API.
-- Đọc một số events có giới hạn và deadline.
-- Hủy subscription/close body để mô phỏng client disconnect.
-- Kiểm tra server cleanup.
-- Tách **request timeout** khỏi **idle stream timeout**.
+- Use a streaming response API.
+- Read a bounded number of events within a deadline.
+- Cancel the subscription/close the body to simulate client disconnect.
+- Verify server cleanup.
+- Separate **request timeout** from **idle stream timeout**.
 
-## 10. WebMVC: test Servlet mapping, filter và SSE lifecycle
+## 10. WebMVC: Testing Servlet Mapping, Filters, and SSE Lifecycle
 
-Với **WebMVC**, có hai loại test bổ trợ.
+For **WebMVC**, two complementary test styles exist.
 
-### 10.1. MockMvc cho Servlet pipeline
+### 10.1. MockMvc for the Servlet Pipeline
 
-**MockMvc** rất hữu ích để xác minh Spring MVC mapping và Spring Security filter chain trong cùng ApplicationContext mà không mở socket thật.
+**MockMvc** is useful for verifying Spring MVC routing and the Spring Security filter chain inside the same ApplicationContext without opening a socket.
 
 ~~~java
-// PSEUDOCODE TEST FIXTURE: endpoint + auth phải được
-// cấu hình phù hợp với server đang thử.
+// PSEUDOCODE TEST FIXTURE: endpoint + auth must be configured
+// to match the server under test.
 @SpringBootTest(classes = WarehouseMcpMvcApplication.class)
 @AutoConfigureMockMvc
 class MvcSecurityMappingTest {
@@ -496,47 +496,47 @@ class MvcSecurityMappingTest {
 }
 ~~~
 
-**Kỳ vọng 401** chỉ đúng với một **protected MCP endpoint** mà policy yêu cầu token. Nếu project chủ đích để tools/list public, thay bằng test permission đúng. Đừng nhận một response 401 do **CSRF filter cấu hình sai** là minh chứng đã thiết kế OAuth chính xác; kiểm tra authentication entry point, WWW-Authenticate/metadata và security filters thực.
+**Expecting 401** applies only to a **protected MCP endpoint** whose policy requires a token. If your project intentionally leaves tools/list public, substitute the appropriate permission test. Do not treat a 401 from a **misconfigured CSRF filter** as proof of proper OAuth design; check the authentication entry point, WWW-Authenticate/metadata, and actual security filters.
 
-**MockMvc không chứng minh**: TCP socket, proxy buffering, streaming chunks qua mạng, SSE cancellation hoặc pool exhaustion. Do đó nó là một phần của suite, không phải toàn bộ suite.
+**MockMvc does not prove**: TCP sockets, proxy buffering, network chunk streaming, SSE cancellation, or pool exhaustion. Thus it is one slice of the suite, not the whole suite.
 
-### 10.2. WebMVC streaming có thể là Servlet async
+### 10.2. WebMVC Streaming May Use Servlet Async
 
-Nếu adapter MCP sử dụng **SseEmitter**, **StreamingResponseBody**, Servlet async hoặc mechanism khác tùy SDK, cần kiểm tra:
+If the MCP adapter uses **SseEmitter**, **StreamingResponseBody**, Servlet async, or another SDK mechanism, verify:
 
-1. Request vào đúng async lifecycle.
-2. Streaming writer có executor riêng hoặc chính sách threading phù hợp.
-3. Lỗi client disconnect được xử lý, không log stack trace vô hạn.
-4. Emitter/session được remove sau timeout/completion/error.
-5. SSE event được flush thay vì buffer tới cuối response.
-6. Backpressure/slow consumer được giới hạn theo cách Servlet implementation hỗ trợ.
-7. Servlet request/auth context được truyền tới background worker nếu cần, không lấy principal từ ThreadLocal sai.
-8. Không giữ Servlet worker thread vô hạn chỉ vì một stream mở.
+1. Requests enter the async lifecycle properly.
+2. The streaming writer uses a dedicated executor or sound threading policy.
+3. Client disconnect errors are handled cleanly without spamming infinite stack traces.
+4. Emitters/sessions are removed after timeout/completion/error.
+5. SSE events are flushed immediately rather than buffered until response end.
+6. Backpressure/slow consumers are bounded using whatever mechanism the Servlet implementation supports.
+7. Servlet request/auth context propagates to background workers if needed rather than reading stale ThreadLocals.
+8. Servlet worker threads are never held indefinitely just because a stream is open.
 
-**Không giả định WebMVC tự có backpressure end-to-end như Reactor.** Cần giới hạn hàng đợi, số streams và xử lý client đọc chậm bằng cơ chế của implementation.
+**Do not assume WebMVC provides end-to-end backpressure like Reactor.** Bound queues, active stream counts, and slow-reader handling via the implementation's mechanisms.
 
-### 10.3. Test WebMVC qua socket thật
+### 10.3. Testing WebMVC Over a Real Socket
 
-Dùng **WebTestClient.bindToServer()** hoặc Java HttpClient kết nối **127.0.0.1:RANDOM_PORT**, sau đó:
+Use **WebTestClient.bindToServer()** or Java HttpClient connecting to **127.0.0.1:RANDOM_PORT**, then:
 
-- POST initialize/discovery theo revision.
-- Gọi tools/list, tools/call bằng MCP Client test.
-- Mở GET SSE nếu mode hỗ trợ.
-- Đóng input stream/client giữa chừng.
-- Kiểm tra số active emitters về mức baseline.
-- Gây timeout backend và xác minh Servlet async request hoàn tất/cleanup đúng.
+- POST initialize/discovery per revision.
+- Call tools/list and tools/call with an MCP Client test.
+- Open GET SSE if supported by the mode.
+- Close the input stream/client mid-stream.
+- Verify active emitter count returns to baseline.
+- Trigger a backend timeout and confirm the Servlet async request completes/cleans up cleanly.
 
-Một fixture có thể tạo **CountDownLatch** để backend cố tình chờ, cho phép test đóng kết nối giữa call; không dùng Thread.sleep() như cách duy nhất để điều khiển race.
+A fixture can use a **CountDownLatch** to make the backend intentionally wait, allowing the test to close the connection mid-call; avoid relying solely on Thread.sleep() to coordinate races.
 
-## 11. WebFlux: test reactive handlers, streaming và cancellation
+## 11. WebFlux: Testing Reactive Handlers, Streaming, and Cancellation
 
-Với **WebFlux**, **WebTestClient** là công cụ tự nhiên để kiểm tra reactive HTTP endpoint. Nó có thể bind trực tiếp vào application context hoặc vào một server thật.
+For **WebFlux**, **WebTestClient** is the natural tool for testing reactive HTTP endpoints. It can bind directly to the application context or to a live server.
 
-### 11.1. Bind to real server
+### 11.1. Binding to a Real Server
 
 ~~~java
-// Ví dụ WebFlux real-HTTP test; ứng dụng test phải có
-// WebFlux MCP Server đúng transport và auth policy.
+// WebFlux real-HTTP test example; test app must have a WebFlux
+// MCP Server with matching transport and auth policy.
 @SpringBootTest(
     classes = WarehouseMcpFluxApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
@@ -575,15 +575,15 @@ class FluxMcpHttpContractTest {
 }
 ~~~
 
-Đây là mẫu dành cho **MCP Server được bảo vệ ở /mcp**. Nếu server trả lỗi protocol-level hoặc public discovery theo profile khác, assertion phải dựa trên policy đã chọn. Tên ứng dụng/cấu hình được minh họa, không phải API Spring AI cố định.
+This template targets a **protected MCP Server at /mcp**. If the server returns protocol-level errors or allows public discovery under another profile, base assertions on the chosen policy. Application/config names are illustrative, not fixed Spring AI APIs.
 
-### 11.2. Test cancellation của Flux
+### 11.2. Testing Flux Cancellation
 
-Với một SSE stream hoạt động, mục tiêu không chỉ là nhận event mà còn phải chứng minh **cancel từ client được truyền xuống publisher** và tài nguyên được dọn.
+For an active SSE stream, the goal is not only receiving events, but proving **client cancellation propagates down to the publisher** and resources are freed.
 
 ~~~java
-// PSEUDOCODE để minh họa nguyên tắc:
-// StreamSource là abstraction test, không phải MCP SDK type.
+// PSEUDOCODE illustrating the principle:
+// StreamSource is a test abstraction, not an MCP SDK type.
 AtomicBoolean canceled = new AtomicBoolean();
 
 Flux<String> source = Flux.<String>never()
@@ -596,43 +596,43 @@ StepVerifier.create(source)
 assertTrue(canceled.get());
 ~~~
 
-Đoạn trên chỉ unit test cơ chế Reactor **doOnCancel**, **chưa chứng minh hủy HTTP stream MCP**. Test tích hợp phải:
+The snippet above only unit-tests Reactor's **doOnCancel** hook; **it does not prove MCP HTTP stream cancellation**. Integration tests must:
 
-1. Mở Streamable HTTP request tạo một SSE stream thực.
-2. Xác minh server bắt đầu subscription/stream.
-3. Client hủy subscription/đóng connection.
-4. Kiểm tra cancellation/cleanup được quan sát ở MCP transport/handler và tài nguyên session.
-5. Có timeout hữu hạn để test không treo.
-6. Không kỳ vọng hủy stream sẽ rollback một tool ghi đã commit.
+1. Open a Streamable HTTP request that starts a real SSE stream.
+2. Verify the server started the subscription/stream.
+3. Have the client cancel the subscription/close the connection.
+4. Confirm cancellation/cleanup is observed at the MCP transport/handler and session resources.
+5. Enforce a finite timeout so the test never hangs.
+6. Never expect stream cancellation to roll back an already-committed write tool.
 
-### 11.3. Không blocking trên event loop
+### 11.3. Never Block on the Event Loop
 
-Khi WebFlux handler gọi trực tiếp JDBC blocking hoặc **McpSyncClient** mà không có cơ chế offload, event loop có thể bị giữ lâu, làm các request khác chậm. Test nên:
+When a WebFlux handler calls blocking JDBC or **McpSyncClient** directly without offloading, event-loop threads get pinned, stalling unrelated requests. Tests should:
 
-- Tạo nhiều requests đồng thời với backend slow stub.
-- Đo thời gian phục vụ endpoint không phụ thuộc dependency chậm.
-- Kiểm tra scheduler/thread utilization và event-loop blocking qua công cụ phù hợp.
-- Với thư viện như BlockHound nếu dự án dùng, hiểu phạm vi báo cáo và false positives.
-- Dùng reactive client/driver hoặc bounded scheduler cho phần blocking bắt buộc, theo thiết kế thực.
+- Fire multiple concurrent requests against a slow backend stub.
+- Measure latency of an endpoint independent of the slow dependency.
+- Inspect scheduler/thread utilization and event-loop blocking with appropriate tools.
+- If using tools like BlockHound, understand reporting scope and false positives.
+- Use reactive clients/drivers or bounded schedulers for unavoidable blocking per architecture.
 
-**WebFlux không tự làm bất kỳ service blocking nào trở thành nonblocking.** Một test chỉ có một request chạy thành công sẽ khó phát hiện vấn đề starvation.
+**WebFlux does not magically make blocking services nonblocking.** A test sending only one successful request rarely catches event-loop starvation.
 
-### 11.4. Backpressure và consumer chậm
+### 11.4. Backpressure and Slow Consumers
 
-Reactive pipelines có thể truyền **demand/cancel** nhưng HTTP/network, codec và buffering có giới hạn khác nhau. Cần test:
+Reactive pipelines propagate **demand/cancel**, while HTTP/network layers, codecs, and buffers have distinct limits. Test:
 
-- Một client nhận từng event chậm.
-- Server không tăng bộ đệm vô hạn.
-- Các subscription khác không bị chặn.
-- Overflow/backpressure policy được xử lý minh bạch.
-- Đóng stream có giải phóng subscriptions, sinks và connection slots.
-- Không giữ toàn bộ dữ liệu trong memory chỉ để trả SSE.
+- A client reading events slowly.
+- Server buffers not growing unboundedly.
+- Other subscriptions remaining unblocked.
+- Overflow/backpressure policy behaving transparently.
+- Stream closure releasing subscriptions, sinks, and connection slots.
+- Not buffering entire datasets in memory solely to emit SSE.
 
-## 12. Dùng MCP Client thật để kiểm chứng contract end-to-end
+## 12. Using a Real MCP Client to Verify the End-to-End Contract
 
-Raw HTTP có lợi thế quan sát header/status, nhưng vẫn cần **một MCP Client dùng SDK thực** để xác minh hai phía tương tác được. Một server có thể trả HTTP 200 và body “trông giống JSON” nhưng SDK không parse được thành đúng JSON-RPC message; khi đó bài test HTTP status PASS nhưng tích hợp MCP FAIL.
+Raw HTTP excels at inspecting headers/statuses, yet you still need a **real SDK-backed MCP Client** to verify interoperability. A server can return HTTP 200 with a "JSON-looking" body that the SDK fails to parse as valid JSON-RPC; HTTP status tests would PASS while MCP integration FAILs.
 
-### 12.1. Kịch bản MCP Client ↔ Server
+### 12.1. MCP Client ↔ Server Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -642,7 +642,7 @@ sequenceDiagram
     participant S as MCP HTTP Server
     participant B as Business fake/DB
     T->>C: Connect to RANDOM_PORT
-    C->>S: Protocol setup/discovery theo revision
+    C->>S: Protocol setup/discovery per revision
     S-->>C: Capabilities / accepted metadata
     T->>C: listTools
     C->>S: tools/list
@@ -656,13 +656,13 @@ sequenceDiagram
     T->>T: Assert schema + semantics
 ~~~
 
-Nếu server dùng revision có initialize và initialized notification, test client phải tuân thủ flow đó. Nếu dùng revision mới với discovery/metadata khác, dùng SDK/client fixture tương ứng. **Không tự viết một mock initialize response rồi coi cả protocol đã được kiểm tra.**
+If the server uses a revision with initialize and initialized notifications, the test client must follow that flow. If using a newer revision with different discovery/metadata, use the corresponding SDK/client fixture. **Never write a mock initialize response and claim the protocol was tested.**
 
-### 12.2. Driver test trung lập với SDK
+### 12.2. SDK-Neutral Test Driver
 
 ~~~java
-// PSEUDOCODE: interface do nhóm test tự định nghĩa.
-// Không phải chữ ký của Spring AI hay MCP Java SDK.
+// PSEUDOCODE: test-team-defined interface.
+// NOT a Spring AI or MCP Java SDK signature.
 public interface McpTestDriver extends AutoCloseable {
 
     void connectAndNegotiate(
@@ -689,12 +689,12 @@ public interface McpTestDriver extends AutoCloseable {
 }
 ~~~
 
-Trong adapter thật, driver sẽ gọi API tương ứng của **MCP Java SDK đúng phiên bản**. Khi SDK đổi API, chỉ thay lớp driver và giữ **bộ assertions contract chung**. Method có capability không được server hỗ trợ phải được đánh dấu không áp dụng theo contract.
+In the real adapter, the driver calls the matching API of the **exact MCP Java SDK version**. When the SDK changes APIs, only the driver changes while the **shared contract assertions** remain intact. Methods whose capabilities the server does not support must be marked not-applicable per contract.
 
-### 12.3. Một test contract dùng chung
+### 12.3. A Shared Contract Test
 
 ~~~java
-// Ví dụ trên driver ứng dụng tự xây.
+// Example built on a project-defined driver.
 void verifyGetStockContract(McpTestDriver mcp) {
     var tools = mcp.listTools();
 
@@ -726,41 +726,41 @@ void verifyGetStockContract(McpTestDriver mcp) {
 }
 ~~~
 
-Các helper **acceptsField**, **structuredString**, **structuredLong** do test adapter định nghĩa. Test thật phải validate inputSchema/outputSchema, kiểu integer, unit và quyền. Không chấp nhận availableQuantity=42 nếu SDK parse sai thành string hoặc float làm mất ý nghĩa số lượng.
+Helpers like **acceptsField**, **structuredString**, and **structuredLong** are defined by the test adapter. Real tests must validate inputSchema/outputSchema, integer types, units, and permissions. Do not accept availableQuantity=42 if the SDK misparses it into a string or float that loses numeric semantics.
 
-### 12.4. Điều gì nên assert trong tools/list?
+### 12.4. What to Assert in tools/list
 
-- Tên tool trùng với hợp đồng được phê duyệt.
-- Description có ý nghĩa và không chứa chỉ thị làm model vượt quyền.
-- inputSchema có required fields, type và constraints.
-- outputSchema, nếu khai báo, khớp structuredContent thực tế.
-- Mọi trang tools/list/cursor được lấy đầy đủ trong giới hạn.
-- Public tool names không collision khi host tổng hợp nhiều servers.
-- Công cụ bị cấm theo caller/tenant không thể thực thi dù được discovery.
-- Refresh sau reconnect không giữ lại schema lỗi thời.
+- Tool names match the approved contract.
+- Descriptions are meaningful and contain no instructions tricking the model into privilege escalation.
+- inputSchema defines required fields, types, and constraints.
+- outputSchema, when declared, matches actual structuredContent.
+- All pages of tools/list/cursors are collected within bounds.
+- Public tool names do not collide when the host aggregates multiple servers.
+- Tools forbidden for a caller/tenant cannot execute even if discovered.
+- Refreshing after reconnect does not retain stale schemas.
 
-**Tool discovery thành công chưa chứng minh tool execution thành công.** Phải thử ít nhất một lời gọi hợp lệ và một lời gọi sai để kiểm tra cả hai đường.
+**Successful tool discovery does not prove successful tool execution.** Test at least one valid call and one invalid call to verify both paths.
 
-## 13. JSON-RPC và lỗi ở tầng HTTP
+## 13. JSON-RPC and HTTP-Layer Errors
 
-### 13.1. Phân biệt HTTP status với JSON-RPC error
+### 13.1. Distinguish HTTP Status from JSON-RPC Error
 
-Một HTTP request được server nhận và trả status 200 vẫn có thể chứa JSON-RPC **error object**. Ngược lại, một request chưa đến MCP handler vì thiếu quyền có thể trả **401/403** ở HTTP layer. Không gộp tất cả vào một assert **response.statusCode == 200**.
+An HTTP request accepted by the server with status 200 can still carry a JSON-RPC **error object**. Conversely, an unauthenticated request may return **401/403** at the HTTP layer before reaching the MCP handler. Never collapse everything into **response.statusCode == 200**.
 
-| Lỗi | Tầng phát hiện | Điều cần test |
+| Error | Detection Layer | What to Test |
 |---|---|---|
-| JSON body không parse được | HTTP/JSON-RPC decoder. | Lỗi có phân loại, không treo. |
-| Method JSON-RPC không tồn tại | MCP dispatcher. | Method not found, ID correlation. |
-| Tên tool không có trong server | tools/call handler. | Unknown tool khác method not found. |
-| Arguments không hợp schema | Adapter/validator. | Không gọi business service. |
-| Tool trả isError:true | Tool execution. | Error nghiệp vụ, không coi là outage. |
-| Tool output sai outputSchema | Result validation. | Không phát dữ liệu sai cho ChatClient. |
-| Không có hoặc sai token | HTTP authentication. | Reject theo policy trước handler. |
-| Origin không được phép | HTTP Origin/Host guard. | Reject theo cấu hình. |
-| Session không hợp lệ | Transport/session nếu stateful. | Không truy cập state khác. |
-| Network timeout | Client transport. | Deadline/cleanup và side-effect reconciliation. |
+| Unparseable JSON body | HTTP/JSON-RPC decoder. | Categorized error, no hang. |
+| Non-existent JSON-RPC method | MCP dispatcher. | Method not found, ID correlation. |
+| Tool name missing from server | tools/call handler. | Unknown tool distinct from method not found. |
+| Arguments fail schema validation | Adapter/validator. | Business service is not invoked. |
+| Tool returns isError:true | Tool execution. | Business error, not treated as outage. |
+| Tool output violates outputSchema | Result validation. | Bad data withheld from ChatClient. |
+| Missing or invalid token | HTTP authentication. | Rejected per policy before handler. |
+| Disallowed Origin | HTTP Origin/Host guard. | Rejected per configuration. |
+| Invalid session | Transport/session if stateful. | Cannot access other session state. |
+| Network timeout | Client transport. | Deadline/cleanup and side-effect reconciliation. |
 
-### 13.2. JSON-RPC method không tồn tại
+### 13.2. Non-Existent JSON-RPC Method
 
 ~~~json
 {
@@ -771,24 +771,24 @@ Một HTTP request được server nhận và trả status 200 vẫn có thể c
 }
 ~~~
 
-Nếu method thực sự không được hỗ trợ, server thường trả **JSON-RPC -32601 Method not found** theo JSON-RPC 2.0. Tuy nhiên HTTP status và exception mapping tùy transport/SDK. **-32601 nói về method, không phải bằng chứng một tool cụ thể bị xóa** trong params.name.
+When a method is genuinely unsupported, servers typically return **JSON-RPC -32601 Method not found** per JSON-RPC 2.0. However, HTTP status and exception mapping depend on transport/SDK. **-32601 refers to the JSON-RPC method, not proof that a specific tool in params.name was removed.**
 
-### 13.3. Dữ liệu malformed và negative tests
+### 13.3. Malformed Inputs and Negative Tests
 
-- Body không phải JSON, JSON thiếu dấu ngoặc hoặc encoding sai.
-- ID/params có kiểu không hợp lệ theo revision.
-- Tool không có required field; quantity string thay integer.
-- Payload rất lớn, JSON sâu hoặc nhiều requests bất thường.
-- Content-Type/Accept không phù hợp.
-- Header protocol version sai khi revision quy định.
-- Tool trả content hợp schema nhưng isError:true.
-- Không có Authorization header hoặc session header theo mode yêu cầu.
+- Non-JSON body, unclosed braces, or bad encoding.
+- Invalid ID/params types per revision.
+- Missing required tool field; string quantity instead of integer.
+- Oversized payloads, deeply nested JSON, or burst requests.
+- Wrong Content-Type/Accept headers.
+- Wrong protocol version header when enforced by revision.
+- Tool returns schema-valid content with isError:true.
+- Missing Authorization header or session header when required by mode.
 
-Đừng assert mọi trường hợp trả cùng status. Ghi **expected HTTP status + JSON-RPC error/result** cho mỗi fixture theo phiên bản được khóa.
+Do not assert that every failure returns the same status. Record **expected HTTP status + JSON-RPC error/result** for each fixture under your locked version.
 
-### 13.4. Lỗi không được lộ bí mật
+### 13.4. Errors Must Not Leak Secrets
 
-Test response và log không chứa:
+Verify responses and logs never contain:
 
 ~~~text
 java.lang.NullPointerException
@@ -798,26 +798,26 @@ jdbc:postgresql://internal-db...
 full customer payload
 ~~~
 
-**Không dùng error message dạng stack trace** làm expected response. Lưu loại lỗi, correlation ID và đủ context an toàn để điều tra thay vì raw secret.
+**Never use stack-trace error messages** as expected responses. Record error categories, correlation IDs, and enough safe diagnostic context instead of raw secrets.
 
-## 14. Kiểm thử SSE đúng với Streamable HTTP
+## 14. Testing SSE Properly for Streamable HTTP
 
-SSE là điểm mà WebMVC và WebFlux khác biệt lớn ở resource management. Test cần xác nhận **wire contract + lifecycle**, không chỉ header **text/event-stream**.
+SSE is where WebMVC and WebFlux diverge most in resource management. Tests must verify **wire contract + lifecycle**, not just the **text/event-stream** header.
 
-### 14.1. Những điều cần quan sát
+### 14.1. What to Observe
 
-1. HTTP status và Content-Type đúng.
-2. Framing SSE hợp lệ theo transport revision.
-3. JSON-RPC response/notification trong event được parse đúng.
-4. Request ID không lẫn giữa concurrent calls.
-5. Events được flush trước khi stream kết thúc.
-6. Client đóng stream → giải phóng subscription/emitter.
-7. Server đóng stream → client reconnect/backoff đúng policy.
-8. Không leak connection, thread, memory hoặc session.
-9. Stream route vẫn kiểm tra token/session ownership.
-10. Nội dung event không bị đưa lên thành system instruction của ChatClient.
+1. Correct HTTP status and Content-Type.
+2. Valid SSE framing per transport revision.
+3. JSON-RPC responses/notifications inside events parsed cleanly.
+4. Request IDs never mixed across concurrent calls.
+5. Events flushed before the stream ends.
+6. Client closing stream → releases subscriptions/emitters.
+7. Server closing stream → client reconnects/backs off per policy.
+8. Zero leaks of connections, threads, memory, or sessions.
+9. Stream routes still enforce token/session ownership.
+10. Event contents are never promoted into ChatClient system instructions.
 
-### 14.2. Test flush không phụ thuộc sleep tuyệt đối
+### 14.2. Testing Flushing Without Hardcoded Sleeps
 
 ~~~text
 Test server:
@@ -826,45 +826,45 @@ Test server:
   latch event #2 CLOSED
 
 Client assertion:
-  nhận event #1 trong bounded deadline
-  (không cần đợi event #2)
+  receives event #1 within bounded deadline
+  (without waiting for event #2)
 
 Test:
   release latch event #2
-  nhận event #2
+  receives event #2
   close subscription
-  eventually activeStreams trở về baseline
+  eventually activeStreams returns to baseline
 ~~~
 
-Dùng latch/barrier hoặc controllable publisher, không chỉ **Thread.sleep(500)**. Với reverse proxy, thử đúng topology để phát hiện buffering.
+Use latches/barriers or controllable publishers instead of **Thread.sleep(500)**. With reverse proxies, test the real topology to uncover buffering.
 
-### 14.3. Disconnect và cancel
+### 14.3. Disconnect and Cancel
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Client đóng SSE sau event đầu. | Stream cleanup, không tiếp tục giữ slot vô hạn. |
-| Client đóng khi backend đang chạy. | Cancellation/timeout được thử nếu contract hỗ trợ. |
-| Client đóng sau backend commit. | Không rollback giả định, phải reconcile side effects. |
+| Client closes SSE after first event. | Stream cleans up without holding slots forever. |
+| Client closes while backend is running. | Cancellation/timeout attempted if supported by contract. |
+| Client closes after backend commits. | Never assume rollback; reconcile side effects. |
 
-**Cancel của Reactor publisher hay Servlet emitter không tự chứng minh database transaction rollback.**
+**Cancelling a Reactor publisher or Servlet emitter does not automatically prove database transaction rollback.**
 
-### 14.4. Resume/replay phụ thuộc revision
+### 14.4. Revision-Dependent Resume/Replay
 
-Một số mode có thể hỗ trợ event ID/resumption theo contract. Nếu triển khai công bố hỗ trợ, cần test:
+Some modes may support event IDs/resumption per contract. If an implementation advertises support, test:
 
-- Event ID đúng được lưu/đưa lại khi reconnect.
-- Không bỏ sót event ngoài semantics đã cam kết.
-- Replay event không thực thi lại tool ghi.
-- Session ID/event ID không dùng để đọc tenant khác.
-- Replay window hết hạn cho kết quả rõ.
+- Exact event IDs saved/replayed on reconnect.
+- No missed events outside guaranteed semantics.
+- Event replay does not re-execute write tools.
+- Session IDs/event IDs cannot read another tenant's events.
+- Expired replay windows behave predictably.
 
-Nếu không hỗ trợ replay, ghi **NOT_APPLICABLE**, không tự dựng replay giả và gọi là production PASS.
+If replay is unsupported, mark **NOT_APPLICABLE** rather than fabricating fake replay and calling it production PASS.
 
-## 15. Stateful, stateless và phiên kết nối
+## 15. Stateful, Stateless, and Sessions
 
-Stateful/stateless thay đổi cách test session. Không có một session test phù hợp tất cả revision.
+Stateful vs. stateless modes change how sessions are tested. No single session test fits all revisions.
 
-### 15.1. Server stateful có session
+### 15.1. Stateful Server with Sessions
 
 ~~~mermaid
 sequenceDiagram
@@ -872,70 +872,70 @@ sequenceDiagram
     participant A as MCP Client A
     participant S as MCP HTTP Server
     participant B as MCP Client B
-    A->>S: Initialize theo revision
+    A->>S: Initialize per revision
     S-->>A: Accepted + sessionId=A
-    A->>S: tools/list với session A
+    A->>S: tools/list with session A
     S-->>A: Tools visible to A
-    B->>S: Initialize theo revision
+    B->>S: Initialize per revision
     S-->>B: Accepted + sessionId=B
-    B->>S: tools/list với session B
+    B->>S: tools/list with session B
     S-->>B: Tools visible to B
-    B->>S: Dùng session A không có quyền
-    S-->>B: Deny theo session/auth policy
+    B->>S: Use session A without permission
+    S-->>B: Deny per session/auth policy
 ~~~
 
-Test:
+Verify:
 
-- Session được cấp khi contract yêu cầu, không trùng tùy thiết kế.
-- Client gửi session ID ở requests thích hợp.
-- Thiếu, hết hạn hoặc giả session → lỗi/behavior theo spec.
-- Hai sessions không chia sẻ dữ liệu riêng.
-- Nếu principal/token thay đổi giữa requests, auth policy được áp lại.
-- DELETE hoặc shutdown khi hỗ trợ dọn session state.
-- Reconnect không tái dùng session invalid.
+- Sessions are issued when required by contract and never collide by design.
+- Clients transmit session IDs on applicable requests.
+- Missing, expired, or forged sessions → spec-compliant error/behavior.
+- Two sessions never share private data.
+- If principal/token changes between requests, auth policy is re-evaluated.
+- DELETE or shutdown cleans up session state when supported.
+- Reconnects never reuse invalidated sessions.
 
-### 15.2. Server stateless
+### 15.2. Stateless Server
 
-- Không assert phải có **Mcp-Session-Id**.
-- Mỗi request mang đủ thông tin theo protocol revision.
-- Không phụ thuộc session-local variables để lấy principal/tenant.
-- Concurrent requests không trộn correlation IDs.
-- Server restart/scale-out không làm mất dữ liệu cần có ở từng request.
-- Những tính năng push/subscription cần state phải được đánh giá khả năng hỗ trợ riêng.
+- Do not assert **Mcp-Session-Id** must be present.
+- Every request carries complete context per protocol revision.
+- Do not rely on session-local variables for principal/tenant.
+- Concurrent requests never mix correlation IDs.
+- Server restarts/scale-outs lose no per-request state.
+- Push/subscription features needing state must be evaluated separately for support.
 
-**Stateless không có nghĩa bỏ authentication.** Backend reservation vẫn cần database/transaction, dù transport stateless.
+**Stateless does not mean skipping authentication.** Backend reservations still require databases/transactions even when transport is stateless.
 
-### 15.3. Load balancer và multi-instance
+### 15.3. Load Balancers and Multi-Instance Deployments
 
-Server stateful chạy nhiều instances có thể yêu cầu sticky routing hoặc shared session state. Gửi request #1 tới instance A rồi request #2 tới B để tìm lỗi unknown session. Với stateless, gửi cùng contract sang nhiều instances, đảm bảo không phụ thuộc bộ nhớ cục bộ. Test phải biết topology đã được phê duyệt.
+Multi-instance stateful servers may require sticky routing or shared session state. Send request #1 to instance A and request #2 to instance B to catch unknown-session failures. For stateless deployments, send the same contract across multiple instances to confirm zero local-memory dependency. Tests must reflect the approved topology.
 
-## 16. Bảo mật HTTP cho cả Servlet và reactive
+## 16. HTTP Security for Both Servlet and Reactive Stacks
 
-### 16.1. Authentication/authorization matrix
+### 16.1. Authentication/Authorization Matrix
 
-| Input | Kỳ vọng với protected MCP endpoint |
+| Input | Expectation on Protected MCP Endpoint |
 |---|---|
-| Thiếu Bearer token | Reject theo profile, thường 401. |
-| Token sai issuer | Reject trước nghiệp vụ. |
-| Token hết hạn/sai chữ ký | Reject. |
-| Token đúng issuer nhưng sai audience | Không được dùng cho MCP resource. |
-| User thiếu quyền đọc tồn kho | tools/call get_stock bị từ chối. |
-| User stock:read gọi reserve_stock | Không tạo reservation. |
-| User tenant HCM đọc resource tenant khác | resources/read bị từ chối. |
-| Caller B dùng session ID của A | Không vượt quyền A. |
-| Model gửi role=ADMIN trong arguments | Không thay principal. |
-| Token đúng quyền nhưng khác kho | Object-level authorization vẫn chặn. |
+| Missing Bearer token | Rejected per profile, typically 401. |
+| Token with wrong issuer | Rejected before business logic. |
+| Expired/invalid-signature token | Rejected. |
+| Valid issuer, wrong audience | Denied for MCP resource. |
+| User lacking stock-read permission | tools/call get_stock denied. |
+| stock:read user calls reserve_stock | No reservation created. |
+| HCM tenant user reads another tenant's resource | resources/read denied. |
+| Caller B uses A's session ID | Cannot escalate to A's permissions. |
+| Model passes role=ADMIN in arguments | Does not alter principal. |
+| Token has right scope but wrong warehouse | Object-level authorization still blocks. |
 
-Không hardcode tất cả lỗi nghiệp vụ thành HTTP 403: tool-level forbidden có thể đi qua JSON-RPC/CallToolResult của SDK. Điều bất biến là **không có side effects và không lộ dữ liệu**, với error mapping được cam kết.
+Do not hardcode every business denial to HTTP 403: tool-level denials may return via SDK JSON-RPC/CallToolResult. The invariant is **zero side effects and zero data leakage**, following your committed error mapping.
 
-### 16.2. Hai security pipelines khác nhau
+### 16.2. Two Distinct Security Pipelines
 
-- **WebMVC:** **SecurityFilterChain/HttpSecurity** cho Servlet.
-- **WebFlux:** **SecurityWebFilterChain/ServerHttpSecurity** cho reactive.
+- **WebMVC:** **SecurityFilterChain/HttpSecurity** for Servlet.
+- **WebFlux:** **SecurityWebFilterChain/ServerHttpSecurity** for reactive.
 
-Một cấu hình servlet không tự bảo vệ reactive endpoint. Test auth bằng mock context có thể PASS nhưng request HTTP thật chưa mang đúng credential. Cả hai cần real HTTP negative tests.
+A servlet security config does not automatically protect reactive endpoints. Auth tests using mocked security contexts can PASS even when real HTTP requests fail credential checks. Both stacks need real HTTP negative tests.
 
-### 16.3. Origin, CORS và Host
+### 16.3. Origin, CORS, and Host
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -945,40 +945,40 @@ Content-Type: application/json
 Accept: application/json, text/event-stream
 ~~~
 
-Với local HTTP server có Origin allowlist, request từ Origin không được phép bị chặn. Nhưng:
+For a local HTTP server with an Origin allowlist, disallowed Origins must be blocked. Still:
 
-- Origin không phải credential.
-- Non-browser client có thể không gửi Origin theo profile.
-- CORS không thay authentication/authorization.
-- Reverse proxy phải xác minh Host/Forwarded từ nguồn tin.
-- Không mở CORS wildcard có credentials khi thiếu threat model.
+- Origin is not a credential.
+- Non-browser clients may omit Origin per profile.
+- CORS does not replace authentication/authorization.
+- Reverse proxies must validate Host/Forwarded headers from trusted sources.
+- Never open wildcard CORS with credentials without a threat model.
 
-Không ép mọi server cùng CORS policy; chọn theo loại client và deployment.
+Do not force identical CORS policies onto every server; align with client type and deployment model.
 
-### 16.4. Không làm lộ credential
+### 16.4. Never Leak Credentials
 
-Response, tracing và logs không chứa raw bearer tokens, secrets, connection strings, data khách hàng dư thừa hoặc session ID nhạy cảm. Session header vẫn phải được gửi trên wire nếu contract yêu cầu; cần ngăn lộ trong log, không xóa một header hợp lệ.
+Responses, traces, and logs must never contain raw bearer tokens, secrets, connection strings, excess customer data, or sensitive session IDs. Session headers must still travel on the wire when required by contract; prevent logging them rather than stripping valid protocol headers.
 
-## 17. Fault injection: gây lỗi để kiểm tra recovery
+## 17. Fault Injection: Breaking Things to Test Recovery
 
-### 17.1. Faults quan trọng
+### 17.1. Key Faults
 
-| Fault | Cách mô phỏng | Quan sát |
+| Fault | Simulation Method | Observation |
 |---|---|---|
-| Delay trước response | Backend stub/latch. | Deadline/timeout. |
-| Delay giữa các SSE events | Controlled publisher/emitter. | Flush/idle timeout. |
-| HTTP 503 | Proxy/handler test. | Bounded retry/circuit breaker. |
-| HTTP 429 | Rate-limit handler. | Backoff, không spam. |
-| Connection refused | Dừng test server. | Cô lập lỗi kết nối. |
-| Reset giữa response | Fault proxy. | Không parse thành success giả. |
-| Half-open/stalled connection | Proxy giữ socket. | Deadline/cleanup. |
+| Delay before response | Backend stub/latch. | Deadline/timeout. |
+| Delay between SSE events | Controlled publisher/emitter. | Flush/idle timeout. |
+| HTTP 503 | Proxy/test handler. | Bounded retry/circuit breaker. |
+| HTTP 429 | Rate-limit handler. | Backoff, no retry storm. |
+| Connection refused | Stop test server. | Connection error isolated. |
+| Reset mid-response | Fault proxy. | Never parsed as fake success. |
+| Half-open/stalled connection | Proxy holds socket open. | Deadline/cleanup. |
 | Server restart | Restart context/process. | Reconnect/discovery/schema refresh. |
-| 401/403 | Test identity/ACL. | Không nâng quyền. |
+| 401/403 | Test identity/ACL. | No privilege escalation. |
 | Invalid JSON-RPC response | Test fixture. | Protocol error. |
-| Tool result sai outputSchema | Handler fixture. | Reject result. |
-| Một server lỗi, server khác khỏe | Dừng inventory, giữ shipping/docs. | Graceful degradation. |
+| Tool result violates outputSchema | Handler fixture. | Result rejected. |
+| One server down, others healthy | Stop inventory, keep shipping/docs. | Graceful degradation. |
 
-### 17.2. Tool ghi đã commit rồi mất response
+### 17.2. Write Tool Commits Then Loses Response
 
 ~~~mermaid
 sequenceDiagram
@@ -993,40 +993,40 @@ sequenceDiagram
     DB-->>S: Success
     S-->>P: Success response
     P--xH: Drop response / reset
-    H->>H: Outcome UNKNOWN, không retry mù
-    H->>S: Query operation status R1 nếu hỗ trợ
+    H->>H: Outcome UNKNOWN, no blind retry
+    H->>S: Query operation status R1 if supported
     S-->>H: SUCCEEDED
 ~~~
 
-Timeout ở MCP Client **không chứng minh backend chưa ghi**. Test phải quan sát operation store/transaction; không chỉ assert exception. Sử dụng idempotency/reconciliation và cùng key theo một ý định nghiệp vụ.
+A timeout at the MCP Client **does not prove the backend failed to write**. Tests must inspect the operation store/transaction rather than only asserting an exception. Use idempotency/reconciliation with the same key per business intent.
 
-### 17.3. Phân loại circuit breaker
+### 17.3. Circuit Breaker Classification
 
-Tool **get_stock** trả **isError:true** vì SKU không có là lỗi nghiệp vụ, không nên tính thành HTTP outage. Test phải phân biệt connection refused/503/timeout với JSON-RPC method errors, tool business errors, input validation và authorization denial.
+**get_stock** returning **isError:true** because a SKU does not exist is a business error and must not trip an HTTP outage breaker. Tests must distinguish connection refused/503/timeouts from JSON-RPC method errors, tool business errors, input validation, and authorization denials.
 
-### 17.4. Hủy request
+### 17.4. Request Cancellation
 
-Với WebMVC, quan sát Servlet async/response completion; với WebFlux, reactive cancel propagation. Ở cả hai, đóng socket khi request đang chạy rồi kiểm tra:
+On WebMVC, observe Servlet async/response completion; on WebFlux, observe reactive cancel propagation. On both, close the socket mid-request and verify:
 
-1. Slot và buffers được giải phóng.
-2. Log không spam lỗi.
-3. Backend operation outcome được ghi nhận.
-4. Client không nhận success giả.
-5. Server còn phục vụ request mới.
+1. Slots and buffers are released.
+2. Logs do not flood with errors.
+3. Backend operation outcome is recorded.
+4. Client never receives a fake success.
+5. Server continues serving new requests.
 
-## 18. Các lỗi WebMVC đặc thù
+## 18. WebMVC-Specific Failure Modes
 
-### 18.1. Thread starvation
+### 18.1. Thread Starvation
 
-Tạo số lượng **slow tools/calls** có kiểm soát gần hoặc vượt giới hạn cấu hình, rồi gửi get_stock đơn giản. Quan sát request độc lập còn phục vụ trong SLA không, queue có giới hạn không, overload được báo sao và async writer có giữ Servlet thread vô hạn không.
+Trigger a controlled batch of **slow tools/calls** near or beyond configured limits, then send a simple `get_stock`. Observe whether the independent request meets SLA, whether queues are bounded, how overload is reported, and whether async writers pin Servlet threads indefinitely.
 
-Không assert một con số threads tùy tiện; dùng resource budgets thực của test deployment.
+Do not assert arbitrary thread counts; test against realistic resource budgets for your deployment.
 
-### 18.2. Mất security context trên async worker
+### 18.2. Lost Security Context on Async Workers
 
-Tạo hai principals thuộc hai tenants, ép chạy qua Servlet async executor, rồi assert mỗi result đúng tenant. Không lấy userId từ MCP arguments như fallback. Caller context phải được truyền bằng cơ chế hỗ trợ của Spring Security/ứng dụng.
+Create two principals from two tenants, force execution onto a Servlet async executor, and assert each result matches its tenant. Never fall back to reading `userId` from MCP arguments. Caller context must propagate via Spring Security/application-supported mechanisms.
 
-### 18.3. Servlet async timeout và emitter leak
+### 18.3. Servlet Async Timeouts and Emitter Leaks
 
 ~~~text
 baselineActiveEmitters = N
@@ -1036,62 +1036,62 @@ close or timeout
 eventually activeEmitters = N
 ~~~
 
-Dùng polling với deadline, không chờ vô hạn. Hook quan sát có thể là metric active emitters/streams của ứng dụng; **không giả định starter nào cũng xuất metric đó mặc định**.
+Poll with a bounded deadline rather than waiting forever. The observation hook may be an application metric tracking active emitters/streams; **do not assume every starter exports that metric out of the box**.
 
-## 19. Các lỗi WebFlux đặc thù
+## 19. WebFlux-Specific Failure Modes
 
-### 19.1. Event-loop blocking
+### 19.1. Event-Loop Blocking
 
-Một WebFlux handler gọi trực tiếp **Thread.sleep**, JDBC blocking hoặc MCP client đồng bộ có thể giữ event loop, làm các request khác chậm. Test nên khởi tạo nhiều streams/requests đồng thời với slow dependencies, rồi gửi một request đơn giản **không phụ thuộc** backend đang chậm.
+A WebFlux handler calling **Thread.sleep**, blocking JDBC, or a synchronous MCP client directly can pin the event loop and stall other requests. Tests should launch concurrent streams/requests against slow dependencies, then issue a simple request **independent** of the slow backend.
 
-Các dấu hiệu cần quan sát:
+Symptoms to watch for:
 
-- Request latency của endpoint độc lập tăng bất thường.
-- Event loop/scheduler bị giữ hoặc queue chờ tăng.
-- Subscription hủy nhưng task vẫn tiếp tục vô hạn.
-- Long-lived streams giữ buffers không kiểm soát.
-- Không có deadline cho blocking operations.
+- Latency spikes on independent endpoints.
+- Event-loop/scheduler saturation or growing queues.
+- Cancelled subscriptions leaving tasks running indefinitely.
+- Long-lived streams accumulating unbounded buffers.
+- Missing deadlines on blocking operations.
 
-Có thể dùng **BlockHound** nếu dự án hỗ trợ, nhưng cần hiểu false positives và tính tương thích. **Một WebFlux test chỉ gửi một request thành công không chứng minh server không block event loop.**
+You can use **BlockHound** if supported by your project, understanding false positives and compatibility constraints. **A WebFlux test passing with a single request does not prove the server never blocks the event loop.**
 
-### 19.2. Cancellation không lan xuống nguồn
+### 19.2. Cancellation Not Propagating Upstream
 
-Dùng controllable **Flux/Mono** hoặc test gateway ghi nhận cancel. Trên **real HTTP**, client đóng stream rồi xác minh source nhận cancellation nếu implementation có contract hỗ trợ, hoặc ít nhất server dọn subscription/connection.
+Use a controllable **Flux/Mono** or a test gateway recording cancellations. Over **real HTTP**, close the client stream and verify the upstream source receives cancellation when supported by contract, or at least the server cleans up the subscription/connection.
 
-Phân biệt:
+Distinguish:
 
-- Hủy **trước** khi tool bắt đầu.
-- Hủy **trong lúc** backend đang chạy.
-- Hủy **sau** khi transaction đã commit.
+- Cancellation **before** the tool starts.
+- Cancellation **while** the backend is running.
+- Cancellation **after** the transaction committed.
 
-Trường hợp thứ ba phải dựa trên operation status/idempotency; không suy ra rollback từ việc Flux bị hủy.
+The third case must rely on operation status/idempotency; never infer rollback from Flux cancellation.
 
-### 19.3. Reactive security context
+### 19.3. Reactive Security Context
 
-Principal trong WebFlux thường được truyền qua **reactive context**. Nếu handler chuyển scheduler hoặc bridge sang blocking code sai cách, có thể mất/lẫn danh tính. Test song song hai tenants với cùng tool name, đảm bảo không có result/side effect nào thuộc tenant khác.
+Principals in WebFlux normally flow through the **reactive context**. If a handler switches schedulers or bridges to blocking code incorrectly, identity can be lost or mixed. Test two tenants concurrently calling the same tool name and ensure zero cross-tenant results or side effects.
 
-### 19.4. Backpressure và memory safety
+### 19.4. Backpressure and Memory Safety
 
-Đặt một client đọc SSE chậm hơn tốc độ events server phát và quan sát:
+Attach a client reading SSE slower than the server emits events and observe:
 
 - Bounded queues/buffers.
-- Bytes/chunks đang chờ gửi.
-- Memory trend theo thời gian test.
-- Chính sách overflow: drop/error/disconnect theo contract.
-- Không làm những subscriptions khác vượt SLA.
-- Cleanup sau khi client ngắt hoặc overload.
+- Pending queued bytes/chunks.
+- Memory trend over test duration.
+- Overflow policy: drop/error/disconnect per contract.
+- Other subscriptions staying within SLA.
+- Cleanup after client disconnect or overload.
 
-Một bài test throughput cao nhưng không có **slow consumer** chưa kiểm tra đầy đủ backpressure.
+A high-throughput test without a **slow consumer** does not thoroughly test backpressure.
 
-## 20. Kiểm thử tương đương giữa WebMVC và WebFlux
+## 20. Parity Testing Between WebMVC and WebFlux
 
-Chọn một bộ **contract scenarios** dùng chung, chạy với **hai base URLs riêng** và hai server cùng một business implementation/version.
+Select a shared set of **contract scenarios** and run them against **two separate base URLs** backed by the same business logic/version.
 
-### 20.1. Mẫu suite dùng chung
+### 20.1. Shared Suite Template
 
 ~~~java
-// PSEUDOCODE: driver và kết quả là abstraction tự xây,
-// không phải MCP Java SDK API cụ thể.
+// PSEUDOCODE: driver and results are project-defined abstractions,
+// not specific MCP Java SDK APIs.
 abstract class AbstractMcpHttpContractSuite {
 
     protected abstract McpTestDriver newDriver();
@@ -1119,98 +1119,98 @@ abstract class AbstractMcpHttpContractSuite {
 }
 ~~~
 
-Hai test classes con có thể khởi tạo **McpTestDriver** trỏ tới server MVC hoặc Flux. Driver cần quản lý connect/negotiation, credentials, teardown và protocol revision. **Không dùng model thật để kiểm tra JSON-RPC wire contract**.
+Two concrete test subclasses can instantiate **McpTestDriver** pointing to the MVC or Flux server. The driver manages connection/negotiation, credentials, teardown, and protocol revision. **Do not use a live model to test the JSON-RPC wire contract.**
 
-### 20.2. Parity so semantics, không so implementation
+### 20.2. Parity Compares Semantics, Not Internals
 
-| Quan sát | Cần tương đương? | Lý do |
+| Observation | Must Be Equivalent? | Reason |
 |---|---|---|
-| Tool names và input/output schemas đã công bố | Có, nếu cùng business version. | Hợp đồng ứng dụng. |
-| availableQuantity với cùng fixture | Có. | Kết quả nghiệp vụ không phụ thuộc MVC/Flux. |
-| Quyền trên tenant/kho | Có. | Security invariant. |
-| Error taxonomy nghiệp vụ | Có. | Caller nhận cùng ý nghĩa. |
-| HTTP method/header theo cùng revision | Có. | Transport contract. |
-| JSON hay SSE khi cả hai phù hợp spec | Không nhất thiết giống. | Negotiation có thể có hai hình thức hợp lệ. |
-| Thread names/scheduler | Không. | Implementation details. |
-| TCP chunk boundaries | Không. | Không là contract ứng dụng. |
-| Latency tuyệt đối từng request | Không cần bằng nhau. | So với SLA riêng. |
-| Cleanup khi disconnect | Có theo outcome. | Cả hai không được leak. |
-| GET/DELETE nếu mode không hỗ trợ | Theo capability/mode. | Không ép optional behavior. |
+| Published tool names and input/output schemas | Yes, for the same business version. | Application contract. |
+| availableQuantity for the same fixture | Yes. | Business output cannot depend on MVC/Flux. |
+| Tenant/warehouse permissions | Yes. | Security invariant. |
+| Business error taxonomy | Yes. | Callers expect identical meaning. |
+| HTTP methods/headers for same revision | Yes. | Transport contract. |
+| JSON vs. SSE when both fit spec | Not necessarily identical. | Negotiation permits two valid forms. |
+| Thread names/schedulers | No. | Implementation details. |
+| TCP chunk boundaries | No. | Not an application contract. |
+| Exact per-request latency | Need not match. | Compare against individual SLAs. |
+| Disconnect cleanup | Equivalent outcome. | Neither may leak. |
+| GET/DELETE if unsupported by mode | Per capability/mode. | Do not force optional behavior. |
 
-**Parity test đúng** so các bất biến mà MCP Client/người dùng dựa vào. **Parity test sai** so sánh raw JSON string, thứ tự JSON keys, TCP chunk sizes hoặc internal exception names.
+**Proper parity tests** verify invariants relied upon by MCP Clients and users. **Bad parity tests** compare raw JSON strings, JSON key order, TCP chunk sizes, or internal exception names.
 
-## 21. Ma trận kiểm thử Streamable HTTP WebMVC/WebFlux
+## 21. WebMVC/WebFlux Streamable HTTP Test Matrix
 
-Mỗi trường hợp cần kèm **protocol revision, mode, request, expected outcome, evidence**. **BOTH** nghĩa test trên MVC và Flux; test đặc thù có tên riêng.
+Each case should record **protocol revision, mode, request, expected outcome, and evidence**. **BOTH** means run on both MVC and Flux; runtime-specific checks are labeled individually.
 
-| ID | Tình huống | Runtime | Kỳ vọng |
+| ID | Scenario | Runtime | Expectation |
 |---|---|---|---|
-| **H01** | Server khởi động RANDOM_PORT. | BOTH | Có socket thật, port hợp lệ. |
-| **H02** | Endpoint MCP đúng path. | BOTH | Routing đúng, không nhầm admin path. |
-| **H03** | Protocol setup/discovery đúng revision. | BOTH | SDK negotiate thành công. |
-| **H04** | Protocol revision sai. | BOTH | Reject/compat behavior đúng contract. |
-| **H05** | POST tools/list hợp lệ. | BOTH | Tools catalog đúng. |
-| **H06** | POST tools/call get_stock. | BOTH | availableQuantity đúng. |
-| **H07** | Tool ghi reserve_stock hợp lệ. | BOTH | Một reservation khi có quyền. |
-| **H08** | resources/read nếu có capability. | BOTH | URI và nội dung đúng quyền. |
-| **H09** | prompts/get nếu có capability. | BOTH | Prompt đúng, không lộ dữ liệu. |
-| **H10** | tools/list nhiều trang/cursor. | BOTH | Thu thập đúng giới hạn. |
-| **H11** | JSON-RPC method không tồn tại. | BOTH | Error đúng, không treo. |
-| **H12** | tools/call với tool name không tồn tại. | BOTH | Không nhầm method not found. |
-| **H13** | Malformed JSON. | BOTH | Error đúng, không gọi handler. |
-| **H14** | Content-Type sai. | BOTH | Reject/behavior theo contract. |
-| **H15** | Accept cho JSON/SSE. | BOTH | Response negotiation đúng. |
-| **H16** | Notification không có ID. | BOTH | Không mong JSON-RPC reply vô lý. |
-| **H17** | Input thiếu required field. | BOTH | Validation, không side effect. |
-| **H18** | Quantity sai kiểu. | BOTH | Reject theo schema. |
-| **H19** | structuredContent sai outputSchema. | BOTH | Client phát hiện vi phạm. |
-| **H20** | Tool trả isError:true. | BOTH | Không đánh dấu transport DOWN. |
-| **H21** | JSON-RPC error trong HTTP response. | BOTH | Phân loại đúng tầng. |
-| **H22** | POST trả SSE nếu hỗ trợ. | BOTH | Framing/parser đúng. |
-| **H23** | GET SSE nếu hỗ trợ. | BOTH | Nhận stream và dọn đúng. |
-| **H24** | DELETE session nếu hỗ trợ. | BOTH | Termination và cleanup. |
-| **H25** | Stateless mode không có session. | BOTH | Không đòi header không tồn tại. |
-| **H26** | Stateful mode có session. | BOTH | Session ID đúng contract. |
-| **H27** | Session giả/hết hạn. | BOTH | Không được truy cập state. |
-| **H28** | User B dùng session A. | BOTH | Không vượt quyền A. |
-| **H29** | Client đóng SSE chủ động. | BOTH | Stream cleanup. |
-| **H30** | SSE event #1 tới trước mở gate #2. | BOTH | Có flush. |
-| **H31** | SSE client đọc chậm. | BOTH | Bounded buffer/queue. |
-| **H32** | Nhiều SSE streams đồng thời. | BOTH | Giới hạn concurrency. |
-| **H33** | Thiếu token trên protected endpoint. | BOTH | Auth policy từ chối. |
-| **H34** | Token sai issuer/audience. | BOTH | Không tới nghiệp vụ. |
-| **H35** | User read-only gọi reserve_stock. | BOTH | Không ghi reservation. |
-| **H36** | Tenant A đọc resource tenant B. | BOTH | Deny object access. |
-| **H37** | Origin/Host không được phép. | BOTH | Reject theo threat model. |
-| **H38** | Forwarded header giả. | BOTH | Không giả mạo principal/URL. |
-| **H39** | HTTP 503 dependency. | BOTH | Bounded retry/breaker. |
-| **H40** | HTTP 429. | BOTH | Không tạo retry storm. |
-| **H41** | Connection refused. | BOTH | Deadline hữu hạn. |
-| **H42** | Reset connection giữa response. | BOTH | Không parse thành success giả. |
-| **H43** | Backend chậm vượt deadline. | BOTH | Timeout/cancel/cleanup. |
-| **H44** | Tool ghi commit rồi response mất. | BOTH | UNKNOWN/reconciliation. |
+| **H01** | Server boots on RANDOM_PORT. | BOTH | Real socket, valid port. |
+| **H02** | MCP endpoint on exact path. | BOTH | Proper routing, no admin path leaks. |
+| **H03** | Protocol setup/discovery on target revision. | BOTH | SDK negotiates successfully. |
+| **H04** | Wrong protocol revision. | BOTH | Rejection/compat behavior matches contract. |
+| **H05** | Valid POST tools/list. | BOTH | Accurate tools catalog. |
+| **H06** | POST tools/call get_stock. | BOTH | Exact availableQuantity. |
+| **H07** | Valid write tool reserve_stock. | BOTH | Single reservation when authorized. |
+| **H08** | resources/read if capability present. | BOTH | Valid URI and authorized content. |
+| **H09** | prompts/get if capability present. | BOTH | Valid prompt, no data leak. |
+| **H10** | Paginated tools/list/cursor. | BOTH | Collects within bounds. |
+| **H11** | Unknown JSON-RPC method. | BOTH | Proper error, no hang. |
+| **H12** | tools/call with unknown tool name. | BOTH | Distinct from method not found. |
+| **H13** | Malformed JSON. | BOTH | Proper error, handler not invoked. |
+| **H14** | Wrong Content-Type. | BOTH | Reject/behavior per contract. |
+| **H15** | Accept for JSON/SSE. | BOTH | Proper response negotiation. |
+| **H16** | Notification without ID. | BOTH | Does not expect bogus JSON-RPC reply. |
+| **H17** | Input missing required field. | BOTH | Validation error, no side effects. |
+| **H18** | Wrong type for quantity. | BOTH | Rejected per schema. |
+| **H19** | structuredContent violates outputSchema. | BOTH | Client detects violation. |
+| **H20** | Tool returns isError:true. | BOTH | Does not mark transport DOWN. |
+| **H21** | JSON-RPC error in HTTP response. | BOTH | Classified at the right layer. |
+| **H22** | POST returns SSE when supported. | BOTH | Proper framing/parsing. |
+| **H23** | GET SSE when supported. | BOTH | Receives stream and cleans up. |
+| **H24** | DELETE session when supported. | BOTH | Terminates and cleans up. |
+| **H25** | Stateless mode without session. | BOTH | Does not require absent header. |
+| **H26** | Stateful mode with session. | BOTH | Session ID matches contract. |
+| **H27** | Forged/expired session. | BOTH | Cannot access state. |
+| **H28** | User B uses session A. | BOTH | Cannot escalate to A's privileges. |
+| **H29** | Client proactively closes SSE. | BOTH | Stream cleans up. |
+| **H30** | SSE event #1 arrives before gate #2 opens. | BOTH | Flushing verified. |
+| **H31** | Slow SSE client reader. | BOTH | Bounded buffers/queues. |
+| **H32** | Multiple concurrent SSE streams. | BOTH | Concurrency bounded. |
+| **H33** | Missing token on protected endpoint. | BOTH | Auth policy rejects. |
+| **H34** | Wrong issuer/audience token. | BOTH | Never reaches business logic. |
+| **H35** | Read-only user calls reserve_stock. | BOTH | No reservation written. |
+| **H36** | Tenant A reads Tenant B's resource. | BOTH | Object access denied. |
+| **H37** | Disallowed Origin/Host. | BOTH | Rejected per threat model. |
+| **H38** | Spoofed Forwarded header. | BOTH | Does not spoof principal/URL. |
+| **H39** | HTTP 503 from dependency. | BOTH | Bounded retry/breaker. |
+| **H40** | HTTP 429. | BOTH | No retry storm. |
+| **H41** | Connection refused. | BOTH | Bounded deadline. |
+| **H42** | Connection reset mid-response. | BOTH | Never parsed as fake success. |
+| **H43** | Slow backend exceeds deadline. | BOTH | Timeout/cancel/cleanup. |
+| **H44** | Write tool commits then response lost. | BOTH | UNKNOWN/reconciliation. |
 | **H45** | Server restart/reconnect. | BOTH | Discovery/catalog refresh. |
-| **H46** | tools/list_changed khi hỗ trợ. | BOTH | Refresh theo capability. |
-| **H47** | Mất notification. | BOTH | Reconnect/TTL fallback. |
-| **H48** | Tool name trùng server khác. | BOTH | Route đúng serverId. |
-| **H49** | Một MCP Server lỗi, server khác khỏe. | BOTH | Không đóng tất cả. |
-| **H50** | Nhiều read tool calls song song. | BOTH | Không lẫn request ID. |
-| **H51** | Hai principals đồng thời. | BOTH | Không lẫn security context. |
-| **H52** | Response/payload rất lớn. | BOTH | Giới hạn bytes/memory. |
-| **H53** | Client disconnect giữa xử lý. | BOTH | Cleanup và đúng side effects. |
-| **H54** | Servlet async emitter timeout. | WebMVC | Dọn emitter/slot. |
-| **H55** | Servlet async context propagation. | WebMVC | Không lẫn tenant. |
-| **H56** | Bounded Servlet executor khi chậm. | WebMVC | Không starvation ngoài SLA. |
-| **H57** | Reactive cancel propagation. | WebFlux | Cleanup publisher/stream. |
-| **H58** | WebFlux event-loop blocking probe. | WebFlux | Không starve event loop. |
+| **H46** | tools/list_changed when supported. | BOTH | Refreshes per capability. |
+| **H47** | Lost notification. | BOTH | Reconnect/TTL fallback. |
+| **H48** | Duplicate tool name on another server. | BOTH | Routes to exact serverId. |
+| **H49** | One MCP Server fails, others healthy. | BOTH | Does not take down all servers. |
+| **H50** | Concurrent read tool calls. | BOTH | Request IDs do not mix. |
+| **H51** | Two concurrent principals. | BOTH | Security contexts do not mix. |
+| **H52** | Very large response/payload. | BOTH | Byte/memory limits hold. |
+| **H53** | Client disconnects mid-processing. | BOTH | Cleanup and accurate side effects. |
+| **H54** | Servlet async emitter timeout. | WebMVC | Emitter/slot cleaned up. |
+| **H55** | Servlet async context propagation. | WebMVC | No cross-tenant leak. |
+| **H56** | Bounded Servlet executor under slowdown. | WebMVC | No starvation beyond SLA. |
+| **H57** | Reactive cancel propagation. | WebFlux | Publisher/stream cleaned up. |
+| **H58** | WebFlux event-loop blocking probe. | WebFlux | Event loop not starved. |
 | **H59** | Reactive overflow/backpressure. | WebFlux | Bounded memory. |
-| **H60** | WebFlux context sau scheduler switch. | WebFlux | Không lẫn principal. |
-| **H61** | Shutdown khi SSE còn mở. | BOTH | Graceful drain/cleanup. |
-| **H62** | Chạy tests đảo thứ tự. | BOTH | Không phụ thuộc shared state. |
+| **H60** | WebFlux context across scheduler switch. | WebFlux | No principal mix-up. |
+| **H61** | Shutdown while SSE streams remain open. | BOTH | Graceful drain/cleanup. |
+| **H62** | Run tests in reversed order. | BOTH | No shared-state dependency. |
 
-Không bắt buộc chạy **62 tests** trên mỗi commit. Chia nhanh/chậm theo rủi ro, nhưng hợp đồng cơ bản, authorization, dữ liệu nghiệp vụ và lỗi transport quan trọng nên có trong CI thường xuyên.
+You do not have to run all **62 tests** on every commit. Split fast vs. slow tiers by risk, while keeping core contracts, authorization, business logic, and critical transport faults in regular CI.
 
-## 22. Tổ chức test suites và dữ liệu để tái sử dụng
+## 22. Organizing Test Suites and Data for Reuse
 
 ~~~text
 mcp-integration-tests/
@@ -1243,69 +1243,69 @@ mcp-integration-tests/
     ControlledEventSource
 ~~~
 
-Đây là **sơ đồ tổ chức gợi ý**, không phải các file đã được tạo hoặc có sẵn trong Spring AI.
+This is a **suggested organizational layout**, not files pre-created or bundled in Spring AI.
 
-### 22.1. Test isolation
+### 22.1. Test Isolation
 
-- Mỗi test có tenant/test ID riêng hoặc reset database có kiểm soát.
-- Dùng requestId riêng hoặc namespace idempotency cho từng test.
-- Đóng streams/subscriptions/sessions trong teardown.
-- Dùng RANDOM_PORT thay cổng cứng.
-- Không dùng singleton fake repository không reset giữa classes.
-- Nếu chạy song song, phân vùng dữ liệu hoặc tuần tự hóa suite có chủ đích.
-- Dùng latch/barrier, bounded polling, không dựa duy nhất Thread.sleep.
-- Mọi test mạng có timeout hữu hạn để CI không treo.
+- Give each test its own tenant/test ID or controlled database reset.
+- Use distinct requestIds or idempotency namespaces per test.
+- Close streams/subscriptions/sessions during teardown.
+- Use RANDOM_PORT instead of hardcoded ports.
+- Avoid unreset singleton fake repositories across classes.
+- If running in parallel, partition data or intentionally serialize shared suites.
+- Use latches/barriers and bounded polling rather than relying solely on Thread.sleep.
+- Enforce finite timeouts on every network test so CI never hangs.
 
-### 22.2. Test identity provider
+### 22.2. Test Identity Provider
 
-Để kiểm JWT issuer/audience/signature, dùng test identity provider, JWKS fixture hoặc test key pair riêng. Không dùng production credentials. Nếu production dùng proxy/IdP đặc biệt, thêm staging tests để xác nhận forwarded headers/claims được xử lý đúng.
+To test JWT issuer/audience/signature checks, use a test identity provider, JWKS fixture, or dedicated test key pair. Never use production credentials. If production uses a special proxy/IdP, add staging tests verifying forwarded headers/claims are processed properly.
 
-### 22.3. Tách lỗi HTTP khỏi nghiệp vụ bằng deterministic fixtures
+### 22.3. Separating HTTP Errors from Business Logic with Deterministic Fixtures
 
 ~~~text
-get_stock(SKU-18,HCM) → availableQuantity=42
-get_stock(UNKNOWN,HCM) → business NOT_FOUND
-reserve_stock(SKU-18,HCM,43,R1) → INSUFFICIENT_STOCK
-reserve_stock(SKU-18,HCM,5,R2) → SUCCEEDED
+get_stock(SKU-18,HCM) -> availableQuantity=42
+get_stock(UNKNOWN,HCM) -> business NOT_FOUND
+reserve_stock(SKU-18,HCM,43,R1) -> INSUFFICIENT_STOCK
+reserve_stock(SKU-18,HCM,5,R2) -> SUCCEEDED
 ~~~
 
-Đặt fixtures này trong application service chung để MVC và Flux không chạy các quy tắc khác nhau. Khi parity FAIL, dễ phân biệt lỗi adapter/transport với dữ liệu backend.
+Place these fixtures in the shared application service so MVC and Flux never run divergent rules. When parity FAILs, it becomes easy to tell adapter/transport bugs apart from backend data issues.
 
-## 23. CI pipeline, quan sát và phân loại kết quả
+## 23. CI Pipeline, Observability, and Outcome Classification
 
-### 23.1. Phân tầng pipeline
+### 23.1. Pipeline Tiering
 
-| Giai đoạn | Test | Mục tiêu |
+| Stage | Tests | Goal |
 |---|---|---|
-| Mỗi commit | Domain/unit và adapter/component. | Phản hồi nhanh, không cần socket/model. |
-| Pull request | Real HTTP WebMVC + WebFlux contract core. | tools/list/call, security, schema, JSON-RPC. |
-| PR quan trọng | DB transaction, SSE lifecycle, selected failure tests. | Race, leak, timeout. |
-| Trước release | Full parity, proxy/TLS/staging security, slow consumers. | Topology gần production. |
-| Sau nâng Spring AI/MCP SDK | Protocol/version matrix. | Contract drift và auto-config changes. |
-| Theo lịch | Soak/reconnect và live-model evaluation nếu cần. | Leak lâu dài/chất lượng AI. |
+| Every commit | Domain/unit and adapter/component. | Fast feedback without sockets/models. |
+| Pull request | Real HTTP WebMVC + WebFlux core contracts. | tools/list/call, security, schema, JSON-RPC. |
+| Critical PR | DB transactions, SSE lifecycle, selected fault tests. | Races, leaks, timeouts. |
+| Pre-release | Full parity, proxy/TLS/staging security, slow consumers. | Production-like topology. |
+| After Spring AI/MCP SDK upgrade | Protocol/version matrix. | Contract drift and auto-config changes. |
+| Scheduled | Soak/reconnect and live-model evaluation if needed. | Long-term leaks / AI quality. |
 
-Không dùng một test lớn gọi mô hình thật làm cổng chất lượng duy nhất. Nó không thay những assertions có tính quyết định trên protocol, auth và storage.
+Never rely on one giant live-model test as the sole quality gate. It cannot replace deterministic assertions on protocol, auth, and storage.
 
-### 23.2. Chỉ số quan sát
+### 23.2. Observability Signals
 
-| Metric khái niệm | Ý nghĩa |
+| Conceptual Metric | Meaning |
 |---|---|
-| **activeMcpConnections** | Số kết nối MCP. |
-| **activeSseStreams** | Streams đang mở, kiểm tra cleanup. |
-| **mcpRequestLatency** | Độ trễ theo method/server. |
-| **mcpHttpStatusCounts** | Status classes theo endpoint. |
-| **mcpJsonRpcErrorCounts** | Lỗi protocol/method/params. |
-| **mcpToolErrorCounts** | Business isError; tách khỏi transport. |
-| **mcpTimeouts** | Transport/backend deadline. |
-| **mcpCanceledStreams** | Cancel/cleanup. |
-| **mcpSessionCount** | Nếu stateful. |
+| **activeMcpConnections** | Number of active MCP connections. |
+| **activeSseStreams** | Open streams, verifies cleanup. |
+| **mcpRequestLatency** | Latency per method/server. |
+| **mcpHttpStatusCounts** | Status classes per endpoint. |
+| **mcpJsonRpcErrorCounts** | Protocol/method/params errors. |
+| **mcpToolErrorCounts** | Business isError; separate from transport. |
+| **mcpTimeouts** | Transport/backend deadlines. |
+| **mcpCanceledStreams** | Cancellations/cleanups. |
+| **mcpSessionCount** | When stateful. |
 | **mcpConnectionPoolUsage** | Socket/pool saturation. |
 | **mcpAuthDeniedCounts** | Authentication/authorization denials. |
-| **mcpUnknownCompletions** | Tool ghi có outcome chưa rõ. |
+| **mcpUnknownCompletions** | Write tools with unverified outcomes. |
 
-Tên này **chỉ là metrics gợi ý của ứng dụng**, không phải tên mặc định được Spring AI starter cam kết. Logs cần correlation IDs nhưng không có raw tokens, session IDs nhạy cảm hoặc user payload.
+These names are **conceptual application metric suggestions**, not default names guaranteed by Spring AI starters. Logs need correlation IDs without raw tokens, sensitive session IDs, or user payloads.
 
-### 23.3. PASS, FAIL và NOT_APPLICABLE
+### 23.3. PASS, FAIL, and NOT_APPLICABLE
 
 ~~~text
 Scenario: GET SSE stream
@@ -1317,142 +1317,142 @@ Reason: server does not implement GET stream in this mode
 Evidence: validated configuration + supported-method behavior
 ~~~
 
-**Không chuyển SKIPPED thành PASS**. Nếu một khả năng bắt buộc trong yêu cầu sản phẩm nhưng không được triển khai, kết quả phải là FAIL/BLOCKER chứ không phải NOT_APPLICABLE.
+**Never turn SKIPPED into PASS.** If a capability is required by product specifications yet unimplemented, the outcome must be FAIL/BLOCKER, not NOT_APPLICABLE.
 
-### 23.4. Cùng dependency baseline
+### 23.4. Consistent Dependency Baseline
 
-Khi nâng MCP SDK, WebFlux có thể thay đổi behavior mà WebMVC không đổi, hoặc ngược lại. Ghi rõ **Spring AI version, Boot/Security, MCP Java SDK, protocol revision, server mode** cho mỗi kết quả parity. Nếu hai runtime dùng release khác nhau, không quy mọi chênh lệch cho framework.
+When upgrading the MCP SDK, WebFlux may change behavior while WebMVC does not, or vice versa. Record **Spring AI version, Boot/Security, MCP Java SDK, protocol revision, and server mode** for every parity run. If the two runtimes run different releases, do not blame the frameworks for version drift.
 
-## 24. Bài thực hành: cặp MCP Server WebMVC/WebFlux
+## 24. Hands-On Exercise: WebMVC/WebFlux MCP Server Pair
 
-Chuẩn bị **hai ứng dụng thử nghiệm** dùng cùng business service:
+Prepare **two test applications** sharing the same business service:
 
 - **warehouse-mcp-mvc**: Spring MVC/Servlet transport.
 - **warehouse-mcp-flux**: Spring WebFlux/reactive transport.
 
-Hai ứng dụng công bố tools **get_stock**, **reserve_stock**, một resource chính sách và prompt minh họa khi SDK/revision hỗ trợ. Test dùng dữ liệu giả, không dùng secret/khách hàng production.
+Both expose tools **get_stock**, **reserve_stock**, a policy resource, and an illustrative prompt when supported by the SDK/revision. Tests use mock data, never production secrets or customer records.
 
-### 24.1. Phần A — Contract core
+### 24.1. Part A — Core Contract
 
-1. Khóa versions Spring AI, Boot, MCP Java SDK và protocol revision.
-2. Dùng đúng starter/transport, không trộn web application types.
-3. Chạy mỗi server bằng RANDOM_PORT và seed SKU-18 available=42.
-4. Dùng MCP Client test thật connect/negotiation đúng revision.
-5. Kiểm tra tools/list có tên và schema chính xác.
-6. Gọi get_stock, parse structuredContent và assert 42.
-7. Gọi tool thiếu SKU/quantity và xác minh error mapping.
-8. Test resources/read và prompts/get nếu được công bố.
-9. So sánh parity giữa MVC và Flux trên cùng fixture.
+1. Lock Spring AI, Boot, MCP Java SDK, and protocol revision versions.
+2. Pick the matching starter/transport without mixing web application types.
+3. Start each server on RANDOM_PORT and seed SKU-18 available=42.
+4. Use a real MCP Client test to connect/negotiate under the target revision.
+5. Verify tools/list returns accurate names and schemas.
+6. Call get_stock, parse structuredContent, and assert 42.
+7. Call tools missing SKU/quantity and verify error mapping.
+8. Test resources/read and prompts/get if advertised.
+9. Compare parity between MVC and Flux on the same fixture.
 
-### 24.2. Phần B — HTTP/SSE/session
+### 24.2. Part B — HTTP/SSE/Session
 
-1. Dùng raw HTTP hoặc WebTestClient kiểm Content-Type/Accept/headers.
-2. Kiểm JSON request response và SSE nếu transport hỗ trợ.
-3. Dùng latch cho event #1 trước event #2 để xác minh flush.
-4. Đóng stream và assert active streams về baseline.
-5. Nếu stateful, tạo hai sessions và test cách ly.
-6. Nếu stateless, test request độc lập không có session.
-7. Với GET/DELETE không hỗ trợ, ghi lý do NOT_APPLICABLE.
-8. Thêm proxy test nếu production có SSE buffering/ingress.
+1. Use raw HTTP or WebTestClient to check Content-Type/Accept/headers.
+2. Test JSON request responses and SSE when supported by transport.
+3. Use a latch gating event #2 behind event #1 to verify flushing.
+4. Close streams and assert active streams return to baseline.
+5. If stateful, create two sessions and test isolation.
+6. If stateless, test independent requests without sessions.
+7. For unsupported GET/DELETE, record NOT_APPLICABLE with reason.
+8. Add proxy tests if production uses SSE buffering/ingress.
 
-### 24.3. Phần C — Security và lỗi có chủ đích
+### 24.3. Part C — Security and Deliberate Faults
 
-1. Thử thiếu token, sai issuer/audience.
-2. Staff chỉ có quyền read gọi reserve_stock → không có DB write.
-3. Hai tenants đồng thời → không trộn result.
-4. Origin không hợp lệ → reject theo policy local HTTP.
-5. Inject 503, 429, reset connection, timeout, slow consumers.
-6. Mở nhiều streams rồi đóng đột ngột; kiểm cleanup.
-7. WebMVC: kiểm Servlet async lifecycle và security context propagation.
-8. WebFlux: kiểm reactive cancellation, event-loop blocking và backpressure.
-9. Giả lập tool ghi commit rồi response mất; dùng idempotency/reconciliation.
-10. Restart server và refresh MCP catalog theo version.
-11. Tắt một server và kiểm các server khác tiếp tục phục vụ.
-12. Kiểm logs/metrics không chứa credential hoặc dữ liệu cá nhân.
+1. Test missing token and wrong issuer/audience.
+2. Read-only staff calls reserve_stock → zero DB writes.
+3. Two concurrent tenants → zero mixed results.
+4. Disallowed Origin → rejected per local HTTP policy.
+5. Inject 503, 429, connection resets, timeouts, slow consumers.
+6. Open multiple streams and close abruptly; verify cleanup.
+7. WebMVC: test Servlet async lifecycle and security context propagation.
+8. WebFlux: test reactive cancellation, event-loop blocking, and backpressure.
+9. Simulate write tool committing then losing response; test idempotency/reconciliation.
+10. Restart server and refresh MCP catalog per version.
+11. Shut down one server and confirm others keep serving.
+12. Verify logs/metrics contain no credentials or personal data.
 
-### 24.4. Điều kiện nghiệm thu
+### 24.4. Acceptance Criteria
 
 ~~~text
-Tiêu chí                                               | Kết quả mong muốn
+Criterion                                              | Expected Result
 -------------------------------------------------------+----------------------------
-Hai runtime khởi động đúng web stack                    | PASS
-Real HTTP RANDOM_PORT được kiểm tra                     | PASS
-Protocol setup/discovery đúng revision                  | PASS
-tools/list và tools/call qua SDK thật                    | PASS
-Input/output schema và business result đúng             | PASS
-JSON và SSE khi hỗ trợ được xử lý đúng                  | PASS
-Không trộn legacy SSE với Streamable HTTP               | PASS
-Session/stateless theo đúng mode                         | PASS
-401/403 và per-tool/per-resource auth hoạt động         | PASS
-Origin/Host policy theo môi trường                      | PASS
-WebMVC Servlet async cleanup                            | PASS
-WebFlux cancellation/backpressure cleanup               | PASS
-Timeout và disconnect không treo tài nguyên             | PASS
-Tool ghi timeout không bị retry tạo thao tác trùng      | PASS
-Không lẫn tenant/user/correlation IDs                   | PASS
-Không ghi unsupported capability thành PASS             | PASS
-Không cần LLM thật để kiểm wire contract                 | PASS
-Logs/metrics phân loại lỗi mà không lộ secrets           | PASS
+Both runtimes boot on the right web stack              | PASS
+Real HTTP RANDOM_PORT verified                         | PASS
+Protocol setup/discovery matches revision              | PASS
+tools/list and tools/call via real SDK                 | PASS
+Input/output schemas and business results accurate     | PASS
+JSON and SSE handled properly when supported           | PASS
+Legacy SSE not mixed with Streamable HTTP              | PASS
+Session/stateless matches configured mode              | PASS
+401/403 and per-tool/per-resource auth enforced        | PASS
+Origin/Host policy matches environment                 | PASS
+WebMVC Servlet async cleanup                           | PASS
+WebFlux cancellation/backpressure cleanup              | PASS
+Timeouts and disconnects leave no hung resources       | PASS
+Timed-out write tools never retried into duplicates    | PASS
+No tenant/user/correlation ID mix-ups                  | PASS
+Unsupported capabilities never marked PASS             | PASS
+No live LLM required to verify wire contract           | PASS
+Logs/metrics classify errors without leaking secrets   | PASS
 ~~~
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Vì sao MockMvc test thành công chưa đủ để kết luận Streamable HTTP hoạt động?
+**Question 1.** Why is a passing MockMvc test not enough to conclude Streamable HTTP works?
 
-**Gợi ý:** MockMvc không kiểm socket TCP, SSE flush qua mạng, proxy buffering, disconnect hoặc lifecycle cleanup.
+**Hint:** MockMvc does not test TCP sockets, network SSE flushing, proxy buffering, disconnects, or lifecycle cleanup.
 
-**Câu 2.** Có cần live LLM để test tools/list và tools/call không?
+**Question 2.** Is a live LLM needed to test tools/list and tools/call?
 
-**Gợi ý:** không. Dùng MCP Client SDK test gửi requests xác định, rồi kiểm JSON-RPC/result và side effects.
+**Hint:** No. Use an MCP Client SDK test sending deterministic requests, then assert JSON-RPC/results and side effects.
 
-**Câu 3.** WebMVC và WebFlux phải trả cùng TCP chunk boundaries để đạt parity không?
+**Question 3.** Must WebMVC and WebFlux emit identical TCP chunk boundaries to achieve parity?
 
-**Gợi ý:** không. Cần tương đương hợp đồng, quyền và nghiệp vụ; chunks và internal threads không phải contract.
+**Hint:** No. Contract, permissions, and business semantics must match; chunk boundaries and internal threads are not part of the contract.
 
-**Câu 4.** Nếu server không hỗ trợ GET SSE trong mode đã chọn, test GET nên FAIL hay NOT_APPLICABLE?
+**Question 4.** If a server does not support GET SSE in the chosen mode, should the GET test FAIL or be NOT_APPLICABLE?
 
-**Gợi ý:** nếu optional theo sản phẩm và đúng contract không hỗ trợ, ghi NOT_APPLICABLE; nếu bắt buộc thì FAIL/BLOCKER.
+**Hint:** If optional per product specs and unsupported per contract, record NOT_APPLICABLE; if mandatory, record FAIL/BLOCKER.
 
-**Câu 5.** Vì sao SSE test không nên đọc tới EOF?
+**Question 5.** Why should SSE tests not read until EOF?
 
-**Gợi ý:** stream có thể sống lâu; dùng bounded deadline, nhận số events cần thiết rồi cancel/close.
+**Hint:** Streams may be long-lived; use a bounded deadline, consume required events, then cancel/close.
 
-**Câu 6.** MCP Session ID có thay Bearer token không?
+**Question 6.** Does an MCP Session ID replace a Bearer token?
 
-**Gợi ý:** không. Session/state không thay authentication/authorization.
+**Hint:** No. Session/state does not replace authentication/authorization.
 
-**Câu 7.** Client đóng kết nối sau tools/call reserve_stock có nghĩa backend chưa commit không?
+**Question 7.** Does a client closing the connection after tools/call reserve_stock mean the backend did not commit?
 
-**Gợi ý:** không. Cần idempotency key/operation status.
+**Hint:** No. You need an idempotency key or operation status lookup.
 
-**Câu 8.** WebFlux endpoint thành công với một request có chứng minh không block event loop không?
+**Question 8.** Does a WebFlux endpoint succeeding on a single request prove it never blocks the event loop?
 
-**Gợi ý:** không. Cần concurrency/slow dependency tests và quan sát scheduler/event loop.
+**Hint:** No. You need concurrency/slow-dependency tests and scheduler/event-loop observation.
 
-**Câu 9.** Vì sao @Transactional trong test method không tự rollback changes từ HTTP request RANDOM_PORT?
+**Question 9.** Why does @Transactional on a test method not roll back changes from a RANDOM_PORT HTTP request?
 
-**Gợi ý:** HTTP request xử lý trên server thread/transaction khác; cần fixture reset thực.
+**Hint:** HTTP requests execute on separate server threads/transactions; you need explicit fixture resets.
 
-**Câu 10.** Nếu SDK đổi initialize/session ở revision khác, cần sửa test thế nào?
+**Question 10.** If the SDK changes initialize/session behavior in another revision, how should tests adapt?
 
-**Gợi ý:** khóa protocol, dùng driver phù hợp, test lifecycle mới và giữ assertions nghiệp vụ/contract chung.
+**Hint:** Lock the protocol, use the matching driver, test the new lifecycle, and keep shared business/contract assertions intact.
 
-## 26. Tổng kết
+## 26. Summary
 
-1. **Streamable HTTP cần kiểm thử qua HTTP thật**, không chỉ MockMvc/handler tests.
-2. **WebMVC và WebFlux có cùng mục tiêu contract nhưng khác runtime**: Servlet async/executor so với reactive cancel/backpressure/event loop.
-3. **Phải khóa protocol revision và SDK**; initialize, session, GET/DELETE, SSE và headers phụ thuộc phiên bản/mode.
-4. **RANDOM_PORT kiểm socket thật** nhưng không mô phỏng mặc định proxy/TLS production.
-5. **MCP SDK client test xác minh protocol**, còn raw HTTP/WebTestClient xác minh status/headers/stream lifecycle.
-6. **JSON-RPC error, tool isError và HTTP auth errors khác nhau**; không retry như một loại lỗi.
-7. **SSE cần kiểm framing, flush, cancel và cleanup**, không chỉ Content-Type.
-8. **Session ID không thay credential**; stateless mode không nên bị ép dùng session.
-9. **Security phải được kiểm trên cả Servlet lẫn reactive filters**, bao gồm quyền trên tool/object.
-10. **Fault injection gồm timeout, 503/429, reset, restart, slow consumer và disconnect**.
-11. **Tool ghi timeout có outcome UNKNOWN**, không retry mù; dùng idempotency/reconciliation.
-12. **WebMVC cần kiểm executor/starvation/async ownership**, WebFlux cần kiểm event-loop blocking, cancellation và bounded buffers.
-13. **Parity so semantics/contract**, không so raw JSON strings, TCP chunks hoặc internals.
-14. **Unsupported capability phải được nêu rõ**, không biến skip thành PASS.
-15. **Một MCP Server lỗi không kéo sập server khác**, và partial results phải trung thực.
+1. **Streamable HTTP must be tested over real HTTP**, not only MockMvc/handler tests.
+2. **WebMVC and WebFlux share contract goals yet differ in runtime behavior**: Servlet async/executors versus reactive cancellation/backpressure/event loop.
+3. **Lock protocol revision and SDK**; initialize, sessions, GET/DELETE, SSE, and headers vary by version and mode.
+4. **RANDOM_PORT tests real sockets** without simulating production proxies or TLS by default.
+5. **MCP SDK client tests verify protocol compliance**, while raw HTTP/WebTestClient verify status/headers/stream lifecycles.
+6. **JSON-RPC errors, tool isError, and HTTP auth errors are distinct**; never retry them as a single error class.
+7. **SSE tests must check framing, flushing, cancellation, and cleanup**, not only Content-Type.
+8. **Session IDs do not replace credentials**; stateless mode must not be forced to issue sessions.
+9. **Security must be verified on both Servlet and reactive filter chains**, including tool/object-level permissions.
+10. **Fault injection covers timeouts, 503/429, resets, restarts, slow consumers, and disconnects**.
+11. **Timed-out write tools yield outcome UNKNOWN**, never blind retries; use idempotency/reconciliation.
+12. **WebMVC tests must check executors/starvation/async ownership**, while WebFlux tests must check event-loop blocking, cancellation, and bounded buffers.
+13. **Parity compares semantics/contracts**, not raw JSON strings, TCP chunks, or internals.
+14. **Unsupported capabilities must be explicitly reported**, never turning skips into PASS.
+15. **One failing MCP Server must not bring down healthy servers**, and partial results must be reported honestly.
 
-Khi thực hiện đầy đủ các lớp kiểm thử này, **SPRING_AI_MCP** có thể cung cấp tools, resources và prompts qua **Streamable HTTP** trên cả **Spring WebMVC** lẫn **Spring WebFlux** một cách đáng tin cậy. **Mục tiêu không phải hai runtime giống nhau trong mã nguồn, mà là MCP Client, ChatClient và người dùng nhận được cùng hợp đồng đúng, được bảo vệ, phục hồi có kiểm soát và không tạo tác dụng phụ ngoài ý muốn khi gặp lỗi.**
+When all these test layers are in place, **SPRING_AI_MCP** can reliably serve tools, resources, and prompts over **Streamable HTTP** on both **Spring WebMVC** and **Spring WebFlux**. **The goal is not identical runtime source code, but ensuring the MCP Client, ChatClient, and users receive the exact same valid, protected contract that recovers predictably and causes zero unintended side effects on failure.**

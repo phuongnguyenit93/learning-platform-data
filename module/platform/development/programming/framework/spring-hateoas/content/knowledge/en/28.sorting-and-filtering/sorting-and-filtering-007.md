@@ -1,35 +1,35 @@
-# Mô tả filter trong affordance
+# Describing Filters in Affordances
 
-Trong REST API, client thường cần lọc một collection theo tiêu chí như tên, trạng thái, phòng ban hoặc khoảng thời gian. Một endpoint có thể nhận các tiêu chí đó qua query parameter, ví dụ `GET /employees/search?name=Frodo&role=developer`. Khi dùng Spring HATEOAS, server có thể mô tả thao tác tìm kiếm này như một **affordance** gắn với link của tài nguyên collection.
+In REST APIs, clients often need to filter a collection by criteria such as name, status, department, or date range. An endpoint can accept those criteria as query parameters, for example `GET /employees/search?name=Frodo&role=developer`. With Spring HATEOAS, the server can describe this search operation as an **affordance** attached to a collection resource link.
 
-Affordance cho client biết một link hỗ trợ thao tác HTTP nào, đích của thao tác là gì, kiểu dữ liệu đầu vào/đầu ra ra sao và có những query parameter nào. Spring HATEOAS biểu diễn metadata query bằng `QueryParameter`; mỗi tham số có tên, giá trị tùy chọn và trạng thái bắt buộc. Có thể tạo metadata từ phương thức controller hoặc khai báo thủ công qua API `Affordances`.
+An affordance tells clients which HTTP operations a link supports, what the target of each operation is, what input/output data types apply, and which query parameters are available. Spring HATEOAS represents query metadata with `QueryParameter`; each parameter has a name, an optional value, and a required flag. Metadata can be derived from a controller method or declared manually through the `Affordances` API.
 
-Trong module SPRING_HATEOAS, mô tả filter trong affordance giúp client khám phá khả năng tìm kiếm của collection mà không phải đoán tên query parameter hoặc tự xây dựng URL. Bài học này tập trung vào `QueryParameter`, cách gắn affordance tìm kiếm vào link, phân biệt query filter với payload body, và các lưu ý khi kết hợp lọc với sắp xếp, phân trang cùng content negotiation.
+In the `SPRING_HATEOAS` module, describing filters in affordances helps clients discover a collection's search capabilities without guessing query parameter names or building URLs manually. This lesson focuses on `QueryParameter`, attaching search affordances to links, distinguishing query filters from payload bodies, and considerations when combining filtering with sorting, pagination, and content negotiation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích affordance và vai trò của metadata filter.
-- Phân biệt query parameter với input payload của POST/PATCH.
-- Dùng `QueryParameter.required`, `optional`, `of` và `withValue`.
-- Tạo affordance từ phương thức Spring MVC controller.
-- Tạo affordance thủ công bằng `Affordances` và `ConfigurableAffordance`.
-- Hiểu sự khác nhau giữa `addParameters` và `withParameters`.
-- Kết hợp filter với sorting, pagination và query parameter nhiều giá trị.
-- Kiểm thử hành vi filter và metadata hypermedia.
+- Explain affordances and the role of filter metadata.
+- Distinguish query parameters from POST/PATCH input payloads.
+- Use `QueryParameter.required`, `optional`, `of`, and `withValue`.
+- Build affordances from Spring MVC controller methods.
+- Build affordances manually using `Affordances` and `ConfigurableAffordance`.
+- Understand the difference between `addParameters` and `withParameters`.
+- Combine filters with sorting, pagination, and multi-valued query parameters.
+- Test filter behavior and hypermedia metadata.
 
-## Filter và affordance trong REST
+## Filters and Affordances in REST
 
-Filter là một tiêu chí dùng để giới hạn tập kết quả của collection. Ví dụ, collection nhân viên có thể hỗ trợ:
+A filter is a criterion used to restrict a collection's result set. For example, an employees collection might support:
 
-| Query parameter | Ý nghĩa | Ví dụ |
+| Query parameter | Meaning | Example |
 | --- | --- | --- |
-| name | Tìm theo tên hoặc một phần tên | name=Frodo |
-| role | Lọc theo vai trò | role=developer |
-| department | Lọc theo phòng ban | department=engineering |
-| status | Lọc theo trạng thái | status=ACTIVE |
-| createdAfter | Lọc từ một thời điểm | createdAfter=2026-01-01 |
+| name | Search by full or partial name | name=Frodo |
+| role | Filter by role | role=developer |
+| department | Filter by department | department=engineering |
+| status | Filter by status | status=ACTIVE |
+| createdAfter | Filter from a point in time | createdAfter=2026-01-01 |
 
-Client có thể gọi trực tiếp một URL đã biết, nhưng cách đó buộc client phải biết trước tên tham số và cấu trúc endpoint. Hypermedia cho phép server công bố khả năng tìm kiếm qua link và affordance:
+Clients can call a known URL directly, but that forces them to know parameter names and endpoint structure in advance. Hypermedia lets the server advertise search capabilities via links and affordances:
 
 ~~~text
 GET /employees
@@ -44,39 +44,39 @@ GET /employees
           role (optional)
 ~~~
 
-Client theo relation `search`, đọc metadata affordance rồi tạo request với các query parameter phù hợp. Nếu server thay đổi target URI nhưng vẫn giữ relation và semantics, client có thể tiếp tục khám phá thao tác từ response mới.
+Clients follow the `search` relation, inspect the affordance metadata, and then send a request with the appropriate query parameters. If the server changes the target URI while keeping the relation and semantics, clients can continue discovering the operation from the new response.
 
-### Affordance mô tả thao tác, không thực thi thao tác
+### Affordances Describe Operations, Not Execute Them
 
-Affordance là metadata gắn với link. Nó mô tả thao tác mà client có thể thực hiện, chẳng hạn:
+An affordance is metadata attached to a link. It describes an operation the client can perform, such as:
 
-- HTTP method như GET, POST, PUT, PATCH hoặc DELETE.
-- Target URI của thao tác.
-- Input payload và media type nếu thao tác gửi body.
-- Output model mà thao tác có thể trả về.
-- Query parameter mà thao tác nhận.
-- Tên affordance để client nhận biết thao tác.
+- HTTP method such as GET, POST, PUT, PATCH, or DELETE.
+- Target URI of the operation.
+- Input payload and media type if the operation sends a body.
+- Output model that the operation can return.
+- Query parameters accepted by the operation.
+- Affordance name so clients can identify the operation.
 
-Affordance không tự chạy truy vấn và cũng không thay thế controller. Khi client gửi request, server vẫn thực thi endpoint, kiểm tra quyền, xác thực dữ liệu và áp dụng quy tắc nghiệp vụ.
+Affordances do not run queries themselves and do not replace controllers. When a client sends a request, the server still executes the endpoint, checks permissions, validates data, and applies business rules.
 
-## QueryParameter là gì?
+## What Is QueryParameter?
 
-`org.springframework.hateoas.QueryParameter` là value object mô tả một query parameter của request. Một query parameter có ba thông tin chính:
+`org.springframework.hateoas.QueryParameter` is a value object describing a request query parameter. A query parameter holds three main pieces of information:
 
-| Thông tin | API | Ý nghĩa |
+| Information | API | Meaning |
 | --- | --- | --- |
-| Tên tham số | getName() | Key xuất hiện trong query string |
-| Giá trị | getValue() | Giá trị hiện tại nếu được cung cấp; có thể null |
-| Bắt buộc | isRequired() | Client có phải cung cấp tham số hay không |
+| Parameter name | getName() | Key appearing in the query string |
+| Value | getValue() | Current value if provided; may be null |
+| Required | isRequired() | Whether the client must supply the parameter |
 
-Spring HATEOAS cung cấp các factory method:
+Spring HATEOAS provides factory methods:
 
-- `QueryParameter.required("page")` tạo tham số bắt buộc.
-- `QueryParameter.optional("status")` tạo tham số tùy chọn.
-- `QueryParameter.of(methodParameter)` tạo metadata từ một Spring `MethodParameter`.
-- `withValue("ACTIVE")` tạo một bản sao có giá trị được gán.
+- `QueryParameter.required("page")` creates a required parameter.
+- `QueryParameter.optional("status")` creates an optional parameter.
+- `QueryParameter.of(methodParameter)` creates metadata from a Spring `MethodParameter`.
+- `withValue("ACTIVE")` returns a copy with an assigned value.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.hateoas.QueryParameter;
@@ -87,53 +87,53 @@ QueryParameter activeStatus =
     QueryParameter.optional("status").withValue("ACTIVE");
 ~~~
 
-Trong trường hợp filter collection, phần lớn tiêu chí thường là tùy chọn. Nếu client không gửi status, server có thể trả tất cả trạng thái; nếu gửi status=ACTIVE, server giới hạn kết quả theo trạng thái đó. Tham số như tenant hoặc accountId có thể là bắt buộc trong một số hợp đồng, nhưng thông tin định danh hoặc phân quyền nhạy cảm thường nên lấy từ security context thay vì yêu cầu client tự truyền.
+For collection filtering, most criteria are optional. If the client omits `status`, the server can return all statuses; if it sends `status=ACTIVE`, the server limits results to that status. Parameters such as `tenant` or `accountId` may be required in certain contracts, though sensitive identity or authorization scope should normally come from the security context rather than being supplied by clients.
 
-### Required và optional
+### Required and Optional
 
-Hai trạng thái này mô tả hợp đồng query:
+These two states describe the query contract:
 
 ~~~java
 QueryParameter.required("fromDate");
 QueryParameter.optional("toDate");
 ~~~
 
-Ví dụ, một báo cáo yêu cầu fromDate nhưng cho phép bỏ toDate để hiểu là đến hiện tại. Client có thể dùng metadata để biết trường nào phải điền trước khi gửi request.
+For example, a report may require `fromDate` while allowing `toDate` to be omitted to mean up to the present. Clients can use this metadata to know which fields must be filled in before sending a request.
 
-Đừng đánh dấu mọi filter là required. Nếu tham số tùy chọn bị đánh dấu bắt buộc, client có thể từ chối gửi request dù endpoint thực tế vẫn xử lý được trường hợp không có filter.
+Do not mark every filter as required. If an optional parameter is marked required, clients may refuse to submit a request even though the endpoint handles requests without that filter.
 
-### Gán giá trị cho query parameter
+### Assigning a Value to a Query Parameter
 
-`withValue` trả về một `QueryParameter` mới với giá trị được cập nhật:
+`withValue` returns a new `QueryParameter` with an updated value:
 
 ~~~java
 QueryParameter currentStatus =
     QueryParameter.optional("status").withValue("ACTIVE");
 ~~~
 
-Giá trị này có thể hữu ích khi mô tả một truy vấn đã có ngữ cảnh hoặc một tham số mặc định. Nó không phải cơ chế lưu trạng thái filter phía server. Server vẫn đọc giá trị thực tế từ request khi client gọi endpoint.
+This value can be useful when describing a contextual query or a default parameter. It is not a server-side filter state mechanism. The server still reads actual values from the incoming request when the client calls the endpoint.
 
-## Phân biệt query filter với input payload
+## Distinguishing Query Filters from Input Payloads
 
-Một affordance có thể mô tả query parameter và input payload. Hai loại dữ liệu này có vị trí và semantics khác nhau:
+An affordance can describe query parameters and input payloads. These two kinds of data have different locations and semantics:
 
-| Đặc điểm | Query parameter | Input payload |
+| Characteristic | Query parameter | Input payload |
 | --- | --- | --- |
-| Vị trí | Query string của URI | HTTP request body |
-| Ví dụ | ?status=ACTIVE&page=0 | JSON chứa các trường cần tạo/cập nhật |
-| API Spring HATEOAS | QueryParameter | withInput(...) hoặc withInputAndOutput(...) |
-| Thường dùng với | GET search/filter, pagination | POST, PUT, PATCH |
+| Location | URI query string | HTTP request body |
+| Example | ?status=ACTIVE&page=0 | JSON containing fields to create/update |
+| Spring HATEOAS API | QueryParameter | withInput(...) or withInputAndOutput(...) |
+| Commonly used with | GET search/filter, pagination | POST, PUT, PATCH |
 
-Ví dụ filter:
+Filter example:
 
 ~~~http
 GET /employees/search?name=Frodo&role=developer
 Accept: application/hal+json
 ~~~
 
-Request không có body. name và role là query parameter.
+The request has no body. `name` and `role` are query parameters.
 
-Ví dụ tạo nhân viên:
+Employee creation example:
 
 ~~~http
 POST /employees
@@ -145,15 +145,15 @@ Content-Type: application/json
 }
 ~~~
 
-name và role ở đây thuộc JSON payload. Không mô tả chúng bằng QueryParameter chỉ vì chúng có cùng tên với filter.
+Here, `name` and `role` belong to the JSON payload. Do not describe them with `QueryParameter` simply because they share names with filters.
 
-Điểm phân biệt này đặc biệt quan trọng khi dùng HAL-FORMS. Các phần tử trong properties của template mô tả trường thuộc payload; QueryParameter là metadata cho query method parameters. Không nên giả định mọi query parameter tự động trở thành một property trong HAL-FORMS form body.
+This distinction is especially important when using HAL-FORMS. Elements inside template `properties` describe fields belonging to the payload body; `QueryParameter` is metadata for query method parameters. Do not assume every query parameter automatically becomes a property inside a HAL-FORMS form body.
 
-## Tạo affordance từ phương thức controller
+## Building Affordances from Controller Methods
 
-Cách tự nhiên trong Spring MVC là định nghĩa endpoint search với các tham số `@RequestParam`, sau đó gắn affordance trỏ đến phương thức đó vào link của collection.
+The natural approach in Spring MVC is to define a search endpoint with `@RequestParam` parameters, and then attach an affordance pointing to that method onto a collection link.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -207,33 +207,33 @@ class EmployeeController {
 }
 ~~~
 
-Ví dụ giả định `EmployeeService.search(name, role)` áp dụng các filter tương ứng và assembler chuyển kết quả thành `EmployeeModel`. Các dependency được inject qua constructor.
+This example assumes `EmployeeService.search(name, role)` applies the corresponding filters and the assembler converts results into `EmployeeModel`. Dependencies are injected via the constructor.
 
-Điểm quan trọng nằm ở:
+The key part is:
 
 ~~~java
 andAffordance(afford(methodOn(EmployeeController.class)
     .search(null, null)))
 ~~~
 
-Spring HATEOAS phân tích phương thức controller được tham chiếu để thu thập thông tin mapping, HTTP method, input/output và các query method parameters. Các tham số `@RequestParam` giúp xác định tên và tính bắt buộc của filter. Giá trị null trong lời gọi proxy ở đây dùng để tạo method invocation mô tả; nó không chạy phương thức search và không thực hiện truy vấn dữ liệu.
+Spring HATEOAS inspects the referenced controller method to collect mapping information, HTTP method, input/output types, and query method parameters. `@RequestParam` parameters help determine filter names and whether they are required. Passing `null` in the proxy call builds a descriptive method invocation; it does not execute the `search` method and does not run any data query.
 
-Link `search` cho biết nơi client khám phá thao tác tìm kiếm. Affordance gắn trên link mô tả rằng thao tác đó dùng GET và nhận các filter đã khai báo.
+The `search` link tells clients where to discover the search operation. The affordance attached to the link describes that the operation uses GET and accepts the declared filters.
 
-### Đặt tên query parameter rõ ràng
+### Naming Query Parameters Explicitly
 
-Nên khai báo tên `@RequestParam` tường minh:
+Declare `@RequestParam` names explicitly:
 
 ~~~java
 @RequestParam(name = "createdAfter", required = false)
 LocalDate createdAfter
 ~~~
 
-Điều này giúp hợp đồng API không phụ thuộc vào tên biến Java hoặc cấu hình biên dịch giữ parameter names. Khi đổi tên biến nội bộ, tên query parameter công khai vẫn ổn định.
+This decouples the API contract from Java variable names or compiler settings that retain parameter names. When internal variable names change, public query parameter names remain stable.
 
-### Dùng kiểu dữ liệu phù hợp
+### Using Appropriate Data Types
 
-Filter có thể nhận nhiều kiểu dữ liệu:
+Filters can accept various data types:
 
 ~~~java
 import java.time.LocalDate;
@@ -249,11 +249,11 @@ CollectionModel<EmployeeModel> search(
 }
 ~~~
 
-Spring MVC chuyển query string sang kiểu Java tương ứng nếu có converter phù hợp. Affordance mô tả tên và tính chất của query parameter; nó không thay thế quy tắc chuyển đổi hay validation phía server.
+Spring MVC converts query strings into the corresponding Java types when suitable converters exist. The affordance describes the name and properties of the query parameter; it does not replace server-side conversion or validation rules.
 
-## Tạo affordance thủ công bằng Affordances API
+## Building Affordances Manually with the Affordances API
 
-Trong một số trường hợp, affordance không xuất phát trực tiếp từ một phương thức controller, hoặc cần khai báo metadata tường minh. Spring HATEOAS cung cấp API `Affordances`:
+In some cases, an affordance does not originate directly from a controller method, or metadata must be declared explicitly. Spring HATEOAS provides the `Affordances` API:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -274,29 +274,29 @@ Link search = Affordances.of(collection)
     .toLink();
 ~~~
 
-Ví dụ này tạo một affordance GET có output model là `Employee` và ba query parameter tùy chọn. Tên affordance `search` giúp client phân biệt thao tác này với các affordance khác gắn trên cùng link.
+This example builds a GET affordance with output model `Employee` and three optional query parameters. The affordance name `search` helps clients distinguish this operation from other affordances attached to the same link.
 
-Các bước chính:
+Main steps:
 
-1. `Affordances.of(collection)` bắt đầu xây dựng affordance từ link hiện có.
-2. `afford(HttpMethod.GET)` khai báo HTTP method.
-3. `withOutput(Employee.class)` mô tả kiểu dữ liệu trả về.
-4. `addParameters(...)` thêm metadata query parameter.
-5. `withName("search")` đặt tên affordance.
-6. `toLink()` trả về link có affordance vừa tạo.
+1. `Affordances.of(collection)` starts building an affordance from an existing link.
+2. `afford(HttpMethod.GET)` declares the HTTP method.
+3. `withOutput(Employee.class)` describes the returned data type.
+4. `addParameters(...)` adds query parameter metadata.
+5. `withName("search")` names the affordance.
+6. `toLink()` returns the link with the newly created affordance.
 
-Nếu affordance cần mô tả request body, có thể dùng `withInput(...)` hoặc `withInputAndOutput(...)`. Với thao tác GET lọc collection, thường chỉ cần output model và query parameters.
+If the affordance needs to describe a request body, use `withInput(...)` or `withInputAndOutput(...)`. For GET collection filtering operations, usually only the output model and query parameters are needed.
 
-### addParameters và withParameters
+### addParameters and withParameters
 
-Hai method có semantics khác nhau:
+These two methods have different semantics:
 
-| Method | Hành vi |
+| Method | Behavior |
 | --- | --- |
-| addParameters(...) | Bổ sung các tham số vào danh sách hiện tại |
-| withParameters(...) | Thay thế toàn bộ danh sách tham số hiện tại |
+| addParameters(...) | Appends parameters to the existing list |
+| withParameters(...) | Replaces the entire existing parameter list |
 
-Ví dụ:
+Example:
 
 ~~~java
 var searchLink = Affordances.of(collection)
@@ -308,9 +308,9 @@ var searchLink = Affordances.of(collection)
     .toLink();
 ~~~
 
-Sau hai lần gọi `addParameters`, affordance có cả `name` và `role`.
+After two `addParameters` calls, the affordance has both `name` and `role`.
 
-Nếu gọi:
+If you call:
 
 ~~~java
 var affordance = Affordances.of(collection)
@@ -321,11 +321,11 @@ var affordance = Affordances.of(collection)
     .toLink();
 ~~~
 
-Danh sách cuối cùng chỉ còn `role`, vì `withParameters` thay thế danh sách cũ.
+The final list only contains `role`, because `withParameters` replaces the previous list.
 
-### Dùng QueryParameter.of(MethodParameter)
+### Using QueryParameter.of(MethodParameter)
 
-Khi đã có metadata phương thức Spring, có thể tạo `QueryParameter` từ `MethodParameter`:
+When you already have Spring method metadata, you can create a `QueryParameter` from a `MethodParameter`:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -340,11 +340,11 @@ MethodParameter nameParameter = new MethodParameter(searchMethod, 0);
 QueryParameter nameFilter = QueryParameter.of(nameParameter);
 ~~~
 
-`QueryParameter.of(...)` tạo metadata từ tham số phương thức. Cách này hữu ích khi xây dựng affordance bằng reflection hoặc khi muốn tái sử dụng metadata khai báo trên controller method. Với trường hợp thông thường, affordance tạo từ `methodOn(...)` đơn giản hơn vì Spring HATEOAS đã phân tích method mapping.
+`QueryParameter.of(...)` builds metadata from a method parameter. This is useful when building affordances via reflection or reusing metadata declared on a controller method. In typical cases, building an affordance from `methodOn(...)` is simpler because Spring HATEOAS already inspects the method mapping.
 
-## QueryParameter và URI template
+## QueryParameter and URI Templates
 
-Query parameter có thể xuất hiện trong URI template:
+Query parameters can appear in URI templates:
 
 ~~~java
 Link searchTemplate =
@@ -352,7 +352,7 @@ Link searchTemplate =
         .withRel("search");
 ~~~
 
-Client có thể mở rộng template bằng các giá trị:
+Clients can expand the template with values:
 
 ~~~java
 import java.util.Map;
@@ -362,23 +362,23 @@ Link filtered = searchTemplate.expand(Map.of(
     "role", "developer"));
 ~~~
 
-URI template và `QueryParameter` bổ sung cho nhau nhưng không phải cùng một thứ:
+URI templates and `QueryParameter` complement each other, but they are not the same thing:
 
-- URI template cho biết những biến nào có thể được thay thế để tạo URI.
-- `QueryParameter` mô tả query parameter của affordance, gồm tên, giá trị và trạng thái required.
-- Affordance còn mô tả method, target, input/output và metadata khác.
+- A URI template specifies which variables can be substituted to build a URI.
+- `QueryParameter` describes an affordance's query parameter, including its name, value, and required status.
+- An affordance also describes the method, target, input/output, and other metadata.
 
-Một URI template chỉ có tên biến không nhất thiết diễn tả đầy đủ quy tắc bắt buộc hay tùy chọn. Ngược lại, metadata query parameter không tự đảm bảo mọi client có thể mở rộng URI nếu link không được tạo đúng target/template. Hãy giữ tên biến của URI template đồng bộ với tên `QueryParameter`.
+A URI template containing only variable names does not necessarily express all required or optional rules. Conversely, query parameter metadata alone does not ensure clients can expand a URI if the link lacks the right target or template. Keep URI template variable names synchronized with `QueryParameter` names.
 
-## Filter nhiều giá trị
+## Multi-Valued Filters
 
-Một filter có thể nhận nhiều giá trị, ví dụ:
+A filter may accept multiple values, for example:
 
 ~~~http
 GET /employees/search?role=developer&role=designer
 ~~~
 
-Spring MVC có thể bind query parameter lặp thành collection:
+Spring MVC can bind repeated query parameters into a collection:
 
 ~~~java
 @GetMapping("/search")
@@ -388,13 +388,13 @@ CollectionModel<EmployeeModel> search(
 }
 ~~~
 
-Một cách biểu diễn khác là danh sách phân tách bằng dấu phẩy:
+Another representation is a comma-separated list:
 
 ~~~http
 GET /employees/search?role=developer,designer
 ~~~
 
-Spring HATEOAS hỗ trợ điều khiển cách render collection-valued request parameter qua `@NonComposite`. Mặc định, URI builder dùng dạng composite, tức lặp lại tên tham số cho từng giá trị. Khi dùng `@NonComposite`, các giá trị được nối bằng dấu phẩy:
+Spring HATEOAS lets you control how collection-valued request parameters are rendered via `@NonComposite`. By default, URI builders use composite form, repeating the parameter name for each value. With `@NonComposite`, values are joined with commas:
 
 ~~~java
 import org.springframework.hateoas.NonComposite;
@@ -408,25 +408,25 @@ CollectionModel<EmployeeModel> search(
 }
 ~~~
 
-`@NonComposite` ảnh hưởng cách URI được tạo khi xây link từ method invocation. Hãy thống nhất một cách mã hóa danh sách và kiểm thử cả chiều tạo link lẫn chiều bind request. Không nên để client tự đoán server chấp nhận dấu phẩy, tham số lặp hay cả hai.
+`@NonComposite` affects how URIs are generated when building links from a method invocation. Standardize on one list encoding style and test both link generation and request binding. Do not force clients to guess whether the server accepts commas, repeated parameters, or both.
 
-## Kết hợp filter với sorting và pagination
+## Combining Filters with Sorting and Pagination
 
-Một collection endpoint thường hỗ trợ nhiều nhóm query parameter:
+A collection endpoint often supports multiple query parameter groups:
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Example | Purpose |
 | --- | --- | --- |
-| Filter | status=ACTIVE, department=engineering | Chọn tập kết quả |
-| Sorting | sort=lastName,asc | Sắp xếp tập kết quả |
-| Pagination | page=0&size=20 | Chia kết quả thành từng trang |
+| Filter | status=ACTIVE, department=engineering | Select the result set |
+| Sorting | sort=lastName,asc | Order the result set |
+| Pagination | page=0&size=20 | Split results into pages |
 
-Ví dụ request:
+Request example:
 
 ~~~http
 GET /employees/search?status=ACTIVE&department=engineering&sort=lastName,asc&page=0&size=20
 ~~~
 
-Khi xây affordance thủ công, có thể mô tả toàn bộ query parameter:
+When building an affordance manually, you can describe all query parameters:
 
 ~~~java
 Link search = Affordances.of(Link.of("/employees/search").withRel("search"))
@@ -442,81 +442,81 @@ Link search = Affordances.of(Link.of("/employees/search").withRel("search"))
     .toLink();
 ~~~
 
-Trong API thực tế, page và size thường có giá trị mặc định. Nếu chúng không bắt buộc, mô tả là optional và công bố rõ giá trị mặc định trong tài liệu/profile của API hoặc metadata phù hợp. `QueryParameter` không tự mô tả mọi quy tắc như page size tối đa, danh sách sort field được phép hoặc thứ tự mặc định.
+In real APIs, `page` and `size` typically have defaults. If they are not required, describe them as optional and document the defaults clearly in your API documentation, profile, or appropriate metadata. `QueryParameter` does not automatically express rules such as maximum page size, allowed sort fields, or default ordering.
 
-### Giữ filter khi điều hướng trang
+### Preserving Filters During Page Navigation
 
-Khi client chuyển từ trang đầu sang trang tiếp theo, các filter và sort đang áp dụng phải được giữ lại:
+When a client moves from the first page to the next page, active filters and sorting must be preserved:
 
 ~~~text
-Trang đầu:
+First page:
 /employees/search?status=ACTIVE&sort=lastName,asc&page=0&size=20
 
-Trang tiếp:
+Next page:
 /employees/search?status=ACTIVE&sort=lastName,asc&page=1&size=20
 ~~~
 
-Nếu server trả link `next`, client nên theo link đó thay vì tự ghép URL. Server chịu trách nhiệm tạo link trang kế tiếp với filter/sort hiện tại. Điều này tránh mất tiêu chí lọc khi client điều hướng.
+If the server returns a `next` link, clients should follow that link rather than assembling the URL themselves. The server is responsible for generating the next page link with the current filter and sort state. This prevents losing filter criteria while clients navigate.
 
-## Media type quyết định cách affordance được biểu diễn
+## Media Types Determine How Affordances Are Represented
 
-`Affordances` và `QueryParameter` là metadata tổng quát của Spring HATEOAS. Các media type cụ thể có thể chuyển metadata đó thành cấu trúc representation riêng.
+`Affordances` and `QueryParameter` are generic Spring HATEOAS metadata abstractions. Specific media types can render that metadata into their own representation structures.
 
-### HAL và HAL-FORMS
+### HAL and HAL-FORMS
 
-HAL JSON tập trung vào links và embedded resources. Bản thân HAL không định nghĩa cấu trúc chuẩn để mô tả đầy đủ method và input của affordance.
+HAL JSON focuses on links and embedded resources. HAL itself does not define a standard structure for fully describing affordance methods and inputs.
 
-HAL-FORMS mở rộng HAL bằng `_templates` để mô tả thao tác và các trường của request payload. Trong HAL-FORMS:
+HAL-FORMS extends HAL with `_templates` to describe operations and request payload fields. In HAL-FORMS:
 
-- Template có `method`, `target`, `contentType`, `title` và `properties`.
-- `properties` mô tả các trường thuộc payload body.
-- Query method parameters là metadata riêng trong mô hình affordance tổng quát.
+- A template has `method`, `target`, `contentType`, `title`, and `properties`.
+- `properties` describes fields belonging to the payload body.
+- Query method parameters are separate metadata in the generic affordance model.
 
-Do đó, không nên đồng nhất query filter với property của body. Với một GET search, filter nằm trong query string. Với một POST search nhận JSON, các tiêu chí có thể nằm trong input payload và được mô tả bằng input model.
+Therefore, do not equate query filters with body properties. For a GET search, filters live in the query string. For a POST search accepting JSON, criteria can live in the input payload and be described with an input model.
 
-Client nên đọc representation theo media type mà server công bố. Khi cần xác nhận cách query metadata được serialize cho media type cụ thể, hãy kiểm tra response thực tế và tài liệu của media type đó; không suy đoán rằng mọi `QueryParameter` sẽ xuất hiện dưới `_templates.properties`.
+Clients should read representations according to the media type advertised by the server. When you need to confirm how query metadata is serialized for a specific media type, inspect the actual response and that media type's specification; do not assume every `QueryParameter` will appear under `_templates.properties`.
 
-### Content negotiation
+### Content Negotiation
 
-Client có thể yêu cầu HAL-FORMS:
+Clients can request HAL-FORMS:
 
 ~~~http
 GET /employees
 Accept: application/prs.hal-forms+json
 ~~~
 
-Nếu ứng dụng bật HAL-FORMS và link có affordance tương ứng, response có thể chứa `_templates`. Nếu client yêu cầu `application/hal+json`, response HAL tập trung vào links; client không nên mong chờ metadata form giống HAL-FORMS.
+If the application enables HAL-FORMS and the link has a matching affordance, the response may contain `_templates`. If the client requests `application/hal+json`, the HAL response focuses on links; clients should not expect HAL-FORMS form metadata.
 
-## Thiết kế filter an toàn và dễ tiến hóa
+## Designing Safe and Evolvable Filters
 
-Query parameter là dữ liệu đầu vào do client kiểm soát. Việc công bố filter trong affordance không có nghĩa server có thể tin giá trị mà client gửi.
+Query parameters are client-controlled input. Publishing filters in an affordance does not mean the server can trust values sent by clients.
 
-Hãy chú ý:
+Keep in mind:
 
-- **Whitelist filter:** chỉ hỗ trợ những trường nghiệp vụ đã công bố.
-- **Whitelist sort field:** không đưa trực tiếp tên cột từ query string vào SQL hoặc JPQL.
-- **Validate kiểu và miền giá trị:** ngày tháng, enum, số lượng, khoảng giá trị phải được kiểm tra.
-- **Giới hạn collection:** đặt page size tối đa và giới hạn số giá trị trong filter nhiều phần tử.
-- **Bảo vệ dữ liệu:** không công bố filter cho thuộc tính nội bộ hoặc dữ liệu nhạy cảm.
-- **Phân quyền:** người dùng chỉ được lọc trên tập dữ liệu mà họ có quyền xem.
-- **Giữ semantics ổn định:** đổi tên query parameter có thể phá vỡ client đã tích hợp.
+- **Whitelist filters:** only support documented business fields.
+- **Whitelist sort fields:** never pass column names from the query string straight into SQL or JPQL.
+- **Validate types and value ranges:** dates, enums, counts, and bounds must be validated.
+- **Limit collections:** enforce a maximum page size and cap the number of values in multi-valued filters.
+- **Protect data:** do not expose filters on internal attributes or sensitive data.
+- **Authorization:** users may only filter within datasets they are permitted to view.
+- **Keep semantics stable:** renaming query parameters can break integrated clients.
 
-Nếu một filter không còn được hỗ trợ, hãy có kế hoạch tương thích hoặc versioning phù hợp. Không âm thầm thay đổi ý nghĩa `status=ACTIVE` hoặc `createdAfter` trong khi giữ nguyên tên tham số.
+If a filter is retired, plan compatibility or versioning appropriately. Never silently change the meaning of `status=ACTIVE` or `createdAfter` while keeping the same parameter name.
 
-### Không biến affordance thành cam kết quyền truy cập
+### Do Not Turn Affordances into Access Control Guarantees
 
-Affordance mô tả thao tác mà server có thể cung cấp trong representation hiện tại. Quyền thực hiện request vẫn phải được kiểm tra ở endpoint. Link hoặc affordance có thể bị ẩn theo trạng thái và người dùng, nhưng việc ẩn metadata không thay thế authorization.
+An affordance describes an operation the server can offer in the current representation. Permission to execute the request must still be checked at the endpoint. Links or affordances may be omitted based on state and user, but hiding metadata does not replace authorization.
 
-Ví dụ, một user chỉ được xem nhân viên trong phòng ban của mình. Dù client gửi `department=finance`, server vẫn phải áp dụng phạm vi truy cập theo người dùng hiện tại. Không cho phép query parameter mở rộng quyền xem dữ liệu.
+For example, a user may only view employees in their own department. Even if the client sends `department=finance`, the server must still enforce the current user's access scope. Never let query parameters expand data visibility.
 
-## Kiểm thử filter và affordance
+## Testing Filters and Affordances
 
-Nên kiểm thử hai lớp riêng:
+Test two layers separately:
 
-1. **Hành vi endpoint:** query parameters thực sự lọc đúng kết quả.
-2. **Hợp đồng hypermedia:** response công bố đúng relation và affordance cho media type đang dùng.
+1. **Endpoint behavior:** query parameters actually filter results accurately.
+2. **Hypermedia contract:** responses expose the expected relations and affordances for the negotiated media type.
 
-### Kiểm thử QueryParameter
+### Testing QueryParameter
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -547,9 +547,9 @@ class QueryParameterTest {
 }
 ~~~
 
-Test này xác minh semantics cơ bản của value object. Nó không kiểm tra cách một media type cụ thể serialize affordance.
+This test verifies the basic semantics of the value object. It does not check how a specific media type serializes the affordance.
 
-### Kiểm thử hành vi filter endpoint
+### Testing Filter Endpoint Behavior
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -580,11 +580,11 @@ class EmployeeSearchTest {
 }
 ~~~
 
-Test giả định endpoint trả collection HAL và dữ liệu kiểm thử được chuẩn bị trước. Trong test đầy đủ, nên kiểm tra từng item trong collection đều thỏa điều kiện role, đồng thời kiểm tra trường hợp không có kết quả.
+This test assumes the endpoint returns a HAL collection and test data is prepared beforehand. In thorough tests, verify that every item in the collection matches the `role` condition, and also test empty-result scenarios.
 
-### Kiểm thử affordance theo media type
+### Testing Affordances by Media Type
 
-Khi kiểm thử metadata, gửi `Accept` đúng media type mà ứng dụng hỗ trợ. Với HAL-FORMS, có thể kiểm tra response có template cho thao tác search:
+When testing metadata, send an `Accept` header matching the media type supported by your application. With HAL-FORMS, you can verify that the response contains a template for the search operation:
 
 ~~~java
 mockMvc.perform(get("/employees")
@@ -593,50 +593,50 @@ mockMvc.perform(get("/employees")
     .andExpect(jsonPath("$._links.search.href").exists());
 ~~~
 
-Nếu ứng dụng cấu hình HAL-FORMS để render affordance thành template, hãy kiểm tra tên template, method và target theo JSON thực tế. Query parameter có thể được biểu diễn khác nhau tùy media type và cách affordance được xây dựng; không nên hard-code một JSONPath cho query metadata khi chưa xác nhận hợp đồng output.
+If the application configures HAL-FORMS to render affordances as templates, verify the template name, method, and target against the actual JSON. Query parameters can be represented differently depending on the media type and how the affordance was built; do not hardcode a JSONPath for query metadata without confirming the output contract.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Relation search xuất hiện trên collection resource.
-2. Affordance dùng đúng HTTP method và target.
-3. Tên query parameter khớp tên endpoint thực sự nhận.
-4. Tham số optional và required được khai báo đúng.
-5. Giá trị filter hợp lệ tạo ra tập kết quả chính xác.
-6. Filter không hợp lệ nhận lỗi validation phù hợp.
-7. Filter nhiều giá trị được parse theo định dạng đã công bố.
-8. Sorting và pagination giữ lại các filter đang áp dụng.
-9. Người dùng không có quyền không thể mở rộng tập dữ liệu bằng query parameter.
-10. HAL và HAL-FORMS trả representation phù hợp với `Accept`.
+1. The `search` relation appears on the collection resource.
+2. The affordance uses the right HTTP method and target.
+3. Query parameter names match what the endpoint actually accepts.
+4. Optional and required parameters are declared accurately.
+5. Valid filter values produce the expected result set.
+6. Invalid filters receive proper validation errors.
+7. Multi-valued filters are parsed in the documented format.
+8. Sorting and pagination preserve active filters.
+9. Unauthorized users cannot expand the dataset via query parameters.
+10. HAL and HAL-FORMS return representations matching `Accept`.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Nhầm query filter với request body.** Filter GET thường nằm trong query string và được mô tả bằng `QueryParameter`; input payload của POST/PATCH được mô tả bằng input model.
+**Confusing query filters with request bodies.** GET filters typically live in the query string and are described with `QueryParameter`; POST/PATCH input payloads are described with an input model.
 
-**Chỉ tạo URI template mà không mô tả affordance.** URI template cho biết biến có thể mở rộng; affordance bổ sung method, target và metadata query.
+**Creating only a URI template without describing affordances.** URI templates indicate expandable variables; affordances add the method, target, and query metadata.
 
-**Đánh dấu tất cả filter là required.** Filter thường tùy chọn. Chỉ dùng `required` khi endpoint thực sự yêu cầu tham số.
+**Marking all filters as required.** Filters are usually optional. Use `required` only when the endpoint genuinely requires the parameter.
 
-**Dùng withParameters khi muốn bổ sung.** Method này thay thế danh sách hiện tại. Dùng `addParameters` để nối thêm tham số.
+**Using withParameters when you intend to append.** That method replaces the existing list. Use `addParameters` to append parameters.
 
-**Cho rằng QueryParameter tự thực thi filter.** Nó chỉ mô tả hợp đồng. Controller/service vẫn phải đọc và áp dụng tiêu chí lọc.
+**Assuming QueryParameter executes filters by itself.** It only describes the contract. Controllers and services must still read and apply filter criteria.
 
-**Coi QueryParameter là HAL-FORMS property.** Query parameter và body property là hai nhóm metadata khác nhau. Hình dạng serialize phụ thuộc media type.
+**Treating QueryParameter as a HAL-FORMS property.** Query parameters and body properties are separate metadata groups. Serialization format depends on the media type.
 
-**Không đồng bộ tên query parameter và URI template.** Client có thể tạo URI sai nếu metadata và biến template không khớp.
+**Letting QueryParameter names drift from URI templates.** Clients can build broken URIs if metadata and template variables do not match.
 
-**Để client tự ghép URL trang tiếp theo.** Theo link pagination từ server để giữ nguyên filter và sorting.
+**Letting clients assemble next-page URLs manually.** Follow server-provided pagination links to preserve filters and sorting.
 
-**Tin query parameter vì server đã công bố affordance.** Mọi giá trị vẫn phải được validate và authorize ở server.
+**Trusting query parameters just because the server advertised the affordance.** All values must still be validated and authorized on the server.
 
-**Không kiểm thử representation theo Accept.** HAL và HAL-FORMS có khả năng mô tả affordance khác nhau; kiểm thử đúng media type mà client sử dụng.
+**Not testing representations by Accept header.** HAL and HAL-FORMS have different affordance capabilities; test the exact media types your clients use.
 
-## Kết luận
+## Conclusion
 
-Mô tả filter trong affordance giúp server công bố các query parameter mà thao tác tìm kiếm hoặc lọc collection hỗ trợ. Spring HATEOAS dùng `QueryParameter` để biểu diễn tên, giá trị và tính bắt buộc của tham số; `Affordances` và `ConfigurableAffordance` cho phép gắn metadata đó vào link theo cách thủ công. Khi tạo affordance từ controller method, Spring HATEOAS có thể phân tích mapping và tham số phương thức để thu thập thông tin.
+Describing filters in affordances lets the server publish the query parameters supported by collection search or filter operations. Spring HATEOAS uses `QueryParameter` to represent a parameter's name, value, and required status; `Affordances` and `ConfigurableAffordance` allow attaching that metadata to links manually. When building affordances from controller methods, Spring HATEOAS can inspect mappings and method parameters to gather this information.
 
-Hãy tách query filter khỏi input payload, giữ tên tham số ổn định, dùng `addParameters` để bổ sung và `withParameters` để thay thế danh sách. Kết hợp filter với sorting/pagination bằng các link do server tạo, kiểm thử output theo media type, và luôn validate/authorize giá trị ở server. Affordance giúp client khám phá hợp đồng; endpoint vẫn là nơi thực thi quy tắc tìm kiếm.
+Keep query filters separate from input payloads, keep parameter names stable, use `addParameters` to append and `withParameters` to replace lists. Combine filters with sorting and pagination through server-generated links, test output per media type, and always validate and authorize values on the server. Affordances help clients discover the contract; the endpoint remains where search rules are enforced.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring HATEOAS Reference — Affordances and manual construction](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.affordances).
 - [Spring HATEOAS API — QueryParameter](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/QueryParameter.html).

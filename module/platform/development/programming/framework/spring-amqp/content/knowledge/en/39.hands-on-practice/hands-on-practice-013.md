@@ -1,48 +1,48 @@
-# Hoàn thiện kiểm thử tích hợp, tracing và bảng theo dõi vận hành
+# Completing integration testing, tracing, and operations dashboards
 
-## 1. Mục tiêu thực hành tổng hợp
+## 1. Objectives of the capstone hands-on lab
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_AMQP**, mục tiêu không còn là viết riêng một `RabbitTemplate` hay một `@RabbitListener`, mà là **chứng minh được hệ thống bất đồng bộ hoạt động và quan sát được nó khi lỗi**.
+In the **Hands-on Practice** chapter of the **SPRING_AMQP** module, the goal is no longer writing a standalone `RabbitTemplate` or `@RabbitListener`, but **proving that the asynchronous system works and observing it when failures occur**.
 
-Bài lab xây một luồng nhỏ:
+This lab builds a small flow:
 
-1. HTTP API nhận yêu cầu tạo đơn và publish `OrderCreated` qua `RabbitTemplate`.
-2. RabbitMQ định tuyến bằng **direct exchange → binding → durable queue**.
-3. Consumer `@RabbitListener` đọc JSON, validate, ghi một projection PostgreSQL theo **idempotency key**, rồi để container ACK.
-4. Payload không hợp lệ đi qua nhánh **reject không requeue → dead-letter exchange (DLX) → DLQ**.
-5. Producer bật **correlated publisher confirms** và **mandatory returns** để phân biệt broker nhận được publish với route không tới queue.
-6. Testcontainers khởi động **RabbitMQ + PostgreSQL thật** cho integration tests; JUnit 5 và Awaitility kiểm tra các kết quả bất đồng bộ.
-7. Micrometer Observation tạo dấu vết qua publisher/listener; Zipkin hiển thị trace; Prometheus thu metrics từ ứng dụng và broker; Grafana thể hiện bảng theo dõi và cảnh báo.
+1. An HTTP API receives an order creation request and publishes `OrderCreated` via `RabbitTemplate`.
+2. RabbitMQ routes using a **direct exchange → binding → durable queue**.
+3. The `@RabbitListener` consumer reads JSON, validates it, writes a PostgreSQL projection using an **idempotency key**, and then lets the container ACK.
+4. Invalid payloads go through **reject without requeue → dead-letter exchange (DLX) → DLQ**.
+5. The producer enables **correlated publisher confirms** and **mandatory returns** to distinguish broker publish receipt from unroutable messages.
+6. Testcontainers starts **real RabbitMQ + PostgreSQL** for integration tests; JUnit 5 and Awaitility verify asynchronous outcomes.
+7. Micrometer Observation creates traces across publisher/listener; Zipkin displays traces; Prometheus scrapes application and broker metrics; Grafana presents dashboards and alerts.
 
-**Kết quả cần bàn giao của bài thực hành:**
+**Expected deliverables from this lab:**
 
-- Bộ kiểm thử chứng minh **happy path, idempotency, invalid payload → DLQ, unroutable publish, behavior khi có lỗi tạm thời**.
-- Có thể tìm được một message qua HTTP → RabbitTemplate → RabbitMQ → @RabbitListener → PostgreSQL bằng **trace**, đồng thời phân biệt trace ID với event ID.
-- Dashboard trả lời được: queue có backlog không, có consumer không, throughput ra sao, processing failure/duplicate tăng không, DLQ có lớn lên không, latency/confirm ra sao.
-- Có **runbook** và **ngưỡng cảnh báo ví dụ** để hành động dựa trên bằng chứng, không dựa vào một biểu đồ đơn lẻ.
+- A test suite proving **happy path, idempotency, invalid payload → DLQ, unroutable publish, and behavior under transient errors**.
+- Ability to trace a single message across HTTP → RabbitTemplate → RabbitMQ → @RabbitListener → PostgreSQL via a **trace**, while distinguishing trace IDs from event IDs.
+- A dashboard answering: does the queue have a backlog, are consumers attached, what is the throughput, are processing failures/duplicates rising, is the DLQ growing, and what do latency/confirms look like.
+- A **runbook** and **example alert thresholds** so action is taken based on evidence rather than a single chart.
 
-**Giới hạn phạm vi:** triển khai theo **Spring Boot 3.5.x + Spring AMQP 3.2.x, Java 17+ và RabbitMQ AMQP 0.9.1**. Đây là lab hướng dẫn, **không phải kết quả chạy sẵn trong repository hiện tại**. Khi dùng Spring Boot 4.x/Spring AMQP 4.x hoặc RabbitMQ AMQP 1.0 (`RabbitAmqpTemplate`), cần đối chiếu tên property, dependencies và observability API theo phiên bản trước khi chuyển nguyên mẫu.
+**Scope limits:** implementation targets **Spring Boot 3.5.x + Spring AMQP 3.2.x, Java 17+, and RabbitMQ AMQP 0.9.1**. This is a guided lab, **not pre-built code running in the current repository**. When using Spring Boot 4.x/Spring AMQP 4.x or RabbitMQ AMQP 1.0 (`RabbitAmqpTemplate`), verify property names, dependencies, and observability APIs against your target version before migrating the blueprint.
 
-## 2. Tiêu chí hoàn thành phải kiểm tra được
+## 2. Verifiable completion criteria
 
-| Mã | Tiêu chí | Bằng chứng bắt buộc |
+| ID | Criterion | Required evidence |
 | --- | --- | --- |
-| AC-01 | Exchange/queue/binding/DLX hoạt động | Publish JSON → message vào đúng queue; invalid JSON → DLQ |
-| AC-02 | Producer biết publish ACK, NACK, return | `CorrelationData.getFuture()` + `getReturned()` và test routing key sai |
-| AC-03 | Consumer lưu dữ liệu bền vững | Query PostgreSQL từ transaction khác cho đúng `orderId` |
-| AC-04 | Xử lý lặp an toàn | Gửi hai lần một event hoặc hai event cùng business key; projection không tăng đôi |
-| AC-05 | Timeout không được che giấu | Test dùng polling có giới hạn; lỗi chờ có diagnostic |
-| AC-06 | Trace qua AMQP | Một trace được export có spans publisher và listener liên kết phù hợp |
-| AC-07 | Metrics ứng dụng tồn tại | `/actuator/prometheus` có metric custom và Spring Rabbit Observation |
-| AC-08 | Metrics broker tồn tại | RabbitMQ `/metrics/detailed` có ready, unacked, consumers, delivery/ack |
-| AC-09 | Dashboard có panel hành động được | Backlog, throughput, redelivery, duplicate, DLQ, consumer count, latency |
-| AC-10 | Có cảnh báo và runbook | Ví dụ alert backlog + consumer=0, DLQ tăng, publisher NACK/return |
-| AC-11 | Test có tính lặp lại trên CI | Containers cô lập, không `Thread.sleep` để chờ business assertion |
-| AC-12 | Không nhầm kết quả nghiệp vụ với trạng thái broker | ACK/confirm, DB commit và business success được đo riêng |
+| AC-01 | Exchange/queue/binding/DLX work | Publish JSON → message enters main queue; invalid JSON → DLQ |
+| AC-02 | Producer knows publish ACK, NACK, return | `CorrelationData.getFuture()` + `getReturned()` and wrong routing key test |
+| AC-03 | Consumer persists data durably | Query PostgreSQL from a separate transaction for the exact `orderId` |
+| AC-04 | Duplicate handling is safe | Send the same event twice or two events with the same business key; projection does not double |
+| AC-05 | Timeouts are not masked | Tests use bounded polling; wait failures print diagnostics |
+| AC-06 | Tracing across AMQP | An exported trace contains linked publisher and listener spans |
+| AC-07 | Application metrics exist | `/actuator/prometheus` exposes custom metrics and Spring Rabbit Observation |
+| AC-08 | Broker metrics exist | RabbitMQ `/metrics/detailed` exposes ready, unacked, consumers, delivery/ack |
+| AC-09 | Dashboard has actionable panels | Backlog, throughput, redelivery, duplicates, DLQ, consumer count, latency |
+| AC-10 | Alerts and runbook exist | Example alerts for backlog + consumer=0, growing DLQ, publisher NACK/return |
+| AC-11 | Tests are repeatable in CI | Isolated containers, no `Thread.sleep` for business assertions |
+| AC-12 | Business outcome is not confused with broker state | ACK/confirm, DB commit, and business success are measured separately |
 
-**Không xem “test green” là đủ** nếu test chỉ xác nhận method được gọi. Điều cần khẳng định là các trạng thái **đã commit** trong DB và đã xảy ra trong RabbitMQ.
+**Do not treat "tests green" as sufficient** if a test only verifies that a method was called. What must be proven is that state was **committed** in the DB and actually occurred in RabbitMQ.
 
-## 3. Kiến trúc và ranh giới quan sát
+## 3. Architecture and observability boundaries
 
 ```mermaid
 flowchart LR
@@ -65,28 +65,28 @@ flowchart LR
     P --> G["Grafana dashboard / alert rules"]
 ```
 
-### 3.1. Bốn loại tín hiệu không nên đánh đồng
+### 3.1. Four signal types that must not be equated
 
-| Tín hiệu | Nó trả lời | Nó **không** chứng minh |
+| Signal | What it answers | What it does **not** prove |
 | --- | --- | --- |
-| **Publisher confirm** | Broker có ACK/NACK publish hay không? | Consumer đã ghi DB |
-| **Consumer ACK** | Delivery đã được xử lý theo acknowledgment policy? | Mọi side effect ngoài DB đã hoàn tất |
-| **Trace** | Thời gian và quan hệ các spans qua service | Tất cả message đều được sampling hoặc chưa có message mất |
-| **Metric/dashboard** | Xu hướng backlog, lỗi, latency, throughput | Nguyên nhân gốc nếu không đối chiếu log/trace/DB |
+| **Publisher confirm** | Did the broker ACK/NACK the publish? | Consumer wrote to the DB |
+| **Consumer ACK** | Was the delivery handled per acknowledgment policy? | All external side effects outside the DB succeeded |
+| **Trace** | Timing and span relationships across services | All messages were sampled or zero messages were lost |
+| **Metric/dashboard** | Trends in backlog, errors, latency, throughput | Root cause without correlating logs/traces/DB |
 
-Với RabbitMQ, việc **confirm bị mất** có thể khiến producer gửi lại dù message đã vào broker; việc **consumer ACK bị mất** có thể khiến RabbitMQ redeliver dù DB đã commit. Vì vậy, DB **unique constraint** và idempotency là yêu cầu đầu tiên, trước cả dashboard.
+With RabbitMQ, a **lost confirm** can cause the producer to resend even though the message already reached the broker; a **lost consumer ACK** can cause RabbitMQ to redeliver even though the DB already committed. Therefore, a DB **unique constraint** and idempotency are the first requirement, even before dashboards.
 
-## 4. Chuẩn bị môi trường và cấu trúc project
+## 4. Environment preparation and project structure
 
-### 4.1. Điều kiện cần
+### 4.1. Prerequisites
 
-- JDK 17 hoặc cao hơn; Gradle wrapper tương thích bản Spring Boot đã chọn.
-- Docker Engine và Docker Compose; Testcontainers cần kết nối được Docker daemon.
-- RabbitMQ AMQP 0.9.1; PostgreSQL để kiểm chứng transaction/unique constraint.
-- Một backend traces (lab dùng **Zipkin**) và Prometheus/Grafana.
-- Spring Boot **3.5.x** để các property `spring.rabbitmq.*` và API Jackson 2 trong ví dụ nhất quán.
+- JDK 17 or higher; Gradle wrapper compatible with the chosen Spring Boot version.
+- Docker Engine and Docker Compose; Testcontainers requires access to the Docker daemon.
+- RabbitMQ AMQP 0.9.1; PostgreSQL to verify transactions/unique constraints.
+- A trace backend (the lab uses **Zipkin**) and Prometheus/Grafana.
+- Spring Boot **3.5.x** so the `spring.rabbitmq.*` properties and Jackson 2 APIs in the examples remain consistent.
 
-### 4.2. Layout mẫu của bài
+### 4.2. Sample project layout
 
 ```text
 spring-amqp-observability-lab/
@@ -114,11 +114,11 @@ spring-amqp-observability-lab/
             └── LabFlowIT.java
 ```
 
-Các path trong layout là **tên file minh họa để người học tạo trong project lab**, không phải yêu cầu bài học này tự tạo nhiều file trong repository nội dung.
+The paths in this layout are **illustrative file names for learners to create in their lab project**, not a requirement for this lesson to generate separate files inside the content repository.
 
 ### 4.3. Gradle dependencies
 
-Sử dụng Spring Boot BOM để tránh trộn Spring AMQP, Jackson và Micrometer không tương thích:
+Use the Spring Boot BOM to avoid mixing incompatible Spring AMQP, Jackson, and Micrometer versions:
 
 ```groovy
 plugins {
@@ -165,13 +165,13 @@ tasks.named('test') {
 }
 ```
 
-**Version note:** trên Spring Boot 3.5, các module `org.testcontainers:junit-jupiter`/`rabbitmq`/`postgresql` tương ứng với **Testcontainers 1.x** do BOM quản lý. Với **Testcontainers 2.x**, artifact tên `testcontainers-rabbitmq`, `testcontainers-postgresql`, `testcontainers-junit-jupiter` và Java packages `org.testcontainers.rabbitmq`, `org.testcontainers.postgresql`; cần chuyển **toàn bộ** module nhất quán, không ghép nửa phiên bản 1.x với 2.x.
+**Version note:** on Spring Boot 3.5, the modules `org.testcontainers:junit-jupiter`/`rabbitmq`/`postgresql` correspond to **Testcontainers 1.x** managed by the BOM. With **Testcontainers 2.x**, artifact names become `testcontainers-rabbitmq`, `testcontainers-postgresql`, `testcontainers-junit-jupiter` and Java packages become `org.testcontainers.rabbitmq`, `org.testcontainers.postgresql`; upgrade **all** modules consistently rather than mixing 1.x and 2.x.
 
-Nếu dùng **Spring Boot 4.x**, công cụ tracing starter và property OTLP/Zipkin có thay đổi; đừng copy dependencies/config tracing của Boot 3.5 mà không đọc tài liệu version 4.
+If using **Spring Boot 4.x**, tracing starters and OTLP/Zipkin properties change; do not copy Boot 3.5 tracing dependencies/configs without consulting the version 4 documentation.
 
-## 5. Docker Compose cho broker, DB, traces và metrics
+## 5. Docker Compose for broker, DB, traces, and metrics
 
-### 5.1. Stack local
+### 5.1. Local stack
 
 ```yaml
 # compose.yaml
@@ -229,29 +229,29 @@ services:
       - prometheus
 ```
 
-Tệp `ops/enabled_plugins` chứa **đúng một dòng Erlang term** (dấu chấm cuối là bắt buộc):
+The `ops/enabled_plugins` file contains **exactly one Erlang term line** (the trailing period is mandatory):
 
 ```text
 [rabbitmq_management,rabbitmq_prometheus].
 ```
 
-Lưu ý:
+Notes:
 
-- Đây là **môi trường học tập trên máy local**, dùng credentials mẫu; không đưa password mẫu và những port quản trị này ra Internet.
-- Với Docker Desktop, `host.docker.internal` thường có sẵn. Trên Linux, `extra_hosts: ["host.docker.internal:host-gateway"]` yêu cầu Docker Engine hỗ trợ `host-gateway`; nếu không, cho app chạy trong Compose network hoặc dùng địa chỉ host phù hợp.
-- Đừng cố khởi tạo RabbitMQ broker **cùng một port 5672 trên host** nếu đã có broker khác.
-- Khi cần chạy test integration, **Testcontainers tạo một broker/DB riêng với port động**; không trỏ test vào database Compose dùng cho phát triển.
-- Pin phiên bản image là ví dụ học tập; production phải cập nhật image/security patches theo policy, mount persistent volumes, network restrictions và storage/retention phù hợp.
-- Zipkin trong stack demo chưa có cấu hình persistent storage: không coi traces lưu lâu dài sau restart.
+- This is a **local learning environment** using sample credentials; never expose sample passwords or these admin ports to the internet.
+- On Docker Desktop, `host.docker.internal` is usually available out of the box. On Linux, `extra_hosts: ["host.docker.internal:host-gateway"]` requires Docker Engine support for `host-gateway`; otherwise run the app inside the Compose network or use an appropriate host address.
+- Do not try to start another RabbitMQ broker **on the same host port 5672** if one is already running.
+- When running integration tests, **Testcontainers creates a separate broker/DB with dynamic ports**; do not point tests at your development Compose database.
+- Image version pins are for learning examples; production must apply image/security patches per policy, mount persistent volumes, and enforce network restrictions and appropriate storage/retention.
+- Zipkin in this demo stack has no persistent storage configured: do not assume traces survive restarts.
 
-### 5.2. Khởi động hạ tầng
+### 5.2. Starting the infrastructure
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl http://localhost:15692/metrics
@@ -259,13 +259,13 @@ curl "http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family
 curl http://localhost:9090/-/ready
 ```
 
-Sau khi app chạy, còn kiểm tra `/actuator/health` và `/actuator/prometheus` ở port 8080.
+Once the app starts, also check `/actuator/health` and `/actuator/prometheus` on port 8080.
 
 RabbitMQ Management: `http://localhost:15672`, user `lab`/`labpass`. Zipkin: `http://localhost:9411`. Prometheus: `http://localhost:9090`. Grafana: `http://localhost:3000`.
 
-**Điểm rất dễ sai:** endpoint `/metrics/detailed` của RabbitMQ **mặc định không xuất bất kỳ family nào** khi không cung cấp query params `family`. Nếu chỉ scrape `/metrics` rồi hỏi “tại sao không có metric per queue?”, hãy kiểm tra chế độ aggregation/per-object/detailed.
+**Common pitfall:** RabbitMQ's `/metrics/detailed` endpoint **exports no families by default** when no `family` query parameters are supplied. If you only scrape `/metrics` and wonder "why are there no per-queue metrics?", check aggregation/per-object/detailed mode settings.
 
-## 6. Cấu hình Spring Boot: ACK, confirm, tracing, metrics
+## 6. Spring Boot configuration: ACK, confirm, tracing, metrics
 
 ### 6.1. application.yml
 
@@ -301,7 +301,7 @@ spring:
         acknowledge-mode: auto
         observation-enabled: true
 
-        # Chính sách demo: thử ngắn rồi DLQ nếu không xử lý được.
+        # Demo policy: short retries then DLQ if still unprocessable.
         retry:
           enabled: true
           max-attempts: 3
@@ -317,7 +317,7 @@ management:
         include: health,info,metrics,prometheus
   tracing:
     sampling:
-      probability: 1.0   # Lab only; production đặt tỷ lệ thấp hơn.
+      probability: 1.0   # Lab only; use a lower rate in production.
   zipkin:
     tracing:
       endpoint: http://localhost:9411/api/v2/spans
@@ -327,27 +327,27 @@ logging:
     level: "%5p [traceId=%X{traceId:-},spanId=%X{spanId:-}]"
 ```
 
-**Lưu ý về cấu hình này:**
+**Notes on this configuration:**
 
-1. `template.observation-enabled=true` bật Micrometer Observation cho publisher được **Boot auto-configure**; `listener.simple.observation-enabled=true` bật cho listener factory mặc định. Nếu tự khai báo `RabbitTemplate`/`SimpleRabbitListenerContainerFactory`, phải kiểm tra và đặt `setObservationEnabled(true)` trực tiếp hoặc dùng Boot configurer phù hợp.
-2. Khi bật `observationEnabled`, Spring AMQP **không dùng bộ Micrometer timer cũ cùng cách như khi Observation bị tắt**. Hãy tạo dashboard theo metric quan sát thực tế (`spring.rabbit.listener`/`spring.rabbit.template`) và xác nhận tên đã export, thay vì copy query của timer `spring.rabbitmq.listener` trong bài cũ.
-3. `AcknowledgeMode.AUTO` nghĩa là **container ACK sau khi listener đồng bộ trả về thành công**; không phải RabbitMQ auto-ack.
-4. `default-requeue-rejected=false` và retry hữu hạn có ý nghĩa **trong lab**: lỗi kéo dài cuối cùng có thể bị reject/dead-letter. Production cần policy phân loại **transient DB outage** và **poison message** rõ hơn, có delayed retry, backoff và quy trình replay DLQ.
-5. `spring.sql.init.mode=always` cho phép demo tạo bảng qua `schema.sql`. Với production dùng Flyway/Liquibase và migration idempotent; **không** tự chạy schema.sql thay đổi dữ liệu khi deploy.
-6. Sampling `1.0` chỉ để kiểm tra liên kết traces; production thường bắt đầu với sampling nhỏ hơn và cơ chế quan sát error/slow traces phù hợp.
+1. `template.observation-enabled=true` enables Micrometer Observation on the **Boot-auto-configured** publisher; `listener.simple.observation-enabled=true` enables it on the default listener factory. If you declare custom `RabbitTemplate`/`SimpleRabbitListenerContainerFactory` beans manually, verify and call `setObservationEnabled(true)` directly or apply the appropriate Boot configurers.
+2. When `observationEnabled` is enabled, Spring AMQP **does not use legacy Micrometer timers the same way as when Observation is disabled**. Build dashboards against actual Observation metrics (`spring.rabbit.listener`/`spring.rabbit.template`) and verify exported names rather than copying `spring.rabbitmq.listener` timer queries from older articles.
+3. `AcknowledgeMode.AUTO` means **the container sends ACK after the synchronous listener returns normally**; it is not RabbitMQ broker auto-ack.
+4. `default-requeue-rejected=false` with bounded retries makes sense **in the lab**: persistent errors eventually get rejected/dead-lettered. Production needs a clearer policy separating **transient DB outages** from **poison messages**, with delayed retries, backoff, and a DLQ replay procedure.
+5. `spring.sql.init.mode=always` lets the demo create tables via `schema.sql`. In production, use Flyway/Liquibase with idempotent migrations; **never** run ad-hoc `schema.sql` scripts that mutate data on deploy.
+6. Sampling `1.0` is only for verifying trace linkage; production typically uses a lower sampling rate paired with appropriate error/slow-trace capture.
 
-### 6.2. Với Spring AMQP 3.x, API bật observation trực tiếp
+### 6.2. Direct Observation API in Spring AMQP 3.x
 
-Khi không dùng Boot auto-configured factory, các method có thể sử dụng:
+When not using Boot-auto-configured factories, these methods can be called directly:
 
 ```java
 template.setObservationEnabled(true);
 listenerFactory.setObservationEnabled(true);
 ```
 
-Ở lớp container concrete cũng có `setObservationEnabled(true)`. Nếu tự bật cả quan sát thông qua **Java agent OpenTelemetry và Micrometer Observation** mà không phối hợp, có thể bị **duplicate spans**; chọn rõ một cơ chế instrumentation làm nguồn chính.
+Concrete container classes also expose `setObservationEnabled(true)`. If both an **OpenTelemetry Java agent and Micrometer Observation** are enabled without coordination, you may get **duplicate spans**; pick one instrumentation mechanism as the primary source.
 
-## 7. Tạo topology: exchange, queue, DLX và DLQ
+## 7. Creating the topology: exchange, queue, DLX, and DLQ
 
 ```java
 package com.example.lab;
@@ -405,9 +405,9 @@ public class LabTopology {
 }
 ```
 
-**Làm rõ ranh giới:** durable queue không tự là quorum queue; publisher message persistent không tự có publisher confirm; consumer ACK không tự là DB commit xuyên broker. Để test một luồng nhỏ, ta dùng một node RabbitMQ. Khi chạy cluster production, cần chọn classic/quorum, replication và dead-letter strategy có chủ đích.
+**Clarifying boundaries:** a durable queue is not automatically a quorum queue; persistent published messages do not automatically enable publisher confirms; a consumer ACK is not an atomic cross-broker DB commit. For testing a small flow, we use a single RabbitMQ node. In a production cluster, explicitly choose classic/quorum, replication, and dead-letter strategies.
 
-### 7.1. Cơ chế DLX/DLQ trong bài
+### 7.1. DLX/DLQ mechanism in this lab
 
 ```text
 lab.orders.x --orders.created--> lab.orders.q
@@ -423,9 +423,9 @@ lab.orders.x --orders.created--> lab.orders.q
                                 lab.orders.dlq
 ```
 
-Nếu không cấu hình `deadLetterExchange`, `deadLetterRoutingKey` và binding của DLQ, một message reject không requeue có thể bị drop. Bài test phải kiểm tra **có message thực sự tới DLQ**, không chỉ assert listener ném exception.
+Without configuring `deadLetterExchange`, `deadLetterRoutingKey`, and the DLQ binding, a message rejected without requeue may simply be dropped. Tests must verify that **the message actually arrived in the DLQ**, not merely assert that the listener threw an exception.
 
-## 8. Schema PostgreSQL: chỉ một business effect
+## 8. PostgreSQL schema: exactly one business effect
 
 ```sql
 -- src/main/resources/schema.sql
@@ -447,15 +447,15 @@ CREATE INDEX IF NOT EXISTS ix_lab_projection_recorded_at
     ON lab_order_projection (recorded_at);
 ```
 
-**Tại sao cần cả hai khóa?**
+**Why are both keys needed?**
 
-- `lab_consumer_inbox` chặn cùng `eventId` được áp dụng hai lần khi redelivery.
-- `lab_order_projection.order_id` chặn **hai event khác ID nhưng cùng đơn hàng** làm tăng hiệu ứng nghiệp vụ.
-- Inbox marker và projection phải được **commit trong cùng một DB transaction**; nếu projection thất bại thì inbox cũng rollback.
+- `lab_consumer_inbox` prevents the same `eventId` from being applied twice on redelivery.
+- `lab_order_projection.order_id` prevents **two events with different IDs but the same order** from multiplying the business effect.
+- The inbox marker and projection must be **committed in the same DB transaction**; if the projection write fails, the inbox insert rolls back too.
 
-Projection trong bài là dữ liệu phục vụ dashboard/đọc; hệ thống thật có thể ghi ledger, reservation hoặc payment. Giữ unique constraint trong database thay vì tin một `ConcurrentHashMap` trong JVM: khi nhiều replica cùng consume, RAM của từng Pod không được chia sẻ.
+The projection in this lab serves dashboards/reads; real systems may write a ledger, reservation, or payment. Keep the unique constraint in the database instead of trusting an in-JVM `ConcurrentHashMap`: when multiple replicas consume concurrently, JVM heap memory is not shared across Pods.
 
-## 9. DTO và Spring Boot main class
+## 9. DTO and Spring Boot main class
 
 ```java
 package com.example.lab;
@@ -483,7 +483,7 @@ public class LabApplication {
 }
 ```
 
-**Hợp đồng JSON**:
+**JSON contract**:
 
 ```json
 {
@@ -493,11 +493,11 @@ public class LabApplication {
 }
 ```
 
-Không truyền một Java class name từ inbound header để quyết định DTO. Bài sẽ **parse bytes thành class cụ thể** và validate input.
+Do not pass a Java class name in an inbound header to select the DTO. This lab **parses bytes into a fixed class** and validates the input.
 
-## 10. Publisher: correlated confirms, mandatory returns và métrics
+## 10. Publisher: correlated confirms, mandatory returns, and metrics
 
-### 10.1. Gửi JSON qua RabbitTemplate
+### 10.1. Sending JSON via RabbitTemplate
 
 ```java
 package com.example.lab;
@@ -540,7 +540,7 @@ public class LabOrderPublisher {
                     "Cannot serialize LabOrderCreated", ex);
         }
 
-        // Publish attempt ID khác messageId nghiệp vụ.
+        // Publish attempt ID differs from the business messageId.
         var correlation = new CorrelationData(
                 UUID.randomUUID().toString());
 
@@ -600,19 +600,19 @@ public class LabOrderPublisher {
 }
 ```
 
-**Mô hình ở ví dụ:** hàm publish chờ confirm ngay trong HTTP request để dễ nhìn thấy kết quả. Production có tải lớn nên dùng async pipeline/outbox relay thay vì giữ nhiều HTTP threads chờ broker.
+**Pattern in this example:** the publish method waits for the confirm directly inside the HTTP request so results are easy to observe. High-throughput production systems should use an async pipeline/outbox relay instead of tying up HTTP threads waiting on the broker.
 
-**Quan trọng:**
+**Important:**
 
-- `convertAndSend(...)` return **không** chứng minh broker đã confirm; tương quan nằm ở `CorrelationData.getFuture()`.
-- Confirm **ACK** có thể đi cùng **returned message** nếu exchange nhận publish nhưng không định tuyến được. Chỉ khi ACK **và** `getReturned()==null` mới coi publish được broker nhận và không bị báo unroutable, **không** khẳng định consumer đã ghi DB.
-- Nếu future timeout hoặc connection mất, outcome có thể **mơ hồ**: broker đã nhận nhưng confirm bị mất. Bài lab ném exception; nghiệp vụ quan trọng cần **transactional outbox + stable eventId** để retry an toàn.
-- `MessageProperties.messageId` là một cách lưu event ID logic. `CorrelationData.id` trong ví dụ là ID của **publish attempt**, có thể khác nhau ở mỗi lần retry.
-- Metrics `lab.orders.publisher.confirm` và `lab.orders.publisher.confirm.wait` là **custom metrics**, không phải tên Spring AMQP mặc định.
+- Returning from `convertAndSend(...)` does **not** prove the broker confirmed; correlation lives in `CorrelationData.getFuture()`.
+- A confirm **ACK** can still accompany a **returned message** if the exchange accepted the publish but could not route it. Only when ACK is true **and** `getReturned() == null` is the publish considered received by the broker and not reported unroutable — and it still does **not** prove the consumer wrote to the DB.
+- If the future times out or the connection drops, the outcome is **ambiguous**: the broker may have received the message while the confirm was lost. This lab throws an exception; critical business flows need a **transactional outbox + stable eventId** for safe retries.
+- `MessageProperties.messageId` is one way to carry the logical event ID. `CorrelationData.id` in this example is the **publish attempt** ID, which may change on each retry.
+- Metrics `lab.orders.publisher.confirm` and `lab.orders.publisher.confirm.wait` are **custom metrics**, not default Spring AMQP names.
 
-## 11. Consumer: JSON validation, transaction và idempotency
+## 11. Consumer: JSON validation, transactions, and idempotency
 
-### 11.1. Service ghi dữ liệu bền vững
+### 11.1. Service that persists data durably
 
 ```java
 package com.example.lab;
@@ -659,8 +659,8 @@ public class LabOrderProcessor {
                 """, Long.class, event.orderId());
 
             if (amount == null || amount != event.totalCents()) {
-                // Payload khác dù trùng business key.
-                // Exception -> rollback cả inbox marker mới.
+                // Different payload despite duplicate business key.
+                // Exception -> rolls back the newly inserted inbox marker as well.
                 throw new IllegalStateException(
                         "Conflicting duplicate order");
             }
@@ -672,9 +672,9 @@ public class LabOrderProcessor {
 }
 ```
 
-**Chú ý khi thiết kế thật:** nếu `orderId` có thể cập nhật tổng tiền nhiều lần hợp lệ, không được khóa duy nhất theo `orderId` như trên; phải dùng `orderId + version`, operation ID hoặc state transition hợp đồng. Schema lab giả định **mỗi order có một create effect**.
+**Real-world design note:** if an `orderId` can legitimately update its total amount multiple times, do not enforce uniqueness solely on `orderId` as above; use `orderId + version`, an operation ID, or state-transition contracts. The lab schema assumes **one create effect per order**.
 
-### 11.2. Listener chỉ ACK sau khi service transaction hoàn tất
+### 11.2. Listener ACKs only after the service transaction commits
 
 ```java
 package com.example.lab;
@@ -741,7 +741,7 @@ public class LabOrderListener {
             reject("business_contract", "Invalid order contract");
         }
 
-        // Đo span nghiệp vụ lồng trong listener observation.
+        // Record business span nested inside the listener observation.
         var result = Observation.createNotStarted(
                 "lab.order.project", observations)
                 .lowCardinalityKeyValue("operation", "project-order")
@@ -754,7 +754,7 @@ public class LabOrderListener {
 
         log.info("Order event handled eventId={} orderId={} outcome={}",
                 event.eventId(), event.orderId(), outcome);
-        // AUTO ack: container ACK khi method return bình thường.
+        // AUTO ack: container ACKs when the method returns normally.
     }
 
     private void reject(String reason, String message) {
@@ -765,18 +765,18 @@ public class LabOrderListener {
 }
 ```
 
-**Điểm kiểm tra:**
+**Verification points:**
 
-- Vì listener nhận `Message`, code **không** dùng `__TypeId__` do publisher gắn để chọn class Java. `ObjectMapper` parse bytes vào `LabOrderCreated.class`.
-- `LabOrderProcessor.applyOnce` nằm trên Spring bean **khác** nên `@Transactional` proxy thực thi, commit trước khi listener trả về. Khi DB commit rồi ACK bị mất, delivery có thể lặp, nhưng unique key ngăn ghi trùng.
-- Với `AcknowledgeMode.AUTO`, không gọi `Channel.basicAck(...)` trong method.
-- `Observation.createNotStarted(...).observe(...)` thêm span/timer cho xử lý nghiệp vụ. Span này **không thay** listener observation: nó cho biết thời gian xử lý business code, trong khi thời gian queue wait/consumer scheduling có thể nằm ở vị trí khác.
-- Counter `lab.orders.consumed{outcome=...}` chỉ tăng sau khi DB service **return thành công**. Do một số lỗi có thể xảy ra sau DB commit, vẫn cần DB query là nguồn sự thật thay vì coi metric count là transaction log.
-- Ví dụ validate contract và content type; production cần giới hạn body size/parser depth và bảo vệ endpoint publish.
+- Because the listener takes `Message`, the code does **not** use a publisher-supplied `__TypeId__` header to select a Java class. `ObjectMapper` parses bytes strictly into `LabOrderCreated.class`.
+- `LabOrderProcessor.applyOnce` lives on a **separate** Spring bean so the `@Transactional` proxy runs and commits before the listener returns. If the DB commits and the ACK is lost, the delivery can repeat, while the unique keys block duplicate writes.
+- With `AcknowledgeMode.AUTO`, do not call `Channel.basicAck(...)` inside the listener method.
+- `Observation.createNotStarted(...).observe(...)` adds a span/timer for business processing. It **does not replace** the listener observation: it measures business logic time, while queue wait time and consumer scheduling may sit outside it.
+- Counter `lab.orders.consumed{outcome=...}` increments only after the DB service **returns successfully**. Because failures can still occur after DB commit, treat DB queries as the source of truth rather than treating a metric counter as a transaction log.
+- This example validates the contract and content type; production services should also bound body size/parser depth and protect publish endpoints.
 
-**Metric labels:** giữ `outcome` và `reason` trong tập nhỏ cố định; không đưa `orderId`, `eventId`, `messageId` hoặc trace ID vào Prometheus labels. Chúng có cardinality cao; dùng logs/traces có retention và quyền truy cập phù hợp.
+**Metric labels:** keep `outcome` and `reason` within a small fixed set; never put `orderId`, `eventId`, `messageId`, or trace IDs into Prometheus labels. Those are high-cardinality; put them in logs/traces with appropriate retention and access control.
 
-## 12. HTTP endpoint tạo traffic và kiểm tra trạng thái
+## 12. HTTP endpoint to generate traffic and inspect status
 
 ```java
 package com.example.lab;
@@ -839,17 +839,17 @@ class LabOrdersController {
 }
 ```
 
-`POST` trả **202 Accepted**, không trả `201 Created`/`COMPLETED` chỉ vì broker đã ACK publish. Sau đó gọi `GET` để kiểm tra DB projection đã được consumer ghi.
+`POST` returns **202 Accepted**, not `201 Created`/`COMPLETED`, solely because the broker ACKed the publish. Then call `GET` to verify the DB projection was written by the consumer.
 
-**Lưu ý demo:** path `orderId` chưa được URL-encode và endpoint không xác thực; đây không phải API công khai sẵn sàng production. HTTP client có thể retry với cùng orderId nhưng API đang tạo eventId mới; consumer dựa trên **business key** nên không tạo projection trùng, nhưng API thật phải có **idempotency key** và kiểm tra conflicting duplicates trước khi publish.
+**Demo caveats:** the `orderId` path is not URL-encoded and the endpoint is unauthenticated; this is not a production-ready public API. An HTTP client retrying the same `orderId` triggers a new `eventId` here; the consumer enforces uniqueness via **business key**, preventing duplicate projections, but a real API needs an **idempotency key** and conflicting-duplicate checks before publishing.
 
-### 12.1. Chạy application và tạo event
+### 12.1. Running the application and creating events
 
 ```bash
 ./gradlew bootRun
 ```
 
-Từ terminal khác:
+From another terminal:
 
 ```bash
 curl -i -X POST http://localhost:8080/lab/orders \
@@ -861,32 +861,32 @@ curl http://localhost:8080/actuator/health
 curl http://localhost:8080/actuator/prometheus
 ```
 
-Nếu chạy trên PowerShell, `curl` có thể là alias của `Invoke-WebRequest` ở một số môi trường; dùng `curl.exe` nếu muốn cú pháp curl truyền thống.
+On PowerShell, `curl` may be aliased to `Invoke-WebRequest` in some environments; use `curl.exe` for standard curl syntax.
 
-**Kỳ vọng:** HTTP 202, sau một thời gian ngắn GET trả `RECORDED`. RabbitMQ queue `lab.orders.q` trở về ready=0/unacked=0 sau ACK; có metric `lab_orders_consumed_total{outcome="applied"}` tăng. Tên Prometheus cụ thể vẫn cần xem payload `/actuator/prometheus` của bản Micrometer đang chạy.
+**Expected:** HTTP 202, and shortly afterward GET returns `RECORDED`. RabbitMQ queue `lab.orders.q` returns to ready=0/unacked=0 after ACK; metric `lab_orders_consumed_total{outcome="applied"}` increments. Always verify exact Prometheus metric names in `/actuator/prometheus` for your active Micrometer version.
 
-## 13. Các lớp kiểm thử và mục đích riêng
+## 13. Test layers and their specific purposes
 
-| Lớp | Công cụ | Được chứng minh | Không nên kết luận |
+| Layer | Tools | What it proves | What not to conclude |
 | --- | --- | --- | --- |
-| Unit | JUnit 5/Mockito | Rules validation, idempotency key, branching | Có delivery/requeue/confirm của broker |
-| Listener harness | `spring-rabbit-test`, `@RabbitListenerTest`, `TestRabbitTemplate` | Invocation/arguments/reply của listener | Broker routing, queue durability, network/ACK |
-| Database integration | PostgreSQL Testcontainers | Commit/rollback/unique constraint | Publish confirm, DLQ |
-| Messaging integration | RabbitMQ Testcontainers | Exchange/binding, container, ACK/DLQ, returns | Business DB commit nếu DB mocked |
-| Full integration | RabbitMQ + PostgreSQL Testcontainers | Đầu-cuối broker → DB và idempotency | Một test happy path đủ bao trùm mọi crash window |
-| Chaos/smoke | Restart Pod/broker, network cut, traces exporter | Recovery/timeouts/observability | Không còn mọi failure trong production |
+| Unit | JUnit 5/Mockito | Validation rules, idempotency key, branching | Broker delivery/requeue/confirm behavior |
+| Listener harness | `spring-rabbit-test`, `@RabbitListenerTest`, `TestRabbitTemplate` | Listener invocation/arguments/reply | Broker routing, queue durability, network/ACK |
+| Database integration | PostgreSQL Testcontainers | Commit/rollback/unique constraint | Publish confirms, DLQ |
+| Messaging integration | RabbitMQ Testcontainers | Exchange/binding, container, ACK/DLQ, returns | Business DB commit if DB is mocked |
+| Full integration | RabbitMQ + PostgreSQL Testcontainers | End-to-end broker → DB and idempotency | That one happy-path test covers all crash windows |
+| Chaos/smoke | Pod/broker restarts, network cut, trace exporter | Recovery/timeouts/observability | That production has zero failure modes left |
 
-Theo Spring AMQP reference, `TestRabbitTemplate` có thể gọi listener trực tiếp **không cần broker**. Vì vậy, không dùng một test kiểu đó làm bằng chứng messages durable hoặc RabbitMQ sẽ redeliver sau khi channel mất.
+Per the Spring AMQP reference, `TestRabbitTemplate` can invoke listeners directly **without a broker**. Therefore, never use such a test as proof that messages are durable or that RabbitMQ will redeliver after channel loss.
 
-### 13.1. Đừng đặt @Transactional trên toàn test end-to-end
+### 13.1. Do not put @Transactional on the entire end-to-end test
 
-`@Transactional` trên test method mặc định rollback cuối test; consumer chạy ở thread khác sẽ không nhất thiết thấy dữ liệu chưa commit. Khi muốn chứng minh trạng thái bền vững, để **service tự mở transaction và commit**, rồi query lại trong test ngoài transaction đó.
+`@Transactional` on a test method rolls back at test completion by default; consumers running on another thread will generally not see uncommitted data. To prove durable state, let the **service open and commit its own transaction**, then query in the test outside that transaction.
 
-## 14. Integration test thật với Testcontainers
+## 14. Real integration tests with Testcontainers
 
-### 14.1. Bản kiểm thử nền
+### 14.1. Baseline test suite
 
-Dưới đây là skeleton **Testcontainers 1.x** được Spring Boot 3.5 BOM quản lý:
+Below is a **Testcontainers 1.x** skeleton managed by the Spring Boot 3.5 BOM:
 
 ```java
 package com.example.lab;
@@ -993,23 +993,23 @@ class LabFlowIT {
                 .untilAsserted(() ->
                     assertEquals(1, countFor(orderId)));
 
-        // Test nâng cao: chờ cả hai deliveries đã được ACK,
-        // hoặc kiểm tra counter "duplicate" tăng rồi assert lại DB.
+        // Extended test: wait for both deliveries to be ACKed,
+        // or assert that the "duplicate" counter increased, then re-check DB.
     }
 }
 ```
 
-**Đây là lớp test hoàn chỉnh ở cấp ví dụ**, nhưng yêu cầu các class/`application.yml`/`schema.sql` ở phần trước đã được tạo trong **project lab riêng**. Bài này không tuyên bố đã chạy Testcontainers thực tế trong workspace nội dung. 
+**This is an example-level complete test class**, assuming the preceding classes/`application.yml`/`schema.sql` have been created in your **separate lab project**. This lesson does not claim to have executed Testcontainers inside the content repository workspace.
 
-### 14.2. Vì sao dùng @DynamicPropertySource?
+### 14.2. Why use @DynamicPropertySource?
 
-Testcontainers map port 5672/5432 của container sang **port động** trên host, không cố định vào port Compose. `@DynamicPropertySource` đưa địa chỉ chính xác vào Spring context **trước khi các bean kết nối** khởi tạo.
+Testcontainers maps container ports 5672/5432 to **ephemeral host ports**, not the fixed Compose ports. `@DynamicPropertySource` injects the actual addresses into the Spring context **before connection beans** initialize.
 
-Spring Boot còn hỗ trợ `@ServiceConnection` cho một số Testcontainers để giảm cấu hình tay, nhưng dùng `@DynamicPropertySource` ở đây dễ nhìn rõ kết nối và làm việc trên Boot 3.x.
+Spring Boot also supports `@ServiceConnection` for several Testcontainers types to reduce boilerplate, while `@DynamicPropertySource` makes the wiring explicit and works consistently on Boot 3.x.
 
-### 14.3. Test malformed JSON → DLQ
+### 14.3. Testing malformed JSON → DLQ
 
-Thêm method vào `LabFlowIT`:
+Add this method to `LabFlowIT`:
 
 ```java
 @Test
@@ -1050,13 +1050,13 @@ void invalidJsonIsDeadLettered() {
 }
 ```
 
-`AtomicReference` ở đây giữ message được test poll ra từ DLQ để assert sau khi `Awaitility` hoàn tất. Nếu tách import, có thể dùng `import java.util.concurrent.atomic.AtomicReference;` rồi viết `new AtomicReference<Message>()`.
+`AtomicReference` holds the message polled from the DLQ so assertions run after `Awaitility` completes. If you import it separately, you can write `import java.util.concurrent.atomic.AtomicReference;` and `new AtomicReference<Message>()`.
 
-**Điểm kiểm chứng:** `RabbitTemplate.receive(queue, timeout)` thực hiện `basic.get` theo semantics tương ứng, và sẽ **lấy message ra khỏi DLQ**. Vì vậy, khi test khẳng định có DLQ rồi, nó đã consume message. Không dùng test này trên DLQ production.
+**Verification note:** `RabbitTemplate.receive(queue, timeout)` executes `basic.get` semantics and **removes the message from the DLQ**. Thus, asserting DLQ delivery consumes the test message. Never run such a test against a production DLQ.
 
-Nên cô lập test theo vhost/container hoặc dọn DLQ có kiểm soát; nếu có nhiều test song song cùng queue, một message lỗi từ test khác có thể khiến assertion sai. Ở đây method test được chạy trong class không song song và marker riêng.
+Isolate tests per vhost/container or drain the DLQ cleanly; if parallel tests share queues, a failed message from another test can break assertions. Here the test class runs sequentially and uses a unique marker.
 
-### 14.4. Test mandatory return khi sai routing key
+### 14.4. Testing mandatory return on wrong routing key
 
 ```java
 @Test
@@ -1086,9 +1086,9 @@ void unroutablePublishIsReturned() throws Exception {
 }
 ```
 
-Test này phân biệt hai sự thật: **publish được broker ACK** nhưng **không route tới queue**. Điều kiện là `publisher-returns=true` và `template.mandatory=true` được bật trên template thực tế. Với exchange không tồn tại, broker có thể đóng channel thay vì phát một `NO_ROUTE` return; đó là kịch bản khác.
+This test separates two facts: **the publish was ACKed by the broker** yet **not routed to any queue**. It requires `publisher-returns=true` and `template.mandatory=true` on the active template. With a non-existent exchange, the broker may close the channel instead of issuing a `NO_ROUTE` return; that is a different scenario.
 
-### 14.5. Test duplicate theo business key (hai eventId khác nhau)
+### 14.5. Testing duplicate by business key (two different eventIds)
 
 ```java
 @Test
@@ -1106,68 +1106,68 @@ void differentEventIdsSameOrderStillHaveOneProjection() {
 }
 ```
 
-Phép test này chứng minh **một bất biến DB**, nhưng chỉ thấy count=1 chưa khẳng định cả hai delivery đã xử lý. Tốt hơn: theo dõi attempts/reply custom metric hoặc dùng hook có latch, đợi cả hai được ACK/queue drain, rồi query DB lại. Một hệ thống làm rơi toàn bộ event cũng có thể đáp ứng "không duplicate"; phải assert **ít nhất một effect thành công** và **đủ delivery đã được xử lý**.
+This test proves a **DB invariant**, though observing `count=1` alone does not confirm both deliveries finished processing. Better: track attempt/reply custom metrics or use a latch hook, wait for both messages to be ACKed/drained, and query the DB again. A system that drops every event would also have "no duplicates"; always assert **at least one successful effect** and **all expected deliveries processed**.
 
-## 15. Fault injection: những khoảng lỗi không thể bỏ qua
+## 15. Fault injection: failure windows you cannot skip
 
-### 15.1. Ma trận
+### 15.1. Matrix
 
-| Kịch bản | Cách tạo | Bằng chứng cần thu |
+| Scenario | How to induce | Evidence to collect |
 | --- | --- | --- |
-| Broker không sẵn sàng trước publish | Dừng container RabbitMQ trong suite chaos riêng | Publisher không trả ACK giả, operation có cơ chế retry/outbox |
-| Routing key sai | Publish vào exchange đúng, key không bound | Correlated confirm ACK **và** returned message |
-| Bad JSON | Gửi bytes không parse được | Không ghi DB, message xuất hiện ở DLQ |
-| DB lỗi tạm thời | Tắt PostgreSQL/đóng connection trong suite riêng | Retry/backoff có giới hạn, không ACK thành công giả |
-| Hai message cùng event ID | Gửi lặp | Inbox unique, projection một lần |
-| Hai event khác ID cùng order | Gửi lặp business key | Projection một lần |
-| DB commit xong nhưng ACK bị mất | One-shot listener fault hoặc đóng channel sau commit | Redelivery, không ghi projection hai lần |
-| Worker chậm | Test-only latch/timeout trong service | unacked tăng, processing latency cao, alert phù hợp |
-| Consumer=0 | Stop listener container qua registry trong test profile | Queue ready tăng, dashboard thể hiện thiếu consumer |
-| Trace exporter down | Tắt Zipkin trong lab | Business flow vẫn xử lý, warning/drop telemetry theo policy |
-| Pod shutdown | SIGTERM và đợi drain | Unacked trở về 0 hoặc redelivery an toàn |
-| DLQ replay | Duyệt và re-publish đã sửa contract | Idempotency vẫn bảo toàn |
+| Broker unavailable before publish | Stop RabbitMQ container in a dedicated chaos suite | Publisher does not return a fake ACK; retry/outbox handles it |
+| Wrong routing key | Publish to valid exchange with unbound key | Correlated confirm ACK **and** returned message |
+| Bad JSON | Send unparseable bytes | No DB write; message lands in DLQ |
+| Transient DB failure | Stop PostgreSQL/drop connection in separate suite | Bounded retry/backoff; no fake success ACK |
+| Two messages with same event ID | Send duplicate | Unique inbox, single projection |
+| Two events with different IDs, same order | Send duplicate business key | Single projection |
+| DB commit succeeds but ACK is lost | One-shot listener fault or close channel post-commit | Redelivery occurs, projection is not written twice |
+| Slow worker | Test-only latch/timeout in service | Unacked rises, processing latency rises, alerts fire |
+| Consumer=0 | Stop listener container via registry in test profile | Queue ready rises, dashboard shows missing consumer |
+| Trace exporter down | Stop Zipkin in lab | Business flow still succeeds; telemetry warns/drops per policy |
+| Pod shutdown | SIGTERM and wait for drain | Unacked returns to 0 or safe redelivery occurs |
+| DLQ replay | Inspect and republish fixed contract | Idempotency holds |
 
-### 15.2. Post-commit, pre-ACK: cách dựng test đúng
+### 15.2. Post-commit, pre-ACK: building the test properly
 
-Với `@RabbitListener` đồng bộ và `AUTO`, có thể thêm **test-only one-shot hook**:
+With a synchronous `@RabbitListener` and `AUTO` ack, you can add a **test-only one-shot hook**:
 
 ```text
-listener nhận message
+listener receives message
   -> processor.applyOnce(event)
        -> DB transaction COMMIT
   -> faultHook.failAfterCommitOnce(eventId)
-       -> throw ImmediateRequeueAmqpException đúng một lần
-  -> broker redeliver (tùy container/retry chain)
+       -> throw ImmediateRequeueAmqpException exactly once
+  -> broker redelivers (depending on container/retry chain)
   -> processor.applyOnce(event) -> DUPLICATE
-  -> listener return -> ACK
+  -> listener returns -> ACK
 ```
 
-Đừng gắn `throw new RuntimeException(...)` vô điều kiện vào production; điều đó tạo requeue storm hoặc DLQ không mong muốn. Dùng profile test, một `AtomicBoolean.compareAndSet`/`ConcurrentHashMap.newKeySet` đánh dấu mỗi event fail **đúng một lần**. Với retry interceptor có thể thử lại trong cùng delivery trước khi broker redeliver; nếu mục tiêu phải kiểm chứng **broker redelivery**, hãy quan sát `MessageProperties.redelivered`/delivery counters và điều chỉnh test config, không chỉ đếm method invocation.
+Never leave unconditional `throw new RuntimeException(...)` in production; that causes requeue storms or unwanted DLQ traffic. Under a test profile, use an `AtomicBoolean.compareAndSet`/`ConcurrentHashMap.newKeySet` so each test event fails **exactly once**. Note that a retry interceptor may retry within the same delivery before broker redelivery occurs; if the goal is to test **broker redelivery**, observe `MessageProperties.redelivered`/delivery counters and tune test configuration rather than merely counting method calls.
 
-**Bất biến quan trọng:** sau khi các attempts kết thúc, `lab_order_projection` và `lab_consumer_inbox` có đúng một record, không có hai side effects. Nên chạy test này tách riêng với default retry policy để kiểm soát kịch bản.
+**Key invariant:** after attempts settle, `lab_order_projection` and `lab_consumer_inbox` hold exactly one record, with no duplicate side effects. Run this test separately from the default retry policy to keep the scenario controlled.
 
-### 15.3. Vì sao không lạm dụng Testcontainers restart trong mọi test?
+### 15.3. Why not abuse Testcontainers restarts across every test?
 
-Nếu dừng broker/PostgreSQL **static @Container** trong một method, các method khác dùng cùng Spring context có thể thất bại ngẫu nhiên. Hãy có **suite chaos riêng**, scope container per test/class, hoặc dùng network proxy như Toxiproxy. Các test integration nhanh nên chạy deterministic, còn chaos suite có timeout/cleanup riêng.
+Stopping a **static `@Container`** broker/PostgreSQL inside one test method can cause flaky failures in other methods sharing the same Spring context. Keep a **dedicated chaos suite**, scope containers per test/class, or use a network proxy like Toxiproxy. Fast integration tests should stay deterministic, while chaos suites maintain their own timeouts and cleanup.
 
-### 15.4. Điều cần phân biệt trong báo cáo lỗi
+### 15.4. Distinctions to make in incident reports
 
-- **Infrastructure recovery**: broker/connection outage làm client reconnect; không phải tất cả delivery đều bị mất.
-- **Application retry**: Spring retry interceptor chạy lại listener; khác broker redelivery.
-- **Business idempotency**: DB unique constraint chặn duplicate side effect; không đồng nghĩa chỉ có một listener attempt.
-- **Publisher confirmation**: báo broker outcome; không báo completion của consumer.
-- **Telemetry exporter health**: exporter lỗi không được khiến business transaction sai hoặc ACK giả.
+- **Infrastructure recovery**: broker/connection outage triggers client reconnect; not all deliveries are lost.
+- **Application retry**: Spring retry interceptor re-invokes the listener; different from broker redelivery.
+- **Business idempotency**: DB unique constraints block duplicate side effects; not the same as single listener invocation.
+- **Publisher confirmation**: reports broker outcome; does not report consumer completion.
+- **Telemetry exporter health**: exporter failures must never corrupt business transactions or produce fake ACKs.
 
-## 16. Micrometer Observation: tracing qua RabbitMQ
+## 16. Micrometer Observation: tracing through RabbitMQ
 
-### 16.1. Quan sát hoạt động từ đâu?
+### 16.1. Where does observation originate?
 
-Spring AMQP 3.0+ cung cấp Micrometer Observation cho `RabbitTemplate` và listener containers. Khi bật trên cả hai, hệ thống có thể tạo:
+Spring AMQP 3.0+ provides Micrometer Observation for `RabbitTemplate` and listener containers. When enabled on both, the system can emit:
 
-- Producer observation/span khi gửi qua RabbitTemplate.
-- Receiver/listener observation/span khi nhận xử lý message.
-- Context tracing được inject/extract qua **AMQP headers** theo tracer/propagator, tạo dấu vết có liên hệ giữa hai service hoặc giữa hai thread.
-- Với HTTP vào service Spring Boot, một HTTP server span giúp bắt đầu trace và nối với publish span.
+- Producer observation/span when sending via `RabbitTemplate`.
+- Receiver/listener observation/span when receiving and processing a message.
+- Tracing context injected/extracted via **AMQP headers** by the tracer/propagator, linking traces across services or threads.
+- For HTTP-triggered Spring Boot services, an HTTP server span starts the trace and connects to the publish span.
 
 ```mermaid
 sequenceDiagram
@@ -1181,7 +1181,7 @@ sequenceDiagram
     H->>API: POST /lab/orders
     Note over API: HTTP server observation
     API->>R: convertAndSend
-    Note over R: inject trace context vào headers
+    Note over R: inject trace context into headers
     R->>B: Publish
     B->>L: Deliver
     Note over L: extract parent/linked context
@@ -1191,60 +1191,60 @@ sequenceDiagram
     L-.->Z: exporter spans
 ```
 
-**Đừng kỳ vọng mọi span luôn cùng một cây parent-child y hệt giữa mọi version/transport.** Messaging trace conventions có thể sử dụng links hoặc spans có cấu trúc khác nhau, và sampling có thể bỏ một số spans. Acceptance đúng là: theo trace ID và metadata có thể đối chiếu publish và consume hoặc ít nhất các spans liên quan theo conventions đang chạy; không dựa vào thứ tự tên span cố định.
+**Do not expect identical parent-child span trees across all versions and transports.** Messaging trace conventions may use span links or different hierarchies, and sampling may drop spans. Valid acceptance means: trace ID and metadata correlate publish and consume (or related spans per active conventions), without hardcoding rigid span names or order.
 
-### 16.2. Trình tự xác minh trong Zipkin
+### 16.2. Verification steps in Zipkin
 
-1. Chạy `Zipkin` ở `localhost:9411` và ứng dụng bật `sampling.probability=1.0`.
-2. Gọi một `POST /lab/orders` hợp lệ.
-3. Chờ DB projection có order và `@RabbitListener` log đã xử lý.
-4. Vào Zipkin → tìm service `lab-spring-amqp` → chạy query.
-5. Mở trace mới: tìm HTTP POST, RabbitTemplate publish, listener receive và span `lab.order.project`. Tên chính xác có thể thay theo version/convention.
-6. Đối chiếu duration; RabbitTemplate publish span **không nhất thiết** bao phủ thời gian chờ `CorrelationData` confirm vì đó là thao tác riêng. Custom timer `lab.orders.publisher.confirm.wait` bù phần quan sát này.
+1. Run `Zipkin` on `localhost:9411` and the app with `sampling.probability=1.0`.
+2. Send a valid `POST /lab/orders`.
+3. Wait for the order in the DB projection and the `@RabbitListener` log entry.
+4. Open Zipkin → select service `lab-spring-amqp` → run query.
+5. Open the latest trace: locate HTTP POST, RabbitTemplate publish, listener receive, and span `lab.order.project`. Exact span names may vary by version/convention.
+6. Check durations; the RabbitTemplate publish span **does not necessarily** cover time spent awaiting `CorrelationData` confirms because that happens separately. Custom timer `lab.orders.publisher.confirm.wait` fills that gap.
 
-Nếu không thấy spans, xem **cả ba điều kiện**: Observation enabled cho đúng template/listener, tracing bridge/exporter dependency có trong runtime, Zipkin endpoint reachable và sampling không loại bỏ. Các header tracing không nên bị gateway/message post-processor xóa.
+If spans are missing, check **all three conditions**: Observation enabled on the active template/listener beans, tracing bridge/exporter dependencies present at runtime, and Zipkin endpoint reachable without sampling dropping them. Also verify gateways or message post-processors are not stripping tracing headers.
 
-### 16.3. Trace ID không phải event ID
+### 16.3. Trace ID is not event ID
 
-| Định danh | Vòng đời | Mục đích |
+| Identifier | Lifecycle | Purpose |
 | --- | --- | --- |
-| `traceId` | Một trace/sample, có thể đổi khi outbox relay chạy ở thời điểm khác | Liên kết latency/call graph |
-| `spanId` | Một đoạn thao tác trong trace | Định vị bước chậm/lỗi |
-| `eventId` | Một business event logic được publish/retry | Dedup và đối soát |
-| `orderId` | Business aggregate key | Bảo đảm một projection/operation theo contract |
-| `CorrelationData.id` | Một publish attempt | Ghép publisher confirm/return với attempt |
-| `deliveryTag` | Một AMQP channel delivery | ACK/NACK theo channel, không lưu làm business ID |
+| `traceId` | One trace/sample; may change when an outbox relay runs later | Correlate latency and call graphs |
+| `spanId` | One operation segment inside a trace | Pinpoint slow or failing steps |
+| `eventId` | One logical business event across publish/retry | Deduplication and reconciliation |
+| `orderId` | Business aggregate key | Enforce one projection/operation per contract |
+| `CorrelationData.id` | One publish attempt | Match publisher confirm/return to attempt |
+| `deliveryTag` | One AMQP channel delivery | Channel ACK/NACK, never store as business ID |
 
-**Không đặt traceId thành khóa dedup**. Khi một message được redeliver hoặc relayed lại, tracing có thể tạo spans mới nhưng business event vẫn giữ một ID. Nếu outbox relay thực hiện về sau, context HTTP ban đầu có thể không còn; muốn truy vết logic xuyên nhiều job dài cần lưu **business correlation ID và (nếu policy cho phép) sanitized trace context** một cách rõ ràng.
+**Never use `traceId` as a deduplication key.** When a message is redelivered or relayed, tracing may start new spans while the business event keeps the same ID. If an outbox relay runs asynchronously later, the original HTTP context may be gone; logical tracing across long async workflows should explicitly store a **business correlation ID and (where policy permits) sanitized trace context**.
 
-### 16.4. Async, batch và manual instrumentation
+### 16.4. Async, batch, and manual instrumentation
 
-- Nếu tự tạo executor và xử lý trong thread khác, MDC/trace context **không tự luôn được copy**; dùng context propagation/supported task decorators và test.
-- Với `@RabbitListener` batch, tài liệu Spring AMQP nêu **không tạo observation cho batch listener containers** vì không rõ xử lý quan hệ trace ra sao. Khi dùng batch, thiết kế spans/metrics riêng theo batch và item.
-- Nếu thư viện đã tự tạo listener observation, không bọc lại `RabbitListener` như một instrumentation thứ hai cùng tên chỉ để “thấy trace”, vì có thể gây duplicate metrics/spans.
-- Không để secret, access token, raw JSON chứa PII hoặc toàn bộ headers vào span attributes. Chỉ dùng low-cardinality dimensions cho metrics; high-cardinality IDs chỉ nên có trong traces/logs với retention phù hợp.
+- If spawning custom executors and processing on another thread, MDC/trace context is **not always propagated automatically**; use context propagation / supported task decorators and test it.
+- For batch `@RabbitListener`, Spring AMQP notes that **observations are not created for batch listener containers** because trace parent relationships across batches are ambiguous. Design batch-level and item-level spans/metrics separately when batching.
+- If a library already creates listener observations, do not wrap `@RabbitListener` in a duplicate instrumentation layer with the same name just to "see a trace," or you risk duplicate metrics/spans.
+- Never place secrets, access tokens, raw JSON containing PII, or full headers in span attributes. Use low-cardinality dimensions for metrics; keep high-cardinality IDs in traces/logs with proper retention.
 
-## 17. Spring metrics vs RabbitMQ broker metrics
+## 17. Spring metrics vs. RabbitMQ broker metrics
 
-### 17.1. Metrics phát từ ứng dụng
+### 17.1. Application metrics
 
-Đã định nghĩa:
+Defined metrics:
 
-| Metric custom | Kiểu | Nhãn hữu hạn | Ý nghĩa |
+| Custom metric | Type | Bounded labels | Meaning |
 | --- | --- | --- | --- |
-| `lab.orders.publisher.confirm` | Counter | `outcome=ack/nack/returned/error` | Outcome mà publisher quan sát |
-| `lab.orders.publisher.confirm.wait` | Timer | Không gắn eventId | Thời gian chờ publisher confirm |
-| `lab.orders.consumed` | Counter | `outcome=applied/duplicate` | Business service hoàn tất thành công |
-| `lab.orders.rejected` | Counter | `reason=...` | Message không được phép xử lý |
-| `lab.order.project` | Observation/timer/span | `operation=project-order` | Thời gian xử lý business method |
-| `spring.rabbit.listener` | Observation timer | Theo convention Spring | Thời gian listener callback |
-| `spring.rabbit.template` | Observation timer | Theo convention Spring | Publish phía Spring AMQP |
+| `lab.orders.publisher.confirm` | Counter | `outcome=ack/nack/returned/error` | Outcome observed by publisher |
+| `lab.orders.publisher.confirm.wait` | Timer | No `eventId` label | Wait time for publisher confirm |
+| `lab.orders.consumed` | Counter | `outcome=applied/duplicate` | Business service completed successfully |
+| `lab.orders.rejected` | Counter | `reason=...` | Message disallowed from processing |
+| `lab.order.project` | Observation/timer/span | `operation=project-order` | Business method execution time |
+| `spring.rabbit.listener` | Observation timer | Per Spring convention | Listener callback duration |
+| `spring.rabbit.template` | Observation timer | Per Spring convention | Spring AMQP publish duration |
 
-Các metric `spring.rabbit.listener`/`spring.rabbit.template` ở bảng tương ứng **Observation mode**. Với **Micrometer timer mode cũ**, metric có thể mang tên `spring.rabbitmq.listener` và tags `listenerId`, `queue`, `result`, `exception`. Không được vẽ một panel cũ rồi mặc định nó vẫn có dữ liệu sau khi bật `observationEnabled=true`.
+`spring.rabbit.listener`/`spring.rabbit.template` correspond to **Observation mode**. Under **legacy Micrometer timer mode**, metrics may be named `spring.rabbitmq.listener` with tags `listenerId`, `queue`, `result`, `exception`. Never reuse an old panel assuming it stays populated once `observationEnabled=true` is enabled.
 
-### 17.2. Metrics broker từ RabbitMQ Prometheus plugin
+### 17.2. Broker metrics from the RabbitMQ Prometheus plugin
 
-Nhóm queue metrics dùng endpoint:
+Queue metrics endpoint:
 
 ```text
 GET /metrics/detailed?family=queue_coarse_metrics
@@ -1252,32 +1252,32 @@ GET /metrics/detailed?family=queue_coarse_metrics
                      &family=queue_delivery_metrics
 ```
 
-Các series quan trọng:
+Key series:
 
-| Series broker | Đọc như thế nào |
+| Broker series | How to read it |
 | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Message đang chờ được delivery |
-| `rabbitmq_detailed_queue_messages_unacked` | Đã delivery nhưng chưa ACK |
-| `rabbitmq_detailed_queue_messages` | Tổng ready + unacked |
-| `rabbitmq_detailed_queue_consumers` | Số consumers đang subscribe |
-| `rabbitmq_detailed_queue_messages_acked_total` | Counter ACK từ consumer |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Counter redelivery |
-| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Delivery với manual ACK semantics |
-| `rabbitmq_detailed_queue_messages_delivered_total` | Delivery kiểu auto-ack |
-| `rabbitmq_detailed_queue_messages_ready` của `lab.orders.dlq` | DLQ backlog cần xử lý |
+| `rabbitmq_detailed_queue_messages_ready` | Messages waiting to be delivered |
+| `rabbitmq_detailed_queue_messages_unacked` | Delivered but not yet ACKed |
+| `rabbitmq_detailed_queue_messages` | Total ready + unacked |
+| `rabbitmq_detailed_queue_consumers` | Currently subscribed consumers |
+| `rabbitmq_detailed_queue_messages_acked_total` | Counter of consumer ACKs |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Counter of redeliveries |
+| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Deliveries using manual ACK semantics |
+| `rabbitmq_detailed_queue_messages_delivered_total` | Deliveries using auto-ack semantics |
+| `rabbitmq_detailed_queue_messages_ready` for `lab.orders.dlq` | DLQ backlog requiring inspection |
 
-**Ready = 0 không đồng nghĩa nghiệp vụ đã xử lý xong:** message có thể đang unacked hoặc đã dead-lettered. **Unacked = 0 cũng không chứng minh hết backlog:** có thể ready lớn và consumer count = 0.
+**Ready = 0 does not mean business processing succeeded:** messages may still be unacked or already dead-lettered. **Unacked = 0 does not prove there is no backlog:** `ready` may be high while `consumer_count = 0`.
 
-### 17.3. Metrics business phải có nguồn sự thật
+### 17.3. Business metrics must have a source of truth
 
-Một counter Micrometer có thể reset khi Pod restart. Database projection count là **trạng thái bền vững** trong bài. Trong production, nếu cần SLO theo từng business event, tạo audit/outbox/inbox và đối chiếu:
+Micrometer counters reset whenever a Pod restarts. Database projection counts are the **durable state** in this lab. In production, if business-event SLOs are required, maintain audit/outbox/inbox tables and reconcile:
 
 ```sql
 SELECT count(*) FROM lab_order_projection;
 SELECT count(*) FROM lab_consumer_inbox;
 ```
 
-Đừng viết PromQL để ước lượng số payment/reservation thành công **thay cho accounting database**. Metrics phản ánh xu hướng; DB/ledger là nguồn sự thật để đối soát.
+Never write PromQL to estimate successful payments/reservations **as a substitute for the accounting database**. Metrics show trends; the DB/ledger is the reconciliation source of truth.
 
 ## 18. Prometheus scrape configuration
 
@@ -1309,24 +1309,24 @@ scrape_configs:
       - targets: ["rabbitmq:15692"]
 ```
 
-**Lưu ý config:** trong Compose, hostname `rabbitmq` là **service name trên Docker network**, không phải `localhost` của container Prometheus. Ứng dụng Spring chạy trên host nên Prometheus scrape qua `host.docker.internal:8080`. Nếu Spring chạy trong Compose, thay target bằng `spring-app:8080` theo tên service phù hợp.
+**Configuration note:** in Compose, hostname `rabbitmq` is the **Docker network service name**, not `localhost` inside the Prometheus container. Because the Spring app runs on the host, Prometheus scrapes `host.docker.internal:8080`. If the Spring app also runs inside Compose, update the target to `spring-app:8080` matching its service name.
 
-Nếu `rabbitmq-queues` có label `instance="rabbitmq:15692"` và `rabbitmq-overview` cũng scrape cùng instance, các metric families **không trùng** nếu query đúng; tránh cùng một metric xuất từ hai job trùng nhau mà sau đó `sum(...)` vô ý đếm đôi.
+If `rabbitmq-queues` has `instance="rabbitmq:15692"` and `rabbitmq-overview` scrapes the same instance, their metric families **do not overlap** when queried properly; avoid exporting the exact same metric from two overlapping jobs and inadvertently double-counting in `sum(...)`.
 
-### 18.2. Kiểm tra target trước khi mở dashboard
+### 18.2. Verifying targets before building dashboards
 
-1. Prometheus UI → **Status → Targets** (hoặc API tương ứng).
-2. Kiểm tra cả ba jobs `UP`: app, broker overview và queue metrics.
-3. Trên Prometheus expression browser chạy `up`; xem target nào `0`.
-4. Truy vấn `rabbitmq_detailed_queue_messages_ready`, `rabbitmq_detailed_queue_consumers`.
-5. Nếu series không có, kiểm tra plugin, family params, firewall, quyền truy cập, scrape path.
-6. Với application metrics, gửi ít nhất một event trước khi tìm metric **lazy-created** như `lab_orders_consumed_total`.
+1. Prometheus UI → **Status → Targets** (or the corresponding API).
+2. Confirm all three jobs are `UP`: app, broker overview, and queue metrics.
+3. Run `up` in the Prometheus expression browser; check if any target equals `0`.
+4. Query `rabbitmq_detailed_queue_messages_ready` and `rabbitmq_detailed_queue_consumers`.
+5. If series are absent, check plugins, `family` params, firewalls, permissions, and scrape paths.
+6. For application metrics, send at least one event before looking for **lazy-created** metrics like `lab_orders_consumed_total`.
 
-**Không dùng thiếu series như số 0 một cách ngầm định.** “Không tồn tại metric” có thể do exporter down, scraping lỗi hoặc series chưa bao giờ được tạo. Grafana nên có panel/alert `up` để giám sát chính hệ thống giám sát.
+**Never implicitly treat a missing series as zero.** "Metric does not exist" could mean the exporter is down, scraping failed, or the series was never initialized. Grafana should include an `up` panel/alert to monitor the monitoring stack itself.
 
-## 19. Dashboard Grafana: panel nào, query gì?
+## 19. Grafana dashboard: which panels and which queries?
 
-Trong Grafana, thêm Prometheus datasource:
+In Grafana, add a Prometheus data source:
 
 ```text
 Name: Prometheus
@@ -1334,13 +1334,13 @@ URL:  http://prometheus:9090
 Access: Server / proxy
 ```
 
-Nếu Grafana chạy trong Docker Compose này, dùng `http://prometheus:9090`, **không** dùng `http://localhost:9090` (localhost của Grafana container khác localhost của host).
+When Grafana runs inside this Docker Compose stack, use `http://prometheus:9090`, **not** `http://localhost:9090` (`localhost` inside the Grafana container is not host `localhost`).
 
-Tạo dashboard `Spring AMQP – End-to-end Reliability` với các hàng:
+Create dashboard `Spring AMQP – End-to-end Reliability` with the following rows:
 
-### 19.1. Hàng A — Broker và queue health
+### 19.1. Row A — Broker and queue health
 
-| Panel | PromQL minh họa | Dạng |
+| Panel | Illustrative PromQL | Type |
 | --- | --- | --- |
 | Main queue ready | `sum(rabbitmq_detailed_queue_messages_ready{queue="lab.orders.q"})` | Stat/Time series |
 | Main queue unacked | `sum(rabbitmq_detailed_queue_messages_unacked{queue="lab.orders.q"})` | Stat/Time series |
@@ -1348,12 +1348,12 @@ Tạo dashboard `Spring AMQP – End-to-end Reliability` với các hàng:
 | DLQ ready | `sum(rabbitmq_detailed_queue_messages_ready{queue="lab.orders.dlq"})` | Stat |
 | Prometheus targets | `up{job=~"spring-amqp-lab\|rabbitmq.*"}` | Status |
 
-**Bối cảnh:** nếu queue ready tăng nhưng consumers=0, cần kiểm tra listener start, connection/vhost, credentials và rollout. Nếu unacked tăng, có thể worker bị kẹt ở DB/API hoặc prefetch quá lớn. Không tăng replica một cách mù quáng khi DB đã bão hòa.
+**Context:** if queue ready climbs while `consumers = 0`, inspect listener startup, connections/vhosts, credentials, and rollouts. If `unacked` climbs, workers may be stalled on DB/APIs or `prefetch` is too high. Do not blindly scale replicas when the DB is already saturated.
 
-### 19.2. Hàng B — Throughput và chất lượng delivery
+### 19.2. Row B — Throughput and delivery quality
 
 ```promql
-# ACKs per second trên queue chính:
+# ACKs per second on the main queue:
 sum(rate(
   rabbitmq_detailed_queue_messages_acked_total{
     queue="lab.orders.q"
@@ -1362,7 +1362,7 @@ sum(rate(
 ```
 
 ```promql
-# Redelivery per second:
+# Redeliveries per second:
 sum(rate(
   rabbitmq_detailed_queue_messages_redelivered_total{
     queue="lab.orders.q"
@@ -1371,7 +1371,7 @@ sum(rate(
 ```
 
 ```promql
-# Tỷ lệ redelivery / delivery (mẫu nghiên cứu):
+# Redelivery / delivery ratio (exploratory example):
 sum(rate(rabbitmq_detailed_queue_messages_redelivered_total{
     queue="lab.orders.q"}[5m]))
 /
@@ -1382,34 +1382,34 @@ clamp_min(
 )
 ```
 
-Tỷ lệ trên là **xấp xỉ** phụ thuộc cơ chế delivery/ACK và cách family được xuất; dùng để phát hiện spike, không dùng như định nghĩa chính thức của “business error rate”. Khi broker không có traffic, mẫu số sẽ rất nhỏ; nên ẩn tỷ lệ hoặc ghi rõ “no traffic” thay vì báo 100% error.
+This ratio is an **approximation** dependent on delivery/ACK mechanics and exported families; use it to spot spikes, not as a formal definition of "business error rate." During idle traffic the denominator becomes tiny; hide the ratio or mark "no traffic" instead of reporting 100% errors.
 
-### 19.3. Hàng C — Business outcome và publisher
+### 19.3. Row C — Business outcomes and publisher
 
 ```promql
-# Số business effects áp dụng mỗi giây:
+# Applied business effects per second:
 sum(rate(lab_orders_consumed_total{outcome="applied"}[5m]))
 ```
 
 ```promql
-# Duplicates đã bỏ qua:
+# Skipped duplicates:
 sum(increase(lab_orders_consumed_total{outcome="duplicate"}[15m]))
 ```
 
 ```promql
-# Invalid message trong 10 phút:
+# Invalid messages in 10 minutes:
 sum(increase(lab_orders_rejected_total[10m]))
 ```
 
 ```promql
-# Publish không được xác nhận an toàn:
+# Publishes not safely confirmed:
 sum(increase(lab_orders_publisher_confirm_total{
     outcome=~"nack|returned|error"}[10m]))
 ```
 
-**Tên custom series:** Micrometer chuyển `lab.orders.consumed` thành tên Prometheus dạng `lab_orders_consumed_total` khi là counter. Nhưng binder/registry version và naming convention có thể khác; **bắt buộc xác minh từ `/actuator/prometheus`** trước khi tạo panel. Các ví dụ là PromQL hướng dẫn trên giả định phổ biến, không phải assertion về một deployment chưa chạy.
+**Custom series names:** Micrometer converts counter `lab.orders.consumed` into a Prometheus name like `lab_orders_consumed_total`. However, binder/registry versions and naming conventions can vary; **always verify against `/actuator/prometheus`** before creating panels. These examples are illustrative PromQL based on common defaults, not guarantees for an unverified deployment.
 
-### 19.4. Hàng D — Latency
+### 19.4. Row D — Latency
 
 ```promql
 # Mean publisher-confirm wait (Timer):
@@ -1421,14 +1421,14 @@ clamp_min(
 )
 ```
 
-Để có P95 của `spring.rabbit.listener` trong **Observation mode**, cần bật histogram buckets cho timer theo hệ thống metrics của Boot/Micrometer. Ví dụ cấu hình bổ sung `application.properties`:
+To compute P95 of `spring.rabbit.listener` in **Observation mode**, enable histogram buckets via Boot/Micrometer metrics properties, e.g. in `application.properties`:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.spring.rabbit.listener=true
 management.metrics.distribution.percentiles-histogram.lab.order.project=true
 ```
 
-Sau khi bật và xác minh series `*_bucket` thật sự tồn tại:
+Once enabled and `*_bucket` series are confirmed present:
 
 ```promql
 histogram_quantile(
@@ -1439,11 +1439,11 @@ histogram_quantile(
 )
 ```
 
-Đó là P95 **listener processing duration**, không tự bao gồm toàn bộ **queue wait** trước khi message được giao. Muốn đo end-to-end từ HTTP/order create tới DB commit, cần một business timestamp chuẩn trong payload hoặc database và xử lý sai lệch đồng hồ/độ trễ. Không dùng processing P95 để kết luận SLA từ publish tới consumer đã đạt.
+That measures P95 **listener processing duration**, which does not include full **queue wait** prior to delivery. Measuring end-to-end latency from HTTP/order creation to DB commit requires a standard business timestamp in the payload or database while accounting for clock skew. Do not use listener processing P95 to claim publish-to-consumer SLAs are met.
 
-### 19.5. Dashboard nên kể được câu chuyện
+### 19.5. A dashboard should tell a story
 
-Một bảng theo dõi tốt sắp xếp từ **triệu chứng** đến **nguyên nhân**:
+A good dashboard flows from **symptoms** to **root causes**:
 
 ```text
 Row 1: Queue ready / unacked / consumers / DLQ
@@ -1453,28 +1453,28 @@ Row 4: Listener p95 / confirm wait / DB pool / GC
 Row 5: Target UP / app pod restarts / broker alarms
 ```
 
-Khi ready tăng, thứ tự điều tra thường là consumers → processing rate → unacked → DB/API → redeliveries → DLQ. Một panel đơn lẻ không đủ.
+When `ready` grows, investigation usually follows: consumers → processing rate → unacked → DB/API → redeliveries → DLQ. A single panel is never enough.
 
-## 20. Grafana alert rules: điều kiện và chống nhiễu
+## 20. Grafana alert rules: conditions and noise reduction
 
-### 20.1. Những alert có giá trị
+### 20.1. High-value alerts
 
-| Alert | Điều kiện tham khảo | Người xử lý nên làm gì |
+| Alert | Reference condition | What the responder should do |
 | --- | --- | --- |
-| No consumer with backlog | Ready > 0, consumer count = 0 liên tục 2 phút | Kiểm tra listener start, connection/vhost, deployment |
-| Queue backlog rising | Ready > X và xu hướng tăng 10 phút | So sánh publish vs ack; DB/API saturation |
-| DLQ growing | DLQ ready tăng hoặc rejected count tăng | Tìm poison payload/schema, quarantine/replay có kiểm soát |
-| High redelivery | Redelivery rate vượt baseline | Retry storm, mất connection, consumer crash |
-| Unroutable publish | Publisher returns > 0 | Kiểm tra exchange/binding/routing key |
-| Confirm NACK/timeout | Publisher errors tăng | Broker health, network, outbox/retry |
-| Listener latency P95 high | P95 vượt SLO liên tục | DB/API latency, thread/concurrency |
-| Scrape target DOWN | `up==0` | Sửa exporter/network; không suy luận metric=0 |
-| DB pool saturated | Active/pending gần limit | Giảm concurrency/replicas, kiểm tra SQL và DB |
-| Consumer count below expected | Consumers thấp hơn replica × concurrency | Startup/recovery, Pod rollout, channel limit |
+| No consumer with backlog | Ready > 0, consumer count = 0 for 2 consecutive minutes | Check listener startup, connection/vhost, deployment |
+| Queue backlog rising | Ready > X and rising for 10 minutes | Compare publish vs. ack rates; check DB/API saturation |
+| DLQ growing | DLQ ready rises or rejected count rises | Inspect poison payload/schema; quarantine/replay carefully |
+| High redelivery | Redelivery rate exceeds baseline | Retry storm, dropped connections, consumer crashes |
+| Unroutable publish | Publisher returns > 0 | Check exchange/binding/routing key |
+| Confirm NACK/timeout | Publisher errors rising | Broker health, network, outbox/retry |
+| Listener latency P95 high | P95 breaches SLO continuously | DB/API latency, threads/concurrency |
+| Scrape target DOWN | `up == 0` | Fix exporter/network; never assume metric = 0 |
+| DB pool saturated | Active/pending near max | Reduce concurrency/replicas, inspect SQL and DB |
+| Consumer count below expected | Consumers below replicas × concurrency | Startup/recovery issues, Pod rollout, channel limits |
 
-Các ngưỡng `X`, 2 phút, 10 phút chỉ là **ví dụ**, cần dựa vào tải thực tế. Một queue chỉ nhận event mỗi giờ không nên page khi consumer idle vài phút.
+Thresholds `X`, 2 minutes, and 10 minutes are **examples** and must fit real traffic. A queue receiving one event per hour should not page when consumers sit idle for a few minutes.
 
-### 20.2. Ví dụ PromQL alert
+### 20.2. PromQL alert examples
 
 ```promql
 (
@@ -1488,247 +1488,248 @@ and
 )
 ```
 
-Khi đưa vào Grafana/Prometheus Alerting, đặt `for: 2m` hoặc độ trễ phù hợp. Nếu metric consumer count **không tồn tại** do scrape lỗi, biểu thức có thể không cảnh báo; thêm alert `up==0` và kiểm tra missing data behavior riêng.
+In Grafana/Prometheus Alerting, add `for: 2m` or an appropriate pending duration. If the consumer count metric **is missing** due to a scrape failure, the expression may not fire; pair it with an `up == 0` alert and configure missing-data handling explicitly.
 
 ```promql
 sum(increase(lab_orders_publisher_confirm_total{
     outcome=~"nack|returned|error"}[10m])) > 0
 ```
 
-Một publisher return lúc chạy negative test là **kết quả mong đợi**; trong production alert phải lọc môi trường/test traffic, không làm on-call nhận báo động từ suite kiểm thử.
+A publisher return during negative testing is **expected behavior**; production alerts must filter environments/test traffic so test suites do not page on-call engineers.
 
-### 20.3. Dedup, severity và tránh alert storm
+### 20.3. Deduplication, severity, and avoiding alert storms
 
-- Một RabbitMQ broker outage có thể gây errors trên nhiều Pod: nhóm alert theo `service/cluster/queue`, không page riêng theo từng event ID.
-- Cảnh báo `consumer_count=0` phải xét queue có nhiệm vụ chạy liên tục hay không; scale-to-zero hợp lệ sẽ khác.
-- Chỉ alert on-call khi có **hành động cụ thể**; idle event tự nó không phải incident.
-- Khi DLQ tăng, cần policy retention/ownership/replay; đừng auto-replay poison messages vô hạn.
-- Hệ thống cảnh báo phải theo dõi **own health**: Prometheus target down/Zipkin exporter down không được bị giấu.
+- A RabbitMQ broker outage can trigger errors across many Pods: group alerts by `service/cluster/queue`, never page per individual event ID.
+- A `consumer_count = 0` alert must account for whether the queue runs continuously; legitimate scale-to-zero behaves differently.
+- Only page on-call when a **concrete action** exists; idle periods alone are not incidents.
+- When DLQs grow, enforce retention/ownership/replay policies; never auto-replay poison messages infinitely.
+- Alerting must monitor its **own health**: Prometheus target down or Zipkin exporter down must remain visible.
 
-## 21. Bài tập quan sát sự cố có hướng dẫn
+## 21. Guided incident observation exercises
 
-### 21.1. Bài tập A — Happy path và tracing
+### 21.1. Exercise A — Happy path and tracing
 
-1. Bật Docker Compose, app, mở Zipkin/Prometheus/Grafana.
-2. Gửi `ORD-A` qua HTTP POST.
-3. Kiểm tra `GET /lab/orders/ORD-A` chuyển từ not found sang `RECORDED`.
-4. Kiểm tra `lab_orders_consumed_total{outcome="applied"}` tăng.
-5. Kiểm tra broker ready/unacked giảm về 0.
-6. Mở Zipkin: tìm HTTP, producer, listener và business observation spans.
-7. Ghi lại **trace ID** và **eventId**, giải thích vì sao chúng khác vai trò.
+1. Start Docker Compose and the app; open Zipkin/Prometheus/Grafana.
+2. Submit `ORD-A` via HTTP POST.
+3. Verify `GET /lab/orders/ORD-A` transitions from not found to `RECORDED`.
+4. Verify `lab_orders_consumed_total{outcome="applied"}` increments.
+5. Verify broker ready/unacked return to 0.
+6. Open Zipkin: locate HTTP, producer, listener, and business observation spans.
+7. Record the **trace ID** and **eventId**, and explain why their roles differ.
 
-**Đạt:** có DB row, publisher confirm ACK, listener xử lý và trace/metrics tương ứng.
+**Pass:** DB row present, publisher confirm ACK, listener handled, and corresponding traces/metrics observed.
 
-### 21.2. Bài tập B — Malformed JSON
+### 21.2. Exercise B — Malformed JSON
 
-1. Gửi raw body JSON lỗi vào `lab.orders.x`.
-2. Consumer từ chối, không ghi projection.
-3. DLQ ready tăng hoặc message có trong `lab.orders.dlq`.
-4. `lab_orders_rejected_total{reason="invalid_json"}` tăng.
-5. Kiểm tra `x-death`/headers ở DLQ nếu broker cung cấp, đối chiếu queue và lý do reject.
-6. Đề xuất cách sửa payload rồi replay có kiểm soát, **không thay DLQ consumer thành trusted-all deserializer**.
+1. Send raw invalid JSON body to `lab.orders.x`.
+2. Consumer rejects it without writing a projection.
+3. DLQ ready increments or the message appears in `lab.orders.dlq`.
+4. `lab_orders_rejected_total{reason="invalid_json"}` increments.
+5. Inspect `x-death`/headers in the DLQ if provided by the broker, verifying source queue and rejection reason.
+6. Propose a payload fix followed by controlled replay, **without turning the DLQ consumer into a trust-all deserializer**.
 
-**Đạt:** message lỗi được cách ly, không tạo side effect.
+**Pass:** malformed message is quarantined with zero DB side effects.
 
-### 21.3. Bài tập C — Wrong routing key
+### 21.3. Exercise C — Wrong routing key
 
-1. Publish đến `lab.orders.x` với key `orders.unknown`.
-2. Xem publisher confirm và mandatory return.
-3. Kiểm tra queue chính **không nhận** message.
-4. Kiểm tra custom publisher outcome `returned` tăng (nếu gọi code publisher có hỗ trợ custom key; với test `RabbitTemplate` trực tiếp, chỉ có broker metrics).
-5. Sửa binding/routing key và publish lại bằng cùng business key khi phù hợp.
+1. Publish to `lab.orders.x` with key `orders.unknown`.
+2. Observe publisher confirm and mandatory return.
+3. Verify the main queue **did not receive** the message.
+4. Verify custom publisher outcome `returned` increments (if invoking publisher code supporting custom keys; direct `RabbitTemplate` calls only update broker metrics).
+5. Fix the binding/routing key and republish with the same business key where appropriate.
 
-**Đạt:** phân biệt **ACK tại exchange** với **message không route tới queue**.
+**Pass:** clearly distinguishes **exchange ACK** from **message not routed to any queue**.
 
-### 21.4. Bài tập D — Duplicate delivery
+### 21.4. Exercise D — Duplicate delivery
 
-1. Gửi cùng `eventId` hai lần.
-2. Xem `@RabbitListener` có thể chạy hai lần.
-3. DB inbox/projection vẫn đúng một lần, counter duplicate tăng.
-4. Gửi **eventId khác** nhưng cùng `orderId`; projection vẫn một, không thay amount.
-5. Gửi cùng orderId nhưng amount khác; phải bị phân loại conflicting duplicate, không ghi đè im lặng.
+1. Send the same `eventId` twice.
+2. Observe `@RabbitListener` may run twice.
+3. DB inbox/projection remains a single record, while the `duplicate` counter increments.
+4. Send a **different `eventId`** with the same `orderId`; projection remains one row without changing the amount.
+5. Send the same `orderId` with a different amount; it must be classified as a conflicting duplicate rather than silently overwriting.
 
-**Đạt:** idempotency dựa trên cả message ID và business key.
+**Pass:** idempotency holds for both message ID and business key.
 
-### 21.5. Bài tập E — Mất consumer
+### 21.5. Exercise E — Lost consumers
 
-1. Trong môi trường lab, dừng listener container qua `RabbitListenerEndpointRegistry` hoặc dừng app.
-2. Vẫn publish event; xem ready tăng và consumers giảm.
-3. Khởi động listener/app, chờ queue drain và DB projection.
-4. Đối chiếu dashboard ready, consumers, ack rate và traces.
-5. Nếu process bị kill giữa xử lý, chứng minh redelivery không nhân đôi projection.
+1. In the lab, stop the listener container via `RabbitListenerEndpointRegistry` or stop the app.
+2. Keep publishing events; watch `ready` grow and `consumers` drop.
+3. Restart the listener/app and wait for the queue to drain and DB projections to appear.
+4. Cross-check dashboard `ready`, `consumers`, `ack rate`, and traces.
+5. If a process is killed mid-processing, prove redelivery does not duplicate projections.
 
-**Đạt:** dashboard có đủ tín hiệu chẩn đoán consumer unavailable, không coi một khoảng idle là lỗi tự động.
+**Pass:** dashboard provides clear signals to diagnose unavailable consumers without mistaking idle periods for errors.
 
-### 21.6. Bài tập F — Slow database/API
+### 21.6. Exercise F — Slow database/API
 
-1. Dùng **test-only delay/latch** trước transaction commit ở consumer, không dùng `Thread.sleep` trong production.
-2. Gửi nhiều event, theo dõi unacked/ready và listener duration.
-3. Kiểm tra p95 tăng, completion rate có thể giảm.
-4. Thử tăng concurrency 2→4; đo DB connection pool/locks và throughput thật.
-5. Rút ra khi nào cần bulkhead, backoff và autoscaling theo backlog thay vì chỉ scale CPU.
+1. Use a **test-only delay/latch** before transaction commit in the consumer, never `Thread.sleep` in production.
+2. Send a burst of events and observe unacked/ready and listener duration.
+3. Verify P95 increases and completion rate may drop.
+4. Try raising concurrency from 2 → 4; measure DB connection pool/locks and real throughput.
+5. Identify when bulkheads, backoff, and backlog-based autoscaling are needed instead of simply scaling CPU.
 
-**Đạt:** phân biệt ready backlog, unacked in-flight và business processing latency.
+**Pass:** distinguishes ready backlog, unacked in-flight work, and business processing latency.
 
-## 22. Runbook từ alert đến nguyên nhân gốc
+## 22. Runbook from alert to root cause
 
-### 22.1. Ready tăng, consumer count = 0
+### 22.1. Ready rising, consumer count = 0
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. App Pod/JVM còn chạy không? `/actuator/health` và broker connections.
-2. Listener có được đăng ký đúng ID không? `RabbitListenerEndpointRegistry`.
-3. Queue name/vhost/credentials/permissions có đúng không?
-4. App có dùng đúng listener factory hay bị `autoStartup=false`?
-5. Container có event `ListenerContainerConsumerFailedEvent` hoặc `MissingQueueEvent` không?
-6. Sau khôi phục, queue có drain và DB effects có tăng không?
+1. Are app Pods/JVMs alive? Check `/actuator/health` and broker connections.
+2. Is the listener registered under the expected ID? `RabbitListenerEndpointRegistry`.
+3. Are queue name, vhost, credentials, and permissions correct?
+4. Is the app using the right listener factory or set to `autoStartup=false`?
+5. Did the container emit `ListenerContainerConsumerFailedEvent` or `MissingQueueEvent`?
+6. After recovery, does the queue drain and do DB effects resume?
 
-**Không nên:** xóa queue hoặc chuyển toàn bộ message sang DLQ chỉ vì consumer tạm mất.
+**Do not:** delete the queue or move all messages to the DLQ merely because consumers temporarily disconnected.
 
-### 22.2. Ready thấp nhưng unacked cao
+### 22.2. Ready low but unacked high
 
-Các khả năng:
+Possible causes:
 
-- Consumer nhận trước nhiều message do `prefetch` nhưng xử lý chậm.
-- DB pool hết connection; API ngoài timeout; deadlock/GC pause.
-- Listener giữ transaction dài, chưa return nên chưa ACK.
-- Một số delivery đã hoàn tất nghiệp vụ nhưng ACK đang lỗi.
+- Consumers prefetched many messages due to `prefetch` while processing slowly.
+- DB pool exhausted; external API timing out; deadlocks or GC pauses.
+- Listener holds long-running transactions, delaying return and ACK.
+- Some deliveries finished business work while ACKs are failing.
 
-Hành động: kiểm tra thread dump, DB pool metrics, tracing p95, retry strategy, prefetch/concurrency và broker channel state. **Ready=0 không đồng nghĩa hoàn tất**.
+Actions: inspect thread dumps, DB pool metrics, tracing P95, retry strategy, prefetch/concurrency settings, and broker channel state. **Ready=0 does not mean completion.**
 
-### 22.3. Publisher confirm ACK nhưng không có DB effect
+### 22.3. Publisher confirm ACK but zero DB effect
 
-Điều tra:
+Investigate:
 
-1. `getReturned()` có khác null không? Có thể unroutable.
-2. Broker queue có message/consumer không?
-3. Listener đã nhận nhưng bị conversion error/validation không?
-4. DLQ có tăng không?
-5. Có duplicate bị inbox chặn không?
-6. DB commit thành công hay rollback vì exception?
-7. Message có bị gửi sang vhost/queue khác không?
+1. Is `getReturned()` non-null? Message may be unroutable.
+2. Does the broker queue hold messages or have active consumers?
+3. Did the listener receive the message and hit a conversion or validation error?
+4. Did the DLQ grow?
+5. Was it filtered as a duplicate by the inbox?
+6. Did the DB transaction commit or roll back due to an exception?
+7. Was the message sent to a different vhost or queue?
 
-**Không nên:** kết luận mất message chỉ dựa vào confirm ACK và không thấy app log.
+**Do not:** conclude a message was lost solely from seeing confirm ACK and no app log.
 
-### 22.4. Tracing đứt đoạn
+### 22.4. Broken traces
 
-- Có đủ dependencies tracing bridge/exporter không?
-- App đang chạy Boot 3.5 hay 4.x? Property có đúng phiên bản?
-- `spring.rabbitmq.template.observation-enabled` và `listener.simple.observation-enabled` đã bật ở **bean thực** chưa?
-- Có custom template/container không được configurer nhận?
-- Có message postprocessor xóa tracing headers không?
-- Sampling hoặc Zipkin endpoint lỗi không?
-- Outbox relay async có tạo root trace mới khi HTTP context hết không?
-- Có batch listener (không tự tạo observation) hoặc custom executor thiếu propagation không?
+- Are tracing bridge/exporter dependencies present?
+- Is the app on Boot 3.5 or 4.x? Do properties match the version?
+- Are `spring.rabbitmq.template.observation-enabled` and `listener.simple.observation-enabled` enabled on the **actual beans**?
+- Was a custom template/container skipped by Boot auto-configuration?
+- Did a message post-processor strip tracing headers?
+- Is sampling dropping traces or is the Zipkin endpoint failing?
+- Does an async outbox relay start a new root trace after the HTTP context ends?
+- Is a batch listener (no built-in observation) or custom executor missing context propagation?
 
-Một trace thiếu span chưa chứng minh business mất message. Kiểm tra DB, metrics, log và broker song song.
+A missing span does not prove business message loss. Cross-check DB, metrics, logs, and broker in parallel.
 
-## 23. Đưa lab vào CI mà không tạo test flaky
+## 23. Putting the lab into CI without flaky tests
 
-Một pipeline CI tối thiểu:
+A minimal CI pipeline:
 
 ```text
 checkout source
   -> setup JDK 17
-  -> start Docker daemon / runner hỗ trợ Testcontainers
+  -> start Docker daemon / runner supporting Testcontainers
   -> ./gradlew test
-  -> publish JUnit XML reports, logs đã redacted
-  -> optional: integration/chaos suite riêng
-  -> fail nếu assertions về DB/DLQ/returns/consumer outcome thất bại
+  -> publish JUnit XML reports, redacted logs
+  -> optional: separate integration/chaos suite
+  -> fail if assertions on DB/DLQ/returns/consumer outcomes fail
 ```
 
-Lệnh ví dụ:
+Example commands:
 
 ```bash
 ./gradlew clean test
 ./gradlew test --tests '*LabFlowIT'
 ```
 
-**Không bắt buộc chạy full Grafana/Zipkin trong mọi unit test:** phần unit/integration nhanh tập trung vào business correctness. Để kiểm tra tracing end-to-end, thêm một **smoke test môi trường** khởi động Zipkin và query spans qua API, có timeout/retry, nhưng đừng yêu cầu tracing backend là dependency bắt buộc của giao dịch nghiệp vụ.
+**Do not require full Grafana/Zipkin in every unit test:** fast unit/integration runs focus on business correctness. To verify end-to-end tracing, add a dedicated **environment smoke test** spinning up Zipkin and querying spans via API with timeouts/retries, without making the tracing backend a hard dependency of business transactions.
 
-### 23.1. Quy tắc chống flaky
+### 23.1. Anti-flakiness rules
 
-- Sử dụng **eventId/orderId mới mỗi test**; không dùng cùng tên `ORD-1` giữa các test chạy parallel.
-- Các tests chia sẻ queue/DLQ có thể tranh message; giới hạn parallel hoặc tách vhost/queue/container.
-- Tránh `Thread.sleep(1000)` như một assertion. Dùng Awaitility cho DB state; khi test duplicate, đợi đủ attempts/requeue kết thúc rồi assert lại.
-- Testcontainers `@Container` static sống theo class; không dừng RabbitMQ/PostgreSQL trong một method rồi để method kế tiếp sử dụng context hỏng.
-- Không gắn `@Transactional` lên toàn method test asynchronous nếu cần thấy commit từ consumer thread.
-- Đặt timeout **vừa đủ** với CI chậm; nếu hết timeout phải in diagnostics: ready/unacked/consumers/DLQ, logs và last DB state.
-- Nếu Redis/API ngoài không thuộc phạm vi bài, mock ở boundary thích hợp; broker và PostgreSQL vẫn phải **thật** cho integration guarantees.
-- Không purge queue production hoặc dùng credentials production khi chạy CI.
-- Chạy suite với logging DEBUG có giới hạn trong CI khi thất bại; tránh log toàn bộ payload nhạy cảm.
+- Generate **fresh `eventId`/`orderId` values per test**; never share static names like `ORD-1` across parallel tests.
+- Tests sharing a queue/DLQ can steal each other's messages; limit parallelism or isolate by vhost/queue/container.
+- Avoid `Thread.sleep(1000)` as an assertion. Use Awaitility for DB state; when testing duplicates, wait for attempts/requeues to complete before asserting.
+- Static Testcontainers `@Container` fields live for the test class; never stop RabbitMQ/PostgreSQL inside one method if subsequent methods share the Spring context.
+- Never annotate asynchronous end-to-end test methods with `@Transactional` if you need consumer threads to observe commits.
+- Set **realistic timeouts** for slow CI runners; on timeout, print diagnostics: ready/unacked/consumers/DLQ, logs, and latest DB state.
+- If external Redis/APIs are out of scope, mock at the boundary; keep RabbitMQ and PostgreSQL **real** for integration guarantees.
+- Never purge production queues or use production credentials in CI.
+- Enable bounded `DEBUG` logging on CI failures while avoiding logging sensitive payloads verbatim.
 
-## 24. Tối ưu tài nguyên của pipeline metrics và traces
+## 24. Resource tuning for metrics and trace pipelines
 
-Một hệ thống quan sát tốt cũng phải **không làm broker/app quá tải**:
+Good observability must **not overload the broker or app**:
 
-| Lĩnh vực | Khuyến nghị |
+| Area | Recommendation |
 | --- | --- |
-| RabbitMQ Prometheus | Dùng `/metrics/detailed` chỉ với families cần; tránh `per-object` toàn bộ khi có nhiều queue |
-| Scrape interval | 15–30s cho lab/nhóm dịch vụ nhỏ; đo exporter CPU/latency theo kích thước cluster |
-| Tracing sampling | 100% chỉ cho lab; production điều chỉnh theo traffic, error rate và retention |
-| Metric labels | Chỉ dùng queue, service, outcome, environment, listener ID hữu hạn |
-| Log fields | eventId/orderId/traceId có thể tìm kiếm, nhưng redact secrets và hạn chế PII |
-| Trace attributes | Không đẩy raw body, card/token, request headers nhạy cảm |
-| Dashboard | Dùng template variables có giới hạn; tránh query quét toàn bộ instance/queue khi không cần |
-| Exporter failure | Telemetry không nên block consumer transaction hoặc làm ACK thành công giả |
-| Retention | Đặt retention riêng cho logs, metrics, traces, DLQ theo compliance/SLO |
-| Alert grouping | Group theo queue/service/cluster để tránh một broker outage page hàng chục Pod |
+| RabbitMQ Prometheus | Request `/metrics/detailed` only for needed families; avoid full `per-object` when queue counts are large |
+| Scrape interval | 15–30s for labs/small services; measure exporter CPU/latency as cluster size grows |
+| Tracing sampling | 100% in labs only; tune production rates by traffic, error rate, and retention |
+| Metric labels | Restrict to bounded labels: queue, service, outcome, environment, listener ID |
+| Log fields | Searchable `eventId`/`orderId`/`traceId`, with redacted secrets and minimized PII |
+| Trace attributes | Never attach raw bodies, cards/tokens, or sensitive request headers |
+| Dashboards | Use bounded template variables; avoid unnecessary scans across all instances/queues |
+| Exporter failure | Telemetry must never block consumer transactions or produce fake ACKs |
+| Retention | Configure independent retention for logs, metrics, traces, and DLQs per compliance/SLO |
+| Alert grouping | Group by queue/service/cluster so one broker outage doesn't page dozens of Pods |
 
-Trên nhiều RabbitMQ nodes, Prometheus cần scrape **từng broker node** theo hướng dẫn RabbitMQ; khi aggregate per-queue metrics phải hiểu semantics per-node và tránh double count giữa jobs. Mẫu Compose một node không đại diện nguyên vẹn cho cluster quorum production.
+Across multi-node RabbitMQ clusters, Prometheus must scrape **every broker node** per RabbitMQ guidance; when aggregating per-queue metrics, understand per-node semantics and avoid double-counting across jobs. A single-node Compose setup does not fully mirror a production quorum cluster.
 
-## 25. Mở rộng bài lab sau khi tiêu chí tối thiểu đã đạt
+## 25. Extending the lab after meeting minimum criteria
 
-Bài này thực hành luồng publish–consume–DB giản lược. Có thể nâng cấp tuần tự:
+This lab covers a simplified publish–consume–DB pipeline. You can iterate incrementally:
 
-1. **Transactional outbox ở producer:** commit Order state + outbox record cùng DB transaction, relay có claim/lease và kiểm soát confirms/returns.
-2. **Retry delayed queue:** phân loại lỗi tạm thời và poison message, TTL+DLX hoặc RabbitMQ delayed-retry strategy phù hợp, tránh requeue storm.
-3. **Publisher/consumer nhiều replica:** tính tổng concurrency, prefetch, Hikari pool; đo redelivery khi rolling update.
-4. **Distributed tracing liên service:** tách API và Consumer thành hai ứng dụng, sử dụng Zipkin cùng backend; kiểm tra trace propagation qua AMQP.
-5. **SLO end-to-end:** đo thời gian từ lúc event được commit ở producer tới business effect ở consumer (khác listener processing time).
-6. **Quorum queue và DLQ safety:** thử RabbitMQ node outage, dead-letter strategy phù hợp.
-7. **Chaos test có Toxiproxy:** tách mất publish confirm, mất consumer ACK, mất trace exporter và DB timeout.
-8. **Alert automation:** Grafana/Alertmanager route đúng đội ownership, thêm runbook URL và tránh alert storm.
+1. **Transactional outbox on the producer:** commit Order state + outbox record in one DB transaction, with a claim/lease relay tracking confirms/returns.
+2. **Delayed retry queues:** distinguish transient errors from poison messages using TTL+DLX or RabbitMQ delayed-retry patterns to avoid requeue storms.
+3. **Multi-replica publishers/consumers:** size total concurrency, prefetch, and Hikari pools; measure redelivery during rolling updates.
+4. **Cross-service distributed tracing:** split API and Consumer into separate apps pointing at Zipkin; verify trace propagation across AMQP.
+5. **End-to-end SLOs:** measure elapsed time from producer event commit to consumer business effect (distinct from listener processing duration).
+6. **Quorum queues and DLQ safety:** test RabbitMQ node outages and dead-letter strategies.
+7. **Chaos testing with Toxiproxy:** independently inject dropped publish confirms, lost consumer ACKs, down trace exporters, and DB timeouts.
+8. **Alert automation:** configure Grafana/Alertmanager team routing, attach runbook URLs, and prevent alert storms.
 
-Mỗi phần mở rộng cần giữ một test baseline để biết thay đổi làm tăng độ tin cậy hay chỉ thay đổi cách ghi metrics.
+With each extension, keep a baseline test so you know whether a change truly improved reliability or only altered metrics emission.
 
-## 26. Checklist kết thúc bài thực hành
+## 26. Lab completion checklist
 
-- [ ] Đã chọn đúng baseline Spring Boot 3.5/Spring AMQP 3.2, không trộn Jackson/Retry/AMQP 1.0 khác?
-- [ ] Có RabbitMQ exchange/queue/binding và DLX/DLQ được kiểm chứng trên broker thật?
-- [ ] Producer bật correlated confirms + mandatory returns và phân biệt ACK với unroutable?
-- [ ] Consumer dùng DTO cố định, validation và giới hạn payload, không tin type headers không kiểm soát?
-- [ ] Inbox và projection dùng unique constraints, commit trong cùng local DB transaction?
-- [ ] Có test gửi cùng eventId và khác eventId nhưng cùng orderId?
-- [ ] Có test invalid JSON đi vào DLQ và không tạo side effect?
-- [ ] Có test wrong routing key nhận mandatory return?
-- [ ] Có kịch bản post-DB-commit/pre-ACK và hiểu redelivery không bằng exactly-once?
-- [ ] Testcontainers RabbitMQ/PostgreSQL dùng ports động, test không phụ thuộc broker/DB của developer?
-- [ ] Test dùng Awaitility chờ state, tránh đồng hồ ngủ cố định và `@Transactional` test che lỗi?
-- [ ] `RabbitTemplate` và listener container **thực sự** bật Observation?
-- [ ] Đã xem được HTTP/publish/consume/business spans ở Zipkin với sampling lab?
-- [ ] Đã kiểm tra `/actuator/prometheus` và `/metrics/detailed` có metrics cần thiết?
-- [ ] Grafana có ready, unacked, consumers, DLQ, ACK/redelivery rate, duplicates, publisher outcomes, latency?
-- [ ] Có alert cho target down, consumer=0+backlog, DLQ tăng và unroutable publish?
-- [ ] Có runbook đi từ alert tới DB/broker/trace bằng business/event ID?
-- [ ] Đã phân biệt **metrics** (xu hướng), **traces** (quan hệ/timing), **logs** (ngữ cảnh) và **database** (sự thật nghiệp vụ)?
-- [ ] Traces/logs/metrics không làm lộ secret hoặc tạo cardinality vô hạn?
-- [ ] Có kế hoạch vận hành/CI, tách negative testing và chaos suite khỏi production?
+- [ ] Selected the Spring Boot 3.5/Spring AMQP 3.2 baseline without mixing incompatible Jackson/Retry/AMQP 1.0 APIs?
+- [ ] Verified RabbitMQ exchange/queue/binding and DLX/DLQ on a real broker?
+- [ ] Enabled correlated confirms + mandatory returns on the producer and distinguished ACK from unroutable?
+- [ ] Built the consumer with fixed DTO parsing, validation, and payload bounds instead of trusting arbitrary type headers?
+- [ ] Protected inbox and projection with unique constraints committed in the same local DB transaction?
+- [ ] Tested duplicate `eventId` and different `eventId` sharing the same `orderId`?
+- [ ] Tested invalid JSON landing in the DLQ with zero side effects?
+- [ ] Tested wrong routing key receiving a mandatory return?
+- [ ] Tested post-DB-commit/pre-ACK fault injection and verified redelivery does not equal exactly-once without idempotency?
+- [ ] Used dynamic Testcontainers ports for RabbitMQ/PostgreSQL without depending on a developer's local broker/DB?
+- [ ] Used Awaitility for state assertions rather than fixed sleeps or `@Transactional` tests hiding async bugs?
+- [ ] Enabled Observation on the **actual** `RabbitTemplate` and listener container beans?
+- [ ] Inspected HTTP/publish/consume/business spans in Zipkin under lab sampling?
+- [ ] Verified `/actuator/prometheus` and `/metrics/detailed` expose required series?
+- [ ] Built Grafana panels for ready, unacked, consumers, DLQ, ACK/redelivery rate, duplicates, publisher outcomes, and latency?
+- [ ] Configured alerts for target down, consumer=0+backlog, growing DLQ, and unroutable publishes?
+- [ ] Prepared a runbook tracing from alert to DB/broker/traces using business/event IDs?
+- [ ] Clearly separated **metrics** (trends), **traces** (relationships/timing), **logs** (context), and **database** (business truth)?
+- [ ] Ensured traces/logs/metrics never leak secrets or introduce unbounded cardinality?
+- [ ] Separated CI/CD negative testing and chaos suites from production alerting and operations?
 
-**Kết luận:** một bài lab Spring AMQP chỉ thực sự hoàn chỉnh khi **không những gửi/nhận được message, mà còn chứng minh được kết quả đúng khi retry/lặp, kiểm thử được routing và dead-letter, nhìn thấy trace từ publisher đến consumer, đồng thời vận hành bằng dashboard/alert có hành động cụ thể**. Testcontainers chứng minh broker và database thực sự phối hợp; Micrometer Observation/Zipkin cho thấy mối quan hệ giữa các bước; Prometheus/Grafana mô tả tình trạng queue và độ trễ. Kết hợp các nguồn bằng chứng đó giúp xử lý sự cố mà không nhầm publisher confirms, consumer ACK, telemetry và business commit với nhau.
+**Conclusion:** a Spring AMQP lab is only truly complete when **it not only sends and receives messages, but also proves correct outcomes under retries/duplicates, verifies routing and dead-lettering, traces messages from producer to consumer, and operates via actionable dashboards and alerts**. Testcontainers proves the broker and database actually work together; Micrometer Observation/Zipkin reveals causal relationships across steps; Prometheus/Grafana surfaces queue health and latency. Combining these evidence sources lets you troubleshoot incidents without confusing publisher confirms, consumer ACKs, telemetry, and business commits.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `TestRabbitTemplate` và giới hạn của test không có broker.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): bật `observationEnabled` cho `RabbitTemplate`/listener, convention và batch limitation.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `TestRabbitTemplate`, and limitations of brokerless tests.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): enabling `observationEnabled` on `RabbitTemplate`/listeners, conventions, and batch limitations.
 - [Spring AMQP 3.2 — Micrometer Observation Metrics/Spans](https://docs.spring.io/spring-amqp/reference/3.2/appendix/micrometer.html): `spring.rabbit.listener`, `spring.rabbit.template`, tags/metric conventions.
-- [Spring AMQP — Micrometer Timers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html): tên `spring.rabbitmq.listener` khi dùng timer mode cũ.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer tracing bridge, Zipkin, sampling và Spring Boot auto-configuration.
-- [Spring Boot 3.5 — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `spring.rabbitmq.*.observation-enabled`, publisher confirms/returns, listener retry và tracing props.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html): dynamic properties/service connections trong integration tests.
-- [Testcontainers — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): container broker và dependencies theo Testcontainers version.
-- [Testcontainers — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): database thật cho transaction/unique constraint tests.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `rabbitmq_prometheus`, port 15692, `/metrics/detailed` và series per-queue.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): management vs Prometheus plugin, giới hạn metrics và health.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): confirm/ACK hai ranh giới riêng, redelivery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): reject/DLX/DLQ, chính sách dead-letter và lưu ý mất message khi routing.
+- [Spring AMQP — Micrometer Timers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html): `spring.rabbitmq.listener` name when using legacy timer mode.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): Micrometer tracing bridge, Zipkin, sampling, and Spring Boot auto-configuration.
+- [Spring Boot 3.5 — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `spring.rabbitmq.*.observation-enabled`, publisher confirms/returns, listener retry, and tracing properties.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html): dynamic properties/service connections in integration tests.
+- [Testcontainers — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): broker container and dependencies by Testcontainers version.
+- [Testcontainers — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): real database for transaction/unique constraint tests.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `rabbitmq_prometheus`, port 15692, `/metrics/detailed`, and per-queue series.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): management vs. Prometheus plugin, metric limits, and health.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): confirm/ACK as two distinct boundaries, redelivery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): reject/DLX/DLQ, dead-letter policies, and routing loss caveats.
+

@@ -1,38 +1,38 @@
-# Thiết kế cấu trúc cho nhiều nhóm và nhiều môi trường
+# Designing Repository Structure for Multiple Teams and Multiple Environments
 
-Khi một vài ứng dụng dùng chung Spring Cloud Config, một repository đơn giản có thể chỉ cần `application.yml` và một số file theo tên ứng dụng. Khi nền tảng phát triển thành hàng chục dịch vụ, nhiều nhóm và nhiều môi trường, cách đặt file tùy ý sẽ nhanh chóng gây khó khăn: khó biết ai sở hữu một thuộc tính, cấu hình dùng chung bị thay đổi ngoài dự kiến, các môi trường lệch nhau và việc quay lại phiên bản an toàn trở nên phức tạp.
+When a handful of applications share Spring Cloud Config, a simple repository might only need `application.yml` and a few files named after the applications. As a platform grows to dozens of services, multiple teams, and multiple environments, ad-hoc file placement quickly causes friction: it becomes hard to know who owns a property, shared configuration gets modified unexpectedly, environments drift apart, and rolling back to a safe version becomes complex.
 
-Thiết kế repository cấu hình cần trả lời được bốn câu hỏi: **cấu hình nằm ở đâu, ai được thay đổi, môi trường nào nhận phiên bản nào và làm thế nào để kiểm chứng thay đổi trước khi phân phối**. Spring Cloud Config cung cấp cơ chế đọc cấu hình theo application, profile và label; Git cung cấp lịch sử và quy trình review. Cấu trúc repository tốt kết hợp hai cơ chế đó thành một quy trình có thể duy trì khi số lượng nhóm và dịch vụ tăng lên.
+Configuration repository design must answer four questions: **where does the configuration live, who is allowed to change it, which environment receives which version, and how are changes verified before distribution**. Spring Cloud Config provides the mechanism to read configuration by application, profile, and label; Git provides history and a review workflow. A good repository structure combines those two mechanisms into a process that remains maintainable as the number of teams and services scales.
 
-## 1. Nguyên tắc tổ chức repository
+## 1. Repository Organization Principles
 
-Một repository cấu hình cần tuân thủ một số nguyên tắc:
+A configuration repository should follow several principles:
 
-1. **Dễ tìm:** tên file và thư mục phản ánh rõ ứng dụng, profile hoặc phạm vi dùng chung.
-2. **Có chủ sở hữu:** mỗi phần cấu hình có nhóm chịu trách nhiệm review và xử lý sự cố.
-3. **Tách phần dùng chung và phần riêng:** thay đổi một dịch vụ không làm các dịch vụ khác nhận cấu hình ngoài ý muốn.
-4. **Có thể tái lập:** cùng một label phải xác định được phiên bản cấu hình đã phân phối.
-5. **Dễ kiểm chứng:** pull request có thể chạy kiểm tra cú pháp, schema, quy tắc bảo mật và các profile cần hỗ trợ.
-6. **Ít trùng lặp:** giá trị mặc định được định nghĩa một lần; chỉ ghi đè khi có khác biệt thực sự.
-7. **An toàn:** repository không chứa bí mật dạng rõ; quyền đọc và ghi được cấp theo nhu cầu.
+1. **Easy to locate:** filenames and directories clearly reflect the application, profile, or shared scope.
+2. **Clear ownership:** every section of configuration has a team responsible for reviews and incident response.
+3. **Separate shared and specific parts:** changing one service does not cause other services to receive unintended configuration.
+4. **Reproducible:** the same label must identify the exact configuration version that was distributed.
+5. **Easy to verify:** pull requests can run syntax checks, schema checks, security rules, and tests across required profiles.
+6. **Minimal duplication:** default values are defined once; overrides happen only when there is a real difference.
+7. **Secure:** the repository contains no plaintext secrets; read and write permissions are granted on a need-to-have basis.
 
-Không có một cấu trúc thư mục duy nhất phù hợp cho mọi tổ chức. Cần chọn cấu trúc tương ứng với số ứng dụng, cách chia nhóm, yêu cầu cô lập quyền và khả năng cấu hình `search-locations` hoặc `search-paths` của Config Server.
+There is no single directory structure suitable for every organization. Choose a layout matching the number of applications, team structure, permission isolation requirements, and Config Server's `search-locations` or `search-paths` capabilities.
 
-## 2. Hiểu cách Spring Cloud Config tìm file
+## 2. Understanding How Spring Cloud Config Locates Files
 
-Với Git backend, Spring Cloud Config Server thường tìm cấu hình theo tên ứng dụng và profile. Một quy ước file phổ biến là:
+With a Git backend, Spring Cloud Config Server normally locates configuration by application name and profile. A common file convention is:
 
-| Tên file | Phạm vi |
+| Filename | Scope |
 |---|---|
-| `application.yml` | Giá trị mặc định dùng chung cho các ứng dụng |
-| `application-production.yml` | Giá trị dùng chung khi profile `production` hoạt động |
-| `order-service.yml` | Cấu hình riêng của `order-service` |
-| `order-service-staging.yml` | Cấu hình `order-service` khi chạy profile `staging` |
-| `order-service-production.yml` | Cấu hình `order-service` khi chạy profile `production` |
+| `application.yml` | Default values shared across applications |
+| `application-production.yml` | Shared values when the `production` profile is active |
+| `order-service.yml` | Configuration specific to `order-service` |
+| `order-service-staging.yml` | Configuration for `order-service` when running the `staging` profile |
+| `order-service-production.yml` | Configuration for `order-service` when running the `production` profile |
 
-Config Client yêu cầu cấu hình bằng tên ứng dụng, profile và label. Ví dụ, request cho `order-service`, profile `production`, label `release-2026-11` sẽ yêu cầu bộ cấu hình tương ứng từ phiên bản repository được chọn. Config Server kết hợp các property source chung và riêng theo quy tắc của backend và phiên bản đang dùng.
+A Config Client requests configuration using application name, profile, and label. For example, a request for `order-service`, profile `production`, label `release-2026-11` requests the corresponding configuration set from the selected repository version. Config Server combines shared and application-specific property sources according to the rules of its backend and active version.
 
-Ví dụ repository dạng phẳng:
+Example of a flat repository:
 
 ```text
 config-repo/
@@ -47,9 +47,9 @@ config-repo/
 └── inventory-service-production.yml
 ```
 
-Cấu trúc này dễ bắt đầu và phù hợp khi số lượng file chưa lớn. Nó dùng trực tiếp quy ước tên file thông dụng của Config Server, không đòi hỏi phải thiết kế thêm đường dẫn tìm kiếm.
+This structure is easy to start with and works well when the file count is still small. It relies directly on Config Server's standard filename conventions without requiring additional search path design.
 
-Khi repository có nhiều thư mục, có thể dùng `search-paths` để Config Server tìm cấu hình ở các vị trí được khai báo. Ví dụ cấu hình server:
+When a repository has multiple directories, `search-paths` can instruct Config Server to look for configuration in declared locations. Example server configuration:
 
 ```yaml
 spring:
@@ -63,29 +63,29 @@ spring:
             - '{application}/{profile}'
 ```
 
-Các placeholder và cú pháp search path cần được kiểm tra theo phiên bản Spring Cloud Config đang dùng. Không nên chuyển file vào thư mục con rồi mặc định cho rằng Config Server sẽ tự tìm thấy; phải cấu hình và kiểm thử đường dẫn tìm kiếm trước.
+Search path placeholders and syntax must be verified against the Spring Cloud Config version in use. Do not move files into subdirectories and assume Config Server will automatically find them; configure and test the search paths first.
 
-## 3. Chọn cách chia repository: một kho hay nhiều kho
+## 3. Choosing How to Split Repositories: Monorepo vs. Multi-Repo
 
-Có hai cách tổ chức thường gặp. Một kho chung (monorepo) lưu cấu hình của nhiều ứng dụng; nhiều kho riêng (multi-repo) tách cấu hình theo nhóm, miền nghiệp vụ hoặc mức độ nhạy cảm.
+Two organizational models are common. A single shared repository (monorepo) stores configuration for many applications; multiple separate repositories (multi-repo) split configuration by team, business domain, or sensitivity level.
 
-| Tiêu chí | Một repository chung | Nhiều repository |
+| Criterion | Single Shared Repository | Multiple Repositories |
 |---|---|---|
-| Quản trị thay đổi | Một nơi review và phát hành quy ước chung | Mỗi nhóm có vòng đời phát hành riêng |
-| Chia sẻ cấu hình | Dễ dùng `application.yml` và profile chung | Cần định nghĩa rõ phần chia sẻ hoặc nguồn cấu hình chung |
-| Quyền truy cập | Dễ cấp quyền rộng hơn mức cần thiết nếu nhiều nhóm cùng repo | Có thể cô lập quyền đọc/ghi theo repository |
-| Quy mô thay đổi | Pull request có thể lớn và nhiều nhóm cùng chạm file | Thay đổi phân tán, cần quản lý nhiều repo và credential |
-| Vận hành Config Server | Một backend và quy tắc chung | Có thể cần nhiều repository URI hoặc nhiều cấu hình server |
+| Change governance | One place to review and release shared conventions | Each team has its own release lifecycle |
+| Configuration sharing | Easy to use `application.yml` and shared profiles | Must explicitly define the shared portion or shared config source |
+| Access permissions | Easy to grant broader access than needed when many teams share a repo | Read/write access can be isolated per repository |
+| Change scope | Pull requests can grow large with multiple teams touching files | Changes are distributed; requires managing multiple repos and credentials |
+| Config Server operations | Single backend and shared rules | May require multiple repository URIs or multiple server configs |
 
-**Một repository chung** phù hợp khi tổ chức có quy trình review thống nhất, các nhóm được phép đọc phần lớn cấu hình và cần dùng chung nhiều giá trị. Có thể dùng `CODEOWNERS`, branch protection và quy tắc pull request để chỉ định người review theo file hoặc thư mục.
+**A single shared repository** fits when the organization has a unified review workflow, teams are allowed to read most configuration, and many values are shared. You can use `CODEOWNERS`, branch protection, and pull request rules to assign reviewers by file or directory.
 
-**Nhiều repository** phù hợp khi các nhóm có quyền sở hữu độc lập, lịch phát hành khác nhau hoặc cần cô lập quyền đọc. Nếu một nhóm không được phép đọc cấu hình của nhóm khác, chỉ đặt file vào thư mục riêng trong cùng repo không tạo ra ranh giới bảo mật Git. Cần dùng repository riêng hoặc cơ chế phân phối có kiểm soát phù hợp với yêu cầu cô lập.
+**Multiple repositories** fit when teams have independent ownership, separate release schedules, or require read isolation. If one team is not allowed to read another team's configuration, merely placing files in separate directories inside the same repo does not create a Git security boundary. You need separate repositories or a controlled distribution mechanism suited to the isolation requirement.
 
-Quyết định cũng cần tính đến Config Server. Một Config Server có thể được cấu hình với nhiều backend hoặc nhiều URI theo quy tắc tìm kiếm; nếu tổ chức dùng nhiều server, cần quản lý endpoint, xác thực, khả năng sẵn sàng và phiên bản client một cách nhất quán.
+The decision must also factor in Config Server. One Config Server can be configured with multiple backends or multiple URIs via lookup rules; if the organization runs multiple servers, endpoints, authentication, availability, and client versions must be managed consistently.
 
-## 4. Thiết kế cấu trúc thư mục cho nhiều nhóm
+## 4. Designing a Directory Structure for Multiple Teams
 
-Nếu chọn monorepo và muốn nhóm cấu hình theo chủ sở hữu, có thể tổ chức thư mục theo nhóm hoặc domain. Ví dụ:
+If you choose a monorepo and want to group configuration by owner, you can organize directories by team or domain. For example:
 
 ```text
 config-repo/
@@ -107,7 +107,7 @@ config-repo/
         └── inventory-service-production.yml
 ```
 
-Đây là cách tổ chức minh họa, không phải quy ước tự động mà Config Server nhận biết trong mọi cấu hình. Với cây thư mục trên, có thể khai báo các search path tương ứng trong Git backend, ví dụ:
+This is an illustrative layout, not a convention that Config Server recognizes automatically in every configuration. With the directory tree above, you can declare corresponding search paths in the Git backend, for example:
 
 ```yaml
 spring:
@@ -121,15 +121,15 @@ spring:
             - 'supply/{application}'
 ```
 
-Các placeholder và cú pháp search path cần được kiểm tra theo phiên bản Spring Cloud Config đang dùng. Cấu trúc thực tế phải khớp đường dẫn được tìm kiếm; không nên chuyển file vào thư mục con rồi mặc định cho rằng Config Server sẽ tự tìm thấy. Cũng cần tránh việc nhiều thư mục cùng chứa một file có cùng tên nếu thứ tự tìm kiếm có thể làm kết quả trở nên khó đoán.
+Search path placeholders and syntax must be verified for the Spring Cloud Config version in use. The actual structure must match the searched paths; do not move files into subdirectories assuming Config Server will find them automatically. Also avoid placing files with the same name in multiple directories if search order could make results unpredictable.
 
-Một phương án khác là giữ file theo quy ước tên ở root và dùng `CODEOWNERS` để phân công quyền review. Cách này đơn giản hơn về cấu hình Config Server nhưng thư mục root có thể trở nên dài khi số lượng dịch vụ lớn.
+Another option is keeping files by naming convention at the root and using `CODEOWNERS` to assign review authority. This keeps Config Server configuration simpler, though the root directory can grow long as the number of services increases.
 
-### Cấu hình dùng chung và cấu hình theo ứng dụng
+### Shared Configuration vs. Application-Specific Configuration
 
-`application.yml` nên chứa những giá trị thật sự có thể áp dụng cho nhiều ứng dụng, chẳng hạn định dạng log hoặc một số timeout mặc định đã được thống nhất. Các thuộc tính chỉ có ý nghĩa với một dịch vụ nên nằm trong file riêng của dịch vụ đó.
+`application.yml` should hold values that genuinely apply across multiple applications, such as log formats or agreed default timeouts. Properties meaningful to only one service belong in that service's own file.
 
-Ví dụ:
+For example:
 
 ```yaml
 # application.yml
@@ -154,13 +154,13 @@ inventory:
   service-id: inventory-service
 ```
 
-Không đưa mọi thuộc tính vào `application.yml` chỉ để tránh lặp. Một giá trị chung sai có thể ảnh hưởng đến tất cả ứng dụng. Chỉ chia sẻ khi ngữ nghĩa, đơn vị đo, giới hạn và cách vận hành thực sự giống nhau.
+Do not put every property into `application.yml` just to avoid repetition. A bad shared value can affect all applications. Share only when semantics, measurement units, bounds, and operational behavior are genuinely identical.
 
-## 5. Tổ chức profile và môi trường
+## 5. Organizing Profiles and Environments
 
-Profile biểu diễn biến thể cấu hình theo môi trường hoặc mục đích chạy, ví dụ `development`, `staging` và `production`. Với mỗi ứng dụng, chỉ tạo file profile khi có thuộc tính cần thay đổi. Không cần sao chép toàn bộ file ứng dụng vào mọi môi trường.
+Profiles represent configuration variants by environment or runtime purpose—such as `development`, `staging`, and `production`. For each application, create a profile file only when there are properties that need to change. Do not copy the entire application file for every environment.
 
-Ví dụ:
+For example:
 
 ```yaml
 # order-service.yml
@@ -182,52 +182,52 @@ checkout:
   max-retries: 1
 ```
 
-Trong ví dụ này, `staging` chỉ ghi đè timeout; các thuộc tính khác vẫn lấy từ cấu hình chung của ứng dụng. `production` thay cả timeout và số lần retry. Cách viết phần khác biệt giúp giảm trùng lặp và làm rõ chủ đích.
+In this example, `staging` overrides only the timeout; other properties still come from the application's baseline configuration. `production` changes both timeout and retry count. Writing only differences reduces duplication and clarifies intent.
 
-Không nên dùng profile làm cơ chế phân quyền. Một client có thể yêu cầu profile `production` nếu nó có quyền truy cập Config Server và backend cho phép. Việc ai được đọc cấu hình production phải được bảo vệ bằng xác thực, authorization, quyền repository và chính sách phân phối tương ứng.
+Do not use profiles as an authorization mechanism. A client can request the `production` profile if it can reach Config Server and the backend permits it. Who is allowed to read production configuration must be protected through authentication, authorization, repository permissions, and corresponding distribution policies.
 
-Nếu cần vùng, tenant hoặc nhóm triển khai ngoài môi trường, hãy quyết định rõ chúng được biểu diễn bằng profile, application name, label hay cấu trúc repository. Tránh tạo tổ hợp profile không kiểm soát như `prod-eu-blue-canary-team-a`; số tổ hợp tăng nhanh sẽ làm cấu hình khó kiểm thử. Chỉ tạo biến thể khi nó thay đổi hành vi hoặc tài nguyên thật sự.
+If you need regions, tenants, or deployment groups beyond environments, decide explicitly whether they are represented by profile, application name, label, or repository structure. Avoid creating uncontrolled profile combinations like `prod-eu-blue-canary-team-a`; combinatorial growth quickly makes configuration hard to test. Create a variant only when it changes real behavior or resources.
 
-## 6. Dùng label và Git để phát hành cấu hình
+## 6. Using Labels and Git to Release Configuration
 
-Label trong Spring Cloud Config xác định phiên bản backend được dùng khi lấy cấu hình. Với Git backend, label thường là branch, tag hoặc commit. Profile trả lời “cấu hình cho trường hợp chạy nào”; label trả lời “phiên bản cấu hình nào”. Hai khái niệm này cần được quản lý riêng.
+A label in Spring Cloud Config identifies which backend version is used when retrieving configuration. With a Git backend, a label is typically a branch, tag, or commit. Profile answers “configuration for which runtime scenario?”; label answers “which configuration version?”. These two concepts must be managed separately.
 
-Một quy trình phát hành an toàn thường có các bước:
+A safe release workflow typically includes these steps:
 
-1. Nhóm sở hữu tạo pull request cho thay đổi cấu hình.
-2. CI kiểm tra cú pháp, schema, quy tắc bảo mật và các profile bị ảnh hưởng.
-3. Chủ sở hữu và nhóm nền tảng review, phê duyệt theo phạm vi.
-4. Thay đổi được merge vào nhánh tích hợp theo quy ước của tổ chức.
-5. Tạo tag hoặc chọn commit bất biến làm phiên bản phát hành.
-6. Triển khai hoặc cấu hình client dùng label đó ở staging; kiểm tra hành vi ứng dụng.
-7. Promote cùng phiên bản cấu hình đã xác minh sang production theo quy trình phê duyệt.
+1. The owning team opens a pull request for the configuration change.
+2. CI checks syntax, schema, security rules, and affected profiles.
+3. Owners and the platform team review and approve according to scope.
+4. The change is merged into the integration branch following organizational convention.
+5. Create a tag or select an immutable commit as the release version.
+6. Deploy or configure clients to use that label in staging; verify application behavior.
+7. Promote the exact same verified configuration version to production following the approval workflow.
 
-Ví dụ, cùng một commit `a1b2c3d` được kiểm thử ở staging rồi phát hành cho production. Cách này giúp đảm bảo nội dung cấu hình đã kiểm chứng chính là nội dung được triển khai. Nếu production dùng một branch riêng và nhóm chép tay thay đổi từ staging sang, hai môi trường có thể dần lệch nhau.
+For example, the same commit `a1b2c3d` is tested in staging and then released to production. This ensures the verified configuration content is the exact content deployed. If production uses a separate branch and teams manually copy changes from staging, the two environments can gradually drift apart.
 
-### Branch theo môi trường hay promotion cùng một phiên bản?
+### Per-Environment Branches or Promoting One Version?
 
-Có thể dùng branch riêng như `staging` và `production`, nhưng cần chấp nhận và kiểm soát nguy cơ drift giữa các nhánh. Mỗi lần thay đổi phải được merge hoặc cherry-pick đúng thứ tự; bỏ sót một commit có thể làm cấu hình hai môi trường khác nhau ngoài ý muốn.
+You can use separate branches such as `staging` and `production`, but you must accept and control the risk of drift between branches. Every change must be merged or cherry-picked in the right order; missing a single commit can cause the two environments' configurations to diverge unexpectedly.
 
-Một lựa chọn khác là giữ một nhánh phát triển chính và dùng tag hoặc commit label để phát hành cùng một snapshot cấu hình qua các môi trường. Sự khác nhau theo môi trường được biểu diễn bằng profile. Đây thường là cách dễ truy vết hơn khi muốn promotion một phiên bản đã kiểm thử.
+Another option is maintaining one main development branch and using tags or commit labels to promote the same configuration snapshot across environments. Differences between environments are expressed via profiles. This is generally easier to trace when you want to promote a verified version.
 
-Không có quy tắc bắt buộc mọi tổ chức phải dùng một chiến lược. Điều quan trọng là tài liệu hóa được label nào đang chạy ở từng môi trường, ai có quyền thay đổi nó và cách rollback về phiên bản trước.
+There is no mandatory rule forcing every organization into a single strategy. What matters is documenting which label is running in each environment, who is permitted to change it, and how to roll back to a prior version.
 
-## 7. Quy ước đặt tên và sở hữu
+## 7. Naming and Ownership Conventions
 
-Tên ứng dụng phải ổn định, duy nhất và nhất quán với `spring.application.name` của Config Client. Ví dụ:
+Application names must be stable, unique, and consistent with the Config Client's `spring.application.name`. For example:
 
-| Thành phần | Quy ước gợi ý | Ví dụ |
+| Element | Recommended Convention | Example |
 |---|---|---|
-| Tên ứng dụng | kebab-case, phản ánh service | `order-service` |
-| Profile | tên ngắn, nhất quán giữa dịch vụ | `development`, `staging`, `production` |
-| File cấu hình | `{application}.yml` | `order-service.yml` |
-| File profile | `{application}-{profile}.yml` | `order-service-production.yml` |
-| File dùng chung | `application.yml` | `application.yml` |
-| Label phát hành | tag hoặc commit có thể truy vết | `config-release-2026-11` |
+| Application name | kebab-case, reflecting the service | `order-service` |
+| Profile | short names, consistent across services | `development`, `staging`, `production` |
+| Configuration file | `{application}.yml` | `order-service.yml` |
+| Profile file | `{application}-{profile}.yml` | `order-service-production.yml` |
+| Shared file | `application.yml` | `application.yml` |
+| Release label | traceable tag or commit | `config-release-2026-11` |
 
-Mỗi dịch vụ nên có một nhóm sở hữu chịu trách nhiệm cho ý nghĩa của các thuộc tính, giới hạn hợp lệ và ảnh hưởng khi thay đổi. Nhóm nền tảng chịu trách nhiệm quy ước chung, quyền truy cập, pipeline và vận hành Config Server. Nhóm bảo mật có thể review các thay đổi liên quan đến secret reference, policy và credential.
+Each service should have an owning team responsible for the meaning of its properties, valid bounds, and the impact of changes. The platform team is responsible for shared conventions, access control, pipelines, and operating Config Server. The security team can review changes involving secret references, policies, and credentials.
 
-Trong monorepo, có thể dùng file `CODEOWNERS` để yêu cầu review theo đường dẫn. Ví dụ:
+In a monorepo, you can use a `CODEOWNERS` file to require reviews by path. For example:
 
 ```text
 /commerce/       @team-commerce
@@ -235,63 +235,63 @@ Trong monorepo, có thể dùng file `CODEOWNERS` để yêu cầu review theo �
 /shared/         @platform-team
 ```
 
-Đường dẫn trong ví dụ phải khớp cấu trúc thực tế của repository. `CODEOWNERS` hỗ trợ quy trình review Git; nó không tự giới hạn quyền đọc file đối với Config Client. Nếu cần cô lập quyền truy cập runtime, phải thiết kế authorization ở Config Server/backend hoặc tách repository/server theo ranh giới bảo mật.
+The paths in the example must match the actual repository structure. `CODEOWNERS` supports the Git review workflow; it does not by itself restrict file read access for Config Clients. If runtime access isolation is needed, authorization must be designed at Config Server/backend or repositories/servers must be split along security boundaries.
 
-## 8. Quản lý bí mật và quyền truy cập
+## 8. Secret Management and Access Control
 
-Repository cấu hình không nên chứa password, API token, private key hoặc credential dạng rõ. Git giữ lịch sử commit, vì vậy xóa một giá trị ở commit mới không xóa nó khỏi lịch sử cũ, bản clone hay bản sao lưu.
+Configuration repositories should not contain plaintext passwords, API tokens, private keys, or credentials. Git retains commit history, so deleting a value in a newer commit does not remove it from older history, clones, or backups.
 
-Thay vào đó, repository có thể lưu tên secret hoặc tham chiếu tới hệ thống quản lý bí mật. Ứng dụng dùng danh tính runtime để lấy giá trị từ Vault hoặc secret manager tương ứng. Nếu tổ chức có lý do cần lưu giá trị đã mã hóa, khóa giải mã phải được quản lý bên ngoài repository và quyền gọi chức năng giải mã phải được giới hạn.
+Instead, the repository can store secret names or references to a secret management system. Applications use their runtime identity to fetch values from Vault or the corresponding secret manager. If an organization has a reason to store encrypted values, the decryption key must be managed outside the repository and access to decryption endpoints must be restricted.
 
-Các nguyên tắc bảo vệ cần có:
+Essential protective practices:
 
-- Chỉ cấp quyền đọc repository hoặc endpoint cấu hình cho workload cần thiết.
-- Dùng TLS khi client kết nối Config Server và khi server kết nối backend.
-- Bảo vệ credential truy cập Git bằng secret store hoặc cơ chế credential an toàn.
-- Tách quyền đọc cấu hình khỏi quyền thay đổi cấu hình.
-- Bảo vệ branch chính bằng review bắt buộc, status checks và hạn chế force-push.
-- Quét secret trong pull request và xử lý credential đã lộ bằng cách thu hồi hoặc rotate.
-- Giới hạn nội dung endpoint Actuator `env` và `configprops`, tránh làm lộ giá trị nhạy cảm.
+- Grant repository or configuration endpoint read access only to workloads that need it.
+- Use TLS when clients connect to Config Server and when the server connects to its backend.
+- Protect Git access credentials using a secret store or secure credential mechanism.
+- Separate permission to read configuration from permission to modify configuration.
+- Protect primary branches with mandatory reviews, status checks, and force-push restrictions.
+- Scan for secrets in pull requests and remediate exposed credentials by revoking or rotating them.
+- Restrict the contents of Actuator `env` and `configprops` endpoints to avoid exposing sensitive values.
 
-Nếu nhiều nhóm không được phép đọc dữ liệu của nhau, tách repository hoặc tách backend theo ranh giới quyền. Cấu trúc thư mục và `CODEOWNERS` giúp quản trị thay đổi, nhưng không thay thế cơ chế kiểm soát truy cập dữ liệu lúc runtime.
+If multiple teams are not allowed to read each other's data, split repositories or backends along permission boundaries. Directory layout and `CODEOWNERS` help govern changes, but they do not replace runtime data access control.
 
-## 9. Kiểm tra chất lượng trước khi phát hành
+## 9. Quality Checks Before Release
 
-Một thay đổi cấu hình có thể làm ứng dụng lỗi ngay khi khởi động hoặc chỉ gây lỗi khi một luồng nghiệp vụ hiếm gặp được gọi. Vì vậy, pull request nên chạy các bước kiểm tra tự động phù hợp:
+A configuration change can crash an application immediately at startup or only fail when a rare business flow is invoked. Therefore, pull requests should run appropriate automated checks:
 
-| Kiểm tra | Mục tiêu |
+| Check | Objective |
 |---|---|
-| YAML parse và duplicate key | Phát hiện cú pháp sai và key trùng dễ gây ghi đè ngoài ý muốn |
-| Schema hoặc validation rule | Kiểm tra kiểu dữ liệu, đơn vị, giới hạn và thuộc tính bắt buộc |
-| Secret scanning | Phát hiện credential hoặc khóa nhạy cảm bị commit |
-| Kiểm tra tên app/profile/label | Đảm bảo file và profile tuân theo quy ước |
-| Kiểm tra tham chiếu | Phát hiện placeholder hoặc tên dịch vụ không tồn tại |
-| Smoke test Config Server | Xác nhận endpoint trả đúng property source theo app/profile/label |
-| Kiểm thử ứng dụng | Xác nhận ứng dụng khởi động và hành vi quan trọng phù hợp với cấu hình mới |
+| YAML parsing and duplicate keys | Catch syntax errors and duplicate keys that cause unintended overrides |
+| Schema or validation rules | Check data types, units, bounds, and required properties |
+| Secret scanning | Detect committed credentials or sensitive keys |
+| App/profile/label naming checks | Ensure files and profiles follow conventions |
+| Reference checks | Detect nonexistent placeholders or service names |
+| Config Server smoke tests | Confirm endpoints return the expected property sources per app/profile/label |
+| Application tests | Confirm applications start up and critical behaviors match the new configuration |
 
-Khi thay đổi file dùng chung `application.yml`, cần xác định các ứng dụng bị ảnh hưởng và chạy kiểm tra rộng hơn. Khi thay đổi file riêng của một dịch vụ, phạm vi kiểm tra có thể hẹp hơn nhưng vẫn cần xác minh các profile mà dịch vụ hỗ trợ.
+When modifying the shared `application.yml` file, identify affected applications and run broader checks. When modifying a single service's file, test scope can be narrower, though all profiles supported by that service still need verification.
 
-Đối với thuộc tính nhạy cảm về vận hành như timeout, connection pool, retry và giới hạn request, nên kiểm tra cả giá trị nhỏ nhất/lớn nhất hợp lệ và tương tác giữa các thuộc tính. Ví dụ tăng retry mà không điều chỉnh timeout tổng có thể kéo dài thời gian xử lý request và gây quá tải dây chuyền.
+For operationally sensitive properties such as timeouts, connection pools, retries, and request limits, check both valid min/max bounds and interactions between properties. For example, increasing retries without adjusting the overall timeout can prolong request processing and trigger cascading overload.
 
-## 10. Cập nhật, refresh và rollback
+## 10. Updating, Refreshing, and Rolling Back
 
-Sau khi cấu hình được merge hoặc phát hành, client có thể nhận giá trị mới qua lần khởi động tiếp theo hoặc cơ chế refresh đã được thiết kế. Spring Cloud Config hỗ trợ lấy lại cấu hình; Spring Cloud Bus có thể phát sự kiện refresh tới nhiều instance. Tuy nhiên, thay đổi file trong Git không đồng nghĩa mọi instance tự động nhận giá trị mới ngay lập tức.
+After configuration is merged or released, clients can pick up new values on the next restart or through a designed refresh mechanism. Spring Cloud Config supports reloading configuration; Spring Cloud Bus can broadcast refresh events to multiple instances. However, changing a file in Git does not mean every instance automatically receives the new value immediately.
 
-Quy trình thay đổi nên ghi nhận:
+A change record should capture:
 
-- Commit hoặc label chứa thay đổi.
-- Ứng dụng và profile bị ảnh hưởng.
-- Người review, người phê duyệt và thời điểm phát hành.
-- Cách kiểm tra sau refresh hoặc restart.
-- Cách quay lại label hoặc commit trước đó nếu có lỗi.
+- The commit or label containing the change.
+- Affected applications and profiles.
+- Reviewers, approvers, and release timestamp.
+- How to verify after refresh or restart.
+- How to revert to the previous label or commit if errors occur.
 
-Với thay đổi có rủi ro cao, có thể phát hành trước cho một nhóm instance hoặc một môi trường nhỏ, quan sát metric và log, rồi mới mở rộng. Không nên refresh hàng loạt khi chưa xác định thuộc tính có thể áp dụng nóng an toàn hay không. Một số bean cần khởi động lại hoặc có cơ chế reload riêng.
+For high-risk changes, roll out first to a small group of instances or a smaller environment, observe metrics and logs, and then expand. Do not trigger mass refreshes before verifying whether the properties can be safely hot-reloaded. Some beans require a restart or a dedicated reload mechanism.
 
-Rollback thường đơn giản nhất khi cấu hình được phát hành theo tag hoặc commit bất biến: chuyển client hoặc cấu hình triển khai về label đã biết là tốt, sau đó xác nhận các instance đã nạp lại phiên bản đó. Nếu dùng branch mutable như `main`, cần lưu lại commit thực tế đã phân phối để có thể tái lập kết quả.
+Rollback is usually simplest when configuration is released via immutable tags or commits: point the client or deployment configuration back to a known-good label, then verify that instances have reloaded that version. When using a mutable branch such as `main`, record the exact distributed commit so results can be reproduced.
 
-## 11. Ví dụ quy trình cho nhiều nhóm
+## 11. Example Workflow for Multiple Teams
 
-Giả sử nhóm Commerce sở hữu `order-service` và `payment-service`, nhóm Supply sở hữu `inventory-service`, còn Platform sở hữu các cấu hình mặc định. Một repository chung có thể có:
+Suppose the Commerce team owns `order-service` and `payment-service`, the Supply team owns `inventory-service`, and Platform owns shared defaults. A shared repository might look like:
 
 ```text
 config-repo/
@@ -306,27 +306,27 @@ config-repo/
 └── inventory-service-production.yml
 ```
 
-Quy trình thay đổi timeout của `order-service` có thể diễn ra như sau:
+A workflow to change `order-service`'s timeout might proceed as follows:
 
-1. Nhóm Commerce mở pull request sửa `order-service-staging.yml` và giải thích lý do thay đổi.
-2. CI kiểm tra YAML, schema, secret scanning và endpoint Config Server cho `order-service` với profile `staging`.
-3. CODEOWNERS yêu cầu nhóm Commerce review; nếu thay đổi ảnh hưởng mặc định chung thì nhóm Platform cũng review.
-4. Sau khi merge, tạo hoặc chọn một commit label bất biến để triển khai staging.
-5. Kiểm tra metric, log và luồng checkout; nếu đạt yêu cầu, promote cùng commit sang production theo chính sách phát hành.
-6. Nếu có lỗi, quay về commit label trước đó và xác nhận client đã nạp lại cấu hình.
+1. The Commerce team opens a pull request modifying `order-service-staging.yml` and explains the reason for the change.
+2. CI runs YAML, schema, secret scanning, and Config Server endpoint checks for `order-service` with the `staging` profile.
+3. CODEOWNERS requires review from the Commerce team; if the change affects shared defaults, the Platform team reviews as well.
+4. After merging, create or select an immutable commit label to deploy to staging.
+5. Check metrics, logs, and the checkout flow; if everything passes, promote the same commit to production under the release policy.
+6. If errors occur, revert to the previous commit label and verify clients reload the configuration.
 
-Trong quy trình này, nhóm sở hữu dịch vụ hiểu ngữ nghĩa của thuộc tính; nhóm Platform giữ tính nhất quán của hạ tầng; Git lưu lại lịch sử và bằng chứng review. Quyền đọc production vẫn được quyết định bởi chính sách truy cập của repository và Config Server.
+In this workflow, the service-owning team understands property semantics; the Platform team preserves infrastructure consistency; Git records history and review evidence. Production read access remains governed by repository and Config Server access policies.
 
-## 12. Mục tiêu cần đạt sau bài học
+## 12. Learning Objectives After This Lesson
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Thiết kế cấu trúc repository cho cấu hình dùng chung và cấu hình riêng theo ứng dụng/profile.
-- Chọn được cách tổ chức một repository chung hoặc nhiều repository theo quyền sở hữu và yêu cầu cô lập.
-- Giải thích cách Config Server tìm file theo application, profile, label và vì sao thư mục con cần cấu hình search path phù hợp.
-- Đề xuất quy ước đặt tên, CODEOWNERS và quyền review cho nhiều nhóm.
-- Thiết kế quy trình phát hành cấu hình có review, kiểm tra tự động, promotion và rollback.
-- Phân biệt profile với label và chọn cách phát hành phiên bản cấu hình có thể tái lập.
-- Bảo vệ bí mật và quyền truy cập ở cả Git, Config Server và backend runtime.
+- Design a repository structure for shared configuration and application/profile-specific configuration.
+- Choose between a single shared repository and multiple repositories based on ownership and isolation needs.
+- Explain how Config Server locates files by application, profile, and label, and why subdirectories require matching search paths.
+- Propose naming conventions, `CODEOWNERS`, and review permissions for multiple teams.
+- Design a configuration release workflow with reviews, automated checks, promotion, and rollback.
+- Distinguish profiles from labels and select a reproducible configuration release strategy.
+- Protect secrets and access permissions across Git, Config Server, and backend runtime.
 
-**Tự kiểm tra:** Một tổ chức có ba nhóm sở hữu mười lăm dịch vụ. Các nhóm cần review độc lập, nhưng Platform muốn chia sẻ một số mặc định. Hãy đề xuất cấu trúc repository, cách đặt file theo application/profile, quy tắc CODEOWNERS và chiến lược label. Nếu một nhóm không được phép đọc cấu hình của nhóm khác, hãy giải thích vì sao chỉ tạo thư mục riêng trong monorepo là chưa đủ và cần bổ sung ranh giới quyền ở đâu.
+**Self-Check:** An organization has three teams owning fifteen services. Teams need independent reviews, yet Platform wants to share some defaults. Propose a repository structure, application/profile file layout, `CODEOWNERS` rules, and a label strategy. If one team is not allowed to read another team's configuration, explain why simply creating separate directories in a monorepo is insufficient and where permission boundaries must be added.

@@ -1,62 +1,62 @@
-# Đo với mô hình dữ liệu, topology và phân bố tải đại diện
+# Measuring with a Representative Data Model, Topology, and Load Distribution
 
-**Chương: Hiệu năng — Spring Data Cassandra**
+**Chapter: Performance — Spring Data Cassandra**
 
-Một bài kiểm thử có thể báo **50.000 truy vấn/giây** trên Cassandra nhưng hệ thống thật vẫn trễ hoặc timeout nếu phép đo dùng partition key phân bố đều, bảng rất nhỏ, một node chạy trên cùng máy với ứng dụng và chỉ đọc một hàng mỗi lần. Trong sản xuất, yêu cầu có thể tập trung vào một số ít partition, đọc qua nhiều trang, ghi đồng thời với compaction và phải đạt `LOCAL_QUORUM` qua nhiều replica.
+A test can report **50,000 queries/second** on Cassandra while the real system still suffers high latency or timeouts if the benchmark uses uniformly distributed partition keys, tiny tables, a single node co-located with the app, and single-row reads. In production, traffic may concentrate on a small set of partitions, traverse multiple pages, write concurrently with compaction, and require `LOCAL_QUORUM` across multiple replicas.
 
-Đối với **Spring Data Cassandra**, hiệu năng đến từ sự phối hợp của **mô hình dữ liệu theo truy vấn**, cấu hình entity/repository/`CassandraTemplate`, truy vấn CQL, partition key, tính nhất quán, paging, cấu hình Java Driver, topology cluster và hành vi thực tế của người dùng. Để kết quả benchmark có ý nghĩa, cần giữ những yếu tố ấy đủ giống workload cần phục vụ.
+For **Spring Data Cassandra**, performance comes from the alignment of **query-driven data modeling**, entity/repository/`CassandraTemplate` configuration, CQL queries, partition keys, consistency, paging, Java Driver tuning, cluster topology, and real user behavior. For benchmark numbers to mean anything, keep those factors close enough to the workload you must serve.
 
-Bài này trình bày cách **thiết kế một phép đo có thể tái lập**, từ giả thuyết và dữ liệu mẫu đến điều khiển tải, thu thập số liệu và kết luận. Mục tiêu không phải chạy được một con số throughput cao nhất, mà là **biết hệ thống sẽ ứng xử thế nào ở mức tải và dữ liệu dự kiến**.
+This lesson explains how to **design a reproducible benchmark**, from hypotheses and sample data through load shaping, metric collection, and conclusions. The goal is not chasing a single headline throughput figure, but **knowing how the system behaves under expected load and data**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định những đặc tính của **schema và partition** phải bảo toàn khi tạo dữ liệu benchmark: số partition, số hàng/partition, độ lớn hàng, skew, TTL, tombstone và độ tuổi dữ liệu.
-- Thiết lập cluster thử có **topology, replication factor, local datacenter, consistency và network** phù hợp với câu hỏi hiệu năng.
-- Mô phỏng tỷ lệ đọc/ghi, các loại query, page size, mức đồng thời, tốc độ đến và các đợt tăng tải; phân biệt offered load với throughput thực đạt.
-- Đo latency từ góc nhìn người dùng Spring Data và đối chiếu với số liệu Java Driver và Cassandra.
-- Phát hiện hot partition, retry khuếch đại tải, client bottleneck, coordinated omission và kết luận sai khi dùng Cassandra một node.
-- Thiết kế thí nghiệm thay đổi từng yếu tố, ghi điều kiện chạy để so sánh được giữa các lần benchmark.
+- Identify the **schema and partition** properties that must be preserved when generating benchmark datasets: partition count, rows/partition, row size, skew, TTL, tombstones, and data age.
+- Configure a test cluster whose **topology, replication factor, local datacenter, consistency, and network** match the performance question being asked.
+- Simulate read/write ratios, query mixes, page sizes, concurrency, arrival rates, and bursts; distinguish offered load from achieved throughput.
+- Measure latency from the Spring Data caller's perspective and correlate it with Java Driver and Cassandra metrics.
+- Spot hot partitions, retry amplification, client bottlenecks, coordinated omission, and false conclusions from single-node Cassandra runs.
+- Design single-variable experiments and document run conditions so benchmark runs remain comparable.
 
-## 2. “Đại diện” là đại diện cho điều gì?
+## 2. "Representative" of What?
 
-Một benchmark cần trả lời một câu hỏi có phạm vi rõ ràng, chẳng hạn:
+A benchmark needs to answer a clearly scoped question, such as:
 
-> Với 1.500 request/giây, tỷ lệ đọc/ghi 85/15, dữ liệu có 5% khách hàng hoạt động rất thường xuyên, ứng dụng có giữ được p99 đọc dưới 200 ms và tỷ lệ lỗi dưới 0,1% khi đọc ở `LOCAL_QUORUM` không?
+> At 1,500 requests/second, an 85/15 read/write ratio, and a dataset where 5% of customers are highly active, can the application keep read `p99` under 200 ms and error rate below 0.1% at `LOCAL_QUORUM`?
 
-Đó là một **giả thuyết kiểm tra được**. “Cassandra nhanh bao nhiêu?” thì không đủ cụ thể để chọn thiết kế, tạo dữ liệu hay giải thích kết quả.
+That is a **testable hypothesis**. "How fast is Cassandra?" is too vague to guide schema design, data generation, or result interpretation.
 
-Ba trụ cột của phép đo là:
+The three pillars of a benchmark are:
 
-| Trụ cột | Điều cần tái hiện | Nếu làm sai, kết quả bị lệch |
+| Pillar | What to Reproduce | How Results Skew If Done Wrong |
 |---|---|---|
-| **Mô hình dữ liệu** | Schema, query shape, partition key, clustering, số hàng/partition, kích thước row, tombstone, TTL | Bảng nhỏ và partition đều che giấu truy vấn đắt, hotspot hoặc compaction |
-| **Topology hệ thống** | Số node, DC/rack/AZ, RF, consistency, CPU/RAM/disk/network, vị trí ứng dụng | Một node local không thể đại diện latency quorum hay hoạt động khi replica thiếu |
-| **Phân bố tải** | Tỷ lệ read/write, hot keys, concurrency, arrival rate, burst, page size, thời gian chạy | Chỉ chạy sequential read vào cache tạo p99 và throughput thiếu thực tế |
+| **Data model** | Schema, query shape, partition keys, clustering, rows/partition, row size, tombstones, TTL | Tiny tables and uniform partitions mask expensive queries, hotspots, and compaction |
+| **System topology** | Node count, DC/rack/AZ, RF, consistency, CPU/RAM/disk/network, client placement | A single local node cannot represent quorum latency or degraded-replica behavior |
+| **Load distribution** | Read/write mix, hot keys, concurrency, arrival rate, bursts, page size, run duration | Sequential cache-hit reads produce unrealistically rosy `p99` and throughput |
 
 ~~~mermaid
 flowchart LR
-    A["Phân bố yêu cầu thực tế"] --> B["API / Service Spring"]
+    A["Realistic request distribution"] --> B["Spring API / Service"]
     B --> C["Repository / CassandraTemplate"]
     C --> D["Cassandra Java Driver"]
-    D --> E["Cluster Cassandra: DC, node, replica"]
-    F["Schema và dữ liệu đã nạp"] --> E
+    D --> E["Cassandra cluster: DC, nodes, replicas"]
+    F["Loaded schema and dataset"] --> E
     G["CPU, disk, network, compaction"] --> E
-    H["Metrics client + Driver + node"] -.-> B
+    H["Client + Driver + node metrics"] -.-> B
     H -.-> D
     H -.-> E
 ~~~
 
-Đo **đầu cuối ứng dụng** giúp thấy chi phí API, mapping, logic nghiệp vụ và serialization. Đo riêng CQL/Driver giúp phân biệt nguyên nhân trong tầng truy cập dữ liệu. Hai phép đo bổ sung cho nhau; không lấy latency của lệnh CQL đơn giản thay cho latency người dùng nhìn thấy.
+Measuring **application end-to-end** exposes API, mapping, business-logic, and serialization overhead. Measuring CQL/Driver separately isolates data-access costs. The two complement each other; never substitute a raw CQL timing for user-perceived latency.
 
-## 3. Bắt đầu từ query shape và thiết kế bảng
+## 3. Start from Query Shape and Table Design
 
-Cassandra thường được thiết kế **bảng theo truy vấn**, thay vì một mô hình chuẩn hóa duy nhất rồi cho phép tùy ý lọc bằng mọi cột. Benchmark muốn có ý nghĩa phải chạy đúng các query mà ứng dụng sử dụng.
+Cassandra relies on **query-driven table design** rather than a single normalized schema queried by arbitrary columns. Meaningful benchmarks must run the exact queries your application executes.
 
-### 3.1. Ví dụ: lịch sử đơn hàng theo khách hàng và tháng
+### 3.1. Example: Order History by Customer and Month
 
-Giả sử API hiển thị các đơn hàng gần đây của một khách hàng trong một tháng. Thiết kế tối giản:
+Suppose an API displays a customer's recent orders within a month. Minimal schema:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS app_perf
@@ -76,12 +76,12 @@ CREATE TABLE IF NOT EXISTS app_perf.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ~~~
 
-- **Partition key** là cặp `(customer_id, order_month)`. Tất cả đơn hàng của một khách trong cùng tháng thuộc một partition.
-- `created_at` và `order_id` là **clustering columns** để sắp thứ tự và bảo đảm nhiều đơn cùng timestamp vẫn có khóa duy nhất.
-- `order_month` ở dạng `YYYY-MM` là **bucket thời gian**: giảm nguy cơ tích lũy toàn bộ lịch sử của một khách vào một partition không giới hạn.
-- Keyspace dùng `NetworkTopologyStrategy` với RF=3 trong `dc1` làm ví dụ cho benchmark cluster nhiều node; tên DC phải khớp môi trường thực. Nó **không phù hợp** nếu bạn chỉ chạy một Cassandra container đơn node.
+- The **partition key** is `(customer_id, order_month)`. All orders for one customer in a given month belong to one partition.
+- `created_at` and `order_id` are **clustering columns** for ordering and ensuring uniqueness when multiple orders share a timestamp.
+- `order_month` formatted as `YYYY-MM` acts as a **time bucket**, reducing the risk of a customer's entire history piling into an unbounded partition.
+- The keyspace uses `NetworkTopologyStrategy` with `RF=3` in `dc1` as an example for multi-node cluster benchmarks; the DC name must match your environment. It is **not appropriate** if you run only a single-node Cassandra container.
 
-Truy vấn đại diện cho màn hình lấy đơn gần đây:
+Representative query for fetching recent orders:
 
 ~~~sql
 SELECT customer_id, order_month, created_at, order_id, status, total_cents
@@ -90,25 +90,25 @@ WHERE customer_id = ? AND order_month = ?
 LIMIT 50;
 ~~~
 
-Truy vấn trong cùng partition, tận dụng clustering order. Truy vấn khác như “đơn có trạng thái `CANCELLED` của mọi khách trong ngày” **không thể giả định** chạy nhanh trên bảng này; nên được hỗ trợ bởi bảng đọc khác, chỉ mục phù hợp hoặc tuyến xử lý riêng theo yêu cầu thực tế. Benchmark cần bao gồm từng query shape đang phục vụ, không chỉ query nhanh nhất.
+This queries within a single partition and leverages clustering order. Another query such as "all `CANCELLED` orders across all customers today" **cannot be assumed** fast on this table; it requires a separate read table, an appropriate index, or a dedicated processing path depending on real needs. Benchmarks must cover every active query shape, not just the fastest one.
 
-### 3.2. Tránh benchmark sai kiểu truy vấn
+### 3.2. Avoid Benchmarking the Wrong Query Pattern
 
-Ví dụ không phù hợp khi chỉ có bảng trên:
+Unsuitable example given only the table above:
 
 ~~~sql
--- Không có ràng buộc partition key; đây không phải query shape được tối ưu.
+-- Missing partition key restriction; this is not an optimized query shape.
 SELECT * FROM app_perf.orders_by_customer_month
 WHERE status = 'PAID';
 ~~~
 
-Việc thêm `ALLOW FILTERING` để chạy được trong lab không chứng minh truy vấn phù hợp với production. Nếu ứng dụng thật cần truy vấn theo trạng thái, phải quyết định cách truy cập dữ liệu và đo cách triển khai đó.
+Adding `ALLOW FILTERING` to make it run in a lab proves nothing about production suitability. If the real application needs status lookups, decide on the proper access model and benchmark that implementation.
 
-Một benchmark dùng duy nhất `SELECT ... WHERE customer_id = ? AND order_month = ?` không thể chứng minh hiệu năng cho truy vấn theo trạng thái, quét toàn bảng, truy vấn nhiều bucket hoặc truy xuất nhiều partition cùng lúc.
+A benchmark running solely `SELECT ... WHERE customer_id = ? AND order_month = ?` cannot validate performance for status queries, full-table scans, multi-bucket reads, or multi-partition fan-out.
 
-### 3.3. Spring Data phải dùng đúng CQL và mapping
+### 3.3. Spring Data Must Use the Right CQL and Mapping
 
-Khi truy cập bảng này từ Spring Data Cassandra, một entity có thể chứa khóa tổng hợp:
+When accessing this table from Spring Data Cassandra, an entity can use a composite key class:
 
 ~~~java
 import java.io.Serializable;
@@ -138,7 +138,7 @@ public class OrderKey implements Serializable {
             type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // No-arg constructor, getters, setters, equals/hashCode được lược bỏ.
+    // No-arg constructor, getters, setters, equals/hashCode omitted.
 }
 ~~~
 
@@ -158,11 +158,11 @@ public class OrderRow {
     @Column("total_cents")
     private Long totalCents;
 
-    // Constructors và accessors được lược bỏ.
+    // Constructors and accessors omitted.
 }
 ~~~
 
-Repository dùng truy vấn được xác định tường minh:
+Repository using an explicit query:
 
 ~~~java
 import java.util.List;
@@ -180,107 +180,107 @@ public interface OrderRepository extends CassandraRepository<OrderRow, OrderKey>
 }
 ~~~
 
-Để chạy ví dụ trên, cần thêm constructor/accessor thích hợp cho entity, cấu hình keyspace `app_perf` ở Spring, và schema đúng với mapping. Query sử dụng tên bảng **không kèm keyspace** vì session Spring đã được cấu hình keyspace tương ứng.
+To run this example, add constructors/accessors to the entities, configure keyspace `app_perf` in Spring, and align the schema with the mapping. The query uses the **unqualified table name** because the Spring session is already bound to that keyspace.
 
-Khi đo, hãy gọi đúng đường đi production: controller/service → repository, `CassandraTemplate` hoặc CQL tùy tính năng. Nếu production cần mapper để chuyển entity sang DTO hoặc đọc nhiều tháng theo logic riêng, phần ấy cũng phải xuất hiện trong bài đo đầu cuối.
+When benchmarking, execute the true production path: controller/service → repository, `CassandraTemplate`, or CQL depending on the feature. If production maps entities to DTOs or fans out across multiple months, include that logic in the end-to-end benchmark as well.
 
-## 4. Tạo dữ liệu đại diện: đừng chỉ “insert N dòng”
+## 4. Generating Representative Data: Don't Just "Insert N Rows"
 
-Hai bộ dữ liệu cùng 20 triệu row có thể cho latency hoàn toàn khác nhau:
+Two datasets with 20 million rows each can yield completely different latencies:
 
-- 20 triệu partition, mỗi partition một row: dễ phân tán, ít row phải đọc mỗi partition.
-- 1.000 partition, mỗi partition 20.000 row: nhiều row/partition, tập trung truy cập và tiềm ẩn hotspot.
-- 19 triệu row hoạt động và 1 triệu tombstone do cập nhật/TTL: chi phí đọc khác dữ liệu mới nạp hoàn toàn.
+- 20 million partitions with 1 row each: spreads easily, tiny reads per partition.
+- 1,000 partitions with 20,000 rows each: wide partitions, concentrated access, potential hotspots.
+- 19 million live rows and 1 million tombstones from updates/TTLs: higher read cost than freshly bulk-loaded data.
 
-Do vậy, **số dòng tổng** không đủ mô tả dữ liệu benchmark.
+Therefore, **total row count** alone fails to describe a benchmark dataset.
 
-### 4.1. Hồ sơ dữ liệu cần ghi lại
+### 4.1. Data Profile to Document
 
-| Đại lượng | Ví dụ giả định | Vì sao cần |
+| Metric | Hypothetical Example | Why It Matters |
 |---|---|---|
-| Số partition | Hàng triệu tổ hợp khách/tháng | Ảnh hưởng phân tán token và index |
-| Row/partition | p50=8, p95=150, p99=1.200 | Phát hiện đuôi dài partition lớn |
-| Kích thước row | p50=250 B, p99=2 KB | Ảnh hưởng I/O, network, serialization |
-| Partition nóng | 5% khách tạo 40% lượt đọc | Tạo load skew giống thực tế |
-| Phân bố thời gian | 70% đọc tháng hiện tại | Ảnh hưởng working set/cache |
-| TTL và tombstone | Có dữ liệu hết hạn và xóa | Ảnh hưởng đọc, compaction, disk |
-| Update/overwrite | Một phần hàng được cập nhật nhiều lần | Tạo cấu trúc SSTable khác bulk-load |
-| Kích thước dataset trên disk | So với RAM và cache từng node | Phân biệt cache hit với đọc đĩa |
+| Partition count | Millions of customer/month pairs | Affects token spread and index sizes |
+| Rows/partition | `p50=8`, `p95=150`, `p99=1,200` | Captures heavy-tail wide partitions |
+| Row size | `p50=250 B`, `p99=2 KB` | Affects I/O, network, and serialization |
+| Hot partitions | 5% of customers generate 40% of reads | Reproduces realistic load skew |
+| Time distribution | 70% of reads hit the current month | Drives working-set and cache behavior |
+| TTL and tombstones | Mix of expired and deleted records | Affects read scans, compaction, and disk |
+| Updates/overwrites | Subset of rows updated repeatedly | Produces multi-SSTable layouts unlike bulk loads |
+| Dataset size on disk | Relative to RAM and per-node caches | Distinguishes cache hits from disk reads |
 
-**Các số trong bảng chỉ để minh họa phương pháp**, không phải cấu hình tối ưu mặc định. Cần đo workload thật, sau đó chọn dataset thử có các phân vị và phân bố tương ứng.
+**Numbers in this table illustrate methodology only**, not universal defaults. Measure your real workload first, then craft a test dataset matching its percentiles and distributions.
 
-### 4.2. Partition key không thể hoàn toàn đồng đều
+### 4.2. Partition Keys Are Rarely Uniform
 
-Một trình tạo tải chọn `customer_id` ngẫu nhiên đều theo UUID sẽ ít tạo hot partition. Trong sản xuất, có thể tồn tại khách hàng doanh nghiệp nhiều đơn, chiến dịch tăng đột biến theo thời gian hoặc những tenant có lưu lượng vượt xa trung bình.
+A load generator picking uniform random UUID `customer_id` values seldom triggers hot partitions. Production often has enterprise customers with huge order counts, campaign spikes, or heavy-hitter tenants far above average.
 
-Nên xây dựng bộ phân phối khóa từ histogram thực đã ẩn danh, hoặc mô hình có trọng số:
+Build a key distribution from anonymized real histograms, or use a weighted model:
 
 ~~~text
-Nhóm A: 5% customer ID, nhận 40% request
-Nhóm B: 20% customer ID, nhận 35% request
-Nhóm C: 75% customer ID, nhận 25% request
+Group A: 5% of customer IDs receive 40% of requests
+Group B: 20% of customer IDs receive 35% of requests
+Group C: 75% of customer IDs receive 25% of requests
 ~~~
 
-**Không** chọn 5% ID ngẫu nhiên khác nhau ở *mỗi request* để giả lập “hot keys”: cách đó vẫn làm đều tải theo thời gian. Phải giữ ổn định một tập khách nóng trong từng cửa sổ đo, và nếu sản phẩm có xu hướng thay đổi hot key theo giờ thì mô phỏng sự dịch chuyển ấy.
+**Do not** pick a different random 5% of IDs on *every request* to fake "hot keys": that still averages load evenly over time. Keep a fixed hot customer cohort within each measurement window—or model shifting hot keys over hours if your product exhibits diurnal shifts.
 
-Tại Cassandra, partition key quyết định token và placement; cùng partition thường bị đọc/ghi tập trung lên các replica sở hữu nó. Tăng tổng số node không nhất thiết cứu một partition bị nóng bất thường.
+In Cassandra, partition keys dictate tokens and replica placement; concentrated reads/writes hit the replicas owning those partitions. Simply adding cluster nodes does not automatically rescue an abnormally hot partition.
 
-### 4.3. Tạo kích thước và vòng đời dữ liệu giống thật
+### 4.3. Modeling Realistic Sizes and Data Lifecycles
 
-Khi tạo fixture:
+When creating fixtures:
 
-1. Sinh khóa và số row/partition theo phân bố mục tiêu, bao gồm cả ngoại lệ ở đuôi p99.
-2. Dùng phân bố thời gian giống thực tế; nếu là dữ liệu một năm tuổi, không biến toàn bộ thành timestamp mới.
-3. Tạo nội dung có kích thước và cấu trúc gần thật; tránh ghi một chuỗi ngắn giống nhau cho mọi row.
-4. Mô phỏng tỷ lệ update, delete, TTL nếu production có dùng; thao tác xóa và TTL có thể sinh tombstone.
-5. Nạp đủ dữ liệu để kiểm tra working set vượt cache, nếu đây là trường hợp production cần.
-6. Để hệ thống đi qua trạng thái compaction hợp lý trước khi kết luận về baseline; đồng thời đo trạng thái có compaction phát sinh nếu nó xảy ra trong giờ cao điểm thực.
+1. Generate keys and rows/partition matching target distributions, including `p99` tail outliers.
+2. Match real timestamp distributions; for year-old datasets, do not stamp every row with today's timestamp.
+3. Generate realistic payload sizes and structures; avoid writing identical tiny strings into every row.
+4. Simulate update, delete, and TTL ratios if production uses them; deletes and TTLs generate tombstones.
+5. Load enough data so the active working set exceeds RAM caches if that reflects production.
+6. Let compaction reach a realistic steady state before capturing baselines—and also measure with active compaction if compaction occurs during real peak hours.
 
-Cần phân biệt **benchmark nạp dữ liệu** với **benchmark serving**. Chạy tải đọc ngay sau một lần bulk insert lớn có thể đang đo đợt flush/compaction bất thường, trong khi đọc toàn bộ từ page cache trên bộ dữ liệu bé có thể quá lạc quan. Chọn trạng thái dựa trên câu hỏi, ghi rõ trạng thái vào báo cáo.
+Distinguish **ingestion benchmarks** from **serving benchmarks**. Running reads immediately after a massive bulk load may measure unusual flush/compaction storms, while reading a tiny dataset entirely from page cache looks artificially fast. Pick the state matching your question and record it in the report.
 
-### 4.4. Nếu phải thu nhỏ dữ liệu thì thu nhỏ có nguyên tắc
+### 4.4. Scale Down with Discipline When Necessary
 
-Không thể luôn sao chép nguyên trạng production. Với mô hình nhỏ hơn, cần giải thích biến nào vẫn giữ tương quan:
+You cannot always clone production scale one-for-one. When scaling down, document which ratios stay preserved:
 
-- **Số row/partition và phân bố partition nóng:** ưu tiên giữ hình dạng phân bố.
-- **Tổng working set/RAM và data/disk mỗi node:** cần xét tỷ lệ, không chỉ dung lượng tuyệt đối.
-- **Tỷ lệ read/write và kích thước row:** giữ gần yêu cầu sản phẩm.
-- **RF và consistency:** nếu giảm xuống RF=1, phải ghi rằng phép thử không còn đại diện cho quorum của cluster RF=3.
+- **Rows/partition and hot-partition skew:** prioritize keeping distribution shape intact.
+- **Working-set-to-RAM and data-to-disk ratios per node:** keep ratios comparable rather than focusing solely on absolute GB.
+- **Read/write mix and row sizes:** keep close to production contracts.
+- **RF and consistency:** if dropping to `RF=1`, explicitly note the test no longer reflects `RF=3` quorum behavior.
 
-Kết quả từ mô hình thu nhỏ hữu ích để so sánh **tương đối** hai query hoặc hai cách mapping dưới cùng điều kiện; thường **không đủ** để ngoại suy throughput tuyệt đối sang cluster lớn.
+Scaled-down models are helpful for **relative** comparisons between two queries or mappings under identical conditions; they are usually **insufficient** for extrapolating absolute throughput on a large cluster.
 
-## 5. Topology phải khớp câu hỏi hiệu năng
+## 5. Topology Must Match the Performance Question
 
-### 5.1. Số node, replication và consistency
+### 5.1. Node Count, Replication, and Consistency
 
-Ví dụ production có sáu node ở một datacenter, chia qua ba availability zone, với `RF=3`. Ứng dụng dùng `LOCAL_QUORUM` cho đọc và ghi. Trong một DC có RF=3, quorum cần **2 phản hồi replica**.
+Suppose production has six nodes in one datacenter across three availability zones with `RF=3`, and the app uses `LOCAL_QUORUM` for reads and writes. In a DC with `RF=3`, quorum requires **2 replica responses**.
 
-Một test Cassandra đơn node với `RF=1` có ích cho integration test repository, entity mapping, CQL và logic ứng dụng, nhưng **không tái hiện** được việc coordinator chờ hai replica, giao tiếp qua các zone, phân bố tải giữa node hoặc biến động khi một replica chậm.
+A single-node Cassandra test at `RF=1` works great for integration testing repositories, entity mapping, CQL, and app logic, yet **cannot reproduce** coordinators waiting on two replicas, cross-AZ hops, inter-node load skew, or tail spikes when one replica slows down.
 
-| Môi trường | Hữu ích cho | Giới hạn cần nêu |
+| Environment | Useful For | Limitations to State |
 |---|---|---|
-| Cassandra một node/Testcontainers | Correctness của mapping, repository, CQL, paging cơ bản | Không mô phỏng quorum nhiều replica hay network giữa node |
-| Ba node, RF=3, một DC | Read/write với quorum và biến động một replica | Chưa hẳn cùng số node, dung lượng, topology và rack như production |
-| Cluster tương đương topology thực | Đo capacity, p99, compaction và bottleneck đa node | Cần kiểm soát tài nguyên, dữ liệu và quy trình chạy |
-| Cluster nhiều DC | Cross-DC client routing và replication/failure | Phải chỉ rõ local DC, consistency và latency mạng |
+| Single-node Cassandra / Testcontainers | Mapping, repository, CQL, and basic paging correctness | Does not model multi-replica quorums or inter-node networking |
+| Three nodes, `RF=3`, single DC | Quorum reads/writes and single-replica degradation | May still differ from production in node count, capacity, and rack layout |
+| Production-equivalent topology cluster | Capacity, `p99`, compaction, and multi-node bottlenecks | Requires strict control of resources, data, and execution |
+| Multi-DC cluster | Cross-DC client routing and replication/failover | Must specify local DC, consistency, and network latency |
 
-**Không** thay `LOCAL_QUORUM` bằng `ONE` chỉ để benchmark có con số đẹp hơn nếu hợp đồng đúng đắn dữ liệu yêu cầu quorum. Kết quả của `ONE` và `LOCAL_QUORUM` phải được ghi là **hai cấu hình thí nghiệm khác nhau**.
+**Never** downgrade `LOCAL_QUORUM` to `ONE` just to make benchmark charts prettier if data correctness demands quorum. Results for `ONE` and `LOCAL_QUORUM` must be reported as **two separate experimental configurations**.
 
-### 5.2. CPU, RAM, disk và mạng
+### 5.2. CPU, RAM, Disk, and Network
 
-Cassandra có đặc trưng nhạy với I/O và compaction. Khi đặt cluster thử, cần ghi:
+Cassandra is sensitive to disk I/O and compaction. When provisioning a test cluster, document:
 
-- Kiểu và giới hạn CPU, RAM, heap/JVM, container limit; tránh để node bị throttling khác production.
-- Loại storage, giới hạn IOPS/throughput, latency đĩa và mức sử dụng disk.
-- Số node, phân bố rack/AZ/DC, network RTT/bandwidth giữa node và từ ứng dụng đến node.
-- Cassandra version, compaction strategy, compression, TTL, cache, cấu hình GC và schema.
-- Java Driver/Spring Boot/Spring Data versions, resource limit của ứng dụng, pool connections, timeout và retry policy.
+- CPU type/limits, RAM, JVM heap, and container limits; avoid unexpected CPU throttling absent in production.
+- Storage class, IOPS/throughput caps, disk latency, and disk utilization.
+- Node count, rack/AZ/DC layout, inter-node network RTT/bandwidth, and app-to-node network latency.
+- Cassandra version, compaction strategy, compression, TTL, caches, GC tuning, and schema.
+- Java Driver/Spring Boot/Spring Data versions, application resource caps, connection pools, timeouts, and retry policies.
 
-Hai hệ thống có cùng 3 node, cùng RF=3 nhưng một bên đặt cả ứng dụng và Cassandra trên cùng một máy, bên kia gọi qua mạng thực giữa AZ sẽ có p99 khác nhau.
+Two 3-node `RF=3` setups—one co-locating the app and Cassandra on one host, the other calling across AZ networks—will produce noticeably different `p99` latencies.
 
-### 5.3. Local datacenter của Java Driver
+### 5.3. Java Driver Local Datacenter
 
-Java Driver 4.x chọn node dựa trên load balancing và local datacenter. Khi chạy benchmark ứng dụng Spring Boot 3.x, cấu hình nên phản ánh chính xác nơi client hoạt động:
+Java Driver 4.x selects nodes using load-balancing policies and local datacenter configuration. When benchmarking a Spring Boot 3.x app, ensure config accurately reflects where the client runs:
 
 ~~~yaml
 spring:
@@ -293,89 +293,89 @@ spring:
       timeout: 2s
 ~~~
 
-Đây là ví dụ với **Spring Boot 3.x**; tham số và tiền tố cấu hình cần khớp phiên bản thực tế. Trong các dự án Spring Boot 2.x, một số thuộc tính Cassandra thuộc `spring.data.cassandra.*`. Giá trị `2s` chỉ là timeout mẫu, cần chọn theo SLO và hành vi retry thực tế.
+This example targets **Spring Boot 3.x**; check exact property prefixes against your version (in Spring Boot 2.x, some properties live under `spring.data.cassandra.*`). The `2s` timeout is just an example—set it based on SLOs and retry behavior.
 
-Không benchmark từ một client kết nối xuyên vùng địa lý nếu ứng dụng production đặt cùng datacenter với Cassandra, trừ khi bạn chủ đích đo đường gọi xuyên vùng. Hãy xác định rõ benchmark đang đo **client-to-cluster** hay **end-to-end HTTP**.
+Do not benchmark from a client connecting across geographic regions if production runs in the same datacenter as Cassandra, unless cross-region paths are explicitly what you intend to measure. Clarify whether measurements cover **client-to-cluster** or **end-to-end HTTP**.
 
-## 6. Phân bố tải: chọn đúng công việc và cách đưa request vào
+## 6. Load Distribution: Picking the Right Mix and Arrival Pattern
 
-### 6.1. Thiết kế workload mix
+### 6.1. Designing the Workload Mix
 
-Ví dụ giả định của một chức năng đơn hàng:
+Hypothetical mix for an ordering feature:
 
-| Loại thao tác | Tỷ lệ trong tổng request | Mẫu dữ liệu/truy vấn |
+| Operation Type | Share of Requests | Data / Query Pattern |
 |---|---:|---|
-| Đọc 50 đơn gần nhất trong tháng | 65% | Partition khách/tháng, phần lớn tháng hiện tại |
-| Đọc đơn lịch sử theo tháng | 20% | Partition tháng cũ, cache hit có thể thấp |
-| Ghi đơn mới | 10% | Insert với partition key đúng |
-| Cập nhật trạng thái đơn | 5% | Update cùng khóa đầy đủ |
+| Read 50 latest orders in a month | 65% | Customer/month partition, mostly current month |
+| Read historical monthly orders | 20% | Older monthly partitions, likely lower cache hit rate |
+| Write new order | 10% | Insert with full partition key |
+| Update order status | 5% | Update with full primary key |
 
-Tổng cộng **85% đọc, 15% ghi**. Đây là ví dụ, không phải tỷ lệ chuẩn của Cassandra. Với hệ thống có batch, LWT, counters, truy vấn nhiều page hoặc ghi TTL, các thao tác đó phải có tỷ trọng riêng vì chi phí và ngữ nghĩa rất khác.
+Total **85% reads, 15% writes**. This is an example mix, not a Cassandra standard. If the system uses batches, LWTs, counters, multi-page reads, or TTL writes, allocate explicit shares for them because their costs and semantics differ dramatically.
 
-Trong 85% đọc, cần ghi tiếp:
+Within the 85% reads, also specify:
 
-- Bao nhiêu request truy xuất dữ liệu ở **tháng hiện tại** và bao nhiêu ở bucket cũ?
-- Bao nhiêu request trả 0 row, 1 row, 50 row hoặc nhiều page?
-- Bao nhiêu request rơi vào tập **hot partition**?
-- Có truy vấn đọc theo một khóa, nhiều khóa, hay đọc qua nhiều tháng không?
-- API có thực hiện nhiều lời gọi repository trong một request không?
+- How many requests hit the **current month** vs. older buckets?
+- How many return 0 rows, 1 row, 50 rows, or multiple pages?
+- What fraction hits **hot partitions**?
+- Are reads single-key, multi-key, or multi-month fan-outs?
+- Does a single API request issue multiple repository calls?
 
-Không đủ nếu chỉ nói “85% SELECT”: hai query đọc có thể chênh lệch chi phí hàng chục lần.
+Saying only "85% `SELECT`" is insufficient: two `SELECT` queries can differ in cost by orders of magnitude.
 
-### 6.2. Arrival rate, concurrency và throughput thực đạt
+### 6.2. Arrival Rate, Concurrency, and Achieved Throughput
 
-**Offered load** là số yêu cầu trình phát tải **cố gắng gửi vào hệ thống**, ví dụ 1.500 request/giây. **Achieved throughput** là số yêu cầu hệ thống thực sự hoàn tất mỗi giây, có thể thấp hơn khi queue tăng, lỗi hoặc timeout xuất hiện.
+**Offered load** is the request rate the load generator **attempts to send**, e.g., 1,500 requests/second. **Achieved throughput** is the rate the system actually completes per second, which can fall behind when queues, errors, or timeouts appear.
 
-Với hệ thống ở trạng thái ổn định, định luật Little cho trung bình:
+In a steady-state system, Little's Law gives the average:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số request đồng thời trung bình đang ở hệ thống, `\lambda` là throughput hoàn tất và `W` là thời gian phản hồi trung bình (đơn vị giây). Ví dụ, 1.500 request/giây với trung bình 40 ms tương ứng khoảng 60 request đang xử lý. Đây chỉ là **trung bình** ở trạng thái ổn định; p99, burst và hàng đợi có thể làm mức đồng thời cao hơn nhiều.
+Where `L` is average concurrent requests inside the system, `\lambda` is achieved throughput, and `W` is average response time (in seconds). For example, 1,500 requests/second at 40 ms average implies roughly 60 active requests. This is only a **steady-state average**; `p99` spikes, bursts, and queues drive peak concurrency much higher.
 
-Hai kiểu tải cần phân biệt:
+Distinguish two load modes:
 
-- **Closed-loop:** một virtual user gửi request, đợi phản hồi rồi mới gửi tiếp. Khi hệ thống chậm, tốc độ phát tải tự giảm. Dễ tạo phép đo đẹp giả tạo tại điểm bão hòa.
-- **Open-loop / arrival-rate controlled:** yêu cầu đến theo tốc độ dự kiến độc lập với response trước. Phù hợp để quan sát queue và độ trễ khi nhu cầu bên ngoài vẫn tăng.
+- **Closed-loop:** each virtual user sends a request, waits for a reply, then sends the next. When the server slows, send rate drops automatically—often creating misleadingly clean numbers near saturation.
+- **Open-loop / arrival-rate controlled:** requests arrive on a target schedule independent of prior response times. Suitable for observing queue growth and latency under sustained external demand.
 
-Khi chọn load generator, cần có khả năng ghi **độ trễ tính từ thời điểm request dự kiến đến**, tránh **coordinated omission**: lúc server nghẽn, công cụ chỉ ghi các request thật sự gửi sau khi được giải phóng và bỏ lỡ khoảng chờ mà người dùng đáng lẽ phải chịu.
+Choose a load generator capable of measuring **latency from scheduled send time** to avoid **coordinated omission**, where a stalled generator records only requests sent after recovery and hides the wait users would actually endure.
 
-### 6.3. Burst, chu kỳ nóng và tải nền
+### 6.3. Bursts, Hot Cycles, and Background Load
 
-Chỉ chạy mức tải đều 10 phút không thể tái hiện:
+A flat 10-minute steady load misses:
 
-- Đột biến ngay sau một chiến dịch, khi cùng nhiều người truy cập tập khách/tenant nóng.
-- Job nền ghi hoặc xóa dữ liệu, tạo flush và compaction.
-- Trang đầu danh sách nhanh nhưng các page tiếp theo tải nhiều.
-- Một node chậm khiến read/write ở quorum tăng tail latency.
-- Tải tăng từng bước, đạt điểm bão hòa rồi phục hồi.
+- Campaign bursts hammering hot customers/tenants simultaneously.
+- Background jobs writing or deleting data, triggering flushes and compaction.
+- Fast first pages followed by heavy multi-page scrolling.
+- One degraded node inflating quorum read/write tail latency.
+- Stepped ramp-up hitting saturation and recovering afterward.
 
-Hãy mô phỏng theo cửa sổ thời gian thực tế: giờ thấp điểm, tải trung bình, cao điểm, burst ngắn và giai đoạn hồi phục. Cần giữ nguyên phân bố khóa nóng trong cửa sổ đo và thay đổi có chủ đích giữa các cửa sổ.
+Model realistic time windows: off-peak, average, peak, brief bursts, and recovery phases. Keep hot-key distributions consistent within each window and vary them deliberately between windows.
 
-## 7. Phép đo ở tầng Spring Data Cassandra
+## 7. Measuring at the Spring Data Cassandra Layer
 
-### 7.1. Đo đường đi nào?
+### 7.1. Which Path Are You Measuring?
 
-Một chức năng đọc thường có nhiều phần:
+A typical read path spans several stages:
 
 ~~~mermaid
 flowchart LR
-    A["HTTP / job caller"] --> B["Validation và nghiệp vụ"]
+    A["HTTP / job caller"] --> B["Validation and business logic"]
     B --> C["Spring Data Repository / CassandraTemplate"]
     C --> D["Java Driver: queue, pool, network"]
-    D --> E["Cassandra coordinator và replica"]
+    D --> E["Cassandra coordinator and replicas"]
     E --> D
     D --> C
     C --> B
     B --> F["DTO / serialization / response"]
 ~~~
 
-Đo riêng `CqlSession.execute(...)` không bao gồm mọi chi phí Spring mapping hoặc HTTP. Ngược lại, một p99 HTTP xấu không mặc nhiên có nghĩa Cassandra chậm. Nên thu cả **latency đầu cuối**, **thời gian repository/service** và **metric Driver/Cassandra** trong cùng cửa sổ và bằng cùng trace/request identifier nếu có.
+Timing only `CqlSession.execute(...)` omits Spring mapping and HTTP overhead. Conversely, a bad HTTP `p99` does not automatically prove Cassandra is slow. Capture **end-to-end latency**, **repository/service timing**, and **Driver/Cassandra metrics** over the same window, linked by trace/request IDs where available.
 
-### 7.2. Ví dụ đo thời gian service bằng Micrometer
+### 7.2. Example Service Timing with Micrometer
 
-Trong ứng dụng có Spring Boot Actuator và Micrometer, một cách đơn giản là tạo timer với tag có cardinality thấp:
+With Spring Boot Actuator and Micrometer, a clean pattern uses low-cardinality timer tags:
 
 ~~~java
 import java.util.List;
@@ -412,25 +412,25 @@ public class OrderReadService {
 }
 ~~~
 
-Timer sẽ ghi cả thời gian đến khi lời gọi repository đồng bộ trả kết quả hoặc ném ngoại lệ. Có thể xuất histogram để lấy p50/p95/p99 theo backend giám sát phù hợp. Nếu sử dụng **reactive repository**, phép đo phải bao quanh thực thi publisher khi subscribe/hoàn tất, không chỉ thời gian tạo `Mono`/`Flux`.
+The timer records total duration until the synchronous repository call returns or throws. Publish histograms to extract `p50/p95/p99` in your monitoring backend. With **reactive repositories**, wrap publisher subscription through completion—not merely `Mono`/`Flux` construction time.
 
-**Không** dùng `customerId`, `orderId`, CQL thô hoặc exception message làm metric tag: cardinality sẽ rất cao, tăng chi phí và làm hệ giám sát quá tải. Nên dùng tag ổn định như `operation=findRecent`, `outcome=success/error` và loại truy vấn đã được phân nhóm.
+**Never** attach `customerId`, `orderId`, raw CQL, or exception messages as metric tags: cardinality explodes, raising costs and overloading observability backends. Stick to bounded tags such as `operation=findRecent`, `outcome=success/error`, and grouped query classes.
 
-### 7.3. Chạy đúng phiên bản ứng dụng và cấu hình Driver
+### 7.3. Track Exact Application and Driver Config
 
-Khi so sánh hai lần đo, lưu lại:
+When comparing two runs, record:
 
-- Phiên bản Spring Boot, Spring Data Cassandra, Java Driver, Java runtime và build ứng dụng.
-- Contact points, local DC, consistency, request timeout, page size, retry/speculative execution policy.
-- Cấu hình pool/connection, giới hạn concurrency, executor/reactive scheduler, thread pool và CPU của client.
-- Repository method và CQL thực tế, có chuẩn bị statement hay không, cách mapping entity sang DTO.
-- Số instance ứng dụng và vị trí đặt load generator.
+- Spring Boot, Spring Data Cassandra, Java Driver, Java runtime, and application build versions.
+- Contact points, local DC, consistency, request timeout, page size, retry/speculative execution policies.
+- Connection pool settings, concurrency caps, executor/reactive schedulers, thread pools, and client CPU.
+- Repository methods and emitted CQL, prepared statement reuse, and entity-to-DTO mapping.
+- Application instance count and load-generator placement.
 
-Driver có thể tự retry một số lỗi trước khi Spring nhận exception. Nếu application còn retry bên ngoài, **số CQL thực gửi vào Cassandra** có thể nhiều hơn số request đến API. Benchmark chỉ đếm request HTTP mà không đo retry sẽ bỏ sót nguồn gây khuếch đại tải.
+The driver may retry transient errors internally before Spring ever sees an exception. If the application also retries above it, **physical CQL calls hitting Cassandra** can exceed API requests. Benchmarks counting HTTP requests without tracking retries miss load amplification.
 
-### 7.4. Paging và số row trả về
+### 7.4. Paging and Returned Row Counts
 
-Truy vấn có `LIMIT 50` trong ví dụ chỉ trả tối đa 50 row, nên không đo được một workload thật sự lấy 500 row qua nhiều trang Driver. Nếu ứng dụng có chức năng đó, hãy đo riêng:
+A `LIMIT 50` query in the example caps rows at 50, so it cannot represent a real workload fetching 500 rows across multiple driver pages. If the app does that, benchmark it separately:
 
 ~~~java
 import java.util.UUID;
@@ -450,99 +450,99 @@ int countOrders(CqlSession session, UUID customerId, String month) {
     ResultSet result = session.execute(statement);
     int count = 0;
     for (Row ignored : result) {
-        count++; // Vòng lặp có thể kích hoạt fetch các page tiếp theo.
+        count++; // Iterating may trigger fetching subsequent pages.
     }
     return count;
 }
 ~~~
 
-Đoạn Java ở trên minh họa **Driver CQL paging** và được dùng để phân biệt request một page với quét toàn bộ các page; nó **không** thay thế đường đo Spring Data ở trên. Driver có thể tự lấy trang kế tiếp khi duyệt toàn bộ kết quả, làm tăng số round-trip. Nếu API chỉ trả một trang mỗi request, benchmark cần đo đúng một trang và quá trình truyền/nhận paging state, không tự động đọc hết mọi row.
+This snippet illustrates **Driver CQL paging** to contrast single-page calls against full-result scans; it does **not** replace the Spring Data measurement path above. Iterating a `ResultSet` fetches subsequent pages automatically, increasing round-trips. If an API returns strictly one page per request, benchmark fetching one page plus serializing/passing paging state rather than draining all rows automatically.
 
-Cần ghi rõ: kích thước page, số row thực trả, tỷ lệ query đi tới page 2/3/..., bytes trên mạng, thời gian page đầu so với thời gian toàn bộ. Giới hạn page size là điều kiện thực nghiệm, không phải “vặn càng lớn càng nhanh”.
+Document page size, actual rows returned, percentage of queries reaching page 2/3/..., network bytes, and first-page vs. full-traversal duration. Page size is an experimental parameter—not "bigger is always faster."
 
-## 8. Thu thập metric ở cả ba tầng
+## 8. Collect Metrics Across All Three Layers
 
-Một số đơn lẻ như throughput trung bình không mô tả đủ trạng thái. Một lần chạy nên thu được các nhóm sau:
+A single summary metric like average throughput hides system state. Each run should capture:
 
-| Tầng | Metric cần theo dõi | Câu hỏi giải đáp |
+| Layer | Metrics to Watch | Questions Answered |
 |---|---|---|
-| Load generator/API | Offered RPS, achieved RPS, số request hoàn tất/thất bại, latency p50/p95/p99, queue, timeout | Người dùng thấy gì khi tăng tải? |
-| Spring/Java Driver | Thời gian repository/CQL, số request đang bay, connection pool, in-flight, retry, speculative execution, node lỗi | Độ trễ phát sinh trước mạng, trong Driver hay do retry? |
-| Cassandra node | CPU, heap/GC, disk latency/IOPS, read/write latency, pending tasks, compaction, dropped messages, timeout | Node nào đang bão hòa và vì sao? |
-| Dữ liệu/partition | Kích thước partition, row/partition, tombstone, cache hit, SSTable/read amplification | Query nào tạo nhiều công việc nội bộ? |
-| Network/topology | RTT, băng thông, retransmission, traffic giữa node/DC, mất node | p99 có liên quan đường truyền hoặc quorum không? |
+| Load generator / API | Offered RPS, achieved RPS, completed/failed counts, `p50/p95/p99` latency, queues, timeouts | What do callers experience as load climbs? |
+| Spring / Java Driver | Repository/CQL timing, active requests, connection pool, in-flight count, retries, speculative executions, node errors | Does latency happen pre-network, inside the driver, or from retries? |
+| Cassandra nodes | CPU, heap/GC, disk latency/IOPS, read/write latency, pending tasks, compaction, dropped messages, timeouts | Which nodes are saturating and why? |
+| Data / partitions | Partition sizes, rows/partition, tombstones, cache hits, SSTables/read amplification | Which queries drive heavy internal work? |
+| Network / topology | RTT, bandwidth, retransmissions, inter-node/DC traffic, node down events | Does `p99` stem from network links or quorum hops? |
 
-Các chỉ số node có thể được thu qua hệ thống metrics/JMX và công cụ vận hành Cassandra; `nodetool tablestats`, `tablehistograms`, `tpstats` và `compactionstats` là những điểm kiểm tra hữu ích tùy phiên bản. Không đọc kết quả của một node rồi suy ra toàn cluster bình thường: bottleneck thường tập trung ở **một vài node/partition**.
+Node metrics are exposed via metrics/JMX and Cassandra operational tools; `nodetool tablestats`, `tablehistograms`, `tpstats`, and `compactionstats` are useful checkpoints depending on version. Never inspect a single node and declare the whole cluster healthy: bottlenecks typically concentrate on **a handful of nodes or partitions**.
 
-### 8.1. Vì sao p99 quan trọng hơn trung bình?
+### 8.1. Why Does `p99` Matter More Than Average?
 
-Giả sử hai ứng dụng đều có trung bình 40 ms:
+Suppose two apps both average 40 ms:
 
-- Trường hợp A: phần lớn request nằm trong 25–70 ms.
-- Trường hợp B: đa số request chỉ mất 10 ms nhưng 1% request mất trên 1 giây.
+- Case A: most requests fall between 25–70 ms.
+- Case B: most requests finish in 10 ms, yet 1% take over 1 second.
 
-Hai trải nghiệm rất khác nhau. Người dùng chịu đựng các request chậm, và API có deadline có thể timeout trước khi request hoàn tất.
+User experience differs starkly. Callers wait through slow requests, and deadline-bound APIs time out before finishing.
 
-Nên báo cáo tối thiểu: p50, p95, p99, throughput thực đạt, tỷ lệ lỗi/timeout và khoảng đo. Phân loại theo query shape và read/write; **p99 gộp** có thể che giấu một truy vấn hiếm nhưng cực chậm. Khi so sánh giữa nhiều cửa sổ, nên tổng hợp từ histogram phù hợp thay vì lấy trung bình số học của các giá trị p99 riêng lẻ.
+Report at minimum: `p50`, `p95`, `p99`, achieved throughput, error/timeout rate, and measurement interval. Break down by query shape and read vs. write; **blended `p99`** can mask a rare yet disastrously slow query. Across multiple windows, aggregate compatible histograms rather than taking an arithmetic mean of separate `p99` numbers.
 
-### 8.2. Xem lỗi cùng với latency
+### 8.2. Always Read Errors Alongside Latency
 
-Một hệ thống có thể báo p99 tốt hơn vì những request chậm nhất đã timeout và **bị loại khỏi tập “thành công”**. Do đó:
+A system can appear to report a lower `p99` simply because the slowest requests timed out and **were excluded from "successful" latency**. Therefore:
 
-- Báo cáo latency của request thành công **cùng** tỷ lệ lỗi, timeout và queue.
-- Nếu có thể, đo latency của toàn bộ request kể cả lỗi và phân loại outcome.
-- Phân biệt timeout do client, timeout từ coordinator, unavailable và lỗi truy vấn.
-- Ghi cả số request phát ra ban đầu lẫn số CQL attempt do retry/speculative execution.
+- Report successful-request latency **alongside** error, timeout, and queue rates.
+- Where possible, record latency across all requests including failures, tagged by outcome.
+- Separate client timeouts, coordinator timeouts, unavailable errors, and query errors.
+- Count both initial requests issued and physical CQL attempts from retries/speculative executions.
 
-Không tự kết luận “nhanh hơn” khi p99 giảm nhưng tỷ lệ lỗi tăng mạnh.
+Never declare a run "faster" if `p99` dropped while error rates jumped.
 
-### 8.3. Điểm bão hòa và capacity headroom
+### 8.3. Saturation Knee and Capacity Headroom
 
-Tăng offered load theo bước: 500 → 750 → 1.000 → 1.250 → 1.500 request/giây (con số **minh họa**). Ở mỗi bước, quan sát độ trễ, backlog, throughput đạt và lỗi:
+Step offered load upward: 500 → 750 → 1,000 → 1,250 → 1,500 requests/second (**illustrative** figures). At each step, watch latency, backlog, achieved throughput, and errors:
 
 ~~~text
-RPS đề nghị tăng ────────────────────────────►
-Throughput đạt  tăng ─────── gần trần ──────►
-Queue/p99        thấp ─────── tăng vọt ─────►
-Errors           thấp ─────── tăng dần ─────►
-                            điểm gãy
+Offered RPS rises   ────────────────────────────►
+Achieved throughput rises ── near ceiling ──────►
+Queue/p99           low   ────── spikes ────────►
+Errors              low   ────── climbs ────────►
+                             saturation knee
 ~~~
 
-**Capacity dùng được** thường nằm trước điểm gãy, có thêm dư địa cho burst, compaction, GC, mạng và mất replica. Không lấy throughput cực đại tại lúc lỗi/timeouts tăng làm mục tiêu vận hành lâu dài.
+**Usable capacity** lies comfortably before the knee, leaving headroom for bursts, compaction, GC, network hiccups, and a lost replica. Never treat peak throughput measured amid rising errors/timeouts as a sustainable operating target.
 
-## 9. Quy trình benchmark có thể tái lập
+## 9. Reproducible Benchmark Procedure
 
-### Bước 1 — Viết hợp đồng và câu hỏi đo
+### Step 1 — Write the Measurement Contract and Question
 
-Xác định SLO/SLI, loại thao tác, consistency, payload, số row trả về, yêu cầu về dữ liệu và lỗi. Ví dụ: `p99 < 200 ms` cho 85% đọc và 15% ghi ở tải thường, không quá 0,1% request lỗi. **Đây là mục tiêu giả định**, cần điều chỉnh cho hệ thống của bạn.
+Define SLOs/SLIs, operation mix, consistency, payloads, returned rows, data assumptions, and error budgets. Example: `p99 < 200 ms` at 85% reads and 15% writes under baseline load with under 0.1% errors. **This is a hypothetical target**; adapt it to your system.
 
-### Bước 2 — Chốt schema, topology và version
+### Step 2 — Lock Down Schema, Topology, and Versions
 
-Lưu DDL, bản mapping Spring Data, CQL thực tế, RF, số node, DC/rack, consistency, phần cứng, vị trí client, runtime/Driver version và retry policy. Không đổi schema hoặc request timeout giữa chừng mà vẫn gọi hai lần đo là cùng một điều kiện.
+Record DDL, Spring Data mappings, exact CQL, RF, node count, DC/rack layout, consistency, hardware, client placement, runtime/driver versions, and retry policies. Never change schema or timeouts mid-run and still compare results as identical conditions.
 
-### Bước 3 — Nạp dữ liệu có phân bố xác định
+### Step 3 — Load Data with Defined Distributions
 
-Tạo dữ liệu cho số lượng partition, phân bố row/partition, hot key và độ tuổi cần thiết. Nếu dùng seed để sinh dữ liệu, lưu seed; tạo cùng dataset khi so sánh hai phương án.
+Populate partitions, rows/partition distributions, hot keys, and data age. Save generator seeds; recreate the exact same dataset when comparing two designs.
 
-### Bước 4 — Kiểm tra correctness và readiness
+### Step 4 — Verify Correctness and Readiness
 
-Đợi Cassandra sẵn sàng trả CQL, xác nhận schema đã có, các replica phù hợp consistency có thể phục vụ và phép đọc/ghi round-trip qua Spring Data thành công. Không đưa lỗi setup vào báo cáo hiệu năng như thể ứng dụng đã xử lý request thật.
+Wait for Cassandra readiness, confirm schema existence, verify replicas satisfy consistency, and pass Spring Data round-trip read/write checks. Never pollute performance numbers with setup failures.
 
-### Bước 5 — Warm up có kiểm soát
+### Step 5 — Controlled Warm-Up
 
-Khởi động đủ lâu để JVM JIT, Driver connection/session, cache và hệ thống ổn định tới mức phù hợp. Ghi rõ kết quả **cold** và **warm** nếu cả hai quan trọng. Không bỏ qua compaction/flush còn đang diễn ra nếu chúng là phần tự nhiên của tải production.
+Run long enough for JVM JIT, driver pools/sessions, and caches to stabilize. Report **cold** and **warm** phases separately when both matter. Do not ignore ongoing compaction/flushes if they occur naturally during production loads.
 
-### Bước 6 — Chạy pha tải và thu metrics
+### Step 6 — Execute Load Phases and Collect Metrics
 
-Chạy baseline ở mức tải bình thường, sau đó tăng từng bước và thử burst. Duy trì mỗi pha đủ lâu để quan sát tail latency, compaction, GC và working set; đồng bộ timestamp giữa các hệ thống đo.
+Measure baseline steady load, stepped ramp-up, and bursts. Hold each step long enough to observe tail latency, compaction, GC, and working-set behavior; synchronize timestamps across telemetry systems.
 
-### Bước 7 — Lặp lại và kiểm soát biến
+### Step 7 — Repeat and Isolate Variables
 
-Lặp nhiều lần trong điều kiện tương đương. Mỗi thí nghiệm chỉ nên chủ đích thay một nhóm tham số: ví dụ page size 100 so với 500, hoặc phân bố đều so với skew thực. Nếu thay đồng thời page size, RF, dataset và số thread, khó biết yếu tố nào tạo khác biệt.
+Run repeated trials under equivalent conditions. Change only one parameter group per experiment: e.g., page size 100 vs. 500, or uniform keys vs. realistic skew. Changing page size, RF, dataset, and thread counts together makes attribution impossible.
 
-### Bước 8 — Báo cáo kết quả cùng điều kiện
+### Step 8 — Report Results with Full Context
 
-Một báo cáo đủ để người khác tái lập nên có:
+A reproducible report should capture:
 
 ~~~text
 Scenario: recent-order reads + writes, 85/15
@@ -556,118 +556,118 @@ Server: max CPU, disk latency, GC, compaction, pending tasks, hottest nodes
 Conclusion: supported load and constraints; remaining uncertainty
 ~~~
 
-Tránh báo cáo chỉ một biểu đồ throughput mà không cho biết dataset, consistency, tỷ lệ request và mức lỗi.
+Avoid presenting a lone throughput chart stripped of dataset, consistency, query mix, and error rates.
 
-## 10. Ví dụ đọc kết quả: “nhanh hơn” có thật sự tốt hơn?
+## 10. Reading Results: Is "Faster" Actually Better?
 
-Bảng sau là **số liệu giả lập để luyện phân tích**, không phải kết quả đo Cassandra:
+The table below contains **synthetic data for analysis practice**, not real Cassandra measurements:
 
-| Kịch bản | Offered RPS | Achieved RPS | p99 đọc thành công | Lỗi/timeout | Tín hiệu |
+| Scenario | Offered RPS | Achieved RPS | Read `p99` (success) | Errors/Timeouts | Signal |
 |---|---:|---:|---:|---:|---|
-| A — workload đều | 1.000 | 997 | 85 ms | 0,1% | Còn dư địa |
-| B — cùng schema, hot keys thực tế | 1.000 | 962 | 280 ms | 2,3% | Hot partition hoặc replica quá tải |
-| C — workload skew, thêm burst | 1.500 | 1.080 | 690 ms | 8,0% | Backlog/timeout tăng; đạt điểm gãy |
-| D — đọc đều, hạ CL thành ONE | 1.000 | 999 | 52 ms | 0,0% | **Khác consistency**, không so trực tiếp với A |
+| A — uniform workload | 1,000 | 997 | 85 ms | 0.1% | Headroom available |
+| B — same schema, realistic hot keys | 1,000 | 962 | 280 ms | 2.3% | Hot partition or overloaded replicas |
+| C — skewed workload + burst | 1,500 | 1,080 | 690 ms | 8.0% | Backlog/timeouts climbing; past saturation knee |
+| D — uniform reads, CL lowered to ONE | 1,000 | 999 | 52 ms | 0.0% | **Different consistency**; not directly comparable to A |
 
-**Cách phân tích:**
+**How to interpret:**
 
-1. A và B khác nhau ở **phân bố khóa**; dù cùng offered RPS, B có p99 cao hơn nhiều và throughput đạt thấp hơn. Cần kiểm tra node/partition nóng, phân bố dữ liệu và queue, không vội kết luận “Cassandra quá chậm”.
-2. C tăng offered load nhưng achieved throughput tăng ít hơn; p99 và error tăng mạnh. Hệ thống đã tiến gần hoặc vượt capacity phù hợp SLO.
-3. D không phải bản tối ưu tương đương A: hạ consistency thay đổi bảo đảm nhất quán. Chỉ dùng nếu bài toán chấp nhận thay đổi đó và ghi rõ đánh đổi.
-4. Chưa thể kết luận nguyên nhân chính của B/C chỉ từ bảng. Phải đối chiếu metrics Driver, CPU/disk/node, compaction, GC và topology.
+1. A and B differ only in **key distribution**; at identical offered RPS, B suffers much worse `p99` and lower achieved throughput. Investigate hot nodes/partitions, data skew, and queues rather than declaring "Cassandra is too slow."
+2. C raises offered load yet achieved throughput lags far behind while `p99` and errors spike. The system is near or past SLO capacity.
+3. D is not an apples-to-apples optimization over A: lowering consistency weakens guarantees. Choose it only if business semantics allow that trade-off and document it clearly.
+4. Root cause in B/C cannot be proven from this table alone. Cross-check driver metrics, per-node CPU/disk, compaction, GC, and topology.
 
-### 10.1. Ma trận thí nghiệm nên thử
+### 10.1. Experiment Matrix Worth Running
 
-| Thí nghiệm | Giữ cố định | Thay đổi | Câu hỏi |
+| Experiment | Held Constant | Varied | Question |
 |---|---|---|---|
-| Key skew | Schema, topology, offered RPS, mix | Uniform → skew thực | Hot partition ảnh hưởng p99 bao nhiêu? |
-| Page size | Query, dữ liệu, concurrency | Page 100 → 500 | Page size ảnh hưởng RTT, bộ nhớ và p99 ra sao? |
-| Dataset size | Query, tải, topology | Working set nhỏ → lớn hơn RAM | Cache hit đang che chi phí I/O không? |
-| Compaction | Data, load, topology | Quiet → compaction nền | Tail latency tăng thế nào khi có ghi dài hạn? |
-| Consistency | Data, query, topology | `LOCAL_ONE` → `LOCAL_QUORUM` | Chi phí độ trễ của bảo đảm nhất quán mong muốn? |
-| Failure | Cluster và workload | Một replica chậm/down | SLO và retry ứng xử thế nào? |
+| Key skew | Schema, topology, offered RPS, mix | Uniform → realistic skew | How much does a hot partition hurt `p99`? |
+| Page size | Query, data, concurrency | Page 100 → 500 | How does page size impact RTT, memory, and `p99`? |
+| Dataset size | Query, load, topology | Small working set → larger than RAM | Are cache hits masking disk I/O cost? |
+| Compaction | Data, load, topology | Quiet → background compaction | How much does tail latency rise during sustained writes? |
+| Consistency | Data, query, topology | `LOCAL_ONE` → `LOCAL_QUORUM` | What is the latency cost of stronger consistency? |
+| Failure | Cluster and workload | One replica slowed/down | How do SLOs and retries behave? |
 
-Với các thử nghiệm làm node chậm/down, nên dùng **môi trường thử riêng**, có kiểm soát. Cần phân biệt lỗi do test injection và lỗi tự nhiên của workload.
+Run slow/down-node fault-injection tests in **dedicated isolated test environments**. Distinguish injected failures from organic workload errors.
 
-## 11. Từ kết quả đo đến quyết định tối ưu
+## 11. From Measurements to Optimization Decisions
 
-### 11.1. p99 tăng cùng kích thước partition
+### 11.1. `p99` Grows Alongside Partition Size
 
-Giả thuyết: một số partition có quá nhiều row hoặc query quét vùng clustering quá rộng. Kiểm tra histogram kích thước/row per partition, CQL query shape, số row trả về, tombstone và latency theo key nhóm.
+Hypothesis: some partitions contain too many rows or queries scan wide clustering ranges. Inspect rows/bytes-per-partition histograms, CQL query shapes, returned row counts, tombstones, and latency grouped by key cohort.
 
-Hướng xem xét: thay đổi bucket thời gian, giới hạn phạm vi đọc, tạo bảng theo truy vấn, phân tách tenant lớn nếu hợp đồng dữ liệu cho phép. Không thêm bucket chỉ vì thấy p99 xấu: partition quá nhỏ cũng làm tăng số query/cross-partition ở tầng service; cần đo lại chi phí đầu cuối.
+Directions to evaluate: adjust time buckets, tighten read ranges, introduce query-specific tables, or split huge tenants if data contracts allow. Never add buckets blindly after seeing bad `p99`: tiny partitions also increase cross-partition query fan-out in services; re-measure end-to-end cost.
 
-### 11.2. Throughput không tăng khi thêm thread tải
+### 11.2. Throughput Plateaus When Adding Load Threads
 
-Có thể bottleneck nằm ở client (CPU, pool, serialization) hoặc Cassandra (CPU/IO, queue, coordinator). Xem offered/achieved RPS, in-flight Driver, pending tasks, CPU hai phía và network. Tăng số worker khi Cassandra đã bão hòa chỉ tạo hàng đợi dài hơn.
+The bottleneck may sit in the client (CPU, pools, serialization) or Cassandra (CPU/I/O, queues, coordinators). Inspect offered vs. achieved RPS, driver in-flight counts, pending tasks, CPU on both sides, and network. Adding workers once Cassandra is saturated only lengthens queues.
 
-### 11.3. Lỗi write timeout xuất hiện khi tăng tải
+### 11.3. Write Timeouts Appear Under Higher Load
 
-Kiểm tra CL, số replica cần xác nhận, tình trạng compaction, disk, network, pending writes và retry. **Write timeout không chứng minh mutation hoàn toàn chưa được ghi.** Một retry có thể làm tăng tải và có tác dụng phụ nếu thao tác không idempotent.
+Check CL, required replica ACKs, compaction backlog, disk, network, pending writes, and retries. **A write timeout does not prove the mutation was not written.** Retries can amplify load and trigger duplicate side effects if operations are non-idempotent.
 
-### 11.4. Benchmark ấn tượng nhưng production vẫn chậm
+### 11.4. Impressive Benchmarks Yet Slow Production
 
-Các nguyên nhân điển hình: workload benchmark bỏ qua hot keys, row nhỏ hơn thật, test không có TTL/tombstone, không đo page tiếp theo, cluster gần client hơn, dùng RF/CL thấp hơn, hoặc chỉ ghi latency thành công khi request chậm đã timeout.
+Typical culprits: benchmarks omitted hot keys, used smaller rows than production, skipped TTLs/tombstones, ignored subsequent pages, placed clients closer to the cluster, used lower RF/CL, or tracked only successful latency while slow requests timed out.
 
-Tốt nhất là lập bảng sai khác giữa **môi trường đo** và **môi trường mục tiêu**, sắp theo mức ảnh hưởng dự kiến; sau đó bổ sung thí nghiệm có chủ đích.
+The best habit is listing every difference between the **test environment** and the **target environment**, ranked by expected impact, then running targeted follow-up tests.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ benchmark một CQL lấy theo key ngẫu nhiên đều | Không thấy hot partition và query khác | Mô phỏng query mix và phân bố key thực |
-| Đếm 10 triệu row rồi kết luận dataset đại diện | Che mất p99 row/partition và kích thước dữ liệu | Lưu histogram row/partition, row size, TTL/tombstone |
-| Dùng Cassandra một node để công bố capacity cluster RF=3 | Không đo quorum, topology và network | Benchmark với cluster đại diện khi quyết định capacity |
-| Giữ cố định thread và chỉ nhìn RPS hoàn tất | Load tự giảm khi server chậm | Ghi offered RPS, queue, open-loop pattern và coordinated omission |
-| Lấy average latency, bỏ p99 và errors | Tail timeout bị che khuất | Thu histogram, p50/p95/p99 và tỷ lệ lỗi |
-| Thay nhiều tham số cùng lúc | Không biết nguyên nhân tăng/giảm | Cố định baseline, thay từng yếu tố |
-| Benchmark ngay sau khi nạp toàn dữ liệu mà không ghi trạng thái | Kết quả bị lệch bởi cache/compaction | Tách cold/warm, ghi trạng thái hệ thống |
-| Dùng `ALLOW FILTERING` làm truy vấn thuận tiện | Benchmark một thiết kế không phản ánh đường đọc tốt | Tạo bảng/index theo query shape cần đo |
-| Tăng retry để bù node nghẽn | Khuếch đại offered load vào Cassandra | Phân tích lỗi, giới hạn retry và xét idempotence |
-| Dùng raw Driver benchmark thay toàn bộ Spring API | Bỏ mapping, business logic, DTO và HTTP | Đo cả đường đầu cuối và tầng CQL |
+| Benchmarking one CQL query with uniform random keys | Misses hot partitions and other query shapes | Simulate realistic query mix and key skew |
+| Loading 10 million rows and assuming the dataset is representative | Hides `p99` rows/partition and payload sizes | Record rows/partition histograms, row sizes, and TTL/tombstones |
+| Using single-node Cassandra to claim `RF=3` cluster capacity | Ignores quorum, topology, and network hops | Benchmark on a representative cluster for capacity claims |
+| Fixing thread count and watching only completed RPS | Send rate drops automatically when the server stalls | Measure offered RPS, queues, open-loop patterns, and coordinated omission |
+| Reporting average latency without `p99` or errors | Tail timeouts vanish from view | Capture histograms, `p50/p95/p99`, and error rates |
+| Changing multiple parameters at once | Impossible to isolate cause of gain/regression | Keep a fixed baseline and vary one factor at a time |
+| Benchmarking right after bulk loading without recording state | Skewed by cold/warm caches and compaction storms | Separate cold/warm runs and log cluster state |
+| Using `ALLOW FILTERING` for convenience | Benchmarks an anti-pattern instead of a healthy read path | Create a table/index matching the query shape |
+| Increasing retries to mask congested nodes | Amplifies offered load onto struggling Cassandra | Diagnose errors, cap retries, and enforce idempotence |
+| Replacing the whole Spring API with raw driver benchmarks | Ignores mapping, business logic, DTOs, and HTTP | Measure both end-to-end paths and the CQL layer |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-**Bài tập A — Chọn dataset.** Hai bộ dữ liệu đều có 5 triệu đơn hàng. Bộ 1 có 5 triệu partition, mỗi partition một đơn; bộ 2 có 50.000 partition, kích thước không đều và một nhóm partition rất nóng. Hệ thống production giống bộ 2. Có nên dùng kết quả bộ 1 để cam kết p99 production?
+**Exercise A — Choosing a Dataset.** Two datasets both hold 5 million orders. Set 1 has 5 million partitions with 1 order each; Set 2 has 50,000 unevenly sized partitions with a very hot cohort. Production resembles Set 2. Should you use Set 1's numbers to commit to production `p99`?
 
-**Gợi ý:** Không. Tổng số hàng bằng nhau không bảo toàn phân bố truy cập/partition. Phải đo hoặc mô phỏng histogram và hot keys tương ứng bộ 2.
+**Hint:** No. Equal total row counts do not preserve partition/access distributions. Measure or simulate histograms and hot keys matching Set 2.
 
-**Bài tập B — Chọn topology.** Production có RF=3 và `LOCAL_QUORUM`, nhưng test chỉ chạy một Cassandra Testcontainers với RF=1. Những gì kết quả test có thể và không thể chứng minh?
+**Exercise B — Choosing Topology.** Production runs `RF=3` and `LOCAL_QUORUM`, yet tests run on a single Testcontainers Cassandra with `RF=1`. What can and cannot those test results prove?
 
-**Gợi ý:** Hữu ích cho mapping, repository, CQL và latency đơn node trong lab; không chứng minh capacity/quorum/availability hay p99 qua nhiều replica giống production.
+**Hint:** Useful for verifying mapping, repositories, CQL, and single-node lab behavior; cannot prove multi-replica capacity, quorum latency, availability, or production `p99`.
 
-**Bài tập C — Đọc throughput.** Tool gửi 2.000 request/giây, server hoàn tất 1.300 request/giây; p99 là 700 ms và lỗi tăng. Có thể công bố “hệ thống đạt 2.000 RPS” không?
+**Exercise C — Reading Throughput.** A load tool sends 2,000 requests/second while the server finishes 1,300 requests/second; `p99` is 700 ms and errors are climbing. Can you announce "the system handles 2,000 RPS"?
 
-**Gợi ý:** Không. `2.000` là offered load; đạt được `1.300`, còn có queue/lỗi. Phải xét SLO, tỷ lệ thành công và các metric liên quan.
+**Hint:** No. `2,000` is offered load; achieved throughput is `1,300` amid queuing and errors. Evaluate against SLOs, success rates, and supporting metrics.
 
-**Bài tập D — Paging.** API thật cho phép lấy tối đa 500 row theo các trang 50 row. Benchmark luôn `LIMIT 1` rồi kết luận request p99 thấp. Có điểm mù nào?
+**Exercise D — Paging.** The real API fetches up to 500 rows in 50-row pages. A benchmark always runs `LIMIT 1` and concludes `p99` is low. What blind spots exist?
 
-**Gợi ý:** Chưa đo số row thực, trang sau, paging state, bytes, mapping và số round-trip. Phải benchmark các kiểu page request đúng tỷ lệ sử dụng.
+**Hint:** It ignores actual row counts, subsequent pages, paging state, network bytes, mapping, and round-trips. Benchmark realistic page-traversal proportions.
 
-**Bài tập E — Chẩn đoán hot partition.** Khi tăng tải từ 900 lên 1.200 RPS, một node CPU 95% và p99 đọc tăng mạnh, các node khác chỉ 40%. Bạn cần xem dữ liệu gì tiếp theo?
+**Exercise E — Diagnosing a Hot Partition.** When raising load from 900 to 1,200 RPS, one node hits 95% CPU and read `p99` spikes while other nodes sit at 40%. What data should you inspect next?
 
-**Gợi ý:** Kiểm tra phân bố token/replica, hot partition, query per key, compaction/GC, disk I/O, node coordinator, retry và phân bố load balancing trước khi tăng node hoặc timeout.
+**Hint:** Check token/replica ownership, hot partitions, per-key query rates, compaction/GC, disk I/O, coordinator distribution, retries, and load-balancing skew before adding nodes or raising timeouts.
 
-## 14. Checklist trước khi kết luận benchmark
+## 14. Checklist Before Concluding a Benchmark
 
-- [ ] Câu hỏi đo và SLO được viết cụ thể theo thao tác.
-- [ ] Schema, entity mapping, CQL và thiết kế partition đúng production.
-- [ ] Dataset có phân bố row/partition, hot key, row size, TTL/tombstone đại diện.
-- [ ] Topology, RF, DC/rack, consistency, disk/network và Java Driver được ghi rõ.
-- [ ] Workload mix, arrival rate, concurrency, burst và paging có tỷ lệ phù hợp.
-- [ ] Có số liệu **offered** và **achieved** throughput.
-- [ ] Có latency p50/p95/p99, lỗi/timeout và retry; không bỏ qua request thất bại.
-- [ ] Có metrics Spring/Driver và Cassandra node trong cùng cửa sổ đo.
-- [ ] Đã kiểm soát warmup, compaction, fixture, seed và điều kiện lặp lại.
-- [ ] Kết luận nêu rõ giới hạn ngoại suy và khoảng cách giữa lab với production.
+- [ ] Measurement question and SLOs are written clearly per operation.
+- [ ] Schema, entity mapping, CQL, and partition design match production.
+- [ ] Dataset reflects representative rows/partition distribution, hot keys, row sizes, and TTL/tombstones.
+- [ ] Topology, RF, DC/rack layout, consistency, disk/network, and Java Driver config are documented.
+- [ ] Workload mix, arrival rate, concurrency, bursts, and paging match real proportions.
+- [ ] Both **offered** and **achieved** throughput are recorded.
+- [ ] `p50/p95/p99` latency, errors/timeouts, and retries are reported without dropping failed requests.
+- [ ] Spring/Driver and Cassandra node metrics are captured over the same measurement window.
+- [ ] Warmup, compaction state, fixtures, seeds, and repeatability conditions are controlled.
+- [ ] Conclusions explicitly state extrapolation limits and lab-to-production gaps.
 
-## 15. Tổng kết
+## 15. Summary
 
-Đối với **Spring Data Cassandra**, bài đo hiệu năng chỉ hữu ích khi **mô hình dữ liệu, topology và phân bố tải** phản ánh đủ sát chức năng cần đánh giá. Schema xác định cách đọc partition; topology và replication/consistency xác định số replica và đường mạng tham gia; workload mix, hot keys, page size và burst xác định hệ thống bị đặt dưới áp lực nào.
+For **Spring Data Cassandra**, a performance benchmark is only useful when its **data model, topology, and load distribution** reflect the target feature closely enough. Schema dictates how partitions are read; topology and replication/consistency dictate which replicas and network paths participate; workload mix, hot keys, page sizes, and bursts dictate the real stress placed on the system.
 
-Hãy đo cùng lúc latency từ ứng dụng, hành vi Driver và metrics Cassandra; báo cáo p99 cùng throughput đạt, lỗi và retry. Chạy các thí nghiệm có kiểm soát, quan sát điểm bão hòa và ghi điều kiện tái lập. Một con số benchmark cao đơn lẻ không thay thế được bằng chứng hệ thống **đạt SLO trên dữ liệu và tải đại diện**.
+Measure application latency, driver behavior, and Cassandra metrics together; report `p99` alongside achieved throughput, errors, and retries. Run controlled experiments, locate the saturation knee, and document reproducible conditions. One high headline number never substitutes for proof that the system **meets SLOs on representative data and load**.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Cassandra Documentation — Data modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/intro.html)
 - [Apache Cassandra Documentation — CQL](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html)

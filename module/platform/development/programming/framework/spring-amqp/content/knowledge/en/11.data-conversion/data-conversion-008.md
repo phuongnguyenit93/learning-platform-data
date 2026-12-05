@@ -1,23 +1,23 @@
-# Kiểu suy luận từ tham số listener so với kiểu do producer cung cấp
+# Inferred Listener Type vs. Producer-Provided Type
 
-Khi một producer gửi JSON qua RabbitMQ, **body JSON không mang theo tên lớp Java**. Producer có thể bổ sung type headers như `__TypeId__` để gợi ý lớp dùng khi giải mã. Tuy nhiên, phía consumer Spring AMQP còn biết **kiểu tham số của phương thức `@RabbitListener`** và có thể ưu tiên kiểu đó. Do vậy, cùng một message với cùng các headers có thể được chuyển thành những đối tượng Java khác nhau tùy cấu hình listener và message converter.
+When a producer sends JSON over RabbitMQ, **the JSON body does not carry a Java class name**. A producer may attach type headers such as `__TypeId__` to hint which class to use when decoding. On the consumer side, however, Spring AMQP also knows **the parameter type of the `@RabbitListener` method** and can prioritize that type. Consequently, the exact same message with identical headers can be deserialized into different Java objects depending on listener and message converter configuration.
 
-Bài thuộc chương **Chuyển đổi dữ liệu** của **SPRING_AMQP**. Ta sẽ tìm hiểu cách suy luận kiểu từ tham số listener, cách producer gắn type metadata và cách các chế độ `INFERRED` / `TYPE_ID` của Jackson JSON converter phối hợp với nhau. Kiến thức này hữu ích khi dùng `RabbitTemplate`, `@RabbitListener`, exchange/queue/binding trong hệ thống nhiều service: lựa chọn sai kiểu có thể khiến message không được xử lý, retry liên tục hoặc bị đưa vào dead-letter queue.
+This lesson belongs to the **Data Conversion** chapter of **SPRING_AMQP**. We will examine how types are inferred from listener parameters, how producers attach type metadata, and how the `INFERRED` and `TYPE_ID` modes of the Jackson JSON converter interact. This knowledge is essential when using `RabbitTemplate`, `@RabbitListener`, and exchanges/queues/bindings in multi-service systems: picking the wrong type can prevent message handling, cause continuous retries, or send messages to a dead-letter queue.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **payload JSON**, **type header do producer gửi** và **inferred type do listener tự suy ra**.
-- Giải thích hành vi mặc định của `TypePrecedence.INFERRED` đối với tham số cụ thể, abstract/interface và các trường hợp thiếu thông tin kiểu.
-- Chủ động chuyển sang `TypePrecedence.TYPE_ID` khi hợp đồng giao tiếp cần bảo toàn kiểu động hoặc đa hình.
-- Cấu hình `Jackson2JsonMessageConverter` và `DefaultJackson2JavaTypeMapper` trong ứng dụng Spring AMQP thuộc thế hệ 3.x.
-- Dùng type aliases ổn định để tránh ràng buộc các service bởi tên package Java.
-- Phân tích lỗi chuyển đổi, giới hạn bảo mật của type headers, và thiết kế integration test để kiểm chứng việc chuyển đổi.
+- Distinguish the **JSON body**, **producer-supplied type headers**, and **listener-inferred types**.
+- Explain the default behavior of `TypePrecedence.INFERRED` for concrete parameters, abstract/interface types, and cases lacking type information.
+- Deliberately switch to `TypePrecedence.TYPE_ID` when the communication contract requires preserving dynamic or polymorphic types.
+- Configure `Jackson2JsonMessageConverter` and `DefaultJackson2JavaTypeMapper` in Spring AMQP 3.x applications.
+- Use stable type aliases to avoid coupling services via Java package names.
+- Analyze conversion failures, security boundaries around type headers, and design integration tests to verify conversion.
 
-> **Lưu ý phiên bản:** Ví dụ API bên dưới dùng `Jackson2JsonMessageConverter` với Jackson 2 trong dòng Spring AMQP **3.x / Spring Boot 3.x**. Khi dùng Spring AMQP 4.x và dòng Jackson mới, hãy đối chiếu converter/type mapper tương ứng và migration guide trước khi áp dụng nguyên tên class. Các nguyên tắc suy luận kiểu và hợp đồng dữ liệu vẫn là nền tảng quan trọng, nhưng API chi tiết có thể đổi theo phiên bản.
+> **Version note:** The API examples below use `Jackson2JsonMessageConverter` with Jackson 2 in the **Spring AMQP 3.x / Spring Boot 3.x** line. When using Spring AMQP 4.x and newer Jackson lines, check the corresponding converter/type mapper and migration guide before copying class names verbatim. The principles of type inference and data contracts remain foundational, though detailed APIs can vary by version.
 
-## 1. Ba nguồn thông tin kiểu cần phân biệt
+## 1. Three Sources of Type Information to Distinguish
 
-Giả sử producer gửi event:
+Suppose a producer emits an event:
 
 ```json
 {
@@ -26,7 +26,7 @@ Giả sử producer gửi event:
 }
 ```
 
-Message có thể mang các properties và headers:
+The message might carry these properties and headers:
 
 ```text
 contentType: application/json
@@ -36,47 +36,47 @@ body:
   {"orderId":"O-204","amount":125000}
 ```
 
-Trong lúc nhận, consumer có listener:
+On the receiving side, the consumer defines a listener:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
 public void handle(ReceivedOrderCreated event) {
-    // ReceivedOrderCreated là kiểu DTO thuộc ứng dụng consumer.
+    // ReceivedOrderCreated is a DTO type belonging to the consumer application.
 }
 ```
 
-Tại đây có **ba nguồn dữ kiện**:
+There are **three sources of type information** here:
 
-| Nguồn | Được tạo ở đâu? | Ý nghĩa |
+| Source | Where Is It Produced? | Meaning |
 | --- | --- | --- |
-| **JSON body** | Producer serialize dữ liệu. | Chứa các field và giá trị, không bắt buộc chứa tên lớp Java. |
-| **Type metadata** (`__TypeId__`, v.v.) | Producer/converter hoặc hệ thống upstream gắn vào AMQP headers. | Gợi ý kiểu được dùng ở phía gửi hoặc một type alias theo hợp đồng. |
-| **Inferred argument type** | Adapter của `@RabbitListener` phía nhận phân tích chữ ký phương thức. | Kiểu Java mà phương thức listener dự kiến nhận. |
+| **JSON body** | Producer serializes data. | Holds fields and values; does not necessarily contain any Java class name. |
+| **Type metadata** (`__TypeId__`, etc.) | Producer/converter or upstream system attaches to AMQP headers. | Hints at the type used on the sending side or a contract type alias. |
+| **Inferred argument type** | Receiving `@RabbitListener` adapter inspects method signature. | The Java type that the listener method expects to receive. |
 
-`__TypeId__` là quy ước header của **Spring AMQP JSON type mapper**, **không phải** thuộc tính bắt buộc của giao thức AMQP 0-9-1. Một producer viết bằng Python, Node.js hoặc thư viện khác có thể gửi JSON mà không gắn header này, hoặc dùng hợp đồng metadata hoàn toàn khác.
+`__TypeId__` is a **Spring AMQP JSON type mapper** header convention, **not** a mandatory AMQP 0-9-1 protocol property. A producer written in Python, Node.js, or another library may send JSON without this header, or follow an entirely different metadata convention.
 
 ```mermaid
 flowchart TD
-    P[Producer: object Java] --> S[Jackson JSON converter]
-    S --> M["AMQP message<br/>body JSON + optional __TypeId__"]
+    P[Producer: Java object] --> S[Jackson JSON converter]
+    S --> M["AMQP message<br/>JSON body + optional __TypeId__"]
     M --> X[Exchange + binding + queue]
     X --> L[Spring AMQP listener adapter]
-    L --> A["Phân tích tham số @RabbitListener<br/>→ inferredArgumentType"]
-    A --> C{JSON converter chọn kiểu nào?}
+    L --> A["Analyze @RabbitListener parameter<br/>→ inferredArgumentType"]
+    A --> C{Which type does JSON converter choose?}
     M -.Type headers.-> C
-    C --> O[Đối tượng payload Java]
-    O --> H[Phương thức listener]
+    C --> O[Java payload object]
+    O --> H[Listener method]
 ```
 
-Đây là **quá trình chuyển đổi payload**. Nó khác routing (exchange, binding, routing key) và không quyết định message có persistent, được ACK hay được retry. Tuy nhiên, lỗi chuyển đổi có thể xuất hiện **trước khi method listener được gọi**, nên ảnh hưởng trực tiếp đến quá trình ACK/reject và dead-letter.
+This is **the payload conversion process**. It is distinct from routing (exchanges, bindings, routing keys) and does not dictate whether a message is persistent, ACKed, or retried. Nonetheless, conversion failures can happen **before the listener method is invoked**, directly affecting ACK/reject and dead-letter behavior.
 
-## 2. Mặc định `INFERRED`: ưu tiên kiểu từ tham số listener
+## 2. Default `INFERRED`: Prioritizing the Listener Parameter Type
 
-Với `Jackson2JsonMessageConverter` được sử dụng cùng listener adapter hỗ trợ suy luận kiểu, chế độ thường dùng mặc định là `TypePrecedence.INFERRED`.
+When `Jackson2JsonMessageConverter` is paired with a listener adapter supporting type inference, the typical default mode is `TypePrecedence.INFERRED`.
 
-Ví dụ hai service độc lập:
+Example with two independent services:
 
-**Producer** có record:
+**Producer** defines record:
 
 ```java
 package com.producer.events;
@@ -88,7 +88,7 @@ public record OrderCreated(
         BigDecimal amount) {}
 ```
 
-Producer gửi object qua `RabbitTemplate` với JSON converter:
+Producer sends the object via `RabbitTemplate` with a JSON converter:
 
 ```java
 var event = new OrderCreated(
@@ -98,9 +98,9 @@ rabbitTemplate.convertAndSend(
         "orders.events.x", "order.created", event);
 ```
 
-Với type mapper mặc định, JSON converter có thể gắn `__TypeId__` chứa **tên lớp ở producer**, chẳng hạn `com.producer.events.OrderCreated`. Phía consumer không bắt buộc phải đưa chính lớp này lên classpath nếu nó có DTO riêng và adapter cung cấp kiểu suy luận phù hợp.
+With the default type mapper, the JSON converter can populate `__TypeId__` with **the producer's class name**, such as `com.producer.events.OrderCreated`. The consumer does not need that exact class on its classpath as long as it has its own DTO and the adapter supplies an inferred type.
 
-**Consumer** có record:
+**Consumer** defines record:
 
 ```java
 package com.consumer.contracts;
@@ -129,9 +129,9 @@ class OrderCreatedListener {
 }
 ```
 
-Khi adapter suy luận được **`ReceivedOrderCreated` là một kiểu cụ thể**, converter mặc định có thể dùng chính kiểu đó để deserialize body. Header `__TypeId__=com.producer.events.OrderCreated` **không nhất thiết được chọn**.
+When the adapter infers that **`ReceivedOrderCreated` is a concrete type**, the default converter can use that type directly to deserialize the body. The `__TypeId__=com.producer.events.OrderCreated` header **is not necessarily used**.
 
-Kết quả mong muốn:
+Expected result:
 
 ```text
 Producer Java type: com.producer.events.OrderCreated
@@ -141,43 +141,43 @@ Selected target with INFERRED: ReceivedOrderCreated
 Method argument: ReceivedOrderCreated("O-204", 125000)
 ```
 
-Điều kiện quan trọng: cấu trúc JSON phải deserialize được vào DTO phía consumer; converter cần được cài đặt cho listener container, và method signature phải cho phép adapter xác định payload type. Tên lớp Java ở hai service **không bắt buộc giống nhau** trong trường hợp inferred type được dùng.
+Key requirements: the JSON structure must be deserializable into the consumer's DTO, the converter must be wired onto the listener container, and the method signature must allow the adapter to determine the payload type. Java class names across the two services **do not have to match** when inferred typing applies.
 
-### 2.1. Vì sao cách này hữu ích cho microservices?
+### 2.1. Why Is This Helpful for Microservices?
 
-Nó cho phép mỗi service sở hữu DTO thích hợp với nghiệp vụ:
+It allows each service to own DTOs tailored to its domain:
 
-- Producer dùng `com.sales.events.OrderCreated`.
-- Billing tiêu thụ cùng JSON vào `com.billing.contracts.InvoiceOrder`.
-- Analytics tiêu thụ vào `com.analytics.dto.OrderSnapshot`.
+- Producer uses `com.sales.events.OrderCreated`.
+- Billing consumes the same JSON into `com.billing.contracts.InvoiceOrder`.
+- Analytics consumes it into `com.analytics.dto.OrderSnapshot`.
 
-Ba service có thể dùng **một hợp đồng JSON thống nhất** mà không phải chia sẻ chính xác lớp Java hay package từ producer. Đây thường là lựa chọn tốt cho listener có nhiệm vụ và kiểu payload cụ thể, miễn là schema message được quản lý và kiểm thử rõ ràng.
+Three services can share **one unified JSON contract** without sharing the producer's exact Java classes or packages. This is usually the best default for listeners with a clear single responsibility and payload type, provided message schemas are properly managed and tested.
 
-**Không xem inference là công cụ tự động tương thích schema:** nếu producer đổi `amount` từ number sang object hoặc xóa một field bắt buộc, converter vẫn có thể lỗi. Cần versioning và backward/forward compatibility cho JSON độc lập với việc dùng `INFERRED`.
+**Do not treat inference as automatic schema compatibility:** if the producer changes `amount` from a number to an object or drops a required field, conversion can still fail. JSON versioning and backward/forward compatibility are needed independently of using `INFERRED`.
 
-### 2.2. Khi nào inferred type không thể áp dụng như trên?
+### 2.2. When Does Inferred Typing Not Apply This Way?
 
-Đối với JSON converter của Spring AMQP 3.x, quy tắc mặc định thường ưu tiên inferred type khi đó là một **kiểu concrete phù hợp** và đủ thông tin để Jackson tạo đối tượng. Với kiểu abstract/interface hoặc một số container kiểu `java.util`, converter có thể quay về type information của producer.
+For Spring AMQP 3.x JSON converters, the default rule generally favors the inferred type when it is a **suitable concrete type** providing enough information for Jackson to instantiate it. For abstract/interface types or certain `java.util` containers, the converter may fall back to producer type metadata.
 
-| Chữ ký listener | Khả năng inferred type | Lưu ý |
+| Listener Signature | Inferred Type Capability | Notes |
 | --- | --- | --- |
-| `handle(ReceivedOrderCreated event)` | Rõ ràng: DTO concrete. | Thường ưu tiên kiểu DTO từ listener. |
-| `handle(String value)` | Rõ ràng: `String`. | JSON/converter phải phù hợp kiểu payload; không nên ép mọi JSON object thành chuỗi. |
-| `handle(OrderEvent event)` với `OrderEvent` là interface | Không có lớp concrete để tạo trực tiếp. | Có thể cần type header, alias hoặc cấu hình Jackson đa hình. |
-| `handle(AbstractOrderEvent event)` | Abstract class không thể khởi tạo trực tiếp. | Type metadata hoặc custom deserializer có thể cần thiết. |
-| `handle(Object event)` | Không có DTO nghiệp vụ cụ thể. | Converter phải dùng header/hợp đồng ngoài hoặc fallback; không nên mặc định sẽ nhận đúng subtype. |
-| `handle(List<OrderLine> items)` | Có thông tin generic từ method. | Khả năng dùng inferred generic phụ thuộc converter/phiên bản; cần test thật. |
-| Method có nhiều tham số payload không rõ ràng | Adapter có thể không xác định được một kiểu payload duy nhất. | Phân biệt `@Header`, `Message`, `Channel` và `@Payload`. |
+| `handle(ReceivedOrderCreated event)` | Clear: concrete DTO. | Usually prioritizes the listener's DTO type. |
+| `handle(String value)` | Clear: `String`. | JSON/converter must match payload expectations; do not force arbitrary JSON objects into strings. |
+| `handle(OrderEvent event)` where `OrderEvent` is an interface | No concrete class to instantiate directly. | May require type headers, aliases, or Jackson polymorphic config. |
+| `handle(AbstractOrderEvent event)` | Abstract classes cannot be instantiated directly. | Type metadata or a custom deserializer may be needed. |
+| `handle(Object event)` | No concrete business DTO. | Converter must rely on headers/external contracts or fallback; never assume you will automatically get a subtype. |
+| `handle(List<OrderLine> items)` | Carries generic info from the method. | Whether inferred generics apply depends on converter/version; test with real runs. |
+| Method with ambiguous multiple payload parameters | Adapter may fail to identify a single payload type. | Distinguish `@Header`, `Message`, `Channel`, and `@Payload`. |
 
-Thông thường bạn nên giữ method listener có **một đối số payload rõ ràng** và dùng `@Header` cho metadata riêng. Nếu class-level `@RabbitListener` dùng nhiều `@RabbitHandler`, quy trình chọn handler cũng phụ thuộc kiểu payload **sau khi chuyển đổi**, nên không thể mặc nhiên suy luận đúng kiểu chỉ bằng nhìn một method.
+Normally, keep listener methods with **one clear payload parameter** and use `@Header` for separate metadata. If a class-level `@RabbitListener` has multiple `@RabbitHandler` methods, handler dispatch also depends on the **post-conversion payload type**, so you cannot assume type inference just by looking at one method.
 
-## 3. Chuyển sang `TYPE_ID`: ưu tiên type metadata từ producer
+## 3. Switching to `TYPE_ID`: Prioritizing Producer Type Metadata
 
-Một số hệ thống cần consumer giữ đúng **kiểu động** của dữ liệu do publisher cung cấp, ví dụ nhận các subclass của cùng một kiểu cơ sở hoặc dispatch nhiều loại event trên một queue. Khi đó có thể cấu hình `TypePrecedence.TYPE_ID` cho JSON type mapper.
+Some systems need the consumer to preserve the **dynamic runtime type** supplied by the publisher, such as receiving subclasses of a shared base type or dispatching multiple event types on one queue. In those cases, you can configure `TypePrecedence.TYPE_ID` on the JSON type mapper.
 
-### 3.1. Ví dụ vấn đề với một lớp cơ sở concrete
+### 3.1. Example Problem with a Concrete Base Class
 
-Giả sử consumer nhận theo lớp cơ sở:
+Suppose the consumer accepts a base class:
 
 ```java
 public class OrderEvent {
@@ -190,7 +190,7 @@ public class OrderEvent {
 }
 ```
 
-Producer gửi subtype:
+And the producer sends a subtype:
 
 ```java
 public class OrderCreatedEvent extends OrderEvent {
@@ -208,15 +208,15 @@ Listener:
 ```java
 @RabbitListener(queues = "orders.events.q")
 public void consume(OrderEvent event) {
-    // Muốn kiểm tra event instanceof OrderCreatedEvent.
+    // Want to check event instanceof OrderCreatedEvent.
 }
 ```
 
-`OrderEvent` **không abstract**, nên `INFERRED` có thể chọn `OrderEvent`, bất kể header nói payload là `OrderCreatedEvent`. Tùy cấu hình Jackson, những field chỉ có ở subtype có thể bị bỏ qua hoặc gây lỗi unknown properties; listener cũng có thể không nhận được subtype thực tế. Nếu cần tạo đúng `OrderCreatedEvent`, hãy chọn `TYPE_ID` và bảo đảm type header có thể resolve sang subtype consumer tin cậy.
+Because `OrderEvent` is **not abstract**, `INFERRED` may choose `OrderEvent` regardless of headers stating the payload is `OrderCreatedEvent`. Depending on Jackson settings, subclass-only fields may be ignored or trigger unknown-property errors, and the listener will not receive the actual subtype. To instantiate `OrderCreatedEvent`, select `TYPE_ID` and ensure the type header resolves to a trusted consumer subtype.
 
-### 3.2. Cấu hình `DefaultJackson2JavaTypeMapper`
+### 3.2. Configuring `DefaultJackson2JavaTypeMapper`
 
-Ví dụ cho Spring AMQP 3.x:
+Example for Spring AMQP 3.x:
 
 ```java
 import org.springframework.amqp.support.converter.DefaultJackson2JavaTypeMapper;
@@ -241,31 +241,31 @@ class AmqpJsonTypeConfig {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `TYPE_ID` ưu tiên type information trong AMQP headers khi header phù hợp.
-- `setTrustedPackages(...)` hạn chế những package mà mapper được phép resolve từ tên lớp đến từ message. Thay bằng **package contract thực tế**, đồng thời kiểm tra các phụ thuộc type cần thiết.
-- Với producer gửi type ID là **tên lớp đầy đủ**, consumer phải có **lớp đó hoặc mapping tương thích**; nếu class không tồn tại hoặc không được trust, việc chuyển đổi có thể thất bại.
+- `TYPE_ID` prioritizes type information in AMQP headers when valid headers are present.
+- `setTrustedPackages(...)` restricts which packages the mapper may resolve from incoming class-name headers. Replace with your **actual contract packages** and verify any required nested type dependencies.
+- When a producer sends a **fully qualified class name** as the type ID, the consumer must possess **that class or a compatible mapping**; if the class is missing or untrusted, conversion can fail.
 
-> Một bean converter tự định nghĩa thường được Spring Boot sử dụng khi auto-configure `RabbitTemplate` và listener factory tương ứng, nhưng điều này còn tùy cấu hình và phiên bản. Nếu ứng dụng dùng `RabbitListenerContainerFactory` hoặc `RabbitTemplate` tự xây, hãy **gắn cùng converter dự kiến** vào từng nơi cần dùng và xác minh bằng integration test. Không mặc định chỉ tạo bean là mọi listener tùy biến đã đổi converter.
+> A custom converter bean is typically picked up by Spring Boot when auto-configuring `RabbitTemplate` and the default listener factory, though this depends on setup and version. If your application builds a custom `RabbitListenerContainerFactory` or `RabbitTemplate`, **wire the intended converter explicitly** in each place and verify with an integration test. Do not assume simply declaring a bean switches all custom listeners.
 
-### 3.3. Một bản ghi quyết định kiểu
+### 3.3. A Type-Decision Summary Table
 
-| Thông tin | Với `INFERRED` | Với `TYPE_ID` |
+| Scenario | With `INFERRED` | With `TYPE_ID` |
 | --- | --- | --- |
-| Listener `consume(OrderEvent event)`, trong đó `OrderEvent` concrete | Thường dùng `OrderEvent`. | Dùng subtype từ type header nếu resolve được. |
-| Listener `consume(AbstractOrderEvent event)` | Có thể dùng type metadata khi abstract không tạo được. | Ưu tiên type header. |
-| Producer gửi tên lớp không có ở consumer | Listener concrete có thể vẫn deserialize được bằng inferred type. | Có thể lỗi class mapping/trusted packages. |
-| Message không có type headers | Inferred concrete DTO thường là cách thuận lợi. | Phải có fallback/mapper hợp lệ; không bảo đảm tự chọn đúng subtype. |
-| Producer gửi header sai hoặc giả mạo | Có thể bị bỏ qua nếu inferred type đủ cụ thể. | Rủi ro chuyển đổi sai kiểu và bảo mật cao hơn; cần trust và schema validation. |
+| Listener `consume(OrderEvent event)`, where `OrderEvent` is concrete | Typically uses `OrderEvent`. | Uses subtype from type header if resolvable. |
+| Listener `consume(AbstractOrderEvent event)` | May consult type metadata since abstract class cannot be instantiated. | Prioritizes type header. |
+| Producer sends class name absent on consumer | Concrete listener can still deserialize via inferred type. | May fail on class mapping or trusted packages. |
+| Message lacks type headers | Inferred concrete DTO handles it smoothly. | Must have valid fallback/mapper; cannot guarantee picking the right subtype. |
+| Producer sends wrong or spoofed header | May be ignored if inferred type is concrete enough. | Higher risk of wrong-type conversion and security exposure; requires trust and schema validation. |
 
-**`TYPE_ID` là quyết định của consumer** về cách ưu tiên metadata, không phải thuộc tính bắt buộc của mọi queue. Cùng producer và cùng JSON body, hai consumer có thể chọn chiến lược khác nhau theo hợp đồng mà chúng hỗ trợ.
+**`TYPE_ID` is a consumer decision** about metadata precedence, not a required property on every queue. Given the same producer and JSON body, two consumers can choose different strategies depending on the contracts they support.
 
-## 4. Type alias: tách hợp đồng message khỏi tên class Java
+## 4. Type Aliases: Decoupling Message Contracts from Java Class Names
 
-Gửi `__TypeId__=com.producer.events.OrderCreated` khiến consumer phụ thuộc một tên package của producer nếu muốn dùng `TYPE_ID`. Trong microservices, package Java là chi tiết triển khai; producer có thể chuyển package mà JSON contract không đổi.
+Sending `__TypeId__=com.producer.events.OrderCreated` couples consumers to a producer package name whenever `TYPE_ID` is used. In microservices, Java packages are implementation details; a producer can refactor packages without changing the JSON contract.
 
-Một cách giảm liên kết là dùng **type alias** ổn định, ví dụ:
+One way to reduce coupling is using a stable **type alias**, for example:
 
 ```text
 __TypeId__: order.created.v1
@@ -274,11 +274,11 @@ body:
   {"orderId":"O-204","amount":125000}
 ```
 
-Ở đây `order.created.v1` là mã loại message theo hợp đồng, không phải lớp Java. Mỗi service ánh xạ alias này tới DTO **riêng của mình**.
+Here `order.created.v1` is a contract-level message type code, not a Java class. Each service maps this alias to **its own DTO**.
 
-### 4.1. Phía producer ánh xạ alias sang lớp dùng để serialize
+### 4.1. Producer Maps the Alias to Its Serialization Class
 
-Giả sử lớp `com.producer.events.OrderCreated` ở ví dụ trước thuộc project producer. Một cấu hình riêng trong **project producer**:
+Assume `com.producer.events.OrderCreated` from the previous example belongs to the producer project. A dedicated configuration inside the **producer project**:
 
 ```java
 import java.util.Map;
@@ -303,11 +303,11 @@ class ProducerMessageConfig {
 }
 ```
 
-Khi template sử dụng converter này và producer gửi một `OrderCreated`, mapper có thể ghi alias `order.created.v1` vào `__TypeId__` thay cho full class name. Điều kiện là mapping đã được gắn đúng vào converter sử dụng bởi **chính `RabbitTemplate` đang publish**.
+When the template uses this converter and publishes an `OrderCreated`, the mapper writes alias `order.created.v1` into `__TypeId__` instead of the full class name. This requires the mapping to be attached to the converter used by **the exact `RabbitTemplate` doing the publishing**.
 
-### 4.2. Phía consumer ánh xạ cùng alias sang DTO của mình
+### 4.2. Consumer Maps the Same Alias to Its Own DTO
 
-Trong **project consumer**, alias có thể trỏ tới `com.consumer.contracts.ReceivedOrderCreated`:
+In the **consumer project**, the alias can point to `com.consumer.contracts.ReceivedOrderCreated`:
 
 ```java
 import java.util.Map;
@@ -336,20 +336,20 @@ class ConsumerMessageConfig {
 }
 ```
 
-Đây là **hai configuration ở hai ứng dụng độc lập**, không phải hai bean converter bắt buộc khai báo chung trong một Spring context. Khi triển khai, bạn cần kiểm tra bean nào được inject vào `RabbitTemplate` và listener container. Cấu hình alias ở producer hoặc consumer **một phía** sẽ không đủ nếu phía còn lại không hiểu hoặc không phát đúng alias.
+These are **two configurations in two independent applications**, not two converter beans required together in one Spring context. When deploying, verify which bean gets injected into `RabbitTemplate` and the listener container. Configuring an alias on only the producer or consumer **is not enough** if the other side fails to emit or recognize that alias.
 
-**Lợi ích của alias:**
+**Benefits of aliases:**
 
-- Producer có thể đổi package Java nhưng vẫn giữ `order.created.v1`.
-- Consumer có thể dùng DTO đặt tên khác mà không cần import lớp của producer.
-- Thay đổi schema không tương thích có thể phát hành alias mới như `order.created.v2`.
-- Danh sách alias được hỗ trợ có thể được kiểm soát tường minh và đánh giá trong code review.
+- Producers can refactor Java packages while keeping `order.created.v1`.
+- Consumers can name DTOs differently without importing producer classes.
+- Breaking schema changes can introduce a new alias such as `order.created.v2`.
+- The list of supported aliases can be explicitly governed and reviewed in code reviews.
 
-**Giới hạn:** Alias chỉ giúp chọn **kiểu Java**. Nó không tự đảm bảo schema JSON tương thích, không giải quyết alias trùng tên giữa các domain, và cũng không thay thế validation. Cần kiểm thử dữ liệu thật trên cả hai phía.
+**Limitations:** Aliases only select **the Java type**. They do not guarantee JSON schema compatibility, prevent alias collisions across domains, or replace validation. Always test real payloads on both sides.
 
-### 4.3. Khi nào không cần type alias?
+### 4.3. When Are Type Aliases Unnecessary?
 
-Nếu mỗi queue chỉ nhận **một loại payload cụ thể** và listener có chữ ký như `handle(ReceivedOrderCreated event)`, `INFERRED` thường là lựa chọn đơn giản hơn. Khi đó hợp đồng giữa các service có thể là:
+If each queue receives **only one specific payload type** and listeners have signatures like `handle(ReceivedOrderCreated event)`, `INFERRED` is usually simpler. The cross-service contract can look like:
 
 ```json
 {
@@ -363,23 +363,23 @@ Nếu mỗi queue chỉ nhận **một loại payload cụ thể** và listener 
 }
 ```
 
-Consumer đọc **envelope/schema** theo hợp đồng rồi map `data` vào DTO đã biết. `eventType` và `schemaVersion` là **field nghiệp vụ hoặc protocol của ứng dụng**, không nhất thiết phải giống Spring-specific `__TypeId__`. Cách này giúp producer viết bằng ngôn ngữ khác không cần hiểu class mapping của Spring AMQP.
+The consumer reads the contract **envelope/schema** and maps `data` into a known DTO. `eventType` and `schemaVersion` are **application business or protocol fields**, not necessarily identical to Spring-specific `__TypeId__`. This approach spares non-Java producers from needing to understand Spring AMQP class mapping.
 
-## 5. Headers dành cho generic types và collection
+## 5. Headers for Generic Types and Collections
 
-Khi producer publish một `List<OrderLine>` hoặc `Map<String, OrderLine>`, chỉ biết lớp outer container như `ArrayList` hoặc `HashMap` chưa đủ để deserialize các phần tử thành đúng DTO.
+When a producer publishes a `List<OrderLine>` or `Map<String, OrderLine>`, knowing only the outer container class such as `ArrayList` or `HashMap` is insufficient to deserialize elements into the right DTOs.
 
-Spring AMQP Jackson type mapper dùng các header quy ước:
+Spring AMQP Jackson type mappers use conventional headers:
 
-| Header | Vai trò thường gặp |
+| Header | Typical Role |
 | --- | --- |
-| `__TypeId__` | ID của kiểu payload chính hoặc kiểu outer container. |
-| `__ContentTypeId__` | ID của kiểu phần tử trong container, ví dụ value type của List. |
-| `__KeyTypeId__` | ID của kiểu khóa Map, khi mapper cần thông tin đó. |
+| `__TypeId__` | ID of the primary payload type or outer container type. |
+| `__ContentTypeId__` | ID of the element type inside the container, e.g., List value type. |
+| `__KeyTypeId__` | ID of the Map key type, when the mapper needs it. |
 
-Các headers có thể được converter sinh ra theo dữ liệu thực tế và mapper đã cấu hình; **không phải mọi message JSON đều bắt buộc có cả ba**. Nếu producer gửi generic collection mà thông tin phần tử đã bị xóa do type erasure hoặc gửi dưới dạng map thuần, consumer có thể không khôi phục được đúng `List<OrderLine>` chỉ từ header.
+These headers may be emitted by the converter based on actual data and mapper settings; **not every JSON message carries all three**. If a producer sends a generic collection whose element type was lost to type erasure or serialized as a raw map, the consumer may fail to reconstruct `List<OrderLine>` from headers alone.
 
-Ví dụ listener:
+Example listener:
 
 ```java
 @RabbitListener(queues = "orders.lines.q")
@@ -390,11 +390,11 @@ public void handleLines(java.util.List<OrderLine> lines) {
 }
 ```
 
-Với listener thích hợp, Spring AMQP có thể suy luận kiểu parameterized từ `List<OrderLine>`. Nhưng **generic container cần integration test**, vì việc chọn type từ listener so với header còn phụ thuộc converter, method signature và phiên bản framework. Nếu ứng dụng xử lý nhiều loại phần tử, một DTO envelope cụ thể (ví dụ `OrderLinesBatch`) thường dễ versioning và debug hơn việc publish một `List<?>` trần.
+With an appropriate listener setup, Spring AMQP can infer the parameterized type from `List<OrderLine>`. However, **generic containers require integration tests**, as choosing listener-inferred types vs. headers depends on the converter, method signature, and framework version. If your app handles multiple element types, a concrete envelope DTO (such as `OrderLinesBatch`) is usually easier to version and debug than publishing a bare `List<?>`.
 
-## 6. Class-level `@RabbitListener` và nhiều `@RabbitHandler`
+## 6. Class-Level `@RabbitListener` and Multiple `@RabbitHandler` Methods
 
-Một listener có nhiều method xử lý từng loại event:
+A single listener with multiple handler methods per event type:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitHandler;
@@ -406,34 +406,34 @@ import org.springframework.stereotype.Component;
 class OrderEventHandlers {
     @RabbitHandler
     void handleCreated(OrderCreatedEvent event) {
-        // Xử lý order.created
+        // Handle order.created
     }
 
     @RabbitHandler
     void handleCancelled(OrderCancelledEvent event) {
-        // Xử lý order.cancelled
+        // Handle order.cancelled
     }
 }
 ```
 
-Khác với method-level listener có một tham số DTO cụ thể, class-level listener phải **chọn method sau khi chuyển đổi**. Nếu body được deserialize thành `Map` hoặc một type chung không khớp các handler, framework có thể không chọn được method phù hợp dù JSON có field hợp lệ.
+Unlike a method-level listener with one concrete DTO parameter, a class-level listener must **choose the target method after conversion**. If the body deserializes into a `Map` or a generic type matching none of the handlers, the framework may fail to select a method even when the JSON fields are valid.
 
-Đối với topology này, một trong các cách thường cần thiết là:
+For this topology, one of the following is typically needed:
 
-1. Producer gắn type alias/header được consumer hiểu.
-2. Consumer có mapper chuyển từng alias sang một DTO cụ thể.
-3. Các `@RabbitHandler` có chữ ký phân biệt đủ rõ để method selection không mơ hồ.
-4. Một fallback handler có thể ghi nhận loại message không được hỗ trợ, nhưng không nên nuốt lỗi và ACK nếu như vậy làm mất nghiệp vụ.
+1. The producer attaches a type alias/header understood by the consumer.
+2. The consumer configures a mapper translating each alias into a distinct concrete DTO.
+3. `@RabbitHandler` signatures are sufficiently distinct to avoid ambiguous method selection.
+4. A fallback handler may record unsupported message types, though it should not swallow errors and ACK if doing so silently drops business work.
 
-Lưu ý rằng việc cung cấp type metadata ở producer **không bảo đảm** listener class-level tự dispatch đúng khi consumer không cấu hình JSON converter hoặc mapper. Kiểm tra loại object thực tế sau conversion và logic chọn handler trong integration test.
+Remember that attaching type metadata at the producer **does not guarantee** class-level listener dispatch works if the consumer lacks a configured JSON converter or mapper. Verify the actual post-conversion object type and handler selection logic in integration tests.
 
-## 7. Cách cấu hình converter nhất quán cho template và listener
+## 7. Configuring Converters Consistently Across Templates and Listeners
 
-Spring Boot có thể tự cấu hình `RabbitTemplate`, `RabbitListenerContainerFactory` và converter nếu các bean/conditions phù hợp. Khi có nhiều `RabbitTemplate` hoặc factory tùy chỉnh, việc converter nào áp dụng cho đường gửi/nhận phải được định nghĩa rõ.
+Spring Boot can auto-configure `RabbitTemplate`, `RabbitListenerContainerFactory`, and converters when matching beans and conditions are present. When multiple `RabbitTemplate` instances or custom factories exist, explicitly define which converter applies to each send/receive path.
 
-### 7.1. Cấu hình converter trên một listener factory riêng
+### 7.1. Configuring a Converter on a Dedicated Listener Factory
 
-Ví dụ dành cho Spring AMQP 3.x, tạo factory chỉ dùng cho nhóm listener cần `TYPE_ID`:
+Example for Spring AMQP 3.x creating a factory dedicated to listeners requiring `TYPE_ID`:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -456,22 +456,22 @@ class SpecificListenerFactoryConfig {
 }
 ```
 
-Listener dùng factory này:
+Listener using this factory:
 
 ```java
 @RabbitListener(
         queues = "orders.multi-events.q",
         containerFactory = "typeIdListenerFactory")
 public void onEvent(OrderEvent event) {
-    // Áp dụng converter/type mapper từ factory chỉ định.
+    // Applies the converter/type mapper from the specified factory.
 }
 ```
 
-Đoạn ví dụ giả định project đã có **một bean** `Jackson2JsonMessageConverter` tên `consumerJsonConverter` đúng cấu hình và phù hợp với phiên bản Spring đang dùng. Nếu container cần những thiết lập Spring Boot khác (concurrency, retry, acknowledgment, transaction, advice chain...), hãy cấu hình chúng tương đương hoặc sử dụng configurer Boot để không vô tình bỏ qua cài đặt đang có.
+This snippet assumes the project already defines **a `Jackson2JsonMessageConverter` bean** named `consumerJsonConverter` properly configured for your Spring version. If the container requires additional Spring Boot settings (concurrency, retries, acknowledgements, transactions, advice chains, etc.), configure them equivalently or apply Boot's configurer so existing defaults are not accidentally dropped.
 
-### 7.2. Producer dùng converter nào?
+### 7.2. Which Converter Does the Producer Use?
 
-`RabbitTemplate` có property `messageConverter`. Bạn có thể inject một converter rõ ràng khi tạo template riêng:
+`RabbitTemplate` exposes a `messageConverter` property. You can inject a specific converter when constructing a custom template:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -489,28 +489,28 @@ RabbitTemplate orderEventTemplate(
 }
 ```
 
-Nếu tự tạo `RabbitTemplate`, bạn phải kiểm tra lại các cấu hình khác như publisher confirms, mandatory/returns, retry và observations đang được Boot cung cấp ở template mặc định. **Chọn đúng type mapper chỉ giải quyết chuyển đổi payload**, không tự bật các bảo đảm giao nhận.
+If creating `RabbitTemplate` manually, also check other settings provided by Boot's default template such as publisher confirms, mandatory/returns, retries, and observations. **Choosing the right type mapper only solves payload conversion**, not delivery guarantees.
 
-### 7.3. Hệ thống dùng converter mặc định thì sao?
+### 7.3. What If the System Uses the Default Converter?
 
-`spring-boot-starter-amqp` không có nghĩa tự động mọi POJO được chuyển thành JSON bằng Jackson theo đúng hợp đồng của bạn. Nếu không đăng ký JSON converter, Spring AMQP có thể dùng `SimpleMessageConverter` với hành vi khác: xử lý `String`, `byte[]` và một số đối tượng serializable theo quy tắc của nó.
+Having `spring-boot-starter-amqp` does not mean every POJO automatically converts into JSON via Jackson under your contract. Without a registered JSON converter, Spring AMQP may use `SimpleMessageConverter`, which behaves differently: handling `String`, `byte[]`, and certain `Serializable` objects under its own rules.
 
-Vì vậy, để thử JSON object:
+Therefore, to test JSON objects:
 
-- Bổ sung thư viện Jackson phù hợp với dòng Spring Boot, nếu dự án chưa có.
-- Khai báo converter JSON và kiểm tra producer/listener cùng sử dụng converter phù hợp.
-- Publish một DTO thực tế, kiểm tra `contentType`, body và headers trong RabbitMQ.
-- Đảm bảo consumer có DTO/converter hoặc type mapping cần thiết để deserialize.
+- Add the Jackson library matching your Spring Boot line if not already present.
+- Declare the JSON converter and verify both producer and listener use compatible converters.
+- Publish a real DTO and inspect `contentType`, body, and headers in RabbitMQ.
+- Ensure the consumer has the DTO/converter or type mapping needed to deserialize.
 
-Không dùng Java native serialization như hợp đồng message dài hạn giữa các service; nó liên kết lớp Java, gây khó cho versioning và có nguy cơ bảo mật nếu deserialize dữ liệu không tin cậy.
+Do not use Java native serialization as a long-term inter-service message contract; it couples Java classes, complicates versioning, and introduces security risks if untrusted data is deserialized.
 
-## 8. Bảo mật: type headers là dữ liệu không đáng tin mặc định
+## 8. Security: Type Headers Are Untrusted Input by Default
 
-Một consumer dùng `TYPE_ID` cho phép metadata do bên gửi ảnh hưởng đến lựa chọn lớp Java để tạo đối tượng. Nếu producer, middleware hoặc người có quyền publish vào exchange/queue bị xâm nhập, type header có thể bị thay đổi. Vì vậy, không được mặc nhiên tin một tên lớp xuất hiện trong `__TypeId__`.
+A consumer using `TYPE_ID` allows sender-supplied metadata to influence which Java class is instantiated. If a producer, middleware, or anyone with exchange/queue publish permissions is compromised, type headers can be tampered with. Never blindly trust a class name appearing in `__TypeId__`.
 
-### 8.1. Hạn chế `trustedPackages`
+### 8.1. Restricting `trustedPackages`
 
-Trong Spring AMQP 3.x, `DefaultJackson2JavaTypeMapper` hỗ trợ giới hạn những package tin cậy:
+In Spring AMQP 3.x, `DefaultJackson2JavaTypeMapper` supports restricting trusted packages:
 
 ```java
 var mapper = new DefaultJackson2JavaTypeMapper();
@@ -521,34 +521,34 @@ mapper.setTypePrecedence(
         Jackson2JavaTypeMapper.TypePrecedence.TYPE_ID);
 ```
 
-Đây là **ví dụ package**, cần thay bằng các package DTO thực tế đã kiểm tra. Hạn chế việc dùng:
+These are **sample packages**; replace them with audited DTO packages. Avoid using:
 
 ```java
-// Không dùng cho messages từ nguồn không tin cậy:
+// Do not use for messages from untrusted sources:
 mapper.setTrustedPackages("*");
 ```
 
-`setTrustedPackages("*")` mở rộng khả năng resolve lớp từ metadata, có thể làm tăng bề mặt tấn công khi kết hợp với thư viện hoặc cấu hình Jackson không an toàn. Trusted packages **không thay thế** schema validation, quyền publish theo vhost, policy deserialization và kiểm soát classpath.
+`setTrustedPackages("*")` opens class resolution from metadata broadly, increasing the attack surface when combined with unsafe libraries or Jackson configurations. Trusted packages **do not replace** schema validation, vhost publish permissions, deserialization policies, or classpath hygiene.
 
-Các biện pháp bổ sung:
+Additional safeguards:
 
-- Dùng **type aliases hữu hạn** thay vì cho consumer resolve tùy ý mọi FQCN.
-- Chỉ cho producer đáng tin cậy quyền `write` vào exchange; giới hạn `configure` và `read` theo vai trò.
-- Validate field nghiệp vụ và version ngay cả khi deserialize thành công.
-- Cập nhật Jackson, Spring AMQP và phụ thuộc liên quan theo bản vá còn được hỗ trợ.
-- Hạn chế phản hồi/log công khai của deserialization exception nếu nó chứa tên class, dữ liệu cá nhân hoặc body message.
+- Use **finite type aliases** rather than letting consumers resolve arbitrary FQCNs.
+- Grant `write` permissions on exchanges only to trusted producers; scope `configure` and `read` by role.
+- Validate business fields and versions even after deserialization succeeds.
+- Keep Jackson, Spring AMQP, and related dependencies updated on supported patch lines.
+- Avoid exposing deserialization exceptions in public responses/logs if they leak class names, personal data, or message bodies.
 
-### 8.2. Vì sao `INFERRED` đôi khi làm giảm phụ thuộc bảo mật?
+### 8.2. Why Does `INFERRED` Sometimes Reduce Security Exposure?
 
-Nếu một listener chỉ nhận một DTO concrete `OrderCreated` mà ứng dụng đã chọn sẵn, converter có thể deserialize theo **một đích định trước** và bỏ qua class name từ producer. Điều này giảm sự phụ thuộc vào type header do bên ngoài cung cấp.
+When a listener only accepts one concrete `OrderCreated` DTO chosen by the application, the converter can deserialize into **a predetermined target** and ignore the producer's class name. That reduces reliance on externally supplied type headers.
 
-Tuy nhiên, `INFERRED` **không phải cơ chế bảo mật đầy đủ**. Payload vẫn có thể quá lớn, sai kiểu, chứa giá trị không hợp lệ hoặc khai thác lỗi deserializer. Cần giới hạn kích thước message, validation, quyền broker và giám sát.
+Still, `INFERRED` **is not a complete security mechanism**. Payloads can still be oversized, mistyped, contain invalid values, or exploit deserializer bugs. Enforce message size limits, validation, broker permissions, and monitoring.
 
-## 9. Khi chuyển đổi lỗi, listener có được gọi không?
+## 9. When Conversion Fails, Is the Listener Invoked?
 
-Không phải lỗi deserialize JSON nào cũng đi vào phần thân của `@RabbitListener`. Nếu converter không tạo được argument, method handler có thể **chưa được thực thi**; do đó `try/catch` bên trong handler không bắt được mọi lỗi chuyển đổi.
+Not every JSON deserialization error reaches the body of `@RabbitListener`. If the converter cannot construct the argument, the handler method may **never run**; thus, a `try/catch` inside the handler cannot catch all conversion failures.
 
-Ví dụ producer gửi:
+Suppose the producer sends:
 
 ```json
 {
@@ -559,7 +559,7 @@ Ví dụ producer gửi:
 }
 ```
 
-Consumer chờ:
+And the consumer expects:
 
 ```java
 public record ReceivedOrderCreated(
@@ -567,53 +567,53 @@ public record ReceivedOrderCreated(
         java.math.BigDecimal amount) {}
 ```
 
-Nếu Jackson không thể chuyển đổi field theo cấu hình, adapter/container có thể báo lỗi chuyển đổi, chẳng hạn dạng `MessageConversionException` hoặc exception được bọc trong `ListenerExecutionFailedException`. Khi type mapper dùng `TYPE_ID`, một `__TypeId__` không có mapping hoặc không được trust cũng có thể gây lỗi trước khi handler nhận payload.
+If Jackson cannot convert a field under its settings, the adapter/container can raise a conversion error, such as `MessageConversionException` or an exception wrapped in `ListenerExecutionFailedException`. When the type mapper uses `TYPE_ID`, an unmapped or untrusted `__TypeId__` can likewise fail before the handler receives any payload.
 
 ```mermaid
 flowchart TD
-    M[AMQP delivery] --> C[Converter đọc contentType, inferred type, type headers]
-    C --> D{Chuyển đổi thành công?}
-    D -->|Có| H[@RabbitListener method]
-    H --> R{Nghiệp vụ thành công?}
-    R -->|Có| ACK[Container ACK]
-    R -->|Không| B[Retry / reject / requeue theo cấu hình]
-    D -->|Không| E[Listener container error handler]
-    E --> P[Reject / DLQ / xử lý lỗi theo chính sách]
+    M[AMQP delivery] --> C[Converter reads contentType, inferred type, type headers]
+    C --> D{Conversion succeeds?}
+    D -->|Yes| H[@RabbitListener method]
+    H --> R{Business logic succeeds?}
+    R -->|Yes| ACK[Container ACK]
+    R -->|No| B[Retry / reject / requeue per config]
+    D -->|No| E[Listener container error handler]
+    E --> P[Reject / DLQ / error handling per policy]
 ```
 
-Thực tế ứng dụng cần cấu hình và kiểm thử listener container error handler, `defaultRequeueRejected`, retry interceptor hoặc xử lý fatal exceptions theo phiên bản. Các lỗi convert thường là **lỗi dữ liệu có tính ổn định**: retry vô hạn cùng một payload không đổi chỉ tạo vòng lặp, làm tăng redelivery và có thể chặn các message hợp lệ khác.
+In practice, applications must configure and test the listener container error handler, `defaultRequeueRejected`, retry interceptors, or fatal exception handling for their version. Conversion errors are usually **deterministic data errors**: infinitely retrying the exact same unchanging bytes only creates a loop, spikes redeliveries, and can stall valid messages.
 
-**Đừng tuyên bố** “message chắc chắn vào DLQ” chỉ vì converter ném exception. Dead-letter còn phụ thuộc queue đã có DLX, routing key, điều kiện reject/requeue và khả năng broker định tuyến sang DLQ.
+**Never claim** "the message definitely goes to the DLQ" solely because the converter throws an exception. Dead-lettering also depends on whether the queue declares a DLX, routing key, reject/requeue settings, and broker routing to the DLQ.
 
-### 9.1. Ví dụ kiểm soát lỗi bằng chính sách rõ ràng
+### 9.1. Controlling Errors with an Explicit Policy
 
-Với message có schema không hợp lệ:
+For messages with invalid schemas:
 
-1. Ghi log có event ID, queue, routing key, correlation ID và exception type; tránh ghi body nhạy cảm vào log.
-2. Đánh dấu lỗi không thể tự khôi phục bằng retry thông thường nếu payload hỏng vĩnh viễn.
-3. Áp dụng error handler/reject thích hợp, cấu hình DLX và quan sát DLQ để phục hồi có kiểm soát.
-4. Phân loại riêng lỗi tạm thời (database timeout, broker/network) để retry với backoff và giới hạn số lần.
-5. Bổ sung validation ở phía producer trước khi publish, đồng thời không dựa hoàn toàn vào producer vì consumer có thể nhận message lịch sử.
+1. Log event ID, queue, routing key, correlation ID, and exception type; avoid logging sensitive bodies.
+2. Mark permanently broken payloads as unrecoverable via normal retries.
+3. Apply an appropriate error handler/rejection rule, configure DLX, and monitor the DLQ for controlled recovery.
+4. Classify transient errors separately (database timeouts, broker/network glitches) for bounded retries with backoff.
+5. Add producer-side validation before publishing, without relying solely on producers since consumers may receive historical messages.
 
-Khi dùng `TYPE_ID`, phân biệt **không resolve được alias**, **package không được trust**, **schema JSON không hợp lệ**, và **method handler không khớp subtype**. Chúng có triệu chứng khác nhau nhưng cùng làm mất khả năng xử lý message.
+When using `TYPE_ID`, distinguish **unresolvable alias**, **untrusted package**, **invalid JSON schema**, and **handler mismatch for subtype**. They have different symptoms even though all prevent message processing.
 
-### 9.2. Nguy cơ ACK ngoài dự kiến
+### 9.2. Risk of Unintended ACKs
 
-Nếu bạn dùng callback lỗi chỉ ghi log rồi coi xử lý thành công, message có thể được ACK mặc dù nghiệp vụ chưa diễn ra. Ngược lại, nếu requeue vô hạn một message sai schema, queue có thể lặp vô tận.
+If an error callback merely logs and treats the delivery as handled, the message may be ACKed even though business logic never ran. Conversely, infinitely requeuing a schema-invalid message can trap the queue in an endless loop.
 
-Thiết kế cần nêu rõ:
+Design must clearly specify:
 
-| Loại lỗi | Hướng xử lý gợi ý |
+| Error Type | Suggested Handling |
 | --- | --- |
-| JSON không parse được | Lỗi dữ liệu: reject/DLQ, có mẫu message để phân tích. |
-| Type alias không được hỗ trợ | Lỗi hợp đồng: DLQ và alert, cập nhật consumer/mapping có kiểm soát. |
-| JSON field không tương thích phiên bản | Sửa schema hoặc hỗ trợ version, cân nhắc replay sau khi cập nhật. |
-| Kết nối database tạm thất bại sau conversion | Retry có backoff, giới hạn số lần, idempotency. |
-| Đã commit DB nhưng chưa ACK | Có thể redelivery; xử lý trùng theo event ID. |
+| Unparseable JSON | Data error: reject/DLQ, retain safe metadata/sample for investigation. |
+| Unsupported type alias | Contract error: DLQ and alert, update consumer/mapping cleanly. |
+| Version-incompatible JSON field | Fix schema or support both versions, consider controlled replay after update. |
+| Transient DB connection failure post-conversion | Bounded retry with backoff, idempotency. |
+| DB committed but ACK lost | Redelivery possible; deduplicate by event ID. |
 
-## 10. Debug bằng raw message và metadata
+## 10. Debugging with Raw Messages and Metadata
 
-Khi cần xác nhận publisher thực tế đã gửi headers gì, ta có thể dùng listener riêng để đọc `org.springframework.amqp.core.Message`:
+When you need to verify what headers a publisher actually sent, use a dedicated listener reading `org.springframework.amqp.core.Message`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -637,101 +637,101 @@ class DebugRawMessageListener {
 }
 ```
 
-**Lưu ý:** `orders.debug.q` là queue dành riêng cho bài lab. Nếu bạn thêm debug listener vào **cùng queue** của consumer nghiệp vụ, hai listener sẽ **cạnh tranh** message, khiến message có thể bị ACK bởi debug listener và không đến consumer chính. Muốn quan sát cùng event, tạo queue debug riêng được bind vào exchange tương ứng.
+**Note:** `orders.debug.q` is a dedicated lab queue. If you attach a debug listener to **the same queue** as a business consumer, the two listeners will **compete** for messages, allowing the debug listener to ACK messages before the main consumer sees them. To observe the same events, bind a separate debug queue to the exchange.
 
-Trong production, không log toàn bộ body tùy tiện: payload có thể chứa dữ liệu nhạy cảm hoặc rất lớn. Ưu tiên log message ID, event type, schema version, correlation ID, queue, exception và metrics tổng hợp.
+In production, never dump full bodies indiscriminately: payloads may contain sensitive data or be very large. Log message ID, event type, schema version, correlation ID, queue, exception, and aggregate metrics instead.
 
-### 10.1. Phân biệt wire headers và inferred argument
+### 10.1. Distinguishing Wire Headers from Inferred Arguments
 
-`__TypeId__` được gửi trên **AMQP message headers**; với Spring JSON converter, nó có thể xuất hiện khi nhìn message ở RabbitMQ Management UI hoặc consumer raw.
+`__TypeId__` travels in **AMQP message headers**; with Spring's JSON converter, it is visible when inspecting messages in the RabbitMQ Management UI or a raw consumer.
 
-`inferredArgumentType` là gợi ý được listener adapter **thiết lập nội bộ** để converter biết chữ ký method đang nhận. Nó không tự động trở thành một header bắt buộc trên wire, và publisher viết bằng ngôn ngữ khác không thể biết inferred Java type của mọi consumer.
+`inferredArgumentType` is a hint **populated internally** by the listener adapter so the converter knows the method parameter signature. It does not become a required header on the wire, and a non-Java publisher cannot know every consumer's inferred Java type.
 
-Hai khái niệm cùng tham gia chuyển đổi nhưng nằm ở **hai thời điểm khác nhau**. Đây là nguyên nhân chính khiến “producer nói type X” nhưng listener nhận được object thuộc type Y mà không nhất thiết là bug.
+Both concepts participate in conversion, yet at **different stages**. That is why "the producer says type X" while the listener receives an object of type Y is often expected behavior rather than a bug.
 
-## 11. Ma trận integration test nên có
+## 11. Recommended Integration Test Matrix
 
-Hãy chạy thử với RabbitMQ broker thật trong môi trường test, có exchange, queue và binding rõ ràng. Chỉ mock method Java không đủ xác minh content type, type headers, converter và listener adapter.
+Test against a real RabbitMQ broker in a test environment with explicit exchanges, queues, and bindings. Simply mocking Java methods cannot verify content types, type headers, converters, and listener adapters.
 
-| Test | Producer | Listener / converter | Điều cần xác nhận |
+| Test | Producer | Listener / Converter | What to Verify |
 | --- | --- | --- | --- |
-| T1: DTO concrete, package khác nhau | JSON + FQCN producer trong `__TypeId__` | `INFERRED`, tham số `ReceivedOrderCreated` | Chuyển thành DTO consumer nếu JSON tương thích; không cần class producer. |
-| T2: TYPE_ID FQCN trùng hợp đồng | JSON + FQCN class đã được trust | `TYPE_ID` và class có trên classpath | Chuyển thành kiểu được header chỉ định. |
-| T3: TYPE_ID FQCN lạ | Header chỉ tới class không có trong consumer | `TYPE_ID` | Lỗi mapping/deserialization được xử lý; không chạy handler nghiệp vụ sai. |
-| T4: Alias ổn định | Header `order.created.v1` | Consumer mapper alias → DTO riêng | Nhận đúng DTO dù tên package producer khác. |
-| T5: Thiếu type header | JSON hợp lệ, không có `__TypeId__` | Listener concrete + `INFERRED` | Có thể nhận đúng DTO khi suy luận đủ thông tin. |
-| T6: Interface/abstract argument | JSON + alias cụ thể | Listener nhận interface/abstract | Hành vi đúng với mapper có type headers hoặc custom deserializer. |
-| T7: Subclass | Producer gửi subtype và type header | Listener nhận base class concrete | So sánh `INFERRED` và `TYPE_ID` về kiểu object thực tế. |
-| T8: Class-level handlers | JSON + alias cho hai event | `@RabbitHandler` overloads | Chọn đúng method, không mơ hồ, lỗi rõ nếu không hỗ trợ type. |
-| T9: Generic payload | `List<OrderLine>` hoặc envelope | Listener list/DTO cụ thể | Field phần tử đúng Java type, không thành `LinkedHashMap` ngoài dự kiến. |
-| T10: Header giả mạo | Type alias/FQCN ngoài allowlist | `TYPE_ID` với trusted packages | Reject/lỗi theo thiết kế, không instantiate class không tin cậy. |
-| T11: JSON sai schema | Thiếu field bắt buộc hoặc sai kiểu | Listener DTO concrete | Converter báo lỗi; DLQ/metrics hoạt động theo error policy. |
-| T12: Listener lỗi sau conversion | JSON và type hợp lệ | Handler ném exception | Phân biệt lỗi business và lỗi converter; không requeue vô hạn. |
+| T1: Concrete DTO, different packages | JSON + producer FQCN in `__TypeId__` | `INFERRED`, parameter `ReceivedOrderCreated` | Converts to consumer DTO if JSON matches; producer class not needed. |
+| T2: `TYPE_ID` matching contract FQCN | JSON + trusted FQCN | `TYPE_ID` and class on classpath | Converts to class specified by header. |
+| T3: `TYPE_ID` unknown FQCN | Header points to class absent on consumer | `TYPE_ID` | Mapping/deserialization error handled cleanly; no wrong business handler runs. |
+| T4: Stable alias | Header `order.created.v1` | Consumer maps alias → own DTO | Receives proper DTO despite differing producer package. |
+| T5: Missing type header | Valid JSON without `__TypeId__` | Concrete listener + `INFERRED` | Receives proper DTO when inference has enough information. |
+| T6: Interface/abstract argument | JSON + concrete alias | Listener expects interface/abstract | Works with mapper using type headers or custom deserializer. |
+| T7: Subclass | Producer sends subtype and type header | Listener expects concrete base class | Compare actual runtime type under `INFERRED` vs. `TYPE_ID`. |
+| T8: Class-level handlers | JSON + aliases for two events | `@RabbitHandler` overloads | Picks right method unambiguously; clear error if type unsupported. |
+| T9: Generic payload | `List<OrderLine>` or envelope | Specific list/DTO listener | Element fields get proper Java types, not unexpected `LinkedHashMap`. |
+| T10: Spoofed header | Alias/FQCN outside allowlist | `TYPE_ID` with trusted packages | Rejects/errors per design without instantiating untrusted class. |
+| T11: Schema-invalid JSON | Missing required field or wrong type | Concrete DTO listener | Converter fails; DLQ/metrics follow error policy. |
+| T12: Post-conversion listener error | Valid JSON and type | Handler throws exception | Separates business errors from converter errors; no infinite requeue. |
 
-### 11.1. Các bước thực hành tối thiểu
+### 11.1. Minimal Hands-On Steps
 
-1. Khởi tạo dự án Spring Boot 3.x có `spring-boot-starter-amqp` và Jackson phù hợp. Cấu hình JSON converter cho cả đường gửi và nhận.
-2. Tạo direct hoặc topic exchange `orders.events.x`, queue `orders.created.q` và binding `order.created`.
-3. Tạo **hai project Java package khác nhau** như ví dụ `com.producer.events` và `com.consumer.contracts`.
-4. Publish một `OrderCreated` bằng `RabbitTemplate.convertAndSend(...)`; kiểm tra body JSON và `__TypeId__` trên queue debug.
-5. Tạo listener có tham số `ReceivedOrderCreated`, xác minh `INFERRED` chuyển đúng dù consumer không có class producer.
-6. Chuyển consumer sang `TYPE_ID` mà **không** thêm class/mapping; ghi lại lỗi dự kiến. Sau đó thêm alias mapping trên cả producer và consumer, xác minh chuyển đổi thành công.
-7. Thử một listener tham số base class có subtype, quan sát kiểu object và hành vi nhận fields ở mỗi precedence.
-8. Gửi một payload sai schema hoặc alias lạ; kiểm tra error handler, DLQ, retry policy và metric lỗi converter.
+1. Initialize a Spring Boot 3.x project with `spring-boot-starter-amqp` and compatible Jackson. Configure the JSON converter on both send and receive paths.
+2. Create direct or topic exchange `orders.events.x`, queue `orders.created.q`, and binding `order.created`.
+3. Create **two distinct Java packages** as in the example: `com.producer.events` and `com.consumer.contracts`.
+4. Publish an `OrderCreated` via `RabbitTemplate.convertAndSend(...)`; inspect the JSON body and `__TypeId__` on a debug queue.
+5. Add a listener taking `ReceivedOrderCreated` and verify `INFERRED` converts cleanly even without the producer's class.
+6. Switch the consumer to `TYPE_ID` **without** adding classes/mappings; record the expected failure. Then add alias mappings on both producer and consumer and confirm success.
+7. Test a listener taking a base class with a subtype, observing the resulting object type and received fields under each precedence mode.
+8. Send a schema-invalid payload or unknown alias; verify error handler, DLQ, retry policy, and converter error metrics.
 
-### 11.2. Câu hỏi tự kiểm tra
+### 11.2. Self-Check Questions
 
-1. Vì sao JSON body không tự biểu thị class Java được dùng khi deserialize?
-2. `__TypeId__` do ai tạo và nó có phải một header bắt buộc của AMQP 0-9-1 không?
-3. Với `TypePrecedence.INFERRED` và listener nhận một DTO concrete, type header của producer có luôn quyết định class Java không?
-4. Khi listener nhận interface hoặc abstract class, tại sao consumer thường cần thêm type metadata hay custom mapping?
-5. `TYPE_ID` giải quyết trường hợp subtype như thế nào và rủi ro mới là gì?
-6. Tại sao dùng FQCN trong `__TypeId__` dễ tạo coupling giữa hai service?
-7. Cùng alias `order.created.v1`, producer và consumer có thể sử dụng hai lớp Java khác package không?
-8. Khi dùng nhiều `@RabbitHandler` trên một class listener, việc chọn handler phụ thuộc bước nào?
-9. Vì sao JSON deserialize lỗi có thể xảy ra trước khi `try/catch` trong method listener được thực thi?
-10. Vì sao không nên dùng `setTrustedPackages("*")` cho message từ nguồn không tin cậy?
-11. Nếu listener bị redelivery sau ACK lỗi, lựa chọn `INFERRED` hay `TYPE_ID` có thay thế được idempotency không?
-12. Một test unit trực tiếp gọi method listener có kiểm chứng được AMQP type headers và inferred type precedence không?
+1. Why doesn't a JSON body inherently specify which Java class to use during deserialization?
+2. Who creates `__TypeId__`, and is it a mandatory AMQP 0-9-1 header?
+3. With `TypePrecedence.INFERRED` and a listener taking a concrete DTO, does the producer's type header always dictate the Java class?
+4. When a listener accepts an interface or abstract class, why does the consumer typically need extra type metadata or custom mapping?
+5. How does `TYPE_ID` handle subtypes, and what new risks does it introduce?
+6. Why does putting FQCNs in `__TypeId__` tightly couple two services?
+7. Using the same `order.created.v1` alias, can producer and consumer use Java classes in different packages?
+8. With multiple `@RabbitHandler` methods on a class-level listener, which step governs handler selection?
+9. Why can JSON deserialization errors happen before a `try/catch` inside the listener method executes?
+10. Why should you avoid `setTrustedPackages("*")` for messages from untrusted sources?
+11. If a listener experiences redelivery after a failed ACK, does choosing `INFERRED` or `TYPE_ID` replace idempotency?
+12. Can a unit test calling the listener method directly verify AMQP type headers and inferred type precedence?
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân cần nghi ngờ | Hướng xử lý |
+| Symptom | Suspected Cause | Resolution |
 | --- | --- | --- |
-| Listener nhận `LinkedHashMap` thay vì DTO | Message được convert sang `Object`/`Map`; thiếu hoặc sai type mapping. | Dùng DTO concrete, kiểm tra converter, inferred type và headers. |
-| Không tìm thấy class từ `__TypeId__` | FQCN của producer không tồn tại trên consumer. | Dùng `INFERRED` với DTO concrete hoặc ánh xạ stable alias. |
-| Bị từ chối vì package không trusted | Type mapper không cho resolve class từ header. | Khai báo allowlist đúng contract, không mở toàn bộ package bằng `*`. |
-| Field của subtype biến mất hoặc lỗi unknown field | `INFERRED` chọn base class concrete dù producer gửi subtype. | Chọn `TYPE_ID` khi thật sự cần dynamic type, thêm mapping và test. |
-| Một handler `@RabbitHandler` không được chọn | Payload đã convert sang type không khớp signature nào. | Kiểm tra type alias, converter, handler method resolution. |
-| Listener chạy với `byte[]` hoặc body kiểu khác | Không dùng JSON converter mong muốn, hoặc content type không phù hợp. | Kiểm tra `MessageConverter` thực được gắn cho container và template. |
-| JSON malformed làm consumer retry liên tục | Lỗi conversion được container requeue/ retry theo cấu hình không phù hợp. | Phân loại lỗi, giới hạn retry, reject/DLQ và giám sát. |
-| Đổi converter có tác dụng với template nhưng không với listener | Custom listener factory vẫn dùng converter cũ. | Kiểm tra `setMessageConverter` ở từng factory, bean wiring và Boot configurer. |
-| Producer đổi package, consumer đột ngột lỗi | Hợp đồng dùng FQCN làm type ID. | Ổn định alias hoặc dùng inferred DTO và schema version. |
-| Payload thiếu field nhưng không báo lỗi | Jackson có thể dùng default/null cho field; không có validation. | Kiểm tra điều kiện bắt buộc và bean validation trong nghiệp vụ. |
+| Listener receives `LinkedHashMap` instead of DTO | Message converted to `Object`/`Map`; missing or wrong type mapping. | Use concrete DTO, check converter, inferred type, and headers. |
+| Class not found from `__TypeId__` | Producer FQCN does not exist on consumer. | Use `INFERRED` with concrete DTO or map stable aliases. |
+| Rejected due to untrusted package | Type mapper blocks resolving class from header. | Declare contract-scoped allowlist; never open all packages with `*`. |
+| Subtype fields missing or unknown-field error | `INFERRED` chose concrete base class even though producer sent subtype. | Use `TYPE_ID` when dynamic types are genuinely needed; add mapping and tests. |
+| A `@RabbitHandler` method is never selected | Payload converted to a type matching no handler signature. | Check type aliases, converter, and handler method resolution. |
+| Listener runs with `byte[]` or wrong body type | Expected JSON converter not used, or content type mismatched. | Verify the actual `MessageConverter` wired to container and template. |
+| Malformed JSON makes consumer retry endlessly | Conversion errors trigger inappropriate requeue/retry config. | Classify errors, bound retries, reject/DLQ, and monitor. |
+| Changing converter updates template but not listener | Custom listener factory still holds old converter. | Inspect `setMessageConverter` on each factory, bean wiring, and Boot configurer. |
+| Producer renames package and consumer breaks abruptly | Contract relied on FQCN as type ID. | Stabilize aliases or use inferred DTOs with schema versions. |
+| Missing payload fields cause no error | Jackson assigns defaults/nulls; no validation enforced. | Enforce required checks and bean validation in business logic. |
 
-## 13. Thiết kế hợp đồng dữ liệu bền vững hơn
+## 13. Designing More Resilient Data Contracts
 
-Đối với hệ thống nhiều service, lựa chọn inferred hay producer type phải phù hợp với kiến trúc dữ liệu:
+In multi-service systems, choosing inferred types vs. producer-supplied types must align with your data architecture:
 
-| Nhu cầu | Cách tiếp cận thường phù hợp |
+| Requirement | Usually Appropriate Approach |
 | --- | --- |
-| Một queue chỉ mang một event schema cụ thể | Listener concrete DTO + `INFERRED`. |
-| Nhiều phiên bản event trên cùng exchange | Routing key/`eventType` và `schemaVersion` rõ ràng, kiểm thử chuyển phiên bản. |
-| Một queue chứa nhiều subtype cần dispatch | Type alias + `TYPE_ID` hoặc envelope dispatcher riêng; không dựa vào FQCN tùy ý. |
-| Producer không viết bằng Java | JSON schema/envelope chuẩn hóa, không yêu cầu producer tự biết class Java của Spring. |
-| Consumer không tin hoàn toàn publisher | Inferred DTO hoặc danh sách alias hữu hạn, trusted packages và schema validation. |
-| Cần lưu event để replay nhiều lần | Xem thêm retention và event log/stream, payload contract ổn định theo thời gian. |
+| One queue carries a single concrete event schema | Listener concrete DTO + `INFERRED`. |
+| Multiple event versions on the same exchange | Explicit routing key/`eventType` and `schemaVersion`, tested across versions. |
+| One queue carries multiple subtypes needing dispatch | Type aliases + `TYPE_ID` or an explicit envelope dispatcher; never rely on arbitrary FQCNs. |
+| Non-Java producer | Standardized JSON schema/envelope without requiring producers to know Spring Java classes. |
+| Consumer does not fully trust publishers | Inferred DTOs or finite alias list, trusted packages, and schema validation. |
+| Events stored for repeated replay | Consider retention and event logs/streams with long-lived stable payload contracts. |
 
-**Nguyên tắc:** Chữ ký method listener là một phần của contract phía consumer; `__TypeId__` là một cơ chế metadata của converter. Cả hai đều cần thống nhất với **JSON schema thực tế**, cách versioning và mức độ tin cậy giữa các service. Dù conversion thành công, producer confirms, consumer ACK, retry, dead-letter và idempotency vẫn là những chủ đề riêng để bảo đảm giao nhận và xử lý nghiệp vụ.
+**Principle:** A listener method signature is part of the consumer-side contract; `__TypeId__` is a converter metadata mechanism. Both must align with the **actual JSON schema**, versioning strategy, and inter-service trust boundaries. Even when conversion succeeds, publisher confirms, consumer ACKs, retries, dead-lettering, and idempotency remain separate mechanisms required for reliable delivery and processing.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON converters, type headers, inference và precedence.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): suy luận kiểu từ listener, `@RabbitListener` và `@RabbitHandler`.
-- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers, chuyển đổi message và xử lý lỗi.
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `MessageConverter` và `MessagePostProcessor`.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): cấu hình RabbitMQ, template, listeners và converter trong ứng dụng Boot.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): phân biệt chuyển đổi dữ liệu với xác nhận giao nhận.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): chính sách xử lý message lỗi sau reject/dead-letter.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON converters, type headers, inference, and precedence.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): listener type inference, `@RabbitListener`, and `@RabbitHandler`.
+- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener containers, message conversion, and error handling.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `MessageConverter`, and `MessagePostProcessor`.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): configuring RabbitMQ, templates, listeners, and converters in Boot apps.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinguishing data conversion from delivery confirmation.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): handling rejected/dead-lettered failed messages.
 
-**Điểm ghi nhớ:** Với `Jackson2JsonMessageConverter`, phương thức `@RabbitListener` có payload type **concrete** thường cho converter thông tin đủ để chọn `INFERRED`, ngay cả khi producer cung cấp `__TypeId__` khác tên class. Khi cần subtype hoặc dispatch đa hình, `TYPE_ID` cho phép ưu tiên metadata từ producer nhưng yêu cầu mapping, trusted packages và hợp đồng schema rõ ràng. Cả hai cách phải được kiểm chứng bằng integration test trên message thật và đi kèm cơ chế xử lý lỗi, retry/DLQ, idempotency và quan sát phù hợp.
+**Key takeaway:** With `Jackson2JsonMessageConverter`, a `@RabbitListener` method taking a **concrete** payload type usually gives the converter enough information to favor `INFERRED`, even when the producer supplies a different class name in `__TypeId__`. When subtypes or polymorphic dispatch are needed, `TYPE_ID` lets producer metadata take precedence, provided explicit mappings, trusted packages, and schema contracts are in place. Both strategies must be verified through integration tests on real messages and paired with proper error handling, retry/DLQ policies, idempotency, and observability.

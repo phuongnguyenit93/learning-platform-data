@@ -1,12 +1,12 @@
-# Self link cho page
+# Page Self Links
 
-Trong REST API có phân trang, `self` link ở cấp page là liên kết trỏ đến **chính representation của trang hiện tại**. Nó cho client biết URI nào có thể được gọi lại để lấy cùng trang với các điều kiện truy vấn tương ứng. Với Spring HATEOAS, page thường được biểu diễn bằng `PagedModel`, nên `self` link được gắn ở cấp `PagedModel` cùng metadata trang và các liên kết điều hướng.
+In a paginated REST API, the page-level `self` link is the link pointing to **the representation of the current page itself**. It tells the client which URI can be called again to retrieve the same page with the corresponding query conditions. In Spring HATEOAS, a page is typically represented using `PagedModel`, so the `self` link is attached at the `PagedModel` level alongside page metadata and navigation links.
 
-Điểm quan trọng là phân biệt `self` của page với `self` của từng phần tử. `self` ở cấp page trỏ đến collection trong một trạng thái truy vấn cụ thể; `self` của một order trỏ đến resource order riêng lẻ. Một response có thể và thường nên có cả hai loại liên kết này.
+The key point is to distinguish the page's `self` link from each element's `self` link. The page-level `self` points to the collection under a specific query state; an order's `self` points to an individual order resource. A response can—and usually should—contain both types of links.
 
-## 1. Self link của page có ý nghĩa gì?
+## 1. What does a page self link mean?
 
-Giả sử API trả về đơn hàng theo trang. Client gửi request:
+Suppose an API returns orders by page. A client sends the request:
 
 ```http
 GET /orders?status=PAID&page=1&size=20&sort=createdAt,desc HTTP/1.1
@@ -14,49 +14,49 @@ Host: api.example.test
 Accept: application/hal+json
 ```
 
-Request này xác định một trang trong collection đơn hàng:
+This request specifies a page in the orders collection:
 
-- `status=PAID` giới hạn tập kết quả vào đơn hàng đã thanh toán.
-- `page=1` chọn trang thứ hai theo quy ước chỉ số bắt đầu từ `0`.
-- `size=20` yêu cầu kích thước trang là 20 phần tử.
-- `sort=createdAt,desc` sắp xếp theo thời gian tạo giảm dần.
+- `status=PAID` restricts the result set to paid orders.
+- `page=1` selects the second page under the zero-based indexing convention.
+- `size=20` requests a page size of 20 items.
+- `sort=createdAt,desc` sorts by creation timestamp descending.
 
-Self link của page cần trỏ đến collection với trạng thái truy vấn đó. Ví dụ:
+The page's self link should point to the collection with that query state. For example:
 
 ```text
 https://api.example.test/orders?status=PAID&page=1&size=20&sort=createdAt,desc
 ```
 
-Khi client theo link `self`, server có thể tái tạo trang tương ứng theo hợp đồng phân trang. Nếu self link chỉ trỏ đến `/orders` mà không giữ lại các tham số cần thiết, request tiếp theo có thể trả về trang mặc định hoặc một tập kết quả khác.
+When a client follows the `self` link, the server can reconstruct the corresponding page according to the pagination contract. If the self link pointed only to `/orders` without keeping the required parameters, a follow-up request might return the default page or a different result set.
 
-Self link không phải một bản sao dữ liệu của trang và cũng không bảo đảm dữ liệu sẽ bất biến. Nó định danh request/representation hiện tại theo URI và các tham số được công bố. Nếu dữ liệu thay đổi giữa hai lần gọi, kết quả tại cùng URI có thể thay đổi.
+A self link is not a copy of the page's data, nor does it guarantee that the data is immutable. It identifies the current request/representation via the published URI and parameters. If the underlying data changes between two calls, the results at the same URI may change.
 
-## 2. Phân biệt self link cấp page và cấp item
+## 2. Distinguishing page-level and item-level self links
 
-Một response paged thường có cấu trúc gồm link của collection page và link của từng resource nằm trong trang:
+A paged response typically has a structure containing the collection page's links and each embedded resource's links:
 
 ```mermaid
 flowchart TD
-    P[PagedModel: trang hiện tại] -->|self| P
-    P -->|next / prev| P2[Trang khác]
+    P[PagedModel: current page] -->|self| P
+    P -->|next / prev| P2[Other page]
     P -->|embedded| O1[Order 101]
     P -->|embedded| O2[Order 102]
     O1 -->|self| O1
     O2 -->|self| O2
 ```
 
-| Vị trí | Ví dụ URI | Ý nghĩa |
+| Location | Example URI | Meaning |
 | --- | --- | --- |
-| `self` của page | `/orders?status=PAID&page=1&size=20` | Truy cập lại trang thứ hai của collection đơn hàng đã thanh toán |
-| `self` của item | `/orders/ORD-101` | Truy cập trực tiếp một đơn hàng cụ thể |
-| `next` của page | `/orders?status=PAID&page=2&size=20` | Chuyển đến trang kế tiếp của cùng truy vấn |
-| `prev` của page | `/orders?status=PAID&page=0&size=20` | Chuyển về trang trước của cùng truy vấn |
+| Page `self` | `/orders?status=PAID&page=1&size=20` | Re-accesses the second page of the paid orders collection |
+| Item `self` | `/orders/ORD-101` | Directly accesses a specific order |
+| Page `next` | `/orders?status=PAID&page=2&size=20` | Moves to the next page of the same query |
+| Page `prev` | `/orders?status=PAID&page=0&size=20` | Moves to the previous page of the same query |
 
-Trong HAL, self link của page nằm trong `_links.self` ở root object. Self link của mỗi phần tử nằm trong `_embedded` của phần tử tương ứng. Không nên dùng link `self` của item để thay thế link `self` của page, vì hai link đại diện cho hai resource khác nhau.
+In HAL, the page's self link sits in `_links.self` on the root object. Each element's self link sits in `_embedded` on that element. Do not use an item's `self` link in place of the page's `self` link, because the two links represent two different resources.
 
-## 3. Self link trong response HAL
+## 3. Page self links in a HAL response
 
-Ví dụ response cho trang thứ hai của collection đơn hàng:
+Example response for the second page of the orders collection:
 
 ```json
 {
@@ -102,18 +102,18 @@ Ví dụ response cho trang thứ hai của collection đơn hàng:
 }
 ```
 
-Ở đây:
+Here:
 
-- Root `_links.self` đại diện cho trang hiện tại.
-- Root `_links.prev` và `_links.next` điều hướng giữa các trang của cùng collection.
-- Mỗi order có `_links.self` riêng để mở resource đơn hàng.
-- `page.number` bằng `1` nghĩa là trang thứ hai, vì chỉ số bắt đầu từ `0`.
+- Root `_links.self` represents the current page.
+- Root `_links.prev` and `_links.next` navigate between pages of the same collection.
+- Each order has its own `_links.self` to open the order resource.
+- `page.number` equal to `1` means the second page, since numbering starts at `0`.
 
-Query parameter trong các link điều hướng giữ nguyên filter và sort. Điều này giúp client tiếp tục duyệt cùng một tập kết quả. Thứ tự các query parameter trong URI không mang ý nghĩa; điều quan trọng là giá trị và ngữ nghĩa của chúng được giữ đúng.
+Query parameters in the navigation links preserve the filter and sort. This lets the client keep browsing the same result set. The order of query parameters in the URI carries no meaning; what matters is that their values and semantics are preserved accurately.
 
-## 4. Tạo self link bằng PagedResourcesAssembler
+## 4. Creating a page self link with PagedResourcesAssembler
 
-Khi ứng dụng dùng Spring Data, cách thuận tiện là lấy `Page<T>` từ service hoặc repository rồi chuyển nó thành `PagedModel` bằng `PagedResourcesAssembler`. Assembler có thể tạo page metadata và các liên kết phân trang, bao gồm `self`, dựa trên request hiện tại và cấu hình phân giải tham số phân trang.
+When the application uses Spring Data, a convenient approach is to obtain a `Page<T>` from a service or repository and convert it into a `PagedModel` using `PagedResourcesAssembler`. The assembler can generate page metadata and pagination links, including `self`, based on the current request and pagination parameter resolution configuration.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -152,15 +152,15 @@ class OrderController {
 }
 ```
 
-Trong ví dụ, `OrderService` trả về một `Page<Order>` theo filter và `Pageable`; `OrderModelAssembler` chuyển từng `Order` thành `EntityModel<OrderRepresentation>`. `pagedAssembler.toModel(page, orderAssembler)` tạo `PagedModel` cùng metadata và link điều hướng.
+In this example, `OrderService` returns a `Page<Order>` matching the filter and `Pageable`; `OrderModelAssembler` converts each `Order` into an `EntityModel<OrderRepresentation>`. `pagedAssembler.toModel(page, orderAssembler)` produces the `PagedModel` with metadata and navigation links.
 
-Khi dùng request context mặc định, `PagedResourcesAssembler` dựa trên URI request hiện tại để tạo các link. Cấu hình Spring Data Web và pageable resolver quyết định cách chuyển `Pageable` thành query parameter. Cần kiểm thử response thực tế để xác nhận `self` giữ được các điều kiện lọc như `status`, cũng như `page`, `size` và `sort`.
+With the default request context, `PagedResourcesAssembler` derives links from the current request URI. Spring Data Web configuration and the pageable resolver govern how `Pageable` is translated into query parameters. Test the actual response to confirm `self` preserves filtering parameters such as `status`, as well as `page`, `size`, and `sort`.
 
-Nếu API có query parameter tùy chỉnh hoặc cách định tuyến đặc biệt, có thể truyền một base link rõ ràng qua overload `toModel(page, assembler, baseLink)`. Base link cần đại diện cho collection endpoint và giữ các điều kiện truy vấn cần thiết; pageable resolver sẽ được dùng để tạo các link trang phù hợp. Hãy xác nhận URI được sinh ra trong test để tránh lặp hoặc làm mất tham số.
+If the API uses custom query parameters or special routing, you can pass an explicit base link via the `toModel(page, assembler, baseLink)` overload. The base link should represent the collection endpoint and carry the necessary query criteria; the pageable resolver will be used to build the corresponding page links. Verify the generated URIs in tests to avoid duplicating or dropping parameters.
 
-## 5. Tạo self link thủ công cho PagedModel
+## 5. Manually creating a self link for PagedModel
 
-Trong trường hợp không dùng `PagedResourcesAssembler`, ứng dụng có thể tự tạo nội dung, metadata và self link rồi ghép thành `PagedModel`:
+When not using `PagedResourcesAssembler`, the application can build the content, metadata, and self link manually and assemble them into a `PagedModel`:
 
 ```java
 import java.util.List;
@@ -196,43 +196,43 @@ PagedModel<EntityModel<OrderRepresentation>> toPagedModel(
 }
 ```
 
-Ví dụ giả định controller có handler `all(OrderStatus, Pageable)` tương ứng và `orderAssembler` đã được cung cấp cho thành phần dựng model. `methodOn(...)` mô tả lời gọi controller để tạo URI; nó không thực thi truy vấn hoặc logic nghiệp vụ.
+This example assumes the controller has a matching `all(OrderStatus, Pageable)` handler and `orderAssembler` is provided to the model-building component. `methodOn(...)` describes the controller invocation to construct the URI; it does not execute queries or business logic.
 
-Tự tạo `PagedModel` theo cách này chỉ thêm link `self`. Nếu muốn client điều hướng, ứng dụng cần tạo thêm `first`, `prev`, `next` và `last` dựa trên metadata và quy tắc phân trang. Cũng cần bảo đảm URI self giữ đúng filter, sort và các tham số khác của request. Với ứng dụng Spring Data thông thường, `PagedResourcesAssembler` giúp giảm công việc và nguy cơ tạo link không nhất quán.
+Building `PagedModel` manually this way only adds the `self` link. If you want clients to navigate pages, the application must also construct `first`, `prev`, `next`, and `last` links based on metadata and pagination rules. You must also ensure the self URI preserves the request's filter, sort, and other parameters. For standard Spring Data applications, `PagedResourcesAssembler` reduces boilerplate and the risk of inconsistent links.
 
-## 6. Những thành phần cần giữ trong self link
+## 6. Components to preserve in a page self link
 
-Self link cần mô tả đúng truy vấn tạo ra trang hiện tại. Tùy API, nó có thể cần giữ các thành phần sau:
+The self link should accurately describe the query that produced the current page. Depending on the API, it may need to preserve the following components:
 
-| Thành phần | Ví dụ | Lý do |
+| Component | Example | Reason |
 | --- | --- | --- |
-| Path collection | `/orders` | Xác định collection được truy vấn |
-| Page index | `page=1` | Xác định trang hiện tại |
-| Page size | `size=20` | Giữ kích thước trang |
-| Sort | `sort=createdAt,desc` | Giữ thứ tự phần tử |
-| Filter | `status=PAID` | Giữ tập kết quả đã lọc |
-| Search term | `q=invoice` | Giữ điều kiện tìm kiếm |
-| Tenant hoặc scope công khai | `tenant=acme` | Chỉ giữ nếu đây là tham số API được công bố và cần cho truy vấn |
+| Collection path | `/orders` | Identifies the queried collection |
+| Page index | `page=1` | Identifies the current page |
+| Page size | `size=20` | Preserves the page size |
+| Sort | `sort=createdAt,desc` | Preserves item ordering |
+| Filter | `status=PAID` | Preserves the filtered result set |
+| Search term | `q=invoice` | Preserves the search condition |
+| Public tenant or scope | `tenant=acme` | Keep only if it is a documented API parameter required for the query |
 
-Không đưa access token, session ID, mật khẩu hoặc dữ liệu nhạy cảm vào query string của self link. Thông tin xác thực nên được gửi qua cơ chế xác thực HTTP phù hợp, chẳng hạn `Authorization` header hoặc cookie bảo mật theo thiết kế hệ thống. Self link định danh request, không phải nơi lưu thông tin bí mật.
+Never place access tokens, session IDs, passwords, or sensitive data in the self link's query string. Credentials should be transmitted via an appropriate HTTP authentication mechanism, such as an `Authorization` header or secure cookie per system design. A self link identifies a request, not a place to store secrets.
 
-## 7. Self link và base URI khi triển khai
+## 7. Self links and base URIs in deployment
 
-Nếu ứng dụng chạy sau reverse proxy hoặc API gateway, địa chỉ công khai có thể khác địa chỉ mà ứng dụng nhìn thấy nội bộ. Ví dụ, bên ngoài client gọi `https://api.example.test/platform/orders`, nhưng proxy chuyển tiếp đến ứng dụng ở `http://orders-service:8080/orders`.
+If the application runs behind a reverse proxy or API gateway, the public address may differ from the internal address seen by the application. For instance, external clients call `https://api.example.test/platform/orders`, while the proxy forwards to the application at `http://orders-service:8080/orders`.
 
-Khi Spring tạo link từ request context, cần cấu hình forwarded headers phù hợp để ứng dụng nhận diện đúng scheme, host, port và prefix công khai. Chỉ tin cậy forwarded headers từ proxy được quản lý. Nếu không, client có thể gửi header giả để tác động đến host trong link mà server phát ra.
+When Spring builds links from the request context, configure forwarded headers properly so the application recognizes the right public scheme, host, port, and prefix. Only trust forwarded headers from managed proxies. Otherwise, clients could send forged headers to manipulate the host in server-generated links.
 
-Với tác vụ nền hoặc nơi không có request context, cần dùng base URI công khai từ cấu hình ứng dụng để xây link. Không hard-code host production trong assembler dùng chung cho mọi môi trường.
+For background tasks or places without a request context, use a public base URI from application configuration to build links. Do not hardcode a production host in a shared assembler used across environments.
 
-## 8. Self link không phải snapshot dữ liệu
+## 8. A self link is not a data snapshot
 
-Self link của page giúp truy cập lại cùng truy vấn và cùng vị trí trang, nhưng không nhất thiết trả lại đúng từng bản ghi như lần trước. Giả sử trang thứ hai chứa các đơn hàng từ vị trí 20 đến 39. Nếu một đơn hàng mới được thêm vào đầu collection, kết quả của `page=1` có thể dịch chuyển.
+A page's self link lets you re-run the same query at the same page position, but it does not necessarily return the exact same records as before. Suppose the second page holds orders at positions 20 through 39. If a new order is inserted at the start of the collection, the contents of `page=1` can shift.
 
-Vì vậy, self link theo offset pagination thường đại diện cho truy vấn tại thời điểm gọi, không phải snapshot bất biến. Nếu nghiệp vụ cần duyệt một tập dữ liệu ổn định qua nhiều request, có thể thiết kế cursor pagination, snapshot token hoặc một cơ chế phiên bản dữ liệu phù hợp. Không nên nhầm `self` link với cam kết về tính nhất quán lịch sử.
+Thus, a self link under offset pagination typically represents the query at invocation time, not an immutable snapshot. If the business workflow needs to traverse a stable dataset across multiple requests, consider designing cursor pagination, snapshot tokens, or an appropriate data-versioning mechanism. Do not mistake a `self` link for a guarantee of historical consistency.
 
-## 9. Kiểm thử self link cho page
+## 9. Testing page self links
 
-Kiểm thử nên xác nhận root self link tồn tại và chứa trạng thái truy vấn cần thiết. Đồng thời, cần kiểm tra self link của từng phần tử vẫn trỏ đến resource riêng:
+Tests should verify that the root self link exists and contains the necessary query state. At the same time, verify that each element's self link still points to its individual resource:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -250,44 +250,44 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-Đây là ví dụ minh họa; test thực tế cần dữ liệu, service và HAL configuration phù hợp. Không nên so sánh toàn bộ URI bằng một chuỗi cố định nếu thứ tự query parameter có thể thay đổi. Có thể parse URI và xác nhận từng query parameter riêng để test bền vững hơn.
+This is an illustrative example; real tests need suitable test data, services, and HAL configuration. Avoid comparing the entire URI against a rigid string if query parameter ordering can change. Parsing the URI and asserting individual query parameters makes tests more resilient.
 
-Các trường hợp nên kiểm tra thêm:
+Additional scenarios to test:
 
-- Trang đầu có self link trỏ đúng page index mặc định hoặc `page=0`.
-- Trang giữa giữ filter, sort, page và size; có cả `prev` và `next` khi phù hợp.
-- Trang cuối giữ self link đúng và không có `next` nếu không còn trang sau.
-- Collection rỗng vẫn có self link ở cấp page.
-- Mỗi item có self link riêng, không trùng với self link của collection.
-- Link dùng đúng scheme, host, context path khi chạy sau proxy hoặc gateway.
-- Các query parameter không chứa thông tin xác thực hoặc dữ liệu nhạy cảm.
+- The first page has a self link pointing to the default page index or `page=0`.
+- A middle page preserves filter, sort, page, and size, and includes both `prev` and `next` when applicable.
+- The last page keeps the right self link and omits `next` when no further pages remain.
+- An empty collection still has a page-level self link.
+- Each item has its own self link, distinct from the collection's self link.
+- Links use the correct scheme, host, and context path when running behind a proxy or gateway.
+- Query parameters contain no credentials or sensitive data.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-**Dùng self link của item cho page:** mỗi item và cả collection page là hai resource khác nhau. Cần tạo self link ở đúng cấp representation.
+**Using an item's self link for the page:** an item and the collection page are two distinct resources. Create self links at the proper representation level.
 
-**Self link bỏ mất filter hoặc sort:** request theo link sẽ trả về tập kết quả khác. Giữ các query parameter ảnh hưởng đến truy vấn.
+**Dropping filters or sorting from the self link:** requests following the link will return a different result set. Preserve query parameters that affect the query.
 
-**Tự tạo page URL từ `number`:** client có thể làm mất tham số hoặc giả định cấu trúc URI. Hãy theo link được server công bố.
+**Building page URLs from `number` on the client:** clients may drop parameters or assume a URI structure. Follow the links published by the server.
 
-**Gắn self link trỏ về trang mặc định:** nếu response đang ở trang thứ hai nhưng self link trỏ về trang đầu, metadata và link không còn nhất quán.
+**Attaching a self link pointing to the default page:** if the response is on the second page while the self link points to the first page, metadata and links become inconsistent.
 
-**Tạo link thủ công nhưng quên các link điều hướng:** `PagedModel.of(...)` không tự suy ra tất cả link `next` và `prev` chỉ từ metadata. Hãy thêm chúng hoặc dùng `PagedResourcesAssembler`.
+**Manually creating links while forgetting navigation links:** `PagedModel.of(...)` does not infer all `next` and `prev` links from metadata alone. Add them explicitly or use `PagedResourcesAssembler`.
 
-**Tin cậy host từ header không đáng tin:** link tuyệt đối có thể bị tạo với host do client kiểm soát. Chỉ xử lý forwarded headers từ proxy đáng tin cậy.
+**Trusting hosts from untrusted headers:** absolute links could be generated with a client-controlled host. Process forwarded headers only from trusted proxies.
 
-**Coi self link là snapshot:** cùng URI có thể trả dữ liệu khác khi collection thay đổi. Dùng cursor hoặc snapshot nếu nghiệp vụ cần tính ổn định cao hơn.
+**Treating a self link as a snapshot:** the same URI can return different data when the collection changes. Use cursors or snapshots if the domain requires higher stability.
 
-## 11. Checklist triển khai
+## 11. Implementation checklist
 
-- Đặt `self` ở root `PagedModel` để đại diện cho page hiện tại.
-- Duy trì self link riêng cho từng item trong `_embedded` nếu item có URI độc lập.
-- Self link page giữ page index, size, filter, sort và điều kiện tìm kiếm phù hợp.
-- Dùng `PagedResourcesAssembler` khi tích hợp Spring Data để tạo metadata và link phân trang nhất quán.
-- Nếu tự tạo `PagedModel`, thêm các link điều hướng cần thiết và kiểm tra chúng khớp metadata.
-- Tạo URI từ request context hoặc base URI cấu hình đáng tin cậy.
-- Không đưa token hay thông tin nhạy cảm vào query string.
-- Kiểm thử cả root self link, item self link và các query parameter quan trọng.
-- Xác định rõ liệu API cần offset pagination hay cursor/snapshot cho dữ liệu thay đổi liên tục.
+- Place `self` at the root `PagedModel` to represent the current page.
+- Maintain a separate self link for each item in `_embedded` when items have independent URIs.
+- Ensure the page self link preserves page index, size, filter, sort, and relevant search criteria.
+- Use `PagedResourcesAssembler` when integrating with Spring Data to generate consistent metadata and pagination links.
+- If creating `PagedModel` manually, add the required navigation links and verify they match the metadata.
+- Build URIs from the request context or a trusted configured base URI.
+- Never include tokens or sensitive data in the query string.
+- Test the root self link, item self links, and key query parameters.
+- Clarify whether the API requires offset pagination or cursor/snapshot pagination for continuously changing data.
 
-Self link cho page cho client một điểm tham chiếu rõ ràng đến representation của collection tại trang hiện tại. Khi link giữ đúng các điều kiện truy vấn và được đặt ở cấp `PagedModel`, client có thể tải lại trang, tiếp tục điều hướng qua `next`/`prev` và phân biệt chính xác collection với từng resource được nhúng.
+A page self link gives clients a clear reference to the collection representation at the current page. When the link preserves the query criteria and sits at the `PagedModel` level, clients can reload the page, continue navigating via `next`/`prev`, and cleanly distinguish the collection from each embedded resource.

@@ -1,31 +1,31 @@
-# Giữ thông tin chẩn đoán nhưng che DN hoặc thuộc tính nhạy cảm
+# Preserving Diagnostic Information While Masking Sensitive DNs or Attributes
 
-Trong chương **Xử lý lỗi** của **SPRING_DATA_LDAP**, log là công cụ giúp tìm nguyên nhân khi directory không phản hồi, Bind bị từ chối, Search vượt giới hạn hoặc thao tác ghi gặp lỗi schema/ACL. Tuy nhiên, exception LDAP thường mang theo nhiều dữ liệu hơn một mã lỗi: DN đang được truy cập, phần tên còn lại/chưa resolve, filter Search, referral URI, diagnostic message của server hoặc giá trị attribute. Những dữ liệu này có thể chứa tên, email, mã nhân viên, cấu trúc OU, hostname nội bộ và thông tin bảo mật.
+In the **Error Handling** chapter of **SPRING_DATA_LDAP**, logs help diagnose root causes when the directory is unresponsive, Bind is rejected, a Search hits a limit, or a write fails due to schema/ACL rules. However, LDAP exceptions often carry far more data than an error code: the DN being accessed, remaining/unresolved names, Search filters, referral URIs, server diagnostic messages, or attribute values. That data can contain names, emails, employee IDs, OU structures, internal hostnames, and security-sensitive details.
 
-Ví dụ, một request tìm nhân viên theo email có thể phát sinh NameNotFoundException. Nếu log toàn bộ exception bằng log.error("LDAP failed", ex), message/cause có thể chứa tên entry, DN hoặc chi tiết do LDAP server trả về. Nếu log raw filter, email người dùng cũng bị lưu trong hệ thống log. Log khi đó trở thành một bản sao dữ liệu directory, thường được gửi tới nhiều hệ thống và được nhiều nhóm người truy cập hơn.
+For example, a request looking up an employee by email may trigger `NameNotFoundException`. If the entire exception is logged via `log.error("LDAP failed", ex)`, the message/cause may include the entry name, DN, or details returned by the LDAP server. If a raw filter is logged, the user's email also lands in the logging system. Logs then become a replica of directory data, often shipped to multiple systems and accessible to a much broader set of teams.
 
-Mục tiêu không phải xóa sạch thông tin chẩn đoán. Ứng dụng vẫn cần biết **operation nào lỗi, lỗi thuộc nhóm nào, result code nào được xác minh, directory alias nào được gọi, mất bao lâu, có retry hay không và request nào liên quan**. Cách làm an toàn là ghi theo allowlist, dùng mã tương quan, tham chiếu DN dạng giả danh có khóa, giữ exception details trong phạm vi kiểm soát và trả thông báo công khai đã chuẩn hóa.
+The goal is not to erase all diagnostic context. The application still needs to know **which operation failed, which error category occurred, which result code was verified, which directory alias was called, how long it took, whether it retried, and which request it belonged to**. The safe approach is allowlist logging, correlation IDs, keyed pseudonymous DN references, keeping exception details within controlled boundaries, and returning standardized public messages.
 
-**Mục tiêu:** nhận diện dữ liệu nhạy cảm trong LDAP diagnostics; hiểu exception hierarchy của Spring LDAP và result message theo RFC 4511; tránh ghi raw DN, filter, attribute value, diagnosticMessage và exception message; xây dựng structured log có thể truy vết; dùng HMAC để tương quan DN mà không công khai DN; phân loại lỗi mà không phụ thuộc message text; tách log nội bộ khỏi response API; và kiểm thử redaction, log injection, retry cùng khả năng điều tra sự cố.
+**Goal:** recognize sensitive data in LDAP diagnostics; understand Spring LDAP's exception hierarchy and RFC 4511 result messages; avoid logging raw DNs, filters, attribute values, `diagnosticMessage`, and exception messages; build traceable structured logs; use HMAC to correlate DNs without exposing DNs; classify errors without relying on message text; separate internal logs from API responses; and test redaction, log injection, retries, and incident investigation.
 
-## 1. Vì sao lỗi LDAP có thể làm lộ dữ liệu?
+## 1. Why Can LDAP Errors Leak Data?
 
-Một LDAP result có thể chứa nhiều trường:
+An LDAP result can contain multiple fields:
 
-| Trường | Ý nghĩa | Rủi ro khi ghi nguyên văn |
+| Field | Meaning | Risk When Logged Verbatim |
 | --- | --- | --- |
-| resultCode | Mã kết quả protocol | Thường phù hợp để ghi nếu được lấy có cấu trúc |
-| matchedDN | DN của entry cuối cùng được dùng khi tìm target/base trong một số lỗi | Có thể tiết lộ tên, UID, OU hoặc sự tồn tại của entry |
-| diagnosticMessage | Chuỗi chẩn đoán tùy chọn do server cung cấp | Không chuẩn hóa; có thể chứa DN, tên attribute, giá trị hoặc thông tin server |
-| referral | URI/endpoint của server khác | Có thể lộ hostname, port, base DN và topology |
-| Exception message/cause | Thông tin do JNDI/provider/Spring bọc lại | Có thể chứa các trường phía trên hoặc chi tiết TLS/network |
-| Search filter | Điều kiện truy vấn LDAP | Có thể chứa UID, email, mã nhân viên hoặc dữ liệu người dùng |
-| DN đầu vào | Entry mà ứng dụng muốn truy cập | RDN có thể chứa PII hoặc định danh nội bộ |
-| Attribute values | Giá trị đọc/ghi | Có thể là email, số điện thoại, group membership, trạng thái tài khoản |
+| `resultCode` | Protocol result code | Usually safe to log when captured structurally |
+| `matchedDN` | DN of the last entry matched when resolving target/base in certain errors | Can reveal names, UIDs, OUs, or entry existence |
+| `diagnosticMessage` | Optional diagnostic string supplied by the server | Unstandardized; may contain DNs, attribute names, values, or server info |
+| `referral` | URI/endpoint of another server | Can expose hostnames, ports, base DNs, and topology |
+| Exception message/cause | Details wrapped by JNDI/provider/Spring | May include the fields above or TLS/network details |
+| Search filter | LDAP query condition | May contain UIDs, emails, employee IDs, or user data |
+| Input DN | Entry the application attempted to access | RDN may contain PII or internal identifiers |
+| Attribute values | Values read or written | May be emails, phone numbers, group memberships, account states |
 
-RFC 4511 cho phép server trả diagnosticMessage dạng văn bản, nhưng nội dung này không được chuẩn hóa để client dựa vào xử lý. RFC cũng lưu ý server có thể thay result code để tránh tiết lộ thông tin; matchedDN và diagnosticMessage có thể tiết lộ sự tồn tại hoặc vắng mặt của dữ liệu bị bảo vệ. Vì vậy, không dùng message của server làm API contract và không mặc định message đó an toàn để log.
+RFC 4511 allows servers to return a textual `diagnosticMessage`, yet its content is not standardized for client processing. The RFC also notes that servers may alter result codes to avoid disclosing information; `matchedDN` and `diagnosticMessage` can reveal the existence or absence of protected data. Therefore, never use server messages as an API contract and never assume those messages are safe to log.
 
-### 1.1. Ví dụ log nguy hiểm
+### 1.1. Dangerous Log Example
 
 ~~~text
 ERROR LDAP search failed:
@@ -36,9 +36,9 @@ ERROR LDAP search failed:
   exception=javax.naming.NameNotFoundException: ...
 ~~~
 
-Một dòng log như vậy có thể làm lộ tên và email nhân viên, cấu trúc tổ chức/naming context, quy tắc truy vấn và thông tin về việc một account có tồn tại hay không. Nếu log được gửi sang SIEM, APM, cloud logging hoặc nhà cung cấp bên ngoài, phạm vi người có thể đọc dữ liệu còn rộng hơn.
+A single log line like this can expose employee names and emails, organizational/naming-context structure, query logic, and whether an account exists. When logs flow to SIEM, APM, cloud logging, or external vendors, the audience able to read that data grows even wider.
 
-### 1.2. Ví dụ log hữu ích nhưng đã giảm dữ liệu
+### 1.2. Useful Log Example with Data Minimization
 
 ~~~text
 event=ldap.operation.failed
@@ -55,19 +55,19 @@ attempt=1
 correlationId=01J...
 ~~~
 
-Log này vẫn giúp điều tra operation, query, directory, base alias, exception class, result code, thời gian và request liên quan. Không cần lưu raw email, raw DN hay message của server để có được các thông tin đó.
+This log still lets operators investigate the operation, query, directory, base alias, exception class, result code, duration, and associated request. None of that requires storing raw emails, raw DNs, or server messages.
 
-## 2. Phân loại dữ liệu trước khi ghi log
+## 2. Classify Data Before Logging
 
-Một chính sách thực tế nên chia dữ liệu thành ba nhóm:
+A practical policy divides data into three categories:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | Handling |
 | --- | --- | --- |
-| **Cho phép ghi** | Event name cố định, operation enum, duration, attempt, result code, exception class | Ghi theo allowlist |
-| **Cần biến đổi** | DN, user identifier, tenant, request ID do client gửi, referral host | Alias, HMAC, pseudonymization hoặc validation |
-| **Không ghi** | Password, userPassword, Bind credentials, access token, private key, raw attribute values nhạy cảm | Loại bỏ hoàn toàn |
+| **Allowed to log** | Fixed event name, operation enum, duration, attempt, result code, exception class | Log via allowlist |
+| **Must transform** | DN, user identifier, tenant, client-supplied request ID, referral host | Alias, HMAC, pseudonymization, or validation |
+| **Never log** | Passwords, `userPassword`, Bind credentials, access tokens, private keys, sensitive raw attribute values | Omit completely |
 
-Không coi mọi DN là dữ liệu vô hại chỉ vì DN là định danh kỹ thuật. Ví dụ:
+Do not assume every DN is harmless just because DNs are technical identifiers. For example:
 
 ~~~text
 cn=Nguyen Van Lan,ou=Finance,dc=corp,dc=example
@@ -75,32 +75,32 @@ uid=lan.nguyen,ou=people,dc=corp,dc=example
 mail=lan.nguyen@example.org,ou=users,dc=corp,dc=example
 ~~~
 
-RDN có thể chứa tên thật, login name, email hoặc mã nhân viên. Các OU cũng có thể tiết lộ bộ phận, chi nhánh hoặc tenant. Hãy coi raw DN là dữ liệu nhạy cảm theo chính sách của tổ chức.
+RDNs can contain real names, login names, emails, or employee IDs. OUs can also reveal departments, branches, or tenants. Treat raw DNs as sensitive data under organizational policy.
 
-### 2.1. Những trường không đưa vào log thông thường
+### 2.1. Fields Excluded from Regular Logs
 
-- Password người dùng và service account.
-- Giá trị userPassword, kể cả dạng hash.
-- SASL credentials, bearer token và client secret.
-- Private key, keystore password và key material.
-- Raw Bind request hoặc environment chứa SECURITY_CREDENTIALS.
-- Toàn bộ attribute values chưa được đánh giá.
-- Raw filter có giá trị do người dùng nhập.
-- Raw DN hoặc matchedDN.
-- diagnosticMessage chưa được lọc.
-- Referral URI chưa được xác minh.
+- User and service account passwords.
+- `userPassword` values, even hashed forms.
+- SASL credentials, bearer tokens, and client secrets.
+- Private keys, keystore passwords, and key material.
+- Raw Bind requests or environments containing `SECURITY_CREDENTIALS`.
+- Unvetted attribute values in general.
+- Raw filters containing user-supplied values.
+- Raw DNs or `matchedDN`.
+- Unfiltered `diagnosticMessage`.
+- Unverified referral URIs.
 
-Không ghi password ngay cả khi nó đã được che trong một formatter khác. Redaction ở cuối pipeline không thay thế việc ngăn secret xuất hiện tại nguồn.
+Never log passwords even if another formatter masks them downstream. End-of-pipeline redaction is no substitute for preventing secrets from entering logs at the source.
 
-### 2.2. Attribute name và attribute value là hai loại dữ liệu khác nhau
+### 2.2. Attribute Names and Attribute Values Are Different Data Kinds
 
-Có thể cần ghi tên operation hoặc danh sách attribute mà code dự định đọc:
+You may need to log the operation name or the list of attributes the code intended to read:
 
 ~~~text
 requestedAttributes=[uid, cn, mail]
 ~~~
 
-Nhưng không ghi giá trị:
+Yet never log the values:
 
 ~~~text
 uid=lan.nguyen
@@ -108,35 +108,35 @@ cn=Nguyen Van Lan
 mail=lan.nguyen@example.org
 ~~~
 
-Ngay cả tên attribute cũng nên được lấy từ allowlist trong code. Không đưa tên attribute tùy ý từ request vào log, vì nó có thể trở thành log injection hoặc tiết lộ schema nội bộ.
+Even attribute names should come from an allowlist in code. Never log arbitrary attribute names taken from a request, as that can enable log injection or reveal internal schema details.
 
-## 3. Spring LDAP exception hierarchy
+## 3. Spring LDAP Exception Hierarchy
 
-Spring LDAP chuyển nhiều lỗi JNDI thành các exception runtime thuộc package org.springframework.ldap. Lớp cơ sở org.springframework.ldap.NamingException kế thừa NestedRuntimeException; nhiều lớp con phản chiếu exception JNDI tương ứng.
+Spring LDAP translates many JNDI errors into runtime exceptions under package `org.springframework.ldap`. The base class `org.springframework.ldap.NamingException` extends `NestedRuntimeException`; many subclasses mirror their JNDI counterparts.
 
-Một số loại thường gặp:
+Common types:
 
-| Spring LDAP exception | Nhóm lỗi có thể biểu thị | Điều cần lưu ý |
+| Spring LDAP exception | Error Group It May Indicate | Key Caveat |
 | --- | --- | --- |
-| AuthenticationException | Bind bị từ chối | Không ghi DN/password; không tự khẳng định chỉ sai password |
-| CommunicationException | Kết nối/network/provider | Cause có thể chứa TLS/socket details |
-| ServiceUnavailableException | Directory service không khả dụng | Có thể transient, nhưng phải xét operation/deadline |
-| NameNotFoundException | Không resolve được tên/base/entry | Server có thể thay code để tránh disclosure |
-| NameAlreadyBoundException | DN đã tồn tại | Có thể là conflict hoặc kết quả Add trước đó không rõ |
-| NoPermissionException | Quyền không đủ | Không log entry/attribute bị từ chối |
-| SchemaViolationException | Operation vi phạm schema | Không ghi raw attribute values |
-| InvalidSearchFilterException | Filter không hợp lệ | Không ghi filter nguyên văn |
-| TimeLimitExceededException | Search vượt time limit | Ghi thời gian, query ID và limit |
-| SizeLimitExceededException | Search vượt size limit | Không coi partial result là đầy đủ |
-| PartialResultException | Chỉ nhận được một phần kết quả | Có thể liên quan referral/topology |
-| ReferralException | Server yêu cầu chuyển hướng | Referral URI có thể tiết lộ topology |
-| UncategorizedLdapException | Không map được sang loại cụ thể | Giữ category UNKNOWN và điều tra theo cause class |
+| AuthenticationException | Bind rejected | Never log DN/password; do not assume wrong password alone |
+| CommunicationException | Connection/network/provider | Cause may contain TLS/socket details |
+| ServiceUnavailableException | Directory service unavailable | May be transient, yet must consider operation/deadline |
+| NameNotFoundException | Failed to resolve name/base/entry | Server may alter code to avoid disclosure |
+| NameAlreadyBoundException | DN already exists | Could be conflict or uncertain prior Add outcome |
+| NoPermissionException | Insufficient permissions | Do not log rejected entry/attribute |
+| SchemaViolationException | Operation violates schema | Do not log raw attribute values |
+| InvalidSearchFilterException | Invalid filter | Do not log verbatim filter |
+| TimeLimitExceededException | Search exceeded time limit | Log duration, query ID, and limit |
+| SizeLimitExceededException | Search exceeded size limit | Do not treat partial results as complete |
+| PartialResultException | Partial results received | May relate to referrals/topology |
+| ReferralException | Server requested redirection | Referral URI can leak topology |
+| UncategorizedLdapException | Not mapped to a specific type | Keep category `UNKNOWN` and inspect by cause class |
 
-Danh sách exception và quan hệ kế thừa phụ thuộc phiên bản Spring LDAP. Dùng API/Javadoc của đúng dependency đang chạy. Không phân loại bằng cách tìm chuỗi như "invalid credentials" trong getMessage().
+Exact exception lists and inheritance depend on your Spring LDAP version. Consult the API/Javadoc of the running dependency. Never classify by searching for substrings like `"invalid credentials"` in `getMessage()`.
 
-### 3.1. Không ghi toàn bộ exception object theo thói quen
+### 3.1. Do Not Log Whole Exception Objects Out of Habit
 
-Đoạn code này có thể ghi message, cause và stack trace nguyên bản:
+This code can log raw messages, causes, and stack traces:
 
 ~~~java
 try {
@@ -147,9 +147,9 @@ try {
 }
 ~~~
 
-SLF4J sẽ nhận Throwable và backend thường in stack trace cùng message/cause. Message đó có thể chứa dữ liệu nhạy cảm từ provider hoặc directory server.
+SLF4J accepts the `Throwable`, and the backend typically prints the stack trace along with the message/cause. That message may contain sensitive data from the provider or directory server.
 
-Trong log ứng dụng thông thường, hãy trích xuất các trường đã được cho phép:
+In ordinary application logs, extract only allowlisted fields:
 
 ~~~java
 catch (org.springframework.ldap.NamingException ex) {
@@ -165,94 +165,94 @@ catch (org.springframework.ldap.NamingException ex) {
 }
 ~~~
 
-Ví dụ này không truyền ex làm đối số cuối của logger. Nếu cần stack trace để debug, hãy gửi stack frame đã được kiểm soát tới kênh chẩn đoán có quyền truy cập hạn chế; không bật raw exception logging đại trà.
+This example does not pass `ex` as the final logger argument. If stack traces are needed for debugging, send controlled stack frames to a restricted-access diagnostic channel; do not enable raw exception logging broadly.
 
-### 3.2. Những accessor có thể chứa dữ liệu nhạy cảm
+### 3.2. Accessors That May Contain Sensitive Data
 
-org.springframework.ldap.NamingException cung cấp các accessor tiện ích như:
+`org.springframework.ldap.NamingException` provides helper accessors such as:
 
-- getExplanation()
-- getRemainingName()
-- getResolvedName()
-- getResolvedObj()
-- getCause()
+- `getExplanation()`
+- `getRemainingName()`
+- `getResolvedName()`
+- `getResolvedObj()`
+- `getCause()`
 
-Các giá trị này hữu ích khi điều tra trong debugger, nhưng có thể mang theo tên chưa resolve, tên đã resolve, object hoặc nội dung từ exception JNDI gốc. Không tự động serialize chúng vào JSON log hoặc API response.
+These values are useful inside a debugger, yet they may carry unresolved names, resolved names, objects, or text from the underlying JNDI exception. Never auto-serialize them into JSON logs or API responses.
 
-getMessage(), getLocalizedMessage(), toString() và printStackTrace() cũng không phải API đã được làm sạch. Không dùng chúng làm trường detail trong response công khai.
+`getMessage()`, `getLocalizedMessage()`, `toString()`, and `printStackTrace()` are also not sanitized APIs. Never expose them as detail fields in public responses.
 
-## 4. LDAP result code không phải toàn bộ nguyên nhân
+## 4. LDAP Result Codes Are Not the Full Root Cause
 
-RFC 4511 định nghĩa LDAPResult với resultCode, matchedDN, diagnosticMessage và referral tùy chọn. Một số mã thường gặp:
+RFC 4511 defines `LDAPResult` with `resultCode`, `matchedDN`, `diagnosticMessage`, and optional `referral`. Common codes:
 
-| Code | Tên | Hướng phân loại ban đầu |
+| Code | Name | Initial Classification Direction |
 | ---: | --- | --- |
 | 3 | timeLimitExceeded | Search timeout/limit |
-| 4 | sizeLimitExceeded | Kết quả vượt giới hạn |
-| 8 | strongerAuthRequired | Cần cơ chế/mức xác thực mạnh hơn |
-| 10 | referral | Cần xử lý referral |
-| 11 | adminLimitExceeded | Giới hạn quản trị |
-| 13 | confidentialityRequired | Cần bảo vệ confidentiality |
-| 32 | noSuchObject | Không resolve được object/base |
-| 34 | invalidDNSyntax | DN không hợp lệ |
-| 48 | inappropriateAuthentication | Cơ chế xác thực không phù hợp |
-| 49 | invalidCredentials | Bind credentials bị từ chối |
-| 50 | insufficientAccessRights | Không đủ quyền |
-| 51 | busy | Server đang bận |
-| 52 | unavailable | Server không khả dụng |
-| 53 | unwillingToPerform | Server từ chối thực hiện |
-| 64 | namingViolation | Vi phạm naming rule |
-| 65 | objectClassViolation | Vi phạm objectClass/schema |
-| 66 | notAllowedOnNonLeaf | Operation không được phép trên entry còn children |
-| 68 | entryAlreadyExists | Entry đã tồn tại |
-| 80 | other | Lỗi khác |
+| 4 | sizeLimitExceeded | Results exceeded limit |
+| 8 | strongerAuthRequired | Stronger auth mechanism/level needed |
+| 10 | referral | Referral handling needed |
+| 11 | adminLimitExceeded | Administrative limit |
+| 13 | confidentialityRequired | Confidentiality protection required |
+| 32 | noSuchObject | Failed to resolve object/base |
+| 34 | invalidDNSyntax | Invalid DN |
+| 48 | inappropriateAuthentication | Inappropriate auth mechanism |
+| 49 | invalidCredentials | Bind credentials rejected |
+| 50 | insufficientAccessRights | Insufficient permissions |
+| 51 | busy | Server busy |
+| 52 | unavailable | Server unavailable |
+| 53 | unwillingToPerform | Server refuses execution |
+| 64 | namingViolation | Naming rule violation |
+| 65 | objectClassViolation | objectClass/schema violation |
+| 66 | notAllowedOnNonLeaf | Operation disallowed on non-leaf entry |
+| 68 | entryAlreadyExists | Entry already exists |
+| 80 | other | Other error |
 
-### 4.1. Server có thể thay result code
+### 4.1. Servers May Substitute Result Codes
 
-Không suy ra chắc chắn một nguyên nhân nghiệp vụ chỉ từ code:
+Do not draw absolute business conclusions from a code alone:
 
-- Server có thể trả noSuchObject thay cho insufficientAccessRights để tránh tiết lộ entry tồn tại.
-- Server có thể trả invalidCredentials trong một tình huống mà thông tin quyền không nên bị tiết lộ.
-- Các server khác nhau có thể cung cấp diagnostic text khác nhau cho cùng code.
-- Extension/vendor có thể định nghĩa result code bổ sung.
+- A server may return `noSuchObject` instead of `insufficientAccessRights` to avoid disclosing that an entry exists.
+- A server may return `invalidCredentials` where permission details must not be revealed.
+- Different servers may return different diagnostic text for the same code.
+- Extensions/vendors may define additional result codes.
 
-Vì vậy, code là một tín hiệu chẩn đoán, không phải bằng chứng duy nhất về sự tồn tại của user hoặc cấu hình ACL.
+Thus, a code is a diagnostic signal, not sole proof of user existence or ACL configuration.
 
-### 4.2. Không parse result code từ message text nếu có thể tránh
+### 4.2. Avoid Parsing Result Codes from Message Text Whenever Possible
 
-Tránh:
+Avoid:
 
 ~~~java
 String message = ex.getMessage();
 if (message != null && message.contains("error code 49")) {
-    // Giả định sai password.
+    // Assumes wrong password.
 }
 ~~~
 
-Message text không có định dạng ổn định giữa provider, server, locale và version. Nếu ứng dụng cần result code có cấu trúc, lấy nó từ API/control/provider cụ thể đã được xác minh. Nếu abstraction hiện tại không cung cấp code, ghi resultCode=UNKNOWN cùng exception class/cause class; không đoán từ chuỗi message.
+Message text has no stable format across providers, servers, locales, and versions. If the application needs a structured result code, obtain it from a verified provider/control/API. If the current abstraction does not expose the code, log `resultCode=UNKNOWN` alongside exception class and cause class instead of guessing from message strings.
 
-## 5. Thiết kế một diagnostic event an toàn
+## 5. Designing a Safe Diagnostic Event
 
-Thay vì log object LDAP hoặc request đầy đủ, hãy định nghĩa một event có schema cố định.
+Instead of logging full LDAP objects or requests, define an event with a fixed schema.
 
-| Field | Ví dụ | Quy tắc |
+| Field | Example | Rule |
 | --- | --- | --- |
-| event | ldap.operation.failed | Hằng số do ứng dụng định nghĩa |
-| operation | SEARCH, BIND, MODIFY | Enum allowlist |
-| errorCategory | TRANSPORT, AUTH_REJECTED, SCHEMA | Enum allowlist |
-| exceptionClass | org.springframework.ldap.CommunicationException | Tên class, không phải message |
-| causeClass | javax.net.ssl.SSLHandshakeException | Tên class gốc đã kiểm soát |
-| resultCode | 52 hoặc UNKNOWN | Chỉ ghi khi lấy có cấu trúc |
-| directoryAlias | employee-directory | Alias cấu hình, không phải URL tùy ý |
-| baseAlias | people | Alias allowlist thay cho base DN |
-| queryId | person-by-uid | ID truy vấn cố định |
-| targetRef | dn-hmac-v3:K4x2Q1p8dA | HMAC pseudonym, không phải DN |
-| durationMs | 41 | Số không âm |
-| attempt | 1 | Số nguyên |
-| correlationId | UUID hoặc trace ID đã kiểm tra | Không chứa PII |
+| event | ldap.operation.failed | Application-defined constant |
+| operation | SEARCH, BIND, MODIFY | Allowlist enum |
+| errorCategory | TRANSPORT, AUTH_REJECTED, SCHEMA | Allowlist enum |
+| exceptionClass | org.springframework.ldap.CommunicationException | Class name, not message |
+| causeClass | javax.net.ssl.SSLHandshakeException | Controlled root-cause class name |
+| resultCode | 52 or UNKNOWN | Log only when obtained structurally |
+| directoryAlias | employee-directory | Configured alias, not arbitrary URL |
+| baseAlias | people | Allowlisted alias instead of base DN |
+| queryId | person-by-uid | Fixed query identifier |
+| targetRef | dn-hmac-v3:K4x2Q1p8dA | HMAC pseudonym, not DN |
+| durationMs | 41 | Non-negative number |
+| attempt | 1 | Integer |
+| correlationId | Validated UUID or trace ID | Contains no PII |
 | outcome | FAILED | Enum |
 
-Một JSON event minh họa:
+Illustrative JSON event:
 
 ~~~json
 {
@@ -273,35 +273,35 @@ Một JSON event minh họa:
 }
 ~~~
 
-Không thêm dn, filter, attributes, diagnosticMessage, referral, password hoặc exceptionMessage vào event này.
+Do not add `dn`, `filter`, `attributes`, `diagnosticMessage`, `referral`, `password`, or `exceptionMessage` to this event.
 
-### 5.1. Alias thay cho endpoint và base DN
+### 5.1. Aliases Instead of Endpoints and Base DNs
 
-Thay vì:
+Instead of:
 
 ~~~text
 url=ldaps://ldap-prod-03.internal.example:636
 base=ou=employees,dc=corp,dc=example
 ~~~
 
-hãy ghi:
+log:
 
 ~~~text
 directoryAlias=employee-directory
 baseAlias=people
 ~~~
 
-Alias được cấu hình trong ứng dụng, không lấy từ request. Người vận hành có thể tra alias trong hệ thống cấu hình có quyền truy cập phù hợp.
+Aliases are configured in the application, never taken from requests. Operators can look up aliases in the configuration system with appropriate access permissions.
 
-### 5.2. Query ID thay cho raw filter
+### 5.2. Query IDs Instead of Raw Filters
 
-Không ghi:
+Do not log:
 
 ~~~text
 filter=(&(objectClass=inetOrgPerson)(uid=lan.nguyen))
 ~~~
 
-Ghi:
+Log:
 
 ~~~text
 queryId=person-by-uid
@@ -311,13 +311,13 @@ countLimit=2
 timeLimitMs=2000
 ~~~
 
-Query ID giúp tìm code path và cấu hình truy vấn. Filter template version giúp xác định phiên bản mà không lưu assertion values.
+Query IDs locate the code path and query configuration. Filter template version identifies the template revision without storing assertion values.
 
-## 6. Che DN nhưng vẫn tương quan được bằng HMAC
+## 6. Masking DNs While Keeping Correlation via HMAC
 
-Một cách hữu ích để theo dõi nhiều lỗi liên quan đến cùng một entry là tạo pseudonymous reference từ DN bằng HMAC. HMAC dùng secret key mà chỉ service logging adapter hoặc KMS được phép sử dụng. Cùng một DN và cùng key version sẽ tạo cùng reference, nhưng người đọc log không thể đảo ngược reference thành DN nếu không có key.
+A useful way to track repeated failures for the same entry is generating a pseudonymous reference from the DN via HMAC. HMAC uses a secret key accessible only to the service's logging adapter or KMS. The same DN under the same key version produces the same reference, while log readers cannot reverse the reference back to the DN without the key.
 
-### 6.1. Ví dụ HMAC-SHA-256
+### 6.1. HMAC-SHA-256 Example
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -355,40 +355,40 @@ public final class DirectoryReferenceFactory {
 }
 ~~~
 
-Ví dụ này chỉ trả reference, không trả DN. Secret key phải được cấp từ secret manager/KMS; không hardcode key, không dùng chung key với mục đích ký token hoặc mã hóa dữ liệu khác.
+This example returns only the reference, never the DN. The secret key must be supplied by a secret manager/KMS; never hardcode keys or share a key used for token signing or other data encryption.
 
-### 6.2. HMAC là pseudonymization, không phải xóa dữ liệu
+### 6.2. HMAC Is Pseudonymization, Not Data Erasure
 
-HMAC reference vẫn cho phép liên kết các event về cùng một subject. Vì vậy:
+HMAC references still allow linking events to the same subject. Therefore:
 
-- Hạn chế ai được đọc log.
-- Đặt retention phù hợp.
-- Quản lý key version và rotation.
-- Không cung cấp endpoint công khai cho phép thử DN tùy ý rồi nhận HMAC.
-- Không dùng HMAC reference làm authorization identity.
-- Không coi reference là dữ liệu ẩn danh tuyệt đối.
+- Restrict who can read logs.
+- Enforce appropriate retention.
+- Manage key versions and rotation.
+- Never expose a public endpoint that lets callers submit arbitrary DNs and receive HMAC tokens.
+- Never use an HMAC reference as an authorization identity.
+- Never treat references as fully anonymous data.
 
-Nếu không cần tương quan entry qua nhiều event, tốt nhất không ghi bất kỳ reference nào.
+If cross-event entry correlation is unnecessary, it is best not to log any reference at all.
 
-### 6.3. Không dùng hash thường cho DN
+### 6.3. Do Not Use Plain Hashes for DNs
 
-Không nên dùng Integer.toHexString(dn.hashCode()) hoặc SHA-256 không có secret key. DN thường có entropy thấp và có thể đoán được từ danh sách username/OU. Attacker có thể thử từ điển rồi so sánh hash. HMAC làm cho việc kiểm tra từ điển cần có secret key.
+Do not use `Integer.toHexString(dn.hashCode())` or unkeyed SHA-256. DNs often have low entropy and can be guessed from username/OU lists. Attackers can run dictionary attacks and match hashes. HMAC ensures dictionary checks require the secret key.
 
-### 6.4. Canonicalization phải được định nghĩa rõ
+### 6.4. Canonicalization Must Be Clearly Defined
 
-Hai chuỗi DN có thể biểu diễn cùng tên nhưng khác cách escape/case/format. Nếu HMAC trực tiếp chuỗi đầu vào, chúng có thể cho reference khác nhau. Nếu cần tương quan qua nhiều cách biểu diễn:
+Two DN strings can represent the same name with different escaping, casing, or formatting. Hashing raw input strings directly with HMAC may yield different references. If you need correlation across representations:
 
-- Parse bằng LdapName/Rdn theo quy tắc DN.
-- Xác định canonical form phù hợp với naming policy.
-- Không lowercase raw DN string theo cách thủ công.
-- Không tự decode/re-encode RDN nếu chưa hiểu escaping và matching rules.
-- Test DN có comma, plus, backslash, leading/trailing spaces và escaped characters.
+- Parse with `LdapName`/`Rdn` according to DN rules.
+- Define a canonical form aligned with your naming policy.
+- Do not manually lowercase raw DN strings.
+- Do not decode/re-encode RDNs unless you fully understand escaping and matching rules.
+- Test DNs containing commas, plus signs, backslashes, leading/trailing spaces, and escaped characters.
 
-Nếu chưa có canonicalization đã được kiểm chứng, hãy coi reference là ổn định cho đúng chuỗi DN đã serialize, không khẳng định hai chuỗi khác nhau sẽ có cùng token.
+Without verified canonicalization, treat the reference as stable only for the exact serialized DN string rather than claiming differing strings produce identical tokens.
 
-## 7. Phân loại exception mà không đọc message
+## 7. Classifying Exceptions Without Reading Messages
 
-Một classifier chỉ nên dùng type information và metadata đã được xác minh. Ví dụ:
+A classifier should rely solely on type information and verified metadata. Example:
 
 ~~~java
 import org.springframework.ldap.AuthenticationException;
@@ -446,15 +446,15 @@ public final class LdapErrorClassifier {
 }
 ~~~
 
-Đây là classifier khởi đầu; hãy điều chỉnh imports và các subclass theo phiên bản Spring LDAP thực tế. Trong production nên giới hạn độ sâu cause chain hoặc dùng tập hợp identity để tránh vòng lặp do exception tự tạo. Nếu cause là SSLHandshakeException, classifier có thể bổ sung category TLS bằng cách kiểm tra class type của cause, không cần log message.
+This is a starter classifier; adjust imports and subclasses to match your Spring LDAP version. In production, bound cause-chain depth or use an identity set to avoid self-referential cause loops. If the cause is `SSLHandshakeException`, the classifier can add a TLS category by checking the cause's class type without logging any message.
 
-### 7.1. Thứ tự kiểm tra subclass
+### 7.1. Subclass Check Order
 
-Một số exception có thể kế thừa từ loại tổng quát hơn. Hãy kiểm tra loại cụ thể trước loại cha, ví dụ ServiceUnavailableException trước CommunicationException, để không mất category chi tiết.
+Some exceptions inherit from more general types. Check specific types before parent types—for example, `ServiceUnavailableException` before `CommunicationException`—so detailed categories are not shadowed.
 
-### 7.2. UNKNOWN là kết quả hợp lệ
+### 7.2. UNKNOWN Is a Valid Outcome
 
-Không ép mọi exception vào một category gần giống nhất. Khi không đủ thông tin:
+Do not force every exception into the closest-sounding category. When details are insufficient:
 
 ~~~text
 errorCategory=UNKNOWN
@@ -462,52 +462,52 @@ exceptionClass=org.springframework.ldap.UncategorizedLdapException
 causeClass=javax.naming.NamingException
 ~~~
 
-Giữ UNKNOWN giúp tránh đưa ra kết luận sai và cho phép bổ sung classifier sau khi điều tra.
+Keeping `UNKNOWN` avoids wrong assumptions and allows extending the classifier after investigation.
 
-## 8. Chính sách log theo operation và mức độ
+## 8. Logging Policy by Operation and Severity
 
-Không phải mọi lỗi LDAP đều cần ERROR hoặc stack trace.
+Not every LDAP failure warrants `ERROR` or a stack trace.
 
-| Tình huống | Mức log gợi ý | Ghi chú |
+| Scenario | Recommended Log Level | Notes |
 | --- | --- | --- |
-| Search không tìm thấy trong use case bình thường | DEBUG hoặc metric | Không ghi raw identifier; không nhất thiết là sự cố |
-| User Bind bị từ chối | INFO/security metric theo policy | Chống account enumeration và log flood |
-| Service Bind thất bại | ERROR/alert | Có thể ảnh hưởng toàn bộ ứng dụng |
-| TLS certificate/hostname failure | ERROR/alert | Không fallback plaintext |
-| LDAP unavailable/communication failure | ERROR hoặc WARN theo circuit state | Ghi duration, retry và dependency alias |
-| Invalid filter/schema violation | ERROR cho bug hoặc dữ liệu sai | Thường không retry |
-| Access denied ngoài dự kiến | WARN/ERROR và security event | Không ghi target DN/attribute |
-| Pool exhausted | WARN/ERROR và metric | Theo dõi active/idle/waiters |
-| Duplicate DN khi Add | WARN hoặc business conflict | Có thể là idempotent replay hoặc dữ liệu trùng |
-| Compensation failure | ERROR/alert mức cao | Cần reconciliation |
+| Search not found in normal use case | DEBUG or metric | Do not log raw identifier; not necessarily an incident |
+| User Bind rejected | INFO/security metric per policy | Prevent account enumeration and log floods |
+| Service Bind failed | ERROR/alert | May impact the entire application |
+| TLS certificate/hostname failure | ERROR/alert | Never fall back to plaintext |
+| LDAP unavailable/communication failure | ERROR or WARN per circuit state | Log duration, retries, and dependency alias |
+| Invalid filter/schema violation | ERROR for bug or bad data | Usually do not retry |
+| Unexpected access denied | WARN/ERROR and security event | Do not log target DN/attribute |
+| Pool exhausted | WARN/ERROR and metric | Monitor active/idle/waiters |
+| Duplicate DN on Add | WARN or business conflict | May be idempotent replay or duplicate data |
+| Compensation failure | High-severity ERROR/alert | Requires reconciliation |
 
-Mức log cần phản ánh tác động và hành động cần thiết, không chỉ loại exception. Một lỗi đăng nhập sai lặp lại có thể là security signal nhưng không nên tạo một stack trace dài cho mỗi lần thử.
+Log levels should reflect operational impact and required action, not just exception type. Repeated wrong-password logins can be a security signal yet should not generate huge stack traces on every attempt.
 
-### 8.1. Rate limit và chống log flooding
+### 8.1. Rate Limiting and Preventing Log Flooding
 
-Attacker có thể tạo nhiều Bind failure hoặc Search lỗi để làm đầy log. Nên:
+Attackers can trigger bursts of Bind failures or invalid Searches to flood logs. You should:
 
-- Giới hạn tần suất event lặp theo category/directory.
-- Dùng counter/metric cho số lượng lớn, log mẫu cho một phần event.
-- Giữ alert cho ngưỡng bất thường.
-- Không bỏ hoàn toàn các event bảo mật quan trọng.
-- Tránh dùng username/DN làm metric label có cardinality cao.
+- Rate-limit repeated events per category/directory.
+- Use counters/metrics for high volumes, sampling logs for a subset of events.
+- Keep alerts on anomalous thresholds.
+- Never drop critical security events completely.
+- Avoid using usernames/DNs as high-cardinality metric labels.
 
-## 9. Tạo correlation ID và bảo vệ MDC
+## 9. Generating Correlation IDs and Protecting MDC
 
-Correlation ID giúp ghép log của controller, service, LDAP adapter và downstream component. Nó không cần chứa username hoặc DN.
+Correlation IDs tie together logs across controllers, services, LDAP adapters, and downstream components. They do not need to contain usernames or DNs.
 
-### 9.1. Không tin mù quáng header do client gửi
+### 9.1. Do Not Blindly Trust Client-Supplied Headers
 
-Nếu nhận X-Correlation-ID từ request:
+When accepting `X-Correlation-ID` from a request:
 
-- Kiểm tra chiều dài tối đa.
-- Chỉ chấp nhận tập ký tự allowlist.
-- Loại CR, LF, tab và control characters.
-- Nếu không hợp lệ hoặc thiếu, tạo UUID mới.
-- Không dùng header này làm danh tính người dùng hoặc authorization input.
+- Enforce a maximum length.
+- Allow only characters in an allowlist.
+- Strip CR, LF, tabs, and control characters.
+- If invalid or missing, generate a new UUID.
+- Never use this header as user identity or authorization input.
 
-Ví dụ validator:
+Validator example:
 
 ~~~java
 import java.util.UUID;
@@ -526,7 +526,7 @@ public final class CorrelationIds {
 }
 ~~~
 
-### 9.2. MDC phải được dọn trong finally
+### 9.2. Clear MDC in finally
 
 ~~~java
 import org.slf4j.MDC;
@@ -544,15 +544,15 @@ public <T> T withCorrelationId(
 }
 ~~~
 
-Thread pool tái sử dụng thread. Nếu không xóa MDC trong finally, request tiếp theo có thể nhận nhầm correlation ID của request trước. Với async execution, truyền trace context theo cơ chế instrumentation của framework thay vì giả định MDC tự động lan truyền qua mọi executor.
+Thread pools reuse threads. Without clearing MDC in `finally`, a subsequent request may inherit the previous request's correlation ID. For async execution, propagate trace context via framework instrumentation rather than assuming MDC automatically propagates across every executor.
 
-### 9.3. Correlation ID không thay thế trace ID
+### 9.3. Correlation IDs Do Not Replace Trace IDs
 
-Distributed tracing có thể cung cấp trace/span IDs. Dùng trace ID để nối các span giữa service nếu hệ thống đã có tracing. Correlation ID ứng dụng có thể được giữ như một business/request reference riêng. Cả hai đều không nên chứa email, login name hoặc DN.
+Distributed tracing provides trace/span IDs. Use trace IDs to link spans across services when tracing is available. Application correlation IDs can be kept as separate business/request references. Neither should contain emails, login names, or DNs.
 
-## 10. Log structured fields, không nối chuỗi input
+## 10. Log Structured Fields, Never Concatenate Input Strings
 
-Một logger nên nhận các trường đã được kiểm soát:
+A logger should accept only controlled fields:
 
 ~~~java
 import org.slf4j.Logger;
@@ -600,58 +600,58 @@ public final class SafeLdapFailureLogger {
 }
 ~~~
 
-Các tham số operation, directoryAlias, queryId phải đến từ enum/allowlist hoặc configuration đã kiểm soát. targetRef phải được tạo từ HMAC adapter. Không truyền request object, LdapQuery.toString(), DN hoặc filter trực tiếp vào logger.
+Parameters `operation`, `directoryAlias`, and `queryId` must come from enums/allowlists or controlled configuration. `targetRef` must be generated by the HMAC adapter. Never pass request objects, `LdapQuery.toString()`, DNs, or filters directly into the logger.
 
-Nếu logging backend hỗ trợ structured key-value logging, dùng JSON encoder và trường riêng. Đừng tự ghép JSON bằng string concatenation; ký tự quote, backslash hoặc newline có thể phá cấu trúc log.
+If your logging backend supports structured key-value logging, use a JSON encoder and separate fields. Never build JSON by string concatenation; quotes, backslashes, or newlines can break log structure.
 
-### 10.1. Chống log injection
+### 10.1. Preventing Log Injection
 
-Không ghi trực tiếp chuỗi do người dùng kiểm soát. Kẻ tấn công có thể gửi username chứa newline hoặc ký tự điều khiển để tạo dòng log giả:
+Never log user-controlled strings directly. An attacker could supply a username containing newlines or control characters to forge log lines:
 
 ~~~text
 username = "lan
 level=INFO event=login.success"
 ~~~
 
-Ưu tiên không log username. Nếu một identifier cần xuất hiện, validate theo allowlist hoặc dùng HMAC. JSON encoder phải escape control characters đúng chuẩn; không dựa vào replace thủ công ở một vài ký tự.
+Prefer not logging usernames at all. If an identifier must appear, validate it against an allowlist or use HMAC. JSON encoders must properly escape control characters; do not rely on manual replacement of only a few characters.
 
-### 10.2. Không log toàn bộ LdapQuery
+### 10.2. Do Not Log Entire LdapQuery Objects
 
-Không dùng:
+Avoid:
 
 ~~~java
 log.debug("LDAP query: {}", query);
 ~~~
 
-Trừ khi đã xác minh toString() chỉ chứa metadata an toàn. Thông thường, tự ghi queryId, baseAlias, scope, countLimit, timeLimit và tên attribute allowlist là đủ.
+unless you have verified `toString()` contains only safe metadata. Typically, logging `queryId`, `baseAlias`, `scope`, `countLimit`, `timeLimit`, and allowlisted attribute names yourself is sufficient.
 
-## 11. Tách log nội bộ khỏi response API
+## 11. Separate Internal Logs from API Responses
 
-Client không cần biết DN thật hoặc matched DN, tên OU/naming context, LDAP server hostname/port, raw filter, attribute names nội bộ, diagnosticMessage, exception class/cause chain, referral URL hoặc stack trace.
+Clients do not need to know real DNs or matched DNs, OU/naming-context names, LDAP server hostnames/ports, raw filters, internal attribute names, `diagnosticMessage`, exception classes/cause chains, referral URLs, or stack traces.
 
-Một response lỗi ổn định:
+A stable error response:
 
 ~~~json
 {
   "code": "DIRECTORY_OPERATION_FAILED",
-  "message": "Không thể hoàn tất thao tác directory.",
+  "message": "Unable to complete directory operation.",
   "correlationId": "8f0a4d2c-..."
 }
 ~~~
 
-Response cho login failure có thể dùng thông báo chung:
+Login failure responses can use a generic message:
 
 ~~~json
 {
   "code": "AUTHENTICATION_FAILED",
-  "message": "Không thể đăng nhập bằng thông tin đã cung cấp.",
+  "message": "Unable to sign in with the provided credentials.",
   "correlationId": "8f0a4d2c-..."
 }
 ~~~
 
-Không phân biệt công khai username không tồn tại, password sai hoặc entry bị ACL che nếu điều đó cho phép enumeration.
+Do not publicly distinguish non-existent username, wrong password, or ACL-hidden entry if doing so enables account enumeration.
 
-### 11.1. Exception handler tập trung
+### 11.1. Centralized Exception Handler
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -670,8 +670,8 @@ public class DirectoryExceptionHandler {
         );
         problem.setTitle("Directory operation failed");
         problem.setDetail(
-            "Không thể hoàn tất thao tác directory. "
-                + "Hãy cung cấp correlation ID khi cần hỗ trợ."
+            "Unable to complete directory operation. "
+                + "Provide the correlation ID if support is needed."
         );
         problem.setProperty("code", "DIRECTORY_OPERATION_FAILED");
         problem.setProperty("correlationId", MDC.get("correlationId"));
@@ -680,133 +680,133 @@ public class DirectoryExceptionHandler {
 }
 ~~~
 
-Đây là ví dụ cho lỗi dependency tổng quát. Không map mọi NamingException thành HTTP 503 nếu ứng dụng có business conflict, invalid request hoặc authentication failure riêng. Hãy phân loại ở service/adapter và trả status phù hợp; điểm chung là không đưa raw exception message vào response.
+This is an example for generic dependency failures. Do not map every `NamingException` to HTTP 503 if your application has distinct business conflicts, invalid requests, or authentication failures. Classify at the service/adapter layer and return appropriate statuses; the common rule is never putting raw exception messages in responses.
 
-### 11.2. Không biến lỗi kỹ thuật thành lỗi nghiệp vụ sai
+### 11.2. Do Not Turn Technical Errors into Wrong Business Errors
 
-- AuthenticationException trong user login có thể thành response authentication failure chung.
-- CommunicationException/ServiceUnavailableException có thể thành dependency unavailable.
-- NameAlreadyBoundException khi tạo entry có thể thành conflict sau khi kiểm tra trạng thái.
-- SchemaViolationException thường là lỗi dữ liệu/configuration cần điều tra, không phải user không tồn tại.
-- TimeLimitExceededException là timeout, không phải empty result.
+- `AuthenticationException` during user login can become a generic authentication failure response.
+- `CommunicationException`/`ServiceUnavailableException` can become dependency unavailable.
+- `NameAlreadyBoundException` during entry creation can become conflict after state verification.
+- `SchemaViolationException` is typically a data/configuration bug needing investigation, not "user not found."
+- `TimeLimitExceededException` is a timeout, not an empty result.
 
-Response mapping cần giữ đúng ý nghĩa mà client có thể hành động, nhưng không tiết lộ thông tin directory.
+Response mapping must preserve actionable semantics for the client without disclosing directory internals.
 
-## 12. Chẩn đoán referral và matchedDN an toàn
+## 12. Safely Diagnosing Referrals and matchedDN
 
-### 12.1. Referral URL
+### 12.1. Referral URLs
 
-Referral có thể chứa:
+A referral may contain:
 
 ~~~text
 ldap://ldap-east.internal.example:389/ou=people,dc=corp,dc=example
 ~~~
 
-Không ghi URL này vào log phổ thông. Nó có thể tiết lộ hostname, port, naming context và topology. Thay bằng:
+Never write this URL to general logs. It can expose hostnames, ports, naming contexts, and topology. Replace it with:
 
 ~~~text
 referralState=PRESENT
 referralTargetAlias=people-replica-east
 ~~~
 
-Chỉ tạo alias nếu referral đã được xác minh và map tới endpoint allowlist. Nếu không thể map an toàn, ghi referralState=UNMAPPED và category phù hợp.
+Only emit an alias if the referral was verified and maps to an allowlisted endpoint. If it cannot be safely mapped, log `referralState=UNMAPPED` and the appropriate category.
 
 ### 12.2. matchedDN
 
-matchedDN có thể hữu ích khi một DN không resolve hoàn toàn, nhưng giá trị này có thể tiết lộ entry cha hoặc OU. Dùng HMAC reference nếu cần tương quan; nếu không, chỉ ghi matchedDnPresent=true.
+`matchedDN` can be helpful when a DN fails to resolve completely, yet its value can expose parent entries or OUs. Use an HMAC reference if correlation is needed; otherwise log only `matchedDnPresent=true`.
 
 ### 12.3. diagnosticMessage
 
-Không dùng diagnosticMessage để xây API response, tạo metric label, quyết định retry bằng cách tìm từ khóa, tạo alert title chứa raw text hoặc ghi log nguyên văn.
+Never use `diagnosticMessage` to build API responses, populate metric labels, decide retries by keyword search, put raw text in alert titles, or log verbatim.
 
-Nếu cần vendor-specific diagnostic, viết adapter riêng:
+If vendor-specific diagnostics are required, write a dedicated adapter:
 
-1. Nhận đúng kiểu exception/control từ provider đã xác minh.
-2. Trích xuất các field có cấu trúc và được allowlist.
-3. Loại DN, attribute values, account names, host nội bộ và control characters.
-4. Chuyển phần còn lại thành category/enum đã định nghĩa.
-5. Test với các message có PII và chuỗi CR/LF.
+1. Accept the exact verified exception/control type from the provider.
+2. Extract only structured, allowlisted fields.
+3. Strip DNs, attribute values, account names, internal hosts, and control characters.
+4. Translate the remainder into a defined category/enum.
+5. Test with messages containing PII and CR/LF sequences.
 
-Không giả định một regex chung có thể làm sạch mọi diagnostic message của OpenLDAP, Active Directory và các directory server khác.
+Never assume a single generic regex can sanitize every diagnostic message across OpenLDAP, Active Directory, and other directory servers.
 
-## 13. Retry, fail-fast và fallback mà không lộ dữ liệu
+## 13. Retry, Fail-Fast, and Fallback Without Leaking Data
 
-Chính sách retry phải dựa trên category, loại operation, tính idempotent và deadline. Không retry chỉ vì message chứa chữ temporary.
+Retry policies must depend on category, operation type, idempotency, and deadlines. Never retry just because a message contains the word `temporary`.
 
-| Category | Retry tự động? | Hành động |
+| Category | Auto-Retry? | Action |
 | --- | --- | --- |
-| AUTH_REJECTED | Không | Trả login failure chung; chống thử password liên tục |
-| ACCESS_DENIED | Không | Kiểm tra ACL/service identity |
-| INVALID_FILTER | Không | Sửa query/code; kiểm tra injection |
-| SCHEMA_VIOLATION | Không | Sửa schema hoặc payload |
-| ENTRY_NOT_RESOLVED | Thường không | Xác minh base/scope và policy |
-| ENTRY_CONFLICT | Không mù quáng | Read-back để xác định Add trước đó đã thành công chưa |
-| TIME_LIMIT | Không retry y nguyên vô hạn | Thu hẹp query, paging hoặc tăng limit có kiểm soát |
-| PARTIAL_OR_LIMITED_RESULT | Không coi là complete | Xử lý paging/referral/size limit |
-| COMMUNICATION | Có thể, nếu operation an toàn | Retry hữu hạn với backoff và jitter |
-| SERVICE_UNAVAILABLE | Có thể, nếu operation an toàn | Retry theo deadline/circuit breaker |
-| TLS_FAILURE | Không downgrade | Fail-fast và sửa certificate/trust/protocol |
-| POOL_EXHAUSTED | Không lặp borrow trong vòng lặp | Backpressure, sizing, kiểm tra context leak |
-| UNKNOWN | Mặc định không | Điều tra trước khi cho retry |
+| AUTH_REJECTED | No | Return generic login failure; prevent repeated password attempts |
+| ACCESS_DENIED | No | Check ACLs/service identity |
+| INVALID_FILTER | No | Fix query/code; check for injection |
+| SCHEMA_VIOLATION | No | Fix schema or payload |
+| ENTRY_NOT_RESOLVED | Usually no | Verify base/scope and policy |
+| ENTRY_CONFLICT | Not blindly | Read-back to check whether prior Add succeeded |
+| TIME_LIMIT | Do not retry identically forever | Narrow query, paginate, or raise limit deliberately |
+| PARTIAL_OR_LIMITED_RESULT | Never treat as complete | Handle paging/referrals/size limits |
+| COMMUNICATION | Maybe, if operation is safe | Bounded retry with backoff and jitter |
+| SERVICE_UNAVAILABLE | Maybe, if operation is safe | Retry within deadline/circuit breaker |
+| TLS_FAILURE | Never downgrade | Fail fast and fix certificate/trust/protocol |
+| POOL_EXHAUSTED | Never loop borrow calls | Backpressure, sizing, check for context leaks |
+| UNKNOWN | Not by default | Investigate before allowing retries |
 
 ### 13.1. Search
 
-Search thường có thể retry khi lỗi transport/service transient:
+Searches can usually be retried on transient transport/service failures:
 
-- Giới hạn số lần thử.
-- Dùng exponential backoff có jitter.
-- Tôn trọng request deadline.
-- Không retry invalidCredentials, ACL, invalid filter hoặc TLS trust failure.
-- Ghi attempt và retryReason dạng enum.
+- Cap attempt counts.
+- Use exponential backoff with jitter.
+- Respect the request deadline.
+- Never retry `invalidCredentials`, ACL denials, invalid filters, or TLS trust failures.
+- Log `attempt` and `retryReason` as enums.
 
-Kết quả Search ở lần retry có thể khác lần đầu vì directory tiếp tục thay đổi hoặc replica đồng bộ trễ. LDAP Search không tự cung cấp snapshot transaction cho nhiều lần thử.
+Search results on a retry may differ from the first attempt because the directory keeps changing or replicas lag. LDAP Search does not automatically provide multi-attempt transactional snapshots.
 
 ### 13.2. Add
 
-Nếu connection mất sau khi gửi Add, không biết chắc server đã tạo entry hay chưa. Trước khi thử lại:
+If the connection drops after sending Add, you cannot know for sure whether the server created the entry. Before retrying:
 
-1. Tạo kết nối hợp lệ.
-2. Lookup DN dự kiến trong phạm vi được phép.
-3. So sánh trạng thái với các field không nhạy cảm theo policy.
-4. Nếu entry đã tồn tại và tương ứng operation trước, coi là outcome cần đối soát/idempotent replay.
-5. Nếu entry tồn tại nhưng nội dung khác, xử lý conflict.
+1. Establish a valid connection.
+2. Look up the expected DN within permitted scope.
+3. Compare state using non-sensitive fields per policy.
+4. If the entry exists and matches the prior operation, treat it as a reconciled outcome / idempotent replay.
+5. If the entry exists with different contents, handle the conflict.
 
-Không log nội dung entry khi so sánh.
+Never log entry contents during comparison.
 
-### 13.3. Modify, Delete và Rename
+### 13.3. Modify, Delete, and Rename
 
-Sau timeout hoặc connection drop, operation có thể đã được server áp dụng. Đọc lại trạng thái trước khi retry:
+After a timeout or connection drop, the server may have applied the operation. Re-read state before retrying:
 
-- Với Replace attribute, kiểm tra giá trị đích theo policy.
-- Với Add/Remove attribute value, kiểm tra value đã tồn tại hay đã bị xóa.
-- Với Delete, xác minh DN đã vắng mặt trong phạm vi có thể đọc.
-- Với Rename, kiểm tra cả DN cũ và DN mới.
+- For Replace attribute, check target values per policy.
+- For Add/Remove attribute value, check whether the value is present or already removed.
+- For Delete, verify the DN is absent within readable scope.
+- For Rename, inspect both the old DN and the new DN.
 
-Nếu ACL không cho phép read-back, không đoán kết quả. Đánh dấu OUTCOME_UNKNOWN và chuyển reconciliation.
+If ACLs forbid read-back, do not guess the outcome. Mark `OUTCOME_UNKNOWN` and hand off to reconciliation.
 
-### 13.4. Fallback sang replica
+### 13.4. Fallback to a Replica
 
-Fallback chỉ nên xảy ra khi endpoint dự phòng được cấu hình allowlist; TLS certificate và hostname được xác minh; credential/ACL áp dụng đúng policy; operation có semantics phù hợp với replica và consistency model; referral/failover không làm lộ credential sang endpoint không tin cậy.
+Fallback should occur only when the backup endpoint is allowlisted; TLS certificates and hostnames are verified; credentials/ACLs follow policy; the operation's semantics fit the replica and consistency model; and referrals/failover never leak credentials to untrusted endpoints.
 
-Không fallback từ LDAPS/StartTLS sang plaintext, từ user Bind sang anonymous Bind, hoặc từ service account bị từ chối sang account quyền rộng hơn. Với write, cần hiểu multi-master/replication conflict trước khi tự động chuyển endpoint.
+Never fall back from LDAPS/StartTLS to plaintext, from user Bind to anonymous Bind, or from a rejected service account to a higher-privilege account. For writes, understand multi-master/replication conflicts before auto-switching endpoints.
 
-### 13.5. Cache fallback
+### 13.5. Cache Fallback
 
-Cache có thể giúp một số chức năng đọc tiếp tục hoạt động khi LDAP unavailable, nhưng chỉ dùng cho dữ liệu được phép stale; kiểm tra authorization bằng nguồn đáng tin cậy; không dùng cache để xác minh password hoặc trạng thái account hiện tại; gắn rõ dataSource=CACHE và tuổi dữ liệu; không dùng cache fallback cho provisioning/write.
+Caching can keep certain read features working when LDAP is unavailable, but use it only for data permitted to be stale; check authorization against trusted sources; never use caches to verify passwords or current account status; explicitly mark `dataSource=CACHE` and data age; and never use cache fallback for provisioning/writes.
 
-Nếu dữ liệu LDAP quyết định quyền truy cập, fail closed theo policy thay vì dùng một bản cache cũ để cấp quyền.
+If LDAP data governs access rights, fail closed per policy rather than granting access from stale cache data.
 
-## 14. Tách diagnostics, audit và metrics
+## 14. Separating Diagnostics, Audits, and Metrics
 
-| Loại | Dùng để | Ví dụ |
+| Type | Used For | Examples |
 | --- | --- | --- |
-| Diagnostic log | Điều tra lỗi kỹ thuật | Operation, exception class, duration, error category |
-| Security/business audit | Truy vết hành động có ý nghĩa | Actor pseudonym, target reference, operation, outcome |
-| Metrics | Theo dõi xu hướng và cảnh báo | Số lần Bind failure, timeout, pool exhaustion |
+| Diagnostic log | Troubleshooting technical errors | Operation, exception class, duration, error category |
+| Security/business audit | Tracing significant actions | Actor pseudonym, target reference, operation, outcome |
+| Metrics | Tracking trends and alerting | Bind failure count, timeouts, pool exhaustion |
 
-Không dùng log debug làm audit trail. Không dùng metric label chứa DN/email vì cardinality cao và lộ định danh.
+Do not use debug logs as an audit trail. Never use metric labels containing DNs/emails due to high cardinality and identifier exposure.
 
-### 14.1. Audit event cho thay đổi LDAP
+### 14.1. Audit Event for LDAP Changes
 
 ~~~json
 {
@@ -820,9 +820,9 @@ Không dùng log debug làm audit trail. Không dùng metric label chứa DN/ema
 }
 ~~~
 
-Audit có thể cần actor/target reference để đáp ứng điều tra và compliance, nhưng vẫn phải có chính sách retention, access control, key management và căn cứ thu thập phù hợp.
+Audits may need actor/target references for investigation and compliance, yet still require proper retention policies, access controls, key management, and lawful collection basis.
 
-### 14.2. Metric label có cardinality thấp
+### 14.2. Low-Cardinality Metric Labels
 
 ~~~text
 ldap_operations_total{operation="SEARCH", outcome="FAILED"}
@@ -832,17 +832,17 @@ ldap_pool_exhausted_total{pool="employee-read"}
 ldap_operation_duration_seconds{operation="MODIFY"}
 ~~~
 
-Không dùng DN, email hoặc username làm metric label. Mỗi định danh mới tạo label mới, làm metric store phình to và làm lộ dữ liệu.
+Never use DNs, emails, or usernames as metric labels. Every new identifier creates a new label series, bloating metric storage and leaking data.
 
-## 15. Quản trị log như một kho dữ liệu nhạy cảm
+## 15. Governing Logs Like a Sensitive Data Store
 
-Redaction đúng ở ứng dụng là bước đầu. Hệ thống log vẫn cần phân quyền theo vai trò và nhu cầu công việc, mã hóa khi truyền và khi lưu, retention/deletion policy, audit truy cập log, giới hạn export/download, tách môi trường production và non-production, kiểm soát dữ liệu gửi tới bên thứ ba và giám sát log pipeline bị ngắt hoặc bị flood.
+Proper application-level redaction is only the first step. Logging infrastructure still needs role-based, need-to-know access control, encryption in transit and at rest, retention/deletion policies, log-access auditing, export/download restrictions, separation between production and non-production, controls over data sent to third parties, and monitoring for log pipeline outages or floods.
 
-Không giữ log vô thời hạn chỉ vì có thể cần điều tra sau này. Retention phải phù hợp mục đích, pháp luật và chính sách nội bộ.
+Never retain logs indefinitely just because they might be useful later. Retention must match business purpose, regulations, and internal policy.
 
-### 15.1. Redaction tại nguồn
+### 15.1. Redaction at the Source
 
-Ưu tiên loại bỏ dữ liệu ngay tại logger/adapter. Pipeline phía sau chỉ nên là lớp bảo vệ bổ sung:
+Prefer stripping sensitive data directly at the logger/adapter. Downstream pipelines should serve only as defense-in-depth:
 
 ~~~text
 LDAP exception
@@ -853,23 +853,23 @@ LDAP exception
     -> access-controlled log backend
 ~~~
 
-Nếu raw DN đã được ghi vào file trước khi pipeline mask, bản sao file, buffer, crash dump hoặc backup vẫn có thể giữ dữ liệu đó.
+If a raw DN is written to a file before the pipeline masks it, file copies, buffers, crash dumps, or backups may still retain that data.
 
-### 15.2. Kiểm tra logger framework khi bật DEBUG/TRACE
+### 15.2. Inspecting Logger Frameworks When DEBUG/TRACE Is Enabled
 
-Khi bật log level chi tiết cho Spring LDAP, JNDI provider hoặc TLS stack:
+When raising log levels for Spring LDAP, JNDI providers, or the TLS stack:
 
-- Xem trước output trong môi trường test với dữ liệu giả.
-- Kiểm tra filter, DN, attribute values, endpoint và exception messages.
-- Bật logger theo package và thời gian có giới hạn.
-- Không bật TRACE rộng trên production như biện pháp mặc định.
-- Có quy trình tắt log level sau điều tra.
+- Preview output in a test environment with synthetic data.
+- Inspect filters, DNs, attribute values, endpoints, and exception messages.
+- Enable logging per package and for a bounded duration.
+- Never leave broad `TRACE` enabled in production by default.
+- Follow a clear procedure to turn levels back down after investigation.
 
-Không giả định framework logger đã tự redaction dữ liệu của ứng dụng.
+Never assume a framework logger automatically redacts application data.
 
-## 16. Ví dụ adapter ghi log hoàn chỉnh
+## 16. Complete Diagnostic Logging Adapter Example
 
-Một adapter có thể kết hợp classifier, HMAC reference và allowlisted fields:
+An adapter can combine the classifier, HMAC references, and allowlisted fields:
 
 ~~~java
 import org.slf4j.Logger;
@@ -909,7 +909,7 @@ public final class DirectoryDiagnostics {
                 targetRef = references.referenceForDn(rawDn);
             }
         } catch (Exception referenceFailure) {
-            // Không log referenceFailure object hoặc message.
+            // Do not log the referenceFailure object or message.
             log.warn(
                 "event=ldap.dn_reference.failed directory={} queryId={} correlationId={} failureClass={}",
                 directoryAlias,
@@ -936,57 +936,57 @@ public final class DirectoryDiagnostics {
 }
 ~~~
 
-Đây là ví dụ cấu trúc, cần bổ sung validation enum/alias và quản lý key trong ứng dụng thật. Nếu việc tạo HMAC thất bại, adapter vẫn ghi được event với targetRef=UNAVAILABLE; không ghi raw DN để bù cho lỗi HMAC.
+This is a structural example; add enum/alias validation and key management in real applications. If HMAC generation fails, the adapter still logs the event with `targetRef=UNAVAILABLE`; never fall back to logging the raw DN to compensate for an HMAC error.
 
-### 16.1. Không để adapter nhận raw request tùy ý
+### 16.1. Do Not Pass Arbitrary Raw Requests to the Adapter
 
-Adapter nên nhận operation enum, directoryAlias/baseAlias từ cấu hình, queryId cố định, rawDn chỉ dùng nội bộ để tạo HMAC rồi bỏ, và correlationId đã validate.
+The adapter should accept an operation enum, `directoryAlias`/`baseAlias` from configuration, a fixed `queryId`, `rawDn` used solely internally to compute the HMAC and discarded, and a validated `correlationId`.
 
-Không truyền một Map tùy ý chứa toàn bộ request hoặc Attributes. Điều đó khiến allowlist dễ bị phá vỡ khi code mới thêm field.
+Never pass an arbitrary `Map` containing the entire request or `Attributes`. Doing so makes the allowlist fragile whenever new fields are added in code.
 
-## 17. Ma trận kiểm thử redaction và diagnostics
+## 17. Redaction and Diagnostics Test Matrix
 
-Kiểm thử phải xác minh log **không chứa** dữ liệu nhạy cảm, chứ không chỉ xác minh logger được gọi.
+Tests must verify logs **do not contain** sensitive data, not merely that the logger was invoked.
 
-| ID | Đầu vào/kịch bản | Kết quả cần xác minh |
+| ID | Input / Scenario | What to Verify |
 | --- | --- | --- |
-| LOG01 | CommunicationException | Log có category và exception class |
-| LOG02 | AuthenticationException | Không có password hoặc raw DN |
-| LOG03 | Exception message chứa email | Email không xuất hiện trong log |
-| LOG04 | Cause chứa SSLHandshakeException | Cause class được phân loại, message không bị ghi |
-| LOG05 | matchedDN có tên thật | Chỉ có target reference hoặc presence flag |
-| LOG06 | diagnosticMessage chứa UID | Không xuất hiện trong log/API |
-| LOG07 | Referral URL chứa hostname nội bộ | Chỉ ghi alias hoặc UNMAPPED |
-| LOG08 | Filter có email | Log chỉ có query ID/template version |
-| LOG09 | Attribute userPassword | Giá trị không xuất hiện ở bất kỳ log level nào |
-| LOG10 | Attributes có mail/telephone | Không ghi raw values |
-| LOG11 | DN có comma/plus/backslash | HMAC không làm lộ DN và xử lý ổn định theo policy |
-| LOG12 | Hai event cùng DN và cùng key version | Tạo cùng HMAC reference |
-| LOG13 | HMAC key version thay đổi | Reference có key version mới; rotation được quản lý |
-| LOG14 | HMAC key không khả dụng | Ghi targetRef=UNAVAILABLE, không fallback raw DN |
-| LOG15 | Username có CR/LF | Correlation/identifier bị reject hoặc thay bằng ID mới |
-| LOG16 | Correlation ID quá dài | Sinh ID mới |
-| LOG17 | Correlation ID có control characters | Không xuất hiện dòng log giả |
-| LOG18 | Exception được log ở ERROR | Logger không nhận Throwable raw |
-| LOG19 | DEBUG/TRACE bật trong test | Kiểm tra framework/provider không phát raw secrets |
-| LOG20 | API nhận NamingException | Response không có message, DN hoặc stack trace |
-| LOG21 | LDAP code 49 | Không khẳng định công khai username/password cụ thể |
-| LOG22 | LDAP code 32 | Không khẳng định entry chắc chắn không tồn tại toàn directory |
-| LOG23 | Unknown result code | Ghi UNKNOWN, không crash hoặc parse message |
-| LOG24 | Invalid filter | Fail-fast, không retry |
-| LOG25 | Schema violation | Không retry tự động |
-| LOG26 | Communication failure khi Search | Retry hữu hạn nếu deadline còn và policy cho phép |
-| LOG27 | Communication failure sau Add | Read-back/reconcile trước khi retry |
-| LOG28 | Timeout sau Modify | Outcome unknown nếu chưa xác minh state |
-| LOG29 | Pool exhausted | Không phân loại thành authentication failure |
-| LOG30 | Referral không allowlist | Không follow và không chuyển credential |
-| LOG31 | Cache fallback | Chỉ dùng cho use case được phép stale, có source/age marker |
-| LOG32 | Log flood từ Bind failure | Rate limit/metrics vẫn giữ được tín hiệu |
-| LOG33 | MDC với thread pool | Correlation ID được xóa sau request |
-| LOG34 | Concurrent requests | Không lẫn correlation ID giữa thread |
-| LOG35 | Log backend unavailable | Ứng dụng có policy fail-open/fail-closed rõ ràng, không làm lộ dữ liệu |
+| LOG01 | CommunicationException | Log contains category and exception class |
+| LOG02 | AuthenticationException | No password or raw DN |
+| LOG03 | Exception message contains email | Email does not appear in logs |
+| LOG04 | Cause contains SSLHandshakeException | Cause class classified; message not logged |
+| LOG05 | matchedDN has real name | Only target reference or presence flag |
+| LOG06 | diagnosticMessage contains UID | Absent from logs/API |
+| LOG07 | Referral URL contains internal hostname | Only alias or `UNMAPPED` logged |
+| LOG08 | Filter contains email | Log shows only query ID/template version |
+| LOG09 | `userPassword` attribute | Value never appears at any log level |
+| LOG10 | Attributes contain mail/telephone | Raw values never logged |
+| LOG11 | DN has comma/plus/backslash | HMAC hides DN and handles consistently per policy |
+| LOG12 | Two events with same DN and key version | Produce identical HMAC reference |
+| LOG13 | HMAC key version changes | Reference shows new key version; rotation managed |
+| LOG14 | HMAC key unavailable | Logs `targetRef=UNAVAILABLE`, no raw DN fallback |
+| LOG15 | Username has CR/LF | Correlation/identifier rejected or replaced with new ID |
+| LOG16 | Overly long correlation ID | New ID generated |
+| LOG17 | Correlation ID has control characters | No forged log line appears |
+| LOG18 | Exception logged at ERROR | Logger does not receive raw `Throwable` |
+| LOG19 | DEBUG/TRACE enabled in test | Verify framework/provider emits no raw secrets |
+| LOG20 | API receives NamingException | Response lacks message, DN, or stack trace |
+| LOG21 | LDAP code 49 | Does not publicly confirm specific username/password |
+| LOG22 | LDAP code 32 | Does not claim entry definitely absent from entire directory |
+| LOG23 | Unknown result code | Logs `UNKNOWN`; does not crash or parse message |
+| LOG24 | Invalid filter | Fails fast, no retry |
+| LOG25 | Schema violation | No automatic retry |
+| LOG26 | Communication failure on Search | Bounded retry if deadline and policy permit |
+| LOG27 | Communication failure after Add | Read-back/reconcile before retrying |
+| LOG28 | Timeout after Modify | Outcome unknown until state verified |
+| LOG29 | Pool exhausted | Not classified as authentication failure |
+| LOG30 | Non-allowlisted referral | Not followed; credentials not forwarded |
+| LOG31 | Cache fallback | Used only where stale allowed; source/age marker present |
+| LOG32 | Log flood from Bind failures | Rate limiting/metrics preserve signal |
+| LOG33 | MDC with thread pool | Correlation ID cleared after request |
+| LOG34 | Concurrent requests | Correlation IDs do not bleed across threads |
+| LOG35 | Log backend unavailable | Clear fail-open/fail-closed policy without leaking data |
 
-### 17.1. Test bằng captured log output
+### 17.1. Testing with Captured Log Output
 
 ~~~java
 @Test
@@ -996,8 +996,8 @@ void doesNotLogSensitiveDirectoryDetails() {
     String rawEmail = "lan.nguyen@example.org";
     String rawPassword = "test-only-secret";
 
-    // Gọi service với LDAP test double ném exception có message giả
-    // chứa DN, email và password test.
+    // Call service with an LDAP test double throwing an exception with a fake message
+    // containing the test DN, email, and password.
     invokeFailingDirectoryOperation(rawDn, rawEmail, rawPassword);
 
     String captured = testLogAppender.contents();
@@ -1010,104 +1010,104 @@ void doesNotLogSensitiveDirectoryDetails() {
 }
 ~~~
 
-testLogAppender và invokeFailingDirectoryOperation là helper do test project cung cấp. Dùng secret giả riêng cho test; không đưa production secret vào fixture.
+`testLogAppender` and `invokeFailingDirectoryOperation` are helpers provided by the test project. Use synthetic secrets dedicated to tests; never put production secrets in fixtures.
 
-### 17.2. Test kiểm tra cả backend và sink phụ
+### 17.2. Verify Downstream Sinks as Well
 
-Ngoài appender chính, hãy kiểm tra console output, file appender, async logging queue, error reporting/exception tracker, APM span attributes, audit stream và crash/diagnostic dump nếu có. Redaction ở một logger không bảo đảm dữ liệu không xuất hiện ở một sink khác.
+Beyond the primary appender, check console output, file appenders, async logging queues, error reporting/exception trackers, APM span attributes, audit streams, and crash/diagnostic dumps if any. Redaction in one logger does not guarantee data will not appear in another sink.
 
-## 18. Quy trình điều tra sự cố với log đã che
+## 18. Incident Investigation Workflow with Masked Logs
 
-Khi nhận một correlationId, người vận hành có thể:
+Given a `correlationId`, operators can:
 
-1. Tìm toàn bộ event theo correlation/trace ID.
-2. Xem directoryAlias, baseAlias, queryId và operation.
-3. Xem error category, exception class, cause class và result code nếu có.
-4. So sánh duration, attempt và pool metrics.
-5. Kiểm tra deployment/configuration version tại thời điểm xảy ra lỗi.
-6. Nếu cần tìm entry cụ thể, dùng targetRef qua quy trình tra cứu được phân quyền, có audit và không cung cấp HMAC oracle công khai.
-7. Nếu vẫn chưa đủ, bật diagnostic có kiểm soát trong môi trường phù hợp, với dữ liệu giả hoặc quyền truy cập hạn chế.
+1. Search all events by correlation/trace ID.
+2. Inspect `directoryAlias`, `baseAlias`, `queryId`, and `operation`.
+3. Inspect error category, exception class, cause class, and result code if available.
+4. Compare duration, attempt count, and pool metrics.
+5. Check deployment/configuration version at the time of the failure.
+6. If a specific entry must be located, resolve `targetRef` via an authorized, audited lookup procedure without exposing a public HMAC oracle.
+7. If still insufficient, enable controlled diagnostics in an appropriate environment with synthetic data or restricted access.
 
-Không yêu cầu người vận hành copy DN/email/password vào ticket công khai để điều tra. Có thể dùng correlation ID, query ID và directory alias để bắt đầu.
+Never ask operators to paste DNs/emails/passwords into public tickets to investigate. Start with correlation ID, query ID, and directory alias.
 
-### 18.1. Quy trình elevated diagnostics
+### 18.1. Elevated Diagnostics Procedure
 
-Trong một số sự cố, cần thêm thông tin sâu hơn. Quy trình nên có người phê duyệt hoặc incident role phù hợp; chỉ bật cho directory alias/query cụ thể; có thời hạn tự tắt; dùng test account hoặc dữ liệu đã giả danh nếu có thể; không log password, private key hoặc Bind credentials trong mọi trường hợp; lưu output ở sink có quyền truy cập hạn chế và retention ngắn; rà soát/xóa artifact sau incident theo policy.
+Some incidents require deeper visibility. The procedure should require an approver or incident role; enable logging only for a specific directory alias/query; auto-expire after a fixed window; use test accounts or pseudonymized data when possible; never log passwords, private keys, or Bind credentials under any circumstance; store output in a restricted-access sink with short retention; and review/delete artifacts post-incident per policy.
 
-Elevated diagnostics không phải lý do để bật raw LDAP protocol tracing vô thời hạn trên production.
+Elevated diagnostics is never a justification for leaving raw LDAP protocol tracing enabled indefinitely in production.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Anti-pattern | Rủi ro | Cách xử lý |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| log.error("LDAP failed", ex) cho mọi lỗi | Cause/message có thể chứa DN/diagnostic | Ghi exception class và field allowlist |
-| Log getMessage() | Nội dung không ổn định, có thể chứa PII | Dùng error category |
-| Log getResolvedName()/getRemainingName() | Lộ DN | Dùng HMAC reference hoặc bỏ |
-| Log matchedDN | Lộ entry cha/OU | Ghi presence flag hoặc HMAC |
-| Log diagnosticMessage | Server text không chuẩn hóa và có thể nhạy cảm | Không ghi raw text |
-| Log raw Search filter | Lộ username/email và query values | Ghi query ID/template version |
-| Log toàn bộ Attributes | Lộ PII, group membership, password hash | Chỉ ghi metadata allowlist |
-| Dùng SHA-256 không key cho DN | Có thể dò từ điển | HMAC với secret key |
-| HMAC key hardcode | Mất khả năng bảo vệ reference | Secret manager/KMS và rotation |
-| Ghi correlation ID không validate | Log injection hoặc log giả | Allowlist, length limit, generate mới |
-| Trả LDAP exception message qua API | Enumeration và disclosure topology | Response code/message chuẩn hóa |
-| Parse result code từ message | Phụ thuộc provider/locale | Dùng structured result hoặc UNKNOWN |
-| Retry mọi exception | Lockout, load amplification, duplicate writes | Policy theo category/operation |
-| Retry Add/Modify sau timeout ngay | Operation có thể đã được áp dụng | Read-back/reconciliation |
-| Fallback plaintext/anonymous | Lộ credential hoặc vượt ACL | Fail closed |
-| Cache fallback để xác minh quyền | Dữ liệu stale cấp quyền sai | Fail closed theo authorization policy |
-| Log DN/email làm metric label | Cardinality cao và lộ dữ liệu | Enum/category/alias |
-| Chỉ mask ở log backend | Raw data đã xuất hiện tại source/sink khác | Redact trước khi ghi |
+| `log.error("LDAP failed", ex)` for every error | Cause/message may contain DN/diagnostics | Log exception class and allowlisted fields |
+| Logging `getMessage()` | Unstable text; may contain PII | Use error categories |
+| Logging `getResolvedName()`/`getRemainingName()` | Leaks DNs | Use HMAC reference or omit |
+| Logging `matchedDN` | Leaks parent entry/OU | Log presence flag or HMAC |
+| Logging `diagnosticMessage` | Unstandardized server text; may be sensitive | Never log raw text |
+| Logging raw Search filters | Leaks usernames/emails and query values | Log query ID/template version |
+| Logging entire `Attributes` | Leaks PII, group membership, password hashes | Log allowlisted metadata only |
+| Unkeyed SHA-256 for DNs | Vulnerable to dictionary guessing | Use HMAC with secret key |
+| Hardcoding HMAC key | Breaks reference protection | Use secret manager/KMS and rotation |
+| Logging unvalidated correlation IDs | Log injection or forged entries | Allowlist, length cap, regenerate |
+| Returning LDAP exception messages in APIs | Enumeration and topology disclosure | Standardized response codes/messages |
+| Parsing result codes from messages | Fragile across providers/locales | Use structured results or `UNKNOWN` |
+| Retrying every exception | Lockouts, load amplification, duplicate writes | Policy per category/operation |
+| Retrying Add/Modify right after timeout | Operation may already have applied | Read-back/reconciliation |
+| Plaintext/anonymous fallback | Credential exposure or ACL bypass | Fail closed |
+| Cache fallback for authorization checks | Stale data grants wrong permissions | Fail closed per auth policy |
+| Using DN/email as metric labels | High cardinality and data leak | Enums/categories/aliases |
+| Masking only in log backend | Raw data already hit other sources/sinks | Redact before logging |
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-1. **Lập data inventory:** xác định DN, filter, attributes, diagnostic, referral và cause có thể chứa gì.
-2. **Chọn allowlist:** operation, error category, exception class, result code, duration, attempt, alias và correlation ID.
-3. **Không ghi secrets:** password, userPassword, token, private key và Bind credentials.
-4. **Che DN:** bỏ raw DN hoặc tạo HMAC reference bằng key quản lý an toàn.
-5. **Không ghi raw filter:** dùng query ID/template version và scope/limit đã kiểm soát.
-6. **Không ghi attribute values:** chỉ ghi attribute names đã allowlist nếu thực sự cần.
-7. **Không ghi diagnostic raw:** bỏ diagnosticMessage, matchedDN và referral URI.
-8. **Phân loại bằng type:** dùng Spring LDAP exception classes và cause class, không parse message.
-9. **Cho phép UNKNOWN:** không đoán result code hoặc nguyên nhân.
-10. **Tách response:** API không trả exception message, DN, referral hoặc stack trace.
-11. **Correlation an toàn:** validate header, giới hạn độ dài và dọn MDC trong finally.
-12. **Chống log injection:** JSON encoder và allowlist cho mọi giá trị có nguồn từ request.
-13. **Retry có policy:** chỉ retry transient operation an toàn, có backoff/jitter/deadline.
-14. **Read-back khi outcome chưa rõ:** không retry write mù.
-15. **Fallback có điều kiện:** endpoint allowlist, TLS và consistency phù hợp; không downgrade.
-16. **Metrics cardinality thấp:** không dùng DN, email hoặc username làm label.
-17. **Bảo vệ log store:** access control, encryption, audit và retention.
-18. **Kiểm tra mọi sink:** console, file, APM, error tracker, audit và async queue.
-19. **Test redaction:** đưa DN/email/password giả vào exception message rồi xác minh không xuất hiện.
-20. **Elevated diagnostics có thời hạn:** có quyền, audit và tự tắt.
+1. **Inventory data:** identify what DNs, filters, attributes, diagnostics, referrals, and causes can contain.
+2. **Define allowlists:** operation, error category, exception class, result code, duration, attempt, alias, and correlation ID.
+3. **Never log secrets:** passwords, `userPassword`, tokens, private keys, and Bind credentials.
+4. **Mask DNs:** omit raw DNs or generate HMAC references with securely managed keys.
+5. **Never log raw filters:** use query IDs/template versions and controlled scope/limits.
+6. **Never log attribute values:** log only allowlisted attribute names if genuinely needed.
+7. **Never log raw diagnostics:** strip `diagnosticMessage`, `matchedDN`, and referral URIs.
+8. **Classify by type:** use Spring LDAP exception classes and cause classes rather than parsing messages.
+9. **Allow `UNKNOWN`:** never guess result codes or root causes.
+10. **Isolate API responses:** never return exception messages, DNs, referrals, or stack traces.
+11. **Safe correlation:** validate headers, bound length, and clear MDC in `finally`.
+12. **Prevent log injection:** use a JSON encoder and allowlists for all request-derived values.
+13. **Policy-driven retries:** retry only safe transient operations with backoff/jitter/deadlines.
+14. **Read-back on uncertain outcomes:** never retry writes blindly.
+15. **Conditional fallback:** allowlisted endpoints, TLS, and matching consistency; never downgrade.
+16. **Low-cardinality metrics:** never use DNs, emails, or usernames as labels.
+17. **Protect log storage:** access controls, encryption, auditing, and retention.
+18. **Check all sinks:** console, files, APM, error trackers, audits, and async queues.
+19. **Test redaction:** inject fake DNs/emails/passwords into exception messages and assert they never appear.
+20. **Time-bounded elevated diagnostics:** authorized, audited, and auto-expiring.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Vì sao DN có thể là dữ liệu nhạy cảm?** RDN có thể chứa tên, UID, email hoặc mã nhân viên; OU tiết lộ cấu trúc tổ chức.
-2. **Có nên log toàn bộ NamingException bằng Throwable trong production không?** Không mặc định; message/cause có thể chứa DN hoặc diagnostic nhạy cảm.
-3. **diagnosticMessage có phải API ổn định để parse không?** Không; RFC 4511 không chuẩn hóa nội dung này.
-4. **matchedDN có thể tiết lộ gì?** Entry cha, OU hoặc sự tồn tại/vắng mặt của dữ liệu.
-5. **Vì sao result code không phải bằng chứng đầy đủ?** Server có thể thay code để tránh disclosure và extension có thể thêm code mới.
-6. **Spring LDAP NamingException kế thừa lớp nào?** org.springframework.core.NestedRuntimeException.
-7. **getResolvedName() có an toàn để log không?** Không mặc định; nó có thể chứa DN đã resolve.
-8. **Tại sao không parse code 49 từ exception message?** Message phụ thuộc provider/server/locale và không có contract ổn định.
-9. **HMAC DN dùng để làm gì?** Tạo pseudonymous reference ổn định theo key version để tương quan event mà không ghi DN.
-10. **HMAC có làm dữ liệu hoàn toàn anonymous không?** Không; nó vẫn liên kết các event và cần access/retention controls.
-11. **Vì sao hash thường yếu hơn HMAC?** DN có thể đoán được; hash không key dễ bị dò từ điển.
-12. **Nên ghi raw Search filter không?** Không; ghi query ID, scope và giới hạn.
-13. **Attribute name có giống attribute value về rủi ro không?** Không; value thường nhạy cảm hơn, nhưng tên attribute cũng nên allowlist.
-14. **Correlation ID do client gửi có cần validate không?** Có; giới hạn độ dài/ký tự và loại control characters để tránh log injection.
-15. **Vì sao phải xóa MDC trong finally?** Thread pool tái sử dụng thread và có thể làm lẫn correlation giữa request.
-16. **Có retry AuthenticationException không?** Không tự động; có thể làm tăng lockout counter.
-17. **Nếu Add timeout sau khi gửi request thì làm gì?** Read-back để xác định entry đã được tạo chưa trước khi retry.
-18. **Pool exhaustion có phải sai password không?** Không; đó là lỗi tài nguyên/borrow, cần phân loại riêng.
-19. **Có fallback từ LDAPS sang plaintext khi TLS lỗi không?** Không; phải fail closed.
-20. **Có thể dùng cache cũ để xác minh quyền khi LDAP unavailable không?** Chỉ khi policy cho phép dữ liệu stale; không dùng cache cũ để cấp quyền nhạy cảm.
-21. **Nên ghi gì khi không lấy được LDAP result code có cấu trúc?** resultCode=UNKNOWN, exception class và cause class đã kiểm soát.
-22. **Log backend có thể thay thế redaction tại nguồn không?** Không; raw data có thể đã vào file, queue hoặc sink khác trước khi mask.
+1. **Why can a DN be sensitive data?** RDNs can contain names, UIDs, emails, or employee IDs; OUs reveal organizational structure.
+2. **Should you log whole `NamingException`s as `Throwable` in production?** Not by default; messages/causes may carry DNs or sensitive diagnostics.
+3. **Is `diagnosticMessage` a stable API to parse?** No; RFC 4511 does not standardize its contents.
+4. **What can `matchedDN` expose?** Parent entries, OUs, or the existence/absence of data.
+5. **Why is a result code not complete proof?** Servers may substitute codes to avoid disclosure and extensions can add new codes.
+6. **Which class does Spring LDAP's `NamingException` extend?** `org.springframework.core.NestedRuntimeException`.
+7. **Is `getResolvedName()` safe to log?** Not by default; it can contain resolved DNs.
+8. **Why should you not parse code 49 from exception messages?** Messages depend on provider/server/locale and have no stable contract.
+9. **What is an HMAC DN used for?** Producing a key-versioned pseudonymous reference to correlate events without logging DNs.
+10. **Does HMAC make data completely anonymous?** No; it still links events and requires access and retention controls.
+11. **Why is a plain hash weaker than HMAC?** DNs are often guessable; unkeyed hashes are vulnerable to dictionary lookups.
+12. **Should raw Search filters be logged?** No; log query ID, scope, and limits.
+13. **Do attribute names carry the same risk as attribute values?** No; values are usually more sensitive, though attribute names should also be allowlisted.
+14. **Must client-supplied correlation IDs be validated?** Yes; bound length/characters and strip control characters to prevent log injection.
+15. **Why must MDC be cleared in `finally`?** Thread pools reuse threads and could leak correlation IDs across requests.
+16. **Should `AuthenticationException` be retried?** Not automatically; it can increment lockout counters.
+17. **What do you do if Add times out after sending the request?** Read-back to check whether the entry was created before retrying.
+18. **Is pool exhaustion a wrong password?** No; it is a resource/borrow error and must be classified separately.
+19. **Should you fall back from LDAPS to plaintext on TLS errors?** No; always fail closed.
+20. **Can stale caches verify permissions when LDAP is unavailable?** Only where policy permits stale data; never use stale caches to grant sensitive permissions.
+21. **What should be logged when no structured LDAP result code is available?** `resultCode=UNKNOWN`, plus controlled exception class and cause class.
+22. **Can a log backend replace redaction at the source?** No; raw data may already have reached files, queues, or other sinks before masking.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Exception package summary](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html)
 - [Spring LDAP — NamingException API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/NamingException.html)
@@ -1117,4 +1117,4 @@ Elevated diagnostics không phải lý do để bật raw LDAP protocol tracing 
 - [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [Spring Boot — Logging](https://docs.spring.io/spring-boot/how-to/logging.html)
 
-**Ghi nhớ:** Giữ khả năng điều tra bằng event name, operation, error category, exception class, result code đã xác minh, directory/base alias, query ID, duration, attempt và correlation ID. DN có thể chứa PII; nếu cần tương quan, dùng HMAC reference có key version và quản lý secret, không dùng hash thường. Không ghi raw filter, attribute values, matchedDN, referral URI, diagnosticMessage, exception message hoặc Bind credentials. Phân loại lỗi bằng exception type và metadata có cấu trúc; nếu không đủ thông tin, dùng UNKNOWN thay vì đoán. API response phải được chuẩn hóa, retry phải dựa trên category và tính idempotent, còn log store cần quyền truy cập, retention và kiểm thử redaction trên mọi sink.
+**Key takeaway:** Preserve troubleshooting power using event names, operations, error categories, exception classes, verified result codes, directory/base aliases, query IDs, durations, attempt counts, and correlation IDs. DNs can contain PII; when correlation is needed, use key-versioned HMAC references with managed secrets rather than plain hashes. Never log raw filters, attribute values, `matchedDN`, referral URIs, `diagnosticMessage`, exception messages, or Bind credentials. Classify errors by exception type and structured metadata; when details are insufficient, use `UNKNOWN` instead of guessing. Standardize API responses, base retries on category and idempotency, and enforce access controls, retention, and redaction tests across every log sink.

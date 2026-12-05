@@ -1,60 +1,60 @@
-# Không coi client giả lập là bằng chứng token endpoint đã được gọi đúng
+# Do Not Treat a Mock Client as Proof the Token Endpoint Was Called Properly
 
-## 1. Tình huống và mục tiêu học tập
+## 1. Scenario and Learning Objectives
 
-Giả sử một dịch vụ Spring Boot cần gọi API báo cáo của hệ thống khác. Dịch vụ được cấu hình như **OAuth2 Client** với registration `reports-client` và sử dụng grant `client_credentials` để lấy access token từ authorization server trước khi gọi API downstream.
+Suppose a Spring Boot service needs to call another system's reporting API. The service is configured as an **OAuth2 Client** with registration `reports-client` and uses the `client_credentials` grant to fetch an access token from an authorization server before calling the downstream API.
 
-Khi viết test, chúng ta có thể giả lập `OAuth2AuthorizedClient` bằng Spring Security Test rồi thấy controller trả `200 OK`. Test đó **có ích để kiểm chứng cách ứng dụng sử dụng client đã được ủy quyền**, nhưng không chứng minh ứng dụng đã gửi yêu cầu hợp lệ tới **token endpoint**, không chứng minh authorization server đã nhận `grant_type` hay client authentication đúng, và cũng không chứng minh access token được cấp thật.
+When writing tests, we can mock `OAuth2AuthorizedClient` with Spring Security Test and see the controller return `200 OK`. That test is **useful for verifying how the application uses an already-authorized client**, yet it does not prove the application sent a valid request to the **token endpoint**, does not prove the authorization server received the right `grant_type` or client authentication, and does not prove a real access token was issued.
 
-Trong phạm vi module `SPRING_SECURITY_TESTING`, bài này tập trung vào kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế với `spring-security-test` trên cả Servlet và Reactive. Mục tiêu cụ thể:
+Within the `SPRING_SECURITY_TESTING` module, this lesson focuses on verifying real authentication, authorization, and HTTP protection using `spring-security-test` on both Servlet and Reactive stacks. Specific objectives:
 
-1. Phân biệt `ClientRegistration`, `OAuth2AuthorizedClient`, token endpoint và `OAuth2AuthorizedClientManager`.
-2. Hiểu giá trị cũng như giới hạn của `oauth2Client()`, `oauth2Login()` và `mockOAuth2Client()`.
-3. Dựng một token endpoint thử nghiệm, **ghi nhận HTTP request thật** để xác nhận method, URL, client authentication, `Content-Type`, `grant_type` và `scope`.
-4. Viết ca thành công và ca lỗi khi lấy access token, phân biệt với ca chỉ dùng fake client.
-5. Biết lúc nào cần kiểm thử bổ sung cho `authorization_code`, PKCE, refresh token, OIDC và WebClient.
+1. Distinguish `ClientRegistration`, `OAuth2AuthorizedClient`, the token endpoint, and `OAuth2AuthorizedClientManager`.
+2. Understand both the value and limits of `oauth2Client()`, `oauth2Login()`, and `mockOAuth2Client()`.
+3. Stand up a test token endpoint and **record real HTTP requests** to verify method, URL, client authentication, `Content-Type`, `grant_type`, and `scope`.
+4. Write success and failure cases for acquiring an access token, distinguishing them from cases using only a fake client.
+5. Know when extra testing is needed for `authorization_code`, PKCE, refresh tokens, OIDC, and WebClient.
 
-Điểm trọng tâm là **bằng chứng phải tương ứng với hành vi cần kiểm tra**. Một đối tượng Java giả được đặt sẵn trong test không tự cho biết mạng đã nhận request nào.
+The central point is that **evidence must match the behavior under test**. A mock Java object pre-seeded in a test does not by itself tell you what requests hit the network.
 
-## 2. Các đối tượng trong OAuth2 Client
+## 2. Objects in OAuth2 Client
 
-| Thành phần | Trách nhiệm | Câu hỏi kiểm thử |
+| Component | Responsibility | Testing Question |
 | --- | --- | --- |
-| `ClientRegistration` | Cấu hình client: `registrationId`, `clientId`, `clientSecret`, grant type, scopes và token URI | Ứng dụng chọn đúng cấu hình chưa? |
-| `OAuth2AuthorizedClient` | Đại diện client đã được ủy quyền cho một principal; giữ `OAuth2AccessToken` và có thể `OAuth2RefreshToken` | Ứng dụng đọc/dùng access token đã có đúng chưa? |
-| `OAuth2AuthorizedClientManager` | Điều phối cấp mới, tái sử dụng hoặc cấp lại authorized client qua các provider phù hợp | Khi cần token, ứng dụng thực sự kích hoạt quy trình xin token chưa? |
-| `OAuth2AccessTokenResponseClient` | Thực hiện token grant cụ thể, gửi request và giải mã response của token endpoint | HTTP request/response đến token endpoint có đúng hợp đồng không? |
-| Authorization server / token endpoint | Nhận `POST` token request, xác thực client, xử lý grant và cấp hoặc từ chối token | Request thực có `grant_type`, credentials, scope, code/verifier đúng không? |
-| Resource server | Xác minh bearer access token và cho phép/từ chối API | Access token có được gửi tới API đúng cách và có đủ quyền không? |
+| `ClientRegistration` | Client configuration: `registrationId`, `clientId`, `clientSecret`, grant type, scopes, and token URI | Did the application select the right configuration? |
+| `OAuth2AuthorizedClient` | Represents a client authorized for a principal; holds `OAuth2AccessToken` and optional `OAuth2RefreshToken` | Did the application read/use an existing access token properly? |
+| `OAuth2AuthorizedClientManager` | Coordinates acquiring, reusing, or re-issuing an authorized client through matching providers | When a token is needed, did the application actually trigger the token-acquisition process? |
+| `OAuth2AccessTokenResponseClient` | Executes a specific token grant, sends the request, and decodes the token endpoint response | Do the HTTP request/response to the token endpoint match the contract? |
+| Authorization server / token endpoint | Receives `POST` token requests, authenticates the client, processes the grant, and issues or rejects tokens | Does the real request carry the right `grant_type`, credentials, scope, code/verifier? |
+| Resource server | Verifies the bearer access token and allows/denies the API | Is the access token sent to the API properly with sufficient permissions? |
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần gọi API"] --> B["OAuth2AuthorizedClientManager"]
-    B --> C{"Có authorized client còn hợp lệ?"}
-    C -- "Có, tái sử dụng" --> D["OAuth2AuthorizedClient"]
-    C -- "Không / cần cấp mới" --> E["Token response client"]
-    E --> F["POST token endpoint qua HTTP"]
-    F --> G{"Server cấp token?"}
-    G -- "Không" --> H["Lỗi OAuth2"]
-    G -- "Có" --> D
-    D --> I["Gửi Bearer access token tới API downstream"]
-    J["spring-security-test oauth2Client()"] -. "Tạo authorized client giả sẵn" .-> D
+    A["Application needs to call API"] --> B["OAuth2AuthorizedClientManager"]
+    B --> C{"Valid authorized client exists?"}
+    C -- "Yes, reuse" --> D["OAuth2AuthorizedClient"]
+    C -- "No / needs re-issuance" --> E["Token response client"]
+    E --> F["POST token endpoint over HTTP"]
+    F --> G{"Server issues token?"}
+    G -- "No" --> H["OAuth2 Error"]
+    G -- "Yes" --> D
+    D --> I["Send Bearer access token to downstream API"]
+    J["spring-security-test oauth2Client()"] -. "Pre-creates mock authorized client" .-> D
 ~~~
 
-Điểm đặc biệt của `oauth2Client()` là nó giúp đặt authorized client giả vào bối cảnh request kiểm thử; nhánh request đến token endpoint **không được chứng minh chỉ bởi helper này**. Dĩ nhiên, code ứng dụng có thể gọi token endpoint vì một lý do khác trong cùng request; khi đó phải có bằng chứng độc lập như HTTP request được ghi nhận hoặc kiểm tra đúng client implementation.
+What makes `oauth2Client()` special is that it injects a mock authorized client into the test request context; the request path to the token endpoint **is not proved by this helper alone**. Of course, application code might call the token endpoint for another reason within the same request; when it does, you need independent evidence such as a recorded HTTP request or testing the actual client implementation.
 
-### 2.1. Đừng nhầm authentication của người dùng với client được ủy quyền
+### 2.1. Do not confuse user authentication with an authorized client
 
-- `OAuth2AuthenticationToken` là authentication của một người dùng đã login qua OAuth2/OIDC, có principal, authorities và registration ID.
-- `OAuth2AuthorizedClient` chứa thông tin cấp quyền của client, bao gồm access token; một principal có thể sở hữu nhiều authorized clients.
-- `JwtAuthenticationToken` thường xuất hiện khi một **resource server** nhận Bearer JWT, không biểu diễn việc một OAuth2 Client đã gọi token endpoint để xin token.
-- `OAuth2AuthorizedClientManager.authorize(...)` có thể trả về authorized client hiện có mà **không gọi token endpoint**, nếu token còn hợp lệ theo chính sách cấp phát và lưu trữ.
+- `OAuth2AuthenticationToken` is the authentication of a user logged in via OAuth2/OIDC, holding principal, authorities, and registration ID.
+- `OAuth2AuthorizedClient` holds client authorization data, including the access token; a single principal may own multiple authorized clients.
+- `JwtAuthenticationToken` usually appears when a **resource server** receives a Bearer JWT; it does not represent an OAuth2 Client calling a token endpoint to obtain a token.
+- `OAuth2AuthorizedClientManager.authorize(...)` may return an existing authorized client **without calling the token endpoint** if the token is still valid under issuance and storage policies.
 
-Vì thế, có `OAuth2AuthorizedClient` hoặc một request trả `200` chưa đủ để khẳng định đã chạy giao thức token grant trong lần kiểm thử ấy.
+Therefore, having an `OAuth2AuthorizedClient` or a request returning `200` is not enough to claim the token grant protocol ran during that test.
 
-## 3. Token endpoint phải nhận những gì?
+## 3. What Must the Token Endpoint Receive?
 
-Với OAuth2 `client_credentials` và client authentication kiểu `client_secret_basic`, một request điển hình là:
+With OAuth2 `client_credentials` and `client_secret_basic` client authentication, a typical request looks like:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -66,7 +66,7 @@ Accept: application/json
 grant_type=client_credentials&scope=reports.read
 ~~~
 
-Khi thành công, authorization server có thể trả:
+On success, the authorization server may return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -80,9 +80,9 @@ Content-Type: application/json
 }
 ~~~
 
-Tùy grant và chính sách server, `scope` trong request có thể được lược bỏ hoặc được chuẩn hóa; response cũng có thể trả ít/nhiều scopes hơn đề nghị. Không giả định refresh token luôn có mặt trong grant `client_credentials`.
+Depending on the grant and server policy, `scope` in the request may be omitted or normalized; the response may also return fewer or more scopes than requested. Do not assume a refresh token is always present in the `client_credentials` grant.
 
-Khi xác thực client thất bại, token endpoint có thể trả lỗi OAuth2:
+When client authentication fails, the token endpoint may return an OAuth2 error:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -93,13 +93,13 @@ Content-Type: application/json
 }
 ~~~
 
-Để một test chứng minh HTTP token request đúng, cần quan sát **yêu cầu thực sự tới token URI**. Các khẳng định nên bao gồm đích nhận, HTTP method, hình thức client authentication được cấu hình, request body có `grant_type` đúng, và response được client parse hoặc xử lý lỗi đúng. Nếu còn yêu cầu gọi API downstream, phải quan sát thêm Bearer header gửi tới API đó.
+For a test to prove the HTTP token request is correct, observe **the actual request to the token URI**. Assertions should cover target destination, HTTP method, configured client authentication format, request body with the right `grant_type`, and the client parsing the response or handling errors properly. If a downstream API call is also expected, additionally observe the Bearer header sent to that API.
 
-**Lưu ý về credentials:** Khi dùng `client_secret_basic`, `client_id` và `client_secret` được mã hóa theo quy tắc xác thực client trong OAuth2 rồi đặt trong HTTP Basic header. Đừng đưa secret thật vào test fixture, log, snapshot hoặc thông báo assertion thất bại. Các chuỗi minh họa bên dưới là dữ liệu giả.
+**Note on credentials:** When using `client_secret_basic`, `client_id` and `client_secret` are encoded according to OAuth2 client authentication rules and placed in the HTTP Basic header. Never put real secrets into test fixtures, logs, snapshots, or assertion failure messages. The strings illustrated below are synthetic data.
 
-## 4. Test dùng `oauth2Client()` thực sự chứng minh điều gì?
+## 4. What Does a Test Using `oauth2Client()` Actually Prove?
 
-Spring Security Test có request post-processor `oauth2Client("registration-id")` dành cho Servlet/MockMvc. Nó tạo `OAuth2AuthorizedClient` thử nghiệm để application code có thể truy cập thông qua cơ chế OAuth2 Client. Có thể cấu hình trước access token:
+Spring Security Test provides the `oauth2Client("registration-id")` request post-processor for Servlet/MockMvc. It constructs a test `OAuth2AuthorizedClient` so application code can access it through OAuth2 Client mechanisms. You can pre-configure the access token:
 
 ~~~java
 import java.time.Instant;
@@ -115,7 +115,7 @@ OAuth2AccessToken sampleToken = new OAuth2AccessToken(
         Set.of("reports.read"));
 ~~~
 
-Một endpoint chỉ dùng trong môi trường test có thể đọc authorized client đã có:
+A test-only endpoint can read the pre-existing authorized client:
 
 ~~~java
 import java.util.Map;
@@ -142,7 +142,7 @@ class TestClientInfoController {
 }
 ~~~
 
-Ví dụ kiểm thử MockMvc với security filter chain và OAuth2 Client argument resolver đã được cấu hình trong test context:
+MockMvc test example with the security filter chain and OAuth2 Client argument resolver configured in the test context:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -164,27 +164,27 @@ void mockAuthorizedClientCanBeReadByController() throws Exception {
 }
 ~~~
 
-Test trên có thể xác nhận:
+The test above can verify:
 
-- Spring MVC nhận diện một authorized client phù hợp registration `reports-client`.
-- Controller đọc đúng registration ID và token type.
-- Quy tắc bảo vệ HTTP được áp dụng nếu test setup thực sự bật Spring Security filters.
+- Spring MVC resolves an authorized client matching registration `reports-client`.
+- The controller reads the expected registration ID and token type.
+- HTTP protection rules are enforced if the test setup actually enables Spring Security filters.
 
-Nó **chưa kiểm chứng** `grant_type=client_credentials`, HTTP Basic chứa client secret đúng, token URI đúng, authorization server đã cấp token hay response lỗi đã được xử lý. Đó là vì `sampleToken` được test **tạo trước**, không phải kết quả được lấy từ token endpoint.
+It **does not verify** `grant_type=client_credentials`, HTTP Basic with the right client secret, the right token URI, that an authorization server issued a token, or that error responses are handled. That is because `sampleToken` was **pre-created** by the test rather than retrieved from a token endpoint.
 
-`oauth2Login()`/`oidcLogin()` cũng tạo authentication giả sau login, không tự chạy OAuth2 authorization-code flow. Đừng coi `oauth2Login()` tạo ra một `OAuth2AuthenticationToken` là bằng chứng callback đã đổi authorization code lấy token thành công.
+`oauth2Login()`/`oidcLogin()` likewise create a mock post-login authentication and do not execute the OAuth2 authorization-code flow. Do not treat `oauth2Login()` creating an `OAuth2AuthenticationToken` as proof that the callback successfully exchanged an authorization code for a token.
 
-### 4.1. Tình huống test vẫn xanh khi token endpoint cấu hình sai
+### 4.1. Situation where a test stays green even with a misconfigured token endpoint
 
-Giả sử `ClientRegistration.tokenUri` đang trỏ nhầm đến `https://invalid.example.test/oauth/token`. Một test chỉ đưa `OAuth2AuthorizedClient` và access token giả vào controller vẫn có thể nhận `200 OK`, bởi code xử lý request không cần tự liên hệ token endpoint để nhận token. Sửa sai token URI trong hệ thống lúc này **không nhất thiết làm test đó thất bại**.
+Suppose `ClientRegistration.tokenUri` mistakenly points to `https://invalid.example.test/oauth/token`. A test that simply injects a mock `OAuth2AuthorizedClient` and access token into the controller can still return `200 OK`, because the request handler never contacts the token endpoint to acquire a token. Breaking the token URI in configuration **will not necessarily fail that test**.
 
-Đây là dấu hiệu rõ ràng cho thấy test đang kiểm tra việc **dùng token đã có**, không phải kiểm tra việc **xin token**. Để phát hiện token URI sai, cần test có grant thật và quan sát HTTP request tới token server thử nghiệm.
+This is a clear sign that the test is checking **using an existing token**, not **acquiring a token**. To catch a wrong token URI, you need a test that runs the real grant and observes the HTTP request hitting a test token server.
 
-## 5. Chuẩn bị một token endpoint thử nghiệm có thể quan sát
+## 5. Setting Up an Observable Test Token Endpoint
 
-Ta dùng `MockWebServer` của OkHttp làm HTTP server cục bộ trong test. Server này không phát hành token thật cho sản phẩm, nhưng có thể **nhận và ghi lại request thật từ OAuth2 Client**. Sau đó test kiểm tra method, path, headers, body và hành vi xử lý response.
+We use OkHttp's `MockWebServer` as a local HTTP server in tests. This server does not issue real production tokens, yet it can **receive and record real requests from the OAuth2 Client**. Then the test inspects method, path, headers, body, and response-handling behavior.
 
-Dependencies minh họa cho Spring Boot Servlet và `spring-security-test`:
+Illustrative dependencies for Spring Boot Servlet and `spring-security-test`:
 
 ~~~groovy
 dependencies {
@@ -198,9 +198,9 @@ dependencies {
 }
 ~~~
 
-Nếu dùng một version library khác, phải chọn version tương thích với Java và các dependencies hiện tại. Các ví dụ `RestClient...TokenResponseClient` bên dưới hướng đến API Spring Security hỗ trợ Spring `RestClient` (dòng Spring Security 6.4+); với version cũ cần dùng token response client phù hợp version đó.
+If using a different library version, pick versions compatible with your Java and existing dependencies. The `RestClient...TokenResponseClient` examples below target Spring Security APIs supporting Spring `RestClient` (Spring Security 6.4+); on older versions, use the token response client appropriate for that version.
 
-Định nghĩa `ClientRegistration` cho grant `client_credentials`, trỏ đúng token URI do server cục bộ cung cấp:
+Define `ClientRegistration` for the `client_credentials` grant, pointing to the exact token URI provided by the local server:
 
 ~~~java
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -221,11 +221,11 @@ static ClientRegistration reportsRegistration(String tokenUri) {
 }
 ~~~
 
-`registrationId` là tên local của client trong ứng dụng. Nó khác `clientId`, tức danh tính client được đăng ký tại authorization server. `tokenUri` quyết định HTTP endpoint mà token response client phải thực sự gọi.
+`registrationId` is the client's local name inside the application. It differs from `clientId`, which is the client identity registered at the authorization server. `tokenUri` determines the HTTP endpoint the token response client must actually call.
 
-## 6. Integration test: token endpoint nhận request đúng
+## 6. Integration Test: Token Endpoint Receives the Expected Request
 
-Test sau trực tiếp kiểm chứng thành phần thực hiện `client_credentials` grant. Nó không sử dụng `oauth2Client()` hay dựng sẵn `OAuth2AuthorizedClient`.
+The following test directly verifies the component executing the `client_credentials` grant. It does not use `oauth2Client()` or pre-build an `OAuth2AuthorizedClient`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -247,7 +247,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClientCredentialsTokenEndpointTests {
 
-    // Đặt reportsRegistration(String tokenUri) từ mục 5 ở đây.
+    // Place reportsRegistration(String tokenUri) from section 5 here.
 
     @Test
     void clientCredentialsGrantSendsExpectedHttpRequest() throws Exception {
@@ -282,7 +282,7 @@ class ClientCredentialsTokenEndpointTests {
 
             RecordedRequest request =
                     server.takeRequest(3, TimeUnit.SECONDS);
-            assertNotNull(request, "Token endpoint không nhận request");
+            assertNotNull(request, "Token endpoint did not receive a request");
             assertEquals("POST", request.getMethod());
             assertEquals("/oauth2/token", request.getPath());
 
@@ -300,37 +300,37 @@ class ClientCredentialsTokenEndpointTests {
 
             String body = request.getBody().readUtf8();
             assertTrue(body.contains("grant_type=client_credentials"),
-                    "Thiếu hoặc sai grant_type");
+                    "Missing or wrong grant_type");
             assertTrue(body.contains("scope=reports.read"),
-                    "Thiếu scope đã cấu hình");
+                    "Missing configured scope");
             assertEquals(1, server.getRequestCount());
         }
     }
 }
 ~~~
 
-Các assertion trực tiếp kiểm chứng:
+Assertions directly verify:
 
-1. **Có HTTP request thực tới token endpoint**: `RecordedRequest` khác `null` trong thời gian chờ giới hạn.
-2. **Đúng method và path**: `POST /oauth2/token`.
-3. **Đúng định dạng truyền tham số**: `Content-Type: application/x-www-form-urlencoded` và body có `grant_type=client_credentials`.
-4. **Đúng kiểu xác thực client**: header HTTP Basic chứa client ID và secret của fixture kiểm thử.
-5. **Đọc được token response**: client giải mã JSON và lấy access token theo hợp đồng.
-6. **Không gọi endpoint nhiều lần ngoài dự kiến** trong ca này: bộ đếm request bằng `1`.
+1. **A real HTTP request reached the token endpoint**: `RecordedRequest` is non-null within the bounded wait time.
+2. **Correct method and path**: `POST /oauth2/token`.
+3. **Correct parameter encoding**: `Content-Type: application/x-www-form-urlencoded` and body contains `grant_type=client_credentials`.
+4. **Correct client authentication**: HTTP Basic header contains the test fixture's client ID and secret.
+5. **Token response parsed**: the client decodes JSON and extracts the access token per contract.
+6. **No unexpected duplicate calls** in this case: request count equals `1`.
 
-Với client ID hoặc secret có ký tự đặc biệt, giá trị HTTP Basic của OAuth2 cần tuân theo quy tắc encoding dành cho client credentials. Ví dụ dùng chuỗi ASCII đơn giản để test có thể kiểm tra trực tiếp Base64 của `client-id:client-secret`; nếu muốn kiểm tra encoding nâng cao, hãy thêm test riêng cho ký tự đặc biệt.
+For client IDs or secrets containing special characters, the OAuth2 HTTP Basic value must follow the client-credentials encoding rules. Examples use simple ASCII strings so the test can check the Base64 of `client-id:client-secret` directly; to verify advanced encoding, add dedicated tests with special characters.
 
-`server.takeRequest(3, TimeUnit.SECONDS)` có timeout để tránh test treo vô hạn khi HTTP request không diễn ra. Giá trị `3 giây` là giới hạn quan sát trong test, không phải bằng chứng về SLA của authorization server sản xuất.
+`server.takeRequest(3, TimeUnit.SECONDS)` has a timeout so the test does not hang indefinitely if no HTTP request occurs. The `3 seconds` limit is an observation bound in the test, not evidence of a production authorization server SLA.
 
-### 6.1. Điều test đã và chưa chứng minh
+### 6.1. What this test proves and does not prove
 
-Đây là **integration test ở ranh giới HTTP giữa client và token endpoint mô phỏng**. Nó chứng minh OAuth2 token response client của ứng dụng có thể tạo và gửi request đúng tới endpoint được cấu hình, rồi parse response chuẩn.
+This is an **integration test at the HTTP boundary between the client and a simulated token endpoint**. It proves the application's OAuth2 token response client can construct and send the right request to the configured endpoint and parse a standard response.
 
-Nó **không chứng minh** Identity Provider sản xuất đã chấp nhận client ID/secret thật, endpoint ngoài internet luôn sẵn sàng, kết nối TLS/certificate hợp lệ trong môi trường triển khai, hay token được server sản xuất ký chính xác. Các vấn đề đó cần thêm contract test hoặc integration test với môi trường Identity Provider do tổ chức kiểm soát.
+It **does not prove** that the production Identity Provider accepts real client IDs/secrets, that the public internet endpoint is always reachable, that TLS/certificates are valid in deployment, or that tokens are signed properly by the production server. Those concerns require additional contract tests or integration tests against an organization-controlled Identity Provider environment.
 
-## 7. Ca lỗi: token endpoint từ chối client
+## 7. Failure Case: Token Endpoint Rejects the Client
 
-Test thành công cần được ghép với ca lỗi. Nếu token endpoint trả OAuth2 error, ứng dụng phải phát hiện thay vì tự tạo access token từ request bị từ chối.
+Success tests must be paired with failure cases. If the token endpoint returns an OAuth2 error, the application must detect it rather than fabricating an access token from a rejected request.
 
 ~~~java
 import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
@@ -368,27 +368,27 @@ void invalidClientResponseFailsTokenAcquisition() throws Exception {
 }
 ~~~
 
-Authorization server có thể trả `400` hoặc `401` tùy loại lỗi và cơ chế xác thực client. Nên kiểm tra **mã lỗi OAuth2** như `invalid_client`, `invalid_grant` hoặc `invalid_scope` nếu chúng thuộc hợp đồng mong đợi, thay vì mặc định mọi request token thất bại đều là `401`.
+An authorization server may return `400` or `401` depending on the error type and client authentication mechanism. Check **OAuth2 error codes** such as `invalid_client`, `invalid_grant`, or `invalid_scope` when they are part of the expected contract, instead of assuming every failed token request returns `401`.
 
-Các ca cần xem xét thêm:
+Additional cases to consider:
 
-| Tình huống | Phản hồi mô phỏng | Kỳ vọng kiểm thử |
+| Scenario | Simulated Response | Test Expectation |
 | --- | --- | --- |
-| Sai client secret | OAuth2 error `invalid_client` | Không có access token, ứng dụng báo lỗi phù hợp |
-| Scope không được phép | OAuth2 error `invalid_scope` | Không được coi token đã cấp đúng quyền |
-| Token endpoint trả JSON hỏng | Response không parse được | Không được tự coi là token hợp lệ |
-| Server trả `5xx` | Lỗi hạ tầng | Ứng dụng xử lý lỗi/giám sát theo chính sách |
-| Timeout | Server không trả đúng hạn | Client timeout đúng cấu hình, không treo test |
-| Response có token type bất thường | `token_type` sai kỳ vọng | Không sử dụng bừa làm Bearer token |
-| Response thành công với scope bị giảm | Token có tập scopes khác đề nghị | Ứng dụng kiểm tra quyền yêu cầu trước khi dùng |
+| Wrong client secret | OAuth2 error `invalid_client` | No access token produced; application reports appropriate error |
+| Disallowed scope | OAuth2 error `invalid_scope` | Token must not be treated as having granted permissions |
+| Token endpoint returns malformed JSON | Unparseable response | Must not be treated as a valid token |
+| Server returns `5xx` | Infrastructure error | Application handles/monitors error per policy |
+| Timeout | Server does not reply on time | Client times out per configuration; test does not hang |
+| Response has unusual token type | Unexpected `token_type` | Not blindly used as a Bearer token |
+| Success response with narrowed scopes | Token has different scopes than requested | Application checks required permissions before use |
 
-Không nên log nguyên client secret hoặc access token trong exception assertion, ảnh chụp lỗi kiểm thử hay test report.
+Never log raw client secrets or access tokens in exception assertions, failure screenshots, or test reports.
 
-## 8. Khi cần kiểm chứng `OAuth2AuthorizedClientManager`
+## 8. When `OAuth2AuthorizedClientManager` Needs Verification
 
-Token response client test ở mục 6 tập trung vào **giao thức HTTP của một grant**. Nếu muốn chứng minh ứng dụng thực sự kích hoạt grant khi chưa có authorized client, hãy kiểm thử chính `OAuth2AuthorizedClientManager` hoặc thành phần ứng dụng đang sử dụng nó.
+The token response client test in section 6 focuses on the **HTTP protocol of a single grant**. To prove the application actually triggers the grant when no authorized client exists yet, test `OAuth2AuthorizedClientManager` itself or the application component using it.
 
-Ví dụ cho công việc nền theo grant `client_credentials`:
+Example for a background task using the `client_credentials` grant:
 
 ~~~java
 import org.springframework.security.oauth2.client
@@ -410,7 +410,7 @@ import org.springframework.security.oauth2.client.registration
 import org.springframework.security.oauth2.client.registration
         .InMemoryClientRegistrationRepository;
 
-// registration.tokenUri trỏ tới MockWebServer trong test.
+// registration.tokenUri points to MockWebServer in the test.
 ClientRegistrationRepository registrations =
         new InMemoryClientRegistrationRepository(registration);
 OAuth2AuthorizedClientService store =
@@ -438,33 +438,33 @@ assertEquals("reports-client",
         authorizedClient.getClientRegistration().getRegistrationId());
 ~~~
 
-Nếu fixture bắt đầu với **store rỗng**, cần enqueue token response vào `MockWebServer` trước khi gọi `manager.authorize(...)` rồi kiểm tra `RecordedRequest` như mục 6. Như vậy test mới có bằng chứng manager đã xin token.
+If the fixture starts with an **empty store**, enqueue a token response on `MockWebServer` before calling `manager.authorize(...)`, then inspect `RecordedRequest` as in section 6. Only then does the test have proof the manager requested a token.
 
-Ngược lại, nếu store đã có authorized client chưa hết hạn, manager có thể **tái sử dụng token mà không gọi token endpoint**. Đó là hành vi hợp lệ và nên có test riêng. Không dùng assertion “mỗi API request phải gọi token endpoint một lần”; nó có thể sai với thiết kế caching/refresh chuẩn.
+Conversely, if the store already holds an unexpired authorized client, the manager may **reuse the token without calling the token endpoint**. That is valid behavior and warrants its own test. Do not assert "every API request must call the token endpoint once"; that contradicts standard caching/refresh design.
 
-Với client credentials, thường không có refresh token; khi access token hết hiệu lực, authorized client manager có thể cần yêu cầu access token mới. Khi kiểm thử điều này, cần kiểm soát thời gian hết hạn và khoảng lệch an toàn của provider để tránh test lúc chạy đậu lúc chạy rớt.
+With client credentials, there is usually no refresh token; when the access token expires, the authorized client manager may need to request a new access token. When testing this, control expiration timestamps and the provider's clock skew margin to avoid flaky tests.
 
-### 8.1. Chứng minh token đã được gửi tới API downstream
+### 8.1. Proving the token was sent to the downstream API
 
-Một token endpoint test chứng minh **đã lấy token**. Nó chưa tự chứng minh code gọi API báo cáo đã thêm đúng header Bearer.
+A token endpoint test proves **a token was acquired**. It does not by itself prove the reporting API client code added the right Bearer header.
 
-Để kiểm tra đủ đường đi, dùng thêm HTTP server cục bộ (hoặc endpoint khác của cùng `MockWebServer`) đại diện resource server:
+To test the complete path, add a local HTTP server (or another endpoint on the same `MockWebServer`) representing the resource server:
 
-1. Enqueue response cấp access token cho `/oauth2/token`.
-2. Enqueue response của API `/api/reports`.
-3. Cho **thành phần ứng dụng đang được sử dụng thật** gọi API bằng `OAuth2AuthorizedClientManager` hoặc filter/interceptor OAuth2.
-4. Đọc request đầu và xác nhận `POST /oauth2/token`, body `grant_type=client_credentials`, header client authentication.
-5. Đọc request kế tiếp và xác nhận `GET /api/reports` có `Authorization: Bearer issued-by-local-server`.
+1. Enqueue the access-token response for `/oauth2/token`.
+2. Enqueue the API response for `/api/reports`.
+3. Have **the actual application component in use** call the API via `OAuth2AuthorizedClientManager` or an OAuth2 filter/interceptor.
+4. Read the first request and verify `POST /oauth2/token`, body `grant_type=client_credentials`, and client authentication header.
+5. Read the next request and verify `GET /api/reports` carries `Authorization: Bearer issued-by-local-server`.
 
-Nếu test chỉ lấy access token rồi **tự gắn thủ công** Bearer header bằng code khác với client HTTP của ứng dụng, nó chỉ xác nhận đoạn code test tự viết header; chưa bảo đảm interceptor hoặc filter OAuth2 trong ứng dụng làm đúng. Cần dùng chính thành phần gửi request của ứng dụng để chứng minh end-to-end.
+If a test merely fetches an access token and **manually attaches** a Bearer header with code separate from the application's HTTP client, it only tests the test's own header-writing snippet; it does not ensure the application's OAuth2 interceptor or filter behaves properly. Use the application's actual request-sending component to prove end-to-end behavior.
 
-Với ứng dụng Servlet, các thành phần thường gặp gồm `OAuth2AuthorizedClientManager` cùng `ServletOAuth2AuthorizedClientExchangeFilterFunction` cho `WebClient` hoặc interceptor OAuth2 cho `RestClient` (tùy phiên bản Spring Security). Hãy chọn đường đi phù hợp với code thực tế, tránh test bằng client khác rồi suy ra kết luận.
+In Servlet apps, common components include `OAuth2AuthorizedClientManager` paired with `ServletOAuth2AuthorizedClientExchangeFilterFunction` for `WebClient` or an OAuth2 interceptor for `RestClient` (depending on Spring Security version). Pick the path matching production code rather than testing with a different client and extrapolating conclusions.
 
-## 9. OAuth2 Authorization Code: các bằng chứng khác cần kiểm tra
+## 9. OAuth2 Authorization Code: Other Evidence to Verify
 
-Grant `authorization_code` không giống `client_credentials`. Trước token request thường có authorization redirect, state được lưu và callback nhận authorization code. Đối với client công khai hoặc cấu hình yêu cầu PKCE, request token phải kèm `code_verifier` tương ứng.
+The `authorization_code` grant differs from `client_credentials`. Before the token request, there is usually an authorization redirect, persisted state, and a callback receiving an authorization code. For public clients or configurations requiring PKCE, the token request must also include the matching `code_verifier`.
 
-Ví dụ token request cho authorization-code flow có thể chứa:
+An example token request for the authorization-code flow can contain:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -474,25 +474,25 @@ Authorization: Basic <client-credentials-if-applicable>
 grant_type=authorization_code&code=<authorization-code>&redirect_uri=<callback-uri>&code_verifier=<pkce-verifier-if-applicable>
 ~~~
 
-Các thông tin cần kiểm tra cho flow này:
+Evidence to verify for this flow:
 
-| Bước | Bằng chứng cần có |
+| Step | Evidence Needed |
 | --- | --- |
-| Bắt đầu login | Redirect đến đúng authorization endpoint, `client_id`, scopes, `redirect_uri` và `state` đúng |
-| Callback | Giá trị `state` khớp với authorization request đang lưu và code được tiếp nhận an toàn |
-| Token exchange | **Có HTTP POST thật** đến token URI; `grant_type=authorization_code`, `code`, `redirect_uri` và client authentication đúng |
-| PKCE | `code_verifier` tương ứng code challenge của bước authorization |
-| Response | Token response được parse và lưu thành authorized client phù hợp |
-| OIDC | ID token được kiểm tra chữ ký, issuer, audience, hạn, nonce theo cấu hình |
-| Truy cập API | Access token được gửi đúng resource server khi cần |
+| Start login | Redirects to the right authorization endpoint with expected `client_id`, scopes, `redirect_uri`, and `state` |
+| Callback | `state` value matches the stored authorization request and `code` is received safely |
+| Token exchange | **Real HTTP POST** to the token URI; `grant_type=authorization_code`, `code`, `redirect_uri`, and client authentication are right |
+| PKCE | `code_verifier` matches the authorization step's code challenge |
+| Response | Token response is parsed and stored as an appropriate authorized client |
+| OIDC | ID token signature, issuer, audience, expiration, and nonce are verified per configuration |
+| API access | Access token is sent to the right resource server when needed |
 
-`oauth2Login()` hoặc `oidcLogin()` của Spring Security Test giúp tạo một người dùng **đã đăng nhập giả** để kiểm tra controller/authorization. Chúng không tự chứng minh các bước redirect, callback, exchange code, PKCE, xác minh ID token hoặc token endpoint đã được gọi. Muốn chứng minh flow, hãy chạy integration test cho các filter/authorization client thực tế, dùng IdP thử nghiệm có khả năng ghi nhận request hoặc môi trường xác thực được kiểm soát.
+Spring Security Test's `oauth2Login()` or `oidcLogin()` creates a **mock logged-in user** for testing controllers and authorization. They do not prove redirects, callbacks, code exchange, PKCE, ID token verification, or token endpoint calls happened. To prove the flow, run integration tests exercising the real filters/authorization clients against a test IdP capable of recording requests or a controlled authentication environment.
 
-**Lưu ý:** authorization code và PKCE verifier là dữ liệu nhạy cảm trong thời gian ngắn. Không ghi chúng nguyên văn vào report/log ở môi trường thực chỉ để hỗ trợ assertion.
+**Note:** authorization codes and PKCE verifiers are short-lived sensitive credentials. Never log them verbatim in real-environment reports or logs just to aid assertions.
 
-## 10. Reactive `WebTestClient` cũng có giới hạn tương tự
+## 10. Reactive `WebTestClient` Shares Similar Limits
 
-Với WebFlux, Spring Security Test cung cấp mutator như `mockOAuth2Client("reports-client")` để tạo ngữ cảnh OAuth2 Client giả cho test bằng `WebTestClient`. Ví dụ:
+For WebFlux, Spring Security Test provides mutators such as `mockOAuth2Client("reports-client")` to set up a mock OAuth2 Client context for `WebTestClient` tests. Example:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -506,72 +506,72 @@ webTestClient
         .expectStatus().isOk();
 ~~~
 
-Đoạn này chỉ hợp lệ khi test context WebFlux có route và OAuth2 Client/security support tương ứng. Nếu endpoint yêu cầu user authentication, cũng phải cung cấp authentication test phù hợp với ngữ cảnh đó. Cũng như Servlet `oauth2Client()`, mutator không phải bằng chứng rằng `ReactiveOAuth2AuthorizedClientManager` đã gửi POST đến token endpoint.
+This snippet is only valid when the WebFlux test context has the matching route and OAuth2 Client/security support. If the endpoint requires user authentication, supply test authentication appropriate for that context as well. Just like Servlet `oauth2Client()`, this mutator is not proof that `ReactiveOAuth2AuthorizedClientManager` sent a POST to the token endpoint.
 
-Trong Reactive, các thành phần trao đổi token thường dùng `ReactiveOAuth2AuthorizedClientManager` và token response client dựa trên `WebClient`. Để kiểm chứng giao thức:
+In Reactive stacks, token-exchange components typically use `ReactiveOAuth2AuthorizedClientManager` and a `WebClient`-based token response client. To verify the protocol:
 
-- Cấu hình `ClientRegistration` hoặc service client của test trỏ tới token endpoint HTTP cục bộ.
-- Dùng đúng manager/provider và HTTP client mà ứng dụng đang sử dụng.
-- Thực hiện hành động kích hoạt grant khi chưa có authorized client hợp lệ.
-- Đọc HTTP request từ server thử nghiệm; kiểm tra method, path, body, authentication, response và trường hợp lỗi.
-- Kiểm tra thêm Bearer header trên request downstream nếu mục tiêu bao gồm gọi API.
+- Configure the test `ClientRegistration` or client service to point to a local HTTP token endpoint.
+- Use the same manager/provider and HTTP client the application actually uses.
+- Trigger the action that invokes the grant when no valid authorized client exists yet.
+- Read the HTTP request from the test server; inspect method, path, body, authentication, response, and error cases.
+- Also verify the Bearer header on downstream requests if calling APIs is in scope.
 
-| Khía cạnh | Servlet | Reactive |
+| Aspect | Servlet | Reactive |
 | --- | --- | --- |
-| Test helper giả lập | `oauth2Client()` | `mockOAuth2Client()` |
-| Manager điển hình | `OAuth2AuthorizedClientManager` | `ReactiveOAuth2AuthorizedClientManager` |
-| Test HTTP security | `MockMvc` | `WebTestClient` |
-| Cách chứng minh token endpoint được gọi | Ghi nhận request thật từ token response client/manager | Ghi nhận request thật từ reactive token response client/manager |
-| Điều fake client không tự chứng minh | Token POST, client credentials, grant, response | Tương tự |
+| Mock test helper | `oauth2Client()` | `mockOAuth2Client()` |
+| Typical manager | `OAuth2AuthorizedClientManager` | `ReactiveOAuth2AuthorizedClientManager` |
+| HTTP security test | `MockMvc` | `WebTestClient` |
+| How to prove token endpoint was called | Record real request from token response client/manager | Record real request from reactive token response client/manager |
+| What fake client does not prove | Token POST, client credentials, grant, response | Same |
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi kiểm thử | Vì sao kết luận không hợp lệ | Cách sửa |
+| Testing Mistake | Why the Conclusion Is Invalid | How to Fix |
 | --- | --- | --- |
-| `with(oauth2Client(...))` rồi kết luận token endpoint đã nhận request | Helper tạo sẵn authorized client | Gửi grant thật và kiểm tra `RecordedRequest` |
-| `with(oauth2Login())` rồi kết luận authorization code đã được đổi token | Login post-processor bỏ qua giao thức HTTP ngoài | Test OAuth2 callback và token exchange thực |
-| Chỉ assert access token khác rỗng | Token có thể do test tự đặt | Dùng response của HTTP token endpoint thử nghiệm |
-| Chỉ mock `OAuth2AccessTokenResponseClient` trả token | Không có HTTP POST để xác minh | Dùng implementation thật với mock HTTP server |
-| Token response thành công nhưng không kiểm tra request | Client có thể dùng sai grant hoặc sai path | Assert method, URI, headers và body |
-| Chỉ kiểm tra `200` từ token server | Có thể chưa kiểm tra client auth/scope | Assert client authentication và grant params |
-| Gắn Bearer header thủ công trong test rồi kết luận interceptor đúng | Test không chạy qua interceptor thật | Dùng HTTP client/service production trong integration test |
-| Luôn kỳ vọng POST token mỗi request | Authorized client có thể được cache | Tách ca chưa có token, token còn hạn, token hết hạn |
-| Bỏ qua lỗi `invalid_client`, `invalid_scope` | Test chỉ có đường thành công | Mô phỏng OAuth2 error và timeout |
-| Dùng token endpoint HTTP cục bộ để kết luận IdP production đã tin cậy credentials | Test không giao tiếp môi trường IdP thật | Bổ sung contract/integration test có kiểm soát |
-| Log client secret hoặc access token để so sánh | Có nguy cơ lộ bí mật trong báo cáo | Chỉ dùng fixture giả và tránh log giá trị nhạy cảm |
+| `with(oauth2Client(...))` then concluding the token endpoint received a request | Helper pre-creates an authorized client | Run a real grant and inspect `RecordedRequest` |
+| `with(oauth2Login())` then concluding an authorization code was exchanged for a token | Login post-processor skips external HTTP protocol | Test the real OAuth2 callback and token exchange |
+| Only asserting the access token is non-empty | Token may have been hardcoded by the test | Use a response from a test HTTP token endpoint |
+| Mocking `OAuth2AccessTokenResponseClient` to return a token | No HTTP POST to verify | Use the real implementation with a mock HTTP server |
+| Token response succeeds yet request is never inspected | Client might use the wrong grant or wrong path | Assert method, URI, headers, and body |
+| Checking only `200` from the token server | Client auth/scopes may not have been checked | Assert client authentication and grant params |
+| Manually attaching Bearer header in test and concluding interceptor works | Test bypassed the real interceptor | Use the production HTTP client/service in integration tests |
+| Always expecting a token POST on every request | Authorized clients may be cached | Separate missing-token, valid-token, and expired-token cases |
+| Ignoring `invalid_client`, `invalid_scope` errors | Test covers only the happy path | Simulate OAuth2 errors and timeouts |
+| Using a local HTTP token endpoint to claim production IdP trusts credentials | Test does not talk to the real IdP environment | Add controlled contract/integration tests |
+| Logging client secrets or access tokens for comparison | Risks leaking secrets in reports | Use synthetic fixtures only and avoid logging sensitive values |
 
-## 12. Ma trận kiểm thử gợi ý
+## 12. Suggested Test Matrix
 
-| Test | Thiết lập | Khẳng định quan trọng |
+| Test | Setup | Key Assertion |
 | --- | --- | --- |
-| Đọc authorized client giả | `oauth2Client("reports-client")` | Controller đọc đúng registration/token type |
-| Cấp token mới | Store rỗng, manager thật, HTTP token server giả | Có `POST`, `grant_type=client_credentials`, client auth và token response đúng |
-| Sai credentials | Token server trả `invalid_client` | Grant thất bại, không dùng token giả |
-| Sai scope | Token server trả `invalid_scope` hoặc giảm scopes | Ứng dụng xử lý đúng ràng buộc quyền |
-| Tái sử dụng token | Store đã có token còn hạn | Dùng authorized client hiện có theo chính sách, không bắt buộc gọi token endpoint |
-| Token hết hạn | Store có token hết hạn, manager/provider phù hợp | Xin lại token/ xử lý expiry theo chính sách |
-| API downstream | Token endpoint và API server đều ghi nhận request | Bearer header chứa token được cấp bởi test token server |
-| Authorization-code callback | Authorization request + callback và IdP thử nghiệm | `state`, `code`, `redirect_uri`, client auth và PKCE được xử lý đúng |
-| OIDC | OIDC Provider thử nghiệm với ID token | Chữ ký, `iss`, `aud`, `nonce` và hạn token đúng |
+| Read mock authorized client | `oauth2Client("reports-client")` | Controller reads expected registration/token type |
+| Acquire new token | Empty store, real manager, mock HTTP token server | Sends `POST`, `grant_type=client_credentials`, right client auth and token response |
+| Wrong credentials | Token server returns `invalid_client` | Grant fails, no fake token used |
+| Wrong scope | Token server returns `invalid_scope` or narrowed scopes | Application enforces permission constraints properly |
+| Reuse token | Store already holds an unexpired token | Reuses existing authorized client per policy without needing to call token endpoint |
+| Expired token | Store holds an expired token, matching manager/provider | Re-acquires token / handles expiry per policy |
+| Downstream API | Both token endpoint and API server record requests | Bearer header carries the token issued by the test token server |
+| Authorization-code callback | Authorization request + callback and test IdP | `state`, `code`, `redirect_uri`, client auth, and PKCE handled properly |
+| OIDC | Test OIDC Provider with ID token | Signature, `iss`, `aud`, `nonce`, and token expiration validated |
 
-### Bài tập áp dụng
+### Applied exercises
 
-**Bài tập 1.** Viết test sử dụng `oauth2Client("reports-client")` và token giả `abc`; giải thích vì sao `200 OK` không chứng minh `/oauth2/token` đã nhận POST.
+**Exercise 1.** Write a test using `oauth2Client("reports-client")` and dummy token `abc`; explain why `200 OK` does not prove `/oauth2/token` received a POST.
 
-**Bài tập 2.** Dùng `MockWebServer`, đổi `tokenUri` từ `/oauth2/token` sang `/wrong-token`. Kiểm tra test ở mục 6 sẽ thất bại ở assertion path như thế nào. Đây là minh họa trực tiếp điều mà test dùng fake client không phát hiện.
+**Exercise 2.** Using `MockWebServer`, change `tokenUri` from `/oauth2/token` to `/wrong-token`. Observe how the test in section 6 fails on the path assertion. This directly demonstrates what a fake-client test fails to catch.
 
-**Bài tập 3.** Giữ nguyên grant `client_credentials` nhưng đổi client authentication method từ `client_secret_basic` sang `client_secret_post`. Điều chỉnh assertion để kiểm tra credentials trong form body theo hợp đồng, thay vì cố đòi `Authorization: Basic`.
+**Exercise 3.** Keep the `client_credentials` grant, but switch the client authentication method from `client_secret_basic` to `client_secret_post`. Adjust assertions to check credentials in the form body per contract rather than demanding `Authorization: Basic`.
 
-**Bài tập 4.** Dùng manager và store để xây dựng hai ca: lần đầu xin token và lần sau tái sử dụng token còn hạn. Assert số request token endpoint theo đúng cơ chế cache, không lấy số request của HTTP API downstream làm số request xin token.
+**Exercise 4.** Use a manager and store to build two cases: first-time token acquisition and subsequent reuse of an unexpired token. Assert token endpoint request counts per caching behavior, without mistaking downstream HTTP API request counts for token-acquisition counts.
 
-**Bài tập 5.** Giả sử người học dùng `mockOAuth2Client()` trong Reactive WebTestClient và nhìn thấy `200` từ controller. Hãy chỉ ra cần bổ sung thành phần nào để chứng minh `ReactiveOAuth2AuthorizedClientManager` đã thực sự nhận được một access token response qua HTTP.
+**Exercise 5.** Suppose a learner uses `mockOAuth2Client()` in Reactive `WebTestClient` and sees `200` from the controller. Identify which components must be added to prove `ReactiveOAuth2AuthorizedClientManager` actually received an access token response over HTTP.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring Security — Testing OAuth 2.0 Client with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Client()` và các helper OAuth2/OIDC.
-- [Spring Security — OAuth 2.0 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): client registration, authorized client và manager.
-- [Spring Security — OAuth2AuthorizedClientManager API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/OAuth2AuthorizedClientManager.html): hợp đồng cấp authorized client.
-- [Spring Security — RestClientClientCredentialsTokenResponseClient API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/endpoint/RestClientClientCredentialsTokenResponseClient.html): token response client cho `client_credentials`.
-- [Spring Security — Reactive OAuth2 Client](https://docs.spring.io/spring-security/reference/reactive/oauth2/client/index.html): cơ chế OAuth2 Client trên WebFlux.
-- [RFC 6749 — OAuth 2.0 Authorization Framework, Section 4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4): client credentials grant và token request.
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): cơ chế PKCE trong authorization-code flow.
+- [Spring Security — Testing OAuth 2.0 Client with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `oauth2Client()` and OAuth2/OIDC helpers.
+- [Spring Security — OAuth 2.0 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): client registration, authorized client, and manager.
+- [Spring Security — OAuth2AuthorizedClientManager API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/OAuth2AuthorizedClientManager.html): contract for authorizing clients.
+- [Spring Security — RestClientClientCredentialsTokenResponseClient API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/oauth2/client/endpoint/RestClientClientCredentialsTokenResponseClient.html): token response client for `client_credentials`.
+- [Spring Security — Reactive OAuth2 Client](https://docs.spring.io/spring-security/reference/reactive/oauth2/client/index.html): OAuth2 Client mechanisms on WebFlux.
+- [RFC 6749 — OAuth 2.0 Authorization Framework, Section 4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4): client credentials grant and token request.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE mechanism in the authorization-code flow.

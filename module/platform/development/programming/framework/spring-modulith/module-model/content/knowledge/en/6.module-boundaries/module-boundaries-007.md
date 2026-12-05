@@ -1,19 +1,19 @@
-# Phân biệt compile dependency với dependency nghiệp vụ
+# Distinguishing Compile Dependencies from Business Dependencies
 
-Khi thiết kế modular monolith bằng Spring Modulith, cần phân biệt quan hệ phụ thuộc mà mã nguồn tạo ra với nhu cầu cộng tác giữa các năng lực nghiệp vụ. Compile dependency mô tả type hoặc mã của module này tham chiếu đến module khác. Dependency nghiệp vụ mô tả một module cần một khả năng, dữ liệu hoặc kết quả do một phần nghiệp vụ khác cung cấp.
+When designing a modular monolith with Spring Modulith, you need to distinguish between dependencies created in source code and the collaboration needs between business capabilities. A compile dependency describes a type or code in one module referencing another module. A business dependency describes one module needing a capability, data, or outcome provided by another business area.
 
-Hai quan hệ thường liên quan nhưng không đồng nhất. Một yêu cầu nghiệp vụ có thể được triển khai bằng một phụ thuộc mã nguồn hợp lý qua API công khai; cũng có thể bị triển khai thành phụ thuộc trực tiếp vào lớp nội bộ. Ngược lại, một compile dependency có thể chỉ là tiện ích kỹ thuật và không thể hiện quan hệ nghiệp vụ đáng kể. Spring Modulith giúp phân tích và kiểm chứng cấu trúc phụ thuộc trong mã nguồn, còn ý nghĩa nghiệp vụ cần được nhóm phát triển xác định.
+The two relationships are often related, yet not identical. A business requirement can be implemented cleanly via a source-code dependency on a public API, or poorly implemented as a direct dependency on an internal class. Conversely, a compile dependency might merely be a technical utility and represent no meaningful business relationship. Spring Modulith helps analyze and verify the dependency structure in source code, while business meaning must be determined by the development team.
 
-## 1. Compile dependency là gì?
+## 1. What is a compile dependency?
 
-Compile dependency là quan hệ hình thành khi mã nguồn của một thành phần sử dụng type hoặc thành phần mã được định nghĩa ở thành phần khác. Trong Java, các trường hợp thường gặp gồm:
+A compile dependency is a relationship formed when one component's source code uses types or code elements defined in another component. In Java, common cases include:
 
-- Khai báo field hoặc constructor parameter bằng một type của module khác.
-- Gọi method hoặc truy cập thành viên của type thuộc module khác.
-- Kế thừa class hoặc triển khai interface từ module khác.
-- Dùng type trong kiểu trả về, tham số, generic, annotation hoặc chữ ký API.
+- Declaring a field or constructor parameter using a type from another module.
+- Calling a method or accessing a member of a type belonging to another module.
+- Extending a class or implementing an interface from another module.
+- Using a type in a return type, parameter, generic, annotation, or API signature.
 
-Ví dụ, `OrderPlacementService` tham chiếu trực tiếp `InventoryService`:
+For example, `OrderPlacementService` directly references `InventoryService`:
 
 ```java
 package com.acme.shop.order.internal;
@@ -36,34 +36,34 @@ public class OrderPlacementService {
 }
 ```
 
-Mã trong module `order` cần biết type `InventoryService` để biên dịch. Đây là compile dependency từ `order` đến type trong module `inventory`. Việc dependency injection diễn ra lúc runtime không xóa quan hệ type đã xuất hiện trong mã nguồn.
+Code in the `order` module needs to know the `InventoryService` type to compile. This is a compile dependency from `order` to a type in the `inventory` module. The fact that dependency injection happens at runtime does not erase the type relationship present in the source code.
 
-Trong bài học này, compile dependency nói về quan hệ tham chiếu giữa các type trong mã nguồn được phân tích. Khái niệm này không đồng nghĩa với khai báo dependency của Gradle hoặc Maven giữa các subproject/artifact. Một ứng dụng có thể chỉ có một build module nhưng vẫn có nhiều application module theo package và quy ước Spring Modulith.
+In this lesson, compile dependency refers to type reference relationships in the analyzed source code. This concept is not synonymous with Gradle or Maven dependency declarations between subprojects/artifacts. An application can have a single build module yet still contain multiple application modules based on packages and Spring Modulith conventions.
 
-## 2. Dependency nghiệp vụ là gì?
+## 2. What is a business dependency?
 
-Dependency nghiệp vụ xuất hiện khi một năng lực nghiệp vụ cần sử dụng khả năng hoặc thông tin do năng lực khác sở hữu. Nó mô tả lý do hai phần nghiệp vụ cần cộng tác.
+A business dependency arises when one business capability needs to use a capability or information owned by another capability. It describes why two business areas need to collaborate.
 
-Ví dụ trong hệ thống bán hàng:
+Example in an e-commerce system:
 
-- `order` cần kiểm tra và giữ hàng trước khi xác nhận đơn.
-- `inventory` sở hữu nghiệp vụ quản lý tồn kho và giữ hàng.
-- Vì vậy, `order` có dependency nghiệp vụ đến khả năng giữ hàng của `inventory`.
+- `order` needs to check and reserve stock before confirming an order.
+- `inventory` owns stock management and reservation business logic.
+- Therefore, `order` has a business dependency on `inventory`'s stock reservation capability.
 
-Quan hệ này có thể mô tả ở mức năng lực:
+This relationship can be depicted at the capability level:
 
 ```mermaid
 flowchart LR
-    Order["Nghiệp vụ đơn hàng"] -->|"Cần giữ hàng"| Inventory["Nghiệp vụ kho"]
+    Order["Order capability"] -->|"Needs stock reservation"| Inventory["Inventory capability"]
 ```
 
-Dependency nghiệp vụ trả lời câu hỏi: *Vì sao module này cần cộng tác với module kia?* Compile dependency trả lời câu hỏi: *Mã nguồn đang tham chiếu đến type nào của module kia?*
+Business dependency answers the question: *Why does this module need to collaborate with that module?* Compile dependency answers the question: *Which type in that module is the source code referencing?*
 
-Nếu `order` gọi thẳng `InventoryService`, compile dependency đang hướng vào implementation. Nhu cầu nghiệp vụ thực tế chỉ là sử dụng khả năng giữ hàng. Hai quan hệ đã bị gắn chặt vào nhau theo cách làm lộ chi tiết triển khai.
+If `order` directly calls `InventoryService`, the compile dependency points at an implementation. The actual business need is only to use the stock reservation capability. The two relationships have been tightly coupled in a way that exposes implementation details.
 
-## 3. Khi compile dependency và dependency nghiệp vụ trùng khớp
+## 3. When compile dependencies and business dependencies align
 
-Một thiết kế tốt thể hiện nhu cầu nghiệp vụ qua hợp đồng công khai. Module `inventory` công bố interface tại module base package:
+A good design expresses business needs through a public contract. The `inventory` module exposes an interface in its module base package:
 
 ```java
 package com.acme.shop.inventory;
@@ -74,7 +74,7 @@ public interface StockReservation {
 }
 ```
 
-Implementation nằm trong package nội bộ của module `inventory`:
+The implementation resides in an internal package of the `inventory` module:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -87,12 +87,12 @@ public class StockReservationService implements StockReservation {
 
     @Override
     public void reserve(String sku, int quantity) {
-        // Kiểm tra và cập nhật số lượng có thể giữ.
+        // Check and update reservable quantity.
     }
 }
 ```
 
-Module `order` phụ thuộc vào hợp đồng:
+The `order` module depends on the contract:
 
 ```java
 package com.acme.shop.order.internal;
@@ -111,74 +111,74 @@ public class OrderPlacementService {
 
     public void placeOrder(String sku, int quantity) {
         stockReservation.reserve(sku, quantity);
-        // Tiếp tục xử lý đơn hàng.
+        // Continue processing the order.
     }
 }
 ```
 
-Ở đây có compile dependency từ `order` đến `StockReservation`, đồng thời có dependency nghiệp vụ từ đơn hàng đến khả năng giữ hàng của kho. Hai quan hệ được kết nối qua API công khai. Module `order` không cần biết `StockReservationService`, repository hoặc cách lưu trữ tồn kho.
+Here there is a compile dependency from `order` to `StockReservation`, as well as a business dependency from ordering to inventory's stock reservation capability. Both relationships are connected via a public API. The `order` module does not need to know `StockReservationService`, repositories, or how stock is stored.
 
-Đây là sự tương ứng mong muốn: compile dependency thể hiện đúng hợp đồng cần cho nghiệp vụ, còn implementation được giữ trong module sở hữu khả năng đó.
+This is the desired alignment: the compile dependency represents the exact contract needed for business logic, while the implementation stays inside the module owning that capability.
 
-## 4. Compile dependency không phù hợp với ranh giới nghiệp vụ
+## 4. Compile dependencies misaligned with business boundaries
 
-Hãy xem lại ví dụ phụ thuộc trực tiếp vào `InventoryService` trong package `inventory.internal`. Nhu cầu nghiệp vụ là giữ hàng, nhưng compile dependency buộc `order` biết một lớp triển khai cụ thể.
+Revisit the example of depending directly on `InventoryService` in the `inventory.internal` package. The business need is stock reservation, yet the compile dependency forces `order` to know about a concrete implementation class.
 
-Điều này tạo ra một số hệ quả:
+This leads to several consequences:
 
-1. Module `order` phụ thuộc vào chi tiết có thể thay đổi trong module `inventory`.
-2. Thay đổi constructor, tên lớp hoặc package nội bộ có thể ảnh hưởng đến module gọi.
-3. Người đọc mã khó phân biệt hợp đồng nghiệp vụ với cơ chế triển khai.
-4. Spring Modulith có thể phát hiện module `order` đang truy cập package nội bộ của `inventory`.
+1. The `order` module depends on details subject to change inside the `inventory` module.
+2. Changes to constructors, class names, or internal packages can impact the calling module.
+3. Readers of the code struggle to separate business contracts from implementation mechanisms.
+4. Spring Modulith can detect that the `order` module is accessing an internal package of `inventory`.
 
-Hãy chuyển điểm phụ thuộc sang interface công khai `StockReservation`. Nếu module cần công bố nhiều nhóm hợp đồng, có thể đặt interface trong một named interface và khai báo rõ phụ thuộc đó.
+Shift the dependency target to the public `StockReservation` interface. If a module needs to expose multiple contract groups, place the interface in a named interface and declare that dependency explicitly.
 
-## 5. Compile dependency không phải lúc nào cũng là dependency nghiệp vụ
+## 5. Compile dependencies are not always business dependencies
 
-Không phải mọi tham chiếu giữa các type đều thể hiện một quan hệ nghiệp vụ. Ví dụ, nhiều module có thể sử dụng một annotation kỹ thuật, một kiểu tiện ích hoặc một thư viện dùng chung. Compile dependency tồn tại, nhưng nó không nhất thiết có nghĩa module này cần năng lực nghiệp vụ của module kia.
+Not every reference between types represents a business relationship. For instance, multiple modules may use a technical annotation, a utility type, or a shared library. A compile dependency exists, but it does not necessarily mean one module needs the business capability of another module.
 
-Ngược lại, nếu một module sử dụng một tiện ích kỹ thuật đặt trong package gốc của module nghiệp vụ khác, Spring Modulith có thể nhìn thấy một module dependency dù ý định ban đầu chỉ là tái sử dụng helper. Đây là dấu hiệu cần xem lại vị trí sở hữu của type dùng chung và ranh giới package.
+Conversely, if a module uses a technical utility placed in the root package of another business module, Spring Modulith may see a module dependency even if the original intent was simply reusing a helper. This is a sign to review ownership placement for the shared type and package boundaries.
 
-Một số tình huống thường gặp:
+Several common scenarios:
 
-| Tình huống | Compile dependency | Dependency nghiệp vụ |
+| Scenario | Compile dependency | Business dependency |
 |---|---|---|
-| `order` gọi API `StockReservation` của `inventory` | Có, tới interface công khai | Có, cần khả năng giữ hàng |
-| `order` gọi trực tiếp `InventoryRepository` nội bộ | Có, tới implementation nội bộ | Có thể có nhu cầu nghiệp vụ, nhưng hợp đồng được chọn không phù hợp |
-| `order` dùng một helper định dạng chuỗi chung | Có thể có | Thường không có quan hệ nghiệp vụ giữa hai module |
-| Một module nhận sự kiện qua hạ tầng messaging mà không tham chiếu trực tiếp implementation của module phát | Có thể có dependency tới event contract hoặc không có type dependency trực tiếp tùy cách tích hợp | Có, module nhận cần phản ứng với sự kiện nghiệp vụ |
+| `order` calls `inventory`'s `StockReservation` API | Yes, to a public interface | Yes, needs stock reservation capability |
+| `order` calls internal `InventoryRepository` directly | Yes, to an internal implementation | Possibly a business need, but the chosen contract is inappropriate |
+| `order` uses a common string-formatting helper | May exist | Usually no business relationship between two modules |
+| A module receives events via messaging infrastructure without directly referencing the publisher's implementation | May have a dependency on the event contract or no direct type dependency depending on integration style | Yes, the receiving module needs to react to the business event |
 
-Ví dụ event cần được hiểu chính xác: nếu event type được khai báo trong một package API của module phát và module nhận import type đó, compile dependency vẫn tồn tại tới hợp đồng sự kiện. Event giúp giảm phụ thuộc gọi trực tiếp service đồng bộ; nó không tự động xóa mọi compile dependency.
+The event example must be understood accurately: if the event type is declared in an API package of the publishing module and the receiving module imports that type, a compile dependency on the event contract still exists. Events reduce direct synchronous service call dependencies; they do not automatically eliminate every compile dependency.
 
-## 6. Spring Modulith nhìn thấy quan hệ nào?
+## 6. Which relationships does Spring Modulith see?
 
-Spring Modulith khám phá application module từ package và phân tích các tham chiếu type để xây dựng mô hình phụ thuộc. Nó có thể kiểm tra các quy tắc như module có truy cập package nội bộ của module khác hay không, hoặc phụ thuộc có nằm trong danh sách được cho phép hay không.
+Spring Modulith discovers application modules from packages and analyzes type references to build the dependency model. It can verify rules such as whether a module accesses another module's internal packages, or whether a dependency is within the allowed list.
 
-Ví dụ, module `order` có thể khai báo chỉ được phụ thuộc vào module `inventory` trong `package-info.java`:
+For example, the `order` module can declare that it is only allowed to depend on the `inventory` module in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng",
+        displayName = "Order Management",
         allowedDependencies = "inventory"
 )
 package com.acme.shop.order;
 ```
 
-Nếu `inventory` công bố named interface `spi`, module tiêu thụ có thể khai báo phụ thuộc cụ thể hơn:
+If `inventory` exposes a named interface `spi`, the consuming module can declare a more specific dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng",
+        displayName = "Order Management",
         allowedDependencies = "inventory :: spi"
 )
 package com.acme.shop.order;
 ```
 
-Khi đó, các type được tham chiếu cần nằm trong module base package hoặc named interface được công bố phù hợp với quy tắc đã khai báo. Implementation ở package nội bộ không trở thành API chỉ vì type Java là `public` hoặc Spring có thể tạo bean cho nó.
+Then, referenced types must reside in the module base package or exposed named interface matching the declared rule. Implementations in internal packages do not become APIs merely because the Java type is `public` or Spring can instantiate a bean for it.
 
-## 7. Kiểm chứng compile dependency bằng ApplicationModules.verify()
+## 7. Verifying compile dependencies with ApplicationModules.verify()
 
-Bạn có thể tạo kiểm thử kiến trúc để kiểm tra các quy tắc module:
+You can create an architectural test to check module rules:
 
 ```java
 package com.acme.shop;
@@ -195,52 +195,52 @@ class ModularityTests {
 }
 ```
 
-Hãy thử hai biến thể của `OrderPlacementService`:
+Try two variants of `OrderPlacementService`:
 
-1. Inject `InventoryService` từ `inventory.internal` và gọi trực tiếp implementation.
-2. Inject `StockReservation` từ module base package hoặc named interface đã công bố.
+1. Inject `InventoryService` from `inventory.internal` and call the implementation directly.
+2. Inject `StockReservation` from the module base package or an exposed named interface.
 
-Chạy `verify()` để xem mô hình phát hiện truy cập nội bộ và áp dụng quy tắc phụ thuộc như thế nào. Thông báo lỗi giúp xác định module nguồn, module đích và type/package gây ra vi phạm.
+Run `verify()` to see how the model detects internal access and enforces dependency rules. Error messages identify the source module, target module, and the type/package causing the violation.
 
-Điều cần nhớ là `verify()` kiểm tra cấu trúc phụ thuộc mà Spring Modulith có thể phân tích. Nó không thể tự kết luận rằng một dependency có ý nghĩa nghiệp vụ hợp lý hay không. Ví dụ, việc cho phép `order` phụ thuộc `inventory` không chứng minh rằng mọi type trong `inventory` đều nên xuất hiện trong hợp đồng của `order`.
+Remember that `verify()` checks the dependency structure that Spring Modulith can analyze. It cannot conclude on its own whether a dependency makes business sense. For example, allowing `order` to depend on `inventory` does not prove every type in `inventory` should appear in `order`'s contracts.
 
-## 8. Xác định và xử lý hai loại phụ thuộc
+## 8. Identifying and addressing both kinds of dependencies
 
-Khi xem xét một quan hệ giữa hai module, hãy đi theo các bước sau:
+When reviewing a relationship between two modules, follow these steps:
 
-1. **Xác định nhu cầu nghiệp vụ.** Module gọi cần khả năng, dữ liệu hay kết quả nào từ module đích?
-2. **Tìm compile dependency thực tế.** Xem type được import, constructor injection, method signature hoặc lời gọi đang tạo quan hệ mã nguồn.
-3. **So sánh hai quan hệ.** Type đang được tham chiếu có đại diện đúng cho hợp đồng nghiệp vụ hay chỉ là implementation/tiện ích?
-4. **Đặt hợp đồng đúng nơi.** Công bố hợp đồng trong module base package hoặc named interface phù hợp.
-5. **Giới hạn module được phép phụ thuộc.** Dùng `allowedDependencies` để thể hiện chính sách kiến trúc.
-6. **Kiểm chứng tự động.** Chạy `ApplicationModules.verify()` và bổ sung kiểm thử nghiệp vụ cho hành vi cộng tác.
+1. **Identify the business need.** What capability, data, or result does the calling module need from the target module?
+2. **Find the actual compile dependency.** Inspect imports, constructor injection, method signatures, or calls creating the source-code relationship.
+3. **Compare the two relationships.** Does the referenced type properly represent the business contract, or is it just an implementation/utility?
+4. **Place the contract in the right spot.** Expose the contract in the module base package or an appropriate named interface.
+5. **Restrict allowed modules.** Use `allowedDependencies` to express architectural policy.
+6. **Verify automatically.** Run `ApplicationModules.verify()` and add business tests for collaborative behavior.
 
-Kiểm thử kiến trúc và kiểm thử nghiệp vụ có vai trò khác nhau. Kiểm thử kiến trúc xác nhận code tuân theo ranh giới đã khai báo; kiểm thử nghiệp vụ xác nhận luồng cộng tác tạo ra kết quả đúng, chẳng hạn đơn hàng chỉ được xác nhận sau khi hàng đã được giữ thành công.
+Architectural tests and business tests serve different roles. Architectural tests confirm code respects declared boundaries; business tests confirm collaborative flows produce the right results, such as an order only being confirmed after stock is successfully reserved.
 
-## 9. Bài tập thực hành
+## 9. Hands-on exercise
 
-Xây dựng hai module `order` và `inventory` trong ứng dụng `com.acme.shop`.
+Build two modules `order` and `inventory` in the `com.acme.shop` application.
 
-1. Mô tả dependency nghiệp vụ: đơn hàng cần khả năng giữ hàng của kho.
-2. Viết `OrderPlacementService` phụ thuộc trực tiếp `InventoryService` trong `inventory.internal`.
-3. Chỉ ra compile dependency xuất hiện ở constructor và lời gọi method nào.
-4. Tạo interface `StockReservation` trong module base package `inventory` và chuyển implementation sang package `inventory.internal`.
-5. Đổi constructor của `OrderPlacementService` sang nhận `StockReservation`.
-6. Khai báo `allowedDependencies = "inventory"` cho module `order` và chạy `ApplicationModules.verify()`.
-7. Thử chuyển hợp đồng sang named interface `spi` và cập nhật quy tắc thành `inventory :: spi`.
-8. Viết một kiểm thử nghiệp vụ xác nhận đơn hàng không được tiếp tục nếu giữ hàng thất bại.
-9. So sánh compile dependency trước và sau khi chuyển sang API công khai; giải thích vì sao dependency nghiệp vụ vẫn tồn tại.
+1. Describe the business dependency: ordering needs inventory's stock reservation capability.
+2. Write `OrderPlacementService` depending directly on `InventoryService` in `inventory.internal`.
+3. Point out which constructor and method call create the compile dependency.
+4. Create the `StockReservation` interface in the `inventory` module base package and move the implementation into the `inventory.internal` package.
+5. Change `OrderPlacementService`'s constructor to accept `StockReservation`.
+6. Declare `allowedDependencies = "inventory"` for the `order` module and run `ApplicationModules.verify()`.
+7. Try moving the contract into the `spi` named interface and updating the rule to `inventory :: spi`.
+8. Write a business test confirming an order does not proceed if stock reservation fails.
+9. Compare compile dependencies before and after switching to the public API; explain why the business dependency still exists.
 
-Sau bài tập, hãy trả lời: compile dependency cho biết điều gì về mã nguồn, dependency nghiệp vụ cho biết điều gì về trách nhiệm, và vì sao hai loại phụ thuộc cần được xem xét cùng nhau?
+After the exercise, answer: what does a compile dependency tell you about source code, what does a business dependency tell you about responsibilities, and why should both dependency types be examined together?
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- Compile dependency là quan hệ tham chiếu type hoặc mã nguồn giữa các thành phần; Spring Modulith có thể phân tích các quan hệ này để xây dựng mô hình module.
-- Dependency nghiệp vụ mô tả nhu cầu một năng lực nghiệp vụ sử dụng khả năng hoặc kết quả của năng lực khác.
-- Một dependency nghiệp vụ có thể được thể hiện bằng compile dependency tới API công khai; nên tránh phụ thuộc trực tiếp vào implementation nội bộ.
-- Compile dependency kỹ thuật không nhất thiết là dependency nghiệp vụ; cần xem xét ý nghĩa và quyền sở hữu của type được chia sẻ.
-- Event integration có thể giảm phụ thuộc gọi service trực tiếp nhưng vẫn có compile dependency tới event contract nếu hai module dùng chung type sự kiện.
-- `allowedDependencies` và named interface mô tả ranh giới được phép; `ApplicationModules.verify()` kiểm tra các quy tắc đó.
-- Kiểm thử kiến trúc không thay thế kiểm thử nghiệp vụ và không tự quyết định dependency có đúng về mặt domain hay không.
+- A compile dependency is a type or source-code reference relationship between components; Spring Modulith can analyze these relationships to build the module model.
+- A business dependency describes the need for one business capability to use the capability or result of another capability.
+- A business dependency can be expressed via a compile dependency on a public API; direct dependencies on internal implementations should be avoided.
+- A technical compile dependency is not necessarily a business dependency; evaluate the meaning and ownership of shared types.
+- Event integration can reduce direct synchronous service call dependencies, though a compile dependency on the event contract still exists if both modules share the event type.
+- `allowedDependencies` and named interfaces describe permitted boundaries; `ApplicationModules.verify()` checks those rules.
+- Architectural tests do not replace business tests and do not decide on their own whether a dependency is sound from a domain perspective.
 
-Khi phân biệt rõ compile dependency với dependency nghiệp vụ, bạn có thể thiết kế API phản ánh đúng nhu cầu cộng tác, giữ implementation trong module sở hữu và dùng Spring Modulith để kiểm chứng cấu trúc modular monolith.
+When you clearly distinguish compile dependencies from business dependencies, you can design APIs that accurately reflect collaboration needs, keep implementations inside owning modules, and use Spring Modulith to verify modular monolith structure.

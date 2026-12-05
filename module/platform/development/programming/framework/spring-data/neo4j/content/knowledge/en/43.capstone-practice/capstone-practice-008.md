@@ -1,53 +1,53 @@
-# Xây một luồng đọc–ghi reactive có giao dịch
+# Building a Transactional Reactive Read–Write Flow
 
-Trong bài thực hành tổng hợp này, ta xây dựng chức năng đăng ký học viên vào khóa học còn chỗ. Một request phải đọc học viên và khóa học, kiểm tra điều kiện nghiệp vụ, tạo relationship ENROLLED_IN, sau đó đọc lại số lượng đăng ký và số chỗ còn lại. Tất cả thao tác database thuộc cùng một reactive transaction.
+In this integrated lab, you will build a feature to enroll a student in a course that has available seats. A single request must load the student and course, validate business conditions, create the ENROLLED_IN relationship, and then read back the enrollment count and remaining seats. All database operations belong to the same reactive transaction.
 
-Bài thực hành kết hợp các phần chính của Spring Data Neo4j (SDN):
+This lab brings together core parts of Spring Data Neo4j (SDN):
 
-- Entity @Node và relationship có property với @RelationshipProperties.
-- Repository reactive trả về Mono và Flux.
-- ReactiveNeo4jClient cho câu Cypher tùy chỉnh.
-- ReactiveNeo4jTransactionManager và @Transactional.
-- Reactor pipeline, xử lý lỗi, rollback và kiểm thử bằng StepVerifier.
+- `@Node` entities and attributed relationships with `@RelationshipProperties`.
+- Reactive repositories returning `Mono` and `Flux`.
+- `ReactiveNeo4jClient` for custom Cypher queries.
+- `ReactiveNeo4jTransactionManager` and `@Transactional`.
+- Reactor pipelines, error handling, rollbacks, and testing with `StepVerifier`.
 
-Kết quả cuối cùng là một endpoint WebFlux trả về publisher. Request chỉ thực thi khi framework subscribe; ứng dụng không gọi block() hoặc tự subscribe() trong service.
+The end result is a WebFlux endpoint returning a publisher. The request executes only when the framework subscribes; the application never calls `block()` or `subscribe()` inside services.
 
-## 1. Bài toán và yêu cầu nghiệp vụ
+## 1. Problem Statement and Business Requirements
 
-Ứng dụng quản lý hai loại node:
+The application manages two node types:
 
-- Student: học viên có mã, tên và danh sách đăng ký.
-- Course: khóa học có mã, tên, sức chứa và số lượt đăng ký hiện tại.
+- Student: a student with an ID, name, and list of enrollments.
+- Course: a course with an ID, title, capacity, and current enrollment count.
 
-Relationship ENROLLED_IN nối học viên với khóa học. Relationship có các property:
+The ENROLLED_IN relationship connects a student to a course. The relationship has these properties:
 
-- enrollmentId: mã đăng ký nghiệp vụ.
-- enrolledAt: thời điểm đăng ký.
-- status: trạng thái như ACTIVE hoặc CANCELLED.
+- enrollmentId: business enrollment ID.
+- enrolledAt: enrollment timestamp.
+- status: status such as ACTIVE or CANCELLED.
 
-Một luồng đăng ký thành công cần:
+A successful enrollment flow must:
 
-1. Xác nhận Student tồn tại.
-2. Xác nhận Course tồn tại.
-3. Không cho cùng một Student đăng ký một Course hai lần khi đăng ký đang ở trạng thái ACTIVE.
-4. Không vượt quá sức chứa của Course.
-5. Tạo relationship ENROLLED_IN.
-6. Đọc lại số đăng ký và số chỗ còn lại sau khi ghi.
+1. Confirm Student exists.
+2. Confirm Course exists.
+3. Prevent the same Student from enrolling in the same Course twice while an enrollment is ACTIVE.
+4. Not exceed the Course's capacity.
+5. Create the ENROLLED_IN relationship.
+6. Read back the enrollment count and remaining seats after writing.
 
-Nếu bước kiểm tra hoặc ghi thất bại, toàn bộ thay đổi trong transaction phải rollback. Ví dụ, nếu Course đã hết chỗ, bộ đếm không được tăng và relationship không được tạo.
+If validation or writing fails, all changes in the transaction must roll back. For example, if the Course is already full, the counter must not increment and the relationship must not be created.
 
-### Graph cần xây dựng
+### Graph to Build
 
 ```mermaid
 graph LR
     S["Student<br/>studentId, fullName"] -->|"ENROLLED_IN<br/>enrollmentId, enrolledAt, status"| C["Course<br/>courseId, title, capacity, enrolledCount"]
 ```
 
-enrolledCount là bộ đếm được duy trì cùng transaction với relationship. Quy ước của bài thực hành là mọi thao tác tạo/hủy đăng ký đều phải cập nhật bộ đếm qua cùng service hoặc một command tương đương. Không ghi relationship trực tiếp bằng một đường khác mà bỏ qua bộ đếm.
+`enrolledCount` is a counter maintained inside the same transaction as the relationship. The lab convention is that every enroll/cancel operation must update the counter through the same service or an equivalent command. Never write the relationship directly through another path that bypasses the counter.
 
-## 2. Chuẩn bị dependency
+## 2. Preparing Dependencies
 
-Ví dụ dùng Spring Boot và Gradle Kotlin DSL. Để phiên bản thư viện đồng bộ, hãy để Spring Boot BOM quản lý SDN, Neo4j Java Driver và Reactor:
+The example uses Spring Boot and Gradle Kotlin DSL. To keep library versions aligned, let the Spring Boot BOM manage SDN, the Neo4j Java Driver, and Reactor:
 
 ```kotlin
 dependencies {
@@ -61,11 +61,11 @@ dependencies {
 }
 ```
 
-spring-boot-starter-data-neo4j cung cấp SDN và driver; khi Project Reactor có mặt, Spring Boot có thể auto-configure reactive repository và ReactiveNeo4jTemplate. spring-boot-starter-webflux cung cấp WebFlux và Reactor types cho HTTP endpoint.
+`spring-boot-starter-data-neo4j` provides SDN and the driver; when Project Reactor is on the classpath, Spring Boot can auto-configure reactive repositories and `ReactiveNeo4jTemplate`. `spring-boot-starter-webflux` provides WebFlux and Reactor types for HTTP endpoints.
 
-Nếu dự án không dùng Spring Boot, cần tự khai báo dependency Reactor, Neo4j Driver và SDN tương thích; đồng thời tự cấu hình driver, reactive client, template, repository scanning và transaction manager.
+If your project does not use Spring Boot, declare compatible Reactor, Neo4j Driver, and SDN dependencies explicitly, and configure the driver, reactive client, template, repository scanning, and transaction manager manually.
 
-## 3. Khai báo entity và relationship
+## 3. Declaring Entities and Relationships
 
 ### Student
 
@@ -116,9 +116,9 @@ public class Student {
 }
 ```
 
-studentId là business ID do ứng dụng cấp. @Version giúp SDN nhận diện trạng thái mới/đã lưu và hỗ trợ optimistic locking. Không tự gán hoặc tăng version; SDN quản lý field này.
+`studentId` is an application-assigned business ID. `@Version` helps SDN detect new/existing state and supports optimistic locking. Do not manually assign or increment version; SDN manages this field.
 
-Tạo uniqueness constraint cho business ID bằng migration Cypher:
+Create a uniqueness constraint for the business ID via a Cypher migration:
 
 ```cypher
 CREATE CONSTRAINT student_id_unique IF NOT EXISTS
@@ -126,7 +126,7 @@ FOR (s:Student)
 REQUIRE s.studentId IS UNIQUE;
 ```
 
-Nếu database đã có dữ liệu, kiểm tra và xử lý các Student trùng studentId trước khi tạo constraint. Chạy migration schema trước khi seed fixture hoặc nhận request đăng ký.
+If the database already holds data, inspect and resolve Students with duplicate `studentId` values before creating the constraint. Run schema migrations before seeding fixtures or accepting enrollment requests.
 
 ### Course
 
@@ -178,9 +178,9 @@ public class Course {
 }
 ```
 
-enrolledCount là bộ đếm dùng để kiểm tra sức chứa nhanh. Câu Cypher trong phần sau tăng bộ đếm bằng một phép cập nhật có dependency trực tiếp vào giá trị cũ, nhờ đó Neo4j lấy write lock trên node Course trước khi đọc và cập nhật property.
+`enrolledCount` is a counter used for fast capacity checks. The Cypher query in a later section increments the counter with an update that directly depends on its prior value, causing Neo4j to acquire a write lock on the Course node before reading and updating the property.
 
-Tạo uniqueness constraint tương ứng:
+Create the corresponding uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT course_id_unique IF NOT EXISTS
@@ -188,9 +188,9 @@ FOR (c:Course)
 REQUIRE c.courseId IS UNIQUE;
 ```
 
-Tương tự, cần xử lý các Course trùng courseId trước khi tạo constraint. @Id trong entity không tự tạo uniqueness constraint thay cho database.
+Similarly, clean up any Courses with duplicate `courseId` values before creating the constraint. `@Id` on an entity does not create a uniqueness constraint in the database automatically.
 
-### Enrollment relationship properties
+### Enrollment Relationship Properties
 
 ```java
 import java.time.ZonedDateTime;
@@ -235,13 +235,13 @@ public class Enrollment {
 }
 ```
 
-@RelationshipId là identity nội bộ của relationship do Neo4j quản lý. enrollmentId là mã nghiệp vụ có thể trả về API hoặc dùng trong log. Hai giá trị có mục đích khác nhau.
+`@RelationshipId` is the internal Neo4j-managed relationship identity. `enrollmentId` is the business code that can be returned in APIs or logged. The two values serve different purposes.
 
-Trong bài thực hành, service tạo relationship bằng Cypher để kiểm soát điều kiện sức chứa trong cùng câu lệnh. Khi SDN đọc Student có relationship ENROLLED_IN, mapping trên cho phép ánh xạ relationship thành Enrollment.
+In this lab, the service creates the relationship via Cypher so it can check the capacity condition inside the same statement. When SDN loads a Student with ENROLLED_IN relationships, the mapping above allows mapping those relationships into `Enrollment` objects.
 
-## 4. Tạo reactive repositories
+## 4. Creating Reactive Repositories
 
-Repository reactive kế thừa ReactiveNeo4jRepository. Các thao tác CRUD trả về publisher thay vì kết quả đồng bộ:
+Reactive repositories extend `ReactiveNeo4jRepository`. CRUD operations return publishers rather than synchronous results:
 
 ```java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -259,22 +259,22 @@ public interface CourseRepository
 }
 ```
 
-Một số kiểu trả về thường dùng:
+Commonly used return types:
 
-| Kiểu | Mục đích |
+| Type | Purpose |
 |---|---|
-| Mono<Student> | Tìm tối đa một học viên |
-| Mono<Course> | Tìm tối đa một khóa học |
-| Mono<Boolean> | Kiểm tra một điều kiện |
-| Mono<Long> | Đếm hoặc trả về một giá trị số |
-| Flux<Student> | Phát nhiều học viên |
-| Flux<Course> | Phát nhiều khóa học |
+| `Mono<Student>` | Find at most one student |
+| `Mono<Course>` | Find at most one course |
+| `Mono<Boolean>` | Evaluate a condition |
+| `Mono<Long>` | Count or return a numeric value |
+| `Flux<Student>` | Emit multiple students |
+| `Flux<Course>` | Emit multiple courses |
 
-Không gọi block() để lấy entity từ repository. Hãy nối publisher bằng map, flatMap, switchIfEmpty, zip hoặc các operator phù hợp với thứ tự nghiệp vụ.
+Do not call `block()` to retrieve entities from a repository. Chain publishers with `map`, `flatMap`, `switchIfEmpty`, `zip`, or other operators matching the business sequence.
 
-## 5. Cấu hình ReactiveNeo4jTransactionManager
+## 5. Configuring ReactiveNeo4jTransactionManager
 
-Đây là bước cấu hình quan trọng. Spring Boot có thể auto-configure reactive repositories và template khi Reactor có mặt, nhưng không tự tạo ReactiveTransactionManager cho ứng dụng reactive Neo4j. Cần khai báo bean ReactiveNeo4jTransactionManager:
+This is a critical configuration step. Spring Boot can auto-configure reactive repositories and templates when Reactor is present, but it does not automatically create a `ReactiveTransactionManager` for reactive Neo4j applications. Declare the `ReactiveNeo4jTransactionManager` bean:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -298,17 +298,17 @@ public class ReactiveNeo4jConfiguration {
 }
 ```
 
-Spring Boot cung cấp Driver và ReactiveDatabaseSelectionProvider trong cấu hình thông thường. Transaction manager sử dụng driver đó để mở reactive transaction trên database được chọn.
+Spring Boot provides `Driver` and `ReactiveDatabaseSelectionProvider` in standard configuration. The transaction manager uses that driver to open reactive transactions against the selected database.
 
-Trong các ví dụ tiếp theo, annotation chỉ rõ transactionManager = "reactiveTransactionManager" để tránh nhầm với transaction manager imperative nếu ứng dụng đồng thời có cả hai kiểu truy cập.
+In the following examples, the annotation explicitly specifies `transactionManager = "reactiveTransactionManager"` to avoid confusion with an imperative transaction manager if an application uses both access styles.
 
-Nếu tự cấu hình Spring Data Neo4j ngoài Spring Boot, cần bật reactive repository scanning phù hợp và đăng ký transaction manager tương ứng. Không tạo thêm một Driver riêng trong service; dùng cùng bean Driver mà SDN, client và transaction manager đang chia sẻ.
+If configuring Spring Data Neo4j outside Spring Boot, enable reactive repository scanning and register the corresponding transaction manager manually. Do not instantiate a separate `Driver` in services; share the single `Driver` bean used by SDN, the client, and the transaction manager.
 
-## 6. Tạo ReactiveNeo4jClient và DTO kết quả
+## 6. Creating ReactiveNeo4jClient and Result DTOs
 
-ReactiveNeo4jClient phù hợp khi repository method không đủ biểu đạt câu Cypher hoặc cần trả dữ liệu tùy chỉnh. Client tích hợp với Spring transaction manager: query được gọi trong cùng Reactor context sẽ tham gia transaction đang mở.
+`ReactiveNeo4jClient` is appropriate when repository methods cannot express a Cypher query or when custom record mapping is needed. The client integrates with Spring's transaction manager: queries invoked within the same Reactor context participate in the open transaction.
 
-Khai báo DTO:
+Declare DTOs:
 
 ```java
 import java.time.ZonedDateTime;
@@ -340,7 +340,7 @@ public record EnrollmentResult(
 }
 ```
 
-Client được inject vào service:
+The client is injected into the service:
 
 ```java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -355,14 +355,14 @@ public EnrollmentService(
 }
 ```
 
-Khi cần map record sang DTO, dùng fetchAs(...).mappedBy(...). Publisher chỉ thực thi truy vấn khi có subscriber.
+When mapping records to DTOs, use `fetchAs(...).mappedBy(...)`. The publisher executes the query only when subscribed to.
 
-## 7. Đọc thông tin khóa học bằng reactive pipeline
+## 7. Reading Course Information via a Reactive Pipeline
 
-Luồng đọc gồm hai thao tác:
+The read flow consists of two operations:
 
-1. Dùng CourseRepository lấy thông tin khóa học.
-2. Dùng ReactiveNeo4jClient đếm relationship ENROLLED_IN có trạng thái ACTIVE.
+1. Use `CourseRepository` to fetch course metadata.
+2. Use `ReactiveNeo4jClient` to count `ENROLLED_IN` relationships with `ACTIVE` status.
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -396,24 +396,24 @@ public Mono<CourseSummary> getCourseSummary(String courseId) {
 }
 ```
 
-OPTIONAL MATCH giúp truy vấn vẫn trả về một hàng với count(e) = 0 khi chưa có học viên đăng ký. readOnly = true mô tả đây là luồng chỉ đọc; không dùng transaction này để tạo hoặc cập nhật relationship.
+`OPTIONAL MATCH` ensures the query still returns a row with `count(e) = 0` when no students are enrolled yet. `readOnly = true` marks this as a read-only flow; do not use this transaction to create or update relationships.
 
-Đây là một reactive transaction gồm nhiều thao tác đọc. Nếu không cần gom nhiều query vào cùng một transaction, có thể bỏ annotation và để mỗi thao tác dùng transaction mặc định của SDN.
+This is a reactive transaction spanning multiple reads. If you do not need to group multiple queries into one transaction, you can omit the annotation and let each operation use SDN's default transaction.
 
-## 8. Ghi đăng ký và bảo vệ sức chứa khi có request đồng thời
+## 8. Writing Enrollments and Protecting Capacity Under Concurrent Requests
 
-Chỉ đọc enrolledCount, so sánh với capacity, rồi mới save relationship là chưa đủ khi có nhiều request đồng thời. Hai transaction có thể cùng đọc số chỗ còn lại cuối cùng và đều quyết định cho đăng ký.
+Reading `enrolledCount`, comparing it against `capacity`, and then saving the relationship is not safe under concurrent requests. Two transactions could both read the last remaining seat and both decide to allow enrollment.
 
-Trong Neo4j, transaction mặc định dùng read-committed isolation. Với câu lệnh SET c.enrolledCount = coalesce(c.enrolledCount, 0) + 1, vế phải đọc trực tiếp property đang được cập nhật. Neo4j tự lấy write lock trên node Course trước khi đọc giá trị đó. Các request cùng cập nhật một Course vì thế được tuần tự hóa tại node này.
+In Neo4j, transactions use read-committed isolation by default. With `SET c.enrolledCount = coalesce(c.enrolledCount, 0) + 1`, the right-hand side reads the very property being updated. Neo4j acquires a write lock on the Course node before reading that value. Requests updating the same Course concurrently are thus serialized at that node.
 
-Câu Cypher sau:
+The Cypher statement below:
 
-1. Match Student và Course.
-2. Tăng bộ đếm enrolledCount, qua đó lấy write lock trên Course.
-3. Kiểm tra bộ đếm có vượt sức chứa hay không.
-4. Kiểm tra học viên đã có đăng ký ACTIVE hay chưa.
-5. Chỉ tạo relationship khi outcome là CREATED.
-6. Trả outcome và số lượng sau thao tác.
+1. Matches Student and Course.
+2. Increments `enrolledCount`, thereby acquiring a write lock on Course.
+3. Checks whether the counter exceeds capacity.
+4. Checks whether the student already has an `ACTIVE` enrollment.
+5. Creates the relationship only when `outcome` is `CREATED`.
+6. Returns the outcome and updated count.
 
 ```cypher
 MATCH (s:Student {studentId: $studentId})
@@ -442,11 +442,11 @@ FOREACH (_ IN CASE WHEN outcome = 'CREATED' THEN [1] ELSE [] END |
 RETURN outcome, c.enrolledCount AS enrolledCount;
 ```
 
-Nếu kết quả là CAPACITY_REACHED hoặc ALREADY_ENROLLED, query đã tạm tăng bộ đếm trong transaction nhưng chưa tạo relationship. Service sẽ phát lỗi nghiệp vụ; Spring rollback transaction và đưa bộ đếm về giá trị trước đó.
+If the result is `CAPACITY_REACHED` or `ALREADY_ENROLLED`, the query temporarily incremented the counter inside the transaction without creating a relationship. The service emits a domain error; Spring rolls back the transaction and restores the counter to its previous value.
 
-Không được nuốt lỗi rồi trả response thành công trong cùng transaction. Nếu biến lỗi thành kết quả bình thường, transaction có thể commit bộ đếm đã tăng mà không có relationship tương ứng.
+Never swallow the error and return a success response inside the same transaction. Turning the error into a normal value could commit the incremented counter without a matching relationship.
 
-### Hàm chạy câu lệnh ghi
+### Method Executing the Write Statement
 
 ```java
 private Mono<EnrollmentWriteResult> reserveSeat(
@@ -494,13 +494,13 @@ private Mono<EnrollmentWriteResult> reserveSeat(
 }
 ```
 
-ZonedDateTime được Neo4j Java Driver chuyển thành giá trị temporal của Cypher. Các tham số được bind theo tên, không nối chuỗi dữ liệu người dùng vào câu Cypher.
+`ZonedDateTime` is converted by the Neo4j Java Driver into a Cypher temporal value. Parameters are bound by name—never concatenate user input into Cypher strings.
 
-Student và Course đều có @Version, nhưng câu Cypher tùy chỉnh không đi qua SDN entity mapper. Vì vậy câu lệnh ghi tăng version property tường minh trên cả hai node. Student/Course object đã load trước khi chạy query sẽ có version và relationship state cũ; không save lại các object đó sau query. Nếu cần dùng aggregate tiếp cho một thao tác persistence khác, hãy load lại để nhận version và graph mới.
+Both `Student` and `Course` have `@Version`, but custom Cypher bypasses SDN's entity mapper. Therefore, the write query increments the `version` property explicitly on both nodes. Any `Student`/`Course` objects loaded before running this query hold stale versions and relationship state; do not save those objects afterward. If subsequent persistence operations need the aggregate, reload it to obtain the new version and graph state.
 
-### Đọc lại summary trong cùng transaction
+### Reading the Summary Within the Same Transaction
 
-Sau khi tạo relationship, dùng lại truy vấn đọc ở phần trước. Vì thao tác này vẫn chạy trong cùng reactive transaction, nó nhìn thấy thay đổi vừa ghi mà chưa cần đợi transaction commit hoặc replication sang member khác.
+After creating the relationship, reuse the read query from the previous section. Because this operation still runs inside the same reactive transaction, it sees the newly written changes without waiting for commit or replication to another cluster member.
 
 ```java
 private Mono<CourseSummary> readSummaryWithinTransaction(Course course) {
@@ -525,9 +525,9 @@ private Mono<CourseSummary> readSummaryWithinTransaction(Course course) {
 }
 ```
 
-## 9. Ghép toàn bộ luồng đăng ký vào một service method
+## 9. Combining the Full Enrollment Flow into One Service Method
 
-Đây là phần trung tâm của capstone. Method trả về Mono<EnrollmentResult> và được đánh dấu transactional. Tất cả thao tác đọc, ghi relationship và đọc lại summary đều nằm trong cùng một pipeline.
+This is the centerpiece of the capstone. The method returns `Mono<EnrollmentResult>` and is marked transactional. All reads, relationship creation, and summary re-read reside in the same pipeline.
 
 ```java
 import java.time.ZoneOffset;
@@ -579,7 +579,7 @@ public class EnrollmentService {
                                                     enrolledAt)
                                                     .switchIfEmpty(Mono.error(
                                                             new EnrollmentWriteException(
-                                                                    "Không tìm thấy Student hoặc Course khi ghi")))
+                                                                    "Student or Course not found during write")))
                                                     .flatMap(writeResult ->
                                                             toEnrollmentResult(
                                                                     student,
@@ -608,7 +608,7 @@ public class EnrollmentService {
 
         if (!"CREATED".equals(writeResult.outcome())) {
             return Mono.error(new EnrollmentWriteException(
-                    "Outcome không được hỗ trợ: " + writeResult.outcome()));
+                    "Unsupported outcome: " + writeResult.outcome()));
         }
 
         EnrollmentReceipt receipt = new EnrollmentReceipt(
@@ -622,14 +622,14 @@ public class EnrollmentService {
                 .map(summary -> new EnrollmentResult(receipt, summary));
     }
 
-    // Đặt reserveSeat(...) và readSummaryWithinTransaction(...)
-    // từ hai phần trước trong cùng service class.
+    // Place reserveSeat(...) and readSummaryWithinTransaction(...)
+    // from the previous two sections inside the same service class.
 }
 ```
 
-Các exception nghiệp vụ như StudentNotFoundException, CourseNotFoundException, AlreadyEnrolledException, CourseFullException và EnrollmentWriteException nên kế thừa RuntimeException. Theo mặc định, Spring rollback reactive transaction khi publisher kết thúc bằng runtime exception hoặc error.
+Domain exceptions such as `StudentNotFoundException`, `CourseNotFoundException`, `AlreadyEnrolledException`, `CourseFullException`, and `EnrollmentWriteException` should extend `RuntimeException`. By default, Spring rolls back a reactive transaction when the publisher terminates with a runtime exception or error.
 
-Ví dụ định nghĩa hai exception được dùng trong test:
+Example definitions of the exceptions used in tests:
 
 ```java
 public class CourseFullException extends RuntimeException {
@@ -663,28 +663,28 @@ public class EnrollmentWriteException extends RuntimeException {
 }
 ```
 
-Trong dự án thật, đặt mỗi public exception class trong file Java riêng hoặc dùng nested class phù hợp với cấu trúc package.
+In a real project, place each public exception class in its own Java file or use nested classes per package conventions.
 
-Mono.defer tạo mã đăng ký và thời điểm đăng ký tại thời điểm subscribe. Điều này giữ các giá trị phát sinh theo từng lần thực thi publisher thay vì tạo trước khi pipeline chạy.
+`Mono.defer` generates the enrollment ID and timestamp at subscription time. That keeps generated values scoped to each publisher execution rather than creating them eagerly before the pipeline runs.
 
-### Điều gì làm cho method này là một transaction?
+### What Makes This Method a Single Transaction?
 
-@Transactional được Spring áp dụng qua proxy. Khi method trả về Mono, transaction interceptor dùng ReactiveTransactionManager. Transaction bắt đầu khi pipeline được subscribe và tồn tại trong Reactor Context cho tới khi pipeline complete hoặc error.
+`@Transactional` is applied by Spring via a proxy. When a method returns `Mono`, the transaction interceptor uses `ReactiveTransactionManager`. The transaction starts when the pipeline is subscribed to and lives in the Reactor Context until the pipeline completes or errors.
 
-Trong pipeline trên:
+In the pipeline above:
 
-1. findById(studentId) đọc Student.
-2. findById(courseId) đọc Course.
-3. reserveSeat(...) cập nhật bộ đếm và tạo relationship.
-4. readSummaryWithinTransaction(...) đọc lại graph.
-5. Khi pipeline complete, Spring commit transaction.
-6. Nếu một bước phát error, Spring rollback transaction.
+1. `findById(studentId)` loads the Student.
+2. `findById(courseId)` loads the Course.
+3. `reserveSeat(...)` increments the counter and creates the relationship.
+4. `readSummaryWithinTransaction(...)` re-reads the graph.
+5. When the pipeline completes, Spring commits the transaction.
+6. If any step emits an error, Spring rolls back the transaction.
 
-Không tách các bước bằng một lần subscribe() riêng. Nếu gọi subscribe() bên trong service, thao tác đó có thể chạy ngoài transaction do proxy quản lý và service không còn kiểm soát kết quả của nó.
+Do not break steps apart with a separate `subscribe()` call. Calling `subscribe()` inside a service can execute that branch outside the proxy-managed transaction and leave the service without control over its outcome.
 
-## 10. Expose luồng reactive qua WebFlux
+## 10. Exposing the Reactive Flow via WebFlux
 
-Controller chỉ chuyển request thành lời gọi service và trả publisher cho WebFlux:
+The controller simply translates the request into a service call and returns the publisher to WebFlux:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -718,13 +718,13 @@ public class EnrollmentController {
 }
 ```
 
-WebFlux subscribe vào publisher và ghi response khi kết quả sẵn sàng. Controller không cần tự tạo thread hoặc chờ kết quả đồng bộ.
+WebFlux subscribes to the publisher and writes the response once the result is ready. The controller does not spawn threads or wait synchronously.
 
-Trong ứng dụng thật, nên ánh xạ các exception nghiệp vụ thành HTTP status rõ ràng, ví dụ Student/Course không tồn tại thành 404, đăng ký trùng thành 409 và khóa học hết chỗ thành 409 hoặc 422 theo quy ước API.
+In a real application, map domain exceptions to clear HTTP statuses—for example, Student/Course not found to 404, duplicate enrollment to 409, and course full to 409 or 422 per API conventions.
 
-## 11. Kiểm thử bằng StepVerifier và Neo4j Testcontainers
+## 11. Testing with StepVerifier and Neo4j Testcontainers
 
-Integration test cần Neo4j thật vì mục tiêu là kiểm tra Cypher, relationship, transaction và rollback. Ví dụ dưới đây dùng Spring Boot 4.x, Testcontainers 2.x, @ServiceConnection và Neo4jContainer từ package org.testcontainers.neo4j:
+Integration tests need a real Neo4j instance because the goal is verifying Cypher, relationships, transactions, and rollbacks. The example below uses Spring Boot 4.x, Testcontainers 2.x, `@ServiceConnection`, and `Neo4jContainer` from `org.testcontainers.neo4j`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -831,19 +831,19 @@ class EnrollmentServiceIT {
 }
 ```
 
-Testcontainers 2.x dùng package org.testcontainers.neo4j.Neo4jContainer. Với Spring Boot 3.x kết hợp Testcontainers 1.x, class Neo4jContainer nằm trong package org.testcontainers.containers. Hãy dùng import theo major version mà Spring Boot BOM của dự án quản lý. @ServiceConnection cần dependency spring-boot-testcontainers.
+Testcontainers 2.x uses `org.testcontainers.neo4j.Neo4jContainer`. With Spring Boot 3.x paired with Testcontainers 1.x, `Neo4jContainer` lives in `org.testcontainers.containers`. Match imports to the major version managed by your project's Spring Boot BOM. `@ServiceConnection` requires the `spring-boot-testcontainers` dependency.
 
-Trong test trên:
+In the test above:
 
-- StepVerifier subscribe vào publisher và kiểm tra tín hiệu onNext, onComplete hoặc onError.
-- Test đầu xác nhận relationship được tạo và luồng đọc cuối transaction thấy dữ liệu vừa ghi.
-- Test thứ hai xác nhận đăng ký thứ hai bị từ chối; bộ đếm và số relationship vẫn giữ nguyên sau rollback.
+- `StepVerifier` subscribes to the publisher and asserts `onNext`, `onComplete`, or `onError` signals.
+- The first test confirms the relationship is created and the end-of-transaction read sees the newly written data.
+- The second test confirms the second enrollment is rejected; both the counter and relationship count remain unchanged after rollback.
 
-Các method seed dùng StepVerifier để chạy publisher trong test. Đây là test boundary; trong service/controller production vẫn không gọi block().
+The `seed` helper uses `StepVerifier` to drive publishers in tests. That is a test boundary; production services and controllers still never call `block()`.
 
-## 12. Kiểm thử đăng ký trùng và rollback
+## 12. Testing Duplicate Enrollments and Rollback
 
-Thêm một test nữa để kiểm tra cùng học viên không thể đăng ký cùng khóa học hai lần:
+Add another test verifying that the same student cannot enroll in the same course twice:
 
 ```java
 @Test
@@ -871,11 +871,11 @@ void rollsBackCounterWhenStudentAlreadyEnrolled() {
 }
 ```
 
-Khi query trả ALREADY_ENROLLED, service chuyển outcome thành Mono.error. Reactive transaction manager nhận error và rollback phép tăng enrolledCount đã thực hiện ở đầu câu Cypher. Test kiểm tra cả bộ đếm lẫn relationship để phát hiện dữ liệu lệch nhau.
+When the query returns `ALREADY_ENROLLED`, the service translates that outcome into `Mono.error`. The reactive transaction manager catches the error signal and rolls back the `enrolledCount` increment performed at the start of the Cypher query. The test checks both the counter and the relationships to catch any divergence.
 
-## 13. Mô phỏng nhiều request đồng thời
+## 13. Simulating Multiple Concurrent Requests
 
-Với khóa học chỉ còn một chỗ, nhiều học viên có thể gửi request gần như cùng lúc. Có thể mô phỏng bằng Flux:
+When a course has only one seat left, multiple students may submit requests nearly simultaneously. You can simulate this with `Flux`:
 
 ```java
 Flux<EnrollmentResult> attempts = Flux.range(1, 10)
@@ -885,22 +885,22 @@ Flux<EnrollmentResult> attempts = Flux.range(1, 10)
                 10);
 ```
 
-Đoạn code trên minh họa cách phát nhiều request đồng thời và bỏ qua các request bị từ chối do hết chỗ. Trong test thật, cần seed đủ 10 Student, đặt capacity phù hợp và xác minh:
+The snippet above illustrates issuing 10 concurrent requests and ignoring rejections caused by full capacity. In a real test, seed all 10 Students, set an appropriate capacity, and assert:
 
-- Số đăng ký ACTIVE không vượt quá capacity.
-- enrolledCount bằng số relationship ACTIVE.
-- Mỗi Student chỉ có tối đa một relationship ACTIVE đến Course đó.
-- Chỉ số request thành công đúng bằng số chỗ ban đầu còn trống.
+- Active enrollments do not exceed `capacity`.
+- `enrolledCount` equals the number of `ACTIVE` relationships.
+- Each Student has at most one `ACTIVE` relationship to that Course.
+- Exactly as many requests succeed as there were initially available seats.
 
-Các transaction này là các subscription độc lập, mỗi subscription mở transaction riêng. Câu SET c.enrolledCount = coalesce(c.enrolledCount, 0) + 1 tạo điểm tuần tự hóa trên node Course. Khi một transaction đang giữ write lock, transaction khác cần cập nhật cùng node phải chờ.
+These transactions are independent subscriptions, each opening its own transaction. `SET c.enrolledCount = coalesce(c.enrolledCount, 0) + 1` creates a serialization point on the Course node. While one transaction holds the write lock, other transactions needing to update the same node must wait.
 
-Lock contention có thể làm tăng latency khi một Course rất nóng. Nếu hệ thống có lưu lượng lớn, cần đo thời gian chờ lock, timeout và deadlock; cân nhắc chia nhỏ tài nguyên giới hạn hoặc dùng mô hình giữ chỗ chuyên biệt.
+Lock contention can increase latency when a Course is hot. Under high traffic, measure lock wait times, timeouts, and deadlocks; consider partitioning limited resources or using a dedicated reservation model.
 
-## 14. Những nguyên tắc quan trọng khi thiết kế reactive transaction
+## 14. Key Principles for Designing Reactive Transactions
 
-### Publisher phải được nối trong cùng pipeline
+### Publishers Must Be Chained in the Same Pipeline
 
-Đúng:
+Correct:
 
 ```java
 return studentRepository.findById(studentId)
@@ -909,43 +909,43 @@ return studentRepository.findById(studentId)
                         .flatMap(course -> reserveSeat(...)));
 ```
 
-Không nên:
+Avoid:
 
 ```java
 studentRepository.findById(studentId).subscribe();
 return courseRepository.findById(courseId);
 ```
 
-Lệnh subscribe() đầu tiên tự khởi chạy một luồng riêng. Transaction của service không thể bảo đảm bao trọn thao tác đó.
+The standalone `subscribe()` fires off an independent execution. The service's transaction cannot wrap or guarantee atomicity across that detached call.
 
-### Không block event loop
+### Never Block the Event Loop
 
-Không dùng block(), blockFirst() hoặc blockLast() trong WebFlux service. Không gọi API HTTP/JDBC đồng bộ lâu dài trên event loop. Nếu một thư viện chỉ có API blocking, cần cách tích hợp và scheduler riêng được thiết kế có chủ đích.
+Do not use `block()`, `blockFirst()`, or `blockLast()` inside WebFlux services. Do not call synchronous, long-running HTTP/JDBC APIs on the event loop. If a library exposes only blocking APIs, isolate it with a deliberately designed integration and dedicated scheduler.
 
-### Reactor Context thay cho ThreadLocal
+### Reactor Context Instead of ThreadLocal
 
-Reactive transaction được lưu trong Reactor Context, không gắn với một thread cố định. Pipeline có thể chuyển thread mà transaction vẫn được giữ nếu các thao tác tiếp tục trong cùng context. Không dùng ThreadLocal để tự truyền transaction hoặc bookmark qua các operator.
+Reactive transactions live in the Reactor Context, not bound to a fixed thread. A pipeline can hop threads while retaining its transaction as long as operators remain within the same context. Never use `ThreadLocal` to pass transactions or bookmarks across operators.
 
-### Transaction boundary phải qua Spring proxy
+### Transaction Boundaries Must Go Through Spring Proxies
 
-@Transactional hoạt động qua proxy. Gọi một method transactional từ method khác trong cùng instance (self-invocation) có thể bỏ qua proxy và không mở transaction mới. Đặt transaction boundary ở public service method được gọi từ bean khác hoặc dùng TransactionalOperator nếu cần bao một đoạn pipeline cụ thể.
+`@Transactional` operates via proxies. Calling a transactional method from another method in the same instance (self-invocation) bypasses the proxy and opens no new transaction. Place transaction boundaries on public service methods invoked from other beans, or use `TransactionalOperator` when wrapping a specific pipeline segment.
 
-### Không chạy song song các query phụ thuộc trong cùng transaction
+### Do Not Run Dependent Queries in Parallel Inside the Same Transaction
 
-Các bước đọc/ghi có phụ thuộc thứ tự nên nối bằng flatMap hoặc then. Không dùng Mono.when hoặc zip để phát nhiều lệnh ghi đồng thời trong cùng một transaction/session nếu chưa xác minh driver và use case hỗ trợ. Trong bài này, đọc Student, đọc Course, ghi đăng ký và đọc lại summary cần thứ tự rõ ràng.
+Order-dependent read/write steps should be sequenced with `flatMap` or `then`. Do not use `Mono.when` or `zip` to dispatch multiple concurrent writes inside a single transaction/session unless verified to be supported by the driver and use case. Here, loading Student, loading Course, writing the enrollment, and reading the summary require a clear sequential order.
 
-### Xử lý lỗi đúng vị trí
+### Handle Errors in the Right Place
 
-- Dùng switchIfEmpty(Mono.error(...)) cho entity không tồn tại.
-- Dùng Mono.error(...) cho vi phạm nghiệp vụ cần rollback.
-- Có thể dùng onErrorMap để chuyển lỗi kỹ thuật thành exception domain, nhưng phải giữ error signal.
-- Không dùng onErrorResume(error -> Mono.just(defaultValue)) bên trong transaction nếu thay đổi trước đó cần rollback.
+- Use `switchIfEmpty(Mono.error(...))` for missing entities.
+- Use `Mono.error(...)` for business violations requiring rollback.
+- You may use `onErrorMap` to translate technical errors into domain exceptions, preserving the error signal.
+- Never use `onErrorResume(error -> Mono.just(defaultValue))` inside a transaction if prior writes must roll back.
 
-Nếu bắt buộc chuyển lỗi thành response bình thường, hãy xử lý sau khi transaction đã rollback hoặc đánh dấu transaction rollback-only bằng cơ chế phù hợp.
+If an error must be converted into a normal response, do so after the transaction has rolled back or mark the transaction rollback-only via the appropriate mechanism.
 
-## 15. Dùng TransactionalOperator khi cần transaction boundary bằng code
+## 15. Using TransactionalOperator for Programmatic Transaction Boundaries
 
-Ngoài @Transactional, Spring cung cấp TransactionalOperator cho reactive flow. Cách này hữu ích khi transaction boundary được xây dựng động hoặc không phù hợp với AOP proxy:
+Beyond `@Transactional`, Spring provides `TransactionalOperator` for reactive flows. This is useful when transaction boundaries are built dynamically or do not fit AOP proxies:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -973,9 +973,9 @@ public class EnrollmentWorkflow {
 }
 ```
 
-Trong ví dụ này, EnrollmentService.enrollAndRead đã có @Transactional; vì vậy không cần bọc thêm TransactionalOperator quanh cùng một method trong ứng dụng thực. Đoạn code chỉ minh họa API. Hãy chọn một nơi sở hữu transaction boundary để tránh lồng transaction không cần thiết.
+In this example, `EnrollmentService.enrollAndRead` already carries `@Transactional`; in a real app, do not wrap the same method twice with `TransactionalOperator`. The snippet merely demonstrates the API. Pick a single owner for the transaction boundary to avoid unnecessary nested transactions.
 
-Nếu chuyển transaction boundary hoàn toàn sang TransactionalOperator, bỏ annotation trên method được gọi và inject một operator được tạo từ đúng ReactiveNeo4jTransactionManager:
+If moving the transaction boundary entirely to `TransactionalOperator`, remove the annotation from the target method and inject an operator backed by the right `ReactiveNeo4jTransactionManager`:
 
 ```java
 TransactionalOperator operator =
@@ -984,99 +984,99 @@ TransactionalOperator operator =
 return workflow.as(operator::transactional);
 ```
 
-## 16. Bảo đảm nhất quán của bộ đếm và relationship
+## 16. Ensuring Consistency Between Counter and Relationships
 
-Course.enrolledCount là dữ liệu dẫn xuất từ số relationship ACTIVE. Bộ đếm giúp câu lệnh kiểm tra sức chứa đơn giản và dùng một property để tuần tự hóa các request. Tuy nhiên, bộ đếm chỉ đáng tin nếu mọi đường ghi đều duy trì invariant:
+`Course.enrolledCount` is derived data reflecting the number of `ACTIVE` relationships. The counter keeps capacity checks simple and provides a single property to serialize concurrent requests. However, the counter stays trustworthy only if every write path preserves the invariant:
 
 ```text
 Course.enrolledCount
-    = số relationship ENROLLED_IN có status = ACTIVE
+    = count of ENROLLED_IN relationships with status = ACTIVE
 ```
 
-Khi hủy đăng ký, cần thực hiện trong một transaction:
+When cancelling an enrollment, perform these steps in one transaction:
 
-1. Lấy write lock trên Course bằng một phép cập nhật có dependency trực tiếp vào property.
-2. Tìm relationship ACTIVE tương ứng với Student và Course.
-3. Chuyển status sang CANCELLED hoặc xóa relationship theo chính sách nghiệp vụ.
-4. Giảm enrolledCount đúng một lần nếu relationship ACTIVE thực sự tồn tại.
-5. Đọc lại summary trước khi commit.
+1. Acquire a write lock on Course via an update with a direct dependency on the property.
+2. Locate the matching `ACTIVE` relationship between Student and Course.
+3. Transition `status` to `CANCELLED` or delete the relationship according to business policy.
+4. Decrement `enrolledCount` exactly once only if the `ACTIVE` relationship actually existed.
+5. Read back the summary before committing.
 
-Không giảm bộ đếm nếu không tìm thấy relationship ACTIVE. Nếu request hủy bị gửi lặp, thao tác phải idempotent để không làm bộ đếm âm hoặc nhỏ hơn số relationship thật.
+Never decrement the counter if no `ACTIVE` relationship was found. If a cancel request is retried, the operation must be idempotent so the counter never goes negative or drops below the real relationship count.
 
-Nên có tác vụ kiểm tra định kỳ so sánh enrolledCount với số relationship ACTIVE. Nếu phát hiện sai lệch do dữ liệu cũ hoặc thao tác ngoài service, cần có quy trình reconciliation có audit.
+Schedule periodic verification comparing `enrolledCount` with the count of `ACTIVE` relationships. If drift is detected from legacy data or external writes, run an audited reconciliation process.
 
-## 17. Bookmark và read-your-writes
+## 17. Bookmarks and Read-Your-Writes
 
-Trong luồng enrollAndRead, query đọc summary chạy sau query ghi trong cùng Spring reactive transaction. Vì cả hai thao tác tham gia cùng transaction, query đọc nhìn thấy relationship vừa tạo mà chưa cần đợi transaction commit hoặc replication sang member khác.
+In `enrollAndRead`, the summary read query runs after the write query within the same Spring reactive transaction. Because both operations share the same transaction, the read query sees the newly created relationship immediately without waiting for commit or cluster replication.
 
-Sau khi transaction commit, SDN/Neo4j Driver quản lý bookmark cho các transaction tiếp theo. Nếu một request đọc độc lập chạy trên instance khác và cần thấy dữ liệu vừa ghi, đó là một causal flow mới; cần bảo đảm bookmark được truyền theo cơ chế phù hợp nếu yêu cầu read-your-writes xuyên instance.
+After the transaction commits, SDN and the Neo4j Driver manage causal bookmarks for subsequent transactions. If a separate read request hits another instance and must observe the just-written data, that is a new causal flow; ensure bookmarks are propagated appropriately when cross-instance read-your-writes is required.
 
-Không tự quản lý bookmark cho mọi thao tác thông thường. SDN đã tích hợp bookmark management vào transaction manager; chỉ cần cấu hình tường minh khi ứng dụng phải capture hoặc seed bookmark qua ranh giới session/process.
+Do not manage bookmarks manually for ordinary flows. SDN integrates bookmark management into the transaction manager; explicit configuration is needed only when capturing or seeding bookmarks across session or process boundaries.
 
-## 18. Các lỗi thường gặp trong capstone
+## 18. Common Pitfalls in the Capstone
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Repository reactive có nhưng @Transactional không rollback | Chưa khai báo ReactiveNeo4jTransactionManager | Đăng ký bean reactive transaction manager |
-| Transaction chỉ bao một query | Các thao tác được subscribe riêng | Nối toàn bộ publisher trong cùng pipeline |
-| @Transactional không có tác dụng khi gọi từ cùng class | Self-invocation bỏ qua proxy | Gọi qua bean proxy hoặc dùng TransactionalOperator |
-| Dùng PlatformTransactionManager cho Mono | Chọn nhầm transaction manager imperative | Dùng ReactiveTransactionManager |
-| Gọi block() làm chậm WebFlux | Chặn event loop | Trả publisher xuyên suốt controller/service |
-| Hai request cùng lấy chỗ cuối cùng | Đọc capacity rồi ghi ở các bước không khóa | Dùng phép cập nhật property có write lock và kiểm tra trong transaction |
-| enrolledCount tăng dù đăng ký bị từ chối | Lỗi bị nuốt thành kết quả thành công | Phát runtime error để transaction rollback |
-| Bộ đếm lệch số relationship | Có đường ghi/hủy bỏ qua bộ đếm | Duy trì invariant trong mọi command và reconciliation |
-| Không đọc thấy relationship vừa tạo | Query đọc chạy ở transaction khác hoặc ngoài pipeline | Đảm bảo client tham gia cùng Reactor Context |
-| Duplicate enrollment | Chỉ kiểm tra trước transaction, không kiểm tra trong lệnh ghi | Kiểm tra relationship ACTIVE trong cùng transaction |
-| Test chỉ mock repository | Không xác minh Cypher, lock hoặc rollback thật | Dùng Neo4j Testcontainers và StepVerifier |
-| Flux trả dữ liệu quá lớn | Không giới hạn số phần tử | Dùng pagination, limit và backpressure |
+| Reactive repositories exist yet `@Transactional` does not roll back | Missing `ReactiveNeo4jTransactionManager` bean | Register the reactive transaction manager bean |
+| Transaction wraps only one query | Operations were subscribed to separately | Chain all publishers inside one pipeline |
+| `@Transactional` has no effect when called from the same class | Self-invocation bypasses proxy | Call through a bean proxy or use `TransactionalOperator` |
+| Using `PlatformTransactionManager` for `Mono` | Picked imperative transaction manager by mistake | Use `ReactiveTransactionManager` |
+| Calling `block()` slows down WebFlux | Blocks event loop threads | Return publishers end-to-end across controllers and services |
+| Two requests both claim the last seat | Reading capacity and writing in unlocked steps | Use write-locking property update and check within one transaction |
+| `enrolledCount` increments despite rejected enrollment | Error swallowed into a success value | Emit a runtime error so the transaction rolls back |
+| Counter drifts from relationship count | Write/cancel path bypassed the counter | Enforce the invariant in all commands and add reconciliation |
+| Newly created relationship is invisible to read | Read query ran in a separate transaction or outside pipeline | Ensure client participates in the same Reactor Context |
+| Duplicate enrollment | Checked only before transaction, not inside write command | Verify `ACTIVE` relationship inside the same transaction |
+| Tests only mock repositories | Cypher, locking, and real rollbacks remain unverified | Use Neo4j Testcontainers and `StepVerifier` |
+| `Flux` returns huge payloads | Unbounded result set | Use pagination, limits, and backpressure |
 
-## 19. Checklist hoàn thành bài thực hành
+## 19. Lab Completion Checklist
 
-1. Student và Course có @Node, @Id và @Version phù hợp.
-2. Relationship ENROLLED_IN có @RelationshipProperties, @RelationshipId và @TargetNode.
-3. Repository kế thừa ReactiveNeo4jRepository.
-4. Spring context có ReactiveNeo4jTransactionManager.
-5. Service method trả về Mono hoặc Flux và dùng đúng reactive transaction manager.
-6. Tất cả thao tác đọc–ghi–đọc lại nằm trong cùng pipeline.
-7. Câu Cypher kiểm tra duplicate và capacity trong cùng transaction.
-8. Cập nhật bộ đếm có write lock trên Course để tuần tự hóa request cạnh tranh.
-9. Lỗi nghiệp vụ được phát thành error signal để rollback.
-10. Controller trả publisher cho WebFlux, không block.
-11. StepVerifier kiểm tra thành công, đăng ký trùng và hết chỗ.
-12. Integration test xác nhận bộ đếm và số relationship luôn khớp.
-13. Đã mô phỏng request đồng thời và đo lock contention.
+1. Student and Course have appropriate `@Node`, `@Id`, and `@Version`.
+2. ENROLLED_IN relationship has `@RelationshipProperties`, `@RelationshipId`, and `@TargetNode`.
+3. Repositories extend `ReactiveNeo4jRepository`.
+4. Spring context includes `ReactiveNeo4jTransactionManager`.
+5. Service methods return `Mono` or `Flux` and reference the reactive transaction manager.
+6. All read–write–re-read operations reside in the same pipeline.
+7. Cypher verifies duplicates and capacity within the same transaction.
+8. Counter update acquires a write lock on Course to serialize competing requests.
+9. Business errors are emitted as error signals to trigger rollback.
+10. Controller returns publishers to WebFlux without blocking.
+11. `StepVerifier` tests cover success, duplicate enrollment, and full capacity.
+12. Integration tests verify the counter and relationship count always match.
+13. Simulated concurrent requests and measured lock contention.
 
-## 20. Bài mở rộng
+## 20. Extensions
 
-Sau khi hoàn thành luồng cơ bản, có thể mở rộng theo các hướng:
+After finishing the core flow, you can extend it in the following directions:
 
-- Thêm chức năng hủy đăng ký và bảo đảm bộ đếm giảm đúng một lần.
-- Thêm trạng thái WAITLISTED khi khóa học hết chỗ.
-- Phát event sau commit để gửi email hoặc thông báo. Không gửi thông báo trước khi transaction commit thành công.
-- Dùng outbox node/relationship để bảo đảm event được phát bền vững sau commit.
-- Thêm phân trang cho danh sách học viên trong khóa học bằng Flux hoặc repository pageable phù hợp.
-- Thêm optimistic locking cho cập nhật thông tin Student/Course qua entity save.
-- Thêm retry có giới hạn cho lỗi transient; không retry lỗi nghiệp vụ như CourseFullException.
-- Thêm tracing và metrics để đo latency của từng bước trong pipeline.
+- Add cancellation and guarantee the counter decrements exactly once.
+- Add a `WAITLISTED` status when the course is full.
+- Emit post-commit events to send emails or notifications. Never send notifications before the transaction commits successfully.
+- Use an outbox node/relationship to reliably publish events after commit.
+- Add pagination for students enrolled in a course using `Flux` or an appropriate pageable repository method.
+- Add optimistic locking for Student/Course profile updates via entity save.
+- Add bounded retries for transient failures; never retry domain errors like `CourseFullException`.
+- Add tracing and metrics to measure latency of each pipeline stage.
 
-## 21. Tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao reactive repository trả về Mono hoặc Flux thay vì entity trực tiếp?
-2. Spring Boot có tự cấu hình ReactiveNeo4jTransactionManager khi Reactor có mặt không?
-3. Transaction reactive được lưu trong ThreadLocal hay Reactor Context?
-4. Vì sao mọi thao tác database trong một transaction phải ở cùng reactive pipeline?
-5. Điều gì xảy ra nếu gọi subscribe() bên trong service?
-6. @Transactional cần được gọi qua Spring proxy như thế nào?
-7. ReactiveNeo4jClient tham gia transaction hiện tại bằng cách nào?
-8. Vì sao đọc capacity rồi ghi relationship ở hai transaction riêng có thể vượt sức chứa?
-9. Câu SET c.enrolledCount = c.enrolledCount + 1 giúp tuần tự hóa cập nhật ra sao?
-10. Vì sao lỗi nghiệp vụ phải được phát thành error signal để rollback bộ đếm?
-11. StepVerifier kiểm tra những tín hiệu reactive nào?
-12. Vì sao test cần xác minh cả số relationship và bộ đếm sau rollback?
+1. Why do reactive repositories return `Mono` or `Flux` instead of entities directly?
+2. Does Spring Boot auto-configure `ReactiveNeo4jTransactionManager` when Reactor is present?
+3. Is a reactive transaction stored in `ThreadLocal` or Reactor Context?
+4. Why must all database operations in a transaction remain in the same reactive pipeline?
+5. What happens if you call `subscribe()` inside a service?
+6. How must `@Transactional` be invoked through a Spring proxy?
+7. How does `ReactiveNeo4jClient` join the active transaction?
+8. Why can reading capacity and writing a relationship in two separate transactions exceed capacity?
+9. How does `SET c.enrolledCount = c.enrolledCount + 1` serialize concurrent updates?
+10. Why must business errors be emitted as error signals to roll back the counter?
+11. Which reactive signals does `StepVerifier` assert?
+12. Why must tests verify both relationship count and counter after a rollback?
 
-Khi hoàn thành capstone, người học có thể xây dựng một use case đọc–ghi Neo4j hoàn toàn reactive, dùng repository cho thao tác entity, ReactiveNeo4jClient cho Cypher tùy chỉnh và một reactive transaction bao trọn kiểm tra nghiệp vụ, ghi graph và đọc lại kết quả. Đây là nền tảng để triển khai các workflow reactive phức tạp hơn mà vẫn giữ tính nguyên tử và nhất quán của dữ liệu.
+Upon completing this capstone, you can build a fully reactive Neo4j read–write use case using repositories for entity operations, `ReactiveNeo4jClient` for custom Cypher, and a single reactive transaction covering business validation, graph mutation, and re-reading results. This provides a solid foundation for implementing more complex reactive workflows while preserving data atomicity and consistency.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Working with NoSQL Technologies / Neo4j](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Data Neo4j — FAQ and reactive configuration](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

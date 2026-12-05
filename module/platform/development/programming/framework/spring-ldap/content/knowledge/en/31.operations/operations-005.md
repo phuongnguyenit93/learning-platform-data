@@ -1,95 +1,95 @@
-# Metrics cho search, bind, modify và pool trong Spring LDAP
+# Metrics for Search, Bind, Modify, and Pool in Spring LDAP
 
-## 1. Vì sao cần đo riêng từng thao tác LDAP?
+## 1. Why Measure Each LDAP Operation Separately?
 
-Trong hệ thống sử dụng **Spring LDAP**, một API đăng nhập hoặc tra cứu có thể phụ thuộc vào nhiều bước: lấy kết nối, bind, search, lookup và đôi khi modify entry. Khi response chậm hoặc phát sinh lỗi, chỉ nhìn vào health check `UP/DOWN` thường không đủ để trả lời liệu nguyên nhân là kết nối, xác thực, truy vấn thiếu chỉ mục, quyền truy cập hay nghẽn connection pool.
+In a system using **Spring LDAP**, a login or lookup API can depend on multiple steps: acquiring a connection, binding, searching, looking up entries, and occasionally modifying entries. When responses slow down or errors occur, looking solely at an `UP/DOWN` health check is usually not enough to tell whether the cause is networking, authentication, an unindexed query, access permissions, or connection pool contention.
 
-Bài học thuộc chương **Vận hành** của module **SPRING_LDAP** xây dựng một cách đo lường có hệ thống bằng **Micrometer** và **Spring Boot Actuator**, phù hợp khi ứng dụng sử dụng `ContextSource`, `LdapTemplate`, `LdapClient` hoặc ODM. Người học sẽ biết:
+This lesson in the **Operations** chapter of the **SPRING_LDAP** module builds a systematic measurement approach using **Micrometer** and **Spring Boot Actuator**, suitable whether the application uses `ContextSource`, `LdapTemplate`, `LdapClient`, or ODM. Learners will be able to:
 
-1. Định nghĩa metric cho `search`, `bind`, `modify` và pool với đơn vị, phạm vi đo, nhãn và ý nghĩa rõ ràng.
-2. Gắn phép đo tại đúng ranh giới thao tác, phân biệt latency toàn bộ lời gọi với latency trên LDAP server.
-3. Thiết kế bộ đếm, histogram, gauge và cảnh báo theo triệu chứng thực tế.
-4. Tránh lộ thông tin định danh, DN, filter, mật khẩu hoặc các thuộc tính nhạy cảm qua telemetry.
-5. Kiểm thử metric khi xảy ra timeout, retry, lỗi ACL, credential sai và pool cạn kết nối.
+1. Define metrics for `search`, `bind`, `modify`, and pools with clear units, measurement scopes, tags, and semantics.
+2. Place instrumentation at exact operation boundaries, distinguishing full call latency from LDAP server-side latency.
+3. Design counters, histograms, gauges, and alerts aligned with real operational symptoms.
+4. Prevent leaking identities, DNs, filters, passwords, or sensitive attributes through telemetry.
+5. Test metrics under timeouts, retries, ACL errors, bad credentials, and pool exhaustion.
 
-Các ví dụ giả định Java 17+, Spring Boot 3.x, `spring-ldap-core`, `spring-boot-starter-actuator` và registry Prometheus. Tên metric trong bài là **quy ước minh họa**, không phải tập metric mà Spring LDAP mặc định bảo đảm phát ra.
+Examples assume Java 17+, Spring Boot 3.x, `spring-ldap-core`, `spring-boot-starter-actuator`, and a Prometheus registry. Metric names in this lesson are **illustrative conventions**, not a default set guaranteed to be emitted by Spring LDAP out of the box.
 
-## 2. Bốn nhóm dữ liệu cần quan sát
+## 2. Four Data Groups to Observe
 
-| Nhóm | Câu hỏi vận hành | Metric cốt lõi |
+| Group | Operational Question | Core Metrics |
 | --- | --- | --- |
-| **Search / lookup** | Tìm kiếm có chậm, trả quá nhiều entry, gặp lỗi filter/ACL hoặc hết time limit không? | Tổng attempts, latency, error rate, số kết quả và kết quả bị giới hạn |
-| **Bind / xác thực** | Bind tới directory có thành công, chậm hoặc bị từ chối không? | Số lần bind, tỷ lệ thành công/thất bại, thời gian bind, lỗi mạng và lỗi credential |
-| **Modify / thay đổi entry** | Các thao tác ghi có thất bại, chậm hay không rõ đã commit không? | Attempt count, latency, kết quả quan sát được, lỗi quyền/schema/timeout |
-| **Connection pool** | Có đủ connection/context để mượn, có đợi lâu hoặc phải tạo nhiều kết nối mới không? | Active, idle, pending/waiters, max, thời gian borrow, timeout borrow, validation failures |
+| **Search / lookup** | Are searches slow, returning too many entries, failing filter/ACL checks, or hitting time limits? | Total attempts, latency, error rate, result counts, and truncated results |
+| **Bind / authentication** | Are directory binds succeeding, slow, or being rejected? | Bind count, success/failure rate, bind duration, network vs. credential errors |
+| **Modify / entry writes** | Are write operations failing, slow, or left in an uncertain commit state? | Attempt count, latency, observed outcomes, permission/schema/timeout errors |
+| **Connection pool** | Are enough connections/contexts available to borrow, are waiters piling up, or are new connections created frequently? | Active, idle, pending/waiters, max, borrow time, borrow timeouts, validation failures |
 
-**Không gộp mọi lỗi thành một nhóm “LDAP down”.** Bind sai mật khẩu và kết nối bị reset có thể cùng làm HTTP request thất bại nhưng cần hành động xử lý hoàn toàn khác nhau. Search trả zero entry là kết quả hợp lệ trong nhiều nghiệp vụ, còn lỗi `noSuchObject` ở base DN có thể là vấn đề cấu hình hoặc quyền.
+**Do not collapse all errors into one "LDAP down" bucket.** A bad bind password and a reset TCP connection can both fail an HTTP request, yet require completely different remediation. A search returning zero entries is valid in many workflows, whereas `noSuchObject` on a base DN may indicate misconfiguration or missing permissions.
 
-### 2.1. Metric đo điều gì: Timer, Counter, Gauge, DistributionSummary?
+### 2.1. What Each Metric Type Measures: Timer, Counter, Gauge, DistributionSummary?
 
-| Kiểu Micrometer | Ví dụ | Cách diễn giải |
+| Micrometer Type | Example | Interpretation |
 | --- | --- | --- |
-| `Timer` | `directory.ldap.operation` | Count và thời gian hoàn tất của từng attempt; có thể xuất histogram |
-| `Counter` | `directory.ldap.retry.attempts` | Số lần retry phát sinh, tăng đơn điệu |
-| `Gauge` | `directory.ldap.inflight`, `directory.ldap.pool.active` | Giá trị hiện tại tại lúc hệ thống scrape metric |
-| `DistributionSummary` | `directory.ldap.search.results` | Phân phối số entry được trả cho một lần search thành công |
-| `LongTaskTimer` (tùy chọn) | Tác vụ đồng bộ LDAP kéo dài nhiều phút | Theo dõi số job đang hoạt động và thời gian chạy của chúng |
+| `Timer` | `directory.ldap.operation` | Completion count and duration per attempt; can publish histograms |
+| `Counter` | `directory.ldap.retry.attempts` | Number of retries triggered, monotonically increasing |
+| `Gauge` | `directory.ldap.inflight`, `directory.ldap.pool.active` | Instantaneous value at the moment metrics are scraped |
+| `DistributionSummary` | `directory.ldap.search.results` | Distribution of entry counts returned by successful searches |
+| `LongTaskTimer` (optional) | Multi-minute LDAP sync jobs | Tracks active jobs and their elapsed execution time |
 
-Một `Timer` đã chứa số lượt hoàn tất, tổng thời gian và các giá trị thống kê được cấu hình. Tránh tạo thêm một `Counter` trùng hoàn toàn với count của Timer nếu hệ thống không có lý do đặc biệt: số đo trùng dễ bị cộng nhầm. **Gauge chỉ là ảnh chụp tại thời điểm scrape**; một spike rất ngắn giữa hai lần scrape có thể không xuất hiện.
+A `Timer` already records completion count, total time, and configured summary statistics. Avoid creating a duplicate `Counter` mirroring the Timer's count unless there is a specific reason: duplicate counts are easily double-counted. **A Gauge is only a point-in-time snapshot at scrape time**; brief spikes between scrapes may not appear.
 
-### 2.2. Phân biệt request, operation và attempt
+### 2.2. Distinguishing Request, Operation, and Attempt
 
-Một request HTTP có thể thực hiện nhiều LDAP operation. Một operation có thể có nhiều **attempt** nếu hệ thống retry. Cần thống nhất ngữ nghĩa:
+One HTTP request can execute multiple LDAP operations. One operation can have multiple **attempts** when retries occur. Align on consistent terminology:
 
 ~~~mermaid
 flowchart LR
-    A["1 HTTP request"] --> B["LDAP search logic"]
+    A["1 HTTP request"] --> B["Logical LDAP search"]
     B --> C["Attempt 1: timeout"]
     B --> D["Attempt 2: success"]
-    A --> E["LDAP bind logic"]
+    A --> E["Logical LDAP bind"]
     E --> F["Attempt 1: success"]
 ~~~
 
-Ví dụ minh họa trên có **một HTTP request, hai operation logic và ba LDAP attempts**. Nếu Timer được đặt **bên trong vòng retry**, nó ghi ba lượt; nếu đặt **bao toàn bộ vòng retry**, nó ghi hai lượt và gồm cả thời gian backoff. Cả hai đều hữu ích nhưng phải có tên khác nhau, chẳng hạn:
+The illustration above shows **one HTTP request, two logical operations, and three LDAP attempts**. If a Timer sits **inside the retry loop**, it records three samples; if it **wraps the whole retry loop**, it records two samples including backoff time. Both are useful, but they must carry distinct names, such as:
 
-- `directory.ldap.operation`: **một LDAP attempt**, tính từ trước khi mượn context đến khi API trả kết quả hoặc ném exception.
-- `directory.ldap.request`: toàn bộ một công việc logic dùng LDAP, bao gồm retry/backoff nếu được bọc ở mức đó.
-- `directory.ldap.retry.attempts`: chỉ đếm các attempts từ lần thứ hai trở đi.
+- `directory.ldap.operation`: **a single LDAP attempt**, measured from before borrowing a context until the API returns or throws.
+- `directory.ldap.request`: an entire logical unit of LDAP work, including retry/backoff if wrapped at that boundary.
+- `directory.ldap.retry.attempts`: counts only attempts starting from the second attempt onward.
 
-Không ghi nhãn `outcome=success` cho retry lần đầu thất bại chỉ vì request cuối cùng thành công; khi đó metric sẽ che giấu suy giảm mạng.
+Never tag a failed first attempt with `outcome=success` just because the final request succeeded; doing so hides network degradation in metrics.
 
-## 3. Thiết kế tên metric, đơn vị và nhãn
+## 3. Designing Metric Names, Units, and Tags
 
-Nên chuẩn hóa tên metric và tập nhãn trước khi viết code. Một thiết kế khả thi:
+Standardize metric names and tag sets before writing code. One practical design:
 
-| Tên Micrometer | Loại | Tags có thể dùng | Giá trị cần đọc |
+| Micrometer Name | Type | Allowed Tags | Readings to Watch |
 | --- | --- | --- | --- |
-| `directory.ldap.operation` | Timer | `operation`, `outcome`, `error`, `backend` | Attempts/s, duration p95/p99, error rate |
-| `directory.ldap.inflight` | Gauge | `backend` (nếu có) | Số LDAP attempts đang chạy trong JVM |
-| `directory.ldap.search.results` | DistributionSummary | `query_type` | Số entry trả về mỗi search |
+| `directory.ldap.operation` | Timer | `operation`, `outcome`, `error`, `backend` | Attempts/s, p95/p99 duration, error rate |
+| `directory.ldap.inflight` | Gauge | `backend` (if applicable) | In-flight LDAP attempts inside the JVM |
+| `directory.ldap.search.results` | DistributionSummary | `query_type` | Entries returned per search |
 | `directory.ldap.retry.attempts` | Counter | `operation`, `reason` | Retry amplification |
-| `directory.ldap.pool.active` | Gauge | `pool` | Context đang được mượn |
-| `directory.ldap.pool.idle` | Gauge | `pool` | Context rỗi |
-| `directory.ldap.pool.pending` | Gauge | `pool` | Thread đang chờ borrow |
-| `directory.ldap.pool.max` | Gauge | `pool` | Giới hạn connection/context |
-| `directory.ldap.pool.borrow` | Timer | `pool`, `outcome` | Latency mượn context |
-| `directory.ldap.pool.validation.failures` | Counter | `pool` | Context hỏng bị phát hiện trong validation |
+| `directory.ldap.pool.active` | Gauge | `pool` | Contexts currently borrowed |
+| `directory.ldap.pool.idle` | Gauge | `pool` | Idle contexts |
+| `directory.ldap.pool.pending` | Gauge | `pool` | Threads waiting to borrow |
+| `directory.ldap.pool.max` | Gauge | `pool` | Connection/context pool limit |
+| `directory.ldap.pool.borrow` | Timer | `pool`, `outcome` | Context borrow latency |
+| `directory.ldap.pool.validation.failures` | Counter | `pool` | Broken contexts caught during validation |
 
-Tập giá trị nhãn nên **nhỏ và hữu hạn**:
+Tag value sets must be **small and bounded**:
 
-- `operation`: `search`, `lookup`, `bind`, `modify`, `delete`... (chỉ những thao tác có thật).
+- `operation`: `search`, `lookup`, `bind`, `modify`, `delete`... (only real operations).
 - `outcome`: `success`, `error`.
 - `error`: `none`, `auth`, `access`, `network`, `timeout`, `schema`, `server`, `other`.
-- `backend` và `pool`: tên logic được cấu hình sẵn như `primary`, `read-replica`, `authentication`; không lấy từ input người dùng.
-- `query_type`: nhóm truy vấn đã biết, ví dụ `find_user_by_uid`, `find_groups_by_member`; không đưa nguyên filter LDAP vào nhãn.
+- `backend` and `pool`: preconfigured logical names such as `primary`, `read-replica`, `authentication`; never derived from user input.
+- `query_type`: known query categories such as `find_user_by_uid`, `find_groups_by_member`; never put raw LDAP filters in tags.
 
-**Tuyệt đối không dùng** mật khẩu, user DN, email, `uid`, IP người dùng, filter động, giá trị thuộc tính, số điện thoại hay mã truy vết duy nhất làm metric tag. Những giá trị này có cardinality lớn, làm tăng chi phí lưu trữ và có thể tiết lộ dữ liệu nhạy cảm. Khi cần điều tra cụ thể, dùng log/trace có kiểm soát truy cập, chính sách retention và cơ chế che dữ liệu.
+**Never use** passwords, user DNs, emails, `uid`, client IPs, dynamic filters, attribute values, phone numbers, or unique trace IDs as metric tags. Such values explode cardinality, inflate storage costs, and can expose sensitive data. When specific incident investigation is required, use access-controlled logs/traces with retention policies and data masking.
 
-## 4. Chuẩn bị Micrometer và Actuator
+## 4. Preparing Micrometer and Actuator
 
-Spring Boot Actuator sử dụng Micrometer làm cơ chế đo metric trong ứng dụng. Nếu muốn xuất Prometheus, dự án cần `spring-boot-starter-actuator` và `micrometer-registry-prometheus` tương thích với phiên bản Boot; Spring LDAP không tự xuất đủ các phép đo nghiệp vụ như bảng trên.
+Spring Boot Actuator uses Micrometer as the in-application metrics engine. To export Prometheus metrics, the project needs `spring-boot-starter-actuator` and `micrometer-registry-prometheus` compatible with your Boot version; Spring LDAP does not automatically emit the full business-level metrics shown in the table above.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 # application.yml
@@ -108,23 +108,23 @@ management:
       slo:
         "[directory.ldap.operation]": 50ms,100ms,250ms,500ms,1s,2s
 
-# Chỉ là ví dụ; endpoint telemetry phải được bảo vệ bằng cơ chế
-# xác thực, network policy và cấu hình quan sát của môi trường.
+# Illustrative example only; telemetry endpoints must be protected by
+# authentication, network policy, and the environment's observability configuration.
 ~~~
 
-Các SLO bucket trong YAML chỉ minh họa độ phân giải; lựa chọn thật phải dựa trên độ trễ quan sát được, yêu cầu người dùng và lưu lượng. Bật histogram làm tăng số time series theo tích số của các tổ hợp tag × bucket; cần tính chi phí và loại bỏ các nhãn không cần thiết.
+The SLO buckets in YAML only illustrate bucket resolution; real choices must reflect observed latency, user expectations, and traffic volume. Enabling histograms multiplies time-series count by tag combinations × buckets; account for cardinality cost and drop unnecessary tags.
 
-Sau khi khởi động:
+After startup:
 
-- `GET /actuator/metrics` cho biết các meter đã đăng ký.
-- `GET /actuator/metrics/directory.ldap.operation` cho phép xem timer theo tên Micrometer khi đã có mẫu.
-- `GET /actuator/prometheus` xuất dữ liệu theo định dạng Prometheus nếu registry được cấu hình và endpoint được bật.
+- `GET /actuator/metrics` lists registered meters.
+- `GET /actuator/metrics/directory.ldap.operation` inspects the timer by Micrometer name once samples exist.
+- `GET /actuator/prometheus` exports metrics in Prometheus format if the registry is configured and the endpoint is exposed.
 
-**Bảo vệ endpoint metric:** không công khai Prometheus endpoint ra Internet. Giới hạn quyền truy cập bằng Spring Security, reverse proxy, network policy hoặc kênh giám sát nội bộ. Những thống kê về xác thực thất bại và topology có thể là thông tin vận hành nhạy cảm.
+**Securing metric endpoints:** never expose the Prometheus endpoint to the public Internet. Restrict access via Spring Security, a reverse proxy, network policies, or internal monitoring channels. Statistics on failed authentications and topology can be operationally sensitive.
 
-## 5. Viết lớp instrument dùng chung cho LDAP attempt
+## 5. Writing a Shared Instrumentation Class for LDAP Attempts
 
-Ví dụ sau đặt Timer quanh một thao tác đồng bộ. `System.nanoTime()` được dùng để đo elapsed time; `Timer.record(..., TimeUnit.NANOSECONDS)` ghi nhận cả lượt thành công lẫn lượt ném exception. Tên tag và nhóm lỗi được cố định để tránh cardinality tăng ngoài ý muốn.
+The example below wraps a synchronous operation in a Timer. `System.nanoTime()` measures elapsed time; `Timer.record(..., TimeUnit.NANOSECONDS)` records both successes and thrown exceptions. Tag names and error categories are fixed to prevent unintended cardinality growth.
 
 ~~~java
 import java.net.ConnectException;
@@ -161,7 +161,7 @@ public class DirectoryLdapMetrics {
     }
 
     public <T> T measure(String operation, Supplier<T> ldapAttempt) {
-        // operation phải thuộc tập tên cố định do code định nghĩa.
+        // operation must belong to a fixed set of names defined in code.
         long started = System.nanoTime();
         String outcome = "success";
         String error = "none";
@@ -208,7 +208,7 @@ public class DirectoryLdapMetrics {
         boolean timeout = false;
 
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            // Nhóm auth và TLS cần được ưu tiên trước lỗi connection bao ngoài.
+            // Auth and TLS errors must take priority over an outer connection error.
             if (cause instanceof javax.naming.AuthenticationException) {
                 return "auth";
             }
@@ -243,33 +243,33 @@ public class DirectoryLdapMetrics {
 }
 ~~~
 
-Đoạn mã này minh họa phép đo trực tiếp. Một hệ thống hoàn chỉnh cần kiểm thử mapper lỗi với các exception do **phiên bản Spring LDAP và LDAP provider thực tế** trả về; các exception có thể được chuyển đổi sang kiểu Spring và không luôn chứa JNDI cause. Nếu cần phân biệt result code 49, 50, 51, 52 hoặc các chi tiết của Active Directory, hãy trích xuất từ kiểu dữ liệu có cấu trúc được provider hỗ trợ, không phân tích chuỗi exception message tùy tiện.
+This snippet illustrates direct instrumentation. A complete production system should test the error mapper against exceptions returned by the **actual Spring LDAP version and LDAP provider** in use; exceptions may be translated to Spring types and do not always preserve a JNDI cause. If you need to distinguish result codes 49, 50, 51, 52 or Active Directory-specific details, extract them from structured types supported by the provider rather than parsing arbitrary exception message strings.
 
-**Ranh giới đo:** Timer bắt đầu ngay trước `ldapAttempt.get()` và kết thúc khi lời gọi trở về hoặc ném lỗi, nên có thể bao gồm chờ pool, tạo kết nối, bind dịch vụ ngầm, search, mapping và đóng context. **Không được ghi tên metric này thành “server processing time”**, vì chỉ LDAP server mới biết thời gian xử lý nội bộ chính xác. Muốn biết riêng pool borrow hoặc bind ngầm, cần gắn đo tại tầng tương ứng.
+**Measurement boundary:** the Timer starts right before `ldapAttempt.get()` and stops when the call returns or throws, so it can encompass pool wait, connection creation, implicit service binds, search, mapping, and closing the context. **Never label this metric "server processing time"**, since only the LDAP server knows its exact internal execution time. To isolate pool borrow or implicit binds, instrument those layers directly.
 
-Trong triển khai thật, các tag như `operation`, `reason` và `queryType` phải xuất phát từ **hằng số/enum**, không truyền trực tiếp chuỗi từ request. Với code đồng bộ trên virtual thread hay platform thread, phép đo hoạt động tương tự; gauge chỉ đếm đoạn code thực sự đi qua lớp instrument.
+In real deployments, tags such as `operation`, `reason`, and `queryType` must come from **constants/enums**, never directly from request strings. For synchronous code on virtual threads or platform threads, measurement behaves the same way; the gauge counts only code paths that actually pass through the instrumentation class.
 
-### 5.1. Vì sao không dùng một tag exception lấy nguyên tên class?
+### 5.1. Why Not Use a Raw Exception Class Name as a Tag?
 
-Có thể dùng tên class trong log được kiểm soát truy cập để điều tra. Tuy nhiên, tag metric như `error=some.long.CustomExceptionWithUserId...` gây cardinality và báo cáo không ổn định. Bộ phân loại cố định ít nhóm giúp ghép biểu đồ, đặt alert và so sánh các phiên bản. Nhãn `other` cần có cảnh báo điều tra khi chiếm tỷ lệ bất thường.
+Class names can be logged in access-controlled logs for troubleshooting. However, metric tags like `error=some.long.CustomExceptionWithUserId...` cause unstable cardinality and fragmented reports. A fixed classifier with a handful of buckets makes dashboards, alerts, and release comparisons consistent. The `other` bucket should trigger an investigation alert whenever it accounts for an unusual share of errors.
 
-### 5.2. Lưu ý về số lần retry
+### 5.2. Notes on Retry Counts
 
-Nếu mã nghiệp vụ gọi `metrics.measure("search",...)` **bên trong** vòng retry, Timer đếm từng attempt. Dùng `metrics.recordRetry("search", "network")` chỉ khi thật sự bắt đầu attempt bổ sung; không tăng bộ đếm retry ở lần gốc hoặc chỉ vì đã quyết định retry nhưng deadline ngăn không cho chạy.
+If business code invokes `metrics.measure("search",...)` **inside** the retry loop, the Timer records each attempt. Call `metrics.recordRetry("search", "network")` only when actually starting an extra attempt; do not increment the retry counter on the initial attempt, nor when a retry was considered but skipped because the deadline expired.
 
-Với LDAP modify, tuyệt đối không tự động retry khi socket timeout: server có thể đã commit thay đổi nhưng client mất response. Một timer ghi `outcome=error` có nghĩa **client không nhận được kết quả thành công**, không chứng minh directory chưa cập nhật dữ liệu.
+For LDAP modify, never automatically retry on a socket timeout: the server may have committed the change while the client lost the response. A timer recording `outcome=error` means **the client did not receive a successful confirmation**, not that the directory failed to update the data.
 
-## 6. Đo search và lookup
+## 6. Measuring Search and Lookup
 
-Search thường là điểm phát sinh chi phí lớn nhất vì scope rộng, filter không có index hoặc trả nhiều entry. Khi instrument search, cần ít nhất:
+Search is typically the highest-cost path because of broad scopes, unindexed filters, or large result sets. When instrumenting search, capture at least:
 
-- **Latency một attempt** và error category;
-- **Số entry trả về** nếu search hoàn tất;
-- **Loại truy vấn** hữu hạn, ví dụ `find_user_by_uid`;
-- Tỷ lệ **zero result**, **truncated/limit exceeded** nếu nghiệp vụ cần phân biệt;
-- Timeout, size limit, referral, page count khi sử dụng các tính năng đó.
+- **Per-attempt latency** and error category;
+- **Returned entry count** when the search completes;
+- **Bounded query type**, e.g., `find_user_by_uid`;
+- Rates of **zero results** and **truncated/limit exceeded** if business logic needs to distinguish them;
+- Timeouts, size limits, referrals, and page counts when those features are used.
 
-Ví dụ truy vấn tìm người dùng theo `uid`:
+Example looking up a user by `uid`:
 
 ~~~java
 import java.util.List;
@@ -305,7 +305,7 @@ public class DirectorySearchService {
             controls.setSearchScope(SearchControls.ONELEVEL_SCOPE);
             controls.setReturningAttributes(new String[] {"cn"});
             controls.setCountLimit(5);
-            controls.setTimeLimit(1500);  // ms, giới hạn search
+            controls.setTimeLimit(1500);  // ms, search limit
 
             String filter = new EqualsFilter("uid", uid).encode();
 
@@ -329,28 +329,28 @@ public class DirectorySearchService {
 }
 ~~~
 
-Giá trị tìm kiếm được encode bởi `EqualsFilter`, không ghép raw user input vào LDAP filter. DN gốc tìm kiếm là `ou=people` tương đối với base DN đã thiết lập trong `ContextSource`; `ONELEVEL_SCOPE` chỉ xét các entry con trực tiếp, không tự động tìm dưới mọi OU lồng nhau. Cần chọn scope, filter và index phù hợp DIT/schema thực tế.
+The search value is encoded via `EqualsFilter` instead of concatenating raw user input into an LDAP filter. The search base `ou=people` is relative to the base DN configured in `ContextSource`; `ONELEVEL_SCOPE` examines only immediate children and does not traverse nested OUs automatically. Choose scope, filters, and indexes to fit the actual DIT/schema.
 
-### 6.1. Ba trường hợp dễ bị hiểu nhầm
+### 6.1. Three Frequently Misunderstood Cases
 
-**Trả zero entry hợp lệ:** người dùng không tồn tại hoặc không khớp filter. Đây có thể là `outcome=success` của một search, kèm phân phối result count bằng 0; không nên coi zero result đồng nghĩa LDAP unavailable.
+**Valid zero-entry return:** the user does not exist or matches no filter. This is `outcome=success` for a search, accompanied by a result count of 0; never equate zero results with LDAP unavailability.
 
-**Bị giới hạn kết quả:** nếu API chỉ yêu cầu 5 entry và nhận đúng 5, điều đó chưa chứng minh thư mục chỉ có 5 entry. Nếu nghiệp vụ cần nhận biết bị cắt cụt, nên thiết kế search và status riêng; không dựa vào số kết quả bằng ngưỡng để khẳng định chắc chắn bị truncate.
+**Truncated result sets:** if an API requests up to 5 entries and receives 5, that does not prove the directory holds only 5 entries. If business logic must detect truncation, design dedicated search handling and status indicators; never treat `count == limit` as definitive proof of truncation.
 
-**Query chậm nhưng server vẫn khỏe:** một `search` thiếu chỉ mục có thể chậm trong khi lookup theo DN nhanh. So sánh p95 theo `query_type` và server index/search log, tránh kết luận toàn LDAP server bị lỗi.
+**Slow query while the server is healthy:** an unindexed `search` can be slow while single-DN lookups stay fast. Compare p95 by `query_type` alongside server index/search logs instead of concluding the entire LDAP server is unhealthy.
 
-Nếu dùng tìm kiếm phân trang, đo cả số trang, số entry và tổng thời gian phiên; retry một trang có thể phát sinh dữ liệu trùng khi tập entry thay đổi giữa các lần đọc. Nếu thao tác read chạy qua `LdapClient` hay ODM, áp dụng lớp instrument ở ranh giới nghiệp vụ tương ứng; tránh đo trùng một lần gọi ở nhiều tầng rồi cộng các metric như thể là nhiều request độc lập.
+When using paged searches, track page count, entry count, and total session duration; retrying a single page can produce duplicates if matching entries change between pages. If reads run via `LdapClient` or ODM, place instrumentation at the corresponding business boundary; avoid double-instrumenting the same call across multiple layers and summing metrics as if they were independent requests.
 
-## 7. Đo bind: phân biệt xác thực và kết nối
+## 7. Measuring Bind: Distinguishing Authentication from Connectivity
 
-“Bind” có thể mang hai ý nghĩa vận hành khác nhau:
+"Bind" can carry two different operational meanings:
 
-1. **Service bind:** ứng dụng dùng DN/mật khẩu dịch vụ để tạo context, sau đó search.
-2. **User bind:** ứng dụng thử xác thực thông tin đăng nhập của một người dùng.
+1. **Service bind:** the application uses a service DN/password to open a context and then perform searches.
+2. **User bind:** the application validates a user's login credentials.
 
-Khi `LdapTemplate` mượn context và thực hiện một service bind ngầm, thời gian đó có thể được **gộp trong timer search**. Muốn đo riêng mọi service bind thực tế, cần instrument ở `ContextSource`/cơ chế kết nối hoặc thu thập số liệu từ LDAP server; chỉ đặt Timer quanh `LdapTemplate.search` không tự tạo được “bind latency” chính xác.
+When `LdapTemplate` borrows a context and performs an implicit service bind, that duration may be **folded into the search timer**. To measure every actual service bind separately, instrument `ContextSource`/the connection layer or collect server-side LDAP metrics; wrapping `LdapTemplate.search` alone does not yield accurate "bind latency."
 
-Có thể đo một lần user bind được gọi tường minh qua `ContextSource`:
+You can measure an explicit user bind invoked via `ContextSource`:
 
 ~~~java
 import javax.naming.directory.DirContext;
@@ -380,7 +380,7 @@ public class DirectoryBindService {
         metrics.measure("bind", () -> {
             DirContext context = null;
             try {
-                // DN và password không được đưa vào metric hoặc log.
+                // DN and password must never be placed in metrics or logs.
                 context = contextSource.getContext(userDn, password);
                 return Boolean.TRUE;
             } finally {
@@ -391,26 +391,26 @@ public class DirectoryBindService {
 }
 ~~~
 
-Ở ví dụ này, xác thực thất bại được ném ra để tầng gọi chuyển thành phản hồi đăng nhập phù hợp theo chính sách bảo mật. Nếu method bắt lỗi credential rồi **trả false bên trong** `metrics.measure`, metric có thể ghi nhầm `outcome=success`. Hãy để instrument nhìn thấy lỗi rồi xử lý ngoại lệ ở tầng cao hơn, hoặc truyền trạng thái xác thực vào một API đo lường thiết kế riêng.
+In this example, failed authentication throws an exception so the caller can translate it into a security-compliant login response. If a method catches credential errors and **returns false inside** `metrics.measure`, the metric would wrongly record `outcome=success`. Let the instrumentation observe the error and handle the exception higher up, or pass the auth outcome into a dedicated measurement API.
 
-Để tránh tấn công dò tài khoản qua thông báo lỗi, phản hồi tới người dùng nên tổng quát; metric có thể phân biệt `auth` với `network` nhưng vẫn phải bảo vệ quyền truy cập. Không dùng nhãn `userDn`, `uid`, email, password hay thông tin phiên đăng nhập. Nếu ứng dụng dùng Spring Security LDAP AuthenticationManager, đo ở ranh giới xác thực thật và ghi nhận outcome sau khi cơ chế xác thực đã quyết định; không thêm một bind riêng chỉ để lấy metric vì điều đó tạo tải và có thể gây khóa tài khoản.
+To prevent account-enumeration attacks through error messages, keep user-facing messages generic; metrics may distinguish `auth` from `network`, provided access to metrics is properly restricted. Never include `userDn`, `uid`, email, password, or session data in tags. If the application uses Spring Security's LDAP `AuthenticationManager`, instrument at the real authentication boundary and record the outcome after the auth mechanism decides; never issue an extra bind solely to emit a metric, as that adds load and risks locking accounts.
 
-### 7.1. Phân tích tỷ lệ bind thất bại
+### 7.1. Analyzing Bind Failure Rates
 
-Tỷ lệ lỗi `auth` cao có thể do người dùng nhập sai mật khẩu hoặc một secret dịch vụ đã hết hạn. Hai hiện tượng này cần phân loại bằng **loại bind logic**, ví dụ `bind_purpose=service` hoặc `user`, nếu hệ thống có thể gắn nhãn này **mà không tiết lộ danh tính**. Đối chiếu với LDAP server log, chính sách khóa tài khoản, xoay vòng secret và thời điểm deploy.
+A spike in `auth` errors may stem from users mistyping passwords or an expired service secret. Distinguish these using a **logical bind purpose** tag, such as `bind_purpose=service` or `user`, if your system can tag it **without revealing identities**. Cross-check LDAP server logs, account lockout policies, secret rotations, and deployment timestamps.
 
-`auth_failure` không nên mặc định được tính như “LDAP server availability failure” khi lập SLO hạ tầng. Một mật khẩu sai không cho biết directory đang không sẵn sàng.
+`auth_failure` should not automatically count as "LDAP server availability failure" in infrastructure SLOs. A wrong user password does not mean the directory is unavailable.
 
-## 8. Đo modify và các thao tác ghi
+## 8. Measuring Modify and Write Operations
 
-`modify`, `add`, `delete` và `modDN` tạo thay đổi trạng thái, do đó phải tách khỏi search và bind khi lập dashboard. Với modify, đo:
+`modify`, `add`, `delete`, and `modDN` mutate directory state and therefore must be separated from searches and binds on dashboards. For modify operations, track:
 
-- Attempts và latency theo operation;
-- Kết quả client quan sát (`success`, `error` và nhóm lỗi);
-- Số thao tác bị chặn bởi ACL, schema constraint hoặc optimistic concurrency nếu có;
-- Số trường hợp timeout/đứt mạng sau khi request đã gửi mà **trạng thái commit còn chưa rõ**.
+- Attempts and latency by operation;
+- Client-observed outcome (`success`, `error`, and error category);
+- Operations rejected by ACLs, schema constraints, or optimistic concurrency checks, if used;
+- Timeouts/network drops after sending the request where **commit status remains unknown**.
 
-Ví dụ modify một thuộc tính duy nhất với DN đã được xây dựng/kiểm soát bởi ứng dụng:
+Example modifying a single attribute on an application-constructed/controlled DN:
 
 ~~~java
 import javax.naming.Name;
@@ -447,29 +447,29 @@ public class DirectoryModifyService {
 }
 ~~~
 
-**Yêu cầu trước khi chạy**: `entryDn` phải là DN tương đối hoặc tuyệt đối phù hợp với `ContextSource` mà dự án sử dụng và được xác minh thuộc nhánh cho phép cập nhật; account bind phải có ACL chỉ sửa thuộc tính cần thiết. Không cho phép client HTTP cung cấp tùy ý DN hoặc attribute name để đi vòng kiểm soát truy cập.
+**Prerequisites before running:** `entryDn` must be a relative or absolute DN matching the project's `ContextSource` configuration and verified to belong to an updatable branch; the bind account must have ACLs restricted strictly to the required attributes. Never allow HTTP clients to supply arbitrary DNs or attribute names to bypass access controls.
 
-Với lỗi mạng sau khi gửi modify, Timer ghi `outcome=error` vì phía client không nhận được thành công. LDAP server có thể đã commit rồi mất response; **không đọc metric lỗi thành “ghi thất bại chắc chắn”**. Cần kiểm tra server audit log, entry state và chiến lược idempotency/compare-and-set nếu phải khôi phục. Không tự retry modify chỉ vì nhận timeout.
+On a network error after sending a modify, the Timer records `outcome=error` because the client did not receive confirmation. The LDAP server may have committed the change and lost the response; **never interpret an error metric as "write definitely failed."** Inspect server audit logs, current entry state, and idempotency/compare-and-set mechanisms before attempting recovery. Never auto-retry modifies merely on timeout.
 
-## 9. Connection pool: đo đúng tài nguyên thật
+## 9. Connection Pools: Measuring the Real Resource
 
-Connection pool cho LDAP có thể nằm trong **JNDI provider**, `PoolingContextSource` hoặc pool khác do ứng dụng tự cấu hình. Các loại pool không mặc nhiên có chung API metric.
+LDAP connection pools may live inside the **JNDI provider**, `PoolingContextSource`, or a custom application-configured pool. Different pool implementations do not share a single default metrics API.
 
-Các chỉ số vận hành ưu tiên:
+Priority operational metrics:
 
-| Metric | Ý nghĩa | Khi bất thường |
+| Metric | Meaning | When Abnormal |
 | --- | --- | --- |
-| `active` | Số connection/context đang được mượn | Gần `max` lâu dài có thể là cạn pool hoặc operation chậm |
-| `idle` | Số connection/context đang rỗi | Idle bằng 0 liên tục khi tải tăng có thể là thiếu capacity |
-| `pending`/`waiters` | Request đang chờ mượn | Pool đã trở thành nút thắt, latency tăng trước khi LDAP call chạy |
-| `max` | Giới hạn capacity trong pool | Cần so với số replica và giới hạn LDAP server |
-| Borrow latency | Thời gian lấy được context | p95/p99 tăng khi pool bị tranh chấp |
-| Borrow timeout/rejection | Không mượn được trước thời hạn | Dấu hiệu cạn pool hoặc policy timeout quá ngắn |
-| Create/close/evict/validation failure | Vòng đời context | Pool churn cao, kết nối stale hoặc LDAP/network biến động |
+| `active` | Connections/contexts currently borrowed | Sustained near `max` suggests pool exhaustion or slow operations |
+| `idle` | Idle connections/contexts | Consistently 0 under rising load may signal insufficient capacity |
+| `pending`/`waiters` | Requests waiting to borrow | The pool has become a bottleneck; latency rises before LDAP calls run |
+| `max` | Pool capacity limit | Compare against replica count and LDAP server connection limits |
+| Borrow latency | Time to acquire a context | p95/p99 spikes under pool contention |
+| Borrow timeout/rejection | Failed to borrow before deadline | Sign of pool exhaustion or overly aggressive borrow timeouts |
+| Create/close/evict/validation failure | Context lifecycle | High pool churn, stale sockets, or LDAP/network instability |
 
-**Ranh giới kỹ thuật quan trọng:** `LdapContextSource.setPooled(true)` bật cơ chế JNDI pooling, nhưng API đó không bảo đảm cung cấp đủ `active`/`pending`/`borrow time` cho Micrometer. Không xây một gauge đặt tên `directory.ldap.pool.active` rồi gán bằng số operation đang chạy; đó là **in-flight LDAP calls**, không phải connection thực sự được pool mượn.
+**Critical technical boundary:** `LdapContextSource.setPooled(true)` enables JNDI provider pooling, but that API does not guarantee exposing `active`/`pending`/`borrow time` to Micrometer. Never create a gauge named `directory.ldap.pool.active` backed by active method calls; that measures **in-flight LDAP calls**, not actual connections borrowed from a pool.
 
-Nếu ứng dụng dùng **Apache Commons Pool 2** và **có quyền truy cập tới `GenericObjectPool<?>` thật**, có thể đăng ký gauge qua API của pool:
+If the application uses **Apache Commons Pool 2** and **has direct access to the real `GenericObjectPool<?>`**, you can register gauges against the pool API:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -507,41 +507,41 @@ public final class CommonsPoolLdapMeters {
 }
 ~~~
 
-Đoạn mã trên **đòi hỏi một pool thật có API `GenericObjectPool` và dependency `commons-pool2`**. Nó không phải API mặc định để truy cập internal JNDI pool. Nếu wrapper `PoolingContextSource` không expose pool hoặc dùng thư viện khác, hãy dùng API/JMX metric được thư viện hỗ trợ hoặc instrument việc mượn/trả context ở tầng được phép. Không sửa cấu trúc pool chỉ để có một gauge, và không báo một giá trị suy đoán như số liệu thực.
+The snippet above **requires a real pool exposing the `GenericObjectPool` API and the `commons-pool2` dependency**. It is not a built-in API for inspecting an internal JNDI pool. If a `PoolingContextSource` wrapper does not expose the pool or uses a different library, use library-supported APIs/JMX metrics or instrument borrow/return at a permitted layer. Never alter pool architecture solely to wire a gauge, and never report estimated values as real pool metrics.
 
-### 9.1. Gauge và vòng đời đối tượng
+### 9.1. Gauges and Object Lifecycle
 
-Micrometer thường giữ tham chiếu yếu đến đối tượng được đo bằng gauge. Đối tượng pool phải có vòng đời lâu dài và còn tham chiếu mạnh từ container/bean; nếu để pool bị garbage collect, gauge có thể biến mất hoặc trả `NaN`. Không tạo pool mới chỉ để bind metric: phải bind **chính instance đang phục vụ LDAP**.
+Micrometer typically holds weak references to objects observed by gauges. The pool object must be long-lived with a strong reference from the container/bean; if the pool is garbage-collected, gauges may disappear or report `NaN`. Never instantiate a separate pool just to bind metrics: bind **the exact pool instance serving LDAP traffic**.
 
-### 9.2. Độ trễ mượn pool khác với connect/read timeout
+### 9.2. Pool Borrow Latency vs. Connect/Read Timeouts
 
-Một call có thể chờ 900 ms để mượn context, thêm 100 ms thực hiện search, tổng 1 giây. Timer bao toàn bộ service method sẽ cho thấy 1 giây, nhưng nếu thiếu borrow metric thì người vận hành có thể tối ưu sai filter LDAP. Đo riêng borrow cần instrument tại API borrow thực, gồm thành công, timeout và rejection; không lấy hiệu giữa Timer search và một con số latency LDAP server không cùng tập mẫu để suy ra borrow.
+A call might wait 900 ms to borrow a context and spend 100 ms executing a search, totaling 1 second. A Timer wrapping the whole service method shows 1 second, yet without a borrow metric an operator might mistakenly try optimizing LDAP filters. Measuring borrow time requires instrumenting the actual borrow API across successes, timeouts, and rejections; never subtract an unrelated LDAP server latency number from a client search Timer to infer borrow wait time.
 
-Khi dùng pooling, connection cũ có thể bị firewall đóng trong thời gian rỗi. Theo dõi validation failures, cách eviction/close hoạt động và tỷ lệ lỗi ở lần thao tác đầu tiên sau idle. Không cho rằng tăng `maxTotal` sẽ luôn giúp: nhiều connection hơn còn có thể làm LDAP server quá tải.
+With pooling, idle connections may be closed by firewalls. Monitor validation failures, eviction/close activity, and error rates on the first operation after idle periods. Never assume increasing `maxTotal` always helps: more open connections can overload the LDAP server.
 
-## 10. Từ metric đến dashboard và cảnh báo
+## 10. From Metrics to Dashboards and Alerts
 
-Một dashboard tối thiểu nên đặt cạnh nhau:
+A minimal dashboard should place side by side:
 
-1. **Throughput:** search/bind/modify attempts/s, chia theo outcome.
-2. **Latency:** p50/p95/p99 theo operation và `query_type` khi đủ dữ liệu.
-3. **Failure:** auth, ACL, network, timeout, server error; phân biệt lỗi cấu hình với sự cố LDAP.
-4. **Load:** in-flight attempts, pool active/idle/pending, kết nối LDAP server và CPU.
-5. **Retries:** attempt amplification, retry exhaustion và end-to-end latency.
-6. **Data volume:** search result count, số trang và những giới hạn bị chạm.
-7. **Business impact:** login error rate hoặc các API thất bại do LDAP, tách lỗi credential do người dùng nhập sai.
+1. **Throughput:** search/bind/modify attempts/s, broken down by outcome.
+2. **Latency:** p50/p95/p99 by operation and `query_type` when sample volume is sufficient.
+3. **Failure:** auth, ACL, network, timeout, server errors; distinguish config issues from LDAP outages.
+4. **Load:** in-flight attempts, pool active/idle/pending, LDAP server connections, and CPU.
+5. **Retries:** attempt amplification, retry exhaustion, and end-to-end latency.
+6. **Data volume:** search result counts, page counts, and hit limits.
+7. **Business impact:** login error rate or API failures caused by LDAP, separated from mistyped user credentials.
 
-### 10.1. Ví dụ truy vấn PromQL
+### 10.1. PromQL Query Examples
 
-Khi Micrometer `Timer` tên `directory.ldap.operation` được xuất qua Prometheus registry, một kiểu tên phổ biến là `directory_ldap_operation_seconds_count` và `directory_ldap_operation_seconds_bucket`. Hãy xác nhận tên metric thực từ `/actuator/prometheus`: khác biệt phiên bản Micrometer, cách cấu hình registry, histogram và metric filter có thể làm tên/series khác với ví dụ.
+When a Micrometer `Timer` named `directory.ldap.operation` is exported via the Prometheus registry, common metric names are `directory_ldap_operation_seconds_count` and `directory_ldap_operation_seconds_bucket`. Verify exact names from `/actuator/prometheus`, as Micrometer versions, registry config, histograms, and meter filters can alter emitted names and series.
 
 ~~~promql
-# Throughput LDAP search attempts/s (tất cả outcomes).
+# Throughput of LDAP search attempts/s (all outcomes).
 sum(rate(directory_ldap_operation_seconds_count{
   operation="search"
 }[5m]))
 
-# Tỷ lệ error của search attempts trong 5 phút.
+# Error ratio of search attempts over 5 minutes.
 sum(rate(directory_ldap_operation_seconds_count{
   operation="search",outcome="error"
 }[5m]))
@@ -550,7 +550,7 @@ clamp_min(sum(rate(directory_ldap_operation_seconds_count{
   operation="search"
 }[5m])), 1e-9)
 
-# p95 latency của search attempts, chỉ khi histogram được bật.
+# p95 latency of search attempts, only when histogram buckets are enabled.
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -560,131 +560,131 @@ histogram_quantile(
   )
 )
 
-# Trung bình số LDAP attempt đang thực thi (giá trị tức thời theo JVM).
+# Average number of executing LDAP attempts (instantaneous value per JVM).
 sum(directory_ldap_inflight)
 ~~~
 
-PromQL trên là mẫu cho dashboard; biểu đồ p95 tổng hợp đúng cách cần histogram buckets có cùng định nghĩa và được cấu hình. **Không lấy trung bình các giá trị p95 của nhiều instance để suy ra p95 toàn cụm.** Nếu không bật histogram, có thể theo dõi count, tổng thời gian và tính average; không tự tạo p95 từ các giá trị trung bình.
+These PromQL queries are dashboard templates; aggregating p95 properly requires identically defined, enabled histogram buckets. **Never average per-instance p95 values to estimate cluster-wide p95.** If histograms are disabled, track counts, total duration, and averages; never synthesize p95 from averages.
 
-### 10.2. Cách đặt cảnh báo có ý nghĩa
+### 10.2. Designing Meaningful Alerts
 
-| Dấu hiệu | Cảnh báo gợi ý | Hành động ưu tiên |
+| Signal | Suggested Alert | Priority Action |
 | --- | --- | --- |
-| Network/timeout error rate tăng kéo dài | Cảnh báo phụ thuộc LDAP suy giảm | Kiểm tra DNS, mạng, LDAP server, TLS, pool và timeout |
-| Bind auth failure tăng đột ngột | Cảnh báo riêng cho xác thực | Đối chiếu secret rotation, brute force protection và account lockout |
-| Search p95 tăng, result count tăng | Cảnh báo search chậm | Xem filter, index, scope, paging và kích thước entry |
-| Pool pending tăng, active gần max | Cảnh báo nghẽn pool | Xem borrow time, leak, idle validation, concurrency và server capacity |
-| Modify timeout tăng | Cảnh báo trạng thái ghi chưa rõ | Đối chiếu audit log và entry trước khi retry |
-| Retry attempts tăng nhưng request cuối thành công | Cảnh báo suy giảm bị retry che khuất | Điều tra lỗi nền và ảnh hưởng p95 toàn API |
+| Sustained rise in network/timeout error rate | LDAP dependency degradation alert | Check DNS, network, LDAP server, TLS, pool, and timeouts |
+| Sudden spike in bind auth failures | Dedicated authentication alert | Cross-check secret rotation, brute-force protection, and account lockouts |
+| Rising search p95 and result counts | Slow search alert | Inspect filters, indexes, scope, paging, and entry sizes |
+| Rising pool pending, active near max | Pool contention alert | Inspect borrow time, leaks, idle validation, concurrency, and server capacity |
+| Rising modify timeouts | Uncertain write-state alert | Audit server logs and entry states before retrying |
+| Rising retries while final requests succeed | Retry-masked degradation alert | Investigate underlying errors and end-to-end API p95 impact |
 
-Ngưỡng cụ thể phải xuất phát từ SLO và baseline; tránh khẳng định mọi LDAP search phải dưới một ngưỡng chung cho tất cả hệ thống. Với biểu đồ lỗi khi tải thấp, cần điều kiện **mẫu tối thiểu** trong khoảng đo để tránh một lỗi trên một request gây tỷ lệ 100% thiếu ý nghĩa. Tách paging/search dài hạn khỏi lookup ngắn nếu chi phí khác nhau.
+Concrete thresholds must derive from SLOs and baselines; avoid claiming every LDAP search across all systems must stay below a single universal threshold. During low-traffic intervals, enforce a **minimum sample threshold** so one error out of one request does not fire a meaningless 100% error-rate alert. Separate long paged searches from short lookups when their costs differ.
 
-## 11. Metrics, timeout, retry và độ an toàn
+## 11. Metrics, Timeouts, Retries, and Safety
 
-Khi dùng `LdapContextSource` với JNDI, hai thuộc tính phổ biến là `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` (đơn vị mili giây). Search có thể có `SearchControls.setTimeLimit(...)`; pool có thể thêm borrow timeout. Chúng có phạm vi khác nhau và không bảo đảm hạn chót tuyệt đối cho toàn bộ HTTP request.
+When using `LdapContextSource` with JNDI, two common properties are `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` (in milliseconds). Searches may add `SearchControls.setTimeLimit(...)`; pools may add borrow timeouts. These have distinct scopes and do not guarantee a hard deadline for the entire HTTP request.
 
-Các hệ quả đối với metric:
+Implications for metrics:
 
-- `directory.ldap.operation` ở tầng service có thể bao gồm connect, TLS, bind ngầm, borrow wait, search và mapping; đặt tên `client attempt latency`.
-- `directory.ldap.pool.borrow` chỉ đo thời gian mượn nếu instrument ở đúng API pool.
-- `directory.ldap.request` nên bao gồm retry và backoff nếu mục tiêu là đo latency nghiệp vụ.
-- Khi một lời gọi bị timeout, metric client phản ánh **kết quả quan sát được**. Với modify, server có thể đã commit dù client báo lỗi.
-- Khi backend server chuyển hướng referral hoặc search nhiều trang, cần đếm riêng các sub-operation nếu muốn phân tích toàn diện.
+- Service-layer `directory.ldap.operation` can include connect, TLS, implicit bind, borrow wait, search, and mapping; label it `client attempt latency`.
+- `directory.ldap.pool.borrow` measures borrow wait only when instrumented at the real pool API.
+- `directory.ldap.request` should include retries and backoff if the goal is measuring business operation latency.
+- When a call times out, client metrics reflect **the observed client outcome**. For modify, the server may have committed even though the client recorded an error.
+- When backend servers chase referrals or run multi-page searches, count sub-operations separately if fine-grained analysis is required.
 
-Nếu retry được bật cho đọc:
+When read retries are enabled:
 
 ~~~mermaid
 flowchart LR
     A["Request logic"] --> B["LDAP attempt 1"]
-    B -->|Lỗi mạng| C["Timer: error; retry counter +1 khi sắp retry"]
+    B -->|Network error| C["Timer: error; retry counter +1 before retrying"]
     C --> D["Backoff + jitter"]
     D --> E["LDAP attempt 2"]
-    E -->|Thành công| F["Timer: success"]
-    F --> G["Request Timer: tổng thời gian"]
+    E -->|Success| F["Timer: success"]
+    F --> G["Request Timer: total duration"]
 ~~~
 
-Phép đo nên ghi nhận **một Timed attempt cho mỗi lần thử**, không tăng count cả ở wrapper và bên trong cùng một attempt nếu dùng cùng metric. Khi retry bị hủy vì đã hết deadline, chỉ ghi retry attempt nếu thực sự bắt đầu lần thử; tách metric `retry.skipped` nếu cần đo những quyết định bị bỏ qua.
+Instrumentation should record **one timed attempt per try**, without double-counting in both a wrapper and an inner call using the same metric. When a retry is skipped due to deadline expiration, increment the retry counter only if an attempt actually starts; emit a separate `retry.skipped` metric if you want to track skipped retries.
 
-Không retry tự động các lỗi `invalidCredentials`, `insufficientAccessRights`, schema hoặc TLS certificate. Không tăng retry vì thấy tỷ lệ lỗi bind: hành động này có thể làm account lockout và tăng tải server. Khi pool đã đầy, backoff và rate limiting cần phối hợp với giới hạn đồng thời, thay vì để mọi thread xếp hàng vô hạn.
+Never automatically retry `invalidCredentials`, `insufficientAccessRights`, schema, or TLS certificate errors. Never add retries because bind error rates climb: doing so can lock out accounts and overload the server. When a pool is full, coordinate backoff and rate limiting with concurrency caps instead of letting threads queue unboundedly.
 
-## 12. Thực hành: triển khai và kiểm chứng metric
+## 12. Hands-On Practice: Implementing and Verifying Metrics
 
-**Bối cảnh:** một service Spring Boot tra cứu người dùng từ LDAP, xác thực qua bind và có chức năng thay đổi thuộc tính `description` trên môi trường thử nghiệm. Dịch vụ dùng LDAPS với tài khoản service chỉ có quyền phù hợp; môi trường có test LDAP server, dữ liệu giả và quyền truy cập metric nội bộ.
+**Scenario:** A Spring Boot service looks up users from LDAP, authenticates via bind, and supports updating the `description` attribute in a test environment. The service connects over LDAPS with an appropriately scoped service account; the environment provides a test LDAP server, dummy data, and internal metric access.
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
-1. Thêm Actuator, Micrometer Prometheus registry tương thích với Spring Boot.
-2. Bật `/actuator/prometheus` chỉ trong phạm vi giám sát được bảo vệ.
-3. Áp dụng `DirectoryLdapMetrics` tại ranh giới các thao tác search/bind/modify thực tế.
-4. Nếu pool cung cấp API metric, gắn gauge vào **instance pool đang chạy**; nếu chưa có, ghi rõ metric chưa thu thập được thay vì tạo số liệu giả.
-5. Tạo dashboard gồm count, error rate, p95 latency, retry count, inflight và pool saturation.
+1. Add Actuator and the Micrometer Prometheus registry compatible with Spring Boot.
+2. Expose `/actuator/prometheus` strictly within a secured monitoring scope.
+3. Apply `DirectoryLdapMetrics` at actual search/bind/modify boundaries.
+4. If the pool exposes a metrics API, bind gauges to the **live pool instance**; otherwise note explicitly that pool internals are unavailable rather than fabricating metrics.
+5. Build a dashboard showing counts, error rates, p95 latency, retry counts, in-flight attempts, and pool saturation.
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test Matrix
 
-| Ca | Cách tạo tình huống trong môi trường test | Metric hoặc hành vi mong đợi |
+| Case | How to Trigger in Test Environment | Expected Metric or Behavior |
 | --- | --- | --- |
-| M1 | Search trả một entry | Timer `search/success` +1; search results ghi 1 |
-| M2 | Search hợp lệ không tìm thấy entry | Timer `search/success` +1; results ghi 0 |
-| M3 | Search base/filter sai | Error group được ghi, không báo dữ liệu rỗng giả |
-| M4 | Lỗi read timeout | `search/error/timeout` tăng nếu classifier nhận diện đúng |
-| M5 | Bind credential sai | `bind/error/auth` tăng; không có password/DN trong tags |
-| M6 | Bind thành công | `bind/success` tăng, latency được ghi |
-| M7 | Modify được cấp quyền trong lab | `modify/success` tăng; kiểm tra entry thực sự đổi |
-| M8 | Modify bị ACL từ chối | `modify/error/access` tăng; dữ liệu không đổi |
-| M9 | Mất response sau modify | Ghi client error; xác minh commit bằng server log/đọc lại |
-| M10 | Pool gần max và có waiters | Gauge active/pending và borrow latency tăng nếu pool expose |
-| M11 | Pool trả connection cũ hỏng | Metric validation/borrow failure theo khả năng pool |
-| M12 | Retry một search thất bại rồi thành công | Hai attempts được đo; một request logic, một retry |
-| M13 | 500 user khác nhau gọi cùng loại search | Số time series **không** tăng theo số uid |
-| M14 | Tắt LDAP server test | Lỗi mạng, latency, inflight và readiness phản ánh đúng tình huống |
+| M1 | Search returns one entry | `search/success` Timer +1; search results records 1 |
+| M2 | Valid search finds no entries | `search/success` Timer +1; results records 0 |
+| M3 | Invalid search base/filter | Error category recorded; no fake empty result |
+| M4 | Read timeout error | `search/error/timeout` increments when classifier matches |
+| M5 | Bind with wrong credentials | `bind/error/auth` increments; no password/DN in tags |
+| M6 | Successful bind | `bind/success` increments; latency recorded |
+| M7 | Authorized modify in lab | `modify/success` increments; verify entry actually changed |
+| M8 | Modify rejected by ACL | `modify/error/access` increments; data unchanged |
+| M9 | Response lost after modify | Client error recorded; verify commit via server log / re-read |
+| M10 | Pool near max with waiters | Active/pending gauges and borrow latency rise if exposed by pool |
+| M11 | Pool returns broken stale connection | Validation/borrow failure metric increments per pool support |
+| M12 | Retry a search that fails once then succeeds | Two attempts measured; one logical request, one retry |
+| M13 | 500 distinct users run the same search type | Time-series count does **not** grow with `uid` count |
+| M14 | Shut down test LDAP server | Network errors, latency, in-flight, and readiness reflect outage accurately |
 
-Chỉ thực hiện thao tác modify với entry giả ở môi trường lab; không tạo lỗi bằng cách tắt directory production. Với ca M9, có thể mô phỏng response bị mất bằng fault proxy trong lab, rồi đối chiếu entry; không được xem exception client là bằng chứng modify chưa chạy.
+Run modify tests strictly on dummy lab entries; never simulate faults by shutting down a production directory. For case M9, simulate response loss with a lab fault proxy and reconcile the entry; never treat the client exception as proof the modify did not run.
 
-### 12.3. Bài tập diễn giải dashboard
+### 12.3. Dashboard Interpretation Exercise
 
-Giả sử trong 5 phút hệ thống ghi:
+Suppose over 5 minutes the system records:
 
 | Operation | Attempts | Success | Errors | Avg latency | p95 latency |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Search | 12.000 | 11.880 | 120 | 80 ms | 420 ms |
-| Bind | 3.000 | 2.820 | 180 | 120 ms | 650 ms |
+| Search | 12,000 | 11,880 | 120 | 80 ms | 420 ms |
+| Bind | 3,000 | 2,820 | 180 | 120 ms | 650 ms |
 | Modify | 500 | 490 | 10 | 140 ms | 500 ms |
 
-Các số liệu là giả định phục vụ bài tập. Hãy tính error rate:
+These figures are hypothetical for the exercise. Calculate the error rates:
 
-- Search: `120 / 12.000 = 1%`.
-- Bind: `180 / 3.000 = 6%`.
+- Search: `120 / 12,000 = 1%`.
+- Bind: `180 / 3,000 = 6%`.
 - Modify: `10 / 500 = 2%`.
 
-**Câu hỏi phân tích:** 6% bind errors có nghĩa directory availability chỉ là 94% không? Không thể kết luận như vậy khi chưa tách auth failure do mật khẩu sai khỏi lỗi mạng, ACL và server. Vì sao search p95 lớn hơn nhiều average? Cần xem histogram, query type, pool wait và index thay vì chỉ nhìn average. Modify có 2% lỗi thì bao nhiêu trường hợp server thực sự không commit? Chỉ metric phía client chưa đủ xác định.
+**Analysis questions:** Does a 6% bind error rate mean directory availability is only 94%? You cannot draw that conclusion without separating wrong-password auth failures from network, ACL, and server errors. Why is search p95 so much higher than average? Inspect histograms, query types, pool wait, and indexes rather than relying on averages. With 2% modify errors, how many actually failed to commit on the server? Client-side metrics alone cannot tell.
 
-### 12.4. Tiêu chí hoàn thành
+### 12.4. Completion Criteria
 
-Bài thực hành đạt yêu cầu khi:
+The exercise is complete when:
 
-- Các thao tác thực tế tạo metric với tên, đơn vị và tập tag nhất quán;
-- Timer phản ánh đúng số **attempt**, không chỉ request cuối cùng;
-- Tỷ lệ bind auth error được phân biệt với lỗi LDAP unavailable;
-- Search results và query type đo được mà không lộ `uid` hay LDAP filter;
-- Modify timeout được trình bày là client error có khả năng commit chưa rõ;
-- Pool metric phản ánh API đo **pool thật** hoặc được ghi nhận là chưa có;
-- Prometheus endpoint được bảo vệ và dashboard không lộ dữ liệu người dùng;
-- Các tình huống timeout, retry, lỗi ACL và tải cao được kiểm chứng trên lab.
+- Real operations emit metrics with consistent names, units, and tags;
+- The Timer reflects actual **attempts**, not only the final request outcome;
+- Bind auth error rates are separated from LDAP unavailability errors;
+- Search results and query types are measured without leaking `uid` or LDAP filters;
+- Modify timeouts are reported as client errors with potentially unknown commit state;
+- Pool metrics reflect an API observing the **actual pool** or are documented as unavailable;
+- The Prometheus endpoint is secured and dashboards expose no user data;
+- Timeouts, retries, ACL denials, and high load are verified in the lab.
 
-## 13. Checklist vận hành
+## 13. Operational Checklist
 
-- [ ] Đã định nghĩa ranh giới đo riêng cho search, bind, modify, pool borrow và HTTP request.
-- [ ] Đã phân biệt **attempt** với **logical operation**, nhất là khi có retry.
-- [ ] Dùng Timer, Counter, Gauge, DistributionSummary đúng semantics; không đếm trùng.
-- [ ] Có metric throughput, p95/p99 latency, error rate và result count cho search.
-- [ ] Có phân loại bind authentication failure với network/TLS/server error.
-- [ ] Có metric cho modify và quy trình xử lý kết quả ghi không chắc chắn.
-- [ ] Pool metric lấy từ chính pool đang chạy, có active/idle/pending/max và borrow latency nếu hỗ trợ.
-- [ ] Tập tags nhỏ, cố định; không chứa `uid`, email, DN, filter, password, IP hoặc mã phiên duy nhất.
-- [ ] Histogram/percentiles được cấu hình theo SLO và chi phí time series có kiểm soát.
-- [ ] Dashboard gắn metric client với server log, SLO nghiệp vụ và cảnh báo có mẫu tối thiểu.
-- [ ] Readiness và liveness phản ánh đúng quan hệ phụ thuộc LDAP; không restart hàng loạt vì directory tạm chậm.
-- [ ] Endpoint Actuator/Prometheus được bảo vệ bằng quyền truy cập và network policy.
-- [ ] Các phép kiểm tra trên test environment có dữ liệu giả và không gây sửa đổi ngoài phạm vi.
+- [ ] Defined distinct measurement boundaries for search, bind, modify, pool borrow, and HTTP requests.
+- [ ] Separated **attempt** from **logical operation**, especially with retries enabled.
+- [ ] Used Timer, Counter, Gauge, and DistributionSummary with proper semantics and no double-counting.
+- [ ] Tracked throughput, p95/p99 latency, error rate, and search result counts.
+- [ ] Separated bind authentication failures from network/TLS/server errors.
+- [ ] Instrumented modify operations alongside a workflow for uncertain write outcomes.
+- [ ] Pulled pool metrics from the live pool instance, covering active/idle/pending/max and borrow latency if supported.
+- [ ] Kept tag sets small and bounded; excluded `uid`, email, DN, filter, password, IP, and unique session IDs.
+- [ ] Configured histograms/percentiles according to SLOs with controlled time-series cardinality.
+- [ ] Correlated client metrics with server logs, business SLOs, and minimum-sample alert guards.
+- [ ] Aligned readiness and liveness with actual LDAP dependencies; avoided mass restarts during brief LDAP slowdowns.
+- [ ] Protected Actuator/Prometheus endpoints with authentication and network policies.
+- [ ] Tested against dummy data in non-production environments without out-of-scope mutations.
 
-Khi đo **Spring LDAP**, nguyên tắc quan trọng nhất là **metric phải nói đúng điều mình đã đo**. Timer bao một lời gọi `LdapTemplate` cho biết thời gian client chờ thao tác đó; nó không tự chứng minh thời gian xử lý nội bộ của LDAP server. Gauge in-flight của ứng dụng không phải gauge active connection trong pool, còn client báo lỗi modify không có nghĩa dữ liệu chưa được ghi. Phân biệt đúng các ranh giới này giúp giám sát LDAP có ích cho vận hành, bảo mật và điều tra sự cố.
+When instrumenting **Spring LDAP**, the golden rule is that **metrics must state truthfully what they measured**. A Timer around `LdapTemplate` reports how long the client waited for that operation; it does not prove internal LDAP server processing time. An application in-flight gauge is not a pool's active-connection gauge, and a client-side modify error does not mean data went unwritten. Respecting these boundaries keeps LDAP observability accurate for operations, security, and incident response.

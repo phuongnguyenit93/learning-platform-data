@@ -1,169 +1,169 @@
-# HyDE như một bước tạo truy vấn trung gian tùy chỉnh
+# HyDE as a Custom Intermediate Query Generation Step
 
-Trong RAG, câu hỏi của người dùng thường ngắn, mang dạng nghi vấn và thiếu thuật ngữ chuyên ngành. Tài liệu trong kho tri thức lại thường được viết thành đoạn mô tả, quy trình, điều khoản hoặc hướng dẫn có cấu trúc. Dù hai nội dung nói về cùng một vấn đề, embedding của câu hỏi ngắn đôi khi chưa nằm gần embedding của đoạn tài liệu có câu trả lời. Hệ thống vì thế có thể bỏ lỡ bằng chứng phù hợp.
+In RAG, user questions are often short, phrased as questions, and lacking domain terminology. Documents in a knowledge base, by contrast, are typically written as descriptive paragraphs, procedures, policy clauses, or structured guides. Even when both refer to the same topic, the embedding of a short question may not sit close to the embedding of the document passage containing the answer. As a result, the system can miss relevant evidence.
 
-HyDE (Hypothetical Document Embeddings) xử lý khoảng cách này bằng cách dùng một mô hình ngôn ngữ tạo ra đoạn tài liệu giả định có thể trả lời câu hỏi. Ứng dụng embedding đoạn giả định đó rồi dùng vector thu được để tìm các tài liệu thật trong vector store. Đoạn giả định đóng vai trò truy vấn trung gian; nó không phải tài liệu thật và không được dùng làm bằng chứng cho câu trả lời cuối.
+HyDE (Hypothetical Document Embeddings) bridges this gap by using a language model to generate a hypothetical document passage that could answer the question. The application embeds that hypothetical passage and uses the resulting vector to search real documents in the vector store. The hypothetical passage acts only as an intermediate query; it is not a real document and must never be used as evidence for the final answer.
 
-Trong Spring AI, có thể triển khai HyDE như một QueryTransformer tùy chỉnh. QueryTransformer nhận Query và trả về Query mới; VectorStoreDocumentRetriever tiếp tục dùng nội dung query đã biến đổi để truy xuất Document. Cách này đặt HyDE vào giai đoạn pre-retrieval của RetrievalAugmentationAdvisor, đồng thời giữ câu hỏi ban đầu làm câu hỏi mà Chat Model cần trả lời.
+In Spring AI, HyDE can be implemented as a custom `QueryTransformer`. A `QueryTransformer` accepts a `Query` and returns a new `Query`; `VectorStoreDocumentRetriever` then uses the transformed query text to retrieve `Document` objects. This places HyDE in the pre-retrieval stage of `RetrievalAugmentationAdvisor` while keeping the original question as the question the Chat Model must answer.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích HyDE và lý do dùng đoạn tài liệu giả định làm truy vấn trung gian.
-- Phân biệt hypothetical document với bằng chứng thật được truy xuất.
-- Mô tả luồng tạo văn bản giả định, embedding và vector search.
-- Triển khai HyDE bằng QueryTransformer tùy chỉnh trong Spring AI.
-- Bảo toàn lịch sử và context của Query khi biến đổi.
-- Giữ câu hỏi gốc cho bước sinh câu trả lời và citation.
-- Kết hợp HyDE với truy vấn gốc, tìm kiếm từ khóa và reranking.
-- Kiểm soát hallucination, chi phí, độ trễ và quyền truy cập.
-- Đánh giá HyDE bằng Recall@k, MRR, nDCG và chất lượng câu trả lời.
+- Explain HyDE and why a hypothetical document passage is used as an intermediate query.
+- Distinguish a hypothetical document from real retrieved evidence.
+- Describe the flow of generating hypothetical text, embedding, and vector search.
+- Implement HyDE using a custom `QueryTransformer` in Spring AI.
+- Preserve `Query` history and context across transformation.
+- Keep the original question for answer generation and citations.
+- Combine HyDE with the original query, keyword search, and reranking.
+- Control hallucinations, cost, latency, and access control.
+- Evaluate HyDE with Recall@k, MRR, nDCG, and answer quality.
 
-## HyDE giải quyết vấn đề gì?
+## What Problem Does HyDE Solve?
 
-Giả sử người dùng hỏi:
-
-~~~text
-Làm thế nào để ứng dụng Spring Boot lấy lại token khi refresh token hết hạn?
-~~~
-
-Kho tri thức có thể chứa một đoạn tài liệu:
+Suppose a user asks:
 
 ~~~text
-Khi refresh token hết hạn, hệ thống xác thực từ chối yêu cầu cấp access token mới.
-Client phải chuyển người dùng qua quy trình đăng nhập lại, sau đó lưu cặp token mới
-và cập nhật phiên đăng nhập theo chính sách bảo mật.
+How does a Spring Boot application obtain a new token when the refresh token expires?
 ~~~
 
-Câu hỏi và đoạn tài liệu có cùng chủ đề nhưng khác cách diễn đạt. Câu hỏi là một yêu cầu ngắn; tài liệu là một đoạn mô tả quy trình với các thuật ngữ như “cấp access token”, “đăng nhập lại” và “phiên đăng nhập”. Một embedding model có thể biểu diễn hai loại văn bản này ở các vùng khác nhau trong không gian vector, khiến truy xuất bằng câu hỏi gốc chưa đủ tốt.
+The knowledge base might contain a passage like:
 
-HyDE yêu cầu Chat Model tạo một đoạn giả định giống nội dung tài liệu có thể trả lời câu hỏi. Đoạn đó có thể diễn đạt bằng thuật ngữ gần với cách kho tri thức được viết hơn. Embedding model chuyển đoạn giả định thành vector, rồi vector store tìm các Document thật gần vector này.
+~~~text
+When a refresh token expires, the authorization server rejects requests to issue a new access token.
+The client must route the user through the re-authentication flow, then store the new token pair
+and update the login session according to security policy.
+~~~
 
-### Luồng xử lý
+The question and the passage share the same topic but use different phrasing. The question is a short request; the document is a procedural description using terms such as "issue a new access token", "re-authentication flow", and "login session". An embedding model may map these two text forms into different regions of vector space, making retrieval with the raw question less effective.
+
+HyDE asks the Chat Model to write a hypothetical passage resembling documentation that would answer the question. That passage tends to use terminology closer to how the knowledge base is written. The embedding model turns the hypothetical passage into a vector, and the vector store searches for real `Document` entries near that vector.
+
+### Processing Flow
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi gốc của người dùng"] --> G["Chat Model tạo hypothetical document"]
-    G --> H["Đoạn tài liệu giả định"]
+    Q["Original user question"] --> G["Chat Model generates hypothetical document"]
+    G --> H["Hypothetical document passage"]
     H --> E["Embedding Model"]
-    E --> V["Vector truy vấn HyDE"]
+    E --> V["HyDE query vector"]
     V --> S["VectorStore similarity search"]
-    S --> D["Document thật từ kho tri thức"]
-    D --> P["Lọc, hợp nhất và xếp hạng"]
-    P --> C["Context bằng chứng"]
-    Q --> A["Chat Model trả lời câu hỏi gốc"]
+    S --> D["Real Documents from knowledge base"]
+    D --> P["Filter, merge, and rank"]
+    P --> C["Evidence context"]
+    Q --> A["Chat Model answers original question"]
     C --> A
-    A --> R["Câu trả lời có căn cứ"]
+    A --> R["Grounded answer"]
 ~~~
 
-Có hai luồng dữ liệu riêng:
+There are two separate data flows:
 
-- Luồng truy xuất dùng đoạn giả định để tạo vector tìm kiếm và lấy Document thật.
-- Luồng sinh câu trả lời dùng câu hỏi gốc cùng Document thật đã truy xuất.
+- The retrieval flow uses the hypothetical passage to build a search vector and fetch real `Document`s.
+- The answer generation flow uses the original question together with the retrieved real `Document`s.
 
-Không đưa đoạn giả định vào context như thể nó là một tài liệu đã được xác minh. Nếu đoạn giả định chứa một con số, tên API hoặc quy tắc sai, nội dung đó vẫn chỉ là dự đoán của mô hình.
+Never insert the hypothetical passage into context as if it were verified source material. If the hypothetical passage contains a wrong number, API name, or rule, that content is still just a model guess.
 
-## HyDE hoạt động như thế nào?
+## How Does HyDE Work?
 
-### Bước 1: Tạo hypothetical document
+### Step 1: Generate a Hypothetical Document
 
-Chat Model nhận câu hỏi và một chỉ dẫn yêu cầu viết đoạn văn có thể xuất hiện trong tài liệu trả lời câu hỏi đó. Đầu ra nên có dạng đoạn mô tả tự nhiên, dùng thuật ngữ và cấu trúc phù hợp với miền tri thức.
+The Chat Model receives the question and an instruction asking it to write a passage that might appear in documentation answering that question. The output should read like natural explanatory prose using domain-appropriate terminology and structure.
 
-Ví dụ với câu hỏi về refresh token, đoạn giả định có thể mô tả:
+For the refresh token question, for instance, the hypothetical passage might cover:
 
-- Điều kiện refresh token còn hiệu lực.
-- Cách server xác thực refresh token.
-- Quy trình cấp access token mới.
-- Cách xử lý khi refresh token hết hạn hoặc bị thu hồi.
+- Conditions under which a refresh token remains valid.
+- How the server validates the refresh token.
+- The flow for issuing a new access token.
+- How to handle an expired or revoked refresh token.
 
-Đây là các chủ đề để định hướng tìm kiếm. Mô hình có thể tạo chi tiết sai hoặc bổ sung quy tắc không có trong hệ thống thực tế.
+These serve as topical signals to guide search. The model may invent inaccurate details or add rules that do not exist in the actual system.
 
-### Bước 2: Tạo embedding của đoạn giả định
+### Step 2: Embed the Hypothetical Passage
 
-Embedding Model chuyển hypothetical document thành vector:
+The Embedding Model converts the hypothetical document into a vector:
 
 \[
 v_h = E(h)
 \]
 
-Trong đó:
+Where:
 
-- \(h\) là đoạn tài liệu giả định do Chat Model tạo.
-- \(E\) là embedding model được dùng trong pipeline.
-- \(v_h\) là vector truy vấn HyDE.
+- \(h\) is the hypothetical document passage generated by the Chat Model.
+- \(E\) is the embedding model used in the pipeline.
+- \(v_h\) is the HyDE query vector.
 
-Các tài liệu thật đã được embedding trong quá trình ingestion. Vector store so sánh \(v_h\) với vector của các tài liệu đó theo metric mà index hỗ trợ, chẳng hạn cosine similarity hoặc inner product.
+Real documents were already embedded during ingestion. The vector store compares \(v_h\) against those document vectors using the metric supported by the index, such as cosine similarity or inner product.
 
-Embedding của hypothetical document phải nằm trong cùng không gian vector với embedding của corpus. Trong cấu hình thông thường, hãy dùng cùng embedding model và cùng quy tắc tiền xử lý cho tài liệu lúc ingestion và query lúc retrieval. Nếu model hỗ trợ chế độ riêng cho query và document, cần dùng đúng chế độ mà index đã chọn; không ghép vector từ hai encoder không tương thích chỉ vì chúng có cùng số chiều.
+The hypothetical document embedding must live in the same vector space as the corpus embeddings. In standard setups, use the same embedding model and preprocessing rules for documents at ingestion time and queries at retrieval time. If the model exposes separate query and document modes, use whichever mode aligns with the index configuration; never mix vectors from two incompatible encoders merely because they share the same dimensionality.
 
-### Bước 3: Truy xuất tài liệu thật
+### Step 3: Retrieve Real Documents
 
-Vector store tìm top-k Document có vector gần \(v_h\):
+The vector store finds the top-k `Document`s whose vectors are closest to \(v_h\):
 
 \[
 D_k = TopK_{d \in C}\; Similarity(E(h), E(d))
 \]
 
-Trong đó \(C\) là tập tài liệu thật đã được lập chỉ mục. Kết quả trả về là Document từ kho tri thức, không phải hypothetical document.
+Where \(C\) is the set of indexed real documents. The returned results are `Document`s from the knowledge base, not the hypothetical document.
 
-### Bước 4: Dùng bằng chứng thật để sinh câu trả lời
+### Step 4: Use Real Evidence to Generate the Answer
 
-Sau retrieval, ứng dụng có thể lọc theo similarity threshold, loại trùng, rerank và giới hạn context. Chat Model nhận câu hỏi ban đầu cùng các Document thật để tạo câu trả lời.
+After retrieval, the application can apply similarity threshold filtering, deduplication, reranking, and context truncation. The Chat Model receives the original question alongside the real `Document`s to produce the answer.
 
-HyDE chỉ cải thiện cách tìm ứng viên. Nó không xác minh sự thật, không thay thế quyền truy cập dữ liệu và không bảo đảm mọi kết quả tìm được đều liên quan.
+HyDE only improves candidate discovery. It does not verify facts, replace access control, or guarantee that every retrieved result is relevant.
 
-## Khi nào nên dùng HyDE?
+## When Should You Use HyDE?
 
-HyDE hữu ích khi khoảng cách giữa cách người dùng hỏi và cách tài liệu diễn đạt là đáng kể:
+HyDE is helpful when there is a noticeable gap between how users ask questions and how documents are written:
 
-- Câu hỏi ngắn nhưng tài liệu mô tả dài và nhiều thuật ngữ.
-- Người dùng không biết từ khóa chuyên ngành trong kho tri thức.
-- Câu hỏi mô tả tình huống bằng ngôn ngữ đời thường, còn tài liệu dùng ngôn ngữ kỹ thuật.
-- Hệ thống chưa có đủ dữ liệu gán nhãn để huấn luyện retriever chuyên biệt.
-- Truy xuất bằng query gốc có Recall@k thấp dù kho tri thức đã chứa bằng chứng.
+- Questions are short while documents are long and terminology-heavy.
+- Users do not know the specialized terms used in the knowledge base.
+- Questions describe a scenario in everyday language while documents use technical phrasing.
+- The system lacks enough labeled data to train a specialized retriever.
+- Retrieval with the raw query shows low Recall@k even though evidence exists in the knowledge base.
 
-Ví dụ, người dùng hỏi “Tại sao đơn hàng cứ quay lại bước chờ duyệt?” trong khi tài liệu dùng thuật ngữ “trạng thái pending approval”, “workflow transition” và “approval policy”. Một đoạn giả định có thể kết nối ngôn ngữ của câu hỏi với cách tài liệu mô tả quy trình.
+For example, a user asks "Why does the order keep going back to awaiting approval?" while docs use terms like "pending approval state", "workflow transition", and "approval policy". A hypothetical passage can bridge the user's phrasing with the documentation's terminology.
 
-### Trường hợp không phù hợp
+### Poor-Fit Scenarios
 
-| Loại truy vấn | Vấn đề khi dùng HyDE | Hướng xử lý |
+| Query Type | Issue with HyDE | Recommended Handling |
 | --- | --- | --- |
-| Tra cứu mã chính xác như ERR-4017 | Đoạn giả định có thể bỏ hoặc biến đổi mã | Ưu tiên exact match hoặc hybrid search |
-| Tìm một số tiền, ngày hoặc ID cụ thể | Mô hình có thể tạo thêm hoặc sửa con số | Giữ query gốc và dùng filter/keyword search |
-| Câu hỏi rất ngắn nhưng đã đủ định danh | LLM call làm tăng độ trễ mà không cải thiện retrieval | Dùng query gốc |
-| Câu hỏi chứa phủ định hoặc điều kiện chặt | Đoạn giả định có thể làm yếu hoặc đảo điều kiện | Kiểm tra bảo toàn điều kiện, kết hợp query gốc |
-| Nguồn có yêu cầu độ chính xác pháp lý hoặc nghiệp vụ cao | Giả định có thể dẫn truy xuất sang chủ đề gần nhưng sai phạm vi | Dùng filter xác định, truy vấn chính xác và kiểm chứng nguồn |
-| Kho tri thức không có tài liệu liên quan | HyDE không thể tạo ra bằng chứng thật chưa tồn tại | Báo không tìm thấy bằng chứng phù hợp |
+| Exact code lookup such as ERR-4017 | The hypothetical passage may drop or alter the code | Prefer exact match or hybrid search |
+| Lookup of a specific amount, date, or ID | The model may invent or alter numbers | Keep the original query and use filters/keyword search |
+| Very short query that is already unambiguous | An LLM call adds latency without improving retrieval | Use the original query |
+| Query with negations or strict conditions | The hypothetical passage may weaken or invert conditions | Verify condition preservation and combine with the original query |
+| Sources requiring strict legal or business precision | Hypothetical text may steer retrieval to a related but wrong scope | Use deterministic filters, exact queries, and source verification |
+| Knowledge base lacks relevant documents | HyDE cannot fabricate real evidence that does not exist | Report that no matching evidence was found |
 
-HyDE không phải mặc định bắt buộc cho mọi request. Có thể định tuyến theo loại câu hỏi, độ dài, kết quả truy xuất ban đầu hoặc tín hiệu chất lượng đã đo được.
+HyDE does not need to be mandatory on every request. You can route conditionally based on query type, length, initial retrieval results, or measured quality signals.
 
-## HyDE khác gì Rewrite và Multi-Query?
+## How Does HyDE Differ from Rewrite and Multi-Query?
 
-Các kỹ thuật này đều thay đổi cách tìm kiếm, nhưng tạo ra đầu vào khác nhau:
+These techniques all alter how search is performed, but they produce different intermediate inputs:
 
-| Kỹ thuật | Đầu ra trung gian | Mục tiêu |
+| Technique | Intermediate Output | Goal |
 | --- | --- | --- |
-| RewriteQueryTransformer | Câu hỏi được viết lại | Làm rõ hoặc rút gọn query để tìm kiếm |
-| MultiQueryExpander | Nhiều cách diễn đạt câu hỏi | Tăng độ bao phủ truy xuất từ nhiều góc nhìn |
-| HyDE | Đoạn tài liệu giả định có thể trả lời câu hỏi | Đưa embedding query gần cách tài liệu thật được viết |
-| TranslationQueryTransformer | Câu hỏi được dịch | Đưa query về ngôn ngữ embedding model hỗ trợ |
+| `RewriteQueryTransformer` | Rewritten question | Clarify or condense the query for search |
+| `MultiQueryExpander` | Multiple question phrasings | Broaden retrieval coverage from multiple angles |
+| HyDE | Hypothetical document passage that could answer the question | Bring the query embedding closer to how real documents are written |
+| `TranslationQueryTransformer` | Translated question | Convert the query into a language supported by the embedding model |
 
-Rewrite thường vẫn tạo ra một query dạng câu hỏi. HyDE tạo ra một đoạn mô tả dạng tài liệu. MultiQueryExpander tạo nhiều query độc lập; HyDE cơ bản tạo một đoạn giả định cho một query.
+Rewriting typically still produces a question-form query. HyDE generates a document-style descriptive passage. `MultiQueryExpander` produces multiple independent queries; basic HyDE produces one hypothetical passage for a query.
 
-Có thể kết hợp HyDE với query gốc hoặc tìm kiếm từ khóa. Không nên xếp Rewrite rồi HyDE một cách máy móc nếu chưa đo lợi ích: mỗi bước gọi LLM đều làm tăng latency và chi phí, còn đầu ra của bước trước có thể làm sai lệch bước sau.
+HyDE can be combined with the original query or keyword search. Avoid chaining Rewrite followed by HyDE blindly without measuring benefit: each LLM call adds latency and cost, and errors from an earlier step can distort the next step.
 
-## Triển khai HyDE như QueryTransformer tùy chỉnh
+## Implementing HyDE as a Custom QueryTransformer
 
-Spring AI cung cấp interface QueryTransformer trong package:
+Spring AI provides the `QueryTransformer` interface in package:
 
 ~~~java
 org.springframework.ai.rag.preretrieval.query.transformation.QueryTransformer
 ~~~
 
-Interface này biến đổi một Query thành Query khác thông qua phương thức transform. Spring AI có các transformer dựng sẵn như CompressionQueryTransformer, RewriteQueryTransformer và TranslationQueryTransformer. HyDE có thể được triển khai như một transformer tùy chỉnh bằng cách dùng ChatClient tạo hypothetical document rồi đặt văn bản đó vào Query trả về.
+This interface transforms one `Query` into another `Query` via its `transform` method. Spring AI includes built-in transformers such as `CompressionQueryTransformer`, `RewriteQueryTransformer`, and `TranslationQueryTransformer`. HyDE can be implemented as a custom transformer by using `ChatClient` to generate a hypothetical document and placing that text into the returned `Query`.
 
-### Cài đặt lớp HydeQueryTransformer
+### Implementing the HydeQueryTransformer Class
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -209,11 +209,11 @@ public final class HydeQueryTransformer implements QueryTransformer {
 }
 ~~~
 
-Ví dụ dùng API Query dạng record với các thành phần text, history và context. Constructor ba tham số giúp giữ lịch sử và context hiện có khi thay nội dung text. Nếu phiên bản Spring AI trong dự án có API khác, hãy đối chiếu Javadoc của đúng phiên bản trước khi triển khai.
+This example uses the record-style `Query` API with `text`, `history`, and `context` components. The three-argument constructor preserves existing history and context when replacing the text content. If the Spring AI version in your project exposes a different API, check the Javadoc for that exact version before implementing.
 
-Đầu ra hypotheticalDocument chỉ thay text của Query cho giai đoạn retrieval. history và context được giữ nguyên. Điều này quan trọng vì context có thể chứa filter expression theo request; không được để mô hình tạo hoặc thay đổi filter, tenant hay phạm vi phân quyền.
+The `hypotheticalDocument` output replaces only the `Query` text for the retrieval stage. `history` and `context` are preserved. This matters because `context` may hold a per-request filter expression; never let the model create or modify filters, tenants, or authorization scopes.
 
-Ví dụ trên gửi query.text() trực tiếp và phù hợp với câu hỏi độc lập. Với câu hỏi tiếp nối, có thể tạo nội dung đầu vào từ một phần lịch sử đã chọn. Trong phương thức transform, thay lời gọi user(query.text()) bằng user(buildHydeInput(query)):
+The snippet above sends `query.text()` directly and works well for standalone questions. For follow-up questions, you can construct the input from selected conversation history. Inside `transform`, replace `user(query.text())` with `user(buildHydeInput(query))`:
 
 ~~~java
 String buildHydeInput(Query query) {
@@ -229,13 +229,13 @@ String buildHydeInput(Query query) {
 }
 ~~~
 
-formatRelevantHistory là helper của ứng dụng, chỉ chọn những lượt cần thiết và giới hạn token. Không đưa toàn bộ lịch sử vào prompt nếu có thể chứa thông tin không liên quan hoặc dữ liệu người dùng không cần thiết.
+`formatRelevantHistory` is an application helper that picks only necessary turns and caps tokens. Do not feed the entire history into the prompt if it may contain unrelated details or unnecessary user data.
 
-### Tạo ChatClient cho HyDE
+### Creating a ChatClient for HyDE
 
-Nên dùng ChatClient riêng cho bước tạo hypothetical document để kiểm soát prompt, timeout, giới hạn token và chi phí. Query transformation thường cần đầu ra ổn định; tài liệu Spring AI khuyến nghị cấu hình temperature thấp, ví dụ 0.0, cho ChatClient.Builder dùng trong query transformation.
+Use a dedicated `ChatClient` for hypothetical document generation so you can control its prompt, timeout, token limits, and cost. Query transformation generally benefits from deterministic output; Spring AI documentation recommends configuring a low temperature, such as 0.0, on the `ChatClient.Builder` used for query transformation.
 
-Ví dụ cấu hình khái quát:
+High-level configuration example:
 
 ~~~java
 ChatClient hydeChatClient = ChatClient.builder(chatModel)
@@ -245,29 +245,29 @@ QueryTransformer hydeTransformer =
     new HydeQueryTransformer(hydeChatClient);
 ~~~
 
-Chat Model được cấu hình ở tầng provider với temperature thấp, giới hạn output token và timeout phù hợp. Cú pháp cấu hình model options phụ thuộc provider và phiên bản Spring AI. Không nên dùng một model lớn và đắt cho mọi query nếu một model nhỏ hơn có thể tạo đoạn giả định đủ tốt.
+The Chat Model is configured at the provider layer with low temperature, output token limits, and an appropriate timeout. Option configuration syntax depends on the provider and Spring AI version. Avoid using a large, expensive model for every query if a smaller model generates an adequate hypothetical passage.
 
-### Giữ lịch sử khi tạo đoạn giả định
+### Preserving History When Generating Hypothetical Passages
 
-Nếu câu hỏi là câu tiếp nối như “Còn khi refresh token bị thu hồi thì sao?”, chỉ dùng query.text() có thể thiếu ngữ cảnh. Khi đó, transformer có thể đưa các lượt hội thoại liên quan trong query.history() vào prompt để tạo hypothetical document chính xác hơn.
+If the question is a follow-up such as "What if the refresh token is revoked?", using `query.text()` alone may lack context. In that case, the transformer can include relevant turns from `query.history()` in the prompt to produce a more accurate hypothetical document.
 
-Nên giới hạn lịch sử theo token và chọn lượt có liên quan. Không gửi toàn bộ hội thoại dài nếu phần lớn nội dung không ảnh hưởng đến câu hỏi. Khi trả Query mới, tiếp tục giữ query.history() và query.context() như ví dụ trên.
+Limit history by token budget and select only relevant turns. Do not send a long full conversation when most of it does not affect the current question. When returning the new `Query`, keep `query.history()` and `query.context()` as shown above.
 
-### Xử lý lỗi và fallback
+### Error Handling and Fallbacks
 
-Nếu Chat Model timeout, trả đầu ra rỗng hoặc lỗi định dạng, ứng dụng có thể dùng lại Query gốc để retrieval tiếp tục. Chính sách fallback cần ghi nhận:
+If the Chat Model times out, returns empty output, or fails formatting, the application can fall back to the original `Query` so retrieval proceeds. Your fallback policy should track:
 
-- Số lần HyDE được gọi.
-- Tỷ lệ timeout và đầu ra rỗng.
-- Tỷ lệ fallback về query gốc.
-- Thời gian tạo hypothetical document.
-- Chất lượng retrieval của request có và không có HyDE.
+- How often HyDE is invoked.
+- Timeout and empty-output rates.
+- Fallback rate to the original query.
+- Hypothetical document generation latency.
+- Retrieval quality for requests with and without HyDE.
 
-Không nên nuốt mọi lỗi một cách im lặng. Với lỗi xác thực hoặc cấu hình provider, cần phát hiện và cảnh báo; với lỗi tạm thời, fallback chỉ nên thực hiện khi query gốc hợp lệ và còn thời gian xử lý.
+Do not swallow all errors silently. Authentication or provider configuration errors must be surfaced and alerted; for transient failures, fall back only when the original query is valid and sufficient request time remains.
 
-## Kết nối với RetrievalAugmentationAdvisor
+## Wiring into RetrievalAugmentationAdvisor
 
-Sau khi có QueryTransformer tùy chỉnh, có thể đăng ký nó trong RetrievalAugmentationAdvisor:
+Once you have the custom `QueryTransformer`, register it with `RetrievalAugmentationAdvisor`:
 
 ~~~java
 DocumentRetriever documentRetriever =
@@ -289,15 +289,15 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Đây là cách tích hợp theo modular RAG của Spring AI. QueryTransformer chạy ở giai đoạn pre-retrieval; DocumentRetriever nhận Query đã biến đổi để lấy Document. Nội dung user gửi vào ChatClient vẫn là câu hỏi ban đầu, còn context được bổ sung từ các Document thật.
+This is Spring AI's Modular RAG integration style. `QueryTransformer` runs in the pre-retrieval stage; `DocumentRetriever` receives the transformed `Query` to fetch `Document`s. The user message sent to `ChatClient` remains the original question, while context is augmented from the retrieved real `Document`s.
 
-VectorStoreDocumentRetriever dùng nội dung query để thực hiện tìm kiếm ngữ nghĩa, hỗ trợ top-k, similarity threshold và metadata filter. Do đó, khi QueryTransformer trả về hypothetical document, vector store sẽ dùng văn bản đó làm đầu vào tìm kiếm theo cấu hình embedding của VectorStore.
+`VectorStoreDocumentRetriever` uses the query text to run semantic search with support for top-k, similarity threshold, and metadata filters. Thus, when `QueryTransformer` returns the hypothetical document, the vector store embeds that text according to the `VectorStore` embedding configuration.
 
-### Bảo toàn metadata filter
+### Preserving Metadata Filters
 
-Spring AI Query có context map. VectorStoreDocumentRetriever cho phép truyền filter expression theo từng request thông qua context key FILTER_EXPRESSION. Vì vậy, transformer phải giữ query.context() khi tạo Query mới.
+Spring AI `Query` holds a context map. `VectorStoreDocumentRetriever` allows passing a per-request filter expression via the `FILTER_EXPRESSION` context key. Therefore, the transformer must preserve `query.context()` when constructing the new `Query`.
 
-Ví dụ Query có filter:
+Example `Query` with a filter:
 
 ~~~java
 Query query = Query.builder()
@@ -309,102 +309,102 @@ Query query = Query.builder()
     .build();
 ~~~
 
-Filter thực tế phải được tạo từ security context đã xác thực và quy tắc server-side. Chuỗi trong ví dụ chỉ minh họa cú pháp. Không nhận tenant hoặc điều kiện quyền từ hypothetical document hay từ nội dung do LLM tạo.
+Real filters must be built from the authenticated security context and server-side rules. The string above only illustrates syntax. Never accept tenant or permission conditions from the hypothetical document or any LLM-generated content.
 
-Nếu dùng advisor parameters hoặc filter expression động ở retriever, cần xác minh cách truyền context theo phiên bản Spring AI. Dù chọn cách nào, filter quyền phải được áp dụng cho truy vấn vector store sau khi HyDE biến đổi query.
+If using advisor parameters or dynamic filter expressions in the retriever, verify how context is propagated in your Spring AI version. Regardless of approach, permission filters must be enforced on the vector store query after HyDE transforms the query.
 
-## Bảo toàn câu hỏi gốc trong bước sinh câu trả lời
+## Preserving the Original Question During Answer Generation
 
-Một lỗi thiết kế là dùng hypothetical document làm câu hỏi cuối cùng cho Chat Model. Điều này có thể khiến mô hình trả lời chính đoạn giả định, kể cả khi nó chứa chi tiết sai.
+A common design bug is using the hypothetical document as the final question sent to the Chat Model. That can cause the model to answer the hypothetical passage itself, even when it contains fabricated details.
 
-Hãy duy trì hai giá trị:
+Maintain two separate values:
 
-| Giá trị | Dùng ở đâu | Có phải bằng chứng không? |
+| Value | Where It Is Used | Is It Evidence? |
 | --- | --- | --- |
-| Original question | Prompt sinh câu trả lời và xác định ý định người dùng | Là yêu cầu của người dùng, không phải bằng chứng |
-| Hypothetical document | Tạo embedding truy vấn cho retrieval | Không |
-| Retrieved Documents | Context cho Chat Model và nguồn dẫn chứng | Có, sau khi kiểm tra nguồn và quyền |
+| Original question | Answer generation prompt and identifying user intent | User request, not evidence |
+| Hypothetical document | Generating the search embedding for retrieval | No |
+| Retrieved Documents | Context for the Chat Model and citation sources | Yes, after verifying source and permissions |
 
-Khi tích hợp qua RetrievalAugmentationAdvisor, ứng dụng gọi ChatClient với user(question) như bình thường. Transformer chỉ thay Query mà retriever nhận. Không thay thế nội dung câu hỏi gốc trong lời nhắc sinh câu trả lời.
+When integrating via `RetrievalAugmentationAdvisor`, the application calls `ChatClient` with `user(question)` as usual. The transformer only alters the `Query` passed to the retriever. Never overwrite the original question in the answer generation prompt.
 
-Nếu tự xây pipeline, hãy lưu originalQuestion riêng và chỉ truyền hypotheticalDocument vào hàm truy xuất. Sau khi nhận Document thật, tạo prompt từ originalQuestion và các Document đã xác minh.
+If building a custom pipeline, keep `originalQuestion` separate and pass only `hypotheticalDocument` to the retrieval function. After obtaining real `Document`s, construct the prompt from `originalQuestion` and the verified `Document`s.
 
-## Kết hợp HyDE với query gốc
+## Combining HyDE with the Original Query
 
-HyDE có thể làm mất mã định danh, số liệu, phủ định hoặc ràng buộc cụ thể. Một chiến lược vững hơn là chạy song song:
+HyDE can drop identifiers, numbers, negations, or exact constraints. A more resilient strategy runs branches in parallel:
 
-1. Dense retrieval với query gốc.
-2. Dense retrieval với hypothetical document.
-3. Keyword hoặc exact search với query gốc nếu câu hỏi có mã hoặc tên chính xác.
-4. Hợp nhất kết quả, loại trùng và rerank.
+1. Dense retrieval using the original query.
+2. Dense retrieval using the hypothetical document.
+3. Keyword or exact search using the original query when the question contains exact codes or names.
+4. Merge results, deduplicate, and rerank.
 
-Ví dụ, câu hỏi “Lỗi AUTH-403 xảy ra sau khi refresh token hết hạn” chứa mã lỗi AUTH-403. Hypothetical document có thể tập trung vào quy trình refresh token và bỏ mất mã lỗi. Tìm kiếm bằng query gốc hoặc keyword search giúp giữ kết quả chứa mã chính xác.
+For example, "Error AUTH-403 occurs after the refresh token expires" includes error code `AUTH-403`. A hypothetical passage may focus on the refresh token flow and omit the error code. Searching with the original query or keyword search keeps results matching the exact code.
 
-### Hợp nhất kết quả
+### Merging Results
 
-Khi có nhiều danh sách Document, có thể dùng DocumentJoiner để hợp nhất. Reciprocal Rank Fusion (RRF) là một cách kết hợp thứ hạng mà không cần giả định score của các retriever nằm trên cùng thang đo.
+When combining multiple `Document` lists, you can use a `DocumentJoiner` to merge them. Reciprocal Rank Fusion (RRF) is one way to combine rankings without assuming scores from different retrievers sit on the same scale.
 
-Điểm RRF thường có dạng:
+The RRF score typically takes the form:
 
 \[
 RRF(d) = \sum_{r \in R} \frac{1}{k_0 + rank_r(d)}
 \]
 
-Trong đó:
+Where:
 
-- \(R\) là tập danh sách kết quả từ các nhánh truy xuất.
-- \(rank_r(d)\) là thứ hạng của Document d trong danh sách r.
-- \(k_0\) là hằng số làm giảm ảnh hưởng của các thứ hạng thấp.
+- \(R\) is the set of result lists from the retrieval branches.
+- \(rank_r(d)\) is the rank of Document \(d\) in list \(r\).
+- \(k_0\) is a constant that dampens the impact of lower ranks.
 
-Sau hợp nhất, loại Document trùng theo ID hoặc content hash, giữ provenance của từng nguồn và có thể rerank lại theo original question. Không nên so sánh trực tiếp cosine score từ các embedding model hoặc các nguồn có metric khác nhau nếu chưa chuẩn hóa.
+After merging, deduplicate `Document`s by ID or content hash, preserve provenance for each source, and optionally rerank against the original question. Never compare raw cosine scores across different embedding models or sources with different metrics without calibration.
 
-### Nhiều hypothetical documents
+### Multiple Hypothetical Documents
 
-Một biến thể nâng cao là tạo nhiều đoạn giả định từ các góc nhìn khác nhau. Có thể:
+An advanced variant generates several hypothetical passages from different angles. You can:
 
-- Tạo nhiều hypothetical documents độc lập.
-- Embed và truy xuất từng đoạn riêng.
-- Hợp nhất danh sách Document bằng RRF hoặc DocumentJoiner.
-- Rerank theo câu hỏi gốc.
+- Generate multiple independent hypothetical documents.
+- Embed and retrieve for each passage separately.
+- Merge the `Document` lists using RRF or a `DocumentJoiner`.
+- Rerank against the original question.
 
-Trong nghiên cứu HyDE, nhiều hypothetical documents có thể được embed rồi kết hợp vector. Nếu muốn tính trung bình vector, ứng dụng phải dùng embedding vector và API tìm kiếm vector phù hợp; chỉ nối nhiều đoạn thành một chuỗi rồi embed không tương đương với trung bình các vector riêng.
+In HyDE research, multiple hypothetical documents can be embedded and their vectors averaged. To average vectors, the application must interact with embedding vectors and vector search APIs directly; concatenating passages into one string and embedding it is not equivalent to averaging individual vectors.
 
-Với \(m\) giả thuyết, một cách kết hợp là:
+For \(m\) hypotheses, one combination formula is:
 
 \[
 v_{hyde} = normalize\left(\frac{1}{m}\sum_{i=1}^{m} E(h_i)\right)
 \]
 
-Đây là chiến lược kết hợp vector, không phải hành vi mặc định của QueryTransformer. Cần kiểm tra metric, chuẩn hóa vector và API tìm kiếm vector của backend trước khi áp dụng.
+This is a vector-level combination strategy, not the default behavior of `QueryTransformer`. Check your backend's similarity metric, vector normalization, and vector search API before adopting it.
 
-QueryTransformer cơ bản trả về một Query nên phù hợp với một hypothetical document. Để chạy nhiều giả thuyết song song, cần một lớp điều phối hoặc retriever tùy chỉnh; không nên giả định đăng ký nhiều QueryTransformer trong advisor sẽ tự tạo các nhánh độc lập. Các transformer được xếp theo chuỗi biến đổi Query.
+A basic `QueryTransformer` returns one `Query`, which fits a single hypothetical document. Running multiple hypotheses in parallel requires an orchestrator or custom retriever; do not assume registering multiple `QueryTransformer` instances in an advisor creates independent parallel branches. Transformers run sequentially as a transformation chain on `Query`.
 
-## Kiểm soát hallucination và query drift
+## Controlling Hallucination and Query Drift
 
-Hypothetical document được tạo ra mà không có bằng chứng truy xuất. Vì thế, nó có thể chứa:
+Hypothetical documents are generated without retrieved evidence. As a result, they can introduce:
 
-- Tên class, API hoặc thuật ngữ không tồn tại.
-- Phiên bản framework sai.
-- Con số, ngưỡng hoặc thời hạn do mô hình tự suy đoán.
-- Quan hệ nhân quả hoặc quy tắc nghiệp vụ không có trong tài liệu.
-- Một cách diễn giải lệch khỏi ý định ban đầu.
+- Non-existent class names, APIs, or terms.
+- Wrong framework versions.
+- Guessed numbers, thresholds, or deadlines.
+- Causal claims or business rules absent from documentation.
+- An interpretation that drifts away from the user's original intent.
 
-Các biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-1. Yêu cầu đoạn giả định ngắn và tập trung vào chủ đề.
-2. Giữ nguyên mã định danh, phủ định, số liệu và điều kiện trong câu hỏi.
-3. Không yêu cầu mô hình thêm URL, citation hoặc nguồn tham khảo.
-4. Giới hạn output token và thời gian tạo.
-5. Giữ query gốc làm nhánh retrieval dự phòng.
-6. Dùng metadata filter được tạo từ server.
-7. Chỉ dùng Document thật làm context và bằng chứng.
-8. Rerank kết quả theo câu hỏi gốc, không chỉ theo hypothetical document.
+1. Instruct the model to keep the hypothetical passage concise and on-topic.
+2. Preserve identifiers, negations, numbers, and conditions from the question.
+3. Forbid the model from adding URLs, citations, or references.
+4. Cap output tokens and generation timeout.
+5. Keep the original query as a fallback or parallel retrieval branch.
+6. Enforce server-generated metadata filters.
+7. Pass only real `Document`s as context and evidence.
+8. Rerank results against the original question, not solely the hypothetical document.
 
-Không nên tin rằng embedding model luôn lọc bỏ mọi chi tiết sai trong hypothetical document. Dense embedding có thể làm giảm ảnh hưởng của một số chi tiết, nhưng cũng có thể đưa hệ thống đến vùng vector sai nếu đoạn giả định bị lệch chủ đề.
+Never assume an embedding model automatically washes out every fabricated detail in a hypothetical passage. Dense embeddings may smooth over minor details, but they can still pull search toward the wrong vector neighborhood if the passage drifts off topic.
 
-## Ngân sách độ trễ và chi phí
+## Latency and Cost Budget
 
-So với retrieval bằng query gốc, HyDE thường thêm ít nhất một lần gọi Chat Model trước khi vector search. Tổng thời gian có thể mô tả:
+Compared to raw-query retrieval, HyDE usually adds at least one Chat Model call before vector search. Total latency can be modeled as:
 
 ~~~text
 T_total =
@@ -415,126 +415,126 @@ T_total =
   + T_answer_generation
 ~~~
 
-Trong đó query embedding có thể nằm bên trong lời gọi VectorStoreDocumentRetriever, tùy cách tích hợp.
+Depending on integration, query embedding may occur inside `VectorStoreDocumentRetriever`.
 
-Chi phí bổ sung phụ thuộc độ dài prompt, độ dài hypothetical document, model sinh và số lần tạo giả thuyết. Nếu tạo nhiều giả thuyết hoặc chạy thêm query gốc, số lượt retrieval và xử lý hợp nhất cũng tăng.
+Additional cost depends on prompt length, hypothetical passage length, generation model choice, and the number of hypotheses generated. Generating multiple hypotheses or also running the original query increases retrieval calls and fusion overhead.
 
-Để kiểm soát:
+Controls:
 
-- Chỉ bật HyDE cho nhóm query mà retrieval gốc có chất lượng thấp.
-- Dùng Chat Model nhỏ hơn nếu chất lượng hypothetical document đủ tốt.
-- Giới hạn độ dài đầu ra.
-- Đặt timeout riêng và fallback về query gốc.
-- Cache kết quả tạo giả thuyết cho query giống nhau khi quyền, dữ liệu và cấu hình không đổi.
-- Theo dõi p50, p95, p99 latency và chi phí theo request.
-- Giới hạn số nhánh retrieval nếu dùng nhiều giả thuyết.
+- Enable HyDE only for query segments where raw-query retrieval performs poorly.
+- Use a smaller Chat Model if hypothetical passage quality is sufficient.
+- Cap output length.
+- Set a dedicated timeout and fall back to the original query.
+- Cache generated hypotheses for identical queries when permissions, corpus, and configuration remain unchanged.
+- Monitor p50, p95, p99 latency and per-request cost.
+- Cap the number of retrieval branches when generating multiple hypotheses.
 
-Cache phải xét tenant, quyền truy cập, phiên bản prompt, model và ngữ cảnh hội thoại. Không dùng một hypothetical document cache chung cho người dùng có quyền hoặc phạm vi dữ liệu khác nhau nếu đầu vào tạo giả thuyết có chứa ngữ cảnh riêng.
+Caching must be keyed by tenant, permissions, prompt version, model, and conversation context. Never share a hypothetical document cache across users with different permissions or data scopes if private context fed into hypothesis generation.
 
-## Đánh giá HyDE
+## Evaluating HyDE
 
-Không thể kết luận HyDE tốt hơn chỉ vì nó tạo ra đoạn văn dài và có vẻ chuyên nghiệp. Cần so sánh retrieval và câu trả lời trên cùng một tập câu hỏi có bằng chứng liên quan đã biết.
+You cannot conclude HyDE is better just because it generates fluent, professional-looking prose. Compare retrieval and answers across the same evaluation query set with known ground-truth evidence.
 
-Thiết lập tối thiểu ba nhánh:
+Set up at least three arms:
 
-| Nhánh | Cách truy xuất |
+| Arm | Retrieval Strategy |
 | --- | --- |
-| Baseline | Query gốc |
+| Baseline | Original query |
 | HyDE | Hypothetical document |
-| Hybrid | Query gốc + HyDE, hợp nhất kết quả |
+| Hybrid | Original query + HyDE, merged results |
 
-Nếu có keyword search, có thể thêm nhánh hybrid dense + lexical.
+If keyword search is available, include a dense + lexical hybrid arm as well.
 
-### Chỉ số retrieval
+### Retrieval Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Recall@k | Tỷ lệ tài liệu liên quan xuất hiện trong top-k |
-| Precision@k | Tỷ lệ tài liệu trong top-k thực sự liên quan |
-| MRR | Vị trí của kết quả liên quan đầu tiên |
-| nDCG@k | Chất lượng thứ hạng có xét mức độ liên quan |
-| Duplicate rate | Tỷ lệ kết quả trùng lặp sau khi hợp nhất |
-| Filter correctness | Tỷ lệ kết quả tuân thủ đúng metadata filter và phạm vi quyền |
+| Recall@k | Share of relevant documents appearing in the top-k |
+| Precision@k | Share of top-k documents that are actually relevant |
+| MRR | Position of the first relevant result |
+| nDCG@k | Ranking quality accounting for relevance grades |
+| Duplicate rate | Rate of duplicate results after merging |
+| Filter correctness | Share of results adhering to metadata filters and permission scope |
 
-### Chỉ số câu trả lời và vận hành
+### Answer and Operational Metrics
 
-- Faithfulness: câu trả lời có được các Document thật hỗ trợ không?
-- Answer relevance: câu trả lời có đáp ứng câu hỏi gốc không?
-- Citation correctness: citation có trỏ đúng Document và vị trí không?
-- Hallucination rate: có chi tiết nào chỉ xuất hiện trong hypothetical document nhưng không có trong nguồn thật không?
-- Generation latency: thời gian tạo hypothetical document.
-- End-to-end latency: thời gian từ nhận câu hỏi đến câu trả lời.
-- Fallback rate: tỷ lệ request quay về query gốc.
-- Cost per request: chi phí sinh giả thuyết, embedding, retrieval và generation.
+- Faithfulness: is the answer supported by real retrieved `Document`s?
+- Answer relevance: does the answer address the original question?
+- Citation correctness: do citations point to the right `Document` and position?
+- Hallucination rate: do any details appear only in the hypothetical document and not in real sources?
+- Generation latency: time to generate the hypothetical document.
+- End-to-end latency: total time from receiving the question to returning the answer.
+- Fallback rate: fraction of requests falling back to the original query.
+- Cost per request: combined cost of hypothesis generation, embedding, retrieval, and generation.
 
-Nên đánh giá riêng theo loại truy vấn: câu hỏi khái niệm, mã lỗi, câu hỏi có số liệu, câu hỏi quy trình và câu hỏi nhiều điều kiện. HyDE có thể cải thiện một nhóm nhưng làm giảm chất lượng nhóm khác.
+Break down evaluation by query category: conceptual questions, error codes, numeric queries, procedural questions, and multi-condition questions. HyDE may help one category while hurting another.
 
-## Ví dụ so sánh trước và sau HyDE
+## Before-and-After HyDE Comparison Example
 
-Giả sử kho tri thức có tài liệu mô tả quy trình xử lý token:
-
-~~~text
-Khi refresh token bị thu hồi, authorization server từ chối yêu cầu cấp token.
-Ứng dụng xóa token cũ khỏi bộ nhớ an toàn và yêu cầu người dùng xác thực lại.
-~~~
-
-Query gốc:
+Suppose the knowledge base contains a document describing token revocation handling:
 
 ~~~text
-App báo đăng nhập lại dù tôi vẫn còn phiên, vì sao?
+When a refresh token is revoked, the authorization server rejects token issuance requests.
+The application clears the old tokens from secure storage and prompts the user to re-authenticate.
 ~~~
 
-Hypothetical document có thể là:
+Original query:
 
 ~~~text
-Ứng dụng cần kiểm tra trạng thái refresh token trước khi xin access token mới.
-Nếu refresh token đã hết hạn hoặc bị thu hồi, authorization server từ chối cấp token.
-Client phải xóa thông tin xác thực cũ và chuyển người dùng qua luồng đăng nhập lại.
+Why does the app ask me to log in again even though I still have a session?
 ~~~
 
-Đoạn giả định chứa các thuật ngữ gần tài liệu thật như refresh token, access token, authorization server và đăng nhập lại. Vector store có thể tìm được tài liệu phù hợp hơn query gốc.
+A hypothetical document might read:
 
-Tuy nhiên, giả sử hypothetical document nói thêm “refresh token hết hạn sau 30 ngày” nhưng tài liệu thật không quy định thời hạn này. Con số 30 ngày không được đưa vào câu trả lời. Chỉ Document thật có nội dung xác nhận mới được dùng làm bằng chứng.
+~~~text
+The application must check the refresh token status before requesting a new access token.
+If the refresh token has expired or been revoked, the authorization server denies token issuance.
+The client must clear stale credentials and redirect the user through the re-authentication flow.
+~~~
 
-## Những lỗi thường gặp
+The hypothetical passage uses terms closer to the real document—such as `refresh token`, `access token`, `authorization server`, and `re-authentication`. The vector store is more likely to surface the relevant document than with the raw query alone.
 
-| Lỗi | Hậu quả | Cách xử lý |
+However, suppose the hypothetical document also adds "refresh tokens expire after 30 days" while the real documentation specifies no such limit. That 30-day figure must never appear in the final answer. Only real `Document`s with confirmed content may serve as evidence.
+
+## Common Mistakes
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng hypothetical document làm context trả lời | Mô hình có thể trình bày giả định như sự thật | Chỉ đưa Document thật vào context |
-| Không giữ câu hỏi gốc | Câu trả lời lệch khỏi ý định ban đầu | Giữ original question riêng trong prompt sinh |
-| Bỏ query gốc hoàn toàn | Mất mã, số liệu và điều kiện cụ thể | Kết hợp nhánh query gốc hoặc keyword search |
-| Không giữ Query.context | Mất filter theo tenant hoặc quyền | Trả Query mới với context gốc |
-| Để LLM tạo filter metadata | Có thể truy xuất vượt phạm vi được phép | Tạo filter từ server-side security context |
-| Tạo đoạn giả định quá dài | Tăng chi phí và làm vector lệch chủ đề | Giới hạn output và giữ đoạn tập trung |
-| Tạo nhiều giả thuyết không giới hạn | Tăng latency và số lượt retrieval | Đặt quota và concurrency limit |
-| Coi HyDE luôn cải thiện recall | Có thể tăng query drift và giảm precision | Đánh giá A/B theo nhóm truy vấn |
-| Dùng embedding model khác không tương thích | Vector không cùng không gian biểu diễn | Dùng encoder tương thích với index tài liệu |
-| Không đo fallback hoặc timeout | Không biết HyDE có hoạt động ổn định không | Ghi metric riêng cho bước tạo giả thuyết |
+| Feeding the hypothetical document into answer context | The model may state fabrications as facts | Pass only real `Document`s into context |
+| Not preserving the original question | Answers drift away from the user's intent | Keep the original question separate in the generation prompt |
+| Dropping the original query completely | Misses exact codes, numbers, and constraints | Combine with an original-query branch or keyword search |
+| Dropping `Query.context` | Loses tenant or permission filters | Return the new `Query` with the original context |
+| Letting the LLM generate metadata filters | Can retrieve outside authorized scope | Build filters from server-side security context |
+| Generating overly long hypothetical passages | Increases cost and shifts vector topic | Cap output length and keep passages focused |
+| Generating unbounded multiple hypotheses | Spikes latency and retrieval calls | Enforce quotas and concurrency limits |
+| Assuming HyDE always improves recall | May increase query drift and lower precision | Run A/B evaluations per query category |
+| Using an incompatible embedding model | Vectors live in different representation spaces | Use an encoder compatible with the document index |
+| Not tracking fallbacks or timeouts | No visibility into HyDE stability | Emit dedicated metrics for the hypothesis step |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] HyDE được triển khai như QueryTransformer tùy chỉnh hoặc một bước pre-retrieval tương đương.
-- [ ] Prompt yêu cầu đoạn tài liệu giả định ngắn và đúng chủ đề.
-- [ ] Output token, temperature và timeout được cấu hình.
-- [ ] Query mới giữ nguyên history và context.
-- [ ] Metadata filter và quyền truy cập do server kiểm soát.
-- [ ] Hypothetical document chỉ dùng để tạo embedding truy vấn.
-- [ ] Chỉ Document thật được đưa vào context trả lời.
-- [ ] Original question được giữ cho bước sinh câu trả lời.
-- [ ] Có fallback về query gốc khi generation lỗi hoặc rỗng.
-- [ ] Embedding model tương thích với vector của corpus.
-- [ ] Có nhánh query gốc cho mã, số liệu và từ khóa chính xác.
-- [ ] Có giới hạn số giả thuyết và số lượt retrieval.
-- [ ] Đánh giá Recall@k, MRR, nDCG, faithfulness và citation correctness.
-- [ ] Theo dõi latency, cost, timeout và fallback rate.
+- [ ] HyDE is implemented as a custom `QueryTransformer` or equivalent pre-retrieval step.
+- [ ] The prompt requests a short, on-topic hypothetical document passage.
+- [ ] Output tokens, temperature, and timeout are configured.
+- [ ] The returned `Query` preserves `history` and `context`.
+- [ ] Metadata filters and access controls are server-enforced.
+- [ ] The hypothetical document is used strictly to generate the retrieval embedding.
+- [ ] Only real `Document`s enter the answer context.
+- [ ] The original question is preserved for answer generation.
+- [ ] A fallback to the original query exists when generation fails or returns empty.
+- [ ] The embedding model is compatible with corpus vectors.
+- [ ] An original-query branch is kept for codes, numbers, and exact keywords.
+- [ ] Limits are enforced on hypothesis count and retrieval calls.
+- [ ] Evaluated on Recall@k, MRR, nDCG, faithfulness, and citation correctness.
+- [ ] Latency, cost, timeout, and fallback rates are monitored.
 
-## Ghi nhớ
+## Key Takeaways
 
-HyDE tạo một đoạn tài liệu giả định từ câu hỏi, embed đoạn đó và dùng vector làm truy vấn tìm kiếm trong kho tài liệu thật. Nó giúp thu hẹp khoảng cách giữa câu hỏi ngắn và cách tài liệu được viết. Đoạn giả định có thể chứa thông tin sai, vì vậy chỉ được dùng để tạo vector truy vấn, không được coi là bằng chứng hay đưa thẳng vào context trả lời.
+HyDE generates a hypothetical document passage from the user's question, embeds it, and uses that vector to search the real document store. It helps bridge the gap between short user questions and the style of documentation. Because the hypothetical passage may contain inaccuracies, it must only be used to build the search vector—never treated as evidence or placed directly into answer context.
 
-Trong Spring AI, có thể triển khai HyDE bằng QueryTransformer tùy chỉnh và đăng ký trong RetrievalAugmentationAdvisor. Khi tạo Query mới, giữ history và context để không mất filter; giữ câu hỏi gốc cho Chat Model; chỉ dùng Document thật sau retrieval làm bằng chứng. Hãy so sánh query gốc, HyDE và hybrid trên tập đánh giá thực tế để xác định nhóm truy vấn được lợi, đồng thời kiểm soát chi phí, độ trễ và query drift.
+In Spring AI, HyDE can be implemented as a custom `QueryTransformer` registered in `RetrievalAugmentationAdvisor`. When constructing the new `Query`, preserve `history` and `context` so filters remain intact; keep the original question for the Chat Model; and treat only retrieved real `Document`s as evidence. Benchmark the original query, HyDE, and hybrid setups on your actual evaluation set to identify which query types benefit while keeping cost, latency, and query drift under control.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI API: Query](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/Query.html)

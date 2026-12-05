@@ -1,14 +1,14 @@
-# Chọn dữ liệu làm thuộc tính hay node độc lập
+# Choosing Data as a Property vs. an Independent Node
 
-Khi thiết kế graph cho ứng dụng Spring Data Neo4j, một quyết định quan trọng là xác định dữ liệu nào nên nằm ngay trên node dưới dạng property và dữ liệu nào cần trở thành một node riêng. Quyết định này ảnh hưởng đến cách biểu diễn domain, số bước traversal, cách cập nhật, khả năng truy vấn và cách quản lý vòng đời dữ liệu.
+When designing a graph for a Spring Data Neo4j application, a key decision is determining which data should live directly on a node as a property and which data needs to become its own node. This decision affects how the domain is represented, traversal depth, update patterns, queryability, and how data lifecycles are managed.
 
-Không nên tạo node cho mọi giá trị, cũng không nên gom mọi thứ thành property của một node lớn. Hãy bắt đầu từ ý nghĩa nghiệp vụ: dữ liệu đó có danh tính riêng không, có được nhiều thực thể dùng chung không, có quan hệ riêng với phần còn lại của graph không, và nó có cần được quản lý độc lập không?
+You should neither create a node for every value nor cram everything into properties on a giant node. Start from business semantics: does the data have its own identity, is it shared across multiple entities, does it have its own relationships with the rest of the graph, and does it need to be managed independently?
 
-## Phân biệt property và node
+## Distinguishing a property from a node
 
-Trong Neo4j, node đại diện cho một thực thể trong miền nghiệp vụ hoặc một khái niệm cần được kết nối trong graph. Node có thể mang một hoặc nhiều label và các property. Relationship nối hai node, có kiểu và có thể mang property mô tả chính mối quan hệ đó.
+In Neo4j, a node represents an entity in the business domain or a concept that needs to be connected within the graph. A node can carry one or more labels and properties. A relationship connects two nodes, has a type, and can carry properties describing that connection itself.
 
-Ví dụ, một khách hàng có thể được biểu diễn như sau:
+For example, a customer can be represented as follows:
 
 ~~~cypher
 CREATE (c:Customer {
@@ -20,9 +20,9 @@ CREATE (c:Customer {
 });
 ~~~
 
-Trong ví dụ này, fullName, email, city và status là property của node Customer. Chúng mô tả khách hàng và thường được đọc hoặc cập nhật cùng với khách hàng.
+In this example, fullName, email, city, and status are properties of the Customer node. They describe the customer and are typically read or updated together with the customer.
 
-Nếu địa chỉ cần được chia sẻ, tra cứu, gắn với nhiều thực thể hoặc có vòng đời riêng, có thể mô hình hóa địa chỉ thành node:
+If an address needs to be shared, looked up, linked to multiple entities, or have its own lifecycle, you can model the address as a node:
 
 ~~~cypher
 CREATE (c:Customer {customerCode: "CUS-1042"})
@@ -34,45 +34,45 @@ CREATE (a:Address {
 CREATE (c)-[:LIVES_AT]->(a);
 ~~~
 
-Khi đó Address có danh tính và có thể tham gia thêm quan hệ với Building, DeliveryPoint hoặc các khách hàng khác. Hai mô hình đều hợp lệ trong những ngữ cảnh khác nhau; điều cần chọn là mô hình phản ánh đúng cách domain vận hành.
+Then Address has an identity and can participate in additional relationships with Building, DeliveryPoint, or other customers. Both models are valid in different contexts; the one to choose is the model that accurately reflects how the domain operates.
 
-## Tiêu chí chọn property hay node
+## Criteria for choosing a property vs. a node
 
-| Tiêu chí | Nên dùng property | Nên dùng node độc lập |
+| Criterion | Prefer a property | Prefer an independent node |
 |---|---|---|
-| Danh tính | Giá trị chỉ mô tả node cha, không cần ID riêng | Khái niệm có danh tính hoặc mã riêng |
-| Vòng đời | Được tạo, đọc, cập nhật và xóa cùng node cha | Có thể tồn tại hoặc thay đổi độc lập |
-| Tái sử dụng | Chỉ thuộc về một node hoặc được sao chép có chủ đích | Nhiều node khác có thể cùng tham chiếu |
-| Quan hệ | Không cần kết nối tới thực thể khác | Có quan hệ riêng cần traversal |
-| Truy vấn | Thường lọc hoặc hiển thị cùng node cha | Cần tìm kiếm, phân tích hoặc duyệt graph trực tiếp |
-| Quy tắc dữ liệu | Chỉ cần quy tắc đơn giản trên node cha | Có uniqueness, index, validation hoặc quyền quản lý riêng |
-| Lịch sử | Chỉ cần giá trị hiện tại | Cần theo dõi phiên bản, sự kiện hoặc lịch sử riêng |
+| Identity | Value only describes the parent node, no separate ID needed | Concept has its own identity or distinct code |
+| Lifecycle | Created, read, updated, and deleted with the parent node | Can exist or change independently |
+| Reuse | Belongs to a single node or is intentionally copied | Multiple other nodes can reference the same instance |
+| Relationships | Does not need connections to other entities | Has its own relationships needed for traversal |
+| Querying | Usually filtered or displayed alongside the parent node | Needs direct search, analysis, or graph traversal |
+| Data rules | Only needs simple rules on the parent node | Has its own uniqueness, index, validation, or ownership rules |
+| History | Only the current value is needed | Needs to track separate versions, events, or history |
 
-Các tiêu chí này hỗ trợ quyết định, không phải luật tuyệt đối. Ví dụ, một địa chỉ chỉ thuộc về một khách hàng có thể là các property trên Customer. Nhưng nếu địa chỉ là địa điểm giao hàng được tái sử dụng và liên kết với nhiều đơn hàng, nó có thể xứng đáng trở thành node riêng.
+These criteria guide the decision rather than acting as absolute laws. For example, an address belonging to only one customer can be properties on Customer. However, if an address is a delivery location reused and linked across multiple orders, it may warrant becoming its own node.
 
-## Khi dữ liệu phù hợp làm property
+## When data is suited to be a property
 
-Property phù hợp với dữ liệu mô tả một node, có ý nghĩa phụ thuộc vào node đó và không cần được quản lý như một thực thể độc lập.
+Properties fit data that describes a node, whose meaning depends on that node, and that does not need to be managed as an independent entity.
 
-Những ví dụ thường gặp:
+Common examples include:
 
-- Tên, email, ngày sinh và trạng thái hiện tại của khách hàng.
-- Mã SKU, tên hiển thị, trọng lượng và giá niêm yết của sản phẩm.
-- Thời điểm tạo, thời điểm cập nhật hoặc cờ kích hoạt của một thực thể.
-- Danh sách nhãn hoặc các giá trị đơn giản có số lượng giới hạn, chẳng hạn danh sách kỹ năng dạng chuỗi.
+- A customer's name, email, date of birth, and current status.
+- A product's SKU, display name, weight, and list price.
+- An entity's creation timestamp, update timestamp, or active flag.
+- A list of tags or simple bounded values, such as a list of skills as strings.
 
-Neo4j lưu property bằng các kiểu dữ liệu được hỗ trợ như chuỗi, số, boolean, kiểu ngày giờ, kiểu không gian và các mảng giá trị phù hợp. Property không phải một object tùy ý có thể chứa cấu trúc lồng nhau như JSON document. Nếu một đối tượng Java gồm nhiều trường đơn giản chỉ dùng để mô tả một node, có thể ánh xạ từng trường thành property riêng hoặc dùng cơ chế mapping phù hợp của SDN. Nếu đối tượng đó cần danh tính, quan hệ hoặc vòng đời riêng, hãy cân nhắc mô hình node.
+Neo4j stores properties using supported data types such as strings, numbers, booleans, temporal types, spatial types, and homogeneous arrays of values. A property is not an arbitrary object that can hold nested structures like a JSON document. If a Java object consists of several simple fields used solely to describe a node, you can map each field to its own property or use an appropriate SDN mapping mechanism. If that object needs its own identity, relationships, or lifecycle, consider a node model.
 
-Một số điểm cần nhớ khi dùng property:
+A few points to remember when using properties:
 
-- Mỗi property có tên và một giá trị được Neo4j hỗ trợ; Neo4j không lưu giá trị null như một property. Gán null trong Cypher có nghĩa là loại bỏ property đó.
-- Các danh sách property phải tuân theo giới hạn kiểu dữ liệu của Neo4j; không thể dùng list tùy ý chứa các object khác kiểu.
-- Property thường được đọc cùng node sở hữu nó, nên phù hợp với dữ liệu có vòng đời phụ thuộc.
-- Nếu một property thường xuyên được dùng để tìm kiếm hoặc sắp xếp, có thể tạo index phù hợp trên label và property đó.
+- Every property has a name and a value supported by Neo4j; Neo4j does not store null values as a property. Setting null in Cypher removes that property.
+- Property lists must follow Neo4j's type constraints; you cannot use an arbitrary list containing mixed-type objects.
+- Properties are typically read together with the owning node, making them suitable for dependent-lifecycle data.
+- If a property is frequently used for searching or sorting, you can create an appropriate index on that label and property.
 
-### Ví dụ: thông tin liên hệ và trạng thái khách hàng
+### Example: customer contact details and status
 
-Nếu email và trạng thái chỉ là thông tin của khách hàng, có thể khai báo chúng trực tiếp trên entity:
+If email and status are simply customer details, you can declare them directly on the entity:
 
 ~~~java
 import java.util.List;
@@ -126,9 +126,9 @@ public class Customer {
 }
 ~~~
 
-Ví dụ dùng customerCode làm @Id, vì mã này được giả định là ổn định và duy nhất theo quy tắc nghiệp vụ. Nếu mã có thể thay đổi hoặc chỉ duy nhất trong một tenant, hãy chọn một khóa kỹ thuật ổn định khác và lưu customerCode như property riêng.
+The example uses customerCode as @Id because that code is assumed to be stable and unique under business rules. If the code can change or is only unique within a tenant, choose another stable technical key and store customerCode as a separate property.
 
-Tạo uniqueness constraint để database bảo vệ quy tắc mã khách hàng:
+Create a uniqueness constraint so the database enforces the customer code rule:
 
 ~~~cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -136,34 +136,34 @@ FOR (c:Customer)
 REQUIRE c.customerCode IS UNIQUE;
 ~~~
 
-Các trường city, postalCode, status và interests ở đây chỉ mô tả khách hàng. Nếu khách hàng chuyển nhà, ứng dụng cập nhật các property tương ứng. Nếu cần lưu lịch sử các địa chỉ cũ, hãy xem xét mô hình lịch sử riêng thay vì ghi đè rồi mất dữ liệu trước đó.
+The fields city, postalCode, status, and interests here merely describe the customer. If the customer moves, the application updates the corresponding properties. If you need to retain past address history, consider a dedicated history model rather than overwriting and losing previous data.
 
-Trạng thái như ACTIVE, SUSPENDED hoặc CLOSED thường có thể là property hoặc enum, bởi nó chỉ biểu thị trạng thái hiện tại của khách hàng. Nếu cần lưu ai thay đổi trạng thái, thời điểm nào và lý do gì, có thể bổ sung node sự kiện StatusChange để lưu lịch sử. Không cần tạo node Status chỉ vì danh sách trạng thái có nhiều giá trị; hãy tạo node khi chính khái niệm trạng thái cần được kết nối hoặc quản lý như thực thể.
+A status such as ACTIVE, SUSPENDED, or CLOSED can usually be a property or enum, since it only represents the customer's current state. If you need to record who changed the status, when, and why, you can add a StatusChange event node to store history. Do not create a Status node merely because the list of statuses has many values; create a node when the status concept itself needs to be connected or managed as an entity.
 
-## Khi dữ liệu nên trở thành node độc lập
+## When data should become an independent node
 
-Một khái niệm nên trở thành node khi nó có ý nghĩa vượt ra ngoài việc mô tả node cha. Các dấu hiệu mạnh gồm:
+A concept should become a node when its meaning goes beyond describing a parent node. Strong signals include:
 
-1. **Có danh tính riêng.** Khái niệm có mã hoặc khóa ổn định, được tham chiếu độc lập trong API hoặc quy trình nghiệp vụ.
-2. **Được nhiều thực thể dùng chung.** Nhiều node cần trỏ tới cùng một khái niệm thay vì sao chép dữ liệu mô tả.
-3. **Có quan hệ riêng.** Khái niệm cần kết nối tới các node khác và các kết nối đó có ý nghĩa trong truy vấn.
-4. **Có vòng đời độc lập.** Nó có thể được tạo, cập nhật, vô hiệu hóa hoặc xóa mà không phụ thuộc hoàn toàn vào node cha.
-5. **Cần truy vấn như một đối tượng.** Ứng dụng thường xuyên tìm, lọc, phân tích hoặc duyệt từ chính khái niệm đó.
-6. **Có dữ liệu hoặc quy tắc riêng.** Nó cần index, uniqueness constraint, trạng thái, quyền hoặc lịch sử độc lập.
+1. **Has its own identity.** The concept has a stable code or key and is referenced independently in APIs or business workflows.
+2. **Shared by multiple entities.** Multiple nodes need to point to the same concept instead of duplicating descriptive data.
+3. **Has its own relationships.** The concept needs to connect to other nodes, and those connections are meaningful in queries.
+4. **Has an independent lifecycle.** It can be created, updated, deactivated, or deleted without depending completely on a parent node.
+5. **Needs to be queried as an object.** The application frequently searches from, filters related entities by, or traverses through this concept itself.
+6. **Has its own data or rules.** It needs its own index, uniqueness constraint, state, permissions, or independent history.
 
-Ví dụ thường phù hợp làm node:
+Examples that usually fit well as nodes:
 
-- Product và Category khi sản phẩm có thể thuộc nhiều danh mục và danh mục có cấu trúc phân cấp.
-- Person và Company khi người có thể làm việc cho nhiều công ty, còn công ty có nhiều nhân viên.
-- Order và Payment khi thanh toán có mã, trạng thái và vòng đời riêng.
-- Address hoặc Location khi nhiều đơn hàng, cửa hàng hay khách hàng cùng tham chiếu một địa điểm.
-- Employment hoặc Contract khi lần làm việc hoặc hợp đồng có thời gian, điều khoản và trạng thái riêng.
+- Product and Category when a product can belong to multiple categories and categories form a hierarchy.
+- Person and Company when a person can work for multiple companies and a company has many employees.
+- Order and Payment when a payment has its own transaction code, status, and lifecycle.
+- Address or Location when many orders, stores, or customers reference the same location.
+- Employment or Contract when each engagement or contract has its own dates, terms, and status.
 
-### Ví dụ: địa chỉ được dùng chung
+### Example: shared address
 
-Giả sử hệ thống giao hàng có nhiều khách hàng cùng dùng một địa chỉ nhận hàng. Địa chỉ còn được liên kết với các điểm giao và khu vực phục vụ. Khi đó, mô hình địa chỉ thành node giúp tái sử dụng và duyệt graph dễ hơn.
+Suppose a delivery system has multiple customers sharing the same delivery address. The address is also linked to drop-off points and service zones. In that case, modeling the address as a node makes reuse and graph traversal easier.
 
-Entity Address có ID riêng:
+The Address entity has its own ID:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -205,9 +205,9 @@ public class Address {
 }
 ~~~
 
-addressKey là khóa nghiệp vụ đã được chuẩn hóa ở tầng ứng dụng, bao gồm đủ thông tin để phân biệt địa chỉ theo quy tắc của hệ thống. Không nên ghép tùy tiện tên đường và thành phố rồi giả định kết quả luôn duy nhất; cần xét số nhà, căn hộ, phường/xã, mã bưu chính và quốc gia nếu các yếu tố đó thuộc phạm vi nhận diện.
+addressKey is a business key normalized at the application layer, containing enough information to distinguish addresses according to system rules. Do not arbitrarily concatenate street name and city and assume the result is always unique; consider house number, apartment, ward/commune, postal code, and country if those elements are within the scope of identification.
 
-Trong entity Customer, ánh xạ quan hệ tới Address:
+In the Customer entity, map the relationship to Address:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Relationship;
@@ -216,7 +216,7 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 private Address address;
 ~~~
 
-Tạo constraint cho khóa địa chỉ:
+Create a constraint for the address key:
 
 ~~~cypher
 CREATE CONSTRAINT address_key_unique IF NOT EXISTS
@@ -224,7 +224,7 @@ FOR (a:Address)
 REQUIRE a.addressKey IS UNIQUE;
 ~~~
 
-Sau đó tạo hoặc tìm địa chỉ bằng khóa ổn định và nối với khách hàng:
+Then create or match the address by its stable key and link it to the customer:
 
 ~~~cypher
 MATCH (c:Customer {customerCode: $customerCode})
@@ -239,19 +239,19 @@ MERGE (c)-[:LIVES_AT]->(a)
 RETURN c, a;
 ~~~
 
-MERGE tìm hoặc tạo một node Address theo addressKey; MERGE tiếp theo bảo đảm quan hệ LIVES_AT được tạo nếu chưa có. Constraint duy nhất trên addressKey bảo vệ quy tắc khi có các giao dịch đồng thời. Nếu thông tin địa chỉ đã tồn tại nhưng thay đổi, ứng dụng cần có quy tắc cập nhật rõ ràng, bởi một địa chỉ dùng chung không nên bị ghi đè tùy tiện từ một khách hàng đơn lẻ.
+MERGE finds or creates an Address node by addressKey; the subsequent MERGE ensures the LIVES_AT relationship is created if it does not yet exist. The uniqueness constraint on addressKey protects the rule under concurrent transactions. If existing address details change, the application needs clear update rules, because a shared address should not be arbitrarily overwritten by a single customer.
 
-Nếu địa chỉ chỉ thuộc về một khách hàng, không cần tra cứu độc lập và không có quan hệ nào khác, lưu các trường địa chỉ như property trên Customer thường đơn giản hơn. Việc tạo node Address trong trường hợp đó có thể làm graph phức tạp mà không đem lại lợi ích truy vấn tương xứng.
+If an address belongs to only one customer, does not need independent lookup, and has no other relationships, storing the address fields as properties on Customer is usually simpler. Creating an Address node in that case can complicate the graph without providing commensurate query benefits.
 
-## Phân biệt property của node, property của relationship và node trung gian
+## Distinguishing node properties, relationship properties, and intermediate nodes
 
-Không phải dữ liệu nào không thuộc riêng node đầu cũng cần trở thành node. Có ba vị trí mô hình hóa thường gặp:
+Not all data that does not belong solely to the starting node needs to become a node. There are three common modeling places:
 
-- **Property của node:** mô tả một thực thể, ví dụ Customer.email hoặc Product.weight.
-- **Property của relationship:** mô tả mối quan hệ giữa hai thực thể, ví dụ ngày bắt đầu làm việc, vai trò hoặc điểm số trong một quan hệ.
-- **Node trung gian:** mô tả một sự kiện hoặc khái niệm có danh tính, vòng đời và quan hệ riêng.
+- **Node property:** describes an entity, such as Customer.email or Product.weight.
+- **Relationship property:** describes the connection between two entities, such as employment start date, role, or score within a relationship.
+- **Intermediate node:** describes an event or concept that has its own identity, lifecycle, and relationships.
 
-Ví dụ, một nhân viên làm việc tại một phòng ban với vai trò và ngày bắt đầu:
+For example, an employee works in a department with a role and start date:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -262,7 +262,7 @@ SET r.role = $role,
 RETURN p, r, d;
 ~~~
 
-role và startedOn mô tả quan hệ làm việc giữa người và phòng ban, nên có thể đặt trên relationship. Nếu nhân viên có nhiều lần được điều chuyển tới cùng một phòng ban, hoặc mỗi lần phân công cần mã hợp đồng, trạng thái, người phê duyệt và lịch sử riêng, hãy mô hình hóa một node Employment hoặc Assignment:
+role and startedOn describe the working relationship between the person and the department, so they can be placed on the relationship. If an employee can be transferred to the same department multiple times, or each assignment needs its own contract code, status, approver, and history, model an Employment or Assignment node:
 
 ~~~cypher
 MATCH (p:Person {personCode: $personCode})
@@ -277,27 +277,27 @@ CREATE (e)-[:IN_DEPARTMENT]->(d)
 RETURN p, e, d;
 ~~~
 
-Khi đó Employment là một khái niệm nghiệp vụ có thể được truy vấn, cập nhật và quản lý độc lập. Nó cũng cho phép nhiều lần phân công được lưu thành nhiều node mà không ghi đè thông tin của lần trước.
+Then Employment is a business concept that can be queried, updated, and managed independently. It also allows multiple assignments to be stored as separate nodes without overwriting information from previous ones.
 
-Với Spring Data Neo4j, relationship có thể được ánh xạ bằng @Relationship; các thuộc tính trên relationship có thể dùng mô hình @RelationshipProperties và @TargetNode. Khi bản thân quan hệ cần ID riêng hoặc nhiều quan hệ cùng loại giữa một cặp node có vòng đời độc lập, node trung gian thường dễ thể hiện nghiệp vụ hơn. Chọn theo ngữ nghĩa và khả năng truy vấn cần có, không chỉ theo số lượng trường.
+With Spring Data Neo4j, relationships can be mapped with @Relationship; attributes on a relationship can use the @RelationshipProperties and @TargetNode model. When the relationship itself needs its own ID or multiple relationships of the same type between a pair of nodes have independent lifecycles, an intermediate node usually expresses the domain more clearly. Choose based on semantics and required query capabilities, not just field count.
 
-## Cách ra quyết định trong một mô hình thực tế
+## How to decide in a real-world model
 
-Có thể áp dụng quy trình sau cho từng khái niệm trong domain:
+You can apply the following process to each concept in the domain:
 
-1. **Viết ý nghĩa nghiệp vụ.** Mô tả khái niệm bằng một câu, chẳng hạn “email là thông tin liên hệ hiện tại của khách hàng” hoặc “đơn thanh toán là một giao dịch riêng”.
-2. **Xác định danh tính.** Người dùng hoặc hệ thống khác có cần tham chiếu trực tiếp đến khái niệm này không? Nó có mã riêng hoặc cần được nhận diện qua nhiều thao tác không?
-3. **Xác định quan hệ.** Khái niệm có cần nối tới node khác không? Những quan hệ đó có ý nghĩa nghiệp vụ hoặc hỗ trợ truy vấn quan trọng không?
-4. **Xác định vòng đời.** Khi node cha bị xóa, khái niệm có cần tiếp tục tồn tại không? Nó có thể được cập nhật hoặc lưu lịch sử độc lập không?
-5. **Xác định cách truy vấn.** Ứng dụng có thường xuyên tìm từ khái niệm này, lọc các thực thể liên quan hoặc đi qua các quan hệ của nó không?
-6. **Chọn mô hình ít phức tạp nhất vẫn đáp ứng yêu cầu.** Nếu property đáp ứng đủ yêu cầu, giữ nó trên node cha. Nếu cần danh tính, tái sử dụng hoặc quan hệ riêng, tạo node và relationship.
-7. **Kiểm tra bằng truy vấn đại diện.** Viết thử các Cypher query quan trọng để xem mô hình có hỗ trợ đường truy vấn thực tế với số bước traversal và index hợp lý không.
+1. **Write down the business meaning.** Describe the concept in one sentence, such as "email is the customer's current contact detail" or "a payment is a separate transaction."
+2. **Determine identity.** Do users or other systems need to reference this concept directly? Does it have its own code or need to be identified across multiple operations?
+3. **Determine relationships.** Does the concept need to connect to other nodes? Do those connections carry business meaning or support important queries?
+4. **Determine lifecycle.** When the parent node is deleted, does the concept need to continue existing? Can it be updated or keep history independently?
+5. **Determine query patterns.** Does the application frequently search from this concept, filter related entities, or traverse its relationships?
+6. **Choose the least complex model that still meets requirements.** If a property satisfies all requirements, keep it on the parent node. If you need identity, reuse, or dedicated relationships, create a node and relationship.
+7. **Verify with representative queries.** Draft key Cypher queries to check whether the model supports realistic query paths with reasonable traversal steps and indexes.
 
-Một mô hình nên được đánh giá qua các use case chính: tạo mới, cập nhật, tra cứu, liên kết, lưu lịch sử và xóa hoặc vô hiệu hóa. Đừng chỉ nhìn vào sơ đồ ban đầu; hãy kiểm tra cách dữ liệu thay đổi theo thời gian.
+A model should be evaluated across its main use cases: creation, update, lookup, linking, history tracking, and deletion or deactivation. Do not look only at the initial diagram; test how data changes over time.
 
-## Tác động đến truy vấn và hiệu năng
+## Impact on queries and performance
 
-Property giúp truy vấn đơn giản khi điều kiện lọc nằm ngay trên node:
+Properties keep queries simple when filter conditions sit directly on the node:
 
 ~~~cypher
 MATCH (c:Customer)
@@ -307,7 +307,7 @@ RETURN c.customerCode, c.fullName
 ORDER BY c.fullName;
 ~~~
 
-Nếu city và status là property thường xuyên được dùng để lọc, có thể cân nhắc index phù hợp. Ví dụ:
+If city and status are frequently used for filtering, consider an appropriate index. For example:
 
 ~~~cypher
 CREATE INDEX customer_city_status IF NOT EXISTS
@@ -315,9 +315,9 @@ FOR (c:Customer)
 ON (c.city, c.status);
 ~~~
 
-Chỉ tạo index dựa trên truy vấn thực tế và kiểm tra kế hoạch bằng EXPLAIN hoặc PROFILE; index cũng tiêu tốn bộ nhớ và làm tăng chi phí cập nhật.
+Only create indexes based on actual queries and verify execution plans with EXPLAIN or PROFILE; indexes also consume memory and add update overhead.
 
-Khi dữ liệu được tách thành node, truy vấn phải đi qua relationship:
+When data is separated into a node, queries must traverse a relationship:
 
 ~~~cypher
 MATCH (c:Customer)-[:LIVES_AT]->(a:Address)
@@ -325,38 +325,37 @@ WHERE a.city = $city
 RETURN c.customerCode, c.fullName, a.city;
 ~~~
 
-Đổi lại, một Address có thể được dùng chung và có thể nối với nhiều loại thực thể. Index trên Address.addressKey hoặc Address.city giúp các truy vấn tìm địa chỉ phù hợp hơn khi dữ liệu lớn. Hiệu năng phụ thuộc vào độ chọn lọc của index, số lượng node phù hợp, độ rộng traversal và cách truy vấn được viết; tạo thêm node không tự động làm truy vấn nhanh hơn.
+In return, one Address can be shared and connected to many entity types. An index on Address.addressKey or Address.city makes address-lookup queries more effective as data grows. Performance depends on index selectivity, the number of matching nodes, traversal breadth, and how the query is written; adding more nodes does not automatically make queries faster.
 
-Với property, truy vấn thường ngắn hơn và ít traversal hơn. Với node, graph có thêm điểm kết nối để tái sử dụng và mở rộng quan hệ. Hãy chọn cấu trúc theo đường truy vấn có thật thay vì cố gắng tối ưu một truy vấn đơn lẻ mà làm mô hình khó duy trì.
+With properties, queries are generally shorter and require fewer traversals. With nodes, the graph gains connection points for reuse and relationship expansion. Choose the structure based on real query paths rather than over-optimizing a single query in a way that makes the model hard to maintain.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Tạo node cho mọi chuỗi hoặc số | Graph có quá nhiều node nhỏ, traversal dài và khó đọc | Giữ dữ liệu mô tả đơn giản làm property |
-| Lưu một thực thể dùng chung thành bản sao property ở nhiều node | Dữ liệu dễ lệch khi cập nhật | Tạo node chung và relationship nếu cần một nguồn dữ liệu thống nhất |
-| Tạo node chỉ vì một object Java có nhiều trường | Tăng độ phức tạp mà không có lợi ích nghiệp vụ | Xem object là value object; ánh xạ các trường thành property nếu phù hợp |
-| Lưu object lồng nhau hoặc JSON tùy ý như property Neo4j | Không tương thích với kiểu property gốc hoặc khó truy vấn từng trường | Tách thành property được hỗ trợ, node hoặc thiết kế serialization có chủ đích |
-| Đưa dữ liệu của relationship lên một đầu node | Ý nghĩa của dữ liệu bị gắn sai chủ thể | Đặt trên relationship hoặc tạo node trung gian |
-| Dùng node danh mục cho mọi enum đơn giản | Tạo traversal không cần thiết | Dùng property khi chỉ cần giá trị trạng thái hoặc loại |
-| Gộp lịch sử vào một property hiện tại | Mất thông tin về các lần thay đổi | Tạo node sự kiện/lịch sử hoặc mô hình phiên bản |
-| Tạo node dùng chung nhưng cập nhật property tùy tiện | Một thao tác có thể ảnh hưởng mọi node đang tham chiếu | Xác định quyền sở hữu, quy tắc cập nhật và vòng đời rõ ràng |
+| Creating a node for every string or number | Graph has too many tiny nodes, long traversals, and poor readability | Keep simple descriptive data as properties |
+| Storing a shared entity as duplicated properties across many nodes | Data easily drifts out of sync on updates | Create a shared node and relationships when a single source of truth is needed |
+| Creating a node just because a Java object has many fields | Adds complexity with no business benefit | Treat the object as a value object; map fields as properties if appropriate |
+| Storing nested objects or arbitrary JSON as a Neo4j property | Incompatible with native property types or hard to query individual fields | Split into supported properties, nodes, or design intentional serialization |
+| Putting relationship data on one endpoint node | Data semantics are attached to the wrong subject | Place it on the relationship or create an intermediate node |
+| Using category nodes for every simple enum | Creates unnecessary traversals | Use a property when only a status or type value is needed |
+| Collapsing history into a single current property | Loses information about past changes | Create event/history nodes or a versioning model |
+| Creating a shared node but updating properties arbitrarily | One operation can affect every referencing node | Define clear ownership, update rules, and lifecycles |
 
-Một lưu ý quan trọng: nếu dữ liệu được chia sẻ giữa nhiều node, hãy xác định ai có quyền cập nhật nó. Chẳng hạn, địa chỉ dùng chung có thể được cập nhật bởi một tiến trình chuẩn hóa địa chỉ; một khách hàng đơn lẻ không nên tự thay đổi toàn bộ thông tin của địa chỉ mà khách hàng khác cũng đang tham chiếu.
+One important note: if data is shared among multiple nodes, define who has authority to update it. For example, a shared address might be updated by an address normalization process; a single customer should not unilaterally overwrite all details of an address that other customers also reference.
 
-## Bài tập thực hành
+## Practice exercise
 
-Với một hệ thống thương mại điện tử, hãy quyết định property hay node cho từng khái niệm và giải thích lý do:
+For an e-commerce system, decide between property or node for each concept and explain why:
 
-1. Product.name, Product.weight và Product.price.
-2. Category được nhiều sản phẩm tham chiếu và có danh mục cha.
-3. Order.status chỉ cần trạng thái hiện tại.
-4. Payment có mã giao dịch, số tiền, trạng thái và thời điểm xác nhận.
-5. Customer.email có thể thay đổi.
-6. Address được nhiều đơn hàng và khách hàng dùng chung.
-7. Employment lưu mỗi lần một nhân viên được phân công vào phòng ban, gồm vai trò, ngày bắt đầu và ngày kết thúc.
+1. Product.name, Product.weight, and Product.price.
+2. Category referenced by multiple products and having a parent category.
+3. Order.status needing only the current state.
+4. Payment having a transaction code, amount, status, and confirmation timestamp.
+5. Customer.email that can change.
+6. Address shared by multiple orders and customers.
+7. Employment storing each time an employee is assigned to a department, including role, start date, and end date.
 
-Sau đó viết hai truy vấn Cypher cho một use case quan trọng: một truy vấn lọc theo property và một truy vấn traversal qua node liên quan. So sánh độ rõ ràng, số bước traversal và index cần thiết. Nếu dùng Spring Data Neo4j, ánh xạ các node bằng @Node, các kết nối bằng @Relationship, và chỉ thêm entity hoặc relationship properties khi chúng phản ánh đúng khái niệm trong domain.
+Then write two Cypher queries for a key use case: one filtering by property and one traversing through a related node. Compare clarity, number of traversal steps, and required indexes. If using Spring Data Neo4j, map nodes with @Node, connections with @Relationship, and add entity or relationship properties only when they accurately reflect domain concepts.
 
-Thiết kế tốt giữ dữ liệu mô tả gần node sở hữu nó, đồng thời đưa các khái niệm có danh tính, vòng đời hoặc quan hệ riêng thành node độc lập. Mỗi quyết định nên xuất phát từ quy tắc nghiệp vụ và các truy vấn mà ứng dụng cần thực hiện.
-
+Good design keeps descriptive data close to the owning node while elevating concepts with their own identity, lifecycle, or relationships into independent nodes. Every decision should stem from business rules and the queries the application needs to run.

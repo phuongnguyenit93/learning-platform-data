@@ -1,31 +1,31 @@
-# Kết quả applied và dữ liệu hiện có khi điều kiện không khớp
+# The applied Result and Current Values When Conditions Do Not Match
 
-Trong Apache Cassandra, một câu lệnh có điều kiện như `INSERT ... IF NOT EXISTS` hoặc `UPDATE ... IF status = 'PENDING'` sử dụng **lightweight transaction (LWT)** để quyết định thao tác có được áp dụng hay không. Phản hồi quan trọng nhất là cột **`[applied]`**: `true` nghĩa là điều kiện đạt và mutation được áp dụng; `false` nghĩa là điều kiện không đạt. Khi điều kiện không khớp, Cassandra **có thể trả về giá trị hiện có** của hàng/các cột liên quan để ứng dụng hiểu tại sao xung đột xảy ra.
+In Apache Cassandra, a conditional statement such as `INSERT ... IF NOT EXISTS` or `UPDATE ... IF status = 'PENDING'` uses a **lightweight transaction (LWT)** to decide whether the operation is applied. The primary response field is the **`[applied]`** column: `true` means the condition held and the mutation was applied; `false` means the condition did not hold. When the condition does not match, Cassandra **may return the current values** of the row or relevant columns so the application understands why the conflict occurred.
 
-Điều khó ở đây không phải đọc một boolean, mà là **diễn giải phản hồi đúng**: dữ liệu nào thực sự được trả, giá trị đó có còn mới khi ứng dụng xử lý không, làm sao phân biệt `[applied] = false` với timeout, và khi nào nên đọc lại dữ liệu trước khi quyết định nghiệp vụ.
+The hard part here is not reading a boolean, but **interpreting the response accurately**: which data is actually returned, whether those values are still fresh by the time the application handles them, how to distinguish `[applied] = false` from a timeout, and when to re-read data before making a business decision.
 
-Bài thuộc chương **LWT và khóa lạc quan** của module **`SPRING_DATA_CASSANDRA`**. Module hướng dẫn truy cập Cassandra qua entity mapping, Repository, `CassandraTemplate` và CQL, đồng thời nhấn mạnh thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng trong mô hình dữ liệu phân tán. Nội dung tập trung vào **phản hồi điều kiện của LWT và cách xử lý optimistic conflict**, không coi LWT là transaction quan hệ đa bảng.
+This lesson belongs to the **LWT and Optimistic Locking** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module teaches Cassandra access via entity mapping, Repositories, `CassandraTemplate`, and CQL, while emphasizing query-driven table design, partition keys, consistency, paging, and performance control in a distributed data model. This lesson focuses on **LWT conditional responses and handling optimistic conflicts**, without treating LWT as a multi-table relational transaction.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Đọc và phân loại `[applied] = true`, `[applied] = false` và **outcome chưa xác định** do timeout/lỗi hạ tầng.
-2. Biết giá trị hiện có nào **có thể** xuất hiện khi `IF NOT EXISTS` hoặc `IF column = value` thất bại.
-3. Đọc kết quả LWT bằng Java Driver 4.x và kiểm tra **column definitions/null** trước khi truy cập giá trị.
-4. Dùng version/status làm điều kiện optimistic locking mà không giả định write timestamp hay consistency level tạo CAS.
-5. Tổ chức DAO/service trả về kiểu kết quả rõ ràng thay vì chỉ ném exception hoặc trả boolean thiếu ngữ cảnh.
-6. Xử lý retry, idempotency, tranh chấp, nhiều datacenter và phản hồi HTTP phù hợp.
-7. Viết integration test kiểm chứng **cả trường hợp applied, not applied và timeout**.
+1. Read and classify `[applied] = true`, `[applied] = false`, and **unknown outcomes** caused by timeouts or infrastructure errors.
+2. Know which current values **can** appear when `IF NOT EXISTS` or `IF column = value` fails.
+3. Read LWT results using Java Driver 4.x and check **column definitions/nulls** before accessing values.
+4. Use version/status as optimistic locking conditions without assuming write timestamps or consistency levels provide CAS.
+5. Structure a DAO/service to return clear outcome types instead of merely throwing exceptions or returning contextless booleans.
+6. Handle retries, idempotency, contention, multi-datacenter setups, and appropriate HTTP responses.
+7. Write integration tests verifying **applied, not applied, and timeout cases**.
 
-## 1. LWT giải quyết vấn đề gì?
+## 1. What Problem Does LWT Solve?
 
-Giả sử hai worker cùng nhận yêu cầu chuyển booking từ `PENDING` sang trạng thái cuối:
+Suppose two workers concurrently receive requests to move a booking from `PENDING` to a terminal state:
 
-- Worker A muốn chuyển sang `CONFIRMED`.
-- Worker B muốn chuyển sang `CANCELLED`.
+- Worker A wants to transition to `CONFIRMED`.
+- Worker B wants to transition to `CANCELLED`.
 
-Nếu hai worker chỉ thực hiện `UPDATE` thông thường, cả hai lệnh có thể được xác nhận ghi; Cassandra giải quyết giá trị cuối của cell bằng cơ chế **last-write-wins theo write timestamp**. Điều đó **không bảo đảm** chỉ một worker được phép thông báo “đã hoàn tất chuyển trạng thái”.
+If both workers just issue regular `UPDATE`s, both writes may be acknowledged; Cassandra resolves the final cell value via **last-write-wins by write timestamp**. That **does not guarantee** only one worker is allowed to report "state transition completed."
 
-Với LWT, mỗi worker gửi **điều kiện mà nó tin vẫn đúng**. Ví dụ:
+With LWT, each worker sends **the condition it believes still holds**. For example:
 
 ```sql
 UPDATE booking_state_by_id
@@ -34,13 +34,13 @@ WHERE booking_id = ?
 IF status = 'PENDING';
 ```
 
-Khi hai thao tác điều kiện cạnh tranh trên cùng hàng và cùng phạm vi đồng thuận hợp lệ, Cassandra dùng cơ chế **Paxos/LWT** để quyết định điều kiện và kết quả. Một thao tác có thể nhận `[applied] = true`, thao tác còn lại nhận `[applied] = false` do giá trị hiện có đã thay đổi.
+When two conditional operations compete on the same row within a valid consensus scope, Cassandra uses **Paxos/LWT** to decide the condition and outcome. One operation can receive `[applied] = true`, while the other receives `[applied] = false` because the current value has changed.
 
-**Điểm mấu chốt:** LWT kiểm tra điều kiện trong giao thức đồng thuận. Nó không chỉ đơn thuần chạy `SELECT` ở client rồi `UPDATE` sau đó.
+**Key point:** LWT checks the condition inside the consensus protocol. It is not merely running a client-side `SELECT` followed by an `UPDATE`.
 
-## 2. Bảng CQL minh họa: một booking, một partition
+## 2. Illustrative CQL Table: One Booking, One Partition
 
-Ta dùng bảng trạng thái theo khóa `booking_id`:
+We use a state table keyed by `booking_id`:
 
 ```sql
 CREATE TABLE IF NOT EXISTS booking_state_by_id (
@@ -53,16 +53,16 @@ CREATE TABLE IF NOT EXISTS booking_state_by_id (
 );
 ```
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `booking_id` | Partition key; tất cả writer của cùng booking cạnh tranh trên một đối tượng |
-| `status` | Trạng thái như `PENDING`, `CONFIRMED`, `CANCELLED` |
-| `business_version` | Phiên bản nghiệp vụ do ứng dụng quản lý để kiểm tra optimistic lock |
-| `holder_id` | Người đang sở hữu quyền xử lý/giữ booking theo domain |
-| `last_event_id` | ID yêu cầu/sự kiện đã áp dụng để hỗ trợ idempotency |
-| `updated_at` | Thời gian nghiệp vụ; **không tự là write timestamp** của Cassandra |
+| `booking_id` | Partition key; all writers for the same booking contend on one object |
+| `status` | Status such as `PENDING`, `CONFIRMED`, `CANCELLED` |
+| `business_version` | Application-managed business version for optimistic lock checks |
+| `holder_id` | Party currently holding processing/reservation rights per the domain |
+| `last_event_id` | ID of the applied request/event to support idempotency |
+| `updated_at` | Business timestamp; **not automatically Cassandra's write timestamp** |
 
-Ví dụ dữ liệu:
+Sample data:
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -77,25 +77,25 @@ INSERT INTO booking_state_by_id (
 );
 ```
 
-Những UUID và thời gian chỉ là dữ liệu **thực hành**. Bảng được thiết kế cho query theo `booking_id`, không hỗ trợ quét tùy ý theo `status` chỉ vì có LWT.
+These UUIDs and timestamps are only **practice** data. The table is designed for queries by `booking_id` and does not support arbitrary scans by `status` merely because LWT is used.
 
-## 3. Cột [applied] là hợp đồng kết quả của điều kiện
+## 3. The [applied] Column Is the Condition Result Contract
 
-CQL conditional statement trả về một kết quả có trường boolean **`[applied]`**.
+A CQL conditional statement returns a result containing a boolean **`[applied]`** field.
 
-| Giá trị | Ý nghĩa | Có phải lỗi hạ tầng? |
+| Value | Meaning | Is It an Infrastructure Error? |
 | --- | --- | --- |
-| `[applied] = true` | Cassandra xác nhận điều kiện đúng và mutation đã được áp dụng | Không |
-| `[applied] = false` | Cassandra xác nhận điều kiện **không đúng**, mutation có điều kiện không được áp dụng | Không |
-| Không nhận response vì timeout/lỗi | Client chưa xác định chắc chắn outcome cuối cùng | **Có thể**, nhưng không đồng nghĩa `false` |
+| `[applied] = true` | Cassandra confirmed the condition was true and the mutation was applied | No |
+| `[applied] = false` | Cassandra confirmed the condition was **false**; the conditional mutation was not applied | No |
+| No response due to timeout/error | The client cannot determine the final outcome with certainty | **Possibly**, but does not mean `false` |
 
-**Ba điểm phải nhớ:**
+**Three points to remember:**
 
-1. `[applied] = false` là **kết quả được trả về hợp lệ** của truy vấn, thường được ánh xạ thành **business conflict**, không phải `DataAccessException` bắt buộc.
-2. `[applied] = true` cho biết **câu điều kiện đã được áp dụng**, không chứng minh mọi side effect khác như gửi email hoặc thu tiền đã hoàn tất.
-3. Timeout **không có giá trị `[applied]` đáng tin cậy**. Một request có thể đã được commit ở cluster nhưng client chưa nhận được phản hồi.
+1. `[applied] = false` is a **valid returned query result**, typically mapped to a **business conflict**, not a mandatory `DataAccessException`.
+2. `[applied] = true` indicates that **the conditional statement was applied**, not that all external side effects such as sending emails or charging cards have finished.
+3. A timeout **has no reliable `[applied]` value**. A request may have been committed in the cluster while the client never received the response.
 
-### CQL minh họa
+### Illustrative CQL
 
 ```sql
 UPDATE booking_state_by_id
@@ -104,7 +104,7 @@ WHERE booking_id = 5947e8fa-770c-43ce-a890-9b26c5e175dd
 IF status = 'PENDING' AND business_version = 3;
 ```
 
-Nếu hàng hiện có là `PENDING`, version `3` và không có writer cạnh tranh thay đổi trước khi điều kiện được quyết định, kết quả mong đợi:
+If the existing row has `PENDING`, version `3`, and no competing writer changed it before the condition was decided, the expected output is:
 
 ```text
  [applied]
@@ -112,7 +112,7 @@ Nếu hàng hiện có là `PENDING`, version `3` và không có writer cạnh t
       True
 ```
 
-Nếu status/version đã thay đổi, kết quả có thể trông như:
+If status/version has changed, the result might look like:
 
 ```text
  [applied] | status    | business_version
@@ -120,40 +120,40 @@ Nếu status/version đã thay đổi, kết quả có thể trông như:
      False | CANCELLED |                4
 ```
 
-Bảng kết quả `false` là **minh họa dạng dữ liệu**, không phải cam kết mọi phiên bản Cassandra luôn trả đúng các cột, thứ tự và giá trị mẫu này. Tập cột phụ thuộc **điều kiện `IF`, kiểu DML và schema**.
+The `false` result table is **an illustration of the data shape**, not a guarantee that every Cassandra version always returns these exact columns, order, and sample values. The exact column set depends on **the `IF` condition, DML type, and schema**.
 
-## 4. Tại sao Cassandra trả dữ liệu hiện có khi IF thất bại?
+## 4. Why Does Cassandra Return Current Data When IF Fails?
 
-Khi điều kiện không thỏa, client thường cần biết **phiên bản nào đang thắng**:
+When a condition is not satisfied, the client often needs to know **which version won**:
 
-- Bạn gửi `IF status = 'PENDING'`, nhưng giá trị hiện có là `CANCELLED`.
-- Bạn gửi `IF business_version = 3`, nhưng hàng đã lên version `4`.
-- Bạn gửi `INSERT ... IF NOT EXISTS`, nhưng đã có một booking cùng khóa.
+- You sent `IF status = 'PENDING'`, but the current value is `CANCELLED`.
+- You sent `IF business_version = 3`, but the row is already at version `4`.
+- You sent `INSERT ... IF NOT EXISTS`, but a booking already exists at that key.
 
-Cassandra có thể trả những giá trị hiện hành liên quan đến điều kiện để ứng dụng:
+Cassandra may return current values related to the condition so the application can:
 
-1. Diễn giải **vì sao thao tác không được áp dụng**.
-2. Cung cấp thông tin conflict cho API hoặc log (khi được phép).
-3. Phân biệt **retry của cùng nghiệp vụ** với một request đang cạnh tranh khác.
-4. Quyết định có cần thực hiện **một câu SELECT mới** để lấy trạng thái hiện tại đầy đủ không.
+1. Interpret **why the operation was not applied**.
+2. Provide conflict details to the API or logs (when permitted).
+3. Distinguish a **retry of the same business operation** from another competing request.
+4. Decide whether to run **a fresh SELECT** to fetch the full current state.
 
-**Nhưng:** các giá trị đó là trạng thái quan sát tại thời điểm xử lý điều kiện, **không phải snapshot bất biến sau khi response đã về tới client**. Một writer khác có thể cập nhật ngay sau đó.
+**However:** those values reflect the state observed when evaluating the condition, **not an immutable snapshot once the response reaches the client**. Another writer may update the row immediately afterward.
 
-## 5. Phân biệt IF NOT EXISTS và IF column = value
+## 5. Distinguishing IF NOT EXISTS and IF column = value
 
-Hai dạng conditional phổ biến có **ngữ nghĩa kiểm tra khác nhau**:
+Two common conditional forms have **different checking semantics**:
 
-| Câu CQL | Điều kiện | Khi `false` cần lưu ý |
+| CQL Statement | Condition | Note When `false` |
 | --- | --- | --- |
-| `INSERT ... IF NOT EXISTS` | Chỉ tạo nếu hàng mục tiêu chưa tồn tại theo định nghĩa CQL | Có thể trả về **giá trị của hàng hiện có** để chỉ ra xung đột |
-| `UPDATE ... IF status = ?` | Chỉ cập nhật nếu cột `status` bằng giá trị kỳ vọng | Thường có **giá trị hiện có của cột được kiểm tra** |
-| `UPDATE ... IF status = ? AND business_version = ?` | Hai điều kiện phải cùng đúng | Thường có **các giá trị hiện có của những cột trong IF** |
-| `UPDATE ... IF EXISTS` | Chỉ cập nhật nếu hàng tồn tại | Nếu không tồn tại thì **không có hàng đầy đủ để trả** |
-| `DELETE ... IF ...` | Chỉ xóa khi điều kiện đúng | Có thể trả các giá trị liên quan đến điều kiện khi thất bại |
+| `INSERT ... IF NOT EXISTS` | Creates only if the target row does not exist per CQL semantics | May return **values of the existing row** to indicate the conflict |
+| `UPDATE ... IF status = ?` | Updates only if the `status` column equals the expected value | Usually includes **current values of the checked column** |
+| `UPDATE ... IF status = ? AND business_version = ?` | Both conditions must hold together | Usually includes **current values of the columns in IF** |
+| `UPDATE ... IF EXISTS` | Updates only if the row exists | If absent, **there is no full row to return** |
+| `DELETE ... IF ...` | Deletes only when the condition holds | May return condition-related values on failure |
 
-**Không thiết kế DAO dựa trên giả định “mọi LWT thất bại đều trả toàn bộ hàng”.** Đặc biệt với `IF EXISTS` thất bại, không có hàng để cung cấp; với `IF column = value`, các cột **không nằm trong IF** có thể không hiện diện trong response.
+**Do not design a DAO assuming "every failed LWT returns the entire row."** In particular, when `IF EXISTS` fails, there is no row to provide; when `IF column = value` fails, columns **not in the IF clause** may be absent from the response.
 
-### Ví dụ: yêu cầu IF status nhưng muốn holder_id
+### Example: Checking IF status When You Want holder_id
 
 ```sql
 UPDATE booking_state_by_id
@@ -162,11 +162,11 @@ WHERE booking_id = ?
 IF status = 'PENDING';
 ```
 
-Nếu kết quả `false`, bạn có thể thấy giá trị hiện có của `status`. **Không được mặc định** trường `holder_id` hay `updated_at` luôn tồn tại trong cùng response; hãy kiểm tra metadata hoặc đọc lại theo khóa nếu nghiệp vụ cần những trường đó.
+If the result is `false`, you may see the current value of `status`. **Do not assume** `holder_id` or `updated_at` will always be present in the same response; inspect metadata or re-read by key if the business logic needs those fields.
 
-## 6. Trường hợp 1: INSERT IF NOT EXISTS khi hàng đã có
+## 6. Case 1: INSERT IF NOT EXISTS When the Row Already Exists
 
-Ứng dụng muốn tạo booking mới:
+The application wants to create a new booking:
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -175,7 +175,7 @@ INSERT INTO booking_state_by_id (
 IF NOT EXISTS;
 ```
 
-Hai request cùng `booking_id`:
+Two requests with the same `booking_id`:
 
 ```mermaid
 sequenceDiagram
@@ -184,22 +184,22 @@ sequenceDiagram
     participant C as Cassandra
     A->>C: INSERT booking=X IF NOT EXISTS
     B->>C: INSERT booking=X IF NOT EXISTS
-    Note over C: LWT/Paxos trên cùng khóa, cùng chính sách đồng thuận
-    C-->>A: [applied] = true (minh họa)
-    C-->>B: [applied] = false + dữ liệu đang tồn tại (nếu được trả)
-    Note over A,B: B không mặc định được coi là "lỗi server"
+    Note over C: LWT/Paxos on the same key, same consensus policy
+    C-->>A: [applied] = true (illustrative)
+    C-->>B: [applied] = false + existing data (if returned)
+    Note over A,B: B must not be treated as a "server error" by default
 ```
 
-Khi B nhận `false`, có hai câu hỏi nghiệp vụ khác nhau:
+When B receives `false`, there are two distinct business questions:
 
-- **Đây có phải request lặp của chính A?** So sánh `last_event_id`/idempotency key nếu giá trị đó có trong response hoặc sau một lần đọc xác minh.
-- **Đây có phải booking được tạo bởi yêu cầu khác?** Nếu thế, trả conflict và không ghi đè dữ liệu.
+- **Is this a duplicate retry of A itself?** Compare `last_event_id`/idempotency key if that value is in the response or after a verification read.
+- **Is this a booking created by another request?** If so, return a conflict and do not overwrite data.
 
-**Thận trọng với sự tồn tại của hàng:** `IF NOT EXISTS` là điều kiện trên hàng/key theo semantics Cassandra, không nên đánh đồng với “mỗi cột đều khác null”. Một hàng có thể tồn tại dù một số cột optional là null.
+**Caution on row existence:** `IF NOT EXISTS` is a row/key condition under Cassandra semantics and should not be equated with "every column is non-null." A row can exist even when some optional columns are null.
 
-## 7. Trường hợp 2: UPDATE ... IF và các cột của điều kiện
+## 7. Case 2: UPDATE ... IF and the Condition Columns
 
-Giả sử trạng thái hợp lệ để xác nhận là `PENDING` ở version `3`:
+Suppose a valid state for confirmation is `PENDING` at version `3`:
 
 ```sql
 UPDATE booking_state_by_id
@@ -210,37 +210,37 @@ WHERE booking_id = ?
 IF status = 'PENDING' AND business_version = 3;
 ```
 
-Hai yêu cầu A và B cùng đọc version `3`. A áp dụng trước:
+Two requests A and B both read version `3`. A applies first:
 
 ```text
 A: expected status=PENDING, expected version=3
-   -> [applied]=true, row chuyển thành CONFIRMED/version=4
+   -> [applied]=true, row transitions to CONFIRMED/version=4
 
 B: expected status=PENDING, expected version=3
    -> [applied]=false,
-      thông tin điều kiện có thể cho biết status=CONFIRMED, version=4
+      condition info may indicate status=CONFIRMED, version=4
 ```
 
-Không nên tự động gọi:
+You should not automatically execute:
 
 ```text
-B: Thấy version mới là 4.
-   Tự đổi expected version thành 4 và UPDATE lại ngay.
+B: Sees new version is 4.
+   Automatically changes expected version to 4 and retries UPDATE immediately.
 ```
 
-Đó có thể là hành vi **ghi đè quyết định của A** mà không hỏi liệu transition còn hợp lệ. Hãy trả business conflict hoặc chạy lại state machine theo thông tin mới, với **giới hạn retry** rõ ràng.
+That behavior may **overwrite A's decision** without checking whether the transition is still valid. Return a business conflict or re-run the state machine against the new information with a clear **retry limit**.
 
-### Vì sao kiểm tra cả status và version?
+### Why Check Both status and version?
 
-- `status` diễn đạt **trạng thái cần có** để transition hợp lệ.
-- `business_version` phát hiện sự thay đổi kể cả khi giá trị status được đưa về trạng thái cũ (tình huống giống **ABA**).
-- Kiểm tra hai điều kiện làm hợp đồng rõ hơn, nhưng chỉ đúng nếu **mọi writer liên quan cập nhật version nhất quán và không bypass LWT**.
+- `status` expresses **the required state** for the transition to be valid.
+- `business_version` detects modifications even if status was moved back to an earlier value (an **ABA**-like scenario).
+- Checking both conditions makes the contract stricter, but only holds if **all relevant writers update the version consistently and never bypass LWT**.
 
-Một cột tên `business_version` thông thường **không tự bật optimistic locking**. Nó chỉ có tác dụng khi xuất hiện trong điều kiện nguyên tử hoặc được Spring Data hỗ trợ qua `@Version` theo đúng phiên bản.
+A plain column named `business_version` **does not enable optimistic locking automatically**. It only works when included in an atomic condition or managed by Spring Data via `@Version` in a supported version.
 
-## 8. Trường hợp 3: IF EXISTS không có dữ liệu đầy đủ
+## 8. Case 3: IF EXISTS Has No Full Row Data
 
-Câu lệnh:
+Statement:
 
 ```sql
 UPDATE booking_state_by_id
@@ -249,41 +249,41 @@ WHERE booking_id = ?
 IF EXISTS;
 ```
 
-Nếu hàng mục tiêu **không tồn tại**, `[applied] = false`. Không có cơ sở để truy xuất `holder_id`, `status` hoặc `business_version` từ một hàng không tồn tại.
+If the target row **does not exist**, `[applied] = false`. There is no basis for extracting `holder_id`, `status`, or `business_version` from a non-existent row.
 
-**Vì sao vẫn dùng IF EXISTS?**
+**Why still use IF EXISTS?**
 
-- Không muốn `UPDATE` thông thường tạo dữ liệu mới như một upsert.
-- Cần phân biệt “hàng đã có” với “hàng chưa được tạo”.
-- Muốn một thao tác chỉ thành công khi record mục tiêu tồn tại.
+- You do not want a regular `UPDATE` to create new data as an upsert.
+- You need to distinguish "the row already existed" from "the row was never created."
+- You want an operation to succeed only when the target record exists.
 
-**Giới hạn quan trọng:** `IF EXISTS` chỉ kiểm tra **tồn tại**, không bảo vệ một business transition cụ thể. Nếu hàng đang `CANCELLED`, câu `UPDATE ... SET status = 'PENDING' IF EXISTS` vẫn có thể được áp dụng. Muốn kiểm tra trạng thái cũ, dùng `IF status = ?` hoặc một cơ chế version/state machine phù hợp.
+**Important limitation:** `IF EXISTS` only checks **existence**, not a specific business transition. If the row is `CANCELLED`, `UPDATE ... SET status = 'PENDING' IF EXISTS` can still be applied. To check the prior state, use `IF status = ?` or an appropriate version/state machine mechanism.
 
-## 9. Dữ liệu trả về không phải SELECT * mặc định
+## 9. Returned Data Is Not SELECT * by Default
 
-Thói quen từ cơ sở dữ liệu quan hệ có thể khiến developer mong:
+Habits from relational databases may lead developers to expect:
 
 ```sql
 UPDATE ... IF ... RETURNING *;
 ```
 
-Nhưng Cassandra LWT không có contract SQL `RETURNING *` tổng quát như vậy. Dữ liệu trả về trong conditional response phụ thuộc loại lệnh và điều kiện:
+However, Cassandra LWT does not have a general SQL `RETURNING *` contract like that. Data returned in a conditional response depends on statement type and condition:
 
-1. **Conditional INSERT khi hàng tồn tại** có thể trả các cột của dữ liệu hiện có.
-2. **Conditional UPDATE/DELETE thất bại** có thể trả các cột được kiểm tra trong `IF`.
-3. **`IF EXISTS` thất bại** không có một hàng hiện có để trả đầy đủ.
-4. **Applied = true** thường chỉ cần boolean thành công; đừng giả định mọi cột hiện có đều được phản hồi.
-5. Các phiên bản Cassandra/driver và query shape có thể tạo khác biệt về **tập cột, null, tên cột và metadata**.
+1. **Conditional INSERT when the row exists** may return columns of the existing row.
+2. **Failed conditional UPDATE/DELETE** may return the columns checked in `IF`.
+3. **Failed `IF EXISTS`** has no existing row to return in full.
+4. **`Applied = true`** typically only needs the success boolean; do not assume all existing columns are echoed back.
+5. Different Cassandra/driver versions and query shapes can vary in **column set, nulls, column names, and metadata**.
 
-### Quy tắc API an toàn
+### Safe API Rules
 
-**Chỉ đọc cột khi bạn xác nhận cột thực sự có trong `ColumnDefinitions`.** Sau đó kiểm tra giá trị null trước khi đọc kiểu primitive. Nếu dữ liệu không được trả nhưng service cần trạng thái đầy đủ, hãy chạy **SELECT theo primary key** với consistency thích hợp, hiểu rằng đó là một lần đọc khác thời điểm.
+**Only read a column after confirming it is actually present in `ColumnDefinitions`.** Then check for null before reading primitive types. If the data is not returned and the service needs full state, execute a **SELECT by primary key** with an appropriate consistency level, understanding that it is a read at a different point in time.
 
-Không phụ thuộc vào **vị trí cột thứ hai/thứ ba** trong `Row` nếu có thể đọc theo tên rõ ràng; thứ tự cột phản hồi có thể khác nhau giữa conditional statements.
+Do not rely on **the second/third positional index** in `Row` when you can read by explicit column name; response column order can vary across conditional statements.
 
-## 10. Java Driver 4.x: lấy [applied] bằng Row
+## 10. Java Driver 4.x: Reading [applied] from Row
 
-Giả sử ứng dụng đã cấu hình `CqlSession` thông qua Spring và bảng tồn tại:
+Assuming the application configured `CqlSession` via Spring and the table exists:
 
 ```java
 import java.time.Instant;
@@ -336,9 +336,9 @@ public class BookingTransitionGateway {
 }
 ```
 
-Ví dụ này trình bày API rõ ràng, nhưng ở production **không nên để `ResultSet` thoát ra toàn bộ controller/service**: lớp DAO nên chuyển nó thành **typed outcome** và phân biệt xung đột với lỗi hạ tầng. Các `ConsistencyLevel` trên chỉ là ví dụ; lựa chọn thực tế phụ thuộc RF, topology và chiến lược writer, nhất là multi-DC.
+This example presents a clean API, though in production **you should not let `ResultSet` leak out across controllers/services**: the DAO layer should convert it into a **typed outcome** and separate conflicts from infrastructure errors. The `ConsistencyLevel` settings above are illustrative; real choices depend on RF, topology, and writer strategy, especially in multi-DC setups.
 
-### Đọc boolean [applied]
+### Reading the [applied] Boolean
 
 ```java
 ResultSet rs = gateway.executeTransition(
@@ -353,26 +353,26 @@ if (response == null) {
 
 boolean applied = response.getBoolean("[applied]");
 if (applied) {
-    // Transition đã được áp dụng.
+    // Transition was applied.
 } else {
-    // Điều kiện không đạt; đọc các giá trị hiện có nếu được trả.
+    // Condition not met; read current values if returned.
 }
 ```
 
-Driver cũng có convenience API `ResultSet.wasApplied()` để kiểm tra conditional outcome. Khi triển khai, vẫn nên **hiểu metadata/giá trị Row** nếu cần giải thích xung đột; một boolean đơn lẻ không chứa current status/version.
+The driver also has the convenience API `ResultSet.wasApplied()` to check the conditional outcome. In practice, you should still **understand Row metadata/values** when you need to explain conflicts; a single boolean does not carry current status/version.
 
-**Không suy ra `applied = false` bằng cách kiểm tra `rs.one() == null`.** Một conditional result hợp lệ có row `[applied]`; nếu không có, đó là tình huống khác phải phân loại theo contract driver.
+**Do not infer `applied = false` by checking `rs.one() == null`.** A valid conditional result has an `[applied]` row; if none is present, that is a different situation to classify according to the driver contract.
 
-## 11. Java Driver: đọc dữ liệu hiện có một cách phòng thủ
+## 11. Java Driver: Reading Current Values Defensively
 
-Hãy giả sử câu `IF` kiểm tra `status` và `business_version`. Trong trường hợp failed LWT, response có thể chứa hai giá trị hiện có này. **Không truy cập cột tùy ý trước khi kiểm tra metadata**:
+Suppose the `IF` clause checks `status` and `business_version`. On a failed LWT, the response may contain these two current values. **Do not access columns arbitrarily before checking metadata**:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.Row;
 
 static String currentStatusOrNull(Row row) {
     if (!row.getColumnDefinitions().contains("status")) {
-        return null; // Cột này không có trong conditional response.
+        return null; // This column is absent from the conditional response.
     }
     return row.isNull("status") ? null : row.getString("status");
 }
@@ -386,11 +386,11 @@ static Long currentVersionOrNull(Row row) {
 }
 ```
 
-Hai hàm trên **trả null trong hai trường hợp khác nhau**: cột **không có trong response** hoặc cột **có nhưng SQL/CQL NULL**. Nếu ứng dụng cần phân biệt chính xác, đừng dùng một `null` chung; hãy trả kiểu trạng thái như `NOT_RETURNED`/`PRESENT_NULL`/`PRESENT_VALUE`.
+The two functions above **return null in two distinct cases**: the column **is absent from the response** or the column **is present with SQL/CQL NULL**. If the application needs to distinguish them precisely, do not share a single `null`; return a state type such as `NOT_RETURNED`/`PRESENT_NULL`/`PRESENT_VALUE`.
 
-**Vì sao kiểm tra null trước `getLong`?** `long` là primitive, không biểu diễn được null. Dùng `row.isNull(...)` để tránh nhầm “không có phiên bản” thành một số hợp lệ hoặc gặp lỗi decoding. Khi version được mô hình hóa bằng `Long` nullable trong domain, không tự coi null là version `0` trừ khi contract quy định.
+**Why check null before `getLong`?** `long` is a primitive and cannot represent null. Use `row.isNull(...)` to avoid mistaking "no version" for a valid number or hitting a decoding error. When version is modeled as a nullable `Long` in the domain, do not automatically treat null as version `0` unless the contract specifies it.
 
-### Ví dụ đầy đủ về ba trạng thái một field
+### Complete Example of Three Field States
 
 ```java
 enum FieldPresence {
@@ -415,11 +415,11 @@ static CurrentField<String> inspectStatus(Row row) {
 }
 ```
 
-Đoạn code dùng Java hỗ trợ `record`. Các kiểu `CurrentField` và `FieldPresence` là **mô hình hóa ở tầng ứng dụng**, không phải class do Cassandra tự trả. Chúng giúp API không ngầm khẳng định đã đọc được current status khi driver thực tế **không trả cột đó**.
+This snippet uses Java `record` support. `CurrentField` and `FieldPresence` are **application-layer models**, not classes returned by Cassandra. They prevent the API from implicitly claiming it read the current status when the driver actually **did not return that column**.
 
-## 12. Cẩn trọng với IF NOT EXISTS: current row và idempotency
+## 12. Caution with IF NOT EXISTS: Current Row and Idempotency
 
-Khi `INSERT ... IF NOT EXISTS` bị từ chối, Cassandra có thể phản hồi dữ liệu của hàng đang tồn tại. Ví dụ:
+When `INSERT ... IF NOT EXISTS` is rejected, Cassandra may respond with data from the existing row. For example:
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -433,19 +433,19 @@ INSERT INTO booking_state_by_id (
 ) IF NOT EXISTS;
 ```
 
-Nếu `[applied] = false`:
+If `[applied] = false`:
 
-- **Không được lấy riêng `[applied]` rồi kết luận đây là một booking của người khác.**
-- Kiểm tra `last_event_id`/request ID nếu response có trả và policy cho phép.
-- Nếu ID hiện có trùng request đang retry, đây **có thể là lần gọi lại** của chính nghiệp vụ đã hoàn tất.
-- Nếu ID khác, có thể là một yêu cầu cạnh tranh; trả conflict theo nghiệp vụ.
-- Nếu field cần thiết **không có trong response**, đọc theo `booking_id` rồi đưa ra quyết định với state/version.
+- **Do not take `[applied]` alone and conclude this booking belongs to someone else.**
+- Check `last_event_id`/request ID if the response returns it and policy permits.
+- If the existing ID matches the retried request, this **may be a retry** of an already completed operation.
+- If the ID differs, it may be a competing request; return a conflict per business rules.
+- If the needed field **is not in the response**, read by `booking_id` and decide using state/version.
 
-**Quan trọng:** việc một bản ghi đang tồn tại có cùng `last_event_id` là tín hiệu idempotency chỉ khi **toàn bộ quy trình phát ID và cập nhật field đó được thiết kế đáng tin cậy**. Không lấy một chuỗi tùy ý do client gửi làm bằng chứng sở hữu booking.
+**Important:** an existing record having the same `last_event_id` is an idempotency signal only when **the entire ID-issuing and field-updating workflow is reliably designed**. Do not treat an arbitrary client-supplied string as proof of booking ownership.
 
-## 13. Phản hồi false không khóa trạng thái cho lần xử lý sau
+## 13. A False Response Does Not Lock State for Subsequent Processing
 
-Giả sử `UPDATE ... IF status = 'PENDING'` trả:
+Suppose `UPDATE ... IF status = 'PENDING'` returns:
 
 ```text
 [applied] = false
@@ -453,66 +453,66 @@ status    = CONFIRMED
 version   = 4
 ```
 
-Ngay sau khi Cassandra quyết định điều kiện, một writer khác có thể chuyển `CONFIRMED` sang `CANCELLED`/version `5`. Đến lúc service nhận response:
+Right after Cassandra decides the condition, another writer can transition `CONFIRMED` to `CANCELLED`/version `5`. By the time the service receives the response:
 
 ```text
-Thời điểm T1: CAS của B không áp dụng; current=CONFIRMED/v4.
-Thời điểm T2: Writer C áp dụng transition mới; current=CANCELLED/v5.
-Thời điểm T3: B nhận response chứa CONFIRMED/v4.
+Time T1: B's CAS does not apply; current=CONFIRMED/v4.
+Time T2: Writer C applies a new transition; current=CANCELLED/v5.
+Time T3: B receives response containing CONFIRMED/v4.
 ```
 
-**Không hiểu response false như “một snapshot được khóa cho B đọc mãi”.** Nó là thông tin xung đột từ một thời điểm xử lý câu điều kiện; không có transaction mới tự động bảo vệ các hành động tiếp theo.
+**Do not interpret a false response as "a snapshot locked for B to read forever."** It is conflict information from the moment the conditional statement was processed; no new transaction automatically protects subsequent actions.
 
-Vì vậy, nếu service muốn **thử một transition khác**, phải tạo **điều kiện LWT mới** dựa trên state/version mà nghiệp vụ chấp nhận, thay vì ghi thường theo thông tin đã lỗi thời.
+Therefore, if the service wants to **attempt another transition**, it must issue a **new LWT condition** based on a domain-valid state/version instead of issuing a regular write based on stale info.
 
-### Có cần SELECT lại ngay không?
+### Should You SELECT Again Immediately?
 
-Không phải lúc nào cũng cần:
+Not always:
 
-- Nếu API chỉ cần trả `409 Conflict`, các cột trả về từ conditional response có thể đủ cho một thông báo an toàn.
-- Nếu logic retry cần đánh giá một trạng thái mới, nên đọc lại hoặc thực hiện CAS mới với expected state/version rõ ràng.
-- Nếu hiển thị chi tiết booking, SELECT theo khóa có thể cần vì LWT response không hứa trả toàn bộ các cột.
+- If the API only needs to return `409 Conflict`, the columns returned by the conditional response may suffice for a safe message.
+- If retry logic needs to evaluate a new state, re-read or issue a new CAS with explicit expected state/version.
+- If displaying booking details, a SELECT by key may be required because an LWT response does not promise to return all columns.
 
-**Đọc lại cũng không phải snapshot bất biến.** Nếu tính đúng đòi bảo vệ giữa đọc và ghi, điều kiện phải được kiểm tra **trong mutation tiếp theo**.
+**Re-reading is not an immutable snapshot either.** If correctness requires protection between read and write, the condition must be checked **inside the next mutation**.
 
-## 14. Phân biệt business conflict và outcome không xác định
+## 14. Distinguishing Business Conflicts from Unknown Outcomes
 
-Đừng dùng một biến boolean duy nhất để biểu diễn mọi trường hợp:
+Do not use a single boolean to represent every case:
 
 ```mermaid
 flowchart TD
-    A["Thực thi UPDATE ... IF"] --> B{"Nhận được response hợp lệ?"}
-    B -->|"Có"| C{"[applied]"}
-    C -->|"true"| D["APPLIED: tiếp tục nghiệp vụ"]
-    C -->|"false"| E["CONFLICT: xem current fields nếu có"]
-    B -->|"Timeout/lỗi"| F["UNKNOWN / ERROR: phân loại"]
-    F --> G{"Có thể đã commit?"}
-    G -->|"Có/không rõ"| H["Reconcile theo ID/version; không retry mù"]
-    G -->|"Lỗi schema/permission chắc chắn"| I["Sửa cấu hình/query, báo lỗi"]
+    A["Execute UPDATE ... IF"] --> B{"Valid response received?"}
+    B -->|"Yes"| C{"[applied]"}
+    C -->|"true"| D["APPLIED: continue business flow"]
+    C -->|"false"| E["CONFLICT: inspect current fields if present"]
+    B -->|"Timeout/error"| F["UNKNOWN / ERROR: classify"]
+    F --> G{"Might it have committed?"}
+    G -->|"Yes/unclear"| H["Reconcile by ID/version; no blind retry"]
+    G -->|"Definite schema/permission error"| I["Fix config/query, report error"]
 ```
 
-| Loại kết quả | Thao tác đã được áp dụng? | Cách xử lý |
+| Outcome Category | Was the Operation Applied? | Handling |
 | --- | --- | --- |
-| **APPLIED** | Được xác nhận | Trả success, thực hiện side effects có idempotency |
-| **NOT_APPLIED** | Điều kiện không đạt, mutation LWT không áp dụng | Trả conflict hoặc đánh giá lại state machine |
-| **UNKNOWN** | Client **không biết chắc** | Reconcile, read verification, retry có giới hạn nếu an toàn |
-| **FAILED_INFRA** | Request thất bại do cấu hình/kết nối/overload/permission | Xử lý theo loại lỗi, không tráo thành conflict |
+| **APPLIED** | Confirmed | Return success, execute idempotent side effects |
+| **NOT_APPLIED** | Condition not met; LWT mutation not applied | Return conflict or re-evaluate state machine |
+| **UNKNOWN** | Client **does not know for sure** | Reconcile, read-verify, bounded retry if safe |
+| **FAILED_INFRA** | Request failed due to config/connection/overload/permission | Handle by error type; do not disguise as conflict |
 
-**Cấm anti-pattern:**
+**Forbidden anti-pattern:**
 
 ```java
 try {
     return executeConditionalUpdate();
 } catch (RuntimeException ex) {
-    return false; // SAI: biến timeout thành "điều kiện không khớp".
+    return false; // WRONG: turns a timeout into "condition did not match".
 }
 ```
 
-Một timeout có thể xảy ra **sau khi mutation đã được áp dụng** nhưng trước khi client nhận response. Nếu service trả conflict trong trường hợp đó, người dùng có thể gửi lại một request mới và tạo side effect trùng.
+A timeout can occur **after the mutation was applied** but before the client received the response. If the service returns a conflict in that case, the user might submit a new request and trigger duplicate side effects.
 
-## 15. Thiết kế typed outcome thay vì chỉ trả boolean
+## 15. Designing a Typed Outcome Instead of Returning Only a Boolean
 
-Một tầng DAO dễ kiểm thử nên có một **kết quả phân loại rõ ràng**:
+A testable DAO layer should expose a **clearly classified outcome**:
 
 ```java
 import java.util.UUID;
@@ -532,9 +532,9 @@ public sealed interface CasOutcome {
 }
 ```
 
-Mẫu trên minh họa Java 17+; `CurrentField` là kiểu đã định nghĩa ở mục 11. Nếu hệ thống có Java thấp hơn, có thể dùng class/enum thay cho `sealed interface`.
+The snippet above illustrates Java 17+; `CurrentField` is the type defined in Section 11. If the system uses an older Java version, use classes/enums instead of a `sealed interface`.
 
-Ánh xạ phản hồi:
+Mapping the response:
 
 ```java
 Row row = result.one();
@@ -549,22 +549,22 @@ if (row.getBoolean("[applied]")) {
 return new CasOutcome.Rejected(
         bookingId,
         inspectStatus(row),
-        inspectVersion(row)); // Tương tự inspectStatus cho bigint.
+        inspectVersion(row)); // Analogous to inspectStatus for bigint.
 ```
 
-Đoạn `inspectVersion` là **hàm tương tự `inspectStatus`** đã minh họa, cần bổ sung trong dự án thật. Hàm chuyển phản hồi nên nằm trong DAO/gateway; controller chỉ biết `Applied`/`Rejected`/`Unknown`, không phụ thuộc cột driver `[applied]`.
+`inspectVersion` is **a helper analogous to `inspectStatus`** shown earlier and should be added in a real project. Response mapping belongs in the DAO/gateway; controllers should only know `Applied`/`Rejected`/`Unknown`, not depend on the driver column `[applied]`.
 
-### Không biến exception thành Unknown một cách máy móc
+### Do Not Mechanically Turn Every Exception into Unknown
 
-Một DAO có thể bắt timeout/retryable error thành outcome cần reconcile theo contract, nhưng lỗi **invalid CQL**, sai mapping hoặc permission không phải trạng thái “có thể đã ghi” theo cùng cách. Phải phân loại exception chính xác theo **driver và môi trường triển khai**.
+A DAO can map timeouts/retryable errors into an outcome requiring reconciliation per contract, but **invalid CQL**, wrong mapping, or permission errors are not "might have written" states in the same way. Classify exceptions accurately according to **driver and deployment environment**.
 
-Đối với lỗi nghiêm trọng mà hệ thống không thể xử lý, có thể **ném exception có cấu trúc** thay vì cố gói mọi thứ thành một kiểu `Unknown`.
+For severe errors the system cannot handle, **throw a structured exception** rather than forcing everything into an `Unknown` type.
 
-## 16. @Version và optimistic locking trong Spring Data Cassandra
+## 16. @Version and Optimistic Locking in Spring Data Cassandra
 
-Spring Data Cassandra có hỗ trợ optimistic locking cho entity đánh dấu **`@Version`** ở những phiên bản được hỗ trợ. Khi dùng đúng mapping, Spring Data có thể sử dụng cơ chế **compare-and-set/LWT** để ngăn một update với version lỗi thời.
+Spring Data Cassandra supports optimistic locking for entities marked with **`@Version`** in supported versions. With proper mapping, Spring Data can use **compare-and-set/LWT** to prevent updates with a stale version.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import java.util.UUID;
@@ -582,11 +582,11 @@ public class BookingState {
     @Version
     private Long businessVersion;
 
-    // Bổ sung constructor/getter/setter theo yêu cầu mapping.
+    // Add constructors/getters/setters as required by mapping.
 }
 ```
 
-**Lưu ý:** khi ánh xạ `businessVersion` sang cột `business_version`, hãy khai báo `@Column("business_version")` nếu naming strategy không bảo đảm tự chuyển như mong muốn. Ví dụ:
+**Note:** when mapping `businessVersion` to column `business_version`, declare `@Column("business_version")` if your naming strategy does not convert it automatically as desired. For example:
 
 ```java
 @Version
@@ -594,18 +594,18 @@ public class BookingState {
 private Long businessVersion;
 ```
 
-Với mapping và phiên bản hỗ trợ đúng, cập nhật một entity mang version lỗi thời có thể gây **`OptimisticLockingFailureException`**. Nhưng khác biệt quan trọng với Java Driver:
+With proper mapping and a supported version, updating an entity carrying a stale version can raise **`OptimisticLockingFailureException`**. However, an important difference from the Java Driver:
 
-- **Repository/Template ở tầng entity** có thể **chuyển conflict thành exception** theo API.
-- Điều đó **không có nghĩa** exception luôn chứa các giá trị hiện tại của `status` và `business_version`.
-- Nếu nghiệp vụ cần trả current version để người dùng xử lý, có thể **đọc lại sau conflict** hoặc dùng custom gateway cho LWT response.
-- Đừng tự tăng `@Version` trong mọi nơi cùng lúc với cơ chế versioning của framework nếu không hiểu cách nó quản lý giá trị.
+- **Repository/Template at the entity layer** can **translate conflicts into exceptions** per API contract.
+- That **does not mean** the exception always includes the current values of `status` and `business_version`.
+- If the business logic needs to return the current version to the user, **re-read after the conflict** or use a custom gateway for the LWT response.
+- Do not increment `@Version` manually alongside the framework's versioning mechanism without understanding how it manages values.
 
-**Bài này dùng field business_version ở hai hướng khác nhau để so sánh:** một là field thường do ứng dụng kiểm tra thủ công qua `IF`; hai là field đánh dấu `@Version` để framework quản lý. **Không triển khai hai cơ chế cùng lúc một cách tùy tiện** trên cùng entity/đường ghi.
+**This lesson uses `business_version` in two different ways for comparison:** one as a regular field checked manually by the application via `IF`; the other as a field annotated with `@Version` managed by the framework. **Do not combine both mechanisms arbitrarily** on the same entity/write path.
 
-## 17. Repository và @Query: không tự suy ra [applied]
+## 17. Repository and @Query: Do Not Automatically Infer [applied]
 
-Repository giúp đọc/ghi entity và biểu diễn query bằng method name hoặc `@Query`:
+Repositories help read/write entities and express queries via method names or `@Query`:
 
 ```java
 import java.util.UUID;
@@ -616,29 +616,29 @@ public interface BookingStateRepository
 }
 ```
 
-Nhưng cần phân biệt:
+However, distinguish:
 
-1. `repository.save(entity)` **thông thường** là thao tác mapping/ghi theo contract repository. Nó không tự thực hiện điều kiện `IF status = ?` chỉ vì entity có trường `status`.
-2. Với entity có **`@Version`**, module Spring Data hỗ trợ optimistic locking theo quy tắc riêng; kiểm tra phiên bản và exception contract.
-3. Một `@Query` viết câu `UPDATE ... IF ...` **không bảo đảm** mọi kiểu return của repository sẽ cung cấp trực tiếp `Row`/`[applied]`/current fields theo ý bạn.
-4. Các dạng derived queries thường **không phải nơi tốt nhất** để xử lý một conditional response giàu metadata.
+1. A regular `repository.save(entity)` is a mapping/write operation per the repository contract. It does not automatically apply `IF status = ?` just because the entity has a `status` field.
+2. For entities with **`@Version`**, the Spring Data module supports optimistic locking under its own rules; check your version and exception contract.
+3. A `@Query` with `UPDATE ... IF ...` **does not guarantee** that arbitrary repository return types will directly expose `Row`/`[applied]`/current fields as you expect.
+4. Derived queries are usually **not the right place** to handle metadata-rich conditional responses.
 
-Khi mục tiêu chỉ là **từ chối update lỗi thời**, `@Version` có thể đủ rõ. Khi cần **đưa current status/version trả về trong LWT response** hoặc phân loại nhiều kết quả chi tiết, custom DAO dùng `CqlSession` thường dễ kiểm soát hơn.
+When the goal is simply to **reject stale updates**, `@Version` can be clear enough. When you need to **return current status/version from the LWT response** or classify detailed outcomes, a custom DAO using `CqlSession` is usually easier to control.
 
-### CassandraTemplate và CqlOperations
+### CassandraTemplate and CqlOperations
 
-`CassandraTemplate` cung cấp mapping/query/options. `CqlOperations`/`CqlTemplate` cho phép thực thi CQL và sử dụng `RowMapper`/callback. Nếu API/version cho phép đọc conditional result và options đầy đủ, bạn có thể sử dụng chúng; nếu không, xuống Java Driver để kiểm soát `BoundStatement` và `ResultSet` tường minh.
+`CassandraTemplate` provides mapping/query/options. `CqlOperations`/`CqlTemplate` lets you execute CQL and use a `RowMapper`/callback. If the API/version supports reading conditional results and full options cleanly, you can use them; otherwise drop to the Java Driver to control `BoundStatement` and `ResultSet` explicitly.
 
-Không mở một `CqlSession` mới cho mỗi LWT. Có thể tiêm **cùng session bean do Spring quản lý** để tất cả đường truy cập chia sẻ hạ tầng kết nối.
+Do not open a new `CqlSession` per LWT. Inject **the same Spring-managed session bean** so all access paths share connection infrastructure.
 
-## 18. Consistency level thông thường và serial consistency
+## 18. Regular Consistency Levels and Serial Consistency
 
-Một conditional statement liên quan đến **hai loại consistency**:
+A conditional statement involves **two types of consistency**:
 
-| Nhóm | Giá trị ví dụ | Chức năng |
+| Category | Example Values | Function |
 | --- | --- | --- |
-| Regular consistency | `ONE`, `LOCAL_QUORUM`, `QUORUM`, `ALL` | Điều kiện replica cho phần đọc/ghi thông thường/pha áp dụng |
-| Serial consistency | `SERIAL`, `LOCAL_SERIAL` | Phạm vi pha đồng thuận **Paxos/LWT** |
+| Regular consistency | `ONE`, `LOCAL_QUORUM`, `QUORUM`, `ALL` | Replica requirements for the normal read/write/apply phase |
+| Serial consistency | `SERIAL`, `LOCAL_SERIAL` | Scope of the **Paxos/LWT** consensus phase |
 
 Java Driver 4.x:
 
@@ -651,147 +651,147 @@ BoundStatement statement = prepared.bind(
             DefaultConsistencyLevel.LOCAL_SERIAL);
 ```
 
-**Không nhầm:** `LOCAL_QUORUM` không tự tạo compare-and-swap, `LOCAL_SERIAL` không thay thế regular consistency. Câu lệnh thành LWT vì có **`IF`**.
+**Do not confuse them:** `LOCAL_QUORUM` does not create compare-and-swap, and `LOCAL_SERIAL` does not replace regular consistency. A statement becomes an LWT because it has **`IF`**.
 
-Với hệ thống nhiều datacenter, `LOCAL_SERIAL` chỉ đồng thuận trong local DC theo mô hình Cassandra, nên **không mặc định đáp ứng invariant toàn cục nếu cùng key có writer cạnh tranh ở nhiều DC**. Cần phân tích `SERIAL` hoặc writer ownership/routing rõ ràng.
+In multi-datacenter systems, `LOCAL_SERIAL` reaches consensus only within the local DC under Cassandra's model, so **it does not automatically enforce global invariants if competing writers hit the same key across multiple DCs**. Analyze `SERIAL` or explicit writer ownership/routing carefully.
 
-### Giới hạn phạm vi
+### Scope Boundaries
 
-LWT bảo vệ điều kiện trong phạm vi thao tác và key được thiết kế. Nó **không biến nhiều bảng/partition thành transaction ACID tổng quát**. Nếu một booking được thể hiện ở nhiều bảng denormalized, việc LWT thành công ở bảng state không chứng minh bản sao ở bảng timeline/search đã cập nhật.
+LWT protects conditions within the scope of the operation and designed key. It **does not turn multiple tables/partitions into a general ACID transaction**. If a booking appears across multiple denormalized tables, LWT succeeding on the state table does not prove copies in timeline/search tables have been updated.
 
-## 19. Optimistic locking và state machine nghiệp vụ
+## 19. Optimistic Locking and Business State Machines
 
-Giả sử workflow:
+Suppose the workflow is:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> CONFIRMED: Thanh toán thành công
-    PENDING --> CANCELLED: Hủy trước thanh toán
-    CONFIRMED --> FULFILLED: Hoàn tất
-    CONFIRMED --> CANCELLED: Hủy theo chính sách
+    PENDING --> CONFIRMED: Payment succeeded
+    PENDING --> CANCELLED: Cancelled before payment
+    CONFIRMED --> FULFILLED: Fulfilled
+    CONFIRMED --> CANCELLED: Cancelled per policy
     FULFILLED --> [*]
     CANCELLED --> [*]
 ```
 
-Một optimistic lock không tự biết **transition nào hợp lệ**. Điều kiện `IF business_version = 3` chỉ xác nhận version chưa đổi; nó không tự quyết định chuyển `CANCELLED → PENDING` là sai nghiệp vụ.
+An optimistic lock does not know **which transitions are valid**. The condition `IF business_version = 3` only verifies the version has not changed; it does not decide that transitioning `CANCELLED → PENDING` violates business rules.
 
-Do đó:
+Therefore:
 
-- **State machine** xác định những transition được phép.
-- **Version/status check qua LWT** bảo vệ quyết định khi có concurrency.
-- **Idempotency key** tránh thực thi cùng ý định nhiều lần.
-- **Reconciliation/outbox** bảo vệ side effects và bảng denormalized.
+- **State machine** defines which transitions are allowed.
+- **Version/status checks via LWT** protect the decision under concurrency.
+- **Idempotency key** prevents executing the same intent multiple times.
+- **Reconciliation/outbox** protects side effects and denormalized tables.
 
-Đừng coi một `[applied] = true` là bảo đảm ứng dụng đã hoàn thành **tất cả** các bước workflow bên ngoài Cassandra.
+Do not treat `[applied] = true` as a guarantee that the application has completed **all** workflow steps outside Cassandra.
 
-## 20. Xử lý conflict trên HTTP API
+## 20. Handling Conflicts in HTTP APIs
 
-Một API `PATCH /bookings/{id}/status` có thể nhận **expectedVersion** từ client theo hợp đồng optimistic concurrency. Service thực hiện CAS, sau đó ánh xạ:
+A `PATCH /bookings/{id}/status` API may accept **`expectedVersion`** from the client under an optimistic concurrency contract. The service executes CAS, then maps:
 
-| Outcome nội bộ | HTTP thường dùng | Lưu ý |
+| Internal Outcome | Common HTTP Status | Notes |
 | --- | --- | --- |
-| `Applied` | `200 OK` / `204 No Content` | Trả kết quả hoặc không có body theo contract |
-| `Rejected` do version/state đã đổi | `409 Conflict` | Có thể dùng `412 Precondition Failed` nếu dựa vào `If-Match`/ETag |
-| `Rejected` vì record chưa tồn tại | `404 Not Found` trong contract thích hợp | `IF EXISTS` fail không có dữ liệu hàng đầy đủ |
-| Timeout/unknown outcome | `503 Service Unavailable` hoặc trạng thái retry/reconcile theo API | Không nói chắc rằng mutation không áp dụng |
-| Invalid input/transition | `400 Bad Request` hoặc `422 Unprocessable Content` | Phân biệt business rule với concurrent conflict |
+| `Applied` | `200 OK` / `204 No Content` | Return payload or empty body per contract |
+| `Rejected` due to changed version/state | `409 Conflict` | May use `412 Precondition Failed` if based on `If-Match`/ETag |
+| `Rejected` because record does not exist | `404 Not Found` in appropriate contracts | Failed `IF EXISTS` has no full row data |
+| Timeout/unknown outcome | `503 Service Unavailable` or API retry/reconcile status | Never claim with certainty that the mutation did not apply |
+| Invalid input/transition | `400 Bad Request` or `422 Unprocessable Content` | Distinguish business rule violations from concurrent conflicts |
 
-### Ví dụ thông báo conflict an toàn
+### Example Safe Conflict Payload
 
 ```json
 {
   "code": "BOOKING_VERSION_CONFLICT",
-  "message": "Booking đã thay đổi; vui lòng tải lại trước khi thử tiếp.",
+  "message": "Booking has changed; please reload before trying again.",
   "currentStatus": "CONFIRMED",
   "currentVersion": 4,
   "retryable": false
 }
 ```
 
-Hai trường `currentStatus`/`currentVersion` chỉ nên có **khi backend thực sự có dữ liệu hợp lệ và người gọi được phép xem**. Nếu conditional response không trả các cột đó, **bỏ field hoặc đánh dấu chưa biết**, không tự điền version đoán được. Nếu cần dữ liệu mới nhất, làm một `SELECT` theo khóa rồi xác thực quyền trước khi trả.
+The `currentStatus`/`currentVersion` fields should appear **only when the backend actually has valid data and the caller is authorized to see it**. If the conditional response did not return those columns, **omit the fields or mark them unknown** rather than guessing a version. If the latest data is needed, perform a `SELECT` by key and verify authorization before returning it.
 
-**Không trả thông tin holder/owner của tenant khác** trong response conflict chỉ vì Cassandra trả một số cột hiện có. LWT không thay thế cơ chế phân quyền.
+**Never return another tenant's holder/owner details** in a conflict response simply because Cassandra returned some current columns. LWT does not replace authorization.
 
-## 21. Retry một conflict có nên tự động không?
+## 21. Should Conflicts Be Retried Automatically?
 
-**Không retry ngay mọi `[applied] = false`**. Đó là một sự kiện business meaningful: điều kiện cũ của bạn đã sai.
+**Do not blindly retry every `[applied] = false`.** It is a meaningful business event: your prior assumption no longer holds.
 
-Ví dụ:
+For example:
 
 ```text
 Worker A: PENDING/v3 -> CONFIRMED/v4 [applied=true]
 Worker B: PENDING/v3 -> CANCELLED/v4 [applied=false]
 ```
 
-Nếu B nhìn version mới rồi tự đổi `IF version = 4` để `CANCELLED` thắng, B đã **thay đổi quyết định nghiệp vụ** mà không đánh giá workflow. Hành vi đúng có thể là:
+If B inspects the new version and automatically swaps in `IF version = 4` so `CANCELLED` wins, B has **changed the business decision** without evaluating the workflow. Proper handling can be:
 
-- Dừng và trả conflict để caller quyết định.
-- Đọc lại, xem transition còn được phép hay không, sau đó gửi **CAS mới**.
-- Nếu request là retry idempotent của thao tác đã áp dụng, trả success tương đương.
-- Với thao tác commutative được thiết kế rõ, có thể thử lại có giới hạn, nhưng phải bảo vệ version/state và side effects.
+- Stop and return a conflict for the caller to decide.
+- Re-read, check if the transition is still allowed, and then submit a **new CAS**.
+- If the request is an idempotent retry of an already-applied operation, return the equivalent success.
+- For explicitly designed commutative operations, bounded retries may be used while still protecting version/state and side effects.
 
-### Kế hoạch retry có giới hạn
+### Bounded Retry Plan
 
 ```text
-1. Một request có idempotency key ổn định.
-2. Thử CAS trên expected state/version.
-3. Nếu applied: ghi nhận thành công.
-4. Nếu false: kiểm tra dữ liệu hiện có / đọc lại khi cần.
-5. Nếu cùng event đã xử lý: trả kết quả idempotent.
-6. Nếu conflict thực: trả conflict hoặc đưa vào state machine.
-7. Nếu timeout: reconcile, không đoán false.
-8. Chặn số retry và backoff theo policy.
+1. Each request carries a stable idempotency key.
+2. Attempt CAS against expected state/version.
+3. If applied: record success.
+4. If false: inspect returned current values / re-read when needed.
+5. If same event already processed: return idempotent result.
+6. If real conflict: return conflict or feed into state machine.
+7. If timeout: reconcile; do not guess false.
+8. Cap retry count and backoff per policy.
 ```
 
-Không tạo `eventId` mới cho **cùng một yêu cầu retry** nếu idempotency contract muốn nhận diện cùng ý định. Nếu event ID đổi ở mỗi lần thử, một lần commit thành công nhưng response mất có thể bị hiểu thành một giao dịch mới.
+Do not generate a new `eventId` for **the same retried request** if the idempotency contract must recognize the same intent. If the event ID changes on every attempt, a committed attempt whose response was lost can be mistaken for a brand-new transaction.
 
-## 22. Response current values có phải read-your-writes không?
+## 22. Are Returned Current Values Read-Your-Writes?
 
-**Không.** Khi `[applied] = false`, current fields mô tả trạng thái liên quan đến lần kiểm tra condition; nó không phải một đảm bảo rằng client đã đọc một snapshot transaction hay đang giữ lock trên row.
+**No.** When `[applied] = false`, current fields describe the state involved in evaluating the condition; they are not a guarantee that the client read a transactional snapshot or holds a lock on the row.
 
-Các khái niệm khác nhau:
+Distinct concepts:
 
-| Khái niệm | Định nghĩa |
+| Concept | Definition |
 | --- | --- |
-| Current values trong LWT false | Dữ liệu có thể được Cassandra trả để giải thích điều kiện không đạt |
-| Read-your-writes | Đọc thấy hiệu ứng các ghi của chính client theo nhất quán/topology phù hợp |
-| Linearizable conditional operation | Điều kiện được xử lý theo giao thức đồng thuận trong phạm vi được bảo vệ |
-| Snapshot lâu dài | Tập dữ liệu giữ nguyên trong suốt nhiều lần đọc |
-| Entity version | Giá trị nghiệp vụ/framework dùng để bảo vệ cập nhật lỗi thời |
+| Current values in LWT false | Data Cassandra may return to explain why the condition failed |
+| Read-your-writes | Seeing the effects of a client's own writes under appropriate consistency/topology |
+| Linearizable conditional operation | Condition evaluated via consensus protocol within the protected scope |
+| Long-lived snapshot | Dataset remaining unchanged across multiple reads |
+| Entity version | Business/framework value used to guard against stale updates |
 
-Không suy từ một current value nhận được rằng **toàn bộ row, mọi bảng hoặc mọi DC** đã được khóa/đọc trong cùng một snapshot. Cassandra LWT có bảo đảm riêng theo điều kiện, nhưng không cung cấp transaction quan hệ đa bảng cho API nghiệp vụ.
+Do not infer from a returned current value that **the entire row, all tables, or all DCs** were locked/read in a single snapshot. Cassandra LWT provides guarantees scoped to its condition, not multi-table relational transactions for business APIs.
 
-## 23. Timeout, unavailable và contention
+## 23. Timeouts, Unavailable Errors, and Contention
 
-LWT có chi phí coordination cao hơn ghi thường và nhạy với contention trên cùng partition. Các tình huống:
+LWT has higher coordination overhead than regular writes and is sensitive to contention on the same partition. Scenarios:
 
-| Tình huống | Có [applied] không? | Chiến lược |
+| Scenario | Is [applied] Present? | Strategy |
 | --- | --- | --- |
-| Condition false | Có, `false` | Business conflict |
-| Condition true | Có, `true` | Tiếp tục nghiệp vụ |
-| Client timeout trước response | Thường không có response hợp lệ | Unknown/reconcile |
-| Replica unavailable | Không có outcome điều kiện được xác nhận | Kiểm tra availability/topology, retry có kiểm soát |
-| Contention nhiều writer | Có thể conflict, timeout hoặc lỗi contention theo phiên bản | Giới hạn concurrent CAS theo key, backoff |
-| Schema/permission error | Thực thi không hợp lệ | Sửa query/config, không retry vô hạn |
+| Condition false | Yes, `false` | Business conflict |
+| Condition true | Yes, `true` | Continue business flow |
+| Client timeout before response | Usually no valid response | Unknown/reconcile |
+| Replica unavailable | No confirmed conditional outcome | Check availability/topology, controlled retry |
+| Multi-writer contention | Possible conflicts, timeouts, or version-specific contention errors | Limit concurrent CAS per key, backoff |
+| Schema/permission error | Invalid execution | Fix query/config; do not retry infinitely |
 
-**Đặc biệt với timeout:** một phản hồi lỗi không chứng minh điều kiện sai. Đừng chuyển mọi `WriteTimeoutException` hoặc lỗi driver khác thành `NOT_APPLIED`. Một conditional request có thể đã được quyết định/applied trong cluster trước khi client bỏ cuộc.
+**Especially for timeouts:** an error response does not prove the condition was false. Do not convert every `WriteTimeoutException` or other driver error into `NOT_APPLIED`. A conditional request may already have been decided/applied in the cluster before the client gave up.
 
-### Reconcile sau unknown
+### Reconciling After Unknown
 
-1. Dùng `booking_id` và event ID ổn định để đọc lại.
-2. Kiểm tra `last_event_id`/version/status theo workflow.
-3. Phân loại “đã hoàn tất”, “thuộc request khác”, “vẫn chưa rõ”.
-4. Chỉ retry theo chính sách idempotent.
-5. Ghi metrics cho unknown outcome và số lần phải can thiệp thủ công.
+1. Use `booking_id` and the stable event ID to re-read.
+2. Check `last_event_id`/version/status according to the workflow.
+3. Classify as "already completed," "belongs to another request," or "still unclear."
+4. Retry only under an idempotent policy.
+5. Emit metrics for unknown outcomes and manual interventions.
 
-Một lần `SELECT` sau timeout cũng phải dùng consistency phù hợp và **không tự là bằng chứng duy nhất** khi vẫn còn hoạt động cạnh tranh hoặc replication lag.
+A `SELECT` after a timeout must also use appropriate consistency and **is not standalone proof** while concurrent activity or replication lag persists.
 
-## 24. Kiểm thử tích hợp phản hồi false
+## 24. Integration Testing False Responses
 
-Một unit test mock boolean là cần thiết, nhưng **không chứng minh Cassandra trả những cột nào**. Hãy có integration test trên Cassandra cùng phiên bản với production hoặc môi trường tương đương.
+A unit test mocking a boolean is necessary, but **does not prove which columns Cassandra returns**. Run integration tests against Cassandra at the same version as production or an equivalent environment.
 
-**Chuẩn bị một hàng:**
+**Prepare a row:**
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -813,9 +813,9 @@ WHERE booking_id = 5947e8fa-770c-43ce-a890-9b26c5e175dd
 IF status = 'PENDING' AND business_version = 3;
 ```
 
-Kỳ vọng trong điều kiện test sạch: `[applied] = true`.
+Expected in a clean test environment: `[applied] = true`.
 
-**Test B — Not applied vì version cũ:**
+**Test B — Not applied due to stale version:**
 
 ```sql
 UPDATE booking_state_by_id
@@ -824,9 +824,9 @@ WHERE booking_id = 5947e8fa-770c-43ce-a890-9b26c5e175dd
 IF status = 'PENDING' AND business_version = 3;
 ```
 
-Kỳ vọng: `[applied] = false`. Ghi lại **danh sách cột thực tế** trong response và kiểm tra giá trị của cột `status`, `business_version` **chỉ khi có trong metadata**.
+Expected: `[applied] = false`. Log **the actual column list** in the response and assert values of `status` and `business_version` **only when present in metadata**.
 
-**Test C — IF NOT EXISTS khi row đã tồn tại:**
+**Test C — IF NOT EXISTS when row already exists:**
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -837,9 +837,9 @@ INSERT INTO booking_state_by_id (
 ) IF NOT EXISTS;
 ```
 
-Kỳ vọng: `[applied] = false`; kiểm tra response có các current fields nào trong Cassandra/driver version đang thử.
+Expected: `[applied] = false`; verify which current fields the response contains on the Cassandra/driver version under test.
 
-**Test D — IF EXISTS khi row không có:**
+**Test D — IF EXISTS when row is absent:**
 
 ```sql
 UPDATE booking_state_by_id
@@ -848,13 +848,13 @@ WHERE booking_id = 81760cbb-c387-4fbd-96ba-993ce66247d0
 IF EXISTS;
 ```
 
-Kỳ vọng với ID chưa hề có hàng: `[applied] = false`, **không mong đầy đủ current row**.
+Expected for an ID with no prior row: `[applied] = false`, **do not expect a full current row**.
 
-**Yêu cầu về dữ liệu test:** dùng keyspace riêng, ID chưa có dữ liệu trước đó, không chạy trên booking thật. Để test lặp lại, làm mới dữ liệu đúng chính sách và không giả định một `DELETE` xóa tức thì toàn bộ tombstones lịch sử.
+**Test data requirements:** use a dedicated keyspace and fresh IDs with no prior data; never run against real bookings. For repeatable tests, reset data per policy and do not assume a `DELETE` instantly erases all historical tombstones.
 
-## 25. Kiểm thử bằng Java Driver: metadata và null
+## 25. Testing with Java Driver: Metadata and Nulls
 
-Một integration test nên kiểm tra ba lớp thông tin:
+An integration test should check three layers of information:
 
 ```java
 ResultSet result = session.execute(boundStatement);
@@ -866,7 +866,7 @@ if (row == null) {
 
 boolean applied = row.getBoolean("[applied]");
 
-// Kiểm chứng shape của kết quả:
+// Verify result shape:
 boolean hasStatus =
         row.getColumnDefinitions().contains("status");
 boolean hasVersion =
@@ -874,29 +874,29 @@ boolean hasVersion =
 
 if (!applied && hasStatus && !row.isNull("status")) {
     String currentStatus = row.getString("status");
-    // Assert status theo trạng thái test, không phải thứ tự cột.
+    // Assert status against test state, not column order.
 }
 
 if (!applied && hasVersion &&
         !row.isNull("business_version")) {
     long currentVersion = row.getLong("business_version");
-    // Assert version theo dữ liệu đang lưu.
+    // Assert version against stored data.
 }
 ```
 
-Nên log trong môi trường test:
+In the test environment, log:
 
-- `row.getColumnDefinitions()`: các cột thực sự xuất hiện.
+- `row.getColumnDefinitions()`: which columns actually appear.
 - `applied`: true/false.
-- Có/không có `status`, `business_version`.
-- Các giá trị null/không null.
-- Phiên bản Cassandra server/Java Driver/Spring Data.
+- Presence/absence of `status`, `business_version`.
+- Null/non-null values.
+- Cassandra server / Java Driver / Spring Data versions.
 
-**Trong production, không dump tất cả cột chứa PII/ID nhạy cảm** chỉ để debug conflict. Log có thể ghi tên cột, số lượng conflict, latency, query shape và correlation ID theo chính sách bảo mật.
+**In production, do not dump all columns containing PII/sensitive IDs** just to debug conflicts. Logs may record column names, conflict counts, latency, query shape, and correlation IDs per security policy.
 
-## 26. Kiểm thử concurrency: hai writer cùng version
+## 26. Testing Concurrency: Two Writers on the Same Version
 
-Để chứng minh optimistic locking, tạo booking test với `status = PENDING` và version `3`, rồi chạy đồng thời hai request:
+To verify optimistic locking, create a test booking with `status = PENDING` and version `3`, then run two concurrent requests:
 
 ```text
 Writer A:
@@ -908,167 +908,167 @@ Writer B:
   IF status=PENDING AND version=3
 ```
 
-Khi cả hai thực thi theo cùng phạm vi LWT và không có writer bypass điều kiện, kỳ vọng **không phải cả hai đều applied=true**. Trường hợp thông thường là một thắng, một thua điều kiện; dưới tải/sự cố có thể có timeout hoặc kết quả chưa rõ.
+When both execute under the same LWT scope and no writer bypasses the condition, expect that **both cannot return applied=true**. Normally one wins and one fails the condition; under load/faults, timeouts or unknown outcomes may occur.
 
-Sau test:
+After the test:
 
-1. Đọc row theo `booking_id` để xác minh trạng thái cuối.
-2. So sánh current fields trong response false với dữ liệu hiện có tại thời điểm nhận/truy vấn; chấp nhận rằng có thể khác nếu có ghi tiếp.
-3. Xác minh chỉ worker applied được phép tạo side effect tiếp theo, và side effect có idempotency.
-4. Kiểm tra bất kỳ writer nào đang dùng update thường có thể phá invariant.
-5. Đo conflict rate, latency p95/p99 và retry count.
+1. Read the row by `booking_id` to verify final state.
+2. Compare current fields in the false response with the current data at receipt/query time, accepting they may differ if further writes occurred.
+3. Verify only the applied worker is allowed to trigger subsequent side effects, and that side effects are idempotent.
+4. Check for any writer using regular updates that could break the invariant.
+5. Measure conflict rate, p95/p99 latency, and retry counts.
 
-**Đừng dùng việc cả hai API call trả HTTP 200 làm bằng chứng hai LWT đều applied.** HTTP mapping có thể sai; integration test cần kiểm tra `[applied]` trực tiếp.
+**Do not use both API calls returning HTTP 200 as proof that both LWTs applied.** HTTP mapping can be buggy; integration tests must inspect `[applied]` directly.
 
-## 27. Những sai lầm phổ biến
+## 27. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `[applied] = false` bị xem là lỗi mạng | Retry vô ích, sai HTTP status | Xử lý như business conflict |
-| Timeout bị chuyển thành `false` | Che mất khả năng thao tác đã commit | Trả unknown/reconcile |
-| Coi failed LWT luôn trả `SELECT *` | Đọc cột không có, lỗi decoder, lộ dữ liệu | Kiểm tra ColumnDefinitions, đọc lại khi cần |
-| Gọi `getLong` trên cột version null | Sai xử lý hoặc exception | Kiểm tra `isNull` và metadata |
-| Coi field không được trả là giá trị null thực trong DB | Báo sai current state | Phân biệt NOT_RETURNED/PRESENT_NULL |
-| Trả current holder cho tenant khác | Rò rỉ dữ liệu | Phân quyền và data minimization |
-| Tự tăng expected version rồi retry khi conflict | Ghi đè transition hợp lệ khác | Chạy lại state machine, giới hạn retry |
-| Dùng `UPDATE` thường cho một writer khác | Phá invariant LWT | Thống nhất write path |
-| Nghĩ `QUORUM` tương đương CAS | Lost update vẫn xảy ra | Dùng `IF`/`@Version` theo yêu cầu |
-| Không dùng event ID ổn định | Retry tạo nhiều side effects | Idempotency key/last event tracking |
-| Dùng `IF EXISTS` như kiểm tra trạng thái hợp lệ | Chuyển state sai dù row tồn tại | Kiểm tra status/version cụ thể |
-| Coi false response là snapshot bất biến | Quyết định trên state đã cũ | Revalidate/CAS mới khi cần |
-| Chỉ mock repository, không test response thật | Không phát hiện thiếu current fields | Integration test với Cassandra |
-| Chỉ xem latency trung bình | Bỏ sót contention/tail latency | Đo p95/p99 và conflict rate |
+| Treating `[applied] = false` as a network error | Pointless retries, wrong HTTP status | Handle as a business conflict |
+| Converting timeout into `false` | Hides the possibility that the operation committed | Return unknown/reconcile |
+| Assuming a failed LWT always returns `SELECT *` | Reading missing columns, decoder errors, data leaks | Check ColumnDefinitions; re-read when needed |
+| Calling `getLong` on a null version column | Incorrect handling or exception | Check `isNull` and metadata |
+| Treating an unreturned field as an actual DB null | Reports wrong current state | Distinguish NOT_RETURNED/PRESENT_NULL |
+| Returning current holder to another tenant | Data leak | Enforce authorization and data minimization |
+| Blindly incrementing expected version and retrying on conflict | Overwrites another valid transition | Re-run state machine, bound retries |
+| Using regular `UPDATE` on another writer | Breaks LWT invariant | Standardize write paths |
+| Thinking `QUORUM` equals CAS | Lost updates still happen | Use `IF`/`@Version` as required |
+| Not using a stable event ID | Retries create duplicate side effects | Idempotency key/last event tracking |
+| Using `IF EXISTS` as a valid-state check | Applies invalid transition when row exists | Check specific status/version |
+| Treating a false response as an immutable snapshot | Decisions made on stale state | Revalidate/issue new CAS when needed |
+| Mocking repositories only, skipping real response tests | Fails to catch missing current fields | Integration test against Cassandra |
+| Looking only at average latency | Misses contention/tail latency | Measure p95/p99 and conflict rate |
 
-## 28. Ma trận lựa chọn API
+## 28. API Selection Matrix
 
-| Nhu cầu | Lựa chọn hợp lý | Lý do |
+| Need | Reasonable Choice | Reason |
 | --- | --- | --- |
-| CRUD không cần CAS | Repository/`CassandraTemplate` | Ít mã, tận dụng mapping |
-| Optimistic locking theo entity version | `@Version` nếu phiên bản Spring Data hỗ trợ | Framework quản lý version/conflict |
-| Muốn biết applied và current fields trong failed LWT | **`CqlSession` + `PreparedStatement` + `Row`** | Kiểm soát phản hồi và metadata rõ ràng |
-| CQL conditional đơn giản, framework có callback đủ | `CqlOperations`/`CqlTemplate` | Dùng CQL và chuyển kết quả theo callback |
-| LWT multi-DC | API hỗ trợ serial/regular CL rõ | Cần chính sách đồng thuận/writer ownership |
-| Muốn conflict HTTP đầy đủ status/version | Custom gateway + DTO | Không làm controller phụ thuộc Row |
-| Cần history của tất cả transition | Bảng event/audit riêng | LWT response không phải event log |
-| Cần transaction ACID đa bảng và side effects | Thiết kế workflow/outbox/saga phù hợp | Cassandra LWT không tự giải quyết |
+| CRUD without CAS | Repository/`CassandraTemplate` | Minimal code, leverages mapping |
+| Optimistic locking by entity version | `@Version` if supported by Spring Data version | Framework manages version/conflicts |
+| Need `applied` and current fields on failed LWT | **`CqlSession` + `PreparedStatement` + `Row`** | Clear control over response and metadata |
+| Simple conditional CQL with sufficient framework callbacks | `CqlOperations`/`CqlTemplate` | Execute CQL and map results via callback |
+| Multi-DC LWT | API with explicit serial/regular CL support | Requires consensus/writer ownership policy |
+| Conflict HTTP response with full status/version | Custom gateway + DTO | Keeps controllers decoupled from `Row` |
+| History of all transitions | Dedicated event/audit table | LWT responses are not an event log |
+| Cross-table ACID transactions and side effects | Proper workflow/outbox/saga design | Cassandra LWT does not solve this alone |
 
-**Quy tắc chọn công cụ:** ưu tiên abstraction cao nhất thể hiện đúng **điều kiện ghi, outcome và khả năng quan sát cần thiết**. Đi xuống Java Driver là hợp lý khi cần đọc chính xác conditional response, nhưng không biến mọi CRUD thành driver code chỉ để thấy `[applied]`.
+**Tool selection rule:** prefer the highest abstraction that faithfully expresses **the write condition, outcome, and required observability**. Dropping down to the Java Driver is justified when you need exact conditional response inspection, without turning all CRUD into driver code just to see `[applied]`.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** `[applied] = false` có phải exception hoặc timeout không?
-
-<details>
-<summary>Đáp án gợi ý</summary>
-
-Không. Đó là kết quả hợp lệ của LWT khi điều kiện không đạt; timeout có thể để lại outcome chưa xác định và phải xử lý riêng.
-</details>
-
-**Câu 2.** Tại sao không được luôn đọc `holder_id` từ phản hồi `UPDATE ... IF status = ?` thất bại?
+**Question 1.** Is `[applied] = false` an exception or a timeout?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Vì phản hồi có thể chỉ bao gồm các cột được kiểm tra trong `IF`, không hứa trả toàn bộ hàng. Cần kiểm tra column metadata hoặc SELECT lại khi cần thông tin holder.
+No. It is a valid LWT result when the condition is not met; a timeout can leave an unknown outcome and must be handled separately.
 </details>
 
-**Câu 3.** `INSERT ... IF NOT EXISTS` trả false và current `last_event_id` trùng request ID. Có thể kết luận gì?
+**Question 2.** Why must you not always read `holder_id` from a failed `UPDATE ... IF status = ?` response?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Đây có thể là retry của yêu cầu đã áp dụng. Cần xác minh hợp đồng idempotency và dữ liệu liên quan trước khi trả thành công tương đương; không mặc định mọi false đều là booking của người khác.
+Because the response may include only the columns checked in `IF`, not the entire row. Inspect column metadata or run a SELECT when holder details are required.
 </details>
 
-**Câu 4.** Vì sao cột `business_version` trong entity không tự bảo vệ optimistic locking?
+**Question 3.** `INSERT ... IF NOT EXISTS` returns false and the current `last_event_id` matches the request ID. What can be concluded?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Một field thường chỉ là dữ liệu. Phải có `IF business_version = ?`/LWT hoặc cơ chế `@Version` của Spring Data được hỗ trợ và dùng đúng để kiểm tra cập nhật lỗi thời.
+This may be a retry of an already-applied request. Verify the idempotency contract and related data before returning an equivalent success; do not assume every false belongs to someone else's booking.
 </details>
 
-**Câu 5.** Cassandra trả `status = 'CONFIRMED'` trong response false. Giá trị đó có chắc vẫn đúng một giây sau không?
+**Question 4.** Why does a `business_version` column on an entity not automatically enforce optimistic locking?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Writer khác có thể cập nhật sau thời điểm LWT kiểm tra điều kiện. Nếu cần thay đổi dựa trên state mới, phải kiểm tra lại bằng điều kiện nguyên tử.
+A plain field is just data. You need `IF business_version = ?`/LWT or Spring Data's supported `@Version` mechanism used properly to guard against stale updates.
 </details>
 
-**Câu 6.** Khi version field có trong Row nhưng bằng null, `getLong` có thể dùng trực tiếp như version hợp lệ không?
+**Question 5.** Cassandra returns `status = 'CONFIRMED'` in a false response. Is that value guaranteed to still hold one second later?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không nên. Kiểm tra `isNull` trước khi đọc primitive và giữ contract phân biệt null, cột không được trả và số version thực.
+No. Another writer may update the row right after LWT evaluated the condition. To make a change based on the new state, enforce it with a fresh atomic condition.
 </details>
 
-**Câu 7.** `LOCAL_QUORUM` có thay thế `LOCAL_SERIAL` trên conditional update không?
+**Question 6.** When the version field is present in `Row` as null, can `getLong` be called directly as a valid version?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Regular consistency và serial consistency là hai cấu hình khác nhau; LWT dùng pha đồng thuận Paxos riêng.
+No. Check `isNull` before reading primitives and maintain a contract distinguishing null, unreturned columns, and actual version numbers.
 </details>
 
-**Câu 8.** Khi client timeout sau một LWT, có nên retry ngay với event ID mới không?
+**Question 7.** Does `LOCAL_QUORUM` replace `LOCAL_SERIAL` on a conditional update?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Request trước có thể đã được áp dụng. Dùng event ID ổn định, đọc xác minh/reconcile và retry có giới hạn theo chính sách idempotency.
+No. Regular consistency and serial consistency are two separate settings; LWT uses a distinct Paxos consensus phase.
 </details>
 
-**Câu 9.** `@Version` bị conflict có bắt buộc trả current status/version trong exception không?
+**Question 8.** When a client times out after an LWT, should it immediately retry with a new event ID?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Framework có thể báo `OptimisticLockingFailureException` mà không mang toàn bộ current row. Nếu API cần thông tin đó, dùng custom DAO hoặc đọc lại sau conflict.
+No. The prior request may have already been applied. Use a stable event ID, perform verification reads/reconciliation, and use bounded retries under an idempotency policy.
 </details>
 
-**Câu 10.** LWT applied=true trong bảng state đã chứng minh bảng timeline và email cũng cập nhật thành công chưa?
+**Question 9.** Does a `@Version` conflict always carry the current status/version inside the exception?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Chưa. LWT chỉ bảo vệ phạm vi điều kiện được Cassandra thực thi. Ghi bảng khác và side effects cần retry/outbox/reconciliation độc lập.
+No. The framework may throw `OptimisticLockingFailureException` without carrying the full current row. If the API needs that info, use a custom DAO or re-read after the conflict.
 </details>
 
-## 30. Checklist triển khai production
+**Question 10.** Does `applied=true` from an LWT on the state table prove that the timeline table and email notification also succeeded?
 
-1. **Partition key** có đúng đối tượng cần bảo vệ invariant không?
-2. Mọi writer liên quan có dùng **cùng chính sách điều kiện/LWT**, tránh ghi thường bypass không?
-3. Câu `IF` có kiểm tra **status, version, owner** cần thiết theo domain không?
-4. DAO có đọc và phân loại **`[applied] true/false`** đúng không?
-5. Với `false`, code chỉ đọc **những cột có trong ColumnDefinitions** không?
-6. Có phân biệt **cột không trả về**, **cột null** và **giá trị thực** không?
-7. Có hạn chế dữ liệu current state trả qua API theo **tenant/authorization** không?
-8. Có xử lý **timeout/unknown outcome** khác business conflict không?
-9. Idempotency/event ID có **ổn định qua retry** không?
-10. Có tránh retry ngay vô hạn hoặc tự tăng expected version sau conflict không?
-11. Regular consistency và serial consistency có phù hợp RF/topology không?
-12. Multi-DC writer ownership có bảo vệ invariant mong muốn không?
-13. Spring Data `@Version` có đúng phiên bản/mapping và được integration test không?
-14. Có test `INSERT IF NOT EXISTS` true/false, `UPDATE IF` true/false, `IF EXISTS` false không?
-15. Có test cạnh tranh, lỗi hạ tầng, timeout và chuyển đổi HTTP status không?
-16. Có log metrics **applied rate, conflict rate, unknown outcomes, latency p95/p99** không?
-17. Có quy trình reconciliation cho các bảng denormalized và side effects không?
+<details>
+<summary>Suggested Answer</summary>
 
-## 31. Ghi nhớ
+No. LWT only protects the condition scope executed by Cassandra. Writes to other tables and side effects require independent retry/outbox/reconciliation.
+</details>
 
-- **`[applied] = true`**: câu lệnh có điều kiện đã được áp dụng. **`[applied] = false`**: điều kiện không khớp, không phải lỗi mạng. **Timeout**: outcome có thể chưa xác định.
-- Khi LWT thất bại, Cassandra **có thể trả dữ liệu hiện có**, nhưng **không bảo đảm mọi loại IF đều trả toàn bộ hàng**.
-- Với `IF status = ?` hoặc `IF business_version = ?`, phản hồi false thường có giá trị hiện tại **của những cột được kiểm tra**. Với `IF NOT EXISTS`, có thể có dữ liệu của hàng đã tồn tại. Với `IF EXISTS` thất bại, không có hàng đầy đủ để trả.
-- Dùng **`Row.getColumnDefinitions()`** và **`Row.isNull(...)`** trước khi đọc field. **Không trả cột đoán được** khi response không chứa nó.
-- Current values trong response false **không phải snapshot bất biến**. Nếu cần một quyết định mới, hãy dùng state machine và CAS mới; đọc lại không thay thế được điều kiện nguyên tử.
-- **`@Version`** của Spring Data Cassandra có thể hỗ trợ optimistic locking, nhưng exception conflict **không mặc nhiên mang current row**. Khi cần metadata chi tiết, dùng custom gateway/Java Driver.
-- **Regular consistency** và **serial consistency** khác nhau; `QUORUM` không tạo CAS, `LOCAL_SERIAL` cần được đánh giá trong multi-DC.
-- **Không retry mù quáng** khi timeout hoặc conflict. Dùng event ID ổn định, idempotency, reconciliation và giới hạn concurrency.
-- LWT bảo vệ **điều kiện trong phạm vi thao tác**, không phải transaction đa bảng, event history hay side effects ngoài Cassandra.
+## 30. Production Deployment Checklist
 
-### Tài liệu tham khảo
+1. Does the **partition key** match the exact object whose invariant must be protected?
+2. Do all related writers follow **the same conditional/LWT policy**, avoiding regular-write bypasses?
+3. Does the `IF` clause verify the **status, version, and owner** required by the domain?
+4. Does the DAO read and classify **`[applied] true/false`** accurately?
+5. On `false`, does code read only **columns present in ColumnDefinitions**?
+6. Does it distinguish **unreturned columns**, **null columns**, and **actual values**?
+7. Is current-state data returned via the API restricted by **tenant/authorization**?
+8. Are **timeouts/unknown outcomes** handled differently from business conflicts?
+9. Are idempotency/event IDs **stable across retries**?
+10. Do you avoid infinite immediate retries or blindly incrementing expected version after a conflict?
+11. Do regular consistency and serial consistency fit your RF/topology?
+12. Does multi-DC writer ownership protect the intended invariant?
+13. Is Spring Data `@Version` verified for your exact version/mapping and integration-tested?
+14. Are `INSERT IF NOT EXISTS` true/false, `UPDATE IF` true/false, and `IF EXISTS` false all tested?
+15. Are concurrency, infrastructure failures, timeouts, and HTTP status mappings tested?
+16. Are metrics logged for **applied rate, conflict rate, unknown outcomes, and p95/p99 latency**?
+17. Is there a reconciliation workflow for denormalized tables and external side effects?
+
+## 31. Key Takeaways
+
+- **`[applied] = true`**: the conditional statement was applied. **`[applied] = false`**: the condition did not match—not a network error. **Timeout**: the outcome may be unknown.
+- When an LWT fails, Cassandra **may return current data**, but **does not guarantee every `IF` variant returns the whole row**.
+- With `IF status = ?` or `IF business_version = ?`, a false response usually contains current values **of the checked columns**. With `IF NOT EXISTS`, it may contain data from the existing row. With failed `IF EXISTS`, there is no full row to return.
+- Use **`Row.getColumnDefinitions()`** and **`Row.isNull(...)`** before reading fields. **Never return a guessed column** when the response does not contain it.
+- Current values in a false response **are not an immutable snapshot**. To make a new decision, use a state machine and a fresh CAS; re-reading cannot replace an atomic condition.
+- Spring Data Cassandra's **`@Version`** can support optimistic locking, but conflict exceptions **do not automatically carry the current row**. When detailed metadata is needed, use a custom gateway/Java Driver.
+- **Regular consistency** and **serial consistency** differ; `QUORUM` does not create CAS, and `LOCAL_SERIAL` must be evaluated carefully in multi-DC setups.
+- **Do not retry blindly** on timeouts or conflicts. Use stable event IDs, idempotency, reconciliation, and bounded concurrency.
+- LWT protects **conditions within the operation's scope**, not multi-table transactions, event history, or external side effects outside Cassandra.
+
+### References
 
 - [Apache Cassandra – CQL data manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)
 - [Apache Cassandra – CQL consistency levels](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/consistency.html)

@@ -1,22 +1,22 @@
-# Rủi ro Java serialization và giới hạn đối tượng được phép giải tuần tự trong Spring AMQP
+# Java Serialization Risks and Deserialization Allowlists in Spring AMQP
 
-Khi dùng **RabbitMQ với Spring AMQP**, một ứng dụng có thể gửi object qua `RabbitTemplate` và nhận object bằng `@RabbitListener`. Tuy nhiên, object Java không thể đi nguyên dạng qua mạng: publisher phải **chuyển object thành byte** (*serialization*), còn consumer phải **đọc byte và dựng lại dữ liệu** (*deserialization*).
+When using **RabbitMQ with Spring AMQP**, an application can send objects via `RabbitTemplate` and receive objects via `@RabbitListener`. However, Java objects cannot travel over the network as-is: the publisher must **convert the object into bytes** (*serialization*), and the consumer must **read the bytes and reconstruct the data** (*deserialization*).
 
-Nếu sử dụng **Java native serialization** với các đối tượng `Serializable`, thao tác giải tuần tự có thể dựng một đồ thị đối tượng phức tạp và kích hoạt hành vi không mong muốn. Khi consumer nhận dữ liệu từ nguồn không hoàn toàn tin cậy, đó là một ranh giới an toàn cần được kiểm soát chặt chẽ. Spring AMQP có những cơ chế giới hạn lớp được phép giải tuần tự; dù vậy, với hợp đồng message giữa các service, lựa chọn đơn giản và dễ kiểm soát hơn thường là **JSON hoặc một định dạng có schema rõ ràng**, được ánh xạ vào kiểu dữ liệu xác định.
+If **Java native serialization** is used with `Serializable` objects, deserialization can construct a complex object graph and trigger unintended behavior. When a consumer receives data from a source that is not fully trusted, this becomes a critical security boundary that must be tightly controlled. Spring AMQP provides mechanisms to restrict which classes may be deserialized; even so, for inter-service message contracts, a simpler and easier-to-control choice is typically **JSON or a format with an explicit schema**, mapped into well-defined data types.
 
-Bài học thuộc chương **Chuyển đổi dữ liệu**. Bạn sẽ hiểu đường đi của payload, rủi ro Java deserialization, ý nghĩa của allowlist, cách chọn converter, cách xử lý message không hợp lệ và ảnh hưởng đến retry, dead-letter, xác nhận giao nhận và quan sát hệ thống.
+This lesson is part of the **Data Conversion** chapter. You will learn the payload path, Java deserialization risks, the purpose of allowlists, how to choose a converter, how to handle invalid messages, and how these relate to retries, dead-lettering, delivery confirmations, and observability.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Giải thích vì sao `Serializable` và Java object deserialization tiềm ẩn rủi ro.
-- Nhận biết tình huống Spring AMQP có thể giải tuần tự Java object.
-- Thiết lập nguyên tắc **chỉ cho phép các kiểu dữ liệu đã được kiểm soát**, hiểu giới hạn của allowlist.
-- Tạo và nhận message JSON theo kiểu cụ thể, tránh tự động dựng lớp tùy ý từ metadata do sender cung cấp.
-- Thiết kế xử lý **poison message** và kiểm chứng trước khi đưa vào production.
+- Explain why `Serializable` and Java object deserialization carry security risks.
+- Recognize scenarios where Spring AMQP may perform Java object deserialization.
+- Establish the principle of **allowing only controlled data types**, understanding the limits of allowlists.
+- Produce and consume JSON messages mapped to explicit types, avoiding arbitrary class instantiation from sender-supplied metadata.
+- Design **poison message** handling and verify it before going to production.
 
-## 1. Serialization nằm ở đâu trong đường đi của RabbitMQ?
+## 1. Where Does Serialization Sit in the RabbitMQ Path?
 
-RabbitMQ AMQP 0-9-1 định tuyến message dựa trên **exchange, routing key và binding**. Broker thường coi body là dữ liệu byte, không cần tạo object Java để định tuyến. Chính **publisher và consumer** quyết định cách biểu diễn và đọc nội dung.
+RabbitMQ AMQP 0-9-1 routes messages based on **exchanges, routing keys, and bindings**. The broker generally treats the body as raw bytes and does not instantiate Java objects to perform routing. It is **the publisher and consumer** that decide how content is represented and read.
 
 ```mermaid
 flowchart LR
@@ -28,33 +28,33 @@ flowchart LR
     D --> C["Java consumer<br/>@RabbitListener"]
 ```
 
-Một message Spring AMQP có hai phần quan trọng:
+A Spring AMQP message has two key parts:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `body` | Byte của JSON hoặc Java serialized object | Nội dung thực tế được gửi |
-| `contentType` | `application/json`, `text/plain`, `application/x-java-serialized-object` | Gợi ý converter dùng cách đọc body nào |
-| `contentEncoding` | `UTF-8` | Quy ước encoding cho dữ liệu text |
-| `type`, `messageId`, `correlationId` | `order.created`, `evt-1001` | Phân loại, truy dấu, liên kết message |
-| `headers` | `schemaVersion=1` | Metadata bổ sung do ứng dụng cung cấp |
+| `body` | Bytes of JSON or a Java-serialized object | Actual content transmitted |
+| `contentType` | `application/json`, `text/plain`, `application/x-java-serialized-object` | Hint telling the converter how to read the body |
+| `contentEncoding` | `UTF-8` | Encoding convention for text data |
+| `type`, `messageId`, `correlationId` | `order.created`, `evt-1001` | Classification, tracing, message correlation |
+| `headers` | `schemaVersion=1` | Additional metadata supplied by the application |
 
-**`contentType` chỉ là metadata**, không phải một cơ chế xác thực đáng tin cậy. Một publisher lỗi hoặc bị chiếm quyền có thể gửi body không đúng kiểu đã khai báo. Consumer phải kiểm tra payload trong một ranh giới tin cậy phù hợp.
+**`contentType` is merely metadata**, not a trustworthy authentication mechanism. A buggy or compromised publisher can send a body that does not match the declared type. The consumer must validate payloads within an appropriate trust boundary.
 
-### 1.1. Ba cách gửi thường gặp
+### 1.1. Three Common Sending Patterns
 
-| Cách gửi | Cách chuyển đổi | Điểm cần kiểm soát |
+| Sending approach | Conversion mechanism | What to control |
 | --- | --- | --- |
-| `RabbitTemplate.send(exchange, key, Message)` | Ứng dụng đã tự tạo body byte và `MessageProperties` | Kiểu payload và giới hạn parse ở consumer |
-| `RabbitTemplate.convertAndSend(exchange, key, Object)` | `MessageConverter` tạo `Message` từ object | Converter có thể dùng Java serialization, JSON hoặc cách khác |
-| `@RabbitListener` nhận object Java | Listener adapter/converter chuyển message vào tham số phương thức | Không được để dữ liệu không tin cậy tạo arbitrary object graph |
+| `RabbitTemplate.send(exchange, key, Message)` | Application already built the body bytes and `MessageProperties` | Payload type and consumer-side parsing limits |
+| `RabbitTemplate.convertAndSend(exchange, key, Object)` | `MessageConverter` builds a `Message` from the object | Converter may use Java serialization, JSON, or another mechanism |
+| `@RabbitListener` receiving a Java object | Listener adapter/converter maps message to method parameter | Untrusted data must never instantiate an arbitrary object graph |
 
-Vì thế, thay đổi converter là **thay đổi hợp đồng dữ liệu** giữa publisher và consumer. Hai phía phải thống nhất định dạng, schema và kiểu dữ liệu được nhận.
+Therefore, changing a converter means **changing the data contract** between publisher and consumer. Both sides must agree on format, schema, and accepted data types.
 
-## 2. Java native serialization khác JSON như thế nào?
+## 2. How Does Java Native Serialization Differ from JSON?
 
-**Java native serialization** dùng các API như `ObjectOutputStream` và `ObjectInputStream` để lưu/đọc đồ thị object Java. Một class thường triển khai `java.io.Serializable` để tham gia cơ chế này.
+**Java native serialization** uses APIs such as `ObjectOutputStream` and `ObjectInputStream` to write/read a Java object graph. A class typically implements `java.io.Serializable` to opt into this mechanism.
 
-Ví dụ mô tả class có thể được gửi theo cách Java native serialization:
+Example describing a class that could be sent via Java native serialization:
 
 ```java
 import java.io.Serializable;
@@ -70,156 +70,136 @@ public class LegacyOrderEvent implements Serializable {
 }
 ```
 
-Việc có `serialVersionUID` hỗ trợ một phần tương thích serialization giữa các phiên bản class, **không làm byte stream an toàn**, không thay thế kiểm tra dữ liệu và không giải quyết việc consumer đang chạy classpath khác.
+Having `serialVersionUID` provides partial serialization compatibility across class versions; **it does not make the byte stream safe**, does not replace data validation, and does not resolve classpath mismatches on the consumer.
 
-### 2.1. Vấn đề không chỉ là “đọc sai dữ liệu”
+### 2.1. The Problem Is More Than "Reading Wrong Data"
 
-Khi giải tuần tự Java object, runtime có thể phải tạo nhiều object, xử lý các hook/phương thức đặc biệt của serialization và tham chiếu bên trong đồ thị. Nếu classpath tồn tại chuỗi lớp hoặc hành vi nguy hiểm (*gadget chain*), dữ liệu được chế tạo có thể lợi dụng quá trình đó.
+When deserializing Java objects, the runtime may instantiate many objects, invoke special serialization hooks/methods, and follow internal graph references. If dangerous class chains or behaviors (*gadget chains*) exist on the classpath, crafted payloads can exploit that process.
 
-Các nhóm rủi ro cần nhận biết:
+Risk categories to recognize:
 
-| Rủi ro | Cơ chế hoặc hậu quả |
+| Risk | Mechanism or Consequence |
 | --- | --- |
-| **Thực thi hành vi ngoài ý muốn** | Đồ thị object được dựng từ dữ liệu không đáng tin có thể kích hoạt hook/gadget trong thư viện có mặt trên classpath; tùy môi trường, hậu quả có thể nghiêm trọng đến thực thi mã |
-| **Từ chối dịch vụ (DoS)** | Dữ liệu sâu, tham chiếu nhiều hoặc payload quá lớn làm tốn CPU, RAM hoặc thời gian parse |
-| **Phụ thuộc classpath** | Consumer phải có các class Java tương thích; thay phiên bản thư viện/class có thể làm deserialization thất bại |
-| **Rò rỉ cấu trúc nội bộ** | Byte Java serialization thể hiện chi tiết kiểu/class, làm hợp đồng message gắn chặt vào cấu trúc implementation |
-| **Tương thích kém giữa ngôn ngữ** | Consumer viết Go, Python, Node.js... khó xử lý định dạng object serialization của Java |
-| **Lỗi nghiệp vụ do dữ liệu giả mạo** | Dù deserialization thành công, trường object vẫn cần được validate và kiểm tra quyền |
+| **Unintended behavior execution** | An object graph built from untrusted data can trigger hooks/gadgets in libraries present on the classpath; depending on the environment, consequences can be as severe as code execution |
+| **Denial of Service (DoS)** | Deeply nested data, excessive object references, or oversized payloads exhaust CPU, RAM, or parse time |
+| **Classpath coupling** | Consumer must possess compatible Java classes; changing library/class versions can break deserialization |
+| **Internal structure leakage** | Java serialization bytes expose internal type/class details, coupling the message contract to implementation details |
+| **Poor cross-language compatibility** | Consumers written in Go, Python, Node.js, etc. cannot easily process Java's object serialization format |
+| **Business errors from forged data** | Even when deserialization succeeds, object fields still require validation and authorization checks |
 
-Các lớp của Java hoặc thư viện thứ ba không nhất thiết “độc hại”. Vấn đề là **một chuỗi class hợp lệ có thể bị lạm dụng trong ngữ cảnh dữ liệu đầu vào không đáng tin**, và điểm yếu phụ thuộc chính xác phiên bản/runtime/library.
+Standard Java or third-party library classes are not inherently "malicious." The issue is that **a chain of legitimate classes can be abused when fed untrusted input**, with vulnerability depending on the exact version, runtime, and libraries on the classpath.
 
-### 2.2. Vì sao broker nội bộ vẫn có rủi ro?
+### 2.2. Why Does an Internal Broker Still Carry Risk?
 
-Không nên giả định mọi message trong RabbitMQ đều đáng tin chỉ vì broker nằm trong mạng nội bộ:
+Never assume every message in RabbitMQ is trustworthy solely because the broker runs on an internal network:
 
-- Một producer khác có thể gửi nhầm định dạng.
-- Credential RabbitMQ có thể bị lộ hoặc quyền publish được cấp quá rộng.
-- Message tồn trong retry queue/DLQ có thể được đưa trở lại sau một lần triển khai mới.
-- Thành phần tích hợp bên thứ ba có thể gửi dữ liệu không cùng mức tin cậy.
-- Khi phát lại message cũ, schema và classpath của consumer có thể đã thay đổi.
+- Another producer might send the wrong format by mistake.
+- RabbitMQ credentials might be leaked or publish permissions granted too broadly.
+- Messages sitting in a retry queue/DLQ might be replayed after a new deployment.
+- Third-party integration components might emit data at a lower trust level.
+- When replaying old messages, the consumer's schema and classpath may have changed.
 
-**Giới hạn quyền RabbitMQ theo vhost/exchange, TLS và xác thực là những lớp bảo vệ cần có**, nhưng chúng không thay thế việc kiểm soát deserialization tại consumer.
+**Scoping RabbitMQ permissions by vhost/exchange, TLS, and authentication are necessary protective layers**, but they do not replace consumer-side deserialization controls.
 
-## 3. Spring AMQP có thể kích hoạt Java deserialization khi nào?
+## 3. When Can Spring AMQP Trigger Java Deserialization?
 
-Trong hệ sinh thái Spring Rabbit, `SimpleMessageConverter` thường được dùng cho các dạng dữ liệu đơn giản. Nó có thể xử lý:
+In the Spring Rabbit ecosystem, `SimpleMessageConverter` is commonly used for simple data types. It can handle:
 
-- `String`: gửi dạng byte theo encoding và `contentType` của text.
-- `byte[]`: gửi body như dãy byte.
-- `Serializable`: sử dụng Java object serialization khi convert object hỗ trợ kiểu đó.
+- `String`: sent as bytes according to encoding and a text `contentType`.
+- `byte[]`: sent as raw byte body.
+- `Serializable`: uses Java object serialization when converting objects supporting that interface.
 
-Khi một message được gắn `contentType` dạng **`application/x-java-serialized-object`**, converter có khả năng giải tuần tự Java object có thể chọn đường giải tuần tự tương ứng. `SerializerMessageConverter` cũng là một converter cần được kiểm tra khi ứng dụng dùng Java serialization/serializer cấu hình riêng.
+When a message carries a `contentType` such as **`application/x-java-serialized-object`**, a converter capable of deserializing Java objects may take the corresponding deserialization path. `SerializerMessageConverter` is another converter to audit when an application uses Java serialization or custom serializers.
 
 ```mermaid
 flowchart TD
-    IN["Incoming AMQP message"] --> CT{"Content type<br/>và converter được cấu hình"}
-    CT -->|"text/plain"| TXT["Giải mã text theo charset"]
-    CT -->|"application/json"| JSON["JSON converter hoặc parser<br/>ánh xạ kiểu xác định"]
-    CT -->|"application/x-java-serialized-object"| JAVA["Java object deserialization<br/>nếu converter cho phép"]
-    CT -->|"không rõ / octet-stream"| RAW["Giữ byte[] hoặc từ chối<br/>theo contract ứng dụng"]
-    JAVA --> CHECK["Kiểm soát lớp được phép<br/>+ giới hạn tài nguyên"]
+    IN["Incoming AMQP message"] --> CT{"Content type<br/>and configured converter"}
+    CT -->|"text/plain"| TXT["Decode text by charset"]
+    CT -->|"application/json"| JSON["JSON converter or parser<br/>mapped to fixed type"]
+    CT -->|"application/x-java-serialized-object"| JAVA["Java object deserialization<br/>if permitted by converter"]
+    CT -->|"unknown / octet-stream"| RAW["Keep byte[] or reject<br/>per app contract"]
+    JAVA --> CHECK["Allowed-class controls<br/>+ resource limits"]
 ```
 
-**Không có nghĩa rằng RabbitMQ tự thực thi Java object.** Điểm nguy hiểm nằm ở client Java khi converter hoặc code chủ động mở luồng giải tuần tự. Nếu bạn gọi trực tiếp `new ObjectInputStream(...).readObject()`, việc đó cũng phải được kiểm soát, dù không đi qua converter của Spring.
+**This does not mean RabbitMQ executes Java objects.** The danger lies on the Java client side when a converter or application code actively opens a deserialization stream. Calling `new ObjectInputStream(...).readObject()` directly must likewise be controlled, even though it bypasses Spring's converter.
 
-Một số converter có cơ chế bảo vệ phiên bản cụ thể như **danh sách mẫu class được phép giải tuần tự** (*allowed list patterns*). Cách đặt property hoặc API chính xác cần đối chiếu tài liệu Spring AMQP **đúng phiên bản** mà dự án sử dụng.
+Some converters include version-specific protections such as **allowed-list patterns** (*allowed list patterns*) of classes permitted for deserialization. Exact property names or APIs must be verified against the Spring AMQP documentation for the **exact version** your project uses.
 
-## 4. Giới hạn class được phép giải tuần tự: allowlist
+## 4. Restricting Deserializable Classes: Allowlists
 
-Allowlist trả lời câu hỏi: **class nào được phép xuất hiện trong dữ liệu Java serialized khi consumer dựng lại object?** Đây là lựa chọn an toàn hơn việc mặc định tin mọi class chỉ vì nó có trên classpath.
+An allowlist answers the question: **which classes are permitted to appear inside Java-serialized data when the consumer reconstructs objects?** It is a safer choice than trusting every class simply because it is on the classpath.
 
-### 4.1. Cho phép tối thiểu theo hợp đồng
+### 4.1. Minimal Permission per Contract
 
-Ví dụ một hệ thống cũ buộc phải nhận `LegacyOrderEvent`. Nguyên tắc cấu hình:
+Suppose a legacy system must consume `LegacyOrderEvent`. Configuration principles:
 
 ```text
-Đối tượng nghiệp vụ hợp lệ:
+Valid business object:
   com.example.orders.contract.LegacyOrderEvent
 
-Class phụ trợ thực sự cần trong đồ thị:
-  từng class cụ thể đã được kiểm tra theo dạng dữ liệu thực tế
+Supporting classes genuinely needed in the graph:
+  specific classes audited against actual payload structures
 
-Không chấp nhận:
-  class bất kỳ ngoài hợp đồng
-  wildcard toàn classpath
-  class chỉ được chỉ định bởi header do publisher tự gắn
+Not accepted:
+  arbitrary classes outside the contract
+  classpath-wide wildcards
+  classes specified solely by a publisher-supplied header
 ```
 
-Trong Spring AMQP, khi dùng converter có hỗ trợ deserialization allowlist, hãy cấu hình **`allowedListPatterns`** theo class được phép và thử nghiệm cả trường hợp đúng/sai. Một số phiên bản cung cấp API theo dạng `setAllowedListPatterns(...)` hoặc `addAllowedListPatterns(...)`; xem JavaDoc của converter tương ứng thay vì giả định một API giống nhau ở mọi phiên bản.
+In Spring AMQP, when using a converter that supports a deserialization allowlist, configure **`allowedListPatterns`** for the permitted classes and test both allowed and disallowed cases. Some versions provide APIs like `setAllowedListPatterns(...)` or `addAllowedListPatterns(...)`; check the Javadoc for your specific converter rather than assuming the same API across all versions.
 
-Những quy tắc quan trọng:
+Key rules:
 
-1. **Bắt đầu từ tập class nhỏ nhất** mà message thực sự cần.
-2. Ưu tiên tên class/nhóm package hợp đồng hẹp, tránh pattern tổng quát như `*` hoặc mọi package nội bộ.
-3. Tính đến các class lồng nhau trong đồ thị serialized object; một object hợp lệ có thể chứa collection hoặc kiểu chuẩn khác.
-4. Kiểm thử message từ các producer hợp lệ và **cố tình thử class không được phép**.
-5. Khi thay đổi DTO hoặc thư viện, đánh giá lại allowlist trong cùng quy trình review hợp đồng dữ liệu.
+1. **Start from the smallest set of classes** the message genuinely needs.
+2. Prefer narrow contract class/package names; avoid broad patterns such as `*` or all internal packages.
+3. Account for nested classes in the serialized object graph; a valid object might contain collections or standard types.
+4. Test messages from legitimate producers and **deliberately test disallowed classes**.
+5. Whenever modifying DTOs or libraries, re-evaluate the allowlist as part of the data contract review process.
 
-### 4.2. Không bật “trust all” để chữa lỗi production
+### 4.2. Never Enable "Trust All" to Fix Production Errors
 
-Các phiên bản Spring AMQP hỗ trợ Java deserialization có thể cung cấp cơ chế bỏ qua giới hạn lớp, ví dụ biến môi trường `SPRING_AMQP_DESERIALIZATION_TRUST_ALL` hoặc system property `spring.amqp.deserialization.trust.all`.
+Spring AMQP versions supporting Java deserialization may offer a mechanism to bypass class restrictions, such as the `SPRING_AMQP_DESERIALIZATION_TRUST_ALL` environment variable or `spring.amqp.deserialization.trust.all` system property.
 
-**Không bật giá trị trust-all cho production** chỉ vì consumer gặp exception khi đọc message mới. Làm vậy mở rộng vùng tin cậy ra toàn bộ class có trên classpath, và có thể che giấu việc hai bên chưa thống nhất định dạng hoặc schema.
+**Never enable trust-all in production** simply because a consumer hits an exception reading a new message. Doing so expands the trust boundary to every class on the classpath and can mask an unaligned format or schema between producer and consumer.
 
-Thay vào đó:
+Instead:
 
-- Xác minh publisher có đang gửi đúng contract không.
-- Kiểm tra `contentType`, body và converter được cấu hình trên consumer.
-- Xác minh class thực sự cần nằm trong tập cho phép; xem có serialized object lồng nhau không.
-- Nếu dữ liệu cũ không còn tương thích, tạo bước migration hoặc adapter có kiểm soát.
-- Ưu tiên bỏ Java native serialization nếu đang thiết kế hợp đồng mới.
+- Verify whether the publisher is sending the agreed contract.
+- Check `contentType`, body, and the converter configured on the consumer.
+- Verify the classes actually required belong in the allowlist; check for nested serialized objects.
+- If legacy data is no longer compatible, build a controlled migration step or adapter.
+- Prefer eliminating Java native serialization when designing new contracts.
 
-### 4.3. Allowlist là một lớp bảo vệ, không phải giấy phép an toàn tuyệt đối
+### 4.3. An Allowlist Is a Defense Layer, Not Absolute Immunity
 
-Ngay cả khi một class nằm trong allowlist, object giải tuần tự **vẫn cần được validate**. Một class được phép có thể có dữ liệu vô lý, dung lượng quá lớn, hoặc hành vi nguy hiểm trong quá trình dựng object nếu code của nó không an toàn.
+Even when a class is on the allowlist, the deserialized object **still needs validation**. An allowed class could hold absurd values, excessive volume, or unsafe object-construction behavior if its code is not hardened.
 
-Các biện pháp bổ sung gồm giới hạn kích thước message, số phần tử, độ sâu đồ thị, số tham chiếu, timeout và tài nguyên CPU/RAM. Với Java serialization, JDK cung cấp **serialization filter (`ObjectInputFilter`)** để kiểm soát kiểu và giới hạn đồ thị theo ngữ cảnh; phải kiểm chứng cơ chế filter thực sự áp dụng cho đường deserialization đang dùng.
+Additional safeguards include limits on message size, element count, graph depth, reference count, timeouts, and CPU/RAM budgets. For Java serialization, the JDK provides **serialization filters (`ObjectInputFilter`)** to constrain types and graph limits contextually; verify that the filter actually applies to the deserialization path in use.
 
-**Không cần có gadget chain mới có DoS.** Một payload chứa cấu trúc được phép nhưng quá lớn cũng có thể làm ứng dụng chậm hoặc hết bộ nhớ.
+**DoS does not require a gadget chain.** A payload containing allowed structures that are excessively large can still slow down or crash the application via out-of-memory errors.
 
-## 5. Khác biệt giữa allowlist Java serialization và trusted packages của JSON
+## 5. Difference Between Java Serialization Allowlists and JSON Trusted Packages
 
-Hai khái niệm này dễ bị nhầm vì đều liên quan đến tên class.
+These two concepts are easily confused because both involve class names.
 
-| Cơ chế | Được áp dụng khi nào? | Chặn điều gì? |
+| Mechanism | When applied? | What does it block? |
 | --- | --- | --- |
-| **Java deserialization allowlist** | Khi converter đọc Java serialized byte stream | Class ngoài tập cho phép trong đồ thị object Java |
-| **Trusted packages của JSON type mapper** | Khi JSON converter dùng type metadata để chọn Java class | Package/class không được tin cậy để ánh xạ từ metadata |
-| **Deserialize JSON vào DTO cố định** | Code cung cấp class đích tường minh, ví dụ `OrderCreatedEvent.class` | Không cho message tự chọn class Java tùy ý; vẫn phải validate dữ liệu |
-| **Schema validation** | Sau hoặc trong khi parse payload | Trường thiếu, sai kiểu, sai ràng buộc nghiệp vụ |
+| **Java deserialization allowlist** | When the converter reads a Java-serialized byte stream | Classes outside the allowed set inside the Java object graph |
+| **JSON type mapper trusted packages** | When the JSON converter uses type metadata to select a Java class | Untrusted packages/classes mapped from metadata |
+| **Deserializing JSON into a fixed DTO** | Code explicitly supplies the target class, e.g., `OrderCreatedEvent.class` | Prevents the message from choosing arbitrary Java classes; data validation is still required |
+| **Schema validation** | During or after parsing the payload | Missing fields, wrong types, business constraint violations |
 
-Một converter JSON như `Jackson2JsonMessageConverter` (ở các phiên bản Spring AMQP sử dụng tên này) có khả năng dùng type header và bộ ánh xạ kiểu. Những phiên bản khác có thể dùng class converter mới hơn. Vì thế cần phân biệt:
+A JSON converter such as `Jackson2JsonMessageConverter` (in Spring AMQP versions using that name) can inspect type headers and a type mapper. Other versions may use newer converter class names. Therefore, distinguish:
 
-- **JSON parser** đọc nội dung JSON thành object Java theo contract.
-- **Type mapping** có thể sử dụng thông tin kiểu từ sender nếu cấu hình cho phép.
-- **Java native serialization** đọc byte stream theo cơ chế Java Object Serialization, là một định dạng khác hoàn toàn.
+- **JSON parser** reads JSON content into Java objects according to the contract.
+- **Type mapping** may use sender-provided type information if configuration allows it.
+- **Java native serialization** reads a byte stream via Java Object Serialization, which is a completely different format.
 
-Chỉ thiết lập trusted packages của JSON converter **không thay thế** allowlist khi ở một chỗ khác của ứng dụng vẫn có `ObjectInputStream` hoặc converter Java serialization.
+Configuring trusted packages on a JSON converter **does not replace** an allowlist if another part of the application still uses `ObjectInputStream` or a Java serialization converter.
 
-### 5.1. Hạn chế type metadata do sender điều khiển
+### 5.1. Restrict Sender-Controlled Type Metadata
 
-Với các sự kiện nghiệp vụ, nên dùng lớp DTO tường minh và có phạm vi:
-
-```java
-public record OrderCreatedEvent(
-        String eventId,
-        String orderId,
-        int schemaVersion
-) {}
-```
-
-Consumer đọc payload bằng **`OrderCreatedEvent.class`**. Khi đó sender không được quyền quyết định tùy ý class Java chỉ bằng một header như `__TypeId__`. Với Jackson, không nên bật default typing/polymorphic deserialization rộng cho dữ liệu không đáng tin, nhất là khi type identifier được nhận từ message.
-
-Đây là nguyên tắc tổng quát: **kiểu dữ liệu được chấp nhận là quyết định của consumer và hợp đồng đã được duyệt**, chứ không phải một yêu cầu tự do từ payload.
-
-## 6. Ví dụ an toàn hơn: gửi và nhận JSON với DTO rõ ràng
-
-Ví dụ sử dụng định dạng JSON và đọc vào DTO cố định. Để tránh phụ thuộc API converter thay đổi giữa các thế hệ Spring AMQP, ta chủ động dùng `ObjectMapper` cho JSON và truyền `Message` đã có byte body qua `RabbitTemplate.send(...)`.
-
-Giả định project có Spring AMQP và Jackson, đã cấu hình `RabbitTemplate`, `@RabbitListener`, connection đến broker và đúng quyền trên vhost. Mã dưới đây minh họa theo Java 17+.
-
-### 6.1. Định nghĩa contract
+For business events, use explicit, scoped DTO classes:
 
 ```java
 public record OrderCreatedEvent(
@@ -229,9 +209,29 @@ public record OrderCreatedEvent(
 ) {}
 ```
 
-Trong hệ thống thực tế, nên bổ sung các trường nghiệp vụ cần thiết và validation. Event ID phải giữ **ổn định khi gửi lại cùng một sự kiện**, phục vụ idempotency ở consumer.
+The consumer reads the payload as **`OrderCreatedEvent.class`**. That way, the sender cannot arbitrarily dictate a Java class simply via a header like `__TypeId__`. With Jackson, do not enable broad default typing or polymorphic deserialization for untrusted data, especially when the type identifier arrives from the message.
 
-### 6.2. Khai báo exchange, queue và binding
+This is a general rule: **accepted data types are decided by the consumer and the approved contract**, not by an open-ended request from the payload.
+
+## 6. Safer Example: Sending and Receiving JSON with an Explicit DTO
+
+This example uses the JSON format and parses into a fixed DTO. To avoid relying on converter APIs that vary across Spring AMQP generations, we explicitly use `ObjectMapper` for JSON and send a `Message` containing a byte body via `RabbitTemplate.send(...)`.
+
+Assume the project has Spring AMQP and Jackson, with `RabbitTemplate`, `@RabbitListener`, broker connection, and vhost permissions configured. The code below targets Java 17+.
+
+### 6.1. Defining the Contract
+
+```java
+public record OrderCreatedEvent(
+        String eventId,
+        String orderId,
+        int schemaVersion
+) {}
+```
+
+In real systems, add the required business fields and validation. The event ID must stay **stable when resending the same event** to support consumer idempotency.
+
+### 6.2. Declaring Exchange, Queue, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -269,9 +269,9 @@ public class OrderMessagingConfig {
 }
 ```
 
-`RabbitAdmin` có thể khai báo các bean topology này khi được cấu hình phù hợp. Queue/exchange/binding chỉ tồn tại trong **virtual host của connection**. Đảm bảo producer và consumer kết nối cùng vhost và user có quyền cần thiết.
+`RabbitAdmin` can declare these topology beans when configured appropriately. Queues, exchanges, and bindings only exist within the **connection's virtual host**. Ensure both producer and consumer connect to the same vhost with an account holding the required permissions.
 
-### 6.3. Publisher: chuyển DTO thành JSON byte và gửi Message
+### 6.3. Publisher: Serializing DTO to JSON Bytes and Sending Message
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -317,11 +317,11 @@ public class OrderEventPublisher {
 }
 ```
 
-Ở đây, body là JSON do `ObjectMapper` tạo ra, không phải dữ liệu từ `ObjectOutputStream`. `contentType=application/json` mô tả đúng định dạng, còn `messageId` và `schemaVersion` hỗ trợ kiểm tra hợp đồng.
+Here, the body is JSON produced by `ObjectMapper`, not bytes from `ObjectOutputStream`. `contentType=application/json` accurately describes the format, while `messageId` and `schemaVersion` assist contract verification.
 
-**Gọi `send(...)` trả về không có nghĩa broker đã giữ message bền vững hoặc consumer đã hoàn tất.** Nếu cần xác nhận, publisher phải xử lý publisher confirm/return theo cấu hình Spring AMQP phù hợp.
+**Returning from `send(...)` does not mean the broker persisted the message durably or that the consumer finished processing.** When confirmation is needed, the publisher must handle publisher confirms/returns per the appropriate Spring AMQP configuration.
 
-### 6.4. Consumer: từ chối sai định dạng, parse đúng kiểu
+### 6.4. Consumer: Rejecting Invalid Formats, Parsing to the Exact Type
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -358,18 +358,18 @@ public class OrderCreatedConsumer {
             throw new IllegalArgumentException("Invalid event contract");
         }
 
-        // Trong ứng dụng thật, ghi nhận event ID/idempotency cùng
-        // giao dịch dữ liệu nghiệp vụ trước khi hoàn tất listener.
+        // In a real application, record the event ID/idempotency within the
+        // business data transaction before completing the listener.
         System.out.println("Handle order: " + event.orderId());
     }
 }
 ```
 
-Điểm cốt lõi: consumer **không giải tuần tự một Java object tùy ý**. Nó đọc JSON vào `OrderCreatedEvent.class` rồi kiểm tra ràng buộc. Đối với payload quá lớn, cần bổ sung **giới hạn kích thước trước khi parse** và cấu hình giới hạn parser phù hợp.
+Key point: the consumer **never deserializes an arbitrary Java object**. It reads JSON into `OrderCreatedEvent.class` and then checks constraints. For overly large payloads, add **a size check before parsing** and configure appropriate parser limits.
 
-Để sử dụng `@RabbitListener` với tham số DTO trực tiếp, có thể cấu hình JSON `MessageConverter` được kiểm soát. Khi đó cần xác định rõ converter cho listener container, type mapper và quy tắc trusted packages theo phiên bản Spring AMQP. Ví dụ ở đây dùng `Message` để mô tả tường minh ranh giới deserialization.
+To use `@RabbitListener` directly with a DTO parameter, you can configure a controlled JSON `MessageConverter`. In that case, explicitly verify the converter on the listener container, the type mapper, and the trusted-packages rules for your Spring AMQP version. This example uses `Message` to make the deserialization boundary explicit.
 
-### 6.5. Cấu hình kết nối RabbitMQ
+### 6.5. RabbitMQ Connection Configuration
 
 ```yaml
 # application.yml
@@ -385,90 +385,90 @@ spring:
         acknowledge-mode: auto
 ```
 
-Cấu hình này giả định vhost `/orders` đã tồn tại. Trong chế độ `AUTO` của Spring listener container, ACK được phát sau khi listener xử lý thành công theo chính sách container. Nó không phải `autoAck=true` của giao thức AMQP.
+This configuration assumes the `/orders` vhost already exists. In Spring's listener container `AUTO` mode, an ACK is sent after the listener succeeds according to container policy. It is not the AMQP protocol's `autoAck=true`.
 
-Khi listener ném lỗi vì JSON sai hoặc schema không hỗ trợ, hành vi retry, requeue hay chuyển DLX **phụ thuộc cấu hình xử lý lỗi**, không được quyết định chỉ bởi `ObjectMapper`. Trong hệ thống cần tin cậy, phải có chính sách rõ ràng cho dữ liệu **không thể sửa bằng cách retry**.
+When the listener throws an error due to malformed JSON or an unsupported schema, retry, requeue, or DLX routing behavior **depends on error-handling configuration**, not solely on `ObjectMapper`. In reliable systems, define an explicit policy for data that **cannot be fixed by retrying**.
 
-## 7. Nếu phải duy trì Java serialization cũ thì làm gì?
+## 7. What If Legacy Java Serialization Must Be Maintained?
 
-Không phải mọi hệ thống có thể đổi định dạng ngay. Nếu có producer/consumer legacy đang sử dụng Java serialization, hãy thiết kế một giai đoạn thu hẹp bề mặt rủi ro.
+Not every system can switch formats overnight. If legacy producers/consumers rely on Java serialization, design a transitional phase that narrows the attack surface.
 
-### 7.1. Cố định đường nhận dữ liệu legacy
+### 7.1. Isolate the Legacy Ingestion Path
 
-Thay vì để mọi listener đọc mọi loại message:
+Instead of allowing every listener to read every message format:
 
-1. Dùng **queue/vhost riêng** cho message legacy khi phù hợp, hạn chế publisher có quyền gửi.
-2. Tách listener legacy khỏi service xử lý dữ liệu mới; giảm các thư viện không cần thiết trên classpath của thành phần giải tuần tự.
-3. Chỉ chấp nhận `contentType` mong đợi; kiểm tra kích thước và nguồn dữ liệu trước khi gọi converter.
-4. Áp dụng **allowlist class** ở converter có cơ chế Java deserialization; không bật trust-all.
-5. Kiểm tra object sau giải tuần tự, bao gồm trường bắt buộc, độ dài và giá trị nghiệp vụ.
-6. Đặt giới hạn retry và chuyển message không hợp lệ sang DLQ/quarantine để xem xét.
-7. Lập lộ trình cho publisher gửi JSON/schema mới, consumer hỗ trợ hai phiên bản trong thời gian chuyển đổi có kiểm soát rồi tắt legacy.
+1. Use **dedicated queues/vhosts** for legacy messages where feasible, restricting which publishers can write to them.
+2. Separate legacy listeners from services handling new data; strip unnecessary libraries from the deserializing component's classpath.
+3. Accept only the expected `contentType`; check payload size and origin before invoking the converter.
+4. Enforce a **class allowlist** on converters capable of Java deserialization; never enable trust-all.
+5. Validate the reconstructed object, including required fields, lengths, and business invariants.
+6. Set retry limits and route invalid messages to a DLQ/quarantine for inspection.
+7. Establish a migration roadmap for publishers to emit JSON/new schemas, consumers to support both versions during a controlled transition, and then retire legacy serialization.
 
-### 7.2. Không kiểm tra an toàn bằng cách deserialize thử
+### 7.2. Never Check Safety by "Test-Deserializing" First
 
-Đừng lấy một message chưa tin cậy, gọi `ObjectInputStream.readObject()` rồi mới xem class có nằm trong allowlist hay không. **Lúc kiểm tra object sau khi tạo, hành vi nguy hiểm có thể đã xảy ra.**
+Do not take an untrusted message, call `ObjectInputStream.readObject()`, and only afterward check whether the class is on the allowlist. **By the time you inspect the instantiated object, dangerous behavior may already have executed.**
 
-Việc giới hạn class phải được áp dụng **trong quá trình deserialization** ở converter/serialization filter. Kiểm tra object sau đó là một lớp bổ sung, không thay thế cơ chế lọc trước khi dựng đồ thị.
+Class restrictions must be enforced **during deserialization** inside the converter or serialization filter. Post-deserialization inspection is a supplementary check, never a substitute for pre-instantiation filtering.
 
-### 7.3. Giới hạn tài nguyên
+### 7.3. Enforce Resource Limits
 
-Đặt hạn mức kích thước/độ sâu/số tham chiếu ở lớp thích hợp, giới hạn kích thước message trước khi parse và kiểm soát thời gian xử lý. Chẳng hạn một cấu trúc hợp lệ nhưng chứa hàng triệu phần tử vẫn có thể gây DoS.
+Set size, depth, and reference limits at the appropriate layer, cap raw message size before parsing, and bound processing time. For example, a permitted structure containing millions of elements can still cause a DoS.
 
-Lưu ý cấu hình `ObjectInputFilter` của JVM và danh sách lớp cho phép trong Spring có thể là **hai cơ chế khác nhau**; cần xác minh chúng phối hợp đúng trong phiên bản runtime, thư viện và đường convert đang chạy. Không có một danh sách chuỗi mẫu có thể thay thế việc thử nghiệm với dữ liệu thực.
+Note that the JVM's `ObjectInputFilter` and Spring's class allowlist can be **two separate mechanisms**; verify that they work together properly in your exact runtime, library versions, and conversion path. No sample list of pattern strings replaces testing with real payloads.
 
-## 8. Xử lý poison message, retry và dead-letter
+## 8. Handling Poison Messages, Retries, and Dead-Lettering
 
-**Poison message** là message liên tục gây lỗi xử lý do định dạng, schema hoặc dữ liệu không hợp lệ. Retry vô hạn thường không chữa được trường hợp này.
+A **poison message** is a message that repeatedly fails processing due to invalid format, schema, or content. Infinite retries generally cannot cure it.
 
 ```mermaid
 flowchart TD
-    Q["Queue nhận order.created"] --> L["Listener nhận Message"]
-    L --> VALID{"Định dạng, schema<br/>và giới hạn hợp lệ?"}
-    VALID -->|"Có"| HANDLE["Xử lý nghiệp vụ<br/>idempotent"]
-    HANDLE --> OK{"Thành công?"}
-    OK -->|"Có"| ACK["ACK"]
-    OK -->|"Lỗi tạm thời"| RETRY["Retry có giới hạn + backoff"]
-    VALID -->|"Không"| DLX["Reject không requeue<br/>đến DLX/quarantine nếu được cấu hình"]
-    RETRY -->|"Hết số lần thử"| DLX
-    RETRY -->|"Thử lại"| L
+    Q["Queue receives order.created"] --> L["Listener receives Message"]
+    L --> VALID{"Format, schema,<br/>and limits valid?"}
+    VALID -->|"Yes"| HANDLE["Idempotent business<br/>processing"]
+    HANDLE --> OK{"Succeeded?"}
+    OK -->|"Yes"| ACK["ACK"]
+    OK -->|"Transient error"| RETRY["Bounded retry + backoff"]
+    VALID -->|"No"| DLX["Reject without requeue<br/>to DLX/quarantine if configured"]
+    RETRY -->|"Attempts exhausted"| DLX
+    RETRY -->|"Retry"| L
 ```
 
-| Loại lỗi | Ví dụ | Hướng xử lý thích hợp |
+| Error Type | Example | Appropriate Handling |
 | --- | --- | --- |
-| **Lỗi contract** | Gửi Java serialized bytes vào queue chỉ nhận JSON; schema version lạ | Từ chối, ghi nhận, cách ly/DLQ; không retry nóng |
-| **Lỗi validation** | Thiếu `orderId`, payload vượt giới hạn | Từ chối theo chính sách; không log payload nhạy cảm |
-| **Lỗi tạm thời** | Database hoặc dịch vụ ngoài gián đoạn | Retry có giới hạn và backoff; quản lý ACK/requeue |
-| **Lỗi lập trình** | Null pointer hoặc xử lý enum chưa đầy đủ | Điều tra, sửa code; tránh vòng lặp không giới hạn |
-| **Trùng message** | Publisher gửi lại, consumer bị redelivery | Idempotency theo event ID/khóa nghiệp vụ |
+| **Contract error** | Sending Java-serialized bytes to a JSON-only queue; unknown schema version | Reject, record, quarantine/DLQ; do not hot-retry |
+| **Validation error** | Missing `orderId`, payload exceeds limit | Reject per policy; do not log sensitive payloads |
+| **Transient error** | Database or external service interruption | Bounded retry with backoff; manage ACK/requeue |
+| **Programming bug** | Null pointer or incomplete enum handling | Investigate and fix code; avoid infinite loops |
+| **Duplicate message** | Publisher resend or consumer redelivery | Idempotency via event ID/business key |
 
-Để một message thực sự đến DLQ, queue chính phải có **dead-letter exchange và binding phù hợp** (hoặc cơ chế quarantine được triển khai rõ). Chỉ `throw exception` từ listener **không tự bảo đảm** message đã được gửi vào DLQ; default error handler, retry interceptor và policy requeue quyết định phản hồi cuối cùng.
+For a message to actually reach a DLQ, the main queue must have a **dead-letter exchange and matching binding** (or an explicit quarantine mechanism). Simply throwing an exception from a listener **does not automatically guarantee** the message went to a DLQ; the default error handler, retry interceptor, and requeue policy dictate the final outcome.
 
-Đối với conversion exception, lỗi có thể xảy ra **trước khi method `@RabbitListener` được gọi**, nhất là khi listener nhận DTO thay vì `Message`. Hãy cấu hình error handler của container và observability để thu thập lỗi ở đúng lớp, thay vì chỉ đặt `try/catch` trong method listener rồi nghĩ rằng đã bao phủ mọi lỗi deserialize.
+For conversion exceptions, failures may occur **before the `@RabbitListener` method is invoked**, especially when the listener accepts a DTO instead of `Message`. Configure container-level error handlers and observability to capture errors at the right layer, rather than putting a `try/catch` inside the listener method and assuming it covers all deserialization errors.
 
-**Không xử lý message không tin cậy bằng cách thêm class vào allowlist mỗi khi thấy exception.** Hãy xác minh nguồn gốc, contract và nhu cầu trước khi nới quyền.
+**Do not handle untrusted messages by adding classes to the allowlist every time an exception appears.** Verify origin, contract, and necessity before relaxing restrictions.
 
-## 9. Thực hành kiểm chứng ranh giới deserialization
+## 9. Hands-On Verification of Deserialization Boundaries
 
-Dưới đây là các thử nghiệm có thể thực hiện trong môi trường RabbitMQ riêng dành cho học tập. Mỗi thử nghiệm nên quan sát **publish, routing, conversion, consumer ACK và DLQ** như các bước khác nhau.
+Below are experiments you can run in a dedicated learning RabbitMQ environment. Each experiment should observe **publish, routing, conversion, consumer ACK, and DLQ** as distinct stages.
 
-### 9.1. Các tình huống cần thử
+### 9.1. Scenarios to Test
 
-| Tình huống | Input / thao tác | Kỳ vọng |
+| Scenario | Input / Action | Expected Outcome |
 | --- | --- | --- |
-| **JSON hợp lệ** | Gửi `OrderCreatedEvent` version 1 với `contentType=application/json` | Listener parse vào DTO cố định, validate và xử lý |
-| **Content type không hợp lệ** | Body JSON nhưng `contentType=application/x-java-serialized-object` | Consumer JSON-only từ chối trước khi gọi Java deserialization |
-| **Malformed JSON** | Body thiếu dấu đóng JSON | Parser báo lỗi; policy dành cho message lỗi phát huy tác dụng |
-| **Schema lạ** | `schemaVersion=999` | Consumer từ chối hợp đồng không hỗ trợ |
-| **Thiếu trường bắt buộc** | `orderId` rỗng | Validation thất bại |
-| **Java serialized class được phép** | Message legacy hợp lệ với allowlist hẹp | Chỉ được parse bởi listener legacy đã kiểm soát |
-| **Java serialized class không được phép** | Một class ngoài allowlist được gửi tới listener legacy | Deserialization bị chặn trong converter |
-| **Message lớn / cấu trúc sâu** | Payload vượt hạn mức | Bị từ chối hoặc cách ly theo giới hạn cấu hình, không làm cạn bộ nhớ |
-| **Redelivery** | Consumer lỗi sau side effect nhưng trước ACK | Idempotency ngăn thực hiện nghiệp vụ hai lần |
+| **Valid JSON** | Send `OrderCreatedEvent` version 1 with `contentType=application/json` | Listener parses into fixed DTO, validates, and processes |
+| **Invalid content type** | JSON body with `contentType=application/x-java-serialized-object` | JSON-only consumer rejects before invoking Java deserialization |
+| **Malformed JSON** | Body missing closing JSON brace | Parser fails; invalid-message policy takes effect |
+| **Unknown schema** | `schemaVersion=999` | Consumer rejects unsupported contract |
+| **Missing required field** | Blank `orderId` | Validation fails |
+| **Allowed Java-serialized class** | Valid legacy message matching a narrow allowlist | Parsed only by the controlled legacy listener |
+| **Disallowed Java-serialized class** | A class outside the allowlist sent to the legacy listener | Deserialization blocked inside converter |
+| **Oversized / deeply nested message** | Payload exceeding configured limits | Rejected or quarantined per configured limits without exhausting memory |
+| **Redelivery** | Consumer crashes after side effect before ACK | Idempotency prevents executing business action twice |
 
-### 9.2. Quan sát RabbitMQ
+### 9.2. Observing RabbitMQ
 
-Chọn đúng virtual host, ví dụ `/orders`, rồi kiểm tra topology và backlog:
+Select the right virtual host, such as `/orders`, then inspect topology and backlog:
 
 ```bash
 rabbitmqctl list_exchanges -p /orders name type
@@ -476,38 +476,38 @@ rabbitmqctl list_queues -p /orders name messages_ready messages_unacknowledged c
 rabbitmqctl list_bindings -p /orders source_name destination_name routing_key
 ```
 
-Trong Management UI, theo dõi queue depth, unacked message, redelivery và DLQ. Lưu ý các chỉ số broker **không cho biết mọi lý do ứng dụng từ chối deserialize**; cần log và metrics phía consumer để nhìn thấy conversion/validation errors. Không log toàn bộ byte stream Java serialized hoặc body chứa dữ liệu cá nhân vào hệ thống log chỉ để debug.
+In the Management UI, monitor queue depth, unacked messages, redeliveries, and DLQs. Keep in mind that broker metrics **do not reveal every reason an application rejected deserialization**; consumer-side logs and metrics are required to see conversion/validation errors. Never dump entire Java-serialized byte streams or bodies containing personal data into logs just for debugging.
 
-### 9.3. Một số lỗi thường gặp
+### 9.3. Common Troubleshooting Symptoms
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| `InvalidClassException` khi nhận legacy payload | Class bị chặn, class version không tương thích hoặc serialVersionUID không khớp | Đọc stack trace có kiểm soát, class allowlist và phiên bản producer/consumer |
-| `ClassNotFoundException` | Consumer không có class mà byte stream tham chiếu | Kiểm tra hợp đồng và classpath; tránh tự tải class từ dữ liệu ngoài |
-| JSON parse error dù body đọc được | Schema hoặc content type không thống nhất | Kiểm tra payload, type mapping, encoding và converter |
-| Listener không được gọi | Exception xảy ra ở converter trước khi dispatch vào method | Kiểm tra listener container error handler và converter |
-| Message bị xử lý lặp | Listener retry/requeue hoặc publisher gửi lại | Event ID, ACK, policy retry và DLQ |
-| Không thấy message trong DLQ | DLX chưa khai báo, binding sai hoặc lỗi đang được requeue | Kiểm tra queue arguments/policies, error handling và routing |
-| Tăng tiêu thụ CPU/RAM khi nhận payload | Payload quá lớn, parse sâu hoặc nhiều object | Giới hạn kích thước/độ sâu, metrics, cấu hình consumer |
+| `InvalidClassException` on legacy payload | Blocked class, incompatible class version, or mismatched `serialVersionUID` | Inspect stack trace safely, class allowlist, and producer/consumer versions |
+| `ClassNotFoundException` | Consumer lacks a class referenced by the byte stream | Check contract and classpath; avoid dynamically loading classes from external data |
+| JSON parse error even though body is readable | Schema or content type mismatch | Inspect payload, type mapping, encoding, and converter |
+| Listener is never called | Exception occurred in converter before method dispatch | Check listener container error handler and converter |
+| Message processed repeatedly | Listener retry/requeue or publisher resend | Check event ID, ACK, retry policy, and DLQ |
+| No messages appear in DLQ | DLX not declared, wrong binding, or error is triggering requeue | Check queue arguments/policies, error handling, and routing |
+| Spike in CPU/RAM upon receiving payload | Oversized payload, deep nesting, or too many objects | Enforce size/depth limits, inspect metrics, check consumer configuration |
 
-## 10. Checklist khi thiết kế chuyển đổi dữ liệu
+## 10. Data Conversion Design Checklist
 
-- [ ] Chọn định dạng trao đổi rõ ràng: JSON hoặc serialization có schema được kiểm soát cho hợp đồng mới.
-- [ ] Xác định converter thực sự được dùng bởi `RabbitTemplate` và listener container.
-- [ ] Không mặc định cho phép Java native deserialization từ mọi queue và mọi publisher.
-- [ ] Nếu phải giữ legacy serialization, đặt **allowlist class hẹp** tại điểm deserialize và không bật trust-all.
-- [ ] Phân biệt Java deserialization allowlist với JSON trusted packages/type mapper.
-- [ ] Ưu tiên DTO cụ thể; không cho sender tự quyết định arbitrary Java class thông qua header.
-- [ ] Giới hạn kích thước body, độ sâu/số phần tử và tài nguyên parse phù hợp.
-- [ ] Validate schema và các trường nghiệp vụ sau khi đọc body.
-- [ ] Có chính sách retry/quarantine/DLQ cho message không thể giải mã; tránh requeue vô hạn.
-- [ ] Sử dụng event ID ổn định, idempotency, publisher confirms và consumer acknowledgements theo nhu cầu độ tin cậy.
-- [ ] Kiểm tra quyền vhost/exchange, nguồn message và cách logging dữ liệu nhạy cảm.
-- [ ] Thử với dữ liệu sai, class không được phép, payload lớn, redelivery và cả định dạng cũ trong giai đoạn migration.
+- [ ] Choose an explicit wire format: JSON or controlled schema-backed serialization for new contracts.
+- [ ] Identify which converter is actually active on `RabbitTemplate` and the listener container.
+- [ ] Do not allow Java native deserialization by default from arbitrary queues or publishers.
+- [ ] If legacy serialization must remain, enforce a **narrow class allowlist** at the deserialization boundary and never enable trust-all.
+- [ ] Distinguish a Java deserialization allowlist from JSON trusted packages/type mappers.
+- [ ] Prefer concrete DTOs; never allow the sender to choose arbitrary Java classes via headers.
+- [ ] Enforce appropriate limits on body size, depth/element count, and parsing resources.
+- [ ] Validate schema and business fields after reading the body.
+- [ ] Configure a retry/quarantine/DLQ policy for unparseable messages; avoid infinite requeues.
+- [ ] Use stable event IDs, idempotency, publisher confirms, and consumer acknowledgements matching reliability requirements.
+- [ ] Audit vhost/exchange permissions, message origins, and sensitive-data logging practices.
+- [ ] Test with malformed data, disallowed classes, oversized payloads, redeliveries, and legacy formats during migration.
 
-**Ghi nhớ:** Rủi ro của Java serialization không đến từ exchange hay queue, mà ở bước **consumer biến byte không đáng tin thành đồ thị object Java**. Spring AMQP cho phép đặt ranh giới thông qua converter và allowlist, nhưng danh sách class được phép chỉ là một lớp phòng vệ. Với hệ thống mới, hãy dùng định dạng có schema, parse vào DTO xác định, validate dữ liệu và phối hợp retry/DLQ, ACK, idempotency, transaction nghiệp vụ cùng khả năng quan sát để xây xử lý bất đồng bộ đáng tin cậy.
+**Remember:** The danger of Java serialization does not come from exchanges or queues, but from the step where **the consumer turns untrusted bytes into a Java object graph**. Spring AMQP lets you set boundaries via converters and allowlists, yet an allowlist is only one defensive layer. For new systems, use a schema-backed format, parse into explicit DTOs, validate data, and combine retries/DLQ, ACKs, idempotency, business transactions, and observability to build reliable asynchronous processing.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP Reference — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html)
 - [Spring AMQP Reference — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
@@ -516,4 +516,3 @@ Trong Management UI, theo dõi queue depth, unacked message, redelivery và DLQ.
 - [Oracle — Serialization Filtering](https://docs.oracle.com/en/java/javase/17/core/serialization-filtering1.html)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
-

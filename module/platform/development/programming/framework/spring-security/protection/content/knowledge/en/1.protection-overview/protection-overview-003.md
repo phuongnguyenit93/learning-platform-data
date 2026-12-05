@@ -1,331 +1,331 @@
-# Tài nguyên, dữ liệu và hành động cần được bảo vệ
+# Resources, Data, and Actions That Must Be Protected
 
-> **Chương:** Bản đồ bảo vệ  
-> **Phạm vi học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS tới HTTP firewall và bảo vệ session. Nội dung được đặt trong bối cảnh cả **Servlet** lẫn **Reactive (WebFlux)**, bao gồm thiết kế chính sách, kiểm thử tình huống tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Protection Map  
+> **Module Scope:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Content is framed for both **Servlet** and **Reactive (WebFlux)**, covering policy design, web-attack scenario testing, and diagnosing security conflicts in deployment.
 
-## 1. Bắt đầu từ tài sản cần bảo vệ, không bắt đầu từ một filter
+## 1. Start From the Assets to Protect, Not From a Single Filter
 
-Một ứng dụng web có nhiều thứ cần bảo vệ hơn URL `/admin` hoặc một form đăng nhập:
+A web application has far more to protect than `/admin` URLs or a login form:
 
-- **Dữ liệu:** hồ sơ người dùng, đơn hàng, hợp đồng, tệp đính kèm, dữ liệu thanh toán, nhật ký hoạt động.
-- **Thông tin chứng minh danh tính:** mật khẩu, session ID, access token, refresh token, cookie, khóa ký.
-- **Hành động:** xem, tạo, sửa, xóa, tải xuống, xuất dữ liệu, duyệt giao dịch, thay đổi quyền, đăng xuất, khôi phục mật khẩu.
-- **Chính sách và cấu hình:** vai trò, tenant, quan hệ sở hữu, CORS allowlist, header bảo mật, trusted proxies.
-- **Sự tin cậy của người dùng:** trang chính thức, biểu mẫu, thao tác click và các thông tin mà trình duyệt tự gắn vào request.
+- **Data:** user profiles, orders, contracts, attachments, payment records, activity logs.
+- **Identity credentials:** passwords, session IDs, access tokens, refresh tokens, cookies, signing keys.
+- **Actions:** viewing, creating, editing, deleting, downloading, exporting data, approving transactions, changing permissions, logging out, resetting passwords.
+- **Policies and configuration:** roles, tenants, ownership relationships, CORS allowlists, security headers, trusted proxies.
+- **User trust:** official pages, forms, click interactions, and credentials automatically attached by the browser.
 
-Ví dụ, một hệ thống quản lý tài liệu cho phép nhân viên đọc hợp đồng và quản trị viên thu hồi quyền chia sẻ. Nếu bảo vệ đúng `GET /api/documents` nhưng quên `GET /api/documents/{id}/download`, dữ liệu vẫn có thể bị lộ. Nếu bảo vệ nội dung tài liệu mà quên chức năng `POST /api/documents/{id}/share`, người dùng có thể chia sẻ tài liệu cho người không được phép. Nếu endpoint có phân quyền đúng nhưng trang dễ bị CSRF hoặc session bị đánh cắp, hành động vẫn có thể bị khởi tạo trái ý người dùng.
+For example, a document management system lets employees read contracts and administrators revoke sharing permissions. If `GET /api/documents` is properly secured but `GET /api/documents/{id}/download` is forgotten, data can still leak. If document content is protected but `POST /api/documents/{id}/share` is overlooked, users may share documents with unauthorized recipients. If the endpoint has proper authorization but the page is vulnerable to CSRF or session theft, actions can still be triggered against the user's intent.
 
-**Luận điểm chính:** mỗi tài nguyên cần một **chủ thể được phép**, một **phạm vi sử dụng**, một **tập hành động hợp lệ** và các **biện pháp bảo vệ phù hợp với cách tài nguyên đi qua HTTP/trình duyệt**.
+**Key thesis:** every resource needs an **authorized subject**, a **usage scope**, a **valid action set**, and **protections aligned with how the resource traverses HTTP and the browser**.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-Người học có thể:
+Learners will be able to:
 
-1. Liệt kê tài sản và luồng dữ liệu của ứng dụng, bao gồm tài nguyên không hiển thị trực tiếp trên giao diện.
-2. Phân loại dữ liệu, hành động và ranh giới tin cậy để xác định yêu cầu bảo mật.
-3. Thiết kế ma trận **chủ thể × tài nguyên × hành động × điều kiện** thay cho chỉ kiểm tra “đã đăng nhập”.
-4. Ánh xạ tài sản tới authentication, authorization, CSRF, CORS, security headers/CSP/HSTS, HTTP firewall và session.
-5. Triển khai cấu hình mẫu cho Servlet/WebFlux, kiểm thử đường đi hợp lệ và đường đi tấn công.
-6. Tìm nguyên nhân bảo mật khi trình duyệt, reverse proxy và Spring Security trả kết quả khác nhau.
+1. Inventory application assets and data flows, including resources not directly visible in the UI.
+2. Classify data, actions, and trust boundaries to determine security requirements.
+3. Design a **subject × resource × action × context** matrix instead of merely checking "is logged in".
+4. Map assets to authentication, authorization, CSRF, CORS, security headers/CSP/HSTS, HTTP firewall, and session management.
+5. Implement sample configurations for Servlet/WebFlux, testing both legitimate paths and attack paths.
+6. Pinpoint security causes when browsers, reverse proxies, and Spring Security return different outcomes.
 
-## 2. Phân biệt tài nguyên, dữ liệu, hành động và ngữ cảnh
+## 2. Distinguishing Resources, Data, Actions, and Context
 
-### 2.1. Tài nguyên không đồng nghĩa với endpoint
+### 2.1. A Resource Is Not Synonymous with an Endpoint
 
-**Tài nguyên** là đối tượng hệ thống quản lý: tài liệu 42, tài khoản 17, đơn hàng 1001, báo cáo doanh thu tháng 10. Một tài nguyên có thể xuất hiện qua nhiều endpoint, URL, giao diện và định dạng phản hồi.
+A **resource** is an entity managed by the system: document 42, account 17, order 1001, October revenue report. One resource can appear across multiple endpoints, URLs, UI views, and response formats.
 
-Một tài liệu có thể truy cập qua:
+A single document might be accessed via:
 
-| Đường truy cập | Tài nguyên liên quan | Nguy cơ bỏ sót |
+| Access Path | Related Resource | Risk of Omission |
 | --- | --- | --- |
-| `GET /api/documents/42` | Metadata, tiêu đề, người sở hữu | Lộ thông tin qua ID có thể đoán |
-| `GET /api/documents/42/content` | Nội dung tài liệu | Đọc dữ liệu trái quyền qua route thứ hai |
-| `GET /api/documents/42/preview` | Ảnh/HTML preview | Preview làm rò rỉ nội dung hoặc chạy HTML nguy hiểm |
-| `GET /api/documents/42/download` | Bản tải xuống | URL tải xuống không kiểm tra quyền |
-| `POST /api/documents/42/share` | Danh sách người được chia sẻ | Mở rộng người có quyền xem mà không được phép |
-| `POST /api/documents/42/export` | File xuất từ nhiều nguồn | Export vượt quyền trên từng tài liệu |
-| `DELETE /api/documents/42` | Tài liệu và bản sao liên quan | Xóa dữ liệu trái quyền |
-| `GET /api/search?q=...` | Chỉ mục tìm kiếm, snippet | Kết quả tìm kiếm lộ tài liệu bị cấm |
-| `GET /api/reports` | Báo cáo tổng hợp | Kênh đọc dữ liệu vòng qua quyền gốc |
+| `GET /api/documents/42` | Metadata, title, owner | Information leakage via guessable IDs |
+| `GET /api/documents/42/content` | Document body | Unauthorized reads via a secondary route |
+| `GET /api/documents/42/preview` | Preview image/HTML | Preview leaks content or executes unsafe HTML |
+| `GET /api/documents/42/download` | Downloadable copy | Download URL skips permission checks |
+| `POST /api/documents/42/share` | List of shared recipients | Granting read access without authorization |
+| `POST /api/documents/42/export` | Exported file from multiple sources | Export bypasses per-document permissions |
+| `DELETE /api/documents/42` | Document and related copies | Unauthorized data deletion |
+| `GET /api/search?q=...` | Search index, snippets | Search results expose restricted documents |
+| `GET /api/reports` | Aggregated reports | Data-reading channel bypassing original permissions |
 
-Không thể kết luận “tài liệu đã được bảo vệ” chỉ vì một controller yêu cầu `authenticated()`. Cần xem **tất cả đường đi** có thể đọc hoặc thay đổi chính tài nguyên đó.
+You cannot conclude "documents are protected" just because one controller requires `authenticated()`. You must inspect **every path** that can read or mutate that resource.
 
-### 2.2. Dữ liệu cũng có trạng thái và bản sao
+### 2.2. Data Also Has States and Copies
 
-Dữ liệu cần bảo vệ cả khi:
+Data must be protected while:
 
-- **Đang truyền:** request/response body, URL/query string, cookie, Authorization header.
-- **Đang xử lý:** object trong memory, context xác thực, kết quả truy vấn, dữ liệu đưa vào template.
-- **Đang lưu:** cơ sở dữ liệu, object storage, search index, hàng đợi, cache, phiên làm việc.
-- **Được sao chép:** bản xuất CSV/PDF, log, audit event, backup, screenshot, email thông báo.
-- **Được trả về trình duyệt:** DOM, browser cache, download, iframe, script hoặc dữ liệu bị hiển thị qua CORS.
+- **In transit:** request/response bodies, URLs/query strings, cookies, `Authorization` headers.
+- **In processing:** in-memory objects, authentication context, query results, data passed to templates.
+- **At rest:** databases, object storage, search indexes, queues, caches, active sessions.
+- **Copied:** CSV/PDF exports, logs, audit events, backups, screenshots, notification emails.
+- **Returned to the browser:** DOM, browser cache, downloads, iframes, scripts, or data exposed via CORS.
 
-Một quyết định phân quyền có thể đúng tại endpoint gốc nhưng bị vô hiệu nếu một bản copy hoặc URL tải xuống bỏ qua kiểm tra tương ứng.
+An authorization decision may be right at the primary endpoint yet defeated if a copy or download URL skips the matching check.
 
-### 2.3. Hành động mang ý nghĩa nghiệp vụ
+### 2.3. Actions Carry Business Meaning
 
-Một HTTP method chỉ nói cách request được biểu diễn; **hành động nghiệp vụ** mới quyết định mức độ nguy hiểm.
+An HTTP method only describes how a request is expressed; the **business action** determines the risk level.
 
-Ví dụ:
+Examples:
 
-- `GET /api/documents/42`: đọc nội dung nhạy cảm.
-- `POST /api/documents`: tạo tài liệu.
-- `PUT /api/documents/42`: thay nội dung.
-- `POST /api/documents/42/share`: thay đổi người được quyền xem.
-- `POST /api/documents/42/approve`: phê duyệt có thể có giá trị pháp lý.
-- `DELETE /api/documents/42`: xóa hoặc đánh dấu xóa.
-- `POST /api/users/17/roles`: cấp quyền, ảnh hưởng phạm vi của nhiều tài nguyên khác.
+- `GET /api/documents/42`: reads sensitive content.
+- `POST /api/documents`: creates a document.
+- `PUT /api/documents/42`: replaces content.
+- `POST /api/documents/42/share`: changes who is allowed to view it.
+- `POST /api/documents/42/approve`: performs an approval that may carry legal weight.
+- `DELETE /api/documents/42`: deletes or soft-deletes.
+- `POST /api/users/17/roles`: grants roles, affecting the scope of many other resources.
 
-**Đọc** cũng có thể có rủi ro cao: tải danh sách khách hàng không làm thay đổi trạng thái nhưng có thể gây rò rỉ dữ liệu lớn. **Ghi** còn cần quan tâm CSRF, kiểm tra trạng thái chuyển tiếp và phát hiện yêu cầu lặp.
+**Reads** can also be high-risk: downloading a customer list does not mutate state yet can cause a major data breach. **Writes** also require attention to CSRF, state-transition checks, and replay detection.
 
-## 3. Lập danh mục tài sản và phân loại theo mức tác động
+## 3. Building an Asset Inventory and Classifying by Impact
 
-Một bảng kiểm kê hiệu quả ghi lại: tài nguyên, bên sở hữu, mức nhạy cảm, cách truy cập, thao tác, kênh truyền và người chịu trách nhiệm chính sách.
+An effective inventory records: resource, owner, sensitivity level, access method, operations, transport channel, and policy owner.
 
-| Nhóm tài sản | Ví dụ | Tác động khi bị xâm phạm | Phòng vệ ưu tiên |
+| Asset Group | Examples | Impact if Compromised | Priority Defenses |
 | --- | --- | --- | --- |
-| Thông tin định danh và quyền | Account ID, vai trò, membership, tenant | Chiếm quyền, mở rộng phạm vi truy cập | Authentication mạnh, authorization theo đối tượng, audit |
-| Thông tin xác thực/bí mật | Mật khẩu, session cookie, access/refresh token, API key | Mạo danh, truy cập diện rộng | TLS, bảo vệ secret, cookie attributes, giới hạn thời hạn và thu hồi |
-| Dữ liệu cá nhân | Hồ sơ, số điện thoại, địa chỉ | Mất bí mật, lộ dữ liệu cá nhân | Quyền đọc theo đối tượng, tránh log dữ liệu, hạn chế cache/xuất |
-| Dữ liệu doanh nghiệp | Hợp đồng, báo giá, báo cáo | Lộ bí mật thương mại, sửa trái phép | Tenant scoping, integrity, phân quyền theo hành động |
-| Tệp và nội dung upload | PDF, ảnh, HTML, file đính kèm | Phát tán mã, XSS, rò rỉ file, chiếm lưu trữ | Kiểm tra upload và download, MIME, `nosniff`, xử lý content |
-| Hành động tài chính/quản trị | Duyệt lệnh, hoàn tiền, đổi quyền | Mất tiền hoặc quyền kiểm soát | Object-level authorization, CSRF, xác nhận bổ sung, audit |
-| Endpoint công khai | Login, reset password, webhook, health | Brute force, lộ thông tin, giả mạo bên gửi | Rate limiting/verification, giới hạn dữ liệu trả về |
-| Chính sách và hạ tầng | Reverse proxy, CORS, CSP, HSTS, firewall | Bỏ qua nhiều tầng bảo vệ | Quản lý cấu hình, HTTPS, kiểm thử toàn tuyến |
-| Telemetry và bản sao | Log, trace, export, cache, backup | Lộ thông tin dù endpoint chính an toàn | Redaction, retention, giới hạn truy cập, kiểm soát export |
+| Identity and permissions | Account ID, roles, membership, tenant | Privilege escalation, scope expansion | Strong authentication, object-level authorization, auditing |
+| Credentials / secrets | Passwords, session cookies, access/refresh tokens, API keys | Impersonation, broad unauthorized access | TLS, secret protection, cookie attributes, lifetimes and revocation |
+| Personal data | Profiles, phone numbers, addresses | Confidentiality loss, PII exposure | Object-level read checks, avoid logging PII, restrict caching/exports |
+| Business data | Contracts, quotes, reports | Trade-secret leakage, unauthorized edits | Tenant scoping, integrity, action-level authorization |
+| Uploaded files and content | PDFs, images, HTML, attachments | Malware distribution, XSS, file leaks, storage exhaustion | Upload and download validation, MIME checks, `nosniff`, safe serving |
+| Financial / admin actions | Order approval, refunds, role changes | Financial loss or loss of control | Object-level authorization, CSRF, step-up confirmation, audit |
+| Public endpoints | Login, password reset, webhooks, health | Brute force, info disclosure, sender spoofing | Rate limiting/verification, minimal response data |
+| Policies and infrastructure | Reverse proxy, CORS, CSP, HSTS, firewall | Bypassing multiple defense tiers | Configuration management, HTTPS, end-to-end testing |
+| Telemetry and copies | Logs, traces, exports, caches, backups | Data leakage even when primary endpoints are secure | Redaction, retention, access restrictions, export controls |
 
-Độ nhạy cảm là một thuộc tính **theo ngữ cảnh**. Tên người dùng có thể là thông tin công khai trong diễn đàn nhưng lại nhạy cảm trong hồ sơ nhân sự. Tệp PDF có thể là tài liệu hướng dẫn công khai hoặc hợp đồng chứa dữ liệu mật. Đừng xếp loại chỉ theo phần mở rộng file hoặc HTTP method.
+Sensitivity is a **context-dependent** property. A username may be public on a forum yet sensitive in an HR record. A PDF might be a public manual or a confidential contract. Never classify solely by file extension or HTTP method.
 
-### 3.1. Đặt mức phân loại đơn giản
+### 3.1. Defining a Simple Classification Scale
 
-Một tổ chức có thể bắt đầu bằng quy ước nội bộ:
+An organization can start with an internal convention:
 
-- **Công khai:** có thể chia sẻ cho mọi người; vẫn cần chống sửa trái phép, cache và MIME đúng.
-- **Nội bộ:** người trong tổ chức mới được truy cập; cần kiểm tra membership.
-- **Hạn chế:** chỉ nhóm, dự án hoặc tenant cụ thể; cần kiểm tra quyền trên từng tài nguyên.
-- **Rất nhạy cảm:** thông tin xác thực, dữ liệu thanh toán, hành động quản trị cấp cao; cần kiểm soát bổ sung, audit và giảm bề mặt hiển thị.
+- **Public:** shareable with anyone; still needs tamper protection, proper caching, and accurate MIME types.
+- **Internal:** accessible only to members of the organization; requires membership checks.
+- **Restricted:** limited to specific teams, projects, or tenants; requires per-resource permission checks.
+- **Highly sensitive:** credentials, payment data, privileged admin actions; requires extra controls, auditing, and minimal exposure surface.
 
-Các mức trên là **mô hình ví dụ**, không phải chuẩn phân loại bắt buộc. Với mỗi loại, cần ghi rõ tiêu chí “ai được đọc, ai được thay đổi, ai có thể xuất và thời gian lưu”.
+These levels are an **example model**, not a mandatory standard. For each category, document clearly "who can read, who can modify, who can export, and retention duration".
 
-### 3.2. Ưu tiên rủi ro, không chỉ ưu tiên trang dễ thấy
+### 3.2. Prioritize by Risk, Not Just Visible Pages
 
-Hai hệ quả thường quan trọng hơn lượng code:
+Two factors matter more than lines of code:
 
-1. **Tác động:** tài sản bị đọc, thay đổi, xóa, sử dụng để mạo danh hay làm gián đoạn?
-2. **Khả năng tiếp cận:** tài sản có truy cập từ Internet không, có yêu cầu đăng nhập không, có thể đoán ID không, có bao nhiêu đường đi qua proxy/cache/export?
+1. **Impact:** can the asset be read, modified, deleted, used for impersonation, or disrupted?
+2. **Reachability:** is the asset exposed to the Internet, does it require login, are IDs guessable, and how many paths traverse proxies/caches/exports?
 
-Ví dụ, một endpoint export toàn bộ dữ liệu thuộc diện “hạn chế” thường cần được kiểm tra trước trang xem từng bản ghi vì phạm vi lộ dữ liệu có thể lớn hơn. Tuy nhiên một endpoint đổi mật khẩu có thể còn quan trọng hơn nếu bị CSRF hoặc session hijacking.
+For instance, an endpoint exporting an entire "restricted" dataset often deserves review before a single-record view page because the exposure blast radius is larger. Conversely, a password-change endpoint may be even more critical if exposed to CSRF or session hijacking.
 
-## 4. Xác định ranh giới tin cậy trên luồng dữ liệu
+## 4. Identifying Trust Boundaries on the Data Flow
 
-Đánh dấu nơi một thành phần **không thể tự tin tưởng** thành phần còn lại.
+Mark where one component **cannot blindly trust** another component.
 
 ```mermaid
 flowchart LR
-    U["Người dùng + trình duyệt"] -->|"HTTPS, cookie / token"| G["Reverse proxy / API gateway"]
-    X["Website bên ngoài"] -.->|"Cross-origin request"| G
+    U["User + browser"] -->|"HTTPS, cookies / tokens"| G["Reverse proxy / API gateway"]
+    X["External website"] -.->|"Cross-origin request"| G
     G -->|"Forwarded headers + request"| SS["Spring Security Servlet / WebFlux"]
     SS --> APP["Controller / Handler"]
-    APP --> SRV["Service: chính sách theo đối tượng"]
+    APP --> SRV["Service: object-level policy"]
     SRV --> DB[("Database / Object Storage")]
-    SRV --> LOG[("Audit / Log")]
+    SRV --> LOG[("Audit / Logs")]
     APP -->|"Response + security headers"| U
-    DB -. "Bản export / backup / cache" .-> COPY[("Bản sao dữ liệu")]
+    DB -. "Exports / backups / cache" .-> COPY[("Data copies")]
 ```
 
-Những ranh giới thường bị bỏ qua:
+Commonly overlooked boundaries:
 
-- **Browser → server:** client có thể sửa URL, header, body, cookie được gửi và ID đối tượng; server phải xác minh lại.
-- **Origin khác → browser:** CORS quyết định script bên ngoài có đọc response hay không; browser vẫn có thể gửi một số request cross-origin.
-- **Proxy → ứng dụng:** chỉ tin cậy `Forwarded`/`X-Forwarded-*` từ proxy đã cấu hình; path rewriting, scheme và host cần nhất quán.
-- **Controller → service:** route được cho phép chưa đủ để kết luận đối tượng thuộc quyền principal.
-- **Dịch vụ → database/object storage:** không công khai đường dẫn hoặc storage key như bằng chứng quyền truy cập.
-- **Ứng dụng → browser:** nội dung động phải được encode/sanitize; security headers điều chỉnh hành vi browser.
-- **Dữ liệu chính → các bản sao:** log, cache, export, preview và backup cần cùng nguyên tắc bảo vệ dữ liệu.
+- **Browser → server:** clients can alter URLs, headers, bodies, cookies sent, and object IDs; the server must re-verify everything.
+- **Other origin → browser:** CORS decides whether external scripts can read responses; browsers can still send certain cross-origin requests.
+- **Proxy → application:** trust `Forwarded`/`X-Forwarded-*` only from configured proxies; path rewriting, scheme, and host must stay consistent.
+- **Controller → service:** a permitted route is not enough to conclude the object belongs to the principal.
+- **Service → database/object storage:** never expose internal paths or storage keys as proof of authorization.
+- **Application → browser:** dynamic content must be encoded/sanitized; security headers constrain browser behavior.
+- **Primary data → copies:** logs, caches, exports, previews, and backups require the same data protection principles.
 
-**Trust boundary** quan trọng vì request “đã được xác thực ở gateway” vẫn có thể đi qua route giả mạo identity header, và dữ liệu “đã kiểm tra quyền ở controller” vẫn có thể bị lộ qua endpoint download khác.
+**Trust boundaries** matter because a request "already authenticated at the gateway" might still arrive via a route that spoofs identity headers, and data "checked at the controller" can still leak through an alternate download endpoint.
 
-## 5. Từ danh mục tài sản đến ma trận quyền
+## 5. From Asset Inventory to Permission Matrix
 
-Một chính sách rõ ràng cần ít nhất bốn chiều:
+A clear policy needs at least four dimensions:
 
-**Chủ thể (subject)** × **tài nguyên (resource)** × **hành động (action)** × **điều kiện (context)**.
+**Subject** × **resource** × **action** × **context**.
 
-Trong ứng dụng quản lý tài liệu:
+In a document management application:
 
-| Chủ thể | Tài nguyên | Hành động | Điều kiện bắt buộc |
+| Subject | Resource | Action | Mandatory Conditions |
 | --- | --- | --- | --- |
-| Khách chưa đăng nhập | Trang giới thiệu | Đọc | Có thể công khai; tránh lộ tài liệu nội bộ |
-| Nhân viên | Tài liệu được chia sẻ | Đọc metadata/nội dung | Cùng tenant và có membership hợp lệ |
-| Tác giả | Tài liệu do mình sở hữu | Sửa | Chưa khóa/phê duyệt, cùng tenant |
-| Reviewer | Tài liệu đang chờ duyệt | Duyệt | Được phân công, không tự duyệt khi quy trình cấm |
-| Quản trị tenant | Quyền chia sẻ tài liệu | Cấp/thu hồi | Trong phạm vi tenant, tránh tự nâng quyền vượt chính sách |
-| Nhân sự được cấp quyền export | Tập tài liệu | Export | Phải có quyền trên **tất cả** dữ liệu được xuất |
-| Quản trị hệ thống | Cấu hình dịch vụ | Sửa | Quyền đặc biệt, audit và bảo vệ thao tác nhạy cảm |
+| Unauthenticated guest | Landing page | Read | Safe to expose publicly; avoid leaking internal docs |
+| Employee | Shared document | Read metadata/content | Same tenant and valid membership |
+| Author | Owned document | Edit | Not locked/approved, same tenant |
+| Reviewer | Document pending approval | Approve | Assigned reviewer, self-approval blocked if policy forbids |
+| Tenant admin | Document sharing permissions | Grant/revoke | Within tenant scope, prevent privilege escalation beyond policy |
+| Export-authorized staff | Document set | Export | Must hold access to **every** exported record |
+| System administrator | Service configuration | Edit | Special privileges, audit logging, and sensitive-action protection |
 
-### 5.1. Authentication: ai đang yêu cầu?
+### 5.1. Authentication: Who Is Asking?
 
-Spring Security xác thực từ credential thích hợp: form login/session, bearer token, OAuth2 login, resource server, v.v. Một `Authentication` hợp lệ cung cấp principal và authorities; nhưng không chứng minh principal sở hữu từng document ID.
+Spring Security authenticates using the appropriate credential: form login/session, bearer token, OAuth2 login, resource server, etc. A valid `Authentication` provides the principal and authorities, but it does not prove the principal owns every document ID.
 
-Với phiên đăng nhập bằng cookie, server nhận session ID qua cookie do browser gửi theo chính sách của browser. Với bearer API, client thường chủ động gửi `Authorization: Bearer ...`. **Cách mang credential** ảnh hưởng trực tiếp đến thiết kế CSRF và session.
+With cookie-based sessions, the server receives the session ID via cookies sent by the browser under browser policy. With a bearer API, the client typically sends `Authorization: Bearer ...` explicitly. **How credentials are carried** directly drives CSRF and session design.
 
-### 5.2. Authorization: chủ thể có quyền gì?
+### 5.2. Authorization: What May the Subject Do?
 
-Phải phân biệt:
+Distinguish between:
 
-- **Route-level:** người dùng có được gọi nhóm endpoint đó?
-- **Function-level:** người dùng có authority thực hiện chức năng `DOC_APPROVE`?
-- **Object-level:** người dùng có được duyệt **document 42**?
-- **Field-level:** người dùng có được đọc trường `salary` hoặc sửa trường `ownerId`?
-- **Tenant-level:** principal có thuộc tenant và dữ liệu tenant tương ứng?
-- **State-level:** tài liệu đang ở trạng thái `PENDING_APPROVAL` hay đã `LOCKED`?
+- **Route-level:** can the user call that group of endpoints?
+- **Function-level:** does the user hold the `DOC_APPROVE` authority?
+- **Object-level:** can the user approve **document 42**?
+- **Field-level:** can the user read the `salary` field or modify `ownerId`?
+- **Tenant-level:** does the principal belong to the matching tenant and tenant data?
+- **State-level:** is the document currently `PENDING_APPROVAL` or already `LOCKED`?
 
-Spring Security hỗ trợ rule theo request và method; quy tắc theo đối tượng thường cần logic nghiệp vụ truy cập tài nguyên và kiểm tra chính sách trong service. **Đừng xem ID khó đoán là một lớp phân quyền**.
+Spring Security supports request- and method-level rules; object-level rules typically require loading the resource and evaluating business policy in the service. **Never treat hard-to-guess IDs as an authorization layer**.
 
-### 5.3. Mẫu quyết định quyền trước khi trả dữ liệu
+### 5.3. Decision Pattern Before Returning Data
 
 ```mermaid
 flowchart TD
-    A["GET /api/documents/42"] --> B{"Có Authentication hợp lệ?"}
-    B -- Không --> U["401 hoặc redirect login"]
-    B -- Có --> C{"Có authority DOC_READ?"}
-    C -- Không --> D["403"]
-    C -- Có --> E["Nạp metadata tài liệu 42"]
-    E --> F{"Tenant + ACL + trạng thái cho phép đọc?"}
-    F -- Không --> N["403 hoặc 404 theo chính sách chống lộ tồn tại"]
-    F -- Có --> G["Đọc nội dung + giới hạn trường trả về"]
-    G --> H["Response + cache/content headers phù hợp"]
+    A["GET /api/documents/42"] --> B{"Valid Authentication?"}
+    B -- No --> U["401 or login redirect"]
+    B -- Yes --> C{"Has DOC_READ authority?"}
+    C -- No --> D["403"]
+    C -- Yes --> E["Load document 42 metadata"]
+    E --> F{"Tenant + ACL + state permit read?"}
+    F -- No --> N["403 or 404 per existence-hiding policy"]
+    F -- Yes --> G["Read content + restrict returned fields"]
+    G --> H["Response + appropriate cache/content headers"]
 ```
 
-`404` có thể được dùng thay `403` khi muốn tránh tiết lộ một tài nguyên có tồn tại, nhưng việc lựa chọn phải nhất quán và kiểm thử; chỉ đổi status code không thay thế được kiểm tra quyền.
+`404` can be returned instead of `403` when avoiding disclosing whether a resource exists, but the choice must be consistent and tested; changing the status code alone never replaces permission checks.
 
-## 6. Hành động nào cần bảo vệ mạnh hơn?
+## 6. Which Actions Need Stronger Protection?
 
-### 6.1. Nhóm thao tác theo ý nghĩa
+### 6.1. Grouping Operations by Intent
 
-| Hành động | Nguy cơ | Điều kiện đặc biệt |
+| Action | Risk | Special Considerations |
 | --- | --- | --- |
-| Xem dữ liệu của chính mình | Rò rỉ thông tin | Xác thực, quyền object, field filtering, cache |
-| Tìm kiếm/list | Lộ dữ liệu hàng loạt qua filter hoặc pagination | Scope theo tenant/người dùng trước khi phân trang |
-| Download/preview | Lộ file; thực thi nội dung không tin cậy | Kiểm tra quyền lúc truy cập, MIME, `nosniff`, attachment policy |
-| Upload | Chèn mã, lưu malware, chiếm dung lượng | Kiểm tra file type/size, nơi lưu, scan nếu cần, authorization |
-| Create/update | Sửa dữ liệu trái quyền, mass assignment | CSRF nếu dựa cookie, validation, phân quyền field |
-| Delete/revoke | Mất dữ liệu, gián đoạn | Quyền riêng, trạng thái, audit, bảo vệ CSRF |
-| Share/invite | Mở rộng người xem dữ liệu | Phân quyền đối tượng, giới hạn phạm vi và recipient |
-| Approve/pay/refund | Tổn thất tài chính/pháp lý | Chính sách nghiệp vụ, CSRF, xác nhận bổ sung, idempotency |
-| Change role/reset credential | Chiếm quyền/đổi danh tính | Kiểm tra quyền rất chặt, xác nhận phù hợp, audit |
-| Export/bulk operation | Lộ hoặc sửa lượng dữ liệu lớn | Quyền trên tập kết quả, giới hạn khối lượng, báo cáo audit |
+| View own data | Information leakage | Authentication, object permissions, field filtering, caching |
+| Search / list | Bulk data exposure via filters or pagination | Scope by tenant/user before paginating |
+| Download / preview | File exposure; execution of untrusted content | Check permissions at access time, MIME, `nosniff`, attachment policy |
+| Upload | Code injection, malware storage, storage exhaustion | Validate file type/size, storage location, scan if needed, authorization |
+| Create / update | Unauthorized modification, mass assignment | CSRF if cookie-based, validation, field-level authorization |
+| Delete / revoke | Data loss, disruption | Dedicated permissions, state checks, auditing, CSRF protection |
+| Share / invite | Expanding who can view data | Object authorization, restrict scope and recipients |
+| Approve / pay / refund | Financial/legal impact | Business policy, CSRF, step-up confirmation, idempotency |
+| Change role / reset credential | Privilege escalation / identity takeover | Strict permission checks, proper verification, auditing |
+| Export / bulk operation | Mass data leak or modification | Permissions across the full result set, volume limits, audit trail |
 
-### 6.2. Semantics của HTTP method quan trọng với CSRF
+### 6.2. HTTP Method Semantics Matter for CSRF
 
-Theo HTTP, **GET, HEAD, OPTIONS, TRACE** là phương thức an toàn theo nghĩa không được dùng để yêu cầu thay đổi trạng thái nghiệp vụ. Trong Spring Security, cơ chế CSRF mặc định thường bỏ qua các phương thức được coi là an toàn và kiểm tra những phương thức còn lại.
+In HTTP, **GET, HEAD, OPTIONS, and TRACE** are safe methods in the sense that they must not be used to request business state changes. In Spring Security, default CSRF protection ignores methods considered safe and enforces checks on the rest.
 
-Vì vậy:
+Therefore:
 
-- `GET /api/documents/42` chỉ đọc.
-- `POST /api/documents/42/approve` mới thực hiện duyệt.
-- Không dùng `GET /api/documents/42/delete` hoặc `GET /transfer?amount=...` để thay đổi dữ liệu.
-- Khi có side effect nội bộ như ghi log truy cập, vẫn cần phân biệt với thay đổi trạng thái nghiệp vụ có thể bị lạm dụng.
-- Không coi việc thay `POST` bằng `PUT` hoặc `DELETE` là đủ chống CSRF; các phương thức thay đổi trạng thái đều cần phòng vệ theo mô hình xác thực.
+- `GET /api/documents/42` only reads.
+- `POST /api/documents/42/approve` performs the approval.
+- Never use `GET /api/documents/42/delete` or `GET /transfer?amount=...` to mutate data.
+- Even when internal side effects like access logging occur, distinguish them from business state mutations that attackers could abuse.
+- Do not assume replacing `POST` with `PUT` or `DELETE` stops CSRF; all state-changing methods require protection matching the auth model.
 
-`Idempotent` và `safe` là hai đặc tính khác nhau. Một `DELETE` có thể idempotent về trạng thái cuối nhưng **không phải phương thức safe**. CSRF token không ngăn request lặp hợp lệ; các thao tác thanh toán cần thêm transaction/idempotency key và quy tắc chống thực thi hai lần.
+`Idempotent` and `safe` are distinct properties. A `DELETE` may be idempotent in final state yet **is not a safe method**. Nor does a CSRF token prevent legitimate duplicate submissions; payment operations also need transaction/idempotency keys and double-execution guards.
 
-### 6.3. Chính sách field-level và mass assignment
+### 6.3. Field-Level Policy and Mass Assignment
 
-Nếu API nhận đối tượng JSON chứa cả `title`, `ownerId`, `tenantId`, `approved`, client có thể tự gửi những trường không được phép sửa. Ngay cả khi đã được quyền gọi endpoint sửa tài liệu, người dùng có thể **không có quyền thay owner/tenant hoặc đánh dấu approved**.
+If an API accepts a JSON payload containing `title`, `ownerId`, `tenantId`, and `approved`, a client can submit fields it is not allowed to change. Even when authorized to edit a document, a user may **lack permission to change owner/tenant or mark it approved**.
 
-Nên dùng DTO chỉ gồm trường được phép sửa cho chức năng cụ thể; ở service xác định `ownerId` và `tenantId` từ bối cảnh được tin cậy, không lấy giá trị client làm bằng chứng quyền. Cần kiểm tra dữ liệu sau khi áp dụng thay đổi để đảm bảo các bất biến nghiệp vụ.
+Use DTOs containing only fields editable for that operation; derive `ownerId` and `tenantId` in the service from trusted context rather than trusting client values as proof of permission. Validate data after applying changes to preserve business invariants.
 
-## 7. Tài liệu, file upload, preview và bản export là những tài nguyên khác nhau
+## 7. Documents, File Uploads, Previews, and Exports Are Separate Resources
 
-Một lỗi phổ biến: API đọc metadata kiểm tra đúng quyền, nhưng link file được trả về là URL công khai vô thời hạn.
+A common flaw: the metadata API enforces permissions properly, yet the file link it returns is a permanent public URL.
 
-### 7.1. Truy cập storage qua một lớp kiểm soát quyền
+### 7.1. Gate Storage Access Through an Authorization Layer
 
-Dòng xử lý khuyến nghị:
+Recommended flow:
 
-1. Authentication xác định người gọi.
-2. Authorization route kiểm tra quyền đọc tài liệu.
-3. Service lấy metadata đủ để xác định tenant/ACL và kiểm tra tài liệu cụ thể.
-4. Sau khi hợp lệ, ứng dụng mới đọc dữ liệu từ object storage hoặc cấp URL tải xuống có phạm vi/thời hạn phù hợp.
-5. Response đặt `Content-Type`, `Content-Disposition`, cache và security headers theo loại nội dung.
-6. Ghi audit theo nhu cầu, **không đưa secret/token vào log**.
+1. Authentication identifies the caller.
+2. Route authorization verifies document read permissions.
+3. The service fetches metadata sufficient to check tenant/ACL and verify the specific document.
+4. Only after validation does the app stream data from object storage or issue a tightly scoped, short-lived download URL.
+5. The response sets verified `Content-Type`, appropriate `Content-Disposition`, caching, and security headers.
+6. Emit audit logs as required, **without writing secrets/tokens to logs**.
 
-`documentId`, `storageKey`, URL nội bộ hoặc một signed URL chưa hết hạn **không nên tự được xem là bằng chứng lâu dài về quyền truy cập**. Nếu dùng signed URL, cần đánh giá TTL, phạm vi object, quyền chia sẻ lại, revocation và việc URL có thể lọt vào log/history/referrer.
+A `documentId`, `storageKey`, internal URL, or unexpired signed URL **should not be treated as long-term proof of authorization**. If using signed URLs, evaluate TTL, object scope, re-sharing risk, revocation, and exposure in logs/history/referrers.
 
-### 7.2. Nội dung do người dùng upload
+### 7.2. User-Uploaded Content
 
-Các rủi ro nổi bật:
+Key risks:
 
-- Upload HTML/SVG có script rồi ứng dụng render cùng origin → có thể phát sinh XSS.
-- File có phần mở rộng PDF nhưng nội dung/MIME không đúng → parser/browser xử lý không như dự kiến.
-- File cực lớn hoặc lượng upload lớn → tốn tài nguyên, từ chối dịch vụ.
-- URL file cho phép đoán đường dẫn → truy cập file của người khác.
-- Export CSV chứa giá trị bắt đầu bằng ký tự công thức → khi mở bằng spreadsheet có thể phát sinh **formula injection** nếu không xử lý dữ liệu xuất phù hợp.
+- Uploading HTML/SVG containing scripts that the app later renders on the same origin → potential XSS.
+- A file with a `.pdf` extension whose actual content/MIME mismatches → unexpected parser/browser handling.
+- Oversized files or high upload volume → resource exhaustion and denial of service.
+- Predictable file URLs → accessing other users' files.
+- CSV exports containing values starting with formula characters → **formula injection** in spreadsheet apps unless export values are neutralized.
 
-Biện pháp thuộc nhiều lớp: xác thực/phân quyền upload, giới hạn kích thước/số lượng và loại file, cách đặt tên ngẫu nhiên, scan theo mức rủi ro, cách phục vụ file an toàn, `X-Content-Type-Options: nosniff` và có thể tách origin phục vụ nội dung không tin cậy. **Spring Security headers không thay thế toàn bộ validation và xử lý file.**
+Defenses span multiple layers: upload authn/authz, file type/size/count limits, randomized storage names, risk-based scanning, safe serving modes, `X-Content-Type-Options: nosniff`, and optionally isolating untrusted content onto a separate origin. **Spring Security headers do not replace full upload validation and file handling.**
 
-### 7.3. Cẩn trọng với cache và bản sao
+### 7.3. Be Careful with Caches and Copies
 
-Dữ liệu nhạy cảm có thể tồn tại trong browser cache, proxy cache, CDN, search index, file tạm, log, kết quả export và backup. Các bản sao này có **quyền truy cập, vòng đời và chính sách xóa riêng**. Cần quyết định response nào dùng `Cache-Control: no-store`, response nào là tài nguyên tĩnh có thể cache lâu, thay vì vô hiệu cache của toàn ứng dụng một cách thiếu phân biệt.
+Sensitive data can linger in browser caches, proxy caches, CDNs, search indexes, temp files, logs, exports, and backups. Each copy has its own **access permissions, lifecycle, and deletion policy**. Decide which responses need `Cache-Control: no-store` and which static assets can be cached long-term, rather than blindly disabling caching everywhere.
 
-## 8. Ánh xạ nguy cơ HTTP/trình duyệt theo tài sản
+## 8. Mapping HTTP/Browser Threats to Assets
 
-| Tài sản / hành động | Tình huống tấn công | Bảo vệ ở Spring Security / trình duyệt | Bảo vệ bổ sung ở ứng dụng |
+| Asset / Action | Attack Scenario | Spring Security / Browser Defense | Additional Application Defense |
 | --- | --- | --- | --- |
-| Tài khoản và session | Session bị đoán/cố định/đánh cắp | Session fixation protection, security context, logout; cookie `Secure`/`HttpOnly`/`SameSite` | MFA theo mức rủi ro, session expiry, phát hiện bất thường |
-| Form thay đổi email | CSRF khi browser tự gửi cookie | CSRF token, xác thực và phân quyền phù hợp | Xác minh trạng thái, thông báo thay đổi |
-| Dữ liệu cá nhân qua frontend khác origin | CORS cấp quyền đọc cho origin không tin cậy | CORS allowlist, credentials policy | Authorization theo đối tượng, giảm dữ liệu phản hồi |
-| Tài liệu chứa HTML không tin cậy | XSS, script mượn quyền người dùng | CSP và security headers | Encode/sanitize theo ngữ cảnh, không render HTML thô |
-| Màn hình duyệt giao dịch | Clickjacking qua iframe | `X-Frame-Options`, CSP `frame-ancestors` | Confirmation step, business guard |
-| File upload/preview | MIME sniffing, script trong file | `X-Content-Type-Options`, CSP nếu phù hợp | Validate file, content disposition, storage isolation |
-| API dưới nhiều proxy | URL encoding/normalization bypass | HTTP firewall: `StrictHttpFirewall` hoặc `StrictServerWebExchangeFirewall` | Route authorization, quyền đối tượng, proxy alignment |
-| Trang chứa dữ liệu mật | Browser/proxy lưu response ngoài ý muốn | Cache security headers | Không đưa bí mật vào URL/log; cache policy phù hợp |
-| Toàn bộ phiên làm việc | Downgrade xuống HTTP hoặc MITM | HTTPS, HSTS response trên HTTPS | TLS/proxy/certificate đúng, điều hướng hợp lệ |
-| Export/bulk delete | Người có quyền cơ bản đọc/xóa tập lớn | Authentication và route/method authorization | Scope từng tài nguyên, hạn mức, audit, giao dịch |
+| Accounts and sessions | Session guessed/fixed/hijacked | Session fixation protection, security context, logout; `Secure`/`HttpOnly`/`SameSite` cookies | Risk-based MFA, session expiry, anomaly detection |
+| Email change form | CSRF via browser auto-sent cookies | CSRF token, proper authentication and authorization | State verification, change notifications |
+| Personal data via cross-origin frontend | CORS grants read access to untrusted origin | CORS allowlist, credentials policy | Object-level authorization, minimal response payloads |
+| Documents with untrusted HTML | XSS, script borrows user privileges | CSP and security headers | Context-aware encoding/sanitization, avoid raw HTML rendering |
+| Transaction approval screen | Clickjacking via iframe | `X-Frame-Options`, CSP `frame-ancestors` | Confirmation steps, business guards |
+| File upload/preview | MIME sniffing, scripts inside files | `X-Content-Type-Options`, CSP where suitable | File validation, content disposition, storage isolation |
+| API behind multiple proxies | URL encoding/normalization bypass | HTTP firewall: `StrictHttpFirewall` or `StrictServerWebExchangeFirewall` | Route authorization, object permissions, proxy alignment |
+| Pages with confidential data | Unintended browser/proxy caching | Cache security headers | Avoid secrets in URLs/logs; tailored cache policies |
+| Entire session | Downgrade to HTTP or MITM | HTTPS, HSTS header over HTTPS | Proper TLS/proxy/certificates, valid redirects |
+| Exports / bulk deletes | Basic user reads/deletes large dataset | Authentication and route/method authorization | Per-resource scoping, quotas, auditing, transactions |
 
-Bảng này chỉ ra **mối quan hệ nhiều–nhiều**: một tài sản cần nhiều cơ chế, và một cơ chế phục vụ nhiều tài sản. Không có một filter nào tự hiểu nghiệp vụ “tài liệu thuộc tenant A”.
+This table shows a **many-to-many relationship**: one asset needs multiple controls, and one control serves multiple assets. No single filter automatically understands business logic like "this document belongs to tenant A".
 
-## 9. CSRF: bảo vệ hành động khi credential được trình duyệt tự gửi
+## 9. CSRF: Protecting Actions When Browsers Auto-Send Credentials
 
-Giả sử nhân viên đăng nhập bằng session cookie và có quyền chia sẻ tài liệu 42. Một website độc hại có thể tìm cách khiến trình duyệt của người đó gửi request thay đổi người được chia sẻ.
+Suppose an employee signs in with a session cookie and has permission to share document 42. A malicious site may try to make their browser submit a request altering who the document is shared with.
 
-- Authentication có thể vẫn xác định đúng nhân viên.
-- Authorization có thể kết luận nhân viên đủ quyền chia sẻ.
-- Nhưng request **không phải thao tác người dùng chủ động tạo trong ứng dụng**.
+- Authentication may still identify the employee accurately.
+- Authorization may conclude the employee has sharing privileges.
+- Yet the request **was not an action the user intentionally initiated inside the application**.
 
-Đó là lý do cần CSRF protection khi ứng dụng dùng cookie/session hoặc credential khác được browser tự gửi.
+That is why CSRF protection is needed whenever an app uses cookies/sessions or other browser auto-sent credentials.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt đã đăng nhập
-    participant E as Trang ngoài
+    participant B as Authenticated Browser
+    participant E as External Site
     participant S as Spring Security
-    participant A as Service chia sẻ
-    E-->>B: Gây phát sinh POST /documents/42/share
-    B->>S: POST + cookie phiên (nếu cookie policy cho phép), thiếu CSRF token
-    S-->>B: 403 do thiếu/sai token
-    B->>S: POST từ giao diện hợp lệ + token CSRF hợp lệ
-    S->>A: Tiếp tục authentication/authorization và nghiệp vụ
-    A-->>S: Chỉ cập nhật nếu principal có quyền chia sẻ document 42
+    participant A as Sharing Service
+    E-->>B: Triggers POST /documents/42/share
+    B->>S: POST + session cookie (if cookie policy permits), missing CSRF token
+    S-->>B: 403 due to missing/invalid token
+    B->>S: POST from legitimate UI + valid CSRF token
+    S->>A: Proceeds to authentication/authorization and business logic
+    A-->>S: Updates only if principal is authorized to share document 42
 ```
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Giữ CSRF cho request thay đổi trạng thái dựa trên cookie/session; truyền token qua form hoặc header.
-- Đảm bảo giao diện có cơ chế **nhận/đổi token**, nhất là SPA, sau login/logout hoặc khi session thay đổi.
-- Cookie `SameSite` hỗ trợ giảm một phần request giả mạo nhưng **không** thay thế CSRF token trong mọi bối cảnh.
-- **CORS không chặn tất cả cross-origin request gửi đến server** và không thay CSRF.
-- Một API bearer-only gửi token qua `Authorization` có thể có CSRF policy khác nếu đã xác minh không còn đường xác thực bằng cookie/ambient credentials. Không dựa vào nhãn “REST” hoặc `STATELESS` để kết luận.
-- CSRF token hợp lệ **không có nghĩa** người dùng có quyền trên tài liệu cụ thể.
+- Keep CSRF protection on state-changing requests backed by cookies/sessions; transmit tokens via form fields or headers.
+- Ensure the UI has a mechanism to **fetch/refresh tokens**, especially in SPAs, after login/logout or session rotation.
+- `SameSite` cookies help mitigate some forged requests but **do not** replace CSRF tokens in all contexts.
+- **CORS does not stop all cross-origin requests from reaching the server** and does not replace CSRF.
+- A bearer-only API receiving tokens via `Authorization` may adopt a different CSRF policy once verified that no cookie/ambient credential auth paths exist. Never rely on "REST" or `STATELESS` labels alone.
+- A valid CSRF token **does not mean** the user has permissions on a specific document.
 
-## 10. CORS: bảo vệ quyết định chia sẻ response giữa các origin
+## 10. CORS: Protecting Cross-Origin Response-Sharing Decisions
 
-**Origin** là tập hợp `scheme + host + port`. `https://app.example.com` và `https://api.example.com` khác origin dù có thể là same-site.
+An **Origin** is the combination `scheme + host + port`. `https://app.example.com` and `https://api.example.com` are different origins even if they are same-site.
 
-Nếu frontend tải danh sách tài liệu từ API khác origin, browser dùng CORS để xác định JavaScript có được đọc response hay không. Server chỉ nên cho phép origin cần thiết; với request có cookie, chính sách CORS phải tương thích credentials.
+If the frontend fetches documents from a cross-origin API, the browser uses CORS to decide whether JavaScript may read the response. The server should allow only required origins; for cookie-carrying requests, the CORS policy must be compatible with credentials.
 
-Ví dụ preflight:
+Example preflight:
 
 ```http
 OPTIONS /api/documents/42/share HTTP/1.1
@@ -335,7 +335,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Một phản hồi hợp lệ theo allowlist ứng dụng có thể chứa:
+A valid response matching the application allowlist may contain:
 
 ```http
 HTTP/1.1 204 No Content
@@ -346,100 +346,100 @@ Access-Control-Allow-Headers: content-type,x-csrf-token
 Vary: Origin
 ```
 
-**Preflight thường không chứa cookie/session**, nên cấu hình cần đảm bảo phần CORS được xử lý trước chỗ xác thực có thể chặn `OPTIONS`. Đồng thời:
+**Preflight requests typically omit cookies/sessions**, so configuration must ensure CORS executes before authentication steps that could block `OPTIONS`. Also:
 
-- Không dùng wildcard `*` cho `Access-Control-Allow-Origin` của response có credentials.
-- Không phản chiếu mọi header `Origin` mà không kiểm tra allowlist.
-- CORS **không phải** cơ chế bảo mật API trước curl hay client server-to-server.
-- CORS **không phải** authorization: API vẫn phải xác minh principal và quyền trên document 42.
-- Có thể không cần CORS nếu frontend và backend cùng origin.
+- Never use wildcard `*` for `Access-Control-Allow-Origin` on responses with credentials.
+- Never reflect arbitrary `Origin` headers without checking an allowlist.
+- CORS **is not** an API security control against curl or server-to-server clients.
+- CORS **is not** authorization: the API must still verify the principal and permissions on document 42.
+- CORS may not be needed if frontend and backend share the same origin.
 
-CORS nới quyền **đọc response bởi script ở origin khác**; chính sách dữ liệu nào được phép trả về vẫn nằm ở server.
+CORS relaxes **cross-origin response reading by scripts**; the rules for which data may be returned remain on the server.
 
-## 11. Security headers, CSP và HSTS bảo vệ dữ liệu khi rời server
+## 11. Security Headers, CSP, and HSTS Protect Data After It Leaves the Server
 
-Các header dưới đây được gửi cùng HTTP response; nhiều cơ chế chỉ có ý nghĩa khi **trình duyệt áp dụng**.
+The headers below are sent with HTTP responses; several mechanisms only take effect when **enforced by the browser**.
 
-| Header | Dữ liệu/hành vi liên quan | Nguyên tắc |
+| Header | Data / Behavior Covered | Principle |
 | --- | --- | --- |
-| `Content-Security-Policy` | Script, style, frame, tài nguyên nhúng | Giới hạn nguồn; thiết kế theo frontend và chuẩn hóa output |
-| `X-Frame-Options` | Trang nhạy cảm bị nhúng iframe | Chọn `DENY`/`SAMEORIGIN` hoặc CSP `frame-ancestors` thích hợp |
-| `X-Content-Type-Options: nosniff` | Browser đoán MIME file/script/style | Trả content type chính xác, hạn chế sniffing |
-| `Cache-Control` | Trang cá nhân, response API, file download | Không lưu bản nhạy cảm ngoài ý muốn; cấu hình riêng tài nguyên tĩnh |
-| `Referrer-Policy` | URL được chuyển sang bên thứ ba | Hạn chế rò rỉ đường dẫn/query string qua referrer |
-| `Strict-Transport-Security` | Host cần sử dụng HTTPS | Chỉ phát/ghi nhận qua HTTPS hợp lệ; cân nhắc toàn bộ subdomain |
+| `Content-Security-Policy` | Scripts, styles, frames, embedded resources | Restrict sources; tailor to the frontend and standardize output |
+| `X-Frame-Options` | Sensitive pages embedded in iframes | Pick `DENY`/`SAMEORIGIN` or appropriate CSP `frame-ancestors` |
+| `X-Content-Type-Options: nosniff` | Browser MIME sniffing of files/scripts/styles | Return accurate content types, restrict sniffing |
+| `Cache-Control` | Personal pages, API responses, downloads | Prevent unintended sensitive caching; configure static assets separately |
+| `Referrer-Policy` | URLs forwarded to third parties | Limit leaking paths/query strings via referrers |
+| `Strict-Transport-Security` | Hosts that must use HTTPS | Issue/record only over valid HTTPS; account for all subdomains |
 
-### 11.1. CSP không thay được escape dữ liệu
+### 11.1. CSP Does Not Replace Data Escaping
 
-Nếu một document title hoặc comment do người dùng nhập được ghép trực tiếp thành HTML/script, nguy cơ XSS xuất hiện. Cần **output encoding theo ngữ cảnh** và sanitize khi có nhu cầu cho phép HTML. CSP là lớp giảm tác động tiếp theo.
+If a user-supplied document title or comment is concatenated directly into HTML/script, XSS risk arises. **Context-aware output encoding** and sanitization (where HTML is allowed) are essential. CSP serves as a secondary impact-limiting layer.
 
-Ví dụ CSP nền tảng cho trang không cần script inline:
+Example baseline CSP for pages needing no inline scripts:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
 ```
 
-Policy này cần điều chỉnh nếu ứng dụng dùng CDN, WebSocket, font, script inline hoặc tích hợp iframe. Có thể chạy `Content-Security-Policy-Report-Only` để quan sát vi phạm trước khi chuyển sang chặn; **Report-Only không tự chặn mã**.
+This policy must be adjusted if the app uses CDNs, WebSockets, fonts, inline scripts, or iframe integrations. You can run `Content-Security-Policy-Report-Only` to observe violations before switching to enforcement; **Report-Only does not block execution itself**.
 
-### 11.2. HSTS không phải là cấu hình SSL hoàn chỉnh
+### 11.2. HSTS Is Not a Complete SSL Configuration
 
-HTTPS/TLS bảo vệ kết nối hiện tại. `Strict-Transport-Security` hướng dẫn browser ưu tiên HTTPS cho những lần truy cập tiếp theo sau khi nhận header qua HTTPS hợp lệ.
+HTTPS/TLS protects the active connection. `Strict-Transport-Security` instructs the browser to prefer HTTPS on subsequent visits after receiving the header over valid HTTPS.
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Đừng thêm `includeSubDomains` hoặc `preload` nếu chưa sẵn sàng HTTPS cho toàn bộ phạm vi tương ứng. Nếu TLS kết thúc tại gateway, cần kiểm tra browser thực sự nhận response HTTPS và HSTS, đồng thời chỉ tin forwarded headers từ proxy đáng tin.
+Do not add `includeSubDomains` or `preload` until HTTPS is ready across the entire covered scope. If TLS terminates at a gateway, verify the browser genuinely receives HTTPS responses and HSTS, and trust forwarded headers only from trusted proxies.
 
-### 11.3. Cache của tài liệu nhạy cảm khác cache tài nguyên tĩnh
+### 11.3. Sensitive Document Caching Differs from Static Asset Caching
 
-`Cache-Control: no-store` có thể phù hợp với response chứa nội dung bí mật hoặc dữ liệu người dùng nhạy cảm. Ngược lại, JS/CSS có fingerprint hash có thể cache dài để tăng hiệu năng. Tách chính sách cache theo **loại tài sản và đường truy cập**; không coi một header áp dụng đồng loạt là giải pháp cho mọi dữ liệu.
+`Cache-Control: no-store` may fit responses containing secrets or sensitive user data. Conversely, fingerprinted JS/CSS assets can be cached long-term for performance. Separate cache policies by **asset type and route** rather than treating one blanket header as a universal fix.
 
-## 12. HTTP firewall: bảo vệ tính nhất quán của tài nguyên được yêu cầu
+## 12. HTTP Firewall: Protecting Consistency of the Requested Resource
 
-Trước khi xác thực và phân quyền theo URL, các thành phần trong tuyến cần hiểu thống nhất request. Một path có dấu `;`, double slash, encoded slash `%2F`, backslash hoặc encoding không bình thường có thể được reverse proxy và ứng dụng chuẩn hóa khác nhau.
+Before URL-based authentication and authorization run, components along the path must interpret requests consistently. Paths containing `;`, double slashes, encoded slashes `%2F`, backslashes, or unusual encodings can be normalized differently by a reverse proxy and the application.
 
-Khi policy kiểm tra một biểu diễn còn handler thao tác trên biểu diễn khác, luật `/admin/**` hoặc `/api/documents/**` có thể hoạt động không như dự kiến.
+When a policy inspects one representation while a handler operates on another, rules like `/admin/**` or `/api/documents/**` may behave unexpectedly.
 
-Spring Security cung cấp:
+Spring Security provides:
 
-- **Servlet:** `HttpFirewall`; cấu hình mặc định thông dụng dùng `StrictHttpFirewall`.
-- **WebFlux:** `ServerWebExchangeFirewall`; cấu hình mặc định tương ứng dùng `StrictServerWebExchangeFirewall`.
+- **Servlet:** `HttpFirewall`; standard defaults use `StrictHttpFirewall`.
+- **WebFlux:** `ServerWebExchangeFirewall`; the corresponding default uses `StrictServerWebExchangeFirewall`.
 
-Mục tiêu của firewall là ngăn request có biểu diễn nguy hiểm và giảm sai khác giữa các lớp. Firewall **không biết** document thuộc tenant nào, và không thay thế kiểm tra ở service.
+The firewall aims to reject dangerous request representations and reduce discrepancies across layers. The firewall **does not know** which tenant owns a document and never replaces service-level checks.
 
-Nếu API cần một mẫu URL đặc biệt như matrix variables, phải kiểm thử toàn tuyến browser/client → gateway → firewall → matcher → handler rồi chỉ nới quy tắc đúng mục đích. Không tắt kiểm tra firewall toàn cục chỉ vì một request trả `400`.
+If an API needs a special URL pattern such as matrix variables, test the entire path browser/client → gateway → firewall → matcher → handler and relax only the targeted rule. Never disable firewall checks globally just because one request returned `400`.
 
-## 13. Phiên làm việc và token cũng là tài sản cần được bảo vệ
+## 13. Sessions and Tokens Are Also Assets That Must Be Protected
 
-Một session ID hoặc token có thể đại diện cho quyền của người dùng. Kẻ chiếm được nó có thể yêu cầu tài nguyên như người dùng hợp lệ.
+A session ID or token represents user privileges. Anyone capturing it can request resources as the legitimate user.
 
-### 13.1. Session fixation, hijacking và logout
+### 13.1. Session Fixation, Hijacking, and Logout
 
-- **Session fixation:** kẻ tấn công biết hoặc kiểm soát session ID trước khi nạn nhân login. Với Servlet, Spring Security hỗ trợ đổi ID sau đăng nhập; xác minh cơ chế này trong đường login thực tế.
-- **Session hijacking:** cookie/token phiên bị đánh cắp hoặc bị sử dụng trái phép. HTTPS, `Secure`/`HttpOnly`/`SameSite`, timeout và hạn chế XSS giúp giảm rủi ro.
-- **Logout:** cần invalidation/thu hồi trạng thái server phù hợp; chỉ xóa giao diện hoặc nút logout không đủ.
-- **Quản lý đồng thời:** nếu bài toán yêu cầu, đặt giới hạn phiên và chiến lược xử lý login mới, nhưng phải tính tới mô hình lưu session và cluster.
+- **Session fixation:** an attacker knows or controls the session ID before the victim logs in. In Servlet apps, Spring Security supports rotating the ID after login; verify this works in the actual login path.
+- **Session hijacking:** a session cookie/token is stolen or misused. HTTPS, `Secure`/`HttpOnly`/`SameSite`, timeouts, and XSS mitigation reduce risk.
+- **Logout:** requires proper server-side session invalidation/revocation; clearing UI state or clicking a client-side logout button is not enough.
+- **Concurrency management:** if required, limit active sessions and define behavior for new logins, factoring in session storage and clustering.
 
-Ví dụ cấu trúc cookie:
+Example cookie structure:
 
 ```http
 Set-Cookie: JSESSIONID=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Các thuộc tính này có thể được thiết lập bởi servlet container, Spring Session hoặc phần quản lý WebSession/cookie của Reactive. **Không giả định** cấu hình Spring Security đơn lẻ đã tự sinh đủ mọi thuộc tính. Kiểm tra response `Set-Cookie` từ môi trường triển khai.
+These attributes may be set by the servlet container, Spring Session, or Reactive `WebSession`/cookie handling. **Do not assume** Spring Security alone sets every attribute automatically. Inspect the actual `Set-Cookie` response in your deployment environment.
 
-### 13.2. Bearer token cần cách bảo vệ khác
+### 13.2. Bearer Tokens Require Different Protections
 
-Nếu API chỉ chấp nhận bearer token chủ động gửi trong header `Authorization`, rủi ro CSRF khác cookie session. Tuy vậy, token bị lộ qua XSS, log hoặc browser storage vẫn có thể bị lạm dụng. Phải xác minh issuer, signature, audience, expiry, scopes và cơ chế revocation/rotation theo kiến trúc thực tế.
+If an API accepts only bearer tokens explicitly sent in the `Authorization` header, CSRF risk differs from cookie sessions. Still, tokens leaked via XSS, logs, or browser storage can be abused. Verify issuer, signature, audience, expiry, scopes, and revocation/rotation mechanisms matching your architecture.
 
-Không đặt token bí mật vào query string URL vì có thể bị ghi vào log/history/referrer. Không mặc định tin mọi claim từ token chưa qua validation.
+Never put secret tokens in URL query strings, where they can be captured in logs/history/referrers. Never blindly trust claims from unvalidated tokens.
 
-## 14. Ví dụ ứng dụng: kiểm soát tài liệu trên Servlet (Spring MVC)
+## 14. Application Example: Protecting Documents in Servlet (Spring MVC)
 
-Giả định ứng dụng phục vụ giao diện và API **cùng origin**, nhân viên đăng nhập bằng cookie/session; có các authority `DOC_READ`, `DOC_WRITE`, `DOC_SHARE`, `DOC_DELETE`. Spring Security xử lý quyền ở URL, còn service kiểm tra owner, tenant, ACL và trạng thái.
+Assume an application serving UI and API from the **same origin**, with employees logging in via cookie/session and holding authorities `DOC_READ`, `DOC_WRITE`, `DOC_SHARE`, `DOC_DELETE`. Spring Security handles URL-level permissions, while the service verifies owner, tenant, ACL, and state.
 
-### 14.1. SecurityFilterChain cho các loại tài nguyên
+### 14.1. `SecurityFilterChain` for Resource Operations
 
 ```java
 @Configuration
@@ -451,7 +451,7 @@ class DocumentWebSecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http)
             throws Exception {
         return http
-            // Ứng dụng dùng cookie/session và có thao tác ghi.
+            // Application uses cookies/sessions and has write operations.
             .csrf(Customizer.withDefaults())
             .headers(headers -> headers
                 .contentSecurityPolicy(csp -> csp.policyDirectives(
@@ -479,7 +479,7 @@ class DocumentWebSecurityConfig {
                     "/api/documents/*")
                     .hasAuthority("DOC_DELETE")
 
-                // Những endpoint chưa có chính sách được từ chối.
+                // Endpoints without an explicit policy are denied.
                 .anyRequest().denyAll()
             )
             .formLogin(login -> login.permitAll())
@@ -489,21 +489,21 @@ class DocumentWebSecurityConfig {
 }
 ```
 
-Đây là **ví dụ học thuật** trên Spring Security phiên bản hiện đại dùng lambda DSL, giả định đã có user store và các controller; cần bổ sung import và kiểm tra matcher với route thực tế. Lưu ý:
+This is an **educational example** on modern Spring Security using the lambda DSL, assuming a user store and controllers exist; add imports and verify matchers against real routes. Notes:
 
-- Endpoint `/api/documents/*/share` đặt **trước** rule POST rộng; quy tắc request matcher được xét theo thứ tự khai báo.
-- Rule `GET /api/documents/**` bảo vệ cả metadata và đường download/preview nếu chúng nằm dưới prefix đó.
-- `anyRequest().denyAll()` làm lộ rõ các route chưa được phân loại; các endpoint khác của sản phẩm phải được cho phép có chủ đích.
-- CSRF mặc định bảo vệ các phương thức không an toàn; frontend cần cung cấp token đúng cách.
-- CSP là chính sách ví dụ; script inline hoặc CDN hiện có có thể bị chặn và cần thiết kế điều chỉnh.
-- Route-level chỉ kiểm tra **authority**, chưa kiểm tra quyền trên từng tài liệu và từng trường.
-- Form login và logout tự có các endpoint liên quan; `permitAll()` được khai báo để tránh khóa nhầm luồng đăng nhập/đăng xuất.
+- `/api/documents/*/share` is placed **before** broader POST rules; request matchers are evaluated in declaration order.
+- `GET /api/documents/**` covers both metadata and download/preview routes if they sit under that prefix.
+- `anyRequest().denyAll()` surfaces unclassified routes; other product endpoints must be explicitly allowed.
+- Default CSRF protects unsafe methods; the frontend must supply the token properly.
+- The CSP is a sample policy; existing inline scripts or CDNs may be blocked and require tailored adjustments.
+- Route rules check only the **authority**, not per-document or per-field permissions.
+- Form login and logout have associated endpoints; `permitAll()` prevents accidentally locking out login/logout flows.
 
-Nếu frontend khác origin, phải bổ sung cấu hình CORS có origin allowlist thật. Không cấu hình wildcard credentials cho API chứa dữ liệu cá nhân.
+If the frontend is on another origin, add a CORS configuration with a real origin allowlist. Never configure wildcard credentials for APIs carrying personal data.
 
-### 14.2. Service vẫn phải xác minh quyền trên document cụ thể
+### 14.2. The Service Must Still Verify Permissions on the Specific Document
 
-Ví dụ minh họa một phương thức service; `Document`, `DocumentRepository`, `DocumentView`, `DocumentPolicy` và `DocumentNotFoundException` là các lớp nghiệp vụ được giả định:
+Illustrative service method; `Document`, `DocumentRepository`, `DocumentView`, `DocumentPolicy`, and `DocumentNotFoundException` are assumed domain classes:
 
 ```java
 @Service
@@ -534,25 +534,25 @@ class DocumentService {
 }
 ```
 
-Controller cần truyền đúng `Authentication` đã được Spring Security xác thực và không lấy identity do client gửi trong JSON/header làm bằng chứng. Policy phải đối chiếu tenant, người sở hữu, ACL và trường được phép hiển thị.
+The controller should pass the `Authentication` verified by Spring Security and never trust an identity sent by the client in JSON/headers. The policy must check tenant, owner, ACL, and permitted fields.
 
-Một phương thức khác như `shareDocument` cần điều kiện mạnh hơn `canRead`: ví dụ `canShare`, danh sách recipient hợp lệ, hạn chế mở rộng quyền và audit. **Phân quyền đọc không tự suy ra quyền chia sẻ**.
+Another method such as `shareDocument` needs stricter checks than `canRead`: e.g., `canShare`, valid recipient list, preventing privilege expansion, and auditing. **Read permission does not imply sharing permission**.
 
-### 14.3. Phòng vệ riêng cho download và upload
+### 14.3. Dedicated Protections for Downloads and Uploads
 
-Với route `GET /api/documents/{id}/download`:
+For `GET /api/documents/{id}/download`:
 
-1. Đọc metadata theo ID.
-2. Kiểm tra quyền trên tài liệu trước khi lấy file.
-3. Đặt `Content-Type` từ giá trị đã được kiểm chứng và `Content-Disposition` phù hợp.
-4. Áp dụng cache policy theo mức nhạy cảm.
-5. Không đưa storage key, internal path hoặc secret vào lỗi/log trả về.
+1. Fetch metadata by ID.
+2. Check document permissions before retrieving the file.
+3. Set a validated `Content-Type` and appropriate `Content-Disposition`.
+4. Apply a cache policy matching sensitivity.
+5. Never expose storage keys, internal paths, or secrets in errors/logs.
 
-Với upload, ngoài quyền `DOC_WRITE` cần kiểm tra loại và kích thước file, trạng thái tài liệu, quyền của tenant và cách phục vụ lại nội dung. Spring Security không thay thế bộ xử lý upload của ứng dụng.
+For uploads, beyond the `DOC_WRITE` authority, validate file type and size, document state, tenant rights, and how content is served back. Spring Security does not replace the application's upload handler.
 
-## 15. Ví dụ ứng dụng: kiểm soát tài liệu trên Reactive (WebFlux)
+## 15. Application Example: Protecting Documents in Reactive (WebFlux)
 
-Giả định đây là **API bearer-only**: client gửi JWT qua `Authorization`, không sử dụng cookie/session hoặc cơ chế xác thực trình duyệt tự gửi cho các endpoint này.
+Assume this is a **bearer-only API**: clients send a JWT via `Authorization`, with no cookies/sessions or browser auto-sent authentication for these endpoints.
 
 ```java
 @Configuration
@@ -563,7 +563,7 @@ class DocumentReactiveSecurityConfig {
     @Bean
     SecurityWebFilterChain documentApi(ServerHttpSecurity http) {
         return http
-            // Chỉ phù hợp khi mọi đường xác thực của API đều bearer-only.
+            // Appropriate only when all auth paths for the API are bearer-only.
             .csrf(csrf -> csrf.disable())
             .authorizeExchange(auth -> auth
                 .pathMatchers(HttpMethod.GET, "/health").permitAll()
@@ -584,17 +584,17 @@ class DocumentReactiveSecurityConfig {
 }
 ```
 
-Lưu ý triển khai:
+Implementation notes:
 
-- Cần cấu hình JWT decoder/issuer/JWK và kiểm tra issuer, signature, expiry, audience theo yêu cầu, đồng thời bảo đảm mapping claim/scope sang authorities như mong đợi.
-- Quy tắc URL ở trên cũng **không thay** quyền object/tenant trong reactive service.
-- `csrf.disable()` trong ví dụ dựa trên giả định bearer-only đã được kiểm chứng. Nếu WebFlux phục vụ form login/cookie session, cần **giữ CSRF** và cơ chế token thích hợp.
-- Khi frontend khác origin, cần cấu hình CORS Reactive theo topology thực. `CorsConfigurationSource` và `UrlBasedCorsConfigurationSource` của WebFlux nằm trong package `org.springframework.web.cors.reactive`, khác Servlet.
-- WebFlux có `SecurityWebFilterChain`/`ServerHttpSecurity` và xử lý `Authentication` qua reactive context; không chuyển nguyên logic thread-local của Servlet sang Reactive.
+- Configure JWT decoder/issuer/JWK and validate issuer, signature, expiry, and audience as required, while ensuring claims/scopes map to the expected authorities.
+- The URL rules above **do not replace** object/tenant checks in reactive services.
+- `csrf.disable()` in this example relies on the verified bearer-only assumption. If WebFlux serves form login/cookie sessions, **keep CSRF** and proper token handling.
+- When the frontend uses a different origin, configure Reactive CORS for the real topology. WebFlux's `CorsConfigurationSource` and `UrlBasedCorsConfigurationSource` live in `org.springframework.web.cors.reactive`, distinct from Servlet.
+- WebFlux uses `SecurityWebFilterChain`/`ServerHttpSecurity` and passes `Authentication` via the reactive context; do not port Servlet thread-local logic verbatim to Reactive.
 
-### 15.1. Kiểm tra object-level trong luồng Reactive
+### 15.1. Object-Level Checks in a Reactive Flow
 
-Dưới đây là ý tưởng xử lý Reactive, giả định `policy`, `repository`, `documentMapper` và các kiểu nghiệp vụ đã tồn tại:
+Below is an illustrative Reactive handler assuming `policy`, `repository`, `documentMapper`, and domain types exist:
 
 ```java
 Mono<DocumentView> readDocument(
@@ -612,74 +612,74 @@ Mono<DocumentView> readDocument(
 }
 ```
 
-Nếu policy cần truy vấn Reactive, hãy dùng `flatMap` để kết hợp `Mono<Boolean>`/`Flux` thay vì gọi `block()` trong luồng request. Quyết định cho phép phải được đánh giá bằng **principal đã xác thực và document đã nạp**, không chỉ theo ID do client gửi.
+If the policy needs reactive queries, chain `Mono<Boolean>`/`Flux` via `flatMap` rather than calling `block()` on the request thread. Access decisions must evaluate the **authenticated principal and loaded document**, not just client-supplied IDs.
 
-## 16. Kiểm thử: chứng minh tài sản không bị lộ hoặc sửa trái quyền
+## 16. Testing: Proving Assets Cannot Be Leaked or Modified Without Authorization
 
-Một bài kiểm thử bảo mật có ích cần trả lời:
+A useful security test answers:
 
-1. **Ai** được phép gửi request?
-2. **Tài nguyên nào** được trả về hay thay đổi?
-3. **Hành động nào** được thực hiện?
-4. **Điều kiện nào** đã được xác minh?
-5. Khi request bị từ chối, **dữ liệu có thực sự không thay đổi** không?
+1. **Who** is permitted to send the request?
+2. **Which resource** is returned or modified?
+3. **Which action** is performed?
+4. **Which conditions** were verified?
+5. When rejected, **did the data genuinely remain unchanged**?
 
-### 16.1. Ma trận kiểm thử theo tài nguyên
+### 16.1. Resource-Focused Test Matrix
 
-| Tình huống | Request / trạng thái | Kỳ vọng |
+| Scenario | Request / State | Expectation |
 | --- | --- | --- |
-| Không đăng nhập | GET tài liệu hạn chế | Không trả nội dung; có thể redirect login hoặc `401` theo cơ chế |
-| Đăng nhập nhưng thiếu scope/authority | GET/download tài liệu | Bị từ chối |
-| Có authority, tài liệu khác tenant | GET/document ID của tenant khác | Bị từ chối hoặc trả `404` theo chính sách; không rò rỉ nội dung |
-| Có quyền đọc nhưng thiếu quyền share | POST /share + CSRF token hợp lệ | Bị từ chối; ACL không đổi |
-| Có quyền share nhưng thiếu CSRF | POST /share dùng cookie/session | Bị CSRF từ chối; ACL không đổi |
-| Có quyền share và CSRF hợp lệ | POST /share trên tài liệu được phép | Chỉ cập nhật ACL theo policy, audit hợp lệ |
-| Export dữ liệu | Chọn nhiều document ID | Chỉ xuất các tài liệu được phép; xử lý một ID cấm theo chính sách rõ ràng |
-| Mass assignment | PUT kèm `tenantId`/`ownerId`/`approved` trái quyền | Không thay các field bị cấm |
-| Download file riêng tư | GET trực tiếp theo storage key / URL | Không bypass được quyền qua đường dẫn khác |
-| URL bất thường | Path có encoded slash/semicolons đáng ngờ | Bị xử lý nhất quán theo firewall/proxy |
-| CORS origin không tin cậy | Browser JS từ origin lạ | Không được cấp quyền đọc response ngoài allowlist |
-| XSS/CSP | Preview chứa script không được tin cậy | Dữ liệu được encode/sanitize; CSP giới hạn thực thi |
-| Clickjacking | Origin lạ nhúng trang quản trị | Browser chặn theo frame policy |
-| Logout | Dùng lại session cookie cũ | Không truy cập được tài nguyên cần xác thực |
-| Cache | Đọc tài liệu bí mật rồi kiểm tra response | Không bị lưu ở cache ngoài ý muốn |
-| HSTS | Truy cập HTTPS hợp lệ | Nhận chính sách HSTS theo phạm vi đã triển khai |
+| Unauthenticated | GET restricted document | No content returned; login redirect or `401` depending on mechanism |
+| Authenticated, missing scope/authority | GET/download document | Rejected |
+| Right authority, wrong tenant | GET document ID from another tenant | Rejected or `404` per policy; no content leakage |
+| Read access without share access | POST /share + valid CSRF token | Rejected; ACL unchanged |
+| Share access without CSRF | POST /share using cookie/session | Rejected by CSRF; ACL unchanged |
+| Share access and valid CSRF | POST /share on permitted document | Updates ACL only per policy, valid audit |
+| Data export | Select multiple document IDs | Exports only permitted documents; handles forbidden IDs per clear policy |
+| Mass assignment | PUT with unauthorized `tenantId`/`ownerId`/`approved` | Forbidden fields remain unchanged |
+| Private file download | Direct GET by storage key / URL | Permissions cannot be bypassed via alternate path |
+| Unusual URL | Path with suspicious encoded slashes/semicolons | Handled consistently by firewall/proxy |
+| Untrusted CORS origin | Browser JS from unknown origin | Not granted read access outside allowlist |
+| XSS / CSP | Preview containing untrusted script | Data encoded/sanitized; CSP restricts execution |
+| Clickjacking | Unknown origin embeds admin page | Browser blocks framing per frame policy |
+| Logout | Reuse old session cookie | Cannot access authenticated resources |
+| Caching | Read confidential document then inspect response | Not stored in unintended caches |
+| HSTS | Valid HTTPS visit | Receives HSTS policy matching deployed scope |
 
-Đừng chỉ assert mã `403`. Với thao tác ghi, cần assert **database/ACL không đổi** sau request bị từ chối. Với thao tác đọc, cần assert **không lộ payload nhạy cảm** qua response, download hay log. `400` có thể đến từ parser/firewall/proxy; `403` có thể đến từ CSRF, route authorization hoặc object policy.
+Do not assert only HTTP `403`. For writes, assert that **the database/ACL is unchanged** after a rejected request. For reads, assert **no sensitive payload leaks** in responses, downloads, or logs. `400` may come from parsers/firewalls/proxies; `403` may come from CSRF, route authorization, or object policies.
 
-### 16.2. MockMvc: test phân quyền và CSRF ở Servlet
+### 16.2. MockMvc: Testing Authorization and CSRF in Servlet
 
-Ví dụ dùng `spring-security-test`; test fixture phải có tài liệu 42 thuộc tenant A và người `bob` thuộc tenant B. Tích hợp `MockMvc` với Spring Security filter chain.
+Example using `spring-security-test`; the test fixture must have document 42 in tenant A and `bob` in tenant B. Integrate `MockMvc` with the Spring Security filter chain.
 
 ```java
-// Bob có quyền DOC_READ nói chung nhưng không thuộc tenant của 42.
+// Bob has general DOC_READ authority, but does not belong to document 42's tenant.
 mvc.perform(get("/api/documents/42")
         .with(user("bob").authorities(
             new SimpleGrantedAuthority("DOC_READ"))))
     .andExpect(status().isForbidden());
 
-// Alice có DOC_SHARE, nhưng POST thiếu CSRF token.
+// Alice has DOC_SHARE, but POST is missing the CSRF token.
 mvc.perform(post("/api/documents/42/share")
         .with(user("alice").authorities(
             new SimpleGrantedAuthority("DOC_SHARE"))))
     .andExpect(status().isForbidden());
 
-// Với token CSRF hợp lệ, request vượt qua lớp CSRF;
-// vẫn phải kiểm tra quyền trên document và recipient.
+// With a valid CSRF token, the request passes the CSRF layer;
+// document and recipient permissions must still be verified.
 mvc.perform(post("/api/documents/42/share")
         .with(user("alice").authorities(
             new SimpleGrantedAuthority("DOC_SHARE")))
         .with(csrf()));
 ```
 
-`with(user(...))` và `with(csrf())` là các helper kiểm thử; chúng không kiểm chứng password hashing, login flow hoặc token thực. Bổ sung các integration test theo mô hình xác thực thật để xác minh session rotation, cookie attributes và logout.
+`with(user(...))` and `with(csrf())` are test helpers; they do not test password hashing, real login flows, or real tokens. Add integration tests using the real auth model to verify session rotation, cookie attributes, and logout.
 
-### 16.3. WebTestClient: test authorization trên WebFlux
+### 16.3. WebTestClient: Testing Authorization in WebFlux
 
-Với bearer-only WebFlux, có thể dùng `mockJwt()` để thử quyền endpoint:
+For bearer-only WebFlux, `mockJwt()` can test endpoint permissions:
 
 ```java
-// Chỉ có scope đọc: không được thực hiện thao tác chia sẻ.
+// Read scope only: not permitted to perform share action.
 webTestClient.mutateWith(mockJwt()
         .authorities(new SimpleGrantedAuthority(
             "SCOPE_documents.read")))
@@ -688,7 +688,7 @@ webTestClient.mutateWith(mockJwt()
     .exchange()
     .expectStatus().isForbidden();
 
-// Có scope chia sẻ: còn phải kiểm tra owner, tenant, ACL.
+// Share scope present: owner, tenant, and ACL checks still apply.
 webTestClient.mutateWith(mockJwt()
         .authorities(new SimpleGrantedAuthority(
             "SCOPE_documents.share")))
@@ -697,122 +697,121 @@ webTestClient.mutateWith(mockJwt()
     .exchange();
 ```
 
-`mockJwt()` tạo principal giả để kiểm tra chính sách phân quyền; nó **không chứng minh** JWT decoder thật đã kiểm tra chữ ký, issuer hoặc audience đúng. Cần test riêng token lỗi và decoder/resource server. Nếu ứng dụng WebFlux dùng cookie, dùng CSRF test support như `csrf()` và kiểm tra request bị từ chối khi thiếu token.
+`mockJwt()` creates a mock principal to test authorization policies; it **does not prove** the real JWT decoder checks signatures, issuers, or audiences correctly. Test malformed tokens and the real decoder/resource server separately. If the WebFlux app uses cookies, use reactive CSRF test support such as `csrf()` and verify requests fail without a token.
 
-### 16.4. Kiểm tra CORS, headers và cookie
+### 16.4. Inspecting CORS, Headers, and Cookies
 
 ```bash
-# Quan sát preflight. curl không tự thực thi chính sách CORS của browser.
+# Observe preflight. curl does not enforce browser CORS policies itself.
 curl -i -X OPTIONS https://api.example.com/api/documents/42 \
   -H 'Origin: https://app.example.com' \
   -H 'Access-Control-Request-Method: GET'
 
-# Quan sát CSP, HSTS, cache, frame và cookie headers qua HTTPS.
+# Observe CSP, HSTS, cache, frame, and cookie headers over HTTPS.
 curl -I https://app.example.com/
 ```
 
-So sánh với `Origin: https://untrusted.example.net`. Sau đó kiểm tra bằng **trình duyệt thật** để xác nhận CORS/CSP/frame policy được thực thi và cookie được gửi theo chính sách SameSite/Secure. Nếu SSL/TLS kết thúc tại proxy, hãy nhìn response **browser nhận được**, không chỉ response trực tiếp từ backend.
+Compare against `Origin: https://untrusted.example.net`. Then verify in a **real browser** that CORS/CSP/frame policies are enforced and cookies respect `SameSite`/`Secure`. If SSL/TLS terminates at a proxy, inspect the response **received by the browser**, not just the direct backend response.
 
-## 17. Chẩn đoán khi một tài nguyên không được bảo vệ như kỳ vọng
+## 17. Diagnosing When a Resource Is Not Protected as Expected
 
-Một sự cố thường diễn ra theo chuỗi: browser gửi request → proxy thay đổi URL/scheme → security chain được chọn → firewall/CSRF/authentication/authorization đưa ra quyết định → service kiểm tra đối tượng → response được cache hoặc trình duyệt xử lý. Tìm đúng điểm sai giúp tránh tắt nhầm biện pháp bảo vệ.
+An issue often follows a chain: browser sends request → proxy alters URL/scheme → security chain is selected → firewall/CSRF/authentication/authorization decides → service checks the object → response is cached or handled by the browser. Locating the exact failure point avoids disabling working protections.
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng điều tra |
+| Symptom | Possibilities to Check | Investigation Path |
 | --- | --- | --- |
-| API trả nội dung tài liệu cho người không thuộc tenant | Thiếu object authorization, route phụ bỏ sót | Kiểm tra mọi đường read/download/export/preview; thêm test cross-tenant |
-| GET danh sách an toàn nhưng export làm lộ dữ liệu | Export không áp scope theo object | Lọc/kiểm tra tập kết quả trước khi xuất |
-| POST bị `403` dù đã đăng nhập | CSRF thiếu/hết hạn hoặc thiếu quyền | Xem token, cookie, chain, sau đó kiểm tra route và service |
-| OPTIONS bị `401/403` | Preflight bị auth chặn, CORS cấu hình sai | Đặt xử lý CORS đúng trước auth có thể chặn preflight |
-| Browser báo lỗi CORS, curl trả 200 | Browser không được phép đọc response | Kiểm tra allow-origin, credentials, methods, headers, `Vary` |
-| URL chứa `%2F` trả `400` | Parser, proxy hoặc HTTP firewall | Xác định lớp từ chối và quy tắc normalize path |
-| Trang preview chặn script | CSP hoạt động hoặc frontend dùng inline script | Đọc violation report, sửa template/nonce/hash và dữ liệu |
-| Cookie mất sau redirect | SameSite/Secure/Domain/Path, scheme | Kiểm tra browser devtools, HTTPS và trusted proxy |
-| Không có HSTS trên production | TLS termination, header bị gateway lọc | Kiểm tra response HTTPS tới browser |
-| File đã bị thu hồi nhưng signed URL vẫn xem được | TTL/thu hồi URL, storage policy | Rà soát cơ chế cấp link, cache và kiểm tra truy cập |
-| Thấy secret trong access log | Token nằm ở URL/header được log | Redaction, thay cách truyền secret, kiểm soát retention |
+| API returns document to wrong tenant | Missing object authorization, overlooked secondary route | Audit all read/download/export/preview routes; add cross-tenant tests |
+| GET list is safe but export leaks data | Export skips per-object scoping | Filter/verify the full result set before exporting |
+| POST gets `403` despite login | Missing/expired CSRF or missing permission | Inspect token, cookie, chain, then route and service permissions |
+| OPTIONS gets `401/403` | Preflight blocked by auth, misconfigured CORS | Place CORS handling before auth that could block preflights |
+| Browser reports CORS error, curl returns 200 | Browser denied permission to read response | Check allow-origin, credentials, methods, headers, `Vary` |
+| URL with `%2F` returns `400` | Parser, proxy, or HTTP firewall | Identify rejecting layer and path normalization rules |
+| Preview page blocks scripts | CSP working or frontend uses inline script | Check violation reports, fix templates/nonces/hashes and data |
+| Cookie lost after redirect | SameSite/Secure/Domain/Path, scheme | Inspect browser devtools, HTTPS, and trusted proxy config |
+| Missing HSTS in production | TLS termination, headers stripped by gateway | Inspect the HTTPS response reaching the browser |
+| Revoked file still readable via signed URL | URL TTL/revocation, storage policy | Audit link issuance, caching, and access checks |
+| Secrets appear in access logs | Token placed in logged URL/header | Redact logs, change how secrets are passed, control retention |
 
-### Quy trình phân tích một request
+### Workflow for Analyzing a Request
 
-1. **Xác định tài sản và hành động cụ thể:** document nào, field nào, thao tác read/share/delete/export?
-2. **Xác định caller và credential:** cookie/session, bearer token, service-to-service, webhook? Có dùng ambient credential không?
-3. **Kiểm tra ranh giới mạng:** scheme, host, path trước/sau proxy, trusted headers, CORS preflight nếu có.
-4. **Xác định security chain:** Servlet hay Reactive, matcher nào, thứ tự chain, CSRF/CORS/header policy đang áp dụng.
-5. **Kiểm tra quyền ở cả route và service:** authority, tenant, owner, ACL, trạng thái, các bản copy.
-6. **Quan sát response và browser:** status, body, CSP/cache/frame/HSTS, cookie attributes; không ghi token thật vào log chia sẻ.
-7. **Tạo regression test:** xác nhận người hợp lệ vẫn truy cập được nhưng người/đường đi không hợp lệ vẫn bị từ chối.
+1. **Identify the specific asset and action:** which document, which fields, read/share/delete/export?
+2. **Identify caller and credentials:** cookie/session, bearer token, service-to-service, webhook? Are ambient credentials used?
+3. **Check network boundaries:** scheme, host, path before/after proxy, trusted headers, CORS preflight if applicable.
+4. **Identify the security chain:** Servlet or Reactive, which matcher, chain order, active CSRF/CORS/header policies.
+5. **Check permissions at both route and service:** authority, tenant, owner, ACL, state, and copies.
+6. **Observe response and browser:** status, body, CSP/cache/frame/HSTS, cookie attributes; never log real tokens in shared logs.
+7. **Write regression tests:** confirm authorized users retain access while unauthorized actors/paths stay blocked.
 
-## 18. Bài tập: xây dựng bản đồ bảo vệ cho một tính năng
+## 18. Exercise: Building a Protection Map for a Feature
 
-Giả sử phát triển tính năng **“Chia sẻ hợp đồng nội bộ”** gồm:
+Suppose you are building an **"Internal Contract Sharing"** feature where:
 
-- Nhân viên upload PDF và xem nội dung của chính mình.
-- Quản lý duyệt hợp đồng của nhóm được giao.
-- Chủ tài liệu chia sẻ hợp đồng với đồng nghiệp cùng tenant.
-- Nhân viên được phép export danh sách hợp đồng đã được duyệt.
-- Giao diện SPA gọi API khác origin; browser dùng cookie session.
+- Employees upload PDFs and read their own content.
+- Managers approve contracts for their assigned team.
+- Document owners share contracts with colleagues in the same tenant.
+- Authorized staff can export a list of approved contracts.
+- An SPA frontend calls a cross-origin API; the browser uses session cookies.
 
-Hãy xây dựng bản đồ như sau:
+Build the map as follows:
 
-**Bước 1 — Tài sản:** metadata, PDF gốc, preview, ACL chia sẻ, chữ ký duyệt, session cookie, CSRF token, bản export, log và audit.
+**Step 1 — Assets:** metadata, original PDF, preview, sharing ACL, approval signatures, session cookies, CSRF tokens, exports, logs, and audit records.
 
-**Bước 2 — Hành động:** upload, read, download, preview, approve, share, revoke, export. Đánh dấu action nào gây thay đổi trạng thái.
+**Step 2 — Actions:** upload, read, download, preview, approve, share, revoke, export. Mark which actions mutate state.
 
-**Bước 3 — Quyền:** người đọc có quyền đối với từng hợp đồng theo tenant/ACL; người duyệt cần được giao nhiệm vụ; export phải kiểm tra toàn tập; share không được vượt tenant.
+**Step 3 — Permissions:** readers have per-contract access by tenant/ACL; approvers must be assigned; export must check every item; sharing must not cross tenants.
 
-**Bước 4 — HTTP/trình duyệt:** vì dùng cookie session, giữ CSRF khi POST/PUT/DELETE; CORS chỉ cho origin SPA hợp lệ; cookie và HTTPS/HSTS phù hợp; file preview có content type và CSP an toàn; response nhạy cảm cần cache policy đúng.
+**Step 4 — HTTP/Browser:** since session cookies are used, keep CSRF on POST/PUT/DELETE; allow CORS only for the legitimate SPA origin; configure cookies and HTTPS/HSTS properly; serve file previews with safe content types and CSP; apply proper cache policies to sensitive responses.
 
-**Bước 5 — Kiểm thử:** tạo một người dùng cùng tenant nhưng không được chia sẻ, một người khác tenant, một quản lý không được phân công, một request share thiếu CSRF, một origin ngoài allowlist, một file upload có nội dung giả mạo và một request GET tải file qua URL lưu trữ trực tiếp. Kiểm tra các hành vi bị từ chối không làm thay đổi ACL hoặc lộ PDF.
+**Step 5 — Testing:** create a same-tenant user without share access, a cross-tenant user, an unassigned manager, a share request missing CSRF, a disallowed origin, a spoofed file upload, and a direct GET to the storage URL. Verify rejected attempts neither alter ACLs nor leak PDFs.
 
-### Mẫu bảng rà soát dùng cho tính năng thật
+### Review Table Template for Real Features
 
-| Câu hỏi cần điền | Ví dụ đối với `POST /api/contracts/42/share` |
+| Question to Fill In | Example for `POST /api/contracts/42/share` |
 | --- | --- |
-| Tài sản nào được tác động? | ACL chia sẻ hợp đồng 42 |
-| Chủ thể nào được phép? | Owner hoặc người có quyền share theo policy |
-| Kiểm tra object-level ở đâu? | Service kiểm tra tenant, owner, ACL |
-| Credential truyền thế nào? | Session cookie |
-| Kiểu tấn công HTTP/browser? | CSRF, session hijacking, CORS sai, URL nhập nhằng |
-| Bảo vệ server? | Authentication, route/method authorization, CSRF, HTTP firewall |
-| Bảo vệ browser? | HTTPS, HSTS, cookie attributes, CSP nếu giao diện nhạy cảm |
-| Kiểm thử từ chối? | Share khác tenant, thiếu token, origin lạ, session hết hạn |
-| Kiểm thử thành công? | Owner share đúng người và ACL thay đổi đúng một lần |
-| Log/audit nào cần thiết? | Ai chia sẻ, tài liệu nào, với ai, kết quả; không ghi cookie |
+| Which asset is affected? | Sharing ACL of contract 42 |
+| Which subject is allowed? | Owner or user with share permission per policy |
+| Where is object-level check enforced? | Service verifies tenant, owner, ACL |
+| How are credentials sent? | Session cookie |
+| HTTP/browser attack vectors? | CSRF, session hijacking, bad CORS, ambiguous URLs |
+| Server protections? | Authentication, route/method authorization, CSRF, HTTP firewall |
+| Browser protections? | HTTPS, HSTS, cookie attributes, CSP on sensitive UI |
+| Negative tests? | Cross-tenant share, missing token, untrusted origin, expired session |
+| Positive tests? | Owner shares with valid recipient and ACL updates exactly once |
+| Required logs/audit? | Who shared, which document, with whom, outcome; omit cookies |
 
-Bảng này phù hợp để rà soát mọi endpoint mới, đặc biệt là những đường đi có bản sao như download/export/preview.
+This table works well for reviewing every new endpoint, especially paths creating copies like downloads, exports, and previews.
 
-## 19. Checklist tổng hợp trước khi phát hành
+## 19. Pre-Release Summary Checklist
 
-- [ ] Mỗi loại tài nguyên có danh mục các endpoint, bản sao, owner và mức nhạy cảm.
-- [ ] Mỗi thao tác có quy tắc **subject × resource × action × context**.
-- [ ] Các route nhạy cảm yêu cầu xác thực và quyền chức năng phù hợp.
-- [ ] Service kiểm tra tenant/owner/ACL và field-level authorization, kể cả download/export.
-- [ ] Mọi thao tác thay đổi trạng thái dùng HTTP method thích hợp; với cookie/session có CSRF token hợp lệ.
-- [ ] CORS chỉ cấp quyền đọc cross-origin cho frontend cần thiết; preflight không bị chặn sai do thiếu cookie.
-- [ ] Có chính sách nội dung cho upload, preview và download; phản hồi có MIME/cache headers hợp lý.
-- [ ] CSP, frame policy và HSTS được kiểm chứng trên browser sau reverse proxy.
-- [ ] HTTP firewall và route matcher xử lý nhất quán URL bất thường.
-- [ ] Session/cookie/token có lifecycle rõ ràng: login, rotation, timeout, logout, revocation theo nhu cầu.
-- [ ] Có test cho tài khoản khác tenant, thiếu authority, thiếu CSRF, file URL vòng, origin lạ và export số lượng lớn.
-- [ ] Log/audit đủ phục vụ truy vết mà không lộ password, session ID, CSRF token hoặc bearer token.
+- [ ] Every resource type has an inventory of endpoints, copies, owners, and sensitivity levels.
+- [ ] Every operation has a **subject × resource × action × context** rule.
+- [ ] Sensitive routes require authentication and appropriate functional permissions.
+- [ ] Services enforce tenant/owner/ACL and field-level authorization, including downloads/exports.
+- [ ] All state-changing actions use proper HTTP methods; cookie/session flows enforce valid CSRF tokens.
+- [ ] CORS grants cross-origin read access only to needed frontends; preflights are not blocked for lacking cookies.
+- [ ] Content policies cover uploads, previews, and downloads; responses set sound MIME/cache headers.
+- [ ] CSP, frame policy, and HSTS are verified in a browser behind the reverse proxy.
+- [ ] HTTP firewall and route matchers handle anomalous URLs consistently.
+- [ ] Sessions/cookies/tokens have a clear lifecycle: login, rotation, timeout, logout, and revocation as needed.
+- [ ] Tests cover cross-tenant accounts, missing authorities, missing CSRF, direct file URLs, untrusted origins, and bulk exports.
+- [ ] Logs/audits support traceability without leaking passwords, session IDs, CSRF tokens, or bearer tokens.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official Reference Documentation
 
-Các tài liệu dưới đây giúp đối chiếu API, mặc định và cách kiểm thử của **phiên bản Spring Security thực tế**. Các đoạn mã trong bài là ví dụ học tập, cần hoàn thiện import, dependency và nghiệp vụ trước khi sử dụng trong ứng dụng.
+The references below help verify APIs, defaults, and testing approaches for your **actual Spring Security version**. Code snippets in this lesson are educational examples; add imports, dependencies, and business logic before production use.
 
 - [Spring Security — Authorize HTTP Requests (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html)
 - [Spring Security — Method Security (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
-- [Spring Security — Authorization trong Reactive](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html)
-- [Spring Security — CSRF trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
-- [Spring Security — CSRF trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
-- [Spring Security — CORS trong Servlet](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html)
-- [Spring Security — CORS trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html)
-- [Spring Security — HTTP response headers trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
-- [Spring Security — HTTP response headers trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
-- [Spring Security — HTTP Firewall trong Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
-- [Spring Security — HTTP Firewall trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html)
+- [Spring Security — Authorization in Reactive](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html)
+- [Spring Security — CSRF in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
+- [Spring Security — CSRF in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
+- [Spring Security — CORS in Servlet](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html)
+- [Spring Security — CORS in WebFlux](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html)
+- [Spring Security — HTTP response headers in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
+- [Spring Security — HTTP response headers in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
+- [Spring Security — HTTP Firewall in Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
+- [Spring Security — HTTP Firewall in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html)
 - [Spring Security — Session Management (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
-- [Spring Security — Testing với MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
-- [Spring Security — Testing với WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
+- [Spring Security — Testing with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
+- [Spring Security — Testing with WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 
-**Điều cần ghi nhớ:** chỉ khi biết **tài sản nào có giá trị, ai được làm gì với tài sản đó, tài sản đi qua các ranh giới HTTP/trình duyệt nào và cách kiểm chứng từng ranh giới**, chúng ta mới có thể thiết kế cấu hình Spring Security đúng mục tiêu. Bảo vệ đường dẫn là bước đầu; bảo vệ dữ liệu và hành động xuyên suốt vòng đời của chúng mới là kết quả cần đạt.
-
+**Takeaway:** only when you know **which assets hold value, who can do what to them, which HTTP/browser boundaries they cross, and how to verify each boundary** can you design targeted Spring Security configurations. Securing paths is the first step; protecting data and actions throughout their entire lifecycle is the goal.

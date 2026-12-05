@@ -1,154 +1,154 @@
-# Lập quy trình chẩn đoán sai số chiều, sai schema và kết quả rỗng
+# Establishing a Diagnostic Workflow for Dimension Mismatches, Schema Errors, and Empty Results
 
-Một ứng dụng Spring AI có thể khởi động bình thường nhưng vẫn ghi vector thất bại, truy vấn không trả Document hoặc trả kết quả có vẻ hợp lý nhưng sai nội dung. Ba nhóm nguyên nhân thường gặp là vector dimension không tương thích, schema/collection không khớp với cấu hình ứng dụng, và truy vấn bị loại hết bởi dữ liệu, filter hoặc similarity threshold.
+A Spring AI application can start cleanly yet still fail vector writes, return zero `Document` items on queries, or return plausible-looking results with wrong content. Three common root cause groups are incompatible vector dimensions, schemas/collections mismatched against application configuration, and queries filtering out everything due to data, filters, or similarity thresholds.
 
-Chẩn đoán đúng cần tách ba lớp: **embedding được tạo ra**, **cấu trúc và dữ liệu đang lưu trong VectorStore**, và **điều kiện của truy vấn**. Chỉ nhìn exception ở tầng controller thường không đủ. Cùng một triệu chứng có thể bắt nguồn từ model đã đổi, ứng dụng kết nối nhầm database, collection rỗng, metadata filter sai kiểu hoặc ngưỡng similarity quá cao.
+Accurate diagnosis requires separating three layers: **generated embeddings**, **structure and data stored in `VectorStore`**, and **query conditions**. Inspecting controller-layer exceptions alone is rarely enough. The exact same symptom can stem from a changed model, the application connecting to the wrong database, an empty collection, wrong metadata filter types, or an overly high similarity threshold.
 
-Bài viết xây dựng một runbook có thể áp dụng cho Spring AI với PgVector, Chroma, Qdrant, Milvus và các VectorStore khác. Quy trình ưu tiên thu thập bằng chứng, kiểm tra không phá hủy, cô lập từng điều kiện truy vấn và chỉ thay đổi schema sau khi đã có kế hoạch chuyển dữ liệu.
+This article builds a runbook applicable to Spring AI with PgVector, Chroma, Qdrant, Milvus, and other `VectorStore` backends. The workflow prioritizes gathering evidence, non-destructive checks, isolating each query condition, and altering schemas only once a data migration plan is ready.
 
-## 1. Nhận diện ba nhóm lỗi
+## 1. Recognizing the Three Failure Groups
 
-| Nhóm lỗi | Biểu hiện thường thấy | Lớp cần kiểm tra đầu tiên |
+| Failure Group | Common Symptoms | Layer to Inspect First |
 |---|---|---|
-| Sai số chiều (dimension mismatch) | Write/query bị từ chối, lỗi vector dimension hoặc vector length | EmbeddingModel và dimension của index/table/collection |
-| Sai schema | Không tìm thấy table/collection, thiếu cột, sai database/schema, lỗi extension hoặc field mapping | Kết nối, schema thực tế và cấu hình VectorStore |
-| Kết quả rỗng | API trả danh sách rỗng dù ứng dụng không báo lỗi | Dữ liệu đã ingest, collection/namespace, filter, topK và threshold |
+| Dimension mismatch | Write/query rejected, vector dimension or vector length errors | `EmbeddingModel` and index/table/collection dimensions |
+| Schema error | Missing table/collection, missing columns, wrong database/schema, extension or field mapping errors | Connection, actual schema, and `VectorStore` configuration |
+| Empty results | API returns an empty list with no application error | Ingested data, collection/namespace, filters, `topK`, and threshold |
 
-Cần phân biệt **lỗi kỹ thuật** với **kết quả hợp lệ nhưng không có dữ liệu phù hợp**. Ví dụ, một filter không khớp Document nào có thể trả danh sách rỗng mà không có exception. Ngược lại, truy vấn thành công không chứng minh embedding space đang đúng: hai model khác nhau nhưng cùng số chiều có thể tạo ra vector không tương thích mà database vẫn chấp nhận.
+Distinguish **technical failures** from **valid results with no matching data**. For example, a filter matching zero `Document` items can return an empty list without throwing an exception. Conversely, a succeeding query does not prove the embedding space is right: two different models sharing the same dimension can generate incompatible vectors that the database still accepts.
 
-## 2. Quy tắc nền tảng: ba điều phải tương thích
+## 2. Foundational Rule: Three Things Must Align
 
-Để retrieval có ý nghĩa, ba thành phần phải thống nhất:
+For meaningful retrieval, three components must align:
 
-1. **Width/dimension:** số phần tử của vector do model tạo ra phải tương thích với vector field hoặc index.
-2. **Embedding space:** vector tài liệu và vector truy vấn phải được tạo trong cùng không gian biểu diễn, thường là cùng model và cùng cấu hình.
-3. **Query side:** query embedding phải dùng đúng model, task type và preprocessing tương ứng với vector đã lưu.
+1. **Width/dimension:** the number of elements produced by the model must match the vector field or index.
+2. **Embedding space:** document vectors and query vectors must be produced in the same representation space—typically the same model and configuration.
+3. **Query side:** query embeddings must use the corresponding model, task type, and preprocessing used for stored vectors.
 
-Dimension chỉ kiểm tra được độ dài. Nó không chứng minh hai vector có cùng ý nghĩa. Nếu một model tạo vector 768 chiều và model khác cũng tạo vector 768 chiều, database có thể chấp nhận cả hai; kết quả tìm kiếm trộn hai embedding space vẫn có thể vô nghĩa.
+Dimensions check length only. They do not prove two vectors share the same semantics. If one model produces 768-dimensional vectors and another also produces 768-dimensional vectors, the database may accept both; search results mixing two embedding spaces can still be meaningless.
 
-Một số embedding provider còn phân biệt cách mã hóa cho document và query, chẳng hạn input type hoặc task type riêng. Trường hợp này phải dùng cấu hình đúng cho từng phía theo hướng dẫn của provider. Không tự đổi model hoặc chế độ embedding ở query path trong khi dữ liệu cũ vẫn được tạo bằng cấu hình khác.
+Some embedding providers also distinguish encoding for documents versus queries, such as separate input types or task types. In those cases, configure each side per provider documentation. Never change the model or embedding mode on the query path while existing data remains embedded with a different configuration.
 
-### 2.1. Ghi nhận fingerprint của embedding
+### 2.1. Recording the Embedding Fingerprint
 
-Với mỗi batch ingest, nên lưu thông tin kỹ thuật có thể dùng để truy vết:
+For each ingestion batch, store technical metadata for traceability:
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 |---|---|---|
-| provider | openai, ollama, mistral | Xác định nhà cung cấp |
-| model | text-embedding-model-A | Xác định model |
-| model revision | version hoặc deployment ID | Phát hiện model được cập nhật |
-| dimension | 768, 1024, 1536 | So sánh với index |
-| task/input type | document, query | Kiểm tra chế độ embedding |
-| preprocessing version | chunk-normalization-v2 | Phát hiện thay đổi tiền xử lý |
-| corpus version | knowledge-2026-11 | Xác định tập dữ liệu đã ingest |
+| provider | `openai`, `ollama`, `mistral` | Identify the provider |
+| model | `text-embedding-model-A` | Identify the model |
+| model revision | version or deployment ID | Detect model updates |
+| dimension | `768`, `1024`, `1536` | Compare against index |
+| task/input type | `document`, `query` | Verify embedding mode |
+| preprocessing version | `chunk-normalization-v2` | Detect preprocessing changes |
+| corpus version | `knowledge-2026-11` | Identify the ingested dataset |
 
-Có thể lưu các giá trị này trong manifest ingestion, cấu hình triển khai hoặc metadata quản trị. Không nhất thiết phải đưa toàn bộ vào metadata của từng chunk nếu điều đó làm tăng kích thước và chi phí; điều quan trọng là có thể xác định chính xác model và pipeline đã tạo dữ liệu.
+Store these values in the ingestion manifest, deployment configuration, or governance metadata. You do not necessarily have to embed all of them into every chunk's metadata if that inflates size and cost; what matters is reliably identifying the exact model and pipeline that produced the data.
 
-## 3. Thu thập bằng chứng trước khi sửa
+## 3. Gathering Evidence Before Making Changes
 
-Khi gặp lỗi, trước tiên ghi lại cấu hình và thời điểm xảy ra. Không drop table, xóa collection, đổi dimension hoặc ingest lại toàn bộ corpus trong bước đầu.
+When an error occurs, first record configuration and timestamps. Never drop tables, delete collections, alter dimensions, or re-ingest the entire corpus as a first step.
 
-### 3.1. Thông tin ứng dụng
+### 3.1. Application Details
 
-Thu thập:
+Collect:
 
-- Spring AI BOM và phiên bản starter VectorStore.
-- Provider đang dùng: PgVector, Chroma, Qdrant, Milvus hoặc provider khác.
-- EmbeddingModel provider, model ID và cấu hình dimension.
-- Tên database, schema, table, collection, namespace hoặc tenant.
-- Các thuộc tính initialize-schema, dimensions, table/collection name và metadata field.
-- SearchRequest thực tế: query, topK, threshold và filter.
-- Thời điểm ingest gần nhất và kết quả job.
-- Request ID, batch ID hoặc trace ID đã được kiểm soát để đối chiếu log.
+- Spring AI BOM and `VectorStore` starter version.
+- Active provider: PgVector, Chroma, Qdrant, Milvus, or another provider.
+- `EmbeddingModel` provider, model ID, and dimension configuration.
+- Database, schema, table, collection, namespace, or tenant name.
+- `initialize-schema`, `dimensions`, table/collection name, and metadata field properties.
+- Actual `SearchRequest`: query, `topK`, threshold, and filters.
+- Most recent ingestion timestamp and job outcome.
+- Controlled request ID, batch ID, or trace ID for log correlation.
 
-### 3.2. Bằng chứng từ VectorStore
+### 3.2. Evidence from VectorStore
 
-Ghi nhận:
+Record:
 
-- Table hoặc collection mà ứng dụng thực sự đang truy cập.
-- Số Document đã ghi và số Document hiện có.
-- Dimension khai báo trong vector field/index.
-- Dimension thực tế của vector mẫu nếu backend cho phép đọc.
-- Tên và kiểu các field content, metadata, embedding, ID.
-- Index và metric similarity đã cấu hình.
-- Tenant/database/namespace/partition đang được chọn.
-- Filter có bao nhiêu kết quả trước và sau khi áp dụng.
+- Actual table or collection accessed by the application.
+- Written `Document` count and current stored `Document` count.
+- Declared dimension on the vector field/index.
+- Actual dimension of a sample vector if the backend permits reading it.
+- Names and types of content, metadata, embedding, and ID fields.
+- Configured index and similarity metric.
+- Active tenant/database/namespace/partition.
+- Result counts before and after applying filters.
 
-### 3.3. Bằng chứng từ embedding provider
+### 3.3. Evidence from the Embedding Provider
 
-Với một chuỗi chẩn đoán không chứa dữ liệu nhạy cảm, gọi cùng EmbeddingModel đang được inject vào VectorStore và ghi lại:
+Using a diagnostic string containing no sensitive data, invoke the exact `EmbeddingModel` injected into `VectorStore` and record:
 
-- Số chiều của vector.
-- Model/provider thực tế.
-- Có lỗi timeout, rate limit hoặc fallback model không.
-- Document và query có dùng cùng cấu hình embedding space không.
+- Vector dimension.
+- Actual model/provider.
+- Any timeout, rate limit, or fallback model errors.
+- Whether document and query paths share the same embedding space configuration.
 
-Không ghi raw query, tài liệu khách hàng, API key hoặc toàn bộ vector vào log production. Khi cần so sánh vector, dùng dữ liệu kiểm thử đã được phê duyệt.
+Do not log raw queries, customer documents, API keys, or full vectors in production logs. Use approved synthetic test data whenever comparing vectors.
 
-## 4. Quy trình chẩn đoán tổng thể
+## 4. Overall Diagnostic Workflow
 
-Thực hiện theo thứ tự sau để mỗi bước loại trừ một nhóm nguyên nhân:
+Follow this sequence so each step eliminates one class of root causes:
 
 ~~~text
-Bắt đầu từ request hoặc batch lỗi
+Start from failing request or batch
              |
              v
-Xác nhận endpoint và target store
+Confirm endpoint and target store
              |
              v
-Kiểm tra embedding model + dimension
+Check embedding model + dimension
              |
              v
-Kiểm tra schema / collection / namespace
+Check schema / collection / namespace
              |
              v
-Kiểm tra số lượng dữ liệu đã ghi
+Check count of written data
              |
              v
-Chạy search tối giản:
-không filter, threshold thấp, topK > 0
+Run minimal search:
+no filter, low threshold, topK > 0
              |
        +-----+------+
        |            |
-     Có kết quả   Rỗng
+  Has results     Empty
        |            |
        v            v
-Thêm filter      Kiểm tra ingest,
-từng điều kiện   target và embedding
+Add filters      Check ingestion,
+one by one       target, and embedding
        |            |
        v            v
-Kiểm tra         Thử direct backend
-threshold        query và query embedding
+Check            Try direct backend
+threshold        query and query embedding
        |            |
        +-----+------+
              |
              v
-Xác nhận metric, ranking và kết quả
+Verify metric, ranking, and results
              |
              v
-Chọn remediation có migration plan
+Choose remediation with a migration plan
 ~~~
 
-Nếu thao tác write thất bại, ưu tiên xử lý dimension và schema trước. Nếu write thành công nhưng search rỗng, không nên mặc định schema sai; hãy kiểm tra target, count, filter và threshold.
+If writes fail, prioritize dimension and schema checks first. If writes succeed but search returns empty, do not assume the schema is wrong; check target, counts, filters, and thresholds.
 
-## 5. Chẩn đoán sai số chiều
+## 5. Diagnosing Dimension Mismatches
 
-### 5.1. Dấu hiệu
+### 5.1. Symptoms
 
-Các biểu hiện thường gặp:
+Common symptoms:
 
-- Database báo vector dimension khác với column/index.
-- Provider từ chối ghi vì số phần tử không đúng.
-- Một batch bị reject dù các Document trước đó đã ghi thành công.
-- Một collection/index vừa đổi embedding model.
-- Query embedding có dimension khác với document embedding.
-- Ứng dụng chạy được sau deploy nhưng truy vấn bắt đầu lỗi vì model hoặc cấu hình mới.
+- Database reports vector dimension differs from column/index.
+- Provider rejects writes due to wrong element count.
+- A batch is rejected even though earlier `Document` items wrote successfully.
+- A collection/index recently switched embedding models.
+- Query embedding has a different dimension than document embeddings.
+- Application runs after deployment, then queries start failing due to a new model or setting.
 
-Thông báo lỗi cụ thể phụ thuộc backend. Không nên viết logic bắt exception dựa trên một chuỗi thông báo cố định; hãy phân loại theo operation, provider error code và nguyên nhân gốc.
+Exact error messages vary by backend. Do not write exception handling logic matching fixed error message strings; classify by operation, provider error code, and root cause.
 
-### 5.2. Đo dimension từ EmbeddingModel
+### 5.2. Measuring Dimension from EmbeddingModel
 
-Ví dụ với Spring AI:
+Example with Spring AI:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -165,7 +165,7 @@ public class EmbeddingDiagnostics {
 
     public int measureDimension() {
         float[] vector = embeddingModel.embed(
-            "Chuỗi kiểm tra dimension không chứa dữ liệu nhạy cảm."
+            "Diagnostic dimension check string without sensitive data."
         );
 
         if (vector == null || vector.length == 0) {
@@ -179,21 +179,21 @@ public class EmbeddingDiagnostics {
 }
 ~~~
 
-Chạy phép đo bằng đúng bean, profile, credentials và model deployment mà service production sử dụng. Một script chạy trên máy cá nhân với model khác không chứng minh ứng dụng đang dùng đúng dimension.
+Run this check using the exact bean, profile, credentials, and model deployment used by the production service. A script run on a local laptop with a different model does not prove the live application uses the right dimension.
 
-Nếu provider có nhiều deployment hoặc alias, ghi lại model/deployment ID thực tế. Một alias có thể được trỏ sang model revision khác mà code không đổi.
+If the provider uses multiple deployments or aliases, log the actual model/deployment ID. An alias can be repointed to a different model revision without any code change.
 
-### 5.3. So sánh document và query embedding
+### 5.3. Comparing Document and Query Embeddings
 
-Trong cùng một cấu hình, đo dimension của cả hai loại input:
+Under the same configuration, measure dimensions for both input types:
 
 ~~~java
 float[] documentVector = embeddingModel.embed(
-    "Nội dung mẫu dùng để kiểm tra document embedding."
+    "Sample content used to check document embedding."
 );
 
 float[] queryVector = embeddingModel.embed(
-    "Câu hỏi mẫu dùng để kiểm tra query embedding."
+    "Sample question used to check query embedding."
 );
 
 if (documentVector.length != queryVector.length) {
@@ -203,99 +203,99 @@ if (documentVector.length != queryVector.length) {
 }
 ~~~
 
-Đoạn kiểm tra này chỉ xác nhận độ dài khi cả hai lời gọi dùng cùng EmbeddingModel. Nếu hệ thống dùng hai model hoặc hai adapter riêng cho document/query, hãy kiểm tra từng bean và xác nhận chúng thuộc cùng embedding space theo tài liệu provider.
+This check verifies length only when both calls share the same `EmbeddingModel`. If the system uses two separate models or adapters for documents and queries, inspect each bean and verify they occupy the same embedding space per provider documentation.
 
-### 5.4. So sánh với dimension của store
+### 5.4. Comparing Against Store Dimensions
 
-Dimension của model không phải dimension của index đang tồn tại. Cần đọc cả hai:
+The model's dimension is not the existing index's dimension. Read both:
 
-| Nguồn | Cần xác định |
+| Source | What to Determine |
 |---|---|
-| EmbeddingModel | Dimension được tạo ra tại runtime |
-| PgVector column | vector(n) hoặc kiểu vector không giới hạn dimension |
-| Chroma collection | Dimension đã được xác lập bởi vector đầu tiên |
-| Qdrant collection | Kích thước vector và distance metric của named vector |
-| Milvus collection | Dimension của vector field và schema collection |
-| Elasticsearch/OpenSearch | dims của dense_vector mapping |
-| Pinecone | Dimension khai báo trên index |
+| `EmbeddingModel` | Dimension produced at runtime |
+| PgVector column | `vector(n)` or unconstrained `vector` type |
+| Chroma collection | Dimension established by the first vector |
+| Qdrant collection | Vector size and distance metric of the named vector |
+| Milvus collection | Vector field dimension and collection schema |
+| Elasticsearch/OpenSearch | `dims` of the `dense_vector` mapping |
+| Pinecone | Dimension declared on the index |
 
-Nếu store đã tồn tại, không suy dimension chỉ từ cấu hình EmbeddingModel mới. Đọc cấu trúc thực tế từ backend.
+If the store already exists, never infer its dimension solely from the new `EmbeddingModel` config. Inspect the actual backend structure.
 
-### 5.5. Trường hợp cùng dimension nhưng khác embedding space
+### 5.5. Same Dimension, Different Embedding Space
 
-Đây là trường hợp nguy hiểm vì thường không có exception.
+This case is dangerous because it usually throws no exception.
 
-Ví dụ:
+Example:
 
-- Corpus được ingest bằng model A, 768 chiều.
-- Sau deploy, query được embed bằng model B, cũng 768 chiều.
-- Database chấp nhận query vector.
-- Search trả về top-k bình thường nhưng ranking không còn đáng tin cậy.
+- Corpus was ingested with model A, 768 dimensions.
+- After deployment, queries are embedded with model B, also 768 dimensions.
+- The database accepts the query vector.
+- Search returns top-k normally, but ranking becomes unreliable.
 
-Cách xác minh:
+How to verify:
 
-1. Kiểm tra manifest của batch ingest.
-2. Kiểm tra model ID/revision ở runtime query.
-3. Kiểm tra task type hoặc input mode.
-4. Kiểm tra preprocessing và normalization.
-5. Chạy một tập query chuẩn có relevance labels.
-6. So sánh Recall@k, MRR hoặc nDCG trước và sau thay đổi.
+1. Check the ingestion batch manifest.
+2. Check the runtime query model ID/revision.
+3. Check task type or input mode.
+4. Check preprocessing and normalization.
+5. Run a standard query set with relevance labels.
+6. Compare `Recall@k`, MRR, or nDCG before and after the change.
 
-Không dùng việc query trả về Document để kết luận embedding space tương thích.
+Never conclude embedding spaces are compatible merely because queries return `Document` items.
 
-## 6. Chẩn đoán sai schema
+## 6. Diagnosing Schema Mismatches
 
-Sai schema có thể xuất hiện khi ứng dụng trỏ nhầm database, schema, table, collection hoặc khi cấu trúc backend khác với mapping mà Spring AI mong đợi.
+Schema errors arise when the application targets the wrong database, schema, table, or collection, or when backend structure diverges from the mapping Spring AI expects.
 
-### 6.1. Dấu hiệu
+### 6.1. Symptoms
 
-- Table hoặc collection không tồn tại.
-- Thiếu cột ID, content, metadata hoặc embedding.
-- Kiểu dữ liệu embedding không đúng.
-- Không có extension hoặc index cần thiết.
-- Spring AI không thể khởi tạo VectorStore.
-- Ứng dụng chạy được nhưng đọc một table khác với nơi batch ingestion đã ghi.
-- Lỗi quyền truy cập schema/table.
-- Filter báo lỗi do metadata field hoặc kiểu dữ liệu không phù hợp.
+- Table or collection does not exist.
+- Missing ID, content, metadata, or embedding column.
+- Incorrect embedding data type.
+- Missing required extension or index.
+- Spring AI fails to initialize `VectorStore`.
+- Application starts, yet reads a different table from where ingestion wrote.
+- Schema/table permission errors.
+- Filters fail due to missing metadata fields or incompatible types.
 
-### 6.2. Kiểm tra cấu hình và schema thực tế
+### 6.2. Checking Configuration Against Actual Schema
 
-Đối chiếu hai phía:
+Cross-check both sides:
 
-| Cấu hình ứng dụng | Đối tượng cần xác minh |
+| Application Configuration | Target to Verify |
 |---|---|
-| JDBC URL / database | Database mà connection thực sự mở |
-| schema-name | Schema chứa table |
-| table-name | Tên table vector |
-| content-field-name | Cột văn bản |
-| metadata-field-name | Cột metadata |
-| embedding-field-name | Cột vector |
-| tenant/database/collection | Đúng phạm vi dữ liệu trên vector database |
-| namespace/partition | Đúng namespace hoặc partition đã ingest |
+| JDBC URL / database | Database the connection actually opens |
+| `schema-name` | Schema containing the table |
+| `table-name` | Vector table name |
+| `content-field-name` | Text column |
+| `metadata-field-name` | Metadata column |
+| `embedding-field-name` | Vector column |
+| tenant/database/collection | Exact data scope in the vector database |
+| namespace/partition | Exact ingested namespace or partition |
 
-Không chỉ xem application.yml. Environment variable, profile, secret và config server có thể ghi đè cấu hình file.
+Do not inspect only `application.yml`. Environment variables, profiles, secrets, and config servers can override file-based settings.
 
-### 6.3. initialize-schema không phải công cụ tự sửa mọi schema
+### 6.3. `initialize-schema` Is Not a Universal Schema-Repair Tool
 
-Nhiều VectorStore của Spring AI yêu cầu bật schema initialization rõ ràng. Ví dụ PgVectorStore mặc định không tự khởi tạo schema nếu chưa bật initialize-schema.
+Many Spring AI `VectorStore` implementations require explicitly enabling schema initialization. For instance, `PgVectorStore` does not initialize schemas by default unless `initialize-schema` is enabled.
 
-Cần hiểu sự khác nhau:
+Understand the distinction:
 
-- Initialization có thể tạo các object còn thiếu theo cấu hình hiện tại.
-- Initialization không có nghĩa tự động chuyển đổi mọi schema cũ sang cấu trúc mới.
-- Initialization không sửa sai database URL hoặc sai collection name.
-- Initialization không tự khắc phục vector dimension của dữ liệu đã tồn tại.
-- Nếu bảng đã có nhưng sai kiểu cột, cần migration có kiểm soát.
+- Initialization can create missing objects according to current config.
+- Initialization does not automatically migrate arbitrary legacy schemas to a new structure.
+- Initialization does not fix wrong database URLs or wrong collection names.
+- Initialization does not fix vector dimensions of existing data.
+- If a table already exists with wrong column types, run a controlled migration.
 
-Không bật chế độ xóa bảng hoặc remove-existing-table chỉ để làm hết lỗi khởi động. Một cấu hình có thể drop dữ liệu hiện có.
+Never enable table-dropping or `remove-existing-table` options merely to silence startup errors. A single flag can drop live data.
 
-## 7. Chẩn đoán schema PgVector
+## 7. Diagnosing PgVector Schemas
 
-PgVector là trường hợp phổ biến trong Spring AI vì schema nằm trong PostgreSQL và có thể kiểm tra bằng SQL.
+PgVector is a common case in Spring AI because its schema lives in PostgreSQL and can be inspected via SQL.
 
-### 7.1. Các extension cần có
+### 7.1. Required Extensions
 
-Tài liệu Spring AI PgVector hiện hành yêu cầu PostgreSQL có các extension:
+Current Spring AI PgVector documentation requires these PostgreSQL extensions:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -303,9 +303,9 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 ~~~
 
-Việc tạo extension cần quyền phù hợp. Nếu database do DBA quản lý, hãy yêu cầu cấp extension theo quy trình quản trị. Không cấp quyền superuser cho ứng dụng chỉ để vượt qua lỗi khởi tạo.
+Creating extensions requires appropriate privileges. If a DBA manages the database, request extensions through administrative channels. Never grant superuser privileges to the application solely to bypass initialization failures.
 
-### 7.2. Kiểm tra database và search_path
+### 7.2. Checking Database and `search_path`
 
 ~~~sql
 SELECT
@@ -316,9 +316,9 @@ SELECT
 SHOW search_path;
 ~~~
 
-Kết quả giúp xác nhận connection đang dùng database, user và schema nào. Một ứng dụng có thể kết nối thành công nhưng vào database khác với database chứa dữ liệu ingest.
+These results confirm which database, user, and schema the connection uses. An application can connect successfully yet land in a different database from the one holding ingested data.
 
-### 7.3. Kiểm tra extension
+### 7.3. Checking Extensions
 
 ~~~sql
 SELECT extname, extversion
@@ -327,9 +327,9 @@ WHERE extname IN ('vector', 'hstore', 'uuid-ossp')
 ORDER BY extname;
 ~~~
 
-Nếu thiếu extension, xác định quyền và phiên bản PostgreSQL/pgvector trước khi cài đặt. Không chạy lệnh cài extension trên nhầm database.
+If extensions are missing, verify privileges and PostgreSQL/pgvector versions before installing. Never run extension installation on the wrong database.
 
-### 7.4. Kiểm tra table và column
+### 7.4. Checking Tables and Columns
 
 ~~~sql
 SELECT table_schema, table_name
@@ -338,7 +338,7 @@ WHERE table_name = 'vector_store'
 ORDER BY table_schema;
 ~~~
 
-Sau khi biết schema thực tế, kiểm tra kiểu cột:
+Once you know the actual schema, inspect column types:
 
 ~~~sql
 SELECT
@@ -352,9 +352,9 @@ WHERE table_schema = 'public'
 ORDER BY ordinal_position;
 ~~~
 
-Với PgVectorStore mặc định, tài liệu Spring AI minh họa các cột ID, content, metadata và embedding. Cột embedding thường có kiểu vector với dimension được khai báo khi tạo bảng. Nếu ứng dụng dùng custom schema/table/column, đối chiếu với các property tương ứng.
+With default `PgVectorStore`, Spring AI documentation shows `id`, `content`, `metadata`, and `embedding` columns. The `embedding` column typically uses type `vector` with dimensions declared at table creation. If the application uses custom schema/table/column names, cross-check against the corresponding properties.
 
-Có thể xem kiểu đầy đủ, bao gồm vector dimension, bằng catalog PostgreSQL:
+Inspect full types, including vector dimensions, via PostgreSQL catalogs:
 
 ~~~sql
 SELECT
@@ -370,9 +370,9 @@ WHERE n.nspname = 'public'
 ORDER BY a.attnum;
 ~~~
 
-Kết quả có thể hiển thị embedding là vector(1536), vector(768) hoặc vector không khai báo dimension. Hãy so sánh với dimension runtime và cấu hình store.
+Output can show `embedding` as `vector(1536)`, `vector(768)`, or unconstrained `vector`. Compare this against runtime dimensions and store configuration.
 
-### 7.5. Kiểm tra số lượng và dimension dữ liệu
+### 7.5. Checking Row Counts and Stored Dimensions
 
 ~~~sql
 SELECT COUNT(*) AS document_count
@@ -387,28 +387,28 @@ GROUP BY vector_dims(embedding)
 ORDER BY dimensions;
 ~~~
 
-Truy vấn thứ hai dùng được khi cột embedding lưu vector có dimension truy vấn được. Nếu column được khai báo vector(n), dữ liệu đã bị ràng buộc theo dimension đó. Nếu column là vector không giới hạn, kiểm tra dữ liệu thực tế càng quan trọng.
+The second query works when the `embedding` column stores vectors with queryable dimensions. If the column is declared `vector(n)`, stored data is already constrained to that width. If the column is unconstrained `vector`, inspecting actual rows becomes even more important.
 
-### 7.6. Kiểm tra cấu hình PgVectorStore
+### 7.6. Checking `PgVectorStore` Configuration
 
-Các property thường cần đối chiếu:
+Common properties to cross-check:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| spring.ai.vectorstore.pgvector.dimensions | Dimension dùng khi tạo vector column |
-| spring.ai.vectorstore.pgvector.initialize-schema | Cho phép khởi tạo schema |
-| spring.ai.vectorstore.pgvector.schema-name | Schema chứa table |
-| spring.ai.vectorstore.pgvector.table-name | Tên table |
-| spring.ai.vectorstore.pgvector.content-field-name | Cột nội dung |
-| spring.ai.vectorstore.pgvector.metadata-field-name | Cột metadata |
-| spring.ai.vectorstore.pgvector.embedding-field-name | Cột vector |
-| spring.ai.vectorstore.pgvector.schema-validation | Kiểm tra schema/table name |
+| `spring.ai.vectorstore.pgvector.dimensions` | Dimension used when creating the vector column |
+| `spring.ai.vectorstore.pgvector.initialize-schema` | Enables schema initialization |
+| `spring.ai.vectorstore.pgvector.schema-name` | Schema containing the table |
+| `spring.ai.vectorstore.pgvector.table-name` | Table name |
+| `spring.ai.vectorstore.pgvector.content-field-name` | Content column |
+| `spring.ai.vectorstore.pgvector.metadata-field-name` | Metadata column |
+| `spring.ai.vectorstore.pgvector.embedding-field-name` | Vector column |
+| `spring.ai.vectorstore.pgvector.schema-validation` | Validates schema/table names |
 
-Nếu không cấu hình dimensions, PgVectorStore có thể lấy dimension từ EmbeddingModel khi tạo schema. Dimension được dùng lúc tạo cột; đổi dimension về sau đòi hỏi cấu trúc bảng mới hoặc migration. Schema validation hữu ích khi dùng custom schema/table name.
+If `dimensions` is omitted, `PgVectorStore` may derive dimensions from `EmbeddingModel` during schema creation. Dimensions apply when creating the column; changing dimensions later requires a new table structure or migration. Schema validation is helpful when using custom schema/table names.
 
-### 7.7. Thử truy vấn trực tiếp
+### 7.7. Testing a Direct Query
 
-Dùng một vector mẫu có đúng dimension của cột. Ví dụ dưới đây chỉ dành cho bảng thử nghiệm vector(3):
+Use a sample vector matching the exact column dimension. The example below is strictly for a `vector(3)` test table:
 
 ~~~sql
 SELECT
@@ -419,43 +419,43 @@ ORDER BY embedding <=> '[0.1, 0.2, 0.3]'::vector
 LIMIT 5;
 ~~~
 
-Không chạy nguyên ví dụ vector(3) trên cột vector(1536). Thay bằng query embedding thật đã được tạo từ đúng model và dimension. Mục đích là xác nhận PostgreSQL có thể đọc vector, áp dụng operator và trả nearest neighbors.
+Do not run the `vector(3)` literal against a `vector(1536)` column. Substitute a real query embedding generated by the exact model and dimension. The goal is confirming PostgreSQL can read vectors, apply the operator, and return nearest neighbors.
 
-## 8. Schema của các VectorStore khác
+## 8. Schemas of Other VectorStore Backends
 
-Không phải mọi backend đều dùng bảng SQL. Cần kiểm tra đúng object model của provider.
+Not every backend uses SQL tables. Inspect the provider's native object model.
 
-| Backend | Những điểm cần kiểm tra |
+| Backend | Items to Check |
 |---|---|
 | Chroma | Host, tenant, database, collection, collection dimension, metadata keys |
-| Qdrant | Endpoint, collection, vector name, size, distance, payload schema và filter |
-| Milvus | Endpoint, database, collection, vector field, dimension, scalar fields, index và load state |
-| Elasticsearch/OpenSearch | Index name, mapping, dense_vector field, dims, similarity và metadata mapping |
-| Pinecone | Index name, dimension, metric và namespace |
-| Redis | Index name, vector field, dimension, algorithm và key prefix |
+| Qdrant | Endpoint, collection, vector name, size, distance, payload schema, and filters |
+| Milvus | Endpoint, database, collection, vector field, dimension, scalar fields, index, and load state |
+| Elasticsearch/OpenSearch | Index name, mapping, `dense_vector` field, `dims`, similarity, and metadata mapping |
+| Pinecone | Index name, dimension, metric, and namespace |
+| Redis | Index name, vector field, dimension, algorithm, and key prefix |
 
-Một số store giữ dimension từ vector đầu tiên; store khác khai báo dimension ngay khi tạo collection/index. Một số provider kiểm tra dimension trước khi ghi, trong khi một số kiểu dữ liệu hoặc cấu hình không giới hạn dimension có thể để database quyết định. Luôn kiểm tra cấu trúc đã tồn tại, không suy từ tên property hoặc starter.
+Some stores lock dimensions from the first inserted vector; others declare dimensions upfront when creating the collection/index. Some providers validate dimensions before writing, while unconstrained types or settings may leave enforcement to the database. Always inspect existing backend structures rather than inferring from property names or starters.
 
-Với Qdrant, kiểm tra collection có named vector hay vector mặc định và request đang truy vấn đúng vector name. Với Milvus, xác nhận collection đã được load và vector field trong schema có đúng dimension. Với Elasticsearch/OpenSearch, mapping của index có thể không tự thay đổi chỉ vì ứng dụng đã đổi cấu hình.
+With Qdrant, check whether the collection uses named vectors or a default vector and ensure requests specify the right vector name. With Milvus, confirm the collection is loaded and the schema's vector field has the right dimension. With Elasticsearch/OpenSearch, index mappings do not automatically change merely because application config changed.
 
-## 9. Chẩn đoán kết quả rỗng
+## 9. Diagnosing Empty Results
 
-Nếu không có exception nhưng search trả danh sách rỗng, kiểm tra theo các lớp dưới đây.
+If no exception occurs yet search returns an empty list, inspect layer by layer below.
 
-### 9.1. Lớp dữ liệu
+### 9.1. Data Layer
 
-- Batch ingestion có hoàn tất không?
-- Có Document nào được gửi vào VectorStore không?
-- Có batch nào bị reject hoặc retry thất bại không?
-- Document có content rỗng sau parser/chunking không?
-- ID có bị ghi vào collection khác không?
-- Có thao tác delete hoặc cleanup sau ingestion không?
+- Did the ingestion batch complete?
+- Were any `Document` items actually sent to `VectorStore`?
+- Were any batches rejected or failed during retries?
+- Did `Document` content become empty after parsing/chunking?
+- Were IDs written to a different collection?
+- Did any delete or cleanup run after ingestion?
 
-Bắt đầu bằng số lượng dữ liệu ở backend. Nếu count bằng 0, điều tra ingestion trước khi điều chỉnh query.
+Start with backend record counts. If count is 0, investigate ingestion before tuning queries.
 
-### 9.2. Lớp target
+### 9.2. Target Layer
 
-Xác nhận truy vấn đang đi tới cùng:
+Confirm queries hit the exact same:
 
 - Database.
 - Schema/table.
@@ -465,13 +465,13 @@ Xác nhận truy vấn đang đi tới cùng:
 - Partition.
 - Index alias.
 
-Một lỗi phổ biến là writer dùng collection A nhưng reader dùng collection B. Cả hai thao tác đều có thể thành công, nhưng reader luôn trả rỗng.
+A classic bug is the writer targeting collection A while the reader queries collection B. Both operations succeed, yet the reader always returns empty.
 
-### 9.3. Lớp filter
+### 9.3. Filter Layer
 
-Tạm bỏ metadata filter trong một lần thử có kiểm soát. Nếu kết quả xuất hiện, thêm lại từng điều kiện một.
+Temporarily remove metadata filters in a controlled test. If results appear, add conditions back one at a time.
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest baseline = SearchRequest.builder()
@@ -484,7 +484,7 @@ List<Document> allCandidates =
     vectorStore.similaritySearch(baseline);
 ~~~
 
-Sau đó thử filter đơn giản:
+Then test a simple filter:
 
 ~~~java
 SearchRequest filtered = SearchRequest.builder()
@@ -498,43 +498,43 @@ List<Document> filteredResults =
     vectorStore.similaritySearch(filtered);
 ~~~
 
-Nếu baseline có kết quả nhưng filtered không có, kiểm tra metadata key, kiểu dữ liệu, giá trị, cách viết hoa/thường và cách provider chuyển portable filter expression thành native filter.
+If the baseline returns results while the filtered query returns none, check metadata keys, data types, values, casing, and how the provider translates portable filter expressions into native filters.
 
-Không bỏ filter ACL hoặc tenant trong production để lấy kết quả. Baseline không filter chỉ dùng trên dữ liệu kiểm thử hoặc môi trường được phép, không được làm lộ dữ liệu tenant khác.
+Never drop ACL or tenant filters in production to get results. Unfiltered baselines belong only in test data or authorized environments without exposing cross-tenant data.
 
-### 9.4. Lớp threshold và topK
+### 9.4. Threshold and `topK` Layer
 
-Spring AI SearchRequest có các tham số quan trọng:
+Spring AI `SearchRequest` exposes key parameters:
 
-- query: văn bản cần tìm.
-- topK: số kết quả tối đa.
-- similarityThreshold: ngưỡng similarity.
-- filterExpression: điều kiện metadata.
+- `query`: search text.
+- `topK`: maximum number of results.
+- `similarityThreshold`: similarity cutoff.
+- `filterExpression`: metadata predicate.
 
-Nếu threshold quá cao, tất cả candidate có thể bị loại. Để chẩn đoán, đặt threshold về mức thấp nhất được provider hỗ trợ hoặc dùng chế độ chấp nhận mọi kết quả theo semantics của store. Sau đó tăng dần và quan sát số lượng kết quả.
+If the threshold is too high, every candidate can be filtered out. For diagnosis, lower the threshold to the minimum supported by the provider or use the store's accept-all setting. Then raise it incrementally while observing result counts.
 
-Đừng nhầm distance với similarity. Một số backend trả distance càng nhỏ càng tốt; abstraction có thể chuyển đổi thành similarity hoặc áp dụng threshold theo quy tắc riêng. Kiểm tra tài liệu provider để hiểu chiều điểm số.
+Do not confuse distance with similarity. Some backends report smaller distances as better; the abstraction may convert them to similarity or apply thresholds using backend-specific rules. Check provider documentation to understand score polarity.
 
-TopK phải lớn hơn 0. Nếu topK bằng 0 hoặc bị cấu hình thành giá trị không hợp lệ, kết quả có thể rỗng hoặc request bị từ chối.
+`topK` must be greater than 0. If `topK` is 0 or configured to an invalid value, results may be empty or the request may be rejected.
 
-### 9.5. Lớp embedding space
+### 9.5. Embedding Space Layer
 
-Nếu backend có dữ liệu và truy vấn không filter vẫn trả kết quả nhưng kết quả không liên quan, hãy quay lại model fingerprint:
+If the backend has data and unfiltered queries return results that are irrelevant, revisit the model fingerprint:
 
-- Document được embed bằng model nào?
-- Query được embed bằng model nào?
-- Có đổi model alias sau khi ingest không?
-- Có đổi task type hoặc input mode không?
-- Có thay preprocessing, normalization hoặc ngôn ngữ không?
-- Query có bị cắt cụt hoặc rewrite sai không?
+- Which model embedded the documents?
+- Which model embedded the query?
+- Did a model alias change after ingestion?
+- Did task type or input mode change?
+- Did preprocessing, normalization, or language change?
+- Was the query truncated or poorly rewritten?
 
-Một embedding space sai thường không làm query rỗng tuyệt đối; nó thường tạo ranking kém hoặc kết quả không liên quan. Vì vậy, hãy phân biệt lỗi rỗng do filter/data với lỗi chất lượng do model mismatch.
+A mismatched embedding space rarely produces strictly zero results; it usually degrades ranking or returns unrelated chunks. Separate empty results caused by filters/data from quality degradation caused by model mismatches.
 
-## 10. Cô lập filter và metadata theo từng điều kiện
+## 10. Isolating Filters and Metadata Condition by Condition
 
-Metadata là nguồn gây kết quả rỗng phổ biến vì filter expression có thể hợp lệ về cú pháp nhưng không khớp dữ liệu.
+Metadata is a frequent source of empty results because a filter expression can be syntactically valid yet match zero records.
 
-Giả sử metadata được ghi như sau:
+Suppose metadata was stored as:
 
 ~~~java
 Map<String, Object> metadata = Map.of(
@@ -545,7 +545,7 @@ Map<String, Object> metadata = Map.of(
 );
 ~~~
 
-Các filter cần giữ đúng kiểu:
+Filters must preserve exact types:
 
 ~~~text
 tenantId == 'tenant-a'
@@ -554,55 +554,55 @@ version == 3
 active == true
 ~~~
 
-Các giá trị sau không tương đương:
+These values are not equivalent:
 
-- Chuỗi "3" và số 3.
-- Boolean true và chuỗi "true".
-- tenant-a và TENANT-A nếu backend so sánh phân biệt chữ hoa/thường.
-- status = active và status = published.
+- String `"3"` and number `3`.
+- Boolean `true` and string `"true"`.
+- `tenant-a` and `TENANT-A` if the backend compares case-sensitively.
+- `status = active` and `status = published`.
 
-Cách cô lập:
+How to isolate:
 
-1. Kiểm tra metadata thực tế của một Document đã lưu.
-2. Thử filter chỉ với một key.
-3. So sánh số lượng kết quả.
-4. Thêm điều kiện thứ hai.
-5. Thêm điều kiện thứ ba.
-6. Kiểm tra AND/OR và toán tử in.
-7. Kiểm tra null hoặc key không tồn tại.
+1. Inspect actual metadata on a stored `Document`.
+2. Test a filter with just one key.
+3. Compare result counts.
+4. Add the second condition.
+5. Add the third condition.
+6. Test `AND`/`OR` and `in` operators.
+7. Check `null` or missing keys.
 
-Nếu filter được tạo từ dữ liệu client, phải validate key và value theo allowlist. Không ghép raw filter string từ request không tin cậy.
+If filters are constructed from client inputs, validate keys and values against an allowlist. Never concatenate raw filter strings from untrusted requests.
 
-## 11. Kiểm tra metric similarity và index
+## 11. Checking Similarity Metrics and Indexes
 
-Khi dữ liệu tồn tại và query trả kết quả nhưng ranking kém, kiểm tra:
+When data exists and queries return results with poor ranking, verify:
 
-- Metric được cấu hình: cosine, dot product hay Euclidean.
-- Index được tạo theo đúng operator/metric.
-- Vector có được normalize theo kỳ vọng không.
-- Embedding model có thay đổi không.
-- Candidate topK có đủ rộng không.
-- Metadata filter có làm thu hẹp tập candidate quá nhiều không.
+- Configured metric: cosine, dot product, or Euclidean.
+- Index created with the matching operator/metric.
+- Whether vectors are normalized as expected.
+- Whether the embedding model changed.
+- Whether candidate `topK` is wide enough.
+- Whether metadata filters narrow the candidate pool too aggressively.
 
-Với PgVector, toán tử và operator class của index phải tương thích với distance metric. Ví dụ cosine distance dùng operator class cosine tương ứng. Một index không phù hợp có thể ảnh hưởng hiệu năng; nó không nhất thiết làm query rỗng. Đừng kết luận schema sai chỉ vì query plan dùng sequential scan.
+With PgVector, index operators and operator classes must match the distance metric. For example, cosine distance uses the corresponding cosine operator class. A mismatched index usually degrades performance rather than returning empty results; do not conclude the schema is broken solely because the query plan uses a sequential scan.
 
-Để chẩn đoán, chạy query trực tiếp trên database bằng vector có dimension đúng và so sánh:
+To diagnose, run a direct query against the database with a correctly dimensioned vector and compare:
 
-- Có row được trả về không?
-- Distance có nằm trong miền hợp lý không?
-- Có filter nào loại kết quả không?
-- Query plan có dùng index không?
-- Số candidate trước và sau filter là bao nhiêu?
+- Are rows returned?
+- Do distances fall within a plausible range?
+- Do any filters exclude results?
+- Does the query plan use the index?
+- What are candidate counts before and after filtering?
 
-Nếu kết quả trực tiếp có nhưng Spring AI trả rỗng, so sánh SQL/request mà provider tạo ra, threshold conversion và metadata filter mapping.
+If direct queries succeed while Spring AI returns empty, compare the SQL/requests generated by the provider, threshold conversions, and metadata filter mappings.
 
-## 12. Mẫu SearchRequest có thể dùng làm baseline
+## 12. Baseline `SearchRequest` Template
 
-Một baseline chẩn đoán nên đơn giản và dễ quan sát:
+A diagnostic baseline should be simple and observable:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Câu hỏi kiểm thử đã được phê duyệt")
+    .query("Approved diagnostic test query")
     .topK(10)
     .similarityThreshold(0.0)
     .build();
@@ -610,212 +610,212 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 
 if (results.isEmpty()) {
-    // Ghi nhận empty-result metric và kiểm tra target/data/filter.
+    // Record empty-result metric and check target/data/filters.
 }
 ~~~
 
-Baseline này không có metadata filter và đặt threshold thấp. Chỉ dùng nó trên môi trường hoặc corpus kiểm thử phù hợp với quyền truy cập. Khi có kết quả, thêm lại filter và threshold theo từng bước để tìm điều kiện gây rỗng.
+This baseline omits metadata filters and sets a low threshold. Use it only in environments or test corpora permitted by access controls. Once results appear, reintroduce filters and thresholds step by step to pinpoint what causes emptiness.
 
-Không ghi nội dung Document đầy đủ vào log. Ghi số lượng, operation, target alias, query ID, threshold và trạng thái filter là đủ cho phần lớn điều tra ban đầu.
+Do not log full `Document` contents. Logging counts, operations, target aliases, query IDs, thresholds, and filter states suffices for most initial investigations.
 
-## 13. Đối chiếu số liệu ingestion và retrieval
+## 13. Reconciling Ingestion and Retrieval Counts
 
-Tạo một bảng đối chiếu cho mỗi batch:
+Create a reconciliation table for each batch:
 
-| Chỉ số | Nguồn | Câu hỏi |
+| Metric | Source | Question |
 |---|---|---|
-| source_count | Reader | Có bao nhiêu nguồn đầu vào? |
-| parsed_document_count | Parser | Bao nhiêu Document được tạo? |
-| chunk_count | Chunker | Bao nhiêu chunk được tạo? |
-| embedding_success_count | EmbeddingModel | Bao nhiêu chunk được embed? |
-| vector_write_success_count | VectorStore | Bao nhiêu vector ghi thành công? |
-| vector_write_failure_count | VectorStore | Bao nhiêu vector bị reject? |
-| backend_row_count | Backend | Có bao nhiêu bản ghi hiện tại? |
-| retrieval_candidate_count | Search | Có bao nhiêu candidate trước filter/threshold nếu backend cung cấp? |
-| retrieval_result_count | Search | Có bao nhiêu Document cuối cùng? |
+| `source_count` | Reader | How many input sources exist? |
+| `parsed_document_count` | Parser | How many `Document` objects were produced? |
+| `chunk_count` | Chunker | How many chunks were produced? |
+| `embedding_success_count` | `EmbeddingModel` | How many chunks were embedded? |
+| `vector_write_success_count` | `VectorStore` | How many vectors wrote successfully? |
+| `vector_write_failure_count` | `VectorStore` | How many vectors were rejected? |
+| `backend_row_count` | Backend | How many records currently exist? |
+| `retrieval_candidate_count` | Search | How many candidates exist pre-filter/threshold if backend exposes it? |
+| `retrieval_result_count` | Search | How many final `Document` items returned? |
 
-Các con số không nhất thiết bằng nhau: một source có thể sinh nhiều chunk, một số chunk có thể bị loại theo policy, và một số store có semantics upsert. Nhưng mọi chênh lệch phải giải thích được.
+Numbers need not be equal: one source yields many chunks, policy may drop some chunks, and some stores use upsert semantics. Every discrepancy, however, must be explainable.
 
-Nếu vector_write_success_count lớn hơn 0 nhưng backend_row_count bằng 0, kiểm tra target và transaction/commit. Nếu backend_row_count lớn hơn 0 nhưng retrieval_result_count bằng 0, kiểm tra query path, filter và threshold.
+If `vector_write_success_count` is greater than 0 while `backend_row_count` is 0, check target and transaction/commits. If `backend_row_count` is greater than 0 while `retrieval_result_count` is 0, check query path, filters, and thresholds.
 
-## 14. Quan sát lỗi bằng logs, metrics và traces
+## 14. Observing Errors with Logs, Metrics, and Traces
 
-Spring AI có instrumentation cho VectorStore operations; metrics có thể phân biệt add, upsert, delete và query, cùng provider như pgvector, Chroma, Qdrant hoặc Milvus.
+Spring AI provides instrumentation for `VectorStore` operations; metrics can distinguish `add`, `upsert`, `delete`, and `query` alongside providers such as pgvector, Chroma, Qdrant, or Milvus.
 
-Nên theo dõi:
+Track:
 
-| Metric/log field | Ý nghĩa |
+| Metric/Log Field | Meaning |
 |---|---|
-| db.system | Provider thực tế |
-| db.operation.name | add, upsert, delete hoặc query |
-| db.collection.name | Collection/table trong trace |
-| db.vector.dimension_count | Dimension của vector khi instrumentation cung cấp |
-| operation latency | Thời gian từng thao tác |
-| error category | Dimension mismatch, schema error, timeout, auth hoặc filter |
-| result count | Số Document trả về |
-| model alias/revision | Model được dùng ở runtime |
-| ingestion batch ID | Liên kết write với source batch |
+| `db.system` | Actual provider |
+| `db.operation.name` | `add`, `upsert`, `delete`, or `query` |
+| `db.collection.name` | Collection/table in traces |
+| `db.vector.dimension_count` | Vector dimension when provided by instrumentation |
+| operation latency | Duration of each operation |
+| error category | Dimension mismatch, schema error, timeout, auth, or filter |
+| result count | Returned `Document` count |
+| model alias/revision | Model used at runtime |
+| ingestion batch ID | Links writes to source batches |
 
-Không đưa raw query, document ID số lượng lớn, tenant ID không giới hạn hoặc embedding payload vào metric labels. Dùng low-cardinality tags cho provider, operation và outcome; dùng trace/log có kiểm soát cho chi tiết request.
+Never put raw queries, high-volume document IDs, unbounded tenant IDs, or embedding payloads into metric labels. Use low-cardinality tags for provider, operation, and outcome; use controlled traces/logs for request details.
 
-Khi điều tra một lần lỗi:
+When investigating a failure:
 
-1. Tìm log theo request ID hoặc trace ID.
-2. Xem span embedding và vector query.
-3. Xác nhận provider và collection/table.
-4. Đối chiếu latency, retry và exception category.
-5. So sánh với metrics cùng thời điểm.
-6. Ghi lại kết quả baseline search và từng filter.
+1. Locate logs by request ID or trace ID.
+2. Inspect embedding and vector query spans.
+3. Confirm provider and collection/table.
+4. Check latency, retries, and exception category.
+5. Compare with metrics from the same time window.
+6. Record results of the baseline search and each added filter.
 
-## 15. Remediation khi dimension đã thay đổi
+## 15. Remediation When Dimensions Have Changed
 
-Nếu model mới có dimension khác, không thể đơn giản đổi property rồi tiếp tục ghi vào table/collection cũ có vector width cố định.
+If a new model has a different dimension, you cannot simply update a property and keep writing into an old fixed-width table/collection.
 
-Một migration an toàn thường gồm:
+A safe migration typically includes:
 
-1. Ghi lại model cũ, dimension cũ và số lượng dữ liệu.
-2. Tạo table/collection/index mới với dimension mới.
-3. Cấu hình EmbeddingModel mới và xác minh vector width.
-4. Re-embed từ nguồn gốc, không dùng vector cũ để giả lập vector mới.
-5. Ghi dữ liệu sang target mới bằng batch có checkpoint.
-6. So sánh số lượng, metadata và relevance evaluation.
-7. Chạy retrieval shadow hoặc canary.
-8. Chuyển read/write routing sang target mới.
-9. Giữ target cũ trong khoảng rollback đã định.
-10. Chỉ xóa target cũ sau khi có phê duyệt và xác nhận backup/retention.
+1. Record the old model, old dimension, and data counts.
+2. Create a new table/collection/index with the new dimension.
+3. Configure the new `EmbeddingModel` and verify vector width.
+4. Re-embed from source material; never reuse old vectors to approximate new vectors.
+5. Write data to the new target in checkpointed batches.
+6. Compare counts, metadata, and relevance evaluation.
+7. Run shadow or canary retrieval.
+8. Switch read/write routing to the new target.
+9. Retain the old target during a defined rollback window.
+10. Delete the old target only after approval and verified backups/retention.
 
-Với PgVector, cách ít rủi ro thường là tạo bảng mới như vector_store_v2 thay vì drop bảng đang phục vụ. Với Chroma/Qdrant/Milvus, tạo collection mới theo dimension/model mới rồi backfill. Tên target mới cần được cấu hình rõ trong ứng dụng.
+With PgVector, the lower-risk path is usually creating a new table such as `vector_store_v2` rather than dropping the live serving table. With Chroma/Qdrant/Milvus, create a new collection for the new dimension/model and backfill. Clearly configure the new target name in the application.
 
-Không trộn vector từ hai embedding space vào cùng collection chỉ vì dimension giống nhau.
+Never mix vectors from two embedding spaces into the same collection just because they share the same dimension.
 
-## 16. Remediation khi schema không khớp
+## 16. Remediation When Schemas Do Not Match
 
-Chọn phương án theo nguyên nhân:
+Pick the remediation matching the root cause:
 
-| Nguyên nhân | Cách xử lý |
+| Cause | Remediation |
 |---|---|
-| Sai database URL | Sửa profile/secret/config mapping rồi xác minh target |
-| Sai schema/table | Sửa property hoặc provision đúng object |
-| Thiếu extension | Yêu cầu DBA cài extension cần thiết |
-| Thiếu table/collection | Provision theo migration hoặc bật initialize-schema trong môi trường được phép |
-| Sai column type | Tạo migration và backfill sang cấu trúc mới |
-| Sai metadata field | Chuẩn hóa mapping và kiểm tra filter |
-| Sai namespace/tenant | Sửa routing và quyền truy cập |
-| Sai index metric | Tạo index phù hợp với metric đã chọn, sau khi kiểm tra dữ liệu |
+| Wrong database URL | Fix profile/secret/config mapping and verify target |
+| Wrong schema/table | Fix property or provision the proper object |
+| Missing extension | Request DBA to install required extensions |
+| Missing table/collection | Provision via migration or enable `initialize-schema` in permitted environments |
+| Wrong column type | Create a migration and backfill into the new structure |
+| Wrong metadata field | Standardize mapping and verify filters |
+| Wrong namespace/tenant | Fix routing and access permissions |
+| Wrong index metric | Create an index matching the chosen metric after verifying data |
 
-Với PgVector, custom schema/table name nên được xác thực bằng cấu hình schema validation. Tên column mặc định có thể được tùy chỉnh cho content, metadata và embedding, nhưng ID column có giới hạn theo implementation. Đọc tài liệu đúng phiên bản trước khi map một bảng legacy.
+With PgVector, custom schema/table names should be validated via schema validation configuration. Default column names can be customized for content, metadata, and embedding, while the ID column has implementation constraints. Read the matching version's documentation before mapping onto a legacy table.
 
-Không để ứng dụng production tự drop table để giải quyết lỗi schema. Dùng migration có version, backup và rollback plan.
+Never let a production application drop tables automatically to resolve schema errors. Use versioned migrations, backups, and rollback plans.
 
-## 17. Remediation khi kết quả rỗng
+## 17. Remediation When Results Are Empty
 
-Nếu dữ liệu và schema đã đúng, xử lý theo thứ tự:
+If data and schema are already sound, proceed in order:
 
-1. Xác nhận reader đang truy vấn đúng tenant/database/collection.
-2. Chạy baseline không filter với topK dương.
-3. Đặt threshold thấp theo semantics provider.
-4. Kiểm tra count và một số metadata record.
-5. Thêm từng filter.
-6. Kiểm tra kiểu metadata và giá trị.
-7. Xác minh query embedding cùng space với document embedding.
-8. Kiểm tra metric/distance và cách chuyển threshold.
-9. Kiểm tra collection/index đã load hoặc sẵn sàng.
-10. Chạy relevance evaluation với query chuẩn.
+1. Confirm the reader queries the exact tenant/database/collection.
+2. Run an unfiltered baseline with positive `topK`.
+3. Set a low threshold per provider semantics.
+4. Inspect counts and sample metadata records.
+5. Re-add filters one by one.
+6. Verify metadata types and values.
+7. Verify query embeddings share the same space as document embeddings.
+8. Check metrics/distances and threshold conversions.
+9. Check whether the collection/index is loaded and ready.
+10. Run relevance evaluations with standard queries.
 
-Nếu baseline có kết quả nhưng kết quả không liên quan, đây là vấn đề ranking/embedding quality chứ không phải empty-result thuần túy. Tách hai loại sự cố để tránh thay schema hoặc ingest lại dữ liệu không cần thiết.
+If the baseline returns results that are irrelevant, this is a ranking/embedding-quality issue rather than a pure empty-result issue. Separate the two incidents to avoid unnecessary schema changes or full re-ingestion.
 
-## 18. Các anti-pattern cần tránh
+## 18. Anti-Patterns to Avoid
 
-### 18.1. Drop table hoặc collection ngay khi gặp lỗi
+### 18.1. Dropping Tables or Collections Immediately on Error
 
-Có thể xóa bằng chứng và dữ liệu gốc. Hãy kiểm tra schema, backup và ownership trước khi thay đổi.
+This can destroy evidence and source data. Check schemas, backups, and ownership before altering anything.
 
-### 18.2. Chỉ so sánh dimension
+### 18.2. Comparing Dimensions Alone
 
-Cùng dimension không bảo đảm cùng embedding space. Kiểm tra model, revision, task type và preprocessing.
+Matching dimensions do not guarantee matching embedding spaces. Check model, revision, task type, and preprocessing.
 
-### 18.3. Bật initialize-schema trong mọi môi trường
+### 18.3. Enabling `initialize-schema` in Every Environment
 
-Initialization không thay thế migration và có thể che giấu việc ứng dụng trỏ nhầm target. Giữ quyền tạo schema ở nơi cần thiết.
+Initialization does not replace migrations and can mask an application pointing at the wrong target. Restrict schema creation permissions appropriately.
 
-### 18.4. Bỏ toàn bộ filter để chữa lỗi production
+### 18.4. Removing All Filters to Fix Production Issues
 
-Có thể làm lộ dữ liệu tenant khác. Baseline không filter chỉ dùng trong phạm vi dữ liệu được phép.
+This risks leaking other tenants' data. Use unfiltered baselines only on authorized test scopes.
 
-### 18.5. Tăng topK để chữa mọi trường hợp rỗng
+### 18.5. Raising `topK` to Cure Every Empty Case
 
-Nếu filter không khớp hoặc collection sai, topK lớn hơn cũng không tạo ra dữ liệu. Tách từng lớp nguyên nhân.
+If filters do not match or the collection is wrong, a larger `topK` still yields zero documents. Isolate each layer of causes.
 
-### 18.6. Hạ threshold vĩnh viễn chỉ để có kết quả
+### 18.6. Permanently Lowering Thresholds Just to Get Results
 
-Threshold thấp có thể trả nhiều nội dung không liên quan. Chỉ hạ tạm thời trong chẩn đoán rồi hiệu chỉnh bằng relevance labels.
+Low thresholds can return irrelevant content. Lower thresholds only temporarily during diagnosis, then calibrate using relevance labels.
 
-### 18.7. Re-embed không có version và checkpoint
+### 18.7. Re-Embedding Without Versions or Checkpoints
 
-Job có thể tạo dữ liệu trùng, mất khả năng rollback hoặc trộn model. Dùng stable IDs, batch checkpoints và target version riêng.
+Jobs risk creating duplicates, losing rollback capability, or mixing models. Use stable IDs, batch checkpoints, and separate target versions.
 
-### 18.8. Dựa vào log “write success” mà không kiểm tra backend
+### 18.8. Relying on "Write Success" Logs Without Checking the Backend
 
-Write request thành công chưa chứng minh reader đang dùng đúng target hoặc transaction đã commit. Đối chiếu backend count và query trực tiếp.
+A successful write request does not prove readers target the right store or that transactions committed. Reconcile backend counts and run direct queries.
 
-## 19. Runbook ngắn cho sự cố production
+## 19. Short Production Incident Runbook
 
-| Bước | Hành động | Kết quả cần ghi |
+| Step | Action | Evidence to Record |
 |---|---|---|
-| 1 | Phân loại exception hay empty result | error category / empty |
-| 2 | Ghi model và dimension runtime | provider, model, dimension |
-| 3 | Xác nhận target | database, schema, table/collection, tenant |
-| 4 | Kiểm tra schema | field, type, dimension, index |
-| 5 | Kiểm tra data count | row/document count |
-| 6 | Chạy baseline search an toàn | result count, top scores |
-| 7 | Thêm filter từng bước | count sau từng filter |
-| 8 | Kiểm tra threshold | count trước/sau threshold |
-| 9 | So sánh embedding space | model revision và task type |
-| 10 | Chọn remediation | config fix, migration hoặc re-embedding |
-| 11 | Đánh giá lại | Recall@k, MRR, nDCG và latency |
-| 12 | Lưu incident evidence | trace ID, batch ID, thay đổi đã thực hiện |
+| 1 | Classify exception vs. empty result | error category / empty |
+| 2 | Record runtime model and dimension | provider, model, dimension |
+| 3 | Confirm target | database, schema, table/collection, tenant |
+| 4 | Inspect schema | fields, types, dimensions, index |
+| 5 | Inspect data count | row/document count |
+| 6 | Run safe baseline search | result count, top scores |
+| 7 | Add filters step by step | count after each filter |
+| 8 | Check threshold | count before/after threshold |
+| 9 | Compare embedding space | model revision and task type |
+| 10 | Choose remediation | config fix, migration, or re-embedding |
+| 11 | Re-evaluate | `Recall@k`, MRR, nDCG, and latency |
+| 12 | Archive incident evidence | trace ID, batch ID, changes applied |
 
-Mỗi sự cố nên có một kết luận rõ: dimension mismatch, embedding-space mismatch, schema/target mismatch, ingest thiếu dữ liệu, filter mismatch, threshold quá cao hay ranking quality giảm. Tránh đóng incident bằng kết luận chung chung như “vector database lỗi”.
+Every incident should end with a clear conclusion: dimension mismatch, embedding-space mismatch, schema/target mismatch, missing ingested data, filter mismatch, overly high threshold, or degraded ranking quality. Avoid closing incidents with vague summaries like "vector database error".
 
-## 20. Checklist trước khi đóng sự cố
+## 20. Pre-Closure Checklist
 
-- [ ] Đã xác nhận database/collection/namespace mà writer và reader sử dụng.
-- [ ] Đã đo dimension của EmbeddingModel đang chạy.
-- [ ] Đã kiểm tra dimension của vector field/index/collection.
-- [ ] Đã xác minh document và query embedding cùng embedding space.
-- [ ] Đã ghi nhận model provider, revision và task type.
-- [ ] Đã kiểm tra preprocessing và chunk version.
-- [ ] Đã xác nhận schema, table/collection và column mapping.
-- [ ] Đã kiểm tra extension và quyền database nếu dùng PgVector.
-- [ ] Đã xác nhận initialize-schema phù hợp với môi trường.
-- [ ] Đã kiểm tra số lượng Document thực tế ở backend.
-- [ ] Đã chạy baseline search không filter trong phạm vi dữ liệu được phép.
-- [ ] Đã kiểm tra topK và similarity threshold.
-- [ ] Đã thêm lại metadata filter từng điều kiện.
-- [ ] Đã kiểm tra kiểu dữ liệu và giá trị metadata.
-- [ ] Đã kiểm tra distance metric và index configuration.
-- [ ] Đã đối chiếu ingestion count với backend count.
-- [ ] Đã ghi lại trace/log evidence mà không lộ dữ liệu nhạy cảm.
-- [ ] Nếu đổi dimension, đã tạo target mới và re-embed bằng model tương ứng.
-- [ ] Nếu đổi schema, đã có migration, backup và rollback plan.
-- [ ] Đã chạy relevance evaluation sau khi sửa.
-- [ ] Đã xác nhận không có filter hoặc quyền truy cập bị nới lỏng ngoài ý muốn.
+- [ ] Confirmed the database/collection/namespace used by both writer and reader.
+- [ ] Measured the dimension of the running `EmbeddingModel`.
+- [ ] Verified the dimension of the vector field/index/collection.
+- [ ] Verified document and query embeddings share the same embedding space.
+- [ ] Recorded model provider, revision, and task type.
+- [ ] Checked preprocessing and chunk versions.
+- [ ] Confirmed schema, table/collection, and column mappings.
+- [ ] Checked extensions and database permissions if using PgVector.
+- [ ] Confirmed `initialize-schema` matches the environment.
+- [ ] Checked actual `Document` counts in the backend.
+- [ ] Ran an unfiltered baseline search within authorized data scope.
+- [ ] Checked `topK` and similarity thresholds.
+- [ ] Re-applied metadata filters one condition at a time.
+- [ ] Verified metadata types and values.
+- [ ] Checked distance metric and index configuration.
+- [ ] Reconciled ingestion counts against backend counts.
+- [ ] Recorded trace/log evidence without exposing sensitive data.
+- [ ] If dimensions changed, created a new target and re-embedded with the matching model.
+- [ ] If schema changed, prepared migration, backup, and rollback plans.
+- [ ] Ran relevance evaluation after the fix.
+- [ ] Confirmed no filters or access permissions were unintentionally relaxed.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Chẩn đoán phải tách embedding, schema/data và query conditions.
-- Dimension là số chiều; embedding space còn phụ thuộc model, revision, task type và preprocessing.
-- Hai model có cùng dimension vẫn có thể tạo vector không tương thích mà không phát sinh exception.
-- Với PgVector, kiểm tra database, schema, extension, table, column type và dimension thực tế.
-- initialize-schema mặc định tắt ở PgVectorStore hiện hành; bật nó không thay thế migration cho schema đã tồn tại nhưng sai.
-- Với các backend collection-based, kiểm tra tenant, database, collection, namespace, vector name và dimension.
-- Kết quả rỗng cần được điều tra qua count, target, filter, threshold và topK theo thứ tự.
-- Thử baseline không filter chỉ trong phạm vi quyền được phép; không bỏ ACL trong production.
-- Không drop table/collection hoặc re-embed toàn bộ corpus khi chưa có bằng chứng và kế hoạch rollback.
-- Khi đổi dimension hoặc embedding space, tạo target mới, re-embed từ nguồn và chuyển traffic theo từng bước.
-- Dùng logs, metrics, traces và relevance evaluation để xác nhận sự cố đã được khắc phục.
+- Diagnosis must separate embeddings, schema/data, and query conditions.
+- Dimension is vector width; embedding space also depends on model, revision, task type, and preprocessing.
+- Two models with the same dimension can still produce incompatible vectors without raising exceptions.
+- With PgVector, verify database, schema, extensions, table, column types, and actual dimensions.
+- `initialize-schema` defaults to off in current `PgVectorStore`; enabling it does not replace migrations for existing misconfigured schemas.
+- With collection-based backends, verify tenant, database, collection, namespace, vector name, and dimensions.
+- Empty results must be investigated in order across count, target, filters, threshold, and `topK`.
+- Run unfiltered baselines only within authorized scopes; never bypass ACLs in production.
+- Never drop tables/collections or re-embed an entire corpus without evidence and a rollback plan.
+- When changing dimensions or embedding spaces, create a new target, re-embed from sources, and shift traffic incrementally.
+- Use logs, metrics, traces, and relevance evaluation to confirm the incident is resolved.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI – PgVector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
@@ -826,4 +826,3 @@ Mỗi sự cố nên có một kết luận rõ: dimension mismatch, embedding-s
 - [Spring AI – Milvus Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html)
 
 Property names, schema initialization behavior, vector dimension validation and provider-specific filter semantics can change between releases. Verify the Spring AI BOM, vector-store implementation and database version used by the application before applying a production migration.
-

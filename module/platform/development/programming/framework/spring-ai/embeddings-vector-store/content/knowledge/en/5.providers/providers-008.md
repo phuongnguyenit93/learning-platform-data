@@ -1,58 +1,58 @@
-# Ghi nhận định danh, phiên bản và cấu hình mô hình để tái lập kết quả
+# Recording Model Identifiers, Versions, and Configuration for Reproducibility
 
-Một hệ thống tìm kiếm ngữ nghĩa có thể trả về kết quả khác nhau sau vài tuần dù mã nguồn ứng dụng không thay đổi. Nguyên nhân có thể đến từ việc provider cập nhật mô hình đứng sau một tên model, nhóm vận hành đổi số chiều embedding, pipeline chia tài liệu thành chunk khác trước hoặc truy vấn dùng một cấu hình khác. Nếu chỉ lưu vector mà không ghi nhận cách tạo ra vector đó, nhóm phát triển khó giải thích vì sao kết quả thay đổi và khó xây dựng lại index một cách đáng tin cậy.
+A semantic search system can return different results after a few weeks even when the application's source code has not changed. The cause might be a provider updating the underlying model behind a model name, operations changing embedding dimensions, the pipeline chunking documents differently than before, or queries using a different configuration. If you store vectors without recording how they were generated, the development team cannot easily explain why results shifted or rebuild the index reliably.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, cần quản lý định danh provider, model, phiên bản và cấu hình embedding như một phần của dữ liệu vận hành. Mục tiêu là biết mỗi vector được tạo từ nguồn dữ liệu nào, bằng mô hình và pipeline nào, đồng thời có đủ thông tin để tái tạo hoặc đánh giá lại kết quả. Spring AI cung cấp abstraction `EmbeddingModel` và `VectorStore`; ứng dụng vẫn cần tổ chức thông tin provenance và phiên bản phù hợp với yêu cầu của mình.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, manage provider identifiers, model IDs, versions, and embedding configuration as operational data. The goal is to know which data source, model, and pipeline generated each vector, while retaining enough metadata to reproduce or re-evaluate results. Spring AI provides the `EmbeddingModel` and `VectorStore` abstractions; the application remains responsible for organizing provenance and versioning aligned with its requirements.
 
-## 1. Vì sao cần ghi nhận định danh mô hình?
+## 1. Why Record Model Identifiers?
 
-Tên model mà ứng dụng truyền cho API không phải lúc nào cũng xác định một bản triển khai bất biến. Provider có thể duy trì một alias ổn định nhưng cập nhật model phía sau alias đó. Một số provider có snapshot hoặc revision cố định; một số khác chỉ công bố tên model và không cam kết giữ nguyên trọng số theo thời gian.
+The model name passed by an application to an API does not always identify an immutable deployment. A provider may maintain a stable alias while updating the underlying model behind that alias. Some providers expose pinned snapshots or revisions; others only publish a model name without guaranteeing unchanging weights over time.
 
-Vì vậy, lưu mỗi giá trị `model = ...` là chưa đủ. Khi điều tra một thay đổi trong chất lượng truy xuất, cần trả lời được những câu hỏi như:
+Therefore, storing only `model = ...` is insufficient. When investigating a shift in retrieval quality, you need to answer questions such as:
 
-- Ứng dụng đã gọi provider nào, endpoint hoặc region nào?
-- Request sử dụng model ID, deployment hoặc snapshot nào?
-- Provider có công bố model revision, API version hay response model identifier không?
-- Vector có bao nhiêu chiều và được chuẩn hóa theo cách nào?
-- Nội dung đầu vào đã được chuẩn hóa, tách chunk và bổ sung chỉ dẫn như thế nào?
-- Những tham số truy xuất nào được dùng khi đánh giá kết quả?
+- Which provider, endpoint, or region did the application call?
+- Which model ID, deployment, or snapshot did the request target?
+- Did the provider expose a model revision, API version, or response model identifier?
+- How many dimensions does the vector have, and how was it normalized?
+- How was the input text normalized, chunked, and augmented with instructions?
+- Which retrieval parameters were active when evaluating results?
 
-Thông tin này giúp so sánh hai lần chạy, khôi phục cấu hình cũ khi provider còn hỗ trợ và xác định liệu khác biệt đến từ mô hình, dữ liệu, cách tiền xử lý hay truy vấn.
+This information makes it possible to compare two runs, restore an earlier configuration if still supported by the provider, and determine whether differences stem from the model, data, preprocessing, or query.
 
-## 2. Phân biệt model ID, phiên bản và API version
+## 2. Distinguishing Model ID, Model Version, and API Version
 
-Các trường định danh có vai trò khác nhau và không nên gộp chúng thành một chuỗi chung.
+Identifier fields serve distinct purposes and should not be collapsed into a single string.
 
-| Thông tin | Ý nghĩa | Ví dụ minh họa |
+| Field | Meaning | Example |
 |---|---|---|
-| Provider | Nhà cung cấp hoặc nền tảng phục vụ embedding | `openai`, `azure-openai`, `local-onnx` |
-| Endpoint/region | Điểm kết nối hoặc khu vực triển khai | Endpoint của tổ chức, region của dịch vụ |
-| Model ID | Tên model mà request yêu cầu | `text-embedding-3-small` |
-| Deployment ID | Tên deployment do tổ chức đặt khi provider yêu cầu | `knowledge-embedding-prod` |
-| Model revision/snapshot | Bản model cụ thể nếu provider công bố và cho phép chọn | Revision hoặc snapshot identifier |
-| Provider API version | Phiên bản giao thức/API mà client gọi | API version được provider yêu cầu |
-| SDK/integration version | Phiên bản thư viện client và Spring AI integration | Phiên bản starter Spring AI và SDK tương ứng |
+| Provider | Vendor or platform serving embeddings | `openai`, `azure-openai`, `local-onnx` |
+| Endpoint/region | Connection endpoint or deployment region | Organization endpoint, service region |
+| Model ID | Model name requested by the call | `text-embedding-3-small` |
+| Deployment ID | Organization-defined deployment name when required by provider | `knowledge-embedding-prod` |
+| Model revision/snapshot | Specific model build if published and selectable by provider | Revision or snapshot identifier |
+| Provider API version | Protocol/API version invoked by the client | API version required by the provider |
+| SDK/integration version | Client library and Spring AI integration version | Spring AI starter and corresponding SDK version |
 
-`Model ID` cho biết ứng dụng yêu cầu model nào; `model revision` xác định bản model cụ thể nếu provider có cung cấp; `API version` xác định hợp đồng giao tiếp. Nâng cấp SDK hoặc Spring AI integration không đồng nghĩa provider đã đổi model. Ngược lại, provider có thể thay model phía sau một alias mà không cần ứng dụng nâng cấp SDK.
+`Model ID` states which model the application requested; `model revision` pinpoints the specific model build when provided by the vendor; `API version` defines the communication contract. Upgrading the SDK or Spring AI integration does not imply the provider changed the model. Conversely, a provider can swap the model behind an alias without the application upgrading its SDK.
 
-Nếu provider không công bố revision bất biến, hãy ghi rõ điều đó trong manifest, chẳng hạn `revision-tracking: provider-managed`. Không tự tạo một revision giả bằng ngày triển khai rồi coi nó là phiên bản trọng số của provider. Có thể dùng thời điểm triển khai làm mốc vận hành, nhưng phải phân biệt nó với phiên bản model do nhà cung cấp xác nhận.
+If a provider does not publish an immutable revision, record that explicitly in the manifest—such as `revision-tracking: provider-managed`. Never invent a fake revision from a deployment date and treat it as the provider's weight version. You may record deployment timestamps as operational milestones, while keeping them distinct from vendor-confirmed model versions.
 
-## 3. Ghi nhận cấu hình tạo embedding
+## 3. Recording Embedding Generation Configuration
 
-Model chỉ là một phần của pipeline. Hai lần gọi cùng model vẫn có thể tạo ra vector khác nhau nếu các tùy chọn, nội dung đầu vào hoặc bước tiền xử lý khác nhau. Một hồ sơ embedding nên ghi nhận ít nhất các nhóm thông tin sau:
+The model is only one part of the pipeline. Two calls to the same model can still yield different vectors if options, input text, or preprocessing steps differ. An embedding profile should record at least the following groups of details:
 
-1. **Provider và model:** provider, endpoint/region ở mức cần thiết, model ID, deployment và revision nếu có.
-2. **Tham số request:** dimensions, encoding format, task type, input instruction hoặc các tùy chọn riêng mà provider thực sự hỗ trợ.
-3. **Tiền xử lý văn bản:** chuẩn hóa Unicode, loại bỏ nội dung thừa, xử lý HTML, cách ghép tiêu đề với nội dung và phiên bản quy tắc tiền xử lý.
-4. **Chunking:** thuật toán, kích thước chunk, phần overlap, quy tắc tách theo heading hoặc ranh giới câu và phiên bản triển khai.
-5. **Đầu ra vector:** số chiều, kiểu dữ liệu, quy tắc normalization nếu có và phép đo khoảng cách được index sử dụng.
-6. **Môi trường chạy:** phiên bản Spring AI, provider SDK, phiên bản ứng dụng và thời điểm tạo index.
+1. **Provider and model:** provider, endpoint/region as needed, model ID, deployment, and revision if available.
+2. **Request parameters:** dimensions, encoding format, task type, input instructions, or provider-specific options actually supported.
+3. **Text preprocessing:** Unicode normalization, boilerplate stripping, HTML handling, how titles are joined with body text, and the preprocessing ruleset version.
+4. **Chunking:** algorithm, chunk size, overlap, heading or sentence boundary splitting rules, and implementation version.
+5. **Vector output:** dimensions, data type, normalization rules if any, and the distance metric used by the index.
+6. **Runtime environment:** Spring AI version, provider SDK, application version, and index creation timestamp.
 
-Với RAG, cần ghi nhận riêng cấu hình truy xuất như `top-k`, similarity threshold, metadata filter và reranker. Các giá trị này không tạo ra embedding nhưng ảnh hưởng trực tiếp đến tập kết quả được đưa vào bước sinh câu trả lời. Không nên gộp cấu hình truy xuất vào model revision.
+For RAG, separately record retrieval settings such as `top-k`, similarity threshold, metadata filters, and reranker configuration. These values do not produce embeddings, yet they directly determine the result set passed to answer generation. Do not fold retrieval settings into the model revision.
 
-## 4. Tạo hồ sơ embedding có phiên bản trong ứng dụng
+## 4. Creating Versioned Embedding Profiles in the Application
 
-Ứng dụng có thể định nghĩa một namespace riêng để lưu các thông tin cần theo dõi. Các thuộc tính trong `app.embedding.*` dưới đây là cấu hình do ứng dụng tự quy ước; chúng không phải toàn bộ property chuẩn của Spring AI hay của mọi provider.
+An application can define a dedicated namespace to store tracked metadata. The `app.embedding.*` properties below are application-defined conventions; they are not universal Spring AI or provider properties.
 
 ```yaml
 app:
@@ -73,9 +73,9 @@ app:
     spring-ai-version: ${SPRING_AI_VERSION:managed-by-build}
 ```
 
-Các giá trị trên chỉ minh họa một hồ sơ. Chỉ ghi `dimensions`, `encoding-format` hoặc `normalization` nếu provider và integration đang dùng thực sự hỗ trợ và ứng dụng biết giá trị hiệu lực. `provider-managed` và `default` là nhãn mô tả do ứng dụng quy ước, không phải giá trị request bắt buộc gửi tới API. Thông tin xác thực như API key không thuộc manifest này.
+The values above illustrate one profile. Only record `dimensions`, `encoding-format`, or `normalization` when actually supported by your provider and integration and when the application knows the effective value. `provider-managed` and `default` are application-defined descriptive labels, not mandatory request values sent to the API. Secrets such as API keys do not belong in this manifest.
 
-Có thể bind phần cấu hình do ứng dụng quản lý bằng `@ConfigurationProperties`:
+You can bind application-managed profile settings with `@ConfigurationProperties`:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -99,13 +99,13 @@ public record EmbeddingProfileProperties(
 ) {}
 ```
 
-Đăng ký bằng `@ConfigurationPropertiesScan` hoặc cơ chế enable tương ứng. Bean này lưu mô tả hồ sơ để ghi nhận và kiểm tra; nó không tự cấu hình provider nếu các trường không được nối với property hoặc adapter tương ứng. Cấu hình gọi provider vẫn phải dùng namespace và kiểu options mà integration Spring AI hỗ trợ.
+Register it via `@ConfigurationPropertiesScan` or the appropriate enablement mechanism. This bean holds the profile descriptor for logging and validation; it does not configure the provider on its own unless its fields are wired into the corresponding properties or adapters. Provider invocation still relies on the namespaces and option types supported by the Spring AI integration.
 
-## 5. Lưu manifest ở cấp index và provenance ở cấp tài liệu
+## 5. Storing Index-Level Manifests and Document-Level Provenance
 
-Không nhất thiết lặp lại toàn bộ manifest trong metadata của mọi chunk. Một cách tổ chức dễ quản lý là lưu hồ sơ đầy đủ ở cấp index hoặc collection, sau đó gắn `profile_id` cùng thông tin nguồn cần thiết vào từng `Document`.
+You do not need to repeat the entire manifest inside every chunk's metadata. A manageable organization stores the full profile at the index or collection level, then attaches `profile_id` and essential source fields to each `Document`.
 
-Ví dụ manifest ở cấp index:
+Example index-level manifest:
 
 ```json
 {
@@ -121,7 +121,7 @@ Ví dụ manifest ở cấp index:
 }
 ```
 
-Metadata ở cấp chunk có thể lưu những trường như:
+Chunk-level metadata might store fields such as:
 
 ```json
 {
@@ -134,14 +134,14 @@ Metadata ở cấp chunk có thể lưu những trường như:
 }
 ```
 
-Trong Spring AI, metadata được gắn với `Document` và được `VectorStore` lưu cùng tài liệu theo khả năng của backend. Ví dụ minh họa:
+In Spring AI, metadata attaches to `Document` and is persisted alongside the document by `VectorStore` according to backend capabilities. Illustrative example:
 
 ```java
 import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document chunk = new Document(
-    "Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.",
+    "Employees submit leave requests to their direct manager.",
     Map.of(
         "source_id", "leave-policy",
         "source_revision", "sha256:source-content-hash",
@@ -154,15 +154,15 @@ Document chunk = new Document(
 vectorStore.add(java.util.List.of(chunk));
 ```
 
-Đây là ví dụ về cách tổ chức metadata; `vectorStore` là bean đã cấu hình và embedding được tạo theo hồ sơ tương ứng. Cần tránh đưa API key, password, token, nội dung nhạy cảm hoặc thông tin cá nhân không cần thiết vào metadata. Metadata có thể xuất hiện trong kết quả tìm kiếm, log hoặc bản export dữ liệu nên phải tuân theo chính sách truy cập của hệ thống.
+This illustrates metadata organization; `vectorStore` is a configured bean and embeddings are generated under the corresponding profile. Avoid placing API keys, passwords, tokens, sensitive payloads, or unnecessary personal data into metadata. Metadata can surface in search results, logs, or data exports, so it must comply with system access policies.
 
-## 6. Fingerprint cấu hình để phát hiện thay đổi
+## 6. Configuration Fingerprinting to Detect Drift
 
-Một `profile_id` có ý nghĩa vận hành khi nó trỏ tới một manifest bất biến. Nếu chỉnh model, dimensions, preprocessing hoặc chunking nhưng vẫn giữ nguyên ID, nhóm vận hành sẽ không thể biết vector trong index được tạo từ cấu hình nào.
+A `profile_id` carries operational meaning only when it points to an immutable manifest. If you modify the model, dimensions, preprocessing, or chunking while reusing the same ID, operations cannot tell which configuration produced the vectors inside the index.
 
-Có thể tính fingerprint từ biểu diễn chuẩn hóa của các trường không bí mật trong manifest, ví dụ JSON với thứ tự key ổn định rồi áp dụng SHA-256. Fingerprint giúp phát hiện cấu hình thay đổi ngoài dự kiến và so sánh hai môi trường. Không đưa secret vào nội dung hash; nếu secret thay đổi thì quản lý riêng bằng hệ thống secret/versioning.
+You can compute a fingerprint from a canonical representation of non-secret manifest fields—such as JSON with deterministic key ordering hashed with SHA-256. Fingerprinting detects unintended configuration drift and facilitates comparing two environments. Never include secrets in the hash input; manage secret rotation separately via your secret/versioning system.
 
-Ví dụ cấu trúc bản ghi hồ sơ trong cơ sở dữ liệu quan hệ:
+Example relational database schema for profile records:
 
 ```sql
 CREATE TABLE embedding_profile (
@@ -178,48 +178,48 @@ CREATE TABLE embedding_profile (
 );
 ```
 
-Đây là schema minh họa; có thể dùng bảng, file manifest có version trong artifact store hoặc hệ thống registry nội bộ. Điều quan trọng là hồ sơ được lưu cùng vòng đời index và không bị sửa âm thầm sau khi đã dùng để tạo vector.
+This is an illustrative schema; you can use a table, versioned manifest files in an artifact store, or an internal registry service. What matters is storing the profile alongside the index lifecycle and never mutating it silently once used to generate vectors.
 
-## 7. Quy trình tái lập một index
+## 7. Workflow for Reproducing an Index
 
-Khi cần dựng lại index hoặc điều tra kết quả cũ, hãy dùng một quy trình có thể kiểm tra từng bước:
+When rebuilding an index or investigating historical results, follow an auditable step-by-step workflow:
 
-1. **Xác định nguồn dữ liệu:** tìm đúng phiên bản tài liệu hoặc bản snapshot nguồn đã dùng. Hash nội dung giúp phát hiện nguồn đã thay đổi.
-2. **Đọc manifest:** lấy provider, model ID, revision/API version, dimensions và fingerprint của hồ sơ embedding.
-3. **Khôi phục pipeline:** dùng đúng phiên bản mã tiền xử lý, chunker, quy tắc chuẩn hóa và tham số chunking.
-4. **Kiểm tra khả năng tái sử dụng model:** xác nhận provider còn cung cấp đúng revision. Nếu chỉ có alias do provider quản lý, ghi nhận giới hạn này trước khi chạy lại.
-5. **Tạo index mới:** cấu hình schema và chỉ mục theo đúng dimensions, kiểu vector và metric.
-6. **Nạp dữ liệu và đánh giá:** tạo embedding, lưu metadata, chạy tập truy vấn chuẩn và so sánh kết quả với baseline.
-7. **Ghi nhận lần chạy:** lưu thời điểm, phiên bản ứng dụng, SDK, fingerprint manifest và kết quả đánh giá.
+1. **Locate the source data:** retrieve the exact document version or source snapshot used originally. Content hashes help detect whether sources changed.
+2. **Read the manifest:** fetch the provider, model ID, revision/API version, dimensions, and embedding profile fingerprint.
+3. **Restore the pipeline:** run the matching version of preprocessing code, chunker, normalization rules, and chunking parameters.
+4. **Verify model availability:** confirm the provider still serves the exact revision. If only a provider-managed alias exists, note that limitation before re-running.
+5. **Create a new index:** configure schema and index definitions matching the dimensions, vector type, and metric.
+6. **Ingest and evaluate:** generate embeddings, store metadata, run the benchmark query suite, and compare against baseline.
+7. **Record the run:** store the timestamp, application version, SDK version, manifest fingerprint, and evaluation metrics.
 
-Không nên ghi đè index đang phục vụ người dùng ngay khi bắt đầu tái tạo. Tạo index mới cho phép so sánh và xác minh trước khi chuyển truy vấn. Nếu provider không còn cung cấp model revision cũ, việc dựng lại có thể chỉ đạt mức tương đương về cấu hình chứ không tái tạo được vector giống hệt.
+Do not overwrite an active production index when starting a rebuild. Building a new index lets you compare and validate before cutting over queries. If the provider no longer serves the old model revision, the rebuild may achieve configuration-level equivalence rather than reproducing bit-identical vectors.
 
-## 8. Mức độ tái lập và giới hạn thực tế
+## 8. Degrees of Reproducibility and Practical Limits
 
-Tái lập kết quả có nhiều mức độ. Phân biệt chúng giúp đặt kỳ vọng chính xác:
+Reproducibility spans several levels. Distinguishing them sets realistic expectations:
 
-| Mức độ | Có thể xác minh điều gì? | Giới hạn thường gặp |
+| Level | What can be verified? | Common limitations |
 |---|---|---|
-| Tái lập cấu hình | Cùng provider, model ID, tham số và phiên bản pipeline | Alias có thể trỏ tới model đã được provider cập nhật |
-| Tái lập dữ liệu đầu vào | Cùng snapshot nguồn, chuẩn hóa và chunking | Nguồn gốc có thể đã bị xóa hoặc không còn truy cập |
-| Tái lập môi trường | Cùng phiên bản Spring AI, SDK, cấu hình và index schema | Hạ tầng hoặc runtime của provider có thể thay đổi |
-| Tái lập vector chính xác | Vector đầu ra giống từng phần tử | Không được bảo đảm nếu provider thay model, runtime hoặc không cam kết tính xác định |
-| Tái lập chất lượng truy xuất | Metric trên tập đánh giá nằm trong ngưỡng chấp nhận | Kết quả có thể khác thứ tự hoặc điểm số dù chất lượng tổng thể tương đương |
+| Configuration reproducibility | Same provider, model ID, parameters, and pipeline versions | Aliases may point to models updated by the provider |
+| Input data reproducibility | Same source snapshot, normalization, and chunking | Original sources may have been deleted or become inaccessible |
+| Environment reproducibility | Same Spring AI version, SDK, config, and index schema | Provider infrastructure or runtime may change |
+| Exact vector reproducibility | Identical output vectors element-for-element | Not guaranteed if the provider swaps models, alters runtime, or lacks determinism |
+| Retrieval quality reproducibility | Evaluation metrics stay within acceptable thresholds | Specific rankings or scores may shift slightly while overall quality holds |
 
-Với API embedding được quản lý, ứng dụng thường không kiểm soát trọng số model, phần cứng và toàn bộ runtime. Do đó, có thể đảm bảo truy vết cấu hình và tái lập pipeline ở mức ứng dụng, nhưng không nên hứa rằng mọi lần gọi trong tương lai sẽ tạo ra vector bit-for-bit giống hệt. Nếu cần khả năng tái lập nghiêm ngặt, hãy ưu tiên model revision bất biến hoặc mô hình tự quản lý có artifact và môi trường được kiểm soát.
+With managed embedding APIs, the application generally does not control model weights, hardware, or the full runtime stack. Consequently, you can guarantee configuration traceability and pipeline reproducibility at the application layer, yet should not promise bit-for-bit identical vectors across future calls. If strict reproducibility is required, prefer immutable model revisions or self-hosted models with controlled artifacts and environments.
 
-## 9. Đánh giá thay đổi model và cấu hình
+## 9. Evaluating Model and Configuration Changes
 
-Khi provider thông báo model mới hoặc nhóm phát triển muốn thay dimensions, hãy chạy đánh giá trước khi thay index hiện tại. Tập đánh giá nên gồm truy vấn thực tế, các đoạn đúng kỳ vọng và những trường hợp dễ gây nhầm lẫn. Có thể theo dõi:
+When a provider announces a new model or the team wants to change dimensions, run an evaluation before replacing the active index. The evaluation set should include realistic queries, expected passages, and challenging edge cases. Track:
 
-- Recall@k và Precision@k để biết các đoạn liên quan có được tìm thấy và xếp hạng phù hợp hay không.
-- MRR hoặc nDCG để đánh giá vị trí của kết quả đúng trong danh sách.
-- Độ trễ, throughput, tỷ lệ lỗi và giới hạn batch.
-- Chi phí embedding lại toàn bộ corpus và chi phí truy vấn dự kiến.
-- Ảnh hưởng đến filter metadata, phân quyền và độ mới của dữ liệu.
+- Recall@k and Precision@k to verify whether relevant passages are retrieved and ranked properly.
+- MRR or nDCG to measure the rank position of correct results.
+- Latency, throughput, error rates, and batch limits.
+- Cost of re-embedding the full corpus alongside projected query costs.
+- Effects on metadata filters, access control, and data freshness.
 
-Nên giữ baseline và kết quả đánh giá gắn với `embedding_profile_id` cùng fingerprint. Khi một cấu hình mới đạt yêu cầu, tạo profile mới thay vì sửa nội dung profile cũ; cách này giữ được lịch sử và giúp quay lại index trước nếu cần.
+Keep baselines and evaluation results tied to `embedding_profile_id` and its fingerprint. Once a new configuration passes validation, create a new profile rather than mutating the old profile; this preserves history and enables rolling back to the prior index if needed.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Định danh provider, model ID, revision, API version và cấu hình tiền xử lý là những thành phần cần được ghi nhận để giải thích và tái lập kết quả embedding. Trong Spring AI, `EmbeddingModel` và `VectorStore` cung cấp API làm việc chung; ứng dụng cần quản lý manifest có version, gắn provenance với index và tài liệu, đồng thời lưu fingerprint để phát hiện thay đổi. Hãy phân biệt rõ tái lập cấu hình với tái lập vector chính xác, vì provider có thể cập nhật model hoặc runtime ngoài quyền kiểm soát của ứng dụng. Cách quản lý này giúp việc nâng cấp mô hình, dựng lại index và đánh giá chất lượng truy xuất có bằng chứng rõ ràng.
+Provider identifiers, model IDs, revisions, API versions, and preprocessing configurations are essential elements to record for explaining and reproducing embedding results. In Spring AI, `EmbeddingModel` and `VectorStore` provide the shared APIs; the application must manage versioned manifests, attach provenance to indexes and documents, and store fingerprints to detect drift. Clearly distinguish configuration reproducibility from exact vector reproducibility, since providers can update models or runtimes outside the application's control. Disciplined provenance management gives model upgrades, index rebuilds, and retrieval quality evaluations clear, auditable evidence.

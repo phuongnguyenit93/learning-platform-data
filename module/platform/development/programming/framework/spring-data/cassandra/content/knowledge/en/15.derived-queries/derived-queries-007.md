@@ -1,58 +1,58 @@
-# First, Top và giới hạn số kết quả
+# First, Top, and Limiting Result Counts
 
-Trong **Spring Data Cassandra**, bạn có thể giới hạn số hàng trả về ngay trong tên phương thức Repository bằng các từ khóa **`First`** và **`Top`**. Ví dụ `findFirstBy...` yêu cầu tối đa một kết quả, trong khi `findTop5By...` giới hạn tối đa năm kết quả. Đây là một phần của **truy vấn dẫn xuất (derived queries)**: Spring Data phân tích tên method, tạo truy vấn cho datastore và kết hợp các điều kiện từ tham số.
+In **Spring Data Cassandra**, you can cap the number of returned rows directly in a Repository method name using the **`First`** and **`Top`** keywords. For example, `findFirstBy...` requests at most one result, while `findTop5By...` caps results at five. This is part of **derived queries**: Spring Data parses the method name, builds a datastore query, and binds conditions from parameters.
 
-Tuy nhiên, giới hạn số kết quả **không có nghĩa Cassandra tự tìm được “5 bản ghi mới nhất của toàn bộ cluster”**. Kết quả có đúng ý nghĩa hay không phụ thuộc vào **partition key, clustering order, điều kiện `WHERE`, cách phân trang và trạng thái dữ liệu**. Khi chưa thiết kế bảng hỗ trợ đúng query shape, một lời gọi `Top5` cũng không làm truy vấn hiệu quả hơn.
+However, limiting the result count **does not mean Cassandra automatically finds "the 5 newest records across the whole cluster."** Whether the result makes sense depends on **partition keys, clustering order, `WHERE` conditions, paging mechanics, and data state**. When the table is not designed to support the query shape, a `Top5` call will not make the query any more efficient.
 
-Bài học thuộc chương **Truy vấn dẫn xuất** của module **`SPRING_DATA_CASSANDRA`**. Module hướng đến việc truy cập Apache Cassandra qua entity mapping, Repository, `CassandraTemplate` và CQL, đồng thời học thiết kế bảng theo truy vấn, partition key, consistency level, paging và kiểm soát hiệu năng trong hệ dữ liệu phân tán. Ở đây chúng ta tập trung vào **cách dùng `First`, `Top` và các lựa chọn giới hạn kết quả** trên một data model Cassandra phù hợp.
+This lesson belongs to the **Derived Queries** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module covers accessing Apache Cassandra via entity mapping, Repositories, `CassandraTemplate`, and CQL, alongside query-driven table design, partition keys, consistency levels, paging, and performance control in a distributed datastore. Here we focus on **using `First`, `Top`, and result-limiting options** on an appropriate Cassandra data model.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Viết đúng các mẫu `findFirstBy...`, `findTopBy...`, `findFirst10By...` và `findTop10By...`.
-2. Phân biệt **giới hạn kết quả**, **sắp xếp**, **kích thước trang** và **paging state**.
-3. Thiết kế bảng có clustering order để “đầu tiên/mới nhất” mang nghĩa xác định.
-4. Chọn giữa giới hạn **cố định trong tên method** và giới hạn **động** qua `Limit` hoặc `CassandraTemplate`.
-5. Kết hợp `Top` với `Slice`/`Pageable` khi phiên bản API hỗ trợ, không suy diễn thành SQL `OFFSET`.
-6. Nhận biết khi cần đổi data model hoặc chuyển sang CQL tường minh/Java Driver thay vì lạm dụng Repository.
+1. Write valid `findFirstBy...`, `findTopBy...`, `findFirst10By...`, and `findTop10By...` patterns.
+2. Distinguish **result limit**, **sorting**, **page size**, and **paging state**.
+3. Design tables with clustering order so "first/newest" carries a deterministic meaning.
+4. Choose between **static limits in method names** and **dynamic limits** via `Limit` or `CassandraTemplate`.
+5. Combine `Top` with `Slice`/`Pageable` when supported by your API version, without misinterpreting it as SQL `OFFSET`.
+6. Recognize when to change the data model or switch to explicit CQL/Java Driver instead of overusing Repositories.
 
-## 1. Cú pháp First và Top được hiểu như thế nào?
+## 1. How Are First and Top Syntax Parsed?
 
-Spring Data Commons cung cấp cơ chế phân tích phần **subject** trước từ `By`. Các từ khóa `First` và `Top` trong phần này có chức năng **giới hạn kết quả**; chúng có thể dùng thay thế nhau.
+Spring Data Commons parses the **subject** part before `By`. The `First` and `Top` keywords in this section serve to **limit results**; they can be used interchangeably.
 
-| Tên phương thức | Giới hạn tối đa | Ý nghĩa |
+| Method Name | Max Limit | Meaning |
 | --- | ---: | --- |
-| `findFirstBy...` | 1 | Lấy tối đa một hàng phù hợp |
-| `findTopBy...` | 1 | Tương đương `First` không có số |
-| `findFirst3By...` | 3 | Lấy tối đa ba hàng |
-| `findTop3By...` | 3 | Tương đương `First3` |
-| `readTop10By...` | 10 | `read` cũng là tiền tố truy vấn được Spring Data nhận diện |
-| `queryFirst5By...` | 5 | `query` cũng có thể dùng làm tiền tố truy vấn |
+| `findFirstBy...` | 1 | Fetch at most one matching row |
+| `findTopBy...` | 1 | Equivalent to `First` without a number |
+| `findFirst3By...` | 3 | Fetch at most three rows |
+| `findTop3By...` | 3 | Equivalent to `First3` |
+| `readTop10By...` | 10 | `read` is also a query prefix recognized by Spring Data |
+| `queryFirst5By...` | 5 | `query` can also serve as a query prefix |
 
-Một mẫu tổng quát:
+General pattern:
 
 ```text
-find + [First|Top] + [N] + By + <ĐiềuKiệnTheoProperty>
+find + [First|Top] + [N] + By + <PropertyConditions>
 
 findFirstByKey_TenantIdAndKey_EventDay(...)
 findTop5ByKey_TenantIdAndKey_EventDay(...)
 findFirst10ByKey_TenantIdAndKey_EventDay(...)
 ```
 
-Trong tên method, `N` là **số nguyên cố định được viết trong tên phương thức**, không phải giá trị truyền vào khi gọi. Nếu bỏ số thì `N = 1`. Hai từ khóa `First` và `Top` **không khác nhau về thứ tự thời gian**; muốn “mới nhất” phải xây dựng **ordering** phù hợp.
+In the method name, `N` is a **compile-time integer constant baked into the method name**, not an argument passed at call time. Omitting the number defaults to `N = 1`. The two keywords `First` and `Top` **do not differ in chronological order**; getting "newest" requires establishing proper **ordering**.
 
-### Những hiểu lầm nên loại bỏ ngay
+### Misconceptions to Drop Immediately
 
-- `First` **không luôn là bản ghi được tạo sớm nhất**: nó là phần tử đầu tiên theo thứ tự kết quả của truy vấn.
-- `Top` **không có nghĩa sắp xếp giảm dần theo một cột số**: nó chỉ đặt giới hạn; phải xét `ORDER BY` hoặc thứ tự clustering.
-- `Top5` **không cho phép tìm top 5 toàn cluster** nếu truy vấn không có đường định vị dữ liệu phù hợp.
-- Giới hạn **“tối đa 5” không bảo đảm luôn có 5**; partition có thể chỉ chứa 0–4 hàng.
-- Nhiều hàng cùng điều kiện và không có thứ tự rõ thì “đầu tiên” **không phải lựa chọn nghiệp vụ ổn định**.
+- `First` **is not always the earliest created record**: it is the first item in the query's result order.
+- `Top` **does not mean descending sort on a numeric column**: it only applies a limit; you must consider `ORDER BY` or clustering order.
+- `Top5` **does not let you find a cluster-wide top 5** if the query lacks a proper data routing path.
+- A limit of **"at most 5" does not guarantee 5 rows always exist**; a partition may contain only 0–4 rows.
+- When multiple rows match without deterministic ordering, "first" **is not a stable business choice**.
 
-## 2. Data model minh họa: sự kiện của tenant theo ngày
+## 2. Illustrative Data Model: Tenant Events by Day
 
-Giả sử một nền tảng đặt chỗ cần chức năng: “Xem sự kiện mới nhất và 5 sự kiện gần đây của **một tenant trong một ngày**”.
+Suppose a booking platform needs the feature: "View the latest event and 5 recent events for **one tenant on one day**."
 
-Thiết kế bảng Cassandra theo đúng đường truy vấn:
+Design the Cassandra table directly around that read path:
 
 ```sql
 CREATE TABLE IF NOT EXISTS tenant_events_by_day (
@@ -66,15 +66,15 @@ CREATE TABLE IF NOT EXISTS tenant_events_by_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-| Cột | Vai trò | Vì sao cần? |
+| Column | Role | Why Needed? |
 | --- | --- | --- |
-| `tenant_id` | Thành phần thứ 1 của partition key | Phân tách dữ liệu theo tenant |
-| `event_day` | Thành phần thứ 2 của partition key | Bucket theo ngày, giới hạn kích thước partition |
-| `occurred_at` | Clustering column | Thời điểm; xếp **giảm dần** trong partition |
-| `event_id` | Clustering column | Phân biệt các event trùng timestamp và giúp thứ tự ổn định |
-| `event_type`, `description` | Cột thường | Dữ liệu được hiển thị, không làm thay đổi phân vùng |
+| `tenant_id` | First component of partition key | Isolates data by tenant |
+| `event_day` | Second component of partition key | Daily bucket, bounding partition growth |
+| `occurred_at` | Clustering column | Timestamp; ordered **descending** inside partition |
+| `event_id` | Clustering column | Disambiguates events sharing a timestamp and stabilizes order |
+| `event_type`, `description` | Regular columns | Displayed data; does not alter partitioning |
 
-Một truy vấn phù hợp:
+A suitable query:
 
 ```sql
 SELECT tenant_id, event_day, occurred_at,
@@ -85,13 +85,13 @@ WHERE tenant_id = 850bbb81-3e2c-4dd2-8691-96ef5a6b7e8c
 LIMIT 5;
 ```
 
-**Vì bảng có thứ tự clustering mặc định theo `occurred_at DESC`**, năm hàng đầu tiên của **một partition đó** là năm hàng có timestamp cao nhất, với `event_id ASC` làm tiêu chí phụ khi trùng timestamp. `LIMIT 5` giới hạn số hàng trả về theo CQL.
+**Because the table has a default clustering order of `occurred_at DESC`**, the first five rows of **that single partition** are the five with the highest timestamps, using `event_id ASC` as a secondary tie-breaker when timestamps match. `LIMIT 5` caps returned rows in CQL.
 
-Lưu ý: tên `tenant_events_by_day` và bucket `event_day` chỉ là phương án minh họa. Nếu một tenant cực nóng có hàng triệu event/ngày, vẫn cần đo và xem xét bucket theo giờ hoặc sharding phù hợp. `First`/`Top` không tự giải quyết hot partition.
+Note: the name `tenant_events_by_day` and bucket `event_day` are purely illustrative. If an ultra-hot tenant generates millions of events/day, you still need to measure and consider hourly buckets or appropriate sharding. `First`/`Top` do not solve hot partitions on their own.
 
-## 3. Entity và primary key tổng hợp
+## 3. Entity and Composite Primary Key
 
-Spring Data Cassandra có thể ánh xạ bảng nhiều thành phần khóa bằng `@PrimaryKeyClass`:
+Spring Data Cassandra can map a multi-column key using `@PrimaryKeyClass`:
 
 ```java
 package example.events.data;
@@ -129,11 +129,11 @@ public class TenantEventKey implements Serializable {
     public TenantEventKey() {
     }
 
-    // Thêm constructor/getters/setters/equals/hashCode theo khóa CQL.
+    // Add constructor/getters/setters/equals/hashCode per CQL key.
 }
 ```
 
-Entity đại diện cho hàng:
+Entity representing a row:
 
 ```java
 package example.events.data;
@@ -157,26 +157,26 @@ public class TenantEvent {
     public TenantEvent() {
     }
 
-    // Thêm constructor và getter/setter cho key/eventType/description.
+    // Add constructor and getters/setters for key/eventType/description.
 }
 ```
 
-Các đoạn trên trình bày **metadata mapping cốt lõi**; trước khi chạy dự án, bổ sung các thành viên Java được chú thích trong comment, đặc biệt `equals` và `hashCode` của khóa. Điều kiện `find...ByKey_TenantIdAndKey_EventDay` sẽ truy cập các property **lồng nhau** `key.tenantId` và `key.eventDay`.
+These snippets show the **core mapping metadata**; before running a project, add the Java members noted in comments, especially key `equals` and `hashCode`. The condition `find...ByKey_TenantIdAndKey_EventDay` traverses the **nested** properties `key.tenantId` and `key.eventDay`.
 
-### Dấu gạch dưới trong tên method
+### Underscores in Method Names
 
-Spring Data Commons dùng dấu `_` để **chỉ rõ ranh giới traversal giữa các property**. Vì vậy `Key_TenantId` giúp parser hiểu `key.tenantId` thay vì một property phẳng `keyTenantId`.
+Spring Data Commons uses `_` to **explicitly mark traversal boundaries between properties**. Thus `Key_TenantId` instructs the parser to resolve `key.tenantId` instead of a flat `keyTenantId` property.
 
 ```text
 findTop5ByKey_TenantIdAndKey_EventDay
             └─ key.tenantId └─ key.eventDay
 ```
 
-Khi một method phụ thuộc vào nested property, dùng tên traversal tường minh giúp code dễ đọc hơn. Hãy kiểm tra hành vi phân tích property path theo **phiên bản Spring Data Cassandra thực tế**; nếu query shape phức tạp hoặc mapping không phù hợp, có thể dùng `@Query` CQL tường minh thay vì kéo dài tên method vô hạn.
+When a method relies on nested properties, explicit traversal names make code easier to read. Verify property-path parsing on **your actual Spring Data Cassandra version**; if the query shape grows complex or mappings mismatch, use explicit CQL `@Query` rather than endlessly lengthening method names.
 
-## 4. Repository với First, Top, First5 và Top10
+## 4. Repository with First, Top, First5, and Top10
 
-Repository cho bảng trên:
+Repository for the table above:
 
 ```java
 package example.events.data;
@@ -190,33 +190,33 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 public interface TenantEventRepository
         extends CassandraRepository<TenantEvent, TenantEventKey> {
 
-    // Giới hạn 1 hàng trong partition khách/ngày:
+    // Limit 1 row in the tenant/day partition:
     Optional<TenantEvent> findFirstByKey_TenantIdAndKey_EventDay(
             UUID tenantId, LocalDate eventDay);
 
-    // Top không ghi N cũng mặc định là 1:
+    // Top without N also defaults to 1:
     Optional<TenantEvent> findTopByKey_TenantIdAndKey_EventDay(
             UUID tenantId, LocalDate eventDay);
 
-    // Tối đa 5 hàng:
+    // Up to 5 rows:
     List<TenantEvent> findTop5ByKey_TenantIdAndKey_EventDay(
             UUID tenantId, LocalDate eventDay);
 
-    // Tối đa 10 hàng, cú pháp First tương đương Top:
+    // Up to 10 rows, First syntax equivalent to Top:
     List<TenantEvent> findFirst10ByKey_TenantIdAndKey_EventDay(
             UUID tenantId, LocalDate eventDay);
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `TenantEventRepository` dùng `TenantEventKey` làm kiểu ID vì bảng có primary key tổng hợp.
-2. Mọi phương thức trên đều có **đủ `tenant_id` và `event_day`**, nên query được giới hạn trong một partition.
-3. Do schema đã khai báo `occurred_at DESC`, hàng đầu tiên được đọc từ partition là hàng mới nhất theo timestamp, có tiêu chí phụ `event_id ASC`.
-4. `findFirstBy...` và `findTopBy...` trả tối đa **một** entity; `Optional` diễn đạt rõ trường hợp partition rỗng.
-5. `findTop5By...` và `findFirst10By...` trả `List` có tối đa N phần tử, không tự yêu cầu số phần tử chính xác bằng N.
+1. `TenantEventRepository` uses `TenantEventKey` as its ID type because the table has a composite primary key.
+2. Every method above supplies **both `tenant_id` and `event_day`**, scoping the query to a single partition.
+3. Because the schema declares `occurred_at DESC`, the first row read from the partition is the newest by timestamp, with `event_id ASC` as tie-breaker.
+4. `findFirstBy...` and `findTopBy...` return at most **one** entity; `Optional` cleanly represents an empty partition.
+5. `findTop5By...` and `findFirst10By...` return a `List` of at most N elements, never requiring exactly N elements to exist.
 
-### Cách gọi từ service
+### Calling from a Service
 
 ```java
 UUID tenantId =
@@ -230,18 +230,18 @@ List<TenantEvent> recentFive =
     repository.findTop5ByKey_TenantIdAndKey_EventDay(tenantId, eventDay);
 
 newest.ifPresent(event -> {
-    // Có thể lấy timestamp/eventId từ event.getKey() sau khi hoàn thiện getter.
+    // Can read timestamp/eventId from event.getKey() once getters are added.
 });
 ```
 
-Không tạo thêm `CqlSession` cho từng lần gọi: Repository đã sử dụng hạ tầng Spring Data Cassandra và session được quản lý trong ứng dụng.
+Never create a new `CqlSession` per call: the Repository reuses the Spring Data Cassandra infrastructure and application-managed session.
 
-## 5. First và Top chuyển thành truy vấn nào?
+## 5. What Queries Do First and Top Translate To?
 
-Về **ý nghĩa**, tên method giới hạn kết quả sẽ tạo truy vấn tương đương kiểu:
+**Semantically**, a result-limiting method name produces queries equivalent in meaning to:
 
 ```sql
--- Ý nghĩa của findFirstBy...
+-- Semantics of findFirstBy...
 SELECT tenant_id, event_day, occurred_at,
        event_id, event_type, description
 FROM tenant_events_by_day
@@ -249,7 +249,7 @@ WHERE tenant_id = ?
   AND event_day = ?
 LIMIT 1;
 
--- Ý nghĩa của findTop5By...
+-- Semantics of findTop5By...
 SELECT tenant_id, event_day, occurred_at,
        event_id, event_type, description
 FROM tenant_events_by_day
@@ -258,31 +258,31 @@ WHERE tenant_id = ?
 LIMIT 5;
 ```
 
-Đây là **CQL minh họa semantics**, không khẳng định từng phiên bản framework luôn phát ra đúng chuỗi text/cấu trúc statement như trên. Spring Data có thể quyết định bind, quoted identifiers, projection, options và cách thực thi theo phiên bản.
+This is **CQL illustrating semantics**, not a claim that every framework version emits that exact text or statement structure. Spring Data controls parameter binding, quoted identifiers, projections, options, and execution details per version.
 
-**Điều không thay đổi:** số trong `Top5`/`First5` là **giới hạn kết quả của câu truy vấn**, tương đương ý nghĩa `SELECT ... LIMIT 5` trong Cassandra. `LIMIT` không đổi replication factor, không sửa tombstone, không thay kiểu phân vùng và không áp đặt một thứ tự mới.
+**What stays constant:** the number in `Top5`/`First5` is the **query result limit**, matching the semantics of `SELECT ... LIMIT 5` in Cassandra. `LIMIT` does not change replication factor, remove tombstones, alter partitioning, or impose a new sort order.
 
-## 6. First không giống tìm một bản ghi duy nhất
+## 6. First Is Not the Same as Finding a Unique Record
 
-Giả sử một partition có 100 event:
+Suppose a partition holds 100 events:
 
-- Một method **trả về entity đơn** nhưng **không giới hạn query** có thể gặp lỗi kỳ vọng số lượng kết quả nếu nhiều hàng thỏa điều kiện (tùy API/query semantics).
-- `findFirstBy...` tuy vẫn có thể gặp lỗi thực thi, nhưng về mặt truy vấn nó yêu cầu **tối đa một hàng**, nên không đòi điều kiện tìm kiếm là duy nhất.
+- A method **returning a single entity** without **limiting the query** can fail an expected-result-size check when multiple rows match (depending on API/query semantics).
+- `findFirstBy...`, while still subject to execution failures, explicitly requests **at most one row**, so it does not require the search criteria to match uniquely.
 
-Spring Data Cassandra phân biệt hai trường hợp trong tài liệu về query methods: method truy vấn một kết quả không giới hạn có thể ném `IncorrectResultSizeDataAccessException` khi tìm nhiều hàng; `First` giới hạn truy vấn trước khi ánh xạ một kết quả.
+Spring Data Cassandra distinguishes these two cases in its query methods documentation: an unbounded single-result query method can throw `IncorrectResultSizeDataAccessException` when multiple rows match; `First` limits the query before mapping a single result.
 
-| Nhu cầu | Cách biểu đạt |
+| Need | How to Express It |
 | --- | --- |
-| Theo khóa đầy đủ, tối đa một hàng bởi schema | `findById(fullKey)` |
-| Có thể nhiều hàng, chỉ cần hàng đầu tiên theo thứ tự hợp lệ | `findFirstBy...` |
-| Cần kiểm tra có đúng một hàng thỏa điều kiện không | Không dùng `First` để che khả năng có nhiều hàng; dùng contract kiểm tra riêng |
-| Cần biết “có hàng nào không?” | Cân nhắc `exists...` theo khóa/query được hỗ trợ |
+| Full key lookup, at most one row by schema | `findById(fullKey)` |
+| Possibly multiple rows, need only the first in valid order | `findFirstBy...` |
+| Must verify exactly one row matches condition | Do not use `First` to mask duplicates; use a dedicated verification contract |
+| Need to know "does any row exist?" | Consider supported `exists...` by key/query |
 
-**Quan trọng:** `First` **không chứng minh tính duy nhất**. Nếu nghiệp vụ “một mã khuyến mãi chỉ có một bản ghi trên toàn hệ thống”, phải bảo đảm uniqueness ở **data model/đường ghi**. Không dùng `findFirst...` để âm thầm bỏ qua dữ liệu trùng.
+**Important:** `First` **does not prove uniqueness**. If a business rule states "a promo code has only one record system-wide", enforce uniqueness in the **data model / write path**. Never use `findFirst...` to silently ignore duplicate data.
 
-### Optional và khi không có dữ liệu
+### Optional and Missing Data
 
-`Optional<TenantEvent>` giúp caller xử lý không có hàng:
+`Optional<TenantEvent>` lets callers handle absent rows cleanly:
 
 ```java
 TenantEvent latest = repository
@@ -290,25 +290,25 @@ TenantEvent latest = repository
         .orElse(null);
 ```
 
-Hoặc trả mã 404/response rỗng theo contract API. Không suy ra lỗi Cassandra chỉ vì một partition chưa có event.
+Or return HTTP 404 / an empty response per API contract. Never treat a partition with no events yet as a Cassandra error.
 
-## 7. “Mới nhất” cần ordering rõ, không chỉ có Top
+## 7. "Newest" Requires Explicit Ordering, Not Just Top
 
-Giả sử DDL dùng clustering order tăng dần:
+Suppose DDL uses ascending clustering order:
 
 ```sql
--- Ví dụ khái niệm, không phải thay đổi bảng ở mục 2.
+-- Conceptual example, not changing the table in Section 2.
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 WITH CLUSTERING ORDER BY (occurred_at ASC, event_id ASC);
 ```
 
-Thì `findFirstBy...` với ordering mặc định có thể lấy **sớm nhất**, không phải mới nhất. Ngược lại, bảng ở mục 2 có `occurred_at DESC` nên `First` trả hàng có timestamp cao nhất trong partition, nếu hàng đó chưa bị xóa/TTL và điều kiện khác không loại bỏ nó.
+Then `findFirstBy...` using default ordering would return the **earliest** row, not the newest. By contrast, the table in Section 2 uses `occurred_at DESC`, so `First` returns the row with the highest timestamp in the partition, provided it has not been deleted/TTL-expired or excluded by other filters.
 
-### ORDER BY ở Cassandra không phải tự do như SQL quan hệ
+### ORDER BY in Cassandra Is Not Free-Form Like Relational SQL
 
-Ở Cassandra, sắp xếp kết quả thông thường chỉ có hiệu lực **theo clustering columns trong một partition**, với những quy tắc giới hạn về thứ tự và hướng sắp xếp. Không được chỉ vì Spring Data hỗ trợ `OrderBy...Desc` mà đặt sắp xếp trên bất kỳ cột thường nào.
+In Cassandra, standard result sorting is only valid **along clustering columns within a single partition**, subject to strict column-order and direction rules. Never add sorting on an arbitrary regular column just because Spring Data supports `OrderBy...Desc`.
 
-Ví dụ có thể phù hợp với bảng:
+An example compatible with our table:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -319,21 +319,21 @@ ORDER BY occurred_at DESC, event_id ASC
 LIMIT 5;
 ```
 
-Cần bảo đảm `ORDER BY` tương thích với **clustering order và các quy tắc CQL của phiên bản Cassandra**, đặc biệt khi có nhiều clustering columns. Với schema trong bài, vì DDL đã định hướng DESC cho `occurred_at`, thường **không cần thêm ORDER BY** cho API “gần nhất”.
+Ensure `ORDER BY` aligns with **clustering order and your Cassandra version's CQL rules**, especially with multiple clustering columns. With the schema in this lesson, since DDL already specifies DESC for `occurred_at`, you usually **do not need an extra `ORDER BY`** for a "latest" API.
 
-### Tie-breaker để hạn chế kết quả không ổn định
+### Tie-Breakers to Prevent Unstable Results
 
-Nếu hai event có cùng `occurred_at`, `event_id` trong primary key giúp phân biệt chúng và xác định thứ tự phụ. Đừng lấy **timestamp đơn lẻ** làm khóa duy nhất nếu nhiều sự kiện có thể trùng thời điểm.
+If two events share `occurred_at`, `event_id` in the primary key distinguishes them and establishes secondary order. Never rely on a **lone timestamp** as a unique key if multiple events can occur at the same instant.
 
-Nếu yêu cầu “bản ghi vừa được ghi gần đây nhất” theo **thứ tự commit thực tế**, trường `occurred_at` do ứng dụng cung cấp có thể không phản ánh chính xác thời điểm ghi lên cluster (clock skew, backfill, late events). Phải định nghĩa rõ nghiệp vụ muốn **event time** hay **ingestion time** và thiết kế khóa/sắp xếp tương ứng.
+If the business asks for "the most recently written record" by **actual commit order**, an application-supplied `occurred_at` field might not match the exact time written to the cluster (clock skew, backfills, late events). Explicitly define whether the business wants **event time** or **ingestion time** and design keys/ordering accordingly.
 
-## 8. Dùng Top N như giới hạn tĩnh
+## 8. Using Top N as a Static Limit
 
-Giới hạn **tĩnh** hợp lý khi contract API đã rõ:
+A **static** limit makes sense when the API contract is fixed:
 
-- Hiển thị 1 sự kiện mới nhất.
-- Hiển thị 5 sự kiện gần đây trên thẻ dashboard.
-- Hiển thị 10 sự kiện trên màn hình preview.
+- Display the 1 newest event.
+- Display 5 recent events on a dashboard card.
+- Display 10 events on a preview screen.
 
 ```java
 Optional<TenantEvent> findFirstByKey_TenantIdAndKey_EventDay(
@@ -346,13 +346,13 @@ List<TenantEvent> findTop10ByKey_TenantIdAndKey_EventDay(
         UUID tenantId, LocalDate day);
 ```
 
-**Ưu điểm:** tên method diễn đạt hợp đồng đầu ra; reviewer dễ nhìn thấy upper bound và cần ít mã. **Đánh đổi:** nếu muốn lấy N động theo yêu cầu người dùng, tạo các method `Top5`, `Top10`, `Top25`, `Top50` có thể khiến interface phình ra.
+**Pros:** method names state the output contract; reviewers easily spot the upper bound with minimal code. **Trade-off:** if you need a dynamic N per user request, adding `Top5`, `Top10`, `Top25`, `Top50` bloats the repository interface.
 
-Không chọn N quá lớn chỉ vì muốn “đọc một lần cho hết”: cần đo payload, kích thước partition, tỷ lệ tombstone và độ trễ p99. Một `Top1000` vẫn có thể trả lượng byte lớn nếu mỗi row có cột blob/UDT/payload dài.
+Never pick a huge N just to "read everything in one shot": measure payload sizes, partition sizes, tombstone ratios, and p99 latency. Even `Top1000` can return huge byte payloads if rows carry large blob/UDT/text columns.
 
-## 9. Giới hạn động với Limit
+## 9. Dynamic Limits with Limit
 
-Các phiên bản Spring Data mới hỗ trợ tham số chuyên biệt **`org.springframework.data.domain.Limit`** cho query method. Theo tài liệu Spring Data Cassandra và Spring Data Commons hiện đại, ví dụ:
+Recent Spring Data versions support a dedicated **`org.springframework.data.domain.Limit`** parameter on query methods. Per modern Spring Data Cassandra and Spring Data Commons documentation, an example is:
 
 ```java
 import java.time.LocalDate;
@@ -368,7 +368,7 @@ public interface TenantEventRepository
 }
 ```
 
-Gọi:
+Invocation:
 
 ```java
 List<TenantEvent> events = repository
@@ -376,14 +376,14 @@ List<TenantEvent> events = repository
         tenantId, eventDay, Limit.of(20));
 ```
 
-**Ý nghĩa:** truyền giới hạn số kết quả **tại thời điểm chạy** thay vì mã hóa số 20 vào tên method. `Limit.of(20)` là ví dụ giới hạn động.
+**Meaning:** pass the result cap **at runtime** instead of hardcoding 20 into the method name. `Limit.of(20)` illustrates dynamic limiting.
 
-### Validate giới hạn tại biên API
+### Validate Limits at the API Boundary
 
-Không nên truyền trực tiếp một số không được kiểm soát từ HTTP query parameter:
+Never forward an unchecked HTTP query parameter directly:
 
 ```java
-int requested = requestLimit; // Ví dụ lấy từ API input.
+int requested = requestLimit; // e.g. from API input.
 int safeLimit = Math.max(1, Math.min(requested, 100));
 
 List<TenantEvent> events = repository
@@ -391,27 +391,27 @@ List<TenantEvent> events = repository
         tenantId, eventDay, Limit.of(safeLimit));
 ```
 
-Mức 100 chỉ là **chính sách minh họa**: tối đa phù hợp tùy kích thước hàng và SLA. Nếu đầu vào âm/0 cần bị từ chối thay vì tự chỉnh, tầng API có thể validation bằng `@Min`/`@Max` và trả lỗi 400; ví dụ dùng clamp để cho thấy yêu cầu giới hạn tài nguyên.
+100 is purely an **illustrative policy**: pick an appropriate ceiling based on row size and SLAs. If non-positive inputs should be rejected rather than clamped, validate at the API layer with `@Min`/`@Max` and return HTTP 400; clamping here illustrates bounding resource consumption.
 
-**Lưu ý tương thích:** `Limit` là API của Spring Data thế hệ mới; nếu dự án dùng Spring Data Cassandra/Commons cũ không hỗ trợ chữ ký này, hãy dùng Repository `TopN` cố định hoặc `CassandraTemplate` với `Query.limit(n)`. Không nâng cấp ngầm thư viện chỉ để chép ví dụ.
+**Compatibility note:** `Limit` is a modern Spring Data API; if your project uses an older Spring Data Cassandra/Commons version without this signature, use static Repository `TopN` methods or `CassandraTemplate` with `Query.limit(n)`. Never silently upgrade dependencies just to copy an example.
 
-### Không phối hợp Top với Limit trong cùng method
+### Do Not Combine Top with Limit in the Same Method
 
-Trong Spring Data Commons hiện đại, `Top`/`First` và tham số `Limit` là **hai cách giới hạn thay thế nhau**; không kết hợp cả hai trong một query method:
+In modern Spring Data Commons, `Top`/`First` and a `Limit` parameter are **mutually exclusive alternatives**; do not mix both in one query method:
 
 ```java
-// Không nên: cả Top5 trong tên và Limit động trong tham số.
+// Avoid: both Top5 in the name and dynamic Limit in parameters.
 // List<TenantEvent> findTop5ByKey_TenantIdAndKey_EventDay(
 //     UUID tenantId, LocalDate day, Limit limit);
 ```
 
-Hãy chọn **giới hạn tĩnh (`TopN`)** hoặc **giới hạn động (`Limit`)**. Tránh API mơ hồ về giới hạn nào được ưu tiên.
+Choose either a **static limit (`TopN`)** or a **dynamic limit (`Limit`)**. Avoid ambiguous APIs regarding which limit takes precedence.
 
-## 10. Top N kết hợp Pageable và Slice
+## 10. Combining Top N with Pageable and Slice
 
-Khi cần duyệt một tập kết quả thành nhiều trang, Spring Data Cassandra dùng cơ chế **paging state của Cassandra**. Trong tài liệu Spring Data Commons, `Top` có thể đi cùng `Pageable`: `Top` đặt **trần tổng số kết quả được giới hạn**, còn `Pageable` điều khiển kích thước từng trang trong phạm vi đó.
+When stepping through a result set across multiple pages, Spring Data Cassandra uses **Cassandra paging state**. Per Spring Data Commons documentation, `Top` can pair with `Pageable`: `Top` sets the **maximum total bounded result count**, while `Pageable` controls individual page size within that cap.
 
-Ví dụ chữ ký:
+Example signature:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -421,7 +421,7 @@ Slice<TenantEvent> findTop20ByKey_TenantIdAndKey_EventDay(
         UUID tenantId, LocalDate eventDay, Pageable pageable);
 ```
 
-Một cách dùng Cassandra-specific:
+A Cassandra-specific usage:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -438,29 +438,29 @@ if (first.hasNext()) {
 }
 ```
 
-Ý tưởng là duyệt các `Slice` về phía trước theo **paging state**, không phải nhảy theo offset như một database SQL quan hệ. Cần kiểm tra Spring Data Cassandra version và hành vi cụ thể khi kết hợp `TopN` với `Slice`, bao gồm số lượng tối đa của tập giới hạn, việc tạo paging state và tính ổn định của query/parameters.
+The idea is moving forward across `Slice` instances via **paging state**, not jumping by offset like a relational SQL database. Verify your exact Spring Data Cassandra version and behavior when pairing `TopN` with `Slice`, including total cap enforcement, paging state creation, and query/parameter stability.
 
-### Vì sao thích Slice hơn Page trong nhiều luồng Cassandra?
+### Why Prefer Slice over Page in Many Cassandra Flows?
 
-`Slice` tập trung vào **có trang tiếp theo hay không**. `Page` thường có semantics tổng số phần tử/tổng số trang, có thể đòi hỏi phép `COUNT` thêm; một phép đếm phân tán trên dữ liệu lớn rất tốn kém hoặc không phù hợp với workload.
+`Slice` focuses on **whether a next page exists**. `Page` typically entails total element/page count semantics, which can require an extra `COUNT` query; distributed counting over large datasets is expensive or unsuited to OLTP workloads.
 
-Không giả định `Pageable.ofSize(5).withPage(1000)` tương đương tìm trang số 1000 hiệu quả. Với Cassandra, **paging state là dạng cursor đi tiếp**, không phải `OFFSET` ngẫu nhiên với chi phí hằng số. Nếu chỉ cần tối đa 5 hàng cho một dashboard, `Top5` + `List` đơn giản hơn dùng phân trang.
+Never assume `Pageable.ofSize(5).withPage(1000)` jumps straight to page 1000 cheaply. In Cassandra, **paging state is a forward-only cursor**, not constant-cost random `OFFSET`. If a dashboard only needs at most 5 rows, `Top5` + `List` is simpler than pagination.
 
-### Trường hợp không nên ghép nhiều special parameters
+### Cases Where Special Parameters Should Not Be Mixed
 
-Theo Spring Data Commons, những dạng như `Pageable` và `Limit` có thể **xung đột** vì `Pageable` đã mang giới hạn; `Pageable` và `Sort` cũng có quy tắc riêng. Tham khảo API/version cụ thể, không tự cộng dồn mọi `Pageable`, `Limit`, `Sort` trong cùng chữ ký. `TopN` kết hợp `Pageable` là trường hợp được tài liệu Commons mô tả.
+Per Spring Data Commons, combinations like `Pageable` and `Limit` can **conflict** because `Pageable` already carries a limit; `Pageable` and `Sort` also have specific rules. Consult your version's API docs rather than stacking `Pageable`, `Limit`, and `Sort` in one signature. `TopN` paired with `Pageable` is a combination documented in Commons.
 
-## 11. LIMIT khác fetch size và page size
+## 11. LIMIT Differs from Fetch Size and Page Size
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently conflated:
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 | --- | --- | --- |
-| **Query limit** | Tổng số hàng phù hợp tối đa của câu CQL | `SELECT ... LIMIT 10`, `Top10` |
-| **Driver page size/fetch size** | Kích thước mục tiêu của **một trang** được tải qua network | `boundStatement.setPageSize(10)` |
-| **Paging state** | Trạng thái để tiếp tục một query qua các trang | Token được driver/Spring quản lý |
+| **Query limit** | Maximum total matching rows for the CQL statement | `SELECT ... LIMIT 10`, `Top10` |
+| **Driver page size / fetch size** | Target size of **one page** fetched over the network | `boundStatement.setPageSize(10)` |
+| **Paging state** | Continuation state to resume a query across pages | Token managed by driver/Spring |
 
-Ví dụ trong Java Driver:
+Java Driver example:
 
 ```java
 PreparedStatement prepared = session.prepare("""
@@ -474,44 +474,44 @@ BoundStatement bound = prepared.bind(tenantId, day)
     .setPageSize(20);
 ```
 
-`LIMIT 100` là **trần kết quả** của query. `setPageSize(20)` là mục tiêu lấy **mỗi lần khoảng 20 hàng**, tức query có thể cần nhiều trang để trả đủ 100 hàng. Cassandra có thể trả số hàng thực tế thấp hơn ở một trang vì giới hạn giao thức/khối lượng dữ liệu.
+`LIMIT 100` is the **query result ceiling**. `setPageSize(20)` targets fetching **around 20 rows per round-trip**, meaning the query may take multiple pages to deliver up to 100 rows. Cassandra may return fewer rows on a given page due to protocol or payload-size limits.
 
-Ngược lại, `Top5` thường có nghĩa **tối đa năm hàng**, không phải “mỗi trang có năm hàng rồi tải vô hạn trang khác” của chính câu query. Khi đi qua nhiều bucket/ngày, ứng dụng sẽ phải thực hiện nhiều query riêng và giới hạn mỗi query riêng.
+Conversely, `Top5` normally means **at most five rows total**, not "five rows per page across infinite pages" of that query. When spanning multiple day buckets, the application executes separate queries and caps each query independently.
 
-## 12. Sort động và OrderBy trong derived queries
+## 12. Dynamic Sort and OrderBy in Derived Queries
 
-Spring Data có thể phân tích suffix `OrderBy<Property>Asc/Desc` hoặc tham số `Sort` ở các API hỗ trợ. Tuy nhiên Cassandra **không có ORDER BY tùy ý trên cột thường** và không thực hiện sắp xếp global trên các partition như hệ phân tích SQL.
+Spring Data can parse `OrderBy<Property>Asc/Desc` suffixes or `Sort` parameters on supported APIs. However, Cassandra **has no arbitrary `ORDER BY` on regular columns** and does not perform global sorts across partitions like SQL analytics engines.
 
-### Method OrderBy không thay đổi clustering key
+### OrderBy Methods Do Not Alter Clustering Keys
 
-Ví dụ về cách diễn đạt ý định trong tên method:
+Example expressing intent in a method name:
 
 ```java
-// Mẫu cần kiểm thử trên schema và Spring Data version đang dùng:
+// Pattern to test against your schema and Spring Data version:
 List<TenantEvent>
 findTop5ByKey_TenantIdAndKey_EventDayOrderByKey_OccurredAtDesc(
         UUID tenantId, LocalDate eventDay);
 ```
 
-Trong trường hợp DDL ở mục 2, thứ tự `occurred_at DESC` đã là **clustering order mặc định**; method `findTop5ByKey_TenantIdAndKey_EventDay(...)` ngắn hơn và thường đủ. Nếu cần thêm `ORDER BY`, phải kiểm tra query được tạo và quy tắc sắp xếp hợp lệ của Cassandra, nhất là các clustering columns có hướng ASC/DESC trộn nhau.
+With the DDL in Section 2, `occurred_at DESC` is already the **default clustering order**; `findTop5ByKey_TenantIdAndKey_EventDay(...)` is shorter and usually sufficient. If adding `ORDER BY`, verify the generated query and Cassandra's valid sorting rules, especially when clustering columns mix ASC/DESC directions.
 
-Không nên viết:
+Avoid writing:
 
 ```java
-// Sai về kỳ vọng: status là cột thường, không có cách
-// ORDER BY status tùy ý trên bảng tenant_events_by_day.
+// Wrong expectation: event_type is a regular column, with no
+// arbitrary ORDER BY event_type on tenant_events_by_day.
 // findTop5ByKey_TenantIdAndKey_EventDayOrderByEventTypeAsc(...)
 ```
 
-Muốn xếp hạng theo `event_type` hoặc một “điểm số” khác, cần **thiết kế bảng/query** phù hợp, hoặc xử lý riêng trong một tập dữ liệu đã được giới hạn nhỏ và xác định rõ semantics. Việc tải Top5 theo timestamp rồi sort trong Java theo type **không cho ra Top5 toàn bộ partition theo type**.
+To rank by `event_type` or another "score", **design a matching table/query**, or handle it inside a small bounded dataset with clear semantics. Fetching Top5 by timestamp and sorting in Java by type **does not yield the partition-wide Top5 by type**.
 
-### Cảnh báo về tie-breaking
+### Tie-Breaking Warning
 
-Khi cần thứ tự ổn định, phải xét cả `event_id`. Nếu hai hàng có `occurred_at` giống nhau, thứ tự theo `event_id` xác định các kết quả có cùng timestamp. Không dùng một thứ tự không đầy đủ để làm cursor nếu yêu cầu không trùng/lọt hàng.
+When deterministic ordering is required, account for `event_id` as well. If two rows share `occurred_at`, `event_id` defines the relative order among equal timestamps. Never build a cursor on an incomplete sort order if duplicates or skipped rows are unacceptable.
 
-## 13. First/Top với điều kiện range trên clustering column
+## 13. First/Top with Clustering Column Range Conditions
 
-Một nhu cầu thực tế: “Lấy 5 sự kiện **trước** một mốc thời gian của tenant/ngày”. Khi bảng có partition key đầy đủ và clustering theo `occurred_at`, có thể có truy vấn CQL:
+A practical requirement: "Fetch the 5 events **before** a timestamp for a tenant/day." When the table has the full partition key and clusters by `occurred_at`, a CQL query can look like:
 
 ```sql
 SELECT tenant_id, event_day, occurred_at,
@@ -523,7 +523,7 @@ WHERE tenant_id = ?
 LIMIT 5;
 ```
 
-Ở tầng Repository, một derived query có thể có dạng:
+At the Repository layer, a derived query can take the shape:
 
 ```java
 import java.time.Instant;
@@ -533,68 +533,68 @@ findTop5ByKey_TenantIdAndKey_EventDayAndKey_OccurredAtLessThan(
         UUID tenantId, LocalDate eventDay, Instant before);
 ```
 
-Về ý nghĩa, điều kiện `occurred_at < before` chỉ duyệt phần dữ liệu trước mốc trong partition đã xác định. **Thứ tự kết quả** vẫn theo clustering order áp dụng cho query. Cần xác minh parser property path và CQL phát sinh bằng integration test khi dùng entity có embedded primary key.
+Semantically, `occurred_at < before` scans only data prior to that threshold within the identified partition. **Result ordering** still follows the clustering order applied to the query. Verify property-path parsing and generated CQL with integration tests when using embedded primary-key entities.
 
-### Tránh range trên cột không được hỗ trợ
+### Avoid Ranges on Unsupported Columns
 
-`findTop5ByEventType...` không trở thành truy vấn tốt vì có `Top5`. `event_type` không nằm trong partition/clustering key; tìm theo nó cần một đường truy vấn khác (ví dụ bảng `tenant_events_by_type_day` hoặc index thích hợp nếu workload cho phép). Đặc biệt không bật `@AllowFiltering` chỉ để ép truy vấn bất kỳ “chạy được” trong giờ cao điểm.
+`findTop5ByEventType...` does not become a good query just because `Top5` is present. `event_type` is neither a partition key nor a clustering column; filtering by it needs another query path (such as a `tenant_events_by_type_day` table or an appropriate index if workload allows). Especially never enable `@AllowFiltering` just to force an arbitrary query to "run" during peak traffic.
 
-## 14. Top N của nhiều partition không phải top N toàn cục
+## 14. Top N Across Multiple Partitions Is Not Global Top N
 
-Bảng `tenant_events_by_day` bucket theo ngày. Nếu màn hình cần “10 event mới nhất của tenant trong **7 ngày**”, không có một method `findTop10ByKey_TenantId(...)` nào tự hợp nhất mọi ngày trong một thứ tự toàn cục, vì thiếu `event_day` trong composite partition key.
+`tenant_events_by_day` buckets by day. If a screen needs "the 10 newest events for a tenant over **7 days**", no single `findTop10ByKey_TenantId(...)` method automatically merges all days into a global sort order, because `event_day` is missing from the composite partition key.
 
-Một chiến lược hợp lý khi số bucket có giới hạn:
+A reasonable strategy when the bucket count is bounded:
 
 ```mermaid
 flowchart TD
-    A["Danh sách 7 ngày cần đọc"] --> B["Query mỗi (tenant_id, event_day)"]
-    B --> C["Mỗi partition: TopK theo occurred_at DESC"]
-    C --> D["Merge theo occurred_at + event_id"]
-    D --> E["Trả tối đa 10 hàng tổng"]
+    A["List of 7 days to read"] --> B["Query each (tenant_id, event_day)"]
+    B --> C["Each partition: TopK by occurred_at DESC"]
+    C --> D["Merge by occurred_at + event_id"]
+    D --> E["Return at most 10 total rows"]
 ```
 
-Muốn đúng **global Top10**, ứng dụng cần kiểm soát:
+To achieve an accurate **global Top10**, the application must control:
 
-1. Danh sách ngày/bucket được phép truy vấn (không quét vô hạn lịch sử).
-2. Số request song song và giới hạn QPS tới Cassandra.
-3. Mỗi partition phải lấy đủ ứng viên để không bỏ sót Top10 toàn cục; với các bucket độc lập, tối đa 10 ứng viên mỗi bucket là một giới hạn trên thường đủ cho Top10 hợp nhất nếu thứ tự thống nhất.
-4. Thứ tự tie-break (timestamp + event ID và có thể ngày/partition để tạo thứ tự toàn cục).
-5. Paging state riêng khi đọc nhiều trang từ các bucket và chiến lược cursor khi chuyển qua nhiều HTTP requests.
+1. The allowed list of days/buckets to query (never scan unbounded history).
+2. Parallel request count and QPS limits toward Cassandra.
+3. Each partition must fetch enough candidates so the global Top10 is not missed; for disjoint buckets, up to 10 candidates per bucket is normally a sufficient upper bound for a merged Top10 if ordering is consistent.
+4. Tie-breaker ordering (timestamp + event ID, and possibly day/partition for total order).
+5. Per-bucket paging state when paging deeply, plus a cursor strategy across HTTP requests.
 
-**Khi yêu cầu top N toàn cục xuyên partition diễn ra thường xuyên**, việc tạo bảng materialized theo query (ví dụ timeline đã bucket theo tenant trong các giới hạn hợp lý) có thể phù hợp hơn việc mỗi request fan-out rất nhiều partition.
+**When cross-partition global Top N is frequent**, maintaining a materialized query-driven table (e.g., a tenant timeline bucketed within reasonable limits) is often better than fanning out across many partitions on every request.
 
-## 15. LIMIT không đồng nghĩa chi phí đọc luôn nhỏ
+## 15. LIMIT Does Not Guarantee Low Read Cost
 
-Một truy vấn `LIMIT 5` có thể vẫn chậm nếu:
+A `LIMIT 5` query can still be slow if:
 
-- Partition chứa quá nhiều hàng và nhiều **tombstone** trước khi tới các hàng sống.
-- Replica đang có compaction backlog, I/O contention hoặc CPU cao.
-- Một partition quá nóng, nhiều client đồng thời đọc cùng nhóm replica.
-- Các hàng có `description` hoặc payload rất lớn.
-- Consistency level cần nhiều replica phản hồi và một số replica chậm.
-- Ứng dụng đã fan-out hàng chục/hàng trăm partition rồi chỉ lấy 5 kết quả cuối cùng.
+- The partition holds many rows and numerous **tombstones** ahead of live rows.
+- Replicas are experiencing compaction backlogs, I/O contention, or high CPU.
+- A partition is hot, with many clients concurrently reading the same replica set.
+- Rows contain very large `description` or payload columns.
+- Consistency level requires multiple replicas and one replica is slow.
+- The application fanned out across dozens or hundreds of partitions only to keep 5 final results.
 
-**LIMIT giới hạn số hàng trả về, không cam kết server chỉ phải đọc đúng N bản ghi vật lý.**
+**`LIMIT` caps returned rows, not how many physical cells or tombstones the server reads.**
 
-Ví dụ nếu 500 bản ghi mới nhất đã bị xóa/TTL hết hạn, Cassandra có thể phải đi qua nhiều thông tin tombstone trước khi tìm đủ 5 hàng sống. Khi đó đổi `findTop5...` thành `findFirst5...` không thay đổi nguyên nhân gây chậm.
+For example, if the 500 newest records were deleted or TTL-expired, Cassandra may have to scan past hundreds of tombstones before finding 5 live rows. Switching `findTop5...` to `findFirst5...` does not address that root cause.
 
-### Những điều cần đo
+### Metrics to Monitor
 
-| Nhóm | Chỉ số gợi ý |
+| Group | Suggested Metrics |
 | --- | --- |
 | API | p50/p95/p99 latency, error rate, QPS |
-| Query | Số hàng/byte trả về, LIMIT, kiểu điều kiện WHERE |
-| Driver | Timeout, retry, request in-flight, page fetch |
+| Query | Rows/bytes returned, LIMIT, WHERE condition pattern |
+| Driver | Timeouts, retries, in-flight requests, page fetches |
 | Cluster | CPU, disk I/O, compaction, replica health |
-| Data model | Kích thước partition, hot keys, tombstone scan |
+| Data model | Partition size, hot keys, tombstone scans |
 
-Nếu tỷ lệ event có TTL cao và bị ghi/xóa liên tục, cần đánh giá thiết kế bucket, TTL, compaction strategy và retention phù hợp. Không lấy `Top5` làm giải pháp dọn dữ liệu hay thay thế compaction.
+If many events use short TTLs with frequent writes/deletes, revisit bucketing, TTLs, compaction strategies, and retention policies. Never treat `Top5` as a data-cleanup mechanism or substitute for compaction.
 
-## 16. Khi cần chuyển sang CassandraTemplate hoặc CqlSession
+## 16. When to Move to CassandraTemplate or CqlSession
 
-Repository `First/Top` nên được ưu tiên khi query shape **cố định và rõ ràng**. Khi yêu cầu thay đổi linh hoạt hơn, cân nhắc các cấp API sau.
+Prefer Repository `First/Top` when the query shape is **fixed and clear**. When requirements become more dynamic, consider the API levels below.
 
-### 16.1. CassandraTemplate với giới hạn động
+### 16.1. CassandraTemplate with Dynamic Limits
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -612,9 +612,9 @@ List<TenantEvent> events =
     cassandraTemplate.select(query, TenantEvent.class);
 ```
 
-Template có thể giúp xây điều kiện có/không có mốc thời gian, chọn giới hạn per-request và ánh xạ kết quả về entity. Nó **không thay đổi giới hạn CQL**: query vẫn phải hợp lệ theo partition/clustering key. Khi tham số `Limit` chưa có ở phiên bản Repository, `CassandraTemplate` là một giải pháp động rõ ràng.
+Template helps build optional time predicates, set per-request limits, and map results to entities. It **does not relax CQL constraints**: queries still must obey partition and clustering keys. When the `Limit` parameter is unavailable in your Repository version, `CassandraTemplate` offers a clear dynamic solution.
 
-### 16.2. Java Driver khi cần prepared statement và page size riêng
+### 16.2. Java Driver for Custom Prepared Statements and Page Sizes
 
 ```java
 PreparedStatement prepared = session.prepare("""
@@ -631,53 +631,53 @@ BoundStatement statement = prepared.bind(tenantId, day)
 ResultSet result = session.execute(statement);
 ```
 
-**Cần phân biệt:** `LIMIT 20` là trần của query; `setPageSize(10)` điều khiển kích thước fetch; `LOCAL_QUORUM` là tùy chọn consistency minh họa và phải chọn theo RF/topology/nhu cầu. `CqlSession` là bean dùng chung, không tạo/đóng sau mỗi method.
+**Distinguish:** `LIMIT 20` is the query cap; `setPageSize(10)` governs fetch chunk size; `LOCAL_QUORUM` is an illustrative consistency choice that must match RF, topology, and business needs. `CqlSession` is a shared bean—never create/close it per method call.
 
-### 16.3. Khi nào không nên chuyển API?
+### 16.3. When Not to Switch APIs?
 
-Nếu chỉ cần `Top5` theo khóa đầy đủ và entity mapping chuẩn, dùng `CassandraTemplate` hoặc driver sẽ **nhiều mã hơn** mà không có bảo đảm nhanh hơn. Hãy giữ Repository và đo end-to-end trên cùng query shape.
+If you only need `Top5` by full partition key with standard entity mapping, using `CassandraTemplate` or the driver writes **more code** with no speed guarantee. Keep the Repository and measure end-to-end on the same query shape.
 
-## 17. First, Top và tính nhất quán dữ liệu
+## 17. First, Top, and Data Consistency
 
-Một `findFirst...` có thể trả kết quả khác nhau giữa hai lần gọi dù cùng tham số:
+A `findFirst...` call can return different results across two consecutive calls even with identical arguments:
 
-- Sự kiện mới được ghi vào cùng partition với timestamp lớn hơn.
-- Một hàng bị xóa hoặc hết TTL.
-- Dữ liệu được backfill với event time khác.
-- Trong điều kiện replication/consistency cụ thể, các replica có trạng thái khả kiến khác nhau tại thời điểm truy vấn.
+- A new event is written to the same partition with a newer timestamp.
+- A row is deleted or expires via TTL.
+- Backfill data arrives with older/newer event timestamps.
+- Under specific replication/consistency settings, replicas expose different visible states at query time.
 
-**Điều này không chứng minh `First` bị sai**; kết quả là “đầu tiên theo trạng thái khả kiến và thứ tự truy vấn ở thời điểm thực thi”. Đừng dùng “first event” để suy ra một snapshot bất biến của lịch sử.
+**This does not mean `First` is broken**; the result is "first according to visible state and query order at execution time." Never treat "first event" as an immutable historical snapshot.
 
-### Consistency level không tạo ordering
+### Consistency Level Does Not Create Ordering
 
-Chọn `LOCAL_QUORUM` hay mức khác ảnh hưởng điều kiện các replica phải đáp ứng, không đổi `CLUSTERING ORDER BY`. Tính đúng của “mới nhất” trước tiên dựa trên **giá trị cột thời gian và khóa thứ tự**. Nếu nghiệp vụ yêu cầu “vừa ghi xong phải đọc thấy” hoặc kiểm soát xung đột cập nhật, phải chọn consistency/đường ghi phù hợp, không chỉ tăng Top N.
+Choosing `LOCAL_QUORUM` or another level controls replica quorum requirements, not `CLUSTERING ORDER BY`. Correctness of "newest" relies primarily on **timestamp column values and key ordering**. If the business needs read-your-writes or conflict control, pick appropriate consistency and write paths rather than increasing Top N.
 
-### Paging khi dữ liệu liên tục đổi
+### Paging While Data Mutates Continuously
 
-Nếu user bấm “xem thêm”, các event mới hoặc thao tác xóa có thể làm tập kết quả thay đổi giữa các lần đọc. Cursor phải được thiết kế theo contract (thời gian/ID mốc, paging state, số bucket, snapshot expectation). Cassandra paging state không tự cung cấp một **snapshot giao dịch dài hạn** cho toàn bộ timeline thay đổi.
+If a user clicks "load more", new inserts or deletes can shift the result set between reads. Cursors must fit the contract (boundary timestamp/ID, paging state, bucket list, snapshot expectations). Cassandra paging state does not provide a **long-lived transactional snapshot** over a mutating timeline.
 
-## 18. Những lỗi phổ biến và cách sửa
+## 18. Common Mistakes and How to Fix Them
 
-| Lỗi/nhầm lẫn | Hậu quả | Cách sửa |
+| Mistake / Confusion | Consequence | Fix |
 | --- | --- | --- |
-| `findTop5ByStatus(...)` trên cột thường không có index/query model | Truy vấn lỗi hoặc quét dữ liệu rộng | Thiết kế bảng/index đúng theo query |
-| Coi `First` là “sớm nhất” bất kể thứ tự | Trả không đúng bản ghi nghiệp vụ muốn | Kiểm tra clustering order/ORDER BY |
-| Coi `Top` là tự sort giảm dần | Trả 5 hàng theo thứ tự khác mong đợi | Định nghĩa ordering rõ |
-| Không có điều kiện `event_day` của composite partition key | Query không định vị một partition như dự kiến | Cung cấp đủ partition key |
-| Mỗi API tự tạo method `Top1234` theo input | Repository phình to, khó review | Dùng `Limit`/Template với cap |
-| Kết hợp `TopN` và tham số `Limit` | Hai giới hạn mâu thuẫn hoặc không được hỗ trợ | Chọn một cơ chế |
-| Dùng `Top5` để giả định kết quả luôn đủ 5 | Lỗi index khi partition ít hàng | Xử lý list ít hơn N, có thể rỗng |
-| Coi `Top10` là page size 10 | Trộn query limit với fetching | Phân biệt LIMIT, page size, paging state |
-| Nhảy đến trang số 1000 bằng `Pageable` | Sai kỳ vọng OFFSET trên Cassandra | Dùng cursor/`Slice.nextPageable()` |
-| Thêm `Sort.by("eventType")` trên cột thường | CQL ORDER BY không hợp lệ | Chỉ sort theo clustering được hỗ trợ |
-| Dùng `findFirst` để “che” nhiều hàng sai dữ liệu | Bỏ sót uniqueness violation | Kiểm soát uniqueness qua data model/ghi |
-| `Top5` vẫn chậm nên tăng timeout liên tục | Che khuất hot partition/tombstone | Đo p99, partition size, retry và compaction |
+| `findTop5ByStatus(...)` on regular column without index/query model | Query error or broad data scan | Design table/index for the query |
+| Treating `First` as "earliest" regardless of ordering | Returns wrong business record | Verify clustering order / `ORDER BY` |
+| Assuming `Top` implies descending sort | Returns 5 rows in unexpected order | Define ordering explicitly |
+| Omitting `event_day` from composite partition key | Query fails to locate a single partition as intended | Supply full partition key |
+| Creating `Top1234` methods per UI input | Bloated repositories, hard to review | Use `Limit`/Template with validation cap |
+| Mixing `TopN` and `Limit` parameter | Conflicting limits or unsupported signature | Pick one limiting mechanism |
+| Assuming `Top5` always returns 5 items | Index errors when partition has fewer rows | Handle lists shorter than N, including empty |
+| Treating `Top10` as page size 10 | Conflates query limit with fetching | Separate LIMIT, page size, and paging state |
+| Jumping to page 1000 via `Pageable` | Wrong `OFFSET` assumption on Cassandra | Use cursors / `Slice.nextPageable()` |
+| Adding `Sort.by("eventType")` on regular column | Invalid CQL `ORDER BY` | Sort only along supported clustering order |
+| Using `findFirst` to hide duplicate bad data | Missed uniqueness violations | Enforce uniqueness in data model / write path |
+| Increasing timeouts endlessly when `Top5` is slow | Masks hot partitions / tombstones | Measure p99, partition size, retries, and compaction |
 
-## 19. Bài thực hành: kiểm chứng First và Top
+## 19. Hands-On Exercise: Verifying First and Top
 
-**Bước 1 — Chuẩn bị schema.** Tạo bảng `tenant_events_by_day` như mục 2 trong keyspace thực hành. Đảm bảo bảng có clustering `occurred_at DESC, event_id ASC`.
+**Step 1 — Prepare schema.** Create `tenant_events_by_day` as in Section 2 inside a practice keyspace. Ensure clustering is `occurred_at DESC, event_id ASC`.
 
-**Bước 2 — Thêm dữ liệu mẫu** cho một tenant/ngày. Ví dụ:
+**Step 2 — Insert sample data** for one tenant/day. Example:
 
 ```sql
 INSERT INTO tenant_events_by_day
@@ -702,7 +702,7 @@ VALUES
      'PAID', 'Event C');
 ```
 
-**Bước 3 — Đọc bằng CQL:**
+**Step 3 — Read via CQL:**
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -712,96 +712,96 @@ WHERE tenant_id = 850bbb81-3e2c-4dd2-8691-96ef5a6b7e8c
 LIMIT 2;
 ```
 
-Kết quả mong đợi: hai event có thời điểm **10:00 rồi 09:00 UTC** nếu không có ghi/xóa khác.
+Expected result: the two events at **10:00 then 09:00 UTC** assuming no other writes/deletes.
 
-**Bước 4 — Đọc bằng Repository:** hoàn thiện entity ở mục 3 rồi gọi `findFirstByKey_TenantIdAndKey_EventDay`, `findTop5ByKey_TenantIdAndKey_EventDay`. Với dữ liệu ba hàng, `First` trả một event có `occurred_at` 10:00; `Top5` chỉ trả **ba** hàng, không sinh thêm hai giá trị mặc định.
+**Step 4 — Read via Repository:** complete the entity from Section 3 and call `findFirstByKey_TenantIdAndKey_EventDay` and `findTop5ByKey_TenantIdAndKey_EventDay`. With three rows, `First` returns the 10:00 event; `Top5` returns only **three** rows without inventing two padding entries.
 
-**Bước 5 — Kiểm tra partition rỗng:** dùng `eventDay` không có hàng. `Optional` trả empty và `List` trả collection rỗng (theo contract repository) thay vì coi đó là query lỗi.
+**Step 5 — Check empty partition:** pass an `eventDay` with no rows. `Optional` returns empty and `List` returns an empty collection (per repository contract) rather than throwing a query error.
 
-**Bước 6 — Giới hạn động:** nếu phiên bản thư viện hỗ trợ `Limit`, thử `Limit.of(2)` và `Limit.of(5)` trên cùng method; so sánh kết quả. Nếu không, dùng `CassandraTemplate` với `Query.limit(2)`.
+**Step 6 — Dynamic limit:** if your library version supports `Limit`, test `Limit.of(2)` and `Limit.of(5)` on the same method and compare results. Otherwise use `CassandraTemplate` with `Query.limit(2)`.
 
-**Bước 7 — Range:** thử `findTop5ByKey_TenantIdAndKey_EventDayAndKey_OccurredAtLessThan` với mốc 09:30. Kỳ vọng còn event 09:00 và 08:00, đúng thứ tự DESC.
+**Step 7 — Range:** test `findTop5ByKey_TenantIdAndKey_EventDayAndKey_OccurredAtLessThan` with threshold 09:30. Expect events at 09:00 and 08:00 in DESC order.
 
-**Bước 8 — Quan sát:** đo latency và số hàng trả về khi N = 1, 2, 5; kiểm tra CQL, partition key, số lần fetch và consistency được áp dụng. Không so sánh hiệu năng khi payload và query shape khác nhau mà không ghi nhận.
+**Step 8 — Observe:** measure latency and row counts for N = 1, 2, 5; inspect CQL, partition keys, fetch round-trips, and applied consistency. Never compare performance across different payloads or query shapes without noting the differences.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** `findTopBy...` khác `findFirstBy...` về số kết quả tối đa không?
-
-<details>
-<summary>Đáp án gợi ý</summary>
-
-Không. Khi không có số, cả hai giới hạn tối đa **một** kết quả. Có thể dùng `Top5` hoặc `First5` để yêu cầu tối đa năm.
-</details>
-
-**Câu 2.** Bảng có clustering `occurred_at ASC`. `findFirstBy...` có mặc định trả event mới nhất không?
+**Question 1.** Does `findTopBy...` differ from `findFirstBy...` in maximum returned rows?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Với thứ tự ASC, hàng đầu thường là có timestamp nhỏ nhất trong tập kết quả. Muốn mới nhất cần thiết kế/áp dụng thứ tự DESC hợp lệ.
+No. Without a number, both cap results at **one** row. You can use `Top5` or `First5` to request up to five.
 </details>
 
-**Câu 3.** `findTop5ByKey_TenantIdAndKey_EventDay` nhận một partition chỉ có 3 hàng. Kết quả gồm mấy phần tử?
+**Question 2.** A table has clustering `occurred_at ASC`. Does `findFirstBy...` return the newest event by default?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Tối đa **ba** phần tử nếu cả ba hàng còn khả kiến và không có điều kiện loại bỏ. `Top5` đặt upper bound, không tạo ra hàng ảo để đủ năm.
+No. Under ASC ordering, the first row is usually the smallest timestamp in the result set. To get the newest, design or apply a valid DESC order.
 </details>
 
-**Câu 4.** Vì sao `findTop5ByEventType` không sửa được yêu cầu tìm toàn bộ event theo loại trên bảng ví dụ?
+**Question 3.** `findTop5ByKey_TenantIdAndKey_EventDay` hits a partition containing only 3 rows. How many elements are in the result?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Vì `event_type` là cột thường, không phải partition key/clustering column. Cassandra cần bảng/index/query model hỗ trợ điều kiện đó; `Top5` chỉ giới hạn kết quả, không tạo đường truy vấn.
+At most **three** elements if all three are live and not excluded by filters. `Top5` sets an upper bound; it does not fabricate rows to reach five.
 </details>
 
-**Câu 5.** Có thể kết hợp `findTop5...(..., Limit limit)` để cho người dùng chọn tối đa 20 phần tử không?
+**Question 4.** Why does `findTop5ByEventType` not solve finding all events by type on the example table?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không nên. Theo Spring Data Commons hiện đại, `Top`/`First` và `Limit` là các cơ chế giới hạn thay thế, không mix trong cùng query method. Hãy dùng `findBy...(..., Limit.of(20))` hoặc `CassandraTemplate` với giới hạn được validate.
+Because `event_type` is a regular column, not a partition key or clustering column. Cassandra needs a table, index, or query model supporting that filter; `Top5` only caps results and does not create an access path.
 </details>
 
-**Câu 6.** `Top20` kết hợp `Slice` kích thước 5 có ý nghĩa gì?
+**Question 5.** Can you combine `findTop5...(..., Limit limit)` to let users choose up to 20 items?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-`Top20` đặt trần 20 hàng cho tập kết quả, còn `Slice`/`Pageable` dùng để đi qua các trang nhỏ hơn trong phạm vi được giới hạn, phụ thuộc hỗ trợ của phiên bản Cassandra module. Duyệt tiến bằng paging state chứ không nhảy offset ngẫu nhiên.
+No. Per modern Spring Data Commons, `Top`/`First` and `Limit` are alternative limiting mechanisms and should not be mixed in the same query method. Use `findBy...(..., Limit.of(20))` or `CassandraTemplate` with a validated limit.
 </details>
 
-**Câu 7.** Vì sao `LIMIT 5` có thể vẫn cần quét nhiều dữ liệu?
+**Question 6.** What does `Top20` combined with a `Slice` of size 5 mean?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Vì trong partition có thể có nhiều tombstone, dữ liệu hết TTL hoặc trạng thái compaction/I/O chậm. LIMIT chỉ giới hạn số hàng kết quả, không giới hạn tuyệt đối mọi việc đọc nội bộ.
+`Top20` caps the total result set at 20 rows, while `Slice`/`Pageable` walks smaller pages within that bounded range, depending on Cassandra module version support. Progress forward via paging state rather than random offset jumps.
 </details>
 
-**Câu 8.** Muốn 10 event mới nhất **xuyên 7 partition ngày**, chỉ gọi `findTop10ByKey_TenantId` có đủ không?
+**Question 7.** Why might `LIMIT 5` still scan a lot of data?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. Composite partition key còn có `event_day`. Cần giới hạn và điều phối nhiều truy vấn partition, merge có thứ tự/cursor đúng hoặc tạo bảng được thiết kế riêng cho đường đọc nhiều ngày.
+Because the partition may hold many tombstones, TTL-expired data, or suffer slow compaction/I/O. `LIMIT` caps returned rows, not internal cell/tombstone scans.
 </details>
 
-## 21. Ghi nhớ
+**Question 8.** To get the 10 newest events **across 7 daily partitions**, is calling `findTop10ByKey_TenantId` enough?
 
-- **`First` và `Top` là từ khóa giới hạn kết quả** trong tên derived query; không ghi số thì mặc định **1**, `FirstN`/`TopN` là hai cách tương đương về giới hạn.
-- **“Đầu tiên” chỉ có nghĩa theo thứ tự kết quả thực tế.** Với Cassandra, muốn “mới nhất” nên thiết kế clustering order đúng và đảm bảo điều kiện truy vấn định vị partition.
-- **`Top5` trả tối đa 5, không bảo đảm đủ 5**; `Optional` là lựa chọn phù hợp cho `First` khi không có hàng.
-- **`Limit` cho giới hạn động** ở các phiên bản Spring Data hỗ trợ; không mix `Limit` với `Top/First` trong cùng method, và phải giới hạn input từ API.
-- **`TopN` có thể kết hợp `Pageable`** theo contract Spring Data, nhưng Cassandra paging phải dựa trên **paging state đi tới**, không phải OFFSET.
-- **Query limit khác page size.** `LIMIT 20` giới hạn tổng hàng của câu CQL; `setPageSize(10)` quyết định số hàng mục tiêu mỗi lần fetch.
-- **Không có global Top K miễn phí xuyên partition.** Với nhiều bucket/ngày, cần fan-out có giới hạn và merge đúng hoặc một bảng chuyên theo truy vấn.
-- **Không sửa được data model bằng một tên method.** Hot partition, tombstone, cột thường không có index và kiểu ORDER BY không hợp lệ vẫn phải xử lý theo quy tắc Cassandra.
+<details>
+<summary>Suggested Answer</summary>
 
-### Tài liệu tham khảo
+No. The composite partition key also includes `event_day`. You must bound and coordinate multiple partition queries, merge with proper ordering/cursors, or create a table designed specifically for multi-day reads.
+</details>
+
+## 21. Key Takeaways
+
+- **`First` and `Top` are result-limiting keywords** in derived query names; omitting a number defaults to **1**, and `FirstN`/`TopN` are equivalent ways to set a limit.
+- **"First" only has meaning relative to actual result order.** In Cassandra, getting "newest" requires designing proper clustering order and locating the partition.
+- **`Top5` returns at most 5 rows, never guaranteeing 5**; `Optional` fits `First` well when no rows exist.
+- **`Limit` provides dynamic limits** on supported Spring Data versions; never mix `Limit` with `Top/First` in one method, and always validate API limits.
+- **`TopN` can pair with `Pageable`** per Spring Data contracts, yet Cassandra paging must rely on **forward paging state**, not OFFSET.
+- **Query limit differs from page size.** `LIMIT 20` caps total rows of the CQL statement; `setPageSize(10)` targets fetch chunk size.
+- **There is no free global Top K across partitions.** For multiple buckets/days, use bounded fan-out and proper merging or a dedicated query-driven table.
+- **You cannot fix a data model with a method name.** Hot partitions, tombstones, unindexed regular columns, and invalid `ORDER BY` orders still obey Cassandra's rules.
+
+### References
 
 - [Spring Data Cassandra – Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)
 - [Spring Data Cassandra – Defining Query Methods: Limiting Query Results](https://docs.spring.io/spring-data/cassandra/reference/repositories/query-methods-details.html)

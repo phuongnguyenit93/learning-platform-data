@@ -1,208 +1,208 @@
-# Phân biệt lỗi mạng, lỗi xác thực và lỗi thiếu quyền
+# Distinguishing Network, Authentication, and Authorization Errors
 
-Khi ứng dụng Spring gọi Kubernetes API không thành công, việc nhìn thấy một exception chung như connection refused hoặc access denied chưa đủ để biết cần sửa ở đâu. Lỗi có thể xảy ra trước khi request tới API server, trong quá trình TLS handshake, khi API server xác minh danh tính, hoặc sau khi danh tính đã được xác minh nhưng RBAC từ chối thao tác.
+When a Spring application fails to call the Kubernetes API, seeing a generic exception such as connection refused or access denied is not enough to know where to fix it. The failure may occur before the request reaches the API server, during the TLS handshake, while the API server verifies identity, or after identity is verified when RBAC denies the operation.
 
-Phân biệt đúng lớp lỗi giúp tránh các cách sửa sai: tăng quyền khi DNS đang hỏng, retry vô hạn khi token hết hạn, tắt TLS verification khi CA sai, hoặc mở network policy khi ServiceAccount chỉ thiếu verb get. Với Spring Cloud Kubernetes, cùng một ứng dụng có thể gặp các lớp lỗi khác nhau khi discovery, ConfigMap/Secret integration hoặc watcher dùng các đường gọi riêng.
+Distinguishing the right failure layer prevents wrong fixes: granting more permissions when DNS is broken, retrying infinitely when a token is expired, disabling TLS verification when the CA is wrong, or opening network policies when the ServiceAccount is merely missing the `get` verb. With Spring Cloud Kubernetes, the same application can encounter different failure layers when discovery, ConfigMap/Secret integration, or watchers use separate call paths.
 
-Bài học thuộc chương **Kết nối Kubernetes API** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là lần theo đường đi của request, nhận diện lỗi mạng, lỗi TLS, lỗi authentication, lỗi authorization và các lỗi API liên quan; sau đó chọn kiểm tra và cách khắc phục phù hợp.
+This lesson belongs to the **Kubernetes API Connectivity** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to trace a request's path, identify network errors, TLS errors, authentication errors, authorization errors, and related API errors, and then select the right checks and fixes.
 
-## 1. Đường đi của một request tới Kubernetes API
+## 1. Path of a Request to the Kubernetes API
 
-Một request từ Pod tới Kubernetes API server thường đi qua các lớp:
-
-~~~text
-Ứng dụng Spring
-      |
-      v
-Kubernetes client
-      |
-      v
-DNS / hostname
-      |
-      v
-Route, proxy, NetworkPolicy, TCP
-      |
-      v
-TLS handshake và CA/hostname verification
-      |
-      v
-HTTP request với credential
-      |
-      v
-API server xác minh authentication
-      |
-      v
-RBAC và admission kiểm tra authorization
-      |
-      v
-API group/resource/version xử lý request
-      |
-      v
-Response hoặc event trả về client
-~~~
-
-Mỗi lớp có dấu hiệu khác nhau:
-
-| Lớp | Câu hỏi | Dấu hiệu thường gặp |
-| --- | --- | --- |
-| DNS | Hostname có phân giải được không? | UnknownHost, NXDOMAIN, resolver timeout |
-| Route/TCP | Có mở được kết nối tới host/port không? | Connection refused, timeout, reset |
-| TLS | Client có tin và xác minh server không? | Certificate unknown, hostname mismatch, handshake failure |
-| Authentication | API server có nhận diện credential không? | HTTP 401 Unauthorized |
-| Authorization | Danh tính có được phép thao tác không? | HTTP 403 Forbidden |
-| API semantics | Resource/path/version/schema có đúng không? | 404, 405, 409, 410, 422 |
-| Throttling/server | API server có giới hạn hoặc lỗi không? | 429, 5xx |
-
-Không phải mọi exception đều giữ nguyên HTTP status. Nếu lỗi xảy ra trước khi có HTTP response, client thường chỉ trả về lỗi transport hoặc TLS. Khi có status code, hãy dùng nó cùng request path, resource, verb và danh tính để chẩn đoán.
-
-## 2. Phân biệt không kết nối được và bị từ chối
-
-Hai thông báo có chữ “connection” nhưng nguyên nhân khác nhau:
-
-- Connection refused: host/port đã reachable ở mức TCP nhưng không có tiến trình chấp nhận kết nối hoặc kết nối bị từ chối trên đường đi.
-- Connection timeout: không nhận được phản hồi TCP trong thời gian giới hạn; có thể do route, NetworkPolicy, firewall, proxy hoặc server quá tải.
-- Connection reset: kết nối đã mở nhưng bị peer hoặc thiết bị trung gian đóng đột ngột.
-- Unknown host: DNS không phân giải được hostname.
-- HTTP 401/403: request đã đi đủ xa để nhận HTTP response từ API server hoặc proxy có thể trả response.
-
-Một lỗi DNS không thể sửa bằng cách cấp Role. Một lỗi 403 không thể sửa bằng cách tăng connection pool. Hãy xác định request đã tới HTTP layer chưa trước khi thay đổi cấu hình quyền.
-
-Bảng tóm tắt:
-
-| Quan sát | Request đã tới API server chưa? | Hướng kiểm tra đầu tiên |
-| --- | --- | --- |
-| Unknown host | Chưa | DNS, hostname, search domain |
-| TCP timeout | Chưa chắc | Route, NetworkPolicy, firewall, proxy |
-| TLS handshake failure | Đã tới endpoint nhưng chưa có HTTP request hoàn chỉnh | CA, hostname, SNI, thời gian hệ thống |
-| 401 Unauthorized | Có HTTP response | Token, credential provider, thời hạn |
-| 403 Forbidden | Có HTTP response và đã nhận diện danh tính | Role, RoleBinding, resource, verb, namespace |
-| 404 Not Found | Có HTTP response | API path, group/version, resource, namespace |
-| 429 Too Many Requests | Có HTTP response | Throttling, retry-after, request rate |
-| 5xx | Có HTTP response hoặc proxy response | API server, proxy, outage, load |
-
-## 3. Lỗi DNS và hostname
-
-Kubernetes client cần biết hostname hoặc địa chỉ API server. Trong môi trường in-cluster, client có thể dùng địa chỉ được cung cấp qua environment hoặc cấu hình của thư viện. Nếu hostname sai, request chưa thể tới TLS hoặc authentication.
-
-Nguyên nhân thường gặp:
-
-- Dùng tên Service sai namespace.
-- Dùng hậu tố cluster domain không đúng môi trường.
-- Cấu hình proxy thay đổi DNS path.
-- Pod dùng DNS policy khác mặc định.
-- CoreDNS hoặc resolver đang lỗi.
-- Hostname API server chỉ có thể phân giải từ một network segment.
-- Giá trị environment bị override bởi profile hoặc command line.
-
-DNS và Service discovery nghiệp vụ cũng cần phân biệt. Hostname catalog-api dùng để gọi Service ứng dụng không phải hostname Kubernetes API server. Một ứng dụng có thể gọi catalog-api được nhưng không gọi được API server, hoặc ngược lại.
-
-Khi chẩn đoán từ Pod, hãy dùng một công cụ có sẵn trong image hoặc ephemeral diagnostic container theo policy của platform. Kiểm tra hostname và port trước; không cần gửi Secret để kiểm tra DNS.
-
-Kết quả cần diễn giải:
-
-- Hostname phân giải thành địa chỉ: chỉ xác nhận DNS.
-- TCP mở được: chỉ xác nhận route/port ở mức transport.
-- TLS thành công: chỉ xác nhận endpoint và trust chain.
-- HTTP 401/403: đã đi tới lớp API access.
-
-Không nên kết luận “DNS hoạt động” chỉ vì một hostname khác trong cluster phân giải được. API server, Service nghiệp vụ và external endpoint có thể dùng resolver path hoặc policy khác.
-
-## 4. Lỗi TCP, route và NetworkPolicy
-
-Sau DNS là kết nối tới host và port. Lỗi ở lớp này thường không có HTTP status:
+A request from a Pod to the Kubernetes API server typically passes through these layers:
 
 ~~~text
-DNS thành công
-    |
-    v
-TCP SYN không có phản hồi -> timeout
-TCP RST ngay lập tức -> refused/reset
-TCP handshake thành công
-    |
-    v
-TLS hoặc HTTP mới bắt đầu
+Spring Application
+      |
+      v
+Kubernetes Client
+      |
+      v
+DNS / Hostname
+      |
+      v
+Route, Proxy, NetworkPolicy, TCP
+      |
+      v
+TLS Handshake & CA/Hostname Verification
+      |
+      v
+HTTP Request with Credentials
+      |
+      v
+API Server Verifies Authentication
+      |
+      v
+RBAC and Admission Check Authorization
+      |
+      v
+API Group/Resource/Version Processes Request
+      |
+      v
+Response or Event Returned to Client
 ~~~
 
-Nguyên nhân có thể gồm:
+Each layer shows different symptoms:
 
-- NetworkPolicy chặn egress từ namespace hoặc Pod.
-- Egress gateway hoặc proxy yêu cầu cấu hình riêng.
-- Firewall chặn port API server.
-- Route từ node tới control plane bị lỗi.
-- API server endpoint không lắng nghe trên địa chỉ được cấu hình.
-- Proxy đóng connection idle hoặc giới hạn request.
-- API server quá tải và không accept nhanh.
+| Layer | Question | Common Symptoms |
+| --- | --- | --- |
+| DNS | Does the hostname resolve? | UnknownHost, NXDOMAIN, resolver timeout |
+| Route/TCP | Can a connection open to host/port? | Connection refused, timeout, reset |
+| TLS | Does the client trust and verify the server? | Certificate unknown, hostname mismatch, handshake failure |
+| Authentication | Does the API server recognize the credentials? | HTTP 401 Unauthorized |
+| Authorization | Is the identity permitted to perform the action? | HTTP 403 Forbidden |
+| API semantics | Are the resource/path/version/schema valid? | 404, 405, 409, 410, 422 |
+| Throttling/server | Is the API server throttling or failing? | 429, 5xx |
 
-NetworkPolicy không cấp quyền Kubernetes API. Nó chỉ quyết định traffic có được đi qua network path hay không. Có egress tới API server vẫn chưa có nghĩa ServiceAccount được phép get ConfigMap.
+Not every exception preserves an HTTP status. If the error occurs before an HTTP response arrives, the client typically returns only a transport or TLS error. When a status code is present, use it alongside the request path, resource, verb, and identity to diagnose.
 
-Khi network policy được áp dụng theo label, hãy kiểm tra label của Pod thực tế và namespace selector. Không mở rộng egress toàn cluster nếu chỉ cần tới một API endpoint. Nếu cluster dùng private endpoint hoặc proxy, ghi rõ route mong đợi trong deployment contract.
+## 2. Distinguishing Unreachable from Rejected
 
-Timeout nên có giới hạn. Timeout quá ngắn làm retry tăng; timeout quá dài giữ connection và thread khi API server không reachable. Cần phối hợp connect timeout, read timeout, retry budget và termination grace period.
+Two messages containing "connection" have different root causes:
 
-## 5. Lỗi TLS và chứng thư
+- Connection refused: the host/port is reachable at the TCP level, but no process is accepting connections or the connection is actively rejected along the path.
+- Connection timeout: no TCP response is received within the time limit; may be caused by routes, NetworkPolicy, firewalls, proxies, or an overloaded server.
+- Connection reset: an established connection is closed abruptly by the peer or an intermediate device.
+- Unknown host: DNS cannot resolve the hostname.
+- HTTP 401/403: the request traveled far enough to receive an HTTP response from the API server or a responding proxy.
 
-Nếu TCP thành công nhưng TLS handshake thất bại, HTTP request chưa được gửi hoặc chưa được API server xử lý. Các lỗi thường gặp:
+A DNS error cannot be fixed by granting a Role. A 403 error cannot be fixed by increasing the connection pool size. Determine whether the request reached the HTTP layer before modifying permission configs.
 
-- Client không trust CA của API server.
-- CA file không được mount hoặc path sai.
-- Hostname trong certificate không khớp hostname client dùng.
-- Proxy thay certificate nhưng CA proxy chưa được trust.
-- SNI không đúng do endpoint hoặc proxy configuration.
-- Đồng hồ hệ thống sai làm certificate chưa valid hoặc đã hết hạn.
-- TLS protocol/cipher không tương thích policy của server.
-- Client giữ SSL context cũ sau CA rotation.
+Summary table:
 
-Không nên đặt trust-all hoặc tắt hostname verification để làm lỗi biến mất. Cách đó có thể biến lỗi kết nối thành lỗ hổng giả mạo API server. Hãy kiểm tra CA chain, hostname, proxy, thời gian hệ thống và cấu hình client.
+| Observation | Did the Request Reach the API Server? | First Area to Check |
+| --- | --- | --- |
+| Unknown host | No | DNS, hostname, search domain |
+| TCP timeout | Uncertain | Route, NetworkPolicy, firewall, proxy |
+| TLS handshake failure | Reached endpoint, no complete HTTP request yet | CA, hostname, SNI, system time |
+| 401 Unauthorized | Received HTTP response | Token, credential provider, expiration |
+| 403 Forbidden | Received HTTP response and identity recognized | Role, RoleBinding, resource, verb, namespace |
+| 404 Not Found | Received HTTP response | API path, group/version, resource, namespace |
+| 429 Too Many Requests | Received HTTP response | Throttling, Retry-After, request rate |
+| 5xx | Received HTTP or proxy response | API server, proxy, outage, load |
 
-Kubernetes client có thể lấy CA từ projected volume, kubeconfig hoặc cấu hình application. Khi file CA được cập nhật, process có thể không tự reload. Khả năng reload phụ thuộc thư viện và transport. Nếu không hỗ trợ reload, cần restart hoặc recreate client theo lifecycle an toàn.
+## 3. DNS and Hostname Errors
 
-Dấu hiệu phân biệt:
+The Kubernetes client needs the API server hostname or address. In an in-cluster environment, the client may use an address supplied via environment variables or library configuration. If the hostname is wrong, the request cannot reach TLS or authentication.
 
-| Dấu hiệu | Có thể chỉ ra |
+Common causes:
+
+- Using a Service name in the wrong namespace.
+- Using a cluster domain suffix that does not match the environment.
+- Proxy configuration altering the DNS path.
+- Pod using a non-default DNS policy.
+- CoreDNS or resolver failures.
+- API server hostname only resolvable from a specific network segment.
+- Environment values overridden by a profile or command-line argument.
+
+Business DNS and Service discovery must also be kept distinct. A hostname like `catalog-api` used to call an application Service is not the Kubernetes API server hostname. An application might be able to reach `catalog-api` yet fail to reach the API server, or vice versa.
+
+When diagnosing from a Pod, use tools already present in the image or an ephemeral diagnostic container per platform policy. Check hostname and port first; there is no need to send Secrets to test DNS.
+
+How to interpret results:
+
+- Hostname resolves to an address: confirms DNS only.
+- TCP opens: confirms route/port at the transport layer only.
+- TLS succeeds: confirms endpoint and trust chain only.
+- HTTP 401/403: reached the API access layer.
+
+Do not conclude "DNS works" just because another hostname in the cluster resolves. The API server, business Services, and external endpoints may use different resolver paths or policies.
+
+## 4. TCP, Routing, and NetworkPolicy Errors
+
+After DNS comes connecting to the host and port. Errors at this layer usually have no HTTP status:
+
+~~~text
+DNS succeeds
+    |
+    v
+No response to TCP SYN -> timeout
+Immediate TCP RST -> refused/reset
+TCP handshake succeeds
+    |
+    v
+TLS or HTTP begins next
+~~~
+
+Possible causes include:
+
+- A NetworkPolicy blocks egress from the namespace or Pod.
+- An egress gateway or proxy requires separate configuration.
+- A firewall blocks the API server port.
+- The route from the node to the control plane is broken.
+- The API server endpoint is not listening on the configured address.
+- A proxy closes idle connections or limits requests.
+- The API server is overloaded and slow to accept connections.
+
+A NetworkPolicy does not grant Kubernetes API permissions. It only governs whether traffic is allowed along the network path. Having egress to the API server does not mean the ServiceAccount is permitted to `get` ConfigMaps.
+
+When NetworkPolicies match labels, check the actual Pod labels and namespace selectors. Never open cluster-wide egress if only one API endpoint is needed. If the cluster uses a private endpoint or proxy, document the expected route in the deployment contract.
+
+Timeouts should be bounded. Timeouts that are too short amplify retries; timeouts that are too long tie up connections and threads when the API server is unreachable. Coordinate connect timeout, read timeout, retry budget, and termination grace period.
+
+## 5. TLS and Certificate Errors
+
+If TCP succeeds but the TLS handshake fails, the HTTP request has not been sent or processed by the API server. Common errors:
+
+- The client does not trust the API server's CA.
+- The CA file is not mounted or the path is wrong.
+- The hostname in the certificate does not match the hostname the client calls.
+- A proxy replaces the certificate, and the proxy's CA is not trusted.
+- SNI is incorrect due to endpoint or proxy configuration.
+- System clock skew makes the certificate appear not yet valid or expired.
+- TLS protocol/cipher does not satisfy server policy.
+- The client retains an old SSL context after CA rotation.
+
+Do not set trust-all or disable hostname verification to make errors vanish. That can turn a connectivity error into a spoofed API server vulnerability. Check the CA chain, hostname, proxy, system time, and client configuration instead.
+
+A Kubernetes client may obtain its CA from a projected volume, kubeconfig, or application config. When the CA file updates, the process may not auto-reload it. Reload capability depends on the library and transport. If reload is unsupported, restart or recreate the client using a safe lifecycle.
+
+Distinguishing symptoms:
+
+| Symptom | Likely Indicates |
 | --- | --- |
-| Unknown CA | Truststore/CA bundle thiếu |
-| Certificate expired | Chứng thư hoặc đồng hồ hệ thống |
-| Hostname mismatch | Dùng endpoint không nằm trong SAN |
-| Connection closed during handshake | Proxy, TLS policy hoặc server |
-| HTTP 401/403 | TLS đã đủ để gửi HTTP request |
+| Unknown CA | Missing truststore or CA bundle |
+| Certificate expired | Certificate validity or system clock |
+| Hostname mismatch | Calling an endpoint absent from SAN |
+| Connection closed during handshake | Proxy, TLS policy, or server |
+| HTTP 401/403 | TLS succeeded well enough to send an HTTP request |
 
-## 6. Authentication: API server nhận diện ai?
+## 6. Authentication: Who Does the API Server Recognize?
 
-Authentication trả lời câu hỏi “request đến từ danh tính nào?”. Credential có thể là ServiceAccount token, kubeconfig credential, client certificate, OIDC hoặc provider khác tùy cluster.
+Authentication answers "which identity did the request come from?". Credentials can be a ServiceAccount token, kubeconfig credentials, client certificate, OIDC, or another provider depending on the cluster.
 
-Nếu credential không hợp lệ hoặc không được gửi, API server thường trả 401 Unauthorized. Nguyên nhân gồm:
+If credentials are invalid or missing, the API server typically returns `401 Unauthorized`. Causes include:
 
-- Token không có, sai path hoặc không được đọc.
-- Token hết hạn.
-- Client không reload projected token sau rotation.
-- Kubeconfig dùng context sai.
-- Certificate client hết hạn.
-- OIDC provider không chấp nhận token.
-- Proxy loại bỏ Authorization header.
-- Clock skew làm token bị coi là chưa valid hoặc hết hạn.
-- Application dùng nhầm credential của môi trường khác.
+- Token missing, wrong path, or unread.
+- Token expired.
+- Client failed to reload a projected token after rotation.
+- Kubeconfig using the wrong context.
+- Client certificate expired.
+- OIDC provider rejected the token.
+- Proxy stripped the `Authorization` header.
+- Clock skew makes the token appear not yet valid or expired.
+- Application accidentally using credentials from another environment.
 
-401 khác 403:
+`401` differs from `403`:
 
-- 401: API server chưa nhận diện được danh tính hợp lệ.
-- 403: danh tính đã được nhận diện nhưng không được phép thực hiện thao tác.
+- `401`: the API server could not recognize a valid identity.
+- `403`: the identity was recognized, but it is not permitted to perform the action.
 
-Không nên giải quyết 401 bằng cách thêm RoleBinding. RoleBinding chỉ có tác dụng sau khi authentication thành công. Ngược lại, thay token khi lỗi là 403 sẽ không sửa được quyền nếu token vẫn là cùng ServiceAccount.
+Do not solve `401` by adding a RoleBinding. RoleBindings only take effect after authentication succeeds. Conversely, swapping tokens when facing a `403` will not fix permissions if the token still represents the same ServiceAccount.
 
-Khi log lỗi authentication, chỉ ghi status, resource an toàn, namespace và request id. Không ghi token, Authorization header, nội dung kubeconfig hoặc private key.
+When logging authentication errors, record only status, safe resource info, namespace, and request ID. Never log tokens, `Authorization` headers, kubeconfig contents, or private keys.
 
-## 7. Authorization và RBAC: danh tính được phép làm gì?
+## 7. Authorization and RBAC: What Is the Identity Allowed to Do?
 
-Authorization trả lời “danh tính đã xác thực được phép làm thao tác nào trên resource nào trong phạm vi nào?”. Kubernetes RBAC thường xét:
+Authorization answers "what actions on which resources within which scope may this authenticated identity perform?". Kubernetes RBAC typically evaluates:
 
-- Subject: ServiceAccount, user hoặc group.
-- Verb: get, list, watch, create, update, patch, delete.
-- Resource: configmaps, secrets, services, endpointslices và resource khác.
+- Subject: ServiceAccount, user, or group.
+- Verb: `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`.
+- Resource: `configmaps`, `secrets`, `services`, `endpointslices`, and others.
 - API group.
 - Namespace.
-- Resource name trong một số rule.
+- Resource name in certain rules.
 
-Ví dụ, một ứng dụng đọc ConfigMap đã biết tên:
+For example, an application reading a known ConfigMap:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -231,203 +231,203 @@ roleRef:
   name: order-config-reader
 ~~~
 
-Pod phải dùng đúng ServiceAccount:
+The Pod must use the exact ServiceAccount:
 
 ~~~yaml
 spec:
   serviceAccountName: order-api
 ~~~
 
-Nếu Pod không khai báo serviceAccountName, nó có thể dùng ServiceAccount mặc định của namespace. RoleBinding cho order-api sẽ không áp dụng cho Pod đang dùng default.
+If the Pod omits `serviceAccountName`, it may fall back to the namespace's `default` ServiceAccount. A RoleBinding for `order-api` will not apply to a Pod running as `default`.
 
-Một ứng dụng discovery hoặc informer có thể cần list/watch thay vì chỉ get. Một client đọc Secret cần resource secrets, không phải configmaps. Một client đọc EndpointSlice cần đúng API group/resource của EndpointSlice. Quyền phải được suy ra từ request thực tế.
+A discovery application or informer may need `list`/`watch` rather than only `get`. A client reading Secrets needs the `secrets` resource, not `configmaps`. A client reading EndpointSlices needs the exact API group/resource for EndpointSlice. Permissions must be derived from actual requests.
 
-## 8. Namespace sai cũng có thể tạo 403 hoặc 404
+## 8. Wrong Namespace Can Also Produce 403 or 404
 
-Namespace là một phần của request path và RBAC scope. Các tình huống có thể xảy ra:
+Namespace is part of both the request path and the RBAC scope. Situations that can occur:
 
-- Resource tồn tại ở namespace shop nhưng client gọi namespace default.
-- ServiceAccount ở namespace A không tự có Role ở namespace B.
-- RoleBinding ở namespace B trỏ tới subject sai namespace.
-- ClusterRoleBinding cấp quyền rộng nhưng client vẫn gọi sai resource name.
-- ConfigMap được tạo ở staging nhưng Pod đang chạy production namespace.
-- Profile đặt namespace khác với Downward API.
+- The resource exists in namespace `shop`, yet the client calls namespace `default`.
+- A ServiceAccount in namespace A does not automatically have a Role in namespace B.
+- A RoleBinding in namespace B points to a subject in the wrong namespace.
+- A ClusterRoleBinding grants broad rights, yet the client still calls the wrong resource name.
+- The ConfigMap was created in `staging`, while the Pod runs in the production namespace.
+- A profile sets a different namespace from the Downward API.
 
-Lỗi có thể là 404 nếu resource không tồn tại trong namespace được gọi, hoặc 403 nếu danh tính không được phép list/get tại namespace đó. Hãy ghi cả namespace thực tế trong log an toàn và kiểm tra nó từ Pod metadata hoặc configuration đã chọn.
+The error can be `404` if the resource does not exist in the called namespace, or `403` if the identity is not permitted to `list`/`get` in that namespace. Log the actual target namespace safely and verify it against Pod metadata or selected configuration.
 
-Không nên cho phép namespace đến từ input HTTP của người dùng rồi dùng thẳng trong Kubernetes client. Nếu platform cần nhiều namespace, dùng allowlist và RBAC được review.
+Never take a namespace from user HTTP input and pass it directly into a Kubernetes client. If a platform spans multiple namespaces, use an allowlist and reviewed RBAC.
 
-## 9. API path, group/version và resource not found
+## 9. API Path, Group/Version, and Resource Not Found
 
-Sau authentication và authorization, request có thể thất bại vì API path hoặc version:
+After authentication and authorization, a request can fail because of the API path or version:
 
-- Dùng core API path cho resource thuộc API group.
-- Client gọi version không được serve.
-- Resource bị disable hoặc chưa cài.
-- CRD/operator chưa tồn tại.
-- Subresource như status hoặc scale không được gọi đúng path.
-- Client dùng tên plural/singular sai.
-- Resource tồn tại nhưng không ở namespace đó.
+- Using the core API path for a resource belonging to a named API group.
+- Client calling an unserved version.
+- Resource disabled or not installed.
+- CRD/operator not yet present.
+- Subresources such as `status` or `scale` called on the wrong path.
+- Client using the wrong plural/singular name.
+- Resource exists, but not in that namespace.
 
-404 không luôn có nghĩa “object không tồn tại”. Có thể API group/version không được serve. Cần xem response body, path và API discovery.
+`404` does not always mean "the object does not exist." The API group/version might not be served. Inspect the response body, path, and API discovery.
 
-Một preflight tối thiểu nên kiểm tra group/version/resource cần dùng thay vì list toàn bộ cluster:
+A minimal preflight should check the required group/version/resource rather than listing the entire cluster:
 
 ~~~text
 API server version
 API group/version
 Resource discovery
 Namespace scope
-Resource name nếu cần
+Resource name if needed
 ~~~
 
-Nếu client đọc Service và EndpointSlice, kiểm tra cả hai resource. Nếu client chỉ gọi Service DNS, không cần đọc EndpointSlice chỉ để xác nhận HTTP path nghiệp vụ.
+If the client reads Services and EndpointSlices, check both resources. If the client only uses Service DNS, there is no need to read EndpointSlices just to confirm a business HTTP path.
 
-## 10. 401, 403 và 404 trong một bảng chẩn đoán
+## 10. 401, 403, and 404 in One Diagnostic Table
 
-| Status | Ý nghĩa chính | Kiểm tra | Không nên làm |
+| Status | Primary Meaning | Check | Avoid |
 | --- | --- | --- | --- |
-| 401 | Credential không được chấp nhận | Token, cert, provider, expiry, proxy header | Thêm RoleBinding |
-| 403 | Danh tính hợp lệ nhưng thiếu quyền | ServiceAccount, Role, RoleBinding, verb/resource/namespace | Cấp cluster-admin ngay |
-| 404 | Path/resource/version không tồn tại trong ngữ cảnh gọi | API discovery, group/version, namespace, name | Đổi token ngẫu nhiên |
-| 405 | Method không được hỗ trợ ở path | Verb và endpoint đúng | Retry cùng request |
-| 409 | Conflict hoặc object state thay đổi | resourceVersion, optimistic concurrency | Ghi đè mù |
-| 410 | ResourceVersion/watch quá cũ | List lại và watch từ version mới | Retry cùng watch vô hạn |
-| 422 | Schema/validation không chấp nhận | Body, CRD schema, admission | Bỏ validation |
-| 429 | Bị throttling | Request rate, Retry-After, quota | Tăng retry tức thời |
-| 5xx | Lỗi server/proxy hoặc quá tải | API server, proxy, platform status | Retry vô hạn |
+| 401 | Credentials not accepted | Token, cert, provider, expiry, proxy headers | Adding RoleBindings |
+| 403 | Valid identity, missing permissions | ServiceAccount, Role, RoleBinding, verb/resource/namespace | Granting cluster-admin immediately |
+| 404 | Path/resource/version missing in call context | API discovery, group/version, namespace, name | Swapping tokens at random |
+| 405 | Method not supported on path | Exact verb and endpoint | Retrying the same request |
+| 409 | Conflict or object state changed | `resourceVersion`, optimistic concurrency | Blindly overwriting |
+| 410 | `ResourceVersion`/watch too old | Re-list and watch from new version | Retrying the same watch infinitely |
+| 422 | Schema/validation rejected | Body, CRD schema, admission | Bypassing validation |
+| 429 | Throttled | Request rate, `Retry-After`, quota | Raising immediate retries |
+| 5xx | Server/proxy error or overload | API server, proxy, platform status | Infinite retries |
 
-Status code phải được đọc cùng request. Một proxy có thể trả 401/403 trước khi API server nhận request, nên khi chẩn đoán OIDC hoặc gateway hãy xác định response đến từ đâu.
+Status codes must be read alongside the request context. A proxy can return `401`/`403` before the API server ever receives the request, so when diagnosing OIDC or gateways, verify where the response originated.
 
-## 11. Spring Cloud Kubernetes và các đường gọi khác nhau
+## 11. Spring Cloud Kubernetes and Different Call Paths
 
-Một ứng dụng Spring có thể dùng nhiều đường kết nối:
+A Spring application can use multiple connection paths:
 
-| Tính năng | Đường gọi | Lỗi cần phân biệt |
+| Feature | Call Path | Errors to Distinguish |
 | --- | --- | --- |
-| Gọi Service nội bộ | DNS/Service tới application Pod | DNS, TCP, readiness, HTTP nghiệp vụ |
-| Discovery trực tiếp | Kubernetes client tới API server | DNS/TLS/401/403/API discovery |
-| ConfigMap/Secret qua API | Kubernetes client tới API server | Auth, RBAC, namespace, resource |
-| ConfigMap/Secret qua env/volume | Kubelet inject vào Pod | Key/resource/Pod creation/reload |
-| Configuration Watcher | Watcher tới API + signal tới app | Watcher RBAC, network, callback, refresh |
-| Spring Cloud LoadBalancer | Client chọn endpoint rồi gọi | Discovery source, timeout, endpoint health |
+| Calling internal Services | DNS/Service to application Pod | DNS, TCP, readiness, business HTTP |
+| Direct discovery | Kubernetes client to API server | DNS/TLS/401/403/API discovery |
+| ConfigMap/Secret via API | Kubernetes client to API server | Auth, RBAC, namespace, resource |
+| ConfigMap/Secret via env/volume | Kubelet injects into Pod | Key/resource/Pod creation/reload |
+| Configuration Watcher | Watcher to API + signal to app | Watcher RBAC, network, callback, refresh |
+| Spring Cloud LoadBalancer | Client picks endpoint then calls | Discovery source, timeout, endpoint health |
 
-Không nên sửa Kubernetes API RBAC khi lỗi thực tế là catalog-api HTTP 500. Không nên sửa Service selector khi DiscoveryClient nhận 403 từ API server. Tách các đường gọi giúp chọn đúng dữ liệu chẩn đoán.
+Do not change Kubernetes API RBAC when the actual error is `catalog-api` returning HTTP 500. Do not change a Service selector when `DiscoveryClient` receives `403` from the API server. Separating call paths ensures you collect the right diagnostic data.
 
-Nếu một starter tạo client lúc startup, lỗi có thể xuất hiện trước khi Actuator readiness mở. Nếu integration là optional, ứng dụng có thể startup nhưng tính năng discovery/config không hoạt động. Hãy biết behavior được chọn trong profile và release train.
+If a starter creates the client at startup, errors may occur before Actuator readiness opens. If the integration is optional, the application may start up while discovery/config features remain inactive. Know the configured behavior in your profile and release train.
 
-## 12. Quy trình chẩn đoán từ trong Pod
+## 12. Diagnostic Workflow from Inside a Pod
 
-Khi Pod không truy cập được Kubernetes API, đi theo thứ tự từ lớp thấp đến lớp cao:
+When a Pod cannot access the Kubernetes API, proceed from the lowest layer upward:
 
-1. Xác định application profile và hostname API server đang dùng.
-2. Kiểm tra DNS của hostname đó.
-3. Kiểm tra route/TCP tới port API server.
-4. Kiểm tra CA, hostname và TLS handshake.
-5. Kiểm tra credential có tồn tại và còn hiệu lực, không in giá trị.
-6. Gửi một request read tối thiểu với đúng identity của Pod.
-7. Phân tích 401/403/404/429/5xx.
-8. Kiểm tra API group/version/resource.
-9. Kiểm tra cache/watch/retry nếu request cơ bản đã thành công.
-10. Kiểm tra readiness và shutdown sau khi sửa.
+1. Identify the active application profile and API server hostname in use.
+2. Check DNS resolution for that hostname.
+3. Check routing/TCP to the API server port.
+4. Check CA, hostname, and TLS handshake.
+5. Verify credentials exist and are valid without printing values.
+6. Issue a minimal read request using the Pod's exact identity.
+7. Analyze `401`/`403`/`404`/`429`/`5xx`.
+8. Check API group/version/resource.
+9. Check cache/watch/retry if basic requests succeed.
+10. Verify readiness and shutdown after fixing.
 
-Sơ đồ quyết định:
+Decision tree:
 
 ~~~text
-Có HTTP response không?
+Is there an HTTP response?
   |
-  +-- Không --> DNS -> TCP -> TLS
+  +-- No --> DNS -> TCP -> TLS
   |
-  +-- Có
+  +-- Yes
        |
        +-- 401 --> authentication
        +-- 403 --> RBAC/authorization
        +-- 404 --> path/version/namespace/resource
        +-- 429 --> throttling/backoff
        +-- 5xx --> API server/proxy/platform
-       +-- 2xx --> kiểm tra response/schema/cache/watch
+       +-- 2xx --> check response/schema/cache/watch
 ~~~
 
-Thử nghiệm phải dùng đúng ServiceAccount, namespace, network policy và image của workload. Một lệnh chạy từ laptop với quyền admin chỉ kiểm tra cluster ở một góc nhìn khác.
+Tests must use the workload's exact ServiceAccount, namespace, network policy, and image. A command run from a laptop with admin rights only inspects the cluster from a completely different vantage point.
 
-## 13. Log và metric an toàn
+## 13. Safe Logs and Metrics
 
-Một log chẩn đoán hữu ích có thể chứa:
+Useful diagnostic logs may include:
 
-- Tên application.
-- Pod name và namespace.
-- API server host đã che hoặc hostname không nhạy cảm.
+- Application name.
+- Pod name and namespace.
+- Redacted API server host or non-sensitive hostname.
 - API group/resource/verb.
 - HTTP status.
 - Request duration.
-- Retry attempt và lý do backoff.
+- Retry attempt and backoff reason.
 - Client library version.
-- Request correlation id.
+- Request correlation ID.
 
-Không nên chứa:
+Logs must not include:
 
-- Token hoặc Authorization header.
-- Private key, client certificate content.
-- Secret value.
-- Toàn bộ kubeconfig.
-- URL có credential trong query.
-- Body ConfigMap/Secret nếu chứa dữ liệu nhạy cảm.
+- Tokens or `Authorization` headers.
+- Private keys or client certificate contents.
+- Secret values.
+- Complete kubeconfigs.
+- URLs containing credentials in query strings.
+- ConfigMap/Secret bodies if they contain sensitive data.
 
-Metric có thể tách theo status code, group, resource và verb với cardinality được kiểm soát. Không dùng resource name người dùng nhập làm label không giới hạn. Với 403, metric giúp biết lỗi tăng sau rollout; log an toàn giúp xác định namespace/verb; audit log platform giúp xác nhận request thực tế.
+Metrics can be split by status code, group, resource, and verb with bounded cardinality. Never use user-supplied resource names as unbounded metric labels. For `403`, metrics reveal spikes after a rollout; safe logs pinpoint namespace/verb; platform audit logs confirm the actual request.
 
-## 14. Retry đúng lớp lỗi
+## 14. Retrying the Right Error Class
 
-Retry chỉ phù hợp với lỗi tạm thời hoặc thao tác có thể lặp an toàn:
+Retries are only appropriate for transient failures or safely repeatable operations:
 
-| Lỗi | Retry mặc định |
+| Error | Default Retry Guidance |
 | --- | --- |
-| DNS timeout tạm thời | Có backoff và giới hạn |
-| Connection reset | Có thể, tùy request idempotent |
-| TLS certificate error | Không; sửa cấu hình |
-| 401 | Không lặp vô hạn; refresh credential nếu hỗ trợ |
-| 403 | Không; sửa authorization |
-| 404 API path sai | Không; sửa group/version/resource |
-| 404 object tạm bị xóa | Tùy nghiệp vụ |
-| 409 conflict | Đọc lại và xử lý concurrency |
-| 410 watch cũ | List lại rồi watch mới |
-| 429 | Retry theo backoff/Retry-After |
-| 5xx | Có backoff, budget và circuit behavior |
+| Temporary DNS timeout | Yes, with backoff and limit |
+| Connection reset | Possible, depending on request idempotency |
+| TLS certificate error | No; fix configuration |
+| 401 | No infinite loops; refresh credentials if supported |
+| 403 | No; fix authorization |
+| 404 wrong API path | No; fix group/version/resource |
+| 404 object temporarily deleted | Depends on business logic |
+| 409 conflict | Re-read and handle concurrency |
+| 410 stale watch | Re-list then start a new watch |
+| 429 | Retry with backoff / `Retry-After` |
+| 5xx | With backoff, budget, and circuit-breaker behavior |
 
-Retry 403 làm tăng log và tải mà không thay đổi quyền. Retry TLS làm chậm failure và che certificate issue. Retry 404 API path không có ích. Retry 401 vô hạn có thể tạo vòng lặp khi token bị thu hồi.
+Retrying `403` inflates logs and load without changing permissions. Retrying TLS delays failure and masks certificate issues. Retrying a `404` API path is pointless. Infinitely retrying `401` can trigger a tight loop when a token is revoked.
 
-Một client discovery nên có retry budget chung, tránh mỗi layer tự retry khiến một request thành nhiều chục request. Ghi rõ timeout của request, số retry, backoff và tổng thời gian cho phép.
+A discovery client should maintain a shared retry budget so individual layers do not multiply retries into dozens of requests. Document request timeouts, retry counts, backoff, and total allowed duration.
 
-## 15. Preflight kiểm tra kết nối
+## 15. Connectivity Preflight Checks
 
-Một preflight cho workload có thể kiểm tra tối thiểu:
+A minimal workload preflight can check:
 
 ~~~text
-1. DNS API server
-2. TCP/TLS endpoint
-3. Authentication bằng ServiceAccount thật
-4. Authorization cho get resource cần thiết
+1. API server DNS
+2. Endpoint TCP/TLS
+3. Authentication with the real ServiceAccount
+4. Authorization to get required resources
 5. API group/version/resource discovery
-6. ConfigMap/Service/EndpointSlice cần dùng
-7. Watch nếu tính năng production cần watch
+6. Needed ConfigMap/Service/EndpointSlice
+7. Watch if production features require watching
 ~~~
 
-Kết quả nên phân loại theo mã lỗi và dừng với thông báo có hành động cụ thể:
+Results should classify by error code and fail with actionable messages:
 
-- NETWORK_UNREACHABLE
-- TLS_UNTRUSTED
-- AUTHENTICATION_FAILED
-- AUTHORIZATION_DENIED
-- API_RESOURCE_UNAVAILABLE
-- API_THROTTLED
-- API_SERVER_ERROR
+- `NETWORK_UNREACHABLE`
+- `TLS_UNTRUSTED`
+- `AUTHENTICATION_FAILED`
+- `AUTHORIZATION_DENIED`
+- `API_RESOURCE_UNAVAILABLE`
+- `API_THROTTLED`
+- `API_SERVER_ERROR`
 
-Không nên cho preflight đọc toàn bộ Secret hoặc list toàn cluster chỉ để chứng minh kết nối. Chọn resource không nhạy cảm và verb nhỏ nhất. Nếu kiểm tra Secret là bắt buộc, chỉ xác nhận quyền và key metadata, không in giá trị.
+Do not have preflight read all Secrets or list the entire cluster just to prove connectivity. Pick non-sensitive resources and the smallest verb. If Secret access checks are mandatory, verify only permissions and key metadata—never print values.
 
-Preflight có thể chạy trong startup nhưng phải cân nhắc readiness. Nếu API server tạm thời chậm, startup fail có thể tạo rollout storm. Dùng timeout, backoff và giới hạn replica khởi động đồng thời.
+Preflight can run at startup, though readiness impact must be weighed. If the API server is temporarily slow, failing startup can trigger a rollout storm. Use timeouts, backoff, and limits on concurrent replica startups.
 
-## 16. Ví dụ phân tích một lỗi 403
+## 16. Example Analysis of a 403 Error
 
-Giả sử ứng dụng nhận:
+Suppose the application receives:
 
 ~~~text
 HTTP 403 Forbidden
@@ -437,52 +437,52 @@ verb: get
 name: order-settings
 ~~~
 
-Trình tự kiểm tra:
+Inspection order:
 
-1. Pod đang dùng ServiceAccount nào?
-2. ServiceAccount đó có RoleBinding trong namespace shop không?
-3. Role có apiGroups core, resource configmaps, verb get không?
-4. Nếu có resourceNames, tên có đúng order-settings không?
-5. Ứng dụng có thực sự gọi namespace shop hay namespace khác không?
-6. Có admission/proxy thay đổi request không?
-7. Thành phần gọi API có phải ứng dụng hay watcher riêng không?
+1. Which ServiceAccount is the Pod using?
+2. Does that ServiceAccount have a RoleBinding in the `shop` namespace?
+3. Does the Role include core `apiGroups`, resource `configmaps`, and verb `get`?
+4. If `resourceNames` is specified, does the name match `order-settings`?
+5. Is the application actually calling `shop` or a different namespace?
+6. Is an admission webhook or proxy altering the request?
+7. Is the API caller the application itself or a separate watcher?
 
-Không cần bắt đầu bằng ClusterRole. Nếu thiếu RoleBinding, sửa RoleBinding; nếu sai ServiceAccount trong Pod, sửa Deployment; nếu client gọi list/watch, cập nhật quyền theo thao tác thật và đánh giá phạm vi.
+Do not start with a ClusterRole. If the RoleBinding is missing, fix the RoleBinding; if the Pod uses the wrong ServiceAccount, fix the Deployment; if the client calls `list`/`watch`, update permissions for the actual operation and review scope.
 
-## 17. Ví dụ phân tích một lỗi TLS
+## 17. Example Analysis of a TLS Error
 
-Giả sử log có:
+Suppose logs show:
 
 ~~~text
 SSLHandshakeException:
 unable to find valid certification path
 ~~~
 
-Trình tự kiểm tra:
+Inspection order:
 
-1. Hostname API server thực tế.
-2. Certificate chain server gửi.
-3. CA file hoặc truststore client đang đọc.
-4. Path mount và quyền đọc file.
-5. Proxy có thay certificate không.
-6. Thời gian hệ thống của node/container.
-7. Client có giữ SSL context cũ sau CA rotation không.
-8. Có cấu hình trust-all hoặc hostname verification bị tắt không.
+1. Actual API server hostname.
+2. Certificate chain presented by the server.
+3. CA file or truststore read by the client.
+4. Mount path and file read permissions.
+5. Whether a proxy replaces the certificate.
+6. System clock on the node/container.
+7. Whether the client retains an old SSL context after CA rotation.
+8. Whether trust-all or disabled hostname verification exists.
 
-Nếu CA file mount đúng nhưng process đã khởi tạo SSL context trước khi file được cập nhật, restart/reload lifecycle có thể cần thiết. Không nên sửa bằng cách chuyển sang HTTP hoặc bỏ verify.
+If the CA file is mounted properly but the process initialized its SSL context before the file updated, a restart/reload lifecycle may be necessary. Do not fix this by switching to HTTP or disabling verification.
 
-## 18. Version và lỗi kết nối
+## 18. Versions and Connection Errors
 
-Dependency mismatch có thể tạo lỗi giống lỗi kết nối. Ví dụ:
+Dependency mismatches can produce errors that look like connectivity failures. For example:
 
-- Client mặc định dùng endpoint hoặc auth provider khác sau upgrade.
-- Property cũ bị bỏ qua, dẫn tới hostname rỗng hoặc sai.
-- HTTP transport đổi default proxy/timeout.
-- Watch implementation đổi path hoặc resourceVersion.
-- Model resource không hiểu field response.
-- Spring auto-configuration bật client ngoài ý muốn.
+- The client defaults to a different endpoint or auth provider after an upgrade.
+- An old property is ignored, leaving the hostname empty or wrong.
+- The HTTP transport changes default proxy or timeout settings.
+- The watch implementation changes path or `resourceVersion`.
+- Resource models fail to deserialize response fields.
+- Spring auto-configuration unexpectedly enables a client.
 
-Vì vậy, khi lỗi xuất hiện sau nâng dependency, so sánh:
+Therefore, when errors appear after upgrading dependencies, compare:
 
 - Active profile.
 - Effective properties.
@@ -491,42 +491,41 @@ Vì vậy, khi lỗi xuất hiện sau nâng dependency, so sánh:
 - Request path/group/version.
 - TLS settings.
 - ServiceAccount.
-- HTTP status hoặc exception ở lớp thấp nhất.
+- Lowest-level HTTP status or exception.
 
-Không nên quy mọi lỗi sau upgrade cho RBAC. Một property bị đổi tên có thể làm client dùng endpoint sai, dẫn tới DNS/TLS lỗi trước khi RBAC được kiểm tra.
+Do not blame every post-upgrade error on RBAC. A renamed property can make the client target the wrong endpoint, causing DNS/TLS failures before RBAC is ever evaluated.
 
-## 19. Checklist phân biệt lỗi
+## 19. Error-Distinction Checklist
 
-Trước khi sửa, hãy trả lời:
+Before applying a fix, answer:
 
-- Request có nhận HTTP response không?
-- Hostname có phân giải được từ đúng Pod không?
-- TCP có kết nối được tới đúng port không?
-- TLS có verify được CA và hostname không?
-- Credential nào đang được dùng?
-- API server trả 401 hay 403?
-- Request dùng ServiceAccount nào?
-- Verb/resource/group/version/namespace là gì?
-- Resource có được API discovery serve không?
-- Lỗi có xuất hiện ở application, watcher hay discovery server?
-- Retry có làm tải tăng không?
-- Log/metric có lộ credential không?
-- Sau khi sửa, bằng chứng nào xác nhận đúng lớp đã được khắc phục?
+- Did the request receive an HTTP response?
+- Does the hostname resolve from the exact Pod?
+- Can TCP connect to the exact port?
+- Does TLS verify both the CA and hostname?
+- Which credentials are being used?
+- Did the API server return `401` or `403`?
+- Which ServiceAccount did the request use?
+- What are the verb/resource/group/version/namespace?
+- Is the resource served by API discovery?
+- Did the error occur in the application, watcher, or discovery server?
+- Do retries amplify load?
+- Do logs/metrics leak credentials?
+- After the fix, what evidence confirms the right layer was resolved?
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Vì sao lỗi 403 không được sửa bằng cách tăng connection pool?
-2. Khác biệt giữa 401 Unauthorized và 403 Forbidden là gì?
-3. Khi nào lỗi 404 là sai namespace và khi nào là API group/version không được serve?
-4. Vì sao TCP kết nối thành công chưa chứng minh Kubernetes client hoạt động?
-5. Những nguyên nhân nào gây TLS handshake failure?
-6. Tại sao NetworkPolicy và RBAC giải quyết hai lớp khác nhau?
-7. Nếu Pod dùng ServiceAccount mặc định, RoleBinding cho ServiceAccount riêng có tác dụng không?
-8. Vì sao retry TLS hoặc 403 vô hạn là thiết kế nguy hiểm?
-9. Preflight nên dùng quyền và identity nào để có giá trị đại diện?
-10. Khi Spring Cloud Kubernetes discovery nhận 403, cần kiểm tra thành phần nào thực sự gọi API?
-11. Làm thế nào kiểm tra Secret access mà không log Secret value?
-12. Bằng chứng nào cho thấy lỗi đã được sửa ở đúng lớp thay vì chỉ hết tạm thời?
+1. Why cannot a `403` error be fixed by increasing the connection pool?
+2. What is the difference between `401 Unauthorized` and `403 Forbidden`?
+3. When does a `404` indicate the wrong namespace versus an unserved API group/version?
+4. Why does a successful TCP connection not prove the Kubernetes client works?
+5. What causes TLS handshake failures?
+6. Why do NetworkPolicy and RBAC address two different layers?
+7. If a Pod uses the `default` ServiceAccount, does a RoleBinding for a custom ServiceAccount take effect?
+8. Why is retrying TLS errors or `403` infinitely a dangerous design?
+9. Which permissions and identity should a preflight use to be representative?
+10. When Spring Cloud Kubernetes discovery gets `403`, which component must you check as the actual API caller?
+11. How do you verify Secret access without logging Secret values?
+12. What evidence shows the error was fixed at the right layer rather than merely disappearing temporarily?
 
-Một request Kubernetes API cần đi qua network, TLS, authentication, authorization và API semantics theo đúng thứ tự. Hãy phân loại lỗi từ lớp thấp đến lớp cao, dùng status code và request context để xác nhận, rồi sửa đúng DNS/route, CA, credential, RBAC hoặc API version. Với Spring Cloud Kubernetes, hiểu rõ đường gọi của discovery, config và watcher giúp chẩn đoán nhanh hơn mà không mở quyền hoặc retry vượt quá nhu cầu.
-
+A Kubernetes API request must pass through networking, TLS, authentication, authorization, and API semantics in strict order. Classify errors from the lowest layer to the highest, use status codes and request context to verify, and then fix the right DNS/route, CA, credentials, RBAC, or API version. With Spring Cloud Kubernetes, understanding the call paths of discovery, config, and watchers speeds up diagnosis without over-provisioning permissions or retries.

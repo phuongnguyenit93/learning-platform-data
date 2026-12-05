@@ -1,41 +1,41 @@
-# Mono<CsrfToken> và thời điểm đăng ký để lấy token
+# Mono<CsrfToken> and When to Subscribe to Obtain the Token
 
-> **Chương:** CSRF trên Reactive  
-> **Trọng tâm:** Khi nào `Mono<CsrfToken>` thực sự được **subscribe** trong Spring Security WebFlux, vì sao GET có thể chưa tạo token, cách phát token cho form/SPA và cách kiểm chứng tính lazy trong một pipeline không chặn.
+> **Chapter:** Reactive CSRF  
+> **Focus:** When `Mono<CsrfToken>` is actually **subscribed** in Spring Security WebFlux, why a GET might not generate a token yet, how to expose tokens to forms/SPAs, and how to verify laziness in a non-blocking pipeline.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session, đồng thời cấu hình cho Servlet lẫn Reactive, kiểm thử kịch bản tấn công và chẩn đoán xung đột bảo mật khi triển khai. Bài này đi vào một đặc trưng quan trọng của **Reactive CSRF**: `CsrfWebFilter` không nhất thiết phải tạo hoặc đọc token ngay khi có request. Token được đại diện bằng **`Mono<CsrfToken>`**, còn công việc lấy và lưu token được kích hoạt vào **thời điểm subscription**.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply Spring Security's HTTP and browser defense layers: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection, configuring both Servlet and Reactive stacks, testing attack scenarios, and diagnosing security conflicts in deployment. This article focuses on a key trait of **Reactive CSRF**: `CsrfWebFilter` does not necessarily create or read a token immediately when a request arrives. The token is represented by **`Mono<CsrfToken>`**, and the work to fetch and save the token is triggered at **subscription time**.
 
-## 1. Tại sao thời điểm subscribe quan trọng với CSRF?
+## 1. Why Subscription Timing Matters for CSRF
 
-Khi trình duyệt đã đăng nhập bằng cookie/session, một website độc hại có thể khiến trình duyệt gửi request đến ứng dụng mà cookie xác thực vẫn được đính kèm. CSRF protection yêu cầu thêm một **token mà client chủ động gửi**, ví dụ trong hidden field `_csrf` hoặc header `X-CSRF-TOKEN`. Server so sánh token này với token kỳ vọng trước khi xử lý một request thay đổi dữ liệu.
+When a browser is logged in via cookies/sessions, a malicious website can cause the browser to send requests to the application with authentication cookies attached. CSRF protection requires an additional **token explicitly sent by the client**, such as in a `_csrf` hidden field or an `X-CSRF-TOKEN` header. The server compares this token against the expected token before processing a state-changing request.
 
-Nếu mọi `GET` đọc dữ liệu đều phải lập tức tải/sinh và lưu token, ứng dụng có thể đụng đến session hoặc phát cookie ngay cả khi không có form, không cần token. WebFlux giải quyết điều này bằng cách **công bố một publisher**, rồi chỉ yêu cầu giá trị khi thực sự cần:
+If every read-only `GET` had to immediately load/generate and save a token, the application could touch the session or emit cookies even when there is no form and no token is needed. WebFlux solves this by **publishing a publisher** and only requesting the value when actually needed:
 
-- Một **GET chỉ trả dữ liệu công khai** thường không cần CSRF token để hoàn tất request.
-- Một **GET hiển thị form hoặc trả token cho SPA** phải **consume** publisher để có token đưa ra browser.
-- Một **POST/PUT/PATCH/DELETE được bảo vệ** phải lấy token kỳ vọng và token khách gửi để kiểm tra, nên công việc tương ứng được thực thi trong pipeline filter.
+- A **GET returning only public data** generally does not need a CSRF token to complete the request.
+- A **GET rendering a form or returning a token for an SPA** must **consume** the publisher so the token can be sent to the browser.
+- A **protected POST/PUT/PATCH/DELETE** must fetch the expected token and the client-submitted token for verification, so that work executes inside the filter pipeline.
 
-Điểm chính là phân biệt **có một đối tượng `Mono`** với **đã đăng ký thực thi `Mono`**. Một `Mono<CsrfToken>` nằm trong `ServerWebExchange.getAttributes()` chưa chứng minh rằng token đã được tạo, đã lưu hoặc cookie đã xuất hiện ở response.
+The core distinction is between **having a `Mono` instance** and **subscribing to execute the `Mono`**. Having a `Mono<CsrfToken>` in `ServerWebExchange.getAttributes()` does not prove that a token has been generated, saved, or emitted as a cookie in the response.
 
-## 2. Ai tạo publisher, ai đăng ký, ai lưu token?
+## 2. Who Creates the Publisher, Who Subscribes, Who Saves the Token?
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `CsrfWebFilter` | Áp dụng bảo vệ CSRF, chuẩn bị publisher chứa token, phối hợp matcher, repository và request handler. |
-| `ServerCsrfTokenRepository` | Tạo (`generateToken`), tải (`loadToken`), lưu/xóa (`saveToken`) token kỳ vọng. |
-| `ServerCsrfTokenRequestHandler` | Công bố publisher token trong exchange; giải quyết token thực tế từ request header/form. |
-| `XorServerCsrfTokenRequestAttributeHandler` | Handler mặc định từ Spring Security 6, xuất biểu diễn token có XOR masking để giảm rủi ro BREACH. |
-| WebFlux controller/view | Consume publisher khi cần đưa token vào HTML form, meta tag hoặc JSON response. |
-| Reactor subscriber | Kích hoạt công việc đã mô tả trong publisher; với HTTP, framework thường thực hiện subscription. |
+| `CsrfWebFilter` | Applies CSRF protection, prepares the token publisher, and coordinates the matcher, repository, and request handler. |
+| `ServerCsrfTokenRepository` | Creates (`generateToken`), loads (`loadToken`), and saves/deletes (`saveToken`) the expected token. |
+| `ServerCsrfTokenRequestHandler` | Exposes the token publisher on the exchange; resolves the actual token from request headers/forms. |
+| `XorServerCsrfTokenRequestAttributeHandler` | Default handler since Spring Security 6, outputting an XOR-masked token representation to mitigate BREACH risk. |
+| WebFlux controller/view | Consumes the publisher when putting the token into an HTML form, meta tag, or JSON response. |
+| Reactor subscriber | Triggers the work described in the publisher; for HTTP, the framework typically performs the subscription. |
 
-Spring Security công bố publisher dưới key:
+Spring Security exposes the publisher under the attribute key:
 
 ```java
 CsrfToken.class.getName()
 // "org.springframework.security.web.server.csrf.CsrfToken"
 ```
 
-Value trong `ServerWebExchange.getAttributes()` có kiểu **`Mono<CsrfToken>`**. **Nó không phải một `CsrfToken` đã được giải quyết**, cũng không mặc nhiên nằm dưới key `_csrf` của form HTML.
+The value in `ServerWebExchange.getAttributes()` has type **`Mono<CsrfToken>`**. **It is not an already-resolved `CsrfToken`**, nor is it stored by default under the HTML form key `_csrf`.
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -46,46 +46,46 @@ Mono<CsrfToken> csrfPublisher =
     exchange.getAttribute(CsrfToken.class.getName());
 ```
 
-Đoạn này chỉ đúng khi nằm trong một phương thức có biến `exchange` và request đã đi qua `CsrfWebFilter` của security chain. `csrfPublisher` có thể là `null` nếu filter không áp dụng hoặc attribute chưa được công bố; cần kiểm tra trường hợp đó trong code thật.
+This snippet is only valid inside a method with an `exchange` variable after the request has passed through the security chain's `CsrfWebFilter`. `csrfPublisher` can be `null` if the filter does not apply or the attribute has not been published; handle that case in real code.
 
-**Về tự động lưu:** Javadoc `CsrfWebFilter` nêu rõ khi token mới được tạo, token sẽ **tự được lưu lúc publisher được subscribe**. Vì vậy khi dùng publisher mà filter công bố, một controller hiển thị token không cần tự gọi `repository.generateToken()` rồi `repository.saveToken()`. Nếu tự gọi hai phương thức repository bên ngoài pipeline filter, lập trình viên phải tự đảm bảo thứ tự lưu rồi mới trả token.
+**Regarding automatic saving:** The `CsrfWebFilter` Javadoc specifies that when a new token is created, it will be **automatically saved when the publisher is subscribed**. Therefore, when using the publisher exposed by the filter, a controller displaying the token does not need to manually call `repository.generateToken()` and `repository.saveToken()`. If you call those two repository methods yourself outside the filter pipeline, you must enforce saving before returning the token.
 
-## 3. Dòng thời gian đăng ký theo loại HTTP request
+## 3. Subscription Timeline by HTTP Request Type
 
 ```mermaid
 flowchart TD
-    A["Request vào SecurityWebFilterChain"] --> B["CsrfWebFilter chuẩn bị Mono<CsrfToken>"]
-    B --> C["RequestHandler.handle công bố publisher trong exchange"]
-    C --> D{"Request thuộc nhóm bắt buộc kiểm tra CSRF?"}
-    D -- "POST, PUT, PATCH, DELETE..." --> E["Filter subscribe để lấy expected token"]
-    E --> F["Tải / sinh / lưu khi cần"]
-    F --> G["Giải quyết actual token từ header/form"]
-    G --> H{"Token hợp lệ?"}
-    H -- "Có" --> I["Cho qua filter"]
-    H -- "Không" --> J["Từ chối, thông thường 403"]
-    D -- "GET, HEAD, OPTIONS, TRACE" --> K["Chuyển sang handler/controller"]
-    K --> L{"Có cần xuất token trong response?"}
-    L -- "Có: form, meta, JSON, bootstrap" --> M["Controller/view consume Mono"]
+    A["Request enters SecurityWebFilterChain"] --> B["CsrfWebFilter prepares Mono<CsrfToken>"]
+    B --> C["RequestHandler.handle publishes publisher in exchange"]
+    C --> D{"Does request require CSRF check?"}
+    D -- "POST, PUT, PATCH, DELETE..." --> E["Filter subscribes to obtain expected token"]
+    E --> F["Load / generate / save when needed"]
+    F --> G["Resolve actual token from header/form"]
+    G --> H{"Is token valid?"}
+    H -- "Yes" --> I["Pass filter"]
+    H -- "No" --> J["Reject, typically 403"]
+    D -- "GET, HEAD, OPTIONS, TRACE" --> K["Forward to handler/controller"]
+    K --> L{"Need to output token in response?"}
+    L -- "Yes: form, meta, JSON, bootstrap" --> M["Controller/view consumes Mono"]
     M --> F
-    L -- "Không" --> N["Không cần subscribe CSRF Mono"]
+    L -- "No" --> N["No need to subscribe to CSRF Mono"]
 ```
 
-**Matcher mặc định** xem `GET`, `HEAD`, `OPTIONS` và `TRACE` là các method không cần CSRF token để kiểm tra yêu cầu. Điều đó chỉ đúng khi chúng được dùng với ngữ nghĩa **không làm thay đổi dữ liệu**. Không được triển khai `GET /delete?id=42` để xóa bản ghi rồi hy vọng CSRF filter sẽ chặn.
+**The default matcher** treats `GET`, `HEAD`, `OPTIONS`, and `TRACE` as methods that do not require a CSRF token check. That is only safe when they obey **non-mutating** semantics. Never implement `GET /delete?id=42` to delete records and expect the CSRF filter to block it.
 
-| Tình huống | Ai cần token? | Subscription dự kiến |
+| Scenario | Who Needs the Token? | Expected Subscription |
 | --- | --- | --- |
-| `GET /health` trả trạng thái | Không | Không cần subscribe publisher CSRF chỉ vì request tồn tại. |
-| `GET /profile/edit` render HTML form POST | View/controller | Phải consume token trước khi response HTML được tạo. |
-| `GET /csrf` trả JSON token | Controller | Publisher trả từ controller được WebFlux subscribe. |
-| `GET /csrf/bootstrap` chỉ khởi tạo cookie token | Controller | Có thể dùng `tokenMono.then()` để subscribe nhưng bỏ giá trị. |
-| `POST /profile` thiếu token | `CsrfWebFilter` | Filter tải token kỳ vọng và từ chối request nếu không có actual token hợp lệ. |
-| `POST /profile` có token hợp lệ | `CsrfWebFilter` | Filter xác minh, rồi mới cho request tiếp tục đến handler nghiệp vụ. |
+| `GET /health` returning status | Nobody | No need to subscribe to the CSRF publisher just because a request arrived. |
+| `GET /profile/edit` rendering a POST HTML form | View/controller | Must consume the token before the HTML response is produced. |
+| `GET /csrf` returning JSON token | Controller | The publisher returned from the controller is subscribed by WebFlux. |
+| `GET /csrf/bootstrap` only initializing token cookie | Controller | Can use `tokenMono.then()` to subscribe while discarding the value. |
+| `POST /profile` missing token | `CsrfWebFilter` | Filter loads expected token and rejects request without a valid actual token. |
+| `POST /profile` with valid token | `CsrfWebFilter` | Filter verifies token, then allows request to reach business handler. |
 
-Việc request **không cần kiểm tra CSRF** không có nghĩa request không bao giờ tạo session: những cơ chế khác như đăng nhập, lưu flash/session hoặc nghiệp vụ có thể sử dụng `WebSession` riêng.
+The fact that a request **does not require CSRF verification** does not mean it never creates a session: other features such as login, flash attributes, or business logic may use `WebSession` independently.
 
-### Publisher “lạnh” và kết quả bất đồng bộ
+### "Cold" Publishers and Asynchronous Results
 
-`Mono` trong Reactor thường biểu diễn một tác vụ **lazy/cold**: tạo publisher chưa thực thi ngay. Tùy publisher và operator, mỗi subscription có thể kích hoạt lại tác vụ; `cache()` thay đổi hành vi bằng cách lưu lại tín hiệu đầu tiên. Không suy đoán trạng thái token chỉ từ việc đã gọi `map` hoặc `doOnNext`.
+A Reactor `Mono` usually represents **lazy/cold** work: creating the publisher does not execute it yet. Depending on the publisher and operators, each subscription may re-trigger the work; `cache()` changes this by caching the first signal. Never assume token state simply because `map` or `doOnNext` was called.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -97,50 +97,50 @@ Mono<String> lazy = Mono.defer(() -> {
     return Mono.just("token-demo");
 });
 
-// Ở đây executions.get() vẫn bằng 0.
+// Here executions.get() is still 0.
 Mono<String> transformed = lazy.map(String::toUpperCase);
-// Ở đây executions.get() vẫn bằng 0.
+// Here executions.get() is still 0.
 
-// Khi framework hoặc StepVerifier subscribe transformed,
-// bộ đếm mới tăng và Mono phát "TOKEN-DEMO".
+// Only when the framework or StepVerifier subscribes to transformed
+// does the counter increment and the Mono emit "TOKEN-DEMO".
 ```
 
-Đoạn ví dụ chỉ minh họa **semantics của Reactor**, không phải cách tự tạo CSRF token thật. Dùng publisher `Mono<CsrfToken>` do `CsrfWebFilter` công bố trong ứng dụng để giữ nhất quán với repository và request handler.
+This snippet illustrates **Reactor semantics**, not how to generate real CSRF tokens yourself. Use the `Mono<CsrfToken>` publisher exposed by `CsrfWebFilter` in your application to stay consistent with the repository and request handler.
 
-## 4. Những operator nên dùng và sai lầm cần tránh
+## 4. Operators to Use and Pitfalls to Avoid
 
-| Cách viết | Tác dụng | Có làm subscribe ngay không? |
+| Code Style | Effect | Subscribes Immediately? |
 | --- | --- | --- |
-| `Mono<CsrfToken> mono = exchange.getAttribute(...)` | Lấy tham chiếu publisher | **Không** |
-| `mono.map(CsrfToken::getToken)` | Mô tả biến đổi giá trị khi publisher chạy | **Không** |
-| `mono.doOnNext(token -> ...)` | Gắn callback khi phát giá trị | **Không** |
-| `mono.flatMap(token -> save(token).thenReturn(token))` | Kết hợp tác vụ bất đồng bộ cần chờ | **Không**, trừ khi pipeline được subscribe |
-| `return mono.map(token -> ResponseEntity.ok(...))` | Trả pipeline HTTP để WebFlux subscribe | **Có**, khi framework ghi response |
-| `return mono.then()` trong handler trả `Mono<Void>` | Subscribe và bỏ giá trị, vẫn chờ completion | **Có**, khi framework thực thi handler |
-| `mono.subscribe()` trong controller | Đăng ký thủ công tách khỏi response lifecycle | Có nhưng **không nên dùng** |
-| `mono.block()` trong event loop | Chặn thread để chờ kết quả | Có nhưng **sai mô hình non-blocking** |
+| `Mono<CsrfToken> mono = exchange.getAttribute(...)` | Obtains publisher reference | **No** |
+| `mono.map(CsrfToken::getToken)` | Describes value transformation when publisher runs | **No** |
+| `mono.doOnNext(token -> ...)` | Attaches callback when value is emitted | **No** |
+| `mono.flatMap(token -> save(token).thenReturn(token))` | Chains async work to await | **No**, until the pipeline is subscribed |
+| `return mono.map(token -> ResponseEntity.ok(...))` | Returns HTTP pipeline for WebFlux to subscribe | **Yes**, when framework writes response |
+| `return mono.then()` in handler returning `Mono<Void>` | Subscribes and discards value, still awaits completion | **Yes**, when framework executes handler |
+| `mono.subscribe()` inside controller | Manual subscription detached from response lifecycle | Yes, but **should not be used** |
+| `mono.block()` on the event loop | Blocks thread waiting for result | Yes, but **violates non-blocking model** |
 
-Lỗi thường gặp là:
+Common mistakes:
 
 ```java
-// SAI: publisher không thuộc response pipeline; không ai đảm bảo nó chạy.
+// WRONG: publisher is not part of the response pipeline; nothing guarantees it runs.
 Mono<CsrfToken> csrf = exchange.getAttribute(CsrfToken.class.getName());
 csrf.map(CsrfToken::getToken);
 return Mono.just("form");
 ```
 
-Và:
+And:
 
 ```java
-// SAI: gọi subscribe() thủ công rồi trả response trước khi lưu/xử lý xong.
+// WRONG: calling subscribe() manually and returning response before save/processing finishes.
 Mono<CsrfToken> csrf = exchange.getAttribute(CsrfToken.class.getName());
-csrf.subscribe(token -> log.debug("Token đã phát")); // Còn có nguy cơ lộ token!
+csrf.subscribe(token -> log.debug("Token issued")); // Also risks leaking tokens!
 return Mono.just("form");
 ```
 
-Trong ví dụ thứ hai, **không được log token thật**. Đây là anti-pattern để nhận diện, không phải cách triển khai. Tương tự, tránh `.block()` trong thread Reactor Netty; chặn event loop có thể gây nghẽn, timeout và lỗi liên quan non-blocking scheduler.
+In the second example, **never log real tokens**. That is an anti-pattern shown for recognition, not an implementation pattern. Likewise, avoid `.block()` on Reactor Netty threads; blocking the event loop can cause starvation, timeouts, and non-blocking scheduler exceptions.
 
-Nếu tự compose repository riêng, chuỗi tạo token phải giữ thứ tự:
+If composing a custom repository directly, the creation chain must preserve ordering:
 
 ```java
 Mono<CsrfToken> createdAndSaved =
@@ -149,11 +149,11 @@ Mono<CsrfToken> createdAndSaved =
             .thenReturn(token));
 ```
 
-Đây chỉ là ví dụ **khi chủ động quản lý repository**; với `Mono<CsrfToken>` do `CsrfWebFilter` cung cấp, framework đã đảm nhiệm đường sinh/lưu token mới. `thenReturn(token)` phát token **sau khi** `saveToken` phát tín hiệu hoàn tất; nếu save lỗi thì pipeline phải phát lỗi, không được trả token chưa lưu.
+This applies **only when managing a repository manually**; with the `Mono<CsrfToken>` provided by `CsrfWebFilter`, the framework already handles generating and saving new tokens. `thenReturn(token)` emits the token **after** `saveToken` signals completion; if saving fails, the pipeline must emit an error instead of returning an unsaved token.
 
-## 5. Cấu hình Spring Security WebFlux để thử nghiệm
+## 5. Configuring Spring Security WebFlux for Testing
 
-`CsrfWebFilter` hoạt động trong `SecurityWebFilterChain` tạo từ `ServerHttpSecurity`. Ví dụ tối thiểu cho ứng dụng dùng session/form login và endpoint lấy token:
+`CsrfWebFilter` operates inside the `SecurityWebFilterChain` built from `ServerHttpSecurity`. Minimal example for an application using sessions/form login and a token endpoint:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -174,17 +174,17 @@ class ReactiveSecurityConfig {
                 .pathMatchers("/csrf", "/csrf/bootstrap", "/login").permitAll()
                 .anyExchange().authenticated())
             .formLogin(Customizer.withDefaults())
-            .csrf(Customizer.withDefaults()) // CSRF vốn đã bật mặc định.
+            .csrf(Customizer.withDefaults()) // CSRF is already enabled by default.
             .build();
     }
 }
 ```
 
-Trong cấu hình mặc định, repository là `WebSessionServerCsrfTokenRepository`, nên browser phải giữ cookie phiên khi lấy token và khi gửi POST. Spring Security 6 trở lên mặc định dùng `XorServerCsrfTokenRequestAttributeHandler` để xuất token có masking. Không thay handler bằng class Servlet; WebFlux dùng các class thuộc package `org.springframework.security.web.server.csrf`.
+In the default configuration, the repository is `WebSessionServerCsrfTokenRepository`, so the browser must preserve the session cookie between fetching the token and submitting POST. Spring Security 6+ defaults to `XorServerCsrfTokenRequestAttributeHandler` to emit masked tokens. Never replace the handler with a Servlet class; WebFlux uses classes in `org.springframework.security.web.server.csrf`.
 
-## 6. Đúng thời điểm subscribe ở endpoint phát token
+## 6. Subscribing at the Right Time in a Token Endpoint
 
-Một API thường gặp cho SPA là `GET /csrf` trả tên header và token. Cách sau **trả chính publisher đã được handler chuẩn bị**, để WebFlux quyết định thời điểm subscription:
+A common API for SPAs is `GET /csrf`, returning the header name and token. The following approach **returns the publisher prepared by the handler**, letting WebFlux control when subscription happens:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -207,7 +207,7 @@ class CsrfTokenEndpoint {
 
         if (tokenMono == null) {
             return Mono.error(new IllegalStateException(
-                "CsrfWebFilter chưa công bố token trên exchange"));
+                "CsrfWebFilter has not published token on exchange"));
         }
 
         return tokenMono.map(csrf -> ResponseEntity.ok()
@@ -220,18 +220,18 @@ class CsrfTokenEndpoint {
 }
 ```
 
-**Tại sao ví dụ này đúng?** Controller không subscribe thủ công mà **trả `Mono<ResponseEntity<TokenView>>`** cho WebFlux. Khi chuẩn bị response, framework subscribe, `CsrfToken` được tính, và nếu là token mới thì `CsrfWebFilter` lưu token theo repository. Kết quả HTTP được tạo sau khi token có giá trị.
+**Why is this example correct?** The controller does not subscribe manually; instead, it **returns `Mono<ResponseEntity<TokenView>>`** to WebFlux. When preparing the response, the framework subscribes, `CsrfToken` is evaluated, and if it is a new token, `CsrfWebFilter` saves it via the repository. The HTTP response is built after the token has a value.
 
-**Tại sao lấy exchange attribute thay vì gọi repository trực tiếp?** Request handler mặc định từ Spring Security 6 có thể đưa ra **masked token** chống BREACH. Repository lưu **raw token kỳ vọng**, nên đọc raw token trực tiếp rồi gửi cho client có thể không tương thích với handler XOR khi client gửi lại.
+**Why read the exchange attribute instead of calling the repository directly?** Since Spring Security 6, the default request handler can emit a **masked token** against BREACH. The repository stores the **expected raw token**, so reading the raw token directly and sending it to the client may be incompatible with the XOR handler when the client submits it back.
 
-Gọi API từ JavaScript cùng origin:
+Calling the API from same-origin JavaScript:
 
 ```javascript
 const response = await fetch("/csrf", {
   credentials: "same-origin",
   cache: "no-store"
 });
-if (!response.ok) throw new Error("Không lấy được CSRF token");
+if (!response.ok) throw new Error("Failed to fetch CSRF token");
 const csrf = await response.json();
 
 const update = await fetch("/profile", {
@@ -243,14 +243,14 @@ const update = await fetch("/profile", {
   },
   body: JSON.stringify({ displayName: "Lan" })
 });
-if (!update.ok) throw new Error("Yêu cầu không được chấp nhận");
+if (!update.ok) throw new Error("Request was rejected");
 ```
 
-Client cần gửi cookie phiên liên quan cả **GET lẫn POST**. Nếu dùng repository cookie, cookie `XSRF-TOKEN` cũng phải có trong POST; cookie tự gửi **không tự tạo header CSRF**. Đừng đưa token vào localStorage dùng lâu dài hoặc log giá trị token trong client.
+The client must send the relevant session cookie on both **GET and POST**. When using the cookie repository, the `XSRF-TOKEN` cookie must also accompany the POST; automatically sent cookies **do not automatically create the CSRF header**. Never store tokens in long-lived `localStorage` or log token values on the client.
 
-## 7. GET bootstrap: cần subscribe nhưng không cần trả token trong body
+## 7. GET Bootstrap: Needs Subscription Without Returning the Token in the Body
 
-Với frontend đọc CSRF token trực tiếp từ cookie, có trường hợp chỉ cần **kích hoạt publisher** để repository tạo cookie `XSRF-TOKEN`, không cần gửi token trong JSON body. Một endpoint minh họa:
+For frontends reading the CSRF token directly from a cookie, you sometimes only need to **trigger the publisher** so the repository issues the `XSRF-TOKEN` cookie, without sending the token in a JSON body. An illustrative endpoint:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -269,28 +269,28 @@ class CsrfBootstrapEndpoint {
 
         if (tokenMono == null) {
             return Mono.error(new IllegalStateException(
-                "Không có CSRF publisher trong request"));
+                "No CSRF publisher in request"));
         }
 
-        // Consume Mono khi WebFlux subscribe, nhưng bỏ giá trị CsrfToken.
+        // Consumes the Mono when WebFlux subscribes, discarding the CsrfToken value.
         return tokenMono.then();
     }
 }
 ```
 
-`then()` **không bỏ qua publisher nguồn**: nó subscribe, chờ token được xử lý, bỏ onNext và chỉ phát completion hoặc error. Với `CookieServerCsrfTokenRepository`, token mới có thể tạo `Set-Cookie` trong response GET. Browser chỉ gửi cookie ấy trong **request sau**. Nếu repository đã đọc được token hợp lệ từ cookie request hiện tại, không cần cấp token mới chỉ vì bootstrap được gọi.
+`then()` **does not skip the source publisher**: it subscribes, waits for the token to be processed, drops `onNext`, and emits only completion or error. With `CookieServerCsrfTokenRepository`, a new token can produce a `Set-Cookie` on the GET response. The browser sends that cookie back only on **the next request**. If the repository already loaded a valid token from the current request's cookie, no new token needs to be issued merely because bootstrap was called.
 
-Để JavaScript **đọc trực tiếp** giá trị cookie `XSRF-TOKEN`, có thể dùng `CookieServerCsrfTokenRepository.withHttpOnlyFalse()`; phải đồng bộ request handler với **token thô** đọc từ cookie. Ví dụ handler `ServerCsrfTokenRequestAttributeHandler` chấp nhận raw token, nhưng **tắt XOR masking chống BREACH**. Giữ XOR và lấy token đã masking từ endpoint `GET /csrf` thường phù hợp hơn nếu không cần đọc cookie trực tiếp.
+To let JavaScript **read** the `XSRF-TOKEN` cookie directly, you can use `CookieServerCsrfTokenRepository.withHttpOnlyFalse()`; you must align the request handler with the **raw token** read from the cookie. For example, `ServerCsrfTokenRequestAttributeHandler` accepts raw tokens, though it **disables XOR masking against BREACH**. Keeping XOR and fetching masked tokens from `GET /csrf` is often preferable if direct cookie reading is unnecessary.
 
-**Không lầm tưởng `return Mono.empty()` tương đương `return tokenMono.then()`.** `Mono.empty()` chỉ tạo publisher rỗng, không dẫn đến subscription vào nguồn CSRF; nếu không có thành phần khác consume publisher thì có thể không có token/cookie mới.
+**Do not mistakenly think `return Mono.empty()` is equivalent to `return tokenMono.then()`.** `Mono.empty()` merely creates an empty publisher and never subscribes to the CSRF source; if nothing else consumes the publisher, no new token or cookie may be issued.
 
-### Một trường hợp đặc biệt: response đã được commit
+### A Special Case: Response Already Committed
 
-Cookie được phát qua HTTP response headers. Nếu bạn tự subscribe token trong một callback **sau khi response đã commit**, repository có thể không còn cơ hội thêm `Set-Cookie` cho token mới, hoặc bạn sẽ mất quan hệ thứ tự giữa việc cấp token và ghi response. Hãy kết hợp token vào **publisher được trả từ controller** như `tokenMono.map(...)` hoặc `tokenMono.then()` để việc cấp token tham gia vào vòng đời response.
+Cookies are emitted via HTTP response headers. If you manually subscribe to the token inside a callback **after the response has been committed**, the repository may no longer be able to add `Set-Cookie` for a new token, or you lose the ordering guarantee between token issuance and writing the response. Always compose the token into **the publisher returned from the controller** via `tokenMono.map(...)` or `tokenMono.then()` so token issuance participates in the response lifecycle.
 
-## 8. Trang HTML và thời điểm hiển thị token
+## 8. HTML Pages and Token Rendering Time
 
-Trong ứng dụng render HTML bằng Thymeleaf hoặc view engine khác, một form `POST` cần có token **ngay khi render response GET**. Nếu view engine không tự subscribe `Mono<CsrfToken>`, controller có thể đặt token vào model sau khi publisher phát giá trị:
+In applications rendering HTML with Thymeleaf or another view engine, a `POST` form needs the token **when rendering the GET response**. If the view engine does not subscribe to `Mono<CsrfToken>` automatically, the controller can place the token into the model after the publisher emits a value:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -308,7 +308,7 @@ class ProfilePageController {
         Mono<CsrfToken> tokenMono =
             exchange.getAttribute(CsrfToken.class.getName());
         if (tokenMono == null) {
-            return Mono.error(new IllegalStateException("Thiếu CSRF token publisher"));
+            return Mono.error(new IllegalStateException("Missing CSRF token publisher"));
         }
 
         return tokenMono.map(token -> {
@@ -319,7 +319,7 @@ class ProfilePageController {
 }
 ```
 
-View `profile-edit.html` có thể khai báo hidden field trực tiếp:
+The `profile-edit.html` view can declare the hidden field directly:
 
 ```html
 <form action="/profile" method="post">
@@ -327,15 +327,15 @@ View `profile-edit.html` có thể khai báo hidden field trực tiếp:
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}"/>
   <input type="text" name="displayName"/>
-  <button type="submit">Lưu hồ sơ</button>
+  <button type="submit">Save profile</button>
 </form>
 ```
 
-Đây là template HTML, **không hardcode giá trị token**. Khi dùng `th:action` cùng tích hợp Spring Security/Thymeleaf, view engine có thể tự thêm hidden field CSRF qua `CsrfRequestDataValueProcessor`; tránh xuất trùng field nếu đã được tích hợp tự động.
+This is an HTML template; **never hardcode the token value**. When using `th:action` with Spring Security/Thymeleaf integration, the view engine can automatically add the hidden CSRF field via `CsrfRequestDataValueProcessor`; avoid rendering duplicate fields if auto-integration is active.
 
-### Dùng `@ControllerAdvice` khi cần nhiều view
+### Using `@ControllerAdvice` for Multiple Views
 
-Nếu nhiều trang cần token và view engine không tự consume publisher, tài liệu Spring Security giới thiệu mô hình `@ControllerAdvice` với `@ModelAttribute`. Ví dụ dưới dùng key `_csrf` theo `CsrfRequestDataValueProcessor.DEFAULT_CSRF_ATTR_NAME`:
+If multiple pages need tokens and the view engine does not consume the publisher itself, Spring Security documentation shows a `@ControllerAdvice` pattern with `@ModelAttribute`. The example below uses the `_csrf` key per `CsrfRequestDataValueProcessor.DEFAULT_CSRF_ATTR_NAME`:
 
 ```java
 import org.springframework.security.web.reactive.result.view.CsrfRequestDataValueProcessor;
@@ -363,31 +363,31 @@ class CsrfViewAdvice {
 }
 ```
 
-`doOnNext` chỉ đăng ký một **side effect khi token được phát**; nó không tự subscribe. `@ModelAttribute` trả `Mono<CsrfToken>` để framework xử lý trước khi render view. Cách này thuận tiện nhưng có thể khiến **nhiều request view** chủ động yêu cầu token, kể cả view không có form. Hãy lựa chọn phạm vi advice phù hợp, tránh vô tình tăng số lượt tải session chỉ để cấp token.
+`doOnNext` only registers a **side effect when the token is emitted**; it does not subscribe by itself. `@ModelAttribute` returns `Mono<CsrfToken>` so the framework resolves it before rendering the view. While convenient, this can cause **many view requests** to eagerly request tokens, even views without forms. Scope the advice appropriately so you do not inadvertently increase session loads just to issue tokens.
 
-## 9. Cookie, session, XOR và những trường hợp token trông “thay đổi”
+## 9. Cookies, Sessions, XOR, and Cases Where the Token Looks "Changed"
 
-| Nguồn token | Khi subscribe trên GET cần token | Điều cần giữ sang POST |
+| Token Source | On Subscription During Token-Producing GET | What Must Be Preserved for POST |
 | --- | --- | --- |
-| `WebSessionServerCsrfTokenRepository` (mặc định) | Nếu chưa có, tạo và lưu token trong `WebSession`. Việc lưu thuộc tính có thể làm session bắt đầu. | Cookie nhận diện **cùng WebSession**, kèm token thực tế trong header/form. |
-| `CookieServerCsrfTokenRepository` | Nếu request chưa có token cookie, có thể phát `Set-Cookie: XSRF-TOKEN=...`. | Browser gửi lại cookie token và client chủ động đưa token trong header/form. |
-| `XorServerCsrfTokenRequestAttributeHandler` | Token **được công bố** có thể chứa masking ngẫu nhiên mới mỗi lần lấy. | Gửi **nguyên token đã masking** mà handler cung cấp; handler giải mã khi so khớp. |
+| `WebSessionServerCsrfTokenRepository` (default) | If absent, creates and saves token in `WebSession`. Saving an attribute may start the session. | Cookie identifying the **same WebSession**, plus actual token in header/form. |
+| `CookieServerCsrfTokenRepository` | If request lacks a token cookie, may emit `Set-Cookie: XSRF-TOKEN=...`. | Browser sends token cookie back and client explicitly sends token in header/form. |
+| `XorServerCsrfTokenRequestAttributeHandler` | The **exposed** token may contain fresh random masking on every fetch. | Send the **exact masked token** provided by the handler; handler decodes it when matching. |
 
-Một token hiển thị trên hai response GET **có thể khác nhau vì XOR masking**, dù raw token trong repository không đổi. Đừng dùng so sánh hai chuỗi token hiển thị làm phép kiểm tra “session có bị reset không?”. Nếu cần tìm nguyên nhân, theo dõi trạng thái session và thời điểm token thực sự được sinh/lưu ở lớp repository, tránh log token thô.
+A token displayed on two GET responses **can differ due to XOR masking**, even when the raw token in the repository has not changed. Do not compare two displayed token strings as a test for "was the session reset?". To find the root cause, trace session state and when the token is actually generated/saved at the repository layer, without logging raw tokens.
 
-### Session hết hạn hoặc login/logout
+### Session Expiration or Login/Logout
 
-Sau khi session hết hạn hoặc token bị thu hồi, một SPA giữ token cũ từ response trước có thể bị `403` ở request unsafe. Cần lấy token mới qua GET/view và đồng bộ cookie. Login và logout có thể làm token/session thay đổi; xem lại luồng client sau xác thực, không giữ token cũ vô thời hạn. Không tự động retry vô hạn các request có tác dụng thay đổi dữ liệu.
+After session expiration or token revocation, an SPA holding an old token from an earlier response may receive `403` on an unsafe request. It must fetch a new token via GET/view and synchronize cookies. Login and logout can change tokens/sessions; review post-auth client flows and do not cache old tokens indefinitely. Never auto-retry state-changing requests indefinitely.
 
-### Nhiều subscription trong cùng request
+### Multiple Subscriptions in the Same Request
 
-Publisher cold có thể chạy lại khi subscribe nhiều lần. Với token có XOR masking, hai lần công bố có thể không cho cùng chuỗi hiển thị; với repository lưu token, còn phải tính tới thứ tự đọc/tạo/lưu. Thường chỉ cần **một luồng cấp token được framework quản lý**. Không chia sẻ một publisher token qua cache toàn cục cho nhiều session. Nếu viết custom pipeline và cần chia sẻ kết quả giữa nhiều subscriber **trong cùng request**, chỉ cân nhắc `cache()` theo phạm vi request sau khi hiểu rõ hệ quả của replay, lifecycle và invalidation.
+A cold publisher can re-execute when subscribed multiple times. With XOR-masked tokens, two emissions may not produce identical displayed strings; with a repository saving tokens, you must also consider load/create/save ordering. Usually, **one framework-managed token emission flow** is enough. Never share a token publisher via a global cache across multiple sessions. If writing a custom pipeline that shares results across multiple subscribers **within the same request**, consider request-scoped `cache()` only after understanding replay, lifecycle, and invalidation implications.
 
-## 10. Kiểm thử tính lazy và vòng đời HTTP
+## 10. Testing Laziness and HTTP Lifecycle
 
-### 10.1. `StepVerifier` minh họa subscription, không cần server
+### 10.1. `StepVerifier` Demonstrating Subscription Without a Server
 
-Test sau xác nhận việc khai báo `Mono.defer` và áp dụng operator không tự chạy; chỉ `StepVerifier` subscribe mới kích hoạt nguồn:
+The following test confirms that declaring `Mono.defer` and applying operators does not run anything on its own; only subscribing via `StepVerifier` triggers the source:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -423,11 +423,11 @@ class MonoSubscriptionTest {
 }
 ```
 
-Test này chứng minh nguyên lý Reactor, **không phải** test Spring Security tạo token hai lần. Trong ứng dụng thật, publisher và cách lưu/cache token còn do `CsrfWebFilter`, handler và repository quyết định.
+This test proves Reactor principles, **not** that Spring Security creates tokens twice. In a real application, the publisher and token storage/caching behavior are governed by `CsrfWebFilter`, the handler, and the repository.
 
-### 10.2. Test filter với repository đếm thao tác
+### 10.2. Testing the Filter with an Operation-Counting Repository
 
-Để xác minh GET không consume publisher thì không gọi repository, có thể tạo repository giả đếm các thao tác và gắn vào `CsrfWebFilter`. Ví dụ chạy độc lập với session store:
+To verify that a GET without a consumer does not touch the repository, you can attach a counting mock repository to `CsrfWebFilter`. Example running independently of a session store:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -504,7 +504,7 @@ class CsrfSubscriptionTest {
             Mono<CsrfToken> published =
                 current.getAttribute(CsrfToken.class.getName());
             return published == null ? Mono.error(
-                new IllegalStateException("Thiếu publisher")) : published.then();
+                new IllegalStateException("Missing publisher")) : published.then();
         };
 
         StepVerifier.create(filter.filter(exchange, chain))
@@ -517,15 +517,15 @@ class CsrfSubscriptionTest {
 }
 ```
 
-Repository giả luôn trả `Mono.empty()` khi tải token và không lưu trạng thái thật; mục đích của test là **quan sát thời điểm filter subscribe và gọi phương thức**, không phải xác minh CSRF production. Bài test tích hợp phải dùng repository thật để kiểm tra token được giữ qua nhiều request.
+The mock repository always returns `Mono.empty()` on load and does not persist real state; the purpose of the test is **to observe when the filter subscribes and invokes methods**, not to verify production CSRF. Integration tests must use a real repository to verify tokens persist across multiple requests.
 
-### 10.3. Kiểm thử tích hợp ở tầng `WebTestClient`
+### 10.3. Integration Testing at the `WebTestClient` Layer
 
-Với `spring-security-test`, một client đã được bind vào application context và `.apply(springSecurity())` có thể xác nhận:
+With `spring-security-test`, a client bound to the application context with `.apply(springSecurity())` can verify:
 
 ```java
-// Thân các bài test; cần static import mockUser() và csrf()
-// từ SecurityMockServerConfigurers, cùng POST /profile trả 2xx.
+// Test bodies; require static imports mockUser() and csrf()
+// from SecurityMockServerConfigurers, plus a POST /profile returning 2xx.
 client.mutateWith(mockUser())
     .post().uri("/profile")
     .exchange()
@@ -537,52 +537,52 @@ client.mutateWith(mockUser()).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ```
 
-`csrf()` là tiện ích **kiểm thử**. Nó không tái hiện toàn bộ lifecycle của browser, vì vậy hãy bổ sung một luồng HTTP thực: GET `/csrf` → lưu cookie response → POST kèm cookie và header token → thử lại sau session timeout hoặc logout. Với cookie repository, kiểm tra `Set-Cookie` ở GET và `Cookie` ở POST, vì token cookie ở **response của request trước**, không tự xuất hiện trong request vừa xử lý.
+`csrf()` is a **testing** utility. It does not reproduce the entire browser lifecycle, so supplement it with a real HTTP flow: GET `/csrf` → save response cookies → POST with cookie and token header → retry after session timeout or logout. With the cookie repository, check `Set-Cookie` on GET and `Cookie` on POST, since the token cookie lives on **the previous request's response** and does not automatically appear in the current request.
 
-### Ma trận kịch bản nên chạy
+### Recommended Scenario Matrix
 
-| Bước | Kỳ vọng |
+| Step | Expectation |
 | --- | --- |
-| GET công khai không đọc token | Không phải sinh token chỉ vì `CsrfWebFilter` hiện diện; những filter khác vẫn có thể dùng session. |
-| GET `/csrf`, publisher được consume | Có token trong response, và repository có thể lưu token kỳ vọng mới nếu chưa tồn tại. |
-| GET `/csrf/bootstrap`, `tokenMono.then()` | Token được kích hoạt dù response không chứa token trong body. |
-| GET endpoint trả `Mono.empty()`, không consume token | Không có bảo đảm token mới được tạo hoặc lưu. |
-| POST không có CSRF token | Thường `403` ở lớp CSRF. |
-| POST token hợp lệ và đúng session/cookie | Qua lớp CSRF, còn phụ thuộc authentication/authorization. |
-| POST token cũ sau khi session hết hạn hoặc token bị xóa | Không còn token kỳ vọng tương ứng; cần lấy token mới. |
-| SPA gửi raw cookie khi handler yêu cầu masked token | Có thể `403` dù cookie/header cùng giá trị thô. |
+| Public GET that does not read token | Does not have to generate a token merely because `CsrfWebFilter` is present; other filters may still use session. |
+| GET `/csrf`, publisher consumed | Token appears in response, and repository can save a new expected token if none existed. |
+| GET `/csrf/bootstrap`, `tokenMono.then()` | Token is triggered even though response body contains no token. |
+| GET endpoint returns `Mono.empty()`, does not consume token | No guarantee a new token is created or saved. |
+| POST without CSRF token | Typically `403` at the CSRF layer. |
+| POST with valid token and matching session/cookie | Passes CSRF layer, still subject to authentication/authorization. |
+| POST with old token after session expires or token is deleted | Expected token no longer matches; must fetch a new token. |
+| SPA sends raw cookie when handler expects masked token | May return `403` even when cookie and header have identical raw values. |
 
-## 11. Chẩn đoán những lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `exchange.getAttribute(CsrfToken.class.getName())` là `null` | CSRF filter không áp dụng, controller chạy ngoài security chain hoặc dùng nhầm class `CsrfToken` của Servlet | Kiểm tra `SecurityWebFilterChain` và import `org.springframework.security.web.server.csrf.CsrfToken`. |
-| Có `Mono<CsrfToken>` nhưng response không có token | Publisher chưa được consume; chỉ gọi `map` hoặc `doOnNext` rồi bỏ kết quả | Trả publisher qua handler/view và để WebFlux subscribe. |
-| `GET /csrf/bootstrap` không tạo cookie | Handler trả `Mono.empty()` hoặc token không được subscribe; cookie bị browser từ chối | Dùng `tokenMono.then()`, kiểm tra `Set-Cookie`, `SameSite`, `Secure`, `Path`. |
-| Lần đầu form POST `403` | GET form không consume publisher hoặc token/cookie của GET không đi cùng POST | Consume token trước render, giữ cùng cookie phiên và gửi header/form thích hợp. |
-| `subscribe()` thủ công làm lỗi lúc có lúc không | Thao tác cấp token chạy ngoài HTTP response pipeline, race với commit | Compose bằng `flatMap`/`map`/`then` rồi trả `Mono` từ controller. |
-| Có `block()` trong request, latency tăng | Chặn Reactor Netty event loop | Dùng operator không chặn và driver Reactive cho I/O. |
-| Token trong view thay đổi giữa hai GET | XOR masking ngẫu nhiên, không nhất thiết repository tạo token mới | So sánh vòng đời repository/session khi cần, không so trực tiếp chuỗi masked. |
-| SPA đọc `XSRF-TOKEN` nhưng POST `403` | Raw token không tương thích XOR handler hoặc frontend không gửi header | Đồng bộ request handler với dạng token, kiểm tra header `X-XSRF-TOKEN`. |
-| `403` chỉ xảy ra sau login/logout | Token hoặc session đã bị thay đổi/thu hồi, SPA còn cache giá trị cũ | Lấy token mới theo phiên hiện tại trước request ghi tiếp theo. |
-| CORS preflight `OPTIONS` không thành công | CORS origin/header chưa cho phép; POST chưa được gửi | Chẩn đoán CORS riêng; không tắt CSRF để xử lý lỗi preflight. |
+| `exchange.getAttribute(CsrfToken.class.getName())` is `null` | CSRF filter did not apply, controller ran outside security chain, or wrong Servlet `CsrfToken` class imported | Check `SecurityWebFilterChain` and import `org.springframework.security.web.server.csrf.CsrfToken`. |
+| `Mono<CsrfToken>` exists, yet response has no token | Publisher was not consumed; only `map` or `doOnNext` was called and result discarded | Return the publisher from the handler/view and let WebFlux subscribe. |
+| `GET /csrf/bootstrap` does not set cookie | Handler returned `Mono.empty()` or token was never subscribed; browser rejected cookie | Use `tokenMono.then()`, check `Set-Cookie`, `SameSite`, `Secure`, `Path`. |
+| First form POST returns `403` | Form GET did not consume publisher, or GET's token/cookie did not accompany POST | Consume token before rendering, keep same session cookie, and send appropriate header/form field. |
+| Manual `subscribe()` causes intermittent failures | Token issuance runs outside HTTP response pipeline, racing with commit | Compose with `flatMap`/`map`/`then` and return `Mono` from controller. |
+| `block()` in request increases latency | Blocking the Reactor Netty event loop | Use non-blocking operators and Reactive I/O drivers. |
+| View token changes between two GETs | Random XOR masking, not necessarily repository creating new tokens | Check repository/session lifecycle if needed; do not compare masked strings directly. |
+| SPA reads `XSRF-TOKEN` yet POST returns `403` | Raw token incompatible with XOR handler, or frontend omits header | Align request handler with token format; inspect `X-XSRF-TOKEN` header. |
+| `403` happens only after login/logout | Token or session was rotated/revoked; SPA still caches old value | Fetch a fresh token for the current session before the next write request. |
+| CORS preflight `OPTIONS` fails | CORS origin/headers not allowed yet; POST was never sent | Diagnose CORS separately; never disable CSRF to fix preflight failures. |
 
-**Quy trình xem log hiệu quả:** HTTP method → security chain → exchange attribute có publisher? → publisher đã được consume? → repository có token kỳ vọng? → cookie/session còn hợp lệ? → request handler nhận dạng raw/masked? → header/form thực tế? → lỗi do CSRF hay phân quyền. Chỉ ghi **tên header, loại hành động, HTTP status và vị trí lỗi**, tuyệt đối không log token thô hoặc session ID.
+**Effective log investigation order:** HTTP method → security chain → does exchange attribute hold publisher? → was publisher consumed? → does repository have expected token? → is cookie/session still valid? → does request handler accept raw vs. masked? → actual header/form? → CSRF error vs. authorization error. Record only **header names, action type, HTTP status, and failure point**; never log raw tokens or session IDs.
 
-## 12. Bài thực hành và ghi nhớ
+## 12. Hands-on Practice and Takeaways
 
-1. Tạo một WebFlux ứng dụng với `GET /public`, `GET /csrf`, `GET /csrf/bootstrap` và `POST /profile`. Gắn repository đếm thao tác trong môi trường test để quan sát sự khác nhau giữa GET không dùng token, GET trả token và GET bootstrap.
-2. Thay `return tokenMono.then()` bằng `return Mono.empty()` ở bootstrap để quan sát vì sao không còn bảo đảm cấp token mới; sau đó khôi phục mã đúng.
-3. Thử gửi POST thiếu token, header sai, header hợp lệ và token thuộc session khác khi dùng `WebSessionServerCsrfTokenRepository`.
-4. Tạo form Thymeleaf và xác nhận hidden input được render **sau khi token publisher được consume**. Với Spring Security 6+, thử hai lần GET để thấy token xuất ra có thể thay đổi do XOR masking.
-5. Thử cookie repository và kiểm tra cookie ở **response bootstrap** so với cookie ở **request POST**. Kiểm tra thêm login/logout, timeout, CORS preflight và chính sách cookie trên browser.
+1. Create a WebFlux app with `GET /public`, `GET /csrf`, `GET /csrf/bootstrap`, and `POST /profile`. Attach an operation-counting repository in a test environment to observe the difference between GET without token usage, GET returning a token, and GET bootstrap.
+2. Replace `return tokenMono.then()` with `return Mono.empty()` in bootstrap to observe why new token issuance is no longer guaranteed; then restore the right code.
+3. Test POST with missing token, wrong header, valid header, and another session's token when using `WebSessionServerCsrfTokenRepository`.
+4. Create a Thymeleaf form and confirm the hidden input is rendered **after the token publisher is consumed**. On Spring Security 6+, perform two GETs to see that the rendered token can change due to XOR masking.
+5. Try the cookie repository and compare cookies in the **bootstrap response** against cookies in the **POST request**. Also test login/logout, timeout, CORS preflight, and browser cookie policies.
 
-**Những ý chính cần ghi nhớ:** `CsrfWebFilter` công bố **`Mono<CsrfToken>`** trong exchange, token mới sẽ được lưu **khi publisher được subscribe**. GET an toàn có thể không cần token, nhưng GET render form, GET phát token và POST cần kiểm tra CSRF phải làm cho token sẵn sàng trong pipeline. Cách đúng là **compose publisher rồi trả cho framework**, không gọi `subscribe()` hoặc `block()` thủ công. Đừng nhầm token raw trong repository với token đã masking do request handler xuất ra.
+**Key points to remember:** `CsrfWebFilter` exposes **`Mono<CsrfToken>`** on the exchange, and new tokens are saved **when the publisher is subscribed**. Safe GETs may not need a token, whereas form-rendering GETs, token-issuing GETs, and CSRF-checked POSTs must ensure the token participates in the pipeline. The right approach is **composing the publisher and returning it to the framework**, never calling `subscribe()` or `block()` manually. Never confuse the raw token in the repository with the masked token emitted by the request handler.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring Security 7.x — CSRF for WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
-- [Spring Security — CsrfWebFilter API, token mới được lưu khi subscribe](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/CsrfWebFilter.html)
+- [Spring Security — CsrfWebFilter API, new token saved on subscribe](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/CsrfWebFilter.html)
 - [Spring Security — ServerCsrfTokenRepository API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRepository.html)
 - [Spring Security — ServerCsrfTokenRequestHandler API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRequestHandler.html)
 - [Spring Security — CsrfRequestDataValueProcessor API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/reactive/result/view/CsrfRequestDataValueProcessor.html)

@@ -1,73 +1,73 @@
-# Kiểm thử expression khi thiếu property, bean hoặc tham số
+# Testing expressions when properties, beans, or parameters are missing
 
-## 1. Kiểm thử hợp đồng khi ngữ cảnh không đầy đủ
+## 1. Testing the contract when the context is incomplete
 
-Một biểu thức có thể đúng cú pháp nhưng không đánh giá được trong ngữ cảnh thực tế. Ví dụ, `orders-${lesson.stage}` cần cấu hình, `#{@tenantNames.normalize(#tenantId)}` cần bean và biến, còn `#{#root[0]}` cần root có phần tử ở vị trí đầu tiên.
+An expression can be syntactically valid yet fail to evaluate in a real context. For example, `orders-${lesson.stage}` requires configuration, `#{@tenantNames.normalize(#tenantId)}` requires a bean and a variable, and `#{#root[0]}` requires a root with an element at index zero.
 
-Trong chương **Biểu thức giá trị** của module **SPRING_DATA_COMMONS**, mục tiêu của bài là viết kiểm thử nhận diện chính xác dữ liệu bị thiếu và kết quả mà ứng dụng phải xử lý. Kiến thức này áp dụng cho hạ tầng biểu thức dùng chung; khi đưa vào repository, mapping hoặc query, vẫn phải kiểm tra đường tích hợp của module lưu trữ đang sử dụng.
+In the **Value Expressions** chapter of the **SPRING_DATA_COMMONS** module, this lesson focuses on writing tests that accurately identify missing data and the outcomes the application must handle. This knowledge applies to the shared expression infrastructure; when moving into repositories, mappings, or queries, you must still test the integration path of the storage module in use.
 
-Một kiểm thử hữu ích phải chứng minh được cả trường hợp đủ dữ liệu và trường hợp chỉ thiếu một thành phần. Nếu ngay cả cấu hình đầy đủ cũng sai, một assertion “có lỗi” có thể vượt qua vì một nguyên nhân không liên quan đến điều đang kiểm tra.
+A useful test suite must prove both the complete-data case and cases where only one component is missing. If even the complete configuration is broken, an "expects error" assertion may pass for a reason unrelated to what is being tested.
 
-Ví dụ, muốn kiểm tra thiếu bean thì phải giữ property và tham số hợp lệ. Nếu property cũng thiếu, biểu thức có thể thất bại trước khi thực hiện tra cứu bean, làm tên kiểm thử và nguyên nhân thực tế không khớp nhau.
+For instance, to test a missing bean, keep the property and parameter valid. If the property is also missing, the expression may fail before any bean lookup occurs, causing the test name and the actual failure cause to disagree.
 
-## 2. Ba giai đoạn cần phân biệt
+## 2. Three phases to distinguish
 
 ```mermaid
 flowchart TD
-    A[Chuỗi biểu thức do ứng dụng định nghĩa] --> B[Parse]
-    B -->|Sai cú pháp| C[Lỗi parse]
-    B -->|Đúng cú pháp| D[Evaluate với Environment và SpEL context]
-    D -->|Không giải quyết được tham chiếu| E[Lỗi đánh giá]
-    D -->|Có kết quả hoặc null| F[Kiểm tra hợp đồng ứng dụng]
-    F -->|Thiếu giá trị bắt buộc hoặc sai kiểu| G[Từ chối tại ranh giới ứng dụng]
-    F -->|Hợp lệ| H[Tiếp tục binding hoặc xử lý dữ liệu]
+    A[Application-defined expression string] --> B[Parse]
+    B -->|Invalid syntax| C[Parse error]
+    B -->|Valid syntax| D[Evaluate with Environment and SpEL context]
+    D -->|Unresolvable reference| E[Evaluation error]
+    D -->|Value or null returned| F[Check application contract]
+    F -->|Missing required value or wrong type| G[Reject at application boundary]
+    F -->|Valid| H[Proceed with binding or data processing]
 ```
 
-`ValueExpressionParser.parse(...)` tạo đối tượng biểu thức và có thể báo `ParseException`. Các tham chiếu runtime chưa nhất thiết được giải quyết ở giai đoạn này. [API ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpressionParser.html).
+`ValueExpressionParser.parse(...)` creates an expression object and can throw `ParseException`. Runtime references are not necessarily resolved during this phase. [ValueExpressionParser API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpressionParser.html).
 
-`ValueExpression.evaluate(...)` nhận context, trả `Object` có thể là `null`, và có thể báo `EvaluationException` khi việc đánh giá thất bại. [API ValueExpression](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html).
+`ValueExpression.evaluate(...)` takes a context, returns an `Object` that may be `null`, and can throw `EvaluationException` when evaluation fails. [ValueExpression API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html).
 
-Vì vậy, “không ném exception” chưa phải kết quả đủ mạnh. Một biểu thức lấy tenant trả `null` có thể đánh giá thành công về mặt kỹ thuật nhưng vẫn vi phạm hợp đồng của ứng dụng.
+Therefore, "does not throw an exception" is not a strong enough outcome. An expression retrieving a tenant that returns `null` may evaluate cleanly at the technical level yet still violate the application contract.
 
-| Tình huống | Ví dụ | Kỳ vọng cần mô tả |
+| Scenario | Example | Expectation to specify |
 | --- | --- | --- |
-| Sai cú pháp SpEL | `#{1 + }` | Lỗi lúc parse |
-| Thiếu property bắt buộc | `${lesson.stage}` | Lỗi lúc evaluate trong cấu hình của bài |
-| Thiếu property có mặc định | `${lesson.stage:local}` | Nhận chuỗi `local` |
-| Có property nhưng giá trị rỗng | Property bằng `""` | Phân biệt với property không tồn tại |
-| Có resolver nhưng không có bean | `#{@tenantNames}` | Lỗi tra cứu khi evaluate |
-| Có bean nhưng thiếu resolver | `#{@tenantNames}` | Context chưa cung cấp cơ chế tra bean |
-| Không đặt biến có tên | `#{#tenantId}` | Có thể nhận `null`, không mặc định là lỗi |
-| Thiếu phần tử của mảng root | `#{#root[0]}` với mảng rỗng | Lỗi truy cập chỉ số khi evaluate |
-| Đối số tồn tại nhưng bằng null | `#{#root[0]}` với một phần tử null | Kết quả null, khác với mảng rỗng |
+| Invalid SpEL syntax | `#{1 + }` | Error at parse time |
+| Missing required property | `${lesson.stage}` | Error at evaluation time in this lesson's setup |
+| Missing property with default | `${lesson.stage:local}` | Receives string `local` |
+| Property present with empty value | Property equals `""` | Distinct from a missing property |
+| Resolver present but bean missing | `#{@tenantNames}` | Lookup error during evaluation |
+| Bean present but resolver missing | `#{@tenantNames}` | Context does not provide a bean lookup mechanism |
+| Named variable not set | `#{#tenantId}` | Can return `null`; do not assume an error |
+| Missing root array element | `#{#root[0]}` with empty array | Index access error during evaluation |
+| Argument exists but is null | `#{#root[0]}` with one null element | Result is null, unlike an empty array |
 
-## 3. Thiết kế fixture không phụ thuộc máy chạy
+## 3. Designing machine-independent fixtures
 
-### 3.1. Cô lập Environment
+### 3.1. Isolating Environment
 
-`StandardEnvironment` mặc định có system properties và system environment. Nếu kiểm thử chỉ không thêm `lesson.stage` vào map, khóa đó vẫn có thể đến từ cấu hình tiến trình chạy test. [API StandardEnvironment](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/StandardEnvironment.html).
+`StandardEnvironment` includes system properties and the system environment by default. If a test merely omits `lesson.stage` from its map, that key could still come from the test runner process environment. [StandardEnvironment API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/StandardEnvironment.html).
 
-Trong fixture của bài, hai nguồn mặc định được bỏ khỏi **Environment riêng của kiểm thử**, rồi thêm đúng một `MapPropertySource` chứa dữ liệu đã khai báo. Việc này không sửa system properties toàn cục và giúp “thiếu property” có nghĩa xác định.
+In this lesson's fixture, those two default sources are removed from the **test-local Environment**, and then a single `MapPropertySource` containing declared data is added. This does not mutate global system properties and gives "missing property" a deterministic meaning.
 
-Không dùng `System.setProperty(...)` rồi quên khôi phục, vì kiểm thử khác hoặc luồng chạy song song có thể nhìn thấy thay đổi. Nếu mục tiêu là kiểm tra thứ tự property source thực tế của ứng dụng, đó là một tình huống tích hợp riêng và phải được bố trí rõ ràng.
+Do not call `System.setProperty(...)` and forget to restore it, as other tests or parallel runs could observe the change. If the goal is to test the application's actual property source precedence, that is a separate integration scenario and must be set up explicitly.
 
-### 3.2. Cô lập bean factory và context
+### 3.2. Isolating the bean factory and context
 
-Mỗi fixture tạo một `DefaultListableBeanFactory` mới và một `StandardEvaluationContext` mới. Bean cần cho kiểm thử được đăng ký bằng tên xác định. Test thiếu bean dùng factory rỗng nhưng vẫn có resolver, để phân biệt với test thiếu resolver.
+Each fixture creates a fresh `DefaultListableBeanFactory` and a fresh `StandardEvaluationContext`. Beans needed by the test are registered under explicit names. The missing-bean test uses an empty factory that still has a resolver, distinguishing it from the missing-resolver test.
 
-SpEL sử dụng tiền tố `@` cho bean reference khi context đã được cấu hình bean resolver. [Spring Framework: Bean References](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html).
+SpEL uses the `@` prefix for bean references when the context has a bean resolver configured. [Spring Framework: Bean References](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html).
 
-### 3.3. Cung cấp tham số đúng cách đang được kiểm tra
+### 3.3. Supplying parameters the exact way under test
 
-Bài minh họa hai cách cung cấp dữ liệu: root là `Object[]` để kiểm tra chỉ số, và `setVariable` để kiểm tra tên biến. Đây là fixture thủ công, không phải mô phỏng hoàn chỉnh việc Spring Data bind tham số repository.
+This lesson illustrates two ways to supply data: an `Object[]` root to test indexing, and `setVariable` to test named variables. This is a manual fixture, not a full simulation of how Spring Data binds repository parameters.
 
-SpEL dùng cú pháp `#variableName` và các biến được cung cấp qua evaluation context. `#root` tham chiếu đối tượng gốc của lần đánh giá. [Spring Framework: Variables](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/variables.html).
+SpEL uses `#variableName` syntax for variables supplied via the evaluation context. `#root` references the root object of the evaluation. [Spring Framework: Variables](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/variables.html).
 
-## 4. Bộ kiểm thử JUnit mẫu
+## 4. Sample JUnit test suite
 
-Ví dụ dùng Java 17, Spring Data Commons có `ValueExpressionParser.create()` từ phiên bản 3.4, Spring Context, Spring Expression và JUnit Jupiter. Chọn các phiên bản Spring tương thích trong dependency management của dự án; không ghép tùy ý từng phiên bản thư viện chỉ để sao chép ví dụ.
+The example uses Java 17, a version of Spring Data Commons with `ValueExpressionParser.create()` (since 3.4), Spring Context, Spring Expression, and JUnit Jupiter. Select compatible Spring versions from your project's dependency management; do not mix arbitrary library versions just to copy the example.
 
-Lớp dưới đây là kiểm thử trong bộ nhớ, không kết nối database và không khởi động toàn bộ Spring Boot. Các test dùng `assertThrows` để kiểm tra loại lỗi tại đúng thao tác; JUnit trả lại exception đã bắt nếu cần kiểm tra thêm thuộc tính của nó. [JUnit 5: Assertions và expected exceptions](https://docs.junit.org/5.11.4/user-guide/#writing-tests-assertions).
+The class below is an in-memory test that neither connects to a database nor boots all of Spring Boot. Tests use `assertThrows` to verify the exception type at the exact operation; JUnit returns the caught exception if you need to inspect its properties further. [JUnit 5: Assertions and expected exceptions](https://docs.junit.org/5.11.4/user-guide/#writing-tests-assertions).
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -124,7 +124,7 @@ public class MissingExpressionInputsTest {
     public static final class TenantNames {
         public String normalize(String tenant) {
             if (tenant == null || tenant.isBlank()) {
-                throw new IllegalArgumentException("Tenant bắt buộc");
+                throw new IllegalArgumentException("Tenant is required");
             }
             return tenant.strip().toLowerCase(Locale.ROOT);
         }
@@ -146,7 +146,7 @@ public class MissingExpressionInputsTest {
             ValueExpression expression, ValueEvaluationContext context) {
         Object value = expression.evaluate(context);
         if (!(value instanceof String tenant) || tenant.isBlank()) {
-            throw new IllegalArgumentException("Tenant phải là chuỗi không rỗng");
+            throw new IllegalArgumentException("Tenant must be a non-empty string");
         }
         return tenant;
     }
@@ -350,159 +350,159 @@ public class MissingExpressionInputsTest {
 }
 ```
 
-Các kiểm thử này mô tả kỳ vọng cho fixture và hợp đồng đã chọn. Khi đưa vào dự án, cần chạy trên bộ phiên bản dependency của dự án để xác nhận hành vi thực tế. Không coi nội dung ví dụ là một báo cáo rằng kiểm thử đã được thực thi trong môi trường của người đọc.
+These tests express expectations for the chosen fixture and contract. When adding them to a project, run them against your project's dependency versions to confirm actual behavior. Do not treat the example content as a report that the tests were run in the reader's environment.
 
-## 5. Đọc kết quả kiểm thử thiếu property
+## 5. Interpreting missing-property test results
 
-### 5.1. Thiếu khóa bắt buộc
+### 5.1. Missing required key
 
-Trong `missingRequiredPropertyFailsAtEvaluation`, thao tác parse nằm ngoài lambda của `assertThrows`. Cách bố trí này chứng minh biểu thức đã parse được và lỗi đang được mong đợi ở bước evaluate.
+In `missingRequiredPropertyFailsAtEvaluation`, parsing occurs outside the `assertThrows` lambda. This structure proves the expression parsed successfully and the error is expected during evaluation.
 
-Implementation `PlaceholderExpression` được dẫn dưới đây gọi `Environment.resolveRequiredPlaceholders(...)`; khi gặp `IllegalArgumentException`, nó bọc thành `EvaluationException`. Điều đó giải thích vì sao kiểm thử ở lớp Value Expression bắt `EvaluationException`, thay vì mặc nhiên bắt trực tiếp lỗi từ Environment. [Mã nguồn PlaceholderExpression](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/expression/PlaceholderExpression.java).
+The `PlaceholderExpression` implementation linked below calls `Environment.resolveRequiredPlaceholders(...)`; when it encounters `IllegalArgumentException`, it wraps it in `EvaluationException`. That explains why tests at the Value Expression layer catch `EvaluationException`, rather than assuming they directly catch an error from Environment. [PlaceholderExpression source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/expression/PlaceholderExpression.java).
 
-Nếu mục tiêu là kiểm tra `Environment.resolveRequiredPlaceholders(...)` trực tiếp, loại exception ở ranh giới kiểm thử có thể khác. Hãy bắt exception của API đang gọi, không lấy một test của tầng dưới làm khuôn cho mọi tầng khác.
+If the goal is to test `Environment.resolveRequiredPlaceholders(...)` directly, the exception type at that test boundary may differ. Catch the exception of the API you are actually calling rather than treating one lower-layer test as a template for every other layer.
 
-### 5.2. Giá trị mặc định có thể che lỗi cấu hình
+### 5.2. Default values can mask configuration mistakes
 
-`${lesson.stage:local}` phù hợp nếu `local` là mặc định đã được ứng dụng chấp nhận. Nó không phù hợp cho mọi property. Ví dụ, tenant hoặc tên kho dữ liệu dùng để phân tách khách hàng thường cần được cung cấp rõ theo chính sách hệ thống.
+`${lesson.stage:local}` is fine if `local` is an application-accepted default. It is not suitable for every property. For example, a tenant or data-store name used to isolate customers typically must be supplied explicitly per system policy.
 
-Kiểm thử cần có hai phía: khi property tồn tại thì dùng giá trị được cấu hình; khi thiếu thì dùng fallback đúng hợp đồng. Nếu chỉ kiểm tra thiếu property nhận fallback, một lỗi khiến ứng dụng luôn bỏ qua cấu hình thật vẫn có thể không bị phát hiện.
+Tests need both sides: when the property exists, the configured value is used; when missing, the fallback works per contract. If you only test that a missing property gets the fallback, a bug causing the application to always ignore real configuration could go unnoticed.
 
-### 5.3. Rỗng không đồng nghĩa vắng mặt
+### 5.3. Empty does not mean absent
 
-Kiểm thử `emptyPropertyIsDifferentFromMissingProperty` xác nhận khóa có giá trị rỗng không tự được thay bằng fallback trong fixture. Nếu sản phẩm yêu cầu rỗng cũng phải bị từ chối hoặc được chuẩn hóa, thêm kiểm tra ở ranh giới ứng dụng.
+The `emptyPropertyIsDifferentFromMissingProperty` test confirms that a key with an empty string value is not automatically replaced with the fallback in this fixture. If the product requires empty strings to be rejected or normalized as well, add checks at the application boundary.
 
-API `PropertyResolver` phân biệt đọc property, yêu cầu property bắt buộc và giải quyết placeholder. Những thao tác này cần được kiểm thử theo mục đích riêng. [API PropertyResolver](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/PropertyResolver.html).
+The `PropertyResolver` API distinguishes reading a property, requiring a property, and resolving placeholders. These operations must be tested according to their distinct purposes. [PropertyResolver API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/env/PropertyResolver.html).
 
-Ngoài chuỗi rỗng, cân nhắc chuỗi chỉ có khoảng trắng và dữ liệu sai kiểu. Property `lesson.limit=abc` có thể được giải quyết thành chuỗi bình thường nhưng thất bại ở bước chuyển sang số. Đó là lỗi hợp đồng hoặc chuyển đổi kiểu sau khi đã có property, không phải thiếu property.
+Beyond empty strings, consider whitespace-only strings and wrong data types. Property `lesson.limit=abc` may resolve as a normal string yet fail when converting to a number. That is a contract or type-conversion error after the property was found, not a missing property.
 
-## 6. Đọc kết quả kiểm thử thiếu bean
+## 6. Interpreting missing-bean test results
 
-Có ít nhất ba tình huống cần tách biệt:
+At least three scenarios should be kept separate:
 
-| Tình huống | Trạng thái fixture | Điều kiểm thử chứng minh |
+| Scenario | Fixture state | What the test proves |
 | --- | --- | --- |
-| Không có resolver | Bean có trong factory, context không có resolver | Thiếu cơ chế tra cứu trong context |
-| Có resolver nhưng thiếu bean | Resolver trỏ vào factory rỗng | Không có bean dưới tên biểu thức yêu cầu |
-| Bean có nhưng sai phương thức hoặc chữ ký | Bean được tra ra, phương thức không đáp ứng lời gọi | Lỗi gọi phương thức, không phải thiếu bean |
+| No resolver | Bean exists in factory, context has no resolver | Context lacks lookup mechanism |
+| Resolver present but bean missing | Resolver points to empty factory | No bean exists under the name requested by the expression |
+| Bean exists but wrong method or signature | Bean is found, method does not match the call | Method invocation failure, not a missing bean |
 
-Không đổi tên test thành “thiếu bean” khi nguyên nhân là thiếu resolver. Phân biệt này hữu ích khi biểu thức chạy được trong ứng dụng nhưng thất bại trong unit test tự tạo context.
+Do not name a test "missing bean" when the cause is a missing resolver. This distinction helps when an expression works in the full application yet fails in a unit test with a manually constructed context.
 
-Các test mẫu dùng một bean đơn giản không thực hiện I/O. Điều đó giúp lỗi thật tập trung ở cơ chế expression. Nếu bean còn gọi API từ xa, kiểm thử cần tách lỗi tra bean khỏi lỗi dịch vụ phụ thuộc.
+The sample tests use a simple bean that performs no I/O. That keeps real errors focused on the expression mechanism. If a bean also calls a remote API, tests must separate bean-lookup failures from downstream service failures.
 
-Nếu ứng dụng có nhiều application context hoặc nhiều bean factory, việc bean tồn tại ở một container khác chưa chứng minh resolver của biểu thức nhìn thấy nó. Kiểm thử tích hợp nên sử dụng đúng container phục vụ repository hoặc mapper đang được kiểm tra.
+If an application has multiple application contexts or multiple bean factories, a bean existing in another container does not prove the expression's resolver can see it. Integration tests should use the exact container serving the repository or mapper under test.
 
-## 7. Đọc kết quả kiểm thử thiếu tham số
+## 7. Interpreting missing-parameter test results
 
-### 7.1. Biến chưa đặt có thể trả null
+### 7.1. An unset variable can return null
 
-`unknownNamedVariableCanEvaluateToNull` ghi nhận trường hợp `#{#tenantId}` trả null trong `StandardEvaluationContext` của bài. Không nên viết một test khẳng định mọi biến thiếu đều ném lỗi.
+`unknownNamedVariableCanEvaluateToNull` records the case where `#{#tenantId}` returns null in this lesson's `StandardEvaluationContext`. You should not write a test asserting that every missing variable throws an error.
 
-Nếu tiếp tục gọi `#{#tenantId.toUpperCase()}` trên biến thiếu, lỗi có thể xuất hiện vì lời gọi phương thức trên giá trị null. Hai biểu thức có hợp đồng khác nhau, dù cùng tham chiếu tên `tenantId`.
+If you go on to invoke `#{#tenantId.toUpperCase()}` on a missing variable, an error can occur due to invoking a method on null. The two expressions have different contracts even though both reference `tenantId`.
 
-Fixture thủ công không đủ để phân biệt mọi trường hợp “không cung cấp biến” với “biến được gán null” qua kết quả đánh giá đơn thuần. Nếu ứng dụng cần phân biệt sự hiện diện của tham số với giá trị của nó, hãy giữ thông tin đó ở lớp binding hoặc cấu trúc đầu vào phù hợp.
+Manual fixtures are not enough to distinguish every "variable not supplied" case from "variable assigned null" via the evaluation result alone. If the application needs to distinguish parameter presence from parameter value, preserve that information in the binding layer or an appropriate input structure.
 
-### 7.2. Mảng rỗng khác mảng có phần tử null
+### 7.2. An empty array differs from an array with a null element
 
-Với root là `Object[]`, thiếu vị trí `[0]` là lỗi chỉ số. Với mảng có một phần tử null, vị trí ấy tồn tại và biểu thức có thể trả null.
+With an `Object[]` root, missing index `[0]` is an indexing error. With an array containing one null element, that slot exists and the expression can return null.
 
-Đừng dùng `new Object[] {null}` để giả lập “không có đối số” nếu mục tiêu là kiểm tra thiếu phần tử của mảng. Tương tự, đổi thứ tự đối số trong fixture có thể làm biểu thức lấy nhầm dữ liệu nhưng vẫn đánh giá thành công.
+Do not use `new Object[] {null}` to simulate "no arguments" if the goal is to test a missing array element. Likewise, changing argument order in the fixture can cause the expression to read the wrong data while still evaluating successfully.
 
-### 7.3. Kiểm tra dữ liệu bắt buộc ở ranh giới ứng dụng
+### 7.3. Validating required data at the application boundary
 
-Helper `requiredTenant` của ví dụ kiểm tra cả kiểu và chuỗi không rỗng. Vì đây là hợp đồng do ứng dụng đặt ra, kiểm thử mong `IllegalArgumentException` từ helper khi giá trị không hợp lệ. Nó không giả vờ rằng parser tự kiểm tra quy tắc tenant.
+The example's `requiredTenant` helper checks both type and a non-empty string. Because this is an application-defined contract, tests expect `IllegalArgumentException` from the helper when the value is invalid. It does not pretend that the parser itself enforces tenant rules.
 
-Kiểm tra “chuỗi không rỗng” cũng chưa phải xác thực quyền truy cập tenant. Một chuỗi hợp lệ về hình thức vẫn cần được đối chiếu với danh tính và quyền của người gọi.
+Checking "non-empty string" is also not tenant authorization. A syntactically valid string must still be checked against the caller's identity and permissions.
 
-Nếu chọn báo lỗi nghiệp vụ bằng exception riêng, kiểm thử loại exception đó và kết quả của lớp gọi bên ngoài. Không nên bắt mọi lỗi expression rồi tự trả tenant mặc định, vì lỗi cấu hình có thể trở thành truy vấn sang phạm vi dữ liệu khác.
+If you choose to signal business errors with a custom exception, test that exception type and the outer caller's behavior. Do not catch all expression errors and fall back to a default tenant, as a configuration mistake can become a query against another data scope.
 
-## 8. Safe navigation và fallback phải được kiểm thử có chủ đích
+## 8. Safe navigation and fallbacks must be tested intentionally
 
-SpEL hỗ trợ safe navigation `?.` để một thao tác trên đối tượng null có thể trả null thay vì lỗi; các phần còn lại trong biểu thức ghép vẫn có thể tiếp tục được đánh giá. [Spring Framework: Safe Navigation Operator](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-safe-navigation.html).
+SpEL supports safe navigation `?.` so an operation on a null object can return null instead of throwing; remaining parts of a composite expression may still be evaluated. [Spring Framework: Safe Navigation Operator](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-safe-navigation.html).
 
-Ví dụ biểu thức sau dành cho tên hiển thị tùy chọn:
+Example expression for an optional display name:
 
 ```text
-#{#displayName?.trim() ?: 'Khách'}
+#{#displayName?.trim() ?: 'Guest'}
 ```
 
-Với `displayName` thiếu hoặc bằng null, lời gọi `trim` được bảo vệ. Với chuỗi rỗng sau `trim`, Elvis có thể chọn `Khách`. Trong SpEL, Elvis còn coi chuỗi rỗng là một trường hợp dùng nhánh mặc định. [Spring Framework: The Elvis Operator](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-elvis.html).
+When `displayName` is missing or null, the `trim` call is guarded. When `trim` produces an empty string, Elvis can choose `Guest`. In SpEL, Elvis also treats an empty string as a case that triggers the default branch. [Spring Framework: The Elvis Operator](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-elvis.html).
 
-Một bảng kiểm thử phù hợp cho biểu thức này là:
+An appropriate test table for this expression is:
 
-| Đầu vào displayName | Kết quả mong đợi |
+| `displayName` input | Expected result |
 | --- | --- |
-| Không đặt biến | `Khách` |
-| `""` | `Khách` |
-| `"   "` | `Khách` |
+| Variable not set | `Guest` |
+| `""` | `Guest` |
+| `"   "` | `Guest` |
 | `" Lan "` | `Lan` |
-| Số nguyên thay cho chuỗi | Báo lỗi theo hợp đồng kiểu của ví dụ |
+| Integer instead of string | Error per the example's type contract |
 
-Không suy ra safe navigation xử lý mọi lỗi. Nó không tạo bean bị thiếu, không cung cấp phần tử mảng chưa tồn tại và không biến một số nguyên thành chuỗi có phương thức `trim`.
+Do not assume safe navigation handles every error. It does not create missing beans, supply non-existent array elements, or turn an integer into a string with a `trim` method.
 
-Với tenant bắt buộc hoặc cấu hình quyết định đích dữ liệu, fallback có thể che một lỗi cần dừng xử lý. Kiểm thử phải bảo đảm fallback chỉ được sử dụng cho dữ liệu tùy chọn đã xác định.
+For a required tenant or configuration determining a data target, a fallback can hide a failure that should halt processing. Tests must ensure fallbacks are used only for explicitly designated optional data.
 
-## 9. Kiểm thử biểu thức ghép bằng cách bỏ từng phụ thuộc
+## 9. Testing composite expressions by removing one dependency at a time
 
-Biểu thức `COMPOSITE` dùng property `lesson.prefix`, bean `tenantNames` và đối số đầu tiên. Bộ test có một trường hợp đầy đủ rồi ba trường hợp chỉ bỏ một phụ thuộc.
+The `COMPOSITE` expression uses property `lesson.prefix`, bean `tenantNames`, and the first argument. The test suite has one complete case and three cases removing only one dependency.
 
-Đây là cách kiểm tra có thể giải thích được nguyên nhân: mỗi test giữ hai phụ thuộc còn lại đúng như trường hợp thành công. Không cần gỡ đồng thời tất cả thành phần rồi đoán lỗi nào phải xuất hiện trước.
+This makes root causes explainable: each test keeps the other two dependencies identical to the passing case. Avoid removing all components at once and guessing which failure should appear first.
 
-Khi nhiều phụ thuộc cùng thiếu, thứ tự lỗi đầu tiên có thể phản ánh thứ tự đánh giá của implementation. Chỉ kiểm tra thứ tự đó nếu ứng dụng thực sự có hợp đồng phụ thuộc vào nó. Nếu mục tiêu là phát hiện cấu hình không hợp lệ, kiểm tra từng phụ thuộc riêng thường giúp chẩn đoán rõ hơn.
+When multiple dependencies are missing simultaneously, the first error order may reflect the implementation's evaluation order. Only assert that order if the application truly has a contract depending on it. If the goal is detecting invalid configuration, testing each dependency individually usually yields clearer diagnostics.
 
-Cũng nên kiểm tra biểu thức đã parse với nhiều context liên tiếp. Test `parsedExpressionUsesEachContextsOwnVariable` chứng minh dữ liệu của lần trước không được lấy làm kết quả cho context thiếu dữ liệu ở lần sau trong cách sử dụng của ví dụ.
+Also test the parsed expression across consecutive contexts. The `parsedExpressionUsesEachContextsOwnVariable` test proves that data from a previous invocation is not carried over as the result for a subsequent context missing that data in this example's usage.
 
-Test này không chứng minh mọi implementation cache hoặc context provider đều an toàn khi chạy đồng thời. Nếu ứng dụng tự cache kết quả, chia sẻ context mutable hoặc giữ tenant trong singleton, cần kiểm thử ở đúng thành phần đó.
+This test does not prove every cache implementation or context provider is thread-safe under concurrency. If the application caches results itself, shares mutable contexts, or keeps the tenant in a singleton, test that exact component directly.
 
-## 10. Từ kiểm thử expression đến kiểm thử repository thực tế
+## 10. From expression tests to real repository tests
 
-Kiểm thử ở trên kiểm tra parser, resolver và context thủ công. Nó chưa kiểm tra cách tên tham số repository được phát hiện, helper được công bố, query được viết lại hay giá trị được bind xuống store.
+The tests above exercise the parser, resolver, and manual context. They do not test how repository parameter names are discovered, helpers are published, queries are rewritten, or values are bound to the store.
 
-Spring Data có `QueryMethodValueEvaluationContextAccessor` để tạo provider dựa trên metadata tham số của query method. Điều này cho thấy ngữ cảnh repository còn có phần tích hợp ngoài một `StandardEvaluationContext` tạo thủ công. [API QueryMethodValueEvaluationContextAccessor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
+Spring Data provides `QueryMethodValueEvaluationContextAccessor` to create providers based on query method parameter metadata. This shows that the repository context has integration pieces beyond a manually constructed `StandardEvaluationContext`. [QueryMethodValueEvaluationContextAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
 
-Khi kiểm thử tích hợp, cần dùng đúng module dữ liệu và cú pháp binding mà module hỗ trợ. Không đưa nguyên chuỗi query chứa `:#{...}` hoặc `?#{...}` vào parser thủ công rồi coi đó là kiểm thử repository hoàn chỉnh.
+When writing integration tests, use the exact data module and binding syntax the module supports. Do not feed a raw query string containing `:#{...}` or `?#{...}` into a manual parser and treat it as a complete repository test.
 
-Một bộ tình huống tích hợp có thể gồm:
+An integration test suite can include:
 
-1. Gọi repository với property và bean đầy đủ; xác nhận dữ liệu hoặc tham số truy vấn đúng hợp đồng.
-2. Khởi tạo cấu hình thiếu property bắt buộc; quan sát lỗi xuất hiện lúc bootstrap, lần gọi đầu hay thời điểm khác theo module và cấu hình.
-3. Loại bean hoặc extension thực sự được query dùng; xác nhận lỗi có thể truy ngược đến phụ thuộc bị thiếu.
-4. Truyền null hoặc giá trị sai vào phương thức repository khi chữ ký cho phép; xác định trách nhiệm của validation, expression và lớp binding.
-5. Kiểm tra tên tham số được khai báo và cách build cung cấp metadata tên; không nhầm biến tự đặt trong fixture với tên tham số thực tế.
-6. Với reactive repository, bảo đảm publisher được thực thi trong kiểm thử để quan sát lỗi phát sinh khi subscribe; không chỉ kiểm tra việc tạo publisher.
+1. Calling the repository with complete properties and beans; verifying returned data or query parameters match the contract.
+2. Booting a configuration missing a required property; observing whether failure happens at bootstrap, first call, or another point per module and setup.
+3. Removing a bean or extension actually used by the query; verifying the error traces back to the missing dependency.
+4. Passing null or invalid values into a repository method when the signature permits it; clarifying the responsibilities of validation, expressions, and binding.
+5. Checking declared parameter names and how the build supplies name metadata; do not confuse variables manually set in fixtures with actual parameter names.
+6. With reactive repositories, ensuring the publisher is subscribed in tests to observe errors raised upon subscription, rather than only testing publisher creation.
 
-Thiếu một đối số Java khi gọi trực tiếp phương thức có số tham số cố định là lỗi tại thời điểm biên dịch. Vì vậy, tình huống “thiếu phần tử root” ở unit test không có nghĩa Java cho phép gọi repository thiếu đối số. Nó kiểm tra một hợp đồng context hoặc binding có thể được hạ tầng tạo ra.
+Omitting a Java argument when calling a method with fixed parameters directly is a compile-time error. Therefore, the "missing root element" scenario in unit tests does not mean Java lets you invoke a repository missing an argument. It tests a context or binding contract that infrastructure may produce.
 
-Không khẳng định mọi lỗi expression đều xảy ra lúc ứng dụng khởi động. Một số giá trị chỉ được đánh giá khi sử dụng; cần kiểm tra ở thời điểm ứng dụng dựa vào giá trị đó.
+Do not claim all expression errors occur at application startup. Some values are only evaluated when used; test at the point where the application relies on that value.
 
-## 11. Viết assertion đủ mạnh và dễ bảo trì
+## 11. Writing strong, maintainable assertions
 
-### 11.1. Kiểm tra đúng thao tác gây lỗi
+### 11.1. Assert on the exact operation that fails
 
-Tách parse khỏi evaluate trong test lỗi dữ liệu runtime. Với test cú pháp, chỉ gọi parse trong lambda. Cách bố trí này tránh để test vượt qua vì một lỗi khác giai đoạn.
+Separate parsing from evaluating in runtime-data error tests. In syntax error tests, invoke only parsing inside the lambda. This layout prevents a test from passing due to an error in a different phase.
 
-Tránh `assertThrows(Exception.class, ...)`: quá nhiều lỗi không liên quan cũng thỏa assertion. Dùng loại lỗi của ranh giới đang kiểm thử, rồi bổ sung assertion về cause hoặc mã lỗi khi thông tin đó thuộc hợp đồng cần giữ.
+Avoid `assertThrows(Exception.class, ...)`: too many unrelated failures satisfy the assertion. Assert the exception type of the boundary under test, then add assertions on the cause or error code when that information belongs to the contract.
 
-### 11.2. Không phụ thuộc nguyên văn thông báo nội bộ
+### 11.2. Do not depend verbatim on internal messages
 
-Thông báo của SpEL có thể thay đổi giữa phiên bản. Một test so sánh toàn bộ stack trace hoặc toàn bộ message dễ vỡ mà không phản ánh thay đổi hành vi sản phẩm.
+SpEL error messages can change across versions. A test comparing an entire stack trace or full message string is brittle without reflecting real product behavior changes.
 
-Nếu cần kiểm tra thông điệp, ưu tiên exception nghiệp vụ do ứng dụng quản lý hoặc một thành phần ổn định đã được quyết định. Với test hạ tầng, loại lỗi, cause phù hợp và dữ liệu ngữ cảnh kiểm soát được thường có ý nghĩa hơn.
+If checking messages, prefer application-managed business exceptions or a stable, decided component. For infrastructure tests, exception type, appropriate cause, and controlled context data are usually more meaningful.
 
-### 11.3. Chứng minh cả giá trị và ý nghĩa
+### 11.3. Verify both value and intent
 
-Với placeholder có giá trị số, kiểm tra đúng kiểu nhận được. Với tên đích dữ liệu, kiểm tra đầy đủ chuỗi kết quả. Với dữ liệu tùy chọn, kiểm tra fallback đúng trường hợp. Với dữ liệu bắt buộc, kiểm tra luồng xử lý dừng trước khi gọi thành phần phụ thuộc.
+For numeric-valued placeholders, verify the received type. For target data names, verify the full resulting string. For optional data, verify the fallback in the right cases. For required data, verify execution stops before calling downstream components.
 
-Ví dụ, nếu ứng dụng yêu cầu tenant trước khi truy vấn, kiểm thử lớp dịch vụ nên chứng minh repository không được gọi khi tenant thiếu. Một assertion chỉ nhìn vào exception của expression chưa chứng minh quy tắc này.
+For example, if the application requires a tenant before querying, service-layer tests should verify that the repository is not invoked when the tenant is missing. An assertion looking only at an expression exception does not prove that rule.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-1. Đặt bộ kiểm thử vào một dự án demo có dependency tương thích và chạy các trường hợp trong bộ nhớ bằng cơ chế test hiện có của dự án.
-2. Bổ sung test chứng minh property đã cấu hình ghi đè fallback, và test property chỉ có khoảng trắng bị lớp kiểm tra của ứng dụng xử lý đúng.
-3. Đăng ký bean dưới tên khác để phân biệt tên bean sai với phương thức bean sai.
-4. Bổ sung đối chứng đọc đúng `#root.tenantId` trước test lỗi chính tả, rồi giải thích vì sao root property khác biến `#tenantId`.
-5. Chuyển displayName qua bảng đầu vào của phần safe navigation; kiểm tra fallback và dữ liệu sai kiểu.
-6. Tạo một lớp gọi `requiredTenant` trước thao tác repository và chứng minh thao tác dữ liệu không chạy khi tenant thiếu.
-7. Chọn một query thực tế của module đang dùng, sau đó viết kiểm thử tích hợp cho property, bean hoặc tên tham số mà query đó phụ thuộc.
+1. Place the test suite in a demo project with compatible dependencies and run the in-memory cases using the project's existing test runner.
+2. Add a test proving a configured property overrides the fallback, and a test where a whitespace-only property is handled properly by the application's validation layer.
+3. Register the bean under a different name to distinguish a wrong bean name from a wrong bean method.
+4. Add a control test reading `#root.tenantId` correctly before the typo test, and explain why a root property differs from the `#tenantId` variable.
+5. Run `displayName` through the safe-navigation input table; verify both fallback behavior and wrong-type data.
+6. Create a layer that calls `requiredTenant` before repository operations and prove the data operation does not run when the tenant is missing.
+7. Pick a real query from the module you are using, then write integration tests for the property, bean, or parameter name that query depends on.
 
-Khi đọc một test thất bại, cần chỉ ra được biểu thức đang dùng nguồn dữ liệu nào, nguồn nào bị bỏ có chủ đích, lỗi xảy ra ở parse hay evaluate, và kết quả null có được hợp đồng ứng dụng chấp nhận hay không. Đó là cơ sở để kiểm thử expression phát hiện được lỗi cấu hình và binding có ý nghĩa.
+When reading a failing test, be able to identify which data sources the expression uses, which source was intentionally omitted, whether the failure occurred at parse or evaluate time, and whether a null result is accepted by the application contract. That is the foundation for expression tests that catch meaningful configuration and binding errors.

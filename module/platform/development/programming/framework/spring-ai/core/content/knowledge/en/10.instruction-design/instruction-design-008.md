@@ -1,91 +1,91 @@
-# Chia tác vụ phức tạp thành các bước có thể kiểm chứng
+# Breaking Complex Tasks into Verifiable Steps
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Nhận biết khi nào một yêu cầu AI cần được chia thành nhiều bước.
-- Phân rã mục tiêu lớn thành các tác vụ nhỏ có đầu vào, đầu ra và điều kiện hoàn thành rõ ràng.
-- Xác định thứ tự phụ thuộc, bước nào có thể chạy độc lập và bước nào cần kiểm tra trước khi tiếp tục.
-- Điều phối các bước bằng service Spring Boot kết hợp `ChatClient`, `ChatModel` và structured output.
-- Xử lý lỗi, retry, lưu trạng thái và đánh giá kết quả mà không giao quyền nghiệp vụ cho model.
+- Recognize when an AI request needs to be broken into multiple steps.
+- Decompose a large goal into smaller tasks with clear inputs, outputs, and completion conditions.
+- Determine dependency order, which steps can run independently, and which steps require checks before continuing.
+- Orchestrate steps using a Spring Boot service combining `ChatClient`, `ChatModel`, and structured output.
+- Handle errors, retries, state persistence, and result evaluation without delegating business authority to the model.
 
-## Vì sao cần chia tác vụ phức tạp?
+## Why Break Down Complex Tasks?
 
-Một yêu cầu như “đọc ticket, kiểm tra chính sách, xác định mức độ ưu tiên và trả lời khách hàng” chứa nhiều công việc khác nhau. Model cần hiểu nội dung ticket, phân loại vấn đề và tạo bản nháp. Ứng dụng cần truy xuất chính sách hiện hành, xác thực quyền truy cập và kiểm tra các thông tin trước khi gửi phản hồi.
+A request such as "read the ticket, check policy, determine priority, and reply to the customer" involves several distinct jobs. The model needs to understand ticket content, classify the issue, and draft a response. The application needs to retrieve the active policy, verify access permissions, and validate information before sending a reply.
 
-Nếu yêu cầu tất cả trong một prompt, model phải xử lý nhiều mục tiêu cùng lúc. Khi kết quả sai, khó xác định lỗi đến từ bước hiểu dữ liệu, phân loại, tra cứu chính sách hay tạo câu trả lời. Đầu ra cũng dễ trở thành một đoạn văn khó kiểm tra bằng code.
+If everything is requested in a single prompt, the model must handle multiple goals simultaneously. When an output is wrong, it is hard to tell whether the error came from understanding the data, classification, policy lookup, or response generation. The output also easily turns into a prose block that is difficult to verify in code.
 
-Chia tác vụ thành các bước có thể kiểm chứng giúp mỗi bước có một mục tiêu hẹp, một hợp đồng đầu ra và một điểm kiểm tra. Ứng dụng có thể phát hiện lỗi sớm, chạy lại đúng bước cần thiết, theo dõi tiến trình và quyết định có được phép tiếp tục hay cần người kiểm tra.
+Breaking a task into verifiable steps gives each step a narrow objective, an output contract, and a checkpoint. The application can detect errors early, rerun only the necessary step, track progress, and decide whether to proceed or require human review.
 
-Spring AI cung cấp API để gọi model và chuyển kết quả thành kiểu Java. Việc điều phối quy trình nhiều bước thường do service hoặc workflow layer của ứng dụng đảm nhiệm. `ChatClient` không tự biến một prompt dài thành một quy trình nghiệp vụ đáng tin cậy.
+Spring AI provides APIs to call models and convert results into Java types. Orchestrating a multi-step workflow is usually handled by the application's service or workflow layer. `ChatClient` does not automatically turn a long prompt into a reliable business workflow.
 
-## Khi nào nên phân rã?
+## When Should You Decompose?
 
-Nên xem xét chia nhỏ khi yêu cầu có một hoặc nhiều dấu hiệu:
+Consider breaking down a request when it exhibits one or more of these signs:
 
-- Có nhiều đầu ra khác nhau, ví dụ vừa trích xuất dữ kiện, vừa phân loại, vừa tạo nội dung.
-- Một bước cần dữ liệu từ hệ thống khác như database, kho tài liệu hoặc API nội bộ.
-- Có bước phải kiểm tra điều kiện trước khi tiếp tục.
-- Một số bước cần model hoặc tham số khác nhau.
-- Kết quả cần được review, phê duyệt hoặc lưu vết.
-- Nếu một bước thất bại, cần retry hoặc tiếp tục lại mà không chạy lại toàn bộ quy trình.
+- Multiple distinct outputs are needed, such as extracting facts, classifying, and generating content.
+- A step needs data from another system like a database, document repository, or internal API.
+- A step must validate conditions before proceeding.
+- Certain steps require different models or parameters.
+- Outputs need to be reviewed, approved, or audited.
+- If a step fails, you need to retry or resume without rerunning the entire workflow.
 
-Không cần chia một tác vụ đơn giản thành nhiều lần gọi model. Mỗi lần gọi thêm độ trễ, chi phí và một điểm có thể phát sinh lỗi. Hãy ưu tiên xử lý bằng Java khi quy tắc có thể biểu diễn rõ ràng và kết quả cần tính chính xác.
+Do not split a simple task into multiple model calls unnecessarily. Each call adds latency, cost, and another potential point of failure. Prefer Java code when rules can be expressed deterministically and calculations require exact precision.
 
-## Quy trình phân rã một yêu cầu
+## Process for Decomposing a Request
 
-Có thể dùng các bước sau để thiết kế quy trình:
+You can follow these steps to design a workflow:
 
-1. **Xác định kết quả cuối:** người dùng hoặc hệ thống cần nhận được gì?
-2. **Liệt kê đầu vào và nguồn:** dữ liệu nào đã có, dữ liệu nào phải truy xuất?
-3. **Tách các hành động khác nhau:** trích xuất, phân loại, tra cứu, tính toán, soạn thảo, kiểm tra.
-4. **Xác định phụ thuộc:** bước nào cần kết quả của bước trước? Bước nào có thể chạy song song?
-5. **Định nghĩa hợp đồng từng bước:** kiểu dữ liệu đầu vào, kiểu đầu ra, ràng buộc và điều kiện hoàn thành.
-6. **Đặt điểm kiểm chứng:** kiểm tra cấu trúc, miền giá trị, dữ kiện và quyền trước khi dùng kết quả.
-7. **Quy định lỗi và nhánh xử lý:** retry, yêu cầu bổ sung thông tin, chuyển review hoặc dừng quy trình.
+1. **Define the final output:** what must the user or downstream system receive?
+2. **List inputs and sources:** what data is already available, and what data must be retrieved?
+3. **Separate distinct actions:** extraction, classification, lookup, calculation, drafting, verification.
+4. **Identify dependencies:** which step depends on a prior step's output? Which steps can run in parallel?
+5. **Define per-step contracts:** input types, output types, constraints, and completion criteria.
+6. **Place verification checkpoints:** check structure, value domains, facts, and permissions before using results.
+7. **Specify error and branch handling:** retry, request additional information, escalate for review, or halt the workflow.
 
-Mỗi bước nên trả lời được ba câu hỏi: nó nhận gì, tạo ra gì và điều kiện nào cho phép bước tiếp theo chạy.
+Each step should answer three questions: what it receives, what it produces, and what condition allows the next step to run.
 
-## Ví dụ: xử lý một ticket hỗ trợ khách hàng
+## Example: Handling a Customer Support Ticket
 
-Yêu cầu tổng thể: đọc ticket, xác định nhóm xử lý, tra cứu chính sách và soạn bản nháp phản hồi cho nhân viên hỗ trợ.
+Overall requirement: read a ticket, identify the handling group, look up policy, and draft a reply for support staff.
 
-Có thể phân rã thành:
+This can be decomposed into:
 
-| Bước | Tác vụ | Đầu ra | Cách kiểm chứng |
+| Step | Task | Output | How to Verify |
 |---|---|---|---|
-| 1. Trích xuất | Lấy vấn đề, sản phẩm và dữ kiện được khách hàng nêu. | `TicketFacts` | Trường bắt buộc, độ dài và nguồn dữ kiện. |
-| 2. Phân loại | Chọn category, urgency và cờ cần review. | `TicketClassification` | Category/urgency thuộc enum cho phép. |
-| 3. Tra cứu | Tìm chính sách phù hợp với category và phiên bản hiện hành. | `PolicyContext` | Truy vấn bằng service có quyền; xác minh policy ID và hiệu lực. |
-| 4. Soạn thảo | Tạo bản nháp dựa trên dữ kiện và chính sách đã truy xuất. | `ReplyDraft` | Không thêm cam kết hoặc thông tin ngoài nguồn. |
-| 5. Kiểm tra | Kiểm tra bản nháp và quyết định trạng thái. | `ReviewDecision` | Quy tắc nghiệp vụ và yêu cầu phê duyệt. |
+| 1. Extract | Capture the issue, product, and facts stated by the customer. | `TicketFacts` | Required fields, lengths, and data provenance. |
+| 2. Classify | Choose category, urgency, and review flag. | `TicketClassification` | Category/urgency belong to allowed enums. |
+| 3. Lookup | Find the policy matching the category and current version. | `PolicyContext` | Query via an authorized service; verify policy ID and active status. |
+| 4. Draft | Create a draft based on retrieved facts and policy. | `ReplyDraft` | No commitments or information added outside sources. |
+| 5. Verify | Inspect the draft and decide its status. | `ReviewDecision` | Business rules and approval requirements. |
 
-Luồng phụ thuộc:
+Dependency flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận ticket] --> B[Trích xuất dữ kiện]
-    B --> C{Dữ kiện hợp lệ?}
-    C -- Không --> H[Yêu cầu bổ sung hoặc review]
-    C -- Có --> D[Phân loại ticket]
-    D --> E{Category và urgency hợp lệ?}
-    E -- Không --> H
-    E -- Có --> F[Ứng dụng tra cứu chính sách]
-    F --> G[Model soạn bản nháp]
-    G --> I[Kiểm tra nội dung và quy tắc]
-    I --> J{Đạt điều kiện?}
-    J -- Không --> H
-    J -- Có --> K[Chờ nhân viên phê duyệt]
+    A[Receive ticket] --> B[Extract facts]
+    B --> C{Facts valid?}
+    C -- No --> H[Request info or review]
+    C -- Yes --> D[Classify ticket]
+    D --> E{Category and urgency valid?}
+    E -- No --> H
+    E -- Yes --> F[App looks up policy]
+    F --> G[Model writes reply draft]
+    G --> I[Validate content and rules]
+    I --> J{Meets criteria?}
+    J -- No --> H
+    J -- Yes --> K[Await staff approval]
 ```
 
-Tra cứu chính sách là bước do ứng dụng thực hiện bằng nguồn dữ liệu có thẩm quyền. Model có thể giúp xác định category để chọn truy vấn, nhưng không nên tự bịa nội dung chính sách hoặc coi kiến thức đã học là chính sách hiện hành.
+Policy lookup is performed by the application using an authoritative data source. The model can help identify the category used to select the query, but should never fabricate policy text or treat pretrained knowledge as current policy.
 
-## Hợp đồng đầu vào và đầu ra cho từng bước
+## Input and Output Contracts for Each Step
 
-Đầu ra của bước trước thường trở thành đầu vào của bước sau. Vì vậy, không nên truyền một đoạn văn tự do nếu bước tiếp theo cần các trường cụ thể.
+The output of an earlier step often becomes the input of the next step. Therefore, avoid passing free-form prose when the next step needs specific fields.
 
-Ví dụ định nghĩa kiểu dữ liệu:
+Example data type definitions:
 
 ```java
 public record TicketFacts(
@@ -117,49 +117,49 @@ public record ReplyDraft(
 ) {}
 ```
 
-Các kiểu Java làm rõ hợp đồng giữa những bước. Dùng enum giúp giới hạn miền giá trị ở tầng ứng dụng. Nếu model trả giá trị không chuyển đổi được hoặc thiếu trường bắt buộc, bước kiểm tra phải từ chối kết quả thay vì âm thầm chọn một giá trị mặc định.
+Java types make contracts between steps explicit. Using enums constrains value domains at the application layer. If the model returns an unconvertible value or omits a required field, the verification step must reject the result rather than silently picking a default.
 
-## Tạo từng bước bằng `ChatClient`
+## Implementing Each Step with `ChatClient`
 
-Một bước model nên có prompt riêng, chỉ nhận dữ liệu cần thiết và trả một kiểu đầu ra rõ ràng.
+A model step should have its own focused prompt, receive only necessary data, and return a clear output type.
 
-Ví dụ bước trích xuất:
+Example extraction step:
 
 ```java
 TicketFacts facts = chatClient.prompt()
     .system("""
-        Trích xuất dữ kiện được nêu trực tiếp trong ticket.
-        Không suy đoán thông tin không xuất hiện.
-        Nếu thiếu dữ kiện, ghi vào missingInformation.
+        Extract facts stated directly in the ticket.
+        Do not speculate on information that does not appear.
+        If facts are missing, record them in missingInformation.
         """)
     .user(ticketText)
     .call()
     .entity(TicketFacts.class);
 ```
 
-Ví dụ bước phân loại nhận dữ kiện đã trích xuất:
+Example classification step receiving extracted facts:
 
 ```java
 TicketClassification classification = chatClient.prompt()
     .system("""
-        Phân loại ticket theo category và urgency.
-        Chỉ dùng các giá trị enum được định nghĩa.
-        Nếu thông tin mơ hồ hoặc có rủi ro, đặt needsHumanReview=true.
+        Classify the ticket by category and urgency.
+        Use only the defined enum values.
+        If information is ambiguous or risky, set needsHumanReview=true.
         """)
     .user(user -> user
-        .text("Phân loại dữ kiện ticket sau: {facts}")
+        .text("Classify the following ticket facts: {facts}")
         .param("facts", facts.toString()))
     .call()
     .entity(TicketClassification.class);
 ```
 
-`entity(...)` yêu cầu Spring AI chuyển đầu ra thành kiểu Java. Đây là bước chuyển đổi, không phải bằng chứng dữ liệu đã đúng. Ứng dụng vẫn phải kiểm tra null, enum, độ dài và các quan hệ nghiệp vụ trước khi tiếp tục.
+`entity(...)` asks Spring AI to convert the output into a Java type. This is a conversion step, not proof that the data is correct. The application must still validate nulls, enums, lengths, and business relationships before continuing.
 
-Với dữ liệu phức tạp, không nên dựa vào `toString()` của record làm hợp đồng serialization lâu dài. Hãy tạo JSON hoặc một biểu diễn rõ ràng có tên trường để prompt dễ đọc và ổn định. Ví dụ có thể dùng Jackson `ObjectMapper` để serialize `facts` thành JSON trước khi truyền vào template.
+For complex data, do not rely on a record's `toString()` as a long-term serialization contract. Produce JSON or a clear field-named representation so prompts stay readable and stable. For example, you can use Jackson's `ObjectMapper` to serialize `facts` into JSON before passing it to the template.
 
-## Điều phối các bước trong service
+## Orchestrating Steps in a Service
 
-Một orchestrator service điều phối trình tự, gọi các thành phần phù hợp và quyết định khi nào dừng. Ví dụ dưới đây minh họa cấu trúc tổng quát:
+An orchestrator service coordinates execution order, invokes the appropriate components, and decides when to stop. The example below illustrates the overall structure:
 
 ```java
 @Service
@@ -211,126 +211,126 @@ public class TicketWorkflowService {
 }
 ```
 
-Các service và kiểu `WorkflowResult` trong ví dụ là thành phần do ứng dụng định nghĩa. Ý chính là orchestrator kiểm tra đầu ra sau mỗi bước và dừng khi điều kiện không đạt. Nếu ticket cần review, không tiếp tục soạn phản hồi như thể phân loại đã chắc chắn.
+The services and `WorkflowResult` type in this example are application-defined components. The main takeaway is that the orchestrator checks outputs after every step and halts when conditions are not met. If the ticket needs review, do not proceed to draft a response as though the classification were certain.
 
-## Xác định bước nào có thể chạy song song
+## Identifying Which Steps Can Run in Parallel
 
-Hai bước có thể chạy song song nếu chúng độc lập về dữ liệu và không cần kết quả của nhau. Ví dụ, sau khi nhận ticket, ứng dụng có thể trích xuất thông tin sản phẩm và phát hiện ngôn ngữ độc lập nếu cả hai chỉ cần văn bản gốc. Ngược lại, tra cứu chính sách theo category phải chờ bước phân loại.
+Two steps can run in parallel if they are data-independent and do not require each other's outputs. For example, after receiving a ticket, the application can extract product details and detect language independently if both only need the raw text. Conversely, looking up policy by category must wait for classification.
 
-Có thể mô tả phụ thuộc bằng đồ thị:
+Dependencies can be modeled as a graph:
 
 ```mermaid
 flowchart LR
-    A[Ticket gốc] --> B[Trích xuất facts]
-    A --> C[Nhận diện ngôn ngữ]
-    B --> D[Phân loại]
-    D --> E[Tra cứu chính sách]
-    B --> F[Kiểm tra dữ kiện]
-    C --> G[Chọn ngôn ngữ phản hồi]
-    E --> H[Soạn phản hồi]
+    A[Raw ticket] --> B[Extract facts]
+    A --> C[Detect language]
+    B --> D[Classify]
+    D --> E[Lookup policy]
+    B --> F[Validate facts]
+    C --> G[Select reply language]
+    E --> H[Draft reply]
     F --> H
     G --> H
 ```
 
-Nếu các bước độc lập cần gọi model, có thể thực thi bằng `CompletableFuture`, Reactor hoặc cơ chế điều phối của ứng dụng. Chỉ chạy song song khi có giới hạn concurrency, timeout và xử lý lỗi rõ ràng. Song song hóa không làm giảm chi phí model; nó có thể tăng số request đồng thời và chạm rate limit sớm hơn.
+If independent steps need to call a model, they can run via `CompletableFuture`, Reactor, or the application's orchestration mechanism. Only run in parallel with explicit concurrency limits, timeouts, and error handling. Parallelization does not reduce model cost; it can increase concurrent requests and hit rate limits sooner.
 
-Không chạy song song những thao tác ghi dữ liệu hoặc thay đổi trạng thái nếu thứ tự của chúng ảnh hưởng đến kết quả nghiệp vụ.
+Never run write or state-mutating operations in parallel if their ordering affects business outcomes.
 
-## Kiểm chứng ở giữa quy trình
+## Mid-Workflow Verification
 
-Điểm kiểm chứng là điều kiện phải đạt trước khi dùng đầu ra ở bước tiếp theo. Có thể chia thành các lớp:
+A verification checkpoint is a condition that must hold before passing an output to the next step. Checks can be grouped into layers:
 
-| Lớp kiểm tra | Ví dụ | Nơi thực hiện phù hợp |
+| Verification Layer | Example | Appropriate Place |
 |---|---|---|
-| Cấu trúc | JSON parse được, đủ trường, kiểu dữ liệu đúng. | Converter, Bean Validation hoặc validator. |
-| Miền giá trị | Category nằm trong enum, urgency nằm trong tập cho phép. | Java domain/service. |
-| Nhất quán | Ngày kết thúc không trước ngày bắt đầu; tổng dòng khớp tổng hóa đơn. | Logic Java hoặc hệ thống nguồn. |
-| Nguồn dữ liệu | Policy ID tồn tại và còn hiệu lực. | Repository hoặc service có thẩm quyền. |
-| Quyền hạn | Người dùng được phép xem ticket hoặc gửi phản hồi. | Security/backend. |
-| Chất lượng nội dung | Bản nháp không thêm cam kết ngoài chính sách. | Rule-based checks và/hoặc người review. |
+| Structural | Valid JSON parse, required fields present, correct data types. | Converter, Bean Validation, or validator. |
+| Value domain | Category is in enum, urgency is within allowed set. | Java domain/service. |
+| Consistency | End date is not before start date; line-item sum matches invoice total. | Java logic or source system. |
+| Data provenance | Policy ID exists and is currently effective. | Authoritative repository or service. |
+| Permissions | User is permitted to view the ticket or send a reply. | Security/backend. |
+| Content quality | Draft does not add commitments outside policy. | Rule-based checks and/or human reviewer. |
 
-Model có thể đề xuất dữ kiện hoặc phân loại. Các phép tính, kiểm tra enum, xác minh policy, authorization và quyết định thực thi nên được xử lý bằng code hoặc nguồn dữ liệu có thẩm quyền.
+Models can propose facts or classifications. Calculations, enum checks, policy verification, authorization, and execution decisions should be handled by code or authoritative data sources.
 
-## Xử lý lỗi, retry và tiếp tục quy trình
+## Error Handling, Retries, and Workflow Resumption
 
-Trong một quy trình nhiều bước, lỗi có thể xuất hiện ở bất kỳ giai đoạn nào:
+In a multi-step workflow, errors can happen at any stage:
 
-- Model timeout hoặc provider trả rate limit.
-- Đầu ra không parse được hoặc thiếu trường.
-- Dữ kiện mâu thuẫn hoặc không đủ để tiếp tục.
-- Hệ thống nguồn không tìm thấy chính sách.
-- Bản nháp không vượt qua validation.
-- Người dùng không có quyền thực hiện hành động tiếp theo.
+- Model timeout or provider rate limit.
+- Unparseable output or missing fields.
+- Conflicting or insufficient facts to proceed.
+- Source system cannot find a policy.
+- Draft fails validation.
+- User lacks permission to execute the next action.
 
-Không nên retry mọi lỗi giống nhau. Lỗi mạng tạm thời có thể retry với backoff và số lần giới hạn. Lỗi đầu ra không hợp lệ có thể yêu cầu một lần sửa định dạng có giới hạn hoặc chuyển review. Lỗi quyền truy cập phải dừng ngay. Dữ liệu thiếu cần yêu cầu bổ sung thay vì gọi model lặp lại cùng một đầu vào.
+Do not retry all errors identically. Transient network errors can be retried with backoff and a bounded retry count. Invalid output errors can trigger a single bounded format-repair attempt or escalate to review. Permission errors must stop immediately. Missing data requires requesting additional input rather than calling the model repeatedly with the exact same input.
 
-Với quy trình kéo dài, lưu trạng thái từng bước:
+For long-running workflows, persist per-step state:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PENDING` | Chưa bắt đầu. |
-| `RUNNING` | Đang thực hiện. |
-| `SUCCEEDED` | Hoàn thành và vượt qua kiểm chứng. |
-| `FAILED` | Thất bại kỹ thuật hoặc kết quả không hợp lệ. |
-| `NEEDS_INPUT` | Cần dữ liệu bổ sung. |
-| `NEEDS_REVIEW` | Cần người có thẩm quyền xem xét. |
-| `SKIPPED` | Không cần chạy do nhánh điều kiện. |
+| `PENDING` | Not yet started. |
+| `RUNNING` | Currently executing. |
+| `SUCCEEDED` | Completed and passed verification. |
+| `FAILED` | Technical failure or invalid output. |
+| `NEEDS_INPUT` | Additional data required. |
+| `NEEDS_REVIEW` | Requires review by an authorized human. |
+| `SKIPPED` | Not needed due to a conditional branch. |
 
-Lưu đầu vào, đầu ra đã giảm nhạy cảm, phiên bản prompt, model, thời gian, lỗi và trạng thái theo request ID. Nếu cần chạy lại, chỉ chạy lại bước có thể retry và các bước phụ thuộc của nó. Dùng idempotency key cho thao tác ghi để tránh tạo bản ghi hoặc hành động trùng lặp.
+Store redacted inputs and outputs, prompt version, model, timestamps, errors, and status keyed by request ID. When resuming, rerun only retryable steps and their dependents. Use idempotency keys for write operations to prevent duplicate records or actions.
 
-## Phân biệt orchestration với việc yêu cầu model tự lập kế hoạch
+## Distinguishing Orchestration from Asking the Model to Plan
 
-Có thể yêu cầu model đề xuất các bước, nhưng ứng dụng không nên giao toàn bộ quyền điều phối cho một đoạn văn tự do do model sinh ra. Một kế hoạch có thể thiếu bước, gọi công cụ không phù hợp hoặc tạo vòng lặp không kết thúc.
+You can ask a model to suggest steps, but the application should not hand complete orchestration control over to a free-form plan generated by the model. A generated plan can omit steps, invoke inappropriate tools, or enter infinite loops.
 
-Với quy trình quan trọng, hãy định nghĩa các bước hợp lệ trong code hoặc workflow configuration. Model có thể hỗ trợ phân loại, trích xuất hoặc đề xuất bước tiếp theo trong một tập lựa chọn giới hạn. Orchestrator của ứng dụng kiểm tra lựa chọn đó và áp dụng quy tắc chuyển trạng thái.
+For critical workflows, define valid steps in code or workflow configuration. The model can assist with classification, extraction, or proposing the next step from a bounded set of options. The application's orchestrator validates that selection and enforces state-transition rules.
 
-Không cần yêu cầu model tiết lộ toàn bộ suy nghĩ nội bộ. Nếu cần khả năng giải thích, hãy yêu cầu kết quả ngắn gọn có thể kiểm tra như dữ kiện được dùng, nguồn tham chiếu, lý do chọn nhãn và mức độ cần review. Đây là thông tin phục vụ đánh giá đầu ra, không phải bản ghi suy luận ẩn của model.
+You do not need to ask the model to expose all internal reasoning. If explainability is required, request concise, verifiable outputs such as facts used, cited sources, rationale for choosing a label, and review indicators. This provides information for output evaluation, not a hidden reasoning transcript of the model.
 
-## Kiểm thử một quy trình nhiều bước
+## Testing a Multi-Step Workflow
 
-Kiểm thử nên bao phủ từng bước riêng lẻ và toàn bộ luồng:
+Testing should cover both individual steps and the end-to-end flow:
 
-1. **Unit test từng bước:** đầu vào hợp lệ, thiếu trường, dữ liệu dài và nội dung mâu thuẫn.
-2. **Test hợp đồng:** đầu ra của bước trước có thể được bước sau tiêu thụ; enum và schema được kiểm tra.
-3. **Test nhánh:** needs review, thiếu policy, không đủ dữ kiện và lỗi quyền đều dừng đúng vị trí.
-4. **Test retry:** lỗi tạm thời được retry có giới hạn; lỗi không thể retry không tạo vòng lặp.
-5. **Test tiếp tục:** workflow có thể tiếp tục từ checkpoint mà không lặp thao tác đã hoàn thành.
-6. **Test concurrency:** các bước độc lập chạy song song trong giới hạn; bước phụ thuộc chờ đúng kết quả.
-7. **Integration/evaluation:** chạy với provider thật trên bộ dữ liệu đại diện để đánh giá chất lượng từng bước và kết quả cuối.
+1. **Per-step unit tests:** valid inputs, missing fields, long data, and conflicting content.
+2. **Contract tests:** one step's output can be consumed by the next step; enums and schemas are checked.
+3. **Branch tests:** needs-review, missing policy, insufficient facts, and permission errors all halt at the right point.
+4. **Retry tests:** transient errors retry with bounds; non-retryable errors do not loop.
+5. **Resume tests:** workflow can resume from a checkpoint without repeating completed operations.
+6. **Concurrency tests:** independent steps run in parallel within limits; dependent steps wait for the right outputs.
+7. **Integration/evaluation tests:** run against a real provider on a representative dataset to assess per-step quality and final outcomes.
 
-Vì model có đầu ra không tất định, không nên chỉ so sánh nguyên văn response. Hãy kiểm tra cấu trúc, miền giá trị, dữ kiện bắt buộc, quyết định nhánh và tiêu chí chất lượng. Ghi lại model, prompt version và cấu hình để có thể so sánh khi thay đổi.
+Because model outputs are non-deterministic, do not compare responses verbatim alone. Check structure, value domains, required facts, branching decisions, and quality criteria. Record model, prompt version, and configuration to enable comparisons across changes.
 
-## Quan sát và chi phí của quy trình
+## Workflow Observability and Cost
 
-Mỗi bước model bổ sung độ trễ và chi phí. Nên ghi nhận theo từng bước thay vì chỉ đo tổng thời gian:
+Each model step adds latency and cost. Record metrics per step instead of measuring total duration alone:
 
-- Tên bước và phiên bản prompt.
-- Provider/model được sử dụng.
-- Thời gian xử lý và số lần retry.
-- Token usage hoặc metadata usage nếu provider trả về.
-- Trạng thái validation và loại lỗi.
-- Request ID, conversation ID hoặc workflow ID đã được kiểm soát quyền.
+- Step name and prompt version.
+- Provider/model used.
+- Processing duration and retry count.
+- Token usage or usage metadata if returned by the provider.
+- Validation status and error category.
+- Access-controlled request ID, conversation ID, or workflow ID.
 
-Tránh ghi toàn bộ ticket, prompt hoặc dữ liệu khách hàng vào log nếu không cần. Có thể ghi ID tham chiếu và metadata đã giảm nhạy cảm để điều tra. Theo dõi tỷ lệ bước cần review, tỷ lệ đầu ra không hợp lệ và chi phí trên mỗi workflow để biết bước nào cần cải thiện hoặc có thể thay bằng logic xác định.
+Avoid logging entire tickets, prompts, or customer data unnecessarily. Log reference IDs and redacted metadata for investigation. Track the rate of steps needing review, invalid-output rate, and cost per workflow to see which steps need improvement or can be replaced with deterministic logic.
 
-## Checklist thiết kế quy trình
+## Workflow Design Checklist
 
-- [ ] Kết quả cuối và người sử dụng được xác định rõ.
-- [ ] Mỗi bước có mục tiêu hẹp, đầu vào và đầu ra rõ ràng.
-- [ ] Quan hệ phụ thuộc và thứ tự thực thi được mô tả.
-- [ ] Bước xác định được xử lý bằng code hoặc nguồn dữ liệu phù hợp.
-- [ ] Đầu ra model được chuyển thành kiểu dữ liệu và kiểm chứng trước khi tiếp tục.
-- [ ] Có nhánh dừng, yêu cầu bổ sung và review khi không đạt điều kiện.
-- [ ] Retry có giới hạn và phân biệt lỗi tạm thời với lỗi không thể retry.
-- [ ] Trạng thái và checkpoint được lưu nếu quy trình cần tiếp tục sau lỗi.
-- [ ] Quyền truy cập và thao tác thay đổi dữ liệu được kiểm soát ở backend.
-- [ ] Có unit test, integration/evaluation test và metric theo từng bước.
+- [ ] Final output and consuming user/system are clearly defined.
+- [ ] Each step has a narrow objective and clear inputs/outputs.
+- [ ] Dependencies and execution order are explicitly modeled.
+- [ ] Deterministic steps are handled by code or authoritative data sources.
+- [ ] Model outputs are converted to typed structures and verified before continuing.
+- [ ] Stop, clarification, and review branches exist when conditions fail.
+- [ ] Retries are bounded and distinguish transient errors from non-retryable ones.
+- [ ] State and checkpoints are persisted if the workflow must resume after failure.
+- [ ] Access permissions and data-mutating actions are controlled in the backend.
+- [ ] Unit tests, integration/evaluation tests, and per-step metrics are in place.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Chia tác vụ phức tạp khi có nhiều mục tiêu, phụ thuộc, nguồn dữ liệu hoặc điểm kiểm duyệt.
-- Mỗi bước cần hợp đồng đầu vào/đầu ra và điều kiện hoàn thành có thể kiểm chứng.
-- `ChatClient` và structured output giúp thực hiện từng bước; service/workflow của ứng dụng điều phối trình tự và trạng thái.
-- Dùng code cho quy tắc xác định, tính toán, truy vấn có thẩm quyền và authorization.
-- Chỉ chạy song song các bước độc lập; giới hạn concurrency và xử lý lỗi từng bước.
-- Lưu checkpoint, retry có kiểm soát, kiểm thử các nhánh và quan sát chi phí/độ trễ của toàn quy trình.
+- Decompose complex tasks when there are multiple goals, dependencies, data sources, or review checkpoints.
+- Each step needs a verifiable input/output contract and completion condition.
+- `ChatClient` and structured output implement individual steps; the application's service/workflow coordinates sequence and state.
+- Use code for deterministic rules, calculations, authoritative queries, and authorization.
+- Run only independent steps in parallel; bound concurrency and handle per-step errors.
+- Persist checkpoints, apply controlled retries, test branches, and monitor cost/latency across the entire workflow.

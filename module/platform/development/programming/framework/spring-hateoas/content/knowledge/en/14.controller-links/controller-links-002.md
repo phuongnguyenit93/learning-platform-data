@@ -1,14 +1,14 @@
-# Link đến handler method
+# Linking to Handler Methods
 
-Trong Spring HATEOAS, một link thường được tạo từ URI của một endpoint mà client có thể truy cập. Nếu viết URI bằng chuỗi cố định ở nhiều nơi, đường dẫn dễ bị lệch khi controller đổi mapping, thêm context path hoặc chuyển qua reverse proxy. Spring HATEOAS giải quyết vấn đề này bằng cách cho phép tạo link trực tiếp từ handler method của Spring MVC.
+In Spring HATEOAS, a link is typically created from the URI of an endpoint that a client can access. If you hardcode URIs as fixed strings in multiple places, paths easily drift when controllers change mappings, add a context path, or sit behind a reverse proxy. Spring HATEOAS solves this by allowing links to be built directly from Spring MVC handler methods.
 
-Cách dùng phổ biến là kết hợp `methodOn(...)` và `linkTo(...)`. `methodOn` ghi nhận lời gọi giả lập đến một phương thức controller; `linkTo` đọc metadata mapping và tạo URI tương ứng. Lời gọi giả lập không chạy logic nghiệp vụ của handler. Nhờ vậy, link có thể bám theo mapping thực tế mà không phải lặp lại chuỗi URL.
+The common approach combines `methodOn(...)` and `linkTo(...)`. `methodOn` records a simulated invocation of a controller method; `linkTo` reads the mapping metadata and builds the corresponding URI. The simulated invocation does not execute the handler's business logic. As a result, links stay aligned with actual mappings without duplicating URL strings.
 
-Bài học này trình bày cách tạo link đến handler method, cách xử lý path variable và request parameter, các giới hạn của proxy mà `methodOn` sử dụng, cách gắn link vào representation, liên kết affordance và kiểm thử link được sinh ra.
+This lesson covers how to build links to handler methods, how to handle path variables and request parameters, the proxy limitations of `methodOn`, attaching links to representations, linking affordances, and testing the generated links.
 
-## 1. Từ handler method đến URI
+## 1. From Handler Method to URI
 
-Giả sử controller quản lý đơn hàng:
+Suppose a controller manages orders:
 
 ~~~java
 @RestController
@@ -17,27 +17,27 @@ public class OrderController {
 
     @GetMapping("/{id}")
     public EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
-        // Tìm và trả về một đơn hàng
+        // Find and return a single order
     }
 
     @GetMapping
     public CollectionModel<EntityModel<OrderRepresentation>> all() {
-        // Trả về tập hợp đơn hàng
+        // Return the collection of orders
     }
 }
 ~~~
 
-Mapping ở cấp lớp tạo phần đường dẫn cơ sở `/orders`; mapping ở cấp phương thức bổ sung `/{id}` cho endpoint chi tiết. URI của một đơn hàng có dạng `/orders/{id}`.
+The class-level mapping establishes the base path `/orders`; the method-level mapping adds `/{id}` for the detail endpoint. The URI for a single order has the form `/orders/{id}`.
 
-Nếu tự tạo link bằng chuỗi:
+If you build the link manually using a string:
 
 ~~~java
 Link self = Link.of("/orders/" + order.getId(), "self");
 ~~~
 
-mã nguồn phải biết trước cấu trúc route. Khi route thay đổi, mọi nơi nối chuỗi đều có thể cần cập nhật. Việc nối chuỗi còn dễ tạo lỗi encoding hoặc bỏ sót context path.
+the source code must know the route structure in advance. When the route changes, every place that concatenates strings may need to be updated. String concatenation is also prone to encoding errors or missing the context path.
 
-Thay vào đó, có thể yêu cầu Spring HATEOAS đọc mapping của handler method:
+Instead, you can let Spring HATEOAS read the handler method's mapping:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -48,20 +48,20 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Spring HATEOAS kết hợp mapping của `OrderController` với giá trị path variable để tạo link. Nếu mapping là `/orders/{id}` và id là `ORD-42`, href sẽ trỏ đến đường dẫn tương ứng.
+Spring HATEOAS combines the mapping of `OrderController` with the path variable value to construct the link. If the mapping is `/orders/{id}` and the id is `ORD-42`, the href will point to the corresponding path.
 
-## 2. Vai trò của methodOn() và linkTo()
+## 2. Roles of methodOn() and linkTo()
 
-Hai phương thức đảm nhiệm hai phần khác nhau:
+The two methods handle two different parts:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `methodOn(Controller.class)` | Tạo proxy ghi nhận lời gọi giả lập đến handler method |
-| `linkTo(invocation)` | Đọc metadata mapping từ lời gọi đã ghi nhận và tạo link builder |
-| `withSelfRel()` | Gắn relation chuẩn `self` cho link |
-| `withRel("...")` | Gắn relation do API lựa chọn |
+| `methodOn(Controller.class)` | Creates a proxy that records a simulated invocation of a handler method |
+| `linkTo(invocation)` | Reads mapping metadata from the recorded invocation and creates a link builder |
+| `withSelfRel()` | Attaches the standard `self` relation to the link |
+| `withRel("...")` | Attaches a relation chosen by the API |
 
-Có thể import static để cú pháp ngắn hơn:
+You can use static imports for a shorter syntax:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.*;
@@ -71,19 +71,19 @@ Link link = linkTo(
 ).withSelfRel();
 ~~~
 
-### 2.1. methodOn() không gọi logic controller
+### 2.1. methodOn() Does Not Execute Controller Logic
 
-Khi viết:
+When you write:
 
 ~~~java
 methodOn(OrderController.class).one(orderId)
 ~~~
 
-Java gọi phương thức trên một proxy do Spring HATEOAS tạo ra. Proxy ghi nhận phương thức và đối số để xác định handler method cần dùng. Phần thân thật của `one(...)` không được thực thi.
+Java invokes the method on a proxy generated by Spring HATEOAS. The proxy records the method and arguments to identify the target handler method. The actual body of `one(...)` is not executed.
 
-Do đó, không nên đặt truy vấn database, gửi email, cập nhật trạng thái hoặc tác dụng phụ khác trong một biểu thức được truyền vào `linkTo(methodOn(...))`. Những việc đó thuộc luồng xử lý request thông thường.
+Therefore, do not place database queries, email sending, state updates, or other side effects inside an expression passed into `linkTo(methodOn(...))`. Those belong in the normal request-processing flow.
 
-Ví dụ an toàn:
+Safe example:
 
 ~~~java
 Link self = linkTo(
@@ -91,19 +91,19 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Ví dụ trên chỉ cung cấp metadata và giá trị định danh để xây URI. Việc tìm đơn hàng đã được thực hiện trước đó bởi service hoặc repository.
+The example above only supplies metadata and the identifier value to build the URI. Looking up the order has already been performed earlier by a service or repository.
 
-### 2.2. Handler method phải có kiểu trả về có thể proxy
+### 2.2. Handler Method Must Have a Proxyable Return Type
 
-`methodOn` cần tạo proxy cho kiểu trả về để giữ được thông tin lời gọi. Vì vậy, kiểu trả về của handler phải có khả năng được proxy. Một kiểu final như `String` dùng làm tên view không phù hợp với kỹ thuật này.
+`methodOn` needs to create a proxy for the return type to retain the invocation information. Therefore, the handler's return type must be proxyable. A final type such as `String` used as a view name is not suitable for this technique.
 
-Trong REST controller, các kiểu như `EntityModel<T>`, `CollectionModel<T>` hoặc `ResponseEntity<T>` thường phù hợp. Nếu handler trả kiểu không thể proxy, hãy cân nhắc dùng overload `linkTo(Method, ...)` hoặc `linkTo(Class, Method, ...)` thay vì lời gọi proxy.
+In REST controllers, types like `EntityModel<T>`, `CollectionModel<T>`, or `ResponseEntity<T>` are typically suitable. If a handler returns a non-proxyable type, consider using the `linkTo(Method, ...)` or `linkTo(Class, Method, ...)` overloads instead of a proxy invocation.
 
-Không nên biến kiểu trả về của handler chỉ để tạo link nếu có lựa chọn khác. Hãy chọn cách tạo link tương thích với chữ ký controller hiện có.
+Do not change a handler's return type solely for link creation if another option exists. Choose a link-building approach compatible with the existing controller signature.
 
-## 3. Link đến handler method có path variable
+## 3. Linking to Handler Methods with Path Variables
 
-Path variable là phần quan trọng nhất khi tạo link đến tài nguyên cụ thể. Spring HATEOAS lấy giá trị từ tham số được đánh dấu `@PathVariable` và đặt vào vị trí tương ứng trong mapping.
+Path variables are the most important part when building links to specific resources. Spring HATEOAS extracts values from parameters annotated with `@PathVariable` and places them into the corresponding placeholders in the mapping.
 
 Controller:
 
@@ -120,7 +120,7 @@ public class OrderController {
 }
 ~~~
 
-Tạo link:
+Creating the link:
 
 ~~~java
 UUID orderId = order.getId();
@@ -130,7 +130,7 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Nếu handler có nhiều path variable:
+If the handler has multiple path variables:
 
 ~~~java
 @GetMapping("/{orderId}/items/{itemId}")
@@ -141,7 +141,7 @@ public EntityModel<OrderItemRepresentation> item(
 }
 ~~~
 
-cần truyền đủ đối số theo đúng thứ tự chữ ký phương thức:
+pass all arguments in the exact order of the method signature:
 
 ~~~java
 Link itemLink = linkTo(
@@ -149,7 +149,7 @@ Link itemLink = linkTo(
 ).withRel("item");
 ~~~
 
-Tên biến trong URI được lấy từ metadata mapping và annotation. Nên khai báo tên `@PathVariable` tường minh khi tên tham số Java không trùng placeholder hoặc khi muốn hợp đồng rõ ràng:
+Variable names in the URI are taken from the mapping metadata and annotations. Declare the `@PathVariable` name explicitly when the Java parameter name does not match the placeholder or when you want an explicit contract:
 
 ~~~java
 @GetMapping("/{orderId}")
@@ -159,9 +159,9 @@ public EntityModel<OrderRepresentation> one(
 }
 ~~~
 
-### 3.1. Mapping ở cấp lớp và cấp phương thức
+### 3.1. Class-Level and Method-Level Mappings
 
-`linkTo(methodOn(...).method(...))` kết hợp mapping của lớp controller với mapping của handler method. Ví dụ:
+`linkTo(methodOn(...).method(...))` combines the controller class mapping with the handler method mapping. For example:
 
 ~~~java
 @RequestMapping("/api/v1/orders")
@@ -174,22 +174,22 @@ public class OrderController {
 }
 ~~~
 
-Link được tạo từ handler method sẽ bao gồm cả prefix `/api/v1/orders` và path variable. Khi prefix thay đổi, link được sinh từ mapping sẽ phản ánh cấu hình mới.
+The link generated from the handler method will include both the `/api/v1/orders` prefix and the path variable. When the prefix changes, links generated from the mapping reflect the new configuration.
 
-Nếu chỉ cần link đến gốc controller, có thể dùng:
+If you only need a link to the controller root, you can use:
 
 ~~~java
 Link orders = linkTo(OrderController.class)
     .withRel("orders");
 ~~~
 
-Cách này sử dụng mapping ở cấp controller. Nó phù hợp cho link đến tài nguyên gốc của controller khi mapping lớp đã đủ xác định đích. Đối với một handler cụ thể, dùng `methodOn` để tránh tự ghép phần đường dẫn phương thức.
+This uses the class-level mapping. It is suitable for linking to the controller's root resource when the class mapping alone suffices to identify the target. For a specific handler, use `methodOn` to avoid manually appending the method path segment.
 
-## 4. Link đến handler có request parameter
+## 4. Linking to Handlers with Request Parameters
 
-Handler method có thể nhận query parameter bằng `@RequestParam`. Khi tạo link từ handler, các giá trị request parameter được xử lý theo metadata tham số và URI contributor.
+A handler method can accept query parameters using `@RequestParam`. When building links from a handler, request parameter values are processed according to parameter metadata and URI contributors.
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping
@@ -200,7 +200,7 @@ public CollectionModel<EntityModel<OrderRepresentation>> search(
 }
 ~~~
 
-Tạo link đến kết quả tìm kiếm cụ thể:
+Creating a link to specific search results:
 
 ~~~java
 Link processingOrders = linkTo(
@@ -208,13 +208,13 @@ Link processingOrders = linkTo(
 ).withRel("orders");
 ~~~
 
-Giá trị của `status` và `page` được biểu diễn thành query parameter theo mapping của handler. Với tham số không liên quan đến URI như request body, header hoặc đối tượng request, không nên kỳ vọng chúng xuất hiện trong href.
+The values of `status` and `page` are rendered as query parameters according to the handler's mapping. For parameters unrelated to the URI such as request bodies, headers, or request objects, do not expect them to appear in the href.
 
-Khi muốn giữ link tìm kiếm tổng quát cho client, hãy thiết kế URI template với các biến query rõ ràng. Có thể tạo template tường minh bằng `Link.of(...)` hoặc `UriTemplate`, rồi gắn relation search. Không nên suy luận rằng truyền `null` vào mọi đối số `methodOn` luôn tạo ra template cho tất cả tham số.
+When you want to keep a general search link for clients, design a URI template with explicit query variables. You can construct the template explicitly using `Link.of(...)` or `UriTemplate`, and then attach the search relation. Do not assume that passing `null` to every `methodOn` argument always produces a template for all parameters.
 
-### 4.1. Request parameter dạng collection
+### 4.1. Collection-Valued Request Parameters
 
-Một handler có thể nhận nhiều giá trị cho cùng một query parameter:
+A handler can accept multiple values for the same query parameter:
 
 ~~~java
 import org.springframework.hateoas.NonComposite;
@@ -226,13 +226,13 @@ public CollectionModel<EntityModel<OrderRepresentation>> searchByStatus(
 }
 ~~~
 
-Mặc định, các giá trị collection được biểu diễn theo kiểu composite, lặp lại tên tham số:
+By default, collection values are represented in composite style, repeating the parameter name:
 
 ~~~text
 /orders?status=NEW&status=PROCESSING
 ~~~
 
-Spring HATEOAS hỗ trợ cách biểu diễn non-composite bằng annotation `@NonComposite`, khi đó các giá trị có thể được phân tách bằng dấu phẩy:
+Spring HATEOAS supports a non-composite representation via the `@NonComposite` annotation, allowing values to be comma-separated:
 
 ~~~java
 @GetMapping
@@ -242,7 +242,7 @@ public CollectionModel<EntityModel<OrderRepresentation>> searchByStatus(
 }
 ~~~
 
-Tạo link với danh sách giá trị:
+Creating a link with a list of values:
 
 ~~~java
 var statuses = List.of("NEW", "PROCESSING");
@@ -252,19 +252,19 @@ Link search = linkTo(
 ).withRel("search");
 ~~~
 
-Với non-composite, href có dạng:
+With non-composite, the href has the form:
 
 ~~~text
 /orders?status=NEW,PROCESSING
 ~~~
 
-Cả hai dạng đều có thể được Spring MVC phân tích thành collection. Chọn cách biểu diễn nhất quán với hợp đồng API và kiểm thử href thực tế, đặc biệt nếu giá trị có dấu phẩy hoặc ký tự cần encoding.
+Both forms can be parsed into a collection by Spring MVC. Choose a representation consistent with your API contract and test the actual href, especially if values contain commas or characters requiring encoding.
 
-## 5. Tham số không tham gia URI
+## 5. Parameters That Do Not Participate in the URI
 
-Không phải mọi đối số của handler đều được đưa vào URI. Link builder quan tâm đến các tham số được ánh xạ vào đường dẫn hoặc query string.
+Not every handler argument is included in the URI. The link builder cares about parameters mapped to the path or query string.
 
-Ví dụ handler cập nhật:
+Example update handler:
 
 ~~~java
 @PutMapping("/{id}")
@@ -275,19 +275,19 @@ public ResponseEntity<Void> update(
 }
 ~~~
 
-Khi tham chiếu handler để tạo affordance hoặc link, đối số request body có thể dùng placeholder `null`; path variable cần giá trị thực:
+When referencing the handler to build an affordance or link, the request body argument can use a `null` placeholder; the path variable needs an actual value:
 
 ~~~java
 methodOn(OrderController.class).update(null, orderId)
 ~~~
 
-Các thông tin như `@RequestBody`, `@RequestHeader`, `HttpServletRequest` hoặc principal không tạo thành phần path của URI. Không đưa dữ liệu nhạy cảm vào URI chỉ để làm cho link builder nhận được giá trị.
+Information such as `@RequestBody`, `@RequestHeader`, `HttpServletRequest`, or a principal does not form part of the URI path. Do not put sensitive data into the URI just to pass a value to the link builder.
 
-Với `@RequestParam`, `@PathVariable` và các URI contributor tùy chỉnh, hành vi phụ thuộc annotation và cấu hình. Khi một tham số cần xuất hiện trong URI, hãy xác nhận nó được ánh xạ rõ ràng và kiểm tra link đầu ra.
+For `@RequestParam`, `@PathVariable`, and custom URI contributors, behavior depends on annotations and configuration. When a parameter needs to appear in the URI, verify it is mapped explicitly and inspect the generated link.
 
-## 6. Overload linkTo() nhận Method
+## 6. linkTo() Overloads Accepting Method
 
-Ngoài cách gọi proxy, WebMvcLinkBuilder còn hỗ trợ tạo link từ đối tượng `java.lang.reflect.Method`.
+In addition to proxy invocations, WebMvcLinkBuilder also supports building links from a `java.lang.reflect.Method` object.
 
 ~~~java
 Method method = OrderController.class.getMethod("one", UUID.class);
@@ -299,22 +299,22 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Cách này không cần gọi `methodOn`, nhưng phải lấy đúng Method và truyền đối số tương ứng. Nó hữu ích khi method được chọn động hoặc khi kiểu trả về không thể proxy.
+This approach does not require calling `methodOn`, but you must obtain the exact Method and pass the corresponding arguments. It is useful when the method is chosen dynamically or when the return type cannot be proxied.
 
-Có thể dùng overload:
+Available overloads:
 
 - `linkTo(Method)`
 - `linkTo(Method, Object...)`
 - `linkTo(Class<?>, Method)`
 - `linkTo(Class<?>, Method, Object...)`
 
-Số đối số truyền vào phải khớp với chữ ký method khi dùng overload có tham số. Nếu method nằm trong controller có mapping cấp lớp, truyền controller class để builder kết hợp mapping lớp và method.
+The number of arguments passed must match the method signature when using parameterized overloads. If the method belongs to a controller with a class-level mapping, pass the controller class so the builder combines both the class and method mappings.
 
-Đối với code thông thường, `methodOn` thường dễ đọc hơn vì không phải tra cứu method bằng reflection. Dùng reflection khi có lý do cụ thể như lựa chọn handler theo metadata hoặc xử lý kiểu trả về không proxy được.
+For typical code, `methodOn` is usually easier to read because it avoids looking up methods via reflection. Use reflection when there is a specific reason, such as selecting handlers based on metadata or handling non-proxyable return types.
 
-## 7. Tạo link và gắn vào representation
+## 7. Building Links and Attaching Them to Representations
 
-Sau khi tạo link từ handler, gắn nó vào representation model để client có thể khám phá.
+After building a link from a handler, attach it to a representation model so clients can discover it.
 
 ~~~java
 @Component
@@ -350,15 +350,15 @@ public class OrderModelAssembler {
 }
 ~~~
 
-Assembler chịu trách nhiệm chuyển đổi entity sang DTO và tạo link từ handler mapping. Controller chỉ cần gọi assembler và trả về model. Cách này giúp các endpoint dùng chung một quy tắc tạo link và giữ controller gọn.
+The assembler is responsible for converting the entity into a DTO and building links from handler mappings. The controller simply calls the assembler and returns the model. This lets endpoints share a consistent link-building rule and keeps controllers concise.
 
-Link `cancel` chỉ xuất hiện khi trạng thái đơn hàng cho phép. Endpoint thực thi thao tác vẫn phải kiểm tra lại trạng thái và quyền truy cập khi nhận request; link phản ánh khả năng được công bố tại thời điểm tạo response.
+The `cancel` link appears only when the order state permits it. The endpoint executing the operation must still re-verify the state and access permissions when handling a request; the link reflects the capability advertised at response creation time.
 
-## 8. Dùng handler method để mô tả affordance
+## 8. Using Handler Methods to Describe Affordances
 
-Một Link cơ bản chỉ chứa relation và href. Nó không tự mô tả đầy đủ HTTP method, cấu trúc request body hoặc metadata đầu vào.
+A basic Link contains only a relation and an href. It does not by itself fully describe the HTTP method, request body structure, or input metadata.
 
-Spring HATEOAS cho phép gắn affordance vào link dựa trên một handler method khác. Ví dụ link self đến đơn hàng có thể công bố thao tác PUT cập nhật:
+Spring HATEOAS allows attaching affordances to a link based on another handler method. For example, a self link to an order can advertise a PUT update operation:
 
 ~~~java
 @GetMapping("/{id}")
@@ -376,9 +376,9 @@ public EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
 }
 ~~~
 
-Trong ví dụ, `one(...)` là handler GET tạo link self; `update(...)` là handler PUT được gắn như affordance. Spring HATEOAS phân tích mapping, HTTP method và kiểu request/response để media type hỗ trợ affordance có thể biểu diễn mô tả thao tác.
+In this example, `one(...)` is the GET handler producing the self link; `update(...)` is the PUT handler attached as an affordance. Spring HATEOAS inspects the mapping, HTTP method, and request/response types so that media types supporting affordances can render the operation description.
 
-Cần import:
+Required imports:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -386,26 +386,26 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Affordance không phải một request được thực thi. Nó là metadata mô tả một thao tác liên quan đến link. HAL cơ bản chủ yếu biểu diễn href và relation; nếu client cần thông tin biểu mẫu hoặc đầu vào, hãy chọn media type có hỗ trợ affordance như HAL-FORMS và cấu hình hypermedia tương ứng.
+An affordance is not an executed request. It is metadata describing an operation associated with the link. Basic HAL primarily renders href and relation; if clients need form or input information, choose a media type that supports affordances such as HAL-FORMS and configure hypermedia accordingly.
 
-## 9. Link builder dựa trên request hiện tại
+## 9. Link Builders Based on the Current Request
 
-WebMvcLinkBuilder sử dụng thông tin URI cơ sở từ request hiện tại để xây dựng link. Vì vậy, href có thể phản ánh scheme, host, port và context path mà request đang sử dụng.
+WebMvcLinkBuilder uses base URI information from the current request to construct links. Thus, the href can reflect the scheme, host, port, and context path that the request is using.
 
-Điều này hữu ích khi ứng dụng chạy dưới context path hoặc sau reverse proxy. Tuy nhiên, để tạo link công khai chính xác, forwarded header phải được xử lý theo cấu hình tin cậy. Trong Spring MVC, có thể đăng ký `ForwardedHeaderFilter`; Spring Boot có thể cấu hình filter này dưới dạng bean.
+This is useful when the application runs under a context path or behind a reverse proxy. However, to generate accurate public links, forwarded headers must be processed under a trusted configuration. In Spring MVC, you can register `ForwardedHeaderFilter`; Spring Boot can configure this filter as a bean.
 
-Chỉ tin forwarded header đến từ reverse proxy đáng tin cậy. Proxy cần loại bỏ hoặc ghi đè các header do client gửi vào trước khi chuyển request đến ứng dụng. Nếu không, client có thể tác động đến host hoặc scheme được đưa vào href.
+Only trust forwarded headers coming from a trusted reverse proxy. The proxy must strip or overwrite client-supplied headers before forwarding requests to the application. Otherwise, a client could influence the host or scheme placed in the href.
 
-Khi tạo link ngoài ngữ cảnh một request HTTP, không nên mặc định builder có thể biết base URI công khai. Với tác vụ nền hoặc tiến trình không có request context, hãy cung cấp URI cơ sở theo cấu hình hoặc dùng URI builder phù hợp với ngữ cảnh đó.
+When building links outside the context of an HTTP request, do not assume the builder can know the public base URI. For background jobs or processes without a request context, supply a configured base URI or use a URI builder suited to that context.
 
-## 10. Kiểm thử link đến handler method
+## 10. Testing Links to Handler Methods
 
-Nên kiểm thử ở hai mức:
+You should test at two levels:
 
-- Unit test cho logic tạo link khi cần kiểm tra relation hoặc cách ghép giá trị.
-- Integration test cho response HTTP để xác nhận mapping, request context, serializer và media type phối hợp đúng.
+- Unit tests for link-building logic when verifying relations or value formatting.
+- Integration tests for HTTP responses to verify that mappings, request context, serializers, and media types work together properly.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -417,7 +417,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ~~~
 
-Nếu controller mapping đổi, test sẽ phát hiện href không còn khớp. Với link hành động, kiểm tra cả điều kiện xuất hiện:
+If the controller mapping changes, the test will catch that the href no longer matches. For action links, also test the condition for their presence:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", deliveredOrderId)
@@ -426,43 +426,42 @@ mockMvc.perform(get("/orders/{id}", deliveredOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Với endpoint có request parameter, kiểm tra query string hoặc mở rộng URI template theo đúng hợp đồng. Với collection-valued request parameter, kiểm tra cả composite và non-composite nếu API hỗ trợ chúng.
+For endpoints with request parameters, verify the query string or URI template expansion according to the contract. For collection-valued request parameters, test both composite and non-composite styles if the API supports them.
 
-Không nên khóa cứng scheme, host và port trong mọi test nếu chúng phụ thuộc môi trường. Kiểm tra path hoặc phần URI thuộc hợp đồng ổn định; tạo test riêng cho context path, forwarded header và địa chỉ công khai khi cần.
+Do not hardcode scheme, host, and port in every test if they depend on the environment. Assert on paths or stable parts of the URI contract; write dedicated tests for context paths, forwarded headers, and public addresses when needed.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Nối chuỗi URL thay vì tham chiếu handler | Link không theo mapping khi route thay đổi | Dùng `linkTo(methodOn(...))` |
-| Nghĩ methodOn chạy logic controller | Có thể đặt nhầm tác dụng phụ trong biểu thức tạo link | Chỉ dùng lời gọi giả lập để ghi nhận mapping |
-| Dùng handler trả kiểu không proxy được | Không tạo được proxy cho lời gọi method | Dùng kiểu trả về proxyable hoặc overload nhận Method |
-| Truyền sai thứ tự path variable | URI được tạo sai hoặc không khớp mapping | Truyền đối số đúng thứ tự chữ ký |
-| Mong request body xuất hiện trong href | URI bị thiết kế sai và có thể lộ dữ liệu | Chỉ dùng path/query parameter cho URI |
-| Bỏ qua mapping cấp lớp | Link thủ công thiếu prefix hoặc context path | Dùng builder dựa trên controller mapping |
-| Không kiểm tra request context | Link có thể sai base URI trong test hoặc tác vụ nền | Kiểm thử qua MockMvc và cấu hình base URI phù hợp |
-| Nhầm affordance với request thực thi | Hiểu sai metadata như một hành động đã chạy | Xem affordance là mô tả thao tác |
-| Công bố link là đã cấp quyền | Request cũ vẫn có thể được gửi | Kiểm tra quyền và trạng thái ở endpoint |
+| Concatenating URL strings instead of referencing handlers | Links do not follow mappings when routes change | Use `linkTo(methodOn(...))` |
+| Thinking methodOn runs controller logic | May mistakenly place side effects in link-building expressions | Only use the simulated call to capture the mapping |
+| Using a handler with a non-proxyable return type | Cannot create a proxy for the method call | Use a proxyable return type or an overload accepting Method |
+| Passing path variables in the wrong order | Generated URI is incorrect or mismatches the mapping | Pass arguments in exact signature order |
+| Expecting the request body to appear in the href | Poor URI design and potential data exposure | Only use path/query parameters for URIs |
+| Ignoring class-level mappings | Manual links miss prefixes or context paths | Use builders based on controller mappings |
+| Not checking the request context | Links may have wrong base URIs in tests or background tasks | Test via MockMvc and configure appropriate base URIs |
+| Confusing affordances with executed requests | Misinterpreting metadata as an action that already ran | Treat affordances as operation descriptions |
+| Assuming advertising a link grants authorization | Stale requests can still be sent | Check permissions and state at the endpoint |
 
-## 12. Quy trình áp dụng
+## 12. Adoption Workflow
 
-Khi cần tạo link đến một handler method trong Spring MVC, hãy thực hiện theo trình tự:
+When you need to build a link to a handler method in Spring MVC, follow this sequence:
 
-1. Xác định controller class và handler method đích.
-2. Kiểm tra mapping cấp lớp và cấp phương thức.
-3. Dùng `methodOn(Controller.class).handler(...)` để ghi nhận lời gọi giả lập.
-4. Truyền đúng giá trị cho path variable; cung cấp query parameter nếu chúng thuộc URI.
-5. Dùng `linkTo(...)` để tạo builder và chọn relation bằng `withSelfRel()` hoặc `withRel(...)`.
-6. Gắn link vào EntityModel, CollectionModel hoặc model riêng.
-7. Dùng affordance khi cần mô tả thao tác gắn với link.
-8. Kiểm thử href, relation, query string, context path và response HAL.
+1. Identify the target controller class and handler method.
+2. Check the class-level and method-level mappings.
+3. Use `methodOn(Controller.class).handler(...)` to record a simulated invocation.
+4. Pass the right values for path variables; provide query parameters if they belong in the URI.
+5. Use `linkTo(...)` to create the builder and choose the relation with `withSelfRel()` or `withRel(...)`.
+6. Attach the link to EntityModel, CollectionModel, or a custom model.
+7. Use affordances when you need to describe an operation associated with the link.
+8. Test the href, relation, query string, context path, and HAL response.
 
-Tạo link từ handler method giúp URI được sinh từ cùng metadata mà Spring MVC dùng để ánh xạ request. Khi mapping thay đổi, link có thể đi theo cấu hình mới mà không cần sửa các chuỗi URL rải rác. Kết hợp cách làm này với relation ổn định, representation model và affordance sẽ giúp API công bố đường điều hướng cũng như các thao tác khả dụng theo một hợp đồng rõ ràng.
+Building links from handler methods ensures URIs are derived from the same metadata that Spring MVC uses to map requests. When mappings change, links follow the new configuration without editing scattered URL strings. Combining this practice with stable relations, representation models, and affordances helps the API advertise navigation paths and available operations under a clear contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
 - [WebMvcLinkBuilderFactory API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilderFactory.html)
 - [Spring MVC URI Links](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-uri-building.html)
-

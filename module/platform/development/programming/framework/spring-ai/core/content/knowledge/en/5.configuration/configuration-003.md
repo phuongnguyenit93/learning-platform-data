@@ -1,32 +1,32 @@
-# Tách cấu hình theo môi trường bằng Spring Profiles
+# Separating Configuration by Environment with Spring Profiles
 
-Ứng dụng Spring Boot tích hợp mô hình AI thường chạy ở nhiều môi trường như máy phát triển, kiểm thử, staging và production. Mỗi môi trường có thể dùng endpoint, model, giới hạn sinh, mức log và thông tin xác thực khác nhau. Nếu đặt tất cả giá trị trong một file cấu hình hoặc viết cứng trong mã Java, việc triển khai dễ nhầm endpoint, làm lộ bí mật hoặc khiến kiểm thử phụ thuộc dịch vụ thật.
+Spring Boot applications integrating AI models typically run across multiple environments such as development machines, testing, staging, and production. Each environment may use different endpoints, models, generation limits, log levels, and credentials. Placing all values in a single configuration file or hardcoding them in Java code makes deployments prone to wrong endpoints, leaked secrets, or tests depending on real external services.
 
-Spring Profiles cho phép kích hoạt một nhóm cấu hình hoặc bean theo môi trường chạy. Khi kết hợp với cấu hình ngoài ứng dụng, ứng dụng Spring AI có thể dùng provider local trong lúc phát triển và provider đã được phê duyệt khi triển khai. Các API `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse` vẫn là cách ứng dụng tương tác với model; profile quyết định những giá trị cấu hình và bean nào được sử dụng trong từng lần khởi động.
+Spring Profiles let you activate a group of configurations or beans based on the runtime environment. Combined with externalized configuration, a Spring AI application can use a local provider during development and an approved provider when deployed. The `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse` APIs remain how the application interacts with models; profiles determine which configuration values and beans are active on each startup.
 
-## 1. Spring Profile giải quyết vấn đề gì?
+## 1. What Problem Do Spring Profiles Solve?
 
-Profile là một nhãn được Spring dùng để chọn cấu hình và bean phù hợp với ngữ cảnh chạy. Ví dụ:
+A profile is a label used by Spring to select configuration and beans appropriate for a runtime context. For example:
 
-| Môi trường | Cấu hình AI có thể dùng | Mục đích |
+| Environment | AI Configuration You Might Use | Purpose |
 |---|---|---|
-| `dev` | Ollama local, model thử nghiệm, log chi tiết | Phát triển tính năng và thử prompt nhanh |
-| `test` | Mock hoặc stub, không gọi dịch vụ AI thật trong unit test | Kiểm thử logic nghiệp vụ ổn định và không phát sinh chi phí |
-| `staging` | Endpoint và model gần production, dữ liệu thử nghiệm đã được kiểm soát | Kiểm tra tích hợp trước khi phát hành |
-| `prod` | Provider, model, giới hạn và secret đã được phê duyệt | Phục vụ người dùng thật với chính sách vận hành chính thức |
+| `dev` | Local Ollama, experimental model, verbose logging | Feature development and fast prompt iteration |
+| `test` | Mock or stub, no real AI service calls in unit tests | Stable business-logic testing with zero cost |
+| `staging` | Production-like endpoint and model, controlled test data | Integration verification before release |
+| `prod` | Approved provider, model, limits, and secrets | Serving real users under official operational policies |
 
-Profile giúp tổ chức cấu hình theo môi trường mà không cần sửa mã nguồn trước mỗi lần triển khai. Giá trị nào thay đổi theo môi trường nên được đặt trong cấu hình; logic nghiệp vụ không nên kiểm tra tên môi trường ở khắp nơi để tự quyết định endpoint hoặc API key.
+Profiles organize configuration per environment without modifying source code before every deployment. Any value that varies by environment should live in configuration; business logic should not scatter environment-name checks everywhere to decide endpoints or API keys.
 
-## 2. Cách Spring Boot nạp cấu hình theo profile
+## 2. How Spring Boot Loads Profile-Specific Configuration
 
-Spring Boot có thể nạp file cấu hình chung và file riêng cho profile:
+Spring Boot can load both a common configuration file and profile-specific files:
 
-- `application.yml`: cấu hình chung, được dùng làm nền.
-- `application-dev.yml`: cấu hình bổ sung hoặc ghi đè khi profile `dev` đang hoạt động.
-- `application-test.yml`: cấu hình cho profile `test`.
-- `application-prod.yml`: cấu hình cho profile `prod`.
+- `application.yml`: common configuration used as a baseline.
+- `application-dev.yml`: configuration added or overridden when the `dev` profile is active.
+- `application-test.yml`: configuration for the `test` profile.
+- `application-prod.yml`: configuration for the `prod` profile.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 src/main/resources/
@@ -37,15 +37,15 @@ src/main/resources/
   application-prod.yml
 ```
 
-Spring Boot nạp file chung rồi áp dụng các nguồn cấu hình dành cho profile đang hoạt động. Các nguồn có độ ưu tiên cao hơn như biến môi trường hoặc tham số dòng lệnh có thể ghi đè giá trị trong file. Vì vậy, không nên xem giá trị trong `application-prod.yml` là bất biến nếu môi trường triển khai còn cung cấp giá trị override.
+Spring Boot loads the common file and then applies configuration sources for the active profiles. Higher-precedence sources such as environment variables or command-line arguments can override values in files. Therefore, do not treat values in `application-prod.yml` as immutable if the deployment environment also provides overrides.
 
-Nếu không chỉ định profile, Spring Boot sử dụng profile mặc định `default` (trừ khi ứng dụng cấu hình tên default profile khác). Có thể giữ `application.yml` đủ an toàn để ứng dụng khởi động trong trường hợp chưa có profile cụ thể, hoặc chủ động yêu cầu profile bắt buộc khi triển khai.
+If no profile is specified, Spring Boot uses the `default` profile (unless the application configures a different default profile name). You can keep `application.yml` safe enough to boot when no specific profile is set, or explicitly require a profile on deployment.
 
-## 3. Tạo cấu hình chung và cấu hình riêng cho Spring AI
+## 3. Creating Common and Environment-Specific Configuration for Spring AI
 
-### 3.1. Đặt giá trị dùng chung trong `application.yml`
+### 3.1. Placing Shared Values in `application.yml`
 
-File chung nên chứa những thiết lập thực sự giống nhau giữa các môi trường, chẳng hạn tên ứng dụng, cấu hình quan sát hoặc giá trị giới hạn mặc định không nhạy cảm.
+The common file should hold settings that are genuinely identical across environments, such as the application name, observability settings, or non-sensitive default limits.
 
 ```yaml
 spring:
@@ -62,11 +62,11 @@ app:
     max-history-messages: 12
 ```
 
-Các thuộc tính dưới `app.ai` là cấu hình do ứng dụng tự định nghĩa, không phải thuộc tính chuẩn của Spring AI. Chúng có thể được ánh xạ vào một lớp `@ConfigurationProperties` để kiểm tra kiểu và tập trung truy cập. Không đặt API key thật hoặc dữ liệu riêng tư trong file chung.
+Properties under `app.ai` are application-defined configuration, not standard Spring AI properties. They can be bound to a `@ConfigurationProperties` class for type checking and centralized access. Never put real API keys or private data in the shared file.
 
-### 3.2. Cấu hình môi trường phát triển
+### 3.2. Configuring the Development Environment
 
-Ví dụ `application-dev.yml` dùng Ollama đang chạy trên máy phát triển:
+Example `application-dev.yml` using Ollama running on a developer workstation:
 
 ```yaml
 spring:
@@ -82,11 +82,11 @@ logging:
     org.springframework.ai: DEBUG
 ```
 
-Biến `OLLAMA_CHAT_MODEL` cần trỏ tới model đã tải trong Ollama. Khi chạy ứng dụng trong container, `localhost` thường chỉ chính container ứng dụng; hãy cấu hình hostname hoặc service name mà container có thể truy cập.
+The `OLLAMA_CHAT_MODEL` variable must point to a model pulled in Ollama. When running the application inside a container, `localhost` usually refers to the application container itself; configure a reachable hostname or service name instead.
 
-### 3.3. Cấu hình production
+### 3.3. Configuring Production
 
-Ví dụ `application-prod.yml` dùng OpenAI:
+Example `application-prod.yml` using OpenAI:
 
 ```yaml
 spring:
@@ -103,27 +103,27 @@ logging:
     org.springframework.ai: WARN
 ```
 
-`OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` phải được cấp trong môi trường chạy, hệ thống quản lý secret hoặc nền tảng triển khai. Không ghi giá trị bí mật vào Git, không đưa key vào Docker image và không in key ra log. Model phải được tài khoản và endpoint production cho phép sử dụng.
+`OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` must be supplied by the runtime environment, secret manager, or deployment platform. Do not store secret values in Git, bake keys into Docker images, or print keys to logs. The model must be permitted by the production account and endpoint.
 
-Tên thuộc tính provider và khả năng cấu hình có thể thay đổi theo release Spring AI. Hãy đối chiếu tài liệu của đúng starter đang dùng. Ví dụ trên minh họa cấu trúc profile; nó không thay thế việc kiểm tra phiên bản, quyền truy cập và chính sách của provider.
+Provider property names and configuration capabilities can change across Spring AI releases. Check the documentation for the exact starter you are using. The example above illustrates profile structure; it does not replace verifying versions, permissions, and provider policies.
 
-## 4. Kích hoạt profile khi chạy ứng dụng
+## 4. Activating a Profile When Running the Application
 
-Có nhiều cách kích hoạt profile. Chọn cách phù hợp với công cụ phát triển và nền tảng triển khai.
+There are several ways to activate a profile. Choose the one suited to your development tools and deployment platform.
 
-### 4.1. Dùng tham số dòng lệnh
+### 4.1. Using Command-Line Arguments
 
-Với ứng dụng đã đóng gói thành JAR:
+For an application packaged as a JAR:
 
 ```bash
 java -jar app.jar --spring.profiles.active=dev
 ```
 
-Để chạy production, nền tảng triển khai truyền `prod` thay cho `dev`. Tham số dòng lệnh là nguồn cấu hình có độ ưu tiên cao, phù hợp để ghi đè lựa chọn profile ở thời điểm chạy.
+For production, the deployment platform passes `prod` instead of `dev`. Command-line arguments are a high-precedence configuration source, useful for overriding profile selection at runtime.
 
-### 4.2. Dùng biến môi trường
+### 4.2. Using Environment Variables
 
-Spring Boot ánh xạ biến môi trường `SPRING_PROFILES_ACTIVE` thành thuộc tính `spring.profiles.active`:
+Spring Boot maps the `SPRING_PROFILES_ACTIVE` environment variable to the `spring.profiles.active` property:
 
 ```bash
 # Linux/macOS
@@ -131,18 +131,18 @@ export SPRING_PROFILES_ACTIVE=dev
 java -jar app.jar
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "dev"
 java -jar app.jar
 ```
 
-Trong container hoặc hệ thống triển khai, đặt `SPRING_PROFILES_ACTIVE` qua cấu hình môi trường của workload. Tránh gắn cố định profile production vào artifact, vì cùng một artifact nên có thể được triển khai qua staging rồi production bằng cấu hình tương ứng.
+In containers or deployment systems, set `SPRING_PROFILES_ACTIVE` through the workload's environment configuration. Avoid baking the production profile into the artifact, because the same artifact should be deployable through staging and then production via appropriate configuration.
 
-### 4.3. Dùng `application.yml` trong môi trường phát triển
+### 4.3. Using `application.yml` in Development
 
-Có thể đặt profile mặc định trong `application.yml` khi làm việc local:
+You can set a default profile in `application.yml` when working locally:
 
 ```yaml
 spring:
@@ -150,11 +150,11 @@ spring:
     active: dev
 ```
 
-Không nên commit cấu hình mặc định này nếu nó khiến môi trường triển khai ngoài ý muốn luôn chạy `dev`. Thông thường, profile được đặt bởi IDE, biến môi trường, tham số dòng lệnh hoặc nền tảng triển khai.
+Do not commit this default if it could accidentally cause a deployed environment to run `dev`. Typically, profiles are set by the IDE, environment variables, command-line arguments, or the deployment platform.
 
-### 4.4. Xác nhận profile đang hoạt động
+### 4.4. Confirming the Active Profile
 
-Khi khởi động, Spring Boot thường ghi profile đang hoạt động trong log. Có thể kiểm tra trực tiếp từ `Environment`:
+At startup, Spring Boot normally logs active profiles. You can also inspect them directly from `Environment`:
 
 ```java
 import org.springframework.core.env.Environment;
@@ -167,17 +167,17 @@ public class ActiveProfileReporter {
         if (profiles.length == 0) {
             profiles = environment.getDefaultProfiles();
         }
-        // Chỉ ghi tên profile, không ghi secret hoặc toàn bộ cấu hình.
+        // Log only profile names, never secrets or the full configuration.
         System.out.println("Active profiles: " + String.join(", ", profiles));
     }
 }
 ```
 
-Trong ứng dụng thực tế, dùng logger của ứng dụng thay cho `System.out`. Không ghi toàn bộ `Environment` hoặc tất cả thuộc tính `spring.ai` ra log vì có thể làm lộ thông tin nhạy cảm.
+In a real application, use the application logger instead of `System.out`. Never log the entire `Environment` or all `spring.ai` properties because that can leak sensitive details.
 
-## 5. Profile trong một file YAML nhiều tài liệu
+## 5. Profiles in a Single Multi-Document YAML File
 
-Ngoài việc tạo nhiều file, Spring Boot hỗ trợ chia `application.yml` thành nhiều tài liệu bằng dấu `---` và điều kiện `spring.config.activate.on-profile`:
+Besides creating separate files, Spring Boot supports splitting `application.yml` into multiple documents using `---` and the `spring.config.activate.on-profile` condition:
 
 ```yaml
 spring:
@@ -213,27 +213,27 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-Mỗi tài liệu sau dấu phân cách chỉ được áp dụng khi điều kiện profile khớp. Với dự án có nhiều môi trường hoặc nhiều thuộc tính, tách thành `application-{profile}.yml` thường dễ đọc và dễ quản lý hơn. Tránh định nghĩa cùng một thuộc tính ở nhiều nơi mà không có quy ước rõ ràng.
+Each document after a separator applies only when its profile condition matches. For projects with many environments or properties, splitting into `application-{profile}.yml` files is usually easier to read and maintain. Avoid defining the same property in multiple places without clear conventions.
 
-## 6. Kết hợp profile với Spring AI và nhiều provider
+## 6. Combining Profiles with Spring AI and Multiple Providers
 
-### 6.1. Profile điều khiển cấu hình, không thay đổi dependency
+### 6.1. Profiles Control Configuration, Not Dependencies
 
-Một điểm quan trọng: Spring Profiles điều khiển cấu hình và bean trong lúc ứng dụng khởi động; profile không tự thêm hoặc loại bỏ dependency Maven/Gradle khỏi classpath. Nếu starter OpenAI và Ollama đều được khai báo trong build, cả hai vẫn có mặt trong artifact bất kể profile nào đang active.
+An important point: Spring Profiles control configuration and beans at application startup; profiles do not add or remove Maven/Gradle dependencies from the classpath. If both OpenAI and Ollama starters are declared in the build, both remain present in the artifact regardless of which profile is active.
 
-Khi chỉ có một provider mặc định, profile tương ứng có thể cung cấp cấu hình cho provider đó. Nếu nhiều starter cùng có mặt, cần xác minh auto-configuration của đúng phiên bản Spring AI và kiểm tra các bean `ChatModel` được tạo. Nhiều model cùng kiểu có thể gây lỗi inject không rõ bean hoặc khiến `ChatClient.Builder` không chọn được model mong muốn.
+When there is only one default provider, the corresponding profile supplies configuration for that provider. If multiple starters are present simultaneously, verify auto-configuration for your exact Spring AI version and inspect the `ChatModel` beans created. Multiple models of the same type can cause ambiguous injection errors or prevent `ChatClient.Builder` from selecting the desired model.
 
-Các cách tổ chức thường dùng:
+Common organizational patterns include:
 
-- **Một provider cho mỗi artifact:** chỉ đưa starter cần thiết vào dependency runtime của ứng dụng được đóng gói. Đây là cách đơn giản nếu mỗi bản triển khai chỉ cần một provider.
-- **Nhiều provider trong cùng ứng dụng:** cấu hình các model bean tường minh, đặt tên và sử dụng `@Qualifier` khi inject. Tạo `ChatClient` từ đúng model thay vì dựa vào bean mặc định không rõ ràng.
-- **Bean theo profile:** dùng `@Profile("dev")` hoặc `@Profile("prod")` trên cấu hình Java khi cần bật các bean ứng dụng khác nhau theo môi trường. Vẫn phải quản lý rõ dependency và auto-configuration của provider.
+- **One provider per artifact:** include only the needed starter in the packaged application's runtime dependencies. This is simple when each deployment requires only one provider.
+- **Multiple providers in the same application:** configure model beans explicitly, name them, and use `@Qualifier` when injecting. Build `ChatClient` instances from the specific model rather than relying on an ambiguous default bean.
+- **Profile-specific beans:** use `@Profile("dev")` or `@Profile("prod")` on Java configuration classes when different application beans are needed per environment. Dependencies and provider auto-configuration still must be managed explicitly.
 
-Không giả định rằng chỉ cần thêm `application-dev.yml` và `application-prod.yml` là Spring tự loại bỏ provider không dùng. Kiểm tra log auto-configuration và danh sách bean khi thiết kế nhiều provider.
+Do not assume that simply adding `application-dev.yml` and `application-prod.yml` causes Spring to drop unused providers. Check auto-configuration logs and the bean list when designing multi-provider setups.
 
-### 6.2. Ví dụ bean ứng dụng theo profile
+### 6.2. Example of a Profile-Specific Application Bean
 
-`@Profile` có thể giới hạn bean chỉ được tạo khi profile tương ứng hoạt động. Ví dụ, một thành phần ghi log bổ sung chỉ dùng trong phát triển:
+`@Profile` can restrict a bean so it is only created when the corresponding profile is active. For example, an extra debug helper component used only in development:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -253,19 +253,19 @@ public class DevelopmentAiConfiguration {
 record PromptDebugDescription(String value) {}
 ```
 
-Bean minh họa không chứa prompt thực tế hay secret. Nếu thêm bean ghi nhận nội dung prompt để debug, cần cân nhắc dữ liệu người dùng, quyền truy cập và thời hạn lưu. Không bật logging nội dung đầy đủ ở production chỉ để tiện khắc phục sự cố.
+The illustrative bean contains no real prompts or secrets. If you add a bean that records prompt contents for debugging, consider user data privacy, access controls, and retention periods. Do not enable full-content logging in production merely for troubleshooting convenience.
 
-### 6.3. Không dùng profile làm cơ chế bảo vệ duy nhất
+### 6.3. Do Not Use Profiles as Your Sole Security Mechanism
 
-Profile giúp chọn cấu hình nhưng không phải ranh giới bảo mật. Không đặt key production trong file `application-prod.yml` đã commit rồi trông chờ chỉ profile `prod` mới đọc được file đó. Secret vẫn nằm trong repository và có thể bị lộ qua lịch sử Git hoặc artifact.
+Profiles select configuration, but they are not a security boundary. Do not place production keys inside a committed `application-prod.yml` file and rely on only the `prod` profile reading it. Secrets remain in the repository and can leak via Git history or build artifacts.
 
-Hãy cấp secret bằng biến môi trường được bảo vệ, secret manager hoặc cơ chế quản lý secret của nền tảng. Hạn chế quyền đọc secret theo workload, xoay vòng key khi cần và không truyền secret production vào môi trường phát triển. Nếu ứng dụng hỗ trợ nhiều provider, quy tắc định tuyến phải bảo đảm dữ liệu nhạy cảm chỉ đi tới provider được phép.
+Supply secrets using protected environment variables, a secret manager, or the platform's secret management mechanism. Restrict secret read access per workload, rotate keys when necessary, and never pass production secrets into development environments. If the application supports multiple providers, routing rules must ensure sensitive data goes only to approved providers.
 
-## 7. Tách cấu hình ứng dụng bằng `@ConfigurationProperties`
+## 7. Separating Application Configuration with `@ConfigurationProperties`
 
-Khi có nhiều thuộc tính riêng của nghiệp vụ AI, gom chúng vào một lớp có kiểu thay vì đọc chuỗi cấu hình ở nhiều nơi.
+When you have many AI business properties, group them into a typed class instead of reading string properties everywhere.
 
-Ví dụ `application.yml` và `application-dev.yml` có thể cùng định nghĩa một số giá trị dưới prefix `app.ai`:
+For example, `application.yml` and `application-dev.yml` can both define values under the `app.ai` prefix:
 
 ```yaml
 # application.yml
@@ -283,7 +283,7 @@ app:
     request-timeout: 60s
 ```
 
-Khai báo lớp cấu hình:
+Declare the configuration class:
 
 ```java
 import java.time.Duration;
@@ -296,13 +296,13 @@ public record AiApplicationProperties(
 }
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc `@EnableConfigurationProperties(AiApplicationProperties.class)` trong một cấu hình. Các giá trị của profile đang active được bind vào cùng một kiểu dữ liệu. Có thể bổ sung Bean Validation như `@Min(1)` hoặc `@NotNull` nếu dự án đã cấu hình validation để phát hiện cấu hình sai ngay lúc khởi động.
+Register the properties via `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(AiApplicationProperties.class)` in a configuration class. Values from the active profile bind into the same typed structure. You can add Bean Validation annotations such as `@Min(1)` or `@NotNull` if validation is configured in the project to catch invalid settings at startup.
 
-Không gom các secret vào record cấu hình rồi tự tạo endpoint debug để trả về object đó. Cấu hình có kiểu giúp quản lý giá trị thuận tiện hơn, nhưng việc che giấu và bảo vệ secret vẫn cần được thực hiện riêng.
+Do not bundle secrets into a configuration record and expose a debug endpoint returning that object. Typed configuration makes managing values easier, but masking and protecting secrets still must be handled separately.
 
-## 8. Kiểm thử cấu hình theo profile
+## 8. Testing Profile-Based Configuration
 
-Không nên chỉ kiểm tra profile bằng cách chạy ứng dụng thủ công. Có thể dùng `@ActiveProfiles` trong Spring Test để xác nhận đúng nhóm cấu hình được nạp.
+Do not verify profiles only by running the application manually. Use `@ActiveProfiles` in Spring Test to confirm the right configuration group is loaded.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -329,21 +329,21 @@ class AiProfileConfigurationTest {
 }
 ```
 
-Test này kiểm tra việc nạp cấu hình, không gọi model. Nếu Spring context khởi tạo provider cần thêm thuộc tính hoặc bean, hãy cung cấp giá trị test an toàn hoặc dùng test slice phù hợp. Không đặt API key thật trong test.
+This test verifies configuration loading without calling a model. If starting the Spring context initializes a provider that requires additional properties or beans, supply safe test values or use an appropriate test slice. Never place real API keys in tests.
 
-Với unit test cho service nghiệp vụ, ưu tiên mock `ChatClient` hoặc lớp adapter do ứng dụng định nghĩa để kiểm tra logic mà không phụ thuộc mạng. Tách kiểm thử gọi provider thật thành integration test có cấu hình riêng, bật có chủ đích và dùng secret từ môi trường kiểm thử. Như vậy, test thông thường không phát sinh chi phí model và không thất bại vì dịch vụ bên ngoài tạm thời không sẵn sàng.
+For unit tests of business services, prefer mocking `ChatClient` or an application-defined adapter interface to test logic without network dependencies. Separate tests that call real providers into integration tests with dedicated configuration, enabled deliberately, and using secrets from the test environment. That keeps regular tests free of model costs and immune to transient external outages.
 
-Nên có kiểm tra riêng cho các tình huống sau:
+Include separate checks for these scenarios:
 
-- `dev` nạp endpoint và model phát triển.
-- `test` dùng mock hoặc cấu hình không gọi provider thật.
-- `prod` yêu cầu biến secret cần thiết và không âm thầm dùng giá trị phát triển.
-- Khi không có profile, ứng dụng sử dụng default profile theo thiết kế.
-- Nếu vô tình kích hoạt đồng thời các profile xung đột, ứng dụng phát hiện hoặc xử lý rõ ràng theo quy ước.
+- `dev` loads development endpoints and models.
+- `test` uses mocks or configuration that does not call real providers.
+- `prod` requires necessary secret variables and does not silently fall back to development values.
+- When no profile is set, the application uses the default profile as designed.
+- If conflicting profiles are accidentally activated simultaneously, the application detects or handles them clearly per convention.
 
-## 9. Profile groups và cấu hình phức hợp
+## 9. Profile Groups and Composite Configuration
 
-Khi một môi trường cần bật nhiều nhóm cấu hình cùng lúc, có thể dùng profile group. Ví dụ, profile `production` có thể kích hoạt `prod` và `observability`:
+When an environment needs to enable multiple configuration groups at once, use profile groups. For example, a `production` profile can activate both `prod` and `observability`:
 
 ```yaml
 spring:
@@ -354,55 +354,55 @@ spring:
         - observability
 ```
 
-Khi chạy với `--spring.profiles.active=production`, các profile trong group cũng được kích hoạt. Có thể đặt cấu hình của `prod` trong `application-prod.yml` và cấu hình giám sát trong `application-observability.yml`.
+When running with `--spring.profiles.active=production`, the profiles in the group are also activated. You can place `prod` settings in `application-prod.yml` and monitoring settings in `application-observability.yml`.
 
-`spring.profiles.active`, `spring.profiles.default`, `spring.profiles.include` và khai báo `spring.profiles.group` cần được đặt ở tài liệu cấu hình không bị giới hạn bởi một profile cụ thể. Không đặt `spring.profiles.active` bên trong `application-prod.yml` hoặc tài liệu chỉ kích hoạt cho `prod`, vì đây là cấu hình điều khiển việc nạp profile và không được khai báo ở profile-specific document.
+`spring.profiles.active`, `spring.profiles.default`, `spring.profiles.include`, and `spring.profiles.group` declarations should live in configuration documents not restricted to a specific profile. Do not put `spring.profiles.active` inside `application-prod.yml` or a document activated only for `prod`, because it controls profile loading and must not be declared inside a profile-specific document.
 
-Không tạo quá nhiều profile nhỏ chỉ để phân loại từng thuộc tính. Hãy đặt ranh giới theo môi trường hoặc nhóm năng lực có ý nghĩa vận hành; ghi lại quy ước profile để tránh vô tình kết hợp các cấu hình mâu thuẫn.
+Avoid creating too many tiny profiles just to categorize individual properties. Draw boundaries around operationally meaningful environments or capability groups, and document profile conventions to avoid accidentally combining conflicting settings.
 
-## 10. Lỗi thường gặp khi dùng Spring Profiles
+## 10. Common Pitfalls When Using Spring Profiles
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Luôn dùng endpoint mặc định | Profile không được kích hoạt hoặc tên file sai | Kiểm tra `SPRING_PROFILES_ACTIVE`, tham số chạy và tên `application-{profile}.yml` |
-| Biến môi trường không được thay thế | Sai tên biến, biến chưa được cấp cho tiến trình hoặc placeholder không có giá trị mặc định | Kiểm tra môi trường của đúng tiến trình/container; không in secret ra log |
-| Cấu hình production bị ghi đè | Biến môi trường, tham số dòng lệnh hoặc nguồn cấu hình ngoài có ưu tiên cao hơn | Kiểm tra nguồn cấu hình đang hoạt động và thống nhất nơi quản lý giá trị |
-| Profile không được áp dụng trong test | Thiếu `@ActiveProfiles` hoặc test đang dùng profile khác | Khai báo profile rõ trong test và kiểm tra `Environment.getActiveProfiles()` |
-| Nhiều `ChatModel` gây lỗi inject | Nhiều starter/auto-configuration cùng tạo model hoặc cấu hình bean ứng dụng không rõ ràng | Dùng `@Qualifier`, bean cấu hình tường minh và kiểm tra điều kiện auto-configuration |
-| `spring.profiles.active` không có hiệu lực | Được đặt trong file hoặc tài liệu profile-specific | Đặt thuộc tính kích hoạt profile ở nguồn cấu hình không gắn với profile |
-| Ứng dụng production gọi Ollama local | Cấu hình `dev` bị kích hoạt hoặc giá trị override sai | Xác nhận profile production và endpoint thực tế trước khi nhận traffic |
-| Test gọi provider thật ngoài ý muốn | Test dùng cấu hình mặc định hoặc context tạo client thật | Dùng mock, test properties hoặc profile test được thiết kế riêng |
+| Always uses the default endpoint | Profile is not activated or filename is wrong | Check `SPRING_PROFILES_ACTIVE`, launch arguments, and `application-{profile}.yml` naming |
+| Environment variable is not substituted | Wrong variable name, variable not passed to process, or placeholder lacks default | Inspect the environment of the exact process/container; never print secrets to logs |
+| Production configuration is overridden | Environment variable, CLI argument, or external config source has higher precedence | Audit active configuration sources and unify where values are managed |
+| Profile not applied in tests | Missing `@ActiveProfiles` or test uses another profile | Declare the profile explicitly in tests and assert `Environment.getActiveProfiles()` |
+| Multiple `ChatModel` beans cause injection errors | Multiple starters/auto-configurations create models or app bean config is ambiguous | Use `@Qualifier`, explicit configuration beans, and check auto-configuration conditions |
+| `spring.profiles.active` has no effect | Placed inside a profile-specific file or document | Move profile activation properties to a non-profile-restricted configuration source |
+| Production app calls local Ollama | `dev` configuration is active or override values are wrong | Confirm the production profile and effective endpoint before serving traffic |
+| Tests unexpectedly call a real provider | Test uses default configuration or context creates a real client | Use mocks, test properties, or a dedicated `test` profile |
 
-Khi chẩn đoán, kiểm tra profile active trước, sau đó kiểm tra nguồn cấu hình và giá trị endpoint/model đã bind. Chỉ log những giá trị không nhạy cảm cần thiết; không xuất API key, header xác thực hoặc toàn bộ environment.
+When diagnosing, check active profiles first, then check configuration sources and bound endpoint/model values. Log only necessary non-sensitive values; never emit API keys, authorization headers, or the full environment.
 
-## 11. Quy trình triển khai đề xuất
+## 11. Recommended Deployment Workflow
 
-Một quy trình đơn giản cho ứng dụng Spring AI có thể thực hiện như sau:
+A straightforward workflow for a Spring AI application looks like this:
 
-1. Tạo `application.yml` cho cấu hình chung không nhạy cảm.
-2. Tạo file riêng cho `dev`, `test`, `staging` và `prod` khi có khác biệt thực sự.
-3. Đặt endpoint, model, timeout và mức log phù hợp trong từng profile.
-4. Đưa API key và thông tin xác thực ra secret manager hoặc biến môi trường an toàn.
-5. Cấu hình IDE hoặc script local kích hoạt `dev`; cấu hình CI kích hoạt `test`.
-6. Đặt `staging` hoặc `prod` qua môi trường triển khai, không sửa artifact giữa các môi trường.
-7. Kiểm thử việc nạp cấu hình, khởi tạo bean và một yêu cầu tích hợp có kiểm soát.
-8. Ghi nhận profile, model, thời gian và usage cần thiết để quan sát hoạt động, đồng thời bảo vệ dữ liệu nhạy cảm.
+1. Create `application.yml` for shared, non-sensitive configuration.
+2. Create separate files for `dev`, `test`, `staging`, and `prod` where real differences exist.
+3. Set appropriate endpoints, models, timeouts, and log levels inside each profile.
+4. Move API keys and credentials to a secret manager or secure environment variables.
+5. Configure IDEs or local scripts to activate `dev`; configure CI to activate `test`.
+6. Set `staging` or `prod` via the deployment environment without modifying the artifact between environments.
+7. Test configuration loading, bean initialization, and a controlled integration request.
+8. Record profile, model, timing, and usage metrics needed for observability while protecting sensitive data.
 
-Với hệ thống có nhiều provider, bổ sung kiểm tra bean và quy tắc định tuyến. Trước khi chuyển traffic sang production, xác nhận endpoint và provider thực tế đang được sử dụng thuộc môi trường được phê duyệt.
+For systems with multiple providers, add checks for bean wiring and routing rules. Before sending traffic to production, verify that the actual endpoint and provider belong to the approved environment.
 
-## 12. Checklist hoàn tất
+## 12. Completion Checklist
 
-- [ ] Đã tách cấu hình chung và cấu hình theo môi trường.
-- [ ] Đã chọn cách kích hoạt profile phù hợp với IDE, CI và nền tảng triển khai.
-- [ ] Đã xác nhận `application-{profile}.yml` được nạp đúng.
-- [ ] Đã dùng biến môi trường hoặc secret manager cho API key và thông tin xác thực.
-- [ ] Đã kiểm tra các nguồn cấu hình override và giá trị endpoint/model cuối cùng.
-- [ ] Đã hiểu profile chỉ điều khiển cấu hình/bean, không thay đổi dependency Maven/Gradle.
-- [ ] Đã xử lý rõ ràng trường hợp nhiều `ChatModel` hoặc nhiều provider.
-- [ ] Đã kiểm thử cấu hình bằng `@ActiveProfiles` và kiểm thử nghiệp vụ không phụ thuộc provider thật.
-- [ ] Đã kiểm tra không ghi secret hoặc prompt nhạy cảm vào log.
-- [ ] Đã xác nhận profile, model và provider đúng trước khi đưa ứng dụng vào production.
+- [ ] Separated shared configuration from environment-specific configuration.
+- [ ] Selected a profile activation method suited for IDE, CI, and deployment platforms.
+- [ ] Verified that `application-{profile}.yml` loads properly.
+- [ ] Used environment variables or a secret manager for API keys and credentials.
+- [ ] Checked overriding configuration sources and final bound endpoint/model values.
+- [ ] Understood that profiles only control configuration/beans and do not change Maven/Gradle dependencies.
+- [ ] Handled multiple `ChatModel` instances or multiple providers explicitly.
+- [ ] Tested configuration with `@ActiveProfiles` and tested business logic without relying on real providers.
+- [ ] Verified that secrets and sensitive prompts are never written to logs.
+- [ ] Confirmed the right profile, model, and provider before releasing to production.
 
-## Kết luận
+## Conclusion
 
-Spring Profiles giúp tách endpoint, model, giới hạn và cấu hình vận hành theo từng môi trường mà không phải sửa mã nguồn. Đặt cấu hình chung trong `application.yml`, cấu hình riêng trong `application-{profile}.yml`, rồi kích hoạt profile bằng biến môi trường hoặc tham số chạy. Với Spring AI, cần nhớ profile không thay đổi dependency và không tự giải quyết xung đột nhiều provider; hãy cấu hình bean model rõ ràng, bảo vệ secret ngoài repository và kiểm thử profile trước khi triển khai.
+Spring Profiles separate endpoints, models, limits, and operational settings across environments without requiring code edits. Put shared settings in `application.yml`, environment-specific settings in `application-{profile}.yml`, and activate profiles via environment variables or runtime arguments. With Spring AI, remember that profiles do not alter dependencies and do not automatically resolve multi-provider conflicts; define model beans explicitly, protect secrets outside the repository, and test profiles before deployment.

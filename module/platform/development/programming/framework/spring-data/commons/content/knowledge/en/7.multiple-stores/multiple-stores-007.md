@@ -1,41 +1,41 @@
-# Đánh giá tính di động của API khi chuyển store
+# Evaluating API Portability When Switching Stores
 
-Spring Data Commons giúp nhiều mô-đun dùng chung các contract như `Repository`, CRUD, phân trang, sắp xếp, projection, Query by Example và auditing. Nhờ đó, khi chuyển store, một phần kiến thức và hình dạng API có thể được tái sử dụng.
+Spring Data Commons allows multiple modules to share contracts such as `Repository`, CRUD, pagination, sorting, projections, Query by Example, and auditing. As a result, when switching stores, part of your knowledge and API shape can be reused.
 
-Tuy nhiên, **giữ được chữ ký phương thức không đồng nghĩa giữ được toàn bộ hành vi**. Hai repository cùng có `save`, cùng trả `Page` hoặc cùng dùng một tên derived query vẫn có thể khác về mapping, kiểm soát đồng thời, giao dịch, chi phí truy vấn và lỗi phát sinh.
+However, **preserving method signatures does not mean preserving all behavior**. Two repositories that both have `save`, both return `Page`, or both use the same derived query name can still differ in mapping, concurrency control, transactions, query cost, and resulting errors.
 
-Bài học thuộc chương **Nhiều store** của mô-đun **SPRING_DATA_COMMONS**. Mục tiêu là biết đánh giá phần nào có thể mang sang store mới, phần nào cần adapter và phần nào phải thiết kế hoặc kiểm chứng lại.
+This lesson belongs to the **Multiple Stores** chapter of the **SPRING_DATA_COMMONS** module. The goal is to evaluate which parts can be carried over to a new store, which parts need an adapter, and which parts must be redesigned or re-verified.
 
-## 1. Tính di động cần được đánh giá ở nhiều mức
+## 1. Portability Must Be Evaluated at Multiple Levels
 
-Không nên kết luận một API “di động” chỉ vì đổi dependency mà mã vẫn biên dịch.
+Do not conclude an API is "portable" merely because the code still compiles after changing dependencies.
 
-| Mức đánh giá | Câu hỏi cần trả lời |
+| Evaluation level | Question to answer |
 | --- | --- |
-| Hình dạng API | Tên phương thức, tham số và kiểu trả về có còn dùng được không? |
-| Biểu diễn dữ liệu | ID, số, thời gian, enum, null và cấu trúc liên quan được lưu như thế nào? |
-| Ngữ nghĩa | Cùng đầu vào có tạo ra kết quả và thay đổi trạng thái tương đương không? |
-| Tính nhất quán | Giao dịch và kiểm soát cập nhật đồng thời có đáp ứng yêu cầu cũ không? |
-| Đặc tính vận hành | Truy vấn có chi phí, độ trễ và cách xử lý lỗi chấp nhận được không? |
+| API shape | Are method names, parameters, and return types still usable? |
+| Data representation | How are IDs, numbers, timestamps, enums, nulls, and related structures stored? |
+| Semantics | Do identical inputs produce equivalent results and state changes? |
+| Consistency | Do transactions and concurrent update controls meet previous requirements? |
+| Operational characteristics | Do queries have acceptable cost, latency, and error handling? |
 
-Một thay đổi có thể giữ API ở mức đầu tiên nhưng làm hỏng yêu cầu ở mức thứ ba hoặc thứ tư.
+A change can preserve the API at the first level while breaking requirements at the third or fourth level.
 
-Ví dụ, ứng dụng vẫn gọi `findById`, nhưng ID được chuyển đổi sang biểu diễn khác; hoặc vẫn gọi `save`, nhưng một chuỗi thao tác không còn được bao phủ bởi giao dịch như trước.
+For example, the application still calls `findById`, yet IDs are converted to another representation; or it still calls `save`, yet a sequence of operations is no longer covered by a transaction as before.
 
-Vì vậy, tính di động phải gắn với **một tập yêu cầu cụ thể**, không phải một thuộc tính tuyệt đối của tên interface.
+Therefore, portability must be tied to **a specific set of requirements**, not treated as an absolute property of interface names.
 
-## 2. Commons thống nhất contract, mô-đun quyết định thực thi
+## 2. Commons Unifies Contracts; Modules Govern Execution
 
-Có thể hình dung:
+You can picture this as:
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu và contract của ứng dụng"]
-    B["API chung của Spring Data Commons"]
-    C["Implementation theo JPA"]
-    D["Implementation theo MongoDB"]
-    E["Mô hình quan hệ, provider và database"]
-    F["Mô hình tài liệu, client và database"]
+    A["Application needs and contracts"]
+    B["Shared Spring Data Commons API"]
+    C["JPA-based implementation"]
+    D["MongoDB-based implementation"]
+    E["Relational model, provider, and database"]
+    F["Document model, client, and database"]
 
     A --> B
     B --> C
@@ -44,78 +44,78 @@ flowchart TD
     D --> F
 ```
 
-Các implementation dùng cùng một nền tảng không bị buộc phải có cùng kế hoạch thực thi.
+Implementations sharing the same foundation are not forced to use the same execution plan.
 
-Ví dụ:
+For example:
 
-- Contract CRUD không bắt mọi store quản lý đối tượng theo persistence context của JPA.
-- `Pageable` mô tả yêu cầu trang, không bảo đảm cùng chi phí offset.
-- `Sort` mô tả thứ tự mong muốn, không tự thống nhất collation.
-- Auditing có abstraction chung, nhưng cần tích hợp với vòng đời lưu trữ tương ứng.
+- The CRUD contract does not require every store to manage objects via a JPA persistence context.
+- `Pageable` describes a page request; it does not guarantee identical offset costs.
+- `Sort` describes the desired order; it does not automatically unify collation.
+- Auditing has a shared abstraction, yet requires integration with each respective persistence lifecycle.
 
-Khi chuyển store, hãy giữ những yêu cầu có ý nghĩa với ứng dụng và đánh giá cách store mới đáp ứng chúng. Không ép store mới giả lập mọi chi tiết nội bộ của store cũ nếu ứng dụng không cần chi tiết đó.
+When switching stores, keep the requirements that matter to the application and evaluate how the new store satisfies them. Do not force the new store to emulate every internal detail of the old store if the application does not need that detail.
 
-## 3. Lập danh mục API trước khi thay dependency
+## 3. Inventory APIs Before Swapping Dependencies
 
-Trước khi đánh giá, cần biết ứng dụng thực sự đang dùng những khả năng nào.
+Before evaluating, you need to know which capabilities the application actually uses.
 
-| Nhóm | Ví dụ cần ghi nhận |
+| Group | Examples to record |
 | --- | --- |
-| CRUD cơ sở | `save`, `saveAll`, `findById`, `delete`, `deleteById` |
-| Truy vấn | Derived query, query khai báo, fragment tùy chỉnh |
-| Kết quả | `Optional`, `List`, `Page`, `Slice`, projection |
-| Mapping | Kiểu ID, version, quan hệ, đối tượng lồng nhau, converter |
-| Giao dịch | Use case nào cần nhiều thay đổi thành công hoặc thất bại cùng nhau? |
-| Tích hợp | Auditing, callback, domain event, exception translation |
-| Vận hành | Chỉ mục, khối lượng dữ liệu, kích thước trang và độ trễ mục tiêu |
+| Basic CRUD | `save`, `saveAll`, `findById`, `delete`, `deleteById` |
+| Queries | Derived queries, declared queries, custom fragments |
+| Results | `Optional`, `List`, `Page`, `Slice`, projections |
+| Mapping | ID types, versions, relationships, nested objects, converters |
+| Transactions | Which use cases require multiple changes to succeed or fail together? |
+| Integration | Auditing, callbacks, domain events, exception translation |
+| Operations | Indexes, data volume, page size, and target latency |
 
-Đặc biệt cần tìm những phụ thuộc bị che trong implementation:
+Look especially for dependencies hidden inside implementations:
 
-- Một service dựa vào việc sửa entity rồi tự flush mà không gọi lưu rõ ràng.
-- Một fragment dùng `EntityManager` hoặc template của một mô-đun.
-- Một query có cú pháp của store cụ thể.
-- Một mapper làm mất ID hoặc thông tin phiên bản.
-- Một bước xử lý lỗi phụ thuộc chính xác vào exception của driver cũ.
+- A service relying on mutating an entity and letting it auto-flush without an explicit save call.
+- A fragment using one module's `EntityManager` or template.
+- A query using store-specific syntax.
+- A mapper dropping ID or version information.
+- Error handling depending specifically on exceptions from the old driver.
 
-Danh mục này xác định phạm vi phải kiểm tra. Không cần đánh giá mọi khả năng Spring Data nếu ứng dụng chỉ dùng một phần nhỏ.
+This inventory bounds what must be tested. There is no need to evaluate every Spring Data capability if the application uses only a small subset.
 
-## 4. Đánh giá mức tái sử dụng của từng nhóm abstraction
+## 4. Assessing Reusability Across Abstraction Groups
 
-| API hoặc cơ chế | Phần có thể tái sử dụng | Phần cần đánh giá lại |
+| API or mechanism | Reusable part | Part needing re-evaluation |
 | --- | --- | --- |
-| `Repository<T, ID>` | Mô hình contract và thông tin kiểu | Store quản lý, mapping của `T`, ý nghĩa của `ID` |
-| `CrudRepository` | Tên và contract thao tác chung | Nhận diện đối tượng mới, cập nhật, xóa, phiên bản và giao dịch |
-| `ListCrudRepository` | Contract kết quả tập hợp dạng `List` | Thứ tự, giới hạn dữ liệu và chi phí tải |
-| Derived query | Quy ước đặt tên và nhiều điều kiện đơn giản | Từ khóa hỗ trợ, đường dẫn thuộc tính và cách thực thi |
-| `Pageable`, `Sort` | Kiểu mô tả yêu cầu | Collation, null ordering, chỉ mục và chi phí phân trang |
-| `Page`, `Slice` | Dạng contract kết quả | Chi phí đếm, tính nhất quán và cách xác định phần tiếp theo |
-| Projection | Một số contract đọc và DTO | Mapping, cách lấy trường, tối ưu và quan hệ lồng nhau |
-| QBE | `Example`, `ExampleMatcher` và ý định tìm theo mẫu | Phép so sánh, null, giá trị mặc định và khả năng store |
-| Auditing | Ý nghĩa thời gian/chủ thể và abstraction chung | Cấu hình kích hoạt, callback, nguồn danh tính và đường ghi |
-| Fragment tùy chỉnh | Interface hành vi nếu ý nghĩa còn phù hợp | Implementation sử dụng công nghệ cụ thể |
+| `Repository<T, ID>` | Contract model and type metadata | Managing store, mapping of `T`, meaning of `ID` |
+| `CrudRepository` | Shared operation names and contracts | New-entity detection, updates, deletes, versioning, and transactions |
+| `ListCrudRepository` | `List`-based collection result contract | Ordering, data bounds, and fetch cost |
+| Derived queries | Naming conventions and many simple conditions | Supported keywords, property paths, and execution |
+| `Pageable`, `Sort` | Request-describing types | Collation, null ordering, indexes, and pagination cost |
+| `Page`, `Slice` | Result contract shape | Count cost, consistency, and how next pages are determined |
+| Projections | Some read contracts and DTOs | Mapping, field extraction, optimization, and nested relationships |
+| QBE | `Example`, `ExampleMatcher`, and example-matching intent | Comparisons, nulls, default values, and store capabilities |
+| Auditing | Timestamp/auditor semantics and shared abstractions | Enabling configuration, callbacks, identity source, and write paths |
+| Custom fragments | Behavior interface if semantics remain valid | Technology-specific implementation |
 
-“Tái sử dụng được” không có nghĩa “không cần kiểm tra”. Nó chỉ ra nơi có cơ hội giữ contract hoặc cách tổ chức mã.
+"Reusable" does not mean "no testing needed." It indicates where opportunities exist to keep contracts or code organization.
 
-Ngược lại, implementation dùng JPQL không tự trở thành truy vấn MongoDB vì vẫn nằm sau một interface chung.
+Conversely, an implementation using JPQL does not automatically become a MongoDB query just by sitting behind a shared interface.
 
-## 5. Ví dụ: cùng hình dạng repository, mô hình persistence khác nhau
+## 5. Example: Same Repository Shape, Different Persistence Models
 
-Giả sử ứng dụng có các thuộc tính sản phẩm:
+Suppose an application has product properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `id` | Mã sản phẩm do ứng dụng gán, kiểu String trong ví dụ |
-| `name` | Tên hiển thị |
-| `category` | Mã danh mục |
-| `price` | Giá tiền kiểu BigDecimal |
-| `active` | Trạng thái đang bán |
+| `id` | Application-assigned product code, `String` in this example |
+| `name` | Display name |
+| `category` | Category code |
+| `price` | Price of type `BigDecimal` |
+| `active` | Active-for-sale status |
 
-Có thể có hai mô hình persistence riêng:
+There can be two separate persistence models:
 
-- `ProductEntity` được mapping cho JPA.
-- `ProductDocument` được mapping cho MongoDB.
+- `ProductEntity` mapped for JPA.
+- `ProductDocument` mapped for MongoDB.
 
-Repository JPA sử dụng contract Commons:
+The JPA repository uses Commons contracts:
 
 ```java
 import java.math.BigDecimal;
@@ -136,7 +136,7 @@ public interface JpaProductRepository
 }
 ```
 
-Repository MongoDB có hình dạng tương tự:
+The MongoDB repository has a similar shape:
 
 ```java
 import java.math.BigDecimal;
@@ -157,185 +157,185 @@ public interface MongoProductRepository
 }
 ```
 
-Các đoạn mã giả định mô hình đã có mapping, các thuộc tính tương ứng và hạ tầng mỗi mô-đun được cấu hình phù hợp. Tên interface giúp con người phân biệt; store thực tế được xác định bằng metadata và cấu hình.
+These snippets assume the models already have mappings, corresponding properties, and appropriate infrastructure configured for each module. Interface names help humans distinguish them; the actual store is determined by metadata and configuration.
 
-Hai repository giữ được nhiều yếu tố:
+Both repositories preserve many elements:
 
-- Cùng dùng contract CRUD.
-- Cùng diễn đạt điều kiện trạng thái, danh mục và giới hạn giá.
-- Cùng nhận yêu cầu phân trang.
-- Cùng trả kết quả theo contract `Page`.
+- Both use the CRUD contract.
+- Both express status, category, and price ceiling conditions.
+- Both accept pagination requests.
+- Both return results under the `Page` contract.
 
-Nhưng chúng không hoàn toàn có cùng kiểu Java vì `ProductEntity` và `ProductDocument` khác nhau. Chúng cũng chưa chứng minh dữ liệu được so sánh, cập nhật hoặc kiểm soát đồng thời giống nhau.
+However, they do not have the exact same Java types because `ProductEntity` and `ProductDocument` differ. They also do not yet prove that data is compared, updated, or concurrency-controlled identically.
 
-### Không cần ép một class mang mọi annotation
+### No Need to Force One Class to Carry Every Annotation
 
-Việc tách model persistence giúp mỗi store có mapping rõ ràng. Ứng dụng có thể chia sẻ kiểu nghiệp vụ hoặc DTO, rồi chuyển đổi ở adapter.
+Separating persistence models gives each store an unambiguous mapping. The application can share a business type or DTO, then convert at the adapter.
 
-Không nên thêm annotation của nhiều store lên cùng class chỉ để giữ nguyên generic `T`, nếu điều đó làm mapping và phân loại repository mơ hồ.
+Do not add annotations from multiple stores onto the same class just to keep the generic `T` unchanged if doing so makes mapping and repository classification ambiguous.
 
-## 6. Mapping có thể làm thay đổi ý nghĩa của một API giống nhau
+## 6. Mappings Can Alter the Meaning of an Identical API
 
-### 6.1. ID và nhận diện đối tượng mới
+### 6.1. IDs and New-Object Detection
 
-Giữ cùng kiểu `String` chưa đủ để chứng minh cùng biểu diễn lưu trữ hoặc cùng quy tắc chuyển đổi ID.
+Keeping the same `String` type is not enough to prove identical storage representation or identical ID conversion rules.
 
-Cần xác định:
+You must determine:
 
-- Ai tạo ID: ứng dụng hay kho dữ liệu?
-- ID có cần converter không?
-- Store có chuyển đổi một số giá trị sang kiểu nội bộ khác không?
-- Đối tượng mới được nhận diện bằng ID, version hay cơ chế khác?
-- ID cũ có được giữ khi nhập dữ liệu sang store mới không?
+- Who generates the ID: the application or the data store?
+- Does the ID need a converter?
+- Does the store convert certain values to another internal type?
+- Are new objects detected by ID, version, or another mechanism?
+- Are legacy IDs preserved when migrating data to the new store?
 
-Ví dụ, một cơ chế sinh ID số ở database quan hệ không tự xuất hiện ở MongoDB chỉ vì repository vẫn dùng `Long`.
+For instance, a numeric ID generator in a relational database does not automatically appear in MongoDB just because the repository still uses `Long`.
 
-Nếu dùng ID nghiệp vụ ổn định để giảm phụ thuộc, vẫn phải bảo đảm mapping và tính duy nhất của ID đó.
+If you use a stable business ID to reduce coupling, you must still guarantee mapping and uniqueness of that ID.
 
-### 6.2. Số tiền và phép so sánh khoảng
+### 6.2. Monetary Amounts and Range Comparisons
 
-Điều kiện `PriceLessThanEqual` chỉ đúng ý định khi `price` được lưu và so sánh theo ngữ nghĩa số phù hợp.
+The `PriceLessThanEqual` condition only matches intent when `price` is stored and compared with proper numeric semantics.
 
-Cần kiểm tra precision, scale và converter. Một giá trị Java `BigDecimal` có thể được biểu diễn khác nhau tùy mapping; không được để phép so sánh chuỗi thay thế phép so sánh số ngoài ý định.
+Inspect precision, scale, and converters. A Java `BigDecimal` value can be represented differently depending on mapping; never let string comparison unintentionally replace numeric comparison.
 
-Không chỉ kiểm tra dữ liệu có đọc lại được hay không. Hãy kiểm tra cả lọc khoảng, sắp xếp và các giá trị ở biên.
+Do not check only whether data can be read back. Test range filtering, sorting, and boundary values as well.
 
-### 6.3. Thời gian và enum
+### 6.3. Timestamps and Enums
 
-Cần kiểm tra độ chính xác thời gian, cách biểu diễn múi giờ và quy tắc chuyển đổi. Hai giá trị Java đọc lại “gần giống” có thể vẫn ảnh hưởng thứ tự hoặc điều kiện thời gian.
+Check timestamp precision, time-zone representation, and conversion rules. Two Java values that read back "almost the same" can still affect ordering or time predicates.
 
-Với enum, lưu tên hay ordinal là một quyết định mapping. Đổi store cần xem lại dữ liệu đã có và chiến lược tiến hóa giá trị.
+For enums, storing by name or ordinal is a mapping decision. Switching stores requires reviewing existing data and value-evolution strategies.
 
-### 6.4. Null, field thiếu và giá trị mặc định
+### 6.4. Nulls, Missing Fields, and Default Values
 
-Trong mô hình tài liệu, field không tồn tại và field có giá trị null có thể có ý nghĩa truy vấn khác nhau. Một mô hình quan hệ lại có cách biểu diễn khác.
+In document models, an absent field and a field with a `null` value can have different query semantics. A relational model has a different representation.
 
-Ngoài ra, kiểu nguyên thủy như `boolean` có giá trị mặc định. Khi tạo probe QBE hoặc map dữ liệu, `false` có thể tham gia điều kiện dù người gọi không chủ ý chọn.
+Additionally, primitive types like `boolean` have default values. When constructing a QBE probe or mapping data, `false` may enter a condition even when the caller did not intentionally select it.
 
-### 6.5. Quan hệ không tự chuyển thành tài liệu lồng nhau
+### 6.5. Relationships Do Not Automatically Turn Into Nested Documents
 
-Quan hệ entity, join và cascade trong JPA không tương đương mặc định với document lồng nhau hoặc tham chiếu ở MongoDB.
+Entity relationships, joins, and cascades in JPA are not equivalent by default to nested documents or references in MongoDB.
 
-Một derived query có đường dẫn thuộc tính giống nhau có thể cần cấu trúc dữ liệu khác, có chi phí khác hoặc không được hỗ trợ theo cùng cách.
+A derived query with the same property path may need a different data structure, incur different costs, or not be supported in the same way.
 
-Đây là thay đổi mô hình dữ liệu, không chỉ thay import.
+That is a data model change, not just an import change.
 
-## 7. CRUD chung vẫn cần kiểm chứng ngữ nghĩa
+## 7. Generic CRUD Still Requires Semantic Verification
 
-### save và saveAll
+### save and saveAll
 
-Không coi `save` là một câu insert/update có ngữ nghĩa cố định cho mọi store.
+Do not treat `save` as an insert/update statement with fixed semantics across every store.
 
-JPA có persistence context và dirty checking. Một store khác không nhất thiết theo dõi thay đổi của đối tượng theo cách đó. Service dựa vào việc sửa entity rồi tự được ghi có thể cần thay đổi khi chuyển store.
+JPA has a persistence context and dirty checking. Another store does not necessarily track object mutations that way. Services that rely on mutating an entity and letting it be written automatically may need changes when switching stores.
 
-Luôn sử dụng kết quả lưu khi cần trạng thái do quá trình lưu cung cấp. Đồng thời, kiểm tra nhận diện đối tượng mới và metadata phiên bản.
+Always use the returned saved result when state produced by saving is needed. Also verify new-object detection and version metadata.
 
-`saveAll` cũng không tự cam kết một lệnh batch hoặc khả năng nguyên tử như nhau giữa các store.
+`saveAll` likewise does not guarantee identical batching or atomicity across stores.
 
-### findById và existsById
+### findById and existsById
 
-Cần kiểm tra việc chuyển đổi ID và trường hợp không tìm thấy. `existsById` đúng ở một thời điểm không khóa trạng thái cho hành động tiếp theo.
+Check ID conversion and not-found behavior. `existsById` returning true at one moment does not lock state for the next action.
 
-Chuyển store có thể thay đổi cách đọc nhất quán hoặc lựa chọn đọc. Contract kiểm tra tồn tại không tự giải quyết việc đọc rồi ghi đồng thời.
+Switching stores can change read consistency or read preferences. Existence-check contracts do not solve concurrent read-then-write races on their own.
 
-### delete và các phương thức xóa tập hợp
+### delete and Bulk Delete Methods
 
-Cần phân biệt xóa theo entity với xóa theo ID, phiên bản, callback, cascade và ràng buộc tham chiếu.
+Distinguish deleting by entity from deleting by ID, versioning, callbacks, cascades, and referential constraints.
 
-Một database quan hệ có thể từ chối xóa do ràng buộc mà store mới không tự cung cấp tương đương. Nếu đó là yêu cầu nghiệp vụ, phải giữ yêu cầu bằng một cơ chế phù hợp, không bỏ qua chỉ vì lời gọi xóa chạy được.
+A relational database may reject a delete due to a constraint that the new store does not provide automatically. If that constraint is a business requirement, preserve it with an appropriate mechanism rather than ignoring it just because the delete call runs.
 
-Nếu hệ thống có soft delete hoặc lịch sử thay đổi, cần đánh giá implementation riêng của chúng. API CRUD chung không tự chuyển các chính sách đó sang store mới.
+If the system uses soft deletes or change history, evaluate their implementations separately. Generic CRUD APIs do not automatically transfer those policies to the new store.
 
-## 8. Derived query, projection và QBE: giữ ý định, kiểm tra khả năng
+## 8. Derived Queries, Projections, and QBE: Keep Intent, Verify Capabilities
 
-### 8.1. Derived query
+### 8.1. Derived Queries
 
-Các điều kiện đơn giản có thể dễ tái sử dụng, nhưng không có một tập từ khóa bắt buộc mọi store hỗ trợ giống nhau.
+Simple conditions can be easy to reuse, yet there is no mandatory keyword set supported identically by every store.
 
-Một từ khóa chuyên biệt như tìm theo biểu thức hoặc không gian địa lý cần được kiểm tra riêng. Tên phương thức biên dịch được không chứng minh query có thể khởi tạo và thực thi.
+Specialized keywords such as regex or geospatial matching must be verified separately. A method name compiling does not prove the query can be initialized and executed.
 
-Khi có nhiều nhánh điều kiện hoặc đường dẫn thuộc tính phức tạp, cần kiểm tra cả ngữ nghĩa và cách store mới xử lý.
+When there are multiple condition branches or complex property paths, check both semantics and how the new store processes them.
 
-### 8.2. Query khai báo và fragment
+### 8.2. Declared Queries and Fragments
 
-Những annotation cùng tên ngắn `@Query` có thể thuộc các package và ngôn ngữ truy vấn khác nhau.
+Annotations sharing the short name `@Query` can belong to different packages and query languages.
 
-Một fragment dùng `EntityManager` hoặc API template của store cũ thường cần implementation mới. Contract fragment có thể được giữ nếu ý nghĩa nghiệp vụ của nó vẫn phù hợp.
+A fragment using `EntityManager` or an old store's template API usually needs a new implementation. The fragment contract can be kept if its business meaning still fits.
 
-Đừng chỉ đổi annotation import rồi coi nội dung truy vấn cũ là hợp lệ ở công nghệ mới.
+Do not merely swap the annotation import and assume the old query text is valid in the new technology.
 
-### 8.3. Projection
+### 8.3. Projections
 
-DTO hoặc một số interface projection có thể dùng lại. Nhưng cần kiểm tra:
+DTOs or some interface projections can be reused. However, check:
 
-- Tên thuộc tính và cách ánh xạ.
-- Dữ liệu lồng nhau.
-- Null và kiểu chuyển đổi.
-- Tập trường thực sự được lấy.
-- Chi phí tải dữ liệu.
+- Property names and mapping rules.
+- Nested data.
+- Nulls and type conversions.
+- The set of fields actually fetched.
+- Data loading cost.
 
-Projection không tự bảo đảm hai store đều chỉ đọc đúng một tập trường nhỏ. Cũng không dùng một bản đọc thiếu trường để lưu đè như một aggregate đầy đủ.
+Projections do not guarantee that both stores fetch only a small subset of fields. Nor should you use a partial projection read to overwrite an aggregate as if it were complete.
 
 ### 8.4. Query by Example
 
-Giữ `ExampleMatcher` không có nghĩa mọi so sánh chuỗi, cách xử lý null và giá trị mặc định đều tương đương.
+Keeping `ExampleMatcher` does not mean every string comparison, null handling, and default value behaves identically.
 
-Hãy chuyển yêu cầu tìm kiếm thành các trường hợp cụ thể, rồi kiểm tra từng trường hợp trên store mới. Khi QBE không diễn đạt được yêu cầu, chọn một cơ chế truy vấn khác phù hợp thay vì làm yếu đi yêu cầu một cách ngầm định.
+Turn search requirements into concrete test cases, then test each case on the new store. When QBE cannot express a requirement, choose another suitable query mechanism rather than silently weakening the requirement.
 
-## 9. Phân trang và sắp xếp có cả yêu cầu chức năng lẫn chi phí
+## 9. Pagination and Sorting Have Both Functional Requirements and Cost
 
-Với cùng một `PageRequest`, cần kiểm tra:
+With the same `PageRequest`, check:
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Question |
 | --- | --- |
-| Thứ tự | Có sort rõ ràng và khóa phụ xác định thứ tự khi trùng không? |
-| Chuỗi | Collation, chữ hoa/thường và dấu được so sánh thế nào? |
-| Null | Vị trí giá trị null có đáp ứng contract ứng dụng không? |
-| Tổng kết quả | `Page` có tổng đúng theo yêu cầu và ở chi phí chấp nhận được không? |
-| Trang sâu | Offset lớn có làm độ trễ tăng quá mức không? |
-| Dữ liệu thay đổi | Các lần đọc có thể bị thiếu/lặp phần tử do cập nhật đồng thời không? |
+| Ordering | Is there an explicit sort and a secondary key breaking ties deterministically? |
+| Strings | How are collation, case sensitivity, and accents/diacritics compared? |
+| Nulls | Does null placement satisfy the application contract? |
+| Total results | Does `Page` provide an accurate total as required and at acceptable cost? |
+| Deep pages | Do large offsets cause excessive latency? |
+| Changing data | Can reads miss or duplicate elements due to concurrent updates? |
 
-Sort theo `price` rồi `id` giúp làm rõ thứ tự khi nhiều sản phẩm bằng giá. Nó không tự tạo snapshot nhất quán giữa các request.
+Sorting by `price` then `id` makes ordering deterministic when multiple products have the same price. It does not automatically create a consistent snapshot across requests.
 
-Nếu giao diện chỉ cần biết còn dữ liệu để tải tiếp, `Slice` có thể phù hợp hơn `Page`. Nhưng đó là thay đổi contract kết quả, cần được ứng dụng chấp nhận.
+If the UI only needs to know whether more data remains to load, `Slice` may fit better than `Page`. However, that is a result-contract change that the application must accept.
 
-Nếu store mới phù hợp hơn với cursor hoặc keyset, không nên giả vờ mọi khả năng nhảy đến số trang bất kỳ vẫn có cùng chi phí. Hãy đánh giá lại contract thay vì chỉ bọc một API mới vào tên cũ.
+If the new store fits cursor or keyset pagination better, do not pretend jumping to arbitrary page numbers keeps the same cost. Re-evaluate the contract instead of wrapping a new API under the old name.
 
-## 10. Giao dịch, phiên bản và auditing cần một đánh giá riêng
+## 10. Transactions, Versioning, and Auditing Require Separate Evaluation
 
-### 10.1. Giao dịch
+### 10.1. Transactions
 
-Một annotation `@Transactional` không tự bảo đảm cùng phạm vi nguyên tử sau khi đổi store.
+A `@Transactional` annotation does not guarantee the same atomic scope after switching stores.
 
-Cần kiểm tra transaction manager, khả năng triển khai của database và phạm vi dữ liệu mà giao dịch bao phủ.
+Check the transaction manager, database deployment capabilities, and data scope covered by the transaction.
 
-Nếu use case trước đây thay đổi nhiều aggregate trong một giao dịch, phải xác định store mới có đáp ứng được yêu cầu đó không. Khi không đáp ứng, cần một thiết kế nhất quán khác được nghiệp vụ chấp nhận; không coi đây chỉ là lỗi cấu hình.
+If a use case previously modified multiple aggregates in one transaction, determine whether the new store satisfies that requirement. When it does not, design another business-acceptable consistency mechanism; do not treat this as a mere configuration bug.
 
-### 10.2. Optimistic locking
+### 10.2. Optimistic Locking
 
-Nếu ứng dụng dựa vào version để phát hiện cập nhật cũ, cần kiểm tra annotation, mapping và đường cập nhật của store mới.
+If the application relies on a version field to detect stale updates, check the new store's annotations, mapping, and update paths.
 
-Một mapper không bảo toàn version có thể làm sai hành vi dù interface repository không thay đổi.
+A mapper that fails to preserve the version can break behavior even when the repository interface does not change.
 
-Bộ kiểm chứng nên có hai người ghi cùng đọc một phiên bản, sau đó lần lượt lưu thay đổi. Kết quả mong muốn phải được xác định rõ, chẳng hạn thay đổi cũ bị từ chối thay vì âm thầm ghi đè.
+Your verification suite should have two writers read the same version and then save changes sequentially. Expected outcomes must be defined clearly, such as rejecting the stale update rather than silently overwriting.
 
-### 10.3. Auditing và lifecycle
+### 10.3. Auditing and Lifecycle
 
-Các abstraction như ngày tạo/sửa và nguồn auditor có thể dùng chung về ý nghĩa, nhưng cách kích hoạt và callback thuộc tích hợp cụ thể.
+Abstractions such as created/modified timestamps and auditor sources can share meaning, yet activation and callbacks belong to specific integrations.
 
-Cần kiểm tra cả các đường ghi chuẩn lẫn đường cập nhật tùy chỉnh. Không mặc định một callback sẽ chạy với mọi API bulk.
+Check both standard write paths and custom update paths. Do not assume a callback runs for every bulk API.
 
-Auditing không tự là lịch sử đầy đủ, kiểm tra quyền hay cơ chế đồng bộ giữa hai store.
+Auditing is not automatically a full audit log, permission check, or cross-store synchronization mechanism.
 
-### 10.4. Thay đổi sang reactive là thay đổi contract lớn hơn
+### 10.4. Moving to Reactive Is a Larger Contract Change
 
-Nếu việc chuyển store đi kèm chuyển sang API reactive, kiểu trả về, chuỗi gọi và mô hình giao dịch cũng cần được đánh giá lại.
+If switching stores is accompanied by switching to reactive APIs, return types, call chains, and the transaction model must also be re-evaluated.
 
-Không coi việc gọi chặn ở mọi điểm là bằng chứng rằng contract đồng bộ cũ đã được chuyển tương đương.
+Do not treat calling block everywhere as proof that the old synchronous contract was ported equivalently.
 
-## 11. Dùng adapter để giữ contract ứng dụng khi có giá trị
+## 11. Using Adapters to Preserve Application Contracts When Valuable
 
-Có thể công bố một góc nhìn sản phẩm không gắn với entity/document:
+You can expose a product view decoupled from entities/documents:
 
 ```java
 import java.math.BigDecimal;
@@ -350,7 +350,7 @@ public record ProductSnapshot(
 }
 ```
 
-Contract đọc:
+Read contract:
 
 ```java
 import java.math.BigDecimal;
@@ -371,11 +371,11 @@ public interface ProductCatalog {
 }
 ```
 
-Ví dụ dùng Java record, phù hợp Java 17. Contract này chủ đích giữ các kiểu phân trang của Commons, nhưng tách khỏi hai kiểu persistence.
+This example uses a Java record, suited for Java 17. The contract intentionally retains Commons pagination types while staying decoupled from both persistence types.
 
-`ProductCatalog` là interface do ứng dụng sở hữu, không kế thừa marker repository. Các adapter phải tự triển khai nó; tên `findActiveInCategory` không tự được Spring Data biến thành query.
+`ProductCatalog` is an application-owned interface; it does not extend a repository marker. Adapters must implement it themselves; the name `findActiveInCategory` is not automatically turned into a query by Spring Data.
 
-Trong phương thức của adapter JPA, việc chuyển kết quả có thể là:
+In the JPA adapter method, result conversion might look like:
 
 ```java
 return jpaProducts
@@ -387,56 +387,56 @@ return jpaProducts
     .map(mapper::toSnapshot);
 ```
 
-Adapter MongoDB thực hiện ý định tương ứng với repository và mapper của nó. Các biến trong đoạn trích là dependency/tham số của adapter, không phải một chương trình độc lập.
+The MongoDB adapter implements the corresponding intent with its repository and mapper. Variables in the snippet are adapter dependencies/parameters, not a standalone program.
 
-Cách này giữ contract đọc của application service ổn định. Nó không làm mất nhu cầu kiểm chứng behavior hoặc tự chuyển đổi giao dịch.
+This approach keeps the application service's read contract stable. It does not remove the need to verify behavior or automatically convert transactions.
 
-Nếu muốn độc lập cả với Commons, ứng dụng có thể sở hữu luôn kiểu yêu cầu và kết quả trang. Đổi lại, cần duy trì mapping và ngữ nghĩa của chúng. Chỉ thêm mức độc lập khi có lợi ích thực tế.
+If you want independence from Commons as well, the application can own its own page request and result types. In return, you must maintain their mapping and semantics. Add that extra layer of independence only when it brings practical benefit.
 
-## 12. Xây bộ dữ liệu đối chiếu trước khi đánh giá
+## 12. Building a Reference Dataset Before Evaluating
 
-Một fixture có chủ đích:
+An intentional fixture:
 
-| ID | Tên | Danh mục | Giá | Active |
+| ID | Name | Category | Price | Active |
 | --- | --- | --- | ---: | --- |
-| ITEM-A | Bàn phím cơ | ACCESSORY | 1250000.00 | true |
-| ITEM-B | Chuột Bluetooth | ACCESSORY | 450000.00 | true |
-| ITEM-C | Giá đỡ máy | ACCESSORY | 450000.00 | true |
-| ITEM-D | Tai nghe mẫu | ACCESSORY | 400000.00 | false |
-| ITEM-E | Màn hình | DISPLAY | 3500000.00 | true |
-| ITEM-F | Cáp sạc | CABLE | 150000.00 | true |
+| ITEM-A | Mechanical keyboard | ACCESSORY | 1250000.00 | true |
+| ITEM-B | Bluetooth mouse | ACCESSORY | 450000.00 | true |
+| ITEM-C | Laptop stand | ACCESSORY | 450000.00 | true |
+| ITEM-D | Sample headset | ACCESSORY | 400000.00 | false |
+| ITEM-E | Monitor | DISPLAY | 3500000.00 | true |
+| ITEM-F | Charging cable | CABLE | 150000.00 | true |
 
-Ứng dụng gán các ID trong fixture. Mỗi môi trường cần nạp chúng bằng mapping và cơ chế lưu đúng với store của mình.
+The application assigns the IDs in the fixture. Each environment must load them using mappings and persistence mechanisms proper to its store.
 
-Với yêu cầu:
+With the requirements:
 
-- Danh mục `ACCESSORY`.
-- Chỉ sản phẩm active.
-- Giá không quá `500000.00`.
-- Sort theo `price` tăng rồi `id` tăng.
-- Kích thước trang bằng 1.
+- Category `ACCESSORY`.
+- Active products only.
+- Price at most `500000.00`.
+- Sort by `price` ascending, then `id` ascending.
+- Page size equal to 1.
 
-Contract mong muốn là có hai kết quả, hai trang; trang đầu là `ITEM-B`, trang tiếp theo là `ITEM-C`.
+The expected contract is two results, two pages; the first page is `ITEM-B`, the next page is `ITEM-C`.
 
-Đây là một yêu cầu kiểm chứng đối với cách so sánh ID và giá trong ví dụ. Nếu cấu hình store cho kết quả khác, cần xác định nguyên nhân và sửa mapping/query hoặc thống nhất lại contract, không âm thầm đổi kỳ vọng cho từng store.
+This is a verification requirement for ID and price comparison in the example. If a store configuration yields a different result, identify the cause and fix the mapping/query or realign the contract rather than silently changing expectations per store.
 
-Ngoài fixture cơ sở, nên có các trường hợp biên:
+Beyond the base fixture, include edge cases:
 
-| Nhóm | Trường hợp cần kiểm chứng |
+| Group | Cases to verify |
 | --- | --- |
-| ID | Có, thiếu, nhập lại ID cũ và chuyển đổi biểu diễn |
-| Giá | Bằng ngưỡng, thấp/cao hơn ngưỡng và độ chính xác cần hỗ trợ |
-| Chuỗi | Chữ hoa/thường, dấu và các giá trị tương đương theo quy tắc ứng dụng |
-| Null | Field thiếu, null và giá trị mặc định nếu mô hình cho phép |
-| Đồng thời | Hai cập nhật cùng xuất phát từ một phiên bản |
-| Lỗi | Ràng buộc nghiệp vụ, lỗi ghi và rollback theo yêu cầu |
-| Dữ liệu lớn | Trang sâu, tổng kết quả và độ trễ với chỉ mục thực tế |
+| ID | Present, missing, re-inserting legacy IDs, and representation conversion |
+| Price | Equal to threshold, below/above threshold, and required precision |
+| Strings | Case sensitivity, diacritics, and equivalent values per business rules |
+| Null | Absent fields, null, and default values if the model allows |
+| Concurrency | Two updates originating from the same version |
+| Errors | Business constraints, write failures, and required rollbacks |
+| Large data | Deep pages, total counts, and latency with realistic indexes |
 
-## 13. Kiểm chứng cùng contract trên từng adapter
+## 13. Verifying the Same Contract Against Each Adapter
 
-Có thể dùng một lớp test contract chung cho luồng đọc, rồi để từng môi trường cung cấp adapter và fixture.
+You can use a shared contract test class for the read flow, letting each environment supply its adapter and fixture.
 
-Ví dụ dùng JUnit 5 cùng AssertJ:
+Example using JUnit 5 with AssertJ:
 
 ```java
 import java.math.BigDecimal;
@@ -505,45 +505,45 @@ abstract class ProductCatalogContract {
 }
 ```
 
-Lớp con cho mỗi môi trường phải cung cấp adapter, dọn/nạp đúng fixture và quản lý kết nối kiểm thử. Đoạn mã là khung kiểm chứng contract, không tự tạo hạ tầng JPA hoặc MongoDB.
+Each environment's subclass must supply the adapter, clean/seed the proper fixture, and manage test connections. This snippet is a contract verification harness, not a self-contained JPA or MongoDB infrastructure setup.
 
-Không viết một kỳ vọng riêng cho JPA và một kỳ vọng khác cho MongoDB rồi dùng việc cả hai đều xanh để kết luận tương đương.
+Do not write one expectation for JPA and a different expectation for MongoDB and then use both passing to conclude they are equivalent.
 
-Bộ test trên chỉ minh họa một phần luồng đọc. Cần bổ sung kiểm chứng cho các khả năng thật sự được dùng: lưu, xóa, version, giao dịch, lifecycle và lỗi.
+The test suite above illustrates only part of the read flow. Add verification for the capabilities actually used: saving, deleting, versioning, transactions, lifecycle, and errors.
 
-Môi trường kiểm thử cũng phải đủ đại diện. Một database nhúng có thể hữu ích để phản hồi nhanh, nhưng không chứng minh mọi hành vi của database quan hệ triển khai thực tế.
+The test environment must also be sufficiently representative. An embedded database can be useful for fast feedback, yet does not prove every behavior of a production relational database deployment.
 
-Các ví dụ trong bài là mã và kỳ vọng để thực hành, không phải báo cáo rằng những kiểm tra này đã được chạy.
+The examples in this lesson are code and expectations for practice, not a claim that these checks have been executed.
 
-## 14. Ghi lại kết luận theo từng khả năng
+## 14. Recording Conclusions per Capability
 
-Sau đánh giá, nên có kết luận cụ thể thay vì một nhãn “đổi store được”.
+After evaluation, record concrete conclusions instead of a blanket "store-portable" label.
 
-| Khả năng | Kết luận minh họa | Việc còn phải làm |
+| Capability | Illustrative conclusion | Remaining work |
 | --- | --- | --- |
-| Đọc theo ID | Giữ contract | Bảo toàn quy tắc chuyển đổi và ID cũ |
-| Tìm theo danh mục/giá | Giữ ý định, đổi mapping | Xác định biểu diễn số và chỉ mục |
-| Projection | Giữ DTO | Viết lại mapping/query tương ứng |
-| Truy vấn đặc thù | Giữ contract fragment | Thay implementation theo store |
-| Phân trang | Giữ API nếu chi phí phù hợp | Đo count và trang sâu |
-| Giao dịch nhiều đối tượng | Chưa kết luận từ API | Kiểm chứng khả năng và ranh giới nguyên tử |
-| Auditing | Giữ yêu cầu nghiệp vụ | Cấu hình và kiểm tra đường ghi |
+| Read by ID | Keep contract | Preserve conversion rules and legacy IDs |
+| Find by category/price | Keep intent, update mapping | Verify numeric representation and indexes |
+| Projections | Keep DTO | Rewrite corresponding mapping/query |
+| Store-specific queries | Keep fragment contract | Replace implementation per store |
+| Pagination | Keep API if cost fits | Measure count and deep pages |
+| Multi-object transactions | Not yet concluded from API | Verify capabilities and atomic boundaries |
+| Auditing | Keep business requirement | Configure and verify write paths |
 
-Các kết luận trong bảng là ví dụ cách ghi nhận, không phải kết quả cho mọi dự án.
+Conclusions in the table are example records, not results for every project.
 
-Một lộ trình có thể gồm:
+A roadmap may include:
 
-1. Chốt các yêu cầu mà ứng dụng phải giữ.
-2. Lập danh mục API và phụ thuộc theo store.
-3. Thiết kế mapping và adapter cần thiết.
-4. Chạy cùng bộ kiểm chứng trên các môi trường đại diện.
-5. Đánh giá hiệu năng và lỗi ở tải phù hợp.
-6. Ghi rõ phần giữ được, phần thay đổi và phần chưa đáp ứng.
+1. Lock down the requirements the application must preserve.
+2. Inventory APIs and dependencies by store.
+3. Design required mappings and adapters.
+4. Run the same verification suite on representative environments.
+5. Evaluate performance and errors under appropriate load.
+6. Document what stays the same, what changes, and what remains unmet.
 
-Nếu yêu cầu bắt buộc không được store mới hỗ trợ, hãy ghi đó là một khoảng trống thiết kế. Việc source code biên dịch không làm khoảng trống ấy biến mất.
+If a mandatory requirement is not supported by the new store, record it as a design gap. Source code compiling does not make that gap disappear.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key Takeaways
 
-API Commons tạo cơ hội tái sử dụng contract và cách tổ chức truy cập dữ liệu. Tính di động thực tế còn phụ thuộc mapping, ngữ nghĩa truy vấn, phiên bản, giao dịch, lifecycle và đặc tính vận hành của từng store.
+Commons APIs create opportunities to reuse contracts and data-access organization. Actual portability also depends on mapping, query semantics, versioning, transactions, lifecycle, and operational characteristics of each store.
 
-Đánh giá bằng yêu cầu và kết quả quan sát được: **cùng đầu vào, đúng kết quả cần giữ, cùng bảo đảm nghiệp vụ và chi phí chấp nhận được**. Khi cần, dùng adapter để giữ contract ứng dụng; không dùng abstraction chung như một lời hứa rằng mọi khác biệt lưu trữ đã được che hết.
+Evaluate using requirements and observable outcomes: **same input, exact results to preserve, same business guarantees, and acceptable cost**. When helpful, use adapters to keep application contracts stable; do not treat shared abstractions as a promise that all storage differences have been hidden away.

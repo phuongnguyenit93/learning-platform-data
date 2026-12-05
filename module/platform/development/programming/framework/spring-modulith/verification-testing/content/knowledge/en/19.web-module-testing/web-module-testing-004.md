@@ -1,24 +1,24 @@
-# Kiểm tra response và lỗi đầu vào
+# Verifying Responses and Input Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả **hợp đồng HTTP response** của web adapter: status code, `Content-Type`, header, cấu trúc JSON và nội dung lỗi.
-2. Phân biệt yêu cầu hợp lệ, vi phạm Bean Validation, JSON không đọc được, media type không hỗ trợ và lỗi từ quy tắc nghiệp vụ.
-3. Dùng `@ApplicationModuleTest` kết hợp `@AutoConfigureMockMvc` và `MockMvc` để kiểm tra controller cùng service **thật trong module**, nhưng mock một dependency ngoài module.
-4. Chuẩn hóa body lỗi bằng `ProblemDetail` và `@RestControllerAdvice`, tránh viết assertion phụ thuộc thông điệp lỗi mặc định của Spring.
-5. Kiểm tra rằng yêu cầu sai được từ chối **trước khi thực hiện nghiệp vụ** và không gọi các API phụ thuộc ngoài module.
-6. Thiết kế test chống hồi quy về validation, serialization, content negotiation, security và xử lý exception.
-7. Kết hợp test web module với `ApplicationModules.verify()`, test sự kiện, database và CI quality gate.
+1. Describe the **HTTP response contract** of a web adapter: status code, `Content-Type`, headers, JSON structure, and error content.
+2. Distinguish valid requests, Bean Validation violations, unreadable JSON, unsupported media types, and business rule errors.
+3. Use `@ApplicationModuleTest` combined with `@AutoConfigureMockMvc` and `MockMvc` to test the controller together with the **real service inside the module**, while mocking a cross-module dependency.
+4. Standardize error bodies using `ProblemDetail` and `@RestControllerAdvice`, avoiding assertions tied to Spring's default error messages.
+5. Verify that invalid requests are rejected **before executing business logic** and do not invoke external module APIs.
+6. Design regression tests for validation, serialization, content negotiation, security, and exception handling.
+7. Combine web module tests with `ApplicationModules.verify()`, event tests, database tests, and CI quality gates.
 
-Bài nằm trong chương **Web module testing** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Lộ trình này hướng đến kiểm chứng ranh giới kiến trúc Spring Modulith, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp. Riêng bài này tập trung vào một năng lực rất thực tế: **phản hồi HTTP phải đúng hợp đồng, và đầu vào không hợp lệ phải được chặn đúng tầng**.
+This lesson is part of the **Web module testing** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** track. This track aims at verifying Spring Modulith architectural boundaries and practicing `@ApplicationModuleTest`, event testing, database testing, and integration testing. Specifically, this lesson focuses on a very practical capability: **HTTP responses must honor the contract, and invalid input must be blocked at the right layer**.
 
-> **Phiên bản mã mẫu:** Spring Boot **3.4–3.5**, Spring Framework **6.2**, Spring Modulith **1.3–1.4**, Java **17+**, JUnit 5, Spring MVC và Bean Validation. Ở Spring Boot 4, một số package và starter test đã được tổ chức lại; khi áp dụng cần chọn dependency/import theo bộ phiên bản thực tế. `@MockitoBean` dùng trong ví dụ có từ Spring Framework 6.2.
+> **Sample code versions:** Spring Boot **3.4–3.5**, Spring Framework **6.2**, Spring Modulith **1.3–1.4**, Java **17+**, JUnit 5, Spring MVC, and Bean Validation. In Spring Boot 4, some test packages and starters have been reorganized; when applying, choose dependencies/imports matching your actual version set. `@MockitoBean` used in the examples is available since Spring Framework 6.2.
 
-## 1. Hợp đồng response không chỉ có HTTP status
+## 1. A Response Contract Is More Than an HTTP Status
 
-Giả sử module `orders` cung cấp endpoint:
+Suppose the `orders` module exposes the endpoint:
 
 ```http
 POST /orders
@@ -28,7 +28,7 @@ Accept: application/json
 {"sku":"BK-42","quantity":2}
 ```
 
-Yêu cầu hợp lệ có thể nhận:
+A valid request might receive:
 
 ```http
 HTTP/1.1 201 Created
@@ -38,65 +38,65 @@ Location: /orders/ord-bk-42-2
 {"id":"ord-bk-42-2","sku":"BK-42","quantity":2,"state":"CREATED"}
 ```
 
-Một bài test chỉ kiểm tra `201` sẽ **không phát hiện** nếu field `id` bị đổi tên, `quantity` được serialize sai hoặc header `Location` biến mất.
+A test that only checks `201` will **fail to detect** if the `id` field is renamed, `quantity` is serialized improperly, or the `Location` header disappears.
 
-Để bảo vệ hợp đồng bên ngoài module, nên kiểm tra những phần có ý nghĩa với client:
+To protect the external contract of the module, check the parts meaningful to clients:
 
-| Thành phần | Ví dụ assertion | Vấn đề có thể phát hiện |
+| Component | Example Assertion | Issue It Can Detect |
 | --- | --- | --- |
-| HTTP status | `201 Created` | Controller trả 200 thay vì 201 |
-| `Content-Type` | Tương thích `application/json` | Response bị trả text hoặc HTML |
-| Header `Location` | `/orders/ord-bk-42-2` | API không chỉ ra URI tài nguyên mới |
-| Trường JSON quan trọng | `id`, `sku`, `quantity`, `state` | DTO/serializer thay đổi ngoài dự kiến |
-| Thông tin lỗi có mã ổn định | `INVALID_INPUT`, `OUT_OF_STOCK` | Client không phân loại được lỗi |
-| Side effect | Không gọi stock service khi input sai | Validation bị bỏ qua hoặc xảy ra quá muộn |
+| HTTP status | `201 Created` | Controller returns 200 instead of 201 |
+| `Content-Type` | Compatible with `application/json` | Response returns plain text or HTML |
+| `Location` header | `/orders/ord-bk-42-2` | API omits the new resource URI |
+| Key JSON fields | `id`, `sku`, `quantity`, `state` | Unexpected DTO/serializer changes |
+| Error info with stable code | `INVALID_INPUT`, `OUT_OF_STOCK` | Client cannot classify errors |
+| Side effects | Stock service not called on bad input | Validation skipped or runs too late |
 
-**Không phải mọi response đều cần tất cả trường trên.** Ví dụ endpoint trả `204 No Content` không nên bị buộc có JSON body. Hãy viết test theo **hợp đồng API mà nhóm đã quyết định**, không theo một bộ matcher cố định.
+**Not every response needs all of the fields above.** For instance, an endpoint returning `204 No Content` should not be forced to have a JSON body. Write tests according to **the API contract your team decided**, not a fixed set of matchers.
 
-## 2. Phân loại lỗi trước khi viết mã test
+## 2. Classifying Errors Before Writing Test Code
 
-Một yêu cầu bị từ chối có thể sai ở nhiều giai đoạn:
+A rejected request can fail at multiple stages:
 
 ```mermaid
 flowchart TD
-    R["POST /orders"] --> M{"Content-Type hợp lệ?"}
-    M -->|"Không"| E415["415 Unsupported Media Type"]
-    M -->|"Có"| J{"Đọc JSON và bind DTO được?"}
-    J -->|"Không"| E400A["400: MALFORMED_JSON"]
-    J -->|"Có"| V{"Bean Validation đạt?"}
-    V -->|"Không"| E400B["400: INVALID_INPUT"]
-    V -->|"Có"| S["OrderService xử lý"]
-    S --> D{"Kho có đủ hàng?"}
-    D -->|"Không"| E409["409: OUT_OF_STOCK"]
-    D -->|"Có"| OK["201 Created"]
+    R["POST /orders"] --> M{"Valid Content-Type?"}
+    M -->|"No"| E415["415 Unsupported Media Type"]
+    M -->|"Yes"| J{"Can read JSON and bind DTO?"}
+    J -->|"No"| E400A["400: MALFORMED_JSON"]
+    J -->|"Yes"| V{"Passes Bean Validation?"}
+    V -->|"No"| E400B["400: INVALID_INPUT"]
+    V -->|"Yes"| S["OrderService processes"]
+    S --> D{"Sufficient stock?"}
+    D -->|"No"| E409["409: OUT_OF_STOCK"]
+    D -->|"Yes"| OK["201 Created"]
 ```
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-| Tình huống | Ví dụ | Status dự kiến | Thứ đang bị kiểm tra |
+| Scenario | Example | Expected Status | What Is Being Tested |
 | --- | --- | --- | --- |
-| Thành công | SKU đúng định dạng, quantity hợp lệ, đủ hàng | `201` | Controller + service + serialization |
-| Vi phạm Bean Validation | SKU rỗng, quantity bằng 0 | `400` | `@Valid`, `@NotBlank`, `@Min` |
-| JSON không đọc được | Thiếu dấu ngoặc hoặc quantity là chuỗi chữ | `400` | JSON parser và `HttpMessageConverter` |
-| Body bắt buộc bị thiếu | Không gửi request body | `400` | `@RequestBody` và message converter |
-| Sai `Content-Type` | Gửi `text/plain` thay cho JSON | `415` | Điều kiện `consumes` |
-| Không chấp nhận media type response | `Accept: application/xml` nhưng endpoint chỉ xuất JSON | `406` | Điều kiện `produces` |
-| Vi phạm quy tắc nghiệp vụ | SKU hợp lệ nhưng hết hàng | `409` | Service và exception mapping |
+| Success | Properly formatted SKU, valid quantity, enough stock | `201` | Controller + service + serialization |
+| Bean Validation violation | Empty SKU, quantity of 0 | `400` | `@Valid`, `@NotBlank`, `@Min` |
+| Unreadable JSON | Missing brace or string text for quantity | `400` | JSON parser and `HttpMessageConverter` |
+| Missing required body | No request body sent | `400` | `@RequestBody` and message converter |
+| Wrong `Content-Type` | Sending `text/plain` instead of JSON | `415` | `consumes` condition |
+| Unacceptable response media type | `Accept: application/xml` when endpoint produces only JSON | `406` | `produces` condition |
+| Business rule violation | Valid SKU but out of stock | `409` | Service and exception mapping |
 
-`400` không đồng nghĩa tất cả đều do Bean Validation. JSON sai cú pháp thường chưa tạo được DTO để validator chạy; ngược lại, SKU hết hàng không phải lỗi cú pháp hay dữ liệu đầu vào không hợp lệ, mà là **điều kiện nghiệp vụ**.
+`400` does not mean everything comes from Bean Validation. Syntactically invalid JSON usually never produces a DTO for the validator to run; conversely, an out-of-stock SKU is neither a syntax error nor invalid input data, but a **business condition**.
 
-## 3. Thiết kế ví dụ theo ranh giới Spring Modulith
+## 3. Designing the Example Around Spring Modulith Boundaries
 
-Ứng dụng `com.acme.shop` có hai module ngang hàng:
+The `com.acme.shop` application has two sibling modules:
 
 ```text
 src/main/java/com/acme/shop/
 ├── ShopApplication.java
-├── catalog/                            <- module catalog
-│   └── StockAvailability.java         <- API được công bố
-└── orders/                             <- module orders
-    ├── OrderSubmission.java           <- API được công bố
-    ├── PlacedOrder.java                <- kết quả nghiệp vụ
+├── catalog/                            <- catalog module
+│   └── StockAvailability.java         <- published API
+└── orders/                             <- orders module
+    ├── OrderSubmission.java           <- published API
+    ├── PlacedOrder.java                <- business result
     ├── internal/
     │   ├── OrderSubmissionService.java
     │   └── OutOfStockException.java
@@ -120,9 +120,9 @@ flowchart LR
     S -->|"StockAvailability"| C["module catalog<br/>API"]
 ```
 
-`orders.web` là web adapter **thuộc module `orders`**, không phải application module độc lập. Phụ thuộc `orders → catalog` được tạo vì service sử dụng kiểu API `catalog.StockAvailability`.
+`orders.web` is a web adapter **belonging to the `orders` module**, not an independent application module. The dependency `orders → catalog` arises because the service uses the `catalog.StockAvailability` API type.
 
-Đặt lớp Spring Boot ở root:
+Place the Spring Boot class at the root:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -140,7 +140,7 @@ public class ShopApplication {
 }
 ```
 
-API công khai của module `catalog`:
+Public API of the `catalog` module:
 
 ```java
 // src/main/java/com/acme/shop/catalog/StockAvailability.java
@@ -151,7 +151,7 @@ public interface StockAvailability {
 }
 ```
 
-Hợp đồng và kết quả của module `orders`:
+Contract and result of the `orders` module:
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderSubmission.java
@@ -171,9 +171,9 @@ public record PlacedOrder(
 }
 ```
 
-Trong production, nhóm có thể tách response DTO của web adapter khỏi mô hình domain để tránh coupling serialization. Ví dụ giữ chung `PlacedOrder` để bài học tập trung vào **response và lỗi đầu vào**, không phải mapping nhiều tầng DTO.
+In production, teams often separate web adapter response DTOs from domain models to avoid serialization coupling. The example shares `PlacedOrder` so the lesson stays focused on **responses and input errors**, rather than multi-layer DTO mapping.
 
-## 4. Service thật và lỗi nghiệp vụ
+## 4. Real Service and Business Error
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/OutOfStockException.java
@@ -220,11 +220,11 @@ class OrderSubmissionService implements OrderSubmission {
 }
 ```
 
-ID được tạo theo SKU và quantity chỉ để test có dữ liệu **xác định trước**. Trong ứng dụng sản xuất phải dùng cơ chế sinh ID thực tế, có quản lý lưu trữ và kiểm tra transaction. Không dùng cách ghép chuỗi này như một thiết kế định danh production.
+Generating the ID from SKU and quantity is only so tests have **deterministic** data. Production applications must use real ID generation with persistence management and transaction checks. Do not use this string concatenation as a production identifier design.
 
-Ở `@ApplicationModuleTest` mặc định `STANDALONE`, Spring tạo service thật của `orders` nhưng không bootstrap implementation trong module `catalog`. Vì thế bài test sẽ dùng `@MockitoBean StockAvailability` để xác định kết quả kiểm tra tồn kho.
+In `@ApplicationModuleTest` defaulting to `STANDALONE`, Spring creates `orders`'s real service without bootstrapping the implementation in `catalog`. Therefore, the test will use `@MockitoBean StockAvailability` to determine the stock check result.
 
-## 5. Controller: quy định rõ response contract
+## 5. Controller: Explicitly Defining the Response Contract
 
 ```java
 // src/main/java/com/acme/shop/orders/web/OrderController.java
@@ -288,27 +288,27 @@ public class OrderController {
 }
 ```
 
-Các lựa chọn trong controller có ý nghĩa:
+The choices in the controller are intentional:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `@RequestBody` | Chuyển JSON request body thành `CreateOrderRequest` |
-| `@Valid` | Yêu cầu Bean Validation kiểm tra các ràng buộc trên DTO |
-| `@NotBlank` + `@Pattern` | SKU không rỗng và phải có định dạng như `BK-42` |
-| `@NotNull` + `@Min` + `@Max` | Quantity bắt buộc, nằm từ 1 đến 5 |
-| `consumes = application/json` | Chỉ chấp nhận body với media type hỗ trợ |
-| `produces = application/json` | Công bố media type của response thành công |
-| `ResponseEntity.created(...)` | Trả `201 Created` và header `Location` |
+| `@RequestBody` | Converts JSON request body into `CreateOrderRequest` |
+| `@Valid` | Instructs Bean Validation to check constraints on the DTO |
+| `@NotBlank` + `@Pattern` | SKU must be non-blank and follow a format like `BK-42` |
+| `@NotNull` + `@Min` + `@Max` | Quantity is required, between 1 and 5 |
+| `consumes = application/json` | Only accepts bodies with supported media type |
+| `produces = application/json` | Declares media type of the success response |
+| `ResponseEntity.created(...)` | Returns `201 Created` and `Location` header |
 
-**Vì sao `Integer` thay cho `int`?** Trường JSON thiếu `quantity` có thể bind thành `null` và bị `@NotNull` phát hiện. Nếu dùng kiểu nguyên thủy `int`, giá trị mặc định hoặc hành vi deserialization có thể che khuất sự khác biệt giữa **thiếu field** và **giá trị 0**.
+**Why `Integer` instead of `int`?** A JSON payload missing `quantity` can bind to `null` and be caught by `@NotNull`. Using primitive `int` could let default values or deserialization behavior obscure the difference between **missing field** and **value 0**.
 
-**Lưu ý về Bean Validation:** `@Valid` chỉ kích hoạt việc kiểm tra khi có validator tương thích trên classpath, thường thông qua `spring-boot-starter-validation`. Nếu thiếu starter/provider, test validation có thể không diễn ra như mong đợi.
+**Note on Bean Validation:** `@Valid` only triggers validation when a compatible validator is on the classpath, typically via `spring-boot-starter-validation`. Without the starter/provider, validation tests may not behave as expected.
 
-## 6. Chuẩn hóa lỗi bằng ProblemDetail
+## 6. Standardizing Errors with ProblemDetail
 
-Nếu không thống nhất error contract, client rất khó phân biệt `400` do JSON sai với `400` do dữ liệu vi phạm ràng buộc. Spring Framework 6 hỗ trợ `ProblemDetail` theo **RFC 9457**.
+Without a consistent error contract, clients struggle to distinguish a `400` from malformed JSON from a `400` from constraint violations. Spring Framework 6 supports `ProblemDetail` per **RFC 9457**.
 
-Ví dụ JSON khi validation thất bại:
+Example JSON when validation fails:
 
 ```json
 {
@@ -324,13 +324,13 @@ Ví dụ JSON khi validation thất bại:
 }
 ```
 
-Các trường `type`, `title`, `status`, `detail`, `instance` là thành phần chuẩn của problem details. `code` và `violations` là **extension do ứng dụng tự thiết kế**, không phải field mà mọi Spring Boot API tự động trả giống nhau.
+The fields `type`, `title`, `status`, `detail`, and `instance` are standard problem detail members. `code` and `violations` are **application-designed extensions**, not fields every Spring Boot API automatically returns identically.
 
-`ProblemDetail` cho phép thêm extension bằng `setProperty(...)`. Khi Jackson serialize kiểu này, các property mở rộng được đưa vào JSON, thuận tiện để client xử lý mã lỗi máy đọc được.
+`ProblemDetail` lets you add extensions using `setProperty(...)`. When Jackson serializes it, extension properties are placed into the JSON, making it convenient for clients to handle machine-readable error codes.
 
-### Cài đặt `@RestControllerAdvice`
+### Implementing `@RestControllerAdvice`
 
-Để xử lý lỗi chuẩn của Spring MVC, ta mở rộng `ResponseEntityExceptionHandler` thay vì viết các `@ExceptionHandler` chồng lấn cho cùng một loại exception:
+To handle standard Spring MVC errors, extend `ResponseEntityExceptionHandler` instead of writing overlapping `@ExceptionHandler` methods for the same exception types:
 
 ```java
 // src/main/java/com/acme/shop/orders/web/OrderErrorAdvice.java
@@ -445,24 +445,24 @@ public class OrderErrorAdvice extends ResponseEntityExceptionHandler {
 }
 ```
 
-`handleMethodArgumentNotValid`, `handleHttpMessageNotReadable` và `handleHttpMediaTypeNotSupported` là những điểm mở rộng có chữ ký phù hợp **Spring Framework 6.2**. Nếu trực tiếp thêm `@ExceptionHandler(MethodArgumentNotValidException.class)` trong subclass của `ResponseEntityExceptionHandler`, có thể tạo xử lý trùng với exception handler kế thừa. Dùng override như trên giúp tránh vấn đề đó.
+`handleMethodArgumentNotValid`, `handleHttpMessageNotReadable`, and `handleHttpMediaTypeNotSupported` are extension hooks with signatures matching **Spring Framework 6.2**. Directly adding `@ExceptionHandler(MethodArgumentNotValidException.class)` in a subclass of `ResponseEntityExceptionHandler` can create duplicate mappings with the inherited handler. Overriding as shown above avoids that issue.
 
-### Tại sao không trả nguyên nội dung exception?
+### Why Not Return Raw Exception Messages?
 
-Không đưa trực tiếp `exception.getMessage()`, stack trace, thông tin database hoặc giá trị đầu vào nhạy cảm vào JSON lỗi. Một lỗi parsing có thể chứa chi tiết kỹ thuật từ Jackson; một lỗi validation có thể mang **rejected value**. Hợp đồng public nên trả:
+Do not place `exception.getMessage()`, stack traces, database details, or sensitive input values directly into error JSON. A parsing error can expose Jackson technical details; a validation error can carry the **rejected value**. The public contract should return:
 
-- Status phù hợp.
-- `code` ngắn, ổn định cho máy xử lý.
-- `detail` có ý nghĩa nhưng không để lộ dữ liệu nhạy cảm.
-- Với validation: tên field và thông điệp an toàn, khi cần.
+- An appropriate status.
+- A short, stable, machine-readable `code`.
+- A meaningful `detail` that does not leak sensitive data.
+- For validation: field names and safe messages, when needed.
 
-Thứ tự các lỗi validation không nên là một phần của hợp đồng trừ khi nhóm có lý do chính đáng. Ví dụ đã sắp theo tên field cho dễ quan sát, nhưng assertion vẫn nên kiểm tra **tập field** hơn là đòi thứ tự.
+The order of validation errors should not be part of the contract unless the team has a specific reason. The example sorts by field name for readability, yet assertions should still check **the set of fields** rather than requiring order.
 
-**Content-Type:** Khi Spring MVC serialize `ProblemDetail` với JSON converter, response thường có `application/problem+json`. Đừng nhầm kiểu media này với `application/json` của response thành công.
+**Content-Type:** When Spring MVC serializes `ProblemDetail` with a JSON converter, the response usually has `application/problem+json`. Do not confuse this media type with `application/json` of success responses.
 
-## 7. Chuẩn bị `@ApplicationModuleTest` và `MockMvc`
+## 7. Preparing `@ApplicationModuleTest` and `MockMvc`
 
-Gradle Groovy DSL, với phiên bản Spring Boot/Spring Modulith được quản lý tương thích:
+Gradle Groovy DSL, with compatible Spring Boot/Spring Modulith versions managed:
 
 ```groovy
 dependencies {
@@ -475,7 +475,7 @@ dependencies {
 }
 ```
 
-Đặt bài test **bên dưới module `orders`**, không phải package root toàn ứng dụng:
+Place the test **under the `orders` module**, not the root application package:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersResponseContractTests.java
@@ -500,19 +500,19 @@ class OrdersResponseContractTests {
     @MockitoBean
     StockAvailability stock;
 
-    // Các phương thức @Test ở các mục tiếp theo.
+    // @Test methods in the following sections.
 }
 ```
 
-`@ApplicationModuleTest` mặc định bootstrap **`STANDALONE`** và dùng `webEnvironment = MOCK`. Bài test khởi tạo controller, advice và service của `orders` theo Spring context, nhưng không cần bean thật ở `catalog`.
+`@ApplicationModuleTest` defaults to **`STANDALONE`** bootstrapping and `webEnvironment = MOCK`. The test initializes `orders`'s controller, advice, and service in the Spring context without needing real beans from `catalog`.
 
-`@AutoConfigureMockMvc` cấp `MockMvc` cho Spring MVC mock web context; `@MockitoBean` cấp dependency mock ở ranh giới module. Không cần chạy HTTP server thật để kiểm tra response contract ở đây.
+`@AutoConfigureMockMvc` provides `MockMvc` for the Spring MVC mock web context; `@MockitoBean` provides the mock dependency at the module boundary. No real HTTP server is needed to test the response contract here.
 
-**Điểm khác với `@WebMvcTest`:** MVC slice thường mock cả service nghiệp vụ, còn bài `@ApplicationModuleTest` này thực sự đi qua `OrderSubmissionService` của module `orders`. Nhờ vậy, response test cũng xác minh cách web adapter giao tiếp với hợp đồng nghiệp vụ bên trong module.
+**Difference from `@WebMvcTest`:** An MVC slice typically mocks the business service as well, whereas this `@ApplicationModuleTest` genuinely runs through the `orders` module's `OrderSubmissionService`. As a result, the response tests also verify how the web adapter communicates with the internal business contract.
 
-## 8. Kiểm tra response thành công: 201, JSON, Location
+## 8. Testing Success Responses: 201, JSON, Location
 
-Thêm static imports vào `OrdersResponseContractTests`:
+Add static imports to `OrdersResponseContractTests`:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -531,7 +531,7 @@ import static org.springframework.test.web.servlet.result
 import org.springframework.http.MediaType;
 ```
 
-Kiểm thử hợp đồng thành công:
+Test the success contract:
 
 ```java
 @Test
@@ -559,33 +559,33 @@ void createsOrderWithExpectedResponse() throws Exception {
 }
 ```
 
-**Tại sao kiểm tra cả Mockito?** Response có thể đúng do một implementation giả lập không đi qua hợp đồng module khác. Assertion `then(stock).should()` khẳng định luồng xử lý từ controller đến service đã thực sự hỏi cổng `StockAvailability` với dữ liệu mong đợi.
+**Why also verify Mockito?** A response could pass due to a stubbed path that never crosses the other module's contract. The `then(stock).should()` assertion confirms the flow from controller to service genuinely queried the `StockAvailability` port with the expected arguments.
 
-`Location` trong ví dụ là **URI tương đối** hợp lệ do controller chủ động thiết lập. Nếu API thực của nhóm yêu cầu URL tuyệt đối, hãy xây dựng URI đúng trong controller và điều chỉnh assertion; không nên mặc định mọi response 201 phải tự sinh một `Location`.
+`Location` in the example is a valid **relative URI** explicitly set by the controller. If your team's real API requires an absolute URL, build the proper URI in the controller and adjust the assertion; do not assume every 201 response automatically generates a `Location`.
 
-### Có nên so sánh toàn bộ JSON dưới dạng chuỗi?
+### Should You Compare the Entire JSON as a String?
 
-Không nên dùng:
+Avoid using:
 
 ```java
-// Dễ giòn khi thứ tự field hoặc khoảng trắng đổi.
+// Fragile when field ordering or whitespace changes.
 // .andExpect(content().string(
 //         "{\"id\":\"ord-bk-42-2\",...}"));
 ```
 
-Jackson không cam kết mọi cách cấu hình đều giữ thứ tự các property giống nhau. `jsonPath("$.field")` hoặc so sánh JSON theo ngữ nghĩa giúp assertion tập trung vào nội dung hợp đồng.
+Jackson does not guarantee identical property ordering across all configurations. `jsonPath("$.field")` or semantic JSON comparison keeps assertions focused on contract content.
 
-Nếu một API có yêu cầu chính thức rằng body **chỉ** chứa một số field và không được thêm field khác, có thể bổ sung kiểm tra schema/JSON contract riêng. Đừng tùy tiện so sánh cả chuỗi JSON khi thứ tự không phải yêu cầu nghiệp vụ.
+If an API officially requires that a body contain **only** specific fields and no extra fields, add a separate schema/JSON contract check. Do not casually compare whole JSON strings when ordering is not a business requirement.
 
-## 9. Vi phạm Bean Validation: 400 INVALID_INPUT
+## 9. Bean Validation Violations: 400 INVALID_INPUT
 
-Bây giờ gửi DTO hợp lệ về cú pháp JSON nhưng **sai ràng buộc**:
+Now send a syntactically valid JSON DTO that **violates constraints**:
 
 ```json
 {"sku":"","quantity":0}
 ```
 
-`@NotBlank`, `@Pattern` và `@Min` phát hiện vi phạm trong quá trình xử lý `@Valid @RequestBody`. Với controller của ví dụ, Spring MVC phát sinh `MethodArgumentNotValidException`; `OrderErrorAdvice` chuyển thành `ProblemDetail`.
+`@NotBlank`, `@Pattern`, and `@Min` detect violations while processing `@Valid @RequestBody`. With the example controller, Spring MVC throws `MethodArgumentNotValidException`; `OrderErrorAdvice` turns it into `ProblemDetail`.
 
 ```java
 import static org.hamcrest.Matchers.hasItems;
@@ -609,14 +609,14 @@ void rejectsFieldsThatFailValidation() throws Exception {
 }
 ```
 
-Ở đây kiểm tra **cả hai tầng**:
+Here we verify **both layers**:
 
-- Response có mã lỗi ổn định và danh sách field sai.
-- `StockAvailability` **không được gọi**, vì dữ liệu chưa vượt qua bước validation.
+- The response has a stable error code and the list of invalid fields.
+- `StockAvailability` **is never called**, because data failed validation.
 
-Trong ví dụ, SKU rỗng có thể vi phạm **cả `@NotBlank` và `@Pattern`**. Vì thế test **không đòi đúng hai phần tử** trong `violations`; nó chỉ khẳng định hai field `sku` và `quantity` có lỗi.
+In the example, a blank SKU can violate **both `@NotBlank` and `@Pattern`**. Therefore, the test **does not require exactly two elements** in `violations`; it only asserts that both `sku` and `quantity` have errors.
 
-### Kiểm tra field bắt buộc bị thiếu
+### Testing a Missing Required Field
 
 ```java
 @Test
@@ -635,9 +635,9 @@ void rejectsMissingQuantity() throws Exception {
 }
 ```
 
-Vì DTO dùng `Integer quantity`, trường bị thiếu được chuyển thành `null` và `@NotNull` xử lý. Đó là lỗi **ràng buộc**, không nhất thiết là JSON không đọc được.
+Because the DTO uses `Integer quantity`, the missing field binds as `null` and is handled by `@NotNull`. That is a **constraint error**, not necessarily unreadable JSON.
 
-### Kiểm tra định dạng sai nhưng có dữ liệu
+### Testing Wrong Format with Data Present
 
 ```java
 @Test
@@ -654,17 +654,17 @@ void rejectsSkuWithWrongFormat() throws Exception {
 }
 ```
 
-`@Pattern(regexp = "[A-Z]{2}-[0-9]{2}")` quy định chữ cái viết hoa, hai chữ số. Một ràng buộc định dạng là **quyết định hợp đồng API**; nếu SKU thực tế được phép có dấu gạch dưới, ký tự Unicode hay độ dài khác thì phải sửa regex và test để đúng nghiệp vụ, không giữ pattern ví dụ một cách máy móc.
+`@Pattern(regexp = "[A-Z]{2}-[0-9]{2}")` specifies uppercase letters and two digits. Format constraints are **API contract decisions**; if real SKUs allow underscores, Unicode characters, or other lengths, update the regex and tests to match business rules rather than keeping the sample pattern mechanically.
 
-## 10. JSON sai cú pháp hoặc không bind được DTO: 400 MALFORMED_JSON
+## 10. Malformed JSON or Failed DTO Binding: 400 MALFORMED_JSON
 
-Một JSON không hoàn chỉnh:
+Incomplete JSON:
 
 ```json
 {"sku":"BK-42","quantity":
 ```
 
-không thể được Jackson chuyển thành DTO. Trong Spring MVC, đây thường là `HttpMessageNotReadableException`, được `OrderErrorAdvice` ánh xạ thành `MALFORMED_JSON`.
+cannot be converted into a DTO by Jackson. In Spring MVC, this is typically `HttpMessageNotReadableException`, mapped by `OrderErrorAdvice` to `MALFORMED_JSON`.
 
 ```java
 @Test
@@ -684,7 +684,7 @@ void rejectsBrokenJsonBeforeBusinessLogic() throws Exception {
 }
 ```
 
-Một JSON **đúng cú pháp** vẫn có thể gây lỗi đọc khi kiểu dữ liệu không tương thích:
+**Syntactically valid** JSON can still cause a read error when types are incompatible:
 
 ```java
 @Test
@@ -702,9 +702,9 @@ void rejectsWrongJsonType() throws Exception {
 }
 ```
 
-**Phân biệt rõ:** `"quantity":"two"` không thể được chuyển thành `Integer`, nên lỗi xảy ra ở **deserialization/binding** trước `@Min`. Ngược lại `"quantity":0` bind thành công, sau đó mới bị `@Min` từ chối.
+**Distinguish clearly:** `"quantity":"two"` cannot be converted into `Integer`, so the failure occurs during **deserialization/binding** before `@Min`. Conversely, `"quantity":0` binds successfully and is subsequently rejected by `@Min`.
 
-### Không gửi request body
+### Omitting the Request Body
 
 ```java
 @Test
@@ -719,26 +719,26 @@ void rejectsMissingRequestBody() throws Exception {
 }
 ```
 
-Vì `@RequestBody` mặc định `required = true`, body thiếu sẽ gây lỗi đọc request. Nếu nhóm muốn phân biệt `EMPTY_BODY` với `MALFORMED_JSON`, cần xây một cơ chế phân loại rõ ràng hơn, nhưng **không tự suy** rằng Spring luôn trả hai mã lỗi khác nhau.
+Because `@RequestBody` defaults to `required = true`, a missing body triggers a request-reading error. If the team wants to distinguish `EMPTY_BODY` from `MALFORMED_JSON`, build an explicit classification mechanism, rather than **assuming** Spring always returns two distinct error codes.
 
-### Cẩn thận với unknown JSON fields
+### Watch Out for Unknown JSON Fields
 
 ```json
 {"sku":"BK-42","quantity":2,"unexpected":"value"}
 ```
 
-không mặc nhiên trả 400. Hành vi khi gặp JSON property lạ phụ thuộc cấu hình Jackson, đặc biệt `FAIL_ON_UNKNOWN_PROPERTIES` và các annotation về deserialization. Trong cấu hình Spring Boot phổ biến, trường lạ có thể bị bỏ qua.
+does not automatically return 400. Behavior on unknown JSON properties depends on Jackson configuration, notably `FAIL_ON_UNKNOWN_PROPERTIES` and deserialization annotations. In common Spring Boot configurations, unknown fields may be ignored.
 
-Nếu API phải **từ chối field không khai báo**, hãy bật chính sách deserialization phù hợp và thêm test riêng; đừng viết assertion 400 chỉ vì suy đoán về Jackson mặc định.
+If the API must **reject undeclared fields**, enable the appropriate deserialization policy and add a dedicated test; do not write a 400 assertion based on assumptions about Jackson's defaults.
 
-## 11. Content-Type sai: 415, Accept không phù hợp: 406
+## 11. Wrong Content-Type: 415, Incompatible Accept: 406
 
-Hai header dễ bị nhầm:
+Two easily confused headers:
 
-- `Content-Type`: **client đang gửi dữ liệu ở định dạng nào**.
-- `Accept`: **client chấp nhận định dạng response nào**.
+- `Content-Type`: **which format the client is sending data in**.
+- `Accept`: **which response formats the client accepts**.
 
-Controller đã khai báo:
+The controller declared:
 
 ```java
 @PostMapping(
@@ -747,7 +747,7 @@ Controller đã khai báo:
 )
 ```
 
-Vì vậy một request gửi body `text/plain` sẽ không thỏa điều kiện `consumes`:
+Thus, a request sending a `text/plain` body will not satisfy `consumes`:
 
 ```java
 @Test
@@ -763,9 +763,9 @@ void rejectsUnsupportedRequestMediaType() throws Exception {
 }
 ```
 
-Trong ví dụ, `handleHttpMediaTypeNotSupported` đã chuẩn hóa lỗi này. Nếu ứng dụng không có custom advice, **chỉ nên mặc định status 415**, không giả định body có `code` giống ví dụ.
+In the example, `handleHttpMediaTypeNotSupported` standardized this error. If an application has no custom advice, **only expect status 415 by default**, without assuming the body has a `code` like the example.
 
-Ngược lại, khi client yêu cầu một response chỉ có `application/xml` nhưng endpoint chỉ công bố JSON:
+Conversely, when the client demands a response accepting only `application/xml` while the endpoint only produces JSON:
 
 ```java
 @Test
@@ -782,13 +782,13 @@ void rejectsUnsupportedResponseFormat() throws Exception {
 }
 ```
 
-Đây là **406 Not Acceptable** từ cơ chế content negotiation. Bài test chỉ kiểm tra status, vì cấu trúc body của lỗi 406 có thể khác và cần được chuẩn hóa riêng nếu nhóm muốn coi đó là API contract.
+This is **406 Not Acceptable** from content negotiation. The test only checks status, because the error body structure of 406 may vary and should be standardized explicitly if the team treats it as part of the API contract.
 
-Một lỗi khác là client quên gửi `Content-Type` trong POST. Tùy converter và `consumes`, request có thể bị từ chối trước validation. Không nên áp khẳng định JSON body ở mọi request khi media type không được xác định đúng.
+Another error is a client forgetting to send `Content-Type` on POST. Depending on converters and `consumes`, the request may be rejected before validation. Do not apply JSON body assertions uniformly across requests when the media type is not properly specified.
 
-## 12. Lỗi nghiệp vụ: 409 OUT_OF_STOCK
+## 12. Business Error: 409 OUT_OF_STOCK
 
-Đến đây client đã gửi JSON hợp lệ và DTO đã vượt qua validation. Tuy nhiên, tồn kho có thể không đủ:
+At this stage, the client sent valid JSON and the DTO passed validation. However, inventory may be insufficient:
 
 ```java
 @Test
@@ -813,46 +813,46 @@ void returnsConflictWhenStockIsInsufficient() throws Exception {
 }
 ```
 
-So sánh với `400 INVALID_INPUT`:
+Comparison with `400 INVALID_INPUT`:
 
 | | `400 INVALID_INPUT` | `409 OUT_OF_STOCK` |
 | --- | --- | --- |
-| JSON được đọc thành DTO? | Có | Có |
-| Bean Validation thành công? | Không | Có |
-| `OrderSubmissionService` được gọi? | Không | Có |
-| `StockAvailability` được gọi? | Không | Có |
-| Nên hướng client làm gì? | Sửa field/format request | Thay đổi số lượng hoặc xử lý điều kiện tồn kho |
+| JSON parsed into DTO? | Yes | Yes |
+| Bean Validation succeeded? | No | Yes |
+| `OrderSubmissionService` called? | No | Yes |
+| `StockAvailability` called? | No | Yes |
+| What should the client do? | Fix request fields/format | Change quantity or handle inventory condition |
 
-Việc chọn `409` là **hợp đồng HTTP của ví dụ**, phù hợp với tình trạng không thể thực hiện thao tác do xung đột với trạng thái hiện tại. Một số API có thể chọn mã lỗi nghiệp vụ khác nếu có quy ước rõ ràng. Điều quan trọng là chọn một quy tắc **nhất quán**, có test bảo vệ và tài liệu cho client.
+Choosing `409` is the **example's HTTP contract**, fitting a situation where the operation cannot proceed due to conflict with current state. Some APIs may pick another business status code under a clear convention. What matters is choosing a **consistent** rule, protecting it with tests, and documenting it for clients.
 
-Đối với lỗi bất ngờ không được xử lý, không nên trả `200` kèm `{"success":false}` rồi coi như thành công. Cần trả status thích hợp và ghi log chi tiết ở phía server, nhưng không tiết lộ stack trace hoặc thông tin nội bộ trong body public.
+For unexpected unhandled errors, do not return `200` with `{"success":false}` and treat it as success. Return an appropriate status and log details server-side, without exposing stack traces or internal details in the public body.
 
-## 13. Tránh assertion quá giòn hoặc quá yếu
+## 13. Avoiding Overly Brittle or Overly Weak Assertions
 
-Khi kiểm thử lỗi đầu vào, có hai cực đoan:
+When testing input errors, there are two extremes:
 
-1. **Quá yếu:** chỉ kiểm tra `400`, không biết đó là JSON sai cú pháp hay validation.
-2. **Quá giòn:** so sánh nguyên văn toàn bộ thông điệp validation, thứ tự lỗi hoặc chuỗi JSON, khiến test thất bại khi chỉ đổi locale hoặc khoảng trắng.
+1. **Too weak:** only checking `400`, without knowing whether it was malformed JSON or validation.
+2. **Too brittle:** comparing the entire validation message verbatim, error ordering, or raw JSON strings, causing tests to fail on locale or whitespace changes.
 
-Mức kiểm tra gợi ý:
+Recommended assertion granularity:
 
-| Thành phần | Có nên khóa bằng assertion? | Ghi chú |
+| Element | Lock with Assertions? | Notes |
 | --- | --- | --- |
-| HTTP status | Có | Quy tắc quan trọng nhất |
-| Mã lỗi máy đọc được `code` | Có | Ổn định để client xử lý |
-| Danh sách tên field sai | Có khi error contract công bố | So tập/có chứa, tránh thứ tự |
-| Giá trị `status` trong `ProblemDetail` | Có nếu trả ProblemDetail | Phải khớp HTTP status |
-| `Content-Type` tương thích | Nên | `application/json` hoặc `application/problem+json` |
-| Từng từ trong thông điệp `message` | Chỉ khi là hợp đồng chính thức | Localization và wording dễ thay đổi |
-| Nội dung `exception.getMessage()` | Không | Có thể chứa dữ liệu kỹ thuật/nhạy cảm |
-| Toàn bộ chuỗi JSON theo thứ tự byte | Không, trừ yêu cầu đặc biệt | Thứ tự property/whitespace không phải ngữ nghĩa JSON |
-| Gọi dependency ngoài module khi input sai | Nên khẳng định không được gọi | Bảo vệ thứ tự validation → business |
+| HTTP status | Yes | Most important rule |
+| Machine-readable `code` | Yes | Stable for client handling |
+| List of invalid field names | Yes, when published in error contract | Check set/containment, avoid ordering |
+| `status` value in `ProblemDetail` | Yes, if returning ProblemDetail | Must match HTTP status |
+| Compatible `Content-Type` | Recommended | `application/json` or `application/problem+json` |
+| Exact wording in `message` | Only when part of formal contract | Localization and wording change easily |
+| `exception.getMessage()` text | No | May contain technical/sensitive data |
+| Byte-exact full JSON string | No, unless specially required | Property order/whitespace are not JSON semantics |
+| Calls to cross-module dependencies on bad input | Should assert no interactions | Protects validation → business ordering |
 
-`ProblemDetail` cũng có trường `instance` có thể được framework điền theo URI của request. Nếu test không cam kết trường này, đừng buộc nó phải bằng một giá trị cố định.
+`ProblemDetail` also has an `instance` field that the framework may populate from the request URI. If tests do not commit to this field, do not force it to equal a fixed value.
 
-### Test theo bảng dữ liệu lỗi
+### Table-Driven Error Tests
 
-Khi nhiều trường hợp chỉ khác request và mã lỗi, có thể dùng JUnit parameterized tests để giảm trùng lặp:
+When multiple cases differ only in request payload and error code, you can use JUnit parameterized tests to reduce duplication:
 
 ```java
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -890,47 +890,47 @@ invalidPayloads() {
 }
 ```
 
-Đây là các phương thức **bổ sung trong `OrdersResponseContractTests`**; các import của `mvc`, `stock`, `post`, `status`, `jsonPath` đã được giới thiệu ở trên.
+These are **additional methods in `OrdersResponseContractTests`**; imports for `mvc`, `stock`, `post`, `status`, and `jsonPath` were introduced above.
 
-Nên giữ một hoặc hai test riêng giàu assertion cho mỗi loại lỗi quan trọng. Bảng dữ liệu giúp mở rộng coverage, nhưng đừng đánh mất khả năng giải thích vì sao một request bị từ chối.
+Keep one or two dedicated assertion-rich tests for each important error category. Parameterized tables expand coverage, but do not lose the clarity explaining why a request was rejected.
 
-## 14. Những điểm khó thường gặp
+## 14. Common Pitfalls
 
-### A. `@Valid` không hoạt động
+### A. `@Valid` Does Not Trigger
 
-Nếu request `quantity=0` vẫn đi tới `OrderSubmissionService`, kiểm tra:
+If a `quantity=0` request still reaches `OrderSubmissionService`, check:
 
-- Có `@Valid` trên `@RequestBody CreateOrderRequest` không?
-- DTO có `@Min`/`@NotBlank`/`@NotNull` phù hợp không?
-- Có Bean Validation provider trong classpath không?
-- Controller có khai báo `BindingResult` ngay sau tham số, khiến Spring chuyển lỗi tới controller tự xử lý không?
+- Is `@Valid` present on `@RequestBody CreateOrderRequest`?
+- Does the DTO have the proper `@Min`/`@NotBlank`/`@NotNull` annotations?
+- Is a Bean Validation provider on the classpath?
+- Did the controller declare `BindingResult` immediately after the parameter, causing Spring to hand errors to the controller itself?
 
-`@Valid` tự nó không phải ràng buộc; nó yêu cầu chạy validation trên DTO có những constraint thực sự.
+`@Valid` itself is not a constraint; it instructs validation to run on a DTO carrying actual constraints.
 
-### B. Bắt nhầm loại validation exception
+### B. Catching the Wrong Validation Exception Type
 
-Trong Spring Framework 6.1+, kiểm tra `@Valid @RequestBody` trên DTO thường có lỗi `MethodArgumentNotValidException`. Nhưng nếu gắn constraint **trực tiếp lên method parameter**, Spring MVC có thể dùng **`HandlerMethodValidationException`**.
+In Spring Framework 6.1+, `@Valid @RequestBody` on a DTO typically raises `MethodArgumentNotValidException`. However, if constraints are placed **directly on method parameters**, Spring MVC may use **`HandlerMethodValidationException`**.
 
-Ví dụ:
+Example:
 
 ```java
-// Đây là phương thức minh họa một kiểu ràng buộc KHÁC:
+// Method illustrating a DIFFERENT constraint style:
 @GetMapping("/orders/lookup")
 public String byQuantity(@RequestParam @Min(1) int quantity) {
     return "ok";
 }
 ```
 
-Nếu ứng dụng dùng cách này, error advice cần xử lý `HandlerMethodValidationException` (ví dụ override phương thức tương ứng của `ResponseEntityExceptionHandler`) để giữ error contract thống nhất. Đừng cho rằng mọi validation failure luôn đi qua `handleMethodArgumentNotValid`.
+If an application uses this style, the error advice must handle `HandlerMethodValidationException` (e.g., overriding the corresponding `ResponseEntityExceptionHandler` method) to keep the error contract consistent. Do not assume all validation failures always go through `handleMethodArgumentNotValid`.
 
-### C. Không đúng status do Spring Security
+### C. Wrong Status Due to Spring Security
 
-Khi Spring Security đã được cấu hình, POST có thể trả **401/403** trước khi đi tới controller vì chưa xác thực hoặc thiếu CSRF token. Lúc đó test chưa chứng minh được validation/response contract.
+When Spring Security is configured, POST may return **401/403** before reaching the controller due to missing authentication or CSRF token. In that state, the test has not verified the validation/response contract.
 
-Với endpoint cần đăng nhập, test phải gửi principal và CSRF tương ứng:
+For endpoints requiring login, the test must send a matching principal and CSRF token:
 
 ```java
-// Cần spring-security-test trong test classpath.
+// Requires spring-security-test on the test classpath.
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request
@@ -946,44 +946,44 @@ mvc.perform(post("/orders")
         .andExpect(status().isCreated());
 ```
 
-Ví dụ giả định chính sách cho phép role `CUSTOMER` và mock tồn kho đã được cấu hình trả true. Không mặc định tắt filter bằng `@AutoConfigureMockMvc(addFilters = false)` chỉ để bài test xanh: như vậy có thể bỏ qua một phần hợp đồng security quan trọng.
+The example assumes the policy permits role `CUSTOMER` and the stock mock is configured to return true. Do not disable filters by default with `@AutoConfigureMockMvc(addFilters = false)` just to make tests pass: doing so can bypass an essential part of the security contract.
 
-### D. Controller advice không có trong module context
+### D. Controller Advice Missing from Module Context
 
-Nếu lỗi đáng lẽ có `{"code":"INVALID_INPUT"}` nhưng response lại là body mặc định, hãy xác minh `OrderErrorAdvice`:
+If an error expected to include `{"code":"INVALID_INPUT"}` returns a default body instead, verify `OrderErrorAdvice`:
 
-- Có `@RestControllerAdvice` không?
-- Có được đặt trong phạm vi module `orders` mà `@ApplicationModuleTest` bootstraps không?
-- Có `@ControllerAdvice` khác bắt cùng loại exception và cạnh tranh thứ tự xử lý không?
-- Có lỗi serialization khi tạo `ProblemDetail` không?
+- Is it annotated with `@RestControllerAdvice`?
+- Is it located within the `orders` module scope bootstrapped by `@ApplicationModuleTest`?
+- Is another `@ControllerAdvice` catching the same exception type and competing in ordering?
+- Was there a serialization error when constructing `ProblemDetail`?
 
-Không sửa test để “chấp nhận mọi JSON lỗi” trước khi hiểu lý do advice bị bỏ qua.
+Do not relax tests to "accept any error JSON" before understanding why the advice was bypassed.
 
-### E. Test serialization xanh nhưng transaction vẫn sai
+### E. Serialization Tests Pass While Transactions Remain Broken
 
-Ví dụ dùng service không có database; `201` không chứng minh đơn hàng đã được lưu. Với application thực, phải có test tích hợp repository, transaction, và nếu phát sự kiện thì kiểm tra sự kiện được phát/consume đúng.
+The example uses a service without a database; `201` does not prove an order was persisted. For real applications, include integration tests for repositories, transactions, and—if events are published—tests proving events are emitted/consumed properly.
 
-## 15. Bảng chẩn đoán nhanh
+## 15. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| HTTP 200 thay vì 201 | Controller trả object trực tiếp thay vì `ResponseEntity.created(...)` | Xác nhận contract status và sửa response |
-| Không có header `Location` | Chưa tạo URI khi trả 201 | Kiểm tra `ResponseEntity.created(...)` |
-| Body không có field `state` | DTO/serializer thay đổi | Xem Java record và JSON mapping |
-| Input `quantity=0` vẫn trả 201 | Validator không chạy hoặc thiếu annotation | Kiểm tra `@Valid` và validation starter |
-| JSON hỏng trả cùng mã lỗi với validation | Exception handler gộp cả hai | Phân biệt lỗi đọc JSON và lỗi ràng buộc |
-| 415 thay vì 400 | Request gửi sai `Content-Type` | Kiểm tra `consumes` và header client |
-| 406 thay vì 201 | `Accept` không phù hợp với `produces` | Sửa yêu cầu media type hoặc công bố format đúng |
-| 409 bị biến thành 500 | `OutOfStockException` không được advice xử lý | Kiểm tra `@ExceptionHandler` |
-| POST trả 403 trước mọi assertion | Security hoặc CSRF | Cấu hình người dùng test/token phù hợp |
-| `NoSuchBeanDefinitionException: StockAvailability` | Module `catalog` không chạy trong STANDALONE | Dùng `@MockitoBean` hoặc chọn bootstrap mode có chủ đích |
-| Test trông đúng nhưng dùng nhầm controller | Lớp test đặt ngoài module mục tiêu | Đặt test ở `com.acme.shop.orders` hoặc khai báo module rõ |
-| Test HTTP xanh nhưng `verify()` đỏ | Phụ thuộc tĩnh xuyên module sai | Sửa dependency; HTTP success không hợp thức hóa vi phạm |
-| Test HTTP xanh nhưng event/database lỗi | Mock không chạy các tài nguyên thật | Bổ sung integration/module tests thích hợp |
+| HTTP 200 instead of 201 | Controller returns object directly instead of `ResponseEntity.created(...)` | Confirm contract status and fix response |
+| Missing `Location` header | URI not built when returning 201 | Check `ResponseEntity.created(...)` |
+| Body lacks `state` field | DTO/serializer changed | Check Java record and JSON mapping |
+| `quantity=0` still returns 201 | Validator did not run or annotations missing | Check `@Valid` and validation starter |
+| Broken JSON returns same error code as validation | Exception handler merges both | Separate JSON read errors from constraint errors |
+| 415 instead of 400 | Request sent with wrong `Content-Type` | Check `consumes` and client headers |
+| 406 instead of 201 | `Accept` incompatible with `produces` | Fix requested media type or declare supported format |
+| 409 turns into 500 | `OutOfStockException` not handled by advice | Check `@ExceptionHandler` |
+| POST returns 403 before assertions | Security or CSRF | Configure appropriate test user/token |
+| `NoSuchBeanDefinitionException: StockAvailability` | `catalog` module not running in STANDALONE | Use `@MockitoBean` or deliberately select bootstrap mode |
+| Test looks valid yet hits wrong controller | Test class placed outside target module | Place test in `com.acme.shop.orders` or declare module explicitly |
+| HTTP tests pass while `verify()` fails | Invalid static cross-module dependency | Fix dependency; HTTP success does not legitimize violations |
+| HTTP tests pass while events/database fail | Mocks skip real resources | Add appropriate integration/module tests |
 
-## 16. Đưa response contract vào CI
+## 16. Bringing Response Contracts Into CI
 
-Bài kiểm thử HTTP bảo vệ **hành vi web adapter**; quality gate kiến trúc vẫn cần một kiểm tra độc lập:
+HTTP tests protect **web adapter behavior**; the architecture quality gate still needs an independent check:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -1001,77 +1001,77 @@ class ModuleArchitectureTests {
 }
 ```
 
-Khi có quy tắc `allowedDependencies`, hãy khai báo trên package module phù hợp và để `verify()` kiểm tra. Một web adapter trả JSON đúng **không tự chứng minh** nó không truy cập lớp nội bộ của module khác.
+When `allowedDependencies` rules exist, declare them on the appropriate module package and let `verify()` check them. A web adapter returning valid JSON **does not prove** it avoids accessing internal classes of another module.
 
-| Lớp kiểm thử | Điều đang được bảo vệ |
+| Test Layer | What Is Protected |
 | --- | --- |
-| `ApplicationModules.verify()` | Dependency tĩnh và ranh giới module |
-| `@ApplicationModuleTest` + MockMvc | Response thành công, binding, validation, error advice, wiring nội bộ module |
-| Test security | Authentication, authorization, CSRF theo cấu hình thật |
-| Test database/transaction | Lưu, đọc dữ liệu và ranh giới commit/rollback |
-| Test sự kiện | Publish/consume sự kiện và tương tác module |
-| Test tích hợp HTTP qua server thật | Đặc tính container, network, filter và cấu hình khi cần |
+| `ApplicationModules.verify()` | Static dependencies and module boundaries |
+| `@ApplicationModuleTest` + MockMvc | Success responses, binding, validation, error advice, internal module wiring |
+| Security tests | Authentication, authorization, CSRF per real configuration |
+| Database/transaction tests | Saving, reading data, and commit/rollback boundaries |
+| Event tests | Event publishing/consumption and module collaboration |
+| Live-server HTTP integration tests | Container characteristics, networking, filters, and config when needed |
 
-Trong dự án đã cài các phụ thuộc test, chạy qua Gradle:
+In a project with test dependencies installed, run via Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Với các nhóm integration test tách task/profile, CI phải chạy **đúng tất cả nhóm bắt buộc**. Đừng cho rằng chạy `test` mặc định đã bao gồm Testcontainers hoặc end-to-end khi build tool có cấu hình riêng.
+For integration test groups separated into distinct tasks/profiles, CI must run **all required groups**. Do not assume the default `test` task includes Testcontainers or end-to-end tests when the build tool defines separate configurations.
 
-**Cách đặt quality gate hợp lý:** đầu tiên kiểm tra module model và phụ thuộc bằng `verify()`, sau đó chạy response/validation contract tests, tiếp đến là những test integration thật sự cần để kiểm chứng giao dịch và sự kiện.
+**A sensible quality gate order:** first verify the module model and dependencies with `verify()`, then run response/validation contract tests, followed by the integration tests genuinely needed to verify transactions and events.
 
-## 17. Bài thực hành
+## 17. Hands-On Exercise
 
-**Bối cảnh:** Nhóm phát triển module `orders` có endpoint tạo đơn. Đội tích hợp muốn hệ thống trả lỗi có mã ổn định để UI phân biệt dữ liệu nhập sai với lỗi hết hàng.
+**Scenario:** The team is building the `orders` module with an order-creation endpoint. The integration team wants stable error codes so the UI can distinguish bad input from out-of-stock errors.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo `ShopApplication`, module `orders` và `catalog` theo cây package ở mục 3.
-2. Viết `StockAvailability`, `OrderSubmission`, `PlacedOrder`, `OrderSubmissionService`, `OutOfStockException`.
-3. Viết `OrderController` với `@Valid @RequestBody` và các ràng buộc `@NotBlank`, `@Pattern`, `@NotNull`, `@Min`, `@Max`. Đặt giới hạn quantity 1–5.
-4. Tạo `OrderErrorAdvice` dùng `ProblemDetail` và mã `INVALID_INPUT`, `MALFORMED_JSON`, `UNSUPPORTED_MEDIA_TYPE`, `OUT_OF_STOCK`.
-5. Tạo `OrdersResponseContractTests` trong package `orders`, dùng `@ApplicationModuleTest`, `@AutoConfigureMockMvc` và `@MockitoBean StockAvailability`.
-6. Kiểm tra response thành công: **201**, `Content-Type`, `Location`, các field `id/sku/quantity/state`.
-7. Kiểm tra validation: SKU rỗng, định dạng sai, quantity 0, vượt 5, quantity bị thiếu; với mỗi test, xác minh `stock` không được gọi.
-8. Kiểm tra JSON sai cú pháp, kiểu quantity sai, body trống; xác định sự khác biệt giữa `MALFORMED_JSON` và `INVALID_INPUT`.
-9. Kiểm tra `415` cho `text/plain`, `406` khi chỉ chấp nhận XML, `409` khi mock tồn kho trả false.
-10. Bổ sung bài `ApplicationModules.of(ShopApplication.class).verify()` và chạy các test trong CI.
-11. Nếu module `orders` của dự án thật dùng repository hoặc phát `OrderPlaced`, thêm test database, transaction và sự kiện. Không dùng kết quả HTTP 201 làm bằng chứng các hiệu ứng đó đã hoàn tất.
+1. Create `ShopApplication` and the `orders` and `catalog` modules matching the package tree in section 3.
+2. Implement `StockAvailability`, `OrderSubmission`, `PlacedOrder`, `OrderSubmissionService`, and `OutOfStockException`.
+3. Implement `OrderController` with `@Valid @RequestBody` and `@NotBlank`, `@Pattern`, `@NotNull`, `@Min`, `@Max`. Set the quantity limit to 1–5.
+4. Create `OrderErrorAdvice` using `ProblemDetail` and codes `INVALID_INPUT`, `MALFORMED_JSON`, `UNSUPPORTED_MEDIA_TYPE`, `OUT_OF_STOCK`.
+5. Create `OrdersResponseContractTests` in package `orders`, using `@ApplicationModuleTest`, `@AutoConfigureMockMvc`, and `@MockitoBean StockAvailability`.
+6. Test the success response: **201**, `Content-Type`, `Location`, and fields `id/sku/quantity/state`.
+7. Test validation: blank SKU, wrong format, quantity 0, above 5, missing quantity; for each test, verify `stock` has no interactions.
+8. Test malformed JSON, wrong quantity type, empty body; identify the difference between `MALFORMED_JSON` and `INVALID_INPUT`.
+9. Test `415` for `text/plain`, `406` when accepting only XML, and `409` when the stock mock returns false.
+10. Add `ApplicationModules.of(ShopApplication.class).verify()` and run the tests in CI.
+11. If the real `orders` module uses a repository or publishes `OrderPlaced`, add database, transaction, and event tests. Do not use HTTP 201 as proof that those effects completed.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được các lỗi 400, 406, 409, 415 theo nguồn gốc; có response contract ổn định với `ProblemDetail`; kiểm tra được việc input không hợp lệ không chạm tới service ngoài module; và đặt các test trong quality gate phù hợp.
+**Completion criteria:** You can distinguish 400, 406, 409, and 415 errors by origin; maintain a stable response contract with `ProblemDetail`; verify that invalid input never touches external module services; and place the tests in appropriate quality gates.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao chỉ assertion `status().isCreated()` chưa đủ để bảo vệ hợp đồng response của một endpoint tạo tài nguyên?
-2. `@Valid` đóng vai trò gì, và vì sao cần có Bean Validation provider?
-3. `quantity=0` và `quantity="two"` dẫn tới hai loại lỗi nào trong ví dụ?
-4. Vì sao `@NotNull` hữu ích khi DTO dùng `Integer` thay vì `int`?
-5. Khác biệt giữa `400` do JSON không đọc được, `400` do validation và `409` do hết hàng là gì?
-6. Khi nào client nhận `415 Unsupported Media Type`, khi nào nhận `406 Not Acceptable`?
-7. Vì sao không nên trả trực tiếp `exception.getMessage()` hoặc rejected value trong ProblemDetail?
-8. Có nên assertion chính xác thứ tự các lỗi validation trong mảng `violations` không? Khi nào?
-9. Nếu POST trả 403, bạn phải kiểm tra điều gì trước khi cho rằng `@Valid` hoặc advice sai?
-10. `@ApplicationModuleTest` bảo vệ phần nào của module, và vì sao cần `verify()` cùng integration test khác?
+1. Why is `status().isCreated()` alone insufficient to protect the response contract of a resource-creation endpoint?
+2. What role does `@Valid` play, and why is a Bean Validation provider needed?
+3. What two error categories do `quantity=0` and `quantity="two"` lead to in the example?
+4. Why is `@NotNull` useful when the DTO uses `Integer` instead of `int`?
+5. What is the difference between `400` from unreadable JSON, `400` from validation, and `409` from out-of-stock?
+6. When does a client receive `415 Unsupported Media Type` vs. `406 Not Acceptable`?
+7. Why shouldn't `exception.getMessage()` or rejected values be returned directly inside `ProblemDetail`?
+8. Should you assert the exact order of validation errors in the `violations` array? When?
+9. If POST returns 403, what should you check before assuming `@Valid` or the advice is wrong?
+10. Which part of a module does `@ApplicationModuleTest` protect, and why are `verify()` and other integration tests still needed?
 
-## Tổng kết
+## Summary
 
-**Kiểm tra response và lỗi đầu vào** không chỉ là kiểm tra HTTP status. Với module có web adapter, hãy dùng `@ApplicationModuleTest` + `@AutoConfigureMockMvc` để gọi controller và service thật trong module, mock API ngoài module qua `@MockitoBean`, rồi assertion **status, header, Content-Type và các field JSON quan trọng**. Phân biệt `MethodArgumentNotValidException` với `HttpMessageNotReadableException`, `415` do media type và `409` do nghiệp vụ; dùng `ProblemDetail` với mã lỗi ổn định để client xử lý an toàn. Bổ sung assertion **không gọi nghiệp vụ khi input sai**, giữ `ApplicationModules.verify()` trong CI và dùng test database/sự kiện cho các hiệu ứng runtime chưa được kiểm tra bởi web contract tests.
+**Verifying responses and input errors** goes beyond checking HTTP status codes. For modules with web adapters, use `@ApplicationModuleTest` + `@AutoConfigureMockMvc` to exercise the real controller and service inside the module, mock cross-module APIs with `@MockitoBean`, and assert **status, headers, Content-Type, and key JSON fields**. Distinguish `MethodArgumentNotValidException` from `HttpMessageNotReadableException`, `415` from media types, and `409` from business rules; use `ProblemDetail` with stable error codes so clients handle errors safely. Add assertions verifying **business logic is not called on invalid input**, keep `ApplicationModules.verify()` in CI, and use database/event tests for runtime effects not covered by web contract tests.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — ApplicationModuleTest API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html)
 - [Spring Framework 6.2 — Validation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-validation.html)
 - [Spring Framework 6.2 — ResponseEntityExceptionHandler API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/web/servlet/mvc/method/annotation/ResponseEntityExceptionHandler.html)
-- [Spring Framework — Error Responses và ProblemDetail](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html)
+- [Spring Framework — Error Responses and ProblemDetail](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html)
 - [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 - [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html)

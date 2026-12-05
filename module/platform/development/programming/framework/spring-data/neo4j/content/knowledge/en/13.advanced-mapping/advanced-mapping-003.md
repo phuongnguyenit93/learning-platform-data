@@ -1,35 +1,35 @@
-# Phân biệt Map quan hệ động với Map thuộc tính tổng hợp
+# Distinguishing Dynamic Relationship Maps from Composite Property Maps
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hai ý nghĩa khác nhau của Map trong Spring Data Neo4j: tập hợp relationship có kiểu thay đổi lúc chạy và tập hợp property của một node hoặc relationship.
-- Ánh xạ dynamic relationship bằng Map có key là kiểu relationship và value là domain node.
-- Ánh xạ composite property bằng @CompositeProperty.
-- Đọc cấu trúc dữ liệu tương ứng trong Neo4j và viết Cypher để truy vấn.
-- Chọn đúng mô hình, tránh nhầm lẫn giữa một liên kết đồ thị và một nhóm thuộc tính.
+- Distinguish two different meanings of `Map` in Spring Data Neo4j: a set of relationships whose types vary at runtime and a set of properties on a single node or relationship.
+- Map dynamic relationships using a `Map` whose keys are relationship types and whose values are domain nodes.
+- Map composite properties using `@CompositeProperty`.
+- Read the corresponding data structures in Neo4j and write Cypher queries to inspect them.
+- Choose the right model and avoid confusing a graph link with a group of properties.
 
-## 1. Vì sao cần phân biệt hai loại Map?
+## 1. Why Distinguish Between These Two Map Types?
 
-Trong Java, Map là cấu trúc key-value. Tuy nhiên, khi ánh xạ với Neo4j, một Map có thể diễn đạt hai ý nghĩa nghiệp vụ hoàn toàn khác nhau:
+In Java, a `Map` is a key-value structure. However, when mapped to Neo4j, a `Map` can express two completely different business meanings:
 
-1. **Dynamic relationship map** mô tả các liên kết giữa node. Key của Map đại diện cho kiểu relationship; value là node đích hoặc tập hợp node đích.
-2. **Composite property map** mô tả một nhóm thuộc tính của chính node hoặc relationship đang chứa Map. Key của Map được ghép với một prefix để tạo tên property trong Neo4j.
+1. **A dynamic relationship map** describes links between nodes. The `Map` key represents the relationship type; the value is the target node or collection of target nodes.
+2. **A composite property map** describes a group of properties belonging to the node or relationship itself that contains the `Map`. The `Map` key is combined with a prefix to form property names in Neo4j.
 
-Hai trường đều có thể dùng Map trong Java, nhưng cấu trúc đồ thị được tạo ra khác nhau. Dynamic relationship tạo các cạnh nối những node riêng biệt. Composite property tạo nhiều property trên cùng một node hoặc relationship, không tạo thêm node hay cạnh.
+Both fields may use `Map` in Java, yet the resulting graph structures differ. Dynamic relationships create edges connecting separate nodes. Composite properties create multiple properties on the same node or relationship without creating extra nodes or edges.
 
-Ví dụ, một Person có thể có các liên kết KNOWS và WORKS_WITH đến những Person khác. Cùng Person đó cũng có thể có một nhóm thuộc tính mở rộng như locale, theme hoặc sourceSystem. Nhóm đầu tiên là quan hệ đồ thị; nhóm thứ hai là metadata của Person.
+For example, a `Person` may have `KNOWS` and `WORKS_WITH` links to other `Person` nodes. That same `Person` may also have an extensible group of attributes such as `locale`, `theme`, or `sourceSystem`. The first group represents graph relationships; the second represents metadata of the `Person`.
 
-## 2. Dynamic relationship map: key là kiểu relationship
+## 2. Dynamic Relationship Map: Keys Are Relationship Types
 
-Spring Data Neo4j hỗ trợ dynamic relationship thông qua Map có key là String hoặc Enum và value là một domain class được ánh xạ thành node. Với dynamic one-to-many association, Map có thể chứa Collection các node cho mỗi kiểu relationship.
+Spring Data Neo4j supports dynamic relationships through a `Map` with `String` or `Enum` keys and values that are a domain class mapped as a node. For dynamic one-to-many associations, the `Map` can hold a `Collection` of nodes for each relationship type.
 
-Điểm quan trọng là **key của Map xác định relationship type**. Vì vậy, không khai báo một type cố định trong @Relationship. Annotation dùng để xác định hướng của relationship.
+The crucial point is that **the `Map` key determines the relationship type**. Therefore, do not declare a fixed `type` in `@Relationship`. The annotation is used to specify the direction of the relationships.
 
-### Ví dụ Map<String, Set<Person>>
+### Example Map<String, Set<Person>>
 
-Giả sử một Person có thể liên kết với nhiều Person khác bằng nhiều kiểu quan hệ:
+Suppose a `Person` can connect to multiple other `Person` nodes using multiple relationship types:
 
 ~~~java
 @Node("Person")
@@ -50,11 +50,11 @@ public class Person {
         ).add(target);
     }
 
-    // Constructor và getter được lược bỏ.
+    // Constructors and getters omitted.
 }
 ~~~
 
-Ứng dụng có thể thêm các liên kết như sau:
+The application can add links as follows:
 
 ~~~java
 Person an = new Person("p-1", "An");
@@ -65,37 +65,37 @@ an.addLink("KNOWS", binh);
 an.addLink("WORKS_WITH", chi);
 ~~~
 
-Khi Person An được lưu, Map biểu diễn hai kiểu relationship khác nhau:
+When `Person` An is saved, the `Map` represents two different relationship types:
 
 ~~~text
 (An:Person)-[:KNOWS]->(Binh:Person)
 (An:Person)-[:WORKS_WITH]->(Chi:Person)
 ~~~
 
-Ở đây:
+Here:
 
-- links là thuộc tính ánh xạ relationship.
-- Key KNOWS và WORKS_WITH trở thành kiểu relationship trong Neo4j.
-- Các phần tử trong Set<Person> là node đích.
-- Hướng OUTGOING áp dụng cho các relationship được mô tả bởi thuộc tính links.
+- `links` is the relationship-mapped property.
+- The keys `KNOWS` and `WORKS_WITH` become relationship types in Neo4j.
+- The elements in `Set<Person>` are the target nodes.
+- The `OUTGOING` direction applies to the relationships described by the `links` property.
 
-Nếu một kiểu relationship có nhiều node đích, collection giữ các node đó dưới cùng key:
+If a relationship type has multiple target nodes, the collection holds those nodes under the same key:
 
 ~~~java
 an.addLink("KNOWS", binh);
 an.addLink("KNOWS", chi);
 ~~~
 
-Kết quả có dạng:
+The result has the form:
 
 ~~~text
 (An:Person)-[:KNOWS]->(Binh:Person)
 (An:Person)-[:KNOWS]->(Chi:Person)
 ~~~
 
-### Dùng Enum làm key
+### Using an Enum as the Key
 
-Nếu ứng dụng chỉ cho phép một tập kiểu relationship đã biết, có thể dùng Enum làm key:
+If the application only allows a known set of relationship types, you can use an `Enum` as the key:
 
 ~~~java
 public enum PersonLinkType {
@@ -115,11 +115,11 @@ public class Person {
 }
 ~~~
 
-Enum giúp giới hạn kiểu relationship mà mã ứng dụng có thể tạo. Với dynamic one-to-many, dùng Map có key String và value là Collection của domain node theo dạng được SDN hỗ trợ.
+An `Enum` constrains the relationship types application code can create. For dynamic one-to-many associations, use a `Map` with `String` keys and `Collection` values of domain nodes in the form supported by SDN.
 
-### Đọc dynamic relationship bằng Cypher
+### Reading Dynamic Relationships with Cypher
 
-Có thể lấy các node đích cùng kiểu relationship bằng truy vấn:
+You can retrieve target nodes along with their relationship types using a query:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})-[r]->(target:Person)
@@ -127,26 +127,26 @@ RETURN type(r) AS relationshipType, target
 ORDER BY relationshipType
 ~~~
 
-Hàm type(r) trả về kiểu relationship thực tế. Điều này hữu ích khi ứng dụng cần đọc các liên kết có nhiều kiểu khác nhau từ cùng một thuộc tính Map.
+The `type(r)` function returns the actual relationship type. This is useful when an application needs to read links of various types from the same `Map` property.
 
-### Khi nào nên dùng dynamic relationship?
+### When Should You Use Dynamic Relationships?
 
-Dynamic relationship phù hợp khi:
+Dynamic relationships are suitable when:
 
-- Kiểu liên kết thay đổi theo dữ liệu hoặc cấu hình nghiệp vụ lúc chạy.
-- Một domain class có nhiều kiểu relationship cùng trỏ đến một loại node.
-- Ứng dụng cần duyệt các node đích theo từng kiểu liên kết.
-- Danh sách kiểu relationship có thể được mở rộng mà không cần thêm một field Java cho từng kiểu.
+- Link types vary with runtime data or business configuration.
+- One domain class has multiple relationship types pointing to the same node type.
+- The application needs to traverse target nodes grouped by link type.
+- The list of relationship types may expand without adding a Java field per type.
 
-Nếu kiểu relationship đã cố định và có ý nghĩa nghiệp vụ riêng, khai báo từng thuộc tính bằng @Relationship(type = "...") thường rõ ràng hơn, dễ kiểm tra kiểu hơn và giúp người đọc domain model hiểu ngay ý nghĩa của liên kết.
+If relationship types are fixed and each has distinct business semantics, declaring individual properties with `@Relationship(type = "...")` is usually clearer, more type-safe, and helps readers of the domain model immediately understand what each link means.
 
-## 3. Composite property map: key tạo tên property
+## 3. Composite Property Map: Keys Form Property Names
 
-Một Map khác có thể dùng để lưu nhóm thuộc tính linh hoạt. Trong trường hợp này, các entry không đại diện cho node đích. Chúng trở thành nhiều property trên node hoặc relationship đang chứa Map.
+Another kind of `Map` can be used to store a flexible group of attributes. In this case, entries do not represent target nodes. They become multiple properties on the node or relationship containing the `Map`.
 
-Spring Data Neo4j cung cấp annotation @CompositeProperty cho mục đích này. Annotation này chủ yếu được dùng với Map<String, Object> hoặc Map có key là Enum. SDN tách Map thành các property riêng có chung prefix.
+Spring Data Neo4j provides the `@CompositeProperty` annotation for this purpose. This annotation is primarily used with `Map<String, Object>` or a `Map` with `Enum` keys. SDN splits the `Map` into separate properties sharing a common prefix.
 
-Ví dụ, một Product có nhóm thông số tùy biến:
+For example, a `Product` with a customizable set of specifications:
 
 ~~~java
 @Node("Product")
@@ -162,11 +162,11 @@ public class Product {
         this.sku = sku;
     }
 
-    // Getter được lược bỏ.
+    // Getters omitted.
 }
 ~~~
 
-Ứng dụng điền dữ liệu:
+The application populates data:
 
 ~~~java
 Product product = new Product("sku-100");
@@ -176,7 +176,7 @@ product.getSpecifications().put("weightKg", 1.25);
 product.getSpecifications().put("wireless", true);
 ~~~
 
-Khi lưu Product, các entry của Map được ánh xạ thành property trên chính node Product:
+When `Product` is saved, the `Map` entries are mapped to properties on the `Product` node itself:
 
 ~~~cypher
 (:Product {
@@ -187,44 +187,44 @@ Khi lưu Product, các entry của Map được ánh xạ thành property trên 
 })
 ~~~
 
-Không có node mới hay relationship nào được tạo từ các key color, weightKg hoặc wireless. Chúng chỉ là các property thuộc về Product.
+No new nodes or relationships are created from the keys `color`, `weightKg`, or `wireless`. They are simply properties belonging to `Product`.
 
-### Prefix và delimiter
+### Prefix and Delimiter
 
-@CompositeProperty có hai tùy chọn quan trọng:
+`@CompositeProperty` has two important options:
 
-- **prefix** xác định phần đầu của tên property.
-- **delimiter** xác định ký tự nối prefix với key của Map.
+- **prefix** specifies the beginning of the property name.
+- **delimiter** specifies the character joining the prefix and the `Map` key.
 
-Nếu không chỉ định prefix, SDN dùng tên field Java. Delimiter mặc định là dấu chấm.
+If no `prefix` is specified, SDN uses the Java field name. The default `delimiter` is a dot (`.`).
 
-Ví dụ:
+For example:
 
 ~~~java
 @CompositeProperty
 private Map<String, Object> metadata = new HashMap<>();
 ~~~
 
-Entry có key createdBy sẽ được lưu dưới tên property metadata.createdBy.
+An entry with key `createdBy` will be stored under the property name `metadata.createdBy`.
 
-Nếu khai báo:
+If declared as:
 
 ~~~java
 @CompositeProperty(prefix = "meta", delimiter = "_")
 private Map<String, Object> metadata = new HashMap<>();
 ~~~
 
-Entry createdBy sẽ được lưu thành meta_createdBy.
+The `createdBy` entry will be stored as `meta_createdBy`.
 
-Hãy chọn prefix ổn định và không trùng với các property độc lập khác của node hoặc relationship. Nếu đổi prefix hoặc delimiter sau khi dữ liệu đã tồn tại, tên property mà ứng dụng đọc và ghi sẽ thay đổi; cần có kế hoạch chuyển đổi dữ liệu nếu vẫn muốn truy cập các property cũ.
+Choose a stable prefix that does not collide with other standalone properties on the node or relationship. Changing `prefix` or `delimiter` after data already exists changes the property names the application reads and writes; you will need a data migration plan if you still want to access the old properties.
 
-### Kiểu dữ liệu và giới hạn
+### Data Types and Limitations
 
-Composite property không phải một JSON document lồng nhau được lưu nguyên khối. Mỗi entry trở thành một property riêng của Neo4j.
+A composite property is not a nested JSON document stored as a single blob. Each entry becomes a separate Neo4j property.
 
-Các giá trị phải chuyển đổi được sang kiểu property mà Neo4j hỗ trợ. SDN áp dụng các converter đã đăng ký cho từng giá trị. Nested Map không được hỗ trợ bởi converter composite mặc định.
+Values must be convertible to property types supported by Neo4j. SDN applies registered converters to each value. Nested maps are not supported by the default composite converter.
 
-Ví dụ này phù hợp:
+This example works well:
 
 ~~~java
 Map<String, Object> attributes = new HashMap<>();
@@ -233,7 +233,7 @@ attributes.put("weight", 1.25);
 attributes.put("available", true);
 ~~~
 
-Còn Map lồng nhau như sau không được hỗ trợ trực tiếp bởi composite converter mặc định:
+Whereas a nested `Map` like the following is not supported directly by the default composite converter:
 
 ~~~java
 Map<String, Object> attributes = new HashMap<>();
@@ -243,13 +243,13 @@ attributes.put(
 );
 ~~~
 
-Nếu cần ánh xạ một kiểu Java phức tạp thành nhiều property, có thể triển khai Neo4jPersistentPropertyToMapConverter và cấu hình converter cho @CompositeProperty. Converter phải biết cách phân rã đối tượng thành Map khi ghi và tái tạo đối tượng khi đọc.
+If you need to map a complex Java type to multiple properties, you can implement `Neo4jPersistentPropertyToMapConverter` and configure the converter on `@CompositeProperty`. The converter must know how to decompose the object into a `Map` on write and reconstruct the object on read.
 
-### Composite property trên relationship
+### Composite Properties on Relationships
 
-Neo4j cho phép property nằm trên relationship. Vì vậy, @CompositeProperty cũng có thể được dùng trên một thuộc tính của lớp được đánh dấu @RelationshipProperties. Khi đó các entry trở thành property của relationship tương ứng, vẫn theo quy tắc prefix và delimiter.
+Neo4j allows properties on relationships. Therefore, `@CompositeProperty` can also be used on a field of a class annotated with `@RelationshipProperties`. Entries then become properties of the corresponding relationship, following the same `prefix` and `delimiter` rules.
 
-Ví dụ một relationship MEMBER_OF có nhóm thuộc tính điều kiện linh hoạt:
+Example of a `MEMBER_OF` relationship with a flexible group of conditional attributes:
 
 ~~~java
 @RelationshipProperties
@@ -266,48 +266,48 @@ public class Membership {
 }
 ~~~
 
-Khi Membership được dùng làm kiểu relationship của một thuộc tính @Relationship, các entry trong rules trở thành property như rule_approvalRequired trên chính relationship MEMBER_OF. Department vẫn là node đích được chỉ ra bởi @TargetNode.
+When `Membership` is used as the relationship type of a `@Relationship` property, entries in `rules` become properties like `rule_approvalRequired` on the `MEMBER_OF` relationship itself. `Department` remains the target node indicated by `@TargetNode`.
 
-Điều này khác với dynamic relationship map: dynamic map chọn kiểu relationship và node đích; composite map bổ sung nhiều property cho một node hoặc relationship đã được xác định.
+This differs from a dynamic relationship map: a dynamic map selects the relationship type and target node; a composite map adds multiple properties to an already-defined node or relationship.
 
-## 4. So sánh trực tiếp hai cách ánh xạ
+## 4. Direct Comparison of the Two Mapping Approaches
 
-| Khía cạnh | Dynamic relationship map | Composite property map |
+| Aspect | Dynamic Relationship Map | Composite Property Map |
 |---|---|---|
-| Annotation | @Relationship | @CompositeProperty |
-| Ý nghĩa key | Kiểu relationship | Phần tên property sau prefix |
-| Ý nghĩa value | Domain node hoặc collection domain node | Giá trị property |
-| Kết quả trong Neo4j | Relationship nối các node | Nhiều property trên cùng node/relationship |
-| Dùng Cypher | Duyệt cạnh và node đích | Đọc/lọc property |
-| Ví dụ key | KNOWS, WORKS_WITH | color, weightKg, source |
-| Cấu trúc Java | Map<String, Person> hoặc Map<String, Collection<Person>> | Map<String, Object> |
-| Có tạo node đích không? | Có, value là domain node được ánh xạ | Không |
-| Có tạo relationship không? | Có | Không |
+| Annotation | `@Relationship` | `@CompositeProperty` |
+| Meaning of key | Relationship type | Property name suffix after prefix |
+| Meaning of value | Domain node or collection of domain nodes | Property value |
+| Result in Neo4j | Relationships connecting nodes | Multiple properties on the same node/relationship |
+| Cypher usage | Traverse edges and target nodes | Read/filter properties |
+| Example keys | `KNOWS`, `WORKS_WITH` | `color`, `weightKg`, `source` |
+| Java structure | `Map<String, Person>` or `Map<String, Collection<Person>>` | `Map<String, Object>` |
+| Creates target nodes? | Yes, values are mapped domain nodes | No |
+| Creates relationships? | Yes | No |
 
-Cách ghi nhớ:
+Rule of thumb:
 
-- Nếu value của Map là một domain node và key mô tả loại liên kết giữa hai node, đó là dynamic relationship.
-- Nếu value của Map là dữ liệu như String, Number hoặc Boolean và key chỉ là tên thuộc tính, đó là composite property.
+- If the `Map` value is a domain node and the key describes the type of link between two nodes, it is a dynamic relationship.
+- If the `Map` value is data such as `String`, `Number`, or `Boolean` and the key is just an attribute name, it is a composite property.
 
-## 5. Chọn đúng mô hình theo câu hỏi nghiệp vụ
+## 5. Choosing the Right Model for Business Questions
 
-Hãy xét hai yêu cầu sau.
+Consider these two requirements.
 
-**Yêu cầu A: Một người có thể theo dõi, quen biết hoặc làm việc cùng những người khác.**
+**Requirement A: A person can follow, know, or work with other people.**
 
-Ứng dụng cần biết người đích là ai, kiểu liên kết là gì, và có thể duyệt từ người này sang người khác. Đây là cấu trúc đồ thị, vì vậy dynamic relationship map phù hợp.
+The application needs to know who the target person is, what the link type is, and be able to traverse from one person to another. This is a graph structure, so a dynamic relationship map is appropriate.
 
-**Yêu cầu B: Một sản phẩm có các thông số thay đổi tùy loại hàng.**
+**Requirement B: A product has specifications that vary by item category.**
 
-Một sản phẩm có thể có màu sắc, trọng lượng, kích thước, chất liệu hoặc thông tin do nhà cung cấp bổ sung. Những giá trị này mô tả chính sản phẩm và không cần trở thành node độc lập. Composite property map phù hợp.
+A product may have color, weight, dimensions, material, or supplier-provided details. These values describe the product itself and do not need to become independent nodes. A composite property map is appropriate.
 
-Nếu một giá trị cần được chia sẻ, định danh riêng, có relationship riêng hoặc được truy vấn như một thực thể, hãy cân nhắc mô hình nó thành node. Nếu một quan hệ cần thuộc tính nghiệp vụ riêng như ngày bắt đầu, trạng thái hoặc vai trò, hãy cân nhắc @RelationshipProperties. Không nên dùng composite property để thay thế một mô hình đồ thị có thực thể và liên kết thực sự.
+If a value needs to be shared, independently identified, have its own relationships, or be queried as an entity, consider modeling it as a node. If a relationship needs its own business properties such as start date, status, or role, consider `@RelationshipProperties`. Do not use composite properties as a substitute for a graph model with genuine entities and links.
 
-## 6. Truy vấn và kiểm tra dữ liệu
+## 6. Querying and Inspecting Data
 
-### Truy vấn dynamic relationship
+### Querying Dynamic Relationships
 
-Để tìm các liên kết KNOWS của một Person:
+To find a `Person`'s `KNOWS` links:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})
@@ -316,7 +316,7 @@ MATCH (p:Person {personId: $personId})
 RETURN friend.personId, friend.fullName
 ~~~
 
-Để lấy tất cả kiểu relationship mà Person đang có:
+To retrieve all relationship types a `Person` has:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})-[r]->(target)
@@ -324,9 +324,9 @@ RETURN type(r) AS type, target
 ORDER BY type
 ~~~
 
-### Truy vấn composite property
+### Querying Composite Properties
 
-Với Product có prefix spec và delimiter _, có thể đọc từng property:
+For a `Product` with prefix `spec` and delimiter `_`, you can read individual properties:
 
 ~~~cypher
 MATCH (p:Product {sku: $sku})
@@ -335,7 +335,7 @@ RETURN p.spec_color AS color,
        p.spec_wireless AS wireless
 ~~~
 
-Có thể lọc theo một property cụ thể:
+You can filter by a specific property:
 
 ~~~cypher
 MATCH (p:Product)
@@ -343,24 +343,24 @@ WHERE p.spec_color = "black"
 RETURN p.sku, p.spec_weightKg
 ~~~
 
-Như vậy, dynamic relationship được truy vấn bằng pattern node-relationship-node. Composite property được truy vấn như các property thông thường trên node hoặc relationship.
+Thus, dynamic relationships are queried via node-relationship-node patterns. Composite properties are queried like ordinary properties on a node or relationship.
 
-## 7. Lỗi thường gặp
+## 7. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Dynamic relationship không tạo đúng kiểu | Đã khai báo type cố định trong @Relationship trong khi muốn dùng key của Map | Bỏ type cố định, để key của Map xác định relationship type |
-| Map relationship không ánh xạ được node đích | Value type không phải domain class được SDN quản lý | Dùng node entity hoặc collection node entity đúng kiểu |
-| Không thấy relationship mong đợi | Map key không khớp relationship type mà ứng dụng đang truy vấn | Kiểm tra key thực tế và direction |
-| Composite property không được ghi | Map chưa được đánh dấu @CompositeProperty | Thêm annotation cho field Map |
-| Property có tên không như dự kiến | Prefix hoặc delimiter khác với tên được dùng trong Cypher | Kiểm tra cấu hình prefix/delimiter và tên property thực tế |
-| Lưu composite map thất bại | Giá trị không chuyển đổi được thành kiểu property Neo4j hỗ trợ | Dùng kiểu dữ liệu phù hợp hoặc đăng ký converter |
-| Map lồng nhau không được đọc/ghi | Composite converter mặc định không hỗ trợ nested Map | Làm phẳng cấu trúc hoặc viết converter tùy chỉnh |
-| Dữ liệu cũ không được đọc sau khi đổi prefix | Tên property trong graph chưa được chuyển đổi | Lập kế hoạch migration và kiểm tra dữ liệu trước/sau |
+| Dynamic relationship does not create the right type | A fixed `type` was declared in `@Relationship` while intending to use `Map` keys | Remove the fixed `type`; let the `Map` key determine the relationship type |
+| Relationship map fails to map target nodes | Value type is not an SDN-managed domain class | Use a properly typed node entity or collection of node entities |
+| Expected relationships are missing | `Map` key does not match the relationship type being queried | Check actual keys and `direction` |
+| Composite properties are not persisted | `Map` is not annotated with `@CompositeProperty` | Add the annotation to the `Map` field |
+| Properties have unexpected names | `prefix` or `delimiter` differs from names used in Cypher | Check `prefix`/`delimiter` configuration and actual property names |
+| Saving composite map fails | Value cannot be converted to a Neo4j-supported property type | Use supported data types or register a converter |
+| Nested map fails to read/write | Default composite converter does not support nested maps | Flatten the structure or write a custom converter |
+| Old data is not read after changing prefix | Property names in the graph have not been migrated | Plan a migration and verify data before and after |
 
-## 8. Thực hành: cùng một Person có liên kết và metadata
+## 8. Practice: A Single Person with Links and Metadata
 
-Tạo một Person có dynamic relationship và composite properties:
+Create a `Person` with both dynamic relationships and composite properties:
 
 ~~~java
 @Node("Person")
@@ -377,11 +377,11 @@ public class Person {
     @CompositeProperty(prefix = "profile", delimiter = "_")
     private Map<String, Object> profileData = new HashMap<>();
 
-    // Constructor, getter và helper method được lược bỏ.
+    // Constructors, getters, and helper methods omitted.
 }
 ~~~
 
-Tạo dữ liệu:
+Create data:
 
 ~~~java
 Person an = new Person("p-1", "An");
@@ -394,40 +394,40 @@ an.getProfileData().put("theme", "dark");
 people.save(an);
 ~~~
 
-Sau khi lưu, hãy kiểm tra trong Neo4j:
+After saving, inspect in Neo4j:
 
 ~~~cypher
 MATCH (p:Person {personId: "p-1"})
 RETURN p
 ~~~
 
-Và kiểm tra relationship:
+And inspect relationships:
 
 ~~~cypher
 MATCH (p:Person {personId: "p-1"})-[r]->(target:Person)
 RETURN type(r), target
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Node An có các property profile_locale và profile_theme.
-- Có một relationship KNOWS từ An đến Bình.
-- Node Bình vẫn là một node riêng.
-- Các key locale và theme không tạo relationship hoặc node mới.
+- Node `An` has properties `profile_locale` and `profile_theme`.
+- There is a `KNOWS` relationship from `An` to `Bình`.
+- Node `Bình` remains a separate node.
+- The keys `locale` and `theme` do not create new relationships or nodes.
 
-Tự kiểm tra:
+Self-check:
 
-1. Nếu key của dynamic map là WORKS_WITH, key đó đại diện cho điều gì trong Neo4j?
-2. Nếu key của composite map là locale và prefix là profile, property được lưu tên gì khi delimiter là dấu gạch dưới?
-3. Map<String, Set<Person>> nên được ánh xạ bằng @Relationship hay @CompositeProperty?
-4. Vì sao Map<String, Object> có nested Map không được composite converter mặc định hỗ trợ?
+1. If a dynamic map key is `WORKS_WITH`, what does that key represent in Neo4j?
+2. If a composite map key is `locale`, the prefix is `profile`, and the delimiter is an underscore, what is the saved property name?
+3. Should `Map<String, Set<Person>>` be mapped with `@Relationship` or `@CompositeProperty`?
+4. Why is a `Map<String, Object>` containing a nested `Map` not supported by the default composite converter?
 
-Đáp án cần nắm: WORKS_WITH là relationship type; property có tên profile_locale; Map chứa node đích là dynamic relationship; nested Map không phải kiểu property phẳng mà converter mặc định hỗ trợ.
+Key answers to know: `WORKS_WITH` is a relationship type; the property is named `profile_locale`; a `Map` holding target nodes is a dynamic relationship; a nested `Map` is not a flat property type supported by the default converter.
 
-## Kết luận
+## Conclusion
 
-Dynamic relationship map và composite property map đều sử dụng cấu trúc key-value trong Java, nhưng chúng mô tả hai phần khác nhau của đồ thị.
+Both dynamic relationship maps and composite property maps use a key-value structure in Java, yet they describe two different parts of the graph.
 
-Dynamic relationship map dùng key để xác định relationship type và value để chỉ node đích. Composite property map dùng @CompositeProperty để trải các entry thành nhiều property có chung prefix trên node hoặc relationship hiện tại.
+A dynamic relationship map uses keys to determine relationship types and values to point to target nodes. A composite property map uses `@CompositeProperty` to flatten entries into multiple properties sharing a common prefix on the current node or relationship.
 
-Hãy chọn dynamic relationship khi nghiệp vụ cần liên kết giữa các thực thể và truy vấn đường đi. Hãy chọn composite property khi cần lưu một nhóm thuộc tính linh hoạt của một thực thể hoặc relationship. Việc phân biệt đúng hai cách ánh xạ giúp domain model rõ ràng, Cypher dễ đọc và tránh tạo ra cấu trúc đồ thị sai với ý nghĩa nghiệp vụ.
+Choose dynamic relationships when the domain requires links between entities and path traversals. Choose composite properties when you need to store a flexible group of attributes on an entity or relationship. Clearly distinguishing these two mapping approaches keeps your domain model clean, makes Cypher readable, and prevents generating a graph structure that contradicts the business meaning.

@@ -1,108 +1,108 @@
-# Tích hợp Tika hoặc reader chuyên biệt theo loại tài liệu
+# Integrating Tika or Specialized Readers by Document Type
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG) bằng Spring AI, bước đọc tài liệu quyết định nội dung nào thực sự đi vào kho tri thức. Một file có thể mở được nhưng phần văn bản trích xuất vẫn thiếu tiêu đề, đảo thứ tự cột, mất bảng hoặc không có nội dung nếu đó là PDF scan. Khi các lỗi này đi vào bước chunking và embedding, hệ thống có thể lập chỉ mục sai mà không phát hiện được nguyên nhân ở giai đoạn truy vấn.
+In a Retrieval-Augmented Generation (RAG) application built with Spring AI, the document reading step determines what content actually enters the knowledge base. A file may open without error yet yield extracted text that lacks headings, scrambles column order, loses tables, or produces no text at all if it is a scanned PDF. When such errors pass into chunking and embedding, the system can index flawed data while hiding the root cause at query time.
 
-Apache Tika phù hợp làm bộ đọc tổng quát cho nhiều định dạng tài liệu. Các reader chuyên biệt phù hợp khi cấu trúc của một loại nguồn cần được giữ chính xác hơn, chẳng hạn ranh giới trang của PDF, nội dung HTML sau khi loại bỏ phần điều hướng, hoặc dữ liệu bảng trong CSV và spreadsheet. Spring AI cung cấp mô hình `Document` cùng các reader và transformer để nối bước trích xuất với pipeline ingestion.
+Apache Tika works well as a general-purpose reader across many document formats. Specialized readers are suited when a source's structure must be preserved more accurately—such as PDF page boundaries, HTML content after stripping navigation, or tabular data in CSVs and spreadsheets. Spring AI provides the `Document` model along with readers and transformers to connect extraction with the ingestion pipeline.
 
-Bài học này tập trung vào cách chọn reader, tích hợp Tika và reader chuyên biệt, chuẩn hóa kết quả thành tài liệu nội bộ, rồi chuyển tiếp an toàn sang chunking và lập chỉ mục. Mục tiêu là giữ được nội dung và nguồn gốc đủ tin cậy để các bước retrieval, dẫn nguồn và đánh giá chất lượng hoạt động đúng.
+This lesson focuses on choosing readers, integrating Tika and specialized readers, normalizing results into an internal document model, and handing off safely to chunking and indexing. The goal is to preserve sufficiently reliable content and provenance so retrieval, source citation, and quality evaluation work properly.
 
-## 1. Reader nằm ở đâu trong pipeline ingestion?
+## 1. Where Does the Reader Sit in the Ingestion Pipeline?
 
-Reader nhận một nguồn dữ liệu và chuyển nội dung của nó thành dữ liệu có thể xử lý. Reader không chịu trách nhiệm quyết định tài liệu có được công bố hay người dùng nào được xem. Những quyết định đó thuộc use case quản lý tri thức và chính sách truy cập. Reader cũng không nên tự thực hiện chunking, embedding hoặc ghi vector store nếu mục tiêu là giữ từng bước có thể kiểm tra độc lập.
+A reader accepts a data source and transforms its content into processable data. The reader is not responsible for deciding whether a document is published or which users may view it. Those decisions belong to knowledge management use cases and access policies. Nor should a reader perform chunking, embedding, or vector store writes if the goal is to keep each step independently testable.
 
-Một luồng ingestion thường có các bước:
+A typical ingestion flow includes these steps:
 
-1. Tiếp nhận tham chiếu đến tài liệu và xác minh quyền, nguồn, loại file.
-2. Kiểm tra dung lượng, định dạng, checksum và các giới hạn an toàn.
-3. Chọn reader theo MIME type, loại nguồn và yêu cầu giữ cấu trúc.
-4. Trích xuất văn bản cùng metadata gốc.
-5. Chuẩn hóa nội dung và kiểm tra chất lượng trích xuất.
-6. Bổ sung metadata nghiệp vụ như `documentId`, tenant, phiên bản và trạng thái.
-7. Chia nội dung thành chunk, tạo embedding và ghi vào vector store.
+1. Receive a reference to the document and verify permissions, source, and file type.
+2. Check file size, format, checksum, and safety limits.
+3. Select a reader based on MIME type, source type, and structural preservation requirements.
+4. Extract text along with raw source metadata.
+5. Normalize content and validate extraction quality.
+6. Attach business metadata such as `documentId`, tenant, version, and status.
+7. Split content into chunks, generate embeddings, and write to the vector store.
 
 ```mermaid
 flowchart LR
-    A[Nguồn tài liệu] --> B[Kiểm tra và nhận diện định dạng]
-    B --> C{Chọn reader}
-    C -->|Nhiều định dạng| D[Apache Tika]
-    C -->|PDF có cấu trúc| E[PDF reader chuyên biệt]
-    C -->|HTML hoặc dữ liệu có cấu trúc| F[Reader theo nguồn]
-    D --> G[Document và metadata]
+    A[Document source] --> B[Validate and detect format]
+    B --> C{Select reader}
+    C -->|Multiple formats| D[Apache Tika]
+    C -->|Structured PDF| E[Specialized PDF reader]
+    C -->|HTML or structured data| F[Source-specific reader]
+    D --> G[Document and metadata]
     E --> G
     F --> G
-    G --> H[Chuẩn hóa và kiểm tra]
+    G --> H[Normalize and validate]
     H --> I[Chunking]
     I --> J[Embedding]
     J --> K[(Vector store)]
 ```
 
-Tách reader khỏi các bước sau giúp nhóm phát triển biết lỗi nằm ở nhận diện định dạng, trích xuất, chuẩn hóa, chunking hay lập chỉ mục. Nếu một tài liệu không có văn bản sau khi đọc, hệ thống có thể đưa nó vào trạng thái cần OCR hoặc kiểm tra thủ công thay vì âm thầm tạo vector rỗng.
+Separating the reader from downstream steps helps teams tell whether a failure occurred during format detection, extraction, normalization, chunking, or indexing. If a document yields no text after reading, the system can route it to OCR or manual review rather than silently generating empty vectors.
 
-## 2. Apache Tika và reader chuyên biệt giải quyết vấn đề gì?
+## 2. What Problems Do Apache Tika and Specialized Readers Solve?
 
-### 2.1. Apache Tika: lựa chọn tổng quát cho nhiều định dạng
+### 2.1. Apache Tika: A General-Purpose Choice Across Many Formats
 
-Apache Tika là bộ công cụ nhận diện định dạng và trích xuất nội dung, metadata từ nhiều loại file. Tùy cấu hình parser và các module được cung cấp, Tika có thể xử lý những định dạng phổ biến như PDF, Microsoft Office, HTML, XML, văn bản thuần và nhiều định dạng khác.
+Apache Tika is a toolkit for detecting formats and extracting content and metadata from many file types. Depending on parser configuration and included modules, Tika can handle common formats such as PDF, Microsoft Office, HTML, XML, plain text, and many others.
 
-Tika hữu ích khi:
+Tika is useful when:
 
-- Ứng dụng nhận nhiều loại file do người dùng tải lên và không thể yêu cầu họ chuyển tất cả về một định dạng.
-- Cần một điểm tích hợp chung để phát hiện loại file và trích xuất nội dung cơ bản.
-- Nội dung văn bản là chính, không cần tái tạo chính xác bố cục hoặc cấu trúc nghiệp vụ phức tạp.
-- Muốn có một phương án đọc mặc định trước khi bổ sung reader tối ưu cho từng nhóm tài liệu.
+- The application accepts diverse user-uploaded file types and cannot require users to convert everything to a single format.
+- You need a unified integration point for file type detection and baseline content extraction.
+- Text content is the primary goal without requiring exact reconstruction of complex layouts or business structures.
+- You want a default reader before adding optimized readers for specific document groups.
 
-Tika không bảo đảm giữ nguyên ý nghĩa của bố cục. Việc trích xuất thành công không đồng nghĩa thứ tự đọc, bảng, cột, chú thích hoặc cấu trúc slide đã được tái tạo đúng. Một file PDF có hai cột có thể được đọc thành văn bản xen kẽ; bảng trong tài liệu có thể bị nối thành chuỗi khó hiểu. Với PDF scan chỉ chứa ảnh, cần một bước OCR phù hợp; parser PDF thông thường không thể tự tạo văn bản từ ảnh nếu không có OCR được cấu hình.
+Tika does not guarantee preservation of layout semantics. Successful extraction does not mean reading order, tables, columns, footnotes, or slide structure were reconstructed accurately. A two-column PDF may be read as interleaved text; tables inside a document may be concatenated into hard-to-read strings. For scanned PDFs containing only images, an appropriate OCR step is required; standard PDF parsers cannot generate text from images without configured OCR.
 
-### 2.2. Reader chuyên biệt: giữ cấu trúc quan trọng của nguồn
+### 2.2. Specialized Readers: Preserving Critical Source Structure
 
-Reader chuyên biệt được chọn khi cách tổ chức nội dung của một loại tài liệu có ý nghĩa với truy xuất hoặc dẫn nguồn. Ví dụ:
+A specialized reader is chosen when how a document type organizes its content matters for retrieval or source citation. For example:
 
-- PDF hướng dẫn kỹ thuật cần giữ số trang, tiêu đề mục hoặc thứ tự nội dung theo trang.
-- PDF biểu mẫu có bảng và trường dữ liệu cần một bộ trích xuất hiểu bố cục.
-- HTML từ website cần loại bỏ menu, quảng cáo, footer và chỉ giữ phần bài viết.
-- CSV cần giữ tên cột và quan hệ giữa giá trị với từng dòng.
-- Spreadsheet cần giữ tên sheet, địa chỉ ô, tiêu đề cột và kiểu dữ liệu.
-- Email cần giữ người gửi, người nhận, thời điểm, tiêu đề và phần nội dung chính.
+- Technical guide PDFs need to preserve page numbers, section headings, or page-by-page content order.
+- Form PDFs containing tables and data fields need a layout-aware extractor.
+- HTML from websites needs menus, ads, and footers stripped, keeping only the article body.
+- CSVs need to retain column names and row-to-value relationships.
+- Spreadsheets need to preserve sheet names, cell addresses, column headers, and data types.
+- Emails need to preserve sender, recipients, timestamp, subject, and main message body.
 
-Reader chuyên biệt thường cho phép khai thác cấu trúc nguồn tốt hơn, nhưng phải được chọn và bảo trì theo định dạng thực tế. Một reader PDF tối ưu cho văn bản theo trang không nhất thiết xử lý tốt PDF scan hoặc biểu mẫu có bố cục phức tạp.
+Specialized readers generally exploit source structure better, but they must be selected and maintained per real format. A PDF reader optimized for page-based text does not necessarily handle scanned PDFs or complex form layouts well.
 
-### 2.3. So sánh cách lựa chọn
+### 2.3. Comparing Selection Trade-offs
 
-| Tiêu chí | Apache Tika | Reader chuyên biệt |
+| Criterion | Apache Tika | Specialized Reader |
 |---|---|---|
-| Phạm vi định dạng | Rộng, phù hợp làm mặc định | Thường tập trung vào một loại nguồn |
-| Tốc độ tích hợp ban đầu | Thuận tiện khi có nhiều định dạng | Cần cấu hình hoặc phát triển theo loại nguồn |
-| Kiểm soát cấu trúc | Phụ thuộc parser và định dạng | Có thể giữ trang, sheet, selector hoặc trường cụ thể |
-| Bảng và bố cục phức tạp | Có thể mất quan hệ hoặc thứ tự | Có thể xử lý theo cấu trúc nguồn tốt hơn |
-| Bảo trì | Quản lý phiên bản parser và module hỗ trợ | Quản lý từng reader và quy tắc theo định dạng |
-| Cách dùng phù hợp | Fallback hoặc đọc văn bản tổng quát | Đường xử lý chính cho nguồn có yêu cầu cấu trúc rõ |
+| Format coverage | Broad, suitable as a default | Usually focused on one source type |
+| Initial integration speed | Convenient when handling many formats | Requires configuration or development per source type |
+| Structure control | Depends on underlying parser and format | Can preserve pages, sheets, selectors, or specific fields |
+| Tables and complex layouts | May lose relationships or order | Can handle source structure better |
+| Maintenance | Manage parser versions and support modules | Manage individual readers and format-specific rules |
+| Best-fit usage | Fallback or general-purpose text reading | Primary path for sources with explicit structural requirements |
 
-Không cần buộc mọi tài liệu đi qua cùng một reader. Có thể dùng Tika làm lựa chọn mặc định, sau đó định tuyến những loại tài liệu quan trọng sang reader chuyên biệt. Quyết định cần dựa trên chất lượng trích xuất đo được từ tài liệu thực tế.
+You do not need to force every document through the same reader. You can use Tika as the default fallback and route high-priority document types to specialized readers. Decisions should be grounded in extraction quality measured on real documents.
 
-## 3. Kết quả reader trong Spring AI: Document và metadata
+## 3. Reader Output in Spring AI: Document and Metadata
 
-Spring AI dùng `Document` để biểu diễn nội dung văn bản cùng metadata. Reader thường trả về một hoặc nhiều `Document`; một tài liệu nguồn có thể tạo ra một document lớn, nhiều document theo trang hoặc nhiều phần theo cấu trúc mà reader hỗ trợ.
+Spring AI uses `Document` to represent text content alongside metadata. Readers typically return one or more `Document` objects; a single source document can produce one large document, multiple per-page documents, or multiple parts matching structures supported by the reader.
 
-Metadata là phần quan trọng của kết quả trích xuất. Nó cho phép ứng dụng xác định nội dung đến từ đâu, thuộc phiên bản nào và cần hiển thị nguồn ra sao. Những trường thường cần lưu gồm:
+Metadata is a vital part of extraction output. It lets the application determine where content came from, which version it belongs to, and how to display citations. Fields commonly worth storing include:
 
-| Nhóm metadata | Ví dụ | Mục đích |
+| Metadata Group | Example | Purpose |
 |---|---|---|
-| Nhận diện nguồn | `documentId`, `sourceUri`, `fileName` | Liên kết chunk với tài liệu gốc |
-| Định dạng | `mimeType`, `readerName`, `parserVersion` | Theo dõi cách tài liệu được đọc |
-| Vị trí | `pageNumber`, `section`, `sheetName`, `rowRange` | Dẫn người dùng đến vị trí bằng chứng |
-| Phiên bản | `documentVersion`, `checksum`, `modifiedAt` | Nhận biết tài liệu mới, cũ hoặc trùng lặp |
-| Phân quyền | `tenantId`, `accessGroups`, `classification` | Áp dụng filter khi truy xuất |
-| Vận hành | `ingestedAt`, `ingestionId` | Theo dõi lần nạp và xử lý sự cố |
+| Source identity | `documentId`, `sourceUri`, `fileName` | Links chunks back to the original document |
+| Format | `mimeType`, `readerName`, `parserVersion` | Tracks how the document was read |
+| Location | `pageNumber`, `section`, `sheetName`, `rowRange` | Directs users to the evidence location |
+| Version | `documentVersion`, `checksum`, `modifiedAt` | Identifies new, outdated, or duplicate documents |
+| Authorization | `tenantId`, `accessGroups`, `classification` | Enforces filters during retrieval |
+| Operations | `ingestedAt`, `ingestionId` | Tracks ingestion runs and supports troubleshooting |
 
-Không phải reader nào cũng trả đủ các trường trên. Adapter cần ánh xạ metadata mà nguồn thực sự cung cấp, còn metadata nghiệp vụ phải được bổ sung từ hệ thống quản lý tài liệu đã xác thực. Không tự suy đoán `tenantId`, nhóm quyền hoặc phiên bản từ tên file do người dùng đặt.
+Not every reader returns all of the fields above. Adapters should map the metadata that the source genuinely provides, while business metadata must be added from the authenticated document management system. Never infer `tenantId`, access groups, or version from a user-supplied filename.
 
-Nếu reader trả về nhiều `Document`, cần giữ quan hệ giữa từng phần và tài liệu gốc. Ví dụ, mỗi trang PDF có thể là một document con với `documentId` giống nhau và `pageNumber` khác nhau. Khi chunking, metadata nguồn phải được sao chép hoặc hợp nhất có kiểm soát để từng chunk vẫn có thể dẫn về đúng trang.
+If a reader returns multiple `Document` objects, preserve the relationship between each part and the parent document. For example, each PDF page can be a child document sharing the same `documentId` with a different `pageNumber`. During chunking, source metadata must be copied or merged in a controlled manner so every chunk still traces back to the right page.
 
-## 4. Tích hợp Tika với Spring AI
+## 4. Integrating Tika with Spring AI
 
-Spring AI có reader tích hợp Tika trong nhóm document reader tương ứng của phiên bản framework. Khi sử dụng, cần thêm dependency Tika reader tương thích với Spring AI BOM đang dùng, đồng thời kiểm tra parser/module cần thiết cho các định dạng thực tế. Không nên lấy một phiên bản thư viện tùy ý từ ví dụ trên mạng rồi trộn với các module Spring AI khác phiên bản.
+Spring AI provides a Tika integration reader within the framework version's document reader modules. When using it, add the Tika reader dependency compatible with your Spring AI BOM, and verify the parsers/modules needed for your target formats. Do not copy an arbitrary library version from an online snippet and mix it with Spring AI modules from a different version.
 
-Một ví dụ tối giản về cách đọc tài liệu bằng Tika reader:
+A minimal example of reading a document with the Tika reader:
 
 ```java
 Resource resource = new FileSystemResource(filePath);
@@ -111,13 +111,13 @@ TikaDocumentReader reader = new TikaDocumentReader(resource);
 List<Document> documents = reader.get();
 
 if (documents.isEmpty()) {
-    throw new DocumentExtractionException("Không trích xuất được nội dung");
+    throw new DocumentExtractionException("Failed to extract content");
 }
 ```
 
-Đoạn mã minh họa cách khởi tạo reader với một `Resource` và lấy danh sách `Document`. Package, constructor, dependency và cấu hình parser cụ thể cần đối chiếu với phiên bản Spring AI được chọn. Ứng dụng thực tế nên gọi reader qua adapter nội bộ để mã nghiệp vụ không phải biết `TikaDocumentReader`.
+The snippet illustrates instantiating the reader with a `Resource` and retrieving a list of `Document` objects. Exact packages, constructors, dependencies, and parser settings must be checked against your chosen Spring AI version. Real applications should invoke readers through an internal adapter so business logic does not depend directly on `TikaDocumentReader`.
 
-Ví dụ adapter nội bộ:
+Example internal adapter:
 
 ```java
 public interface SourceDocumentReader {
@@ -127,66 +127,66 @@ public interface SourceDocumentReader {
 }
 ```
 
-Một adapter Tika có thể thực hiện các việc sau:
+A Tika adapter can perform the following tasks:
 
-1. Mở `Resource` từ kho lưu trữ đã được ứng dụng kiểm soát.
-2. Gọi Tika reader để nhận `Document`.
-3. Kiểm tra kết quả rỗng, nội dung bất thường và metadata.
-4. Chuyển `Document` sang kiểu `ExtractedDocument` nội bộ.
-5. Bổ sung MIME type, tên reader và thông tin nguồn đã xác minh.
-6. Trả kết quả cho ingestion pipeline.
+1. Open a `Resource` from an application-controlled storage location.
+2. Call the Tika reader to obtain `Document` objects.
+3. Check for empty results, anomalous content, and metadata.
+4. Map `Document` into the internal `ExtractedDocument` type.
+5. Attach MIME type, reader name, and verified source information.
+6. Return results to the ingestion pipeline.
 
-Không nên để reader tự mở URL bất kỳ do người dùng gửi. Nếu nguồn là URL, tầng tiếp nhận cần kiểm tra scheme, hostname, địa chỉ mạng được phép và giới hạn tải xuống trước khi tạo `Resource`. Điều này giúp tránh việc tính năng nhập tài liệu trở thành đường truy cập các dịch vụ nội bộ ngoài ý muốn.
+Do not let a reader directly open arbitrary user-submitted URLs. If the source is a URL, the intake layer must validate scheme, hostname, allowed network addresses, and download limits before constructing a `Resource`. This prevents document ingestion from becoming an unintended pathway to internal services.
 
-### 4.1. Cấu hình dependency và parser
+### 4.1. Dependency and Parser Configuration
 
-Khi thêm Tika, cần kiểm tra ba lớp phụ thuộc:
+When adding Tika, verify three dependency layers:
 
-- Module tích hợp Spring AI Tika reader đúng với phiên bản Spring AI của dự án.
-- Apache Tika core và parser cần thiết cho các loại file được hỗ trợ.
-- Các thư viện hệ thống hoặc công cụ ngoài nếu một parser cần chúng, ví dụ OCR engine cho tài liệu scan.
+- The Spring AI Tika reader integration module matching your project's Spring AI version.
+- Apache Tika core and the specific parsers required for supported file types.
+- System libraries or external tools if a parser depends on them, such as an OCR engine for scanned documents.
 
-Nên quản lý phiên bản bằng BOM hoặc dependency management mà dự án đã chọn. Không cần thêm mọi parser của Tika nếu ứng dụng chỉ nhận một nhóm định dạng nhỏ; giảm dependency giúp thu hẹp bề mặt tấn công và tránh tải những thành phần không dùng.
+Manage versions via the BOM or dependency management chosen by the project. Do not pull in every Tika parser if the application only accepts a small set of formats; reducing dependencies narrows the attack surface and avoids loading unused components.
 
-Định dạng nhận diện từ nội dung file đáng tin cậy hơn phần mở rộng tên file. Nên kiểm tra MIME type và chữ ký file, đồng thời đặt giới hạn dung lượng, số trang hoặc thời gian xử lý. Tên file `.pdf` tự nó không chứng minh nội dung thực sự là PDF.
+Format detection from file contents is more reliable than filename extensions. Verify MIME type and file signatures, and enforce limits on size, page count, and processing time. A `.pdf` filename alone does not prove the contents are truly a PDF.
 
-### 4.2. Chuẩn hóa nội dung sau Tika
+### 4.2. Normalizing Content After Tika
 
-Kết quả trích xuất thường cần một bước chuẩn hóa có kiểm soát:
+Extracted results usually need a controlled normalization step:
 
-- Chuẩn hóa xuống dòng và khoảng trắng nhưng giữ ranh giới đoạn văn.
-- Loại header/footer lặp lại nếu chúng gây nhiễu cho retrieval.
-- Giữ tiêu đề, danh sách và nhãn trường khi chúng giúp hiểu ngữ cảnh.
-- Không xóa ký hiệu, mã lỗi, số hiệu điều khoản hoặc đơn vị đo lường.
-- Gắn thông tin trang hoặc vị trí nếu parser cung cấp được.
-- Ghi nhận cảnh báo khi văn bản có ký tự lỗi, bị cắt hoặc không có nội dung.
+- Normalize newlines and whitespace while preserving paragraph boundaries.
+- Remove repeated headers/footers if they introduce noise during retrieval.
+- Preserve headings, lists, and field labels when they aid context comprehension.
+- Do not strip symbols, error codes, clause numbers, or measurement units.
+- Attach page or location info when the parser provides it.
+- Log warnings when text contains malformed characters, truncation, or empty content.
 
-Tránh chuẩn hóa quá mạnh. Chẳng hạn, thay mọi chuỗi khoảng trắng bằng một dấu cách có thể làm mất cấu trúc cột; loại toàn bộ dấu câu có thể làm thay đổi mã định danh hoặc biểu thức kỹ thuật. Hãy giữ một bản nội dung trích xuất gốc ở vùng lưu trữ phù hợp để có thể đối chiếu khi kết quả retrieval bất thường.
+Avoid overly aggressive normalization. For instance, collapsing every whitespace run into a single space can destroy column alignment; stripping all punctuation can corrupt identifiers or technical expressions. Keep a copy of the raw extracted text in an appropriate store for comparison when retrieval outputs look abnormal.
 
-## 5. Định tuyến sang reader chuyên biệt theo loại tài liệu
+## 5. Routing to Specialized Readers by Document Type
 
-Trong hệ thống nhận nhiều định dạng, nên có một thành phần định tuyến reader. Thành phần này dùng thông tin nguồn, MIME type đã xác minh và yêu cầu trích xuất để chọn implementation phù hợp.
+In a multi-format system, introduce a reader router component. This component uses source information, verified MIME type, and extraction requirements to pick the right implementation.
 
 ```mermaid
 flowchart TD
-    S[DocumentSource] --> V[Validate file và MIME]
+    S[DocumentSource] --> V[Validate file and MIME]
     V --> R{Reader router}
-    R -->|PDF văn bản theo trang| P[PDF page reader]
-    R -->|PDF scan| O[OCR pipeline]
+    R -->|Text-based PDF by page| P[PDF page reader]
+    R -->|Scanned PDF| O[OCR pipeline]
     R -->|HTML| H[HTML content reader]
-    R -->|CSV hoặc spreadsheet| T[Tabular reader]
-    R -->|DOCX/PPTX hoặc định dạng phổ biến| K[Tika reader]
-    R -->|Không hỗ trợ| X[Quarantine hoặc từ chối]
-    P --> N[Chuẩn hóa ExtractedDocument]
+    R -->|CSV or spreadsheet| T[Tabular reader]
+    R -->|DOCX/PPTX or common formats| K[Tika reader]
+    R -->|Unsupported| X[Quarantine or reject]
+    P --> N[Normalize ExtractedDocument]
     O --> N
     H --> N
     T --> N
     K --> N
 ```
 
-Router không nên chỉ dựa vào phần mở rộng file. Nó có thể kết hợp MIME type, nguồn gửi, cấu hình tenant và yêu cầu nghiệp vụ. Ví dụ, cùng là PDF nhưng tài liệu hướng dẫn có văn bản theo trang, hóa đơn scan và bản vẽ kỹ thuật cần chiến lược khác nhau.
+A router should not rely solely on file extensions. It can combine MIME type, submission source, tenant configuration, and business requirements. For example, two PDFs—a page-structured user guide, a scanned invoice, and an engineering drawing—require very different strategies.
 
-Một hợp đồng reader nội bộ có thể được định nghĩa như sau:
+An internal reader contract can be defined as follows:
 
 ```java
 public interface SourceDocumentReader {
@@ -202,57 +202,57 @@ public record ReaderResult(
 ) {}
 ```
 
-Một registry giữ danh sách reader và chọn implementation đầu tiên đáp ứng điều kiện. Nếu không có reader phù hợp, hệ thống trả lỗi `UNSUPPORTED_DOCUMENT_TYPE` hoặc đưa tài liệu vào hàng chờ xử lý thủ công. Không nên âm thầm dùng một reader không tương thích rồi coi kết quả là hợp lệ.
+A registry holds the list of readers and picks the first implementation matching the criteria. If no reader matches, the system returns `UNSUPPORTED_DOCUMENT_TYPE` or places the document into a manual review queue. Never silently run an incompatible reader and treat its output as valid.
 
-### 5.1. PDF: văn bản theo trang, bố cục và OCR
+### 5.1. PDF: Page-Based Text, Layout, and OCR
 
-PDF có thể chứa văn bản thật, ảnh scan hoặc kết hợp cả hai. Reader PDF chuyên biệt thường hữu ích khi cần giữ ranh giới trang, vị trí hoặc cấu trúc đoạn. Trong Spring AI, các reader PDF theo trang hoặc theo đoạn có thể phù hợp hơn reader tổng quát cho một số nguồn; lựa chọn cụ thể phụ thuộc định dạng và phiên bản thư viện.
+PDFs may contain real text, scanned images, or a mix of both. Specialized PDF readers are often helpful when preserving page boundaries, positions, or paragraph structure is required. In Spring AI, page-based or paragraph-based PDF readers may fit certain sources better than a general reader; the exact choice depends on format and library version.
 
-Với PDF scan, cần OCR để chuyển ảnh thành văn bản. Pipeline OCR nên giữ số trang và có thể giữ tọa độ vùng nhận diện nếu cần trích dẫn hoặc kiểm tra. Chất lượng OCR phụ thuộc độ phân giải, độ nghiêng, font, ngôn ngữ và chất lượng bản scan. Không nên đưa kết quả OCR có độ tin cậy thấp vào kho tri thức mà không đánh dấu.
+For scanned PDFs, OCR is needed to convert images into text. The OCR pipeline should preserve page numbers and optionally region bounding boxes if needed for citations or inspection. OCR quality depends on resolution, skew, fonts, language, and scan clarity. Never feed low-confidence OCR results into the knowledge base unmarked.
 
-Với PDF nhiều cột, bảng hoặc công thức, hãy kiểm tra thứ tự đọc và tính toàn vẹn của dữ liệu. Nếu nội dung là biểu mẫu hoặc hóa đơn, một bộ trích xuất trường chuyên biệt có thể phù hợp hơn việc coi toàn bộ trang là một đoạn văn. Những trường có cấu trúc nên được lưu thành dữ liệu có kiểu và liên kết đến trang/vùng nguồn.
+For multi-column PDFs, tables, or formulas, verify reading order and data integrity. If the content is a form or invoice, a dedicated field extractor may work better than treating the whole page as a paragraph. Structured fields should be stored as typed data linked back to the source page/region.
 
-### 5.2. HTML: trích xuất phần nội dung chính
+### 5.2. HTML: Extracting the Main Content Region
 
-HTML từ một website thường chứa menu, breadcrumb, quảng cáo, nút chia sẻ, footer và các thành phần không thuộc nội dung bài viết. Đưa toàn bộ DOM vào embedding có thể làm retrieval ưu tiên những cụm từ lặp lại trên mọi trang.
+HTML from websites often includes menus, breadcrumbs, ads, share buttons, footers, and non-article elements. Embedding the entire DOM can bias retrieval toward boilerplate phrases repeated across every page.
 
-HTML reader nên:
+An HTML reader should:
 
-- Giới hạn nguồn và kiểm tra URL trước khi tải.
-- Phân tích DOM và chọn phần nội dung chính theo selector hoặc quy tắc của website.
-- Giữ tiêu đề, heading, liên kết và cấu trúc danh sách cần thiết.
-- Loại script, style, menu và nội dung điều hướng không liên quan.
-- Lưu URL chuẩn, tiêu đề trang, thời điểm thu thập và trạng thái phiên bản.
+- Restrict sources and validate URLs before fetching.
+- Parse the DOM and select the main content region using selectors or site-specific rules.
+- Preserve titles, headings, links, and necessary list structures.
+- Remove scripts, styles, menus, and unrelated navigation chrome.
+- Record canonical URL, page title, crawl timestamp, and version status.
 
-Không thực thi JavaScript trong tài liệu chỉ để trích xuất nội dung nếu chưa có nhu cầu rõ ràng. Nếu cần render trang động, hãy dùng dịch vụ thu thập được kiểm soát, giới hạn domain và tài nguyên mạng.
+Do not execute JavaScript inside documents solely to extract content unless clearly needed. When dynamic page rendering is required, use a controlled rendering service with strict domain and network resource limits.
 
-### 5.3. CSV và spreadsheet: giữ quan hệ hàng/cột
+### 5.3. CSV and Spreadsheets: Preserving Row/Column Relationships
 
-CSV và spreadsheet là dữ liệu có cấu trúc. Nếu nối mọi ô thành một chuỗi văn bản, ý nghĩa của giá trị có thể mất đi vì không còn tên cột, sheet hoặc dòng tương ứng.
+CSVs and spreadsheets hold structured data. Concatenating every cell into a single text string loses cell meaning because column headers, sheet names, and row context disappear.
 
-Reader dạng bảng nên giữ:
+Tabular readers should preserve:
 
-- Tên sheet hoặc tên bảng.
-- Header và kiểu dữ liệu của cột.
-- Số dòng hoặc phạm vi ô.
-- Đơn vị đo lường và định dạng ngày tháng.
-- Quan hệ giữa từng giá trị và tiêu đề cột.
+- Sheet name or table name.
+- Column headers and data types.
+- Row numbers or cell ranges.
+- Units of measurement and date formats.
+- Associations between each value and its column header.
 
-Ví dụ, thay vì chỉ trích xuất `"Q3, 125000, 8.4%"`, nội dung nên giữ được ý nghĩa như `"Quý: Q3; Doanh thu: 125000 VND; Tỷ lệ hoàn thành: 8.4%"`. Khi bảng lớn, có thể tạo document theo nhóm dòng hoặc từng bản ghi, đồng thời lưu `sheetName`, `rowStart`, `rowEnd` và `sourceId` để dẫn nguồn.
+For instance, instead of extracting `"Q3, 125000, 8.4%"`, content should retain meaning such as `"Quarter: Q3; Revenue: 125000 VND; Completion rate: 8.4%"`. For large tables, create documents per row group or individual record while storing `sheetName`, `rowStart`, `rowEnd`, and `sourceId` for citation.
 
-Với bảng có công thức, cần xác định ứng dụng sử dụng giá trị đã tính, biểu thức hay cả hai. Không phải parser nào cũng tính lại công thức. Nếu giá trị hiển thị trong file phụ thuộc vào cache hoặc phần mềm bảng tính, cần ghi rõ giới hạn này.
+For spreadsheets containing formulas, determine whether the application needs evaluated values, formulas, or both. Not every parser recalculates formulas. If displayed values in a file depend on cached values or spreadsheet software, document that limitation clearly.
 
-### 5.4. DOCX, PPTX và các định dạng văn phòng
+### 5.4. DOCX, PPTX, and Office Formats
 
-Tika là điểm khởi đầu thuận tiện cho việc trích xuất văn bản từ nhiều định dạng Office. Khi cấu trúc có ý nghĩa, reader chuyên biệt có thể giữ thêm tiêu đề, thứ tự slide, ghi chú, bảng hoặc metadata. Ví dụ, với slide thuyết trình, mỗi slide có thể là một đơn vị nội dung riêng kèm số slide và tiêu đề. Với tài liệu DOCX, cần giữ quan hệ giữa heading và đoạn văn để chunk không tách phần nội dung khỏi tiêu đề của nó.
+Tika is a convenient starting point for extracting text from many Office formats. When structure matters, specialized readers can preserve headings, slide order, speaker notes, tables, or metadata. For example, in presentation decks, each slide can become its own content unit with slide number and title. In DOCX files, preserve heading-to-paragraph relationships so chunks do not detach content from its heading.
 
-Hãy kiểm tra các trường hợp có textbox, header/footer, ghi chú, bảng lồng nhau và nội dung được nhúng. Không giả định một file Office chỉ có một luồng văn bản đơn giản.
+Check cases with textboxes, headers/footers, speaker notes, nested tables, and embedded objects. Never assume an Office file consists of a single simple text stream.
 
-## 6. Chuẩn hóa các reader về một mô hình nội bộ
+## 6. Normalizing Readers into a Unified Internal Model
 
-Mỗi reader có API và metadata khác nhau. Pipeline nên nhận một mô hình trung lập để tránh phụ thuộc vào chi tiết Tika, PDF parser hoặc HTML library.
+Every reader exposes different APIs and metadata. The pipeline should consume a neutral internal model to avoid coupling to Tika, PDF parser, or HTML library specifics.
 
-Ví dụ mô hình nội bộ:
+Example internal model:
 
 ```java
 public record ExtractedDocument(
@@ -271,109 +271,109 @@ public record DocumentDescriptor(
 ) {}
 ```
 
-`sourceMetadata` chỉ nên chứa giá trị đã được xác minh và có thể tuần tự hóa. Không đưa object parser, stream, `Resource` hoặc thông tin xác thực vào metadata. Các trường quyền như tenant và access group cần được bổ sung từ hệ thống quản lý tài liệu sau khi kiểm tra quyền, không lấy trực tiếp từ nội dung do người dùng tải lên.
+`sourceMetadata` should contain only verified, serializable values. Do not place parser objects, streams, `Resource` handles, or credentials inside metadata. Authorization fields such as tenant and access groups must be populated from the document management system after permission checks, never taken directly from user-uploaded content.
 
-Khi chuyển sang Spring AI `Document`, có thể ánh xạ nội dung và metadata nội bộ sang `Document` ở một bước rõ ràng. Khi đó `Document` là dạng trao đổi của pipeline Spring AI, còn mô hình nội bộ giữ hợp đồng ổn định cho use case và các reader khác. Cách làm này giúp thay một thư viện đọc file mà không phải sửa logic nghiệp vụ.
+When converting to Spring AI `Document`, map content and internal metadata to `Document` in an explicit step. `Document` then serves as the exchange format within the Spring AI pipeline, while the internal model keeps a stable contract for use cases and alternative readers. This pattern lets you swap a file-reading library without rewriting business logic.
 
-Một tài liệu nguồn có thể tạo ra nhiều phần. Hãy duy trì một `sourceId` chung và một `location` riêng cho từng phần. Khi chunker tạo thêm chunk con, nó cần giữ cả hai cấp định danh: tài liệu gốc và vị trí cục bộ. Điều này giúp câu trả lời có thể dẫn đến trang PDF, slide, sheet hoặc nhóm dòng cụ thể.
+One source document may produce multiple parts. Maintain a shared `sourceId` and a distinct `location` per part. When the chunker splits further into child chunks, keep both identifier levels: original document and local position. This enables answers to cite a specific PDF page, slide, sheet, or row range.
 
-## 7. Xử lý lỗi và chất lượng trích xuất
+## 7. Error Handling and Extraction Quality
 
-Đọc file không nên chỉ có hai trạng thái thành công/thất bại. Một số tình huống cần phân biệt:
+File reading should not have only two states—success or failure. Several distinct conditions must be separated:
 
-| Trạng thái | Ý nghĩa | Hướng xử lý |
+| Status | Meaning | Remediation |
 |---|---|---|
-| `UNSUPPORTED_DOCUMENT_TYPE` | Không có reader phù hợp | Từ chối hoặc đưa vào hàng chờ xử lý thủ công |
-| `CORRUPTED_DOCUMENT` | File không đọc được hoặc cấu trúc lỗi | Ghi nhận lỗi và yêu cầu tải lại |
-| `ENCRYPTED_DOCUMENT` | File yêu cầu mật khẩu hoặc quyền mở | Áp dụng chính sách tiếp nhận; không tìm cách vượt bảo vệ |
-| `EMPTY_EXTRACTION` | Reader không tạo được văn bản | Kiểm tra scan/OCR hoặc loại tài liệu |
-| `PARTIAL_EXTRACTION` | Một phần trang, sheet hoặc nội dung bị lỗi | Lưu cảnh báo và quyết định có cho phép lập chỉ mục hay không |
-| `EXTRACTION_TIMEOUT` | Quá thời gian xử lý | Dừng tác vụ, ghi nhận và thử lại theo chính sách |
-| `LIMIT_EXCEEDED` | Vượt giới hạn dung lượng, trang hoặc tài nguyên | Từ chối hoặc chuyển sang luồng xử lý riêng |
+| `UNSUPPORTED_DOCUMENT_TYPE` | No suitable reader available | Reject or route to manual processing queue |
+| `CORRUPTED_DOCUMENT` | File unreadable or malformed structure | Log error and request re-upload |
+| `ENCRYPTED_DOCUMENT` | File requires password or decryption rights | Apply intake policy; never attempt to bypass protection |
+| `EMPTY_EXTRACTION` | Reader produced no text | Check scan/OCR needs or document type |
+| `PARTIAL_EXTRACTION` | Some pages, sheets, or content failed | Record warnings and decide whether indexing is allowed |
+| `EXTRACTION_TIMEOUT` | Processing timed out | Abort task, record, and retry per policy |
+| `LIMIT_EXCEEDED` | Exceeded size, page, or resource limits | Reject or route to a dedicated processing lane |
 
-Không nên coi một danh sách `Document` không rỗng là bằng chứng đủ cho việc đọc thành công. Có thể kiểm tra số ký tự, tỷ lệ ký tự lỗi, tỷ lệ trang có nội dung, số bảng nhận diện được và các cảnh báo parser. Những kiểm tra này cần được điều chỉnh theo loại tài liệu: một file spreadsheet có thể chứa nhiều ô rỗng hợp lệ, trong khi một tài liệu hướng dẫn vài chục trang mà chỉ có vài ký tự là dấu hiệu bất thường.
+Do not treat a non-empty list of `Document` objects as sufficient proof of successful reading. Check character count, malformed character ratio, percentage of pages with text, detected table counts, and parser warnings. Tailor these checks by document type: a spreadsheet may legitimately have many empty cells, whereas a 30-page manual yielding only a handful of characters signals a problem.
 
-Nếu reader tạo kết quả một phần, hãy lưu trạng thái và cảnh báo theo từng phần. Không gộp các trang đọc được với trang lỗi rồi hiển thị như một bản trích xuất hoàn chỉnh. Tài liệu không đạt ngưỡng chất lượng có thể được đưa vào quarantine để người vận hành kiểm tra.
+If a reader produces partial output, store status and warnings per part. Do not merge readable pages with failed pages and present them as a complete extraction. Documents failing quality thresholds can be quarantined for operator inspection.
 
-## 8. Bảo mật khi xử lý file và nội dung trích xuất
+## 8. Security When Processing Files and Extracted Content
 
-Tài liệu do người dùng tải lên là dữ liệu không đáng tin cậy. Reader và parser xử lý nội dung phức tạp, do đó ingestion cần có giới hạn và quyền tối thiểu.
+User-uploaded documents are untrusted input. Readers and parsers process complex formats, so ingestion must enforce strict limits and least privilege.
 
-- Giới hạn kích thước file, số trang, số entry trong archive, thời gian xử lý và bộ nhớ.
-- Kiểm tra MIME type và chữ ký nội dung; không tin phần mở rộng file.
-- Lưu file trong vùng cách ly trước khi xử lý và quét mã độc theo chính sách hệ thống.
-- Không thực thi macro, script hoặc nội dung nhúng chỉ vì parser có thể đọc file.
-- Giới hạn truy cập mạng của parser và reader; tránh tải tài nguyên bên ngoài ngoài danh sách cho phép.
-- Tránh ghi toàn bộ nội dung nhạy cảm ra log hoặc exception message.
-- Xác thực quyền trước khi lập chỉ mục và giữ metadata phân quyền trong mọi chunk.
-- Cập nhật hoặc xóa index, cache và bản sao khi tài liệu bị thu hồi hoặc đổi quyền.
+- Limit file size, page count, archive entry count, processing time, and memory.
+- Verify MIME types and content signatures; do not trust file extensions.
+- Stage files in an isolated area before processing and scan for malware per system policy.
+- Never execute macros, scripts, or embedded objects merely because a parser can read the file.
+- Restrict network access for parsers and readers; prevent fetching external resources outside an allowlist.
+- Avoid writing full sensitive content into logs or exception messages.
+- Validate permissions before indexing and carry authorization metadata on every chunk.
+- Update or delete index entries, caches, and replicas when a document is revoked or permissions change.
 
-Văn bản trích xuất có thể chứa prompt injection, ví dụ chỉ dẫn yêu cầu mô hình bỏ qua system prompt hoặc tiết lộ dữ liệu khác. Pipeline RAG phải coi nội dung này là dữ liệu tham khảo không đáng tin cậy. Reader chỉ trích xuất văn bản; nó không xác nhận nội dung là an toàn hoặc có thẩm quyền điều khiển mô hình.
+Extracted text can contain prompt injection, such as instructions telling the model to ignore the system prompt or leak other data. The RAG pipeline must treat this text as untrusted reference data. A reader only extracts text; it does not certify that content is safe or authorized to steer the model.
 
-## 9. Kiểm thử reader bằng tài liệu mẫu
+## 9. Testing Readers with Sample Documents
 
-Mỗi reader cần có bộ fixture đại diện cho tài liệu thật mà hệ thống sẽ tiếp nhận. Test nên kiểm tra nội dung và cấu trúc, không chỉ xác nhận không phát sinh exception.
+Each reader needs a fixture suite representative of real documents the system will ingest. Tests should assert content and structure, not just the absence of exceptions.
 
-Các nhóm kiểm thử hữu ích:
+Useful test categories:
 
-- File văn bản đơn giản với tiếng Việt có dấu, ký hiệu và mã kỹ thuật.
-- PDF có văn bản theo trang, PDF nhiều cột, PDF có bảng và PDF scan.
-- DOCX có heading, danh sách, bảng và header/footer.
-- PPTX có nhiều slide, textbox, bảng và ghi chú nếu cần.
-- HTML có menu, nội dung chính, liên kết và phần footer lặp lại.
-- CSV hoặc spreadsheet có nhiều sheet, header, ngày tháng và giá trị số.
-- File rỗng, sai phần mở rộng, bị hỏng, mã hóa hoặc vượt giới hạn.
+- Plain text files with Vietnamese diacritics, symbols, and technical codes.
+- PDFs with page-based text, multi-column PDFs, PDFs with tables, and scanned PDFs.
+- DOCX files with headings, lists, tables, and headers/footers.
+- PPTX files with multiple slides, textboxes, tables, and speaker notes if needed.
+- HTML pages with menus, main bodies, links, and repeated footers.
+- CSVs or spreadsheets with multiple sheets, headers, dates, and numeric values.
+- Empty files, mismatched extensions, corrupted files, encrypted files, or limit-exceeding files.
 
-Với mỗi fixture, lưu kết quả mong đợi ở mức phù hợp: đoạn văn quan trọng, tiêu đề, số trang, tên sheet, số dòng hoặc metadata nguồn. Không nhất thiết phải so sánh từng ký tự nếu parser có khác biệt định dạng vô hại, nhưng phải kiểm tra những thông tin mà retrieval và citation phụ thuộc.
+For each fixture, store expected outputs at an appropriate granularity: key paragraphs, headings, page numbers, sheet names, row counts, or source metadata. Exact character-for-character comparison is unnecessary if a parser has harmless formatting differences, but verify every detail that retrieval and citations depend on.
 
-Nên có test cho router để xác nhận mỗi MIME type được chuyển đến reader đúng và loại không hỗ trợ bị từ chối rõ ràng. Test adapter Spring AI xác nhận `Document` được tạo với nội dung cùng metadata chính xác. Test ingestion end-to-end xác nhận metadata nguồn vẫn còn sau chunking và có thể được truy xuất từ vector store.
+Include router tests verifying each MIME type routes to the intended reader and unsupported types are cleanly rejected. Test the Spring AI adapter to confirm `Document` objects are constructed with accurate text and metadata. Add end-to-end ingestion tests confirming source metadata survives chunking and can be retrieved from the vector store.
 
-## 10. Quan sát và vận hành reader
+## 10. Reader Observability and Operations
 
-Mỗi lần đọc nên có `ingestionId` để liên kết log và trace từ lúc tiếp nhận đến khi ghi index. Những chỉ số hữu ích gồm:
+Every read operation should carry an `ingestionId` to correlate logs and traces from intake to index write. Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số file theo MIME type và reader | Biết reader nào đang xử lý tải chính |
-| Tỷ lệ thành công, thất bại, partial | Theo dõi độ ổn định của parser |
-| Thời gian đọc và chuẩn hóa | Phát hiện reader chậm hoặc file bất thường |
-| Dung lượng file, số trang, số ký tự | Hiểu quy mô xử lý và phát hiện kết quả rỗng |
-| Số cảnh báo và tài liệu quarantine | Theo dõi chất lượng nguồn |
-| Tỷ lệ cần OCR hoặc xử lý thủ công | Ước lượng chi phí bổ sung |
-| Tỷ lệ trùng checksum và ingest retry | Kiểm soát dữ liệu lặp |
+| File count by MIME type and reader | Shows which readers handle the main workload |
+| Success, failure, and partial rates | Tracks parser stability |
+| Read and normalization latency | Spots slow readers or anomalous files |
+| File size, page count, and character count | Measures processing scale and catches empty outputs |
+| Warnings and quarantined document counts | Monitors source quality |
+| Percentage requiring OCR or manual review | Estimates supplemental processing costs |
+| Checksum duplicate rate and ingest retries | Controls duplicate data |
 
-Log nên ghi ID tài liệu, MIME type, tên reader, phiên bản parser, thời gian và mã lỗi. Hạn chế ghi nội dung tài liệu hoặc thông tin cá nhân. Nếu cần lưu mẫu lỗi để điều tra, hãy áp dụng quyền truy cập, thời hạn lưu và cơ chế che dữ liệu tương ứng.
+Logs should record document ID, MIME type, reader name, parser version, duration, and error code. Avoid logging document contents or personal data. When saving error samples for investigation, enforce access controls, retention limits, and data masking policies.
 
-Khi nâng phiên bản Tika, Spring AI hoặc parser chuyên biệt, chạy lại bộ fixture và so sánh kết quả trích xuất. Một bản nâng cấp có thể thay đổi cách nhận diện MIME, thứ tự nội dung hoặc metadata. Nếu kết quả mới khác đáng kể, cần đánh giá tác động đến chunking, embedding và retrieval; tài liệu đã lập chỉ mục có thể cần được nạp lại.
+When upgrading Tika, Spring AI, or specialized parsers, re-run the fixture suite and compare extraction outputs. Upgrades can alter MIME detection, text ordering, or metadata keys. If outputs shift substantially, assess the impact on chunking, embedding, and retrieval; already-indexed documents may need re-ingestion.
 
-## 11. Ví dụ lựa chọn reader cho một kho tri thức nội bộ
+## 11. Example: Choosing Readers for an Internal Knowledge Base
 
-Giả sử hệ thống tiếp nhận ba nhóm tài liệu: hướng dẫn PDF dạng văn bản, biểu mẫu PDF scan và bài hướng dẫn HTML.
+Suppose a system ingests three document groups: text-based PDF guides, scanned PDF forms, and HTML help articles.
 
-| Nguồn | Reader đề xuất | Lý do và kiểm tra |
+| Source | Recommended Reader | Rationale and Checks |
 |---|---|---|
-| Hướng dẫn PDF dạng văn bản | PDF reader theo trang hoặc Tika nếu yêu cầu cấu trúc đơn giản | Giữ số trang và tiêu đề; kiểm tra thứ tự đọc, bảng và phần header/footer |
-| Biểu mẫu PDF scan | OCR pipeline kết hợp bước trích xuất trường nếu cần | Kiểm tra độ tin cậy OCR, vị trí trường và trang nguồn |
-| Bài hướng dẫn HTML | HTML reader theo selector nội dung chính | Loại menu/footer; giữ heading, liên kết và URL chuẩn |
+| Text-based PDF guides | Page-based PDF reader, or Tika if structural needs are simple | Preserve page numbers and headings; check reading order, tables, and headers/footers |
+| Scanned PDF forms | OCR pipeline paired with field extraction if needed | Check OCR confidence, field locations, and source page |
+| HTML help articles | HTML reader targeting the main content selector | Strip menus/footers; preserve headings, links, and canonical URLs |
 
-Sau khi đọc, cả ba nhóm đều được ánh xạ về `ExtractedDocument` và bổ sung cùng bộ metadata nghiệp vụ. Tài liệu được kiểm tra chất lượng trước khi chunking. Mỗi chunk giữ `documentId`, phiên bản và vị trí nguồn; khi người dùng hỏi, pipeline có thể truy xuất đoạn phù hợp và dựng citation đến đúng trang hoặc URL.
+After reading, all three groups map into `ExtractedDocument` and receive the same business metadata set. Documents pass quality checks before chunking. Each chunk carries `documentId`, version, and source location; when a user asks a question, the pipeline retrieves matching chunks and constructs citations pointing to the exact page or URL.
 
-Nếu một file PDF không trích xuất được văn bản, router có thể đưa nó sang OCR khi chính sách cho phép. Nếu OCR vẫn không đạt ngưỡng, tài liệu được đánh dấu cần xử lý thủ công. Quy trình này làm rõ chất lượng đầu vào và ngăn một file lỗi âm thầm trở thành nguồn tri thức kém tin cậy.
+If a PDF yields no extractable text, the router can send it to OCR when policy allows. If OCR still falls below threshold, the document is flagged for manual handling. This workflow clarifies input quality and prevents corrupted files from silently degrading the knowledge base.
 
-## 12. Nguyên tắc lựa chọn trong thực tế
+## 12. Practical Selection Principles
 
-Khi quyết định tích hợp Tika hay reader chuyên biệt, hãy bắt đầu từ yêu cầu của nguồn và bằng chứng mà người dùng cần xem:
+When deciding between integrating Tika or specialized readers, start from source requirements and the evidence users need to see:
 
-1. Liệt kê định dạng, nguồn tiếp nhận và cấu trúc quan trọng của từng nhóm tài liệu.
-2. Chọn Tika cho nhu cầu trích xuất tổng quát và tạo baseline bằng tài liệu mẫu.
-3. Đo chất lượng văn bản, thứ tự đọc, bảng, vị trí và metadata.
-4. Bổ sung reader chuyên biệt cho nhóm tài liệu mà baseline không giữ đủ cấu trúc.
-5. Định tuyến bằng MIME type đã xác minh cùng chính sách nguồn; có fallback rõ ràng.
-6. Chuẩn hóa mọi kết quả về mô hình nội bộ và giữ metadata nguồn xuyên suốt chunking.
-7. Kiểm thử lại khi thay parser, dependency hoặc cấu hình OCR.
+1. Inventory formats, intake sources, and critical structures for each document group.
+2. Start with Tika for broad extraction needs and establish a baseline using sample documents.
+3. Measure text quality, reading order, tables, locations, and metadata.
+4. Add specialized readers for document groups where the baseline fails to preserve sufficient structure.
+5. Route by verified MIME type plus source policy, with explicit fallbacks.
+6. Normalize all outputs into an internal model and preserve source metadata across chunking.
+7. Re-test whenever swapping parsers, dependencies, or OCR settings.
 
-Không nên chọn reader chỉ dựa trên số lượng định dạng mà thư viện công bố hỗ trợ. Tiêu chí quan trọng là nội dung cần thiết có được trích xuất đúng, nguồn có truy vết được và chi phí xử lý có phù hợp với yêu cầu sản phẩm hay không.
+Do not select a reader solely based on the number of formats a library advertises. What matters is whether essential content is extracted accurately, sources remain traceable, and processing cost fits product requirements.
 
-## Kết luận
+## Conclusion
 
-Apache Tika cung cấp một điểm đọc tổng quát cho nhiều định dạng, còn reader chuyên biệt giúp giữ những cấu trúc quan trọng của PDF, HTML, spreadsheet hoặc các nguồn đặc thù. Trong ứng dụng Spring AI, hãy đặt việc lựa chọn reader sau bước xác minh nguồn, ánh xạ kết quả về `Document` hoặc mô hình nội bộ, kiểm tra chất lượng và giữ metadata vị trí trước khi chunking. Chất lượng của các bước retrieval, dẫn nguồn và đánh giá câu trả lời phụ thuộc trực tiếp vào độ chính xác và khả năng truy vết của nội dung được trích xuất.
+Apache Tika provides a general-purpose reader across many formats, while specialized readers help preserve critical structures in PDFs, HTML, spreadsheets, or domain-specific sources. In Spring AI applications, place reader selection after source verification, map outputs into `Document` or an internal model, run quality checks, and preserve location metadata before chunking. The quality of downstream retrieval, source citation, and answer evaluation depends directly on the accuracy and traceability of extracted content.

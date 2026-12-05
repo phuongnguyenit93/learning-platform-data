@@ -1,12 +1,12 @@
-# Tối ưu channel cache, connection và executor
+# Optimizing Channel Cache, Connections, and Executors
 
-Một dịch vụ dùng **Spring AMQP** có thể publish hàng nghìn message bằng `RabbitTemplate`, đồng thời có nhiều `@RabbitListener` xử lý từ RabbitMQ qua exchange, queue và binding. Khi tải tăng, nhiều người lập tức nâng `concurrency` hoặc `channelCacheSize` với kỳ vọng thông lượng tăng tuyến tính. Nhưng nếu hệ thống bị giới hạn bởi **số channel, thread nhận delivery, pool kết nối database, thời gian chờ publisher confirms hay tốc độ broker**, việc tăng sai một tham số có thể làm độ trễ cao hơn, tăng bộ nhớ, gây timeout và khiến retry tạo thêm tải.
+A service using **Spring AMQP** may publish thousands of messages with `RabbitTemplate` while running multiple `@RabbitListener`s consuming from RabbitMQ via exchanges, queues, and bindings. Under rising load, people often immediately raise `concurrency` or `channelCacheSize` expecting linear throughput gains. Yet if the system is constrained by **channel counts, delivery receiver threads, database connection pools, publisher confirm waits, or broker speed**, tuning the wrong parameter can raise latency, increase memory, cause timeouts, and trigger retries that add even more load.
 
-Bài học thuộc chương **Hiệu năng** của module **SPRING_AMQP**. Chúng ta sẽ phân biệt **TCP connection**, **AMQP channel**, **channel cache** và **các executor** trong Spring AMQP 0-9-1; tối ưu `CachingConnectionFactory`, lựa chọn SMLC/DMLC và cấu hình thực tế; cuối cùng đo throughput, p95/p99 latency, backpressure, ACK/NACK và các tác động của retry, dead-letter, transaction và phục hồi kết nối.
+This lesson belongs to the **Performance** chapter of the **SPRING_AMQP** module. We will distinguish **TCP connections**, **AMQP channels**, **channel caches**, and **executors** in Spring AMQP 0-9-1; optimize `CachingConnectionFactory`, choose between SMLC/DMLC, and configure them properly; and finally measure throughput, p95/p99 latency, backpressure, ACK/NACK, and the effects of retries, dead-lettering, transactions, and connection recovery.
 
-**Nguyên tắc chính:** bắt đầu từ workload và chỉ số đo được; chỉ tăng tài nguyên sau khi xác định đúng điểm nghẽn. Channel cache không phải “số worker”, executor không phải “số consumer”, và tăng số connection không mặc nhiên khiến RabbitMQ phục vụ nhanh hơn.
+**Core principle:** start from the workload and measured metrics; increase resources only after identifying the actual bottleneck. Channel cache is not "worker count", executor size is not "consumer count", and adding connections does not inherently make RabbitMQ serve faster.
 
-## 1. Sơ đồ tài nguyên: connection khác channel, thread khác consumer
+## 1. Resource Map: Connections Differ from Channels, Threads Differ from Consumers
 
 ~~~mermaid
 flowchart LR
@@ -19,129 +19,129 @@ flowchart LR
     CH1 --> BR["RabbitMQ broker"]
     BR --> CH2
     BR --> CH3
-    CH2 --> SMLC["SMLC: hàng đợi nội bộ"]
-    CH3 --> DMLC["DMLC: callback trực tiếp"]
+    CH2 --> SMLC["SMLC: internal queue"]
+    CH3 --> DMLC["DMLC: direct callback"]
     SMLC --> EX1["Listener TaskExecutor"]
     DMLC --> EX2["RabbitMQ client executor"]
     EX1 --> DB["Business logic / Database"]
     EX2 --> DB
 ~~~
 
-Sơ đồ minh họa **hai kiểu container khác nhau**, không có nghĩa một consumer vừa chạy trong SMLC vừa chạy trong DMLC. Các khái niệm:
+The diagram illustrates **two different container types**, not a single consumer running in both SMLC and DMLC simultaneously. Key concepts:
 
-| Tài nguyên | Vai trò | Chi phí chính | Sai lầm phổ biến |
+| Resource | Role | Primary Cost | Common Mistake |
 |---|---|---|---|
-| **TCP connection** | Kết nối mạng giữa client JVM và broker | Socket, heartbeat, I/O threads, broker memory | Một connection cho mỗi message |
-| **AMQP channel** | Luồng logic multiplex trên connection, mang publish/delivery/ACK | Broker/client channel state, mở/đóng channel | Coi channel cache là số consumer hoặc số connection |
-| **Channel cache** | Giữ channel đã dùng để tái sử dụng, tránh tạo/hủy liên tục | Bộ nhớ, idle channel và số channel mở trên broker | Tăng vô hạn để “tăng throughput” |
-| **Consumer** | Một subscription đang nhận delivery từ queue | Channel dài hạn, callback và unacked deliveries | Đặt nhiều consumer hơn khả năng DB xử lý |
-| **Client executor** | RabbitMQ Java client dispatch delivery/callback | Thread và CPU | Nghĩ `SMLC.taskExecutor` điều khiển luôn client callbacks |
-| **Listener task executor** | Với SMLC, chạy vòng nhận và invoke listener; với DMLC chủ yếu monitor | Thread, queue task, context switching | Tăng `taskExecutor` của DMLC để mở thêm listener threads |
-| **Business executor** | Nếu listener tự offload công việc sang thread pool | Hàng chờ, memory, thời điểm completion | ACK khi vừa submit task, trước khi nghiệp vụ commit |
+| **TCP connection** | Network connection between client JVM and broker | Sockets, heartbeats, I/O threads, broker memory | One connection per message |
+| **AMQP channel** | Multiplexed logical stream on a connection, carrying publishes/deliveries/ACKs | Broker/client channel state, opening/closing channels | Treating channel cache as consumer count or connection count |
+| **Channel cache** | Retains used channels for reuse, avoiding constant create/destroy | Memory, idle channels, and open channel count on broker | Raising indefinitely to "boost throughput" |
+| **Consumer** | A subscription receiving deliveries from a queue | Long-lived channel, callbacks, and unacked deliveries | Setting more consumers than the DB can handle |
+| **Client executor** | RabbitMQ Java client dispatches deliveries/callbacks | Threads and CPU | Thinking `SMLC.taskExecutor` also governs client callbacks |
+| **Listener task executor** | In SMLC, runs receive loop and invokes listener; in DMLC, mainly monitoring | Threads, task queues, context switching | Raising DMLC's `taskExecutor` to spawn more listener threads |
+| **Business executor** | If the listener offloads work to its own thread pool | Queues, memory, completion timing | ACKing right on task submit, before business work commits |
 
-Trong Spring AMQP truyền thống, `CachingConnectionFactory` thường chia sẻ **một connection** cho nhiều channel ở chế độ mặc định. `RabbitTemplate` có thể được dùng chung giữa các thread nhưng không có nghĩa tất cả thread publish trên **cùng channel**. Các consumer dài hạn cũng giữ channel riêng.
+In classic Spring AMQP, `CachingConnectionFactory` normally shares **one connection** across many channels by default. `RabbitTemplate` can be shared across threads, which does not mean all threads publish on **the same channel**. Long-lived consumers also hold their own channels.
 
-### 1.1. Xác định “đang nghẽn ở đâu”
+### 1.1. Pinpointing "Where Is the Bottleneck?"
 
-Trước khi đổi tham số, thu thập:
+Before changing parameters, gather:
 
-- **Ở producer:** tốc độ publish, số confirms đang chờ, tỷ lệ timeout/NACK/returns, p95/p99 thời gian `convertAndSend` hoặc thời gian chờ confirm, số lần checkout channel bị chặn.
-- **Ở consumer:** `messages_ready`/`messages_unacknowledged`, consumer count, delivery rate, redelivery rate, p95 thời gian xử lý listener, số task đang chờ.
-- **Ở broker:** số connection/channel mở, channel churn, CPU, disk I/O, memory/disk alarms, flow control và queue type.
-- **Ở ứng dụng:** heap/GC, runnable/blocked threads, executor active count/queue depth/rejection, DB connection pool saturation.
+- **On the producer:** publish rate, pending confirms, timeout/NACK/return rates, p95/p99 of `convertAndSend` or confirm wait time, blocked channel checkout counts.
+- **On the consumer:** `messages_ready`/`messages_unacknowledged`, consumer count, delivery rate, redelivery rate, listener processing p95, queued task counts.
+- **On the broker:** open connections/channels, channel churn, CPU, disk I/O, memory/disk alarms, flow control, and queue type.
+- **In the application:** heap/GC, runnable/blocked threads, executor active count/queue depth/rejections, DB connection pool saturation.
 
-Ví dụ: nếu broker còn rảnh nhưng `HikariCP` hết connection và listener chờ SQL, nâng `channelCacheSize` không giúp gì. Nếu queue backlog tăng và mỗi consumer đang xử lý liên tục trong khi CPU/DB còn dư năng lực, điều chỉnh consumer concurrency có thể hợp lý hơn.
+For example, if the broker is idle while `HikariCP` is out of connections and listeners wait on SQL, raising `channelCacheSize` helps nothing. If queue backlog grows and each consumer stays continuously busy while CPU/DB still have spare headroom, tuning consumer concurrency may make sense.
 
-## 2. CachingConnectionFactory: cache channel hay cache connection?
+## 2. CachingConnectionFactory: Caching Channels or Caching Connections?
 
-`CachingConnectionFactory` của `spring-rabbit` là lựa chọn thông dụng cho RabbitMQ AMQP 0-9-1. Nó hỗ trợ hai chế độ:
+`CachingConnectionFactory` from `spring-rabbit` is the standard choice for RabbitMQ AMQP 0-9-1. It supports two modes:
 
-| Đặc điểm | `CacheMode.CHANNEL` | `CacheMode.CONNECTION` |
+| Characteristic | `CacheMode.CHANNEL` | `CacheMode.CONNECTION` |
 |---|---|---|
-| Mặc định? | **Có** | Không |
-| Tài nguyên được dùng lại | Một connection proxy chia sẻ; cache channel trên connection | Cache **các connection nhàn rỗi**, mỗi connection có channel cache riêng |
-| `channelCacheSize` | Số channel nhàn rỗi được giữ lại, hoặc giới hạn khi bật checkout timeout | Cache channel **trên từng connection** |
-| `connectionCacheSize` | Không phải tham số chính | Số connection nhàn rỗi được giữ lại |
-| `connectionLimit` | Thường không dùng để điều chỉnh chế độ này | Giới hạn tổng số connection khi được cấu hình |
-| Khi phù hợp | **Phần lớn ứng dụng Spring AMQP** | Cần nhiều connection thật, ví dụ kết nối qua load balancer hoặc chia tải tới các node |
-| Chi phí | Ít socket và client executor hơn | Nhiều socket, client I/O threads, cache channel theo từng connection |
-| Auto-declaration với `RabbitAdmin` | Hỗ trợ theo cấu hình thường dùng | **Automatic declaration không được hỗ trợ** theo tài liệu Spring AMQP |
+| Default? | **Yes** | No |
+| Reused resource | One shared connection proxy; caches channels on it | Caches **idle connections**, each with its own channel cache |
+| `channelCacheSize` | Idle channels retained, or hard cap when checkout timeout > 0 | Channel cache **per connection** |
+| `connectionCacheSize` | Not a primary parameter | Idle connections retained |
+| `connectionLimit` | Generally not used in this mode | Caps total connections when configured |
+| When suitable | **Most Spring AMQP applications** | Need multiple real connections, e.g., via a load balancer or spreading across nodes |
+| Cost | Fewer sockets and client executors | More sockets, client I/O threads, per-connection channel caches |
+| Auto-declaration with `RabbitAdmin` | Supported in standard setups | **Automatic declaration is not supported** per Spring AMQP docs |
 
-**Không dùng `CacheMode.CONNECTION` chỉ để “có thêm channel”.** Một TCP connection có thể chứa nhiều channel. Chuyển chế độ cần có lý do về topology, network, flow control hoặc phân phối connection, đồng thời phải giải quyết vấn đề `RabbitAdmin` không auto-declare như khi dùng CHANNEL.
+**Do not switch to `CacheMode.CONNECTION` just to "get more channels".** One TCP connection can multiplex many channels. Switching modes requires a topology, network, flow-control, or connection-distribution reason, plus handling the fact that `RabbitAdmin` does not auto-declare as in CHANNEL mode.
 
-### 2.1. Sự khác biệt giữa “cache size” và “hard limit”
+### 2.1. Difference Between "Cache Size" and "Hard Limit"
 
-Hai tình huống dễ gây hiểu nhầm:
+Two scenarios that often cause confusion:
 
 ~~~text
 Case A — channelCacheSize = 10, channelCheckoutTimeout = 0
-  40 threads cùng lúc có thể sử dụng nhiều hơn 10 channels.
-  Khi trả channel về, tối đa 10 channel idle được cache.
-  Những channel dư có thể bị đóng.
+  40 concurrent threads may use more than 10 channels.
+  When channels are returned, at most 10 idle channels are cached.
+  Excess channels may be closed.
 
 Case B — channelCacheSize = 10, channelCheckoutTimeout = 2_000 ms
-  Giới hạn tổng channel trên một connection là 10.
-  Threads tiếp theo chờ channel rảnh tối đa 2 giây.
-  Hết thời gian: AmqpTimeoutException.
+  Total channels on one connection are capped at 10.
+  Additional threads wait for a free channel up to 2 seconds.
+  On timeout: AmqpTimeoutException.
 ~~~
 
-Trong **Case A**, cache tránh chi phí tạo/hủy channel lặp lại, nhưng **không áp giới hạn cứng** số channel đang hoạt động. Nếu burst publish cao, channel count có thể tăng ngoài cache size và bị đóng khi trả lại.
+In **Case A**, the cache avoids repeated channel creation/destruction, but **imposes no hard limit** on active channels. During publish bursts, channel count can exceed cache size and excess channels close upon return.
 
-Trong **Case B**, `channelCheckoutTimeout > 0` biến `channelCacheSize` thành **giới hạn số channel trên connection**, tạo một cơ chế backpressure ngay ở bước lấy channel. Điều này có thể bảo vệ broker khỏi bùng nổ channel, nhưng cũng khiến request thread bị chặn hoặc ném timeout nếu cấu hình quá thấp.
+In **Case B**, `channelCheckoutTimeout > 0` turns `channelCacheSize` into **a per-connection channel cap**, applying backpressure right at channel checkout. This protects the broker from channel explosions, but can block request threads or throw timeouts if set too low.
 
-| Tham số | Nghĩa đúng | Hệ quả khi tăng quá mức |
+| Parameter | Exact Meaning | Consequence of Raising Excessively |
 |---|---|---|
-| `channelCacheSize` | Cache idle, hoặc cap khi bật checkout timeout | Tăng channel giữ trên broker, memory/FD overhead |
-| `channelCheckoutTimeout` = 0 | Mặc định không cap channel bằng cache size | Burst có thể tạo nhiều channel |
-| `channelCheckoutTimeout` > 0 | Đợi channel khi chạm cap, rồi timeout | Chặn request, tăng tail latency khi thiếu channel |
-| `connectionCacheSize` | Số **idle connection** được cache trong CONNECTION mode | Nhiều socket/threads idle, không phải connection limit |
-| `connectionLimit` | Cap tổng connection trong CONNECTION mode | Thiếu connection có thể khiến thread chờ/timeout |
+| `channelCacheSize` | Idle cache, or cap when checkout timeout is enabled | More channels held on broker, memory/FD overhead |
+| `channelCheckoutTimeout` = 0 | Default: does not cap channels at cache size | Bursts can open many channels |
+| `channelCheckoutTimeout` > 0 | Wait for a channel at the cap, then time out | Blocks requests, raises tail latency under channel scarcity |
+| `connectionCacheSize` | Number of **idle connections** cached in CONNECTION mode | Many idle sockets/threads; not a connection limit |
+| `connectionLimit` | Total connection cap in CONNECTION mode | Connection scarcity causes threads to wait/time out |
 
-Cache mặc định của `CachingConnectionFactory` từ lâu là **25 channel**; đây chỉ là điểm khởi đầu của thư viện, không phải công thức cho mọi workload. Cần quan sát số channel thực sử dụng và **high-water mark**, thay vì nâng 25 → 200 theo cảm tính.
+The long-standing default cache size of `CachingConnectionFactory` is **25 channels**; this is merely a library starting point, not a universal formula. Observe actual channel usage and **high-water marks** instead of bumping 25 → 200 by guesswork.
 
-### 2.2. Channel transactional và non-transactional được cache riêng
+### 2.2. Transactional and Non-Transactional Channels Are Cached Separately
 
-`CachingConnectionFactory` duy trì các cache riêng cho channel transactional và non-transactional. Nếu một service vừa dùng `channelTransacted=true` vừa publish bình thường, đo từng nhóm channel; không giả định cache non-transactional rảnh nghĩa là không có áp lực ở nhóm transactional.
+`CachingConnectionFactory` maintains separate caches for transactional and non-transactional channels. If a service both uses `channelTransacted=true` and publishes normally, monitor each channel group separately; never assume an idle non-transactional cache means no pressure in the transactional group.
 
-Đừng bật channel transaction chỉ để tăng độ tin cậy của publish. RabbitMQ transaction có chi phí commit, không làm database + broker thành một giao dịch nguyên tử. Với publish độc lập, thường nên cân nhắc **publisher confirms**; với DB + event cần bền vững, cân nhắc **transactional outbox**, rồi benchmark các thiết kế trên cùng tải.
+Do not enable channel transactions just to make publishing more reliable. RabbitMQ transactions incur commit overhead and do not make database + broker an atomic transaction. For standalone publishes, generally evaluate **publisher confirms**; for durable DB + events, evaluate the **transactional outbox** pattern, and benchmark designs under identical load.
 
-## 3. Tối ưu cache theo loại traffic
+## 3. Tuning Cache by Traffic Type
 
-### 3.1. Producer gửi ngắn hạn với RabbitTemplate
+### 3.1. Short-Lived Producer Publishes with RabbitTemplate
 
-Một lệnh publish ngắn thường checkout channel, publish rồi trả channel về cache. Cache quá nhỏ dẫn đến **channel churn**: liên tục tạo `channel.open`/`channel.close`, tốn round-trip và quản lý tài nguyên. Cache lớn hơn có thể giảm churn, nhưng sau một ngưỡng lợi ích giảm dần.
+A brief publish checks out a channel, publishes, and returns the channel to the cache. Too small a cache causes **channel churn**: continuously issuing `channel.open`/`channel.close`, wasting round-trips and resource management. A larger cache reduces churn, with diminishing returns beyond a threshold.
 
-Ví dụ chiến lược:
+Example strategy:
 
-1. Bắt đầu với cache mặc định hoặc giá trị vừa phải.
-2. Tạo tải theo concurrency và burst giống production.
-3. Đo idle-channel high-water, số channel mở trên broker, p95/p99 thời gian publish.
-4. Tăng `channelCacheSize` từng bước khi có churn rõ ràng và broker còn năng lực.
-5. Nếu cần giới hạn bùng nổ tài nguyên, đặt `channelCheckoutTimeout` dương và **xử lý timeout có kiểm soát**, tránh retry tức thời không giới hạn.
+1. Start with the default cache or a moderate value.
+2. Drive load matching production concurrency and burst patterns.
+3. Measure idle-channel high-water mark, open channels on the broker, and publish p95/p99 latency.
+4. Step up `channelCacheSize` when clear churn appears and the broker has headroom.
+5. If you must bound resource spikes, set a positive `channelCheckoutTimeout` and **handle timeouts deliberately**, avoiding tight unbounded retries.
 
-**Không hiểu nhầm `RabbitTemplate` thread-safe** thành RabbitMQ native `Channel` thread-safe. Nếu tự lấy `com.rabbitmq.client.Channel` rồi publish đồng thời trên cùng channel, bạn phải tuân theo quy tắc đồng bộ của Java client. Để tránh lỗi, ưu tiên dùng template và factory do Spring quản lý.
+**Do not confuse thread-safe `RabbitTemplate`** with RabbitMQ native `Channel` thread safety. If you obtain `com.rabbitmq.client.Channel` directly and publish concurrently on the same channel, you must obey the Java client's synchronization rules. To avoid bugs, prefer Spring-managed templates and factories.
 
-### 3.2. Consumer giữ channel dài hạn
+### 3.2. Long-Lived Consumer Channels
 
-Mỗi consumer đang chạy thường giữ một channel trong toàn bộ vòng đời đăng ký. Ví dụ SMLC có `concurrentConsumers=8` thường cần ít nhất **8 consumer channels**, chưa kể producer, `RabbitAdmin`, direct-reply-to hoặc container khác.
+Each running consumer normally holds one channel for the lifetime of its subscription. For example, SMLC with `concurrentConsumers=8` typically requires at least **8 consumer channels**, before counting producers, `RabbitAdmin`, direct-reply-to, or other containers.
 
-Nếu bật channel cap và dành toàn bộ budget cho consumer, `RabbitTemplate` có thể không lấy được channel để publish dù CPU còn rảnh. Đây là lý do kích thước cap phải xét **tổng các đường sử dụng cùng connection factory**, không chỉ số request HTTP.
+If you enable a channel cap and consumers consume the entire budget, `RabbitTemplate` may fail to acquire a channel to publish even when CPU is idle. Therefore, cap sizing must account for **every path sharing that connection factory**, not just HTTP request concurrency.
 
-Với DMLC, tổng số consumer có thể xấp xỉ `số queue × consumersPerQueue`, và **mỗi consumer cho mỗi queue giữ channel riêng**. Với SMLC, mỗi consumer sử dụng một channel và có thể consume nhiều queue theo cấu hình container.
+With DMLC, total consumers approximate `queue count × consumersPerQueue`, and **each consumer per queue holds its own channel**. With SMLC, each consumer uses one channel and can consume from multiple queues depending on container setup.
 
-### 3.3. Request/reply và publisher confirm
+### 3.3. Request/Reply and Publisher Confirms
 
-Request/reply, đặc biệt khi có nhiều request đang in-flight, có thể **giữ tài nguyên channel/reply consumer trong suốt thời gian chờ phản hồi**. Vì vậy channel cap chỉ dựa trên tốc độ publish ngắn hạn có thể thiếu. Publisher confirms cũng cần được theo dõi đến kết quả; không được dùng cache quá nhỏ rồi bỏ qua future/callback hoặc xem timeout là chắc chắn broker không nhận.
+Request/reply—especially with many in-flight requests—can **hold channel/reply-consumer resources for the full wait for a response**. A channel cap sized solely on short publish rates may fall short. Publisher confirms must also be tracked through completion; never use a tiny cache and drop futures/callbacks or treat a timeout as proof the broker rejected the message.
 
-Nếu dùng `PooledChannelConnectionFactory`, pool mặc định còn có giới hạn riêng; các request/reply có thể block dài khi pool hết channel. `PooledChannelConnectionFactory` không được khuyến nghị cho consumers giữ channel lâu dài, và nó **không hỗ trợ correlated publisher confirms** như `CachingConnectionFactory`. Chỉ đổi factory sau khi hiểu rõ tính năng mình đang dùng.
+If using `PooledChannelConnectionFactory`, the default pool has its own limits; request/reply flows can block for long periods when the pool empties. `PooledChannelConnectionFactory` is not recommended for long-lived consumers, and it **does not support correlated publisher confirms** like `CachingConnectionFactory`. Switch factories only after understanding the exact capabilities you rely on.
 
-## 4. Connection: khi nào một connection là đủ, khi nào cần tách?
+## 4. Connections: When Is One Enough, and When Should You Split?
 
-Một connection có thể multiplex nhiều channel, vì thế nhiều dịch vụ chỉ cần `CacheMode.CHANNEL`. Nhưng khi **producer và consumer cùng chung connection**, tài nguyên của broker hoặc flow control có thể tạo sự phụ thuộc khó chịu.
+One connection can multiplex many channels, so many services only need `CacheMode.CHANNEL`. However, when **producer and consumer share a connection**, broker resources or flow control can create awkward coupling.
 
-### 4.1. Tách publisher và consumer để giảm tương tác bất lợi
+### 4.1. Separating Publisher and Consumer to Reduce Adverse Coupling
 
-RabbitMQ có cơ chế **connection.blocked** khi broker gặp memory/disk alarms. Nếu producer và consumer cùng dùng một connection bị block, ứng dụng có thể rơi vào tình huống producer không publish được, trong khi consumer cũng không có đường hoạt động bình thường để giải phóng áp lực. Spring AMQP hỗ trợ `RabbitTemplate.setUsePublisherConnection(true)` để publish qua **publisher connection factory riêng** của connection factory chính khi có thể.
+RabbitMQ triggers **connection.blocked** when the broker hits memory/disk alarms. If producer and consumer share one blocked connection, the application can get stuck where the producer cannot publish while the consumer also lacks a healthy path to drain pressure. Spring AMQP supports `RabbitTemplate.setUsePublisherConnection(true)` to publish via the main connection factory's **separate publisher connection factory** when possible.
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -162,67 +162,67 @@ class PublisherConnectionConfiguration {
 }
 ~~~
 
-Đây là ví dụ bean **đặt tên riêng**; nếu Spring Boot đã tạo `RabbitTemplate`, cần quyết định bean nào được injection qua `@Qualifier` để không gây mơ hồ. Publisher connection có thể có cấu hình cache riêng; hãy đo trên kết nối publish lẫn consume.
+This example uses a **distinct bean name**; if Spring Boot already created a `RabbitTemplate`, decide which bean is injected via `@Qualifier` to prevent ambiguity. The publisher connection can have its own cache settings; measure both publish and consume connections.
 
-**Giới hạn:** khi publisher đang tham gia **transaction của consumer**, việc tách connection có thể phá mối liên hệ transaction mong đợi. Spring AMQP cũng không sử dụng separate publisher connection trong trường hợp cần chia sẻ consumer channel/transaction tương ứng. Nếu bắt buộc đồng bộ DB state và event, đánh giá transactional outbox thay vì lạm dụng connection-level tricks.
+**Limitation:** when a publisher participates in a **consumer's transaction**, splitting connections can break expected transaction binding. Spring AMQP also avoids using the separate publisher connection when sharing the consumer's channel/transaction is required. If DB state and events must stay synchronized, evaluate transactional outbox instead of abusing connection-level tricks.
 
-### 4.2. CacheMode.CONNECTION cần tính cả thread và RabbitAdmin
+### 4.2. CacheMode.CONNECTION Requires Accounting for Threads and RabbitAdmin
 
-`CacheMode.CONNECTION` có thể hữu ích nếu muốn các connection đến các node broker khác nhau, ví dụ thông qua load balancer. Nhưng:
+`CacheMode.CONNECTION` can help when spreading connections across different broker nodes, e.g., behind a load balancer. However:
 
-- `connectionCacheSize` là số **idle connections** có thể giữ trong cache, **không giới hạn** số connection đang mở.
-- `setConnectionLimit(n)` (khi dùng) mới giới hạn tổng connection; thiếu connection sẽ chờ theo `channelCheckoutTimeout` rồi có thể ném `AmqpTimeoutException`.
-- Mỗi connection có thể dùng executor riêng của RabbitMQ Java client nếu không cấu hình executor chia sẻ; số lượng connection tăng có thể nhân số thread.
-- **Spring AMQP không hỗ trợ automatic declaration của exchange/queue/binding trong CONNECTION cache mode** theo tài liệu. Có thể phải tách `RabbitAdmin`/connection factory hoặc quản trị topology ngoài tiến trình.
+- `connectionCacheSize` is the number of **idle connections** kept in cache, **not a cap** on open connections.
+- `setConnectionLimit(n)` (when set) caps total connections; exhaustion waits up to `channelCheckoutTimeout` and may throw `AmqpTimeoutException`.
+- Each connection may spin up its own RabbitMQ Java client executor unless a shared executor is configured; more connections can multiply threads.
+- **Spring AMQP does not support automatic declaration of exchanges/queues/bindings in CONNECTION cache mode** per the documentation. You may need a separate `RabbitAdmin`/connection factory or external topology management.
 
-Nếu không có lý do vận hành rõ ràng, tránh chuyển chế độ này chỉ vì hàng đợi có backlog. Thay đổi cache mode tác động cả số connection, cache channel, lifecycle và quyền khai báo topology.
+Without a clear operational need, avoid switching to this mode merely because a queue has a backlog. Changing cache mode affects connection count, channel caching, lifecycle, and topology declaration rights.
 
-### 4.3. Quản lý connection ngoài cache
+### 4.3. Connection Management Beyond Caching
 
-Một số kiểu factory khác đáng biết:
+Other factory types worth knowing:
 
-- **`PooledChannelConnectionFactory`:** pool channel có giới hạn và đợi khi hết; không hỗ trợ correlated confirms, không phù hợp làm factory chính cho listener giữ channel lâu dài. Muốn dùng phải hiểu Apache Commons Pool2 và giới hạn của pool.
-- **`ThreadChannelConnectionFactory`:** giữ channel theo thread nhằm phục vụ bài toán thứ tự publish. Có rủi ro giữ tài nguyên nếu dùng nhiều thread ngắn hạn; phải giải phóng bằng `closeThreadChannel()` theo quy trình phù hợp.
-- **`CachingConnectionFactory`:** mặc định dễ vận hành cho producer/consumer kết hợp và hỗ trợ phần lớn Spring AMQP features, nên là điểm xuất phát cho tuning.
+- **`PooledChannelConnectionFactory`:** bounded channel pool that waits when exhausted; does not support correlated confirms and does not fit long-lived listener channels as the primary factory. Using it requires understanding Apache Commons Pool2 and pool limits.
+- **`ThreadChannelConnectionFactory`:** pins channels per thread for publish-ordering use cases. Risks holding resources if many short-lived threads are used; must release via `closeThreadChannel()` cleanly.
+- **`CachingConnectionFactory`:** operationally straightforward default for combined producers/consumers supporting most Spring AMQP features, making it the right starting point for tuning.
 
-Không có một loại factory nào tự giải quyết mọi yêu cầu **thứ tự, confirm, transaction và backpressure**. Chọn theo ngữ nghĩa nghiệp vụ trước, rồi mới benchmark.
+No single factory automatically solves **ordering, confirms, transactions, and backpressure**. Choose based on business semantics first, then benchmark.
 
-## 5. Ba lớp executor: nơi nào thực sự chạy listener?
+## 5. Three Executor Layers: Where Does the Listener Actually Run?
 
-Điểm thường xuyên gây tuning sai là tưởng rằng **tăng pool của listener** luôn tăng tốc độ tiêu thụ. Cần xét kiểu container:
+A frequent source of bad tuning is assuming **growing the listener pool** always speeds up consumption. Consider the container type:
 
-| Đường thực thi | SMLC | DMLC |
+| Execution Path | SMLC | DMLC |
 |---|---|---|
-| RabbitMQ Java client nhận delivery từ broker | Client executor nhận callback, đưa message vào queue nội bộ của container | Client executor trực tiếp gọi listener |
-| `container.taskExecutor` | **Chạy listener invoker**, cần đủ thread cho số concurrent consumers | Chủ yếu phục vụ monitor/consumer management task, **không** phải nơi thực thi listener chính |
-| `CachingConnectionFactory.setExecutor` | Cấp executor cho RabbitMQ client delivery dispatch trước khi SMLC handoff | **Quyết định tài nguyên thread thực thi listener** ở phía client |
-| Concurrency | `concurrentConsumers` và `maxConcurrentConsumers` | `consumersPerQueue` cho mỗi queue |
-| Kiến trúc | Có handoff qua queue nội bộ | Không có bước handoff listener như SMLC |
-| Rủi ro khi pool thiếu thread | Consumer invocation không khởi tạo/không được chạy đủ | Callback client bị nghẽn; tất cả listener dùng factory chịu ảnh hưởng |
+| RabbitMQ Java client receives delivery from broker | Client executor handles callback, enqueues message into container's internal queue | Client executor invokes listener directly |
+| `container.taskExecutor` | **Runs listener invokers**; needs enough threads for concurrent consumers | Mainly for monitor/consumer management tasks, **not** primary listener execution |
+| `CachingConnectionFactory.setExecutor` | Supplies executor for RabbitMQ client delivery dispatch before SMLC handoff | **Governs thread resources executing listeners** on the client side |
+| Concurrency | `concurrentConsumers` and `maxConcurrentConsumers` | `consumersPerQueue` per queue |
+| Architecture | Hand-off through an internal queue | No SMLC-style listener handoff step |
+| Risk when pool lacks threads | Consumer invocations fail to start or scale | Client callbacks stall; all listeners sharing the factory suffer |
 
-### 5.1. SMLC: listener TaskExecutor gắn với concurrency
+### 5.1. SMLC: Listener TaskExecutor Tied to Concurrency
 
-SMLC dùng thread từ `TaskExecutor` để chạy `MessageListener`. Mỗi consumer lâu dài chiếm thread; nếu `maxConcurrentConsumers=8` mà executor chỉ có tối đa **4 active threads**, tăng max concurrency sẽ không giúp ích. Tùy thiết lập executor, task có thể bị xếp hàng hoặc bị từ chối.
+SMLC draws threads from `TaskExecutor` to run `MessageListener`. Each long-lived consumer occupies a thread; if `maxConcurrentConsumers=8` while the executor only allows **4 active threads**, raising max concurrency helps nothing. Depending on executor settings, tasks may queue or be rejected.
 
-Spring AMQP dùng `SimpleAsyncTaskExecutor` nếu bạn không cung cấp executor. Đây không phải fixed-size thread pool kiểu thông thường. Với production muốn kiểm soát tài nguyên rõ ràng, dùng `ThreadPoolTaskExecutor` và **đặt tên thread** để log/thread dump dễ phân tích.
+Spring AMQP defaults to `SimpleAsyncTaskExecutor` if you do not supply one. That is not a traditional fixed-size thread pool. For explicit resource control in production, use `ThreadPoolTaskExecutor` and **name threads clearly** so logs and thread dumps stay easy to read.
 
-### 5.2. DMLC: listener chạy trực tiếp trên client dispatch threads
+### 5.2. DMLC: Listeners Run Directly on Client Dispatch Threads
 
-DMLC gọi listener **trên RabbitMQ Java client thread**, trong khi `taskExecutor` của DMLC chủ yếu dành cho monitor task. Nếu bạn tạo một pool `listenerTaskExecutor` 64 threads rồi gắn vào DMLC, **không có nghĩa 64 threads đó sẽ chạy business listener**.
+DMLC invokes listeners **on RabbitMQ Java client threads**, whereas DMLC's `taskExecutor` is mainly for monitor tasks. Creating a 64-thread `listenerTaskExecutor` pool and attaching it to DMLC **does not mean 64 threads will run your business listener**.
 
-Đối với DMLC, phải cấp **RabbitMQ client executor** qua `CachingConnectionFactory.setExecutor(...)` đủ rộng theo tổng desired concurrency của các container dùng chung factory. Client mặc định có internal thread pool; tài liệu Spring mô tả kích thước ở thời điểm viết thường dựa trên `availableProcessors() * 2` **cho mỗi connection**. Đây là thông tin phiên bản, không phải giới hạn cố định bất biến của mọi RabbitMQ Java client.
+For DMLC, configure the **RabbitMQ client executor** via `CachingConnectionFactory.setExecutor(...)` large enough for the combined concurrency of all containers sharing the factory. The default client has an internal thread pool; Spring documentation notes its size at the time of writing is typically based on `availableProcessors() * 2` **per connection**. That is version-specific behavior, not an immutable constant across all RabbitMQ Java clients.
 
-Nếu công việc trong listener tốn nhiều thời gian hoặc block DB/API, DMLC sẽ chiếm client callback threads lâu hơn. Trong một workload như vậy, SMLC có thể dễ cô lập business listener thread pool hơn. Không chọn DMLC chỉ vì tên “direct” nghe nhanh hơn; benchmark và quan sát thread dump mới cho biết lợi ích.
+If listener work takes significant time or blocks on DB/API, DMLC holds client callback threads longer. For such workloads, SMLC can isolate business listener thread pools more cleanly. Never pick DMLC just because "direct" sounds faster; benchmark and inspect thread dumps to verify real benefits.
 
-### 5.3. Executor thứ ba: nghiệp vụ do ứng dụng tự tạo
+### 5.3. The Third Executor: Application-Managed Business Pools
 
-Ví dụ một listener nhận message rồi `executor.submit(() -> chargeOrder(...))` và return ngay. Nếu container ở ACK AUTO, có thể ACK delivery **trước khi task thật sự ghi database**; khi task thất bại sau đó, message đã rời queue. Đây là lỗi độ tin cậy, không phải tối ưu hiệu năng.
+Suppose a listener receives a message, calls `executor.submit(() -> chargeOrder(...))`, and returns immediately. With `AUTO` ACK, the container may ACK the delivery **before the task writes to the database**; if the task fails later, the message is already gone from the queue. That is a reliability bug, not a performance optimization.
 
-Nếu cần xử lý async, dùng kiểu async listener được Spring AMQP hỗ trợ (ví dụ `CompletableFuture` hoặc Reactor `Mono` ở phiên bản tương ứng) và bảo đảm adapter xử lý ACK/exception theo completion; hoặc chuyển tác vụ vào database/outbox bền vững trước khi ACK. **Không tăng concurrency bằng cách tách task mà bỏ qua semantics ACK.**
+If async execution is needed, use Spring AMQP-supported async listener styles (such as `CompletableFuture` or Reactor `Mono` in compatible versions) ensuring the adapter ties ACK/exception handling to completion; or persist work into a durable database/outbox before ACKing. **Never raise concurrency by detaching tasks and breaking ACK semantics.**
 
-## 6. Ví dụ Spring Boot: bắt đầu bằng cấu hình có thể đo được
+## 6. Spring Boot Example: Start with a Measurable Configuration
 
-Ví dụ sau là **baseline thử nghiệm**, không phải giá trị khuyến nghị chung cho production:
+The following example is an **experimental baseline**, not a universal production recommendation:
 
 ~~~yaml
 spring:
@@ -248,26 +248,26 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-**Giải thích cụ thể:**
+**Detailed breakdown:**
 
-| Thuộc tính | Ý nghĩa | Vì sao không tăng bừa |
+| Property | Meaning | Why Not Raise Blindly |
 |---|---|---|
-| `cache.connection.mode: channel` | Một shared connection proxy, tái sử dụng channel | CONNECTION mode thêm socket/client threads và hạn chế auto-declaration |
-| `cache.channel.size: 64` | Kích thước cache; do timeout dương nên cũng là channel cap | Cần đủ cho consumer channels, concurrent publishers và các template khác |
-| `cache.channel.checkout-timeout: 2s` | Chờ lấy channel tối đa 2 giây | Thời gian chờ làm tăng tail latency; phải bắt timeout đúng cách |
-| `listener.simple.concurrency: 4` | SMLC có ít nhất 4 consumers | Mỗi consumer giữ channel và thread |
-| `listener.simple.max-concurrency: 8` | Mức trần co giãn consumers | Đừng vượt DB/CPU capacity |
-| `listener.simple.prefetch: 32` | Số delivery chưa ACK có thể được cấp cho mỗi consumer theo broker semantics | Quá lớn giữ nhiều payload ở client và làm fairness kém |
-| `publisher-confirm-type: correlated` | Cho phép theo dõi kết quả publish qua correlation data | Không có nghĩa consumer đã ACK |
-| `publisher-returns: true` + `mandatory` | Phát hiện message không route tới queue | Cần xử lý callback/returned result thay vì bỏ qua |
+| `cache.connection.mode: channel` | One shared connection proxy, reusing channels | CONNECTION mode adds sockets/client threads and limits auto-declaration |
+| `cache.channel.size: 64` | Cache size; because timeout > 0, also acts as channel cap | Must cover consumer channels, concurrent publishers, and other templates |
+| `cache.channel.checkout-timeout: 2s` | Wait up to 2 seconds to acquire a channel | Waiting adds tail latency; timeouts must be caught properly |
+| `listener.simple.concurrency: 4` | SMLC keeps at least 4 consumers | Each consumer holds a channel and thread |
+| `listener.simple.max-concurrency: 8` | Dynamic consumer scaling ceiling | Do not exceed DB/CPU capacity |
+| `listener.simple.prefetch: 32` | Unacknowledged deliveries allowed per consumer per broker semantics | Too large holds payloads on client and hurts fairness |
+| `publisher-confirm-type: correlated` | Tracks publish outcomes via correlation data | Does not mean the consumer has ACKed |
+| `publisher-returns: true` + `mandatory` | Detects unroutable messages | Must handle return callbacks/results rather than ignoring |
 
-Khi dùng `spring.rabbitmq.addresses`, giá trị `host/port` riêng thường không còn hiệu lực theo cách cấu hình client; nên kiểm tra Spring Boot properties đúng phiên bản. Nếu yêu cầu TLS, chuyển sang AMQPS và cấu hình trust/hostname verification, không đổi cổng rồi bỏ qua xác thực chứng chỉ.
+When using `spring.rabbitmq.addresses`, separate `host/port` properties typically stop taking effect depending on client configuration; check exact Spring Boot property rules for your version. If TLS is required, switch to AMQPS and configure trust/hostname verification rather than just changing ports and bypassing certificate checks.
 
-**Tác động khi thay cấu hình:** đổi channel cap của `CachingConnectionFactory` đang dùng không nhất thiết có hiệu lực với connection hiện tại ngay lập tức. Theo Javadoc, thay `channelCacheSize` trên bounded cache có thể cần tạo **connection mới** để áp dụng giới hạn. Tuning nên qua rollout/restart có kiểm soát thay vì assume một runtime setter làm đổi hành vi mọi channel đang chạy.
+**Effect of configuration changes:** changing the channel cap on an active `CachingConnectionFactory` does not necessarily take effect immediately on the current connection. Per the Javadoc, changing `channelCacheSize` on a bounded cache may require opening a **new connection** for the limit to apply. Perform tuning via controlled rollouts/restarts instead of assuming a runtime setter updates every live channel.
 
-## 7. Java Configuration: tách client executor khỏi SMLC executor
+## 7. Java Configuration: Separating Client Executor from SMLC Executor
 
-Ví dụ tạo các bean riêng cho môi trường test/ứng dụng Spring không để Boot auto-config toàn bộ. Nếu dự án **đã có** `CachingConnectionFactory` do Spring Boot tạo, hãy customizer/điều chỉnh bean hiện có theo cách tương thích với cấu hình dự án, **không khai báo thêm factory trùng** rồi vô tình có hai bộ connection.
+Example declaring explicit beans for a test setup or Spring app without full Boot auto-config. If your project **already has** a Spring Boot auto-configured `CachingConnectionFactory`, customize the existing bean consistently rather than **declaring a duplicate factory** and accidentally creating two connection pools.
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -295,7 +295,7 @@ class RabbitPerformanceConfiguration {
             @Qualifier("rabbitClientExecutor") ThreadPoolTaskExecutor rabbitClientExecutor) {
 
         var factory = new CachingConnectionFactory("localhost");
-        // Host/credentials ở đây chỉ để minh họa; dùng secret/TLS production.
+        // Host/credentials here are for illustration only; use production secrets/TLS.
         factory.setChannelCacheSize(64);
         factory.setChannelCheckoutTimeout(2_000L);
         factory.setExecutor(rabbitClientExecutor);
@@ -329,7 +329,7 @@ class RabbitPerformanceConfiguration {
 }
 ~~~
 
-Mã này là **cấu hình minh họa**, không phải benchmark recommendation. `rabbitClientExecutor` có queue hữu hạn; nếu callback delivery bị đẩy đến khi queue và max threads đều đầy, executor có thể từ chối task, gây gián đoạn. Cần đo executor metrics và điều chỉnh pool/queue capacity theo tải thật; **không coi queue 1.000 là nơi lưu bền vững cho RabbitMQ messages**. Bên phía SMLC, `smlcExecutor` được cho dư thread so với `maxConcurrentConsumers=8` để tránh đặt trần thiếu; `queueCapacity=0` nghĩa là ưu tiên direct handoff và task có thể bị reject nếu vượt pool max.
+This code is an **illustrative configuration**, not a benchmark recommendation. `rabbitClientExecutor` has a bounded queue; if delivery callbacks arrive while both queue and max threads are full, the executor can reject tasks and cause disruptions. Monitor executor metrics and size pools/queues for real load; **never treat a 1,000-slot queue as durable storage for RabbitMQ messages**. On the SMLC side, `smlcExecutor` is sized with spare threads above `maxConcurrentConsumers=8` to avoid starving the container; `queueCapacity=0` prefers direct handoff and rejects tasks if pool max is exceeded.
 
 Listener:
 
@@ -349,16 +349,16 @@ class OrdersConsumer {
             queues = "orders.created.q",
             containerFactory = "ordersListenerFactory")
     public void onMessage(OrderCreated event) {
-        service.applyIdempotently(event); // Ghi DB, rồi method trả về.
+        service.applyIdempotently(event); // Write to DB, then return.
     }
 }
 ~~~
 
-`OrdersService`, `OrderCreated` và message converter là thành phần nghiệp vụ ứng dụng cần cung cấp. Nếu consumer xử lý JSON object, phải cấu hình converter phù hợp; không mặc định listener nhận trực tiếp class từ byte[] khi chưa thiết lập serialization.
+`OrdersService`, `OrderCreated`, and the message converter are application components you supply. If the consumer handles JSON objects, configure an appropriate converter; never assume listeners magically convert `byte[]` into POJOs without serialization setup.
 
-## 8. Java Configuration: DMLC không dùng listener executor theo cùng cách
+## 8. Java Configuration: DMLC Does Not Use Listener Executor the Same Way
 
-Với DMLC, ưu tiên đo **client executor** và số consumer cho từng queue:
+With DMLC, focus on measuring **client executor** capacity and consumers per queue:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.DirectRabbitListenerContainerFactory;
@@ -377,100 +377,100 @@ DirectRabbitListenerContainerFactory directOrdersFactory(
 }
 ~~~
 
-Ở cấu hình này, `CachingConnectionFactory` phải có **client executor đủ khả năng chạy callback của mọi DMLC listener dùng nó**. Nếu DMLC đang listen 4 queues, `consumersPerQueue=2` nghĩa là có thể có **8 consumer registrations/channels** riêng, chưa kể container khác. `setTaskExecutor` ở DMLC không phải đòn bẩy chính để tạo thêm thread chạy listener.
+Here, `CachingConnectionFactory` must have a **client executor large enough to run callbacks for every DMLC listener sharing it**. If DMLC listens on 4 queues, `consumersPerQueue=2` means **8 distinct consumer registrations/channels**, excluding other containers. `setTaskExecutor` on DMLC is not the primary lever for spawning listener threads.
 
-Với `@RabbitListener`, thuộc tính `concurrency` có ý nghĩa tùy container:
+On `@RabbitListener`, the `concurrency` attribute behaves differently by container:
 
 ~~~java
-// SMLC: số consumer tối thiểu - tối đa, tăng động theo workload.
+// SMLC: min - max consumers, scaling dynamically with workload.
 @RabbitListener(queues = "orders.created.q",
                 containerFactory = "ordersListenerFactory",
                 concurrency = "4-8")
 public void receiveSimple(OrderCreated event) { /* ... */ }
 
-// DMLC: chỉ nhận một số, nghĩa là consumersPerQueue.
+// DMLC: takes a single integer, meaning consumersPerQueue.
 @RabbitListener(queues = "orders.audit.q",
                 containerFactory = "directOrdersFactory",
                 concurrency = "2")
 public void receiveDirect(OrderCreated event) { /* ... */ }
 ~~~
 
-**Không dùng `concurrency="4-8"` với DMLC** như SMLC. Trên DMLC, concurrency là số nguyên cho `consumersPerQueue`. Annotation này cũng override cấu hình concurrency trong factory, nên khi debug phải nhìn **cả annotation và factory**, không chỉ `application.yml`.
+**Do not pass `concurrency="4-8"` to DMLC** as with SMLC. On DMLC, `concurrency` is a single integer for `consumersPerQueue`. This annotation also overrides factory concurrency settings, so when debugging, inspect **both the annotation and the factory**, not just `application.yml`.
 
-## 9. Điều chỉnh prefetch, concurrency và backpressure cùng nhau
+## 9. Tuning Prefetch, Concurrency, and Backpressure Together
 
-Cache và executor là **tài nguyên phía client**. Nhưng tốc độ thực tế còn phụ thuộc consumer xử lý bao lâu và broker được phép giao bao nhiêu delivery chưa ACK.
+Caches and executors are **client-side resources**. Actual speed also depends on how long consumers take and how many unacknowledged deliveries the broker may dispatch.
 
-### 9.1. Prefetch là số delivery chưa ACK, không phải số thread
+### 9.1. Prefetch Is Unacknowledged Deliveries, Not Thread Count
 
-RabbitMQ có thể giao nhiều message tới consumer trước khi nhận ACK theo `prefetchCount`. Với Spring AMQP hiện đại, giá trị mặc định được tài liệu mô tả là **250** từ phiên bản 2.0; nhưng đây **không phải** giá trị tối ưu cho mọi hệ thống, đặc biệt khi payload lớn hoặc xử lý chậm.
+RabbitMQ can deliver multiple messages to a consumer before receiving ACKs up to `prefetchCount`. In modern Spring AMQP, the documented default since 2.0 is **250**; however, this is **not** optimal for every system, especially with large payloads or slow processing.
 
-| Workload | Điểm xuất phát để thử nghiệm | Rủi ro cần quan sát |
+| Workload | Experimental Starting Point | Risks to Monitor |
 |---|---|---|
-| Payload nhỏ, listener nhanh, downstream đủ năng lực | Prefetch vừa đến cao, tăng từng bước | Unacked tăng, fairness giữa consumer giảm |
-| Payload lớn vài MB | Prefetch thấp | Heap và GC do nhiều message đang giữ ở client |
-| Listener gọi API chậm hoặc database có pool nhỏ | Prefetch thấp–vừa, concurrency theo capacity downstream | Thread chờ I/O, DB pool cạn, retry gây bão |
-| Cần thứ tự nghiêm ngặt với một active consumer | Thử `prefetch=1` và một consumer đồng bộ | Throughput thấp; requeue/retry vẫn cần xem xét |
-| Nhiều consumer nhưng traffic thấp | Prefetch nhỏ để phân phối đều hơn | Đổi lấy thêm round trips |
+| Small payloads, fast listener, ample downstream | Medium to high prefetch, raised in steps | Rising unacked, reduced consumer fairness |
+| Large payloads (several MB) | Low prefetch | Heap and GC pressure from client-buffered messages |
+| Slow API calls or small DB pool | Low–medium prefetch, concurrency matched to downstream | Threads blocked on I/O, DB pool exhaustion, retry storms |
+| Strict ordering with one active consumer | Try `prefetch=1` and one synchronous consumer | Lower throughput; requeues/retries still need care |
+| Many consumers, low traffic | Small prefetch for fairer distribution | Trades off extra round-trips |
 
-Một ước lượng đơn giản về **delivery chưa ACK có thể đang được giữ** khi broker cấp đầy đủ credit:
+A simple estimate of **unacknowledged deliveries potentially held** when the broker grants full credit:
 
 ~~~text
-Unacked upper bound xấp xỉ
-  số consumers đang hoạt động × prefetch
+Approximate unacked upper bound
+  active consumers × prefetch
 
-Ví dụ:
+Example:
   12 consumers × prefetch 64
-  ≈ 768 deliveries có thể chưa ACK cùng lúc.
+  ≈ 768 deliveries potentially unacked concurrently.
 ~~~
 
-Đây là **ước lượng thiết kế**, không phải số unacked lúc nào cũng đạt được. RabbitMQ áp dụng prefetch theo semantics cụ thể; listener container, transactions, multiple consumers và queue type cũng ảnh hưởng thực tế. Kích thước payload cùng object conversion có thể khiến 768 delivery ngốn rất nhiều heap.
+This is a **design estimate**, not a guaranteed steady unacked count. RabbitMQ enforces prefetch per its QoS semantics; listener containers, transactions, multiple consumers, and queue types also affect reality. Combined with payload size and object conversion, 768 buffered deliveries can consume substantial heap.
 
-### 9.2. Ước lượng concurrency từ thời gian xử lý
+### 9.2. Estimating Concurrency from Processing Time
 
-Định luật Little cung cấp phép ước lượng tối thiểu cho một hệ xử lý ổn định:
+Little's Law gives a minimum estimate for a stable processing stage:
 
 \[
-\text{Số tác vụ đang xử lý trung bình} \approx
-\text{Throughput mục tiêu (message/s)} \times
-\text{Thời gian xử lý trung bình (s/message)}
+\text{Mean concurrent tasks} \approx
+\text{Target throughput (message/s)} \times
+\text{Mean processing time (s/message)}
 \]
 
-Ví dụ nếu mục tiêu 100 message/giây và mỗi message mất trung bình 0,15 giây, cần khoảng **15 tác vụ đang xử lý** để đạt mục tiêu *trong điều kiện đủ tài nguyên*. Đây không phải bảo đảm 15 consumers là đủ ở p99 latency, vì service time biến thiên, overhead/queueing, redelivery và database contention.
+For example, targeting 100 messages/second with a 0.15-second mean processing time requires around **15 concurrent tasks** *assuming sufficient resources*. This does not guarantee 15 consumers will satisfy p99 latency, because service times vary alongside queueing overhead, redeliveries, and database contention.
 
-Hãy so **concurrency tiêu thụ** với:
+Check **consumer concurrency** against:
 
-- Số CPU cores và kiểu tác vụ (CPU-bound vs I/O-bound).
-- Connection pool database và transaction duration.
-- Rate limit của downstream HTTP services.
-- Memory và prefetch × payload size.
-- Số channels tối đa từ cache cap và broker.
-- Chi phí publisher confirms, retry, dead-letter.
+- CPU cores and task profile (CPU-bound vs. I/O-bound).
+- Database connection pool and transaction duration.
+- Rate limits of downstream HTTP services.
+- Memory and `prefetch × payload size`.
+- Maximum channels allowed by cache cap and broker.
+- Overhead from publisher confirms, retries, and dead-lettering.
 
-Khi downstream bão hòa, tăng consumers thường chỉ tăng **hàng đợi chờ, transaction lock và timeout**. Lúc này cần **backpressure**, giới hạn concurrency và xử lý lỗi có backoff.
+When downstream is saturated, adding consumers usually just increases **wait queues, transaction locks, and timeouts**. At that point, apply **backpressure**, cap concurrency, and use backoff error handling.
 
-### 9.3. Batch và ACK ảnh hưởng throughput nhưng thay đổi ranh giới lỗi
+### 9.3. Batching and ACKs Raise Throughput While Shifting Failure Boundaries
 
-Trong SMLC, `batchSize` có thể tác động việc gom ACK/transaction khi phù hợp; DMLC hỗ trợ `messagesPerAck` và `ackTimeout` để giảm số ACK gửi riêng lẻ. Nhưng tối ưu ACK cần kiểm tra **độ trễ, phạm vi redelivery, retry và idempotency**. Một message thất bại có thể khiến nhiều delivery liên quan bị xử lý lại tùy mô hình.
+In SMLC, `batchSize` can govern ACK/transaction batching where applicable; DMLC supports `messagesPerAck` and `ackTimeout` to cut individual ACK traffic. However, ACK optimization must evaluate **latency, redelivery blast radius, retries, and idempotency**. A single failing message can force multiple related deliveries to be reprocessed depending on the model.
 
-Gom nhiều publish hoặc ACK có thể giảm overhead trong tải lớn, nhưng không làm delivery trở thành exactly-once. Với nghiệp vụ quan trọng, giữ `eventId` ổn định, ACK sau DB commit, dùng inbox/outbox hoặc unique key để bảo đảm tác dụng nghiệp vụ không bị nhân đôi.
+Batching publishes or ACKs reduces overhead under heavy load, yet does not turn delivery into exactly-once. For critical business flows, preserve a stable `eventId`, ACK after DB commit, and use inbox/outbox or unique keys so business effects are never duplicated.
 
-## 10. Quan sát channel cache đúng cách
+## 10. Observing the Channel Cache Properly
 
-`CachingConnectionFactory` cung cấp `getCacheProperties()` để đọc thống kê runtime. Với `CacheMode.CHANNEL`, các trường hữu ích gồm:
+`CachingConnectionFactory` exposes `getCacheProperties()` for runtime statistics. With `CacheMode.CHANNEL`, useful fields include:
 
-| Property | Cách hiểu | Quyết định có thể đưa ra |
+| Property | How to Read It | Decisions It Informs |
 |---|---|---|
-| `channelCacheSize` | Cấu hình cache hiện tại | Kiểm tra giá trị thực, không chỉ giá trị YAML |
-| `idleChannelsNotTx` | Số non-transactional channels rảnh | Có thể dư tài nguyên nếu thường xuyên cao khi workload thấp |
-| `idleChannelsNotTxHighWater` | Mức cao nhất channel non-TX rảnh đã ghi nhận | Khi chạm cache size có thể cần điều tra churn |
-| `idleChannelsTx` | Số transactional channels rảnh | Phân biệt TX path và non-TX path |
-| `idleChannelsTxHighWater` | High-water mark nhóm TX | Không suy ra từ non-TX high-water |
-| `connectionName` / `localPort` | Liên kết connection với broker Management UI | Truy vết connection/channel churn |
+| `channelCacheSize` | Current cache setting | Verify actual runtime value, not just YAML |
+| `idleChannelsNotTx` | Idle non-transactional channels | Possible over-allocation if consistently high under low load |
+| `idleChannelsNotTxHighWater` | Peak recorded idle non-TX channels | Hitting cache size may warrant investigating churn |
+| `idleChannelsTx` | Idle transactional channels | Separate TX path from non-TX path |
+| `idleChannelsTxHighWater` | High-water mark for TX group | Do not infer from non-TX high-water |
+| `connectionName` / `localPort` | Correlates client connection with broker Management UI | Tracing connection/channel churn |
 
-Với `CacheMode.CONNECTION` còn có `openConnections`, `idleConnections`, `idleConnectionsHighWater` và thuộc tính channel theo từng connection/port.
+With `CacheMode.CONNECTION`, properties also include `openConnections`, `idleConnections`, `idleConnectionsHighWater`, and per-connection/port channel properties.
 
-Ví dụ logging từ ứng dụng:
+Application logging example:
 
 ~~~java
 import java.util.Properties;
@@ -478,7 +478,7 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 
 public void logCacheSnapshot(CachingConnectionFactory factory) {
     Properties p = factory.getCacheProperties();
-    // Ở production, xuất metric/gauge có nhãn ổn định hoặc log có kiểm soát.
+    // In production, export metrics/gauges with stable labels or use rate-limited logging.
     System.out.println("cacheMode=" + p.getProperty("cacheMode"));
     System.out.println("channelCacheSize=" + p.getProperty("channelCacheSize"));
     System.out.println("idleChannelsNotTx=" + p.getProperty("idleChannelsNotTx"));
@@ -488,150 +488,150 @@ public void logCacheSnapshot(CachingConnectionFactory factory) {
 }
 ~~~
 
-Đây là **snapshot** để chẩn đoán, không nên tạo log mỗi message. Đừng suy luận “high-water mark chạm cache size” là bằng chứng duy nhất cần tăng cache: có thể chính xác là lượng cache vừa đủ, trong khi broker bị nghẽn ở disk hoặc listener đang chờ DB. Hãy kết hợp với **channel opened/closed rate**, số channel active, checkout timeout và latency publish.
+This is a diagnostic **snapshot**; never log it on every message. Do not conclude "high-water mark equals cache size" alone proves you need a bigger cache: it might be sized just right while the broker is disk-bound or listeners are waiting on the DB. Combine it with **channel open/close rates**, active channels, checkout timeouts, and publish latency.
 
-### 10.1. Những chỉ số cần tương quan
+### 10.1. Metrics to Correlate
 
-| Nguồn | Chỉ số cần xem | Ý nghĩa |
+| Source | Metrics to Inspect | Meaning |
 |---|---|---|
-| RabbitMQ Management/Prometheus | Connections/channels theo connection; channel open/close churn | Chẩn đoán cache quá nhỏ hoặc channel leak |
-| Spring `CachingConnectionFactory` | Cache properties/high-water marks | Hiểu kích thước cache đã dùng |
-| Micrometer/Actuator hoặc metrics riêng | Executor active threads, pool size, queued tasks, rejects | Phát hiện client callback hoặc SMLC executor thiếu thread |
-| RabbitMQ queue | `messages_ready`, `messages_unacknowledged`, consumer count, redeliver rate | Phát hiện backlog và ACK chậm |
-| Producer | Confirm latency, NACK, returns, in-flight attempts | Phát hiện broker/route/publisher bottleneck |
-| Business layer | DB pool wait time, SQL p99, external API timeout | Phát hiện nghẽn downstream, không phải RabbitMQ |
-| JVM | CPU, GC pause, heap, blocked threads | Tìm nguyên nhân chung làm mọi callback chậm |
+| RabbitMQ Management/Prometheus | Connections/channels per connection; channel open/close churn | Diagnose undersized cache or channel leaks |
+| Spring `CachingConnectionFactory` | Cache properties/high-water marks | Understand actual cache utilization |
+| Micrometer/Actuator or custom metrics | Executor active threads, pool size, queued tasks, rejections | Spot thread starvation in client callback or SMLC executor |
+| RabbitMQ queue | `messages_ready`, `messages_unacknowledged`, consumer count, redeliver rate | Spot backlogs and slow ACKs |
+| Producer | Confirm latency, NACKs, returns, in-flight attempts | Spot broker/routing/publisher bottlenecks |
+| Business layer | DB pool wait time, SQL p99, external API timeouts | Spot downstream bottlenecks outside RabbitMQ |
+| JVM | CPU, GC pauses, heap, blocked threads | Find systemic causes slowing all callbacks |
 
-Không public RabbitMQ Management hoặc metrics endpoint ra Internet chỉ để thu số liệu; giới hạn trong mạng monitor, dùng TLS/quyền thích hợp và truy cập theo vai trò.
+Never expose RabbitMQ Management or metrics endpoints to the public Internet just to scrape metrics; restrict them to monitoring networks with proper TLS and role-based access.
 
-## 11. Ma trận dấu hiệu – nguyên nhân – hành động
+## 11. Symptom – Cause – Action Matrix
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xác minh | Biện pháp thử |
+| Symptom | Common Cause | How to Verify | Action to Test |
 |---|---|---|---|
-| Channel count tăng/giảm liên tục | Cache quá nhỏ so với burst hoặc channel đóng bất thường | Broker channel churn, cache high-water, logs | Tăng cache có đo đạc; kiểm tra exceptions khiến channel đóng |
-| `AmqpTimeoutException` lúc publish | Hard cap channel đang hết | Checkout timeout > 0, số consumer/channel active | Tách publisher connection hoặc tăng cap phù hợp; giới hạn producer concurrency |
-| Channel limit phía broker | Tổng channels quá nhiều hoặc leak channel | Channel count per connection, broker limit | Giảm concurrency, đóng channel thủ công đúng cách |
-| `AmqpResourceNotAvailableException` | Không tạo được channel, ví dụ broker channel_max | Broker limits và Spring logs | Backoff/retry hữu hạn, điều chỉnh resources |
-| SMLC không tăng throughput dù max concurrency cao | SMLC executor thiếu thread hoặc DB quá tải | Thread pool, consumer count, DB pool wait | Cấp đủ executor threads; giới hạn xuống theo DB |
-| DMLC listener chậm dù tăng taskExecutor | DMLC dùng Rabbit client threads cho callback | Client executor threads, blocked stack traces | Điều chỉnh client executor hoặc chọn SMLC |
-| Nhiều connections/threads không cần thiết | Đang dùng CacheMode.CONNECTION | `openConnections`, thread dump, broker metrics | Quay về CHANNEL nếu không cần nhiều connection |
-| p99 publish tăng khi bật confirm | Đợi từng confirm tuần tự, broker I/O cao | Outstanding confirms và latency | Pipeline/batch confirm có giới hạn; không bỏ ACK |
-| Queue backlog tăng nhưng channel ổn định | Listener/DB/API xử lý chậm | p95 xử lý, DB wait, redelivery | Tối ưu nghiệp vụ, tăng consumer theo capacity |
-| Unacked tăng, heap/GC cao | Prefetch quá lớn với payload nặng | Unacked × payload, heap profile | Hạ prefetch, giảm concurrency, phân luồng payload lớn |
-| Publisher và consumer cùng dừng khi broker blocked | Dùng chung connection có flow control | ConnectionBlockedEvent, broker alarms | Giảm áp lực broker; xem xét separate publisher connection |
-| Queue message được xử lý trùng sau reconnect | ACK chưa đến broker hoặc publish confirm mất | Event ID, redelivered logs, outbox state | Idempotency và retry có backoff, không chỉ cache tuning |
+| Channel count rises/drops constantly | Cache too small for bursts or channels closing abnormally | Broker channel churn, cache high-water, logs | Raise cache with measurements; inspect exceptions closing channels |
+| `AmqpTimeoutException` on publish | Hard channel cap exhausted | Checkout timeout > 0, active consumer/channel counts | Separate publisher connection or raise cap appropriately; bound producer concurrency |
+| Broker channel limit hit | Too many total channels or channel leak | Channel count per connection, broker limit | Reduce concurrency, close manual channels properly |
+| `AmqpResourceNotAvailableException` | Cannot open channel, e.g., broker `channel_max` | Broker limits and Spring logs | Bounded backoff/retry, adjust resources |
+| SMLC throughput flat despite high max concurrency | SMLC executor starved of threads or DB overloaded | Thread pool, consumer count, DB pool waits | Provision enough executor threads; cap down to DB limit |
+| DMLC listener slow despite larger `taskExecutor` | DMLC runs callbacks on Rabbit client threads | Client executor threads, blocked stack traces | Tune client executor or switch to SMLC |
+| Too many unnecessary connections/threads | Using `CacheMode.CONNECTION` | `openConnections`, thread dumps, broker metrics | Return to CHANNEL if multiple connections aren't needed |
+| Publish p99 climbs with confirms on | Waiting sequentially per confirm, high broker I/O | Outstanding confirms and latency | Bounded confirm pipelining/batching; do not drop ACKs |
+| Queue backlog grows while channels stay steady | Slow listener/DB/API | Processing p95, DB waits, redeliveries | Optimize business logic, scale consumers to capacity |
+| Unacked climbs, high heap/GC | Prefetch too high for heavy payloads | `Unacked × payload`, heap profile | Lower prefetch, reduce concurrency, split heavy-payload queues |
+| Both publisher and consumer stall when broker blocks | Sharing one connection under flow control | `ConnectionBlockedEvent`, broker alarms | Relieve broker pressure; consider separate publisher connection |
+| Messages processed twice after reconnect | ACK lost before broker or confirm lost | Event IDs, redelivered logs, outbox state | Idempotency and backoff retries, not just cache tuning |
 
-**Mỗi biện pháp phải đi kèm phép đo sau thay đổi.** Một cấu hình giải quyết channel churn nhưng làm p99 latency xấu đi do checkout blocking không được xem là tối ưu thành công.
+**Every change must be followed by measurement.** A configuration that eliminates channel churn while worsening p99 latency due to checkout blocking is not a successful optimization.
 
-## 12. Thiết kế benchmark có thể lặp lại
+## 12. Designing Reproducible Benchmarks
 
-Để đo xem việc tăng channel cache hoặc executor có thật sự hiệu quả, phải giữ các điều kiện so sánh nhất quán. Không đo “cấu hình A chạy 3 consumers và payload 1 KB” rồi so với “cấu hình B chạy 16 consumers và payload 64 KB”.
+To verify whether enlarging the channel cache or executor actually helps, keep comparison conditions consistent. Never benchmark "config A with 3 consumers and 1 KB payloads" against "config B with 16 consumers and 64 KB payloads".
 
-### 12.1. Xác định mục tiêu đo
+### 12.1. Define Measurement Targets
 
-Ví dụ mục tiêu của hệ thống tạo đơn hàng:
+Example targets for an order creation system:
 
-| Chỉ số mục tiêu | Cách đo | Vì sao cần |
+| Target Metric | How to Measure | Why It Is Needed |
 |---|---|---|
-| Publish throughput (message/s) | Số lần publish broker xác nhận hợp lệ mỗi giây | Chỉ tính lệnh publish trả về mà bỏ confirm có thể đánh giá quá cao |
-| End-to-end throughput (event/s) | Số sự kiện nghiệp vụ được consumer commit thành công mỗi giây | Phản ánh năng lực thực tế, không chỉ tốc độ enqueue |
-| p50/p95/p99 publish latency | Từ bắt đầu publish đến confirm hoặc kết quả theo policy | Phát hiện tail latency khi channel checkout bị block |
-| p95/p99 listener processing time | Từ bắt đầu listener đến transaction nghiệp vụ hoàn tất | Phân biệt broker wait với DB/API wait |
-| Queue lag | Số ready messages và tuổi message chờ | Đo backlog khi tải vượt năng lực |
-| Memory/CPU/GC | JVM và RabbitMQ node metrics | Đánh giá giá phải trả khi tăng threads/prefetch |
-| Errors/retries | Channel timeout, NACK, returns, redelivery, DLQ | Tránh tối ưu throughput bằng cách làm mất message |
+| Publish throughput (message/s) | Valid broker-confirmed publishes per second | Counting send return without confirms overstates real throughput |
+| End-to-end throughput (event/s) | Business events committed successfully by consumers per second | Reflects real capacity, not just enqueue speed |
+| p50/p95/p99 publish latency | From publish start to confirm or policy outcome | Catches tail latency when channel checkout blocks |
+| p95/p99 listener processing time | From listener entry to business transaction completion | Separates broker wait from DB/API wait |
+| Queue lag | Ready message count and waiting message age | Measures backlog when load exceeds capacity |
+| Memory/CPU/GC | JVM and RabbitMQ node metrics | Weighs resource cost of more threads/prefetch |
+| Errors/retries | Channel timeouts, NACKs, returns, redeliveries, DLQ | Prevents optimizing throughput by losing messages |
 
-**Không bỏ qua tính đúng đắn khi benchmark:** xác minh số `eventId` duy nhất được tạo, số được broker nhận, số được consumer ghi DB và số duplicate được dedup. Nếu chỉ thấy rate cao vì message bị ACK trước xử lý, phép đo vô nghĩa.
+**Never sacrifice correctness during benchmarks:** reconcile unique `eventId`s created, received by the broker, committed by consumers to the DB, and deduplicated. High rates achieved by ACKing before processing are meaningless.
 
-### 12.2. Ma trận thử nghiệm từng biến
+### 12.2. Single-Variable Test Matrix
 
-| Run | `channelCacheSize` | `checkoutTimeout` | SMLC concurrency | Prefetch | Mục tiêu |
+| Run | `channelCacheSize` | `checkoutTimeout` | SMLC Concurrency | Prefetch | Objective |
 |---|---:|---|---:|---:|---|
-| A – baseline | 25 | 0 | 4 | 32 | Đo hiện trạng, channel churn, p99 |
-| B – cache lớn hơn | 64 | 0 | 4 | 32 | Đánh giá lợi ích tái sử dụng channel |
-| C – cache bounded | 64 | 2s | 4 | 32 | Quan sát backpressure/checkout timeout |
-| D – thêm consumer | 64 | 2s | 8 | 32 | Đo khả năng DB và executor đáp ứng |
-| E – prefetch thấp | 64 | 2s | 8 | 8 | Đo heap, fairness, unacked và throughput |
-| F – quá tải có kiểm soát | 64 | 2s | 8 | 32 | Đánh giá timeout, retry, broker blocked và phục hồi |
+| A – baseline | 25 | 0 | 4 | 32 | Baseline state, channel churn, p99 |
+| B – larger cache | 64 | 0 | 4 | 32 | Evaluate channel reuse benefit |
+| C – bounded cache | 64 | 2s | 4 | 32 | Observe backpressure / checkout timeouts |
+| D – more consumers | 64 | 2s | 8 | 32 | Test DB and executor headroom |
+| E – lower prefetch | 64 | 2s | 8 | 8 | Measure heap, fairness, unacked, and throughput |
+| F – controlled overload | 64 | 2s | 8 | 32 | Evaluate timeouts, retries, broker blocked, recovery |
 
-Các con số chỉ dành cho **thử nghiệm minh họa**. Nếu kết quả A đã đạt SLO, không cần thực hiện mọi thay đổi chỉ vì chúng “có thể” cải thiện rate.
+These numbers are for **illustrative experiments only**. If Run A already satisfies SLOs, there is no need to apply every change just because it "might" raise raw rates.
 
-### 12.3. Quy trình benchmark
+### 12.3. Benchmark Procedure
 
-1. Cố định phiên bản **RabbitMQ, Erlang, Spring AMQP, Java Client, JDK**, loại queue (classic/quorum), số replica, TLS, publisher confirms và message durability.
-2. Dùng cùng kích thước và kiểu payload, schema conversion, đường exchange/binding và code nghiệp vụ.
-3. Tách **warm-up** khỏi giai đoạn ghi số liệu để cache/connections được khởi tạo; cho chạy đủ lâu để thấy steady state.
-4. Chạy nhiều lần và so median/p95/p99 theo cùng tải; ghi CPU, memory, GC và DB metrics cùng timestamp.
-5. Kiểm tra số message đã commit ở consumer, duplicate và lost-event flags; không bỏ qua retry/DLQ.
-6. Thay **một biến chính** mỗi lượt, trừ run có chủ đích đo tương tác giữa các tham số.
-7. Tăng tải có kiểm soát đến khi tìm thấy saturation: throughput không tăng nhưng latency/error/backlog tăng.
-8. Kiểm tra giai đoạn recovery khi dừng/restart client hoặc broker; một cấu hình nhanh ở steady state có thể rất chậm khi catch-up.
+1. Pin **RabbitMQ, Erlang, Spring AMQP, Java Client, JDK** versions, queue type (classic/quorum), replica count, TLS, publisher confirms, and message durability.
+2. Keep payload sizes/types, schema conversion, exchange/binding paths, and business code identical.
+3. Separate **warm-up** from measurement so caches/connections initialize; run long enough to observe steady state.
+4. Repeat runs and compare median/p95/p99 at identical loads; align CPU, memory, GC, and DB metrics on the same timestamps.
+5. Verify consumer commit counts, duplicates, and lost-event flags; never ignore retries/DLQ.
+6. Change **one primary variable** per run, except in dedicated interaction runs.
+7. Ramp load until saturation appears: throughput plateaus while latency/errors/backlog climb.
+8. Test recovery when stopping/restarting clients or the broker; a config fast in steady state may catch up very slowly.
 
-Một kết quả thử nghiệm đầy đủ cần nói rõ **“cấu hình nào tốt hơn theo SLO nào, dưới điều kiện tải nào, với chi phí và rủi ro gì”**, không chỉ ghi “TPS cao hơn 20%”.
+A complete test report must state **"which config performs better against which SLO, under what load, and at what cost and risk"**, not merely "TPS +20%".
 
-## 13. Kiểm thử tình huống thiếu tài nguyên và lỗi kết nối
+## 13. Testing Resource Exhaustion and Connection Failures
 
-Tối ưu hiệu năng không được làm yếu đi các bảo đảm đã học về publisher confirms, ACK, retry, dead-letter và giao dịch.
+Performance tuning must never weaken guarantees around publisher confirms, ACKs, retries, dead-lettering, and transactions.
 
-| Thử nghiệm | Cách mô phỏng | Kết quả cần xác minh |
+| Test | How to Simulate | What to Verify |
 |---|---|---|
-| Channel cache thiếu | Giảm cache size, tăng publisher concurrency | Nhìn thấy churn; không có message bị mất do code bỏ qua exception |
-| Hard channel cap | `checkoutTimeout > 0`, số request đồng thời vượt cap | Request chờ rồi timeout có kiểm soát; có metric/circuit breaker/backoff |
-| Channel bị giữ quá lâu | Request/reply chậm hoặc listener kéo dài | Thread stack rõ ràng; không leak channel; có deadline nghiệp vụ |
-| SMLC executor thiếu thread | Max pool thấp hơn desired consumer count trong staging | Consumer không tăng như mong muốn hoặc task bị reject; có alert |
-| DMLC client executor bão hòa | Tăng số queues/consumers hoặc giả lập callback chậm | Lag/active threads tăng; không nghĩ taskExecutor monitor giải quyết được |
-| Database pool bị nghẽn | Giới hạn DB connections, tăng listener concurrency | Throughput đạt trần, DB wait tăng; backpressure bảo vệ DB |
-| Prefetch quá lớn | Payload lớn và consumer chậm | Heap/unacked/GC tăng; giảm prefetch phục hồi |
-| Publisher connection blocked | Kích hoạt giới hạn tài nguyên broker trong môi trường riêng | Có sự kiện blocked/unblocked; producer không làm nghẽn consumer ngoài ý muốn |
-| Mất connection khi publish | Cắt mạng trước khi confirm đến | Outcome có thể không xác định; outbox giữ event; retry cùng eventId |
-| Consumer mất ACK | Dừng consumer sau DB commit, trước ACK broker | Redelivery; idempotent consumer không ghi lặp |
-| Broker restart/canary upgrade | Restart node theo test plan | Connection/channel được tạo lại, topology tồn tại, publisher/consumer phục hồi |
-| DLQ tăng nhanh | Payload lỗi validation + retry policy | Message lỗi được cách ly, không có retry loop vô hạn |
+| Insufficient channel cache | Lower cache size, raise publisher concurrency | Visible churn; no dropped messages from swallowed exceptions |
+| Hard channel cap | `checkoutTimeout > 0`, exceed cap concurrently | Requests wait then fail gracefully on timeout; metrics/circuit breaker/backoff active |
+| Channels held too long | Slow request/reply or long-running listener | Clear thread stacks; zero channel leaks; business deadlines enforced |
+| SMLC executor starved | Set max pool below desired consumers in staging | Consumers fail to scale or tasks reject; alert fires |
+| DMLC client executor saturated | Add queues/consumers or inject slow callbacks | Lag/active threads climb; monitor `taskExecutor` confirmed not to fix it |
+| DB pool congested | Cap DB connections, raise listener concurrency | Throughput plateaus, DB waits grow; backpressure protects DB |
+| Excessive prefetch | Heavy payloads and slow consumers | Heap/unacked/GC climb; lowering prefetch recovers |
+| Publisher connection blocked | Trigger broker resource alarm in isolated lab | `blocked/unblocked` events observed; producer avoids needlessly stalling consumer |
+| Connection lost mid-publish | Drop network before confirm arrives | Outcomes may be unknown; outbox retains event; retry reuses `eventId` |
+| Consumer ACK lost | Kill consumer after DB commit, before broker ACK | Redelivery occurs; idempotent consumer avoids double writes |
+| Broker restart/canary upgrade | Restart node per test plan | Connections/channels re-established, topology intact, producer/consumer recover |
+| Rapid DLQ growth | Validation-failing payloads + retry policy | Bad messages quarantined, zero infinite retry loops |
 
-Những bài test này cần **RabbitMQ thật** (ví dụ Testcontainers hoặc broker staging). Mock `RabbitTemplate` chỉ kiểm tra code gọi method, không tái hiện broker memory alarms, channel limits, network reset hay redelivery.
+These tests require **real RabbitMQ** (e.g., Testcontainers or a staging broker). Mocking `RabbitTemplate` only tests method invocations and cannot reproduce broker memory alarms, channel limits, network resets, or redeliveries.
 
-## 14. Một số giả định sai phổ biến
+## 14. Common False Assumptions
 
-| Nhận định | Điều đúng |
+| Claim | Reality |
 |---|---|
-| “`channelCacheSize=25` nghĩa là chỉ tạo tối đa 25 channels” | Mặc định đó là số **idle channels cached**, trừ khi `checkoutTimeout > 0` |
-| “`connectionCacheSize=10` nghĩa là tối đa 10 connections” | Đó là số **idle connections giữ lại**; muốn cap tổng phải xem `connectionLimit` |
-| “Mỗi consumer cần một TCP connection” | Một connection có nhiều channel; consumer thường giữ channel riêng |
-| “Chuyển sang CONNECTION mode là cách tăng throughput chung” | Thêm socket/threads; có thể không cải thiện và ảnh hưởng auto-declaration |
-| “SMLC và DMLC dùng taskExecutor giống nhau” | SMLC invoke listener trên taskExecutor, DMLC trực tiếp trên RabbitMQ client threads |
-| “Tăng DMLC taskExecutor là tăng callback listener” | DMLC taskExecutor chủ yếu dành cho monitor; phải xem client executor |
-| “Có 32 threads thì luôn xử lý được 32 message đồng thời” | Concurrency còn bị giới hạn bởi consumers, channels, DB pool, I/O và prefetch |
-| “Prefetch cao luôn nhanh hơn” | Payload lớn gây heap pressure, unacked backlog và mất cân bằng consumer |
-| “Publisher confirm ACK nghĩa là consumer đã xong” | Confirm xác nhận publish, không phải business completion |
-| “Tách task async rồi return là tối ưu an toàn” | Có thể ACK trước DB commit; phải giữ lifecycle/settlement đúng |
-| “`getCacheProperties` high-water bằng cache size chắc chắn cần tăng cache” | Cần xét channel churn, latency và broker load cùng nhau |
-| “Cache, executor và queue depth đủ để bảo đảm exactly-once” | Phải xử lý redelivery, duplicate và idempotent business effects |
+| "`channelCacheSize=25` means at most 25 channels are created" | By default it caches **idle channels**, unless `checkoutTimeout > 0` |
+| "`connectionCacheSize=10` means at most 10 connections" | That is the **idle connection retention** count; use `connectionLimit` to cap total |
+| "Every consumer needs its own TCP connection" | One connection multiplexes many channels; consumers normally hold separate channels |
+| "Switching to CONNECTION mode is a general throughput boost" | Adds sockets/threads; may not improve rates and impacts auto-declaration |
+| "SMLC and DMLC use `taskExecutor` the same way" | SMLC runs listeners on `taskExecutor`; DMLC runs directly on RabbitMQ client threads |
+| "Increasing DMLC `taskExecutor` adds listener callback threads" | DMLC `taskExecutor` is mainly for monitors; tune the client executor |
+| "Having 32 threads always processes 32 messages concurrently" | Concurrency is also bounded by consumers, channels, DB pool, I/O, and prefetch |
+| "High prefetch is always faster" | Heavy payloads cause heap pressure, unacked backlogs, and consumer imbalance |
+| "Publisher confirm ACK means the consumer finished" | Confirm verifies publish acceptance, not business completion |
+| "Spawning an async task and returning is a safe optimization" | May ACK before DB commit; preserve proper lifecycle/settlement |
+| "`getCacheProperties` high-water equal to cache size always means raise cache" | Evaluate channel churn, latency, and broker load together |
+| "Caches, executors, and queue depth guarantee exactly-once" | Must handle redeliveries, duplicates, and idempotent business effects |
 
-## 15. Checklist cấu hình trước production
+## 15. Pre-Production Configuration Checklist
 
-1. **Xác định workload:** message/giây, kích thước, burst, SLA latency, độ bền, queue type và thời gian xử lý.
-2. **Chọn cache mode:** ưu tiên CHANNEL trừ khi có nhu cầu nhiều TCP connections rõ ràng.
-3. **Hiểu channel cap:** với `checkoutTimeout = 0`, cache size không phải hard limit; với timeout dương, thiết kế budget channels theo toàn bộ producer/consumer.
-4. **Quan sát cache:** đọc cache properties và broker channel open/close churn trước khi tăng size.
-5. **Xem xét publisher connection riêng:** đặc biệt khi publish và consume trong cùng service có thể gặp broker blocked; kiểm tra ngoại lệ transaction.
-6. **SMLC:** executor đủ cho `maxConcurrentConsumers`, theo dõi active threads/rejections; tránh mở consumer vượt khả năng DB.
-7. **DMLC:** RabbitMQ client executor đủ tài nguyên cho callback thực tế; không tối ưu nhầm monitor executor.
-8. **Prefetch:** chọn theo payload, số consumer, memory và ordering; đo unacked cùng heap/GC.
-9. **Reliability:** publisher confirms/returns, ACK sau commit, retry có backoff, DLQ, idempotency và outbox khi cần.
-10. **Backpressure:** đặt giới hạn tài nguyên và xử lý `AmqpTimeoutException`; không retry nóng làm tăng tải hệ thống.
-11. **Thread safety:** dùng `RabbitTemplate` đúng cách, tránh chia sẻ native channel đồng thời tùy tiện; đặt tên executor.
-12. **Benchmark:** so p95/p99, throughput và error rates dưới cùng điều kiện; đo steady state lẫn phục hồi.
-13. **Vận hành:** alerts trên channel churn, broker alarms, unacked/ready, executor queue/rejection, DB wait và redelivery.
-14. **Rollout:** thay đổi cấu hình theo canary, kiểm tra restart/recovery, có khả năng rollback và xác minh channel cap mới thật sự có hiệu lực.
+1. **Define workload:** messages/second, payload sizes, bursts, latency SLAs, durability, queue type, and processing duration.
+2. **Choose cache mode:** prefer `CHANNEL` unless there is an explicit need for multiple TCP connections.
+3. **Understand channel caps:** with `checkoutTimeout = 0`, cache size is not a hard limit; with positive timeout, budget channels across all producers and consumers.
+4. **Inspect the cache:** read cache properties and broker channel open/close churn before raising sizes.
+5. **Evaluate a separate publisher connection:** especially when publishing and consuming in the same service risk broker blocks; check transaction exceptions.
+6. **SMLC:** size executor for `maxConcurrentConsumers`, monitor active threads/rejections; avoid opening more consumers than the DB supports.
+7. **DMLC:** size the RabbitMQ client executor for real callbacks; do not waste effort tuning the monitor executor.
+8. **Prefetch:** choose by payload, consumer count, memory, and ordering; monitor unacked alongside heap/GC.
+9. **Reliability:** publisher confirms/returns, post-commit ACKs, backoff retries, DLQ, idempotency, and outbox where required.
+10. **Backpressure:** bound resources and handle `AmqpTimeoutException`; avoid hot retries that amplify load.
+11. **Thread safety:** use `RabbitTemplate` properly, avoid ad-hoc concurrent sharing of native channels, and name executors clearly.
+12. **Benchmark:** compare p95/p99, throughput, and error rates under identical conditions; measure both steady state and recovery.
+13. **Operations:** alert on channel churn, broker alarms, unacked/ready, executor queue/rejections, DB waits, and redeliveries.
+14. **Rollout:** canary configuration changes, test restart/recovery, keep rollback ready, and verify new channel caps actually take effect.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): CachingConnectionFactory, channel cache, cache modes, connection limit và cache statistics.
-- [Spring AMQP — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): client executor so với SMLC/DMLC taskExecutor.
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): đặc tính SMLC/DMLC.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): concurrency, dynamic scaling, consumersPerQueue.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch và listener container.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): các cấu hình `spring.rabbitmq.cache.*` và `spring.rabbitmq.listener.*`.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): separate publisher connection, scoped operations và thứ tự publish.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): CachingConnectionFactory, channel cache, cache modes, connection limits, and cache statistics.
+- [Spring AMQP — Threading and Asynchronous Consumers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/threading.html): client executor vs. SMLC/DMLC taskExecutor.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC/DMLC characteristics.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): concurrency, dynamic scaling, `consumersPerQueue`.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch and listener containers.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.cache.*` and `spring.rabbitmq.listener.*` settings.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): separate publisher connection, scoped operations, and publish ordering.
 
-**Kết luận:** Tối ưu hiệu năng Spring AMQP phải đi theo đúng các tầng: **connection** cho socket/I/O, **channel cache** cho tái sử dụng tài nguyên publish/consume, **executor** cho callback và listener invocation, rồi **consumer concurrency + prefetch** để điều tiết tốc độ đưa công việc tới downstream. Đặc biệt, nhớ rằng `channelCacheSize` mặc định không phải hard cap, còn SMLC và DMLC sử dụng executor khác nhau. Khi chọn cấu hình dựa trên high-water marks, broker metrics, p95/p99 latency, DB capacity và bài test quá tải, bạn sẽ tăng thông lượng mà vẫn giữ publisher confirms, ACK/NACK, retry, dead-letter và idempotency đúng cách.
+**Conclusion:** Spring AMQP performance optimization must target the right layers: **connections** for sockets/I/O, **channel caches** for reusing publish/consume resources, **executors** for callbacks and listener invocations, and **consumer concurrency + prefetch** to pace work entering downstream systems. In particular, remember that default `channelCacheSize` is not a hard cap, and SMLC and DMLC use executors differently. By basing settings on high-water marks, broker metrics, p95/p99 latency, DB capacity, and overload testing, you can increase throughput while keeping publisher confirms, ACK/NACK, retries, dead-lettering, and idempotency intact.

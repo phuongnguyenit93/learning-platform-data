@@ -1,30 +1,30 @@
-# Thêm `@NamedInterface` cho một SPI package
+# Adding `@NamedInterface` to an SPI Package
 
-Trong modular monolith, một module đôi khi cần công bố một hợp đồng để module khác có thể cung cấp implementation. Đây là tình huống điển hình của Service Provider Interface (SPI): module sở hữu capability định nghĩa interface; module khác triển khai interface đó; Spring ghép implementation vào ứng dụng khi khởi động.
+In a modular monolith, a module sometimes needs to expose a contract so another module can provide an implementation. This is a classic Service Provider Interface (SPI) scenario: the module owning the capability defines the interface; another module implements that interface; and Spring wires the implementation into the application at startup.
 
-Trong bài thực hành này, module `shipping` định nghĩa SPI `ShippingRateProvider` trong package `com.acme.shipping.spi`. Module `carrier` cung cấp implementation cho hợp đồng đó. Ban đầu, package `spi` vẫn là package con nội bộ. Bạn sẽ đánh dấu nó bằng `@NamedInterface("spi")`, sau đó giới hạn dependency của module `carrier` bằng `allowedDependencies = "shipping :: spi"` và xác minh mô hình bằng Spring Modulith.
+In this hands-on exercise, the `shipping` module defines the `ShippingRateProvider` SPI in the `com.acme.shipping.spi` package. The `carrier` module provides an implementation for that contract. Initially, the `spi` package is an internal subpackage. You will mark it with `@NamedInterface("spi")`, restrict the `carrier` module's dependencies with `allowedDependencies = "shipping :: spi"`, and verify the model with Spring Modulith.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Tạo package SPI thuộc module sở hữu hợp đồng.
-- Công bố package đó bằng `@NamedInterface("spi")` trong `package-info.java`.
-- Đặt interface và các kiểu dữ liệu hợp đồng trong đúng package được công bố.
-- Viết implementation ở module provider mà không làm module sở hữu SPI phụ thuộc ngược lại provider.
-- Khai báo `allowedDependencies` để chỉ cho phép module provider dùng named interface cần thiết.
-- Đọc dependency graph và xác minh bằng `ApplicationModules.verify()`.
-- Phân biệt lỗi package internal với lỗi dependency chưa được cho phép.
-- Kiểm tra Spring runtime có tìm thấy provider implementation hay không.
+- Create an SPI package belonging to the contract-owning module.
+- Expose that package using `@NamedInterface("spi")` in `package-info.java`.
+- Place the interface and contract data types in the exposed package.
+- Write an implementation in a provider module without making the SPI-owning module depend back on the provider.
+- Declare `allowedDependencies` to permit the provider module to use only the required named interface.
+- Read the dependency graph and verify it with `ApplicationModules.verify()`.
+- Distinguish internal package errors from disallowed dependency errors.
+- Verify whether the Spring runtime discovers the provider implementation.
 
-## Bối cảnh bài tập
+## Exercise Context
 
-Một ứng dụng giao hàng có hai module:
+A delivery application has two modules:
 
-- `shipping` chịu trách nhiệm chọn phương thức giao hàng và tính báo giá.
-- `carrier` tích hợp với một nhà vận chuyển cụ thể để cung cấp báo giá.
+- `shipping` is responsible for selecting a shipping method and calculating quotes.
+- `carrier` integrates with a specific carrier to supply rate quotes.
 
-Module `shipping` không nên phụ thuộc trực tiếp vào class triển khai của `carrier`. Nếu thêm nhà vận chuyển mới, module `shipping` không cần sửa mã nguồn. Thay vào đó, `shipping` sở hữu hợp đồng `ShippingRateProvider`; mỗi module provider phụ thuộc vào hợp đồng này và triển khai nó.
+The `shipping` module should not depend directly on `carrier`'s implementation class. When adding a new carrier, the `shipping` module should require no source code changes. Instead, `shipping` owns the `ShippingRateProvider` contract; each provider module depends on and implements this contract.
 
 ```mermaid
 flowchart LR
@@ -35,11 +35,11 @@ flowchart LR
     Shipping -->|uses own SPI contract| SPI
 ```
 
-Dependency ở mức mã nguồn đi từ `carrier` đến `shipping::spi`, vì class implementation import interface do `shipping` sở hữu. Khi chạy, `ShippingService` gọi các bean triển khai thông qua interface. `shipping` không import package hoặc class của `carrier`.
+Source-level dependencies run from `carrier` to `shipping::spi`, because the implementation class imports the interface owned by `shipping`. At runtime, `ShippingService` invokes implementing beans through the interface. `shipping` does not import any packages or classes from `carrier`.
 
-## Cấu trúc project mục tiêu
+## Target Project Structure
 
-Giả sử lớp Spring Boot application nằm tại `com.acme.Application` và các module là direct subpackages của `com.acme`:
+Assume the Spring Boot application class sits at `com.acme.Application` and modules are direct subpackages of `com.acme`:
 
 ```text
 src/main/java
@@ -60,53 +60,53 @@ src/main/java
             └── FastCarrierProvider.java
 ```
 
-Các file `package-info.java` có vai trò khác nhau:
+Each `package-info.java` file serves a distinct role:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| `shipping/package-info.java` | Định danh module sở hữu SPI |
-| `shipping/spi/package-info.java` | Công bố named interface `spi` |
-| `carrier/package-info.java` | Giới hạn dependency của provider vào `shipping :: spi` |
+| `shipping/package-info.java` | Identifies the module owning the SPI |
+| `shipping/spi/package-info.java` | Exposes the `spi` named interface |
+| `carrier/package-info.java` | Restricts the provider's dependencies to `shipping :: spi` |
 
-Nếu project của bạn dùng package root hoặc module identifier khác, thay các tên trong ví dụ cho khớp với cấu trúc thực tế. Giá trị trong `allowedDependencies` phải dùng logical module identifier, không phải tên class implementation.
+If your project uses a different root package or module identifiers, replace the names in the examples to match your actual structure. Values in `allowedDependencies` must use logical module identifiers, not implementation class names.
 
-## Phần 1: Khai báo module `shipping`
+## Part 1: Declaring the `shipping` Module
 
-Tạo `src/main/java/com/acme/shipping/package-info.java`:
+Create `src/main/java/com/acme/shipping/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(id = "shipping")
 package com.acme.shipping;
 ```
 
-`shipping` là module sở hữu hợp đồng SPI. Identifier `shipping` được khai báo tường minh để dependency rule ở module khác dễ đọc và ổn định khi package thay đổi theo quy ước của dự án.
+`shipping` is the module owning the SPI contract. The `shipping` identifier is declared explicitly so dependency rules in other modules remain readable and stable if packages change according to project conventions.
 
-Nếu project đã có `package-info.java` chứa `@ApplicationModule`, hãy bổ sung hoặc điều chỉnh thuộc tính trên annotation hiện tại. Mỗi package chỉ cần một package declaration; không tạo hai file `package-info.java` cho cùng package.
+If the project already has a `package-info.java` containing `@ApplicationModule`, add or adjust attributes on the existing annotation. Each package needs only one package declaration; do not create two `package-info.java` files for the same package.
 
-## Phần 2: Tạo SPI package
+## Part 2: Creating the SPI Package
 
-Tạo `src/main/java/com/acme/shipping/spi/package-info.java`:
+Create `src/main/java/com/acme/shipping/spi/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shipping.spi;
 ```
 
-Annotation `@NamedInterface("spi")` công bố package `com.acme.shipping.spi` như một phần API có tên `spi` của module `shipping`.
+The `@NamedInterface("spi")` annotation exposes the `com.acme.shipping.spi` package as an API named `spi` of the `shipping` module.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `spi` là tên logical của named interface.
-- Tên package và tên named interface có thể giống nhau theo quy ước, nhưng ý nghĩa được xác định bởi annotation.
-- Chỉ các type trong package được công bố mới thuộc named interface này.
-- Package con sâu hơn không tự động trở thành một phần của named interface nếu không được cấu hình phù hợp.
-- `@NamedInterface` không tạo application module mới.
+- `spi` is the logical name of the named interface.
+- The package name and named interface name may match by convention, but its meaning is determined by the annotation.
+- Only types in the exposed package belong to this named interface.
+- Deeper subpackages do not automatically become part of the named interface unless configured accordingly.
+- `@NamedInterface` does not create a new application module.
 
-Nếu bỏ annotation này, `com.acme.shipping.spi` vẫn là package con internal theo mặc định. Việc interface được khai báo `public` không đủ để module khác được phép phụ thuộc vào nó.
+Without this annotation, `com.acme.shipping.spi` remains an internal subpackage by default. Declaring the interface `public` is not enough for other modules to be allowed to depend on it.
 
-## Phần 3: Định nghĩa hợp đồng SPI
+## Part 3: Defining the SPI Contract
 
-Tạo `ShippingRequest.java` trong package `com.acme.shipping.spi`:
+Create `ShippingRequest.java` in package `com.acme.shipping.spi`:
 
 ```java
 package com.acme.shipping.spi;
@@ -126,7 +126,7 @@ public record ShippingRequest(
 }
 ```
 
-Tạo `ShippingQuote.java`:
+Create `ShippingQuote.java`:
 
 ```java
 package com.acme.shipping.spi;
@@ -140,7 +140,7 @@ public record ShippingQuote(
 ) {}
 ```
 
-Tạo `ShippingRateProvider.java`:
+Create `ShippingRateProvider.java`:
 
 ```java
 package com.acme.shipping.spi;
@@ -151,13 +151,13 @@ public interface ShippingRateProvider {
 }
 ```
 
-Ba type này là một phần của cùng hợp đồng SPI. Module provider cần biết request, response và method phải triển khai. Đặt chúng trong cùng package giúp một named interface công bố đúng toàn bộ contract cần thiết.
+These three types belong to the same SPI contract. Provider modules need to know the request, response, and method to implement. Placing them in the same package allows a single named interface to expose the entire required contract cleanly.
 
-Không đưa JPA entity, repository hoặc Spring bean vào SPI. Hợp đồng nên chứa các kiểu dữ liệu ổn định, độc lập với implementation của module sở hữu.
+Do not place JPA entities, repositories, or Spring beans in the SPI. The contract should contain stable data types independent of the owning module's implementation.
 
-## Phần 4: Dùng SPI bên trong module `shipping`
+## Part 4: Using the SPI Inside the `shipping` Module
 
-Tạo `ShippingService.java` trong `com.acme.shipping.internal`:
+Create `ShippingService.java` in `com.acme.shipping.internal`:
 
 ```java
 package com.acme.shipping.internal;
@@ -190,13 +190,13 @@ public class ShippingService {
 }
 ```
 
-`ShippingService` chỉ biết interface `ShippingRateProvider`. Nó không import `FastCarrierProvider`, không biết có bao nhiêu module provider và không cần thay đổi khi thêm provider mới.
+`ShippingService` knows only the `ShippingRateProvider` interface. It does not import `FastCarrierProvider`, does not know how many provider modules exist, and needs no changes when new providers are added.
 
-Spring có thể inject danh sách bean triển khai interface. Nếu không có provider nào được đăng ký, danh sách rỗng và method `quote` ném lỗi rõ ràng. Trong ứng dụng thực tế, nhóm có thể bổ sung fallback, kiểm tra provider khả dụng hoặc chính sách chọn báo giá.
+Spring can inject a list of beans implementing the interface. If no provider is registered, the list is empty and the `quote` method throws a clear error. In a real application, a team can add fallbacks, provider availability checks, or quote selection policies.
 
-## Phần 5: Khai báo dependency của module `carrier`
+## Part 5: Declaring the `carrier` Module's Dependencies
 
-Tạo `src/main/java/com/acme/carrier/package-info.java`:
+Create `src/main/java/com/acme/carrier/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -206,15 +206,15 @@ Tạo `src/main/java/com/acme/carrier/package-info.java`:
 package com.acme.carrier;
 ```
 
-Module `carrier` được phép phụ thuộc vào named interface `spi` của module `shipping`. Quy tắc này thể hiện rõ rằng provider chỉ cần contract để triển khai.
+The `carrier` module is permitted to depend on the `spi` named interface of the `shipping` module. This rule makes it explicit that the provider only needs the contract to implement.
 
-Nếu `carrier` cố import một type khác trong root package `shipping`, chẳng hạn một service hoặc class không thuộc named interface `spi`, dependency có thể bị từ chối vì allowlist chỉ cho phép `shipping :: spi`.
+If `carrier` tries to import another type from the `shipping` root package, such as a service or class outside the `spi` named interface, the dependency may be rejected because the allowlist permits only `shipping :: spi`.
 
-Không thêm `carrier` vào `allowedDependencies` của `shipping`. Làm như vậy sẽ đảo ngược dependency source code và khiến module sở hữu SPI biết về provider. Hợp đồng được định nghĩa ở phía module cần capability; provider phụ thuộc vào hợp đồng đó.
+Do not add `carrier` to `shipping`'s `allowedDependencies`. Doing so would reverse source-code dependencies and make the SPI owner aware of its providers. The contract is defined on the side of the module needing the capability; providers depend on that contract.
 
-## Phần 6: Viết provider implementation
+## Part 6: Writing the Provider Implementation
 
-Tạo `FastCarrierProvider.java` trong `com.acme.carrier.internal`:
+Create `FastCarrierProvider.java` in `com.acme.carrier.internal`:
 
 ```java
 package com.acme.carrier.internal;
@@ -240,13 +240,13 @@ class FastCarrierProvider implements ShippingRateProvider {
 }
 ```
 
-Implementation nằm trong package nội bộ của `carrier`. Class không cần `public` vì không được module khác tham chiếu trực tiếp. Spring component scanning có thể đăng ký bean trong package này khi application root `com.acme` quét toàn bộ ứng dụng.
+The implementation lives in the internal package of `carrier`. The class does not need to be `public` because no other module references it directly. Spring component scanning can register beans in this package when the `com.acme` application root scans the entire application.
 
-Khi thêm một nhà vận chuyển mới, tạo module provider khác, triển khai `ShippingRateProvider` và chỉ cho phép dependency `shipping :: spi`. Module `shipping` vẫn không cần import module provider.
+When adding a new carrier, create another provider module, implement `ShippingRateProvider`, and allow only the `shipping :: spi` dependency. The `shipping` module still never needs to import provider modules.
 
-## Phần 7: Kiểm tra dependency graph
+## Part 7: Inspecting the Dependency Graph
 
-Sau khi tạo package metadata và implementation, dependency graph ở mức mã nguồn phải có dạng:
+After creating the package metadata and implementation, the source-level dependency graph should look like this:
 
 ```mermaid
 flowchart LR
@@ -257,17 +257,17 @@ flowchart LR
     Shipping -->|invokes provider interface| ShippingSpi
 ```
 
-Dependency compile-time liên module duy nhất trong ví dụ là:
+The only inter-module compile-time dependency in this example is:
 
 ```text
 carrier -> shipping :: spi
 ```
 
-`ShippingService` dùng SPI trong chính module `shipping`; đó không phải dependency giữa hai module. Khi runtime, Spring inject `FastCarrierProvider` vào `ShippingService` thông qua interface. Quan hệ gọi lúc runtime không làm phát sinh import ngược từ module `shipping` sang module `carrier`.
+`ShippingService` uses the SPI within the `shipping` module itself; that is not an inter-module dependency. At runtime, Spring injects `FastCarrierProvider` into `ShippingService` via the interface. Runtime invocation does not create any reverse import from `shipping` to `carrier`.
 
-## Phần 8: Xác minh bằng Spring Modulith
+## Part 8: Verifying with Spring Modulith
 
-Tạo model test, ví dụ `ApplicationModuleStructureTests.java` trong test source set:
+Create a model test, for example `ApplicationModuleStructureTests.java`, in the test source set:
 
 ```java
 package com.acme;
@@ -284,45 +284,45 @@ class ApplicationModuleStructureTests {
 }
 ```
 
-Khi cấu hình đúng, verification phải chấp nhận dependency từ `carrier` đến `shipping :: spi`. Nó cũng tiếp tục kiểm tra các quy tắc module mặc định như dependency cycle và truy cập package nội bộ.
+When configured properly, verification must accept the dependency from `carrier` to `shipping :: spi`. It also continues to check default module rules such as dependency cycles and internal package accesses.
 
-Trước khi kết luận, hãy in mô hình module nếu cần:
+Before concluding, print the module model if needed:
 
 ```java
 var modules = ApplicationModules.of(Application.class);
 modules.forEach(System.out::println);
 ```
 
-Xác nhận:
+Verify that:
 
-- `shipping` được nhận diện là application module.
-- `carrier` được nhận diện là application module.
-- `com.acme.shipping.spi` xuất hiện dưới named interface `spi`.
-- `carrier` chỉ phụ thuộc vào hợp đồng `shipping :: spi`.
-- Không có module nào import `com.acme.carrier.internal`.
+- `shipping` is recognized as an application module.
+- `carrier` is recognized as an application module.
+- `com.acme.shipping.spi` appears under the `spi` named interface.
+- `carrier` depends only on the `shipping :: spi` contract.
+- No module imports `com.acme.carrier.internal`.
 
-## Phần 9: Quan sát lỗi khi bỏ annotation
+## Part 9: Observing the Error When Removing the Annotation
 
-Để hiểu tác dụng của named interface, thực hiện một thử nghiệm có kiểm soát:
+To understand the effect of the named interface, perform a controlled experiment:
 
-1. Giữ nguyên `carrier/package-info.java` với `allowedDependencies = "shipping :: spi"`.
-2. Tạm thời bỏ `@NamedInterface("spi")` khỏi `shipping/spi/package-info.java`.
-3. Chạy lại model verification trong môi trường phát triển.
-4. Quan sát lỗi: package `com.acme.shipping.spi` không còn được công bố là named interface, nên provider không thể sử dụng nó như API hợp lệ.
-5. Khôi phục `@NamedInterface("spi")` và chạy verification lại.
+1. Keep `carrier/package-info.java` with `allowedDependencies = "shipping :: spi"`.
+2. Temporarily remove `@NamedInterface("spi")` from `shipping/spi/package-info.java`.
+3. Re-run model verification in your development environment.
+4. Observe the error: package `com.acme.shipping.spi` is no longer exposed as a named interface, so the provider cannot use it as a valid API.
+5. Restore `@NamedInterface("spi")` and run verification again.
 
-Một thử nghiệm khác là giữ `@NamedInterface` nhưng tạm xóa `allowedDependencies` hoặc thay bằng một tên interface sai. Khi module có explicit dependency rules, verification sẽ báo dependency không được cho phép. Hai trường hợp thể hiện hai lớp điều kiện khác nhau:
+Another experiment is keeping `@NamedInterface` while temporarily removing `allowedDependencies` or replacing it with a wrong interface name. When a module has explicit dependency rules, verification reports a disallowed dependency. These two cases demonstrate two distinct layers of conditions:
 
-| Điều kiện | Câu hỏi |
+| Condition | Question |
 |---|---|
-| `@NamedInterface("spi")` | Package có được công bố thành API không? |
-| `allowedDependencies = "shipping :: spi"` | Module consumer có được phép dùng API đó không? |
+| `@NamedInterface("spi")` | Is the package exposed as an API? |
+| `allowedDependencies = "shipping :: spi"` | Is the consuming module permitted to use that API? |
 
-Chỉ cần một trong hai điều kiện sai là dependency có thể không hợp lệ.
+Getting either condition wrong can make the dependency invalid.
 
-## Phần 10: Kiểm tra Spring runtime tìm thấy provider
+## Part 10: Verifying Spring Runtime Discovers the Provider
 
-Model verification xác nhận dependency boundary. Nó không chứng minh Spring đã đăng ký bean provider. Để kiểm tra runtime wiring, tạo một integration test ở cấp application:
+Model verification confirms dependency boundaries. It does not prove that Spring has registered the provider bean. To verify runtime wiring, create an application-level integration test:
 
 ```java
 package com.acme;
@@ -352,67 +352,67 @@ class ShippingProviderIntegrationTests {
 }
 ```
 
-Test này giả định ứng dụng quét package `com.acme` và có dependency Spring Boot test trong test scope. Nó khởi động application context đầy đủ để kiểm tra `FastCarrierProvider` được đăng ký và được inject vào `ShippingService`.
+This test assumes the application scans package `com.acme` and has the Spring Boot test dependency in test scope. It boots the full application context to verify that `FastCarrierProvider` is registered and injected into `ShippingService`.
 
-Nếu model test pass nhưng runtime test thất bại vì không có provider, hãy kiểm tra component scan, profile, conditional bean hoặc cấu hình tạo bean. Đừng nới `allowedDependencies` để sửa lỗi Spring wiring; hai vấn đề thuộc hai lớp khác nhau.
+If the model test passes but the runtime test fails because no provider is found, inspect component scanning, profiles, conditional beans, or bean creation configuration. Do not relax `allowedDependencies` to fix a Spring wiring issue; the two issues belong to different layers.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-Bài thực hành hoàn tất khi tất cả điều kiện sau đúng:
+The exercise is complete when all of the following conditions hold:
 
-- [ ] Module `shipping` được nhận diện và có logical identifier `shipping`.
-- [ ] Package `com.acme.shipping.spi` có `package-info.java` với `@NamedInterface("spi")`.
-- [ ] `ShippingRateProvider`, `ShippingRequest` và `ShippingQuote` nằm trong SPI package.
-- [ ] `ShippingService` chỉ phụ thuộc vào interface SPI, không import implementation của provider.
-- [ ] Module `carrier` có `allowedDependencies = "shipping :: spi"`.
-- [ ] `FastCarrierProvider` nằm trong package nội bộ của module `carrier` và implement SPI.
-- [ ] Không có dependency ngược từ `shipping` đến `carrier` trong mã nguồn.
-- [ ] `ApplicationModules.of(Application.class).verify()` chấp nhận dependency graph.
-- [ ] Integration test xác nhận Spring tìm thấy provider và trả về báo giá.
-- [ ] Thử nghiệm bỏ annotation cho thấy verification phát hiện API package chưa được công bố.
+- [ ] The `shipping` module is detected and has logical identifier `shipping`.
+- [ ] Package `com.acme.shipping.spi` has a `package-info.java` with `@NamedInterface("spi")`.
+- [ ] `ShippingRateProvider`, `ShippingRequest`, and `ShippingQuote` reside in the SPI package.
+- [ ] `ShippingService` depends only on the SPI interface and does not import provider implementations.
+- [ ] The `carrier` module has `allowedDependencies = "shipping :: spi"`.
+- [ ] `FastCarrierProvider` sits in an internal package of `carrier` and implements the SPI.
+- [ ] There is no reverse source dependency from `shipping` to `carrier`.
+- [ ] `ApplicationModules.of(Application.class).verify()` accepts the dependency graph.
+- [ ] An integration test confirms Spring discovers the provider and returns a quote.
+- [ ] The annotation-removal experiment shows verification detects an unexposed API package.
 
-## Lỗi thường gặp và cách xử lý
+## Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `carrier` bị báo truy cập package internal | Thiếu `@NamedInterface` hoặc annotation nằm sai package | Đặt annotation trong `shipping/spi/package-info.java` |
-| Không tìm thấy dependency `shipping :: spi` | Module identifier hoặc named interface name không khớp | Kiểm tra `id` của module và giá trị annotation |
-| Verification báo dependency không được cho phép | `allowedDependencies` thiếu hoặc viết sai | Khai báo chính xác `shipping :: spi` trong metadata module `carrier` |
-| `shipping` phải import `FastCarrierProvider` | Đang đảo chiều dependency và bỏ qua abstraction | Chỉ inject `ShippingRateProvider` trong `shipping` |
-| `ShippingService` không có provider | Component scan hoặc profile không đăng ký bean | Kiểm tra `@Component`, package scan và điều kiện bean |
-| Consumer dùng `ShippingRequest` nhưng type nằm ngoài SPI | Contract chưa gom đủ kiểu dữ liệu cần thiết | Đưa request/response type vào named interface hoặc API package phù hợp |
-| Đưa implementation vào `shipping.spi` | Package API bị trộn contract và implementation | Giữ SPI chỉ chứa interface và contract types; đặt implementation trong module provider |
-| Thêm `@ApplicationModule` vào package `spi` | Vô tình tạo nested module | Dùng `@NamedInterface` để công bố API bổ sung |
+| `carrier` reported for accessing internal package | Missing `@NamedInterface` or annotation placed in wrong package | Place the annotation in `shipping/spi/package-info.java` |
+| Dependency `shipping :: spi` not found | Module identifier or named interface name mismatch | Verify the module `id` and the annotation value |
+| Verification reports disallowed dependency | `allowedDependencies` missing or misspelled | Declare exact `shipping :: spi` in the `carrier` module metadata |
+| `shipping` has to import `FastCarrierProvider` | Reversing dependency direction and bypassing abstraction | Inject only `ShippingRateProvider` in `shipping` |
+| `ShippingService` has no providers | Component scan or profile does not register the bean | Check `@Component`, package scanning, and bean conditions |
+| Consumer uses `ShippingRequest` but type is outside SPI | Contract does not group all required data types | Move request/response types into the appropriate named interface or API package |
+| Implementation placed in `shipping.spi` | API package mixes contract and implementation | Keep SPI strictly to interfaces and contract types; put implementations in provider modules |
+| Adding `@ApplicationModule` to `spi` package | Accidentally creating a nested module | Use `@NamedInterface` to expose an additional API |
 
-## Mở rộng bài tập
+## Extending the Exercise
 
-Sau khi hoàn thành yêu cầu chính, hãy thử các thay đổi sau:
+After finishing the main requirements, try these modifications:
 
-**Thêm provider thứ hai.** Tạo module `economy-carrier` triển khai `ShippingRateProvider`. Chỉ cho phép dependency `shipping :: spi`. `ShippingService` sẽ nhận hai bean provider mà không cần thay đổi code.
+**Add a second provider.** Create an `economy-carrier` module implementing `ShippingRateProvider`. Allow only the `shipping :: spi` dependency. `ShippingService` will receive two provider beans with no code changes.
 
-**Thêm SPI version hoặc capability khác.** Nếu module `shipping` cần một hợp đồng khác, chẳng hạn `DeliveryTrackingProvider`, cân nhắc package `tracking` và named interface riêng. Không gộp các hợp đồng không liên quan chỉ để giảm số package.
+**Add another SPI version or capability.** If the `shipping` module needs another contract, such as `DeliveryTrackingProvider`, consider a separate `tracking` package and named interface. Do not lump unrelated contracts together just to reduce package count.
 
-**Giới hạn dependency chặt hơn.** Thử cho `carrier` phụ thuộc `shipping :: *` hoặc `shipping :: **`, rồi so sánh với `shipping :: spi`. Chọn rule hẹp nhất đáp ứng nhu cầu thực tế.
+**Tighten dependency rules.** Try allowing `carrier` to depend on `shipping :: *` or `shipping :: **`, then compare with `shipping :: spi`. Choose the narrowest rule that satisfies real needs.
 
-**Kiểm tra hướng phụ thuộc.** Tạm thêm một import từ `shipping` sang class nội bộ của `carrier`, chạy verification và quan sát lỗi. Sau đó loại bỏ import và giữ dependency một chiều qua SPI.
+**Test dependency direction.** Temporarily add an import from `shipping` to an internal class of `carrier`, run verification, and observe the error. Then remove the import and keep dependencies one-way through the SPI.
 
-**Tách adapter khỏi provider.** Nếu module `carrier` có nhiều tích hợp, tổ chức package con `internal.http`, `internal.mapping` hoặc adapter tương ứng, nhưng không công bố chúng thành named interface nếu consumer không cần truy cập.
+**Separate adapters from providers.** If the `carrier` module has multiple integrations, organize subpackages such as `internal.http`, `internal.mapping`, or corresponding adapters, without exposing them as named interfaces if consumers do not need access.
 
-## Câu hỏi tự đánh giá
+## Self-Check Questions
 
-1. Vì sao `ShippingRateProvider` được đặt trong module `shipping` dù implementation nằm trong `carrier`?
-2. `@NamedInterface("spi")` giải quyết vấn đề nào mà modifier `public` không giải quyết được?
-3. Vì sao `allowedDependencies` được khai báo ở module `carrier`?
-4. Dependency compile-time giữa hai module có hướng nào?
-5. Vì sao không nên inject `FastCarrierProvider` trực tiếp vào `ShippingService`?
-6. Nếu model verification pass nhưng integration test không tìm thấy provider, cần kiểm tra lớp cấu hình nào?
-7. Khi nào nên tạo named interface thứ hai thay vì thêm mọi type vào `spi`?
+1. Why is `ShippingRateProvider` placed in the `shipping` module even though its implementation lives in `carrier`?
+2. What problem does `@NamedInterface("spi")` solve that the `public` modifier cannot?
+3. Why is `allowedDependencies` declared on the `carrier` module?
+4. In which direction does the compile-time dependency between the two modules point?
+5. Why should you not inject `FastCarrierProvider` directly into `ShippingService`?
+6. If model verification passes but the integration test cannot find a provider, which configuration layer should you inspect?
+7. When should you create a second named interface instead of adding every type to `spi`?
 
-## Kết luận
+## Conclusion
 
-Một SPI package là hợp đồng do module sở hữu capability định nghĩa và được module provider triển khai. `@NamedInterface("spi")` công bố package con thành API có tên; `allowedDependencies = "shipping :: spi"` giới hạn provider chỉ dùng hợp đồng đó. Dependency source code đi từ provider đến module sở hữu SPI, trong khi Spring runtime có thể inject implementation vào module sở hữu hợp đồng mà không cần import ngược. Kết hợp model verification với integration test giúp xác nhận cả module boundary lẫn bean wiring.
+An SPI package is a contract defined by the capability-owning module and implemented by provider modules. `@NamedInterface("spi")` exposes a subpackage as a named API; `allowedDependencies = "shipping :: spi"` restricts the provider to using only that contract. Source-code dependencies run from the provider to the SPI-owning module, while the Spring runtime can inject implementations into the contract owner without any reverse imports. Combining model verification with integration tests confirms both module boundaries and bean wiring.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

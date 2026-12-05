@@ -1,375 +1,375 @@
-# Chọn registry
+# Choosing a Registry
 
-Event Publication Registry là cơ chế Spring Modulith dùng để theo dõi việc giao application event đến các transactional listener. Registry ghi nhận publication nào cần được xử lý, listener nào là đích nhận và publication nào đã hoàn tất. Khi listener lỗi hoặc ứng dụng dừng giữa chừng, publication chưa hoàn tất có thể được phát hiện và phục hồi theo cơ chế mà phiên bản Spring Modulith hỗ trợ.
+The Event Publication Registry is the mechanism Spring Modulith uses to track delivery of application events to transactional listeners. The registry records which publications need to be processed, which listeners are the target recipients, and which publications have completed. When a listener fails or the application stops mid-flight, incomplete publications can be detected and recovered according to the mechanisms supported by your Spring Modulith version.
 
-Chọn registry là quyết định về độ bền dữ liệu, transaction, khả năng phục hồi và vận hành. Với ứng dụng thử nghiệm hoặc luồng không cần phục hồi sau restart, lưu trạng thái trong bộ nhớ có thể đủ. Với production cần bảo đảm event không bị quên sau khi transaction nghiệp vụ commit, nên dùng persistence implementation phù hợp với nền tảng dữ liệu và transaction manager của ứng dụng. Trong Spring Modulith, registry phục vụ theo dõi publication đến listener; nó không tự thay thế outbox, broker hay event store.
+Choosing a registry is a decision about data durability, transactions, recoverability, and operations. For experimental applications or flows that do not need recovery across restarts, keeping state in memory may suffice. For production systems that must ensure events are not forgotten after a business transaction commits, choose a persistence implementation compatible with the application's data platform and transaction manager. In Spring Modulith, the registry tracks publications to listeners; it does not by itself replace an outbox, broker, or event store.
 
-## 1. Registry giải quyết vấn đề gì?
+## 1. What problem does the registry solve?
 
-Giả sử module Order commit đơn hàng rồi phát `OrderConfirmed`. Module Inventory nhận event qua `@ApplicationModuleListener` để giữ tồn kho. Listener chạy bất đồng bộ sau commit. Nếu process dừng trong lúc listener xử lý, hệ thống cần biết publication đã hoàn tất hay còn dang dở để quyết định phục hồi.
+Suppose the Order module commits an order and publishes `OrderConfirmed`. The Inventory module receives the event via `@ApplicationModuleListener` to reserve stock. The listener runs asynchronously after commit. If the process terminates while the listener is processing, the system needs to know whether the publication completed or remains unfinished in order to decide on recovery.
 
-Registry theo dõi trạng thái của từng publication đích. Một event có thể được giao đến nhiều listener, vì vậy trạng thái hoàn tất cần gắn với từng listener/target. Listener hoàn tất thì publication tương ứng được đánh dấu hoàn tất. Nếu chưa hoàn tất, registry có thể cung cấp thông tin để vận hành điều tra và resubmit.
+The registry tracks the state of each target publication. A single event may be delivered to multiple listeners, so completion state must be tied to each listener/target. When a listener finishes, its corresponding publication is marked complete. If it has not completed, the registry can provide information for operators to investigate and resubmit.
 
 ```mermaid
 flowchart TD
-    A[Transaction Order] --> B[Publish OrderConfirmed]
-    B --> C[Registry ghi publication cho từng listener]
-    C --> D[Transaction nguồn commit]
+    A[Order Transaction] --> B[Publish OrderConfirmed]
+    B --> C[Registry records publication per listener]
+    C --> D[Source transaction commits]
     D --> E[Inventory listener]
     D --> F[Billing listener]
-    E --> G{Inventory hoàn tất?}
-    F --> H{Billing hoàn tất?}
-    G -->|Có| I[Đánh dấu publication Inventory hoàn tất]
-    G -->|Không| J[Publication Inventory incomplete]
-    H -->|Có| K[Đánh dấu publication Billing hoàn tất]
-    H -->|Không| L[Publication Billing incomplete]
-    J --> M[Điều tra / resubmit theo policy]
-    L --> N[Điều tra / resubmit theo policy]
+    E --> G{Inventory completed?}
+    F --> H{Billing completed?}
+    G -->|Yes| I[Mark Inventory publication complete]
+    G -->|No| J[Inventory publication incomplete]
+    H -->|Yes| K[Mark Billing publication complete]
+    H -->|No| L[Billing publication incomplete]
+    J --> M[Investigate / resubmit per policy]
+    L --> N[Investigate / resubmit per policy]
 ```
 
-Registry giúp trả lời: listener nào chưa hoàn tất publication nào? Nó không tự trả lời vì sao listener lỗi, business side effect đã commit đến đâu, hoặc hệ thống ngoài đã nhận message hay chưa. Những câu hỏi đó cần log, trace, metric, inbox/outbox và trạng thái broker tương ứng.
+The registry helps answer: which listener has not completed which publication? It does not by itself answer why the listener failed, how far business side effects committed, or whether external systems have received the message. Those questions require logs, traces, metrics, inbox/outbox state, and broker status.
 
-## 2. Phân biệt registry với các cơ chế khác
+## 2. Distinguish the registry from other mechanisms
 
-Tên gọi “registry” đôi khi bị dùng lẫn với outbox, event store hoặc broker. Chúng giải quyết các vấn đề khác nhau.
+The term "registry" is sometimes conflated with an outbox, event store, or broker. They solve different problems.
 
-| Cơ chế | Trách nhiệm chính | Khi cần |
+| Mechanism | Primary responsibility | When needed |
 | --- | --- | --- |
-| Event Publication Registry | Theo dõi publication đến transactional listener trong ứng dụng và trạng thái hoàn tất. | Cần biết listener nào đã xử lý publication và publication nào còn incomplete. |
-| Transactional Outbox | Ghi message cần gửi ra ngoài cùng transaction nghiệp vụ, sau đó relay publish. | Cần tránh mất message giữa database commit và broker publish. |
-| Message broker | Lưu/chuyển message giữa process, quản lý subscription, acknowledgement và retention. | Consumer chạy độc lập hoặc giao tiếp qua ranh giới process. |
-| Event Store | Lưu lịch sử event nghiệp vụ làm nguồn dữ liệu có thể đọc lại. | Cần event sourcing, audit history hoặc replay lịch sử dài hạn. |
-| Consumer Inbox | Ghi nhận event consumer đã áp dụng để chống xử lý trùng. | Delivery có thể lặp và side effect cần idempotency. |
+| Event Publication Registry | Tracks publications to transactional listeners inside the application and their completion status. | Need to know which listeners processed a publication and which publications remain incomplete. |
+| Transactional Outbox | Writes messages to send externally within the same business transaction, then relays publication. | Need to avoid losing messages between database commit and broker publish. |
+| Message broker | Stores/transports messages across processes, manages subscriptions, acknowledgements, and retention. | Consumers run independently or communication crosses process boundaries. |
+| Event Store | Stores historical business events as a re-readable data source. | Need event sourcing, audit history, or long-term historical replay. |
+| Consumer Inbox | Records events already applied by a consumer to prevent duplicate processing. | Delivery can repeat and side effects require idempotency. |
 
-Một hệ thống có thể cần nhiều cơ chế cùng lúc. Ví dụ, Spring Modulith dùng registry cho listener nội bộ, outbox để chuyển event ra broker và inbox ở consumer ngoài để chống duplicate. Không nên chọn một cơ chế rồi kỳ vọng nó giải quyết mọi bảo đảm giao nhận.
+A system may need multiple mechanisms simultaneously. For example, Spring Modulith uses the registry for internal listeners, an outbox to forward events to a broker, and an inbox at external consumers to guard against duplicates. Do not choose one mechanism and expect it to solve every delivery guarantee.
 
-## 3. Các lựa chọn persistence của registry
+## 3. Registry persistence options
 
-Về mặt vận hành, có thể phân loại lựa chọn theo nơi lưu publication state. Tên module, dependency và khả năng tích hợp cụ thể cần khớp phiên bản Spring Modulith mà dự án đang dùng.
+Operationally, options can be categorized by where publication state is stored. Specific module names, dependencies, and integration capabilities must match the Spring Modulith version your project uses.
 
-| Lựa chọn | Đặc điểm | Phù hợp khi | Hạn chế cần cân nhắc |
+| Option | Characteristics | Appropriate when | Limitations to consider |
 | --- | --- | --- | --- |
-| In-memory | Publication state chỉ tồn tại trong bộ nhớ tiến trình. | Unit test, integration test cô lập, demo hoặc luồng chấp nhận mất trạng thái khi restart. | Không phục hồi được publication sau process restart; không chia sẻ trạng thái giữa instance. |
-| JDBC / relational database | Publication state được lưu trong database quan hệ qua persistence module tương ứng. | Ứng dụng đã dùng relational database và cần liên kết trạng thái publication với transaction nghiệp vụ. | Cần quản lý schema, index, transaction manager, connection pool và retention. |
-| MongoDB hoặc document store được hỗ trợ | Publication state được lưu bằng persistence adapter cho document database. | Nền tảng đã vận hành MongoDB và transaction semantics phù hợp với yêu cầu. | Cần xác minh transaction support, replica set, index, write concern và cách tích hợp với transaction nguồn. |
-| Custom repository | Tự triển khai persistence theo SPI/extension point được hỗ trợ. | Có yêu cầu đặc biệt mà adapter có sẵn không đáp ứng. | Tăng chi phí thiết kế, bảo trì, kiểm thử concurrency và tương thích khi nâng cấp. |
+| In-memory | Publication state exists only in process memory. | Unit tests, isolated integration tests, demos, or flows that tolerate state loss on restart. | Cannot recover publications after process restart; state is not shared across instances. |
+| JDBC / relational database | Publication state is stored in a relational database via the corresponding persistence module. | The application already uses a relational database and needs to tie publication state to business transactions. | Must manage schemas, indexes, transaction managers, connection pools, and retention. |
+| MongoDB or supported document store | Publication state is stored using a persistence adapter for a document database. | The platform already operates MongoDB and transaction semantics meet requirements. | Must verify transaction support, replica set setup, indexes, write concern, and integration with the source transaction. |
+| Custom repository | Custom persistence implemented via supported SPIs/extension points. | Special requirements exist that built-in adapters cannot meet. | Increases design, maintenance, concurrency testing, and upgrade compatibility costs. |
 
-Không nên chọn in-memory cho production chỉ vì cấu hình đơn giản nếu yêu cầu nghiệp vụ là không được mất publication sau restart. Ngược lại, cũng không cần thêm một database mới chỉ để lưu registry nếu relational store hiện có đáp ứng được durability và transaction cần thiết.
+Do not pick in-memory for production solely because configuration is simple if the business requires not losing publications across restarts. Conversely, do not add a new database just for the registry if your existing relational store already meets the required durability and transaction needs.
 
-## 4. Tiêu chí ra quyết định
+## 4. Decision criteria
 
-Trước khi chọn implementation, đánh giá các tiêu chí sau:
+Before choosing an implementation, evaluate the following criteria:
 
-1. **Durability:** publication có phải tồn tại qua restart, deploy, crash và failover không?
-2. **Transaction atomicity:** việc ghi publication có thể tham gia cùng transaction với thay đổi nghiệp vụ không?
-3. **Deployment topology:** ứng dụng chạy một instance hay nhiều instance, có rolling deployment và scale ngang không?
-4. **Data platform:** ứng dụng đã vận hành relational database, MongoDB hay một kho dữ liệu khác?
-5. **Recovery:** cần resubmit publication incomplete tự động hay qua thao tác vận hành có kiểm soát?
-6. **Volume:** số publication mỗi giây, kích thước payload, số listener và thời gian giữ bản ghi là bao nhiêu?
-7. **Operations:** đội vận hành có backup, monitoring, schema migration và on-call cho store đó không?
-8. **Security:** payload được lưu ở đâu, ai có thể đọc và retention/xóa dữ liệu được quản lý thế nào?
-9. **Consistency:** consumer có idempotent không và hệ thống xử lý duplicate như thế nào?
-10. **Lifecycle:** publication completed được dọn khi nào, incomplete được giữ bao lâu và nâng cấp schema ra sao?
+1. **Durability:** must publications survive restarts, deployments, crashes, and failovers?
+2. **Transaction atomicity:** can writing the publication participate in the same transaction as business changes?
+3. **Deployment topology:** does the application run as a single instance or multiple instances, with rolling deployments and horizontal scaling?
+4. **Data platform:** does the application already operate a relational database, MongoDB, or another data store?
+5. **Recovery:** should incomplete publications be resubmitted automatically or through controlled operational procedures?
+6. **Volume:** what is the publications-per-second rate, payload size, listener count, and record retention period?
+7. **Operations:** does the operations team have backups, monitoring, schema migrations, and on-call support for that store?
+8. **Security:** where are payloads stored, who can read them, and how are retention and data deletion managed?
+9. **Consistency:** are consumers idempotent, and how does the system handle duplicates?
+10. **Lifecycle:** when are completed publications cleaned up, how long are incomplete ones retained, and how are schema upgrades handled?
 
-Độ bền của registry phải phù hợp với độ bền mà nghiệp vụ yêu cầu. Nếu đơn hàng đã commit nhưng event không được giao sau restart, hệ thống có thể giữ đơn hàng ở trạng thái không nhất quán với Inventory hoặc Billing. Với luồng quan trọng, đây là lý do thực tế để chọn persistent registry.
+Registry durability must match the durability required by the business. If an order commits yet the event is not delivered after a restart, the system may leave the order inconsistent with Inventory or Billing. For critical flows, this is the practical reason to choose a persistent registry.
 
-## 5. Khi nào in-memory là đủ?
+## 5. When is in-memory sufficient?
 
-In-memory phù hợp khi publication state chỉ cần tồn tại trong vòng đời của một tiến trình hoặc trong test. Ví dụ:
+In-memory is suitable when publication state only needs to live for the lifetime of a single process or during tests. For example:
 
-- Unit test kiểm tra publisher và listener.
-- Test tạo application context ngắn hạn, không cần khôi phục sau khi JVM dừng.
-- Demo hoặc prototype chưa có yêu cầu durability.
-- Một event chỉ kích hoạt hiệu ứng phụ không quan trọng và mất event có thể chấp nhận.
+- Unit tests verifying publishers and listeners.
+- Short-lived application context tests that do not need recovery after JVM shutdown.
+- Demos or prototypes without durability requirements.
+- An event that triggers only non-critical side effects where losing events is acceptable.
 
-In-memory không phù hợp nếu:
+In-memory is unsuitable if:
 
-- Event đại diện cho thay đổi nghiệp vụ đã commit.
-- Listener cập nhật dữ liệu quan trọng ở module khác.
-- Ứng dụng triển khai nhiều instance và cần trạng thái publication dùng chung.
-- Restart/deploy có thể xảy ra trước khi listener hoàn tất.
-- Có yêu cầu audit, recovery hoặc SLA về event processing.
+- The event represents committed business changes.
+- Listeners update critical data in other modules.
+- The application runs multiple instances and needs shared publication state.
+- Restarts/deployments can happen before listeners finish.
+- Audit, recovery, or SLA requirements apply to event processing.
 
-Trong môi trường nhiều instance, mỗi instance có bộ nhớ riêng. Một instance không thể nhìn thấy publication state mà instance khác đã ghi trong RAM. Vì vậy, in-memory không phải lựa chọn cho việc điều phối publication bền vững giữa các replica.
+In a multi-instance environment, each instance has its own memory. One instance cannot see publication state held in RAM by another instance. Therefore, in-memory is not an option for durable publication coordination across replicas.
 
-## 6. Khi nào nên chọn JDBC registry?
+## 6. When should you choose a JDBC registry?
 
-JDBC thường là lựa chọn tự nhiên khi ứng dụng Spring Modulith đã dùng relational database làm nguồn dữ liệu nghiệp vụ. Ưu điểm quan trọng là có thể tổ chức ghi publication state trong cùng hệ sinh thái transaction với thay đổi nghiệp vụ, nếu cấu hình dùng đúng datasource và transaction manager.
+JDBC is usually the natural choice when a Spring Modulith application already uses a relational database as its business data source. A key advantage is the ability to persist publication state within the same transaction ecosystem as business changes, when configured with the proper datasource and transaction manager.
 
-Ví dụ luồng:
+Example flow:
 
-1. Use case cập nhật Order trong transaction.
-2. Application event được publish.
-3. Registry ghi publication cần giao đến các transactional listener.
-4. Transaction commit làm bền vững thay đổi nghiệp vụ và publication record theo cấu hình transaction chung.
-5. Listener xử lý sau commit và registry ghi nhận completion.
+1. The use case updates Order inside a transaction.
+2. The application event is published.
+3. The registry records publications to deliver to transactional listeners.
+4. Transaction commit durably persists both business changes and publication records according to shared transaction configuration.
+5. Listeners process after commit and the registry records completion.
 
-Nếu transaction nguồn rollback, publication record thuộc transaction đó cũng cần rollback khi persistence adapter thực sự tham gia cùng transaction. Đây là bảo đảm cần xác minh bằng cấu hình và integration test, không nên chỉ suy ra từ việc hai thành phần cùng dùng JDBC.
+If the source transaction rolls back, publication records belonging to that transaction must also roll back when the persistence adapter genuinely participates in the same transaction. This guarantee must be verified through configuration and integration tests, not merely assumed from the fact that both components use JDBC.
 
-JDBC registry phù hợp khi:
+A JDBC registry fits when:
 
-- Relational database đã là hạ tầng chuẩn của ứng dụng.
-- Cần transaction semantics rõ và đội vận hành đã có backup/monitoring database.
-- Lưu lượng publication phù hợp với capacity của database.
-- Cần query publication incomplete để hỗ trợ vận hành.
-- Muốn tránh thêm một hệ thống lưu trữ mới.
+- A relational database is already standard application infrastructure.
+- Clear transaction semantics are needed and operations already handles database backups/monitoring.
+- Publication traffic fits within database capacity.
+- Querying incomplete publications is needed to support operations.
+- Adding a new storage system is undesirable.
 
-Các chi phí cần tính:
+Costs to account for:
 
-- Bảng publication tăng theo số event nhân số transactional listener.
-- Index và cleanup có thể ảnh hưởng đến write/read performance.
-- Connection pool dùng chung với workload nghiệp vụ có thể bị cạnh tranh.
-- Schema migration và quyền database cần được quản lý như thành phần ứng dụng.
-- Payload lớn có thể làm tăng dung lượng lưu nếu adapter serialize event.
+- The publication table grows with the number of events multiplied by the number of transactional listeners.
+- Indexes and cleanup can affect write/read performance.
+- Sharing a connection pool with business workloads can create contention.
+- Schema migrations and database permissions must be managed as application artifacts.
+- Large payloads can increase storage footprint if the adapter serializes the event.
 
-## 7. Khi nào chọn MongoDB hoặc document store?
+## 7. When should you choose MongoDB or a document store?
 
-Nếu ứng dụng đã dùng MongoDB làm nền tảng dữ liệu chính, persistence adapter document store được Spring Modulith hỗ trợ có thể giúp thống nhất công cụ vận hành và mô hình lưu trữ.
+If the application already uses MongoDB as its primary data platform, a Spring Modulith-supported document store persistence adapter can help unify operational tooling and storage models.
 
-Trước khi chọn, xác minh:
+Before choosing, verify:
 
-- Phiên bản Spring Modulith có adapter chính thức phù hợp không.
-- Publication write có tham gia transaction với thay đổi nghiệp vụ không.
-- Cluster MongoDB có cấu hình hỗ trợ transaction theo yêu cầu của ứng dụng không.
-- Write concern và durability có đáp ứng RPO/RTO không.
-- Index cho truy vấn incomplete/completed có được tạo và duy trì không.
-- Nhiều instance có thể truy cập chung repository và xử lý cạnh tranh an toàn không.
-- Backup/restore có giữ được quan hệ giữa business state và publication state không.
+- Whether your Spring Modulith version provides an appropriate official adapter.
+- Whether publication writes participate in transactions alongside business changes.
+- Whether the MongoDB cluster is configured to support transactions as required by the application.
+- Whether write concern and durability meet RPO/RTO targets.
+- Whether indexes for querying incomplete/completed records are created and maintained.
+- Whether multiple instances can share the repository and handle concurrency safely.
+- Whether backup/restore preserves consistency between business state and publication state.
 
-Không chọn MongoDB chỉ vì payload là JSON. Tiêu chí quyết định vẫn là transaction boundary, durability, concurrency và năng lực vận hành. Nếu business transaction nằm trong relational database nhưng registry nằm ở document store riêng, hai lần ghi không tự động atomic. Khi đó cần đánh giá kỹ khả năng mất publication hoặc tạo publication mồ côi.
+Do not pick MongoDB merely because payloads are JSON. The deciding criteria remain transaction boundaries, durability, concurrency, and operational readiness. If business transactions live in a relational database while the registry lives in a separate document store, the two writes are not automatically atomic. In that case, carefully evaluate the risk of lost publications or orphaned publications.
 
-## 8. Khi nào cần custom registry repository?
+## 8. When is a custom registry repository needed?
 
-Custom implementation chỉ nên được chọn khi adapter có sẵn không đáp ứng yêu cầu cụ thể, ví dụ:
+A custom implementation should only be chosen when built-in adapters cannot meet specific requirements, such as:
 
-- Nền tảng lưu trữ nội bộ có transaction contract riêng.
-- Chính sách partitioning hoặc tenant isolation đặc thù.
-- Cần tích hợp với hệ thống persistence đã được chuẩn hóa toàn tổ chức.
-- Có yêu cầu mã hóa, audit hoặc routing đặc biệt mà adapter hiện có không hỗ trợ.
+- An internal storage platform with a proprietary transaction contract.
+- Specialized partitioning or tenant isolation policies.
+- Integration with an organization-wide standardized persistence system.
+- Specific encryption, auditing, or routing requirements unsupported by existing adapters.
 
-Trước khi tự triển khai, cần xác định đầy đủ semantics mà registry cần giữ:
+Before building your own, define the full semantics the registry must uphold:
 
-- Tạo publication record cho từng transactional listener.
-- Giữ liên kết giữa event, listener target và thời điểm publish.
-- Đánh dấu completion đúng publication.
-- Truy vấn publication incomplete.
-- Xử lý đồng thời từ nhiều application instance.
-- Bảo đảm ghi nhận không mất publication khi transaction nguồn commit.
-- Hỗ trợ serialization/schema evolution và đọc publication cũ.
-- Dọn publication completed mà không xóa nhầm incomplete.
+- Creating a publication record per transactional listener.
+- Maintaining the link between event, listener target, and publication timestamp.
+- Marking completion for the exact publication.
+- Querying incomplete publications.
+- Handling concurrent access from multiple application instances.
+- Ensuring publications are not lost when the source transaction commits.
+- Supporting serialization/schema evolution and reading older publications.
+- Cleaning up completed publications without mistakenly deleting incomplete ones.
 
-Custom repository có thể tạo lỗi tinh vi ở crash window hoặc concurrency. Cần kiểm thử crash/restart, rollback, duplicate completion, nhiều instance và upgrade compatibility. Nếu chỉ muốn đổi cách dashboard hiển thị, không nên viết lại persistence repository.
+A custom repository can introduce subtle bugs in crash windows or under concurrency. You must test crash/restart, rollback, duplicate completion, multi-instance behavior, and upgrade compatibility. If you only want to change how dashboards display data, do not rewrite the persistence repository.
 
-## 9. Registry và transaction manager
+## 9. Registry and transaction manager
 
-Một trong những tiêu chí quan trọng nhất là registry có tham gia đúng transaction boundary hay không. Nếu business state và publication record được ghi bởi hai transaction độc lập, có thể xuất hiện hai lỗi:
+One of the most important criteria is whether the registry participates in the proper transaction boundary. If business state and publication records are written by two independent transactions, two failure modes arise:
 
-**Business commit nhưng publication không được lưu:**
+**Business commits, but the publication is not saved:**
 
-1. Order được commit.
-2. Ghi registry thất bại hoặc process dừng trước khi ghi.
-3. Không còn publication record để phục hồi listener.
+1. Order commits.
+2. Registry write fails or the process terminates before writing.
+3. No publication record remains to recover the listener.
 
-**Publication được lưu nhưng business rollback:**
+**Publication is saved, but business rolls back:**
 
-1. Registry ghi publication ở transaction riêng.
-2. Transaction Order rollback.
-3. Listener có thể nhận event mô tả thay đổi chưa từng commit.
+1. Registry writes the publication in a separate transaction.
+2. The Order transaction rolls back.
+3. Listeners may receive an event describing a change that never committed.
 
-Vì vậy, với JDBC registry, ưu tiên cấu hình để publication record tham gia cùng transaction nguồn khi kiến trúc và adapter hỗ trợ. Nếu dùng store khác, không giả định atomicity; cần transactional outbox, coordination protocol hoặc cơ chế đối soát phù hợp.
+Therefore, with a JDBC registry, prefer configuring publication records to participate in the source transaction when the architecture and adapter support it. If using a separate store, do not assume atomicity; use a transactional outbox, coordination protocol, or appropriate reconciliation mechanism.
 
-`@ApplicationModuleListener` xử lý event sau commit trong transaction listener riêng theo semantics của Spring Modulith. Transaction listener và transaction nguồn là hai ranh giới khác nhau. Registry giúp theo dõi completion của listener; nó không biến mọi side effect ngoài database thành một transaction phân tán.
+`@ApplicationModuleListener` processes events after commit in the listener's own transaction according to Spring Modulith semantics. The listener transaction and source transaction are two separate boundaries. The registry helps track listener completion; it does not turn every non-database side effect into a distributed transaction.
 
-## 10. Registry trong ứng dụng nhiều instance
+## 10. Registry in multi-instance applications
 
-Ứng dụng chạy nhiều replica cần một nguồn publication state dùng chung và bền vững. Nếu mỗi instance lưu registry riêng trong RAM, restart hoặc request routing có thể làm mất khả năng quan sát publication.
+Applications running multiple replicas need a shared, durable source of publication state. If each instance keeps its own registry in RAM, restarts or request routing can cause loss of publication visibility.
 
-Khi dùng persistent registry:
+When using a persistent registry:
 
-- Tất cả instance cần dùng cùng logical repository và schema.
-- Cấu hình transaction manager nhất quán với business transaction.
-- Cơ chế query/resubmit phải xử lý cạnh tranh khi nhiều operator hoặc worker cùng tác động.
-- Tránh hai instance cùng resubmit một publication nếu API/cơ chế không bảo đảm coordination.
-- Theo dõi connection pool, lock contention và query latency.
-- Backup/restore cần bảo toàn publication state cùng business data liên quan.
+- All instances must point to the same logical repository and schema.
+- Transaction manager configuration must align with business transactions.
+- Query/resubmit mechanisms must handle concurrency when multiple operators or workers act simultaneously.
+- Prevent two instances from resubmitting the same publication simultaneously if the API/mechanism does not enforce coordination.
+- Monitor connection pools, lock contention, and query latency.
+- Backup/restore must preserve publication state alongside related business data.
 
-Không coi persistent registry là distributed lock hoặc scheduler tổng quát. Nếu cần điều phối công việc giữa nhiều worker, dùng cơ chế locking/claiming hoặc job scheduler được thiết kế cho mục đích đó.
+Do not treat a persistent registry as a general-purpose distributed lock or scheduler. If work needs to be coordinated across multiple workers, use a locking/claiming mechanism or a job scheduler designed for that purpose.
 
-## 11. Quy mô và hiệu năng
+## 11. Scale and performance
 
-Một event có thể tạo nhiều publication record nếu có nhiều transactional listener. Ước lượng số record:
+One event can generate multiple publication records if there are multiple transactional listeners. Estimate record count:
 
 \[
 N_{records} \approx N_{events} \times N_{transactional\ listeners}
 \]
 
-Đây là ước lượng ban đầu; số bản ghi thực tế còn phụ thuộc listener được đăng ký, filter và implementation. Với event rate cao, registry có thể tạo tải ghi đáng kể.
+This is an initial estimate; actual record counts also depend on registered listeners, filters, and implementation. At high event rates, the registry can generate significant write load.
 
-Đánh giá:
+Evaluate:
 
-- Số event trung bình và đỉnh mỗi giây.
-- Số listener transactional trên mỗi event type.
-- Kích thước serialized payload.
-- Tỷ lệ publication hoàn tất và incomplete.
-- Thời gian giữ publication completed.
-- Số lượng truy vấn vận hành và resubmit.
-- Ảnh hưởng lên database connection pool, index và vacuum/compaction tùy store.
+- Average and peak events per second.
+- Transactional listeners per event type.
+- Serialized payload size.
+- Ratio of completed vs. incomplete publications.
+- Retention duration for completed publications.
+- Frequency of operational queries and resubmissions.
+- Impact on database connection pools, indexes, and vacuum/compaction depending on the store.
 
-Không tăng connection pool hoặc partition chỉ để che giấu query chậm. Đo write latency, cleanup latency và oldest incomplete age trước khi thay đổi capacity.
+Do not enlarge connection pools or add partitions merely to mask slow queries. Measure write latency, cleanup latency, and oldest incomplete age before scaling capacity.
 
-## 12. Retention và cleanup
+## 12. Retention and cleanup
 
-Registry cần giữ incomplete publication đủ lâu để phục hồi và điều tra. Publication completed có thể được dọn theo chính sách, nhưng thời gian giữ phải phù hợp với audit, hỗ trợ và yêu cầu phục hồi.
+The registry must retain incomplete publications long enough for recovery and investigation. Completed publications can be purged per policy, but retention must fit audit, support, and recovery needs.
 
-Một chính sách cần xác định:
+A policy should define:
 
-- Incomplete publication được giữ đến khi nào và ai có quyền xử lý.
-- Completed publication giữ trong bao lâu.
-- Có cần lưu metadata audit sau khi xóa payload không.
-- Backup giữ bản ghi bao lâu và quy trình restore ra sao.
-- Dữ liệu nhạy cảm trong event được bảo vệ/xóa như thế nào.
-- Cleanup chạy theo batch, có giới hạn tải và có metric không.
+- How long incomplete publications are kept and who has authority to resolve them.
+- How long completed publications are retained.
+- Whether audit metadata must be retained after deleting payloads.
+- How long backups keep records and what the restore procedure is.
+- How sensitive data in events is protected/deleted.
+- Whether cleanup runs in batches, is rate-limited, and emits metrics.
 
-Không xóa publication incomplete chỉ vì nó cũ. Trước khi dọn, phải xác định listener đã tạo side effect hay chưa và có nguồn phục hồi khác không. Cũng không dùng registry làm kho lưu trữ event lịch sử vô thời hạn; nếu cần replay dài hạn, thiết kế event store/archive riêng.
+Do not delete an incomplete publication simply because it is old. Before purging, determine whether the listener already produced side effects and whether another recovery source exists. Likewise, do not use the registry as an indefinite historical event archive; if long-term replay is needed, design a dedicated event store/archive.
 
-## 13. Bảo mật payload được lưu trong registry
+## 13. Security of payloads stored in the registry
 
-Tùy persistence adapter, registry có thể lưu payload event hoặc thông tin đủ để phục hồi listener. Do đó, chọn registry cũng là quyết định về nơi dữ liệu event được lưu.
+Depending on the persistence adapter, the registry may store event payloads or sufficient details to recover listeners. Choosing a registry is therefore also a decision about where event data resides.
 
-- Tối thiểu hóa event payload trước khi publish.
-- Bảo vệ database/collection bằng quyền truy cập tối thiểu.
-- Dùng encryption at rest và backup protection theo chính sách nền tảng.
-- Không lưu password, token, private key hoặc credential trong event.
-- Tránh log toàn bộ publication khi điều tra.
-- Đặt retention và quy trình xóa phù hợp với dữ liệu nhạy cảm.
-- Audit thao tác xem, resubmit và cleanup nếu dữ liệu có mức phân loại cao.
+- Minimize event payloads prior to publishing.
+- Protect the database/collection with least-privilege access controls.
+- Use encryption at rest and backup protection aligned with platform policies.
+- Do not store passwords, tokens, private keys, or credentials inside events.
+- Avoid logging full publication payloads during investigations.
+- Set retention and deletion procedures suitable for sensitive data.
+- Audit view, resubmit, and cleanup operations if data has a high classification level.
 
-Không giả định registry chỉ lưu event ID và trạng thái. Kiểm tra serializer/persistence adapter thực tế để biết payload nào được giữ và trong bao lâu.
+Do not assume the registry only stores event IDs and status. Inspect the actual serializer/persistence adapter to know what payload data is kept and for how long.
 
-## 14. Registry có thay thế outbox không?
+## 14. Does the registry replace an outbox?
 
-Không. Event Publication Registry theo dõi publication đến transactional listener của Spring Modulith. Outbox giải quyết việc chuyển message từ transaction database sang hệ thống ngoài như Kafka hoặc RabbitMQ.
+No. The Event Publication Registry tracks publications to Spring Modulith transactional listeners. An outbox solves reliably transferring messages from a database transaction to external systems such as Kafka or RabbitMQ.
 
-Nếu ứng dụng cần bảo đảm thay đổi database và yêu cầu publish broker được ghi nhận cùng nhau, transactional outbox thường là mẫu phù hợp. Một relay đọc outbox và publish message; relay cần idempotency vì có thể publish lại khi crash trước khi đánh dấu đã gửi.
+If the application must ensure database changes and broker publish requests are recorded together, a transactional outbox is usually the right pattern. A relay reads the outbox and publishes messages; the relay needs idempotency because it may republish if it crashes before marking records sent.
 
-Registry có thể cùng tồn tại với outbox:
+A registry can coexist with an outbox:
 
-1. Domain event được publish trong ứng dụng.
-2. Listener nội bộ được registry theo dõi.
-3. Integration listener ghi outbox record trong transaction phù hợp.
-4. Relay gửi outbox record sang broker.
-5. Consumer ngoài dùng inbox/idempotency để xử lý duplicate.
+1. A domain event is published inside the application.
+2. Internal listeners are tracked by the registry.
+3. An integration listener writes an outbox record within an appropriate transaction.
+4. A relay delivers the outbox record to the broker.
+5. External consumers use an inbox/idempotency to handle duplicates.
 
-Không suy ra broker đã nhận message chỉ vì publication nội bộ đã hoàn tất. Đó là hai chặng cần metric và trạng thái riêng.
+Do not assume the broker received a message just because internal publication completed. Those are two distinct stages requiring separate metrics and state.
 
-## 15. Registry có thay thế event store không?
+## 15. Does the registry replace an event store?
 
-Không. Registry tập trung vào trạng thái giao publication, đặc biệt là publication chưa hoàn tất. Event store lưu lịch sử event nghiệp vụ như nguồn dữ liệu có thể truy vấn/replay.
+No. The registry focuses on publication delivery status, especially incomplete publications. An event store persists historical business events as a queryable/replayable data source.
 
-Nếu cần dựng lại projection sau nhiều tháng, audit lịch sử hoặc chạy migration từ toàn bộ event, hãy dùng event store, broker retention hoặc archive được thiết kế cho mục tiêu đó. Không dựa vào registry để giữ mọi event đã hoàn tất; retention/cleanup của registry có thể loại bỏ publication completed.
+If you need to rebuild projections months later, audit history, or run migrations from full event logs, use an event store, broker retention, or an archive designed for that goal. Do not rely on the registry to preserve every completed event; registry retention/cleanup may purge completed publications.
 
-## 16. Quy trình chọn registry
+## 16. Registry selection workflow
 
-Có thể dùng luồng quyết định sau:
+You can use the following decision flow:
 
 ```mermaid
 flowchart TD
-    A[Có cần phục hồi publication sau restart?] -->|Không| B[In-memory có thể đủ]
-    A -->|Có| C[Chọn persistent registry]
-    C --> D[Business transaction dùng relational DB?]
-    D -->|Có| E[JDBC adapter được hỗ trợ]
-    D -->|Không| F[Store khác có adapter được hỗ trợ?]
-    F -->|Có| G[Đánh giá transaction và durability của adapter]
-    F -->|Không| H[Đánh giá custom repository hoặc đổi kiến trúc]
-    E --> I[Xác minh cùng transaction manager, schema, retention]
+    A[Need publication recovery after restart?] -->|No| B[In-memory may be sufficient]
+    A -->|Yes| C[Choose a persistent registry]
+    C --> D[Business transactions use a relational DB?]
+    D -->|Yes| E[Supported JDBC adapter]
+    D -->|No| F[Other store has a supported adapter?]
+    F -->|Yes| G[Evaluate adapter transactions and durability]
+    F -->|No| H[Evaluate custom repository or adjust architecture]
+    E --> I[Verify shared transaction manager, schema, retention]
     G --> I
-    H --> J[Kiểm thử crash, rollback và concurrency]
-    I --> K[Kiểm thử crash, rollback và concurrency]
-    J --> L[Chốt runbook và monitoring]
+    H --> J[Test crash, rollback, and concurrency]
+    I --> K[Test crash, rollback, and concurrency]
+    J --> L[Finalize runbook and monitoring]
     K --> L
 ```
 
-Thứ tự quyết định nên là:
+The decision sequence should be:
 
-1. Xác định có cần durability sau restart hay không.
-2. Xác định transaction nguồn và store hiện tại.
-3. Chọn adapter chính thức tương thích với phiên bản Spring Modulith.
-4. Xác minh atomicity, multi-instance và recovery.
-5. Ước lượng volume, retention và chi phí vận hành.
-6. Kiểm thử failure mode trước khi đưa vào production.
+1. Determine whether durability across restarts is required.
+2. Identify the source transaction and current store.
+3. Select an official adapter compatible with your Spring Modulith version.
+4. Verify atomicity, multi-instance behavior, and recovery.
+5. Estimate volume, retention, and operational cost.
+6. Test failure modes before going to production.
 
-## 17. Ví dụ các quyết định điển hình
+## 17. Examples of typical decisions
 
-| Bối cảnh | Lựa chọn thường hợp lý | Lý do |
+| Context | Usually reasonable choice | Reason |
 | --- | --- | --- |
-| Unit test listener | In-memory/test fixture | Không cần persistence qua restart. |
-| Prototype một instance, event không quan trọng | In-memory có thể chấp nhận | Đơn giản, nhưng phải ghi rõ mất publication khi restart là chấp nhận được. |
-| Ứng dụng production dùng PostgreSQL và event nghiệp vụ quan trọng | JDBC registry | Dùng nền tảng relational hiện có; có thể gắn publication với transaction nếu cấu hình đúng. |
-| Ứng dụng dùng MongoDB làm transaction store chính | MongoDB adapter được hỗ trợ | Giữ persistence gần data platform hiện tại, sau khi xác minh transaction semantics. |
-| Cần phát message ra Kafka đáng tin cậy | Registry nội bộ cộng outbox/relay phù hợp | Hai cơ chế bảo vệ hai ranh giới khác nhau. |
-| Cần replay lịch sử nhiều tháng | Event store/archive riêng, registry cho listener | Registry không phải kho lịch sử dài hạn. |
-| Hạ tầng persistence đặc thù | Custom repository chỉ khi cần | Chỉ chọn sau khi đánh giá chi phí duy trì và test semantics. |
+| Listener unit test | In-memory/test fixture | No persistence across restarts needed. |
+| Single-instance prototype, non-critical events | In-memory may be acceptable | Simple, but explicitly document that losing publications on restart is acceptable. |
+| Production app using PostgreSQL and critical business events | JDBC registry | Reuses existing relational platform; can tie publications to transactions when configured properly. |
+| App using MongoDB as primary transaction store | Supported MongoDB adapter | Keeps persistence close to the existing data platform, after verifying transaction semantics. |
+| Need reliable Kafka message delivery | Internal registry plus suitable outbox/relay | Two mechanisms protect two distinct boundaries. |
+| Need multi-month historical replay | Dedicated event store/archive, registry for listeners | The registry is not a long-term history store. |
+| Specialized persistence infrastructure | Custom repository only when necessary | Choose only after evaluating maintenance costs and testing semantics. |
 
-Đây là hướng lựa chọn, không phải quy tắc cứng. Quyết định cuối cùng phải dựa trên yêu cầu durability, transaction boundary, phiên bản dependency và năng lực vận hành của hệ thống.
+These are directional guidelines, not rigid rules. Final decisions must be grounded in durability requirements, transaction boundaries, dependency versions, and operational capabilities of your system.
 
-## 18. Kiểm thử registry trước production
+## 18. Testing the registry before production
 
-Không nên chỉ kiểm tra ứng dụng khởi động thành công. Một bộ integration test cần xác nhận các failure mode quan trọng:
+Do not merely verify that the application starts cleanly. An integration test suite must confirm key failure modes:
 
-1. Transaction nguồn commit thì publication cần thiết được lưu.
-2. Transaction nguồn rollback thì không còn publication cho sự kiện của thay đổi đã rollback.
-3. Listener hoàn tất thì publication tương ứng được đánh dấu completed.
-4. Listener thất bại thì publication chưa bị đánh dấu completed.
-5. Process restart không làm mất incomplete publication với persistent adapter.
-6. Resubmit publication incomplete hoạt động theo API/cơ chế được hỗ trợ.
-7. Nhiều listener có trạng thái publication độc lập.
-8. Nhiều instance không làm mất hoặc hoàn tất nhầm publication.
-9. Cleanup không xóa incomplete publication cần phục hồi.
-10. Serializer đọc được event cũ còn trong retry window.
+1. When the source transaction commits, required publications are persisted.
+2. When the source transaction rolls back, no publications remain for events from rolled-back changes.
+3. When a listener completes, the corresponding publication is marked completed.
+4. When a listener fails, the publication is not marked completed.
+5. Process restarts do not lose incomplete publications with a persistent adapter.
+6. Resubmitting incomplete publications works via the supported API/mechanism.
+7. Multiple listeners maintain independent publication states.
+8. Multiple instances do not lose or falsely complete publications.
+9. Cleanup does not delete incomplete publications needing recovery.
+10. The serializer can read older events still inside the retry window.
 
-Kiểm thử với database thật hoặc Testcontainers khi cần xác minh transaction, unique constraint, locking và restart behavior. Mock repository không thể chứng minh persistence adapter hoạt động đúng trong crash window.
+Test against a real database or Testcontainers when verifying transactions, unique constraints, locking, and restart behavior. Mock repositories cannot prove that a persistence adapter behaves properly across a crash window.
 
-## 19. Quan sát và cảnh báo
+## 19. Observability and alerting
 
-Các metric vận hành nên có:
+Essential operational metrics include:
 
-- Số publication incomplete hiện tại.
-- Tuổi publication incomplete lâu nhất.
-- Số publication completed và tốc độ cleanup.
-- Listener processing success/failure và latency.
-- Retry scheduled/executed/exhausted nếu ứng dụng có retry coordinator.
-- Database write/query latency và lỗi persistence.
-- Số publication không deserialize được sau deploy/schema change.
+- Current incomplete publication count.
+- Age of the oldest incomplete publication.
+- Completed publication count and cleanup rate.
+- Listener processing success/failure counts and latency.
+- Retries scheduled/executed/exhausted if the application has a retry coordinator.
+- Database write/query latency and persistence errors.
+- Count of publications failing deserialization after deployments/schema changes.
 
-Metric label nên là listener, event type và outcome có cardinality thấp. Không dùng event ID, aggregate ID hoặc exception message làm tag. Định danh cụ thể dùng trong log/trace có kiểm soát.
+Metric labels should be low-cardinality dimensions such as listener, event type, and outcome. Do not use event ID, aggregate ID, or exception messages as tags. Put specific identifiers in controlled logs/traces.
 
-Alert khi publication incomplete vượt tuổi SLO, số lượng tăng liên tục, registry query lỗi hoặc database gần hết capacity. Nếu collector không truy vấn được registry, báo trạng thái collector lỗi; không hiển thị zero giả.
+Alert when incomplete publications exceed age SLOs, counts grow continuously, registry queries fail, or the database nears capacity. If the collector fails to query the registry, report collector error status; do not emit false zeros.
 
-## 20. Các sai lầm khi chọn registry
+## 20. Common mistakes when choosing a registry
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Dùng in-memory cho luồng cần durability | Restart có thể làm mất publication state. | Chọn persistent adapter và test restart. |
-| Chọn store khác transaction nguồn mà không đánh giá atomicity | Business commit và publication write có thể lệch nhau. | Xác minh transaction manager hoặc dùng outbox/coordination phù hợp. |
-| Nghĩ registry bảo đảm broker delivery | Có thể bỏ sót lỗi externalization hoặc consumer. | Theo dõi outbox, broker và consumer riêng. |
-| Dùng registry làm event store | Không có lịch sử đầy đủ sau cleanup. | Dùng event store/archive cho replay dài hạn. |
-| Không thiết kế retention | Bảng/collection tăng không giới hạn hoặc xóa nhầm incomplete. | Có cleanup policy, metric và audit. |
-| Cho rằng persistent registry tự chống duplicate side effect | Listener có thể đã commit rồi process dừng trước khi completion được ghi. | Consumer idempotent bằng inbox/unique key. |
-| Tự viết repository quá sớm | Tăng rủi ro concurrency và nâng cấp. | Ưu tiên adapter được hỗ trợ, custom chỉ khi có lý do. |
+| Using in-memory for flows requiring durability | Restarts can lose publication state. | Choose a persistent adapter and test restarts. |
+| Picking a store separate from the source transaction without evaluating atomicity | Business commits and publication writes can diverge. | Verify the transaction manager or use an appropriate outbox/coordination. |
+| Assuming the registry guarantees broker delivery | Externalization or consumer failures may go unnoticed. | Monitor outbox, broker, and consumers separately. |
+| Using the registry as an event store | No complete history after cleanup. | Use an event store/archive for long-term replay. |
+| Not designing retention | Tables/collections grow unbounded or incomplete records get deleted accidentally. | Establish cleanup policies, metrics, and audits. |
+| Assuming a persistent registry prevents duplicate side effects by itself | Listeners may commit before completion is recorded and crash. | Make consumers idempotent via an inbox/unique key. |
+| Writing a custom repository too early | Increases concurrency and upgrade risk. | Prefer supported adapters; customize only with strong justification. |
 
-## 21. Checklist quyết định
+## 21. Decision checklist
 
-- [ ] Đã xác định publication nào cần theo dõi và transactional listener nào là đích.
-- [ ] Đã xác định yêu cầu durability sau restart/deploy.
-- [ ] Đã phân biệt registry với outbox, broker, event store và inbox.
-- [ ] Đã chọn adapter tương thích với phiên bản Spring Modulith.
-- [ ] Đã xác minh registry tham gia transaction nguồn theo yêu cầu.
-- [ ] Đã đánh giá multi-instance, concurrency và failover.
-- [ ] Đã ước lượng event volume, listener count và payload size.
-- [ ] Đã có retention/cleanup và backup/restore.
-- [ ] Đã bảo vệ payload và quyền truy cập registry.
-- [ ] Consumer có idempotency cho crash window và resubmit.
-- [ ] Có integration test cho commit, rollback, listener failure và restart.
-- [ ] Có metric, alert, runbook điều tra và quy trình resubmit.
+- [ ] Identified which publications need tracking and which transactional listeners are targets.
+- [ ] Defined durability requirements across restarts/deployments.
+- [ ] Distinguished the registry from outbox, broker, event store, and inbox.
+- [ ] Selected an adapter compatible with the Spring Modulith version.
+- [ ] Verified the registry participates in the source transaction as required.
+- [ ] Evaluated multi-instance behavior, concurrency, and failover.
+- [ ] Estimated event volume, listener count, and payload size.
+- [ ] Defined retention/cleanup and backup/restore policies.
+- [ ] Protected payloads and registry access permissions.
+- [ ] Ensured consumers have idempotency for crash windows and resubmissions.
+- [ ] Built integration tests for commit, rollback, listener failure, and restart.
+- [ ] Established metrics, alerts, investigation runbooks, and resubmission procedures.
 
-Chọn registry phù hợp bắt đầu từ yêu cầu phục hồi publication sau transaction commit. In-memory có thể đủ cho test hoặc luồng chấp nhận mất trạng thái; persistent registry phù hợp với production cần theo dõi publication qua restart. JDBC thường là lựa chọn tự nhiên khi relational database và transaction manager hiện tại đáp ứng yêu cầu; document store hoặc custom repository cần được đánh giá theo transaction, durability và năng lực vận hành. Trong Spring Modulith, registry theo dõi listener publication; outbox bảo vệ việc gửi ra broker, inbox bảo vệ consumer khỏi duplicate và event store lưu lịch sử dài hạn. Phân biệt đúng trách nhiệm giúp chọn kiến trúc đơn giản nhưng vẫn đáp ứng mức tin cậy mà nghiệp vụ cần.
+Choosing the right registry starts with the requirement to recover publications after a transaction commit. In-memory may suffice for tests or flows that tolerate state loss; a persistent registry fits production workloads requiring publication tracking across restarts. JDBC is usually the natural choice when an existing relational database and transaction manager meet requirements; document stores or custom repositories must be evaluated on transactions, durability, and operational readiness. In Spring Modulith, the registry tracks listener publications; an outbox protects broker delivery, an inbox protects consumers from duplicates, and an event store retains long-term history. Separating these responsibilities clearly helps choose a simple architecture that still meets the reliability the business demands.

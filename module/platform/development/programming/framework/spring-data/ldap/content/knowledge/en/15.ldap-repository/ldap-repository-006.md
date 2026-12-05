@@ -1,29 +1,29 @@
-# Đọc theo DN bằng findById và kiểm tra tồn tại
+# Reading by DN with `findById` and Checking Existence
 
-> **Chương:** LDAP Repository  
-> **Module:** SPRING_DATA_LDAP — làm việc với dịch vụ thư mục LDAP bằng Spring Data LDAP repository, ánh xạ entry phân cấp qua Spring LDAP ODM, truy vấn, CRUD, filter an toàn và kiểm thử directory.
+> **Chapter:** LDAP Repository  
+> **Module:** SPRING_DATA_LDAP — working with an LDAP directory service using Spring Data LDAP repositories, mapping hierarchical entries via Spring LDAP ODM, querying, CRUD, safe filters, and directory testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **ID của một Spring Data LDAP entity là DN (`javax.naming.Name`)** chứ không phải số nguyên hay đơn thuần là giá trị `uid`.
-2. Dùng `LdapRepository<T>.findById(Name)` để đọc entry tại một DN xác định, xử lý `Optional<T>` đúng cách.
-3. Dùng `existsById(Name)` để hỏi entry có tồn tại theo repository và phân biệt kết quả `false` với **lỗi truy cập/kết nối**.
-4. Tạo DN bằng `LdapNameBuilder`, hiểu sự kết hợp giữa `spring.ldap.base` và `@Entry.base`, tránh nối DN hai lần hoặc làm sai escaping.
-5. Phân biệt đọc theo DN với tìm theo thuộc tính (`findByUid`, `findOne(LdapQuery)`), và chọn cách tối ưu cho từng nghiệp vụ.
-6. Không dùng phép kiểm tra tồn tại để suy ra quyền ghi hoặc loại bỏ race condition; xử lý xung đột, ACL, replica chậm và trường hợp entry được rename/move.
-7. Xây dựng unit test/integration test xác minh lookup đúng DN, entry thiếu, DN chứa ký tự đặc biệt và hành vi của directory test.
+1. Explain why **the ID of a Spring Data LDAP entity is its DN (`javax.naming.Name`)** rather than an integer or simply a `uid` value.
+2. Use `LdapRepository<T>.findById(Name)` to read an entry at a specific DN and handle `Optional<T>` properly.
+3. Use `existsById(Name)` to check whether an entry exists via the repository and distinguish `false` from **access/connection errors**.
+4. Construct DNs using `LdapNameBuilder`, understand the interplay between `spring.ldap.base` and `@Entry.base`, and avoid double-appending DNs or breaking escaping.
+5. Distinguish reading by DN from searching by attribute (`findByUid`, `findOne(LdapQuery)`), and choose the optimal approach for each use case.
+6. Avoid inferring write permissions or eliminating race conditions from an existence check; handle conflicts, ACLs, slow replicas, and entry rename/move scenarios.
+7. Build unit/integration tests verifying lookup of existing DNs, missing entries, DNs with special characters, and test directory behavior.
 
-## 1. Bài toán: biết DN thì đọc thẳng entry
+## 1. Problem Statement: When You Know the DN, Read the Entry Directly
 
-Giả sử hệ thống quản lý nhân viên đã biết DN của tài khoản:
+Suppose an employee management system already knows an account's DN:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-Với LDAP, đây không chỉ là một chuỗi mô tả người dùng. **Distinguished Name (DN)** là tên phân biệt một entry trong cây thông tin thư mục (**Directory Information Tree — DIT**). Nếu biết chính xác DN, ứng dụng có thể yêu cầu đọc entry tại vị trí đó mà không cần duyệt toàn bộ nhánh để lọc theo thuộc tính.
+In LDAP, this is not merely a string describing a user. A **Distinguished Name (DN)** uniquely identifies an entry within the **Directory Information Tree (DIT)**. When the exact DN is known, the application can request the entry at that location without scanning the entire branch to filter by attributes.
 
 ```mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
     C --> F["cn=developers"]
 ```
 
-Entry thử nghiệm:
+Test entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -48,51 +48,51 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Một `inetOrgPerson` chuẩn kế thừa các lớp `person` và `organizationalPerson`; `cn` và `sn` là hai thuộc tính **bắt buộc theo schema**. `uid` và `mail` là thuộc tính được phép, trong đó `uid` được dùng làm Relative Distinguished Name (**RDN**) của entry này.
+A standard `inetOrgPerson` inherits from `person` and `organizationalPerson`; `cn` and `sn` are two **schema-required** attributes. `uid` and `mail` are allowed attributes, with `uid` serving as the Relative Distinguished Name (**RDN**) of this entry.
 
-**Câu hỏi nghiệp vụ:**
+**Business questions:**
 
-- “Hãy lấy tài khoản ở đúng DN `uid=linh,ou=people,...`” → dùng **`findById(Name)`**.
-- “DN này hiện có entry được repository quản lý hay không?” → dùng **`existsById(Name)`**.
-- “Hãy tìm tài khoản có `uid=linh` ở bất kỳ nhánh được phép nào” → cần **truy vấn theo thuộc tính**, không thay `uid` cho DN.
-- “Tôi có thể tạo lại người dùng tại DN này không?” → không thể chỉ dựa vào `existsById`, vì có thể có client khác ghi giữa lúc kiểm tra và lúc Add.
+- "Retrieve the account at the exact DN `uid=linh,ou=people,...`" → use **`findById(Name)`**.
+- "Does this DN currently have an entry managed by the repository?" → use **`existsById(Name)`**.
+- "Find an account with `uid=linh` in any permitted branch" → use **an attribute-based query**; do not substitute `uid` for a DN.
+- "Can I create a user at this DN?" → you cannot rely solely on `existsById`, because another client might write between the check and the Add.
 
-## 2. DN là identifier của Spring Data LDAP repository
+## 2. DN Is the Identifier of a Spring Data LDAP Repository
 
-Spring Data LDAP triển khai repository trên Spring LDAP Object-Directory Mapping (**ODM**). Điểm khác với Spring Data JPA là ID của LDAP entry mang kiểu **`javax.naming.Name`**.
+Spring Data LDAP implements repositories on top of Spring LDAP Object-Directory Mapping (**ODM**). Unlike Spring Data JPA, the ID of an LDAP entry has type **`javax.naming.Name`**.
 
-Javadoc định nghĩa:
+The Javadoc defines:
 
 ```java
 public interface LdapRepository<T>
         extends ListCrudRepository<T, Name> {
-    // Các phương thức bổ sung nhận LdapQuery ...
+    // Additional methods accepting LdapQuery ...
 }
 ```
 
-`LdapRepository<T>` chỉ có **một type parameter**, vì kiểu ID được cố định là `Name`. Các method `findById` và `existsById` được kế thừa từ Spring Data Commons repository interface.
+`LdapRepository<T>` has only **one type parameter**, because the ID type is fixed to `Name`. The `findById` and `existsById` methods are inherited from Spring Data Commons repository interfaces.
 
-| API | Tham số | Kiểu trả về | Ý nghĩa |
+| API | Parameter | Return Type | Meaning |
 | --- | --- | --- | --- |
-| `findById(Name dn)` | DN của entry | `Optional<T>` | Trả entity nếu tìm được và map đúng; rỗng nếu không tìm được theo semantics repository |
-| `existsById(Name dn)` | DN của entry | `boolean` | Hỏi entry có hiện diện theo cách kiểm tra của repository hay không |
-| `findAllById(Iterable<Name>)` | Tập DN | `List<T>` | Đọc một số entry theo DN; không mặc định là một search giao thức duy nhất |
-| `findOne(LdapQuery query)` | Filter/base/scope | `Optional<T>` | Tìm **theo điều kiện** chứ không phải ID |
-| `findAll(LdapQuery query)` | Filter/base/scope | `List<T>` | Lấy các entry khớp truy vấn |
+| `findById(Name dn)` | Entry DN | `Optional<T>` | Returns the entity if found and mapped properly; empty if not found per repository semantics |
+| `existsById(Name dn)` | Entry DN | `boolean` | Asks whether an entry is present according to the repository's check |
+| `findAllById(Iterable<Name>)` | Collection of DNs | `List<T>` | Reads multiple entries by DN; does not imply a single protocol search |
+| `findOne(LdapQuery query)` | Filter/base/scope | `Optional<T>` | Searches **by condition** rather than by ID |
+| `findAll(LdapQuery query)` | Filter/base/scope | `List<T>` | Retrieves entries matching the query |
 
-**Không viết** `LdapRepository<DirectoryPerson, String>` hay `LdapRepository<DirectoryPerson, Long>` như repository JPA. Cũng không truyền `repo.findById("linh")`: `String` không phải `Name` và `linh` không phải DN.
+**Do not write** `LdapRepository<DirectoryPerson, String>` or `LdapRepository<DirectoryPerson, Long>` like a JPA repository. Nor should you call `repo.findById("linh")`: `String` is not `Name` and `linh` is not a DN.
 
-Nguồn: [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html), [Javadoc `LdapRepository`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html), [Javadoc `SimpleLdapRepository`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html).
+Sources: [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html), [`LdapRepository` Javadoc](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html), [`SimpleLdapRepository` Javadoc](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html).
 
-### DN không nhất thiết bất biến
+### DNs Are Not Necessarily Immutable
 
-DN chứa vị trí của entry trong cây. Nếu tài khoản `uid=linh` được chuyển từ `ou=people` sang `ou=alumni` hoặc được đổi RDN, **DN cũ không còn định danh vị trí mới**.
+A DN encodes the entry's position in the tree. If account `uid=linh` is moved from `ou=people` to `ou=alumni` or its RDN is renamed, **the old DN no longer identifies the new location**.
 
-Vì vậy, DN gần giống “khóa định danh” cho LDAP lookup nhưng **không phải primary key bất biến theo thời gian**. Nếu hệ thống đơn hàng/nhân sự cần liên kết dài hạn, nên chọn định danh ổn định mà directory và tổ chức thực sự hỗ trợ (ví dụ mã nội bộ có chính sách bất biến hoặc identifier chuyên dụng). Không mặc định `uid`/email hay DN luôn bất biến.
+Therefore, a DN acts like an "identifying key" for LDAP lookup, but **it is not a time-immutable primary key**. If an order/HR system needs long-term linkage, choose a stable identifier genuinely supported by the directory and organization (such as an internal code with an immutability policy or a dedicated identifier). Do not assume `uid`/email or DN is always immutable.
 
-## 3. Entity `@Entry` và `@Id` đúng kiểu
+## 3. Properly Typed `@Entry` and `@Id` Entity
 
-Để repository map được entry trên thành Java object, cần metadata Spring LDAP ODM. Ví dụ:
+For the repository to map the entry above into a Java object, Spring LDAP ODM metadata is required. Example:
 
 ```java
 package com.example.directory.ldap;
@@ -112,7 +112,7 @@ import org.springframework.ldap.odm.annotations.Transient;
 )
 public class DirectoryPerson {
 
-    // ID LDAP chính là Distinguished Name.
+    // The LDAP ID is the Distinguished Name.
     @Id
     private Name dn;
 
@@ -159,18 +159,18 @@ public class DirectoryPerson {
 }
 ```
 
-Các điểm phải nhớ:
+Key points to remember:
 
-- `@Entry`, `@Id`, `@Attribute` và `@Transient` đến từ package **`org.springframework.ldap.odm.annotations`**.
-- `@Id` dùng **`javax.naming.Name`**, không dùng `jakarta.persistence.Id` hay `org.springframework.data.annotation.Id`.
-- `@Attribute(name="cn")` ánh xạ field Java `commonName` sang LDAP attribute `cn`. Tương tự, `surname` phải được map sang `sn`.
-- `@Entry.objectClasses` định nghĩa loại entry mà ODM quản lý. Schema của directory vẫn là nơi kiểm tra các `MUST/MAY`, và user bind phải có quyền đọc entry.
-- `@Transient` ngăn field `displayText` chỉ dành cho UI bị coi là một LDAP attribute không được schema cho phép.
-- **`@DnAttribute` không bắt buộc cho thao tác đọc khi đã có DN**. Nó hữu ích khi cần trích/cấu thành DN từ giá trị field, đặc biệt cho việc tạo mới entity. Đừng thêm `@DnAttribute` chỉ vì dùng `findById`.
+- `@Entry`, `@Id`, `@Attribute`, and `@Transient` come from package **`org.springframework.ldap.odm.annotations`**.
+- `@Id` uses **`javax.naming.Name`**, not `jakarta.persistence.Id` or `org.springframework.data.annotation.Id`.
+- `@Attribute(name="cn")` maps the Java field `commonName` to LDAP attribute `cn`. Likewise, `surname` must be mapped to `sn`.
+- `@Entry.objectClasses` defines the entry type managed by ODM. The directory's schema still enforces `MUST/MAY` attributes, and the bind user must have permission to read the entry.
+- `@Transient` prevents a UI-only field like `displayText` from being treated as an LDAP attribute disallowed by the schema.
+- **`@DnAttribute` is not required for read operations when the DN is already known**. It is useful when extracting/constructing DNs from field values, especially when creating new entities. Do not add `@DnAttribute` solely because you use `findById`.
 
-## 4. Repository interface tối giản
+## 4. Minimal Repository Interface
 
-Trong cùng ứng dụng Spring:
+Within the same Spring application:
 
 ```java
 package com.example.directory.ldap;
@@ -180,13 +180,13 @@ import org.springframework.data.ldap.repository.LdapRepository;
 public interface DirectoryPersonRepository
         extends LdapRepository<DirectoryPerson> {
 
-    // findById(Name), existsById(Name) đã kế thừa.
+    // findById(Name), existsById(Name) are already inherited.
 }
 ```
 
-Không cần tự định nghĩa `findById(Name)` hay `existsById(Name)` trong interface; chúng đã có sẵn. Spring Data LDAP tạo implementation khi repository scanning/configuration hợp lệ.
+You do not need to declare `findById(Name)` or `existsById(Name)` in the interface; they are already provided. Spring Data LDAP generates the implementation when repository scanning/configuration is valid.
 
-Ứng dụng Spring Boot có thể dùng starter:
+A Spring Boot application can use the starter:
 
 ```xml
 <dependency>
@@ -195,7 +195,7 @@ Không cần tự định nghĩa `findById(Name)` hay `existsById(Name)` trong i
 </dependency>
 ```
 
-Ví dụ `application.yml` cho directory test:
+Example `application.yml` for a test directory:
 
 ```yaml
 spring:
@@ -206,11 +206,11 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-`localhost` chỉ là ví dụ khi LDAP server test chạy cùng mạng/host với tiến trình ứng dụng. Khi triển khai thực, dùng **LDAPS hoặc StartTLS**, xác thực chứng chỉ và quản lý secret phù hợp; không gửi simple-bind password trên mạng không bảo vệ.
+`localhost` is only an example when a test LDAP server runs on the same network/host as the application process. In production deployments, use **LDAPS or StartTLS**, verify certificates, and manage secrets properly; never send simple-bind passwords over an unprotected network.
 
-Nếu repository nằm ngoài phạm vi quét mặc định, có thể cấu hình `@EnableLdapRepositories(basePackages = "...")`. Khi có nhiều `LdapTemplate`, cần chỉ định đúng bean thông qua `ldapTemplateRef` để repository kết nối directory mà bạn định đọc.
+If the repository sits outside the default scan scope, you can configure `@EnableLdapRepositories(basePackages = "...")`. When multiple `LdapTemplate` beans exist, specify the right bean via `ldapTemplateRef` so the repository connects to the directory you intend to read.
 
-### Luồng từ repository đến server
+### Flow from Repository to Server
 
 ```mermaid
 flowchart LR
@@ -224,13 +224,13 @@ flowchart LR
   C --> G["Optional<DirectoryPerson>"]
 ```
 
-Repository không là LDAP server và không lưu một bản sao tài khoản trong bộ nhớ. Nó gửi thao tác thông qua Spring LDAP; directory quyết định entry có khả dụng và thuộc tính nào được trả về.
+The repository is neither an LDAP server nor an in-memory cache of accounts. It dispatches operations through Spring LDAP; the directory decides whether the entry is accessible and which attributes are returned.
 
-## 5. Full DN và DN tương đối với `ContextSource.base`
+## 5. Full DN vs. Relative DN with `ContextSource.base`
 
-Đây là nguồn lỗi phổ biến nhất khi dùng `findById`.
+This is the most common source of errors when using `findById`.
 
-Giả sử:
+Suppose:
 
 ```yaml
 spring:
@@ -238,38 +238,38 @@ spring:
     base: "dc=example,dc=org"
 ```
 
-DN **đầy đủ trong directory** là:
+The **full DN in the directory** is:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-Nhưng các thao tác LDAP qua `ContextSource` đã cấu hình base thường nhận **DN tương đối với base**:
+However, LDAP operations through a `ContextSource` configured with a base usually accept a **DN relative to that base**:
 
 ```text
 uid=linh,ou=people
 ```
 
-Bảng đối chiếu:
+Comparison table:
 
-| Phạm vi | DN | Dùng khi nào? |
+| Scope | DN | When Used? |
 | --- | --- | --- |
-| DN đầy đủ | `uid=linh,ou=people,dc=example,dc=org` | Công cụ `ldapsearch -b` với server root, thuộc tính `member` của group |
-| `ContextSource.base` | `dc=example,dc=org` | Hậu tố do cấu hình source cung cấp |
-| DN cho repository | `uid=linh,ou=people` | `findById(Name)`/`existsById(Name)` khi source có base trên |
-| `@Entry.base` | `ou=people` | Metadata cho loại entity, giới hạn vị trí entry tương đối |
-| RDN | `uid=linh` | Tên entry so với parent |
+| Full DN | `uid=linh,ou=people,dc=example,dc=org` | `ldapsearch -b` from server root, group `member` attributes |
+| `ContextSource.base` | `dc=example,dc=org` | Suffix supplied by source configuration |
+| DN for repository | `uid=linh,ou=people` | `findById(Name)`/`existsById(Name)` when source has the base above |
+| `@Entry.base` | `ou=people` | Metadata for the entity type, scoping relative entry location |
+| RDN | `uid=linh` | Entry name relative to its parent |
 
-**Không truyền lại suffix `dc=example,dc=org` vào DN tương đối** nếu `ContextSource` đã thêm suffix đó. Việc lặp base có thể khiến tìm DN sai:
+**Do not re-append the `dc=example,dc=org` suffix to a relative DN** if `ContextSource` already adds that suffix. Duplicating the base can cause lookups against the wrong DN:
 
 ```text
-Sai khi ContextSource đã có base:
+Incorrect when ContextSource already has a base:
 uid=linh,ou=people,dc=example,dc=org,dc=example,dc=org
 ```
 
-Và **đừng giả định** chỉ truyền `uid=linh` vào `findById` thì `@Entry.base="ou=people"` sẽ tự được ghép trong mọi đường code/version. Hãy cung cấp **DN tương đối đầy đủ tới entry** (`uid=linh,ou=people`), đồng thời kiểm chứng cách ODM xử lý base trên phiên bản Spring Data LDAP thực tế.
+And **do not assume** passing only `uid=linh` to `findById` will automatically prepend `@Entry.base="ou=people"` across every code path/version. Supply the **complete relative DN to the entry** (`uid=linh,ou=people`), and verify how ODM handles the base on your actual Spring Data LDAP version.
 
-### Xây DN bằng `LdapNameBuilder`
+### Building DNs with `LdapNameBuilder`
 
 ```java
 import javax.naming.Name;
@@ -283,9 +283,9 @@ Name dn = LdapNameBuilder
 System.out.println(dn);  // uid=linh,ou=people
 ```
 
-Dùng builder thay vì nối chuỗi `"uid=" + uid + ",ou=people"`. Khi value có dấu phẩy, dấu cộng, khoảng trắng đặc biệt hay các ký tự cần escape, builder xử lý **cấu trúc RDN** đúng quy tắc.
+Use the builder instead of concatenating `"uid=" + uid + ",ou=people"`. When a value contains commas, plus signs, leading/trailing spaces, or characters needing escaping, the builder handles **RDN structure** properly.
 
-**Ví dụ DN có ký tự đặc biệt:**
+**Example DN with special characters:**
 
 ```java
 Name escaped = LdapNameBuilder
@@ -293,16 +293,16 @@ Name escaped = LdapNameBuilder
     .add("uid", "linh,team+a")
     .build();
 
-// RDN được escape; dấu phẩy và dấu cộng ở đây là một phần giá trị UID.
+// The RDN is escaped; the comma and plus here are part of the UID value.
 ```
 
-Tên attribute RDN (`uid`) nên được cố định trong code hoặc allowlist. Không cho client tùy ý chọn tên attribute, base DN hay toàn bộ DN truy vấn nếu chưa có ủy quyền theo phạm vi; escaping đúng không thay thế authorization.
+The RDN attribute name (`uid`) should be fixed in code or allowlisted. Do not allow clients to arbitrarily choose attribute names, base DNs, or entire query DNs without scoped authorization; proper escaping does not replace authorization.
 
-Nguồn: [Spring LDAP — ContextSource configuration và base LDAP path](https://docs.spring.io/spring-ldap/reference/configuration.html), [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html), [RFC 4514 — DN String Representation](https://www.rfc-editor.org/rfc/rfc4514.html).
+Sources: [Spring LDAP — ContextSource configuration and base LDAP path](https://docs.spring.io/spring-ldap/reference/configuration.html), [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html), [RFC 4514 — DN String Representation](https://www.rfc-editor.org/rfc/rfc4514.html).
 
-## 6. Đọc theo DN với `findById(Name)`
+## 6. Reading by DN with `findById(Name)`
 
-Tầng service chỉ cần repository và logic chuyển input nghiệp vụ thành DN.
+The service layer only needs the repository and logic converting business input into a DN.
 
 ```java
 package com.example.directory.service;
@@ -336,10 +336,10 @@ public class DirectoryPersonLookup {
     }
 
     private static Name dnForUid(String uid) {
-        // Chính sách UID chỉ là ví dụ dành cho hệ thống này.
+        // UID policy is only an example for this system.
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
             throw new IllegalArgumentException(
-                    "UID không đáp ứng quy tắc định danh");
+                    "UID does not satisfy identifier rules");
         }
         return LdapNameBuilder.newInstance("ou=people")
                 .add("uid", uid)
@@ -348,11 +348,11 @@ public class DirectoryPersonLookup {
 }
 ```
 
-Ở đây, service biết **quy tắc đặt tên** của tổ chức là tài khoản nhân viên nằm trong `ou=people` và có RDN `uid=<uid>`. Vì vậy mới có thể chuyển `uid` thành **DN xác định**.
+Here, the service knows the organization's **naming convention**: employee accounts reside in `ou=people` with RDN `uid=<uid>`. Only then can it convert `uid` into a **deterministic DN**.
 
-**Không áp dụng công thức này** nếu hệ thống lưu tài khoản ở nhiều OU dựa trên phòng ban (`ou=engineering`, `ou=hr`...) hoặc RDN không phải `uid`. Khi đó `uid` **không đủ** để suy ra một DN, và phải dùng query theo thuộc tính hoặc một bảng ánh xạ/identity service có thẩm quyền.
+**Do not apply this formula** if the system stores accounts across multiple OUs by department (`ou=engineering`, `ou=hr`, etc.) or if the RDN is not `uid`. In that case, `uid` is **not sufficient** to derive a DN, and you must use an attribute query or an authoritative mapping/identity service.
 
-### Đọc kết quả bằng `Optional`
+### Reading Results with `Optional`
 
 ```java
 Optional<DirectoryPerson> person =
@@ -363,7 +363,7 @@ person.ifPresent(p ->
 );
 ```
 
-Trong logic API, có thể chuyển kết quả sang DTO:
+In API logic, results can be mapped to a DTO:
 
 ```java
 package com.example.directory.service;
@@ -383,17 +383,17 @@ public Optional<PersonSummary> findSummary(String uid) {
 }
 ```
 
-`findById` trả `Optional.empty()` khi repository không tìm được entry phù hợp theo contract. Khi đó không nên gọi `optional.get()` nếu chưa kiểm tra vì có thể phát sinh `NoSuchElementException`.
+`findById` returns `Optional.empty()` when the repository finds no matching entry per its contract. Do not call `optional.get()` without checking, as it can throw `NoSuchElementException`.
 
-**Không trả nguyên LDAP entity hay DN nội bộ ra HTTP API** nếu người dùng chỉ cần tên/email. Việc entity có thêm attribute trong tương lai không nên vô tình làm mở rộng dữ liệu công khai; chọn DTO và kiểm tra quyền trước khi trả.
+**Do not return the raw LDAP entity or internal DN directly in an HTTP API** if consumers only need name/email. Future attributes added to the entity should not inadvertently widen exposed data; select a DTO and enforce authorization before returning.
 
-### Nếu API yêu cầu entry bắt buộc tồn tại
+### If the API Requires the Entry to Exist
 
 ```java
 public DirectoryPerson requirePerson(String uid) {
     return lookup.findByUidRdn(uid)
         .orElseThrow(() ->
-            new PersonNotFoundException("Không tìm thấy tài khoản"));
+            new PersonNotFoundException("Account not found"));
 }
 
 public class PersonNotFoundException extends RuntimeException {
@@ -403,11 +403,11 @@ public class PersonNotFoundException extends RuntimeException {
 }
 ```
 
-Các đoạn code trên là ví dụ logic service; nếu đưa lên REST endpoint cần viết lớp exception/handler phù hợp. Không trả DN hoặc đường dẫn nội bộ trong error message ra công khai.
+The code snippets above illustrate service logic; when exposing a REST endpoint, implement proper exception mapping/handlers. Do not expose DNs or internal paths publicly in error messages.
 
-## 7. Kiểm tra tồn tại với `existsById(Name)`
+## 7. Checking Existence with `existsById(Name)`
 
-Khi chỉ cần câu trả lời có/không, dùng:
+When only a yes/no answer is needed, use:
 
 ```java
 Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -417,28 +417,28 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
 boolean exists = repository.existsById(dn);
 ```
 
-So với:
+Compare with:
 
 ```java
 boolean exists = repository.findById(dn).isPresent();
 ```
 
-Về ý định nghiệp vụ, **hai biểu thức cùng nhằm xác định entry theo DN có thể được truy cập/nhận diện bằng repository hay không**. Nhưng chúng không nhất thiết dùng cùng đường thực thi nội bộ ở mọi version; `existsById` cho phép abstraction thể hiện **kiểm tra tồn tại** mà không yêu cầu service xử lý entity.
+In terms of business intent, **both expressions aim to determine whether an entry at that DN can be accessed/recognized by the repository**. However, they do not necessarily take the exact same internal execution path across all versions; `existsById` lets the abstraction express an **existence check** without requiring the service to handle an entity.
 
-**Không khẳng định** `existsById` luôn tốn đúng một LDAP Compare/Search hoặc luôn nhanh hơn `findById`: đây là chi tiết implementation/phụ thuộc directory. Kiểm tra hiệu năng thực tế nếu endpoint có tải cao.
+**Do not assert** that `existsById` always costs exactly one LDAP Compare/Search or is always faster than `findById`: that is an implementation/directory-dependent detail. Benchmark actual performance if the endpoint handles high load.
 
-### Phân biệt ba trạng thái quan trọng
+### Distinguishing Three Important States
 
-| Kết quả | Có thể suy luận | Không thể suy luận |
+| Result | What Can Be Inferred | What Cannot Be Inferred |
 | --- | --- | --- |
-| `existsById(dn) == true` | Repository nhận diện entry ở DN đó tại thời điểm kiểm tra | Người gọi có quyền sửa/xóa, entry sẽ còn đó ở request sau |
-| `existsById(dn) == false` | Không tìm thấy entry theo **view/quyền/context** hiện tại | Entry chắc chắn không tồn tại ở mọi replica hoặc không bị ACL ẩn |
-| Exception/timeout | Thao tác không hoàn tất bình thường | Có thể khẳng định `false` hoặc server không có entry |
+| `existsById(dn) == true` | The repository recognizes an entry at that DN at check time | That the caller has permission to modify/delete, or that the entry will still be there on the next request |
+| `existsById(dn) == false` | No entry was found under the current **view/permissions/context** | That the entry definitely does not exist on all replicas or is not hidden by ACLs |
+| Exception/timeout | The operation did not complete normally | That the answer is `false` or the server lacks the entry |
 
-**Không viết:**
+**Do not write:**
 
 ```java
-// Sai: khi LDAP server hỏng, giả vờ như entry không tồn tại.
+// Wrong: when the LDAP server fails, pretend the entry does not exist.
 try {
     return repository.existsById(dn);
 } catch (RuntimeException ex) {
@@ -446,11 +446,11 @@ try {
 }
 ```
 
-Cách đó biến lỗi mạng, sai mật khẩu bind, TLS và lỗi ACL thành một câu trả lời nghiệp vụ **không tồn tại**; có thể khiến app quyết định tạo lại tài khoản hoặc bỏ qua kiểm tra quyền. Khi directory không khả dụng, phải phân loại lỗi và trả “không xác minh được” hoặc báo lỗi hệ thống theo chính sách.
+That turns network errors, bad bind passwords, TLS failures, and ACL errors into a business answer of **does not exist**; this can trick the app into re-creating accounts or bypassing permission checks. When the directory is unavailable, classify the error and report "unable to verify" or a system error per policy.
 
-### Khi đã cần entity, đừng hỏi tồn tại hai lần
+### When You Already Need the Entity, Do Not Check Existence Twice
 
-Nếu nghiệp vụ phải đọc thêm `cn`, `mail` hoặc `sn`, không cần gọi:
+If business logic also needs `cn`, `mail`, or `sn`, do not write:
 
 ```java
 if (repository.existsById(dn)) {
@@ -458,22 +458,22 @@ if (repository.existsById(dn)) {
 }
 ```
 
-Đây là **hai thao tác riêng**, vừa tăng chi phí vừa mở rộng cửa sổ race condition. Thay bằng **một** lần `findById` và xử lý `Optional`. Chỉ dùng `existsById` khi kết quả boolean thực sự là tất cả những gì cần.
+These are **two separate operations**, increasing cost and widening the race-condition window. Replace them with a **single** `findById` call and handle the `Optional`. Only use `existsById` when a boolean result is genuinely all you need.
 
-## 8. `findById` khác tìm theo `uid` và `findOne(LdapQuery)`
+## 8. `findById` vs. Searching by `uid` and `findOne(LdapQuery)`
 
-Các cách đọc có ý nghĩa khác nhau:
+Different read methods carry different semantics:
 
-| Cách đọc | Biết trước thông tin gì? | Đặc điểm |
+| Read Method | What Is Known Upfront? | Characteristics |
 | --- | --- | --- |
-| `findById(Name dn)` | **DN chính xác** | Không phải derived property query |
-| `existsById(Name dn)` | **DN chính xác** | Kiểm tra tồn tại bằng kiểu trả về boolean |
-| `findByUid(String uid)` | Giá trị LDAP attribute `uid` | Spring Data xây truy vấn theo property; vị trí có thể nằm trong base/scope được cấu hình |
-| `findOne(LdapQuery query)` | Điều kiện LDAP query | Cho phép base/scope/filter chi tiết, kỳ vọng tối đa một entry |
-| `LdapTemplate.findByDn(Name, Class)` | DN chính xác | API ODM trực tiếp của Spring LDAP, không qua repository |
-| `LdapTemplate.lookup(Name, mapper)` | DN chính xác | API đọc attribute/DN từ JNDI, không nhất thiết cần ODM entity |
+| `findById(Name dn)` | **Exact DN** | Not a derived property query |
+| `existsById(Name dn)` | **Exact DN** | Existence check returning boolean |
+| `findByUid(String uid)` | Value of LDAP attribute `uid` | Spring Data builds a property query; location may be anywhere within the configured base/scope |
+| `findOne(LdapQuery query)` | LDAP query condition | Allows detailed base/scope/filter; expects at most one entry |
+| `LdapTemplate.findByDn(Name, Class)` | Exact DN | Direct Spring LDAP ODM API, bypassing repository |
+| `LdapTemplate.lookup(Name, mapper)` | Exact DN | Reads attributes/DN via JNDI without necessarily requiring an ODM entity |
 
-Ví dụ repository hỗ trợ cả hai kiểu tìm:
+Example repository supporting both lookup styles:
 
 ```java
 import java.util.Optional;
@@ -486,7 +486,7 @@ public interface DirectoryPersonRepository
 }
 ```
 
-So sánh tại service:
+Comparison in a service:
 
 ```java
 Name exactDn = LdapNameBuilder.newInstance("ou=people")
@@ -500,11 +500,11 @@ Optional<DirectoryPerson> fromAttribute =
         repository.findByUid("linh");
 ```
 
-Nếu `uid` không unique trong search scope, một method trả `Optional<DirectoryPerson>` có thể gặp tình huống **nhiều kết quả** (exception liên quan số kết quả) hoặc cần logic quản lý ambiguity. DN, ngược lại, là tên phân biệt **một vị trí** trong cây LDAP.
+If `uid` is not unique within the search scope, a method returning `Optional<DirectoryPerson>` may encounter **multiple results** (an incorrect-result-size exception) or require ambiguity-handling logic. A DN, by contrast, distinguishes **a single location** in the LDAP tree.
 
-**`findById` không phải alias của `findByUid`.** Chỉ vì entry trong ví dụ có `uid=linh` trong DN không có nghĩa ID của repository là giá trị `linh`. Nếu RDN dùng `cn` thay cho `uid`, sự khác biệt còn rõ hơn.
+**`findById` is not an alias for `findByUid`.** Just because an entry in the example has `uid=linh` in its DN does not mean the repository ID is the value `linh`. If the RDN uses `cn` instead of `uid`, the distinction becomes even clearer.
 
-### Khi cần query tùy biến
+### When a Custom Query Is Needed
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -517,11 +517,11 @@ Optional<DirectoryPerson> found = repository.findOne(
 );
 ```
 
-`findOne(LdapQuery)` là **search theo filter**, không phải đọc theo ID. `LdapQueryBuilder` xử lý escaping giá trị filter tốt hơn tự nối `"(uid=" + uid + ")"` từ input. Với filter có nhiều match, `findOne` kỳ vọng một kết quả duy nhất và có thể báo lỗi số kết quả; không xem nó là `findFirst`.
+`findOne(LdapQuery)` is a **filter-based search**, not a lookup by ID. `LdapQueryBuilder` handles filter value escaping better than concatenating `"(uid=" + uid + ")"` from input. When a filter matches multiple entries, `findOne` expects a single result and may throw a result-count error; do not treat it as `findFirst`.
 
-## 9. Tương tác với `LdapTemplate` khi cần mức điều khiển thấp
+## 9. Interacting with `LdapTemplate` When Lower-Level Control Is Needed
 
-Trong trường hợp đã có DN, Spring LDAP cung cấp:
+When the DN is already known, Spring LDAP provides:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -530,7 +530,7 @@ DirectoryPerson person =
         ldapTemplate.findByDn(exactDn, DirectoryPerson.class);
 ```
 
-Và nếu chỉ cần một attribute:
+And if only a single attribute is needed:
 
 ```java
 import org.springframework.ldap.core.AttributesMapper;
@@ -542,29 +542,29 @@ String name = ldapTemplate.lookup(
 );
 ```
 
-So sánh:
+Comparison:
 
-- `repository.findById` cho API `Optional<T>` có sẵn trong CRUD repository.
-- `ldapTemplate.findByDn` trả ODM entity trực tiếp; nếu DN không tồn tại, cần xem exception semantics của phiên bản thư viện, không mặc định nó trả `Optional`.
-- `ldapTemplate.lookup` giúp chọn attributes/mapper nhưng phải chú ý null, ACL và xử lý `NameNotFoundException` của Spring LDAP.
+- `repository.findById` provides the `Optional<T>` API standard in CRUD repositories.
+- `ldapTemplate.findByDn` returns the ODM entity directly; if the DN does not exist, check the exception semantics of your library version rather than assuming it returns `Optional`.
+- `ldapTemplate.lookup` lets you pick attributes and a custom mapper, but requires handling nulls, ACLs, and Spring LDAP's `NameNotFoundException`.
 
-Cả repository và template thông thường dùng cùng `ContextSource` đã được cấu hình, nên **DN tương đối phải nhất quán**. Nếu app có nhiều directory, phải chọn `LdapTemplate`/repository đúng bean; cùng một DN chuỗi có thể trỏ tới dữ liệu hoàn toàn khác trên hai directories.
+Both repositories and templates typically share the configured `ContextSource`, so **relative DNs must remain consistent**. If an app uses multiple directories, select the right `LdapTemplate`/repository bean; the same DN string could point to completely different data across two directories.
 
-### DN có chứa dấu phẩy và thứ tự RDN
+### DNs Containing Commas and RDN Order
 
-DN hiển thị có dạng từ lá lên gốc:
+Displayed DNs run from leaf to root:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-Nhưng `javax.naming.Name` là đối tượng có quy tắc phân tích/so sánh, không phải một String ID tùy ý. Không tách DN bằng `String.split(",")`: giá trị RDN có thể chứa dấu phẩy đã escape hoặc là một RDN nhiều thành phần (`+`). Dùng `LdapNameBuilder` hoặc `javax.naming.ldap.LdapName` khi nhận một DN từ nguồn có cấu trúc đã được kiểm soát.
+However, `javax.naming.Name` is an object with parsing/comparison rules, not an arbitrary String ID. Do not split a DN with `String.split(",")`: an RDN value may contain escaped commas or be a multi-valued RDN (`+`). Use `LdapNameBuilder` or `javax.naming.ldap.LdapName` when receiving a DN from a controlled structured source.
 
-Với dữ liệu do người dùng gửi lên, tốt hơn hết **không nhận DN trực tiếp**: API chỉ nên nhận ID nghiệp vụ đã được xác thực, còn service áp dụng đúng OU/tenant policy để dựng DN.
+For user-submitted data, it is best **not to accept raw DNs directly**: the API should accept only validated business IDs, while the service applies the proper OU/tenant policy to construct the DN.
 
-## 10. `existsById` không phải điều kiện bảo đảm tạo mới an toàn
+## 10. `existsById` Does Not Guarantee Safe Creation
 
-Một lỗi rất phổ biến:
+A very common mistake:
 
 ```java
 if (!repository.existsById(dn)) {
@@ -572,7 +572,7 @@ if (!repository.existsById(dn)) {
 }
 ```
 
-**Vấn đề:** kiểm tra tồn tại và ghi là **hai operations tách biệt**. Hai request đồng thời có thể cùng nhìn thấy `false` rồi cùng cố Add tại một DN:
+**The problem:** checking existence and writing are **two separate operations**. Two concurrent requests can both observe `false` and then both attempt to Add at the same DN:
 
 ```mermaid
 sequenceDiagram
@@ -589,97 +589,97 @@ sequenceDiagram
     L-->>B: entryAlreadyExists (68)
 ```
 
-Vì vậy, **LDAP Add** tại server mới là nơi xác nhận xung đột tên sau cùng. Nếu nghiệp vụ là “chỉ tạo khi DN chưa tồn tại”, dùng **API create tường minh** như `LdapTemplate.create(entity)` hoặc `LdapTemplate.bind(...)`, bắt lỗi `NameAlreadyBoundException`/LDAP code 68 và không `rebind` để tự động ghi đè.
+Therefore, **LDAP Add** at the server is the final arbiter of name conflicts. If the business requirement is "create only if the DN does not already exist", use an **explicit create API** such as `LdapTemplate.create(entity)` or `LdapTemplate.bind(...)`, catch `NameAlreadyBoundException`/LDAP code 68, and do not `rebind` to silently overwrite.
 
-`repository.save(entity)` chọn đường tạo/cập nhật theo trạng thái entity/version và cơ chế nhận diện new/existing. Nó **không phải** thao tác create-only độc lập với `@Id`; nên không dùng `save` như một replacement cho atomic “insert if not exists” nếu chưa hiểu implementation.
+`repository.save(entity)` selects the create or update path based on entity/version state and the new/existing detection mechanism. It is **not** a create-only operation independent of `@Id`; do not use `save` as a drop-in replacement for atomic "insert if not exists" without understanding the implementation.
 
-### Nếu muốn bảo đảm cùng một người
+### If You Need to Ensure It Is the Same Person
 
-Khi gặp mã 68, **không có nghĩa** người dùng cần tạo chính là entry hiện có. Có thể đây là:
+Encountering code 68 **does not mean** the user being created is the same as the existing entry. It could be:
 
-- Request gửi lại sau timeout, entry trước đó đã được tạo thành công;
-- Một người khác dùng cùng `uid` trong OU;
-- Một tiến trình provision khác đã tạo entry hoặc chuyển DN tới cùng vị trí.
+- A retried request after a timeout where the earlier entry creation already succeeded;
+- Another person sharing the same `uid` in the OU;
+- Another provisioning process that created the entry or moved a DN to that location.
 
-Cần lookup entry hiện có, so sánh **định danh nghiệp vụ ổn định** và các thuộc tính đủ để quyết định idempotency. Không tự `rebind`, không ghi đè `objectClass`/password/group membership nếu chưa chứng minh đúng identity.
+Look up the existing entry and compare a **stable business identifier** and sufficient attributes to determine idempotency. Never blindly `rebind` or overwrite `objectClass`, passwords, or group memberships without proving matching identity.
 
-### Nếu chỉ cần kiểm tra trước khi xóa
+### If Only Checking Before Deletion
 
-`if (existsById(dn)) deleteById(dn)` cũng là hai thao tác độc lập. Entry có thể bị rename/xóa giữa chúng. Thường nên gọi thao tác xóa theo nghiệp vụ và xử lý kết quả/exception thích hợp, thay vì coi exists check là lock.
+`if (existsById(dn)) deleteById(dn)` is likewise two independent operations. The entry may be renamed or deleted between them. Usually it is better to issue the deletion according to business rules and handle the result/exception appropriately, rather than treating an existence check as a lock.
 
-## 11. ACL, privacy và ý nghĩa của một lookup trả rỗng
+## 11. ACLs, Privacy, and What an Empty Lookup Means
 
-LDAP server quyết định identity bind nào được xem entry hoặc attribute nào. Một app không có quyền search/lookup phù hợp có thể:
+The LDAP server decides which bind identity can see which entries or attributes. An application lacking appropriate search/lookup permissions may:
 
-- Nhận `insufficientAccessRights (50)` hay exception tương ứng;
-- Nhận kết quả “không tìm thấy” do server che thông tin không được phép;
-- Đọc được DN/entry nhưng không thấy một số attributes nhạy cảm;
-- Bị giới hạn về search base, referral hoặc partition.
+- Receive `insufficientAccessRights (50)` or a corresponding exception;
+- Receive a "not found" result because the server hides unauthorized entries;
+- Read the DN/entry while missing certain sensitive attributes;
+- Be restricted by search base, referrals, or partitions.
 
-Vì vậy:
+Therefore:
 
-**`Optional.empty()`/`existsById()==false` là kết quả trong bối cảnh kết nối và quyền hiện tại**, không phải chứng minh không tồn tại trên toàn hệ thống LDAP.
+**`Optional.empty()`/`existsById()==false` reflects the result under the current connection and permission context**, not proof of non-existence across the entire LDAP system.
 
-### Không tạo endpoint dò tài khoản
+### Do Not Expose an Account-Enumeration Endpoint
 
-Nếu công khai API:
+If you expose an API:
 
 ```text
 GET /api/users/{uid}/exists
 ```
 
-mà trả `true/false` cho mọi caller, một người không được phép có thể dò `uid` hoặc xác định nhân viên tồn tại. Cần xác thực/ủy quyền trước khi lookup, rate limit, audit và lựa chọn response không tiết lộ thông tin khi tài khoản không có quyền.
+that returns `true/false` to any caller, an unauthorized party can enumerate `uid` values or probe whether employees exist. Enforce authentication/authorization before lookup, rate limiting, auditing, and response choices that avoid leaking information when an account lacks permission.
 
-**Quan trọng:** quyền đọc LDAP của **service bind account** không đồng nghĩa caller HTTP được quyền xem nhân viên tương ứng. Application phải kiểm tra authorization riêng.
+**Important:** the LDAP read permissions of a **service bind account** do not mean an HTTP caller is authorized to view the corresponding employee. The application must perform its own authorization checks.
 
-### Gợi ý ánh xạ HTTP khi đã ủy quyền
+### Suggested HTTP Mapping After Authorization
 
-| Trường hợp | Ý nghĩa API thường phù hợp |
+| Case | Usually Appropriate API Semantics |
 | --- | --- |
-| `findById` trả entity và caller được phép xem | `200 OK` kèm DTO chọn lọc |
-| `Optional.empty()` trong phạm vi caller được phép truy vấn | `404 Not Found` nếu policy cho phép |
-| Caller không được xem dữ liệu | `403 Forbidden` hoặc `404` có chủ ý chống enumeration, tùy policy |
-| LDAP bind/TLS/connection gặp lỗi | `503 Service Unavailable` hoặc lỗi hệ thống tương ứng, **không** coi như `404` |
-| DN sai quy tắc từ input | `400 Bad Request` sau validation |
-| Đã có DN khi create-only | `409 Conflict` nếu caller được phép biết |
+| `findById` returns entity and caller is permitted to view | `200 OK` with filtered DTO |
+| `Optional.empty()` within scope caller may query | `404 Not Found` if policy allows |
+| Caller is not permitted to view data | `403 Forbidden` or intentional `404` for anti-enumeration, per policy |
+| LDAP bind/TLS/connection error | `503 Service Unavailable` or corresponding system error, **never** `404` |
+| Input produces invalid DN | `400 Bad Request` after validation |
+| DN already exists on create-only | `409 Conflict` if caller is allowed to know |
 
-Không trả nguyên `Caused by`, full DN, bind DN, search filter hoặc nội dung nhạy cảm ra response công khai.
+Do not expose raw `Caused by`, full DNs, bind DNs, search filters, or sensitive content in public responses.
 
-## 12. Xử lý lỗi đúng tầng
+## 12. Handling Errors at the Right Layer
 
-Spring LDAP dịch nhiều JNDI `NamingException` thành runtime exception, nhưng repository có thể xử lý “không tìm thấy” thành `Optional.empty()`. Không tự ý bắt toàn bộ exception rồi trả rỗng.
+Spring LDAP translates many JNDI `NamingException` exceptions into runtime exceptions, while repositories may convert "not found" into `Optional.empty()`. Do not blindly catch all exceptions and return empty.
 
-| Dấu hiệu | Khả năng | Hành động |
+| Symptom | Possibility | Action |
 | --- | --- | --- |
-| `Optional.empty()` | Entry tại DN không tìm được hoặc không thuộc view phù hợp | Kiểm tra DN/base/OU/ACL nếu kỳ vọng có |
-| `NameNotFoundException` từ API template | DN không tìm thấy hoặc search base sai | Xác minh parent, scope và DN |
-| `AuthenticationException` | Bind principal/credentials không hợp lệ | Kiểm tra secret/policy; không log password |
-| `NoPermissionException` | Service account thiếu quyền | Kiểm tra ACL và loại operation |
-| `CommunicationException` | Network, DNS, port, server | Timeout hữu hạn, health checks, retry có giới hạn |
-| `SSLHandshakeException` / lỗi TLS được bọc | CA, hostname, truststore hoặc protocol | Sửa trust/cert; không tắt certificate validation |
-| `SchemaViolationException` khi đọc qua ODM | Dữ liệu/schema/mapping có vấn đề ở đường truy cập | Xem root cause và objectClasses; không suy là “chưa tồn tại” |
-| `NameAlreadyBoundException` khi ghi | Add vào DN đã tồn tại | Xử lý conflict/idempotency; không rebind |
+| `Optional.empty()` | Entry at DN not found or outside current view | Check DN/base/OU/ACLs if expected to exist |
+| `NameNotFoundException` from template API | DN not found or wrong search base | Verify parent, scope, and DN |
+| `AuthenticationException` | Invalid bind principal/credentials | Check secrets/policy; never log passwords |
+| `NoPermissionException` | Service account lacks permission | Check ACLs and operation type |
+| `CommunicationException` | Network, DNS, port, server | Finite timeouts, health checks, bounded retries |
+| `SSLHandshakeException` / wrapped TLS error | CA, hostname, truststore, or protocol | Fix trust/certs; never disable certificate validation |
+| `SchemaViolationException` when reading via ODM | Data/schema/mapping mismatch on read path | Inspect root cause and objectClasses; do not assume "not found" |
+| `NameAlreadyBoundException` on write | Add on already existing DN | Handle conflict/idempotency; do not rebind |
 
-Một số tên exception cụ thể phụ thuộc đường API và nhà cung cấp JNDI/LDAP. Khi chẩn đoán, xem `Caused by`, result code, tên server (đã mask nếu cần), DN tương đối và thời điểm. **Không lộ thông tin xác thực** trong log.
+Exact exception class names depend on the API path and JNDI/LDAP provider. When diagnosing, check `Caused by`, result code, server name (masked if needed), relative DN, and timestamp. **Never leak credentials** in logs.
 
-## 13. Replica, cache và đọc ngay sau khi ghi
+## 13. Replicas, Caching, and Read-After-Write
 
-Nếu một directory có writer A và reader B, việc ghi tại A rồi gọi `existsById(dn)` tại B có thể gặp **replication lag**:
+If a directory has writer A and reader B, writing on A and immediately calling `existsById(dn)` on B can hit **replication lag**:
 
 ```text
-T0: Writer A và Reader B chưa có uid=mai.
-T1: App Add uid=mai trên Writer A → success.
-T2: App existsById(uid=mai) qua Reader B → false (replica chưa kịp).
-T3: Replication hoàn tất → Reader B thấy uid=mai.
+T0: Writer A and Reader B do not yet have uid=mai.
+T1: App Adds uid=mai on Writer A → success.
+T2: App calls existsById(uid=mai) via Reader B → false (replica has not caught up).
+T3: Replication completes → Reader B sees uid=mai.
 ```
 
-**Không kết luận Add thất bại chỉ vì một read replica trả `false` ngay sau write.** Với xác minh provision/identity nhạy cảm, chọn endpoint có thẩm quyền và có chính sách read-after-write rõ ràng. Nếu failover xảy ra giữa request, kết quả cũng có thể chưa xác định cho đến khi đối soát.
+**Do not conclude Add failed just because a read replica returns `false` right after a write.** For sensitive provisioning/identity verification, target an authoritative endpoint and define an explicit read-after-write policy. If failover occurs mid-request, the outcome may also remain indeterminate until reconciled.
 
-Trường hợp LDAP Add thành công nhưng client mất response trước khi nhận: không biết chắc thao tác đã xảy ra chưa. Lookup DN sau đó, kiểm tra identity, replication state và idempotency trước khi retry; không giả định `existsById(false)` từ replica chậm là đủ để tạo lại.
+If LDAP Add succeeds on the server but the client loses the response before receiving it: you cannot know for sure whether the operation occurred. Look up the DN afterward, verify identity, replication state, and idempotency before retrying; do not assume `existsById(false)` from a lagging replica is enough to recreate it.
 
-## 14. Bài thực hành: xác minh bằng LDIF và LDAP client
+## 14. Hands-On Exercise: Verifying with LDIF and an LDAP Client
 
-Dùng **directory test** có base và OU:
+Use a **test directory** with base and OU:
 
 ```ldif
 dn: dc=example,dc=org
@@ -713,9 +713,9 @@ sn: Tran
 mail: mai@example.org
 ```
 
-Nếu directory test đã có `dc=example,dc=org` và `ou=people`, **không import trùng** hai entry đó. Kiểm tra quyền, schema `inetOrgPerson` và base của `ContextSource`.
+If the test directory already contains `dc=example,dc=org` and `ou=people`, **do not import duplicates** of those two entries. Check permissions, the `inetOrgPerson` schema, and the `ContextSource` base.
 
-### Xác minh DN trực tiếp qua `ldapsearch`
+### Verifying the DN Directly via `ldapsearch`
 
 ```bash
 ldapsearch -x \
@@ -727,17 +727,17 @@ ldapsearch -x \
   dn uid cn sn mail
 ```
 
-`-s base` trong OpenLDAP `ldapsearch` có nghĩa chỉ đọc **entry đích**, không duyệt con. Cấu hình này tương tự mục tiêu truy vấn theo DN xác định, mặc dù việc repository triển khai bên dưới bằng JNDI lookup hay request khác là chi tiết API/version.
+`-s base` in OpenLDAP `ldapsearch` means read **only the target entry**, without traversing children. This configuration aligns with the goal of querying by a known DN, although whether the repository uses a JNDI lookup or another request underneath is an API/version detail.
 
-Để thử DN thiếu, đổi `uid=linh` thành `uid=missing-user`. Để thử DN chứa dấu phẩy, tạo một entry test riêng có RDN được escape đúng bằng công cụ LDAP rồi kiểm tra `LdapNameBuilder` có tạo đúng DN tương ứng.
+To test a missing DN, change `uid=linh` to `uid=missing-user`. To test a DN containing a comma, create a dedicated test entry with a properly escaped RDN using LDAP tools and verify that `LdapNameBuilder` produces the matching DN.
 
-Dùng `-W` nhập mật khẩu tương tác. Với LDAPS, JVM/tool phải tin CA của endpoint. Đừng đăng DN/credential thật lên tài liệu/log.
+Use `-W` for interactive password input. With LDAPS, the JVM/tool must trust the endpoint's CA. Never publish real DNs/credentials in docs or logs.
 
-## 15. Integration test `findById` và `existsById`
+## 15. Integration Testing `findById` and `existsById`
 
-Unit test mock có thể kiểm tra service gọi repository đúng DN, nhưng **không chứng minh** Spring LDAP thực sự tìm đúng entry hoặc schema/ACL của directory hoạt động. Cần integration test trên test directory hoặc embedded LDAP.
+Mocked unit tests can verify that a service calls the repository with the right DN, but **do not prove** Spring LDAP actually finds the entry or that directory schema/ACLs work. Integration tests against a test directory or embedded LDAP are required.
 
-Giả sử profile test đã tạo bean `DirectoryPersonRepository` và import LDIF ở mục 14. Ví dụ JUnit 5 + Spring Test:
+Assume the `test` profile creates the `DirectoryPersonRepository` bean and imports the LDIF from Section 14. JUnit 5 + Spring Test example:
 
 ```java
 package com.example.directory.ldap;
@@ -789,97 +789,97 @@ class DirectoryPersonRepositoryIT {
 
     @Test
     void doesNotConfuseAttributeAndDn() {
-        // Sử dụng DN đúng, gồm OU tương đối với ContextSource.base.
+        // Uses the proper DN, including the OU relative to ContextSource.base.
         assertTrue(repository.findById(dn("mai")).isPresent());
     }
 }
 ```
 
-**Giả định phải được đáp ứng:** directory test đã load LDIF, `spring.ldap.base` đúng `dc=example,dc=org`, tài khoản test có quyền đọc và repository scanning đang bật. Đoạn code **không tự khởi tạo LDAP server** nếu bạn chưa cấu hình embedded LDAP/Testcontainers hoặc server test riêng.
+**Assumptions that must hold:** the test directory has loaded the LDIF, `spring.ldap.base` equals `dc=example,dc=org`, the test account has read permissions, and repository scanning is enabled. This snippet **does not start an LDAP server on its own** unless you configure embedded LDAP/Testcontainers or an external test server.
 
-### Các ca mở rộng nên kiểm thử
+### Extended Test Cases to Cover
 
-| Ca | Input/thao tác | Kỳ vọng |
+| Case | Input / Operation | Expectation |
 | --- | --- | --- |
-| **T1** | `findById(uid=linh,ou=people)` | `Optional` chứa entity, DN/attributes đúng |
+| **T1** | `findById(uid=linh,ou=people)` | `Optional` contains entity, DN/attributes accurate |
 | **T2** | `existsById(uid=linh,ou=people)` | `true` |
-| **T3** | DN không tồn tại dưới cùng OU | `findById` rỗng, `existsById` false |
-| **T4** | Chỉ truyền RDN `uid=linh` khi root source có base `dc=...` | Thử và phát hiện lookup sai đường dẫn; dùng DN tương đối đầy đủ |
-| **T5** | Full DN chứa cả `dc=example,dc=org` trong source đã có base | Tránh lặp base và truy cập sai DN |
-| **T6** | UID chứa dấu phẩy/dấu cộng hợp lệ theo schema test | Builder escape đúng, tìm entry thật |
-| **T7** | Bind account không có quyền đọc | Hành vi ACL phải được phân biệt với “entry chắc chắn không tồn tại” |
-| **T8** | LDAP server unavailable/timeout | Method không bị chuyển lén thành kết quả false |
-| **T9** | Entry được rename hoặc move | DN cũ không tìm thấy, DN mới có thể tìm thấy |
-| **T10** | Hai client cùng `existsById(false)` rồi tạo | Add chỉ cho một request thành công, request còn lại xung đột |
-| **T11** | Write ở writer, read ở replica chậm | Không khẳng định mất dữ liệu do replication lag |
-| **T12** | Cùng `uid` ở hai OU khác nhau | `findByUid` và `findById` cho semantics khác nhau |
+| **T3** | Non-existent DN under same OU | `findById` empty, `existsById` false |
+| **T4** | Passing only RDN `uid=linh` when root source has base `dc=...` | Test and detect wrong lookup path; use complete relative DN |
+| **T5** | Full DN including `dc=example,dc=org` in source already configured with base | Avoid duplicating base and querying wrong DN |
+| **T6** | UID containing comma/plus valid under test schema | Builder escapes properly, finds real entry |
+| **T7** | Bind account lacking read permission | Distinguish ACL behavior from "entry definitely does not exist" |
+| **T8** | LDAP server unavailable/timeout | Method is not silently swallowed into `false` |
+| **T9** | Entry is renamed or moved | Old DN not found; new DN can be found |
+| **T10** | Two clients concurrently see `existsById(false)` then create | Add succeeds for only one request; the other hits conflict |
+| **T11** | Write on writer, read on lagging replica | Do not report data loss due to replication lag |
+| **T12** | Same `uid` in two different OUs | `findByUid` and `findById` yield distinct semantics |
 
-Trong test hiệu năng, có thể so sánh đọc theo DN với derived query tìm `uid` khi directory đủ lớn, nhưng **không mặc định** mọi LDAP server tối ưu theo một chiến lược cố định. Index, ACL, cache, network và phạm vi search ảnh hưởng kết quả.
+In performance tests, you can compare DN lookup against a derived `uid` search when the directory is sufficiently large, but **do not assume** every LDAP server optimizes using one fixed strategy. Indexes, ACLs, caches, network, and search scope all affect results.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Compile: `findById(String)` không hợp lệ | ID của repository là `Name` | Dùng `LdapNameBuilder`/`LdapName` |
-| Compile: `LdapRepository<Person, Name>` sai số generic | LDAP repository chỉ nhận entity type | Dùng `LdapRepository<DirectoryPerson>` |
-| `@Id` dùng `jakarta.persistence.Id` | Import sai annotation | Dùng `org.springframework.ldap.odm.annotations.Id` |
-| `@Id` dùng `Long` | DN phải là `javax.naming.Name` | Sửa entity mapping |
-| `findById` trả rỗng dù entry có thật | Thiếu `ou=people` hoặc lặp base DN | Soát ContextSource.base và DN tương đối |
-| `findById` trả rỗng khi search theo uid trả kết quả | DN đã rename/move hoặc RDN không phải uid | Phân biệt DN chính xác và attribute query |
-| `existsById` trả false trên replica sau Add | Replication chưa bắt kịp | Verify trên authoritative write source |
-| LDAP 50/quyền thiếu | Bind account hoặc ACL không cho đọc | Xem ACL; không coi mọi lỗi là “không tồn tại” |
-| `CommunicationException` | LDAP server, port, DNS, TLS, timeout | Kiểm tra kết nối, retry có giới hạn |
-| Trả `Optional.get()` gây `NoSuchElementException` | Không xử lý Optional.empty | `map`, `ifPresent` hoặc `orElseThrow` |
-| API bị dùng để dò tài khoản | Endpoint công khai boolean tồn tại | Bắt auth, authorization, rate limit, privacy |
-| Check-then-Add vẫn báo LDAP 68 | Race condition | Bắt conflict từ Add, không rebind |
-| Entity thiếu `cn`/`sn` lúc tạo | Vi phạm objectClass schema | Sửa mapping/dữ liệu `MUST`; không do `findById` |
+| Compile: `findById(String)` invalid | Repository ID is `Name` | Use `LdapNameBuilder`/`LdapName` |
+| Compile: `LdapRepository<Person, Name>` wrong generic count | LDAP repository accepts only entity type | Use `LdapRepository<DirectoryPerson>` |
+| `@Id` uses `jakarta.persistence.Id` | Wrong annotation import | Use `org.springframework.ldap.odm.annotations.Id` |
+| `@Id` uses `Long` | DN must be `javax.naming.Name` | Fix entity mapping |
+| `findById` returns empty despite entry existing | Missing `ou=people` or duplicated base DN | Review `ContextSource.base` and relative DN |
+| `findById` returns empty while `uid` search finds result | DN was renamed/moved or RDN is not `uid` | Distinguish exact DN from attribute query |
+| `existsById` returns false on replica after Add | Replication has not caught up | Verify on authoritative write source |
+| LDAP 50 / insufficient permissions | Bind account or ACL denies read | Check ACLs; do not treat every error as "not found" |
+| `CommunicationException` | LDAP server, port, DNS, TLS, timeout | Check connection, bounded retries |
+| Calling `Optional.get()` causes `NoSuchElementException` | `Optional.empty` unhandled | Use `map`, `ifPresent`, or `orElseThrow` |
+| API abused for account enumeration | Public boolean existence endpoint | Require authN, authZ, rate limits, privacy |
+| Check-then-Add still fails with LDAP 68 | Race condition | Catch conflict from Add; do not rebind |
+| Entity lacks `cn`/`sn` on creation | Violates `objectClass` schema | Fix `MUST` mapping/data; unrelated to `findById` |
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-**Câu 1.** `LdapRepository<DirectoryPerson>` cần truyền kiểu ID `String` hay `Long` khi gọi `findById`?  
-**Đáp án:** Không. ID LDAP là `javax.naming.Name` — một Distinguished Name tương đối hoặc đầy đủ theo cấu hình `ContextSource`.
+**Question 1.** Does `LdapRepository<DirectoryPerson>` take `String` or `Long` as the ID type when calling `findById`?  
+**Answer:** Neither. The LDAP ID is `javax.naming.Name` — a relative or full Distinguished Name depending on `ContextSource` configuration.
 
-**Câu 2.** Với `spring.ldap.base=dc=example,dc=org`, DN nào nên truyền cho `findById` để tìm `uid=linh,ou=people,dc=example,dc=org`?  
-**Đáp án:** `uid=linh,ou=people` được dựng thành `Name`, không lặp suffix `dc=example,dc=org`.
+**Question 2.** With `spring.ldap.base=dc=example,dc=org`, what DN should be passed to `findById` to read `uid=linh,ou=people,dc=example,dc=org`?  
+**Answer:** `uid=linh,ou=people` constructed as a `Name`, without repeating the `dc=example,dc=org` suffix.
 
-**Câu 3.** `existsById(dn) == false` có khẳng định entry không tồn tại trên mọi server hoặc bị xóa khỏi toàn directory không?  
-**Đáp án:** Không. Nó phản ánh view và quyền truy cập của repository tại thời điểm/endpoint đó; ACL và replication có thể làm kết quả khác nhau.
+**Question 3.** Does `existsById(dn) == false` prove the entry does not exist on any server or was deleted from the entire directory?  
+**Answer:** No. It reflects the repository's view and permissions at that time/endpoint; ACLs and replication can produce different results.
 
-**Câu 4.** Khi cần `commonName` và `email` của user, nên gọi `existsById` trước `findById` không?  
-**Đáp án:** Thường không. Dùng một lần `findById` và xử lý `Optional` để tránh request thừa và race.
+**Question 4.** When you need a user's `commonName` and `email`, should you call `existsById` before `findById`?  
+**Answer:** Usually no. Use a single `findById` call and handle the `Optional` to avoid extra requests and race conditions.
 
-**Câu 5.** Hai request cùng thấy `existsById==false` rồi cùng Add một DN. Điều gì xảy ra?  
-**Đáp án:** Một Add có thể thành công, request còn lại gặp `entryAlreadyExists (68)`. Existence check không khóa DN và không bảo đảm create-only.
+**Question 5.** Two requests both see `existsById==false` and then both Add the same DN. What happens?  
+**Answer:** One Add can succeed while the other fails with `entryAlreadyExists (68)`. Existence checks do not lock a DN or guarantee create-only semantics.
 
-**Câu 6.** `findByUid("linh")` có giống `findById(dnForUid("linh"))` trong directory có nhiều OU không?  
-**Đáp án:** Không. Một bên search theo thuộc tính, bên kia lookup đúng một DN. `uid` giống nhau có thể có ở hai OU hoặc RDN khác `uid`.
+**Question 6.** Is `findByUid("linh")` identical to `findById(dnForUid("linh"))` in a directory with multiple OUs?  
+**Answer:** No. One searches by attribute, while the other looks up one exact DN. The same `uid` can exist in two OUs or the RDN might not be `uid`.
 
-**Câu 7.** Nếu một directory không sẵn sàng, bạn có nên bắt `RuntimeException` trong `existsById` và trả `false` không?  
-**Đáp án:** Không. Điều đó biến lỗi hệ thống thành kết luận nghiệp vụ sai. Phải phân biệt connection/auth/ACL errors và báo lỗi hoặc trạng thái chưa xác minh.
+**Question 7.** If a directory is unavailable, should you catch `RuntimeException` around `existsById` and return `false`?  
+**Answer:** No. That turns a system failure into a false business conclusion. Distinguish connection/auth/ACL errors and return an error or unverified status.
 
-## 18. Checklist áp dụng
+## 18. Application Checklist
 
-- [ ] Entity LDAP có `@Entry` và `@Id Name` đúng import Spring LDAP ODM.
-- [ ] `LdapRepository<T>` dùng **một generic type**; `findById`/`existsById` nhận `javax.naming.Name`.
-- [ ] Đã xác định **DN chính xác** trước khi đọc; không nhầm `uid` hay email là DN.
-- [ ] `spring.ldap.base` và `@Entry.base` được hiểu đúng; DN truyền cho repository tương đối với source base và không bị ghép hậu tố hai lần.
-- [ ] Dùng `LdapNameBuilder` hoặc `LdapName`; không nối chuỗi DN từ input người dùng.
-- [ ] Dùng `findById`/`Optional` khi cần entity; `existsById` chỉ khi cần boolean.
-- [ ] Phân biệt `findById` theo DN với `findByUid` và `findOne(LdapQuery)` theo filter.
-- [ ] Không biến exception/timeout thành `Optional.empty()` hoặc `false`.
-- [ ] Không dùng `existsById` làm lock trước Add, Delete hoặc Modify; xử lý race và conflict trên operation ghi.
-- [ ] Kiểm tra ACL, tenant/OU boundary và quyền của HTTP caller; chống enumeration tài khoản.
-- [ ] Khi dùng replica, đã định nghĩa read-after-write/replication lag và endpoint authoritative.
-- [ ] Đã kiểm thử lookup đúng/thiếu DN, rename/move, UID đặc biệt, lỗi mạng, quyền truy cập và concurrency trên directory test.
+- [ ] LDAP entity has `@Entry` and `@Id Name` with proper Spring LDAP ODM imports.
+- [ ] `LdapRepository<T>` uses **one generic type**; `findById`/`existsById` accept `javax.naming.Name`.
+- [ ] The **exact DN** is determined before reading; do not mistake `uid` or email for a DN.
+- [ ] `spring.ldap.base` and `@Entry.base` are properly understood; DNs passed to the repository are relative to the source base without double-appending the suffix.
+- [ ] Use `LdapNameBuilder` or `LdapName`; never concatenate DNs from user input.
+- [ ] Use `findById`/`Optional` when the entity is needed; use `existsById` only when a boolean is needed.
+- [ ] Distinguish DN-based `findById` from filter-based `findByUid` and `findOne(LdapQuery)`.
+- [ ] Never turn exceptions/timeouts into `Optional.empty()` or `false`.
+- [ ] Never use `existsById` as a lock before Add, Delete, or Modify; handle races and conflicts on write operations.
+- [ ] Verify ACLs, tenant/OU boundaries, and HTTP caller permissions; prevent account enumeration.
+- [ ] When using replicas, define read-after-write/replication lag policies and authoritative endpoints.
+- [ ] Test existing/missing DN lookups, rename/move, special UIDs, network errors, permissions, and concurrency against a test directory.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
 - [Spring Data LDAP — `LdapRepository` Javadoc](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html)
-- [Spring Data LDAP — `SimpleLdapRepository` Javadoc, `findById` và `existsById`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html)
+- [Spring Data LDAP — `SimpleLdapRepository` Javadoc, `findById` and `existsById`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html)
 - [Spring LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html)
 - [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html)
-- [Spring LDAP — `LdapTemplate` Javadoc, `findByDn` và `lookup`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
+- [Spring LDAP — `LdapTemplate` Javadoc, `findByDn` and `lookup`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP — `LdapNameBuilder` Javadoc](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html)
 - [Spring LDAP — Configuration and base DN](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring Data Commons — Reserved Repository Method Names](https://docs.spring.io/spring-data/ldap/reference/repositories/query-methods-details.html)
@@ -888,4 +888,3 @@ Trong test hiệu năng, có thể so sánh đọc theo DN với derived query t
 - [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html)
 - [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html)
 - [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html)
-

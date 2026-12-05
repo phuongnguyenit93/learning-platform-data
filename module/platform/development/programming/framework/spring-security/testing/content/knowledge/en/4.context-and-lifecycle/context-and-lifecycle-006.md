@@ -1,18 +1,18 @@
-# @SecurityTestExecutionListeners trong phạm vi phù hợp
+# @SecurityTestExecutionListeners in the Appropriate Scope
 
-Khi kiểm thử một service có bảo vệ bằng Spring Security, đôi khi bạn chỉ cần mô phỏng người dùng bằng `@WithMockUser` rồi gọi phương thức nghiệp vụ. Bạn không cần khởi tạo `ApplicationContext`, inject bean, quản lý transaction hay chạy các listener phục vụ Spring Test khác. Trong trường hợp gọn như vậy, `@SecurityTestExecutionListeners` giúp đăng ký riêng các listener kiểm thử bảo mật.
+When testing a service protected by Spring Security, sometimes you only need to mock a user with `@WithMockUser` and call a business method. You do not need to start an `ApplicationContext`, inject beans, manage transactions, or run other Spring Test listeners. In such lightweight cases, `@SecurityTestExecutionListeners` registers only the security test listeners.
 
-Nhưng annotation này có một đặc điểm rất quan trọng: nó được thiết kế để **chỉ bật listener của Spring Security**. Vì vậy, đặt nó lên một lớp test đang cần `@SpringBootTest`, `@SpringJUnitConfig`, dependency injection hoặc transaction test có thể làm mất những listener mặc định cần thiết. Bài học thuộc chương **Ngữ cảnh và vòng đời** của module **SPRING_SECURITY_TESTING**, tập trung vào việc chọn đúng phạm vi sử dụng, phối hợp với `@TestExecutionListeners` và kiểm thử Servlet/Reactive bằng `spring-security-test`.
+However, this annotation has a very important characteristic: it is designed to **enable only Spring Security's listeners**. Therefore, placing it on a test class that relies on `@SpringBootTest`, `@SpringJUnitConfig`, dependency injection, or test transactions can strip away required default listeners. This lesson belongs to the **Context and Lifecycle** chapter of the **SPRING_SECURITY_TESTING** module, focusing on choosing the right scope, coordinating with `@TestExecutionListeners`, and testing Servlet/Reactive with `spring-security-test`.
 
-## 1. @SecurityTestExecutionListeners là gì?
+## 1. What Is @SecurityTestExecutionListeners?
 
-`@SecurityTestExecutionListeners` nằm trong package:
+`@SecurityTestExecutionListeners` lives in package:
 
 ~~~java
 org.springframework.security.test.context.annotation.SecurityTestExecutionListeners
 ~~~
 
-Đây là annotation cấp lớp (type-level), có retention runtime và được đánh dấu `@Inherited`. Nó là một meta-annotation trên `@TestExecutionListeners`. Trong các phiên bản Spring Security hiện hành, khai báo tương đương về ý nghĩa là:
+It is a type-level annotation with runtime retention and is marked `@Inherited`. It is meta-annotated with `@TestExecutionListeners`. In current Spring Security versions, its semantic equivalent is:
 
 ~~~java
 @TestExecutionListeners(
@@ -24,27 +24,27 @@ org.springframework.security.test.context.annotation.SecurityTestExecutionListen
 )
 ~~~
 
-Hai listener này phục vụ hai kiểu ngữ cảnh:
+These two listeners serve two context models:
 
-| Listener | Vai trò |
+| Listener | Role |
 | --- | --- |
-| `WithSecurityContextTestExecutionListener` | Xử lý annotation như `@WithMockUser`, `@WithUserDetails` và annotation tùy biến dựa trên `@WithSecurityContext`; đặt/dọn `SecurityContext` cho test |
-| `ReactorContextTestExecutionListener` | Cung cấp ngữ cảnh bảo mật cho các test reactive method security thông qua `ReactiveSecurityContextHolder` |
+| `WithSecurityContextTestExecutionListener` | Processes annotations like `@WithMockUser`, `@WithUserDetails`, and custom `@WithSecurityContext` annotations; sets and clears `SecurityContext` for tests |
+| `ReactorContextTestExecutionListener` | Supplies security context for reactive method security tests via `ReactiveSecurityContextHolder` |
 
-Annotation không có thuộc tính để thêm listener tùy ý. Mục tiêu của nó là đăng ký **các listener bảo mật cần thiết** cho một test class không cần toàn bộ listener mặc định của Spring TestContext.
+The annotation has no attributes for adding arbitrary listeners. Its goal is to register **the required security listeners** for a test class that does not need the full set of default Spring TestContext listeners.
 
-Trong các bản Spring Security hiện hành, annotation đăng ký cả hai listener trên. Một số phiên bản cũ có danh sách listener khác, vì vậy hãy đối chiếu Javadoc của đúng phiên bản `spring-security-test` đang dùng. Dependency `spring-security-test` cũng cần tương thích với phiên bản Spring Security của ứng dụng.
+In current Spring Security releases, the annotation registers both listeners listed above. Some older versions had a different listener list, so check the Javadoc for your exact version of `spring-security-test`. The `spring-security-test` dependency must also match the application's Spring Security version.
 
-## 2. Khi nào nên dùng?
+## 2. When Should You Use It?
 
-Trường hợp phù hợp nhất là một test class:
+The ideal fit is a test class that:
 
-- Cần Spring TestContext để nhận các callback của `TestExecutionListener`.
-- Dùng `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails` hoặc annotation tùy biến bảo mật.
-- Không cần khởi tạo `ApplicationContext`.
-- Không cần `@Autowired`, `@Transactional`, `@Sql` hoặc các tiện ích khác phụ thuộc listener mặc định của Spring Test.
+- Needs Spring TestContext to receive `TestExecutionListener` callbacks.
+- Uses `@WithMockUser`, `@WithAnonymousUser`, `@WithUserDetails`, or custom security annotations.
+- Does not need to boot an `ApplicationContext`.
+- Does not need `@Autowired`, `@Transactional`, `@Sql`, or other utilities that depend on Spring Test's default listeners.
 
-Ví dụ, một lớp test đơn giản chỉ xác minh rằng authentication giả lập được đặt trên `SecurityContextHolder`:
+For example, a simple test class that only verifies that mock authentication is placed on `SecurityContextHolder`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -76,9 +76,9 @@ class SecurityOnlyTest {
 }
 ~~~
 
-Ví dụ này dùng JUnit Jupiter. `@ExtendWith(SpringExtension.class)` kích hoạt Spring TestContext; `@SecurityTestExecutionListeners` cấu hình listener bảo mật. Không có `@ContextConfiguration` hoặc `@SpringBootTest` vì test không yêu cầu tạo Spring application context.
+This example uses JUnit Jupiter. `@ExtendWith(SpringExtension.class)` activates Spring TestContext; `@SecurityTestExecutionListeners` configures the security listeners. There is no `@ContextConfiguration` or `@SpringBootTest` because the test does not require creating a Spring application context.
 
-Nếu dùng JUnit 4, ý tưởng tương tự với runner Spring:
+With JUnit 4, the idea is similar using the Spring runner:
 
 ~~~java
 @RunWith(SpringRunner.class)
@@ -92,21 +92,21 @@ public class SecurityOnlyJUnit4Test {
 }
 ~~~
 
-Không được bỏ runner/extension Spring rồi kỳ vọng annotation tự chạy. `@SecurityTestExecutionListeners` khai báo cấu hình listener; nó không tự biến một test JUnit thuần thành Spring TestContext test.
+Do not omit the Spring runner/extension and expect the annotation to run by itself. `@SecurityTestExecutionListeners` declares listener configuration; it does not turn a plain JUnit test into a Spring TestContext test.
 
-## 3. Vì sao annotation này có thể làm hỏng test cần ApplicationContext?
+## 3. Why Can This Annotation Break Tests That Need an ApplicationContext?
 
-`@SecurityTestExecutionListeners` được thiết kế với `inheritListeners = false` và chỉ khai báo listener bảo mật. Nó không mang ý nghĩa “thêm listener bảo mật vào toàn bộ listener mặc định”. Khi Spring TestContext xử lý cấu hình này, danh sách listener được chỉ định thay thế danh sách mặc định cho lớp test đó.
+`@SecurityTestExecutionListeners` is defined with `inheritListeners = false` and declares only the security listeners. It does not mean "append security listeners to all default listeners". When Spring TestContext processes this configuration, the specified listener list replaces the default list for that test class.
 
-Các listener mặc định có thể đảm nhiệm những việc như:
+Default listeners handle tasks such as:
 
-- Chuẩn bị và inject dependency cho test instance.
-- Thiết lập request context trong test web.
-- Quản lý transaction test.
-- Xử lý `@Sql`.
-- Quản lý vòng đời `ApplicationContext` và các chức năng Spring Test khác.
+- Preparing and injecting dependencies into the test instance.
+- Setting up the request context in web tests.
+- Managing test transactions.
+- Processing `@Sql`.
+- Managing the `ApplicationContext` lifecycle and other Spring Test features.
 
-Vì vậy, ví dụ sau là một cách dùng sai trong trường hợp cần inject bean:
+Therefore, the following example is a misuse when bean injection is needed:
 
 ~~~java
 @SpringBootTest
@@ -124,9 +124,9 @@ class ReportServiceIntegrationTest {
 }
 ~~~
 
-`@SecurityTestExecutionListeners` có thể loại bỏ `DependencyInjectionTestExecutionListener` khỏi tập listener của lớp, khiến `@Autowired` không được xử lý như mong đợi. Tùy cấu hình, những chức năng Spring Test khác cũng có thể ngừng hoạt động.
+`@SecurityTestExecutionListeners` can exclude `DependencyInjectionTestExecutionListener` from the class's listener set, causing `@Autowired` not to be processed as expected. Depending on configuration, other Spring Test features may stop working as well.
 
-Nếu test cần `ApplicationContext`, hãy dùng cấu hình Spring Test thông thường và để các listener mặc định được đăng ký:
+If the test needs an `ApplicationContext`, use standard Spring Test configuration and keep the default listeners registered:
 
 ~~~java
 @ExtendWith(SpringExtension.class)
@@ -139,25 +139,25 @@ class ReportServiceIntegrationTest {
     @Test
     @WithMockUser(username = "lan")
     void readsReport() {
-        // Spring TestContext inject bean và listener bảo mật xử lý annotation.
+        // Spring TestContext injects beans and the security listener processes the annotation.
     }
 }
 ~~~
 
-Trong ứng dụng Spring Boot, `@SpringBootTest`, `@WebMvcTest` hoặc `@WebFluxTest` thường đã kích hoạt hạ tầng test tương ứng. Thông thường không cần thêm `@SecurityTestExecutionListeners` vào các lớp test này.
+In Spring Boot applications, `@SpringBootTest`, `@WebMvcTest`, or `@WebFluxTest` already activate the corresponding test infrastructure. Normally there is no need to add `@SecurityTestExecutionListeners` to these test classes.
 
-**Quy tắc thực tế:** dùng `@SecurityTestExecutionListeners` cho test class chỉ cần hỗ trợ listener bảo mật; giữ cấu hình listener mặc định cho test có context, DI, transaction, SQL hoặc web test infrastructure.
+**Practical rule:** use `@SecurityTestExecutionListeners` for test classes that need only security listener support; keep the default listener configuration for tests involving contexts, DI, transactions, SQL, or web test infrastructure.
 
-## 4. Phân biệt với @TestExecutionListeners
+## 4. Distinguishing from @TestExecutionListeners
 
-Hai annotation có tên gần giống nhưng mục đích khác nhau:
+The two annotations look similar in name but serve different purposes:
 
-| Annotation | Mục đích | Cách hoạt động |
+| Annotation | Purpose | How it works |
 | --- | --- | --- |
-| `@SecurityTestExecutionListeners` | Bật riêng listener bảo mật của Spring Security Test | Meta-annotated với `@TestExecutionListeners` và cấu hình danh sách listener chuyên biệt |
-| `@TestExecutionListeners` | Tùy chỉnh danh sách listener của Spring TestContext | Có thể thay thế listener mặc định hoặc gộp listener tự khai báo với listener mặc định |
+| `@SecurityTestExecutionListeners` | Enables only Spring Security Test's security listeners | Meta-annotated with `@TestExecutionListeners` and configures a dedicated listener list |
+| `@TestExecutionListeners` | Customizes Spring TestContext's listener list | Can replace default listeners or merge custom listeners with defaults |
 
-Nếu một test class có listener riêng (ví dụ listener ghi audit hoặc chuẩn bị fixture) và vẫn muốn giữ các listener mặc định, hãy sử dụng `mergeMode = MERGE_WITH_DEFAULTS`:
+If a test class has its own listener (such as an audit or fixture-preparation listener) and still needs the default listeners, use `mergeMode = MERGE_WITH_DEFAULTS`:
 
 ~~~java
 import org.springframework.test.context.TestExecutionListeners;
@@ -181,15 +181,15 @@ class ReportWithAuditListenerTest {
 }
 ~~~
 
-Trong ví dụ, `AuditTestExecutionListener` là listener do ứng dụng tự định nghĩa. `MERGE_WITH_DEFAULTS` yêu cầu Spring TestContext kết hợp listener được khai báo với danh sách mặc định đã được phát hiện, trong đó có listener của Spring Security Test khi dependency và cấu hình tương ứng có mặt.
+In the example, `AuditTestExecutionListener` is an application-defined listener. `MERGE_WITH_DEFAULTS` instructs Spring TestContext to combine the declared listener with the discovered default list, which includes Spring Security Test's listeners when the corresponding dependency and setup are present.
 
-Nếu đặt `mergeMode = REPLACE_DEFAULTS`, bạn chủ động thay danh sách mặc định. Khi làm vậy, phải tự chịu trách nhiệm liệt kê tất cả listener cần thiết, bao gồm listener phục vụ injection, transaction, context và security. Đây là cấu hình nâng cao; chỉ dùng khi có lý do rõ ràng và đã kiểm tra toàn bộ vòng đời test.
+If you set `mergeMode = REPLACE_DEFAULTS`, you intentionally replace the default list. When doing so, you become responsible for listing every required listener, including listeners for injection, transactions, context, and security. This is an advanced configuration; use it only with a clear reason and after verifying the entire test lifecycle.
 
-Không nên vừa thêm `@SecurityTestExecutionListeners` vừa kỳ vọng `MERGE_WITH_DEFAULTS` tự được áp dụng: annotation chuyên biệt đã mang cấu hình `@TestExecutionListeners` riêng. Nếu cần thêm listener ứng dụng, hãy dùng `@TestExecutionListeners` với merge mode phù hợp.
+Do not add `@SecurityTestExecutionListeners` while expecting `MERGE_WITH_DEFAULTS` to apply automatically: the specialized annotation already carries its own `@TestExecutionListeners` configuration. When you need to add application listeners, use `@TestExecutionListeners` with the appropriate merge mode.
 
-## 5. Khi đã có @SpringBootTest hoặc @SpringJUnitConfig
+## 5. When @SpringBootTest or @SpringJUnitConfig Is Already Used
 
-Với test cần Spring bean, thông thường không cần thêm annotation chuyên biệt. Spring Security Test tích hợp listener vào hạ tầng Spring TestContext. Ví dụ:
+For tests requiring Spring beans, you typically do not need the specialized annotation. Spring Security Test automatically integrates its listeners into the Spring TestContext infrastructure. Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -213,15 +213,15 @@ class ReportServiceSecurityTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng có bean `ReportService` và phương thức `readReport()` được cấu hình đúng. Listener tạo authentication trước khi phương thức test chạy. Spring Boot test infrastructure vẫn cần các listener mặc định để inject `ReportService` và quản lý context.
+This example assumes the application has a `ReportService` bean and a properly configured `readReport()` method. The listener creates authentication before the test method runs. Spring Boot test infrastructure still needs the default listeners to inject `ReportService` and manage the context.
 
-Nếu test có `@ContextConfiguration` hoặc `@SpringJUnitConfig`, cách dùng tương tự. Hãy giữ listener mặc định trừ khi bạn đang chủ động thay đổi toàn bộ TestContext infrastructure.
+If the test uses `@ContextConfiguration` or `@SpringJUnitConfig`, the same applies. Keep the default listeners unless you are intentionally replacing the entire TestContext infrastructure.
 
-## 6. Ảnh hưởng với Servlet và MockMvc
+## 6. Impact on Servlet and MockMvc
 
-`@SecurityTestExecutionListeners` không tự cấu hình `MockMvc`, không tạo `SecurityFilterChain` và không cài filter vào request. Nó chỉ đăng ký các listener test bảo mật. Để kiểm thử HTTP Servlet, ứng dụng vẫn phải có Spring MVC context và tích hợp Spring Security vào `MockMvc`.
+`@SecurityTestExecutionListeners` does not configure `MockMvc`, does not create a `SecurityFilterChain`, and does not install filters on requests. It only registers the security test listeners. To test Servlet HTTP behavior, the application still needs a Spring MVC context and Spring Security integrated into `MockMvc`.
 
-Ví dụ với Spring Boot:
+Spring Boot example:
 
 ~~~java
 @SpringBootTest
@@ -247,17 +247,17 @@ class ReportHttpSecurityTest {
 }
 ~~~
 
-Đoạn test cần các import cho `MockMvc`, `get`, `status`, `@AutoConfigureMockMvc` và ứng dụng có endpoint `/api/reports` yêu cầu `ROLE_READER`. `@SpringBootTest` và `@AutoConfigureMockMvc` cung cấp hạ tầng web test; không thêm `@SecurityTestExecutionListeners` vào lớp này.
+This snippet requires imports for `MockMvc`, `get`, `status`, `@AutoConfigureMockMvc`, and an application with a `/api/reports` endpoint requiring `ROLE_READER`. `@SpringBootTest` and `@AutoConfigureMockMvc` provide the web test infrastructure; do not add `@SecurityTestExecutionListeners` to this class.
 
-Khi dựng `MockMvc` thủ công từ `WebApplicationContext`, dùng `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()` để tích hợp filter chain. Nếu bỏ filter bảo mật, request thành công không chứng minh rule xác thực/phân quyền HTTP đã chạy.
+When building `MockMvc` manually from a `WebApplicationContext`, use `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()` to integrate the filter chain. If security filters are omitted, a successful request does not prove HTTP authentication/authorization rules ran.
 
-Danh tính được cấp bởi `@WithMockUser` là dữ liệu test. Nó giúp kiểm tra chính sách phân quyền nhưng không chứng minh mật khẩu, JWT signature, OAuth2 authorization code hay OIDC ID token được xác minh thật. Với JWT/OAuth2/OIDC giả lập, dùng request postprocessor phù hợp như `jwt()`, `oauth2Login()` hoặc `oidcLogin()` khi kiểm tra authorization. Để kiểm chứng quá trình xác thực thật, phải đưa request qua thành phần xác thực tương ứng.
+Identities supplied by `@WithMockUser` are test data. They help verify authorization policies, but do not prove real verification of passwords, JWT signatures, OAuth2 authorization codes, or OIDC ID tokens. For mocked JWT/OAuth2/OIDC, use the appropriate request post-processors such as `jwt()`, `oauth2Login()`, or `oidcLogin()` when testing authorization. To verify real authentication processing, pass requests through the real authentication components.
 
-## 7. Reactive: listener thứ hai có vai trò gì?
+## 7. Reactive: What Role Does the Second Listener Play?
 
-Trong các phiên bản Spring Security hiện hành, `@SecurityTestExecutionListeners` đăng ký cả `ReactorContextTestExecutionListener` bên cạnh `WithSecurityContextTestExecutionListener`. Listener Reactive giúp đưa ngữ cảnh bảo mật test vào `ReactiveSecurityContextHolder` cho các bài kiểm thử reactive method security.
+In current Spring Security versions, `@SecurityTestExecutionListeners` registers `ReactorContextTestExecutionListener` alongside `WithSecurityContextTestExecutionListener`. The Reactive listener populates the test security context into `ReactiveSecurityContextHolder` for reactive method security tests.
 
-Ví dụ một test không cần `ApplicationContext`, chỉ cần kiểm tra Reactor Context:
+Example of a test without an `ApplicationContext` that only checks Reactor Context:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -286,9 +286,9 @@ class ReactiveSecurityOnlyTest {
 }
 ~~~
 
-Để chạy ví dụ cần Reactor Core, Reactor Test, JUnit Jupiter, Spring Test và Spring Security Test tương thích. Listener Reactive cung cấp context cho pipeline test; nó không tự cấu hình WebFlux server hoặc `WebTestClient`.
+Running this example requires compatible Reactor Core, Reactor Test, JUnit Jupiter, Spring Test, and Spring Security Test dependencies. The Reactive listener supplies context to the test pipeline; it does not configure a WebFlux server or `WebTestClient`.
 
-Với kiểm thử HTTP Reactive, dùng `WebTestClient` và cấu hình Spring Security WebFlux phù hợp. Request postprocessor `mockUser()` cấp user cho một request cụ thể:
+For Reactive HTTP testing, use `WebTestClient` and the appropriate Spring Security WebFlux configuration. The `mockUser()` configurer supplies a user for a specific Reactive request:
 
 ~~~java
 webTestClient.mutateWith(mockUser("lan").roles("READER"))
@@ -297,61 +297,61 @@ webTestClient.mutateWith(mockUser("lan").roles("READER"))
         .expectStatus().isOk();
 ~~~
 
-Trong test WebFlux có `@WebFluxTest` hoặc `@SpringBootTest`, hãy giữ các listener mặc định để Spring khởi tạo context, inject bean và cấu hình web test. Không dùng `@SecurityTestExecutionListeners` như cách thay thế cho hạ tầng đó.
+In WebFlux tests with `@WebFluxTest` or `@SpringBootTest`, keep the default listeners so Spring initializes the context, injects beans, and configures web test support. Do not use `@SecurityTestExecutionListeners` as a substitute for that infrastructure.
 
-Nếu chỉ kiểm thử reactive method security mà không cần Spring application context, annotation chuyên biệt có thể là lựa chọn phù hợp vì nó bao gồm listener Reactor trong phiên bản hiện hành. Với phiên bản cũ, hãy kiểm tra API/Javadoc và listener thực tế được đăng ký.
+If you are only testing reactive method security without needing a Spring application context, the specialized annotation can be a good choice because current versions include the Reactor listener. On older versions, verify the API/Javadoc and which listeners are actually registered.
 
-## 8. Phạm vi lớp, lớp cha và kế thừa
+## 8. Class Scope, Superclasses, and Inheritance
 
-`@SecurityTestExecutionListeners` là annotation cấp lớp và được đánh dấu `@Inherited`. Vì vậy, hãy cân nhắc nơi đặt annotation:
+`@SecurityTestExecutionListeners` is a type-level annotation marked `@Inherited`. Consequently, think carefully about where you place it:
 
-- Đặt trên một lớp test nhỏ, độc lập, chỉ cần listener bảo mật.
-- Tránh đặt trên base test class dùng chung cho cả unit test không context và integration test cần DI/transaction.
-- Khi một lớp con bổ sung nhu cầu Spring Test mặc định, kiểm tra cấu hình listener mà lớp con nhận được; không giả định annotation chuyên biệt chỉ thêm listener bảo mật.
-- Nếu dự án có nhiều nhóm test với hạ tầng khác nhau, tách test class theo phạm vi thường rõ ràng hơn việc dùng một base class cấu hình listener cho tất cả.
+- Place it on a small, standalone test class that only needs security listeners.
+- Avoid placing it on a shared base test class used by both context-free unit tests and integration tests requiring DI or transactions.
+- When a subclass adds needs that depend on default Spring Test behavior, verify which listeners the subclass actually receives; do not assume the specialized annotation merely adds security listeners.
+- If a project has multiple test groups with different infrastructure needs, separating test classes by scope is usually clearer than configuring listeners on one shared base class for all tests.
 
-Thuộc tính `inheritListeners = false` trong cấu hình meta của annotation thể hiện rằng danh sách listener được chọn theo mục tiêu chuyên biệt, không nhằm kế thừa thêm các listener tùy biến của lớp cha. Đây là lý do cần thận trọng khi gắn annotation vào hệ thống lớp test có kế thừa.
+The `inheritListeners = false` attribute in the annotation's meta-configuration indicates that the listener list is intentionally scoped and is not meant to inherit additional custom listeners from superclasses. That is why caution is needed when placing the annotation on a test class hierarchy.
 
-## 9. Bảng quyết định sử dụng
+## 9. Decision Table
 
-| Bối cảnh test | Có nên dùng `@SecurityTestExecutionListeners`? | Cấu hình nên chọn |
+| Test context | Should you use `@SecurityTestExecutionListeners`? | Recommended configuration |
 | --- | --- | --- |
-| JUnit Jupiter + SpringExtension, chỉ đọc `SecurityContextHolder` từ `@WithMockUser`, không cần bean | **Có** | `@ExtendWith(SpringExtension.class)` + `@SecurityTestExecutionListeners` |
-| Test reactive method security không cần ApplicationContext | **Có thể** | Đảm bảo phiên bản annotation đăng ký `ReactorContextTestExecutionListener` |
-| `@SpringBootTest` có `@Autowired` service/repository | **Không** | Dùng listener mặc định của Spring TestContext |
-| `@WebMvcTest`/`@WebFluxTest` cần controller, filter, WebTestClient | **Không** | Giữ test slice và listener mặc định |
-| `@Transactional` hoặc `@Sql` | **Không** | Giữ transaction/SQL listeners mặc định |
-| Có listener tùy chỉnh và vẫn cần default listeners | **Không dùng annotation chuyên biệt** | `@TestExecutionListeners(mergeMode = MERGE_WITH_DEFAULTS)` |
-| Chủ động thay toàn bộ listener mặc định | Chỉ khi hiểu rõ hệ quả | Liệt kê đầy đủ listener cần thiết; kiểm tra DI, context, transaction và security |
-| HTTP request đi tới server thật qua cổng mạng | **Không giải quyết bằng annotation này** | Gửi credentials/token/cookie trong request và kiểm thử server |
+| JUnit Jupiter + SpringExtension, only reading `SecurityContextHolder` from `@WithMockUser`, no beans needed | **Yes** | `@ExtendWith(SpringExtension.class)` + `@SecurityTestExecutionListeners` |
+| Reactive method security test without needing an ApplicationContext | **Possible** | Ensure your version's annotation registers `ReactorContextTestExecutionListener` |
+| `@SpringBootTest` with `@Autowired` services/repositories | **No** | Use Spring TestContext default listeners |
+| `@WebMvcTest`/`@WebFluxTest` needing controllers, filters, WebTestClient | **No** | Keep test slice and default listeners |
+| `@Transactional` or `@Sql` | **No** | Keep default transaction/SQL listeners |
+| Custom listener present and default listeners still needed | **Do not use the specialized annotation** | `@TestExecutionListeners(mergeMode = MERGE_WITH_DEFAULTS)` |
+| Intentionally replacing all default listeners | Only when you understand the full consequences | Explicitly list all needed listeners; verify DI, context, transactions, and security |
+| HTTP requests sent to a real server over a network port | **Not solved by this annotation** | Send credentials/token/cookie in the request and test the server |
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `@Autowired` thành `null` sau khi thêm `@SecurityTestExecutionListeners` | Listener dependency injection mặc định bị thay thế | Bỏ annotation chuyên biệt trên integration test; dùng listener mặc định |
-| `@Transactional` không rollback như trước | Transaction listener không còn trong danh sách | Dùng `MERGE_WITH_DEFAULTS` hoặc cấu hình đúng transaction listener |
-| `@WithMockUser` không có tác dụng | SpringExtension/runner không chạy hoặc listener bảo mật không được đăng ký | Kiểm tra Spring TestContext và dependency `spring-security-test` |
-| Test Reactive method security không có principal | Thiếu `ReactorContextTestExecutionListener` hoặc phiên bản annotation cũ không đăng ký listener này | Kiểm tra Javadoc đúng phiên bản; cấu hình listener Reactive phù hợp |
-| `MockMvc` request vẫn không được bảo vệ | Chỉ đăng ký test listener, chưa tích hợp security filter | Dùng `springSecurity()` hoặc Boot auto-configure phù hợp |
-| `@TestExecutionListeners` làm mất security listener | Danh sách tùy chỉnh thay thế mặc định | Dùng `MERGE_WITH_DEFAULTS` hoặc khai báo rõ listener cần thiết |
-| Test lớp con hoạt động khác lớp cha | Annotation cấp lớp và cấu hình kế thừa listener ảnh hưởng phạm vi test | Kiểm tra lớp nào khai báo annotation và listener thực tế |
+| `@Autowired` becomes `null` after adding `@SecurityTestExecutionListeners` | Default dependency injection listener was replaced | Remove the specialized annotation from integration tests; use default listeners |
+| `@Transactional` stops rolling back as before | Transaction listener is no longer in the list | Use `MERGE_WITH_DEFAULTS` or configure the transaction listener properly |
+| `@WithMockUser` has no effect | SpringExtension/runner is not running or security listener is not registered | Check Spring TestContext and the `spring-security-test` dependency |
+| Reactive method security test has no principal | Missing `ReactorContextTestExecutionListener` or older annotation version does not register it | Check version-specific Javadoc; configure the Reactive listener appropriately |
+| `MockMvc` request remains unprotected | Only test listeners were registered; security filters were not integrated | Use `springSecurity()` or appropriate Boot auto-configuration |
+| `@TestExecutionListeners` drops security listeners | Custom list replaced the defaults | Use `MERGE_WITH_DEFAULTS` or explicitly include the needed listeners |
+| Subclass test behaves differently from superclass | Type-level annotation and listener inheritance affect test scope | Inspect which class declares the annotation and the active listeners |
 
-Một nguyên tắc quan trọng: **listener test và filter bảo mật là hai lớp hạ tầng khác nhau**. `@SecurityTestExecutionListeners` không thay thế `SecurityFilterChain`, không cài filter cho `MockMvc` và không biến một bài test đơn giản thành kiểm thử HTTP thực tế.
+An important principle: **test listeners and security filters are two separate infrastructure layers**. `@SecurityTestExecutionListeners` does not replace `SecurityFilterChain`, does not install filters on `MockMvc`, and does not turn a simple unit test into a real HTTP test.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Tạo ba lớp test riêng để so sánh phạm vi:
+Create three separate test classes to compare scopes:
 
-1. **Security-only:** dùng `@ExtendWith(SpringExtension.class)` và `@SecurityTestExecutionListeners`. Dùng `@WithMockUser` và xác minh `SecurityContextHolder` có username/authority mong đợi.
-2. **Integration:** dùng `@SpringBootTest` với `@Autowired` service có `@PreAuthorize`. Không thêm `@SecurityTestExecutionListeners`; kiểm tra user được phép và user bị từ chối.
-3. **Custom listener:** khai báo một `TestExecutionListener` phục vụ audit, dùng `MERGE_WITH_DEFAULTS` và xác minh cả listener audit lẫn listener bảo mật đều hoạt động.
-4. **Reactive security-only:** dùng `@SecurityTestExecutionListeners` để kiểm tra `ReactiveSecurityContextHolder` trong pipeline với `StepVerifier`.
-5. **Web test:** dùng `MockMvc` và `WebTestClient` với cấu hình security thực tế; phân biệt kết quả do listener test cung cấp context với kết quả do filter chain xử lý request.
+1. **Security-only:** use `@ExtendWith(SpringExtension.class)` and `@SecurityTestExecutionListeners`. Use `@WithMockUser` and verify `SecurityContextHolder` has the expected username/authority.
+2. **Integration:** use `@SpringBootTest` with an `@Autowired` service protected by `@PreAuthorize`. Do not add `@SecurityTestExecutionListeners`; test an authorized user and a denied user.
+3. **Custom listener:** declare an audit `TestExecutionListener`, use `MERGE_WITH_DEFAULTS`, and verify both the audit listener and security listener run.
+4. **Reactive security-only:** use `@SecurityTestExecutionListeners` to verify `ReactiveSecurityContextHolder` inside a pipeline with `StepVerifier`.
+5. **Web test:** use `MockMvc` and `WebTestClient` with real security configuration; distinguish results produced by the test listener supplying context from results produced by the filter chain processing requests.
 
-Sau bài thực hành, hãy giải thích được ba điều: annotation đăng ký listener nào, vì sao nó có thể làm mất các listener mặc định, và tại sao nó không thay thế cấu hình HTTP security. Đó là tiêu chí để quyết định phạm vi sử dụng phù hợp.
+After the exercise, make sure you can explain three things: which listeners the annotation registers, why it can drop default listeners, and why it does not replace HTTP security configuration. Those are the criteria for choosing the right scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security and Security Test Setup](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security API — SecurityTestExecutionListeners](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/context/annotation/SecurityTestExecutionListeners.html)

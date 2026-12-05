@@ -1,12 +1,12 @@
-# Kiểm thử nạp lại, cập nhật và xóa tài liệu không để đoạn cũ
+# Testing Re-Ingestion, Updates, and Document Deletion Without Leaving Stale Chunks
 
-Trong ứng dụng **SPRING_AI_RAG**, mỗi tài liệu nguồn có thể tạo ra nhiều `Document` hoặc chunk trong vector store. Khi tài liệu được nạp lại, nội dung thay đổi, splitter đổi cấu hình hoặc tài liệu bị xóa, toàn bộ chunk cũ phải được xử lý đúng. Nếu chỉ thêm chunk mới mà không dọn chunk cũ, vector store có thể đồng thời chứa nội dung của nhiều revision; retrieval sẽ trả về bằng chứng đã lỗi thời, mâu thuẫn hoặc không còn được phép sử dụng.
+In a **SPRING_AI_RAG** application, each source document can produce multiple `Document` objects or chunks in the vector store. When a document is re-ingested, its content changes, the splitter configuration changes, or the document is deleted, all old chunks must be handled properly. If new chunks are simply added without cleaning up old ones, the vector store can simultaneously hold content from multiple revisions; retrieval will then return outdated, contradictory, or unauthorized evidence.
 
-Kiểm thử vòng đời dữ liệu cần chứng minh bốn thuộc tính: nạp lại không tạo bản sao ngoài ý muốn; cập nhật thay thế đúng tập chunk; xóa loại bỏ toàn bộ chunk thuộc tài liệu và phạm vi liên quan; retry sau lỗi không làm index rơi vào trạng thái không xác định. Bài này trình bày cách thiết kế ID và metadata, hiểu semantics `VectorStore` trong Spring AI, xây dựng quy trình cập nhật có version, kiểm tra stale chunks và tổ chức integration test trên vector store thực tế.
+Data lifecycle testing must prove four properties: re-ingestion does not create unintended duplicates; updates replace the exact set of chunks; deletion removes all chunks belonging to the document and its related scopes; and retries after failure do not leave the index in an indeterminate state. This lesson covers designing IDs and metadata, understanding `VectorStore` semantics in Spring AI, building a versioned update workflow, checking for stale chunks, and organizing integration tests against a real vector store.
 
-## 1. Stale chunk xuất hiện như thế nào?
+## 1. How Do Stale Chunks Appear?
 
-Giả sử tài liệu `RUNBOOK-API-04` ở revision `v1` có tám chunk:
+Suppose document `RUNBOOK-API-04` at revision `v1` has eight chunks:
 
 ```text
 RUNBOOK-API-04 / v1
@@ -20,57 +20,57 @@ RUNBOOK-API-04 / v1
 └── chunk-0007
 ```
 
-Sau khi biên tập, revision `v2` ngắn hơn và chỉ còn ba chunk. Nếu pipeline chỉ gọi `vectorStore.add(newChunks)` thì các chunk `v1` có thể vẫn còn trong index. Khi người dùng hỏi về quy trình mới, retrieval có thể trả cả chunk `v2` lẫn chunk `v1`; model có thể trộn quy định cũ và mới thành câu trả lời sai.
+After editing, revision `v2` is shorter and has only three chunks. If the pipeline only calls `vectorStore.add(newChunks)`, the `v1` chunks can remain in the index. When a user asks about the new procedure, retrieval may return both `v2` and `v1` chunks; the model may mix old and new rules into an incorrect answer.
 
-Một tình huống khác xảy ra khi nội dung không đổi nhưng cấu hình splitter thay đổi. Ví dụ, chunk size tăng từ 400 lên 800 token, khiến tám chunk cũ được gộp thành bốn chunk mới. Nếu pipeline không xóa hoặc retire chunk theo `chunker_version`, cả hai cấu trúc đều có thể được truy xuất.
+Another scenario occurs when content is unchanged, but splitter configuration changes. For example, increasing chunk size from 400 to 800 tokens merges eight old chunks into four new chunks. If the pipeline does not delete or retire chunks by `chunker_version`, both chunk layouts can be retrieved.
 
 ```mermaid
 flowchart TD
     A[Source revision v1] --> B[Splitter v1]
-    B --> C[8 chunks v1 trong vector store]
+    B --> C[8 chunks v1 in vector store]
     D[Source revision v2] --> E[Splitter v2]
     E --> F[3 chunks v2]
-    F --> G{Có xử lý chunk cũ?}
-    G -->|Không| H[Vector store chứa 8 chunk cũ + 3 chunk mới]
-    G -->|Có| I[Chỉ revision đang hoạt động được retrieval]
-    H --> J[Retrieval có thể trả bằng chứng stale]
-    I --> K[Context chỉ dùng dữ liệu hiện hành]
+    F --> G{Handle old chunks?}
+    G -->|No| H[Vector store holds 8 old + 3 new chunks]
+    G -->|Yes| I[Only active revision is retrieved]
+    H --> J[Retrieval may return stale evidence]
+    I --> K[Context uses only current data]
 ```
 
-Điểm cần kiểm thử không chỉ là “đã ghi được chunk mới”, mà là “tập chunk có thể truy xuất sau mutation đúng bằng tập chunk được mong đợi”.
+What needs to be tested is not merely "were the new chunks written," but "does the set of retrievable chunks after mutation exactly match the expected set of chunks."
 
-## 2. Mô hình định danh tài liệu và chunk
+## 2. Document and Chunk Identity Model
 
-Muốn xóa hoặc thay thế đúng dữ liệu, mỗi chunk phải có ID và metadata cho phép truy ngược về tài liệu nguồn, revision và lần xử lý.
+To delete or replace the right data, every chunk must have an ID and metadata that trace back to the source document, revision, and processing run.
 
-### Metadata khuyến nghị
+### Recommended Metadata
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `tenant_id` | Tenant sở hữu dữ liệu | `tenant-42` |
-| `source_document_id` | ID logic của tài liệu nguồn | `RUNBOOK-API-04` |
-| `source_revision_id` | Revision nội dung nguồn | `rev-2026-11-28-03` |
-| `ingest_run_id` | ID của job ingest | `ingest-8f12` |
-| `chunker_version` | Phiên bản splitter/transform pipeline | `token-500-overlap-50-v2` |
-| `embedding_profile` | Model và cấu hình embedding | `embed-model-b-v1` |
-| `chunk_index` | Thứ tự chunk trong revision | `0`, `1`, `2` |
-| `chunk_count` | Tổng chunk của revision | `3` |
-| `content_hash` | Hash nội dung chunk đã chuẩn hóa | `sha256:...` |
-| `source_ref` | Đường dẫn/tham chiếu tài liệu gốc | `repo://runbooks/payment-api` |
-| `index_state` | Trạng thái vòng đời | `STAGING`, `ACTIVE`, `RETIRED` |
-| `indexed_at` | Thời điểm ghi vào index | ISO-8601 timestamp |
+| `tenant_id` | Tenant owning the data | `tenant-42` |
+| `source_document_id` | Logical ID of the source document | `RUNBOOK-API-04` |
+| `source_revision_id` | Source content revision | `rev-2026-11-28-03` |
+| `ingest_run_id` | Ingest job ID | `ingest-8f12` |
+| `chunker_version` | Splitter/transform pipeline version | `token-500-overlap-50-v2` |
+| `embedding_profile` | Embedding model and configuration | `embed-model-b-v1` |
+| `chunk_index` | Chunk order within the revision | `0`, `1`, `2` |
+| `chunk_count` | Total chunks in the revision | `3` |
+| `content_hash` | Hash of normalized chunk content | `sha256:...` |
+| `source_ref` | Path/reference to original document | `repo://runbooks/payment-api` |
+| `index_state` | Lifecycle state | `STAGING`, `ACTIVE`, `RETIRED` |
+| `indexed_at` | Timestamp written to index | ISO-8601 timestamp |
 
-Các field nhận diện tenant, revision và trạng thái phải được tạo từ backend/catalog. Không tin metadata tùy ý do người upload hoặc nội dung tài liệu tự khai báo để quyết định phạm vi xóa.
+Fields identifying tenant, revision, and state must be generated by the backend/catalog. Never trust arbitrary metadata supplied by an uploader or declared inside document content to determine deletion scope.
 
-### ID ổn định và có revision
+### Stable, Revision-Scoped IDs
 
-Một dạng ID có thể dùng:
+One possible ID format:
 
 ```text
 {tenant_id}:{source_document_id}:{source_revision_id}:{chunker_version}:{chunk_index}
 ```
 
-Ví dụ:
+Example:
 
 ```text
 tenant-42:RUNBOOK-API-04:rev-v2:token-500-50:0000
@@ -78,13 +78,13 @@ tenant-42:RUNBOOK-API-04:rev-v2:token-500-50:0001
 tenant-42:RUNBOOK-API-04:rev-v2:token-500-50:0002
 ```
 
-ID này phân biệt chunk giữa tenant, tài liệu, revision và cấu hình chia nhỏ. Khi chunk count giảm, tập ID cũ có thể được liệt kê đầy đủ từ manifest để xóa. Khi splitter thay đổi, `chunker_version` mới ngăn chunk mới ghi đè nhầm chunk cũ.
+This ID distinguishes chunks across tenants, documents, revisions, and splitting configurations. When chunk count shrinks, the complete list of old IDs can be enumerated from the manifest for deletion. When the splitter changes, the new `chunker_version` prevents new chunks from accidentally overwriting old ones.
 
-Không dùng riêng `chunk_index` làm ID toàn cục vì nhiều tài liệu đều có chunk số 0. Không dùng một ID chỉ dựa trên `source_document_id` nếu một tài liệu có nhiều revision cần tồn tại song song trong lúc cập nhật.
+Do not use `chunk_index` alone as a global ID, because many documents have chunk 0. Do not use an ID based solely on `source_document_id` if multiple revisions of a document need to coexist during an update.
 
-## 3. Các thao tác ghi/xóa của VectorStore trong Spring AI
+## 3. VectorStore Write/Delete Operations in Spring AI
 
-ETL pipeline của Spring AI gồm `DocumentReader`, `DocumentTransformer` và `DocumentWriter`. `VectorStore` triển khai `DocumentWriter`, vì vậy có thể nhận danh sách Document sau khi reader và transformer xử lý.
+Spring AI's ETL pipeline consists of `DocumentReader`, `DocumentTransformer`, and `DocumentWriter`. `VectorStore` implements `DocumentWriter`, so it can accept the list of documents produced by readers and transformers.
 
 ```java
 List<Document> sourceDocuments = documentReader.read();
@@ -92,41 +92,41 @@ List<Document> chunks = tokenTextSplitter.transform(sourceDocuments);
 vectorStore.write(chunks);
 ```
 
-Các thao tác quan trọng của `VectorStore`:
+Key `VectorStore` operations:
 
-| API | Ý nghĩa | Lưu ý khi kiểm thử |
+| API | Meaning | Testing notes |
 | --- | --- | --- |
-| `add(List<Document>)` | Tạo embedding từ text và thêm Document | Hành vi khi ID đã tồn tại phụ thuộc provider; có backend ném lỗi duplicate |
-| `upsert(List<EmbeddedDocument>)` | Ghi vector do ứng dụng cung cấp, thay thế theo ID | Có từ Spring AI 2.1.0; chỉ backend opt-in mới hỗ trợ; mặc định có thể ném `UnsupportedOperationException` |
-| `delete(List<String>)` | Xóa theo danh sách Document ID | ID không tồn tại được bỏ qua; phù hợp khi manifest giữ chính xác ID |
-| `delete(Filter.Expression)` | Xóa theo metadata filter | Hiệu năng và semantics thực tế phụ thuộc vector store adapter |
-| `delete(String)` | Xóa bằng filter expression dạng chuỗi | Là convenience API chuyển chuỗi thành expression |
+| `add(List<Document>)` | Embeds text and adds Documents | Behavior when ID already exists depends on provider; some backends throw duplicate errors |
+| `upsert(List<EmbeddedDocument>)` | Writes application-supplied vectors, replacing by ID | Available since Spring AI 2.1.0; only opt-in backends support it; default may throw `UnsupportedOperationException` |
+| `delete(List<String>)` | Deletes by list of Document IDs | Non-existent IDs are ignored; suitable when the manifest tracks exact IDs |
+| `delete(Filter.Expression)` | Deletes by metadata filter | Performance and actual semantics depend on the vector store adapter |
+| `delete(String)` | Deletes using a string filter expression | Convenience API converting string to expression |
 
-Không được giả định `add` có semantics upsert. Nếu gọi lại cùng batch với ID cũ, backend có thể từ chối, thay thế hoặc xử lý theo quy tắc riêng. `upsert` của Spring AI 2.1.0 có semantics replace-by-ID nhưng nhận `EmbeddedDocument` đã có embedding và implementation mặc định không hỗ trợ; cần kiểm tra adapter cụ thể trước khi dựa vào nó. [Spring AI VectorStore API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html)
+Never assume `add` has upsert semantics. Calling it again with the same batch of old IDs may cause a backend to reject, replace, or follow provider-specific rules. Spring AI 2.1.0's `upsert` has replace-by-ID semantics, but it accepts `EmbeddedDocument` instances with precomputed embeddings and the default implementation does not support it; verify the specific adapter before relying on it. [Spring AI VectorStore API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html)
 
-### Tách quyền đọc và quyền ghi
+### Separating Read and Write Permissions
 
-`VectorStoreRetriever` là interface chỉ cung cấp retrieval, còn `VectorStore` có cả thao tác mutation. Service chỉ cần tìm kiếm nên phụ thuộc vào `VectorStoreRetriever`; service ingest/delete mới nhận `VectorStore`. Điều này giúp giảm nguy cơ một thành phần truy vấn vô tình xóa hoặc sửa index.
+`VectorStoreRetriever` is a read-only retrieval interface, whereas `VectorStore` also exposes mutation operations. Services that only perform search should depend on `VectorStoreRetriever`; only ingest/delete services should receive `VectorStore`. This reduces the risk of a query component accidentally deleting or modifying the index.
 
-## 4. Nạp lại cùng một tài liệu phải idempotent
+## 4. Re-Ingesting the Same Document Must Be Idempotent
 
-Một job ingest có thể được chạy lại do người dùng upload trùng, message queue redelivery, timeout hoặc worker khởi động lại sau khi ghi một phần batch. Nếu mỗi lần chạy tạo ID ngẫu nhiên và gọi `add`, index có thể tăng số chunk dù nội dung không đổi.
+An ingest job can run multiple times due to duplicate user uploads, message queue redelivery, timeouts, or worker restarts after writing a partial batch. If each run generates random IDs and calls `add`, the index can accumulate duplicate chunks even when content has not changed.
 
-Một quy trình idempotent cần:
+An idempotent workflow requires:
 
-1. Tính checksum cho nội dung nguồn đã chuẩn hóa.
-2. Xác định `source_revision_id` từ revision/checksum và version của pipeline.
-3. Sinh chunk ID có tính xác định từ document, revision, chunker version và vị trí chunk.
-4. Lưu manifest gồm expected chunk IDs, count và content hash.
-5. Ghi chunk theo cơ chế upsert được backend hỗ trợ, hoặc xóa chính xác staging revision trước khi chạy lại rồi thêm lại.
-6. Xác nhận số lượng và metadata sau khi ghi.
-7. Chỉ đánh dấu job thành công sau khi kiểm tra hoàn tất.
+1. Computing a checksum of the normalized source content.
+2. Deriving `source_revision_id` from the revision/checksum and pipeline version.
+3. Generating deterministic chunk IDs from document, revision, chunker version, and chunk position.
+4. Saving a manifest containing expected chunk IDs, count, and content hash.
+5. Writing chunks via a backend-supported upsert mechanism, or deleting the exact staging revision before retrying and re-adding.
+6. Verifying counts and metadata after writing.
+7. Marking the job successful only after verification completes.
 
-Nếu dùng `add(List<Document>)`, không được dựa vào ID lặp để tự thay thế bản ghi. Có thể dùng revision staging riêng; khi retry, xóa tất cả chunk của đúng staging revision rồi ghi lại. Nếu backend hỗ trợ upsert, hãy kiểm thử replace-by-ID và hành vi batch failure trên adapter đó.
+If using `add(List<Document>)`, do not rely on repeated IDs to automatically replace records. You can use a separate staging revision; on retry, delete all chunks for that exact staging revision before re-writing. If the backend supports upsert, test replace-by-ID and partial batch failure behavior on that adapter.
 
-### Tạo chunk ID xác định
+### Generating Deterministic Chunk IDs
 
-Ví dụ minh họa cách gắn ID và metadata sau khi splitter tạo chunk:
+Illustrative example showing how to attach IDs and metadata after the splitter creates chunks:
 
 ```java
 import java.util.ArrayList;
@@ -167,27 +167,27 @@ public List<Document> assignStableIds(
 }
 ```
 
-Đây là helper minh họa; cần bảo toàn metadata nguồn như page, section, source reference và content hash. Nếu chunker thay đổi, tăng `chunkerVersion`. Nếu embedding model hoặc vector dimension thay đổi, tạo embedding profile/index generation riêng thay vì trộn vector space trong cùng index.
+This is an illustrative helper; preserve source metadata such as page, section, source reference, and content hash. If the chunker changes, increment `chunkerVersion`. If the embedding model or vector dimension changes, create a separate embedding profile/index generation instead of mixing vector spaces in the same index.
 
-## 5. Cập nhật tài liệu khi số chunk thay đổi
+## 5. Updating a Document When the Chunk Count Changes
 
-Ví dụ revision cũ có chunk ID từ `00000` đến `00007`; revision mới chỉ có `00000` đến `00002`. Nếu dùng ID chỉ dựa trên index và chỉ ghi ba chunk mới, năm chunk cuối của revision cũ vẫn tồn tại. Nếu ID có revision, cả hai tập cùng tồn tại cho đến khi revision cũ được retire.
+Suppose the old revision has chunk IDs `00000` through `00007`, and the new revision only has `00000` through `00002`. If IDs are based solely on index and you only write three new chunks, the last five chunks of the old revision remain. If IDs include the revision, both sets coexist until the old revision is retired.
 
-Hãy lưu danh sách chunk ID trong ingest manifest hoặc tạo metadata filter đủ chính xác để xóa toàn bộ revision. Không suy luận danh sách cũ từ `chunk_count` mới.
+Store the chunk ID list in the ingest manifest or construct a metadata filter precise enough to delete the entire revision. Never infer the old list from the new `chunk_count`.
 
-### Xóa theo danh sách ID
+### Deleting by ID List
 
-Khi manifest lưu đầy đủ ID của revision cũ:
+When the manifest stores the complete list of IDs for the old revision:
 
 ```java
 vectorStore.delete(oldRevisionChunkIds);
 ```
 
-Đây thường là lựa chọn hiệu quả khi biết chính xác các ID cần xóa. Nếu một số ID đã bị xóa trước đó, API bỏ qua ID không tồn tại; thao tác có thể dùng lại khi retry. Tuy vậy, vẫn phải ghi nhận lỗi backend và xác minh kết quả.
+This is usually the most efficient option when the exact IDs to delete are known. If some IDs were already deleted previously, the API ignores non-existent IDs; the operation is safe to retry. Still, log backend errors and verify the outcome.
 
-### Xóa theo metadata filter
+### Deleting by Metadata Filter
 
-Khi không muốn tải toàn bộ ID, có thể xóa theo tenant, source document và revision:
+When you prefer not to load all IDs, delete by tenant, source document, and revision:
 
 ```java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -212,75 +212,75 @@ public void deleteRevision(
 }
 ```
 
-Điều kiện `tenant_id` là bắt buộc khi nhiều tenant dùng chung index. Xóa chỉ theo `source_document_id` có thể xóa nhầm dữ liệu cùng ID logic của tenant khác. Filter field phải được ghi vào mọi chunk khi ingest và được index theo khả năng backend.
+The `tenant_id` condition is mandatory when multiple tenants share an index. Deleting by `source_document_id` alone could delete data with the same logical ID belonging to another tenant. Filter fields must be written to every chunk during ingestion and indexed according to backend capabilities.
 
-Filter-based delete có thể cần scan index hoặc dùng metadata index tùy provider. Với batch lớn, nên chia lô và kiểm tra giới hạn của vector database. [Spring AI — Deleting Documents](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+Filter-based deletes may scan the index or use a metadata index depending on the provider. For large batches, paginate/batch operations and verify vector database limits. [Spring AI — Deleting Documents](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 
-## 6. Chiến lược cập nhật: xóa trước, ghi sau hay staging revision?
+## 6. Update Strategy: Delete First, Write First, or Staging Revision?
 
-Không có một trình tự duy nhất phù hợp cho mọi yêu cầu availability. Cần lựa chọn có chủ đích:
+No single sequence fits every availability requirement. Choose deliberately:
 
-| Chiến lược | Trình tự | Ưu điểm | Rủi ro |
+| Strategy | Sequence | Pros | Risks |
 | --- | --- | --- | --- |
-| Delete rồi add | Xóa revision cũ, sau đó ghi revision mới | Đơn giản, không giữ hai revision lâu | Có khoảng trống retrieval; lỗi giữa hai bước khiến tài liệu biến mất |
-| Add rồi delete | Ghi revision mới, kiểm tra, sau đó xóa cũ | Tránh khoảng trống nếu truy vấn biết revision active | Có thời gian hai revision cùng tồn tại; cần filter chính xác |
-| Staging + active pointer | Ghi revision mới ở trạng thái staging, kiểm tra rồi đổi pointer trong catalog | Có thể chuyển revision sau khi dữ liệu mới đã sẵn sàng | Cần catalog và retrieval filter theo revision active |
-| Blue/green index | Dựng index/collection mới, xác minh, chuyển alias hoặc cấu hình active | Phù hợp re-index toàn corpus, chuyển đổi có kiểm soát | Tốn dung lượng và phụ thuộc khả năng atomic switch của backend |
+| Delete then add | Delete old revision, then write new revision | Simple, does not keep two revisions long | Retrieval gap; failure between steps causes document to vanish |
+| Add then delete | Write new revision, verify, then delete old | Avoids gaps if queries know the active revision | Window where two revisions coexist; requires accurate filters |
+| Staging + active pointer | Write new revision in staging state, verify, then swap pointer in catalog | Switches revision only after new data is ready | Requires catalog and retrieval filtering by active revision |
+| Blue/green index | Build new index/collection, verify, switch alias or active config | Ideal for full-corpus re-indexing, controlled cutover | Extra storage cost and depends on backend atomic switch support |
 
-### Staging revision và active pointer
+### Staging Revision and Active Pointer
 
-Một quy trình an toàn thường gồm:
+A safe workflow typically includes:
 
-1. Tạo revision mới với `index_state = STAGING`.
-2. Đọc nguồn, chia chunk, embed và ghi tất cả chunk mới.
-3. Kiểm tra expected count, ID, metadata và retrieval smoke test.
-4. Trong catalog quan hệ, đổi `active_revision_id` từ revision cũ sang revision mới bằng compare-and-set hoặc transaction.
-5. Retrieval chỉ lấy revision được catalog xác nhận đang active.
-6. Sau khi chuyển thành công, đánh dấu revision cũ là retired và xóa chunk cũ theo batch.
+1. Create a new revision with `index_state = STAGING`.
+2. Read source, chunk, embed, and write all new chunks.
+3. Verify expected count, IDs, metadata, and a retrieval smoke test.
+4. In the relational catalog, update `active_revision_id` from old to new using compare-and-set or a transaction.
+5. Retrieval queries only target revisions confirmed active by the catalog.
+6. After switching succeeds, mark the old revision retired and delete old chunks in batches.
 
-Không đưa mọi revision `STAGING` vào retrieval. Nếu dùng một index chung, retrieval cần nhận tập active revision IDs từ catalog và lọc theo `tenant_id` + `source_revision_id`. Với knowledge base lớn, danh sách revision có thể quá dài; cân nhắc collection/index riêng theo generation hoặc backend có alias/namespace phù hợp.
+Do not expose `STAGING` revisions to retrieval. If sharing one index, retrieval must obtain the active revision IDs from the catalog and filter by `tenant_id` + `source_revision_id`. For large knowledge bases, the revision list can grow too large; consider per-generation collections/indexes or backends with suitable aliases/namespaces.
 
-### Blue/green cho re-index toàn bộ knowledge base
+### Blue/Green for Full Knowledge Base Re-Indexing
 
-Khi thay splitter, parser hoặc embedding model cho cả corpus, có thể tạo generation mới:
+When changing splitters, parsers, or embedding models across the entire corpus, create a new generation:
 
 ```text
 knowledge-base generation 41  -> active
 knowledge-base generation 42  -> building
 
-1. Ghi toàn bộ chunks vào generation 42
-2. Kiểm tra số document, chunk count, embedding profile và retrieval tests
-3. Chuyển active generation từ 41 sang 42
-4. Query mới chỉ dùng generation 42
-5. Xóa generation 41 sau thời gian rollback đã định nghĩa
+1. Write all chunks into generation 42
+2. Verify document count, chunk count, embedding profile, and retrieval tests
+3. Switch active generation from 41 to 42
+4. New queries target generation 42 only
+5. Delete generation 41 after the defined rollback window
 ```
 
-Việc đổi alias/active pointer chỉ an toàn nếu backend hoặc catalog hỗ trợ chuyển đổi nguyên tử theo cách ứng dụng đang dùng. Không giả định `VectorStore.add` và `delete` tạo thành một transaction xuyên backend.
+Switching an alias or active pointer is only safe if the backend or catalog supports atomic cutover for the application's access pattern. Never assume `VectorStore.add` and `delete` form a cross-backend transaction.
 
-## 7. Xóa tài liệu phải loại bỏ toàn bộ revision và dữ liệu dẫn xuất
+## 7. Deleting a Document Must Remove All Revisions and Derived Data
 
-Khi người dùng xóa tài liệu, chỉ xóa file nguồn hoặc chỉ xóa revision active là chưa đủ. Các revision cũ, chunk trong index khác, summary, cache và bản sao dẫn xuất có thể vẫn còn.
+When a user deletes a document, deleting only the source file or only the active revision is insufficient. Older revisions, chunks in other indexes, summaries, caches, and derived copies may linger.
 
-Một quy trình xóa có thể dùng trạng thái:
+A deletion workflow can track states:
 
 ```text
 ACTIVE -> DELETING -> VECTOR_REMOVED -> DERIVATIVES_REMOVED -> DELETED
 ```
 
-Trước khi xóa vật lý:
+Before physical deletion:
 
-- Đánh dấu tài liệu là `DELETING` hoặc tombstone trong catalog để retrieval không chọn thêm nội dung.
-- Chặn ingest/update mới cho cùng source ID hoặc kiểm tra version fence.
-- Lấy toàn bộ revision và chunk IDs từ manifest.
-- Xóa vector theo ID hoặc filter có tenant/source scope.
-- Xóa các bản sao trong full-text index, cache, summary store và hệ thống dẫn nguồn nếu có.
-- Xử lý bản sao lưu theo retention/deletion policy đã công bố.
-- Xác minh không còn chunk nào có thể truy xuất trong phạm vi được phép.
-- Chỉ đánh dấu `DELETED` sau khi các bước bắt buộc đã hoàn tất hoặc có trạng thái pending được theo dõi rõ.
+- Mark the document `DELETING` or tombstone it in the catalog so retrieval excludes it.
+- Block new ingest/update jobs for the same source ID or enforce a version fence.
+- Retrieve all revisions and chunk IDs from the manifest.
+- Delete vectors by ID or tenant/source-scoped filter.
+- Remove copies in full-text indexes, caches, summary stores, and citation systems if present.
+- Handle backups according to the published retention/deletion policy.
+- Verify no chunks remain retrievable within authorized scopes.
+- Mark `DELETED` only after all mandatory steps finish or pending cleanup is explicitly tracked.
 
-Nếu xóa theo yêu cầu quyền riêng tư hoặc retention, phải xác định cả embedding và bản tóm tắt sinh từ tài liệu có nằm trong phạm vi xóa hay không. Embedding là dữ liệu dẫn xuất từ nội dung; không nên coi nó là vô hại chỉ vì không còn dạng văn bản dễ đọc.
+If deleting for privacy or retention compliance, verify whether embeddings and document summaries fall within the deletion scope. Embeddings are derived from content; do not treat them as harmless merely because they are not human-readable text.
 
-### Xóa tất cả revision của một tài liệu
+### Deleting All Revisions of a Document
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -296,111 +296,111 @@ Filter.Expression allDocumentRevisions = b.and(
 vectorStore.delete(allDocumentRevisions);
 ```
 
-Filter trên xóa mọi revision của một tài liệu trong tenant đã chỉ định. Chỉ dùng khi nghiệp vụ thực sự yêu cầu xóa toàn bộ lịch sử vector của tài liệu; nếu chỉ cập nhật revision, phải thêm điều kiện `source_revision_id`.
+This filter deletes every revision of a document within the specified tenant. Use it only when business requirements truly demand erasing the document's entire vector history; when updating a revision, always include the `source_revision_id` condition.
 
-## 8. Không giả định vector store và catalog có chung transaction
+## 8. Never Assume Vector Store and Catalog Share a Transaction
 
-Metadata nguồn và trạng thái active thường nằm trong relational database, trong khi vector nằm trong vector database. Hai hệ thống này thường không tham gia cùng một transaction ACID. Nếu ghi vector thành công nhưng ghi manifest thất bại, hoặc ngược lại, ứng dụng có thể có dữ liệu mồ côi hoặc manifest trỏ đến revision chưa hoàn tất.
+Source metadata and active state typically live in a relational database, while vectors live in a vector database. These two systems rarely participate in the same ACID transaction. If vector writes succeed while manifest writes fail, or vice versa, the application can end up with orphaned vectors or a manifest pointing to an incomplete revision.
 
-Nên dùng ingestion job state machine và outbox/saga:
+Use an ingestion job state machine and outbox/saga:
 
-| Trạng thái | Ý nghĩa | Có được retrieval dùng không? |
+| State | Meaning | Used by retrieval? |
 | --- | --- | --- |
-| `RECEIVED` | Nhận event upload/update/delete | Không |
-| `EXTRACTED` | Đã đọc và chuẩn hóa nguồn | Không |
-| `CHUNKED` | Đã tạo chunk và manifest | Không |
-| `INDEXING` | Đang ghi vector theo batch | Không |
-| `VALIDATING` | Đang kiểm tra ID, count và retrieval | Không |
-| `ACTIVE` | Catalog đã promote revision/generation | Có |
-| `RETIRING` | Revision cũ đang được dọn | Không nếu đã rời active pointer |
-| `DELETED` | Đã hoàn tất xóa theo policy | Không |
-| `FAILED` | Job lỗi; cần retry hoặc điều tra | Không |
+| `RECEIVED` | Upload/update/delete event received | No |
+| `EXTRACTED` | Source read and normalized | No |
+| `CHUNKED` | Chunks and manifest created | No |
+| `INDEXING` | Writing vectors in batches | No |
+| `VALIDATING` | Verifying IDs, counts, and retrieval | No |
+| `ACTIVE` | Catalog promoted the revision/generation | Yes |
+| `RETIRING` | Old revision is being cleaned up | No once removed from active pointer |
+| `DELETED` | Deletion completed per policy | No |
+| `FAILED` | Job failed; requires retry or investigation | No |
 
-Outbox giúp event cập nhật không bị mất khi transaction catalog commit. Worker xử lý event theo idempotency key, ghi trạng thái từng batch và có thể chạy lại sau crash. Trước khi promote, kiểm tra revision vẫn là phiên bản mới nhất; job cũ không được ghi đè active pointer của job mới hơn.
+An outbox prevents update events from being lost when catalog transactions commit. Workers process events by idempotency key, record per-batch state, and resume cleanly after crashes. Before promoting, check that the revision is still the latest; older jobs must never overwrite a newer job's active pointer.
 
-## 9. Chống race condition khi có nhiều lần cập nhật
+## 9. Preventing Race Conditions During Concurrent Updates
 
-Ví dụ hai event đến gần nhau:
+Suppose two events arrive close together:
 
-1. Job A bắt đầu ingest revision `v2`.
-2. Job B bắt đầu ingest revision `v3`.
-3. Job B hoàn tất và promote `v3`.
-4. Job A hoàn tất muộn và promote `v2`.
+1. Job A starts ingesting revision `v2`.
+2. Job B starts ingesting revision `v3`.
+3. Job B finishes and promotes `v3`.
+4. Job A finishes late and promotes `v2`.
 
-Nếu không có version fencing, tài liệu có thể quay về nội dung cũ dù event mới hơn đã xử lý thành công.
+Without version fencing, the document can regress to older content even after a newer event succeeded.
 
-Các cách kiểm soát:
+Controls:
 
-- Khóa theo `(tenant_id, source_document_id)` trong giai đoạn promote.
-- Lưu source version hoặc monotonic event sequence trong catalog.
-- Dùng optimistic locking: chỉ promote nếu active revision vẫn bằng revision mà job dự kiến thay thế.
-- Bỏ qua event có source version thấp hơn revision đã active.
-- Dùng idempotency key cho mỗi event/job.
-- Không cho job `FAILED` hoặc `STAGING` tự chuyển thành `ACTIVE` sau khi hết hạn.
+- Lock on `(tenant_id, source_document_id)` during the promotion phase.
+- Store a source version or monotonic event sequence in the catalog.
+- Use optimistic locking: promote only if the active revision still equals the revision the job expected to replace.
+- Ignore events whose source version is older than the currently active revision.
+- Assign an idempotency key to each event/job.
+- Never allow expired `FAILED` or `STAGING` jobs to self-promote to `ACTIVE`.
 
-Kiểm thử phải cố ý làm job cũ hoàn tất sau job mới để xác nhận active revision không bị lùi.
+Tests must deliberately force an older job to finish after a newer job to verify that the active revision never regresses.
 
-## 10. Kiểm thử re-ingestion không tạo bản sao
+## 10. Testing Re-Ingestion Without Creating Duplicates
 
-Với cùng một source revision, cùng parser/splitter và cùng embedding profile, chạy ingest hai lần. Kết quả mong đợi:
+Run ingestion twice with the same source revision, same parser/splitter, and same embedding profile. Expected results:
 
-- `source_revision_id` và chunk IDs giống nhau.
-- Manifest không tăng số chunk ngoài dự kiến.
-- Vector store không có hai bản sao logic của cùng chunk.
-- Search result không lặp nội dung do ingest trùng.
-- Job thứ hai được ghi nhận là no-op hoặc retry an toàn.
+- `source_revision_id` and chunk IDs are identical.
+- The manifest chunk count does not grow unexpectedly.
+- The vector store holds no logical duplicates of the same chunk.
+- Search results do not repeat content from duplicate ingestion.
+- The second job is recorded as a no-op or safe retry.
 
-Nếu adapter `add` ném duplicate ID, job phải xử lý theo chính sách đã định nghĩa thay vì coi mọi duplicate là lỗi không thể phục hồi. Nếu backend hỗ trợ `upsert`, kiểm thử semantics replace-by-ID và batch partial failure. Nếu không, dùng staging revision và dọn staging trước khi chạy lại.
+If the `add` adapter throws on duplicate IDs, the job must handle it per defined policy rather than treating all duplicates as unrecoverable errors. If the backend supports `upsert`, test replace-by-ID semantics and partial batch failures. Otherwise, use a staging revision and clear staging before retrying.
 
-## 11. Kiểm thử cập nhật khi chunk count giảm hoặc tăng
+## 11. Testing Updates When Chunk Count Shrinks or Grows
 
-Đây là ca kiểm thử bắt buộc vì nó phát hiện lỗi stale tail chunks.
+This is a mandatory test case because it catches stale tail chunks.
 
-| Ca | Revision trước | Revision sau | Kết quả cần xác nhận |
+| Case | Before revision | After revision | Outcome to verify |
 | --- | ---: | ---: | --- |
-| Nội dung ngắn lại | 8 chunk | 3 chunk | Không còn chunk 3–7 của revision cũ trong tập active |
-| Nội dung dài hơn | 3 chunk | 9 chunk | Đủ 9 chunk mới, không thiếu batch cuối |
-| Số chunk bằng nhau, nội dung đổi | 5 chunk | 5 chunk | Tất cả chunk thuộc revision mới; nội dung cũ không còn active |
-| Cấu hình splitter đổi | 8 chunk | 4 chunk | Chunker version mới active; chunker version cũ bị retire |
-| Parser/OCR đổi | 6 chunk | 7 chunk | Revision pipeline mới được index và kiểm tra provenance |
-| Embedding model đổi | 6 vector model A | 6 vector model B | Không trộn embedding space; index/generation mới được chọn đúng |
+| Content shrinks | 8 chunks | 3 chunks | Chunks 3–7 of old revision no longer in active set |
+| Content grows | 3 chunks | 9 chunks | All 9 new chunks present, no missing final batch |
+| Same chunk count, changed content | 5 chunks | 5 chunks | All chunks belong to new revision; old content no longer active |
+| Splitter config changes | 8 chunks | 4 chunks | New chunker version active; old chunker version retired |
+| Parser/OCR changes | 6 chunks | 7 chunks | New pipeline revision indexed and provenance verified |
+| Embedding model changes | 6 model A vectors | 6 model B vectors | No vector space mixing; new index/generation selected properly |
 
-Đừng chỉ assert `newChunks.size() == expected`. Cần assert trạng thái truy xuất sau update và xác nhận chunk cũ không thể xuất hiện trong query active.
+Do not merely assert `newChunks.size() == expected`. Query retrieval state after the update and verify old chunks can no longer appear in active queries.
 
-## 12. Kiểm thử xóa theo ID và theo filter
+## 12. Testing Delete by ID and Delete by Filter
 
 ### Delete by ID
 
-Tạo một số Document có ID đã biết, thêm vào vector store, gọi `delete(List<String>)`, sau đó kiểm tra chúng không còn trong kết quả. Thử cả ID tồn tại, ID không tồn tại và danh sách rỗng. Vì API bỏ qua ID không tồn tại, gọi lại cùng danh sách phải không tạo lỗi chỉ vì một ID đã bị xóa trước đó.
+Create several Documents with known IDs, add them to the vector store, call `delete(List<String>)`, and verify they no longer appear in results. Test existing IDs, non-existent IDs, and an empty list. Since the API ignores non-existent IDs, invoking it again with the same list must not fail simply because an ID was already deleted.
 
-### Delete by filter
+### Delete by Filter
 
-Tạo dữ liệu có nhiều tenant, source document và revision. Xóa một revision theo filter và xác nhận:
+Seed data across multiple tenants, source documents, and revisions. Delete one revision by filter and verify:
 
-- Revision được chọn không còn trong kết quả.
-- Revision khác của cùng tài liệu vẫn còn nếu chỉ xóa một revision.
-- Tài liệu khác cùng tenant vẫn còn.
-- Tài liệu có cùng source ID logic ở tenant khác vẫn còn.
+- The targeted revision no longer appears in results.
+- Other revisions of the same document remain if only one revision was deleted.
+- Other documents in the same tenant remain.
+- Documents with the same logical source ID in other tenants remain.
 
-Filter test nên kiểm tra cả các field metadata bị thiếu hoặc sai kiểu. Một filter chỉ dựa trên `source_document_id` là không đủ an toàn nếu index dùng chung nhiều tenant.
+Filter tests should also check missing or mistyped metadata fields. A filter relying solely on `source_document_id` is unsafe when multiple tenants share an index.
 
-## 13. Xác minh không còn stale chunk sau mutation
+## 13. Verifying Zero Stale Chunks After Mutation
 
-`VectorStore` API tập trung vào add, delete và similarity search; nó không cung cấp một API portable để liệt kê toàn bộ bản ghi theo ID cho mọi backend. Vì vậy, cách xác minh nên kết hợp manifest và khả năng kiểm tra native của adapter.
+The `VectorStore` API focuses on add, delete, and similarity search; it does not provide a portable API to enumerate every record by ID across all backends. Verification should therefore combine manifests with adapter-native inspection capabilities.
 
-Các lớp xác minh:
+Verification layers:
 
-1. **Manifest check**: số chunk expected, ID đã ghi, ID đã xóa và active revision phải nhất quán.
-2. **Metadata-filter retrieval**: truy vấn với `tenant_id`, `source_document_id` và active `revision_id`; không được trả chunk thuộc revision cũ.
-3. **Unique phrase search**: dùng một cụm từ chỉ xuất hiện trong nội dung cũ; sau update/delete, truy vấn cụm đó trong scope active không được trả chunk cũ.
-4. **Native count/lookup**: nếu backend hỗ trợ exact count hoặc lookup theo metadata/ID, dùng nó để xác minh số vector còn lại.
-5. **Cache check**: đảm bảo cache retrieval/answer không trả context từ revision cũ.
+1. **Manifest check**: expected chunk count, written IDs, deleted IDs, and active revision must be consistent.
+2. **Metadata-filter retrieval**: query with `tenant_id`, `source_document_id`, and active `revision_id`; must never return chunks from old revisions.
+3. **Unique phrase search**: use a phrase present only in the old content; after update/delete, querying that phrase within the active scope must return no old chunks.
+4. **Native count/lookup**: if the backend supports exact counts or lookups by metadata/ID, use them to verify remaining vector counts.
+5. **Cache check**: confirm retrieval/answer caches do not serve context from old revisions.
 
-Similarity search là truy vấn gần đúng và có topK/threshold; một lần search không trả kết quả không tự chứng minh toàn bộ chunk đã bị xóa. Với yêu cầu xóa nghiêm ngặt, cần exact lookup/count từ backend hoặc một manifest có thể đối soát với danh sách ID đã ghi.
+Similarity search is approximate and bounded by `topK`/threshold; a single empty search does not prove all chunks were deleted. For strict deletion requirements, use backend exact lookups/counts or a manifest reconcilable against written ID lists.
 
-## 14. Ví dụ integration test với VectorStore
+## 14. Example Integration Test with VectorStore
 
-Ví dụ dưới đây kiểm tra thao tác delete theo revision metadata. Các Document được tạo với ID và metadata rõ ràng để test không phụ thuộc ID ngẫu nhiên.
+The example below tests deleting by revision metadata. Documents are constructed with explicit IDs and metadata so the test does not depend on random IDs.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -500,173 +500,173 @@ class VectorStoreLifecycleIT {
 }
 ```
 
-Test trên dùng Spring context để inject vector store và tạo ID riêng cho từng lượt chạy. Nó minh họa việc xóa revision cũ mà vẫn giữ revision mới; truy vấn kiểm tra là smoke test, không thay thế exact count/lookup hoặc đối soát manifest. Với backend có eventual consistency, hãy đợi theo cơ chế đồng bộ được adapter hỗ trợ trước khi assert trạng thái cuối. Dữ liệu test cần được dọn sau mỗi lần chạy hoặc dùng namespace riêng để tránh ảnh hưởng giữa các test.
+This test uses the Spring context to inject the vector store and generates unique IDs per run. It demonstrates deleting an old revision while keeping the new one; the verification search acts as a smoke test and does not replace exact counts/lookups or manifest reconciliation. For backends with eventual consistency, wait using the synchronization mechanism supported by the adapter before asserting final state. Clean up test data after each run or isolate tests using dedicated namespaces.
 
-## 15. Kiểm thử partial failure và retry
+## 15. Testing Partial Failures and Retries
 
-Ghi vector theo batch có thể thất bại sau khi backend đã nhận một phần dữ liệu. Không nên mặc định một exception đồng nghĩa không có chunk nào được ghi.
+Batched vector writes can fail after the backend has already persisted part of the data. Never assume an exception means zero chunks were written.
 
-Hãy mô phỏng các điểm lỗi:
+Simulate failure points:
 
-- Reader lỗi giữa tài liệu.
-- Splitter lỗi sau khi xử lý một phần batch.
-- Embedding provider timeout hoặc trả rate limit.
-- `VectorStore.add`/`upsert` lỗi sau một số batch.
-- Delete filter lỗi hoặc timeout.
-- Catalog update thất bại sau khi vector đã ghi.
-- Worker chết sau khi promote nhưng trước khi dọn revision cũ.
+- Reader fails mid-document.
+- Splitter fails after processing part of a batch.
+- Embedding provider times out or returns rate limits.
+- `VectorStore.add`/`upsert` fails after several batches.
+- Filter delete fails or times out.
+- Catalog update fails after vectors were written.
+- Worker crashes after promotion but before cleaning up the old revision.
 
-Với mỗi điểm lỗi, xác định:
+For each failure point, determine:
 
-1. Job state cuối cùng được ghi ở đâu?
-2. Revision nào đang active?
-3. Chunk nào đã được ghi hoặc xóa?
-4. Retry có thể chạy lại an toàn không?
-5. Có thể đối soát expected IDs với actual IDs không?
-6. Có cảnh báo khi stale revision tồn tại quá thời hạn cleanup không?
+1. Where is the final job state recorded?
+2. Which revision is currently active?
+3. Which chunks were written or deleted?
+4. Can the retry execute safely?
+5. Can expected IDs be reconciled against actual IDs?
+6. Is an alert raised when stale revisions outlive the cleanup window?
 
-Nếu backend hỗ trợ upsert replace-by-ID, retry cùng batch có thể an toàn hơn; tuy nhiên, Spring AI `upsert` có thể không được adapter triển khai và batch failure vẫn có thể tạo kết quả một phần. Với `add`, cần chính sách staging cleanup hoặc reconciliation cụ thể.
+If the backend supports replace-by-ID upsert, retrying the same batch is safer; however, Spring AI `upsert` may not be implemented by every adapter and batch failures can still leave partial results. With `add`, implement an explicit staging cleanup or reconciliation policy.
 
-## 16. Kiểm thử cập nhật đồng thời và event đến sai thứ tự
+## 16. Testing Concurrent Updates and Out-of-Order Events
 
-Tạo test có hai job cùng source document:
+Write a test with two jobs targeting the same source document:
 
-| Thời điểm | Job A | Job B | Điều kiện mong đợi |
+| Time | Job A | Job B | Expected condition |
 | --- | --- | --- | --- |
-| T1 | Bắt đầu `v2` | — | `v2` ở staging |
-| T2 | Đang ghi batch | Bắt đầu `v3` | Cả hai có ingest run riêng |
-| T3 | Chưa xong | Ghi xong `v3` | `v3` đủ điều kiện promote |
-| T4 | — | Promote `v3` | Active pointer là `v3` |
-| T5 | Ghi xong muộn `v2` | — | Job A không được promote revision cũ |
+| T1 | Starts `v2` | — | `v2` in staging |
+| T2 | Writing batches | Starts `v3` | Both have separate ingest runs |
+| T3 | Still running | Finishes writing `v3` | `v3` eligible for promotion |
+| T4 | — | Promotes `v3` | Active pointer is `v3` |
+| T5 | Finishes `v2` late | — | Job A must not promote the older revision |
 
-Assertion quan trọng: active revision không bao giờ lùi từ `v3` về `v2`. Có thể dùng source sequence, optimistic locking hoặc compare-and-set trong catalog để đảm bảo điều này.
+Key assertion: the active revision never regresses from `v3` back to `v2`. Enforce this using source sequences, optimistic locking, or compare-and-set in the catalog.
 
-## 17. Kiểm thử tenant isolation khi xóa
+## 17. Testing Tenant Isolation During Deletion
 
-Trong shared vector index, dữ liệu có thể có cùng `source_document_id` ở nhiều tenant. Một filter thiếu `tenant_id` có thể xóa tài liệu của tenant khác.
+In a shared vector index, multiple tenants can have documents with the same `source_document_id`. A filter missing `tenant_id` can delete another tenant's documents.
 
-Test tối thiểu:
+Minimum test:
 
-1. Tạo `tenant-A/doc-1/v1` và `tenant-B/doc-1/v1`.
-2. Xóa `tenant-A/doc-1/v1`.
-3. Xác minh tenant A không còn revision đó.
-4. Xác minh tenant B vẫn còn tài liệu và retrieval vẫn hoạt động.
-5. Thử xóa với tenant ID rỗng hoặc không xác thực; service phải từ chối trước khi gọi vector store.
+1. Seed `tenant-A/doc-1/v1` and `tenant-B/doc-1/v1`.
+2. Delete `tenant-A/doc-1/v1`.
+3. Verify tenant A no longer has that revision.
+4. Verify tenant B still retains its document and retrieval works normally.
+5. Attempt deletion with an empty or unauthenticated tenant ID; the service must reject it before calling the vector store.
 
-Không cho client hoặc model cung cấp filter expression tùy ý để xóa. Filter phải được backend tạo từ danh tính và resource scope đã xác thực.
+Never let clients or models supply arbitrary filter expressions for deletion. Filters must be constructed server-side from authenticated identity and resource scope.
 
-## 18. Kiểm thử cache và các bản sao ngoài vector store
+## 18. Testing Caches and Copies Outside the Vector Store
 
-Ngay cả khi vector store đã xóa đúng, RAG vẫn có thể trả dữ liệu cũ từ:
+Even after the vector store deletes data properly, RAG can still serve stale content from:
 
-- Cache query embedding hoặc kết quả retrieval.
-- Semantic cache lưu câu trả lời theo query tương tự.
-- Cache context hoặc cache response ở API gateway/application.
-- Summary của tài liệu hoặc mục cha được lưu riêng.
-- Full-text index, search engine hoặc knowledge graph.
-- Conversation/session history chứa câu trả lời cũ.
+- Query embedding caches or retrieval result caches.
+- Semantic caches storing answers for similar queries.
+- Context caches or response caches at the API gateway/application tier.
+- Separately stored document or parent-section summaries.
+- Full-text indexes, search engines, or knowledge graphs.
+- Conversation/session history containing old answers.
 
-Khi promote revision mới hoặc xóa tài liệu, phải phát sự kiện invalidation có scope rõ ràng. Cache key nên chứa knowledge base/document revision hoặc generation; nếu cache key chỉ dựa trên query text, response cũ có thể sống lâu hơn revision nguồn.
+When promoting a new revision or deleting a document, emit scoped invalidation events. Cache keys should include the knowledge base/document revision or generation; if a cache key relies solely on query text, stale responses can outlive their source revision.
 
-Test cache cần xác nhận:
+Cache tests should verify:
 
-- Sau update, query tương tự không trả context/answer từ revision cũ.
-- Sau delete, cache bị invalidated hoặc hết hạn theo policy.
-- Event invalidation được retry nếu consumer tạm thời lỗi.
-- Cache của tenant khác không bị xóa nhầm khi xử lý cùng document ID logic.
+- After an update, similar queries do not return context/answers from the old revision.
+- After a delete, cache entries are invalidated or expire per policy.
+- Invalidation events are retried if a consumer temporarily fails.
+- Another tenant's cache is not accidentally invalidated when handling the same logical document ID.
 
-## 19. Bộ kiểm thử vòng đời tài liệu
+## 19. Document Lifecycle Test Suite
 
-Một bộ integration test hoàn chỉnh nên có các nhóm sau:
+A complete integration test suite should cover the following categories:
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test case | Expected outcome |
 | --- | --- | --- |
-| Ingest | Nạp tài liệu lần đầu | Manifest và vector chunk count khớp |
-| Re-ingest | Chạy lại cùng source revision | Không tạo duplicate logic |
-| Update shrink | 8 chunk thành 3 chunk | Không còn stale tail chunks |
-| Update grow | 3 chunk thành 9 chunk | Đủ chunk và metadata mới |
-| Update same count | Cùng số chunk nhưng nội dung khác | Active retrieval chỉ thấy nội dung mới |
-| Splitter change | Chunker version thay đổi | Revision/generation mới được chọn; cũ được retire |
-| Embedding change | Embedding profile thay đổi | Không trộn vector space; index mới được chọn |
-| Delete IDs | Xóa danh sách ID đã biết | ID bị xóa không còn truy xuất |
-| Delete filter | Xóa một revision bằng metadata | Chỉ đúng tenant/source/revision bị xóa |
-| Delete all | Xóa tài liệu và mọi revision | Không còn chunk active hay derived index theo policy |
-| Retry | Job lỗi sau batch một phần rồi chạy lại | Trạng thái cuối nhất quán, không duplicate |
-| Concurrent update | Job cũ hoàn tất sau job mới | Active revision không lùi |
-| Tenant isolation | Hai tenant dùng cùng source ID | Xóa tenant A không ảnh hưởng tenant B |
-| Cache | Update/delete sau khi cache có dữ liệu | Cache cũ không được trả lại |
-| Recovery | Worker restart khi job ở trạng thái trung gian | Job tiếp tục hoặc reconcile an toàn |
+| Ingest | First-time document ingestion | Manifest and vector chunk counts match |
+| Re-ingest | Re-run the same source revision | No logical duplicates created |
+| Update shrink | 8 chunks down to 3 chunks | Zero stale tail chunks remain |
+| Update grow | 3 chunks up to 9 chunks | All chunks and new metadata present |
+| Update same count | Same chunk count, different content | Active retrieval sees only new content |
+| Splitter change | Chunker version changes | New revision/generation selected; old retired |
+| Embedding change | Embedding profile changes | No vector space mixing; new index selected |
+| Delete IDs | Delete a known list of IDs | Deleted IDs no longer retrievable |
+| Delete filter | Delete one revision via metadata | Only target tenant/source/revision deleted |
+| Delete all | Delete document and all revisions | No active chunks or derived indexes remain per policy |
+| Retry | Job fails after partial batch and retries | Final state consistent, zero duplicates |
+| Concurrent update | Older job finishes after newer job | Active revision never regresses |
+| Tenant isolation | Two tenants share the same source ID | Deleting tenant A does not affect tenant B |
+| Cache | Update/delete after cache warm-up | Stale cached responses are never returned |
+| Recovery | Worker restarts mid-job | Job resumes or reconciles safely |
 
-## 20. Chạy test trên vector store adapter thực tế
+## 20. Running Tests Against Real Vector Store Adapters
 
-Unit test với mock `VectorStore` giúp kiểm tra orchestration nhưng không chứng minh backend thật xử lý delete, filter hoặc duplicate ID đúng như kỳ vọng.
+Unit tests with a mocked `VectorStore` verify orchestration, but they do not prove a real backend handles deletes, filters, or duplicate IDs as expected.
 
-Nên có integration test cho adapter đang dùng, ví dụ PGVector, Qdrant, Redis, Elasticsearch, OpenSearch, MongoDB Atlas, Pinecone hoặc backend khác. Test cần xác nhận:
+Include integration tests for the actual adapter in use, such as PGVector, Qdrant, Redis, Elasticsearch, OpenSearch, MongoDB Atlas, Pinecone, or other backends. Tests should verify:
 
-- Schema/index đã được khởi tạo đúng.
-- Metadata field dùng trong filter có kiểu dữ liệu phù hợp.
-- Delete by ID hoạt động với batch và ID không tồn tại.
-- Delete by filter có giới hạn và semantics đúng.
-- Upsert có được hỗ trợ hay ném `UnsupportedOperationException`.
-- Sau delete, native count/lookup và retrieval đều phản ánh trạng thái mới.
-- Batch failure và retry không để lại chunk mồ côi.
+- Schema/index initialization is correct.
+- Metadata fields used in filters have compatible data types.
+- Delete by ID works with batches and non-existent IDs.
+- Delete by filter respects backend limits and semantics.
+- Whether `upsert` is supported or throws `UnsupportedOperationException`.
+- After deletion, both native counts/lookups and retrieval reflect the new state.
+- Batch failures and retries leave no orphaned chunks.
 
-Nếu dùng Testcontainers, khởi tạo backend cô lập cho test suite và xóa dữ liệu theo namespace/collection riêng. Không chạy destructive lifecycle test trên index production.
+When using Testcontainers, spin up an isolated backend for the test suite and clean up data per dedicated namespace/collection. Never run destructive lifecycle tests against production indexes.
 
-## 21. Quan sát job ingest và phát hiện stale chunks
+## 21. Observing Ingest Jobs and Detecting Stale Chunks
 
-Ghi lại số liệu theo `tenant_id`, `source_document_id`, `revision_id` và `ingest_run_id` trong log/tracing có kiểm soát. Không dùng các ID có cardinality cao làm metric label nếu hệ thống metrics không chịu được; lưu chi tiết trong log/audit có quyền truy cập.
+Log metrics and structured events keyed by `tenant_id`, `source_document_id`, `revision_id`, and `ingest_run_id` under access control. Avoid using high-cardinality IDs as metric labels if the metrics backend cannot handle them; keep fine-grained details in access-controlled audit logs.
 
-Metric hữu ích:
+Useful metrics:
 
 - `expected_chunk_count`, `written_chunk_count`, `deleted_chunk_count`.
-- Số batch thành công/thất bại và số lần retry.
-- Thời gian reader, splitter, embedding, vector write và delete.
-- Số revision staging quá thời hạn.
-- Số chunk thuộc revision không còn active.
-- Thời gian từ event update/delete đến khi retrieval không còn thấy dữ liệu cũ.
-- Số lỗi filter/delete/upsert theo adapter.
-- Số cache entry được invalidated.
+- Batch success/failure counts and retry counts.
+- Latency for reader, splitter, embedding, vector write, and delete steps.
+- Count of staging revisions exceeding TTL.
+- Count of chunks belonging to inactive revisions.
+- Propagation delay from update/delete event until retrieval stops seeing old data.
+- Filter/delete/upsert error counts by adapter.
+- Number of invalidated cache entries.
 
-Có thể tạo reconciliation job định kỳ: đọc manifest active, đối chiếu danh sách chunk IDs/metadata với index backend, phát hiện chunk mồ côi và tạo tác vụ cleanup. Reconciliation phải có chế độ dry-run, giới hạn scope, log quyết định và xác nhận tenant/source trước khi xóa.
+You can schedule a periodic reconciliation job: read active manifests, compare chunk ID lists/metadata against the backend index, detect orphaned chunks, and trigger cleanup tasks. Reconciliation must support dry-run mode, scope limits, decision logging, and tenant/source verification prior to deletion.
 
-## 22. Lỗi thường gặp
+## 22. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Câu trả lời còn nội dung cũ sau update | Chỉ add chunk mới, không retire revision cũ | Dùng revision ID và xóa/ẩn revision cũ |
-| Tài liệu ngắn lại nhưng chunk cuối vẫn xuất hiện | Không xóa các chunk index vượt chunk count mới | Xóa theo manifest ID hoặc revision filter |
-| Re-ingest tạo duplicate | ID ngẫu nhiên hoặc dựa vào provider-specific add behavior | Deterministic IDs, upsert được hỗ trợ hoặc staging cleanup |
-| Retry báo duplicate ID | `add` không có semantics upsert | Dùng revision staging và xóa staging trước retry; kiểm tra upsert adapter |
-| Xóa nhầm tenant | Filter thiếu tenant scope | Bắt buộc `tenant_id` trong delete filter và test isolation |
-| Xóa xong vẫn search thấy chunk | Delete async, filter sai, cache cũ hoặc index khác | Kiểm tra native count, manifest, cache và các store dẫn xuất |
-| Update làm tài liệu biến mất tạm thời | Delete old trước khi add new | Staging + validation + active pointer hoặc blue/green |
-| Job cũ ghi đè revision mới | Event đến sai thứ tự, thiếu version fencing | Optimistic locking/sequence/compare-and-set |
-| Manifest báo thành công nhưng thiếu chunk | Batch partial failure không được đối soát | Validate expected count và reconcile IDs |
-| Filter delete chậm | Backend scan hoặc metadata chưa được index | Tối ưu index/filter hoặc dùng manifest ID list |
-| Upsert không chạy | Adapter không implement `upsert` | Kiểm tra support; dùng API backend hoặc chiến lược delete/add có kiểm soát |
+| Answers still contain old content after update | Only added new chunks without retiring old revision | Use revision IDs and delete/hide old revisions |
+| Document shrank but trailing chunks still appear | Chunks beyond new chunk count were never deleted | Delete by manifest ID list or revision filter |
+| Re-ingestion creates duplicates | Random IDs or relying on provider-specific `add` behavior | Use deterministic IDs, supported `upsert`, or staging cleanup |
+| Retry throws duplicate ID errors | `add` lacks upsert semantics | Use staging revisions and clear staging before retry; check adapter upsert support |
+| Wrong tenant deleted | Filter lacks tenant scope | Enforce `tenant_id` in delete filters and test isolation |
+| Chunks still searchable after deletion | Async delete, wrong filter, stale cache, or secondary index | Check native counts, manifests, caches, and derived stores |
+| Update causes document to vanish temporarily | Deleting old before adding new | Use staging + validation + active pointer or blue/green |
+| Old job overwrites new revision | Out-of-order events, missing version fencing | Use optimistic locking/sequences/compare-and-set |
+| Manifest reports success while chunks are missing | Partial batch failure not reconciled | Validate expected counts and reconcile IDs |
+| Filter delete is slow | Backend full scan or unindexed metadata | Optimize indexes/filters or delete by manifest ID list |
+| Upsert fails to run | Adapter does not implement `upsert` | Check support; use backend native API or controlled delete/add strategy |
 
-## 23. Quy trình triển khai đề xuất
+## 23. Recommended Implementation Workflow
 
-1. Chuẩn hóa `tenant_id`, `source_document_id`, revision và pipeline version.
-2. Sinh chunk ID xác định; lưu manifest với expected count và danh sách ID.
-3. Dùng `DocumentReader` và `DocumentTransformer` để tạo chunk; giữ metadata nguồn.
-4. Chọn `add`, `upsert` được hỗ trợ hoặc staging revision theo semantics backend.
-5. Ghi theo batch và cập nhật trạng thái ingest job/outbox.
-6. Kiểm tra count, ID, metadata, content hash và retrieval smoke test.
-7. Promote revision/generation bằng active pointer có kiểm soát concurrency.
-8. Retire và xóa revision cũ theo ID hoặc filter tenant/source/revision.
-9. Với delete, tạo tombstone trước rồi dọn vector và các bản sao dẫn xuất.
-10. Invalidate cache và kiểm tra search không còn stale content.
-11. Chạy integration test trên vector store adapter thực tế.
-12. Chạy reconciliation định kỳ và theo dõi stale chunk metrics.
+1. Standardize `tenant_id`, `source_document_id`, revision, and pipeline version.
+2. Generate deterministic chunk IDs; store a manifest with expected count and ID list.
+3. Use `DocumentReader` and `DocumentTransformer` to create chunks while preserving source metadata.
+4. Choose `add`, supported `upsert`, or staging revisions according to backend semantics.
+5. Write in batches and update ingest job/outbox state.
+6. Verify counts, IDs, metadata, content hashes, and run a retrieval smoke test.
+7. Promote the revision/generation via an active pointer with concurrency control.
+8. Retire and delete old revisions by ID or tenant/source/revision filter.
+9. For deletions, write a tombstone first, then clean up vectors and derived copies.
+10. Invalidate caches and verify search no longer returns stale content.
+11. Run integration tests against real vector store adapters.
+12. Run periodic reconciliation and monitor stale chunk metrics.
 
-Kiểm thử nạp lại, cập nhật và xóa tài liệu phải chứng minh trạng thái cuối của index, manifest và retrieval nhất quán. Khi chunk ID có revision, job ingest idempotent, thao tác xóa có scope chính xác và quá trình promote được kiểm soát, hệ thống có thể cập nhật tri thức mà không để các đoạn cũ tiếp tục ảnh hưởng đến câu trả lời RAG.
+Testing re-ingestion, updates, and deletions must prove that the final state of the index, manifest, and retrieval is consistent. When chunk IDs are revision-scoped, ingest jobs are idempotent, delete operations are strictly scoped, and promotions are concurrency-controlled, the system can update knowledge without letting stale segments corrupt RAG answers.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter` và cách ghi Document vào vector store.
-- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `add`, `upsert`, `delete`, metadata filter và versioning use case.
-- [Spring AI 2.1.x API — VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): semantics `add`, `upsert`, delete theo ID và filter.
-- [Spring AI 2.1.0 — Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): filter expression, partitioning shared index và xóa theo filter.
-- [Spring AI 2.1.x API — VectorStoreRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStoreRetriever.html): interface retrieval chỉ đọc, tách khỏi thao tác mutation.
+- [Spring AI 2.1.0 — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, and writing Documents to a vector store.
+- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `add`, `upsert`, `delete`, metadata filters, and versioning use cases.
+- [Spring AI 2.1.x API — VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): semantics of `add`, `upsert`, and delete by ID or filter.
+- [Spring AI 2.1.0 — Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): filter expressions, partitioning shared indexes, and deleting by filter.
+- [Spring AI 2.1.x API — VectorStoreRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStoreRetriever.html): read-only retrieval interface separated from mutation operations.

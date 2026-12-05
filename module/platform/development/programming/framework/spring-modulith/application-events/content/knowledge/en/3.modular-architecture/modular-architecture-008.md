@@ -1,51 +1,51 @@
-# Module sở hữu hành vi trong kiến trúc Spring Modulith
+# Module Behavior Ownership in Spring Modulith Architecture
 
-## 1. Ý nghĩa của việc module sở hữu hành vi
+## 1. What module behavior ownership means
 
-Trong kiến trúc theo module, việc chia mã nguồn thành các package như `order`, `inventory`, `payment` hay `notification` mới chỉ là bước đầu. Một module có ranh giới rõ ràng phải **sở hữu cả những quyết định nghiệp vụ và thao tác làm thay đổi trạng thái thuộc phạm vi của nó**. Module khác có thể yêu cầu một kết quả hoặc phản ứng trước một sự kiện, nhưng không nên tự thực thi quy tắc nội bộ thay cho module sở hữu.
+In a modular architecture, splitting source code into packages such as `order`, `inventory`, `payment`, or `notification` is only the first step. A module with clear boundaries must **own both the business decisions and the state-mutating operations within its scope**. Other modules may request an outcome or react to an event, but should not execute internal rules on behalf of the owning module.
 
-Ví dụ, trong hệ thống bán hàng:
+For example, in an e-commerce system:
 
-- `order` quyết định một đơn hàng có được tạo, hủy hoặc chuyển trạng thái hay không;
-- `inventory` quyết định một yêu cầu giữ hàng có thể được đáp ứng và cập nhật lượng tồn như thế nào;
-- `notification` quyết định nội dung, kênh và thời điểm gửi thông báo;
-- `payment` quyết định một giao dịch thanh toán đã được ghi nhận hợp lệ hay chưa.
+- `order` decides whether an order may be created, canceled, or transitioned in status;
+- `inventory` decides whether a reservation request can be fulfilled and how stock quantities are updated;
+- `notification` decides the content, channel, and timing for sending notifications;
+- `payment` decides whether a payment transaction has been validly recorded.
 
-Nếu `order` tự sửa số lượng tồn kho bằng repository của `inventory`, hành vi giữ hàng thực tế đã bị chuyển ra khỏi nơi có trách nhiệm bảo vệ nó. Chỉ cần quy tắc tồn kho thay đổi, nhiều module có thể phải sửa theo; việc kiểm soát tính nhất quán và thử nghiệm cũng khó hơn.
+If `order` directly modifies stock quantities using `inventory`'s repository, the stock-reservation behavior has effectively been moved out of the module responsible for protecting it. Whenever inventory rules change, multiple modules may have to be edited; maintaining consistency and testing also become harder.
 
-Bài học thuộc chương **Kiến trúc theo module**, trong phạm vi **SPRING_MODULITH_APPLICATION_EVENTS**: tổ chức giao tiếp giữa các module Spring Modulith bằng **application events** để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Nguyên tắc sở hữu hành vi giải thích vì sao publisher, listener, xử lý sau commit, event publication registry, retry, kiểm thử và quan sát sự kiện cần được đặt đúng trách nhiệm.
+This lesson belongs to the **Modular Architecture** chapter within **SPRING_MODULITH_APPLICATION_EVENTS**: organizing communication between Spring Modulith modules using **application events** to reduce coupling and protect business boundaries. The principle of behavior ownership explains why publishers, listeners, post-commit processing, the Event Publication Registry, retries, testing, and event observability must be placed in the right responsibilities.
 
-### Sau bài này, bạn có thể
+### After this lesson, you will be able to
 
-1. Xác định module nào chịu trách nhiệm thực hiện một hành vi nghiệp vụ và bảo vệ các bất biến liên quan.
-2. Phân biệt sở hữu hành vi với vị trí đặt class, sở hữu dữ liệu và điều phối quy trình.
-3. Nhận diện và sửa thiết kế nơi một module thao tác trực tiếp vào nội bộ module khác.
-4. Thiết kế giao tiếp qua API công khai và application event mà không chuyển quyền quyết định nghiệp vụ sang module nhận sự kiện.
-5. Liên hệ quyền sở hữu hành vi với transaction, idempotency, xử lý lỗi và kiểm thử Spring Modulith.
+1. Identify which module is responsible for executing a business behavior and protecting its invariants.
+2. Distinguish behavior ownership from class placement, data ownership, and workflow orchestration.
+3. Spot and fix designs where one module directly manipulates another module's internals.
+4. Design communication via public APIs and application events without shifting business decision authority to event-receiving modules.
+5. Connect behavior ownership with transactions, idempotency, error handling, and Spring Modulith testing.
 
-## 2. Hành vi nghiệp vụ bao gồm những gì?
+## 2. What does business behavior include?
 
-**Hành vi** không đơn thuần là tên một method. Đó là một thao tác có ý nghĩa trong miền nghiệp vụ, thường bao gồm kiểm tra điều kiện, thay đổi trạng thái và bảo đảm các ràng buộc.
+**Behavior** is not merely a method name. It is a meaningful operation in the business domain, typically involving precondition checks, state transitions, and enforcing constraints.
 
-| Hành vi | Module sở hữu | Quy tắc cần bảo vệ | Kết quả có thể công khai |
+| Behavior | Owning module | Rules to protect | Results that can be exposed |
 | --- | --- | --- | --- |
-| Tạo đơn hàng | `order` | Đơn có dòng hàng hợp lệ, trạng thái khởi tạo đúng | Mã đơn; sự kiện `OrderSubmitted` |
-| Hủy đơn hàng | `order` | Không hủy đơn đã giao thành công hoặc vượt chính sách hủy | Trạng thái hủy; sự kiện `OrderCancelled` |
-| Giữ tồn kho | `inventory` | Không giữ vượt lượng tồn khả dụng; không giữ lặp một yêu cầu | Kết quả giữ hàng; sự kiện kết quả nếu cần |
-| Ghi nhận thanh toán | `payment` | Mã giao dịch không được ghi nhận hai lần | Trạng thái thanh toán; sự kiện `PaymentCaptured` |
-| Gửi xác nhận | `notification` | Chọn mẫu/kênh gửi, chống gửi trùng theo chính sách | Trạng thái gửi thông báo |
+| Create order | `order` | Order has valid line items and proper initial status | Order ID; `OrderSubmitted` event |
+| Cancel order | `order` | Cannot cancel shipped orders or violate cancellation policy | Canceled status; `OrderCancelled` event |
+| Reserve stock | `inventory` | Never reserve beyond available stock; never double-reserve one request | Reservation outcome; result event if needed |
+| Record payment | `payment` | Transaction ID cannot be recorded twice | Payment status; `PaymentCaptured` event |
+| Send confirmation | `notification` | Choose template/channel; prevent duplicate sends per policy | Notification delivery status |
 
-Ba khái niệm thường đi cùng nhau:
+Three concepts typically go hand in hand:
 
-- **Sở hữu dữ liệu:** module nắm quyền đọc/ghi và diễn giải mô hình dữ liệu thuộc miền của mình. Ví dụ `inventory` quản lý stock ledger và reservation; việc dùng chung database vật lý không chuyển quyền này cho `order`.
-- **Sở hữu hành vi:** module quyết định cách kiểm tra và cập nhật trạng thái, chẳng hạn `inventory.reserve(...)` bảo đảm số lượng có thể giữ và tính idempotent.
-- **Sở hữu hợp đồng giao tiếp:** module xác định phần thông tin và cách yêu cầu mà bên ngoài được phép sử dụng, chẳng hạn API công khai hoặc sự kiện `OrderSubmitted`.
+- **Data ownership:** a module controls reading/writing and interpreting the data model of its domain. For instance, `inventory` manages the stock ledger and reservations; sharing a physical database does not transfer this ownership to `order`.
+- **Behavior ownership:** a module decides how to validate and update state—for example, `inventory.reserve(...)` enforces reservable quantity and idempotency.
+- **Communication contract ownership:** a module defines what information and request shapes external callers may use, such as a public API or the `OrderSubmitted` event.
 
-Các loại sở hữu này liên quan chặt chẽ, nhưng không đồng nhất. Một module có thể cung cấp dữ liệu đọc cho module khác qua API mà vẫn giữ độc quyền điều chỉnh trạng thái. Cũng có những hành vi phải phối hợp qua nhiều module; khi ấy cần một thành phần điều phối, còn quy tắc và thay đổi trạng thái chi tiết vẫn nằm ở module tương ứng.
+These forms of ownership are closely related, yet not identical. A module can expose read data to another module via an API while keeping exclusive authority to mutate state. There are also behaviors that coordinate across multiple modules; in such cases, an orchestrating component is needed, while detailed rules and state updates remain inside their respective modules.
 
-## 3. Vì sao chia package theo lớp kỹ thuật chưa đủ?
+## 3. Why is splitting packages by technical layers not enough?
 
-Một cấu trúc thường gặp trong ứng dụng monolith là:
+A common structure in monolithic applications looks like this:
 
 ```text
 com.example.shop
@@ -58,20 +58,20 @@ com.example.shop
 └── entity/
 ```
 
-Ở cấu trúc này, lớp của mọi miền nghiệp vụ cùng nằm trong các package kỹ thuật. Developer dễ import repository hoặc entity của miền khác và thực hiện nghiệp vụ ở bất cứ service nào.
+In this structure, classes from every business domain sit together in technical packages. Developers easily import repositories or entities from other domains and implement business rules in whichever service is convenient.
 
-Với cách chia theo năng lực nghiệp vụ, mỗi module chứa phần ứng dụng, miền nghiệp vụ và lưu trữ mà nó sở hữu:
+When splitting by business capability, each module encapsulates the application, domain, and persistence layers it owns:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── order/
-│   ├── OrderSubmitted.java          # Sự kiện công khai
-│   ├── OrderOperations.java         # API công khai (nếu cần)
+│   ├── OrderSubmitted.java          # Public event
+│   ├── OrderOperations.java         # Public API (if needed)
 │   └── internal/
-│       ├── CheckoutService.java     # Điều phối use case của Order
-│       ├── Order.java               # Quy tắc/trạng thái của đơn
-│       └── OrderRepository.java     # Lưu trữ riêng của Order
+│       ├── CheckoutService.java     # Orchestrates Order use case
+│       ├── Order.java               # Order rules/state
+│       └── OrderRepository.java     # Private persistence for Order
 ├── inventory/
 │   └── internal/
 │       ├── OrderSubmittedListener.java
@@ -84,16 +84,16 @@ com.example.shop
         └── NotificationService.java
 ```
 
-Trong cấu trúc mặc định của Spring Modulith, các package trực tiếp bên dưới package gốc ứng dụng thường được xác định là **application modules**. Những kiểu đặt tại package gốc của module tạo thành API mặc định; những package con như `internal` được dùng cho triển khai nội bộ, trừ khi chủ động công khai thông qua **named interface**. Điều đó giúp việc kiểm tra phụ thuộc thể hiện được ranh giới đã thiết kế.
+In Spring Modulith's default layout, packages directly beneath the application's root package are typically identified as **application modules**. Types placed in a module's root package form its default API; subpackages such as `internal` hold internal implementations unless deliberately exposed via a **named interface**. That allows dependency verification to reflect the designed boundaries.
 
-> Module nghiệp vụ không nhất thiết là Gradle subproject, Maven module hay microservice. Các module Spring Modulith vẫn có thể chạy trong cùng JVM và cùng ứng dụng Spring Boot. Ranh giới được bảo vệ bởi thiết kế API, quy ước và kiểm tra kiến trúc.
+> A business module does not have to be a Gradle subproject, Maven module, or microservice. Spring Modulith modules can still run in the same JVM and the same Spring Boot application. Boundaries are enforced through API design, conventions, and architectural checks.
 
-## 4. Dấu hiệu một module đang chiếm hành vi của module khác
+## 4. Signs a module is taking over another module's behavior
 
-Giả sử `order` nhận yêu cầu đặt hàng và tự sửa tồn kho như sau:
+Suppose `order` accepts an order request and updates stock itself like this:
 
 ```java
-// Minh họa thiết kế sai: lớp thuộc order biết repository nội bộ inventory.
+// Anti-pattern illustration: a class in order knows inventory's internal repository.
 @Service
 class CheckoutService {
     private final OrderRepository orders;
@@ -110,39 +110,39 @@ class CheckoutService {
 }
 ```
 
-Vấn đề không nằm ở việc phép trừ khó hay dễ. Đoạn code làm cho `order` chịu trách nhiệm bảo vệ bất biến của `inventory`, dù `inventory` mới là nơi biết thế nào là tồn khả dụng, tồn đã giữ, giới hạn đặt trước, khóa cạnh tranh và chính sách hết hàng.
+The issue is not whether subtraction is simple or complex. The snippet makes `order` responsible for protecting `inventory`'s invariants, even though `inventory` is the module that knows what constitutes available stock, reserved stock, reservation limits, concurrency locking, and out-of-stock policies.
 
-Thiết kế này dẫn đến ít nhất bốn rủi ro:
+This design introduces at least four risks:
 
-1. **Rò rỉ quy tắc:** Logic tồn kho phải được sao chép vào các use case đặt hàng, hủy hàng hoặc đổi hàng.
-2. **Rò rỉ dữ liệu:** `order` phụ thuộc vào entity/schema lưu trữ của `inventory`.
-3. **Khó bảo vệ đồng thời:** Hai service có thể cập nhật cùng số lượng theo những cơ chế locking khác nhau.
-4. **Khó thay đổi:** Khi `inventory` chuyển sang reservation ledger, những caller ghi trực tiếp vào stock phải sửa toàn bộ.
+1. **Rule leakage:** inventory logic must be duplicated across ordering, cancellation, and exchange use cases.
+2. **Data leakage:** `order` depends on `inventory`'s storage entities and schema.
+3. **Concurrency hazards:** two services may update the same quantities using incompatible locking mechanisms.
+4. **Hard to evolve:** when `inventory` switches to a reservation ledger, every caller writing directly to stock must be rewritten.
 
-Thao tác đọc chéo repository cũng là dấu hiệu cần xem lại, ngay cả khi không sửa dữ liệu: một màn hình cần thông tin tồn kho nên gọi API đọc công khai hoặc dùng read model phù hợp, thay vì tự suy diễn cấu trúc lưu trữ của module khác.
+Cross-repository reads are also a warning sign worth reviewing, even without writes: a screen needing inventory details should call a public read API or use an appropriate read model rather than inferring another module's storage layout.
 
-### Câu hỏi xác định chủ sở hữu
+### Questions to identify the owner
 
-Với mỗi thao tác, hãy tự hỏi:
+For each operation, ask yourself:
 
-- **Ai có đủ ngữ cảnh để quyết định điều kiện hợp lệ?** Module ấy thường phải giữ quy tắc.
-- **Trạng thái nào thay đổi?** Module sở hữu trạng thái phải chịu trách nhiệm cho thay đổi đó.
-- **Nếu chính sách thay đổi, code ở đâu cần sửa?** Lý tưởng là chủ yếu trong module sở hữu.
-- **Ai có quyền từ chối yêu cầu?** Nếu `inventory` có thể từ chối giữ hàng thì `inventory` phải thực thi kiểm tra.
-- **Có module nào chỉ cần biết kết quả?** Khi đó, hãy cung cấp kết quả qua API/event thay vì mở nội bộ.
+- **Who has enough context to validate the rule?** That module should usually hold the rule.
+- **Whose state changes?** The module owning that state must be accountable for the change.
+- **If the policy changes, where should code change?** Ideally mostly inside the owning module.
+- **Who has the authority to reject the request?** If `inventory` can reject stock reservation, `inventory` must execute the check.
+- **Does another module only need to know the outcome?** If so, expose the outcome via an API or event rather than opening internals.
 
-## 5. Giữ hành vi bên trong module, công khai ý định hoặc sự thật
+## 5. Keep behavior inside the module, expose intent or facts
 
-Các module có hai cách giao tiếp phổ biến, tùy yêu cầu nghiệp vụ:
+Modules have two common communication styles, depending on business needs:
 
-| Cơ chế | Ý nghĩa | Phù hợp khi |
+| Mechanism | Meaning | Suitable when |
 | --- | --- | --- |
-| Gọi API công khai đồng bộ | Bên gọi gửi yêu cầu và cần kết quả trả về ngay | Phải kiểm tra điều kiện trước khi hoàn thành use case |
-| Application event | Bên phát thông báo một sự thật đã xảy ra, listener tự quyết định phản ứng | Các module khác có thể xử lý sau commit, độc lập với bên phát |
+| Synchronous public API call | Caller sends a request and needs an immediate return value | Preconditions must be checked before completing the use case |
+| Application event | Publisher announces a fact that occurred; listeners decide their reactions | Other modules can process after commit, independently of the publisher |
 
-Trong cả hai trường hợp, module **nhận yêu cầu vẫn sở hữu cách thực hiện**. `order` có thể gọi `inventory.reserve(...)` qua một interface được công khai nếu kết quả giữ hàng là điều kiện phải xác nhận ngay. Hoặc `order` có thể phát `OrderSubmitted`, rồi `inventory` tự giữ hàng sau commit nếu đơn hàng được phép chuyển qua trạng thái `PENDING_STOCK`.
+In both cases, the **receiving module still owns how the work is executed**. `order` can call `inventory.reserve(...)` through an exposed interface if reservation success must be confirmed immediately. Or `order` can publish `OrderSubmitted`, letting `inventory` reserve stock after commit when the order is allowed to enter a `PENDING_STOCK` state.
 
-### 5.1. Ví dụ domain event có payload ổn định
+### 5.1. Example domain event with a stable payload
 
 ```java
 // com/example/shop/order/OrderSubmitted.java
@@ -161,11 +161,11 @@ public record OrderSubmitted(UUID orderId, List<Line> lines) {
 }
 ```
 
-`OrderSubmitted` có nghĩa là **đơn hàng đã được tiếp nhận để xử lý**; nó không khẳng định tồn kho đã được giữ. Sự kiện mô tả sự thật nghiệp vụ của `order` và chỉ mang dữ liệu snapshot cần thiết. Không truyền entity JPA hay reference đến một service đang sống trong bộ nhớ qua ranh giới module.
+`OrderSubmitted` means **the order has been accepted for processing**; it does not assert that stock has been reserved. The event describes a business fact owned by `order` and carries only the required snapshot data. Never pass JPA entities or references to live in-memory services across module boundaries.
 
-Trong ví dụ này, record được công khai tại `com.example.shop.order` nên các listener của module khác có thể dùng nó như hợp đồng. Dữ liệu cần được validate lúc tạo đơn (mã SKU, số lượng dương, tập dòng hàng không rỗng). `List.copyOf` tạo bản sao danh sách và ngăn sửa cấu trúc danh sách, nhưng **không tự thay thế validation nghiệp vụ**.
+In this example, the record is exposed in `com.example.shop.order` so listeners in other modules can use it as a contract. Data must be validated when creating the order (SKU ID, positive quantity, non-empty line items). `List.copyOf` copies the list and prevents structural mutation, yet **does not replace business validation**.
 
-### 5.2. `order` chịu trách nhiệm tiếp nhận đơn và phát event
+### 5.2. `order` is responsible for accepting the order and publishing the event
 
 ```java
 // com/example/shop/order/internal/CheckoutService.java
@@ -188,7 +188,7 @@ class CheckoutService {
 
     @Transactional
     public void submit(CheckoutCommand command) {
-        // Order.submit() kiểm tra điều kiện đơn hàng và tạo PENDING_STOCK.
+        // Order.submit() validates order preconditions and creates PENDING_STOCK.
         Order order = Order.submit(command);
         orders.save(order);
 
@@ -202,11 +202,11 @@ class CheckoutService {
 }
 ```
 
-`Order`, `OrderRepository` và `CheckoutCommand` là các kiểu minh họa thuộc `order.internal`, được giả định đã khai báo trong ví dụ ứng dụng. Đoạn code cho thấy **vị trí đặt trách nhiệm**, không phải một dự án có thể biên dịch độc lập chỉ bằng các đoạn trích.
+`Order`, `OrderRepository`, and `CheckoutCommand` are illustrative types inside `order.internal`, assumed to be declared in the sample application. The snippet shows **where responsibility belongs**, not a standalone compilable project from excerpts alone.
 
-Điểm chính: `Order.submit(command)` kiểm tra quy tắc tạo đơn và đặt trạng thái ban đầu. `CheckoutService` điều phối use case, lưu trạng thái sở hữu bởi `order` và phát sự kiện. Nó không gọi `inventory.internal.StockRepository` và không định nghĩa cách giữ tồn kho.
+Key point: `Order.submit(command)` enforces order-creation rules and sets the initial state. `CheckoutService` coordinates the use case, persists state owned by `order`, and publishes the event. It does not call `inventory.internal.StockRepository` and does not define how stock is reserved.
 
-### 5.3. `inventory` tự quyết định và thực hiện giữ hàng
+### 5.3. `inventory` decides and executes stock reservation itself
 
 ```java
 // com/example/shop/inventory/internal/OrderSubmittedListener.java
@@ -236,11 +236,11 @@ class OrderSubmittedListener {
 }
 ```
 
-`ReservationLine` và `StockReservationService` là các kiểu nội bộ do `inventory` tự định nghĩa. Listener chuyển dữ liệu từ hợp đồng event sang mô hình của `inventory`; phần kiểm tra tồn, locking, ghi reservation và xử lý trùng nằm trong `reserveOnce(...)`. Cách này giúp module phát không biết cấu trúc và thuật toán giữ hàng.
+`ReservationLine` and `StockReservationService` are internal types defined by `inventory`. The listener translates data from the event contract into `inventory`'s own model; stock checks, locking, writing reservations, and deduplication reside in `reserveOnce(...)`. This keeps the publishing module unaware of stock storage structures and reservation algorithms.
 
-Trong cấu hình Spring Modulith phù hợp, `@ApplicationModuleListener` xử lý sự kiện **bất đồng bộ sau khi giao dịch phát event commit thành công**, thường trong một transaction riêng. Đây là lý do `order` phải có trạng thái trung gian như `PENDING_STOCK`: sau khi tạo đơn thành công, `inventory` có thể chưa xử lý xong.
+Under an appropriate Spring Modulith configuration, `@ApplicationModuleListener` processes events **asynchronously after the event-publishing transaction commits successfully**, typically in a separate transaction. This is why `order` needs an intermediate state like `PENDING_STOCK`: right after creating the order succeeds, `inventory` may not have finished yet.
 
-Ví dụ luồng nghiệp vụ:
+Business flow example:
 
 ```mermaid
 sequenceDiagram
@@ -249,122 +249,122 @@ sequenceDiagram
     participant E as Application event
     participant I as Inventory module
     C->>O: submitOrder()
-    O->>O: Validate, lưu PENDING_STOCK
+    O->>O: Validate, save PENDING_STOCK
     O->>E: publish OrderSubmitted
-    O-->>C: Commit, trả mã đơn
-    Note over E,I: Sau commit
+    O-->>C: Commit, return order ID
+    Note over E,I: Post-commit
     E-->>I: OrderSubmitted
-    I->>I: Kiểm tra tồn, ghi reservation
+    I->>I: Check stock, write reservation
 ```
 
-Sơ đồ mô tả đường đi sự kiện, **không ngụ ý các module đã trở thành những microservice**. Trong ví dụ này, `inventory` phụ thuộc vào kiểu sự kiện công khai của `order`; `order` không phụ thuộc vào implementation của `inventory`. Đó là chiều phụ thuộc tĩnh cần xem khi kiểm tra kiến trúc.
+The diagram shows the event path and **does not imply modules have become microservices**. In this example, `inventory` depends on `order`'s public event type; `order` does not depend on `inventory`'s implementation. That is the static dependency direction to examine during architecture verification.
 
-## 6. Phân biệt quy tắc nghiệp vụ, application service và điều phối liên module
+## 6. Distinguish business rules, application services, and cross-module orchestration
 
-Đặt đúng chủ sở hữu không có nghĩa là phải nhét toàn bộ hành vi vào một entity duy nhất. Bên trong một module, các trách nhiệm có thể chia tiếp:
+Assigning the right owner does not mean cramming all behavior into a single entity. Inside a module, responsibilities can be subdivided further:
 
-| Thành phần | Trách nhiệm | Ví dụ trong `inventory` |
+| Component | Responsibility | Example in `inventory` |
 | --- | --- | --- |
-| Domain entity/aggregate | Bảo vệ trạng thái và bất biến của một đối tượng nghiệp vụ | Reservation không chuyển sang `RESERVED` nếu số lượng không hợp lệ |
-| Domain service | Thực hiện quy tắc cần phối hợp nhiều đối tượng miền | Tính khả năng giữ hàng từ stock ledger và reservation |
-| Application service | Điều phối use case, transaction và các thành phần nội bộ | Nhận lệnh giữ hàng, kiểm tra quyền, gọi domain service, lưu kết quả |
-| Event listener/adapter | Chuyển hợp đồng bên ngoài thành use case của module | Nhận `OrderSubmitted`, ánh xạ sang `ReservationLine` |
-| Repository | Đọc/ghi persistence theo nhu cầu của module sở hữu | `StockRepository`, `ReservationRepository` |
+| Domain entity/aggregate | Protect state and invariants of a business object | A reservation does not transition to `RESERVED` if quantity is invalid |
+| Domain service | Execute rules coordinating multiple domain objects | Compute reservable capacity from stock ledger and existing reservations |
+| Application service | Coordinate use case, transactions, and internal components | Receive reservation request, verify permissions, invoke domain service, save outcome |
+| Event listener/adapter | Translate external contracts into the module's use case | Receive `OrderSubmitted`, map to `ReservationLine` |
+| Repository | Read/write persistence per the owning module's needs | `StockRepository`, `ReservationRepository` |
 
-Nguyên tắc cốt lõi là **toàn bộ chuỗi trách nhiệm ấy thuộc module nghiệp vụ phù hợp**. Một use case có thể dùng nhiều class nội bộ mà vẫn giữ ranh giới sạch.
+The core principle is that **the entire chain of responsibilities belongs to the appropriate business module**. One use case can use several internal classes while still keeping clean boundaries.
 
-### 6.1. Ví dụ bảo vệ bất biến ngay tại chủ sở hữu
+### 6.1. Example: enforcing invariants directly inside the owner
 
 ```java
-// Đoạn minh họa domain behavior thuộc order.internal
+// Illustrative domain behavior inside order.internal
 void cancel() {
     if (status == OrderStatus.SHIPPED) {
-        throw new IllegalStateException("Không thể hủy đơn đã giao");
+        throw new IllegalStateException("Cannot cancel a shipped order");
     }
     if (status == OrderStatus.CANCELLED) {
-        return; // Chính sách riêng: hủy lặp không gây thay đổi mới
+        return; // Explicit policy: repeated cancellation causes no new change
     }
     status = OrderStatus.CANCELLED;
 }
 ```
 
-`Order` tự bảo vệ chính sách hủy. Controller, listener hoặc module khác không được sửa trực tiếp `order.status` để vượt qua logic này. Khi có nhiều rule hoặc phối hợp entity, `order` vẫn có thể chuyển logic qua domain service nội bộ, miễn chủ sở hữu và hợp đồng rõ ràng.
+`Order` protects its own cancellation policy. Controllers, listeners, or other modules must never mutate `order.status` directly to bypass this logic. When rules multiply or span entities, `order` can move logic into an internal domain service as long as ownership and contracts remain clear.
 
-### 6.2. Ai sở hữu quy trình đi qua nhiều module?
+### 6.2. Who owns a workflow spanning multiple modules?
 
-Một hành trình đặt hàng có thể gồm tiếp nhận đơn, giữ hàng, thanh toán và thông báo. Không module nào tự nhiên sở hữu hết mọi quy tắc chỉ vì nó khởi phát hành trình.
+An order journey may cover order intake, stock reservation, payment, and notification. No module automatically owns every rule just because it initiates the journey.
 
-Nếu yêu cầu nghiệp vụ đòi hỏi phối hợp nhiều kết quả, có thể tạo **process manager / application orchestrator** cho quy trình đó. Thành phần này sở hữu trình tự, trạng thái điều phối, timeout và xử lý bù; nó không được tự sửa entity của các module khác. Ví dụ, tiến trình điều phối có thể yêu cầu `inventory` giữ hàng và yêu cầu `payment` thu tiền thông qua hợp đồng công khai.
+If business requirements demand coordinating multiple outcomes, you can create a **process manager / application orchestrator** for that workflow. This component owns sequencing, coordination state, timeouts, and compensation; it must never directly manipulate entities of other modules. For example, the orchestrator can ask `inventory` to reserve stock and `payment` to capture funds via public contracts.
 
-Một thiết kế publish/subscribe thuần sự kiện cũng có thể phù hợp nếu các module chỉ phản ứng độc lập và quy trình có trạng thái rõ ràng. Đừng tạo thêm orchestrator khi quy trình chưa cần phối hợp phức tạp; cũng đừng ép event thành cơ chế request/response đồng bộ nếu bên gọi phải biết kết quả ngay.
+A pure event publish/subscribe design can also work when modules merely react independently and the workflow has clear states. Do not introduce an orchestrator when a workflow does not yet need complex coordination; equally, do not force events into a synchronous request/response mechanism when the caller needs the result right away.
 
-## 7. Kết quả bất đồng bộ vẫn phải có chủ sở hữu
+## 7. Asynchronous outcomes still need an owner
 
-Giả sử `inventory` nhận `OrderSubmitted` nhưng không đủ hàng. `inventory` là nơi đưa ra kết luận *không thể giữ đủ số lượng*. Còn `order` sở hữu quyết định đơn hàng được chuyển sang trạng thái nào sau khi nhận kết luận đó.
+Suppose `inventory` receives `OrderSubmitted` but lacks enough stock. `inventory` is the module that concludes *sufficient quantity cannot be reserved*. Meanwhile, `order` owns the decision of which status the order transitions to after receiving that conclusion.
 
-Có thể thiết kế các trạng thái của `order` như sau:
+`order` states can be designed like this:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_STOCK: submit
-    PENDING_STOCK --> CONFIRMED: giữ hàng thành công
-    PENDING_STOCK --> REJECTED: không đủ hàng
-    PENDING_STOCK --> EXPIRED: hết thời hạn chờ
-    CONFIRMED --> CANCELLED: hủy hợp lệ
+    PENDING_STOCK --> CONFIRMED: stock reserved
+    PENDING_STOCK --> REJECTED: insufficient stock
+    PENDING_STOCK --> EXPIRED: wait timeout expired
+    CONFIRMED --> CANCELLED: valid cancellation
 ```
 
-**Phân chia quyết định:** `inventory` quyết định kết quả giữ hàng; `order` quyết định cách đổi trạng thái đơn hàng theo kết quả. Việc `inventory` tự chạy `UPDATE orders SET status = ...` sẽ xâm phạm chủ sở hữu `order` ngay cả khi hai module đang dùng chung một database.
+**Split of decisions:** `inventory` decides the stock reservation outcome; `order` decides how to transition order status based on that outcome. Having `inventory` execute `UPDATE orders SET status = ...` directly trespasses on `order`'s ownership even when both modules share one database.
 
-Nếu cần truyền kết quả ngược lại, phải thiết kế hợp đồng cẩn thận. Chẳng hạn, `inventory` có thể phát một sự kiện kết quả và một module điều phối tiếp nhận để yêu cầu cập nhật đơn hàng qua API công khai. **Không tự động đặt listener ở `order` import event thuộc `inventory`** khi `inventory` đã import `OrderSubmitted` từ `order`: điều đó có thể tạo chu trình phụ thuộc tĩnh. Hãy chọn ranh giới event API, hướng dependency hoặc thành phần điều phối sao cho đồ thị phụ thuộc module hợp lệ.
+If outcomes must flow back, design the contract carefully. For instance, `inventory` can emit an outcome event that a coordinating module receives to request an order update via a public API. **Do not blindly put a listener in `order` that imports an event from `inventory`** when `inventory` already imports `OrderSubmitted` from `order`: that can create a static dependency cycle. Structure event APIs, dependency directions, or coordinating components so the module dependency graph remains acyclic.
 
-Ở phạm vi một use case đơn giản, nếu việc giữ hàng phải hoàn tất trước khi tạo đơn, một API đồng bộ của `inventory` có thể dễ diễn đạt hơn. Quy tắc nghiệp vụ, yêu cầu transaction và khả năng rollback quyết định lựa chọn; không có yêu cầu mọi giao tiếp xuyên module phải dùng event.
+For a simple use case where stock reservation must complete before creating the order, a synchronous `inventory` API may be clearer to express. Business rules, transaction needs, and rollback requirements determine the choice; there is no rule that every cross-module interaction must use events.
 
-## 8. Sở hữu hành vi và độ tin cậy của application event
+## 8. Behavior ownership and application event reliability
 
-Việc tách trách nhiệm chỉ tạo ra ranh giới đúng về mặt thiết kế. Để cơ chế bất đồng bộ an toàn, module nhận cần tự bảo vệ hành vi khi event thất bại, bị phát lại hoặc đến muộn.
+Separating responsibilities only creates a sound design boundary. To make asynchronous execution safe, the receiving module must protect its behavior when events fail, are redelivered, or arrive late.
 
-### 8.1. Idempotency thuộc module thực thi
+### 8.1. Idempotency belongs to the executing module
 
-`inventory.reserveOnce(orderId, lines)` cần có ý nghĩa: với cùng một yêu cầu hợp lệ, **không giữ hàng hai lần**. Ví dụ, module có thể lưu `orderId` làm khóa idempotency của reservation và dùng ràng buộc unique ở database để ngăn hai xử lý đồng thời ghi trùng. Chỉ kiểm tra `existsByOrderId()` trước khi ghi mà không có ràng buộc giao dịch/unique có thể vẫn bị race condition.
+`inventory.reserveOnce(orderId, lines)` must mean: for the same valid request, **never reserve stock twice**. For example, the module can store `orderId` as the reservation idempotency key and enforce a database unique constraint to prevent concurrent executions from writing duplicates. Checking `existsByOrderId()` before inserting without transactional/unique guarantees remains vulnerable to race conditions.
 
-Một tiêu chí thiết kế hữu ích:
+A useful design criterion:
 
 ```text
-Lần 1:  OrderSubmitted(42) -> giữ 3 sản phẩm -> reservation(42) thành công
-Lần 2:  OrderSubmitted(42) -> tìm thấy reservation(42) -> không trừ tồn lần nữa
+Attempt 1: OrderSubmitted(42) -> reserve 3 items -> reservation(42) succeeds
+Attempt 2: OrderSubmitted(42) -> finds reservation(42) -> does not deduct stock again
 ```
 
-Nếu kết quả cũ và payload lần mới không nhất quán, đó là trường hợp cần xử lý bất thường, không nên lặng lẽ ghi đè dữ liệu. Chính `inventory` là nơi xác định phản ứng phù hợp.
+If the prior outcome and the new payload conflict, that is an anomaly to handle explicitly rather than silently overwriting data. `inventory` itself determines the right response.
 
-### 8.2. Commit của publisher khác với thành công của listener
+### 8.2. Publisher commit differs from listener success
 
-- Publisher của `order` cần phát event trong ngữ cảnh nghiệp vụ đúng; nếu transaction gốc rollback, listener sau commit không nên xử lý như thể đơn đã được ghi nhận.
-- Listener của `inventory` có thể thất bại sau khi `order` đã commit. Vì vậy không được giả định nhận được mã đơn đồng nghĩa tồn kho đã được giữ.
-- Listener thường chạy transaction riêng; việc nó thất bại không tự động rollback transaction đã commit của `order`.
-- Nếu xử lý thành công nhưng việc ghi nhận hoàn tất gặp lỗi, event có thể được xử lý lại. Quy tắc idempotency bảo vệ kết quả kinh doanh trong trường hợp đó.
+- `order`'s publisher must emit events in the right business context; if the source transaction rolls back, post-commit listeners must not behave as if the order was recorded.
+- `inventory`'s listener can fail after `order` has committed. Therefore, receiving an order ID must never be assumed to mean stock has already been reserved.
+- Listeners typically run in a separate transaction; their failure does not automatically roll back `order`'s committed transaction.
+- If processing succeeds yet recording completion fails, the event may be reprocessed. Idempotency rules protect business outcomes in that case.
 
-### 8.3. Event Publication Registry và retry
+### 8.3. Event Publication Registry and retries
 
-Spring Modulith có cơ chế **Event Publication Registry** hỗ trợ theo dõi publication cho các transactional listener khi được bật với thành phần lưu trữ phù hợp. Registry cho phép quan sát publication chưa được đánh dấu hoàn tất và hỗ trợ xử lý lại theo chiến lược/cấu hình được ứng dụng lựa chọn. Không nên coi `publishEvent(...)` đơn lẻ là cơ chế durable messaging bảo đảm giao chính xác một lần.
+Spring Modulith provides the **Event Publication Registry** to track publications for transactional listeners when enabled with a compatible persistence component. The registry allows inspecting publications not yet marked completed and supports reprocessing according to the application's chosen strategy and configuration. Never treat a bare `publishEvent(...)` call as durable messaging guaranteeing exactly-once delivery.
 
-Quyền sở hữu vẫn được giữ khi có retry: hệ thống có thể kích hoạt xử lý lại `OrderSubmitted`, nhưng chỉ module `inventory` quyết định cách tái thực thi giữ hàng, kiểm tra trạng thái đã xử lý và đánh dấu lỗi nghiệp vụ. Không đặt một tác vụ sửa trực tiếp bảng `inventory` trong module `order` để “cứu” một listener thất bại.
+Ownership remains intact during retries: the infrastructure may trigger reprocessing of `OrderSubmitted`, yet only `inventory` decides how to re-execute stock reservation, check already-processed status, and record business failures. Do not place a job inside `order` that directly patches `inventory` tables to "rescue" a failed listener.
 
-### 8.4. Quan sát theo chủ sở hữu
+### 8.4. Ownership-aligned observability
 
-Các tín hiệu nên theo dõi gồm:
+Signals worth monitoring include:
 
-| Tín hiệu | Chủ thể chịu trách nhiệm điều tra | Ý nghĩa |
+| Signal | Party responsible for investigating | Meaning |
 | --- | --- | --- |
-| Đơn ở `PENDING_STOCK` quá lâu | Quy trình order/điều phối | Thiếu kết quả giữ hàng hoặc chưa có hành động timeout |
-| Publication chưa hoàn tất | Người vận hành luồng event và listener liên quan | Có thể cần phục hồi hoặc xử lý lỗi |
-| Reservation trùng theo `orderId` | `inventory` | Kiểm tra idempotency và tính đồng thời |
-| Số lượt gửi email bất thường | `notification` | Kiểm tra chống trùng và retry thông báo |
+| Order stuck in `PENDING_STOCK` too long | Order/orchestration workflow | Missing reservation outcome or missing timeout handling |
+| Incomplete publications | Event-flow operators and relevant listener owners | May require recovery or error handling |
+| Duplicate reservation attempts by `orderId` | `inventory` | Check idempotency and concurrency handling |
+| Abnormal email send counts | `notification` | Check deduplication and notification retries |
 
-Đặt log/tracing cùng `eventId` hoặc `orderId` giúp đối chiếu luồng giữa các module. Cần phân biệt **lỗi giao/nhận event**, **lỗi kỹ thuật có thể retry** và **từ chối nghiệp vụ hợp lệ** như không đủ hàng: ba tình huống này không nên có chung cách phục hồi.
+Including `eventId` or `orderId` in logs and traces correlates flows across modules. Distinguish **event delivery/receipt errors**, **retryable technical errors**, and **valid business rejections** such as insufficient stock: these three cases should not share the same recovery path.
 
-## 9. Kiểm tra ranh giới bằng Spring Modulith
+## 9. Verifying boundaries with Spring Modulith
 
-Một module “tự nhận” sở hữu hành vi nhưng vẫn cho mọi class import nội bộ sẽ khó giữ thiết kế lâu dài. Spring Modulith cung cấp mô hình `ApplicationModules` để xác minh cấu trúc module:
+A module that "claims" behavior ownership while still allowing arbitrary imports of its internals is hard to sustain long-term. Spring Modulith provides the `ApplicationModules` model to verify module structure:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -379,9 +379,9 @@ class ArchitectureTests {
 }
 ```
 
-Trong ví dụ, `ShopApplication` thuộc package gốc `com.example.shop`. `verify()` hỗ trợ phát hiện các vi phạm ranh giới như module tham chiếu vào phần nội bộ của module khác và các chu trình phụ thuộc không hợp lệ theo mô hình Spring Modulith.
+In this example, `ShopApplication` belongs to the root package `com.example.shop`. `verify()` detects boundary violations such as a module referencing internals of another module and invalid dependency cycles under the Spring Modulith model.
 
-Khi muốn chỉ cho phép phụ thuộc vào một bề mặt giao tiếp cụ thể, có thể công khai **named interface**. Ví dụ tách các event của `order` sang package `order.events`:
+When you want to permit dependencies on only a specific interface surface, expose a **named interface**. For example, extract `order`'s events into `order.events`:
 
 ```java
 // com/example/shop/order/events/package-info.java
@@ -397,42 +397,42 @@ package com.example.shop.order.events;
 package com.example.shop.inventory;
 ```
 
-Trong phương án này, `OrderSubmitted` cần được **chuyển sang** `com.example.shop.order.events`, và listener import đường dẫn mới. Đây là phương án tổ chức thay thế cho sự kiện ở package gốc trong mục 5, không phải hai phiên bản class cần tồn tại đồng thời. Nếu `inventory` còn cần hợp đồng công khai khác của `order`, thiết kế các dependency được phép một cách tường minh.
+In this approach, `OrderSubmitted` should be **moved to** `com.example.shop.order.events`, and listeners import the new path. This is an alternative layout to placing events in the root package in Section 5, not two versions of the class existing simultaneously. If `inventory` also needs another public contract from `order`, declare allowed dependencies explicitly.
 
-Kiểm tra kiến trúc vẫn chưa chứng minh mọi bất biến và quy trình bất đồng bộ hoạt động đúng. Cần kiểm thử đúng nơi sở hữu trách nhiệm:
+Architecture checks still do not prove all invariants and asynchronous workflows behave correctly. Test where each responsibility is owned:
 
-1. **Unit test `order`:** lệnh hủy đơn đã giao bị từ chối, lệnh tạo đơn thiếu dòng hàng không hợp lệ; event chỉ có thông tin cần công bố.
-2. **Unit test `inventory`:** không giữ quá tồn khả dụng; phát lại cùng `orderId` không tạo reservation thứ hai; hai yêu cầu đồng thời không vượt giới hạn tồn.
-3. **Module/integration test:** `order` phát đúng `OrderSubmitted`; `inventory` nhận đúng event qua listener sau commit và xử lý trong transaction phù hợp.
-4. **Failure test:** mô phỏng listener gặp lỗi rồi được xử lý lại; xác nhận trạng thái nghiệp vụ không bị ghi trùng và có cách khôi phục rõ ràng.
-5. **Architecture test:** cố ý import `inventory.internal.StockRepository` trong `order` và quan sát phép xác minh ranh giới phát hiện vi phạm.
+1. **`order` unit tests:** canceling a shipped order is rejected, orders without line items are invalid; events contain only publishable data.
+2. **`inventory` unit tests:** cannot reserve beyond available stock; replaying the same `orderId` does not create a second reservation; concurrent requests do not exceed available stock.
+3. **Module/integration tests:** `order` emits the expected `OrderSubmitted`; `inventory` receives it via its post-commit listener and processes it in an appropriate transaction.
+4. **Failure tests:** simulate a listener error followed by reprocessing; confirm business state is not duplicated and a clear recovery path exists.
+5. **Architecture tests:** intentionally import `inventory.internal.StockRepository` inside `order` and observe boundary verification catching the violation.
 
-Spring Modulith còn hỗ trợ kiểm thử ở phạm vi application module và kiểm tra sự kiện; mức độ cô lập và cách cung cấp dependency cần dựa vào cấu trúc ứng dụng thực tế. Đừng thay kiểm thử hành vi bằng mỗi `ApplicationModules.verify()`.
+Spring Modulith also supports application-module-scoped testing and event testing; isolation levels and dependency wiring depend on your actual application structure. Never substitute `ApplicationModules.verify()` alone for behavioral tests.
 
-## 10. Bài tập thực hành: phân quyền sở hữu khi phát triển tính năng hoàn hàng
+## 10. Hands-on exercise: assigning ownership for a returns feature
 
-**Bối cảnh:** Hệ thống bổ sung tính năng khách yêu cầu hoàn hàng. Đơn phải ở trạng thái hợp lệ, kho tiếp nhận lại hàng, thanh toán hoàn tiền và người dùng nhận thông báo.
+**Context:** The system adds a customer return-request feature. The order must be in a valid state, inventory receives returned goods back, payment issues a refund, and the user receives a notification.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định module sở hữu hành vi `requestReturn`, `receiveReturnedGoods`, `refundPayment` và `sendRefundNotification`.
-2. Vẽ ranh giới package. Mỗi module đặt repository, domain rule và application service của mình bên trong `internal`.
-3. Đề xuất ít nhất một sự kiện ở thì quá khứ, ví dụ `ReturnRequested` hoặc `RefundCompleted`, có payload không chứa JPA entity.
-4. Chỉ ra bước nào cần kết quả đồng bộ và bước nào có thể xảy ra sau commit; đặt trạng thái chờ cho các bước bất đồng bộ.
-5. Mô tả tình huống sự kiện hoàn hàng bị nhận hai lần, hoàn tiền thất bại và người dùng gửi yêu cầu trùng nhau. Ai có quyền bảo vệ mỗi bất biến?
-6. Viết bài kiểm tra `ApplicationModules.of(ShopApplication.class).verify()` và một kiểm thử nghiệp vụ về chống xử lý trùng.
+1. Identify the modules owning `requestReturn`, `receiveReturnedGoods`, `refundPayment`, and `sendRefundNotification`.
+2. Sketch package boundaries. Each module puts its repository, domain rules, and application service inside `internal`.
+3. Propose at least one past-tense event, such as `ReturnRequested` or `RefundCompleted`, whose payload contains no JPA entities.
+4. Indicate which steps need synchronous results and which can happen post-commit; introduce waiting states for asynchronous steps.
+5. Describe scenarios where the return event is received twice, refund fails, and the user submits duplicate requests. Who has the authority to protect each invariant?
+6. Write an `ApplicationModules.of(ShopApplication.class).verify()` test and a business test for duplicate-processing prevention.
 
-Một cách phân quyền hợp lý là `order` chịu trách nhiệm chính sách yêu cầu trả hàng và trạng thái đơn; `inventory` xác nhận tiếp nhận và điều chỉnh kho; `payment` bảo vệ việc hoàn tiền đúng một lần theo khóa nghiệp vụ; `notification` gửi tin. Thành phần điều phối, nếu cần, quản lý thứ tự và trạng thái hành trình hoàn hàng nhưng không thao tác trực tiếp entity của bốn module.
+A reasonable split of authority is `order` owning return policy and order status; `inventory` confirming receipt and adjusting stock; `payment` protecting once-only refunds per business key; and `notification` sending messages. A coordinating component, if needed, manages sequencing and return-journey status without directly manipulating entities of the four modules.
 
-**Tự đánh giá:** Nếu thay chính sách hoàn tiền, phần lớn thay đổi có nằm ở `payment` không? Nếu thay mô hình kho, `order` có phải import repository mới không? Nếu thêm gửi push notification, có phải sửa publisher của `order` không? Càng ít yêu cầu sửa vượt ranh giới, quyền sở hữu hành vi càng rõ.
+**Self-check:** If the refund policy changes, do most changes stay inside `payment`? If the inventory model changes, does `order` have to import a new repository? If push notifications are added, must `order`'s publisher change? The fewer cross-boundary edits required, the clearer your behavior ownership.
 
-## 11. Các nguyên tắc cần ghi nhớ
+## 11. Principles to remember
 
-- Một module sở hữu **quyết định, bất biến và thay đổi trạng thái** của miền nghiệp vụ mà nó phụ trách; nó có thể tổ chức những trách nhiệm đó giữa entity, domain service và application service.
-- Chỉ công khai **hợp đồng cần thiết**. Code của module khác không nên đọc/ghi trực tiếp repository, entity hoặc implementation nội bộ.
-- Application event mô tả **sự thật đã xảy ra**; bên nhận tự quyết định hành vi phù hợp. Publisher không cần biết các listener.
-- Bất đồng bộ sau commit tạo ra khoảng thời gian trạng thái chưa đồng bộ. Quy trình cần trạng thái chờ, kết quả thất bại, timeout và cách xử lý lại được định nghĩa rõ.
-- Publication registry, retry và quan sát hỗ trợ vận hành sự kiện đáng tin cậy, còn module sở hữu hành vi phải bảo vệ **idempotency** và các bất biến của mình.
-- Kiểm tra kiến trúc bằng Spring Modulith giúp giữ bề mặt giao tiếp sạch; kiểm thử nghiệp vụ và giao dịch mới chứng minh các quy tắc hoạt động đúng.
+- A module owns **decisions, invariants, and state mutations** for the business domain it oversees; it can organize those responsibilities across entities, domain services, and application services.
+- Expose only **necessary contracts**. Code in other modules should not read/write another module's repositories, entities, or internal implementations directly.
+- Application events describe **facts that occurred**; consumers decide appropriate behaviors on their own. Publishers do not need to know listeners.
+- Asynchronous post-commit processing introduces windows where state is temporarily unsynchronized. Workflows need explicit pending states, failure outcomes, timeouts, and reprocessing rules.
+- The Publication Registry, retries, and observability support reliable event operations, while the behavior-owning module must enforce **idempotency** and its own invariants.
+- Architecture verification with Spring Modulith keeps communication surfaces clean; business and transaction tests are what prove rules work properly.
 
-Khi các quyền sở hữu này rõ ràng, hệ thống có thể thêm hoặc thay đổi listener mà ít tác động đến module phát, giữ nguyên trách nhiệm nghiệp vụ của từng module và phát triển một modular monolith dễ bảo trì hơn.
+When these ownership boundaries are clear, the system can add or modify listeners with minimal impact on publishing modules, preserve each module's business accountability, and grow into a more maintainable modular monolith.

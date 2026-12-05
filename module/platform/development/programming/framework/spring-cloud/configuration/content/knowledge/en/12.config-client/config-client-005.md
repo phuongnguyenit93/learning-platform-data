@@ -1,28 +1,28 @@
-# Quá trình nạp profile mặc định rồi nạp profile được kích hoạt
+# Loading the Default Profile Followed by Active Profiles
 
-Khi một ứng dụng Spring Boot dùng Spring Cloud Config Client, cấu hình từ xa thường được nạp theo hai giai đoạn trong Config Data API: client lấy cấu hình nền với profile `default`, sau đó lấy cấu hình dành cho các profile đang hoạt động như `dev`, `staging` hoặc `prod`. Cách nạp này giúp ứng dụng có một bộ giá trị chung trước khi áp dụng các giá trị chuyên biệt cho môi trường.
+When a Spring Boot application uses Spring Cloud Config Client, remote configuration is typically loaded in two phases in the Config Data API: the client fetches base configuration with the `default` profile, and then fetches configuration for active profiles such as `dev`, `staging`, or `prod`. This loading approach gives the application a shared base set of values before applying environment-specific values.
 
-Để hiểu đúng quá trình, cần phân biệt profile `default` dùng làm cấu hình nền với danh sách active profile của Spring Boot. Khi ứng dụng kích hoạt `prod`, điều đó không có nghĩa `default` cũng trở thành một active profile. Config Client vẫn có thể truy vấn cấu hình nền `default` trước, rồi truy vấn profile `prod` để bổ sung và ghi đè các giá trị phù hợp.
+To understand the process properly, distinguish the `default` profile used for base configuration from Spring Boot's active profile list. When an application activates `prod`, that does not mean `default` also becomes an active profile. Config Client can still query the base `default` profile first, and then query the `prod` profile to supplement and override the appropriate values.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Config Client nạp cấu hình nền theo profile `default` trước khi nạp cấu hình của active profile.
-- Phân biệt default profile của Spring Boot với active profile như `dev` hoặc `prod`.
-- Mô tả các bước từ lúc ứng dụng khởi động, đọc `spring.config.import`, xác định profile đến lúc bind cấu hình vào bean.
-- Tổ chức các tệp cấu hình dùng chung và theo profile trong Git repository.
-- Hiểu cách giá trị theo profile ghi đè giá trị nền và cách nhiều active profile tương tác.
-- Cấu hình Config Client bằng Config Data API và xử lý trường hợp Config Server không truy cập được.
-- Chẩn đoán lỗi khi client gửi sai application/profile hoặc không nhận được cấu hình mong muốn.
+- Explain why Config Client loads base configuration under the `default` profile before loading configuration for active profiles.
+- Distinguish Spring Boot's default profile from active profiles such as `dev` or `prod`.
+- Describe the steps from application startup, reading `spring.config.import`, determining profiles, to binding configuration into beans.
+- Organize shared and profile-specific configuration files in a Git repository.
+- Understand how profile-specific values override base values and how multiple active profiles interact.
+- Configure Config Client using the Config Data API and handle cases where Config Server is unreachable.
+- Diagnose errors when the client sends the wrong application/profile or fails to receive the expected configuration.
 
-## 2. Hai khái niệm cần phân biệt: default profile và active profile
+## 2. Two Concepts to Distinguish: default profile and active profile
 
 ### Default profile
 
-Spring Boot có profile mặc định tên là `default`. Khi ứng dụng không kích hoạt profile nào, profile mặc định được dùng. Có thể thay tên profile mặc định bằng thuộc tính `spring.profiles.default`.
+Spring Boot has a default profile named `default`. When an application activates no profiles, the default profile is used. You can change the default profile name with the `spring.profiles.default` property.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -30,11 +30,11 @@ spring:
     default: local
 ```
 
-Nếu không có active profile khác, ứng dụng sử dụng `local` làm profile mặc định theo cấu hình trên. Đây là quy tắc profile của Spring Boot.
+If no other active profile is set, the application uses `local` as the default profile per the configuration above. This is Spring Boot's profile rule.
 
 ### Active profile
 
-Active profile xác định nhóm cấu hình đang áp dụng cho một lần chạy. Ví dụ:
+An active profile specifies the configuration group currently applied for a run. Example:
 
 ```yaml
 spring:
@@ -42,9 +42,9 @@ spring:
     active: prod
 ```
 
-Ứng dụng sẽ hoạt động với profile `prod`. Giá trị này thường được truyền qua file cấu hình, biến môi trường `SPRING_PROFILES_ACTIVE` hoặc tham số dòng lệnh.
+The application will run with the `prod` profile. This value is typically passed via a configuration file, the `SPRING_PROFILES_ACTIVE` environment variable, or a command-line argument.
 
-Có thể kích hoạt nhiều profile:
+Multiple profiles can be activated:
 
 ```yaml
 spring:
@@ -52,21 +52,21 @@ spring:
     active: prod,region-apac
 ```
 
-Khi có nhiều profile, Spring Boot áp dụng các nguồn cấu hình theo thứ tự profile. Nếu nhiều profile cùng khai báo một khóa, profile xuất hiện sau trong danh sách active thường có độ ưu tiên cao hơn đối với khóa trùng nhau.
+When multiple profiles are active, Spring Boot applies configuration sources in profile order. If multiple profiles declare the same key, a profile appearing later in the active list normally has higher precedence for the duplicate key.
 
-### Vì sao vẫn có bước nạp `default` khi đã active `prod`?
+### Why is there still a `default` loading step when `prod` is active?
 
-Trong luồng Config Data của Spring Cloud Config Client, client truy vấn cấu hình nền theo profile `default` trước, rồi truy vấn cấu hình theo các active profile. Đây là cách lấy nhiều lớp cấu hình từ Config Server. Nó không đồng nghĩa với việc `default` được thêm vào danh sách active profile của ứng dụng.
+In Spring Cloud Config Client's Config Data flow, the client queries base configuration under the `default` profile first, and then queries configuration under the active profiles. This is a way of fetching multiple configuration layers from Config Server. It does not mean `default` is added to the application's active profile list.
 
-Có thể hình dung:
+You can think of it as:
 
-- `default`: cung cấp giá trị nền để các ứng dụng dùng chung.
-- `prod`: cung cấp giá trị riêng khi ứng dụng chạy production.
-- `region-apac`: cung cấp phần ghi đè hoặc bổ sung theo khu vực.
+- `default`: provides base values shared across applications.
+- `prod`: provides values specific to when the application runs in production.
+- `region-apac`: provides region-specific overrides or additions.
 
-## 3. Luồng nạp cấu hình từ lúc khởi động
+## 3. Configuration Loading Flow from Startup
 
-Với Config Data API, ứng dụng thường khai báo `spring.config.import` để kết nối Config Server. Quá trình khái quát như sau:
+With the Config Data API, an application typically declares `spring.config.import` to connect to Config Server. The overall process is as follows:
 
 ```mermaid
 sequenceDiagram
@@ -74,37 +74,37 @@ sequenceDiagram
     participant Boot as Spring Boot Config Data
     participant Server as Config Server
     participant Git as Git Repository
-    App->>Boot: Khởi động, đọc cấu hình sớm
-    Boot->>Boot: Xác định application name và Config Data import
-    Boot->>Server: Yêu cầu cấu hình application/default/label
-    Server->>Git: Đọc cấu hình nền
-    Git-->>Server: application.yml và cấu hình ứng dụng
-    Server-->>Boot: Environment nền
-    Boot->>Boot: Xác định active profiles
-    Boot->>Server: Yêu cầu cấu hình application/{active profiles}/label
-    Server->>Git: Đọc tệp theo active profile
-    Git-->>Server: Cấu hình profile-specific
-    Server-->>Boot: Environment theo profile
-    Boot->>Boot: Hợp nhất property sources và xác định giá trị hiệu lực
-    Boot->>App: Bind cấu hình vào Environment và bean
+    App->>Boot: Start up, read early configuration
+    Boot->>Boot: Determine application name and Config Data import
+    Boot->>Server: Request configuration application/default/label
+    Server->>Git: Read base configuration
+    Git-->>Server: application.yml and application config
+    Server-->>Boot: Base Environment
+    Boot->>Boot: Determine active profiles
+    Boot->>Server: Request configuration application/{active profiles}/label
+    Server->>Git: Read files for active profiles
+    Git-->>Server: Profile-specific configuration
+    Server-->>Boot: Profile-specific Environment
+    Boot->>Boot: Merge property sources and resolve effective values
+    Boot->>App: Bind configuration into Environment and beans
 ```
 
-Các bước chính:
+Main steps:
 
-1. Ứng dụng bắt đầu khởi động và đọc các nguồn cấu hình sớm cần thiết để biết tên ứng dụng, địa chỉ Config Server và Config Data import.
-2. Config Client lấy cấu hình nền theo profile `default` từ Config Server.
-3. Spring Boot xác định các active profile sau khi xử lý các nguồn cấu hình liên quan.
-4. Config Client yêu cầu cấu hình theo các active profile, ví dụ `prod` hoặc `prod,region-apac`.
-5. Spring Boot kết hợp các property source theo quy tắc Config Data và thứ tự ưu tiên.
-6. Các thuộc tính hiệu lực được sử dụng trong `Environment`, sau đó bind vào `@ConfigurationProperties`, `@Value` và các thành phần cần cấu hình.
+1. The application starts up and reads the early configuration sources needed to determine the application name, Config Server address, and Config Data import.
+2. Config Client fetches base configuration under the `default` profile from Config Server.
+3. Spring Boot determines the active profiles after processing the relevant configuration sources.
+4. Config Client requests configuration for the active profiles, such as `prod` or `prod,region-apac`.
+5. Spring Boot combines property sources according to Config Data rules and precedence order.
+6. Effective properties are used in `Environment`, then bound into `@ConfigurationProperties`, `@Value`, and configurable components.
 
-Số request và chi tiết xử lý có thể phụ thuộc phiên bản Spring Cloud Config, cách cấu hình import và các profile được kích hoạt. Khi cần chẩn đoán, hãy quan sát log Config Client và request thực tế đến Config Server thay vì giả định mọi phiên bản có cùng số request.
+Request counts and processing details may depend on the Spring Cloud Config version, how imports are configured, and which profiles are activated. When diagnosing issues, inspect Config Client logs and actual requests to Config Server rather than assuming every version makes the exact same number of requests.
 
-## 4. Cấu hình Config Client bằng Config Data API
+## 4. Configuring Config Client with the Config Data API
 
-Với các phiên bản Spring Boot hiện đại, cách cấu hình được khuyến nghị là dùng `spring.config.import`.
+With modern Spring Boot versions, the recommended configuration approach is using `spring.config.import`.
 
-Ví dụ ứng dụng `order-service` chạy ở production:
+Example of `order-service` running in production:
 
 ```yaml
 spring:
@@ -116,9 +116,9 @@ spring:
     import: "configserver:http://localhost:8888"
 ```
 
-Client dùng `order-service` làm application name và kết nối Config Server tại `http://localhost:8888`. Khi khởi động, client lấy cấu hình nền rồi lấy cấu hình theo profile `prod`.
+The client uses `order-service` as the application name and connects to Config Server at `http://localhost:8888`. At startup, the client fetches base configuration and then fetches configuration for the `prod` profile.
 
-Nếu Config Server không phải phụ thuộc bắt buộc để ứng dụng khởi động, có thể thêm tiền tố `optional:`:
+If Config Server is not a mandatory dependency for the application to start, you can add the `optional:` prefix:
 
 ```yaml
 spring:
@@ -126,13 +126,13 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Khi import là optional, ứng dụng có thể tiếp tục khởi động nếu Config Server không truy cập được. Chỉ nên dùng khi ứng dụng có cấu hình dự phòng an toàn và vẫn hoạt động đúng nếu thiếu cấu hình từ xa. Với các giá trị bắt buộc như URL dịch vụ thanh toán hoặc thông số kết nối database production, việc bỏ qua Config Server có thể khiến ứng dụng khởi động với cấu hình sai; trong trường hợp đó nên để lỗi được phát hiện ngay khi khởi động.
+When the import is optional, the application can continue starting up if Config Server is unreachable. Use this only when the application has safe fallback configuration and still operates properly without remote configuration. For mandatory values such as payment service URLs or production database connection parameters, skipping Config Server could cause the application to start with wrong configuration; in that case, let the error be detected immediately at startup.
 
-Nếu cần cấu hình timeout, retry hoặc label, đặt chúng trong namespace `spring.cloud.config` theo phiên bản Spring Cloud đang sử dụng. Các giá trị như application name, địa chỉ server và import phải có sẵn đủ sớm để client có thể tạo request đầu tiên.
+If timeout, retry, or label needs to be configured, place them in the `spring.cloud.config` namespace according to the Spring Cloud version in use. Values such as application name, server address, and import must be available early enough for the client to make the initial request.
 
-## 5. Tổ chức file trong Git repository
+## 5. Organizing Files in a Git Repository
 
-Một repository có thể tổ chức cấu hình nền và cấu hình theo profile như sau:
+A repository can organize base configuration and profile-specific configuration as follows:
 
 ```text
 config-repo/
@@ -145,16 +145,16 @@ config-repo/
 └── payment-service.yml
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `application.yml`: thuộc tính nền dùng chung cho các ứng dụng.
-- `application-prod.yml`: thuộc tính chung khi ứng dụng chạy profile `prod`.
-- `application-region-apac.yml`: thuộc tính chung theo profile khu vực.
-- `order-service.yml`: thuộc tính riêng của `order-service`, không phụ thuộc profile cụ thể.
-- `order-service-prod.yml`: thuộc tính riêng của `order-service` khi chạy production.
-- `order-service-region-apac.yml`: thuộc tính riêng theo khu vực của `order-service`.
+- `application.yml`: shared base properties for applications.
+- `application-prod.yml`: shared properties when applications run with the `prod` profile.
+- `application-region-apac.yml`: shared properties for the regional profile.
+- `order-service.yml`: properties specific to `order-service`, independent of a specific profile.
+- `order-service-prod.yml`: properties specific to `order-service` when running in production.
+- `order-service-region-apac.yml`: region-specific properties for `order-service`.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 platform:
@@ -165,7 +165,7 @@ platform:
     level: INFO
 ```
 
-Ví dụ `order-service.yml`:
+Example `order-service.yml`:
 
 ```yaml
 order:
@@ -173,7 +173,7 @@ order:
     max-batch-size: 50
 ```
 
-Ví dụ `order-service-prod.yml`:
+Example `order-service-prod.yml`:
 
 ```yaml
 spring:
@@ -189,13 +189,13 @@ order:
     max-batch-size: 100
 ```
 
-Khi `order-service` chạy profile `prod`, các giá trị chung và riêng của ứng dụng được tổng hợp cùng phần cấu hình production. Giá trị `platform.http.read-timeout` trong tệp profile có thể ghi đè giá trị nền `5s`; `connect-timeout` vẫn được lấy từ cấu hình nền nếu không có nguồn nào khác ghi đè.
+When `order-service` runs with the `prod` profile, shared and application-specific values are combined along with the production configuration. The `platform.http.read-timeout` value in the profile file can override the base value `5s`; `connect-timeout` continues to come from base configuration if no other source overrides it.
 
-Không cần sao chép toàn bộ cấu hình nền vào mọi tệp profile. Chỉ khai báo các khóa thực sự cần khác biệt để giảm trùng lặp và tránh sai lệch giữa môi trường.
+Do not copy the entire base configuration into every profile file. Declare only the keys that genuinely need to differ to reduce duplication and prevent drift across environments.
 
-## 6. Ví dụ quá trình nạp `default` rồi `prod`
+## 6. Example of Loading `default` Then `prod`
 
-Giả sử client có:
+Suppose the client has:
 
 ```yaml
 spring:
@@ -207,9 +207,9 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Ở giai đoạn nạp nền, client yêu cầu cấu hình `order-service` với profile `default`. Server có thể trả về các nguồn như `application.yml` và `order-service.yml`.
+During the base loading phase, the client requests configuration for `order-service` with profile `default`. The server may return sources such as `application.yml` and `order-service.yml`.
 
-Ví dụ cấu hình nền:
+Example base configuration:
 
 ```yaml
 platform:
@@ -223,9 +223,9 @@ order:
     max-batch-size: 50
 ```
 
-Sau đó client yêu cầu profile `prod`. Server trả thêm các nguồn profile-specific như `application-prod.yml` và `order-service-prod.yml` nếu chúng tồn tại.
+Then the client requests profile `prod`. The server additionally returns profile-specific sources such as `application-prod.yml` and `order-service-prod.yml` if they exist.
 
-Ví dụ cấu hình production:
+Example production configuration:
 
 ```yaml
 platform:
@@ -237,21 +237,21 @@ order:
     max-batch-size: 100
 ```
 
-Khi hợp nhất, các khóa trùng được lấy theo nguồn có ưu tiên cao hơn. Kết quả mong muốn trong ví dụ:
+When merged, duplicate keys are resolved from the higher-precedence source. Expected result in this example:
 
-| Khóa | Giá trị nền | Giá trị `prod` | Giá trị hiệu lực |
+| Key | Base value | `prod` value | Effective value |
 | --- | --- | --- | --- |
 | `platform.http.read-timeout` | `5s` | `8s` | `8s` |
-| `platform.logging.level` | `INFO` | Không khai báo | `INFO` |
+| `platform.logging.level` | `INFO` | Not declared | `INFO` |
 | `order.fulfillment.max-batch-size` | `50` | `100` | `100` |
 
-Ví dụ này minh họa nguyên tắc cấu hình profile-specific ghi đè giá trị nền. Trong một ứng dụng thực tế, giá trị hiệu lực còn chịu ảnh hưởng bởi thứ tự property source, cấu hình cục bộ, biến môi trường, tham số dòng lệnh và chính sách override đã thiết lập. Khi có xung đột, hãy kiểm tra `Environment` thực tế của client.
+This example illustrates the principle that profile-specific configuration overrides base values. In a real application, effective values are also affected by property source order, local configuration, environment variables, command-line arguments, and configured override policies. When conflicts occur, inspect the client's actual `Environment`.
 
-## 7. Khi không khai báo active profile
+## 7. When No Active Profile Is Declared
 
-Nếu ứng dụng không có active profile, Spring Boot sử dụng default profile. Theo mặc định, tên của profile đó là `default`.
+If the application has no active profile, Spring Boot uses the default profile. By default, that profile's name is `default`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -261,9 +261,9 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Trong trường hợp này, client không yêu cầu cấu hình cho `prod` hay `dev`. Các giá trị nền được dùng, cùng với những cấu hình phù hợp với default profile nếu có.
+In this case, the client does not request configuration for `prod` or `dev`. Base values are used, along with configuration matching the default profile if any.
 
-Nếu muốn thay profile mặc định:
+If you want to change the default profile:
 
 ```yaml
 spring:
@@ -271,11 +271,11 @@ spring:
     default: local
 ```
 
-Khi không có active profile, `local` được dùng làm default profile theo thiết lập này. Cần thống nhất tên profile mặc định giữa cách chạy ứng dụng và cấu trúc repository để tránh việc client yêu cầu một profile nhưng nhóm lại chuẩn bị tệp cho profile khác.
+When no active profile is set, `local` is used as the default profile per this setting. Align the default profile name between how the application is run and the repository structure so the client does not request one profile while the team prepared files for another.
 
-## 8. Khi có nhiều active profile
+## 8. When Multiple Active Profiles Exist
 
-Một ứng dụng có thể cần kết hợp profile môi trường và profile theo khu vực hoặc tính năng:
+An application may need to combine an environment profile with a regional or feature profile:
 
 ```yaml
 spring:
@@ -283,9 +283,9 @@ spring:
     active: prod,region-apac
 ```
 
-Config Client gửi danh sách profile để Config Server tìm các nguồn cấu hình tương ứng. Các nguồn nền vẫn có thể cung cấp giá trị chung; các profile được kích hoạt cung cấp giá trị riêng. Nếu `prod` và `region-apac` cùng khai báo một khóa, thứ tự active profile có thể quyết định giá trị cuối cùng, trong đó profile đứng sau có độ ưu tiên cao hơn theo quy tắc Spring Boot.
+Config Client sends the profile list so Config Server locates the corresponding configuration sources. Base sources can still supply shared values; activated profiles supply specific values. If both `prod` and `region-apac` declare a key, the active profile order can determine the final value, with the later profile having higher precedence under Spring Boot rules.
 
-Ví dụ:
+Example:
 
 ```yaml
 # application-prod.yml
@@ -301,38 +301,38 @@ platform:
     default: SGD
 ```
 
-Với `spring.profiles.active=prod,region-apac`, giá trị theo khu vực có thể ghi đè giá trị production chung thành `SGD`. Nếu muốn production luôn thắng, hãy sắp xếp profile hoặc thiết kế khóa/phạm vi sao cho kết quả không phụ thuộc vào một ghi đè ngoài ý muốn.
+With `spring.profiles.active=prod,region-apac`, the regional value can override the general production value to `SGD`. If production must always win, order the profiles or design keys/scopes so the outcome does not depend on an unintended override.
 
-Không nên tạo quá nhiều profile để biểu diễn mọi tổ hợp cấu hình. Khi số chiều môi trường, khu vực và tính năng tăng, số lượng tổ hợp có thể trở nên khó kiểm soát. Hãy giữ profile cho những nhóm cấu hình có vòng đời và mục đích rõ ràng.
+Do not create too many profiles to represent every configuration combination. As environment, region, and feature dimensions grow, the number of combinations can become unmanageable. Reserve profiles for configuration groups with clear lifecycles and purposes.
 
-## 9. Profile có thể được kích hoạt từ nhiều nguồn
+## 9. Profiles Can Be Activated from Multiple Sources
 
-Active profile có thể đến từ:
+Active profiles can come from:
 
-- `spring.profiles.active` trong cấu hình cục bộ không phụ thuộc profile.
-- Biến môi trường `SPRING_PROFILES_ACTIVE`.
-- Tham số dòng lệnh `--spring.profiles.active=prod`.
-- Các cơ chế include hoặc profile group của Spring Boot.
+- `spring.profiles.active` in profile-independent local configuration.
+- The `SPRING_PROFILES_ACTIVE` environment variable.
+- The `--spring.profiles.active=prod` command-line argument.
+- Spring Boot's profile include or profile group mechanisms.
 
-Ví dụ dùng biến môi trường:
+Example using an environment variable:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod,region-apac java -jar order-service.jar
 ```
 
-Hoặc dùng tham số dòng lệnh:
+Or using a command-line argument:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=prod
 ```
 
-Các nguồn cấu hình có thứ tự ưu tiên riêng. Tham số dòng lệnh và biến môi trường có thể ghi đè giá trị trong file cấu hình. Khi ứng dụng bất ngờ nạp `dev` thay vì `prod`, cần kiểm tra môi trường chạy và tham số khởi động, không chỉ xem Git repository.
+Configuration sources have their own precedence order. Command-line arguments and environment variables can override values in configuration files. When an application unexpectedly loads `dev` instead of `prod`, check the runtime environment and startup arguments, not just the Git repository.
 
-`spring.profiles.active` và `spring.profiles.default` là các thuộc tính điều khiển profile. Không đặt chúng trong tài liệu cấu hình chỉ được kích hoạt bởi một profile cụ thể; cần khai báo ở nguồn không phụ thuộc profile hoặc nguồn ngoài phù hợp để tránh vòng lặp xác định profile.
+`spring.profiles.active` and `spring.profiles.default` are profile-controlling properties. Do not place them inside a configuration document that is only activated by a specific profile; declare them in a profile-independent source or appropriate external source to avoid profile resolution loops.
 
-## 10. Tên application ảnh hưởng đến tệp nào được nạp
+## 10. How the Application Name Affects Which Files Are Loaded
 
-Config Client dùng `spring.application.name` làm application name nếu không có cấu hình tên Config Client riêng. Ví dụ:
+Config Client uses `spring.application.name` as the application name if no separate Config Client name is configured. Example:
 
 ```yaml
 spring:
@@ -340,50 +340,50 @@ spring:
     name: payment-service
 ```
 
-Server sẽ tìm cấu hình chung và cấu hình riêng cho `payment-service`. Nếu tên application sai, server có thể vẫn trả về các thuộc tính chung nhưng không trả đúng các file dành riêng cho dịch vụ.
+The server looks up shared configuration and configuration specific to `payment-service`. If the application name is wrong, the server may still return shared properties but fail to return the files dedicated to the service.
 
-Hãy kiểm tra:
+Check:
 
-- Tên trong `spring.application.name` có khớp tên file cấu hình riêng không.
-- Tên application được dùng thống nhất trong log, request và repository.
-- Các ứng dụng không vô tình dùng chung một application name nếu cần cấu hình riêng.
-- Config Server có nhận đúng profile và label từ client không.
+- Whether the name in `spring.application.name` matches the service-specific configuration filenames.
+- Whether the application name is used consistently in logs, requests, and the repository.
+- Whether applications do not accidentally share the same application name when they need separate configuration.
+- Whether Config Server receives the right profile and label from the client.
 
-Ví dụ request:
+Example request:
 
 ```text
 GET /payment-service/prod/main
 ```
 
-Request này yêu cầu cấu hình `payment-service`, profile `prod`, label `main`. Nếu client đang gửi `order-service`, các tệp `payment-service*.yml` sẽ không được chọn cho request đó.
+This request asks for `payment-service` configuration, profile `prod`, label `main`. If the client is sending `order-service`, `payment-service*.yml` files will not be selected for that request.
 
-## 11. Cấu hình từ xa và giá trị hiệu lực
+## 11. Remote Configuration and Effective Values
 
-Sau khi Config Client nhận cấu hình nền và profile-specific, Spring Boot hợp nhất chúng với các nguồn cấu hình khác. Những nguồn này có thể bao gồm:
+After Config Client receives base and profile-specific configuration, Spring Boot merges them with other configuration sources. These sources may include:
 
-- Config Data từ Config Server.
-- `application.yml` hoặc file profile-specific đóng gói trong ứng dụng.
-- File cấu hình bên ngoài container hoặc máy chủ.
-- Biến môi trường.
+- Config Data from Config Server.
+- `application.yml` or profile-specific files packaged inside the application.
+- External configuration files outside the container or host.
+- Environment variables.
 - Java system properties.
-- Tham số dòng lệnh.
-- Giá trị mặc định được khai báo trong mã hoặc lớp cấu hình.
+- Command-line arguments.
+- Default values declared in code or configuration classes.
 
-Thứ tự ưu tiên chính xác phụ thuộc cách ứng dụng khai báo Config Data import và phiên bản Spring Boot/Spring Cloud. Không nên mặc định mọi thuộc tính từ xa luôn thắng biến môi trường hoặc file cục bộ. Khi một giá trị không đúng như mong đợi:
+The exact precedence order depends on how the application declares Config Data imports and the Spring Boot/Spring Cloud version. Do not assume every remote property always wins over environment variables or local files. When a value is not as expected:
 
-1. Gọi endpoint Config Server với đúng application/profile/label để kiểm tra property source mà server trả về.
-2. Kiểm tra log Config Client để xác nhận request nền và request profile-specific.
-3. Kiểm tra nguồn cục bộ, biến môi trường và tham số dòng lệnh có khai báo trùng khóa không.
-4. Nếu Actuator `env` được bật, kiểm tra nguồn của thuộc tính trong `Environment` và bảo vệ endpoint này bằng xác thực/phân quyền.
-5. Kiểm tra kiểu dữ liệu và validation của `@ConfigurationProperties`.
+1. Call the Config Server endpoint with the exact application/profile/label to inspect the property sources returned by the server.
+2. Check Config Client logs to verify the base request and profile-specific request.
+3. Check whether local sources, environment variables, or command-line arguments declare duplicate keys.
+4. If Actuator `env` is enabled, inspect the property source in `Environment` and protect this endpoint with authentication/authorization.
+5. Check data types and validation on `@ConfigurationProperties`.
 
-Ví dụ, Git có thể trả `platform.http.read-timeout=8s` cho profile `prod`, nhưng biến môi trường `PLATFORM_HTTP_READ_TIMEOUT=12s` hoặc một tham số dòng lệnh có thể làm giá trị hiệu lực khác đi tùy thứ tự nguồn cấu hình. Hãy kiểm tra nguồn thực tế thay vì suy luận chỉ từ nội dung YAML trên Git.
+For example, Git may return `platform.http.read-timeout=8s` for the `prod` profile, but an environment variable `PLATFORM_HTTP_READ_TIMEOUT=12s` or a command-line argument may result in a different effective value depending on configuration source order. Inspect the actual source rather than inferring solely from YAML contents in Git.
 
-## 12. Bind cấu hình sau khi nạp profile
+## 12. Binding Configuration After Loading Profiles
 
-Khi các property source đã được hợp nhất, ứng dụng có thể đọc giá trị bằng `@ConfigurationProperties` hoặc `@Value`. Với nhóm thuộc tính có cấu trúc, nên dùng `@ConfigurationProperties`.
+Once property sources have been merged, the application can read values using `@ConfigurationProperties` or `@Value`. For structured groups of properties, use `@ConfigurationProperties`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -397,15 +397,15 @@ public record HttpProperties(
 }
 ```
 
-Đăng ký cấu hình bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(HttpProperties.class)`. Sau khi bind, component sử dụng `HttpProperties` nhận giá trị hiệu lực đã được chọn từ các nguồn cấu hình.
+Register the configuration with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(HttpProperties.class)`. After binding, components using `HttpProperties` receive the effective values chosen from the configuration sources.
 
-Nếu profile `prod` không khai báo `connect-timeout`, giá trị nền vẫn có thể được sử dụng. Nếu không có nguồn nào khai báo một thuộc tính bắt buộc, ứng dụng nên phát hiện thiếu cấu hình bằng validation hoặc kiểm tra khởi động thay vì âm thầm dùng giá trị không an toàn.
+If the `prod` profile does not declare `connect-timeout`, the base value can still be used. If no source declares a required property, the application should catch the missing configuration via validation or startup checks instead of silently using an unsafe value.
 
-## 13. Legacy bootstrap và Config Data API
+## 13. Legacy Bootstrap and the Config Data API
 
-Các dự án Spring Cloud Config cũ có thể dùng `bootstrap.yml` hoặc `bootstrap.properties` cùng cơ chế bootstrap context. Với các dự án Spring Boot hiện đại, `spring.config.import` là cách tích hợp Config Server qua Config Data API.
+Older Spring Cloud Config projects may use `bootstrap.yml` or `bootstrap.properties` with the bootstrap context mechanism. For modern Spring Boot projects, `spring.config.import` is the way to integrate Config Server through the Config Data API.
 
-Ví dụ Config Data API:
+Config Data API example:
 
 ```yaml
 spring:
@@ -415,7 +415,7 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Ví dụ legacy bootstrap:
+Legacy bootstrap example:
 
 ```yaml
 spring:
@@ -426,18 +426,18 @@ spring:
       uri: http://config-server:8888
 ```
 
-Đoạn legacy chỉ có tác dụng khi dự án đã bật cơ chế bootstrap tương ứng, ví dụ thêm dependency `spring-cloud-starter-bootstrap` theo hướng dẫn của phiên bản đang dùng. Không trộn hai cơ chế một cách tùy tiện vì chúng có vòng đời nạp cấu hình và cách thiết lập khác nhau.
+The legacy snippet only takes effect when the project has enabled the corresponding bootstrap mechanism, such as adding the `spring-cloud-starter-bootstrap` dependency per the guide for your version. Do not arbitrarily mix the two mechanisms because they have different configuration loading lifecycles and setup rules.
 
-Khi đọc tài liệu hoặc xử lý lỗi, trước hết xác định dự án dùng Config Data API hay bootstrap context. Tên thuộc tính và tùy chọn retry/fail-fast có thể khác nhau giữa các dòng phiên bản.
+When reading documentation or troubleshooting, first identify whether the project uses the Config Data API or bootstrap context. Property names and retry/fail-fast options may differ across release lines.
 
-## 14. Xử lý khi Config Server không sẵn sàng
+## 14. Handling When Config Server Is Unavailable
 
-Config Client cần lấy được các thuộc tính cần thiết để ứng dụng khởi động. Có hai chính sách thường gặp:
+Config Client needs to retrieve the required properties for the application to start. There are two common policies:
 
-- **Bắt buộc Config Server:** nếu không lấy được cấu hình, ứng dụng dừng khởi động. Cách này phù hợp khi cấu hình từ xa là nguồn bắt buộc và thiếu cấu hình có thể gây lỗi nghiêm trọng.
-- **Optional import:** ứng dụng tiếp tục khởi động nếu không kết nối được Config Server. Chỉ phù hợp khi có giá trị dự phòng đã được kiểm thử và an toàn.
+- **Mandatory Config Server:** if configuration cannot be fetched, the application aborts startup. This suits cases where remote configuration is a required source and missing configuration can cause severe errors.
+- **Optional import:** the application continues starting up if it cannot connect to Config Server. Only suitable when tested, safe fallback values exist.
 
-Ví dụ optional:
+Optional example:
 
 ```yaml
 spring:
@@ -445,7 +445,7 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ```
 
-Ví dụ required:
+Required example:
 
 ```yaml
 spring:
@@ -453,56 +453,56 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Với môi trường production, hãy xác định rõ ứng dụng có thể chạy đúng nếu không nhận cấu hình mới hay không. Không nên dùng optional chỉ để bỏ qua lỗi mạng nếu các giá trị như database URL, endpoint thanh toán hoặc chính sách bảo mật bắt buộc phải lấy từ server.
+For production environments, clearly establish whether the application can run properly without receiving fresh configuration. Do not use optional merely to ignore network errors if values like database URLs, payment endpoints, or security policies must be fetched from the server.
 
-Nếu dùng retry khi Config Server tạm thời chưa sẵn sàng, hãy cấu hình theo hướng dẫn của phiên bản Spring Cloud Config và kiểm tra dependency hỗ trợ retry. Retry giúp vượt qua gián đoạn ngắn; nó không thay thế health check, giám sát và khả năng sẵn sàng của Config Server.
+If using retry when Config Server is temporarily unready, configure it according to your Spring Cloud Config version's documentation and verify retry-supporting dependencies. Retry helps survive brief interruptions; it does not replace health checks, monitoring, and Config Server availability.
 
-## 15. Chẩn đoán lỗi nạp profile
+## 15. Diagnosing Profile Loading Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Client chỉ nhận cấu hình nền, thiếu cấu hình `prod` | Active profile không được kích hoạt hoặc request không gửi profile mong muốn | Kiểm tra `SPRING_PROFILES_ACTIVE`, tham số dòng lệnh và log request |
-| Client nhận cấu hình của dịch vụ khác | `spring.application.name` sai hoặc bị override | Kiểm tra tên application thực tế và URL request |
-| Profile `default` được dùng ngoài dự kiến | Không có active profile hoặc biến môi trường không được truyền vào container | Kiểm tra active/default profiles trong `Environment` |
-| Giá trị profile không ghi đè giá trị nền | Khóa bị khai báo ở nguồn có ưu tiên cao hơn hoặc thứ tự property source khác dự kiến | Kiểm tra property source từ Config Server và Actuator `env` |
-| Một số khóa có giá trị khác giữa các lần chạy | Active profile, label hoặc biến môi trường khác nhau | Ghi nhận application/profile/label và môi trường khởi động |
-| Client không kết nối được Config Server | Sai URI, DNS, port, TLS, authentication hoặc server chưa sẵn sàng | Kiểm tra log, network và endpoint Config Server |
-| Ứng dụng chạy dù không lấy được cấu hình | Import có tiền tố `optional:` hoặc cơ chế fallback đang bật | Kiểm tra `spring.config.import` và giá trị fallback |
-| Cấu hình bind lỗi | Sai kiểu, thiếu thuộc tính bắt buộc hoặc YAML không hợp lệ | Kiểm tra response, kiểu dữ liệu và validation |
+| Client only receives base configuration, missing `prod` configuration | Active profile was not activated or request did not send expected profile | Check `SPRING_PROFILES_ACTIVE`, command-line arguments, and request logs |
+| Client receives another service's configuration | `spring.application.name` is wrong or overridden | Check actual application name and request URL |
+| `default` profile is used unexpectedly | No active profile set or environment variable was not passed into container | Check active/default profiles in `Environment` |
+| Profile value does not override base value | Key is declared in a higher-precedence source or property source order differs from expected | Check property sources from Config Server and Actuator `env` |
+| Certain keys have different values across runs | Active profile, label, or environment variables differ | Record application/profile/label and startup environment |
+| Client cannot connect to Config Server | Wrong URI, DNS, port, TLS, authentication, or server not ready | Check logs, network, and Config Server endpoint |
+| Application runs even though configuration could not be fetched | Import has `optional:` prefix or fallback mechanism is enabled | Check `spring.config.import` and fallback values |
+| Configuration binding fails | Type mismatch, missing required property, or invalid YAML | Check response, data types, and validation |
 
-Khi điều tra, hãy ghi lại application name, active profile, label, Config Server URI và phiên bản Spring Boot/Spring Cloud. Các thông tin này giúp tái hiện chính xác request mà client đã gửi.
+When investigating, record the application name, active profile, label, Config Server URI, and Spring Boot/Spring Cloud versions. These details help reproduce the exact request sent by the client.
 
-## 16. Quy trình kiểm tra quá trình nạp cấu hình
+## 16. Workflow for Verifying the Configuration Loading Process
 
-1. Kiểm tra JDK và phiên bản Spring Boot/Spring Cloud đã chọn tương thích.
-2. Xác nhận `spring.application.name` đúng với tên dịch vụ trong repository.
-3. Xác nhận `spring.config.import` trỏ đúng Config Server và có chính sách optional/required phù hợp.
-4. Kiểm tra active profile từ file, biến môi trường hoặc tham số khởi động.
-5. Gọi API Config Server cho profile `default` và profile đang hoạt động để kiểm tra nguồn trả về.
-6. Kiểm tra các file chung và file theo application/profile trong repository.
-7. Khởi động client và quan sát log để xác nhận thứ tự lấy cấu hình.
-8. Kiểm tra giá trị hiệu lực trong `Environment` và bean cấu hình.
-9. Thử thay đổi một giá trị nền và một giá trị profile-specific để xác nhận ghi đè đúng.
-10. Ghi lại application/profile/label và kết quả kiểm thử cho môi trường triển khai.
+1. Verify that the chosen JDK and Spring Boot/Spring Cloud versions are compatible.
+2. Confirm `spring.application.name` matches the service name in the repository.
+3. Confirm `spring.config.import` points to the right Config Server and has the right optional/required policy.
+4. Check active profiles from files, environment variables, or startup arguments.
+5. Call the Config Server API for the `default` profile and active profiles to inspect returned sources.
+6. Inspect shared and application/profile-specific files in the repository.
+7. Start the client and observe logs to confirm the order of configuration fetching.
+8. Inspect effective values in `Environment` and configuration beans.
+9. Try modifying one base value and one profile-specific value to confirm overrides work properly.
+10. Record application/profile/label and test results for the deployment environment.
 
-## 17. Checklist trước khi triển khai Config Client
+## 17. Pre-Deployment Checklist for Config Client
 
-- [ ] `spring.application.name` được khai báo đúng.
-- [ ] `spring.config.import` trỏ đến Config Server đúng môi trường.
-- [ ] Đã hiểu client nạp cấu hình nền `default` trước cấu hình active profile.
-- [ ] Đã phân biệt default profile của Spring Boot với active profile.
-- [ ] Active profile được truyền rõ ràng trong môi trường chạy.
-- [ ] Repository có các tệp cấu hình chung và profile-specific phù hợp.
-- [ ] Thứ tự nhiều active profile đã được xác định và kiểm thử.
-- [ ] Giá trị hiệu lực không bị override ngoài ý muốn từ biến môi trường hoặc tham số dòng lệnh.
-- [ ] Chính sách optional/required phản ánh đúng mức độ bắt buộc của cấu hình từ xa.
-- [ ] Các thuộc tính được bind bằng kiểu dữ liệu phù hợp và có validation cần thiết.
-- [ ] Endpoint chẩn đoán cấu hình được bảo vệ.
-- [ ] Log khởi động đủ để xác định application/profile/label nhưng không tiết lộ bí mật.
+- [ ] `spring.application.name` is declared accurately.
+- [ ] `spring.config.import` points to the Config Server for the right environment.
+- [ ] Understood that the client loads `default` base configuration before active profile configuration.
+- [ ] Distinguished Spring Boot's default profile from active profiles.
+- [ ] Active profile is passed explicitly in the runtime environment.
+- [ ] Repository has appropriate shared and profile-specific configuration files.
+- [ ] Order of multiple active profiles has been determined and tested.
+- [ ] Effective values are not unexpectedly overridden by environment variables or command-line arguments.
+- [ ] Optional/required policy accurately reflects how critical remote configuration is.
+- [ ] Properties are bound using appropriate data types with necessary validation.
+- [ ] Configuration diagnostic endpoints are protected.
+- [ ] Startup logs are sufficient to identify application/profile/label without leaking secrets.
 
-Nạp cấu hình theo profile giúp một ứng dụng dùng giá trị nền chung rồi áp dụng phần cấu hình riêng cho môi trường đang chạy. Khi phân biệt đúng profile `default` với active profile, khai báo `spring.config.import` chính xác và kiểm tra property source hiệu lực, Config Client có thể nhận cấu hình nhất quán từ Config Server ngay trong quá trình khởi động.
+Profile-based configuration loading lets an application use shared base values and then apply configuration tailored to the running environment. When distinguishing the `default` profile from active profiles properly, declaring `spring.config.import` accurately, and verifying effective property sources, Config Client can receive consistent configuration from Config Server right during startup.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - [Spring Cloud Config Client — Config Data Import](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html)

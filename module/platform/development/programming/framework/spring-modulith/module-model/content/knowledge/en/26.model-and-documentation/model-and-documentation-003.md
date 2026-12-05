@@ -1,31 +1,31 @@
-# Module Canvas và thông tin cần hiển thị
+# Module Canvas and Information to Display
 
-Application Module Canvas là bản tóm tắt có cấu trúc về một Spring Modulith application module. Canvas giúp người đọc nhanh chóng biết module sở hữu package nào, cung cấp những Spring component nào, có aggregate root nào, phát và lắng nghe event gì, đồng thời công khai các configuration properties nào. Spring Modulith tạo canvas từ mô hình `ApplicationModules`, vì vậy nội dung phản ánh cấu trúc và metadata mà framework nhận diện được trong codebase.
+The Application Module Canvas is a structured summary of a Spring Modulith application module. The canvas helps readers quickly see which package the module owns, which Spring components it exposes, what aggregate roots it has, which events it publishes and listens to, and which configuration properties it exposes. Spring Modulith builds the canvas from the `ApplicationModules` model, so its contents reflect the structure and metadata the framework recognizes in the codebase.
 
-Canvas bổ sung cho sơ đồ component C4/UML. Sơ đồ cho thấy các module liên hệ với nhau ra sao; canvas tập trung vào những thành phần quan trọng bên trong từng module. Khi được tạo cùng `Documenter`, hai loại tài liệu giúp người đọc hiểu cả ranh giới module lẫn trách nhiệm và hợp đồng mà module thể hiện.
+The canvas complements C4/UML component diagrams. Diagrams show how modules relate to one another; the canvas focuses on the key components inside each module. When generated together with `Documenter`, the two types of documentation help readers understand both module boundaries and the responsibilities and contracts each module exposes.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, Module Canvas hỗ trợ nhóm mô tả ranh giới nghiệp vụ, API công khai và dependency trong modular monolith. Canvas là tài liệu kỹ thuật được sinh từ model; nhóm vẫn cần xem lại ý nghĩa nghiệp vụ và bảo đảm các metadata cần thiết đã được khai báo.
+Within **SPRING_MODULITH_MODULE_MODEL**, the Module Canvas helps teams describe business boundaries, public APIs, and dependencies in a modular monolith. The canvas is technical documentation generated from the model; the team still needs to review business meaning and ensure required metadata is declared.
 
-## 1. Module Canvas là gì?
+## 1. What Is the Module Canvas?
 
-Module Canvas là bảng mô tả một application module. Nó tập hợp các thông tin Spring Modulith có thể suy ra từ package, Spring bean, repository, event type, listener và metadata configuration properties.
+The Module Canvas is a table describing an application module. It aggregates information Spring Modulith can infer from packages, Spring beans, repositories, event types, listeners, and configuration properties metadata.
 
-Một canvas điển hình có các nhóm thông tin:
+A typical canvas has these information groups:
 
-| Nhóm | Thông tin thể hiện |
+| Group | Information displayed |
 |---|---|
-| Base package | Package gốc thuộc về application module |
-| Spring components | Các bean được nhận diện, phân nhóm theo stereotype như service, repository, event listener và các thành phần khác |
-| Aggregate roots | Các entity được nhận diện là aggregate root, ví dụ entity có repository hoặc được khai báo bằng jMolecules |
-| Published events | Các application event mà module công bố |
-| Events listened to | Các event mà component trong module đăng ký lắng nghe |
-| Configuration properties | Các Spring Boot configuration properties được expose bởi module |
+| Base package | Root package belonging to the application module |
+| Spring components | Recognized beans, grouped by stereotype such as service, repository, event listener, and other components |
+| Aggregate roots | Entities recognized as aggregate roots, such as entities with repositories or declared with jMolecules |
+| Published events | Application events published by the module |
+| Events listened to | Events that components in the module register to listen for |
+| Configuration properties | Spring Boot configuration properties exposed by the module |
 
-Canvas không phải danh sách mọi class trong module. Nó tập trung vào các loại thành phần có ý nghĩa đối với kiến trúc module. Các class helper, mapper hoặc implementation không được xem là API có thể không xuất hiện trong canvas mặc định.
+The canvas is not a list of every class in the module. It focuses on component types that matter to module architecture. Helper classes, mappers, or implementations not considered part of the API may not appear in the default canvas.
 
-## 2. Base package xác định phạm vi module
+## 2. Base Package Defines Module Scope
 
-Base package là package nền mà Spring Modulith dùng để nhận diện application module. Ví dụ:
+The base package is the root package Spring Modulith uses to identify an application module. For example:
 
 ```text
 com.acme.shop.inventory
@@ -41,24 +41,24 @@ com.acme.shop.inventory
     └── InventoryReserved.java
 ```
 
-Canvas của module `inventory` hiển thị base package `com.acme.shop.inventory`. Package nền giúp người đọc liên hệ nội dung canvas với cấu trúc source code và hiểu phạm vi sở hữu của module.
+The `inventory` module's canvas displays the base package `com.acme.shop.inventory`. The root package helps readers connect canvas contents with source code structure and understand the module's ownership scope.
 
-Base package không phải display name hoặc logical identifier. Identifier được dùng để tham chiếu module trong dependency rules; base package xác định vị trí mã nguồn. Nếu module đổi identifier nhưng giữ nguyên package, base package trong canvas vẫn không đổi.
+The base package is not the display name or logical identifier. The identifier is used to reference the module in dependency rules; the base package specifies source location. If a module changes its identifier while keeping its package, the base package in the canvas stays unchanged.
 
-## 3. Spring components được phân nhóm theo stereotype
+## 3. Spring Components Grouped by Stereotype
 
-Canvas liệt kê các Spring bean mà module expose và nhóm chúng theo vai trò. Các grouping mặc định của `Documenter.CanvasOptions` nhận diện stereotype của Spring Framework và jMolecules khi các thư viện tương ứng có mặt trên classpath.
+The canvas lists the Spring beans exposed by the module and groups them by role. The default groupings of `Documenter.CanvasOptions` recognize stereotypes from Spring Framework and jMolecules when the corresponding libraries are on the classpath.
 
-Các nhóm thường gặp:
+Common groups:
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Example | Role |
 |---|---|---|
-| Services | `InventoryManagement` | Điều phối use case hoặc cung cấp hành vi nghiệp vụ |
-| Repositories | `InventoryRepository` | Truy cập và lưu trữ aggregate/entity |
-| Event listeners | `InventoryOrderEventListener` | Phản ứng với application event từ module khác hoặc từ chính module |
-| Others | `InventoryItemCreationListener`, component chuyên biệt khác | Bean được nhận diện nhưng không thuộc grouping mặc định cụ thể hơn |
+| Services | `InventoryManagement` | Coordinates use cases or provides business behavior |
+| Repositories | `InventoryRepository` | Accesses and persists aggregates/entities |
+| Event listeners | `InventoryOrderEventListener` | Reacts to application events from other modules or from the module itself |
+| Others | `InventoryItemCreationListener`, other specialized components | Recognized beans that do not belong to a more specific default grouping |
 
-Ví dụ, một service được đánh dấu bằng Spring `@Service`:
+For example, a service annotated with Spring `@Service`:
 
 ```java
 package com.acme.shop.inventory;
@@ -69,21 +69,21 @@ import org.springframework.stereotype.Service;
 public class InventoryManagement {
 
     public boolean isAvailable(String sku) {
-        // Kiểm tra tồn kho.
+        // Check inventory.
         return true;
     }
 }
 ```
 
-`Documenter` có thể nhận diện Spring stereotype và đưa bean vào nhóm Services. Nếu dự án dùng stereotype jMolecules như `@Service`, `@Repository` hoặc các vai trò kiến trúc khác, các grouping tương ứng cũng có thể được áp dụng.
+`Documenter` can recognize Spring stereotypes and place the bean into the Services group. If the project uses jMolecules stereotypes such as `@Service`, `@Repository`, or other architectural roles, the corresponding groupings can also be applied.
 
-Canvas mặc định tập trung vào các Spring bean được expose trong package gốc hoặc named interface của module. Component nội bộ có thể được ẩn trong cấu hình mặc định; khi cần xem chi tiết implementation, có thể dùng `revealInternals()`.
+By default, the canvas focuses on Spring beans exposed in the root package or named interfaces of the module. Internal components may be hidden in the default configuration; when you need to view implementation details, you can use `revealInternals()`.
 
-## 4. Aggregate roots cho biết module sở hữu dữ liệu nghiệp vụ nào
+## 4. Aggregate Roots Show Which Business Data the Module Owns
 
-Canvas có thể hiển thị các exposed aggregate roots. Spring Modulith nhận diện aggregate root dựa trên entity có repository tương ứng hoặc được khai báo rõ là aggregate bằng jMolecules.
+The canvas can display exposed aggregate roots. Spring Modulith recognizes aggregate roots based on entities with corresponding repositories or entities explicitly declared as aggregates using jMolecules.
 
-Ví dụ, module `inventory` có entity `InventoryItem` và repository:
+For example, module `inventory` has entity `InventoryItem` and a repository:
 
 ```java
 package com.acme.shop.inventory;
@@ -107,7 +107,7 @@ public class InventoryItem {
 }
 ```
 
-Repository của entity:
+Repository for the entity:
 
 ```java
 package com.acme.shop.inventory;
@@ -118,15 +118,15 @@ public interface InventoryItemRepository extends Repository<InventoryItem, Strin
 }
 ```
 
-Entity có repository có thể được nhận diện như aggregate root để canvas phản ánh dữ liệu nghiệp vụ mà module sở hữu. jMolecules cũng cho phép khai báo aggregate tường minh bằng stereotype tương ứng.
+An entity with a repository can be recognized as an aggregate root so the canvas reflects the business data owned by the module. jMolecules also allows declaring aggregates explicitly using the corresponding stereotype.
 
-Việc một entity xuất hiện trong canvas không thay thế việc thiết kế aggregate boundary. Nhóm vẫn cần xác định invariant, transaction boundary và hành vi nghiệp vụ của aggregate. Canvas chỉ trình bày kết quả nhận diện từ code và metadata.
+Having an entity appear in the canvas does not replace designing aggregate boundaries. The team still needs to define invariants, transaction boundaries, and aggregate business behavior. The canvas only presents recognition results from code and metadata.
 
-## 5. Published events cho biết module công bố điều gì
+## 5. Published Events Show What the Module Publishes
 
-Canvas có thể liệt kê các application event được module công bố. Để Spring Modulith nhận diện event là domain/application event được công bố, event type cần được đánh dấu bằng jMolecules `@DomainEvent` hoặc triển khai interface `DomainEvent`.
+The canvas can list application events published by the module. For Spring Modulith to recognize an event as a published domain/application event, the event type needs to be annotated with jMolecules `@DomainEvent` or implement the `DomainEvent` interface.
 
-Ví dụ dùng interface `DomainEvent`:
+Example using the `DomainEvent` interface:
 
 ```java
 package com.acme.shop.inventory.events;
@@ -138,7 +138,7 @@ public record InventoryReserved(String sku, int quantity)
 }
 ```
 
-Một biến thể của service phát event sau khi hoàn tất thay đổi trạng thái:
+A variant of the service publishing an event after completing a state change:
 
 ```java
 package com.acme.shop.inventory;
@@ -157,26 +157,26 @@ public class InventoryManagement {
     }
 
     public void reserve(String sku, int quantity) {
-        // Cập nhật trạng thái tồn kho.
+        // Update inventory state.
         events.publishEvent(new InventoryReserved(sku, quantity));
     }
 }
 ```
 
-Event được đánh dấu giúp `Documenter` đưa nó vào phần Published events. Nếu event type không có metadata jMolecules phù hợp, event vẫn có thể được Spring publish và listener vẫn xử lý, nhưng nó có thể không xuất hiện trong danh sách published events của canvas.
+Annotating the event allows `Documenter` to include it in the Published events section. If an event type lacks appropriate jMolecules metadata, Spring can still publish the event and listeners can still handle it, but it may not appear in the canvas's published events list.
 
-Đặt event type trong package API hoặc named interface nếu module khác cần tham chiếu nó. Canvas thể hiện event được công bố; `@NamedInterface` và `allowedDependencies` mới xác định event contract có được expose và consumer có được phép phụ thuộc hay không.
+Place event types in the API package or a named interface if other modules need to reference them. The canvas displays published events; `@NamedInterface` and `allowedDependencies` are what determine whether the event contract is exposed and whether consumers are allowed to depend on it.
 
-## 6. Events listened to cho biết module phản ứng với điều gì
+## 6. Events Listened To Show What the Module Reacts To
 
-Canvas cũng liệt kê các event mà module lắng nghe. Spring Modulith suy ra thông tin này từ:
+The canvas also lists the events the module listens to. Spring Modulith infers this information from:
 
-- Phương thức được đánh dấu bằng Spring `@EventListener`.
-- Phương thức được đánh dấu bằng Spring `@TransactionalEventListener`.
-- Phương thức được đánh dấu bằng jMolecules `@DomainEventHandler`.
-- Bean triển khai Spring `ApplicationListener`.
+- Methods annotated with Spring `@EventListener`.
+- Methods annotated with Spring `@TransactionalEventListener`.
+- Methods annotated with jMolecules `@DomainEventHandler`.
+- Beans implementing Spring `ApplicationListener`.
 
-Ví dụ listener trong module `inventory`:
+Example listener in module `inventory`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -190,18 +190,18 @@ class InventoryOrderEventListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật trạng thái tồn kho sau khi đơn hoàn tất.
+        // Update inventory state after order completion.
     }
 }
 ```
 
-`@ApplicationModuleListener` là annotation chuyên biệt của Spring Modulith và kết hợp các semantics của async transactional listener. Nó được xây dựng trên Spring event listener infrastructure, nên listener được nhận diện như một event listener trong mô hình và canvas.
+`@ApplicationModuleListener` is a specialized Spring Modulith annotation combining async transactional listener semantics. It is built on Spring's event listener infrastructure, so the listener is recognized as an event listener in the model and canvas.
 
-Phần Events listened to cho biết module đang phản ứng với event type nào. Nó không mô tả đầy đủ thứ tự xử lý, retry policy, transaction flow hoặc kết quả của listener ở runtime. Để hiểu các khía cạnh đó, cần xem code listener, cấu hình Event Publication Registry và các bài kiểm thử tương ứng.
+The Events listened to section indicates which event types the module reacts to. It does not fully describe processing order, retry policies, transaction flow, or runtime listener outcomes. To understand those aspects, inspect the listener code, Event Publication Registry configuration, and corresponding tests.
 
-## 7. Configuration properties cho biết module công khai cấu hình nào
+## 7. Configuration Properties Show Which Configurations the Module Exposes
 
-Canvas có thể hiển thị Spring Boot configuration properties được expose bởi module. Ví dụ:
+The canvas can display Spring Boot configuration properties exposed by the module. For example:
 
 ```java
 package com.acme.shop.inventory;
@@ -213,7 +213,7 @@ public record InventoryProperties(int restockThreshold) {
 }
 ```
 
-File cấu hình:
+Configuration file:
 
 ```yaml
 shop:
@@ -221,9 +221,9 @@ shop:
     restock-threshold: 10
 ```
 
-Để `Documenter` trích xuất metadata của configuration properties, dự án cần có artifact `spring-boot-configuration-processor` trong quá trình compile/annotation processing. Nếu thiếu processor hoặc metadata không được sinh, phần properties trong canvas có thể không đầy đủ dù ứng dụng vẫn bind cấu hình khi chạy.
+For `Documenter` to extract configuration properties metadata, the project needs the `spring-boot-configuration-processor` artifact during compilation/annotation processing. If the processor is missing or metadata is not generated, the properties section in the canvas may be incomplete even though the application still binds configuration at runtime.
 
-Ví dụ dependency cho Gradle:
+Gradle dependency example:
 
 ```groovy
 dependencies {
@@ -231,37 +231,37 @@ dependencies {
 }
 ```
 
-Hãy công khai properties type qua package gốc hoặc named interface nếu module khác thực sự cần sử dụng nó. Canvas chỉ liệt kê configuration properties được expose; nó không tự biến mọi class `@ConfigurationProperties` nội bộ thành API liên module.
+Expose the properties type through the root package or a named interface if other modules genuinely need to use it. The canvas only lists exposed configuration properties; it does not automatically turn every internal `@ConfigurationProperties` class into a cross-module API.
 
-## 8. Ví dụ một Module Canvas hoàn chỉnh
+## 8. Example of a Complete Module Canvas
 
-Giả sử module `inventory` có service, repository, aggregate root, event và listener. Canvas minh họa có thể được đọc như sau:
+Suppose the `inventory` module has a service, repository, aggregate root, event, and listener. An illustrative canvas can be read as follows:
 
-| Nhóm | Nội dung minh họa |
+| Group | Illustrative content |
 |---|---|
 | Base package | `com.acme.shop.inventory` |
 | Services | `InventoryManagement` |
 | Repositories | `InventoryItemRepository` |
-| Event listeners | `InventoryOrderEventListener` — lắng nghe `OrderCompleted` |
+| Event listeners | `InventoryOrderEventListener` — listens to `OrderCompleted` |
 | Aggregate roots | `InventoryItem` |
 | Published events | `InventoryReserved` |
 | Events listened to | `OrderCompleted`, `OrderCanceled` |
 | Configuration properties | `InventoryProperties` — prefix `shop.inventory` |
 
-Khi đọc canvas, hãy đặt các câu hỏi:
+When reading the canvas, ask:
 
-1. Module sở hữu package nào?
-2. Các Spring bean nào là API hoặc component quan trọng của module?
-3. Module đang sở hữu aggregate root nào?
-4. Module công bố những sự kiện nào để consumer có thể phản ứng?
-5. Module đang lắng nghe sự kiện từ module nào?
-6. Những cấu hình nào được expose để vận hành hoặc tích hợp module?
+1. Which package does the module own?
+2. Which Spring beans serve as the module's API or key components?
+3. Which aggregate roots does the module own?
+4. Which events does the module publish for consumers to react to?
+5. Which modules' events is this module listening to?
+6. Which configurations are exposed for operating or integrating the module?
 
-Nếu canvas không có một mục mà nhóm mong đợi, hãy kiểm tra source metadata, package API, stereotype và processor trước khi kết luận module không có thành phần đó.
+If the canvas is missing an item the team expected, check source metadata, API packages, stereotypes, and the processor before concluding the module does not have that component.
 
-## 9. Sinh Module Canvas bằng Documenter
+## 9. Generating Module Canvases with Documenter
 
-Tạo `ApplicationModules` từ lớp ứng dụng, sau đó truyền cùng model vào `Documenter`:
+Create `ApplicationModules` from the application class, then pass the same model to `Documenter`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -283,34 +283,34 @@ class DocumentationTests {
 }
 ```
 
-`writeModuleCanvases()` tạo canvas cho tất cả application module. Mặc định, tài liệu được ghi vào thư mục `spring-modulith-docs` bên trong build directory của build system. Tên file mặc định theo mẫu `module-$moduleName.adoc`.
+`writeModuleCanvases()` generates canvases for all application modules. By default, files are written to the `spring-modulith-docs` directory inside the build system's build directory. The default file name pattern is `module-$moduleName.adoc`.
 
-Nếu muốn sinh cả sơ đồ component và canvas, dùng:
+If you want to generate both component diagrams and canvases, use:
 
 ```java
 new Documenter(modules)
     .writeDocumentation();
 ```
 
-Phương thức này tạo sơ đồ component tổng quan cho toàn bộ module, sơ đồ riêng cho từng module cùng các module mà nó phụ thuộc trực tiếp, Module Canvas cho từng module và tài liệu tổng hợp `all-docs.adoc` liên kết các sơ đồ cùng canvas đã được sinh.
+This method generates an overview component diagram for all modules, individual diagrams for each module along with the modules it directly depends on, a Module Canvas for each module, and an aggregating document `all-docs.adoc` linking the generated diagrams and canvases.
 
-Nên tạo tài liệu từ cùng instance `ApplicationModules` đã dùng để kiểm chứng kiến trúc. Khi đó, module list, dependency graph và canvas cùng phản ánh một model.
+Generate documentation from the same `ApplicationModules` instance used to verify the architecture. That way, the module list, dependency graph, and canvas all reflect a single model.
 
-## 10. Tùy chỉnh nội dung bằng CanvasOptions
+## 10. Customizing Content with CanvasOptions
 
-`Documenter.CanvasOptions` cho phép điều chỉnh cách canvas hiển thị. Một số lựa chọn hữu ích:
+`Documenter.CanvasOptions` allows adjusting how the canvas renders. Useful options include:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| `defaults()` | Dùng grouping mặc định cho Spring Framework và jMolecules nếu có trên classpath |
-| `revealInternals()` | Bao gồm các component nội bộ trong canvas |
-| `revealEmptyLines()` | Giữ lại hàng trong bảng ngay cả khi không có giá trị, ví dụ nhóm aggregate trống |
-| `withApiBase(String)` | Tạo liên kết tới Javadoc của các type trong canvas dựa trên URI gốc |
-| `withTargetFileName(String)` | Đặt tên file canvas đầu ra |
-| `groupingBy(...)` | Thêm grouping component tùy chỉnh bằng predicate trên `SpringBean` |
-| `withoutDefaultGroupings()` | Tạo options không đăng ký các grouping mặc định |
+| `defaults()` | Uses default groupings for Spring Framework and jMolecules if present on the classpath |
+| `revealInternals()` | Includes internal components in the canvas |
+| `revealEmptyLines()` | Retains table rows even when empty, such as an empty aggregate group |
+| `withApiBase(String)` | Creates links to Javadoc for types in the canvas based on a base URI |
+| `withTargetFileName(String)` | Sets the output canvas file name |
+| `groupingBy(...)` | Adds a custom component grouping using a predicate on `SpringBean` |
+| `withoutDefaultGroupings()` | Creates options without registering default groupings |
 
-Ví dụ, hiển thị cả internal components và các hàng rỗng:
+For example, displaying both internal components and empty rows:
 
 ```java
 var canvasOptions = Documenter.CanvasOptions.defaults()
@@ -321,7 +321,7 @@ new Documenter(modules)
     .writeModuleCanvases(canvasOptions);
 ```
 
-Nếu muốn thêm grouping cho các bean được xem là API bean:
+To add a grouping for beans considered API beans:
 
 ```java
 import org.springframework.modulith.core.SpringBean;
@@ -338,70 +338,70 @@ new Documenter(modules)
     .writeModuleCanvases(canvasOptions);
 ```
 
-Grouping tùy chỉnh giúp tài liệu phản ánh cách nhóm muốn phân loại component. Predicate phải chọn đúng các `SpringBean` theo tiêu chí đã định nghĩa; nó không thay đổi package API hoặc dependency policy của module.
+Custom groupings help documentation reflect how the team classifies components. The predicate must select the right `SpringBean` instances per the defined criteria; it does not change the module's API packages or dependency policy.
 
-## 11. Vì sao một số mục có thể bị thiếu?
+## 11. Why Might Some Items Be Missing?
 
-Canvas được tạo từ metadata và các loại thành phần mà Spring Modulith nhận diện. Nếu một mục không xuất hiện, hãy kiểm tra nguyên nhân tương ứng:
+The canvas is generated from metadata and component types recognized by Spring Modulith. If an item does not appear, check the corresponding cause:
 
-| Mục bị thiếu | Nguyên nhân cần kiểm tra |
+| Missing item | Cause to check |
 |---|---|
-| Spring service/repository | Bean chưa được đăng ký, thiếu stereotype hoặc nằm ngoài phạm vi module/API được canvas hiển thị |
-| Aggregate root | Entity chưa có repository được nhận diện hoặc chưa khai báo aggregate bằng jMolecules |
-| Published event | Event type chưa được đánh dấu bằng jMolecules `@DomainEvent` hoặc chưa triển khai `DomainEvent` |
-| Event listener | Listener chưa dùng annotation được nhận diện hoặc bean chưa triển khai `ApplicationListener` |
-| Configuration properties | Thiếu `spring-boot-configuration-processor`, metadata không được sinh hoặc properties không được expose |
-| Internal component | Canvas đang ẩn internals; cân nhắc `revealInternals()` khi cần xem |
+| Spring service/repository | Bean is not registered, lacks a stereotype, or lies outside the module/API scope shown by the canvas |
+| Aggregate root | Entity has no recognized repository or is not declared as an aggregate via jMolecules |
+| Published event | Event type is not annotated with jMolecules `@DomainEvent` or does not implement `DomainEvent` |
+| Event listener | Listener does not use a recognized annotation or bean does not implement `ApplicationListener` |
+| Configuration properties | Missing `spring-boot-configuration-processor`, metadata not generated, or properties not exposed |
+| Internal component | Canvas is hiding internals; consider `revealInternals()` when viewing them is needed |
 
-Không nên thêm annotation chỉ để làm canvas có thêm hàng. Annotation cần phản ánh đúng ý nghĩa kiến trúc. Nếu module không có aggregate root hoặc configuration properties được expose, việc hàng đó vắng mặt có thể hoàn toàn hợp lý.
+Do not add annotations solely to make the canvas have extra rows. Annotations should accurately reflect architectural meaning. If a module has no aggregate roots or exposed configuration properties, the absence of those rows can be completely valid.
 
-## 12. Giới hạn của Module Canvas
+## 12. Limitations of the Module Canvas
 
-Canvas là ảnh chụp kiến trúc được sinh từ code và metadata tại thời điểm chạy `Documenter`. Nó hữu ích nhưng không phải tài liệu đặc tả đầy đủ cho mọi khía cạnh của module.
+The canvas is an architectural snapshot generated from code and metadata at the time `Documenter` runs. It is helpful, but it is not a complete specification for every aspect of a module.
 
-- Canvas không giải thích đầy đủ business rule, invariant hoặc quy trình nghiệp vụ.
-- Danh sách aggregate root dựa trên quy tắc nhận diện entity/repository hoặc stereotype, không thay thế domain modeling.
-- Published events chỉ đầy đủ khi event type được đánh dấu theo quy ước jMolecules mà Spring Modulith nhận diện.
-- Events listened to cho biết event type được đăng ký, không mô tả thứ tự, retry, kết quả hoặc độ trễ xử lý.
-- Configuration properties phụ thuộc vào metadata được sinh bởi configuration processor.
-- Các component nội bộ có thể bị ẩn theo options mặc định.
-- Canvas không tự chứng minh module đã vượt qua `ApplicationModules.verify()`; cần chạy verification riêng.
-- Canvas không tự đồng bộ với tài liệu viết tay nếu nhóm không chạy lại bước sinh tài liệu sau thay đổi.
+- The canvas does not fully explain business rules, invariants, or business workflows.
+- The aggregate root list relies on entity/repository or stereotype detection rules and does not replace domain modeling.
+- Published events are only complete when event types are marked according to jMolecules conventions recognized by Spring Modulith.
+- Events listened to indicate registered event types, not processing order, retries, outcomes, or latency.
+- Configuration properties depend on metadata generated by the configuration processor.
+- Internal components may be hidden under default options.
+- The canvas does not prove on its own that a module passed `ApplicationModules.verify()`; verification must be run separately.
+- The canvas does not stay in sync with hand-written documentation unless the team re-runs generation after changes.
 
-Do đó, hãy dùng canvas như một nguồn thông tin kỹ thuật có thể tái tạo, rồi bổ sung mô tả nghiệp vụ, lý do thiết kế và các quyết định kiến trúc mà code không thể tự diễn đạt.
+Therefore, use the canvas as a reproducible source of technical information, and supplement it with business descriptions, design rationale, and architectural decisions that code cannot express on its own.
 
-## 13. Quy trình duy trì Module Canvas
+## 13. Workflow for Maintaining Module Canvases
 
-Một quy trình đơn giản để giữ canvas nhất quán:
+A simple workflow to keep canvases consistent:
 
-1. **Tổ chức module và API.** Đặt package gốc, named interface và internal package đúng ownership.
-2. **Đăng ký Spring beans.** Dùng stereotype hoặc `@Bean` phù hợp để component được nhận diện.
-3. **Đánh dấu domain model.** Dùng repository hoặc jMolecules aggregate stereotype để thể hiện aggregate root.
-4. **Đánh dấu event.** Dùng jMolecules `@DomainEvent` hoặc `DomainEvent` interface cho event cần xuất hiện trong phần published events.
-5. **Khai báo listener.** Dùng Spring event annotations, `@ApplicationModuleListener`, `@DomainEventHandler` hoặc `ApplicationListener` phù hợp.
-6. **Sinh configuration metadata.** Thêm `spring-boot-configuration-processor` nếu muốn canvas hiển thị configuration properties.
-7. **Tạo model và kiểm chứng.** Dùng `ApplicationModules` và chạy `verify()` trong architecture test.
-8. **Sinh canvas.** Gọi `Documenter.writeModuleCanvases()` hoặc `writeDocumentation()`.
-9. **Đọc lại kết quả.** Xác nhận module, component, event và properties quan trọng xuất hiện đúng.
-10. **Cập nhật tài liệu tổng hợp.** Chạy lại sau khi package, bean, event hoặc metadata thay đổi; cập nhật phần mô tả nghiệp vụ viết tay khi cần.
+1. **Organize modules and APIs.** Place root packages, named interfaces, and internal packages under proper ownership.
+2. **Register Spring beans.** Use appropriate stereotypes or `@Bean` definitions so components are recognized.
+3. **Mark the domain model.** Use repositories or jMolecules aggregate stereotypes to indicate aggregate roots.
+4. **Mark events.** Use jMolecules `@DomainEvent` or the `DomainEvent` interface for events that should appear under published events.
+5. **Declare listeners.** Use Spring event annotations, `@ApplicationModuleListener`, `@DomainEventHandler`, or `ApplicationListener` as appropriate.
+6. **Generate configuration metadata.** Add `spring-boot-configuration-processor` if you want the canvas to show configuration properties.
+7. **Build and verify the model.** Use `ApplicationModules` and run `verify()` in architecture tests.
+8. **Generate canvases.** Call `Documenter.writeModuleCanvases()` or `writeDocumentation()`.
+9. **Review the output.** Confirm that key modules, components, events, and properties appear accurately.
+10. **Update aggregated docs.** Re-run after packages, beans, events, or metadata change; update hand-written business descriptions when needed.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-- **“Module Canvas liệt kê mọi class trong module.”** Canvas tập trung vào base package và các nhóm component, aggregate, event, properties được nhận diện.
-- **“Mọi application event đều tự xuất hiện trong Published events.”** Event type cần được đánh dấu bằng jMolecules `@DomainEvent` hoặc triển khai `DomainEvent`.
-- **“Chỉ `@ApplicationModuleListener` mới được nhận diện.”** Spring `@EventListener`, `@TransactionalEventListener`, jMolecules `@DomainEventHandler` và `ApplicationListener` cũng được dùng để suy ra event listeners.
-- **“Entity nào cũng tự là aggregate root.”** Canvas dựa trên entity có repository được nhận diện hoặc aggregate được khai báo bằng jMolecules.
-- **“Configuration properties luôn hiện nếu Spring bind thành công.”** Canvas cần metadata từ `spring-boot-configuration-processor` để trích xuất properties.
-- **“Canvas mặc định hiển thị toàn bộ internal components.”** Có thể cần bật `revealInternals()` để đưa internal components vào canvas.
-- **“Canvas thay thế component diagram.”** Canvas mô tả thành phần bên trong module; component diagram mô tả quan hệ giữa các module.
-- **“Canvas chứng minh module đã hợp lệ.”** Cần chạy `ApplicationModules.verify()` riêng để kiểm tra dependency và ranh giới.
-- **“Sinh một lần là tài liệu luôn mới.”** Canvas là artifact tại thời điểm sinh; cần chạy lại khi model hoặc metadata thay đổi.
+- **“The Module Canvas lists every class in the module.”** The canvas focuses on the base package and recognized groups of components, aggregates, events, and properties.
+- **“Every application event automatically appears in Published events.”** Event types need to be annotated with jMolecules `@DomainEvent` or implement `DomainEvent`.
+- **“Only `@ApplicationModuleListener` is recognized.”** Spring `@EventListener`, `@TransactionalEventListener`, jMolecules `@DomainEventHandler`, and `ApplicationListener` are also used to infer event listeners.
+- **“Every entity is automatically an aggregate root.”** The canvas relies on entities with recognized repositories or aggregates declared via jMolecules.
+- **“Configuration properties always appear if Spring binds them successfully.”** The canvas requires metadata from `spring-boot-configuration-processor` to extract properties.
+- **“The canvas shows all internal components by default.”** Enabling `revealInternals()` may be required to include internal components in the canvas.
+- **“The canvas replaces component diagrams.”** The canvas describes components inside a module; component diagrams describe relationships between modules.
+- **“The canvas proves the module is valid.”** `ApplicationModules.verify()` must be run separately to check dependencies and boundaries.
+- **“Generating once keeps documentation forever fresh.”** The canvas is a point-in-time artifact; it must be re-run when the model or metadata changes.
 
-## Kết luận
+## Conclusion
 
-Module Canvas là bảng mô tả application module gồm base package, Spring components, aggregate roots, published events, events listened to và configuration properties. `Documenter.writeModuleCanvases()` tạo canvas cho các module từ `ApplicationModules`, thường ghi vào `spring-modulith-docs` trong build directory. `CanvasOptions` cho phép hiển thị internal components, giữ hàng rỗng, thêm Javadoc links và tùy chỉnh grouping. Độ đầy đủ của canvas phụ thuộc vào stereotype, event metadata và configuration processor; hãy kiểm tra các nguồn metadata, chạy `ApplicationModules.verify()` riêng và sinh lại tài liệu sau mỗi thay đổi kiến trúc.
+The Module Canvas is a summary table of an application module covering its base package, Spring components, aggregate roots, published events, events listened to, and configuration properties. `Documenter.writeModuleCanvases()` generates canvases for modules from `ApplicationModules`, usually writing to `spring-modulith-docs` in the build directory. `CanvasOptions` lets you reveal internal components, keep empty rows, add Javadoc links, and customize groupings. Canvas completeness depends on stereotypes, event metadata, and the configuration processor; verify metadata sources, run `ApplicationModules.verify()` separately, and regenerate documentation after each architectural change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Spring Modulith — Documenter API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.html)

@@ -1,32 +1,32 @@
-# Vai trò của RetrievalAugmentationAdvisor và phụ thuộc spring-ai-rag
+# Role of RetrievalAugmentationAdvisor and the spring-ai-rag Dependency
 
-Trong ứng dụng **SPRING_AI_RAG**, `RetrievalAugmentationAdvisor` là thành phần điều phối luồng Retrieval-Augmented Generation (RAG) theo kiến trúc mô-đun của Spring AI. Nó kết nối các bước chuẩn bị câu hỏi, truy xuất tài liệu, hợp nhất và xử lý kết quả, bổ sung ngữ cảnh vào câu hỏi rồi chuyển yêu cầu đã hoàn thiện cho mô hình ngôn ngữ thông qua `ChatClient`.
+In a **SPRING_AI_RAG** application, `RetrievalAugmentationAdvisor` is the component that orchestrates the Retrieval-Augmented Generation (RAG) flow according to Spring AI's modular architecture. It connects the steps of query preparation, document retrieval, merging and processing results, adding context to the query, and then passing the finalized request to the language model via `ChatClient`.
 
-Để sử dụng advisor này, dự án cần dependency `org.springframework.ai:spring-ai-rag`. Đây là thư viện chứa các interface và module RAG như query transformer, query expander, document retriever, document joiner, document post-processor và query augmenter. Nó không thay thế dependency của chat model, embedding model hay vector store. Ứng dụng vẫn phải cấu hình các tích hợp đó riêng.
+To use this advisor, the project needs the `org.springframework.ai:spring-ai-rag` dependency. This library contains RAG interfaces and modules such as query transformers, query expanders, document retrievers, document joiners, document post-processors, and query augmenters. It does not replace the dependencies for the chat model, embedding model, or vector store. The application must still configure those integrations separately.
 
-## 1. RetrievalAugmentationAdvisor giải quyết vấn đề gì?
+## 1. What Problem Does RetrievalAugmentationAdvisor Solve?
 
-Một luồng RAG cơ bản thường có các bước: nhận câu hỏi, tìm chunk liên quan trong vector store, ghép chunk vào prompt rồi gọi chat model. Khi dùng một `VectorStore` trực tiếp, ứng dụng phải tự điều phối các bước đó và tự viết code cho các trường hợp mở rộng như viết lại câu hỏi, truy vấn nhiều cách diễn đạt, hợp nhất kết quả, rerank hoặc nén context.
+A basic RAG flow typically consists of these steps: receiving a question, finding relevant chunks in the vector store, appending chunks to the prompt, and then calling the chat model. When using a `VectorStore` directly, the application must orchestrate those steps itself and write custom code for extension cases such as rewriting the question, querying with multiple phrasings, merging results, reranking, or compressing context.
 
-`RetrievalAugmentationAdvisor` cung cấp một điểm tích hợp vào Advisor chain của `ChatClient` và cho phép ghép các module RAG theo nhu cầu. Với cấu hình tối thiểu, nó có thể thực hiện một lần truy xuất vector và bổ sung tài liệu vào prompt. Khi nhu cầu tăng lên, có thể thêm query transformation, query expansion, document joiner và post-processing mà không phải tự viết toàn bộ luồng điều phối.
+`RetrievalAugmentationAdvisor` provides an integration point into the Advisor chain of `ChatClient` and allows composing RAG modules as needed. With a minimal configuration, it can perform a single vector retrieval and augment the prompt with documents. As requirements grow, query transformation, query expansion, document joiners, and post-processing can be added without rewriting the entire orchestration flow.
 
 ```mermaid
 flowchart TD
-    U[Câu hỏi người dùng] --> A[RetrievalAugmentationAdvisor]
-    A --> P[Pre-retrieval: chuẩn hóa hoặc mở rộng query]
+    U[User question] --> A[RetrievalAugmentationAdvisor]
+    A --> P[Pre-retrieval: normalize or expand query]
     P --> R[Retrieval: DocumentRetriever]
-    R --> J[DocumentJoiner nếu có nhiều truy vấn/nguồn]
-    J --> D[Post-retrieval: lọc, rerank, nén]
+    R --> J[DocumentJoiner if multiple queries/sources]
+    J --> D[Post-retrieval: filter, rerank, compress]
     D --> G[Generation: QueryAugmenter]
-    G --> C[ChatClient gọi ChatModel]
-    C --> O[Câu trả lời]
+    G --> C[ChatClient calls ChatModel]
+    C --> O[Answer]
 ```
 
-Advisor giữ vai trò điều phối các thành phần trong pipeline. Nó không tự quyết định schema metadata, cách chia tài liệu, chính sách phân quyền hoặc chất lượng của embedding model. Những thành phần đó vẫn phải được thiết kế và cấu hình trong ứng dụng.
+The advisor acts as the orchestrator for components in the pipeline. It does not determine metadata schemas, document chunking strategies, authorization policies, or the quality of the embedding model. Those components must still be designed and configured within the application.
 
-## 2. Phụ thuộc spring-ai-rag
+## 2. The spring-ai-rag Dependency
 
-Trong Spring AI 2.1.x, `RetrievalAugmentationAdvisor` thuộc module `spring-ai-rag`. Tài liệu Spring AI 2.1.0 công bố dependency như sau:
+In Spring AI 2.1.x, `RetrievalAugmentationAdvisor` belongs to the `spring-ai-rag` module. The Spring AI 2.1.0 documentation declares the dependency as follows:
 
 ```xml
 <dependency>
@@ -35,7 +35,7 @@ Trong Spring AI 2.1.x, `RetrievalAugmentationAdvisor` thuộc module `spring-ai-
 </dependency>
 ```
 
-Nên quản lý version bằng Spring AI BOM để các module cùng release train. Ví dụ Maven:
+You should manage the version using the Spring AI BOM so that modules stay on the same release train. Maven example:
 
 ```xml
 <dependencyManagement>
@@ -58,7 +58,7 @@ Nên quản lý version bằng Spring AI BOM để các module cùng release tra
 </dependencies>
 ```
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -67,7 +67,7 @@ dependencies {
 }
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -76,43 +76,43 @@ dependencies {
 }
 ```
 
-`spring-ai-rag` không phải starter cho một model provider hay vector database. Một ứng dụng RAG vẫn cần dependency phù hợp để tạo `ChatModel`, `EmbeddingModel` và `VectorStore`, ví dụ starter model OpenAI/Ollama và starter vector store PGVector/Qdrant/Redis tùy hạ tầng. Dependency của reader như PDF hoặc HTML cũng được thêm theo định dạng nguồn cần nạp.
+`spring-ai-rag` is not a starter for a model provider or vector database. A RAG application still needs the appropriate dependencies to create `ChatModel`, `EmbeddingModel`, and `VectorStore`, such as OpenAI/Ollama model starters and PGVector/Qdrant/Redis vector store starters depending on the infrastructure. Reader dependencies such as PDF or HTML are also added based on the source formats to be ingested.
 
-Spring AI 2.1.x yêu cầu Java 17 trở lên và Spring Boot 4.2.x. Hãy dùng BOM cùng nhánh Spring AI tương thích với Spring Boot của dự án; không ghép `spring-ai-rag` 2.1.x vào một ứng dụng Spring Boot thuộc release train không tương thích. Tham khảo [Spring AI Project Setup](https://docs.spring.io/spring-ai/reference/get-started/project-setup.html).
+Spring AI 2.1.x requires Java 17 or higher and Spring Boot 4.2.x. Use a BOM from the Spring AI branch compatible with your project's Spring Boot version; do not mix `spring-ai-rag` 2.1.x into a Spring Boot application on an incompatible release train. See [Spring AI Project Setup](https://docs.spring.io/spring-ai/reference/get-started/project-setup.html).
 
-## 3. Phân biệt RetrievalAugmentationAdvisor và QuestionAnswerAdvisor
+## 3. Distinguishing RetrievalAugmentationAdvisor and QuestionAnswerAdvisor
 
-Hai advisor đều hỗ trợ RAG nhưng phục vụ mức độ tùy biến khác nhau:
+Both advisors support RAG but serve different levels of customization:
 
-| Tiêu chí | `QuestionAnswerAdvisor` | `RetrievalAugmentationAdvisor` |
+| Criterion | `QuestionAnswerAdvisor` | `RetrievalAugmentationAdvisor` |
 | --- | --- | --- |
 | Dependency | `spring-ai-vector-store-advisor` | `spring-ai-rag` |
-| Luồng mặc định | Tìm tài liệu trong `VectorStore`, ghép vào câu hỏi | Điều phối pipeline RAG từ các module có thể kết hợp |
-| Truy xuất | Tập trung vào vector store và `SearchRequest` | Dùng `DocumentRetriever`, có thể thay bằng nguồn truy xuất khác |
-| Xử lý query | Không cung cấp pipeline query transformation/expansion mô-đun như RAG advisor | Có `QueryTransformer`, `QueryExpander` |
-| Nhiều nguồn/nhiều query | Cần tự kết hợp hoặc bổ sung code | Có `DocumentJoiner` để hợp nhất kết quả |
-| Hậu xử lý | Tùy biến qua code và prompt | Có `DocumentPostProcessor` để lọc, rerank hoặc nén tài liệu |
-| Bổ sung context | Prompt template của advisor | `QueryAugmenter`, mặc định có `ContextualQueryAugmenter` |
-| Khi phù hợp | Hỏi đáp đơn giản trên một vector store | Pipeline cần kiểm soát từng giai đoạn hoặc mở rộng nhiều chiến lược retrieval |
+| Default flow | Searches for documents in `VectorStore`, appends to the question | Orchestrates a RAG pipeline from composable modules |
+| Retrieval | Focused on vector store and `SearchRequest` | Uses `DocumentRetriever`, replaceable with other retrieval sources |
+| Query processing | Does not provide a modular query transformation/expansion pipeline like the RAG advisor | Has `QueryTransformer`, `QueryExpander` |
+| Multiple sources/queries | Requires custom combination or additional code | Has `DocumentJoiner` to merge results |
+| Post-processing | Customized via code and prompt | Has `DocumentPostProcessor` to filter, rerank, or compress documents |
+| Context augmentation | Advisor's prompt template | `QueryAugmenter`, defaulting to `ContextualQueryAugmenter` |
+| When appropriate | Simple Q&A over a single vector store | Pipelines needing per-stage control or multiple retrieval strategies |
 
-Nếu ứng dụng chỉ cần một similarity search và đưa kết quả vào prompt, `QuestionAnswerAdvisor` thường đủ dùng. Khi cần viết lại câu hỏi hội thoại, tìm bằng nhiều truy vấn, lấy dữ liệu từ nhiều nguồn, rerank hoặc kiểm soát empty context, `RetrievalAugmentationAdvisor` cung cấp cấu trúc phù hợp hơn. Không cần thêm cả hai advisor cho cùng một request nếu chúng thực hiện trùng một lượt truy xuất.
+If the application only needs a single similarity search and to inject results into the prompt, `QuestionAnswerAdvisor` is usually sufficient. When you need conversational question rewriting, multi-query search, fetching data from multiple sources, reranking, or empty context control, `RetrievalAugmentationAdvisor` provides a better-suited structure. Do not add both advisors for the same request if they perform duplicate retrieval passes.
 
-## 4. Các module mà advisor điều phối
+## 4. Modules Orchestrated by the Advisor
 
-`RetrievalAugmentationAdvisor` ghép các thành phần thuộc những giai đoạn khác nhau. Mỗi thành phần có một trách nhiệm cụ thể:
+`RetrievalAugmentationAdvisor` combines components belonging to different stages. Each component has a specific responsibility:
 
-| Giai đoạn | Thành phần | Vai trò |
+| Stage | Component | Role |
 | --- | --- | --- |
-| Pre-retrieval | `QueryTransformer` | Viết lại, rút gọn hoặc dịch câu hỏi để tìm kiếm tốt hơn |
-| Pre-retrieval | `QueryExpander` | Tạo nhiều cách diễn đạt hoặc các truy vấn con |
-| Retrieval | `DocumentRetriever` | Lấy tài liệu từ vector store, search engine, database hoặc knowledge graph |
-| Retrieval | `VectorStoreDocumentRetriever` | Adapter truy xuất từ Spring AI `VectorStore`, hỗ trợ topK, threshold và metadata filter |
-| Retrieval | `DocumentJoiner` | Hợp nhất kết quả từ nhiều truy vấn hoặc nhiều nguồn, xử lý trùng lặp và thứ hạng |
-| Post-retrieval | `DocumentPostProcessor` | Lọc, rerank, loại trùng hoặc nén tài liệu trước khi tạo prompt |
-| Generation | `QueryAugmenter` | Bổ sung nội dung tài liệu vào query để mô hình nhận được context |
-| Generation | `ContextualQueryAugmenter` | Query augmenter mặc định, định dạng ngữ cảnh từ các Document truy xuất |
+| Pre-retrieval | `QueryTransformer` | Rewrites, condenses, or translates the query for better search |
+| Pre-retrieval | `QueryExpander` | Generates multiple phrasings or sub-queries |
+| Retrieval | `DocumentRetriever` | Fetches documents from a vector store, search engine, database, or knowledge graph |
+| Retrieval | `VectorStoreDocumentRetriever` | Retrieval adapter from Spring AI `VectorStore`, supporting topK, threshold, and metadata filters |
+| Retrieval | `DocumentJoiner` | Merges results from multiple queries or sources, handling duplicates and ranking |
+| Post-retrieval | `DocumentPostProcessor` | Filters, reranks, deduplicates, or compresses documents before building the prompt |
+| Generation | `QueryAugmenter` | Augments the query with document content so the model receives context |
+| Generation | `ContextualQueryAugmenter` | Default query augmenter, formatting context from retrieved Documents |
 
-Các interface nằm trong các package thuộc `org.springframework.ai.rag`, ví dụ:
+The interfaces reside in packages under `org.springframework.ai.rag`, for example:
 
 - `org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor`
 - `org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever`
@@ -122,13 +122,13 @@ Các interface nằm trong các package thuộc `org.springframework.ai.rag`, v�
 - `org.springframework.ai.rag.postretrieval.document.DocumentPostProcessor`
 - `org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter`
 
-Các module có thể dùng riêng ngoài advisor. Ví dụ, có thể gọi `VectorStoreDocumentRetriever.retrieve(query)` trong một service độc lập để kiểm thử retrieval trước khi tích hợp toàn bộ pipeline.
+Modules can be used independently outside the advisor. For instance, you can call `VectorStoreDocumentRetriever.retrieve(query)` in a standalone service to test retrieval before integrating the entire pipeline.
 
-## 5. Cấu hình Naive RAG với RetrievalAugmentationAdvisor
+## 5. Configuring Naive RAG with RetrievalAugmentationAdvisor
 
-Luồng đơn giản nhất không cần query transformer hay query expander. Advisor nhận câu hỏi, gọi `VectorStoreDocumentRetriever`, lấy các chunk phù hợp rồi dùng `ContextualQueryAugmenter` để ghép chúng vào query.
+The simplest flow does not require a query transformer or query expander. The advisor receives the question, calls `VectorStoreDocumentRetriever`, fetches matching chunks, and uses `ContextualQueryAugmenter` to append them to the query.
 
-Ví dụ cấu hình bean:
+Example bean configuration:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -170,7 +170,7 @@ class RagConfiguration {
 }
 ```
 
-Sau khi cấu hình, service có thể gọi `ChatClient` như sau:
+Once configured, a service can invoke `ChatClient` as follows:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -194,29 +194,29 @@ public class KnowledgeAnswerService {
 }
 ```
 
-`ChatClient.Builder` được Spring Boot/Spring AI auto-configure khi ứng dụng có model starter và cấu hình provider hợp lệ. `VectorStore` cũng cần được cấu hình từ starter hoặc bean của backend đã chọn. Nếu ứng dụng có nhiều model hoặc nhiều vector store, hãy xác định rõ bean nào được dùng cho từng advisor.
+`ChatClient.Builder` is auto-configured by Spring Boot/Spring AI when the application has a model starter and valid provider configuration. `VectorStore` must also be configured from the starter or bean of the chosen backend. If the application has multiple models or multiple vector stores, explicitly specify which bean is used for each advisor.
 
-`topK(6)` và `similarityThreshold(0.65)` là giá trị minh họa. Nên chọn chúng bằng bộ câu hỏi đánh giá và ngân sách context của model. Threshold phụ thuộc embedding model, distance metric và adapter; không xem `0.65` là ngưỡng chung cho mọi vector store.
+`topK(6)` and `similarityThreshold(0.65)` are illustrative values. They should be selected using an evaluation question set and the model's context budget. The threshold depends on the embedding model, distance metric, and adapter; do not treat `0.65` as a universal threshold across all vector stores.
 
-## 6. Ý nghĩa của từng cấu hình trong luồng cơ bản
+## 6. Meaning of Each Configuration in the Basic Flow
 
 ### documentRetriever
 
-`documentRetriever(...)` xác định cách advisor lấy bằng chứng. `VectorStoreDocumentRetriever` dùng `VectorStore` đã cấu hình và hỗ trợ:
+`documentRetriever(...)` defines how the advisor obtains evidence. `VectorStoreDocumentRetriever` uses the configured `VectorStore` and supports:
 
-- `topK`: số lượng Document tối đa cần truy xuất.
-- `similarityThreshold`: ngưỡng điểm tương đồng.
-- `filterExpression`: điều kiện metadata để giới hạn tập tài liệu.
+- `topK`: maximum number of Documents to retrieve.
+- `similarityThreshold`: similarity score threshold.
+- `filterExpression`: metadata condition to narrow down the document set.
 
-Có thể dùng một `DocumentRetriever` khác nếu dữ liệu nằm trong search engine, database hoặc knowledge graph. Điều này giúp tách kiến trúc RAG khỏi một nhà cung cấp vector store cụ thể.
+A different `DocumentRetriever` can be used if the data resides in a search engine, database, or knowledge graph. This decouples the RAG architecture from a specific vector store provider.
 
 ### queryAugmenter
 
-`ContextualQueryAugmenter` lấy nội dung các Document và bổ sung vào query trước khi advisor chuyển yêu cầu đến chat model. Nó cũng xác định cách xử lý khi không có tài liệu truy xuất.
+`ContextualQueryAugmenter` takes the content of the Documents and appends it to the query before the advisor sends the request to the chat model. It also defines how to handle cases where no documents are retrieved.
 
-Mặc định, `allowEmptyContext` là `false`. Khi context rỗng, augmenter thêm chỉ dẫn để mô hình không trả lời câu hỏi dựa trên tri thức ngoài context. Đây là hành vi phù hợp khi yêu cầu nghiệp vụ là mọi khẳng định phải dựa trên kho tài liệu.
+By default, `allowEmptyContext` is `false`. When the context is empty, the augmenter adds an instruction so the model does not answer the question using knowledge outside the context. This is the appropriate behavior when business requirements dictate that all claims must be grounded in the document repository.
 
-Có thể bật `allowEmptyContext(true)`:
+You can enable `allowEmptyContext(true)`:
 
 ```java
 ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
@@ -224,11 +224,11 @@ ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
         .build();
 ```
 
-Khi bật tùy chọn này, mô hình vẫn có thể trả lời dù không tìm thấy tài liệu. Điều đó hữu ích nếu sản phẩm cho phép câu trả lời tổng quát, nhưng cần thể hiện rõ nguồn nào đến từ retrieval và phần nào dựa trên kiến thức mô hình. Không bật chỉ để che giấu lỗi truy xuất hoặc metadata filter sai.
+When this option is enabled, the model can still answer even if no documents are found. This is useful if the product allows general answers, but it must clearly indicate which sources came from retrieval and which parts rely on the model's knowledge. Do not enable it just to hide retrieval failures or incorrect metadata filters.
 
-### similarity threshold và filter
+### similarity threshold and filter
 
-`VectorStoreDocumentRetriever` có thể lọc theo metadata ngay trong truy vấn. Ví dụ, cấu hình cố định cho một loại tài liệu. Đoạn mã giả định `vectorStore` là bean đã được inject từ cấu hình ứng dụng:
+`VectorStoreDocumentRetriever` can filter by metadata directly in the query. For example, a fixed configuration for a specific document type. The snippet assumes `vectorStore` is a bean injected from the application configuration:
 
 ```java
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
@@ -250,11 +250,11 @@ VectorStoreDocumentRetriever retriever = VectorStoreDocumentRetriever.builder()
         .build();
 ```
 
-Điều kiện theo tenant hoặc ACL thường thay đổi theo request. Có thể truyền `VectorStoreDocumentRetriever.FILTER_EXPRESSION` trong advisor context khi gọi `ChatClient`; giá trị phải được tạo từ security context phía server. Không lấy tenant hoặc nhóm quyền trực tiếp từ nội dung người dùng nhập.
+Tenant or ACL conditions typically vary per request. You can pass `VectorStoreDocumentRetriever.FILTER_EXPRESSION` in the advisor context when calling `ChatClient`; the value must be constructed from the server-side security context. Never take tenant or permission group values directly from user input.
 
-## 7. Truyền filter động theo request
+## 7. Passing Dynamic Filters per Request
 
-Một advisor có thể được dùng cho nhiều request nhưng mỗi request phải truy xuất trong phạm vi dữ liệu riêng. Spring AI cho phép cung cấp filter động bằng context parameter. Đoạn mã sau nằm trong service có trường `ragChatClient` được inject:
+A single advisor can be shared across many requests while each request must retrieve within its own data scope. Spring AI allows providing dynamic filters via context parameters. The following snippet is inside a service with an injected `ragChatClient` field:
 
 ```java
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
@@ -274,23 +274,23 @@ String answerForTenant(String question, String authenticatedTenantId) {
 }
 ```
 
-`authenticatedTenantId` phải đến từ principal hoặc security context đã được xác thực. Nếu request có nhiều điều kiện như tenant, nhóm quyền, trạng thái và thời gian hiệu lực, hãy kết hợp chúng bằng `FilterExpressionBuilder`. Không cho phép người dùng ghi đè filter bảo mật bằng một context parameter tùy ý.
+`authenticatedTenantId` must come from an authenticated principal or security context. If a request has multiple conditions such as tenant, permission group, status, and effective time, combine them using `FilterExpressionBuilder`. Do not allow users to override security filters through an arbitrary context parameter.
 
-`VectorStoreDocumentRetriever` cũng hỗ trợ filter dạng `Supplier<Filter.Expression>` khi cấu hình retriever. Cách này có thể đọc tenant context ở thời điểm truy xuất. Nếu đồng thời có filter riêng của query, filter theo request được ưu tiên. Cần thống nhất một nơi chịu trách nhiệm tạo điều kiện bắt buộc để tránh vô tình ghi đè điều kiện bảo mật.
+`VectorStoreDocumentRetriever` also supports a `Supplier<Filter.Expression>` filter when configuring the retriever. This approach can read the tenant context at retrieval time. If a query-specific filter is also present, the per-request filter takes precedence. Standardize on a single place responsible for generating mandatory conditions to avoid accidentally overwriting security conditions.
 
-## 8. Query transformation trước khi truy xuất
+## 8. Query Transformation Before Retrieval
 
-Không phải câu hỏi người dùng nhập vào đã phù hợp để tìm kiếm. Một câu hỏi có thể chứa nhiều ý, đại từ phụ thuộc hội thoại trước hoặc từ ngữ không giống cách tài liệu diễn đạt. `QueryTransformer` chuyển câu hỏi đầu vào thành query thuận lợi hơn cho hệ thống retrieval.
+Not every user-entered question is immediately suitable for search. A question might contain multiple intents, pronouns dependent on prior conversation, or wording that differs from how documents are phrased. `QueryTransformer` converts the input question into a query better suited for the retrieval system.
 
-Spring AI cung cấp một số transformer:
+Spring AI provides several transformers:
 
-| Transformer | Chức năng | Khi phù hợp |
+| Transformer | Function | When appropriate |
 | --- | --- | --- |
-| `RewriteQueryTransformer` | Viết lại câu hỏi thành dạng rõ và phù hợp với hệ thống tìm kiếm | Câu hỏi dài, mơ hồ hoặc có nhiều từ thừa |
-| `CompressionQueryTransformer` | Nén lịch sử hội thoại và câu hỏi tiếp nối thành query độc lập | Người dùng hỏi tiếp bằng “nó”, “còn trường hợp kia?” |
-| `TranslationQueryTransformer` | Dịch query sang ngôn ngữ embedding model xử lý tốt | Query và tài liệu dùng ngôn ngữ khác nhau |
+| `RewriteQueryTransformer` | Rewrites the question into a clearer form suited for search systems | Long, ambiguous questions or questions with filler words |
+| `CompressionQueryTransformer` | Compresses conversation history and follow-up questions into a standalone query | User asks follow-ups using "it", "what about the other case?" |
+| `TranslationQueryTransformer` | Translates the query into a language handled well by the embedding model | Query and documents use different languages |
 
-Ví dụ thêm `RewriteQueryTransformer` vào advisor. Phương thức bean sau nằm trong một lớp `@Configuration`; `vectorStore` và `queryTransformChatClientBuilder` được Spring inject:
+Example adding `RewriteQueryTransformer` to the advisor. The following bean method is in a `@Configuration` class; `vectorStore` and `queryTransformChatClientBuilder` are injected by Spring:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -320,13 +320,13 @@ RetrievalAugmentationAdvisor advancedAdvisor(
 }
 ```
 
-`QueryTransformer` có thể gọi thêm một chat model để viết lại câu hỏi. Vì vậy, cấu hình `ChatClient.Builder` dành cho bước này nên dùng temperature thấp, ví dụ `0.0`, để giảm biến động của query. Không nên dùng chính `ChatClient` đã gắn `RetrievalAugmentationAdvisor` làm model cho transformer nếu việc đó khiến transformer gọi lại advisor và tạo vòng lặp.
+`QueryTransformer` may make an additional chat model call to rewrite the question. Therefore, the `ChatClient.Builder` configured for this step should use a low temperature, such as `0.0`, to reduce query variability. Do not use the same `ChatClient` that has `RetrievalAugmentationAdvisor` attached as the model for the transformer if doing so causes the transformer to invoke the advisor again and create a loop.
 
-## 9. Query expansion và DocumentJoiner
+## 9. Query Expansion and DocumentJoiner
 
-`QueryExpander` tạo nhiều query từ một câu hỏi ban đầu. Ví dụ, câu hỏi “Spring AI quản lý bộ nhớ hội thoại như thế nào?” có thể được mở rộng thành các truy vấn về `ChatMemory`, session history và cách tích hợp với `ChatClient`.
+`QueryExpander` generates multiple queries from a single initial question. For example, the question "How does Spring AI manage conversation memory?" can be expanded into queries about `ChatMemory`, session history, and how to integrate with `ChatClient`.
 
-`MultiQueryExpander` dùng chat model để tạo các cách diễn đạt đa dạng. Theo mặc định, danh sách mở rộng có bao gồm query gốc; có thể cấu hình số lượng query và `includeOriginal`.
+`MultiQueryExpander` uses a chat model to generate diverse phrasings. By default, the expanded list includes the original query; you can configure the number of queries and `includeOriginal`.
 
 ```java
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
@@ -350,25 +350,25 @@ RetrievalAugmentationAdvisor multiQueryAdvisor = RetrievalAugmentationAdvisor.bu
         .build();
 ```
 
-Khi có nhiều query, advisor có thể truy xuất các danh sách Document tương ứng rồi dùng `DocumentJoiner` hợp nhất. `ConcatenationDocumentJoiner` nối các kết quả, giữ lần xuất hiện đầu tiên của Document trùng ID và sắp xếp theo score. Với chiến lược nhiều truy vấn, việc hợp nhất giúp loại trùng và tạo một tập context thống nhất.
+When there are multiple queries, the advisor can retrieve the corresponding Document lists and then use `DocumentJoiner` to merge them. `ConcatenationDocumentJoiner` concatenates the results, keeps the first occurrence of Documents with duplicate IDs, and sorts by score. With a multi-query strategy, merging helps deduplicate and produce a unified context set.
 
-Query expansion có thể tăng recall nhưng cũng tăng số lần truy vấn vector store và số lượng ứng viên. Nếu có 3 query và mỗi query lấy 5 chunk, hệ thống có thể phải xử lý đến 15 ứng viên trước bước hợp nhất. Chỉ dùng khi đánh giá cho thấy các cách diễn đạt bổ sung tìm được bằng chứng mà query gốc bỏ lỡ.
+Query expansion can increase recall, but it also increases the number of vector store queries and the number of candidates. If there are 3 queries and each retrieves 5 chunks, the system may have to process up to 15 candidates before the merge step. Only use it when evaluation shows that additional phrasings find evidence missed by the original query.
 
-## 10. Post-retrieval: lọc, rerank và nén tài liệu
+## 10. Post-retrieval: Filtering, Reranking, and Compressing Documents
 
-Vector search xếp hạng chunk theo độ gần embedding. Một chunk có thể cùng chủ đề nhưng không chứa câu trả lời. `DocumentPostProcessor` cho phép xử lý tập tài liệu sau retrieval trước khi đưa vào prompt.
+Vector search ranks chunks by embedding proximity. A chunk may share the same topic without containing the answer. `DocumentPostProcessor` allows processing the retrieved document set before putting it into the prompt.
 
-Các tác vụ thường gặp:
+Common tasks:
 
-- Loại chunk trùng hoặc gần như trùng nhau.
-- Rerank theo mức độ thực sự trả lời câu hỏi.
-- Nén nội dung để giảm token nhưng vẫn giữ bằng chứng quan trọng.
-- Loại tài liệu sai phiên bản hoặc không phù hợp chính sách.
-- Sàng lọc nội dung không liên quan hoặc có dấu hiệu prompt injection.
+- Removing duplicate or near-duplicate chunks.
+- Reranking based on how well the chunk actually answers the question.
+- Compressing content to reduce tokens while preserving key evidence.
+- Filtering out documents with the wrong version or that violate policy.
+- Screening out irrelevant content or content showing signs of prompt injection.
 
-Advisor hỗ trợ cấu hình nhiều post-processor theo thứ tự:
+The advisor supports configuring multiple post-processors in order:
 
-`retriever`, `documentSafetyFilter` và `documentReranker` trong ví dụ là các bean đã được cấu hình và inject vào service hoặc configuration:
+`retriever`, `documentSafetyFilter`, and `documentReranker` in the example are beans configured and injected into a service or configuration:
 
 ```java
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
@@ -382,22 +382,22 @@ RetrievalAugmentationAdvisor advisor = RetrievalAugmentationAdvisor.builder()
         .build();
 ```
 
-Trong ví dụ, `documentSafetyFilter` và `documentReranker` là các bean triển khai `DocumentPostProcessor` của ứng dụng. Thứ tự có ý nghĩa: nên sàng lọc tài liệu không an toàn hoặc không liên quan trước, sau đó mới rerank những tài liệu còn lại để tránh tiêu tốn model call cho nội dung sẽ bị loại.
+In the example, `documentSafetyFilter` and `documentReranker` are application beans implementing `DocumentPostProcessor`. Order matters: unsafe or irrelevant documents should be screened out first, and only the remaining documents should be reranked to avoid wasting model calls on content that will be discarded.
 
-Post-processor dùng mô hình phụ trợ có thể tăng độ trễ và chi phí. Nếu rerank 20 chunk bằng một model call cho mỗi chunk, chi phí có thể lớn hơn nhiều so với chỉ dùng vector similarity. Có thể giảm tập ứng viên trước khi rerank, giới hạn concurrency và đặt timeout.
+Post-processors that use auxiliary models can increase latency and cost. Reranking 20 chunks with a model call per chunk can cost much more than using vector similarity alone. You can narrow the candidate set before reranking, limit concurrency, and set timeouts.
 
-## 11. Bổ sung ngữ cảnh và xử lý khi không tìm thấy tài liệu
+## 11. Context Augmentation and Handling When No Documents Are Found
 
-`QueryAugmenter` nhận query và danh sách Document đã xử lý, sau đó tạo query mới có chứa ngữ cảnh. `ContextualQueryAugmenter` là implementation mặc định của Spring AI.
+`QueryAugmenter` receives the query and the processed list of Documents, then creates a new query containing the context. `ContextualQueryAugmenter` is Spring AI's default implementation.
 
-Quyết định quan trọng là cách xử lý context rỗng:
+An important decision is how to handle an empty context:
 
-| Cấu hình | Hành vi | Trường hợp phù hợp |
+| Configuration | Behavior | Suitable scenario |
 | --- | --- | --- |
-| `allowEmptyContext(false)` | Hướng dẫn mô hình không trả lời nếu không có tài liệu | Hỏi đáp cần grounded hoàn toàn trong kho tri thức |
-| `allowEmptyContext(true)` | Cho phép mô hình tiếp tục trả lời khi không có tài liệu | Trợ lý kết hợp tri thức nội bộ và kiến thức tổng quát, có quy tắc phân biệt nguồn |
+| `allowEmptyContext(false)` | Instructs the model not to answer if no documents exist | Q&A requiring strict grounding in the knowledge base |
+| `allowEmptyContext(true)` | Allows the model to continue answering when no documents exist | Assistants combining internal knowledge and general knowledge, with rules to distinguish sources |
 
-Ví dụ tùy chỉnh prompt của augmenter. Biến `retriever` là `DocumentRetriever` đã được cấu hình ở bước retrieval:
+Example of customizing the augmenter's prompt. The `retriever` variable is a `DocumentRetriever` configured in the retrieval step:
 
 ```java
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
@@ -413,110 +413,110 @@ RetrievalAugmentationAdvisor advisor = RetrievalAugmentationAdvisor.builder()
         .build();
 ```
 
-Không nên coi câu trả lời khi context rỗng là câu trả lời đã được RAG xác minh. Nếu sản phẩm cho phép fallback sang kiến thức mô hình, giao diện hoặc cấu trúc response cần phân biệt rõ trạng thái “có nguồn truy xuất” và “không có nguồn truy xuất”.
+An answer generated when the context is empty should not be treated as a RAG-verified answer. If the product allows falling back to the model's knowledge, the UI or response structure must clearly distinguish between "with retrieved sources" and "without retrieved sources".
 
-## 12. Lấy danh sách tài liệu để dẫn nguồn
+## 12. Extracting the Document List for Citations
 
-`RetrievalAugmentationAdvisor` bổ sung nội dung các Document vào query, nhưng điều đó không tự động tạo ra citation đã được xác minh. Nếu cần dẫn nguồn, hãy giữ metadata như `source_document_id`, `document_version`, `page_number`, `section_path` và `source_ref` trong các Document từ lúc ingest.
+`RetrievalAugmentationAdvisor` injects Document contents into the query, but that does not automatically produce verified citations. If citations are required, preserve metadata such as `source_document_id`, `document_version`, `page_number`, `section_path`, and `source_ref` in the Documents starting from ingestion.
 
-Ứng dụng cần thiết kế prompt yêu cầu mô hình gắn mã nguồn cho các phát biểu có căn cứ, sau đó kiểm tra mã đó thuộc danh sách tài liệu thực sự được dùng trong request. Việc ánh xạ mã nguồn sang URL hoặc trang tài liệu phải thực hiện ở tầng ứng dụng và kiểm tra quyền truy cập trước khi hiển thị.
+The application needs to design a prompt instructing the model to attach source IDs to grounded statements, then verify that those IDs belong to the list of documents actually used in the request. Mapping source IDs to URLs or document pages must be performed at the application layer, with access permissions checked before displaying them.
 
-Không chỉ tin chuỗi citation do mô hình sinh ra. Mô hình có thể tạo mã nguồn không tồn tại hoặc gắn một phát biểu với đoạn văn không hỗ trợ phát biểu đó. Muốn đánh giá citation correctness, cần kiểm tra cả tính tồn tại của nguồn lẫn mức độ nguồn hỗ trợ nội dung.
+Do not blindly trust citation strings generated by the model. The model may fabricate non-existent source IDs or attach a statement to a passage that does not support it. To evaluate citation correctness, verify both source existence and whether the source actually supports the claim.
 
-## 13. Bảo mật và giới hạn của advisor
+## 13. Security and Limitations of the Advisor
 
-`RetrievalAugmentationAdvisor` điều phối các module RAG, không thay thế Spring Security hoặc hệ thống phân quyền tài liệu. Các điều kiện bắt buộc cần được thực thi trước khi tài liệu đi vào context:
+`RetrievalAugmentationAdvisor` orchestrates RAG modules; it does not replace Spring Security or a document authorization system. Mandatory conditions must be enforced before documents enter the context:
 
-- Lấy tenant, nhóm quyền và danh tính từ security context phía server.
-- Đưa filter tenant/ACL vào `VectorStoreDocumentRetriever` hoặc nguồn retrieval tương ứng.
-- Không cho người dùng tự truyền filter có thể mở rộng quyền truy cập.
-- Xem nội dung truy xuất là dữ liệu không đáng tin cậy; tài liệu có thể chứa prompt injection.
-- Giới hạn công cụ và quyền mà chat model được phép sử dụng; không để văn bản trong tài liệu tự cấp quyền hoặc thay đổi system instruction.
-- Kiểm tra quyền lần nữa khi người dùng mở citation hoặc tài liệu gốc.
+- Obtain the tenant, permission groups, and identity from the server-side security context.
+- Pass tenant/ACL filters into `VectorStoreDocumentRetriever` or the corresponding retrieval source.
+- Do not allow users to pass arbitrary filters that could broaden access permissions.
+- Treat retrieved content as untrusted data; documents may contain prompt injection.
+- Restrict the tools and permissions that the chat model is allowed to use; never let text inside documents grant permissions or alter system instructions.
+- Re-check permissions when a user opens a citation or original document.
 
-Nếu dùng query transformer hoặc reranker dựa trên LLM, dữ liệu câu hỏi và tài liệu có thể được gửi đến model provider phụ trợ. Hãy xem xét chính sách dữ liệu, vùng xử lý, logging và retention của provider đó trước khi bật trong môi trường có dữ liệu nhạy cảm.
+If using an LLM-based query transformer or reranker, question and document data may be sent to an auxiliary model provider. Review that provider's data policies, processing region, logging, and retention before enabling it in environments with sensitive data.
 
-## 14. Quan sát hiệu năng và tối ưu chi phí
+## 14. Performance Observability and Cost Optimization
 
-Một request RAG có thể tạo nhiều thao tác hơn một lần chat thông thường. Ví dụ, rewrite query thêm một model call; multi-query tăng số lần vector search; reranker có thể gọi model cho từng chunk; context dài làm tăng token đầu vào của chat model.
+A RAG request can trigger more operations than a regular chat call. For instance, query rewriting adds a model call; multi-query increases vector searches; a reranker may call a model per chunk; and long contexts increase input tokens for the chat model.
 
-Nên đo riêng từng giai đoạn:
+Each stage should be measured separately:
 
-| Giai đoạn | Thông tin cần theo dõi |
+| Stage | Metrics to monitor |
 | --- | --- |
-| Query transformation | Thời gian, số token và số lần gọi model phụ trợ |
-| Query expansion | Số query sinh ra, thời gian tạo query và số lượt retrieval |
-| Retrieval | TopK, threshold, filter, số Document trả về và latency vector store |
-| Document join | Số Document trước/sau hợp nhất, số bản trùng và thứ hạng |
-| Post-processing | Số chunk bị loại, số chunk rerank, timeout và chi phí model phụ trợ |
-| Query augmentation | Số token context, số chunk được đưa vào prompt |
-| Generation | Model, input/output token, latency, finish reason và chi phí |
+| Query transformation | Duration, token count, and number of auxiliary model calls |
+| Query expansion | Number of queries generated, query generation time, and number of retrieval passes |
+| Retrieval | TopK, threshold, filters, number of Documents returned, and vector store latency |
+| Document join | Document count before/after merge, duplicate count, and ranking |
+| Post-processing | Number of chunks filtered out, number of chunks reranked, timeouts, and auxiliary model cost |
+| Query augmentation | Context token count, number of chunks placed into the prompt |
+| Generation | Model, input/output tokens, latency, finish reason, and cost |
 
-Một số nguyên tắc tối ưu:
+Some optimization principles:
 
-1. Bắt đầu với một query và `VectorStoreDocumentRetriever` đơn giản; chỉ thêm transformer khi query test cho thấy vấn đề.
-2. Đặt topK đủ để tìm bằng chứng, sau đó giới hạn context sau rerank hoặc nén.
-3. Chỉ dùng multi-query cho câu hỏi phức tạp hoặc có nhiều cách diễn đạt.
-4. Giới hạn số chunk trước khi gọi reranker và đặt concurrency/timeout rõ ràng.
-5. Dùng một chat model phù hợp cho query transformation, có temperature thấp và giới hạn output.
-6. Ghi request ID xuyên suốt advisor pipeline để đối chiếu query, tài liệu, prompt và response.
-7. Không log API key, access token hoặc toàn bộ tài liệu nhạy cảm; dùng ID và metadata tối thiểu để truy vết.
+1. Start with a single query and a simple `VectorStoreDocumentRetriever`; only add a transformer when test queries reveal issues.
+2. Set topK high enough to find evidence, then limit the context after reranking or compression.
+3. Only use multi-query for complex questions or questions with multiple phrasings.
+4. Limit the number of chunks before calling the reranker and set clear concurrency/timeout limits.
+5. Use an appropriate chat model for query transformation, with low temperature and bounded output.
+6. Log a request ID throughout the advisor pipeline to correlate queries, documents, prompts, and responses.
+7. Do not log API keys, access tokens, or full sensitive documents; use IDs and minimal metadata for tracing.
 
-Nếu multi-query retrieval chạy song song, cấu hình `TaskExecutor` có giới hạn để tránh tạo quá nhiều tác vụ khi lưu lượng tăng. Theo dõi hàng đợi, số thread hoạt động, timeout và mức sử dụng connection pool của vector store.
+If multi-query retrieval runs in parallel, configure a bounded `TaskExecutor` to avoid creating too many tasks under heavy traffic. Monitor queue depth, active threads, timeouts, and vector store connection pool utilization.
 
-## 15. Đánh giá chất lượng pipeline
+## 15. Evaluating Pipeline Quality
 
-Đánh giá `RetrievalAugmentationAdvisor` cần tách chất lượng từng giai đoạn thay vì chỉ xem câu trả lời cuối:
+Evaluating `RetrievalAugmentationAdvisor` requires separating the quality of each stage rather than only looking at the final answer:
 
-| Thành phần | Câu hỏi đánh giá | Chỉ số gợi ý |
+| Component | Evaluation question | Suggested metrics |
 | --- | --- | --- |
-| Query transformation | Query viết lại có giữ đúng ý định và thực thể không? | Tỷ lệ query rewrite đúng qua review; retrieval recall trước/sau rewrite |
-| Query expansion | Query bổ sung có tìm thêm bằng chứng hữu ích không? | Recall@K, tỷ lệ chunk mới có liên quan, số kết quả trùng |
-| Retrieval | Bằng chứng chuẩn có xuất hiện trong tập ứng viên không? | Recall@K, Precision@K, MRR, nDCG |
-| Join | Hợp nhất có giữ nguồn quan trọng và loại trùng đúng không? | Tỷ lệ duplicate, độ phủ nguồn, chất lượng thứ hạng |
-| Post-processing | Rerank/filter có đưa bằng chứng tốt lên trước không? | nDCG sau rerank, tỷ lệ loại nhầm, citation support |
-| Augmentation | Context có đủ bằng chứng và nằm trong ngân sách token không? | Context precision/recall, token count, tỷ lệ empty context |
-| Generation | Câu trả lời có được hỗ trợ bởi context và citation hợp lệ không? | Faithfulness, groundedness, citation correctness, answer relevance |
+| Query transformation | Does the rewritten query preserve the original intent and entities? | Correct query rewrite rate via review; retrieval recall before/after rewrite |
+| Query expansion | Do additional queries find useful extra evidence? | Recall@K, ratio of relevant new chunks, duplicate count |
+| Retrieval | Does the ground-truth evidence appear in the candidate set? | Recall@K, Precision@K, MRR, nDCG |
+| Join | Does merging preserve key sources and deduplicate properly? | Duplicate rate, source coverage, ranking quality |
+| Post-processing | Does reranking/filtering bring good evidence to the top? | Post-rerank nDCG, false removal rate, citation support |
+| Augmentation | Does the context contain sufficient evidence and fit within the token budget? | Context precision/recall, token count, empty context rate |
+| Generation | Is the answer supported by the context with valid citations? | Faithfulness, groundedness, citation correctness, answer relevance |
 
-Tập kiểm thử nên có câu hỏi có bằng chứng, câu hỏi thiếu bằng chứng, câu hỏi tiếp nối, câu hỏi đa ý, câu hỏi sai tiền đề và trường hợp metadata filter không trả kết quả. Chạy lại cùng tập câu hỏi khi thay topK, threshold, query transformer, query expander, joiner, post-processor hoặc model.
+The test suite should include questions with evidence, questions lacking evidence, follow-up questions, multi-intent questions, questions with false premises, and cases where metadata filters return no results. Re-run the same question set whenever changing topK, threshold, query transformer, query expander, joiner, post-processor, or model.
 
-## 16. Lỗi thường gặp khi tích hợp
+## 16. Common Integration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Không resolve được `RetrievalAugmentationAdvisor` | Thiếu `spring-ai-rag` hoặc BOM không đồng bộ | Kiểm tra dependency tree và phiên bản Spring AI |
-| Không có `VectorStore` bean | Chưa thêm starter/adapter hoặc chưa cấu hình backend | Kiểm tra vector store dependency, connection và auto-configuration |
-| Không có `ChatClient.Builder` hoặc `ChatModel` | Thiếu model starter hoặc property provider | Kiểm tra starter và cấu hình credential/model |
-| Truy xuất luôn rỗng | Vector store chưa có dữ liệu, threshold quá cao hoặc filter sai | Kiểm tra index, metadata filter và gọi retriever độc lập |
-| Advisor trả lời không có nguồn | `allowEmptyContext(true)` hoặc prompt không quy định grounded answer | Kiểm tra context rỗng và query augmenter |
-| Câu hỏi tiếp nối tìm sai tài liệu | Chưa dùng transformer để đưa lịch sử vào query | Thử `CompressionQueryTransformer` hoặc rewrite phù hợp |
-| Multi-query làm latency tăng | Nhiều query và retrieval chạy đồng thời | Giảm số query, giới hạn executor và đo recall tăng thêm |
-| Rerank làm chi phí tăng mạnh | Gọi model cho quá nhiều chunk | Giảm candidate set, lọc trước rerank, đặt topK và concurrency |
-| Người dùng thấy tài liệu ngoài tenant | Filter không được áp dụng hoặc lấy tenant từ request không đáng tin | Kiểm tra security context và integration test tenant isolation |
-| Citation không mở đúng trang | Metadata nguồn/vị trí bị mất trong ingest hoặc transformer | Kiểm tra lineage và ánh xạ source ở tầng ứng dụng |
+| Cannot resolve `RetrievalAugmentationAdvisor` | Missing `spring-ai-rag` or out-of-sync BOM | Check dependency tree and Spring AI version |
+| No `VectorStore` bean | Missing starter/adapter or unconfigured backend | Check vector store dependency, connection, and auto-configuration |
+| No `ChatClient.Builder` or `ChatModel` | Missing model starter or provider properties | Check starter and credential/model configuration |
+| Retrieval always returns empty | Vector store has no data, threshold too high, or wrong filter | Check index, metadata filter, and invoke retriever independently |
+| Advisor answers without sources | `allowEmptyContext(true)` or prompt does not enforce grounded answers | Check empty context and query augmenter |
+| Follow-up questions retrieve wrong documents | Missing transformer to incorporate history into the query | Try `CompressionQueryTransformer` or appropriate rewrite |
+| Multi-query increases latency | Multiple queries and retrievals running concurrently | Reduce query count, bound executor, and measure recall gain |
+| Reranking spikes costs | Calling the model on too many chunks | Reduce candidate set, filter before reranking, set topK and concurrency |
+| Users see documents from outside their tenant | Filter not applied or tenant taken from untrusted request input | Check security context and run tenant isolation integration tests |
+| Citations fail to open the right page | Source/location metadata lost during ingestion or transformation | Check lineage and source mapping at the application layer |
 
-## 17. Quy trình triển khai đề xuất
+## 17. Recommended Implementation Workflow
 
-1. Thêm `spring-ai-rag` bằng Spring AI BOM cùng release train.
-2. Cấu hình `ChatModel`, `EmbeddingModel` và `VectorStore` bằng các starter phù hợp.
-3. Xác nhận vector store đã có Document, embedding và metadata cần thiết.
-4. Tạo `VectorStoreDocumentRetriever` với topK, threshold và filter rõ ràng.
-5. Tạo `RetrievalAugmentationAdvisor` với retriever và `ContextualQueryAugmenter`.
-6. Gắn advisor vào `ChatClient` qua `.defaultAdvisors(...)` hoặc `.advisors(...)` theo request.
-7. Kiểm thử empty context, tenant filter, citation và câu hỏi không có bằng chứng.
-8. Thêm query transformer, query expander, joiner hoặc post-processor khi số liệu cho thấy cần thiết.
-9. Theo dõi latency, token, chi phí, retrieval recall và citation correctness.
-10. Kiểm thử lại khi thay model, vector store adapter, metadata schema hoặc phiên bản Spring AI.
+1. Add `spring-ai-rag` using the Spring AI BOM on the same release train.
+2. Configure `ChatModel`, `EmbeddingModel`, and `VectorStore` with the appropriate starters.
+3. Verify the vector store contains the necessary Documents, embeddings, and metadata.
+4. Create `VectorStoreDocumentRetriever` with explicit topK, threshold, and filters.
+5. Create `RetrievalAugmentationAdvisor` with the retriever and `ContextualQueryAugmenter`.
+6. Attach the advisor to `ChatClient` via `.defaultAdvisors(...)` or per-request `.advisors(...)`.
+7. Test empty context, tenant filters, citations, and questions without evidence.
+8. Add a query transformer, query expander, joiner, or post-processor when metrics indicate it is needed.
+9. Monitor latency, tokens, cost, retrieval recall, and citation correctness.
+10. Re-test whenever changing the model, vector store adapter, metadata schema, or Spring AI version.
 
-`RetrievalAugmentationAdvisor` giúp chuyển RAG từ một đoạn code tìm kiếm và ghép prompt thành pipeline có các thành phần rõ trách nhiệm. Khi chọn đúng module cho từng vấn đề, ứng dụng Spring AI có thể mở rộng chiến lược truy xuất, kiểm soát context và đo chất lượng theo từng giai đoạn mà vẫn tích hợp với `ChatClient` qua Advisor API.
+`RetrievalAugmentationAdvisor` helps elevate RAG from ad-hoc search-and-prompt-concatenation code into a pipeline with clearly separated component responsibilities. By selecting the right module for each problem, a Spring AI application can extend retrieval strategies, control context, and measure quality stage by stage while still integrating cleanly with `ChatClient` via the Advisor API.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): dependency `spring-ai-rag`, `RetrievalAugmentationAdvisor`, Naive RAG, Advanced RAG, empty context và các module.
-- [Spring AI — Modular RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): query transformation, query expansion, document search, document join và post-retrieval.
-- [Spring AI — Project Setup](https://docs.spring.io/spring-ai/reference/get-started/project-setup.html): BOM, Java và Spring Boot compatibility.
-- [Spring AI API — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/advisor/RetrievalAugmentationAdvisor.html): API advisor và builder.
-- [Spring AI API — VectorStoreDocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html): topK, threshold, metadata filter và truy xuất Document.
-- [Spring AI API — ContextualQueryAugmenter](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/generation/augmentation/ContextualQueryAugmenter.html): cách bổ sung context vào query.
-- [Spring AI API — RewriteQueryTransformer](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/transformation/RewriteQueryTransformer.html) và [MultiQueryExpander](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.html): các module chuẩn bị query.
-- [Spring AI API — DocumentPostProcessor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html): hợp đồng xử lý tài liệu sau truy xuất.
+- [Spring AI 2.1.0 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `spring-ai-rag` dependency, `RetrievalAugmentationAdvisor`, Naive RAG, Advanced RAG, empty context, and modules.
+- [Spring AI — Modular RAG](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): query transformation, query expansion, document search, document join, and post-retrieval.
+- [Spring AI — Project Setup](https://docs.spring.io/spring-ai/reference/get-started/project-setup.html): BOM, Java, and Spring Boot compatibility.
+- [Spring AI API — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/advisor/RetrievalAugmentationAdvisor.html): advisor API and builder.
+- [Spring AI API — VectorStoreDocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html): topK, threshold, metadata filter, and Document retrieval.
+- [Spring AI API — ContextualQueryAugmenter](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/generation/augmentation/ContextualQueryAugmenter.html): how context is appended to the query.
+- [Spring AI API — RewriteQueryTransformer](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/transformation/RewriteQueryTransformer.html) and [MultiQueryExpander](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/expansion/MultiQueryExpander.html): query preparation modules.
+- [Spring AI API — DocumentPostProcessor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html): post-retrieval document processing contract.

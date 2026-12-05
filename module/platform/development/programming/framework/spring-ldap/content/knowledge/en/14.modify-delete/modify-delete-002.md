@@ -1,18 +1,18 @@
-# ADD_ATTRIBUTE, REPLACE_ATTRIBUTE và REMOVE_ATTRIBUTE trong Spring LDAP
+# ADD_ATTRIBUTE, REPLACE_ATTRIBUTE, and REMOVE_ATTRIBUTE in Spring LDAP
 
-Khi cập nhật một entry LDAP, ứng dụng thường chỉ cần thêm, thay hoặc xóa một vài **giá trị thuộc tính**. Chẳng hạn, nhân viên được bổ sung địa chỉ email, đổi số điện thoại hoặc gỡ một email không còn sử dụng. Trong Spring LDAP, ta có thể mô tả chính xác các thay đổi đó bằng `ModificationItem`, rồi gửi đến máy chủ thông qua `LdapTemplate.modifyAttributes(...)`.
+When updating an LDAP entry, an application often only needs to add, replace, or delete a few **attribute values**. For example, an employee gets an additional email address, changes their phone number, or removes an unused email. In Spring LDAP, you can describe these exact changes with `ModificationItem` and send them to the server via `LdapTemplate.modifyAttributes(...)`.
 
-Ba phép sửa đổi được định nghĩa trong JNDI, thuộc `javax.naming.directory.DirContext`:
+The three modification operations are defined in JNDI under `javax.naming.directory.DirContext`:
 
-- **`ADD_ATTRIBUTE`**: thêm giá trị vào thuộc tính, giữ những giá trị hợp lệ đã tồn tại.
-- **`REPLACE_ATTRIBUTE`**: thay **toàn bộ tập giá trị** của thuộc tính bằng tập giá trị mới.
-- **`REMOVE_ATTRIBUTE`**: xóa một hay nhiều giá trị được chỉ định, hoặc xóa cả thuộc tính.
+- **`ADD_ATTRIBUTE`**: adds values to an attribute while preserving valid existing values.
+- **`REPLACE_ATTRIBUTE`**: replaces the **entire value set** of an attribute with a new value set.
+- **`REMOVE_ATTRIBUTE`**: removes one or more specified values, or deletes the entire attribute.
 
-Điểm then chốt là **sửa thuộc tính khác với xóa hay tạo lại entry**. Các lệnh này tác động đến entry ở một DN xác định; chúng không tự đổi DN, không tự di chuyển entry và không tương đương `unbind`/`rebind`.
+The key point is that **modifying attributes is different from deleting or recreating an entry**. These commands act on an entry at a specific DN; they do not change the DN, move the entry, or equate to `unbind`/`rebind`.
 
-## 1. Thuộc tính LDAP có thể có nhiều giá trị
+## 1. LDAP Attributes Can Have Multiple Values
 
-Giả sử thư mục có entry:
+Suppose the directory contains the following entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -23,22 +23,22 @@ uid: an
 mail: an.work@example.org
 mail: an.personal@example.org
 telephoneNumber: +84-28-1111
-description: Khoi tao tu he thong nhan su
+description: Initialized from HR system
 ~~~
 
-Thuộc tính `mail` chứa **hai giá trị**. Nếu muốn bổ sung `an.alt@example.org`, ứng dụng cần bảo toàn hai email cũ. Nếu muốn cập nhật số điện thoại chính và bỏ số cũ, ứng dụng phải thay tập giá trị `telephoneNumber`. Nếu muốn xóa riêng email cá nhân, ứng dụng phải chỉ định đúng giá trị cần xóa.
+The `mail` attribute contains **two values**. If you want to add `an.alt@example.org`, the application must preserve the two existing emails. If you want to update the primary phone number and drop the old one, the application must replace the `telephoneNumber` value set. If you want to remove only the personal email, the application must specify that exact value to remove.
 
-LDAP lưu các giá trị của một thuộc tính như một tập hợp: **không dựa vào thứ tự giá trị** để quyết định đâu là email chính, điện thoại mặc định, v.v. Ngoài ra, schema quyết định một thuộc tính có thể chứa nhiều giá trị hay chỉ một giá trị, cú pháp hợp lệ và thuộc tính nào là bắt buộc.
+LDAP stores an attribute's values as an unordered set: **do not rely on value order** to determine which email is primary, which phone is default, and so on. In addition, the schema determines whether an attribute can hold multiple values or only a single value, its valid syntax, and which attributes are required.
 
-## 2. So sánh ba phép sửa đổi
+## 2. Comparing the Three Modification Operations
 
-| Phép | Khi thuộc tính đã tồn tại | Khi thuộc tính chưa tồn tại | Lưu ý |
+| Operation | When the attribute already exists | When the attribute does not exist | Notes |
 | --- | --- | --- | --- |
-| `ADD_ATTRIBUTE` | Thêm giá trị mới, giữ giá trị cũ | Tạo thuộc tính với giá trị được cung cấp, nếu schema cho phép | Giá trị trùng hoặc thêm vào thuộc tính chỉ cho phép một giá trị có thể bị từ chối |
-| `REPLACE_ATTRIBUTE` | Bỏ toàn bộ giá trị cũ và dùng tập giá trị mới | Tạo thuộc tính với tập giá trị mới, nếu hợp lệ | Rất dễ làm mất các giá trị cũ nếu chỉ truyền một giá trị |
-| `REMOVE_ATTRIBUTE` | Xóa giá trị được nêu; nếu không nêu giá trị thì xóa cả thuộc tính | Có thể bị từ chối hoặc được bỏ qua tùy nhà cung cấp/máy chủ | Không thể xóa thuộc tính bắt buộc nếu vi phạm schema |
+| `ADD_ATTRIBUTE` | Adds new values while keeping old values | Creates the attribute with the supplied value(s), if allowed by the schema | Duplicate values or adding to a single-valued attribute may be rejected |
+| `REPLACE_ATTRIBUTE` | Drops all old values and applies the new value set | Creates the attribute with the new value set, if valid | Easy to lose existing values accidentally if only one value is passed |
+| `REMOVE_ATTRIBUTE` | Deletes the specified values; if no value is specified, deletes the entire attribute | May be rejected or ignored depending on the provider/server | Cannot delete a required attribute if doing so violates the schema |
 
-### 2.1. ADD_ATTRIBUTE: bổ sung
+### 2.1. ADD_ATTRIBUTE: Appending Values
 
 ~~~java
 ModificationItem addEmail = new ModificationItem(
@@ -47,7 +47,7 @@ ModificationItem addEmail = new ModificationItem(
 );
 ~~~
 
-Với entry ví dụ, `mail` sau khi áp dụng thành công sẽ gồm ba giá trị:
+For the example entry, after successful execution `mail` will hold three values:
 
 ~~~text
 an.work@example.org
@@ -55,9 +55,9 @@ an.personal@example.org
 an.alt@example.org
 ~~~
 
-Lệnh **không thay thế** hai email có trước. Nếu `an.alt@example.org` đã tồn tại, máy chủ LDAP có thể trả lỗi tương ứng với giá trị đã có (chẳng hạn `attributeOrValueExists`). Vì vậy, không được mặc định rằng gọi `ADD_ATTRIBUTE` nhiều lần với cùng dữ liệu luôn an toàn.
+This command **does not replace** the two prior emails. If `an.alt@example.org` already exists, the LDAP server may return an error for the existing value (such as `attributeOrValueExists`). Therefore, never assume that calling `ADD_ATTRIBUTE` repeatedly with the same data is always safe.
 
-### 2.2. REPLACE_ATTRIBUTE: thay toàn bộ tập giá trị
+### 2.2. REPLACE_ATTRIBUTE: Replacing the Entire Value Set
 
 ~~~java
 ModificationItem replacePhone = new ModificationItem(
@@ -66,9 +66,9 @@ ModificationItem replacePhone = new ModificationItem(
 );
 ~~~
 
-Sau khi áp dụng, `telephoneNumber` chỉ còn `+84-28-2222`. Nếu thuộc tính trước đó có ba số điện thoại thì **cả ba số cũ đều bị thay**, không riêng số đầu tiên.
+After applying this, `telephoneNumber` contains only `+84-28-2222`. If the attribute previously held three phone numbers, **all three old numbers are replaced**, not just the first one.
 
-Để thay một thuộc tính đa trị bằng nhiều giá trị mới, tạo `BasicAttribute` rồi thêm lần lượt từng giá trị:
+To replace a multi-valued attribute with multiple new values, create a `BasicAttribute` and add each value in turn:
 
 ~~~java
 Attribute newMails = new BasicAttribute("mail");
@@ -81,13 +81,13 @@ ModificationItem replaceMails = new ModificationItem(
 );
 ~~~
 
-Kết quả là `mail` chỉ còn hai email vừa đưa vào. `REPLACE_ATTRIBUTE` cũng có thể tạo thuộc tính chưa tồn tại, miễn là schema và quyền ghi cho phép.
+As a result, `mail` only retains the two newly supplied emails. `REPLACE_ATTRIBUTE` can also create an attribute that does not yet exist, provided the schema and write permissions allow it.
 
-Theo hợp đồng JNDI, `REPLACE_ATTRIBUTE` với **không có giá trị** sẽ xóa các giá trị hiện tại. Tuy nhiên, khi mục đích là xóa thuộc tính, nên dùng `REMOVE_ATTRIBUTE` để người đọc mã hiểu đúng ý định; đừng vô tình truyền tập rỗng khi ứng dụng thực sự muốn giữ dữ liệu.
+Under the JNDI contract, `REPLACE_ATTRIBUTE` with **no values** removes the current values. However, when the intent is to delete an attribute, use `REMOVE_ATTRIBUTE` so readers of the code clearly understand the intent; never accidentally pass an empty set when the application actually wants to preserve data.
 
-### 2.3. REMOVE_ATTRIBUTE: xóa một giá trị hoặc cả thuộc tính
+### 2.3. REMOVE_ATTRIBUTE: Deleting One Value or the Entire Attribute
 
-Xóa **một email** nhưng giữ email còn lại:
+Removing **one email** while keeping the remaining email:
 
 ~~~java
 ModificationItem removeOneEmail = new ModificationItem(
@@ -96,7 +96,7 @@ ModificationItem removeOneEmail = new ModificationItem(
 );
 ~~~
 
-Sau thao tác này, `an.work@example.org` vẫn có mặt (và `an.alt@example.org` cũng vẫn còn nếu đã được thêm thành công). Để **xóa toàn bộ thuộc tính** `description`, truyền một `BasicAttribute` chỉ có tên, không có giá trị:
+After this operation, `an.work@example.org` remains present (and `an.alt@example.org` also remains if it was previously added). To **delete the entire** `description` attribute, pass a `BasicAttribute` with only the attribute name and no values:
 
 ~~~java
 ModificationItem removeDescription = new ModificationItem(
@@ -105,22 +105,22 @@ ModificationItem removeDescription = new ModificationItem(
 );
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- `new BasicAttribute("mail", "an.personal@example.org")`: chỉ định **giá trị phải xóa**.
-- `new BasicAttribute("description")`: chỉ định **toàn bộ thuộc tính phải xóa**.
+- `new BasicAttribute("mail", "an.personal@example.org")`: specifies the **exact value to delete**.
+- `new BasicAttribute("description")`: specifies that **the entire attribute must be deleted**.
 
-Khi giá trị cần xóa không tồn tại, hợp đồng JNDI cho phép nhà cung cấp bỏ qua sự vắng mặt hoặc báo lỗi. Với LDAP server, cũng cần xét schema và quy tắc kiểm tra dữ liệu. Vì vậy, không nên xây dựng nghiệp vụ với giả định mọi thao tác REMOVE đều idempotent.
+When the target value does not exist, the JNDI contract allows providers either to ignore its absence or to report an error. With an LDAP server, you must also consider schema and data validation rules. Thus, you should not design business logic assuming every REMOVE operation is idempotent.
 
-## 3. Gửi thay đổi bằng LdapTemplate
+## 3. Sending Changes with LdapTemplate
 
-`LdapTemplate` cung cấp phương thức:
+`LdapTemplate` provides the method:
 
 ~~~java
 void modifyAttributes(Name dn, ModificationItem[] mods);
 ~~~
 
-Ở đây, `dn` xác định entry, còn mảng `mods` chứa từng phép thêm/thay/xóa cần thực hiện. Ví dụ service dưới đây giả định `ContextSource` của Spring LDAP đã được cấu hình với **base DN** `dc=example,dc=org`. Vì vậy, DN truyền cho `LdapTemplate` là **DN tương đối** `uid=an,ou=people`; không lặp lại phần base.
+Here, `dn` identifies the entry, and the `mods` array holds each add/replace/remove operation to execute. The service example below assumes Spring LDAP's `ContextSource` is configured with a **base DN** of `dc=example,dc=org`. Therefore, the DN passed to `LdapTemplate` is the **relative DN** `uid=an,ou=people`; do not repeat the base part.
 
 ~~~java
 import java.util.Collection;
@@ -143,7 +143,7 @@ public class UserDirectoryService {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Giữ lại mọi email cũ, bổ sung một email mới.
+    // Keep all existing emails and append a new email.
     public void addEmail(String uid, String email) {
         ModificationItem change = new ModificationItem(
             DirContext.ADD_ATTRIBUTE,
@@ -152,10 +152,10 @@ public class UserDirectoryService {
         ldapTemplate.modifyAttributes(userDn(uid), new ModificationItem[] {change});
     }
 
-    // Thay toàn bộ các số điện thoại bằng tập giá trị mới.
+    // Replace all phone numbers with a new value set.
     public void replacePhoneNumbers(String uid, Collection<String> numbers) {
         if (numbers == null || numbers.isEmpty()) {
-            throw new IllegalArgumentException("numbers phải có ít nhất một giá trị");
+            throw new IllegalArgumentException("numbers must contain at least one value");
         }
 
         Attribute replacement = new BasicAttribute("telephoneNumber");
@@ -170,7 +170,7 @@ public class UserDirectoryService {
         ldapTemplate.modifyAttributes(userDn(uid), new ModificationItem[] {change});
     }
 
-    // Xóa đúng email được chỉ định.
+    // Remove the exact specified email.
     public void removeEmail(String uid, String email) {
         ModificationItem change = new ModificationItem(
             DirContext.REMOVE_ATTRIBUTE,
@@ -179,7 +179,7 @@ public class UserDirectoryService {
         ldapTemplate.modifyAttributes(userDn(uid), new ModificationItem[] {change});
     }
 
-    // Xóa toàn bộ thuộc tính tùy chọn description.
+    // Remove the entire optional description attribute.
     public void removeDescription(String uid) {
         ModificationItem change = new ModificationItem(
             DirContext.REMOVE_ATTRIBUTE,
@@ -197,14 +197,14 @@ public class UserDirectoryService {
 
     private static String requireText(String field, String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(field + " không được rỗng");
+            throw new IllegalArgumentException(field + " must not be blank");
         }
         return value;
     }
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 userDirectoryService.addEmail("an", "an.alt@example.org");
@@ -217,16 +217,16 @@ userDirectoryService.removeEmail("an", "an.personal@example.org");
 userDirectoryService.removeDescription("an");
 ~~~
 
-**Lưu ý về DN và schema:**
+**Notes on DN and schema:**
 
-- `LdapNameBuilder` tạo DN bằng các RDN có cấu trúc và xử lý việc escape ký tự đặc biệt trong giá trị tốt hơn cách nối chuỗi DN thủ công.
-- Các thuộc tính như `mail`, `telephoneNumber`, `description` chỉ là ví dụ. Máy chủ sẽ đối chiếu với schema thực tế của entry (ví dụ `inetOrgPerson`), cú pháp giá trị và quyền được cấp.
-- Đoạn mã kiểm tra giá trị không rỗng nhằm minh họa; ứng dụng thực tế cần thêm kiểm tra định dạng, chính sách dữ liệu, trùng lặp và quyền cập nhật trước khi gọi LDAP.
-- Nếu `ContextSource` **không** đặt base DN, cần truyền DN đầy đủ phù hợp với cấu hình đó.
+- `LdapNameBuilder` constructs DNs from structured RDNs and handles escaping special characters in values better than manual DN string concatenation.
+- Attributes such as `mail`, `telephoneNumber`, and `description` are only examples. The server validates against the entry's actual schema (e.g., `inetOrgPerson`), value syntax, and granted permissions.
+- The non-blank check in the snippet is illustrative; production applications should add format validation, data policy checks, duplicate checks, and authorization checks before calling LDAP.
+- If `ContextSource` does **not** set a base DN, you must pass the full DN matching that configuration.
 
-## 4. Kết hợp nhiều thay đổi trong một lần gọi
+## 4. Combining Multiple Modifications in a Single Call
 
-Khi một yêu cầu nghiệp vụ gồm nhiều sửa đổi trên **cùng entry**, hãy tạo mảng `ModificationItem[]`:
+When a business request includes multiple modifications on the **same entry**, construct a `ModificationItem[]` array:
 
 ~~~java
 Name dn = LdapNameBuilder.newInstance()
@@ -252,13 +252,13 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(dn, changes);
 ~~~
 
-Theo giao diện JNDI, các phần tử trong mảng được áp dụng **theo thứ tự khai báo**. Trên LDAP server tuân thủ giao thức, một yêu cầu Modify đối với một entry được thực hiện nguyên tử: nếu một thay đổi không hợp lệ, yêu cầu thất bại và các thay đổi thuộc cùng yêu cầu không được xác nhận từng phần. Tài liệu JNDI diễn đạt mức bảo đảm chung là thực hiện nguyên tử *khi có thể*, vì hành vi cuối cùng còn phụ thuộc nhà cung cấp dịch vụ thư mục.
+According to the JNDI interface, elements in the array are applied **in declaration order**. On a protocol-compliant LDAP server, a Modify request on a single entry is executed atomically: if any modification is invalid, the request fails and none of the changes in that request are partially committed. The JNDI specification frames the general guarantee as performing atomically *where possible*, as final behavior depends on the directory service provider.
 
-Không nhầm tính nguyên tử của **một yêu cầu Modify** với giao dịch nhiều entry: hai lời gọi `modifyAttributes` trên hai DN khác nhau **không mặc nhiên** tạo thành một transaction. Tương tự, thao tác đọc rồi `REPLACE_ATTRIBUTE` sau đó có thể ghi đè cập nhật của tiến trình khác; hãy thiết kế kiểm soát đồng thời nếu dữ liệu cần ràng buộc mạnh.
+Do not confuse the atomicity of **a single Modify request** with a multi-entry transaction: two `modifyAttributes` calls on two different DNs do **not automatically** form a transaction. Similarly, reading and then running `REPLACE_ATTRIBUTE` later can overwrite updates from another process; design concurrency control if the data requires strict consistency.
 
-## 5. Đọc kết quả theo góc nhìn LDAP: LDIF
+## 5. Inspecting Results from the LDAP Perspective: LDIF
 
-Một thay đổi tương đương có thể mô tả bằng LDIF loại `changetype: modify`:
+An equivalent modification can be represented using LDIF with `changetype: modify`:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -272,7 +272,7 @@ telephoneNumber: +84-28-4444
 delete: description
 ~~~
 
-Ở đây, `add` tương ứng `ADD_ATTRIBUTE`, `replace` tương ứng `REPLACE_ATTRIBUTE`, còn `delete` tương ứng `REMOVE_ATTRIBUTE`. Để xóa một giá trị thay vì toàn bộ thuộc tính, chỉ rõ giá trị ngay dưới dòng `delete`:
+Here, `add` corresponds to `ADD_ATTRIBUTE`, `replace` corresponds to `REPLACE_ATTRIBUTE`, and `delete` corresponds to `REMOVE_ATTRIBUTE`. To delete a single value instead of the entire attribute, specify the value right under the `delete` line:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -281,52 +281,52 @@ delete: mail
 mail: an.personal@example.org
 ~~~
 
-LDIF hữu ích khi kiểm tra log thay đổi, đối chiếu với công cụ quản trị LDAP hoặc trao đổi với người vận hành. Dù sử dụng Java hay LDIF, luật của schema và quyền truy cập vẫn được máy chủ thực thi.
+LDIF is helpful when inspecting change logs, cross-checking with LDAP administration tools, or communicating with operators. Whether using Java or LDIF, schema rules and access controls are still enforced by the server.
 
-## 6. Lỗi thường gặp và cách xử lý
+## 6. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Investigate |
 | --- | --- | --- |
-| `ADD_ATTRIBUTE` thất bại | Giá trị đã có; thuộc tính chỉ cho phép một giá trị; giá trị sai cú pháp | Kiểm tra giá trị hiện tại, schema và thông báo LDAP `attributeOrValueExists`/constraint |
-| `REPLACE_ATTRIBUTE` làm mất email khác | Chỉ gửi một email cho thuộc tính nhiều giá trị | Xây dựng đầy đủ tập giá trị mong muốn trước khi replace; dùng ADD nếu chỉ cần bổ sung |
-| `REMOVE_ATTRIBUTE` thất bại | Thuộc tính/giá trị không tồn tại; thuộc tính bắt buộc; quyền không đủ | Kiểm tra trạng thái entry, schema, ACL và phản hồi từ server |
-| Không tìm thấy entry | DN tương đối không khớp base DN; nhầm `uid` hoặc `ou` | Đối chiếu DN thực tế và cấu hình `ContextSource` |
-| Sửa đổi bị từ chối dù DN đúng | Bind account không có quyền ghi; thuộc tính bị kiểm soát bởi server | Kiểm tra ACL và thuộc tính vận hành; dùng tài khoản có quyền tối thiểu đủ dùng |
+| `ADD_ATTRIBUTE` fails | Value already exists; attribute is single-valued; invalid value syntax | Check current values, schema, and LDAP message `attributeOrValueExists`/constraint |
+| `REPLACE_ATTRIBUTE` drops other emails | Sent only one email for a multi-valued attribute | Build the full desired value set before replacing; use ADD if only appending |
+| `REMOVE_ATTRIBUTE` fails | Attribute/value does not exist; required attribute; insufficient permissions | Check entry state, schema, ACLs, and server response |
+| Entry not found | Relative DN does not match base DN; wrong `uid` or `ou` | Compare actual DN with `ContextSource` configuration |
+| Modification rejected despite correct DN | Bind account lacks write permission; attribute is server-controlled | Check ACLs and operational attributes; use a least-privilege account |
 
-`LdapTemplate` chuyển các lỗi của JNDI sang hệ ngoại lệ không kiểm tra của Spring LDAP, vì vậy mã ứng dụng cần phân loại các trường hợp **entry không tồn tại**, **giá trị trùng/không tồn tại**, **vi phạm schema**, **thiếu quyền** và **lỗi kết nối** theo yêu cầu nghiệp vụ. Đừng coi tất cả thất bại là lý do để retry: thử lại lệnh ADD sau timeout có thể gặp giá trị đã được thêm trong lần trước.
+`LdapTemplate` translates JNDI errors into Spring LDAP's unchecked exception hierarchy, so application code should classify **missing entry**, **duplicate/missing value**, **schema violation**, **insufficient permissions**, and **connection error** according to business requirements. Do not treat every failure as a reason to retry: retrying an ADD command after a timeout may encounter a value that was already added in the first attempt.
 
-Một số nguyên tắc khi triển khai trong hệ thống thật:
+A few guidelines for production deployment:
 
-1. **Giới hạn quyền ghi** của tài khoản bind cho đúng nhánh và thuộc tính cần cập nhật. Không để dữ liệu người dùng quyết định tùy ý tên thuộc tính hoặc DN đích.
-2. **Dùng TLS** (`ldaps://` hoặc StartTLS cấu hình đúng) khi truyền thông tin người dùng hay thông tin xác thực; kiểm tra chứng chỉ máy chủ.
-3. **Không ghi log bí mật hoặc toàn bộ entry** chỉ để debug. Với trường nhạy cảm như `userPassword`, dùng chính sách đổi mật khẩu và cơ chế bảo vệ phù hợp với máy chủ LDAP thay vì xem nó như một trường văn bản thông thường.
-4. **Kiểm tra thuộc tính bắt buộc** trước khi xóa, đồng thời dựa vào phản hồi của server làm nguồn quyết định cuối cùng.
-5. **Kiểm chứng kết quả** bằng cách đọc lại những thuộc tính cần thiết trong bài kiểm thử tích hợp; không dựa vào thứ tự của tập giá trị đa trị.
+1. **Restrict write permissions** of the bind account to only the necessary subtree and attributes. Never let user input arbitrarily determine attribute names or target DNs.
+2. **Use TLS** (`ldaps://` or properly configured StartTLS) when transmitting user information or credentials; verify server certificates.
+3. **Never log secrets or entire entries** just for debugging. For sensitive fields such as `userPassword`, use password-change policies and protections appropriate for the LDAP server instead of treating them as ordinary text fields.
+4. **Check required attributes** before deleting, while relying on the server's response as the final source of truth.
+5. **Verify results** by reading back the relevant attributes in integration tests; do not rely on the ordering of multi-valued sets.
 
-## 7. Bài tập vận dụng
+## 7. Practice Exercises
 
-Cho entry có `mail = {an.work@example.org, an.personal@example.org}`, `telephoneNumber = {111, 222}` và `description = {active}`. Hãy dự đoán kết quả cho từng tình huống **độc lập**, đều bắt đầu từ trạng thái ban đầu:
+Given an entry with `mail = {an.work@example.org, an.personal@example.org}`, `telephoneNumber = {111, 222}`, and `description = {active}`. Predict the outcome for each **independent** scenario, each starting from the initial state:
 
-| Yêu cầu | Phép phù hợp | Kết quả mong đợi khi máy chủ chấp nhận |
+| Request | Appropriate Operation | Expected Result When Accepted by Server |
 | --- | --- | --- |
-| Thêm `an.alt@example.org`, giữ các email cũ | `ADD_ATTRIBUTE` trên `mail` | Có 3 email |
-| Chỉ giữ số `333` | `REPLACE_ATTRIBUTE` trên `telephoneNumber` | Chỉ còn `333` |
-| Xóa email cá nhân, giữ email công việc | `REMOVE_ATTRIBUTE` với giá trị `an.personal@example.org` | Còn `an.work@example.org` |
-| Bỏ hẳn phần mô tả | `REMOVE_ATTRIBUTE` với `new BasicAttribute("description")` | Không còn thuộc tính `description` |
-| Thêm lại `an.work@example.org` bằng ADD | `ADD_ATTRIBUTE` trên `mail` | Có khả năng bị từ chối vì giá trị đã tồn tại |
+| Add `an.alt@example.org`, keep old emails | `ADD_ATTRIBUTE` on `mail` | Contains 3 emails |
+| Keep only number `333` | `REPLACE_ATTRIBUTE` on `telephoneNumber` | Only `333` remains |
+| Delete personal email, keep work email | `REMOVE_ATTRIBUTE` with value `an.personal@example.org` | Only `an.work@example.org` remains |
+| Remove the description completely | `REMOVE_ATTRIBUTE` with `new BasicAttribute("description")` | `description` attribute no longer exists |
+| Add `an.work@example.org` again using ADD | `ADD_ATTRIBUTE` on `mail` | Likely rejected because the value already exists |
 
-Khi thực hành trên LDAP server thử nghiệm, hãy tạo entry theo schema cho phép, thực hiện từng thao tác, dùng tìm kiếm/lookup để so sánh trước và sau, rồi thử thêm một thao tác cố tình sai để quan sát mã lỗi và tính nguyên tử của yêu cầu. Không thử sửa thông tin người dùng thật trong môi trường production.
+When practicing on a test LDAP server, create an entry conforming to the schema, run each operation, use search/lookup to compare before and after, and then try adding an intentionally invalid operation to observe the error code and request atomicity. Never test modifying real user data in a production environment.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- **ADD** khi cần **bổ sung** giá trị, **REPLACE** khi muốn **quyết định lại toàn bộ tập giá trị**, **REMOVE** khi cần **bỏ một giá trị hoặc cả thuộc tính**.
-- Với thuộc tính đa trị, REPLACE một giá trị nghĩa là **loại bỏ tất cả giá trị cũ**; REMOVE một giá trị mới bảo toàn các giá trị khác.
-- `ModificationItem` mang **mã phép sửa đổi + thuộc tính**, còn `LdapTemplate.modifyAttributes(dn, changes)` gửi các thay đổi lên entry ở DN đã chọn.
-- Mỗi thay đổi vẫn chịu kiểm tra của **schema, ACL và server LDAP**. Cần xử lý lỗi trùng giá trị, thiếu giá trị, thiếu quyền và cập nhật đồng thời theo bối cảnh nghiệp vụ.
+- **ADD** when you need to **append** values, **REPLACE** when you want to **redefine the entire value set**, and **REMOVE** when you need to **drop one value or the entire attribute**.
+- For multi-valued attributes, replacing with one value means **removing all old values**; removing a specific value preserves the other values.
+- `ModificationItem` carries the **modification operation code + attribute**, and `LdapTemplate.modifyAttributes(dn, changes)` sends the changes to the entry at the target DN.
+- Every modification is still subject to **schema, ACL, and LDAP server** checks. Handle duplicate-value, missing-value, permission, and concurrent-update errors according to business context.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — API của LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP — Basic Usage: Updating by Using modifyAttributes](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html)
 - [Oracle JNDI — DirContext (ADD, REPLACE, REMOVE)](https://docs.oracle.com/en/java/javase/25/docs/api/java.naming/javax/naming/directory/DirContext.html)
-- [Oracle JNDI Tutorial — Modify Attributes](https://docs.oracle.com/javase/tutorial/jndi/ops/modattrs.html)
+- [Oracle JNDI Tutorial — Modify Attributes](https://docs.oracle.com/en/java/javase/tutorial/jndi/ops/modattrs.html)

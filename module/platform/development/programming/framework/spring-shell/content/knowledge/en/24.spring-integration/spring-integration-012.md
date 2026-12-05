@@ -1,25 +1,25 @@
-# Kiểm tra điều kiện Spring Security nếu service nghiệp vụ được bảo vệ
+# Checking Spring Security Conditions When Business Services Are Protected
 
-Một command Spring Shell có thể gọi service để xem hóa đơn, duyệt yêu cầu, cập nhật tài khoản hoặc thực hiện thao tác quản trị. Nếu service đã được bảo vệ bằng Spring Security, command phải gọi service trong đúng ngữ cảnh xác thực và để quy tắc phân quyền của service được thực thi.
+A Spring Shell command may call services to view invoices, approve requests, update accounts, or perform administrative operations. When a service is protected with Spring Security, the command must invoke the service under the proper authentication context and let the service's authorization rules execute.
 
-Điểm quan trọng là terminal không tự tạo ra một người dùng Spring Security. Người đang mở cửa sổ terminal chưa mặc nhiên trở thành `Authentication`. Ứng dụng CLI cần xác thực người dùng hoặc nạp danh tính từ cơ chế tin cậy, đặt `SecurityContext` trước khi gọi service, rồi xử lý trường hợp chưa đăng nhập hoặc không đủ quyền.
+The key point is that a terminal does not automatically create a Spring Security user. Someone opening a terminal window is not an `Authentication` by default. The CLI application must authenticate the user or load an identity from a trusted mechanism, populate `SecurityContext` before calling the service, and handle unauthenticated or unauthorized cases cleanly.
 
-## 1. Phân biệt xác thực và phân quyền
+## 1. Distinguishing authentication and authorization
 
-Hai bước này trả lời hai câu hỏi khác nhau:
+These two steps answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication (xác thực) | Ai đang thực hiện command? | Người dùng `linh` đã đăng nhập |
-| Authorization (phân quyền) | Người đó được phép làm gì? | `linh` có quyền `invoice:read` nhưng không có `invoice:approve` |
+| Authentication | Who is executing the command? | User `linh` is logged in |
+| Authorization | What is that person allowed to do? | `linh` has `invoice:read` authority but not `invoice:approve` |
 
-Spring Security biểu diễn danh tính đang đăng nhập bằng `Authentication`. Đối tượng này chứa principal, credentials và các `GrantedAuthority` được cấp cho người dùng. `SecurityContext` chứa `Authentication` hiện tại và được truy cập qua `SecurityContextHolder`.
+Spring Security represents the logged-in identity with `Authentication`. This object contains the principal, credentials, and `GrantedAuthority` instances granted to the user. `SecurityContext` holds the current `Authentication` and is accessed via `SecurityContextHolder`.
 
-Một command chỉ là điểm vào của giao diện. Nó không thay thế quy trình xác thực và không nên tự quyết định quyền nghiệp vụ dựa trên chuỗi username hoặc role do người gọi truyền vào.
+A command is only an interface entry point. It does not replace the authentication process and must never decide business permissions based on a username or role string passed in by the caller.
 
-## 2. Bật method security trong ứng dụng
+## 2. Enabling method security in the application
 
-Để bảo vệ service bằng `@PreAuthorize`, bật method security trên một lớp cấu hình:
+To protect services with `@PreAuthorize`, enable method security on a configuration class:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -31,11 +31,11 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-`@EnableMethodSecurity` đăng ký các interceptor dùng để kiểm tra quyền khi gọi method của Spring bean. Sau khi bật, ứng dụng có thể dùng `@PreAuthorize`, `@PostAuthorize`, `@PreFilter` và `@PostFilter`.
+`@EnableMethodSecurity` registers interceptors used to enforce permission checks when Spring bean methods are invoked. Once enabled, the application can use `@PreAuthorize`, `@PostAuthorize`, `@PreFilter`, and `@PostFilter`.
 
-Không nên cho rằng chỉ thêm `spring-boot-starter-security` là đã bật method security. Spring Boot Starter Security không tự kích hoạt authorization ở cấp method; ứng dụng cần khai báo `@EnableMethodSecurity`.
+Do not assume simply adding `spring-boot-starter-security` enables method security. Spring Boot Starter Security does not automatically enable method-level authorization; the application must declare `@EnableMethodSecurity`.
 
-Mặc định, `prePostEnabled` là `true`. Nếu muốn dùng `@Secured`, phải bật riêng:
+By default, `prePostEnabled` is `true`. If you want to use `@Secured`, enable it explicitly:
 
 ~~~java
 @Configuration
@@ -44,13 +44,13 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Nếu dùng annotation JSR-250 như `@RolesAllowed`, bật `jsr250Enabled = true`. Với code mới, `@PreAuthorize` thường linh hoạt hơn và là lựa chọn được khuyến nghị.
+If using JSR-250 annotations such as `@RolesAllowed`, enable `jsr250Enabled = true`. For new code, `@PreAuthorize` is generally more flexible and is the recommended choice.
 
-## 3. Đặt quy tắc bảo vệ ở service nghiệp vụ
+## 3. Placing protection rules on business services
 
-Service là nơi thích hợp để đặt quy tắc quyền vì nhiều loại giao diện có thể gọi cùng một nghiệp vụ: Spring Shell, REST controller, scheduler hoặc tác vụ nội bộ.
+The service is the right place for authorization rules because multiple interface types may invoke the same business operation: Spring Shell, REST controllers, schedulers, or internal tasks.
 
-Ví dụ service quản lý hóa đơn:
+Example invoice management service:
 
 ~~~java
 import java.util.List;
@@ -70,61 +70,61 @@ class InvoiceService {
 
     @PreAuthorize("hasAuthority('invoice:read')")
     public List<Invoice> findAll() {
-        // Truy vấn hóa đơn.
+        // Query invoices.
         return List.of();
     }
 
     @PreAuthorize("hasAuthority('invoice:approve')")
     public void approve(long invoiceId) {
-        // Duyệt hóa đơn.
+        // Approve invoice.
     }
 
     @PostAuthorize("returnObject.owner == authentication.name")
     public Invoice findOne(long invoiceId) {
-        // Tải một hóa đơn rồi chỉ trả về nếu thuộc người đang đăng nhập.
+        // Load one invoice and return it only if owned by the logged-in user.
         return invoiceRepository.findById(invoiceId).orElseThrow();
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `findAll()` chỉ chạy khi người dùng có authority `invoice:read`.
-- `approve()` chỉ chạy khi có `invoice:approve`.
-- `findOne()` kiểm tra chủ sở hữu của kết quả sau khi method trả về.
+- `findAll()` runs only when the user holds the `invoice:read` authority.
+- `approve()` runs only when the user holds `invoice:approve`.
+- `findOne()` verifies ownership of the returned object after the method returns.
 
-`@PostAuthorize` hữu ích cho thao tác đọc cần kiểm tra quyền sở hữu trên đối tượng trả về. Không dùng nó để bảo vệ thao tác ghi có tác dụng phụ: method đã chạy trước khi điều kiện sau method được đánh giá. Với thao tác cập nhật hoặc xóa, hãy kiểm tra quyền trước khi thay đổi dữ liệu.
+`@PostAuthorize` is useful for read operations that need ownership checks on the returned object. Never use it to guard write operations with side effects: the method has already executed before the post-condition is evaluated. For updates or deletes, verify permissions before modifying data.
 
-## 4. Phân biệt role và authority
+## 4. Distinguishing roles and authorities
 
-Spring Security hỗ trợ kiểm tra role hoặc authority:
+Spring Security supports checking roles or authorities:
 
 ~~~java
 @PreAuthorize("hasRole('ADMIN')")
 public void rebuildIndex() {
-    // Chỉ dành cho ROLE_ADMIN.
+    // Only for ROLE_ADMIN.
 }
 
 @PreAuthorize("hasAuthority('invoice:approve')")
 public void approve(long invoiceId) {
-    // Chỉ dành cho authority invoice:approve.
+    // Only for invoice:approve authority.
 }
 ~~~
 
-`hasRole('ADMIN')` tự thêm tiền tố `ROLE_` theo mặc định, nên nó kiểm tra authority `ROLE_ADMIN`. `hasAuthority('invoice:approve')` so sánh chính xác chuỗi authority được cấp.
+`hasRole('ADMIN')` automatically prepends `ROLE_` by default, so it checks the `ROLE_ADMIN` authority. `hasAuthority('invoice:approve')` compares the exact granted authority string.
 
-| Biểu thức | Authority được kiểm tra |
+| Expression | Checked authority |
 |---|---|
 | `hasRole('ADMIN')` | `ROLE_ADMIN` |
 | `hasAuthority('ROLE_ADMIN')` | `ROLE_ADMIN` |
 | `hasAuthority('invoice:read')` | `invoice:read` |
-| `hasAnyAuthority('invoice:read', 'invoice:admin')` | Một trong hai authority |
+| `hasAnyAuthority('invoice:read', 'invoice:admin')` | Either authority |
 
-Nên dùng authority theo hành động nghiệp vụ như `invoice:read` và `invoice:approve` khi cần phân quyền chi tiết. Dùng role khi quyền được nhóm theo vai trò người dùng.
+Prefer action-oriented business authorities such as `invoice:read` and `invoice:approve` when fine-grained authorization is needed. Use roles when permissions are grouped by user role.
 
-## 5. Command gọi service đã được bảo vệ
+## 5. Commands calling protected services
 
-Command nên nhận dữ liệu từ terminal, gọi service Spring được inject và trình bày kết quả:
+Commands should receive input from the terminal, invoke the injected Spring service, and present the result:
 
 ~~~java
 import java.util.List;
@@ -148,29 +148,29 @@ class InvoiceCommands {
 }
 ~~~
 
-Khi `list()` gọi `invoiceService.findAll()`, Spring Security kiểm tra `invoice:read` trước khi chạy phần thân service. Command không cần tự đọc danh sách role rồi quyết định có gọi service hay không.
+When `list()` calls `invoiceService.findAll()`, Spring Security checks `invoice:read` before executing the service body. The command does not need to inspect roles manually to decide whether to call the service.
 
-Ví dụ trên dùng annotation `@Command(name = ...)` của Spring Shell 4.x. Với Spring Shell 3.4, thuộc tính đặt tên command là `command` thay vì `name`; một số ứng dụng 3.4 cũng còn dùng annotation legacy `@ShellMethod`. Cơ chế method security của Spring Security không phụ thuộc vào cách đăng ký command.
+This example uses Spring Shell 4.x's `@Command(name = ...)` annotation. In Spring Shell 3.4, the command naming attribute is `command` instead of `name`; some 3.4 apps also still use the legacy `@ShellMethod` annotation. Spring Security's method security mechanism does not depend on how commands are registered.
 
-## 6. Vì sao cần gọi service qua Spring bean?
+## 6. Why must services be invoked through Spring beans?
 
-Method security dựa trên Spring AOP. Spring tạo proxy cho bean được bảo vệ; lời gọi đi qua proxy mới kích hoạt interceptor kiểm tra quyền.
+Method security relies on Spring AOP. Spring creates a proxy for the protected bean; calls passing through the proxy trigger the authorization interceptor.
 
-Vì vậy:
+Therefore:
 
-- Service phải là Spring-managed bean.
-- Command phải inject service qua constructor hoặc cơ chế dependency injection.
-- Method được bảo vệ nên là method có thể được proxy gọi, thường là public method.
-- Không gọi method được bảo vệ bằng `this.otherMethod()` trong cùng object rồi kỳ vọng proxy kiểm tra quyền.
+- The service must be a Spring-managed bean.
+- The command must inject the service via constructor or dependency injection.
+- Protected methods should be callable through the proxy, typically `public` methods.
+- Do not call a protected method via `this.otherMethod()` on the same object and expect the proxy to check permissions.
 
-Ví dụ self-invocation không đi qua proxy:
+Example of self-invocation bypassing the proxy:
 
 ~~~java
 @Service
 class ReportService {
 
     public void exportForCurrentUser() {
-        this.exportAll(); // Lời gọi nội bộ không đi qua Spring proxy.
+        this.exportAll(); // Internal call does not pass through the Spring proxy.
     }
 
     @PreAuthorize("hasAuthority('report:admin')")
@@ -180,23 +180,23 @@ class ReportService {
 }
 ~~~
 
-Nếu cần bảo vệ `exportAll()`, hãy gọi nó từ một bean khác thông qua dependency được inject hoặc tách phần được bảo vệ sang service riêng. Không đặt annotation bảo mật rồi gọi method nội bộ bằng `this`.
+If `exportAll()` needs protection, call it from another bean through an injected dependency or move the protected portion to a separate service. Never place security annotations on a method and invoke it internally via `this`.
 
-## 7. Spring Shell không tự xác thực người dùng terminal
+## 7. Spring Shell does not authenticate terminal users automatically
 
-Với ứng dụng web, Spring Security thường lấy thông tin xác thực từ HTTP request thông qua filter chain. Một command Spring Shell không phải HTTP request, nên không có browser session hoặc form login tự động.
+In web applications, Spring Security typically extracts authentication from HTTP requests through the filter chain. A Spring Shell command is not an HTTP request, so there is no browser session or automatic form login.
 
-Nếu service yêu cầu quyền, ứng dụng CLI phải thiết lập danh tính bằng một cơ chế phù hợp:
+If services require permissions, the CLI application must establish identity using an appropriate mechanism:
 
-- Xác thực username/password qua `AuthenticationManager` và `AuthenticationProvider`.
-- Xác thực bằng token hoặc danh tính workload do hệ thống triển khai cung cấp.
-- Dùng cơ chế đăng nhập riêng của tổ chức, chẳng hạn OIDC device flow hoặc credential store.
+- Username/password authentication via `AuthenticationManager` and `AuthenticationProvider`.
+- Token or workload identity provided by the deployment platform.
+- An organization-specific login flow, such as OIDC device flow or a credential store.
 
-Không coi username, role hoặc quyền truyền qua argument của command là bằng chứng xác thực. Người dùng có thể tự sửa các giá trị đó.
+Never treat a username, role, or permission passed as a command argument as proof of authentication. Users can supply arbitrary values for those options.
 
-## 8. Tạo Authentication bằng AuthenticationManager
+## 8. Creating Authentication with AuthenticationManager
 
-Nếu ứng dụng dùng username/password, hãy gửi thông tin đăng nhập đến `AuthenticationManager`. Provider đã cấu hình sẽ kiểm tra credentials và trả về `Authentication` đã xác thực cùng authorities:
+If your application uses username/password, pass credentials to `AuthenticationManager`. The configured provider validates the credentials and returns an authenticated `Authentication` with authorities:
 
 ~~~java
 import org.springframework.security.authentication.AuthenticationManager;
@@ -232,53 +232,53 @@ class CliLoginService {
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Tạo token chưa xác thực từ credentials vừa nhận.
-2. Gọi `AuthenticationManager.authenticate(...)`.
-3. Nếu xác thực thành công, nhận `Authentication` có principal và authorities do provider cấp.
-4. Tạo `SecurityContext` mới, gắn authentication rồi đặt context vào `SecurityContextHolder`.
-5. Khi logout, gọi `SecurityContextHolder.clearContext()`.
+1. Build an unauthenticated token from the received credentials.
+2. Call `AuthenticationManager.authenticate(...)`.
+3. If authentication succeeds, receive an `Authentication` containing the principal and authorities granted by the provider.
+4. Create a new `SecurityContext`, attach the authentication, and store the context in `SecurityContextHolder`.
+5. On logout, call `SecurityContextHolder.clearContext()`.
 
-`AuthenticationManager` phải được cấu hình với provider phù hợp, chẳng hạn `DaoAuthenticationProvider` và `UserDetailsService`, hoặc provider xác thực token của hệ thống. Nếu không có provider xử lý loại token được gửi vào, authentication sẽ thất bại.
+`AuthenticationManager` must be configured with an appropriate provider, such as `DaoAuthenticationProvider` and `UserDetailsService`, or your system's token authentication provider. If no provider handles the submitted token type, authentication fails.
 
-Không tự tạo một `UsernamePasswordAuthenticationToken` đã xác thực bằng role do người dùng nhập. Hãy để `AuthenticationManager` xác minh credentials và cấp authorities.
+Never construct an already-authenticated `UsernamePasswordAuthenticationToken` using a user-supplied role. Let `AuthenticationManager` verify credentials and grant authorities.
 
-## 9. Thu thập bí mật an toàn trong CLI
+## 9. Collecting secrets safely in the CLI
 
-Không nên nhận mật khẩu như một argument thông thường:
+Never accept passwords as ordinary command-line arguments:
 
 ~~~text
 login admin --password=secret123
 ~~~
 
-Dòng lệnh có thể bị lưu trong history, log, script hoặc danh sách process tùy môi trường. Thay vào đó:
+Command lines can be saved in shell history, logs, scripts, or process listings depending on the environment. Instead:
 
-- Dùng prompt nhập mật khẩu có che ký tự.
-- Dùng token hoặc credential từ kho bí mật của hệ điều hành.
-- Với CI, lấy credential từ secret manager hoặc cơ chế identity của workload.
-- Không in password, token hoặc toàn bộ `Authentication` ra output/log.
-- Không lưu credentials trong file history.
+- Use a masked password prompt.
+- Read tokens or credentials from the operating system's secret store.
+- In CI, fetch credentials from a secret manager or workload identity mechanism.
+- Never print passwords, tokens, or the entire `Authentication` object to output or logs.
+- Never store credentials in history files.
 
-Với command chạy non-interactive, không chờ người dùng nhập password qua prompt. Hãy nhận credential từ nguồn tin cậy đã cấu hình cho môi trường chạy.
+For non-interactive commands, do not wait for a user to type a password at a prompt. Obtain credentials from a trusted source configured for the execution environment.
 
-## 10. SecurityContextHolder và vòng đời phiên CLI
+## 10. SecurityContextHolder and CLI session lifecycle
 
-Theo mặc định, `SecurityContextHolder` lưu context theo `ThreadLocal`. Các method được gọi trên cùng thread có thể đọc authentication hiện tại mà không cần truyền nó qua từng tham số.
+By default, `SecurityContextHolder` stores context in a `ThreadLocal`. Methods invoked on the same thread can read the current authentication without passing it through every parameter.
 
-Trong một CLI tương tác, ứng dụng có thể duy trì phiên đăng nhập giữa các command. Khi đó cần xác định rõ:
+In an interactive CLI, the application may maintain a logged-in session across commands. In that case, clearly define:
 
-- Thời điểm login đặt context.
-- Thời điểm logout xóa context.
-- Điều gì xảy ra khi authentication hết hạn hoặc bị thu hồi.
-- Context được đặt lại thế nào nếu command chạy trên thread khác.
-- Context được xóa khi ứng dụng kết thúc.
+- When login populates the context.
+- When logout clears the context.
+- What happens when authentication expires or is revoked.
+- How context is re-established if a command executes on another thread.
+- Clearing the context when the application exits.
 
-Không nên để context của người dùng trước rò rỉ sang lần chạy command tiếp theo trong thread pool. Nếu command được thực thi qua executor hoặc tác vụ nền, cần truyền security context theo cơ chế hỗ trợ của Spring Security.
+Never allow one user's context to leak into a subsequent command run on a pooled thread. If commands execute through an executor or background task, propagate the security context using Spring Security's supported mechanisms.
 
-## 11. Truyền SecurityContext sang tác vụ nền
+## 11. Propagating SecurityContext to background tasks
 
-`SecurityContextHolder` dùng `ThreadLocal` mặc định, nên khi chuyển công việc sang thread mới, context thường không tự đi theo. Có thể dùng `DelegatingSecurityContextExecutor` để bọc executor:
+Because `SecurityContextHolder` uses `ThreadLocal` by default, offloading work to a new thread does not automatically carry the context over. You can wrap the executor with `DelegatingSecurityContextExecutor`:
 
 ~~~java
 import java.util.concurrent.Executor;
@@ -290,15 +290,15 @@ Executor securedExecutor =
 securedExecutor.execute(() -> invoiceService.findAll());
 ~~~
 
-`DelegatingSecurityContextExecutor` lấy context hiện tại tại thời điểm submit task, gắn context đó cho task và dọn dẹp sau khi task chạy xong.
+`DelegatingSecurityContextExecutor` captures the current context when the task is submitted, sets it for the task execution, and cleans up after the task completes.
 
-Nếu dùng Reactor với reactive security, context được quản lý trong Reactor Context và cần dùng các API reactive tương ứng như `ReactiveSecurityContextHolder`. Không giả định `ThreadLocal` sẽ tự hoạt động khi chuyển qua scheduler.
+If using Reactor with reactive security, context lives in the Reactor Context and requires corresponding reactive APIs such as `ReactiveSecurityContextHolder`. Never assume `ThreadLocal` automatically works across Reactor schedulers.
 
-## 12. Xử lý lỗi xác thực và từ chối truy cập ở command boundary
+## 12. Handling authentication and access-denied errors at the command boundary
 
-Khi method security từ chối một lời gọi không xuất phát từ HTTP request, ứng dụng cần tự xử lý exception. `ExceptionTranslationFilter` không đứng trước một command Spring Shell như cách nó xử lý request web.
+When method security denies a call that did not originate from an HTTP request, the application must handle the exception itself. `ExceptionTranslationFilter` does not sit in front of a Spring Shell command the way it handles web requests.
 
-Command có thể bắt các lỗi bảo mật để hiển thị thông báo phù hợp:
+The command can catch security exceptions to show clear messages:
 
 ~~~java
 import org.springframework.security.access.AccessDeniedException;
@@ -321,36 +321,36 @@ class InvoiceCommands {
             return invoiceService.findAll().toString();
         }
         catch (AuthenticationCredentialsNotFoundException ex) {
-            return "Bạn cần đăng nhập trước khi xem hóa đơn.";
+            return "You must log in before viewing invoices.";
         }
         catch (AccessDeniedException ex) {
-            return "Tài khoản hiện tại không có quyền xem hóa đơn.";
+            return "The current account does not have permission to view invoices.";
         }
     }
 }
 ~~~
 
-Thông báo cho người dùng nên nói rõ hành động bị từ chối mà không tiết lộ dữ liệu nhạy cảm hoặc chi tiết nội bộ của hệ thống phân quyền.
+User-facing messages should state clearly that the action was denied without revealing sensitive data or internal authorization system details.
 
-Nếu command chạy trong script hoặc CI và cần báo thất bại bằng mã thoát khác `0`, đừng bắt exception rồi trả về chuỗi bình thường như thể command thành công. Hãy để lỗi đi tới cơ chế xử lý exception/exit status của ứng dụng hoặc ánh xạ lỗi phân quyền sang mã lỗi đã quy ước.
+If the command runs in a script or CI and must signal failure with a non-`0` exit code, do not catch the exception and return a plain string as if the command succeeded. Let the error reach the application's exception/exit-status handler or map authorization errors to a documented error exit code.
 
-## 13. AvailabilityProvider không thay thế authorization
+## 13. AvailabilityProvider does not replace authorization
 
-Spring Shell có `AvailabilityProvider` để đánh dấu command đang khả dụng hay không, kèm thông báo giải thích. Có thể dùng nó để cải thiện trải nghiệm, ví dụ command `invoice approve` hiển thị trạng thái unavailable khi chưa đăng nhập.
+Spring Shell provides `AvailabilityProvider` to mark whether a command is currently available along with an explanatory reason. You can use it to improve UX, such as showing `invoice approve` as unavailable when not logged in.
 
-Tuy nhiên, availability chỉ hỗ trợ giao diện và khám phá command. Người dùng có thể gọi service từ một command khác hoặc một entry point khác. Vì vậy:
+However, availability only assists the UI and command discovery. A user might still reach the service through another command or another entry point. Therefore:
 
-- Dùng `AvailabilityProvider` để giải thích trước rằng command chưa thể chạy.
-- Dùng `@PreAuthorize` trên service để bảo vệ nghiệp vụ thực sự.
-- Không dùng command ẩn hoặc unavailable như một biện pháp bảo mật.
+- Use `AvailabilityProvider` to explain upfront that a command cannot run yet.
+- Use `@PreAuthorize` on the service to actually protect business logic.
+- Never rely on hidden or unavailable commands as a security measure.
 
-Một command bị ẩn khỏi `help` vẫn có thể bị gọi qua entry point khác nếu service không được bảo vệ.
+A command hidden from `help` can still be reached via another entry point if the underlying service is unprotected.
 
-## 14. Kiểm thử service được bảo vệ
+## 14. Testing protected services
 
-Nên kiểm tra cả trường hợp có quyền và không có quyền ở cấp service. Spring Security Test cung cấp `@WithMockUser` để tạo `SecurityContext` cho test.
+Test both authorized and unauthorized cases at the service layer. Spring Security Test provides `@WithMockUser` to populate `SecurityContext` for tests.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -384,72 +384,72 @@ class InvoiceServiceSecurityTests {
 }
 ~~~
 
-Test này cần dependency `spring-security-test` trong scope test. `@WithMockUser(authorities = ...)` tạo principal giả với đúng authority để kiểm tra method security; nó không kiểm tra quy trình login thật.
+This test requires the `spring-security-test` dependency in test scope. `@WithMockUser(authorities = ...)` creates a mock principal with the specified authorities to verify method security; it does not test the real login flow.
 
-Ngoài test service, nên có test command adapter để xác nhận:
+In addition to service tests, write command adapter tests verifying that:
 
-- Người chưa đăng nhập nhận thông báo phù hợp.
-- Người đã đăng nhập nhưng thiếu authority bị từ chối.
-- Người có authority gọi được service.
-- Command không làm lộ exception stack trace hoặc thông tin bí mật.
-- Script nhận mã thoát khác `0` khi thao tác bị từ chối nếu đó là hợp đồng CLI.
+- Unauthenticated users receive an appropriate message.
+- Authenticated users lacking the required authority are rejected.
+- Users with the required authority can invoke the service.
+- Commands do not leak exception stack traces or secret details.
+- Scripts receive a non-`0` exit code when operations are denied if that is part of the CLI contract.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| `@PreAuthorize` không có tác dụng | Chưa bật `@EnableMethodSecurity` | Thêm cấu hình method security |
-| Service luôn từ chối dù command đã chạy | Chưa có `Authentication` trong `SecurityContext` | Xác thực người dùng và đặt context trước khi gọi service |
-| Command tự nhận role từ option | Tin dữ liệu do người gọi kiểm soát | Lấy authorities từ authentication đã được provider xác minh |
-| Web được bảo vệ nhưng CLI gọi service không bị chặn | Chỉ cấu hình URL trong `HttpSecurity` | Bảo vệ service bằng method security |
-| Annotation có nhưng lời gọi nội bộ vẫn chạy | Self-invocation không đi qua Spring proxy | Gọi qua bean khác hoặc tách service |
-| Tác vụ nền mất quyền của người gọi | `SecurityContext` không tự truyền sang thread khác | Dùng `DelegatingSecurityContextExecutor` hoặc cơ chế tương ứng |
-| CLI không chuyển hướng sang trang login | Command không chạy trong HTTP request | Tự xử lý authentication exception và hướng dẫn login |
-| `hasRole('ADMIN')` không khớp | Authority thực tế không có tiền tố `ROLE_` | Dùng đúng role hoặc kiểm tra bằng `hasAuthority` |
-| `@Secured` không được kích hoạt | Chưa bật `securedEnabled` | Dùng `@EnableMethodSecurity(securedEnabled = true)` |
-| Script báo thành công sau khi bị từ chối | Command bắt exception và trả kết quả bình thường | Propagate hoặc ánh xạ lỗi sang exit status khác `0` |
-| Command unavailable nhưng service vẫn được gọi từ nơi khác | Nhầm availability với authorization | Giữ `@PreAuthorize` tại service |
+| `@PreAuthorize` has no effect | `@EnableMethodSecurity` is not enabled | Add method security configuration |
+| Service always denies even though command ran | No `Authentication` in `SecurityContext` | Authenticate the user and set context before calling service |
+| Command reads role directly from an option | Trusting caller-controlled input | Obtain authorities from provider-verified authentication |
+| Web endpoints protected yet CLI calls pass through | Only configured URLs in `HttpSecurity` | Protect services with method security |
+| Annotation present yet internal call still runs | Self-invocation bypasses Spring proxy | Call through another bean or extract a service |
+| Background task loses caller permissions | `SecurityContext` does not propagate across threads | Use `DelegatingSecurityContextExecutor` or equivalent |
+| CLI does not redirect to login page | Command is not running inside an HTTP request | Handle authentication exceptions directly and guide login |
+| `hasRole('ADMIN')` fails to match | Actual authority lacks `ROLE_` prefix | Use proper role naming or check with `hasAuthority` |
+| `@Secured` is not enforced | `securedEnabled` is not enabled | Use `@EnableMethodSecurity(securedEnabled = true)` |
+| Script reports success after rejection | Command caught exception and returned normal text | Propagate or map errors to a non-`0` exit status |
+| Command unavailable yet service callable elsewhere | Confused availability with authorization | Keep `@PreAuthorize` on the service |
 
-## 16. Checklist tích hợp Spring Shell với Spring Security
+## 16. Checklist for integrating Spring Shell with Spring Security
 
-Trước khi phát hành CLI có service được bảo vệ, hãy kiểm tra:
+Before releasing a CLI with protected services, verify:
 
-1. Ứng dụng đã bật `@EnableMethodSecurity`.
-2. Quy tắc quyền nằm trên service nghiệp vụ, không chỉ trên command.
-3. Command inject service qua Spring dependency injection.
-4. Authentication được xác minh bởi `AuthenticationManager` hoặc cơ chế identity tin cậy.
-5. `SecurityContext` được đặt trước khi gọi service và được xóa khi logout/kết thúc phiên.
-6. Không nhận role hoặc authority từ argument do người dùng tự nhập.
-7. Credentials không bị lộ trong command history, process arguments hoặc log.
-8. Tác vụ chạy nền truyền security context đúng cách.
-9. Command xử lý riêng trường hợp chưa xác thực và không đủ quyền.
-10. Script/CI nhận mã thoát thất bại khi thao tác bị từ chối.
-11. Test có người dùng đủ quyền, thiếu quyền và chưa xác thực.
-12. Availability chỉ được dùng để cải thiện UX; service vẫn được bảo vệ độc lập.
+1. The application has `@EnableMethodSecurity` enabled.
+2. Authorization rules live on business services, not solely on commands.
+3. Commands inject services through Spring dependency injection.
+4. Authentication is verified by `AuthenticationManager` or a trusted identity mechanism.
+5. `SecurityContext` is populated before calling services and cleared on logout/session end.
+6. Roles or authorities are never accepted directly from user-supplied arguments.
+7. Credentials are never exposed in command history, process arguments, or logs.
+8. Background tasks propagate the security context properly.
+9. Commands handle unauthenticated and unauthorized cases separately.
+10. Scripts/CI receive a failing exit code when operations are denied.
+11. Tests cover authorized, insufficient-permission, and unauthenticated users.
+12. Availability is used only to improve UX; services remain independently protected.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercise
 
-Tạo command quản lý hóa đơn với ba thao tác:
+Create invoice management commands with three operations:
 
-- `invoice list`: yêu cầu authority `invoice:read`.
-- `invoice show`: chỉ cho phép người dùng xem hóa đơn thuộc quyền của mình.
-- `invoice approve`: yêu cầu authority `invoice:approve`.
+- `invoice list`: requires the `invoice:read` authority.
+- `invoice show`: lets users view only invoices they own.
+- `invoice approve`: requires the `invoice:approve` authority.
 
-Thực hiện:
+Steps:
 
-1. Bật method security bằng `@EnableMethodSecurity`.
-2. Đặt `@PreAuthorize` cho `findAll()` và `approve()`.
-3. Dùng `@PostAuthorize` hoặc một policy bean để kiểm tra quyền sở hữu khi đọc một hóa đơn.
-4. Tạo command adapter Spring Shell gọi các method service qua dependency injection.
-5. Thiết lập authentication bằng `AuthenticationManager` trong luồng login của CLI.
-6. Thêm logout để gọi `SecurityContextHolder.clearContext()`.
-7. Hiển thị thông báo riêng khi chưa đăng nhập và khi không đủ quyền.
-8. Viết test với `@WithMockUser(authorities = ...)` cho từng trường hợp.
-9. Thử chạy command trong non-interactive mode và xác nhận lỗi phân quyền trả mã thoát thất bại.
+1. Enable method security with `@EnableMethodSecurity`.
+2. Add `@PreAuthorize` to `findAll()` and `approve()`.
+3. Use `@PostAuthorize` or a policy bean to verify ownership when reading a single invoice.
+4. Create a Spring Shell command adapter calling the service methods via dependency injection.
+5. Establish authentication via `AuthenticationManager` in the CLI login flow.
+6. Add logout to call `SecurityContextHolder.clearContext()`.
+7. Display distinct messages when unauthenticated versus when lacking permissions.
+8. Write tests with `@WithMockUser(authorities = ...)` for each case.
+9. Run the command in non-interactive mode and verify authorization errors return a failure exit code.
 
-Sau bài tập, hãy giải thích được vì sao quyền phải được kiểm tra ở service, vì sao command không tự tạo role từ input và vì sao `SecurityContext` cần được truyền đúng khi chạy tác vụ nền.
+After the exercise, explain why permissions must be enforced in the service, why commands must never fabricate roles from input, and why `SecurityContext` must be propagated explicitly when running background tasks.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security – Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security – Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)

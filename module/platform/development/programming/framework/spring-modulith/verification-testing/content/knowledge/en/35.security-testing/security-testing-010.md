@@ -1,93 +1,93 @@
-# Phân biệt security test với architectural verification
+# Distinguishing Security Tests from Architectural Verification
 
-## 1. Cùng một ứng dụng, hai loại câu hỏi hoàn toàn khác nhau
+## 1. One application, two completely different kinds of questions
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta kiểm chứng **ranh giới kiến trúc** ứng dụng bằng `ApplicationModules` và quy tắc phụ thuộc giữa các module; đồng thời dùng `@ApplicationModuleTest`, kiểm thử sự kiện, database, tích hợp và quality gate CI để ngăn lỗi hồi quy. Ở chương **Security testing**, việc phân biệt **security test** với **architectural verification** quyết định test nào thật sự có giá trị bảo vệ quyền truy cập.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, we verify application **architectural boundaries** using `ApplicationModules` and inter-module dependency rules; alongside `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent regressions. In the **Security testing** chapter, distinguishing **security tests** from **architectural verification** determines which tests actually protect access control.
 
-Hai câu hỏi mẫu:
+Two sample questions:
 
-- **Kiến trúc:** “Module `billing` có phụ thuộc trái phép vào `identity.internal` hoặc gây vòng phụ thuộc với `order` không?”
-- **Bảo mật:** “Người dùng `alice` thiếu quyền `billing:read` hoặc không sở hữu hóa đơn B có thể đọc B không?”
+- **Architecture:** "Does the `billing` module illegally depend on `identity.internal` or create a dependency cycle with `order`?"
+- **Security:** "Can user `alice` lacking `billing:read` or not owning invoice B read invoice B?"
 
-Dù đều có thể dùng JUnit 5 và trả về kết quả xanh/đỏ, hai phép kiểm này **quan sát những thuộc tính khác nhau**.
+Even though both can use JUnit 5 and return green/red results, these two checks **observe completely different properties**.
 
-| Góc nhìn | Architectural verification | Security test |
+| Perspective | Architectural verification | Security test |
 | --- | --- | --- |
-| **Đối tượng** | Đồ thị phụ thuộc code, ranh giới API/internal package, luật module | Hành vi **xác thực**, **phân quyền**, cách ly dữ liệu, chính sách HTTP/method/event |
-| **Đầu vào** | Bytecode/classes, khai báo module, allowed dependencies | Principal/authority, resource ID, request, token, SecurityContext, dữ liệu |
-| **Phép kiểm tiêu biểu** | `ApplicationModules.of(Application.class).verify()` | `@WithMockUser`, `MockMvc`, method security, negative authorization assertions |
-| **Tín hiệu pass** | Không có vi phạm luật module được cấu hình | Đúng principal được phép; principal sai bị từ chối; không có dữ liệu/side effect bị lộ |
-| **Phát hiện tốt** | Import package nội bộ, module cycle, dependency ngoài danh sách cho phép | Broken access control, IDOR/BOLA, thiếu authority, filter chain/CSRF sai |
-| **Không chứng minh** | Runtime authorization thực thi; 401/403; tenant data isolation | Module dependency DAG hoặc cấm import `identity.internal` |
-| **Cần Docker?** | Không | Không bắt buộc; chỉ cần khi claim phụ thuộc DB/broker/token infrastructure thật |
+| **Subject** | Code dependency graph, API/internal package boundaries, module rules | **Authentication** behavior, **authorization**, data isolation, HTTP/method/event policies |
+| **Inputs** | Bytecode/classes, module declarations, allowed dependencies | Principal/authority, resource ID, request, token, SecurityContext, data |
+| **Typical check** | `ApplicationModules.of(Application.class).verify()` | `@WithMockUser`, `MockMvc`, method security, negative authorization assertions |
+| **Pass signal** | Zero violations of configured module rules | Right principal allowed; wrong principal denied; no data/side effects leaked |
+| **Excels at catching** | Internal package imports, module cycles, dependencies outside allow-list | Broken access control, IDOR/BOLA, missing authority, misconfigured filter chain/CSRF |
+| **Does not prove** | Runtime authorization enforcement; 401/403; tenant data isolation | Module dependency DAG or ban on importing `identity.internal` |
+| **Needs Docker?** | No | Not mandatory; only needed when claims depend on real DB/broker/token infrastructure |
 
-**Thông điệp trung tâm:** **hợp lệ về kiến trúc không có nghĩa an toàn về phân quyền**, và một security test pass cũng **không chứng minh** hệ thống giữ đúng ranh giới module.
+**Core message:** **being architecturally valid does not mean authorization is safe**, and a passing security test also **does not prove** the system honors module boundaries.
 
-Một module có thể chỉ dùng public API của module `identity` mà vẫn trả nhầm hóa đơn của người khác. Ngược lại, một endpoint có thể kiểm tra role đúng nhưng module `billing` lại import lớp `identity.internal.JwtSecretLoader` trái luật kiến trúc.
+A module can use only `identity`'s public API and still return someone else's invoice by mistake. Conversely, an endpoint can enforce roles accurately while `billing` illegally imports `identity.internal.JwtSecretLoader`.
 
-### Đừng đồng nhất “security” với “chạy có Spring Security”
+### Do not equate "security" with "running with Spring Security"
 
-Test có `@WithMockUser` chưa chắc đã kiểm chứng gì nếu method thực tế **không có** authorization interceptor hoặc test gọi một mock thay vì bean cần bảo vệ. Một test `MockMvc` trả HTTP 200 cũng chưa chứng minh được 401/403 nếu không có **negative cases**.
+A test annotated with `@WithMockUser` proves nothing if the actual method **lacks** an authorization interceptor or the test invokes a mock instead of the protected bean. A `MockMvc` test returning HTTP 200 proves nothing about 401/403 without **negative cases**.
 
-Bài này dùng **một use case duy nhất — đọc hóa đơn của người sở hữu** — để phân tách ba bằng chứng:
+This lesson uses **one unified use case—reading an owner's invoice**—to separate three pieces of evidence:
 
-1. Cấu trúc module không bị phá.
-2. Service từ chối principal thiếu quyền hoặc không sở hữu hóa đơn.
-3. HTTP filter chain trả 401/403 đúng khi request không hợp lệ.
+1. Module structure is intact.
+2. The service rejects principals lacking permission or not owning the invoice.
+3. The HTTP filter chain returns 401/403 properly on invalid requests.
 
-## 2. Lập ma trận rủi ro: lỗi cần bắt quyết định loại test
+## 2. Build a risk matrix: the bugs to catch determine the test type
 
-Trước khi viết test, tạo một **security evidence sheet**: claim, lỗi giả định và oracle đủ sức bác bỏ claim sai.
+Before writing tests, create a **security evidence sheet**: the claim, the failure mode to catch, and an oracle strong enough to refute false claims.
 
-| Claim | Failure mode phải phát hiện | Test thích hợp | Oracle |
+| Claim | Failure mode to catch | Appropriate test | Oracle |
 | --- | --- | --- | --- |
-| `billing` không import `identity.internal.*` | Developer dùng implementation nội bộ của module khác | Architectural verification | `verify()` ném violation |
-| `billing` chỉ phụ thuộc module được phép | Thêm dependency ngoài `allowedDependencies` | Architectural verification | `verify()` ném violation |
-| Chỉ user có authority `billing:read` được gọi service | `@PreAuthorize` bị bỏ hoặc method security chưa bật | **Method security test trên Spring proxy** | Thiếu authority → `AccessDeniedException` |
-| User A không đọc được hóa đơn thuộc B | Chỉ kiểm tra role, quên owner/tenant | **Object-level authorization test** | A có role vẫn bị từ chối khi invoice của B |
-| Request chưa xác thực không lấy được hóa đơn | HTTP filter chain để lộ endpoint | **MockMvc + SecurityFilterChain thật** | Anonymous GET → HTTP 401 khi dùng HTTP Basic |
-| User đã xác thực nhưng thiếu quyền bị chặn | Request matcher sai hoặc `permitAll` quá rộng | MockMvc + security filters | HTTP 403 |
-| POST thiếu CSRF token bị chặn (khi bật CSRF) | Filter CSRF bị vô hiệu hóa ngoài ý muốn | MockMvc với/không `csrf()` | 403 hoặc kết quả đúng chính sách |
-| JWT sai chữ ký/issuer/audience bị từ chối | Decoder/validator sai | Resource-server integration với token đã ký/không hợp lệ | HTTP 401 và không gọi nghiệp vụ |
-| Event từ message broker không được giả mạo user | Listener tin vào `userId` trong payload | Security test tại consumer/command boundary | Forged principal không vượt chính sách |
-| Truy vấn DB không lộ tenant khác | Repository bỏ điều kiện `tenant_id` | DB integration/authorization test | Kết quả chỉ thuộc tenant được phép |
+| `billing` does not import `identity.internal.*` | Developer accesses another module's internal implementation | Architectural verification | `verify()` throws violation |
+| `billing` depends only on permitted modules | Dependency added outside `allowedDependencies` | Architectural verification | `verify()` throws violation |
+| Only users with `billing:read` can call the service | `@PreAuthorize` removed or method security disabled | **Method security test on Spring proxy** | Missing authority → `AccessDeniedException` |
+| User A cannot read B's invoice | Only role checked, owner/tenant forgotten | **Object-level authorization test** | A with role still denied on B's invoice |
+| Unauthenticated requests cannot fetch invoices | HTTP filter chain leaves endpoint open | **MockMvc + real SecurityFilterChain** | Anonymous GET → HTTP 401 with HTTP Basic |
+| Authenticated user lacking authority is blocked | Wrong request matcher or overly broad `permitAll` | MockMvc + security filters | HTTP 403 |
+| POST missing CSRF token is blocked (when CSRF enabled) | CSRF filter accidentally disabled | MockMvc with/without `csrf()` | 403 or policy-compliant outcome |
+| JWT with bad signature/issuer/audience is rejected | Misconfigured decoder/validator | Resource-server integration with signed/invalid tokens | HTTP 401 and no business call |
+| Broker events cannot spoof users | Listener trusts `userId` in payload | Security test at consumer/command boundary | Forged principal fails policy |
+| DB queries never leak other tenants | Repository omits `tenant_id` predicate | DB integration/authorization test | Results belong only to permitted tenant |
 
-**Điểm quyết định:** `ApplicationModules.verify()` không đọc HTTP request, JWT claims hoặc user đang đăng nhập. Nó kiểm tra luật **cấu trúc module** chứ không chạy một luồng xác thực/phân quyền.
+**Decisive point:** `ApplicationModules.verify()` does not inspect HTTP requests, JWT claims, or logged-in users. It checks **module structural rules**, rather than executing an authentication/authorization flow.
 
-Ngược lại, `@WithMockUser` chỉ tạo danh tính test giả trong Spring SecurityContext. Nó **không** tự phân tích module cycles, và cũng **không** xác minh chữ ký JWT, token expiration hay issuer.
+Conversely, `@WithMockUser` only populates a fake test identity in Spring `SecurityContext`. It **does not** analyze module cycles, nor does it verify JWT signatures, token expiration, or issuers.
 
-### Sơ đồ chọn loại bằng chứng
+### Diagram for choosing the right evidence
 
 ```mermaid
 flowchart TD
-    A["Claim cần chứng minh"] --> B{"Luật phụ thuộc giữa module?"}
-    B -->|"Có"| C["ApplicationModules.verify()"]
-    B -->|"Không"| D{"Quyền trên service/object?"}
-    D -->|"Có"| E["Spring method security + principal + negative cases"]
-    D -->|"Không"| F{"HTTP authentication/filter?"}
-    F -->|"Có"| G["MockMvc + production SecurityFilterChain"]
-    F -->|"Không"| H{"Token/DB/broker/integration?"}
-    H -->|"Có"| I["Integration test với dependency liên quan"]
-    H -->|"Không"| J["Xác định lại threat và oracle"]
+    A["Claim to prove"] --> B{"Inter-module dependency rule?"}
+    B -->|"Yes"| C["ApplicationModules.verify()"]
+    B -->|"No"| D{"Permission on service/object?"}
+    D -->|"Yes"| E["Spring method security + principal + negative cases"]
+    D -->|"No"| F{"HTTP authentication/filter?"}
+    F -->|"Yes"| G["MockMvc + production SecurityFilterChain"]
+    F -->|"No"| H{"Token/DB/broker/integration?"}
+    H -->|"Yes"| I["Integration test with relevant dependency"]
+    H -->|"No"| J["Redefine threat and oracle"]
     C --> K["CI architecture gate"]
     E --> L["CI security behavior gate"]
     G --> L
     I --> L
 ```
 
-Một bài test chất lượng phải **ghi rõ điều nó không chứng minh**. Ví dụ phép kiểm HTTP 403 khi thiếu role chưa chứng minh IDOR: người có role `billing:read` vẫn có thể đọc hóa đơn thuộc người khác nếu quên kiểm tra ownership.
+A quality test must **state explicitly what it does not prove**. For example, an HTTP 403 check on a missing role does not prove IDOR safety: a user holding `billing:read` could still read someone else's invoice if ownership checks are missing.
 
-## 3. Architectural verification: kiểm chứng ranh giới, không chạy authorization
+## 3. Architectural verification: verifying boundaries, not running authorization
 
-Spring Modulith nhận diện các application modules từ package cấu trúc và thực hiện các luật kiểm chứng mặc định thông qua `ApplicationModules.verify()`. Theo tài liệu chính thức, nhóm luật chính gồm:
+Spring Modulith discovers application modules from package structure and enforces default verification rules via `ApplicationModules.verify()`. Per official documentation, the main rule groups include:
 
-- Phụ thuộc giữa module không tạo **cycle**.
-- Module bên ngoài chỉ được truy cập **public API package** hoặc named interface đã công bố của module khác, không tùy ý import internal packages.
-- Khi khai báo `@ApplicationModule(allowedDependencies = ...)`, dependency ngoài danh sách cho phép bị từ chối.
+- Dependencies between modules must not form **cycles**.
+- External modules may access only another module's **public API package** or published named interfaces, never arbitrarily importing internal packages.
+- When `@ApplicationModule(allowedDependencies = ...)` is declared, dependencies outside the allow-list are rejected.
 
-### 3.1. JUnit architecture test độc lập Docker và Spring Context
+### 3.1. JUnit architecture test independent of Docker and Spring Context
 
-Giả sử lớp khởi động ứng dụng là `com.acme.Application`:
+Suppose the application entry class is `com.acme.Application`:
 
 `src/test/java/com/acme/ModuleBoundariesTests.java`:
 
@@ -106,20 +106,20 @@ class ModuleBoundariesTests {
 }
 ```
 
-**Những gì được chứng minh:**
+**What is proven:**
 
-- Đồ thị module không vi phạm luật cấu trúc được `verify()` áp dụng.
-- Không cần `@SpringBootTest`, không cần user giả, datasource hay Docker.
-- Nếu `billing` import class nằm trong package nội bộ không được công bố của `identity`, phép kiểm phải thất bại (trừ trường hợp module được khai báo “open” hoặc có ngoại lệ kiến trúc được cấu hình có chủ đích).
+- The module graph does not violate structural rules enforced by `verify()`.
+- No `@SpringBootTest`, no fake users, no datasource, and no Docker needed.
+- If `billing` imports a class in an unpublished internal package of `identity`, the check must fail (unless the module is explicitly declared "open" or has an intentionally configured architectural exception).
 
-**Những gì KHÔNG được chứng minh:** controller đã đăng ký `SecurityFilterChain`, `@EnableMethodSecurity` đang có hiệu lực, anonymous bị chặn hoặc người A không xem được hóa đơn B.
+**What is NOT proven:** that controllers have a registered `SecurityFilterChain`, that `@EnableMethodSecurity` is active, that anonymous users are blocked, or that user A cannot view invoice B.
 
-### 3.2. Anti-example: code đúng luật import nhưng vẫn không an toàn
+### 3.2. Anti-example: code obeying import rules yet still insecure
 
 ```java
 package com.acme.billing;
 
-// Giả định đây là API public của identity:
+// Assume this is identity's public API:
 import com.acme.identity.CurrentUser;
 
 class InvoiceLookup {
@@ -130,39 +130,39 @@ class InvoiceLookup {
         this.currentUser = currentUser;
     }
 
-    // Lỗi logic: chỉ cần đăng nhập, không kiểm tra
-    // invoice.ownerId có bằng currentUser.id hay không.
+    // Logic bug: checks only login, fails to verify
+    // whether invoice.ownerId equals currentUser.id.
     Invoice loadAnyInvoice(java.util.UUID id) {
         return findInvoiceById(id);
     }
 }
 ```
 
-`findInvoiceById(...)` trong đoạn này là phương thức nghiệp vụ **minh họa**. Import `CurrentUser` qua API public có thể hoàn toàn hợp lệ về kiến trúc; phương thức vẫn có lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+`findInvoiceById(...)` in this snippet is an **illustrative** business method. Importing `CurrentUser` via public API can be completely valid architecturally; the method still suffers from **Broken Object Level Authorization (BOLA/IDOR)**.
 
-### 3.3. Kiểm chứng âm tính cho luật kiến trúc
+### 3.3. Negative verification for architecture rules
 
-Trong một nhánh thử nghiệm cô lập:
+On an isolated experimental branch:
 
-1. Thêm tạm một import của `com.acme.identity.internal.*` vào module `billing`.
-2. Chạy `ModuleBoundariesTests` và xác nhận kết quả fail vì vi phạm kiến trúc.
-3. Khôi phục thay đổi.
-4. Chạy lại và xác nhận pass.
+1. Temporarily add an import of `com.acme.identity.internal.*` into the `billing` module.
+2. Run `ModuleBoundariesTests` and confirm it fails due to the architectural violation.
+3. Revert the change.
+4. Re-run and confirm it passes.
 
-Không làm việc này trực tiếp trên branch đang dùng chung hoặc giữ lỗi cố ý trong code production.
+Never do this directly on a shared branch or leave intentional bugs in production code.
 
-**Giới hạn:** các custom rules ArchUnit có thể kiểm tra sự hiện diện của annotation như `@PreAuthorize` ở một số vị trí, nhưng **sự hiện diện của annotation vẫn chưa chứng minh runtime interceptor hoạt động hoặc policy đúng**. Security behavior phải được test bằng execution.
+**Limitation:** custom ArchUnit rules can check for the presence of annotations like `@PreAuthorize` in certain locations, yet **the presence of an annotation does not prove the runtime interceptor works or the policy is correct**. Security behavior must be tested by execution.
 
-## 4. Use case thống nhất: đọc hóa đơn theo authority và owner
+## 4. Unified use case: reading an invoice by authority and owner
 
-Giả sử module `billing` có endpoint `GET /api/invoices/{id}`. Security policy:
+Suppose the `billing` module exposes `GET /api/invoices/{id}`. Security policy:
 
-- User chưa đăng nhập không được đọc (HTTP 401 với HTTP Basic ở cấu hình minh họa).
-- User đăng nhập nhưng **không có authority `billing:read`** bị chặn (HTTP 403).
-- User có `billing:read` chỉ được đọc **hóa đơn do chính mình sở hữu**.
-- Một service call từ code nội bộ cũng phải tuân thủ policy, không chỉ request đến controller.
+- Unauthenticated users cannot read (HTTP 401 with HTTP Basic in the illustrative config).
+- Authenticated users **without the `billing:read` authority** are blocked (HTTP 403).
+- Users with `billing:read` may read only **invoices they own**.
+- Service calls from internal code must obey the same policy, not just controller requests.
 
-### 4.1. Domain và repository contract
+### 4.1. Domain and repository contract
 
 `src/main/java/com/acme/billing/Invoice.java`:
 
@@ -187,9 +187,9 @@ public interface InvoiceRepository {
 }
 ```
 
-Repository là một **port**. Trong security method test, ta mock repository để tạo hóa đơn của `alice` hoặc `bob` một cách xác định. Bài kiểm tra đó **không cần DB thật** vì claim là authorization. Test DB/tenant query thực cần được viết riêng khi rủi ro nằm ở SQL.
+The repository is a **port**. In method-security tests, we mock the repository to deterministically return invoices owned by `alice` or `bob`. That check **does not need a real DB** because the claim is authorization. Real DB/tenant query tests must be written separately when the risk lies in SQL.
 
-### 4.2. Service là điểm bảo vệ quan trọng
+### 4.2. The service as a key enforcement point
 
 `src/main/java/com/acme/billing/InvoiceQueries.java`:
 
@@ -224,7 +224,7 @@ public class InvoiceQueries {
                 SecurityContextHolder.getContext()
                         .getAuthentication();
 
-        // Object-level check: có authority vẫn chưa đủ.
+        // Object-level check: having the authority is not enough.
         if (current == null
                 || !invoice.owner().equals(current.getName())) {
             throw new AccessDeniedException(
@@ -236,14 +236,14 @@ public class InvoiceQueries {
 }
 ```
 
-Chúng ta chủ ý dùng **hai lớp kiểm tra**:
+We deliberately use **two layers of checks**:
 
-1. `@PreAuthorize` chặn sớm user thiếu authority.
-2. Ownership check chặn user có authority nhưng **không phải chủ hóa đơn**.
+1. `@PreAuthorize` blocks users lacking the authority early.
+2. Ownership check blocks users who have the authority yet **do not own the invoice**.
 
-Điều này tránh lỗi test chỉ kiểm tra role rồi bỏ qua `owner`/`tenant`. Với ứng dụng nhiều tenant, policy có thể phức tạp hơn, ví dụ kiểm tra cả tenant membership và quyền truy cập resource theo scope; không được chỉ tin `ownerId` do client gửi.
+This prevents the mistake of testing only role checks while omitting `owner`/`tenant`. In multi-tenant applications, policies can be richer—for instance checking both tenant membership and scoped resource permissions; never trust a client-supplied `ownerId`.
 
-### 4.3. Bật method security bằng cấu hình production
+### 4.3. Enabling method security via production configuration
 
 `src/main/java/com/acme/billing/BillingMethodSecurity.java`:
 
@@ -259,19 +259,19 @@ class BillingMethodSecurity {
 }
 ```
 
-**Lưu ý:** Spring Boot Starter Security **không tự bật method-level authorization**. Cần `@EnableMethodSecurity` hoặc cấu hình tương đương. Annotation `@PreAuthorize` đặt trên method nhưng interceptor không được bật thì service call có thể chạy như một method bình thường.
+**Note:** Spring Boot Starter Security **does not automatically enable method-level authorization**. `@EnableMethodSecurity` or equivalent configuration is required. Without the interceptor active, placing `@PreAuthorize` on a method allows service calls to run as plain methods.
 
-Test phải gọi `InvoiceQueries` qua **Spring-managed proxy**. Nếu dùng `new InvoiceQueries(mockRepository)`, self-invocation hoặc method call không đi qua proxy, `@PreAuthorize` không bảo vệ lời gọi đó. Unit test trực tiếp có thể kiểm tra logic ownership, nhưng **không chứng minh method security**.
+Tests must invoke `InvoiceQueries` through its **Spring-managed proxy**. Using `new InvoiceQueries(mockRepository)`, self-invocation, or non-proxied method calls bypasses `@PreAuthorize`. Direct unit tests can verify ownership logic, but **do not prove method security**.
 
-## 5. `@ApplicationModuleTest`: test runtime authorization tại module boundary
+## 5. `@ApplicationModuleTest`: testing runtime authorization at the module boundary
 
-Dưới đây là bộ test trọng tâm của bài. Nó không tạo HTTP server, không cần Docker, nhưng **khởi động Spring module và method-security interceptor thật**.
+Below is the core test suite of this lesson. It starts no HTTP server and needs no Docker, yet **boots the real Spring module and method-security interceptor**.
 
-### 5.1. Phụ thuộc kiểm thử
+### 5.1. Test dependencies
 
-Cần có starter tương thích với phiên bản dự án: `spring-modulith-starter-test`, `spring-boot-starter-test`, `spring-boot-starter-security` và `spring-security-test`. Với code `@MockitoBean`, cần Spring Framework **6.2+**. Spring Boot 3.4/3.5 + Spring Modulith tương thích là một hướng; dự án dùng Spring Boot 4 có thể đổi package của một số test annotations HTTP ở phần sau.
+Use starters matching your project version: `spring-modulith-starter-test`, `spring-boot-starter-test`, `spring-boot-starter-security`, and `spring-security-test`. With `@MockitoBean`, Spring Framework **6.2+** is required. Compatible Spring Boot 3.4/3.5 + Spring Modulith is one option; projects on Spring Boot 4 may have different packages for some HTTP test annotations shown later.
 
-### 5.2. Ví dụ JUnit đủ bốn nhánh được phép/bị chặn
+### 5.2. JUnit example covering all four allow/deny branches
 
 `src/test/java/com/acme/billing/InvoiceAuthorizationModuleTests.java`:
 
@@ -307,7 +307,7 @@ class InvoiceAuthorizationModuleTests {
 
     @Test
     void securityAdviceIsActuallyActive() {
-        // Chống pass giả do test gọi bean không có proxy.
+        // Guard against false passes from invoking an unproxied bean.
         assertThat(AopUtils.isAopProxy(queries)).isTrue();
     }
 
@@ -365,35 +365,35 @@ class InvoiceAuthorizationModuleTests {
 }
 ```
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-| Test | Đầu vào | Oracle |
+| Test | Input | Oracle |
 | --- | --- | --- |
 | Proxy active | Spring bean `InvoiceQueries` | `AopUtils.isAopProxy(...) == true` |
-| Owner allowed | `alice` có `billing:read`, invoice owner `alice` | Trả về đúng invoice |
-| Thiếu authority | `alice` chỉ có `billing:write` | `AccessDeniedException` **trước** khi gọi repo |
-| IDOR/BOLA | `alice` có quyền đọc nhưng invoice owner `bob` | `AccessDeniedException` sau khi biết owner |
-| Anonymous | Anonymous authentication | Bị từ chối, không truy vấn repo |
+| Owner allowed | `alice` with `billing:read`, invoice owner `alice` | Returns the exact invoice |
+| Missing authority | `alice` with only `billing:write` | `AccessDeniedException` **before** calling repo |
+| IDOR/BOLA | `alice` has read authority, invoice owner `bob` | `AccessDeniedException` after checking owner |
+| Anonymous | Anonymous authentication | Denied without querying repo |
 
-**Vì sao test này là security test chứ không phải architectural verification?** Nó thực sự tạo principal trong `SecurityContext`, gọi **Spring proxy** của service và quan sát allow/deny khi principal hoặc resource thay đổi.
+**Why is this a security test rather than architectural verification?** It establishes real principals in `SecurityContext`, invokes the service's **Spring proxy**, and observes allow/deny outcomes as principals or resources vary.
 
-**Vì sao vẫn cần architectural verification?** Không dòng nào ở trên phân tích module cycle hoặc import package nội bộ. Các mock cùng package không tự chứng minh module boundary đúng.
+**Why is architectural verification still needed?** Not a single line above analyzes module cycles or internal package imports. Same-package mocks do not prove module boundaries are respected.
 
-### Những điều kiện để test không cho kết quả xanh giả
+### Conditions to prevent false-green results
 
-- `BillingMethodSecurity` ở trên là **cấu hình production** được import vào test; không tự sáng chế một policy yếu hơn chỉ để test pass.
-- `@MockitoBean InvoiceRepository` thay repository, **không** thay `InvoiceQueries` đang cần kiểm chứng.
-- `@WithMockUser` tạo user giả, không xác thực password, token signature hay database user.
-- Dữ liệu owner `alice/bob` trong stub phục vụ **policy test**; test SQL tenant isolation phải dùng repository/database thật nếu cần chứng minh query lọc tenant đúng.
-- `AopUtils.isAopProxy` chỉ phát hiện có proxy, **không thay thế** các negative tests. Proxy có thể do transaction hoặc advice khác tạo ra.
+- `BillingMethodSecurity` above is **production configuration** imported into the test; never invent a weaker policy just to pass tests.
+- `@MockitoBean InvoiceRepository` replaces the repository, **not** `InvoiceQueries` which is the subject under test.
+- `@WithMockUser` supplies a fake user, not validating passwords, token signatures, or database users.
+- Stubbed `alice/bob` ownership data serves **policy tests**; SQL tenant-isolation tests must use a real repository/database when proving queries filter by tenant properly.
+- `AopUtils.isAopProxy` only detects whether a proxy exists; **it does not replace** negative tests. A proxy might exist solely for transactions or other advice.
 
-Nếu một test chỉ assert `queries.byId(id) != null` với admin, thì việc vô tình xóa `@PreAuthorize` có thể không làm test đỏ. Negative tests ở đây buộc policy bị kiểm chứng thực chất.
+If a test merely asserts `queries.byId(id) != null` as an admin, accidentally deleting `@PreAuthorize` will not fail it. The negative tests here force actual policy enforcement.
 
-## 6. MockMvc: kiểm tra HTTP filter chain, không chỉ method service
+## 6. MockMvc: testing the HTTP filter chain, not just the service method
 
-Test ở mục 5 đi qua method security nhưng **không** đi qua Servlet `SecurityFilterChain`. Một HTTP request không xác thực có thể được filter chain xử lý khác với lời gọi trực tiếp vào service. Ta cần một phép kiểm riêng ở **transport boundary**.
+Tests in section 5 exercise method security but **do not** pass through the Servlet `SecurityFilterChain`. An unauthenticated HTTP request can be handled differently by the filter chain than a direct Java call to the service. We need a dedicated check at the **transport boundary**.
 
-### 6.1. Controller trả DTO không lộ dữ liệu dư thừa
+### 6.1. Controller returning a DTO without exposing excess data
 
 `src/main/java/com/acme/billing/InvoiceController.java`:
 
@@ -428,9 +428,9 @@ public class InvoiceController {
 }
 ```
 
-Controller không tự quyết định ownership — nó giao cho `InvoiceQueries` để cả HTTP entry point lẫn các Spring beans gọi service qua proxy đều chịu cùng policy.
+The controller does not decide ownership itself—it delegates to `InvoiceQueries` so both HTTP entry points and Spring beans invoking the service through its proxy enforce the same policy.
 
-### 6.2. Production filter chain áp dụng đúng path
+### 6.2. Production filter chain applied to the right paths
 
 `src/main/java/com/acme/billing/BillingHttpSecurity.java`:
 
@@ -466,11 +466,11 @@ class BillingHttpSecurity {
 }
 ```
 
-Đây là cấu hình **minh họa cho HTTP Basic** để kết quả anonymous GET rõ ràng là `401`. Dự án production dùng OAuth2/JWT, session hoặc nhiều `SecurityFilterChain` phải sử dụng **cấu hình thật** của nó; không thay production config chỉ để theo ví dụ.
+This configuration is **illustrative for HTTP Basic** so anonymous GETs clearly yield `401`. Production projects using OAuth2/JWT, sessions, or multiple `SecurityFilterChain` beans must use their **real configuration**; never alter production config just to match an example.
 
-### 6.3. `@WebMvcTest` + MockMvc với cả positive và negative controls
+### 6.3. `@WebMvcTest` + MockMvc with both positive and negative controls
 
-Ví dụ import cho **Spring Boot 3.4/3.5** dùng `org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest`. Spring Boot 4 có package mới `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`; chọn đúng package theo BOM của dự án.
+Example imports for **Spring Boot 3.4/3.5** use `org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest`. Spring Boot 4 uses the new package `org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest`; pick the package matching your project's BOM.
 
 `src/test/java/com/acme/billing/InvoiceHttpSecurityTests.java`:
 
@@ -546,31 +546,31 @@ class InvoiceHttpSecurityTests {
 }
 ```
 
-**Phép kiểm thực sự đo:**
+**What this check actually measures:**
 
-- Anonymous request → **401** nhờ HTTP Basic entry point và policy.
-- User đã authenticate nhưng thiếu authority → **403**.
-- Có authority → request tới controller và trả DTO được mong đợi.
+- Anonymous request → **401** via HTTP Basic entry point and policy.
+- Authenticated user lacking authority → **403**.
+- Authorized user → request reaches controller and returns the expected DTO.
 
-**Giới hạn cố ý:** test `@WebMvcTest` trên **mock `InvoiceQueries`** kiểm tra **HTTP authorization/filtering**. Nó **không** chứng minh object ownership logic trong service; mục 5 có test riêng làm việc đó. Nếu chỉ có test MockMvc này, một lỗi IDOR ở `InvoiceQueries` có thể bị che bởi mock.
+**Intentional limitation:** `@WebMvcTest` over a **mocked `InvoiceQueries`** verifies **HTTP authorization/filtering**. It **does not** prove object ownership logic in the service; section 5 provides a dedicated test for that. With only this MockMvc test, an IDOR bug in `InvoiceQueries` would be masked by the mock.
 
-### Chú ý bảo đảm security filter thực sự được lắp
+### Ensure security filters are actually installed
 
-`@WebMvcTest` thường auto-configure `MockMvc` kèm các security filters khi dependency phù hợp hiện diện. Nếu tự dựng MockMvc bằng `MockMvcBuilders.standaloneSetup(...)`, phải tích hợp `springSecurity()`/filter chain có chủ đích; nếu không, test có thể vô tình **bypass security**.
+`@WebMvcTest` normally auto-configures `MockMvc` with security filters when the right dependencies are present. If building `MockMvc` manually via `MockMvcBuilders.standaloneSetup(...)`, intentionally integrate `springSecurity()`/the filter chain; otherwise tests may accidentally **bypass security**.
 
-Test nên import **production `BillingHttpSecurity`**, không tạo một `permitAll()` filter chain trong test rồi gọi kết quả là security regression protection.
+Tests should import **production `BillingHttpSecurity`**, never defining a `permitAll()` filter chain in tests and calling the result security regression protection.
 
-## 7. Ba khoảng trống bảo mật mà architecture test không lấp được
+## 7. Three security gaps architecture tests cannot fill
 
-Ngay cả khi `ApplicationModules.verify()` và các test ở mục 5–6 xanh, ta vẫn cần xác định rủi ro **khác** theo threat model.
+Even when `ApplicationModules.verify()` and tests in sections 5–6 are green, you must still identify **other** risks according to your threat model.
 
-### 7.1. CSRF khi ứng dụng dùng session/cookie
+### 7.1. CSRF when the application uses sessions/cookies
 
-Với Spring Security CSRF được bật và endpoint thay đổi trạng thái (POST/PUT/DELETE), MockMvc có thể kiểm tra:
+With Spring Security CSRF enabled and state-changing endpoints (POST/PUT/DELETE), MockMvc can verify:
 
 ```java
-// Đoạn dưới áp dụng khi ứng dụng THỰC SỰ có
-// POST /api/invoices/{id}/approve và CSRF được bật.
+// Applies when the app ACTUALLY exposes
+// POST /api/invoices/{id}/approve and CSRF is enabled.
 
 mvc.perform(post("/api/invoices/{id}/approve", id)
         .with(user("alice").authorities(
@@ -584,13 +584,13 @@ mvc.perform(post("/api/invoices/{id}/approve", id)
         .andExpect(status().is2xxSuccessful());
 ```
 
-Static imports bổ sung: `MockMvcRequestBuilders.post` và `SecurityMockMvcRequestPostProcessors.csrf`. Đoạn này là **mẫu mở rộng theo endpoint có thật**, không chạy trên controller chỉ có GET ở mục 6.
+Additional static imports: `MockMvcRequestBuilders.post` and `SecurityMockMvcRequestPostProcessors.csrf`. This snippet is an **extension template for real endpoints**, not runnable against the GET-only controller in section 6.
 
-**Không kết luận mọi REST API cần CSRF:** hệ thống bearer-token stateless không dùng cookie credentials có thể chọn chính sách khác theo threat model. Khi test CSRF, phải sử dụng **cấu hình SecurityFilterChain production**, không bật/tắt CSRF tùy hứng để assertion xanh.
+**Do not conclude every REST API requires CSRF:** stateless bearer-token systems not relying on browser cookies may choose another policy per their threat model. When testing CSRF, use the **production `SecurityFilterChain`**, never toggling CSRF arbitrarily to make assertions pass.
 
-### 7.2. JWT simulation không chứng minh signature validation
+### 7.2. JWT simulation does not prove signature validation
 
-Với Spring Security resource server, MockMvc hỗ trợ:
+With Spring Security resource servers, MockMvc supports:
 
 ```java
 mvc.perform(get("/api/invoices/{id}", id)
@@ -599,25 +599,25 @@ mvc.perform(get("/api/invoices/{id}", id)
         .andExpect(status().isOk());
 ```
 
-Đây là **mẫu khi dự án đã cấu hình resource server và endpoint có policy tương ứng**; không áp dụng nguyên trạng cho HTTP Basic/`billing:read` policy ở mục 6. Import `SecurityMockMvcRequestPostProcessors.jwt`.
+This is a **template when the project already configures a resource server and endpoint policy**; do not apply it verbatim to the HTTP Basic/`billing:read` policy in section 6. Import `SecurityMockMvcRequestPostProcessors.jwt`.
 
-`jwt()` tạo một JWT **giả phục vụ kiểm thử authorization**, thường bỏ qua quá trình xác minh chữ ký thật qua `JwtDecoder`. Nó hữu ích để test mapping claims/authorities và quyền, **không** chứng minh chữ ký, issuer, audience, expiration hoặc JWK rotation của token production.
+`jwt()` builds a **fake JWT for authorization testing**, bypassing real signature verification via `JwtDecoder`. It is useful for testing claims/authority mapping and permissions, **not** for proving signatures, issuers, audiences, expiration, or JWK rotation of production tokens.
 
-Muốn chứng minh **token validation**, cần một phép kiểm khác thực hiện request với token đúng/sai chữ ký vào security filter chain/resource-server configuration **thật**, dùng decoder/validator và key test tin cậy (hoặc issuer test container có kiểm soát). Expected oracle thường là `401` đối với token sai, không được nhận là authenticated.
+To prove **token validation**, write a separate check sending validly and invalidly signed tokens through the **real** security filter chain/resource-server configuration, using a real decoder/validator and trusted test keys (or a controlled test issuer container). The expected oracle is typically `401` for invalid tokens, never authenticated.
 
-### 7.3. Object ownership khác request authorization
+### 7.3. Object ownership differs from request authorization
 
-Một user có `billing:read` vẫn có thể truy cập `GET /api/invoices/{idOfBob}` nếu service/repository quên kiểm tra chủ sở hữu. `requestMatchers(...).hasAuthority("billing:read")` là **coarse-grained authorization**; nó chưa bao phủ object-level access.
+A user holding `billing:read` can still access `GET /api/invoices/{idOfBob}` if the service or repository forgets ownership checks. `requestMatchers(...).hasAuthority("billing:read")` is **coarse-grained authorization**; it does not cover object-level access.
 
-Bài test ở mục 5 bắt được lỗi đó khi `InvoiceQueries.byId(id)` thực thi với `@WithMockUser(username="alice")` và repository trả invoice owner `bob`.
+The test in section 5 catches that bug when `InvoiceQueries.byId(id)` executes under `@WithMockUser(username="alice")` and the repository returns an invoice owned by `bob`.
 
-Nếu rủi ro nằm ở **SQL tenant scoping**, test lại phải dùng repository/database thật: mock `InvoiceRepository` trả một invoice giả có thể chứng minh service owner guard, **không chứng minh** query `WHERE tenant_id = ?` hay row-level security trong PostgreSQL.
+If the risk is **SQL tenant scoping**, tests must again use a real repository/database: mocking `InvoiceRepository` to return a fake invoice can prove the service's owner guard, **not** `WHERE tenant_id = ?` queries or PostgreSQL row-level security.
 
-## 8. Module test, events và asynchronous security boundary
+## 8. Module tests, events, and asynchronous security boundaries
 
-Spring Modulith `@ApplicationModuleTest` chạy current module (mặc định `STANDALONE`), hoặc thêm dependencies khi chọn bootstrap mode. Nó cung cấp môi trường kiểm thử module nhưng **không tự bảo đảm** HTTP security config, method-security config và actor context đều có mặt.
+Spring Modulith `@ApplicationModuleTest` runs the current module (default `STANDALONE`), or adds dependencies per bootstrap mode. It provides a module testing environment yet **does not automatically ensure** HTTP security config, method-security config, and actor context are all present.
 
-### 8.1. Sai lầm: dùng module test để thay HTTP test
+### 8.1. Mistake: using module tests to replace HTTP tests
 
 ```java
 @ApplicationModuleTest
@@ -626,23 +626,23 @@ class BillingModuleTests {
 }
 ```
 
-Lớp trên **không mặc định chứng minh** rằng mọi request `/api/invoices/**` đi qua đúng HTTP security filter. Bản thân test gọi service bằng Java có thể bỏ qua HTTP filter. Cần `MockMvc`/Servlet test nếu claim là status 401/403, route matcher, CSRF hoặc authentication entry point.
+The class above **does not by default prove** that `/api/invoices/**` requests pass through the right HTTP security filter. The test invokes the service via Java, bypassing HTTP filters. Use `MockMvc`/Servlet tests when claims involve 401/403 status codes, route matchers, CSRF, or authentication entry points.
 
-### 8.2. Sai lầm: test service được mock nên không chạy method security
+### 8.2. Mistake: mocking the service under test so method security never runs
 
 ```java
 @ApplicationModuleTest
 class BillingAuthorizationTests {
 
-    @MockitoBean InvoiceQueries queries; // Đang mock chính subject!
+    @MockitoBean InvoiceQueries queries; // Mocking the very subject under test!
 }
 ```
 
-Khi `InvoiceQueries` bị mock, `@PreAuthorize`, ownership check và các side effect trong method production có thể không chạy. Muốn kiểm tra method security, **inject real `InvoiceQueries`**, chỉ mock repository hoặc external port **ngoài claim**.
+When `InvoiceQueries` is mocked, `@PreAuthorize`, ownership checks, and production side effects do not execute. To test method security, **inject the real `InvoiceQueries`**, mocking only repositories or external ports **outside the claim**.
 
-### 8.3. Event listener không mặc nhiên thừa hưởng principal
+### 8.3. Event listeners do not automatically inherit principals
 
-`@ApplicationModuleListener` thường xử lý **bất đồng bộ và sau commit**. `SecurityContextHolder` theo cơ chế phổ biến là ThreadLocal, nên `@WithMockUser` trong JUnit thread **không bảo đảm** principal được tự động mang sang listener thread.
+`@ApplicationModuleListener` typically executes **asynchronously and after commit**. `SecurityContextHolder` commonly uses ThreadLocal storage, so `@WithMockUser` on the JUnit thread **does not guarantee** the principal automatically transfers to the listener thread.
 
 ```mermaid
 sequenceDiagram
@@ -652,57 +652,57 @@ sequenceDiagram
     participant L as Async module listener
     participant D as Database
 
-    T->>B: Command(id) dưới principal alice
+    T->>B: Command(id) under principal alice
     B->>B: Authenticate + authorize resource
     B->>P: Publish approved domain event
-    P->>L: After commit, thread khác
-    Note over L: Không mặc định có SecurityContext của alice
-    L->>D: Xử lý event theo contract và idempotency
+    P->>L: After commit, different thread
+    Note over L: No alice SecurityContext by default
+    L->>D: Process event per contract and idempotency
 ```
 
-Vì vậy **không nên** viết listener phụ thuộc ngầm vào `SecurityContextHolder.getContext().getAuthentication().getName()` rồi giả định test `@WithMockUser` đã chứng minh đúng trên executor async.
+Therefore **never** write listeners that implicitly rely on `SecurityContextHolder.getContext().getAuthentication().getName()` and assume `@WithMockUser` tests proved it works on an async executor.
 
-Phân định trách nhiệm:
+Clear division of responsibilities:
 
-1. **Entry point/command**: xác thực và phân quyền actor trước khi publish event.
-2. **Event contract**: chứa business data đã được phê duyệt và correlation/tenant ID phù hợp; actor ID nếu cần audit là metadata **có nguồn tin cậy**, không đơn thuần chuỗi client tự nhận.
-3. **Consumer/listener**: kiểm tra dữ liệu và quyền hệ thống phù hợp với mức tin cậy của event, idempotency và ownership của resource; không “mượn” đặc quyền từ user thread khác.
-4. **Test**: xác minh user không có quyền **không phát sinh** event/DB mutation; event hợp lệ được listener xử lý đúng; event giả mạo từ nguồn không tin cậy không được mặc định chấp nhận.
+1. **Entry point/command**: authenticate and authorize the actor before publishing events.
+2. **Event contract**: carry approved business data and appropriate correlation/tenant IDs; any actor ID for auditing must come from a **trusted source**, not an unverified client-supplied string.
+3. **Consumer/listener**: validate data and system permissions matching the event's trust level, idempotency, and resource ownership; never "borrow" privileges from another user thread.
+4. **Tests**: verify unauthorized users **produce zero** events/DB mutations; valid events are processed properly by listeners; forged events from untrusted sources are never accepted by default.
 
-Nếu ứng dụng thực sự cần truyền security context giữa threads, việc đó phải có cơ chế `DelegatingSecurityContext...`/executor phù hợp và test riêng. Truyền context có thể tạo **rủi ro privilege leakage** nếu thread pool hoặc dữ liệu không được cleanup đúng.
+If the application genuinely needs to propagate security contexts across threads, implement it with appropriate `DelegatingSecurityContext...`/executor mechanisms and test it separately. Context propagation can create **privilege leakage risks** if thread pools or contexts are not cleaned up properly.
 
-### Claim nào cần loại test nào?
+### Which claim requires which test?
 
-| Claim | Test thích hợp |
+| Claim | Appropriate test |
 | --- | --- |
-| Không được gọi billing command khi thiếu authority | Method security/module test |
-| Anonymous HTTP request bị chặn | MockMvc filter-chain test |
-| Event không được publish nếu lệnh bị từ chối | Security + event publication assertion tại command boundary |
-| Listener xử lý đúng event đã được approve | `Scenario`/integration test theo event ID/DB state |
-| Async listener có SecurityContext như kỳ vọng | Test propagation/clearing riêng, không suy từ `@WithMockUser` |
-| Chỉ module API được phép được truy cập | `ApplicationModules.verify()` |
+| Cannot call billing command without authority | Method security/module test |
+| Anonymous HTTP requests are blocked | MockMvc filter-chain test |
+| No event is published if command is denied | Security + event publication assertion at command boundary |
+| Listener handles approved events properly | `Scenario`/integration test checking event ID/DB state |
+| Async listener has expected SecurityContext | Dedicated propagation/clearing test, never inferred from `@WithMockUser` |
+| Only allowed module APIs are accessed | `ApplicationModules.verify()` |
 
-## 9. Kiểm thử âm tính: chứng minh hai quality gates không che lỗi cho nhau
+## 9. Negative testing: proving the two quality gates do not mask each other's bugs
 
-Một bộ test mạnh cần cố ý đặt câu hỏi: **nếu loại lỗi mục tiêu xảy ra, phép kiểm nào phải đỏ?**
+A strong suite deliberately asks: **if the target defect occurs, which check must fail?**
 
-| Thay đổi giả định trong branch thử nghiệm | Architectural verification | Security tests |
+| Hypothetical change on experimental branch | Architectural verification | Security tests |
 | --- | --- | --- |
-| `billing` import `identity.internal.SecretProvider` trái luật | **FAIL** | Có thể vẫn pass |
-| Tạo cycle `billing → order → billing` | **FAIL** | Có thể vẫn pass |
-| Xóa `@PreAuthorize` khỏi `InvoiceQueries.byId` | Có thể pass | **Missing-authority negative test FAIL** |
-| Bỏ ownership check `invoice.owner()` | Có thể pass | **Cross-owner test FAIL** |
-| Đổi matcher GET invoices sang `permitAll()` | Có thể pass | **MockMvc anonymous 401 test FAIL** |
-| Thay `hasAuthority("billing:read")` bằng `authenticated()` | Có thể pass | **MockMvc 403 test FAIL** |
-| Bỏ `@EnableMethodSecurity` khỏi production context | Có thể pass | Method-security test phải fail nếu test dùng đúng production config |
-| Xóa SQL filter `WHERE tenant_id=?` | Có thể pass | DB/tenant isolation integration test phải fail |
-| Giả lập JWT bằng `jwt()` nhưng prod token validator sai | Có thể pass | JWT simulation **có thể pass**; cần token-validation integration |
+| `billing` illegally imports `identity.internal.SecretProvider` | **FAIL** | May still pass |
+| Cycle `billing → order → billing` introduced | **FAIL** | May still pass |
+| `@PreAuthorize` deleted from `InvoiceQueries.byId` | May pass | **Missing-authority negative test FAILS** |
+| `invoice.owner()` ownership check removed | May pass | **Cross-owner test FAILS** |
+| GET invoices matcher changed to `permitAll()` | May pass | **MockMvc anonymous 401 test FAILS** |
+| `hasAuthority("billing:read")` replaced with `authenticated()` | May pass | **MockMvc 403 test FAILS** |
+| `@EnableMethodSecurity` removed from production context | May pass | Method-security test must fail if using real production config |
+| SQL filter `WHERE tenant_id=?` deleted | May pass | DB/tenant isolation integration test must fail |
+| Simulated JWT via `jwt()` while prod token validator is broken | May pass | JWT simulation **may pass**; token-validation integration needed |
 
-**Cách thực hành an toàn:** thực hiện mutation trên nhánh cô lập, chạy đúng test, khôi phục code rồi chạy lại. Không cố ý tắt security trong môi trường production hoặc trên branch đang được người khác sử dụng.
+**Safe practice:** perform mutations on an isolated branch, run the right tests, revert the code, and re-run. Never disable security intentionally in production or on a shared branch.
 
-### Hai kiểu pass giả cần chú ý
+### Two false-green patterns to watch for
 
-**Pass giả 1 — Test có user nhưng thiếu interceptor:**
+**False green 1 — Test has a user but lacks the interceptor:**
 
 ```java
 @WithMockUser(authorities = "billing:read")
@@ -712,106 +712,106 @@ void happyPathOnly() {
 }
 ```
 
-Nếu `@PreAuthorize` bị xóa hoặc `@EnableMethodSecurity` chưa bật, test positive này vẫn có thể pass. Vì thế cần case **thiếu authority phải bị deny** và test chạy qua Spring proxy.
+If `@PreAuthorize` is deleted or `@EnableMethodSecurity` is off, this positive test still passes. That is why you need cases where **missing authority is denied** and tests run through the Spring proxy.
 
-**Pass giả 2 — HTTP security test chỉ mock service:**
+**False green 2 — HTTP security test mocks only the service:**
 
 ```java
 @MockitoBean InvoiceQueries queries;
 ```
 
-Nếu test chỉ gửi GET với role đúng rồi nhận 200 từ mock, nó không kiểm tra IDOR trong `InvoiceQueries`. Cần cả **module-level service authorization test** và **HTTP filter test**, hoặc một integration test full path có chủ đích.
+If a test merely sends GET with the right role and receives 200 from a mock, it does not test IDOR inside `InvoiceQueries`. You need both **module-level service authorization tests** and **HTTP filter tests**, or a deliberate full-path integration test.
 
-### Tránh kiểm thử “bằng annotation inventory”
+### Avoid testing "by annotation inventory"
 
-Một ArchUnit rule bắt mọi controller phải có `@PreAuthorize` có thể là **convention guard** hữu ích trong một hệ thống, nhưng dễ bỏ sót global request authorization, annotation custom, security ở service hoặc method không đi qua AOP proxy. Nó cũng không kiểm chứng quyền chính xác của từng object.
+An ArchUnit rule requiring `@PreAuthorize` on every controller can be a useful **convention guard** in a codebase, yet it misses global request authorization, custom annotations, service-layer security, or methods bypassing AOP proxies. Nor does it verify per-object permissions.
 
-**Phân biệt:** static conventions giúp **phát hiện vị trí khả nghi**; behavioral tests mới chứng minh allow/deny ở runtime.
+**Distinction:** static conventions help **spot suspicious gaps**; behavioral tests prove allow/deny behavior at runtime.
 
-## 10. Quality gate CI, checklist và bài tập
+## 10. CI quality gates, checklist, and exercises
 
-### 10.1. Phân tầng quality gate
+### 10.1. Layering quality gates
 
 ```mermaid
 flowchart LR
     A["Commit / PR"] --> B["Module structure verify"]
     B --> C["Service authorization tests"]
     C --> D["HTTP filter-chain tests"]
-    D --> E["Tenant / JWT / event integration khi có rủi ro"]
+    D --> E["Tenant / JWT / event integration where risky"]
     E --> F["CI PASS"]
 ```
 
-| Gate | Tập test | Docker | Tín hiệu bắt buộc |
+| Gate | Test suite | Docker | Required signal |
 | --- | --- | --- | --- |
-| **Architecture** | `ApplicationModules.verify()` | Không | Không dependency cycles/internal access |
-| **Method security** | `@ApplicationModuleTest` + `@WithMockUser`/`@WithAnonymousUser` | Không bắt buộc | Missing authority và cross-owner đều deny |
-| **HTTP security** | `@WebMvcTest` + production `SecurityFilterChain` + `MockMvc` | Không | Anonymous 401, thiếu quyền 403, user đúng 200 |
-| **Data/tenant** | Repository/query real DB hoặc policy RLS | Có thể cần Testcontainers | Không lộ row tenant khác |
-| **Token validation** | Resource server + real test key/decoder | Tùy môi trường | Token sai/expired/issuer sai bị 401 |
-| **Event/integration** | Command security + listener + storage/broker | Khi claim cần | Lệnh bị deny không sinh side effect; listener xử lý đúng |
+| **Architecture** | `ApplicationModules.verify()` | No | Zero dependency cycles / internal accesses |
+| **Method security** | `@ApplicationModuleTest` + `@WithMockUser`/`@WithAnonymousUser` | Not required | Missing authority and cross-owner both denied |
+| **HTTP security** | `@WebMvcTest` + production `SecurityFilterChain` + `MockMvc` | No | Anonymous 401, missing authority 403, valid user 200 |
+| **Data/tenant** | Repository/query on real DB or RLS policy | May need Testcontainers | Zero rows leaked from other tenants |
+| **Token validation** | Resource server + real test keys/decoder | Depends on setup | Invalid/expired/wrong-issuer tokens return 401 |
+| **Event/integration** | Command security + listener + storage/broker | When claim needs it | Denied commands cause zero side effects; listeners process properly |
 
-**Không biến test security bắt buộc thành SKIPPED chỉ vì thiếu Docker nếu threat cần database/broker thật.** Tách các gate chạy không Docker khỏi gate hạ tầng bắt buộc và kiểm tra báo cáo số test **đã thực thi**.
+**Never let mandatory security tests become SKIPPED just because Docker is missing if the threat involves real databases or brokers.** Separate Docker-free gates from infrastructure-backed gates and verify executed test counts in reports.
 
-### 10.2. Phụ thuộc cần có cho ví dụ
+### 10.2. Required dependencies for the example
 
-Tùy Spring Boot BOM, các nhóm test sử dụng:
+Depending on the Spring Boot BOM, the test suites use:
 
-- `org.springframework.modulith:spring-modulith-starter-test` cho `@ApplicationModuleTest`.
+- `org.springframework.modulith:spring-modulith-starter-test` for `@ApplicationModuleTest`.
 - `org.springframework.boot:spring-boot-starter-test`, JUnit 5, Mockito, AssertJ.
-- `org.springframework.boot:spring-boot-starter-security` và `org.springframework.security:spring-security-test`.
-- Spring Web MVC starter/test auto-configuration cho `@WebMvcTest` và `MockMvc`.
-- Spring Framework 6.2+ khi dùng `@MockitoBean`.
+- `org.springframework.boot:spring-boot-starter-security` and `org.springframework.security:spring-security-test`.
+- Spring Web MVC starter/test auto-configuration for `@WebMvcTest` and `MockMvc`.
+- Spring Framework 6.2+ when using `@MockitoBean`.
 
-**Phiên bản phải đồng bộ**; với Spring Boot 4, một số starter/module và package của annotation test MVC khác Boot 3.x. Không copy đồng thời imports của hai major versions. Các ví dụ được soạn để làm mẫu logic và API; chưa chạy compilation/test suite tại bước viết nội dung.
+**Versions must match**; with Spring Boot 4, some starters/modules and MVC test annotation packages differ from Boot 3.x. Never mix imports from two major versions. Examples are authored as logic and API patterns; compilation/execution was not run while writing this content.
 
-### 10.3. Checklist tự kiểm
+### 10.3. Self-check checklist
 
-- [ ] Có **hai gate độc lập**: module architecture và authorization behavior.
-- [ ] Architecture test gọi `ApplicationModules.of(Application.class).verify()` trên application class thực.
-- [ ] Test kiến trúc không nhận “security pass” chỉ vì module dependencies hợp lệ.
-- [ ] Method security được bật trong **production configuration**, không chỉ trong test.
-- [ ] Service dưới test là **Spring bean thật qua proxy**, không `new` hoặc `@MockitoBean` chính subject.
-- [ ] Có case quyền đúng, thiếu quyền, anonymous và **có quyền nhưng sai owner/tenant**.
-- [ ] Không chỉ assert HTTP 200; có 401/403 hoặc kết quả tương đương theo entry point thật.
-- [ ] `MockMvc` có security filters và import production `SecurityFilterChain`.
-- [ ] Test MockMvc mock service được mô tả đúng phạm vi: chỉ HTTP boundary, không IDOR ở service.
-- [ ] JWT simulation không được dùng làm bằng chứng chữ ký/token validator.
-- [ ] CSRF được kiểm chứng khi thuộc threat model; không tự tắt trong test.
-- [ ] SecurityContext trong async listener có test riêng nếu ứng dụng cần propagation.
-- [ ] Test data/tenant isolation dùng DB thật khi claim nằm ở SQL/RLS.
-- [ ] CI kiểm tra test reports để tránh quality gate xanh vì mọi test bị skip.
-- [ ] Có ít nhất một **negative mutation** được thử cho từng loại gate.
+- [ ] **Two independent gates** exist: module architecture and authorization behavior.
+- [ ] Architecture test calls `ApplicationModules.of(Application.class).verify()` on the real application class.
+- [ ] Architecture tests are never treated as a "security pass" merely because module dependencies are valid.
+- [ ] Method security is enabled in **production configuration**, not just in tests.
+- [ ] Service under test is a **real Spring bean via proxy**, never `new` or `@MockitoBean` on the subject itself.
+- [ ] Cases cover valid permission, missing permission, anonymous, and **valid permission with wrong owner/tenant**.
+- [ ] Not asserting only HTTP 200; includes 401/403 or equivalent per the real entry point.
+- [ ] `MockMvc` includes security filters and imports the production `SecurityFilterChain`.
+- [ ] MockMvc tests that mock the service accurately state their scope: HTTP boundary only, not service IDOR.
+- [ ] JWT simulation is never used as proof of signature or token validation.
+- [ ] CSRF is verified whenever part of the threat model; never disabled arbitrarily in tests.
+- [ ] SecurityContext in async listeners has dedicated tests if the app requires propagation.
+- [ ] Data/tenant isolation tests use a real DB when claims rely on SQL/RLS.
+- [ ] CI inspects test reports to avoid a green gate where all tests were skipped.
+- [ ] At least one **negative mutation** has been tried for each gate type.
 
-### 10.4. Bài tập thực hành
+### 10.4. Practice exercises
 
-1. **Phân loại claim:** “`billing` không import `identity.internal`” và “`alice` không đọc invoice của `bob`” cần loại test nào? Nêu oracle.
-2. **Cấu trúc:** Viết `ModuleBoundariesTests` dùng `ApplicationModules.verify()`. Tạo import sai trên nhánh thử nghiệm và quan sát fail.
-3. **Phân quyền method:** Bỏ `@PreAuthorize` khỏi `InvoiceQueries.byId`. Test nào ở mục 5 phải fail?
-4. **Bật method security:** Bỏ `@EnableMethodSecurity` khỏi production config. Vì sao test positive có thể vẫn xanh? Negative case nào phát hiện?
-5. **IDOR:** Cho `@WithMockUser(username="alice", authorities="billing:read")`, repository trả invoice của `bob`. Expected exception là gì?
-6. **Proxy:** Thay Spring-injected service bằng `new InvoiceQueries(mockRepo)`. Những bằng chứng security nào đã mất?
-7. **HTTP:** Cấu hình `GET /api/invoices/**` thành `permitAll()`. Những test MockMvc nào phải fail?
-8. **401/403:** Giải thích khác nhau giữa anonymous 401 (HTTP Basic) và authenticated thiếu authority 403.
-9. **Mock subject:** Vì sao `@MockitoBean InvoiceQueries` trong `@WebMvcTest` không phát hiện lỗi ownership ở service?
-10. **CSRF:** Với một POST thay đổi hóa đơn và CSRF bật, hai request khác nhau bằng `csrf()` được kỳ vọng gì?
-11. **JWT:** Vì sao `jwt()` của Spring Security Test không chứng minh token chữ ký hợp lệ?
-12. **Async event:** Vì sao `@ApplicationModuleListener` không tự có principal của `@WithMockUser` trên JUnit thread?
-13. **Tenant DB:** Nếu SQL bỏ điều kiện `tenant_id`, test method mock repository ở mục 5 có đủ phát hiện không? Cần test nào?
-14. **CI:** Thiết kế hai stages chạy architecture và security tests; tiêu chí nào ngăn pipeline xanh giả?
-15. **Review:** Một module vẫn tuân `allowedDependencies` nhưng mở API cho mọi authenticated user. Vì sao `verify()` có thể pass mà sản phẩm vẫn thiếu an toàn?
+1. **Classify claims:** What test types and oracles are needed for "`billing` does not import `identity.internal`" vs. "`alice` cannot read `bob`'s invoice"?
+2. **Structure:** Write `ModuleBoundariesTests` using `ApplicationModules.verify()`. Introduce an illegal import on a test branch and observe the failure.
+3. **Method authorization:** Remove `@PreAuthorize` from `InvoiceQueries.byId`. Which test in section 5 must fail?
+4. **Enable method security:** Remove `@EnableMethodSecurity` from production config. Why might positive tests stay green? Which negative case catches it?
+5. **IDOR:** Given `@WithMockUser(username="alice", authorities="billing:read")`, repository returns `bob`'s invoice. What exception is expected?
+6. **Proxy:** Replace the Spring-injected service with `new InvoiceQueries(mockRepo)`. Which security evidence is lost?
+7. **HTTP:** Change `GET /api/invoices/**` to `permitAll()`. Which MockMvc tests must fail?
+8. **401/403:** Explain the difference between anonymous 401 (HTTP Basic) and authenticated missing-authority 403.
+9. **Mock subject:** Why does `@MockitoBean InvoiceQueries` in `@WebMvcTest` fail to catch ownership bugs in the service?
+10. **CSRF:** On an invoice-mutating POST with CSRF enabled, what is expected from two requests differing by `csrf()`?
+11. **JWT:** Why does Spring Security Test's `jwt()` not prove valid token signatures?
+12. **Async events:** Why does `@ApplicationModuleListener` not automatically receive `@WithMockUser`'s principal from the JUnit thread?
+13. **Tenant DB:** If SQL omits `WHERE tenant_id=?`, is the mocked-repository method test in section 5 enough to catch it? What test is needed?
+14. **CI:** Design two stages running architecture and security tests; which criteria prevent a false-green pipeline?
+15. **Review:** A module obeys `allowedDependencies` yet leaves its API open to every authenticated user. Why can `verify()` pass while the product remains insecure?
 
-**Gợi ý:** (1) cấu trúc so với runtime; (2) import internal; (3) missing-authority; (4) interceptor không kích hoạt; (5) `AccessDeniedException`; (6) AOP proxy; (7) anonymous/missing authority; (8) chưa authenticate vs đã authenticate nhưng không đủ quyền; (9) subject bị thay bằng mock; (10) 403 khi thiếu token và hành vi theo policy khi hợp lệ; (11) JWT simulation bypass crypto validation; (12) thread-local context; (13) real repository/database; (14) required executed-count và fail-on-missing; (15) luật phụ thuộc không phải luật quyền truy cập.
+**Hints:** (1) structural vs. runtime; (2) internal import; (3) missing-authority; (4) interceptor not activated; (5) `AccessDeniedException`; (6) AOP proxy; (7) anonymous/missing authority; (8) unauthenticated vs. authenticated without permission; (9) subject replaced with mock; (10) 403 when token missing vs. policy behavior when valid; (11) JWT simulation bypasses crypto validation; (12) thread-local context; (13) real repository/database; (14) required executed counts and fail-on-missing; (15) dependency rules are not access-control rules.
 
-### 10.5. Tài liệu tham khảo chính thức
+### 10.5. Official reference documentation
 
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): các luật dependency cycle, internal package access và allowed dependencies.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap scope và `@MockitoBean` cho collaborator ngoài module.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, AOP proxy, method-level authorization.
-- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `@WithAnonymousUser`, SecurityContext trong test.
-- [Spring Security — Testing Spring MVC Security](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): cách gắn Spring Security filter chain vào MockMvc.
-- [Spring Security — Authorizing HTTP Servlet Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): request matchers và `SecurityFilterChain`.
-- [Spring Security — CSRF in MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()` và negative test.
-- [Spring Security — OAuth2/JWT MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, claims, authorities và giới hạn so với signature validation.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@WebMvcTest`, `MockMvc`, Spring test slices.
-- [Spring Framework — MockitoBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean override strategy và scope test.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, asynchronous after-commit events và publication registry.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): dependency cycles, internal package access, and allowed dependencies rules.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap scopes, and `@MockitoBean` for out-of-module collaborators.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, AOP proxies, and method-level authorization.
+- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `@WithAnonymousUser`, and SecurityContext in tests.
+- [Spring Security — Testing Spring MVC Security](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html): integrating the Spring Security filter chain into MockMvc.
+- [Spring Security — Authorizing HTTP Servlet Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): request matchers and `SecurityFilterChain`.
+- [Spring Security — CSRF in MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()` and negative tests.
+- [Spring Security — OAuth2/JWT MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()`, claims, authorities, and limitations compared to signature validation.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@WebMvcTest`, `MockMvc`, and Spring test slices.
+- [Spring Framework — MockitoBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean override strategy and test scoping.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, asynchronous after-commit events, and the publication registry.

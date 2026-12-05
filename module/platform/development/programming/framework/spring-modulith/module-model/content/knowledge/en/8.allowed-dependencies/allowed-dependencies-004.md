@@ -1,16 +1,16 @@
-# Wildcard `*` cho các named interface
+# Wildcard `*` for Named Interfaces
 
-Spring Modulith cho phép một application module khai báo rõ những module mà nó được phép phụ thuộc bằng `@ApplicationModule(allowedDependencies = ...)`. Khi module cần sử dụng nhiều nhóm API đã được expose từ cùng một module khác, bạn có thể dùng wildcard `*` trong phần named interface để cho phép truy cập tất cả named interface được khai báo của module đó.
+Spring Modulith allows an application module to explicitly declare which modules it is allowed to depend on using `@ApplicationModule(allowedDependencies = ...)`. When a module needs to use multiple API groups exposed by the same other module, you can use the `*` wildcard in the named interface part to allow access to all declared named interfaces of that module.
 
-Cú pháp này giúp tránh phải liệt kê từng named interface khi module tiêu thụ thực sự cần toàn bộ các nhóm API được công bố. Tuy nhiên, `*` chỉ bao phủ named interfaces; nó không bao gồm package gốc của module cung cấp. Nếu cần cả package gốc, có thể khai báo thêm tên module hoặc dùng wildcard `**`.
+This syntax avoids listing every named interface individually when the consuming module genuinely needs all exposed API groups. However, `*` only covers named interfaces; it does not include the root package of the providing module. If the root package is also needed, you can add the module name or use the `**` wildcard.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, hiểu đúng phạm vi của wildcard giúp thiết kế dependency rõ ràng, giới hạn quyền truy cập và kiểm chứng kiến trúc modular monolith bằng `ApplicationModules.verify()`.
+In `SPRING_MODULITH_MODULE_MODEL`, understanding the exact scope of wildcards helps design clear dependencies, limit access permissions, and verify modular monolith architecture with `ApplicationModules.verify()`.
 
-## 1. Named interface là gì?
+## 1. What Is a Named Interface?
 
-Theo mặc định, package gốc của application module là API package mà module khác được phép tham chiếu. Các package con như `spi`, `reporting` hoặc `integration` vẫn là nội bộ cho đến khi module công bố chúng bằng `@NamedInterface`.
+By default, an application module's root package is the API package that other modules are allowed to reference. Sub-packages such as `spi`, `reporting`, or `integration` remain internal until the module exposes them with `@NamedInterface`.
 
-Ví dụ, module `order` có cấu trúc:
+For example, the `order` module has this structure:
 
 ```text
 com.example.shop.order
@@ -26,7 +26,7 @@ com.example.shop.order
     └── OrderRepository.java
 ```
 
-Hai package `spi` và `reporting` được công bố riêng biệt bằng metadata đặt trong `package-info.java`.
+The two packages `spi` and `reporting` are exposed separately via metadata placed in `package-info.java`.
 
 `order/spi/package-info.java`:
 
@@ -42,17 +42,17 @@ package com.example.shop.order.spi;
 package com.example.shop.order.reporting;
 ```
 
-Module `order` hiện có ba bề mặt API có thể phân biệt:
+The `order` module now has three distinguishable API surfaces:
 
-- Package gốc `com.example.shop.order`, chứa `OrderManagement`.
-- Named interface `spi`, chứa `OrderLookup`.
-- Named interface `reporting`, chứa `OrderReport`.
+- The root package `com.example.shop.order`, containing `OrderManagement`.
+- The named interface `spi`, containing `OrderLookup`.
+- The named interface `reporting`, containing `OrderReport`.
 
-Package `internal` vẫn là nội bộ. Việc công bố `spi` và `reporting` không làm package này trở thành API.
+The `internal` package remains internal. Exposing `spi` and `reporting` does not make this package an API.
 
-## 2. Khai báo một named interface cụ thể
+## 2. Declaring a Specific Named Interface
 
-Nếu module `billing` chỉ cần dùng `OrderLookup`, hãy khai báo dependency tới đúng named interface:
+If the `billing` module only needs to use `OrderLookup`, declare a dependency on that exact named interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -61,9 +61,9 @@ Nếu module `billing` chỉ cần dùng `OrderLookup`, hãy khai báo dependenc
 package com.example.shop.billing;
 ```
 
-Phần trước `::` là logical name của module cung cấp (`order`); phần sau `::` là tên named interface (`spi`). Khi dependency được khai báo như trên, module `billing` được phép tham chiếu các kiểu trong `order.spi`.
+The part before `::` is the logical name of the providing module (`order`); the part after `::` is the named interface name (`spi`). When declared as above, the `billing` module is allowed to reference types in `order.spi`.
 
-Ví dụ:
+For example:
 
 ```java
 package com.example.shop.billing.internal;
@@ -86,11 +86,11 @@ class BillingService {
 }
 ```
 
-Nếu `billing` chỉ khai báo `order :: spi`, nó không được phép tham chiếu `OrderManagement` ở package gốc hoặc `OrderReport` trong `order.reporting` theo whitelist này.
+If `billing` only declares `order :: spi`, it is not allowed to reference `OrderManagement` in the root package or `OrderReport` in `order.reporting` under this allowlist.
 
-## 3. Dùng wildcard `*` cho tất cả named interfaces
+## 3. Using the `*` Wildcard for All Named Interfaces
 
-Khi module tiêu thụ cần sử dụng nhiều hoặc tất cả named interfaces của cùng một module, thay vì liệt kê từng tên, hãy dùng `*`:
+When a consuming module needs to use many or all named interfaces of the same module, instead of listing each name, use `*`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -99,19 +99,19 @@ Khi module tiêu thụ cần sử dụng nhiều hoặc tất cả named interfa
 package com.example.shop.billing;
 ```
 
-`order :: *` có nghĩa là module `billing` được phép phụ thuộc vào tất cả named interfaces được khai báo tường minh trong module `order`. Với ví dụ ở trên, quyền truy cập bao gồm:
+`order :: *` means the `billing` module is allowed to depend on all named interfaces explicitly declared in the `order` module. With the example above, access includes:
 
 - `order::spi`
 - `order::reporting`
-- Các named interface khác được khai báo trong `order` sau này.
+- Any other named interfaces declared in `order` in the future.
 
-Wildcard giúp cấu hình gọn hơn khi một module tiêu thụ cần toàn bộ các nhóm API được expose từ một module cung cấp. Khi module `order` bổ sung một named interface mới, `billing` cũng được phép tham chiếu named interface mới đó mà không cần thêm tên vào danh sách dependency.
+The wildcard keeps configuration concise when a consuming module needs all API groups exposed by a providing module. When the `order` module adds a new named interface, `billing` is also allowed to reference that new named interface without adding its name to the dependency list.
 
-### `*` không bao gồm package gốc
+### `*` Does Not Include the Root Package
 
-Điểm cần nhớ là `*` chỉ áp dụng cho các named interfaces. Nó không cấp quyền truy cập package gốc của module cung cấp.
+An important point to remember is that `*` applies only to named interfaces. It does not grant access to the root package of the providing module.
 
-Với cấu hình:
+With this configuration:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -120,11 +120,11 @@ Với cấu hình:
 package com.example.shop.billing;
 ```
 
-`billing` được phép dùng `OrderLookup` và `OrderReport`, nhưng không được phép dùng `OrderManagement` ở package gốc `com.example.shop.order`.
+`billing` is allowed to use `OrderLookup` and `OrderReport`, but is not allowed to use `OrderManagement` in the root package `com.example.shop.order`.
 
-Nếu module cần cả package gốc và mọi named interface, có hai cách khai báo:
+If a module needs both the root package and all named interfaces, there are two ways to declare it:
 
-**Cách 1: Liệt kê package gốc và wildcard named interfaces.**
+**Option 1: List the root package and the named interfaces wildcard.**
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -133,7 +133,7 @@ Nếu module cần cả package gốc và mọi named interface, có hai cách k
 package com.example.shop.billing;
 ```
 
-**Cách 2: Dùng wildcard kép `**`.**
+**Option 2: Use the double wildcard `**`.**
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -142,30 +142,30 @@ package com.example.shop.billing;
 package com.example.shop.billing;
 ```
 
-`order :: **` bao gồm package gốc và tất cả named interfaces được công bố của module `order`.
+`order :: **` includes the root package and all exposed named interfaces of the `order` module.
 
-## 4. So sánh `module`, `module :: *` và `module :: **`
+## 4. Comparing `module`, `module :: *`, and `module :: **`
 
-| Khai báo | Package gốc | Tất cả named interfaces | Ý nghĩa |
+| Declaration | Root Package | All Named Interfaces | Meaning |
 |---|---:|---:|---|
-| `"order"` | Có | Không | Chỉ cho phép API package gốc |
-| `"order :: spi"` | Không | Không | Chỉ cho phép named interface `spi` |
-| `"order :: *"` | Không | Có | Cho phép tất cả named interfaces, không gồm package gốc |
-| `{ "order", "order :: *" }` | Có | Có | Cho phép package gốc và tất cả named interfaces |
-| `"order :: **"` | Có | Có | Tương đương dòng ngay phía trên |
+| `"order"` | Yes | No | Allows only the root package API |
+| `"order :: spi"` | No | No | Allows only the `spi` named interface |
+| `"order :: *"` | No | Yes | Allows all named interfaces, excluding the root package |
+| `{ "order", "order :: *" }` | Yes | Yes | Allows the root package and all named interfaces |
+| `"order :: **"` | Yes | Yes | Equivalent to the row directly above |
 
-Hai wildcard có phạm vi khác nhau:
+The two wildcards have different scopes:
 
-- `*`: mọi named interface được khai báo tường minh của module được chỉ định.
-- `**`: package gốc cùng mọi named interface được khai báo tường minh của module được chỉ định.
+- `*`: every explicitly declared named interface of the specified module.
+- `**`: the root package together with every explicitly declared named interface of the specified module.
 
-Wildcard nằm sau tên module. Vì vậy, `order :: *` không có nghĩa là cho phép phụ thuộc vào tất cả module trong ứng dụng; nó chỉ mở rộng phạm vi named interface của module `order`.
+The wildcard comes after the module name. Therefore, `order :: *` does not mean allowing dependencies on all modules in the application; it only expands the named interface scope of the `order` module.
 
-`allowedDependencies` là cấu hình tùy chọn. Nếu không khai báo thuộc tính này, module không áp dụng whitelist dependency tường minh và vẫn tuân theo quy tắc API/encapsulation của Spring Modulith. Nếu khai báo một mảng rỗng, module không được phép phụ thuộc vào module nào khác. Khi đã bật whitelist, các giá trị như `order :: *` xác định chính xác phạm vi module và interface được phép.
+`allowedDependencies` is an optional configuration. If this attribute is omitted, the module does not enforce an explicit dependency allowlist and still follows Spring Modulith's API/encapsulation rules. If an empty array is declared, the module is not allowed to depend on any other module. Once the allowlist is enabled, values like `order :: *` specify the exact allowed module and interface scope.
 
-## 5. Dùng wildcard trong danh sách nhiều dependency
+## 5. Using Wildcards in a Multi-Dependency List
 
-Một module có thể phụ thuộc vào nhiều module khác nhau và dùng phạm vi khác nhau cho từng module. Ví dụ, `billing` cần toàn bộ named interfaces của `order`, nhưng chỉ cần API gốc của `customer`:
+A module can depend on multiple modules and use different scopes for each. For example, `billing` needs all named interfaces of `order`, but only the root API of `customer`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -177,7 +177,7 @@ Một module có thể phụ thuộc vào nhiều module khác nhau và dùng ph
 package com.example.shop.billing;
 ```
 
-Nếu `billing` cũng cần API gốc của `order`, có thể thêm `"order"` hoặc đổi thành `"order :: **"`:
+If `billing` also needs `order`'s root API, you can add `"order"` or change it to `"order :: **"`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -189,11 +189,11 @@ Nếu `billing` cũng cần API gốc của `order`, có thể thêm `"order"` h
 package com.example.shop.billing;
 ```
 
-Khai báo whitelist nên phản ánh đúng nhu cầu của module tiêu thụ. Không nên dùng `**` chỉ vì muốn tránh lỗi verify nếu module chỉ cần một named interface cụ thể.
+The allowlist declaration should reflect the actual needs of the consuming module. Do not use `**` just to avoid verification errors if the module only needs a single specific named interface.
 
-## 6. Wildcard được áp dụng ở phía module tiêu thụ
+## 6. Wildcards Are Applied on the Consuming Module Side
 
-`allowedDependencies` được khai báo trên module đang tạo ra dependency, tức module tiêu thụ. Ví dụ:
+`allowedDependencies` is declared on the module creating the dependency, i.e., the consuming module. For example:
 
 ```text
 billing module
@@ -207,21 +207,21 @@ order module
     └── internal package
 ```
 
-Trong sơ đồ này, `billing` quyết định rằng nó được phép tham chiếu tất cả named interfaces của `order`. Module `order` vẫn chịu trách nhiệm quyết định package nào được expose bằng `@NamedInterface`.
+In this diagram, `billing` decides that it is allowed to reference all named interfaces of `order`. The `order` module remains responsible for deciding which packages are exposed with `@NamedInterface`.
 
-Hai phía phối hợp với nhau:
+Both sides work together:
 
-1. **Module cung cấp:** đánh dấu các package được công bố bằng `@NamedInterface`.
-2. **Module tiêu thụ:** khai báo phạm vi dependency trong `allowedDependencies`.
-3. **Spring Modulith:** đối chiếu các tham chiếu thực tế với API đã công bố và whitelist dependency.
+1. **Providing module:** marks exposed packages with `@NamedInterface`.
+2. **Consuming module:** declares the dependency scope in `allowedDependencies`.
+3. **Spring Modulith:** checks actual references against exposed APIs and the dependency allowlist.
 
-Nếu provider không khai báo một named interface, wildcard không thể tự biến package nội bộ thành API.
+If the provider has not declared a named interface, a wildcard cannot turn an internal package into an API on its own.
 
-## 7. Điều gì xảy ra khi module cung cấp thêm named interface?
+## 7. What Happens When the Providing Module Adds a Named Interface?
 
-Giả sử `order` ban đầu có hai named interfaces `spi` và `reporting`. Module `billing` khai báo `order :: *`, vì vậy được phép dùng cả hai.
+Suppose `order` initially has two named interfaces `spi` and `reporting`. The `billing` module declares `order :: *`, so it is allowed to use both.
 
-Sau đó, `order` bổ sung package `integration`:
+Later, `order` adds the `integration` package:
 
 ```text
 com.example.shop.order
@@ -233,34 +233,34 @@ com.example.shop.order
 └── internal
 ```
 
-Package `integration` chỉ trở thành named interface nếu được đánh dấu:
+The `integration` package only becomes a named interface if marked:
 
 ```java
 @org.springframework.modulith.NamedInterface("integration")
 package com.example.shop.order.integration;
 ```
 
-Sau khi công bố, `billing` với `order :: *` cũng được phép tham chiếu `ExternalOrderGateway`. Đây là đặc tính cần cân nhắc khi dùng wildcard: phạm vi cho phép tự mở rộng khi provider bổ sung named interface.
+Once exposed, `billing` with `order :: *` is also allowed to reference `ExternalOrderGateway`. This is an important characteristic to consider when using wildcards: the allowed scope automatically expands when the provider adds a named interface.
 
-Nếu cần kiểm soát chặt hợp đồng mà `billing` sử dụng, hãy liệt kê từng named interface thay vì dùng wildcard. Khi đó, một named interface mới không tự động được thêm vào whitelist của `billing`.
+If you need tight control over which contracts `billing` uses, list each named interface individually instead of using a wildcard. Then a new named interface will not automatically be added to `billing`'s allowlist.
 
-## 8. Phân biệt wildcard với việc mở toàn bộ module
+## 8. Distinguishing Wildcards from Opening an Entire Module
 
-Wildcard `*` không mở package nội bộ. Nó chỉ bao phủ những named interfaces đã được provider công bố tường minh. Các package như `order.internal` vẫn nằm ngoài phạm vi truy cập.
+The `*` wildcard does not open internal packages. It only covers named interfaces explicitly exposed by the provider. Packages like `order.internal` remain outside the allowed access scope.
 
-| Cấu trúc của `order` | `order :: *` cho phép? |
+| Structure of `order` | Allowed by `order :: *`? |
 |---|---|
-| `com.example.shop.order.OrderManagement` | Không |
-| `com.example.shop.order.spi.OrderLookup` với `@NamedInterface("spi")` | Có |
-| `com.example.shop.order.reporting.OrderReport` với `@NamedInterface("reporting")` | Có |
-| `com.example.shop.order.internal.OrderRepository` | Không |
-| Package con chưa được expose | Không |
+| `com.example.shop.order.OrderManagement` | No |
+| `com.example.shop.order.spi.OrderLookup` with `@NamedInterface("spi")` | Yes |
+| `com.example.shop.order.reporting.OrderReport` with `@NamedInterface("reporting")` | Yes |
+| `com.example.shop.order.internal.OrderRepository` | No |
+| Unexposed sub-package | No |
 
-Không nhầm `order :: *` với module kiểu `OPEN`. Một open module cho phép truy cập rộng hơn vào các kiểu nội bộ theo quy tắc của Spring Modulith. Wildcard `*` vẫn giữ encapsulation và chỉ cho phép các nhóm API đã được công bố.
+Do not confuse `order :: *` with an `OPEN` module type. An open module allows broader access to internal types according to Spring Modulith rules. The `*` wildcard preserves encapsulation and only allows exposed API groups.
 
-## 9. Kiểm chứng wildcard bằng `ApplicationModules.verify()`
+## 9. Verifying Wildcards with `ApplicationModules.verify()`
 
-Bạn có thể kiểm tra toàn bộ dependency của ứng dụng bằng một bài test kiến trúc:
+You can verify all dependencies of the application with an architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -275,49 +275,49 @@ class ModularityTests {
 }
 ```
 
-Với cấu hình `order :: *`, kiểm thử sẽ cho phép module tiêu thụ tham chiếu các kiểu thuộc named interfaces được khai báo của `order`. Các truy cập tới package nội bộ như `order.internal` vẫn bị từ chối.
+With the `order :: *` configuration, the test allows the consuming module to reference types belonging to `order`'s declared named interfaces. Access to internal packages such as `order.internal` is still rejected.
 
-Nếu kiểm thử thất bại, hãy kiểm tra:
+If the test fails, check:
 
-1. Package provider đã được đánh dấu `@NamedInterface` chưa?
-2. Tên module trước `::` có đúng logical name không?
-3. Wildcard được đặt sau `::` chưa, ví dụ `order :: *`?
-4. Kiểu được tham chiếu có nằm trong named interface được công bố hay package nội bộ?
-5. Có phải module đang cần API package gốc nhưng chỉ khai báo `order :: *` không?
+1. Is the provider package marked with `@NamedInterface`?
+2. Is the module name before `::` the right logical name?
+3. Is the wildcard placed after `::`, e.g., `order :: *`?
+4. Is the referenced type located in an exposed named interface or an internal package?
+5. Does the module need the root package API while only `order :: *` is declared?
 
-Nếu module cần package gốc, thêm `"order"` hoặc dùng `"order :: **"`. Nếu chỉ cần một phần API, khai báo named interface cụ thể để tránh mở rộng phạm vi không cần thiết.
+If the module needs the root package, add `"order"` or use `"order :: **"`. If it only needs part of the API, declare specific named interfaces to avoid unnecessarily broadening the scope.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `order :: *` cho phép mọi module trong ứng dụng | Nó chỉ cho phép mọi named interfaces của module `order`. |
-| `*` bao gồm package gốc của `order` | `*` không bao gồm package gốc; dùng thêm `order` hoặc dùng `order :: **`. |
-| `*` expose package nội bộ chưa đánh dấu | Provider vẫn phải công bố package bằng `@NamedInterface`. |
-| Wildcard được khai báo ở module cung cấp | `allowedDependencies` được khai báo ở module tiêu thụ. |
-| Dùng `*` tương đương mở module | `*` chỉ bao phủ named interfaces; open module có phạm vi truy cập nội bộ rộng hơn. |
-| Thêm named interface mới không ảnh hưởng module dùng wildcard | Module dùng `*` tự động được phép tham chiếu named interface mới được công bố từ provider đó. |
+| `order :: *` allows every module in the application | It only allows all named interfaces of the `order` module. |
+| `*` includes the root package of `order` | `*` does not include the root package; also add `order` or use `order :: **`. |
+| `*` exposes unmarked internal packages | The provider must still expose the package with `@NamedInterface`. |
+| The wildcard is declared on the providing module | `allowedDependencies` is declared on the consuming module. |
+| Using `*` is equivalent to opening the module | `*` only covers named interfaces; an open module has broader internal access scope. |
+| Adding a new named interface does not affect modules using a wildcard | A module using `*` is automatically allowed to reference newly exposed named interfaces from that provider. |
 
-## 11. Checklist sử dụng wildcard `*`
+## 11. Checklist for Using the `*` Wildcard
 
-- [ ] Xác định module cung cấp mà module hiện tại cần phụ thuộc.
-- [ ] Kiểm tra các package con của provider đã được đánh dấu `@NamedInterface`.
-- [ ] Đặt `allowedDependencies` trên package gốc của module tiêu thụ.
-- [ ] Dùng cú pháp `module :: *` để cho phép mọi named interface của module đó.
-- [ ] Nhớ rằng `*` không bao gồm API package gốc.
-- [ ] Thêm `module` hoặc dùng `module :: **` nếu cần cả API gốc.
-- [ ] Tránh wildcard nếu module chỉ cần một hoặc hai named interfaces cụ thể.
-- [ ] Đánh giá tác động khi provider công bố named interface mới.
-- [ ] Giữ package `internal` ở trạng thái encapsulated.
-- [ ] Chạy `ApplicationModules.verify()` để kiểm tra các dependency thực tế.
+- [ ] Identify the providing module that the current module needs to depend on.
+- [ ] Verify that the provider's sub-packages are marked with `@NamedInterface`.
+- [ ] Place `allowedDependencies` on the consuming module's root package.
+- [ ] Use the `module :: *` syntax to allow all named interfaces of that module.
+- [ ] Remember that `*` does not include the root package API.
+- [ ] Add `module` or use `module :: **` if the root API is also needed.
+- [ ] Avoid wildcards if the module only needs one or two specific named interfaces.
+- [ ] Evaluate the impact when the provider exposes a new named interface.
+- [ ] Keep `internal` packages encapsulated.
+- [ ] Run `ApplicationModules.verify()` to check actual dependencies.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Wildcard `*` trong `allowedDependencies` cho phép một module phụ thuộc vào tất cả named interfaces được công bố tường minh của một module khác. Cú pháp `order :: *` chỉ bao phủ các named interfaces của `order`, không bao gồm package API gốc và không mở các package nội bộ.
+The `*` wildcard in `allowedDependencies` allows a module to depend on all explicitly exposed named interfaces of another module. The `order :: *` syntax covers only `order`'s named interfaces, excludes the root API package, and does not open internal packages.
 
-Nếu cần cả package gốc và mọi named interfaces, dùng `order :: **` hoặc kết hợp `order` với `order :: *`. Hãy chọn phạm vi theo đúng nhu cầu nghiệp vụ, nhớ rằng wildcard tự mở rộng khi provider công bố named interface mới và dùng `ApplicationModules.verify()` để bảo đảm các phụ thuộc thực tế tuân thủ ranh giới đã thiết kế.
+If both the root package and all named interfaces are needed, use `order :: **` or combine `order` with `order :: *`. Choose the scope according to actual business needs, keep in mind that wildcards automatically expand when the provider exposes a new named interface, and use `ApplicationModules.verify()` to ensure actual dependencies adhere to designed boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Explicit Application Module Dependencies and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith 1.2 — Fundamentals](https://docs.spring.io/spring-modulith/reference/1.2/fundamentals.html)

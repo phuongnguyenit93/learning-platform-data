@@ -1,10 +1,10 @@
-# Di chuyển khỏi cấu hình classic queue mirroring cũ khi broker không còn hỗ trợ
+# Migrating Away from Legacy Classic Queue Mirroring When Unsupported by the Broker
 
-## 1. Vì sao phải di chuyển?
+## 1. Why Must You Migrate?
 
-Trong module **SPRING_AMQP**, ứng dụng Java phát message qua `RabbitTemplate`, định tuyến bằng exchange/routing key/binding và nhận bằng `@RabbitListener`. Khi triển khai production, ngoài retry, dead-letter, publisher confirms, consumer acknowledgements và transaction, chúng ta còn phải quan tâm đến **tính sẵn sàng và độ an toàn dữ liệu khi một node RabbitMQ gặp sự cố**.
+In the **SPRING_AMQP** module, Java applications publish messages via `RabbitTemplate`, route using exchanges/routing keys/bindings, and consume via `@RabbitListener`. In production, beyond retries, dead-lettering, publisher confirms, consumer acknowledgements, and transactions, we also need **availability and data safety when a RabbitMQ node fails**.
 
-Hệ thống RabbitMQ cũ có thể sử dụng **classic queue mirroring**, thường gọi **mirrored classic queues (CMQ)**, để sao chép message giữa các node. Ví dụ một policy từng được dùng trong RabbitMQ 3.x:
+Older RabbitMQ deployments may use **classic queue mirroring**, often called **classic mirrored queues (CMQ)**, to replicate messages across nodes. For example, a policy once used in RabbitMQ 3.x:
 
 ```json
 {
@@ -13,24 +13,24 @@ Hệ thống RabbitMQ cũ có thể sử dụng **classic queue mirroring**, th�
 }
 ```
 
-Policy này yêu cầu các classic queue được mirror. Tuy nhiên, classic queue mirroring **đã bị deprecated từ năm 2021 và bị loại bỏ hoàn toàn từ RabbitMQ 4.0**. Việc nâng cấp mà chưa đánh giá loại queue và HA có thể khiến ứng dụng vẫn publish/consume được nhưng **không còn mức replication mà hệ thống trước đó dựa vào**.
+This policy tells classic queues to be mirrored. However, classic queue mirroring **was deprecated in 2021 and completely removed in RabbitMQ 4.0**. Upgrading without reviewing queue types and HA can leave the application publishing and consuming normally while **no longer having the replication guarantee the system previously relied on**.
 
-Điều cần phân biệt:
+Key distinctions:
 
-| Khái niệm | RabbitMQ 3.13 | RabbitMQ 4.x |
+| Concept | RabbitMQ 3.13 | RabbitMQ 4.x |
 | --- | --- | --- |
-| Classic queue (CQ) thông thường | Có hỗ trợ. | **Vẫn được hỗ trợ**, nhưng **không có mirroring**. |
-| Classic queue mirroring (CMQ) | Còn được hỗ trợ trong nhánh cũ, đã deprecated. | **Đã bị loại bỏ**. |
-| Quorum queue (QQ) | Có hỗ trợ replication dựa trên Raft. | Lựa chọn chủ đạo cho **durable, replicated work queue**. |
-| RabbitMQ Streams | Hỗ trợ log/offset và replication theo mô hình stream. | Thích hợp cho một số use case replay, retention, fan-out lớn; semantics khác queue. |
+| Regular classic queue (CQ) | Supported. | **Still supported**, but **without mirroring**. |
+| Classic queue mirroring (CMQ) | Still supported in older branches; deprecated. | **Removed**. |
+| Quorum queue (QQ) | Supports Raft-based replication. | Primary choice for **durable, replicated work queues**. |
+| RabbitMQ Streams | Supports log/offset and stream-model replication. | Suitable for certain replay, retention, and large fan-out use cases; semantics differ from queues. |
 
-**Chủ đề bài:** di chuyển an toàn khỏi cấu hình `ha-mode`/mirroring cũ, chọn đúng queue type đích, nâng cấp broker và ứng dụng Spring AMQP mà không đánh đổi tính toàn vẹn message.
+**Lesson topic:** safely migrating off legacy `ha-mode`/mirroring configurations, choosing the right target queue type, and upgrading both the broker and Spring AMQP applications without sacrificing message integrity.
 
-> **Không phải migration = xóa queue cũ rồi tạo quorum queue cùng tên.** Queue type và cơ chế lưu trữ khác nhau; RabbitMQ không biến queue classic đang có dữ liệu thành quorum queue chỉ bằng redeclare.
+> **Migration ≠ deleting the old queue and creating a quorum queue with the same name.** Queue types and storage engines differ; RabbitMQ will not convert an existing classic queue holding data into a quorum queue via redeclaration.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-Giả sử dịch vụ đơn hàng đang chạy:
+Suppose an order service runs as follows:
 
 ```mermaid
 flowchart LR
@@ -40,31 +40,31 @@ flowchart LR
     Q -->|"reject / DLX"| D["orders.dead<br/>DLQ"]
 ```
 
-Cluster **Blue** chạy RabbitMQ 3.13, queue `orders.work` áp policy mirroring, có ba node. Mục tiêu là triển khai **Green** chạy RabbitMQ 4.x, chuyển work queue thành **quorum queue**, cập nhật Spring AMQP, chuyển backlog và giữ nguyên cam kết:
+Cluster **Blue** runs RabbitMQ 3.13 on three nodes with `orders.work` using a mirroring policy. The goal is to stand up **Green** running RabbitMQ 4.x, convert the work queue to a **quorum queue**, update Spring AMQP, drain/transfer the backlog, and keep these guarantees intact:
 
-- Event đã được API chấp nhận không mất không giải thích được.
-- Message có thể được giao lại, nhưng **không gây side effect nghiệp vụ trùng**.
-- Producer phân biệt confirm, return, timeout/unknown outcome.
-- DLX/DLQ và retry không làm mất route; worker mới hoạt động ổn định.
-- Có rollback, checkpoint và dữ liệu đối soát trước khi dừng Blue.
+- Events accepted by the API are never silently lost.
+- Messages may be redelivered, but **must never cause duplicate business side effects**.
+- Producers distinguish confirms, returns, and timeouts/unknown outcomes.
+- DLX/DLQ and retries do not lose routes; new workers run stably.
+- Rollback paths, checkpoints, and reconciliation data exist before decommissioning Blue.
 
-## 2. Hiểu khác biệt về kiến trúc HA
+## 2. Understanding HA Architecture Differences
 
-### 2.1. Mirrored classic queue cũ
+### 2.1. Legacy Mirrored Classic Queues
 
 ```text
 RabbitMQ 3.13 cluster (Blue)
 
 Node A                      Node B                Node C
 orders.work (leader) -----> orders.work mirror -> orders.work mirror
-                            (sync theo policy)
+                            (synced per policy)
 ```
 
-Classic mirrored queue có một leader và các mirror/follower. Các thao tác được thực hiện qua leader, sau đó được truyền tới mirror theo cơ chế cũ. Với `ha-mode: all` hoặc `exactly`, policy quy định phạm vi mirror; `ha-sync-mode` và các tùy chọn promotion ảnh hưởng quá trình đồng bộ/failover.
+A classic mirrored queue has one leader and mirrors/followers. Operations pass through the leader and propagate to mirrors via the legacy mechanism. With `ha-mode: all` or `exactly`, the policy dictates mirroring scope; `ha-sync-mode` and promotion options govern synchronization and failover.
 
-Một số mirror có thể **không đồng bộ** khi node lỗi hoặc đang sync backlog. Do đó không được suy rằng “có ba bản sao” đồng nghĩa **ba bản sao đều đã cập nhật và sẽ không bao giờ mất message**.
+Some mirrors can be **unsynchronized** during node failures or while syncing backlogs. Never assume "three copies exist" means **all three copies are up to date and zero messages can ever be lost**.
 
-### 2.2. Quorum queue mới
+### 2.2. Modern Quorum Queues
 
 ```text
 RabbitMQ 4.x cluster (Green)
@@ -75,51 +75,51 @@ Node A (leader)       Node B (member)       Node C (member)
       +------ majority agreement / quorum -----+
 ```
 
-Quorum queue là queue replicated dựa trên **Raft**, sử dụng leader và các members. Với replication factor 3, majority là **2/3**; mất một member vẫn có thể tiếp tục khi còn majority và cluster đáp ứng điều kiện. Nếu mất majority, queue không thể tiếp tục cung cấp những thao tác đòi đồng thuận dù các node khác còn chạy.
+A quorum queue is a **Raft**-replicated queue with a leader and members. With a replication factor of 3, majority is **2/3**; losing one member still allows progress as long as majority remains and cluster conditions hold. If majority is lost, the queue cannot serve operations requiring consensus even if the remaining node stays alive.
 
-Khi dùng publisher confirms đúng cách, RabbitMQ xác nhận theo bảo đảm replication của quorum queue. Consumer vẫn cần acknowledgement và idempotent processing; **quorum queue không đồng nghĩa exactly-once end-to-end**.
+When publisher confirms are properly used, RabbitMQ confirms according to the quorum queue's replication guarantees. Consumers still need acknowledgements and idempotent processing; **quorum queues do not automatically provide end-to-end exactly-once semantics**.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick Comparison
 
-| Tiêu chí | Mirrored classic queue | Quorum queue |
+| Criterion | Mirrored Classic Queue | Quorum Queue |
 | --- | --- | --- |
-| Tình trạng ở RabbitMQ 4.x | Đã loại bỏ mirroring. | Được hỗ trợ. |
-| Nhân bản message | Cơ chế mirror cũ. | Raft consensus/majority. |
-| Data safety và failover | Phụ thuộc mirror sync/promotion, hành vi khó dự đoán ở một số lỗi. | Bảo đảm nhất quán/failover được thiết kế rõ hơn. |
-| Queue type khi declare | Classic, mirroring thông qua policy. | `x-queue-type=quorum` hoặc DQT phù hợp. |
-| Durable/exclusive | Classic hỗ trợ nhiều biến thể queue. | Quorum cần durable và không dùng cho queue tạm/exclusive. |
-| Poison-message handling | Dựa trên retry/DLX/app logic. | Có thể dùng delivery limit theo phiên bản/cấu hình. |
-| DLX | Có hỗ trợ, nhưng không có chế độ at-least-once DLX của quorum. | Có các chế độ dead-lettering bổ sung nếu cấu hình đủ điều kiện. |
-| Disk/replication | Mang chi phí sao chép mirror cũ. | Raft log và replication majority: cần disk I/O, năng lực node và đo throughput. |
+| Status in RabbitMQ 4.x | Mirroring removed. | Supported. |
+| Message replication | Legacy mirroring mechanism. | Raft consensus/majority. |
+| Data safety and failover | Depends on mirror sync/promotion; harder to predict under some faults. | Explicit consistency/failover guarantees by design. |
+| Queue type on declare | Classic, mirrored via policy. | `x-queue-type=quorum` or matching DQT. |
+| Durable/exclusive | Classic supports various queue variants. | Quorum must be durable; never for transient/exclusive queues. |
+| Poison-message handling | Relies on retry/DLX/app logic. | Supports `delivery-limit` per version/config. |
+| DLX | Supported, but lacks quorum at-least-once DLX mode. | Offers extra dead-lettering modes when prerequisites are met. |
+| Disk/replication | Legacy mirror replication cost. | Raft log and majority replication: requires disk I/O, node capacity, and throughput sizing. |
 
-**Chú ý compatibility theo phiên bản:** Một số tính năng như priorities, delayed retry và các chính sách quorum có thay đổi giữa RabbitMQ 3.13, 4.0 và các bản 4.x mới hơn. Không lấy bảng tính năng của một bản 4.x mới áp vào mọi bản 4.x cũ; kiểm tra tài liệu **đúng phiên bản broker đích**.
+**Version compatibility note:** Features such as priorities, delayed retries, and quorum policies evolved across RabbitMQ 3.13, 4.0, and newer 4.x releases. Do not apply a newer 4.x feature table blindly to older 4.x releases; check documentation for your **exact target broker version**.
 
-## 3. Chọn quorum, classic không mirror hay stream?
+## 3. Choosing Quorum, Non-Mirrored Classic, or Stream
 
-Không phải tất cả queue từng áp `ha-mode` đều nhất thiết phải thành quorum. Một policy regex quá rộng có thể vô tình mirror cả reply queue và queue chỉ dùng tạm.
+Not every queue once covered by `ha-mode` should become a quorum queue. An overly broad regex policy may have accidentally mirrored reply queues or transient queues.
 
-| Loại workload | Lựa chọn thường phù hợp | Lý do |
+| Workload Type | Typical Best Choice | Reason |
 | --- | --- | --- |
-| Đơn hàng/thanh toán/task dài hạn cần HA, consumer ack và producer confirm | **Quorum queue** | Durable replication và khả năng phục hồi. |
-| Request/reply tạm, reply queue sống theo connection, thông điệp không cần lưu bền | **Classic queue không mirror** hoặc **Direct Reply-To** | Quorum không được thiết kế cho exclusive/transient, queue churn cao. |
-| Message không cần replication và có thể tái tạo | **Classic queue không mirror** | Ít chi phí hơn; nhưng chấp nhận rủi ro node lưu queue gặp sự cố. |
-| Event log dài hạn, nhiều consumer độc lập, replay theo offset/retention | **RabbitMQ Stream** | Semantics log/offset khác queue consume/ack. |
+| Orders/payments/long-lived tasks needing HA, consumer ack, and producer confirms | **Quorum queue** | Durable replication and resilience. |
+| Transient request/reply, connection-scoped reply queues, non-persistent messages | **Non-mirrored classic queue** or **Direct Reply-To** | Quorum is not designed for exclusive/transient or high-churn queues. |
+| Messages needing no replication and easily regenerated | **Non-mirrored classic queue** | Lower overhead; accepts risk if the hosting node fails. |
+| Long-lived event logs, multiple independent consumers, offset/retention replay | **RabbitMQ Stream** | Log/offset semantics differ from queue consume/ack. |
 
-**Quyết định dựa trên SLO/RPO/RTO và hợp đồng dữ liệu**, không chỉ đổi `ha-mode` thành một chuỗi JSON khác. Nếu ứng dụng dùng `RabbitTemplate` và `@RabbitListener` theo AMQP 0-9-1, chuyển một work queue sang quorum có thể giữ phần lớn interface. Chuyển sang Streams cần thiết kế lại offset, routing, retention, consumer group và client/container phù hợp.
+**Base decisions on SLO/RPO/RTO and data contracts**, not merely swapping `ha-mode` for a different JSON key. For AMQP 0-9-1 apps using `RabbitTemplate` and `@RabbitListener`, migrating a work queue to quorum preserves most interfaces. Moving to Streams requires redesigning offsets, routing, retention, consumer groups, and client/container APIs.
 
-### 3.1. Những dấu hiệu quorum không phải lựa chọn đúng
+### 3.1. Signs Quorum Is the Wrong Choice
 
-- Queue được tạo và xóa hàng nghìn lần/giờ cho mỗi request.
-- Queue exclusive hoặc non-durable phục vụ RPC tạm thời.
-- Message không cần được giữ, ứng dụng chấp nhận at-most-once.
-- Nhu cầu chủ đạo là log replay/retention rất dài và lượng backlog khổng lồ.
-- Cluster không có đủ node, disk hoặc quorum placement cho mục tiêu HA.
+- Queues are created and deleted thousands of times per hour per request.
+- Exclusive or non-durable queues used for transient RPC.
+- Messages do not need retention; the app accepts at-most-once delivery.
+- The primary need is very long log replay/retention with massive backlogs.
+- The cluster lacks sufficient nodes, disk I/O, or quorum placement for HA targets.
 
-Hãy **phân loại từng queue** trước khi tạo migration manifest: `TO_QUORUM`, `KEEP_CLASSIC_NONREPLICATED`, hoặc `REDESIGN_STREAM`.
+**Classify every queue** before drafting a migration manifest: `TO_QUORUM`, `KEEP_CLASSIC_NONREPLICATED`, or `REDESIGN_STREAM`.
 
-## 4. Kiểm kê dấu vết mirroring trước khi nâng cấp
+## 4. Inventorying Mirroring Footprints Before Upgrading
 
-Chỉ thực hiện các thao tác kiểm kê trên **broker/vhost được phê duyệt**, lưu output cùng ngày giờ và phiên bản nguồn. Bắt đầu bằng những lệnh đọc-only:
+Run inventory commands only on **approved brokers/vhosts**, saving outputs with timestamps and source versions. Start with read-only commands:
 
 ```bash
 rabbitmqctl status
@@ -136,21 +136,21 @@ rabbitmqctl list_queues -p /orders \
 rabbitmqctl list_bindings -p /orders
 ```
 
-### 4.1. Phát hiện các policy `ha-*` cũ
+### 4.1. Detecting Legacy `ha-*` Policies
 
-RabbitMQ **3.13** có hai lệnh diagnostics chuyên biệt cho classic queue mirroring:
+RabbitMQ **3.13** provides two diagnostic commands specifically for classic queue mirroring:
 
 ```bash
-# Chỉ dùng khi broker 3.13 còn hỗ trợ các lệnh này.
+# Run only while broker 3.13 still supports these commands.
 rabbitmq-diagnostics check_if_cluster_has_classic_queue_mirroring_policy
 
 rabbitmq-diagnostics list_policies_with_classic_queue_mirroring \
   -s --formatter=pretty_table
 ```
 
-Lệnh kiểm tra đầu trả non-zero nếu cluster còn policy mirroring. Lệnh thứ hai liệt kê policy liên quan. **Đừng chạy trên RabbitMQ 4.x rồi kết luận không có mirror chỉ vì command không tồn tại**: mirroring đã bị loại bỏ khỏi 4.x.
+The first check exits non-zero if the cluster still has any mirroring policy. The second lists matching policies. **Do not run them on RabbitMQ 4.x and assume no mirrors exist because the commands do not exist**: mirroring was removed from 4.x.
 
-Các khóa legacy cần tìm:
+Legacy keys to look for:
 
 ```json
 {
@@ -163,251 +163,251 @@ Các khóa legacy cần tìm:
 }
 ```
 
-Giá trị JSON ở đây chỉ là ví dụ các khóa từng được sử dụng, **không phải policy đề xuất**. Một số hệ thống dùng `ha-mode: all` hoặc `nodes`. Khi migration phải loại những khóa cũ ra khỏi policy/definitions và không đưa chúng vào cấu hình Green; **không có cách bật lại classic mirroring trong RabbitMQ 4.x bằng feature flag**.
+The JSON values above are merely examples of previously used keys, **not a recommended policy**. Some systems used `ha-mode: all` or `nodes`. During migration, strip these legacy keys from policies/definitions and never bring them into Green configs; **there is no feature flag in RabbitMQ 4.x to re-enable classic mirroring**.
 
-### 4.2. Kiểm kê trạng thái replica
+### 4.2. Inventorying Replica State
 
-Trên broker **3.13** cần ghi:
+On a **3.13** broker, record:
 
-- Queue nào đang mirrored, leader nằm node nào, mirror có đồng bộ không.
-- Queue nào đang có ready/unacked và message lớn/retention dài.
-- Cluster có memory/disk alarms, network partition hay node không khỏe.
-- Consumer count, số publisher, connection count, ingress và ack rate.
-- Policy nào đồng thời chứa **DLX, TTL, max-length, overflow** ngoài khóa `ha-*`.
-- DLQ, retry queues, alternate exchanges, queue bindings và người sở hữu.
+- Which queues are mirrored, where leaders reside, and whether mirrors are synced.
+- Which queues hold ready/unacked backlogs, large payloads, or long retention.
+- Whether the cluster has memory/disk alarms, network partitions, or unhealthy nodes.
+- Consumer counts, publisher counts, connection counts, ingress, and ack rates.
+- Which policies combine **DLX, TTL, max-length, overflow** alongside `ha-*` keys.
+- DLQs, retry queues, alternate exchanges, queue bindings, and owners.
 
-Khi dừng/restart node cũ, **đồng bộ mirror trước** để giảm rủi ro mất message. RabbitMQ 3.13 hỗ trợ health check:
+When stopping or restarting old nodes, **sync mirrors first** to reduce message loss risk. RabbitMQ 3.13 includes a health check:
 
 ```bash
-# Chỉ hữu ích cho mirrored classic queues trên RabbitMQ 3.13.
+# Useful only for mirrored classic queues on RabbitMQ 3.13.
 rabbitmq-diagnostics check_if_node_is_mirror_sync_critical
 ```
 
-Kiểm tra này giúp nhận diện node đang là leader của mirror không đồng bộ. Không thực hiện rolling node restart khi trạng thái replication chưa hiểu rõ. Trước migration, cần có snapshot/backup, recovery procedure và kế hoạch rollback đã diễn tập.
+This check identifies whether a node leads any unsynchronized mirrors. Never perform rolling node restarts when replication status is unclear. Before migrating, have tested snapshots/backups, recovery procedures, and a rehearsed rollback plan.
 
-### 4.3. Dùng ma trận inventory thay vì chỉnh policy toàn cluster
+### 4.3. Use an Inventory Matrix Instead of Editing Cluster-Wide Policies
 
-| Vhost / queue | Có mirroring? | Mục đích | DLX/TTL | Đích | Owner |
+| Vhost / Queue | Mirrored? | Purpose | DLX/TTL | Target | Owner |
 | --- | --- | --- | --- | --- | --- |
-| `/orders / orders.work` | Có | Xử lý đơn hàng | DLX `orders.dlx` | Quorum | Orders team |
-| `/orders / orders.dead` | Có | Poison DLQ | Retention riêng | Quorum hoặc storage theo SLO | SRE |
-| `/orders / amq.reply.*` | Có vì regex quá rộng | Reply tạm | Xóa theo lifecycle | Classic/Direct Reply-To | Application team |
-| `/logs / audit.events` | Có | Replay/log dài hạn | Retention | Đánh giá Stream | Platform team |
+| `/orders / orders.work` | Yes | Order processing | DLX `orders.dlx` | Quorum | Orders team |
+| `/orders / orders.dead` | Yes | Poison DLQ | Separate retention | Quorum or storage per SLO | SRE |
+| `/orders / amq.reply.*` | Yes due to broad regex | Temp replies | Auto-expire per lifecycle | Classic / Direct Reply-To | Application team |
+| `/logs / audit.events` | Yes | Replay/long-term log | Retention | Evaluate Stream | Platform team |
 
-Đừng giả định policy `ha` chỉ tác động một queue. Regex `.*` trong vhost có thể match nhiều loại queue với vòng đời khác nhau.
+Never assume an `ha` policy affects only one queue. A `.*` regex inside a vhost can match multiple queues with completely different lifecycles.
 
-## 5. Quy tắc tương thích khi nâng RabbitMQ 3.x → 4.x
+## 5. Compatibility Rules When Upgrading RabbitMQ 3.x → 4.x
 
-### 5.1. Tách hai việc: đổi queue type và đổi phiên bản cluster
+### 5.1. Separate Two Tasks: Changing Queue Type vs. Upgrading Cluster Version
 
-**Nâng cấp broker** không tự chuyển mọi mirrored classic queue thành quorum. **Đổi queue type** cũng không xảy ra chỉ vì bạn thay Spring bean:
+**Upgrading the broker** does not automatically convert mirrored classic queues to quorum. **Changing queue types** also does not happen just by editing a Spring bean:
 
 ```java
-// Broker có queue classic đang tồn tại với tên orders.work.
-// Đây KHÔNG phải lệnh convert queue in-place:
+// Broker already has an existing classic queue named orders.work.
+// This does NOT convert the queue in place:
 QueueBuilder.durable("orders.work").quorum().build();
 ```
 
-Nếu queue cũ còn tồn tại, redeclare với `x-queue-type=quorum` thường gây `406 PRECONDITION_FAILED` (trừ những trường hợp equivalence được nới lỏng theo cấu hình, nhưng **vẫn không chuyển dữ liệu**). Phải có kế hoạch **tạo queue mới và chuyển message/consumer/publisher**, hoặc tạo **cluster/vhost mới** rồi import topology đích.
+If the old queue still exists, redeclaring with `x-queue-type=quorum` usually triggers `406 PRECONDITION_FAILED` (aside from cases where equivalence checks are relaxed via config, which **still does not migrate data**). You must plan to **create new queues and transfer messages/consumers/publishers**, or build a **new cluster/vhost** and import the target topology.
 
-### 5.2. Đường nâng cấp phụ thuộc phiên bản nguồn và đích
+### 5.2. Upgrade Paths Depend on Source and Target Versions
 
-Theo tài liệu RabbitMQ 4.0, đường in-place lên **4.0** được hỗ trợ trực tiếp từ **3.13**, với các stable feature flags yêu cầu phải bật trước. Nếu hệ thống còn ở 3.10, 3.11 hoặc 3.12, không “nhảy” bản bừa: đọc ma trận hỗ trợ của phiên bản đích và release notes của từng bước.
+Per RabbitMQ 4.0 documentation, direct in-place upgrades to **4.0** are supported from **3.13**, provided required stable feature flags are enabled beforehand. If your system is still on 3.10, 3.11, or 3.12, never "jump" blindly: read the target version's support matrix and release notes for each hop.
 
 ```bash
-# Đọc-only trong giai đoạn planning:
+# Read-only during planning:
 rabbitmqctl list_feature_flags --formatter=pretty_table
 ```
 
-Việc bật feature flags là **thay đổi không thể vô hiệu hóa ngược**, có ảnh hưởng tương thích phiên bản trong rolling upgrade; chỉ bật tại checkpoint đã phê duyệt. RabbitMQ 3.13 có trường hợp `khepri_db` experimental không thể in-place upgrade lên 4.0; lúc đó nên chọn **blue-green migration**, không ép rolling.
+Enabling feature flags is an **irreversible change** that affects version compatibility during rolling upgrades; only enable them at approved checkpoints. RabbitMQ 3.13 also has cases like experimental `khepri_db` that cannot upgrade in place to 4.0; choose **blue-green migration** there instead of forcing a rolling upgrade.
 
-**Quan trọng:** Hướng dẫn upgrade cho `4.0` không tự bảo đảm một đường tắt từ 3.13 sang mọi bản 4.x tương lai. Luôn kiểm tra version upgradability, Erlang/OTP compatibility, plugins, feature flags, disk format, OS và phương án backup theo **phiên bản mục tiêu thực sự**.
+**Important:** Upgrade instructions for `4.0` do not guarantee a shortcut from 3.13 straight to every future 4.x release. Always verify version upgradability, Erlang/OTP compatibility, plugins, feature flags, disk formats, OS, and backup procedures for your **exact target version**.
 
-### 5.3. Không tiếp tục áp chính sách mirroring sau upgrade
+### 5.3. Do Not Keep Applying Mirroring Policies After Upgrading
 
-Các key `ha-mode`, `ha-params`, `ha-sync-mode`, `ha-promote-*`, `ha-sync-batch-size` là cấu hình legacy. Chúng **không** biến classic queue ở 4.x thành replicated queue. Nếu definitions chứa chúng, quá trình import hoặc policy setup cần được **transform/làm sạch** theo tài liệu. Không để legacy policy tồn tại như một dấu hiệu HA giả.
+Keys like `ha-mode`, `ha-params`, `ha-sync-mode`, `ha-promote-*`, and `ha-sync-batch-size` are legacy configuration. They **do not** make classic queues in 4.x replicated. If definitions contain them, transform or clean them during import or policy setup per documentation. Never leave legacy policies around as a false indicator of HA.
 
-Đồng thời lưu ý: Một queue classic ở 4.x vẫn có thể hoạt động bình thường khi mọi node khỏe; **việc test “publish/consume PASS” không chứng minh queue đó đã có replica**.
+Also remember: a non-mirrored classic queue in 4.x works normally while all nodes are healthy; **a passing "publish/consume" test does not prove the queue is replicated**.
 
-## 6. Chọn chiến lược migration
+## 6. Choosing a Migration Strategy
 
-| Chiến lược | Phù hợp khi | Ưu điểm | Rủi ro/điểm kiểm soát |
+| Strategy | Best When | Pros | Risks / Control Points |
 | --- | --- | --- | --- |
-| **Blue-green hai cluster** | Muốn an toàn cao, đổi broker version và queue type cùng lúc. | Có nguồn Blue để rollback, Green có thể provision/thử trước. | Cần hạ tầng tạm, đồng bộ topology và chuyển backlog đúng. |
-| **Blue-green + Queue Federation** | Muốn ít downtime, có kết nối giữa hai cluster. | Green consumers có thể kéo message từ Blue trong quá trình cutover. | Links/policy/consumer order, lag và cleanup phải được kiểm chứng. |
-| **Blue-green + Shovel** | Cần chuyển backlog rõ ràng, có thể chấp nhận giai đoạn chuyển tải. | Shovel có thể chuyển message giữa broker/queue. | Semantics at-least-once, message order, duplicate, credential, rate limit. |
-| **Vhost mới trên cùng cluster** | Chưa đổi version, muốn chuyển queue type theo vhost và tương đối dễ đổi connection config. | Cô lập namespace mới. | Không tách rủi ro cluster; phải chuyển message và quyền/binding. |
-| **In-place cùng vhost, queue v2** | Có cửa sổ dừng producer/consumer theo queue và rollback tốt. | Ít hạ tầng hơn. | Cần cutover chặt, tránh xóa queue cũ, downtime/order impacts. |
-| **Chỉ gỡ mirroring, giữ classic** | Queue thực sự không cần replication. | Ít thay đổi semantics. | Node lưu queue lỗi có thể ảnh hưởng availability/data safety. |
+| **Dual-cluster blue-green** | High safety desired; changing broker version and queue type together. | Blue remains intact for rollback; Green can be provisioned/tested ahead of time. | Requires temporary infrastructure, topology sync, and clean backlog transfer. |
+| **Blue-green + Queue Federation** | Minimal downtime needed; connectivity exists between clusters. | Green consumers can pull messages from Blue during cutover. | Links/policies/consumer ordering, lag, and cleanup must be verified. |
+| **Blue-green + Shovel** | Explicit backlog transfer needed; brief transfer phase acceptable. | Shovel moves messages between brokers/queues. | At-least-once semantics, ordering, duplicates, credentials, rate limits. |
+| **New vhost on same cluster** | Not changing broker version yet; shifting queue types by vhost with manageable connection changes. | Isolates new namespace. | Does not isolate cluster-wide risks; must move messages, permissions, and bindings. |
+| **In-place same vhost, v2 queues** | Maintenance window allows pausing per-queue producers/consumers with solid rollback. | Less extra infrastructure. | Requires tight cutover, avoiding premature deletion of old queues, downtime/ordering care. |
+| **Drop mirroring, keep classic** | Queue truly does not need replication. | Minimal semantic change. | Node failure hosting the queue affects availability/data safety. |
 
-**Khuyến nghị cho queue nghiệp vụ quan trọng:** ưu tiên **blue-green với quorum** và đối soát theo event ID. Với queue tạm không cần HA, chọn classic nonreplicated hoặc Direct Reply-To theo use case thay vì ép tất cả thành quorum.
+**Recommendation for critical business queues:** prefer **blue-green with quorum queues** and `eventId` reconciliation. For temporary queues needing no HA, use non-mirrored classic or Direct Reply-To instead of forcing everything into quorum.
 
-### 6.1. Phân biệt định nghĩa và dữ liệu
+### 6.1. Distinguishing Definitions from Data
 
 ```text
 Export/import DEFINITIONS:
   users, vhosts, permissions, policies,
   exchanges, queues, bindings, parameters...
-  KHÔNG chứa messages đang chờ
+  DOES NOT include queued messages
 
 Federation / Shovel / App replay:
-  chuyển MESSAGE giữa nguồn và đích
-  có semantics delivery/ack và có thể có duplicate
+  transfers MESSAGES from source to target
+  has delivery/ack semantics and possible duplicates
 ```
 
-Export definitions thành công **không** có nghĩa backlog từ Blue đã xuất hiện ở Green. Đây là lỗi migration rất dễ mắc.
+Successfully exporting/importing definitions **does not** mean Blue's backlog appeared on Green. This is a very common migration mistake.
 
-## 7. Blue-green migration theo hướng dẫn RabbitMQ hiện đại
+## 7. Blue-Green Migration Following Modern RabbitMQ Guidance
 
-RabbitMQ đã mô tả một luồng cập nhật bằng **`rabbitmqadmin` v2**, kiểm thử thực tế với Blue 3.13.7 và Green 4.1.2. Các lệnh sau minh họa ý tưởng từ hướng dẫn đó; **không chạy nguyên văn trên production** trước khi xác minh đúng version tool, credential, vhost, chính sách SSL, queue feature và kế hoạch rollout của tổ chức.
+RabbitMQ has documented an upgrade flow using **`rabbitmqadmin` v2**, tested against Blue 3.13.7 and Green 4.1.2. The commands below illustrate concepts from that guide; **never run them verbatim in production** before verifying tool versions, credentials, vhosts, SSL policies, queue features, and your organization's rollout plan.
 
 ```mermaid
 flowchart LR
-    P["Producer cũ"] --> B["Blue: RabbitMQ 3.13<br/>CMQ"]
-    B -->|"Queue federation<br/>hoặc Shovel có kiểm soát"| G["Green: RabbitMQ 4.x<br/>Quorum queue"]
-    G --> C["Consumer đã chuyển sang Green"]
-    N["Producer chuyển sang Green<br/>sau checkpoint"] --> G
+    P["Legacy producer"] --> B["Blue: RabbitMQ 3.13<br/>CMQ"]
+    B -->|"Controlled Queue Federation<br/>or Shovel"| G["Green: RabbitMQ 4.x<br/>Quorum queue"]
+    G --> C["Consumers migrated to Green"]
+    N["Producers cut over to Green<br/>after checkpoint"] --> G
 ```
 
-### Pha 0 — Chuẩn bị và bảo toàn nguồn Blue
+### Phase 0 — Prepare and Safeguard the Blue Source
 
-1. Xác định target RabbitMQ 4.x được hỗ trợ, Erlang/OTP và plugin tương thích.
-2. Kiểm tra cluster 3.13 khỏe, không có alarm nghiêm trọng, mirrors đồng bộ, disk/CPU đủ để chuyển backlog.
-3. Lập inventory từng vhost/queue/exchange/policy, consumer group, producer routing, outbox, DLX và retention.
-4. Sắp xếp credentials/permissions riêng cho Green, TLS/mTLS trust, network giữa cluster và công cụ transfer.
-5. Chuẩn bị backup/restore theo runbook thực tế; **definitions JSON chỉ backup metadata**, không backup messages.
-6. Ghi time window, event IDs accepted/processed, ready/unacked, retry/DLQ, số node và queue leader trước khi bắt đầu.
-7. Diễn tập đầy đủ trên staging, bao gồm rollback và mất kết nối giữa publish/confirm.
+1. Identify the supported target RabbitMQ 4.x version, Erlang/OTP, and compatible plugins.
+2. Verify the 3.13 cluster is healthy, free of critical alarms, with synced mirrors and enough disk/CPU to drain backlog.
+3. Inventory every vhost/queue/exchange/policy, consumer group, producer routing, outbox, DLX, and retention rule.
+4. Prepare dedicated Green credentials/permissions, TLS/mTLS trust, inter-cluster networking, and transfer tools.
+5. Prepare backup/restore per runbook; **definitions JSON backs up metadata only**, not messages.
+6. Record the time window, accepted/processed event IDs, ready/unacked counts, retry/DLQ state, node counts, and queue leaders before starting.
+7. Rehearse fully on staging, including rollback and disconnects between publish and confirm.
 
-### Pha 1 — Tạo Green đúng capacity
+### Phase 1 — Provision Green with Right Capacity
 
-Quorum queue cho work queue quan trọng cần số member phù hợp, **thường 3** trên ít nhất 3 node phù hợp cho HA. Cluster 3 node không tự đồng nghĩa mọi quorum queue đều được đặt đúng 3 member trên 3 node: xác minh thành viên và leader placement cho **từng queue**.
+Critical work quorum queues need an appropriate member count—**typically 3** across at least 3 suitable nodes for HA. A 3-node cluster does not guarantee every quorum queue has 3 well-placed members: verify member and leader placement **per queue**.
 
 ```bash
-# Lệnh quan sát, ví dụ trên Green sau khi đã provision:
+# Observation commands, e.g., on Green after provisioning:
 rabbitmq-diagnostics cluster_status
 rabbitmqctl list_queues -p /orders \
   name type durable messages messages_ready \
   messages_unacknowledged consumers
 ```
 
-Đảm bảo Green có disk IOPS, memory, network, replication bandwidth và năng lực consumer cần thiết; quorum queue ghi Raft log/replicate theo majority nên profile performance khác mirror cũ.
+Ensure Green has adequate disk IOPS, memory, network, replication bandwidth, and consumer capacity; quorum queues write Raft logs and replicate by majority, so their performance profile differs from legacy mirrors.
 
-### Pha 2 — Export definitions từ Blue và chuyển đổi chính sách
+### Phase 2 — Export Definitions from Blue and Transform Policies
 
-Trong `rabbitmqadmin` v2 có **transformations** phục vụ CMQ → QQ:
+`rabbitmqadmin` v2 provides **transformations** tailored for CMQ → QQ:
 
 ```bash
-# Giả định đã cấu hình rabbitmqadmin v2 cho node Blue:
-# Bản export là METADATA, KHÔNG kèm message.
+# Assumes rabbitmqadmin v2 is configured for the Blue node:
+# Export contains METADATA ONLY, NO messages.
 rabbitmqadmin --host blue definitions export \
   --file blue.json \
   -t prepare_for_quorum_queue_migration,drop_empty_policies
 ```
 
-Transform `prepare_for_quorum_queue_migration` có mục đích **chuyển queue được mirroring policy match thành quorum queue trong definitions**, làm sạch mirroring keys không tương thích. `drop_empty_policies` loại những policy rỗng sau khi gỡ legacy keys.
+The `prepare_for_quorum_queue_migration` transform **converts queues matched by mirroring policies into quorum queues in the definitions** and strips incompatible mirroring keys. `drop_empty_policies` removes policies left empty after stripping legacy keys.
 
-**Trước khi import:**
+**Before importing:**
 
-- Review diff `blue.json` có kiểm soát, xác nhận queue nào sẽ thành `quorum`, queue nào còn `classic`.
-- Kiểm tra bindings/exchanges, policy DLX/TTL, queue arguments và queue type theo từng vhost.
-- Chú ý policy regex `.*`: nếu mirror policy từng match queue tạm, transformation có thể đánh dấu nó thành quorum **không phù hợp**; cần loại queue không cần replica khỏi mirroring trước khi export hoặc chỉnh manifest theo kế hoạch.
-- Không publish/commit `blue.json` có users, permissions hoặc secret-related fields lên repo/chat/log công khai.
-- Transformation hỗ trợ một nhóm pattern; kiểm tra compatibility của queue features trước khi coi file là hợp lệ.
+- Review the `blue.json` diff carefully to verify which queues become `quorum` and which remain `classic`.
+- Inspect bindings/exchanges, DLX/TTL policies, queue arguments, and queue types per vhost.
+- Watch out for `.*` policy regexes: if a mirroring policy matched temporary queues, the transform may mark them as quorum **inappropriately**; remove non-replicated queues from mirroring before exporting or adjust the manifest explicitly.
+- Never publish/commit `blue.json` containing users, permissions, or secret-related fields to public repos, chats, or logs.
+- Transformations handle common patterns; verify compatibility of all queue features before approving the file.
 
-### Pha 3 — Import definitions sang Green
+### Phase 3 — Import Definitions into Green
 
 ```bash
-# Giả định Green đã có quyền import và rabbitmqadmin v2:
+# Assumes Green has import permissions and rabbitmqadmin v2:
 rabbitmqadmin --host green definitions import --file ./blue.json
 ```
 
-Xác minh:
+Verify:
 
-- `orders.work` ở Green có **type=quorum** nếu đã chọn migration.
-- Không còn `ha-mode`/`ha-sync-mode` trong policy/definition mục tiêu.
-- DLX, bindings, TTL, retry queues, users/vhosts và permissions hợp lệ.
-- Queue leader/members trải trên node mong muốn; **đừng chỉ nhìn số queue**.
-- Ready/unacked trên Green có thể vẫn bằng **0** vì **chưa chuyển messages** — đây là bình thường ở pha import.
+- `orders.work` on Green has **type=quorum** if selected for migration.
+- No `ha-mode`/`ha-sync-mode` remains in target policies or definitions.
+- DLX, bindings, TTL, retry queues, users/vhosts, and permissions are valid.
+- Queue leaders/members are distributed across desired nodes; **do not just check queue counts**.
+- Ready/unacked on Green may still read **0** because **messages have not transferred yet** — this is expected during import.
 
-Nếu import gặp `PRECONDITION_FAILED inequivalent arg`, Green có thể đã tồn tại resource cùng tên/type/arguments khác. Không xóa queue mù quáng; xác định manifest/owner và sửa conflict trong staging hoặc theo kế hoạch migration.
+If import hits `PRECONDITION_FAILED inequivalent arg`, Green may already hold a resource with the same name and different type/arguments. Never delete queues blindly; identify the manifest/owner and resolve conflicts in staging or per migration plan.
 
-### Pha 4 — Thiết lập Queue Federation giữa Blue và Green
+### Phase 4 — Configure Queue Federation Between Blue and Green
 
-Với phương án RabbitMQ hướng dẫn, Green liên kết đến Blue qua **queue federation**. Trên Green:
+In RabbitMQ's recommended approach, Green links to Blue via **queue federation**. On Green:
 
-1. Bật/kiểm tra plugin federation và management integration phù hợp.
-2. Tạo **federation upstream** trỏ tới Blue với user riêng, TLS và quyền trên đúng vhost.
-3. Áp federation policy cho queue đích. Với queue đã có policy, `rabbitmqadmin` v2 hỗ trợ **policy overrides**; với queue chưa match policy, có thể dùng blanket policy riêng.
-4. Xác nhận federation links ở trạng thái **running** trước khi đổi ứng dụng.
+1. Enable/verify the federation plugin and management integration.
+2. Create a **federation upstream** pointing to Blue with a dedicated user, TLS, and permissions on the exact vhost.
+3. Apply a federation policy to target queues. For queues with an existing policy, `rabbitmqadmin` v2 supports **policy overrides**; for queues unmatched by any policy, use a dedicated blanket policy.
+4. Confirm federation links report **running** before switching applications.
 
-Lệnh kiểm tra tham khảo:
+Reference inspection commands:
 
 ```bash
 rabbitmqadmin --host green federation list_all_links
 rabbitmqadmin --host green policies list
 ```
 
-Ví dụ ý tưởng lệnh áp policy (cần kiểm tra tên chính xác trong vhost, không chạy ngoài migration window):
+Conceptual policy commands (verify exact names in the vhost; do not run outside a migration window):
 
 ```bash
-# Policy override cho policy "orders" tồn tại trên Green:
+# Policy override for an existing "orders" policy on Green:
 rabbitmqadmin --host green policies declare_override \
   --name orders \
   --definition '{"federation-upstream":"cmq-qq-migration"}'
 
-# Policy áp cho queue chưa được policy khác bao phủ:
+# Blanket policy for queues not covered by another policy:
 rabbitmqadmin --host green policies declare_blanket \
   --name cmq-qq-migration_blanket \
   --apply-to queues \
   --definition '{"federation-upstream":"cmq-qq-migration"}'
 ```
 
-Ở đây upstream `cmq-qq-migration` phải được **tạo trước** và federation plugin phải có sẵn. Vì lệnh tạo upstream chứa URI có credential, bài học không nhúng password vào command; sử dụng **secret manager/cấu hình rabbitmqadmin v2**. Xem tài liệu 2025 để lấy syntax đầy đủ cho tổ chức.
+Here the `cmq-qq-migration` upstream must be **created beforehand** and the federation plugin must be active. Because upstream creation takes URIs with credentials, this lesson omits embedded passwords; use a **secret manager or `rabbitmqadmin` v2 config**. Refer to the 2025 guide for full organizational syntax.
 
-**Ngữ nghĩa cần hiểu:** Queue federation có thể chuyển message từ upstream Blue khi consumer ở Green cần message và queue local trống. Vì vậy liên kết `running` **chưa chứng minh tất cả backlog đã chuyển**. Phải quan sát Blue/Green depths, federation status, consumer ack và business event reconciliation.
+**Semantics to understand:** Queue federation transfers messages from upstream Blue on demand when Green consumers need work and the local queue is empty. Thus a `running` link **does not prove all backlog has transferred**. Monitor Blue/Green queue depths, federation status, consumer ACKs, and business event reconciliation.
 
-### Pha 5 — Chuyển consumer sang Green *trước*
+### Phase 5 — Cut Over Consumers to Green *First*
 
-Theo trình tự blue-green có Queue Federation:
+In the Queue Federation blue-green sequence:
 
-1. Cấp đúng credential Green cho nhóm consumer, kiểm tra Spring AMQP compatibility, consumer ack mode và converter.
-2. Khởi động canary consumer tại Green, publish/consume canary event có ID riêng.
-3. Đo Green `messages_ready/unacknowledged`, ack rate, DB transaction và DLQ.
-4. Chuyển tiếp consumer theo từng đợt. Quan sát federation link kéo messages từ Blue, xử lý idempotent.
-5. Kiểm tra không còn listener vô tình đồng thời tiêu thụ cả Blue/Green với side effect không được deduplicate.
+1. Grant Green credentials to consumers and verify Spring AMQP compatibility, ack modes, and converters.
+2. Start a canary consumer on Green and publish/consume a tagged canary event with a distinct ID.
+3. Measure Green `messages_ready/unacknowledged`, ack rates, DB transactions, and DLQs.
+4. Roll remaining consumers over in waves. Watch federation links pull messages from Blue and verify idempotent processing.
+5. Ensure no listener accidentally consumes both Blue and Green simultaneously with un-deduplicated side effects.
 
-**Quan trọng:** Federation phù hợp với cutover trên topology và consumer model được chuẩn bị; việc consumer ở Blue và Green cùng hoạt động có thể gây message cạnh tranh/duplicate theo failure window. Nếu ordering quan trọng, cần kế hoạch **pause/drain theo aggregate**.
+**Important:** Federation works best with prepared topology and consumer models; having Blue and Green consumers active together can cause message contention or duplicates across failure windows. If ordering matters, plan an **aggregate-level pause/drain**.
 
-### Pha 6 — Chuyển producer sang Green *sau*
+### Phase 6 — Cut Over Producers to Green *Afterward*
 
-Khi consumer Green đã khỏe và Blue backlog được drain/transfer theo mục tiêu:
+Once Green consumers are healthy and Blue's backlog is drained/transferred as planned:
 
-1. Hãm hoặc dừng producer Blue **sau khi đã lưu accepted events bền vững trong outbox**, không mất yêu cầu mới.
-2. Ghi checkpoint cuối: attempted/confirmed/returned/unknown publishes, Blue queue ready/unacked, retry/DLQ và event IDs chưa terminal.
-3. Chuyển `RabbitTemplate`/outbox dispatcher tới Green, giữ nguyên `eventId` và routing contract hoặc sử dụng versioned routing đã kiểm chứng.
-4. Mở producer Green **từng pha**, theo dõi publisher confirms, mandatory returns và consumer business completion.
-5. Nếu Blue backlog lớn chưa thể drain nhanh, tài liệu RabbitMQ đề cập dùng **Shovel bổ sung**; không tự bật đồng thời nhiều đường transfer cùng messages mà không đánh giá race, duplicate và order.
+1. Throttle or stop Blue producers **after durably persisting accepted events in the outbox**, so no new requests are lost.
+2. Record a final checkpoint: attempted/confirmed/returned/unknown publishes, Blue ready/unacked counts, retry/DLQ state, and non-terminal event IDs.
+3. Point `RabbitTemplate`/outbox dispatchers to Green, keeping the same `eventId` and routing contract or verified versioned routing.
+4. Enable Green producers **in phases**, monitoring publisher confirms, mandatory returns, and consumer business completions.
+5. If Blue has a massive backlog that cannot drain fast enough, RabbitMQ docs note adding a **Shovel**; never run multiple transfer paths over the same messages simultaneously without evaluating races, duplicates, and ordering.
 
-**Không coi publish confirm ACK là consumer đã hoàn tất.** Đối soát bằng event ID và DB state, đặc biệt với publish outcome UNKNOWN khi chuyển kết nối.
+**Never treat a publish confirm ACK as consumer completion.** Reconcile by event ID and DB state, especially for `UNKNOWN` publish outcomes during connection cutover.
 
-### Pha 7 — Nghiệm thu, giữ Blue để rollback, rồi dọn dẹp
+### Phase 7 — Validate, Keep Blue for Rollback, Then Clean Up
 
-Chỉ sau khi xác minh:
+Only after verifying:
 
-- Producer và consumer thực tế đang kết nối Green, đúng vhost/user.
-- Không còn ingress ngoài ý muốn tới Blue.
-- Federation/shovel không còn backlog ngoài phạm vi đã chấp thuận.
-- Queue Green replicated với members khỏe, không báo alarm/quorum failure.
-- DLQ/retry không tăng bất thường; event IDs đã được đối soát.
+- Producers and consumers actually connect to Green on the right vhost/user.
+- No unintended ingress reaches Blue.
+- Federation/shovel has no backlog remaining beyond approved thresholds.
+- Green queues replicate across healthy members with zero quorum/resource alarms.
+- DLQ/retries are normal and event IDs reconcile cleanly.
 
-Mới dọn các **temporary override/blanket policies**, federation upstream và tài nguyên chuyển tiếp theo change request. Không xóa Blue ngay khi dashboards Green bắt đầu có message; giữ rollback window theo mức độ dữ liệu nhạy cảm và thỏa thuận vận hành.
+Proceed to remove **temporary override/blanket policies**, federation upstreams, and transfer resources per change request. Do not delete Blue the moment Green dashboards show traffic; keep a rollback window matching data sensitivity and operational SLAs.
 
-## 8. Hai phương án khác: chuyển backlog bằng Shovel hoặc dừng có kiểm soát
+## 8. Two Alternatives: Shovel Backlog Transfer or Controlled Downtime
 
-### 8.1. Shovel dùng khi nào?
+### 8.1. When to Use Shovel
 
-**RabbitMQ Shovel** là plugin chuyển message từ một source tới destination, có thể giữa hai cluster/vhost. Nó phù hợp khi cần chuyển backlog theo đường cụ thể mà không dựa hoàn toàn vào hành vi queue federation. Trong migration, một shovel có thể đọc từ classic queue Blue rồi publish sang queue/exchange Green.
+**RabbitMQ Shovel** is a plugin that moves messages from a source to a destination, including across clusters or vhosts. It fits when you need deterministic backlog transfer along an explicit path rather than relying purely on queue federation pull behavior. During migration, a shovel can consume from a Blue classic queue and republish to a Green queue/exchange.
 
 ```mermaid
 sequenceDiagram
@@ -423,40 +423,40 @@ sequenceDiagram
     C->>G: consumer ack
 ```
 
-Để ưu tiên an toàn, cấu hình shovel với chế độ ack nguồn **sau khi destination publish được confirm**, nếu phiên bản/plugin hỗ trợ cấu hình đó. Điều này giúp hạn chế mất message khi đường đích lỗi, nhưng một crash **sau confirm đích trước ack nguồn** có thể làm cùng message bị chuyển **hai lần**. Vì vậy **Shovel không thay thế idempotent consumer và event ID**.
+To prioritize safety, configure Shovel to ack the source **after the destination publish is confirmed**, where supported by your version/plugin. This limits message loss if the target path fails, though a crash **between destination confirm and source ack** can transfer the same message **twice**. Thus **Shovel never replaces idempotent consumers and event IDs**.
 
-### 8.2. Không bật đồng thời nhiều đường chuyển cùng backlog
+### 8.2. Never Enable Multiple Transfer Paths Over the Same Backlog
 
-Nếu **Queue Federation đang chuyển message** và bạn thêm Shovel đọc cùng source, hai cơ chế có thể tranh giành message hoặc làm phân tích thứ tự/phạm vi phức tạp. Việc dùng cả hai chỉ nên theo playbook RabbitMQ đã diễn tập, với source/destination, rate, acknowledgement mode và idempotency rõ ràng.
+If **Queue Federation is transferring messages** and you add a Shovel reading the same source, the two mechanisms compete for messages and complicate ordering and tracking. Using both should follow a rehearsed RabbitMQ playbook with explicit sources/destinations, rates, ack modes, and idempotency.
 
-Trong mọi trường hợp:
+In every case:
 
-- Xác minh nguồn là **Blue/vhost/queue đúng**, không nhầm DLQ/retry queue.
-- Giới hạn số message in-flight, tốc độ chuyển và memory footprint.
-- Theo dõi `source ready/unacked`, `destination ingress/ready`, shovel error/reconnect và consumer commits.
-- Không dựa vào `source ready=0` duy nhất; có thể còn `unacked` ở shovel hoặc consumer.
-- Chỉ dọn shovel khi hai bên và business state đã được đối soát.
+- Verify the source is the **exact Blue vhost/queue**, not accidentally a DLQ or retry queue.
+- Bound in-flight counts, transfer rates, and memory footprint.
+- Monitor `source ready/unacked`, `destination ingress/ready`, shovel errors/reconnects, and consumer commits.
+- Never rely on `source ready=0` alone; `unacked` messages may still sit in Shovel or consumers.
+- Decommission Shovel only after both sides and business state are reconciled.
 
-### 8.3. Phương án dừng ứng dụng ngắn hạn
+### 8.3. Short Application Downtime Option
 
-Nếu hệ thống cho phép downtime:
+If the system allows a maintenance window:
 
-1. Dừng **phát mới vào Blue** nhưng giữ yêu cầu được chấp nhận trong outbox hoặc cho API trả trạng thái bảo trì có chủ đích.
-2. Chờ các publisher còn outstanding confirms hoặc ghi outcome **UNKNOWN**.
-3. Đóng consumer theo cơ chế graceful shutdown, ghi nhận in-flight và khả năng redelivery.
-4. Chuyển message Blue → Green bằng Shovel/công cụ đã kiểm thử, chờ destination confirms.
-5. Đối soát source ready/unacked, destination count và event IDs; kiểm tra retries/DLQ.
-6. Cho consumer Green khởi động, chạy canary rồi mới mở producer Green.
+1. Stop **new publishes to Blue** while persisting accepted requests in the outbox or having the API return planned maintenance responses.
+2. Wait for outstanding publisher confirms or record `UNKNOWN` outcomes.
+3. Gracefully shut down consumers, recording in-flight work and potential redeliveries.
+4. Transfer Blue → Green messages using a tested Shovel/tool and await destination confirms.
+5. Reconcile source ready/unacked, destination counts, and event IDs; inspect retries/DLQ.
+6. Start Green consumers, run a canary, and then enable Green producers.
 
-**Không xóa source queue ngay sau khi chạy transfer tool.** Giữ audit và kế hoạch rollback; làm rõ liệu nguồn còn message đã được ack nhưng chưa có bằng chứng business completion.
+**Do not delete the source queue right after the transfer tool finishes.** Keep an audit trail and rollback plan, and verify whether any source messages were acked without recorded business completion.
 
-## 9. Cập nhật ứng dụng Spring AMQP
+## 9. Updating the Spring AMQP Application
 
-Thay đổi broker queue type **không nhất thiết đòi thay toàn bộ producer/consumer Java API**. Với Spring AMQP qua AMQP 0-9-1, các thành phần vẫn có thể là `RabbitTemplate`, `Queue`, `DirectExchange`, `Binding`, `@RabbitListener` và `RabbitAdmin`. Nhưng **quyền sở hữu topology và các ràng buộc của quorum** cần được làm rõ.
+Changing the broker queue type **does not necessarily require replacing all producer/consumer Java APIs**. With Spring AMQP over AMQP 0-9-1, applications can continue using `RabbitTemplate`, `Queue`, `DirectExchange`, `Binding`, `@RabbitListener`, and `RabbitAdmin`. However, **topology ownership and quorum constraints** must be made explicit.
 
-### 9.1. Khai báo quorum queue trong Spring
+### 9.1. Declaring Quorum Queues in Spring
 
-Trên **Green mới** (hoặc namespace queue v2 mới), code provisioner:
+On the **new Green cluster** (or a new v2 queue namespace), provisioner code:
 
 ```java
 package example.orders;
@@ -499,33 +499,33 @@ public class OrdersQuorumTopology {
 }
 ```
 
-Đây là **topology minh họa dành cho môi trường mới**. Nó chưa khai báo DLX trên queue `orders.work`; muốn broker dead-letter message, cần cấu hình thêm **policy dead-letter-exchange / routing-key** hoặc queue arguments phù hợp sau khi đánh giá migration. Chỉ khai báo một exchange tên `orders.dlx` và một binding tới DLQ **không** tự động biến nó thành DLX của `orders.work`.
+This is an **illustrative topology for a new environment**. It does not yet attach a DLX to `orders.work`; for the broker to dead-letter messages, add a **`dead-letter-exchange` / `dead-letter-routing-key` policy** or appropriate queue arguments per your migration plan. Merely declaring an exchange named `orders.dlx` and a binding to a DLQ **does not** automatically make it the DLX of `orders.work`.
 
-Ví dụ policy đích trên môi trường staging:
+Example target policy in staging:
 
 ```bash
-# Policy này chỉ tác động queues match đúng tên orders.work
-# và KHÔNG dùng bất kỳ ha-mode/ha-sync-mode nào.
+# This policy matches only queues named orders.work
+# and uses NO ha-mode/ha-sync-mode keys whatsoever.
 rabbitmqctl set_policy -p /orders \
   orders-work-dlx '^orders\.work$' \
   '{"dead-letter-exchange":"orders.dlx","dead-letter-routing-key":"orders.failed"}' \
   --apply-to queues
 ```
 
-Nếu broker có policy khác/queue argument override, phải kiểm tra **effective policy**. Xem kỹ chiến lược dead-lettering của quorum queue ở mục tiếp theo.
+If other broker policies or queue arguments overlap, inspect the **effective policy**. Review quorum queue dead-lettering strategies carefully in the next section.
 
-### 9.2. Tránh `PRECONDITION_FAILED` khi khai báo lại
+### 9.2. Avoiding `PRECONDITION_FAILED` on Redeclaration
 
-Nếu Blue và Green dùng **hai cluster riêng**, có thể giữ queue name `orders.work` ở cả hai — mỗi resource thuộc một broker khác nhau và Blue/Green có thể có queue type khác nhau. Nhưng **trong cùng vhost trên cùng cluster**, không thể redeclare `orders.work` classic đang tồn tại thành quorum cùng tên:
+When Blue and Green are **two separate clusters**, both can keep the queue name `orders.work` — each resource lives on a different broker and can have a different queue type. However, **inside the same vhost on the same cluster**, you cannot redeclare an existing classic `orders.work` as a quorum queue with the same name:
 
 ```java
-// Chỉ hợp lệ khi orders.work mới hoặc đã là quorum phù hợp.
+// Valid only if orders.work is new or already a matching quorum queue.
 QueueBuilder.durable("orders.work").quorum().build();
 ```
 
-Nếu migration diễn ra **trong cùng cluster**, dùng tên mới như `orders.work.v2` và binding/routing chuyển theo kế hoạch. Không dùng `RabbitAdmin` vô tình declare trên cả Blue và Green với một bean áp sai type. Với nhiều admin, xem `setExplicitDeclarationsOnly(true)` và `setAdminsThatShouldDeclare(...)`.
+If migrating **within the same cluster**, create a new name like `orders.work.v2` and migrate bindings/routing per plan. Avoid letting a `RabbitAdmin` bean declare across both Blue and Green with the wrong type. When managing multiple admins, check `setExplicitDeclarationsOnly(true)` and `setAdminsThatShouldDeclare(...)`.
 
-### 9.3. Spring Boot runtime không nên tự quản lý topology trong lúc migration
+### 9.3. Spring Boot Runtime Should Not Auto-Manage Topology During Migration
 
 ```yaml
 spring:
@@ -550,19 +550,19 @@ spring:
         prefetch: 32
 ```
 
-Đây là cấu hình **tham khảo**, không phải recommendation tối ưu. TLS cần CA/hostname verification; không chỉ bật cờ `enabled` rồi coi đã cấu hình production hoàn chỉnh.
+This is a **reference** config, not an optimal production recommendation. TLS requires CA/hostname verification; flipping `enabled: true` alone does not make a complete production TLS setup.
 
-`spring.rabbitmq.dynamic=false` ngăn Spring Boot tự tạo `AmqpAdmin` theo auto-configuration. **Nó không xóa bean `RabbitAdmin` do code ứng dụng tự định nghĩa**; cần kiểm tra component scan, profile, multi-broker config và các library beans.
+`spring.rabbitmq.dynamic=false` stops Spring Boot from auto-creating an `AmqpAdmin` bean. **It does not remove custom `RabbitAdmin` beans defined by your application code**; check component scanning, profiles, multi-broker configs, and library beans.
 
-Khi topology được import/provision trước, runtime:
+When topology is pre-imported/provisioned, at runtime:
 
-- **Producer** cần `write` trên exchange phù hợp, không cần quyền tạo queue.
-- **Consumer** cần `read` trên queue, không cần quyền sửa topology.
-- **Topology provisioner** có các quyền `configure/write/read` bổ sung theo operation bind/DLX.
+- **Producers** need `write` permission on the target exchange, not queue creation rights.
+- **Consumers** need `read` permission on the queue, not topology modification rights.
+- **Topology provisioners** hold elevated `configure/write/read` permissions needed for binding/DLX setup.
 
-Không cấp `.*` cho runtime chỉ để chữa lỗi khi migration.
+Never grant `.*` permissions to runtime services just to silence migration errors.
 
-### 9.4. Giữ `RabbitTemplate` và định tuyến ổn định
+### 9.4. Keeping `RabbitTemplate` and Routing Stable
 
 ```java
 package example.orders;
@@ -584,16 +584,16 @@ public class OrderEventPublisher {
         template.convertAndSend(
                 "orders.events", "orders.created",
                 payload, correlation);
-        return correlation; // KHÔNG đồng nghĩa broker đã confirm.
+        return correlation; // Does NOT mean the broker already confirmed.
     }
 }
 ```
 
-Khi dùng `publisher-confirm-type=correlated`, `CorrelationData` cho phép theo dõi broker confirm; `publisher-returns=true` và `mandatory=true` hỗ trợ phát hiện publish unroutable. Caller phải **đợi hoặc xử lý callback** và ghi trạng thái outbox; không đánh dấu xử lý xong chỉ vì `convertAndSend` trả về.
+With `publisher-confirm-type=correlated`, `CorrelationData` lets you track broker confirms; `publisher-returns=true` and `mandatory=true` detect unroutable publishes. Callers must **await or handle callbacks** and update outbox state; never mark a send finished merely because `convertAndSend` returned.
 
-Một publisher confirm timeout trong cutover có **unknown outcome**: broker có thể đã nhận message nhưng confirm không đến được producer. Retry phải giữ cùng `eventId`, bounded outstanding và idempotency downstream.
+A publisher confirm timeout during cutover has an **unknown outcome**: the broker may have received the message while the confirm never reached the producer. Retries must reuse the same `eventId`, bound outstanding work, and rely on downstream idempotency.
 
-### 9.5. `@RabbitListener`, consumer ack và transaction
+### 9.5. `@RabbitListener`, Consumer ACK, and Transactions
 
 ```java
 package example.orders;
@@ -612,32 +612,32 @@ public class OrdersListener {
     @RabbitListener(queues = "orders.work")
     public void handle(String eventId) {
         service.applyIdempotently(eventId);
-        // AUTO: container ack sau khi method xử lý thành công.
+        // AUTO: container ACKs after the method completes normally.
     }
 }
 ```
 
-`OrderProjectionService` là service do ứng dụng triển khai. Nó nên dùng `@Transactional` ghi marker `processed_events` và thay đổi nghiệp vụ trong **cùng transaction**, sau đó mới trả về để container ack. Nếu Blue→Green migration gây redelivery/duplicate, DB không được tạo side effect lần hai.
+`OrderProjectionService` is application-implemented. It should use `@Transactional` to record the `processed_events` marker and apply business changes in **the same transaction**, returning only afterward so the container ACKs. If the Blue → Green migration triggers redeliveries or duplicates, the DB must never apply side effects twice.
 
-**Khác biệt quan trọng:** Spring AMQP `AcknowledgeMode.AUTO` nghĩa là listener container tự ack **sau khi method thành công**; không phải RabbitMQ no-ack. `AcknowledgeMode.NONE` mới tương ứng broker auto-ack và không phù hợp với pipeline cần bảo đảm giao nhận.
+**Critical distinction:** Spring AMQP's `AcknowledgeMode.AUTO` means the listener container ACKs **after the method succeeds**; it is not RabbitMQ no-ack. `AcknowledgeMode.NONE` corresponds to broker auto-ack and is unsuitable for pipelines needing delivery guarantees.
 
-### 9.6. Quorum queue và prefetch
+### 9.6. Quorum Queues and Prefetch
 
-Quorum queue hỗ trợ consumer ack và per-consumer prefetch; **không hỗ trợ global QoS prefetch của AMQP 0-9-1 theo cùng cách classic**. Hãy kiểm tra mọi code gọi `basicQos(..., global=true)`, custom container factory và legacy configs. Khi migrate, đo lại prefetch/concurrency và DB load; không copy tùy tiện các giá trị được tune cho mirror cũ.
+Quorum queues support consumer ACKs and per-consumer prefetch; **they do not support AMQP 0-9-1 global QoS prefetch in the same way as classic queues**. Audit any code calling `basicQos(..., global=true)`, custom container factories, and legacy configs. During migration, re-measure prefetch/concurrency and DB load rather than blindly copying values tuned for legacy mirrors.
 
-## 10. Những khác biệt hành vi cần test kỹ
+## 10. Behavioral Differences to Test Thoroughly
 
-### 10.1. Retry, poison message và delivery limit
+### 10.1. Retries, Poison Messages, and Delivery Limits
 
-Từ RabbitMQ 4.0, quorum queue có **delivery limit mặc định 20** theo phiên bản; nếu message bị giao thất bại quá giới hạn, broker có thể dead-letter theo DLX hoặc loại bỏ nếu không có đường dead-letter phù hợp. RabbitMQ 4.3 thay đổi cách tính `delivery-count`: không phải mọi `basic.nack/requeue` đều tăng bộ đếm lỗi giống các version trước. Vì vậy:
+Starting in RabbitMQ 4.0, quorum queues have a **default delivery limit of 20** depending on version; when a message fails delivery past the limit, the broker can dead-letter it per DLX or drop it if no DLX path exists. RabbitMQ 4.3 changes how `delivery-count` is incremented: not every `basic.nack/requeue` increments the failure counter like older versions. Therefore:
 
-- **Không đoán** số lần thử chỉ từ cờ `redelivered`.
-- Xác định `delivery-limit`/`x-delivery-limit` và cách broker version đang chạy tính failed delivery.
-- Kiểm tra Spring Retry interceptor và chính sách `defaultRequeueRejected` / `AmqpRejectAndDontRequeueException`.
-- Chọn một **terminal DLQ** và kiểm thử message không bị mất do vượt delivery limit.
-- Không disable delivery limit vô thời hạn chỉ vì muốn hành vi 3.13 cũ; cần retry budget/backoff theo nghiệp vụ.
+- **Never guess** attempt counts from the `redelivered` flag alone.
+- Check `delivery-limit`/`x-delivery-limit` and how your target broker version counts failed deliveries.
+- Verify Spring Retry interceptors and `defaultRequeueRejected` / `AmqpRejectAndDontRequeueException` policies.
+- Configure a **terminal DLQ** and test that messages are not lost upon exceeding the delivery limit.
+- Never disable the delivery limit indefinitely just to mimic 3.13; enforce business retry budgets and backoff.
 
-Ví dụ policy (chạy ở staging hoặc theo change request):
+Example policy (run in staging or per change request):
 
 ```bash
 rabbitmqctl set_policy -p /orders \
@@ -646,61 +646,61 @@ rabbitmqctl set_policy -p /orders \
   --apply-to quorum_queues
 ```
 
-Nếu đã có policy DLX khác match queue, việc đặt policy mới có thể **thay thế policy được áp dụng** do priority, chứ không cộng các object theo ý muốn. Thiết kế **một effective policy** bao gồm các định nghĩa cần thiết, hoặc operator policy cho giới hạn an toàn; kiểm tra precedence và effective configuration.
+If another DLX policy already matches the queue, applying a new policy may **replace the active policy** by priority rather than merging JSON objects. Author **one effective policy** containing all required keys (or use operator policies for safety caps), and verify precedence and effective configuration.
 
-### 10.2. At-least-once dead-lettering không tự bật
+### 10.2. At-Least-Once Dead-Lettering Is Not Enabled Automatically
 
-Quorum queues có thể hỗ trợ **at-least-once dead-lettering** để giữ message ở source đến khi target xác nhận. Nhưng mặc định thường là **at-most-once**. Để bật chế độ an toàn hơn cần các điều kiện mà tài liệu RabbitMQ yêu cầu, trong đó có:
+Quorum queues support **at-least-once dead-lettering**, keeping messages on the source until the target confirms. However, the default is typically **at-most-once**. Enabling the safer mode requires the prerequisites documented by RabbitMQ, including:
 
-- Source queue là **quorum**.
+- Source queue is **quorum**.
 - `dead-letter-strategy = at-least-once`.
-- `overflow = reject-publish` (không phải `drop-head`).
-- `dead-letter-exchange` hợp lệ và target/bindings tồn tại.
-- Feature flags và version tương ứng.
+- `overflow = reject-publish` (not `drop-head`).
+- Valid `dead-letter-exchange` and existing target/bindings.
+- Matching feature flags and broker version.
 
-Ngay cả at-least-once DLX vẫn có thể tạo **duplicate** ở target nếu confirm đến muộn hoặc failover; consumer phải idempotent. Nếu chuyển chiến lược từ at-least-once về at-most-once khi còn dead-letter chưa được confirm, có nguy cơ **xóa message đang chờ transfer**. Không thay policy trong sự cố mà chưa đánh giá.
+Even at-least-once DLX can produce **duplicates** at the target on delayed confirms or failover; consumers must be idempotent. Switching the strategy back from `at-least-once` to `at-most-once` while unconfirmed dead letters remain risks **deleting pending dead-lettered messages**. Never flip policies mid-incident without evaluation.
 
-### 10.3. TTL, max-length, queue arguments và policies
+### 10.3. TTL, Max-Length, Queue Arguments, and Policies
 
-Một số metadata từ classic queue không còn phù hợp với quorum, chẳng hạn các lifecycle kiểu exclusive/non-durable. Đánh giá:
+Some classic queue metadata no longer fits quorum queues, such as exclusive/non-durable lifecycles. Check:
 
-| Trường | Câu hỏi trước cutover |
+| Field | Pre-Cutover Question |
 | --- | --- |
-| `durable / autoDelete / exclusive` | Queue mới có hợp đồng hợp lệ với quorum không? |
-| `x-queue-type` | Type được set đúng `quorum` khi tạo hay dựa vào DQT? |
-| `x-message-ttl` / `message-ttl` | Có làm message trong backlog hết hạn nhanh hơn so với Blue không? |
-| `x-dead-letter-exchange` / policy DLX | DLX/binding/permission có tồn tại ở Green? |
-| `x-max-length` / overflow | Khi Green bị quá tải, có drop-head làm mất message không? |
-| `delivery-limit` | Poison message có vào DLQ ở số lần mong đợi không? |
-| Queue priorities | Tính năng và semantics có giống bản classic cũ trên target version không? |
-| `queue-leader-locator`, members | Replica/leader có phân bố đúng failure domains không? |
+| `durable / autoDelete / exclusive` | Does the new queue contract satisfy quorum requirements? |
+| `x-queue-type` | Was `quorum` set explicitly at creation or left to DQT? |
+| `x-message-ttl` / `message-ttl` | Could backlog messages expire faster than on Blue? |
+| `x-dead-letter-exchange` / DLX policy | Do the DLX, bindings, and permissions exist on Green? |
+| `x-max-length` / overflow | Under Green load spikes, can `drop-head` silently lose messages? |
+| `delivery-limit` | Do poison messages reach the DLQ at the expected attempt count? |
+| Queue priorities | Do features and semantics match the legacy classic behavior on the target version? |
+| `queue-leader-locator`, members | Are replicas/leaders distributed across the right failure domains? |
 
-Các cấu hình do client gắn dưới `x-arguments` thường có precedence so với user policy; **operator policy** có quyền giới hạn riêng. Không chỉ đọc policy name rồi kết luận effective queue settings.
+Client-supplied `x-arguments` generally take precedence over user policies; **operator policies** enforce separate bounds. Never inspect only a policy name and assume effective queue settings.
 
-### 10.4. Thứ tự message và consumer assignment
+### 10.4. Message Ordering and Consumer Assignment
 
-Khi chuyển qua Queue Federation/Shovel, một message có thể được route, redeliver hoặc xử lý ở cluster khác. Đừng hứa thứ tự xử lý toàn cục khi:
+When transferring via Queue Federation or Shovel, messages can be routed, redelivered, or processed across clusters. Never promise strict global ordering when:
 
-- Nhiều consumer cùng xử lý trên một queue.
-- Có retry/requeue hoặc DLQ redrive.
-- Có hai cluster và hai đường ingress đang hoạt động.
-- Có nhiều queue theo version hoặc partition/key.
+- Multiple consumers process from one queue.
+- Retries/requeues or DLQ redrives occur.
+- Two clusters and two ingress paths are active simultaneously.
+- Multiple queues exist by version or partition/key.
 
-Nếu `orderId` phải xử lý tuần tự, lập **fence/cutover theo aggregate** và kiểm tra sequence/version trong DB, thay vì chỉ nhìn RabbitMQ FIFO ở một thời điểm.
+If an `orderId` must be processed sequentially, enforce **aggregate-level fencing/cutover** and DB sequence/version checks rather than relying on RabbitMQ FIFO snapshots.
 
-## 11. Đối soát dữ liệu để không bỏ sót event
+## 11. Data Reconciliation to Avoid Missing Events
 
-### 11.1. Hai nguồn độc lập nhưng cần ghép
+### 11.1. Two Independent Sources That Must Be Joined
 
-**RabbitMQ** cho biết message sẵn sàng, unacked, forwarded, dead-lettered hoặc được ack ở broker. Nhưng broker không phải nguồn quyết định duy nhất rằng business event đã xử lý đúng. Dùng:
+**RabbitMQ** reports whether messages are ready, unacked, forwarded, dead-lettered, or acked at the broker. Yet the broker is not the sole source of truth for whether business events processed properly. Combine:
 
-- **Outbox/accepted events:** những event API đã lưu bền vững (phạm vi cần chịu trách nhiệm).
-- **Processed event ledger / business DB:** những event đã áp dụng side effect thành công.
-- **Broker metrics & transfer records:** message ready/unacked ở Blue và Green, Shovel/Federation, retries/DLQ.
+- **Outbox / accepted events:** events durably recorded by the API (your accountability scope).
+- **Processed event ledger / business DB:** events whose business side effects committed.
+- **Broker metrics & transfer records:** Blue and Green ready/unacked counts, Shovel/Federation status, retries/DLQ.
 
-Lưu `eventId` trong message payload/headers theo contract bất biến xuyên migration. Nếu message bị chuyển nhưng consumer không thể decode sau schema upgrade, phải phân loại thay vì bỏ qua.
+Keep `eventId` immutable across payloads/headers throughout the migration. If a transferred message cannot be decoded by a consumer after a schema upgrade, classify and handle it rather than ignoring it.
 
-### 11.2. Schema minh họa
+### 11.2. Illustrative Schema
 
 ```sql
 CREATE TABLE outbox_events (
@@ -720,12 +720,12 @@ CREATE TABLE processed_events (
 );
 ```
 
-Đây là bảng mẫu, chưa gồm lease, retry metadata, routing target, schema version và audit đầy đủ của outbox production. Outbox row phải được ghi trong **cùng DB transaction** với thao tác nghiệp vụ nguồn; marker xử lý phải nằm trong **cùng transaction** với side effect phía consumer.
+This is a sample schema omitting leases, retry metadata, routing targets, schema versions, and full production auditing. The outbox row must be written in the **same DB transaction** as the originating business write; the processed marker must commit in the **same transaction** as the consumer's side effect.
 
-### 11.3. Truy vấn tìm event chưa có marker
+### 11.3. Querying Unmarked Events
 
 ```sql
--- Khoảng [start, end) chỉ là ví dụ UTC.
+-- [start, end) range is an illustrative UTC window.
 SELECT o.event_id, o.event_type, o.created_at, o.publish_status
 FROM outbox_events o
 LEFT JOIN processed_events p
@@ -737,30 +737,30 @@ WHERE o.created_at >= TIMESTAMPTZ '2026-11-25 00:00:00+00'
 ORDER BY o.created_at, o.event_id;
 ```
 
-Kết quả là các **ứng viên cần điều tra**, không mặc định là lost messages. Chúng có thể đang ở Blue ready, Green unacked, federation transfer, retry queue, DLQ, hoặc đang được consumer xử lý. Khi xác nhận cần replay, giữ **eventId cũ**, bảo đảm idempotent và không gửi duplicate side effect.
+Returned rows are **candidates to investigate**, not automatically lost messages. They may sit in Blue ready, Green unacked, federation transit, retry queues, DLQ, or an in-flight consumer. When replaying confirmed gaps, preserve the **original `eventId`** and enforce idempotency so no duplicate side effects occur.
 
-### 11.4. Không so số lượng tổng một cách máy móc
+### 11.4. Do Not Compare Aggregate Counts Mechanically
 
 ```text
 Blue:
-  1000 events đã được chấp nhận
+  1000 events accepted
 
 Green:
-  1000 lần xử lý được log
+  1000 processing runs logged
 
-Kết luận "không mất event"?
-  KHÔNG: có thể 1 event mất, 1 event khác xử lý hai lần.
+Conclusion "zero events lost"?
+  NO: 1 event could be lost while another ran twice.
 ```
 
-Hãy đối soát **tập hợp ID**, kiểm tra DB state, và có owner/next action cho từng event còn UNKNOWN.
+Always reconcile **sets of IDs**, inspect DB state, and assign an owner/next action to every `UNKNOWN` event.
 
-## 12. Kiểm thử trước upgrade bằng broker thật
+## 12. Pre-Upgrade Testing Against Real Brokers
 
-Kiểm thử nên bao gồm ít nhất **hai môi trường tương thích với Blue/Green**, đặc biệt cho Queue Federation hoặc Shovel. Testcontainers hữu ích cho các integration tests nhanh; staging cluster nhiều node cần cho **quorum failover và soak/performance**, một broker local không chứng minh HA.
+Testing should include at least **two environments matching Blue/Green**, especially for Queue Federation or Shovel. Testcontainers works well for fast integration tests; multi-node staging clusters are required for **quorum failover and soak/performance** tests, because a single local broker never proves HA.
 
-### 12.1. Integration test declare quorum + consume
+### 12.1. Integration Test for Quorum Declaration + Consumption
 
-Dependency test tiêu biểu (Maven dùng BOM phù hợp):
+Typical test dependencies (Maven with an appropriate BOM):
 
 ```xml
 <dependency>
@@ -784,7 +784,7 @@ Dependency test tiêu biểu (Maven dùng BOM phù hợp):
 </dependency>
 ```
 
-Ví dụ khởi tạo Spring Boot test sử dụng broker container; topology cần được provision bằng bean `QueueBuilder.quorum()` hoặc `RabbitAdmin`:
+Example Spring Boot test setup using a broker container; topology should be provisioned by a `QueueBuilder.quorum()` bean or `RabbitAdmin`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -814,72 +814,72 @@ class QuorumQueueSmokeIT {
 
     @Test
     void contextStartsAndQuorumTopologyIsProvisioned() {
-        // Bổ sung assertions qua RabbitAdmin/Management API:
-        // orders.work có x-queue-type=quorum; binding đúng;
+        // Add assertions via RabbitAdmin/Management API:
+        // orders.work has x-queue-type=quorum; bindings match;
         // publish -> consume -> commit -> ack; bad payload -> DLQ.
-        // Test này chỉ là skeleton cho test context, CHƯA phải HA test.
+        // This test is only a context skeleton, NOT an HA test yet.
     }
 }
 ```
 
-**Giới hạn:** Một container RabbitMQ thường chỉ có **một node** và quorum queue 1-member không chứng minh majority failover. Với failover thực, cần staging multi-node, kill leader theo kịch bản, theo dõi publisher confirms, consumer redelivery và consistency của business DB.
+**Limitation:** A single RabbitMQ container runs only **one node**, and a 1-member quorum queue does not prove majority failover. For real failover testing, run a multi-node staging cluster, kill the leader under load, and verify publisher confirms, consumer redeliveries, and business DB consistency.
 
-### 12.2. Ma trận regression tối thiểu
+### 12.2. Minimum Regression Matrix
 
-| Test | Hành động | Kỳ vọng |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| Queue declaration | Tạo quorum queue với type/flags/policy đích. | Không có `406 PRECONDITION_FAILED`. |
-| Publish confirmed | Gửi event có correlation ID; await confirms. | Confirm/return được ghi rõ; queue nhận theo binding. |
-| Listener success | Consumer xử lý event và DB commit. | Ack sau xử lý; marker business xuất hiện. |
-| Consumer crash | Kill channel sau commit trước ack. | Redelivery không gây side effect lần hai. |
-| Poison message | Handler thất bại nhiều lần. | Retry budget và DLQ đúng; không silently drop. |
-| DLX target down | Làm target tạm không sẵn sàng. | Kết quả đúng theo at-most/at-least-once policy đã chọn. |
-| TTL/max-length | Gửi backlog có các message hết hạn/đầy queue. | Không drop ngoài hợp đồng. |
-| Federation transfer | Gửi message Blue, consumer Green nhận. | Đúng event IDs, không thất lạc; link/lag được quan sát. |
-| Shovel failure window | Đứt kết nối giữa destination confirm và source ack. | Có thể duplicate nhưng DB idempotent. |
-| Broker leader failover | Stop leader trong cluster 3 node. | Quorum còn majority có thể phục hồi; không vi phạm business invariants. |
-| Migration rollback | Đưa client về Blue ở checkpoint. | Không tạo duplicate side effect, event IDs vẫn theo dõi được. |
+| Queue declaration | Create quorum queue with target type/flags/policy. | No `406 PRECONDITION_FAILED`. |
+| Confirmed publish | Send event with correlation ID; await confirms. | Confirm/return recorded accurately; queue receives per binding. |
+| Listener success | Consumer processes event and commits DB. | ACK after commit; business marker persisted. |
+| Consumer crash | Kill channel after DB commit before ACK. | Redelivery causes zero duplicate side effects. |
+| Poison message | Handler fails repeatedly. | Retry budget and DLQ behave properly; no silent drop. |
+| DLX target down | Make target temporarily unavailable. | Outcome matches chosen at-most/at-least-once policy. |
+| TTL/max-length | Send backlog triggering expiry/queue limits. | No out-of-contract drops. |
+| Federation transfer | Publish to Blue; Green consumer receives. | Exact event IDs preserved without loss; link/lag observable. |
+| Shovel failure window | Break connection between target confirm and source ack. | Duplicates possible, yet DB stays idempotent. |
+| Broker leader failover | Stop leader in a 3-node cluster. | Quorum retains majority and recovers; business invariants hold. |
+| Migration rollback | Point clients back to Blue at checkpoint. | No duplicate side effects; event IDs remain traceable. |
 
-### 12.3. Performance và capacity test
+### 12.3. Performance and Capacity Testing
 
-Benchmark với **cùng payload size, persistence, confirms, consumer ack, retry/DLX, prefetch và workload**. Quorum queue có disk/replication costs khác mirroring; không lấy kết quả PerfTest “non-persistent/no confirm” làm bằng chứng đủ sức tải production. Đo p50/p95/p99 publish confirm, end-to-end, ready/unacked, memory/disk alarms, leader/member distribution và drain time sau burst.
+Benchmark using **identical payload sizes, persistence, confirms, consumer acks, retry/DLX, prefetch, and workload**. Quorum queues have different disk and replication costs than mirroring; never treat a "non-persistent / no-confirm" PerfTest run as proof of production capacity. Measure p50/p95/p99 publish confirm and end-to-end latencies, ready/unacked counts, memory/disk alarms, leader/member distribution, and post-burst drain time.
 
-## 13. Rollback không đơn giản là đổi lại hostname
+## 13. Rollback Is Not Simply Reverting the Hostname
 
-Blue vẫn có thể giữ các queue cũ. Tuy nhiên, sau khi producer đã chuyển tới Green, đã có event mới mà **Blue chưa từng nhận**. Nếu chỉ đổi DNS/URI về Blue:
+Blue may still hold the legacy queues. However, once producers have cut over to Green, new events exist that **Blue has never seen**. Simply flipping DNS/URIs back to Blue causes:
 
-- Các event mới ở Green có thể không tới consumer Blue.
-- Một số event đã xử lý ở Green có thể bị phát lại ở Blue.
-- Thứ tự giữa queue Blue và Green có thể thay đổi.
-- Outbox `CONFIRMED`/`UNKNOWN` cần phân biệt broker target và cutover epoch.
+- New events on Green to be missed by Blue consumers.
+- Events already processed on Green to be re-processed if also present on Blue.
+- Ordering shifts between Blue and Green queues.
+- Outbox `CONFIRMED`/`UNKNOWN` records needing to distinguish broker target and cutover epoch.
 
-### 13.1. Quy tắc rollback
+### 13.1. Rollback Rules
 
-1. Chỉ huy sự cố xác định **cutover checkpoint** (UTC, outbox sequence, event IDs, producer target).
-2. Hãm phát mới hoặc giữ outbox bền vững; không mở thêm hai đường publish tùy tiện.
-3. Đối soát **Green-only events** và business state; chọn phương án backfill sang Blue hoặc để Green drain trước.
-4. Kiểm tra không còn consumer song song tạo side effect ngoài idempotency guard.
-5. Di chuyển **event IDs chưa terminal** theo đường transfer có confirms/acks, giữ nguyên keys.
-6. Khôi phục producer/consumer Blue theo pha có canary, đo backlog và DLQ.
-7. Chỉ rollback khi **chi phí và rủi ro back-transfer** nhỏ hơn tiếp tục khắc phục Green. Có trường hợp forward-fix là lựa chọn an toàn hơn.
+1. Incident commander identifies the exact **cutover checkpoint** (UTC, outbox sequence, event IDs, producer target).
+2. Pause new publishes or hold them durably in the outbox; never open two arbitrary publish paths at once.
+3. Reconcile **Green-only events** and business state; choose between backfilling them to Blue or letting Green drain first.
+4. Verify no parallel consumers are creating side effects outside idempotency guards.
+5. Transfer **non-terminal event IDs** over a path with confirms/acks while preserving keys.
+6. Restore Blue producers/consumers in canary waves while watching backlogs and DLQs.
+7. Roll back only when the **cost and risk of back-transfer** is smaller than fixing forward on Green. Sometimes rolling forward is safer.
 
-**Không biến rollback thành hành động vô điều kiện “revert Helm values”.** Bản rollback code và trạng thái broker/data là hai lớp khác nhau.
+**Never turn rollback into an unconditional "revert Helm values".** Code rollback and broker/data state live at two different layers.
 
-## 14. Go/No-Go checklist cho migration
+## 14. Migration Go/No-Go Checklist
 
-| Cổng quyết định | GO khi | NO-GO khi |
+| Decision Gate | GO When | NO-GO When |
 | --- | --- | --- |
-| Inventory | Có danh sách queue/vhost/policy, owner và mục đích. | Không rõ policy `ha-mode` đang match queue nào. |
-| Queue design | Tất cả queue được phân loại quorum/classic/stream. | Có queue exclusive/transient bị đổi sang quorum không có giải thích. |
-| Green capacity | Cluster khỏe, member/quorum placement đúng và disk I/O đủ. | Memory/disk alarm hoặc không đủ majority. |
-| Definitions | Transform sạch legacy keys, export/import review thành công. | Import policy không được hỗ trợ hoặc queue type sai. |
-| Message transfer | Federation/Shovel links khỏe, source/dest theo dõi được. | Không phân biệt metadata import với backlog transfer. |
-| App compatibility | Spring Boot/AMQP config, auth/TLS, publisher confirms và listener ack PASS. | 406, 403, 404, converter/schema errors hoặc global prefetch lỗi. |
-| Reliability | Idempotency/transaction test và DLQ/TTL/limit test PASS. | Có message drop hoặc duplicate side effect không giải thích được. |
-| Cutover | Canary, cohort event IDs và rollback checkpoint rõ. | Không có người phê duyệt hoặc không thể xác định event đã xử lý. |
-| Recovery | Ready/unacked/outbox age/DLQ và p99 ở ngưỡng SLO. | Backlog tăng không kiểm soát sau mở lưu lượng. |
+| Inventory | Complete list of queues/vhosts/policies, owners, and purposes. | Unclear which queues are matched by `ha-mode` policies. |
+| Queue design | Every queue classified as quorum/classic/stream. | Exclusive/transient queues blindly converted to quorum. |
+| Green capacity | Cluster healthy, member/quorum placement verified, sufficient disk I/O. | Memory/disk alarms or insufficient majority. |
+| Definitions | Legacy keys cleanly transformed; export/import diffs reviewed. | Unsupported policy imports or wrong queue types. |
+| Message transfer | Federation/Shovel links healthy; source/dest observable. | Metadata import confused with backlog transfer. |
+| App compatibility | Spring Boot/AMQP config, auth/TLS, publisher confirms, and listener ACKs PASS. | 406, 403, 404, converter/schema errors, or global prefetch errors. |
+| Reliability | Idempotency/transaction tests and DLQ/TTL/limit tests PASS. | Unexplained message drops or duplicate side effects. |
+| Cutover | Canary, cohort event IDs, and rollback checkpoints defined. | No approver or impossible to identify processed events. |
+| Recovery | Ready/unacked/outbox age/DLQ and p99 within SLOs. | Backlog grows uncontrollably after opening traffic. |
 
-### 14.1. Mẫu kết quả kiểm tra
+### 14.1. Sample Verification Report
 
 ```text
 MIGRATION ID: RMQ-CMQ-TO-QQ-YYYYMMDD
@@ -909,109 +909,109 @@ ROLLBACK CHECKPOINT: ...
 GO/NO-GO APPROVED BY: ...
 ```
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Hành động đúng |
+| Symptom | Likely Cause | Correct Action |
 | --- | --- | --- |
-| RabbitMQ 4.x có queue classic nhưng không replica. | Mirroring đã bị loại bỏ, không tự chuyển queue sang quorum. | Xác định queue cần HA, thực hiện migration. |
-| Import definitions thất bại vì `ha-mode`. | Legacy policy chưa được transform. | Dùng `rabbitmqadmin` v2 transformations, review diff. |
-| Queue chuyển type gặp `406 inequivalent arg`. | Redeclare queue classic cùng tên thành quorum. | Tạo queue mới/vhost/cluster mới, không delete dữ liệu. |
-| Consumer `ACCESS_REFUSED` trên Green. | Thiếu quyền read hoặc sai vhost. | Provision credentials/ACL đúng. |
-| Producer confirm ACK nhưng queue không nhận. | Routing key/binding sai hoặc unroutable. | Bật mandatory returns, kiểm tra topology. |
-| Federation link healthy nhưng Blue depth còn cao. | Federation chuyển trên nhu cầu consumer hoặc còn backlog. | Đo consumer drain, source/dest, policy và lag. |
-| Shovel chuyển message hai lần. | Crash sau destination confirm trước source ack. | Event ID, idempotent consumer; đây là failure window cần chịu được. |
-| Queue mới không có DLQ. | Import thiếu DLX policy/route. | Khai báo DLX/binding/limit đúng, test poison. |
-| Poison message bỗng biến mất. | Quorum delivery limit hoặc TTL/overflow khác Blue. | Kiểm tra effective policy và terminal DLQ. |
-| Queue Green không có quorum thực. | Chỉ có một member hoặc member placement không phù hợp. | Inventory members/leader/failure domains, sửa ở staging. |
-| Consumer hiệu năng thấp sau cutover. | Prefetch/DB/replication/disk IOPS khác. | Đo lại bottleneck thay vì tăng concurrency vô hạn. |
-| Rollback có missing events. | Event mới chỉ nằm ở Green, Blue không biết. | Theo checkpoint, backfill/reconcile trước rollback. |
-| Nhiều ứng dụng cùng khai báo queue khác type. | `RabbitAdmin` không có ownership/scope. | Provisioner riêng, `dynamic=false` runtime, kiểm tra bean admin. |
-| Bản mới lỗi global QoS. | Quorum không hỗ trợ global prefetch semantics cũ. | Chuyển về per-consumer prefetch và test. |
+| RabbitMQ 4.x has classic queues with no replicas. | Mirroring was removed; queues do not auto-convert to quorum. | Identify queues needing HA and execute migration. |
+| Definitions import fails on `ha-mode`. | Legacy policies were not transformed. | Use `rabbitmqadmin` v2 transformations and review diff. |
+| Queue type change hits `406 inequivalent arg`. | Redeclaring an existing classic queue as quorum under the same name. | Create a new queue/vhost/cluster; do not delete data. |
+| Consumer gets `ACCESS_REFUSED` on Green. | Missing `read` permission or wrong vhost. | Provision proper credentials/ACLs. |
+| Producer confirms ACK yet queue stays empty. | Wrong routing key/binding or unroutable publish. | Enable mandatory returns and inspect topology. |
+| Federation link healthy yet Blue depth stays high. | Federation pulls on consumer demand or backlog remains. | Measure consumer drain, source/dest, policies, and lag. |
+| Shovel transfers a message twice. | Crash between destination confirm and source ack. | Event IDs + idempotent consumers; normal failure window to tolerate. |
+| New queue has no DLQ. | Missing DLX policy/route after import. | Declare proper DLX/binding/limit and test poison handling. |
+| Poison messages suddenly disappear. | Quorum delivery limit or TTL/overflow differs from Blue. | Inspect effective policy and terminal DLQ. |
+| Green queue lacks true quorum. | Only one member or bad member placement. | Audit members/leaders/failure domains and fix in staging. |
+| Low consumer throughput after cutover. | Different prefetch/DB/replication/disk I/O profile. | Measure the real bottleneck instead of raising concurrency blindly. |
+| Rollback reveals missing events. | New events existed only on Green, unknown to Blue. | Use checkpoints and backfill/reconcile before rolling back. |
+| Multiple apps declare same queue with different types. | Unscoped `RabbitAdmin` ownership. | Dedicated provisioner, `dynamic=false` at runtime, audit admin beans. |
+| New version fails on global QoS. | Quorum does not support legacy global prefetch semantics. | Switch to per-consumer prefetch and test. |
 
-## 16. Bài thực hành
+## 16. Hands-On Labs
 
-### Bài A — Phân loại queue từ policies
+### Lab A — Classifying Queues from Policies
 
-Giả sử vhost `/orders` có `orders.work`, `orders.dead` và `reply.temp.*` cùng match policy `ha-mode=all`. Hãy lập bảng nguồn/đích, phân loại quorum/classic, giải thích vì sao reply queue không nên thành quorum chỉ vì policy match.
+Suppose vhost `/orders` has `orders.work`, `orders.dead`, and `reply.temp.*` all matched by `ha-mode=all`. Build a source/target table classifying quorum vs. classic, and explain why reply queues should not become quorum queues merely because a policy matched them.
 
-### Bài B — Blue-green metadata
+### Lab B — Blue-Green Metadata
 
-1. Trên môi trường RabbitMQ 3.13 thử nghiệm, tạo policy `ha-mode` và queue phù hợp.
-2. Dùng `rabbitmq-diagnostics` để liệt kê legacy policies.
-3. Export definitions bằng `rabbitmqadmin` v2 với hai transformation đã học.
-4. Review JSON: queue type, bindings, DLX, không còn legacy keys; không chứa messages.
-5. Import vào broker Green 4.x thử nghiệm; kiểm tra queue type và policy.
+1. On a test RabbitMQ 3.13 environment, create an `ha-mode` policy and matching queues.
+2. Run `rabbitmq-diagnostics` to list legacy policies.
+3. Export definitions using `rabbitmqadmin` v2 with the two transformations covered.
+4. Review the JSON: queue types, bindings, DLX, zero legacy keys, and no messages included.
+5. Import into a test Green 4.x broker and verify queue types and policies.
 
-### Bài C — Chuyển backlog có idempotency
+### Lab C — Idempotent Backlog Transfer
 
-1. Publish 100 event với `eventId` duy nhất vào Blue, lưu accepted list.
-2. Thiết lập Queue Federation **hoặc** Shovel trên staging, không dùng cả hai nếu chưa có plan rõ.
-3. Chạy consumer Green, kiểm tra số unique processed IDs.
-4. Chủ động làm mất connection gần thời điểm transfer confirm/ack.
-5. Đối soát missing/duplicates và chứng minh business side effect mỗi event không lặp.
+1. Publish 100 events with unique `eventId`s to Blue and save the accepted list.
+2. Configure Queue Federation **or** Shovel on staging (never both without an explicit plan).
+3. Start Green consumers and verify unique processed ID counts.
+4. Deliberately drop connections near transfer confirm/ack boundaries.
+5. Reconcile missing/duplicate counts and prove each event's business side effect ran once.
 
-### Bài D — Spring AMQP compatibility
+### Lab D — Spring AMQP Compatibility
 
-1. Provision queue quorum bằng `QueueBuilder.quorum()` ở Green.
-2. Chạy producer với publisher confirms/returns và listener ở `AUTO` ack mode.
-3. Gửi payload đúng, payload lỗi để thử DLX; quan sát `ready/unacked`.
-4. Dùng một consumer cũ có `globalQos` trong integration test để quan sát lỗi thực, sau đó sửa sang per-consumer.
-5. So throughput/latency với Blue trên cùng workload/bảo đảm persistence.
+1. Provision quorum queues with `QueueBuilder.quorum()` on Green.
+2. Run a producer with publisher confirms/returns and a listener in `AUTO` ack mode.
+3. Send valid payloads and bad payloads to exercise DLX; observe `ready/unacked`.
+4. Run a legacy consumer using `globalQos` in an integration test to observe the real error, then switch to per-consumer prefetch.
+5. Compare throughput/latency against Blue under identical workload and persistence guarantees.
 
-### Bài E — Rollback drill
+### Lab E — Rollback Drill
 
-Chuyển vài event thử sang Green rồi giả lập quyết định rollback. Liệt kê Green-only events, xây script đối soát và chứng minh việc chỉ đổi broker URL về Blue là chưa đủ.
+Send a few test events to Green, then simulate a rollback decision. List Green-only events, write a reconciliation script, and demonstrate why merely reverting the broker URL back to Blue is insufficient.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. RabbitMQ 4.0 loại bỏ **classic queues** hay chỉ loại bỏ **classic queue mirroring**?
-2. Các key policy nào là dấu vết của mirroring cũ?
-3. Vì sao đổi `x-queue-type` trên queue classic hiện hữu không chuyển dữ liệu thành quorum?
-4. Quorum queue dựa trên cơ chế replication nào và đa số trong 3 members là bao nhiêu?
-5. Tại sao không nên convert mọi reply queue sang quorum?
-6. Export/import definitions có chuyển cả messages không?
-7. RabbitMQ 3.13 có lệnh nào phát hiện legacy mirroring policies?
-8. Vì sao Queue Federation trong blue-green thường chuyển consumer trước publisher?
-9. Khi nào dùng Shovel, và tại sao nó vẫn có thể làm message duplicate?
-10. `spring.rabbitmq.dynamic=false` có bảo đảm không còn `RabbitAdmin` tự định nghĩa không?
-11. Vì sao publisher confirm và consumer ack phải được theo dõi riêng?
-12. Điều gì có thể thay đổi ở poison message khi chuyển sang quorum queue trong RabbitMQ 4.x?
-13. Tại sao không nên tắt `delivery-limit` chỉ để bắt chước 3.13?
-14. Nếu DLX ở quorum dùng at-least-once, còn có thể xảy ra duplicate message ở target không?
-15. Vì sao quy trình rollback phải xét Green-only events?
-16. Tại sao kiểm thử một quorum queue trên 1-node Testcontainers không chứng minh HA?
-17. Trong cutover, tại sao đối soát theo `eventId` đáng tin hơn tổng số message?
-18. Khi đã chuyển hết sang Green, cần dọn những gì?
+1. Did RabbitMQ 4.0 remove **classic queues**, or only **classic queue mirroring**?
+2. Which policy keys indicate legacy mirroring?
+3. Why does changing `x-queue-type` on an existing classic queue not convert its data into a quorum queue?
+4. What replication mechanism do quorum queues use, and what is the majority for 3 members?
+5. Why should you not convert every reply queue to a quorum queue?
+6. Does exporting/importing definitions also transfer queued messages?
+7. Which RabbitMQ 3.13 commands detect legacy mirroring policies?
+8. Why does Queue Federation in blue-green typically migrate consumers before publishers?
+9. When is Shovel used, and why can it still produce duplicate messages?
+10. Does `spring.rabbitmq.dynamic=false` guarantee no custom `RabbitAdmin` beans exist?
+11. Why must publisher confirms and consumer ACKs be tracked separately?
+12. What can change for poison messages when moving to quorum queues in RabbitMQ 4.x?
+13. Why should you not disable `delivery-limit` just to imitate 3.13?
+14. If quorum DLX uses `at-least-once`, can duplicate messages still appear at the target?
+15. Why must rollback procedures account for Green-only events?
+16. Why does testing a quorum queue on a 1-node Testcontainers instance not prove HA?
+17. During cutover, why is reconciling by `eventId` more trustworthy than total message counts?
+18. Once fully cut over to Green, what must be cleaned up?
 
-**Gợi ý đáp án:** (1) Chỉ mirroring; classic nonreplicated vẫn hỗ trợ. (2) `ha-mode`, `ha-params`, `ha-sync-mode`, `ha-promote-*`, `ha-sync-batch-size`. (3) Queue type bất biến và storage khác. (4) Raft, majority 2/3. (5) Queue tạm/exclusive/high churn không phù hợp. (6) Không, definitions chỉ metadata. (7) `check_if_cluster_has_classic_queue_mirroring_policy` và `list_policies_with_classic_queue_mirroring`. (8) Green consumer kéo backlog Blue qua federation trước khi producer đổi đích. (9) Khi cần chuyển backlog; crash giữa confirm đích và ack nguồn gây transfer lặp. (10) Không. (11) Broker nhận publish khác consumer hoàn tất. (12) Delivery limit, DLX, retry semantics. (13) Tránh poison hot loop/làm mất bảo vệ. (14) Có. (15) Blue chưa nhận event phát sau cutover. (16) Không có majority failover giữa các node. (17) Tổng bằng nhau vẫn có thể mất 1 event và xử lý trùng event khác. (18) Temporary federation/override/blanket policies, links, Shovel và Blue theo checkpoint/approval.
+**Suggested Answers:** (1) Only mirroring; non-replicated classic queues remain supported. (2) `ha-mode`, `ha-params`, `ha-sync-mode`, `ha-promote-*`, `ha-sync-batch-size`. (3) Queue types are immutable and storage differs. (4) Raft; majority is 2/3. (5) Transient/exclusive/high-churn queues are unsuitable. (6) No, definitions hold metadata only. (7) `check_if_cluster_has_classic_queue_mirroring_policy` and `list_policies_with_classic_queue_mirroring`. (8) Green consumers pull Blue backlog over federation before producers switch targets. (9) For explicit backlog transfer; crashing between target confirm and source ack causes duplicate transfer. (10) No. (11) Broker publish acceptance differs from consumer completion. (12) Delivery limit, DLX, and retry semantics. (13) Prevents poison hot loops and loss of protection. (14) Yes. (15) Blue never received events published after cutover. (16) No multi-node majority failover occurs. (17) Equal totals can mask 1 lost event plus 1 duplicated event. (18) Temporary federation/override/blanket policies, links, Shovel, and Blue per checkpoint/approval.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Classic queue mirroring không còn được hỗ trợ từ RabbitMQ 4.0**, nhưng classic queue vẫn tồn tại dưới dạng **không replicated**. Với ứng dụng Spring AMQP cần HA và data safety, hướng phổ biến là chuyển work queues sang **quorum queues**; một số workload tạm có thể giữ classic và một số event log nên cân nhắc Streams.
+**Classic queue mirroring is no longer supported starting in RabbitMQ 4.0**, though classic queues remain available as **non-replicated**. For Spring AMQP applications requiring HA and data safety, the standard path is migrating work queues to **quorum queues**; temporary workloads may stay classic, and certain event logs warrant evaluating Streams.
 
-Để nâng cấp an toàn:
+To upgrade safely:
 
-1. **Kiểm kê** policies `ha-*`, trạng thái mirrors, vhost/queue/consumer và các tính năng không tương thích.
-2. **Phân loại** queue nào cần quorum, queue nào giữ classic, trường hợp nào cần redesign stream.
-3. **Chuẩn bị Green** và export/import definitions có transformation, hiểu rằng **metadata không bao gồm messages**.
-4. **Chuyển backlog** bằng Queue Federation/Shovel theo kế hoạch; trong luồng federation hiện đại, chuyển **consumer trước producer**.
-5. **Cập nhật Spring AMQP**: topology owner rõ ràng, `QueueBuilder.quorum()` ở tài nguyên mới, confirms/returns, ack sau DB commit, idempotency và policy DLX/delivery limit phù hợp.
-6. **Đối soát event IDs**, diễn tập failover/rollback và chỉ dọn Blue sau khi mọi điều kiện GO/NO-GO đạt yêu cầu.
+1. **Inventory** `ha-*` policies, mirror health, vhosts/queues/consumers, and incompatible features.
+2. **Classify** which queues need quorum, which stay classic, and where stream redesign fits.
+3. **Provision Green** and export/import definitions with transformations, recognizing **metadata excludes messages**.
+4. **Transfer backlogs** with planned Queue Federation or Shovel; in modern federation flows, migrate **consumers before producers**.
+5. **Update Spring AMQP**: clear topology ownership, `QueueBuilder.quorum()` for new resources, confirms/returns, ACK after DB commit, idempotency, and matching DLX/delivery-limit policies.
+6. **Reconcile event IDs**, rehearse failover/rollback, and decommission Blue only after all GO/NO-GO gates pass.
 
-Mục tiêu không đơn thuần loại bỏ cảnh báo legacy policy: đó là **giữ nguyên hợp đồng nghiệp vụ và tính toàn vẹn của message** khi thay cả cơ chế replication lẫn phiên bản RabbitMQ.
+The goal is not merely silencing legacy policy warnings: it is **preserving business contracts and message integrity** across both a replication-model change and a RabbitMQ version upgrade.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Classic Queue Mirroring (RabbitMQ 3.13, Deprecated)](https://www.rabbitmq.com/docs/3.13/ha): `ha-mode`, mirroring policies và giới hạn cơ chế cũ.
-- [RabbitMQ — Deprecated Features List](https://www.rabbitmq.com/release-information/deprecated-features-list): xác nhận classic queue mirroring bị loại khỏi RabbitMQ 4.0.
-- [RabbitMQ — Migrating from Classic Mirrored Queues to Quorum Queues in 2025](https://www.rabbitmq.com/blog/2025/07/29/latest-benefits-of-rmq-and-migrating-to-qq-along-the-way): hướng dẫn `rabbitmqadmin` v2, export transformation, Blue/Green, Queue Federation và cleanup.
-- [RabbitMQ 3.13 — Migration to Quorum Queues](https://www.rabbitmq.com/docs/3.13/migrate-mcq-to-qq): diagnostics cho mirror policies, compatibility checklist và các migration paths.
-- [RabbitMQ — Upgrading RabbitMQ 4.0](https://www.rabbitmq.com/docs/4.0/upgrade): đường upgrade 3.13 → 4.0, stable feature flags, Khepri và blue-green.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, queue declaration, members, poison handling, DLX, delivery limit và version-specific behavior.
-- [RabbitMQ — Blue-Green Upgrade Strategy](https://www.rabbitmq.com/docs/blue-green-upgrade): chuyển topology, queue federation, consumer và producer.
-- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): transfer giữa broker và acknowledgement semantics.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirms, consumer acknowledgements, redelivery và unknown publish outcomes.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, bean `Declarables` và conditional declarations.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publisher confirms, returns, correlation data và routing.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ack mode, prefetch, concurrent consumers và recovery.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): broker thật trong integration tests.
+- [RabbitMQ — Classic Queue Mirroring (RabbitMQ 3.13, Deprecated)](https://www.rabbitmq.com/docs/3.13/ha): `ha-mode`, mirroring policies, and legacy limitations.
+- [RabbitMQ — Deprecated Features List](https://www.rabbitmq.com/release-information/deprecated-features-list): confirms classic queue mirroring removal in RabbitMQ 4.0.
+- [RabbitMQ — Migrating from Classic Mirrored Queues to Quorum Queues in 2025](https://www.rabbitmq.com/blog/2025/07/29/latest-benefits-of-rmq-and-migrating-to-qq-along-the-way): `rabbitmqadmin` v2, export transformations, Blue/Green, Queue Federation, and cleanup.
+- [RabbitMQ 3.13 — Migration to Quorum Queues](https://www.rabbitmq.com/docs/3.13/migrate-mcq-to-qq): mirror policy diagnostics, compatibility checklist, and migration paths.
+- [RabbitMQ — Upgrading RabbitMQ 4.0](https://www.rabbitmq.com/docs/4.0/upgrade): 3.13 → 4.0 upgrade path, stable feature flags, Khepri, and blue-green.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft replication, queue declaration, members, poison handling, DLX, delivery limit, and version-specific behavior.
+- [RabbitMQ — Blue-Green Upgrade Strategy](https://www.rabbitmq.com/docs/blue-green-upgrade): migrating topology, queue federation, consumers, and producers.
+- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): inter-broker transfer and acknowledgement semantics.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirms, consumer acknowledgements, redelivery, and unknown publish outcomes.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables` beans, and conditional declarations.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): publisher confirms, returns, correlation data, and routing.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ack modes, prefetch, concurrent consumers, and recovery.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): real broker in integration tests.

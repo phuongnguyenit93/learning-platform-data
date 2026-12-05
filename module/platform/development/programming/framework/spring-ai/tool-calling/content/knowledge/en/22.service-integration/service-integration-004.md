@@ -1,56 +1,56 @@
-# Phân biệt công cụ Java cục bộ và công cụ từ MCP server
+# Distinguishing Local Java Tools from MCP Server Tools
 
-Khi xây dựng ứng dụng Spring AI, cùng một mô hình có thể cần hai loại năng lực: gọi trực tiếp code nghiệp vụ đang nằm trong ứng dụng Java và sử dụng công cụ do một hệ thống khác cung cấp qua Model Context Protocol (MCP). Ví dụ, trợ lý chăm sóc khách hàng có thể đọc trạng thái đơn hàng bằng service nội bộ, rồi tìm chính sách đổi trả từ một MCP server quản lý tài liệu.
+When building a Spring AI application, the same model may need two kinds of capabilities: calling business code located directly inside the Java application, and using tools provided by another system over the Model Context Protocol (MCP). For example, a customer support assistant might read order status from an internal service, then look up return policies from an MCP server that manages documentation.
 
-Hai loại công cụ có cùng mục đích đối với mô hình: cung cấp tên, mô tả, JSON Schema của tham số và kết quả để mô hình quyết định khi nào cần gọi. Nhưng chúng khác nhau về nơi thực thi, vòng đời đăng ký, giao thức, độ trễ, quyền truy cập và xử lý lỗi. Hiểu rõ ranh giới này giúp chọn kiến trúc thích hợp, tránh cấp công cụ quá rộng và bảo đảm hệ thống nghiệp vụ giữ trách nhiệm thực thi.
+Both types of tools serve the same purpose for the model: they provide a name, description, parameter JSON Schema, and result so the model can decide when to call them. However, they differ in execution location, registration lifecycle, protocol, latency, access control, and error handling. Understanding this boundary helps you choose the right architecture, avoid exposing overly broad tools, and ensure the business system retains execution responsibility.
 
-Bài học tập trung vào Spring AI **2.1.0**, nơi `ChatClient` cung cấp cả tool Java cục bộ lẫn tool từ MCP server qua một hợp đồng `ToolCallback` thống nhất. Khi dùng phiên bản khác, cần kiểm tra lại tên API, starter và tùy chọn MCP theo tài liệu của chính phiên bản đó.
+This lesson focuses on Spring AI **2.1.0**, where `ChatClient` exposes both local Java tools and MCP server tools through a unified `ToolCallback` contract. When using another version, verify the API names, starters, and MCP options against that version's documentation.
 
-## Sau bài học, bạn có thể
+## After This Lesson, You Will Be Able To
 
-- Phân biệt method `@Tool`, `FunctionToolCallback` trong JVM hiện tại với tool do MCP server công bố.
-- Mô tả vai trò của MCP client, MCP server, `tools/list` và `tools/call`.
-- Hiểu cách `SyncMcpToolCallbackProvider` đưa MCP tools vào `ChatClient`.
-- Đăng ký chung local tools và MCP tools trong cùng một request.
-- Chọn transport STDIO hoặc Streamable HTTP theo cách triển khai hệ thống.
-- Phân biệt `@Tool` ở ứng dụng AI với `@McpTool` ở ứng dụng đóng vai trò MCP server.
-- Xử lý xung đột tên, độ trễ, lỗi mạng và giới hạn danh mục công cụ.
-- Bảo vệ danh tính người dùng, `ToolContext` và dữ liệu nhạy cảm khi gọi MCP server.
-- Thiết kế kiểm thử tách biệt phần local callback và phần giao tiếp MCP.
+- Distinguish in-JVM `@Tool` methods and `FunctionToolCallback` instances from tools exposed by an MCP server.
+- Describe the roles of the MCP client, MCP server, `tools/list`, and `tools/call`.
+- Understand how `SyncMcpToolCallbackProvider` brings MCP tools into `ChatClient`.
+- Register both local tools and MCP tools together in the same request.
+- Choose STDIO or Streamable HTTP transport based on your system deployment.
+- Distinguish `@Tool` in an AI application from `@McpTool` in an application acting as an MCP server.
+- Handle name collisions, latency, network failures, and tool catalog scoping.
+- Protect user identity, `ToolContext`, and sensitive data when calling an MCP server.
+- Design tests that isolate local callbacks from MCP communication.
 
-## Một điểm chung, hai nơi thực thi
+## One Common Interface, Two Execution Locations
 
-Trong Spring AI, mô hình không gọi trực tiếp method Java hay HTTP endpoint. Ứng dụng gửi định nghĩa công cụ cho model; model trả về tên công cụ cùng JSON arguments; `ToolCallingAdvisor` và `ToolCallingManager` tìm callback phù hợp và thực thi.
+In Spring AI, the model never invokes a Java method or HTTP endpoint directly. The application sends tool definitions to the model; the model returns a tool name with JSON arguments; `ToolCallingAdvisor` and `ToolCallingManager` locate the matching callback and execute it.
 
-Khác biệt lớn nhất là callback chạy công việc ở đâu:
+The biggest difference is where the callback performs the work:
 
-| Tiêu chí | Công cụ Java cục bộ | Công cụ từ MCP server |
+| Criterion | Local Java tools | MCP server tools |
 |---|---|---|
-| Nơi thực thi | Method/function trong ứng dụng Java | Process hoặc dịch vụ chạy MCP server |
-| Cách định nghĩa | `@Tool`, `MethodToolCallback`, `FunctionToolCallback` | MCP server công bố tool theo MCP schema |
-| Cách cung cấp | Object `@Tool`, `ToolCallback` hoặc provider | MCP client phát hiện tool và tạo provider callback |
-| Cách gọi nghiệp vụ | Callback gọi trực tiếp service Java | Callback chuyển thành MCP `tools/call` qua transport |
-| Đầu vào cho model | `ToolDefinition` do Spring AI tạo | `ToolDefinition` chuyển từ metadata MCP |
-| Phụ thuộc khi chạy | Bean, database, dependency của ứng dụng | Kết nối, tình trạng và quyền truy cập MCP server |
-| Độ trễ bổ sung | Chủ yếu là xử lý và I/O nghiệp vụ | Có thêm discovery/protocol/transport và server |
-| Quyền thực thi | Backend/service của ứng dụng kiểm tra | Cả MCP client và MCP server phải kiểm tra |
-| Vòng đời | Theo Spring context và callback được cung cấp | Theo connection/session, discovery và lifecycle server |
-| Cập nhật danh mục | Do code/cấu hình Java | Tool list có thể thay đổi từ MCP server |
+| Execution location | Method/function inside the Java application | Process or service running the MCP server |
+| How defined | `@Tool`, `MethodToolCallback`, `FunctionToolCallback` | MCP server publishes tools via MCP schema |
+| How provided | `@Tool` object, `ToolCallback`, or provider | MCP client discovers tools and builds callback providers |
+| How business logic is invoked | Callback calls the Java service directly | Callback translates into MCP `tools/call` over transport |
+| Input seen by model | `ToolDefinition` generated by Spring AI | `ToolDefinition` mapped from MCP metadata |
+| Runtime dependencies | Application beans, databases, dependencies | MCP server connectivity, health, and access permissions |
+| Additional latency | Primarily business processing and I/O | Includes discovery/protocol/transport and remote server |
+| Execution authorization | Checked by application backend/service | Both MCP client and MCP server must enforce checks |
+| Lifecycle | Tied to Spring context and provided callbacks | Tied to connection/session, discovery, and server lifecycle |
+| Catalog updates | Driven by Java code/configuration | Tool list can change dynamically on the MCP server |
 
-MCP không đồng nghĩa công cụ luôn chạy ở máy chủ từ xa. Với transport **STDIO**, MCP client có thể khởi chạy một process ngay trên cùng máy và giao tiếp qua standard input/output. Process đó vẫn là một MCP server tách khỏi method Java đang gọi trong JVM. Với **Streamable HTTP**, MCP server thường được triển khai như một dịch vụ qua mạng.
+MCP does not automatically mean tools run on a remote host. With **STDIO** transport, the MCP client can spawn a process on the very same machine and communicate over standard input/output. That process is still an MCP server separate from Java methods running inside the JVM. With **Streamable HTTP**, the MCP server is typically deployed as a networked service.
 
-## Luồng gọi tool của hai nguồn
+## Tool Call Flow Across Both Sources
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> C[ChatClient]
+    U[User] --> C[ChatClient]
     C --> A[ToolCallingAdvisor]
     A --> M[Chat Model]
     M -->|tool name + JSON arguments| A
     A --> TM[ToolCallingManager]
-    TM -->|Tên tool Java| L[MethodToolCallback / FunctionToolCallback]
+    TM -->|Java tool name| L[MethodToolCallback / FunctionToolCallback]
     L --> S[Java business service]
-    TM -->|Tên tool MCP| MC[MCP ToolCallback]
+    TM -->|MCP tool name| MC[MCP ToolCallback]
     MC --> CL[MCP client]
     CL -->|MCP tools/call| MS[MCP server]
     MS --> RS[Remote business service]
@@ -66,15 +66,15 @@ flowchart TD
     C --> U
 ~~~
 
-Điểm giao nhau là `ToolCallback`: callback mang `ToolDefinition` cho model và logic để thực thi khi model trả tool call. Vì vậy, `ChatClient` không cần một API chat riêng chỉ dành cho MCP. Nó có thể đưa cả hai nguồn vào một danh sách công cụ.
+The meeting point is `ToolCallback`: a callback carries a `ToolDefinition` for the model and the execution logic when the model emits a tool call. Consequently, `ChatClient` does not need a separate chat API exclusively for MCP. It can include both sources in a single tool list.
 
-Sự thống nhất này chỉ diễn ra ở **lớp gọi công cụ**. Không có nghĩa hai nguồn có cùng mức độ tin cậy, quyền truy cập hoặc chi phí thực thi.
+This unification happens only at the **tool-calling layer**. It does not mean the two sources share the same trust level, access permissions, or execution cost.
 
-## Công cụ Java cục bộ: định nghĩa và gọi trong ứng dụng
+## Local Java Tools: Defining and Invoking Inside the Application
 
-Một method `@Tool` được cung cấp bằng object Java. Spring AI đọc annotation và tham số method để tạo schema mà model nhìn thấy; khi model yêu cầu gọi tool, callback thực thi method trong ứng dụng.
+A `@Tool` method is supplied via a Java object. Spring AI inspects the annotations and method parameters to build the schema the model sees; when the model requests the tool, the callback executes the method inside the application.
 
-Ví dụ, một tool tra cứu trạng thái đơn hàng:
+For example, an order status lookup tool:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -92,10 +92,10 @@ public class LocalOrderTools {
 
     @Tool(
             name = "localOrderStatus",
-            description = "Tra cứu trạng thái đơn hàng được phép xem"
+            description = "Look up order status that the user is allowed to view"
     )
     public OrderStatus localOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         String tenantId =
@@ -110,13 +110,13 @@ public class LocalOrderTools {
 }
 ~~~
 
-Trong ví dụ này, `OrderService` và `OrderStatus` là kiểu nghiệp vụ của ứng dụng. Khi chạy, callback không cần một MCP server: nó gọi `orderService` trực tiếp trong JVM. Nhưng nếu service gọi database hoặc API ngoài, I/O đó vẫn có thể chậm hoặc thất bại.
+In this example, `OrderService` and `OrderStatus` are application business types. At runtime, the callback does not need an MCP server: it invokes `orderService` directly in the JVM. Still, if the service calls a database or external API, that I/O can still be slow or fail.
 
-Mô hình chỉ tạo `orderId` theo JSON Schema. `tenantId` và `userId` được backend cung cấp qua `ToolContext`, và service phải kiểm tra quyền xem đơn hàng trước khi trả dữ liệu.
+The model generates only `orderId` per the JSON Schema. `tenantId` and `userId` are supplied by the backend via `ToolContext`, and the service must verify permission to view the order before returning data.
 
-### Local tool từ lambda hoặc method reference
+### Local tools from a lambda or method reference
 
-Khi không muốn viết một method `@Tool`, có thể tạo callback từ function:
+When you do not want to write a `@Tool` method, you can build a callback from a function:
 
 ~~~java
 FunctionToolCallback lookupTool =
@@ -124,21 +124,21 @@ FunctionToolCallback lookupTool =
                         "lookupOrder",
                         orderQueryService::lookup
                 )
-                .description("Tra cứu trạng thái đơn hàng theo mã")
+                .description("Look up order status by code")
                 .inputType(OrderLookupRequest.class)
                 .build();
 ~~~
 
-`OrderLookupRequest` là DTO đầu vào và `orderQueryService.lookup(...)` trả DTO đồng bộ. Đây vẫn là local tool vì function được gọi trực tiếp trong ứng dụng. Việc callback truy vấn HTTP ở bên trong không biến nó thành một MCP tool; MCP là giao thức giữa một client và một MCP server, không phải cách gọi tùy ý tới một REST API.
+`OrderLookupRequest` is the input DTO and `orderQueryService.lookup(...)` returns a DTO synchronously. This is still a local tool because the function is invoked directly inside the application. Even if the callback performs an HTTP request internally, that does not turn it into an MCP tool; MCP is a protocol between a client and an MCP server, not arbitrary calls to a REST API.
 
-## Công cụ từ MCP server: phát hiện và gọi qua giao thức
+## MCP Server Tools: Discovery and Invocation Over the Protocol
 
-MCP server công bố các khả năng chuẩn hóa. Đối với tool, MCP client thường thực hiện hai bước:
+An MCP server exposes standardized capabilities. For tools, the MCP client typically executes two steps:
 
-1. **Discovery:** gọi `tools/list` để nhận danh sách tool cùng tên, mô tả và input schema.
-2. **Invocation:** gọi `tools/call` với tên tool và JSON arguments khi model yêu cầu công cụ đó.
+1. **Discovery:** calls `tools/list` to fetch the tool list with names, descriptions, and input schemas.
+2. **Invocation:** calls `tools/call` with the tool name and JSON arguments when the model requests that tool.
 
-Spring AI MCP client starter quản lý transport, client và việc chuyển MCP tools thành các callback phù hợp với Spring AI. Với client đồng bộ, starter có thể tạo bean `SyncMcpToolCallbackProvider`; với cấu hình client bất đồng bộ, provider tương ứng là `AsyncMcpToolCallbackProvider`.
+The Spring AI MCP client starter manages the transport, client, and conversion of MCP tools into Spring AI callbacks. With a synchronous client, the starter can create a `SyncMcpToolCallbackProvider` bean; with an asynchronous client configuration, the corresponding provider is `AsyncMcpToolCallbackProvider`.
 
 ~~~mermaid
 sequenceDiagram
@@ -147,28 +147,28 @@ sequenceDiagram
     participant Server as MCP Server
     participant Model as Chat Model
 
-    App->>Provider: Lấy danh sách tool dùng cho request
-    Provider->>Server: MCP tools/list (khi cần)
-    Server-->>Provider: Tool definitions và input schemas
+    App->>Provider: Get tool list for the request
+    Provider->>Server: MCP tools/list (when needed)
+    Server-->>Provider: Tool definitions and input schemas
     Provider-->>App: ToolCallbacks
     App->>Model: Chat request + tool definitions
-    Model-->>App: Tool call: tên + arguments
+    Model-->>App: Tool call: name + arguments
     App->>Provider: ToolCallback.call(input, context)
     Provider->>Server: MCP tools/call
     Server-->>Provider: CallToolResult
     Provider-->>App: Tool result
-    App->>Model: Kết quả tool để tổng hợp câu trả lời
+    App->>Model: Tool result to synthesize the answer
 ~~~
 
-Callback MCP là adapter ở phía ứng dụng AI. Nó không tự di chuyển code của MCP server sang JVM hiện tại. MCP server vẫn kiểm soát handler, quyền truy cập và kết quả thực thi của mình.
+An MCP callback is an adapter on the AI application side. It does not move the MCP server's code into the current JVM. The MCP server retains control over its handlers, access checks, and execution results.
 
-MCP cũng hỗ trợ *resources* và *prompts*; đây là các loại khả năng khác trong giao thức. Đưa một `ToolCallbackProvider` vào `ChatClient.tools(...)` là cung cấp **tools**, không đồng nghĩa tự đưa mọi resource hoặc prompt MCP vào nội dung chat.
+MCP also supports *resources* and *prompts*; these are separate capability types in the protocol. Passing a `ToolCallbackProvider` to `ChatClient.tools(...)` supplies **tools**—it does not automatically inject all MCP resources or prompts into chat messages.
 
-## Cấu hình Spring AI làm MCP client
+## Configuring Spring AI as an MCP Client
 
-### Thêm MCP client starter
+### Adding the MCP client starter
 
-Với Maven, thêm dependency MCP client trong ứng dụng sử dụng tool:
+With Maven, add the MCP client dependency to the application consuming the tools:
 
 ~~~xml
 <dependency>
@@ -177,11 +177,11 @@ Với Maven, thêm dependency MCP client trong ứng dụng sử dụng tool:
 </dependency>
 ~~~
 
-Dependency và phiên bản Spring AI cần được quản lý nhất quán với Spring AI BOM của dự án. Starter chuẩn hỗ trợ STDIO và các transport HTTP dùng JDK HttpClient. Nếu ứng dụng muốn WebFlux transport cho SSE/Streamable HTTP, dùng `spring-ai-starter-mcp-client-webflux` tương ứng.
+Dependencies and the Spring AI version should be managed consistently via the project's Spring AI BOM. The standard starter supports STDIO and HTTP transports backed by the JDK `HttpClient`. If the application wants a WebFlux transport for SSE/Streamable HTTP, use `spring-ai-starter-mcp-client-webflux` instead.
 
-### Cấu hình một kết nối Streamable HTTP
+### Configuring a Streamable HTTP connection
 
-Ví dụ `application.yml` cho một MCP server quản lý tài liệu tri thức:
+Example `application.yml` for an MCP server managing knowledge documents:
 
 ~~~yaml
 spring:
@@ -200,15 +200,15 @@ spring:
               endpoint: /mcp
 ~~~
 
-`https://mcp.internal.example` chỉ là địa chỉ minh họa; cần thay bằng MCP server thật và cấu hình xác thực cho môi trường triển khai. Trong ví dụ này, `knowledge` là tên kết nối trong Spring AI, `/mcp` là endpoint HTTP của server.
+`https://mcp.internal.example` is only an illustrative address; replace it with your real MCP server and configure authentication for your deployment environment. In this example, `knowledge` is the connection name in Spring AI, and `/mcp` is the server's HTTP endpoint.
 
-`spring.ai.mcp.client.type` có thể là `SYNC` hoặc `ASYNC` nhưng starter yêu cầu các client cùng một loại; không phối hợp cả hai loại trong cùng cấu hình tự động. Với `SYNC`, dùng `SyncMcpToolCallbackProvider` để tích hợp tool; dùng `ASYNC` khi ứng dụng được cấu hình tương ứng và muốn `AsyncMcpToolCallbackProvider`.
+`spring.ai.mcp.client.type` can be `SYNC` or `ASYNC`, but the starter requires clients to share the same type; do not mix both types in the same auto-configuration. With `SYNC`, use `SyncMcpToolCallbackProvider` to integrate tools; use `ASYNC` when the application is configured accordingly and wants `AsyncMcpToolCallbackProvider`.
 
-`spring.ai.mcp.client.request-timeout` giới hạn thời gian request MCP theo client. Nó không tự giới hạn toàn bộ vòng tool calling gồm nhiều lần gọi model và nhiều tool.
+`spring.ai.mcp.client.request-timeout` bounds the duration of a per-client MCP request. It does not automatically bound the entire tool-calling loop spanning multiple model turns and multiple tools.
 
-### STDIO dùng cho process cục bộ
+### STDIO for local processes
 
-Nếu MCP server được đóng gói thành một chương trình riêng, ứng dụng có thể khởi chạy bằng STDIO:
+If the MCP server is packaged as a standalone program, the application can launch it via STDIO:
 
 ~~~yaml
 spring:
@@ -225,17 +225,17 @@ spring:
                 - /opt/mcp/knowledge-server.jar
 ~~~
 
-Ở đây MCP server chạy như một process được gọi qua stdin/stdout. Nó có thể nằm trên cùng máy với ứng dụng nhưng không phải một Spring bean mà local `@Tool` gọi trực tiếp.
+Here, the MCP server runs as a child process invoked over stdin/stdout. It may reside on the same machine as the application, yet it is not a Spring bean called directly by a local `@Tool`.
 
-Trên Windows, các lệnh dạng `npx.cmd` hoặc `npm.cmd` cần chạy qua wrapper `cmd.exe /c` do cách Java `ProcessBuilder` khởi chạy file batch. Không tự thêm `cmd.exe` cho một executable Java thông thường.
+On Windows, commands like `npx.cmd` or `npm.cmd` need to run through a `cmd.exe /c` wrapper because of how Java's `ProcessBuilder` launches batch files. Do not unnecessarily wrap a standard Java executable with `cmd.exe`.
 
-Với STDIO, cần kiểm soát đường dẫn executable, quyền của process và các thư mục mà server được phép đọc/ghi. Không cho model hoặc input của người dùng tự chọn lệnh shell để chạy MCP server.
+With STDIO, tightly control the executable path, process privileges, and directories the server is allowed to read or write. Never let the model or user input choose shell commands to launch an MCP server.
 
-## Đưa MCP tools vào ChatClient
+## Supplying MCP Tools to ChatClient
 
-Spring AI tự động cấu hình MCP client và provider khi starter đã bật, nhưng **không tự gắn toàn bộ MCP tools vào mọi ChatClient**. Danh sách MCP tools có thể phải được lấy từ server qua mạng; ứng dụng cần chọn rõ khi nào provider được sử dụng.
+Spring AI auto-configures the MCP client and provider when the starter is enabled, but **does not automatically attach all MCP tools to every ChatClient**. The MCP tool list may need to be fetched over the network; the application should explicitly decide when the provider is used.
 
-Ví dụ một service dùng cả tool cục bộ và MCP tool:
+Example of a service using both local tools and MCP tools:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -281,11 +281,11 @@ public class AssistantService {
 }
 ~~~
 
-`CurrentUser` là kiểu minh họa cho danh tính được backend xác thực. Khi request cần tra cứu đơn hàng, model có thể chọn `localOrderStatus`. Khi cần tìm tài liệu, model có thể chọn tool được công bố từ MCP server `knowledge`. `ToolCallingAdvisor` điều phối cả hai thông qua danh sách callback của request.
+`CurrentUser` is an illustrative type for a backend-authenticated identity. When a request needs order lookup, the model can pick `localOrderStatus`. When it needs documentation lookup, the model can pick the tool exposed by the `knowledge` MCP server. `ToolCallingAdvisor` orchestrates both via the request's callback list.
 
-Trong cấu hình Spring AI 2.1.0, phương thức `.tools(...)` có thể nhận object chứa `@Tool`, `ToolCallback` và `ToolCallbackProvider`, đồng thời hỗ trợ kết hợp nhiều nguồn trong cùng request. Phải bảo đảm tên tool sau khi hợp nhất không trùng nhau.
+In Spring AI 2.1.0, `.tools(...)` accepts objects with `@Tool` methods, `ToolCallback` instances, and `ToolCallbackProvider` instances, supporting combining multiple sources in the same request. Ensure that tool names do not collide after merging.
 
-Nếu MCP tools thực sự phù hợp với **mọi** request dùng cùng ChatClient, có thể dùng:
+If MCP tools genuinely apply to **every** request using the same `ChatClient`, you can write:
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel)
@@ -293,19 +293,19 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Với công cụ ghi dữ liệu hoặc công cụ có quyền nhạy cảm, thường nên chọn theo từng request sau khi xác định user, tenant và nghiệp vụ. Chỉ đặt vào `defaultTools(...)` những công cụ phù hợp với mọi người dùng của client đó.
+For data-mutating tools or tools with sensitive privileges, it is usually better to select them per request after determining the user, tenant, and business context. Only place tools appropriate for every user of that client into `defaultTools(...)`.
 
-### Vì sao cần truyền provider thay vì lưu danh sách callback một lần?
+### Why pass the provider instead of caching the callback list once?
 
-Provider có thể lấy danh sách tool từ MCP server lúc request cần dùng. Không nên gọi `mcpTools.getToolCallbacks()` ở startup rồi lưu mãi trong một bean nếu danh sách tool, credential hoặc client scope có thể thay đổi theo request.
+The provider can resolve the tool list from the MCP server when a request needs it. Avoid calling `mcpTools.getToolCallbacks()` at startup and caching it permanently in a bean if the tool catalog, credentials, or client scope can vary by request.
 
-Điều này đặc biệt quan trọng với kết nối theo protocol MCP mới có `client-scope=PER_REQUEST`. Các callback lấy ra từ một lần resolve có thể gắn với client và danh tính của chính lần đó. Truyền provider cho `ChatClient` để Spring AI resolve theo thời điểm và phạm vi thích hợp.
+This is especially important with the newer MCP protocol connections using `client-scope=PER_REQUEST`. Callbacks resolved in a given call may be bound to that specific client and identity. Pass the provider to `ChatClient` so Spring AI resolves callbacks at the right time and scope.
 
-## Khi bạn là bên cung cấp MCP server
+## When You Are the MCP Server Provider
 
-Ứng dụng Java có thể đứng ở phía **server** để công bố công cụ cho các ứng dụng AI khác. Đó là trách nhiệm khác với việc viết local `@Tool`.
+A Java application can sit on the **server** side to expose tools to other AI applications. That is a different responsibility from writing a local `@Tool`.
 
-Ví dụ Maven dependency cho MCP server WebMVC:
+Example Maven dependency for a WebMVC MCP server:
 
 ~~~xml
 <dependency>
@@ -314,7 +314,7 @@ Ví dụ Maven dependency cho MCP server WebMVC:
 </dependency>
 ~~~
 
-Trong ứng dụng server, dùng `@McpTool` và `@McpToolParam`:
+In the server application, use `@McpTool` and `@McpToolParam`:
 
 ~~~java
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -331,47 +331,47 @@ public class KnowledgeMcpTools {
 
     @McpTool(
             name = "searchKnowledge",
-            description = "Tìm tài liệu hướng dẫn nghiệp vụ"
+            description = "Search business guide documents"
     )
     public List<DocumentHit> searchKnowledge(
-            @McpToolParam(description = "Cụm từ cần tìm") String query) {
+            @McpToolParam(description = "Search query phrase") String query) {
         return knowledgeService.search(query);
     }
 }
 ~~~
 
-`KnowledgeService` và `DocumentHit` là kiểu ví dụ. Spring AI MCP server starter phát hiện bean có annotation MCP, tạo tool schema và đăng ký handler phía server. MCP client khác có thể discover và gọi tool này qua protocol/transport được cấu hình.
+`KnowledgeService` and `DocumentHit` are illustrative types. The Spring AI MCP server starter detects beans with MCP annotations, generates tool schemas, and registers server-side handlers. Other MCP clients can discover and invoke this tool via the configured protocol/transport.
 
-Chú ý:
+Note:
 
-- `@Tool` khai báo method cho **Spring AI ChatClient** sử dụng cục bộ.
-- `@McpTool` khai báo method của **MCP server** để client bên ngoài discover và gọi.
-- Cùng một lớp nghiệp vụ có thể được bọc bởi cả hai adapter nếu cần, nhưng mỗi adapter phải được cấu hình và phân quyền theo phạm vi của mình.
-- Đặt annotation `@Tool` vào một Spring bean không tự tạo MCP endpoint công khai.
+- `@Tool` declares a method for local use by **Spring AI ChatClient**.
+- `@McpTool` declares an **MCP server** method for external clients to discover and call.
+- The same business class can be wrapped by both adapters if needed, but each adapter must be configured and authorized within its own scope.
+- Putting `@Tool` on a Spring bean does not automatically create a public MCP endpoint.
 
-Một server HTTP MCP cần cấu hình protocol phù hợp, ví dụ `STREAMABLE` cho phiên bản starter hỗ trợ, cùng security boundary của HTTP endpoint. Starter MCP server không tự cấp đầy đủ authentication/authorization cho endpoint HTTP; hãy dùng Spring Security hoặc gateway và kiểm tra quyền tại service.
+An HTTP MCP server needs an appropriate protocol configuration—such as `STREAMABLE` where supported by the starter version—along with an HTTP endpoint security boundary. The MCP server starter does not automatically provide complete authentication/authorization for HTTP endpoints; use Spring Security or an API gateway and enforce permissions in the service.
 
-Từ Spring AI 2.0, MCP annotation được đưa vào package `org.springframework.ai.mcp.annotation.*`. Code cũ dùng `org.springaicommunity.mcp.annotation.*` cần cập nhật import khi nâng cấp lên 2.x.
+Starting in Spring AI 2.0, MCP annotations moved into the `org.springframework.ai.mcp.annotation.*` package. Older code using `org.springaicommunity.mcp.annotation.*` must update imports when upgrading to 2.x.
 
-## Khác biệt quan trọng về bảo mật
+## Important Security Differences
 
-### Model không phải người thực thi có quyền
+### The model is not an authorized executor
 
-Model chỉ quyết định **yêu cầu** gọi một tool từ những định nghĩa ứng dụng cung cấp. Nó không có quyền tự chạy method Java hoặc gửi `tools/call` đến MCP server. Ứng dụng AI quyết định tool nào được cung cấp, còn backend/service chịu trách nhiệm kiểm tra quyền, xác thực đầu vào và giới hạn side effect.
+The model only decides to **request** a tool call from the definitions provided by the application. It has no authority to directly run a Java method or send `tools/call` to an MCP server. The AI application decides which tools are provided, while the backend/service is responsible for checking permissions, validating inputs, and bounding side effects.
 
-Với local tool, kiểm tra quyền trong service gọi trực tiếp. Với MCP tool, có thêm một ranh giới trust: MCP client chuyển yêu cầu đến MCP server, vì vậy server cũng phải xác thực caller và áp dụng authorization cho tài nguyên của mình.
+With local tools, permissions are checked directly in the invoked service. With MCP tools, there is an additional trust boundary: the MCP client forwards the request to the MCP server, so the server must also authenticate the caller and enforce authorization on its own resources.
 
-Không dựa vào prompt như “chỉ gọi tool này khi được phép” để thay thế kiểm tra quyền. Mọi yêu cầu gọi tool cần được xem là đầu vào không đáng tin cho đến khi backend kiểm tra.
+Never rely on prompt instructions like "only call this tool when authorized" as a substitute for permission checks. Every tool call request must be treated as untrusted input until verified by the backend.
 
-### ToolContext được xử lý khác khi qua MCP
+### ToolContext is handled differently over MCP
 
-Đối với local `@Tool`, `ToolContext` chứa dữ liệu nội bộ do ứng dụng cung cấp; nó không xuất hiện trong tool definition hay JSON arguments mà model tạo.
+For a local `@Tool`, `ToolContext` carries internal application-supplied data; it does not appear in the tool definition or JSON arguments generated by the model.
 
-Nhưng với MCP client starter, bộ chuyển đổi mặc định `ToolContextToMcpMetaConverter.defaultConverter()` có thể đưa các entry của `ToolContext` sang `_meta` của MCP `tools/call` (trừ key trao đổi nội bộ và các giá trị null). Nghĩa là dữ liệu **không gửi cho model** vẫn có thể được gửi tới **MCP server**.
+However, with the MCP client starter, the default `ToolContextToMcpMetaConverter.defaultConverter()` can forward entries from `ToolContext` into the `_meta` field of MCP `tools/call` (excluding internal exchange keys and null values). This means data **not sent to the model** can still be sent to the **MCP server**.
 
-Nếu cùng request có cả local và MCP tools, cần quyết định rõ dữ liệu nào được phép rời khỏi ứng dụng. Ví dụ `tenantId`, `userId`, access token, internal trace hoặc object nghiệp vụ không nên tự động chuyển toàn bộ cho một MCP server bên thứ ba.
+If the same request includes both local and MCP tools, decide explicitly what data is allowed to leave the application. For example, `tenantId`, `userId`, access tokens, internal traces, or business objects should not be forwarded wholesale to a third-party MCP server automatically.
 
-Có thể tắt việc chuyển context sang MCP metadata:
+You can disable forwarding context to MCP metadata:
 
 ~~~java
 import org.springframework.ai.mcp.ToolContextToMcpMetaConverter;
@@ -382,9 +382,9 @@ ToolContextToMcpMetaConverter toolContextToMcpMetaConverter() {
 }
 ~~~
 
-Khi cần metadata, tự viết converter allowlist chỉ chuyển những trường được MCP server chấp nhận và có ý nghĩa:
+When metadata is needed, write an allowlist converter that forwards only fields accepted and meaningful to the MCP server:
 
-Chọn **một** trong hai cách: `noOp()` ở trên hoặc converter allowlist ở dưới. Không đăng ký cả hai bean cùng loại nếu không chủ động chọn bean theo Spring.
+Choose **one** of the two approaches: `noOp()` above or the allowlist converter below. Do not register two beans of the same type unless you explicitly disambiguate them in Spring.
 
 ~~~java
 @Bean
@@ -398,23 +398,23 @@ ToolContextToMcpMetaConverter toolContextToMcpMetaConverter() {
 }
 ~~~
 
-Chỉ đưa `requestId` vào allowlist nếu policy cho phép chia sẻ nó với server. Không tự động gửi access token trong `_meta`; credential cho HTTP MCP nên được truyền bằng cơ chế xác thực transport đã cấu hình.
+Include `requestId` in the allowlist only if policy permits sharing it with the server. Never automatically send access tokens inside `_meta`; credentials for HTTP MCP should be passed via the configured transport authentication mechanism.
 
-Đây là điểm dễ nhầm: **ToolContext không được gửi đến model** nhưng **có thể đi đến MCP server** tùy converter.
+This is an easy pitfall to miss: **`ToolContext` is not sent to the model**, yet **can travel to the MCP server** depending on the converter.
 
-### Không dùng MCP session làm ranh giới user/tenant
+### Do not use an MCP session as a user/tenant boundary
 
-Với MCP legacy client được auto-configure, connection/session thường được chia sẻ giữa các request dùng cùng bean. Credential riêng cho request có thể được truyền qua transport, nhưng session bên dưới không mặc nhiên riêng cho người dùng. Nếu MCP server lưu trạng thái theo session hoặc trả `tools/list` tùy user, một shared session có thể tạo ra rủi ro lẫn ngữ cảnh hoặc danh sách tool.
+With auto-configured legacy MCP clients, connections/sessions are often shared across requests using the same bean. Per-request credentials can be passed at the transport layer, but the underlying session is not inherently isolated per user. If an MCP server stores session state or returns a user-specific `tools/list`, a shared session can risk mixing contexts or tool lists.
 
-Với MCP protocol mới `2026-07-28` trong Spring AI 2.1.0, kết nối Streamable HTTP có `protocol=MODERN` và `client-scope=PER_REQUEST` mặc định; mỗi request resolve tool với client riêng. Có thể chọn `SHARED` khi dùng danh tính service account hoặc `CUSTOM` cho cách quản lý theo người dùng. Các tùy chọn này yêu cầu phiên bản MCP Java SDK và khả năng tương thích server phù hợp.
+With the newer MCP `2026-07-28` protocol in Spring AI 2.1.0, Streamable HTTP connections default to `protocol=MODERN` and `client-scope=PER_REQUEST`; each request resolves tools with its own client. You can choose `SHARED` when using a service account identity or `CUSTOM` for user-scoped management. These options require compatible MCP Java SDK and server versions.
 
-Không thay đổi `protocol=MODERN` chỉ để có tính năng mới nếu server chưa hỗ trợ. Hãy phân biệt cơ chế legacy shared session với modern per-request client khi thiết kế multi-tenant.
+Do not switch to `protocol=MODERN` solely for new features if the server does not yet support it. Distinguish legacy shared sessions from modern per-request clients when designing multi-tenant systems.
 
-### Chỉ đưa các MCP tools cần thiết vào namespace
+### Expose only necessary MCP tools in the namespace
 
-Một MCP server có thể công bố cả tool đọc và tool ghi. Việc client kết nối thành công không có nghĩa tất cả tool đó an toàn cho mọi request.
+An MCP server may advertise both read tools and write tools. A successful client connection does not mean every advertised tool is safe for every request.
 
-Spring AI hỗ trợ lọc tool bằng `McpToolFilter` cho kết nối legacy. Ví dụ minh họa một allowlist đơn giản:
+Spring AI supports tool filtering via `McpToolFilter` for legacy connections. Example illustrating a simple allowlist:
 
 ~~~java
 import org.springframework.ai.mcp.McpToolFilter;
@@ -431,144 +431,143 @@ McpToolFilter mcpToolFilter() {
 }
 ~~~
 
-`McpToolFilter` chỉ quyết định tool nào được expose qua provider; đó là giới hạn diện tích tiếp xúc, không thay thế authorization của MCP server. Với kết nối hiện đại, dùng `McpModernToolFilter` tương ứng vì legacy filter không tự áp dụng cho modern tool.
+`McpToolFilter` only controls which tools are exposed through the provider; it reduces the exposure surface and does not replace authorization on the MCP server. For modern connections, use `McpModernToolFilter` accordingly because the legacy filter does not automatically apply to modern tools.
 
-Nên kết hợp bộ lọc và chọn `.tools(...)` theo request. Với tool nhạy cảm, cần chính sách xác nhận hoặc approval ở tầng orchestration, và kiểm tra quyền bắt buộc khi server thực thi.
+Combine filtering with per-request `.tools(...)` selection. For sensitive tools, enforce confirmation or approval policies at the orchestration layer and mandatory permission checks when the server executes.
 
-## Xử lý trùng tên khi dùng cả local và MCP tools
+## Handling Name Collisions Between Local and MCP Tools
 
-Tên tool là khóa model sử dụng để yêu cầu thực thi. Nếu local tool và MCP tool cùng có tên `search`, ứng dụng không thể xác định ý nghĩa chỉ từ tên đó nếu không có quy tắc quản lý namespace.
+The tool name is the key the model uses to request execution. If both a local tool and an MCP tool are named `search`, the application cannot disambiguate intent from the name alone without namespace management rules.
 
-Spring AI có bộ tạo prefix tên tool cho các MCP server. Với legacy tools, `DefaultMcpToolNamePrefixGenerator` xử lý tên trùng giữa các kết nối MCP. Với modern tools, tên mặc định có tiền tố kết nối, ví dụ `knowledge_search`.
+Spring AI provides tool-name prefix generators for MCP servers. For legacy tools, `DefaultMcpToolNamePrefixGenerator` handles duplicate names across MCP connections. For modern tools, names default to including a connection prefix, such as `knowledge_search`.
 
-Bộ tạo prefix của MCP không tự biết các local `@Tool` đã đăng ký. Vì vậy cần kiểm tra cả namespace sau khi gộp:
+MCP prefix generators do not automatically know about registered local `@Tool` beans. Therefore, inspect the merged namespace as a whole:
 
-- Đặt tên local có chủ đích, ví dụ `localOrderStatus`.
-- Dùng tên hoặc prefix rõ nguồn cho MCP tools, ví dụ `knowledge_search`.
-- Nếu cần, lọc tool có tên trùng trước khi cung cấp.
-- Kiểm tra tên trong danh sách cuối cùng sau khi resolve provider.
+- Give local tools intentional names, such as `localOrderStatus`.
+- Use source-clear names or prefixes for MCP tools, such as `knowledge_search`.
+- If necessary, filter out colliding tools before exposing them.
+- Verify names in the final resolved list after provider resolution.
 
-`ChatClient` 2.1.0 xác thực danh sách callback đã gộp và báo `IllegalStateException` khi có tên trùng. Nếu bỏ qua ChatClient và tự ghép callback qua `ToolCallingChatOptions`/`ChatModel` thấp hơn, cần tự gọi cơ chế xác thực tên tương ứng; nếu không, callback trùng tên có thể được chọn theo thứ tự và gọi nhầm nguồn.
+`ChatClient` 2.1.0 validates the merged callback list and throws `IllegalStateException` on duplicate names. If you bypass `ChatClient` and assemble callbacks through lower-level `ToolCallingChatOptions`/`ChatModel`, invoke equivalent name validation yourself; otherwise, duplicate-named callbacks may be picked by order and call the wrong source.
 
-## Độ trễ, lỗi và quan sát
+## Latency, Failures, and Observability
 
-Một local method có thể vẫn phải gọi database hoặc HTTP API, nhưng không có thêm lớp MCP client/server. Với MCP tools, đường đi có thể bao gồm discovery, xác thực, thiết lập kết nối, JSON-RPC, xử lý tại server và trả kết quả.
+A local method may still call a database or HTTP API, yet has no extra MCP client/server layer. With MCP tools, the execution path can include discovery, authentication, connection setup, JSON-RPC, server-side processing, and result return.
 
-| Tình huống | Local tool | MCP tool |
+| Scenario | Local tool | MCP tool |
 |---|---|---|
-| Tool không tồn tại | Lỗi cấu hình callback/name/schema | Tool bị bỏ trong `tools/list`, đổi tên hoặc server thay đổi |
-| Dependency lỗi | Exception từ Java service | Có thể là lỗi transport, HTTP, MCP protocol hoặc tool error |
-| Timeout | Giới hạn ở service/client nội bộ | Giới hạn ở MCP request và service phía server |
-| Mất kết nối | Tùy dependency ứng dụng | Client không thể gọi hoặc discover MCP server |
-| Danh mục thay đổi | Thường thay code/cấu hình | Server thay danh sách tool và client cần cập nhật |
-| Chẩn đoán | Trace của method/service local | Cần trace xuyên MCP client, transport và MCP server |
+| Tool does not exist | Callback/name/schema configuration error | Tool omitted from `tools/list`, renamed, or server changed |
+| Dependency failure | Exception from Java service | May be transport, HTTP, MCP protocol, or tool error |
+| Timeout | Bounded by internal service/client | Bounded by MCP request and server-side service |
+| Connection drop | Depends on app dependencies | Client cannot call or discover MCP server |
+| Catalog change | Typically code/config deployment | Server updates tool list and client needs refresh |
+| Diagnostics | Local method/service traces | Requires tracing across MCP client, transport, and MCP server |
 
-Cấu hình `spring.ai.mcp.client.request-timeout` giúp đặt giới hạn một request MCP. Với end-to-end tool calling, vẫn cần deadline toàn request bao gồm nhiều lượt gọi model, các tool và retry.
+Setting `spring.ai.mcp.client.request-timeout` bounds a single MCP request. For end-to-end tool calling, you still need an overall request deadline covering multiple model turns, tools, and retries.
 
-Nếu MCP tool thực hiện side effect như tạo đơn hàng hoặc hoàn tiền, phải có operation ID/idempotency key phía service. Timeout từ MCP client không chứng minh MCP server đã không thực hiện thao tác. Khi retry, gửi cùng operation ID hoặc đối soát trước khi thực hiện lại.
+If an MCP tool performs side effects such as placing an order or issuing a refund, the service must use an operation ID/idempotency key. A timeout on the MCP client does not prove the MCP server did not execute the action. When retrying, send the same operation ID or reconcile state before re-executing.
 
-Khi quan sát, nên ghi lại `requestId`, tên tool sau prefix, nguồn (LOCAL hoặc MCP), MCP connection name, thời gian discovery/call, kết quả và nhóm lỗi. Không log dữ liệu nhạy cảm trong JSON arguments hoặc `_meta`. Với nhiều provider, cần đánh dấu rõ callback đến từ server nào để điều tra lỗi và bảo mật.
+For observability, record `requestId`, post-prefix tool name, source (`LOCAL` or `MCP`), MCP connection name, discovery/call duration, outcome, and error category. Never log sensitive data inside JSON arguments or `_meta`. With multiple providers, tag clearly which server supplied each callback for troubleshooting and security audits.
 
-## Cách chọn trong một hệ thống thật
+## Choosing in a Real System
 
-| Nhu cầu | Chọn ưu tiên | Lý do |
+| Requirement | Preferred choice | Reason |
 |---|---|---|
-| Method Java đơn giản, service trong cùng ứng dụng | Local `@Tool` | Ít cấu hình, dễ test và gọi trực tiếp |
-| Lambda hoặc method reference có DTO rõ ràng | `FunctionToolCallback` | Không cần tạo annotation method riêng |
-| Một hệ thống công bố tool cho nhiều ứng dụng AI khác nhau | MCP server | Có giao thức discovery/invocation chuẩn |
-| Tích hợp hệ thống khác ngôn ngữ hoặc process độc lập | MCP client/server | Tách vòng đời và chuẩn hóa hợp đồng |
-| Tool cần đặc quyền dữ liệu nội bộ | Local hoặc MCP có ranh giới bảo mật chặt | Chọn theo nơi đặt quyền và dữ liệu |
-| Công cụ thay đổi độc lập với phiên bản ứng dụng AI | MCP server | Catalog có thể do dịch vụ khác quản lý |
-| Mỗi user/tenant nhìn thấy bộ tool khác nhau | Lựa chọn theo request, scope client phù hợp | Tránh dùng danh mục và credential chung |
-| Tool phục vụ thao tác ghi quan trọng | Chọn theo nơi kiểm soát transaction/idempotency | Quyền và chống lặp đặt tại service thực thi |
+| Simple Java method, service in the same application | Local `@Tool` | Minimal config, easy to test and invoke directly |
+| Lambda or method reference with clear DTOs | `FunctionToolCallback` | No need to write a separate annotated method |
+| One system publishing tools to multiple AI apps | MCP server | Standard discovery/invocation protocol |
+| Integrating a different language or independent process | MCP client/server | Decouples lifecycles and standardizes the contract |
+| Tool requiring privileged internal data access | Local or tightly bounded MCP | Choose based on where data and permissions reside |
+| Tools evolving independently of the AI app release | MCP server | Catalog can be managed by another service |
+| Different users/tenants see different tool sets | Per-request selection, properly scoped client | Avoid shared catalogs and shared credentials |
+| Tool performing critical write operations | Choose where transactions/idempotency live | Authorization and deduplication reside in the executing service |
 
-Không cần đưa mọi local tool thành MCP server. MCP hữu ích khi cần giao thức chuẩn, chia sẻ capability giữa ứng dụng hoặc tách dịch vụ. Local tool phù hợp khi logic Java đã nằm trong ứng dụng và không có nhu cầu phơi bày nó ra một giao diện MCP độc lập.
+Not every local tool needs to become an MCP server. MCP shines when you need a standard protocol, cross-application capability sharing, or service decoupling. Local tools fit when Java logic already lives inside the application and there is no need to expose it over a standalone MCP interface.
 
-## Kiểm thử hai lớp tích hợp
+## Testing Both Integration Layers
 
-Kiểm thử nên tách hợp đồng local callback khỏi kết nối MCP, rồi mới kiểm thử request có cả hai.
+Tests should decouple local callback contracts from MCP connectivity before testing requests that combine both.
 
-### Test local tool
+### Testing local tools
 
-Với `LocalOrderTools`, mock `OrderService` rồi kiểm tra:
+For `LocalOrderTools`, mock `OrderService` and verify:
 
-- `@Tool` có tên, mô tả và schema đúng.
-- JSON `orderId` được chuyển thành đối số Java chính xác.
-- `tenantId`/`userId` lấy từ context do backend tạo.
-- Service thực hiện phân quyền và trả DTO đúng.
-- Lỗi validation, unauthorized hoặc timeout được xử lý an toàn.
+- `@Tool` has the expected name, description, and schema.
+- JSON `orderId` maps accurately to the Java argument.
+- `tenantId`/`userId` come from backend-created context.
+- The service enforces authorization and returns the right DTO.
+- Validation, unauthorized, or timeout errors are handled safely.
 
-Không cần khởi động MCP server chỉ để test một local method.
+There is no need to spin up an MCP server just to test a local method.
 
-### Test MCP tool callback
+### Testing MCP tool callbacks
 
-Dùng một MCP server giả hoặc server test chạy trong môi trường cô lập. Kiểm tra:
+Use a fake MCP server or a test server running in isolation. Verify:
 
-- Kết nối được và danh sách `tools/list` có tool dự kiến.
-- Tên/mô tả/input schema từ MCP được chuyển chính xác thành callback definition.
-- Khi gọi callback, MCP server nhận đúng `tools/call` và arguments.
-- Lỗi tool, lỗi giao thức, timeout, 401/403 và server ngắt kết nối được xử lý rõ ràng.
-- Provider không expose tool đã bị loại bằng filter.
-- `ToolContextToMcpMetaConverter` không gửi thông tin cấm tới `_meta`.
+- Connection succeeds and `tools/list` contains the expected tools.
+- Names/descriptions/input schemas from MCP map accurately to callback definitions.
+- When the callback runs, the MCP server receives the expected `tools/call` and arguments.
+- Tool errors, protocol errors, timeouts, 401/403 responses, and server disconnects are handled cleanly.
+- The provider does not expose tools excluded by filters.
+- `ToolContextToMcpMetaConverter` does not forward forbidden fields into `_meta`.
 
-Với modern connection, thêm test cho scope theo request và user identity; với legacy connection, test shared-session không làm lộ tool list, state hoặc dữ liệu giữa tenant.
+For modern connections, add tests for per-request scoping and user identity; for legacy connections, verify that shared sessions never leak tool lists, state, or data across tenants.
 
-### Test phối hợp local + MCP
+### Testing local + MCP together
 
-Dùng model giả có hai lần gọi tool hoặc kiểm tra danh sách callback ở request:
+Use a fake model with two tool calls or inspect the callback list for a request:
 
-1. Đăng ký local `localOrderStatus` và MCP `knowledge_search`.
-2. Kiểm tra hai tên tool là duy nhất và định nghĩa đúng.
-3. Mô phỏng model gọi local tool; xác minh local service chạy một lần.
-4. Mô phỏng model gọi MCP tool; xác minh server test nhận một `tools/call`.
-5. Đảm bảo tool results được gửi lại model trước câu trả lời cuối.
-6. Thử MCP server không khả dụng; local tool không bị tự động cấp thêm quyền hoặc gửi lệnh sai.
-7. Thử tool có cùng tên từ hai nguồn và xác minh ứng dụng từ chối ở bước cấu hình request.
+1. Register local `localOrderStatus` and MCP `knowledge_search`.
+2. Verify both tool names are unique and properly defined.
+3. Simulate the model calling the local tool; verify the local service runs once.
+4. Simulate the model calling the MCP tool; verify the test server receives one `tools/call`.
+5. Ensure tool results are sent back to the model before the final response.
+6. Test MCP server unavailability; verify local tools are not granted extra privileges or invoked erroneously.
+7. Test colliding tool names from both sources and verify the application rejects the misconfiguration at request setup.
 
-Nếu ứng dụng có tool ghi dữ liệu, test thêm idempotency, xác nhận người dùng và authorization tại service thực thi. Model giả có thể giúp test vòng tool calling mà không cần chi phí gọi provider thật.
+If the application has write tools, also test idempotency, user confirmation, and authorization in the executing service. A fake model lets you test the tool-calling loop without incurring real provider costs.
 
-## Những nhầm lẫn thường gặp
+## Common Pitfalls
 
-- **Coi MCP tool là một method Java trong cùng JVM:** tool MCP chạy ở server/process được kết nối qua giao thức.
-- **Coi REST API bất kỳ là MCP server:** MCP cần các thông điệp và hợp đồng protocol như `tools/list`, `tools/call`.
-- **Cho rằng cài MCP client starter là đủ để model thấy mọi tool:** phải gắn provider rõ ràng bằng `.tools(...)` hoặc `.defaultTools(...)`.
-- **Coi `@Tool` và `@McpTool` là một annotation:** chúng phục vụ hai vai trò khác nhau trong ứng dụng AI và MCP server.
-- **Coi tool được quảng bá là tool đã được phân quyền:** client/server vẫn phải xác thực caller và kiểm tra quyền.
-- **Coi `ToolContext` là dữ liệu không rời ứng dụng:** default MCP converter có thể gửi nó qua `_meta`.
-- **Dùng legacy shared MCP session như session riêng cho từng user:** dễ lẫn tool listing hoặc trạng thái khi server phụ thuộc session.
-- **Tin MCP prefix sẽ tự xử lý tên trùng với local tool:** phải kiểm tra cả danh sách callback sau khi hợp nhất.
-- **Dùng `getToolCallbacks()` một lần rồi cache mãi:** có thể sai khi catalog, credential hoặc client scope thay đổi.
-- **Chỉ đặt timeout cho MCP client:** deadline toàn hội thoại và timeout nghiệp vụ vẫn phải quản lý riêng.
-- **Coi MCP transport error là bảo đảm thao tác chưa xảy ra:** side effect có thể đã được commit ở server, cần idempotency hoặc đối soát.
-- **Tin MCP filter thay thế authorization:** filter chỉ giảm tool được quảng bá; server vẫn chịu trách nhiệm bảo vệ dữ liệu.
+- **Assuming an MCP tool is a Java method in the same JVM:** MCP tools run in a server/process connected over the protocol.
+- **Assuming any REST API is an MCP server:** MCP requires protocol messages and contracts such as `tools/list` and `tools/call`.
+- **Assuming adding the MCP client starter exposes every tool to the model:** providers must be attached explicitly via `.tools(...)` or `.defaultTools(...)`.
+- **Confusing `@Tool` and `@McpTool`:** they serve distinct roles in the AI application and the MCP server.
+- **Assuming an advertised tool is an authorized tool:** client and server must still authenticate callers and check permissions.
+- **Assuming `ToolContext` never leaves the application:** the default MCP converter can forward entries via `_meta`.
+- **Treating a legacy shared MCP session as per-user isolated:** risks leaking tool listings or state when the server depends on session state.
+- **Assuming MCP prefixes prevent collisions with local tools:** always validate the full callback list after merging.
+- **Calling `getToolCallbacks()` once and caching forever:** breaks when catalogs, credentials, or client scopes change.
+- **Setting only an MCP client timeout:** overall conversation deadlines and business timeouts must still be managed separately.
+- **Assuming an MCP transport error means the action never happened:** side effects may already have committed on the server; require idempotency or reconciliation.
+- **Believing MCP filters replace authorization:** filters only trim advertised tools; the server remains responsible for protecting data.
 
-## Checklist trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Đã xác định tool chạy trong JVM hay được công bố từ MCP server.
-- [ ] Local tool có `@Tool` hoặc callback rõ ràng, service kiểm tra quyền.
-- [ ] MCP client dùng đúng starter, transport và protocol version.
-- [ ] MCP provider được gắn tường minh vào request hoặc default tools.
-- [ ] Tên tool sau khi hợp nhất local + MCP không trùng nhau.
-- [ ] Danh sách tool được lọc theo phạm vi nghiệp vụ và quyền người dùng.
-- [ ] MCP server có xác thực transport và authorization tại handler/service.
-- [ ] `ToolContext` được kiểm soát trước khi chuyển sang MCP `_meta`.
-- [ ] Multi-tenant không dựa vào legacy shared session làm ranh giới danh tính.
-- [ ] Có timeout, deadline, retry policy và idempotency cho thao tác ghi.
-- [ ] Log/trace phân biệt LOCAL và MCP theo connection/tool name.
-- [ ] Có unit test local tool, integration test MCP và test phối hợp hai nguồn.
+- [ ] Clearly identified whether each tool runs in-JVM or is exposed by an MCP server.
+- [ ] Local tools have explicit `@Tool` or callback definitions with service-layer permission checks.
+- [ ] MCP client uses the proper starter, transport, and protocol version.
+- [ ] MCP providers are explicitly attached per request or to default tools.
+- [ ] Merged local + MCP tool names have no collisions.
+- [ ] Tool lists are filtered by business scope and user permissions.
+- [ ] MCP server enforces transport authentication and handler/service authorization.
+- [ ] `ToolContext` is controlled before forwarding into MCP `_meta`.
+- [ ] Multi-tenant systems do not rely on legacy shared sessions as an identity boundary.
+- [ ] Timeouts, deadlines, retry policies, and idempotency are configured for write operations.
+- [ ] Logs and traces distinguish `LOCAL` and `MCP` by connection and tool name.
+- [ ] Unit tests cover local tools, integration tests cover MCP, and combined tests verify both sources.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-Local `@Tool` hoặc `FunctionToolCallback` gọi code nghiệp vụ trong ứng dụng Java. MCP tool được MCP client phát hiện từ MCP server rồi bọc thành callback để `ChatClient` sử dụng. Với model và `ToolCallingAdvisor`, cả hai đều được cung cấp dưới dạng định nghĩa công cụ; với backend, chúng đi qua hai đường thực thi và hai ranh giới bảo mật khác nhau.
+Local `@Tool` methods or `FunctionToolCallback` instances invoke business code inside the Java application. MCP tools are discovered by an MCP client from an MCP server and wrapped as callbacks for `ChatClient`. To the model and `ToolCallingAdvisor`, both appear as tool definitions; to the backend, they traverse separate execution paths and security boundaries.
 
-Hãy chọn tool theo nhu cầu tích hợp thực tế, truyền MCP provider tường minh, bảo vệ namespace, kiểm soát dữ liệu `ToolContext` đi qua `_meta` và áp dụng authorization ở service thực thi. Dùng MCP khi cần công bố hoặc dùng lại capability xuyên ứng dụng; dùng local tool khi Java service đã có sẵn trong cùng hệ thống và không cần giao thức riêng.
+Select tools based on real integration needs, pass MCP providers explicitly, protect the namespace, control what `ToolContext` data flows into `_meta`, and enforce authorization inside the executing service. Use MCP when exposing or reusing capabilities across applications; use local tools when Java logic already lives in the same system and does not need a separate protocol.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 Reference — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html)
 - [Spring AI 2.1.0 Reference — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html)
 - [Spring AI 2.1.0 Reference — MCP Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-overview.html)
-- [Spring AI 2.1.0 Reference — Upgrade Notes về MCP Annotations](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
+- [Spring AI 2.1.0 Reference — Upgrade Notes on MCP Annotations](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 - [Model Context Protocol — MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
-

@@ -1,98 +1,98 @@
-# Kiểm thử propagation giữa nhiều module trong Spring Modulith
+# Testing Propagation Across Multiple Modules in Spring Modulith
 
-## 1. Vì sao phải kiểm thử context propagation?
+## 1. Why Test Context Propagation?
 
-Một ứng dụng Spring Boot dùng **Spring Modulith** có thể chia thành các application module như `ordering`, `inventory` và `notification`. Một yêu cầu đặt hàng bắt đầu trong `ordering`, gọi API của `inventory` hoặc publish event để module khác xử lý. Khi bật Micrometer Observation và tracing, mỗi bước có thể tạo observation/span để nhóm phát triển theo dõi cùng một hành trình.
+A Spring Boot application using **Spring Modulith** may be divided into application modules such as `ordering`, `inventory`, and `notification`. An order request starts in `ordering`, calls `inventory`'s API, or publishes an event for other modules to handle. When Micrometer Observation and tracing are enabled, each step can create an observation/span so the team can follow the same end-to-end journey.
 
-Ở luồng đồng bộ, các module thường chạy trên cùng thread nên observation/tracing context hiện hành vẫn được nhìn thấy. Nhưng khi công việc chuyển sang thread khác — ví dụ `@Async`, `@ApplicationModuleListener`, executor hoặc reactive pipeline — context có thể bị mất nếu không được truyền và khôi phục đúng cách.
+In synchronous flows, modules usually execute on the same thread so the current observation/tracing context remains visible. But when work moves to another thread—via `@Async`, `@ApplicationModuleListener`, an executor, or a reactive pipeline—context can be lost unless properly propagated and restored.
 
-Hậu quả thường thấy:
+Common consequences:
 
-- Log ở module đầu có trace ID, log trong module xử lý async lại không có.
-- Trace viewer cho thấy request gốc và event listener thành hai trace rời rạc.
-- Span của module sau không có quan hệ parent/child mong đợi.
-- Dữ liệu tương quan như baggage hoặc MDC không còn ở bước xử lý tiếp theo.
+- Logs in the first module have a trace ID, while logs in the async module lack it.
+- The trace viewer displays the original request and the event listener as two disconnected traces.
+- The downstream module's span lacks the expected parent/child relationship.
+- Correlation data such as baggage or MDC disappears in the next processing step.
 
-**Kiểm thử propagation giữa nhiều module** là kiểm tra xem context cần thiết có còn hiện diện và liên kết đúng khi luồng đi qua các ranh giới module, thread hoặc tiến trình hay không.
+**Testing propagation across multiple modules** means verifying that the required context remains present and properly linked as execution crosses module, thread, or process boundaries.
 
-> **Điểm cốt lõi:** module boundary tự nó không chuyển context. Propagation phụ thuộc cơ chế thực thi và context accessor/executor/instrumentation đang dùng. Một bài test cần xác nhận trace context tại từng bước, không chỉ xác nhận event đã được xử lý.
+> **Core point:** a module boundary by itself does not transfer context. Propagation depends on the execution mechanism and the context accessors/executors/instrumentation in use. A test must verify trace context at each step, not merely that the event was processed.
 
-## 2. Phân biệt module call, event và thread boundary
+## 2. Distinguishing Module Calls, Events, and Thread Boundaries
 
-Trước khi viết test, hãy xác định luồng đang đi theo cách nào:
+Before writing tests, identify how the flow traverses boundaries:
 
-| Kiểu tương tác | Cách thực thi thường gặp | Điều cần kiểm tra |
+| Interaction type | Common execution mode | What to verify |
 | --- | --- | --- |
-| Gọi Spring bean qua API module | Đồng bộ trên thread hiện hành | Observation/span hiện hành có tiếp tục qua lời gọi không |
-| Publish Spring application event với listener đồng bộ | Mặc định listener xử lý đồng bộ trên thread publish | Context của publisher có hiện diện trong listener không |
-| Listener có `@Async` | Listener được chạy trên executor/thread khác | Context có được capture khi submit và restore khi chạy không |
-| `@ApplicationModuleListener` | Async transactional event listener, chạy transaction riêng | Executor thực tế có propagation decorator và listener có trace context đúng không |
-| Reactor/WebFlux pipeline | Context thường nằm trong Reactor Context; có thể chuyển thread | Context có được nối giữa Reactor Context và ThreadLocal ở operator cần thiết không |
-| Gửi message sang broker/service khác | Qua header/message metadata và tiến trình khác | Producer inject, consumer extract trace context đúng chuẩn không |
+| Calling a Spring bean through a module API | Synchronous on the current thread | Whether the active observation/span continues across the call |
+| Publishing a Spring application event with a synchronous listener | By default, listener runs synchronously on the publishing thread | Whether the publisher's context is visible inside the listener |
+| Listener with `@Async` | Listener executes on another executor/thread | Whether context is captured at submit and restored at run time |
+| `@ApplicationModuleListener` | Async transactional event listener running in its own transaction | Whether the actual executor has a propagation decorator and the listener receives the right trace context |
+| Reactor/WebFlux pipeline | Context usually lives in Reactor Context; may switch threads | Whether context bridges between Reactor Context and `ThreadLocal` at required operators |
+| Sending messages to a broker/another service | Via headers/message metadata and across processes | Whether producer injects and consumer extracts trace context per standard |
 
-Spring Framework xử lý application event **đồng bộ trên cùng thread theo mặc định**. Nếu cấu hình `ApplicationEventMulticaster` dùng executor hoặc listener dùng `@Async`, việc xử lý chuyển thread và cần propagation phù hợp.
+Spring Framework processes application events **synchronously on the same thread by default**. If an `ApplicationEventMulticaster` is configured with an executor or a listener uses `@Async`, execution switches threads and needs appropriate propagation.
 
-Spring Modulith `@ApplicationModuleListener` là shortcut cho một async transactional event listener: annotation này bao gồm `@Async`, `@TransactionalEventListener` và transaction `REQUIRES_NEW`. Vì vậy, khi kiểm thử listener này, cần xem nó như một **ranh giới bất đồng bộ**.
+Spring Modulith's `@ApplicationModuleListener` is a shortcut for an async transactional event listener: it combines `@Async`, `@TransactionalEventListener`, and a `REQUIRES_NEW` transaction. Therefore, when testing this listener, treat it as an **asynchronous boundary**.
 
 ```mermaid
 flowchart TD
-    A["HTTP request<br/>ordering"] --> B["Gọi bean API<br/>inventory"]
-    B --> C["Cùng thread<br/>context đang hiện hành"]
+    A["HTTP request<br/>ordering"] --> B["Call bean API<br/>inventory"]
+    B --> C["Same thread<br/>context is active"]
     A --> D["Publish OrderPlaced"]
     D --> E["@ApplicationModuleListener<br/>notification"]
-    E --> F["Executor / thread khác"]
-    F --> G["Capture + restore context<br/>nếu đã cấu hình"]
+    E --> F["Executor / different thread"]
+    F --> G["Capture + restore context<br/>if configured"]
     G --> H["Module span / listener"]
-    H --> I["Publish event tiếp theo<br/>nếu có"]
-    I --> J["Module kế tiếp"]
+    H --> I["Publish next event<br/>if any"]
+    I --> J["Next module"]
 ```
 
-Sơ đồ cho thấy hai đường đi: lời gọi bean đồng bộ và listener bất đồng bộ. Chỉ đường chuyển thread mới cần cơ chế truyền context qua executor; với message broker, cần thêm inject/extract ở biên giao tiếp.
+The diagram shows two paths: a synchronous bean call and an asynchronous listener. Only the thread-switching path needs an executor propagation mechanism; with a message broker, header inject/extract is also needed at the transport boundary.
 
-## 3. Context nào được propagation?
+## 3. Which Contexts Are Propagated?
 
 ### 3.1. Micrometer Context Propagation
 
-Micrometer Context Propagation hỗ trợ chuyển dữ liệu giữa các kiểu context khác nhau, ví dụ:
+Micrometer Context Propagation transfers data between different context models, such as:
 
-- `ThreadLocal` trong imperative code (Spring MVC).
-- `Reactor Context` trong reactive code (Spring WebFlux).
-- Các context khác nếu đã đăng ký accessor tương ứng.
+- `ThreadLocal` in imperative code (Spring MVC).
+- `Reactor Context` in reactive code (Spring WebFlux).
+- Other contexts if corresponding accessors are registered.
 
-Các abstraction chính:
+Core abstractions:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ThreadLocalAccessor` | Đọc/ghi một giá trị `ThreadLocal` |
-| `ContextAccessor` | Đọc/ghi một kiểu context dạng map như Reactor Context |
-| `ContextRegistry` | Đăng ký các accessor được sử dụng |
-| `ContextSnapshot` | Chụp các giá trị context và khôi phục chúng khi thực thi |
-| `ContextSnapshotFactory` | Tạo snapshot theo registry và cấu hình tương ứng |
+| `ThreadLocalAccessor` | Reads/writes a `ThreadLocal` value |
+| `ContextAccessor` | Reads/writes a map-like context type such as Reactor Context |
+| `ContextRegistry` | Registers the accessors in use |
+| `ContextSnapshot` | Captures context values and restores them during execution |
+| `ContextSnapshotFactory` | Creates snapshots according to the registry and configuration |
 
-Thư viện không tự động chuyển **mọi biến ThreadLocal tùy ý**. Chỉ những context được accessor hỗ trợ/đăng ký mới được capture và restore. Spring Boot, Micrometer Tracing và logging integration cung cấp các phần tích hợp cho observation, tracing và MDC theo cấu hình tương ứng.
+The library does not automatically transfer **arbitrary `ThreadLocal` variables**. Only contexts supported/registered via accessors are captured and restored. Spring Boot, Micrometer Tracing, and logging integrations provide bridges for observation, tracing, and MDC according to configuration.
 
-### 3.2. Trace context không đồng nghĩa transaction context
+### 3.2. Trace Context Is Not Transaction Context
 
-Khi nói “propagate context”, cần xác định rõ dữ liệu nào phải được giữ:
+When saying "propagate context," specify clearly which data must be preserved:
 
-| Loại context | Có thể propagation qua cơ chế Micrometer? | Lưu ý |
+| Context type | Propagable via Micrometer mechanisms? | Notes |
 | --- | --- | --- |
-| Observation/tracing context | Có, khi có accessor/handler tương ứng | Dùng để tiếp tục trace và liên kết spans |
-| MDC/log correlation | Có, khi logging context accessor được tích hợp | Hữu ích để log có trace ID nhất quán |
-| Baggage | Có thể, nếu baggage được cấu hình và accessor hỗ trợ | Không đưa dữ liệu bí mật hoặc dữ liệu cardinality lớn vào metric tags |
-| ThreadLocal tùy biến | Chỉ khi đăng ký accessor tương ứng | Không mặc định được chuyển |
-| Transaction/resource đang gắn với thread | **Không nên coi là được chuyển** | Transaction Spring thường gắn với thread; listener async nên mở transaction riêng theo thiết kế |
-| Security context | Phụ thuộc Spring Security strategy/wrapper riêng | Không giả định TaskDecorator của Micrometer thay thế cấu hình bảo mật |
+| Observation/tracing context | Yes, when corresponding accessors/handlers exist | Used to continue traces and link spans |
+| MDC/log correlation | Yes, when logging context accessor is integrated | Useful for consistent trace IDs in logs |
+| Baggage | Possibly, if baggage is configured and accessors support it | Do not put secrets or high-cardinality values into metric tags |
+| Custom `ThreadLocal` | Only when a corresponding accessor is registered | Not propagated by default |
+| Thread-bound transaction/resources | **Must not be treated as transferred** | Spring transactions are usually thread-bound; async listeners should open their own transaction by design |
+| Security context | Depends on dedicated Spring Security strategies/wrappers | Do not assume Micrometer's `TaskDecorator` replaces security configuration |
 
-Đặc biệt, `@ApplicationModuleListener` chạy trong transaction riêng. Context propagation có thể tiếp tục trace ID nhưng **không chuyển transaction gốc** sang thread listener. Hai yêu cầu này có mục tiêu khác nhau và phải được kiểm tra riêng.
+In particular, `@ApplicationModuleListener` runs in its own transaction. Context propagation can continue the trace ID, yet **does not transfer the original transaction** to the listener thread. These two requirements have separate goals and must be tested separately.
 
-## 4. Thiết lập executor có context propagation
+## 4. Setting Up an Executor with Context Propagation
 
-### 4.1. Dùng executor do ứng dụng tự cấu hình
+### 4.1. Using an Application-Configured Executor
 
-Với Spring Framework 6.1 trở lên, có thể dùng `ContextPropagatingTaskDecorator` để capture context lúc task được submit và khôi phục context trong lúc task chạy.
+With Spring Framework 6.1 and later, `ContextPropagatingTaskDecorator` can capture context at task submission and restore it during task execution.
 
-Ví dụ cấu hình executor:
+Example executor configuration:
 
 ```java
 package com.example.shop.config;
@@ -121,16 +121,16 @@ class AsyncConfiguration {
 }
 ```
 
-Điểm cần chú ý:
+Key points:
 
-- `ContextPropagatingTaskDecorator` phải được gắn vào **executor thực sự được `@Async` sử dụng**.
-- Bean `taskExecutor` là tên thường được Spring dùng để phân giải executor mặc định; nếu ứng dụng dùng qualifier/executor riêng, hãy gắn decorator vào executor tương ứng.
-- Không chỉ tạo bean decorator rồi cho rằng mọi executor trong ứng dụng tự được bao bọc. Với executor tự cấu hình, cấu hình trực tiếp `setTaskDecorator(...)` giúp thấy rõ điểm áp dụng.
-- Decorator có chi phí capture/restore. Spring Framework khuyến cáo cân nhắc overhead khi chạy số lượng rất lớn task cực nhỏ.
+- `ContextPropagatingTaskDecorator` must be attached to **the exact executor used by `@Async`**.
+- The `taskExecutor` bean name is commonly resolved by Spring as the default executor; if your application uses custom qualifiers/executors, attach the decorator to the corresponding executor.
+- Do not merely declare a decorator bean and assume every executor in the app is wrapped automatically. For custom executors, calling `setTaskDecorator(...)` directly makes the attachment explicit.
+- The decorator incurs capture/restore cost. Spring Framework advises weighing overhead when running huge volumes of tiny tasks.
 
-### 4.2. Dùng AsyncTaskExecutor auto-configured của Spring Boot
+### 4.2. Using Spring Boot's Auto-Configured AsyncTaskExecutor
 
-Ở các phiên bản Spring Boot có hỗ trợ property này, có thể bật propagation cho executor auto-configured:
+On Spring Boot versions supporting this property, you can enable propagation for the auto-configured executor:
 
 ```yaml
 spring:
@@ -139,11 +139,11 @@ spring:
       propagate-context: true
 ```
 
-Property và hành vi auto-configuration thay đổi theo phiên bản Spring Boot. Hãy kiểm tra reference documentation đúng phiên bản của dự án. Nếu ứng dụng tự tạo executor, cấu hình `ContextPropagatingTaskDecorator` trực tiếp trên executor là cách rõ ràng hơn.
+Properties and auto-configuration behavior vary across Spring Boot versions. Check the reference documentation for your exact project version. If your application creates its own executor, configuring `ContextPropagatingTaskDecorator` directly on that executor is clearer.
 
 ### 4.3. Reactor/WebFlux
 
-Với reactive pipeline, context thường nằm trong `Reactor Context` chứ không gắn cố định vào thread. Spring Boot cung cấp property:
+In reactive pipelines, context usually resides in `Reactor Context` rather than being pinned to a thread. Spring Boot provides the property:
 
 ```yaml
 spring:
@@ -151,11 +151,11 @@ spring:
     context-propagation: auto
 ```
 
-Ở chế độ `auto`, Spring Boot bật cơ chế khôi phục ThreadLocal values trong các reactive operators theo tích hợp context propagation. Test nên có operator chuyển scheduler (ví dụ `publishOn`) rồi xác nhận observation/tracing context vẫn được nhìn thấy ở bước sau.
+In `auto` mode, Spring Boot enables restoration of `ThreadLocal` values across reactive operators per context propagation integration. Tests should include a scheduler-switching operator (such as `publishOn`) and verify that observation/tracing context remains visible downstream.
 
-## 5. Mô hình nhiều module dùng để kiểm thử
+## 5. Multi-Module Model for Testing
 
-Giả sử ứng dụng bán hàng có ba module:
+Suppose an e-commerce application has three modules:
 
 ```text
 com.example.shop
@@ -168,12 +168,12 @@ com.example.shop
     └── OrderNotificationListener
 ```
 
-Luồng nghiệp vụ:
+Business flow:
 
-1. `ordering` xử lý yêu cầu và publish `OrderPlaced`.
-2. `inventory` nhận event, giữ hàng rồi publish `StockReserved`.
-3. `notification` nhận `StockReserved` và gửi thông báo.
-4. Các listener được khai báo bằng `@ApplicationModuleListener` nên xử lý bất đồng bộ, mỗi listener có transaction riêng.
+1. `ordering` handles a request and publishes `OrderPlaced`.
+2. `inventory` receives the event, reserves stock, and publishes `StockReserved`.
+3. `notification` receives `StockReserved` and sends a notification.
+4. Listeners are declared with `@ApplicationModuleListener`, so they run asynchronously, each in its own transaction.
 
 ```mermaid
 sequenceDiagram
@@ -186,36 +186,36 @@ sequenceDiagram
     HTTP->>O: placeOrder()
     O->>T: Observation / span A
     O->>I: publish OrderPlaced
-    Note over I: Async listener, thread khác
+    Note over I: Async listener, different thread
     I->>T: Span B
     I->>I: reserve stock
     I->>N: publish StockReserved
-    Note over N: Async listener, thread khác
+    Note over N: Async listener, different thread
     N->>T: Span C
     N->>N: send notification
 ```
 
-Khi propagation đúng, các span A, B, C có thể cùng `traceId` và liên hệ theo parent/child phù hợp. Nếu mỗi async boundary làm mất context, B hoặc C có thể không còn thuộc trace ban đầu.
+When propagation works properly, spans A, B, and C can share the same `traceId` with proper parent/child links. If each async boundary drops context, B or C may no longer belong to the original trace.
 
-## 6. Thiết kế bài test propagation
+## 6. Designing Propagation Tests
 
-Một bài test đáng tin cậy nên xác minh các thuộc tính sau:
+A reliable test should verify the following properties:
 
-| Điều cần kiểm tra | Assertion nên có |
+| Check | Expected assertion |
 | --- | --- |
-| Có context ở điểm bắt đầu | Tracer có current span và trace ID khác rỗng |
-| Context qua lời gọi bean đồng bộ | Module đích nhìn thấy cùng trace ID |
-| Context qua listener async | Listener nhận được cùng trace ID sau khi executor đổi thread |
-| Quan hệ span | Trace backend/exporter thể hiện span con thuộc đúng trace và có parent/ancestor phù hợp |
-| Chuyển tiếp qua module kế tiếp | Module thứ ba tiếp tục cùng trace ID sau lần async thứ hai |
-| Dọn context sau task | Thread pool tái sử dụng không mang trace ID cũ sang task mới |
-| Transaction semantics | Listener async chạy transaction riêng; không nhầm trace propagation với transaction propagation |
+| Context present at entry | Tracer has an active span and non-empty trace ID |
+| Context across synchronous bean call | Target module observes the same trace ID |
+| Context across async listener | Listener receives the same trace ID after the executor switches threads |
+| Span relationships | Trace backend/exporter shows child span in the right trace with appropriate parent/ancestors |
+| Forwarding to subsequent module | Third module continues the same trace ID after the second async hop |
+| Post-task context cleanup | Reused thread pool does not carry old trace IDs into new tasks |
+| Transaction semantics | Async listener runs in its own transaction; trace propagation is not confused with transaction propagation |
 
-**Không chỉ so thread name.** Task có thể chạy ở thread khác nhưng propagation vẫn đúng; cũng có thể cùng thread nhưng context đã bị đóng trước khi task chạy. Trace ID, span ancestry và context ở điểm đích là bằng chứng phù hợp hơn.
+**Do not just compare thread names.** A task can run on a different thread with valid propagation, or run on the same thread after context was already closed. Trace IDs, span ancestry, and destination context are stronger evidence.
 
-### 6.1. Đo current trace trong module đích
+### 6.1. Reading Current Trace in the Target Module
 
-Trong mã nghiệp vụ hoặc test probe, có thể đọc span hiện hành qua Micrometer Tracing:
+In application code or a test probe, you can read the active span via Micrometer Tracing:
 
 ```java
 package com.example.shop.inventory;
@@ -240,11 +240,11 @@ final class TraceContextReader {
 }
 ```
 
-`Tracer.currentSpan()` trả về span hiện hành trong scope của thread. Nếu không có span đang hoạt động, kết quả là `null`. Test cần có Micrometer Tracing bridge/test tracer được cấu hình; chỉ có `ObservationRegistry` nhưng không có tracing handler thì chưa đủ để mong đợi trace ID.
+`Tracer.currentSpan()` returns the active span in the thread's scope. If no span is active, it returns `null`. Tests require a configured Micrometer Tracing bridge/test tracer; having only `ObservationRegistry` without a tracing handler is not enough to expect a trace ID.
 
-### 6.2. Probe để nhận kết quả từ listener async
+### 6.2. Probe for Capturing Results from Async Listeners
 
-Một probe trong test có thể dùng `BlockingQueue` hoặc `CountDownLatch` để nhận kết quả mà không cần `Thread.sleep`:
+A test probe can use `BlockingQueue` or `CountDownLatch` to receive results without `Thread.sleep`:
 
 ```java
 package com.example.shop.notification;
@@ -287,13 +287,13 @@ public class TraceProbe {
 }
 ```
 
-Probe này là **test fixture**, không nhất thiết là bean production. Listener gọi `probe.record()` khi bắt đầu xử lý để test đọc trace context tại chính thread listener.
+This probe is a **test fixture**, not necessarily a production bean. The listener calls `probe.record()` when starting so the test captures the trace context on the listener's own thread.
 
-## 7. Kiểm thử lời gọi bean đồng bộ giữa modules
+## 7. Testing Synchronous Bean Calls Between Modules
 
-Đường gọi đồng bộ là baseline: nó giúp xác nhận tracing đã được khởi tạo và module instrumentation hoạt động trước khi kiểm thử async.
+The synchronous path serves as a baseline: it confirms tracing is initialized and module instrumentation works before testing async execution.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.inventory;
@@ -315,7 +315,7 @@ public class InventoryManagement {
 }
 ```
 
-Module `ordering` gọi bean API `inventory` và trả trace ID mà module đích quan sát được:
+The `ordering` module calls the `inventory` API bean and returns the trace ID observed by the target module:
 
 ```java
 package com.example.shop.ordering;
@@ -338,7 +338,7 @@ public class OrderManagement {
 }
 ```
 
-Bài test tạo một observation gốc, rồi so sánh trace ID đọc được trong module đích:
+The test creates a root observation and compares the trace ID observed inside the target module:
 
 ```java
 package com.example.shop;
@@ -359,7 +359,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class SynchronousModulePropagationTest {
 
-    // Các dependency được inject từ Spring test context.
+    // Dependencies injected from Spring test context.
     @Autowired ObservationRegistry registry;
     @Autowired Tracer tracer;
     @Autowired OrderManagement orders;
@@ -383,15 +383,15 @@ class SynchronousModulePropagationTest {
 }
 ```
 
-Đây là **khung test minh họa**; có thể dùng field injection như trên hoặc constructor injection theo quy ước của dự án. Điều kiện tiên quyết là tracing handler được gắn vào `ObservationRegistry` để observation `test.order-flow` tạo span hiện hành.
+This is an **illustrative test skeleton**; you may use field injection as above or constructor injection per your project's conventions. A prerequisite is that a tracing handler is attached to `ObservationRegistry` so `test.order-flow` creates an active span.
 
-Nếu synchronous test không có trace ID, hãy sửa hạ tầng tracing trước; chưa nên chuyển sang chẩn đoán executor.
+If the synchronous test yields no trace ID, fix tracing infrastructure first; do not jump to diagnosing executors yet.
 
-## 8. Kiểm thử propagation qua `@ApplicationModuleListener`
+## 8. Testing Propagation Across `@ApplicationModuleListener`
 
-### 8.1. Listener của module notification
+### 8.1. Listener in the Notification Module
 
-`@ApplicationModuleListener` được thiết kế cho integration listener bất đồng bộ và transactional. Ví dụ:
+`@ApplicationModuleListener` is designed for asynchronous, transactional integration listeners. Example:
 
 ```java
 package com.example.shop.notification;
@@ -412,14 +412,14 @@ public class OrderNotificationListener {
     @ApplicationModuleListener
     public void on(OrderPlaced event) {
         probe.record();
-        // Gửi thông báo hoặc thực hiện công việc của module notification.
+        // Send notification or perform notification module work.
     }
 }
 ```
 
-Trong ví dụ này, `OrderNotificationListener` là fixture chỉ dùng trong test source và được import vào test context; listener production thật có thể được kiểm tra bằng spy hoặc một test recorder phù hợp.
+In this example, `OrderNotificationListener` is a test-source-only fixture imported into the test context; real production listeners can be verified with spies or an appropriate test recorder.
 
-Event được publish:
+Published event:
 
 ```java
 package com.example.shop.ordering;
@@ -427,13 +427,13 @@ package com.example.shop.ordering;
 public record OrderPlaced(String orderId) {}
 ```
 
-Annotation này khiến listener chạy bất đồng bộ trong transaction riêng. Nếu context propagation không được bật cho executor được dùng, trace context có thể không còn khi method `on` thực thi.
+This annotation runs the listener asynchronously in its own transaction. Without context propagation enabled on the active executor, trace context may no longer exist when `on` executes.
 
-### 8.2. Cấu trúc bài test
+### 8.2. Test Structure
 
-Test cần tạo parent observation, publish event **bên trong transaction**, chờ listener chạy và so sánh trace ID:
+The test must create a parent observation, publish the event **inside a committed transaction**, wait for the listener, and compare trace IDs:
 
-Test context phải nạp executor có `ContextPropagatingTaskDecorator` ở mục 4.1, hoặc bật property propagation cho `AsyncTaskExecutor` auto-configured nếu phiên bản Spring Boot hỗ trợ. Nếu test dùng executor khác với executor của ứng dụng, assertion sẽ không kiểm tra đúng cấu hình production.
+The test context must load the executor with `ContextPropagatingTaskDecorator` from section 4.1, or enable the propagation property for the auto-configured `AsyncTaskExecutor` if supported by your Spring Boot version. If tests use a different executor than the application, assertions will not verify the production configuration.
 
 ```java
 package com.example.shop;
@@ -500,27 +500,27 @@ class AsyncModulePropagationTest {
 }
 ```
 
-Các field trong ví dụ được chú thích là dependency cần inject, không phải biến static. Test phải dùng database/transaction manager phù hợp với cấu hình ứng dụng.
+The fields in this example denote injected dependencies, not static state. Tests must use a database/transaction manager matching application configuration.
 
-**Vì sao cần transaction commit?** `@ApplicationModuleListener` là transactional event listener. Nếu test method tự gắn `@Transactional` và framework test rollback transaction khi kết thúc, listener có thể không được kích hoạt như kỳ vọng. Dùng `TransactionTemplate` để commit transaction trong test, hoặc dùng `Scenario` của Spring Modulith để tạo stimulus event và chờ kết quả.
+**Why is a transaction commit required?** `@ApplicationModuleListener` is a transactional event listener. If the test method itself is annotated with `@Transactional` and the test framework rolls back the transaction afterward, the listener may not fire as expected. Use `TransactionTemplate` to commit the transaction in tests, or use Spring Modulith's `Scenario` to trigger stimulus events and await outcomes.
 
-**Vì sao phải chờ bằng timeout?** Listener async có thể chạy sau khi publisher trả về. `CountDownLatch`, `BlockingQueue` hoặc Awaitility cho phép chờ có giới hạn và báo lỗi rõ ràng; `Thread.sleep` chỉ làm test chậm và không chứng minh listener đã hoàn thành.
+**Why await with a timeout?** Async listeners can run after the publisher returns. `CountDownLatch`, `BlockingQueue`, or Awaitility lets you wait with a bound and fail clearly; `Thread.sleep` only slows tests down and proves nothing about listener completion.
 
-### 8.3. Kiểm tra parent-child, không chỉ trace ID
+### 8.3. Verify Parent–Child Relationships, Not Just Trace ID
 
-Assertion cùng `traceId` xác nhận listener vẫn ở trong cùng trace. Để xác minh quan hệ cha-con:
+Asserting the same `traceId` proves the listener stays in the same trace. To verify parent–child relationships:
 
-1. Dùng tracing test reporter/exporter trong test để thu các spans đã kết thúc.
-2. Tìm span gốc `test.order-flow` và span module/listener tương ứng.
-3. Xác nhận chúng có cùng trace ID.
-4. Kiểm tra `parentSpanId` của span listener hoặc chuỗi ancestor phù hợp với thiết kế.
-5. Nếu có span trung gian do HTTP/module instrumentation, kiểm tra **đường ancestry** thay vì giả định listener luôn có parent trực tiếp là root span.
+1. Use a tracing test reporter/exporter in tests to collect finished spans.
+2. Locate the root span `test.order-flow` and the corresponding module/listener spans.
+3. Confirm they share the same trace ID.
+4. Check `parentSpanId` on the listener span or verify the ancestor chain matches your design.
+5. If intermediate spans exist from HTTP/module instrumentation, check **the ancestry path** instead of assuming the listener's direct parent is always the root span.
 
-Một trace ID giống nhau nhưng parent sai vẫn có thể làm trace tree không như mong muốn. Ngược lại, span có parent phù hợp nhưng bị exporter sampling/drop có thể không xuất hiện trong backend; test nên dùng exporter không sampling hoặc cấu hình test phù hợp để kết quả xác định.
+A matching trace ID with the wrong parent can still produce an unintended trace tree. Conversely, a span with the right parent might be dropped by sampler/exporter settings and never reach the backend; tests should use a non-sampling exporter or deterministic test configuration.
 
-## 9. Kiểm thử chuỗi propagation qua ba module
+## 9. Testing a Propagation Chain Across Three Modules
 
-Để kiểm tra propagation qua **nhiều ranh giới liên tiếp**, hãy tạo chuỗi:
+To test propagation across **consecutive boundaries**, build a chain:
 
 ```text
 test observation
@@ -530,13 +530,13 @@ test observation
                       └── notification: @ApplicationModuleListener
 ```
 
-Trong test fixture:
+In the test fixture:
 
-- Listener của `inventory` ghi trace ID vào probe thứ nhất rồi publish `StockReserved`.
-- Listener của `notification` ghi trace ID vào probe thứ hai.
-- Test tạo observation gốc, publish `OrderPlaced` trong transaction đã commit và chờ cả hai probe.
+- The `inventory` listener records its trace ID in the first probe and publishes `StockReserved`.
+- The `notification` listener records its trace ID in the second probe.
+- The test starts a root observation, publishes `OrderPlaced` in a committed transaction, and awaits both probes.
 
-Các assertion tối thiểu:
+Minimum assertions:
 
 ```java
 assertThat(inventoryTrace.traceId()).isEqualTo(sourceTraceId);
@@ -545,7 +545,7 @@ assertThat(inventoryTrace.spanId()).isNotBlank();
 assertThat(notificationTrace.spanId()).isNotBlank();
 ```
 
-Nếu muốn kiểm tra từng ranh giới, có thể thu thập các spans qua exporter và xác minh cây trace. Đừng chỉ kiểm tra probe cuối: nếu module trung gian không tạo span nhưng trace context vẫn còn, test cuối có thể pass mà chưa chứng minh module instrumentation ở giữa đã hoạt động.
+To verify every boundary, collect spans via an exporter and assert the trace tree. Do not check only the final probe: if an intermediate module failed to create a span while context survived, the final check could pass without proving intermediate module instrumentation worked.
 
 ```mermaid
 flowchart LR
@@ -556,166 +556,166 @@ flowchart LR
     E --> F["assert ancestry + completion"]
 ```
 
-Đối với test module slice, `@ApplicationModuleTest` mặc định chỉ boot module đang kiểm thử. Để kiểm thử luồng liên module, chọn bootstrap mode có direct/all dependencies hoặc dùng `@SpringBootTest` cho toàn bộ application context. Spring Modulith `Scenario` có thể giúp phát event trong transaction và chờ event/state change của listener async.
+For module slice tests, `@ApplicationModuleTest` boots only the module under test by default. To test cross-module flows, choose a bootstrap mode with direct/all dependencies or use `@SpringBootTest` for the full application context. Spring Modulith `Scenario` can publish events transactionally and await async listener events/state changes.
 
-## 10. Negative control: chứng minh test thực sự bắt được mất context
+## 10. Negative Control: Proving Tests Catch Lost Context
 
-Một bài test propagation tốt nên có một **negative control** để xác nhận assertion không luôn pass.
+A good propagation test suite should include a **negative control** to confirm assertions do not pass trivially.
 
-Trong môi trường test riêng:
+In an isolated test configuration:
 
-1. Dùng một executor không có `ContextPropagatingTaskDecorator` hoặc tạm tắt property propagation.
-2. Chạy cùng kịch bản async.
-3. Xác nhận listener không nhận được trace ID gốc hoặc span không còn cùng trace ancestry.
-4. Bật lại propagation và xác nhận test pass.
+1. Use an executor without `ContextPropagatingTaskDecorator` or temporarily disable the propagation property.
+2. Run the same async scenario.
+3. Confirm the listener does not receive the original trace ID or the span loses the expected trace ancestry.
+4. Re-enable propagation and confirm the test passes.
 
-Không dùng negative control này trong cấu hình production. Mục tiêu là chứng minh test có thể phát hiện regression khi decorator bị bỏ hoặc executor được thay bằng một bean không được cấu hình.
+Do not use this negative control in production configuration. The goal is to prove tests detect regressions if the decorator is removed or the executor is replaced by an unconfigured bean.
 
-Một test bổ sung quan trọng là **thread reuse isolation**:
+Another critical test is **thread reuse isolation**:
 
-- Gửi task A trong trace A, đợi listener hoàn thành.
-- Gửi task B trong trace B trên cùng executor.
-- Xác nhận listener B nhìn thấy trace B, không thấy trace A.
+- Submit task A inside trace A and wait for the listener to finish.
+- Submit task B inside trace B on the same executor.
+- Confirm listener B sees trace B and never trace A.
 
-Task decorator phải đóng scope/khôi phục giá trị trước đó sau khi task kết thúc. Nếu context bị giữ lại trên thread pool, request tiếp theo có thể bị gắn nhầm trace hoặc log correlation.
+The task decorator must close the scope/restore previous values after the task finishes. If context remains on the pooled thread, subsequent requests can inherit the wrong trace or log correlation.
 
-## 11. Reactor và message broker
+## 11. Reactor and Message Brokers
 
 ### 11.1. Reactor/WebFlux
 
-Với reactive flow, không nên giả định một thread cố định sẽ xử lý toàn bộ pipeline. Reactor Context là nơi lưu context phù hợp với reactive chain; Context Propagation hỗ trợ chuyển qua lại với ThreadLocal khi cần.
+In reactive flows, never assume a single fixed thread processes the entire pipeline. Reactor Context is the appropriate context store for reactive chains; Context Propagation bridges to/from `ThreadLocal` when needed.
 
-Một test nên:
+A test should:
 
-1. Tạo observation/trace ở điểm vào.
-2. Xây dựng pipeline có ít nhất một bước chuyển scheduler, ví dụ `publishOn`.
-3. Đọc trace context tại operator gọi module API.
-4. Xác nhận trace ID và span ancestry vẫn đúng.
-5. Chạy test với `spring.reactor.context-propagation=auto` nếu đó là cấu hình ứng dụng sử dụng.
+1. Create an observation/trace at the entry point.
+2. Build a pipeline with at least one scheduler switch, such as `publishOn`.
+3. Read trace context inside an operator that invokes a module API.
+4. Confirm trace ID and span ancestry remain accurate.
+5. Run the test with `spring.reactor.context-propagation=auto` if that matches application configuration.
 
-Đừng viết assertion chỉ dựa trên tên thread; scheduler có thể đổi thread trong khi Reactor Context vẫn giữ nguyên.
+Do not write assertions relying on thread names; schedulers can switch threads while Reactor Context remains intact.
 
-### 11.2. Message broker hoặc service khác tiến trình
+### 11.2. Message Brokers or Cross-Process Services
 
-`ContextPropagatingTaskDecorator` chỉ xử lý propagation trong cùng tiến trình qua task executor. Khi gửi message sang Kafka, RabbitMQ, JMS hoặc gọi HTTP sang một service khác, context cần được **inject vào carrier** ở producer và **extract** ở consumer.
+`ContextPropagatingTaskDecorator` only handles in-process propagation across task executors. When sending messages to Kafka, RabbitMQ, JMS, or calling another service over HTTP, context must be **injected into a carrier** on the producer and **extracted** on the consumer.
 
-Với W3C Trace Context, header thường gặp:
+With W3C Trace Context, typical headers are:
 
 ```text
 traceparent
 tracestate
 ```
 
-Test producer:
+Producer tests:
 
-- Bắt đầu một trace.
-- Publish message.
-- Xác nhận header trace context được thêm vào message metadata.
+- Start a trace.
+- Publish a message.
+- Verify trace context headers are added to message metadata.
 
-Test consumer:
+Consumer tests:
 
-- Nhận message có header.
-- Extract context và tạo span tiếp nối.
-- Xác nhận trace ID được giữ và span có parent/link phù hợp.
+- Receive a message carrying headers.
+- Extract context and create a continuing span.
+- Verify the trace ID is preserved and the span has an appropriate parent/link.
 
-Không tự copy một chuỗi `traceId` vào payload rồi coi đó là propagation hoàn chỉnh. Cần inject/extract đúng định dạng để tracing backend dựng được quan hệ spans. Với message được xử lý nhiều lần hoặc fan-out, quan hệ span link/parent có thể tùy semantics và instrumentation của broker.
+Do not manually copy a `traceId` string into the payload and consider that complete propagation. Proper format inject/extract is needed so the tracing backend reconstructs span relationships. For messages processed multiple times or fanned out, span link/parent semantics depend on broker semantics and instrumentation.
 
-## 12. Phân biệt propagation với Event Publication Registry
+## 12. Distinguishing Propagation from Event Publication Registry
 
-Hai cơ chế này giải quyết hai vấn đề khác nhau:
+These mechanisms solve distinct problems:
 
-| Cơ chế | Trả lời câu hỏi | Không chứng minh |
+| Mechanism | Question answered | What it does not prove |
 | --- | --- | --- |
-| **Context propagation** | Listener có tiếp tục trace/log context của luồng gọi không? | Event đã được lưu bền vững hoặc listener đã thành công |
-| **Event Publication Registry** | Publication nào đang chờ, đang xử lý, hoàn tất hoặc lỗi? | Trace context đã được truyền đúng giữa các thread |
-| **Tracing spans** | Một lần xử lý đi qua module nào, có parent/child ra sao? | Mọi event publication đều được xử lý thành công |
-| **Metrics** | Lưu lượng, độ trễ và lỗi thay đổi theo thời gian thế nào? | Một event cụ thể đã được xử lý xong |
+| **Context propagation** | Does the listener continue the caller's trace/log context? | That the event was durably persisted or the listener succeeded |
+| **Event Publication Registry** | Which publications are pending, in-progress, completed, or failed? | That trace context was properly propagated across threads |
+| **Tracing spans** | Which modules did an execution pass through, and with what parent/child structure? | That every event publication succeeded |
+| **Metrics** | How do throughput, latency, and error rates change over time? | That a specific event finished processing |
 
-Spring Modulith Event Publication Registry theo dõi vòng đời của transactional listener publication. Trạng thái như `PUBLISHED`, `PROCESSING`, `COMPLETED` hoặc `FAILED` là dữ liệu về **event processing**, không phải giá trị trace context.
+Spring Modulith's Event Publication Registry tracks the lifecycle of transactional listener publications. States such as `PUBLISHED`, `PROCESSING`, `COMPLETED`, or `FAILED` describe **event processing**, not trace context values.
 
-Một listener có thể:
+A listener can:
 
-- Nhận event và xử lý thành công nhưng trace context bị mất.
-- Nhận đúng trace context nhưng ném exception khiến publication thành `FAILED`.
-- Chưa được gọi do transaction chưa commit, dù publisher đã tạo event trong bộ nhớ.
+- Receive an event and succeed while trace context was lost.
+- Receive the right trace context yet throw an exception, marking the publication `FAILED`.
+- Never be invoked because the transaction did not commit, even though the publisher constructed the event in memory.
 
-Vì vậy, test propagation nên đi cùng test event lifecycle khi yêu cầu nghiệp vụ cần cả hai.
+Therefore, propagation tests should accompany event-lifecycle tests whenever business requirements depend on both.
 
-## 13. Lỗi thường gặp khi kiểm thử
+## 13. Common Pitfalls When Testing
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Synchronous module test không có trace ID | Chưa có tracing bridge/handler hoặc root observation chưa tạo span | Kiểm tra `Tracer.currentSpan()` ngay tại điểm bắt đầu |
-| Bean call có trace nhưng listener async không có | Executor thiếu context decorator/property | Xác định executor thật sự được `@Async` sử dụng |
-| `@ApplicationModuleListener` không chạy trong test | Event chưa được publish trong transaction đã commit hoặc test rollback | Dùng `TransactionTemplate`/`Scenario` và chờ listener |
-| Listener có trace ID khác root | Context không được capture/restore hoặc tạo root span mới | Kiểm tra task decorator, parent span và tracing instrumentation |
-| Cùng trace ID nhưng parent span sai | Context được đặt nhưng span scope/ancestry không như thiết kế | Kiểm tra spans đã export và `parentSpanId` |
-| Test đôi khi pass, đôi khi timeout | Đồng bộ hóa bất ổn, listener async hoặc test kết thúc quá sớm | Dùng latch/Awaitility có timeout, tránh `Thread.sleep` |
-| Test chỉ pass khi chạy riêng | Executor/shared probe hoặc context bị rò giữa tests | Dọn probe, tách test context và kiểm tra thread reuse |
-| Trace ID cũ xuất hiện ở request mới | ThreadLocal không được restore/clear đúng | Test hai task liên tiếp trên cùng executor |
-| Reactor pipeline mất context sau `publishOn` | Chưa bật/cấu hình Reactor context propagation | Kiểm tra Reactor Context và property phù hợp phiên bản |
-| Consumer message tạo trace mới | Producer không inject hoặc consumer không extract header | Kiểm tra `traceparent` ở message headers |
-| Publication `COMPLETED` nhưng không có trace | Event processing hoàn tất nhưng tracing exporter/sampling không ghi span | Kiểm tra tracing độc lập với publication registry |
-| Có trace nhưng publication `FAILED` | Context propagation hoạt động, nghiệp vụ listener thất bại | Kiểm tra exception, transaction và publication status |
+| Synchronous module test has no trace ID | Missing tracing bridge/handler or root observation created no span | Inspect `Tracer.currentSpan()` right at the entry point |
+| Bean call has trace, async listener does not | Executor lacks context decorator/property | Identify the actual executor used by `@Async` |
+| `@ApplicationModuleListener` does not run in test | Event not published in a committed transaction or test rolled back | Use `TransactionTemplate`/`Scenario` and await the listener |
+| Listener gets a different trace ID than root | Context not captured/restored or a new root span started | Check task decorator, parent span, and tracing instrumentation |
+| Same trace ID but wrong parent span | Context set, yet span scope/ancestry differs from design | Inspect exported spans and `parentSpanId` |
+| Test passes sometimes, times out sometimes | Flaky synchronization, async listener, or test exits too early | Use latch/Awaitility with timeout; avoid `Thread.sleep` |
+| Test passes only when run in isolation | Shared executor/probe or context leaked across tests | Reset probes, isolate test contexts, test thread reuse |
+| Old trace ID appears in new request | `ThreadLocal` not restored/cleared properly | Test two consecutive tasks on the same executor |
+| Reactor pipeline loses context after `publishOn` | Reactor context propagation not enabled/configured | Check Reactor Context and version-specific property |
+| Message consumer creates a new trace | Producer failed to inject or consumer failed to extract header | Inspect `traceparent` in message headers |
+| Publication `COMPLETED` but no trace | Event processing completed, yet tracing exporter/sampling dropped span | Test tracing independently of the publication registry |
+| Trace exists but publication `FAILED` | Context propagation works, listener business logic failed | Inspect exceptions, transactions, and publication status |
 
-## 14. Quy trình kiểm thử đề xuất cho CI
+## 14. Recommended CI Testing Workflow
 
-Một bộ kiểm thử thực tế có thể chia thành các lớp:
+A practical test suite can be layered as follows:
 
-1. **Unit test context reader:** kiểm tra helper đọc current span trả đúng/null khi scope có hoặc không có span.
-2. **Integration test đồng bộ:** tạo observation gốc, gọi bean API ở module khác, xác nhận trace ID cùng nhau.
-3. **Integration test async listener:** publish event trong transaction commit, đợi listener và xác nhận trace ID cùng root.
-4. **Multi-hop test:** đi qua ít nhất hai async module boundaries, kiểm tra trace ID ở từng module.
-5. **Negative control:** bỏ decorator trong test context để chứng minh assertion bắt được regression.
-6. **Thread reuse test:** chạy hai trace liên tiếp trên cùng executor, xác nhận không rò context.
-7. **Broker contract test:** nếu có giao tiếp ngoài tiến trình, xác minh inject/extract trace headers.
+1. **Context reader unit test:** verify the helper reading the current span returns the value or `null` when a scope has or lacks a span.
+2. **Synchronous integration test:** create a root observation, call a bean API in another module, confirm matching trace IDs.
+3. **Async listener integration test:** publish an event inside a committed transaction, await the listener, confirm trace ID matches the root.
+4. **Multi-hop test:** traverse at least two async module boundaries and check trace IDs at each module.
+5. **Negative control:** omit the decorator in a test context to prove assertions catch regressions.
+6. **Thread reuse test:** run two consecutive traces on the same executor to verify zero context leakage.
+7. **Broker contract test:** if cross-process communication exists, verify trace header inject/extract.
 
-Với Spring Modulith, `@ApplicationModuleTest` giúp kiểm thử module trong phạm vi cô lập hoặc cùng dependencies; `Scenario` hỗ trợ kích hoạt event và chờ listener async. Với propagation xuyên nhiều module, cần chọn bootstrap mode chứa các module liên quan hoặc dùng `@SpringBootTest` để kiểm tra toàn application context.
+With Spring Modulith, `@ApplicationModuleTest` tests modules in isolation or with dependencies; `Scenario` helps trigger events and await async listeners. For cross-module propagation, choose a bootstrap mode including the participating modules or use `@SpringBootTest` for the full application context.
 
-Chỉ chạy các test tích hợp nặng ở mức cần thiết. Không nên dùng một test đơn lẻ để vừa chứng minh module graph, event durability, transaction semantics, tracing exporter và mọi executor. Chia assertion theo từng cơ chế giúp lỗi dễ định vị.
+Keep heavy integration tests proportional to what is needed. Do not force a single monolithic test to prove the module graph, event durability, transaction semantics, tracing exporter, and every executor at once. Separating assertions per mechanism makes failures far easier to localize.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài tập 1.** `ordering` gọi bean `inventory` đồng bộ và trace ID giữ nguyên. Sau đó `inventory` publish event cho listener `notification` có `@ApplicationModuleListener` nhưng listener không có current span. Nên kiểm tra gì trước?
+**Exercise 1.** `ordering` calls `inventory`'s bean synchronously and the trace ID is preserved. Then `inventory` publishes an event to `notification`'s `@ApplicationModuleListener`, yet the listener has no current span. What should you inspect first?
 
-**Gợi ý:** Kiểm tra executor được `@Async` dùng và context propagation trên executor đó. Đồng thời xác nhận event được publish trong transaction đã commit và listener thực sự được gọi.
+**Hint:** Check which executor `@Async` uses and whether context propagation is configured on that executor. Also confirm the event was published in a committed transaction and the listener actually ran.
 
-**Bài tập 2.** Test chỉ assert hai module có cùng thread name. Vì sao chưa chứng minh propagation?
+**Exercise 2.** A test only asserts that two modules share the same thread name. Why does this fail to prove propagation?
 
-**Gợi ý:** Thread name không xác nhận observation/tracing context. Cần kiểm tra trace ID, span ID và parent/ancestor trong trace.
+**Hint:** Thread names do not verify observation/tracing context. Verify trace ID, span ID, and parent/ancestors in the trace.
 
-**Bài tập 3.** Listener async có cùng trace ID với publisher nhưng Event Publication Registry báo `FAILED`. Có mâu thuẫn không?
+**Exercise 3.** An async listener has the same trace ID as the publisher, yet the Event Publication Registry reports `FAILED`. Is that contradictory?
 
-**Gợi ý:** Không. Propagation chỉ chứng minh context được truyền; publication status phản ánh kết quả listener. Listener có thể giữ đúng trace nhưng vẫn ném exception.
+**Hint:** No. Propagation only proves context was transferred; publication status reflects listener outcome. A listener can preserve the trace and still throw an exception.
 
-**Bài tập 4.** Hai task chạy lần lượt trên cùng pool thread. Task B nhận trace ID của task A. Đây là dấu hiệu gì?
+**Exercise 4.** Two tasks run sequentially on the same pooled thread. Task B receives Task A's trace ID. What does this indicate?
 
-**Gợi ý:** Context scope không được restore/clear đúng hoặc executor/task wrapper bị cấu hình sai. Thêm thread reuse isolation test và kiểm tra decorator.
+**Hint:** The context scope was not restored/cleared properly, or the executor/task wrapper is misconfigured. Add a thread reuse isolation test and inspect the decorator.
 
-**Bài tập 5.** Ứng dụng gửi message sang service khác. Chỉ cấu hình `ContextPropagatingTaskDecorator` trong service gửi đã đủ chưa?
+**Exercise 5.** The application sends a message to another service. Is configuring `ContextPropagatingTaskDecorator` in the sending service enough?
 
-**Gợi ý:** Chưa. Decorator chỉ giúp qua thread trong một tiến trình; producer/consumer còn cần inject/extract trace context qua message headers.
+**Hint:** No. The decorator only bridges threads within one process; producer and consumer must also inject/extract trace context via message headers.
 
-## 16. Tổng kết
+## 16. Summary
 
-Để **kiểm thử propagation giữa nhiều module**, hãy đi theo trình tự từ đơn giản đến phức tạp:
+To **test propagation across multiple modules**, progress from simple to complex:
 
-- Xác nhận tracing context hoạt động trong một observation gốc.
-- Kiểm tra lời gọi bean đồng bộ giữa hai module.
-- Kiểm tra `@Async` và `@ApplicationModuleListener` qua executor có `ContextPropagatingTaskDecorator` hoặc cấu hình Boot tương ứng.
-- Dùng transaction commit và cơ chế chờ có timeout cho listener async.
-- So sánh trace ID ở từng module, sau đó kiểm tra span ancestry bằng test exporter/backend.
-- Kiểm tra nhiều async boundaries, Reactor pipeline và message headers nếu ứng dụng sử dụng chúng.
-- Chạy negative control và thread reuse test để phát hiện context bị mất hoặc rò sang task tiếp theo.
+- Verify tracing context works within a root observation.
+- Test synchronous bean calls between two modules.
+- Test `@Async` and `@ApplicationModuleListener` through an executor with `ContextPropagatingTaskDecorator` or the corresponding Boot setting.
+- Use committed transactions and bounded timeouts when awaiting async listeners.
+- Compare trace IDs across modules, then verify span ancestry with a test exporter/backend.
+- Test multiple async boundaries, Reactor pipelines, and message headers if used by the application.
+- Run negative controls and thread-reuse tests to catch lost or leaked context.
 
-Micrometer Context Propagation giúp chuyển những context đã được đăng ký giữa ThreadLocal, Reactor Context và task execution. Spring Modulith cung cấp event/module integration; Spring Boot và Micrometer cung cấp observation/tracing infrastructure. Khi kiểm thử riêng từng lớp đúng cách, nhóm phát triển có thể xác định **trace có thực sự tiếp tục qua các module hay không**, đồng thời giữ riêng việc kiểm tra transaction và event publication lifecycle.
+Micrometer Context Propagation bridges registered contexts across `ThreadLocal`, Reactor Context, and task execution. Spring Modulith provides event/module integration; Spring Boot and Micrometer provide observation/tracing infrastructure. By testing each layer separately and properly, teams can confirm **whether traces truly continue across modules**, while keeping transaction and event-publication lifecycle checks distinct.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Observability, Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): propagation qua thread/reactive pipelines, property cho executor auto-configured và TaskDecorator.
-- [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): ThreadLocalAccessor, ContextAccessor, ContextRegistry và ContextSnapshot.
-- [Spring Framework — Observability Support, Application Events](https://docs.spring.io/spring/reference/7.0/integration/observability.html): event listeners đồng bộ mặc định và context propagation khi dùng executor/async.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): async listener, `@ApplicationModuleListener` và Event Publication Registry.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes và `Scenario` để kiểm thử event async.
-- [Micrometer Tracing — Span and Baggage Scopes](https://docs.micrometer.io/tracing/reference/context-contracts.html): current span, scope và baggage.
-- [Spring Framework — ContextPropagatingTaskDecorator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): cơ chế wrap task và giới hạn chi phí khi dùng với task rất nhỏ.
+- [Spring Boot — Observability, Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): propagation across threads/reactive pipelines, properties for auto-configured executors, and `TaskDecorator`.
+- [Micrometer Context Propagation — Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): `ThreadLocalAccessor`, `ContextAccessor`, `ContextRegistry`, and `ContextSnapshot`.
+- [Spring Framework — Observability Support, Application Events](https://docs.spring.io/spring/reference/7.0/integration/observability.html): default synchronous event listeners and context propagation with executors/async.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): async listeners, `@ApplicationModuleListener`, and Event Publication Registry.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, and `Scenario` for testing async events.
+- [Micrometer Tracing — Span and Baggage Scopes](https://docs.micrometer.io/tracing/reference/context-contracts.html): current span, scope, and baggage.
+- [Spring Framework — ContextPropagatingTaskDecorator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): task wrapping mechanism and overhead limits for tiny tasks.

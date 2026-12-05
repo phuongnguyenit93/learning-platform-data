@@ -1,25 +1,25 @@
-# Không có cycle ở cấp module
+# No Cycles at the Module Level
 
-Một application module nên phụ thuộc vào các module khác theo một hướng rõ ràng. Khi biểu diễn các quan hệ đó thành dependency graph, đồ thị không được có chu trình. Spring Modulith kiểm tra quy tắc này khi gọi `ApplicationModules.verify()`: các module đóng phải tạo thành đồ thị có hướng không chu trình (DAG).
+An application module should depend on other modules in a clear direction. When those relationships are represented as a dependency graph, the graph must not contain any cycles. Spring Modulith checks this rule when you call `ApplicationModules.verify()`: closed modules must form a directed acyclic graph (DAG).
 
-Chu trình có thể trực tiếp, chẳng hạn `order → inventory → order`, hoặc gián tiếp qua nhiều module, chẳng hạn `order → inventory → catalog → order`. Dù đường đi có bao nhiêu cạnh, nếu có thể quay lại module xuất phát thì đồ thị có cycle. Loại bỏ chu trình giúp các ranh giới nghiệp vụ có hướng phụ thuộc ổn định, dễ hiểu và dễ thay đổi hơn.
+A cycle can be direct, such as `order → inventory → order`, or indirect across multiple modules, such as `order → inventory → catalog → order`. Regardless of how many edges are on the path, if it is possible to return to the starting module, the graph contains a cycle. Eliminating cycles gives business boundaries a stable dependency direction that is easier to understand and evolve.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quy tắc acyclic dependency graph ở cấp application module.
-- Nhận diện chu trình trực tiếp và chu trình gián tiếp.
-- Phân biệt cycle giữa module với quan hệ vòng giữa các lớp bên trong một module.
-- Dùng `ApplicationModules.verify()` để phát hiện vi phạm.
-- Truy nguyên các cạnh tạo chu trình và chọn cách tái cấu trúc phù hợp.
-- Hiểu vì sao chuyển module sang `OPEN` không phải cách sửa cycle.
+- Explain the acyclic dependency graph rule at the application module level.
+- Identify direct cycles and indirect cycles.
+- Distinguish module-level cycles from cyclic relationships among classes inside a single module.
+- Use `ApplicationModules.verify()` to detect violations.
+- Trace the edges creating a cycle and choose an appropriate refactoring approach.
+- Understand why changing a module to `OPEN` is not a way to fix a cycle.
 
-## 1. Dependency graph ở cấp module phải là DAG
+## 1. The Module-Level Dependency Graph Must Be a DAG
 
-Spring Modulith xem mỗi application module là một node. Nếu module A sử dụng API được module B công khai, đồ thị có cạnh có hướng `A → B`. Hướng cạnh đi từ module tiêu thụ đến module cung cấp.
+Spring Modulith treats each application module as a node. If module A uses an API exposed by module B, the graph has a directed edge `A → B`. The edge direction goes from the consumer module to the provider module.
 
-Một đồ thị không có chu trình được gọi là directed acyclic graph (DAG). DAG cho phép xác định thứ tự phụ thuộc: module cung cấp có thể được xem xét trước module tiêu thụ. Điều này hỗ trợ việc hiểu cấu trúc, kiểm soát thay đổi và tổ chức các module độc lập.
+A graph with no cycles is called a directed acyclic graph (DAG). A DAG makes it possible to determine a dependency order: provider modules can be reasoned about before consumer modules. This helps with understanding structure, controlling change, and organizing independent modules.
 
-Ví dụ, `checkout` sử dụng `inventory` và `payment`; `inventory` sử dụng `catalog`:
+For example, `checkout` uses `inventory` and `payment`; `inventory` uses `catalog`:
 
 ```mermaid
 flowchart TD
@@ -28,13 +28,13 @@ flowchart TD
     inventory --> catalog["catalog"]
 ```
 
-Đồ thị này không có đường nào quay lại node ban đầu. `checkout` có thể phụ thuộc vào `inventory` và `payment`; `inventory` phụ thuộc vào `catalog`. `catalog` và `payment` không cần phụ thuộc ngược vào `checkout`.
+This graph has no path returning to an originating node. `checkout` can depend on `inventory` and `payment`; `inventory` depends on `catalog`. `catalog` and `payment` do not need to depend back on `checkout`.
 
-Một module có thể có nhiều dependency trực tiếp và gián tiếp. Điều đó không vi phạm quy tắc DAG miễn là không tồn tại đường đi quay trở lại module nguồn.
+A module can have multiple direct and transitive dependencies. That does not violate the DAG rule as long as no path leads back to the source module.
 
-## 2. Nhận diện chu trình trực tiếp và gián tiếp
+## 2. Identifying Direct and Indirect Cycles
 
-Chu trình trực tiếp xuất hiện khi hai module phụ thuộc lẫn nhau:
+A direct cycle occurs when two modules depend on each other:
 
 ```mermaid
 flowchart LR
@@ -42,9 +42,9 @@ flowchart LR
     inventory --> order
 ```
 
-Hai cạnh `order → inventory` và `inventory → order` tạo thành cycle. Một module cần API của module kia và module kia cũng cần API ngược lại. Hai ranh giới không còn độc lập theo hướng phụ thuộc.
+The two edges `order → inventory` and `inventory → order` form a cycle. One module needs the other module's API, and the other module also needs an API back. The two boundaries are no longer independent in dependency direction.
 
-Chu trình gián tiếp có thể đi qua nhiều module:
+An indirect cycle can pass through multiple modules:
 
 ```mermaid
 flowchart LR
@@ -54,15 +54,15 @@ flowchart LR
     pricing --> order
 ```
 
-Trong ví dụ này, không có cặp module nào nhất thiết phụ thuộc trực tiếp lẫn nhau. Tuy nhiên, đường `order → inventory → catalog → pricing → order` vẫn quay lại `order`, nên toàn bộ đồ thị có cycle.
+In this example, no pair of modules necessarily depends directly on each other. However, the path `order → inventory → catalog → pricing → order` still returns to `order`, so the entire graph contains a cycle.
 
-Khi xem một sơ đồ, đừng chỉ tìm hai mũi tên ngược chiều giữa cùng một cặp node. Hãy lần theo cả những đường đi dài hơn. Chỉ cần một đường có thể quay lại node xuất phát là đủ để tạo chu trình.
+When reading a diagram, do not look only for two opposite arrows between the same pair of nodes. Follow longer paths as well. Just one path capable of returning to the starting node is enough to form a cycle.
 
-## 3. Cycle ở cấp module khác cycle bên trong module
+## 3. Module-Level Cycles Differ from Cycles Within a Module
 
-Quy tắc acyclic của Spring Modulith áp dụng cho dependency graph giữa các application module. Nó không phải quy tắc cấm mọi quan hệ gọi vòng giữa các lớp trong toàn bộ codebase.
+Spring Modulith's acyclic rule applies to the dependency graph between application modules. It is not a rule forbidding all cyclic call relationships among classes across the entire codebase.
 
-Ví dụ, hai lớp cùng nằm trong module `order` có thể tham chiếu nhau:
+For example, two classes located inside the same `order` module can reference each other:
 
 ```text
 com.acme.shop.order
@@ -70,15 +70,15 @@ com.acme.shop.order
 └── OrderPolicy.java
 ```
 
-Nếu `OrderService` sử dụng `OrderPolicy` và `OrderPolicy` cũng sử dụng một abstraction thuộc cùng module `order`, đây là quan hệ nội bộ. Nó không tạo cycle giữa hai application module vì cả hai type đều thuộc một node `order`.
+If `OrderService` uses `OrderPolicy` and `OrderPolicy` also uses an abstraction belonging to the same `order` module, this is an internal relationship. It does not create a cycle between two application modules because both types belong to the single `order` node.
 
-Ngược lại, nếu `OrderService` tham chiếu `InventoryManagement` của module `inventory`, còn một type trong `inventory` tham chiếu API của `order`, module graph có cycle `order ↔ inventory`.
+Conversely, if `OrderService` references `InventoryManagement` from the `inventory` module, and a type in `inventory` references an API of `order`, the module graph has the cycle `order ↔ inventory`.
 
-Phân biệt này giúp đọc đúng thông báo verification. Một module vẫn có thể có code nội bộ cần tái cấu trúc vì coupling giữa các lớp, nhưng đó là vấn đề khác với quy tắc không có cycle giữa application module.
+This distinction helps you interpret verification messages accurately. A module may still have internal code that needs refactoring due to class coupling, but that is a different issue from the acyclic rule between application modules.
 
-## 4. `ApplicationModules.verify()` kiểm tra cycle
+## 4. `ApplicationModules.verify()` Checks for Cycles
 
-Tạo module model từ lớp Spring Boot chính và gọi `verify()`:
+Create the module model from the main Spring Boot class and call `verify()`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -91,7 +91,7 @@ class ModularityTests {
 }
 ```
 
-Trong dự án, đặt lời gọi này trong một bài kiểm tra JUnit để kiểm tra kiến trúc cùng bộ test tự động:
+In a project, place this call inside a JUnit test to verify architecture alongside the automated test suite:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -107,9 +107,9 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra module arrangement, bao gồm các quy tắc phụ thuộc và việc không có chu trình ở cấp module. Nếu phát hiện vi phạm, phương thức ném exception chứa thông tin về các vấn đề kiến trúc. Bài test sẽ thất bại và cung cấp điểm bắt đầu để điều tra.
+`verify()` checks the module arrangement, including dependency rules and the absence of cycles at the module level. If violations are detected, the method throws an exception containing details about the architectural issues. The test fails and provides a starting point for investigation.
 
-Bạn cũng có thể tạo mô hình và in từng module để quan sát trước khi xác minh:
+You can also build the model and print each module to inspect it before verifying:
 
 ```java
 var modules = ApplicationModules.of(ShopApplication.class);
@@ -117,37 +117,37 @@ modules.forEach(System.out::println);
 modules.verify();
 ```
 
-Đầu ra giúp đối chiếu logical name và package cơ sở của module với cấu trúc mà nhóm mong đợi. Khi cần xác định cạnh cụ thể, hãy xem type nguồn và type đích được nêu trong dependency information hoặc thông báo vi phạm, sau đó tìm các import, constructor injection, event listener và tham chiếu entity tạo ra cạnh đó.
+The output helps match each module's logical name and base package against the structure the team expects. When you need to pinpoint a specific edge, examine the source type and target type listed in the dependency information or violation message, then locate the imports, constructor injections, event listeners, and entity references creating that edge.
 
-## 5. Vì sao chu trình làm ranh giới module yếu đi?
+## 5. Why Do Cycles Weaken Module Boundaries?
 
-Chu trình khiến module khó thay đổi độc lập. Nếu `order` và `inventory` phụ thuộc ngược nhau, thay đổi hợp đồng của một bên có thể buộc bên kia cập nhật. Khi chu trình dài hơn, tác động có thể lan qua nhiều module.
+Cycles make modules hard to change independently. If `order` and `inventory` depend on each other, changing one side's contract can force the other side to update. When a cycle is longer, impact can ripple across multiple modules.
 
-Một số hệ quả thường gặp:
+Common consequences include:
 
-- **Khó xác định quyền sở hữu:** cả hai module đều cần hiểu chi tiết của nhau để hoàn thành nghiệp vụ.
-- **Thay đổi lan rộng:** thay đổi type hoặc contract ở một module ảnh hưởng đến nhiều module trong chu trình.
-- **Khó kiểm thử độc lập:** test một module có thể phải kéo theo nhiều module khác để thỏa mãn các phụ thuộc.
-- **Khó tái sử dụng:** module không thể được đưa sang ứng dụng khác nếu phải kéo theo toàn bộ vòng phụ thuộc.
-- **Khó xác định thứ tự khởi tạo:** không tồn tại thứ tự topo cho một đồ thị có cycle.
+- **Unclear ownership:** both modules need to understand each other's details to complete a business operation.
+- **Cascading changes:** changing a type or contract in one module affects multiple modules in the cycle.
+- **Harder independent testing:** testing one module may pull in several other modules to satisfy dependencies.
+- **Reduced reusability:** a module cannot be moved to another application without pulling in the entire dependency cycle.
+- **No initialization ordering:** no topological order exists for a graph with a cycle.
 
-Không phải mọi quan hệ nghiệp vụ hai chiều đều bắt buộc tạo phụ thuộc code hai chiều. Ví dụ, `order` có thể cần biết kết quả giữ hàng của `inventory`, nhưng `inventory` không cần biết toàn bộ quy trình đặt hàng. Hãy biểu diễn quan hệ nghiệp vụ bằng API hoặc event contract do module sở hữu khái niệm cung cấp.
+Not every two-way business interaction requires a two-way code dependency. For example, `order` may need to know the reservation result from `inventory`, while `inventory` does not need to know the entire ordering workflow. Represent the business relationship through an API or event contract provided by the module that owns the concept.
 
-## 6. Truy nguyên cạnh tạo cycle
+## 6. Tracing the Edges That Create a Cycle
 
-Khi verification báo chu trình, hãy chuyển thông tin từ đồ thị về code. Với mỗi cạnh `A → B`, tìm type trong module A tham chiếu API của B.
+When verification reports a cycle, map the information from the graph back to the code. For each edge `A → B`, find the type in module A referencing an API of B.
 
-Các nguồn cạnh thường gặp:
+Common sources of edges:
 
-| Nguồn phụ thuộc | Ví dụ cần tìm |
+| Dependency source | Example to look for |
 |---|---|
-| Type reference | Import type công khai từ package module khác |
-| Spring component | Constructor hoặc field injection bean thuộc module khác |
-| Event listener | Listener trong A nhận event type được module B công khai, tạo cạnh `A → B` |
-| Entity reference | Type trong A tham chiếu entity do B sở hữu |
-| Named interface | Import type thuộc package API con của module khác |
+| Type reference | Importing a public type from another module's package |
+| Spring component | Constructor or field injection of a bean from another module |
+| Event listener | A listener in A receiving an event type published by module B, creating edge `A → B` |
+| Entity reference | A type in A referencing an entity owned by B |
+| Named interface | Importing a type belonging to a sub-package API of another module |
 
-Ví dụ, nếu module `order` inject `InventoryManagement` và module `inventory` lắng nghe `OrderCompleted` từ `order`, dependency graph có thể là:
+For example, if module `order` injects `InventoryManagement` and module `inventory` listens to `OrderCompleted` from `order`, the dependency graph may look like:
 
 ```mermaid
 flowchart LR
@@ -155,15 +155,15 @@ flowchart LR
     inventory -->|"EVENT_LISTENER"| order
 ```
 
-Việc dùng event không tự động loại bỏ cycle. Listener trong `inventory` vẫn phải tham chiếu kiểu event được công khai bởi `order`, nên vẫn có cạnh `inventory → order`. Nếu `order` đồng thời gọi component của `inventory`, hai cạnh tạo thành cycle.
+Using events does not automatically eliminate cycles. The listener in `inventory` still has to reference the event type published by `order`, so the edge `inventory → order` still exists. If `order` also calls a component of `inventory`, the two edges form a cycle.
 
-Khi điều tra, hãy xem cả các loại dependency. Đừng chỉ tìm `import` trực tiếp trong service; quan hệ có thể đến từ event listener, entity hoặc component injection.
+When investigating, inspect all dependency types. Do not only look for direct `import` statements in services; relationships can come from event listeners, entities, or component injection.
 
-## 7. Các cách tái cấu trúc để loại bỏ cycle
+## 7. Refactoring Strategies to Eliminate Cycles
 
-### Giữ một hướng gọi qua API công khai
+### Keep a Single Call Direction via Public API
 
-Nếu `order` là module điều phối nghiệp vụ đặt hàng và cần năng lực giữ hàng, hãy để `order` phụ thuộc `inventory`. `inventory` công khai hợp đồng giữ hàng; nó không cần tham chiếu `order`.
+If `order` is the module orchestrating the ordering workflow and needs stock reservation capability, let `order` depend on `inventory`. `inventory` exposes the reservation contract; it does not need to reference `order`.
 
 ```java
 package com.acme.shop.inventory;
@@ -195,19 +195,19 @@ class PlaceOrderService {
 }
 ```
 
-Đồ thị có một cạnh `order → inventory`. `inventory` tập trung vào quy tắc tồn kho và không cần biết use case nào đã yêu cầu giữ hàng.
+The graph has a single edge `order → inventory`. `inventory` focuses on inventory rules and does not need to know which use case requested the reservation.
 
-### Dùng event để tách luồng, nhưng giữ hướng contract rõ ràng
+### Use Events to Decouple Flows While Keeping Contract Direction Clear
 
-Nếu `inventory` cần phản ứng khi đơn hàng hoàn tất, module `order` có thể công bố event `OrderCompleted`; module `inventory` lắng nghe event. Khi đó, `inventory → order` là phụ thuộc qua event type. Nếu `order` cũng gọi `inventory`, cycle vẫn còn.
+If `inventory` needs to react when an order completes, the `order` module can publish an `OrderCompleted` event; the `inventory` module listens to the event. Then `inventory → order` is a dependency via the event type. If `order` also calls `inventory`, the cycle remains.
 
-Để giữ DAG, hãy chọn một chiều giao tiếp. Ví dụ, `order` có thể phát một event contract do `order` sở hữu và `inventory` lắng nghe; `order` không đồng thời phụ thuộc vào một API ngược của `inventory` nếu việc đó tạo cạnh quay lại. Nếu cần kết quả đồng bộ trước khi hoàn tất use case, có thể giữ lời gọi API một chiều và chuyển thông báo hậu xử lý sang một module khác không tạo đường quay lại.
+To keep a DAG, choose a single direction of communication. For example, `order` can emit an event contract owned by `order` and `inventory` listens; `order` does not simultaneously depend on a reverse API of `inventory` if doing so creates a back edge. If a synchronous result is needed before completing the use case, you can keep a one-way API call and move post-processing notifications to another module without creating a return path.
 
-Event làm giảm sự phụ thuộc vào lời gọi đồng bộ, nhưng dependency graph vẫn phải được đọc theo kiểu event mà listener tham chiếu.
+Events reduce reliance on synchronous calls, but the dependency graph must still be read according to the event type that listeners reference.
 
-### Đảo chiều phụ thuộc bằng port
+### Invert the Dependency Direction Using a Port
 
-Nếu abstraction thuộc về module tiêu thụ, hãy để module đó sở hữu interface và để module cung cấp triển khai interface. Ví dụ, `order` định nghĩa `StockReservation`; `inventory` triển khai interface này. Mã trong `inventory` phụ thuộc compile-time vào abstraction của `order`, còn `order` không cần import implementation của `inventory`.
+If an abstraction belongs to the consumer module, let that module own the interface and let the provider module implement it. For example, `order` defines `StockReservation`; `inventory` implements this interface. Code in `inventory` has a compile-time dependency on `order`'s abstraction, while `order` does not need to import `inventory`'s implementation.
 
 ```java
 package com.acme.shop.order;
@@ -229,17 +229,17 @@ class InventoryStockReservation implements StockReservation {
 
     @Override
     public boolean reserve(String sku, int quantity) {
-        // Quy tắc giữ hàng do inventory sở hữu
+        // Stock reservation rules owned by inventory
         return true;
     }
 }
 ```
 
-Đây là dependency inversion. Cần bảo đảm port thể hiện nhu cầu của module tiêu thụ và không làm rò rỉ chi tiết nội bộ của module cung cấp.
+This is dependency inversion. Ensure the port expresses the needs of the consumer module and does not leak internal details of the provider module.
 
-### Đưa điều phối vào module use case
+### Move Orchestration into a Use-Case Module
 
-Nếu hai module nghiệp vụ cần phối hợp nhưng không nên phụ thuộc lẫn nhau, tạo một module orchestration phụ thuộc vào cả hai:
+If two business modules need to coordinate but should not depend on each other, create an orchestration module that depends on both:
 
 ```mermaid
 flowchart TD
@@ -248,43 +248,43 @@ flowchart TD
     inventory --> catalog["catalog"]
 ```
 
-Module điều phối gọi API của các module nghiệp vụ theo thứ tự cần thiết. Các module nghiệp vụ không phải import lẫn nhau để điều khiển toàn bộ use case.
+The orchestration module calls the APIs of the business modules in the required sequence. The business modules do not need to import each other to control the overall use case.
 
-### Sửa lại ranh giới hoặc hợp nhất module
+### Adjust Boundaries or Merge Modules
 
-Nếu hai phần nghiệp vụ luôn cần truy cập sâu vào nhau, có thể ranh giới module đang đặt sai. Hãy xem xét chuyển chức năng về module sở hữu đúng dữ liệu, tách một capability độc lập hoặc hợp nhất hai module nếu chúng thực chất không thể thay đổi riêng biệt.
+If two business areas constantly need deep access to each other, the module boundary may be misplaced. Consider moving functionality to the module that owns the right data, extracting an independent capability, or merging the two modules if they genuinely cannot evolve separately.
 
-Tránh tạo package `common` hoặc shared module chỉ để chuyển một type ra ngoài và làm mất cycle trên sơ đồ. Shared contract cần có khái niệm rõ ràng, người sở hữu và vòng đời ổn định.
+Avoid creating a `common` package or shared module merely to move a type out and make a cycle disappear from the diagram. A shared contract needs a clear concept, an owner, and a stable lifecycle.
 
-## 8. Không dùng `OPEN` để làm biến mất cycle
+## 8. Do Not Use `OPEN` to Make Cycles Disappear
 
-Module `OPEN` có semantics truy cập rộng hơn và bị loại khỏi thuật toán phát hiện chu trình. Vì vậy, đổi các module trong cycle sang `OPEN` có thể làm `verify()` không còn báo cycle, nhưng các cạnh phụ thuộc trong code vẫn còn.
+An `OPEN` module has broader access semantics and is excluded from the cycle detection algorithm. Therefore, switching modules in a cycle to `OPEN` may stop `verify()` from reporting the cycle, yet the dependency edges in code still remain.
 
-Khi một module mở, các kiểu trong package gốc và package con chưa được gán vào named interface riêng được đưa vào unnamed interface. Module khác có thể truy cập các kiểu nằm trong package thường được dùng làm nội bộ. Điều này làm tăng coupling và khiến việc đóng module về sau khó hơn.
+When a module is open, types in its root package and sub-packages not assigned to a separate named interface are placed into the unnamed interface. Other modules can access types located in packages normally meant to be internal. This increases coupling and makes closing the module later harder.
 
-| Cách làm | Kết quả |
+| Approach | Result |
 |---|---|
-| Tái cấu trúc và loại bỏ cạnh quay lại | Chu trình thực sự được loại khỏi dependency graph |
-| Đổi module thành `OPEN` | Module bị loại khỏi cycle detection; chu trình code có thể vẫn còn |
-| Chỉ thêm `allowedDependencies` | Giới hạn phụ thuộc được phép; không tự xóa cạnh hoặc phá cycle |
-| Chỉ đánh dấu `@NamedInterface` | Làm rõ API được công khai; không tự thay đổi hướng phụ thuộc |
+| Refactor and remove the back edge | The cycle is genuinely removed from the dependency graph |
+| Change modules to `OPEN` | Modules are excluded from cycle detection; the code cycle may still exist |
+| Only add `allowedDependencies` | Restricts allowed dependencies; does not by itself remove edges or break cycles |
+| Only annotate `@NamedInterface` | Clarifies exposed APIs; does not by itself change dependency direction |
 
-`OPEN` có thể hữu ích như bước chuyển tiếp khi modular hóa codebase cũ. Hãy giới hạn phạm vi, ghi nhận các package đang bị truy cập và có kế hoạch đưa module về `CLOSED`. Không dùng trạng thái mở để thay thế việc giải quyết chu trình.
+`OPEN` can be useful as a transitional step when modularizing a legacy codebase. Limit its scope, document which packages are being accessed, and plan to move the module back to `CLOSED`. Do not use the open state as a substitute for resolving cycles.
 
-## 9. Quy trình xác minh không có cycle
+## 9. Workflow for Verifying Acyclicity
 
-Áp dụng quy trình sau khi thiết kế module mới hoặc xử lý lỗi verification:
+Apply the following workflow when designing new modules or resolving verification errors:
 
-1. Tạo module model bằng đúng lớp Spring Boot chính.
-2. Chạy `ApplicationModules.verify()` để nhận diện cycle và các vi phạm liên quan.
-3. Ghi lại chuỗi module tạo cycle, theo hướng từ module phụ thuộc đến module được phụ thuộc.
-4. Truy tìm type hoặc hợp đồng tạo ra từng cạnh.
-5. Xác định module sở hữu khái niệm nghiệp vụ và chiều phụ thuộc hợp lý.
-6. Chọn một cách tái cấu trúc: API một chiều, event contract, port, orchestration hoặc điều chỉnh ranh giới.
-7. Giữ các module ở trạng thái `CLOSED` nếu không có lý do cụ thể để mở.
-8. Chạy lại architecture test và kiểm thử luồng nghiệp vụ bị ảnh hưởng.
+1. Build the module model using the proper main Spring Boot class.
+2. Run `ApplicationModules.verify()` to identify cycles and related violations.
+3. Record the sequence of modules forming the cycle, following the direction from dependent module to depended-upon module.
+4. Trace the types or contracts creating each edge.
+5. Determine which module owns the business concept and the sensible dependency direction.
+6. Choose a refactoring strategy: one-way API, event contract, port, orchestration, or boundary adjustment.
+7. Keep modules in the `CLOSED` state unless there is a specific reason to open them.
+8. Re-run the architecture test and tests for the affected business flows.
 
-Ví dụ bài kiểm tra kiến trúc:
+Architecture test example:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -300,11 +300,11 @@ class ModularityTests {
 }
 ```
 
-Giữ bài test trong CI để mọi thay đổi thêm một phụ thuộc ngược đều được phát hiện sớm. Sau khi test thành công, hãy kiểm tra lại cấu hình detection strategy và module type để chắc chắn các module nghiệp vụ cần kiểm tra thực sự được đưa vào cycle detection.
+Keep this test in CI so any change introducing a reverse dependency is caught early. After the test passes, re-check the detection strategy and module type configuration to make sure the business modules you intend to verify are actually included in cycle detection.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-Một ứng dụng có ba module:
+An application has three modules:
 
 ```text
 order
@@ -312,28 +312,28 @@ inventory
 catalog
 ```
 
-Các quan hệ hiện tại:
+Current relationships:
 
-- `order` inject `InventoryManagement` từ `inventory`.
-- `inventory` dùng `ProductCatalog` từ `catalog`.
-- `catalog` lắng nghe `OrderCompleted` được khai báo trong `order`.
+- `order` injects `InventoryManagement` from `inventory`.
+- `inventory` uses `ProductCatalog` from `catalog`.
+- `catalog` listens to `OrderCompleted` declared in `order`.
 
-Hãy thực hiện:
+Complete the following steps:
 
-1. Vẽ dependency graph và chỉ ra chu trình.
-2. Xác định type hoặc contract tạo ra từng cạnh.
-3. Giải thích vì sao event listener vẫn tạo phụ thuộc `catalog → order`.
-4. Đề xuất cách đặt event contract hoặc thay đổi luồng gọi để dependency graph không còn đường quay lại.
-5. Viết architecture test dùng `ApplicationModules.of(ShopApplication.class).verify()`.
-6. Giữ các module ở trạng thái `CLOSED` và giải thích lý do.
+1. Draw the dependency graph and indicate the cycle.
+2. Identify the type or contract creating each edge.
+3. Explain why the event listener still creates the dependency `catalog → order`.
+4. Propose how to place the event contract or adjust the call flow so the dependency graph no longer has a return path.
+5. Write an architecture test using `ApplicationModules.of(ShopApplication.class).verify()`.
+6. Keep the modules in the `CLOSED` state and explain why.
 
-Kết quả cần đạt là một DAG phản ánh đúng quyền sở hữu nghiệp vụ, đồng thời luồng đặt hàng và cập nhật catalog vẫn hoạt động theo yêu cầu.
+The expected outcome is a DAG that accurately reflects business ownership while keeping the order placement and catalog update flows working as required.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Dependency graph ở cấp application module phải không có chu trình. Cycle có thể trực tiếp hoặc gián tiếp; chỉ cần một đường đi quay lại module xuất phát là vi phạm quy tắc DAG. `ApplicationModules.verify()` kiểm tra quy tắc này cùng các quy tắc module khác. Hãy truy nguyên từng cạnh đến type, component, event listener hoặc entity tạo ra nó rồi tái cấu trúc theo hướng phụ thuộc một chiều. `OPEN`, `allowedDependencies` và `@NamedInterface` không tự xóa chu trình. Giữ module đóng và chạy architecture test trong CI để bảo vệ ranh giới theo thời gian.
+The dependency graph at the application module level must be acyclic. Cycles can be direct or indirect; even a single path returning to the starting module violates the DAG rule. `ApplicationModules.verify()` enforces this rule alongside other module rules. Trace every edge to the type, component, event listener, or entity creating it, then refactor toward a one-way dependency direction. `OPEN`, `allowedDependencies`, and `@NamedInterface` do not automatically eliminate cycles. Keep modules closed and run architecture tests in CI to protect boundaries over time.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

@@ -1,17 +1,17 @@
-# Tùy chỉnh repositoryBaseClass và repositoryFactoryBeanClass
+# Customizing repositoryBaseClass and repositoryFactoryBeanClass
 
-Spring Data KeyValue tạo repository proxy từ interface mà ứng dụng khai báo. Proxy kết hợp phần triển khai CRUD mặc định, query methods và các repository fragments. Khi cần thay đổi hành vi chung của nhiều repository hoặc can thiệp sâu hơn vào quá trình tạo repository, Spring Data cho phép tùy chỉnh hai điểm cấu hình: `repositoryBaseClass` và `repositoryFactoryBeanClass`.
+Spring Data KeyValue creates a repository proxy from the interface declared by the application. The proxy combines the default CRUD implementation, query methods, and repository fragments. When you need to change common behavior across multiple repositories or intervene deeper in the repository creation process, Spring Data lets you customize two configuration points: `repositoryBaseClass` and `repositoryFactoryBeanClass`.
 
-Hai thuộc tính này nằm trong cấu hình repository, ví dụ `@EnableMapRepositories`. Chúng tham gia vào hai giai đoạn khác nhau:
+These two attributes live in the repository configuration, such as `@EnableMapRepositories`. They participate in two different stages:
 
-- `repositoryBaseClass` chọn lớp triển khai nền làm target cho repository proxy.
-- `repositoryFactoryBeanClass` chọn `FactoryBean` chịu trách nhiệm tạo repository factory và repository proxy.
+- `repositoryBaseClass` selects the base implementation class that serves as the target for the repository proxy.
+- `repositoryFactoryBeanClass` selects the `FactoryBean` responsible for creating the repository factory and repository proxy.
 
-Hiểu rõ sự khác nhau giúp chọn đúng mức mở rộng. Nếu chỉ cần thêm một phương thức chung cho các repository, thường chỉ cần custom base class. Nếu cần thay đổi cách Spring Data tạo repository factory, chọn query infrastructure hoặc quyết định base class theo metadata từng repository, mới cần custom FactoryBean.
+Understanding the difference helps you pick the right extension level. If you only need to add a common method across repositories, a custom base class is usually enough. If you need to change how Spring Data constructs the repository factory, selects query infrastructure, or chooses base classes per repository metadata, then a custom FactoryBean is needed.
 
-## 1. Repository được tạo qua những lớp nào?
+## 1. Which Classes Create a Repository?
 
-Với Map repositories, cấu hình thường bắt đầu như sau:
+With Map repositories, configuration typically begins like this:
 
 ```java
 @Configuration
@@ -20,7 +20,7 @@ public class KeyValueConfiguration {
 }
 ```
 
-`@EnableMapRepositories` kích hoạt việc quét repository interface trong package đã chỉ định. Ở mức khái niệm, quá trình tạo repository diễn ra như sau:
+`@EnableMapRepositories` triggers scanning for repository interfaces in the specified package. Conceptually, repository creation proceeds as follows:
 
 ```text
 @EnableMapRepositories
@@ -29,55 +29,55 @@ public class KeyValueConfiguration {
 MapRepositoriesRegistrar
         |
         v
-Repository FactoryBean cho từng repository interface
+Repository FactoryBean for each repository interface
         |
         v
 KeyValueRepositoryFactory
         |
-        +--> chọn repository base class
+        +--> select repository base class
         |
-        +--> tạo query lookup strategy
+        +--> create query lookup strategy
         |
-        +--> kết hợp repository fragments
+        +--> compose repository fragments
         |
         v
 Repository proxy
         |
         v
-Service gọi interface repository
+Service calls repository interface
 ```
 
-Các lớp chính có vai trò riêng:
+Each key component has a distinct role:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Repository interface | Khai báo CRUD, query methods và các extension interface |
-| FactoryBean | Tạo repository factory cho một repository interface |
-| Repository factory | Tạo target implementation, query methods và composition của proxy |
-| Repository base class | Cung cấp triển khai mặc định cho các phương thức repository |
-| Repository fragments | Bổ sung các nhóm chức năng tùy chỉnh vào proxy |
-| Repository proxy | Đối tượng mà service inject và gọi qua interface |
+| Repository interface | Declares CRUD, query methods, and extension interfaces |
+| FactoryBean | Creates the repository factory for a repository interface |
+| Repository factory | Creates the target implementation, query methods, and proxy composition |
+| Repository base class | Provides the default implementation for repository methods |
+| Repository fragments | Adds groups of custom functionality to the proxy |
+| Repository proxy | The object injected into services and invoked via the interface |
 
-Với Spring Data KeyValue, FactoryBean mặc định là `KeyValueRepositoryFactoryBean`; repository factory mặc định là `KeyValueRepositoryFactory`. Factory sử dụng `KeyValueOperations` để tạo repository target. Implementation CRUD cơ bản của KeyValue là `SimpleKeyValueRepository`.
+With Spring Data KeyValue, the default FactoryBean is `KeyValueRepositoryFactoryBean`; the default repository factory is `KeyValueRepositoryFactory`. The factory uses `KeyValueOperations` to build the repository target. KeyValue's base CRUD implementation is `SimpleKeyValueRepository`.
 
-## 2. Phân biệt hai thuộc tính cấu hình
+## 2. Distinguishing the Two Configuration Attributes
 
-`repositoryBaseClass` và `repositoryFactoryBeanClass` đều nhận một class nhưng chúng không thay thế nhau:
+`repositoryBaseClass` and `repositoryFactoryBeanClass` both accept a class, but they are not interchangeable:
 
-| Thuộc tính | Chọn class nào? | Khi nào cần tùy chỉnh? |
+| Attribute | Which class does it select? | When should you customize it? |
 |---|---|---|
-| `repositoryBaseClass` | Lớp triển khai nền của repository proxy | Muốn bổ sung hoặc thay đổi hành vi chung như `findRequiredById`, chuẩn hóa `save`, hoặc thêm quy tắc CRUD dùng lại |
-| `repositoryFactoryBeanClass` | FactoryBean tạo repository factory cho từng repository interface | Muốn thay đổi cách tạo factory, query infrastructure, repository composition hoặc chọn base class theo metadata |
+| `repositoryBaseClass` | Base implementation class of the repository proxy | When adding or changing shared behavior such as `findRequiredById`, normalizing `save`, or adding reusable CRUD rules |
+| `repositoryFactoryBeanClass` | FactoryBean that creates the repository factory for each repository interface | When changing factory creation, query infrastructure, repository composition, or selecting base classes by metadata |
 
-Trong API Spring Data KeyValue hiện hành, `repositoryFactoryBeanClass` mặc định là `KeyValueRepositoryFactoryBean`. `repositoryBaseClass` mặc định dùng `DefaultRepositoryBaseClass` làm giá trị chỉ định để repository factory chọn base class mặc định của store. Với KeyValue factory, base implementation mặc định là `SimpleKeyValueRepository`.
+In the current Spring Data KeyValue API, `repositoryFactoryBeanClass` defaults to `KeyValueRepositoryFactoryBean`. `repositoryBaseClass` defaults to `DefaultRepositoryBaseClass` as a marker value so the repository factory chooses the store's default base class. For the KeyValue factory, the default base implementation is `SimpleKeyValueRepository`.
 
-Không cần tự khai báo FactoryBean chỉ để thêm một phương thức CRUD chung. Việc chọn custom base class đã đủ cho trường hợp đó.
+You do not need to declare a custom FactoryBean just to add a common CRUD method. Setting a custom base class is sufficient for that case.
 
-## 3. Tùy chỉnh repositoryBaseClass
+## 3. Customizing repositoryBaseClass
 
-Giả sử mọi repository trong module cần có phương thức `findRequiredById`. Phương thức này trả về entity nếu ID tồn tại và ném exception nghiệp vụ nếu không tìm thấy.
+Suppose every repository in a module needs a `findRequiredById` method. This method returns the entity if the ID exists and throws a business exception if not found.
 
-Trước tiên, khai báo một repository interface dùng chung. `@NoRepositoryBean` yêu cầu Spring Data không tạo repository instance trực tiếp cho interface tổng quát này:
+First, declare a shared repository interface. `@NoRepositoryBean` tells Spring Data not to create a repository instance directly for this generic interface:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -91,7 +91,7 @@ public interface BaseKeyValueRepository<T, ID>
 }
 ```
 
-Tiếp theo, tạo implementation kế thừa `SimpleKeyValueRepository`:
+Next, create an implementation extending `SimpleKeyValueRepository`:
 
 ```java
 import java.util.NoSuchElementException;
@@ -114,20 +114,20 @@ public class BaseKeyValueRepositoryImpl<T, ID>
     @Override
     public T findRequiredById(ID id) {
         return findById(id).orElseThrow(() ->
-                new NoSuchElementException("Không tìm thấy entity với ID: " + id)
+                new NoSuchElementException("Entity not found with ID: " + id)
         );
     }
 }
 ```
 
-Constructor cần nhận đúng các thành phần mà KeyValue repository factory dùng để tạo base repository:
+The constructor must accept the exact components the KeyValue repository factory uses to create a base repository:
 
-- `EntityInformation<T, ID>` cung cấp metadata về entity và ID.
-- `KeyValueOperations` cung cấp các thao tác lưu trữ mà `SimpleKeyValueRepository` sử dụng.
+- `EntityInformation<T, ID>` provides metadata about the entity and its ID.
+- `KeyValueOperations` provides the storage operations used by `SimpleKeyValueRepository`.
 
-Vì vậy, custom base class cần gọi constructor của lớp cha với đúng hai đối số này. Nếu constructor không tương thích, repository factory không thể tạo target implementation.
+Therefore, the custom base class must invoke the superclass constructor with these two arguments. If the constructor is incompatible, the repository factory cannot instantiate the target implementation.
 
-Một repository cụ thể kế thừa interface chung:
+A concrete repository extends the shared interface:
 
 ```java
 public interface ProductRepository
@@ -137,7 +137,7 @@ public interface ProductRepository
 }
 ```
 
-Cuối cùng, cấu hình Map repositories để sử dụng base class mới:
+Finally, configure Map repositories to use the new base class:
 
 ```java
 @Configuration
@@ -149,13 +149,13 @@ public class KeyValueConfiguration {
 }
 ```
 
-Tất cả repository được tạo trong phạm vi cấu hình này sẽ dùng `BaseKeyValueRepositoryImpl` làm base class. Các phương thức CRUD được kế thừa từ `SimpleKeyValueRepository`; `findRequiredById` được thêm vào hợp đồng chung và có thể gọi qua `ProductRepository`.
+All repositories created under this configuration scope will use `BaseKeyValueRepositoryImpl` as their base class. CRUD methods are inherited from `SimpleKeyValueRepository`; `findRequiredById` is added to the shared contract and can be invoked through `ProductRepository`.
 
-## 4. Khi nào nên dùng repository fragments?
+## 4. When Should You Use Repository Fragments?
 
-Custom base class ảnh hưởng tới toàn bộ repository nằm trong phạm vi cấu hình. Nếu một chức năng chỉ cần cho một số repository, repository fragment thường phù hợp hơn.
+A custom base class affects every repository within the configuration scope. If a feature is only needed for a few repositories, a repository fragment is usually more appropriate.
 
-Ví dụ khai báo extension interface:
+Example declaring an extension interface:
 
 ```java
 public interface ProductSearchExtension {
@@ -164,7 +164,7 @@ public interface ProductSearchExtension {
 }
 ```
 
-Implementation fragment:
+Fragment implementation:
 
 ```java
 import java.util.ArrayList;
@@ -203,7 +203,7 @@ public class ProductSearchExtensionImpl
 }
 ```
 
-Repository chỉ cần extension này sẽ kế thừa fragment interface:
+Only repositories needing this extension extend the fragment interface:
 
 ```java
 public interface ProductRepository
@@ -211,17 +211,17 @@ public interface ProductRepository
 }
 ```
 
-Spring Data kết hợp fragment implementation với base repository trong proxy. Fragment được phát hiện theo quy ước tên và package, hoặc có thể được đăng ký qua cơ chế đóng góp fragment phù hợp. Cách này giúp giữ base class gọn và chỉ thêm chức năng vào repository cần dùng.
+Spring Data combines the fragment implementation with the base repository in the proxy. Fragments are discovered by naming and package conventions, or can be registered via the appropriate fragment contribution mechanism. This keeps the base class lean and adds functionality only to repositories that need it.
 
-Ví dụ tìm kiếm trên duyệt các Product trong keyspace rồi so khớp tên trong bộ nhớ. Cách này phù hợp để minh họa fragment với Map store và tập dữ liệu nhỏ; với dữ liệu lớn, nên dùng query phù hợp với adapter hoặc một chỉ mục tìm kiếm chuyên biệt thay vì quét toàn bộ keyspace.
+The search example above iterates over Products in the keyspace and matches names in memory. This fits illustrating a fragment with a Map store and small datasets; for large datasets, use a query suited to the adapter or a dedicated search index instead of scanning the entire keyspace.
 
-## 5. Tùy chỉnh repositoryFactoryBeanClass
+## 5. Customizing repositoryFactoryBeanClass
 
-`repositoryFactoryBeanClass` được dùng khi cần thay đổi quá trình tạo repository factory. FactoryBean mặc định của KeyValue là `KeyValueRepositoryFactoryBean`, một lớp kế thừa `RepositoryFactoryBeanSupport`.
+`repositoryFactoryBeanClass` is used when you need to change how the repository factory is created. KeyValue's default FactoryBean is `KeyValueRepositoryFactoryBean`, a subclass of `RepositoryFactoryBeanSupport`.
 
-`KeyValueRepositoryFactoryBean` nhận repository interface qua constructor và được cấu hình với `KeyValueOperations`, query creator và loại `RepositoryQuery`. Nó tạo `KeyValueRepositoryFactory`, sau đó factory xây dựng repository proxy.
+`KeyValueRepositoryFactoryBean` receives the repository interface via its constructor and is configured with `KeyValueOperations`, a query creator, and a `RepositoryQuery` type. It creates `KeyValueRepositoryFactory`, which then builds the repository proxy.
 
-Ta có thể kế thừa FactoryBean này và cung cấp một repository factory chuyên biệt:
+You can subclass this FactoryBean and provide a specialized repository factory:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -256,7 +256,7 @@ public class CustomKeyValueRepositoryFactoryBean<
 }
 ```
 
-FactoryBean tùy chỉnh tạo một factory riêng:
+The custom FactoryBean creates a custom factory:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -287,9 +287,9 @@ public class CustomKeyValueRepositoryFactory extends KeyValueRepositoryFactory {
 }
 ```
 
-Ví dụ này minh họa việc factory chọn base class dựa trên metadata của repository interface. Repository nào kế thừa `BaseKeyValueRepository` sẽ dùng `BaseKeyValueRepositoryImpl`; các repository khác tiếp tục dùng base class mặc định của KeyValue factory.
+This example demonstrates having the factory choose a base class based on repository interface metadata. Repositories extending `BaseKeyValueRepository` use `BaseKeyValueRepositoryImpl`; other repositories continue using the KeyValue factory's default base class.
 
-Đăng ký FactoryBean tùy chỉnh:
+Registering the custom FactoryBean:
 
 ```java
 @Configuration
@@ -301,71 +301,71 @@ public class KeyValueConfiguration {
 }
 ```
 
-Trong cấu hình này không cần đặt thêm `repositoryBaseClass` toàn cục, vì custom factory đang quyết định base class theo metadata. Nếu đặt một base class toàn cục, chính sách chọn theo từng repository có thể không còn là nguồn quyết định duy nhất.
+In this configuration, there is no need to also set a global `repositoryBaseClass`, because the custom factory already selects the base class from metadata. Setting a global base class may prevent the per-repository selection policy from being the sole source of truth.
 
-## 6. FactoryBean tùy chỉnh có thể can thiệp những gì?
+## 6. What Can a Custom FactoryBean Intervene In?
 
-Một custom FactoryBean có thể cung cấp một factory chuyên biệt để thay đổi những phần sâu hơn của repository creation. Tùy nhu cầu và API của phiên bản Spring Data đang dùng, factory có thể tùy chỉnh:
+A custom FactoryBean can supply a specialized factory to alter deeper parts of repository creation. Depending on requirements and the Spring Data version's API, the factory can customize:
 
-- Cách chọn base class theo `RepositoryMetadata`.
-- Query lookup strategy và cách phân giải query methods.
-- Query creator hoặc `RepositoryQuery` type được sử dụng.
-- Repository fragments được đóng góp cho proxy.
-- Các thành phần hỗ trợ tạo repository và xử lý invocation.
+- How the base class is chosen from `RepositoryMetadata`.
+- The query lookup strategy and how query methods are resolved.
+- The query creator or `RepositoryQuery` type used.
+- Repository fragments contributed to the proxy.
+- Supporting components for repository creation and invocation handling.
 
-Với KeyValue, `KeyValueRepositoryFactoryBean` có các hook như `createRepositoryFactory(KeyValueOperations, queryCreator, repositoryQueryType)`, cùng các setter cấu hình `KeyValueOperations`, query creator và query type. `KeyValueRepositoryFactory` cung cấp các điểm mở rộng như `getRepositoryBaseClass(...)` và `getRepositoryFragments(...)`.
+For KeyValue, `KeyValueRepositoryFactoryBean` provides hooks such as `createRepositoryFactory(KeyValueOperations, queryCreator, repositoryQueryType)`, along with setters to configure `KeyValueOperations`, query creator, and query type. `KeyValueRepositoryFactory` offers extension points such as `getRepositoryBaseClass(...)` and `getRepositoryFragments(...)`.
 
-Khi thay query creator, cần bảo đảm query engine có thể xử lý criteria mà creator tạo ra. Khi thêm repository fragment, interface của repository cũng phải công khai các method tương ứng để caller có thể gọi qua proxy.
+When replacing the query creator, ensure the query engine can handle the criteria produced by that creator. When adding a repository fragment, the repository interface must also expose the corresponding methods so callers can invoke them through the proxy.
 
-## 7. Chọn mức mở rộng phù hợp
+## 7. Choosing the Right Extension Level
 
-| Yêu cầu | Cơ chế phù hợp |
+| Requirement | Suitable mechanism |
 |---|---|
-| Thêm một phương thức chung cho tất cả repository | `repositoryBaseClass` |
-| Thay đổi cách triển khai `save`, `delete` hoặc `findById` dùng chung | Custom base class, override phương thức cần thiết |
-| Thêm chức năng cho một số repository | Repository fragments |
-| Chọn base class khác nhau theo repository metadata | Custom factory và `repositoryFactoryBeanClass` |
-| Thay query factory, query type hoặc cách tạo proxy | Custom factory bean/factory |
-| Chỉ thay query creator hoặc query engine trong Map repositories | Dùng thuộc tính chuyên biệt của `@EnableMapRepositories` nếu đủ |
+| Add a shared method for all repositories | `repositoryBaseClass` |
+| Change shared `save`, `delete`, or `findById` implementation | Custom base class, overriding needed methods |
+| Add functionality to selected repositories | Repository fragments |
+| Choose different base classes based on repository metadata | Custom factory and `repositoryFactoryBeanClass` |
+| Change query factory, query type, or proxy creation | Custom factory bean/factory |
+| Only change query creator or query engine in Map repositories | Use the dedicated attributes on `@EnableMapRepositories` if sufficient |
 
-Không nên tùy chỉnh FactoryBean chỉ để thêm một phương thức nghiệp vụ. Mức mở rộng càng sâu thì càng phải duy trì nhiều chi tiết nội bộ của Spring Data và kiểm tra tương thích khi nâng phiên bản.
+Do not customize the FactoryBean just to add a single business method. The deeper the extension level, the more Spring Data internals you must maintain and verify for compatibility during upgrades.
 
-## 8. Những lỗi thường gặp
+## 8. Common Pitfalls
 
-**Nhầm `repositoryBaseClass` với repository interface.** Thuộc tính này nhận class triển khai target, không nhận interface như `ProductRepository`.
+**Confusing `repositoryBaseClass` with the repository interface.** This attribute takes the target implementation class, not an interface like `ProductRepository`.
 
-**Thiếu constructor mà factory cần.** Với KeyValue, base class kế thừa `SimpleKeyValueRepository` cần constructor tương thích với `EntityInformation<T, ID>` và `KeyValueOperations`.
+**Missing the constructor required by the factory.** For KeyValue, a base class extending `SimpleKeyValueRepository` needs a constructor compatible with `EntityInformation<T, ID>` and `KeyValueOperations`.
 
-**Quên `@NoRepositoryBean` trên interface tổng quát.** Spring có thể cố tạo repository trực tiếp cho interface trung gian chưa được gắn entity type cụ thể.
+**Forgetting `@NoRepositoryBean` on the generic interface.** Spring may try to instantiate a repository directly for the intermediate interface that lacks a concrete entity type.
 
-**Chọn base class không tương thích với repository contract.** Base class phải cung cấp implementation cho những method của repository interface hoặc để các fragment/aspect tương ứng xử lý.
+**Choosing a base class incompatible with the repository contract.** The base class must implement the methods on the repository interface or let corresponding fragments/aspects handle them.
 
-**Dùng custom base class cho một chức năng chỉ thuộc một repository.** Cách này làm tất cả repository trong phạm vi cấu hình mang thêm hành vi không cần thiết. Dùng fragment cho chức năng cục bộ.
+**Using a custom base class for a feature belonging to one repository.** This forces every repository under the configuration scope to carry unnecessary behavior. Use a fragment for localized features.
 
-**Kế thừa nhầm FactoryBean của store khác.** Với Map repositories, dùng `KeyValueRepositoryFactoryBean` hoặc subclass tương thích với KeyValue, không dùng FactoryBean của JPA hay MongoDB.
+**Extending the wrong store's FactoryBean.** For Map repositories, use `KeyValueRepositoryFactoryBean` or a KeyValue-compatible subclass, not a JPA or MongoDB FactoryBean.
 
-**Override factory method sai chữ ký.** Chữ ký constructor và `createRepositoryFactory(...)` phải khớp phiên bản Spring Data KeyValue đang dùng. Kiểm tra Javadoc và compile với dependency thực tế.
+**Overriding factory methods with the wrong signature.** Constructor signatures and `createRepositoryFactory(...)` must match the Spring Data KeyValue version in use. Check Javadoc and compile against the actual dependency.
 
-**Tùy chỉnh query creator mà không đổi query engine tương ứng.** Query engine cần hiểu kiểu criteria được tạo ra; nếu không, repository có thể tạo thành công nhưng query thất bại khi chạy.
+**Customizing the query creator without updating the query engine.** The query engine must understand the generated criteria type; otherwise, repository creation may succeed while queries fail at runtime.
 
-**Cấu hình nhiều nơi cùng chọn base class.** Khi vừa đặt `repositoryBaseClass` toàn cục vừa có factory tự chọn base class, cần xác định rõ chính sách nào có hiệu lực. Tránh cấu hình chồng chéo gây khó chẩn đoán.
+**Configuring base class selection in multiple places.** When both a global `repositoryBaseClass` and a custom factory selecting base classes are set, clarify which policy takes precedence. Avoid overlapping configurations that are hard to diagnose.
 
-## 9. Quy trình triển khai và kiểm tra
+## 9. Implementation and Verification Workflow
 
-Khi mở rộng repository, có thể thực hiện theo thứ tự:
+When extending a repository, you can proceed in this order:
 
-1. Xác định hành vi mới áp dụng cho mọi repository hay chỉ một số interface.
-2. Nếu là hành vi chung, tạo interface tổng quát có `@NoRepositoryBean` và custom base class kế thừa `SimpleKeyValueRepository`.
-3. Giữ constructor nhận `EntityInformation` và `KeyValueOperations`, sau đó gọi constructor lớp cha.
-4. Đặt `repositoryBaseClass` trong `@EnableMapRepositories`.
-5. Nếu cần thay cách tạo factory hoặc chọn implementation theo metadata, tạo subclass của `KeyValueRepositoryFactoryBean` và `KeyValueRepositoryFactory`.
-6. Đăng ký FactoryBean bằng `repositoryFactoryBeanClass`.
-7. Kiểm tra repository interface thực sự kế thừa extension interface cần thiết.
-8. Khởi động ApplicationContext để xác minh repository proxy được tạo.
-9. Gọi cả CRUD method mặc định, query method và method tùy chỉnh để xác minh composition hoạt động.
-10. Kiểm tra hành vi khi entity không tồn tại, dữ liệu rỗng và khi adapter phát sinh lỗi.
+1. Determine whether the new behavior applies to all repositories or only some interfaces.
+2. If shared across all, create a generic interface annotated with `@NoRepositoryBean` and a custom base class extending `SimpleKeyValueRepository`.
+3. Keep a constructor accepting `EntityInformation` and `KeyValueOperations`, and delegate to the superclass constructor.
+4. Set `repositoryBaseClass` on `@EnableMapRepositories`.
+5. If you need to alter factory creation or select implementations by metadata, subclass `KeyValueRepositoryFactoryBean` and `KeyValueRepositoryFactory`.
+6. Register the FactoryBean via `repositoryFactoryBeanClass`.
+7. Verify that the repository interface actually extends the necessary extension interface.
+8. Start the ApplicationContext to verify the repository proxy is created.
+9. Call default CRUD methods, query methods, and custom methods to verify composition works.
+10. Test behavior when entities do not exist, data is empty, and when the adapter throws errors.
 
-## 10. Tài liệu tham chiếu
+## 10. Reference Documentation
 
 - [Javadoc: EnableMapRepositories](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/map/repository/config/EnableMapRepositories.html)
 - [Javadoc: KeyValueRepositoryFactoryBean](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/repository/support/KeyValueRepositoryFactoryBean.html)

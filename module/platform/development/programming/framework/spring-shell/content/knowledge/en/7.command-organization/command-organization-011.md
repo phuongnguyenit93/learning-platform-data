@@ -1,40 +1,40 @@
-# Quy tắc xử lý tên trùng hoặc tiền tố gây nhập nhằng
+# Rules for Handling Duplicate Names or Ambiguous Prefixes
 
-Khi ứng dụng Spring Shell có nhiều command, việc đặt tên cần được quản lý như một phần của thiết kế giao diện dòng lệnh. Hai command dùng cùng một tên, một alias trùng với tên command khác, hoặc một command cha đồng thời là đường dẫn của command con có thể khiến người dùng khó biết lệnh nào sẽ được gọi. Các tên gần giống nhau cũng làm giảm khả năng khám phá command qua trợ giúp và tự hoàn thành.
+When a Spring Shell application has many commands, naming must be managed as part of CLI design. Two commands using the same name, an alias colliding with another command's name, or a parent command acting simultaneously as the path to a subcommand can leave users unsure which command will execute. Overly similar names also hurt command discoverability through help and auto-completion.
 
-Spring Shell biểu diễn command bằng một đường dẫn gồm một hoặc nhiều từ. Ví dụ, `user create` là một command có hai thành phần tên; `user delete` là một command khác cùng nhóm từ đầu. Việc hai command chia sẻ một từ đầu không tự động có nghĩa là chúng trùng nhau. Điều cần kiểm soát là toàn bộ đường dẫn command, alias, quan hệ cha-con và cách người dùng phân biệt các lựa chọn.
+Spring Shell represents a command as a path of one or more words. For example, `user create` is a command with a two-part name; `user delete` is a different command sharing the same leading word. Two commands sharing an initial word do not automatically collide. What must be controlled is the entire command path, aliases, parent-child relationships, and how users distinguish choices.
 
-Bài học này trình bày các dạng xung đột tên thường gặp, cách Spring Shell tổ chức command path, những giới hạn cần lưu ý giữa các phiên bản, cách thiết kế tên và alias, cũng như quy trình kiểm tra trước khi phát hành command.
+This lesson covers common naming conflicts, how Spring Shell structures command paths, version-specific limitations to watch for, naming and alias design rules, and a pre-release verification workflow.
 
-## 1. Phân biệt tên command, alias, nhóm và tiền tố
+## 1. Distinguishing command names, aliases, groups, and prefixes
 
-Trước khi xử lý xung đột, cần phân biệt các thành phần có thể cùng xuất hiện trong cấu hình.
+Before resolving conflicts, distinguish the elements that can appear together in configuration.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 |---|---|---|
-| Tên command | Đường dẫn chính để gọi command | `user create` |
-| Alias | Tên thay thế cho cùng một command | `user new` |
-| Từ đầu của command path | Thành phần đầu trong đường dẫn nhiều từ | `user` trong `user create` |
-| Subcommand | Thành phần tiếp theo trong command path | `create` trong `user create` |
-| Group | Nhóm hiển thị trong trợ giúp | `User Management` |
-| Option | Tham số có tên sau command | `--email`, `-e` |
+| Command name | Primary path to invoke the command | `user create` |
+| Alias | Alternative name for the same command | `user new` |
+| Leading word of command path | First segment in a multi-word path | `user` in `user create` |
+| Subcommand | Subsequent segment in the command path | `create` in `user create` |
+| Group | Display group in help | `User Management` |
+| Option | Named parameter after the command | `--email`, `-e` |
 
-Ví dụ, hai command sau có chung từ đầu nhưng có đường dẫn khác nhau:
+For example, the following two commands share a leading word yet have distinct paths:
 
 ~~~text
 user create
 user delete
 ~~~
 
-Chúng là hai command riêng biệt. Từ `user` giúp người dùng nhận ra nhóm chức năng, còn từ tiếp theo xác định hành động cụ thể.
+They are two separate commands. The word `user` helps users recognize the functional group, while the next word specifies the exact action.
 
-Ngược lại, hai khai báo cùng tạo ra đường dẫn `user create` là xung đột tên chính. Tình huống tương tự xảy ra nếu command thứ nhất có alias `user new`, trong khi command thứ hai dùng `user new` làm tên chính.
+Conversely, two declarations that both produce the path `user create` represent a primary-name conflict. A similar conflict arises if the first command declares alias `user new` while the second uses `user new` as its primary name.
 
-Một group chỉ dùng để phân loại command trong trợ giúp không nhất thiết là một phần của tên command. Cần xem API đang sử dụng để biết một thuộc tính có thay đổi command path hay chỉ thay đổi cách hiển thị.
+A group used only to categorize commands in help is not necessarily part of the command name. Check the API in use to know whether an attribute changes the command path or only changes display formatting.
 
-## 2. Cách Spring Shell hiểu command path
+## 2. How Spring Shell interprets command paths
 
-Spring Shell xem tên command là một chuỗi từ được phân tách bởi khoảng trắng. Trong mô hình đăng ký programmatic của Spring Shell 3.x, có thể truyền các thành phần tên riêng biệt vào builder:
+Spring Shell treats a command name as a space-separated sequence of words. In Spring Shell 3.x's programmatic registration model, separate name tokens can be passed to the builder:
 
 ~~~java
 CommandRegistration registration = CommandRegistration.builder()
@@ -42,7 +42,7 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ~~~
 
-Cách viết trên mô tả command path `user create`. Trong mô hình annotation mới của Spring Shell 3.1.x, `@Command` có thể đặt ở cấp lớp để khai báo tiền tố dùng chung, sau đó method khai báo phần còn lại:
+This describes the command path `user create`. In Spring Shell 3.1.x's new annotation model, `@Command` can be placed at the class level to declare a shared prefix, while methods declare the remainder:
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -62,9 +62,9 @@ class UserCommands {
 }
 ~~~
 
-Hai method tạo ra các command `user create` và `user delete`.
+The two methods produce the commands `user create` and `user delete`.
 
-Trong ứng dụng Spring Boot, cần bật đăng ký command target bằng `@CommandScan` trên lớp cấu hình/khởi động hoặc dùng `@EnableCommand` để chỉ định lớp command. Ví dụ:
+In a Spring Boot application, enable command target registration with `@CommandScan` on the configuration/startup class or use `@EnableCommand` to list command classes. Example:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -80,7 +80,7 @@ public class CliApplication {
 }
 ~~~
 
-Với mô hình annotation cũ, `@ShellMethod(key = ...)` xác định tên command trực tiếp. Thuộc tính `key` có thể nhận nhiều giá trị để đăng ký các alias cho cùng một method:
+In the legacy annotation model, `@ShellMethod(key = ...)` specifies the command name directly. The `key` attribute accepts multiple values to register aliases for the same method:
 
 ~~~java
 @ShellComponent
@@ -96,29 +96,29 @@ public class UserCommands {
 }
 ~~~
 
-Trong ví dụ này, `user create` là tên chính theo quy ước của ứng dụng và `user new` là alias. Cả hai đều gọi cùng một method.
+In this example, `user create` is the application's canonical primary name and `user new` is an alias. Both invoke the same method.
 
-### 2.1. Parser xử lý đường dẫn và phần tham số
+### 2.1. How the parser processes paths and parameters
 
-Về mặt cú pháp, command line có cấu trúc khái quát:
+Syntactically, a command line follows the general structure:
 
 ~~~text
 CommandName [SubCommandName]* [Option | Argument]*
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 user create --email linh@example.com --active true
 ~~~
 
-Phần `user create` xác định command path. Các token còn lại được phân tích thành option hoặc argument theo metadata của command.
+The `user create` portion identifies the command path. The remaining tokens are parsed as options or arguments according to the command's metadata.
 
-Không nên dựa vào việc người dùng nhập một phần tên như `user cr` rồi mong shell tự suy ra `user create`. Thiết kế command nên dùng đường dẫn đầy đủ; completion có thể giúp người dùng khám phá và chọn phần còn lại. Cơ chế gợi ý không nên bị hiểu nhầm là quy tắc phân giải tên thay thế.
+Do not rely on users typing a partial name like `user cr` and expecting the shell to infer `user create`. Command design should rely on full paths; completion can help users discover and pick the remaining tokens. Suggestion mechanisms should not be mistaken for alternative name-resolution rules.
 
-### 2.2. Tiền tố giống nhau không đồng nghĩa với tên trùng
+### 2.2. Identical prefixes do not mean duplicate names
 
-Các ví dụ sau có chung một từ đầu nhưng là các đường dẫn khác nhau:
+The following examples share an initial word yet represent distinct paths:
 
 ~~~text
 project list
@@ -126,9 +126,9 @@ project lock
 project log
 ~~~
 
-Người dùng vẫn có thể phân biệt bằng từ thứ hai. Tuy nhiên, nếu có nhiều command với tên gần giống, cần mô tả rõ và giữ cách đặt tên nhất quán.
+Users can still tell them apart by the second word. However, when many commands have similar names, write clear descriptions and keep naming conventions consistent.
 
-Các trường hợp sau dễ gây nhầm hơn:
+The following cases are much more error-prone:
 
 ~~~text
 project user
@@ -136,13 +136,13 @@ project users
 project user-group
 ~~~
 
-Dù các chuỗi khác nhau, người dùng có thể gõ nhầm hoặc khó nhớ. Nên chọn một quy ước số ít/số nhiều, dấu gạch nối và cách đặt tên hành động thống nhất trong toàn ứng dụng.
+Even though the strings differ, users can mistype or struggle to remember them. Pick consistent rules for singular/plural forms, hyphens, and action naming across the entire application.
 
-## 3. Các dạng xung đột cần phát hiện
+## 3. Types of conflicts to detect
 
-### 3.1. Trùng toàn bộ tên command
+### 3.1. Full command name collision
 
-Hai thành phần cùng đăng ký `user create` là xung đột trực tiếp:
+Two components both registering `user create` is a direct collision:
 
 ~~~java
 @ShellMethod(key = "user create")
@@ -158,50 +158,50 @@ public String createUserFromAdmin() {
 }
 ~~~
 
-Người dùng không có cách rõ ràng để chọn implementation mong muốn vì cả hai cùng công bố một đường dẫn. Điều này có thể phát sinh khi command được khai báo ở nhiều lớp, nhiều module hoặc được đăng ký qua cả annotation lẫn code.
+Users have no clear way to choose the desired implementation because both publish the exact same path. This can occur when commands are declared across multiple classes, multiple modules, or registered via both annotations and code.
 
-Không nên dựa vào giả định rằng registration sau sẽ luôn ghi đè registration trước, hoặc một nguồn đăng ký sẽ luôn được ưu tiên. Nếu tài liệu của phiên bản không cam kết thứ tự giải quyết xung đột, đó không phải hợp đồng ổn định để ứng dụng dựa vào.
+Do not assume a later registration always overrides an earlier one, or that one registration source always wins. If your version's documentation does not guarantee conflict-resolution ordering, it is not a stable contract for the application to rely on.
 
-**Quy tắc:** mỗi command path chỉ có một chủ sở hữu trong một cấu hình shell đang chạy.
+**Rule:** each command path has a single owner within a running shell configuration.
 
-### 3.2. Alias trùng tên command khác
+### 3.2. Alias colliding with another command name
 
-Một alias cũng là một tên có thể gọi được. Vì vậy, alias phải tham gia vào kiểm tra trùng tên giống như tên chính.
+An alias is also a callable name. Therefore, aliases must undergo the same uniqueness checks as primary names.
 
-Ví dụ:
+Example:
 
-| Command | Tên chính | Alias |
+| Command | Primary name | Alias |
 |---|---|---|
-| Tạo người dùng | `user create` | `user new` |
-| Tạo nhóm | `group create` | `user new` |
+| Create user | `user create` | `user new` |
+| Create group | `group create` | `user new` |
 
-Ở đây, `user new` vừa là alias của command thứ nhất vừa là tên thay thế được khai báo cho command thứ hai. Người dùng không thể biết ý nghĩa nào sẽ được thực thi.
+Here, `user new` is both an alias of the first command and an alternative name declared for the second command. Users cannot tell which action will run.
 
-Khi thiết kế alias, cần kiểm tra va chạm với:
+When designing aliases, check for collisions against:
 
-- Tên chính của mọi command.
-- Alias của các command khác.
-- Command tích hợp của Spring Shell.
-- Command được thêm động trong lúc ứng dụng chạy.
+- Primary names of all commands.
+- Aliases of other commands.
+- Built-in Spring Shell commands.
+- Commands added dynamically while the application runs.
 
-Alias nên ngắn, dễ nhớ và có cùng ý nghĩa với tên chính. Tránh tạo alias chỉ vì muốn tận dụng một từ phổ biến đã được dùng ở nơi khác.
+Aliases should be short, memorable, and carry the same meaning as the primary name. Avoid creating an alias just to reuse a common word already claimed elsewhere.
 
-### 3.3. Xung đột giữa command cha và command con
+### 3.3. Collision between parent and child commands
 
-Một đường dẫn có thể được mở rộng thành command nhiều cấp. Tuy nhiên, không phải mọi tổ hợp cha-con đều có thể cùng đăng ký.
+A path can be extended into multi-level commands. However, not every parent-child combination can be registered simultaneously.
 
-Ví dụ về cấu trúc dễ gây xung đột:
+Example of a conflict-prone structure:
 
 ~~~text
 project user
 project user detail
 ~~~
 
-Nếu `project user` vừa là một command thực thi hoàn chỉnh vừa được dùng làm tiền tố của `project user detail`, shell phải phân biệt liệu người dùng muốn gọi command cha hay tiếp tục nhập command con.
+If `project user` is both a standalone executable command and a prefix for `project user detail`, the shell must distinguish whether the user wants to run the parent command or continue typing a subcommand.
 
-Tài liệu đăng ký command của Spring Shell 3.4 ghi rõ một giới hạn: không thể đồng thời đăng ký `command1 sub1` và `command1 sub1 subsub1` như hai command trong cấu trúc được mô tả. Cần kiểm tra lại tài liệu của đúng phiên bản Spring Shell mà dự án sử dụng trước khi thiết kế đường dẫn cha-con.
+Spring Shell 3.4's command registration documentation explicitly notes a limitation: registering both `command1 sub1` and `command1 sub1 subsub1` as two commands in the described structure is not supported simultaneously. Check the documentation for the exact Spring Shell version your project uses before designing nested parent-child paths.
 
-Cách tổ chức an toàn là để command ở các nhánh cuối cùng thực hiện hành động:
+A safe organization keeps executable actions on the leaf branches:
 
 ~~~text
 project user list
@@ -210,7 +210,7 @@ project user create
 project user delete
 ~~~
 
-Nếu cần một hành động riêng ở cấp cha, hãy chọn tên hành động cụ thể:
+If you need a separate action at the parent level, pick an explicit action name:
 
 ~~~text
 project user overview
@@ -218,13 +218,13 @@ project user list
 project user show
 ~~~
 
-Không đăng ký một command thực thi ở một nút đồng thời được dùng làm nút cha cho các command sâu hơn nếu phiên bản đang dùng không hỗ trợ cấu trúc đó.
+Do not register an executable command at a node simultaneously used as a parent for deeper commands unless your running version explicitly supports that structure.
 
-### 3.4. Xung đột do tiền tố được thêm ở cấp lớp
+### 3.4. Collisions caused by class-level prefixes
 
-Một tiền tố khai báo ở cấp lớp có thể được áp dụng cho nhiều method. Khi nhiều lớp cùng khai báo một tiền tố, cần kiểm tra toàn bộ tên sau khi ghép.
+A prefix declared at the class level applies to multiple methods. When multiple classes declare the same prefix, inspect all resulting paths after composition.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Command(command = "user")
@@ -248,71 +248,71 @@ class AdminUserCommands {
 }
 ~~~
 
-Cả hai method đều tạo đường dẫn `user create`. Việc tách lớp Java không làm cho tên command trở nên khác nhau.
+Both methods yield the path `user create`. Putting them in separate Java classes does not make their command names different.
 
-Nên chia prefix theo miền chức năng hoặc đổi tên nhánh:
+Split prefixes by functional area or rename the branch:
 
 ~~~text
 user create
 admin user create
 ~~~
 
-Một lớp có thể chứa nhiều command liên quan, nhưng prefix của nó phải được xem như một phần của hợp đồng tên command.
+A class can house multiple related commands, yet its prefix must be treated as part of the command-name contract.
 
-### 3.5. Xung đột do tên option
+### 3.5. Option name collisions
 
-Tên command có thể không trùng nhưng các option vẫn có thể khiến cách gọi khó hiểu. Ví dụ, hai option có cùng short name `-f` nhưng mang ý nghĩa khác nhau trong các command thường được sử dụng liền kề.
+Command names may not collide while options still make invocations confusing. For example, two options might share the short name `-f` with opposite or unrelated meanings across commands frequently run side by side.
 
-Trong một command, mỗi option cần có tên rõ ràng và alias ngắn không xung đột với option khác. Giữa các command, nên duy trì ý nghĩa nhất quán cho các option dùng chung:
+Within a single command, every option needs a clear name and short aliases that do not collide with other options. Across commands, keep consistent meanings for shared options:
 
-| Ý nghĩa | Tên dài đề xuất | Tên ngắn đề xuất |
+| Meaning | Suggested long name | Suggested short name |
 |---|---|---|
-| Đường dẫn file | `--file` | `-f` |
-| Định dạng output | `--format` | `-o` |
-| Môi trường triển khai | `--environment` | `-e` |
-| Hiển thị chi tiết | `--verbose` | `-v` |
+| File path | `--file` | `-f` |
+| Output format | `--format` | `-o` |
+| Deployment environment | `--environment` | `-e` |
+| Verbose output | `--verbose` | `-v` |
 
-Đây là quy ước của ứng dụng, không phải một bộ tên bắt buộc toàn cục của Spring Shell. Điều quan trọng là một short option không được mang các ý nghĩa trái ngược trong cùng một command và cần được mô tả nhất quán giữa các command có liên quan.
+This is an application convention, not a mandatory global Spring Shell naming table. What matters is that a short option never carries conflicting meanings within the same command and stays documented consistently across related commands.
 
-## 4. Phân biệt command prefix với group và option prefix
+## 4. Distinguish command prefixes from groups and option prefixes
 
-Từ “prefix” có thể chỉ nhiều khái niệm khác nhau. Nhầm lẫn giữa chúng khiến người phát triển tưởng rằng đã đổi nhóm hiển thị nhưng thực tế tên command không đổi, hoặc ngược lại.
+The word "prefix" can refer to several distinct concepts. Confusing them causes developers to think they changed a display group when the command name actually stayed fixed, or vice versa.
 
-### 4.1. Prefix của command
+### 4.1. Command prefix
 
-Prefix command là một phần của đường dẫn gọi lệnh. Ví dụ `user` trong `user create`.
+A command prefix is part of the invocation path—for example, `user` in `user create`.
 
-Trong annotation mới của Spring Shell 3.1.x, có thể dùng `@Command(command = "user")` ở cấp lớp để các method con kế thừa phần đầu của tên command.
+In Spring Shell 3.1.x's new annotation model, `@Command(command = "user")` can be placed at the class level so child methods inherit the leading segment of the command name.
 
-Trong Spring Shell 4.x, `@CommandGroup` có thuộc tính `prefix` để cung cấp tiền tố dùng chung cho các command trong group. Cách cấu hình cụ thể khác nhau theo thế hệ API.
+In Spring Shell 4.x, `@CommandGroup` provides a `prefix` attribute to supply a shared prefix for commands in the group. Exact configuration differs across API generations.
 
-### 4.2. Group chỉ tổ chức trợ giúp
+### 4.2. Groups only organize help
 
-Group giúp gom các command liên quan khi hiển thị danh sách trợ giúp. Ví dụ, group `User Management` có thể chứa `user create`, `user list` và `user delete`.
+Groups cluster related commands when displaying help listings. For example, the `User Management` group can hold `user create`, `user list`, and `user delete`.
 
-Tên group không tự động trở thành command path. Trong Spring Shell 3.1 legacy annotation, `@ShellCommandGroup` là cách phân loại command trong trợ giúp, còn `@ShellMethod(key = ...)` xác định tên gọi.
+A group name does not automatically become a command path. In Spring Shell 3.1 legacy annotations, `@ShellCommandGroup` categorizes commands in help, whereas `@ShellMethod(key = ...)` defines the invocation name.
 
-### 4.3. Prefix của option
+### 4.3. Option prefix
 
-Trong mô hình legacy, thuộc tính `prefix` của `@ShellMethod` liên quan đến cách đặt tiền tố cho tham số được ánh xạ theo tên. Nó không phải tiền tố nhóm command.
+In the legacy model, `@ShellMethod`'s `prefix` attribute relates to prefixing named parameters. It is not a command group prefix.
 
-Ví dụ, option thường dùng dạng `--email` hoặc `-e`. Thay đổi cách đặt tiền tố option không làm thay đổi command path `user create`.
+For example, options typically use forms like `--email` or `-e`. Changing the option prefix does not change the `user create` command path.
 
-| Cấu hình | Ảnh hưởng |
+| Configuration | Effect |
 |---|---|
-| Command path / prefix ở cấp lớp | Thay đổi tên gọi command |
-| Alias / key bổ sung | Tạo thêm tên gọi cho cùng command |
-| Group | Thay đổi cách phân nhóm trong trợ giúp |
-| Option prefix | Thay đổi cách nhận diện option |
-| Short/long option name | Thay đổi tên tham số của command |
+| Class-level command path / prefix | Changes command invocation name |
+| Alias / additional keys | Adds alternative invocation names for the same command |
+| Group | Changes grouping in help output |
+| Option prefix | Changes how options are recognized |
+| Short/long option name | Changes command parameter names |
 
-## 5. Quy tắc đặt tên để tránh nhập nhằng
+## 5. Naming rules to prevent ambiguity
 
-Một bộ quy tắc đơn giản có thể ngăn phần lớn xung đột trước khi command được đăng ký.
+A simple rule set prevents most conflicts before commands are even registered.
 
-### 5.1. Dùng cấu trúc động từ và đối tượng nhất quán
+### 5.1. Use a consistent verb-and-object structure
 
-Ưu tiên tên mô tả hành động:
+Prefer names that describe the action:
 
 ~~~text
 user create
@@ -322,7 +322,7 @@ user update
 user delete
 ~~~
 
-Không trộn nhiều kiểu đặt tên cho cùng một miền:
+Do not mix multiple naming styles within the same domain:
 
 ~~~text
 user-create
@@ -331,45 +331,45 @@ user show
 deleteUser
 ~~~
 
-Các tên này có thể đều hợp lệ về mặt cú pháp, nhưng khiến người dùng phải học nhiều quy ước khác nhau. Chọn một kiểu như `resource action` hoặc `action resource` và áp dụng xuyên suốt.
+All of these may be syntactically valid, yet they force users to learn different conventions. Pick one style such as `resource action` or `action resource` and apply it consistently.
 
-### 5.2. Dùng từ cụ thể ở vị trí phân biệt
+### 5.2. Use specific words in distinguishing positions
 
-Các từ quá chung như `run`, `do`, `process`, `manage` làm command khó hiểu khi đứng riêng. Hãy thêm ngữ cảnh:
+Overly vague words like `run`, `do`, `process`, and `manage` make commands unclear on their own. Add concrete context:
 
-| Tên quá chung | Tên rõ nghĩa hơn |
+| Overly generic name | Clearer name |
 |---|---|
 | `data run` | `data import` |
 | `user process` | `user deactivate` |
 | `project manage` | `project archive` |
 | `report do` | `report export` |
 
-### 5.3. Tránh tên gần giống nhưng khác rất ít
+### 5.3. Avoid nearly identical names with minor differences
 
-Các cặp như `user show` và `user shows`, `config set` và `config setup`, hoặc `service start` và `service status` có thể khiến người dùng gõ nhầm.
+Pairs like `user show` and `user shows`, `config set` and `config setup`, or `service start` and `service status` invite typos.
 
-Nếu hai hành động khác nhau về nghiệp vụ, hãy chọn các động từ dễ phân biệt và mô tả rõ trong trợ giúp.
+If two actions differ in business meaning, pick clearly distinguishable verbs and describe them well in help.
 
-### 5.4. Thống nhất số ít, số nhiều và dấu phân cách
+### 5.4. Standardize singular, plural, and separators
 
-Chọn một quy tắc cho tên resource:
+Pick one rule for resource names:
 
-- `user list`, `user show`, `user create` dùng resource ở dạng số ít.
-- Hoặc `users list`, `users show`, `users create` nếu ứng dụng đã chọn dạng số nhiều.
+- `user list`, `user show`, `user create` using singular resource names.
+- Or `users list`, `users show`, `users create` if the application standardized on plural.
 
-Không trộn `user list` với `users create` nếu không có lý do.
+Do not mix `user list` with `users create` without a reason.
 
-Với tên nhiều từ, chọn cách viết nhất quán như `access-token rotate` hoặc `access token rotate`. Hãy cân nhắc khả năng gõ, completion, script và tài liệu hướng dẫn.
+For multi-word names, choose a consistent notation such as `access-token rotate` or `access token rotate`. Consider typing comfort, completion, scripts, and documentation.
 
-### 5.5. Không dùng alias quá ngắn hoặc quá phổ biến
+### 5.5. Avoid overly short or overly generic aliases
 
-Alias như `ls`, `rm`, `go`, `new` có thể dễ nhớ nhưng cũng dễ đụng với command tích hợp hoặc command của module khác. Alias chỉ nên được thêm khi nó thực sự giúp người dùng thao tác nhanh hơn.
+Aliases like `ls`, `rm`, `go`, or `new` may be easy to remember yet easily clash with built-in commands or commands from other modules. Add aliases only when they genuinely speed up common workflows.
 
-Nếu alias được giữ để tương thích với phiên bản cũ, cần ghi rõ alias nào đang được duy trì và thời điểm dự kiến loại bỏ.
+If an alias is retained for compatibility with an older version, document which aliases are maintained and their planned removal schedule.
 
-## 6. Ví dụ tổ chức command không xung đột
+## 6. Example of a conflict-free command organization
 
-Giả sử CLI quản lý người dùng, nhóm và quyền truy cập. Có thể thiết kế command path như sau:
+Suppose a CLI manages users, groups, and access permissions. Command paths can be designed as follows:
 
 ~~~text
 user list
@@ -389,9 +389,9 @@ access revoke
 access list
 ~~~
 
-Các command chia sẻ một từ đầu nhưng có nhánh phân biệt rõ ràng. Tên command không trùng và không dùng một command executable làm prefix cho một command sâu hơn.
+The commands share leading words yet branch cleanly. No command names collide, and no executable command serves as a prefix for a deeper command.
 
-### 6.1. Ví dụ legacy annotation
+### 6.1. Legacy annotation example
 
 ~~~java
 @ShellComponent
@@ -425,9 +425,9 @@ public class UserCommands {
 }
 ~~~
 
-Ở đây, `user new` là alias của `user create`. Không được khai báo `user new` như một command khác trong lớp hoặc module khác.
+Here, `user new` is an alias for `user create`. Do not declare `user new` as a different command in another class or module.
 
-### 6.2. Ví dụ annotation mới trong Spring Shell 3.1.x
+### 6.2. New annotation example in Spring Shell 3.1.x
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -455,11 +455,11 @@ class UserCommands {
 }
 ~~~
 
-Prefix `user` được áp dụng cho các command method trong lớp, tạo thành các đường dẫn `user create`, `user list` và `user delete`.
+The `user` prefix applies to the command methods in the class, creating paths `user create`, `user list`, and `user delete`.
 
-Nếu một lớp khác cũng khai báo prefix `user`, cần kiểm tra các method của lớp đó để bảo đảm không tạo lại những đường dẫn đã tồn tại.
+If another class also declares prefix `user`, inspect that class's methods to guarantee it does not recreate already existing paths.
 
-### 6.3. Ví dụ programmatic registration
+### 6.3. Programmatic registration example
 
 ~~~java
 CommandRegistration createUser = CommandRegistration.builder()
@@ -479,156 +479,156 @@ CommandRegistration listUsers = CommandRegistration.builder()
         .build();
 ~~~
 
-Khi đăng ký command bằng code, cần kiểm tra tên của registration trước khi đưa vào catalog. Nếu command được tạo từ nhiều module, nên tập trung việc đặt tên và đăng ký ở một lớp cấu hình hoặc một thành phần quản lý catalog.
+When registering commands in code, verify registration names before adding them to the catalog. If commands originate from multiple modules, centralize naming and registration in a dedicated configuration class or catalog manager.
 
-## 7. Cách xử lý khi phát hiện xung đột
+## 7. How to resolve conflicts once detected
 
-Khi hai command có tên hoặc alias xung đột, hãy xử lý theo trình tự sau:
+When two commands have colliding names or aliases, resolve them in order:
 
-1. Xác định nguồn tạo ra từng registration: annotation, bean programmatic, customizer, resolver hay đăng ký động.
-2. Xác định tên chính, alias và prefix sau khi đã ghép đầy đủ.
-3. Xác định command nào là chủ sở hữu của hành động nghiệp vụ.
-4. Chọn một tên chính duy nhất.
-5. Đổi tên command còn lại hoặc chuyển nó sang một nhánh chức năng khác.
-6. Nếu cần tương thích, chỉ giữ alias khi alias đó chưa được sử dụng ở nơi khác.
-7. Cập nhật trợ giúp, completion, script và tài liệu sử dụng.
-8. Kiểm thử cả tên chính và alias sau khi thay đổi.
+1. Identify the registration source of each entry: annotation, programmatic bean, customizer, resolver, or dynamic registration.
+2. Determine the full primary name, aliases, and prefixes after composition.
+3. Decide which command owns the business action.
+4. Choose a single unique primary name.
+5. Rename the remaining command or move it to another functional branch.
+6. If compatibility is required, keep an alias only if that alias is unused elsewhere.
+7. Update help, completion, scripts, and user documentation.
+8. Test both the primary name and aliases after the change.
 
-Không nên giải quyết xung đột bằng cách chỉ đổi tên class Java. Tên class không quyết định command path khi annotation hoặc builder đã khai báo một tên cụ thể.
+Do not attempt to resolve conflicts merely by renaming Java classes. Class names do not determine command paths when annotations or builders declare an explicit name.
 
-### 7.1. Ví dụ đổi tên command trùng
+### 7.1. Example renaming a duplicate command
 
-Trước khi sửa:
+Before fixing:
 
 ~~~text
 user create
 user create
 ~~~
 
-Sau khi phân chia trách nhiệm:
+After separating responsibilities:
 
 ~~~text
 user create
 admin user create
 ~~~
 
-Command thứ nhất phục vụ người dùng thông thường. Command thứ hai phục vụ thao tác quản trị. Service vẫn phải kiểm tra quyền quản trị khi thực thi.
+The first command serves regular users. The second serves administrative operations. Services must still enforce admin permissions on execution.
 
-### 7.2. Ví dụ xử lý alias trùng
+### 7.2. Example resolving a duplicate alias
 
-Trước khi sửa:
+Before fixing:
 
 ~~~text
 user create  alias: user new
 group create alias: user new
 ~~~
 
-Sau khi sửa:
+After fixing:
 
 ~~~text
 user create   alias: user new
 group create  alias: group new
 ~~~
 
-Alias mới phải phản ánh cùng miền nghiệp vụ với command chính.
+The new alias should reflect the same business domain as its primary command.
 
-### 7.3. Khi cần giữ tên cũ
+### 7.3. When keeping an old name is necessary
 
-Nếu một command được đổi tên nhưng người dùng đã có script sử dụng tên cũ, có thể giữ tên cũ như alias trong một giai đoạn chuyển tiếp:
+If a command is renamed while users already have scripts calling the old name, keep the old name as an alias during a transition window:
 
 ~~~text
-Tên chính: user create
-Alias tương thích: user add
+Primary name: user create
+Compatibility alias: user add
 ~~~
 
-Cần thông báo alias cũ sẽ được duy trì trong bao lâu. Khi loại bỏ alias, hãy kiểm tra script, tài liệu và các automation nội bộ đang sử dụng tên đó.
+Communicate how long the old alias will be maintained. Before removing the alias, audit scripts, docs, and internal automation using that name.
 
-## 8. Giảm nhập nhằng giữa command và tham số
+## 8. Reducing ambiguity between commands and parameters
 
-Không phải mọi trường hợp khó phân tích đều xuất phát từ command path. Một số xung đột xuất hiện do option và positional argument.
+Not every parsing ambiguity comes from command paths. Some conflicts stem from options and positional arguments.
 
-Ví dụ:
+Example:
 
 ~~~text
 report export json
 ~~~
 
-Token `json` có thể được hiểu là positional argument. Nếu command có nhiều tham số vị trí, người dùng khó biết token đó đang đại diện cho định dạng, tên file hay một giá trị khác.
+The `json` token might be interpreted as a positional argument. If a command takes several positional parameters, users struggle to tell whether that token represents a format, filename, or another value.
 
-Nên ưu tiên option có tên:
+Prefer named options:
 
 ~~~text
 report export --format json --file report.json
 ~~~
 
-Spring Shell hỗ trợ option dạng dài như `--format=json` hoặc `--format json`, cùng option dạng ngắn theo cấu hình. Dùng tên option giúp lời gọi rõ nghĩa và giảm việc phải suy luận dựa trên vị trí token.
+Spring Shell supports long options like `--format=json` or `--format json`, along with short options as configured. Using named options makes calls self-explanatory and avoids relying on token position.
 
-Với command nhiều cấp, càng nên tránh sử dụng nhiều positional argument không có mô tả rõ. Cần khai báo arity, kiểu dữ liệu và giá trị mặc định phù hợp.
+With multi-level commands, it is even more important to avoid undocumented positional arguments. Declare appropriate arity, data types, and default values.
 
-### 8.1. Quote giá trị chứa khoảng trắng
+### 8.1. Quote values containing spaces
 
-Token command được phân tách theo khoảng trắng. Nếu giá trị option hoặc argument chứa khoảng trắng, hãy đặt trong dấu nháy theo quy tắc parser của phiên bản đang sử dụng:
+Command tokens are separated by whitespace. If an option or argument value contains spaces, wrap it in quotes according to your Spring Shell version's parser rules:
 
 ~~~text
 user create --display-name "Nguyen Van An"
 ~~~
 
-Không dùng tên command có khoảng trắng tùy tiện ở giữa một token. Khoảng trắng trong command path có ý nghĩa phân tách các thành phần tên.
+Do not arbitrarily place spaces inside a command token. Spaces inside command paths signify separators between name segments.
 
-## 9. Kiểm tra xung đột bằng trợ giúp và completion
+## 9. Checking conflicts with help and completion
 
-Sau khi đăng ký command, cần kiểm tra từ góc nhìn người dùng.
+After registering commands, inspect them from the user's point of view.
 
-### 9.1. Dùng help để xem toàn bộ tên command
+### 9.1. Use help to inspect all command names
 
 ~~~text
 shell:> help
 ~~~
 
-Kiểm tra:
+Check:
 
-- Có hai dòng command trùng tên không?
-- Alias có hiển thị ở đúng command không?
-- Các command liên quan có được nhóm hợp lý không?
-- Mô tả có đủ khác biệt để người dùng chọn đúng không?
-- Có command cũ hoặc command thử nghiệm không nên công bố không?
+- Are there two lines with duplicate command names?
+- Do aliases appear on the intended commands?
+- Are related commands grouped sensibly?
+- Are descriptions distinct enough for users to choose accurately?
+- Are there old or experimental commands that should not be exposed?
 
-Có thể dùng `help user create` để xem thông tin chi tiết của command:
+You can run `help user create` to inspect detailed information for a command:
 
 ~~~text
 shell:> help user create
 ~~~
 
-Đối với command nhiều từ, hãy sử dụng đầy đủ command path khi yêu cầu trợ giúp.
+For multi-word commands, supply the full command path when requesting help.
 
-### 9.2. Dùng tab completion để khám phá nhánh
+### 9.2. Use tab completion to explore branches
 
-Completion giúp người dùng thấy các lựa chọn có thể nhập tại vị trí hiện tại. Hãy thử hoàn thành sau mỗi cấp:
+Completion shows users the choices available at the current cursor position. Test completion at every level:
 
 ~~~text
 shell:> user <TAB>
 shell:> user cr<TAB>
 ~~~
 
-Kết quả gợi ý có thể thay đổi theo cấu hình và phiên bản. Nếu nhiều command có tên gần giống, hãy xem completion có cung cấp đủ ngữ cảnh để người dùng phân biệt không.
+Suggestions may vary by configuration and version. When multiple commands have similar names, check whether completion gives users enough context to distinguish them.
 
-Completion chỉ là hỗ trợ nhập liệu. Không nên dựa vào completion để che giấu một thiết kế tên command trùng hoặc khó hiểu.
+Completion is only an input aid. Never rely on completion to mask duplicate or confusing command names.
 
-### 9.3. Kiểm tra command tích hợp
+### 9.3. Check built-in commands
 
-Spring Shell có các command tích hợp như `help`, `history`, `clear`, `quit`, `exit`, `version` và `script` tùy cấu hình. Trước khi đặt tên command ứng dụng, cần xem danh sách command hiện có để tránh ghi đè hoặc làm thay đổi trải nghiệm của command tích hợp.
+Spring Shell includes built-in commands such as `help`, `history`, `clear`, `quit`, `exit`, `version`, and `script` depending on configuration. Before naming application commands, review the existing command list to avoid overriding or altering the experience of built-in commands.
 
-Nếu ứng dụng có chủ đích thay thế command tích hợp, cần xác định rõ hành vi mong muốn và kiểm thử riêng. Không dùng tên phổ biến như `help` hoặc `exit` cho nghiệp vụ thông thường.
+If an application intentionally replaces a built-in command, define the expected behavior explicitly and test it separately. Avoid using common names like `help` or `exit` for ordinary business operations.
 
-## 10. Kiểm thử quy tắc tên command
+## 10. Testing command naming rules
 
-Kiểm thử nên bao gồm kiểm tra cấu hình và kiểm thử lời gọi thật. Một danh sách tên được kiểm tra bằng mắt thường không đủ khi command đến từ nhiều module.
+Testing should cover both configuration validation and real invocation checks. Visual inspection of a name list is not enough when commands arrive from multiple modules.
 
-### 10.1. Kiểm tra danh mục sau khi khởi động
+### 10.1. Inspect the catalog after startup
 
-Với mô hình programmatic, có thể lấy các registration từ `CommandCatalog` để kiểm tra tên chính đã đăng ký. Nếu có alias, cần đưa cả alias vào cùng một tập tên dùng để phát hiện trùng.
+With the programmatic model, you can inspect registrations from `CommandCatalog` to verify registered primary names. If aliases exist, place aliases into the same name set used for duplicate detection.
 
-Có thể tổ chức một kiểm tra theo nguyên tắc:
+You can structure a check along these lines:
 
 ~~~java
 import java.util.HashSet;
@@ -656,56 +656,56 @@ for (CommandRegistration registration : commandCatalog.getRegistrations().values
 }
 ~~~
 
-Đoạn mã kiểm tra tên chính và alias trong snapshot catalog hiện tại. Vì snapshot chỉ phản ánh các registration đang có, nên để phát hiện cả hai registration trùng tên trước khi một registration khác có thể thay thế hoặc che khuất nó, hãy kiểm tra danh sách registration đầu vào ở một đầu mối quản lý trước khi gọi `register(...)`. Có thể áp dụng thêm quy tắc chuẩn hóa tên của dự án, nhưng không nên tự giả định Spring Shell sẽ xử lý tên hoa/thường hoặc khoảng trắng theo quy tắc riêng của ứng dụng.
+This snippet checks primary names and aliases in the current catalog snapshot. Because the snapshot reflects only active registrations, to catch both colliding registrations before one can replace or shadow the other, validate the incoming registration list at a central point before calling `register(...)`. You may also apply project-specific normalization rules, though do not assume Spring Shell handles case sensitivity or whitespace according to custom application rules.
 
-### 10.2. Kiểm thử command path và alias
+### 10.2. Test command paths and aliases
 
-Với mỗi command, nên có các trường hợp:
+For every command, include test cases for:
 
-- Tên chính gọi đúng target.
-- Alias gọi đúng cùng target.
-- Tên gần giống nhưng không được đăng ký phải không gọi nhầm command khác.
-- Command có prefix chung vẫn phân biệt được ở token tiếp theo.
-- Command cha và command con không tạo cấu trúc mà phiên bản Spring Shell không hỗ trợ.
-- Command tích hợp vẫn hoạt động đúng.
-- Trợ giúp hiển thị đúng tên và mô tả.
+- Primary name invokes the right target.
+- Aliases invoke the exact same target.
+- Similar unregistered names do not accidentally invoke another command.
+- Commands sharing a prefix remain distinguishable by the next token.
+- Parent and child commands do not form structures unsupported by the Spring Shell version.
+- Built-in commands continue functioning properly.
+- Help displays accurate names and descriptions.
 
-### 10.3. Kiểm thử khi có nhiều nguồn đăng ký
+### 10.3. Test when multiple registration sources exist
 
-Nếu ứng dụng sử dụng annotation, bean `CommandRegistration`, `CommandCatalogCustomizer`, `CommandResolver` hoặc đăng ký động, hãy kiểm tra danh sách sau khi tất cả nguồn đã được áp dụng.
+If the application uses annotations, `CommandRegistration` beans, `CommandCatalogCustomizer`, `CommandResolver`, or dynamic registration, verify the catalog after all sources have been applied.
 
-Đặc biệt kiểm tra khi:
+Pay special attention when:
 
-- Một module mới được bật.
-- Plugin được nạp hoặc gỡ.
-- Một alias cũ được thêm để tương thích.
-- Một command được chuyển từ annotation sang programmatic registration.
-- Cấu hình môi trường làm thay đổi tập command.
+- A new module is enabled.
+- Plugins are loaded or unloaded.
+- A legacy alias is added for compatibility.
+- A command moves from annotations to programmatic registration.
+- Environment configuration alters the active command set.
 
-Không nên chỉ kiểm tra từng lớp command riêng lẻ vì xung đột có thể chỉ xuất hiện khi các module cùng được khởi tạo.
+Do not test command classes only in isolation, because conflicts may appear only when all modules boot together.
 
-## 11. Checklist thiết kế tên command
+## 11. Command naming design checklist
 
-- [ ] Mỗi command có một đường dẫn chính duy nhất.
-- [ ] Alias không trùng với tên chính hoặc alias của command khác.
-- [ ] Các tiền tố cấp lớp đã được ghép thành command path đầy đủ để kiểm tra.
-- [ ] Không đăng ký command cha và command con theo cấu trúc mà phiên bản hiện tại không hỗ trợ.
-- [ ] Các command có chung từ đầu vẫn có từ tiếp theo đủ rõ nghĩa.
-- [ ] Tên command tuân theo một quy tắc về động từ, resource, số ít/số nhiều và dấu phân cách.
-- [ ] Group trợ giúp được phân biệt với command prefix.
-- [ ] Option có tên rõ ràng; hạn chế positional argument gây khó phân biệt.
-- [ ] Alias cũ có mục đích tương thích và kế hoạch loại bỏ.
-- [ ] Không vô tình chiếm tên command tích hợp.
-- [ ] Help và completion giúp người dùng tìm đúng command.
-- [ ] Kiểm thử toàn bộ registration sau khi các module đã được nạp.
+- [ ] Every command has a unique primary path.
+- [ ] Aliases do not collide with primary names or aliases of other commands.
+- [ ] Class-level prefixes have been composed into full command paths before checking.
+- [ ] Parent and child commands are not registered in a structure unsupported by the current version.
+- [ ] Commands sharing an initial word have sufficiently clear subsequent tokens.
+- [ ] Command names follow consistent rules for verbs, resources, singular/plural forms, and separators.
+- [ ] Help groups are clearly distinguished from command prefixes.
+- [ ] Options have clear names; ambiguous positional arguments are minimized.
+- [ ] Legacy aliases have a compatibility purpose and a retirement plan.
+- [ ] Built-in command names are not accidentally shadowed.
+- [ ] Help and completion help users find the right command.
+- [ ] All registrations are verified after all modules are loaded.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Xung đột command trong Spring Shell cần được xem xét trên toàn bộ đường dẫn gọi lệnh, bao gồm tên chính, alias và tiền tố được thêm từ cấp lớp hoặc cấu hình. Hai command có chung một từ đầu chưa chắc trùng nhau, nhưng cùng một đường dẫn đầy đủ hoặc alias va chạm sẽ khiến giao diện dòng lệnh khó dự đoán.
+Command collisions in Spring Shell must be evaluated across the full invocation path, including primary names, aliases, and prefixes added via classes or configuration. Two commands sharing a leading word do not necessarily collide, yet identical full paths or colliding aliases make the CLI unpredictable.
 
-Thiết kế ổn định cần một chủ sở hữu cho mỗi command path, alias có ý nghĩa và duy nhất, cấu trúc cha-con phù hợp với giới hạn của phiên bản, cùng quy ước nhất quán cho option và argument. Hãy dùng `help`, completion và kiểm thử danh mục sau khi khởi động để xác minh trải nghiệm thực tế.
+A stable design requires a single owner per command path, meaningful and unique aliases, parent-child structures compatible with version limits, and consistent conventions for options and arguments. Use `help`, completion, and post-startup catalog checks to verify the real user experience.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1 Reference: Commands and Registration](https://docs.spring.io/spring-shell/docs/3.1.0/docs/index.html)
 - [Spring Shell 3.1 Reference: Organizing Commands](https://docs.spring.io/spring-shell/docs/3.1.0/docs/index.html)
@@ -715,4 +715,3 @@ Thiết kế ổn định cần một chủ sở hữu cho mỗi command path, a
 - [Spring Shell 3.4 Reference: Command Registration](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/registration.html)
 - [Spring Shell 4.0.3 Reference: Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell 4.0.2 Reference: Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html)
-

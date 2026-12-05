@@ -1,63 +1,63 @@
-# ApplicationModuleSource xác định nguồn cấu trúc
+# ApplicationModuleSource Identifies Structural Sources
 
-Khi gọi `ApplicationModules.of(ShopApplication.class)`, Spring Modulith cần trả lời một câu hỏi trước khi kiểm tra phụ thuộc: **những vùng package nào thực sự được chọn để tạo application module?** Trong cách tổ chức mặc định, câu trả lời khá đơn giản: các package con trực tiếp của package ứng dụng. Nhưng một hệ thống lớn có thể có package nằm ngoài cây đó, module được đánh dấu tường minh hoặc nhiều đơn vị build cùng đóng góp vào ứng dụng.
+When calling `ApplicationModules.of(ShopApplication.class)`, Spring Modulith must answer a question before checking dependencies: **which package regions are actually selected to form application modules?** In the default layout, the answer is straightforward: direct sub-packages of the application package. However, a large system can have packages outside that tree, explicitly annotated modules, or multiple build units contributing to the application.
 
-`ApplicationModuleSource` là mắt xích biểu diễn **nguồn tạo nên một `ApplicationModule`**: nó kết hợp một `JavaPackage` được chọn làm gốc module với cách định danh module tương ứng. Cơ chế liên quan, `ApplicationModuleSourceFactory`, cho phép đưa thêm các nguồn module từ những package bên ngoài phạm vi mặc định. Nhờ đó, mô hình dùng cho `ApplicationModules.verify()` có thể phản ánh đúng các ranh giới mà đội phát triển muốn bảo vệ.
+`ApplicationModuleSource` is the link representing **the source forming an `ApplicationModule`**: it pairs a `JavaPackage` chosen as the module root with its corresponding module identifier. The related mechanism, `ApplicationModuleSourceFactory`, allows bringing in additional module sources from packages outside the default scope. Thus, the model used for `ApplicationModules.verify()` can accurately reflect the boundaries the development team intends to protect.
 
-Bài thuộc chương **Mô hình module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Việc xác định đúng nguồn cấu trúc phải diễn ra trước khi áp dụng quy tắc phụ thuộc, `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp. Nếu một module nằm ngoài mô hình phân tích, quality gate CI có thể bỏ sót các quan hệ cần kiểm chứng.
+This lesson belongs to the **Module Model** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. Accurately identifying structural sources must happen before applying dependency rules, `@ApplicationModuleTest`, and event, database, and integration tests. If a module lies outside the analysis model, CI quality gates may miss relationships that ought to be verified.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nói rõ `ApplicationModuleSource` khác `JavaPackage`, `ApplicationModuleDetectionStrategy` và `ApplicationModule` ở điểm nào.
-2. Diễn giải quá trình từ **application root package** đến **module base package**, `ApplicationModuleSource` và tập `ApplicationModules`.
-3. Phân biệt **gốc cần quét** (`getRootPackages()`) với **gốc module được đóng góp trực tiếp** (`getModuleBasePackages()`).
-4. Viết `ApplicationModuleSourceFactory` và đăng ký bằng `META-INF/spring.factories` cho package nằm ngoài gốc ứng dụng.
-5. Hiểu vai trò của **module identifier** và các trường hợp tên module bị trùng khi có nhiều root package.
-6. Xác minh những module mong đợi đã được phát hiện, rồi chạy `verify()` trong CI.
-7. Nhận ra giới hạn giữa phát hiện module để kiểm chứng kiến trúc và nạp Spring bean lúc runtime.
+1. Explain how `ApplicationModuleSource` differs from `JavaPackage`, `ApplicationModuleDetectionStrategy`, and `ApplicationModule`.
+2. Trace the flow from **application root package** to **module base package**, `ApplicationModuleSource`, and the `ApplicationModules` collection.
+3. Distinguish **roots to scan** (`getRootPackages()`) from **directly contributed module roots** (`getModuleBasePackages()`).
+4. Write an `ApplicationModuleSourceFactory` and register it via `META-INF/spring.factories` for packages outside the application root.
+5. Understand the role of **module identifiers** and module name collision scenarios across multiple root packages.
+6. Verify that expected modules are discovered, then run `verify()` in CI.
+7. Recognize the boundary between discovering modules for architectural verification and loading Spring beans at runtime.
 
-## 2. Phân biệt năm khái niệm dễ nhầm
+## 2. Distinguishing Five Easily Confused Concepts
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 | --- | --- | --- |
-| **Application root package** | Điểm bắt đầu quét để tìm module | `com.acme.shop` |
-| `JavaPackage` | Mô hình một Java package và các kiểu liên quan được phân tích | `com.acme.shop.orders` |
-| `ApplicationModuleDetectionStrategy` | Chọn những `JavaPackage` nào trở thành module base package | Chọn các package con trực tiếp |
-| `ApplicationModuleSource` | Mang thông tin nguồn của một module: base package và định danh của module | Nguồn cho `orders` từ `com.acme.shop.orders` |
-| `ApplicationModule` | Mô hình module đã được tạo để khảo sát API, nội bộ, bean và phụ thuộc | Module `orders` |
-| `ApplicationModules` | Tập hợp các module được nhận diện, hỗ trợ truy vấn và kiểm chứng | `orders`, `catalog`, `shipping` |
+| **Application root package** | Starting point for scanning to find modules | `com.acme.shop` |
+| `JavaPackage` | Model of a Java package and related analyzed types | `com.acme.shop.orders` |
+| `ApplicationModuleDetectionStrategy` | Chooses which `JavaPackage`s become module base packages | Picks direct sub-packages |
+| `ApplicationModuleSource` | Carries the source info of one module: base package and module identifier | Source for `orders` from `com.acme.shop.orders` |
+| `ApplicationModule` | Built module model for inspecting API, internals, beans, and dependencies | The `orders` module |
+| `ApplicationModules` | Collection of recognized modules, supporting queries and verification | `orders`, `catalog`, `shipping` |
 
-**Một `ApplicationModuleSource` không phải source file `.java`, không phải Spring bean và không phải đối tượng `ApplicationContext`.** Từ *source* ở đây chỉ **nguồn dữ liệu kiến trúc** để tạo module: package được chọn và cách đặt tên cho module.
+**An `ApplicationModuleSource` is not a `.java` source file, not a Spring bean, and not an `ApplicationContext` object.** The word *source* here denotes the **architectural data source** to build a module: the selected package and how the module is named.
 
-`ApplicationModuleSource` được giới thiệu từ **Spring Modulith 1.3**. Các API liên quan đến named interface, nested module và đóng góp từ package ngoài có thể khác giữa các nhánh phiên bản; cần đối chiếu tài liệu API của phiên bản dự án đang sử dụng.
+`ApplicationModuleSource` was introduced in **Spring Modulith 1.3**. APIs relating to named interfaces, nested modules, and contributions from external packages can vary across version lines; consult the API documentation for the exact version your project uses.
 
-### Luồng từ mã nguồn đến mô hình module
+### Flow from Source Code to Module Model
 
 ```mermaid
 flowchart TD
-    A["Lớp ứng dụng hoặc root package"]
-    B["JavaPackage biểu diễn các package đã phân tích"]
-    C["ApplicationModuleDetectionStrategy<br/>chọn module base package"]
+    A["Application class or root package"]
+    B["JavaPackage representing analyzed packages"]
+    C["ApplicationModuleDetectionStrategy<br/>selects module base packages"]
     D["ApplicationModuleSource<br/>base package + module identifier"]
     E["ApplicationModule"]
     F["ApplicationModules"]
-    G["Truy vấn, verify(), tài liệu, kiểm thử module"]
+    G["Queries, verify(), docs, module testing"]
     A --> B
     B --> C
     C --> D
     D --> E
     E --> F
     F --> G
-    X["ApplicationModuleSourceFactory<br/>nguồn bên ngoài"] --> D
+    X["ApplicationModuleSourceFactory<br/>external sources"] --> D
 ```
 
-Sơ đồ là mô hình khái niệm, không phải toàn bộ thứ tự hàm nội bộ của framework. Điều cần hiểu là **phát hiện nguồn module diễn ra trước khi có thể kiểm chứng những cạnh phụ thuộc giữa các module**.
+The diagram is a conceptual model, not the exact internal framework call order. What matters is that **discovering module sources happens before dependency edges between modules can be verified**.
 
-## 3. Trường hợp mặc định: một package gốc của ứng dụng
+## 3. Default Case: One Application Root Package
 
-Giả sử cấu trúc:
+Suppose the structure is:
 
 ```text
 src/main/java/
@@ -71,7 +71,7 @@ src/main/java/
         └── internal/DefaultCatalogQuery.java
 ```
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 package com.acme.shop;
@@ -83,7 +83,7 @@ public class ShopApplication {
 }
 ```
 
-Đọc mô hình:
+Inspecting the model:
 
 ```java
 package com.acme.shop;
@@ -101,64 +101,64 @@ public class InspectModules {
 }
 ```
 
-Với cách phát hiện module mặc định:
+With default module detection:
 
-1. Spring Modulith bắt đầu tại `com.acme.shop`, package chứa `ShopApplication`.
-2. Chiến lược mặc định chọn **các package con trực tiếp** `com.acme.shop.orders` và `com.acme.shop.catalog`.
-3. Mỗi package được chọn trở thành nguồn để tạo một application module với định danh phù hợp.
-4. Mô hình cuối cùng có hai module logic `orders` và `catalog`.
+1. Spring Modulith starts at `com.acme.shop`, the package containing `ShopApplication`.
+2. The default strategy selects **direct sub-packages** `com.acme.shop.orders` and `com.acme.shop.catalog`.
+3. Each selected package becomes the source to construct an application module with an appropriate identifier.
+4. The resulting model contains two logical modules: `orders` and `catalog`.
 
-| Package | Vai trò trong quá trình phát hiện |
+| Package | Role During Discovery |
 | --- | --- |
-| `com.acme.shop` | Gốc ứng dụng, nơi quá trình phát hiện bắt đầu |
-| `com.acme.shop.orders` | Module base package được chọn |
-| `com.acme.shop.catalog` | Module base package được chọn |
-| `com.acme.shop.orders.internal` | Package con nội bộ của `orders`, không tự thành module riêng |
-| `com.acme.shop.catalog.internal` | Package con nội bộ của `catalog`, không tự thành module riêng |
+| `com.acme.shop` | Application root where discovery begins |
+| `com.acme.shop.orders` | Selected module base package |
+| `com.acme.shop.catalog` | Selected module base package |
+| `com.acme.shop.orders.internal` | Internal sub-package of `orders`; does not become a separate module |
+| `com.acme.shop.catalog.internal` | Internal sub-package of `catalog`; does not become a separate module |
 
-Nếu một kiểu trong `orders` tham chiếu `catalog.CatalogQuery`, mô hình có thể ghi nhận phụ thuộc `orders → catalog`. Nhưng nếu `orders` tham chiếu `catalog.internal.DefaultCatalogQuery`, phép kiểm chứng ranh giới trong module đóng mặc định sẽ phát hiện vi phạm.
+If a type in `orders` references `catalog.CatalogQuery`, the model can record a dependency `orders → catalog`. But if `orders` references `catalog.internal.DefaultCatalogQuery`, boundary verification under default closed modules detects a violation.
 
-**Điểm cốt lõi:** `ApplicationModuleSource` giúp xác định **nút nào tồn tại trong đồ thị module và tên của nút đó**. Các cạnh phụ thuộc được phân tích từ quan hệ giữa những kiểu Java thuộc các module đã được phát hiện.
+**Core takeaway:** `ApplicationModuleSource` helps determine **which nodes exist in the module graph and their names**. Dependency edges are analyzed from relationships between Java types belonging to the discovered modules.
 
-## 4. ApplicationModuleSource chứa thông tin gì?
+## 4. What Information Does ApplicationModuleSource Hold?
 
-Theo Java API, lớp `org.springframework.modulith.core.ApplicationModuleSource` mô tả nguồn của một `ApplicationModule`, về bản chất gồm:
+According to the Java API, `org.springframework.modulith.core.ApplicationModuleSource` describes the source of an `ApplicationModule`, essentially consisting of:
 
-- **Module base package** dưới dạng `JavaPackage`: nơi module bắt đầu và vùng mã nguồn mà nó đại diện.
-- **Module identifier** dưới dạng `ApplicationModuleIdentifier`: tên logic dùng để tham chiếu module trong mô hình.
-- **Cách suy ra named interface** từ thông tin module và chiến lược phát hiện tương ứng, ở những phiên bản hỗ trợ API đó.
+- **Module base package** as a `JavaPackage`: where the module starts and the source code region it represents.
+- **Module identifier** as an `ApplicationModuleIdentifier`: the logical name used to reference the module in the model.
+- **How named interfaces are derived** from module information and the corresponding detection strategy, in versions supporting that API.
 
-Ví dụ quét từ package `com.acme` và chọn package `com.acme.foo.bar`: định danh module có thể là phần tên tương đối `foo.bar`. Tên logic là **kết quả của quy tắc định danh**, không nhất thiết luôn chỉ bằng segment cuối cùng của Java package.
+For example, scanning from `com.acme` and selecting `com.acme.foo.bar`: the module identifier can be the relative name segment `foo.bar`. The logical name is **the result of the identification rule**, not necessarily always equal to only the last segment of the Java package.
 
-| Thông tin | Ví dụ | Tác động |
+| Information | Example | Effect |
 | --- | --- | --- |
-| Base package | `com.acme.foo.bar` | Những kiểu nào được xem là của module |
-| Identifier | `foo.bar` | Tên tham chiếu module trong truy vấn và quy tắc phụ thuộc |
-| Named interfaces | `events`, `spi` nếu được cấu hình | Phần API nào có thể được module khác sử dụng |
+| Base package | `com.acme.foo.bar` | Which types are considered part of the module |
+| Identifier | `foo.bar` | Module reference name in queries and dependency rules |
+| Named interfaces | `events`, `spi` if configured | Which API portions can be used by other modules |
 
-### Không dùng ApplicationModuleSource như API thao tác nghiệp vụ
+### Do Not Use ApplicationModuleSource as a Business Operation API
 
-Trong API Spring Modulith, phương thức tĩnh `ApplicationModuleSource.from(JavaPackage, ApplicationModuleDetectionStrategy, boolean)` dùng để tạo **luồng nguồn module** theo chiến lược phát hiện. Một số phương thức nội bộ của lớp, chẳng hạn `getModuleBasePackage()` và `getIdentifier()`, có mức truy cập **package-private** theo JavaDoc hiện hành, không dành cho mã ứng dụng ngoài package của framework gọi trực tiếp.
+In the Spring Modulith API, the static method `ApplicationModuleSource.from(JavaPackage, ApplicationModuleDetectionStrategy, boolean)` is used to produce a **stream of module sources** per detection strategy. Some internal methods of the class, such as `getModuleBasePackage()` and `getIdentifier()`, have **package-private** visibility per the current Javadoc and are not meant to be called directly by application code outside the framework package.
 
-Để **đọc kết quả đã phát hiện** trong code ứng dụng hoặc JUnit, nên sử dụng API công khai của `ApplicationModules` và `ApplicationModule`, ví dụ `getModuleByName(...)`, `getModuleForPackage(...)` và `getBasePackage()`.
+To **read discovered results** in application code or JUnit, use the public APIs of `ApplicationModules` and `ApplicationModule`, such as `getModuleByName(...)`, `getModuleForPackage(...)`, and `getBasePackage()`.
 
-## 5. Chiến lược phát hiện quyết định những nguồn nào được tạo
+## 5. Detection Strategies Decide Which Sources Are Created
 
-`ApplicationModuleDetectionStrategy` nhận vào `JavaPackage` đại diện cho gốc cần phân tích và chọn các package sẽ là **module base package**.
+`ApplicationModuleDetectionStrategy` takes a `JavaPackage` representing the root to analyze and selects which packages become **module base packages**.
 
-| Chiến lược | Kết quả khái quát |
+| Strategy | High-Level Outcome |
 | --- | --- |
-| Mặc định (direct subpackages) | Mỗi package con trực tiếp dưới gốc là một module |
-| `explicitly-annotated` | Chọn những package được đánh dấu tường minh phù hợp bằng `@ApplicationModule` hoặc jMolecules `@Module` |
-| Tùy biến `ApplicationModuleDetectionStrategy` | Chọn base package theo quy ước riêng của hệ thống |
+| Default (direct subpackages) | Each direct sub-package under the root is a module |
+| `explicitly-annotated` | Selects packages explicitly marked appropriately with `@ApplicationModule` or jMolecules `@Module` |
+| Custom `ApplicationModuleDetectionStrategy` | Selects base packages according to the system's own conventions |
 
-Muốn chỉ phát hiện package được khai báo tường minh, có thể cấu hình:
+To detect only explicitly declared packages, configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Và đánh dấu package cần trở thành module:
+And annotate the package that should become a module:
 
 ```java
 // com/acme/shop/orders/package-info.java
@@ -166,7 +166,7 @@ Và đánh dấu package cần trở thành module:
 package com.acme.shop.orders;
 ```
 
-Một chiến lược tùy biến có thể khai báo:
+A custom strategy can be declared as:
 
 ```java
 package com.acme.architecture;
@@ -186,19 +186,19 @@ public class BusinessPackageDetection
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.architecture.BusinessPackageDetection
 ```
 
-Ví dụ này chọn các package con trực tiếp nhưng bỏ qua `generated`. Cần cân nhắc kỹ, vì các kiểu nằm ngoài mô hình module có thể không được kiểm tra cùng các quy tắc ranh giới giữa những module đã phát hiện.
+This example selects direct sub-packages while skipping `generated`. Weigh this carefully, because types outside the module model may not be checked by boundary rules alongside the discovered modules.
 
-**Phân biệt vai trò:** chiến lược phát hiện quyết định *chọn package nào*, còn `ApplicationModuleSource` mang *package đã chọn và cách định danh* để tạo `ApplicationModule`.
+**Role distinction:** the detection strategy decides *which packages to select*, whereas `ApplicationModuleSource` carries *the selected package and how to identify it* to build an `ApplicationModule`.
 
-## 6. Vì sao cần đóng góp nguồn từ package bên ngoài?
+## 6. Why Contribute Sources from External Packages?
 
-Giả sử ứng dụng chứa:
+Suppose the application contains:
 
 ```text
 com.acme.shop
@@ -218,44 +218,44 @@ com.acme.architecture
 └── ExternalModuleSources.java
 ```
 
-Theo cách phát hiện mặc định từ `com.acme.shop`, chỉ hai module `orders` và `catalog` được nhận diện. Hai package `com.vendor.fulfillment.shipping` và `com.vendor.risk` **không nằm dưới gốc này**.
+With default detection from `com.acme.shop`, only `orders` and `catalog` are recognized. The two packages `com.vendor.fulfillment.shipping` and `com.vendor.risk` **do not lie under this root**.
 
-Tuy nhiên, giả sử đội phát triển vẫn xem `shipping` và `risk` là các application module của cùng hệ thống và muốn:
+However, suppose the development team still considers `shipping` and `risk` to be application modules of the same system and wants to:
 
-- Phân tích phụ thuộc từ `orders` đến API của `shipping` hoặc `risk`.
-- Áp dụng quy tắc cấm import các lớp `internal` của hai module bên ngoài.
-- Kiểm tra phụ thuộc vòng khi một module ngoài tham chiếu ngược module bên trong.
-- Đưa mọi module liên quan vào tài liệu kiến trúc và các bài test.
+- Analyze dependencies from `orders` to the APIs of `shipping` or `risk`.
+- Enforce rules forbidding imports of `internal` classes from those two external modules.
+- Check for cyclic dependencies if an external module references an internal module back.
+- Include all relevant modules in architecture documentation and tests.
 
-Từ Spring Modulith **1.3**, có thể sử dụng **`ApplicationModuleSourceFactory`** để đóng góp nguồn module từ package khác hoặc từ đơn vị build khác mà không cần đặt toàn bộ code dưới cùng một gốc package.
+Since Spring Modulith **1.3**, **`ApplicationModuleSourceFactory`** can be used to contribute module sources from other packages or other build units without placing all code under a single root package.
 
-## 7. Hai cách đóng góp module bằng ApplicationModuleSourceFactory
+## 7. Two Ways to Contribute Modules with ApplicationModuleSourceFactory
 
-`ApplicationModuleSourceFactory` là **SPI** (*service provider interface*) của Spring Modulith. Nó có hai hướng khai báo:
+`ApplicationModuleSourceFactory` is a Spring Modulith **SPI** (*service provider interface*). It has two declaration approaches:
 
-| API trên factory | Thông tin trả về | Cách Spring Modulith dùng |
+| API on Factory | Returned Information | How Spring Modulith Uses It |
 | --- | --- | --- |
-| `getRootPackages()` | Danh sách **package gốc cần quét** | Áp dụng `ApplicationModuleDetectionStrategy` để tìm các module bên dưới |
-| `getModuleBasePackages()` | Danh sách **base package của module được chỉ định trực tiếp** | Tạo nguồn module từ chính mỗi package được liệt kê |
-| `getApplicationModuleDetectionStrategy()` | Chiến lược tùy chọn cho các root package do factory cung cấp | Nếu trả `null`, dùng chiến lược mặc định |
+| `getRootPackages()` | List of **root packages to scan** | Applies `ApplicationModuleDetectionStrategy` to find modules underneath |
+| `getModuleBasePackages()` | List of **directly specified module base packages** | Creates a module source directly from each listed package |
+| `getApplicationModuleDetectionStrategy()` | Optional strategy for root packages provided by the factory | If `null` is returned, uses the default strategy |
 
-Hai danh sách có vai trò khác nhau:
+The two lists play distinct roles:
 
 ```text
 getRootPackages() -> com.vendor.fulfillment
     |
-    +-- áp dụng chiến lược phát hiện
+    +-- apply detection strategy
             |
             +-- com.vendor.fulfillment.shipping  -> module shipping
 
 getModuleBasePackages() -> com.vendor.risk  -> module risk
 ```
 
-**`getRootPackages()` không khai báo rằng package gốc đó chính là một module**: nó là điểm bắt đầu quét. **`getModuleBasePackages()` không quét tự động mọi package con thành module**: nó chỉ đóng góp những base package được liệt kê như nguồn module trực tiếp.
+**`getRootPackages()` does not declare that the root package itself is a module**: it is a starting point for scanning. **`getModuleBasePackages()` does not automatically scan every sub-package into a module**: it only contributes the listed base packages directly as module sources.
 
-### 7.1. Ví dụ factory hoàn chỉnh
+### 7.1. Complete Factory Example
 
-Trong ví dụ trên, ta muốn phát hiện module `shipping` theo annotation, đồng thời chỉ định trực tiếp module `risk`. File ở package hỗ trợ nằm **ngoài** `com.acme.shop` để tránh vô tình bị chiến lược mặc định xem là module nghiệp vụ:
+In the example above, we want to discover the `shipping` module via annotation while directly specifying the `risk` module. The helper package file sits **outside** `com.acme.shop` so it is not accidentally treated as a business module by the default strategy:
 
 ```java
 // com/acme/architecture/ExternalModuleSources.java
@@ -270,7 +270,7 @@ public final class ExternalModuleSources
 
     @Override
     public List<String> getRootPackages() {
-        // Quét để tìm các module được khai báo tường minh.
+        // Scan to find explicitly declared modules.
         return List.of("com.vendor.fulfillment");
     }
 
@@ -282,13 +282,13 @@ public final class ExternalModuleSources
 
     @Override
     public List<String> getModuleBasePackages() {
-        // Đóng góp một base package trực tiếp làm module.
+        // Contribute a base package directly as a module.
         return List.of("com.vendor.risk");
     }
 }
 ```
 
-Để `shipping` được chiến lược tường minh chọn, khai báo annotation tại package của nó:
+For `shipping` to be selected by the explicit strategy, add the annotation to its package:
 
 ```java
 // com/vendor/fulfillment/shipping/package-info.java
@@ -296,7 +296,7 @@ public final class ExternalModuleSources
 package com.vendor.fulfillment.shipping;
 ```
 
-Hợp đồng công khai thuộc base package `shipping`:
+Exposed contract in the `shipping` base package:
 
 ```java
 // com/vendor/fulfillment/shipping/ShippingPort.java
@@ -307,7 +307,7 @@ public interface ShippingPort {
 }
 ```
 
-`risk` được khai báo trực tiếp bởi `getModuleBasePackages()` nên trong trường hợp này **không cần `@ApplicationModule` chỉ để được phát hiện**:
+`risk` is declared directly via `getModuleBasePackages()`, so in this case it **does not require `@ApplicationModule` just to be discovered**:
 
 ```java
 // com/vendor/risk/RiskGateway.java
@@ -318,11 +318,11 @@ public interface RiskGateway {
 }
 ```
 
-Hai cơ chế có thể cùng tồn tại trong một factory. Nếu chỉ cần một trong hai, không cần override phương thức còn lại vì interface đã cung cấp giá trị mặc định là danh sách rỗng.
+Both mechanisms can coexist in one factory. If only one is needed, you do not need to override the other method since the interface provides default empty lists.
 
-### 7.2. Đăng ký factory qua META-INF/spring.factories
+### 7.2. Registering the Factory via META-INF/spring.factories
 
-Chỉ khai báo class Java chưa đủ; Spring Modulith cần tìm thấy SPI implementation khi phân tích module. Thêm file resources:
+Declaring the Java class alone is not enough; Spring Modulith needs to locate the SPI implementation when analyzing modules. Add the resource file:
 
 ```text
 src/main/resources/
@@ -330,32 +330,32 @@ src/main/resources/
     └── spring.factories
 ```
 
-Nội dung:
+Contents:
 
 ```properties
 org.springframework.modulith.core.ApplicationModuleSourceFactory=com.acme.architecture.ExternalModuleSources
 ```
 
-Lưu ý:
+Notes:
 
-- Key phải đúng **`org.springframework.modulith.core.ApplicationModuleSourceFactory`**.
-- Giá trị là tên class đầy đủ của factory; class phải có mặt trên **classpath** và có thể được khởi tạo.
-- Nếu chỉ cần factory trong bài kiểm thử/tài liệu, có thể đặt implementation và `spring.factories` trong test source/resources. Nếu các thành phần Spring Modulith ở runtime cũng cần thấy nguồn module, cần đưa chúng vào classpath runtime phù hợp.
-- Khi có nhiều factory từ nhiều build unit, kiểm tra trùng package và trùng định danh module.
+- The key must be exactly **`org.springframework.modulith.core.ApplicationModuleSourceFactory`**.
+- The value is the fully qualified class name of the factory; the class must be on the **classpath** and instantiable.
+- If the factory is only needed in tests/documentation, the implementation and `spring.factories` can live in test sources/resources. If runtime Spring Modulith components also need to see the module sources, place them on the appropriate runtime classpath.
+- When multiple factories exist across multiple build units, check for duplicate packages and duplicate module identifiers.
 
-### 7.3. Điều gì xảy ra sau khi đăng ký?
+### 7.3. What Happens After Registration?
 
-Mô hình tổng quát sau đăng ký:
+Overall model after registration:
 
 ```mermaid
 flowchart TB
-    APP["Root chính: com.acme.shop"]
+    APP["Main root: com.acme.shop"]
     ORD["orders"]
     CAT["catalog"]
-    FAC["ExternalModuleSources qua spring.factories"]
-    EXTROOT["Root ngoài: com.vendor.fulfillment"]
-    SHIPPING["shipping<br/>được tìm bởi explicitlyAnnotated"]
-    RISK["com.vendor.risk<br/>module trực tiếp"]
+    FAC["ExternalModuleSources via spring.factories"]
+    EXTROOT["External root: com.vendor.fulfillment"]
+    SHIPPING["shipping<br/>found by explicitlyAnnotated"]
+    RISK["com.vendor.risk<br/>direct module"]
     APP --> ORD
     APP --> CAT
     FAC -->|"getRootPackages"| EXTROOT
@@ -363,20 +363,20 @@ flowchart TB
     FAC -->|"getModuleBasePackages"| RISK
 ```
 
-Sau khi nhập các nguồn từ root chính và factory, `ApplicationModules` có thể chứa cả `orders`, `catalog`, `shipping` và `risk`. Đây là **tập node kiến trúc**; chỉ khi các kiểu Java tham chiếu nhau mới xuất hiện cạnh dependency giữa các node đó.
+After importing sources from the main root and the factory, `ApplicationModules` can contain `orders`, `catalog`, `shipping`, and `risk`. This is **the set of architectural nodes**; dependency edges between those nodes appear only when Java types reference each other.
 
-## 8. Định danh module khi có nhiều root package
+## 8. Module Identifiers with Multiple Root Packages
 
-Khi chọn base package, Spring Modulith cần tạo một **module identifier** để người phát triển có thể truy vấn module và khai báo `allowedDependencies`. Theo cách định danh tương đối, nếu bắt đầu từ gốc `com.acme` và chọn `com.acme.foo.bar` thì tên có thể là `foo.bar`.
+When selecting a base package, Spring Modulith needs to assign a **module identifier** so developers can query the module and declare `allowedDependencies`. Under relative identification, starting from `com.acme` and picking `com.acme.foo.bar` can yield the name `foo.bar`.
 
-Nếu có nhiều root package khác nhau:
+If there are multiple different root packages:
 
 ```text
 com.acme.shop.orders
 com.vendor.fulfillment.orders
 ```
 
-việc mặc định chọn tên ngắn `orders` ở cả hai nơi có thể gây xung đột định danh. Spring Modulith hỗ trợ chế độ dùng **tên module đầy đủ theo package**, ví dụ:
+defaulting to the short name `orders` in both places can cause identifier collisions. Spring Modulith supports a mode using **fully qualified package names for modules**, for example:
 
 ```java
 package com.acme.shop;
@@ -390,13 +390,13 @@ public class ShopApplication {
 }
 ```
 
-Khi bật chế độ này, định danh mặc định có thể là tên Java package đầy đủ; các chuỗi dùng ở `getModuleByName(...)`, `allowedDependencies` và tài liệu kiến trúc cần thống nhất với định danh thực tế.
+When this mode is enabled, the default identifier can be the full Java package name; strings used in `getModuleByName(...)`, `allowedDependencies`, and architecture documentation must stay consistent with the actual identifiers.
 
-**Không tự đoán tên module từ segment cuối** khi đã dùng nhiều gốc hoặc có tên tường minh. Hãy in mô hình với `modules.forEach(System.out::println)` rồi đọc logical name của từng module.
+**Do not guess module names from the last segment** once multiple roots or explicit names are in use. Print the model with `modules.forEach(System.out::println)` and read each module's logical name.
 
-### Phân biệt với @Modulithic(additionalPackages)
+### Difference from @Modulithic(additionalPackages)
 
-Ngoài factory, Spring Modulith có thể được cấu hình thêm **root package đã biết trước**:
+Besides factories, Spring Modulith can be configured with **known additional root packages**:
 
 ```java
 @org.springframework.modulith.Modulithic(
@@ -407,13 +407,13 @@ public class ShopApplication {
 }
 ```
 
-`additionalPackages` là lựa chọn gọn khi chính ứng dụng biết sẵn package cần quét. `ApplicationModuleSourceFactory` hữu ích khi một **build unit/plugin riêng muốn tự đóng góp nguồn module** hoặc cần chỉ định trực tiếp các base package và chiến lược phát hiện của nó.
+`additionalPackages` is a concise option when the application itself already knows which packages to scan. `ApplicationModuleSourceFactory` is useful when a **separate build unit/plugin wants to contribute module sources itself** or needs to specify base packages and its own detection strategy directly.
 
-Hai đoạn annotation `ShopApplication` trên minh họa **hai phương án cấu hình khác nhau**; khi áp dụng thật, cần lựa chọn hoặc kết hợp theo nhu cầu và tránh đóng góp trùng module.
+The two `ShopApplication` annotation snippets above illustrate **two different configuration approaches**; in real applications, choose or combine them as needed and avoid contributing duplicate modules.
 
-## 9. Kiểm tra source đã được nhận diện trong ApplicationModules
+## 9. Verifying Recognized Sources in ApplicationModules
 
-Việc đăng ký `spring.factories` chỉ là cấu hình. Cần viết test xác minh **kết quả phát hiện**:
+Registering `spring.factories` is only configuration. You should write a test verifying **discovery results**:
 
 ```java
 package com.acme.shop;
@@ -446,9 +446,9 @@ class ModuleDiscoveryTest {
 }
 ```
 
-Ví dụ giả định **không bật** `useFullyQualifiedModuleNames = true`, class của các package có mặt trên classpath và factory đã được đăng ký. Kiểm tra package cho các module bổ sung giúp tránh phụ thuộc vào tên logic nếu quy tắc đặt tên về sau thay đổi.
+The example assumes `useFullyQualifiedModuleNames = true` is **not** enabled, classes in the packages are on the classpath, and the factory is registered. Checking by package for additional modules avoids depending on logical names if naming rules change later.
 
-Nên in mô hình trong giai đoạn tìm hiểu:
+Print the model during exploration:
 
 ```java
 ApplicationModules modules =
@@ -457,37 +457,37 @@ ApplicationModules modules =
 modules.forEach(System.out::println);
 ```
 
-Các dấu hiệu cần kiểm tra:
+Things to check:
 
-1. Có đủ module mong đợi không?
-2. Base package mỗi module có đúng vùng code mà đội phát triển quản lý không?
-3. Tên logic có trùng, bị rút ngắn hoặc đã đổi sang tên đầy đủ không?
-4. Các package con như `shipping.internal` có được giữ là nội bộ không?
-5. Những phụ thuộc xuyên module có đi qua API hợp lệ và không tạo chu trình không?
+1. Are all expected modules present?
+2. Does each module's base package match the code region managed by the team?
+3. Do logical names collide, get shortened, or switch to full names?
+4. Are sub-packages like `shipping.internal` kept internal?
+5. Do cross-module dependencies go through valid APIs without forming cycles?
 
-**Chỉ khi nguồn module được nhận diện đúng, `verify()` mới có mô hình phù hợp để bảo vệ các quan hệ liên quan.**
+**Only when module sources are recognized accurately does `verify()` have the proper model to protect the relevant relationships.**
 
-## 10. ApplicationModuleSource liên quan gì đến verify()?
+## 10. How Does ApplicationModuleSource Relate to verify()?
 
-`ApplicationModuleSource` xác định những module sẽ có trong mô hình. `verify()` kiểm tra **các quan hệ giữa những module đã nhận diện**, thường bao gồm:
+`ApplicationModuleSource` determines which modules appear in the model. `verify()` checks **relationships between those recognized modules**, typically including:
 
-- Không có phụ thuộc vòng giữa application module.
-- Không tham chiếu kiểu nội bộ của một module khác trong mô hình module đóng mặc định.
-- Tuân thủ `@ApplicationModule(allowedDependencies = ...)` nếu module nguồn khai báo giới hạn.
+- No cyclic dependencies between application modules.
+- No references to internal types of another module under the default closed module model.
+- Compliance with `@ApplicationModule(allowedDependencies = ...)` if the source module declares restrictions.
 
-Ví dụ `orders` phụ thuộc vào API `com.vendor.fulfillment.shipping.ShippingPort`. Nếu source của `shipping` được đóng góp đúng, Spring Modulith có thể suy ra cạnh `orders → shipping` và áp dụng ranh giới API.
+For example, `orders` depends on the API `com.vendor.fulfillment.shipping.ShippingPort`. If `shipping`'s source is properly contributed, Spring Modulith can derive the edge `orders → shipping` and enforce API boundaries.
 
 ```mermaid
 flowchart LR
-    ORD["orders"] -->|"ShippingPort"| SHIP["shipping<br/>được đóng góp từ factory"]
-    ORD -->|"RiskGateway"| RISK["risk<br/>module base package trực tiếp"]
+    ORD["orders"] -->|"ShippingPort"| SHIP["shipping<br/>contributed by factory"]
+    ORD -->|"RiskGateway"| RISK["risk<br/>direct module base package"]
 ```
 
-Nếu `shipping` không xuất hiện như một application module, những quy tắc đặc thù của **ranh giới giữa module `orders` và `shipping`** không thể được áp dụng như khi cả hai module đều được mô hình hóa đầy đủ. Điều này không có nghĩa `verify()` hoàn toàn ngừng kiểm tra mã, mà nghĩa là **phạm vi mô hình hóa không đầy đủ sẽ tạo lỗ hổng trong yêu cầu kiểm chứng**.
+If `shipping` does not appear as an application module, rules specific to **the boundary between `orders` and `shipping`** cannot be enforced the way they are when both modules are fully modeled. This does not mean `verify()` stops checking code altogether, but rather that **incomplete modeling scope leaves gaps in verification coverage**.
 
-### Nên giới hạn dependency từ module nguồn
+### Restrict Dependencies from the Source Module
 
-Nếu `orders` thực sự cần API của `shipping`, có thể mô tả quan hệ trong `orders/package-info.java` sau khi đã xác nhận tên module:
+If `orders` genuinely needs `shipping`'s API, you can describe the relationship in `orders/package-info.java` after confirming module names:
 
 ```java
 // com/acme/shop/orders/package-info.java
@@ -497,15 +497,15 @@ Nếu `orders` thực sự cần API của `shipping`, có thể mô tả quan h
 package com.acme.shop.orders;
 ```
 
-Ví dụ chỉ hợp lệ về tên khi các module bên ngoài được nhận diện với các identifier ngắn `shipping` và `risk`. Khi tên đầy đủ được bật hoặc identifier khác với dự đoán, điều chỉnh các giá trị cho đúng mô hình.
+The example's names are valid only when the external modules are recognized with short identifiers `shipping` and `risk`. When full names are enabled or identifiers differ from expectations, adjust the values to match the model.
 
-**`allowedDependencies` không tự tạo module bên ngoài và không làm xuất hiện cạnh phụ thuộc.** Nó chỉ đặt giới hạn cho những cạnh hình thành từ tham chiếu Java đã được nhận diện.
+**`allowedDependencies` does not create external modules and does not make dependency edges appear.** It only sets limits on edges formed by recognized Java references.
 
-## 11. Liên hệ với @ApplicationModuleTest và kiểm thử tích hợp
+## 11. Connection to @ApplicationModuleTest and Integration Testing
 
-`@ApplicationModuleTest` sử dụng mô hình module để chọn phạm vi Spring Test context, tùy chế độ bootstrap được cấu hình. Vì vậy nếu một application module bị bỏ sót trong nguồn cấu trúc, cách xác định những thành phần nằm trong module và các phụ thuộc của nó có thể không phản ánh đúng thiết kế.
+`@ApplicationModuleTest` uses the module model to choose the Spring Test context scope, depending on the configured bootstrap mode. Therefore, if an application module is missing from structural sources, determining which components belong to the module and its dependencies may not reflect the design.
 
-Ví dụ kiểm thử ở module `orders`:
+Example test in the `orders` module:
 
 ```java
 package com.acme.shop.orders;
@@ -518,64 +518,64 @@ class OrdersModuleTest {
 
     @Test
     void moduleContextStarts() {
-        // Thêm kiểm chứng nghiệp vụ, dữ liệu hoặc event theo yêu cầu thực tế.
+        // Add business, data, or event assertions according to actual requirements.
     }
 }
 ```
 
-Cần phân biệt ba vấn đề:
+Distinguish three concerns:
 
-| Vấn đề | Cơ chế chính |
+| Concern | Primary Mechanism |
 | --- | --- |
-| Những package/module nào **tồn tại trong mô hình**? | Phát hiện source, `ApplicationModuleSourceFactory`, `ApplicationModules` |
-| Mã nguồn có **đúng ranh giới kiến trúc**? | `ApplicationModules.verify()` |
-| Spring context có **nạp đúng bean** và chạy đúng nghiệp vụ? | `@ApplicationModuleTest` và kiểm thử tích hợp |
+| Which packages/modules **exist in the model**? | Source detection, `ApplicationModuleSourceFactory`, `ApplicationModules` |
+| Does source code **respect architectural boundaries**? | `ApplicationModules.verify()` |
+| Does the Spring context **load the right beans** and run business logic properly? | `@ApplicationModuleTest` and integration tests |
 
-Đặc biệt, **đóng góp một package vào `ApplicationModules` không đồng nghĩa Spring Boot sẽ tự component-scan các bean trong package ngoài**. Nếu `com.vendor.fulfillment.shipping` nằm ngoài phạm vi scan mặc định của `@SpringBootApplication`, kiểm thử runtime có thể cần cấu hình scan/import bean riêng.
+Specifically, **contributing a package to `ApplicationModules` does not mean Spring Boot will automatically component-scan beans in that external package**. If `com.vendor.fulfillment.shipping` lies outside `@SpringBootApplication`'s default scan scope, runtime tests may need separate bean scan/import configuration.
 
-Tương tự, việc source module được phát hiện không chứng minh event listener sẽ nhận sự kiện, transaction sẽ commit hay JPA repository sẽ làm việc đúng với database. Các tình huống đó phải có kiểm thử sự kiện, dữ liệu và integration test tương ứng.
+Likewise, discovering a module source does not prove event listeners will receive events, transactions will commit, or JPA repositories will work properly with the database. Those scenarios must have dedicated event, data, and integration tests.
 
-## 12. Khi nào nên dùng cơ chế nào?
+## 12. When Should You Use Which Mechanism?
 
-| Trường hợp | Cơ chế thường phù hợp | Lý do |
+| Scenario | Usually Suitable Mechanism | Reason |
 | --- | --- | --- |
-| Module nằm dưới cùng root ứng dụng và theo quy ước trực tiếp | Cách phát hiện mặc định | Ít cấu hình, dễ đọc |
-| Chỉ muốn công nhận package có annotation | `explicitly-annotated` | Chọn module có chủ đích |
-| Muốn chọn module theo quy ước package đặc biệt | `ApplicationModuleDetectionStrategy` | Tùy biến cách chọn base package |
-| Có thêm vài root package cố định và ứng dụng biết sẵn | `@Modulithic(additionalPackages = ...)` | Cấu hình gọn ngay từ ứng dụng |
-| Build unit hoặc plugin tự cung cấp root/package ở ngoài | `ApplicationModuleSourceFactory` | Đóng góp source độc lập với lớp ứng dụng chính |
-| Muốn cho module khác dùng API trong package con | `@NamedInterface` | Công khai hợp đồng, không thêm module mới |
-| Muốn chỉ ra module được phép dùng API nào | `allowedDependencies` | Ràng buộc cạnh đi ra của module |
+| Modules live under the same application root following direct conventions | Default detection | Minimal configuration, easy to read |
+| Only recognize annotated packages | `explicitly-annotated` | Intentional module selection |
+| Select modules by custom package conventions | `ApplicationModuleDetectionStrategy` | Customizes base package selection |
+| A few fixed additional root packages known to the application | `@Modulithic(additionalPackages = ...)` | Concise configuration from the application |
+| Build units or plugins supply external roots/packages themselves | `ApplicationModuleSourceFactory` | Contributes sources independently of the main application class |
+| Allow other modules to use an API in a sub-package | `@NamedInterface` | Exposes a contract without adding a new module |
+| Specify which APIs a module may use | `allowedDependencies` | Constrains outgoing module edges |
 
-Không nên dùng `ApplicationModuleSourceFactory` chỉ để công khai `orders.events` như một API. Nếu `orders.events` là package con của module `orders` và chỉ chứa sự kiện cần chia sẻ, **named interface** mới là cơ chế phù hợp; việc tạo thêm source module cho nó sẽ thay đổi cấu trúc kiến trúc theo ý nghĩa khác.
+Do not use `ApplicationModuleSourceFactory` merely to expose `orders.events` as an API. If `orders.events` is a sub-package of the `orders` module and only holds shared events, **named interface** is the appropriate mechanism; creating an additional module source for it alters the architectural structure in a different way.
 
-## 13. Lỗi thường gặp khi đóng góp nguồn module
+## 13. Common Mistakes When Contributing Module Sources
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Module ngoài không xuất hiện trong `ApplicationModules` | Factory chưa đăng ký đúng trong `spring.factories` hoặc không nằm trên classpath | Kiểm tra đường dẫn resources, key SPI và tên class |
-| `getRootPackages()` không tạo module mong đợi | Chiến lược đang chọn sai package hoặc thiếu annotation cần thiết | Kiểm tra `getApplicationModuleDetectionStrategy()` và `package-info.java` |
-| Đã liệt kê `getModuleBasePackages()` nhưng muốn quét tự động package con | Nhầm danh sách module base trực tiếp với root để quét | Dùng `getRootPackages()` cùng detection strategy nếu cần quét |
-| Hai module có cùng logical name | Nhiều root package chứa package/module tên giống nhau | Xem identifier, cân nhắc `useFullyQualifiedModuleNames` |
-| `verify()` không báo lỗi giữa hai vùng dự kiến | Một vùng chưa được mô hình thành module hoặc bị cấu hình loại khỏi phạm vi | Xác nhận node bằng `getModuleForPackage(...)` trước khi kiểm chứng |
-| Test module thiếu Spring bean ngoài root | Module source ảnh hưởng mô hình, không tự mở rộng component scan | Bổ sung cấu hình scan/import hoặc test fixture phù hợp |
-| Sau khi thêm source, test kiến trúc phát hiện nhiều lỗi mới | Các quan hệ vốn có nay được nhận diện là quan hệ xuyên module | Sửa API, package nội bộ, chiều phụ thuộc hoặc `allowedDependencies` |
+| External module missing from `ApplicationModules` | Factory not properly registered in `spring.factories` or not on classpath | Check resources path, SPI key, and class name |
+| `getRootPackages()` does not yield expected modules | Strategy picks wrong packages or required annotation is missing | Check `getApplicationModuleDetectionStrategy()` and `package-info.java` |
+| Listed `getModuleBasePackages()` expecting automatic sub-package scanning | Confused direct module bases with roots to scan | Use `getRootPackages()` with a detection strategy when scanning is needed |
+| Two modules share the same logical name | Multiple root packages contain similarly named packages/modules | Inspect identifiers; consider `useFullyQualifiedModuleNames` |
+| `verify()` reports no errors between two expected regions | One region is not modeled as a module or excluded by configuration | Confirm nodes with `getModuleForPackage(...)` before verifying |
+| Module test lacks Spring beans outside root | Module source affects the model, does not widen component scan automatically | Add appropriate scan/import configuration or test fixtures |
+| After adding sources, architectural tests report many new errors | Existing relationships are now recognized as cross-module | Fix APIs, internal packages, dependency direction, or `allowedDependencies` |
 
-### Quy trình chẩn đoán có hệ thống
+### Systematic Diagnostic Workflow
 
-1. In tập `ApplicationModules` và kiểm tra những module nào tồn tại.
-2. Kiểm tra **root package**, **detection strategy** và **module base package** trong cấu hình mong đợi.
-3. Nếu dùng factory, xác nhận `META-INF/spring.factories` đã được đóng gói đúng trên classpath.
-4. Kiểm tra logical name của module và khả năng trùng identifier.
-5. Gọi `getModuleForPackage(...)` cho package cần bảo vệ.
-6. Chạy `verify()` và xác định lỗi ở quyền truy cập, danh sách phụ thuộc hay chu trình.
-7. Chạy thêm các bài `@ApplicationModuleTest`, kiểm thử sự kiện và DB để xác nhận hành vi thực tế.
+1. Print `ApplicationModules` and inspect which modules exist.
+2. Check **root packages**, **detection strategy**, and **module base packages** in the expected configuration.
+3. If using a factory, confirm `META-INF/spring.factories` is packaged properly on the classpath.
+4. Check module logical names and possible identifier collisions.
+5. Call `getModuleForPackage(...)` on packages you intend to protect.
+6. Run `verify()` and locate errors in access permissions, allowed lists, or cycles.
+7. Run `@ApplicationModuleTest`, event, and DB tests to confirm real runtime behavior.
 
-Thứ tự này giúp phân biệt **lỗi phát hiện nguồn** với **lỗi kiến trúc của mô hình đã phát hiện**. Nếu nguồn còn thiếu, sửa `allowedDependencies` thường không phải cách giải quyết đúng.
+This order distinguishes **source discovery issues** from **architectural errors in the discovered model**. When a source is missing, editing `allowedDependencies` is usually not the right fix.
 
-## 14. Bài thực hành: dự đoán các ApplicationModuleSource
+## 14. Practice Exercise: Predicting ApplicationModuleSources
 
-Cho cấu trúc:
+Given the structure:
 
 ```text
 com.example.market
@@ -596,7 +596,7 @@ com.example.legacy
 └── LegacyGateway.java
 ```
 
-Và factory:
+And the factory:
 
 ```java
 package com.example.architecture;
@@ -625,50 +625,50 @@ public final class MarketModuleSources
 }
 ```
 
-Giả sử factory đã đăng ký đúng trong `META-INF/spring.factories`, các kiểu trên đều hiện diện trên classpath, dự án dùng phát hiện mặc định cho root ứng dụng chính và không bật tên module đầy đủ.
+Assume the factory is properly registered in `META-INF/spring.factories`, all types above are present on the classpath, the project uses default detection for the main application root, and fully qualified module names are not enabled.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Root ứng dụng chính là package nào? Hai module mặc định là gì?
-2. `getRootPackages()` trả package nào, và chiến lược nào được áp dụng ở đó?
-3. Trong `com.example.plugins`, vì sao `analytics` được phát hiện nhưng `reports` không được chọn?
-4. `getModuleBasePackages()` đóng góp module nào trực tiếp?
-5. Có bao nhiêu module tất cả trong mô hình mong đợi?
-6. Nếu xóa `spring.factories` nhưng giữ class factory, kết quả sẽ thay đổi ra sao?
-7. Nếu `checkout` import `com.example.legacy.internal.LegacyRepository` và lớp ấy được khai báo `public`, `verify()` cần kiểm tra quy tắc nào?
-8. Nếu Spring Test không nạp được bean thuộc `com.example.plugins.analytics`, liệu việc đóng góp module source có đủ để xử lý không?
+1. Which package is the main application root? What are the two default modules?
+2. Which package does `getRootPackages()` return, and which strategy applies there?
+3. Inside `com.example.plugins`, why is `analytics` detected while `reports` is not selected?
+4. Which module does `getModuleBasePackages()` contribute directly?
+5. How many total modules are in the expected model?
+6. If `spring.factories` is deleted while keeping the factory class, how does the result change?
+7. If `checkout` imports `com.example.legacy.internal.LegacyRepository` and that class is declared `public`, which rule must `verify()` check?
+8. If Spring Test fails to load a bean in `com.example.plugins.analytics`, is contributing the module source enough to resolve it?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. Root chính là `com.example.market`; hai module mặc định `checkout` và `catalog`.
-2. Factory trả `com.example.plugins`, được quét bằng `ApplicationModuleDetectionStrategy.explicitlyAnnotated()`.
-3. `analytics` có `@ApplicationModule` trong `package-info.java`. `reports` không có khai báo tường minh nên không được chiến lược đó chọn.
-4. `com.example.legacy` được chọn trực tiếp làm base package, không cần được suy ra từ root `plugins`.
-5. Bốn module: `checkout`, `catalog`, `analytics` và `legacy`, nếu không có cấu hình hay nguồn khác.
-6. Khi factory không được phát hiện, các đóng góp ngoài root chính sẽ không được thêm qua factory ấy. Theo giả thiết, chỉ còn `checkout` và `catalog`.
-7. `checkout` đang truy cập kiểu **nội bộ của module `legacy`** trong mô hình đóng; `public` theo Java không tự làm kiểu đó thành public API của module.
-8. Chưa đủ. Module source phục vụ mô hình kiến trúc; Spring Test context có thể cần cấu hình bean scanning/import riêng để nạp thành phần nằm ngoài package chính.
+1. The main root is `com.example.market`; the two default modules are `checkout` and `catalog`.
+2. The factory returns `com.example.plugins`, scanned using `ApplicationModuleDetectionStrategy.explicitlyAnnotated()`.
+3. `analytics` has `@ApplicationModule` in `package-info.java`. `reports` has no explicit declaration, so that strategy does not select it.
+4. `com.example.legacy` is selected directly as a base package without needing to be derived from the `plugins` root.
+5. Four modules: `checkout`, `catalog`, `analytics`, and `legacy`, assuming no other configuration or sources.
+6. When the factory is not discovered, contributions outside the main root are no longer added through that factory. By assumption, only `checkout` and `catalog` remain.
+7. `checkout` is accessing an **internal type of the `legacy` module** under a closed model; Java `public` does not make that type a module public API.
+8. Not enough. Module sources serve the architectural model; the Spring Test context may need separate bean scanning/import configuration to load components outside the main package.
 
-**Thử nâng cao:** thêm một module `com.example.plugins.checkout` có `@ApplicationModule`. Hãy kiểm tra tên logic có xung đột với `com.example.market.checkout` hay không, rồi thử cơ chế `@Modulithic(useFullyQualifiedModuleNames = true)` và điều chỉnh phép kiểm tra định danh trong JUnit.
+**Advanced exercise:** add a `com.example.plugins.checkout` module with `@ApplicationModule`. Check whether its logical name collides with `com.example.market.checkout`, then test `@Modulithic(useFullyQualifiedModuleNames = true)` and adjust identifier assertions in JUnit.
 
-## 15. Checklist khi đưa nguồn module vào CI
+## 15. Checklist When Bringing Module Sources into CI
 
-- [ ] Package gốc của ứng dụng được xác định đúng.
-- [ ] Chiến lược phát hiện chọn đúng các module base package.
-- [ ] Với package ngoài root, đã chọn `additionalPackages` hoặc đăng ký `ApplicationModuleSourceFactory` phù hợp.
-- [ ] Đã phân biệt `getRootPackages()` với `getModuleBasePackages()`.
-- [ ] `spring.factories`, class factory và các kiểu ngoài root có trên classpath cần thiết.
-- [ ] Không có xung đột module identifier; tên module được dùng nhất quán trong `allowedDependencies`.
-- [ ] Bài JUnit xác nhận các module quan trọng tồn tại bằng `getModuleByName(...)` hoặc `getModuleForPackage(...)`.
-- [ ] `ApplicationModules.of(...).verify()` chạy trong quality gate CI.
-- [ ] Với module ngoài root, kiểm thử Spring context kiểm tra việc nạp bean độc lập với kiểm chứng cấu trúc.
-- [ ] Kiểm thử sự kiện, database và tích hợp vẫn kiểm tra hành vi nghiệp vụ, transaction và khả năng phối hợp giữa module.
+- [ ] Application root package is accurately identified.
+- [ ] Detection strategy selects the right module base packages.
+- [ ] For packages outside the root, `additionalPackages` is chosen or an `ApplicationModuleSourceFactory` is appropriately registered.
+- [ ] `getRootPackages()` is distinguished from `getModuleBasePackages()`.
+- [ ] `spring.factories`, the factory class, and external-root types are on the required classpath.
+- [ ] No module identifier collisions; module names are used consistently in `allowedDependencies`.
+- [ ] JUnit tests confirm key modules exist via `getModuleByName(...)` or `getModuleForPackage(...)`.
+- [ ] `ApplicationModules.of(...).verify()` runs in the CI quality gate.
+- [ ] For modules outside the root, Spring context tests verify bean loading independently from structural verification.
+- [ ] Event, database, and integration tests continue verifying business behavior, transactions, and module collaboration.
 
-**Ghi nhớ:** `ApplicationModuleSource` biểu diễn **package nguồn và định danh dùng để tạo một application module**. `ApplicationModuleDetectionStrategy` lựa chọn những package làm nguồn; `ApplicationModuleSourceFactory` cho phép đóng góp thêm từ các root hoặc base package bên ngoài. Chỉ khi toàn bộ module liên quan đã xuất hiện trong `ApplicationModules`, `verify()` mới có cơ sở kiểm chứng đầy đủ ranh giới và chiều phụ thuộc theo thiết kế của hệ thống.
+**Remember:** `ApplicationModuleSource` represents **the source package and identifier used to construct an application module**. `ApplicationModuleDetectionStrategy` selects which packages serve as sources; `ApplicationModuleSourceFactory` allows contributing additional external roots or base packages. Only once all relevant modules appear in `ApplicationModules` does `verify()` have the foundation to thoroughly verify boundaries and dependency directions according to the system design.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals: Application Modules và nguồn bổ sung](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Fundamentals: Application Modules and Additional Sources](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — ApplicationModuleSource](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleSource.html)
 - [Spring Modulith API — ApplicationModuleSourceFactory](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleSourceFactory.html)
 - [Spring Modulith API — ApplicationModuleDetectionStrategy](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

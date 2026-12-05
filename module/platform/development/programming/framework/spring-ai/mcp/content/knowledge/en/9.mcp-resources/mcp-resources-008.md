@@ -1,64 +1,64 @@
-# Đăng ký theo dõi cập nhật resource khi capability cho phép
+# Subscribing to Resource Updates When Capabilities Allow
 
-> **Chương:** Cung cấp và quản lý MCP Resources  
+> **Chapter:** Providing and Managing MCP Resources  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI có thể truy cập tools, resources và prompts theo hợp đồng thống nhất. Bài này tập trung vào **resource subscriptions**: để MCP Client nhận biết một resource đã thay đổi, đọc lại dữ liệu đúng lúc và không phụ thuộc vào cơ chế mà MCP Server chưa công bố hỗ trợ.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can access tools, resources, and prompts under a unified contract. This lesson focuses on **resource subscriptions**: enabling an MCP Client to detect when a resource changes, re-read data at the right time, and avoid relying on mechanisms the MCP Server has not advertised.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đọc resource**, **theo dõi thay đổi nội dung resource** và **nhận biết danh sách resource thay đổi**.
-2. Kiểm tra `capabilities.resources.subscribe` và `capabilities.resources.listChanged` sau khi khởi tạo MCP.
-3. Hiểu ý nghĩa của `resources/subscribe`, `notifications/resources/updated` và `resources/unsubscribe` trong những phiên bản MCP hỗ trợ cơ chế này.
-4. Thiết kế chu trình đăng ký → nhận thông báo → đọc lại → hủy theo dõi với xử lý mất kết nối.
-5. Xác định điểm tích hợp với Spring AI MCP Server/Client mà không giả định API SDK bất biến giữa các phiên bản.
-6. Kiểm thử thay đổi dữ liệu, lỗi URI, phân quyền, trạng thái phiên và trường hợp notification bị bỏ lỡ.
+1. Distinguish **reading a resource**, **tracking resource content updates**, and **detecting resource list changes**.
+2. Inspect `capabilities.resources.subscribe` and `capabilities.resources.listChanged` after MCP initialization.
+3. Understand the roles of `resources/subscribe`, `notifications/resources/updated`, and `resources/unsubscribe` in MCP versions that support them.
+4. Design a subscribe → notify → re-read → unsubscribe lifecycle with disconnect recovery.
+5. Identify Spring AI MCP Server/Client integration points without assuming SDK APIs remain unchanged across versions.
+6. Test data updates, URI errors, authorization, session state, and missed notifications.
 
-## 1. Vì sao MCP Resource cần cơ chế theo dõi?
+## 1. Why Do MCP Resources Need a Tracking Mechanism?
 
-**MCP Resource** là dữ liệu có thể đọc thông qua một định danh URI, ví dụ tài liệu chính sách, trạng thái dự án, danh mục sản phẩm hoặc cấu hình mà MCP Server muốn công bố cho MCP Client. Khác với **tool** dùng để thực hiện hành động hoặc truy vấn chủ động, resource được mô hình hóa như một nguồn nội dung có thể khám phá và đọc.
+An **MCP Resource** is data readable through a URI identifier — such as policy documents, project status, product catalogs, or configurations an MCP Server exposes to an MCP Client. Unlike a **tool** used to execute actions or active queries, a resource is modeled as a discoverable, readable content source.
 
-Giả sử một MCP Server cung cấp resource:
+Suppose an MCP Server exposes a resource:
 
 ~~~text
 orders://tenant-a/DH-108/summary
 ~~~
 
-Khi client gọi `resources/read`, nó nhận nội dung mô tả trạng thái đơn hàng tại thời điểm đọc. Vài phút sau đơn được bàn giao cho đơn vị vận chuyển. Nếu client chỉ giữ bản dữ liệu cũ trong bộ nhớ, `ChatClient` có nguy cơ trả lời dựa trên trạng thái đã lỗi thời.
+When the client calls `resources/read`, it receives content describing the order status at read time. Minutes later, the order is handed off to a carrier. If the client keeps only the stale copy in memory, `ChatClient` risks answering with outdated status.
 
-Có ba cách để client xử lý thay đổi:
+There are three ways a client can handle updates:
 
-| Cách tiếp cận | Cách hoạt động | Đánh đổi |
+| Approach | How It Works | Trade-offs |
 | --- | --- | --- |
-| **Đọc theo nhu cầu** | Mỗi khi cần dữ liệu, gọi `resources/read` | Đơn giản, nhưng tạo thêm request và có thể tăng độ trễ |
-| **Polling** | Định kỳ gọi lại `resources/read` | Phù hợp khi không có subscription, nhưng có thể đọc thừa |
-| **Subscription** | Đăng ký URI, nhận thông báo khi nội dung thay đổi, rồi đọc lại | Giảm nhu cầu polling nếu server/transport hỗ trợ, nhưng phải quản lý phiên và mất thông báo |
+| **Read on demand** | Call `resources/read` whenever data is needed | Simple, but adds extra requests and potential latency |
+| **Polling** | Periodically re-call `resources/read` | Fits when subscriptions are absent, but can perform redundant reads |
+| **Subscription** | Subscribe to a URI, receive notifications on change, then re-read | Cuts polling overhead if server/transport support it, but requires session and missed-event handling |
 
-Không phải MCP Server nào cũng hỗ trợ subscription. Client chỉ được trông đợi cơ chế theo dõi khi **phiên bản giao thức và capability đã thương lượng** cho phép.
+Not every MCP Server supports subscriptions. A client must only rely on tracking when the **negotiated protocol version and capabilities** allow it.
 
-## 2. Ba sự kiện khác nhau không nên đánh đồng
+## 2. Three Distinct Events That Should Not Be Equated
 
-Resource discovery, resource content và resource notification có mục đích riêng.
+Resource discovery, resource content, and resource notifications serve distinct purposes.
 
-| Thao tác hoặc notification | Ý nghĩa | Hệ quả ở client |
+| Operation or Notification | Meaning | Client Effect |
 | --- | --- | --- |
-| `resources/list` | Lấy danh sách resource do server công bố cho client | Hiển thị hoặc cập nhật catalog |
-| `resources/read` | Đọc nội dung của một resource URI | Cập nhật nội dung đang sử dụng |
-| `resources/subscribe` | Yêu cầu theo dõi một URI trong phiên bản MCP có hỗ trợ | Ghi nhận subscription nếu server chấp nhận |
-| `notifications/resources/updated` | Cho biết nội dung của URI liên quan đã thay đổi | Gọi lại `resources/read` nếu còn quan tâm |
-| `resources/unsubscribe` | Ngừng theo dõi một URI đã đăng ký | Giải phóng trạng thái theo dõi |
-| `notifications/resources/list_changed` | Danh sách resource khả dụng đã thay đổi | Gọi lại `resources/list` |
+| `resources/list` | Fetch the list of resources exposed by the server to the client | Display or refresh the catalog |
+| `resources/read` | Read the content of a resource URI | Update active content |
+| `resources/subscribe` | Request tracking a URI in supporting MCP versions | Record subscription if accepted by server |
+| `notifications/resources/updated` | Indicates content at the associated URI changed | Re-call `resources/read` if still interested |
+| `resources/unsubscribe` | Stop tracking a subscribed URI | Release tracking state |
+| `notifications/resources/list_changed` | The list of available resources changed | Re-call `resources/list` |
 
-**`notifications/resources/updated` không mang mặc định toàn bộ nội dung mới.** Nó báo rằng cần làm mới nội dung của URI. Client phải đọc lại nếu muốn sử dụng bản mới.
+**`notifications/resources/updated` does not carry the full new content by default.** It signals that the URI's content needs refreshing. The client must re-read it to obtain the updated copy.
 
-Ngược lại, notification `resources/list_changed` nói về **catalog** — chẳng hạn có resource mới hoặc resource cũ không còn được công bố. Nó **không thay thế** thông báo một resource cụ thể đã cập nhật.
+Conversely, `notifications/resources/list_changed` concerns the **catalog** — such as newly added or removed resources. It **does not replace** notifications that a specific resource's content changed.
 
-Một resource có thể đổi nội dung mà danh sách URI vẫn y nguyên; khi đó `list_changed` không phải notification tương đương với `updated`.
+A resource's content can change while the URI list stays identical; in that case `list_changed` is not equivalent to `updated`.
 
-## 3. Kiểm tra capability trước khi đăng ký
+## 3. Checking Capabilities Before Subscribing
 
-Trong giai đoạn `initialize`, MCP Client và Server trao đổi phiên bản giao thức cùng khả năng hỗ trợ. Với những phiên bản MCP công bố subscriptions theo `resources.subscribe`, server có thể trả:
+During `initialize`, the MCP Client and Server exchange protocol versions and supported capabilities. On MCP versions advertising subscriptions via `resources.subscribe`, the server may return:
 
 ~~~json
 {
@@ -80,18 +80,18 @@ Trong giai đoạn `initialize`, MCP Client và Server trao đổi phiên bản 
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `resources.subscribe: true` cho biết server có khả năng hỗ trợ đăng ký theo dõi nội dung resource **theo hợp đồng của phiên bản MCP đang áp dụng**.
-- `resources.listChanged: true` cho biết server có thể phát notification khi **danh sách resource** thay đổi.
-- Hai cờ **độc lập**. `listChanged: true` không tự cho phép `resources/subscribe`.
-- `protocolVersion` là phiên bản giao thức MCP, không phải phiên bản của Spring AI BOM hay bản triển khai của server.
+- `resources.subscribe: true` indicates the server can support subscribing to resource content updates **under the active MCP version's contract**.
+- `resources.listChanged: true` indicates the server can emit notifications when the **resource list** changes.
+- The two flags are **independent**. `listChanged: true` does not imply `resources/subscribe` is supported.
+- `protocolVersion` is the MCP protocol version, not the Spring AI BOM version or server implementation version.
 
-Chuỗi phiên bản trên chỉ là **ví dụ cụ thể**, không có nghĩa mọi bản Spring AI/MCP SDK đều phát hoặc hỗ trợ cùng các method subscription. Hãy kiểm tra đặc tả của phiên bản thực tế hai bên đã thương lượng; nếu phiên bản đó thay đổi cách biểu diễn subscription, cần dùng **cơ chế của phiên bản đó**, không cố gọi method cũ.
+The version string above is only a **concrete example**, not a guarantee that every Spring AI / MCP SDK release emits or supports the exact same subscription methods. Check the specification for the exact version negotiated between both sides; if that version changes how subscriptions are represented, use **that version's mechanism** rather than forcing legacy methods.
 
-### 3.1. Quy tắc ở phía MCP Client
+### 3.1. Rules on the MCP Client Side
 
-Một client có thể quyết định theo logic:
+A client can branch according to this logic:
 
 ~~~text
 initialize()
@@ -108,50 +108,50 @@ if serverCapabilities.resources.listChanged == true:
     enableResourceCatalogRefreshNotifications()
 ~~~
 
-Đây là **pseudocode**, không phải API Spring AI cụ thể. Mục tiêu là thể hiện rõ các nhánh chức năng.
+This is **pseudocode**, not concrete Spring AI APIs. Its goal is to highlight the functional branches clearly.
 
-Không suy rằng tất cả MCP Server đều có `resources` capability, hoặc tất cả phiên bản SDK đều trả hai giá trị Boolean ở cùng một lớp Java. Các thuộc tính phải được lấy từ kết quả thực tế của phiên khởi tạo.
+Do not assume every MCP Server exposes the `resources` capability, or that every SDK version surfaces both booleans on the exact same Java class. Read the properties from the actual initialization result.
 
-### 3.2. Capability không phải là quyền truy cập
+### 3.2. A Capability Is Not an Access Permission
 
-Server công bố `resources.subscribe: true` nghĩa là **có tính năng**, không phải mọi URI đều được phép đăng ký.
+A server advertising `resources.subscribe: true` means **the feature exists**, not that every URI is open for subscription.
 
-Ví dụ:
+Example:
 
-- Client A có quyền đọc `orders://tenant-a/DH-108/summary`.
-- Client B thuộc tenant khác không được đọc URI đó.
+- Client A has permission to read `orders://tenant-a/DH-108/summary`.
+- Client B from another tenant is forbidden from reading that URI.
 
-Ngay cả khi cả hai client kết nối tới cùng một server có `subscribe: true`, server phải từ chối đăng ký trái quyền hoặc không phát nội dung/sự kiện nhạy cảm cho người không được phép nhận.
+Even when both clients connect to the same server with `subscribe: true`, the server must reject unauthorized subscriptions and must never emit sensitive content or events to unauthorized recipients.
 
-## 4. Vòng đời đăng ký resource
+## 4. Resource Subscription Lifecycle
 
-Một vòng đời phổ biến:
+A common lifecycle:
 
 ~~~mermaid
 sequenceDiagram
     participant C as MCP Client
     participant S as MCP Server
-    participant B as Hệ thống dữ liệu
+    participant B as Data System
     C->>S: initialize
     S-->>C: protocolVersion + resources.subscribe
     C->>S: notifications/initialized
     C->>S: resources/subscribe(uri)
-    S-->>C: Kết quả đăng ký thành công
+    S-->>C: Subscription succeeded
     C->>S: resources/read(uri)
-    S-->>C: Nội dung phiên bản hiện tại
-    B-->>S: Dữ liệu của URI thay đổi
+    S-->>C: Current version content
+    B-->>S: Data for URI changes
     S-->>C: notifications/resources/updated(uri)
     C->>S: resources/read(uri)
-    S-->>C: Nội dung mới nhất
+    S-->>C: Latest content
     C->>S: resources/unsubscribe(uri)
-    S-->>C: Kết quả hủy theo dõi
+    S-->>C: Unsubscribe result
 ~~~
 
-Thực tế có thể có nhiều lần thay đổi, notification đến trước hoặc sau lần đọc, hoặc kết nối bị ngắt. Client nên thiết kế thao tác cập nhật nội dung theo hướng **đọc lại trạng thái hiện tại**, không giả định mỗi notification là một bản cập nhật đầy đủ có thể áp vào dữ liệu cũ.
+In practice, multiple updates can occur, notifications can arrive before or after a read, or connections can drop. Clients should design content updates around **re-reading current state**, never assuming each notification is a full payload patch applicable to old data.
 
-### 4.1. Đăng ký bằng `resources/subscribe`
+### 4.1. Subscribing with `resources/subscribe`
 
-Ví dụ request JSON-RPC:
+Example JSON-RPC request:
 
 ~~~json
 {
@@ -164,7 +164,7 @@ Ví dụ request JSON-RPC:
 }
 ~~~
 
-Một response thành công có thể có kết quả rỗng:
+A successful response may return an empty result object:
 
 ~~~json
 {
@@ -174,13 +174,13 @@ Một response thành công có thể có kết quả rỗng:
 }
 ~~~
 
-Khi server chấp nhận đăng ký, **chính URI đã đăng ký** là đơn vị quan trọng của subscription. Client không được tự giả định đăng ký một URI sẽ tự động đăng ký toàn bộ các resource cùng prefix hoặc mọi resource cùng tenant.
+When the server accepts a subscription, **the exact subscribed URI** is the unit of subscription. A client must never assume subscribing to one URI automatically subscribes to all resources sharing a prefix or belonging to the same tenant.
 
-Subscription có thể thất bại vì URI không tồn tại, không được hỗ trợ, caller không đủ quyền hoặc server không chấp nhận đăng ký trong trạng thái phiên hiện tại. Cấu trúc lỗi cụ thể cần kiểm tra theo phiên bản MCP và SDK.
+Subscription can fail if the URI does not exist, is unsupported, the caller lacks permissions, or the server rejects subscriptions in the current session state. Inspect the exact error format for your MCP and SDK version.
 
-### 4.2. Đọc nội dung ban đầu
+### 4.2. Reading Initial Content
 
-Ngay sau khi đăng ký thành công, client thường cần lấy bản dữ liệu hiện tại:
+Right after subscribing successfully, the client normally fetches the current snapshot:
 
 ~~~json
 {
@@ -193,7 +193,7 @@ Ngay sau khi đăng ký thành công, client thường cần lấy bản dữ li
 }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -211,15 +211,15 @@ Response minh họa:
 }
 ~~~
 
-Ở đây, `contents[0].text` là **chuỗi chứa JSON** vì resource được công bố dưới dạng văn bản. Client cần xử lý đúng loại nội dung: resource dạng nhị phân có thể dùng `blob` mã hóa theo hợp đồng thay vì `text`. Không coi tất cả resource đều là JSON object trực tiếp ở cấp `result`.
+Here, `contents[0].text` is a **string containing JSON** because the resource is exposed as text. Clients must handle content types properly: binary resources may use an encoded `blob` per contract instead of `text`. Never assume every resource is a raw JSON object directly under `result`.
 
-Tại sao nên **subscribe trước, read sau**? Cách này hạn chế khoảng trống mà resource thay đổi giữa lần đọc đầu tiên và thời điểm đăng ký thành công. Nếu client **read trước rồi mới subscribe**, một thay đổi xảy ra ở giữa có thể không bao giờ được nhận biết.
+Why **subscribe first, read second**? This closes the gap where a resource mutates between the initial read and when the subscription takes effect. If the client **reads first and subscribes afterward**, an update occurring in between might never be noticed.
 
-Dù subscribe trước, client vẫn phải chịu được trường hợp notification đến trong khi lần `resources/read` đang chạy. Một chiến lược đơn giản là đánh dấu resource “dirty” và thực hiện đọc lại cho đến khi trạng thái đã được làm mới, có giới hạn để tránh vòng lặp vô hạn.
+Even when subscribing first, the client must tolerate notifications arriving while the initial `resources/read` is in flight. A simple strategy marks the resource “dirty” and re-reads until state stabilizes, bounded to avoid infinite loops.
 
-### 4.3. Server phát `notifications/resources/updated`
+### 4.3. Server Emits `notifications/resources/updated`
 
-Khi đơn hàng đổi trạng thái, server có thể phát:
+When the order changes status, the server can emit:
 
 ~~~json
 {
@@ -231,21 +231,21 @@ Khi đơn hàng đổi trạng thái, server có thể phát:
 }
 ~~~
 
-Notification **không có `id`** và **không đòi response** cho chính notification. URI giúp client xác định resource nào cần refresh.
+A notification **has no `id`** and **expects no response** for the notification itself. The URI tells the client which resource needs refreshing.
 
-Client nhận notification nên:
+Upon receiving the notification, the client should:
 
-1. Kiểm tra URI có thuộc tập resource mình đang theo dõi không.
-2. Đánh dấu bản nội dung cũ là cần làm mới.
-3. Gọi `resources/read` theo chính URI đó nếu cần dữ liệu mới.
-4. Xử lý lỗi đọc lại (URI bị xóa, quyền thay đổi, server tạm thời không có dữ liệu).
-5. Cập nhật cache và đối tượng ngữ cảnh cung cấp cho `ChatClient` sau khi kiểm tra nội dung mới.
+1. Verify the URI belongs to the set of resources it is watching.
+2. Mark the old cached content as needing refresh.
+3. Call `resources/read` on that exact URI if fresh data is needed.
+4. Handle re-read failures (URI deleted, permissions revoked, server temporarily unavailable).
+5. Update the cache and context object supplied to `ChatClient` after validating the new content.
 
-**Không dùng bản notification làm nội dung mới**, bởi `updated` chỉ báo thay đổi chứ không cam kết mang dữ liệu mới hay một phép biến đổi delta.
+**Never treat the notification itself as the new content**, because `updated` only signals a change without promising the new payload or a delta patch.
 
-### 4.4. Hủy đăng ký
+### 4.4. Unsubscribing
 
-Khi client không còn quan tâm resource hoặc người dùng kết thúc phiên làm việc:
+When the client no longer cares about the resource or the user ends the session:
 
 ~~~json
 {
@@ -258,7 +258,7 @@ Khi client không còn quan tâm resource hoặc người dùng kết thúc phi�
 }
 ~~~
 
-Response thành công minh họa:
+Illustrative success response:
 
 ~~~json
 {
@@ -268,27 +268,27 @@ Response thành công minh họa:
 }
 ~~~
 
-Client nên giải phóng cả cache trạng thái subscription và các handler liên quan. Server cần loại bỏ việc gửi notification tới subscription đã bị hủy. Cách xử lý một yêu cầu hủy lặp lại hoặc hủy URI chưa đăng ký phụ thuộc hợp đồng/SDK và cần kiểm thử thay vì tự giả định tất cả đều trả thành công.
+The client should release both subscription cache state and related handlers. The server must stop sending notifications to the canceled subscription. How duplicate unsubscribes or unsubscribing an unsubscribed URI behave depends on the contract/SDK and should be tested rather than assumed to always succeed.
 
-## 5. Theo dõi nội dung khác với theo dõi danh sách resource
+## 5. Content Tracking vs. Resource List Tracking
 
-Giả sử server ban đầu công bố:
+Suppose the server initially exposes:
 
 ~~~text
 orders://tenant-a/DH-108/summary
 orders://tenant-a/DH-109/summary
 ~~~
 
-Khi `DH-108` chuyển trạng thái từ `PROCESSING` sang `SHIPPED`:
+When `DH-108` transitions from `PROCESSING` to `SHIPPED`:
 
-- Danh sách URI có thể **không đổi**.
-- Nếu có subscription, server thông báo `notifications/resources/updated` cho URI tương ứng.
-- Client gọi `resources/read` để lấy nội dung mới.
+- The URI list can remain **unchanged**.
+- If subscribed, the server emits `notifications/resources/updated` for that URI.
+- The client calls `resources/read` to retrieve the new content.
 
-Khi server công bố thêm `DH-110` hoặc ngừng công bố `DH-109`:
+When the server adds `DH-110` or retires `DH-109`:
 
-- Catalog có thay đổi.
-- Nếu capability `listChanged` cho phép, server có thể gửi:
+- The catalog changed.
+- If `listChanged` is supported, the server can send:
 
 ~~~json
 {
@@ -297,31 +297,31 @@ Khi server công bố thêm `DH-110` hoặc ngừng công bố `DH-109`:
 }
 ~~~
 
-- Client dùng `resources/list` để lấy lại danh sách.
-- Subscription cũ không mặc định bao phủ URI mới; nếu muốn theo dõi `DH-110`, client cần quyết định và đăng ký theo cơ chế áp dụng.
+- The client uses `resources/list` to refresh the list.
+- Existing subscriptions do not automatically cover new URIs; if the client wants to watch `DH-110`, it must decide and subscribe using the applicable mechanism.
 
-| Sự kiện nghiệp vụ | Notification phù hợp khi hỗ trợ | Client nên làm gì? |
+| Business Event | Appropriate Notification When Supported | What Should the Client Do? |
 | --- | --- | --- |
-| Nội dung resource đã đăng ký thay đổi | `notifications/resources/updated` | Gọi `resources/read` với URI đó |
-| Một resource mới xuất hiện trong catalog | `notifications/resources/list_changed` | Gọi lại `resources/list`, quyết định có subscribe URI mới không |
-| Một resource biến mất khỏi catalog | `notifications/resources/list_changed` | Cập nhật catalog; xử lý cache và subscription cũ |
-| Dữ liệu phía sau một resource không được công bố đã đổi | Không nhất thiết có notification cho client | Không phát tán sự kiện tới caller không được phép |
-| Server không hỗ trợ `subscribe` | Không dựa vào `resources/updated` | Dùng đọc theo nhu cầu hoặc polling có kiểm soát |
+| Subscribed resource content changed | `notifications/resources/updated` | Call `resources/read` for that URI |
+| A new resource appears in catalog | `notifications/resources/list_changed` | Re-call `resources/list`; decide whether to subscribe to the new URI |
+| A resource disappears from catalog | `notifications/resources/list_changed` | Update catalog; clean up stale cache and subscription |
+| Data behind an unadvertised resource changed | Not necessarily notified to client | Do not broadcast events to unauthorized callers |
+| Server lacks `subscribe` | Do not rely on `resources/updated` | Use on-demand reads or controlled polling |
 
-**`resources/templates/list`** có thể công bố các mẫu URI như `orders://{tenant}/{orderId}/summary`. Việc khám phá template **không đồng nghĩa** với quyền đăng ký tất cả resource khớp template. Khi theo dõi, cần áp dụng đúng URI cụ thể và quyền của caller. Một số phiên bản SDK/transport có giới hạn riêng với URI động, nên phải kiểm tra hỗ trợ thực tế.
+**`resources/templates/list`** may expose URI templates such as `orders://{tenant}/{orderId}/summary`. Discovering a template **does not equate** to permission to subscribe to all resources matching the template. When watching, apply the exact concrete URI and caller permissions. Some SDK/transport versions impose specific limits on dynamic URIs, so verify actual support.
 
-## 6. Tích hợp với Spring AI MCP Server và Client
+## 6. Integrating with Spring AI MCP Server and Client
 
-Spring AI cung cấp các starter/adapter để xây dựng MCP Server và MCP Client, đồng thời dùng các khả năng MCP trong ứng dụng `ChatClient`. Tuy nhiên, API đăng ký resource, callback cho notification hoặc công bố `subscribe` có thể thay đổi qua các dòng Spring AI và MCP Java SDK.
+Spring AI provides starters/adapters for building MCP Servers and MCP Clients and using MCP capabilities inside `ChatClient` applications. However, resource-registration APIs, notification callbacks, and `subscribe` exposure can vary across Spring AI and MCP Java SDK lines.
 
-**Phân biệt hai tầng:**
+**Distinguish two layers:**
 
-- **Spring AI layer:** tự động cấu hình server/client, kết nối tool callbacks hoặc model, cung cấp cách đăng ký resource tùy phiên bản.
-- **MCP Java SDK layer:** xử lý các message MCP, phiên, transport và có thể cung cấp callback/cơ chế thấp hơn để phát hoặc nhận notification.
+- **Spring AI layer:** auto-configures server/client, connects tool callbacks or models, and provides version-dependent resource registration.
+- **MCP Java SDK layer:** processes MCP messages, sessions, transports, and may expose lower-level hooks/callbacks to emit or receive notifications.
 
-Không tự suy rằng chỉ thêm một `@Bean` resource hoặc cung cấp `resources/list` thì Spring AI starter sẽ **tự** theo dõi mọi sự thay đổi trong database và phát `notifications/resources/updated`. Đó là phần ứng dụng phải liên kết với nguồn sự kiện và API notification thực sự có sẵn.
+Never assume that merely adding a resource `@Bean` or providing `resources/list` will make the Spring AI starter **automatically** watch every database change and emit `notifications/resources/updated`. The application must wire domain change events to the real notification API available.
 
-### 6.1. Kiến trúc server theo hướng ít phụ thuộc SDK
+### 6.1. Server Architecture Minimizing SDK Coupling
 
 ~~~mermaid
 flowchart LR
@@ -334,25 +334,25 @@ flowchart LR
     C -->|"resources/read"| S
 ~~~
 
-Có thể tổ chức code thành:
+You can structure code as:
 
-| Thành phần ứng dụng | Trách nhiệm | Có phụ thuộc SDK không? |
+| Application Component | Responsibility | SDK-Dependent? |
 | --- | --- | --- |
-| `ResourceRepository` | Đọc dữ liệu nguồn đã được phân quyền | Không cần |
-| `ResourceUriResolver` | Ánh xạ URI tới resource và tenant | Không cần |
-| `ResourceSubscriptionRegistry` | Lưu URI/phiên/người nhận hợp lệ khi SDK yêu cầu ứng dụng quản lý | Tùy API |
-| `ResourceChangeListener` | Nhận sự kiện thay đổi và xác định URI bị ảnh hưởng | Không cần |
-| `McpResourceNotificationAdapter` | Gửi notification theo API SDK đang dùng | Có |
-| `McpResourceReader` | Trả nội dung resource qua callback đọc | Có tại ranh giới tích hợp |
+| `ResourceRepository` | Reads authorized source data | No |
+| `ResourceUriResolver` | Maps URIs to resources and tenants | No |
+| `ResourceSubscriptionRegistry` | Stores valid URI/session/subscriber entries when the SDK leaves management to the app | Depends on API |
+| `ResourceChangeListener` | Receives change events and identifies affected URIs | No |
+| `McpResourceNotificationAdapter` | Emits notifications via the active SDK API | Yes |
+| `McpResourceReader` | Returns resource content via the read callback | Yes, at integration boundary |
 
-Có những phiên bản SDK quản lý subscription sẵn, khi đó **không tạo thêm registry ứng dụng trùng lặp**. Nếu SDK chưa tự cung cấp cơ chế theo dõi đầy đủ, cần kiểm soát registry, vòng đời phiên và cách phát notification, dựa trên những hook chính thức của phiên bản đang dùng.
+Some SDK versions manage subscriptions internally; in that case **do not build a duplicate application registry**. If the SDK does not provide complete tracking out of the box, manage the registry, session lifecycle, and notification emission using the official hooks of your active version.
 
-### 6.2. Pseudocode phía server
+### 6.2. Server-Side Pseudocode
 
-Ví dụ minh họa **luồng ý tưởng**, không phải mã Java có thể copy và biên dịch nguyên xi với mọi phiên bản SDK:
+Illustrative example showing **conceptual flow**, not Java code you can copy and compile verbatim across every SDK version:
 
 ~~~java
-// PSEUDOCODE: phương thức và kiểu sau là API ứng dụng tự định nghĩa.
+// PSEUDOCODE: these methods and types are custom application APIs.
 onSubscribe(requestContext, uri) {
     Caller caller = requestContext.verifiedCaller();
     ResourceId resource = resolver.parse(uri);
@@ -380,55 +380,55 @@ onResourceRead(requestContext, uri) {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `notificationAdapter.sendResourceUpdated(...)` là tên **minh họa** của adapter, không phải cam kết SDK có method như vậy.
-- Thao tác thông báo nên dựa vào URI thực sự được đăng ký và các session còn sống.
-- Quyền đọc phải được kiểm tra **cả lúc subscribe lẫn khi read**. Khi quyền bị thu hồi, không tiếp tục phát dữ liệu nhạy cảm cho subscription cũ.
-- Khi registry có hàng nghìn subscription, cần xử lý bộ nhớ, dọn session và tránh gửi trùng không cần thiết.
-- Việc phát thông báo không tự xác nhận mọi client đã nhận và đọc dữ liệu mới.
+- `notificationAdapter.sendResourceUpdated(...)` is an **illustrative** adapter name, not a promise that the SDK exposes that exact method.
+- Notifications should target actually subscribed URIs and live sessions.
+- Read permission must be verified **both at subscribe time and at read time**. When permissions are revoked, stop sending sensitive events to stale subscriptions.
+- When a registry holds thousands of subscriptions, manage memory, prune dead sessions, and avoid redundant duplicate sends.
+- Emitting a notification does not guarantee every client received it and re-read the new data.
 
-### 6.3. Phía Spring AI MCP Client
+### 6.3. Spring AI MCP Client Side
 
-Ở client, một lớp quản lý resource có thể giữ:
+On the client, a resource manager can maintain:
 
 ~~~text
 ResourceWatchManager
-  ├── capabilities hiện tại
-  ├── tập URI mong muốn theo dõi
-  ├── subscription đã được server chấp nhận
-  ├── bộ nhớ đệm nội dung và trạng thái dirty
-  └── callback refresh khi notification đến
+  ├── active capabilities
+  ├── desired URIs to watch
+  ├── server-accepted subscriptions
+  ├── cached content and dirty flags
+  └── refresh callback on notification arrival
 ~~~
 
-Khi MCP Client hỗ trợ subscription API trong SDK đã chọn, lớp quản lý này gọi API tương ứng. Khi SDK không hỗ trợ hoặc server không công bố capability, nó hạ cấp sang `resources/read` khi cần hoặc polling với chu kỳ hợp lý.
+When the MCP Client supports subscription APIs in the chosen SDK, this manager calls them. When the SDK lacks support or the server does not advertise the capability, it falls back to on-demand `resources/read` or bounded-interval polling.
 
-Dữ liệu mới có thể được đưa vào ứng dụng sử dụng `ChatClient` thông qua một cơ chế cung cấp ngữ cảnh thích hợp; **subscription không tự động bắt mô hình đọc resource mới**. Ứng dụng cần quyết định khi nào dùng nội dung mới trong prompt/context, làm mới UI và tránh trả lời bằng cache cũ.
+Fresh data can be fed into an application using `ChatClient` through an appropriate context provider; **subscriptions do not automatically force the model to read the new resource**. The application must decide when to inject updated content into prompts/context, refresh UI, and avoid answering from stale caches.
 
-## 7. Transport và nhận notification khi đang kết nối
+## 7. Transports and Receiving Notifications While Connected
 
 ### 7.1. STDIO
 
-Với STDIO, MCP Client và Server giao tiếp qua `stdin` và `stdout` bằng các bản tin JSON-RPC. Khi server cần thông báo cập nhật, notification đi qua kênh giao thức mà client đang lắng nghe.
+With STDIO, the MCP Client and Server communicate over `stdin` and `stdout` using JSON-RPC messages. When the server needs to notify about updates, notifications travel over the protocol channel the client is reading.
 
-- `stdout` dành riêng cho JSON-RPC; không in `System.out.println` hoặc log vào đó.
-- `stderr` phù hợp cho chẩn đoán và log.
-- Khi process chết hoặc client ngắt, subscription trong phiên đó không nên bị xem là còn hoạt động mãi mãi.
-- Client có thể phải khởi động lại, khởi tạo phiên và đăng ký lại URI sau khi reconnect.
+- `stdout` is reserved exclusively for JSON-RPC; never print `System.out.println` or logs to it.
+- `stderr` is suitable for diagnostics and logging.
+- When the process exits or the client disconnects, subscriptions from that session must not be treated as permanently active.
+- The client may need to restart, re-initialize the session, and re-subscribe to URIs after reconnecting.
 
 ### 7.2. Streamable HTTP
 
-Với MCP qua Streamable HTTP, server có thể gửi thông điệp qua HTTP response dạng SSE khi phiên bản và transport hỗ trợ. Cách server thực hiện **server-initiated notifications** phụ thuộc cơ chế stream, session và bản triển khai; có thể liên quan tới GET SSE stream hoặc stream HTTP đang mở hợp lệ.
+With MCP over Streamable HTTP, the server can send messages over SSE HTTP responses when supported by the version and transport. How the server performs **server-initiated notifications** depends on stream mechanics, sessions, and implementation; it may involve a GET SSE stream or an active open HTTP stream.
 
-Điều kiện để notification đến client:
+Conditions for notifications to reach the client:
 
-1. Client có cơ chế nhận notification qua transport đã chọn.
-2. Session/correlation của lời gọi còn hợp lệ và server biết nơi phát.
-3. Proxy hoặc load balancer không giữ các SSE event trong buffer tới khi request kết thúc.
-4. Timeout ở client, ingress và reverse proxy không cắt kết nối quá sớm.
-5. Header phiên như `Mcp-Session-Id` được bảo toàn khi phiên bản/triển khai sử dụng.
+1. The client has a listener mechanism over the selected transport.
+2. The session/call correlation remains valid and the server knows where to emit.
+3. Proxies or load balancers do not buffer SSE events until the request finishes.
+4. Timeouts at the client, ingress, and reverse proxy do not sever connections prematurely.
+5. Session headers such as `Mcp-Session-Id` are preserved when used by the version/implementation.
 
-Một cấu hình Nginx có thể cần tắt response buffering cho endpoint MCP dùng SSE:
+An Nginx configuration may need response buffering disabled for the SSE-enabled MCP endpoint:
 
 ~~~nginx
 location /mcp {
@@ -436,82 +436,82 @@ location /mcp {
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_cache off;
-    proxy_read_timeout 300s;  # Giá trị ví dụ, cần dựa trên workload
+    proxy_read_timeout 300s;  # Example value; tune to workload
 }
 ~~~
 
-Đây là **đoạn cấu hình minh họa**. Không sao chép `300s` thành mặc định cho mọi hệ thống. Một load balancer phía ngoài có thể giới hạn thời gian thấp hơn. Không tự thêm WebSocket upgrade header vì SSE không phải WebSocket.
+This is an **illustrative config snippet**. Do not blindly copy `300s` as a universal default. An outer load balancer may enforce shorter timeouts. Never add WebSocket upgrade headers, since SSE is not WebSocket.
 
-### 7.3. Notification có thể bị bỏ lỡ
+### 7.3. Notifications Can Be Missed
 
-**Subscription không tự đồng nghĩa với hệ thống message queue bảo đảm giao hàng.** Nếu mạng bị ngắt hoặc client reconnect, các cập nhật xảy ra trong khoảng trống có thể không đến được client, trừ khi transport/server có cơ chế resume được phiên bản đó hỗ trợ và ứng dụng sử dụng đúng.
+**Subscriptions do not equate to a guaranteed-delivery message queue.** If the network drops or the client reconnects, updates occurring during the gap may never reach the client unless the transport/server supports resumption for that version and the application uses it properly.
 
-Một chiến lược khôi phục an toàn:
+A safe recovery strategy:
 
 ~~~text
-Mất kết nối hoặc session hết hạn
+Disconnect or session expiration
     ↓
-Đánh dấu cache đang có là có thể cũ
+Mark existing cache as potentially stale
     ↓
-Kết nối lại và initialize/capability check
+Reconnect and run initialize / capability check
     ↓
-Đăng ký lại các URI vẫn cần theo dõi
+Re-subscribe to URIs still needing tracking
     ↓
-Đọc lại dữ liệu hiện tại qua resources/read
+Re-read current data via resources/read
     ↓
-Khôi phục hiển thị/ChatClient context
+Restore UI / ChatClient context
 ~~~
 
-Nếu SDK/transport có cơ chế nối lại event bằng `Last-Event-ID` và server hỗ trợ resumability, có thể tận dụng theo hợp đồng thực tế; **không mặc định nó có ở mọi server**. Dù có resume, nên có chiến lược đọc lại khi mất đồng bộ.
+If the SDK/transport supports resuming events via `Last-Event-ID` and the server implements resumability, you may leverage it per the actual contract; **never assume every server has it**. Even with resumption, maintain a re-read strategy upon desynchronization.
 
-## 8. Bảo mật và kiểm soát quyền khi subscribe
+## 8. Security and Authorization When Subscribing
 
-Subscription làm tăng trách nhiệm của MCP Server: không chỉ bảo vệ một lần đọc, mà còn bảo vệ **mọi thông báo gửi trong tương lai**.
+Subscriptions increase the MCP Server's responsibility: it must protect not just a single read, but **every future notification emitted**.
 
-### 8.1. Không lấy URI làm bằng chứng được phép đọc
+### 8.1. Do Not Treat a URI as Proof of Read Permission
 
-Một URI như:
+A URI such as:
 
 ~~~text
 orders://tenant-b/DH-108/summary
 ~~~
 
-không tự cấp quyền cho caller thuộc tenant A. Server phải phân giải URI, xác định tenant và kiểm tra policy dựa trên danh tính đã xác thực.
+does not grant access to a caller from tenant A. The server must parse the URI, identify the tenant, and check policies against the authenticated identity.
 
-Với HTTP, identity phải đến từ cơ chế xác thực đáng tin cậy, không phải `tenantId` do LLM tự gửi trong `arguments` hoặc một header tự khai chưa được xác minh. Với STDIO, phải xác định ranh giới tin cậy của host/tiến trình; không giả mạo identity người dùng từ metadata.
+With HTTP, identity must come from trusted authentication mechanisms — never a `tenantId` invented by the LLM in `arguments` or an unverified custom header. With STDIO, establish the host/process trust boundary; never spoof user identities from metadata.
 
-### 8.2. Kiểm quyền ở nhiều thời điểm
+### 8.2. Enforce Permissions at Multiple Checkpoints
 
-| Thời điểm | Kiểm tra cần có |
+| Checkpoint | Required Check |
 | --- | --- |
-| `resources/list` | Chỉ công bố resource caller được phép biết |
-| `resources/subscribe` | Chỉ chấp nhận URI nằm trong quyền đọc/theo dõi của caller |
-| `resources/read` | Xác thực và kiểm quyền cho chính lần đọc |
-| Trước khi phát `updated` | Không gửi event tới người nhận đã mất quyền/phiên không hợp lệ |
-| Khi hủy hoặc session đóng | Dọn subscription, bộ nhớ và state có liên quan |
+| `resources/list` | Advertise only resources the caller is allowed to see |
+| `resources/subscribe` | Accept only URIs within the caller's read/watch permissions |
+| `resources/read` | Authenticate and authorize the specific read |
+| Before emitting `updated` | Do not send events to subscribers whose permissions expired or whose session is invalid |
+| On unsubscribe or session close | Clean up subscriptions, memory, and associated state |
 
-Nếu quyền thay đổi sau khi subscribe, server phải ngăn rò rỉ về sau. Client cũng phải xử lý lỗi `resources/read` do không còn quyền, xóa hoặc vô hiệu hóa nội dung cache nhạy cảm theo chính sách ứng dụng.
+If permissions change after subscribing, the server must block subsequent leaks. The client must also handle `resources/read` authorization errors by purging or invalidating sensitive cached content per application policy.
 
-### 8.3. Giới hạn tài nguyên
+### 8.3. Resource Bounds
 
-Để tránh subscription làm cạn bộ nhớ hoặc đẩy quá nhiều thông báo:
+To prevent subscriptions from exhausting memory or flooding notifications:
 
-- Giới hạn số URI theo dõi trên một session/người gọi.
-- Giới hạn kích thước URI và kiểm tra syntax trước khi ánh xạ.
-- Dùng whitelist scheme, loại URI và phạm vi tenant phù hợp.
-- Coalesce/throttle các sự kiện thay đổi dồn dập khi chỉ cần đọc trạng thái mới nhất.
-- Dọn subscription khi client hủy, phiên hết hạn hoặc server shutdown.
-- Log tên method, URI đã che thông tin nhạy cảm, thời gian và mã lỗi; tránh đưa token hoặc dữ liệu resource vào log.
+- Cap the number of watched URIs per session/caller.
+- Cap URI size and validate syntax before mapping.
+- Enforce allowlists for schemes, URI kinds, and tenant scopes.
+- Coalesce/throttle rapid-fire change events when only the latest state matters.
+- Clean up subscriptions on client unsubscribe, session expiration, or server shutdown.
+- Log method names, redacted URIs, timestamps, and error codes; avoid logging tokens or resource payloads.
 
-Không dùng `notifications/resources/updated` như kênh phát dữ liệu nhạy cảm; nó chỉ cần định danh resource có thay đổi theo hợp đồng.
+Never use `notifications/resources/updated` as a channel to broadcast sensitive data; it only needs to identify the changed resource per contract.
 
-## 9. Tối ưu việc đọc lại và tránh race condition
+## 9. Optimizing Re-Reads and Avoiding Race Conditions
 
-Khi một resource thay đổi nhiều lần nhanh chóng, server có thể gửi nhiều notification. Một client ngây thơ gọi `resources/read` cho từng notification, khiến một URI được đọc hàng chục lần trong vài giây.
+When a resource changes rapidly multiple times, the server may emit multiple notifications. A naive client calling `resources/read` for every notification would read a single URI dozens of times in a few seconds.
 
-### 9.1. Coalescing ở client
+### 9.1. Client-Side Coalescing
 
-Một chiến lược:
+One strategy:
 
 ~~~text
 onResourceUpdated(uri):
@@ -527,137 +527,137 @@ refresh(uri):
     while dirty(uri) and refreshAttemptsWithinLimit
 ~~~
 
-Đây là **pseudocode**, cần giới hạn retry, backoff và việc đóng phiên. Nếu notification đến trong lúc đọc, cờ dirty sẽ được đặt lại và client có thể refresh lần nữa. Với response đến sai thứ tự, dùng version/timestamp đáng tin cậy của nội dung nếu resource công bố chúng, không lấy thứ tự completion làm bằng chứng dữ liệu mới hơn.
+This is **pseudocode**; add retry limits, backoff, and session-close checks. If a notification arrives mid-read, the dirty flag is set again so the client refreshes once more. For out-of-order responses, use reliable content versions/timestamps if exposed by the resource rather than assuming completion order reflects newer data.
 
-### 9.2. Server gửi notification sau khi dữ liệu sẵn sàng
+### 9.2. Server Emits Notifications After Data Commits
 
-Khi trạng thái đơn hàng thay đổi trong một giao dịch:
+When an order's state changes inside a transaction:
 
-1. Hoàn tất transaction nghiệp vụ.
-2. Phát domain event theo cơ chế bền vững phù hợp.
-3. Xác định resource URI bị ảnh hưởng.
-4. Thông báo cho những subscription còn hiệu lực.
-5. Client đọc lại và nhìn thấy nội dung mới đã commit.
+1. Commit the business transaction.
+2. Emit a domain event using a durable mechanism.
+3. Identify affected resource URIs.
+4. Notify active valid subscriptions.
+5. Clients re-read and observe the newly committed content.
 
-Nếu phát `updated` **trước khi transaction commit**, client có thể đọc lại mà vẫn nhận nội dung cũ. Đây là lỗi đồng bộ hóa hay gặp. Với hệ thống phân tán, cân nhắc outbox/event bus phù hợp để không mất sự kiện quan trọng giữa commit và phát notification. Tuy nhiên, đây là thiết kế ứng dụng; MCP không tự cung cấp cơ chế giao dịch database.
+If `updated` is emitted **before the transaction commits**, clients can re-read and still receive stale data. That is a common synchronization bug. In distributed systems, consider an outbox/event bus so critical events are not lost between commit and notification emission. Note that this is application architecture; MCP itself does not provide database transaction semantics.
 
-### 9.3. Không xem notification là lịch sử đầy đủ
+### 9.3. Do Not Treat Notifications as a Complete History
 
-Mỗi notification chỉ nói resource đã đổi, không hứa cung cấp số thứ tự liên tục hoặc mọi phiên bản trung gian. Nếu nghiệp vụ cần lịch sử thay đổi chính xác (ví dụ audit tài chính), hãy cung cấp một API/resource lịch sử hoặc cơ chế sự kiện bền vững riêng. Subscription MCP nên được dùng để **kích hoạt làm mới trạng thái**, không thay thế hệ thống audit.
+Each notification only states that a resource changed; it does not promise monotonic sequence numbers or every intermediate version. If business requirements demand an exact change history (e.g., financial auditing), expose a dedicated history API/resource or durable event log. MCP subscriptions should be used to **trigger state refreshes**, not replace audit systems.
 
-## 10. Xử lý lỗi và hành vi suy giảm
+## 10. Error Handling and Degraded Behavior
 
-| Tình huống | Ứng xử khuyến nghị |
+| Scenario | Recommended Handling |
 | --- | --- |
-| `resources.subscribe` không được công bố | Không gọi subscribe; read theo nhu cầu hoặc polling phù hợp |
-| Server không biết `resources/subscribe` | Kiểm tra phiên bản/capability; không retry vô hạn |
-| URI không tồn tại | Báo lỗi rõ ràng; cập nhật catalog nếu cần |
-| URI có nhưng không có quyền đọc | Từ chối theo policy; không lộ nội dung nhạy cảm |
-| Subscription được chấp nhận nhưng client không nhận notification | Kiểm tra transport, callback, session, SSE buffering và lỗi kết nối |
-| Notification tới nhưng `resources/read` thất bại tạm thời | Retry có giới hạn/backoff, giữ trạng thái dirty |
-| Resource bị xóa sau khi subscribe | Cập nhật catalog/cache; xử lý hủy và trạng thái không còn đọc được |
-| Session hết hạn | Kết nối lại, thương lượng capability, đăng ký lại và đọc lại |
-| Nhiều event trùng nhau | Coalesce; đọc trạng thái hiện tại thay vì áp delta |
-| Một event tới sau khi client unsubscribe | Bỏ qua theo state hiện tại; không sử dụng cache đã hủy |
-| Tool hoặc thao tác ghi thay đổi resource | Chỉ phát thông báo sau khi dữ liệu đã commit |
+| `resources.subscribe` not advertised | Do not call subscribe; use on-demand reads or bounded polling |
+| Server rejects `resources/subscribe` as unknown | Check version/capabilities; never retry infinitely |
+| URI does not exist | Report clear error; refresh catalog if needed |
+| URI exists but caller lacks read access | Reject per policy; do not leak sensitive content |
+| Subscription accepted yet client gets no notifications | Check transport, callbacks, session, SSE buffering, and connection errors |
+| Notification arrives but `resources/read` fails transiently | Retry with bounded backoff; retain dirty flag |
+| Resource deleted after subscription | Update catalog/cache; clean up subscription and unreadable state |
+| Session expired | Reconnect, re-negotiate capabilities, re-subscribe, and re-read |
+| Duplicate events arrive | Coalesce; read current state rather than applying deltas |
+| Event arrives after client unsubscribes | Ignore per current state; never use cleared cache |
+| A tool or write action modifies a resource | Emit notifications only after data is committed |
 
-Các lỗi JSON-RPC ở tầng method/params khác với lỗi đọc resource hoặc lỗi phân quyền nghiệp vụ. Khi kiểm thử, ghi nhận **response thực tế** của SDK đã chọn thay vì đoán mọi lỗi đều có một mã chung.
+JSON-RPC errors at the method/params layer differ from resource-read errors or business authorization denials. When testing, inspect the **actual response** of your chosen SDK rather than assuming all errors share a single code.
 
-## 11. Ma trận kiểm thử subscription cho Spring AI MCP
+## 11. Subscription Test Matrix for Spring AI MCP
 
-Một bộ kiểm thử đầu-cuối nên bao gồm:
+An end-to-end test suite should cover:
 
-| Mã | Điều kiện | Kết quả mong đợi |
+| Code | Condition | Expected Result |
 | --- | --- | --- |
-| C1 | Server công bố `subscribe: true`, URI hợp lệ | Client đăng ký thành công |
-| C2 | Server không công bố `subscribe` | Client không gọi method không hỗ trợ |
-| C3 | Server công bố `listChanged: true` nhưng không có `subscribe` | Client chỉ xử lý thay đổi catalog, không tự đăng ký nội dung |
-| C4 | Subscribe rồi gọi `resources/read` | Có dữ liệu ban đầu |
-| C5 | Resource đã đăng ký đổi nội dung | Nhận `updated(uri)`, sau đó đọc được nội dung mới |
-| C6 | Resource khác không đăng ký đổi | Không coi event đó là dữ liệu của URI đang theo dõi |
-| C7 | URI mới được công bố | `list_changed` khi hỗ trợ; client lấy lại catalog |
-| C8 | Client gửi `resources/unsubscribe` | Server ngừng theo dõi/đẩy event theo hợp đồng |
-| C9 | Hai tenant đăng ký URI của nhau | Server từ chối truy cập trái quyền |
-| C10 | Quyền bị thu hồi sau khi subscribe | Không rò dữ liệu; read mới bị từ chối |
-| C11 | Mất kết nối đúng lúc resource thay đổi | Client reconnect, đăng ký lại, đọc lại và đồng bộ cache |
-| C12 | 10 thay đổi dồn dập trên một URI | Client không tạo bão `resources/read`; trạng thái cuối chính xác |
-| C13 | SSE bị proxy buffer | Phát hiện event đến muộn; sửa cấu hình proxy |
-| C14 | Resource thay đổi trước khi transaction commit | Test phát hiện client đọc dữ liệu cũ; sửa thứ tự phát event |
-| C15 | Nâng Spring AI/MCP SDK | Capability/API thực tế được xác minh, tests vẫn pass |
+| C1 | Server advertises `subscribe: true`, valid URI | Client subscribes successfully |
+| C2 | Server omits `subscribe` | Client does not invoke unsupported method |
+| C3 | Server advertises `listChanged: true` without `subscribe` | Client handles catalog changes only; does not auto-subscribe to content |
+| C4 | Subscribe then call `resources/read` | Receives initial data |
+| C5 | Subscribed resource changes content | Receives `updated(uri)`, then reads new content |
+| C6 | Unsubscribed resource changes | Does not treat event as data for watched URI |
+| C7 | New URI published | `list_changed` when supported; client re-fetches catalog |
+| C8 | Client sends `resources/unsubscribe` | Server stops watching/pushing events per contract |
+| C9 | Two tenants subscribe to each other's URIs | Server denies unauthorized access |
+| C10 | Permissions revoked after subscribing | No data leak; subsequent reads fail |
+| C11 | Connection drops while resource updates | Client reconnects, re-subscribes, re-reads, and resyncs cache |
+| C12 | 10 rapid updates on one URI | Client avoids `resources/read` storm; final state is accurate |
+| C13 | SSE buffered by proxy | Detects delayed events; proxy config fixed |
+| C14 | Resource updated before transaction commit | Test catches stale read; emission order fixed |
+| C15 | Upgrade Spring AI / MCP SDK | Real capabilities/APIs verified; tests still pass |
 
-### 11.1. Kiểm chứng wire protocol
+### 11.1. Verifying the Wire Protocol
 
-Với phiên bản có `resources/subscribe`:
+On versions supporting `resources/subscribe`:
 
-1. Kết nối MCP Client với MCP Server qua STDIO hoặc Streamable HTTP.
-2. Gửi `initialize` và kiểm tra `capabilities.resources` thực tế.
-3. Hoàn tất vòng đời khởi tạo, xác nhận server hỗ trợ subscription.
-4. Gửi `resources/subscribe` với URI cụ thể và đọc lại bằng `resources/read`.
-5. Thay đổi dữ liệu nguồn bằng thao tác nghiệp vụ được phép.
-6. Quan sát server phát `notifications/resources/updated` đúng URI và **không có `id`**.
-7. Gọi lại `resources/read`, xác nhận nhận trạng thái mới sau commit.
-8. Gửi `resources/unsubscribe` và thử thay đổi tiếp.
-9. Lặp lại với thiếu quyền, URI lạ, mất kết nối, session mới và nhiều client đồng thời.
+1. Connect the MCP Client to the MCP Server over STDIO or Streamable HTTP.
+2. Send `initialize` and inspect the actual `capabilities.resources`.
+3. Complete initialization and confirm subscription support.
+4. Send `resources/subscribe` with a concrete URI and read via `resources/read`.
+5. Mutate source data via an authorized business operation.
+6. Observe the server emitting `notifications/resources/updated` with the exact URI and **no `id`**.
+7. Re-call `resources/read` and confirm post-commit state is returned.
+8. Send `resources/unsubscribe` and trigger further changes.
+9. Repeat with missing permissions, unknown URIs, dropped connections, new sessions, and multiple concurrent clients.
 
-Nếu SDK tự động hóa một số bước, vẫn cần kiểm tra **thông điệp và hành vi thực tế**; không xem việc đăng ký callback Java là bằng chứng toàn bộ transport hoạt động.
+Even if the SDK automates parts of this flow, inspect **actual messages and runtime behavior**; registering a Java callback alone does not prove the full transport works.
 
-### 11.2. Phân biệt lỗi Spring AI với lỗi giao thức
+### 11.2. Distinguishing Spring AI Bugs from Protocol Bugs
 
-Nếu `ChatClient` vẫn trả lời nội dung cũ sau khi có `updated`, kiểm tra theo thứ tự:
+If `ChatClient` still answers with old content after `updated` arrives, check in order:
 
-- MCP Client đã nhận notification chưa?
-- Handler đã gọi lại `resources/read` chưa?
-- Cache của ứng dụng đã được làm mới chưa?
-- Nội dung mới có được đưa vào prompt/context của lần gọi model tiếp theo không?
-- Có đang giữ một bản snapshot context cũ trong cuộc hội thoại không?
+- Did the MCP Client receive the notification?
+- Did the handler re-call `resources/read`?
+- Was the application's cache refreshed?
+- Was the fresh content injected into the next model call's prompt/context?
+- Is a stale context snapshot still pinned inside the conversation?
 
-Subscription có thể hoạt động đúng ở tầng MCP nhưng ứng dụng vẫn không đưa nội dung mới cho mô hình. Đây là lỗi **tích hợp dữ liệu vào `ChatClient`**, không nhất thiết là lỗi MCP Server.
+Subscriptions can work flawlessly at the MCP layer while the application still fails to feed fresh content to the model. That is a **`ChatClient` data-integration bug**, not necessarily an MCP Server bug.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-**Bối cảnh:** Xây dựng Spring AI MCP Server cung cấp resource `orders://tenant-a/DH-108/summary`. Nội dung chứa `orderId`, `status` và `version`. Một MCP Client dùng `ChatClient` để trả lời tình trạng đơn hàng và muốn nhận biết khi nội dung thay đổi.
+**Scenario:** Build a Spring AI MCP Server exposing resource `orders://tenant-a/DH-108/summary`. Content includes `orderId`, `status`, and `version`. An MCP Client uses `ChatClient` to report order status and wants to detect whenever content changes.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Công bố resource với URI ổn định và content type phù hợp; triển khai đọc nội dung hiện tại qua `resources/read`.
-2. Từ server đang chạy, xem kết quả `initialize` và xác nhận capability cho subscription của phiên bản thực tế.
-3. Nếu server/SDK hỗ trợ, đăng ký URI bằng `resources/subscribe`; nếu không, dùng read theo nhu cầu hoặc polling có giới hạn.
-4. Sau khi đăng ký, đọc bản ban đầu. Thay trạng thái đơn từ `PROCESSING` sang `SHIPPED` thông qua logic nghiệp vụ và commit dữ liệu.
-5. Dùng cơ chế notification mà SDK đang hỗ trợ để phát `notifications/resources/updated` tới client đã đăng ký và còn quyền; client đọc lại nội dung.
-6. Thử thêm và xóa resource trong catalog; phân biệt `notifications/resources/list_changed` với `updated`.
-7. Gửi `resources/unsubscribe`, xác minh client không còn xử lý cập nhật của URI đó.
-8. Ngắt kết nối khi cập nhật đang diễn ra rồi reconnect, đăng ký và đọc lại, xác nhận cache không giữ trạng thái cũ mãi mãi.
-9. Thử caller khác tenant, thu hồi quyền, nhiều notification nhanh và chạy qua HTTP proxy có SSE buffering.
-10. Đưa nội dung mới vào lần tạo ngữ cảnh kế tiếp của `ChatClient`; quan sát model trả lời theo dữ liệu cập nhật.
+1. Expose the resource with a stable URI and appropriate content type; implement reading current content via `resources/read`.
+2. From the running server, inspect the `initialize` result and verify subscription capabilities for your actual version.
+3. If supported by server/SDK, subscribe to the URI via `resources/subscribe`; otherwise use on-demand reads or bounded polling.
+4. After subscribing, read the initial snapshot. Change the order status from `PROCESSING` to `SHIPPED` via business logic and commit the data.
+5. Use the notification API supported by your SDK to emit `notifications/resources/updated` to subscribed, still-authorized clients; the client re-reads content.
+6. Add and remove a resource in the catalog; distinguish `notifications/resources/list_changed` from `updated`.
+7. Send `resources/unsubscribe` and verify the client stops processing updates for that URI.
+8. Drop the connection while updates occur, then reconnect, re-subscribe, and re-read, confirming caches do not hold stale state forever.
+9. Test a cross-tenant caller, permission revocation, rapid notifications, and an HTTP proxy configured with SSE buffering.
+10. Feed the fresh content into the next `ChatClient` context construction; observe the model answering with updated data.
 
-**Tiêu chí hoàn thành:** client chỉ subscribe khi capability/phương thức hỗ trợ; resource thay đổi thì notification đến đúng đối tượng hoặc có phương án refresh khi không hỗ trợ; không tiết lộ URI/nội dung trái quyền; sau mất kết nối có thể tự đồng bộ bằng đọc lại; luồng `ChatClient` không phụ thuộc vào cache lỗi thời.
+**Completion criteria:** the client only subscribes when capabilities/methods support it; when a resource changes, notifications reach the right authorized subscriber or a fallback refresh runs; unauthorized URIs/content are never leaked; post-disconnect resync works via re-reading; `ChatClient` flows never depend on stale caches.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Server công bố `resources.listChanged: true` nhưng không có `resources.subscribe`. Client có thể gọi `resources/subscribe` không?  
-**Trả lời:** Không nên. `listChanged` chỉ là khả năng thông báo thay đổi danh sách. Cần khả năng subscription được phiên bản giao thức hỗ trợ và công bố riêng.
+**Question 1.** A server advertises `resources.listChanged: true` without `resources.subscribe`. Can the client call `resources/subscribe`?  
+**Answer:** It should not. `listChanged` only covers list-change notifications. Subscriptions require separate protocol-supported capability advertisement.
 
-**Câu 2.** Nhận `notifications/resources/updated` là đã có toàn bộ dữ liệu mới chưa?  
-**Trả lời:** Chưa. Notification thường chỉ chứa URI. Client cần gọi `resources/read` để lấy nội dung hiện tại.
+**Question 2.** Does receiving `notifications/resources/updated` mean you already have the full new data?  
+**Answer:** No. The notification normally contains only the URI. The client must call `resources/read` to retrieve current content.
 
-**Câu 3.** Nên đọc trước hay đăng ký trước khi xây dựng cache đồng bộ?  
-**Trả lời:** Thường nên subscribe thành công trước rồi read, để giảm khoảng trống có thể bỏ lỡ thay đổi; vẫn phải xử lý notification đến đồng thời với lần đọc.
+**Question 3.** Should you read first or subscribe first when building a synchronized cache?  
+**Answer:** Usually subscribe successfully first and then read, minimizing the window for missed updates; you must still handle notifications arriving concurrently with the read.
 
-**Câu 4.** Khi một resource mới xuất hiện, notification nào phù hợp?  
-**Trả lời:** `notifications/resources/list_changed` nếu server công bố `listChanged` và phiên bản hỗ trợ; client có thể gọi lại `resources/list`.
+**Question 4.** When a new resource appears, which notification applies?  
+**Answer:** `notifications/resources/list_changed` if the server advertises `listChanged` and the version supports it; the client can then re-call `resources/list`.
 
-**Câu 5.** Một URI có đúng cú pháp có được mặc nhiên subscribe không?  
-**Trả lời:** Không. Server phải kiểm tra quyền và khả năng theo dõi resource cụ thể.
+**Question 5.** Is a syntactically valid URI automatically subscribable?  
+**Answer:** No. The server must check permissions and whether that specific resource supports tracking.
 
-**Câu 6.** Tại sao client cần đọc lại khi reconnect, kể cả trước đó đã subscribe?  
-**Trả lời:** Notification trong lúc mất kết nối có thể không được nhận, trừ khi có cơ chế resume được triển khai và dùng đúng. Đọc lại là cách đồng bộ trạng thái hiện tại.
+**Question 6.** Why must a client re-read upon reconnecting even if it had subscribed earlier?  
+**Answer:** Notifications sent during disconnection may be lost unless resumption is implemented and used properly. Re-reading synchronizes current state.
 
-**Câu 7.** Spring AI `ChatClient` có tự động thay đổi câu trả lời khi MCP Client nhận `updated` không?  
-**Trả lời:** Không mặc nhiên. Ứng dụng phải cập nhật dữ liệu/cache và đưa bản mới vào ngữ cảnh của lần gọi model tiếp theo.
+**Question 7.** Does Spring AI `ChatClient` automatically change its answer when the MCP Client receives `updated`?  
+**Answer:** Not by default. The application must update its data/cache and inject the fresh version into the next model call's context.
 
-**Câu 8.** Tại sao server nên phát notification sau khi transaction commit?  
-**Trả lời:** Để khi client đọc lại, nó có thể thấy dữ liệu đã được lưu. Phát trước commit dễ khiến client refresh mà vẫn nhận trạng thái cũ.
+**Question 8.** Why should the server emit notifications after transaction commit?  
+**Answer:** So when the client re-reads, it sees the persisted data. Emitting pre-commit causes clients to refresh and still read stale state.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Theo dõi MCP Resource là tính năng phụ thuộc capability và phiên bản giao thức.** Khi server hỗ trợ, client có thể dùng `resources/subscribe` cho URI cụ thể, nhận `notifications/resources/updated` rồi đọc lại nội dung bằng `resources/read`; kết thúc thì `resources/unsubscribe`. `resources.listChanged` là khả năng riêng dành cho thay đổi danh sách resource. Với Spring AI MCP, phải kiểm tra API thực tế của SDK/transport, xác thực quyền ở mỗi giai đoạn, xử lý mất kết nối và cập nhật cache mà `ChatClient` sử dụng. Subscription giúp phát hiện thay đổi, nhưng **không thay thế kiểm thử phân quyền, cơ chế khôi phục và việc đọc trạng thái hiện tại**.
+**MCP Resource tracking is a capability- and protocol-version-dependent feature.** When supported by the server, clients can call `resources/subscribe` for a concrete URI, receive `notifications/resources/updated`, re-read content via `resources/read`, and finish with `resources/unsubscribe`. `resources.listChanged` is a separate capability for resource list changes. With Spring AI MCP, verify actual SDK/transport APIs, enforce permissions at every stage, handle disconnects, and update caches consumed by `ChatClient`. Subscriptions help detect changes, but **never replace authorization testing, recovery mechanisms, and reading current state**.

@@ -1,32 +1,32 @@
-# Giá trị số, ngày giờ và quy ước định dạng nhất quán
+# Numeric Values, Dates/Times, and Consistent Formatting Conventions
 
-Một bảng CLI có thể chứa số lượng, tiền tệ, tỷ lệ phần trăm và thời điểm cập nhật. Nếu mỗi command tự chuyển các giá trị này thành chuỗi theo cách riêng, người dùng sẽ gặp những cách viết khác nhau cho cùng một dữ liệu. Ví dụ, cùng một số tiền có thể xuất hiện thành `1234567.5`, `1,234,567.50` hoặc `1.234.567,50` tùy locale và cách format.
+A CLI table may contain quantities, monetary amounts, percentages, and update timestamps. If every command converts these values into strings in its own way, users encounter inconsistent representations of the exact same data. For instance, the same amount of money might appear as `1234567.5`, `1,234,567.50`, or `1.234.567,50` depending on locale and formatting logic.
 
-Để output dễ đọc và đáng tin cậy, hãy giữ dữ liệu ở kiểu Java phù hợp, chọn locale và múi giờ tường minh, xác định quy tắc làm tròn, rồi định dạng tại lớp hiển thị. Spring Shell 4.0.4 cung cấp table model, formatter và aligner để áp dụng quy ước này theo từng cột.
+To keep output readable and trustworthy, retain values in appropriate Java types, choose explicit locales and time zones, define rounding rules, and format at the presentation layer. Spring Shell 4.0.4 provides table models, formatters, and aligners to apply these conventions column by column.
 
-## 1. Giữ dữ liệu có kiểu trước khi định dạng
+## 1. Keep Data Typed Before Formatting
 
-Không nên chuyển mọi giá trị thành `String` ngay khi đọc từ database hoặc nhận từ service. Giữ kiểu dữ liệu giúp tính toán, so sánh và kiểm tra chính xác; chỉ chuyển thành chuỗi khi chuẩn bị hiển thị.
+Do not convert every value to `String` immediately upon reading from a database or receiving from a service. Preserving data types supports accurate arithmetic, comparisons, and validation; convert to strings only when preparing display output.
 
-| Loại dữ liệu | Kiểu Java phù hợp | Lý do |
+| Data type | Appropriate Java type | Reason |
 |---|---|---|
-| Số nguyên đếm được | `int`, `long`, `Integer`, `Long` | Không có phần thập phân |
-| Số thập phân cần độ chính xác | `BigDecimal` | Kiểm soát scale và rounding rõ ràng |
-| Tiền tệ | `BigDecimal` cùng mã tiền tệ | Tránh sai số nhị phân của `double` và biết đơn vị tiền |
-| Tỷ lệ phần trăm | `BigDecimal` hoặc kiểu số phù hợp | Có thể lưu dưới dạng tỷ lệ `0.125` rồi hiển thị `12,5%` |
-| Ngày lịch | `LocalDate` | Không có giờ hoặc múi giờ |
-| Thời gian địa phương | `LocalDateTime` | Có ngày và giờ nhưng không xác định một instant toàn cầu |
-| Thời điểm toàn cầu | `Instant` | Đại diện một điểm trên timeline UTC |
-| Thời điểm kèm múi giờ | `ZonedDateTime` hoặc `OffsetDateTime` | Giữ thông tin vùng hoặc offset khi cần |
+| Countable integers | `int`, `long`, `Integer`, `Long` | No fractional part |
+| Decimals requiring precision | `BigDecimal` | Explicit control over scale and rounding |
+| Currency | `BigDecimal` with currency code | Avoids `double` binary floating-point errors and identifies the unit |
+| Percentages | `BigDecimal` or suitable numeric type | Can be stored as a ratio `0.125` and rendered as `12.5%` |
+| Calendar dates | `LocalDate` | No time-of-day or time zone |
+| Local date-times | `LocalDateTime` | Has date and time, but does not identify a global instant |
+| Global timestamps | `Instant` | Represents a point on the UTC timeline |
+| Timestamps with time zone | `ZonedDateTime` or `OffsetDateTime` | Preserves zone or offset information when needed |
 
-Ví dụ, tiền không nên lưu bằng `double`:
+For example, money should not be stored as `double`:
 
 ```java
 double price = 0.1 + 0.2;
-System.out.println(price); // có thể in 0.30000000000000004
+System.out.println(price); // may print 0.30000000000000004
 ```
 
-Thay vào đó, dùng `BigDecimal` tạo từ chuỗi:
+Instead, use `BigDecimal` constructed from strings:
 
 ```java
 BigDecimal price = new BigDecimal("0.30");
@@ -34,19 +34,19 @@ BigDecimal quantity = new BigDecimal("3");
 BigDecimal total = price.multiply(quantity);
 ```
 
-Không tạo `BigDecimal` từ `double` nếu cần biểu diễn chính xác số thập phân. `new BigDecimal("0.1")` thể hiện đúng giá trị thập phân mong muốn; `new BigDecimal(0.1)` giữ lại biểu diễn nhị phân gần đúng của `double`.
+Do not construct `BigDecimal` from `double` when exact decimal representation is required. `new BigDecimal("0.1")` represents the exact decimal value intended; `new BigDecimal(0.1)` retains `double`'s approximate binary representation.
 
-## 2. Locale quyết định dấu thập phân và phân nhóm hàng nghìn
+## 2. Locale Determines Decimal Separators and Grouping
 
-Locale mô tả quy ước ngôn ngữ và vùng khi hiển thị số, ngày giờ hoặc tiền tệ. Cùng một giá trị `1234567.89` có thể được hiển thị khác nhau:
+A locale defines language and regional conventions when displaying numbers, dates, times, or currencies. The same value `1234567.89` renders differently across locales:
 
-| Locale | Ví dụ hiển thị số |
+| Locale | Example formatted number |
 |---|---|
 | `vi-VN` | `1.234.567,89` |
 | `en-US` | `1,234,567.89` |
 | `de-DE` | `1.234.567,89` |
 
-Dùng `NumberFormat` thay vì tự chèn dấu chấm hoặc dấu phẩy:
+Use `NumberFormat` rather than manually inserting dots or commas:
 
 ```java
 import java.math.BigDecimal;
@@ -60,16 +60,16 @@ numberFormat.setMinimumFractionDigits(2);
 numberFormat.setMaximumFractionDigits(2);
 
 String text = numberFormat.format(new BigDecimal("1234567.89"));
-// Ví dụ: 1.234.567,89
+// Example: 1.234.567,89
 ```
 
-Không phụ thuộc vào `Locale.getDefault()` nếu output cần ổn định giữa máy phát triển, máy chủ và CI. Hãy lấy locale từ cấu hình người dùng hoặc cấu hình ứng dụng, rồi truyền nó rõ ràng cho formatter.
+Do not rely on `Locale.getDefault()` if output needs to stay consistent across developer machines, servers, and CI. Read the locale from user or application configuration and pass it explicitly to the formatter.
 
-`NumberFormat` là mutable và không thread-safe. Nếu command bean là singleton và có thể được gọi đồng thời, đừng chia sẻ một instance `NumberFormat` giữa các thread. Tạo formatter trong phạm vi lần gọi, hoặc quản lý riêng theo thread nếu thực sự cần tái sử dụng.
+`NumberFormat` is mutable and not thread-safe. If a command bean is a singleton that may be invoked concurrently, do not share a single `NumberFormat` instance across threads. Create the formatter per invocation, or manage it per thread if reuse is truly necessary.
 
-## 3. Định dạng tiền tệ bằng Currency và BigDecimal
+## 3. Formatting Currency with Currency and BigDecimal
 
-Tiền tệ cần cả giá trị số lẫn đơn vị tiền. Không nên chỉ dựa vào locale để suy ra currency nếu nghiệp vụ có thể xử lý nhiều quốc gia hoặc nhiều loại tiền.
+Currency requires both a numeric value and a currency unit. Do not infer currency solely from locale if business logic spans multiple countries or currencies.
 
 ```java
 import java.math.BigDecimal;
@@ -94,15 +94,15 @@ currencyFormat.setRoundingMode(RoundingMode.HALF_UP);
 String displayAmount = currencyFormat.format(amount);
 ```
 
-Với `VND`, số chữ số thập phân mặc định theo metadata tiền tệ thường là `0`; với các currency khác, con số này có thể khác. Nếu nghiệp vụ có quy định riêng về scale, hãy áp dụng quy tắc đó thay vì mặc định rằng mọi currency đều có hai chữ số thập phân.
+For `VND`, the default fraction digits from currency metadata is typically `0`; for other currencies, this count can differ. If business rules define a custom scale, apply that rule rather than assuming every currency uses two decimal places.
 
-Khi bảng có nhiều currency, hiển thị mã tiền tệ hoặc ký hiệu cho từng dòng. Không cộng trực tiếp `100 USD` với `100 EUR` chỉ vì cả hai đều là `BigDecimal`. Muốn tổng hợp nhiều loại tiền, phải có bước quy đổi với tỷ giá và thời điểm tỷ giá được xác định rõ.
+When a table contains multiple currencies, display the currency code or symbol on each row. Never add `100 USD` and `100 EUR` directly just because both are `BigDecimal`. Aggregating across currencies requires an explicit conversion step with a defined exchange rate and rate timestamp.
 
-## 4. Làm tròn là quy tắc nghiệp vụ
+## 4. Rounding Is a Business Rule
 
-Định dạng số có thể làm tròn giá trị để hiển thị. Hãy xác định quy tắc làm tròn tại nơi phù hợp và không để formatter âm thầm quyết định kết quả tính toán.
+Number formatting can round values for display. Define rounding rules in the appropriate layer and do not let a display formatter silently decide calculation outcomes.
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal raw = new BigDecimal("12.345");
@@ -111,19 +111,19 @@ BigDecimal halfUp = raw.setScale(2, RoundingMode.HALF_UP);   // 12.35
 BigDecimal halfEven = raw.setScale(2, RoundingMode.HALF_EVEN); // 12.34
 ```
 
-`HALF_UP` làm tròn về số gần nhất và khi đúng điểm giữa thì làm tăng độ lớn (away from zero); `HALF_EVEN` chọn số chẵn ở chữ số cuối khi đúng điểm giữa. Quy tắc phù hợp phụ thuộc hợp đồng nghiệp vụ, quy định kế toán và loại dữ liệu.
+`HALF_UP` rounds toward the nearest neighbor and rounds away from zero on exact ties; `HALF_EVEN` rounds ties toward the even neighbor. The right mode depends on business contracts, accounting rules, and data types.
 
-Nên phân biệt:
+Distinguish three stages:
 
-- Giá trị lưu trữ hoặc tính toán: giữ độ chính xác cần thiết.
-- Giá trị được làm tròn theo nghiệp vụ: tạo `BigDecimal` mới với scale và rounding mode được quy định.
-- Chuỗi hiển thị: định dạng giá trị đã chọn theo locale và số chữ số cần trình bày.
+- Stored or intermediate values: retain full required precision.
+- Business-rounded values: construct a new `BigDecimal` using the specified scale and rounding mode.
+- Display strings: format the chosen value according to locale and display digit counts.
 
-Không dùng chuỗi đã format để tính toán tiếp. Dấu phân nhóm, ký hiệu tiền và dấu thập phân phụ thuộc locale nên không phải biểu diễn dữ liệu phù hợp cho phép tính.
+Never parse a formatted display string back into calculations. Grouping separators, currency symbols, and decimal markers are locale-dependent and unsuitable as computational representations.
 
-## 5. Định dạng phần trăm đúng cách
+## 5. Formatting Percentages Correctly
 
-`NumberFormat.getPercentInstance(locale)` xem đầu vào là một tỷ lệ, rồi nhân 100 khi hiển thị. Vì vậy, giá trị `0.125` được trình bày thành `12,5%` ở locale Việt Nam.
+`NumberFormat.getPercentInstance(locale)` treats its input as a ratio and multiplies by 100 for display. Thus, `0.125` renders as `12,5%` under the Vietnamese locale.
 
 ```java
 NumberFormat percentFormat = NumberFormat.getPercentInstance(locale);
@@ -131,30 +131,30 @@ percentFormat.setMinimumFractionDigits(1);
 percentFormat.setMaximumFractionDigits(1);
 
 String rate = percentFormat.format(new BigDecimal("0.125"));
-// Ví dụ: 12,5%
+// Example: 12,5%
 ```
 
-Nếu dữ liệu nguồn lưu `12.5` với ý nghĩa “12,5 phần trăm” thay vì tỷ lệ `0.125`, hãy chuyển đổi về tỷ lệ trước khi dùng percent formatter. Nếu không, kết quả có thể thành `1.250%`.
+If source data stores `12.5` meaning “12.5 percent” rather than the ratio `0.125`, convert it to a ratio before passing it to the percent formatter. Otherwise, the output becomes `1.250%`.
 
-Ghi rõ đơn vị ở header cột, ví dụ `Tỷ lệ (%)`, để người đọc biết dữ liệu là phần trăm. Tránh khi thì lưu `0.125`, khi thì lưu `12.5` trong cùng một cột.
+State the unit clearly in the column header, such as `Rate (%)`, so readers know the data is a percentage. Avoid mixing `0.125` and `12.5` within the same column.
 
-## 6. Chọn kiểu ngày giờ theo ý nghĩa dữ liệu
+## 6. Choosing Date/Time Types by Data Semantics
 
-Ngày và thời điểm không phải cùng một khái niệm:
+A calendar date and an instant in time are different concepts:
 
-- `LocalDate`: ngày lịch như ngày sinh hoặc ngày lập hóa đơn, không cần chuyển múi giờ.
-- `LocalDateTime`: ngày giờ địa phương chưa gắn múi giờ. Chỉ dùng khi ngữ cảnh xác định được vùng thời gian ở nơi khác.
-- `Instant`: thời điểm tuyệt đối, phù hợp lưu sự kiện xảy ra trên hệ thống.
-- `ZonedDateTime`: thời điểm có vùng thời gian, ví dụ `Asia/Ho_Chi_Minh`.
-- `OffsetDateTime`: ngày giờ kèm offset UTC như `+07:00`, nhưng không giữ đầy đủ quy tắc lịch sử của vùng IANA.
+- `LocalDate`: a calendar date such as a birth date or invoice date, requiring no time zone conversion.
+- `LocalDateTime`: a local date and time without an attached time zone. Use only when context determines the time zone elsewhere.
+- `Instant`: an absolute point in time, suited for recording system events.
+- `ZonedDateTime`: an instant paired with a time zone, such as `Asia/Ho_Chi_Minh`.
+- `OffsetDateTime`: a date-time with a UTC offset such as `+07:00`, without full historical rules of an IANA region.
 
-Với sự kiện hệ thống, thường lưu `Instant` và chọn múi giờ khi hiển thị. Với ngày sinh, ngày đáo hạn hoặc ngày báo cáo, dùng `LocalDate` nếu không có ý nghĩa thời điểm trong ngày.
+For system events, typically store `Instant` and apply a time zone when displaying. For birth dates, due dates, or report dates, use `LocalDate` when time-of-day has no meaning.
 
-Không gắn một `ZoneId` tùy ý vào `LocalDateTime` rồi coi đó là thời điểm gốc nếu dữ liệu không xác định vùng thời gian. Hai vùng có thể có cùng giờ địa phương nhưng đại diện các instant khác nhau.
+Do not attach an arbitrary `ZoneId` to a `LocalDateTime` and treat it as the original instant if the data never recorded a time zone. Two regions can share the same local clock reading while representing different instants.
 
-## 7. Dùng DateTimeFormatter với mẫu rõ ràng
+## 7. Using DateTimeFormatter with Explicit Patterns
 
-`DateTimeFormatter` hỗ trợ mẫu định dạng và locale. Ví dụ ngày theo quy ước Việt Nam:
+`DateTimeFormatter` supports formatting patterns and locales. Example date using Vietnamese convention:
 
 ```java
 import java.time.LocalDate;
@@ -169,7 +169,7 @@ String text = dateFormat.format(LocalDate.of(2026, 11, 26));
 // 26/11/2026
 ```
 
-Với timestamp, chọn cả locale lẫn zone:
+For timestamps, specify both locale and zone:
 
 ```java
 import java.time.Instant;
@@ -184,35 +184,35 @@ DateTimeFormatter timestampFormat = DateTimeFormatter
         .withZone(displayZone);
 
 String text = timestampFormat.format(Instant.parse("2026-11-26T04:00:00Z"));
-// Ví dụ: 26/11/2026 11:00:00 +07:00
+// Example: 26/11/2026 11:00:00 +07:00
 ```
 
-Formatter có zone rõ ràng giúp cùng một `Instant` hiển thị nhất quán trên máy chạy ở các múi giờ khác nhau. `DateTimeFormatter` immutable và thread-safe, nên có thể tái sử dụng an toàn.
+A formatter with an explicit zone ensures the same `Instant` renders consistently across machines running in different time zones. `DateTimeFormatter` is immutable and thread-safe, so it can be safely reused.
 
-## 8. Tránh nhầm các ký hiệu trong mẫu ngày giờ
+## 8. Avoiding Pattern Symbol Pitfalls in Date/Time Patterns
 
-Các ký hiệu mẫu có phân biệt chữ hoa và chữ thường:
+Pattern symbols are case-sensitive:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| `d` / `dd` | Ngày trong tháng | `26` |
-| `M` / `MM` | Tháng | `11` |
-| `MMM` / `MMMM` | Tên tháng | `Nov` / tên tháng theo locale |
-| `u` / `uuuu` | Năm theo hệ lịch proleptic | `2026` |
-| `Y` / `YYYY` | Năm theo tuần (week-based year) | Có thể khác năm lịch ở ranh giới năm |
-| `H` / `HH` | Giờ 0–23 | `14` |
-| `h` / `hh` | Giờ 1–12 | `02` |
-| `m` / `mm` | Phút | `05` |
-| `s` / `ss` | Giây | `09` |
-| `X` / `XXX` | Offset UTC | `Z` / `+07:00` |
-| `VV` | Tên vùng thời gian | `Asia/Ho_Chi_Minh` |
+| `d` / `dd` | Day of month | `26` |
+| `M` / `MM` | Month | `11` |
+| `MMM` / `MMMM` | Month name | `Nov` / locale month name |
+| `u` / `uuuu` | Proleptic calendar year | `2026` |
+| `Y` / `YYYY` | Week-based year | Can differ from calendar year at year boundaries |
+| `H` / `HH` | Hour 0–23 | `14` |
+| `h` / `hh` | Hour 1–12 | `02` |
+| `m` / `mm` | Minute | `05` |
+| `s` / `ss` | Second | `09` |
+| `X` / `XXX` | UTC offset | `Z` / `+07:00` |
+| `VV` | Time zone ID | `Asia/Ho_Chi_Minh` |
 
-Hai nhầm lẫn thường gặp:
+Two frequent mistakes:
 
-- `MM` là tháng, `mm` là phút.
-- `YYYY` là week-based year, không phải năm lịch thông thường. Dùng `uuuu` cho mẫu ngày lịch phổ biến.
+- `MM` is month; `mm` is minute.
+- `YYYY` is week-based year, not standard calendar year. Use `uuuu` for common calendar date patterns.
 
-Khi parse input do người dùng nhập, dùng formatter đã công bố và `ResolverStyle.STRICT` nếu cần từ chối ngày không tồn tại thay vì tự điều chỉnh.
+When parsing user-entered input, use the documented formatter and `ResolverStyle.STRICT` to reject nonexistent dates instead of silently adjusting them.
 
 ```java
 import java.time.LocalDate;
@@ -227,47 +227,47 @@ DateTimeFormatter inputDateFormat = DateTimeFormatter
 LocalDate date = LocalDate.parse("26/11/2026", inputDateFormat);
 ```
 
-## 9. Tách format hiển thị khỏi định dạng trao đổi dữ liệu
+## 9. Separating Display Formatting from Data Interchange Formats
 
-Định dạng dành cho người đọc và định dạng dành cho máy có mục tiêu khác nhau.
+Human-readable formats and machine-readable formats serve different goals.
 
-| Dữ liệu | Hiển thị cho người dùng | Định dạng máy nên ổn định |
+| Data | Human display | Stable machine format |
 |---|---|---|
-| Số thập phân | Theo locale, có dấu phân nhóm | JSON number dùng dấu chấm thập phân, không có dấu phân nhóm |
-| Tiền tệ | Kèm ký hiệu/mã tiền, quy tắc chữ số rõ ràng | Giá trị số cùng mã currency riêng, hoặc chuỗi decimal theo schema |
-| Ngày lịch | `26/11/2026` | ISO `2026-11-26` |
-| Thời điểm | Theo zone người dùng, ví dụ `26/11/2026 11:00 +07:00` | ISO-8601 instant, ví dụ `2026-11-26T04:00:00Z` |
-| Phần trăm | `12,5%` | Tỷ lệ số `0.125` hoặc trường phần trăm theo schema được công bố |
+| Decimals | Locale-formatted with grouping | JSON number using decimal point, no grouping separators |
+| Currency | Includes currency symbol/code and digit rules | Numeric value with separate currency code, or decimal string per schema |
+| Calendar date | `26/11/2026` | ISO `2026-11-26` |
+| Timestamp | In user's zone, e.g., `26/11/2026 11:00 +07:00` | ISO-8601 instant, e.g., `2026-11-26T04:00:00Z` |
+| Percentage | `12,5%` | Numeric ratio `0.125` or percentage field per published schema |
 
-Không dùng chuỗi tiền tệ có dấu phân nhóm như `1.234.567 ₫` làm giá trị JSON number. JSON number không có quy tắc locale; ký hiệu tiền tệ phải nằm trong một field riêng hoặc được biểu diễn bằng chuỗi theo contract.
+Do not emit locale-grouped currency strings like `1.234.567 ₫` as JSON numbers. JSON numbers have no locale rules; currency units belong in a separate field or a contract-defined string representation.
 
-Nếu command hỗ trợ cả `--format table` và `--format json`, hãy giữ dữ liệu nguồn giống nhau rồi dùng renderer riêng cho mỗi format. Không lấy output bảng đã căn cột để tạo JSON hoặc CSV.
+If a command supports both `--format table` and `--format json`, keep the underlying domain data identical and use separate renderers per format. Never derive JSON or CSV from already-aligned table output.
 
-## 10. Spring Shell Table: mô hình, formatter và căn cột
+## 10. Spring Shell Table: Models, Formatters, and Column Alignment
 
-Spring Shell 4.0.4 cung cấp table API trong package:
+Spring Shell 4.0.4 provides the table API in the package:
 
 ```java
 org.springframework.shell.jline.tui.table
 ```
 
-Các thành phần chính:
+Core components:
 
-- `TableModel`: mô hình dữ liệu gồm số hàng, số cột và giá trị của từng ô.
-- `ArrayTableModel`: mô hình bảng lấy dữ liệu từ mảng hai chiều `Object[][]`.
-- `TableBuilder`: cấu hình cách hiển thị bảng.
-- `CellMatchers`: chọn ô hoặc cột cần áp dụng cấu hình.
-- `Formatter`: chuyển giá trị thô thành một hoặc nhiều dòng chuỗi.
-- `SimpleHorizontalAligner`: căn trái, giữa hoặc phải nội dung ô.
-- `BorderStyle`: chọn kiểu đường viền.
+- `TableModel`: data model providing row count, column count, and cell values.
+- `ArrayTableModel`: table model backed by a 2D `Object[][]` array.
+- `TableBuilder`: configures how the table is displayed.
+- `CellMatchers`: selects cells or columns for applying configuration.
+- `Formatter`: converts a raw value into one or more lines of strings.
+- `SimpleHorizontalAligner`: left-, center-, or right-aligns cell content.
+- `BorderStyle`: chooses the border style.
 
-Khi tạo `TableBuilder` mà không tùy chỉnh, Spring Shell dùng `toString()` làm format mặc định, căn trái và có thể wrap theo dấu cách. Vì thế, nếu cần số theo locale hoặc ngày giờ theo zone cụ thể, hãy gắn formatter riêng vào cột tương ứng.
+When creating a `TableBuilder` without customizations, Spring Shell defaults to `toString()`, left alignment, and space-based wrapping. Therefore, when you need locale-formatted numbers or zone-formatted timestamps, attach dedicated formatters to the corresponding columns.
 
-Luồng xử lý bảng gồm các giai đoạn: formatter tạo chuỗi từ dữ liệu thô; sizing xác định độ rộng cột; wrapper xử lý xuống dòng; aligner căn nội dung trong từng ô. Định dạng số/ngày giờ nên được quyết định trước khi bảng tính kích thước cột.
+The table processing pipeline runs in stages: formatters produce strings from raw data; sizing determines column widths; wrappers handle line breaks; aligners position content inside each cell. Number and date/time formatting should be settled before the table computes column sizes.
 
-## 11. Ví dụ bảng có tiền tệ và thời điểm
+## 11. Example Table with Currency and Timestamps
 
-Ví dụ sau dùng `BigDecimal` cho số tiền và `Instant` cho thời điểm cập nhật. Cột số tiền được format theo `vi-VN` và căn phải; cột thời điểm hiển thị theo múi giờ Việt Nam.
+The following example uses `BigDecimal` for monetary amounts and `Instant` for update timestamps. The revenue column is formatted using `vi-VN` and right-aligned; the timestamp column displays in Vietnam time.
 
 ```java
 import java.math.BigDecimal;
@@ -292,7 +292,7 @@ import org.springframework.stereotype.Component;
 @Component
 class RevenueCommands {
 
-    @Command(name = "revenue list", description = "Liệt kê doanh thu")
+    @Command(name = "revenue list", description = "List revenue")
     public void list(CommandContext context) {
         Locale locale = Locale.forLanguageTag("vi-VN");
         Currency currency = Currency.getInstance("VND");
@@ -310,10 +310,10 @@ class RevenueCommands {
                 .withZone(zone);
 
         Object[][] rows = {
-            {"Mã", "Đơn vị", "Doanh thu", "Cập nhật"},
-            {"R-101", "Cửa hàng A", new BigDecimal("1234567.50"),
+            {"Code", "Store", "Revenue", "Updated"},
+            {"R-101", "Store A", new BigDecimal("1234567.50"),
                     Instant.parse("2026-11-26T04:00:00Z")},
-            {"R-102", "Cửa hàng B", new BigDecimal("98500.00"),
+            {"R-102", "Store B", new BigDecimal("98500.00"),
                     Instant.parse("2026-11-26T05:30:00Z")}
         };
 
@@ -341,13 +341,13 @@ class RevenueCommands {
 }
 ```
 
-Trong ví dụ, `CellMatchers.column(2)` chọn cột doanh thu và `CellMatchers.column(3)` chọn cột thời gian; chỉ số cột bắt đầu từ `0`. Formatter kiểm tra kiểu giá trị để giữ nguyên nội dung header, đồng thời định dạng các giá trị dữ liệu. `SimpleHorizontalAligner.right` căn số về bên phải để dễ so sánh hàng đơn vị, hàng nghìn và phần thập phân.
+In the example, `CellMatchers.column(2)` targets the revenue column and `CellMatchers.column(3)` targets the timestamp column; column indices start at `0`. Each formatter checks the value type so header strings stay intact while data values are formatted. `SimpleHorizontalAligner.right` right-aligns numbers to make units, thousands, and decimals easy to compare.
 
-`render(120)` dùng độ rộng bảng được chỉ định trong ví dụ. Ứng dụng thực tế nên lấy độ rộng từ terminal hoặc chọn một giới hạn phù hợp với môi trường. Nếu bảng có thể được redirect, hãy cân nhắc output CSV/JSON riêng thay vì coi bảng căn cột là định dạng trao đổi dữ liệu.
+`render(120)` uses an explicit table width in the example. Real applications should obtain the terminal width or pick a cap suitable for the environment. If output may be redirected, offer separate CSV/JSON output instead of treating an aligned table as a data interchange format.
 
-## 12. Tạo quy ước định dạng dùng chung
+## 12. Creating Shared Formatting Conventions
 
-Nếu nhiều command hiển thị cùng loại dữ liệu, không nên lặp lại mẫu ngày, locale, currency và rounding mode ở từng method. Tạo một lớp định dạng dùng chung để các command dùng cùng quy tắc.
+When multiple commands display the same kinds of data, avoid duplicating date patterns, locales, currencies, and rounding modes in every method. Create a shared formatting utility so commands follow the same rules.
 
 ```java
 import java.math.BigDecimal;
@@ -388,75 +388,75 @@ final class CliFormats {
 }
 ```
 
-Trong ví dụ này, `DateTimeFormatter` là immutable nên có thể dùng chung. `NumberFormat` được tạo mới trong mỗi lần gọi `money` vì nó mutable và không thread-safe. Nếu ứng dụng cần nhiều locale hoặc currency, hãy đưa các lựa chọn đó vào một cấu hình hoặc formatter factory thay vì hard-code ở nhiều command.
+In this example, `DateTimeFormatter` is immutable and can be shared safely. `NumberFormat` is instantiated on each `money` call because it is mutable and not thread-safe. If an application supports multiple locales or currencies, move those choices into configuration or a formatter factory rather than hard-coding them across commands.
 
-## 13. Xử lý giá trị null, zero và dữ liệu thiếu
+## 13. Handling Null, Zero, and Missing Data
 
-`null`, số `0` và chuỗi rỗng không đồng nghĩa:
+`null`, the number `0`, and an empty string are not synonymous:
 
-| Giá trị | Ý nghĩa có thể có | Cách hiển thị gợi ý |
+| Value | Possible meaning | Recommended display |
 |---|---|---|
-| `null` | Chưa có dữ liệu hoặc không áp dụng | `-` hoặc `Chưa có` |
-| `BigDecimal.ZERO` | Giá trị số bằng 0 | `0` theo quy ước số/currency |
-| `""` | Chuỗi có nội dung rỗng | Xử lý theo contract của field |
-| `Optional.empty()` | Không có giá trị | Hiển thị theo quy tắc missing value |
+| `null` | No data yet or not applicable | `-` or `N/A` |
+| `BigDecimal.ZERO` | Numeric value equal to zero | `0` per number/currency convention |
+| `""` | String present with empty content | Handle per field contract |
+| `Optional.empty()` | Absent value | Display per missing-value rule |
 
-Không thay `null` thành `0` chỉ để bảng không có ô trống; điều đó có thể khiến người dùng hiểu nhầm dữ liệu chưa có thành kết quả bằng không. Nếu cần tính tổng, hãy quy định rõ cách xử lý missing values.
+Do not replace `null` with `0` just to avoid blank cells; that can mislead users into reading absent data as a zero result. If totals are computed, define explicitly how missing values are treated.
 
-## 14. Kiểm thử định dạng nhất quán
+## 14. Testing Consistent Formatting
 
-Kiểm thử nên xác nhận cả giá trị và cách hiển thị. Các ca cần có:
+Tests should verify both values and visual presentation. Cases to include:
 
-| Nhóm | Trường hợp | Điều cần xác nhận |
+| Group | Cases | What to verify |
 |---|---|---|
-| Locale số | `vi-VN`, `en-US`, `de-DE` | Dấu thập phân và phân nhóm đúng locale |
-| Currency | VND và currency có chữ số lẻ | Mã/ký hiệu và số chữ số thập phân đúng quy tắc |
-| Rounding | Giá trị ngay dưới, đúng tại và ngay trên điểm giữa | Kết quả theo `RoundingMode` đã chọn |
-| Percentage | `0`, `0.125`, `1` | Không nhầm tỷ lệ với số phần trăm đã nhân 100 |
-| Date | Cuối tháng, năm nhuận, ngày không hợp lệ | Parse strict và hiển thị đúng |
-| Timestamp | Cùng một `Instant` ở UTC và `Asia/Ho_Chi_Minh` | Thời điểm tương ứng, offset rõ ràng |
-| Table | Cột số, ngày giờ, null | Format đúng, số căn phải, missing value không biến thành zero |
-| Machine output | JSON/CSV | Không có dấu phân nhóm hoặc ký hiệu trình bày ngoài schema |
+| Number locales | `vi-VN`, `en-US`, `de-DE` | Decimal and grouping separators match the locale |
+| Currency | VND and currencies with fractional digits | Currency code/symbol and decimal digit counts follow rules |
+| Rounding | Values just below, exactly at, and just above midpoint | Result matches the chosen `RoundingMode` |
+| Percentage | `0`, `0.125`, `1` | Ratios are not confused with already-multiplied percentages |
+| Date | Month-end, leap year, invalid dates | Strict parsing and accurate display |
+| Timestamp | Same `Instant` in UTC and `Asia/Ho_Chi_Minh` | Matching moment in time with explicit offset |
+| Table | Numeric, date/time, and null columns | Formatted cleanly, numbers right-aligned, missing values not turned into zero |
+| Machine output | JSON/CSV | No grouping separators or presentation symbols outside the schema |
 
-Không chỉ kiểm tra output trên máy phát triển. Chạy test với locale và timezone được chỉ định trong cấu hình, kể cả khi JVM chạy trên máy có default locale/timezone khác.
+Do not test output only on a developer workstation. Run tests with explicit locale and time zone configurations, even when the JVM runs on a host with a different default locale or time zone.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Xây dựng command `sales summary` hiển thị doanh thu theo cửa hàng với các cột: mã cửa hàng, số đơn, doanh thu, tỷ lệ hoàn trả và thời điểm cập nhật cuối.
+Build a `sales summary` command displaying revenue by store with columns: store code, order count, revenue, return rate, and last updated timestamp.
 
-Hãy thực hiện:
+Implement the following:
 
-1. Dùng `long` cho số đơn và `BigDecimal` cho doanh thu, tỷ lệ.
-2. Chọn currency theo mã ISO 4217 và locale `vi-VN`.
-3. Định nghĩa rõ scale và `RoundingMode` cho doanh thu.
-4. Lưu thời điểm cập nhật bằng `Instant`.
-5. Hiển thị timestamp theo `Asia/Ho_Chi_Minh` và kèm offset.
-6. Dùng `ArrayTableModel`, `TableBuilder` và `CellMatchers` để format theo cột.
-7. Căn phải cột số và căn trái cột văn bản.
-8. Xử lý riêng `null`, zero và dữ liệu không áp dụng.
-9. Thêm output JSON hoặc CSV giữ số và timestamp theo contract máy đọc.
-10. Viết test cho nhiều locale, rounding, năm nhuận và chuyển đổi múi giờ.
+1. Use `long` for order count and `BigDecimal` for revenue and return rate.
+2. Select currency by ISO 4217 code and locale `vi-VN`.
+3. Define scale and `RoundingMode` explicitly for revenue.
+4. Store update timestamps as `Instant`.
+5. Display timestamps in `Asia/Ho_Chi_Minh` with an explicit offset.
+6. Use `ArrayTableModel`, `TableBuilder`, and `CellMatchers` to format per column.
+7. Right-align numeric columns and left-align text columns.
+8. Handle `null`, zero, and not-applicable values distinctly.
+9. Add JSON or CSV output keeping numbers and timestamps aligned with a machine-readable contract.
+10. Write tests for multiple locales, rounding, leap years, and time zone conversions.
 
-**Kết quả cần nộp:** source command, quy ước locale/currency/zone, bảng kết quả mẫu, output JSON/CSV và test định dạng.
+**Deliverables:** command source, locale/currency/zone conventions, sample output table, JSON/CSV output, and formatting tests.
 
-## 16. Checklist trước khi công bố output
+## 16. Pre-Release Output Checklist
 
-- [ ] Dữ liệu số và thời gian được giữ ở kiểu Java phù hợp trước khi render.
-- [ ] Tiền tệ dùng `BigDecimal`, không dùng `double` để tính toán chính xác.
-- [ ] Locale được chọn tường minh.
-- [ ] Currency có mã ISO và quy tắc chữ số thập phân rõ ràng.
-- [ ] Rounding mode được xác định theo nghiệp vụ.
-- [ ] Percentage dùng quy ước tỷ lệ nhất quán.
-- [ ] Ngày lịch và thời điểm toàn cầu dùng kiểu riêng phù hợp.
-- [ ] Timestamp có zone/offset hiển thị rõ ràng.
-- [ ] Mẫu ngày dùng đúng ký hiệu `MM`/`mm`, `uuuu`/`YYYY`.
-- [ ] `DateTimeFormatter` và `NumberFormat` được dùng đúng đặc tính thread-safety.
-- [ ] Table formatter áp dụng theo đúng cột và số được căn phải.
-- [ ] `null` được phân biệt với số `0`.
-- [ ] Output JSON/CSV giữ định dạng máy ổn định, không dùng chuỗi đã locale-format làm số.
-- [ ] Đã kiểm thử locale, timezone, rounding và dữ liệu biên.
+- [ ] Numeric and temporal data stays in appropriate Java types before rendering.
+- [ ] Currency uses `BigDecimal`, never `double`, for exact calculations.
+- [ ] Locale is chosen explicitly.
+- [ ] Currency uses an ISO code and clear fractional-digit rules.
+- [ ] Rounding mode is defined according to business rules.
+- [ ] Percentages follow a consistent ratio convention.
+- [ ] Calendar dates and global instants use distinct, appropriate types.
+- [ ] Timestamps display zone/offset clearly.
+- [ ] Date patterns use the right symbols (`MM`/`mm`, `uuuu`/`YYYY`).
+- [ ] `DateTimeFormatter` and `NumberFormat` respect thread-safety characteristics.
+- [ ] Table formatters target the right columns and numbers are right-aligned.
+- [ ] `null` is distinguished from `0`.
+- [ ] JSON/CSV output maintains stable machine formats without locale-formatted number strings.
+- [ ] Tested across locales, time zones, rounding modes, and boundary inputs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 API — `TableBuilder`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html)
 - [Spring Shell 4.0.4 API — `TableModelBuilder`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModelBuilder.html)

@@ -1,35 +1,35 @@
-# Ảnh hưởng của kiểu nguyên thủy lên điều kiện mẫu
+# Impact of Primitive Types on Example Conditions
 
-Trong Spring Data Commons, Query by Example (QBE) tạo điều kiện tìm kiếm từ một đối tượng mẫu, gọi là **probe**, và quy tắc so khớp trong `ExampleMatcher`. Một chi tiết dễ gây sai kết quả là thuộc tính kiểu nguyên thủy của Java luôn có giá trị: `boolean` có thể là `false`, còn `int` có thể là `0`, ngay cả khi người lập trình chưa gọi setter.
+In Spring Data Commons, Query by Example (QBE) creates search conditions from a sample object called a **probe** and matching rules in `ExampleMatcher`. A detail that easily causes wrong results is that Java primitive properties always have a value: `boolean` can be `false`, while `int` can be `0`, even when the developer never called a setter.
 
-Vì vậy, một probe tưởng như chỉ chứa quốc gia có thể đồng thời yêu cầu khách hàng chưa kích hoạt và có mức ưu tiên bằng không. Bài học này giải thích cơ chế đó và cách xây dựng điều kiện mẫu đúng với ý định tìm kiếm.
+As a result, a probe that appears to specify only a country can simultaneously require customers to be inactive and have priority zero. This lesson explains that mechanism and how to build example conditions that match the search intent.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao kiểu nguyên thủy làm xuất hiện điều kiện ngoài ý muốn trong QBE.
-- Phân biệt giá trị mặc định của Java, giá trị nghiệp vụ và trạng thái không truyền bộ lọc.
-- Chọn giữa kiểu bao như `Boolean`, `Integer` và việc bỏ qua đường dẫn thuộc tính.
-- Tạo `Example` từ DTO tìm kiếm mà vẫn lọc được chính xác `false` và `0`.
-- Nhận biết giới hạn thuộc về mapping và từng module Spring Data khi áp dụng ví dụ.
+- Explain why primitive types introduce unintended conditions in QBE.
+- Distinguish Java default values, business values, and the state of not providing a filter.
+- Choose between wrapper types such as `Boolean` and `Integer` and ignoring property paths.
+- Build an `Example` from a search DTO while still filtering accurately for `false` and `0`.
+- Recognize mapping and Spring Data module limits when applying the examples.
 
-`Example`, `ExampleMatcher` và `QueryByExampleExecutor` là abstraction dùng chung của Spring Data. Khả năng thực thi QBE, loại thuộc tính được hỗ trợ và cách chuyển điều kiện xuống kho dữ liệu phụ thuộc module cụ thể. Những biểu thức điều kiện trong bài mô tả ý nghĩa logic, không khẳng định mọi kho dữ liệu đều sinh SQL giống nhau.
+`Example`, `ExampleMatcher`, and `QueryByExampleExecutor` are shared abstractions in Spring Data. Whether QBE can execute, which property types are supported, and how conditions are translated to the data store depend on the specific module. The condition expressions in this article describe logical meaning and do not claim every data store generates identical SQL.
 
-## 2. QBE quan sát giá trị hiện tại, không quan sát lịch sử gọi setter
+## 2. QBE Observes Current Values, Not Setter Call History
 
-Một `Example<T>` kết hợp hai thành phần:
+An `Example<T>` combines two components:
 
 ```java
 Example<T> example = Example.of(probe, matcher);
 ```
 
-- **Probe** cung cấp các giá trị để so khớp.
-- **Matcher** quy định cách đưa thuộc tính vào điều kiện, bỏ qua đường dẫn nào, xử lý `null` và kết hợp điều kiện ra sao.
+- **Probe** supplies the values to match.
+- **Matcher** specifies how properties enter conditions, which paths to ignore, how `null` is handled, and how conditions are combined.
 
-Mặc định, QBE bỏ qua các thuộc tính có giá trị `null`. Nhưng kiểu nguyên thủy không thể mang `null`, nên các thuộc tính nguyên thủy được ánh xạ và được QBE hỗ trợ vẫn tham gia so khớp nếu không bị loại trừ rõ ràng.
+By default, QBE ignores properties with `null` values. However, primitive types cannot hold `null`, so mapped primitive properties supported by QBE still participate in matching unless explicitly excluded.
 
-QBE không tự phân biệt hai đoạn mã sau về giá trị của `active`:
+QBE cannot distinguish the following two snippets by the value of `active`:
 
 ```java
 Customer first = new Customer();
@@ -38,44 +38,44 @@ Customer second = new Customer();
 second.setActive(false);
 ```
 
-Nếu `active` là `boolean` không có giá trị khởi tạo riêng, cả hai đối tượng đều có `active == false`. Probe không chứa thông tin rằng đối tượng thứ nhất chưa được gọi setter, còn đối tượng thứ hai được chủ động đặt thành `false`.
+If `active` is a `boolean` without a custom initializer, both objects have `active == false`. The probe carries no record that no setter was called on the first object while the second was explicitly set to `false`.
 
-Điểm cần nhớ là **không gán giá trị trong mã nguồn không đồng nghĩa với không tham gia điều kiện QBE**.
+The key takeaway is that **not assigning a value in source code does not mean omitting it from QBE conditions**.
 
-## 3. Giá trị mặc định của thuộc tính Java
+## 3. Default Values of Java Properties
 
-Bảng sau áp dụng cho **field của đối tượng** khi không có initializer, constructor hay cơ chế khởi tạo khác thay đổi giá trị:
+The following table applies to **object fields** when no initializer, constructor, or other initialization mechanism changes the value:
 
-| Kiểu thuộc tính | Giá trị mặc định | Ý nghĩa khi được đưa vào QBE |
+| Property Type | Default Value | Meaning When Included in QBE |
 | --- | --- | --- |
-| `boolean` | `false` | Tìm thuộc tính có giá trị `false` |
-| `byte`, `short`, `int` | `0` | Tìm thuộc tính bằng không |
-| `long` | `0L` | Tìm thuộc tính bằng không |
-| `float`, `double` | `0.0` | Dùng giá trị số không làm giá trị mẫu, nếu kiểu được hỗ trợ |
-| `char` | `'\u0000'` | Dùng ký tự mặc định làm giá trị mẫu, nếu kiểu được hỗ trợ |
-| `Boolean`, `Integer`, `Long` và các kiểu bao khác | `null` | Được bỏ qua với chính sách mặc định bỏ qua `null` |
-| `String` và các kiểu tham chiếu khác | `null` | Được bỏ qua với chính sách mặc định bỏ qua `null` |
+| `boolean` | `false` | Search for property equal to `false` |
+| `byte`, `short`, `int` | `0` | Search for property equal to zero |
+| `long` | `0L` | Search for property equal to zero |
+| `float`, `double` | `0.0` | Use numeric zero as the sample value, if the type is supported |
+| `char` | `'\u0000'` | Use the default character as the sample value, if the type is supported |
+| `Boolean`, `Integer`, `Long`, and other wrappers | `null` | Ignored under the default null-ignoring policy |
+| `String` and other reference types | `null` | Ignored under the default null-ignoring policy |
 
-Quy tắc giá trị mặc định của field không áp dụng cho biến cục bộ chưa được khởi tạo. Java yêu cầu biến cục bộ có giá trị trước khi được đọc.
+Field default-value rules do not apply to uninitialized local variables. Java requires local variables to be assigned before being read.
 
-Ngoài ra, `0`, `false` và ký tự rỗng mặc định không phải chỉ thị đặc biệt của QBE. Chúng là các giá trị thực. Tương tự, chuỗi rỗng `""` không tự trở thành `null` và không được bảo đảm sẽ bị bỏ qua.
+In addition, `0`, `false`, and the default null character are not special QBE directives. They are real values. Likewise, the empty string `""` does not become `null` on its own and is not guaranteed to be ignored.
 
-### 3.1. Giá trị thực tế có thể khác mặc định của Java
+### 3.1. Actual Values Can Differ from Java Defaults
 
-Xét khai báo:
+Consider this declaration:
 
 ```java
 private boolean active = true;
 private int priority = 1;
 ```
 
-Một probe vừa khởi tạo có thể mang `active == true` và `priority == 1`. Các giá trị đó cũng có thể tham gia điều kiện. QBE đọc trạng thái hiện tại của probe, dù trạng thái xuất phát từ initializer, constructor, builder hay setter.
+A freshly instantiated probe can carry `active == true` and `priority == 1`. Those values can also enter the conditions. QBE reads the current state of the probe regardless of whether that state came from an initializer, constructor, builder, or setter.
 
-Do đó, thay `0` bằng một giá trị mặc định nghiệp vụ khác không giải quyết được vấn đề bộ lọc tùy chọn.
+Therefore, replacing `0` with another business default does not solve the optional-filter problem.
 
-## 4. Ví dụ: chỉ muốn tìm quốc gia nhưng vô tình thêm hai điều kiện
+## 4. Example: Intending to Filter Only by Country, Unintentionally Adding Two Conditions
 
-Giả sử ứng dụng có kiểu dữ liệu `Customer` với các thuộc tính sau. Để tập trung vào Spring Data Commons, ví dụ lược bỏ annotation mapping; ứng dụng thực tế cần khai báo mapping phù hợp với module lưu trữ đang dùng.
+Suppose the application has a `Customer` data type with the following properties. To focus on Spring Data Commons, mapping annotations are omitted; a real application must declare mapping appropriate to the storage module in use.
 
 ```java
 public class Customer {
@@ -119,7 +119,7 @@ public class Customer {
 }
 ```
 
-Tạo mẫu tìm kiếm:
+Creating the search probe:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -132,58 +132,58 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll();
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Với giả định các thuộc tính trên được ánh xạ bình thường và được module hỗ trợ, probe có trạng thái:
+Assuming these properties are mapped normally and supported by the module, the probe has the state:
 
-| Thuộc tính | Giá trị hiện tại | Tham gia điều kiện? |
+| Property | Current Value | Participates in Condition? |
 | --- | --- | --- |
-| `id` | `null` | Không, vì mặc định bỏ qua `null` |
-| `country` | `"VN"` | Có |
-| `active` | `false` | Có |
-| `priority` | `0` | Có |
+| `id` | `null` | No, because `null` is ignored by default |
+| `country` | `"VN"` | Yes |
+| `active` | `false` | Yes |
+| `priority` | `0` | Yes |
 
-Ý định ban đầu là chỉ lọc quốc gia. Điều kiện logic thực tế lại tương đương:
+The original intent was to filter only by country. Yet the actual logical condition is equivalent to:
 
 ```text
-country khớp "VN"
+country matches "VN"
 AND active = false
 AND priority = 0
 ```
 
-Cách so khớp `String` cụ thể còn phụ thuộc matcher và module. Điểm quan trọng trong ví dụ là sự xuất hiện của hai điều kiện số và boolean ngoài ý muốn.
+How `String` is matched also depends on the matcher and module. The important point in this example is the emergence of two unintended numeric and boolean conditions.
 
-Nếu repository hỗ trợ `QueryByExampleExecutor<Customer>`, có thể thực thi mẫu thông qua:
+If the repository supports `QueryByExampleExecutor<Customer>`, the example can be executed via:
 
 ```java
 Iterable<Customer> result = customerRepository.findAll(example);
 ```
 
-`customerRepository` ở đây là repository do ứng dụng cấu hình với module hỗ trợ QBE. Không phải mọi repository hay mọi kho dữ liệu đều mặc nhiên có cùng khả năng này.
+Here, `customerRepository` is a repository configured by the application with a module that supports QBE. Not every repository or every data store has this capability by default.
 
-## 5. Vì sao bỏ qua null không loại được false và 0?
+## 5. Why Ignoring Null Does Not Eliminate false and 0
 
-Đây là cách sửa thường gặp nhưng không giải quyết nguyên nhân:
+This is a common attempted fix that does not address the root cause:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnoreNullValues();
 ```
 
-`withIgnoreNullValues()` chỉ tác động đến thuộc tính có giá trị `null`. Trong probe trên:
+`withIgnoreNullValues()` only affects properties with a `null` value. In the probe above:
 
 ```text
-active   = false  → không phải null
-priority = 0      → không phải null
+active   = false  → not null
+priority = 0      → not null
 ```
 
-Vì vậy, cả hai vẫn có thể tạo điều kiện.
+Therefore, both can still generate conditions.
 
-`withIncludeNullValues()` cũng không biến kiểu nguyên thủy thành bộ lọc tùy chọn. Nó yêu cầu đưa cả các thuộc tính có giá trị `null` vào so khớp theo khả năng của module, có thể tạo thêm điều kiện đối với `id`, `country` hoặc các thuộc tính tham chiếu khác.
+Nor does `withIncludeNullValues()` turn primitive types into optional filters. It requests including `null` properties in matching per module capabilities, which may add conditions for `id`, `country`, or other reference properties.
 
-Một hệ quả liên quan: với matcher bỏ qua `null`, dùng kiểu bao và đặt giá trị `null` diễn đạt **không áp dụng bộ lọc đó**. Nó không diễn đạt yêu cầu **tìm các bản ghi có thuộc tính null**. Hai nhu cầu này phải được thiết kế riêng; không nên bật đưa mọi giá trị null vào điều kiện nếu chỉ muốn tìm null trên một thuộc tính.
+A related consequence: with a null-ignoring matcher, using a wrapper type and leaving it `null` expresses **do not apply that filter**. It does not express **find records whose property is null**. Those two needs must be designed separately; do not enable including all null values if you only want to match null on a single property.
 
-## 6. Cách 1: bỏ qua rõ ràng thuộc tính không dùng để tìm kiếm
+## 6. Approach 1: Explicitly Ignore Properties Not Used for Searching
 
-Nếu thao tác hiện tại chỉ tìm theo quốc gia, hãy loại các field nguyên thủy khỏi mẫu:
+If the current operation only searches by country, exclude the primitive fields from the example:
 
 ```java
 Customer probe = new Customer();
@@ -196,45 +196,45 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Ý nghĩa điều kiện còn lại:
+Remaining condition meaning:
 
 ```text
-country khớp "VN"
+country matches "VN"
 ```
 
-`withIgnorePaths(...)` nhận **đường dẫn thuộc tính của domain object**, không phải tên cột trong cơ sở dữ liệu. Nếu field Java là `active` nhưng cột lưu trữ là `is_active`, đường dẫn cần dùng vẫn là `active`.
+`withIgnorePaths(...)` takes **property paths on the domain object**, not column names in the database. If the Java field is `active` while the storage column is `is_active`, the path to use is still `active`.
 
-Cách này phù hợp khi:
+This approach fits when:
 
-- Domain giữ kiểu nguyên thủy để bảo đảm invariant nghiệp vụ.
-- Màn hình tìm kiếm chỉ hỗ trợ một tập thuộc tính rõ ràng.
-- Một số giá trị trên probe có sẵn do constructor nhưng không thuộc điều kiện tìm kiếm.
+- The domain keeps primitive types to enforce business invariants.
+- A search screen only supports a fixed set of properties.
+- Some values on the probe are initialized by the constructor but are not search criteria.
 
-Cần chú ý khi tái sử dụng matcher: nếu một matcher luôn bỏ qua `active`, việc gọi `probe.setActive(true)` không làm `active` quay lại điều kiện. Giá trị có trên probe vẫn bị quy tắc bỏ qua đường dẫn loại trừ.
+Be careful when reusing matchers: if a matcher always ignores `active`, calling `probe.setActive(true)` will not bring `active` back into the condition. The value on the probe is still excluded by the path-ignoring rule.
 
-`ExampleMatcher` là bất biến. Các phương thức cấu hình trả về matcher mới, vì vậy phải dùng kết quả trả về:
+`ExampleMatcher` is immutable. Configuration methods return a new matcher, so you must retain the return value:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll();
 matcher = matcher.withIgnorePaths("active", "priority");
 ```
 
-Nếu chỉ gọi `matcher.withIgnorePaths(...)` rồi bỏ kết quả, biến `matcher` cũ không nhận cấu hình mới.
+If you only call `matcher.withIgnorePaths(...)` and discard the result, the old `matcher` variable does not receive the new configuration.
 
-## 7. Cách 2: dùng kiểu bao khi mô hình thực sự cho phép vắng giá trị
+## 7. Approach 2: Use Wrapper Types When the Model Truly Allows Absent Values
 
-Nếu một thuộc tính trong đối tượng dùng làm probe có thể biểu diễn trạng thái chưa có giá trị, kiểu bao hỗ trợ ba trạng thái cần thiết:
+If a property on the object used as a probe can represent an unset state, wrapper types support the three required states:
 
-| Thuộc tính kiểu bao | Giá trị | Ý nghĩa với matcher bỏ qua null |
+| Wrapper Property | Value | Meaning with Null-Ignoring Matcher |
 | --- | --- | --- |
-| `Boolean active` | `null` | Không lọc theo trạng thái kích hoạt |
-| `Boolean active` | `false` | Lọc khách hàng chưa kích hoạt |
-| `Boolean active` | `true` | Lọc khách hàng đã kích hoạt |
-| `Integer priority` | `null` | Không lọc theo ưu tiên |
-| `Integer priority` | `0` | Lọc mức ưu tiên bằng không |
-| `Integer priority` | Một số khác | Lọc theo đúng giá trị đó |
+| `Boolean active` | `null` | Do not filter by active status |
+| `Boolean active` | `false` | Filter inactive customers |
+| `Boolean active` | `true` | Filter active customers |
+| `Integer priority` | `null` | Do not filter by priority |
+| `Integer priority` | `0` | Filter priority equal to zero |
+| `Integer priority` | Another number | Filter by that exact value |
 
-Ví dụ, nếu domain được thiết kế với kiểu bao và không gán giá trị mặc định:
+For example, if the domain is designed with wrapper types and assigns no default values:
 
 ```java
 public class CustomerProfile {
@@ -242,28 +242,28 @@ public class CustomerProfile {
     private Boolean active;
     private Integer priority;
 
-    // Getter và setter tương ứng với ba thuộc tính.
+    // Getters and setters corresponding to the three properties.
 }
 ```
 
-Một probe mới chỉ đặt `country` sẽ để hai thuộc tính còn lại là `null`, nên chúng được bỏ qua theo mặc định.
+A new probe with only `country` set leaves the remaining two properties `null`, so they are ignored by default.
 
-Tuy nhiên, đổi domain từ `boolean` sang `Boolean` chỉ để tiện tìm kiếm có thể làm thay đổi invariant, xử lý null, mapping và các luồng ghi dữ liệu. Chỉ dùng kiểu bao trong domain nếu điều đó phù hợp với mô hình. Một DTO tìm kiếm riêng thường phù hợp hơn khi entity vẫn cần giá trị bắt buộc.
+However, changing a domain field from `boolean` to `Boolean` merely for search convenience can affect invariants, null handling, mapping, and write paths. Use wrapper types in the domain only when that fits the model. A separate search DTO is usually better when the entity still requires non-null values.
 
-Không thể chỉ tạo DTO bất kỳ rồi mặc nhiên truyền DTO đó vào repository của entity: kiểu probe phải tương thích với domain type mà repository QBE hỗ trợ. DTO nên được chuyển thành probe của domain, đồng thời tạo matcher tương ứng.
+You cannot simply create an arbitrary DTO and pass that DTO directly to the entity repository: the probe type must be compatible with the domain type supported by the QBE repository. The DTO should be converted into a domain probe alongside building the corresponding matcher.
 
-## 8. Cách 3: DTO tùy chọn, domain nguyên thủy, matcher được xây dựng theo dữ liệu đầu vào
+## 8. Approach 3: Optional DTO, Primitive Domain, Matcher Built from Input
 
-Đây là cách tách rõ dữ liệu tìm kiếm khỏi dữ liệu lưu trữ:
+This approach cleanly separates search data from persisted data:
 
-- DTO dùng `Boolean` và `Integer` để giữ được thông tin người dùng có truyền bộ lọc hay không.
-- Domain tiếp tục dùng `boolean` và `int`.
-- Khi DTO có giá trị, đặt giá trị đó lên probe.
-- Khi DTO không có giá trị, thêm đường dẫn tương ứng vào danh sách bỏ qua.
+- The DTO uses `Boolean` and `Integer` to preserve whether the user supplied each filter.
+- The domain continues to use `boolean` and `int`.
+- When the DTO has a value, set that value on the probe.
+- When the DTO has no value, add the corresponding path to the ignore list.
 
-### 8.1. Khai báo bộ lọc
+### 8.1. Declaring the Filter
 
-Ví dụ dưới đây dùng cú pháp `record` của Java 17 trở lên; có thể thay bằng DTO class thông thường nếu dự án dùng phiên bản Java khác.
+The example below uses Java 17+ `record` syntax; you can substitute a standard DTO class if the project targets another Java version.
 
 ```java
 public record CustomerFilter(
@@ -273,19 +273,19 @@ public record CustomerFilter(
 ) {}
 ```
 
-Quy ước đầu vào trong ví dụ:
+Input convention in the example:
 
 ```text
-country = null   → không lọc quốc gia
-active = null    → không lọc trạng thái kích hoạt
-priority = null  → không lọc mức ưu tiên
+country = null   → do not filter by country
+active = null    → do not filter by active status
+priority = null  → do not filter by priority level
 ```
 
-Nếu ứng dụng muốn coi chuỗi trắng là không truyền giá trị, cần chuẩn hóa nó rõ ràng tại biên nhận đầu vào hoặc trong bộ chuyển đổi. QBE không tự bảo đảm quy tắc đó.
+If the application wants to treat blank strings as omitted values, normalize them explicitly at the input boundary or in the converter. QBE does not enforce that rule automatically.
 
-### 8.2. Tạo Example từ bộ lọc
+### 8.2. Creating an Example from the Filter
 
-Đoạn mã sau dùng lớp `Customer` ở phần trước:
+The snippet below uses the `Customer` class from earlier:
 
 ```java
 import java.util.ArrayList;
@@ -330,30 +330,30 @@ public final class CustomerExamples {
 }
 ```
 
-Phương thức giả định `filter` không null. Việc kiểm tra tính hợp lệ của DTO, chẳng hạn giới hạn miền giá trị `priority`, thuộc bước xác thực đầu vào của ứng dụng.
+The method assumes `filter` is non-null. Validating the DTO, such as constraining the allowed range of `priority`, belongs to the application's input validation step.
 
-Cách sử dụng:
+Usage:
 
 ```java
-// Chỉ lọc quốc gia; active và priority bị bỏ qua.
+// Filter only by country; active and priority are ignored.
 Example<Customer> byCountry = CustomerExamples.from(
     new CustomerFilter("VN", null, null)
 );
 
-// Lọc khách hàng chưa kích hoạt; priority bị bỏ qua.
+// Filter inactive customers; priority is ignored.
 Example<Customer> inactive = CustomerExamples.from(
     new CustomerFilter("VN", false, null)
 );
 
-// Lọc ưu tiên đúng bằng 0; active bị bỏ qua.
+// Filter exact priority 0; active is ignored.
 Example<Customer> zeroPriority = CustomerExamples.from(
     new CustomerFilter("VN", null, 0)
 );
 ```
 
-Ở đây, kiểm tra `!= null` là điểm quyết định. Không dùng giá trị `true` hoặc số dương để nhận diện việc người dùng có truyền bộ lọc.
+Here, the `!= null` check is the deciding point. Do not use `true` or positive numbers to detect whether the user supplied a filter.
 
-### 8.3. Hai cách kiểm tra đầu vào sai
+### 8.3. Two Wrong Ways to Check Input
 
 ```java
 if (Boolean.TRUE.equals(filter.active())) {
@@ -361,9 +361,9 @@ if (Boolean.TRUE.equals(filter.active())) {
 }
 ```
 
-Điều kiện trên chỉ nhận `true`, nên không đủ để triển khai một bộ lọc có cả lựa chọn `false`. Nếu phần còn lại của mã bỏ qua `active` khi nhánh không chạy, yêu cầu tìm `false` sẽ bị mất.
+The condition above only accepts `true`, so it cannot implement a filter that also supports selecting `false`. If the rest of the code ignores `active` when the branch does not execute, the request to search for `false` is lost.
 
-Tương tự:
+Similarly:
 
 ```java
 if (filter.priority() != null && filter.priority() > 0) {
@@ -371,13 +371,13 @@ if (filter.priority() != null && filter.priority() > 0) {
 }
 ```
 
-Đoạn mã này loại `0`, dù `0` có thể là một mức ưu tiên hợp lệ. Nếu miền nghiệp vụ cho phép số âm, nó cũng làm mất các giá trị đó. Kiểm tra có truyền dữ liệu và kiểm tra giá trị hợp lệ là hai việc riêng.
+This snippet drops `0`, even though `0` can be a valid priority level. If the business domain allows negative numbers, it drops those values as well. Checking whether data was supplied and checking whether the value is valid are two separate concerns.
 
-## 9. Đối chiếu bằng một bộ dữ liệu nhỏ
+## 9. Checking Against a Small Dataset
 
-Giả sử kho dữ liệu có các bản ghi sau, với so khớp quốc gia theo đúng mã quốc gia:
+Suppose the data store contains the following records, with country matched by exact country code:
 
-| Khách hàng | country | active | priority |
+| Customer | country | active | priority |
 | --- | --- | --- | --- |
 | C01 | VN | `true` | `0` |
 | C02 | VN | `false` | `0` |
@@ -385,25 +385,25 @@ Giả sử kho dữ liệu có các bản ghi sau, với so khớp quốc gia th
 | C04 | TH | `false` | `0` |
 | C05 | VN | `true` | `2` |
 
-Các kết quả logic mong đợi:
+Expected logical results:
 
-| Cách tạo mẫu | Điều kiện hiệu lực | Kết quả |
+| Way of Creating Probe | Effective Conditions | Results |
 | --- | --- | --- |
-| `new Customer()`, chỉ đặt `country = "VN"`, không bỏ qua field | Quốc gia VN, chưa kích hoạt, ưu tiên 0 | C02 |
-| Đặt quốc gia VN và bỏ qua `active`, `priority` | Quốc gia VN | C01, C02, C03, C05 |
-| `CustomerFilter("VN", false, null)` qua bộ chuyển đổi | Quốc gia VN, chưa kích hoạt | C02, C03 |
-| `CustomerFilter("VN", null, 0)` qua bộ chuyển đổi | Quốc gia VN, ưu tiên 0 | C01, C02 |
-| `CustomerFilter("VN", true, 0)` qua bộ chuyển đổi | Quốc gia VN, đã kích hoạt, ưu tiên 0 | C01 |
+| `new Customer()`, set only `country = "VN"`, no ignored fields | Country VN, inactive, priority 0 | C02 |
+| Set country VN and ignore `active`, `priority` | Country VN | C01, C02, C03, C05 |
+| `CustomerFilter("VN", false, null)` via converter | Country VN, inactive | C02, C03 |
+| `CustomerFilter("VN", null, 0)` via converter | Country VN, priority 0 | C01, C02 |
+| `CustomerFilter("VN", true, 0)` via converter | Country VN, active, priority 0 | C01 |
 
-Bảng này cho thấy việc bỏ qua một field và việc lọc field bằng giá trị mặc định tạo ra hai tập kết quả khác nhau.
+This table shows that ignoring a field and filtering a field by its default value produce two different result sets.
 
-Khi DTO có mọi thuộc tính bằng `null`, bộ chuyển đổi trên tạo mẫu không còn điều kiện nghiệp vụ trên các thuộc tính đã nêu. Nếu module chấp nhận mẫu rỗng, nó có thể trả về toàn bộ tập dữ liệu mà truy vấn được phép nhìn thấy. Ứng dụng cần quyết định rõ tìm kiếm không có bộ lọc có được phép hay không, đồng thời áp dụng phân trang phù hợp. Các ràng buộc quyền truy cập phải được thực thi độc lập, không dựa vào việc người dùng có truyền bộ lọc QBE.
+When the DTO has every property set to `null`, the converter above produces a probe with no business conditions on the listed properties. If the module accepts an empty example, it may return the entire dataset visible to the query. The application must explicitly decide whether unfiltered search is allowed and apply suitable pagination. Access-control constraints must be enforced independently rather than relying on whether the user supplied a QBE filter.
 
-## 10. Không đổi sang matchingAny để chữa điều kiện thừa
+## 10. Do Not Switch to matchingAny to Fix Extra Conditions
 
-`matchingAll()` kết hợp các điều kiện được chọn theo ý nghĩa AND. `matchingAny()` kết hợp theo ý nghĩa OR; nó không xóa các điều kiện ngoài ý muốn.
+`matchingAll()` combines selected conditions with AND semantics. `matchingAny()` combines them with OR semantics; it does not remove unintended conditions.
 
-Nếu probe có:
+If the probe has:
 
 ```text
 country = "VN"
@@ -411,86 +411,86 @@ active = false
 priority = 0
 ```
 
-thì `matchingAny()` có thể tạo ý nghĩa:
+then `matchingAny()` can produce the meaning:
 
 ```text
-country khớp "VN"
+country matches "VN"
 OR active = false
 OR priority = 0
 ```
 
-Trong bộ dữ liệu ở phần trước, cả C04 ở quốc gia TH cũng thỏa điều kiện. Việc thay đổi cách kết hợp làm mở rộng kết quả, không khôi phục ý định chỉ lọc quốc gia.
+In the dataset from the previous section, C04 in country TH also satisfies the condition. Changing the combination mode widens the results rather than restoring the intent to filter only by country.
 
-Muốn bỏ một điều kiện, hãy bỏ qua đúng thuộc tính hoặc thiết kế trạng thái vắng giá trị phù hợp.
+To remove a condition, ignore the right property or design an appropriate absent-value representation.
 
-## 11. Các trường hợp cần quan sát thêm trên probe
+## 11. Additional Cases to Watch on the Probe
 
-### 11.1. ID kiểu nguyên thủy
+### 11.1. Primitive ID
 
-Nếu domain khai báo `long id`, một probe mới có thể mang `id == 0`. Khi thuộc tính ID được module đưa vào QBE, giá trị này có thể tạo thêm điều kiện ID bằng không.
+If the domain declares `long id`, a new probe can hold `id == 0`. When the ID property is included in QBE by the module, this value can introduce an extra condition requiring ID equal to zero.
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnorePaths("id", "active", "priority");
 ```
 
-Chỉ bỏ qua những thuộc tính không thuộc thao tác tìm kiếm hiện tại. Nếu người dùng thực sự tìm theo ID, điều kiện ID phải được giữ lại và xác thực đúng.
+Ignore only properties that do not belong to the current search operation. If the user is actually searching by ID, the ID condition must be retained and properly validated.
 
-Việc ID có được sinh tự động khi lưu không có nghĩa QBE sẽ tự bỏ qua ID trên probe. Cơ chế sinh ID khi ghi và cơ chế tạo điều kiện tìm kiếm là hai cơ chế khác nhau. Cần đối chiếu mapping cùng khả năng QBE của module đang sử dụng.
+Just because an ID is auto-generated on save does not mean QBE will automatically ignore ID on the probe. ID generation on write and condition generation for search are two separate mechanisms. Check the mapping together with the QBE capabilities of the module in use.
 
-### 11.2. Đối tượng lồng nhau
+### 11.2. Nested Objects
 
-Một thuộc tính lồng nhau có thể không tham gia khi đối tượng chứa nó đang là `null`. Nhưng nếu mã khởi tạo sẵn đối tượng đó, các field nguyên thủy bên trong cũng có giá trị mặc định.
+A nested property may not participate while its enclosing object is `null`. However, if code pre-initializes that object, primitive fields inside it also carry default values.
 
-Ví dụ, nếu `address` được khởi tạo và có `int buildingNumber`, probe có thể mang `address.buildingNumber == 0`. Với đường dẫn lồng nhau được module hỗ trợ, cần xem xét bỏ qua:
+For instance, if `address` is initialized and has `int buildingNumber`, the probe can hold `address.buildingNumber == 0`. With nested paths supported by the module, consider ignoring:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
     .withIgnorePaths("address.buildingNumber");
 ```
 
-Ví dụ này không bảo đảm mọi module đều hỗ trợ mọi loại association hay cấu trúc lồng nhau. Trước hết cần xác định thuộc tính nào thực sự được mapping và có thể dùng trong QBE của kho dữ liệu đó.
+This example does not guarantee every module supports every kind of association or nested structure. First determine which properties are actually mapped and usable in QBE for that data store.
 
-### 11.3. Chuyển đổi hoặc binding làm mất thông tin đầu vào
+### 11.3. Conversion or Binding Losing Input Information
 
-Nếu DTO nhận request đã dùng `boolean active`, thông tin không truyền `active` có thể đã biến thành `false` ngay tại bước tạo DTO. Khi ấy, việc chuyển tiếp sang probe không thể tự khôi phục thông tin đã mất.
+If the request-receiving DTO already uses `boolean active`, omitting `active` may turn into `false` right when the DTO is constructed. At that point, forwarding to the probe cannot recover the lost distinction.
 
-Đối với bộ lọc tùy chọn, giữ khả năng biểu diễn sự vắng mặt từ đầu bằng kiểu bao hoặc một cơ chế theo dõi sự hiện diện rõ ràng. Nếu cần phân biệt cả không truyền, truyền null và truyền giá trị, chỉ một field kiểu bao cũng chưa đủ; phải có hợp đồng đầu vào thể hiện riêng các trạng thái đó.
+For optional filters, preserve the ability to represent absence from the start using wrapper types or an explicit presence-tracking mechanism. If you need to distinguish omitted, explicitly null, and value provided, a single wrapper field is not enough; the input contract must represent those states separately.
 
-### 11.4. Dùng lại entity đã đọc từ kho dữ liệu
+### 11.4. Reusing an Entity Read from the Data Store
 
-Một entity lấy từ kho thường chứa nhiều giá trị hơn các tiêu chí người dùng chọn. Dùng thẳng entity đó làm probe có thể đưa cả ID, trạng thái và các thuộc tính khác vào so khớp.
+An entity loaded from the store typically holds more values than the criteria a user chose. Using that entity directly as a probe can pull ID, status, and other properties into matching.
 
-Nên tạo probe mới từ bộ lọc và thiết lập matcher tương ứng. Nếu có tái sử dụng đối tượng, phải hiểu đầy đủ các thuộc tính sẽ tham gia điều kiện.
+Create a new probe from the filter and configure the matcher accordingly. If you ever reuse an object, understand every property that will participate in conditions.
 
-## 12. Lựa chọn cách triển khai
+## 12. Choosing an Implementation Approach
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Suitable Approach |
 | --- | --- |
-| Thao tác chỉ tìm theo vài thuộc tính cố định | Dùng `withIgnorePaths` cho các thuộc tính không thuộc điều kiện |
-| Domain thực sự chấp nhận trạng thái chưa có giá trị | Cân nhắc kiểu bao và matcher bỏ qua null |
-| Domain cần nguyên thủy, màn hình có bộ lọc tùy chọn | DTO kiểu bao, chuyển sang probe và xây dựng danh sách bỏ qua |
-| Cần tìm chính xác `false` hoặc `0` | Giữ nguyên giá trị và giữ thuộc tính trong matcher |
-| Cần khoảng số, so sánh lớn hơn hoặc nhóm AND/OR phức tạp | Chọn cơ chế truy vấn phù hợp với module; QBE không phải công cụ tổng quát cho mọi điều kiện |
+| Operation searches only on a few fixed properties | Use `withIgnorePaths` for properties outside the condition |
+| Domain genuinely accepts an unset state | Consider wrapper types and a null-ignoring matcher |
+| Domain needs primitives, screen has optional filters | Wrapper DTO, convert to probe and build ignore list |
+| Need to search specifically for `false` or `0` | Keep the value and keep the property in the matcher |
+| Need numeric ranges, greater-than comparisons, or complex AND/OR groups | Choose a query mechanism suited to the module; QBE is not a general-purpose tool for all conditions |
 
-QBE thường phù hợp với tiêu chí bằng nhau và so khớp chuỗi theo khả năng module. Đừng dùng một giá trị nguyên thủy trên probe để ngầm diễn đạt điều kiện như `priority >= 0`; giá trị `0` trên probe không tự tạo toán tử lớn hơn hoặc bằng.
+QBE typically fits equality criteria and string matching per module capabilities. Do not use a primitive value on the probe to implicitly express a condition like `priority >= 0`; having `0` on the probe does not automatically create a greater-than-or-equal operator.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-Với model `Customer` trong bài, hãy xác định điều kiện hiệu lực trước khi dự đoán kết quả truy vấn:
+Using the `Customer` model in this lesson, determine the effective conditions before predicting query results:
 
-1. Probe chỉ đặt `country = "VN"`, matcher mặc định: những thuộc tính nào vẫn tạo điều kiện?
-2. Matcher gọi `withIgnoreNullValues()`: `active = false` có bị loại không?
-3. DTO nhận `active = false`, `priority = null`: bộ chuyển đổi cần giữ và bỏ qua những đường dẫn nào?
-4. Domain đổi sang `Boolean active` nhưng constructor gán `true`: probe mới có bỏ qua `active` theo mặc định không?
-5. Người dùng gửi `priority = 0`: vì sao không thể dùng điều kiện `priority > 0` để xác định bộ lọc có được truyền?
+1. The probe only sets `country = "VN"`, default matcher: which properties still generate conditions?
+2. The matcher calls `withIgnoreNullValues()`: is `active = false` excluded?
+3. The DTO receives `active = false`, `priority = null`: which paths must the converter keep and ignore?
+4. The domain changes to `Boolean active`, but the constructor assigns `true`: does a new probe ignore `active` by default?
+5. The user sends `priority = 0`: why can you not use `priority > 0` to check whether the filter was supplied?
 
-Gợi ý đáp án:
+Answer hints:
 
-1. `country`, `active` và `priority` tham gia; `id` đang null được bỏ qua.
-2. Không. `false` không phải null.
-3. Giữ `active` để lọc `false`; bỏ qua `priority`. `country` tham gia nếu có giá trị.
-4. Không. Giá trị hiện tại là `true`, không còn là null.
-5. Vì `0` là một giá trị được truyền và có thể hợp lệ; chỉ kiểm tra dương sẽ làm mất tiêu chí đó.
+1. `country`, `active`, and `priority` participate; `id` is null and ignored.
+2. No. `false` is not null.
+3. Keep `active` to filter `false`; ignore `priority`. `country` participates if it has a value.
+4. No. Its current value is `true`, no longer null.
+5. Because `0` is a supplied and potentially valid value; checking only positive numbers drops that criterion.
 
-Nguyên tắc áp dụng là giữ riêng hai thông tin: **người dùng có chọn tiêu chí hay không** và **giá trị họ muốn tìm là gì**. Kiểu nguyên thủy chỉ giữ được thông tin thứ hai; với QBE, matcher hoặc mô hình bộ lọc phải cung cấp thông tin còn lại.
+The guiding principle is keeping two pieces of information separate: **whether the user selected a criterion** and **what value they want to search for**. Primitive types can only hold the second piece; with QBE, the matcher or filter model must supply the other.

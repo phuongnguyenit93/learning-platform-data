@@ -1,102 +1,102 @@
-# Recoverer sau khi retry hết lượt trong Spring Batch
+# Recoverer After Retry Exhaustion in Spring Batch
 
-> **Chương:** Skip và recovery
+> **Chapter:** Skip and Recovery
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart và lựa chọn kiến trúc theo tài nguyên thực tế. Bài học đi sâu vào **điểm kết thúc retry**, các kiểu **recovery có kiểm soát** và cách tránh làm mất dữ liệu hoặc tạo tác dụng phụ trùng khi chạy nhiều worker.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed processing; measuring bottlenecks, ensuring thread safety, retry/restart, and selecting architecture based on real resource constraints. This lesson dives into the **endpoint of retries**, **controlled recovery patterns**, and how to avoid data loss or duplicate side effects across multiple workers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **retry exhausted** là gì và phân biệt recovery với skip, filter, rollback, restart.
-2. Phân biệt **fault-tolerant step của Spring Batch** với **`RetryTemplate` và `RecoveryCallback` của Spring Retry**; không nhầm recovery thành một phương thức mặc định của `StepBuilder`.
-3. Cấu hình retry có giới hạn, backoff và xử lý sau khi hết lượt bằng ba hướng: **fail**, **skip có audit**, hoặc **defer/fallback có kết quả nghiệp vụ rõ ràng**.
-4. Thiết kế recoverer có idempotency key, transaction/outbox và quy trình replay, tránh báo thành công giả khi hệ thống bên ngoài chưa xử lý.
-5. Kiểm thử ngưỡng retry, ngoại lệ không retry được, worker partition đồng thời, crash/restart và đối soát kết quả.
+1. Explain what **retry exhausted** means and distinguish recovery from skip, filter, rollback, and restart.
+2. Distinguish **Spring Batch's fault-tolerant step** from **Spring Retry's `RetryTemplate` and `RecoveryCallback`**; avoid mistaking recovery for a default `StepBuilder` method.
+3. Configure bounded retries, backoff, and post-exhaustion handling along three paths: **fail**, **audited skip**, or **defer/fallback with an explicit business outcome**.
+4. Design a recoverer with an idempotency key, transaction/outbox, and replay workflow, avoiding false success when external systems have not processed the request.
+5. Test retry thresholds, non-retryable exceptions, concurrent worker partitions, crash/restart, and output reconciliation.
 
-## 1. Khi retry hết lượt, hệ thống phải quyết định điều gì?
+## 1. When Retries Are Exhausted, What Must the System Decide?
 
-Giả sử một job nhập 2 triệu đơn hàng. Trong `ItemProcessor`, worker cần gọi dịch vụ tra cứu phân nhóm khách hàng. Đôi lúc dịch vụ trả timeout:
+Suppose a job imports 2 million orders. Inside `ItemProcessor`, a worker calls a customer-segment lookup service. Occasionally the service times out:
 
 ~~~text
 ORDER-1001
    |
-   +-- Lần gọi #1: timeout
-   +-- Lần gọi #2: timeout
-   +-- Lần gọi #3: timeout
+   +-- Call #1: timeout
+   +-- Call #2: timeout
+   +-- Call #3: timeout
    |
-   +-- Hết ngân sách retry: làm gì tiếp?
-          A. Fail worker/step để vận hành khắc phục?
-          B. Skip item nếu nghiệp vụ cho phép mất item này?
-          C. Ghi trạng thái DEFERRED để xử lý bù?
-          D. Trả fallback đã được hợp đồng nghiệp vụ chấp nhận?
+   +-- Retry budget exhausted: what next?
+          A. Fail the worker/step so operations can fix it?
+          B. Skip the item if the business permits dropping it?
+          C. Persist a DEFERRED status for compensating processing?
+          D. Return a fallback approved by the business contract?
 ~~~
 
-**Retry** trả lời câu hỏi “có nên thử lại thao tác bị lỗi hay không?”. **Recovery** trả lời câu hỏi khác: “khi thử lại không còn phù hợp hoặc không còn lượt, phải chuyển công việc vào trạng thái nào?”.
+**Retry** answers the question "should we re-attempt the failed operation?" **Recovery** answers a different question: "when retrying is no longer appropriate or attempts are exhausted, what state should the work transition into?"
 
-Một recoverer tốt **không mặc định biến lỗi thành thành công**. Nó phải tạo ra kết quả có thể giải thích, kiểm toán, khôi phục và đối soát.
+A good recoverer **does not turn failure into success by default**. It must produce an outcome that is explainable, auditable, recoverable, and reconcilable.
 
-### Bốn kết quả cần phân biệt
+### Four Outcomes to Distinguish
 
-| Kết quả | Ý nghĩa | Có thể làm job `COMPLETED`? | Điều kiện an toàn |
+| Outcome | Meaning | Can Job Reach `COMPLETED`? | Safety Conditions |
 | --- | --- | --- | --- |
-| **Fail** | Không tiếp tục vì yêu cầu chưa đạt | Không, nếu lỗi làm step/job thất bại | Lưu checkpoint và có runbook restart |
-| **Skip** | Chấp nhận loại bỏ item cụ thể khỏi luồng bình thường | Có thể, nếu trong `skipLimit` | Exception được whitelist; item được quarantine/replay |
-| **Defer** | Chuyển việc sang hàng đợi/bảng chờ có trạng thái rõ | Có thể, theo hợp đồng nghiệp vụ | Bản ghi DEFERRED được lưu bền vững, idempotent, có worker xử lý bù |
-| **Fallback** | Dùng kết quả thay thế đáp ứng quy tắc nghiệp vụ | Có thể | Fallback thực sự hợp lệ, được theo dõi và có giới hạn |
+| **Fail** | Do not continue because requirements are unmet | No, if the error fails the step/job | Save checkpoint and maintain a restart runbook |
+| **Skip** | Accept removing the specific item from the normal flow | Possible, if within `skipLimit` | Exception is allowlisted; item is quarantined/replayed |
+| **Defer** | Move work to a queue/waiting table with explicit state | Possible, per business contract | `DEFERRED` record persisted durably, idempotent, with a compensating worker |
+| **Fallback** | Use an alternative result meeting business rules | Possible | Fallback is genuinely valid, monitored, and bounded |
 
-Ví dụ không thể gọi thanh toán thành công chỉ vì recoverer trả về `true` sau ba lần timeout. API có thể **đã trừ tiền nhưng mất phản hồi** hoặc chưa thực hiện gì; cần tra cứu trạng thái qua idempotency key trước khi quyết định bước tiếp.
+For example, you cannot declare a payment successful just because a recoverer returned `true` after three timeouts. The API may have **already charged the card and lost the response**, or done nothing; you must query status via an idempotency key before deciding the next step.
 
-## 2. Phân biệt các cơ chế trong hệ sinh thái Spring
+## 2. Distinguishing Mechanisms in the Spring Ecosystem
 
-Khái niệm “recoverer” dễ gây nhầm vì ứng dụng Spring có nhiều cơ chế xử lý lỗi:
+The term "recoverer" can cause confusion because Spring applications have several error-handling mechanisms:
 
-| Cơ chế | Nơi thực thi | Hành vi khi hết retry |
+| Mechanism | Where It Runs | Behavior When Retries Are Exhausted |
 | --- | --- | --- |
-| `FaultTolerantStepBuilder` với `retry(...)` | Trong fault-tolerant chunk step **Spring Batch** | Xét cấu hình skip/fail; không tự gọi một `RecoveryCallback` do ứng dụng không đăng ký |
-| `SkipPolicy` / `skip(...)` | Trong step Batch | Nếu exception skippable và còn budget, skip item; hết budget thì fail |
-| `RetryTemplate` + `RecoveryCallback<T>` | **Spring Retry** do ứng dụng chủ động gọi | Gọi recovery callback khi retry không tiếp tục, theo hợp đồng template |
-| `RetryTemplate` không có recovery callback | Spring Retry | Propagate lỗi theo cơ chế template khi retry không thành công |
-| `JobOperator.restart(...)` | Vận hành job Spring Batch | Tạo lượt thực thi mới cho `JobInstance` có thể restart |
-| Quarantine/replay workflow | Ứng dụng tự thiết kế | Xử lý bù item sau khi dữ liệu/hạ tầng đã được khắc phục |
+| `FaultTolerantStepBuilder` with `retry(...)` | Inside a **Spring Batch** fault-tolerant chunk step | Evaluates skip/fail config; does not automatically invoke an unregistered `RecoveryCallback` |
+| `SkipPolicy` / `skip(...)` | Inside a Batch step | If exception is skippable and budget remains, skips item; fails if budget exhausted |
+| `RetryTemplate` + `RecoveryCallback<T>` | **Spring Retry** invoked explicitly by application code | Invokes recovery callback when retries cannot continue, per template contract |
+| `RetryTemplate` without recovery callback | Spring Retry | Propagates the error per template mechanics when retries fail |
+| `JobOperator.restart(...)` | Spring Batch job operations | Creates a new execution for a restartable `JobInstance` |
+| Quarantine/replay workflow | Application-designed | Compensates items after data/infrastructure issues are resolved |
 
-**Lưu ý:** Spring Batch dùng các ý tưởng/cơ chế retry trong fault-tolerant processing, nhưng `RetryTemplate.execute(retryCallback, recoveryCallback)` là API **Spring Retry**, không phải phương thức `.recover(...)` có sẵn của `FaultTolerantStepBuilder` trong cấu hình Batch 5.x phổ biến.
+**Note:** Spring Batch leverages retry concepts/mechanisms in fault-tolerant processing, but `RetryTemplate.execute(retryCallback, recoveryCallback)` is a **Spring Retry** API, not a built-in `.recover(...)` method on `FaultTolerantStepBuilder` in standard Batch 5.x configurations.
 
-Không nên thêm một `RetryTemplate` bên trong processor **và** bật retry cùng exception ở step mà không tính tổng số attempts: hai tầng retry có thể nhân số lần gọi dịch vụ bên ngoài, tăng tải và làm cạn tài nguyên khi hệ thống đang lỗi.
+Do not add a `RetryTemplate` inside a processor **and** enable step-level retry for the same exception without accounting for total attempts: two stacked retry layers can multiply external service calls, increase load, and exhaust resources while the system is already degraded.
 
-## 3. Luồng quyết định sau khi retry thất bại
+## 3. Decision Flow After Retries Fail
 
 ~~~mermaid
 flowchart TD
-    A["Read / Process / Write"] --> B{"Có exception?"}
-    B -- "Không" --> S["Kết quả bình thường"]
-    B -- "Có" --> C{"Exception retryable?"}
-    C -- "Có, còn lượt" --> R["Backoff rồi thử lại"]
+    A["Read / Process / Write"] --> B{"Exception thrown?"}
+    B -- "No" --> S["Normal result"]
+    B -- "Yes" --> C{"Is exception retryable?"}
+    C -- "Yes, attempts left" --> R["Backoff then retry"]
     R --> A
-    C -- "Không hoặc hết lượt" --> D{"Có recovery policy hợp lệ?"}
-    D -- "Không" --> F["Propagate error / Step FAILED"]
-    D -- "Skip được và còn budget" --> K["Skip item + SkipListener<br/>quarantine"]
-    D -- "Defer/fallback được phép" --> E["Kết quả có trạng thái rõ<br/>ghi bền vững"]
-    K --> N["Tiếp tục chunk theo policy"]
+    C -- "No or exhausted" --> D{"Valid recovery policy?"}
+    D -- "No" --> F["Propagate error / Step FAILED"]
+    D -- "Skippable & budget left" --> K["Skip item + SkipListener<br/>quarantine"]
+    D -- "Defer/fallback allowed" --> E["Explicit stateful result<br/>persisted durably"]
+    K --> N["Continue chunk per policy"]
     E --> N
 ~~~
 
-Sơ đồ mô tả các **lựa chọn thiết kế**, không có nghĩa tất cả nhánh đều do một API duy nhất quyết định. Trong Spring Batch, retry/skip có thể gây rollback và tái thực thi chunk trước khi phân loại item. Với `RetryTemplate` được gọi thủ công, recovery callback trả kết quả hoặc ném lỗi theo logic ứng dụng.
+This diagram depicts **design choices**, meaning not every branch is governed by a single API. In Spring Batch, retry/skip can trigger rollbacks and chunk re-execution before classifying an item. With a manually invoked `RetryTemplate`, the recovery callback returns a value or throws an exception per application logic.
 
-### Phân biệt retry với restart
+### Distinguishing Retry from Restart
 
-- **Retry**: thử lại một thao tác/item/chunk theo chính sách trong một quá trình xử lý; thường có giới hạn số lần và backoff.
-- **Restart**: khởi tạo `JobExecution` mới cho **cùng `JobInstance`** sau thất bại/dừng; dùng `JobRepository` và `ExecutionContext` để khôi phục.
-- **Recovery**: quyết định kết quả thay thế, hoãn xử lý hoặc thất bại khi retry không còn hiệu quả.
-- **Replay/reprocess**: xử lý lại dữ liệu đã skip/defer hoặc dữ liệu nghiệp vụ cần sửa, có thể bằng **workflow riêng** chứ không nhất thiết bằng restart job cũ.
+- **Retry:** re-attempting an operation/item/chunk per policy within a single execution; usually bounded by attempt count and backoff.
+- **Restart:** creating a new `JobExecution` for the **same `JobInstance`** after failure/stop; uses `JobRepository` and `ExecutionContext` to resume.
+- **Recovery:** deciding an alternative outcome, deferring processing, or failing when retry is no longer effective.
+- **Replay/reprocess:** reprocessing skipped/deferred data or fixed business records, often via a **separate workflow** rather than restarting the old job.
 
-Một worker có thể đã retry ba lần rồi thất bại; sau khi vận hành restart job, worker lại xử lý công việc đó. Vì vậy **giới hạn retry trong một lần thực thi không phải ngân sách attempts xuyên toàn bộ lịch sử JobInstance**.
+A worker may retry three times and fail; after operations restarts the job, the worker processes that work again. Hence **a single-execution retry limit is not an attempt budget across the entire `JobInstance` history**.
 
-## 4. Kịch bản A — Hết retry và fail step
+## 4. Scenario A — Exhaust Retries and Fail the Step
 
-Đối với lỗi hạ tầng nghiêm trọng hoặc bước có yêu cầu **không được thiếu một item**, fail là lựa chọn bảo thủ và thường an toàn hơn tạo một kết quả giả.
+For serious infrastructure errors or steps requiring **no missing items**, failing is the conservative choice and is usually safer than fabricating a fallback result.
 
-Ví dụ fault-tolerant chunk step Spring Batch 5.x:
+Spring Batch 5.x fault-tolerant chunk step example:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -128,25 +128,25 @@ Step criticalImportStep(
 }
 ~~~
 
-`InputOrder` và `OutputOrder` là kiểu dữ liệu do ứng dụng định nghĩa. Ví dụ lược bỏ `@Configuration` và các imports bean. `retryLimit(3)` thể hiện giới hạn retry trong chính sách của step; hãy kiểm thử số lần gọi thực tế theo loại lỗi, giai đoạn chunk và phiên bản được dùng thay vì suy diễn rằng mọi reader/writer đều có cùng số lần gọi.
+`InputOrder` and `OutputOrder` are application-defined types. The example omits `@Configuration` and bean imports. `retryLimit(3)` expresses the retry limit in the step policy; test actual invocation counts by error type, chunk phase, and version used rather than assuming every reader/writer sees the exact same call count.
 
-Ở đây **không cấu hình skip** `TransientDataAccessException`. Khi lỗi DB tiếp diễn vượt khả năng retry, step có thể `FAILED` thay vì nuốt lỗi. Operator xác định nguyên nhân, sửa kết nối/tài nguyên rồi restart job nếu đủ điều kiện.
+Notice `TransientDataAccessException` is **not configured for skip** here. When DB errors persist beyond retries, the step can transition to `FAILED` instead of swallowing errors. Operators diagnose the root cause, fix connectivity/resources, and restart the job if eligible.
 
-**Tránh** cấu hình `skip(TransientDataAccessException.class)` chỉ để job hoàn thành: lỗi database không nói rằng một item nghiệp vụ sai; skip có thể làm mất hàng loạt bản ghi hợp lệ.
+**Avoid** configuring `skip(TransientDataAccessException.class)` just to make the job complete: a database error does not mean a business item is invalid; skipping can drop huge numbers of valid records.
 
-### Khi nào cách fail đúng hơn fallback?
+### When Is Failing Better Than Fallback?
 
-| Hoạt động | Vì sao nên fail khi không biết kết quả |
+| Activity | Why Failing Is Right When Outcome Is Unknown |
 | --- | --- |
-| Ghi ledger tài chính | Không được coi giao dịch đã ghi nếu chưa xác nhận commit |
-| Thanh toán qua API | Timeout có thể là trạng thái *không rõ*, phải reconcile bằng idempotency key |
-| Cập nhật dữ liệu bắt buộc | Thiếu item vi phạm invariant của output |
-| Thay đổi schema/permission DB | Retry liên tục hoặc skip không sửa được lỗi gốc |
-| Dữ liệu nguồn bị sai hàng loạt | Cần dừng và xác minh chất lượng đầu vào |
+| Writing financial ledgers | Never treat a transaction as recorded without confirmed commit |
+| API payments | Timeouts may leave state *unknown*; must reconcile via idempotency key |
+| Mandatory data updates | Missing items violate output invariants |
+| DB schema/permission changes | Retrying repeatedly or skipping will not fix the root error |
+| Widespread corrupt source data | Must halt and verify input quality |
 
-## 5. Kịch bản B — Sau retry, skip item khi được phép
+## 5. Scenario B — After Retry, Skip the Item When Allowed
 
-Một số lỗi ban đầu có thể retry nhưng sau khi dùng hết attempts, nghiệp vụ cho phép **bỏ qua một item**. Khi đó có thể cấu hình exception nằm trong cả retry và skip policy:
+Some errors are initially retryable, yet once attempts are exhausted, the business permits **dropping a single item**. In that case, the exception can be configured in both retry and skip policies:
 
 ~~~java
 .faultTolerant()
@@ -157,35 +157,35 @@ Một số lỗi ban đầu có thể retry nhưng sau khi dùng hết attempts,
 .listener(skipListener)
 ~~~
 
-Đây là **đoạn cấu hình bổ sung trong step builder**, không phải bean độc lập. `PartnerTemporaryException` là exception ứng dụng; `skipListener` triển khai `SkipListener<I,O>` tương ứng.
+This is an **additional builder snippet within a step builder**, not a standalone bean. `PartnerTemporaryException` is an application exception; `skipListener` implements the corresponding `SkipListener<I,O>`.
 
-Trong đường xử lý được hỗ trợ, sau khi retry không còn khả năng tiếp tục, lỗi có thể được **skip** nếu classifier cho phép và `skipLimit` chưa hết. Nếu lỗi không skippable hoặc đã vượt ngưỡng, step thất bại. Hành vi chi tiết ở đọc/xử lý/ghi và transaction cần được kiểm thử, nhất là khi writer có thể rollback chunk nhiều lần.
+In supported execution paths, once retries can no longer continue, the error can be **skipped** if the classifier allows it and `skipLimit` is not exhausted. If the error is not skippable or the threshold is exceeded, the step fails. Exact behavior across read/process/write and transactions must be tested, especially since a writer may roll back chunks multiple times.
 
-### Vì sao không phải mọi lỗi hết retry đều được skip?
+### Why Shouldn't Every Retry-Exhausted Error Be Skipped?
 
-Giả sử dịch vụ enrichment mất kết nối trong 30 phút. Nếu mỗi worker đều skip hàng chục nghìn order vì timeout, job có thể báo `COMPLETED` nhưng dữ liệu downstream thiếu gần như toàn bộ enrichment. Một giới hạn nhỏ **theo worker StepExecution** chỉ là một hàng rào, không phải cam kết chất lượng cho toàn job.
+Suppose an enrichment service loses connectivity for 30 minutes. If every worker skips tens of thousands of orders due to timeouts, the job may report `COMPLETED` while downstream data lacks nearly all enrichment. A small limit **per worker `StepExecution`** is only one guardrail, not a job-wide quality guarantee.
 
-Khi chọn skip, cần:
+When choosing skip, ensure:
 
-- Exception thể hiện lỗi **được phép bỏ item**, không chỉ là lỗi hệ thống chung.
-- `skipLimit` phù hợp với số item của worker và tổng mức chấp nhận của job.
-- `SkipListener` ghi đúng source ID, phase và reason vào quarantine.
-- Có cách sửa/replay các item đã skip, kể cả ở partition `COMPLETED`.
-- Có đối soát số business keys đủ điều kiện và số đã thực sự xử lý.
+- The exception represents an error **eligible to drop an item**, not just a generic system failure.
+- `skipLimit` matches worker item volume and job-wide tolerance.
+- `SkipListener` writes accurate source ID, phase, and reason to quarantine.
+- There is a way to fix/replay skipped items, including from `COMPLETED` partitions.
+- Eligible business keys are reconciled against actually processed items.
 
-### Skip và filter khác nhau
+### Skip and Filter Are Different
 
-Nếu `ItemProcessor.process(item)` trả `null`, Spring Batch xem item là **filtered**, không phải skipped. `filterCount` tăng, **`SkipListener` không được gọi** vì không có exception được skip.
+If `ItemProcessor.process(item)` returns `null`, Spring Batch treats the item as **filtered**, not skipped. `filterCount` increments, and **`SkipListener` is not invoked** because no exception was skipped.
 
-Không nên chuyển mọi kết quả thất bại thành `null` sau khi retry hết lượt. Cách này biến một lỗi không xử lý được thành filter “hợp lệ” và có thể che mất dữ liệu bị loại.
+Do not convert every failed result into `null` after retries are exhausted. That turns an unhandled failure into a "valid" filter and can silently lose dropped data.
 
-## 6. Kịch bản C — Dùng RecoveryCallback của Spring Retry
+## 6. Scenario C — Using Spring Retry's `RecoveryCallback`
 
-Khi ứng dụng thật sự muốn **trả về một kết quả dự phòng có trạng thái rõ**, có thể sử dụng `RetryTemplate` với `RecoveryCallback<T>` của **Spring Retry**.
+When an application genuinely wants to **return an explicit stateful fallback result**, it can use `RetryTemplate` with Spring Retry's `RecoveryCallback<T>`.
 
-Ví dụ: processor tra cứu nhóm khách hàng từ dịch vụ chỉ-đọc. Nếu dịch vụ không sẵn sàng sau các attempts, hệ thống được phép **lưu một bản ghi `DEFERRED`** thay vì đoán nhóm khách hàng. Một quy trình độc lập sẽ xử lý lại các bản DEFERRED khi dịch vụ phục hồi.
+For example, a processor looks up customer segments from a read-only service. If the service remains unavailable after attempts, the system is permitted to **persist a `DEFERRED` record** rather than guessing a segment. An independent process will reprocess `DEFERRED` records once the service recovers.
 
-### 6.1. Cấu hình RetryTemplate có giới hạn và backoff
+### 6.1. Configuring `RetryTemplate` with Limits and Backoff
 
 ~~~java
 import java.util.Map;
@@ -199,7 +199,7 @@ import org.springframework.retry.support.RetryTemplate;
 RetryTemplate partnerRetryTemplate() {
     RetryTemplate template = new RetryTemplate();
 
-    // Chỉ retry exception được xác định là lỗi tạm thời.
+    // Only retry exceptions identified as transient errors.
     SimpleRetryPolicy retryPolicy = new SimpleRetryPolicy(
             3,
             Map.of(PartnerTemporaryException.class, true));
@@ -215,9 +215,9 @@ RetryTemplate partnerRetryTemplate() {
 }
 ~~~
 
-Các giá trị **3 attempts, 200 ms và 2 giây** chỉ minh họa. `SimpleRetryPolicy` của Spring Retry tính giới hạn `maxAttempts` theo **số attempts tối đa gồm lần gọi đầu**, nhưng cần đo số lời gọi thật nếu kết hợp các tầng retry khác. Không nên đặt backoff quá lớn trong hàng nghìn worker khiến thread bị chiếm giữ lâu; hãy cân nhắc timeout, circuit breaker và điều phối công việc deferred.
+Values like **3 attempts, 200 ms, and 2 seconds** are illustrative only. Spring Retry's `SimpleRetryPolicy` counts `maxAttempts` as **maximum attempts including the initial call**, though you should measure real invocation counts if combined with other retry layers. Avoid overly long backoffs across thousands of workers that tie up threads; consider timeouts, circuit breakers, and deferred work orchestration.
 
-Trong Gradle, ứng dụng cần có thư viện Spring Retry tương thích:
+In Gradle, the application needs a compatible Spring Retry library:
 
 ~~~groovy
 dependencies {
@@ -225,9 +225,9 @@ dependencies {
 }
 ~~~
 
-Nếu ứng dụng đã nhận được Spring Retry thông qua dependency quản lý sẵn, không cần khai báo lại phiên bản thủ công trái với dependency management. Ví dụ hướng tới Spring Batch 5.x / Spring Retry tương thích; cấu hình package có thể khác khi dùng phiên bản lớn khác.
+If the application already inherits Spring Retry via managed dependencies, do not manually declare a conflicting version. Examples target Spring Batch 5.x / compatible Spring Retry; package configurations may vary across major versions.
 
-### 6.2. Định nghĩa đầu ra không che thất bại
+### 6.2. Defining Output Without Hiding Failures
 
 ~~~java
 public record InputOrder(String sourceId, String customerId) {}
@@ -258,9 +258,9 @@ public record EnrichmentDecision(
 }
 ~~~
 
-`DEFERRED` là **trạng thái nghiệp vụ công khai**, không phải tương đương `COMPLETED` của bản ghi đầu ra. Một hệ thống downstream chỉ chấp nhận `READY` phải chặn các bản ghi deferred cho tới khi được xử lý bù thành công.
+`DEFERRED` is an **explicit business state**, not equivalent to `COMPLETED` for an output record. Any downstream system accepting only `READY` must gate deferred records until they are successfully compensated.
 
-### 6.3. Processor có RecoveryCallback
+### 6.3. Processor with `RecoveryCallback`
 
 ~~~java
 import org.springframework.batch.item.ItemProcessor;
@@ -283,8 +283,8 @@ public final class PartnerEnrichmentProcessor
     public EnrichmentDecision process(InputOrder input) {
         return retryTemplate.execute(
                 context -> {
-                    // Chỉ gọi API đọc dữ liệu. Timeout được phân loại
-                    // thành PartnerTemporaryException bởi client.
+                    // Only call read-only lookup API. Timeouts are classified
+                    // as PartnerTemporaryException by the client.
                     String segment =
                             partnerClient.lookupSegment(input.customerId());
                     return EnrichmentDecision.ready(input, segment);
@@ -292,24 +292,24 @@ public final class PartnerEnrichmentProcessor
                 context -> {
                     Throwable last = context.getLastThrowable();
                     if (!(last instanceof PartnerTemporaryException)) {
-                        // Không biến lỗi dữ liệu, bug hay lỗi bảo mật
-                        // thành DEFERRED.
+                        // Do not turn data errors, bugs, or security errors
+                        // into DEFERRED.
                         throw new IllegalStateException(
-                                "Recovery không cho phép loại lỗi này", last);
+                                "Recovery not permitted for this error type", last);
                     }
-                    // Không ghi API/quarantine ngoài transaction ở đây.
-                    // Writer sẽ lưu DEFERRED bền vững theo sourceId.
+                    // Do not write external API/quarantine outside transaction here.
+                    // The writer will persist DEFERRED durably by sourceId.
                     return EnrichmentDecision.deferred(input);
                 });
     }
 }
 ~~~
 
-`PartnerClient` và `PartnerTemporaryException` là contract/exception minh họa do ứng dụng định nghĩa. `RetryTemplate.execute(retryCallback, recoveryCallback)` là **lời gọi do processor chủ động thực hiện**; khi hết retry theo policy và chuyển sang recovery, callback trả về một `EnrichmentDecision` hoặc ném exception.
+`PartnerClient` and `PartnerTemporaryException` are illustrative application-defined contracts/exceptions. `RetryTemplate.execute(retryCallback, recoveryCallback)` is an **explicit call made by the processor**; when retries exhaust under policy and transition to recovery, the callback returns an `EnrichmentDecision` or throws an exception.
 
-**Trường hợp lỗi không retryable:** Không được mặc nhiên cho mọi exception đi qua recovery giống nhau. Đoạn code kiểm tra `last` nhằm không đổi lỗi programming/authorization/schema thành trạng thái deferred. Cũng có thể thiết kế recovery policy riêng theo phân loại lỗi, nhưng phải kiểm thử đúng logic khi template không cho phép retry.
+**Non-retryable errors:** Do not route every exception through the same recovery path. The code checks `last` so programming/authorization/schema bugs are never turned into a deferred state. You can also design exception-specific recovery policies, but test the behavior when the template disallows retries.
 
-### 6.4. Writer phải lưu DEFERRED thật sự
+### 6.4. The Writer Must Actually Persist `DEFERRED`
 
 ~~~text
 InputOrder ORDER-1001
@@ -317,93 +317,93 @@ InputOrder ORDER-1001
        v
 PartnerEnrichmentProcessor
        |
-       +-- READY ----------> Writer: ghi kết quả enrichment hợp lệ
+       +-- READY ----------> Writer: persist valid enrichment result
        |
-       +-- DEFERRED -------> Writer: ghi trạng thái chờ xử lý
-                                      + sourceId ổn định
-                                      + reason/nextRetryAt nếu cần
+       +-- DEFERRED -------> Writer: persist pending recovery state
+                                      + stable sourceId
+                                      + reason/nextRetryAt if needed
                                       + unique business key
-                                      + transactional outbox nếu phát message
+                                      + transactional outbox if publishing messages
 ~~~
 
-Giả sử writer dùng một bảng `enrichment_results` có khóa duy nhất `(source_version, source_id)`. Khi nhận `DEFERRED`, nó phải **upsert có kiểm soát** trạng thái chờ; khi nhận `READY`, nó lưu kết quả enrichment. Quy tắc chuyển trạng thái `DEFERRED → READY` cần bảo vệ bằng transaction/optimistic locking nếu nhiều worker hoặc replay cùng cập nhật.
+Suppose the writer uses an `enrichment_results` table with unique key `(source_version, source_id)`. Upon receiving `DEFERRED`, it must perform a **controlled upsert** of the pending state; upon receiving `READY`, it stores the enrichment result. Transitions `DEFERRED → READY` should be guarded by transactions/optimistic locking if multiple workers or replays update concurrently.
 
-**Không** chỉ `return EnrichmentDecision.deferred(...)` mà không có writer xử lý trạng thái đó. Nếu writer âm thầm bỏ qua DEFERRED, job có thể hoàn thành mà không còn dấu vết công việc cần làm. Recovery callback cũng không có cam kết rằng transaction chunk sẽ commit: nếu writer rollback, processor có thể được gọi lại và đường recovery có thể xuất hiện lại.
+**Do not** simply `return EnrichmentDecision.deferred(...)` without a writer that handles that state. If the writer silently drops `DEFERRED`, the job may finish with no trace of remaining work. Nor does a recovery callback guarantee the chunk transaction will commit: if the writer rolls back, the processor may be called again and the recovery path re-triggered.
 
-### DEFERRED không phải Batch skip
+### `DEFERRED` Is Not a Batch Skip
 
-Trong ví dụ trên, processor **trả về một output item**, không ném exception cuối cùng cho fault-tolerant step. Vì thế:
+In the example above, the processor **returns an output item** rather than throwing a final exception to the fault-tolerant step. Therefore:
 
-- Không tự động tăng `processSkipCount`.
-- `SkipListener.onSkipInProcess` không tự được gọi.
-- Output có thể được tính vào các chỉ số xử lý/ghi theo hành vi writer.
-- Muốn biết tổng item chưa enrichment, phải có metric **`deferredCount` hoặc số dòng DEFERRED** ở tầng nghiệp vụ.
+- `processSkipCount` does not automatically increment.
+- `SkipListener.onSkipInProcess` is not automatically invoked.
+- The output may count toward processed/written metrics depending on writer behavior.
+- To know how many items lack enrichment, track a business-level **`deferredCount` metric or count of `DEFERRED` rows**.
 
-Đây là khác biệt quan trọng giữa **recovery trả một giá trị có ý nghĩa nghiệp vụ** và **skip một item** trong Spring Batch.
+This is a key difference between **recovery returning a business-meaningful value** and **skipping an item** in Spring Batch.
 
-## 7. RecoveryCallback không thay thế transaction và idempotency
+## 7. `RecoveryCallback` Does Not Replace Transactions and Idempotency
 
-Một callback chỉ biết kết quả từ các lần gọi mà ứng dụng **quan sát được**. Trong hệ thống phân tán, timeout không chứng minh lệnh bên ngoài chưa thành công.
+A callback only knows the outcomes of calls the application **observed**. In distributed systems, a timeout does not prove an external command failed to execute.
 
-### Nếu API có tác dụng phụ
+### If an API Has Side Effects
 
-Giả sử worker gọi API thanh toán:
+Suppose a worker calls a payment API:
 
 ~~~text
-Gửi charge(orderId=123, idempotencyKey=PAY-123)
+Send charge(orderId=123, idempotencyKey=PAY-123)
        |
-       +-- Hệ thống nhận đã xử lý thành công
+       +-- Receiving system processed it successfully
        |
-       +-- Phản hồi bị mất do timeout
+       +-- Response lost due to timeout
        |
-       +-- Retry hoặc recovery không biết trạng thái thật
+       +-- Retry or recovery does not know true status
 ~~~
 
-Sai lầm là recoverer đánh dấu `FAILED` rồi gửi một yêu cầu thanh toán mới với **idempotency key khác**, dẫn tới nguy cơ thu tiền hai lần. Cần truy vấn trạng thái theo **cùng một idempotency key**, có cơ chế reconciliation hoặc chuyển sang `UNKNOWN/PENDING_CONFIRMATION` thay vì khẳng định thành công/thất bại không có bằng chứng.
+It is a mistake for a recoverer to mark `FAILED` and issue a new payment request with a **different idempotency key**, risking double-charging. You must query status using the **same idempotency key**, reconcile, or transition to `UNKNOWN/PENDING_CONFIRMATION` rather than asserting success/failure without proof.
 
-### So sánh hai loại lời gọi bên ngoài
+### Comparing Two Types of External Calls
 
-| Loại thao tác | Recovery phù hợp | Cảnh báo |
+| Operation Type | Suitable Recovery | Warning |
 | --- | --- | --- |
-| API tra cứu dữ liệu chỉ đọc | Có thể defer hoặc dùng fallback được duyệt | Cần biết kết quả còn hợp lệ trong bao lâu |
-| Ghi ledger hoặc thanh toán | Fail hoặc trạng thái **chưa xác định** để reconcile | Không tạo lần ghi mới tùy ý sau timeout |
-| Gửi email/thông báo | Outbox với dedupe key, trạng thái chờ giao | “Đã gửi” có thể khác “đã nhận” |
-| Đọc file/input bất biến | Retry nếu transient I/O, sau đó fail/quarantine theo rule | Không bỏ qua vùng dữ liệu quan trọng |
-| Database tạm mất kết nối | Retry có giới hạn, sau đó fail bước | Không skip item hợp lệ vì lỗi hạ tầng |
+| Read-only lookup API | Can defer or use approved fallback | Know how long cached/fallback results remain valid |
+| Ledger write or payment | Fail or set **unknown** state to reconcile | Do not arbitrarily issue a new write after timeout |
+| Sending email/notification | Outbox with dedupe key, pending delivery status | "Sent" can differ from "received" |
+| Reading immutable files/inputs | Retry transient I/O, then fail/quarantine per rule | Never silently omit critical data ranges |
+| Temporary database disconnect | Bounded retry, then fail step | Do not skip valid items due to infrastructure errors |
 
-### Ba mức bảo vệ thường cần phối hợp
+### Three Layers of Protection Often Needed Together
 
-1. **Identity:** `jobInstance + sourceVersion + businessId + operation` hoặc key nghiệp vụ phù hợp, ổn định qua retry/restart.
-2. **Durability:** Trạng thái `DEFERRED`/outbox/quarantine phải commit cùng transaction thích hợp với kết quả nghiệp vụ.
-3. **Replay safety:** Consumer và writer có unique constraint, idempotency và luật chuyển trạng thái cho trường hợp hai worker cùng nhìn thấy một item.
+1. **Identity:** `jobInstance + sourceVersion + businessId + operation` or an appropriate business key, stable across retries/restarts.
+2. **Durability:** `DEFERRED`/outbox/quarantine state must commit in the matching transaction alongside business outcomes.
+3. **Replay safety:** Consumers and writers enforce unique constraints, idempotency, and state-transition rules in case two workers see the same item.
 
-Một biến `AtomicInteger` hoặc `ConcurrentHashMap` trong JVM không thay thế khóa bền vững khi worker nằm ở nhiều process/container.
+An in-JVM `AtomicInteger` or `ConcurrentHashMap` cannot replace durable keys when workers run across multiple processes/containers.
 
-## 8. Recovery khi lỗi nằm ở ItemReader, ItemProcessor hay ItemWriter
+## 8. Recovery When Errors Occur in `ItemReader`, `ItemProcessor`, or `ItemWriter`
 
-| Giai đoạn | Đặc thù | Lựa chọn thường phù hợp |
+| Phase | Characteristics | Usually Suitable Choice |
 | --- | --- | --- |
-| **Read** | Có thể chưa dựng được item; reader giữ cursor/offset | Retry lỗi I/O transient, fail nếu checkpoint không tin cậy; skip lỗi parse riêng lẻ nếu nghiệp vụ cho phép |
-| **Process** | Có input item để giữ correlation ID | Retry tra cứu tạm thời; sau hết lượt có thể defer output hoặc skip validation theo policy |
-| **Write** | Writer xử lý cả chunk, có transaction hoặc side effect | Retry có idempotency, rollback đúng; fail/reconcile nếu kết quả bên ngoài chưa rõ |
+| **Read** | Item may not be constructed yet; reader holds cursor/offset | Retry transient I/O errors, fail if checkpoint is unreliable; skip isolated parse errors if business permits |
+| **Process** | Input item exists to preserve correlation ID | Retry transient lookups; after exhaustion, defer output or skip validation per policy |
+| **Write** | Writer handles entire chunk, with transactions or side effects | Retry with idempotency, proper rollback; fail/reconcile if external outcome is unclear |
 
-### Read recovery cần biết item nào?
+### What Does Read Recovery Need to Identify?
 
-Nếu một `FlatFileItemReader` không parse được dòng 421, `FlatFileParseException` có thể giúp nhận diện file và số dòng. Nếu kết nối reader JDBC lỗi, exception thường **không** đồng nghĩa một business item cụ thể bị sai. Không tạo một “read recovery” xóa ngẫu nhiên record cuối rồi tiếp tục nếu nguồn/offset chưa chắc chắn.
+If a `FlatFileItemReader` fails to parse line 421, `FlatFileParseException` can help identify the file and line number. If a JDBC reader loses its connection, the exception usually **does not** mean a specific business item is bad. Do not build a "read recovery" that arbitrarily drops the last record and continues when source/offset state is uncertain.
 
-### Process recovery có thể che mất dữ liệu
+### Process Recovery Can Hide Missing Data
 
-Nếu recoverer trả `null` từ `ItemProcessor`, Batch xem đó là **filter**. Đây có thể là lựa chọn đúng nếu rule nghiệp vụ chủ động loại item, nhưng không phù hợp khi cần báo cáo “dịch vụ enrichment lỗi, sẽ xử lý lại”.
+If a recoverer returns `null` from `ItemProcessor`, Batch treats it as a **filter**. That may be right when business rules intentionally exclude an item, but wrong when you need to report "enrichment service failed, will reprocess."
 
-Nên trả một đối tượng **`DEFERRED` có identity rõ**, hoặc ném lỗi để Batch skip/fail theo chính sách đã thiết kế.
+Instead, return a **`DEFERRED` object with explicit identity**, or throw an error for Batch to skip/fail per designed policy.
 
-### Write recovery có thể lặp tác dụng phụ
+### Write Recovery Can Repeat Side Effects
 
-Trong chunk-oriented step, `ItemWriter` có thể được gọi lại sau rollback để thử cô lập item lỗi. Recovery ở tầng writer không được tự coi một request đã xử lý nếu không có xác nhận. Tác dụng phụ ngoài transaction, ví dụ API/S3/Kafka, cần được thiết kế idempotent; không giả định một lần `write(...)` tương đương một lần commit bền vững.
+In a chunk-oriented step, `ItemWriter` may be re-invoked after rollback to isolate a faulty item. Writer-level recovery must not assume a request succeeded without confirmation. External non-transactional side effects such as APIs/S3/Kafka must be designed idempotently; do not equate one `write(...)` call with one durable commit.
 
-## 9. Retry exhausted dưới góc nhìn StepExecution và JobRepository
+## 9. Retry Exhaustion from the `StepExecution` and `JobRepository` Perspective
 
-`JobRepository` theo dõi `JobInstance`, `JobExecution`, `StepExecution`, status, counters và checkpoint. Với một worker fault-tolerant:
+`JobRepository` tracks `JobInstance`, `JobExecution`, `StepExecution`, statuses, counters, and checkpoints. For a fault-tolerant worker:
 
 ~~~text
 Worker StepExecution: ordersWorker:range-0003
@@ -415,22 +415,22 @@ Worker StepExecution: ordersWorker:range-0003
   ExecutionContext   = checkpoint + input range
 ~~~
 
-**Không có một counter mặc định duy nhất luôn biểu diễn “số item đã chạy recovery callback thành công”** cho mọi kiểu recovery ứng dụng. Nếu dùng `RetryTemplate` trong processor, hãy tạo metric riêng:
+**There is no single default counter that always represents "items successfully handled by an application recovery callback"** across all recovery styles. If using `RetryTemplate` in a processor, define dedicated metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `partner_retry_attempts_total` | Số attempts gọi dịch vụ; cân nhắc không gắn business ID làm metric label |
-| `partner_retry_exhausted_total` | Số lần một lời gọi đến trạng thái không tiếp tục retry |
-| `enrichment_deferred_total` | Số quyết định DEFERRED được ghi nhận; cần phân biệt attempt và item unique |
-| `enrichment_deferred_pending` | Số bản ghi chờ còn tồn tại trong durable store |
-| `enrichment_recovered_total` | Số bản DEFERRED đã được xử lý thành READY |
-| `batch_step_rollback_count` | Chỉ báo rollback tại Batch worker, không đồng nhất số retries |
+| `partner_retry_attempts_total` | Service call attempts; avoid attaching business IDs as metric labels |
+| `partner_retry_exhausted_total` | Times a call reached a state where retries stopped |
+| `enrichment_deferred_total` | Recorded `DEFERRED` decisions; distinguish attempts vs. unique items |
+| `enrichment_deferred_pending` | Pending records remaining in durable store |
+| `enrichment_recovered_total` | `DEFERRED` records resolved to `READY` |
+| `batch_step_rollback_count` | Batch worker rollback indicator; not identical to retry counts |
 
-Tách **số attempts** với **số business item duy nhất**. Một item bị retry ba lần trong lần chạy đầu và lại chạy ở lần restart có thể làm metric attempts tăng nhiều hơn số item thực.
+Separate **attempt counts** from **unique business items**. An item retried three times in the first run and processed again on restart can push attempt metrics much higher than the actual item count.
 
-### Restart khi retry đã hết
+### Restarting After Retries Were Exhausted
 
-Giả sử partition A `COMPLETED`, partition B `FAILED` do hết retry, partition C `COMPLETED`:
+Suppose partition A is `COMPLETED`, partition B is `FAILED` due to retry exhaustion, and partition C is `COMPLETED`:
 
 ~~~mermaid
 sequenceDiagram
@@ -438,57 +438,57 @@ sequenceDiagram
     participant J as JobRepository
     participant S as StepExecutionSplitter
     participant W as Worker B
-    O->>J: Restart cùng JobInstance
-    S->>J: Đối chiếu status và context các partition
+    O->>J: Restart same JobInstance
+    S->>J: Check partition statuses and contexts
     J-->>S: A,C COMPLETED; B FAILED
-    S-->>W: Chạy lại partition B nếu được chọn
-    W->>W: Đọc checkpoint / thực thi lại
-    W->>J: Ghi counters, context, status mới
+    S-->>W: Rerun partition B if selected
+    W->>W: Read checkpoint / re-execute
+    W->>J: Persist new counters, context, status
 ~~~
 
-Trong restart, có thể có `JobExecution` và `StepExecutionId` mới, nhưng **partition key → input** phải giữ ổn định. `RetryContext` trong RAM của lần gọi `RetryTemplate` không phải bản lưu attempts bền vững xuyên process crash. Nếu cần giới hạn **tổng số lần giao dịch ngoài** qua tất cả restart, phải lưu budget ở một ledger bền vững, không chỉ dựa vào `retryLimit` từng lần thực thi.
+During restart, a new `JobExecution` and `StepExecutionId` may be created, but **partition key → input** must remain stable. An in-memory `RetryContext` from a `RetryTemplate` call is not a durable attempt log across process crashes. If you need to cap **total external transactions** across all restarts, store the budget in a durable ledger rather than relying solely on single-run `retryLimit`.
 
-## 10. Partitioning: một lỗi remote có thể khuếch đại thế nào?
+## 10. Partitioning: How Can One Remote Failure Amplify?
 
-Trong local/remote partitioning, nhiều worker cùng gặp một dịch vụ đang lỗi:
+In local/remote partitioning, multiple workers encounter the same failing service simultaneously:
 
 ~~~text
-8 worker đồng thời
-  × 3 attempts mỗi item
-  × 200 item đang cần enrichment
-  = tối đa 4.800 lời gọi theo ví dụ giả định
-    nếu tất cả đều thử đủ số lượt trong cửa sổ quan sát
+8 concurrent workers
+  × 3 attempts per item
+  × 200 items needing enrichment
+  = up to 4,800 calls in this hypothetical example
+    if all exhaust every attempt within the observation window
 ~~~
 
-Đây là **phép minh họa sức ép**, không phải công thức dự báo throughput. Nếu có **retry cả ở step** ngoài `RetryTemplate` của processor, số lời gọi còn có thể tăng thêm; rollback làm xử lý lại chunk cũng có thể gây lặp. Điều phối chỉ dựa vào `gridSize` không đảm bảo giới hạn tốc độ đến API ngoài.
+This is a **pressure illustration**, not a throughput formula. If **step-level retry** also wraps the processor's `RetryTemplate`, call volume can multiply further; chunk rollbacks causing reprocessing can also repeat calls. Coordinating solely via `gridSize` does not rate-limit external APIs.
 
-### Guardrails nên có
+### Recommended Guardrails
 
-- **Timeout rõ ràng:** Client HTTP/database phải có connect/read timeout. Không để một attempt treo vô hạn.
-- **Backoff có giới hạn:** Tránh retry dồn dập. Với nhiều worker, cân nhắc jitter để tránh cùng thức dậy tại một thời điểm.
-- **Circuit breaker hoặc quota:** Khi downstream thực sự không sẵn sàng, giảm requests mới và chuyển sang trạng thái defer/fail có kiểm soát.
-- **Concurrency bound:** Giới hạn số worker gọi cùng dịch vụ; thread pool, semaphore hoặc rate limiter có scope phù hợp với hạ tầng.
-- **Retry budget xuyên nhiều pod:** Nếu là quota nghiệp vụ hoặc downstream quota nghiêm ngặt, cần giải pháp phân tán; `AtomicInteger` trong một JVM không đủ.
-- **Metric phân tầng:** Có metric attempts, exhausted, deferred, failure, queue depth và latency; phân biệt item unique với retries.
+- **Explicit timeouts:** HTTP/database clients must enforce connect/read timeouts. Never let an attempt hang indefinitely.
+- **Bounded backoff:** Avoid thundering-herd retries. With multiple workers, consider jitter so they do not wake up simultaneously.
+- **Circuit breaker or quota:** When downstream is genuinely down, shed new requests and transition cleanly to controlled defer/fail states.
+- **Concurrency bounds:** Cap workers calling the same service; use thread pools, semaphores, or rate limiters scoped appropriately for the infrastructure.
+- **Multi-pod retry budget:** For strict business or downstream quotas, use a distributed mechanism; an in-JVM `AtomicInteger` is insufficient.
+- **Layered metrics:** Track attempts, exhausted calls, deferred counts, failures, queue depth, and latency; distinguish unique items from retries.
 
-### Local so với remote
+### Local vs. Remote
 
-| Rủi ro | Local partitioning | Remote partitioning |
+| Risk | Local Partitioning | Remote Partitioning |
 | --- | --- | --- |
-| Nhiều worker gọi API đồng thời | Các thread cùng JVM; có thể dùng limiter chung trong process | Nhiều JVM/pod; limiter process-local không đại diện toàn cụm |
-| Recovery state rò giữa partitions | Singleton mutable field hoặc `ThreadLocal` | Tương tự trong từng worker JVM; thêm shared external state |
-| Lặp yêu cầu khi fail | Chunk rollback/restart | Thêm broker redelivery và worker cũ có thể chưa dừng |
-| Dedupe | Unique key ở database/đích | Cùng yêu cầu, cần hiệu lực xuyên JVM |
-| Observability | Thread, StepExecution, DB pool | Bổ sung message ID, consumer, broker lag/ack |
+| Multiple workers calling API simultaneously | Threads in same JVM; can share an in-process limiter | Multiple JVMs/pods; a process-local limiter does not govern the cluster |
+| Recovery state leaking across partitions | Mutable singleton fields or `ThreadLocal` | Same within each worker JVM; plus shared external state |
+| Repeated requests on failure | Chunk rollback/restart | Adds broker redelivery and lingering old workers |
+| Deduplication | Unique keys in database/target | Same requirement, must hold across JVMs |
+| Observability | Threads, StepExecution, DB pool | Plus message ID, consumer, broker lag/acks |
 
-`@StepScope` giúp mỗi worker `StepExecution` có bean có state riêng, nhưng **không** biến một reader stateful trong multi-threaded chunk thành thread-safe và không cung cấp distributed lock cho recovery của các worker từ xa.
+`@StepScope` gives each worker `StepExecution` its own stateful bean, but it does **not** make a stateful reader thread-safe inside a multi-threaded chunk step, nor does it provide distributed locking for remote worker recovery.
 
-## 11. Một thiết kế DEFERRED thực tế cần những bảng/trạng thái nào?
+## 11. What Tables/States Does a Practical `DEFERRED` Design Need?
 
-Nếu nghiệp vụ chấp nhận xử lý enrichment sau, có thể dùng một bảng kết quả và một bảng công việc chờ (hoặc một bảng có đủ cột), ví dụ:
+If the business allows asynchronous enrichment later, you can use a results table and a pending-work table (or one combined table with sufficient columns), for example:
 
 ~~~sql
--- Schema minh họa, cú pháp upsert/locking tùy hệ quản trị CSDL.
+-- Illustrative schema; upsert/locking syntax depends on your RDBMS.
 CREATE TABLE enrichment_results (
     source_version VARCHAR(120) NOT NULL,
     source_id      VARCHAR(160) NOT NULL,
@@ -509,39 +509,39 @@ CREATE TABLE enrichment_recovery_queue (
 );
 ~~~
 
-Một flow có kiểm soát:
+A controlled flow:
 
-1. Writer lưu `DEFERRED` và bản ghi công việc chờ theo `sourceVersion + sourceId` trong transaction phù hợp.
-2. Recovery worker đọc bản ghi chờ đến hạn, **claim** atomically để tránh hai worker cùng xử lý.
-3. Recovery worker gọi partner API với timeout, retry và backoff riêng.
-4. Nếu thành công, cập nhật kết quả sang `READY` và đánh dấu queue `DONE` trong transaction thích hợp.
-5. Nếu vẫn lỗi, tăng attempt count bền vững, đặt `next_retry_at` hoặc đưa vào dead-letter/manual review sau ngưỡng.
-6. Dashboard đối soát `DEFERRED` chưa hoàn thành trước khi publish sang downstream yêu cầu đầy đủ dữ liệu.
+1. Writer persists `DEFERRED` and the pending-work row keyed by `sourceVersion + sourceId` in the matching transaction.
+2. Recovery worker reads due pending rows, **claiming** them atomically so two workers never process the same row.
+3. Recovery worker calls the partner API with its own timeout, retry, and backoff.
+4. On success, update results to `READY` and mark the queue row `DONE` in an appropriate transaction.
+5. On continued failure, durably increment attempt count, set `next_retry_at`, or route to dead-letter/manual review after a threshold.
+6. Dashboard tracks incomplete `DEFERRED` rows before publishing to downstream consumers requiring complete data.
 
-Một API đọc theo identity không tự tạo hiệu ứng trùng, nhưng cập nhật `READY` và phát message có thể bị lặp nếu worker chết giữa commit và acknowledgement. Cần unique key, luật chuyển trạng thái và outbox/inbox nếu phát message ra hệ thống khác.
+A read-only lookup API by identity does not itself create duplicate effects, but updating to `READY` and emitting messages can repeat if a worker crashes between commit and acknowledgement. Enforce unique keys, state-transition rules, and outbox/inbox patterns when publishing to other systems.
 
-**Tránh hai nguồn chân lý mâu thuẫn:** Khi vừa có `enrichment_results` vừa có `enrichment_recovery_queue`, ghi trạng thái phải được phối hợp bằng transaction hoặc thiết kế eventual consistency có reconciliation. Nếu writer chỉ tạo `DEFERRED` nhưng không enqueue, item có thể bị bỏ quên.
+**Avoid conflicting sources of truth:** When both `enrichment_results` and `enrichment_recovery_queue` exist, state writes must be coordinated transactionally or designed with eventual consistency plus reconciliation. If the writer creates `DEFERRED` without enqueueing, items can be forgotten.
 
-## 12. RecoveryCallback phải xử lý ngoại lệ của chính recovery
+## 12. `RecoveryCallback` Must Handle Recovery's Own Failures
 
-Đường recovery cũng có thể thất bại: database quarantine hết dung lượng, transaction rollback, serialized payload lỗi hoặc permission của queue không hợp lệ.
+The recovery path itself can fail: quarantine database out of space, transaction rollback, payload serialization failure, or invalid queue permissions.
 
-Nếu việc ghi công việc chờ là **bắt buộc**, không được nuốt lỗi rồi trả fallback `READY`. Có thể để exception của writer/recovery làm step `FAILED` để người vận hành sửa hạ tầng. Cần bảo đảm không tạo “orphan” — business output nói deferred nhưng durable queue không có item.
+If persisting the pending work is **mandatory**, never swallow the error and return a fallback `READY`. Let the writer/recovery exception mark the step `FAILED` so operators can repair infrastructure. Ensure no "orphans" are created—where business output says deferred yet the durable queue lacks the item.
 
-### Các trường hợp nhất định không được xem là recovery thành công
+### Cases That Must Never Be Treated as Successful Recovery
 
-| Trường hợp | Cách xử lý |
+| Case | How to Handle |
 | --- | --- |
-| Recovery callback trả null khi processor không có chính sách filter | Coi là lỗi thiết kế, không âm thầm bỏ item |
-| Không thể lưu durable DEFERRED | Fail step hoặc giữ một cơ chế ghi bền vững tương đương |
-| Không biết thanh toán đã thành công hay chưa | Reconcile, không tự gửi lệnh mới không idempotent |
-| Source version không xác định | Không replay theo file/offset bất ổn định |
-| Writer dùng side effect ngoài transaction | Idempotency + outbox/reconciliation |
-| Quota retry nghiệp vụ xuyên JobInstance đã hết | Escalate/manual review, không reset khi restart |
+| Recovery callback returns null when processor has no filter policy | Treat as a design bug; never silently drop the item |
+| Unable to durably persist `DEFERRED` | Fail step or use an equivalent durable write mechanism |
+| Unknown whether payment succeeded | Reconcile; do not issue a new non-idempotent command |
+| Unidentified source version | Do not replay by unstable file/offset |
+| Writer has external non-transactional side effects | Idempotency + outbox/reconciliation |
+| Cross-JobInstance business retry quota exhausted | Escalate/manual review; do not reset on restart |
 
-### Lựa chọn khung exception chuẩn
+### Choosing a Clean Exception Hierarchy
 
-Không coi mọi `Exception` là retryable. Nên tạo exception phân tầng:
+Do not treat every `Exception` as retryable. Create layered exceptions:
 
 ~~~java
 public class PartnerTemporaryException extends RuntimeException {
@@ -557,13 +557,13 @@ public class PartnerPermanentException extends RuntimeException {
 }
 ~~~
 
-Chỉ `PartnerTemporaryException` thuộc retry policy trong ví dụ. `PartnerPermanentException` phải được phân loại rõ: fail step, skip theo một policy khác nếu dữ liệu riêng lẻ thực sự không hợp lệ, hoặc xử lý thủ công. Không trả `DEFERRED` vô hạn cho lỗi permanent do lỗi dữ liệu hoặc yêu cầu xác thực sai.
+Only `PartnerTemporaryException` belongs to the retry policy in this example. `PartnerPermanentException` must be classified explicitly: fail the step, skip under a separate policy if an individual record is genuinely invalid, or handle manually. Never return `DEFERRED` indefinitely for permanent errors caused by bad data or invalid credentials.
 
-## 13. Kiểm thử retry exhausted và recoverer
+## 13. Testing Retry Exhaustion and Recoverers
 
-### 13.1. Unit test: hết ba attempts rồi nhận DEFERRED
+### 13.1. Unit Test: Exhaust Three Attempts Then Receive `DEFERRED`
 
-Giả sử service chỉ đọc luôn ném `PartnerTemporaryException`. Có thể kiểm thử `RetryTemplate` riêng không cần chạy toàn bộ batch job:
+Suppose a read-only service always throws `PartnerTemporaryException`. You can test `RetryTemplate` in isolation without launching a full batch job:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -576,7 +576,7 @@ import org.springframework.retry.support.RetryTemplate;
 class PartnerRecoveryTest {
 
     @Test
-    void hetRetryTraVeDeferredKhongTraVeThanhCongGia() {
+    void exhaustedRetriesReturnDeferredNotFakeSuccess() {
         RetryTemplate template = new RetryTemplate();
         template.setRetryPolicy(new SimpleRetryPolicy(3));
 
@@ -603,108 +603,108 @@ class PartnerRecoveryTest {
 }
 ~~~
 
-`SimpleRetryPolicy(3)` ở test là chính sách đơn giản cho **ba attempts tối đa**. `assertInstanceOf` có ở JUnit 5 các phiên bản phù hợp; có thể thay bằng `assertTrue(... instanceof ...)` khi cần. Test không chứng minh bản ghi DEFERRED đã bền vững — phần đó thuộc **writer integration test**.
+`SimpleRetryPolicy(3)` in this test configures a simple policy for **three maximum attempts**. `assertInstanceOf` is available in compatible JUnit 5 versions; replace with `assertTrue(... instanceof ...)` if needed. This test does not prove the `DEFERRED` record is persisted durably—that belongs in a **writer integration test**.
 
-### 13.2. Test trường hợp thành công ở lượt thứ hai
+### 13.2. Testing Success on the Second Attempt
 
 ~~~text
 Attempt #1: PartnerTemporaryException
-Attempt #2: trả "GOLD"
-Kỳ vọng:
-  - Kết quả READY, segment = GOLD
-  - RecoveryCallback không chạy
-  - Số calls là 2
-  - Không ghi bản DEFERRED
+Attempt #2: returns "GOLD"
+Expected:
+  - Result is READY, segment = GOLD
+  - RecoveryCallback does not run
+  - Call count is 2
+  - No DEFERRED record persisted
 ~~~
 
-Test này giúp phát hiện việc recoverer bị gọi quá sớm hoặc code tự bỏ item ngay khi gặp lỗi đầu tiên.
+This test catches bugs where the recoverer is invoked prematurely or code drops the item on the first error.
 
-### 13.3. Ma trận kiểm thử bắt buộc
+### 13.3. Required Test Matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| Thành công ngay lần đầu | Không gọi recovery, không phát sinh retry |
-| Timeout rồi thành công trong ngân sách | Đủ attempts, không defer/skip |
-| Lỗi tạm thời vượt max attempts | Recovery diễn ra đúng policy; trạng thái DEFERRED nếu được duyệt |
-| Lỗi không retryable | Không lặp vô ích, không bị “biến” thành fallback thành công |
-| Recovery callback tự thất bại | Step/transaction xử lý lỗi, không mất công việc |
-| Writer rollback sau khi processor trả DEFERRED | Lần xử lý lại không nhân đôi queue/output |
-| Processor trả null ngoài chủ đích | Test phát hiện filter âm thầm |
-| Kết hợp retry ở template và ở Batch step | Đo **tổng số lời gọi thực** để tránh nhân bội requests |
-| Nhiều partition gọi cùng partner | Không quá tải downstream; metric và limiter hoạt động |
-| Job restart khi worker `FAILED` | Partition key/input/checkpoint giữ nguyên; không giả định budget xuyên lượt |
-| Remote broker redelivery | Duplicate requests không tạo double side effect |
-| DEFERRED được replay | Chuyển trạng thái sang READY đúng một lần theo business key |
-| API trả timeout sau khi đã commit | Reconcile bằng idempotency key; không phát thêm lệnh không an toàn |
-| Partner outage kéo dài | Rate limit, circuit breaker, queue backlog và cảnh báo không bị vô hạn |
+| Succeeds on first attempt | Recovery not called, no retry triggered |
+| Times out then succeeds within budget | Exact attempts, not deferred/skipped |
+| Transient error exceeds max attempts | Recovery runs per policy; `DEFERRED` state if approved |
+| Non-retryable error | No pointless retries, not "converted" into a fake success fallback |
+| Recovery callback itself fails | Step/transaction handles error; no lost work |
+| Writer rolls back after processor returns `DEFERRED` | Reprocessing does not duplicate queue/output rows |
+| Processor unintentionally returns null | Test catches silent filtering |
+| Combined retries in template and Batch step | Measure **total actual calls** to avoid request amplification |
+| Multiple partitions call same partner | Downstream not overloaded; metrics and limiters work |
+| Job restarts after worker `FAILED` | Partition key/input/checkpoint preserved; no assumed cross-run budget |
+| Remote broker redelivery | Duplicate requests produce no double side effects |
+| `DEFERRED` is replayed | Transitions to `READY` exactly once per business key |
+| API times out after committing | Reconcile via idempotency key; no unsafe duplicate command sent |
+| Prolonged partner outage | Rate limits, circuit breakers, queue backlog, and alerts stay bounded |
 
-### 13.4. Integration test cần assert dữ liệu, không chỉ BatchStatus
+### 13.4. Integration Tests Must Assert Data, Not Just `BatchStatus`
 
-Một `JobExecution` có thể `COMPLETED` với nhiều item `DEFERRED` vì đó là kết quả dự kiến theo hợp đồng. Test phải kiểm tra:
+A `JobExecution` can reach `COMPLETED` with many `DEFERRED` items because that is an expected contract outcome. Tests must verify:
 
-- `READY`: những item thành công có dữ liệu enrichment hợp lệ.
-- `DEFERRED`: những item chưa xử lý được có **record bền vững và source key** tương ứng.
-- `FAILED`/`SKIPPED`: phân biệt trạng thái lỗi framework với trạng thái nghiệp vụ.
-- Không có item input “biến mất” nếu hợp đồng yêu cầu mỗi input có một outcome.
-- Khi replay thành công, số `DEFERRED_PENDING` giảm và `READY` tăng đúng.
-- Writer/queue dùng unique key và transaction đủ để chịu rollback/restart.
+- `READY`: successful items contain valid enrichment data.
+- `DEFERRED`: unhandled items have corresponding **durable records and source keys**.
+- `FAILED`/`SKIPPED`: distinguish framework error states from business states.
+- No input item "disappears" if the contract requires every input to have an outcome.
+- When replay succeeds, `DEFERRED_PENDING` decreases and `READY` increases accurately.
+- Writer/queue enforce unique keys and transactions strong enough for rollback/restart.
 
-Không lấy `writeCount` của StepExecution làm số hàng mới của database nếu writer có upsert/no-op. Không lấy attempts làm số item lỗi duy nhất.
+Do not take `StepExecution.writeCount` as the count of new database rows if the writer uses upserts/no-ops. Do not treat attempt counts as unique faulty item counts.
 
-## 14. Runbook khi retry exhausted tăng đột biến
+## 14. Runbook When Retry Exhaustion Spikes
 
-1. **Xác định phạm vi:** JobInstance, JobExecution, StepExecution, tên partition, input snapshot và thời điểm lỗi.
-2. **Phân loại exception:** Lỗi transient thật hay permanent? Có thay đổi schema, credentials, rate limit hoặc policy gần đây không?
-3. **Kiểm tra downstream:** Latency, error rate, throttling, quota, timeout và số kết nối.
-4. **Đếm attempts thực tế:** Có retry lồng nhau giữa Spring Batch, `RetryTemplate`, HTTP client, message broker hoặc service mesh không?
-5. **Kiểm tra dữ liệu pending:** Số item DEFERRED, độ tuổi lâu nhất, số lần replay, dead-letter và item bị thất lạc khỏi queue.
-6. **Đảm bảo an toàn giao dịch:** Các trạng thái DEFERRED/READY và audit/queue đã commit nhất quán chưa?
-7. **Kiểm tra concurrency:** Worker slots, executor queue, remote consumer, database pool, limiter và circuit breaker.
-8. **Chọn biện pháp khôi phục:** Fail/restart sau khi sửa hạ tầng, xử lý bù DEFERRED, hoặc replay quarantine nếu cần.
-9. **Đối soát nghiệp vụ:** Tập business keys nguồn bằng hợp của các trạng thái được chấp nhận theo contract, không có duplicate side effect.
-10. **Điều chỉnh policy dựa trên số đo:** Đặt max attempts, timeout, backoff, rate limit và alert threshold phù hợp SLO; không tăng retry vô hạn để che lỗi.
+1. **Identify scope:** `JobInstance`, `JobExecution`, `StepExecution`, partition name, input snapshot, and time of failure.
+2. **Classify exceptions:** Truly transient or permanent? Any recent schema, credential, rate-limit, or policy changes?
+3. **Inspect downstream:** Latency, error rate, throttling, quotas, timeouts, and connection counts.
+4. **Count actual attempts:** Are retries nested across Spring Batch, `RetryTemplate`, HTTP clients, message brokers, or a service mesh?
+5. **Check pending data:** Count of `DEFERRED` items, oldest age, retry counts, dead-letter items, and any items missing from the queue.
+6. **Verify transactional safety:** Did `DEFERRED`/`READY` states and audits/queues commit consistently?
+7. **Check concurrency:** Worker slots, executor queues, remote consumers, database pools, limiters, and circuit breakers.
+8. **Choose recovery action:** Fail/restart after fixing infrastructure, process `DEFERRED` backlog, or replay quarantine if needed.
+9. **Business reconciliation:** Source business keys equal the union of contract-accepted outcomes, with zero duplicate side effects.
+10. **Tune policy from measurements:** Set max attempts, timeouts, backoff, rate limits, and alert thresholds per SLOs; never raise retries infinitely to hide failures.
 
-### Gợi ý dashboard
+### Dashboard Suggestions
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 | --- | --- |
-| Framework Batch | `BatchStatus`, read/write/skip/rollback count theo worker |
-| Retry | attempts, exhausted, retryable/nonretryable counts và latency |
-| Recovery | DEFERRED unique, pending backlog, aging, recovery success/failure |
-| Hạ tầng | CPU, heap, DB pool, HTTP connection pool, broker lag và request timeout |
-| Dữ liệu | Business key unique, missing, duplicate/no-op, reconciliation failures |
-| Vận hành | Số lần restart, thời gian phục hồi, số item cần manual review |
+| Batch Framework | `BatchStatus`, per-worker read/write/skip/rollback counts |
+| Retry | attempts, exhausted, retryable/non-retryable counts, and latency |
+| Recovery | unique `DEFERRED`, pending backlog, aging, recovery success/failure |
+| Infrastructure | CPU, heap, DB pool, HTTP connection pool, broker lag, and request timeouts |
+| Data | Unique business keys, missing, duplicate/no-op, reconciliation failures |
+| Operations | Restart counts, recovery duration, items requiring manual review |
 
-Khi xuất metric, không đưa từng `sourceId` vào label dài hạn vì cardinality sẽ rất lớn. Đưa định danh item vào audit store/log có kiểm soát, còn metric tổng hợp theo loại lỗi, job, môi trường và nhóm partition.
+When exporting metrics, do not put individual `sourceId` values into long-lived labels because cardinality will explode. Put item identifiers into controlled audit stores/logs, while aggregating metrics by error type, job, environment, and partition group.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercise
 
-Job làm giàu 4 triệu khách hàng chia thành **8 partition**. Mỗi worker có `TaskExecutor` riêng và processor dùng `RetryTemplate` tối đa 3 attempts. Khi dịch vụ enrichment timeout, một recoverer trả `null` để job tiếp tục. Người vận hành quan sát:
+A job enriches 4 million customers split across **8 partitions**. Each worker has its own `TaskExecutor`, and the processor uses a `RetryTemplate` with up to 3 attempts. When the enrichment service times out, a recoverer returns `null` so the job keeps running. Operators observe:
 
-- `BatchStatus=COMPLETED` cho nhiều worker;
-- `filterCount` tăng mạnh nhưng `processSkipCount=0`;
-- không có bản ghi trong bảng quarantine;
-- một số lần retry từ HTTP client xảy ra **bên trong** ba attempts của `RetryTemplate`;
-- restart job không tạo lại được những item đã bị filter ở worker `COMPLETED`.
+- `BatchStatus=COMPLETED` for many workers;
+- `filterCount` spikes sharply while `processSkipCount=0`;
+- no rows exist in the quarantine table;
+- some HTTP client retries occur **inside** the three `RetryTemplate` attempts;
+- restarting the job does not recreate the items filtered out in `COMPLETED` workers.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao `filterCount` tăng còn `processSkipCount` không tăng?
-2. Đã thực sự có một recovery đáng tin cậy chưa?
-3. Có thể giới hạn số HTTP attempts chỉ bằng `retryLimit(3)` của step không?
-4. Nếu dùng `DEFERRED`, những thành phần nào phải lưu bền vững để replay?
-5. Cần kiểm thử gì khi hai worker cùng xử lý một business key do dữ liệu partition overlap?
+1. Why did `filterCount` increase while `processSkipCount` stayed zero?
+2. Was a reliable recovery actually achieved?
+3. Can total HTTP attempts be capped solely by the step's `retryLimit(3)`?
+4. If using `DEFERRED`, which components must persist state durably for replay?
+5. What should be tested when two workers process the same business key due to overlapping partition data?
 
-**Định hướng trả lời:** Trả `null` từ processor là **filter**, không phải skip; vì vậy không có `SkipListener` và dữ liệu đã bị loại khỏi luồng bình thường. Recoverer đáng tin cậy nên fail/skip có audit hoặc trả **DEFERRED có writer lưu bền vững**, không âm thầm xóa item. Retry lồng giữa các tầng có thể nhân số HTTP calls, cần đếm attempts thực tế và đặt timeout/backoff/quota nhất quán. DEFERRED cần source key, input version, trạng thái, next retry, reason và writer/queue idempotent; test phải phát hiện overlap, duplicate và race khi cập nhật kết quả.
+**Answer Guidance:** Returning `null` from a processor is a **filter**, not a skip; thus `SkipListener` does not run and data is silently dropped from the normal flow. A reliable recoverer should fail/skip with auditing or return **`DEFERRED` durably persisted by a writer**, never silently discard items. Nested retries across layers can multiply HTTP calls; count actual attempts and align timeouts/backoff/quotas. `DEFERRED` requires source key, input version, status, next retry, reason, and an idempotent writer/queue; tests must catch overlaps, duplicates, and update races.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry trong fault-tolerant chunk step.
-- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): quyết định skip và `skipLimit`.
-- [Spring Retry API — RetryTemplate](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/support/RetryTemplate.html): thực thi retry callback và recovery callback.
-- [Spring Retry API — RecoveryCallback](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/RecoveryCallback.html): hợp đồng recovery khi retry không thể tiếp tục.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint và restart.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, concurrency và remote processing.
-- [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/SkipListener.html): quan sát item được skip thật sự.
+- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retries in fault-tolerant chunk steps.
+- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip decisions and `skipLimit`.
+- [Spring Retry API — RetryTemplate](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/support/RetryTemplate.html): executing retry callbacks and recovery callbacks.
+- [Spring Retry API — RecoveryCallback](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/RecoveryCallback.html): recovery contract when retries cannot continue.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints and restarts.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, concurrency, and remote processing.
+- [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/SkipListener.html): observing actually skipped items.
 
-> **Ghi nhớ:** Sau khi retry hết lượt, **recovery phải là một quyết định nghiệp vụ có thể kiểm chứng**, không chỉ là bắt exception rồi trả `null` hoặc “thành công”. Trong Spring Batch, retry exhausted có thể dẫn đến **skip hoặc fail** theo policy; muốn dùng `RecoveryCallback` cần gọi `RetryTemplate` của Spring Retry một cách tường minh. Nếu chấp nhận defer/fallback, phải lưu trạng thái bền vững, đối soát và bảo đảm idempotency khi worker rollback, restart hoặc chạy phân tán.
+> **Key Takeaway:** After retries are exhausted, **recovery must be a verifiable business decision**, not merely catching an exception and returning `null` or "success." In Spring Batch, retry exhaustion can lead to **skip or fail** per policy; to use `RecoveryCallback`, explicitly invoke Spring Retry's `RetryTemplate`. If deferring or falling back is accepted, persist state durably, reconcile outputs, and ensure idempotency across worker rollbacks, restarts, and distributed execution.

@@ -1,34 +1,34 @@
-# MapSession và mô hình phiên không phụ thuộc kho lưu trữ
+# MapSession and the Store-Independent Session Model
 
-Spring Session tách dữ liệu của một phiên khỏi nơi lưu dữ liệu đó. Nhờ sự tách biệt này, ứng dụng có thể làm việc với một mô hình session thống nhất trong khi repository quyết định phiên được giữ trong bộ nhớ, Redis, JDBC hay một kho lưu trữ khác. `MapSession` là một triển khai cụ thể của mô hình phiên; `SessionRepository` là hợp đồng thao tác với phiên; còn `MapSessionRepository` là repository đơn giản lưu các phiên trong một `Map` ở bộ nhớ của tiến trình.
+Spring Session decouples a session's data from where that data is stored. Thanks to this separation, an application can work with a unified session model while the repository decides whether sessions are kept in memory, Redis, JDBC, or another data store. `MapSession` is a concrete implementation of the session model; `SessionRepository` is the contract for operating on sessions; and `MapSessionRepository` is a simple repository that stores sessions in an in-process `Map`.
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa. Hiểu rõ ranh giới giữa chúng giúp viết mã ít phụ thuộc hạ tầng, kiểm thử vòng đời phiên dễ hơn và lựa chọn repository phù hợp khi ứng dụng Spring cần chạy trên nhiều instance. Điều này nằm trong phạm vi Spring Session: quản lý HTTP session độc lập với một máy chủ, có thể kết nối với kho dữ liệu chia sẻ như Redis hoặc JDBC.
+These three concepts are related, but not synonymous. Understanding the boundaries between them helps you write code with less infrastructure coupling, test the session lifecycle more easily, and select an appropriate repository when a Spring application needs to run across multiple instances. This fits within Spring Session's core scope: managing HTTP sessions independently of a single server and connecting to shared data stores such as Redis or JDBC.
 
-## 1. Vì sao cần mô hình phiên độc lập kho lưu trữ?
+## 1. Why Do We Need a Store-Independent Session Model?
 
-Một ứng dụng web thường cần giữ một lượng trạng thái nhỏ giữa nhiều HTTP request, ví dụ mã giỏ hàng, mã quy trình đang thực hiện hoặc thông tin tham chiếu tới người dùng đã đăng nhập. Servlet API cung cấp `HttpSession` để mã ứng dụng có thể tạo, đọc, cập nhật và hủy trạng thái đó.
+A web application often needs to retain a small amount of state across multiple HTTP requests, such as a shopping cart ID, an in-progress workflow ID, or a reference to the logged-in user. The Servlet API provides `HttpSession` so application code can create, read, update, and destroy that state.
 
-Nếu ứng dụng chỉ dựa vào session mặc định của Servlet container, dữ liệu thường nằm trong bộ nhớ của instance đang xử lý yêu cầu. Khi có nhiều instance, request kế tiếp có thể đến một máy chủ khác và máy chủ đó không có dữ liệu phiên. Có thể cấu hình sticky session ở bộ cân bằng tải, nhưng điều này vẫn gắn vòng đời phiên với instance và làm việc chuyển máy chủ hoặc khôi phục sau sự cố khó khăn hơn.
+If an application relies solely on the Servlet container's default session, data typically lives in the memory of the instance handling the request. When multiple instances exist, the next request may reach another server that lacks the session data. Sticky sessions can be configured at the load balancer, yet that still ties session lifecycles to individual instances and makes server replacement or failure recovery harder.
 
-Spring Session đưa ra một lớp trừu tượng cho phiên. Thay vì buộc ứng dụng quản lý một cấu trúc dữ liệu cụ thể của Redis hoặc một hàng trong bảng JDBC, framework định nghĩa:
+Spring Session introduces an abstraction for sessions. Instead of forcing the application to manage a specific Redis data structure or a row in a JDBC table, the framework defines:
 
-- Một hợp đồng mô tả những thao tác và thuộc tính cơ bản của phiên.
-- Một đối tượng phiên cụ thể có thể chứa ID, thời điểm tạo, thời điểm truy cập gần nhất, thời hạn không hoạt động và các thuộc tính ứng dụng.
-- Một repository tạo, lưu, tìm và xóa phiên ở một nơi lưu trữ cụ thể.
-- Một filter Servlet kết nối `HttpSession` với repository để phần lớn mã web tiếp tục dùng API Servlet quen thuộc.
+- A contract describing the core operations and properties of a session.
+- A concrete session object that can hold an ID, creation time, last accessed time, inactivity timeout, and application attributes.
+- A repository that creates, saves, finds, and deletes sessions in a specific store.
+- A Servlet filter that connects `HttpSession` with the repository so most web code continues using the familiar Servlet API.
 
-Kiến trúc khái quát:
+High-level architecture:
 
 ```mermaid
 flowchart TB
-    App[Ứng dụng Servlet dùng HttpSession]
+    App[Servlet app using HttpSession]
     Filter[SessionRepositoryFilter]
-    Contract[SessionRepository và Session]
-    Model[MapSession hoặc kiểu Session tương thích]
-    Store[Repository triển khai theo kho lưu trữ]
-    Map[MapSessionRepository - bộ nhớ tiến trình]
-    Redis[Repository Redis]
-    JDBC[Repository JDBC]
+    Contract[SessionRepository and Session]
+    Model[MapSession or compatible Session type]
+    Store[Store-backed repository implementation]
+    Map[MapSessionRepository - in-process memory]
+    Redis[Redis Repository]
+    JDBC[JDBC Repository]
     App --> Filter
     Filter --> Contract
     Contract --> Model
@@ -38,56 +38,56 @@ flowchart TB
     Store --> JDBC
 ```
 
-Mã ứng dụng thao tác với session qua API phù hợp với tầng của nó. Repository chịu trách nhiệm chuyển các thao tác đó thành việc lưu trữ và truy xuất cụ thể. Nhờ vậy, logic nghiệp vụ không cần biết dữ liệu đang nằm trong một `ConcurrentHashMap`, Redis hay bảng quan hệ.
+Application code interacts with sessions through the API appropriate for its layer. The repository is responsible for translating those operations into concrete storage and retrieval. As a result, business logic does not need to know whether data sits in a `ConcurrentHashMap`, Redis, or relational tables.
 
-## 2. Hợp đồng `Session` và lớp `MapSession`
+## 2. The `Session` Contract and the `MapSession` Class
 
-### 2.1. `Session` mô tả điều gì?
+### 2.1. What Does `Session` Describe?
 
-Trong Spring Session, `org.springframework.session.Session` là hợp đồng chung cho một phiên. Hợp đồng này tập trung vào danh tính phiên, các mốc thời gian, thời hạn không hoạt động và tập thuộc tính được gắn với phiên.
+In Spring Session, `org.springframework.session.Session` is the common contract for a session. This contract focuses on session identity, timestamps, inactivity timeout, and the set of attributes attached to the session.
 
-| Nhóm | API tiêu biểu | Ý nghĩa |
+| Group | Representative APIs | Meaning |
 |---|---|---|
-| Danh tính | `getId()`, `changeSessionId()` | Đọc ID hiện tại hoặc thay đổi ID của phiên. |
-| Thuộc tính | `getAttribute(name)`, `setAttribute(name, value)`, `removeAttribute(name)`, `getAttributeNames()` | Đọc, thêm, cập nhật, xóa và liệt kê dữ liệu gắn với phiên. |
-| Thời điểm | `getCreationTime()`, `getLastAccessedTime()`, `setLastAccessedTime(time)` | Theo dõi thời điểm phiên được tạo và lần truy cập gần nhất. |
-| Thời hạn | `getMaxInactiveInterval()`, `setMaxInactiveInterval(duration)`, `isExpired()` | Đọc, đặt khoảng không hoạt động tối đa và kiểm tra phiên đã hết hạn hay chưa. |
+| Identity | `getId()`, `changeSessionId()` | Reads the current ID or rotates the session's ID. |
+| Attributes | `getAttribute(name)`, `setAttribute(name, value)`, `removeAttribute(name)`, `getAttributeNames()` | Reads, adds, updates, removes, and lists data bound to the session. |
+| Timestamps | `getCreationTime()`, `getLastAccessedTime()`, `setLastAccessedTime(time)` | Tracks when the session was created and last accessed. |
+| Expiration | `getMaxInactiveInterval()`, `setMaxInactiveInterval(duration)`, `isExpired()` | Reads or sets the maximum inactivity interval and checks whether the session has expired. |
 
-Hợp đồng này không yêu cầu dữ liệu phải được lưu trong một loại cơ sở dữ liệu cụ thể. Nó cũng không định nghĩa cách Redis tạo khóa, cách JDBC ánh xạ cột, hoặc cách repository đồng bộ dữ liệu giữa các máy chủ. Những trách nhiệm đó thuộc về triển khai repository.
+This contract does not require data to be stored in any specific kind of database. Nor does it define how Redis builds keys, how JDBC maps columns, or how a repository synchronizes data across servers. Those responsibilities belong to the repository implementation.
 
-### 2.2. `MapSession` là một mô hình phiên cụ thể
+### 2.2. `MapSession` as a Concrete Session Model
 
-`org.springframework.session.MapSession` là một lớp triển khai `Session`. Nó biểu diễn một phiên bằng đối tượng Java có các trường dữ liệu cần thiết và một tập thuộc tính. Tên lớp nhấn mạnh việc thuộc tính phiên được tổ chức theo dạng ánh xạ tên và giá trị.
+`org.springframework.session.MapSession` is a class implementing `Session`. It represents a session as a Java object with the required metadata fields and a set of attributes. The class name emphasizes that session attributes are organized as a map of names and values.
 
-Có thể hiểu dữ liệu của một `MapSession` qua ví dụ:
+You can picture the data of a `MapSession` through an example:
 
 ```text
 MapSession
   id                 = "session-opaque-id"
-  creationTime       = thời điểm phiên được tạo
-  lastAccessedTime   = thời điểm truy cập gần nhất
-  maxInactiveInterval= 30 phút
+  creationTime       = time the session was created
+  lastAccessedTime   = most recent access time
+  maxInactiveInterval= 30 minutes
   attributes
     cartId           = "cart-204"
     locale            = "vi-VN"
     workflowStep      = "CONFIRM_ADDRESS"
 ```
 
-ID là định danh của phiên, thường được gửi cho trình duyệt thông qua cookie do cơ chế tích hợp HTTP session quản lý. Thuộc tính là dữ liệu ứng dụng gắn với phiên. Thời điểm tạo và truy cập gần nhất hỗ trợ quản lý vòng đời; `maxInactiveInterval` xác định khoảng không hoạt động được phép.
+The ID is the session's identifier, usually sent to the browser via a cookie managed by the HTTP session integration mechanism. Attributes are application data attached to the session. Creation and last accessed times support lifecycle management; `maxInactiveInterval` defines the allowed inactivity window.
 
-`MapSession` không phải một kho lưu trữ. Tạo một đối tượng `MapSession` chỉ tạo ra biểu diễn trong bộ nhớ của một phiên. Muốn phiên được lưu qua một repository, mã gọi phải sử dụng thao tác `save` hoặc để thành phần tích hợp như `SessionRepositoryFilter` quản lý việc lưu theo vòng đời request.
+`MapSession` is not a data store. Creating a `MapSession` object only creates an in-memory representation of a session. To persist the session through a repository, calling code must invoke `save` or let an integration component like `SessionRepositoryFilter` manage persistence across the request lifecycle.
 
-### 2.3. ID, thuộc tính và thời hạn
+### 2.3. IDs, Attributes, and Expiration
 
-ID phiên nên được xem như một mã định danh bí mật ở mức vận hành. Người khác có được ID có thể tìm cách chiếm quyền sử dụng phiên. Vì thế, không đưa ID vào URL, log công khai hoặc thông báo lỗi; cookie cần có thuộc tính bảo vệ phù hợp như `HttpOnly`, `Secure` khi chạy HTTPS và `SameSite` theo luồng trình duyệt.
+A session ID should be treated as an operationally confidential identifier. Anyone who obtains the ID could attempt to hijack the session. Therefore, never put IDs in URLs, public logs, or error messages; cookies need protective attributes such as `HttpOnly`, `Secure` when running over HTTPS, and `SameSite` tailored to browser flows.
 
-Sau khi xác thực người dùng, ứng dụng cần bảo vệ khỏi session fixation. Spring Security có thể thay đổi ID phiên theo chính sách session fixation; ở tầng mô hình, `changeSessionId()` thể hiện thao tác đổi ID mà vẫn giữ danh tính logic và dữ liệu phiên. Không nên tự lấy một ID từ đầu vào người dùng rồi dùng nó làm ID phiên.
+After authenticating a user, the application needs protection against session fixation. Spring Security can rotate the session ID according to its session fixation policy; at the model layer, `changeSessionId()` performs ID rotation while preserving logical identity and session data. Never take an ID directly from user input and use it as the session ID.
 
-Thuộc tính phiên là cặp tên và giá trị. Tên thuộc tính nên ổn định, có quy ước và tránh trùng với tên do thư viện khác sử dụng. Giá trị nên nhỏ, có vòng đời ngắn và thực sự cần thiết giữa các request. Khi chuyển sang repository cần tuần tự hóa dữ liệu, các kiểu đối tượng được lưu phải tương thích với serializer hoặc cơ chế ánh xạ của repository. Một đối tượng có thể dùng được trong `MapSessionRepository` ở bộ nhớ chưa chắc đã lưu được trong Redis hoặc JDBC.
+Session attributes are name-and-value pairs. Attribute names should be stable, follow conventions, and avoid colliding with names used by other libraries. Values should be small, short-lived, and genuinely needed across requests. When moving to a repository that serializes data, stored object types must be compatible with the repository's serializer or mapping mechanism. An object that works in an in-memory `MapSessionRepository` is not guaranteed to be storable in Redis or JDBC.
 
-Thời hạn không hoạt động được biểu diễn bằng `Duration` trong API `Session`. Nếu thời hạn là 30 phút, phiên được coi là hết hạn sau khoảng thời gian đó tính từ lần truy cập gần nhất theo cách repository cập nhật mốc truy cập. Filter HTTP thường tham gia cập nhật thời điểm này trong quá trình xử lý request. Cần phân biệt thời hạn không hoạt động của phiên với thời hạn cookie và TTL thực tế ở kho lưu trữ: cookie còn ở trình duyệt không làm một phiên đã hết hạn trở nên hợp lệ.
+The inactivity timeout is represented by `Duration` in the `Session` API. If the timeout is 30 minutes, the session is considered expired once that duration elapses from the last access time, according to how the repository updates the access timestamp. HTTP filters typically participate in updating this timestamp during request handling. Distinguish the session's inactivity timeout from the cookie's lifetime and the actual TTL in the data store: a cookie still present in the browser does not make an expired session valid.
 
-Ví dụ thao tác trên một đối tượng `MapSession`:
+Example of operating on a `MapSession` object:
 
 ```java
 import java.time.Duration;
@@ -105,69 +105,69 @@ session.removeAttribute("locale");
 String newSessionId = session.changeSessionId();
 ```
 
-Đoạn mã trên chỉ minh họa thao tác với mô hình phiên. Nó chưa lưu phiên vào repository và chưa gửi cookie tới trình duyệt. Những việc đó thuộc tầng lưu trữ và tích hợp HTTP.
+The snippet above only demonstrates working with the session model. It has not saved the session to a repository and has not sent a cookie to the browser. Those tasks belong to the storage and HTTP integration layers.
 
-## 3. `SessionRepository`: ranh giới giữa mô hình và lưu trữ
+## 3. `SessionRepository`: The Boundary Between Model and Storage
 
-### 3.1. Các thao tác cốt lõi
+### 3.1. Core Operations
 
-`org.springframework.session.SessionRepository<S extends Session>` là hợp đồng repository. Tham số kiểu `S` cho biết loại đối tượng phiên mà repository quản lý. Với `MapSessionRepository`, kiểu đó là `MapSession`.
+`org.springframework.session.SessionRepository<S extends Session>` is the repository contract. The type parameter `S` indicates the kind of session object the repository manages. For `MapSessionRepository`, that type is `MapSession`.
 
-Các thao tác chính gồm:
+The primary operations include:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 |---|---|
-| `createSession()` | Tạo một đối tượng phiên mới với trạng thái ban đầu hợp lệ. |
-| `save(session)` | Lưu phiên hoặc cập nhật trạng thái của phiên trong repository. |
-| `findById(id)` | Tìm phiên theo ID; có thể không tìm thấy hoặc phiên đã hết hạn. |
-| `deleteById(id)` | Xóa phiên có ID tương ứng, thường được gọi khi phiên bị vô hiệu hóa. |
+| `createSession()` | Creates a new session object with valid initial state. |
+| `save(session)` | Persists the session or updates its state in the repository. |
+| `findById(id)` | Looks up a session by ID; may not be found or may already be expired. |
+| `deleteById(id)` | Deletes the session with the matching ID, typically called when invalidated. |
 
-Đây là ranh giới quan trọng của thiết kế. Mã sử dụng `SessionRepository` có thể tạo và lưu phiên mà không cần gọi trực tiếp API của Redis hay JDBC. Một triển khai repository có trách nhiệm bảo đảm các thao tác trên phù hợp với cách lưu trữ của nó.
+This is a key architectural boundary. Code using `SessionRepository` can create and save sessions without calling Redis or JDBC APIs directly. Each repository implementation is responsible for ensuring these operations align with its storage backend.
 
-### 3.2. Vì sao kiểu generic hữu ích?
+### 3.2. Why Is the Generic Type Useful?
 
-Tham số `S` giúp repository làm việc với kiểu phiên cụ thể mà không làm mất hợp đồng chung. Ví dụ:
+The `S` parameter lets a repository work with a concrete session type without losing the shared contract. For example:
 
 ```java
 SessionRepository<MapSession> repository;
 ```
 
-Mã sử dụng có thể gọi `createSession()` và nhận `MapSession`, đồng thời vẫn dựa trên hợp đồng `SessionRepository`. Một repository khác có thể cung cấp kiểu triển khai riêng miễn là kiểu đó thực hiện `Session`.
+Calling code can invoke `createSession()` and receive a `MapSession` while still relying on the `SessionRepository` contract. Another repository can supply its own implementation type as long as it implements `Session`.
 
-Khi viết dịch vụ nghiệp vụ, nên giới hạn phụ thuộc vào các phương thức mà dịch vụ thật sự cần. Nếu dịch vụ chỉ cần tạo, tìm và xóa phiên, không nên để logic đó phụ thuộc vào cấu trúc nội bộ của Redis hoặc schema JDBC. Khi cần tính năng riêng như tìm phiên theo principal, cần kiểm tra xem repository có triển khai interface mở rộng tương ứng hay không; không nên giả định `SessionRepository` cơ bản hỗ trợ truy vấn mọi kiểu.
+When writing business services, limit dependencies to the methods the service truly needs. If a service only needs to create, find, and delete sessions, do not couple that logic to Redis's internal structures or the JDBC schema. When specialized features are needed—such as finding sessions by principal—check whether the repository implements the corresponding extension interface; do not assume the basic `SessionRepository` supports every kind of query.
 
-### 3.3. Vòng đời tạo, lưu, đọc và xóa
+### 3.3. Create, Save, Read, and Delete Lifecycle
 
-Một vòng đời điển hình khi thao tác trực tiếp với repository có thể mô tả như sau:
+A typical lifecycle when working directly with a repository can be described as follows:
 
 ```mermaid
 sequenceDiagram
-    participant Service as Dịch vụ ứng dụng
+    participant Service as Application service
     participant Repo as SessionRepository
-    participant Store as Kho lưu trữ
+    participant Store as Data store
     Service->>Repo: createSession()
-    Repo-->>Service: Session mới
-    Service->>Service: Đặt timeout và thuộc tính
+    Repo-->>Service: New Session
+    Service->>Service: Set timeout and attributes
     Service->>Repo: save(session)
-    Repo->>Store: Ghi dữ liệu phiên
-    Store-->>Repo: Hoàn tất
+    Repo->>Store: Write session data
+    Store-->>Repo: Done
     Service->>Repo: findById(sessionId)
-    Repo->>Store: Đọc dữ liệu phiên
-    Store-->>Repo: Dữ liệu hoặc không tìm thấy
-    Repo-->>Service: Session hoặc null
+    Repo->>Store: Read session data
+    Store-->>Repo: Data or not found
+    Repo-->>Service: Session or null
     Service->>Repo: deleteById(sessionId)
-    Repo->>Store: Xóa phiên
+    Repo->>Store: Delete session
 ```
 
-Khi đọc phiên, mã gọi cần xử lý trường hợp không tìm thấy hoặc phiên đã hết hạn. Khi xóa, repository cần làm cho phiên không còn được sử dụng theo ngữ nghĩa của triển khai. Với hệ thống phân tán, việc xóa cần có hiệu lực trên các instance dùng chung repository.
+When reading a session, calling code must handle the not-found or expired case. When deleting, the repository must render the session unusable according to the implementation's semantics. In distributed systems, deletion must take effect across all instances sharing the repository.
 
-## 4. `MapSessionRepository`: repository tham chiếu trong bộ nhớ
+## 4. `MapSessionRepository`: The In-Memory Reference Repository
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-`org.springframework.session.MapSessionRepository` là một triển khai `SessionRepository<MapSession>` đơn giản. Nó nhận một `Map` để giữ các phiên, thường dùng `ConcurrentHashMap` trong ví dụ cấu hình. Các thao tác tạo, lưu, tìm và xóa được thực hiện trên cấu trúc dữ liệu trong bộ nhớ của tiến trình.
+`org.springframework.session.MapSessionRepository` is a simple `SessionRepository<MapSession>` implementation. It takes a `Map` to hold sessions, commonly using `ConcurrentHashMap` in configuration examples. Create, save, find, and delete operations run against the in-memory data structure inside the process.
 
-Ví dụ cấu hình Spring Session cho ứng dụng Servlet:
+Example Spring Session configuration for a Servlet application:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -190,13 +190,13 @@ public class HttpSessionConfiguration {
 }
 ```
 
-`@EnableSpringHttpSession` kích hoạt tích hợp HTTP session dựa trên repository được cung cấp. `SessionRepositoryFilter` sẽ làm cầu nối giữa `HttpSession` trong ứng dụng Servlet và `SessionRepository`. Khi chọn `MapSessionRepository`, dữ liệu phiên nằm trong map của tiến trình đang chạy.
+`@EnableSpringHttpSession` enables HTTP session integration backed by the provided repository. `SessionRepositoryFilter` bridges `HttpSession` in the Servlet application and `SessionRepository`. When `MapSessionRepository` is chosen, session data resides in the map of the running process.
 
-Ở môi trường Spring Boot, cần tránh khai báo đồng thời nhiều cấu hình repository cạnh tranh nhau. Nếu ứng dụng đã bật cấu hình tự động cho Redis hoặc JDBC, hãy kiểm tra cấu hình đang hoạt động trước khi thêm bean `MapSessionRepository`. Đoạn mã trên là một cấu hình độc lập minh họa cho repository trong bộ nhớ.
+In a Spring Boot environment, avoid declaring competing repository configurations simultaneously. If auto-configuration for Redis or JDBC is already active, check the active configuration before adding a `MapSessionRepository` bean. The snippet above is a standalone illustrative configuration for an in-memory repository.
 
-### 4.2. Dùng repository trực tiếp
+### 4.2. Using the Repository Directly
 
-Một số ứng dụng hoặc bài kiểm thử có thể cần thao tác với repository mà không thông qua `HttpSession`. Ví dụ dịch vụ nhỏ sau tạo một phiên cho giỏ hàng:
+Some applications or tests may need to interact with the repository without going through `HttpSession`. The small service below creates a session for a shopping cart:
 
 ```java
 import java.time.Duration;
@@ -232,64 +232,64 @@ public class CartSessionService {
 }
 ```
 
-Ví dụ này cho thấy logic dịch vụ chỉ phụ thuộc vào `SessionRepository<MapSession>`. Nó không biết map nội bộ được tổ chức ra sao. Trong ứng dụng web thông thường, nên ưu tiên dùng `HttpSession` qua Servlet API khi nghiệp vụ gắn với request của người dùng; thao tác repository trực tiếp phù hợp hơn cho tích hợp chuyên biệt, tác vụ nền hoặc kiểm thử cần điều khiển rõ vòng đời phiên.
+This example shows service logic depending only on `SessionRepository<MapSession>`. It has no knowledge of how the internal map is organized. In ordinary web applications, prefer using `HttpSession` via the Servlet API when logic is tied to user requests; direct repository manipulation is better suited for specialized integrations, background jobs, or tests that need explicit control over the session lifecycle.
 
-### 4.3. Giới hạn quan trọng của repository trong bộ nhớ
+### 4.3. Important Limitations of the In-Memory Repository
 
-`MapSessionRepository` hữu ích cho phát triển cục bộ, minh họa API và kiểm thử. Tuy nhiên, một map trong tiến trình có các giới hạn rõ ràng:
+`MapSessionRepository` is useful for local development, API demonstrations, and testing. However, an in-process map has clear limitations:
 
-- **Không chia sẻ giữa các instance:** instance A và instance B có hai map riêng. Một request tới B không tự tìm thấy phiên đã tạo ở A.
-- **Không bền vững qua khởi động lại:** khi tiến trình dừng, map trong bộ nhớ mất đi. Người dùng có thể bị yêu cầu đăng nhập lại hoặc mất trạng thái phiên.
-- **Không có sao chép hay đồng bộ cụm:** repository không tự truyền thay đổi tới máy chủ khác.
-- **Giới hạn bởi bộ nhớ của tiến trình:** số lượng phiên và kích thước thuộc tính ảnh hưởng trực tiếp đến dung lượng heap.
-- **Không thay thế cơ chế quản lý phân tán:** `ConcurrentHashMap` hỗ trợ thao tác map đồng thời trong một tiến trình, nhưng không cung cấp giao dịch, khóa phân tán hay tính nhất quán xuyên nhiều máy chủ.
+- **Not shared across instances:** instance A and instance B have two separate maps. A request arriving at B cannot automatically find a session created on A.
+- **Not persistent across restarts:** when the process stops, the in-memory map is lost. Users may be forced to log in again or lose session state.
+- **No clustering replication or synchronization:** the repository does not replicate changes to other servers.
+- **Bounded by process memory:** session count and attribute sizes directly impact heap usage.
+- **Does not replace distributed coordination:** `ConcurrentHashMap` supports concurrent map operations within a single process, but does not provide transactions, distributed locks, or consistency across multiple servers.
 
-Do đó, không nên dùng `MapSessionRepository` làm kho phiên cho một cụm production có nhiều instance nếu người dùng cần duy trì phiên khi request được chuyển giữa các máy chủ hoặc khi một máy chủ khởi động lại.
+Therefore, do not use `MapSessionRepository` as the session store for a multi-instance production cluster if users need sessions preserved when requests move between servers or when a server restarts.
 
-## 5. Cùng mô hình `Session`, thay đổi repository
+## 5. Same `Session` Model, Swappable Repository
 
-Điểm mạnh của thiết kế repository là phần lớn ý nghĩa của phiên vẫn giữ nguyên trong khi cách lưu thay đổi. Với ứng dụng cần nhiều instance, repository có thể chuyển sang Redis hoặc JDBC. Spring Session cung cấp các triển khai tương ứng; Spring Boot cũng có thể tự cấu hình khi dependency và thuộc tính cần thiết được khai báo.
+The strength of the repository design is that most session semantics stay the same while the storage mechanism changes. For applications needing multiple instances, the repository can switch to Redis or JDBC. Spring Session provides the corresponding implementations; Spring Boot can also auto-configure them when the required dependencies and properties are declared.
 
-| Khía cạnh | MapSessionRepository | Repository Redis | Repository JDBC |
+| Aspect | MapSessionRepository | Redis Repository | JDBC Repository |
 |---|---|---|---|
-| Nơi lưu | Map trong bộ nhớ tiến trình | Redis dùng chung | Cơ sở dữ liệu quan hệ |
-| Chia sẻ nhiều instance | Không tự chia sẻ | Có, nếu các instance dùng cùng Redis và cấu hình tương thích | Có, nếu các instance dùng cùng cơ sở dữ liệu và schema |
-| Khả năng tồn tại sau restart | Không | Phụ thuộc cấu hình persistence và độ sẵn sàng Redis | Phụ thuộc độ bền của cơ sở dữ liệu và transaction/backup |
-| Độ trễ truy cập | Truy cập bộ nhớ cục bộ | Truy cập qua mạng tới Redis | Truy cập qua mạng và thực thi truy vấn SQL |
-| Vận hành | Đơn giản, không cần dịch vụ ngoài | Cần quản lý kết nối, bảo mật, memory, replication và availability | Cần schema, chỉ mục, connection pool, backup và dọn dữ liệu hết hạn |
-| Phù hợp | Local development, ví dụ, kiểm thử | Ứng dụng cần kho session dùng chung có độ trễ thấp | Hệ thống đã vận hành cơ sở dữ liệu quan hệ và muốn lưu session ở đó |
+| Storage location | In-process memory Map | Shared Redis | Relational database |
+| Multi-instance sharing | Not shared | Yes, if instances use the same Redis and compatible settings | Yes, if instances use the same database and schema |
+| Survival across restarts | No | Depends on Redis persistence configuration and availability | Depends on database durability and transactions/backups |
+| Access latency | Local memory access | Network hop to Redis | Network hop and SQL query execution |
+| Operations | Simple, no external service required | Must manage connections, security, memory, replication, and availability | Requires schema, indexes, connection pool, backups, and expired data cleanup |
+| Best suited for | Local development, examples, testing | Applications needing a low-latency shared session store | Systems already running a relational database that want to store sessions there |
 
-Sơ đồ khi thay repository:
+Diagram when swapping repositories:
 
 ```mermaid
 flowchart LR
-    App[Ứng dụng] --> API[SessionRepository]
-    API --> R1[Repository trong bộ nhớ]
-    API --> R2[Repository Redis]
-    API --> R3[Repository JDBC]
-    R1 --> M[(Map cục bộ)]
-    R2 --> D[(Redis dùng chung)]
-    R3 --> S[(Cơ sở dữ liệu quan hệ)]
+    App[Application] --> API[SessionRepository]
+    API --> R1[In-memory repository]
+    API --> R2[Redis repository]
+    API --> R3[JDBC repository]
+    R1 --> M[(Local Map)]
+    R2 --> D[(Shared Redis)]
+    R3 --> S[(Relational database)]
 ```
 
-Ở tầng ứng dụng, mã nghiệp vụ có thể tiếp tục làm việc với cùng các thao tác tạo, đọc, cập nhật và xóa phiên. Phần cần thay đổi nằm ở cấu hình repository và các yêu cầu vận hành đi kèm. Không nên hiểu điều này là mọi repository có hiệu năng, tính nhất quán hoặc tính năng phụ giống hệt nhau; hợp đồng chung chỉ chuẩn hóa những thao tác cơ bản.
+At the application layer, business code can keep working with the same create, read, update, and delete operations. What changes is the repository configuration and its accompanying operational requirements. Do not interpret this as meaning all repositories have identical performance, consistency, or auxiliary features; the common contract only standardizes the core operations.
 
-### 5.1. Những khác biệt cần kiểm tra khi chuyển kho
+### 5.1. Differences to Verify When Switching Stores
 
-Trước khi thay `MapSessionRepository` bằng Redis hoặc JDBC, cần kiểm tra các điểm sau:
+Before replacing `MapSessionRepository` with Redis or JDBC, check the following:
 
-1. **Kiểu dữ liệu thuộc tính:** serializer hoặc cơ chế lưu của repository có hỗ trợ mọi kiểu dữ liệu đang đặt trong session không? Ưu tiên kiểu đơn giản, nhỏ và ổn định.
-2. **Tính tương thích khi triển khai nhiều phiên bản:** các instance mới và cũ có đọc được dữ liệu phiên mà phiên bản kia ghi không? Thay đổi tên thuộc tính hoặc kiểu đối tượng có thể làm hỏng phiên đang tồn tại.
-3. **TTL và dọn dữ liệu:** repository thực thi hết hạn như thế nào, có cần tác vụ dọn bản ghi hoặc cấu hình thông báo hết hạn hay không?
-4. **Lỗi kho lưu trữ:** ứng dụng phản ứng thế nào khi Redis hoặc cơ sở dữ liệu tạm thời không truy cập được? Không được âm thầm coi phiên không đọc được là một người dùng đã xác thực.
-5. **Tính đồng thời:** hai request cùng cập nhật một phiên có thể ghi đè dữ liệu của nhau hay không? Cần xác định ngữ nghĩa cập nhật của repository và thiết kế dữ liệu để tránh lost update khi phù hợp.
-6. **Namespace và bảo mật:** các ứng dụng dùng chung kho có phân vùng khóa hoặc bảng riêng không? Kết nối có được xác thực, mã hóa và giới hạn quyền truy cập không?
+1. **Attribute data types:** does the repository's serializer or storage mechanism support every data type currently placed in the session? Prefer simple, small, stable types.
+2. **Compatibility across multi-version deployments:** can old and new instances read session data written by the other version? Changing attribute names or object types can break existing sessions.
+3. **TTL and cleanup:** how does the repository enforce expiration, and does it require a record cleanup job or expiration notification configuration?
+4. **Store failures:** how does the application react when Redis or the database is temporarily unreachable? Never silently treat an unreadable session as an authenticated user.
+5. **Concurrency:** can two requests updating the same session overwrite each other's data? Understand the repository's update semantics and design data to avoid lost updates where appropriate.
+6. **Namespaces and security:** do applications sharing a store partition their keys or tables separately? Are connections authenticated, encrypted, and access-controlled?
 
-## 6. Tích hợp với `HttpSession` trong Servlet
+## 6. Integrating with `HttpSession` in Servlets
 
-Phần lớn ứng dụng Spring MVC không cần tự gọi `SessionRepository` ở mỗi controller. `SessionRepositoryFilter` cung cấp một đối tượng request/response wrapper để các thao tác `HttpSession` được ủy quyền tới Spring Session.
+Most Spring MVC applications do not need to call `SessionRepository` directly in every controller. `SessionRepositoryFilter` provides a request/response wrapper so `HttpSession` operations are delegated to Spring Session.
 
-Ví dụ controller dùng API Servlet:
+Example controller using the Servlet API:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -314,17 +314,17 @@ public class CartController {
 }
 ```
 
-Controller chỉ dùng `HttpSession`. Filter của Spring Session xử lý việc ánh xạ thao tác Servlet sang session do repository quản lý. Khi thay repository, controller thường không cần thay đổi. Nếu dự án dùng Servlet API cũ, import có thể là `javax.servlet.http.HttpSession`; với các phiên bản Spring Framework mới dùng Jakarta EE, import là `jakarta.servlet.http.HttpSession` như ví dụ. Cần dùng namespace phù hợp với phiên bản nền tảng của dự án.
+The controller only uses `HttpSession`. Spring Session's filter handles mapping Servlet operations to the repository-managed session. When swapping repositories, controllers usually need no changes. If a project uses an older Servlet API, the import may be `javax.servlet.http.HttpSession`; on newer Spring Framework versions using Jakarta EE, the import is `jakarta.servlet.http.HttpSession` as shown. Use the namespace matching your project's platform version.
 
-Thứ tự filter cũng quan trọng. `SessionRepositoryFilter` phải chạy ở vị trí phù hợp để các filter bảo mật và thành phần khác nhìn thấy `HttpSession` do Spring Session cung cấp. Khi tích hợp thủ công, hãy kiểm tra cách đăng ký filter và thứ tự với Spring Security; khi dùng cấu hình tự động, tránh đăng ký filter lần thứ hai theo cách thủ công.
+Filter ordering also matters. `SessionRepositoryFilter` must run in the right position so security filters and other components see the `HttpSession` provided by Spring Session. When integrating manually, verify filter registration and ordering relative to Spring Security; when using auto-configuration, avoid registering the filter a second time manually.
 
-## 7. Kiểm thử mô hình phiên và repository
+## 7. Testing the Session Model and Repository
 
-Tách mô hình khỏi repository giúp kiểm thử theo nhiều lớp.
+Separating the model from the repository enables layered testing.
 
-### 7.1. Kiểm thử `MapSession` độc lập
+### 7.1. Testing `MapSession` Independently
 
-Có thể kiểm tra việc đặt thuộc tính, xóa thuộc tính, đổi ID và thời hạn mà không cần khởi động Redis hoặc cơ sở dữ liệu:
+You can verify setting attributes, removing attributes, rotating IDs, and expiration without starting Redis or a database:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -353,11 +353,11 @@ class MapSessionTest {
 }
 ```
 
-Kiểm thử này xác minh hành vi của đối tượng phiên, không chứng minh dữ liệu đã được lưu bền vững hay chia sẻ giữa các instance.
+This test verifies the behavior of the session object; it does not prove that data is persisted durably or shared across instances.
 
-### 7.2. Kiểm thử repository
+### 7.2. Testing the Repository
 
-Với `MapSessionRepository`, kiểm thử có thể tạo phiên, lưu, tìm lại và xóa:
+With `MapSessionRepository`, tests can create, save, retrieve, and delete a session:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -388,45 +388,45 @@ class MapSessionRepositoryTest {
 }
 ```
 
-Kiểm thử repository xác minh hợp đồng thao tác trong phạm vi triển khai đang dùng. Khi chuyển sang Redis hoặc JDBC, cần thêm kiểm thử tích hợp với kho thật hoặc môi trường kiểm thử tương ứng để xác minh serialization, TTL, lỗi kết nối và khả năng chia sẻ giữa nhiều instance.
+Repository tests verify the operational contract within the scope of the active implementation. When moving to Redis or JDBC, add integration tests against a real store or equivalent test environment to verify serialization, TTLs, connection errors, and cross-instance sharing.
 
-### 7.3. Kiểm thử tích hợp HTTP
+### 7.3. HTTP Integration Testing
 
-Khi Spring Session được gắn vào Servlet stack, cần kiểm tra cả đường đi của cookie và filter:
+When Spring Session is wired into the Servlet stack, verify both cookie handling and the filter path:
 
-- Request đầu tiên tạo session và nhận cookie session ID theo cấu hình.
-- Request tiếp theo gửi lại cookie và đọc được thuộc tính đã lưu.
-- Xóa hoặc vô hiệu hóa session khiến cookie cũ không còn khôi phục được trạng thái đã đăng nhập.
-- Hết thời hạn không hoạt động khiến session bị xem là hết hạn.
-- Nếu dùng repository dùng chung, tạo phiên ở instance A và đọc ở instance B phải cho kết quả như mong đợi.
-- Nếu kho lưu trữ tạm ngừng, ứng dụng trả lỗi phù hợp và không cấp quyền dựa trên dữ liệu xác thực không thể kiểm tra.
+- The first request creates a session and receives the session ID cookie per configuration.
+- Subsequent requests send back the cookie and read the stored attribute.
+- Deleting or invalidating the session ensures the old cookie can no longer restore logged-in state.
+- Exceeding the inactivity timeout causes the session to be treated as expired.
+- When using a shared repository, creating a session on instance A and reading it on instance B yields the expected result.
+- If the data store is temporarily unavailable, the application returns an appropriate error and does not grant access based on unverifiable authentication state.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-**Nhầm `MapSession` với `MapSessionRepository`.** `MapSession` là đối tượng biểu diễn một phiên; `MapSessionRepository` là thành phần lưu và tìm nhiều phiên. Tạo đối tượng không có nghĩa đã lưu nó.
+**Confusing `MapSession` with `MapSessionRepository`.** `MapSession` is the object representing a single session; `MapSessionRepository` is the component that stores and finds multiple sessions. Creating an object does not mean it has been saved.
 
-**Cho rằng `SessionRepository` làm mọi repository có cùng tính chất.** Hợp đồng chuẩn hóa các thao tác cốt lõi. Khả năng chịu lỗi, độ bền dữ liệu, chỉ mục tìm kiếm, TTL và đồng bộ giữa các máy chủ vẫn phụ thuộc triển khai.
+**Assuming `SessionRepository` gives every repository identical properties.** The contract standardizes core operations. Fault tolerance, data durability, indexed lookups, TTL handling, and cross-server behavior still depend on the implementation.
 
-**Dùng map cục bộ trong cụm nhiều instance.** Hai instance có bộ nhớ riêng. Nếu cần chia sẻ session, hãy dùng repository dựa trên kho dữ liệu chung như Redis hoặc JDBC.
+**Using a local map in a multi-instance cluster.** Two instances have separate memory. If sessions must be shared, use a repository backed by a shared store such as Redis or JDBC.
 
-**Lưu cả đối tượng nghiệp vụ lớn vào session.** Điều này làm tăng chi phí truyền dữ liệu và lưu trữ, đồng thời khiến thay đổi class có thể phá khả năng đọc session cũ. Nên lưu ID hoặc dữ liệu tối thiểu rồi truy vấn nghiệp vụ từ tầng phù hợp.
+**Storing entire large business objects in the session.** This increases network and storage overhead and makes class changes capable of breaking reads of existing sessions. Store IDs or minimal data and query business data from the appropriate layer.
 
-**Coi session ID là dữ liệu bình thường.** ID phải được bảo vệ như một credential. Tránh ghi log, đưa vào URL hoặc chia sẻ qua kênh không an toàn.
+**Treating the session ID as ordinary data.** The ID must be protected like a credential. Avoid logging it, placing it in URLs, or transmitting it over insecure channels.
 
-**Không kiểm tra cập nhật đồng thời.** Hai request có thể cùng đọc một phiên, thay đổi các thuộc tính và lưu ở thời điểm gần nhau. Cần hiểu ngữ nghĩa repository và tránh để nhiều request ghi đè dữ liệu quan trọng mà không có quy tắc phối hợp.
+**Skipping concurrency tests.** Two requests can read a session together, modify attributes, and save nearly at the same time. Understand repository semantics and prevent multiple requests from overwriting critical data without coordination rules.
 
-**Không kiểm thử sau khi đổi repository.** Việc mã biên dịch với một interface chung không đảm bảo serializer, TTL, cookie, sự kiện hết hạn và xử lý lỗi giống nhau. Cần có kiểm thử tích hợp cho các đặc tính quan trọng của kho mới.
+**Not testing after switching repositories.** Code compiling against a common interface does not guarantee serializers, TTLs, cookies, expiration events, and error handling behave identically. Run integration tests covering the key characteristics of the new store.
 
-## 9. Cách lựa chọn và áp dụng
+## 9. How to Choose and Apply
 
-Khi thiết kế phần quản lý phiên cho ứng dụng Spring, có thể đi theo trình tự sau:
+When designing session management for a Spring application, you can follow this sequence:
 
-1. Xác định dữ liệu nào thực sự cần tồn tại giữa các HTTP request và thời gian cần giữ dữ liệu.
-2. Dùng hợp đồng `Session` để hiểu những thuộc tính tối thiểu của một phiên: ID, thuộc tính, thời điểm truy cập và thời hạn.
-3. Dùng `MapSession` khi cần một triển khai cụ thể đơn giản để học API, kiểm thử hoặc chạy cục bộ.
-4. Dùng `SessionRepository` làm ranh giới thao tác để mã không phụ thuộc trực tiếp vào cấu trúc lưu trữ.
-5. Chọn `MapSessionRepository` cho bộ nhớ cục bộ; chọn repository Redis/JDBC khi cần lưu trữ dùng chung hoặc độ bền phù hợp với yêu cầu hệ thống.
-6. Kiểm tra cookie, thời hạn, serialization, cập nhật đồng thời, xử lý lỗi và hành vi khi đăng xuất.
-7. Kiểm thử qua nhiều instance trước khi đưa cấu hình repository phân tán vào vận hành.
+1. Determine which data truly needs to persist across HTTP requests and how long it should be kept.
+2. Use the `Session` contract to understand the minimum properties of a session: ID, attributes, access times, and expiration.
+3. Use `MapSession` when you need a simple concrete implementation for learning the API, testing, or running locally.
+4. Use `SessionRepository` as the operational boundary so code does not depend directly on storage structures.
+5. Choose `MapSessionRepository` for local in-memory use; choose a Redis or JDBC repository when you need shared storage or durability matching system requirements.
+6. Verify cookies, expiration, serialization, concurrent updates, error handling, and logout behavior.
+7. Test across multiple instances before putting a distributed repository configuration into production.
 
-`MapSession` giúp nhìn rõ dữ liệu của một phiên; `SessionRepository` định nghĩa cách ứng dụng thao tác với phiên; `MapSessionRepository` minh họa một cách lưu trữ đơn giản. Khi tách đúng ba vai trò này, ứng dụng có thể chuyển từ mô hình trong bộ nhớ sang Redis hoặc JDBC với ít thay đổi ở logic nghiệp vụ, đồng thời vẫn đánh giá được những khác biệt quan trọng về độ bền, đồng bộ, thời hạn và vận hành của từng kho lưu trữ.
+`MapSession` makes a session's data clear; `SessionRepository` defines how the application interacts with sessions; `MapSessionRepository` illustrates a simple storage approach. When these three roles are cleanly separated, an application can move from an in-memory model to Redis or JDBC with minimal changes to business logic, while still evaluating the key differences in durability, synchronization, expiration, and operations of each store.

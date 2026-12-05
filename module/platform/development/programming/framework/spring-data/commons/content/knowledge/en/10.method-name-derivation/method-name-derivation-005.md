@@ -1,41 +1,41 @@
-# Quy tắc tách camel case, dấu gạch dưới và tên thuộc tính mơ hồ
+# CamelCase Splitting Rules, Underscores, and Ambiguous Property Names
 
-Phương thức `findByAddressZipCode` có thể biểu diễn điều kiện trên `addressZipCode` hoặc trên `address.zipCode`. Spring Data không dựa vào ý định của người viết để chọn. Hạ tầng phân tích tên phương thức theo quy tắc và mô hình kiểu Java mà nó nhìn thấy.
+A method like `findByAddressZipCode` can represent a condition on `addressZipCode` or on `address.zipCode`. Spring Data does not rely on the author's intent to choose. The infrastructure parses method names according to rules and the Java type model it sees.
 
-Trong chương **Suy diễn tên phương thức** của module `SPRING_DATA_COMMONS`, bài này giải thích cách phân giải đường dẫn thuộc tính, khi nào cần dấu `_`, và vì sao một tên method vẫn hợp lệ sau khi sửa mô hình nhưng lại truy vấn thuộc tính khác. Các quy tắc phân giải dùng chung là nền tảng; việc đường dẫn đó có thể được chuyển thành truy vấn và thực thi hay không còn phụ thuộc từng module store.
+In the **Method Name Derivation** chapter of module `SPRING_DATA_COMMONS`, this lesson explains how property paths are resolved, when `_` is needed, and why a method name can remain valid after a model edit yet query a different property. The shared resolution rules form the foundation; whether that path can be turned into a query and executed also depends on each store module.
 
-## 1. Tách vấn đề thành hai tầng
+## 1. Separating the Problem into Two Layers
 
-Một derived query có ngữ pháp ở mức toàn phương thức và quy tắc ở mức đường dẫn thuộc tính.
+A derived query has grammar at the whole-method level and rules at the property-path level.
 
-Ví dụ:
+For example:
 
 ```java
 List<Customer> findByAddressZipCodeAndActiveTrue(String zipCode);
 ```
 
-Về ý tưởng, phần điều kiện chứa:
+Conceptually, the condition part contains:
 
 ```text
-AddressZipCode  -> một biểu thức thuộc tính
-And            -> nối điều kiện
-Active + True  -> thuộc tính active với phép kiểm tra true
+AddressZipCode  -> a property expression
+And             -> condition conjunction
+Active + True   -> active property with a true check
 ```
 
-Sau khi nhận diện các phần của query, framework còn phải phân giải `AddressZipCode` thành một đường dẫn hợp lệ bắt đầu từ domain type `Customer`.
+After identifying the query parts, the framework also has to resolve `AddressZipCode` into a valid path starting from domain type `Customer`.
 
-| Câu hỏi | Ví dụ | Thuộc vấn đề nào? |
+| Question | Example | Which Concern? |
 | --- | --- | --- |
-| Method là tìm kiếm, đếm hay kiểm tra tồn tại? | `find…By`, `count…By`, `exists…By` | Subject của query |
-| Có những điều kiện và toán tử nào? | `And`, `Or`, `LessThan`, `True` | Predicate và keyword |
-| Điều kiện đang nói tới thuộc tính nào? | `AddressZipCode` | Property path |
-| Store có hỗ trợ phép truy vấn đó không? | So sánh, duyệt quan hệ, phân trang | Khả năng của module store |
+| Is the method a find, count, or existence check? | `find…By`, `count…By`, `exists…By` | Query subject |
+| What are the conditions and operators? | `And`, `Or`, `LessThan`, `True` | Predicate and keywords |
+| Which property does the condition refer to? | `AddressZipCode` | Property path |
+| Does the store support that query operation? | Comparisons, relationship traversal, pagination | Store module capability |
 
-Bài này tập trung vào property path. Một tên thuộc tính được phân giải thành công chưa đủ chứng minh mọi keyword và phép duyệt quan hệ đều được store hỗ trợ.
+This lesson focuses on property paths. Successfully resolving a property name is not yet proof that every keyword and relationship traversal is supported by the store.
 
-## 2. Dùng tên thuộc tính Java, không dùng tên cột
+## 2. Use Java Property Names, Not Column Names
 
-Xét ví dụ riêng cho JPA:
+Consider a JPA-specific example:
 
 ```java
 @Entity
@@ -47,25 +47,25 @@ class Customer {
     @Column(name = "postal_code")
     private String postalCode;
 
-    // Getter, constructor và các chi tiết khác được lược bỏ.
+    // Getters, constructors, and other details omitted.
 }
 ```
 
-Tên query method thông thường là:
+The standard query method name is:
 
 ```java
 List<Customer> findByPostalCode(String postalCode);
 ```
 
-Không đổi thành `findByPostal_code` chỉ vì cột mang tên `postal_code`. Tên cột là thông tin ánh xạ của store; biểu thức thuộc tính trong derived query dựa trên tên trong mô hình Java.
+Do not change it to `findByPostal_code` just because the column is named `postal_code`. Column names are store mapping details; property expressions in derived queries are based on names in the Java model.
 
-Nguyên tắc tương tự áp dụng khi một module ánh xạ `postalCode` sang tên trường lưu trữ khác. Cách khai báo mapping và mức hỗ trợ phụ thuộc module, nhưng tên trường vật lý không tự thay thế tên thuộc tính trong method.
+The same principle applies when a module maps `postalCode` to a different storage field name. How mappings are declared and their level of support depend on the module, yet physical field names do not automatically replace property names in the method.
 
-Trong các phần sau, những lớp chỉ có khai báo field là mô hình rút gọn để minh họa đường dẫn. Chúng chưa cung cấp đầy đủ annotation, constructor, accessor hoặc cấu hình lưu trữ cho một store cụ thể. Với ứng dụng thực tế, cần xác định đúng tên thuộc tính mà metadata của store nhận diện; field và getter có thể ảnh hưởng tới tên này tùy cách ánh xạ.
+In subsequent sections, classes containing only field declarations are simplified models to illustrate paths. They do not yet supply full annotations, constructors, accessors, or storage configuration for a specific store. In real applications, identify the exact property names recognized by the store's metadata; fields and getters can affect those names depending on the mapping mode.
 
-## 3. Quy tắc đầu tiên: thử khớp toàn bộ tên
+## 3. First Rule: Try Matching the Full Name
 
-Giả sử có mô hình:
+Suppose you have the model:
 
 ```java
 class Customer {
@@ -78,32 +78,32 @@ class Address {
 }
 ```
 
-Và method:
+And the method:
 
 ```java
 List<Customer> findByAddressZipCode(String value);
 ```
 
-Spring Data trước hết thử tìm thuộc tính tương ứng với toàn bộ biểu thức `AddressZipCode`, theo quy tắc nhận diện tên property. Trong mô hình này, `Customer.addressZipCode` tồn tại nên nó được ưu tiên.
+Spring Data first tries to find a property matching the entire expression `AddressZipCode`, according to property name recognition rules. In this model, `Customer.addressZipCode` exists, so it takes precedence.
 
-Kết quả là:
+The result is:
 
 ```text
 findByAddressZipCode
         └───────────> Customer.addressZipCode
 ```
 
-Không phải:
+Not:
 
 ```text
 Customer.address.zipCode
 ```
 
-**Một thuộc tính trực tiếp khớp toàn tên được ưu tiên trước đường dẫn lồng nhau có thể tạo bằng cách tách camel case.** Tên method có nhiều chữ hoa không có nghĩa framework luôn tách nó thành nhiều thuộc tính.
+**A direct property matching the full name takes precedence over a nested path that could be formed by CamelCase splitting.** Having multiple uppercase letters in a method name does not mean the framework always splits it into multiple properties.
 
-### 3.1. Tên biến tham số không chọn đường dẫn
+### 3.1. Parameter Variable Names Do Not Select the Path
 
-Hai method dưới đây đều có phần tên thuộc tính như nhau:
+Both methods below have the exact same property name part:
 
 ```java
 List<Customer> findByAddressZipCode(String nestedZipCode);
@@ -111,17 +111,17 @@ List<Customer> findByAddressZipCode(String nestedZipCode);
 List<Customer> findByAddressZipCode(String flatAddressZipCode);
 ```
 
-Đây là hai cách viết thay thế, không phải hai overload có thể đặt đồng thời trong cùng interface với cùng chữ ký. Đổi tên tham số Java không làm framework chuyển từ `addressZipCode` sang `address.zipCode`.
+These are two alternative ways of writing it, not two overloads that can coexist in the same interface with the same signature. Renaming the Java parameter does not make the framework switch from `addressZipCode` to `address.zipCode`.
 
-Giá trị truyền vào cũng không quyết định việc chọn property path. Việc chọn dựa trên tên method và metadata kiểu, không dựa trên giá trị nào đang có dữ liệu trong database.
+Passed values also do not determine property path selection. Selection is based on the method name and type metadata, not on whatever data happens to be in the database.
 
-### 3.2. Kiểu kết quả không giải quyết sự mơ hồ này
+### 3.2. Return Type Does Not Resolve This Ambiguity
 
-Đổi `List<Customer>` thành một projection không phải cách chỉ định dùng thuộc tính trực tiếp hay thuộc tính lồng. Phân giải điều kiện và xử lý dạng kết quả là các trách nhiệm khác nhau.
+Changing `List<Customer>` to a projection is not a way to specify using the direct property or the nested property. Condition resolution and result-shape handling are separate responsibilities.
 
-## 4. Khi không khớp toàn tên: tách camel case từ phải sang trái
+## 4. When No Full Match Exists: Split CamelCase from Right to Left
 
-Giờ bỏ thuộc tính trực tiếp `addressZipCode`:
+Now remove the direct `addressZipCode` property:
 
 ```java
 class Customer {
@@ -133,48 +133,48 @@ class Address {
 }
 ```
 
-Biểu thức `AddressZipCode` không khớp một thuộc tính trực tiếp của `Customer`. Thuật toán thử tách tại ranh giới camel case, bắt đầu từ phía phải.
+The expression `AddressZipCode` does not match a direct property of `Customer`. The algorithm tries splitting at CamelCase boundaries, starting from the right.
 
-### 4.1. Các bước với AddressZipCode
+### 4.1. Steps with AddressZipCode
 
-| Bước | Phần được xét trên `Customer` | Phần còn lại | Kết quả trong mô hình trên |
+| Step | Segment Checked on `Customer` | Remainder | Outcome in the Model Above |
 | --- | --- | --- | --- |
-| 1 | `addressZipCode` | Không có | Không tồn tại |
-| 2 | `addressZip` | `Code` | Phần đầu không tồn tại |
-| 3 | `address` | `ZipCode` | Phần đầu tồn tại; tiếp tục trên kiểu `Address` |
-| 4 | `zipCode` trên `Address` | Không có | Tồn tại; hoàn tất đường dẫn |
+| 1 | `addressZipCode` | None | Does not exist |
+| 2 | `addressZip` | `Code` | Head does not exist |
+| 3 | `address` | `ZipCode` | Head exists; continue on type `Address` |
+| 4 | `zipCode` on `Address` | None | Exists; path complete |
 
-Kết quả:
+Result:
 
 ```text
 Customer.address.zipCode
 ```
 
-“Từ phải sang trái” nói về vị trí thử cắt biểu thức, không có nghĩa duyệt mô hình từ thuộc tính cuối về thuộc tính đầu. Framework vẫn bắt đầu từ domain type rồi đi theo kiểu của từng thuộc tính đã tìm thấy.
+"From right to left" refers to the positions tried when splitting the expression, not traversing the model backwards from the last property to the first. The framework still starts from the domain type and follows the type of each resolved property.
 
-### 4.2. Phần đuôi được phân giải tiếp trên kiểu vừa tìm được
+### 4.2. The Tail Continues Resolving on the Newly Found Type
 
-Với một đường dẫn dài hơn, ví dụ `Customer.address.country.code`, phần còn lại phải tiếp tục được phân giải trên `Address`, rồi trên `Country`.
+For a longer path, such as `Customer.address.country.code`, the remainder must continue resolving on `Address`, and then on `Country`.
 
-Không tìm `country` và `code` trên chính `Customer` sau khi đã chọn `address`. Mỗi đoạn làm thay đổi kiểu đang được xét.
+It does not look up `country` and `code` directly on `Customer` after choosing `address`. Each segment changes the type under examination.
 
 ```mermaid
 flowchart TD
-    A["Biểu thức thuộc tính và kiểu hiện tại"] --> B{"Có thuộc tính khớp toàn biểu thức?"}
-    B -->|Có| C["Chọn thuộc tính trực tiếp"]
-    B -->|Không| D["Thử cắt camel case từ phía phải"]
-    D --> E{"Phần đầu có thuộc tính tương ứng?"}
-    E -->|Không| F["Thử vị trí cắt xa hơn về bên trái"]
+    A["Property expression and current type"] --> B{"Is there a property matching the full expression?"}
+    B -->|Yes| C["Select direct property"]
+    B -->|No| D["Try splitting CamelCase from the right"]
+    D --> E{"Does the head have a matching property?"}
+    E -->|No| F["Try a split position further left"]
     F --> E
-    E -->|Có| G["Phân giải phần đuôi trên kiểu của phần đầu"]
-    G --> H["Ghép thành đường dẫn hoặc báo lỗi phần đuôi"]
+    E -->|Yes| G["Resolve the tail on the head property's type"]
+    G --> H["Assemble into path or report tail error"]
 ```
 
-Đây là sơ đồ trách nhiệm rút gọn, không phải mã nguồn đầy đủ của bộ phân tích. Số vị trí cắt là hữu hạn; khi không tìm được đường dẫn hợp lệ, quá trình phân giải thất bại.
+This is a simplified responsibility diagram, not the parser's complete source code. The number of split positions is finite; when no valid path can be found, resolution fails.
 
-## 5. Thuộc tính có tiền tố giống nhau có thể dẫn đến nhánh sai
+## 5. Properties with Similar Prefixes Can Lead to the Wrong Branch
 
-Xét một mô hình khác:
+Consider another model:
 
 ```java
 class Customer {
@@ -191,93 +191,93 @@ class AddressZip {
 }
 ```
 
-`Customer` không có `addressZipCode`, nhưng có cả `address` và `addressZip`.
+`Customer` has no `addressZipCode`, yet it has both `address` and `addressZip`.
 
-Với `findByAddressZipCode`, vị trí cắt đầu tiên sau khi khớp toàn tên thất bại là:
+For `findByAddressZipCode`, the first split position after full-name matching fails is:
 
 ```text
 AddressZip | Code
 ```
 
-Phần đầu khớp `Customer.addressZip`. Bộ phân giải tiếp tục tìm `code` trên `AddressZip`, nhưng kiểu này chỉ có `value`, nên việc phân giải có thể thất bại ở nhánh đó.
+The head matches `Customer.addressZip`. The resolver continues looking for `code` on `AddressZip`, but this type only has `value`, so resolution can fail on that branch.
 
-Sự tồn tại của `Customer.address.zipCode` không có nghĩa thuật toán sẽ duyệt mọi tổ hợp rồi chọn đường mà người viết dự định. Không nên coi property path resolution là phép tìm kiếm toàn bộ đường dẫn có thể có trong mô hình.
+The existence of `Customer.address.zipCode` does not mean the algorithm searches every combination and picks whichever path the author intended. Do not treat property path resolution as an exhaustive search across all possible paths in the model.
 
-Nếu `AddressZip` cũng có `code`, method có thể hợp lệ nhưng chọn:
+If `AddressZip` also had `code`, the method could be valid yet choose:
 
 ```text
 Customer.addressZip.code
 ```
 
-thay vì:
+instead of:
 
 ```text
 Customer.address.zipCode
 ```
 
-Đây là hai loại rủi ro khác nhau:
+These are two different kinds of risk:
 
-| Mô hình ở nhánh được chọn | Hệ quả |
+| Model on the Chosen Branch | Consequence |
 | --- | --- |
-| Không có thuộc tính đuôi cần tìm | Có thể báo lỗi tạo query |
-| Có thuộc tính đuôi nhưng khác ý định nghiệp vụ | Query có thể được tạo thành công nhưng nhắm sai đường dẫn |
+| Missing the target tail property | May fail with a query creation error |
+| Has the tail property, but differs from business intent | Query may be created successfully yet target the wrong path |
 
-Trường hợp thứ hai khó nhận ra hơn vì không nhất thiết có exception.
+The second case is harder to notice because no exception is necessarily thrown.
 
-## 6. Dùng dấu gạch dưới để chỉ định điểm duyệt
+## 6. Using Underscores to Specify Traversal Points
 
-Để thể hiện rõ đường `address.zipCode`, khai báo:
+To explicitly express the path `address.zipCode`, declare:
 
 ```java
 List<Customer> findByAddress_ZipCode(String zipCode);
 ```
 
-Dấu `_` đặt ranh giới giữa `Address` và `ZipCode`:
+The `_` places a boundary between `Address` and `ZipCode`:
 
 ```text
 Address_ZipCode
    │       │
-   │       └── trên kiểu Address: zipCode
-   └────────── trên kiểu Customer: address
+   │       └── on type Address: zipCode
+   └────────── on type Customer: address
 ```
 
-Trong các mô hình trước đó, cách viết này giúp tránh việc toàn tên bị nhận thành `addressZipCode`, hoặc phần đầu bị chọn thành `addressZip`.
+In the earlier models, this notation avoids having the full name matched to `addressZipCode`, or having the head selected as `addressZip`.
 
-### 6.1. Dấu _ là ranh giới đường dẫn
+### 6.1. `_` Is a Path Boundary
 
-So sánh:
+Compare:
 
-| Tên method | Đường dẫn thể hiện khi các đoạn tương ứng tồn tại |
+| Method Name | Path Expressed When Matching Segments Exist |
 | --- | --- |
-| `findByAddressZipCode` | Phụ thuộc ưu tiên khớp toàn tên và cách tách camel case |
-| `findByAddress_ZipCode` | `address` rồi phân giải `ZipCode` trên kiểu của nó |
+| `findByAddressZipCode` | Depends on full-name precedence and CamelCase splitting |
+| `findByAddress_ZipCode` | `address`, then resolve `ZipCode` on its type |
 | `findByAddress_Zip_Code` | `address.zip.code` |
 
-`Address_Zip_Code` không phải một cách viết khác của `Address_ZipCode`. Nó yêu cầu một thuộc tính trung gian `zip`, rồi thuộc tính `code` trên kiểu của `zip`.
+`Address_Zip_Code` is not an alternate spelling of `Address_ZipCode`. It requires an intermediate property `zip`, followed by property `code` on `zip`'s type.
 
-Nếu `Address` chỉ có `String zipCode`, thêm `_` giữa `Zip` và `Code` sẽ khiến method không còn mô tả đúng mô hình đó.
+If `Address` only has `String zipCode`, adding `_` between `Zip` and `Code` causes the method to no longer match that model accurately.
 
-### 6.2. Mỗi phần vẫn có thể tiếp tục được phân tích
+### 6.2. Each Part Can Still Be Parsed Further
 
-Đặt `_` chỉ cố định các ranh giới đã chỉ rõ. Nó không biến mọi phần còn lại thành một chuỗi tên literal không bao giờ bị tách.
+Placing `_` only fixes the explicitly marked boundaries. It does not turn every remaining part into an indivisible literal name that is never split.
 
-Trong `Address_ZipCode`, framework đã biết phải đi qua `address`. Trên kiểu `Address`, nếu `zipCode` tồn tại thì khớp trực tiếp; nếu không, phần `ZipCode` vẫn có thể được phân giải theo quy tắc camel case, chẳng hạn thành `zip.code` khi mô hình cho phép.
+In `Address_ZipCode`, the framework already knows it must traverse `address`. On type `Address`, if `zipCode` exists, it matches directly; otherwise, the `ZipCode` segment can still be resolved via CamelCase rules, such as into `zip.code` when the model allows.
 
-Muốn nêu rõ cả ba đoạn, sử dụng `Address_Zip_Code`. Cách viết phải đi cùng cấu trúc kiểu thực tế, không chỉ dựa trên hình thức tên method.
+To make all three segments explicit, use `Address_Zip_Code`. The spelling must match the actual type structure, not just how the method name looks.
 
-### 6.3. Dấu _ không thay đổi phép nối điều kiện
+### 6.3. `_` Does Not Change Condition Conjunctions
 
-Ví dụ:
+Example:
 
 ```java
 List<Customer> findByAddress_ZipCodeAndActiveTrue(String zipCode);
 ```
 
-`_` chỉ định đường dẫn cho một biểu thức thuộc tính. `And` vẫn nối biểu thức đó với điều kiện trên `active`. Dấu `_` không tạo ngoặc logic, không đổi ưu tiên giữa `And` và `Or`, và không thay thế keyword của derived query.
+`_` specifies the path for one property expression. `And` still joins that expression with the condition on `active`. `_` does not create logical parentheses, does not alter precedence between `And` and `Or`, and does not replace derived query keywords.
 
-## 7. Tên field dùng snake_case không phải quy ước thuận lợi
+## 7. snake_case Field Names Are Not a Convenient Convention
 
-Giả sử mô hình Java thực sự có field:
+Suppose the Java model actually has the field:
 
 ```java
 class Customer {
@@ -285,27 +285,27 @@ class Customer {
 }
 ```
 
-Không nên suy rằng `findByFirst_name` chắc chắn truy vấn trực tiếp field `first_name`. Dấu `_` có vai trò đặc biệt trong ngữ pháp property path và có thể được hiểu là điểm tách đường dẫn.
+Do not assume `findByFirst_name` will definitely query the `first_name` field directly. `_` has a special role in property-path grammar and can be interpreted as a path split point.
 
-Cách tổ chức thuận lợi hơn là:
+A much cleaner organization is:
 
 ```text
-Tên thuộc tính Java: firstName
-Tên lưu trữ:        first_name
-Tên method:         findByFirstName
+Java property name: firstName
+Storage name:       first_name
+Method name:        findByFirstName
 ```
 
-Dùng cơ chế mapping của store để nối hai tên, thay vì đưa quy ước tên cột vào tên thuộc tính Java.
+Use the store's mapping mechanism to bridge the two names instead of bringing column naming conventions into Java property names.
 
-Nếu đang làm với mô hình cũ không thể đổi tên, cần kiểm tra cơ chế truy vấn được module hỗ trợ, chẳng hạn query khai báo hoặc custom repository fragment. Không tự tạo một quy tắc escape bằng cách nhân đôi tất cả dấu `_` ở bất kỳ vị trí nào.
+If you are working with a legacy model that cannot be renamed, check query mechanisms supported by the module, such as declared queries or custom repository fragments. Do not invent a blanket escaping rule by doubling every `_` in arbitrary positions.
 
-Việc nhân đôi dấu `_` có một trường hợp liên quan đến thuộc tính bắt đầu bằng `_`, được giải thích riêng bên dưới; nó không phải quy tắc escape tổng quát cho mọi tên snake_case.
+Doubling `_` has one specific case involving properties that begin with `_`, explained separately below; it is not a general escape rule for arbitrary snake_case names.
 
-## 8. Thuộc tính bắt đầu bằng _ và dấu __
+## 8. Properties Starting with `_` and Double Underscores `__`
 
-Spring Data có quy tắc xử lý tên thuộc tính bắt đầu bằng dấu gạch dưới. Cần giữ lại dấu này trong biểu thức thuộc tính.
+Spring Data has a rule for handling property names that begin with an underscore. That underscore must be retained in the property expression.
 
-Ví dụ mô hình:
+Model example:
 
 ```java
 class Account {
@@ -319,7 +319,7 @@ class User {
 }
 ```
 
-Các method minh họa:
+Illustrative methods:
 
 ```java
 List<Account> findBy_name(String name);
@@ -329,25 +329,25 @@ List<Account> findByUser_Name(String name);
 List<Account> findByUser__name(String name);
 ```
 
-| Method | Đường dẫn mong muốn |
+| Method | Intended Path |
 | --- | --- |
 | `findBy_name` | `Account._name` |
 | `findByUser_Name` | `Account.user.name` |
 | `findByUser__name` | `Account.user._name` |
 
-Trong `User__name`, cần biểu diễn cả ranh giới sau `user` lẫn dấu `_` ở đầu tên `_name`. Vì vậy, hai dấu gạch dưới liên tiếp có ý nghĩa khác với một dấu đơn trong ví dụ này.
+In `User__name`, both the boundary after `user` and the leading `_` of `_name` need to be represented. Thus, two consecutive underscores have a different meaning from a single underscore in this example.
 
-Không để formatter, công cụ sinh tên hoặc thao tác tìm-thay tự động rút `__` thành `_`. Việc đó có thể thay đổi đường dẫn từ `user._name` sang `user.name` trong mô hình có cả hai thuộc tính.
+Do not let formatters, name generators, or search-and-replace tools automatically collapse `__` into `_`. Doing so can change the path from `user._name` to `user.name` in a model containing both properties.
 
-Những tên này ít gặp hơn camelCase thông thường. Khi sử dụng trong dự án, phải kiểm tra tên property mà metadata và cơ chế ánh xạ của phiên bản đang dùng thực sự nhận diện, thay vì chỉ nhìn field trong một đoạn source rút gọn.
+Such names are less common than standard camelCase. When using them in a project, verify the exact property name recognized by your version's metadata and mapping mechanism, rather than just looking at fields in a simplified snippet.
 
-## 9. Tên viết hoa toàn bộ và tên có chữ thứ hai viết hoa
+## 9. All-Uppercase Names and Names with an Uppercase Second Letter
 
-Không phải tên thuộc tính nào cũng được tạo bằng cách hạ toàn bộ chữ cái xuống chữ thường. Các quy ước JavaBeans và cách tra cứu property có những trường hợp tên viết hoa cần giữ nguyên.
+Not every property name is formed by lowercasing all letters. JavaBeans conventions and property lookup have cases where uppercase names must be preserved.
 
-### 9.1. Thuộc tính viết hoa toàn bộ
+### 9.1. All-Uppercase Properties
 
-Ví dụ:
+Example:
 
 ```java
 class DirectoryEntry {
@@ -359,19 +359,19 @@ class UserDetails {
 }
 ```
 
-Khi metadata nhận diện property là `USER`, có thể dùng đúng tên viết hoa đó. Đường lồng cần được chỉ rõ bằng dấu `_`, ví dụ:
+When metadata recognizes the property as `USER`, that exact uppercase name can be used. Nested paths should be marked explicitly with `_`, for example:
 
 ```java
 List<DirectoryEntry> findByUSER_name(String name);
 ```
 
-Biểu thức thể hiện `USER.name`, không phải lời yêu cầu tự động chuyển `USER` thành `user`.
+The expression represents `USER.name`, not a request to automatically lowercase `USER` to `user`.
 
-Tình huống tương tự có thể xuất hiện với acronym như `URL`. Không suy `URL`, `Url` và `url` luôn là ba cách viết tương đương của cùng một thuộc tính. Cần đối chiếu tên property thực tế mà mô hình và metadata công bố.
+A similar situation can appear with acronyms like `URL`. Do not assume `URL`, `Url`, and `url` are always three equivalent spellings of the same property. Check the actual property name exposed by the model and metadata.
 
-### 9.2. Thuộc tính có chữ thứ hai viết hoa
+### 9.2. Properties with an Uppercase Second Letter
 
-Xét:
+Consider:
 
 ```java
 class Container {
@@ -384,36 +384,36 @@ class Code {
 }
 ```
 
-Với thuộc tính `qCode`, cách bắt đầu biểu thức bằng hai chữ hoa là `QCode`:
+For property `qCode`, the expression starting with two uppercase letters is `QCode`:
 
 ```java
 List<Container> findByQCode(String value);
 ```
 
-Khi `qCode` tồn tại, tên đầy đủ được ưu tiên trước việc tách thành đường `q.code`.
+When `qCode` exists, the full name takes precedence over splitting into `q.code`.
 
-Muốn chỉ định đường lồng:
+To specify the nested path:
 
 ```java
 List<Container> findByQ_Code(String value);
 ```
 
-| Biểu thức | Trong mô hình trên |
+| Expression | In the Model Above |
 | --- | --- |
-| `QCode` | Ưu tiên `qCode` |
-| `Q_Code` | Đi qua `q`, rồi `code` |
+| `QCode` | Prefers `qCode` |
+| `Q_Code` | Traverses `q`, then `code` |
 
-Nếu bỏ `qCode` và chỉ còn `q.code`, biểu thức `QCode` có thể được phân giải thành đường lồng qua quy tắc tách. Đó cũng là lý do thêm một thuộc tính trực tiếp về sau có thể thay đổi cách hiểu tên method.
+If `qCode` is removed leaving only `q.code`, the expression `QCode` can be resolved to the nested path via splitting rules. That is also why adding a direct property later can change how a method name is interpreted.
 
-### 9.3. Kiểm tra cả field và accessor
+### 9.3. Check Both Fields and Accessors
 
-Một mô hình có field `qCode` nhưng accessor theo quy ước khác có thể tạo nhầm lẫn khi xem tên property. JavaBeans không đơn giản luôn hạ chữ cái đầu khi tên bắt đầu bằng hai chữ hoa.
+A model with field `qCode` but accessors following a different convention can create confusion when inspecting property names. JavaBeans does not simply always lowercase the first letter when a name starts with two uppercase letters.
 
-Khi gặp trường hợp này, hãy kiểm tra tên mà metadata đang dùng, chế độ field/property access của store và accessor được sinh thực tế. Việc chỉ đổi `QCode` thành `Qcode` theo cảm giác có thể khiến method tìm một tên khác.
+When encountering this case, inspect the name used by metadata, the store's field/property access mode, and the generated accessors. Simply changing `QCode` to `Qcode` by guesswork can make the method look for a different name.
 
-## 10. Thay đổi mô hình có thể làm query đổi nghĩa mà không đổi method
+## 10. Model Changes Can Change Query Meaning Without Changing the Method
 
-Giả sử phiên bản đầu chỉ có:
+Suppose the initial version only has:
 
 ```text
 Customer
@@ -421,9 +421,9 @@ Customer
     zipCode
 ```
 
-Method `findByAddressZipCode` được phân giải thành `address.zipCode`.
+The method `findByAddressZipCode` resolves to `address.zipCode`.
 
-Sau đó nhóm phát triển bổ sung thuộc tính trực tiếp:
+Later, the team adds a direct property:
 
 ```text
 Customer
@@ -432,55 +432,55 @@ Customer
     zipCode
 ```
 
-Tên method không đổi nhưng quy tắc ưu tiên toàn tên có thể khiến nó chuyển sang `addressZipCode` khi query được tạo lại.
+The method name has not changed, yet the full-name precedence rule can make it switch to `addressZipCode` when the query is regenerated.
 
-### 10.1. Dữ liệu phải phân biệt được hai đường
+### 10.1. Test Data Must Distinguish the Two Paths
 
-Nếu cả hai thuộc tính luôn có cùng giá trị trong dữ liệu thử, việc chọn sai đường có thể không bị phát hiện.
+If both properties always hold the same value in test data, choosing the wrong path can go undetected.
 
-Một bộ dữ liệu phân biệt có thể là:
+A distinguishing dataset might be:
 
-| Khách hàng | `addressZipCode` | `address.zipCode` |
+| Customer | `addressZipCode` | `address.zipCode` |
 | --- | --- | --- |
 | A | `700000` | `100000` |
 | B | `100000` | `700000` |
 
-Tìm mã `700000` sẽ cho hai tập kết quả khác nhau tùy đường dẫn được chọn. Đây là cách thiết kế dữ liệu kiểm tra hành vi có ý nghĩa, thay vì chỉ kiểm tra repository có khởi tạo thành công.
+Searching for code `700000` will return two different result sets depending on which path was selected. This is how to design meaningful behavioral tests rather than merely checking whether the repository starts up.
 
-### 10.2. Dùng tên rõ khi ý định là đường lồng
+### 10.2. Use Explicit Names When a Nested Path Is Intended
 
-Nếu yêu cầu nghiệp vụ là mã bưu chính trong địa chỉ, `findByAddress_ZipCode` thể hiện ranh giới đó rõ hơn. Việc thêm `addressZipCode` ở gốc sẽ không biến phần `Address_ZipCode` thành thuộc tính trực tiếp cùng tên.
+If the business requirement is the postal code inside the address, `findByAddress_ZipCode` makes that boundary clear. Adding `addressZipCode` on the root will not turn `Address_ZipCode` into the direct property of the same name.
 
-Tuy nhiên, nếu cấu trúc bên trong `Address` tiếp tục thay đổi thì vẫn phải kiểm tra đường dẫn. Dấu `_` giúp nêu ý định ở các ranh giới đã đặt; nó không làm repository miễn nhiễm với mọi thay đổi mô hình.
+However, if the internal structure of `Address` changes further, the path must still be checked. `_` states intent at the boundaries where it is placed; it does not make a repository immune to every model change.
 
-## 11. Đặt quy tắc này vào đúng phạm vi của Commons
+## 11. Placing This Rule Within Commons' Scope
 
-Trong hạ tầng Spring Data, việc phân tích derived query thường liên quan đến `PartTree`, các `Part` và cơ chế `PropertyPath`. Module store dùng kết quả phân tích để tạo query phù hợp.
+In Spring Data infrastructure, derived query parsing typically involves `PartTree`, `Part` instances, and `PropertyPath` mechanics. The store module uses the parsed result to build an appropriate query.
 
-Phân biệt các mức:
+Distinguish the levels:
 
-| Mức | Điều cần xác định |
+| Level | What to Determine |
 | --- | --- |
-| Tách tên method | Subject, điều kiện, keyword |
-| Phân giải property path | Từng thuộc tính và kiểu trung gian có được nhận diện không |
-| Tạo query cho store | Có biểu diễn được đường dẫn và toán tử đó không |
-| Thực thi và mapping | Dữ liệu, kiểu kết quả và tài nguyên có đáp ứng hợp đồng không |
+| Method name splitting | Subject, conditions, keywords |
+| Property path resolution | Whether each property and intermediate type is recognized |
+| Query generation for the store | Whether that path and operator can be expressed |
+| Execution and mapping | Whether data, result types, and resources fulfill the contract |
 
-Ví dụ, cùng một đường `address.zipCode` ở mức mô hình có thể tương ứng với embedded value, quan hệ hoặc document lồng. Cách truy vấn, khả năng join và ngữ nghĩa với giá trị thiếu/null không thể suy ra chỉ từ cách đặt camel case.
+For example, the same model-level path `address.zipCode` may correspond to an embedded value, an association, or a nested document. Query translation, join capability, and missing/null semantics cannot be inferred from CamelCase naming alone.
 
-`_` không yêu cầu JPA tạo một loại join cụ thể, không tự nạp quan hệ và không bảo đảm một document store hỗ trợ truy vấn xuyên mọi tham chiếu.
+`_` does not instruct JPA to use a specific join type, does not eagerly load associations, and does not guarantee a document store supports querying across arbitrary references.
 
-### 11.1. Chỉ áp dụng khi method đi vào nhánh derived query
+### 11.1. Applies Only When the Method Enters the Derived Query Path
 
-Một method do custom fragment hiện thực hoặc có query khai báo được chọn theo strategy không nhất thiết được tạo query từ tên bằng đường vừa mô tả.
+A method implemented by a custom fragment or having a declared query selected by lookup strategy does not necessarily have its query built from its name via the path described above.
 
-Nếu đã đặt `_` mà hành vi không thay đổi, cần xác định method thực sự đi qua derived query hay một implementation khác. Không suy từ tên method rằng nó chắc chắn đang được derive.
+If adding `_` does not change behavior, verify whether the method actually goes through derived query execution or another implementation. Do not infer solely from the method name that it is definitely derived.
 
-Query by Example cũng biểu diễn tiêu chí bằng probe và matcher trong phạm vi store hỗ trợ; không phải mọi tiêu chí của nó được sinh từ cách tách tên method.
+Query by Example also expresses criteria via probes and matchers within store capabilities; not all of its criteria are derived from splitting method names.
 
-### 11.2. Pageable và Sort không sửa property path của điều kiện
+### 11.2. Pageable and Sort Do Not Alter Condition Property Paths
 
-Ví dụ:
+Example:
 
 ```java
 Page<Customer> findByAddress_ZipCode(
@@ -489,21 +489,21 @@ Page<Customer> findByAddress_ZipCode(
 );
 ```
 
-`Pageable` điều khiển trang và sắp xếp khi store hỗ trợ, còn `Address_ZipCode` vẫn được phân giải theo quy tắc property path. Thêm tham số điều khiển không giải quyết một biểu thức thuộc tính sai.
+`Pageable` controls paging and sorting when supported by the store, while `Address_ZipCode` is still resolved by property path rules. Adding control parameters does not fix a wrong property expression.
 
-Chuỗi tên thuộc tính truyền qua một API khác, chẳng hạn `Sort.by(...)`, có quy tắc tiếp nhận và xử lý riêng trong hạ tầng tương ứng. Không sao chép máy móc dấu `_` từ tên method sang mọi chuỗi đường dẫn của mọi API.
+Property name strings passed to another API, such as `Sort.by(...)`, have their own acceptance and handling rules in the corresponding infrastructure. Do not mechanically copy `_` from method names into path strings of every API.
 
-## 12. Chẩn đoán tên mơ hồ theo một quy trình ngắn
+## 12. Diagnosing Ambiguous Names with a Short Workflow
 
-### Bước 1: tách phần property khỏi phần ngữ pháp còn lại
+### Step 1: Separate the property part from the rest of the grammar
 
-Với `findByAddressZipCodeAndActiveTrue`, cần xét `AddressZipCode` riêng. Không tìm một thuộc tính tên `addressZipCodeAndActiveTrue` trên domain type.
+For `findByAddressZipCodeAndActiveTrue`, examine `AddressZipCode` on its own. Do not look for a property named `addressZipCodeAndActiveTrue` on the domain type.
 
-Việc tách chính xác keyword phụ thuộc ngữ pháp của Spring Data; nếu tên thuộc tính trùng các từ đặc biệt, cần xem cách method được phân tích thực tế thay vì tự cắt theo cảm giác.
+Exact keyword splitting depends on Spring Data's grammar; if property names overlap with special keywords, check how the method is actually parsed instead of splitting by intuition.
 
-### Bước 2: liệt kê thuộc tính thực tế của từng kiểu
+### Step 2: List the actual properties of each type
 
-Ghi rõ những đường có thể gây nhầm:
+Write down the paths that could cause confusion:
 
 ```text
 Customer.addressZipCode
@@ -511,90 +511,90 @@ Customer.addressZip.code
 Customer.address.zipCode
 ```
 
-Không thay danh sách này bằng tên cột hoặc tên trường JSON trả về qua API của ứng dụng.
+Do not substitute column names or JSON field names returned by the application's API into this list.
 
-### Bước 3: mô phỏng ưu tiên khớp
+### Step 3: Simulate match precedence
 
-Thử toàn tên trước, rồi thử các vị trí cắt camel case từ phải sang trái. Khi chọn phần đầu, chuyển sang đúng kiểu của phần đầu đó để xét phần đuôi.
+Try the full name first, then try CamelCase split positions from right to left. When selecting a head, switch to the exact type of that head to inspect the tail.
 
-Nếu một phần đầu tồn tại nhưng đuôi không hợp lệ, đừng mặc định parser sẽ quay lại và chọn đường khác đúng với ý định nghiệp vụ.
+If a head exists but the tail is invalid, do not assume the parser will backtrack and pick another path matching business intent.
 
-### Bước 4: đặt _ ở ranh giới thực sự cần thiết
+### Step 4: Place `_` only at boundaries where needed
 
-So sánh `Address_ZipCode` với `Address_Zip_Code` bằng mô hình kiểu, không bằng việc tên nào trông dễ đọc hơn. Với thuộc tính bắt đầu bằng `_`, bảo toàn dấu đó khi biểu diễn đường lồng.
+Compare `Address_ZipCode` with `Address_Zip_Code` against the type model, not by which name looks more readable. For properties starting with `_`, preserve that underscore when representing a nested path.
 
-### Bước 5: xác định query được chọn và dữ liệu cần kiểm tra
+### Step 5: Verify the chosen query path and test data
 
-Nếu method dùng query khai báo hoặc custom implementation, kiểm tra đường thực thi đó trước. Nếu là derived query, dùng dữ liệu phân biệt các property path cạnh tranh để xác nhận hành vi dự kiến trong môi trường kiểm tra thích hợp.
+If the method uses a declared query or custom implementation, inspect that execution path first. If it is a derived query, use data that distinguishes competing property paths to confirm intended behavior in an appropriate test environment.
 
-### Bước 6: đọc cause của lỗi tạo query
+### Step 6: Read the cause of query-creation errors
 
-`PropertyReferenceException` hoặc một exception tạo query có thể chỉ ra phần không tìm được và kiểu đang được xét. Nếu thông báo nói không có `code` trên `AddressZip`, hãy xem vì sao parser đi vào `addressZip` thay vì `address`.
+`PropertyReferenceException` or a query-creation exception can indicate the unfound segment and the type under inspection. If the message says `AddressZip` has no `code`, look at why the parser entered `addressZip` instead of `address`.
 
-Thông báo và cấu trúc exception phụ thuộc phiên bản; cần đối chiếu đúng dependency khi xem source. Lỗi phân giải thuộc tính có thể xảy ra lúc tạo repository, trước khi database nhận bất kỳ query nào.
+Exception messages and structure depend on the version; check against the exact dependency when reading source code. Property resolution errors can occur during repository creation before the database ever receives a query.
 
-## 13. Các cách hiểu dễ dẫn đến sửa sai
+## 13. Misconceptions That Lead to Wrong Fixes
 
-| Cách hiểu | Điều cần thay bằng |
+| Misconception | What to Replace It With |
 | --- | --- |
-| Mỗi chữ hoa mở một thuộc tính mới | Ưu tiên khớp toàn tên trước, chỉ tách khi cần |
-| Parser duyệt tất cả đường rồi chọn đường có dữ liệu | Việc chọn dựa trên tên và kiểu; không dựa trên giá trị dữ liệu |
-| `AddressZipCode` luôn là `address.zipCode` | Nó có thể khớp thuộc tính trực tiếp hoặc một nhánh khác |
-| `_` chỉ để làm tên method dễ đọc | Nó có ý nghĩa phân tách property path |
-| `Address_Zip_Code` giống `Address_ZipCode` | Hai tên mô tả các ranh giới khác nhau |
-| Dùng tên cột snake_case trong method là đúng | Dùng tên thuộc tính Java và mapping của store |
-| Nhân đôi `_` là escape được mọi tên field | `__` có vai trò cụ thể khi ghép đường dẫn với thuộc tính bắt đầu bằng `_` |
-| Đổi tên biến tham số sẽ đổi property được chọn | Property path đến từ tên method và metadata |
-| Repository khởi tạo được là đủ chứng minh đúng đường | Một đường khác có thể cũng hợp lệ; cần kiểm tra kết quả phân biệt |
-| Phân giải được path nghĩa là mọi store đều truy vấn được | Cần kiểm tra khả năng và ngữ nghĩa của module store |
+| Every uppercase letter opens a new property | Full-name matching takes precedence first; splitting happens only when needed |
+| The parser tries all paths and picks whichever has data | Selection relies on names and types, not data values |
+| `AddressZipCode` always means `address.zipCode` | It may match a direct property or another branch |
+| `_` only makes method names easier to read | It carries property-path delimiter semantics |
+| `Address_Zip_Code` is the same as `Address_ZipCode` | The two names describe different boundaries |
+| Using snake_case column names in methods is right | Use Java property names and store mappings |
+| Doubling `_` escapes any field name | `__` has a specific role when joining a path to a property starting with `_` |
+| Renaming a parameter variable changes the selected property | Property paths come from the method name and metadata |
+| Repository startup succeeding proves the path is right | Another path may also be valid; test with distinguishing results |
+| Resolving a path means every store can query it | Check store module capabilities and semantics |
 
-## 14. Bài tập đọc tên method
+## 14. Method-Name Reading Exercises
 
-### Bài tập A: tồn tại cả thuộc tính trực tiếp và đường lồng
+### Exercise A: Both a direct property and a nested path exist
 
-Mô hình có `Customer.addressZipCode` và `Customer.address.zipCode`. Method là `findByAddressZipCode`.
+The model has `Customer.addressZipCode` and `Customer.address.zipCode`. The method is `findByAddressZipCode`.
 
-**Phân tích:** toàn tên khớp `addressZipCode`, nên thuộc tính trực tiếp được ưu tiên. Nếu cần đường lồng, dùng `findByAddress_ZipCode` và kiểm tra store hỗ trợ đường đó.
+**Analysis:** the full name matches `addressZipCode`, so the direct property takes precedence. If you need the nested path, use `findByAddress_ZipCode` and verify the store supports that path.
 
-### Bài tập B: phần đầu dài hơn làm đi nhầm nhánh
+### Exercise B: A longer head leads into the wrong branch
 
-Mô hình có `addressZip` và `address`, không có `addressZipCode`. Kiểu của `addressZip` không có `code`; kiểu của `address` có `zipCode`.
+The model has `addressZip` and `address`, without `addressZipCode`. The type of `addressZip` has no `code`; the type of `address` has `zipCode`.
 
-**Phân tích:** vị trí cắt `AddressZip | Code` có thể chọn phần đầu `addressZip` rồi thất bại ở phần đuôi. Không dựa vào giả định framework sẽ tự chọn `address.zipCode`. Đặt ranh giới bằng `Address_ZipCode`.
+**Analysis:** the split `AddressZip | Code` can select the head `addressZip` and then fail on the tail. Do not assume the framework will automatically pick `address.zipCode`. Mark the boundary with `Address_ZipCode`.
 
-### Bài tập C: hai dấu gạch dưới khác một dấu
+### Exercise C: Double underscore differs from single underscore
 
-Mô hình có cả `Account.user.name` và `Account.user._name`.
+The model has both `Account.user.name` and `Account.user._name`.
 
-**Phân tích:** `findByUser_Name` hướng tới `user.name`; `findByUser__name` bảo toàn dấu `_` đầu thuộc tính `_name`. Không rút gọn hai dấu thành một.
+**Analysis:** `findByUser_Name` targets `user.name`; `findByUser__name` preserves the leading `_` of `_name`. Do not collapse the two underscores into one.
 
-### Bài tập D: qCode và q.code
+### Exercise D: qCode and q.code
 
-Mô hình có `String qCode` và `Code q`, trong đó `Code` có `String code`.
+The model has `String qCode` and `Code q`, where `Code` has `String code`.
 
-**Phân tích:** `findByQCode` ưu tiên thuộc tính trực tiếp `qCode`. Muốn `q.code`, dùng `findByQ_Code`.
+**Analysis:** `findByQCode` prioritizes the direct property `qCode`. For `q.code`, use `findByQ_Code`.
 
-### Bài tập E: nhầm tên lưu trữ với property
+### Exercise E: Confusing storage name with property
 
-Entity có property `postalCode` ánh xạ tới cột `postal_code`. Người viết tạo `findByPostal_Code`.
+An entity has property `postalCode` mapped to column `postal_code`. The author writes `findByPostal_Code`.
 
-**Phân tích:** `_` có thể khiến parser tìm đường `postal.code`, không phải tên cột `postal_code`. Method theo property Java là `findByPostalCode`.
+**Analysis:** `_` can cause the parser to look for path `postal.code`, not the column name `postal_code`. The method following the Java property is `findByPostalCode`.
 
-### Bài tập F: thêm property mới sau một lần refactor
+### Exercise F: Adding a new property after a refactor
 
-Ban đầu `AddressZipCode` phân giải thành `address.zipCode`; sau đó mô hình có thêm `addressZipCode` ở gốc.
+Initially `AddressZipCode` resolved to `address.zipCode`; later, `addressZipCode` is added at the root of the model.
 
-**Phân tích:** ưu tiên khớp toàn tên có thể làm method đổi nghĩa khi tạo lại query. Cần dữ liệu có giá trị khác nhau ở hai đường để phát hiện, đồng thời cân nhắc tên nêu rõ ranh giới nếu nghiệp vụ yêu cầu đường lồng.
+**Analysis:** full-name precedence can make the method change meaning when queries are regenerated. Data with distinct values on the two paths is needed to catch this, and you should consider using a boundary-explicit name if business logic requires the nested path.
 
-## 15. Tự kiểm tra trước khi chốt một derived query
+## 15. Self-Check Before Finalizing a Derived Query
 
-1. Tôi đang dùng tên thuộc tính Java hay tên lưu trữ?
-2. Có thuộc tính trực tiếp nào khớp toàn biểu thức và che đường lồng không?
-3. Khi cắt từ phải sang trái, có tiền tố dài hơn nào tồn tại và làm chọn nhầm nhánh không?
-4. Dấu `_` tôi đặt có mô tả đúng từng kiểu trung gian không?
-5. Có tên bắt đầu bằng `_`, viết hoa toàn bộ hoặc có chữ thứ hai viết hoa cần giữ đúng không?
-6. Method thực sự dùng derived query hay đang đi qua query khai báo/fragment?
-7. Store có hỗ trợ đường dẫn, toán tử và kiểu kết quả này không?
-8. Dữ liệu kiểm tra có phân biệt được những đường dẫn cạnh tranh không?
+1. Am I using the Java property name or the storage name?
+2. Does any direct property match the full expression and shadow a nested path?
+3. When splitting right to left, does a longer prefix exist that causes the wrong branch to be chosen?
+4. Do the `_` delimiters I placed accurately describe each intermediate type?
+5. Are there names starting with `_`, all uppercase, or with an uppercase second letter that must be preserved accurately?
+6. Does the method actually use derived queries, or does it go through a declared query/fragment?
+7. Does the store support this path, operator, and return type?
+8. Does test data distinguish competing property paths?
 
-Với một tên mơ hồ, hãy viết ra đường dẫn mong muốn như `customer.address.zipCode`, đối chiếu từng đoạn với mô hình rồi đặt tên method thể hiện đúng ranh giới. Cách làm này giúp giữ ý định truy vấn rõ ràng khi mở rộng repository và thay đổi mô hình dữ liệu.
+For an ambiguous name, write out the intended path such as `customer.address.zipCode`, verify each segment against the model, and then name the method to express the exact boundaries. This keeps query intent clear as the repository grows and the data model evolves.

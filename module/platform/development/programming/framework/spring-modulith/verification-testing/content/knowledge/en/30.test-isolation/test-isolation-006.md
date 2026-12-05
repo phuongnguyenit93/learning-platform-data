@@ -1,45 +1,45 @@
-# Cô lập biến môi trường và system property trong kiểm thử Spring Modulith
+# Isolating Environment Variables and System Properties in Spring Modulith Testing
 
-## 1. Bài toán: test không đổi code nhưng kết quả lại đổi theo máy chạy
+## 1. Problem: The Code Didn't Change, Yet Test Results Vary by Machine
 
-Trong một ứng dụng Spring Modulith, các module `orders`, `payments` và `notifications` thường có những cấu hình như:
+In a Spring Modulith application, the `orders`, `payments`, and `notifications` modules typically have settings such as:
 
-- Cho phép hoặc tạm ngừng một luồng xử lý bằng feature flag.
-- URL của payment gateway, message broker và database.
-- Thời gian timeout, retry, số lượng worker.
-- Profile đang hoạt động, tên topic/queue, tên schema.
-- Khóa API và các thông tin xác thực phải được giữ bí mật.
+- Enabling or pausing a workflow via a feature flag.
+- URLs of payment gateways, message brokers, and databases.
+- Timeouts, retry counts, and worker counts.
+- Active profiles, topic/queue names, and schema names.
+- API keys and credentials that must remain secret.
 
-Một bài test `orders` có thể chạy tốt trên máy cá nhân nhưng thất bại trên CI vì CI có biến `SHOP_ORDERS_CAPTURE_ENABLED=false`. Một bài test khác có thể gọi `System.setProperty("shop.orders.capture.enabled", "true")` để ép nhánh thành công, rồi quên trả lại giá trị cũ. Khi chạy chung suite, bài test thứ ba nhìn thấy một cấu hình **không do chính mình chọn**.
+An `orders` test may pass on a developer laptop yet fail on CI because CI sets `SHOP_ORDERS_CAPTURE_ENABLED=false`. Another test might call `System.setProperty("shop.orders.capture.enabled", "true")` to force the success branch and forget to restore the old value. When running the full suite, a third test sees a configuration **it did not choose**.
 
-Còn nguy hiểm hơn, hai bài `@ApplicationModuleTest` có thể tái sử dụng cùng một Spring `ApplicationContext` đã được cache. Một test thay đổi system property sau khi context khởi động, nhưng các bean `@ConfigurationProperties` trước đó vẫn có giá trị đã bind ở thời điểm tạo bean; test quan sát cấu hình **không nhất quán** giữa bean và `System.getProperty(...)`.
+Even more dangerously, two `@ApplicationModuleTest` classes may reuse the same cached Spring `ApplicationContext`. One test alters a system property after the context starts, while previously bound `@ConfigurationProperties` beans still hold values bound at bean creation time; the test observes **inconsistent** settings between the bean and `System.getProperty(...)`.
 
-**Cô lập biến môi trường và system property** có nghĩa là xác định chính xác *nguồn cấu hình*, *phạm vi hiệu lực*, *thời điểm được đọc*, *quyền sở hữu việc thay đổi* và *cách không để nó tác động sang test khác*. Mục tiêu là mỗi scenario dùng cấu hình được khai báo rõ ràng, có thể tái hiện và không phụ thuộc cấu hình tình cờ của máy hoặc test chạy trước.
+**Isolating environment variables and system properties** means pinning down the *configuration source*, *scope of effect*, *read timing*, *mutation ownership*, and *how to keep changes from leaking to other tests*. The goal is for every scenario to use explicitly declared, reproducible configuration without depending on accidental machine settings or prior tests.
 
-Bài thuộc chương *Test isolation* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần tập trung kiểm chứng ranh giới kiến trúc với `ApplicationModules` và quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, kiểm thử event, database, tích hợp và xây dựng quality gate CI để ngăn lỗi phụ thuộc và hồi quy.
+This lesson belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit focuses on verifying architectural boundaries with `ApplicationModules` and module dependency rules; practicing `@ApplicationModuleTest`, event testing, database testing, integration testing, and building CI quality gates to prevent dependency errors and regressions.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân biệt OS environment variable, JVM system property, Spring `Environment` và cấu hình đã bind vào bean.
-2. Cấu hình module test bằng `@TestPropertySource`, `@ActiveProfiles` và `@DynamicPropertySource` mà không làm bẩn toàn JVM.
-3. Hiểu quy tắc ưu tiên và Spring TestContext cache ở mức đủ để chẩn đoán cấu hình bị ghi đè.
-4. Tránh hack `System.getenv()` và dùng `System.setProperty(...)` trong test chạy song song.
-5. Cô lập URL, credentials và namespace của dependency bên ngoài với Testcontainers/fixture thích hợp.
-6. Kiểm chứng trạng thái/event bằng `Scenario` dưới cấu hình đã xác nhận trước stimulus.
-7. Đưa kiểm thử cấu hình, ranh giới module và isolation vào CI quality gate.
+1. Distinguish OS environment variables, JVM system properties, Spring `Environment`, and bean-bound configuration.
+2. Configure module tests with `@TestPropertySource`, `@ActiveProfiles`, and `@DynamicPropertySource` without polluting the whole JVM.
+3. Understand property precedence and the Spring TestContext cache well enough to diagnose overridden settings.
+4. Avoid `System.getenv()` hacks and `System.setProperty(...)` in parallel tests.
+5. Isolate external dependency URLs, credentials, and namespaces with appropriate Testcontainers/fixtures.
+6. Verify state/events with `Scenario` under configuration confirmed prior to the stimulus.
+7. Incorporate configuration, module boundary, and isolation checks into CI quality gates.
 
-## 2. Bốn lớp cấu hình không giống nhau
+## 2. Four Configuration Layers That Are Not the Same
 
-Một giá trị nhìn như `shop.orders.capture.enabled=true` có thể đến từ nhiều nơi:
+A value that looks like `shop.orders.capture.enabled=true` can come from multiple places:
 
-| Lớp | Ví dụ | Phạm vi | Thời điểm đọc |
+| Layer | Example | Scope | When It Is Read |
 | --- | --- | --- | --- |
-| **Biến môi trường của hệ điều hành** | `SHOP_ORDERS_CAPTURE_ENABLED=true` | Process và các process con được cấp env; không tự chung cho mọi process | JVM/Spring đọc khi khởi động hoặc khi code gọi `System.getenv(...)` |
-| **Java system property** | `-Dshop.orders.capture.enabled=true` | Toàn một JVM, dùng chung giữa các test trong JVM đó | `System.getProperty(...)` hoặc Spring property resolution |
-| **Spring `Environment` / `PropertySource`** | `@TestPropertySource(properties = "...")` | Spring application context/test configuration cụ thể | Khi điều kiện cấu hình/bean injection/binding được xử lý; cũng có thể được truy vấn runtime |
-| **Bean cấu hình đã bind** | `@ConfigurationProperties` hoặc `@Value` | Bean và context chứa bean đó | Thường được bind/inject lúc bean khởi tạo |
+| **OS environment variable** | `SHOP_ORDERS_CAPTURE_ENABLED=true` | Process and child processes inheriting env; not shared across unrelated processes | Read by JVM/Spring at startup or when code calls `System.getenv(...)` |
+| **Java system property** | `-Dshop.orders.capture.enabled=true` | Whole JVM, shared across tests running in that JVM | `System.getProperty(...)` or Spring property resolution |
+| **Spring `Environment` / `PropertySource`** | `@TestPropertySource(properties = "...")` | Specific Spring application context / test configuration | Processed during condition evaluation / bean injection / binding; can also be queried at runtime |
+| **Bound configuration bean** | `@ConfigurationProperties` or `@Value` | The bean and the context containing it | Typically bound/injected when the bean initializes |
 
-Cùng một tên property **không bảo đảm** bốn lớp luôn cùng giá trị tại mọi thời điểm. Ví dụ, thay Java system property có thể làm `System.getProperty(...)` thay ngay, còn một singleton đã bind giá trị tại startup không tự động rebind.
+Having the same property name **does not guarantee** all four layers hold the same value at all times. For instance, mutating a Java system property changes `System.getProperty(...)` immediately, whereas a singleton that bound its value at startup does not rebind automatically.
 
 ```mermaid
 flowchart TD
@@ -48,83 +48,83 @@ flowchart TD
     C["Config data / application-test.yml"] --> E
     D["@TestPropertySource / @DynamicPropertySource"] --> E
     E --> F["@ConfigurationProperties / @Value / @ConditionalOnProperty"]
-    F --> G["Bean graph của @ApplicationModuleTest"]
-    G --> H["Listener, DB adapter và business behavior"]
-    I["Test trực tiếp System.getenv/getProperty"] -. "Có thể bỏ qua cơ chế Spring" .-> A
-    I -. "Có thể bỏ qua cấu hình test" .-> B
+    F --> G["Bean graph of @ApplicationModuleTest"]
+    G --> H["Listeners, DB adapters, and business behavior"]
+    I["Tests calling System.getenv/getProperty directly"] -. "Can bypass Spring mechanisms" .-> A
+    I -. "Can bypass test configuration" .-> B
 ```
 
-Mũi tên không biểu thị thứ tự ưu tiên tuyệt đối. Spring Boot và Spring TestContext có nhiều nguồn cấu hình với thứ tự riêng; chỉ dựa vào tên property hoặc sự tồn tại của một biến không đủ để biết **nguồn nào đang thắng**.
+The arrows do not depict absolute precedence order. Spring Boot and Spring TestContext support many configuration sources with their own ordering; looking only at a property name or variable presence is not enough to tell **which source wins**.
 
-### 2.1. Biến môi trường không có API Java chuẩn để sửa ngay trong process
+### 2.1. Environment Variables Have No Standard Java API for In-Process Mutation
 
-Java cho phép đọc env qua `System.getenv("KEY")`, nhưng **không có API công khai portable** tương đương `System.setenv(...)` để thay đổi bảng env của chính JVM đang chạy. Việc dùng reflection để sửa map nội bộ của JDK, native hack hoặc thư viện sửa env toàn cục có thể lỗi ở JDK mới và ảnh hưởng các test khác.
+Java lets you read env vars via `System.getenv("KEY")`, but **has no portable public API** akin to `System.setenv(...)` to mutate the running JVM's own environment table. Using reflection to mutate JDK internal maps, native hacks, or global env-mutating libraries can break on newer JDKs and affect other tests.
 
-Muốn thử một giá trị environment variable, hãy chọn một trong các cách:
+To test an environment variable value, pick one of these approaches:
 
-- Cấp biến khi **khởi chạy JVM test** bằng Gradle/Maven/IDE/CI.
-- Dùng Spring `PropertySource` trong test nếu mục tiêu là kiểm chứng bean nhận cấu hình từ `Environment`, không nhất thiết từ OS env thật.
-- Dùng child process hoặc container được cấp env riêng nếu yêu cầu là kiểm chứng hành vi đọc `System.getenv(...)` thực sự.
-- Refactor code đang gọi `System.getenv(...)` trực tiếp thành một adapter/port có thể cấp fake trong unit test.
+- Pass the variable when **launching the test JVM** via Gradle/Maven/IDE/CI.
+- Use a Spring `PropertySource` in tests if the goal is verifying beans read configuration from `Environment`, rather than strictly from real OS env.
+- Use a child process or container provisioned with its own env when you genuinely need to verify `System.getenv(...)` reading behavior.
+- Refactor code calling `System.getenv(...)` directly into an adapter/port that accepts a fake in unit tests.
 
-Một file `.env` đặt trong repository **không mặc nhiên** được Spring Boot tải như OS environment variables; nếu dự án có cơ chế đọc `.env`, phải kiểm chứng cơ chế đó riêng.
+A `.env` file sitting in the repository **is not automatically** loaded by Spring Boot as OS environment variables; if the project uses a `.env` loader, verify that mechanism separately.
 
-### 2.2. System property là global state của JVM
+### 2.2. System Properties Are JVM-Global State
 
-`System.setProperty(...)`, `System.clearProperty(...)` và `System.getProperties()` thao tác trên cấu hình chung của một JVM. Nếu JUnit chạy nhiều test class trong cùng process hoặc chạy song song, một thay đổi có thể ảnh hưởng test không liên quan.
+`System.setProperty(...)`, `System.clearProperty(...)`, and `System.getProperties()` mutate shared state across a whole JVM. If JUnit runs multiple test classes in the same process or in parallel, a mutation can affect unrelated tests.
 
 ```java
 System.setProperty("shop.orders.capture.enabled", "false");
-// Test khác trong cùng JVM cũng có thể nhìn thấy false.
+// Other tests in the same JVM may observe false as well.
 ```
 
-Ngay cả khi bạn khôi phục trong `finally`, một thread khác có thể đọc giá trị tạm thời giữa hai lời gọi. **Restore không biến một biến global thành thread-local.**
+Even if you restore it in `finally`, another thread can read the temporary value between the two calls. **Restoring does not turn a global variable into a thread-local.**
 
-## 3. Ưu tiên cấu hình: phải biết test đang đọc nguồn nào
+## 3. Configuration Precedence: Know Which Source Your Test Reads
 
-Spring Boot cung cấp cơ chế externalized configuration từ config data, biến môi trường, JVM properties, command-line arguments và các test-specific sources. Thứ tự chi tiết phụ thuộc loại source, các cấu hình Spring Boot/TestContext đang sử dụng và phiên bản.
+Spring Boot provides externalized configuration from config data, environment variables, JVM properties, command-line arguments, and test-specific sources. Exact ordering depends on source types, Spring Boot/TestContext configuration in use, and library versions.
 
-Những quy tắc hữu ích khi viết test:
+Practical rules when writing tests:
 
-- `@TestPropertySource` của Spring TestContext cung cấp property cho context test; những giá trị này thường có ưu tiên cao hơn Java system properties và OS environment properties được đưa vào Spring `Environment`.
-- `@DynamicPropertySource` đăng ký dynamic properties từ supplier. Theo quy tắc Spring TestContext, dynamic properties có ưu tiên cao hơn properties khai báo bằng `@TestPropertySource`.
-- Spring Boot còn hỗ trợ test-specific properties qua một số test annotation/configuration và config data; khi có nhiều source cùng key, **xác minh giá trị cuối từ `Environment`**, không suy đoán.
-- Với `@ConfigurationProperties`, tên property được xử lý theo quy tắc relaxed binding của Spring Boot; cách biến môi trường viết hoa/đổi dấu không phải lúc nào cũng giống một lệnh `System.getenv(...)` đọc key đúng chữ.
-- `@Value` và direct `System.getProperty(...)` có thể có cách resolve khác với Spring Boot Binder; cần thống nhất một mô hình truy cập cho code nghiệp vụ.
+- Spring TestContext's `@TestPropertySource` supplies properties to the test context; these values typically take precedence over Java system properties and OS environment properties exposed to Spring `Environment`.
+- `@DynamicPropertySource` registers dynamic properties from suppliers. Under Spring TestContext rules, dynamic properties take precedence over properties declared via `@TestPropertySource`.
+- Spring Boot also supports test-specific properties through certain test annotations/configurations and config data; when multiple sources define the same key, **verify the final value from `Environment`**, rather than guessing.
+- With `@ConfigurationProperties`, property names follow Spring Boot's relaxed binding rules; uppercased/underscore environment variable names do not always match a literal `System.getenv(...)` key lookup.
+- `@Value` and direct `System.getProperty(...)` can resolve differently from Spring Boot's Binder; standardize business code on one access model.
 
-Ví dụ hai nguồn cùng cấu hình:
+Example of two sources setting the same key:
 
 ```text
 JVM: -Dshop.orders.capture.enabled=false
 Test class:
     @TestPropertySource(properties = "shop.orders.capture.enabled=true")
 
-Khi bean lấy qua Spring Environment trong context test,
-giá trị test-specific có thể là true.
+When a bean reads via Spring Environment in the test context,
+the test-specific value can be true.
 
-Nhưng code gọi trực tiếp:
+Yet code calling directly:
     System.getProperty("shop.orders.capture.enabled")
-vẫn có thể nhận false.
+can still receive false.
 ```
 
-Đây là lý do nên để business code đọc cấu hình qua một **cơ chế Spring nhất quán**, thay vì trộn trực tiếp `System.getenv`, `System.getProperty` và các bean đã bind.
+That is why business code should read configuration through a **consistent Spring mechanism**, rather than mixing direct `System.getenv`, `System.getProperty`, and bound beans.
 
-### 3.1. Quy tắc đặt tên biến môi trường
+### 3.1. Environment Variable Naming Rules
 
-Ví dụ cấu hình logic của Spring Boot:
+Example logical Spring Boot properties:
 
 ```properties
 shop.orders.capture.enabled=true
 shop.orders.payment-window=PT15M
 ```
 
-Một cách biểu diễn env quen thuộc cho property đầu là `SHOP_ORDERS_CAPTURE_ENABLED`. Spring Boot Binder có quy tắc chuyển canonical property name thành environment-variable style (chữ hoa, dấu chấm thành gạch dưới, bỏ dấu gạch nối phù hợp). Tuy nhiên, code gọi `System.getenv("shop.orders.capture.enabled")` **không tự áp dụng relaxed binding**; nó tìm đúng tên env đó.
+A familiar environment representation for the first property is `SHOP_ORDERS_CAPTURE_ENABLED`. Spring Boot Binder follows rules converting canonical property names to environment-variable style (uppercase, dots to underscores, stripping dashes appropriately). However, code calling `System.getenv("shop.orders.capture.enabled")` **does not apply relaxed binding**; it looks up that exact string.
 
-Hãy dùng dạng property canonical (lowercase, kebab-case ở segment) cho business config và ánh xạ qua `@ConfigurationProperties` khi thích hợp. Các cấu hình đặc biệt như index của list hoặc key của map cần quy tắc binding riêng, không suy mọi dấu gạch dưới đều tương đương.
+Use canonical property form (lowercase, kebab-case segments) for business config and map via `@ConfigurationProperties` where appropriate. Special structures such as list indices or map keys follow specific binding rules—do not assume every underscore is equivalent.
 
-## 4. Ưu tiên `@TestPropertySource` cho những giá trị test cố định
+## 4. Prefer `@TestPropertySource` for Fixed Test Values
 
-Trong một module test, có thể đưa property trực tiếp vào test context mà không thay đổi process/JVM:
+In a module test, you can supply properties directly to the test context without modifying the process/JVM:
 
 ```java
 package com.example.shop.orders;
@@ -160,20 +160,20 @@ class OrdersConfigurationTests {
 }
 ```
 
-Đây là **test về cấu hình của Spring context**, chưa chứng minh các use case hoạt động đúng. Các property `shop.orders.*` là tên giả định do ứng dụng thiết kế; giá trị chỉ có tác dụng nếu bean thực sự bind hoặc đọc những key này.
+This is a **Spring context configuration test**; it does not yet prove use cases behave properly. The `shop.orders.*` properties are hypothetical application-designed names; values only take effect if beans actually bind or read those keys.
 
-Ưu điểm của test property source:
+Advantages of a test property source:
 
-1. Giá trị nằm ngay cạnh bài test nên dễ xem lại trong code review.
-2. Không gọi `System.setProperty(...)`, giảm nguy cơ nhiễm chéo.
-3. Tạo một phần cấu hình context để Spring TestContext có thể phân biệt các test có config khác nhau.
-4. Dễ chia test theo feature flag hoặc implementation adapter mà không sửa env global.
+1. Values sit right next to the test, making them easy to inspect in code review.
+2. Avoids `System.setProperty(...)`, reducing cross-contamination risk.
+3. Forms part of the context configuration so Spring TestContext can distinguish tests with different configs.
+4. Makes it easy to split tests by feature flag or adapter implementation without changing global env.
 
-**Giới hạn:** một property được khai báo nhưng không có bean nào sử dụng thì test có thể vẫn pass. Muốn chứng minh hành vi, phải gọi nghiệp vụ hoặc kiểm tra bean/conditional configuration tương ứng.
+**Limitation:** declaring a property that no bean reads can still let the test pass. To prove behavior, invoke business logic or check the corresponding beans/conditional configuration.
 
-### 4.1. Dùng `@ActiveProfiles` cho cấu hình thuộc cả một nhóm
+### 4.1. Use `@ActiveProfiles` for Group-Wide Configurations
 
-Nếu nhiều bài test cùng dùng một profile:
+When multiple tests share a profile:
 
 ```java
 import org.springframework.test.context.ActiveProfiles;
@@ -185,23 +185,23 @@ import org.springframework.test.context.TestPropertySource;
         "shop.orders.external-audit.enabled=false"
 })
 class OrdersModuleProfileTests {
-    // Test chạy dưới profile test đã khai báo.
+    // Test runs under the declared test profile.
 }
 ```
 
-Có thể đặt cấu hình chung trong `src/test/resources/application-module-test.yml` **nếu dự án thực sự cung cấp file đó**. Bài học này không tạo file cấu hình nào. `@ActiveProfiles` là cách rõ ràng để chọn active profiles cho test thay vì thay `spring.profiles.active` bằng `System.setProperty(...)` trong lúc suite đang chạy.
+Shared configuration can live in `src/test/resources/application-module-test.yml` **if the project actually provides that file**. This lesson does not create any configuration files. `@ActiveProfiles` is the explicit way to select active profiles for tests instead of mutating `spring.profiles.active` with `System.setProperty(...)` mid-suite.
 
-Test cần biết profile nào kích hoạt bean, datasource, listener hoặc property conditional. Một profile tên `test` không tự bảo đảm rằng external adapter được tắt: cần định nghĩa cấu hình và kiểm tra nó.
+Tests must know which profile activates which beans, datasources, listeners, or conditional properties. A profile named `test` does not automatically guarantee external adapters are disabled: define and verify the configuration explicitly.
 
-### 4.2. `@SpringBootTest(properties = ...)` và `@TestPropertySource`
+### 4.2. `@SpringBootTest(properties = ...)` and `@TestPropertySource`
 
-Spring Boot test cũng hỗ trợ properties trực tiếp qua `@SpringBootTest(properties = {...})`. Tuy nhiên, khi dùng `@ApplicationModuleTest` đã là một cách bootstrap test của Spring Modulith, thường chỉ cần ghép `@TestPropertySource` và profile phù hợp thay vì thêm một annotation bootstrap `@SpringBootTest` riêng, có thể tạo cấu hình khó hiểu.
+Spring Boot tests also support inline properties via `@SpringBootTest(properties = {...})`. However, since `@ApplicationModuleTest` is already Spring Modulith's test-bootstrapping annotation, usually combine it with `@TestPropertySource` and appropriate profiles instead of adding a separate `@SpringBootTest` bootstrap annotation that can produce confusing configuration.
 
-Chọn **một cách khai báo có chủ đích**, và xác minh `Environment` đọc được giá trị cuối. Đừng tạo nhiều nguồn cùng key chỉ để “ép” độ ưu tiên mà không rõ nguồn nào thắng.
+Pick **one intentional declaration style**, and verify `Environment` reads the final value. Do not layer multiple sources for the same key just to "force" precedence without knowing which source wins.
 
-## 5. Cấu hình nên bind vào kiểu có ý nghĩa thay vì chuỗi rải rác
+## 5. Bind Configuration to Meaningful Types Instead of Scattered Strings
 
-Một module có thể định nghĩa cấu hình typed:
+A module can define typed configuration:
 
 ```java
 // File: com/example/shop/orders/internal/OrdersSettings.java
@@ -217,9 +217,9 @@ public record OrdersSettings(
         Duration paymentWindow) {}
 ```
 
-Để dùng thật, cần đăng ký kiểu này bằng `@EnableConfigurationProperties(OrdersSettings.class)` hoặc cơ chế `@ConfigurationPropertiesScan` của ứng dụng. Java record binding là ví dụ cho những phiên bản Spring Boot hỗ trợ constructor binding phù hợp.
+For real use, register this type via `@EnableConfigurationProperties(OrdersSettings.class)` or the application's `@ConfigurationPropertiesScan`. Java record binding is an example for Spring Boot versions supporting matching constructor binding.
 
-Bài test có thể inject settings và kiểm tra **giá trị đã bind** thay vì chỉ đọc chuỗi:
+Tests can inject settings and verify **bound values** rather than reading only raw strings:
 
 ```java
 @Autowired OrdersSettings settings;
@@ -233,23 +233,23 @@ void bindsTestSettings() {
 }
 ```
 
-Code trên là một **trích đoạn bên trong test class** đã có `@ApplicationModuleTest` và `@TestPropertySource`. Cần import `Duration`, `Autowired`, `Test`, `assertThat` và đảm bảo `OrdersSettings` được đăng ký trong module/context được bootstrap.
+The code above is a **snippet inside a test class** already annotated with `@ApplicationModuleTest` and `@TestPropertySource`. Add imports for `Duration`, `Autowired`, `Test`, `assertThat`, and ensure `OrdersSettings` is registered in the bootstrapped module/context.
 
-Điểm cần phân biệt:
+Distinguish these checks:
 
-- `environment.getProperty(key)` chứng minh source trả đúng giá trị.
-- `settings.paymentWindow()` chứng minh binding/conversion của bean đúng.
-- Gọi use case và quan sát state mới chứng minh **hành vi chịu ảnh hưởng của property** là đúng.
+- `environment.getProperty(key)` proves the source yields the right value.
+- `settings.paymentWindow()` proves bean binding/conversion succeeded.
+- Invoking the use case and observing the new state proves **behavior governed by the property** works.
 
-Không coi một assertion config là thay thế test hành vi.
+Never treat a config assertion as a substitute for behavioral testing.
 
-## 6. `@DynamicPropertySource` cho dependency có endpoint chỉ biết lúc runtime
+## 6. `@DynamicPropertySource` for Dependencies Whose Endpoints Are Only Known at Runtime
 
-Trong integration test, địa chỉ database hoặc broker có thể chỉ có sau khi container khởi động. Không nên ghi URL hoặc port ngẫu nhiên cố định trong code rồi hy vọng CI có đúng môi trường đó.
+In integration tests, database or broker addresses may only be known after containers start. Never hardcode random URLs or ports in code hoping CI happens to match that environment.
 
-Spring TestContext hỗ trợ `@DynamicPropertySource`: một phương thức static đăng ký supplier lấy giá trị property động.
+Spring TestContext provides `@DynamicPropertySource`: a static method registering suppliers that resolve dynamic property values.
 
-Ví dụ PostgreSQL với Testcontainers:
+PostgreSQL example with Testcontainers:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -279,28 +279,28 @@ class OrdersPostgresConfigurationTests {
 
     @Test
     void repositoryUsesContainerDatabase() {
-        // Dùng repository/query API để kiểm tra kết nối và state thực.
+        // Use repository/query APIs to verify real connectivity and state.
     }
 }
 ```
 
-Ví dụ giả định dự án có Testcontainers, JDBC driver, Spring Data/JPA và cấu hình module test tương thích. Cần migrations/schema và assertions thực tế để test có giá trị. Từ `registry.add(key, supplier)`, Spring sẽ resolve value qua supplier; **không** nhất thiết chạy supplier ngay lúc đăng ký.
+This example assumes the project has compatible Testcontainers, JDBC driver, Spring Data/JPA, and module test setup. Real migrations/schemas and assertions are needed for a meaningful test. From `registry.add(key, supplier)`, Spring resolves values via suppliers; it does **not** necessarily evaluate suppliers immediately at registration time.
 
-### 6.1. Vì sao dynamic property không giống System.setProperty?
+### 6.1. Why Are Dynamic Properties Different from `System.setProperty`?
 
-`@DynamicPropertySource` gắn việc cung cấp property với cấu hình context test. Nó tránh sửa Java system properties global và được Spring TestContext tích hợp vào quá trình xây context. Nhưng các supplier cũng có thể phụ thuộc **state ngoài context** (container đang sống, cổng tạm thời, server mock).
+`@DynamicPropertySource` ties property provision to the test context configuration. It avoids mutating global Java system properties and integrates with Spring TestContext's context construction. However, suppliers may still depend on **external state outside the context** (live containers, ephemeral ports, mock servers).
 
-Do đó cần bảo đảm:
+Therefore, ensure:
 
-- Container/server có lifecycle tương thích với `ApplicationContext` có thể được cache.
-- Supplier trả endpoint thực sự còn hợp lệ khi Spring resolve property.
-- Không thay địa chỉ kết nối sau khi bean `DataSource` đã tạo rồi mong nó tự reconfigure.
-- Nếu base test class kế thừa `@DynamicPropertySource` nhưng từng subclass dùng dynamic value khác nhau, có thể cần tách context cache hoặc dùng `@DirtiesContext` theo hướng dẫn Spring TestContext.
-- Không đưa credentials thật vào log để xác minh supplier.
+- Container/server lifecycles are compatible with potentially cached `ApplicationContext` instances.
+- Suppliers return endpoints that are genuinely valid when Spring resolves the property.
+- Connection addresses are not changed after the `DataSource` bean has been built expecting automatic reconfiguration.
+- If a base test class inherits `@DynamicPropertySource` while subclasses supply different dynamic values, separate the context cache or use `@DirtiesContext` per Spring TestContext guidance.
+- Real credentials are never logged to verify suppliers.
 
-### 6.2. `@ServiceConnection` khi phù hợp
+### 6.2. `@ServiceConnection` When Appropriate
 
-Trong những phiên bản Spring Boot/Testcontainers hỗ trợ, `@ServiceConnection` có thể giúp kết nối các container được hỗ trợ mà không tự cung cấp mọi JDBC property:
+In supported Spring Boot/Testcontainers versions, `@ServiceConnection` can wire supported containers without manually specifying every JDBC property:
 
 ```java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -313,13 +313,13 @@ static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 ```
 
-Đây là một **trích đoạn khai báo field trong test class có cấu hình Testcontainers hợp lệ**, không phải mã chạy độc lập. Chọn `@ServiceConnection` hoặc dynamic property phù hợp với phiên bản và nhu cầu thực tế, tránh khai báo hai cách cạnh tranh nhau cho cùng kết nối mà không biết nguồn cuối đang được dùng.
+This is a **field declaration snippet inside a test class with valid Testcontainers setup**, not standalone runnable code. Choose `@ServiceConnection` or dynamic properties to fit your version and actual needs, avoiding competing declarations for the same connection without knowing which final source takes effect.
 
-### 6.3. Biến môi trường trong container không phải env của JVM test
+### 6.3. Container Environment Variables Are Not Test JVM Env Vars
 
-Khi gọi `container.withEnv("X", "Y")`, bạn đang cấp env cho **process bên trong container**, không tự đặt `System.getenv("X")` trong JVM chạy JUnit.
+Calling `container.withEnv("X", "Y")` supplies an env var to the **process inside the container**, without setting `System.getenv("X")` in the JUnit JVM.
 
-Ví dụ:
+Example:
 
 ```java
 PostgreSQLContainer<?> postgres =
@@ -327,53 +327,53 @@ PostgreSQLContainer<?> postgres =
                 .withEnv("PGTZ", "UTC");
 ```
 
-Dòng này chỉ minh họa việc truyền env xuống container. Nó không chứng minh ứng dụng Spring Boot ở JVM test nhìn thấy biến `PGTZ`. Hãy phân biệt **app process**, **database container** và **broker container** khi điều tra một biến môi trường.
+This line merely illustrates passing an env var into the container. It does not mean the Spring Boot app in the test JVM sees `PGTZ`. Distinguish **app process**, **database container**, and **broker container** when investigating environment variables.
 
-## 7. Test context cache và tác dụng phụ từ property mutation
+## 7. Test Context Cache and Side Effects from Property Mutation
 
-Spring TestContext Framework có thể cache và reuse các context có cấu hình tương đương. Những thành phần như active profiles, test property sources và context customizers có thể tham gia vào cache key.
+The Spring TestContext Framework can cache and reuse contexts with equivalent configurations. Elements such as active profiles, test property sources, and context customizers participate in the cache key.
 
-Điều đáng chú ý là **thay đổi một Java system property trong lúc test chạy không đồng nghĩa cache key đã thay đổi**. Ví dụ:
+Crucially, **mutating a Java system property while tests run does not mean the cache key changed**. Example:
 
 ```text
 Test A:
     System.setProperty("shop.orders.capture.enabled", "false")
-    -> ApplicationContext X được tạo và bind settings = false
+    -> ApplicationContext X is created and binds settings = false
 
 Test B:
     System.setProperty("shop.orders.capture.enabled", "true")
-    -> cùng cấu hình test context
-    -> Spring TestContext có thể reuse ApplicationContext X
-    -> settings.captureEnabled vẫn có thể = false
+    -> identical test context configuration
+    -> Spring TestContext may reuse ApplicationContext X
+    -> settings.captureEnabled may still be false
 
-System.getProperty(...) hiện tại = true
-settings bean đã bind = false
+Current System.getProperty(...) = true
+Already-bound settings bean = false
 ```
 
-Thứ tự thực tế còn phụ thuộc test class, property source và context key; ví dụ chỉ minh họa **rủi ro**, không khẳng định mọi test B luôn dùng lại X.
+Exact behavior depends on test classes, property sources, and context keys; the example illustrates **the risk**, rather than claiming every test B always reuses X.
 
-### 7.1. Context reuse an toàn khi cấu hình không thay giữa test
+### 7.1. Context Reuse Is Safe When Configuration Does Not Vary Across Tests
 
-Nếu hai test dùng cùng `@ApplicationModuleTest`, cùng `@ActiveProfiles` và cùng các property tĩnh, context reuse có thể là **lợi ích**: giảm chi phí khởi động Spring Boot. Điều cần cô lập là dữ liệu business, async tasks và mutable singleton state, không nhất thiết tạo context mới cho mỗi method.
+If two tests use the same `@ApplicationModuleTest`, `@ActiveProfiles`, and static properties, context reuse is a **benefit**: reducing Spring Boot startup overhead. What needs isolation is business data, async tasks, and mutable singleton state—not necessarily creating a brand-new context per method.
 
-Ngược lại, nếu một test thay đổi bean graph bằng profile/condition, hãy khai báo khác biệt **trong test configuration**, không dùng mutation global sau khi context đã khởi động.
+Conversely, if a test alters the bean graph via profiles/conditions, declare that difference **in the test configuration**, rather than mutating globals after context startup.
 
-### 7.2. `@DirtiesContext` có giới hạn
+### 7.2. `@DirtiesContext` Has Limits
 
-`@DirtiesContext` đánh dấu context bị bẩn để Spring bỏ cache và dựng lại khi cần. Nó có thể phù hợp nếu một test thật sự thay đổi state của bean/context mà không thể reset an toàn.
+`@DirtiesContext` marks a context dirty so Spring drops it from the cache and rebuilds it when needed. It can fit when a test genuinely mutates bean/context state that cannot be safely reset.
 
-Nhưng nó **không**:
+However, it **does not**:
 
-- Tự khôi phục `System.setProperty(...)`.
-- Tự thay OS environment variables.
-- Xóa DB row, Kafka topic/offset, RabbitMQ queue hay Event Publication Registry persistence.
-- Bảo đảm task async đã ngừng trước khi dữ liệu bị cleanup.
+- Automatically restore `System.setProperty(...)`.
+- Automatically change OS environment variables.
+- Delete DB rows, Kafka topics/offsets, RabbitMQ queues, or Event Publication Registry persistence.
+- Guarantee async tasks have stopped before data cleanup runs.
 
-Do đó, gắn `@DirtiesContext` khắp nơi thường làm suite chậm mà chưa giải quyết nguyên nhân property leak. Ưu tiên test-scoped property source, configuration bất biến và isolation tài nguyên đúng cấp.
+Consequently, sprinkling `@DirtiesContext` everywhere slows down suites without fixing property leaks. Prefer test-scoped property sources, immutable configuration, and resource isolation at the right layer.
 
-## 8. Nếu bắt buộc phải thử code đọc `System.getProperty(...)` trực tiếp
+## 8. When You Must Test Code Reading `System.getProperty(...)` Directly
 
-Nhiều code legacy gọi Java API trực tiếp. Trong một unit test chạy **tuần tự trong JVM cô lập**, có thể tạm sửa rồi khôi phục system property:
+Legacy code often calls Java APIs directly. Inside a unit test running **sequentially in an isolated JVM**, you can temporarily set and restore a system property:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -392,7 +392,7 @@ class LegacySystemPropertyTests {
 
             assertThat(System.getProperty(key))
                     .isEqualTo("enabled");
-            // Gọi legacy code đang đọc key này.
+            // Call legacy code reading this key.
         } finally {
             if (original == null) {
                 System.clearProperty(key);
@@ -404,20 +404,20 @@ class LegacySystemPropertyTests {
 }
 ```
 
-Đây là **phương án cuối** để kiểm tra legacy behavior; test phải được chạy trong điều kiện không có test/thread khác phụ thuộc cùng key. `finally` giúp khôi phục khi assertion ném exception, nhưng không ngăn thread khác đọc giá trị tạm và không cứu được trường hợp process bị kill.
+This is a **last resort** for verifying legacy behavior; the test must run under conditions where no other test/thread depends on that key. `finally` restores it when an assertion throws, but does not stop another thread from reading the temporary value and cannot save state if the process is killed.
 
-Nếu phải dùng cách này:
+If you must use this approach:
 
-1. Cô lập test vào **test JVM/process riêng** hoặc bảo đảm không có đồng thời và không có background reader dùng key đó.
-2. Lưu lại chính xác trạng thái **có hay không có** property trước test.
-3. Restore bằng `clearProperty(...)` nếu ban đầu không tồn tại, không chỉ gán chuỗi rỗng.
-4. Không đổi những key global có phạm vi lớn như default timezone, TLS trust store, proxy, encoding hoặc Spring profile giữa lúc context đang dùng.
-5. Không gọi `System.setProperties(new Properties())` để “dọn sạch” toàn JVM — điều này có thể phá hàng loạt property hạ tầng.
-6. Ưu tiên refactor mã đọc system property qua một adapter cấu hình có thể inject ở test.
+1. Isolate the test in a **dedicated test JVM/process** or ensure zero concurrency and no background readers for that key.
+2. Record the exact **presence or absence** of the property before the test.
+3. Restore with `clearProperty(...)` if it did not exist originally, instead of setting an empty string.
+4. Never mutate broad global keys such as default timezone, TLS trust stores, proxies, encodings, or Spring profiles while a context is active.
+5. Never call `System.setProperties(new Properties())` to "clean" the whole JVM—that can break numerous infrastructure properties.
+6. Prefer refactoring system-property reads behind an injectable configuration adapter for tests.
 
-### 8.1. Đọc environment variable thật: dùng một process khác nếu cần
+### 8.1. Reading Real Environment Variables: Use a Separate Process If Needed
 
-Khi mục tiêu là kiểm chứng legacy code chỉ đọc `System.getenv("PAYMENT_PROVIDER_URL")`, một cách đúng là khởi chạy **một JVM con** với env được cấp từ bên ngoài. Trong Java, `ProcessBuilder.environment()` có thể điều chỉnh env của **child process** trước khi start:
+When the goal is verifying legacy code that strictly reads `System.getenv("PAYMENT_PROVIDER_URL")`, a proper approach is launching **a child JVM** with externally supplied env vars. In Java, `ProcessBuilder.environment()` configures the **child process's** environment before starting:
 
 ```java
 import java.util.Map;
@@ -428,17 +428,17 @@ ProcessBuilder builder = new ProcessBuilder(
 Map<String, String> childEnvironment = builder.environment();
 childEnvironment.put("SHOP_TEST_MODE", "true");
 
-// builder.start() sẽ tạo process con nhận env được cấp.
-// Không đổi System.getenv("SHOP_TEST_MODE") trong JVM đang test.
+// builder.start() spawns a child process receiving the provided env.
+// Does not mutate System.getenv("SHOP_TEST_MODE") in the test JVM.
 ```
 
-Đây là **trích đoạn minh họa**; trong bài test thực, cần quản lý executable/classpath, timeout, exit code, stdout/stderr và đảm bảo process con được dừng đúng cách. `java -version` không đọc `SHOP_TEST_MODE`; nó chỉ minh họa cách cấp env. Để test behavior, process con phải chạy một probe/application kiểm tra biến đó.
+This is an **illustrative snippet**; in a real test, manage executable/classpath, timeouts, exit codes, stdout/stderr, and ensure child processes terminate cleanly. `java -version` does not read `SHOP_TEST_MODE`; it merely shows how env vars are passed. To test behavior, the child process must run a probe/application that inspects that variable.
 
-Cách này phù hợp khi thật sự muốn kiểm tra OS env; với business logic thông thường, `MockEnvironment` hoặc test property source đơn giản và nhanh hơn.
+This fits when genuinely verifying OS env reading; for ordinary business logic, `MockEnvironment` or test property sources are simpler and faster.
 
-## 9. Đơn vị hóa config reader bằng `MockEnvironment`
+## 9. Unit-Testing Config Readers with `MockEnvironment`
 
-Không cần khởi động Spring Boot đầy đủ chỉ để test một policy lấy config từ `Environment`. Spring Test cung cấp `MockEnvironment`:
+You do not need to boot full Spring Boot just to test a policy reading config from `Environment`. Spring Test provides `MockEnvironment`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -461,13 +461,13 @@ class GatewaySettingsReaderTests {
 }
 ```
 
-Đây là test tối thiểu cho việc đọc property, chưa kiểm tra binder hoặc behavior của gateway. Có thể đưa `Environment` vào adapter/reader để test parser, validation hoặc fallback rõ ràng, sau đó có riêng test module để kiểm tra bean graph và condition.
+This is a minimal test for reading a property; it does not yet test the binder or gateway behavior. You can pass `Environment` into an adapter/reader to test parsing, validation, or fallbacks explicitly, paired with a separate module test to verify the bean graph and conditions.
 
-Nếu muốn kiểm thử Spring Boot `@ConfigurationProperties` conversion/validation, nên dùng một test context/binder phù hợp; đừng viết một test `MockEnvironment.getProperty(...)` rồi tuyên bố toàn bộ mapping đã được kiểm chứng.
+To test Spring Boot `@ConfigurationProperties` conversion/validation, use a suitable test context/binder; never write a `MockEnvironment.getProperty(...)` test and claim all mapping is verified.
 
-### 9.1. Thiết kế adapter thay vì gọi trực tiếp `System.getenv` khắp nơi
+### 9.1. Design an Adapter Instead of Scattering `System.getenv` Calls Everywhere
 
-Ví dụ một port nội bộ của module:
+Example of a module-internal port:
 
 ```java
 interface GatewayConfiguration {
@@ -476,7 +476,7 @@ interface GatewayConfiguration {
 }
 ```
 
-Implementation Spring đọc từ typed settings hoặc `Environment`; unit test business logic tiêm fake:
+The Spring implementation reads from typed settings or `Environment`; business-logic unit tests inject a fake:
 
 ```java
 GatewayConfiguration fakeConfiguration = new GatewayConfiguration() {
@@ -492,13 +492,13 @@ GatewayConfiguration fakeConfiguration = new GatewayConfiguration() {
 };
 ```
 
-URL miền `.invalid` dùng để làm rõ đây **không phải một endpoint có thể gọi thật**. Trong integration test cần HTTP stub server đang chạy và endpoint do test tạo, không dựa vào URL này để gửi network request.
+The `.invalid` domain clarifies that this is **not a callable real endpoint**. Integration tests need a live HTTP stub server and test-created endpoint rather than sending network requests to this URL.
 
-Thiết kế port có chủ đích giúp test domain/consumer module không phụ thuộc môi trường CI hay system property global. Còn adapter config cần một test riêng để chứng minh property keys/binding đúng.
+Deliberate port design frees domain/consumer module tests from CI environments or global system properties. Meanwhile, the config adapter needs its own dedicated test proving property keys/binding work.
 
-## 10. Feature flag có thể thay đổi **bean graph**, không chỉ kết quả if-else
+## 10. Feature Flags Can Alter the **Bean Graph**, Not Just If-Else Outcomes
 
-Cấu hình có thể kiểm soát không chỉ một câu lệnh `if` mà cả việc bean có được tạo hay không:
+Configuration can control not only an `if` branch, but whether a bean is even created:
 
 ```java
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -510,38 +510,38 @@ import org.springframework.stereotype.Component;
         name = "external-audit.enabled",
         havingValue = "true")
 class ExternalOrderAuditAdapter implements OrderAuditPort {
-    // Implementation minh họa.
+    // Illustrative implementation.
 }
 ```
 
-Trong một `@ApplicationModuleTest`, property này có thể làm một adapter xuất hiện hoặc biến mất khi **context được khởi tạo**. Nếu code production không có implementation thay thế cho `OrderAuditPort`, context có thể fail vì thiếu bean.
+In an `@ApplicationModuleTest`, this property can make an adapter appear or disappear when **the context initializes**. If production code provides no fallback implementation for `OrderAuditPort`, the context may fail due to a missing bean.
 
-Một test chỉ assert `Environment.getProperty("shop.orders.external-audit.enabled")` bằng `false` **chưa chứng minh** bean graph an toàn; nên kiểm tra wiring hoặc hành vi theo đúng mode.
+A test merely asserting `Environment.getProperty("shop.orders.external-audit.enabled")` equals `false` **does not prove** the bean graph is safe; test wiring or behavior under that mode as well.
 
-### 10.1. Không “chữa” thiếu bean bằng cách nới bootstrap mode bừa bãi
+### 10.1. Do Not "Fix" Missing Beans by Blindly Loosening Bootstrap Mode
 
-Giả sử test `orders` thất bại với `NoSuchBeanDefinitionException` sau khi tắt adapter ngoài. Đổi từ `@ApplicationModuleTest` mode mặc định sang `ALL_DEPENDENCIES` có thể khiến một bean thật ở module khác xuất hiện và test chạy xanh, nhưng cũng có thể che **dependency chưa được thiết kế đúng**.
+Suppose an `orders` test fails with `NoSuchBeanDefinitionException` after disabling an external adapter. Switching `@ApplicationModuleTest` from default mode to `ALL_DEPENDENCIES` may pull in a real bean from another module and make the test pass, while potentially masking an **improperly designed dependency**.
 
-Hãy hỏi:
+Ask:
 
-- Module `orders` cần một port với fake thay thế hay dependency thật?
-- Có nên tạo `@TestConfiguration` cho một adapter test?
-- `@ConditionalOnProperty` có điều kiện `matchIfMissing` phù hợp không?
-- Test đang thuộc scope unit/module hay end-to-end?
-- Dependency đó được phép theo `@ApplicationModule(allowedDependencies = ...)` chưa?
+- Does `orders` need a port with a fake replacement or a real dependency?
+- Should a `@TestConfiguration` provide a test adapter?
+- Does `@ConditionalOnProperty` have an appropriate `matchIfMissing` setting?
+- Does the test belong in unit/module scope or end-to-end scope?
+- Is that dependency permitted by `@ApplicationModule(allowedDependencies = ...)`?
 
-Property isolation và module boundary isolation phải đi cùng nhau.
+Property isolation and module boundary isolation must go together.
 
-## 11. Module test: cấu hình rõ, fixture commit, chờ state đúng
+## 11. Module Test: Explicit Config, Committed Fixture, Awaiting Exact State
 
-Xét luồng ví dụ:
+Consider an example flow:
 
-- `payments` công bố event `PaymentCaptured`.
-- `orders` có listener xử lý và cập nhật đơn hàng.
-- Cấu hình `shop.orders.capture.enabled` quyết định có cho phép handler cập nhật hay không.
-- `shop.orders.external-audit.enabled=false` khiến test không gọi adapter audit bên ngoài.
+- `payments` publishes the `PaymentCaptured` event.
+- `orders` has a listener that handles it and updates the order.
+- Configuration `shop.orders.capture.enabled` determines whether the handler is allowed to update.
+- `shop.orders.external-audit.enabled=false` keeps the test from calling an external audit adapter.
 
-Các kiểu nghiệp vụ sau **do ứng dụng minh họa tự định nghĩa**, mỗi khai báo `public` nằm trong file Java riêng:
+The following domain types are **defined by the illustrative application**, each `public` declaration in its own Java file:
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -606,7 +606,7 @@ public interface OrderQueries {
 }
 ```
 
-Một bài test trong module `orders`:
+A test in the `orders` module:
 
 ```java
 package com.example.shop.orders;
@@ -671,20 +671,20 @@ class OrdersCaptureConfigurationTests {
 }
 ```
 
-**Các điều kiện để ví dụ trở thành test chạy được:**
+**Conditions for this example to be a runnable test:**
 
-1. `OrderFixture` là helper do dự án tự xây, được đăng ký trong test context và thực sự **commit** đơn hàng trước khi listener ở transaction khác cần đọc.
-2. Listener, repository, query adapter và các bean cấu hình liên quan thuộc phạm vi `@ApplicationModuleTest`.
-3. Handler thật đọc `shop.orders.capture.enabled` theo một cơ chế được xác định và cập nhật state trong transaction phù hợp.
-4. Nếu listener dùng `@TransactionalEventListener(AFTER_COMMIT)`, transaction phát event phải thực sự commit; test không được ngầm giữ mọi thứ trong transaction rollback đến cuối.
-5. `Scenario` chỉ chờ **state contract**. Để kiểm tra event publication của producer hay adapter audit bên ngoài, cần test tương ứng riêng.
-6. Giá trị timeout chỉ là ví dụ; căn cứ thực tế phụ thuộc async/DB/CI.
+1. `OrderFixture` is a project-built helper registered in the test context that actually **commits** the order before listeners in other transactions read it.
+2. The listener, repository, query adapter, and relevant configuration beans fall within `@ApplicationModuleTest`'s scope.
+3. The real handler reads `shop.orders.capture.enabled` through a defined mechanism and updates state in an appropriate transaction.
+4. If the listener uses `@TransactionalEventListener(AFTER_COMMIT)`, the event-publishing transaction must actually commit; the test must not hold everything in a transaction that rolls back at the end.
+5. `Scenario` only waits on the **state contract**. Verifying producer event publication or external audit adapters requires dedicated tests.
+6. The timeout value is illustrative only; real sizing depends on async/DB/CI latency.
 
-Điểm quan trọng là test vừa **xác minh cấu hình trước stimulus**, vừa chứng minh **hành vi đã commit** của đúng đơn hàng và event. Kiểm tra property đơn độc không chứng minh feature flag có tác dụng.
+Crucially, the test both **verifies configuration before the stimulus** and proves **committed behavior** for the exact order and event. Checking a property alone does not prove a feature flag works.
 
-### 11.1. Test nhánh feature disabled
+### 11.1. Testing the Feature-Disabled Branch
 
-Nếu cần xác minh `shop.orders.capture.enabled=false`, tạo **một test class có configuration riêng**:
+To verify `shop.orders.capture.enabled=false`, create **a separate test class with its own configuration**:
 
 ```java
 @ApplicationModuleTest
@@ -693,48 +693,48 @@ Nếu cần xác minh `shop.orders.capture.enabled=false`, tạo **một test cl
         "shop.orders.external-audit.enabled=false"
 })
 class OrdersCaptureDisabledTests {
-    // Tạo order mới; phát event.
-    // Chờ một tín hiệu handler/transaction hoàn tất thích hợp.
-    // Sau đó assert order không chuyển PAID
-    // hoặc chuyển tới trạng thái từ chối theo hợp đồng nghiệp vụ.
+    // Create a fresh order; publish event.
+    // Wait for an appropriate handler/transaction completion signal.
+    // Then assert the order does not become PAID
+    // or transitions to a rejected state per business contract.
 }
 ```
 
-Không nên `System.setProperty("shop.orders.capture.enabled", "false")` giữa hai phương thức rồi hy vọng `@ConditionalOnProperty` tạo/hủy bean tương ứng. Bean graph được xác định khi context khởi tạo.
+Do not call `System.setProperty("shop.orders.capture.enabled", "false")` between two methods expecting `@ConditionalOnProperty` to create/destroy beans accordingly. The bean graph is determined when the context initializes.
 
-**Lưu ý về assertion âm:** đọc order ngay sau event và thấy `AWAITING_PAYMENT` chưa chứng minh handler đã quyết định bỏ qua event; nó có thể chưa chạy. Cần một completion/error signal phù hợp trước khi khẳng định “không cập nhật” theo hợp đồng.
+**Note on negative assertions:** reading an order right after an event and seeing `AWAITING_PAYMENT` does not prove the handler chose to ignore the event; it may simply not have run yet. Require an appropriate completion/error signal before asserting "did not update" per contract.
 
-## 12. Kiểm tra đường cấu hình thông qua profile và properties có thể gây rủi ro
+## 12. Checking Risky Configuration Paths via Profiles and Properties
 
-Một số key ảnh hưởng phạm vi lớn hơn một module:
+Some keys affect a broader scope than a single module:
 
-| Nhóm key | Rủi ro khi dùng global mutation | Cách test an toàn hơn |
+| Key Group | Risk with Global Mutation | Safer Testing Approach |
 | --- | --- | --- |
-| `spring.profiles.active` | Bean graph/properties của toàn app đổi; context cache bất ngờ | `@ActiveProfiles` theo test class |
-| `spring.datasource.*` | Trỏ vào DB thật hoặc DB của suite khác | Testcontainers + dynamic properties/service connection |
-| Broker bootstrap URL | Producer gửi nhầm đến shared broker | Container/namespace riêng, dynamic endpoint |
-| `user.timezone` hoặc default locale | Test ngày/giờ khác nhau theo thứ tự chạy | Inject `Clock`/`ZoneId`; tránh đổi global |
-| Proxy / SSL truststore props | Ảnh hưởng network clients JVM-wide | Test process riêng; client config test-scoped |
-| Feature flag dùng `@ConditionalOnProperty` | Bean tồn tại/không tồn tại từ lúc startup | Test class với property source xác định |
-| API token / secret | Dễ lộ log hoặc dùng nhầm credential thật | Fake secret, secret store CI và test resource isolation |
+| `spring.profiles.active` | Whole app's bean graph/properties change; surprising context cache | `@ActiveProfiles` per test class |
+| `spring.datasource.*` | Points to real DB or another suite's DB | Testcontainers + dynamic properties/service connection |
+| Broker bootstrap URL | Producer sends accidentally to shared broker | Dedicated container/namespace, dynamic endpoint |
+| `user.timezone` or default locale | Date/time tests vary by execution order | Inject `Clock`/`ZoneId`; avoid global mutation |
+| Proxy / SSL truststore props | Affects network clients JVM-wide | Separate test process; test-scoped client config |
+| Feature flags using `@ConditionalOnProperty` | Beans exist/absent since startup | Test class with explicit property source |
+| API tokens / secrets | Easily leaked in logs or accidentally hits real credentials | Fake secrets, CI secret store, and test resource isolation |
 
-Một sự cố nghiêm trọng là integration test vô tình đọc URL production từ OS env rồi gửi data thật. Hãy thiết kế **fail-closed test defaults**: test profile trỏ endpoint giả/container, adapter ngoài bị chặn nếu chưa có test-specific endpoint, và test kiểm tra bean endpoint/target đúng trước stimulus.
+A serious failure is an integration test accidentally reading a production URL from OS env and sending real traffic. Design **fail-closed test defaults**: test profiles point to stub/container endpoints, external adapters are blocked unless a test-specific endpoint is configured, and tests verify the right bean endpoint/target before the stimulus.
 
-## 13. Secrets: kiểm chứng cấu hình mà không làm lộ thông tin
+## 13. Secrets: Verifying Configuration Without Leaking Sensitive Data
 
-Trong thực tế, CI thường cấp token qua secret manager/environment injection. Cô lập secret quan trọng vì hai lý do: tránh tác động lên hệ thống thật và tránh lộ dữ liệu.
+In practice, CI injects tokens via a secret manager or environment variables. Isolating secrets matters for two reasons: avoiding side effects on real systems and preventing data leaks.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Dùng fake token **không có giá trị thật** trong unit/module test.
-2. Không in toàn bộ `System.getenv()`, `System.getProperties()` hay tất cả `PropertySources` vào log.
-3. Chỉ log property key hoặc trạng thái có/không, **không log value** của secret.
-4. Không đưa secret thật vào `@TestPropertySource(properties = "...")` được commit lên repository.
-5. Với integration test bắt buộc credential thật, dùng environment CI có scope/permission tối thiểu và endpoint được kiểm soát.
-6. Không để test default sang production khi key test thiếu; fail sớm với thông báo an toàn.
-7. Nếu dùng Spring Boot Actuator endpoint cấu hình, lưu ý khả năng hiển thị giá trị nhạy cảm và cấu hình sanitization/access phù hợp.
+1. Use fake tokens **with no real value** in unit/module tests.
+2. Never print all of `System.getenv()`, `System.getProperties()`, or all `PropertySources` to logs.
+3. Log only property keys or presence/absence status, **never log secret values**.
+4. Never commit real secrets in `@TestPropertySource(properties = "...")` inside the repository.
+5. For integration tests requiring real credentials, use a CI environment with minimal scope/permissions and controlled endpoints.
+6. Never let tests fall back to production defaults when a test key is missing; fail fast with a safe error message.
+7. If using Spring Boot Actuator configuration endpoints, watch out for exposing sensitive values and configure sanitization/access properly.
 
-Ví dụ kiểm tra có property mà không in giá trị:
+Example checking a property exists without printing its value:
 
 ```java
 String credential = environment.getProperty(
@@ -744,16 +744,16 @@ assertThat(credential)
         .as("test gateway credential must be configured")
         .isNotBlank();
 
-// Tránh assert message chứa credential hoặc in toString của config bean.
+// Avoid assertion messages containing the credential or printing config bean toString.
 ```
 
-Với module test không cần gọi gateway, tốt hơn là **không yêu cầu credential thật** và dùng fake adapter phù hợp. Property isolation không có nghĩa mọi secret production đều phải được đưa vào test.
+For module tests that do not need to call the gateway, it is better **not to require real credentials at all** and use an appropriate fake adapter. Property isolation does not mean every production secret must be wired into tests.
 
-## 14. Thiết lập env/system properties ở ranh giới process trong CI
+## 14. Setting Env/System Properties at the Process Boundary in CI
 
-Nếu một bài integration test thực sự cần OS environment variable hoặc JVM property, hãy cấp giá trị khi **khởi động test JVM**, không mutate trong test method.
+If an integration test genuinely needs an OS environment variable or JVM property, pass it when **launching the test JVM**, rather than mutating inside test methods.
 
-Ví dụ Gradle (Groovy DSL, cần dự án đã dùng Gradle/JUnit Platform):
+Gradle example (Groovy DSL, assuming the project already uses Gradle/JUnit Platform):
 
 ```groovy
 tasks.named('test', Test) {
@@ -764,35 +764,35 @@ tasks.named('test', Test) {
 }
 ```
 
-Đây là **ví dụ cấu hình build**, không phải lệnh đã chạy. `systemProperty` đặt `-D...` cho JVM test task; `environment` cấp biến cho test process. Nó không có nghĩa cả Gradle daemon hoặc những process khác sẽ có cùng property. Một test task có thể chạy nhiều class trong những JVM worker được quản lý; các property vẫn là global **trong từng worker JVM**.
+This is a **build configuration example**, not an executed command. `systemProperty` passes `-D...` to the test JVM task; `environment` passes env vars to the test process. It does not mean the Gradle daemon or other processes receive the same properties. A test task may run multiple classes across managed JVM workers; properties remain global **within each worker JVM**.
 
-Nếu hai nhóm test cần cấu hình xung đột (ví dụ một nhóm dùng gateway fake, nhóm khác dùng container thật), tách test tasks/forks hoặc khai báo profile/property sources riêng theo context thay vì để method thay đổi process-global state.
+If two test groups require conflicting configurations (e.g., one uses a fake gateway, another uses a real container), split test tasks/forks or declare separate profiles/property sources per context instead of having methods mutate process-global state.
 
-### 14.1. Chạy local, IDE và CI có thể có env khác nhau
+### 14.1. Local Runs, IDEs, and CI Can Have Different Env Vars
 
-Một file script hoặc IDE run configuration có thể truyền `SHOP_TEST_MODE=true`, nhưng CI chưa chắc có. Ngược lại, CI có thể tự cấp secret/URL mà laptop không có.
+A script or IDE run configuration might pass `SHOP_TEST_MODE=true`, whereas CI might not. Conversely, CI may inject secrets/URLs missing on a laptop.
 
-Để test tái hiện được:
+To keep tests reproducible:
 
-- Ghi rõ **input cấu hình tối thiểu** cho từng test suite.
-- Ưu tiên test property source nếu không yêu cầu env thật.
-- Khi bắt buộc cần env process, kiểm tra giá trị hợp lệ và fail với thông báo key thiếu, không lộ secret.
-- Tách các integration tests phụ thuộc hạ tầng ngoài khỏi các module tests nhanh.
-- Không để kết quả xanh phụ thuộc profile do người chạy tự thêm trong shell.
+- Document the **minimal required configuration inputs** per test suite.
+- Prefer test property sources when real OS env is unnecessary.
+- When process env is required, validate values and fail mentioning missing keys without leaking secrets.
+- Separate slow external-infrastructure integration tests from fast module tests.
+- Never let a green build depend on profiles manually added in a runner's shell.
 
-### 14.2. Không thay cấu hình khi JVM đã khởi động
+### 14.2. Do Not Change Configuration After the JVM Has Started
 
-Một số hệ thống đọc config đúng **một lần** khi tạo singleton, client hoặc connection pool. Nếu test đổi property giữa runtime, client cũ vẫn dùng URL cũ.
+Some subsystems read configuration exactly **once** when creating singletons, clients, or connection pools. If a test mutates a property at runtime, existing clients keep using the old URL.
 
-Ví dụ `DataSource` đã được tạo từ `spring.datasource.url`. Thay `System.setProperty("spring.datasource.url", "...")` sau khi Spring Boot context khởi động **không tự chuyển** DataSource sang database mới. Cũng không an toàn khi client Kafka đã khởi tạo với bootstrap servers cũ.
+For example, `DataSource` was already created from `spring.datasource.url`. Calling `System.setProperty("spring.datasource.url", "...")` after the Spring Boot context started **does not automatically switch** the DataSource to a new database. Nor is it safe once a Kafka client has initialized with old bootstrap servers.
 
-Tạo context mới hoặc khởi chạy process test mới với cấu hình phù hợp nếu thật sự cần một topology khác.
+Create a new context or launch a new test process with the right configuration if a different topology is genuinely needed.
 
-## 15. Thử cấu hình với nhiều module nhưng giữ đúng dependency boundary
+## 15. Testing Multiple Configurations While Preserving Dependency Boundaries
 
-Spring Modulith phân tích các application modules và quan hệ phụ thuộc thông qua các public API/allowed dependencies. Một property có thể vô tình làm một bean thuộc module khác được load, hoặc che dependency sai bằng việc kích hoạt adapter thay thế.
+Spring Modulith analyzes application modules and dependencies via public APIs and allowed dependencies. A property can accidentally cause a bean from another module to load, or mask an invalid dependency by enabling an alternate adapter.
 
-Ví dụ module `orders` nhận event contract từ `payments.events`:
+Example of `orders` receiving an event contract from `payments.events`:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -807,9 +807,9 @@ package com.example.shop.payments.events;
 package com.example.shop.orders;
 ```
 
-Module `orders` không nên import `payments.internal.PaymentRepository` chỉ vì khi bật một feature flag thì bean đó đã có trong context. “Bean load được” không đồng nghĩa “phụ thuộc hợp lệ”.
+The `orders` module must not import `payments.internal.PaymentRepository` just because enabling a feature flag put that bean in the context. "The bean loads" does not mean "the dependency is valid."
 
-Kiểm tra kiến trúc bằng bài test riêng:
+Verify architecture with a dedicated test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -824,61 +824,61 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class giả định. Test này giúp bắt sai quan hệ phụ thuộc; nó **không** kiểm chứng env/config của CI đúng hoặc listener đã đổi state. Bởi vậy cần song song **architecture verification**, **configuration/binding tests** và **behavioral module/integration tests**.
+`ShopApplication` is a hypothetical Spring Boot application class. This test catches invalid dependency relationships; it **does not** verify CI env/config correctness or that listeners updated state. Thus you need **architecture verification**, **configuration/binding tests**, and **behavioral module/integration tests** in parallel.
 
-## 16. Các anti-pattern và cách sửa
+## 16. Anti-Patterns and Fixes
 
-| Anti-pattern | Vấn đề | Thay thế |
+| Anti-Pattern | Problem | Replacement |
 | --- | --- | --- |
-| `System.setProperty` trong `@BeforeEach`, không restore | Nhiễm mọi test trong cùng JVM | `@TestPropertySource` hoặc JVM test task riêng |
-| Restore `finally` rồi cho chạy parallel | Thread khác vẫn có thể đọc giá trị tạm | Process isolation, serialized test hoặc refactor config |
-| Reflection để sửa `System.getenv()` | Không portable, có thể lỗi trên JDK mới, global leak | Environment cho child process hoặc test `PropertySource` |
-| Đổi `spring.profiles.active` giữa test methods | Profile/bean graph đã chốt khi context tạo | `@ActiveProfiles` theo class |
-| Đổi datasource URL lúc context đã chạy | DataSource/connection pool không tự rebind | Context/process có cấu hình đúng từ đầu |
-| Dùng một file `application-test.yml` nhưng không bật profile | Test đọc config khác mong đợi | `@ActiveProfiles("test")` và assert binding |
-| `@DynamicPropertySource` trả URL container đã dừng | Context cache giữ endpoint không hợp lệ | Khớp lifecycle container/context |
-| Log toàn bộ environment để debug | Lộ secrets, URLs/token nhạy cảm | Log tên property và source đã redacted |
-| Chỉ assert `getProperty("enabled") == true` | Không chứng minh conditional bean/use case đúng | Thêm test wiring và state/event |
-| Tăng `@ApplicationModuleTest` scope để có bean | Có thể che dependency kiến trúc không hợp lệ | Kiểm tra port, test double và `ApplicationModules.verify()` |
-| Mọi test dùng cùng external topic/schema từ env CI | Thông điệp/data của suite khác lọt vào | Test namespace/container riêng, correlation ID |
-| Gắn `@DirtiesContext` để reset env JVM | Không reset Java system properties | Định nghĩa config test-scoped hoặc fork |
+| `System.setProperty` in `@BeforeEach` without restore | Pollutes every test in the same JVM | `@TestPropertySource` or dedicated JVM test task |
+| `finally` restore combined with parallel execution | Other threads can still read temporary values | Process isolation, sequential test, or refactored config |
+| Reflection to mutate `System.getenv()` | Non-portable, breaks on newer JDKs, global leak | Child process environment or test `PropertySource` |
+| Changing `spring.profiles.active` between test methods | Profiles/bean graph already fixed at context creation | `@ActiveProfiles` per class |
+| Changing datasource URL while context runs | DataSource/connection pool does not rebind automatically | Context/process configured right from the start |
+| Having an `application-test.yml` file without activating the profile | Tests read unexpected config | `@ActiveProfiles("test")` and binding assertions |
+| `@DynamicPropertySource` returning stopped container URL | Context cache holds invalid endpoint | Align container and context lifecycles |
+| Logging entire environment for debugging | Leaks secrets, sensitive URLs/tokens | Log property names and redacted sources |
+| Only asserting `getProperty("enabled") == true` | Does not prove conditional beans or use cases work | Add wiring and state/event tests |
+| Expanding `@ApplicationModuleTest` scope to get a bean | Can hide invalid architectural dependencies | Check ports, test doubles, and `ApplicationModules.verify()` |
+| All tests sharing external topics/schemas from CI env | Messages/data from other suites leak in | Dedicated test namespaces/containers, correlation IDs |
+| Adding `@DirtiesContext` to reset JVM env | Does not reset Java system properties | Define test-scoped config or separate forks |
 
-## 17. Chẩn đoán khi cùng test nhưng hai môi trường cho hai kết quả
+## 17. Diagnosing When the Same Test Yields Different Results in Two Environments
 
-Đừng bắt đầu bằng cách tăng timeout. Hãy thu thập bằng chứng theo thứ tự.
+Do not start by increasing timeouts. Gather evidence systematically.
 
-### 17.1. Câu hỏi chẩn đoán
+### 17.1. Diagnostic Questions
 
-1. Test đang dùng profile nào? Có `@ActiveProfiles` rõ không?
-2. Key được đọc qua `System.getenv`, `System.getProperty`, Spring `Environment`, `@Value` hay bean `@ConfigurationProperties`?
-3. Có những property sources nào khai báo cùng key? Giá trị cuối trong `Environment` là gì?
-4. Bean đã được bind từ lúc context startup chưa? Có test thay global property sau đó không?
-5. Spring TestContext cache đang reuse context nào? Có cấu hình/profiles/dynamic property khác nhau không?
-6. Fixture/test tự tạo endpoint và namespace riêng, hay dùng URL bên ngoài từ CI?
-7. Listener async/after-commit có được bootstrap dưới feature flag hiện tại không?
-8. Nếu registry/queue/DB còn dữ liệu cũ, đó có phải vấn đề state isolation **khác** với property không?
-9. Có code truy cập thẳng package nội bộ module khác dù test context vẫn start được không?
-10. CI đang chạy class/method parallel trong cùng JVM worker hoặc chia thành nhiều fork?
+1. Which profile is the test using? Is `@ActiveProfiles` explicit?
+2. Is the key read via `System.getenv`, `System.getProperty`, Spring `Environment`, `@Value`, or a `@ConfigurationProperties` bean?
+3. Which property sources declare the same key? What is the final value in `Environment`?
+4. Was the bean already bound at context startup? Did any test mutate global properties afterward?
+5. Which cached context is Spring TestContext reusing? Do configurations, profiles, or dynamic properties differ?
+6. Do fixtures/tests create their own endpoints and namespaces, or read an external CI URL?
+7. Are async/after-commit listeners bootstrapped under the current feature flag?
+8. If registry/queues/DB still hold stale data, is that a **different** state isolation issue rather than a property issue?
+9. Does any code directly access another module's internal package even though the test context starts?
+10. Is CI running classes/methods in parallel inside one JVM worker or across separate forks?
 
-### 17.2. Bảng triệu chứng
+### 17.2. Symptom Table
 
-| Triệu chứng | Nguyên nhân có thể | Hành động xác minh |
+| Symptom | Possible Cause | Verification Action |
 | --- | --- | --- |
-| Local pass, CI báo bean thiếu | Profile/conditional property khác | Kiểm tra active profiles và bean conditions |
-| Bean nhận `false` dù `System.getProperty` là `true` | Bean bind từ context trước, property source ưu tiên khác | Đọc Spring `Environment` và thời điểm bind |
-| Test B bị ảnh hưởng từ A | A gọi `System.setProperty` hoặc dùng mutable singleton | Tìm global mutations, context cache |
-| Env biến có mặt trong container nhưng Java không thấy | Biến chỉ cấp cho process trong container | Phân biệt host/test JVM/container |
-| `@DynamicPropertySource` trỏ port không còn mở | Container đã dừng, context vẫn reuse | So khớp container/context lifecycle |
-| Test đột nhiên gọi dịch vụ thật | Endpoint từ env CI thắng hoặc test default sai | Kiểm tra fail-closed config, fake adapter |
-| `@ConditionalOnProperty` không thay sau `setProperty` | Bean graph đã khởi tạo | Tạo test context với property đúng từ đầu |
-| `@ActiveProfiles` khác mà dữ liệu vẫn nhiễm | Hai context khác nhưng DB/broker dùng chung | Cô lập DB/schema/topic/queue |
-| Test chỉ fail khi parallel | System property mutation hoặc shared endpoint/schema | Fork/serialize hoặc loại bỏ global mutation |
-| `@DirtiesContext` không khắc phục | Global JVM env/DB/queue ngoài context còn đổi | Phân loại nguồn state và cleanup đúng |
-| Property assertion pass nhưng state không đổi | Listener/transaction/predicate sai | Kiểm tra bootstrapping và `Scenario` |
+| Passes locally, fails on CI due to missing bean | Different profile/conditional property | Check active profiles and bean conditions |
+| Bean gets `false` even though `System.getProperty` is `true` | Bean bound from prior context or higher-precedence property source | Inspect Spring `Environment` and binding timing |
+| Test B affected by A | A called `System.setProperty` or used a mutable singleton | Search for global mutations, check context cache |
+| Env var exists in container but Java does not see it | Variable was supplied only to the container process | Distinguish host / test JVM / container |
+| `@DynamicPropertySource` points to closed port | Container stopped while context remained cached | Match container and context lifecycles |
+| Test suddenly calls real service | CI env endpoint won or test defaults are wrong | Check fail-closed config and fake adapters |
+| `@ConditionalOnProperty` unchanged after `setProperty` | Bean graph already initialized | Create test context with the right property from startup |
+| Different `@ActiveProfiles`, yet data still leaks | Two separate contexts sharing DB/broker | Isolate DB/schemas/topics/queues |
+| Test fails only under parallel runs | System property mutation or shared endpoint/schema | Fork/serialize or remove global mutation |
+| `@DirtiesContext` does not fix it | Global JVM env/DB/queue outside context was mutated | Classify state sources and clean properly |
+| Property assertion passes, yet state does not change | Wrong listener/transaction/predicate | Inspect bootstrapping and `Scenario` |
 
-### 17.3. Cách ghi log không làm lộ secrets
+### 17.3. How to Log Without Leaking Secrets
 
-Nên ghi:
+Good log fields:
 
 ```text
 test: OrdersCaptureConfigurationTests
@@ -892,99 +892,99 @@ stateBefore: AWAITING_PAYMENT
 stateAfter: PAID
 ```
 
-Đừng ghi toàn bộ các property source, DSN có mật khẩu hoặc access token. Những giá trị `configurationSource` và `resolvedFlag` trong ví dụ phải được lấy qua API và logging được kiểm soát, không tự suy đoán khi có nhiều nguồn cạnh tranh.
+Never log all property sources, DSNs containing passwords, or access tokens. Values like `configurationSource` and `resolvedFlag` in the example must be retrieved via APIs with controlled logging rather than guessed when multiple sources compete.
 
-## 18. Chiến lược kiểm thử configuration isolation theo từng cấp
+## 18. Configuration Isolation Testing Strategy by Level
 
-| Cấp test | Mục tiêu | Phương pháp chủ đạo |
+| Test Level | Goal | Primary Approach |
 | --- | --- | --- |
-| **Unit test adapter/config policy** | Parser, fallback, validation | `MockEnvironment`, fake config, constructor injection |
-| **Module configuration test** | Property binding và conditional beans trong module | `@ApplicationModuleTest` + `@TestPropertySource`/`@ActiveProfiles` |
-| **Module behavior test** | Flag cấu hình ảnh hưởng state/event đúng | `Scenario` + public query API, ID/fixture riêng |
-| **Database integration test** | DataSource/credentials/schema đúng | `@DynamicPropertySource` hoặc `@ServiceConnection` + Testcontainers |
-| **Process-env contract test** | Legacy `System.getenv` đọc env thật | Test JVM/child process với env được cấp từ lúc launch |
-| **System-property compatibility test** | Legacy `System.getProperty` được xử lý đúng | JVM riêng; mutation có restore chỉ khi bảo đảm tuần tự |
-| **End-to-end/infrastructure** | Broker, gateway và workflow đúng endpoint/test namespace | Endpoint động, fake credentials, broker/DB cô lập |
-| **Architecture verification** | Module dependency không vượt public API | `ApplicationModules.verify()` |
+| **Adapter/config policy unit test** | Parsing, fallbacks, validation | `MockEnvironment`, fake config, constructor injection |
+| **Module configuration test** | Property binding and conditional beans in module | `@ApplicationModuleTest` + `@TestPropertySource`/`@ActiveProfiles` |
+| **Module behavior test** | Config flags drive expected state/events | `Scenario` + public query API, distinct IDs/fixtures |
+| **Database integration test** | DataSource/credentials/schema correctness | `@DynamicPropertySource` or `@ServiceConnection` + Testcontainers |
+| **Process-env contract test** | Legacy `System.getenv` reading real env | Test JVM / child process with env supplied at launch |
+| **System-property compatibility test** | Legacy `System.getProperty` handling | Dedicated JVM; mutation with restore only when sequential is guaranteed |
+| **End-to-end / infrastructure** | Brokers, gateways, workflows use test endpoints/namespaces | Dynamic endpoints, fake credentials, isolated brokers/DBs |
+| **Architecture verification** | Module dependencies stay within public API | `ApplicationModules.verify()` |
 
-Không cần chạy Testcontainers cho mọi phép đọc property. Nhưng cũng không dùng một unit test `MockEnvironment` làm bằng chứng rằng Kafka adapter thực sự kết nối và serialize message đúng.
+You do not need Testcontainers for every property read. Equally, do not use a `MockEnvironment` unit test as proof that a Kafka adapter actually connects and serializes messages.
 
-## 19. CI quality gate cho biến môi trường và system property
+## 19. CI Quality Gate for Environment Variables and System Properties
 
-Một bộ quality gate có thể áp dụng các nguyên tắc:
+A quality gate suite can enforce these rules:
 
-1. **Kiến trúc:** chạy `ApplicationModules.of(...).verify()` để bắt phụ thuộc sai giữa module.
-2. **Cấu hình xác định:** mỗi test class khai báo profile/property hoặc nhận cấu hình rõ qua build task.
-3. **Không mutate global state:** tìm và loại bỏ `System.setProperty`/env reflection hack trong tests có khả năng chạy song song; ngoại lệ legacy phải được cô lập/fork.
-4. **Binding validation:** test các kiểu `@ConfigurationProperties`, giá trị mặc định, validation và conditional beans quan trọng.
-5. **Hành vi:** `@ApplicationModuleTest` kiểm tra state/event của mỗi nhánh feature flag với baseline và ID riêng.
-6. **Integration:** Testcontainers cung cấp endpoints động, test chỉ kết nối resource được phép.
-7. **Secret safety:** không log env/property values nhạy cảm; không gắn credential production trong source test.
-8. **Determinism:** chạy test đơn lẻ, full suite và parallel ở nhóm đủ an toàn.
-9. **Reporting:** timeout, cấu hình thiếu, kết nối sai môi trường, dependency vi phạm hoặc state sai phải làm CI fail.
+1. **Architecture:** run `ApplicationModules.of(...).verify()` to catch invalid cross-module dependencies.
+2. **Deterministic configuration:** each test class declares its profile/properties or receives explicit config via the build task.
+3. **No global state mutation:** find and eliminate `System.setProperty`/env reflection hacks in potentially parallel tests; legacy exceptions must be isolated/forked.
+4. **Binding validation:** test `@ConfigurationProperties` types, defaults, validation, and critical conditional beans.
+5. **Behavior:** `@ApplicationModuleTest` verifies state/events for each feature flag branch with distinct baselines and IDs.
+6. **Integration:** Testcontainers supplies dynamic endpoints, and tests connect only to permitted resources.
+7. **Secret safety:** never log sensitive env/property values; never embed production credentials in test sources.
+8. **Determinism:** run tests standalone, in the full suite, and in parallel for safe groups.
+9. **Reporting:** timeouts, missing configuration, wrong-environment connections, dependency violations, or wrong state must fail CI.
 
-Nếu dự án Gradle đã cấu hình JUnit tests:
+If the Gradle project configures JUnit tests:
 
 ```bash
 ./gradlew test
 ```
 
-Lệnh chỉ minh họa; bài học này **không thực thi** build hoặc test. Nếu integration tests nằm trong task riêng, pipeline phải chạy cả task đó. Một suite không chạy vì thiếu container/secret phải được báo là chưa đủ bằng chứng, không coi là PASS.
+The command is illustrative; this lesson **does not execute** builds or tests. If integration tests live in a separate task, the pipeline must run that task too. A suite skipped due to missing containers/secrets must be reported as insufficient evidence, not counted as PASS.
 
-### 19.1. Checklist code review
+### 19.1. Code Review Checklist
 
-- [ ] Mỗi module test khai báo profile/properties cần thiết rõ ràng?
-- [ ] Không dựa vào env tình cờ của máy developer/CI?
-- [ ] Code nghiệp vụ tránh gọi `System.getenv/getProperty` trực tiếp nếu có thể?
-- [ ] Bean `@ConfigurationProperties` được bind và validate bằng test phù hợp?
-- [ ] Test xác minh **hành vi** dưới cấu hình, không chỉ chuỗi property?
-- [ ] Không mutate `spring.profiles.active`, datasource URL hoặc system property global giữa method?
-- [ ] `@DynamicPropertySource` có supplier và container lifecycle đúng?
-- [ ] App JVM và dependency container có được cấp env đúng phạm vi?
-- [ ] Default integration endpoint không bao giờ trỏ sang production ngoài ý muốn?
-- [ ] Không log secrets hoặc dump toàn bộ environment?
-- [ ] Có ID/fixture/transaction riêng khi các test vẫn dùng chung DB/broker?
-- [ ] CI kiểm chứng cả module boundaries và state/event behavior?
+- [ ] Does every module test declare required profiles/properties explicitly?
+- [ ] Does it avoid relying on accidental env vars on developer/CI machines?
+- [ ] Does business code avoid direct `System.getenv/getProperty` calls where possible?
+- [ ] Are `@ConfigurationProperties` beans bound and validated by appropriate tests?
+- [ ] Do tests verify **behavior** under the configuration, not just property strings?
+- [ ] Are `spring.profiles.active`, datasource URLs, or global system properties never mutated between methods?
+- [ ] Does `@DynamicPropertySource` have matching suppliers and container lifecycles?
+- [ ] Are the app JVM and dependency containers given env vars at their proper scopes?
+- [ ] Can default integration endpoints ever accidentally point to production?
+- [ ] Do tests avoid logging secrets or dumping the entire environment?
+- [ ] Are IDs/fixtures/transactions kept distinct when tests share a DB/broker?
+- [ ] Does CI verify both module boundaries and state/event behavior?
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercises
 
-**Bài A — phân biệt nguồn:** tạo một process có `-Dshop.orders.capture.enabled=false`, nhưng một test class có `@TestPropertySource(properties = "shop.orders.capture.enabled=true")`. So sánh giá trị từ Spring `Environment` và `System.getProperty(...)`. Giải thích vì sao khác nhau không phải bug.
+**Exercise A — Distinguishing sources:** Launch a process with `-Dshop.orders.capture.enabled=false`, while a test class has `@TestPropertySource(properties = "shop.orders.capture.enabled=true")`. Compare values from Spring `Environment` and `System.getProperty(...)`. Explain why the difference is not a bug.
 
-**Bài B — binding:** định nghĩa `OrdersSettings` với boolean và `Duration`. Test bind bằng `@TestPropertySource`, sau đó thay một giá trị sai kiểu để xác nhận lỗi được báo ở điểm khởi tạo/binding phù hợp.
+**Exercise B — Binding:** Define `OrdersSettings` with booleans and a `Duration`. Test binding via `@TestPropertySource`, then supply an invalidly typed value to confirm binding fails at the appropriate startup/binding point.
 
-**Bài C — profiles:** viết hai module test classes với `@ActiveProfiles` khác nhau; kiểm tra những bean conditional tương ứng, tránh đổi `spring.profiles.active` trong `@BeforeEach`.
+**Exercise C — Profiles:** Write two module test classes with different `@ActiveProfiles`; inspect the corresponding conditional beans without changing `spring.profiles.active` in `@BeforeEach`.
 
-**Bài D — global mutation:** trong JVM test cô lập, tạo một legacy test `System.setProperty` có `try/finally` restore. Viết thêm một test đọc cùng key; giải thích vì sao chạy song song vẫn không an toàn. Refactor thành property source hoặc config adapter.
+**Exercise D — Global mutation:** In an isolated test JVM, create a legacy `System.setProperty` test with `try/finally` restore. Add a second test reading the same key; explain why parallel execution remains unsafe. Refactor to a property source or config adapter.
 
-**Bài E — env thật:** dùng Gradle hoặc IDE cấp `SHOP_TEST_MODE=true` từ lúc JVM test khởi động. So sánh với việc `@TestPropertySource` chỉ cung cấp `shop.test.mode=true` cho Spring `Environment`. Xác định trường hợp nào tác động `System.getenv("SHOP_TEST_MODE")`.
+**Exercise E — Real env vars:** Use Gradle or an IDE to pass `SHOP_TEST_MODE=true` at test JVM launch. Compare with `@TestPropertySource` supplying `shop.test.mode=true` only to Spring `Environment`. Identify which case affects `System.getenv("SHOP_TEST_MODE")`.
 
-**Bài F — Testcontainers:** tạo PostgreSQL test container và đăng ký `spring.datasource.*` qua `@DynamicPropertySource`. Chạy test DB và giải thích lifecycle container/context cache; nếu dự án hỗ trợ, thử `@ServiceConnection` làm phương án thay thế.
+**Exercise F — Testcontainers:** Spin up a PostgreSQL test container and register `spring.datasource.*` via `@DynamicPropertySource`. Run DB tests and explain container/context cache lifecycles; if your project supports it, try `@ServiceConnection` as an alternative.
 
-**Bài G — feature flags:** dưới property `shop.orders.capture.enabled=true`, phát `PaymentCaptured` và chờ `PAID` bằng `Scenario`. Dưới `false`, dùng test class khác và kiểm tra outcome theo hợp đồng với completion signal đủ mạnh cho assertion âm.
+**Exercise G — Feature flags:** Under `shop.orders.capture.enabled=true`, publish `PaymentCaptured` and await `PAID` with `Scenario`. Under `false`, use a separate test class and verify the contracted outcome with a strong enough completion signal for the negative assertion.
 
-**Bài H — secret protection:** tạo fake gateway token trong test configuration, kiểm tra bean nhận cấu hình nhưng **không log token**. Thử tình huống property thiếu và yêu cầu test fail sớm mà không fallback sang real endpoint.
+**Exercise H — Secret protection:** Supply a fake gateway token in test configuration, verify the bean receives it **without logging the token**. Test the missing-property case and require fast failure with no fallback to a real endpoint.
 
-**Bài I — context cache:** tạo hai test classes cùng test configuration; thay một property global ở runtime trong một class và quan sát nguy cơ lệch giữa bean đã bind với `System.getProperty`. Sửa bằng test-specific property source, không lạm dụng `@DirtiesContext`.
+**Exercise I — Context cache:** Create two test classes sharing the same test configuration; mutate a global property at runtime in one class and observe the mismatch risk between the bound bean and `System.getProperty`. Fix it with test-specific property sources rather than overusing `@DirtiesContext`.
 
-**Bài J — architecture + CI:** khai báo event interface ở `payments.events` qua `@NamedInterface`; chạy `ApplicationModules.verify()`. Thử import repository `payments.internal` từ `orders` trong nhánh học tập, xác minh gate bắt lỗi; hoàn nguyên. Chạy module configuration/state tests cùng architecture test trong CI.
+**Exercise J — Architecture + CI:** Expose an event interface in `payments.events` via `@NamedInterface`; run `ApplicationModules.verify()`. Attempt importing a `payments.internal` repository from `orders` on a learning branch, confirm the gate catches it, then revert. Run module configuration/state tests alongside the architecture test in CI.
 
-**Tiêu chí đạt:** người học chỉ rõ phạm vi process/JVM/context/bean; khai báo test property đúng cách; phân biệt env với system property; không để global mutation nhiễm test khác; kiểm chứng state under feature flag với fixture độc lập; và bảo vệ dependency module trong quality gate.
+**Completion criteria:** Learners clearly identify process/JVM/context/bean scopes; declare test properties properly; distinguish env vars from system properties; prevent global mutations from polluting other tests; verify state under feature flags with independent fixtures; and protect module dependencies in the quality gate.
 
-## 21. Ghi nhớ và tài liệu tham khảo
+## 21. Key Takeaways and References
 
-**Biến môi trường thuộc phạm vi process; system property thuộc phạm vi JVM; Spring `Environment` thuộc context; bean cấu hình có thể đã bind giá trị ở lúc khởi tạo.** Vì vậy, muốn test cô lập phải khai báo nguồn cấu hình có chủ đích, không thay đổi global state giữa các method rồi hy vọng Spring tự cập nhật mọi bean.
+**Environment variables are process-scoped; system properties are JVM-scoped; Spring `Environment` is context-scoped; configuration beans may bind values once at initialization.** Consequently, isolating tests requires declaring configuration sources intentionally, never mutating global state between methods expecting Spring to refresh every bean automatically.
 
-Ưu tiên `@TestPropertySource`, `@ActiveProfiles` cho cấu hình cố định, `@DynamicPropertySource` hoặc `@ServiceConnection` cho endpoint động, và cấu hình test JVM riêng khi thật sự cần OS env/system properties. Kết hợp chúng với fixture riêng, transaction commit đúng, `Scenario` xác minh state và `ApplicationModules.verify()` xác minh kiến trúc. Một CI quality gate đáng tin phải phân biệt **cấu hình đọc đúng**, **hành vi đúng** và **module boundary đúng**.
+Prefer `@TestPropertySource` and `@ActiveProfiles` for static config, `@DynamicPropertySource` or `@ServiceConnection` for dynamic endpoints, and separate test JVMs when OS env/system properties are genuinely required. Combine these with isolated fixtures, proper transaction commits, `Scenario` state verification, and `ApplicationModules.verify()` for architecture verification. A trustworthy CI quality gate separates **config read properly**, **behavior works**, and **module boundaries hold**.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): thứ tự property sources, môi trường, system properties và cấu hình ứng dụng.
-- [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties): binding, conversion và typed config.
-- [Spring Framework — TestPropertySource](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-testpropertysource.html): cấu hình property cho test context.
-- [Spring Framework — ActiveProfiles](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-activeprofiles.html): profile của integration tests.
-- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html): runtime property suppliers và precedence.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache key và vòng đời context test.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest` và `Scenario`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và public dependency boundaries.
-- [Testcontainers for Java](https://java.testcontainers.org/): cung cấp endpoint động cho integration tests.
-- [Java SE — System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html): `getenv`, `getProperty`, `setProperty` và `clearProperty`.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property source ordering, environment, system properties, and application configuration.
+- [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties): binding, conversion, and typed config.
+- [Spring Framework — TestPropertySource](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-testpropertysource.html): configuring properties for test contexts.
+- [Spring Framework — ActiveProfiles](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-activeprofiles.html): integration test profiles.
+- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html): runtime property suppliers and precedence.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys and test context lifecycles.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest` and `Scenario`.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and public dependency boundaries.
+- [Testcontainers for Java](https://java.testcontainers.org/): supplying dynamic endpoints for integration tests.
+- [Java SE — System](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html): `getenv`, `getProperty`, `setProperty`, and `clearProperty`.

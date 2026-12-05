@@ -1,19 +1,19 @@
-# Tạo listener
+# Building the Listener
 
-## Mục tiêu thực hành
+## Exercise Goal
 
-Trong bài này, bạn sẽ tạo một listener thuộc module Fulfillment để nhận event OrderConfirmed do module Orders phát ra. Khi đơn hàng được xác nhận và transaction của Orders commit, listener tạo một yêu cầu fulfillment tương ứng.
+In this exercise, you will create a listener belonging to the Fulfillment module to receive the `OrderConfirmed` event published by the Orders module. When an order is confirmed and the Orders transaction commits, the listener creates a corresponding fulfillment request.
 
-Luồng hoàn chỉnh:
+Complete flow:
 
-1. Orders cập nhật trạng thái đơn hàng trong transaction.
-2. Orders công bố OrderConfirmed qua ApplicationEventPublisher.
-3. Transaction commit thành công.
-4. Spring Modulith dispatch event tới listener của Fulfillment.
-5. Listener xử lý trong transaction riêng và tạo fulfillment request.
-6. Integration test chờ side effect được commit rồi xác nhận kết quả.
+1. Orders updates the order status inside a transaction.
+2. Orders publishes `OrderConfirmed` via `ApplicationEventPublisher`.
+3. The transaction commits successfully.
+4. Spring Modulith dispatches the event to Fulfillment's listener.
+5. The listener runs in its own transaction and creates a fulfillment request.
+6. An integration test waits for the side effect to commit and verifies the outcome.
 
-Bài thực hành giúp bạn hiểu cách publisher và listener giao tiếp qua application event, giữ ranh giới module, xử lý sau commit và thiết kế listener an toàn khi event được giao lại.
+This hands-on exercise helps you understand how publishers and listeners communicate through application events, preserve module boundaries, process after commit, and design listeners that remain safe when events are redelivered.
 
 ~~~mermaid
 sequenceDiagram
@@ -34,16 +34,16 @@ sequenceDiagram
     FDB-->>F: Commit listener transaction
 ~~~
 
-Các tên module, package và bảng trong bài là ví dụ cho một ứng dụng Spring Modulith. Hãy ánh xạ chúng sang cấu trúc dự án của bạn, giữ nguyên nguyên tắc: event là contract được công bố, listener thuộc module tiêu thụ và mỗi module sở hữu dữ liệu của mình.
+Module, package, and table names in this exercise are examples for a Spring Modulith application. Map them to your project's structure while keeping the core principles: events are exposed contracts, listeners belong to the consuming module, and each module owns its own data.
 
-## Chuẩn bị cấu trúc module
+## Preparing the Module Structure
 
-Giả sử ứng dụng có hai module:
+Suppose the application has two modules:
 
-- Orders sở hữu đơn hàng và quyết định khi nào đơn hàng được xác nhận.
-- Fulfillment nhận thông tin đơn hàng đã xác nhận và tạo yêu cầu xử lý giao hàng.
+- Orders owns orders and decides when an order is confirmed.
+- Fulfillment receives confirmed order notifications and creates delivery-processing requests.
 
-Một cấu trúc package minh họa:
+An illustrative package structure:
 
 ~~~text
 com.example.shop
@@ -60,21 +60,21 @@ com.example.shop
     └── OrderConfirmedListener.java
 ~~~
 
-Trong Spring Modulith, package cấp cao nhất thường đại diện cho module. Các package con thuộc module tương ứng, trừ khi kiến trúc ứng dụng khai báo cấu trúc khác.
+In Spring Modulith, top-level packages typically represent modules. Subpackages belong to their respective module unless the application architecture declares a different structure.
 
-Orders công bố kiểu event mà module khác được phép sử dụng. Fulfillment phụ thuộc vào contract được công bố đó; nó không truy cập repository hoặc entity nội bộ của Orders.
+Orders exposes the event type that other modules are permitted to use. Fulfillment depends on that published contract; it does not access Orders' internal repositories or entities.
 
-Trước khi viết listener, xác định rõ:
+Before writing the listener, clarify:
 
-- Event nào biểu diễn thay đổi nghiệp vụ đã hoàn tất?
-- Module nào sở hữu event contract?
-- Module nào nhận event?
-- Side effect của listener thuộc dữ liệu module nào?
-- Listener cần xử lý sau commit hay có thể chạy đồng bộ?
+- Which event represents the completed business change?
+- Which module owns the event contract?
+- Which module receives the event?
+- Which module's data does the listener's side effect belong to?
+- Does the listener need to run after commit or can it run synchronously?
 
-## Bước 1: Tạo event contract trong Orders
+## Step 1: Create the Event Contract in Orders
 
-Tạo một event bất biến để mô tả việc đơn hàng đã được xác nhận:
+Create an immutable event describing that an order has been confirmed:
 
 ~~~java
 package com.example.shop.orders;
@@ -89,23 +89,23 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Các field có ý nghĩa:
+The fields have the following meanings:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| eventId | Định danh duy nhất của lần phát sinh sự kiện, giữ ổn định qua retry và redelivery |
-| orderId | Định danh đơn hàng được xác nhận |
-| occurredAt | Thời điểm nghiệp vụ xác nhận đơn hàng xảy ra |
+| eventId | Unique identifier of the event emission, kept stable across retries and redelivery |
+| orderId | Identifier of the confirmed order |
+| occurredAt | Business timestamp when the order confirmation occurred |
 
-Event chỉ mang dữ liệu cần thiết để consumer hiểu sự kiện và thực hiện trách nhiệm của mình. Không truyền JPA entity hoặc toàn bộ object graph qua module boundary.
+The event carries only the data consumers need to understand the fact and perform their responsibility. Do not pass JPA entities or full object graphs across module boundaries.
 
-Nếu Fulfillment cần thêm thông tin để tạo yêu cầu, hãy quyết định rõ nên đưa snapshot nào vào event và thông tin nào được lấy qua public API. Không để listener truy cập trực tiếp repository nội bộ của Orders.
+If Fulfillment needs additional information to create the request, decide explicitly which snapshot data belongs in the event and which data is fetched via a public API. Do not let the listener access Orders' internal repository directly.
 
-Event class cần được công bố ở package/API mà module tiêu thụ được phép phụ thuộc. Không đặt contract dùng chung trong package internal hoặc package implementation không được công bố.
+The event class must be exposed in a package/API that consuming modules are allowed to depend on. Do not place shared contracts in internal or unexposed implementation packages.
 
-## Bước 2: Phát event từ use case xác nhận đơn hàng
+## Step 2: Publish the Event from the Order Confirmation Use Case
 
-Publisher công bố event sau khi thay đổi trạng thái nghiệp vụ trong cùng transaction:
+The publisher emits the event after updating business state within the same transaction:
 
 ~~~java
 package com.example.shop.orders;
@@ -149,7 +149,7 @@ class OrderConfirmationService {
 }
 ~~~
 
-Ví dụ giả định Order có method confirm và repository cung cấp findById. Trong code thực tế, nên lấy một thời điểm duy nhất từ Clock rồi dùng nhất quán cho cả thay đổi aggregate và event:
+This example assumes `Order` has a `confirm` method and the repository provides `findById`. In real code, capture a single timestamp from `Clock` and use it consistently for both the aggregate state change and the event:
 
 ~~~java
 Instant now = clock.instant();
@@ -162,15 +162,15 @@ events.publishEvent(new OrderConfirmed(
 ));
 ~~~
 
-Điểm quan trọng là publisher phát event trong transaction của use case. Spring Modulith có thể ghi nhận publication cho listener được quản lý và chỉ kích hoạt listener transaction-bound sau khi transaction phát event commit thành công.
+The key point is that the publisher emits the event inside the use case's transaction. Spring Modulith can record the publication for managed listeners and trigger transaction-bound listeners only after the publishing transaction commits successfully.
 
-Nếu transaction rollback, listener after-commit không được xử lý một thay đổi chưa commit. Không phát event từ một luồng không có transaction rồi mong listener after-commit hoạt động như khi publisher commit.
+If the transaction rolls back, after-commit listeners must not process an uncommitted change. Do not publish an event from a non-transactional flow and expect after-commit listeners to behave as if the publisher committed.
 
-## Bước 3: Tạo dữ liệu mà Fulfillment sở hữu
+## Step 3: Create Data Owned by Fulfillment
 
-Listener cần một side effect quan sát được. Trong bài này, Fulfillment tạo một fulfillment request theo orderId và ghi lại eventId để hỗ trợ idempotency.
+The listener needs an observable side effect. In this exercise, Fulfillment creates a fulfillment request by `orderId` and records `eventId` to support idempotency.
 
-Ví dụ bảng PostgreSQL:
+Example PostgreSQL table:
 
 ~~~sql
 CREATE TABLE fulfillment_request (
@@ -183,9 +183,9 @@ CREATE INDEX idx_fulfillment_request_order
     ON fulfillment_request(order_id);
 ~~~
 
-event_id là khóa chính để cùng một event không tạo hai request. Nếu nghiệp vụ quy định mỗi đơn hàng chỉ có một fulfillment request, có thể bổ sung unique constraint trên order_id. Chọn khóa duy nhất theo invariant thật của nghiệp vụ.
+`event_id` is the primary key so the same event does not create two requests. If the business rule stipulates one fulfillment request per order, you can add a unique constraint on `order_id`. Choose uniqueness keys based on real business invariants.
 
-Tạo writer dùng insert-if-absent:
+Create a writer using insert-if-absent:
 
 ~~~java
 package com.example.shop.fulfillment;
@@ -222,11 +222,11 @@ class FulfillmentRequestWriter {
 }
 ~~~
 
-Đoạn SQL sử dụng cú pháp PostgreSQL ON CONFLICT. Nếu dự án dùng database khác, thay bằng cơ chế insert-if-absent hoặc upsert tương ứng. Điều cần giữ là tính duy nhất phải được bảo vệ ở database; kiểm tra exists rồi insert riêng rẽ không đủ chống race condition khi hai lần giao event chạy đồng thời.
+The SQL snippet uses PostgreSQL's `ON CONFLICT` syntax. If your project uses another database, replace it with the corresponding insert-if-absent or upsert mechanism. What must be preserved is that uniqueness is enforced by the database; checking existence before inserting separately is insufficient against race conditions when two deliveries run concurrently.
 
-## Bước 4: Viết service xử lý event
+## Step 4: Write the Event-Handling Service
 
-Service thuộc Fulfillment chịu trách nhiệm tạo request trong transaction của module:
+The Fulfillment service is responsible for creating the request within the module's transaction:
 
 ~~~java
 package com.example.shop.fulfillment;
@@ -248,23 +248,23 @@ class FulfillmentService {
         boolean created = requests.insertIfAbsent(event);
 
         if (!created) {
-            // Event đã được xử lý trước đó; không tạo side effect lần nữa.
+            // Event was already processed; do not create the side effect again.
             return;
         }
 
-        // Thực hiện các thay đổi database thuộc Fulfillment
-        // trong cùng transaction này.
+        // Perform database changes owned by Fulfillment
+        // within this same transaction.
     }
 }
 ~~~
 
-Không đưa logic nghiệp vụ dài vào method listener. Listener nên là adapter mỏng nhận event rồi chuyển cho application service của module sở hữu side effect.
+Do not put lengthy business logic inside the listener method. The listener should be a thin adapter that receives the event and delegates to an application service in the module that owns the side effect.
 
-Nếu tạo thêm bản ghi hoặc phát event tiếp theo, hãy thực hiện trong transaction phù hợp. Nếu cần gửi HTTP hoặc gọi hệ thống ngoài, không giữ transaction database mở trong lúc chờ network; cân nhắc outbox hoặc workflow có trạng thái riêng.
+If you create additional records or publish follow-up events, do so inside the appropriate transaction. If you need to send HTTP requests or call external systems, do not hold a database transaction open while waiting on the network; consider an outbox or stateful workflow.
 
-## Bước 5: Tạo listener bằng @ApplicationModuleListener
+## Step 5: Create the Listener Using @ApplicationModuleListener
 
-Tạo listener trong package Fulfillment:
+Create the listener in the Fulfillment package:
 
 ~~~java
 package com.example.shop.fulfillment;
@@ -289,33 +289,33 @@ class OrderConfirmedListener {
 }
 ~~~
 
-@ApplicationModuleListener là annotation Spring Modulith dành cho listener module được xử lý sau commit và bất đồng bộ theo semantics của framework. Annotation kết hợp cơ chế transaction-bound event listener, async execution và transaction riêng cho việc xử lý listener.
+`@ApplicationModuleListener` is Spring Modulith's annotation for module listeners executed after commit and asynchronously according to the framework's semantics. It combines transaction-bound event listening, asynchronous execution, and a dedicated transaction for listener processing.
 
-Điều này tạo ra ranh giới rõ:
+This establishes clear boundaries:
 
-- Orders commit thay đổi đơn hàng.
-- Listener chỉ được xử lý sau commit.
-- Fulfillment xử lý trong transaction của chính nó.
-- Lỗi listener không thể rollback transaction Orders đã commit.
-- Publication được theo dõi theo listener khi Event Publication Registry được cấu hình.
+- Orders commits the order change.
+- The listener runs only after commit.
+- Fulfillment executes within its own transaction.
+- A listener failure cannot roll back the already-committed Orders transaction.
+- Publications are tracked per listener when the Event Publication Registry is configured.
 
-Nếu ứng dụng chưa bật async processing theo cấu hình Spring, hãy xác nhận cấu hình @EnableAsync và executor phù hợp với phiên bản Spring/Spring Modulith đang dùng. Dùng executor có giới hạn thread và queue cho tải production; không tạo thread vô hạn khi listener chậm.
+If the application has not enabled async processing per Spring configuration, verify `@EnableAsync` and the executor configuration matching your Spring/Spring Modulith version. Use an executor with bounded threads and queue capacity for production loads; do not spawn unbounded threads when listeners slow down.
 
-Nếu cần listener đồng bộ sau commit, có thể dùng @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT). Chọn cơ chế theo yêu cầu latency, isolation và khả năng phục hồi; không mặc định mọi listener đều cần bất đồng bộ.
+If a synchronous after-commit listener is needed, you can use `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`. Choose the mechanism according to latency, isolation, and recovery requirements; do not assume every listener must be asynchronous.
 
-## Bước 6: Kiểm tra module dependency
+## Step 6: Verify Module Dependencies
 
-Fulfillment cần phụ thuộc vào contract OrderConfirmed được Orders công bố. Nó không nên phụ thuộc vào OrderRepository, entity nội bộ hoặc service implementation của Orders.
+Fulfillment needs to depend on the `OrderConfirmed` contract exposed by Orders. It must not depend on `OrderRepository`, internal entities, or Orders' service implementations.
 
-Kiểm tra các nguyên tắc:
+Check these principles:
 
-- Event class nằm trong API được công bố.
-- Fulfillment chỉ import kiểu contract cần thiết.
-- Orders không cần biết OrderConfirmedListener tồn tại.
-- Fulfillment sở hữu FulfillmentRequest và repository của nó.
-- Không có dependency vòng giữa Orders và Fulfillment.
+- The event class resides in an exposed API package.
+- Fulfillment imports only the required contract types.
+- Orders does not need to know `OrderConfirmedListener` exists.
+- Fulfillment owns `FulfillmentRequest` and its repository.
+- There are no dependency cycles between Orders and Fulfillment.
 
-Spring Modulith có thể kiểm tra cấu trúc module qua ApplicationModules:
+Spring Modulith can verify module structure via `ApplicationModules`:
 
 ~~~java
 class ModuleArchitectureTests {
@@ -327,11 +327,11 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Đây là kiểm tra kiến trúc; nó bổ sung cho test listener và không thay thế việc kiểm tra hành vi thực tế.
+This is an architectural check; it complements listener tests and does not replace testing actual runtime behavior.
 
-## Bước 7: Viết unit test cho listener
+## Step 7: Write a Unit Test for the Listener
 
-Unit test kiểm tra listener chuyển đúng event sang service:
+The unit test verifies that the listener forwards the event to the service:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -358,11 +358,11 @@ class OrderConfirmedListenerTests {
 }
 ~~~
 
-Unit test không cần khởi tạo ApplicationContext hoặc broker. Nó xác nhận trách nhiệm của adapter listener. Việc Spring có đăng ký listener đúng và transaction phase hoạt động cần integration test riêng.
+The unit test does not need an `ApplicationContext` or broker. It verifies the listener adapter's responsibility. Whether Spring registers the listener properly and the transaction phase works requires a separate integration test.
 
-## Bước 8: Viết integration test cho publisher và listener
+## Step 8: Write an Integration Test for Publisher and Listener
 
-Dùng ApplicationContext thật để xác nhận Orders phát event và Fulfillment tạo request. Ví dụ:
+Use a real `ApplicationContext` to verify Orders emits the event and Fulfillment creates the request. Example:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
@@ -390,128 +390,128 @@ class OrderConfirmationListenerIntegrationTests {
 }
 ~~~
 
-Ví dụ dùng Awaitility để chờ listener bất đồng bộ hoàn tất. createPendingOrder và repository query là fixture/API của dự án, cần được triển khai theo mô hình dữ liệu thực tế.
+This example uses Awaitility to wait for the asynchronous listener to finish. `createPendingOrder` and the repository query are project fixtures/APIs that must be implemented according to your actual data model.
 
-Không gắn @Transactional lên test method trong ví dụ này nếu điều đó khiến transaction test bên ngoài chưa commit. Transaction của confirmation service cần kết thúc và commit trước khi listener after-commit được kích hoạt.
+Do not annotate the test method with `@Transactional` in this example if that leaves an outer test transaction uncommitted. The confirmation service's transaction must complete and commit before the after-commit listener fires.
 
-Test phải xác nhận side effect đã commit, không chỉ xác nhận publishEvent đã được gọi hoặc listener method đã bắt đầu chạy.
+The test must verify that the side effect committed, not just that `publishEvent` was invoked or that the listener method began running.
 
-## Bước 9: Kiểm thử rollback và duplicate delivery
+## Step 9: Test Rollback and Duplicate Delivery
 
-Hai tình huống cần được kiểm tra trước khi đưa listener vào production.
+Two scenarios must be verified before taking the listener to production.
 
-### Publisher rollback
+### Publisher Rollback
 
-Khi transaction Orders rollback:
+When the Orders transaction rolls back:
 
-- Trạng thái đơn hàng không được commit.
-- Listener after-commit không tạo fulfillment request.
-- Không có side effect downstream tương ứng với đơn hàng chưa được xác nhận.
+- The order status is not committed.
+- The after-commit listener does not create a fulfillment request.
+- No downstream side effect exists for an unconfirmed order.
 
-Dùng transaction integration test thật để kiểm tra rollback. Không chỉ mock repository ném exception vì điều đó không chứng minh transaction event listener được kích hoạt đúng phase.
+Use a real transactional integration test to verify rollback. Do not merely mock a repository to throw an exception, as that does not prove the transaction-bound event listener triggers in the right phase.
 
-### Duplicate delivery
+### Duplicate Delivery
 
-Khi cùng OrderConfirmed được giao lại:
+When the same `OrderConfirmed` is redelivered:
 
-- eventId vẫn giữ nguyên.
-- Fulfillment không tạo thêm request cho cùng event.
-- Các side effect được bảo vệ bằng unique constraint hoặc idempotency key.
-- Lần xử lý trùng được ghi nhận theo mức quan sát phù hợp.
+- `eventId` remains unchanged.
+- Fulfillment does not create an extra request for the same event.
+- Side effects are protected by a unique constraint or idempotency key.
+- Duplicate handling is recorded at an appropriate observability level.
 
-Không giả định listener chỉ chạy một lần. Process có thể dừng sau khi database commit nhưng trước khi publication được ghi nhận hoàn tất. Registry hoặc broker có thể giao lại event để bảo đảm phục hồi.
+Do not assume a listener runs only once. The process may crash after committing to the database but before the publication is marked complete. The registry or broker may redeliver the event to guarantee recovery.
 
-## Bước 10: Hiểu lỗi listener và Event Publication Registry
+## Step 10: Understanding Listener Failures and the Event Publication Registry
 
-Event Publication Registry theo dõi publication của application event tới các listener được quản lý. Với listener hoàn tất thành công, publication tương ứng được ghi nhận hoàn tất theo implementation. Nếu listener lỗi, publication có thể còn ở trạng thái incomplete để phục hồi.
+The Event Publication Registry tracks application event publications to managed listeners. For a listener that completes successfully, the corresponding publication is marked complete per the implementation. If a listener fails, the publication may remain incomplete for recovery.
 
-Trong vận hành cần quan sát:
+In operations, observe:
 
-- Listener nào đang có publication pending.
-- Tuổi publication lâu nhất.
-- Số lần xử lý thất bại hoặc resubmit.
-- Lỗi database hoặc dependency của Fulfillment.
-- Số event bị deduplicate.
-- Thời gian từ commit Orders tới khi Fulfillment hoàn tất.
+- Which listeners currently have pending publications.
+- The age of the oldest pending publication.
+- Failure or resubmission counts.
+- Database or downstream dependency errors in Fulfillment.
+- Number of deduplicated events.
+- Elapsed time from Orders commit to Fulfillment completion.
 
-Registry không phải event store tổng quát và không thay thế idempotency. Khả năng resubmit và retention phụ thuộc persistence implementation cùng phiên bản Spring Modulith. Dùng API chính thức được cung cấp; không sửa bảng registry nội bộ tùy tiện.
+The registry is not a general-purpose event store and does not replace idempotency. Resubmission capabilities and retention depend on the persistence implementation and Spring Modulith version. Use the official APIs provided; do not modify internal registry tables arbitrarily.
 
-Nếu listener gọi API bên ngoài rồi thất bại trước khi publication hoàn tất, lần resubmit có thể gọi API lần nữa. Hãy dùng idempotency key ở hệ thống đích hoặc ghi một outbox/workflow record để quản lý side effect đó.
+If a listener calls an external API and fails before the publication completes, a resubmission may invoke that API again. Use an idempotency key on the target system or persist an outbox/workflow record to manage that side effect.
 
-## Bước 11: Cấu hình và kiểm soát async execution
+## Step 11: Configuring and Controlling Async Execution
 
-Listener bất đồng bộ cần executor được quản lý. Trong production, xem xét:
+Asynchronous listeners require a managed executor. In production, consider:
 
-- Thread pool có giới hạn.
-- Queue có giới hạn và chính sách từ chối task rõ ràng.
-- Tên thread giúp nhận diện listener.
-- Metrics về active thread, queue depth và task rejection.
-- Graceful shutdown để xử lý task đang chạy.
-- Transaction timeout phù hợp với thao tác database.
-- Giới hạn concurrency theo connection pool và năng lực database.
+- Bounded thread pool.
+- Bounded queue with an explicit task rejection policy.
+- Thread naming to identify listeners.
+- Metrics for active threads, queue depth, and task rejections.
+- Graceful shutdown to finish in-flight tasks.
+- Transaction timeouts suitable for database operations.
+- Concurrency limits aligned with connection pool size and database capacity.
 
-Nếu listener chạy lâu, không tăng thread pool vô hạn. Queue tăng liên tục là dấu hiệu tốc độ event đến vượt năng lực xử lý; cần backpressure hoặc tăng capacity có kiểm soát.
+If listeners run slowly, do not expand the thread pool without bound. A steadily growing queue signals that event arrival rate exceeds processing capacity; apply backpressure or scale capacity in a controlled way.
 
-Không dùng listener async để che giấu một công việc nặng không có giới hạn. Tách công việc thành workflow hoặc message ngoài ứng dụng khi yêu cầu scale và isolation thực sự cần thiết.
+Do not use async listeners to hide unbounded heavy work. Extract heavy processing into a dedicated workflow or external messaging when real scalability and isolation are needed.
 
-## Bước 12: Quan sát listener trong production
+## Step 12: Observing the Listener in Production
 
-Gắn eventId và orderId vào structured log để nối publisher với listener. Không đưa các ID này thành metric label có cardinality cao.
+Attach `eventId` and `orderId` to structured logs to correlate publisher and listener. Do not turn these IDs into high-cardinality metric labels.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| fulfillment_listener_duration | Thời gian xử lý listener |
-| fulfillment_listener_success_total | Số lần xử lý thành công |
-| fulfillment_listener_failure_total | Số lần xử lý thất bại |
-| fulfillment_event_duplicate_total | Số event bị bỏ qua do đã xử lý |
-| event_publication_pending | Số publication chưa hoàn tất |
-| event_publication_oldest_age | Tuổi publication pending lâu nhất |
-| async_executor_queue_size | Số task đang chờ executor |
+| fulfillment_listener_duration | Listener processing duration |
+| fulfillment_listener_success_total | Successful processing count |
+| fulfillment_listener_failure_total | Failed processing count |
+| fulfillment_event_duplicate_total | Events skipped because already processed |
+| event_publication_pending | Count of incomplete publications |
+| event_publication_oldest_age | Age of the oldest pending publication |
+| async_executor_queue_size | Number of tasks waiting in the executor |
 
-Trace nên nối được command xác nhận đơn hàng, transaction commit và listener xử lý. Nếu event đi qua nhiều tiến trình, truyền trace context qua message header theo chuẩn observability của hệ thống.
+Traces should connect the order confirmation command, transaction commit, and listener execution. If events cross process boundaries, propagate trace context via message headers following your system's observability standards.
 
-Không log toàn bộ payload nếu event có dữ liệu nhạy cảm. Chỉ ghi field cần điều tra và tuân theo chính sách bảo vệ dữ liệu.
+Do not log the entire payload if the event contains sensitive data. Log only fields needed for investigation and comply with data-protection policies.
 
-## Những lỗi thường gặp khi tạo listener
+## Common Pitfalls When Creating Listeners
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Listener đặt sai package hoặc không được scan | Event không có consumer | Kiểm tra module package và bean registration |
-| Event class không được công bố | Module khác không thể phụ thuộc đúng contract | Đặt event trong API package được công bố |
-| Publish ngoài transaction | Listener after-commit không được kích hoạt như mong đợi | Phát event trong transaction nghiệp vụ |
-| Dùng listener thường nhưng kỳ vọng after-commit | Listener có thể chạy trước commit | Dùng transaction-bound listener |
-| Test bọc transaction rồi rollback cuối test | Listener after-commit không chạy | Để publisher transaction commit thật |
-| Listener có side effect không idempotent | Duplicate delivery tạo dữ liệu trùng | Unique constraint, inbox hoặc idempotency key |
-| Listener gọi HTTP khi đang giữ DB transaction | Transaction kéo dài và giữ connection | Dùng outbox/workflow cho external side effect |
-| Không quan sát publication pending | Lỗi listener tồn tại lâu mà không được phát hiện | Metric, alert và runbook phục hồi |
+| Listener in wrong package or not scanned | Events have no consumer | Check module packages and bean registration |
+| Event class not exposed | Other modules cannot properly depend on the contract | Place the event in an exposed API package |
+| Publishing outside a transaction | After-commit listeners do not trigger as expected | Publish events inside the business transaction |
+| Using a plain listener expecting after-commit | Listener may run before commit | Use a transaction-bound listener |
+| Wrapping test in a transaction that rolls back | After-commit listener never runs | Let the publisher transaction actually commit |
+| Non-idempotent listener side effects | Duplicate delivery creates duplicate records | Unique constraints, inbox, or idempotency keys |
+| Listener making HTTP calls inside DB transaction | Long transactions holding DB connections | Use outbox/workflows for external side effects |
+| Not monitoring pending publications | Listener failures linger undetected | Metrics, alerts, and recovery runbooks |
 
-## Kết quả cần đạt
+## Expected Deliverables
 
-Sau khi hoàn thành bài thực hành, bạn cần có:
+After completing this exercise, you should have:
 
-- Event OrderConfirmed bất biến được Orders công bố.
-- Publisher phát event trong transaction xác nhận đơn hàng.
-- Listener OrderConfirmedListener thuộc module Fulfillment.
-- Listener được xử lý sau commit theo cấu hình Spring Modulith.
-- FulfillmentService tạo request trong transaction riêng.
-- Database bảo vệ idempotency cho event được giao lại.
-- Unit test xác nhận listener delegate đúng event.
-- Integration test xác nhận side effect sau commit.
-- Test rollback và duplicate delivery.
-- Quan sát được listener failure và publication pending.
+- An immutable `OrderConfirmed` event exposed by Orders.
+- A publisher emitting the event inside the order confirmation transaction.
+- An `OrderConfirmedListener` belonging to the Fulfillment module.
+- Post-commit listener processing per Spring Modulith configuration.
+- `FulfillmentService` creating requests in its own transaction.
+- Database-enforced idempotency for redelivered events.
+- A unit test verifying listener delegation.
+- An integration test verifying post-commit side effects.
+- Rollback and duplicate-delivery tests.
+- Observability for listener failures and pending publications.
 
-## Bài tập mở rộng
+## Extension Exercises
 
-1. Thêm listener thứ hai trong module Notification để tạo notification request nội bộ.
-2. Viết test chứng minh cả hai listener nhận cùng event và side effect độc lập.
-3. Làm listener Fulfillment thất bại tạm thời, sau đó resubmit publication theo API Spring Modulith của phiên bản dự án.
-4. Thêm metric cho processing duration và publication pending age.
-5. Thử gửi cùng event hai lần và xác nhận chỉ có một fulfillment request.
-6. Externalize OrderConfirmed sang broker trong một bài riêng; giữ nguyên event contract và bổ sung broker integration test.
+1. Add a second listener in the Notification module to create an internal notification request.
+2. Write a test proving both listeners receive the same event with independent side effects.
+3. Make the Fulfillment listener fail temporarily, then resubmit the publication using the Spring Modulith API for your project version.
+4. Add metrics for processing duration and pending publication age.
+5. Send the same event twice and verify only one fulfillment request is created.
+6. Externalize `OrderConfirmed` to a broker in a separate exercise; keep the event contract intact and add broker integration tests.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Application Events: https://docs.spring.io/spring-modulith/reference/events.html
 - Spring Modulith Reference — Testing Application Modules: https://docs.spring.io/spring-modulith/reference/testing.html

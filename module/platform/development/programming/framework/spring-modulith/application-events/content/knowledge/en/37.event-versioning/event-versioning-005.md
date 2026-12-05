@@ -1,66 +1,66 @@
-# Consumer mới khi hợp đồng event đã tồn tại
+# New Consumers When Event Contracts Already Exist
 
-Khi một hệ thống đã phát application event trong thời gian dài, việc bổ sung một consumer mới không đơn giản là tạo listener rồi chờ event tiếp theo. Consumer mới có thể cần đọc các event đã phát trước khi nó được triển khai, phải hiểu nhiều phiên bản payload đang tồn tại và cần xử lý duplicate hoặc event đến sai thứ tự trong quá trình bắt kịp dữ liệu. Nếu không xác định rõ nguồn lịch sử và chính sách tương thích, read model mới có thể thiếu dữ liệu hoặc consumer có thể diễn giải sai hợp đồng cũ.
+When a system has been emitting application events for a long time, adding a new consumer is not simply a matter of creating a listener and waiting for the next event. A new consumer may need to read events emitted before it was deployed, understand multiple existing payload versions, and handle duplicates or out-of-order events while catching up on data. Without clearly defining the historical source and compatibility policy, the new read model may lack data or the consumer may misinterpret legacy contracts.
 
-Trong Spring Modulith, application event giúp các module cộng tác qua publisher và listener; `@Externalized` có thể đưa event ra broker để consumer độc lập nhận. Khi thêm consumer, cần phân biệt listener nội bộ được đăng ký trong application context với consumer mới đọc từ broker hoặc event store. Event Publication Registry theo dõi publication tới listener theo cấu hình tại thời điểm phát; nó không mặc định là kho lịch sử để một listener mới replay mọi event đã hoàn tất. Vì vậy, kế hoạch triển khai consumer mới phải bao gồm hợp đồng dữ liệu, nguồn backfill, điểm bắt đầu đọc, idempotency và cách xác nhận consumer đã bắt kịp nguồn.
+In Spring Modulith, application events enable modules to collaborate via publishers and listeners; `@Externalized` can publish events to a broker for independent consumers to receive. When adding a consumer, distinguish an internal listener registered in the application context from a new consumer reading from a broker or event store. The Event Publication Registry tracks publications for listeners configured at emission time; it is not by default a historical store allowing a new listener to replay all completed events. Therefore, a rollout plan for a new consumer must address the data contract, backfill source, starting read position, idempotency, and how to verify that the consumer has caught up to the source.
 
-## 1. Consumer mới gặp những vấn đề gì?
+## 1. What Problems Does a New Consumer Face?
 
-Giả sử module `orders` đã phát `OrderCompleted` trong nhiều tháng. Hiện tại có consumer `shipping` và `billing`. Nhóm phát triển bổ sung consumer `analytics` để xây dựng read model mới. Consumer này cần biết các đơn hàng đã hoàn tất trước ngày triển khai để có số liệu đầy đủ, đồng thời phải tiếp tục nhận event mới trong lúc backfill diễn ra.
+Suppose the `orders` module has been emitting `OrderCompleted` for months. Currently, there are `shipping` and `billing` consumers. The development team adds an `analytics` consumer to build a new read model. This consumer needs to know about orders completed prior to its deployment date to have complete metrics, while also continuing to receive new events while the backfill runs.
 
-Các câu hỏi cần trả lời trước khi triển khai:
+Questions to answer before deployment:
 
-- Consumer mới chỉ cần event phát sinh từ hôm nay hay cần lịch sử từ một mốc trước đó?
-- Nguồn nào còn giữ event cũ: Kafka retention, event store, database nghiệp vụ, snapshot hay một bản export?
-- Consumer có thể đọc payload được phát bởi các phiên bản producer trước không?
-- Event cũ có trường mà consumer mới cần nhưng producer trước đây chưa phát không?
-- Consumer mới có thể nhận duplicate khi replay hoặc khi broker redeliver không?
-- Cần giữ thứ tự theo aggregate, partition hay một workflow cụ thể?
-- Làm sao biết backfill hoàn tất và consumer đã theo kịp luồng mới?
+- Does the new consumer only need events occurring from today onward, or does it need history from an earlier point in time?
+- Which source still retains old events: Kafka retention, an event store, a business database, snapshots, or an export?
+- Can the consumer read payloads emitted by earlier producer versions?
+- Do old events lack fields that the new consumer needs because earlier producers did not emit them?
+- Might the new consumer receive duplicates during replay or broker redelivery?
+- Must ordering be preserved per aggregate, partition, or a specific workflow?
+- How will you know when the backfill is complete and the consumer has caught up with the live stream?
 
-Một consumer mới có thể bắt đầu ở một trong ba trạng thái:
+A new consumer can start in one of three modes:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Mode | Meaning | Action |
 | --- | --- | --- |
-| Chỉ nhận event mới | Không cần lịch sử trước thời điểm triển khai | Bắt đầu từ offset/cursor mới theo chính sách đã chọn |
-| Đọc lại lịch sử | Cần dựng read model từ dữ liệu cũ | Chọn nguồn replay và điểm bắt đầu rõ ràng |
-| Backfill đồng thời với live traffic | Cần lịch sử và không được bỏ event mới trong lúc dựng dữ liệu | Dùng watermark/cursor, chạy replay và live ingestion có cơ chế hợp nhất |
+| Receive new events only | No history before deployment is needed | Start from a new offset/cursor per the chosen policy |
+| Read historical events | Need to rebuild a read model from past data | Choose an explicit replay source and starting point |
+| Concurrent backfill and live traffic | Need history without missing new events during rebuild | Use a watermark/cursor, running replay and live ingestion with a merge mechanism |
 
-Không nên triển khai consumer mới trước khi xác định trường hợp nào áp dụng. Một queue/topic có thể giữ message cũ, nhưng retention và topology không tự bảo đảm consumer mới sẽ nhận được toàn bộ lịch sử.
+Do not deploy a new consumer before determining which case applies. A queue or topic may retain old messages, but retention and topology do not automatically guarantee the new consumer will receive the full history.
 
-## 2. Listener nội bộ và consumer broker không giống nhau
+## 2. Internal Listeners and Broker Consumers Are Not the Same
 
-Trong cùng application context, Spring Modulith có thể phát một application event tới các listener đã đăng ký. `@ApplicationModuleListener` thường được dùng để xử lý event theo cơ chế module listener, bao gồm transaction phase và xử lý bất đồng bộ theo cấu hình.
+Within the same application context, Spring Modulith can dispatch an application event to registered listeners. `@ApplicationModuleListener` is commonly used to process events under the module listener mechanism, including transaction phases and asynchronous execution per configuration.
 
-Consumer mới được thêm vào ứng dụng nội bộ có thể bắt đầu nhận những event được publish sau khi listener được đăng ký. Tuy nhiên, không nên giả định nó tự nhận lại các event đã phát trước đó. Event Publication Registry ghi nhận publication cho các listener cần nhận event ở thời điểm publish; registry chủ yếu theo dõi trạng thái giao event và phục hồi publication chưa hoàn tất. Nó không phải một event store tổng quát cho phép đăng ký listener mới rồi phát lại toàn bộ lịch sử đã hoàn tất.
+A newly added internal listener can start receiving events published after the listener is registered. However, do not assume it will automatically receive events emitted earlier. The Event Publication Registry records publications for listeners needing events at publish time; the registry primarily tracks event delivery status and recovers incomplete publications. It is not a general-purpose event store that lets a newly registered listener replay all completed history.
 
-Với consumer độc lập qua broker, hành vi phụ thuộc broker:
+For independent consumers via a broker, behavior depends on the broker:
 
-| Nguồn | Consumer mới có thể đọc lịch sử không? | Điều kiện cần kiểm tra |
+| Source | Can a New Consumer Read History? | Conditions to Verify |
 | --- | --- | --- |
-| Spring application event nội bộ | Không tự động replay lịch sử đã phát | Phải có nguồn event/snapshot hoặc quy trình backfill riêng |
-| Spring Modulith Event Publication Registry | Có thể phục hồi publication chưa hoàn tất của listener đã được theo dõi | Không coi các publication đã hoàn tất là event history để consumer mới đọc lại |
-| Kafka | Có thể đọc lại các record còn trong retention | Consumer group, offset reset policy, partition và retention phải được chọn rõ |
-| RabbitMQ queue | Queue nhận message theo binding tồn tại khi message được publish | Queue mới không tự nhận các message đã đi qua exchange trước khi queue/binding tồn tại |
-| Event store | Thường có thể đọc stream từ vị trí xác định | Cần quyền truy cập, cursor, retention và schema cũ |
-| Database snapshot/export | Có thể tạo baseline lịch sử | Phải xác định watermark và đồng bộ với event mới |
+| Internal Spring application event | Does not automatically replay past emitted events | Must have an event/snapshot source or dedicated backfill process |
+| Spring Modulith Event Publication Registry | Can recover incomplete publications for already-tracked listeners | Do not treat completed publications as event history for a new consumer to replay |
+| Kafka | Can re-read records still within retention | Consumer group, offset reset policy, partitions, and retention must be carefully chosen |
+| RabbitMQ queue | Queue receives messages matching bindings existing at publish time | A new queue does not automatically receive messages routed through the exchange before the queue/binding existed |
+| Event store | Typically can read streams from a specified position | Requires access permissions, cursors, retention, and legacy schema support |
+| Database snapshot/export | Can establish a historical baseline | Must define a watermark and synchronize with new events |
 
-Đối với một consumer mới, câu hỏi quan trọng là nguồn lịch sử nào có thể cung cấp dữ liệu. Đừng dùng trạng thái `COMPLETED` của publication registry làm bằng chứng rằng event cũ còn có thể được replay cho một listener vừa được thêm.
+For a new consumer, the critical question is which historical source can supply the data. Never use a `COMPLETED` status in the publication registry as proof that old events can still be replayed for a newly added listener.
 
-## 3. Xác định hợp đồng event trước khi viết consumer
+## 3. Defining the Event Contract Before Writing the Consumer
 
-Consumer nên phụ thuộc vào hợp đồng event được công bố, không phụ thuộc vào entity hoặc cấu trúc persistence nội bộ của producer. Hợp đồng cần mô tả ít nhất:
+Consumers should depend on the published event contract, not on the producer's entities or internal persistence structures. At minimum, the contract should specify:
 
-- Tên event và ý nghĩa nghiệp vụ.
-- Event type ổn định và schema version.
-- Các trường bắt buộc, tùy chọn và quy tắc null.
-- Định dạng thời gian, tiền tệ, số thập phân và định danh.
-- Ý nghĩa của từng trường, đơn vị đo và miền giá trị.
-- Quy tắc tương thích khi thêm, bỏ hoặc đổi trường.
-- Quy tắc thứ tự, duplicate, replay và idempotency.
-- Phạm vi dữ liệu cá nhân và quyền sử dụng payload.
+- Event name and business meaning.
+- Stable event type and schema version.
+- Required fields, optional fields, and nullability rules.
+- Formats for timestamps, currencies, decimals, and identifiers.
+- Meaning of each field, units of measurement, and value domains.
+- Compatibility rules when adding, removing, or changing fields.
+- Rules for ordering, duplicates, replay, and idempotency.
+- Scope of personal data and payload usage permissions.
 
-Ví dụ một hợp đồng `OrderCompleted`:
+Example of an `OrderCompleted` contract:
 
 ```json
 {
@@ -75,15 +75,15 @@ Ví dụ một hợp đồng `OrderCompleted`:
 }
 ```
 
-`eventType` xác định loại sự kiện; `schemaVersion` xác định phiên bản cấu trúc payload. Hai khái niệm này nên được quản lý riêng. Nếu đổi cấu trúc nhưng vẫn giữ cùng ý nghĩa nghiệp vụ, schema version có thể tăng. Nếu ý nghĩa nghiệp vụ thay đổi đáng kể, có thể cần event type mới thay vì chỉ tăng version.
+`eventType` identifies the kind of event; `schemaVersion` identifies the payload structure version. These two concepts should be managed separately. If the structure changes while keeping the same business meaning, the schema version can increment. If the business meaning changes significantly, a new event type may be needed rather than just incrementing the version.
 
-Consumer mới cần biết trường nào thực sự bắt buộc để xử lý. Ví dụ `customerReference` có thể chỉ phục vụ liên kết dữ liệu analytics; consumer vận chuyển không nên phụ thuộc vào trường này nếu không có nhu cầu.
+New consumers need to know which fields are truly required for processing. For instance, `customerReference` might exist solely for linking analytics data; the shipping consumer should not depend on this field if it has no need for it.
 
-## 4. Thiết kế consumer chịu được phiên bản cũ và mới
+## 4. Designing Consumers to Tolerate Old and New Versions
 
-Trong thời gian triển khai, broker hoặc event store có thể chứa payload được tạo bởi nhiều phiên bản producer. Consumer mới cần có chiến lược đọc các payload đó.
+During rollout, a broker or event store may contain payloads created by multiple producer versions. A new consumer needs a strategy to read those payloads.
 
-Một payload cũ có thể thiếu trường mới. Ví dụ version 1:
+An old payload may lack new fields. For example, version 1:
 
 ```json
 {
@@ -95,34 +95,34 @@ Một payload cũ có thể thiếu trường mới. Ví dụ version 1:
 }
 ```
 
-Version 2 thêm `currency` và `totalAmount`. Consumer mới không được mặc định rằng các trường đó tồn tại trong mọi record lịch sử. Có thể áp dụng một trong các cách:
+Version 2 adds `currency` and `totalAmount`. A new consumer must not assume those fields exist in every historical record. One of the following approaches can be applied:
 
-- Trường mới là optional và consumer xử lý trường hợp thiếu theo quy tắc nghiệp vụ rõ ràng.
-- Consumer chuyển payload cũ sang một canonical model bằng upcaster/adapter.
-- Consumer đọc dữ liệu bổ sung từ API hoặc snapshot nếu trường đó không thể suy ra từ event cũ.
-- Nếu không thể xử lý an toàn, consumer cách ly record và báo lỗi thay vì gán giá trị mặc định sai.
+- The new fields are optional and the consumer handles missing cases according to explicit business rules.
+- The consumer converts old payloads into a canonical model via an upcaster/adapter.
+- The consumer fetches supplementary data from an API or snapshot if the field cannot be inferred from the old event.
+- If safe processing is impossible, the consumer isolates the record and reports an error rather than assigning an incorrect default value.
 
-Không dùng giá trị mặc định tùy tiện cho dữ liệu có ý nghĩa nghiệp vụ. Ví dụ, nếu `currency` bị thiếu, tự gán `VND` chỉ đúng khi hợp đồng cũ quy định mọi giao dịch đều dùng VND. Nếu hệ thống từng hỗ trợ nhiều currency, default này có thể làm sai số liệu.
+Never use arbitrary default values for business-critical data. For example, if `currency` is missing, defaulting to `VND` is valid only if the legacy contract mandated that every transaction used VND. If the system previously supported multiple currencies, that default will corrupt metrics.
 
-## 5. Tách schema version khỏi event type và producer version
+## 5. Separating Schema Version from Event Type and Producer Version
 
-Ba loại version thường bị nhầm lẫn:
+Three version concepts are often confused:
 
-| Version | Mô tả | Ví dụ |
+| Version | Description | Example |
 | --- | --- | --- |
-| Event/schema version | Phiên bản hợp đồng dữ liệu của một loại event | `OrderCompleted` schema 2 |
-| Producer application version | Phiên bản ứng dụng đã phát event | `orders-service` release 4.8.1 |
-| Consumer application version | Phiên bản ứng dụng đang đọc event | `analytics-consumer` release 2.3.0 |
+| Event/schema version | Version of the data contract for an event type | `OrderCompleted` schema 2 |
+| Producer application version | Version of the application that emitted the event | `orders-service` release 4.8.1 |
+| Consumer application version | Version of the application reading the event | `analytics-consumer` release 2.3.0 |
 
-Producer version không thể thay thế schema version. Một phiên bản ứng dụng có thể phát nhiều event type với các schema version khác nhau. Consumer cũng có thể được nâng cấp độc lập với producer.
+The producer version cannot substitute for the schema version. A single application version can emit many event types with different schema versions. Consumers can also upgrade independently of producers.
 
-Nên lưu schema version trong payload hoặc metadata được định nghĩa rõ và có thể đọc lại khi replay. Không suy luận version chỉ từ thời điểm publish hoặc tên package Java. Timestamp có thể không chính xác với dữ liệu replay, còn package có thể đổi khi refactor mà không thay đổi hợp đồng.
+Store the schema version in the payload or well-defined metadata that remains readable during replay. Do not infer the version solely from publish timestamps or Java package names. Timestamps can be inaccurate for replayed data, and packages can change during refactoring without changing the contract.
 
-## 6. Consumer tolerant reader và giới hạn của nó
+## 6. Tolerant Reader Consumers and Their Limits
 
-Tolerant reader là cách thiết kế consumer có thể bỏ qua những trường không biết và xử lý những trường tùy chọn theo hợp đồng. Điều này giúp producer thêm trường mới mà không làm consumer cũ thất bại, với điều kiện serializer/deserializer và schema policy cho phép.
+Tolerant reader is a design approach where consumers ignore unknown fields and handle optional fields according to the contract. This allows producers to add new fields without breaking existing consumers, provided the serializer/deserializer and schema policy permit it.
 
-Với JSON và Jackson, một DTO có thể khai báo trường mà consumer cần:
+With JSON and Jackson, a DTO can declare only the fields the consumer needs:
 
 ```java
 public record OrderCompletedV2(
@@ -134,24 +134,24 @@ public record OrderCompletedV2(
 ) {}
 ```
 
-Nếu payload có thêm trường `customerReference` mà DTO không dùng, cấu hình deserializer có thể được thiết lập để bỏ qua unknown property. Tuy nhiên, không nên bật bỏ qua mọi lỗi một cách vô điều kiện: trường sai kiểu, thiếu trường bắt buộc hoặc schema không hợp lệ vẫn cần được phát hiện.
+If a payload includes an extra `customerReference` field that the DTO does not use, deserializer settings can be configured to ignore unknown properties. However, do not unconditionally ignore all errors: wrong field types, missing required fields, or invalid schemas still need to be detected.
 
-Tolerant reader không có nghĩa là consumer chấp nhận mọi payload. Cần phân biệt:
+Tolerant reader does not mean the consumer accepts every payload. Distinguish:
 
-- **Unknown optional field:** có thể bỏ qua nếu không ảnh hưởng logic.
-- **Missing optional field:** dùng quy tắc fallback đã công bố.
-- **Missing required field:** từ chối hoặc cách ly payload.
-- **Unknown enum value:** cần chiến lược fallback hoặc cách ly; không giả định enum chỉ có các giá trị hiện tại.
-- **Changed field meaning:** phải coi là thay đổi hợp đồng, dù tên và kiểu dữ liệu không đổi.
-- **Invalid type/format:** báo lỗi dữ liệu, không âm thầm chuyển đổi nếu có thể làm sai nghĩa.
+- **Unknown optional field:** can be ignored if it does not affect logic.
+- **Missing optional field:** apply the published fallback rule.
+- **Missing required field:** reject or quarantine the payload.
+- **Unknown enum value:** requires a fallback or quarantine strategy; do not assume enums only have current values.
+- **Changed field meaning:** must be treated as a contract change, even if field name and type are unchanged.
+- **Invalid type/format:** report a data error; do not silently coerce if it could alter meaning.
 
-Một consumer mới nên kiểm tra schema trước khi đưa payload vào domain model. Có thể dùng DTO riêng theo version rồi chuyển về model nội bộ thống nhất.
+A new consumer should validate the schema before feeding the payload into the domain model. You can use per-version DTOs and then map them into a unified internal model.
 
-## 7. Upcaster và canonical event model
+## 7. Upcasters and the Canonical Event Model
 
-Khi consumer cần hỗ trợ nhiều schema version, có thể tách bước đọc payload khỏi logic nghiệp vụ bằng adapter hoặc upcaster. Mục tiêu là chuyển các phiên bản cũ sang một canonical model mà phần xử lý phía sau hiểu được.
+When a consumer must support multiple schema versions, separate payload reading from business logic using an adapter or upcaster. The goal is to convert older versions into a canonical model understood by downstream handlers.
 
-Ví dụ:
+Example:
 
 ```java
 sealed interface OrderCompletedPayload {
@@ -182,7 +182,7 @@ record CanonicalOrderCompleted(
 ) {}
 ```
 
-Adapter chuyển payload:
+Payload conversion adapter:
 
 ```java
 CanonicalOrderCompleted upcast(OrderCompletedPayload payload) {
@@ -205,122 +205,122 @@ CanonicalOrderCompleted upcast(OrderCompletedPayload payload) {
 }
 ```
 
-Ví dụ chỉ minh họa mô hình chuyển đổi. Nếu consumer cần tổng tiền để tạo báo cáo tài chính, version 1 không có `totalAmount` thì không thể tự suy ra; consumer phải lấy dữ liệu từ nguồn khác hoặc đánh dấu dữ liệu lịch sử không đầy đủ. `Optional.empty()` không được biến thành số 0 nếu điều đó làm thay đổi ý nghĩa nghiệp vụ.
+This example merely illustrates the conversion pattern. If the consumer needs the total amount to generate financial reports, version 1 lacks `totalAmount` and cannot infer it; the consumer must retrieve data from another source or mark historical records as incomplete. `Optional.empty()` must not be turned into zero if that alters business meaning.
 
-Upcaster nên là hàm xác định, có thể kiểm thử bằng fixture payload. Tránh gọi mạng hoặc thay đổi database trong bước chuyển schema. Logic enrichment thuộc một bước riêng có timeout, quyền truy cập và khả năng retry rõ ràng.
+An upcaster should be a deterministic function testable with payload fixtures. Avoid making network calls or mutating databases during schema conversion. Enrichment logic belongs in a separate step with explicit timeouts, access controls, and retry capabilities.
 
-## 8. Schema registry và định dạng có schema
+## 8. Schema Registries and Schema-Backed Formats
 
-Khi có nhiều producer và consumer độc lập, việc quản lý schema bằng tài liệu rời rạc dễ dẫn tới drift. Schema registry hoặc kho hợp đồng có version giúp producer công bố schema và consumer kiểm tra tính tương thích trước khi triển khai.
+When multiple independent producers and consumers exist, managing schemas via scattered documents easily leads to drift. A schema registry or versioned contract repository helps producers publish schemas and consumers validate compatibility before deployment.
 
-Các định dạng thường gặp:
+Common formats:
 
-| Định dạng | Cách quản lý schema | Điểm cần lưu ý cho consumer mới |
+| Format | How Schema Is Managed | Key Considerations for New Consumers |
 | --- | --- | --- |
-| JSON | JSON Schema hoặc hợp đồng OpenAPI/AsyncAPI tương ứng | Quy tắc required/optional, unknown fields, null và format phải rõ |
-| Avro | Schema gắn với record và thường được quản lý qua registry | Reader/writer schema resolution và default value cần được kiểm tra |
-| Protocol Buffers | File `.proto`, field number và generated code | Không tái sử dụng field number đã xóa; giữ quy tắc tương thích wire format |
-| CloudEvents envelope | Metadata event chuẩn hóa bên ngoài data payload | Phân biệt metadata envelope với schema của `data` |
+| JSON | JSON Schema or corresponding OpenAPI/AsyncAPI contract | Required/optional rules, unknown fields, nulls, and formats must be explicit |
+| Avro | Schema attached to records and typically managed via a registry | Reader/writer schema resolution and default values must be verified |
+| Protocol Buffers | `.proto` files, field numbers, and generated code | Never reuse deleted field numbers; preserve wire format compatibility rules |
+| CloudEvents envelope | Standardized event metadata outside the data payload | Distinguish envelope metadata from the `data` schema |
 
-Schema registry không tự làm cho consumer tương thích. Chính sách compatibility cần được chọn theo cách triển khai:
+A schema registry does not automatically make consumers compatible. The compatibility policy must match the deployment approach:
 
-- **Backward compatibility:** consumer/reader mới có thể đọc dữ liệu được tạo theo schema cũ.
-- **Forward compatibility:** reader cũ có thể xử lý dữ liệu theo schema mới trong phạm vi quy tắc cho phép.
-- **Full compatibility:** hỗ trợ cả hai chiều theo chính sách của registry.
-- **Transitive compatibility:** kiểm tra tương thích với nhiều phiên bản trước đó, không chỉ phiên bản ngay trước.
+- **Backward compatibility:** new consumers/readers can read data created under older schemas.
+- **Forward compatibility:** old readers can process data under newer schemas within policy rules.
+- **Full compatibility:** supports both directions according to the registry policy.
+- **Transitive compatibility:** checks compatibility against multiple prior versions, not just the immediately preceding one.
 
-Tên và cách áp dụng chính sách phụ thuộc schema registry cụ thể. Hãy kiểm tra đúng semantics của công cụ đang dùng. Với consumer mới phải replay dữ liệu lâu năm, transitive compatibility hoặc bộ upcaster có thể quan trọng hơn kiểm tra chỉ với schema liền kề.
+Exact policy names and enforcement depend on the specific schema registry. Verify the exact semantics of the tool you use. For new consumers needing to replay multi-year data, transitive compatibility or an upcaster suite can be more important than checking only against the adjacent schema.
 
-## 9. Quy tắc tiến hóa schema an toàn
+## 9. Rules for Safe Schema Evolution
 
-Khi producer tiếp tục thay đổi event trong lúc consumer mới được triển khai, cần có quy tắc rõ:
+While producers keep evolving events as new consumers are rolled out, clear rules are needed:
 
-- Thêm trường optional thường an toàn hơn thêm trường required.
-- Giữ kiểu dữ liệu và ý nghĩa của trường đã công bố.
-- Không đổi tên enum value đang tồn tại trong payload lịch sử nếu chưa có migration.
-- Không đổi đơn vị đo hoặc currency semantics mà vẫn giữ tên trường cũ.
-- Khi bỏ trường, duy trì khả năng đọc payload cũ trong thời gian retention/replay.
-- Khi đổi ý nghĩa nghiệp vụ, tạo event type hoặc schema mới với migration có chủ đích.
-- Không tái sử dụng field number của Protocol Buffers đã xóa.
-- Kiểm thử reader mới với fixture từ mọi version còn nằm trong thời gian có thể replay.
+- Adding optional fields is usually safer than adding required fields.
+- Preserve the data type and meaning of published fields.
+- Never rename enum values present in historical payloads without a migration.
+- Never change measurement units or currency semantics while keeping the same field name.
+- When removing a field, preserve the ability to read old payloads throughout retention/replay periods.
+- When changing business meaning, create a new event type or schema with an intentional migration.
+- Never reuse deleted Protocol Buffers field numbers.
+- Test new readers against fixtures from every version still within the replayable timeframe.
 
-Một thay đổi có thể tương thích về cấu trúc nhưng phá vỡ ngữ nghĩa. Ví dụ `totalAmount` trước đây là số tiền trước thuế, sau đó bị đổi thành số tiền sau thuế mà tên và kiểu vẫn giữ nguyên. Consumer mới sẽ đọc được payload nhưng hiểu sai dữ liệu. Vì vậy, hợp đồng cần mô tả ý nghĩa, đơn vị, thời điểm và quy tắc làm tròn.
+A change can be structurally compatible yet semantically breaking. For example, `totalAmount` previously meant pre-tax amount and is later changed to post-tax amount while keeping the same name and type. A new consumer will read the payload yet misinterpret the data. Contracts must therefore document meaning, units, timing, and rounding rules.
 
-## 10. Backfill lịch sử cho consumer mới
+## 10. Historical Backfill for a New Consumer
 
-Nếu consumer cần dựng read model từ lịch sử, phải xác định nguồn có thể replay. Một số lựa chọn:
+If a consumer needs to build a read model from history, identify a replayable source. Options include:
 
-- Event store có thể đọc theo stream và cursor.
-- Kafka topic còn giữ record theo retention và consumer group có thể bắt đầu từ offset đã chọn.
-- Snapshot hoặc export từ database nghiệp vụ.
-- API của module sở hữu dữ liệu, có phân trang và watermark ổn định.
-- Một bản lưu trữ event được thiết kế riêng cho mục đích replay.
+- An event store readable by stream and cursor.
+- A Kafka topic still holding records under retention where a consumer group can start from a chosen offset.
+- A snapshot or export from the business database.
+- An API exposed by the owning module with pagination and a stable watermark.
+- An event archive built specifically for replay purposes.
 
-RabbitMQ queue thường không phải nguồn lịch sử chung cho consumer mới. Khi queue/binding được tạo sau khi message đã publish, queue mới không tự nhận các message cũ đã đi qua exchange. Muốn backfill, cần một nguồn lưu lịch sử hoặc cơ chế replay riêng.
+A RabbitMQ queue is generally not a historical source for a new consumer. When a queue/binding is created after messages were published, the new queue does not automatically receive older messages that already passed through the exchange. To backfill, you need a historical store or dedicated replay mechanism.
 
-Spring Modulith Event Publication Registry cũng không nên được xem như event store. Registry hỗ trợ theo dõi và phục hồi publication chưa hoàn tất của listener đã được ghi nhận. Nếu consumer mới cần event đã hoàn tất từ trước, cần một nguồn lịch sử khác hoặc một quy trình dựng baseline từ dữ liệu nghiệp vụ.
+The Spring Modulith Event Publication Registry should likewise not be treated as an event store. The registry tracks and recovers incomplete publications for already-registered listeners. If a new consumer needs previously completed events, use a separate historical source or a baseline-building process from business data.
 
-## 11. Backfill đồng thời với live traffic
+## 11. Backfilling Concurrently with Live Traffic
 
-Một thách thức phổ biến là không thể dừng producer trong lúc consumer mới replay lịch sử. Nếu consumer replay tới thời điểm T nhưng event mới phát sinh trong lúc backfill không được theo dõi, read model có thể thiếu một khoảng dữ liệu.
+A common challenge is that producers cannot be stopped while a new consumer replays history. If the consumer replays up to time T while new events emitted during the backfill are not tracked, the read model will miss a window of data.
 
-Một quy trình dùng watermark có thể là:
+A watermark-based workflow might look like:
 
-1. Xác định watermark `W` trong nguồn event hoặc snapshot.
-2. Bắt đầu giữ live stream từ vị trí `W` hoặc một vị trí có thể bao phủ toàn bộ event phát sinh sau W.
-3. Backfill dữ liệu lịch sử đến W.
-4. Áp dụng live event sau W, có xử lý duplicate nếu khoảng dữ liệu bị chồng lấn.
-5. Xác nhận consumer đã bắt kịp head hiện tại và backlog về mức chấp nhận được.
+1. Determine a watermark `W` in the event source or snapshot.
+2. Start capturing the live stream from position `W` or a position guaranteed to cover all events occurring after `W`.
+3. Backfill historical data up to `W`.
+4. Apply live events after `W`, handling duplicates if ranges overlap.
+5. Confirm the consumer has caught up to the current head and backlog is within acceptable bounds.
 
 ```mermaid
 flowchart TD
-    A[Chọn watermark W] --> B[Đăng ký live consumer từ W]
-    B --> C[Replay lịch sử đến W]
-    C --> D[Hợp nhất event live và replay]
-    D --> E[Deduplicate và giữ thứ tự theo stream]
-    E --> F[Consumer bắt kịp nguồn]
-    F --> G[Đưa read model vào phục vụ]
+    A[Choose watermark W] --> B[Subscribe live consumer from W]
+    B --> C[Replay history up to W]
+    C --> D[Merge live and replayed events]
+    D --> E[Deduplicate and preserve stream order]
+    E --> F[Consumer catches up to source]
+    F --> G[Promote read model to serve traffic]
 ```
 
-Thứ tự thao tác cụ thể phụ thuộc nguồn. Với Kafka, có thể lưu offset ban đầu theo từng partition rồi replay và tiếp tục live từ offset tương ứng. Với event store, cần cursor có semantics nhất quán. Với snapshot database, cần transaction snapshot hoặc watermark có thể liên kết với event stream.
+Exact mechanics depend on the source. With Kafka, you can record initial offsets per partition, replay, and continue live consumption from those offsets. With an event store, you need a cursor with consistent semantics. With a database snapshot, you need a transactional snapshot or a watermark correlated with the event stream.
 
-Không dùng một timestamp tùy ý làm watermark nếu event time có thể đến muộn hoặc đồng hồ giữa producer lệch nhau. Ưu tiên offset, sequence hoặc cursor do nguồn cấp. Nếu chỉ có timestamp, cần quy tắc overlap và dedup để xử lý event đến muộn.
+Do not use an arbitrary timestamp as a watermark if event times can arrive late or producer clocks can drift. Prefer source-provided offsets, sequences, or cursors. If only timestamps exist, add an overlap window and deduplication to handle late-arriving events.
 
-## 12. Kafka consumer mới và offset strategy
+## 12. New Kafka Consumers and Offset Strategy
 
-Với Kafka, consumer group mới có thể bắt đầu đọc từ offset đầu tiên còn được giữ hoặc từ offset cuối theo cấu hình `auto.offset.reset` khi group chưa có committed offset. Lựa chọn `earliest` có thể đọc lại các record còn trong retention; `latest` chỉ nhận record mới sau thời điểm consumer bắt đầu theo semantics của partition assignment.
+With Kafka, a new consumer group can start reading from the earliest retained offset or the latest offset per `auto.offset.reset` when the group has no committed offsets. Choosing `earliest` reads records still within retention; `latest` reads only new records arriving after the consumer starts according to partition assignment semantics.
 
-Một số điểm cần quyết định:
+Key decisions to make:
 
-- Tạo consumer group ID mới hay tham gia group hiện có.
-- Bắt đầu từ `earliest`, `latest` hay offset được quản lý riêng.
-- Có cần backfill tất cả partition hay chỉ một tập partition.
-- Cách commit offset sau khi read model đã commit.
-- Cách xử lý rebalance, duplicate và consumer restart.
-- Retention của topic có đủ dài cho thời gian backfill không.
+- Create a new consumer group ID or join an existing group.
+- Start from `earliest`, `latest`, or externally managed offsets.
+- Backfill all partitions or only a subset of partitions.
+- How to commit offsets after the read model commits.
+- How to handle rebalances, duplicates, and consumer restarts.
+- Whether topic retention is long enough for the backfill duration.
 
-Consumer group mới với `earliest` không có nghĩa đọc được mọi event từ trước tới nay; nó chỉ đọc những record còn tồn tại trong retention hoặc tiered storage mà cluster cung cấp. Nếu dữ liệu cũ đã hết hạn, phải dùng nguồn khác.
+A new consumer group with `earliest` does not guarantee reading every event since the beginning of time; it only reads records still present within cluster retention or tiered storage. If older data has expired, another source must be used.
 
-Nếu consumer cập nhật database, thường cần commit database trước rồi mới commit offset để tránh mất cập nhật khi tiến trình dừng. Điều này có thể tạo duplicate nếu database commit xong nhưng offset chưa commit; vì vậy consumer cần idempotent bằng `eventId`, business key hoặc checkpoint theo partition.
+If the consumer updates a database, you generally need to commit the database transaction before committing offsets to avoid losing updates if the process crashes. This can create duplicates if the database commits but the offset commit fails; therefore, the consumer must be idempotent using `eventId`, a business key, or per-partition checkpoints.
 
-## 13. RabbitMQ consumer mới và queue binding
+## 13. New RabbitMQ Consumers and Queue Bindings
 
-Với RabbitMQ, consumer nhận message từ queue. Exchange định tuyến message tới các queue đang có binding phù hợp tại thời điểm publish. Nếu tạo queue mới sau khi event đã được publish, queue mới không tự nhận các message cũ chỉ vì nó bind vào cùng exchange.
+With RabbitMQ, consumers receive messages from queues. Exchanges route messages to queues that have matching bindings at publish time. Creating a new queue after events have already been published does not cause the new queue to retroactively receive old messages simply by binding to the same exchange.
 
-Khi triển khai consumer mới, cần:
+When deploying a new consumer:
 
-- Tạo queue và binding trước khi bắt đầu phụ thuộc vào event live.
-- Chọn durable queue và message persistence theo yêu cầu lưu trữ.
-- Xác định retry queue, dead-letter exchange và TTL.
-- Nếu cần lịch sử, tạo backfill từ event store/database hoặc một nguồn replay khác.
-- Dùng consumer idempotent vì redelivery vẫn có thể xảy ra.
-- Xác định prefetch và concurrency để không làm đảo thứ tự hoàn tất nếu nghiệp vụ cần thứ tự.
+- Declare queues and bindings before relying on live events.
+- Choose durable queues and message persistence matching durability requirements.
+- Define retry queues, dead-letter exchanges, and TTLs.
+- If history is needed, backfill from an event store, database, or separate replay source.
+- Make the consumer idempotent because redeliveries can still occur.
+- Tune prefetch and concurrency so completion ordering is preserved if business logic requires order.
 
-Nếu consumer mới chỉ cần event mới, hãy tạo topology trước khi bật publisher routing hoặc trước khi chuyển consumer sang trạng thái sẵn sàng. Với luồng cần backfill, phải kết hợp nguồn lịch sử và queue live theo watermark để không có khoảng trống.
+If the new consumer only needs new events, provision the topology before enabling publisher routing or marking the consumer ready. For flows needing backfill, combine the historical source and live queue using a watermark to avoid gaps.
 
-## 14. Tích hợp consumer mới với Spring Modulith
+## 14. Integrating a New Consumer with Spring Modulith
 
-Trong cùng ứng dụng Spring Modulith, listener mới có thể được khai báo để nhận event contract:
+Within the same Spring Modulith application, a new listener can be declared to consume an event contract:
 
 ```java
 @Component
@@ -339,9 +339,9 @@ class AnalyticsOnOrderCompleted {
 }
 ```
 
-Ví dụ này cho thấy listener mới xử lý event được phát sau khi listener được đăng ký. Nếu cần dữ liệu trước thời điểm triển khai, phải xây dựng backfill riêng cho `OrderAnalytics`; không có bảo đảm rằng thêm bean listener sẽ làm registry phát lại tất cả publication đã hoàn tất.
+This example shows a new listener processing events emitted after the listener is registered. If pre-deployment data is required, build a dedicated backfill for `OrderAnalytics`; there is no guarantee that adding a listener bean will make the registry replay all previously completed publications.
 
-Nếu event được externalize:
+When events are externalized:
 
 ```java
 @Externalized("orders.events::order.completed")
@@ -353,13 +353,13 @@ public record OrderCompleted(
 ) {}
 ```
 
-Consumer ngoài ứng dụng cần dùng đúng hợp đồng serialization, routing và schema. Không phụ thuộc trực tiếp vào class Java nội bộ của module phát event. Với integration event, nên có DTO/hợp đồng được công bố ổn định và có chiến lược versioning độc lập với cấu trúc entity.
+External consumers must adhere to the exact serialization, routing, and schema contract. Do not depend directly on internal Java classes of the publishing module. For integration events, publish stable DTOs/contracts with a versioning strategy independent of entity structures.
 
-## 15. Idempotency khi replay và bắt kịp live event
+## 15. Idempotency During Replay and Catch-Up to Live Events
 
-Backfill và live stream có thể chồng lấn. Broker cũng có thể redeliver khi consumer chưa acknowledge hoặc offset chưa commit. Vì vậy, consumer mới cần xử lý event lặp.
+Backfill and live streams can overlap. Brokers can also redeliver when a consumer has not acknowledged or committed offsets. Consequently, a new consumer must handle repeated events.
 
-Một inbox table có thể dùng khóa `(consumer_name, event_id)`:
+An inbox table can use a composite key `(consumer_name, event_id)`:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -370,142 +370,142 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-Trong transaction xử lý:
+Inside the processing transaction:
 
-1. Thử insert inbox entry.
-2. Nếu key đã tồn tại, bỏ qua event như duplicate.
-3. Nếu insert thành công, cập nhật read model.
-4. Commit inbox và read model cùng nhau.
+1. Attempt to insert the inbox entry.
+2. If the key already exists, skip the event as a duplicate.
+3. If the insert succeeds, update the read model.
+4. Commit the inbox record and read model together.
 
-Unique constraint phải bảo vệ race condition khi nhiều instance xử lý cùng event. Không chỉ thực hiện `SELECT` rồi `INSERT` mà không có ràng buộc nguyên tử.
+A unique constraint must guard against race conditions when multiple instances process the same event. Do not merely run `SELECT` followed by `INSERT` without an atomic constraint.
 
-Nếu producer phát hai event khác `eventId` nhưng cùng đại diện cho một hành động logic, inbox theo event ID chưa đủ. Khi đó cần business operation key hoặc sequence của aggregate. Consumer mới cần xác định cả hai dạng duplicate: giao lại cùng event và hai event khác ID nhưng cùng hành động nghiệp vụ.
+If a producer emits two events with different `eventId`s representing the same logical action, an inbox keyed solely by event ID is insufficient. In that case, use a business operation key or aggregate sequence. The new consumer must address both duplicate forms: redelivery of the same event and two distinct IDs representing the same business action.
 
-## 16. Giữ thứ tự và xử lý event cũ
+## 16. Preserving Ordering and Handling Stale Events
 
-Khi backfill và live ingestion chạy đồng thời, event có thể đến không đúng thứ tự mong đợi. Consumer cần biết thứ tự được bảo đảm ở phạm vi nào:
+When backfill and live ingestion run concurrently, events may arrive out of expected order. The consumer must know at what scope ordering is guaranteed:
 
-- Theo aggregate version.
-- Theo Kafka partition offset.
-- Theo event store stream position.
-- Theo workflow/correlation nếu có process manager điều phối.
+- By aggregate version.
+- By Kafka partition offset.
+- By event store stream position.
+- By workflow/correlation if orchestrated by a process manager.
 
-Không dùng một offset duy nhất cho nhiều Kafka partition. Không so sánh version của hai aggregate khác nhau. Nếu consumer nhận sequence 12 sau khi đã xử lý tới 10, cần xác định event 11 bị thiếu hay sequence không liên tục theo hợp đồng.
+Never use a single offset across multiple Kafka partitions. Never compare versions between two different aggregates. If a consumer receives sequence 12 after already processing up to 10, determine whether event 11 is missing or whether non-contiguous sequences are valid under the contract.
 
-Có thể lưu checkpoint theo `(consumer, stream_id)` hoặc `(consumer, partition)` và cập nhật cùng read model. Với event cũ hơn checkpoint, bỏ qua nếu đã được áp dụng. Với gap, giữ event chờ hoặc khôi phục dữ liệu thiếu; không tiến checkpoint qua gap nếu nguồn yêu cầu sequence liên tục.
+You can store a checkpoint per `(consumer, stream_id)` or `(consumer, partition)` and update it atomically with the read model. For events older than the checkpoint, skip them if already applied. For gaps, hold the event or recover missing data; do not advance the checkpoint past a gap if the source requires contiguous sequences.
 
-Nếu event chỉ mang trạng thái tuyệt đối, một số consumer có thể chấp nhận event cũ nhưng cần điều kiện version để không ghi đè trạng thái mới hơn. Với event mang delta như `QuantityReserved(+2)`, phải deduplicate trước khi cộng dồn.
+If events carry absolute state, some consumers may accept stale events only with a version check to avoid overwriting newer state. For delta events like `QuantityReserved(+2)`, always deduplicate before accumulating.
 
-## 17. Triển khai consumer mới an toàn theo từng bước
+## 17. Safely Rolling Out a New Consumer Step by Step
 
-Một kế hoạch rollout thực tế có thể gồm các giai đoạn:
+A practical rollout plan can consist of the following phases:
 
-### Giai đoạn 1: Chuẩn bị hợp đồng
+### Phase 1: Prepare the Contract
 
-- Liệt kê event type mà consumer cần.
-- Thu thập các schema version còn có thể xuất hiện trong replay.
-- Xác định trường bắt buộc, optional, null và unknown enum.
-- Chuẩn bị fixture payload của producer cũ.
-- Xác định nguồn lịch sử và retention.
+- List the event types the consumer needs.
+- Gather all schema versions that may appear during replay.
+- Identify required, optional, nullable fields, and unknown enum rules.
+- Prepare payload fixtures from legacy producers.
+- Identify the historical source and retention window.
 
-### Giai đoạn 2: Chuẩn bị consumer
+### Phase 2: Prepare the Consumer
 
-- Triển khai parser/DTO tương thích với các schema version cần hỗ trợ.
-- Thêm upcaster nếu cần chuyển payload cũ sang canonical model.
-- Tạo inbox/checkpoint và unique constraint.
-- Kiểm thử event cũ, event mới, duplicate và event thiếu trường.
-- Cấu hình quyền truy cập, logging và metric.
+- Implement parsers/DTOs compatible with all supported schema versions.
+- Add upcasters if converting old payloads into a canonical model.
+- Create inbox/checkpoint tables and unique constraints.
+- Test old events, new events, duplicates, and events with missing fields.
+- Configure permissions, logging, and metrics.
 
-### Giai đoạn 3: Bật nhận event
+### Phase 3: Enable Event Consumption
 
-- Với Kafka, tạo group và chọn offset strategy rõ ràng.
-- Với RabbitMQ, khai báo queue/binding trước khi phụ thuộc vào live traffic.
-- Với listener nội bộ, triển khai listener và xác định rõ event chỉ nhận từ thời điểm đăng ký.
-- Nếu cần backfill, chụp watermark và bắt đầu giữ live stream để tránh mất khoảng dữ liệu.
+- For Kafka, create the consumer group and choose an explicit offset strategy.
+- For RabbitMQ, declare queues/bindings before relying on live traffic.
+- For internal listeners, deploy the listener knowing events are received only from registration onward.
+- If backfill is needed, capture the watermark and begin buffering/tracking the live stream to avoid gaps.
 
-### Giai đoạn 4: Backfill và bắt kịp
+### Phase 4: Backfill and Catch-Up
 
-- Replay lịch sử theo cursor/offset đã xác định.
-- Hợp nhất dữ liệu replay với live traffic bằng idempotency.
-- Theo dõi backlog, lỗi deserialize, gap và tốc độ xử lý.
-- So sánh số lượng hoặc tổng kiểm tra với nguồn chuẩn.
+- Replay history up to the determined cursor/offset.
+- Merge replayed data with live traffic using idempotency.
+- Monitor backlog, deserialization errors, gaps, and throughput.
+- Reconcile counts or checksums against the authoritative source.
 
-### Giai đoạn 5: Đưa vào phục vụ
+### Phase 5: Cut Over to Serve Traffic
 
-- Chỉ chuyển read traffic khi consumer đạt watermark mục tiêu.
-- Xác nhận độ trễ và dữ liệu thiếu nằm trong giới hạn chấp nhận.
-- Giữ khả năng rollback/cutover về nguồn cũ nếu phát hiện sai lệch.
-- Duy trì fixture và compatibility tests cho các schema version còn trong retention.
+- Switch read traffic only after the consumer reaches the target watermark.
+- Confirm latency and missing-data rates are within acceptable bounds.
+- Maintain rollback/cutover capability back to the old source if discrepancies appear.
+- Retain fixtures and compatibility tests for all schema versions still within retention.
 
-## 18. Kiểm thử consumer mới
+## 18. Testing a New Consumer
 
-Một consumer mới cần được kiểm thử với nhiều thế hệ payload và trạng thái vận hành khác nhau.
+A new consumer must be tested against multiple payload generations and operational states.
 
-| Test | Điều cần xác nhận |
+| Test | What to Verify |
 | --- | --- |
-| Payload version hiện tại | Consumer đọc và xử lý đúng schema mới |
-| Payload version cũ | Consumer mới đọc được hoặc cách ly theo chính sách đã định |
-| Trường mới không biết | Consumer cũ bỏ qua nếu hợp đồng cho phép |
-| Trường optional bị thiếu | Fallback đúng ý nghĩa nghiệp vụ |
-| Trường required bị thiếu | Không âm thầm tạo dữ liệu sai |
-| Unknown enum value | Có fallback hoặc quarantine rõ ràng |
-| Event duplicate | Read model không cập nhật hai lần |
-| Backfill/live overlap | Không bỏ sót hoặc nhân đôi event |
-| Event sai thứ tự/gap | Checkpoint không tiến qua dữ liệu thiếu |
-| Kafka group mới | Offset bắt đầu đúng chính sách và retention |
-| RabbitMQ queue mới | Queue nhận event sau khi binding có hiệu lực; backfill dùng nguồn riêng |
-| Consumer restart | Resume từ offset/checkpoint đã commit |
-| Schema incompatibility | Triển khai bị chặn hoặc payload được cách ly trước khi gây sai dữ liệu |
+| Current-version payload | Consumer reads and processes the new schema properly |
+| Old-version payload | New consumer reads it or quarantines per defined policy |
+| Unknown new field | Tolerant consumer ignores it if contract permits |
+| Missing optional field | Fallback aligns with business meaning |
+| Missing required field | Does not silently produce invalid data |
+| Unknown enum value | Explicit fallback or quarantine behavior |
+| Duplicate event | Read model is not updated twice |
+| Backfill/live overlap | Neither drops nor duplicates events |
+| Out-of-order event/gap | Checkpoint does not advance past missing data |
+| New Kafka group | Offset starts per policy and retention |
+| New RabbitMQ queue | Queue receives events after binding takes effect; backfill uses separate source |
+| Consumer restart | Resumes from committed offset/checkpoint |
+| Schema incompatibility | Deployment is blocked or payload is quarantined before corrupting data |
 
-Nên lưu payload fixture cho mỗi schema version trong thời gian còn có thể replay. Contract test cần kiểm tra cả cấu trúc và ý nghĩa trường dữ liệu. Integration test với broker cần xác nhận offset, binding, acknowledgement và redelivery; unit test parser không chứng minh được semantics broker.
+Keep payload fixtures for every schema version as long as replay remains possible. Contract tests must validate both structure and field semantics. Broker integration tests must verify offsets, bindings, acknowledgements, and redeliveries; parser unit tests alone do not prove broker semantics.
 
-## 19. Quan sát consumer mới trong quá trình rollout
+## 19. Observing the New Consumer During Rollout
 
-Trong backfill, cần theo dõi:
+During backfill, monitor:
 
-- Số event đã đọc theo schema version.
-- Số event xử lý thành công, duplicate, bị bỏ qua và bị quarantine.
-- Số lỗi deserialize theo event type/version.
-- Backfill cursor hoặc offset hiện tại và watermark đích.
-- Consumer lag và tốc độ xử lý live traffic.
-- Số sequence gap và event đến muộn.
-- Tuổi event cũ nhất còn pending.
-- Thời điểm consumer bắt kịp nguồn.
-- Sai lệch giữa read model mới và nguồn dữ liệu chuẩn.
+- Events read per schema version.
+- Events succeeded, deduplicated, skipped, and quarantined.
+- Deserialization errors per event type/version.
+- Current backfill cursor or offset vs. target watermark.
+- Consumer lag and live traffic processing rate.
+- Sequence gaps and late-arriving events.
+- Age of the oldest pending event.
+- Time when the consumer catches up to the source.
+- Discrepancies between the new read model and the authoritative data source.
 
-Không đưa `eventId`, `orderId`, email hoặc customer ID vào label metric có cardinality cao. Dùng label hữu hạn như consumer name, event type, schema version và result. Định danh cụ thể nên nằm trong log/trace có quyền truy cập phù hợp.
+Do not put `eventId`, `orderId`, email, or customer ID into high-cardinality metric labels. Use bounded labels like consumer name, event type, schema version, and result. Specific identifiers belong in properly access-controlled logs and traces.
 
-Alert nên phân biệt lỗi schema với consumer lag. Consumer lag tăng có thể do tốc độ xử lý thấp; lỗi deserialize có thể khiến một số record liên tục thất bại; sequence gap có thể là dấu hiệu thiếu event hoặc sai cursor. Mỗi loại cần runbook riêng.
+Alerts should distinguish schema errors from consumer lag. Rising consumer lag may reflect low throughput; deserialization errors can cause specific records to fail repeatedly; sequence gaps may indicate missing events or an incorrect cursor. Each category needs its own runbook.
 
-## 20. Những lỗi thường gặp khi thêm consumer mới
+## 20. Common Mistakes When Adding a New Consumer
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ listener mới tự nhận lịch sử event nội bộ | Read model mới chỉ có dữ liệu từ lúc triển khai | Xây dựng backfill từ event store, snapshot hoặc database |
-| Coi Event Publication Registry là event store | Không thể replay publication đã hoàn tất cho consumer mới | Dùng nguồn lịch sử phù hợp |
-| Tạo RabbitMQ queue mới và mong nhận message cũ | Queue không có các message đã publish trước khi binding tồn tại | Backfill từ nguồn khác |
-| Dùng Kafka `earliest` nhưng bỏ qua retention | Không đọc được record đã hết hạn | Kiểm tra retention và nguồn lưu trữ dài hạn |
-| Chỉ hỗ trợ schema mới nhất | Consumer lỗi khi replay payload cũ | Fixture và upcaster cho mọi version còn tồn tại |
-| Gán default tùy tiện cho trường thiếu | Dữ liệu lịch sử bị diễn giải sai | Quy định default theo hợp đồng hoặc cách ly |
-| Bỏ qua mọi lỗi deserialize | Payload hỏng có thể bị mất mà không có dấu vết | Phân loại lỗi và quarantine |
-| Dùng producer version thay schema version | Không xác định được định dạng từng event | Version hóa từng event contract |
-| Backfill không có watermark | Có khoảng trống giữa dữ liệu lịch sử và live traffic | Dùng cursor/offset và overlap có dedup |
-| Không idempotent khi replay | Read model bị cộng dồn hoặc tạo bản ghi trùng | Inbox, business key và checkpoint |
-| Đưa consumer mới vào phục vụ trước khi catch up | Người dùng thấy dữ liệu thiếu hoặc stale | Chỉ cutover sau khi xác nhận watermark và đối soát |
+| Assuming a new internal listener receives historical events | New read model only has data from deployment onward | Build a backfill from an event store, snapshot, or database |
+| Treating Event Publication Registry as an event store | Cannot replay completed publications for a new consumer | Use an appropriate historical source |
+| Creating a new RabbitMQ queue expecting old messages | Queue lacks messages published before the binding existed | Backfill from another source |
+| Using Kafka `earliest` while ignoring retention | Cannot read expired records | Check retention and long-term storage |
+| Supporting only the latest schema | Consumer fails when replaying legacy payloads | Maintain fixtures and upcasters for all surviving versions |
+| Assigning arbitrary defaults for missing fields | Historical data is misinterpreted | Define defaults in the contract or quarantine |
+| Ignoring all deserialization errors | Corrupted payloads are lost silently | Classify errors and quarantine |
+| Using producer version instead of schema version | Cannot determine format of individual events | Version each event contract |
+| Backfilling without a watermark | Leaves a gap between history and live traffic | Use cursors/offsets and overlap with deduplication |
+| Lacking idempotency during replay | Read model double-counts or creates duplicate records | Use an inbox, business keys, and checkpoints |
+| Putting the new consumer into service before catch-up | Users see incomplete or stale data | Cut over only after verifying watermark and reconciliation |
 
-## 21. Quy trình thiết kế consumer mới
+## 21. Workflow for Designing a New Consumer
 
-Khi bổ sung một consumer cho event contract đang được sử dụng, hãy thực hiện theo thứ tự:
+When adding a consumer to an active event contract, follow this sequence:
 
-1. Xác định consumer cần event mới hay cần cả lịch sử.
-2. Xác định nguồn replay và retention thực tế; không mặc định registry hoặc queue giữ toàn bộ lịch sử.
-3. Thu thập schema version có thể xuất hiện và định nghĩa hợp đồng bắt buộc/optional.
-4. Xây dựng DTO theo version hoặc upcaster sang canonical model.
-5. Xác định khóa idempotency, checkpoint và thứ tự cần bảo đảm.
-6. Chọn offset/group cho Kafka hoặc queue/binding cho RabbitMQ; với listener nội bộ, xác định thời điểm bắt đầu nhận event.
-7. Thiết kế watermark để backfill không tạo khoảng trống với live traffic.
-8. Kiểm thử payload cũ/mới, duplicate, gap, restart và schema incompatibility.
-9. Theo dõi lag, lỗi schema, quarantine và độ đầy đủ dữ liệu trong rollout.
-10. Chỉ đưa read model mới vào phục vụ sau khi catch up và đối soát đạt yêu cầu.
+1. Determine whether the consumer needs only new events or also history.
+2. Identify the replay source and actual retention; never assume the registry or a queue keeps complete history.
+3. Gather all schema versions that may appear and define required/optional contracts.
+4. Build versioned DTOs or upcasters to a canonical model.
+5. Define idempotency keys, checkpoints, and required ordering guarantees.
+6. Choose offsets/groups for Kafka or queues/bindings for RabbitMQ; for internal listeners, establish the starting point of reception.
+7. Design a watermark so backfill leaves no gap with live traffic.
+8. Test old/new payloads, duplicates, gaps, restarts, and schema incompatibilities.
+9. Monitor lag, schema errors, quarantine counts, and data completeness during rollout.
+10. Switch the new read model into service only after catch-up and reconciliation pass verification.
 
-Consumer mới cần được triển khai như một thay đổi hợp đồng và dữ liệu có vòng đời, không chỉ là thêm một listener. Khi schema được quản lý theo version, nguồn lịch sử và watermark được xác định, consumer xử lý duplicate an toàn và quá trình catch-up được quan sát, Spring Modulith có thể mở rộng hệ thống bằng consumer mới mà vẫn giữ được tính nhất quán của event và read model.
+A new consumer must be deployed as a data and contract lifecycle change, not merely as adding a listener. When schemas are versioned, historical sources and watermarks are established, consumers handle duplicates safely, and catch-up is observable, Spring Modulith systems can scale with new consumers while preserving consistency across events and read models.

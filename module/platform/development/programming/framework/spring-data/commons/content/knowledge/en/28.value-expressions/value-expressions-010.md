@@ -1,26 +1,26 @@
-# Thay đổi API đánh giá biểu thức giữa các phiên bản
+# Expression evaluation API changes across versions
 
-## 1. Vì sao cần đọc API theo phiên bản?
+## 1. Why read APIs by version?
 
-Trong chương **Biểu thức giá trị** của module `SPRING_DATA_COMMONS`, việc nâng phiên bản có thể làm thay đổi lớp parser, kiểu context và điểm mở rộng được repository factory truyền xuống bộ xử lý truy vấn. Một biểu thức trong annotation có thể vẫn giữ nguyên, trong khi thư viện tùy biến của ứng dụng phải chuyển sang một API đánh giá khác.
+In the **Value Expressions** chapter of the `SPRING_DATA_COMMONS` module, upgrading versions can change parser classes, context types, and the extension points passed down from repository factories to query processors. An expression inside an annotation may stay unchanged, while custom application libraries must move to a different evaluation API.
 
-Cần phân biệt ba loại mã:
+Three kinds of code should be distinguished:
 
-| Loại mã | Ví dụ | Mức độ liên quan đến thay đổi API |
+| Code category | Example | Impact of API changes |
 | --- | --- | --- |
-| Khai báo repository thông thường | Interface CRUD, derived query, `@Query` | Chủ yếu cần xác minh hành vi module và cú pháp được hỗ trợ |
-| Gọi parser trực tiếp | Utility tự parse và đánh giá biểu thức | Phải kiểm tra cú pháp đầu vào, kiểu kết quả và context |
-| Tích hợp hạ tầng repository/mapping | Query lookup strategy, evaluator, factory tùy biến | Dễ bị tác động bởi deprecation, thay chữ ký và loại bỏ API |
+| Regular repository declarations | CRUD interfaces, derived queries, `@Query` | Primarily requires verifying module behavior and supported syntax |
+| Direct parser calls | Utilities that parse and evaluate expressions themselves | Must verify input syntax, result types, and context |
+| Repository/mapping infrastructure integration | Query lookup strategies, evaluators, custom factories | Easily affected by deprecations, signature changes, and API removals |
 
-Mục tiêu không phải thay mọi nơi có chữ `SpEL`. Mục tiêu là giữ đúng ý nghĩa biểu thức khi chuyển sang hợp đồng API mới, đồng thời giữ nguyên nguồn cấu hình, tham số lời gọi và khả năng mở rộng cần thiết.
+The goal is not to replace every occurrence of the word `SpEL`. The goal is to preserve expression semantics when moving to the new API contract while keeping configuration sources, invocation arguments, and needed extensibility intact.
 
-Các mốc trong bài là **phiên bản Spring Data Commons**. Ví dụ API mới được trình bày theo hợp đồng của dòng 3.5.x, cùng những mốc xuất hiện từ 3.3/3.4 và thay đổi loại bỏ ở 4.0. Đây không phải kết luận về phiên bản dependency của một dự án cụ thể.
+The milestones in this lesson refer to **Spring Data Commons versions**. New API examples follow the 3.5.x line contract, alongside milestones introduced in 3.3/3.4 and removals in 4.0. This is not a claim about the dependency versions of any particular project.
 
-## 2. Phân biệt API Spring Framework với API Spring Data
+## 2. Distinguishing Spring Framework APIs from Spring Data APIs
 
-### 2.1. Spring Framework tiếp tục cung cấp SpEL
+### 2.1. Spring Framework continues to provide SpEL
 
-Nhóm kiểu nền tảng của Spring Framework gồm:
+Spring Framework's foundational types include:
 
 ```text
 org.springframework.expression.Expression
@@ -29,9 +29,9 @@ org.springframework.expression.spel.standard.SpelExpressionParser
 org.springframework.expression.spel.support.StandardEvaluationContext
 ```
 
-Các kiểu này biểu diễn ngôn ngữ SpEL, parser và context để giải quyết biến, property, method trong biểu thức. Việc Spring Data chuyển một số API sang tên `ValueExpression` không có nghĩa `SpelExpressionParser` đã bị thay thế trên toàn Spring Framework.
+These types represent the SpEL language, parser, and context for resolving variables, properties, and methods in expressions. The fact that Spring Data moved several APIs to `ValueExpression` names does not mean `SpelExpressionParser` has been replaced across all of Spring Framework.
 
-Ví dụ SpEL trực tiếp:
+Direct SpEL example:
 
 ```java
 import org.springframework.expression.Expression;
@@ -45,11 +45,11 @@ Expression expression = new SpelExpressionParser().parseExpression("#code");
 String result = expression.getValue(context, String.class);
 ```
 
-Đầu vào `#code` ở đây là **SpEL thuần**. Ví dụ này không dựa vào property placeholder và chưa có context của một query method.
+The `#code` input here is **raw SpEL**. This example does not rely on property placeholders and has no query method context.
 
-### 2.2. Spring Data bổ sung abstraction value expression
+### 2.2. Spring Data adds the value expression abstraction
 
-Nhóm API của Commons bao gồm:
+The Commons API group includes:
 
 ```text
 org.springframework.data.expression.ValueExpression
@@ -58,7 +58,7 @@ org.springframework.data.expression.ValueEvaluationContext
 org.springframework.data.expression.ValueEvaluationContextProvider
 ```
 
-Abstraction mới tiếp nhận biểu thức có dạng template, placeholder cấu hình và literal. Chẳng hạn:
+The new abstraction accepts template-style expressions, configuration placeholders, and literals. For instance:
 
 ```text
 #{#code}
@@ -66,64 +66,64 @@ ${inventory.prefix:product}
 ${inventory.prefix:product}-#{#code}
 ```
 
-Điểm chuyển đổi nằm ở hợp đồng xử lý đầu vào và context, không chỉ ở tên lớp. `ValueEvaluationContext` kết hợp nguồn `Environment` với context đánh giá SpEL được cung cấp. [ValueEvaluationContext, Commons 3.5](https://docs.spring.io/spring-data/commons/reference/3.5/api/java/org/springframework/data/expression/ValueEvaluationContext.html).
+The transition lies in the input-handling and context contracts, not merely class names. `ValueEvaluationContext` combines an `Environment` source with a supplied SpEL evaluation context. [ValueEvaluationContext, Commons 3.5](https://docs.spring.io/spring-data/commons/reference/3.5/api/java/org/springframework/data/expression/ValueEvaluationContext.html).
 
-## 3. Những mốc thay đổi cần nhớ
+## 3. Key version milestones to remember
 
-| Mốc Commons | Thay đổi có liên quan | Ý nghĩa khi đọc hoặc chuyển mã |
+| Commons milestone | Related change | Significance when reading or migrating code |
 | --- | --- | --- |
-| Trước 3.3 | Nhiều đường tích hợp dùng API có tên `SpelQueryContext`, `SpelEvaluator` và SpEL evaluator cho mapping | Nhận diện đúng điểm tích hợp cũ; không áp dụng ví dụ mới khi artifact chưa có API tương ứng |
-| 3.3 | Có `ValueExpressionParser`, `ValueExpression`, `ValueEvaluationContext` và abstraction liên quan | Có thể biểu diễn SpEL template, placeholder và literal qua API value expression |
-| 3.3 | `SpelQueryContext` bị deprecate, hướng sang `ValueExpressionQueryRewriter` | Phần tách biểu thức khỏi query và thay bằng bind variable có hướng chuyển đổi mới |
-| 3.4 | Có `QueryMethodValueEvaluationContextAccessor`; query-method provider cũ bị deprecate | Tách bước tạo provider theo metadata phương thức và bước lấy context theo giá trị argument |
-| 3.4 | Có thêm một số tiện ích như `ValueExpressionParser.create()` không tham số | Phiên bản xuất hiện của interface không bảo đảm mọi overload đã tồn tại từ đầu |
-| 3.5.x | API cũ còn được công bố nhưng có các đánh dấu deprecated/for removal | Có thể chuẩn bị chuyển đổi trước khi nâng sang major tiếp theo |
-| 4.0 | Loại bỏ nhóm query-method provider cũ, `SpelEvaluator`, `SpelQueryContext` và một số evaluator/provider mapping cũ | Mã tích hợp trực tiếp phải dùng API thay thế; không thể chỉ ẩn cảnh báo |
+| Before 3.3 | Many integration paths used APIs named `SpelQueryContext`, `SpelEvaluator`, and mapping SpEL evaluators | Identify legacy integration points accurately; do not apply new examples where artifacts lack those APIs |
+| 3.3 | Introduced `ValueExpressionParser`, `ValueExpression`, `ValueEvaluationContext`, and related abstractions | SpEL templates, placeholders, and literals can be represented via the value expression API |
+| 3.3 | `SpelQueryContext` deprecated in favor of `ValueExpressionQueryRewriter` | Splitting expressions out of queries and substituting bind variables has a new migration path |
+| 3.4 | Introduced `QueryMethodValueEvaluationContextAccessor`; legacy query-method providers deprecated | Separates creating a provider from method parameter metadata from obtaining a context per argument values |
+| 3.4 | Added conveniences such as zero-argument `ValueExpressionParser.create()` | An interface's introduction version does not guarantee every overload existed from the start |
+| 3.5.x | Legacy APIs are still published, marked deprecated/for removal | Lets you prepare migrations before upgrading to the next major release |
+| 4.0 | Removed legacy query-method provider group, `SpelEvaluator`, `SpelQueryContext`, and certain legacy mapping evaluators/providers | Direct integration code must move to replacement APIs; warnings cannot simply be suppressed |
 
-Các mốc 3.3/3.4 được thể hiện ở Javadoc của [ValueExpressionParser](https://docs.spring.io/spring-data/commons/reference/3.5/api/java/org/springframework/data/expression/ValueExpressionParser.html), [SpelQueryContext](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/SpelQueryContext.html) và [QueryMethodEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/QueryMethodEvaluationContextProvider.html). Việc loại bỏ nhóm API cũ được ghi trong [Spring Data 2025.1 Release Notes, phần SpEL to Value Expression Migration](https://github.com/spring-projects/spring-data-commons/wiki/Spring-Data-2025.1-Release-Notes#-breaking-change-removal-of-deprecated-api).
+The 3.3/3.4 milestones appear in the Javadocs for [ValueExpressionParser](https://docs.spring.io/spring-data/commons/reference/3.5/api/java/org/springframework/data/expression/ValueExpressionParser.html), [SpelQueryContext](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/SpelQueryContext.html), and [QueryMethodEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/QueryMethodEvaluationContextProvider.html). Removal of the legacy API group is documented in [Spring Data 2025.1 Release Notes, SpEL to Value Expression Migration section](https://github.com/spring-projects/spring-data-commons/wiki/Spring-Data-2025.1-Release-Notes#-breaking-change-removal-of-deprecated-api).
 
-Không đọc `@Deprecated(since = "3.4")` thành “API đã bị xóa ở 3.4”. Nó nêu mốc deprecation. `forRemoval` diễn đạt định hướng loại bỏ, còn mốc loại bỏ thực tế phải tra theo phiên bản đích.
+Do not read `@Deprecated(since = "3.4")` as "the API was removed in 3.4." It states the deprecation milestone. `forRemoval` indicates removal intent, while the actual removal milestone must be checked against the target version.
 
-Tương tự, Javadoc của một interface ghi `Since: 3.3` không chứng minh phương thức tiện ích thêm về sau cũng dùng được trên 3.3. Đây là nguyên nhân phổ biến của ví dụ trông đúng nhưng không biên dịch trên phiên bản đang học.
+Similarly, an interface Javadoc stating `Since: 3.3` does not prove convenience methods added later are available on 3.3. This is a common cause of examples that look right yet fail to compile on the version under study.
 
-## 4. Bảng chuyển đổi theo trách nhiệm
+## 4. Migration table by responsibility
 
-| Điểm đang dùng trong mã cũ | Hướng chuyển đổi | Điều phải giữ lại |
+| Legacy usage in old code | Migration direction | What must be preserved |
 | --- | --- | --- |
-| `QueryMethodEvaluationContextProvider` | `QueryMethodValueEvaluationContextAccessor` tạo `ValueEvaluationContextProvider` | Metadata tham số, giá trị argument, environment và extensions |
-| `ExtensionAwareQueryMethodEvaluationContextProvider` | Accessor với nguồn bean factory hoặc provider phù hợp | Các extension ứng dụng thực sự cần |
-| Reactive query-method provider cũ | Hạ tầng accessor/provider hỗ trợ reactive | Việc lấy context trong reactive flow |
-| `SpelQueryContext` và `SpelEvaluator` | `ValueExpressionQueryRewriter` và evaluator tương ứng | Query sau rewrite và quan hệ giữa biểu thức với bind value |
-| Hook nhận query-method provider cũ | Chữ ký mới nhận `EvaluationContextProvider` hoặc `ValueExpressionDelegate`, tùy hook | Phân biệt cấu hình factory với điểm tạo query lookup strategy |
-| `SpELExpressionParameterValueProvider` | `ValueExpressionParameterValueProvider` | Mapping parameter, cách đánh giá và chuyển kiểu |
+| `QueryMethodEvaluationContextProvider` | `QueryMethodValueEvaluationContextAccessor` creating `ValueEvaluationContextProvider` | Parameter metadata, argument values, environment, and extensions |
+| `ExtensionAwareQueryMethodEvaluationContextProvider` | Accessor with appropriate bean factory or provider source | The extensions the application actually needs |
+| Legacy reactive query-method providers | Reactive-aware accessor/provider infrastructure | Context retrieval inside reactive flows |
+| `SpelQueryContext` and `SpelEvaluator` | `ValueExpressionQueryRewriter` and corresponding evaluator | Rewritten query and mapping between expressions and bound values |
+| Hooks accepting legacy query-method providers | New signatures taking `EvaluationContextProvider` or `ValueExpressionDelegate`, depending on the hook | Distinguishing factory configuration from query lookup strategy creation |
+| `SpELExpressionParameterValueProvider` | `ValueExpressionParameterValueProvider` | Parameter mapping, evaluation behavior, and type conversion |
 
-Đây là bảng trách nhiệm, không phải quy tắc tìm-thay tên lớp một lần cho toàn dự án. Một API cũ có thể được tách thành nhiều bước mới; các kiểu cùng có tên “provider” có thể nằm ở các tầng khác nhau.
+This is a responsibility table, not a one-shot project-wide find-and-replace rule for class names. One legacy API may split into multiple new steps; types sharing the word "provider" may sit at different layers.
 
-Ví dụ, factory setter mới nhận `org.springframework.data.spel.EvaluationContextProvider`, còn API đánh giá value expression dùng `org.springframework.data.expression.ValueEvaluationContextProvider`. Hai interface không phải hai tên viết khác nhau của cùng một kiểu.
+For example, the new factory setter takes `org.springframework.data.spel.EvaluationContextProvider`, whereas the value expression evaluation API uses `org.springframework.data.expression.ValueEvaluationContextProvider`. The two interfaces are not two spellings of the same type.
 
-## 5. Chuyển parser: giữ đúng cú pháp đầu vào
+## 5. Migrating the parser: preserve input syntax
 
-### 5.1. SpEL thuần và template không có cùng đầu vào
+### 5.1. Raw SpEL and templates do not share the same input format
 
-Với parser SpEL trực tiếp:
+With the direct SpEL parser:
 
 ```java
 Expression oldExpression = spelParser.parseExpression("#code");
 ```
 
-Với value-expression parser:
+With the value-expression parser:
 
 ```java
 ValueExpression newExpression = valueParser.parse("#{#code}");
 ```
 
-Nếu đưa nguyên chuỗi `#code` vào parser mới, chuỗi không có phần đánh dấu template có thể được xử lý như literal. Chương trình khi đó có thể trả lại `#code` thay vì giá trị biến mà không phát sinh lỗi cú pháp. Vì vậy kiểm chứng phải so sánh kết quả, không chỉ xác nhận “không ném exception”.
+If you pass the raw string `#code` into the new parser, a string lacking template delimiters may be treated as a literal. The program can then return `#code` instead of the variable's value without raising a syntax error. Verification must therefore assert actual output values, not merely "does not throw an exception."
 
-Đối với đoạn mã cũ đã dùng template parser context, đầu vào có thể vốn đã chứa `#{...}`. Cần xem đường parse thực tế trước khi thêm dấu ngoặc; không bọc mọi chuỗi một cách máy móc.
+For legacy code that already used a template parser context, the input may already contain `#{...}`. Inspect the actual parse path before adding delimiters; do not wrap every string mechanically.
 
-### 5.2. Khởi tạo parser theo mốc API
+### 5.2. Instantiating the parser by API milestone
 
-Dạng cấu hình parser được dùng với API từ 3.3:
+Parser setup usable with the API since 3.3:
 
 ```java
 import org.springframework.data.expression.ValueExpressionParser;
@@ -133,17 +133,17 @@ ValueExpressionParser parser =
         ValueExpressionParser.create(SpelExpressionParser::new);
 ```
 
-Từ 3.4 có thêm dạng tiện ích:
+Since 3.4, a convenience overload is available:
 
 ```java
 ValueExpressionParser parser = ValueExpressionParser.create();
 ```
 
-Cả hai cùng phục vụ việc tạo parser nhưng không có cùng mốc xuất hiện. Khi thư viện cần giữ baseline 3.3, không sao chép overload không tham số từ ví dụ thuộc dòng mới hơn.
+Both create a parser, but they do not share the same introduction milestone. When a library must maintain a 3.3 baseline, do not copy the zero-argument overload from examples targeting a newer line.
 
-### 5.3. Ví dụ đầy đủ: ghép cấu hình với biến của lần đánh giá
+### 5.3. Complete example: combining configuration with per-evaluation variables
 
-Lớp sau minh họa API có trên dòng 3.5.x và dùng dạng khởi tạo parser đã có từ 3.3:
+The following class illustrates the API on the 3.5.x line and uses the parser factory available since 3.3:
 
 ```java
 import java.util.Objects;
@@ -183,7 +183,7 @@ public final class CodeLabelEvaluator {
 }
 ```
 
-Cách tạo dữ liệu minh họa:
+Setting up sample data:
 
 ```java
 import java.util.Map;
@@ -199,46 +199,46 @@ String first = evaluator.evaluate("P-204");
 String second = evaluator.evaluate("P-205");
 ```
 
-Kết quả mong muốn:
+Expected output:
 
 ```text
 first  = sku-P-204
 second = sku-P-205
 ```
 
-Biểu thức được parse một lần khi tạo evaluator. Biến `code` được đưa vào context riêng cho từng lần đánh giá. Environment được truyền tường minh, nên việc lấy cấu hình không phụ thuộc một nguồn cấu hình ngầm do utility tự tạo.
+The expression is parsed once when constructing the evaluator. The `code` variable is placed into a separate context for each evaluation. Environment is passed explicitly, so configuration lookup does not depend on an implicit configuration source invented by the utility.
 
-Ví dụ không đăng ký bean resolver hay security extension. Việc một ứng dụng dùng thêm `@beanName`, tenant hoặc principal cần cấu hình context tương ứng; parser mới không tự cấp các đối tượng đó chỉ vì cú pháp hợp lệ.
+The example registers no bean resolver or security extension. If an application also uses `@beanName`, tenant, or principal, the corresponding context setup is required; the new parser does not supply those objects merely because the syntax is valid.
 
-## 6. Chuyển context cho query method
+## 6. Migrating query method contexts
 
-### 6.1. Mô hình cũ
+### 6.1. Legacy model
 
-Trong mã tích hợp cũ, có thể gặp ý tưởng sau:
+In older integration code, you might encounter this pattern:
 
 ```java
-// Minh họa API cũ; không dùng đoạn này làm mã đích cho Commons 4.0.
+// Illustrates the old API; do not use this snippet as target code for Commons 4.0.
 EvaluationContext context = oldProvider.getEvaluationContext(
         queryMethod.getParameters(), argumentValues);
 ```
 
-Provider nhận cả metadata tham số và giá trị của lần gọi để tạo context. Nếu utility cũ gọi parser SpEL trực tiếp, kết quả context này được truyền cho `Expression.getValue(...)`.
+The provider received both parameter metadata and invocation values to build the context. If the old utility called the SpEL parser directly, the resulting context was passed to `Expression.getValue(...)`.
 
-Điều quan trọng là context không chỉ chứa một object bất kỳ. Nó có thể còn chứa biến đặt tên theo metadata của query method và dữ liệu do extension cung cấp.
+Importantly, the context does not hold just a single arbitrary object. It can also contain variables named from query method metadata and data supplied by extensions.
 
-### 6.2. Mô hình mới tách thành hai bước
+### 6.2. New model splits into two steps
 
 ```text
-Metadata của một query method
-  -> accessor tạo provider phù hợp với Parameters
-     -> provider nhận argument của lần gọi
+Metadata of a query method
+  -> accessor creates a provider matching Parameters
+     -> provider receives invocation arguments
         -> ValueEvaluationContext
            -> ValueExpression.evaluate(context)
 ```
 
-`QueryMethodValueEvaluationContextAccessor` là factory tạo provider theo `Parameters`. Các constructor cho phép sử dụng environment, application context, bean factory hoặc evaluation-context provider tùy nhu cầu. [QueryMethodValueEvaluationContextAccessor, Commons 3.5](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
+`QueryMethodValueEvaluationContextAccessor` is a factory that creates a provider for `Parameters`. Constructors allow using an environment, application context, bean factory, or evaluation-context provider as needed. [QueryMethodValueEvaluationContextAccessor, Commons 3.5](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
 
-Ví dụ adapter dùng cho một query method cụ thể:
+Example adapter for a specific query method:
 
 ```java
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -279,37 +279,37 @@ public final class FirstArgumentEvaluator {
 }
 ```
 
-`QueryMethod` trong ví dụ do hạ tầng module cung cấp. Adapter yêu cầu phương thức có argument đầu tiên và mảng giá trị tương ứng đúng metadata của phương thức đó. Nó chỉ minh họa đánh giá argument, chưa bind vào query hay gọi database.
+`QueryMethod` in the example is provided by the module's infrastructure. The adapter requires the method to have a first argument and the value array to match that method's metadata. It only illustrates argument evaluation, without binding into a query or calling a database.
 
-Provider đã tạo được gắn với metadata tham số đã chọn. Không dùng cùng một instance adapter cho mọi phương thức chỉ vì biểu thức `#{[0]}` giống nhau. Nếu hai phương thức có tham số đặc biệt hoặc biến đặt tên khác nhau, context được tạo có thể không tương đương.
+The created provider is tied to the chosen parameter metadata. Do not reuse the same adapter instance across different methods merely because the `#{[0]}` expression looks identical. If two methods have special parameters or different named variables, the generated contexts may not be equivalent.
 
-### 6.3. Tránh mất environment và extensions khi dùng default
+### 6.3. Avoid losing environment and extensions when using defaults
 
-`QueryMethodValueEvaluationContextAccessor.create()` tạo accessor với `StandardEnvironment` và provider không có extension. Nó hữu ích cho trường hợp mặc định nhưng không tương đương việc lấy đầy đủ environment và bean factory của ứng dụng đang chạy.
+`QueryMethodValueEvaluationContextAccessor.create()` creates an accessor with `StandardEnvironment` and a provider without extensions. It is convenient for default cases, but it is not equivalent to obtaining the full environment and bean factory of the running application.
 
-Nếu mã cũ đọc cấu hình từ application context hoặc dùng security extension, thay nó bằng một default accessor có thể làm mất hành vi mà vẫn biên dịch. Trong tình huống đó, truyền environment và nguồn extension tương ứng rõ ràng hơn việc dựa vào mặc định.
+If legacy code read configuration from the application context or used security extensions, replacing it with a default accessor can silently lose behavior while still compiling. In that situation, passing the environment and corresponding extension source explicitly is clearer than relying on defaults.
 
-`ValueEvaluationContextProvider` mới trả về `ValueEvaluationContext`, không phải `EvaluationContext` của Spring Framework. Không ép kiểu trực tiếp để làm compiler im lặng; cần truyền wrapper cho value expression hoặc truy cập đúng thành phần SpEL khi thực sự có nhu cầu. [ValueEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/expression/ValueEvaluationContextProvider.html).
+The new `ValueEvaluationContextProvider` returns `ValueEvaluationContext`, not Spring Framework's `EvaluationContext`. Do not force a cast to silence the compiler; pass the wrapper to value expressions or access the specific SpEL component only when genuinely required. [ValueEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/expression/ValueEvaluationContextProvider.html).
 
-## 7. Chuyển bộ xử lý biểu thức trong query
+## 7. Migrating query expression processors
 
-### 7.1. Trách nhiệm vẫn gồm rewrite và evaluate
+### 7.1. Responsibilities still include rewriting and evaluation
 
-Mã dùng `SpelQueryContext` trước đây thường thực hiện hai công việc:
+Code previously using `SpelQueryContext` typically performed two jobs:
 
-1. Tìm biểu thức trong query và thay bằng các bind variable.
-2. Đánh giá biểu thức với argument/context để có giá trị cho các biến đó.
+1. Find expressions in the query and replace them with bind variables.
+2. Evaluate expressions with arguments/context to obtain values for those variables.
 
-Với `ValueExpressionQueryRewriter`, hai công việc này vẫn cần được nối với phần bind của module. Tên mới phản ánh khả năng xử lý value expressions, không phải một bộ thực thi SQL hoặc một cơ chế chuyển đổi toàn bộ query giữa các store.
+With `ValueExpressionQueryRewriter`, these two tasks still need to connect to the module's binding layer. The new name reflects value expression processing, not an SQL executor or a mechanism that translates entire queries across stores.
 
-Ví dụ hạ tầng theo API 3.5.x:
+Infrastructure example per the 3.5.x API:
 
 ```java
 import java.util.Map;
 import org.springframework.data.expression.ValueExpressionParser;
 import org.springframework.data.repository.query.ValueExpressionQueryRewriter;
 
-// parser, accessor, queryMethod và argumentValues do lớp tích hợp chuẩn bị.
+// parser, accessor, queryMethod, and argumentValues are prepared by the integration layer.
 ValueExpressionQueryRewriter.EvaluatingValueExpressionQueryRewriter rewriter =
         ValueExpressionQueryRewriter.of(
                 parser,
@@ -325,39 +325,39 @@ ValueExpressionQueryRewriter.QueryExpressionEvaluator evaluator =
 Map<String, Object> expressionBindings = evaluator.evaluate(argumentValues);
 ```
 
-Đoạn mã minh họa cách chuẩn bị evaluator; query và các tên `expr_...` chỉ phục vụ ví dụ tích hợp. Module phải đưa query đã rewrite cùng các giá trị tương ứng vào bộ bind thực tế. Không đưa nguyên query còn marker biểu thức xuống driver rồi kỳ vọng driver hiểu SpEL.
+This snippet illustrates preparing the evaluator; the query and `expr_...` names only serve the integration example. The module must pass both the rewritten query and the corresponding values into the actual binder. Do not send a raw query still containing expression markers to a driver and expect the driver to understand SpEL.
 
-Javadoc của rewriter mô tả cả `ParsedQuery`, evaluator và các hàm tạo tên/replacement cho bind variable. [ValueExpressionQueryRewriter](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/ValueExpressionQueryRewriter.html).
+The rewriter Javadoc describes `ParsedQuery`, the evaluator, and functions generating bind variable names/replacements. [ValueExpressionQueryRewriter](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/ValueExpressionQueryRewriter.html).
 
-### 7.2. Vai trò của ValueExpressionDelegate
+### 7.2. Role of ValueExpressionDelegate
 
-Trong các điểm mở rộng mới, có thể gặp `ValueExpressionDelegate` thay cho việc truyền riêng parser và query-method provider. Delegate cung cấp parser cùng factory tạo context; phương thức `createValueContextProvider(parameters)` tạo provider cho một bộ metadata tham số cụ thể. [ValueExpressionDelegate](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/ValueExpressionDelegate.html).
+In newer extension points, you may encounter `ValueExpressionDelegate` instead of passing a parser and query-method provider separately. The delegate provides both the parser and a context-provider factory; `createValueContextProvider(parameters)` creates a provider for a specific set of parameter metadata. [ValueExpressionDelegate](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/query/ValueExpressionDelegate.html).
 
-Nếu framework đã truyền delegate vào một hook, nên xem nó là nguồn cấu hình của điểm tích hợp đó. Tự tạo parser hoặc accessor mặc định khác có thể bỏ mất lựa chọn parser, environment hay context đã được framework chuẩn bị.
+When the framework passes a delegate into a hook, treat it as that integration point's configuration source. Constructing a different default parser or accessor yourself can drop the parser, environment, or context choices prepared by the framework.
 
-Không nhầm lớp Commons này với một query rewriter riêng của module chỉ có nhiệm vụ chỉnh văn bản query. Cùng có chữ “rewrite” chưa đủ để kết luận hai API có cùng hợp đồng.
+Do not confuse this Commons class with a module-specific query rewriter whose sole job is editing query text. Sharing the word "rewrite" is not enough to conclude the two APIs share the same contract.
 
-## 8. Factory hook: cùng tên phương thức nhưng khác chữ ký
+## 8. Factory hooks: same method name, different signature
 
-Trong dòng chuyển đổi 3.4, có các cặp API như:
+In the 3.4 transition line, API pairs appear such as:
 
-| Điểm mở rộng | Chữ ký cũ | Hướng chữ ký mới |
+| Extension point | Old signature | New signature direction |
 | --- | --- | --- |
 | Factory setter | `setEvaluationContextProvider(QueryMethodEvaluationContextProvider)` | `setEvaluationContextProvider(EvaluationContextProvider)` |
-| Factory bean tạo provider mặc định | `createDefaultQueryMethodEvaluationContextProvider(...)` | `createDefaultEvaluationContextProvider(...)` |
-| Factory tạo query lookup strategy | `getQueryLookupStrategy(Key, QueryMethodEvaluationContextProvider)` | `getQueryLookupStrategy(Key, ValueExpressionDelegate)` |
+| Factory bean creating default provider | `createDefaultQueryMethodEvaluationContextProvider(...)` | `createDefaultEvaluationContextProvider(...)` |
+| Factory creating query lookup strategy | `getQueryLookupStrategy(Key, QueryMethodEvaluationContextProvider)` | `getQueryLookupStrategy(Key, ValueExpressionDelegate)` |
 
-Các thay đổi được liệt kê trong [Deprecated API của Commons 3.4](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/deprecated-list.html). Setter mới của factory dùng `org.springframework.data.spel.EvaluationContextProvider`; kiểu này tạo context SpEL nền tảng và khác với value-context provider ở lớp đánh giá. [EvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/spel/EvaluationContextProvider.html).
+These changes are listed in [Commons 3.4 Deprecated API](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/deprecated-list.html). The factory's new setter takes `org.springframework.data.spel.EvaluationContextProvider`; this type creates the underlying SpEL context and differs from the value-context provider at the evaluation layer. [EvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/spel/EvaluationContextProvider.html).
 
-Khi sửa subclass, giữ `@Override` để compiler phát hiện việc framework đã đổi điểm mở rộng. Một phương thức tình cờ giữ tên cũ nhưng không còn override đúng hook có thể trở thành phương thức không bao giờ được hạ tầng gọi.
+When updating subclasses, keep `@Override` so the compiler catches when the framework changes an extension point. A method that happens to keep an old name yet no longer overrides the intended hook can become dead code never invoked by the infrastructure.
 
-Đừng truyền `null` chỉ để vượt qua một overload không còn phù hợp. Hãy xác định hook cần provider tầng nào, default của phiên bản đích là gì và phần tùy biến cũ có còn được bảo toàn hay không.
+Do not pass `null` merely to get past an overload that no longer fits. Determine which layer's provider the hook expects, what the target version's default is, and whether previous customizations are still preserved.
 
-## 9. Đánh giá reactive không phải ép về đồng bộ
+## 9. Reactive evaluation must not be forced synchronous
 
-API reactive mới có `ReactiveValueEvaluationContextProvider` với `getEvaluationContextLater(...)` trả về `Mono<ValueEvaluationContext>`. Interface này xuất hiện từ 3.4. [ReactiveValueEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/expression/ReactiveValueEvaluationContextProvider.html).
+The new reactive API has `ReactiveValueEvaluationContextProvider` with `getEvaluationContextLater(...)` returning `Mono<ValueEvaluationContext>`. This interface has been available since 3.4. [ReactiveValueEvaluationContextProvider](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/expression/ReactiveValueEvaluationContextProvider.html).
 
-Một helper minh họa giữ việc lấy context trong flow:
+An illustrative helper keeping context retrieval inside the reactive flow:
 
 ```java
 import org.springframework.data.expression.ReactiveValueEvaluationContextProvider;
@@ -380,84 +380,84 @@ public static Mono<String> evaluateText(
 }
 ```
 
-Helper cố ý biểu diễn kết quả null bằng `Mono.empty()`. Đây là hợp đồng của ví dụ, không phải quy tắc rằng null trong một query phải làm truy vấn biến mất hoặc được bỏ qua.
+The helper intentionally represents a null result as `Mono.empty()`. That is this example's contract, not a rule that null inside a query makes a query disappear or get skipped.
 
-Không gọi `.block()` để chuyển API reactive thành kiểu context cũ chỉ cho dễ thay thế. Cũng không tạo context theo người dùng một lần lúc khởi tạo singleton rồi dùng lại cho mọi subscription. Việc accessor hỗ trợ reactive còn phụ thuộc provider nền tảng được cấu hình; đổi tên lớp không tự tạo tích hợp với nguồn context reactive của ứng dụng.
+Do not call `.block()` to turn the reactive API into an old-style context just for an easy swap. Nor should you build a user-specific context once during singleton initialization and reuse it across every subscription. Whether an accessor supports reactive flow still depends on the configured underlying provider; renaming classes does not automatically create integration with the application's reactive context source.
 
-## 10. API mới không mở rộng đồng đều mọi khả năng của store
+## 10. New APIs do not uniformly expand every store's capabilities
 
-Thay đổi parser/context ở Commons không làm mọi annotation mapping, query language hoặc module store nhận cùng cú pháp.
+Parser/context changes in Commons do not make every mapping annotation, query language, or store module accept the same syntax.
 
-| Giả định khi nâng cấp | Điều phải xác nhận |
+| Upgrade assumption | What must be verified |
 | --- | --- |
-| Có `ValueExpressionParser` nên mọi `@Query` nhận `${...}` | Parser của đúng module và phiên bản có tích hợp dạng đó không? |
-| Query SpEL cũ giữ nguyên là đủ | Context biến, nguồn environment và giá trị bind có còn tương đương không? |
-| Có API mới nên được dùng mọi bean trong context | Bean resolver/extension thực tế được cấu hình thế nào? |
-| Query đọc chạy được nên count query cũng đúng | Predicate và context của query đếm có nhất quán không? |
-| Đã đổi evaluator nên projection, sort và paging tự thích nghi | Query và mapping kết quả của store hỗ trợ gì? |
-| Lấy username bằng biểu thức là đã có auditing | Auditing và đường lưu/cập nhật thực tế có được tích hợp riêng không? |
+| Having `ValueExpressionParser` means every `@Query` accepts `${...}` | Does the exact module and version parser integrate that form? |
+| Keeping old SpEL queries unchanged is enough | Are context variables, environment sources, and bound values still equivalent? |
+| Having the new API allows using any bean in context | How are bean resolvers/extensions actually configured? |
+| Read query works so count query is also right | Are predicates and contexts consistent for the count query? |
+| Swapping evaluators means projections, sort, and paging adapt automatically | What do the store's query and result mapping support? |
+| Reading username via expression gives auditing | Are auditing and actual save/update paths integrated separately? |
 
-Cú pháp bind vẫn phải theo module: một dạng biểu thức bắt đầu bằng `:#{...}` trong SQL không được suy thành dạng `?#{...}` của một query JSON. Việc nâng API đánh giá không phải lý do đổi mọi marker trong annotation.
+Bind syntax must still follow the module: an expression starting with `:#{...}` in SQL must not be turned into `?#{...}` from a JSON query. Upgrading the evaluation API is not a reason to change every marker in annotations.
 
-Số phiên bản artifact giữa các module cũng không nhất thiết giống nhau. Chọn tập dependency tương thích theo nền tảng quản lý dependency của ứng dụng; không ép mọi artifact Spring Data về cùng một số chỉ vì muốn đồng bộ Commons.
+Artifact version numbers across modules are not necessarily identical either. Select compatible dependency sets via your application's dependency management platform; do not force every Spring Data artifact to the same version number merely to match Commons.
 
-## 11. Một quy trình chuyển đổi có thể kiểm chứng
+## 11. A verifiable migration process
 
-### 11.1. Ghi nhận hợp đồng hiện tại
+### 11.1. Document the current contract
 
-Trước khi thay API trong một dự án thực tế, xác định:
+Before replacing APIs in a real project, identify:
 
-- Phiên bản Commons, Spring Framework và module store đang được giải quyết ở build/runtime.
-- Mã chỉ khai báo annotation hay trực tiếp gọi parser, provider và factory hook.
-- Chuỗi đầu vào là SpEL thuần, template, placeholder hay query có marker bind.
-- Context đến từ environment, argument, root object, biến đặt tên hay extension nào.
-- Kiểu kết quả và chính sách cho null, thiếu cấu hình, thiếu biến.
+- Versions of Commons, Spring Framework, and store modules resolved at build/runtime.
+- Whether code only declares annotations or directly calls parsers, providers, and factory hooks.
+- Whether input strings are raw SpEL, templates, placeholders, or queries with bind markers.
+- Which environment, arguments, root objects, named variables, or extensions the context comes from.
+- Result types and policies for null, missing config, and missing variables.
 
-Đây là công việc khảo sát khi thực hiện migration ứng dụng, không phải lý do tự sửa dependency trong một bài học về API.
+This is the discovery work needed when migrating an application, not a reason to alter dependencies arbitrarily in an API lesson.
 
-### 11.2. Chuyển theo trách nhiệm
+### 11.2. Migrate by responsibility
 
-Một thứ tự thực hành hợp lý:
+A sensible execution order:
 
-1. Chọn baseline đích và đối chiếu Javadoc đúng phiên bản.
-2. Chuyển parser cùng định dạng chuỗi biểu thức tương ứng.
-3. Chuyển context/provider, bảo toàn environment và các extension cần thiết.
-4. Chuyển query rewriter và việc đưa kết quả vào bind parameters.
-5. Chuyển factory hook hoặc constructor của module store đang tùy biến.
-6. Kiểm chứng kết quả nghiệp vụ trước khi loại bỏ adapter cũ.
+1. Choose the target baseline and check version-matched Javadocs.
+2. Migrate the parser along with the corresponding expression string format.
+3. Migrate contexts/providers, preserving environment and needed extensions.
+4. Migrate the query rewriter and how results feed into bind parameters.
+5. Migrate factory hooks or constructors of customized store modules.
+6. Verify business outcomes before removing old adapters.
 
-Nếu thư viện phải hỗ trợ nhiều dòng Spring Data, có thể tách adapter theo baseline hoặc tạo các bản phát hành phù hợp. Không mặc định một file bytecode tham chiếu trực tiếp API đã bị loại bỏ vẫn chạy được trên cả hai major chỉ vì đặt nhánh `if` quanh một lời gọi.
+If a library must support multiple Spring Data lines, separate adapters by baseline or ship appropriate releases. Do not assume a single bytecode file directly referencing removed APIs will still run on both major versions merely by wrapping a call in an `if` branch.
 
-### 11.3. Phân biệt biên dịch, liên kết và hành vi
+### 11.3. Distinguishing compile, linkage, and behavioral issues
 
-| Dấu hiệu | Nhóm vấn đề cần xem |
+| Symptom | Issue category to check |
 | --- | --- |
-| `cannot find symbol` | API không có trong dependency biên dịch hoặc import không đúng |
-| `NoSuchMethodError` | Dependency runtime khác với chữ ký được dùng khi biên dịch |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Còn tham chiếu đến kiểu không có trên classpath runtime |
-| Override không còn hợp lệ | Hook đã đổi chữ ký hoặc đổi kiểu tham số |
-| Trả lại nguyên `#code` | Chuỗi SpEL thuần bị xử lý như literal theo API mới |
-| Placeholder không dùng cấu hình ứng dụng | Environment bị thay bằng nguồn mặc định hoặc không được truyền đúng |
-| Không tìm thấy principal/hàm tùy biến | Context bị mất extension hoặc khởi tạo sai tầng |
-| Giá trị từ lần gọi trước xuất hiện lại | Lưu nhầm context hoặc kết quả đánh giá vào trạng thái dùng chung |
+| `cannot find symbol` | API absent from compile dependency or wrong import |
+| `NoSuchMethodError` | Runtime dependency differs from signature used at compile time |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Still referencing a type missing from runtime classpath |
+| Override no longer valid | Hook changed signature or parameter types |
+| Returns literal `#code` | Raw SpEL string treated as a literal under the new API |
+| Placeholder ignores application config | Environment replaced by a default source or not passed properly |
+| Custom helper or principal not found | Context lost extensions or was initialized at the wrong layer |
+| Value from prior call reappears | Context or evaluation result mistakenly stored in shared state |
 
-Xóa cảnh báo deprecated không phải cách xử lý các lỗi này. Đồng thời, một lần biên dịch thành công chưa đủ chứng minh bind value, kiểu kết quả hoặc dữ liệu theo người dùng vẫn đúng.
+Deleting deprecation warnings is not how to fix these errors. At the same time, a clean compile does not prove bound values, result types, or per-user data remain accurate.
 
-## 12. Các tình huống thực hành nên kiểm chứng
+## 12. Practice scenarios to verify
 
-Với ví dụ `CodeLabelEvaluator`, có thể xác định các kỳ vọng sau:
+With the `CodeLabelEvaluator` example, you can establish these expectations:
 
-| Tình huống | Kết quả hoặc hợp đồng mong muốn |
+| Scenario | Expected result or contract |
 | --- | --- |
 | Prefix `sku`, code `P-204` | `sku-P-204` |
-| Cùng evaluator, code tiếp theo `P-205` | `sku-P-205`, không giữ code cũ |
-| Không có prefix ở bất kỳ nguồn property nào | Dùng fallback `product` trong biểu thức |
-| Code chứa ký tự `#{...}` | Được giữ là dữ liệu của biến, không tự đánh giá lần hai |
-| Thiếu biến mà biểu thức bắt buộc dùng | Xử lý theo chính sách lỗi/null đã công bố |
-| Biểu thức cho kiểu khác String | Bị từ chối theo hợp đồng lớp ví dụ |
+| Same evaluator, next code `P-205` | `sku-P-205`, no stale code retained |
+| No prefix in any property source | Uses fallback `product` in the expression |
+| Code contains `#{...}` characters | Kept as variable data, not evaluated a second time |
+| Variable required by expression is missing | Handled per published error/null policy |
+| Expression yields a non-String type | Rejected per the example class contract |
 
-Với phần tích hợp repository, cần bổ sung tình huống biến đặt tên từ metadata phương thức, argument thay đổi, extension được cấp đúng phạm vi và dữ liệu bind tới query cuối cùng. Nếu ứng dụng dùng phân trang hoặc reactive, kiểm chứng các đường đó riêng theo khả năng store.
+For repository integration, add scenarios with named variables from method metadata, changing arguments, properly scoped extensions, and data bound into the final query. If the application uses paging or reactive execution, verify those paths separately according to store capabilities.
 
-Biểu thức nên đến từ nguồn tin cậy như mã ứng dụng hoặc cấu hình do ứng dụng quản lý. Khi chuyển sang context mới, không mở rộng quyền truy cập chỉ để một biểu thức từ nguồn không xác định chạy được. Giữ dữ liệu người dùng ở vai trò giá trị argument và giữ phạm vi context đúng nhu cầu.
+Expressions should come from trusted sources such as application code or application-managed configuration. When moving to a new context, do not broaden access permissions just to let an expression from an unknown source run. Keep user data in the role of argument values and scope contexts to actual needs.
 
-Khi học hoặc nâng cấp, hãy đọc đồng thời tên kiểu, chữ ký phương thức, mục `Since` và ghi chú deprecation của đúng phiên bản. Một chuyển đổi hoàn chỉnh phải bảo toàn được chuỗi biểu thức, nguồn context, kiểu kết quả và cách bind vào store; thay tên API chỉ là một phần của công việc đó.
+When studying or upgrading, read type names, method signatures, `Since` tags, and deprecation notes together for the exact version. A complete migration preserves expression strings, context sources, result types, and store binding behavior; renaming APIs is only part of that work.

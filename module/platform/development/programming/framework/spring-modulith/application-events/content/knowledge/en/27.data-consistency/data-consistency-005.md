@@ -1,146 +1,146 @@
-# Độ trễ đồng bộ
+# Synchronization lag
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua sự kiện để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Khi một module phát event và module khác xử lý sau đó, dữ liệu ở hai nơi có thể tạm thời khác nhau. Khoảng thời gian từ lúc sự thật nghiệp vụ được ghi nhận đến lúc các consumer cập nhật xong dữ liệu của mình được gọi là **độ trễ đồng bộ**.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help modules communicate through events to reduce coupling and protect business boundaries. When one module publishes an event and another module processes it later, data in the two places may temporarily differ. The time elapsed from when the business fact is recorded until consumers finish updating their own data is called **synchronization lag**.
 
-Độ trễ này là đặc tính tự nhiên của kiến trúc bất đồng bộ và nhất quán cuối cùng. Nó trở thành vấn đề khi vượt quá thời gian mà nghiệp vụ chấp nhận, không được quan sát hoặc khiến người dùng hiểu sai trạng thái. Thiết kế tốt cần xác định dữ liệu nào có thể tạm thời cũ, giới hạn thời gian chấp nhận, đo được độ trễ ở từng chặng và có cách phục hồi khi consumer bị chậm hoặc thất bại.
+This lag is a natural characteristic of asynchronous and eventual consistency architectures. It becomes a problem when it exceeds what the business tolerates, goes unobserved, or causes users to misinterpret state. A sound design must determine which data can temporarily be stale, bound acceptable lag, measure latency at each stage, and provide recovery when consumers are slow or fail.
 
-## 1. Độ trễ đồng bộ là gì?
+## 1. What is synchronization lag?
 
-Giả sử khách hàng đặt hàng. Module Orders commit trạng thái đơn hàng là CONFIRMED và phát OrderConfirmed. Module Inventory nhận event để cập nhật nhu cầu giữ hàng; module Analytics cập nhật báo cáo; module Notification gửi thông báo. Các module này không nhất thiết cập nhật dữ liệu trong cùng transaction hoặc cùng thời điểm.
+Suppose a customer places an order. The Orders module commits the order status as CONFIRMED and publishes OrderConfirmed. The Inventory module receives the event to update reservation demand; the Analytics module updates reports; the Notification module sends a notification. These modules do not necessarily update their data in the same transaction or at the same time.
 
-Trong khoảng thời gian giữa các lần cập nhật, hệ thống có thể quan sát những trạng thái khác nhau:
+In the interval between updates, the system may observe different states:
 
-- Orders đã hiển thị đơn hàng CONFIRMED.
-- Inventory chưa nhận được event nên chưa hiển thị reservation.
-- Analytics vẫn tính số liệu trước khi đơn hàng được xác nhận.
-- Notification chưa gửi thông báo cho khách hàng.
+- Orders already shows the order as CONFIRMED.
+- Inventory has not yet received the event, so it does not yet show the reservation.
+- Analytics still computes metrics from before the order was confirmed.
+- Notification has not yet sent the notification to the customer.
 
-Độ trễ đồng bộ là thời gian một thay đổi cần để lan đến một đích đọc hoặc consumer cụ thể. Không có một con số duy nhất cho toàn hệ thống; mỗi projection, listener hoặc downstream có độ trễ riêng.
+Synchronization lag is the time a change takes to propagate to a specific read target or consumer. There is no single number for the entire system; each projection, listener, or downstream has its own lag.
 
-Có thể phân biệt các mốc:
+You can distinguish these milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| occurredAt | Thời điểm sự thật nghiệp vụ xảy ra |
-| committedAt | Thời điểm transaction sở hữu dữ liệu commit |
-| publishedAt | Thời điểm event được đưa vào cơ chế giao nhận |
-| receivedAt | Thời điểm consumer nhận event |
-| processedAt | Thời điểm consumer hoàn tất cập nhật |
-| visibleAt | Thời điểm dữ liệu mới có thể được truy vấn từ đích đọc |
+| occurredAt | Time when the business fact occurred |
+| committedAt | Time when the data-owning transaction committed |
+| publishedAt | Time when the event entered the delivery mechanism |
+| receivedAt | Time when the consumer received the event |
+| processedAt | Time when the consumer completed the update |
+| visibleAt | Time when the new data can be queried from the read target |
 
-Độ trễ end-to-end của một consumer có thể được tính từ committedAt đến visibleAt. Nếu cần đo riêng thời gian chờ trước khi consumer nhận event, dùng receivedAt trừ publishedAt. Thời gian xử lý của consumer là processedAt trừ receivedAt. Cần thống nhất định nghĩa metric để các nhóm không so sánh những khoảng thời gian khác nhau.
+A consumer's end-to-end lag can be measured from committedAt to visibleAt. To measure waiting time before the consumer receives the event separately, use receivedAt minus publishedAt. Consumer processing time is processedAt minus receivedAt. Agree on metric definitions so teams do not compare incompatible intervals.
 
-Timestamp giữa các máy có thể lệch. Khi tính latency xuyên hệ thống, đồng bộ đồng hồ và theo dõi clock skew; với queue, tuổi của message cũ nhất và thời gian giữa các mốc trong cùng một tiến trình thường đáng tin cậy hơn việc chỉ trừ hai timestamp không được đồng bộ.
+Timestamps across machines can skew. When calculating latency across systems, synchronize clocks and monitor clock skew; for queues, the age of the oldest message and elapsed times within a single process are often more reliable than subtracting two unsynchronized timestamps.
 
-## 2. Vì sao độ trễ xuất hiện?
+## 2. Why does lag occur?
 
-Một event có thể phải đi qua nhiều chặng trước khi dữ liệu đích được cập nhật. Mỗi chặng thêm thời gian chờ và khả năng phát sinh lỗi.
+An event may pass through multiple stages before target data is updated. Each stage adds waiting time and potential failure points.
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Listener chạy bất đồng bộ nên chỉ bắt đầu sau khi transaction nghiệp vụ commit.
-- Executor hoặc broker có backlog vì tốc độ phát event cao hơn tốc độ xử lý.
-- Consumer xử lý chậm do truy vấn database, lock, gọi API hoặc xử lý payload lớn.
-- Retry và backoff làm event thất bại được xử lý muộn hơn.
-- Network, broker hoặc database tạm thời mất kết nối.
-- Consumer được scale về 0, restart hoặc triển khai phiên bản mới.
-- Một partition hoặc aggregate có tải nóng khiến các event khác phải chờ.
-- Projection cần nhiều bước tổng hợp trước khi dữ liệu có thể truy vấn.
-- Hệ thống đích giới hạn quota hoặc rate của API.
+- Listeners run asynchronously and start only after the business transaction commits.
+- Executors or brokers build up backlog because event emission outpaces processing speed.
+- Consumers process slowly due to database queries, locks, API calls, or large payloads.
+- Retries and backoff delay failed events so they are processed later.
+- Networks, brokers, or databases experience temporary disconnections.
+- Consumers scale to zero, restart, or deploy new versions.
+- A hot partition or aggregate causes other events to wait behind it.
+- Projections require multi-step aggregation before data becomes queryable.
+- Target systems enforce API quotas or rate limits.
 
-Độ trễ không nhất thiết là lỗi. Một báo cáo phân tích cập nhật mỗi vài phút có thể hoàn toàn phù hợp với nghiệp vụ. Ngược lại, tồn kho hiển thị sai trong lúc người dùng đặt hàng có thể gây oversell và cần kiểm soát chặt hơn.
+Lag is not necessarily a bug. An analytical report updating every few minutes may suit business needs completely. Conversely, inaccurate inventory displayed while users place orders can cause overselling and requires tighter control.
 
-## 3. Phân biệt nhất quán mạnh và nhất quán cuối cùng
+## 3. Distinguishing strong consistency and eventual consistency
 
-**Nhất quán mạnh** yêu cầu các lần đọc sau một lần ghi nhìn thấy kết quả đã commit theo semantics của hệ thống. Trong một database và một transaction boundary, đây thường là lựa chọn phù hợp cho các quy tắc cần quyết định ngay, ví dụ kiểm tra số lượng tồn kho trước khi xác nhận giữ hàng.
+**Strong consistency** requires reads after a write to observe the committed outcome under system semantics. Within a single database and transaction boundary, this is usually the right choice for rules requiring immediate decisions, such as checking stock availability before confirming a reservation.
 
-**Nhất quán cuối cùng** cho phép các bản sao hoặc projection cập nhật lệch thời điểm, nhưng nếu không có thêm lỗi và event được xử lý thành công thì chúng sẽ hội tụ về cùng trạng thái. Đây là mô hình phổ biến khi dùng application events để đồng bộ giữa các module hoặc dịch vụ.
+**Eventual consistency** allows replicas or projections to update at different times, yet if no further failures occur and events succeed, they converge to the same state. This is the common model when using application events to synchronize across modules or services.
 
-Không nên cố làm mọi dữ liệu nhất quán mạnh. Việc đồng bộ bắt buộc qua nhiều dịch vụ có thể làm tăng latency, giảm khả năng chịu lỗi và tạo phụ thuộc thời gian chạy. Thay vào đó, hãy phân loại theo yêu cầu nghiệp vụ:
+Do not try to make every piece of data strongly consistent. Mandatory synchronous coordination across many services increases latency, reduces fault tolerance, and creates runtime coupling. Instead, classify by business requirement:
 
-| Loại dữ liệu | Mức nhất quán thường phù hợp | Lý do |
+| Data category | Typical consistency level | Reason |
 |---|---|---|
-| Số dư có thể chi tiêu | Mạnh trong ranh giới sở hữu | Tránh chi tiêu vượt số dư |
-| Reservation tồn kho | Mạnh tại module Inventory | Tránh giữ cùng một đơn vị hàng nhiều lần |
-| Trạng thái hiển thị của đơn hàng | Có thể eventual với trạng thái đang xử lý rõ | Giao diện có thể cập nhật khi event đến |
-| Dashboard phân tích | Eventual với độ trễ được công bố | Người dùng chấp nhận dữ liệu gần thời gian thực |
-| Email/thông báo | Bất đồng bộ | Không cần chặn transaction đặt hàng |
-| Search index | Eventual | Có thể xây dựng lại từ nguồn dữ liệu chính |
+| Spendable balance | Strong within owning boundary | Prevent spending beyond balance |
+| Inventory reservation | Strong within Inventory module | Prevent reserving the same unit multiple times |
+| Displayed order status | Can be eventual with clear in-progress state | UI can update when the event arrives |
+| Analytics dashboard | Eventual with stated lag | Users accept near-real-time data |
+| Email/notifications | Asynchronous | No need to block the ordering transaction |
+| Search index | Eventual | Can be rebuilt from the primary data source |
 
-Nguồn dữ liệu sở hữu domain phải là nơi quyết định quy tắc nghiệp vụ. Projection hoặc read model có thể chậm hơn và không nên trở thành nguồn quyết định cuối cùng cho thao tác cần tính đúng đắn tức thời.
+The domain-owning data source must be where business rules are decided. Projections or read models can lag and should not become the final decision source for operations requiring immediate correctness.
 
-## 4. Đặt ngân sách độ trễ theo nghiệp vụ
+## 4. Setting a lag budget based on business needs
 
-Không có một ngưỡng latency phù hợp cho mọi event. Hãy xác định **staleness budget** cho từng consumer: dữ liệu đích được phép cũ tối đa bao lâu trước khi gây ảnh hưởng đến người dùng hoặc nghiệp vụ.
+No single latency threshold fits every event. Define a **staleness budget** per consumer: how stale target data is allowed to be before impacting users or business outcomes.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Luồng | Ngân sách độ trễ giả định | Khi vượt ngưỡng |
+| Flow | Hypothetical lag budget | When threshold is exceeded |
 |---|---:|---|
-| Cập nhật trạng thái đơn trong màn hình theo dõi | 2 giây | Hiển thị đang cập nhật và cảnh báo nếu kéo dài |
-| Cập nhật search index | 30 giây | Cho phép tìm kiếm chậm cập nhật, theo dõi backlog |
-| Dashboard vận hành | 2 phút | Hiển thị thời điểm dữ liệu được làm mới |
-| Báo cáo phân tích tổng hợp | 15 phút | Đánh dấu dữ liệu chưa cập nhật đủ kỳ |
-| Gửi email xác nhận | 1 phút | Retry và cảnh báo nếu notification bị kẹt |
+| Order status update in tracking screen | 2 seconds | Show updating indicator and alert if prolonged |
+| Search index update | 30 seconds | Allow delayed search indexing, monitor backlog |
+| Operations dashboard | 2 minutes | Display data refresh timestamp |
+| Aggregated analytics report | 15 minutes | Mark data as incomplete for the period |
+| Confirmation email delivery | 1 minute | Retry and alert if notifications are stuck |
 
-Đây là số liệu minh họa, không phải mặc định của Spring Modulith. Ngân sách thực tế cần được thống nhất với chủ sở hữu nghiệp vụ và đo trên workload production.
+These are illustrative numbers, not Spring Modulith defaults. Actual budgets must be agreed with business owners and measured on production workloads.
 
-Nên xác định ít nhất ba ngưỡng:
+Define at least three thresholds:
 
-- **Target:** mức độ trễ bình thường mong muốn.
-- **Warning:** ngưỡng cần điều tra vì có nguy cơ vượt cam kết.
-- **Critical:** ngưỡng vi phạm SLO hoặc có thể gây sai quyết định nghiệp vụ.
+- **Target:** normal desired lag level.
+- **Warning:** threshold requiring investigation because SLO breach is at risk.
+- **Critical:** threshold violating the SLO or risking incorrect business decisions.
 
-Đừng chỉ đặt ngưỡng theo latency trung bình. p95, p99 và tuổi của event cũ nhất thường phản ánh trải nghiệm xấu và backlog kéo dài tốt hơn.
+Do not set thresholds on average latency alone. p95, p99, and oldest event age typically capture poor experience and sustained backlogs much better.
 
-## 5. Đo độ trễ ở từng chặng
+## 5. Measuring lag at each stage
 
-Một metric end-to-end cho biết người dùng đang chờ bao lâu, nhưng chưa chỉ ra nơi gây chậm. Hãy đo riêng từng chặng:
+An end-to-end metric tells you how long users wait, but not where slowness originates. Measure each stage separately:
 
-1. Transaction commit đến publication được ghi nhận.
-2. Publication được ghi nhận đến khi listener bắt đầu.
-3. Listener bắt đầu đến khi xử lý hoàn tất.
-4. Adapter gửi message đến broker xác nhận.
-5. Broker nhận message đến consumer nhận.
-6. Consumer nhận đến khi projection commit.
-7. Projection commit đến khi dữ liệu có thể đọc từ query path.
+1. Transaction commit to publication recorded.
+2. Publication recorded to listener execution start.
+3. Listener start to processing completion.
+4. Adapter sending message to broker acknowledgement.
+5. Broker receipt to consumer receipt.
+6. Consumer receipt to projection commit.
+7. Projection commit to data becoming readable from the query path.
 
-Với mỗi event, nên mang metadata truy vết phù hợp như eventId, correlationId, causationId, eventType và occurredAt. Consumer có thể ghi receivedAt và processedAt trong log hoặc metric. Không cần ghi toàn bộ payload vào log.
+Each event should carry appropriate tracing metadata such as eventId, correlationId, causationId, eventType, and occurredAt. Consumers can log or record receivedAt and processedAt in metrics. There is no need to log full payloads.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Event publish rate | Đo tốc độ phát event |
-| Event processing rate | Đo tốc độ consumer hoàn tất |
-| Publication backlog | Số publication chưa hoàn tất |
-| Oldest publication age | Tuổi của publication cũ nhất |
-| Consumer lag | Mức chậm của consumer so với nguồn message |
-| Processing latency p50/p95/p99 | Phân bố thời gian xử lý |
-| Retry count/rate | Phát hiện lỗi và xử lý lặp |
-| Projection freshness | Thời điểm dữ liệu đích được cập nhật gần nhất |
-| Failed/dead-letter count | Message không thể xử lý tự động |
+| Event publish rate | Measure rate of event emission |
+| Event processing rate | Measure rate of consumer completion |
+| Publication backlog | Number of incomplete publications |
+| Oldest publication age | Age of the oldest pending publication |
+| Consumer lag | Consumer delay relative to the message source |
+| Processing latency p50/p95/p99 | Distribution of processing duration |
+| Retry count/rate | Detect failures and repeated processing |
+| Projection freshness | Timestamp when target data was last updated |
+| Failed/dead-letter count | Messages that cannot be processed automatically |
 
-Đối với projection được cập nhật liên tục, có thể lưu lastProcessedAt hoặc watermark theo consumer. Watermark nên thể hiện đến event/sequence nào đã được xử lý; chỉ lưu timestamp có thể không đủ nếu event đến sai thứ tự hoặc timestamp bị lệch.
+For continuously updated projections, you can store lastProcessedAt or a watermark per consumer. The watermark should represent up to which event/sequence has been processed; storing only a timestamp may be insufficient if events arrive out of order or clocks skew.
 
-## 6. Publication Registry và độ trễ listener trong Spring Modulith
+## 6. Publication Registry and listener lag in Spring Modulith
 
-Spring Modulith cung cấp Event Publication Registry để theo dõi việc giao application event đến các listener. Registry ghi nhận publication và trạng thái xử lý để ứng dụng có thể quan sát các publication chưa hoàn tất và phục hồi theo cấu hình lưu trữ phù hợp.
+Spring Modulith provides the Event Publication Registry to track delivery of application events to listeners. The registry records publications and processing status so the application can observe incomplete publications and recover them according to the configured store.
 
-Khi listener xử lý chậm hoặc thất bại, publication có thể vẫn ở trạng thái chưa hoàn tất. Đây là tín hiệu quan trọng để đo độ trễ trong phạm vi ứng dụng.
+When a listener processes slowly or fails, the publication can remain incomplete. This is an important signal for measuring lag within the application boundary.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Event Publication Registry theo dõi publication đến listener của ứng dụng.
-- Executor queue giữ các task bất đồng bộ đang chờ chạy.
-- Broker queue giữ message cho consumer bên ngoài.
-- Projection store giữ dữ liệu đọc đã được cập nhật.
+- Event Publication Registry tracks publications to application listeners.
+- Executor queue holds asynchronous tasks waiting to run.
+- Broker queue holds messages for external consumers.
+- Projection store holds updated read data.
 
-Một publication được đánh dấu hoàn tất khi listener tương ứng đã xử lý xong theo cơ chế registry; điều đó không có nghĩa mọi projection, broker consumer hoặc hệ thống ngoài đã đồng bộ. Hãy đo riêng từng ranh giới.
+A publication is marked complete when the corresponding listener finishes according to registry mechanics; that does not mean every projection, broker consumer, or external system is synchronized. Measure each boundary separately.
 
-Nếu dùng listener sau commit, event chỉ được xử lý sau khi transaction nghiệp vụ commit. Đây là cách tránh để listener phản ứng với thay đổi chưa commit. Tuy nhiên, listener sau commit thông thường không tự tạo bảo đảm lưu trữ bền vững cho mọi trường hợp process crash. Khi cần phục hồi publication sau restart, hãy cấu hình publication registry và persistence phù hợp với phiên bản Spring Modulith đang sử dụng.
+When using an after-commit listener, the event is processed only after the business transaction commits. This avoids having listeners react to uncommitted changes. However, a standard after-commit listener does not automatically guarantee durable storage across all process crash scenarios. When publication recovery after restart is required, configure the publication registry and persistence suited to the Spring Modulith version in use.
 
-Ví dụ listener xử lý event sau commit:
+Example listener handling an event after commit:
 
 ~~~java
 @Component
@@ -162,123 +162,123 @@ class OrderProjectionListener {
 }
 ~~~
 
-Ví dụ minh họa thời điểm listener chạy sau khi transaction commit. Nếu listener cần chạy bất đồng bộ, cần cấu hình cơ chế async và transaction cho phần cập nhật projection phù hợp. Không giả định exception từ listener sau commit có thể rollback transaction nghiệp vụ đã hoàn tất.
+This example illustrates when a listener runs after transaction commit. If the listener needs to run asynchronously, configure async execution and an appropriate transaction for the projection update. Do not assume an exception from an after-commit listener can roll back the already-completed business transaction.
 
-## 7. Đảm bảo publication không bị mất giữa commit và xử lý
+## 7. Preventing lost publications between commit and processing
 
-Một rủi ro quan trọng là transaction nghiệp vụ đã commit nhưng tiến trình dừng trước khi event được xử lý. Nếu chỉ dùng cơ chế callback sau commit trong bộ nhớ, event có thể không được xử lý sau khi process restart.
+A major risk is that the business transaction commits, but the process stops before the event is handled. If you rely solely on an in-memory after-commit callback, the event may never be processed after a process restart.
 
-Với Spring Modulith, Event Publication Registry được thiết kế để ghi nhận publication theo transaction boundary và theo dõi trạng thái listener. Hãy dùng persistence implementation được hỗ trợ và xác minh registry tham gia đúng transaction manager với dữ liệu nghiệp vụ khi yêu cầu tính nguyên tử.
+With Spring Modulith, the Event Publication Registry is designed to record publications aligned with transaction boundaries and track listener state. Use a supported persistence implementation and verify the registry participates in the same transaction manager as the business data when atomicity is required.
 
-Với message gửi ra broker hoặc hệ thống bên ngoài, transactional outbox là một lựa chọn phổ biến: ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng transaction, sau đó relay gửi message. Outbox giúp tránh dual-write giữa database và broker. Relay có thể gửi lặp khi không biết broker đã nhận hay chưa, nên consumer vẫn cần idempotency.
+For messages sent to a broker or external system, the transactional outbox is a common option: write the business change and an outbox record in the same transaction, then have a relay send the message. Outbox avoids dual writes between database and broker. Because the relay may resend when unsure whether the broker received a message, consumers still require idempotency.
 
-Không nhầm publication registry với outbox tích hợp broker. Registry phục vụ việc theo dõi publication của application event đến listener; outbox là mẫu lưu ý định phát message ra một transport. Hai cơ chế có thể xuất hiện trong cùng kiến trúc nhưng bảo vệ những chặng khác nhau.
+Do not confuse the publication registry with a broker-integrated outbox. The registry tracks application event publications to listeners; an outbox is a pattern for persisting intent to emit messages over a transport. Both mechanisms may coexist in the same architecture while protecting different stages.
 
-## 8. Xử lý read-after-write trong giao diện và API
+## 8. Handling read-after-write in UIs and APIs
 
-Một trải nghiệm thường gây nhầm lẫn là người dùng vừa ghi dữ liệu thành công nhưng đọc từ projection lại thấy giá trị cũ. Ví dụ, người dùng xác nhận đơn hàng, API trả về thành công, nhưng màn hình danh sách vẫn hiển thị PENDING vì read model chưa nhận event.
+A common source of confusion occurs when a user writes data successfully, yet immediately reads a projection and sees old values. For instance, the user confirms an order, the API returns success, but the list view still shows PENDING because the read model has not received the event yet.
 
-Có một số cách xử lý:
+Several approaches handle this:
 
-**Trả trạng thái từ nguồn sở hữu.** Sau khi command thành công, API có thể trả về trạng thái đã commit từ module sở hữu thay vì đọc ngay từ projection eventual.
+**Return state from the owning source.** After a command succeeds, the API can return the committed state from the owning module instead of reading immediately from an eventual projection.
 
-**Hiển thị trạng thái đang cập nhật.** Giao diện cho biết đơn đã được xác nhận và các dữ liệu liên quan đang đồng bộ. Có thể hiển thị thời điểm cập nhật cuối cùng.
+**Display an updating status.** The UI indicates the order is confirmed and related data is synchronizing. It can also show the last-updated timestamp.
 
-**Read-your-writes.** Gắn version hoặc sequence của thay đổi vào response. Khi client đọc lại, query path có thể chờ projection đạt ít nhất version đó trong một khoảng thời gian có giới hạn; nếu chưa đạt, trả về trạng thái pending hoặc dùng nguồn đọc phù hợp.
+**Read-your-writes.** Attach the change's version or sequence to the response. When the client reads back, the query path can wait for the projection to reach at least that version within a bounded window; if not yet reached, return a pending status or use an appropriate read source.
 
-**Đọc từ primary khi cần.** Với thao tác quan trọng, query có thể đọc từ nguồn dữ liệu sở hữu thay vì read replica hoặc projection đang trễ.
+**Read from primary when needed.** For critical operations, queries can read from the owning data source instead of a lagging read replica or projection.
 
-**Polling hoặc push update.** Client có thể polling theo order ID hoặc nhận cập nhật qua WebSocket/SSE. Cần giới hạn tần suất và có timeout để tránh tạo tải không cần thiết.
+**Polling or push updates.** Clients can poll by order ID or receive updates via WebSocket/SSE. Rate-limit polling and enforce timeouts to avoid unnecessary load.
 
-Không nên trả một trạng thái “đã hoàn tất” nếu chỉ mới ghi nhận yêu cầu. Hãy phân biệt request accepted, nghiệp vụ committed và downstream projection synchronized.
+Do not return a "completed" status if the system has only accepted the request. Distinguish request accepted, business committed, and downstream projection synchronized.
 
-## 9. Read model và CQRS
+## 9. Read models and CQRS
 
-Trong CQRS, write model sở hữu quy tắc nghiệp vụ và nhận command; read model được cập nhật từ event để tối ưu truy vấn. Read model thường eventual consistent vì được cập nhật bất đồng bộ.
+In CQRS, the write model owns business rules and handles commands; the read model is updated from events to optimize queries. Read models are typically eventually consistent because they update asynchronously.
 
-Mỗi projection nên có:
+Each projection should define:
 
-- Nguồn event và loại event mà nó tiêu thụ.
-- Định danh projection và consumer.
-- Quy tắc áp dụng event và cách xử lý trùng.
-- Version hoặc sequence để phát hiện event cũ/sai thứ tự.
-- Watermark hoặc lastProcessedPosition.
-- Ngân sách độ trễ và cách hiển thị freshness.
-- Quy trình rebuild hoặc replay khi projection hỏng.
+- The event source and event types it consumes.
+- Projection and consumer identifiers.
+- Event application rules and duplicate handling.
+- Version or sequence to detect stale or out-of-order events.
+- Watermark or lastProcessedPosition.
+- Lag budget and how freshness is displayed.
+- Rebuild or replay procedure if the projection becomes corrupted.
 
-Nếu projection được cập nhật bằng cách cộng dồn, event trùng có thể làm số liệu tăng hai lần. Dùng event ID đã xử lý hoặc version theo aggregate để bảo vệ phép cập nhật. Với snapshot event, có thể chỉ áp dụng phiên bản mới hơn; với delta event, cần bảo đảm không bỏ qua sequence ở giữa.
+If a projection updates via accumulation, duplicate events can double-count values. Use processed event IDs or per-aggregate versions to guard updates. With snapshot events, you can apply only newer versions; with delta events, ensure intermediate sequences are not skipped.
 
-Một projection có thể phục hồi bằng cách replay event từ nguồn lưu trữ hoặc tái tạo từ dữ liệu sở hữu. Cần xác định rõ event retention có đủ dài để rebuild hay không; publication registry không mặc nhiên là kho lưu lịch sử event vô thời hạn.
+A projection can recover by replaying events from durable storage or reconstructing from authoritative data. Verify whether event retention is long enough to rebuild; the publication registry is not by default an unbounded event history store.
 
-## 10. Thứ tự event và độ trễ theo aggregate
+## 10. Event ordering and per-aggregate lag
 
-Độ trễ đồng bộ có thể trở nên khó xử lý khi event đến sai thứ tự. Ví dụ OrderShipped đến consumer trước OrderConfirmed do retry, nhiều consumer hoặc nhiều partition. Nếu projection áp dụng ngay event mới hơn rồi nhận event cũ, dữ liệu có thể bị lùi trạng thái.
+Synchronization lag becomes harder to handle when events arrive out of order. For instance, OrderShipped reaches a consumer before OrderConfirmed due to retries, multiple consumers, or multiple partitions. If a projection blindly applies the newer event and later receives the older one, data can regress.
 
-Cách kiểm soát:
+Control techniques:
 
-- Gắn sequence/version tăng dần theo aggregate.
-- Áp dụng event theo thứ tự trong phạm vi aggregate nếu nghiệp vụ yêu cầu.
-- Bỏ qua event có version nhỏ hơn hoặc bằng version đã áp dụng khi semantics cho phép.
-- Phát hiện khoảng trống sequence và chờ, retry hoặc đối soát.
-- Không dựa hoàn toàn vào timestamp để suy ra thứ tự.
-- Giới hạn phạm vi tuần tự hóa để không làm giảm throughput toàn hệ thống.
+- Attach a monotonically increasing sequence/version per aggregate.
+- Apply events in order within an aggregate scope when business rules require it.
+- Ignore events with version less than or equal to the applied version when semantics permit.
+- Detect sequence gaps and wait, retry, or reconcile.
+- Do not rely solely on timestamps to infer order.
+- Limit serialization scope so overall system throughput is not degraded.
 
-Không phải mọi event đều cần thứ tự toàn cục. Thường chỉ cần bảo đảm thứ tự theo orderId, accountId hoặc aggregate ID liên quan. Điều này cho phép xử lý song song giữa các aggregate khác nhau.
+Not all events need global ordering. Usually ordering is only needed per orderId, accountId, or relevant aggregate ID. This enables parallel processing across distinct aggregates.
 
-## 11. Retry, backoff và backlog
+## 11. Retries, backoff, and backlog
 
-Khi consumer thất bại, retry có thể kéo dài thời gian đồng bộ. Retry tức thì có thể tạo vòng lặp nóng, làm tăng tải lên database hoặc dịch vụ đang gặp sự cố.
+When a consumer fails, retries can extend synchronization time. Immediate retries can create hot loops, adding load to a struggling database or service.
 
-Chính sách retry nên phân loại lỗi:
+Retry policies should classify errors:
 
-- Lỗi tạm thời như timeout, mất kết nối hoặc rate limit: retry với exponential backoff và jitter.
-- Lỗi dữ liệu hoặc schema không hợp lệ: cách ly để điều tra, không retry vô hạn.
-- Lỗi nghiệp vụ không thể tự phục hồi: phát event kết quả thất bại hoặc chuyển sang xử lý thủ công.
-- Lỗi cấu hình/quyền truy cập: cảnh báo rõ và tránh retry dày đặc.
+- Transient errors such as timeouts, connection drops, or rate limits: retry with exponential backoff and jitter.
+- Invalid data or schema errors: quarantine for investigation rather than retrying endlessly.
+- Unrecoverable business errors: emit a failure outcome event or route to manual handling.
+- Configuration/permission errors: alert clearly and avoid aggressive retries.
 
-Theo dõi backlog cùng oldest event age. Backlog lớn nhưng đang giảm có thể ít nghiêm trọng hơn backlog nhỏ nhưng tuổi event cũ nhất tiếp tục tăng. Khi downstream phục hồi, cần giới hạn tốc độ replay để tránh tạo đợt tải đột biến.
+Monitor backlog alongside oldest event age. A large backlog that is shrinking may be less severe than a small backlog whose oldest event keeps aging. When downstream recovers, rate-limit replay to avoid sudden load spikes.
 
-Consumer cần idempotent vì một event có thể được gửi lại sau khi xử lý thành công nhưng acknowledgement bị mất. Với thay đổi database, ghi event ID đã xử lý bằng unique constraint trong cùng transaction với projection update. Với API ngoài, dùng idempotency key nếu dịch vụ hỗ trợ.
+Consumers must be idempotent because an event may be redelivered after succeeding if the acknowledgement was lost. For database updates, record the processed event ID with a unique constraint in the same transaction as the projection update. For external APIs, use an idempotency key if the service supports it.
 
-## 12. Đối soát và sửa sai khi dữ liệu không hội tụ
+## 12. Reconciliation and repair when data fails to converge
 
-Retry không giải quyết mọi trường hợp. Có thể một event bị mất do lỗi cấu hình cũ, projection có bug hoặc dữ liệu bị sửa thủ công. Cần quy trình reconciliation để so sánh nguồn sở hữu với read model và phát hiện sai lệch.
+Retries do not solve every problem. An event might be lost due to an old configuration error, a projection might have a bug, or data might have been edited manually. A reconciliation process is needed to compare the authoritative source against read models and detect discrepancies.
 
-Một quy trình đối soát có thể:
+A reconciliation workflow can:
 
-1. Chọn tập dữ liệu hoặc khoảng thời gian cần kiểm tra.
-2. Đọc trạng thái từ nguồn sở hữu.
-3. Đọc projection tương ứng.
-4. So sánh theo business ID và version.
-5. Phân loại sai lệch: projection chậm, thiếu event, xử lý trùng hoặc logic projection sai.
-6. Sửa bằng replay, rebuild hoặc lệnh repair có kiểm soát.
-7. Ghi audit về số bản ghi đã sửa và kết quả.
+1. Select the dataset or time range to inspect.
+2. Read state from the authoritative source.
+3. Read the corresponding projection.
+4. Compare by business ID and version.
+5. Classify discrepancies: slow projection, missing event, duplicate processing, or faulty projection logic.
+6. Repair via controlled replay, rebuild, or repair commands.
+7. Audit the number of repaired records and outcomes.
 
-Không sửa dữ liệu domain trực tiếp từ projection chỉ để hai nơi trông giống nhau. Nguồn sở hữu domain quyết định sự thật; projection được xây dựng lại hoặc cập nhật theo quy tắc đã định.
+Do not edit domain source data directly to match a projection just so the two places look identical. The owning domain source defines truth; the projection is rebuilt or updated according to defined rules.
 
-Nếu cần replay event, hãy xác định event ID, sequence, schema version, retention và tác động phụ. Replay projection nên không gửi lại email, thu tiền hoặc thực hiện hành động bên ngoài ngoài ý muốn. Tách projection handler khỏi side effect hoặc dùng chế độ replay an toàn.
+If events must be replayed, verify event IDs, sequences, schema versions, retention, and side effects. Replaying projections must not re-send emails, recharge payments, or trigger unintended external actions. Separate projection handlers from side effects or use a safe replay mode.
 
-## 13. Khi nào cần chờ đồng bộ và khi nào không?
+## 13. When to wait for synchronization and when not to?
 
-Không nên buộc mọi request chờ tất cả listener hoàn tất. Điều này làm tăng latency và khiến availability của request phụ thuộc vào mọi consumer.
+Do not force every request to wait for all listeners to complete. Doing so increases latency and ties request availability to every consumer.
 
-Chỉ chờ khi kết quả đồng bộ là điều kiện để quyết định nghiệp vụ tiếp theo. Ví dụ, xác nhận giữ hàng cần biết module Inventory đã chấp nhận reservation hay chưa. Với email, analytics hoặc search index, thường có thể xử lý bất đồng bộ.
+Wait only when the synchronized result is a prerequisite for the next business decision. For example, confirming a reservation needs to know whether Inventory accepted it. For emails, analytics, or search indexes, asynchronous processing is usually fine.
 
-Có thể dùng bảng quyết định:
+You can use a decision table:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Approach |
 |---|---|
-| Kết quả consumer có quyết định việc command được phép thành công không? | Cân nhắc giao tiếp đồng bộ hoặc một workflow có phản hồi rõ |
-| Consumer chỉ cập nhật dữ liệu hiển thị? | Chấp nhận eventual consistency với freshness indicator |
-| Consumer gọi dịch vụ bên ngoài chậm? | Không giữ request thread; dùng async và trạng thái tiến trình |
-| Người dùng cần đọc ngay dữ liệu vừa ghi? | Dùng read-your-writes hoặc đọc từ nguồn sở hữu |
-| Event có tác dụng phụ không thể lặp? | Bắt buộc idempotency và cơ chế ghi nhận xử lý |
+| Does the consumer outcome determine whether the command may succeed? | Consider synchronous communication or a workflow with explicit feedback |
+| Does the consumer only update display data? | Accept eventual consistency with a freshness indicator |
+| Does the consumer call a slow external service? | Do not hold the request thread; use async with progress status |
+| Must the user read newly written data immediately? | Use read-your-writes or read from the owning source |
+| Does the event trigger non-repeatable side effects? | Require idempotency and processing tracking |
 
-Nếu cần phản hồi ngay nhưng công việc sẽ hoàn tất sau, API có thể trả 202 Accepted cùng process ID hoặc resource status URL. Client kiểm tra tiến trình sau đó. Không trả 200 với thông điệp “đã hoàn tất” nếu thực tế chỉ mới xếp hàng.
+If an immediate response is needed while work finishes later, the API can return 202 Accepted with a process ID or resource status URL. The client checks progress afterward. Do not return 200 with a "completed" message when work was merely queued.
 
-## 14. Ví dụ luồng đồng bộ đơn hàng
+## 14. Example order synchronization flow
 
-Giả sử Orders là nguồn sở hữu trạng thái đơn. Sau khi transaction xác nhận đơn commit, event OrderConfirmed được ghi nhận. Inventory cập nhật reservation, Search cập nhật chỉ mục và Analytics cập nhật số liệu.
+Suppose Orders owns order state. After the order-confirmation transaction commits, OrderConfirmed is recorded. Inventory updates reservations, Search updates its index, and Analytics updates metrics.
 
 ~~~mermaid
 sequenceDiagram
@@ -301,50 +301,50 @@ sequenceDiagram
     A->>A: Update report
 ~~~
 
-Client nhận trạng thái từ Orders ngay sau commit. Các projection cập nhật sau đó. Nếu Search chậm, màn hình tìm kiếm có thể chưa thấy đơn mới; màn hình chi tiết đơn vẫn có thể đọc trạng thái từ Orders hoặc hiển thị thông tin đang đồng bộ.
+The client receives status from Orders right after commit. Projections update afterward. If Search is slow, the search screen may not show the new order yet; the order detail screen can still read status from Orders or display synchronization status.
 
-Độ trễ của Inventory, Search và Analytics cần được đo riêng. Không nên đánh dấu toàn bộ quy trình đồng bộ xong chỉ vì một listener đã hoàn tất.
+Lag for Inventory, Search, and Analytics should be measured separately. Never mark the entire synchronization pipeline complete just because one listener finished.
 
-## 15. Kiểm thử độ trễ và tính nhất quán
+## 15. Testing lag and consistency
 
-Kiểm thử cần xác minh cả tính đúng đắn và thời gian hội tụ. Một test chỉ kiểm tra listener được gọi không đủ để phát hiện backlog, retry hoặc projection bị lùi version.
+Tests must verify both correctness and convergence time. A test checking only that a listener was invoked is not enough to catch backlogs, retries, or version regressions in projections.
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-- Event được xử lý ngay sau commit trong điều kiện bình thường.
-- Consumer chậm hơn tốc độ phát event.
-- Consumer tạm dừng rồi tiếp tục xử lý backlog.
-- Listener lỗi và publication được retry.
-- Ứng dụng restart khi còn publication chưa hoàn tất.
-- Event được gửi lặp sau khi consumer đã commit.
-- Event đến sai thứ tự hoặc thiếu sequence.
-- Projection rebuild từ event lịch sử.
-- Clock skew ảnh hưởng metric latency.
-- API đọc ngay sau write trong khi projection chưa cập nhật.
-- Reconciliation phát hiện và sửa projection sai lệch.
+- Events are processed promptly after commit under normal conditions.
+- Consumers run slower than event emission rate.
+- Consumers pause temporarily and then drain backlog.
+- Listener fails and the publication is retried.
+- Application restarts while incomplete publications remain.
+- Event is redelivered after the consumer already committed.
+- Events arrive out of order or with missing sequences.
+- Projection rebuilds from historical events.
+- Clock skew affecting latency metrics.
+- API reads right after write before the projection updates.
+- Reconciliation detects and repairs projection drift.
 
-Đo p50, p95, p99, oldest event age, backlog và thời gian hội tụ. Kiểm tra cả lúc tải bình thường lẫn tải đỉnh. SLO nên được đánh giá theo từng consumer, không gộp các luồng có yêu cầu khác nhau.
+Measure p50, p95, p99, oldest event age, backlog, and convergence time. Test under both normal and peak load. SLOs should be evaluated per consumer rather than lumping flows with different requirements together.
 
-## 16. Checklist thiết kế độ trễ đồng bộ
+## 16. Synchronization lag design checklist
 
-- [ ] Đã xác định nguồn sở hữu dữ liệu cho mỗi domain.
-- [ ] Đã phân loại dữ liệu cần nhất quán mạnh và eventual.
-- [ ] Đã đặt staleness budget, target và ngưỡng cảnh báo theo consumer.
-- [ ] Đã đo latency từ commit đến dữ liệu đích có thể đọc.
-- [ ] Có eventId, correlationId và metadata thời gian phù hợp.
-- [ ] Publication Registry được cấu hình bền vững khi cần phục hồi.
-- [ ] Outbox được dùng cho ý định gửi message ra broker khi cần atomic write.
-- [ ] Projection có idempotency và quy tắc version/sequence.
-- [ ] Có cách xử lý read-after-write trong API và giao diện.
-- [ ] Retry có backoff, jitter và giới hạn.
-- [ ] Có metric backlog, oldest event age và projection freshness.
-- [ ] Có reconciliation hoặc rebuild cho projection sai lệch.
-- [ ] Replay không lặp tác dụng phụ ngoài ý muốn.
-- [ ] Đã kiểm thử consumer chậm, restart, redelivery và event sai thứ tự.
-- [ ] Có cảnh báo và runbook khi vượt ngân sách độ trễ.
+- [ ] Identified the authoritative data owner for each domain.
+- [ ] Classified data requiring strong vs. eventual consistency.
+- [ ] Defined staleness budgets, targets, and alert thresholds per consumer.
+- [ ] Measured latency from commit to target data readability.
+- [ ] Included appropriate eventId, correlationId, and timing metadata.
+- [ ] Configured durable Publication Registry persistence when recovery is needed.
+- [ ] Used outbox for broker message intent when atomic write is required.
+- [ ] Implemented idempotency and version/sequence rules in projections.
+- [ ] Provided read-after-write handling in APIs and UIs.
+- [ ] Configured retries with backoff, jitter, and limits.
+- [ ] Added metrics for backlog, oldest event age, and projection freshness.
+- [ ] Built reconciliation or rebuild processes for drifted projections.
+- [ ] Ensured replay does not repeat unintended side effects.
+- [ ] Tested slow consumers, restarts, redeliveries, and out-of-order events.
+- [ ] Set alerts and runbooks for lag budget breaches.
 
-## 17. Nguyên tắc vận hành
+## 17. Operational principles
 
-Độ trễ đồng bộ cần được xem là một thuộc tính có hợp đồng của từng luồng event. Hãy quyết định dữ liệu nào được phép cũ, trong bao lâu và người dùng sẽ nhìn thấy trạng thái đó thế nào. Đo thời gian từ transaction commit đến khi dữ liệu đích thực sự có thể đọc, đồng thời theo dõi backlog, retry và tuổi event cũ nhất.
+Synchronization lag should be treated as a contractual property of each event flow. Decide which data may be stale, for how long, and how users will see that state. Measure elapsed time from transaction commit until target data is genuinely readable, while monitoring backlog, retries, and oldest event age.
 
-Trong Spring Modulith, application events và Event Publication Registry hỗ trợ giao tiếp giữa module và theo dõi publication. Với hệ thống đọc bất đồng bộ, projection cần idempotency, versioning, cơ chế rebuild và reconciliation. Khi ngân sách độ trễ, quan sát và phục hồi được thiết kế rõ, hệ thống có thể chấp nhận eventual consistency mà vẫn giữ trải nghiệm người dùng và quy tắc nghiệp vụ đáng tin cậy.
+In Spring Modulith, application events and the Event Publication Registry support inter-module communication and publication tracking. For asynchronous read systems, projections require idempotency, versioning, rebuild capability, and reconciliation. When lag budgets, observability, and recovery are cleanly designed, a system can embrace eventual consistency while maintaining a reliable user experience and trustworthy business rules.

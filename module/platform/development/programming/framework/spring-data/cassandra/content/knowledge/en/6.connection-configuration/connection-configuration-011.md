@@ -1,34 +1,34 @@
-# Nhiều keyspace, nhiều session và phân biệt các bean trong Spring Data Cassandra
+# Multiple keyspaces, multiple sessions, and bean disambiguation in Spring Data Cassandra
 
-## 1. Khi một ứng dụng cần truy cập nhiều keyspace
+## 1. When an application needs to access multiple keyspaces
 
-Giả sử một ứng dụng Spring Boot phục vụ hai nhóm chức năng:
+Suppose a Spring Boot application serves two functional domains:
 
-- **Catalog:** đọc sản phẩm từ keyspace `catalog_ks`.
-- **Billing:** ghi và tra cứu hóa đơn từ keyspace `billing_ks`.
+- **Catalog:** reads products from the `catalog_ks` keyspace.
+- **Billing:** writes and queries invoices from the `billing_ks` keyspace.
 
-Cả hai nhóm đều lưu trong Apache Cassandra. Lập trình viên muốn dùng **entity mapping**, `CassandraRepository`, `CassandraTemplate` và truy vấn CQL thông thường. Nếu tất cả repository tự động dùng cùng một session với keyspace mặc định, truy vấn có thể đi vào **sai bảng/sai keyspace**, thậm chí không khởi động được khi không tìm thấy bảng.
+Both domains store data in Apache Cassandra. Developers want to use **entity mapping**, `CassandraRepository`, `CassandraTemplate`, and standard CQL queries. If every repository automatically uses a single session with one default keyspace, queries may hit the **wrong table or keyspace**, or even fail at startup when tables cannot be found.
 
-Đây là bài học thuộc chương **Cấu hình kết nối** của **Spring Data Cassandra**: cần hiểu chính xác mối quan hệ giữa **keyspace**, **`CqlSession`**, **`CassandraTemplate`**, **Spring bean** và phạm vi quét repository, rồi chọn chiến lược có chi phí hợp lý.
+This lesson belongs to the **Connection Configuration** chapter of **Spring Data Cassandra**: you need an exact understanding of the relationships among **keyspace**, **`CqlSession`**, **`CassandraTemplate`**, **Spring beans**, and repository scan scopes, and then choose a strategy with sensible operational cost.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Giải thích một Cassandra cluster có thể chứa nhiều keyspace và một session có thể truy vấn bảng ở nhiều keyspace bằng CQL chỉ rõ tên đầy đủ.
-2. Biết khi nào nên dùng **một session** và khi nào cần tạo **nhiều session** với cấu hình độc lập.
-3. Định danh rõ các bean session/template bằng `@Bean`, `@Qualifier`, `@Primary` khi phù hợp.
-4. Liên kết từng nhóm repository với **đúng `CassandraTemplate`** và xác minh bằng test tích hợp.
-5. Nhận diện lỗi trùng bean, repository quét nhầm, sai keyspace, sai datacenter và những giới hạn về transaction, paging, consistency khi thao tác nhiều keyspace.
+1. Explain how one Cassandra cluster can host multiple keyspaces and how a single session can query tables across keyspaces using fully qualified CQL.
+2. Know when to use **one session** versus when to create **multiple sessions** with independent configurations.
+3. Explicitly identify session/template beans with `@Bean`, `@Qualifier`, and `@Primary` when appropriate.
+4. Bind each repository group to the **right `CassandraTemplate`** and verify it with integration tests.
+5. Recognize duplicate-bean errors, mis-scanned repositories, wrong keyspaces, wrong datacenters, and the limits of transactions, paging, and consistency when working across multiple keyspaces.
 
-## 2. Bốn lớp cấu hình rất dễ nhầm
+## 2. Four configuration layers that are easy to confuse
 
-| Thành phần | Chịu trách nhiệm | Không nên hiểu nhầm |
+| Component | Responsibility | Do not misunderstand as |
 | --- | --- | --- |
-| **Keyspace Cassandra** | Namespace của bảng, kiểu dữ liệu và cấu hình replication; tương tự vùng tổ chức dữ liệu ở mức schema nhưng có đặc thù Cassandra | Không phải một máy chủ riêng hoặc một kết nối TCP riêng |
-| **`CqlSession` (Java driver)** | Kết nối đến cluster, quản lý metadata, connection pools, execution profile; có thể có **default keyspace** | Mỗi keyspace không bắt buộc phải có một session |
-| **`CassandraTemplate` / `CassandraOperations`** | API Spring Data thực thi CQL và mapping đối tượng qua session/converter | Tạo thêm template không tự sửa keyspace trong các entity hoặc repository |
-| **`CassandraRepository`** | Repository domain được triển khai qua `CassandraOperations` mà Spring gắn cho nhóm repository | Interface repository tự nó không quyết định kết nối nào được dùng |
+| **Cassandra keyspace** | Namespace for tables, data types, and replication settings; analogous to schema-level data organization but with Cassandra specifics | Not a separate server or a separate TCP connection |
+| **`CqlSession` (Java driver)** | Connects to the cluster, manages metadata, connection pools, and execution profiles; may have a **default keyspace** | Every keyspace does not necessarily require its own session |
+| **`CassandraTemplate` / `CassandraOperations`** | Spring Data API executing CQL and object mapping via a session/converter | Adding another template does not automatically fix keyspaces inside entities or repositories |
+| **`CassandraRepository`** | Domain repository implemented through the `CassandraOperations` bean Spring attaches to that repository group | A repository interface by itself does not determine which connection is used |
 
-Một **Spring bean** là đối tượng được Spring quản lý. Nếu có hai bean cùng loại `CqlSession` hoặc `CassandraTemplate`, Spring không nhất thiết biết bean nào phải tiêm vào chỗ yêu cầu **một** đối tượng loại đó.
+A **Spring bean** is an object managed by Spring. When two beans of type `CqlSession` or `CassandraTemplate` exist, Spring does not inherently know which bean to inject wherever **a single** object of that type is requested.
 
 ~~~mermaid
 flowchart TB
@@ -42,15 +42,15 @@ flowchart TB
     G --> I[(billing_ks)]
 ~~~
 
-Sơ đồ minh họa **phương án hai session**. Khi cả hai keyspace cùng cluster, ta cũng có thể dùng **một session** cho các câu CQL chỉ rõ `keyspace.table`. Quyết định cuối cùng tùy cách truy cập và giới hạn vận hành.
+The diagram illustrates the **two-session approach**. When both keyspaces reside on the same cluster, you can also use **one session** for CQL statements specifying `keyspace.table`. The final choice depends on access patterns and operational constraints.
 
-## 3. Một keyspace khác một cluster như thế nào?
+## 3. How does a keyspace differ from a cluster?
 
-Trong một cluster Cassandra, có thể tạo nhiều keyspace:
+Within a single Cassandra cluster, you can create multiple keyspaces:
 
 ~~~sql
--- Chỉ minh họa trên cluster thử nghiệm có DC tên dc1.
--- Với RF = 3 cần topology/replica phù hợp.
+-- Illustrative only on a test cluster with DC named dc1.
+-- RF = 3 requires suitable topology/replicas.
 CREATE KEYSPACE catalog_ks
 WITH replication = {
   'class': 'NetworkTopologyStrategy',
@@ -76,31 +76,31 @@ CREATE TABLE billing_ks.invoices_by_id (
 );
 ~~~
 
-**`dc1` là tên datacenter giả định**, phải khớp tên thực tế Cassandra công bố. Ví dụ RF = 3 yêu cầu cluster thử nghiệm có đủ node phù hợp; với môi trường một node, hãy tạo keyspace với replication phù hợp cho bài thực hành, không sao chép nguyên RF = 3 rồi coi đó là cấu hình sẵn sàng sản xuất.
+**`dc1` is a hypothetical datacenter name** and must match the actual name reported by Cassandra. The RF = 3 example assumes a test cluster with enough nodes; on a single-node environment, create the keyspace with replication suited to your practice setup—never copy RF = 3 verbatim and assume it is production-ready.
 
-Nhận xét:
+Observations:
 
-- Hai keyspace **có thể cùng dùng một cluster và những node vật lý như nhau**.
-- Mỗi keyspace có cấu hình **replication strategy/factor** riêng, và có thể có quyền truy cập riêng.
-- Một bảng được định danh đầy đủ bởi **`keyspace.table`**; `catalog_ks.products_by_id` khác `billing_ks.products_by_id`.
-- Mỗi bảng vẫn phải thiết kế **partition key theo mẫu truy vấn**. Tách keyspace không làm truy vấn `ALLOW FILTERING` hoặc quét toàn bộ bảng trở nên hiệu quả.
-- **Keyspace khác cluster:** nếu hai nhóm dữ liệu thực sự ở **hai cluster khác nhau**, không thể dùng một session để tự động định tuyến qua cả hai cluster.
+- Two keyspaces **can share the same cluster and the same physical nodes**.
+- Each keyspace has its own **replication strategy/factor** and can have separate access permissions.
+- A table is uniquely identified by **`keyspace.table`**; `catalog_ks.products_by_id` is distinct from `billing_ks.products_by_id`.
+- Every table must still design its **partition key around query patterns**. Separating keyspaces does not make `ALLOW FILTERING` or full-table scans efficient.
+- **Keyspaces vs. clusters:** if two datasets actually live on **two different clusters**, one session cannot automatically route across both clusters.
 
-## 4. Chọn một hay nhiều session?
+## 4. Choosing one session or multiple sessions?
 
-| Tình huống | Phương án thường phù hợp | Lý do |
+| Scenario | Usually appropriate approach | Reason |
 | --- | --- | --- |
-| Cùng cluster, cùng thông tin kết nối/xác thực, thỉnh thoảng cần đọc thêm keyspace khác bằng CQL | **Một `CqlSession`**, CQL ghi rõ `keyspace.table` | Ít pool kết nối, ít tài nguyên và đơn giản hơn |
-| Cùng cluster, nhiều nhóm repository với các keyspace mặc định khác nhau | **Các template/session đặt tên rõ ràng**, hoặc một session với mapping keyspace được cấu hình và kiểm chứng theo phiên bản | Giảm nhầm lẫn phạm vi mapping và repository |
-| Hai cluster độc lập | **Nhiều `CqlSession`** | Mỗi session khám phá một cluster và có vòng đời/metadata riêng |
-| Khác account/TLS/authentication hoặc profile vận hành cần cô lập | Thường **nhiều session** | Không nên giả định một session có thể thay đổi danh tính kết nối an toàn cho từng request |
-| Một keyspace **riêng cho mỗi tenant**, số tenant lớn và thường xuyên thay đổi | **Xem lại kiến trúc trước khi tạo một session cho mỗi tenant** | Quá nhiều session làm tăng kết nối, bộ nhớ và chi phí quản lý |
+| Same cluster, same connection/auth details, occasionally reading another keyspace via CQL | **One `CqlSession`**, CQL specifying `keyspace.table` | Fewer connection pools, lower resource usage, and simpler |
+| Same cluster, multiple repository groups with different default keyspaces | **Explicitly named templates/sessions**, or one session with keyspace mapping configured and verified for your version | Reduces mapping and repository scope confusion |
+| Two independent clusters | **Multiple `CqlSession` instances** | Each session discovers one cluster and has its own lifecycle/metadata |
+| Different accounts/TLS/auth or isolated operational profiles | Usually **multiple sessions** | Never assume one session can safely switch connection identities per request |
+| **One keyspace per tenant** with many frequently changing tenants | **Re-evaluate architecture before creating one session per tenant** | Too many sessions inflate connections, memory, and management overhead |
 
-**Nguyên tắc thực hành:** `CqlSession` được thiết kế để **tái sử dụng và an toàn khi gọi đồng thời**. Một session thường có nhiều kết nối được driver quản lý. Không tạo session mới cho từng lời gọi repository, request HTTP hoặc mỗi câu CQL.
+**Practical principle:** `CqlSession` is designed to be **reused and thread-safe**. One session typically manages multiple driver-controlled connections. Never create a new session per repository call, HTTP request, or CQL statement.
 
-### 4.1. Một session có thể dùng nhiều keyspace
+### 4.1. One session can access multiple keyspaces
 
-Giả sử session đã kết nối tới cluster và có quyền đọc ở cả hai keyspace:
+Suppose a session is connected to the cluster and has read permissions on both keyspaces:
 
 ~~~java
 try (CqlSession session = CqlSession.builder()
@@ -109,8 +109,8 @@ try (CqlSession session = CqlSession.builder()
         .withKeyspace(CqlIdentifier.fromCql("catalog_ks"))
         .build()) {
 
-    // Dù default keyspace là catalog_ks,
-    // vẫn có thể đọc bảng ở billing_ks khi CQL chỉ rõ tên đầy đủ.
+    // Even though the default keyspace is catalog_ks,
+    // you can still read a table in billing_ks when CQL specifies the full name.
     PreparedStatement ps = session.prepare(
         "SELECT amount_cents, state " +
         "FROM billing_ks.invoices_by_id WHERE invoice_id = ?");
@@ -118,19 +118,19 @@ try (CqlSession session = CqlSession.builder()
 }
 ~~~
 
-Ví dụ sử dụng **Java driver 4.x**, cần import `CqlSession`, `CqlIdentifier`, `PreparedStatement`, `Row` và `InetSocketAddress`, đồng thời cung cấp biến `invoiceId`. `try-with-resources` dùng cho ví dụ **driver độc lập**; khi Spring tạo session thành bean, để Spring quản lý việc đóng session.
+This example uses **Java driver 4.x**, requiring imports for `CqlSession`, `CqlIdentifier`, `PreparedStatement`, `Row`, and `InetSocketAddress`, along with an `invoiceId` variable. `try-with-resources` is for the **standalone driver** example; when Spring manages the session as a bean, let Spring handle closing it.
 
-Đặt default keyspace thành `catalog_ks` chỉ quyết định cách hiểu những bảng **không chỉ rõ keyspace** trong CQL/mapping phù hợp. Nó **không giới hạn** session vào một namespace, nếu tài khoản có quyền và CQL chỉ rõ tên đầy đủ. Tránh thay default keyspace ở giữa các request bằng cách gửi `USE other_keyspace`: session và connection pools dùng chung khiến việc dựa vào trạng thái keyspace biến đổi gây khó dự đoán. Hãy chỉ rõ `keyspace.table` hoặc thiết kế cấu hình truy cập tách biệt.
+Setting the default keyspace to `catalog_ks` only governs how **unqualified table names** are resolved in matching CQL/mappings. It **does not lock** the session to one namespace if the account has permissions and CQL uses fully qualified names. Avoid switching the default keyspace between requests by sending `USE other_keyspace`: shared sessions and connection pools make mutable keyspace state unpredictable. Always qualify `keyspace.table` or design separate access configurations.
 
-### 4.2. Khi nào không nên cố ép một session cho mọi repository?
+### 4.2. When should you not force one session across all repositories?
 
-Repository hoạt động từ metadata mapping của entity và `CassandraOperations` được chỉ định. Nếu hai nhóm entity khai báo tên bảng **không kèm keyspace**, cả hai nhóm có thể sử dụng default keyspace giống nhau khi đặt trên cùng template/session. Đó là nguồn gây lỗi khi copy repository từ module này sang module khác.
+Repositories operate from entity mapping metadata and their assigned `CassandraOperations`. If two entity groups declare `@Table` names **without a keyspace prefix**, both groups may resolve to the same default keyspace when backed by the same template/session. That is a common bug when copying repositories between modules.
 
-Một số phiên bản Spring Data Cassandra hỗ trợ định danh keyspace qua metadata mapping hoặc cấu hình riêng; nếu dùng khả năng đó, **phải kiểm chứng trên chính phiên bản thư viện của dự án** bằng test tích hợp. Phần tiếp theo chọn phương án **hai session, hai template, hai phạm vi repository** để minh họa ranh giới rõ ràng.
+Some versions of Spring Data Cassandra support specifying keyspaces via mapping metadata or custom configuration; if you rely on such features, **verify them on your exact library version** with integration tests. The next section demonstrates **two sessions, two templates, and two repository scopes** to illustrate explicit boundaries.
 
-## 5. Mặc định Spring Boot: một session và một template
+## 5. Spring Boot default: one session and one template
 
-Với một keyspace, các thế hệ Spring Boot sử dụng nhóm cấu hình `spring.cassandra.*` có thể cấu hình:
+For a single keyspace, Spring Boot generations using `spring.cassandra.*` can configure:
 
 ~~~yaml
 spring:
@@ -142,24 +142,24 @@ spring:
     keyspace-name: catalog_ks
 ~~~
 
-Spring Boot có thể tự cấu hình hạ tầng truy cập Cassandra và repository khi dependency tương ứng tồn tại và các điều kiện auto-configuration được đáp ứng. Trong cách dùng đơn giản này, code chỉ cần inject `CassandraOperations` hoặc khai báo repository.
+Spring Boot auto-configures Cassandra access infrastructure and repositories when matching dependencies exist and auto-configuration conditions are satisfied. In this straightforward setup, application code simply injects `CassandraOperations` or declares repositories.
 
-**Khi chuyển sang nhiều session tự quản lý**, cần xem lại những auto-configuration có đang tạo session/template/repository mặc định hay không. Không nên vừa để quét tất cả repository mặc định, vừa khai báo hai nhóm `@EnableCassandraRepositories` quét chồng lên nhau. Các lựa chọn bật/tắt auto-configuration, tiền tố property và cách xây converter thay đổi theo dòng Spring Boot/Spring Data; hãy giữ một chiến lược rõ ràng cho phiên bản đang sử dụng.
+**When moving to multiple self-managed sessions**, check whether auto-configuration is still creating a default session/template/repository infrastructure. Avoid leaving default repository scanning active alongside two overlapping `@EnableCassandraRepositories` groups. Options to toggle auto-configuration, property prefixes, and converter construction differ across Spring Boot/Spring Data lines; keep one clear strategy for your running version.
 
-> Chú ý phiên bản: Spring Boot 3.x thường dùng `spring.cassandra.*`; nhiều ứng dụng Spring Boot 2.x dùng `spring.data.cassandra.*`. Những ví dụ Java phía dưới minh họa Spring Data Cassandra dùng Java driver 4.x và cần xác minh API với phiên bản project trước khi áp dụng nguyên mẫu.
+> Version note: Spring Boot 3.x typically uses `spring.cassandra.*`; many Spring Boot 2.x apps use `spring.data.cassandra.*`. The Java examples below illustrate Spring Data Cassandra with Java driver 4.x and should be verified against your project's exact version before copying verbatim.
 
-## 6. Tạo hai session và hai CassandraTemplate bằng bean có tên
+## 6. Creating two sessions and two CassandraTemplate beans by name
 
-Trong cùng một cluster thử nghiệm `dc1`, ta chủ động tạo các bean:
+Within the same `dc1` test cluster, we explicitly declare these beans:
 
-| Tên bean | Kiểu | Keyspace mặc định | Dùng cho |
+| Bean name | Type | Default keyspace | Used for |
 | --- | --- | --- | --- |
 | `catalogSession` | `CqlSession` | `catalog_ks` | Catalog |
-| `catalogTemplate` | `CassandraTemplate` | Theo `catalogSession` | Truy cập/mapping Catalog |
+| `catalogTemplate` | `CassandraTemplate` | Follows `catalogSession` | Catalog access/mapping |
 | `billingSession` | `CqlSession` | `billing_ks` | Billing |
-| `billingTemplate` | `CassandraTemplate` | Theo `billingSession` | Truy cập/mapping Billing |
+| `billingTemplate` | `CassandraTemplate` | Follows `billingSession` | Billing access/mapping |
 
-Ví dụ minh họa trong một lớp cấu hình Java:
+Illustrative example in a Java configuration class:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -173,8 +173,8 @@ import org.springframework.data.cassandra.core.CassandraTemplate;
 @Configuration(proxyBeanMethods = false)
 public class MultiKeyspaceCassandraConfig {
 
-    // Dùng chung contact point/DC vì ví dụ có hai keyspace trên một cluster.
-    // Ứng dụng thực tế nên lấy host, port, DC và keyspace từ cấu hình triển khai.
+    // Shared contact point/DC since the example has two keyspaces on one cluster.
+    // Real applications should read host, port, DC, and keyspace from deployment configuration.
     private CqlSession openSession(String keyspace) {
         return CqlSession.builder()
             .addContactPoint(new InetSocketAddress("127.0.0.1", 9042))
@@ -207,38 +207,38 @@ public class MultiKeyspaceCassandraConfig {
 }
 ~~~
 
-**Ý nghĩa:**
+**Significance:**
 
-1. `@Bean(name = "...")` đặt tên ổn định cho từng đối tượng trong Spring context.
-2. `@Qualifier("catalogSession")` ràng buộc template Catalog với session Catalog, tránh chọn nhầm session có cùng kiểu.
-3. `destroyMethod = "close"` giúp Spring đóng session khi context kết thúc.
-4. Hai session có **connection pools và metadata riêng**, dù cùng kết nối tới một cluster; đây là chi phí có thật cần cân nhắc.
-5. Ví dụ dùng constructor `CassandraTemplate(CqlSession)` cho mapping cơ bản. Nếu có **custom conversions, entity callbacks, converter, mapping context hoặc cấu hình schema phức tạp**, cần gắn đầy đủ hạ tầng mapping tương ứng cho từng template và kiểm tra tương thích với phiên bản đang dùng.
+1. `@Bean(name = "...")` gives each object a stable name in the Spring context.
+2. `@Qualifier("catalogSession")` binds the Catalog template to the Catalog session, preventing accidental selection of another session of the same type.
+3. `destroyMethod = "close"` ensures Spring closes the sessions when the context shuts down.
+4. The two sessions maintain **separate connection pools and metadata**, even though they connect to the same cluster; this is a real resource cost to weigh.
+5. The example uses `CassandraTemplate(CqlSession)` for basic mapping. If you have **custom conversions, entity callbacks, converters, custom mapping contexts, or complex schema configuration**, wire the full mapping infrastructure to each template and verify compatibility with your version.
 
-Các keyspace phải **tồn tại trước khi khởi tạo session** với `withKeyspace(...)`; tài khoản Cassandra phải có quyền tương ứng. Đoạn cấu hình trên chỉ để minh họa ranh giới bean. Với môi trường thực, không hard-code endpoint/mật khẩu; sử dụng properties/secret manager và cấu hình TLS, authentication, timeout, local DC thích hợp.
+Keyspaces must **exist before initializing sessions** with `withKeyspace(...)`, and the Cassandra account must have corresponding permissions. The snippet above only demonstrates bean boundaries. In real environments, never hardcode endpoints or passwords; use properties/secret managers and configure appropriate TLS, authentication, timeouts, and local DC.
 
-### 6.1. Tại sao không dùng @Primary cho cả hai?
+### 6.1. Why not put @Primary on both?
 
-Nếu có hai bean `CqlSession`, một chỗ inject:
+When two `CqlSession` beans exist, an injection point like:
 
 ~~~java
-// Không chỉ rõ bean nào:
+// Without specifying which bean:
 public SomeService(CqlSession session) {
     // ...
 }
 ~~~
 
-có thể gặp `NoUniqueBeanDefinitionException` khi Spring không xác định được ứng viên duy nhất. Một số cách xử lý:
+can fail with `NoUniqueBeanDefinitionException` because Spring cannot determine a unique candidate. Ways to resolve this:
 
-- **`@Qualifier("billingSession")`:** rõ ràng và phù hợp nhất khi code biết chính xác keyspace/nhóm nghiệp vụ cần dùng.
-- **`@Primary` trên đúng một bean:** chỉ hợp lý khi có một kết nối mặc định được thừa nhận rộng rãi. Inject theo loại sẽ chọn bean primary; những vị trí khác vẫn nên dùng `@Qualifier`.
-- **Inject `Map<String, CqlSession>`:** chỉ phù hợp với thành phần điều phối thật sự cần quản lý nhiều kết nối; phải xác thực tên/khóa lựa chọn trước khi sử dụng.
+- **`@Qualifier("billingSession")`:** clearest and safest whenever code knows exactly which keyspace/domain it targets.
+- **`@Primary` on a single bean:** only makes sense when there is one widely agreed default connection. Injections by type pick the primary bean; other call sites should still use `@Qualifier`.
+- **Injecting `Map<String, CqlSession>`:** only suitable for orchestrators genuinely managing multiple connections; validate lookup keys before use.
 
-Không gắn `@Primary` cho cả hai session cùng loại, không dựa vào thứ tự bean được đăng ký và không đổi tên bean ngẫu nhiên để “xử lý” lỗi injection.
+Never put `@Primary` on two sessions of the same type, never rely on bean registration order, and never rename beans randomly to "fix" injection errors.
 
-## 7. Gắn đúng repository với đúng template
+## 7. Binding each repository to the right template
 
-Giả sử các repository được tổ chức trong **hai package riêng**:
+Suppose repositories are organized into **two separate packages**:
 
 ~~~text
 com.example.catalog.repository
@@ -248,7 +248,7 @@ com.example.billing.repository
   InvoiceRepository
 ~~~
 
-Khai báo cấu hình quét repository cho từng nhóm. Hai lớp cấu hình dưới đây được đặt trong **hai tệp Java riêng**, mỗi lớp quản lý đúng package repository của mình:
+Declare repository scanning configuration for each group. The two configuration classes below live in **two separate Java files**, each managing its own repository package:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -271,23 +271,23 @@ public class BillingRepositoryConfig {
 }
 ~~~
 
-`cassandraTemplateRef` tham chiếu **tên bean của template**, không phải tên keyspace hoặc tên session. Nếu vô tình viết `cassandraTemplateRef = "billingSession"`, Spring không nhận được bean thao tác dữ liệu cần thiết cho repository.
+`cassandraTemplateRef` references **the template's bean name**, not the keyspace name or session name. If you accidentally write `cassandraTemplateRef = "billingSession"`, Spring will not receive the data-operations bean required by the repository.
 
-Các interface repository có thể trông rất giống nhau:
+The repository interfaces themselves can look very similar:
 
 ~~~java
-// Nằm trong package com.example.catalog.repository
+// Located in package com.example.catalog.repository
 public interface ProductRepository
         extends CassandraRepository<Product, UUID> {
 }
 
-// Nằm trong package com.example.billing.repository
+// Located in package com.example.billing.repository
 public interface InvoiceRepository
         extends CassandraRepository<Invoice, UUID> {
 }
 ~~~
 
-Đây là ví dụ rút gọn: cần import `CassandraRepository`, `UUID` và định nghĩa các entity `Product`/`Invoice` ánh xạ bảng thích hợp. Với entity cơ bản:
+This is a condensed example: import `CassandraRepository` and `UUID`, and define `Product`/`Invoice` entities mapped to their respective tables. Basic entity example:
 
 ~~~java
 @Table("products_by_id")
@@ -301,17 +301,17 @@ public class Product {
     @Column("price_cents")
     private Long priceCents;
 
-    // Constructors, getters/setters, equals/hashCode khi thích hợp.
+    // Constructors, getters/setters, equals/hashCode as appropriate.
 }
 ~~~
 
-Ở đây bảng được gọi tên `products_by_id` **không kèm keyspace** trong entity. Nhóm repository Catalog dùng `catalogTemplate` và session có default keyspace `catalog_ks`; tương tự nhóm Billing dùng `billing_ks`. Nếu entity ánh xạ keyspace cụ thể hoặc dùng truy vấn `@Query` có tên `keyspace.table`, phải kiểm tra chúng nhất quán với cấu hình repository.
+Here the table is named `products_by_id` **without a keyspace** on the entity. The Catalog repository group uses `catalogTemplate` and the session whose default keyspace is `catalog_ks`; likewise Billing uses `billing_ks`. If an entity specifies a keyspace explicitly or uses `@Query` with `keyspace.table`, verify it aligns with the repository configuration.
 
-**Quy tắc tránh quét trùng:** package của hai nhóm không chồng nhau, và cơ chế tự động tìm repository của Spring Boot không đăng ký lặp cùng interface với cấu hình quét thủ công. Khi dự án có nhiều module, nên dùng cấu trúc package hoặc `basePackageClasses` theo lớp marker phù hợp để tránh thay đổi package âm thầm làm lẫn phạm vi.
+**Rule to prevent overlapping scans:** keep the two groups' packages disjoint, and ensure Spring Boot's auto-discovery does not re-register the same interfaces alongside manual scan configurations. In multi-module projects, use clean package layouts or `basePackageClasses` with marker classes so package moves do not silently cross boundaries.
 
-## 8. Phân biệt bean khi dùng CassandraTemplate trong service
+## 8. Disambiguating beans when using CassandraTemplate in services
 
-Nếu service cần thực thi truy vấn bằng template, inject qua interface `CassandraOperations` và tên bean rõ ràng:
+If a service executes queries through a template, inject via `CassandraOperations` with an explicit bean name:
 
 ~~~java
 import java.util.UUID;
@@ -334,9 +334,9 @@ public class CatalogReadService {
 }
 ~~~
 
-`selectOneById(...)` minh họa thao tác ánh xạ entity theo ID; method và mapping cần phù hợp phiên bản Spring Data Cassandra. Trường hợp có bean template Catalog lẫn Billing, Spring chọn bean dựa trên **`@Qualifier`** trong constructor, không dựa vào việc tham số được đặt tên `catalogOps`.
+`selectOneById(...)` demonstrates ID-based entity lookup; method signatures and mapping must fit your Spring Data Cassandra version. When both Catalog and Billing template beans exist, Spring selects the bean based on **`@Qualifier`** in the constructor, not because the parameter is named `catalogOps`.
 
-Nếu một service thực sự cần cả hai:
+If a service genuinely needs both:
 
 ~~~java
 @Service
@@ -351,56 +351,56 @@ public class ConsolidatedService {
         this.billing = billing;
     }
 
-    // Ghép kết quả theo nghiệp vụ ở Java; Cassandra không JOIN xuyên keyspace.
+    // Combine results via business logic in Java; Cassandra does not JOIN across keyspaces.
 }
 ~~~
 
-**Lưu ý thiết kế:** nếu giao dịch nghiệp vụ cần đọc Catalog rồi ghi Billing, đây là **hai thao tác có thể thất bại độc lập**. Inject cả hai template không mang lại transaction toàn cục. Cần xử lý retry, idempotency, trạng thái trung gian và đối soát dữ liệu theo yêu cầu nghiệp vụ.
+**Design note:** if a business workflow reads Catalog and then writes Billing, those are **two operations that can fail independently**. Injecting both templates does not create a distributed transaction. Implement retries, idempotency, intermediate states, and reconciliation according to business requirements.
 
-## 9. Những sai lầm khi dùng nhiều keyspace
+## 9. Common mistakes with multiple keyspaces
 
-### 9.1. Dùng một session rồi giả định repository tự chọn keyspace
+### 9.1. Using one session and assuming repositories pick keyspaces automatically
 
-Nếu `ProductRepository` và `InvoiceRepository` cùng gắn vào một template mặc định mà entity chỉ khai báo `@Table("...")`, một hoặc cả hai có thể truy vấn **sai keyspace**. Đặt đúng tên package chưa đủ; phải ràng buộc repository với template đúng và kiểm tra query thực tế.
+If `ProductRepository` and `InvoiceRepository` bind to the same default template while entities only declare `@Table("...")`, one or both may query the **wrong keyspace**. Naming packages properly is not enough; bind repositories to the right template and verify actual queries.
 
-### 9.2. Tạo session mới sau mỗi request
+### 9.2. Creating a new session on every request
 
-Session không phải kết nối dùng một lần. Driver quản lý pool, khám phá topology và cache metadata. Tạo/đóng liên tục làm tăng chi phí kết nối, authentication, chuẩn bị statement và áp lực hạ tầng. Hãy tái sử dụng bean session do Spring quản lý.
+Sessions are not single-use connections. The driver manages pools, topology discovery, and metadata caches. Continuously opening and closing sessions inflates connection setup, authentication, statement preparation, and infrastructure pressure. Reuse Spring-managed session beans.
 
-### 9.3. Cho rằng hai keyspace có transaction hoặc JOIN như RDBMS
+### 9.3. Assuming two keyspaces support transactions or JOINs like an RDBMS
 
-CQL không hỗ trợ JOIN SQL tùy ý giữa hai bảng, kể cả cùng keyspace; ứng dụng thường **thiết kế bảng theo truy vấn** hoặc ghép dữ liệu ở tầng service. **Logged batch** không phải giao dịch ACID có isolation xuyên nhiều partition/keyspace. **LWT** có phạm vi và chi phí riêng; không tự biến hai repository thành một transaction toàn cục. Nếu cần đồng bộ nghiệp vụ giữa Catalog và Billing, hãy xác định rõ mô hình eventual consistency, workflow/saga hoặc lựa chọn cơ sở dữ liệu khác nếu yêu cầu nguyên tử bắt buộc.
+CQL does not support arbitrary SQL JOINs between tables, even within the same keyspace; applications typically use **query-driven table design** or combine data in the service layer. **Logged batches** are not ACID transactions with isolation across multiple partitions or keyspaces. **LWTs** have specific scope and cost and do not turn two repositories into a global transaction. If business synchronization between Catalog and Billing is needed, define eventual consistency models, workflows/sagas, or consider another database if strict atomicity is mandatory.
 
-### 9.4. Nghĩ session quyết định replication/consistency
+### 9.4. Thinking the session determines replication or consistency
 
-Replication strategy/factor được cấu hình ở **keyspace trên Cassandra**. Consistency level được thiết lập theo statement/execution profile hoặc chính sách driver. Session mặc định chọn keyspace nào **không tự thay đổi RF**, cũng không làm mọi truy vấn trở nên nhất quán mạnh. Khi dùng nhiều keyspace, kiểm tra consistency/timeout theo yêu cầu của từng nhóm dữ liệu.
+Replication strategy and factor are configured on **the keyspace in Cassandra**. Consistency level is configured per statement, execution profile, or driver policy. Which default keyspace a session selects **does not alter RF** or make queries strongly consistent. When using multiple keyspaces, verify consistency and timeouts against each dataset's requirements.
 
-### 9.5. Không kiểm tra paging và schema từng keyspace
+### 9.5. Ignoring per-keyspace paging and schema differences
 
-Hai repository có thể có kiểu kết quả tương tự nhưng **schema khác nhau**, mapping khác nhau, TTL khác nhau. Khi đọc nhiều trang, paging state gắn với truy vấn/điều kiện cụ thể; không dùng token trang của Catalog cho truy vấn Billing. Thao tác tổng hợp hai nguồn cần quy tắc sắp xếp, trùng lặp và lỗi từng phần riêng ở tầng ứng dụng.
+Two repositories may return similar result types while backing **different schemas**, mappings, and TTLs. When reading multiple pages, paging state belongs to a specific query and condition; never pass a Catalog page token to a Billing query. Aggregating two sources requires explicit ordering, deduplication, and partial-failure rules in the application layer.
 
-### 9.6. Không tính chi phí của nhiều session
+### 9.6. Overlooking the resource cost of multiple sessions
 
-Hai session tới cùng cluster có thể tạo **hai bộ pool kết nối và tài nguyên nền**. Với vài keyspace cố định, chi phí có thể chấp nhận để phân biệt bean rõ ràng; với hàng trăm hoặc hàng nghìn tenant, cách “mỗi tenant một session” dễ làm tăng tiêu thụ tài nguyên và độ phức tạp. Cần đánh giá nhu cầu cô lập thực sự, số lượng session và chính sách kết nối/quan sát.
+Two sessions targeting the same cluster create **two sets of connection pools and background resources**. For a few fixed keyspaces, that cost may be acceptable for clear bean separation; for hundreds or thousands of tenants, "one session per tenant" quickly inflates resource consumption and complexity. Evaluate genuine isolation requirements, session counts, and connection/observability policies.
 
-## 10. Kiểm thử đúng bean, keyspace và quyền truy cập
+## 10. Testing the right beans, keyspaces, and permissions
 
-Lỗi đa keyspace thường không xuất hiện khi chỉ test một repository bằng mock. Cần **kiểm thử tích hợp** với Cassandra thử nghiệm có đúng keyspace/bảng như cấu hình.
+Multi-keyspace bugs rarely surface in unit tests mocking a single repository. Run **integration tests** against a test Cassandra instance with the exact configured keyspaces and tables.
 
-### 10.1. Kế hoạch kiểm thử
+### 10.1. Test plan
 
-| Kiểm tra | Hành động | Dấu hiệu đạt |
+| Check | Action | Passing signal |
 | --- | --- | --- |
-| Bean wiring | Khởi động Spring context với hai session và hai template | Không có `NoUniqueBeanDefinitionException`, bean có đúng tên |
-| Default keyspace | Đọc `session.getKeyspace()` của từng bean | Catalog = `catalog_ks`, Billing = `billing_ks` |
-| Catalog repository | Ghi/đọc `Product` theo primary key | Hàng tồn tại tại `catalog_ks.products_by_id` |
-| Billing repository | Ghi/đọc `Invoice` theo primary key | Hàng tồn tại tại `billing_ks.invoices_by_id` |
-| Cô lập đường truy cập | Kiểm tra bảng tương ứng bằng CQL fully qualified | Không có dữ liệu bị ghi nhầm namespace |
-| Quyền truy cập | Dùng role tương ứng trên cluster thử nghiệm | Chỉ thao tác được trong phạm vi quyền cấp |
-| Lỗi từng phần | Mô phỏng một nhóm thao tác Billing lỗi | Catalog tiếp tục xử lý theo chính sách, Billing ghi log và xử lý retry phù hợp |
-| Đóng tài nguyên | Dừng Spring context | Session được Spring đóng, không tạo thêm session rò rỉ |
+| Bean wiring | Boot Spring context with two sessions and two templates | No `NoUniqueBeanDefinitionException`; beans have expected names |
+| Default keyspace | Read `session.getKeyspace()` on each bean | Catalog = `catalog_ks`, Billing = `billing_ks` |
+| Catalog repository | Write/read `Product` by primary key | Row exists in `catalog_ks.products_by_id` |
+| Billing repository | Write/read `Invoice` by primary key | Row exists in `billing_ks.invoices_by_id` |
+| Access isolation | Verify target tables with fully qualified CQL | No data written into the wrong namespace |
+| Permissions | Use corresponding roles on test cluster | Operations succeed only within granted permissions |
+| Partial failure | Simulate failures in a Billing operation group | Catalog continues per policy; Billing logs and retries appropriately |
+| Resource cleanup | Shut down Spring context | Sessions are closed by Spring with no session leaks |
 
-Ví dụ kiểm tra định danh session trong một test tích hợp:
+Example checking session identity in an integration test:
 
 ~~~java
 @SpringBootTest
@@ -425,56 +425,56 @@ class MultiKeyspaceWiringTest {
 }
 ~~~
 
-Đoạn test cần import JUnit 5, Spring Test, driver và static `assertEquals`. Test này chỉ chứng minh **default keyspace của session**, chưa chứng minh repository được gắn đúng template. Phải có thêm test ghi/đọc dữ liệu rồi kiểm tra **bảng được chỉ rõ keyspace** để bắt lỗi mapping hoặc quét repository.
+This test needs imports for JUnit 5, Spring Test, the driver, and static `assertEquals`. Note that it only proves **each session's default keyspace**—not yet that repositories are bound to the right templates. Add read/write tests verified via **keyspace-qualified CQL** to catch mapping or repository-scanning errors.
 
-### 10.2. Chẩn đoán nhanh các triệu chứng
+### 10.2. Quick symptom diagnostics
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 | --- | --- |
-| `NoUniqueBeanDefinitionException` cho `CqlSession` hoặc `CassandraOperations` | Có nhiều bean cùng loại, thiếu `@Qualifier`/một `@Primary` hợp lý |
-| Repository không tạo bean | Package không được quét, cấu hình repository chưa kích hoạt, hoặc quét trùng/điều kiện auto-config |
-| Repository tìm sai bảng | `cassandraTemplateRef` sai, entity mapping sai, default keyspace không đúng |
-| `unconfigured keyspace` hoặc `unconfigured table` | Keyspace/bảng chưa tồn tại, viết sai tên hoặc câu CQL dùng keyspace mặc định không như dự kiến |
-| Kết nối đầu tiên thành công, truy vấn sau đó timeout | Các node driver khám phá không thể tiếp cận, local DC sai, network hoặc cluster có vấn đề |
-| Một keyspace đọc được, keyspace khác bị `Unauthorized` | Role/privilege khác nhau hoặc session kết nối bằng tài khoản không đủ quyền |
-| Tạo nhiều session làm ứng dụng chậm/thiếu tài nguyên | Quá nhiều pool kết nối, driver metadata và luồng nền; xem lại mô hình tái sử dụng |
+| `NoUniqueBeanDefinitionException` for `CqlSession` or `CassandraOperations` | Multiple beans of the same type; missing `@Qualifier` or a sensible single `@Primary` |
+| Repository bean not created | Package not scanned, repository config inactive, or overlapping scan/auto-config conditions |
+| Repository hits the wrong table | Wrong `cassandraTemplateRef`, wrong entity mapping, wrong default keyspace |
+| `unconfigured keyspace` or `unconfigured table` | Keyspace/table not created yet, typo in name, or CQL uses an unexpected default keyspace |
+| Initial connection succeeds, subsequent queries time out | Nodes discovered by driver are unreachable, wrong local DC, network or cluster issue |
+| One keyspace reads fine, another gets `Unauthorized` | Different roles/privileges or session connected with insufficient account permissions |
+| Creating many sessions makes app slow/resource-starved | Too many connection pools, driver metadata, and background threads; revisit reuse model |
 
-## 11. Thực hành từng bước
+## 11. Step-by-step practice
 
-**Bối cảnh:** cluster Cassandra thử nghiệm có hai keyspace `catalog_ks` và `billing_ks`, các bảng `products_by_id` và `invoices_by_id` như ví dụ ở phần 3.
+**Context:** a test Cassandra cluster has two keyspaces `catalog_ks` and `billing_ks`, with tables `products_by_id` and `invoices_by_id` as in section 3.
 
-1. **Xác nhận hạ tầng:** chạy CQL truy vấn `system.local` để lấy tên datacenter; kiểm tra keyspace và quyền truy cập. Chỉ chọn RF phù hợp số node của môi trường thử nghiệm.
-2. **Kiểm tra một session:** tạo `CqlSession` với default keyspace Catalog; thực hiện truy vấn `SELECT ... FROM billing_ks.invoices_by_id WHERE invoice_id = ?` bằng statement có bind parameter. Giải thích vì sao session vẫn đọc được bảng Billing nếu có quyền.
-3. **Định nghĩa bean:** tạo `catalogSession`, `billingSession` và hai template. Khởi động Spring context, dùng `@Qualifier` để inject và kiểm tra `getKeyspace()`.
-4. **Giới hạn phạm vi repository:** đưa repository vào hai package riêng, khai báo `@EnableCassandraRepositories` với `cassandraTemplateRef` tương ứng. Kiểm tra không có cơ chế auto-scan quét chồng.
-5. **Kiểm thử ghi/đọc:** lưu một Product và một Invoice, xác minh trực tiếp bằng CQL với tên `keyspace.table` đầy đủ; không dựa vào tên repository để suy ra đã vào đúng bảng.
-6. **Thử lỗi có chủ ý:** tạm đổi `cassandraTemplateRef` của Catalog sang `billingTemplate`. Quan sát lỗi hoặc kết quả sai, khôi phục cấu hình đúng. Không dùng dữ liệu thật khi thử.
-7. **Thử injection mơ hồ:** inject `CqlSession` khi không đặt qualifier. Giải thích vì sao Spring báo nhiều candidate; sửa bằng `@Qualifier` thay vì đặt `@Primary` tùy tiện.
-8. **Đánh giá chi phí:** ghi lại số session mở, các kết nối liên quan và nguyên nhân dự án cần tách session. Nếu chỉ thỉnh thoảng đọc chéo keyspace trong cùng cluster, so sánh với một session và CQL fully-qualified.
+1. **Verify infrastructure:** run a CQL query on `system.local` to get the datacenter name; check keyspaces and permissions. Choose an RF matching the test environment's node count.
+2. **Test a single session:** build a `CqlSession` with Catalog as default keyspace; run `SELECT ... FROM billing_ks.invoices_by_id WHERE invoice_id = ?` using a bound parameter. Explain why the session can still read Billing when permissions allow.
+3. **Define beans:** create `catalogSession`, `billingSession`, and both templates. Start the Spring context, inject with `@Qualifier`, and verify `getKeyspace()`.
+4. **Scope repositories:** place repositories into two separate packages and configure `@EnableCassandraRepositories` with matching `cassandraTemplateRef`. Verify no auto-scan overlaps.
+5. **Test writes/reads:** save one Product and one Invoice, and verify directly via CQL using fully qualified `keyspace.table` names; never infer the target table solely from the repository name.
+6. **Test an intentional misconfiguration:** temporarily point Catalog's `cassandraTemplateRef` to `billingTemplate`. Observe the error or wrong behavior, then restore the correct config. Never do this against real data.
+7. **Test ambiguous injection:** inject `CqlSession` without a qualifier. Explain why Spring reports multiple candidates; fix it with `@Qualifier` rather than adding `@Primary` arbitrarily.
+8. **Evaluate cost:** record open session counts, associated connections, and why the project separates sessions. If only occasional cross-keyspace reads occur on the same cluster, compare against a single session with fully qualified CQL.
 
-**Đạt yêu cầu khi** người học giải thích được đầy đủ đường đi:
+**Completion criteria:** the learner can trace the entire path:
 
 ~~~text
 Repository/Service
-    -> CassandraTemplate được chọn bởi bean name / @Qualifier
-    -> CqlSession của template
-    -> default keyspace hoặc keyspace.table trong CQL
-    -> coordinator và replica Cassandra
+    -> CassandraTemplate selected by bean name / @Qualifier
+    -> template's CqlSession
+    -> default keyspace or keyspace.table in CQL
+    -> Cassandra coordinator and replicas
 ~~~
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Một cluster Cassandra có thể chứa bao nhiêu keyspace và có bắt buộc mở một session cho mỗi keyspace không?
-2. `catalog_ks.products_by_id` khác `billing_ks.products_by_id` ở cấp độ định danh nào?
-3. Nếu session có default keyspace `catalog_ks`, câu CQL nào cho phép đọc một bảng ở `billing_ks`?
-4. Vì sao không nên chạy `USE billing_ks` giữa các request trên session dùng chung?
-5. Sự khác nhau giữa `CqlSession`, `CassandraTemplate`, `CassandraOperations` và `CassandraRepository` là gì?
-6. `@Bean(name = "billingTemplate")` và `@Qualifier("billingTemplate")` giải quyết những vấn đề nào?
-7. `cassandraTemplateRef` của `@EnableCassandraRepositories` cần trỏ tới tên của bean nào?
-8. Khi có hai bean `CqlSession` cùng kiểu, `@Primary` có ý nghĩa gì? Khi nào nên ưu tiên `@Qualifier`?
-9. Vì sao test `session.getKeyspace()` đạt vẫn chưa đủ để khẳng định BillingRepository đọc đúng keyspace?
-10. Vì sao nhiều session làm tăng chi phí dù tất cả cùng trỏ tới một cluster?
-11. Nếu hai keyspace cần một thao tác nghiệp vụ chung, Spring có tự tạo transaction ACID xuyên hai keyspace không?
-12. Những giới hạn của phân trang, consistency và thiết kế partition key nào vẫn tồn tại khi có nhiều keyspace?
+1. How many keyspaces can a Cassandra cluster hold, and are you required to open one session per keyspace?
+2. At what identification level does `catalog_ks.products_by_id` differ from `billing_ks.products_by_id`?
+3. If a session has default keyspace `catalog_ks`, what CQL lets it read a table in `billing_ks`?
+4. Why should you not run `USE billing_ks` between requests on a shared session?
+5. What are the differences among `CqlSession`, `CassandraTemplate`, `CassandraOperations`, and `CassandraRepository`?
+6. Which problems do `@Bean(name = "billingTemplate")` and `@Qualifier("billingTemplate")` solve?
+7. Which bean's name must `cassandraTemplateRef` on `@EnableCassandraRepositories` point to?
+8. When two `CqlSession` beans of the same type exist, what does `@Primary` mean? When should `@Qualifier` be preferred?
+9. Why is a passing `session.getKeyspace()` test insufficient to prove `BillingRepository` reads the right keyspace?
+10. Why do multiple sessions raise resource cost even when all point to the same cluster?
+11. If a business operation spans two keyspaces, does Spring automatically provide an ACID transaction across both keyspaces?
+12. Which limitations of paging, consistency, and partition key design still apply when using multiple keyspaces?
 
-**Kết luận của bài học:** **keyspace** tổ chức dữ liệu, **session** quản lý truy cập cluster, **template** là cổng truy cập Spring Data và **repository** được gắn vào template thông qua cấu hình. Đặt ranh giới bean rõ ràng và kiểm thử đường truy cập bằng CQL đầy đủ là cách quan trọng để tránh nhầm keyspace; lựa chọn một hay nhiều session cần dựa trên nhu cầu cô lập thực tế và chi phí kết nối.
+**Lesson takeaway:** **keyspaces** organize data, **sessions** manage cluster connectivity, **templates** are Spring Data's access gateways, and **repositories** bind to templates via configuration. Establishing clear bean boundaries and testing access paths with fully qualified CQL is essential to prevent keyspace mix-ups; choosing one or multiple sessions should reflect real isolation needs and connection overhead.

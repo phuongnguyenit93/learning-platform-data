@@ -1,50 +1,50 @@
-# saveAll, collection đầu vào và đối tượng được trả về
+# saveAll, Input Collections, and Returned Objects
 
-## 1. Một lời gọi lưu nhiều đối tượng có những hợp đồng nào?
+## 1. What Contracts Does a Multi-Object Save Call Carry?
 
-Trong một màn hình nhập sản phẩm, ứng dụng có thể tạo nhiều đối tượng rồi gọi:
+In a product import screen, an application might create several objects and call:
 
 ```java
 Iterable<Product> saved = products.saveAll(input);
 ```
 
-Câu lệnh ngắn này thường dẫn đến những giả định chưa được kiểm chứng:
+This short statement often leads to unverified assumptions:
 
-- Kết quả chắc chắn là chính collection đầu vào.
-- Đối tượng trả về luôn là cùng instance đã truyền vào.
-- Kết quả chắc chắn giữ thứ tự để ghép theo chỉ số.
-- Có bao nhiêu phần tử thì cơ sở dữ liệu chèn bấy nhiêu dòng mới.
-- Lưu nhiều đối tượng đồng nghĩa một lệnh bulk duy nhất.
-- Khi phương thức trả về thì mọi thay đổi đã commit.
+- The result is definitely the exact same input collection.
+- Each returned object is always the exact same instance that was passed in.
+- The result definitely preserves order for index-based pairing.
+- As many elements as there are, the database inserts that many new rows.
+- Saving multiple objects means a single bulk statement.
+- Once the method returns, all changes are already committed.
 
-Hợp đồng Commons không đưa ra tất cả những bảo đảm đó.
+The Commons contract does not make all of those guarantees.
 
-Trong module **SPRING_DATA_COMMONS**, cần hiểu rõ phần giao diện chung của CRUD, rồi đối chiếu cách thực hiện với store module, mapping và transaction cụ thể. Bài này tập trung vào đầu vào của `saveAll`, đối tượng được trả về và cách sử dụng kết quả mà không phụ thuộc những giả định ngoài hợp đồng.
+In the **SPRING_DATA_COMMONS** module, you need to understand the shared CRUD interface, then compare how it is carried out against the concrete store module, mapping, and transaction setup. This lesson focuses on `saveAll` inputs, returned objects, and how to use the result without depending on assumptions outside the contract.
 
-## 2. Chữ ký chuẩn và ý nghĩa generic
+## 2. Standard Signatures and Generic Meaning
 
 ### 2.1. CrudRepository
 
-Hợp đồng của `CrudRepository<T, ID>` có phương thức:
+The contract of `CrudRepository<T, ID>` has the method:
 
 ```java
 <S extends T> Iterable<S> saveAll(Iterable<S> entities);
 ```
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `T` | Kiểu domain mà repository quản lý |
-| `S extends T` | Kiểu đối tượng cụ thể được truyền trong lời gọi |
-| `Iterable<S> entities` | Nguồn phần tử cần lưu |
-| `Iterable<S>` trả về | Các đối tượng sau khi được lưu theo cơ chế của store |
+| `T` | The domain type managed by the repository |
+| `S extends T` | The concrete object type passed in the call |
+| `Iterable<S> entities` | The source of elements to save |
+| Returned `Iterable<S>` | The objects after being saved according to the store's mechanism |
 
-`saveAll` thuộc nhóm thao tác ghi. Nó không phải derived query được phân tích từ tên phương thức như `findBySku`.
+`saveAll` belongs to the write-operations group. It is not a derived query parsed from the method name like `findBySku`.
 
-Generic `S` giữ quan hệ kiểu giữa đầu vào và kết quả ở cấp Java. Nó không làm mọi kiểu con của domain tự trở thành kiểu được store mapping hỗ trợ. Nếu sử dụng kế thừa domain, cần có mapping phù hợp.
+The generic `S` preserves the type relationship between input and result at the Java level. It does not automatically make every subtype of the domain type supported by store mapping. If domain inheritance is used, appropriate mapping is required.
 
 ### 2.2. ListCrudRepository
 
-Trong những phiên bản có `ListCrudRepository<T, ID>`, biến thể của hợp đồng trả về danh sách là:
+In versions that include `ListCrudRepository<T, ID>`, the contract variant that returns a list is:
 
 ```java
 <S extends T> java.util.List<S> saveAll(
@@ -52,34 +52,34 @@ Trong những phiên bản có `ListCrudRepository<T, ID>`, biến thể của h
 );
 ```
 
-Đầu vào vẫn là `Iterable`. Sự khác biệt nằm ở kiểu collection trả về.
+The input is still `Iterable`. The difference lies in the returned collection type.
 
-Một repository cụ thể của store cũng có thể công khai kiểu trả về danh sách qua hệ thống kế thừa của nó. Khi viết code, hãy xem đúng interface và phiên bản đang dùng thay vì suy từ tên method.
+A store-specific repository may also expose a list return type through its inheritance hierarchy. When writing code, inspect the exact interface and version in use rather than guessing from the method name.
 
-Ngay cả khi kết quả có kiểu `List`, không tự suy ra hợp đồng ghép từng vị trí với đầu vào. Danh sách có vị trí để truy cập không đồng nghĩa vị trí đó được Commons cam kết tương ứng với một vị trí của collection nguồn.
+Even when the result has type `List`, do not infer a position-by-position pairing contract with the input. A list having indexed access does not mean those positions are guaranteed by Commons to correspond to positions in the source collection.
 
-## 3. Những bảo đảm cần nắm trước
+## 3. Guarantees to Know Up Front
 
-Ở cấp hợp đồng CRUD chung:
+At the shared CRUD contract level:
 
-| Nội dung | Cách hiểu |
+| Item | How to interpret |
 | --- | --- |
-| Đối số `entities` | Không được null |
-| Phần tử trong đối số | Không được chứa phần tử null |
-| Kết quả thành công | Có kết quả trả về, không dùng null để biểu đạt “không lưu được gì” |
-| Số phần tử kết quả | Bằng số phần tử đầu vào theo hợp đồng |
-| Collection kết quả | Không được giả định là chính collection đầu vào |
-| Instance phần tử | Không được giả định luôn là chính instance đầu vào |
-| Thứ tự tương ứng | Không dựa vào một bảo đảm chung về thứ tự mà hợp đồng không nêu |
-| Số câu lệnh hoặc transaction | Cần xem implementation, cấu hình và store |
+| `entities` argument | Must not be null |
+| Elements inside the argument | Must not contain null elements |
+| Successful result | Returns a result; does not use null to express "nothing was saved" |
+| Result element count | Equal to the input element count per the contract |
+| Result collection | Must not be assumed to be the input collection itself |
+| Element instances | Must not be assumed to always be the input instances themselves |
+| Corresponding order | Do not rely on a general ordering guarantee that the contract does not state |
+| Statement count or transactions | Check the implementation, configuration, and store |
 
-Điều kiện “kết quả thành công” rất quan trọng. Nếu thao tác ném exception, bạn không nhận được một collection kết quả bình thường để suy ra phần nào đã thành công.
+The "successful result" condition is important. If the operation throws an exception, you do not receive a normal result collection from which to deduce which parts succeeded.
 
-Số phần tử bằng nhau cũng không phải số bản ghi được insert. Đầu vào có thể chứa đối tượng mới, đối tượng cần cập nhật hoặc nhiều biểu diễn liên quan đến cùng một định danh.
+Equal element count also does not mean the number of inserted records. The input can contain new objects, objects needing updates, or multiple representations referring to the same identifier.
 
-## 4. Iterable không đồng nghĩa List
+## 4. Iterable Does Not Mean List
 
-### 4.1. Những đầu vào thường gặp
+### 4.1. Common Inputs
 
 ```java
 List<Product> productsToSave = ...;
@@ -87,65 +87,65 @@ Set<Product> distinctProducts = ...;
 Iterable<Product> source = ...;
 ```
 
-Cả List và Set đều là Iterable. Một nguồn tùy chỉnh cũng có thể thực hiện Iterable mà không phải Collection.
+Both `List` and `Set` are `Iterable`. A custom source can also implement `Iterable` without being a `Collection`.
 
-| Đầu vào | Điều cần chú ý |
+| Input | What to watch out for |
 | --- | --- |
-| ArrayList | Có thứ tự duyệt của danh sách; vẫn không tự bảo đảm thứ tự tương ứng ở đầu ra |
-| List không sửa được cấu trúc | Không cần thêm hoặc xóa phần tử để chỉ duyệt và lưu |
-| HashSet | Không có thứ tự duyệt được bảo đảm; có thể đã loại phần tử theo equals/hashCode |
-| LinkedHashSet | Có thứ tự duyệt riêng, nhưng không tạo thêm cam kết từ saveAll |
-| Iterable tùy chỉnh | Cần hiểu số lần có thể duyệt, chi phí và vòng đời nguồn |
-| Nguồn rất lớn | Cần đánh giá bộ nhớ, kích thước lô và transaction |
+| ArrayList | Has list iteration order; still does not guarantee matching order on output |
+| Structurally unmodifiable List | Does not need adding or removing elements merely to iterate and save |
+| HashSet | Has no guaranteed iteration order; may already have deduplicated elements by equals/hashCode |
+| LinkedHashSet | Has its own iteration order, but adds no promise from saveAll |
+| Custom Iterable | Requires understanding how many times it can be iterated, its cost, and source lifecycle |
+| Very large source | Requires evaluating memory, batch size, and transactions |
 
-Không thể gọi `size()` lên một biến có kiểu Iterable chỉ vì dữ liệu bên dưới thường là List. Giao diện Iterable không có phương thức đó.
+You cannot call `size()` on a variable typed as `Iterable` just because the underlying data is usually a `List`. The `Iterable` interface does not have that method.
 
-### 4.2. List không sửa được cấu trúc vẫn chứa đối tượng có thể thay đổi
+### 4.2. A Structurally Unmodifiable List Can Still Hold Mutable Objects
 
-Ví dụ:
+Example:
 
 ```java
 List<Product> input = List.of(firstProduct, secondProduct);
 Iterable<Product> saved = products.saveAll(input);
 ```
 
-Ví dụ `List.of` yêu cầu Java có API này. Collection không cho thêm, xóa hoặc thay phần tử qua các thao tác cấu trúc của nó.
+The `List.of` example requires a Java version with that API. The collection does not allow adding, removing, or replacing elements through its structural operations.
 
-Điều đó không làm `firstProduct` và `secondProduct` bất biến. Một implementation có thể gán ID, version hoặc các giá trị khác lên đối tượng theo cơ chế của store.
+That does not make `firstProduct` and `secondProduct` immutable. An implementation may assign an ID, version, or other values onto the objects according to the store's mechanism.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-Tính thay đổi được của collection
-        khác với
-Tính thay đổi được của đối tượng trong collection
+Mutability of the collection
+        versus
+Mutability of the objects inside the collection
 ```
 
-Không cần đổi mọi đầu vào thành ArrayList chỉ vì nghĩ saveAll phải gọi add hoặc remove trên collection nguồn. Tuy nhiên, một bản sao có thể hữu ích nếu mục tiêu là chốt một ảnh chụp của danh sách trước khi xử lý.
+You do not need to convert every input into an `ArrayList` just because you think `saveAll` has to call `add` or `remove` on the source collection. However, a copy can be useful if the goal is to capture a snapshot of the list before processing.
 
-### 4.3. Sao chép danh sách không phải sao chép đối tượng
+### 4.3. Copying a List Is Not Copying the Objects
 
 ```java
 List<Product> snapshot = new ArrayList<>(incoming);
 ```
 
-Nếu `incoming` là Collection, đoạn code tạo một container mới nhưng vẫn chứa các tham chiếu tới cùng các Product.
+If `incoming` is a `Collection`, this snippet creates a new container that still holds references to the same `Product` objects.
 
-Việc thay đổi cấu trúc `incoming` sau đó không làm cấu trúc snapshot đổi theo. Nhưng việc sửa Product qua một tham chiếu vẫn có thể được nhìn thấy qua tham chiếu trong snapshot.
+Modifying the structure of `incoming` afterward does not change the structure of `snapshot`. However, mutating a `Product` through one reference can still be observed through the reference in `snapshot`.
 
-Khi cần đóng băng dữ liệu một yêu cầu nhập, hãy thiết kế command hoặc bản sao dữ liệu phù hợp. Không coi sao chép collection là một deep copy.
+When you need to freeze the data of an import request, design an appropriate command or data copy. Do not treat copying a collection as a deep copy.
 
-## 5. Null, đầu vào rỗng và nguồn chỉ dùng một lần
+## 5. Null, Empty Inputs, and Single-Use Sources
 
-### 5.1. Null không phải danh sách rỗng
+### 5.1. Null Is Not an Empty List
 
 ```java
 products.saveAll(null);
 ```
 
-Đây là vi phạm điều kiện đầu vào. Hợp đồng yêu cầu đối số và từng phần tử đều khác null; lỗi đối số không hợp lệ có thể được báo bằng `IllegalArgumentException`.
+This violates the input precondition. The contract requires both the argument and each element to be non-null; an invalid argument error may be reported via `IllegalArgumentException`.
 
-Tương tự:
+Similarly:
 
 ```java
 List<Product> invalid = new ArrayList<>();
@@ -155,40 +155,40 @@ invalid.add(null);
 products.saveAll(invalid);
 ```
 
-Không dùng null như một cách yêu cầu “bỏ qua dòng nhập này”. Hãy lọc hoặc từ chối dòng không hợp lệ trước khi lưu theo quy tắc của ứng dụng.
+Do not use `null` as a way to say "skip this import row." Filter or reject invalid rows before saving according to application rules.
 
-Nếu dùng `List.of(firstProduct, null)`, lỗi có thể xuất hiện ngay tại bước tạo List vì List.of không chấp nhận null. Khi đó chưa có lời gọi repository nào được thực hiện.
+If using `List.of(firstProduct, null)`, the error can appear right at list creation time because `List.of` does not accept `null`. In that case, no repository call is made at all.
 
-### 5.2. Đầu vào rỗng là một trường hợp hợp lệ
+### 5.2. An Empty Input Is a Valid Case
 
 ```java
 Iterable<Product> saved =
         products.saveAll(java.util.Collections.emptyList());
 ```
 
-Khi đầu vào không có phần tử, kết quả thành công cũng không có phần tử theo hợp đồng về số lượng.
+When the input has no elements, a successful result also has no elements under the count contract.
 
-Không suy từ đó rằng mọi implementation chắc chắn tạo cùng số thao tác hạ tầng hoặc cùng số dòng log. Điều cần dựa vào ở cấp ứng dụng là không có đối tượng kết quả cần xử lý.
+Do not infer from this that every implementation necessarily produces the same number of infrastructure operations or log lines. What the application level should rely on is that there are no result objects to process.
 
-### 5.3. Không mặc định Iterable chỉ bị duyệt đúng một lần
+### 5.3. Do Not Assume `Iterable` Is Iterated Exactly Once
 
-Một implementation có thể cần khảo sát phần tử để chọn chiến lược lưu rồi tiếp tục xử lý nguồn. Hợp đồng chung không hứa chỉ gọi iterator đúng một lần.
+An implementation may need to inspect elements to choose a save strategy and then continue processing the source. The shared contract does not promise calling `iterator()` only once.
 
-Một wrapper tạo từ Stream có thể gặp vấn đề:
+A wrapper built from a `Stream` can run into trouble:
 
 ```java
 Iterable<Product> oneShot = stream::iterator;
 ```
 
-Stream là nguồn chỉ được sử dụng một lần. Việc bọc nó thành Iterable không biến nó thành một nguồn có thể lặp lại tùy ý.
+A `Stream` is a single-use source. Wrapping it as an `Iterable` does not turn it into a source that can be traversed arbitrarily many times.
 
-Nếu muốn truyền dữ liệu từ một Stream hữu hạn, cân nhắc thu thập thành một collection ổn định trước, đồng thời quản lý tài nguyên và kích thước dữ liệu phù hợp.
+If you want to pass data from a finite `Stream`, consider collecting into a stable collection first while managing resources and data size appropriately.
 
-Không truyền một nguồn vô hạn cho thao tác lưu nhiều đối tượng với kỳ vọng phương thức tự tìm điểm dừng.
+Do not pass an infinite source to a multi-object save operation expecting the method to decide where to stop.
 
-### 5.4. Vật hóa một nguồn hữu hạn và kiểm tra null trước
+### 5.4. Materializing a Finite Source and Checking for Null Up Front
 
-Một helper của ứng dụng có thể chốt dữ liệu đầu vào:
+An application helper can lock down the input data:
 
 ```java
 static <T> List<T> materialize(
@@ -196,7 +196,7 @@ static <T> List<T> materialize(
 ) {
     if (source == null) {
         throw new IllegalArgumentException(
-                "Nguồn dữ liệu không được null"
+                "Data source must not be null"
         );
     }
 
@@ -205,7 +205,7 @@ static <T> List<T> materialize(
     for (T item : source) {
         if (item == null) {
             throw new IllegalArgumentException(
-                    "Phần tử không được null"
+                    "Element must not be null"
             );
         }
         result.add(item);
@@ -215,26 +215,26 @@ static <T> List<T> materialize(
 }
 ```
 
-Helper đọc nguồn một lần rồi tạo List có thể duyệt lại. Đổi lại, nó cần bộ nhớ tương ứng với toàn bộ dữ liệu.
+The helper reads the source once and builds a `List` that can be iterated again. In return, it requires memory proportional to the entire dataset.
 
-Kiểm tra null sớm giúp tránh bắt đầu ghi rồi mới gặp một phần tử null ở cuối nguồn. Nó không bảo đảm mọi điều kiện dữ liệu, ràng buộc cơ sở dữ liệu hoặc xung đột đồng thời đều đã được xử lý.
+Checking for null early helps avoid starting writes only to encounter a null element near the end of the source. It does not guarantee that all data conditions, database constraints, or concurrency conflicts have been handled.
 
-## 6. Dùng các đối tượng được trả về sau khi lưu
+## 6. Using the Objects Returned After Saving
 
-### 6.1. Cách dùng cơ bản
+### 6.1. Basic Usage
 
-Giả sử Product có constructor nhận SKU, tên, giá và có các getter tương ứng. Mapping, định danh và repository của store đã được cấu hình.
+Suppose `Product` has a constructor taking SKU, name, and price along with corresponding getters. The store's mapping, identifier, and repository are already configured.
 
 ```java
 List<Product> input = List.of(
         new Product(
                 "KEY-001",
-                "Bàn phím cơ",
+                "Mechanical keyboard",
                 new BigDecimal("1200000")
         ),
         new Product(
                 "MOU-001",
-                "Chuột không dây",
+                "Wireless mouse",
                 new BigDecimal("450000")
         )
 );
@@ -242,106 +242,106 @@ List<Product> input = List.of(
 Iterable<Product> saved = products.saveAll(input);
 
 for (Product product : saved) {
-    // Dùng đối tượng sau lưu để tạo kết quả hoặc xử lý tiếp.
+    // Use the post-save object to build results or continue processing.
     handleSavedProduct(product);
 }
 ```
 
-`handleSavedProduct` ở đây đại diện cho bước xử lý kết quả của ứng dụng, không phải phương thức Spring Data.
+Here `handleSavedProduct` represents the application's result-handling step, not a Spring Data method.
 
-Điểm chính là vòng lặp xử lý `saved`, không tiếp tục coi `input` là nguồn duy nhất của trạng thái sau lưu.
+The key point is iterating over `saved`, rather than continuing to treat `input` as the sole source of post-save state.
 
-### 6.2. Vì sao instance có thể khác?
+### 6.2. Why Can the Instances Differ?
 
-Một store có thể:
+A store may:
 
-- Bổ sung ID hoặc version.
-- Trả về một biểu diễn khác sau chuyển đổi.
-- Trả về một đối tượng đang được quản lý thay cho đối tượng đầu vào.
-- Áp dụng callback hoặc auditing trong đường lưu được cấu hình.
+- Populate an ID or version.
+- Return a different representation after conversion.
+- Return a managed object instead of the input object.
+- Apply callbacks or auditing along the configured save path.
 
-Không có quy tắc Commons rằng mọi trường hợp đều sửa trực tiếp đối tượng đầu vào và trả lại chính nó.
+There is no Commons rule saying every case mutates the input object in place and returns that same reference.
 
-Trong JPA, sự khác biệt có thể thấy khi implementation dùng `merge`: đối tượng được trả về là instance được quản lý, còn đối tượng truyền vào không tự trở thành instance được quản lý chỉ vì đã được merge.
+In JPA, the difference can be seen when the implementation uses `merge`: the returned object is the managed instance, while the passed-in object does not automatically become the managed instance just because it was merged.
 
-Với đường `persist` cho entity mới, bạn có thể thường quan sát chính instance đầu vào được quản lý và nhận ID theo chiến lược định danh. Đó là hành vi theo đường thực thi JPA, không phải cam kết chung cho mọi store.
+On the `persist` path for a new entity, you may often observe the input instance itself becoming managed and receiving an ID according to the identifier strategy. That is behavior of the JPA execution path, not a universal promise for every store.
 
-### 6.3. Một lỗi dễ mắc
+### 6.3. An Easy Mistake to Make
 
 ```java
 products.saveAll(input);
 
-// Tiếp tục đọc input và giả định toàn bộ trạng thái sau lưu
-// đều đã được cập nhật trực tiếp lên từng instance ban đầu.
+// Continue reading input and assume all post-save state
+// has been updated directly on every original instance.
 ```
 
-Code có thể trông đúng trong một tình huống tạo mới, rồi sai khi chuyển sang đối tượng detached, cách mapping khác hoặc một store khác.
+The code might appear to work in a creation scenario, then fail when moving to detached objects, a different mapping style, or another store.
 
-Cách chắc chắn hơn về mặt hợp đồng là giữ kết quả và dùng các phần tử từ kết quả đó:
+The contract-safe approach is to keep the result and use the elements from that result:
 
 ```java
 Iterable<Product> saved = products.saveAll(input);
 ```
 
-Nếu tầng tiếp theo cần List, thu thập tường minh:
+If the next layer needs a `List`, collect explicitly:
 
 ```java
 List<Product> savedList = new ArrayList<>();
 saved.forEach(savedList::add);
 ```
 
-Không ép `Iterable<Product>` thành `List<Product>` nếu interface repository không bảo đảm điều đó.
+Do not cast `Iterable<Product>` to `List<Product>` if the repository interface does not guarantee it.
 
-### 6.4. Đối tượng trả về không tự là bản chụp bất biến
+### 6.4. Returned Objects Are Not Automatically an Immutable Snapshot
 
-Một List kết quả có thể chứa các entity có thể thay đổi. Thu thập lại thành List mới chỉ thay container, không đóng băng trạng thái từng entity.
+A returned `List` can contain mutable entities. Collecting into a new `List` only changes the container; it does not freeze the state of each entity.
 
-Nếu cần trả dữ liệu ổn định cho API hoặc một bước xử lý tách biệt, hãy tạo DTO từ trạng thái cần thiết của các đối tượng trả về, theo ranh giới transaction và quy tắc tải dữ liệu của store.
+If you need to return stable data for an API or a separate processing step, build DTOs from the needed state of the returned objects, respecting transaction boundaries and the store's data-loading rules.
 
-Đừng mặc định có thể sửa cấu trúc collection kết quả bằng add hoặc remove. Kiểu List nói về hợp đồng danh sách, không tự bảo đảm implementation luôn hỗ trợ mọi thao tác thay đổi.
+Do not assume you can structurally modify the returned collection using `add` or `remove`. The `List` type expresses a list contract; it does not guarantee the implementation always supports every mutating operation.
 
-## 7. Ba loại “giống nhau” phải được tách biệt
+## 7. Three Kinds of "Sameness" Must Be Kept Separate
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| Hai collection có cùng số phần tử không? | Cardinality của đầu vào và kết quả |
-| Hai phần tử có cùng định danh nghiệp vụ hoặc persistence ID không? | Cùng đối tượng dữ liệu theo tiêu chí đã chọn |
-| Hai tham chiếu có trỏ đúng cùng instance Java không? | Identity của đối tượng trong bộ nhớ |
+| Do the two collections have the same number of elements? | Cardinality of input and result |
+| Do two elements share the same business key or persistence ID? | Same data object by the chosen criterion |
+| Do two references point to the exact same Java instance? | Object identity in memory |
 
-Một kết quả có thể có cùng số phần tử nhưng chứa các instance khác. Hai instance khác nhau có thể biểu diễn cùng một định danh. Hai vị trí trong một collection cũng có thể cùng trỏ tới một instance.
+A result can have the same number of elements while containing different instances. Two different instances can represent the same identifier. Two positions in a collection can also point to the same instance.
 
-`saveAll` không yêu cầu ứng dụng đồng nhất ba khái niệm này.
+`saveAll` does not require the application to equate these three concepts.
 
-Đừng dùng toán tử `==` để kết luận hai đối tượng không đại diện cho cùng bản ghi chỉ vì store trả về một instance khác.
+Do not use the `==` operator to conclude that two objects do not represent the same record just because the store returned a different instance.
 
-Ngược lại, phương thức `equals` của domain phải được thiết kế theo nhu cầu của domain và mapping; repository không tự sửa một triển khai equals/hashCode không phù hợp.
+Conversely, the domain `equals` method must be designed for domain and mapping needs; the repository does not automatically fix an unsuitable `equals`/`hashCode` implementation.
 
-## 8. Không ghép đầu vào và kết quả theo chỉ số nếu thiếu bảo đảm
+## 8. Do Not Pair Input and Result by Index Without a Guarantee
 
-### 8.1. Một cách ghép mong manh
+### 8.1. A Fragile Pairing
 
 ```text
-input[0] tương ứng saved[0]
-input[1] tương ứng saved[1]
+input[0] corresponds to saved[0]
+input[1] corresponds to saved[1]
 ...
 ```
 
-Một implementation cụ thể có thể hiện thực bằng cách duyệt đầu vào rồi thêm kết quả lần lượt vào List. Điều quan sát được đó không tự biến thành bảo đảm về thứ tự của hợp đồng Commons.
+A concrete implementation might work by iterating through the input and appending results one by one into a `List`. That observed behavior does not turn into an ordering guarantee in the Commons contract.
 
-Ngay cả đầu vào là ArrayList cũng chỉ xác định thứ tự duyệt của đầu vào. Nó không thêm một cam kết vào API của repository.
+Even an `ArrayList` input only defines the traversal order of the input. It adds no promise to the repository API.
 
-Nếu một API của store hoặc một phương thức cụ thể thực sự cam kết thứ tự, có thể sử dụng trong đúng phạm vi đó và ghi rõ sự phụ thuộc. Không suy ra chỉ từ kiểu List của kết quả.
+If a store API or a specific method truly guarantees ordering, you may rely on it within that exact scope and document the dependency. Do not infer it merely from the result having type `List`.
 
-### 8.2. Ghép bằng một khóa ổn định
+### 8.2. Pairing by a Stable Key
 
-Giả sử quy trình nhập sản phẩm có quy tắc:
+Suppose a product import workflow has these rules:
 
-- Mỗi SKU xuất hiện tối đa một lần trong lô.
-- SKU đã được chuẩn hóa trước khi lưu.
-- SKU không bị thay đổi bởi callback hoặc converter khi lưu.
-- Dữ liệu lưu có ràng buộc duy nhất phù hợp cho SKU.
+- Each SKU appears at most once in a batch.
+- SKUs are normalized before saving.
+- SKUs are not altered by callbacks or converters during save.
+- Storage enforces a suitable unique constraint on SKU.
 
-Khi đó có thể ghép bằng SKU thay vì chỉ số:
+Then you can pair by SKU instead of index:
 
 ```java
 List<Product> input = materialize(source);
@@ -358,7 +358,7 @@ for (Product product : saved) {
 Product savedKeyboard = savedBySku.get("KEY-001");
 ```
 
-`source` là nguồn hữu hạn đầu vào, `materialize` là helper ở phần trước, còn helper kiểm tra SKU có thể là:
+`source` is the finite input source, `materialize` is the helper from the previous section, and the SKU check helper can be:
 
 ```java
 static void ensureUniqueSku(List<Product> input) {
@@ -369,201 +369,201 @@ static void ensureUniqueSku(List<Product> input) {
 
         if (sku == null || sku.trim().isEmpty()) {
             throw new IllegalArgumentException(
-                    "SKU không được rỗng"
+                    "SKU must not be blank"
             );
         }
 
         if (!seen.add(sku)) {
             throw new IllegalArgumentException(
-                    "SKU xuất hiện nhiều lần trong lô"
+                    "SKU appears multiple times in the batch"
             );
         }
     }
 }
 ```
 
-Ví dụ giả định SKU đã chuẩn hóa nên việc so sánh String ở helper khớp quy tắc nghiệp vụ. Nếu cơ sở dữ liệu đối chiếu SKU khác chữ hoa/chữ thường so với ứng dụng, cần thống nhất quy tắc đó.
+The example assumes SKUs are already normalized so String comparison in the helper matches business rules. If the database compares SKUs with different case sensitivity than the application, align those rules.
 
-Kiểm tra trùng trong lô không thay thế ràng buộc duy nhất tại kho dữ liệu. Một yêu cầu khác có thể ghi cùng SKU đồng thời.
+Checking duplicates within a batch does not replace a unique constraint in the data store. Another request may write the same SKU concurrently.
 
-### 8.3. Khi chưa có khóa để ghép
+### 8.3. When There Is No Key Yet for Pairing
 
-Với đối tượng mới, mọi ID đầu vào có thể đang null. Bạn không thể tạo một map theo các ID null để ghép từng đối tượng một cách duy nhất.
+For new objects, all input IDs may currently be null. You cannot build a map keyed by null IDs to uniquely match each object.
 
-Cần thiết kế trước một trong các cơ chế phù hợp:
+You must design one of the appropriate mechanisms up front:
 
-- Khóa nghiệp vụ ổn định như SKU.
-- Định danh được cấp trước theo chiến lược store hỗ trợ.
-- Một mã tương quan được đưa qua đường lưu và có thể lấy lại theo thiết kế.
+- A stable business key such as SKU.
+- An identifier pre-assigned according to a store-supported strategy.
+- A correlation token carried through the save path and retrievable by design.
 
-Một mã chỉ có trong request nhưng không đi qua bất kỳ cơ chế lưu hoặc chuyển đổi nào sẽ không tự xuất hiện trong kết quả.
+An identifier that exists only in the request without passing through any storage or conversion mechanism will not magically appear in the result.
 
-Nếu nghiệp vụ cần trả kết quả theo thứ tự request, có thể giữ danh sách khóa của request rồi dựng DTO kết quả theo danh sách khóa đó. Đây là thứ tự do ứng dụng chủ động tạo, không phải thứ tự được mặc định cho saveAll.
+If business logic needs to return results in request order, you can keep the request's list of keys and assemble result DTOs according to that key list. That is an order intentionally constructed by the application, not an order assumed from `saveAll`.
 
-## 9. Phần tử trùng và nhiều đối tượng cùng ID
+## 9. Duplicate Elements and Multiple Objects with the Same ID
 
-### 9.1. List có thể chứa cùng một tham chiếu nhiều lần
+### 9.1. A List Can Contain the Same Reference Multiple Times
 
 ```java
 List<Product> input = List.of(product, product);
 ```
 
-Đầu vào có hai phần tử theo nghĩa hai vị trí. Chúng lại là cùng một instance Java.
+The input has two elements in the sense of two positions. Yet both are the exact same Java instance.
 
-Không thể suy ra có hai sản phẩm riêng biệt cần được tạo. Store có thể xử lý cùng đối tượng theo trạng thái của nó, và kết quả có thể chứa các tham chiếu trùng nhau.
+You cannot infer that two separate products need to be created. The store may process the same object according to its state, and the result may contain duplicate references.
 
-Cardinality của kết quả không phải số entity duy nhất và không phải số bản ghi mới.
+The cardinality of the result is neither the number of distinct entities nor the number of new records.
 
-### 9.2. Hai instance có thể cùng một persistence ID
+### 9.2. Two Instances Can Share the Same Persistence ID
 
-Nếu hai đối tượng đầu vào cùng biểu diễn một định danh, kết quả có thể phụ thuộc:
+If two input objects represent the same identifier, the outcome can depend on:
 
-- Cách store xử lý trạng thái đối tượng.
-- Version dùng cho optimistic locking, nếu có.
-- Quy tắc xung đột trong persistence context hoặc cơ chế tương ứng.
-- Thứ tự và cách implementation thực hiện thao tác ghi.
+- How the store handles object state.
+- The version used for optimistic locking, if any.
+- Conflict rules inside the persistence context or equivalent mechanism.
+- The order and manner in which the implementation performs write operations.
 
-Không dùng saveAll để ngầm chọn “đối tượng cuối cùng sẽ thắng”. Nếu một lô chỉ được phép có một thay đổi cho mỗi ID, hãy kiểm tra điều đó trước khi gọi repository.
+Do not use `saveAll` to implicitly pick "the last object wins." If a batch is only allowed one change per ID, check that before calling the repository.
 
-### 9.3. Set không phải công cụ tự động làm dữ liệu hợp lệ
+### 9.3. `Set` Is Not an Automatic Data-Validation Tool
 
-HashSet loại phần tử theo equals/hashCode của Java. Điều đó không nhất thiết trùng với quy tắc SKU duy nhất hoặc ID duy nhất của nghiệp vụ.
+`HashSet` deduplicates elements according to Java's `equals`/`hashCode`. That does not necessarily match the business rules for unique SKUs or unique IDs.
 
-Ví dụ, nếu equals coi hai đối tượng mới có ID null là bằng nhau, Set có thể làm mất một dòng nhập trước cả khi saveAll được gọi.
+For example, if `equals` treats two new objects with null IDs as equal, a `Set` can drop an import row before `saveAll` is even called.
 
-Nếu hashCode phụ thuộc vào ID hoặc version bị thay đổi khi lưu, đối tượng đã nằm trong HashSet có thể không còn được tra cứu đúng theo cấu trúc băm sau khi thuộc tính thay đổi.
+If `hashCode` depends on an ID or version that changes during save, an object already placed in a `HashSet` may no longer be found properly in the hash structure after its property changes.
 
-Dùng cấu trúc đầu vào phản ánh đúng ý định, rồi kiểm tra khóa nghiệp vụ tường minh. Đừng đổi List thành Set chỉ để che một lỗi trùng chưa được giải thích.
+Use an input structure that reflects your real intent, then explicitly validate business keys. Do not swap `List` for `Set` just to hide an unexplained duplication bug.
 
-## 10. saveAll không tự đồng nghĩa bulk hoặc batch
+## 10. `saveAll` Does Not Automatically Mean Bulk or Batch
 
-### 10.1. Ba khái niệm khác nhau
+### 10.1. Three Different Concepts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `saveAll` | API yêu cầu lưu nhiều đối tượng |
-| Batching của provider/driver | Gom việc truyền hoặc thực hiện nhiều thao tác theo cơ chế cụ thể |
-| Bulk operation của store | Một API hoặc lệnh xử lý nhiều dữ liệu theo mô hình riêng của store |
+| `saveAll` | API requesting multiple objects to be saved |
+| Provider/driver batching | Grouping transmission or execution of multiple operations via a concrete mechanism |
+| Store bulk operation | An API or command processing multiple records using the store's own model |
 
-Một implementation saveAll có thể duyệt các đối tượng rồi dùng cơ chế lưu từng đối tượng. Provider hoặc driver phía dưới có thể gom một số thao tác, nhưng điều đó còn phụ thuộc cấu hình và mapping.
+A `saveAll` implementation might iterate through objects and use the single-object save mechanism for each. The underlying provider or driver may group some operations, depending on configuration and mapping.
 
-Một implementation khác có thể chọn đường ghi nhiều đối tượng khi thấy các điều kiện thích hợp.
+Another implementation might choose a multi-object write path when suitable conditions hold.
 
-Không có công thức chung:
-
-```text
-1 lần gọi saveAll = 1 câu SQL = 1 lượt mạng
-```
-
-Cũng không có công thức:
+There is no universal formula:
 
 ```text
-N phần tử = N insert
+1 saveAll call = 1 SQL statement = 1 network round-trip
 ```
 
-Đầu vào có thể gồm cả tạo mới và cập nhật. Cơ chế xác định đối tượng mới, optimistic locking, callback, auditing hoặc mapping có thể làm phát sinh thao tác bổ sung.
+Nor is there a formula:
 
-### 10.2. Ví dụ với JPA
+```text
+N elements = N inserts
+```
 
-Trong đường JPA thông thường, implementation cơ sở có thể xử lý từng entity qua cơ chế lưu phù hợp. Provider như Hibernate quyết định việc tạo SQL và batching theo cấu hình cùng chiến lược định danh.
+The input may include both creations and updates. New-entity detection, optimistic locking, callbacks, auditing, or mapping can all trigger additional operations.
 
-Nếu muốn biết saveAll đã giảm số lượt truy cập hay chưa, cần quan sát ở mức provider/driver phù hợp. Số phần tử của List kết quả không cho biết số SQL hoặc số lượt mạng.
+### 10.2. Example with JPA
 
-Log SQL đơn thuần cũng chưa luôn phản ánh đầy đủ cách driver gom batch. Cần chọn bằng chứng phù hợp với câu hỏi hiệu năng đang đo.
+On the typical JPA path, the base implementation can process each entity through the appropriate save mechanism. A provider like Hibernate decides SQL generation and batching based on configuration and identifier strategy.
 
-### 10.3. Chia lô là quyết định của ứng dụng
+If you want to know whether `saveAll` reduced round-trips, observe at the appropriate provider/driver level. The element count of the returned `List` does not tell you the number of SQL statements or network calls.
 
-Khi dữ liệu lớn, có thể chia nguồn hữu hạn thành các lô có kích thước kiểm soát được.
+Plain SQL logs alone do not always fully reflect how the driver batches statements either. Choose evidence suited to the performance question being measured.
 
-Nhưng chia List thành nhiều phần không tự:
+### 10.3. Chunking Is an Application Decision
 
-- Tạo một transaction riêng cho từng lô.
-- Giải phóng persistence context.
-- Bảo đảm mỗi lô chỉ có một thao tác ghi vật lý.
-- Giữ nguyên tính nguyên tử trên toàn bộ lần nhập.
+When data is large, you can split a finite source into batches of manageable size.
 
-Nếu dùng JPA và cần flush/clear giữa các lô, phải xử lý trạng thái entity và kết quả trả về theo đúng vòng đời. Đó là thiết kế theo store, không nên giấu trong một helper generic rồi áp dụng cho mọi kho dữ liệu.
+However, splitting a `List` into chunks does not automatically:
 
-## 11. Kết quả trả về, flush và commit là ba thời điểm khác nhau
+- Create a separate transaction for each batch.
+- Clear the persistence context.
+- Guarantee each batch uses only a single physical write operation.
+- Preserve atomicity across the entire import.
 
-### 11.1. Có kết quả chưa chắc đã commit
+If you use JPA and need to flush/clear between chunks, you must manage entity state and returned results according to the lifecycle. That is store-specific design; do not hide it inside a generic helper and apply it to every data store.
 
-Một lời gọi saveAll có thể diễn ra bên trong transaction đang mở. Sau khi có kết quả, transaction vẫn còn công việc khác và có thể thất bại trước khi commit.
+## 11. Returned Result, Flush, and Commit Are Three Different Moments
 
-Vì vậy:
+### 11.1. Having a Result Does Not Mean Committed
 
-- Nhận được một ID không tự chứng minh bản ghi đã commit.
-- Có instance sau lưu không đồng nghĩa mọi thay đổi đã bền vững.
-- Exception liên quan ràng buộc hoặc đồng bộ dữ liệu có thể xuất hiện muộn hơn, tùy store và thời điểm thực thi.
+A `saveAll` call can take place inside an open transaction. After receiving the result, the transaction still has other work to do and may fail before committing.
 
-Một ID đã được cấp cũng có thể còn nằm trên đối tượng Java sau khi transaction rollback. Không dùng riêng việc ID khác null để kết luận lần nhập trước đã thành công.
+Therefore:
 
-### 11.2. saveAllAndFlush thuộc nhánh JPA
+- Receiving an ID does not prove the record committed.
+- Having a post-save instance does not mean all changes are durable.
+- Constraint or data-synchronization exceptions may appear later, depending on the store and execution timing.
 
-Một số repository JPA công khai `saveAllAndFlush`. Nó kết hợp lưu và yêu cầu flush trong đường thực thi JPA tương ứng.
+An assigned ID may also remain on the Java object after the transaction rolls back. Do not rely solely on a non-null ID to conclude that a previous import succeeded.
 
-Flush đồng bộ thay đổi xuống cơ sở dữ liệu trong transaction; nó không tự đồng nghĩa commit.
+### 11.2. `saveAllAndFlush` Belongs to the JPA Branch
 
-Việc flush một persistence context còn có thể đồng bộ các thay đổi đang chờ khác trong context, không chỉ những entity vừa có mặt trong tham số của saveAll.
+Some JPA repositories expose `saveAllAndFlush`. It combines saving with requesting a flush on the corresponding JPA execution path.
 
-Không thêm phương thức này vào hợp đồng Commons chung rồi mặc định mọi store đều có cùng ngữ nghĩa.
+Flushing synchronizes changes to the database within the transaction; it does not mean commit.
 
-### 11.3. Đối tượng trả về không tự chứa mọi giá trị do database sinh
+Flushing a persistence context can also synchronize other pending changes in the context, not only the entities present in the `saveAll` argument.
 
-ID, version và auditing có thể được bổ sung theo mapping và đường lưu. Nhưng một giá trị do default hoặc trigger của cơ sở dữ liệu tạo ra không chắc đã tự được nạp lại đầy đủ lên đối tượng trả về.
+Do not add this method to the shared Commons contract and assume every store has the same semantics.
 
-Nếu bước tiếp theo cần một trường như vậy, cần xem khả năng trả giá trị sinh, refresh hoặc đọc lại mà store hỗ trợ.
+### 11.3. Returned Objects Do Not Automatically Contain Every Database-Generated Value
 
-Không dùng việc thu thập Iterable thành List như một cơ chế refresh. Đoạn thu thập chỉ làm việc với các phần tử của kết quả, không thay thế một thao tác đọc lại được thiết kế rõ ràng.
+IDs, versions, and auditing can be populated according to mapping and save path. However, a value produced by a database default or trigger is not guaranteed to be automatically reloaded in full onto the returned object.
 
-## 12. Khi một phần tử gây lỗi
+If the next step needs such a field, check what returning, refresh, or re-read capabilities the store supports.
 
-### 12.1. Không có bảo đảm nguyên tử chỉ từ chữ ký
+Do not use collecting an `Iterable` into a `List` as a refresh mechanism. Collecting only works with the result elements; it does not replace an explicitly designed re-read operation.
 
-Một phần tử có thể làm thao tác thất bại vì:
+## 12. When One Element Causes an Error
 
-- Ràng buộc dữ liệu bị vi phạm.
-- Optimistic locking phát hiện xung đột ở store có hỗ trợ.
-- Mapping hoặc chuyển đổi dữ liệu không hợp lệ.
-- Kho dữ liệu hoặc kết nối gặp lỗi.
+### 12.1. No Atomicity Guarantee from the Signature Alone
 
-Chữ ký saveAll không đủ để kết luận mọi phần tử trước đó đã commit hay tất cả đã rollback.
+One element can cause the operation to fail because:
 
-Cần xem transaction boundary, khả năng của store và cách implementation thực hiện thao tác.
+- A data constraint is violated.
+- Optimistic locking detects a conflict in a store that supports it.
+- Mapping or data conversion is invalid.
+- The data store or connection encounters an error.
 
-Trong cấu hình JPA thông thường, phương thức cơ sở được tích hợp transaction. Nếu tham gia một transaction ngoài, thời điểm commit hoặc rollback cuối cùng thuộc ranh giới transaction đó.
+The `saveAll` signature is not enough to conclude whether all earlier elements committed or all of them rolled back.
 
-Với store hoặc cấu hình khác, không được mang nguyên kết luận từ JPA sang áp dụng.
+You must inspect the transaction boundary, store capabilities, and how the implementation executes the operation.
 
-### 12.2. Validation sớm không thay thế transaction
+In a typical JPA configuration, the base method is transaction-integrated. If it joins an outer transaction, the final commit or rollback timing belongs to that transaction boundary.
 
-Helper materialize có thể phát hiện null trước khi ghi. Helper ensureUniqueSku có thể phát hiện trùng SKU trong cùng lô trước khi ghi.
+With another store or configuration, do not carry conclusions directly over from JPA.
 
-Chúng không phát hiện chắc chắn mọi ràng buộc hoặc cập nhật đồng thời tại kho dữ liệu. Hai yêu cầu đã qua validation vẫn có thể xung đột khi thực hiện.
+### 12.2. Early Validation Does Not Replace Transactions
 
-Muốn quy trình nhập có tính nguyên tử, cần đặt ranh giới transaction ở nơi phù hợp và xác minh store hỗ trợ các thao tác cần bao phủ.
+The `materialize` helper can detect nulls before writing. The `ensureUniqueSku` helper can detect duplicate SKUs within the same batch before writing.
 
-### 12.3. Không retry mù quáng cùng collection sau lỗi
+They cannot reliably detect all data-store constraints or concurrent updates. Two requests that both passed validation can still conflict during execution.
 
-Sau exception, cần biết:
+If the import workflow needs to be atomic, place the transaction boundary at the appropriate place and verify that the store supports the operations being covered.
 
-- Có phần dữ liệu nào đã commit hay chưa.
-- Các đối tượng Java đã nhận ID hoặc version nào.
-- Transaction hiện tại còn có thể sử dụng không.
-- Việc thử lại có tạo bản ghi trùng hoặc lặp hiệu ứng nghiệp vụ không.
+### 12.3. Do Not Blindly Retry the Same Collection After an Error
 
-Bắt exception rồi gọi lại saveAll ngay trên cùng collection không tự giải quyết các vấn đề đó.
+After an exception, you need to know:
 
-Nếu quy trình cần retry, hãy thiết kế khóa tương quan, kiểm tra trạng thái và cơ chế idempotency theo yêu cầu nhập. Không coi saveAll là API tự động chống lặp.
+- Whether any portion of the data has already committed.
+- Which IDs or versions the Java objects have already received.
+- Whether the current transaction is still usable.
+- Whether retrying will create duplicate records or repeat business side effects.
 
-## 13. Ghép một phương thức service sử dụng kết quả đúng cách
+Catching the exception and immediately calling `saveAll` again on the same collection does not solve any of those issues.
 
-Giả định:
+If the workflow requires retries, design correlation keys, state checks, and idempotency mechanisms for the import requirements. Do not treat `saveAll` as an automatic deduplication API.
 
-- ProductRepository là repository của store đã cấu hình, với hợp đồng lưu tương ứng.
-- Service được inject biến `products`.
-- Hai helper materialize và ensureUniqueSku được đặt trong service hoặc utility phù hợp.
-- Quy tắc SKU ổn định và duy nhất trong lô đã được chọn.
+## 13. Putting Together a Service Method That Uses the Result Properly
+
+Assumptions:
+
+- `ProductRepository` is a repository for the configured store, with the corresponding save contract.
+- The service is injected with the `products` field.
+- The `materialize` and `ensureUniqueSku` helpers live in the service or a suitable utility.
+- The rule of stable and unique SKUs per batch has been chosen.
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -584,106 +584,105 @@ public List<Product> importProducts(
 }
 ```
 
-Đây là phương thức bên trong một Spring service, không phải một tệp Java độc lập.
+This is a method inside a Spring service, not a standalone Java file.
 
-Ranh giới transaction chỉ có tác dụng như mong muốn khi phương thức được gọi qua cơ chế transaction của Spring với transaction manager phù hợp. Annotation không tự cung cấp khả năng transaction cho một store không có khả năng đó.
+The transaction boundary only works as intended when the method is invoked through Spring's transaction mechanism with an appropriate transaction manager. The annotation does not grant transaction capability to a store that lacks it.
 
-Ví dụ thực hiện ba việc riêng:
+The example performs three distinct steps:
 
-1. Chốt và kiểm tra collection nguồn hữu hạn.
-2. Yêu cầu store lưu các đối tượng.
-3. Trả các đối tượng nhận được từ repository, qua một List do service tạo.
+1. Lock down and validate the finite source collection.
+2. Ask the store to save the objects.
+3. Return the objects received from the repository, via a `List` created by the service.
 
-List kết quả không cam kết thứ tự theo input. Nếu API bên ngoài cần thứ tự request, dựng kết quả theo khóa ổn định như phần trước.
+The result `List` does not promise the same order as the input. If the external API needs request order, build the result by a stable key as shown earlier.
 
-Phương thức cũng không nhận là đã có toàn bộ giá trị trigger hoặc default từ database. Những trường cần thiết phải được đối chiếu theo mapping và đường lưu.
+The method also does not claim to include all trigger or database-default values. Required fields must be checked against the mapping and save path.
 
-## 14. Bài thực hành có dữ liệu đối chiếu
+## 14. Practice Exercise with Reference Data
 
-### 14.1. Chuẩn bị ba sản phẩm
+### 14.1. Preparing Three Products
 
-| SKU | Tên | Giá VND |
+| SKU | Name | Price VND |
 | --- | --- | ---: |
-| KEY-001 | Bàn phím cơ | 1.200.000 |
-| MOU-001 | Chuột không dây | 450.000 |
-| HUB-001 | Bộ chia USB | 450.000 |
+| KEY-001 | Mechanical keyboard | 1.200.000 |
+| MOU-001 | Wireless mouse | 450.000 |
+| HUB-001 | USB hub | 450.000 |
 
-Chọn một store, mapping định danh và repository cụ thể. Trong môi trường test riêng, tạo ba đối tượng mới và truyền bằng một List không chứa null.
+Choose a concrete store, identifier mapping, and repository. In an isolated test environment, create three new objects and pass them via a `List` containing no nulls.
 
-### 14.2. Lần lưu thành công
+### 14.2. A Successful Save
 
-Sau khi gọi saveAll:
+After calling `saveAll`:
 
-- Thu thập kết quả nếu hợp đồng trả Iterable.
-- Kiểm tra số phần tử kết quả là 3.
-- Ghép theo SKU, không ghép theo chỉ số.
-- Kiểm tra tên và giá tương ứng.
-- Kiểm tra ID/version nếu mapping và đường lưu đã cam kết có chúng tại thời điểm này.
-- Đọc lại theo cách phù hợp để kiểm tra dữ liệu lưu, phân biệt với việc chỉ quan sát instance còn nằm trong bộ nhớ.
+- Collect the result if the contract returns `Iterable`.
+- Check that the result element count is 3.
+- Match by SKU, not by index.
+- Verify the corresponding names and prices.
+- Check ID/version if the mapping and save path guarantee they are present at this point.
+- Re-read in an appropriate way to verify persisted data, distinct from only inspecting instances still in memory.
 
-Ở JPA, nếu mục tiêu là quan sát dữ liệu trong cơ sở dữ liệu thay vì chỉ entity trong persistence context, cần chủ động thiết kế bước flush/clear hoặc một lần đọc ở ranh giới phù hợp.
+In JPA, if the goal is to observe database state rather than only entities in the persistence context, intentionally design a flush/clear step or a read at an appropriate boundary.
 
-Đừng nhầm việc đọc lại trong cùng transaction với bằng chứng một transaction khác đã nhìn thấy dữ liệu commit.
+Do not confuse re-reading inside the same transaction with proof that another transaction can already see committed data.
 
-### 14.3. Các biến thể đầu vào
+### 14.3. Input Variations
 
-| Trường hợp | Kết quả cần hiểu |
+| Case | Outcome to understand |
 | --- | --- |
-| List rỗng | Kết quả thành công rỗng |
-| Collection là null | Vi phạm hợp đồng đối số |
-| List chứa một phần tử null | Vi phạm hợp đồng phần tử; không suy trạng thái commit chỉ từ lỗi |
-| List.of với phần tử null | Lỗi có thể xảy ra ngay khi tạo List |
-| Cùng instance xuất hiện hai lần | Hai phần tử đầu vào không có nghĩa hai bản ghi mới |
-| Hai instance cùng ID | Cần quy tắc xung đột và cơ chế store; không giả định đối tượng sau thắng |
-| HashSet | Kiểm tra số phần tử sau equals/hashCode, trước khi gọi saveAll |
-| Iterable chỉ duyệt một lần | Không dựa vào giả định implementation chỉ duyệt đúng một lần |
+| Empty List | Empty successful result |
+| Collection is null | Argument contract violation |
+| List containing one null element | Element contract violation; do not infer commit status from error alone |
+| `List.of` with a null element | Error may occur immediately when creating the List |
+| Same instance appearing twice | Two input elements do not mean two new records |
+| Two instances with the same ID | Requires conflict rules and store mechanism; do not assume the later object wins |
+| HashSet | Check element count after equals/hashCode before calling saveAll |
+| Single-pass Iterable | Do not rely on the assumption that the implementation iterates only once |
 
-### 14.4. Quan sát kết quả ở JPA
+### 14.4. Observing Results in JPA
 
-Nếu môi trường là JPA, có thể thử một đối tượng detached để quan sát sự khác nhau giữa instance đầu vào và instance trả về khi đường lưu sử dụng merge.
+If the environment is JPA, you can test a detached object to observe the difference between the input instance and the returned instance when the save path uses `merge`.
 
-Mục tiêu là thấy rằng cùng định danh không đồng nghĩa cùng tham chiếu Java. Không viết logic nghiệp vụ dựa vào yêu cầu hai tham chiếu phải giống nhau.
+The goal is to see that sharing an identifier does not mean sharing a Java reference. Do not write business logic that requires the two references to be identical.
 
-Quan sát log với lô vừa tạo mới vừa cập nhật để phân biệt:
+Inspect logs with a batch that both creates and updates to distinguish:
 
-- Số phần tử đầu vào.
-- Số phần tử trả về.
-- Số entity hoặc bản ghi phân biệt.
-- Số insert, update và truy vấn bổ sung thực tế.
+- Number of input elements.
+- Number of returned elements.
+- Number of distinct entities or records.
+- Actual number of inserts, updates, and extra queries.
 
-Bốn con số này phục vụ những câu hỏi khác nhau và không bắt buộc trùng nhau.
+These four numbers answer different questions and do not have to match.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**saveAll có yêu cầu đầu vào phải là List không?**
+**Does `saveAll` require the input to be a `List`?**
 
-Không. Hợp đồng nhận Iterable. List, Set và nguồn Iterable phù hợp đều có thể được truyền, nhưng phải xét null, tính hữu hạn và khả năng duyệt.
+No. The contract accepts `Iterable`. `List`, `Set`, and suitable `Iterable` sources can all be passed, but you must consider nullity, finiteness, and traversability.
 
-**Có thể bỏ kết quả rồi luôn dùng collection ban đầu không?**
+**Can you discard the result and always keep using the original collection?**
 
-Không nên mặc định như vậy. Đối tượng trả về có thể khác instance ban đầu và chứa trạng thái cần dùng tiếp sau lưu.
+You should not assume that. Returned objects can be different instances from the originals and carry state needed after saving.
 
-**Kết quả có ba phần tử có nghĩa đã insert ba bản ghi không?**
+**Does a result with three elements mean three records were inserted?**
 
-Không. Nó biểu đạt số phần tử kết quả của lời gọi thành công, không phải một báo cáo số insert.
+No. It expresses the number of result elements from a successful call, not an insert count report.
 
-**Kết quả là List thì có ghép được theo chỉ số không?**
+**If the result is a `List`, can you match by index?**
 
-Chỉ khi hợp đồng cụ thể có bảo đảm tương ứng cần thiết. Không suy ra bảo đảm đó chỉ từ việc có kiểu List.
+Only when the specific contract provides the required guarantee. Do not infer that guarantee merely from having type `List`.
 
-**saveAll có bảo đảm một lần ghi vật lý hoặc một transaction nguyên tử không?**
+**Does `saveAll` guarantee a single physical write or an atomic transaction?**
 
-Không chỉ từ hợp đồng Commons. Cần xem store, implementation, provider/driver và cấu hình transaction.
+Not from the Commons contract alone. You must check the store, implementation, provider/driver, and transaction configuration.
 
-**Nếu có lỗi thì có thể coi tất cả đã rollback không?**
+**If an error occurs, can you assume everything rolled back?**
 
-Không tự kết luận. Phải xác định ranh giới transaction, khả năng store và trạng thái commit thực tế.
+Do not jump to that conclusion. You must verify the transaction boundary, store capabilities, and actual commit state.
 
-## 16. Điều cần nhớ khi áp dụng vào CRUD chung
+## 16. Takeaways for Applying Shared CRUD
 
-Xem collection đầu vào là nguồn các đối tượng cần lưu, và xem kết quả trả về là nguồn các đối tượng để xử lý tiếp theo hợp đồng sau lưu.
+Treat the input collection as the source of objects to save, and treat the returned result as the source of objects to process under the post-save contract.
 
-Kiểm tra đầu vào hữu hạn và khác null, giữ quan hệ generic đúng, dùng khóa ổn định khi cần ghép kết quả, rồi đối chiếu mapping, batching và transaction theo store đang chọn.
+Validate that the input is finite and non-null, keep generic relationships accurate, use a stable key when results need pairing, and verify mapping, batching, and transactions for your chosen store.
 
-Cách sử dụng này giúp saveAll giữ đúng vai trò trong Spring Data Commons: một hợp đồng lưu nhiều đối tượng, với phần thực thi cụ thể do các tầng truy cập dữ liệu tương ứng đảm nhiệm.
-
+Using it this way keeps `saveAll` in its proper role within Spring Data Commons: a contract for saving multiple objects, with concrete execution handled by the corresponding data-access layers.

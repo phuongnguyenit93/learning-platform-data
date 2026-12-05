@@ -1,53 +1,53 @@
-# Phân quyền theo nền tảng, khách hàng, dịch vụ và tài nguyên
+# Authorization by Platform, Customer, Service, and Resource
 
-Một service broker có thể nhận request từ nhiều nền tảng, phục vụ nhiều khách hàng và quản lý nhiều loại service instance. Xác thực thành công một platform chỉ chứng minh request đến từ một caller được broker tin cậy; điều đó chưa đủ để cho phép caller thao tác trên mọi tenant, mọi service hoặc mọi tài nguyên. Broker cần kiểm tra quyền ở nhiều lớp: nền tảng nào đang gọi, tenant nào sở hữu scope, service/plan nào được phép sử dụng và instance hoặc binding cụ thể có nằm trong phạm vi của request hay không.
+A service broker may receive requests from multiple platforms, serve multiple customers, and manage multiple types of service instances. Successfully authenticating a platform proves only that the request comes from a caller trusted by the broker; that is not sufficient to let the caller operate on every tenant, every service, or every resource. The broker must verify permissions across multiple layers: which platform is calling, which tenant owns the scope, which services/plans are permitted, and whether the specific instance or binding belongs within the request's scope.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, phân quyền cần bao phủ toàn bộ vòng đời Open Service Broker API (OSB API): catalog, provision, update, bind, unbind, deprovision và truy vấn last operation. Mô hình phù hợp thường kết hợp role-based access control (RBAC), attribute-based access control (ABAC) và quan hệ ownership giữa các đối tượng. Spring Security bảo vệ HTTP boundary; domain authorization service quyết định quyền trên resource đã được phân giải; repository và database tiếp tục giới hạn dữ liệu theo platform cùng tenant.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, authorization must cover the full Open Service Broker API (OSB API) lifecycle: catalog, provision, update, bind, unbind, deprovision, and last-operation queries. An appropriate model typically combines role-based access control (RBAC), attribute-based access control (ABAC), and ownership relationships across objects. Spring Security guards the HTTP boundary; the domain authorization service decides permissions on the resolved resource; repositories and databases further scope data by platform and tenant.
 
-## 1. Xác thực và phân quyền là hai quyết định khác nhau
+## 1. Authentication and Authorization Are Two Different Decisions
 
-**Authentication** trả lời caller là ai và thông tin xác thực có hợp lệ không. **Authorization** trả lời caller đó có được phép thực hiện hành động cụ thể trên đối tượng cụ thể trong ngữ cảnh hiện tại không.
+**Authentication** answers who the caller is and whether their credentials are valid. **Authorization** answers whether that caller is allowed to perform a specific action on a specific target in the current context.
 
-Ví dụ, broker nhận request:
+For example, the broker receives a request:
 
 ~~~http
 DELETE /v2/service_instances/orders-db-prod?service_id=svc-postgresql&plan_id=plan-production
 Authorization: Bearer <platform-token>
 ~~~
 
-Token hợp lệ có thể xác định request đến từ Cloud Foundry foundation **cf-prod-a**. Tuy nhiên, broker vẫn cần xác định:
+A valid token may establish that the request comes from Cloud Foundry foundation **cf-prod-a**. However, the broker still must determine:
 
-- Foundation này được đăng ký và đang active hay không.
-- Request thuộc organization/space hoặc tenant nào.
-- Instance **orders-db-prod** có được tạo dưới platform scope đó không.
-- Service và plan trong query có khớp với instance đã lưu không.
-- Platform có quyền deprovision instance ở trạng thái hiện tại không.
-- Có policy nào cấm xóa do legal hold, retention hoặc trạng thái vận hành không.
+- Whether this foundation is registered and currently active.
+- Which organization/space or tenant the request belongs to.
+- Whether instance **orders-db-prod** was created under that platform scope.
+- Whether the service and plan in the query match the stored instance.
+- Whether the platform is permitted to deprovision the instance in its current state.
+- Whether any policy prohibits deletion due to legal hold, retention, or operational state.
 
-Nếu chỉ kiểm tra token rồi cho phép mọi thao tác, một platform credential bị lộ có thể trở thành quyền truy cập toàn bộ dữ liệu broker.
+If the broker merely validates the token and permits every operation, a single leaked platform credential becomes access to all broker data.
 
-Một nguyên tắc quan trọng: **xác thực caller trước, phân giải scope từ nguồn tin cậy, rồi mới quyết định quyền trên resource**. Không dùng instance ID, tenant ID hoặc field context do caller gửi làm bằng chứng ownership.
+A key rule: **authenticate the caller first, resolve the scope from a trusted source, and only then decide permissions on the resource**. Never use a caller-supplied instance ID, tenant ID, or context field as proof of ownership.
 
-## 2. Bốn lớp phân quyền
+## 2. Four Layers of Authorization
 
-Broker nên tách ít nhất bốn lớp quyền để tránh gom mọi quyết định vào một role chung.
+The broker should separate at least four permission layers rather than collapsing every decision into one generic role.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 |---|---|---|
-| Platform | Platform registration nào được gọi broker và được dùng capability nào? | cf-prod-a được gọi provision và binding |
-| Tenant/customer | Tenant nào được phép sử dụng broker và các service? | tenant-commerce có entitlement PostgreSQL |
-| Service/plan | Tenant được dùng service, plan, region và capability nào? | Được dùng plan Standard, không được dùng plan Enterprise |
-| Resource | Caller có được thao tác trên instance/binding/operation cụ thể không? | Chỉ deprovision instance thuộc tenant và platform scope đã xác minh |
+| Platform | Which platform registration may call the broker and use which capabilities? | cf-prod-a is permitted to call provision and binding |
+| Tenant/customer | Which tenant is permitted to use the broker and its services? | tenant-commerce holds a PostgreSQL entitlement |
+| Service/plan | Which services, plans, regions, and capabilities may the tenant use? | Allowed to use the Standard plan, not the Enterprise plan |
+| Resource | May the caller act on the specific instance/binding/operation? | Deprovision only instances belonging to the verified tenant and platform scope |
 
-Các lớp này có quan hệ bao hàm. Quyền ở lớp ngoài không tự động cấp mọi quyền ở lớp trong. Platform có thể được phép gọi endpoint bind nhưng một request cụ thể vẫn bị từ chối vì tenant không có entitlement hoặc instance không thuộc tenant đó.
+These layers are nested. Permission at an outer layer does not automatically grant all permissions at an inner layer. A platform may be authorized to call the bind endpoint, yet a specific request is still rejected because the tenant lacks an entitlement or the instance belongs to another tenant.
 
-Ví dụ: platform **cf-prod-a** được phép provision PostgreSQL cho tenant **tenant-commerce**; tenant đó chỉ được dùng plan **standard**; instance **orders-db-prod** thuộc tenant này; request bind của một application consumer chỉ được chấp nhận nếu consumer nằm trong scope được phép. Mỗi quyết định cần kiểm tra đúng lớp liên quan.
+For example: platform **cf-prod-a** is allowed to provision PostgreSQL for tenant **tenant-commerce**; that tenant may use only the **standard** plan; instance **orders-db-prod** belongs to this tenant; a bind request from an application consumer is accepted only if the consumer is within the permitted scope. Each decision must check the corresponding layer.
 
-## 3. Mô hình principal và authorization context
+## 3. Principal Model and Authorization Context
 
-Trong Spring Security, request sau khi xác thực thường có một Authentication đại diện cho caller. Broker nên chuyển principal đó thành một context nội bộ đã chuẩn hóa, thay vì để domain service đọc trực tiếp header hoặc JWT claim ở nhiều nơi.
+In Spring Security, an authenticated request typically carries an `Authentication` representing the caller. The broker should convert that principal into a normalized internal context rather than letting domain services read headers or JWT claims directly in many places.
 
-Một mô hình minh họa:
+An illustrative model:
 
 ~~~java
 public record BrokerPrincipal(
@@ -66,24 +66,24 @@ public record AuthorizationContext(
 ) {}
 ~~~
 
-BrokerPrincipal biểu diễn danh tính đã xác thực. AuthorizationContext chứa platform, tenant và scope đã được resolver kiểm tra. Tenant ID và platform scope ID phải được lấy từ registration/mapping đáng tin cậy; không sao chép trực tiếp giá trị caller tự khai vào context.
+`BrokerPrincipal` represents the authenticated identity. `AuthorizationContext` holds the platform, tenant, and scope verified by the resolvers. The tenant ID and platform scope ID must come from trusted registrations/mappings; never copy caller-declared values directly into the context.
 
-Một request context có thể được tạo theo trình tự:
+A request context can be constructed in sequence:
 
-1. Spring Security xác thực token, client certificate hoặc credential platform.
-2. Authentication converter tạo principal có platform registration reference.
-3. Platform resolver kiểm tra registration active và xác định platform ID.
-4. Context resolver đọc metadata platform được phép sử dụng.
-5. Tenant resolver ánh xạ external organization/space/project/namespace sang tenant nội bộ.
-6. Domain service nhận context bất biến để kiểm tra quyền và tra cứu resource.
+1. Spring Security validates the token, client certificate, or platform credential.
+2. An authentication converter builds a principal carrying the platform registration reference.
+3. The platform resolver checks that the registration is active and determines the platform ID.
+4. The context resolver reads permitted platform metadata.
+5. The tenant resolver maps the external organization/space/project/namespace to an internal tenant.
+6. The domain service receives an immutable context to evaluate permissions and look up resources.
 
-Không nên đặt tenant context vào ThreadLocal thủ công trong reactive WebFlux rồi giả định nó tồn tại xuyên suốt mọi callback. Với reactive stack, dùng Reactor Context hoặc truyền AuthorizationContext rõ ràng qua command/service boundary. Với imperative stack, có thể dùng request-scoped context nếu lifecycle được kiểm soát và luôn được dọn đúng cách.
+Never place tenant context manually into a `ThreadLocal` in reactive WebFlux and assume it persists across every callback. On the reactive stack, use Reactor Context or pass `AuthorizationContext` explicitly across command/service boundaries. On the imperative stack, a request-scoped context may be used if its lifecycle is controlled and always cleaned up properly.
 
-## 4. Nguồn tin cậy cho platform và tenant
+## 4. Trusted Sources for Platform and Tenant
 
-OSB API có thể mang theo context, bind resource hoặc parameters, nhưng những field này không đồng nghĩa với một danh tính đã xác thực.
+The OSB API can carry `context`, `bind_resource`, or `parameters`, but these fields do not equal an authenticated identity.
 
-Ví dụ request context:
+Example request context:
 
 ~~~json
 {
@@ -98,60 +98,60 @@ Ví dụ request context:
 }
 ~~~
 
-Broker có thể dùng organization GUID, space GUID và app GUID để xác định scope hoặc consumer, nhưng phải kiểm tra chúng trong quan hệ với platform principal. Không cho caller tùy ý gửi tenant_id=tenant-admin rồi sử dụng giá trị đó làm ownership.
+The broker can use organization GUID, space GUID, and app GUID to identify scope or consumers, but it must verify them relative to the platform principal. Never let a caller arbitrarily send `tenant_id=tenant-admin` and treat that value as ownership.
 
 ### Cloud Foundry
 
-Platform registration xác định foundation. Broker ánh xạ organization/space GUID trong phạm vi foundation đó sang tenant nội bộ. Nếu cùng một organization GUID xuất hiện ở foundation khác, hai scope vẫn độc lập.
+The platform registration identifies the foundation. The broker maps organization/space GUIDs within that foundation to an internal tenant. If the same organization GUID appears on a different foundation, the two scopes remain independent.
 
 ### Kubernetes
 
-Cluster identity phải được xác định từ registration hoặc credential của adapter. Namespace name đơn lẻ không đủ để phân biệt nhiều cluster; namespace UID và cluster registration giúp tránh việc namespace mới cùng tên kế thừa quyền của namespace cũ.
+Cluster identity must come from the adapter's registration or credentials. A namespace name alone cannot distinguish multiple clusters; namespace UIDs and cluster registrations help prevent a newly created namespace with the same name from inheriting an old namespace's permissions.
 
-### Tích hợp qua adapter
+### Integration via an Adapter
 
-Nếu một controller hoặc gateway gọi broker thay mặt workload, broker cần xác định adapter có được quyền khẳng định consumer identity hay không. Nếu gateway chỉ chuyển tiếp một header không ký hoặc không xác thực, header đó không phải bằng chứng tin cậy. Có thể dùng workload identity, signed assertion, mTLS hoặc API riêng để xác minh consumer tùy kiến trúc.
+If a controller or gateway calls the broker on behalf of a workload, the broker must determine whether the adapter is authorized to assert the consumer identity. If the gateway merely forwards an unsigned or unauthenticated header, that header is not trusted proof. Depending on the architecture, use workload identity, signed assertions, mTLS, or a dedicated API to verify consumers.
 
-## 5. RBAC: quyền theo vai trò
+## 5. RBAC: Role-Based Permissions
 
-RBAC gán quyền cho role, sau đó gán role cho principal hoặc nhóm. Đây là cách thuận tiện để quản lý quyền vận hành và quản trị.
+RBAC assigns permissions to roles, then assigns roles to principals or groups. This is a convenient way to manage operational and administrative permissions.
 
-Ví dụ role nội bộ:
+Example internal roles:
 
-| Role | Quyền điển hình |
+| Role | Typical Permissions |
 |---|---|
-| PLATFORM_CLIENT | Gọi các endpoint OSB trong platform registration được cấp |
-| TENANT_OPERATOR | Xem và quản lý tài nguyên thuộc tenant trong phạm vi được giao |
-| SERVICE_OPERATOR | Vận hành service/plan cụ thể |
-| BROKER_SUPPORT | Đọc trạng thái và chẩn đoán có kiểm soát |
-| BROKER_ADMIN | Quản lý registration, entitlement và policy |
-| SECURITY_AUDITOR | Đọc audit/security event theo quyền chỉ đọc |
+| PLATFORM_CLIENT | Call OSB endpoints under the granted platform registration |
+| TENANT_OPERATOR | View and manage resources belonging to the assigned tenant scope |
+| SERVICE_OPERATOR | Operate a specific service/plan |
+| BROKER_SUPPORT | Read status and controlled diagnostics |
+| BROKER_ADMIN | Manage registrations, entitlements, and policies |
+| SECURITY_AUDITOR | Read audit/security events with read-only permissions |
 
-Role không nên tự chứa mọi điều kiện về tenant hoặc resource. TENANT_OPERATOR không có nghĩa được thao tác trên tất cả tenant; role cần được gắn với một tenant scope cụ thể. Tương tự, SERVICE_OPERATOR có thể chỉ quản lý PostgreSQL chứ không có quyền trên Redis.
+Roles should not attempt to encode every tenant or resource condition directly. `TENANT_OPERATOR` does not mean operating across all tenants; the role must be bound to a specific tenant scope. Similarly, `SERVICE_OPERATOR` might manage PostgreSQL without having permissions on Redis.
 
-Có thể biểu diễn assignment:
+Assignments can be represented as:
 
 | Principal | Role | Scope |
 |---|---|---|
 | client-cf-prod-a | PLATFORM_CLIENT | platform cf-prod-a |
 | user-ops-17 | TENANT_OPERATOR | tenant tenant-commerce |
 | team-database | SERVICE_OPERATOR | service svc-postgresql, tenant tenant-commerce |
-| audit-user-4 | SECURITY_AUDITOR | toàn broker, read-only |
+| audit-user-4 | SECURITY_AUDITOR | entire broker, read-only |
 
-Không gán role quản trị toàn cục cho platform client chỉ để request OSB hoạt động. Platform client có thể được phép gọi một nhóm endpoint trong platform registration của nó mà không có quyền đọc dữ liệu quản trị hoặc thay đổi entitlement.
+Never assign global admin roles to a platform client just to make OSB requests work. A platform client can be allowed to call a set of endpoints under its platform registration without having rights to read admin data or modify entitlements.
 
-## 6. ABAC: quyền theo thuộc tính và policy
+## 6. ABAC: Attribute- and Policy-Based Permissions
 
-ABAC đánh giá các thuộc tính của principal, resource, action và environment. Nó phù hợp khi broker cần điều kiện chi tiết hơn role.
+ABAC evaluates attributes of the principal, resource, action, and environment. It fits when the broker needs finer-grained conditions than roles alone.
 
-Một quyết định có thể xét:
+A decision may evaluate:
 
 - Principal: platform ID, client ID, authorities, authentication method.
 - Resource: tenant ID, service ID, plan ID, instance state, sensitivity.
 - Action: provision, update, bind, unbind, deprovision, retrieve.
 - Environment: region, maintenance window, risk flag, request origin, policy version.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 ALLOW provision WHEN
@@ -163,7 +163,7 @@ ALLOW provision WHEN
   AND quota.available >= requested.capacity
 ~~~
 
-Ví dụ policy cho deprovision:
+Example policy for deprovision:
 
 ~~~text
 ALLOW deprovision WHEN
@@ -175,20 +175,20 @@ ALLOW deprovision WHEN
   AND NOT instance.legal_hold
 ~~~
 
-Các biểu thức trên là pseudocode mô tả logic, không phải ngôn ngữ policy có sẵn của Spring Security. Có thể triển khai bằng Java policy service, Spring AuthorizationManager hoặc một policy engine riêng nếu độ phức tạp và yêu cầu quản trị biện minh cho nó.
+These expressions are architectural pseudocode illustrating logic, not a built-in Spring Security policy language. They can be implemented using a Java policy service, a Spring `AuthorizationManager`, or a dedicated policy engine if complexity and governance requirements justify it.
 
-## 7. Relationship-based access: quyền dựa trên quan hệ ownership
+## 7. Relationship-Based Access: Permissions Based on Ownership Relationships
 
-Một số quyết định được diễn đạt tự nhiên hơn bằng quan hệ giữa các đối tượng:
+Some decisions are expressed more naturally through relationships between objects:
 
 - Platform registration owns platform scope.
 - Platform scope maps to tenant.
 - Tenant owns service instance.
 - Service instance has service binding.
 - Binding belongs to consumer.
-- Operation targets instance hoặc binding.
+- Operation targets instance or binding.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -200,37 +200,37 @@ flowchart TD
     I --> O["Lifecycle Operation"]
 ~~~
 
-Khi xử lý DELETE binding, broker phải xác minh binding thuộc đúng instance, instance thuộc tenant được resolve và tenant thuộc platform scope đang gọi. Không chỉ tìm binding theo binding_id rồi xóa.
+When handling `DELETE` binding, the broker must verify that the binding belongs to the right instance, the instance belongs to the resolved tenant, and the tenant belongs to the calling platform scope. Never simply look up a binding by `binding_id` and delete it.
 
-Relationship check cũng giúp xử lý các trường hợp chia sẻ tài nguyên. Nếu tenant A cho tenant B dùng một instance, cần có một quan hệ share/grant được lưu rõ ràng, gồm phạm vi quyền, thời hạn và bên cấp quyền. Không tự suy ra quyền chia sẻ chỉ vì consumer ID tồn tại trong request.
+Relationship checks also handle resource-sharing scenarios. If tenant A grants tenant B access to an instance, there must be an explicitly persisted share/grant relationship specifying permission scope, expiration, and grantor. Never infer sharing rights merely because a consumer ID exists in the request.
 
-## 8. Ma trận quyền theo endpoint OSB
+## 8. Permission Matrix by OSB Endpoint
 
-Một ma trận giúp xác định quyền tối thiểu cần có cho từng thao tác:
+A matrix helps define the minimum required permissions for each operation:
 
 | Endpoint/action | Platform permission | Tenant/service checks | Resource checks |
 |---|---|---|---|
-| GET /v2/catalog | Được phép đọc catalog của broker | Có thể lọc catalog theo entitlement nếu thiết kế hỗ trợ | Không đọc instance |
-| PUT service_instances/{id} | PROVISION | Tenant active, service/plan được phép, quota/region hợp lệ | ID chưa được dùng trong scope hoặc retry cùng fingerprint |
-| PATCH service_instances/{id} | UPDATE | Tenant còn entitlement cho thay đổi | Instance thuộc scope, state cho phép update |
-| DELETE service_instances/{id} | DEPROVISION | Tenant và service policy cho phép thu hồi | Ownership, service/plan khớp, binding/operation policy |
-| PUT service_bindings/{binding} | BIND | Service bindable, tenant có quyền | Instance active, consumer hợp lệ, binding thuộc instance |
-| DELETE service_bindings/{binding} | UNBIND | Tenant vẫn có thể thu hồi binding | Binding đúng instance và ownership |
-| GET last_operation | READ_OPERATION | Platform/tenant scope hợp lệ | Operation thuộc resource được truy vấn |
+| GET /v2/catalog | Permitted to read broker catalog | May filter catalog by entitlement if design supports it | Does not read instances |
+| PUT service_instances/{id} | PROVISION | Tenant active, service/plan permitted, quota/region valid | ID unused within scope or retry with matching fingerprint |
+| PATCH service_instances/{id} | UPDATE | Tenant still holds entitlement for the change | Instance within scope, state allows update |
+| DELETE service_instances/{id} | DEPROVISION | Tenant and service policies allow teardown | Ownership, matching service/plan, binding/operation policy |
+| PUT service_bindings/{binding} | BIND | Service bindable, tenant authorized | Instance active, valid consumer, binding belongs to instance |
+| DELETE service_bindings/{binding} | UNBIND | Tenant may still revoke binding | Binding matches instance and ownership |
+| GET last_operation | READ_OPERATION | Valid platform/tenant scope | Operation belongs to queried resource |
 
-Tên permission trong bảng là quyền nội bộ minh họa. OSB API quy định endpoint và response contract, không bắt buộc dùng các tên role/permission này.
+Permission names in the table are illustrative internal permissions. The OSB API defines endpoints and response contracts; it does not mandate these specific role/permission names.
 
-### Catalog có cần phân quyền không?
+### Does the Catalog Need Authorization?
 
-Catalog thường được platform đọc để biết service và plan mà broker công bố. Nếu catalog giống nhau cho mọi platform, có thể cấp quyền đọc catalog cho platform client đã xác thực. Nếu broker có entitlement khác nhau theo tenant hoặc platform, có thể lọc catalog hoặc plan theo policy, nhưng cần bảo đảm các thao tác provision vẫn kiểm tra lại quyền ở server.
+The catalog is usually read by platforms to discover services and plans advertised by the broker. If the catalog is identical for all platforms, read access can be granted to authenticated platform clients. If the broker has per-tenant or per-platform entitlements, it can filter the catalog or plans by policy, while ensuring provision operations still re-verify permissions server-side.
 
-Không dùng việc ẩn một plan khỏi catalog làm lớp bảo mật duy nhất. Caller có thể gửi trực tiếp service_id và plan_id; broker phải xác minh entitlement khi provision và update.
+Never rely on hiding a plan from the catalog as the sole security control. Callers can send `service_id` and `plan_id` directly; the broker must verify entitlements during provision and update.
 
-## 9. Kiểm tra service và plan entitlement
+## 9. Verifying Service and Plan Entitlements
 
-Entitlement xác định tenant được phép dùng service hoặc plan nào. Nó có thể dựa trên hợp đồng thương mại, license, subscription, quota hoặc policy vận hành.
+Entitlements determine which services or plans a tenant may use. They may be based on commercial contracts, licenses, subscriptions, quotas, or operational policies.
 
-Ví dụ model:
+Example model:
 
 ~~~java
 public record ServiceEntitlement(
@@ -244,40 +244,40 @@ public record ServiceEntitlement(
 ) {}
 ~~~
 
-Trước khi provision:
+Before provisioning:
 
-1. Xác minh tenant active.
-2. Tải entitlement cho service ID.
-3. Kiểm tra plan ID nằm trong danh sách được phép.
-4. Kiểm tra entitlement chưa hết hạn hoặc bị thu hồi.
-5. Kiểm tra region/provider target.
-6. Reserve quota nếu cần để tránh hai request đồng thời cùng vượt giới hạn.
-7. Ghi entitlement/policy version dùng cho quyết định.
+1. Verify the tenant is active.
+2. Load the entitlement for the service ID.
+3. Verify the plan ID is in the allowed list.
+4. Verify the entitlement is neither expired nor revoked.
+5. Verify the target region/provider.
+6. Reserve quota if needed so two concurrent requests cannot both exceed the limit.
+7. Record the entitlement/policy version used for the decision.
 
-Entitlement cần được kiểm tra lại ở update nếu thao tác làm tăng năng lực hoặc thay plan. Khi deprovision, tenant có thể đã hết entitlement nhưng broker vẫn phải cho phép thu hồi tài nguyên và quyền truy cập. Không để việc subscription hết hạn khiến tài nguyên không thể được dọn dẹp.
+Entitlements must be re-checked on update if the operation increases capacity or changes plans. On deprovision, the tenant's entitlement may already have expired, yet the broker must still allow tearing down resources and revoking access. Never let an expired subscription prevent resources from being cleaned up.
 
-## 10. Authorization theo lifecycle state
+## 10. Lifecycle-State Authorization
 
-Quyền trên một resource có thể phụ thuộc trạng thái hiện tại. Một principal có quyền update instance không có nghĩa được update khi instance đang deprovisioning.
+Permissions on a resource can depend on its current state. A principal authorized to update an instance must not be allowed to update it while the instance is deprovisioning.
 
-Ví dụ policy theo trạng thái:
+Example state-based policy:
 
 | State | Retrieve | Bind | Update | Deprovision |
 |---|---|---|---|---|
-| PROVISIONING | Theo policy | Thường từ chối | Từ chối hoặc serialize | Theo chính sách hủy/cleanup |
-| ACTIVE | Cho phép trong scope | Cho phép nếu bindable | Cho phép nếu entitlement | Cho phép nếu policy |
-| UPDATING | Đọc trạng thái | Tùy policy | Không chạy operation xung đột | Serialize hoặc từ chối tạm thời |
-| DEPROVISIONING | Đọc trạng thái cần thiết | Từ chối | Từ chối | Replay operation hiện tại |
-| DEPROVISIONED | Theo retention/tombstone | Từ chối | Từ chối | Idempotent theo contract |
-| FAILED | Đọc/diagnose | Theo trạng thái và policy | Chỉ khi recovery được phép | Có thể cho phép cleanup |
+| PROVISIONING | Per policy | Usually denied | Denied or serialized | Per cancellation/cleanup policy |
+| ACTIVE | Allowed within scope | Allowed if bindable | Allowed if entitled | Allowed per policy |
+| UPDATING | Read state | Per policy | Disallow conflicting operations | Serialize or temporarily reject |
+| DEPROVISIONING | Read required state | Denied | Denied | Replay current operation |
+| DEPROVISIONED | Per retention/tombstone | Denied | Denied | Idempotent per contract |
+| FAILED | Read/diagnose | Per state and policy | Only when recovery is permitted | May allow cleanup |
 
-Bảng là policy tham khảo; broker cần xác định state transition cụ thể theo backend và OSB API version. Không dùng một boolean authorized=true đã tính từ đầu request rồi bỏ qua thay đổi state trong lúc operation chạy.
+This table is a reference policy; the broker must define concrete state transitions based on its backend and OSB API version. Never compute an `authorized=true` boolean at the start of a request and ignore state changes while the operation executes.
 
-Với thao tác phá hủy, cần kiểm tra thêm legal hold, retention, approval hoặc policy bảo vệ dữ liệu nếu hệ thống có các ràng buộc đó. Các ngoại lệ này phải được lưu và audit.
+For destructive operations, also check legal hold, retention, approvals, or data protection policies if the system enforces those constraints. Such exceptions must be stored and audited.
 
-## 11. Spring Security ở HTTP boundary
+## 11. Spring Security at the HTTP Boundary
 
-Spring Security bảo vệ endpoint OSB bằng authentication mechanism phù hợp với platform. Ví dụ cấu hình tổng quát cho WebFlux:
+Spring Security protects OSB endpoints using an authentication mechanism aligned with the platform. General example configuration for WebFlux:
 
 ~~~java
 @Configuration
@@ -302,25 +302,25 @@ public class BrokerSecurityConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa cho resource server dùng JWT. Cách xác thực thực tế có thể là OAuth2, mTLS hoặc cơ chế credential mà platform hỗ trợ. Các authority trong ví dụ là authority sau khi converter/authorization layer đã chuẩn hóa.
+This is an illustrative configuration for a resource server using JWT. Actual authentication may be OAuth2, mTLS, or a credential mechanism supported by the platform. Authorities in the example represent normalized authorities produced by a converter/authorization layer.
 
-Một số lưu ý:
+Key considerations:
 
-- Cấu hình phải áp dụng cho đúng WebFlux hoặc Servlet stack của ứng dụng.
-- Không bật cả hai security stack chỉ để dùng chung một ví dụ.
-- Không để endpoint OSB nhạy cảm rơi vào permitAll.
-- Kiểm tra issuer, audience, expiry, signature và key rotation nếu dùng JWT.
-- Với mTLS, ánh xạ certificate identity vào platform registration và kiểm tra trạng thái thu hồi.
-- Không tin header X-Platform-Id nếu nó có thể bị client tự đặt.
-- Catalog và các endpoint health/metrics cần policy riêng, không dùng chung quyền quản trị.
+- Configuration must match the application's WebFlux or Servlet stack.
+- Never enable both security stacks just to reuse one example.
+- Never let sensitive OSB endpoints fall under `permitAll`.
+- Verify issuer, audience, expiry, signature, and key rotation when using JWT.
+- With mTLS, map the certificate identity to a platform registration and check revocation status.
+- Never trust an `X-Platform-Id` header if a client can set it arbitrarily.
+- Catalog and health/metrics endpoints require separate policies rather than sharing admin privileges.
 
-hasAuthority("BROKER_OSB_CLIENT") chỉ là bước bảo vệ endpoint. Nó không thay thế kiểm tra tenant, service, plan và resource trong domain service.
+`hasAuthority("BROKER_OSB_CLIENT")` is only an endpoint guard. It does not replace tenant, service, plan, and resource checks in the domain service.
 
-## 12. Domain authorization service
+## 12. Domain Authorization Service
 
-Một policy service tập trung giúp các handler provision, bind, unbind, update và deprovision áp dụng cùng quy tắc.
+A centralized policy service lets provision, bind, unbind, update, and deprovision handlers apply consistent rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface BrokerAuthorizationService {
@@ -346,7 +346,7 @@ public interface BrokerAuthorizationService {
 }
 ~~~
 
-Một implementation có thể kết hợp role, tenant mapping và ownership:
+An implementation can combine roles, tenant mappings, and ownership:
 
 ~~~java
 public Mono<Void> assertCanAccessInstance(
@@ -376,17 +376,17 @@ public Mono<Void> assertCanAccessInstance(
 }
 ~~~
 
-Đây là pseudocode kiến trúc; exception mapping và repository model cần điều chỉnh theo ứng dụng. Trong một số trường hợp, trả cùng một lỗi not-found cho resource ngoài scope giúp tránh tiết lộ sự tồn tại của tài nguyên tenant khác. Với resource đã xác định thuộc caller nhưng hành động bị cấm, có thể dùng lỗi access-denied phù hợp contract. Hãy thống nhất cách ánh xạ trong broker và không tiết lộ dữ liệu nhạy cảm qua thông báo lỗi.
+This is architectural pseudocode; exception mappings and repository models must be adapted to the application. In some cases, returning the same not-found error for out-of-scope resources helps avoid revealing the existence of other tenants' resources. For resources confirmed to belong to the caller where the action is forbidden, a contract-appropriate access-denied error may be returned. Standardize this mapping across the broker and never leak sensitive data in error messages.
 
-### Không chỉ kiểm tra ở controller
+### Do Not Enforce Checks Only in Controllers
 
-Nếu authorization chỉ nằm trong controller hoặc event flow HTTP, worker nền và tác vụ nội bộ có thể bỏ qua nó. Domain service nên yêu cầu context hoặc một authorization decision đã được tạo từ nguồn tin cậy. Với worker, dùng service identity và quyền hẹp được lưu/ủy quyền cho operation cụ thể.
+If authorization lives only in controllers or HTTP event flows, background workers and internal tasks can bypass it. Domain services should require an `AuthorizationContext` or an authorization decision derived from a trusted source. For workers, use a narrow-scoped service identity stored/delegated for the specific operation.
 
-## 13. Repository lookup phải có scope
+## 13. Repository Lookups Must Be Scoped
 
-Authorization sau khi tải resource vẫn cần được kết hợp với truy vấn có scope. Không tìm theo ID toàn cục rồi trả entity cho mọi caller.
+Authorization after loading a resource must still be paired with scoped queries. Never look up by a global ID and return the entity to arbitrary callers.
 
-Ví dụ Spring Data:
+Spring Data example:
 
 ~~~java
 public interface ServiceInstanceRepository
@@ -401,9 +401,9 @@ public interface ServiceInstanceRepository
 }
 ~~~
 
-Nếu contract đảm bảo instance ID duy nhất trong platform, có thể dùng platform ID và instance ID làm composite lookup rồi xác minh tenant với record đã lưu. Repository method phải phản ánh đúng unique key đã thiết kế.
+If the contract guarantees instance IDs are unique within a platform, you can use platform ID and instance ID as a composite lookup and then verify the tenant against the stored record. Repository methods must reflect the designed unique keys.
 
-Khi truy vấn binding, nên giới hạn cả parent instance:
+When querying bindings, also scope by the parent instance:
 
 ~~~java
 Mono<ServiceBinding> findByInternalInstanceIdAndExternalBindingId(
@@ -412,136 +412,136 @@ Mono<ServiceBinding> findByInternalInstanceIdAndExternalBindingId(
 );
 ~~~
 
-Tránh các method như findById(externalInstanceId) nếu external ID không phải primary key và không có phạm vi rõ ràng. Unique constraint trong database là lớp bảo vệ cuối cùng trước request đồng thời; kiểm tra bằng Java trước insert không đủ.
+Avoid methods like `findById(externalInstanceId)` when the external ID is not the primary key and lacks explicit scoping. Database unique constraints are the last line of defense against concurrent requests; Java-side checks before insert are insufficient.
 
-## 14. Bảo vệ thao tác binding và consumer identity
+## 14. Protecting Binding Operations and Consumer Identity
 
-Binding tạo credential hoặc quyền truy cập cho consumer. Đây là thao tác cần kiểm tra cả instance ownership và consumer authorization.
+Binding creates credentials or access permissions for a consumer. This operation requires checking both instance ownership and consumer authorization.
 
-Trước khi bind:
+Before binding:
 
-- Service definition có bindable=true.
-- Instance thuộc platform/tenant scope đã xác minh.
-- Instance ở trạng thái cho phép bind.
-- Service ID và plan ID khớp metadata instance.
-- Consumer identity được xác minh theo platform adapter.
-- Tenant còn entitlement và quota binding.
-- Parameters nằm trong allowlist và không thể nâng quyền ngoài policy.
-- Binding ID chưa tồn tại với request mâu thuẫn.
+- The service definition has `bindable=true`.
+- The instance belongs to the verified platform/tenant scope.
+- The instance is in a state that permits binding.
+- The service ID and plan ID match the instance metadata.
+- Consumer identity is verified via the platform adapter.
+- The tenant still holds binding entitlements and quota.
+- Parameters are within the allowlist and cannot escalate privileges beyond policy.
+- The binding ID does not already exist with a conflicting request.
 
-Không dùng app_guid, workload name hoặc namespace từ request làm chứng cứ duy nhất rằng consumer thuộc tenant. Adapter phải xác minh consumer qua platform API, signed context hoặc mapping đã đăng ký.
+Never use `app_guid`, workload name, or namespace from the request as sole proof that the consumer belongs to the tenant. The adapter must verify the consumer through platform APIs, signed contexts, or registered mappings.
 
-Khi unbind, quyền cần thu hồi là quyền của binding được chỉ định. Không thu hồi credential dùng chung nếu binding khác vẫn phụ thuộc. Khi deprovision instance, broker phải áp dụng policy đối với toàn bộ binding còn tồn tại và không bỏ sót credential đang hiệu lực.
+On unbind, revoke only the permissions belonging to the specified binding. Never revoke shared credentials if other bindings still depend on them. When deprovisioning an instance, the broker must apply its policy to all remaining bindings and leave no active credentials behind.
 
-## 15. Quyền của worker và service-to-service identity
+## 15. Worker Permissions and Service-to-Service Identity
 
-Provision hoặc deprovision bất đồng bộ có thể tiếp tục sau khi HTTP request kết thúc. Worker không có user session của request và không nên chạy bằng quyền admin toàn cục.
+Asynchronous provision or deprovision can continue after the HTTP request finishes. Workers do not have the request's user session and must not run with global admin privileges.
 
-Khi tạo operation, broker lưu các thông tin cần thiết:
+When creating an operation, the broker persists the necessary details:
 
 - Internal instance/binding ID.
-- Platform ID và tenant ID đã xác minh.
-- Operation type và operation ID.
-- Resource specification hoặc fingerprint cần cho tác vụ.
-- Policy/entitlement version dùng cho quyết định.
-- Service identity hoặc execution scope được phép chạy operation.
+- Verified platform ID and tenant ID.
+- Operation type and operation ID.
+- Resource specification or fingerprint needed for the task.
+- Policy/entitlement version used for the decision.
+- Service identity or execution scope authorized to run the operation.
 
-Worker lấy operation từ state store, xác minh state hiện tại và chỉ thực thi đúng target đã lưu. Không nhận tenant ID, backend resource ID hoặc quyền mới từ message payload mà không đối chiếu database.
+The worker fetches the operation from the state store, verifies the current state, and acts strictly on the persisted target. Never accept a tenant ID, backend resource ID, or new permissions from a message payload without cross-checking the database.
 
-Có thể dùng service account riêng cho provider adapter. Ví dụ worker provision chỉ có quyền tạo và đọc loại resource cần thiết; worker deprovision có quyền xóa trong account/region được chỉ định. Credential của provider nên được cấp theo workload identity hoặc secret manager, có rotation và audit.
+Separate service accounts can be used per provider adapter. For example, a provision worker has permissions only to create and read the required resource type; a deprovision worker has delete rights scoped to the designated account/region. Provider credentials should be issued via workload identity or a secret manager with rotation and auditing.
 
-Nếu policy yêu cầu kiểm tra entitlement lại khi worker bắt đầu, phải định nghĩa rõ thời điểm quyết định: quyền được đánh giá tại lúc nhận request, lúc worker chạy hay cả hai. Không để một entitlement thay đổi giữa chừng làm worker tự mở rộng phạm vi thao tác. Với deprovision, thường cần duy trì quyền cleanup để tránh tài nguyên bị bỏ lại, kể cả khi subscription đã hết hạn.
+If policy requires re-checking entitlements when the worker starts, define the decision point clearly: whether rights are evaluated at request receipt, at worker execution, or both. Never let a mid-flight entitlement change cause a worker to expand its scope of action. For deprovision, cleanup rights should generally be preserved to avoid orphaned resources even if the subscription has expired.
 
-## 16. Deny by default và phân biệt lỗi
+## 16. Deny by Default and Error Distinction
 
-Một quyết định authorization không rõ ràng phải mặc định từ chối. Không coi thiếu policy, lỗi đọc entitlement hoặc timeout policy engine là cho phép.
+An ambiguous authorization decision must deny by default. Never treat a missing policy, entitlement read error, or policy engine timeout as an allow.
 
-| Tình huống | Quyết định |
+| Situation | Decision |
 |---|---|
-| Principal chưa xác thực | Từ chối tại security filter |
-| Platform registration bị suspend | Từ chối request |
-| Không phân giải được tenant scope | Từ chối; không tự tạo mapping |
-| Tenant không có entitlement | Từ chối service/plan operation |
-| Service/plan không thuộc catalog hoặc không khớp instance | Từ chối request |
-| Resource ngoài platform/tenant scope | Từ chối và tránh tiết lộ sự tồn tại |
-| Action không có trong permission set | Từ chối |
-| Policy service không khả dụng | Fail closed với lỗi vận hành phù hợp |
-| Worker operation không còn hợp lệ | Dừng và ghi trạng thái cần reconciliation |
-| Admin break-glass | Chỉ cho phép qua luồng riêng, thời hạn ngắn và audit đầy đủ |
+| Unauthenticated principal | Reject at the security filter |
+| Suspended platform registration | Reject the request |
+| Unable to resolve tenant scope | Reject; never auto-create mappings |
+| Tenant lacks entitlement | Reject the service/plan operation |
+| Service/plan absent from catalog or mismatched with instance | Reject the request |
+| Resource outside platform/tenant scope | Reject and avoid revealing existence |
+| Action absent from permission set | Reject |
+| Policy service unavailable | Fail closed with an appropriate operational error |
+| Worker operation no longer valid | Stop and mark state as needing reconciliation |
+| Admin break-glass | Allow only through a dedicated flow with short expiry and full audit |
 
-HTTP status và error body phải được ánh xạ theo OSB API version cùng exception handler của broker. Không trả stack trace, token, tenant mapping nội bộ hoặc backend credential cho platform.
+HTTP statuses and error bodies must be mapped according to the OSB API version and the broker's exception handler. Never return stack traces, tokens, internal tenant mappings, or backend credentials to the platform.
 
-Phân biệt lỗi xác thực, lỗi phân quyền, lỗi request và resource không tồn tại giúp vận hành dễ chẩn đoán. Tuy nhiên, với resource ngoài scope, có thể chủ động dùng phản hồi không tiết lộ tồn tại để hạn chế ID enumeration. Quyết định này cần nhất quán trên các endpoint.
+Distinguishing authentication errors, authorization errors, request errors, and missing resources aids operational diagnostics. However, for out-of-scope resources, intentionally using responses that do not reveal existence helps curb ID enumeration. Apply this decision consistently across endpoints.
 
-## 17. Cache policy và thu hồi quyền
+## 17. Policy Caching and Permission Revocation
 
-Authorization decision có thể được cache để giảm tải, nhưng cache stale có thể giữ quyền sau khi tenant bị suspend hoặc entitlement bị thu hồi.
+Authorization decisions can be cached to reduce load, but stale caches can preserve permissions after a tenant is suspended or an entitlement is revoked.
 
-Nếu cache, key cần chứa đầy đủ scope:
+If caching, keys must include full scope:
 
 ~~~text
 authz:{principal_id}:{platform_id}:{tenant_id}:{resource_id}:{action}:{policy_version}
 ~~~
 
-Cần xác định:
+Define:
 
-- TTL ngắn phù hợp với mức rủi ro.
-- Invalidation khi platform/tenant/entitlement bị suspend.
-- Policy version để loại bỏ decision cũ.
-- Không cache allow lâu hơn thời gian hiệu lực của token hoặc entitlement.
-- Không dùng cache chung thiếu tenant/platform scope.
-- Fail closed khi không thể xác minh một quyết định quan trọng.
+- Short TTLs aligned with risk level.
+- Invalidation when a platform/tenant/entitlement is suspended.
+- Policy versions to discard old decisions.
+- Never caching allows longer than the lifetime of the token or entitlement.
+- Never using a shared cache missing tenant/platform scope.
+- Failing closed when a critical decision cannot be verified.
 
-Đối với thao tác phá hủy hoặc cấp credential, có thể cần kiểm tra quyền trực tiếp hoặc dùng cache rất ngắn. Nếu operation đã được chấp nhận và chạy nền, lưu policy version cùng operation để có thể giải thích quyết định ban đầu.
+For destructive or credential-issuing actions, perform direct checks or use very short caches. When an operation has been accepted and runs in the background, store the policy version alongside the operation so the initial decision remains explainable.
 
-## 18. Audit và giám sát quyết định authorization
+## 18. Auditing and Monitoring Authorization Decisions
 
-Audit cần cho biết ai đã làm gì, trên đối tượng nào, theo policy nào và kết quả ra sao. Một record có thể gồm:
+Auditing must show who did what, on which object, under which policy, and with what outcome. A record can include:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| event_id | Định danh audit event |
-| timestamp | Thời điểm quyết định |
-| principal_id | Caller hoặc service identity |
+| event_id | Identifies the audit event |
+| timestamp | Time of decision |
+| principal_id | Caller or service identity |
 | platform_id | Platform registration |
-| tenant_id | Tenant scope đã resolve |
+| tenant_id | Resolved tenant scope |
 | action | PROVISION, BIND, UPDATE, UNBIND, DEPROVISION |
-| resource_type/resource_id | Instance, binding hoặc operation |
-| decision | ALLOW hoặc DENY |
-| reason_code | Mã lý do đã chuẩn hóa |
-| policy_version | Phiên bản policy |
-| correlation_id | Liên kết với request/operation |
-| source | HTTP, worker hoặc admin workflow |
+| resource_type/resource_id | Instance, binding, or operation |
+| decision | ALLOW or DENY |
+| reason_code | Standardized reason code |
+| policy_version | Policy version |
+| correlation_id | Links to the request/operation |
+| source | HTTP, worker, or admin workflow |
 
-Không ghi token, password, private key, connection URI có credential hoặc raw request body. Audit event cần được bảo vệ khỏi sửa/xóa trái phép và có retention policy.
+Never log tokens, passwords, private keys, connection URIs containing credentials, or raw request bodies. Audit events must be protected from unauthorized modification/deletion and governed by a retention policy.
 
-Metrics có thể theo dõi số lần deny theo action/reason, số tenant bị suspend, số lỗi resolve scope và số operation bị worker dừng do authorization. Tránh dùng tenant ID hoặc resource ID làm label metric có cardinality cao; dùng reason/action hoặc nhóm đã chuẩn hóa.
+Metrics can track deny counts by action/reason, suspended tenant counts, scope resolution errors, and worker operations halted by authorization. Avoid using tenant IDs or resource IDs as high-cardinality metric labels; use reason/action or normalized groups instead.
 
-## 19. Quyền quản trị và break-glass
+## 19. Administrative Permissions and Break-Glass
 
-Quản trị viên broker cần quyền cao hơn platform client, nhưng quyền đó cũng phải được kiểm soát. Tách các capability:
+Broker administrators need broader permissions than platform clients, yet those permissions must also be controlled. Separate capabilities:
 
-- Quản lý platform registration.
-- Tạo/suspend tenant mapping.
-- Quản lý service entitlement và plan availability.
-- Xem audit/security event.
-- Chạy reconciliation.
-- Force cleanup hoặc xử lý tài nguyên bị kẹt.
+- Managing platform registrations.
+- Creating/suspending tenant mappings.
+- Managing service entitlements and plan availability.
+- Viewing audit/security events.
+- Running reconciliation.
+- Force cleanup or handling stuck resources.
 
-Break-glass là quyền khẩn cấp để xử lý sự cố khi quy trình bình thường không đáp ứng. Nó nên có:
+Break-glass is an emergency privilege for incident response when normal workflows cannot cope. It should require:
 
-1. Danh tính quản trị được xác thực mạnh.
-2. Lý do và ticket/incident reference.
-3. Phạm vi resource/action cụ thể.
-4. Thời hạn ngắn và tự hết hiệu lực.
-5. Audit trước/sau thao tác.
-6. Thông báo hoặc review độc lập sau sự kiện.
+1. Strongly authenticated administrative identity.
+2. Justification and ticket/incident reference.
+3. Specific resource/action scope.
+4. Short duration with automatic expiration.
+5. Pre/post-action auditing.
+6. Notification or independent post-incident review.
 
-Không dùng một cờ isAdmin để bỏ qua mọi kiểm tra ownership và lifecycle. Ngay cả thao tác quản trị cũng cần ghi rõ target và lý do, đặc biệt khi xóa tài nguyên hoặc đọc dữ liệu nhạy cảm.
+Never use an `isAdmin` flag to bypass all ownership and lifecycle checks. Even administrative actions must record explicit targets and reasons, especially when deleting resources or reading sensitive data.
 
-## 20. Ví dụ policy cho provision và deprovision
+## 20. Example Policies for Provision and Deprovision
 
-Một policy service có thể tách quyết định khỏi handler:
+A policy service can decouple decisions from handlers:
 
 ~~~java
 public Mono<Void> authorizeProvision(
@@ -561,7 +561,7 @@ public Mono<Void> authorizeProvision(
 }
 ~~~
 
-Với deprovision:
+For deprovision:
 
 ~~~java
 public Mono<Void> authorizeDeprovision(
@@ -581,70 +581,69 @@ public Mono<Void> authorizeDeprovision(
 }
 ~~~
 
-Các method policy là abstraction nội bộ minh họa. Trong triển khai thực tế, quota cần được reserve nguyên tử nếu có thể xảy ra request đồng thời; kiểm tra available trước rồi tạo resource sau có thể để hai request cùng vượt quota. Deprovision cần giữ đường cleanup ngay cả khi entitlement không còn hiệu lực, nhưng vẫn tuân thủ legal hold hoặc retention.
+These policy methods are illustrative internal abstractions. In real implementations, quota must be reserved atomically if concurrent requests can occur; checking availability first and creating the resource later can allow two requests to exceed quota together. Deprovision must preserve cleanup paths even when entitlements have expired, while still honoring legal holds or retention.
 
-## 21. Kiểm thử phân quyền nhiều lớp
+## 21. Testing Multi-Layer Authorization
 
-Kiểm thử phải xác nhận cả quyết định allow và deny. Đặc biệt, cần chứng minh ID trùng giữa tenant/platform không tạo truy cập chéo.
+Tests must validate both allow and deny decisions. In particular, prove that identical IDs across tenants/platforms do not enable cross-access.
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test Case | Condition | Expected Result |
 |---|---|---|
-| Token hợp lệ, platform active | Caller đã xác thực | Qua authentication |
-| Token hợp lệ, platform suspended | Registration bị khóa | Từ chối |
-| Context giả tenant | Principal thuộc tenant A nhưng body khai tenant B | Không dùng tenant B |
-| Tenant thiếu entitlement | Service/plan không được cấp | Từ chối trước provider call |
-| Plan bị ẩn trong catalog | Caller gửi trực tiếp plan ID | Server vẫn kiểm tra entitlement |
-| Instance tenant A, caller tenant B | External ID biết trước | Không đọc hoặc sửa resource |
-| Instance trùng ID ở hai platform | Platform A/B có scope riêng | Không truy cập chéo |
-| Binding của instance khác | Binding ID giống nhau | Parent instance scope quyết định |
-| Service không bindable | Request bind | Từ chối, không tạo credential |
-| Instance đang deprovisioning | Request bind/update | Từ chối theo lifecycle policy |
-| Last operation sai scope | Operation thuộc tenant khác | Không tiết lộ trạng thái |
-| Worker redelivery | Cùng operation được gửi lại | Chỉ thực thi target đã lưu, idempotent |
-| Entitlement bị thu hồi | Request provision mới | Từ chối |
-| Entitlement hết hạn sau 202 | Worker tiếp tục operation đã accepted | Theo policy version và execution rule đã định nghĩa |
-| Policy engine timeout | Không có quyết định | Fail closed |
-| Cache sau suspend | Decision allow cũ còn cache | Invalidation/TTL ngăn quyền tồn tại quá lâu |
-| Break-glass | Admin thao tác có scope và lý do | Audit đầy đủ, quyền hết hạn |
-| Secret trong audit | Request chứa credentials | Không log dữ liệu nhạy cảm |
+| Valid token, active platform | Authenticated caller | Passes authentication |
+| Valid token, suspended platform | Registration locked | Denied |
+| Spoofed tenant in context | Principal belongs to tenant A but body declares tenant B | Tenant B is not used |
+| Tenant missing entitlement | Service/plan not granted | Denied before provider call |
+| Plan hidden in catalog | Caller sends plan ID directly | Server still verifies entitlement |
+| Tenant A instance, tenant B caller | External ID known in advance | Cannot read or modify resource |
+| Same instance ID across two platforms | Platforms A/B have separate scopes | No cross-access |
+| Binding of another instance | Identical binding ID | Parent instance scope governs access |
+| Non-bindable service | Bind request | Denied, no credentials created |
+| Instance currently deprovisioning | Bind/update request | Denied per lifecycle policy |
+| Out-of-scope last_operation | Operation belongs to another tenant | Does not reveal state |
+| Worker redelivery | Same operation redelivered | Executes only persisted target, idempotent |
+| Revoked entitlement | New provision request | Denied |
+| Entitlement expires after 202 | Worker continues accepted operation | Follows defined policy version and execution rules |
+| Policy engine timeout | No decision available | Fails closed |
+| Cache after suspension | Old allow decision still cached | Invalidation/TTL prevents lingering permissions |
+| Break-glass | Admin acts with scope and reason | Full audit, privilege expires |
+| Secrets in audit | Request contains credentials | Sensitive data not logged |
 
-Nên có unit test cho từng policy, integration test qua Spring Security filter chain, repository test với database thật và test worker chạy lại operation. Với reactive stack, dùng StepVerifier/WebTestClient để xác minh context không bị mất giữa các operator.
+Include unit tests for each policy, integration tests through the Spring Security filter chain, repository tests against a real database, and worker replay tests. On the reactive stack, use `StepVerifier`/`WebTestClient` to verify context is not lost across operators.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem authentication là authorization | Platform credential có quyền quá rộng | Kiểm tra quyền theo scope và action |
-| Tin tenant ID từ request body | Caller có thể giả mạo ownership | Resolve tenant từ platform registration |
-| Chỉ dùng RBAC toàn cục | Role không phân biệt tenant/resource | Gắn role với scope và bổ sung ABAC/ownership |
-| Chỉ lọc catalog | Caller gọi trực tiếp plan ID vẫn có thể vượt quyền | Kiểm tra entitlement server-side |
-| Tìm resource theo ID toàn cục | Nguy cơ IDOR/cross-tenant access | Scoped repository lookup |
-| Kiểm tra quyền chỉ ở controller | Worker hoặc internal service bỏ qua policy | Domain authorization tại service boundary |
-| Dùng chung quyền admin cho platform client | Lộ dữ liệu và thao tác vượt phạm vi | Tách platform authority và admin role |
-| Worker dùng credential toàn năng | Một job bị chiếm quyền có thể ảnh hưởng toàn broker | Service identity và least privilege |
-| Cache allow không có scope/version | Quyền stale hoặc rò giữa tenant | Cache key đầy đủ và invalidation |
-| Fail open khi policy service lỗi | Mất kiểm soát truy cập | Deny by default |
-| Error response tiết lộ resource khác | Dò ID và tenant | Error mapping không tiết lộ tồn tại |
-| Không audit quyết định deny | Khó phát hiện tấn công và lỗi cấu hình | Audit reason code, action, scope |
-| Cho break-glass bỏ qua mọi policy | Quyền khẩn cấp trở thành quyền thường trực | Scope hẹp, thời hạn ngắn, review |
+| Treating authentication as authorization | Platform credentials hold overly broad rights | Verify permissions by scope and action |
+| Trusting tenant ID from request body | Callers can spoof ownership | Resolve tenant from platform registration |
+| Using only global RBAC | Roles fail to distinguish tenants/resources | Bind roles to scopes and add ABAC/ownership |
+| Filtering only the catalog | Callers sending plan IDs directly bypass restrictions | Check entitlements server-side |
+| Looking up resources by global ID | IDOR/cross-tenant access risk | Scoped repository lookups |
+| Checking permissions only in controllers | Workers or internal services bypass policy | Domain authorization at service boundaries |
+| Sharing admin roles with platform clients | Data exposure and out-of-scope actions | Separate platform authorities and admin roles |
+| Workers using omnipotent credentials | One compromised job impacts the whole broker | Service identities and least privilege |
+| Caching allows without scope/version | Stale permissions or cross-tenant leaks | Full cache keys and invalidation |
+| Failing open when policy service errors | Loss of access control | Deny by default |
+| Error responses leaking other resources | ID and tenant enumeration | Error mapping that does not reveal existence |
+| Not auditing deny decisions | Hard to detect attacks and misconfigurations | Audit reason codes, actions, scopes |
+| Letting break-glass bypass all policies | Emergency privileges become permanent privileges | Narrow scope, short duration, review |
 
-## 23. Nguyên tắc cần ghi nhớ
+## 23. Key Principles to Remember
 
-Phân quyền trong service broker phải được đánh giá theo caller, platform, tenant, service/plan và resource. Spring Security xác thực và bảo vệ HTTP boundary; authorization context chuẩn hóa identity và scope; domain policy quyết định quyền theo action, entitlement, ownership và lifecycle; repository/database giới hạn dữ liệu; worker sử dụng execution identity có phạm vi hẹp.
+Authorization in a service broker must be evaluated by caller, platform, tenant, service/plan, and resource. Spring Security authenticates and protects the HTTP boundary; the authorization context normalizes identity and scope; domain policies decide permissions by action, entitlement, ownership, and lifecycle; repositories/databases restrict data; workers use narrow-scoped execution identities.
 
-Khi triển khai **SPRING_CLOUD_SERVICE_BROKER**, hãy giữ các nguyên tắc:
+When implementing **SPRING_CLOUD_SERVICE_BROKER**, uphold these principles:
 
-- Tách authentication khỏi authorization.
-- Lấy platform identity từ principal đã xác thực.
-- Resolve tenant và external scope từ mapping đáng tin cậy.
-- Kết hợp RBAC với ABAC và quan hệ ownership khi cần.
-- Kiểm tra entitlement service/plan ở server cho cả provision và update.
-- Kiểm tra ownership và lifecycle ở mọi thao tác instance/binding/operation.
-- Giới hạn repository lookup theo platform/tenant/parent resource.
-- Không để worker nền dùng quyền admin toàn cục hoặc tin payload queue.
-- Mặc định từ chối khi không có quyết định policy đáng tin cậy.
-- Audit allow/deny mà không ghi secret.
-- Thiết kế cache, quota và break-glass có scope, version và thời hạn rõ ràng.
+- Separate authentication from authorization.
+- Derive platform identity from the authenticated principal.
+- Resolve tenants and external scopes from trusted mappings.
+- Combine RBAC with ABAC and ownership relationships where needed.
+- Enforce service/plan entitlements server-side for both provision and update.
+- Enforce ownership and lifecycle checks on every instance/binding/operation action.
+- Scope repository lookups by platform/tenant/parent resource.
+- Never let background workers run with global admin privileges or trust queue payloads blindly.
+- Deny by default when no reliable policy decision is available.
+- Audit allow/deny outcomes without logging secrets.
+- Design caches, quotas, and break-glass mechanisms with explicit scope, versioning, and expiration.
 
-Khi các lớp quyền được phân tách và kiểm tra nhất quán, broker có thể phục vụ nhiều platform và khách hàng trên cùng hạ tầng mà vẫn giữ quyền truy cập đúng phạm vi, bảo vệ tài nguyên và hỗ trợ vận hành an toàn.
-
+When permission layers are separated and enforced consistently, the broker can serve multiple platforms and customers on shared infrastructure while keeping access strictly scoped, protecting resources, and supporting safe operations.

@@ -1,17 +1,17 @@
-# Kiểm tra event sequence trong Spring Modulith
+# Verifying event sequences in Spring Modulith
 
-Một quy trình nghiệp vụ có thể phát ra nhiều application event nối tiếp nhau. Khi đơn hàng được đặt, module kho giữ hàng, module thanh toán xác nhận giao dịch và module giao vận tạo yêu cầu vận chuyển. Mỗi bước có thể do một listener khác nhau đảm nhiệm. Nếu một event bị phát sai thứ tự, bị thiếu hoặc xuất hiện nhiều lần, trạng thái nghiệp vụ cuối cùng có thể không còn nhất quán.
+A business workflow can emit multiple application events in succession. When an order is placed, the inventory module reserves stock, the payment module authorizes the transaction, and the shipping module creates a shipment request. Each step may be handled by a different listener. If an event is published out of order, goes missing, or appears multiple times, the final business state may become inconsistent.
 
-**Kiểm tra event sequence** là xác nhận các event được phát ra theo đúng chuỗi và quan hệ nhân quả mà nghiệp vụ yêu cầu. Với Spring Modulith, có thể kết hợp `Scenario` để kích hoạt một event và chờ event kết quả, cùng `@RecordApplicationEvents` để quan sát các event được publish trong test. Cần phân biệt thứ tự publish event với thứ tự listener hoàn tất xử lý: hai thứ tự này không luôn giống nhau, đặc biệt khi listener chạy bất đồng bộ.
+**Verifying event sequences** means confirming that events are published in the exact chain and causal order required by business rules. With Spring Modulith, you can combine `Scenario` to trigger an event and wait for a resulting event with `@RecordApplicationEvents` to observe events published during the test. Distinguish event publish order from listener completion order: the two are not always identical, especially when listeners run asynchronously.
 
-## 1. Event sequence là gì?
+## 1. What is an event sequence?
 
-Event sequence là chuỗi các sự kiện biểu diễn tiến trình của một hành động nghiệp vụ. Ví dụ một luồng đặt hàng có thể gồm:
+An event sequence is a series of events representing the progress of a business operation. For example, an order placement flow might include:
 
-1. `OrderPlaced`: đơn hàng được ghi nhận.
-2. `InventoryReserved`: hàng được giữ cho đơn hàng.
-3. `PaymentAuthorized`: khoản thanh toán được xác nhận.
-4. `ShipmentRequested`: yêu cầu vận chuyển được tạo.
+1. `OrderPlaced`: the order is recorded.
+2. `InventoryReserved`: stock is reserved for the order.
+3. `PaymentAuthorized`: payment is authorized.
+4. `ShipmentRequested`: a shipment request is created.
 
 ```mermaid
 flowchart TD
@@ -20,38 +20,38 @@ flowchart TD
     C --> D[ShipmentRequested]
 ```
 
-Chuỗi trên thể hiện một workflow tuyến tính. Trong hệ thống thực tế, một event có thể tạo nhiều nhánh độc lập. Ví dụ `OrderPlaced` có thể đồng thời kích hoạt giữ hàng và gửi thông báo. Khi đó không có một thứ tự toàn cục bắt buộc giữa hai nhánh; điều quan trọng là mỗi nhánh tuân thủ quan hệ phụ thuộc của chính nó.
+This chain represents a linear workflow. In real systems, a single event can spawn multiple independent branches. For instance, `OrderPlaced` may simultaneously trigger stock reservation and customer notification. In that case, there is no mandatory global ordering between the two branches; what matters is that each branch respects its own dependencies.
 
-Kiểm thử sequence giúp xác nhận:
+Sequence testing confirms that:
 
-- Event đầu vào được publish khi hành động nghiệp vụ xảy ra.
-- Các event tiếp theo chỉ xuất hiện sau khi điều kiện trước đó được đáp ứng.
-- Event mang đúng aggregate ID, correlation ID và dữ liệu cần thiết.
-- Không phát event tiếp theo khi bước trước thất bại hoặc transaction nguồn rollback.
-- Không phát lặp event ngoài ý muốn khi listener được giao lại.
-- Các nhánh song song có thể tiến triển độc lập mà không áp đặt thứ tự không cần thiết.
+- The initial event is published when the business action happens.
+- Subsequent events appear only after preceding preconditions are met.
+- Events carry the right aggregate ID, correlation ID, and required data.
+- No follow-up event is published when a prior step fails or the source transaction rolls back.
+- Unintended duplicate events are not emitted when listeners are redelivered.
+- Parallel branches can progress independently without imposing unnecessary ordering.
 
-## 2. Phân biệt thứ tự publish và thứ tự xử lý
+## 2. Distinguishing publish order and processing order
 
-Một application event được publish khi publisher gọi `ApplicationEventPublisher.publishEvent()`. Sau đó, Spring dispatch event tới listener phù hợp. Listener có thể chạy đồng bộ, sau commit hoặc trên executor bất đồng bộ.
+An application event is published when the producer calls `ApplicationEventPublisher.publishEvent()`. Spring then dispatches the event to matching listeners. Listeners may run synchronously, after commit, or on an asynchronous executor.
 
-Vì vậy cần phân biệt ba mốc:
+Therefore, distinguish three milestones:
 
-| Mốc | Ý nghĩa | Có thể dùng để xác nhận điều gì? |
+| Milestone | Meaning | What can it verify? |
 | --- | --- | --- |
-| Event published | Publisher đã phát event vào application event mechanism | Thứ tự phát event và dữ liệu event |
-| Listener started | Listener bắt đầu thực hiện công việc | Thứ tự bắt đầu xử lý |
-| Listener completed | Listener hoàn tất side effect và transaction xử lý | Thứ tự hoàn tất và trạng thái nghiệp vụ |
+| Event published | Producer published the event into the application event mechanism | Event emission order and event payload |
+| Listener started | Listener began executing its work | Processing start order |
+| Listener completed | Listener finished side effects and its processing transaction | Completion order and business state |
 
-`@RecordApplicationEvents` ghi nhận application event được publish trong test context. Nó hữu ích để kiểm tra event nào được phát và thứ tự phát của chúng. Nó không tự chứng minh mọi listener đã hoàn tất side effect. Để kiểm tra trạng thái cuối, hãy kiểm tra repository hoặc dùng `Scenario`/cơ chế await để chờ điều kiện hoàn tất.
+`@RecordApplicationEvents` captures application events published within the test context. It is useful for checking which events were emitted and their publish order. It does not by itself prove that every listener completed its side effects. To verify final state, query a repository or use `Scenario`/await utilities to wait for completion conditions.
 
-Nếu listener bất đồng bộ, event A có thể được publish trước event B nhưng listener của B hoàn tất trước listener của A. Một test chỉ quan sát danh sách event đã publish không thể chứng minh thứ tự hoàn tất xử lý. Muốn kiểm tra thứ tự xử lý, cần một tín hiệu quan sát riêng như trạng thái nghiệp vụ, processing probe hoặc bản ghi audit được tạo khi listener hoàn tất.
+With asynchronous listeners, event A can be published before event B while B's listener finishes before A's listener. A test that only inspects the list of published events cannot prove processing completion order. To verify processing order, use a dedicated observable signal such as business state, a processing probe, or an audit record written when a listener finishes.
 
-## 3. Mô hình hóa chuỗi event có định danh và version
+## 3. Modeling an event chain with identity and version
 
-Để kiểm tra sequence chính xác, mỗi event nên mang định danh đối tượng nghiệp vụ và thông tin thứ tự nếu nghiệp vụ cần nó.
+To verify sequences accurately, each event should carry a business entity identifier and ordering metadata when business rules require it.
 
-Ví dụ:
+Example:
 
 ```java
 public interface OrderWorkflowEvent {
@@ -84,13 +84,13 @@ public record ShipmentRequested(
 ) implements OrderWorkflowEvent {}
 ```
 
-`eventId` nhận diện một event cụ thể; `orderId` xác định aggregate; `sequence` biểu diễn thứ tự nghiệp vụ trong phạm vi được định nghĩa. Nếu sequence được tăng theo aggregate, không được so sánh version của hai đơn hàng khác nhau như thể chúng thuộc cùng một stream.
+`eventId` identifies a specific event; `orderId` identifies the aggregate; `sequence` expresses business order within the defined scope. If sequences increment per aggregate, do not compare versions across two different orders as if they belonged to the same stream.
 
-Không phải event nào cũng cần sequence riêng. Nếu test chỉ cần xác nhận chuỗi publish trong một workflow đơn giản, có thể lọc event theo `orderId` và so sánh loại event. Với luồng có concurrency, retry hoặc replay, một sequence có nguồn gốc rõ ràng giúp phát hiện event cũ, thiếu hoặc sai thứ tự.
+Not every event needs a dedicated sequence number. If a test only needs to verify publish order in a simple workflow, filtering by `orderId` and comparing event types may suffice. For flows involving concurrency, retries, or replays, an explicitly sourced sequence helps detect stale, missing, or out-of-order events.
 
-## 4. Xây dựng workflow publisher và listener
+## 4. Building workflow publishers and listeners
 
-Giả sử module đơn hàng phát `OrderPlaced`. Module kho nhận event, giữ hàng và phát `InventoryReserved`. Module thanh toán nhận event này, xác nhận thanh toán và phát `PaymentAuthorized`. Cuối cùng module giao vận nhận event thanh toán thành công và phát `ShipmentRequested`.
+Suppose the orders module publishes `OrderPlaced`. The inventory module receives it, reserves stock, and publishes `InventoryReserved`. The payment module receives that event, authorizes payment, and publishes `PaymentAuthorized`. Finally, the shipping module receives the payment success event and publishes `ShipmentRequested`.
 
 ```java
 @Service
@@ -119,7 +119,7 @@ class OrderApplicationService {
 }
 ```
 
-Listener của module kho:
+Inventory module listener:
 
 ```java
 @Component
@@ -146,13 +146,13 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-Các listener tiếp theo có cấu trúc tương tự: chỉ phát event tiếp theo sau khi bước nghiệp vụ của mình hoàn tất. Ví dụ này minh họa quan hệ nhân quả; trong hệ thống thực, transaction của listener sau commit, idempotency và xử lý lỗi cần được cấu hình theo yêu cầu nghiệp vụ.
+Subsequent listeners follow a similar structure: emitting the next event only after completing their own business step. This example illustrates causality; in production systems, post-commit listener transactions, idempotency, and error handling must be configured per business requirements.
 
-## 5. Kiểm tra chuỗi event với `@RecordApplicationEvents`
+## 5. Verifying event chains with `@RecordApplicationEvents`
 
-Spring Test cung cấp `@RecordApplicationEvents` để ghi nhận application event trong phạm vi test. Có thể inject `ApplicationEvents`, lọc event theo kiểu hoặc interface, sau đó kiểm tra thứ tự publish.
+Spring Test provides `@RecordApplicationEvents` to record application events within a test scope. You can inject `ApplicationEvents`, filter events by type or interface, and then assert publish order.
 
-Ví dụ test:
+Example test:
 
 ```java
 @ApplicationModuleTest
@@ -187,13 +187,13 @@ class OrderEventSequenceTests {
 }
 ```
 
-Ví dụ dùng AssertJ để kiểm tra các event xuất hiện theo thứ tự tương đối. `containsSubsequence` cho phép có event khác xen giữa. Nếu hợp đồng yêu cầu đúng chính xác bốn event và không có event workflow nào khác, có thể dùng `containsExactly(...)` sau khi đã lọc đúng aggregate và đúng loại event.
+The example uses AssertJ to verify that the events appear in relative order. `containsSubsequence` allows other events in between. If the contract requires strictly those four events and no other workflow events, use `containsExactly(...)` after filtering down to the right aggregate and event type.
 
-Test trên giả định các bước publish tạo thành một chuỗi có thể quan sát trong cùng test context trước khi assertion chạy. Nếu listener chạy bất đồng bộ, hãy chờ event cuối hoặc trạng thái cuối trước khi đọc danh sách. Không nên dựa vào việc `orders.place()` trả về để kết luận mọi listener đã hoàn tất.
+This test assumes the publish steps form an observable chain in the same test context before assertions run. If listeners run asynchronously, wait for the final event or final state before reading the recorded list. Do not rely on `orders.place()` returning as proof that every listener has finished.
 
-## 6. Dùng `Scenario` để chờ event kết quả
+## 6. Using `Scenario` to wait for resulting events
 
-`Scenario` của Spring Modulith Test hỗ trợ mô tả một tình huống: publish event đầu vào, chờ event kết quả thuộc một loại cụ thể và có thể lọc theo nội dung. Cách này phù hợp với listener sau commit hoặc bất đồng bộ vì test chờ một kết quả có ý nghĩa thay vì sleep một khoảng thời gian cố định.
+Spring Modulith Test's `Scenario` lets you express a test case: publish an input event, wait for a resulting event of a given type, and optionally filter by content. This fits post-commit or asynchronous listeners because the test waits for a meaningful outcome rather than sleeping for a fixed duration.
 
 ```java
 @ApplicationModuleTest
@@ -212,35 +212,35 @@ class OrderScenarioTests {
 }
 ```
 
-Test này xác nhận event cuối của workflow đã đến. Nó không tự chứng minh mọi event trung gian đã được phát đúng thứ tự. Nếu sequence là hợp đồng cần kiểm tra, hãy kết hợp với event recording hoặc một trạng thái có version để xác nhận các bước trung gian.
+This test confirms the final workflow event arrived. It does not on its own prove every intermediate event was emitted in the right order. When sequence is part of the contract under verification, combine it with event recording or versioned state to verify intermediate steps.
 
-API `Scenario` có thể thay đổi theo phiên bản Spring Modulith. Hãy dùng cú pháp và timeout mặc định/tuỳ chỉnh theo đúng phiên bản dependency của dự án. Không nên tự xây một API giả định hoặc dùng `Thread.sleep()` để thay thế khả năng chờ của test support.
+The `Scenario` API can vary across Spring Modulith versions. Use the syntax and default/custom timeouts matching your project's dependency version. Do not invent a fake API or fall back to `Thread.sleep()` instead of the test support's wait mechanism.
 
-## 7. Kiểm tra thứ tự tương đối và thứ tự tuyệt đối
+## 7. Verifying relative order vs. exact order
 
-Hai dạng assertion thường dùng là thứ tự tương đối và thứ tự tuyệt đối:
+Two common assertion styles are relative order and exact order:
 
-| Kiểu kiểm tra | Ý nghĩa | Assertion phù hợp |
+| Check style | Meaning | Appropriate assertion |
 | --- | --- | --- |
-| Thứ tự tương đối | Các event quan trọng xuất hiện đúng thứ tự, event khác có thể xen giữa | `containsSubsequence(...)` |
-| Thứ tự tuyệt đối | Danh sách event của workflow phải khớp hoàn toàn, không thừa/thiếu | `containsExactly(...)` |
-| Có đủ event nhưng không quan tâm thứ tự | Tất cả event mong đợi đều xuất hiện | `containsExactlyInAnyOrder(...)` |
-| Chỉ có một event thuộc loại cụ thể | Không phát lặp event đó | `hasSize(1)` hoặc `singleElement()` |
+| Relative order | Key events appear in order, other events may interleave | `containsSubsequence(...)` |
+| Exact order | Workflow event list matches strictly, no extras or omissions | `containsExactly(...)` |
+| Presence regardless of order | All expected events appear | `containsExactlyInAnyOrder(...)` |
+| Single occurrence of an event type | Event is not emitted multiple times | `hasSize(1)` or `singleElement()` |
 
-Chọn assertion theo hợp đồng nghiệp vụ. Ví dụ, `OrderPlaced`, `InventoryReserved`, `PaymentAuthorized` phải theo thứ tự, nhưng hệ thống có thể phát thêm `AuditRecorded` ở giữa. Khi đó, `containsSubsequence` phù hợp hơn. Nếu test đang kiểm tra chính xác contract của một chuỗi event công khai, `containsExactly` có thể giúp phát hiện event thừa hoặc event bị thiếu.
+Choose the assertion based on the business contract. For example, `OrderPlaced`, `InventoryReserved`, `PaymentAuthorized` must occur in order, while the system might also emit `AuditRecorded` in between. In that case, `containsSubsequence` fits better. When testing the exact contract of a public event sequence, `containsExactly` helps catch extra or missing events.
 
-Không dùng `containsExactlyInAnyOrder` cho một workflow mà thứ tự là điều kiện nghiệp vụ. Assertion này có thể làm test xanh dù event bị phát sai thứ tự.
+Do not use `containsExactlyInAnyOrder` for a workflow where ordering is a business requirement. That assertion would still pass even if events were emitted out of order.
 
-## 8. Kiểm tra sequence theo aggregate
+## 8. Verifying sequences per aggregate
 
-Trong hệ thống xử lý nhiều đơn hàng đồng thời, các event của nhiều aggregate có thể xen kẽ:
+In systems processing multiple orders concurrently, events across different aggregates can interleave:
 
 ```text
 Order-A: OrderPlaced -> InventoryReserved -> PaymentAuthorized
 Order-B: OrderPlaced -> InventoryReserved -> PaymentAuthorized
 ```
 
-Danh sách toàn cục có thể là:
+The global list might look like:
 
 ```text
 OrderPlaced(A)
@@ -251,7 +251,7 @@ PaymentAuthorized(A)
 PaymentAuthorized(B)
 ```
 
-Đây không nhất thiết là lỗi. Điều cần xác nhận là mỗi aggregate giữ đúng sequence riêng. Vì vậy, test nên lọc theo `orderId` trước khi so sánh:
+This is not necessarily a bug. What needs confirmation is that each aggregate maintains its own valid sequence. Therefore, filter by `orderId` before comparing:
 
 ```java
 Map<UUID, List<Class<?>>> sequences = applicationEvents
@@ -274,13 +274,13 @@ assertThat(sequences.get(orderB)).containsSubsequence(
 );
 ```
 
-Ví dụ trên minh họa việc tách chuỗi theo aggregate. Nếu test dùng listener bất đồng bộ, cần chờ các event cuối của từng aggregate trước khi lấy snapshot danh sách.
+This example illustrates splitting sequences by aggregate. If the test uses asynchronous listeners, wait for each aggregate's final event before snapshotting the recorded list.
 
-## 9. Kiểm tra correlation và causation
+## 9. Verifying correlation and causation
 
-Trong workflow dài, một event có thể phát sinh từ event trước đó. `correlationId` liên kết các event trong cùng một quy trình; `causationId` có thể chỉ ra event trực tiếp gây ra event hiện tại.
+In long workflows, one event arises from a preceding event. `correlationId` links events within the same process; `causationId` can point to the event that directly caused the current event.
 
-Ví dụ:
+Example:
 
 ```java
 public record WorkflowMetadata(
@@ -290,52 +290,52 @@ public record WorkflowMetadata(
 ) {}
 ```
 
-Khi module kho nhận `OrderPlaced`, event `InventoryReserved` có thể giữ nguyên `correlationId` và đặt `causationId` bằng `eventId` của `OrderPlaced`. Module thanh toán tiếp tục chuỗi metadata này.
+When the inventory module receives `OrderPlaced`, the resulting `InventoryReserved` event can preserve `correlationId` and set `causationId` to `OrderPlaced`'s `eventId`. The payment module continues this metadata chain.
 
-Test nên xác nhận:
+Tests should verify:
 
-- Mọi event trong một workflow có cùng correlation ID.
-- Causation ID trỏ tới event trực tiếp đã kích hoạt bước kế tiếp.
-- Event thuộc aggregate khác không bị gắn nhầm correlation ID.
-- Retry giữ nguyên định danh event/business operation theo quy tắc idempotency, không tạo quan hệ nhân quả giả.
+- Every event in a workflow shares the same correlation ID.
+- Causation ID points to the event that directly triggered the next step.
+- Events belonging to a different aggregate do not receive the wrong correlation ID.
+- Retries preserve the event/business operation identity per idempotency rules without fabricating false causal links.
 
-Không dùng correlation ID như bằng chứng về thứ tự. Nó chỉ liên kết các sự kiện trong cùng workflow; thứ tự cần được xác nhận bằng sequence/version hoặc quan sát event publish/processing.
+Do not use correlation ID as proof of ordering. It only links events within the same workflow; ordering must be verified via sequence/version numbers or observed publish/processing events.
 
-## 10. Kiểm tra event thiếu, thừa và sai thứ tự
+## 10. Testing missing, extra, and out-of-order events
 
-Một test sequence nên có cả trường hợp lỗi, không chỉ happy path:
+Sequence tests should cover failure cases as well as happy paths:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Thiếu event trung gian | Event cuối không được phát nếu điều kiện bắt buộc chưa hoàn tất |
-| Event bị phát sai thứ tự | Projector/consumer từ chối hoặc giữ event chờ theo chính sách |
-| Event phát lặp | Side effect không bị áp dụng hai lần |
-| Event của aggregate khác xen giữa | Không làm sai sequence của aggregate đang kiểm tra |
-| Listener thất bại | Không phát event tiếp theo nếu bước nghiệp vụ chưa thành công |
-| Transaction nguồn rollback | Event sau commit không xuất hiện |
-| Event đến muộn | Không làm lùi trạng thái hoặc ghi đè kết quả mới hơn |
-| Nhánh song song | Mỗi nhánh đạt điều kiện riêng; không áp đặt thứ tự toàn cục không cần thiết |
+| Missing intermediate event | Final event is not published if mandatory preconditions are incomplete |
+| Out-of-order event | Projector/consumer rejects or buffers the event according to policy |
+| Duplicate event | Side effects are not applied twice |
+| Interleaved events from another aggregate | Sequence of the aggregate under test is unaffected |
+| Listener failure | Next event is not emitted if the business step failed |
+| Source transaction rollback | Post-commit events do not appear |
+| Late-arriving event | Does not regress state or overwrite newer results |
+| Parallel branches | Each branch satisfies its own condition; no unnecessary global order enforced |
 
-Với event thiếu, cần xác định listener có nên retry, giữ pending, phát cảnh báo hay chuyển sang trạng thái cần can thiệp. Không nên làm test chỉ assert event cuối không xuất hiện mà không xác nhận nguyên nhân và trạng thái trung gian.
+For missing events, specify whether the listener should retry, stay pending, emit a warning, or transition to a state needing intervention. Avoid tests that merely assert the final event is absent without confirming the cause and intermediate state.
 
-## 11. Kiểm tra transaction phase và sequence sau commit
+## 11. Verifying transaction phase and post-commit sequences
 
-Nếu event đầu vào được phát trong transaction nghiệp vụ và listener dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc `@ApplicationModuleListener`, sequence downstream chỉ nên bắt đầu sau khi transaction nguồn commit theo semantics được cấu hình.
+When an input event is published inside a business transaction and the listener uses `@TransactionalEventListener(phase = AFTER_COMMIT)` or `@ApplicationModuleListener`, the downstream sequence should begin only after the source transaction commits per configured semantics.
 
-Hai tình huống quan trọng:
+Two critical cases:
 
-- **Commit:** publisher phát `OrderPlaced`, transaction commit, listener xử lý và phát `InventoryReserved`.
-- **Rollback:** transaction nguồn rollback, listener sau commit không thực hiện bước tiếp theo; event downstream không được xuất hiện.
+- **Commit:** producer emits `OrderPlaced`, transaction commits, listener processes and publishes `InventoryReserved`.
+- **Rollback:** source transaction rolls back, post-commit listener does not execute the next step; downstream events never appear.
 
-Test cần thực hiện commit thật khi muốn xác nhận listener `AFTER_COMMIT`. Một test method có `@Transactional` và mặc định rollback khi kết thúc có thể khiến listener không được gọi. Hãy tổ chức test gọi service transaction từ ngoài transaction test hoặc điều khiển commit/rollback rõ ràng.
+Tests need real commits when verifying `AFTER_COMMIT` listeners. A test method annotated with `@Transactional` that defaults to rolling back at test end can prevent the listener from ever being called. Structure tests to invoke transactional services from outside a test transaction or control commit/rollback explicitly.
 
-Nếu listener cần ghi database sau commit, nó cần transaction xử lý riêng. Khi test sequence, hãy đợi transaction listener hoàn tất trước khi đọc trạng thái hoặc event tiếp theo.
+If a listener needs to write to the database after commit, it requires its own processing transaction. When testing sequences, wait for the listener's transaction to finish before reading state or expecting the next event.
 
-## 12. Kiểm tra listener bất đồng bộ và nhánh song song
+## 12. Testing asynchronous listeners and parallel branches
 
-Với listener chạy trên executor, thứ tự bắt đầu hoặc hoàn tất giữa các listener độc lập không được bảo đảm chỉ bởi thứ tự publish. Một event có thể kích hoạt nhiều listener và mỗi listener có thời gian xử lý khác nhau.
+For listeners running on an executor, start or completion order across independent listeners is not guaranteed by publish order alone. A single event may trigger multiple listeners, each with different processing latencies.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -346,17 +346,17 @@ flowchart TD
     D --> F[Continue fulfillment]
 ```
 
-Nếu `InventoryReserved` và `CustomerNotified` không phụ thuộc nhau, test nên xác nhận cả hai xuất hiện trong thời hạn, nhưng không khẳng định nhánh nào phải hoàn tất trước. Có thể dùng hai `Scenario` hoặc chờ trạng thái của cả hai nhánh, mỗi nhánh lọc theo cùng order ID.
+If `InventoryReserved` and `CustomerNotified` do not depend on each other, the test should confirm both appear within the timeout, without asserting which branch finishes first. You can use two `Scenario` expectations or wait on both branches' states, each filtered by the same order ID.
 
-Nếu một bước chỉ được phép chạy sau khi hai nhánh hoàn tất, hãy mô hình hóa điều kiện hội tụ rõ ràng, chẳng hạn process manager hoặc một event tổng hợp `OrderReadyForFulfillment`. Test sequence khi đó xác nhận event hội tụ chỉ được phát sau khi cả hai điều kiện đã đạt.
+If a step may run only after both branches finish, model an explicit convergence condition, such as a process manager or an aggregated `OrderReadyForFulfillment` event. Sequence tests then verify that the convergence event is published only after both conditions are met.
 
-Không dùng một danh sách event toàn cục để áp đặt thứ tự giữa các listener bất đồng bộ độc lập. Hãy kiểm tra quan hệ nhân quả thực sự của workflow.
+Do not use a global event list to enforce an ordering across independent asynchronous listeners. Test the true causal relationships of the workflow.
 
-## 13. Kiểm tra thứ tự xử lý, không chỉ thứ tự publish
+## 13. Verifying processing order, not just publish order
 
-Nếu yêu cầu nghiệp vụ nói rằng listener A phải hoàn tất trước listener B bắt đầu, event recording chưa đủ. Cần quan sát processing lifecycle.
+If business requirements dictate that listener A must finish before listener B starts, event recording alone is insufficient. You must observe the processing lifecycle.
 
-Một cách là dùng probe trong test để ghi nhận mốc bắt đầu/kết thúc:
+One approach is using a probe in tests to record start/completion milestones:
 
 ```java
 final class ProcessingProbe {
@@ -377,7 +377,7 @@ final class ProcessingProbe {
 }
 ```
 
-Listener test có thể ghi nhận:
+Test listeners can record:
 
 ```java
 probe.started("inventory");
@@ -386,29 +386,29 @@ probe.completed("inventory");
 events.publishEvent(new InventoryReserved(...));
 ```
 
-Trong test, probe cần được đồng bộ và chỉ dùng cho quan sát; không để test instrumentation thay đổi logic production. Có thể thay probe bằng audit record hoặc trạng thái domain nếu thứ tự xử lý là một yêu cầu cần lưu dấu trong hệ thống thật.
+In tests, probes must be thread-safe and purely observational; never let test instrumentation alter production logic. A probe can be replaced by an audit record or domain state if processing order is a requirement that the real system must trace.
 
-Khi listener bất đồng bộ, `CopyOnWriteArrayList` chỉ bảo vệ thao tác ghi/đọc danh sách; nó không tạo quan hệ thứ tự giữa các thread. Test phải chờ các mốc cần thiết và chỉ khẳng định thứ tự mà kiến trúc thực sự bảo đảm.
+When listeners are asynchronous, `CopyOnWriteArrayList` only protects list reads and writes; it does not create an ordering relationship across threads. Tests must wait for the necessary milestones and assert only the ordering actually guaranteed by the architecture.
 
-## 14. Event sequence với broker và partition
+## 14. Event sequences with brokers and partitions
 
-Khi externalize event tới Kafka hoặc AMQP, thứ tự còn phụ thuộc semantics của broker:
+When externalizing events to Kafka or AMQP, ordering also depends on broker semantics:
 
-- Kafka bảo đảm thứ tự trong một partition; event của cùng aggregate thường cần cùng partition key nếu thứ tự aggregate quan trọng.
-- AMQP queue giữ thứ tự theo cách broker giao message trong queue, nhưng nhiều consumer, requeue, retry và prefetch có thể làm thứ tự hoàn tất xử lý khác thứ tự enqueue.
-- Nhiều queue nhận cùng một event qua exchange không có thứ tự hoàn tất toàn cục giữa các consumer.
+- Kafka guarantees ordering within a single partition; events for the same aggregate typically need the same partition key if per-aggregate ordering matters.
+- An AMQP queue preserves FIFO delivery order within the queue, yet multiple consumers, requeues, retries, and prefetching can make processing completion order differ from enqueue order.
+- Multiple queues receiving the same event via an exchange have no global completion ordering across consumers.
 
-Với Kafka, test sequence nên kiểm tra event của cùng aggregate được route cùng partition nếu partition ordering là yêu cầu. Không so sánh offset giữa các partition như một sequence toàn cục.
+With Kafka, sequence tests should verify that events for the same aggregate route to the same partition when partition ordering is required. Do not compare offsets across partitions as a global sequence.
 
-Với RabbitMQ, nếu cần thứ tự xử lý nghiêm ngặt cho một queue, cần xem xét số consumer, prefetch, acknowledgement và retry/requeue. Nếu nhiều consumer xử lý song song, message thứ hai có thể hoàn tất trước message thứ nhất dù được lấy sau.
+With RabbitMQ, if strict processing order is required for a queue, account for consumer concurrency, prefetch counts, acknowledgements, and retry/requeue settings. When multiple consumers process concurrently, the second message may finish before the first even though it was fetched later.
 
-Trong integration test, hãy dùng broker thật hoặc Testcontainers khi cần xác nhận partition/routing/ack semantics. Unit test của publisher không thể chứng minh broker duy trì thứ tự.
+In integration tests, use a real broker or Testcontainers when verifying partition/routing/ack semantics. Publisher unit tests cannot prove the broker preserves ordering.
 
-## 15. Kiểm tra duplicate và sequence version
+## 15. Testing duplicates and sequence versions
 
-Một event sequence có thể bị giao lặp do retry. Test cần xác nhận duplicate không làm sequence tiến sai hoặc phát event tiếp theo nhiều lần.
+An event sequence can see redeliveries due to retries. Tests must confirm duplicates do not advance the sequence wrongly or trigger downstream events multiple times.
 
-Ví dụ một projector kiểm tra version:
+Example of a version-checking projector:
 
 ```java
 @Transactional
@@ -416,7 +416,7 @@ public void apply(InventoryReserved event) {
     long current = checkpoints.current("order", event.orderId());
 
     if (event.sequence() <= current) {
-        return; // event cũ hoặc duplicate
+        return; // stale or duplicate event
     }
 
     if (event.sequence() != current + 1) {
@@ -430,24 +430,24 @@ public void apply(InventoryReserved event) {
 }
 ```
 
-Ví dụ giả định sequence liên tục trong stream của aggregate. Trong hệ thống thực, update projection và checkpoint cần cùng transaction; việc đọc/ghi checkpoint phải được bảo vệ trước concurrency bằng khóa, optimistic version hoặc unique constraint phù hợp.
+The example assumes a contiguous sequence within an aggregate's stream. In production, projection updates and checkpoint updates must share the same transaction; checkpoint reads/writes must be protected against concurrency via locks, optimistic versioning, or appropriate unique constraints.
 
-Test nên gửi event sequence `1`, `2`, sau đó gửi lại `2` và xác nhận projection không thay đổi lần nữa. Tiếp theo, gửi `4` khi checkpoint đang ở `2` và xác nhận hệ thống không nhảy qua sequence `3` nếu nguồn yêu cầu liên tục.
+Tests should deliver event sequences `1`, `2`, then redeliver `2` and confirm the projection does not change again. Next, send `4` while the checkpoint is at `2` and verify the system does not skip sequence `3` when contiguous delivery is required.
 
-## 16. Quản lý timeout và tránh test flaky
+## 16. Managing timeouts and avoiding flaky tests
 
-Test sequence bất đồng bộ cần timeout hữu hạn và điều kiện chờ cụ thể. Không dùng sleep cố định vì thời gian listener chạy thay đổi theo máy, tải và CI.
+Asynchronous sequence tests require finite timeouts and explicit wait conditions. Never use fixed sleeps because listener execution time varies by machine, load, and CI environment.
 
-Các nguyên tắc:
+Guidelines:
 
-- Chờ event cuối cùng có cùng aggregate/correlation ID.
-- Sau khi event cuối đến, mới đọc event recorder hoặc trạng thái projection.
-- Mỗi test dùng ID riêng để không nhận nhầm event của test khác.
-- Timeout phản ánh thời gian test hợp lý, không che giấu listener bị treo.
-- Dọn dữ liệu sau khi các listener đã hoàn tất.
-- Nếu test kiểm tra nhánh song song, chờ đủ điều kiện của mọi nhánh.
+- Wait for the final event sharing the aggregate/correlation ID.
+- Read the event recorder or projection state only after the final event arrives.
+- Give each test unique IDs so tests never pick up events from other tests.
+- Keep timeouts aligned with reasonable test execution times without masking hung listeners.
+- Clean up data after listeners finish.
+- When testing parallel branches, wait for completion conditions across every branch.
 
-Ví dụ với Awaitility:
+Example with Awaitility:
 
 ```java
 await()
@@ -461,37 +461,37 @@ await()
         );
 ```
 
-Awaitility phù hợp khi trạng thái cuối là bằng chứng rõ ràng. Nếu cần xác nhận event cụ thể đã được phát, `Scenario` hoặc `ApplicationEvents` phù hợp hơn. Có thể kết hợp cả hai nếu workflow cần xác nhận event sequence và trạng thái persistence.
+Awaitility fits when final state provides clear proof. When you need to verify specific events were emitted, `Scenario` or `ApplicationEvents` is more appropriate. Both can be combined if a workflow requires verifying both event sequence and persisted state.
 
-## 17. Những lỗi thường gặp khi kiểm tra event sequence
+## 17. Common pitfalls when verifying event sequences
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho rằng publish order bằng processing completion order | Test kết luận sai với listener async | Phân biệt publish/start/complete |
-| Chỉ chờ event cuối nhưng không kiểm tra bước trung gian | Có thể bỏ sót event sai thứ tự hoặc event thừa | Kết hợp Scenario với event recording |
-| So sánh sequence toàn cục của nhiều aggregate | Event xen kẽ hợp lệ bị coi là lỗi | Lọc theo aggregate ID hoặc partition |
-| Dùng `containsExactlyInAnyOrder` khi thứ tự quan trọng | Test vẫn xanh dù sequence sai | Dùng `containsSubsequence` hoặc `containsExactly` |
-| Dùng `Thread.sleep()` | Test chậm và flaky | Chờ điều kiện với timeout |
-| Không lọc theo correlation ID | Event của workflow khác làm test vượt qua | Gắn và lọc correlation ID |
-| Khẳng định thứ tự giữa nhánh song song | Test áp đặt một thứ tự không được kiến trúc bảo đảm | Kiểm tra partial order và điều kiện hội tụ |
-| Không kiểm tra rollback | Event downstream có thể xuất hiện dù transaction nguồn thất bại | Test commit và rollback thật |
-| Không kiểm tra duplicate/version gap | Retry hoặc event đến muộn làm sai trạng thái | Kiểm tra idempotency và sequence checkpoint |
-| Dùng ApplicationEvents để chứng minh listener đã hoàn tất | Event được publish nhưng side effect có thể chưa commit | Kiểm tra trạng thái hoặc processing probe |
+| Assuming publish order equals processing completion order | False test conclusions with async listeners | Distinguish publish/start/complete |
+| Waiting only for the final event without checking intermediate steps | Out-of-order or extra events may go unnoticed | Combine Scenario with event recording |
+| Comparing a global sequence across multiple aggregates | Valid interleaved events are flagged as failures | Filter by aggregate ID or partition |
+| Using `containsExactlyInAnyOrder` when order matters | Test passes even when sequence is wrong | Use `containsSubsequence` or `containsExactly` |
+| Using `Thread.sleep()` | Slow and flaky tests | Wait conditionally with a timeout |
+| Failing to filter by correlation ID | Events from another workflow make tests pass falsely | Attach and filter by correlation ID |
+| Asserting ordering across parallel branches | Test enforces an ordering not guaranteed by the architecture | Test partial orders and convergence conditions |
+| Omitting rollback tests | Downstream events may appear despite failed source transactions | Test real commits and rollbacks |
+| Failing to test duplicates/version gaps | Retries or late events corrupt state | Test idempotency and sequence checkpoints |
+| Using ApplicationEvents to prove listener completion | Event was published but side effects may still be uncommitted | Verify persisted state or a processing probe |
 
-## 18. Quy trình kiểm tra event sequence
+## 18. Workflow for verifying event sequences
 
-Khi kiểm thử một workflow Spring Modulith có nhiều event, hãy thực hiện theo thứ tự:
+When testing a Spring Modulith workflow involving multiple events, proceed in order:
 
-1. Mô tả chuỗi nghiệp vụ và phân biệt bước bắt buộc với nhánh độc lập.
-2. Xác định event type, aggregate ID, event ID, correlation ID và sequence/version cần thiết.
-3. Xác định listener đồng bộ, sau commit hay bất đồng bộ.
-4. Dùng `@ApplicationModuleTest` để khởi tạo module hoặc phạm vi module cần thiết.
-5. Dùng `Scenario` để publish event đầu vào và chờ event kết quả có ý nghĩa.
-6. Dùng `@RecordApplicationEvents`/`ApplicationEvents` để kiểm tra event nào được publish và thứ tự tương đối hoặc tuyệt đối.
-7. Lọc event theo aggregate/correlation ID để tránh trộn các workflow đồng thời.
-8. Kiểm tra trạng thái persistence hoặc processing probe nếu cần chứng minh thứ tự listener hoàn tất.
-9. Bổ sung test thiếu event, event thừa, duplicate, gap, rollback và nhánh song song.
-10. Với broker, kiểm thử partition/routing/ack semantics trong integration test riêng.
-11. Dùng timeout hữu hạn, dữ liệu test riêng và chờ listener hoàn tất trước cleanup.
+1. Map out the business chain and distinguish mandatory sequential steps from independent branches.
+2. Identify the required event types, aggregate ID, event ID, correlation ID, and sequence/version.
+3. Determine whether listeners are synchronous, after-commit, or asynchronous.
+4. Use `@ApplicationModuleTest` to bootstrap the module or required module scope.
+5. Use `Scenario` to publish the input event and wait for meaningful resulting events.
+6. Use `@RecordApplicationEvents`/`ApplicationEvents` to inspect which events were published and their relative or exact order.
+7. Filter events by aggregate/correlation ID to avoid mixing concurrent workflows.
+8. Verify persisted state or a processing probe when listener completion order must be proven.
+9. Add tests for missing events, extra events, duplicates, sequence gaps, rollbacks, and parallel branches.
+10. For brokers, test partition/routing/ack semantics in dedicated integration tests.
+11. Use finite timeouts, isolated test data, and wait for listeners to finish before cleanup.
 
-Kiểm tra event sequence giúp xác nhận các module phối hợp theo đúng quan hệ nhân quả của nghiệp vụ. Khi test phân biệt thứ tự publish với thứ tự xử lý, lọc theo aggregate/correlation, kết hợp `Scenario` và event recording, đồng thời kiểm tra duplicate, rollback và concurrency, nhóm phát triển có thể phát hiện sớm event thiếu hoặc sai thứ tự mà không áp đặt những bảo đảm mà kiến trúc bất đồng bộ không cung cấp.
+Verifying event sequences confirms that modules collaborate according to business causality. When tests distinguish publish order from processing order, filter by aggregate/correlation, combine `Scenario` with event recording, and cover duplicates, rollbacks, and concurrency, teams catch missing or out-of-order events early without imposing guarantees that an asynchronous architecture does not provide.

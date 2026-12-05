@@ -1,37 +1,37 @@
-# Quản lý relation nhất quán
+# Managing Relations Consistently
 
-Trong một REST API dùng Spring HATEOAS, link relation (`rel`) là tên mô tả mối quan hệ giữa tài nguyên hiện tại và đích của liên kết. Khi nhiều controller và assembler cùng tạo link, các relation cần được quản lý thống nhất để client có thể nhận diện cùng một ý nghĩa ở mọi response.
+In a REST API built with Spring HATEOAS, a link relation (`rel`) is the name describing the relationship between the current resource and the link's target. When multiple controllers and assemblers generate links, relations must be managed consistently so clients can recognize the exact same semantics in every response.
 
-Spring HATEOAS cung cấp `LinkRelation` như một kiểu dữ liệu dành riêng cho relation, cùng `IanaLinkRelations` cho các quan hệ chuẩn. Thay vì rải chuỗi như `"customer"`, `"invoice"` hoặc `"cancel"` trong nhiều lớp, ứng dụng có thể định nghĩa một vocabulary tập trung, dùng lại trong assembler và kiểm thử hợp đồng. Cách làm này giúp giảm lỗi đánh máy, ngăn các tên khác nhau cùng biểu thị một ý nghĩa và giữ ổn định giao kèo hypermedia khi API phát triển.
+Spring HATEOAS provides `LinkRelation` as a dedicated type for relations, alongside `IanaLinkRelations` for standard relationships. Instead of scattering strings like `"customer"`, `"invoice"`, or `"cancel"` across many classes, the application can define a centralized vocabulary and reuse it across assemblers and contract tests. This reduces typos, prevents different names from representing the same meaning, and keeps the hypermedia contract stable as the API evolves.
 
-## Vì sao cần quản lý relation nhất quán?
+## Why Manage Relations Consistently?
 
-Giả sử API bán hàng có các tài nguyên `Order`, `Invoice` và `Customer`. Nhiều endpoint có thể tạo liên kết tới cùng một loại tài nguyên. Nếu nhóm phát triển dùng `customer`, `client`, `buyer` và `customer-info` tùy nơi, client sẽ phải hiểu nhiều tên cho cùng một quan hệ.
+Suppose a sales API has `Order`, `Invoice`, and `Customer` resources. Multiple endpoints may create links to the same resource type. If the development team uses `customer`, `client`, `buyer`, and `customer-info` inconsistently in different places, clients have to understand multiple names for the exact same relationship.
 
-Một vocabulary thống nhất giúp:
+A consistent vocabulary helps:
 
-- **Client dễ khám phá:** cùng một ý nghĩa được công bố bằng cùng relation ở các response liên quan.
-- **Giảm lỗi do chuỗi:** hằng số hoặc kiểu `LinkRelation` hạn chế lỗi chính tả và khác biệt cách viết.
-- **Dễ thay đổi có kiểm soát:** nhóm phát triển có một nơi để xem relation nào đang được API công bố.
-- **Kiểm thử hợp đồng rõ ràng:** test có thể xác nhận relation quan trọng xuất hiện đúng điều kiện.
-- **Hỗ trợ nhiều nhóm phát triển:** controller, assembler và module con dùng chung quy ước.
+- **Improve client discoverability:** the same meaning is published with the same relation across related responses.
+- **Reduce string-related bugs:** constants or the `LinkRelation` type curb typos and casing/naming discrepancies.
+- **Enable controlled change:** the team has a single place to see which relations the API publishes.
+- **Clarify contract testing:** tests can verify that key relations appear under the right conditions.
+- **Support multiple teams:** controllers, assemblers, and submodules share a common convention.
 
-Ví dụ, API có thể thống nhất vocabulary như sau:
+For example, an API might agree on the following vocabulary:
 
-| Relation | Ý nghĩa thống nhất | Ví dụ sử dụng |
+| Relation | Consistent Meaning | Usage Example |
 |---|---|---|
-| `self` | Tài nguyên hiện tại | Link của một đơn hàng |
-| `customer` | Khách hàng liên quan tới tài nguyên | Từ đơn hàng tới khách hàng |
-| `orders` | Tập hợp đơn hàng | Từ khách hàng tới danh sách đơn hàng |
-| `invoice` | Hóa đơn của tài nguyên | Từ đơn hàng tới hóa đơn |
-| `cancel` | Hướng tương tác hủy đơn | Từ đơn hàng đang chờ xử lý |
-| `next` | Phần tiếp theo của collection | Trang kế tiếp |
+| `self` | The current resource | Self link of an order |
+| `customer` | Customer related to the resource | From an order to its customer |
+| `orders` | Collection of orders | From a customer to their orders list |
+| `invoice` | Invoice of the resource | From an order to its invoice |
+| `cancel` | Order cancellation interaction target | From a pending order |
+| `next` | Next part of a collection | Next page |
 
-Quan hệ phải được hiểu từ tài nguyên nguồn. `customer` có thể được dùng trên đơn hàng và hóa đơn nếu cả hai đều dẫn tới khách hàng có liên quan. Nếu hai liên kết có ngữ nghĩa khác nhau, hãy đặt relation khác nhau và mô tả rõ sự khác biệt.
+A relation must be understood from the perspective of the source resource. `customer` can be used on both an order and an invoice if both lead to the related customer. If two links have different semantics, give them distinct relations and document the difference clearly.
 
-## LinkRelation là gì?
+## What Is LinkRelation?
 
-`LinkRelation` là kiểu giá trị của Spring HATEOAS đại diện cho tên quan hệ. Có thể tạo relation từ một chuỗi bằng `LinkRelation.of(...)`:
+`LinkRelation` is Spring HATEOAS's value type representing a relation name. You can create a relation from a string using `LinkRelation.of(...)`:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -40,7 +40,7 @@ LinkRelation customer = LinkRelation.of("customer");
 LinkRelation invoice = LinkRelation.of("invoice");
 ```
 
-Sau khi có relation, dùng nó khi tạo link:
+Once you have a relation, use it when building links:
 
 ```java
 Link customerLink = linkTo(
@@ -48,13 +48,13 @@ Link customerLink = linkTo(
 ).withRel(customer);
 ```
 
-`LinkRelation` giúp biểu đạt relation bằng một kiểu chuyên biệt thay vì truyền chuỗi tùy ý qua các lớp. Nó không tự tạo URL và cũng không kiểm tra rằng endpoint có tồn tại. Đích liên kết vẫn được tạo riêng, thường bằng `linkTo(methodOn(...))`; relation chỉ định nghĩa ý nghĩa của liên kết.
+`LinkRelation` lets you express relations with a dedicated type instead of passing arbitrary strings across classes. It does not generate URLs or verify that an endpoint exists. The link target is still created separately, typically with `linkTo(methodOn(...))`; the relation only defines the link's meaning.
 
-## Dùng IanaLinkRelations cho quan hệ chuẩn
+## Using IanaLinkRelations for Standard Relationships
 
-Các relation chuẩn đã được đăng ký trong IANA Link Relation Types Registry. Spring HATEOAS cung cấp `IanaLinkRelations` để dùng các tên chuẩn mà không cần tự gõ chuỗi.
+Standard relations are registered in the IANA Link Relation Types Registry. Spring HATEOAS provides `IanaLinkRelations` so you can use standard names without typing raw strings.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -66,18 +66,18 @@ Link next = linkTo(methodOn(OrderController.class).page(1))
         .withRel(IanaLinkRelations.NEXT);
 ```
 
-Với link tự trỏ, `withSelfRel()` là cách viết ngắn gọn:
+For self-referencing links, `withSelfRel()` is a concise shorthand:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(orderId))
         .withSelfRel();
 ```
 
-Chỉ dùng relation chuẩn khi ý nghĩa thực tế khớp định nghĩa của nó. Ví dụ, `next` dành cho phần tiếp theo trong một chuỗi điều hướng; không nên dùng `next` để biểu thị thao tác thanh toán. Nếu không có relation chuẩn phù hợp, định nghĩa một relation mở rộng.
+Only use a standard relation when the actual meaning matches its definition. For example, `next` is meant for the next part in a navigation sequence; do not use `next` to represent a payment operation. When no standard relation fits, define an extension relation.
 
-## Tạo vocabulary relation dùng chung
+## Creating a Shared Relation Vocabulary
 
-Với relation riêng của ứng dụng, nên gom các định nghĩa vào một lớp hoặc package chuyên trách. Ví dụ:
+For application-specific relations, gather definitions into a dedicated class or package. Example:
 
 ```java
 package com.example.api.hypermedia;
@@ -103,13 +103,13 @@ public final class ApiRelations {
 }
 ```
 
-Lớp `ApiRelations` là vocabulary của API. Relation ngắn như `customer` hoặc `orders` phù hợp khi client và server cùng tuân theo một hợp đồng nội bộ đã thống nhất. Với API công khai hoặc có nhiều tổ chức tích hợp, relation mở rộng nên dùng URI tuyệt đối để tránh xung đột tên và cung cấp định danh toàn cục. URI định danh relation không nhất thiết là URL endpoint; `href` của link vẫn là địa chỉ tài nguyên đích.
+The `ApiRelations` class serves as the API's vocabulary. Short relations like `customer` or `orders` are suitable when client and server follow an agreed internal contract. For public APIs or multi-organization integrations, extension relations should use absolute URIs to prevent naming collisions and provide global identifiers. The URI identifying a relation does not have to be an endpoint URL; the link's `href` still holds the target resource address.
 
-Không nên tạo một lớp hằng số khổng lồ chứa mọi chuỗi của ứng dụng. Khi API lớn, có thể chia vocabulary theo miền như `OrderRelations`, `CustomerRelations` và `CatalogRelations`, nhưng cần có quy tắc đặt tên chung và tránh định nghĩa trùng lặp. Chỉ tách lớp khi các nhóm relation thực sự có phạm vi và người sở hữu khác nhau.
+Avoid creating a giant constants class holding every string in the application. In a large API, you can organize the vocabulary by domain such as `OrderRelations`, `CustomerRelations`, and `CatalogRelations`, while maintaining shared naming rules and avoiding duplicate definitions. Only split classes when relation groups genuinely have different scopes and owners.
 
-## Sử dụng vocabulary trong assembler
+## Using the Vocabulary in Assemblers
 
-Assembler là nơi thích hợp để chuyển đối tượng miền thành representation và thêm các link theo quy tắc nghiệp vụ. Dùng relation đã định nghĩa giúp các assembler cùng công bố một hợp đồng thống nhất.
+An assembler is the right place to convert domain objects into representations and attach links according to business rules. Using defined relations ensures assemblers publish a consistent contract.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -149,13 +149,13 @@ public class OrderModelAssembler
 }
 ```
 
-Các phương thức `customer(...)`, `invoice(...)` và `cancel(...)` là endpoint minh họa của controller. Assembler dùng vocabulary chung cho mọi đơn hàng. Link `invoice` và `cancel` chỉ xuất hiện khi điều kiện nghiệp vụ tương ứng đúng. Việc dùng relation tập trung không thay thế kiểm tra quyền và trạng thái ở endpoint khi request được gửi tới.
+The `customer(...)`, `invoice(...)`, and `cancel(...)` methods are illustrative controller endpoints. The assembler uses the shared vocabulary for every order. The `invoice` and `cancel` links only appear when their corresponding business conditions hold. Centralized relations do not replace permission and state checks on the endpoint when requests arrive.
 
-Nếu một relation được sử dụng trong nhiều assembler, tất cả nơi sử dụng đều nên tham chiếu cùng một định nghĩa. Khi thay đổi relation, nhóm phát triển có thể tìm các điểm sử dụng qua tên hằng thay vì phải rà từng chuỗi literal.
+If a relation is used across multiple assemblers, all usage sites should reference the same definition. When a relation changes, the development team can locate all usages via the constant name rather than scanning for string literals.
 
-## Dùng relation để kiểm tra link trên model
+## Using Relations to Inspect Links on Models
 
-`RepresentationModel` cung cấp các phương thức kiểm tra và truy xuất link theo relation. Có thể dùng chính vocabulary đã định nghĩa để tránh kiểm tra bằng chuỗi rải rác:
+`RepresentationModel` provides methods to check and retrieve links by relation. You can use your defined vocabulary directly to avoid scattered string checks:
 
 ```java
 boolean hasCustomer = model.hasLink(ApiRelations.CUSTOMER);
@@ -164,42 +164,42 @@ boolean hasInvoice = model.hasLink(ApiRelations.INVOICE);
 Optional<Link> invoiceLink = model.getLink(ApiRelations.INVOICE);
 ```
 
-`hasLink(...)` hữu ích khi muốn xác nhận model có công bố một khả năng. `getLink(...)` trả về `Optional`, phù hợp với link chỉ xuất hiện theo trạng thái. Với relation luôn phải tồn tại theo hợp đồng, có thể dùng `getRequiredLink(...)` để nhận lỗi rõ ràng nếu model thiếu link.
+`hasLink(...)` is useful when verifying whether a model advertises a capability. `getLink(...)` returns an `Optional`, fitting state-dependent links. For relations that must always be present by contract, use `getRequiredLink(...)` to get a clear error if the model is missing the link.
 
-Không nên dùng `getRequiredLink(...)` cho relation tùy chọn như `cancel` hoặc `invoice` nếu các link này chỉ xuất hiện khi điều kiện nghiệp vụ được thỏa mãn.
+Do not use `getRequiredLink(...)` for optional relations like `cancel` or `invoice` if those links only appear when business conditions are met.
 
-## Phân biệt LinkRelation với collection relation
+## Distinguishing LinkRelation from Collection Relations
 
-Trong HAL, tên khóa trong `_links` là link relation. Tên khóa trong `_embedded` là collection relation dùng để xác định tập hợp representation được nhúng. Hai khái niệm liên quan nhưng có mục đích khác nhau.
+In HAL, key names inside `_links` are link relations. Key names inside `_embedded` are collection relations used to identify embedded representation sets. The two concepts are related but serve different purposes.
 
-Ví dụ:
+Example:
 
 ```java
 @Relation(itemRelation = "order", collectionRelation = "orders")
 public class OrderModel extends RepresentationModel<OrderModel> {
-    // Nội dung representation của đơn hàng.
+    // Order representation fields.
 }
 ```
 
-`collectionRelation = "orders"` đặt tên cho danh sách nhúng trong `_embedded`. Một link từ khách hàng tới danh sách đơn hàng vẫn có thể dùng `ApiRelations.ORDERS` trong `_links`. Nên thống nhất cách gọi giữa hai vị trí, nhưng không nhầm `@Relation` với `LinkRelation`: annotation điều khiển tên relation cho representation/collection, còn `LinkRelation` biểu diễn relation của một link.
+`collectionRelation = "orders"` names the embedded list inside `_embedded`. A link from a customer to the orders list can still use `ApiRelations.ORDERS` inside `_links`. Naming should align between the two places, but do not confuse `@Relation` with `LinkRelation`: the annotation controls relation names for representations/collections, while `LinkRelation` represents the relation of a link.
 
-## Quản lý thay đổi relation và tương thích client
+## Managing Relation Changes and Client Compatibility
 
-Relation là một phần của hợp đồng API. Client thường tìm link bằng relation, vì vậy đổi tên hoặc thay đổi ngữ nghĩa của relation có thể làm client cũ không còn khám phá được khả năng.
+Relations are part of the API contract. Clients typically locate links by relation, so renaming or changing the semantics of a relation can prevent older clients from discovering capabilities.
 
-Một số nguyên tắc khi thay đổi:
+Guidelines when making changes:
 
-1. **Không tái sử dụng tên cũ cho ý nghĩa mới.** Nếu `invoice` từng là hóa đơn, không đổi nó thành phiếu giao hàng.
-2. **Giữ relation cũ trong giai đoạn chuyển tiếp khi cần.** Có thể công bố cả relation cũ và mới trong thời gian client được nâng cấp, nếu hai relation trỏ tới cùng một khả năng và việc duy trì cả hai không gây mơ hồ.
-3. **Định nghĩa relation mới khi ngữ nghĩa thay đổi.** Relation mới có tên hoặc URI riêng để client phân biệt rõ.
-4. **Tài liệu hóa vòng đời relation.** Ghi rõ relation được thêm, thay thế hoặc ngừng công bố từ phiên bản nào.
-5. **Kiểm thử các client contract quan trọng.** Bảo đảm relation thiết yếu vẫn xuất hiện và link vẫn trỏ tới đúng tài nguyên.
+1. **Never reuse an old name for a new meaning.** If `invoice` used to mean an invoice, never repurpose it for a delivery slip.
+2. **Keep the old relation during a transition period when needed.** You can publish both the old and new relations while clients upgrade, provided both point to the same capability and maintaining both causes no ambiguity.
+3. **Define a new relation when semantics change.** Give the new relation a distinct name or URI so clients can clearly tell them apart.
+4. **Document the relation lifecycle.** Note the version in which a relation was added, superseded, or discontinued.
+5. **Test critical client contracts.** Ensure essential relations still appear and links still point to the right resources.
 
-Đổi `href` không nhất thiết làm thay đổi hợp đồng nếu `rel` và ngữ nghĩa được giữ nguyên. Đây là một trong các lợi ích của hypermedia: client theo quan hệ và URL server cung cấp, thay vì tự ghép đường dẫn. Tuy nhiên, thay đổi nội dung tài nguyên, media type hoặc hành vi endpoint vẫn có thể ảnh hưởng client và cần được quản lý riêng.
+Changing `href` does not necessarily break the contract as long as `rel` and semantics stay intact. This is one of hypermedia's key benefits: clients follow relationships and server-provided URLs instead of hardcoding path construction. However, changes to resource content, media types, or endpoint behavior can still affect clients and must be managed separately.
 
-## Kiểm thử vocabulary relation
+## Testing the Relation Vocabulary
 
-Kiểm thử nên xác nhận cả relation và điều kiện xuất hiện của link. Ví dụ với MockMvc:
+Tests should verify both the relation and the link's appearance conditions. Example with MockMvc:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
@@ -211,7 +211,7 @@ mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
             .exists());
 ```
 
-Với đơn hàng đã giao, kiểm tra link `cancel` không xuất hiện:
+For a delivered order, verify that the `cancel` link does not appear:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", deliveredOrderId)
@@ -222,33 +222,33 @@ mockMvc.perform(get("/api/orders/{id}", deliveredOrderId)
             .doesNotExist());
 ```
 
-Nếu API dùng relation ngắn `customer`, test có thể kiểm tra `_links.customer.href`. Nếu dùng URI relation mở rộng, cần kiểm tra đúng tên relation hoặc CURIE mà HAL công bố. Các kiểm thử này giúp phát hiện thay đổi ngoài ý muốn trong vocabulary, nhưng cũng nên có kiểm thử riêng cho endpoint đích để xác nhận link dẫn tới tài nguyên thực sự truy cập được.
+If the API uses the short relation `customer`, tests can inspect `_links.customer.href`. If it uses an extension URI relation, verify the exact relation name or CURIE published by HAL. These tests catch unintended vocabulary changes, though you should also have dedicated tests for the target endpoints to ensure links lead to genuinely reachable resources.
 
-## Những lỗi thường gặp khi quản lý relation
+## Common Mistakes When Managing Relations
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Rải chuỗi `rel` trong nhiều assembler | Dễ sai chính tả và không đồng nhất | Tập trung trong vocabulary dùng chung |
-| Dùng nhiều tên cho cùng ý nghĩa | Client phải hỗ trợ nhiều trường hợp | Chọn một relation ổn định cho mỗi ngữ nghĩa |
-| Dùng relation chuẩn sai định nghĩa | Client diễn giải sai liên kết | Dùng `IanaLinkRelations` đúng ngữ cảnh |
-| Dùng tên ngắn trong tích hợp công khai mà không có quy ước | Có nguy cơ trùng tên | Dùng URI relation mở rộng |
-| Đổi ý nghĩa relation đã phát hành | Phá vỡ hành vi client | Tạo relation mới và quản lý chuyển tiếp |
-| Dùng `getRequiredLink` với link tùy chọn | Có thể phát sinh lỗi khi link vắng mặt hợp lệ | Dùng `getLink` hoặc `hasLink` |
-| Nhầm collection relation với link relation | Đặt tên sai vị trí trong HAL | Phân biệt `@Relation` và `LinkRelation` |
+| Scattering `rel` strings across assemblers | Prone to typos and inconsistency | Centralize in a shared vocabulary |
+| Using multiple names for the same meaning | Clients must handle multiple cases | Pick one stable relation per semantic concept |
+| Using a standard relation against its definition | Clients misinterpret the link | Use `IanaLinkRelations` in the right context |
+| Using short names in public integrations without convention | Risk of name collisions | Use extension URI relations |
+| Changing the meaning of a published relation | Breaks client behavior | Introduce a new relation and manage the transition |
+| Using `getRequiredLink` on optional links | Errors occur when the link is legitimately absent | Use `getLink` or `hasLink` |
+| Confusing collection relations with link relations | Wrong naming placement in HAL | Distinguish `@Relation` and `LinkRelation` |
 
-## Quy trình quản lý relation trong dự án
+## Workflow for Managing Relations in a Project
 
-Khi thêm relation mới, nhóm phát triển có thể theo quy trình sau:
+When adding a new relation, the team can follow this workflow:
 
-1. Xác định rõ tài nguyên nguồn, tài nguyên đích và ý nghĩa quan hệ.
-2. Kiểm tra IANA registry để xem có relation chuẩn phù hợp không.
-3. Nếu là relation riêng, chọn tên thống nhất; dùng URI tuyệt đối khi cần liên thông giữa nhiều hệ thống.
-4. Thêm relation vào vocabulary dùng chung như `ApiRelations`.
-5. Dùng relation đó trong assembler hoặc nơi tạo link, tránh tạo chuỗi literal mới.
-6. Cập nhật tài liệu hợp đồng và quy tắc khi link xuất hiện.
-7. Thêm kiểm thử xác nhận relation, đích link và điều kiện nghiệp vụ.
-8. Khi thay đổi relation đã phát hành, lập kế hoạch tương thích và chuyển tiếp cho client.
+1. Clearly identify the source resource, target resource, and relationship meaning.
+2. Check the IANA registry to see if a suitable standard relation exists.
+3. If it is a custom relation, choose a consistent name; use an absolute URI when cross-system interoperability is needed.
+4. Add the relation to a shared vocabulary such as `ApiRelations`.
+5. Use that relation in assemblers or link builders, avoiding new string literals.
+6. Update contract documentation and rules for when the link appears.
+7. Add tests verifying the relation, link target, and business conditions.
+8. When changing a published relation, establish a compatibility and migration plan for clients.
 
-## Kết luận
+## Conclusion
 
-Quản lý relation nhất quán giúp API hypermedia có vocabulary ổn định để client khám phá tài nguyên và hành động. Spring HATEOAS cung cấp `LinkRelation` cho relation riêng và `IanaLinkRelations` cho quan hệ chuẩn. Tập trung định nghĩa relation trong một vocabulary, tái sử dụng trong assembler, phân biệt link relation với collection relation và kiểm thử hợp đồng giúp hạn chế lỗi, đồng thời hỗ trợ API tiến hóa mà không làm client phụ thuộc vào tên URL nội bộ.
+Managing relations consistently gives a hypermedia API a stable vocabulary for clients to discover resources and actions. Spring HATEOAS provides `LinkRelation` for custom relations and `IanaLinkRelations` for standard relationships. Centralizing relation definitions in a vocabulary, reusing them in assemblers, distinguishing link relations from collection relations, and testing the contract help reduce bugs while letting the API evolve without coupling clients to internal URL structures.

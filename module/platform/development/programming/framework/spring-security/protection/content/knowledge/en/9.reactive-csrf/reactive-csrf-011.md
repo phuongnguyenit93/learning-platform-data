@@ -1,54 +1,54 @@
-# ServerAccessDeniedHandler và xử lý lỗi CSRF
+# ServerAccessDeniedHandler and CSRF Error Handling
 
-> **Chương:** CSRF trên Reactive  
-> **Phạm vi:** Spring Security **WebFlux**, `CsrfWebFilter`, `ServerAccessDeniedHandler` và `ServerHttpSecurity.CsrfSpec.accessDeniedHandler(...)`.  
-> **Mục tiêu:** Phân biệt CSRF `403` với lỗi xác thực/phân quyền; trả phản hồi JSON hoặc HTML hữu ích nhưng không tiết lộ token; kiểm thử đường từ chối ngay tại security filter.
+> **Chapter:** Reactive CSRF  
+> **Scope:** Spring Security **WebFlux**, `CsrfWebFilter`, `ServerAccessDeniedHandler`, and `ServerHttpSecurity.CsrfSpec.accessDeniedHandler(...)`.  
+> **Goal:** Distinguish CSRF `403` from authentication/authorization failures; return helpful JSON or HTML responses without leaking tokens; test the rejection path right at the security filter.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security, từ CSRF, CORS, security headers, CSP, HSTS tới HTTP firewall và bảo vệ session. Người học cấu hình cả Servlet và Reactive, kiểm thử tình huống tấn công và chẩn đoán xung đột bảo mật khi triển khai. Bài này tập trung vào câu hỏi thực tế trên **Reactive/WebFlux**: vì sao một request `POST` trả `403 Forbidden` trước khi vào controller, và làm thế nào để phản hồi cho frontend một thông báo nhất quán mà **không nới lỏng bảo vệ CSRF**?
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply Spring Security's HTTP and browser defense layers, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test attack scenarios, and diagnose deployment security conflicts. This article focuses on a practical question in **Reactive/WebFlux**: why does a `POST` request return `403 Forbidden` before reaching the controller, and how can you return a consistent message to the frontend **without weakening CSRF protection**?
 
-## 1. Luồng từ chối CSRF trong WebFlux
+## 1. The CSRF Rejection Flow in WebFlux
 
-Trình duyệt có thể tự gửi cookie xác thực theo một yêu cầu bị website độc hại kích hoạt. CSRF protection yêu cầu frontend hợp lệ **chủ động gửi token** trong header hoặc form parameter bên cạnh cookie/session liên quan. `CsrfWebFilter` kiểm tra token trước khi cho request không an toàn tiếp tục.
+Browsers can automatically send authentication cookies on a request triggered by a malicious website. CSRF protection requires legitimate frontends to **explicitly send a token** in a header or form parameter alongside the relevant cookie/session. `CsrfWebFilter` verifies the token before allowing an unsafe request to proceed.
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến SecurityWebFilterChain"] --> B["CsrfWebFilter xét matcher"]
-    B --> C{"Request cần CSRF?"}
-    C -- "Không: GET/HEAD/OPTIONS/TRACE mặc định" --> D["Tiếp tục security chain"]
-    C -- "Có: POST/PUT/PATCH/DELETE..." --> E["Repository tải expected token"]
-    E --> F["Request handler đọc actual token từ header/form"]
-    F --> G{"Actual hợp lệ, khớp expected?"}
-    G -- "Có" --> D
-    G -- "Không: thiếu/sai/hết hiệu lực" --> H["CsrfException (AccessDeniedException)"]
+    A["HTTP request reaches SecurityWebFilterChain"] --> B["CsrfWebFilter checks matcher"]
+    B --> C{"Does request require CSRF?"}
+    C -- "No: default GET/HEAD/OPTIONS/TRACE" --> D["Continue security chain"]
+    C -- "Yes: POST/PUT/PATCH/DELETE..." --> E["Repository loads expected token"]
+    E --> F["Request handler reads actual token from header/form"]
+    F --> G{"Is actual valid and matching expected?"}
+    G -- "Yes" --> D
+    G -- "No: missing/wrong/expired" --> H["CsrfException (AccessDeniedException)"]
     H --> I["CSRF ServerAccessDeniedHandler"]
-    I --> J["HTTP 403 hoặc phản hồi tùy chỉnh"]
+    I --> J["HTTP 403 or custom response"]
     D --> K["Authentication / Authorization / Controller"]
 ```
 
-Mặc định, khi token CSRF không hợp lệ, handler của `CsrfWebFilter` trả **HTTP 403 Forbidden**. Phản hồi này không đồng nghĩa người dùng đã đăng nhập và không có quyền; một request chưa xác thực nhưng thiếu CSRF token cũng có thể bị từ chối ở bước CSRF trước khi xử lý xác thực/phân quyền khác.
+By default, when a CSRF token is invalid, `CsrfWebFilter`'s handler returns **HTTP 403 Forbidden**. This response does not necessarily mean the user is logged in and lacks permissions; an unauthenticated request missing a CSRF token can also be rejected at the CSRF step before other authentication/authorization processing runs.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Tình huống | Đường đi lỗi |
+| Scenario | Failure Path |
 | --- | --- |
-| `POST /profile` không có header/form token | `CsrfWebFilter` không tìm được actual token hợp lệ → CSRF denied. |
-| `POST /profile` có token sai | Token không khớp expected token trong repository → CSRF denied. |
-| Token lấy từ phiên cũ sau khi session hết hạn | Repository của phiên hiện tại không có expected token tương ứng → CSRF denied. |
-| SPA gửi raw cookie token với XOR handler mặc định | Dạng token không khớp cơ chế giải mã → có thể bị CSRF denied. |
-| Người dùng đã xác thực nhưng thiếu quyền `ADMIN` | **Authorization denied**, không phải lỗi CSRF nếu token đã hợp lệ. |
-| Browser khác origin không qua được `OPTIONS` preflight | Thường là **CORS**, request POST thực tế có thể chưa được gửi. |
+| `POST /profile` lacks header/form token | `CsrfWebFilter` finds no valid actual token → CSRF denied. |
+| `POST /profile` has wrong token | Token mismatches expected token in repository → CSRF denied. |
+| Token from an old session after session expiration | Current session's repository has no matching expected token → CSRF denied. |
+| SPA sends raw cookie token to default XOR handler | Token format mismatches decoding mechanism → may trigger CSRF denied. |
+| Authenticated user lacks `ADMIN` role | **Authorization denied**, not a CSRF error if the token was valid. |
+| Cross-origin browser fails `OPTIONS` preflight | Usually **CORS**; the actual POST request may never have been sent. |
 
-**Không coi mọi `403` là CSRF.** Muốn chẩn đoán chính xác phải biết security chain, filter từ chối, HTTP method và đường đi token.
+**Never treat every `403` as CSRF.** Accurate diagnosis requires knowing the security chain, the rejecting filter, the HTTP method, and the token path.
 
-## 2. Hợp đồng `ServerAccessDeniedHandler`
+## 2. The `ServerAccessDeniedHandler` Contract
 
-Giao diện dành cho WebFlux nằm ở package:
+The WebFlux interface resides in package:
 
 ```java
 org.springframework.security.web.server.authorization.ServerAccessDeniedHandler
 ```
 
-Chữ ký:
+Signature:
 
 ```java
 public interface ServerAccessDeniedHandler {
@@ -58,16 +58,16 @@ public interface ServerAccessDeniedHandler {
 }
 ```
 
-Hai tham số có ý nghĩa:
+Significance of the two parameters:
 
-- `ServerWebExchange exchange`: request và response hiện tại; dùng để lấy method/path, đặt HTTP status, response headers và ghi response body.
-- `AccessDeniedException denied`: lỗi security đã từ chối truy cập. Trong luồng CSRF Reactive, Spring Security có `org.springframework.security.web.server.csrf.CsrfException` **kế thừa `AccessDeniedException`**.
+- `ServerWebExchange exchange`: the current request and response; used to inspect method/path, set HTTP status and response headers, and write the response body.
+- `AccessDeniedException denied`: the security exception denying access. In the Reactive CSRF flow, Spring Security provides `org.springframework.security.web.server.csrf.CsrfException` **extending `AccessDeniedException`**.
 
-Kết quả `Mono<Void>` biểu diễn **thao tác hoàn tất phản hồi HTTP**, không phải đối tượng body DTO. Nếu handler muốn ghi JSON/HTML, nó phải trả `Mono<Void>` từ `ServerHttpResponse.writeWith(...)` để WebFlux subscribe. Không gọi `block()` trong event loop hoặc `subscribe()` thủ công rồi trả `Mono.empty()`: như vậy có thể ghi body sau khi response đã commit.
+The `Mono<Void>` return value represents **completing the HTTP response operation**, not a body DTO object. If the handler wants to write JSON/HTML, it must return the `Mono<Void>` from `ServerHttpResponse.writeWith(...)` for WebFlux to subscribe. Never call `block()` on the event loop or `subscribe()` manually and return `Mono.empty()`: that risks writing a body after the response is already committed.
 
-Spring Security có `HttpStatusServerAccessDeniedHandler`, nhận `HttpStatus` ở constructor và chỉ đặt status tương ứng. Handler mặc định cho CSRF tương đương phản hồi `403`; nếu chỉ cần status mà không cần body riêng, **giữ mặc định** là lựa chọn đơn giản, ít rủi ro.
+Spring Security includes `HttpStatusServerAccessDeniedHandler`, which takes an `HttpStatus` in its constructor and sets that status. The default CSRF handler is equivalent to returning `403`; if you only need the status code without a custom body, **keeping the default** is the simplest, lowest-risk option.
 
-### Lưu ý về exception trên Reactive và Servlet
+### Notes on Exceptions in Reactive vs. Servlet
 
 | WebFlux | Servlet |
 | --- | --- |
@@ -75,23 +75,23 @@ Spring Security có `HttpStatusServerAccessDeniedHandler`, nhận `HttpStatus` �
 | `ServerAccessDeniedHandler` | `AccessDeniedHandler` |
 | `ServerWebExchange` | `HttpServletRequest`/`HttpServletResponse` |
 | `ServerHttpSecurity.CsrfSpec` | `HttpSecurity`/`CsrfConfigurer` |
-| `Mono<Void>` | Thao tác đồng bộ của Servlet handler |
+| `Mono<Void>` | Synchronous Servlet handler operation |
 
-**Không import `InvalidCsrfTokenException` hoặc `MissingCsrfTokenException` từ package Servlet** rồi mặc định kỳ vọng WebFlux phát những subtype đó. Với WebFlux, hãy bám vào hợp đồng Reactive `CsrfException`/`AccessDeniedException` và API của phiên bản đang triển khai. Đặc biệt, **không trả `denied.getMessage()` ra client**, vì thông điệp nội bộ có thể chứa chi tiết nhạy cảm hoặc thay đổi theo phiên bản.
+**Do not import `InvalidCsrfTokenException` or `MissingCsrfTokenException` from the Servlet package** expecting WebFlux to emit those subtypes. In WebFlux, stick to the Reactive `CsrfException`/`AccessDeniedException` contract and the API of your deployed version. In particular, **never return `denied.getMessage()` to the client**, as internal messages may expose sensitive details or vary across versions.
 
-## 3. Hai điểm cấu hình handler có tên giống nhau nhưng mục đích khác nhau
+## 3. Two Handler Configuration Points with Similar Names but Different Purposes
 
-Spring Security WebFlux cung cấp hai hook dễ bị nhầm:
+Spring Security WebFlux exposes two easily confused hooks:
 
-| Vị trí cấu hình | Xử lý trường hợp nào? | Ý nghĩa |
+| Configuration Point | Which Case Does It Handle? | Meaning |
 | --- | --- | --- |
-| `http.csrf(csrf -> csrf.accessDeniedHandler(...))` | **CSRF token không hợp lệ** trong `CsrfWebFilter` | Chỉ định handler cho đường từ chối CSRF. |
-| `http.exceptionHandling(errors -> errors.accessDeniedHandler(...))` | **Access denied ở lớp security exception translation**, như người đã xác thực nhưng thiếu quyền | Định dạng phản hồi từ chối quyền truy cập thông thường. |
-| `http.exceptionHandling(errors -> errors.authenticationEntryPoint(...))` | Cần **bắt đầu xác thực**, như request không có credential đủ điều kiện | Có thể là `401` đối với API hoặc redirect login đối với form. |
+| `http.csrf(csrf -> csrf.accessDeniedHandler(...))` | **Invalid CSRF token** inside `CsrfWebFilter` | Registers the handler for the CSRF rejection path. |
+| `http.exceptionHandling(errors -> errors.accessDeniedHandler(...))` | **Access denied at the security exception translation layer**, such as authenticated user lacking permissions | Formats standard authorization-denied responses. |
+| `http.exceptionHandling(errors -> errors.authenticationEntryPoint(...))` | **Authentication required**, such as request lacking valid credentials | Can return `401` for APIs or redirect to login for forms. |
 
-Hai handler đầu **cùng thực hiện giao diện `ServerAccessDeniedHandler`**, nhưng đặt ở **vị trí khác nhau trong filter chain**. Để tùy chỉnh chính xác lỗi CSRF, **đăng ký handler trong `csrf(...)`**, không chỉ thay `exceptionHandling(...)` rồi giả định nó bao phủ mọi tình huống.
+The first two handlers **both implement `ServerAccessDeniedHandler`**, yet sit at **different positions in the filter chain**. To customize CSRF errors accurately, **register the handler inside `csrf(...)`**, rather than only changing `exceptionHandling(...)` and assuming it covers every case.
 
-Mã cấu hình khái niệm:
+Conceptual configuration code:
 
 ```java
 http
@@ -101,17 +101,17 @@ http
         .accessDeniedHandler(generalAccessDeniedHandler));
 ```
 
-Ở đây `csrfDeniedHandler` chỉ nhận đường từ chối CSRF do `CsrfWebFilter` điều khiển, còn `generalAccessDeniedHandler` dùng cho các trường hợp thiếu quyền ở bước xử lý exception tương ứng. **Đừng tự ý trả `401` cho mọi lỗi CSRF**, hoặc dùng một handler `403` chung để đoán rằng tài khoản thiếu quyền.
+Here `csrfDeniedHandler` only handles CSRF rejections driven by `CsrfWebFilter`, whereas `generalAccessDeniedHandler` handles authorization failures at the exception translation step. **Never indiscriminately return `401` for all CSRF errors**, or use a single generic `403` handler that assumes the account lacks roles.
 
-### `@RestControllerAdvice` có xử lý được mọi lỗi CSRF không?
+### Can `@RestControllerAdvice` Catch All CSRF Errors?
 
-Không nên dựa vào `@ExceptionHandler(CsrfException.class)` trong controller advice như cơ chế chính cho lỗi CSRF. `CsrfWebFilter` xử lý request **trước controller** và có **access denied handler riêng**; lỗi có thể được chuyển thành HTTP response ngay trong security chain thay vì đi qua luồng controller advice.
+Do not rely on `@ExceptionHandler(CsrfException.class)` in a controller advice as the primary mechanism for CSRF errors. `CsrfWebFilter` handles requests **before controllers** and has its **own access denied handler**; errors can be converted directly into an HTTP response within the security chain instead of flowing through controller advice.
 
-Nếu cần thông báo lỗi CSRF nhất quán, cấu hình tại `csrf(...).accessDeniedHandler(...)`. Controller advice vẫn hữu ích cho lỗi validation/nghiệp vụ phát sinh trong controller, nhưng không thay thế security handler.
+If you want consistent CSRF error messages, configure `csrf(...).accessDeniedHandler(...)`. Controller advice remains useful for validation or business errors thrown inside controllers, not as a replacement for security handlers.
 
-## 4. Cấu hình tối thiểu: giữ `403` mặc định
+## 4. Minimal Configuration: Keeping the Default `403`
 
-Ứng dụng có thể không cần mã xử lý lỗi riêng. Cấu hình sau cho phép truy cập endpoint lấy token, bảo vệ các request ghi dữ liệu và dùng hành vi mặc định của Spring Security:
+Applications may not need custom error-handling code at all. The configuration below allows access to token endpoints, protects write requests, and uses Spring Security's default behavior:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -138,38 +138,38 @@ class ReactiveSecurityConfig {
 }
 ```
 
-`csrf(Customizer.withDefaults())` chỉ ghi rõ ý định: CSRF bật mặc định trong WebFlux. Theo matcher mặc định, `GET`, `HEAD`, `OPTIONS`, `TRACE` không cần token; `POST`, `PUT`, `PATCH`, `DELETE` cần token. `permitAll()` với `/login` **không tự tắt CSRF** đối với `POST /login`.
+`csrf(Customizer.withDefaults())` merely states intent: CSRF is enabled by default in WebFlux. Under the default matcher, `GET`, `HEAD`, `OPTIONS`, and `TRACE` need no token; `POST`, `PUT`, `PATCH`, and `DELETE` require a token. `permitAll()` on `/login` **does not disable CSRF** for `POST /login`.
 
-Nếu muốn giữ nguyên `403` nhưng thay handler tường minh:
+To preserve `403` while specifying the handler explicitly:
 
 ```java
 import org.springframework.http.HttpStatus;
 import org.springframework.security.web.server.authorization.HttpStatusServerAccessDeniedHandler;
 
-// Thay .csrf(Customizer.withDefaults()) trong builder:
+// Replace .csrf(Customizer.withDefaults()) in the builder:
 .csrf(csrf -> csrf.accessDeniedHandler(
     new HttpStatusServerAccessDeniedHandler(HttpStatus.FORBIDDEN)))
 ```
 
-Không trả `200 OK` để che đi lỗi token: client, gateway, telemetry và test cần phân biệt request thành công với request đã bị từ chối.
+Never return `200 OK` to mask token errors: clients, gateways, telemetry, and tests must distinguish successful requests from rejected ones.
 
-## 5. Tùy chỉnh JSON `403` cho API/SPA
+## 5. Customizing JSON `403` Responses for APIs/SPAs
 
-API có thể muốn frontend nhận một mã lỗi ổn định như `CSRF_REJECTED`, thay vì một phản hồi trống hoặc HTML mặc định. Điều đó giúp giao diện hiển thị thông báo có ích mà **không tiết lộ token**.
+An API may want frontends to receive a stable error code such as `CSRF_REJECTED`, rather than an empty response or default HTML. This helps the UI display a useful message **without leaking tokens**.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 403 Forbidden
 Content-Type: application/json
 Cache-Control: no-store
 
-{"code":"CSRF_REJECTED","message":"Không thể xác minh yêu cầu. Hãy tải lại trang và thử lại."}
+{"code":"CSRF_REJECTED","message":"Unable to verify request. Please reload the page and try again."}
 ```
 
-Phần body là thông báo **cố định và không chứa dữ liệu do client điều khiển**. Ứng dụng có thể chọn tiếng Việt có dấu, nhưng để minh họa response không cần xử lý escape hoặc localization phức tạp.
+The body is a **static message containing no client-controlled data**. Applications can choose localized text, while this illustration uses a clean static string without complex escaping or localization logic.
 
-### 5.1. Triển khai `JsonCsrfAccessDeniedHandler`
+### 5.1. Implementing `JsonCsrfAccessDeniedHandler`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -186,7 +186,7 @@ public final class JsonCsrfAccessDeniedHandler
 
     private static final String BODY =
         "{\"code\":\"CSRF_REJECTED\","
-        + "\"message\":\"Không thể xác minh yêu cầu. Hãy tải lại trang và thử lại.\"}";
+        + "\"message\":\"Unable to verify request. Please reload the page and try again.\"}";
 
     @Override
     public Mono<Void> handle(
@@ -197,7 +197,7 @@ public final class JsonCsrfAccessDeniedHandler
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         response.getHeaders().setCacheControl(CacheControl.noStore());
 
-        // Mỗi lần gọi tạo DataBuffer cho chính response hiện tại.
+        // Create a fresh DataBuffer for the current response on each call.
         byte[] bytes = BODY.getBytes(StandardCharsets.UTF_8);
         var dataBuffer = response.bufferFactory().wrap(bytes);
         return response.writeWith(Mono.just(dataBuffer));
@@ -205,17 +205,17 @@ public final class JsonCsrfAccessDeniedHandler
 }
 ```
 
-**Vì sao cách viết này đúng?**
+**Why is this implementation correct?**
 
-1. `response.setStatusCode(HttpStatus.FORBIDDEN)` giữ đúng HTTP semantics.
-2. `Content-Type: application/json` cho client biết cấu trúc phản hồi.
-3. `Cache-Control: no-store` tránh lưu phản hồi lỗi có liên hệ với trạng thái bảo mật của người dùng.
-4. `response.writeWith(Mono.just(dataBuffer))` trả **publisher ghi body** cho WebFlux, không chặn event loop.
-5. Body **không lấy `denied.getMessage()`**, expected token, actual token, cookie, session ID hoặc chi tiết người dùng.
+1. `response.setStatusCode(HttpStatus.FORBIDDEN)` preserves proper HTTP semantics.
+2. `Content-Type: application/json` tells clients the response structure.
+3. `Cache-Control: no-store` avoids caching error responses tied to a user's security state.
+4. `response.writeWith(Mono.just(dataBuffer))` returns the **body-writing publisher** to WebFlux without blocking the event loop.
+5. The body **omits `denied.getMessage()`**, expected tokens, actual tokens, cookies, session IDs, and user details.
 
-Handler không cần gọi `exchange.getResponse().setComplete()` **sau** khi đã trả `writeWith(...)`; thao tác ghi response tự biểu diễn completion. Tránh ghi hai lần body hoặc tạo publisher ghi phản hồi song song.
+The handler does not need to call `exchange.getResponse().setComplete()` **after** returning `writeWith(...)`; writing the response already represents completion. Avoid writing the body twice or creating parallel response-writing publishers.
 
-### 5.2. Đăng ký handler đúng vào `CsrfSpec`
+### 5.2. Registering the Handler Properly in `CsrfSpec`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -250,15 +250,15 @@ class ApiCsrfSecurityConfig {
 }
 ```
 
-Đây là **phương án thay thế** cấu hình ở mục 4; không đăng ký đồng thời hai `SecurityWebFilterChain` áp dụng cùng request khi chưa thiết kế matcher/thứ tự. Bean handler tái sử dụng được vì không giữ trạng thái mutable của từng request.
+This is an **alternative** to the configuration in Section 4; do not register two `SecurityWebFilterChain` beans matching the same requests without designing matchers/ordering. The handler bean is reusable because it holds no per-request mutable state.
 
-**Không đặt JSON error handler vào `http.exceptionHandling(...)` và bỏ quên `csrf(...)`.** Lỗi CSRF có đường handler riêng; nếu muốn cả lỗi authorization cũng trả JSON, cấu hình riêng general access denied handler và phân biệt `code`, không trộn hai nguyên nhân.
+**Do not put the JSON error handler only in `http.exceptionHandling(...)` and forget `csrf(...)`.** CSRF errors have their own handler hook; if you want authorization errors to return JSON too, configure a separate general access denied handler with a distinct error `code` instead of conflating both causes.
 
-## 6. Form/HTML: hiển thị lỗi an toàn, không làm mất ý nghĩa `403`
+## 6. Forms/HTML: Displaying Errors Safely Without Losing `403` Semantics
 
-Với trang server-rendered, có thể hiển thị thông báo đại loại **“Biểu mẫu không còn hợp lệ. Hãy tải lại trang và thử lại.”**. Không nên tiết lộ raw/masked token hay session ID, và không tự chuyển một request bị từ chối thành thao tác thành công.
+For server-rendered pages, you can display a message such as **"The form is no longer valid. Please reload the page and try again."** Never expose raw/masked tokens or session IDs, and never turn a rejected request into a successful action.
 
-Một handler trả trang HTML tĩnh đơn giản:
+A simple handler returning a static HTML page:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -275,11 +275,11 @@ final class HtmlCsrfAccessDeniedHandler
 
     private static final String PAGE = """
         <!doctype html>
-        <html lang="vi">
-          <head><meta charset="utf-8"><title>Yêu cầu không hợp lệ</title></head>
+        <html lang="en">
+          <head><meta charset="utf-8"><title>Invalid Request</title></head>
           <body>
-            <h1>Không thể xác minh biểu mẫu</h1>
-            <p>Hãy tải lại trang để nhận biểu mẫu mới rồi thử lại.</p>
+            <h1>Unable to verify form</h1>
+            <p>Please reload the page to get a fresh form and try again.</p>
           </body>
         </html>
         """;
@@ -299,43 +299,43 @@ final class HtmlCsrfAccessDeniedHandler
 }
 ```
 
-Ví dụ dùng **Java text block (Java 15+)**; với dự án dùng Java cũ hơn, đổi thành chuỗi nối thông thường. HTML là nội dung **tĩnh**; nếu muốn hiện request ID hay đường dẫn thì phải escape đúng ngữ cảnh để tránh phản xạ XSS.
+The example uses a **Java text block (Java 15+)**; for older Java versions, convert to standard concatenated strings. The HTML content is **static**; if you include a request ID or path, escape it appropriately for the context to avoid reflected XSS.
 
-Có thể cân nhắc phân phối handler HTML/JSON theo route hoặc `Accept`. Tuy nhiên, **đừng tin `Accept: text/html` như một điều kiện xác thực**, và đừng cho client tự chọn một luồng bỏ qua CSRF. Đó chỉ là lựa chọn **định dạng phản hồi lỗi**, không thay kết quả matcher/token validation.
+You can dispatch HTML vs. JSON handlers by route or `Accept` header. However, **never trust `Accept: text/html` as an authentication signal**, and never let clients choose a flow that bypasses CSRF. That only selects **the error response format**, never altering matcher or token-validation outcomes.
 
-Đối với HTML form bị từ chối, **không tự động replay thao tác POST** sau khi tải token mới. Hãy để người dùng kiểm tra lại biểu mẫu và chủ động gửi lại, nhất là các giao dịch có side effect.
+For a rejected HTML form, **do not automatically replay the POST action** after fetching a new token. Let the user review the form and submit explicitly, especially for transactions with side effects.
 
-## 7. Phân biệt `403` CSRF, `403` thiếu quyền và `401` chưa xác thực
+## 7. Distinguishing CSRF `403`, Authorization `403`, and Unauthenticated `401`
 
-Status code không đủ để tìm nguyên nhân. Cần xét **thời điểm từ chối** và handler được gọi:
+The status code alone is insufficient to determine the root cause. Look at **when rejection occurs** and which handler was invoked:
 
-| Ví dụ | Cơ chế có thể xử lý | Kết quả thường gặp |
+| Example | Mechanism Likely Handling It | Typical Result |
 | --- | --- | --- |
-| `POST /api/profile` thiếu CSRF token | `CsrfWebFilter` → **CSRF denied handler** | `403`, body `CSRF_REJECTED` nếu tùy chỉnh. |
-| `POST /api/profile` có token sai | `CsrfWebFilter` → **CSRF denied handler** | `403`. |
-| `GET /admin` chưa đăng nhập | Authentication entry point của security chain | `401` đối với API hoặc redirect login với form login. |
-| `GET /admin` đã đăng nhập, thiếu quyền `ADMIN` | Exception handling access denied handler | Thường `403`, **không phải CSRF**. |
-| `POST /admin` thiếu quyền **và** thiếu token | Có thể bị CSRF chặn sớm | Không thể suy ra nguyên nhân chỉ từ `403`. |
-| `OPTIONS` preflight sai origin/header | CORS layer | Trình duyệt có thể chặn trước khi gửi POST thực. |
-| API có `Authentication` thất bại | Authentication mechanism/entry point | `401`/redirect hoặc phản hồi đặc thù cấu hình. |
+| `POST /api/profile` missing CSRF token | `CsrfWebFilter` → **CSRF denied handler** | `403`, body `CSRF_REJECTED` if customized. |
+| `POST /api/profile` with wrong token | `CsrfWebFilter` → **CSRF denied handler** | `403`. |
+| `GET /admin` unauthenticated | Security chain's authentication entry point | `401` for APIs or login redirect for form login. |
+| `GET /admin` authenticated, missing `ADMIN` role | Exception handling access denied handler | Typically `403`, **not CSRF**. |
+| `POST /admin` missing role **and** missing token | May be blocked early by CSRF | Cannot infer authorization failure from `403` alone. |
+| `OPTIONS` preflight with disallowed origin/header | CORS layer | Browser may block before sending actual POST. |
+| API request with failed `Authentication` | Authentication mechanism/entry point | `401`/redirect or configured custom response. |
 
-Để định dạng thêm lỗi **authorization**, ví dụ ở một cấu hình riêng:
+To also format **authorization** errors, for example in a separate configuration:
 
 ```java
 import org.springframework.http.HttpStatus;
 import org.springframework.security.web.server.authorization.HttpStatusServerAccessDeniedHandler;
 
-// Áp dụng trong http builder, độc lập với .csrf(...):
+// Applied inside the http builder, independently of .csrf(...):
 .exceptionHandling(errors -> errors
     .accessDeniedHandler(
         new HttpStatusServerAccessDeniedHandler(HttpStatus.FORBIDDEN)))
 ```
 
-Đoạn trên chỉ tùy chỉnh lỗi thiếu quyền, **không thay thế** `csrf(...).accessDeniedHandler(...)`. `ServerAuthenticationEntryPoint` lại là hợp đồng riêng cho những request cần bắt đầu xác thực. Không ép tất cả các trường hợp thành một mã `CSRF_REJECTED`, vì sẽ khiến frontend chẩn đoán sai và che giấu bug phân quyền.
+The snippet above only customizes permission-denied errors and **does not replace** `csrf(...).accessDeniedHandler(...)`. `ServerAuthenticationEntryPoint` is yet another separate contract for requests needing authentication. Never force every failure into a single `CSRF_REJECTED` code, as that misleads the frontend and hides authorization bugs.
 
-## 8. Frontend xử lý `CSRF_REJECTED` như thế nào?
+## 8. How Frontends Handle `CSRF_REJECTED`
 
-Với SPA, nhận `403` và mã lỗi `CSRF_REJECTED` là tín hiệu để **xác định lại token**, không phải tín hiệu để bỏ qua bảo vệ. Một ví dụ đơn giản:
+For an SPA, receiving `403` with error code `CSRF_REJECTED` is a signal to **re-establish the token**, not a signal to bypass protection. A simple example:
 
 ```javascript
 async function requestCsrfToken() {
@@ -343,7 +343,7 @@ async function requestCsrfToken() {
     credentials: "same-origin",
     cache: "no-store"
   });
-  if (!response.ok) throw new Error("Không thể lấy CSRF token");
+  if (!response.ok) throw new Error("Failed to fetch CSRF token");
   return response.json(); // {headerName, parameterName, token}
 }
 
@@ -365,26 +365,26 @@ async function updateProfile(payload) {
       ? await response.json().catch(() => null)
       : null;
     if (error?.code === "CSRF_REJECTED") {
-      throw new Error("Phiên biểu mẫu cần được làm mới trước khi thử lại");
+      throw new Error("Form session needs to be refreshed before retrying");
     }
-    throw new Error("Yêu cầu bị từ chối vì lý do bảo mật");
+    throw new Error("Request rejected for security reasons");
   }
-  if (!response.ok) throw new Error("Không thể cập nhật hồ sơ");
+  if (!response.ok) throw new Error("Failed to update profile");
   return response;
 }
 ```
 
-Lấy token qua `GET /csrf` ở đây là một **hợp đồng ứng dụng**: cần có endpoint phát `Mono<CsrfToken>` từ `ServerWebExchange`, gửi tên header/token đúng request handler và giữ cookie/session. Với `WebSessionServerCsrfTokenRepository`, token phụ thuộc phiên; sau logout/session timeout phải lấy lại theo phiên hiện tại.
+Fetching the token via `GET /csrf` here is an **application contract**: it requires an endpoint publishing `Mono<CsrfToken>` from `ServerWebExchange`, sending the header name and token expected by the request handler, and preserving cookies/sessions. With `WebSessionServerCsrfTokenRepository`, the token depends on the session; after logout or session timeout, you must fetch a fresh token for the current session.
 
-**Không triển khai vòng lặp tự động retry vô hạn khi gặp `403`.** Khi token vừa hết hạn, frontend có thể tải lại form hoặc hướng người dùng lấy token mới rồi gửi lại có chủ đích. Với request thanh toán/xóa dữ liệu, cần bảo vệ khỏi việc chạy lại tác dụng phụ ngoài ý muốn; CSRF error thông thường chặn trước controller, nhưng thiết kế retry vẫn phải dựa vào hợp đồng idempotency/nghiệp vụ.
+**Never implement an infinite auto-retry loop on `403`.** When a token just expired, the frontend can reload the form or guide the user to fetch a new token and resubmit intentionally. For payments or deletions, protect against unintended duplicate side effects; CSRF errors normally block before the controller, yet retry logic should still respect idempotency and business contracts.
 
-### Tại sao không tự động đổi thành redirect `302`?
+### Why Not Automatically Convert to a `302` Redirect?
 
-Với `fetch`, redirect có thể được trình duyệt theo tự động; JavaScript nhận trang login HTML thay vì JSON như mong đợi, làm khó chẩn đoán. Nếu muốn hiển thị giao diện lấy lại token, **trả mã `403` nhất quán** và để client quyết định thao tác UX. Đối với form browser, có thể trả trang HTML lỗi `403` thay vì redirect mơ hồ khiến người dùng nghĩ giao dịch đã được xử lý.
+With `fetch`, redirects may be followed silently by the browser; JavaScript then receives a login HTML page instead of the expected JSON, making diagnosis harder. If you want the UI to prompt token refresh, **return a consistent `403`** and let the client decide the UX action. For browser forms, return a `403` HTML error page rather than an ambiguous redirect that makes users think their transaction succeeded.
 
-## 9. Kiểm thử handler trực tiếp với `StepVerifier`
+## 9. Testing the Handler Directly with `StepVerifier`
 
-Kiểm thử riêng handler xác nhận HTTP status, headers và body, không cần chạy toàn bộ server. Ví dụ JUnit 5 với `spring-test`, `reactor-test` và Spring Security:
+Testing the handler directly verifies HTTP status, headers, and body without starting the full server. JUnit 5 example with `spring-test`, `reactor-test`, and Spring Security:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -405,7 +405,7 @@ class JsonCsrfAccessDeniedHandlerTest {
             MockServerHttpRequest.post("/api/profile"));
 
         var handler = new JsonCsrfAccessDeniedHandler();
-        // Thông điệp mô phỏng chứa thông tin không được rò rỉ.
+        // Simulated message containing sensitive data that must not leak.
         var denied = new CsrfException("INTERNAL-SENSITIVE-TOKEN");
 
         StepVerifier.create(handler.handle(exchange, denied))
@@ -430,11 +430,11 @@ class JsonCsrfAccessDeniedHandlerTest {
 }
 ```
 
-Đây là **unit test response handler**. Nó không chứng minh `CsrfWebFilter` đã gọi đúng handler, bởi trong test ta tự gọi `handle(...)`. Hãy có thêm test HTTP tích hợp để xác minh đường xử lý security chain.
+This is a **response-handler unit test**. It does not prove `CsrfWebFilter` invokes this handler, because the test calls `handle(...)` directly. Add HTTP integration tests to verify the security chain wiring.
 
-## 10. Kiểm thử tích hợp CSRF bằng `WebTestClient`
+## 10. Integration Testing CSRF with `WebTestClient`
 
-Ví dụ controller thử nghiệm trả `204 No Content` khi tới được bước nghiệp vụ:
+Example test controller returning `204 No Content` when business execution is reached:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -452,15 +452,15 @@ class DemoProfileController {
 }
 ```
 
-Với `spring-security-test`, một `WebTestClient` đã bind vào application context và áp dụng `springSecurity()`, có thể kiểm tra các trường hợp:
+With `spring-security-test`, a `WebTestClient` bound to the application context with `springSecurity()` can verify these scenarios:
 
 ```java
-// Trích thân các bài test. Import static:
-// SecurityMockServerConfigurers.mockUser và csrf.
-// Config Spring Security dùng .csrf(csrf -> csrf
+// Excerpted test bodies. Static imports:
+// SecurityMockServerConfigurers.mockUser and csrf.
+// Spring Security config uses .csrf(csrf -> csrf
 //     .accessDeniedHandler(new JsonCsrfAccessDeniedHandler())).
 
-// 1. Người dùng có xác thực, nhưng request không có token.
+// 1. Authenticated user, but request lacks token.
 client.mutateWith(mockUser())
     .post().uri("/api/profile")
     .exchange()
@@ -469,50 +469,50 @@ client.mutateWith(mockUser())
     .expectBody()
     .jsonPath("$.code").isEqualTo("CSRF_REJECTED");
 
-// 2. Test mutator cung cấp CSRF token hợp lệ.
+// 2. Test mutator supplies valid CSRF token.
 client.mutateWith(mockUser()).mutateWith(csrf())
     .post().uri("/api/profile")
     .exchange()
     .expectStatus().isNoContent();
 ```
 
-`mockUser()` trong test bảo đảm kết quả đầu tiên không bị nhầm với thiếu xác thực. `csrf()` là **test mutator**, không phải cách frontend production tạo token. Với các trường hợp còn lại, bổ sung test request thực có cookie jar và token từ `GET /csrf` hoặc form:
+`mockUser()` ensures the first result is not confused with missing authentication. `csrf()` is a **test mutator**, not how production frontends generate tokens. For the remaining cases, add real HTTP tests using a cookie jar and tokens from `GET /csrf` or forms:
 
-| Kịch bản | Kỳ vọng chính |
+| Scenario | Primary Expectation |
 | --- | --- |
-| `POST /api/profile` không token | `403` với mã `CSRF_REJECTED`, controller không được gọi. |
-| `POST` token sai nhưng session/cookie có mặt | `403` CSRF. |
-| `POST` token đúng và đúng phiên/cookie | Qua bước CSRF; controller có thể trả `204`. |
-| `GET /admin` có đăng nhập nhưng thiếu quyền | `403` authorization, **không** có mã `CSRF_REJECTED` từ CSRF handler. |
-| `GET /admin` chưa đăng nhập | Authentication entry point, tùy cấu hình `401` hoặc redirect. |
-| `POST` giữ token cũ sau session timeout | Bị từ chối, client phải lấy token mới theo phiên hiện tại. |
-| Frontend khác origin, preflight không hợp lệ | Lỗi CORS, không suy đoán từ mã CSRF handler. |
+| `POST /api/profile` without token | `403` with `CSRF_REJECTED` code; controller is not invoked. |
+| `POST` with wrong token while session/cookie is present | `403` CSRF. |
+| `POST` with valid token and matching session/cookie | Passes CSRF step; controller can return `204`. |
+| `GET /admin` logged in without required role | `403` authorization, **without** `CSRF_REJECTED` from the CSRF handler. |
+| `GET /admin` unauthenticated | Authentication entry point: `401` or redirect depending on config. |
+| `POST` keeping old token after session timeout | Rejected; client must fetch a fresh token for the current session. |
+| Cross-origin frontend with invalid preflight | CORS error; do not infer from CSRF handler codes. |
 
-**Quan trọng:** Khi mock authorization test, giữ cùng security chain và chú ý thứ tự filter. Đối với test end-to-end, dùng chính publisher từ request GET để nhận token, cookie tương ứng, rồi POST qua HTTP; test mutator có thể bỏ qua những lỗi browser cookie/XOR/CORS thực tế.
+**Important:** When mocking authorization tests, keep the same security chain and watch filter ordering. For end-to-end tests, use the publisher from the GET request to obtain the token and matching cookies, then submit POST over HTTP; test mutators can miss real browser cookie/XOR/CORS bugs.
 
-## 11. Chẩn đoán tại sao `403` xuất hiện
+## 11. Diagnosing Why `403` Appears
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| POST luôn `403` và controller không được gọi | Thiếu CSRF token hoặc token sai | Kiểm tra `CsrfWebFilter`, request header/form và repository. |
-| Đã cấu hình `exceptionHandling(...).accessDeniedHandler(...)` nhưng CSRF response không đổi | Gắn handler ở vị trí authorization, không phải CSRF | Dùng **`csrf(...).accessDeniedHandler(...)`**. |
-| `@RestControllerAdvice` không bắt được lỗi CSRF | Security filter xử lý trước controller | Cấu hình `ServerAccessDeniedHandler` cho `CsrfSpec`. |
-| SPA có cookie `XSRF-TOKEN` nhưng vẫn `403` | Chưa gửi `X-XSRF-TOKEN`, cookie không đúng scope hoặc XOR handler không nhận raw token | Kiểm tra cookie/header và chiến lược raw/masked. |
-| Token từ `GET /csrf` khác chuỗi trong session | XOR masking mặc định từ Spring Security 6 | Gửi nguyên token handler công bố; đừng so chuỗi masked trực tiếp với raw. |
-| Chỉ sau login/logout hoặc hết session mới lỗi | Token cũ không còn tương ứng expected token mới | Làm mới token qua GET/view, giữ cookie/session hiện hành. |
-| JSON body có trường `_csrf` mà vẫn `403` | Handler WebFlux chuẩn đọc header hoặc form, không tự parse JSON body | Đặt token trong header phù hợp repository. |
-| Upload multipart có hidden token bị từ chối | Mặc định không đọc token từ multipart body | Ưu tiên gửi header; chỉ bật multipart parsing khi cần. |
-| `GET /admin` trả `403` nhưng không có `CSRF_REJECTED` | Authorization denied | Kiểm tra quyền/roles và `exceptionHandling`. |
-| Browser không gửi POST sau OPTIONS | CORS preflight không thành công | Kiểm tra allowed origins, headers và credentials. |
-| `403` sau khi tự viết response handler nhưng body trống/sai | Không trả publisher ghi body, response commit sớm hoặc xử lý subscribe thủ công | Trả `Mono<Void>` từ `writeWith(...)`; không gọi `subscribe()` thủ công. |
+| POST always returns `403` and controller is never reached | Missing or invalid CSRF token | Inspect `CsrfWebFilter`, request headers/forms, and repository. |
+| Configured `exceptionHandling(...).accessDeniedHandler(...)`, yet CSRF response did not change | Registered handler at authorization hook instead of CSRF | Use **`csrf(...).accessDeniedHandler(...)`**. |
+| `@RestControllerAdvice` does not catch CSRF errors | Security filter runs before controllers | Configure `ServerAccessDeniedHandler` on `CsrfSpec`. |
+| SPA has `XSRF-TOKEN` cookie, yet still returns `403` | `X-XSRF-TOKEN` not sent, cookie scope mismatch, or XOR handler rejects raw token | Check cookies/headers and raw vs. masked strategy. |
+| Token from `GET /csrf` differs from string in session | Default XOR masking since Spring Security 6 | Send the exact token exposed by the handler; never compare masked strings directly against raw. |
+| Fails only after login/logout or session expiration | Old token no longer matches new expected token | Refresh token via GET/view, retaining current cookie/session. |
+| JSON body has `_csrf` field, yet still returns `403` | Standard WebFlux handlers read headers or forms, not JSON bodies | Place token in the repository's expected header. |
+| Multipart upload with hidden token is rejected | Reading tokens from multipart bodies is disabled by default | Prefer sending a header; enable multipart parsing only when needed. |
+| `GET /admin` returns `403` without `CSRF_REJECTED` | Authorization denied | Check roles/permissions and `exceptionHandling`. |
+| Browser never sends POST after OPTIONS | CORS preflight failed | Check allowed origins, headers, and credentials. |
+| `403` after writing custom response handler returns empty/wrong body | Body-writing publisher not returned, response committed early, or manual `subscribe()` | Return `Mono<Void>` from `writeWith(...)`; never call `subscribe()` manually. |
 
-Quy trình rà soát: **HTTP method → security chain → CSRF matcher → repository → actual token từ header/form → request handler raw/XOR → CSRF handler hay authorization handler → status/body trả về**. Bật logging bảo mật có kiểm soát khi chẩn đoán, tránh lưu giá trị token, cookie, session ID hoặc toàn bộ `AccessDeniedException.getMessage()` vào log/telemetry.
+Review sequence: **HTTP method → security chain → CSRF matcher → repository → actual token from header/form → raw/XOR request handler → CSRF handler vs. authorization handler → returned status/body**. Enable controlled security logging during diagnosis, and avoid saving token values, cookies, session IDs, or full `AccessDeniedException.getMessage()` text in logs or telemetry.
 
-### Logging và metrics không tiết lộ dữ liệu
+### Non-Leaking Logging and Metrics
 
-Trong môi trường vận hành, nên ghi nhận **loại lỗi**, HTTP method, route template được chuẩn hóa, request ID và số lượng từ chối; **không ghi URL query nguyên vẹn, raw token, masked token, Cookie hoặc Authorization header**. Không đưa `denied.getMessage()` vào structured log mặc định vì có thể chứa chuỗi nhạy cảm tùy trường hợp/phiên bản.
+In operational environments, record **error category**, HTTP method, normalized route template, request ID, and rejection counts; **never log full URL queries, raw tokens, masked tokens, `Cookie` headers, or `Authorization` headers**. Do not put `denied.getMessage()` into default structured logs because it can contain sensitive strings depending on context/version.
 
-Ví dụ quy ước sự kiện:
+Example event convention:
 
 ```text
 security_event=csrf_rejected
@@ -522,29 +522,29 @@ status=403
 error_code=CSRF_REJECTED
 ```
 
-Nếu có yêu cầu phân biệt “hết hạn phiên” với “token sai”, hãy dùng tín hiệu đáng tin cậy ở tầng session/repository và test đặc thù ứng dụng. **Không suy ra tuyệt đối từ một `CsrfException`** rằng người dùng đã hết phiên; đó cũng có thể là một request tấn công hoặc client gửi sai token.
+If you need to distinguish "session expired" from "wrong token," rely on trustworthy session/repository signals and application-specific tests. **Never conclude with certainty from a `CsrfException` alone** that the user's session expired; it could equally be an attack request or a client sending the wrong token.
 
-## 12. Bài thực hành và những điểm cần nhớ
+## 12. Hands-on Practice and Takeaways
 
-**Bài tập:** Tạo WebFlux app có `GET /csrf`, `POST /api/profile` và `GET /admin`. Bật `JsonCsrfAccessDeniedHandler` ở `CsrfSpec`, giữ authorization handler độc lập. Từ `WebTestClient` hoặc browser, kiểm tra:
+**Exercise:** Build a WebFlux app with `GET /csrf`, `POST /api/profile`, and `GET /admin`. Enable `JsonCsrfAccessDeniedHandler` on `CsrfSpec` while keeping the authorization handler independent. Using `WebTestClient` or a browser, test:
 
-1. POST thiếu token → **403 `CSRF_REJECTED`**; POST token đúng → đi tới controller.
-2. POST token sai, cookie session khác hoặc token cũ → lỗi CSRF, response không lộ token.
-3. GET admin với user thiếu quyền → lỗi authorization, không giả danh `CSRF_REJECTED`.
-4. Trên frontend SPA, sau khi nhận CSRF error, lấy lại token theo phiên hiện tại và hiển thị hướng dẫn rõ ràng; không retry vô hạn hoặc tự thực hiện lại giao dịch nhạy cảm.
-5. Kiểm tra CORS preflight, session timeout, cookie policy và XOR masking nếu hệ thống có frontend khác origin hoặc repository cookie.
+1. POST missing token → **403 `CSRF_REJECTED`**; POST with valid token → reaches controller.
+2. POST with wrong token, another session's cookie, or stale token → CSRF error with response leaking no tokens.
+3. GET admin with an under-privileged user → authorization error, not masquerading as `CSRF_REJECTED`.
+4. On the SPA frontend, after receiving a CSRF error, fetch a new token for the current session and display clear guidance; never retry indefinitely or automatically re-execute sensitive transactions.
+5. Verify CORS preflight, session timeout, cookie policies, and XOR masking if the system uses cross-origin frontends or the cookie repository.
 
-**Cần ghi nhớ:**
+**Remember:**
 
-- `ServerAccessDeniedHandler.handle(exchange, denied)` trả **`Mono<Void>`** và có thể thiết lập status/header/body trước khi request kết thúc.
-- **`csrf(...).accessDeniedHandler(...)`** xử lý lỗi token CSRF; **`exceptionHandling(...).accessDeniedHandler(...)`** xử lý lỗi quyền truy cập ở luồng exception translation. Chúng không đồng nghĩa.
-- **Giữ `403` khi CSRF không hợp lệ**; phản hồi rõ mã lỗi cho frontend nhưng **không tiết lộ token, cookie hoặc thông điệp exception nội bộ**.
-- Controller advice không phải điểm thay thế đáng tin cậy cho CSRF error xử lý trong security filter.
-- CSRF phải phối hợp với xác thực, phân quyền, session, CORS, CSP, HTTPS và các security headers trong `SPRING_SECURITY_HTTP_PROTECTION`.
+- `ServerAccessDeniedHandler.handle(exchange, denied)` returns **`Mono<Void>`** and can set status, headers, and body before the request finishes.
+- **`csrf(...).accessDeniedHandler(...)`** handles CSRF token errors; **`exceptionHandling(...).accessDeniedHandler(...)`** handles permission errors in exception translation. They are not interchangeable.
+- **Keep `403` when CSRF is invalid**; return a clear error code to the frontend **without leaking tokens, cookies, or internal exception messages**.
+- Controller advice is not a reliable substitute for CSRF error handling in the security filter.
+- CSRF must work alongside authentication, authorization, session protection, CORS, CSP, HTTPS, and security headers in `SPRING_SECURITY_HTTP_PROTECTION`.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
-- [Spring Security — CSRF trên WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
+- [Spring Security — CSRF in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
 - [Spring Security API — ServerHttpSecurity.CsrfSpec](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/web/server/ServerHttpSecurity.CsrfSpec.html)
 - [Spring Security API — ServerAccessDeniedHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authorization/ServerAccessDeniedHandler.html)
 - [Spring Security API — HttpStatusServerAccessDeniedHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authorization/HttpStatusServerAccessDeniedHandler.html)

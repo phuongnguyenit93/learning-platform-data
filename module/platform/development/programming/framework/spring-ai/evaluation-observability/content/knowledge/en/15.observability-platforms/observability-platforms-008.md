@@ -1,105 +1,105 @@
-# Đọc semantic convention theo phiên bản thư viện
+# Reading Semantic Conventions by Library Version
 
-Sau khi nâng Spring Boot, Spring AI hoặc Micrometer, dashboard có thể đột nhiên không còn hiển thị một số metric/span cũ. Có lúc tên operation thay đổi, attribute được đổi tên, đơn vị duration khác, hoặc một instrumentation bắt đầu phát thêm span. Nếu chỉ nhìn thấy “dữ liệu vẫn có” mà không kiểm tra ngữ nghĩa, nhóm có thể vô tình so sánh hai đại lượng khác nhau dưới cùng một biểu đồ.
+After upgrading Spring Boot, Spring AI, or Micrometer, a dashboard may suddenly stop showing certain old metrics or spans. Sometimes an operation name changes, an attribute is renamed, duration units shift, or an instrumentation begins emitting additional spans. If you merely see "data is still there" without checking semantics, the team can accidentally compare two different quantities on the same chart.
 
-**Semantic convention** là quy ước đặt tên và định nghĩa ý nghĩa cho telemetry: span/operation đại diện cho hoạt động nào, attribute mô tả điều gì, giá trị có kiểu và đơn vị ra sao, metric đo đại lượng nào. Convention giúp nhiều thư viện và dịch vụ phát dữ liệu có thể hiểu và so sánh được. Tuy nhiên, convention cũng tiến hóa theo phiên bản. Vì vậy, đọc semantic convention phải gắn với **phiên bản thư viện, phiên bản convention và trạng thái ổn định của từng field**.
+A **Semantic convention** is a standard naming and meaning specification for telemetry: what activity a span/operation represents, what an attribute describes, what type and unit its values carry, and what quantity a metric measures. Conventions allow multiple libraries and services to emit understandable, comparable data. However, conventions also evolve across versions. Therefore, reading semantic conventions must tie directly to the **library version, convention version, and stability status of each field**.
 
-Bài này thuộc chương **Nền tảng quan sát** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Nội dung tập trung vào cách đọc và áp dụng convention để dữ liệu observability không bị hiểu sai khi hệ thống nâng cấp.
+This lesson belongs to the **Observability Platforms** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI applications using datasets, relevance, fact checking, and RAG/tool-calling tests, while measuring metrics, traces, cost, and latency to pinpoint causes of regressions across prompt, model, and pipeline versions. This content focuses on reading and applying conventions so observability data is never misinterpreted after upgrades.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích semantic convention và phân biệt convention với tên metric/span tùy ý của ứng dụng.
-2. Xác định convention đến từ OpenTelemetry, Micrometer, Spring Boot, Spring AI hay provider instrumentation.
-3. Đọc version, schema URL, stability level và ghi chú migration của convention.
-4. Phân biệt attribute ổn định, experimental/development, deprecated và removed theo đúng tài liệu phiên bản.
-5. Đọc span name, attribute, metric name, unit, type và temporality trước khi xây dashboard.
-6. Tránh dùng một tên metric cho hai ý nghĩa khác nhau sau khi nâng thư viện.
-7. Thiết kế adapter, mapping layer và compatibility tests cho các thay đổi convention.
-8. So sánh quality, latency, token usage và cost giữa các phiên bản Spring AI/provider bằng dữ liệu có ngữ nghĩa tương đương.
+1. Explain semantic conventions and distinguish conventions from arbitrary application metric/span names.
+2. Identify whether a convention originates from OpenTelemetry, Micrometer, Spring Boot, Spring AI, or provider instrumentation.
+3. Read convention versions, schema URLs, stability levels, and migration notes.
+4. Distinguish stable, experimental/development, deprecated, and removed attributes according to versioned docs.
+5. Check span names, attributes, metric names, units, types, and temporality before building dashboards.
+6. Avoid reusing one metric name for two different meanings after library upgrades.
+7. Design adapters, mapping layers, and compatibility tests for convention changes.
+8. Compare quality, latency, token usage, and cost across Spring AI/provider versions using semantically equivalent data.
 
-## 2. Semantic convention là gì?
+## 2. What Is a Semantic Convention?
 
-**Semantic convention** quy định cách mô tả một khái niệm telemetry bằng tên và cấu trúc nhất quán. Ví dụ, một HTTP client span cần biểu đạt đây là lời gọi HTTP, method nào, route/server nào, status gì và duration bao lâu. Nếu mỗi thư viện tự đặt tên tùy ý, hệ thống quan sát sẽ khó nhóm và truy vấn.
+A **Semantic convention** defines how to describe a telemetry concept with consistent names and structures. For instance, an HTTP client span must express that it is an HTTP call, which method, which route/server, what status, and how long it took. If every library invented arbitrary names, observability systems would struggle to group and query data.
 
-Convention có thể quy định:
+A convention may specify:
 
-- **Span/operation name:** tên hoạt động, ví dụ một HTTP client request hoặc model invocation.
-- **Attribute keys:** tên trường như HTTP request method, server address, network protocol hoặc model identifier theo bộ convention tương ứng.
-- **Attribute value types:** string, integer, boolean, array hoặc cấu trúc được quy định.
-- **Metric name và unit:** tên đại lượng, đơn vị và loại phép đo.
-- **Event/status semantics:** cách thể hiện lỗi, kết thúc, retry hoặc các sự kiện liên quan.
-- **Relationship/context:** cách diễn giải parent-child, links, resource attributes và scope.
+- **Span/operation names:** activity names, such as an HTTP client request or model invocation.
+- **Attribute keys:** field names such as HTTP request method, server address, network protocol, or model identifier per the corresponding convention set.
+- **Attribute value types:** string, integer, boolean, array, or specified structures.
+- **Metric names and units:** quantity name, unit, and measurement type.
+- **Event/status semantics:** how errors, completion, retries, or related events are represented.
+- **Relationships/context:** how parent-child links, span links, resource attributes, and scopes are interpreted.
 
-Convention không chỉ là một từ điển tên trường. **Tên giống nhau nhưng khác kiểu, đơn vị hoặc ý nghĩa vẫn là dữ liệu không tương thích.**
+A convention is not merely a dictionary of field names. **Identical names with different types, units, or meanings remain incompatible data.**
 
-### 2.1. Convention khác tên do ứng dụng tự đặt
+### 2.1. Conventions Differ from Custom Application Names
 
-| Loại | Ví dụ | Ai chịu trách nhiệm |
+| Type | Example | Who is responsible |
 |---|---|---|
-| Convention của thư viện/chuẩn | Thuộc tính HTTP hoặc database theo OpenTelemetry semantic conventions. | Nhóm duy trì chuẩn và instrumentation. |
-| Convention của framework | Observation name/keys được Spring Boot hoặc Spring AI phát theo version. | Framework/integration tương ứng. |
-| Convention của provider | Metadata model/usage/finish reason theo API nhà cung cấp. | Provider và adapter. |
-| Convention nội bộ | `app.ai.rag.retrieval`, `app.ai.quality.verdicts`. | Đội phát triển ứng dụng. |
+| Library/standard conventions | HTTP or database attributes per OpenTelemetry semantic conventions. | Standards and instrumentation maintainers. |
+| Framework conventions | Observation names/keys emitted by Spring Boot or Spring AI by version. | Respective framework/integration. |
+| Provider conventions | Model/usage/finish reason metadata per vendor API. | Provider and adapter. |
+| Internal conventions | `app.ai.rag.retrieval`, `app.ai.quality.verdicts`. | Application development team. |
 
-Không nên đặt tên nội bộ giống một key chuẩn rồi gán nghĩa khác. Nếu cần một thuộc tính riêng, dùng namespace ứng dụng rõ ràng và ghi tài liệu.
+Do not give an internal name the same identifier as a standard key and assign it a different meaning. If you need a custom attribute, use a clear application namespace and document it.
 
-### 2.2. Convention không tự bảo đảm instrumentation tồn tại
+### 2.2. A Convention Does Not Guarantee Instrumentation Exists
 
-Một tài liệu OpenTelemetry có thể định nghĩa thuộc tính cho một loại operation. Điều đó **không có nghĩa mọi phiên bản Spring AI đều phát thuộc tính đó**. Phải kiểm tra:
+An OpenTelemetry spec may define attributes for an operation type. That **does not mean every Spring AI version emits those attributes**. Check:
 
-1. Thành phần có instrumentation không?
-2. Instrumentation đến từ thư viện/agent nào?
-3. Version đó có áp dụng convention không?
-4. Attribute có được xuất sau sampling/filtering không?
-5. Exporter/backend có giữ và hiển thị field không?
+1. Does the component have instrumentation?
+2. Which library/agent provides the instrumentation?
+3. Does that version implement the convention?
+4. Is the attribute still emitted after sampling/filtering?
+5. Do the exporter and backend retain and display the field?
 
-## 3. Các lớp convention trong ứng dụng Spring AI
+## 3. Convention Layers in a Spring AI Application
 
-Một trace Spring AI có thể chứa dữ liệu từ nhiều lớp. Cần nhận diện **nguồn sở hữu** trước khi áp dụng quy tắc version.
+A Spring AI trace can contain data from multiple layers. Identify the **owning source** before applying version rules.
 
-| Lớp | Ví dụ dữ liệu | Tài liệu cần đối chiếu |
+| Layer | Example data | Documentation to check |
 |---|---|---|
-| **OpenTelemetry API/SDK** | Span context, status, events, resources, propagation. | OTel specification và SDK version. |
-| **OpenTelemetry semantic conventions** | HTTP, database, messaging, RPC, GenAI conventions khi được hỗ trợ. | Phiên bản convention/schema và migration notes. |
+| **OpenTelemetry API/SDK** | Span context, status, events, resources, propagation. | OTel specification and SDK version. |
+| **OpenTelemetry semantic conventions** | HTTP, database, messaging, RPC, GenAI conventions when supported. | Convention/schema version and migration notes. |
 | **Micrometer Observation** | Observation names, low/high-cardinality key-values, handlers/conventions. | Micrometer Observation reference/version. |
 | **Micrometer Tracing** | Tracer, bridge, propagation, span lifecycle. | Micrometer Tracing reference/version. |
-| **Spring Boot Actuator** | Auto-configuration, meters, HTTP server/client observations, tracing properties. | Spring Boot reference đúng major/minor. |
-| **Spring AI** | ChatClient, ChatModel, embedding/vector store/tool observations và metadata. | Spring AI reference đúng release. |
-| **Provider SDK/API** | Model ID, token usage, finish reason, rate limit, request reference. | API/SDK docs đúng endpoint và model. |
-| **Application** | Workflow, evaluation verdict, source validity, business outcome. | Attribute catalog và schema nội bộ. |
+| **Spring Boot Actuator** | Auto-configuration, meters, HTTP server/client observations, tracing properties. | Exact Spring Boot major/minor reference. |
+| **Spring AI** | ChatClient, ChatModel, embedding/vector store/tool observations and metadata. | Exact Spring AI release reference. |
+| **Provider SDK/API** | Model ID, token usage, finish reason, rate limits, request references. | API/SDK docs for the exact endpoint and model. |
+| **Application** | Workflow, evaluation verdicts, source validity, business outcomes. | Internal attribute catalog and schema. |
 
-### 3.1. Không nhầm OpenTelemetry API với semantic conventions
+### 3.1. Do Not Confuse OpenTelemetry API with Semantic Conventions
 
-OpenTelemetry API/SDK định nghĩa cơ chế tạo spans, attributes, events, metrics và export. Semantic conventions định nghĩa **ý nghĩa chuẩn hóa của tên/field cho một domain**. Một span vẫn có thể được tạo hợp lệ bằng OTel API dù attribute names do ứng dụng tự đặt; nhưng để tương thích dashboard và công cụ chung, nên ưu tiên convention phù hợp khi đã có.
+The OpenTelemetry API/SDK defines mechanisms to create spans, attributes, events, metrics, and exports. Semantic conventions define **standardized names/meanings for a domain**. You can still create a valid span with the OTel API using custom attribute names, yet for compatibility with shared dashboards and tooling, prefer matching conventions when available.
 
-### 3.2. Không nhầm Micrometer Observation với OpenTelemetry span
+### 3.2. Do Not Confuse Micrometer Observation with an OpenTelemetry Span
 
-Micrometer Observation cung cấp abstraction cho lifecycle quan sát và handlers. Khi có tracing handler cùng bridge tương thích, Observation có thể được chuyển thành span. Nhưng:
+Micrometer Observation provides an abstraction for the observation lifecycle and handlers. With a compatible tracing handler and bridge, an Observation can become a span. However:
 
-- Không phải mọi Observation đều có span.
-- Observation có thể chỉ tạo metrics.
-- Convention/keys ở tầng Micrometer có thể khác tên OTel attributes ở tầng exporter.
-- Một instrumentation agent khác có thể tạo spans song song với Micrometer.
+- Not every Observation has a span.
+- An Observation may produce metrics only.
+- Micrometer-level convention/keys may differ from OTel attribute names at the exporter layer.
+- Another instrumentation agent may emit spans alongside Micrometer.
 
-Do đó, phải biết field quan sát ở **tầng phát sinh** hay **tầng export** trước khi kết luận nó bị thiếu.
+Therefore, know whether a field is observed at the **emission layer** or the **export layer** before concluding it is missing.
 
-## 4. Đọc convention theo version và schema
+## 4. Reading Conventions by Version and Schema
 
-Convention thay đổi theo thời gian. Khi xem tài liệu, cần ghi tối thiểu:
+Conventions evolve over time. When consulting documentation, record at minimum:
 
-- **Library version:** ví dụ Spring Boot, Spring AI, Micrometer, OTel instrumentation.
-- **Convention version:** phiên bản/schema mà instrumentation tuyên bố áp dụng nếu có.
-- **Schema URL:** tham chiếu schema mô tả cách diễn giải dữ liệu, khi SDK/instrumentation phát ra.
-- **Stability level:** trạng thái ổn định của convention/field theo tài liệu.
-- **Migration notes:** tên cũ, tên mới, thay đổi kiểu/đơn vị/semantics và giai đoạn tương thích.
+- **Library version:** e.g., Spring Boot, Spring AI, Micrometer, OTel instrumentation.
+- **Convention version:** the schema/version the instrumentation claims to implement, if stated.
+- **Schema URL:** schema reference describing how to interpret telemetry when emitted by the SDK/instrumentation.
+- **Stability level:** stability state of the convention/field per docs.
+- **Migration notes:** old name, new name, type/unit/semantic changes, and transition period.
 
-### 4.1. Library version không bằng convention version
+### 4.1. Library Version Does Not Equal Convention Version
 
-Một ứng dụng có thể chạy Spring Boot 3.x, Spring AI release khác và OTel instrumentation ở version riêng. Không thể lấy version Spring Boot làm version semantic conventions của toàn trace. Một span HTTP có thể đến từ OTel Java agent; span ChatModel đến từ Spring AI/Micrometer; metadata provider đến từ SDK của nhà cung cấp.
+An app may run Spring Boot 3.x, a different Spring AI release, and OTel instrumentation at its own version. You cannot treat the Spring Boot version as the semantic convention version for the whole trace. An HTTP span might come from the OTel Java agent; a ChatModel span from Spring AI/Micrometer; provider metadata from the vendor's SDK.
 
-Hãy ghi riêng:
+Record them separately:
 
 ```yaml
 runtime:
@@ -115,72 +115,72 @@ conventions:
   genAiSchema: "schema-url-if-present"
 ```
 
-Đây là **mẫu manifest nội bộ**, không phải application.yml tiêu chuẩn. Các giá trị minh họa phải được thay bằng version thực từ dependency tree/runtime và metadata exporter. Không suy ra version từ tên dashboard.
+This is an **internal manifest template**, not a standard `application.yml`. Replace illustrative placeholders with real versions from your dependency tree/runtime and exporter metadata. Never guess versions from dashboard titles.
 
-### 4.2. Schema URL có vai trò gì?
+### 4.2. What Role Does Schema URL Play?
 
-Trong OpenTelemetry, schema URL có thể được gắn với Resource hoặc Instrumentation Scope để chỉ ra schema dùng diễn giải telemetry. Khi convention được đổi tên hoặc thay cấu trúc, schema URL giúp downstream biết dữ liệu phát theo schema nào và hỗ trợ migration.
+In OpenTelemetry, a schema URL can be attached to a Resource or Instrumentation Scope to identify the schema used to interpret telemetry. When conventions rename keys or alter structure, schema URLs inform downstream consumers which schema emitted the data and assist migration.
 
-Tuy vậy:
+Still:
 
-- Không phải mọi instrumentation đều phát schema URL.
-- Không phải backend nào cũng hiển thị hoặc tự chuyển đổi schema.
-- Schema URL không thay thế việc đọc migration notes và kiểm tra dữ liệu thực.
-- Nếu một exporter/processor loại bỏ metadata này, cần nhận biết khả năng mất thông tin schema.
+- Not every instrumentation emits a schema URL.
+- Not every backend displays or auto-translates schemas.
+- Schema URLs do not replace reading migration notes and checking actual emitted data.
+- If an exporter/processor strips this metadata, be aware that schema context may be lost.
 
-**Không tự tạo một schema URL giả** cho dữ liệu nội bộ. Nếu ứng dụng có schema riêng, version hóa nó bằng cơ chế được quản lý của ứng dụng.
+**Never fabricate a fake schema URL** for internal data. If your application has its own schema, version it via an application-managed mechanism.
 
-## 5. Stability level: stable, development và deprecated
+## 5. Stability Levels: Stable, Development, and Deprecated
 
-Các bộ convention có thể phân loại trạng thái trưởng thành. Tên cụ thể và quy tắc có thể khác theo bộ tài liệu/version, nhưng khi đọc thường cần nhận diện:
+Convention sets classify maturity status. Exact labels and rules vary by spec/version, yet when reading docs you typically need to recognize:
 
-| Trạng thái | Cách hiểu thực tế | Cách sử dụng |
+| Status | Practical meaning | How to use |
 |---|---|---|
-| **Stable** | Được công bố ổn định theo chính sách của bộ convention. | Có thể dùng làm nền cho dashboard lâu dài, vẫn theo dõi major migration. |
-| **Development/Experimental** | Đang phát triển, có thể thay đổi hoặc chưa bảo đảm tương thích. | Dùng có kiểm soát, version hóa và chuẩn bị migration. |
-| **Deprecated** | Được khuyến cáo chuyển khỏi; có thể còn hoạt động trong một giai đoạn. | Ghi kế hoạch thay thế và mốc bỏ hỗ trợ. |
-| **Removed** | Không còn được phát/định nghĩa trong version mới. | Phải dùng field thay thế hoặc adapter tương thích. |
+| **Stable** | Declared stable under the convention set's policy. | Safe foundation for long-lived dashboards, while still watching major migrations. |
+| **Development/Experimental** | Still evolving; may change without compatibility guarantees. | Use with controls, versioning, and migration readiness. |
+| **Deprecated** | Recommended to migrate away from; may remain active temporarily. | Plan replacement and removal timeline. |
+| **Removed** | No longer emitted/defined in newer versions. | Must use replacement fields or compatibility adapters. |
 
-Không được giả định một field là stable chỉ vì nó đã tồn tại nhiều năm trong một backend. **Trạng thái phải đọc ở tài liệu đúng convention package/version**, không suy từ tên field.
+Never assume a field is stable just because it has existed in a backend for years. **Read stability status in the docs for the exact convention package/version**, rather than guessing from the field name.
 
-### 5.1. Stable không có nghĩa bất biến mãi mãi
+### 5.1. Stable Does Not Mean Immutable Forever
 
-Stable thường đặt ra kỳ vọng tương thích cao hơn; nhưng thư viện vẫn có thể thay đổi qua major version, convention schema có thể được nâng, và instrumentation implementation có thể sửa cách áp dụng. Cần đọc release notes, migration guides và kiểm thử trước khi nâng.
+Stable sets higher compatibility expectations; nonetheless, libraries can change across major versions, convention schemas can advance, and instrumentation implementations can adjust how they apply conventions. Always read release notes, migration guides, and test before upgrading.
 
-### 5.2. Deprecated không đồng nghĩa xóa ngay
+### 5.2. Deprecated Does Not Mean Delete Immediately
 
-Một convention có thể giữ field cũ trong giai đoạn chuyển tiếp. Nếu dashboard tiếp tục đọc field cũ, cần biết:
+A convention may retain an old field during a transition period. If dashboards still query the old field, verify:
 
-- Field mới đã được phát chưa?
-- Có cả field cũ và mới cùng lúc không?
-- Hai field có cùng semantics không?
-- Khi nào field cũ bị bỏ?
-- Dashboard/alert đã chuyển xong chưa?
+- Is the new field already emitted?
+- Are both old and new fields emitted concurrently?
+- Do both fields share identical semantics?
+- When will the old field be removed?
+- Have all dashboards and alerts migrated yet?
 
-Không nên xóa field cũ khỏi hệ thống nội bộ chỉ vì đã thấy một cảnh báo deprecated, nếu các consumer còn phụ thuộc và chưa có migration an toàn.
+Do not delete an old field internally just upon seeing a deprecation warning if consumers still depend on it without a safe migration path.
 
-## 6. Đọc một semantic convention entry như thế nào?
+## 6. How to Read a Semantic Convention Entry
 
-Khi đọc tài liệu convention cho một attribute/metric, kiểm tra theo thứ tự:
+When reading convention docs for an attribute or metric, check in order:
 
-1. **Identifier/name:** tên chính xác, chữ hoa/thường, namespace.
-2. **Brief/description:** nó mô tả request, server, model, operation hay resource?
-3. **Type:** string, int, boolean, array hay kiểu khác?
-4. **Requirement level:** required, recommended, opt-in hoặc conditionally required theo tài liệu.
-5. **Allowed values:** có enum hoặc taxonomy chuẩn không?
+1. **Identifier/name:** exact spelling, casing, namespace.
+2. **Brief/description:** does it describe request, server, model, operation, or resource?
+3. **Type:** string, int, boolean, array, or another type?
+4. **Requirement level:** required, recommended, opt-in, or conditionally required per docs.
+5. **Allowed values:** is there a standard enum or taxonomy?
 6. **Stability:** stable/development/deprecated.
-7. **Unit:** seconds, bytes, tokens hoặc dimensionless?
-8. **Cardinality/privacy:** có thể chứa ID riêng, raw input hay thông tin nhạy cảm không?
-9. **Version/schema:** xuất hiện từ version nào, thay đổi ở version nào?
-10. **Migration:** tên/semantics mới, cách chuyển và thời gian tương thích.
+7. **Unit:** seconds, bytes, tokens, or dimensionless?
+8. **Cardinality/privacy:** could it contain private IDs, raw input, or sensitive details?
+9. **Version/schema:** which version introduced it and which changed it?
+10. **Migration:** new name/semantics, migration steps, and compatibility window.
 
-### 6.1. Ví dụ đọc thuộc tính giả định
+### 6.1. Example of Reading a Hypothetical Attribute
 
 ```yaml
 attribute:
   name: gen_ai.request.model
   type: string
-  description: Model được yêu cầu cho operation này
+  description: Model requested for this operation
   requirement: recommended
   stability: verify-in-selected-convention-version
   source: instrumentation/provider adapter
@@ -188,67 +188,67 @@ attribute:
   privacyReview: required
 ```
 
-Đây là **ví dụ minh họa cách ghi chú convention**, không phải trích nguyên văn spec và không khẳng định trạng thái hiện hành của key trên mọi release. Khi áp dụng, phải tra tài liệu GenAI semantic conventions đúng phiên bản. Cần phân biệt model được cấu hình yêu cầu với model thực tế provider trả về; hai giá trị có thể khác nhau.
+This is an **illustrative convention-note example**, not a verbatim spec quote or a claim about the key's current status in every release. When applying it, consult the GenAI semantic conventions docs for your exact version. Distinguish the configured requested model from the actual model returned by the provider; the two can differ.
 
-### 6.2. Required/recommended/opt-in không phải trạng thái stability
+### 6.2. Required/Recommended/Opt-In Is Not Stability Status
 
-Một thuộc tính có thể được khuyến nghị nhưng vẫn ở trạng thái phát triển, hoặc là optional nhưng stable. Đây là hai chiều riêng:
+An attribute can be recommended yet still in development, or optional yet stable. These are two orthogonal dimensions:
 
-- **Requirement:** trong trường hợp nào instrumentation nên/được phép phát field.
-- **Stability:** mức cam kết thay đổi của convention.
+- **Requirement:** under what circumstances instrumentation should/may emit the field.
+- **Stability:** the convention's change commitment.
 
-Đừng suy “recommended = stable” hoặc “optional = experimental”.
+Never infer "recommended = stable" or "optional = experimental".
 
-## 7. Convention cho HTTP: method, route, status và duration
+## 7. HTTP Conventions: Method, Route, Status, and Duration
 
-HTTP instrumentation là ví dụ dễ thấy về sự tiến hóa convention. Tùy OTel semantic convention version và instrumentation version, tên key hoặc cách chuẩn hóa route có thể thay đổi.
+HTTP instrumentation clearly illustrates convention evolution. Depending on OTel semantic convention version and instrumentation version, key names or route normalization may change.
 
-### 7.1. Điều cần giữ nhất quán
+### 7.1. What Must Stay Consistent
 
-- HTTP method phải được chuẩn hóa theo convention đang dùng.
-- Route nên là route template, không phải URL chứa ID người dùng.
-- Server address/port và protocol có semantics riêng.
-- Status code phải được ghi đúng kiểu.
-- Duration metric phải có đơn vị rõ, không biến thành label.
-- Client và server spans cần giữ quan hệ context đúng.
+- HTTP method must be normalized per the active convention.
+- Route should be a route template, never a URL carrying user IDs.
+- Server address/port and protocol carry distinct semantics.
+- Status code must use the right data type.
+- Duration metrics must carry explicit units and never become labels.
+- Client and server spans must preserve proper context links.
 
-### 7.2. Ví dụ chuyển đổi khái niệm
+### 7.2. Conceptual Migration Example
 
-Một convention version cũ có thể dùng key cũ cho HTTP method; version mới có thể đưa ra key chuẩn hóa mới và quy định cách tương thích. Không nên tự suy tên field cũ/mới từ trí nhớ; hãy lấy đúng migration table trong tài liệu OTel convention đang chọn.
+An older convention version may use a legacy key for HTTP method; a newer version may introduce a standardized key and define compatibility behavior. Never guess old/new field names from memory; pull the exact migration table from the chosen OTel convention docs.
 
-Bảng nội bộ có thể ghi:
+An internal mapping table might look like:
 
-| Trường dữ liệu nội bộ | Legacy source | Current source | Kiểu/đơn vị nội bộ |
+| Internal data field | Legacy source | Current source | Internal type/unit |
 |---|---|---|---|
-| `http.method.normalized` | Key legacy theo version cũ | Key hiện hành theo schema đã chọn | String enum/normalized. |
-| `http.route.template` | Route cũ | Route template hiện hành | String, không chứa ID thực. |
-| `http.status_code` | Status cũ | Status hiện hành | Integer. |
-| `http.client.duration` | Timer cũ | Metric mới theo convention | Seconds trong normalized model. |
+| `http.method.normalized` | Legacy key from old version | Current key per chosen schema | Normalized string enum. |
+| `http.route.template` | Old route | Current route template | String, containing no real IDs. |
+| `http.status_code` | Old status | Current status | Integer. |
+| `http.client.duration` | Old timer | New metric per convention | Seconds in normalized model. |
 
-Các tên cột bên trái là **schema nội bộ đề xuất**. Phần legacy/current phải được điền từ tài liệu và instrumentation version thật; không dùng bảng ví dụ này như mapping chính thức.
+The left-hand column names are a **proposed internal schema**. Fill legacy/current columns from actual docs and instrumentation versions; never use this illustrative table as an official mapping.
 
-### 7.3. Không so duration nếu đơn vị khác
+### 7.3. Never Compare Durations with Different Units
 
-Một metric có thể đổi từ milliseconds sang seconds hoặc từ một histogram representation sang một kiểu đo khác. Dashboard có thể vẫn vẽ được số nhưng hiển thị sai hệ số 1.000 nếu unit conversion không được áp dụng.
+A metric may change from milliseconds to seconds or from one histogram representation to another. A dashboard may still render numbers yet be off by a factor of 1,000 if unit conversion is missing.
 
-Chuẩn hóa nội bộ nên dùng một đơn vị cố định, thường là **seconds cho duration theo convention hiện hành** khi tương thích, nhưng phải ghi rõ nguồn và chuyển đổi. Không đổi unit bằng cách chỉ sửa label.
+Internal normalization should adopt a fixed unit—commonly **seconds for duration under current conventions** when compatible—while documenting sources and conversions. Never change units simply by editing a display label.
 
-## 8. Convention cho GenAI: model, operation, usage và finish
+## 8. GenAI Conventions: Model, Operation, Usage, and Finish
 
-OpenTelemetry có semantic conventions dành cho GenAI đang phát triển theo phiên bản. Các field có thể mô tả:
+OpenTelemetry has GenAI semantic conventions evolving across versions. Fields can describe:
 
 - Operation name/type.
-- Provider hoặc system.
-- Requested model và response model.
+- Provider or system.
+- Requested model and response model.
 - Input/output token usage.
-- Finish reason hoặc thông tin response.
-- Tool call và các thuộc tính liên quan.
+- Finish reason or response details.
+- Tool calls and related attributes.
 
-**Không phải mọi phiên bản Spring AI/provider adapter đều triển khai toàn bộ convention GenAI.** Một số instrumentation có thể phát convention riêng của framework hoặc metadata đặc thù; cần kiểm tra chính xác phiên bản.
+**Not every Spring AI/provider adapter version implements all GenAI conventions.** Some instrumentations emit framework-specific conventions or custom metadata; verify your exact version.
 
-### 8.1. Phân biệt requested model và response model
+### 8.1. Distinguish Requested Model from Response Model
 
-Ví dụ ứng dụng cấu hình alias `support-current` nhưng provider báo revision `chat-family-x-2026-10`. Nên lưu:
+For example, the app configures alias `support-current` while the provider reports revision `chat-family-x-2026-10`. Store:
 
 ```text
 configured.model = support-current
@@ -256,91 +256,91 @@ reported.model  = chat-family-x-2026-10
 model.family    = chat-family-x
 ```
 
-Các tên trên là schema nội bộ minh họa. Nếu convention chính thức có key tương ứng, mapping phải tuân thủ version đang áp dụng. Không dùng model ID động làm metric label nếu cardinality không được kiểm soát.
+These names are an illustrative internal schema. If official conventions provide matching keys, mapping must follow the active version. Never use dynamic model IDs as metric labels if cardinality is uncontrolled.
 
-### 8.2. Token usage là dữ liệu số, không phải nhãn
+### 8.2. Token Usage Is Numeric Data, Not a Label
 
-Không làm:
+Do not do this:
 
 ```text
 gen_ai.usage.input_tokens = "1820" as metric tag
 ```
 
-Đúng hướng:
+Right approach:
 
-- Dùng counter/distribution/histogram phù hợp cho token count theo thiết kế metrics.
-- Dùng span attribute số nếu convention/instrumentation hỗ trợ và policy cho phép.
-- Lưu usage per invocation trong evaluation/cost ledger khi cần đối soát.
-- Ghi trạng thái `reported`, `missing`, `unsupported` hoặc `incomplete`.
+- Use an appropriate counter/distribution/histogram for token counts per metrics design.
+- Use numeric span attributes if supported by convention/instrumentation and permitted by policy.
+- Store per-invocation usage in an evaluation/cost ledger when reconciliation is needed.
+- Record status as `reported`, `missing`, `unsupported`, or `incomplete`.
 
-Không biến usage thiếu thành 0; không cộng cached/reasoning token hai lần nếu chúng là subset theo hợp đồng provider.
+Never turn missing usage into 0; never double-count cached/reasoning tokens if they are a subset under the provider's contract.
 
-### 8.3. Finish reason phải giữ ngữ nghĩa
+### 8.3. Finish Reason Must Preserve Semantics
 
-Provider có thể có giá trị raw finish khác nhau. Một normalized taxonomy nội bộ có thể gồm `stop`, `length_limit`, `tool_call`, `refusal`, `other`, `unknown`. Đây là **mapping nội bộ**, không phải enum OTel phổ quát. Giữ raw value được phép trong record chi tiết để không mất khả năng điều tra khi convention thay đổi.
+Providers emit varying raw finish values. An internal normalized taxonomy may include `stop`, `length_limit`, `tool_call`, `refusal`, `other`, and `unknown`. This is an **internal mapping**, not a universal OTel enum. Keep the permitted raw value in detailed records so investigative power is not lost when conventions change.
 
-## 9. Convention của Spring AI, Micrometer và OpenTelemetry có thể khác nhau
+## 9. Spring AI, Micrometer, and OpenTelemetry Conventions May Differ
 
-Một ứng dụng có thể nhìn thấy ba lớp tên:
+An application may observe three naming layers:
 
 ```text
 Application Observation:
   app.ai.rag.request
 
 Spring AI instrumentation:
-  observation/span theo convention của release Spring AI
+  observation/span per the Spring AI release convention
 
 HTTP instrumentation:
-  span/attributes theo OTel HTTP semantic conventions
+  spans/attributes per OTel HTTP semantic conventions
 ```
 
-Tên ở mỗi lớp có thể có versioning riêng. Một span do OTel Java agent tạo không nhất thiết dùng cùng namespace với span do Spring AI/Micrometer tạo. Không nên buộc tất cả tên về một format duy nhất nếu điều đó làm mất semantic conventions chuẩn.
+Names at each layer can have separate versioning. A span created by the OTel Java agent does not necessarily share the namespace of a span created by Spring AI/Micrometer. Do not force all names into one uniform format if doing so breaks standard semantic conventions.
 
-### 9.1. Xác định nguồn phát của span
+### 9.1. Identifying Who Emitted a Span
 
-Để biết ai tạo một span, kiểm tra:
+To identify what created a span, inspect:
 
-- **Instrumentation scope name/version** nếu exporter/backend giữ metadata đó.
-- Resource attributes như service name, service version, deployment environment.
-- Span name, kind, parent ID và attributes.
-- Dependency/agent version trong runtime.
-- Cấu hình Micrometer/OTel và các client builders thực tế.
+- **Instrumentation scope name/version** if retained by the exporter/backend.
+- Resource attributes such as service name, service version, deployment environment.
+- Span name, kind, parent ID, and attributes.
+- Dependency/agent versions at runtime.
+- Micrometer/OTel settings and actual client builders.
 
-Không dựa riêng vào span name vì hai instrumentation khác nhau có thể dùng tên tương tự.
+Do not rely solely on span name because two different instrumentations can emit similar names.
 
-### 9.2. Resource attributes khác span attributes
+### 9.2. Resource Attributes vs. Span Attributes
 
-| Loại | Gắn với | Ví dụ |
+| Type | Attached to | Example |
 |---|---|---|
-| **Resource attributes** | Process/service/deployment hoặc resource telemetry. | service name, service version, deployment environment. |
-| **Instrumentation scope** | Thư viện/module tạo telemetry. | instrumentation name và version. |
-| **Span attributes** | Một operation cụ thể. | operation type, HTTP method, model identifier. |
-| **Metric attributes** | Một chuỗi phép đo. | feature, outcome, model family. |
+| **Resource attributes** | Process/service/deployment or telemetry resource. | Service name, service version, deployment environment. |
+| **Instrumentation scope** | Library/module emitting telemetry. | Instrumentation name and version. |
+| **Span attributes** | A specific operation. | Operation type, HTTP method, model identifier. |
+| **Metric attributes** | A measurement series. | Feature, outcome, model family. |
 
-Đừng gắn prompt version của từng request thành resource attribute nếu một process phục vụ nhiều prompt versions. Resource mô tả nguồn telemetry ở phạm vi process/service; prompt version thường thuộc operation/case hoặc deployment configuration tùy kiến trúc.
+Do not attach per-request prompt versions as resource attributes if one process serves multiple prompt versions. Resource describes the telemetry producer at process/service scope; prompt version usually belongs to operation/case or deployment config depending on architecture.
 
-## 10. Version drift: điều gì có thể thay đổi?
+## 10. Version Drift: What Can Change?
 
-Khi nâng thư viện, các thay đổi có thể gồm:
+When upgrading libraries, changes can include:
 
-1. Span/observation name được chuẩn hóa lại.
-2. Attribute key được đổi tên hoặc chuyển namespace.
-3. Attribute type đổi từ string sang integer/boolean.
-4. Một giá trị enum được thay đổi hoặc mở rộng.
-5. Attribute chuyển từ recommended sang stable/deprecated.
-6. Metric name hoặc unit thay đổi.
-7. Histogram boundaries, aggregation hoặc temporality thay đổi.
-8. Một instrumentation bắt đầu phát thêm span hoặc ngừng phát span.
-9. Scope/propagation behavior thay đổi qua HTTP/reactive clients.
-10. Provider adapter thay đổi mapping usage/finish reason/error.
+1. Span/observation names restandardized.
+2. Attribute keys renamed or moved across namespaces.
+3. Attribute types changed from string to integer/boolean.
+4. Enum values modified or expanded.
+5. Attributes promoted from recommended to stable or marked deprecated.
+6. Metric names or units changed.
+7. Histogram boundaries, aggregation, or temporality changed.
+8. Instrumentation starts emitting extra spans or stops emitting old ones.
+9. Scope/propagation behavior changes across HTTP/reactive clients.
+10. Provider adapters alter usage/finish reason/error mappings.
 
-### 10.1. Đổi tên field không phải thay đổi duy nhất
+### 10.1. Field Renames Are Not the Only Change
 
-Giả sử dashboard đang dùng `model.duration.ms`. Version mới phát `model.duration` với unit seconds. Nếu chỉ đổi tên trong query nhưng không chuyển đơn vị, p95 sẽ lệch hệ số. Nếu version mới đo từ lúc bắt đầu SDK call đến terminal stream còn version cũ chỉ đo đến response headers, hai metric không còn cùng semantics dù đều là “duration”.
+Suppose a dashboard queries `model.duration.ms`. A new version emits `model.duration` in seconds. Renaming the query without converting units skews p95 by a huge factor. If the new version measures from SDK call start to stream terminal while the old version only measured up to response headers, the two metrics no longer share semantics even though both are "duration".
 
-### 10.2. Thay đổi semantic phải được xem như thay đổi hợp đồng
+### 10.2. Treat Semantic Changes as Contract Changes
 
-Một mapping migration nên ghi:
+A migration mapping should record:
 
 ```yaml
 migration:
@@ -358,11 +358,11 @@ migration:
   compatibilityWindow: "one-release"
 ```
 
-Đây là **mẫu migration record nội bộ**, không phải release note thật. Điền bằng thay đổi đã xác minh từ dependency/release notes. Không tự đặt migration window cho thư viện bên ngoài; window này là quyết định triển khai của ứng dụng.
+This is an **internal migration record template**, not a real release note. Populate it with verified changes from dependencies/release notes. Do not invent a migration window for an external library; the window is an application rollout decision.
 
-## 11. Xây mapping layer và giữ lịch sử dữ liệu
+## 11. Building a Mapping Layer and Preserving History
 
-Một dashboard dài hạn không nên phải hiểu mọi tên raw từ tất cả thư viện. Có thể xây lớp mapping nội bộ:
+A long-lived dashboard should not have to understand every raw name from every library. You can build an internal mapping layer:
 
 ```mermaid
 flowchart TD
@@ -374,32 +374,32 @@ flowchart TD
     NORM --> EVAL["Evaluation/cost records"]
 ```
 
-Mapping layer cần:
+The mapping layer should:
 
-- Nhận biết nguồn instrumentation và version.
-- Đọc schema URL nếu có.
-- Map key cũ/mới mà không trộn sai kiểu.
-- Chuẩn hóa units và enums.
-- Giữ raw provenance được phép.
-- Ghi trạng thái unknown/unmapped để phát hiện field lạ.
-- Tránh xuất hai series tương đương cùng lúc mà không đánh dấu migration.
+- Identify the instrumentation source and version.
+- Read schema URLs when available.
+- Map old/new keys without mixing incompatible types.
+- Normalize units and enums.
+- Preserve permitted raw provenance.
+- Record unknown/unmapped states to spot unfamiliar fields.
+- Avoid emitting two equivalent series concurrently without flagging migration.
 
-### 11.1. Không xóa raw data khi chuẩn hóa
+### 11.1. Do Not Discard Raw Data When Normalizing
 
-Normalized schema phục vụ truy vấn chung. Raw provider metadata có thể cần cho support/debug, nhưng chỉ lưu các trường được phép, với retention và quyền truy cập phù hợp. Không cần lưu toàn bộ raw response, prompt hoặc tool arguments để giữ provenance.
+The normalized schema serves general queries. Raw provider metadata may be needed for support/debugging, yet store only permitted fields with appropriate retention and access controls. You do not need to store full raw responses, prompts, or tool arguments to keep provenance.
 
-### 11.2. Không map giá trị không biết thành giá trị thành công
+### 11.2. Never Map Unknown Values to Success Values
 
-Ví dụ:
+Examples:
 
-- Finish reason không biết → `unknown`, không tự gán `stop`.
-- Usage thiếu → `missing`, không gán 0.
-- Business status không đọc được → `unknown`, không gán `succeeded`.
-- Attribute chưa map → `unmapped`/quarantine, không bỏ im lặng nếu nó quan trọng.
+- Unknown finish reason → `unknown`, never default to `stop`.
+- Missing usage → `missing`, never default to 0.
+- Unreadable business status → `unknown`, never default to `succeeded`.
+- Unmapped attribute → `unmapped`/quarantine, never silently drop if important.
 
-## 12. Ví dụ Java: version-aware metadata normalization
+## 12. Java Example: Version-Aware Metadata Normalization
 
-Ví dụ dưới đây minh họa adapter nội bộ nhận raw metadata từ các phiên bản khác nhau rồi chuẩn hóa thành schema ứng dụng. `RawModelMetadata` và `NormalizedModelMetadata` là **record tự định nghĩa**, không phải kiểu Spring AI/OTel có sẵn.
+The example below illustrates an internal adapter accepting raw metadata across versions and normalizing it into an application schema. `RawModelMetadata` and `NormalizedModelMetadata` are **custom-defined records**, not built-in Spring AI/OTel types.
 
 ```java
 import java.util.Map;
@@ -466,65 +466,65 @@ public final class ModelMetadataNormalizer {
 }
 ```
 
-**Giới hạn quan trọng:** các raw finish values ở trên chỉ là ví dụ. Mapping thực tế phải theo tài liệu của provider và endpoint cụ thể; không áp dụng switch này cho mọi vendor. Nếu hai raw values có semantics khác nhau, không gộp chúng chỉ để schema đơn giản. `rawAttributes` có thể chứa dữ liệu nhạy cảm; không lưu toàn bộ map vào logs/traces mà chưa lọc.
+**Important caveat:** the raw finish values above are merely examples. Real mappings must follow docs for the specific provider and endpoint; do not apply this switch blindly across every vendor. If two raw values carry different semantics, do not merge them just to simplify the schema. `rawAttributes` may contain sensitive data; never dump the entire map into logs/traces unfiltered.
 
-### 12.1. Vì sao giữ conventionVersion trong normalized record?
+### 12.1. Why Keep `conventionVersion` in Normalized Records?
 
-Khi một biểu đồ thay đổi sau nâng cấp, nhóm có thể phân tích:
+When a chart shifts after an upgrade, the team can investigate:
 
-- Bản ghi đến từ instrumentation version nào?
-- Convention version nào được khai báo?
-- Field gốc có được map đúng không?
-- Có phải dữ liệu cũ và mới bị gộp trong một dashboard không?
+- Which instrumentation version emitted the record?
+- Which convention version was declared?
+- Were raw fields mapped properly?
+- Were old and new data merged into one dashboard?
 
-Không nhất thiết biến convention version thành metric tag nếu tập giá trị tăng không giới hạn; nó có thể phù hợp hơn trong resource/scope metadata, logs hoặc migration registry.
+You do not necessarily need to make convention version a metric tag if its value set grows unbounded; it often fits better in resource/scope metadata, logs, or a migration registry.
 
-## 13. Migration dashboard an toàn
+## 13. Safe Dashboard Migration
 
-Một migration có thể gồm các bước:
+A migration may follow these steps:
 
-1. **Inventory:** liệt kê metrics/spans hiện tại, tên, type, unit, tags/attributes và nguồn phát.
-2. **Pin:** ghi chính xác dependency versions và instrumentation agents.
-3. **Diff:** đối chiếu semantic convention docs/release notes cũ và mới.
-4. **Classify:** phân biệt rename, type change, unit change, semantic change, deprecation và removal.
-5. **Map:** tạo mapping mới và test trên fixture raw của cả hai version.
-6. **Dual-read/dual-write có giới hạn:** nếu cần, dùng cửa sổ chuyển đổi rõ ràng, không duy trì vĩnh viễn.
-7. **Dashboard:** tạo query mới, xác minh unit/mẫu số, cập nhật alert.
-8. **Canary:** triển khai một phần, so telemetry thực và kiểm tra spans/metrics bị mất hoặc nhân đôi.
-9. **Switch:** chuyển dashboard/alerts sang convention mới.
-10. **Retire:** bỏ query/adapter cũ khi không còn consumer.
+1. **Inventory:** list current metrics/spans, names, types, units, tags/attributes, and emitters.
+2. **Pin:** record exact dependency versions and instrumentation agents.
+3. **Diff:** compare old and new semantic convention docs/release notes.
+4. **Classify:** separate renames, type changes, unit changes, semantic changes, deprecations, and removals.
+5. **Map:** build the new mapping and test against raw fixtures from both versions.
+6. **Bounded dual-read/dual-write:** if needed, use an explicit transition window—never maintain permanently.
+7. **Dashboard:** build new queries, verify units/denominators, update alerts.
+8. **Canary:** roll out partially, compare real telemetry, and inspect for missing or duplicated spans/metrics.
+9. **Switch:** point dashboards/alerts to the new convention.
+10. **Retire:** remove legacy queries/adapters once no consumers remain.
 
-### 13.1. Không gộp series cũ và mới nếu semantics khác
+### 13.1. Do Not Merge Old and New Series If Semantics Differ
 
-Nếu metric cũ đo *time to response headers* và metric mới đo *time to stream completion*, hai số không thể gộp thành một p95 duy nhất. Nên:
+If the old metric measured *time to response headers* and the new metric measures *time to stream completion*, the two cannot be merged into a single p95. Instead:
 
-- Đặt tên/nhãn riêng theo semantics.
-- Hiển thị ranh giới thời gian rõ.
-- Chạy song song trong giai đoạn đối chiếu nếu cần.
-- Chuyển dashboard sau khi xác nhận tương đương hoặc chấp nhận thay đổi định nghĩa.
+- Give distinct names/labels according to semantics.
+- Display boundary shifts explicitly.
+- Run in parallel during a comparison window if needed.
+- Switch dashboards once equivalence is verified or the definition change is accepted.
 
-### 13.2. Giữ lịch sử so sánh
+### 13.2. Preserving Historical Comparisons
 
-Khi metric name đổi, dashboard có thể mất chuỗi lịch sử liền mạch. Có thể dùng mapping/query migration hoặc backfill nếu nền tảng hỗ trợ và semantics tương đương. **Không backfill dữ liệu cũ bằng cách gán ý nghĩa mới** nếu ranh giới đo đã thay đổi.
+When a metric name changes, a dashboard may lose a continuous historical series. You can use query migration/mapping or backfilling if supported by your platform and semantics match. **Never backfill old data by assigning it new semantics** if measurement boundaries changed.
 
-## 14. Kiểm thử semantic convention theo version
+## 14. Testing Semantic Conventions by Version
 
-Test không chỉ xác minh “có span”. Cần kiểm tra:
+Tests should verify more than "a span exists". Check:
 
-| Nhóm test | Nội dung | Kỳ vọng |
+| Test group | Contents | Expectations |
 |---|---|---|
-| **Name contract** | Span/metric names theo version được ghim. | Tên đúng convention hoặc catalog nội bộ. |
-| **Attribute contract** | Key, type, allowed values, requirement. | Không đổi type/semantics âm thầm. |
-| **Unit contract** | Duration, bytes, tokens, counts. | Đúng đơn vị và quy đổi. |
-| **Schema/version contract** | Instrumentation scope/schema URL khi có. | Version metadata được giữ hoặc thiếu được ghi rõ. |
-| **Stability contract** | Experimental/deprecated field. | Có migration policy, không phụ thuộc không kiểm soát. |
-| **HTTP convention** | Method, route, status, client/server relation. | Route template và propagation đúng. |
-| **GenAI convention** | Operation, model, usage, finish reason. | Mapping đúng provider/model/version. |
-| **Cardinality contract** | Metric labels có tập giá trị hữu hạn. | Không đưa request/trace/user IDs vào labels. |
-| **Error contract** | Timeout, rate limit, refusal, business rejection. | Tách technical outcome, quality verdict, business outcome. |
-| **Compatibility test** | Chạy cùng fixture trên old/new dependency. | Phát hiện rename, unit, missing hoặc duplicate. |
+| **Name contract** | Span/metric names for pinned versions. | Matches convention or internal catalog. |
+| **Attribute contract** | Keys, types, allowed values, requirements. | No silent type/semantic changes. |
+| **Unit contract** | Duration, bytes, tokens, counts. | Right units and conversions. |
+| **Schema/version contract** | Instrumentation scope/schema URL when present. | Version metadata preserved or absence explicitly noted. |
+| **Stability contract** | Experimental/deprecated fields. | Migration policy exists; no unchecked reliance. |
+| **HTTP convention** | Method, route, status, client/server links. | Proper route templates and propagation. |
+| **GenAI convention** | Operation, model, usage, finish reason. | Accurate mapping per provider/model/version. |
+| **Cardinality contract** | Metric labels have bounded value sets. | No request/trace/user IDs in labels. |
+| **Error contract** | Timeouts, rate limits, refusals, business rejections. | Separates technical outcome, quality verdict, business outcome. |
+| **Compatibility test** | Run identical fixtures on old/new dependencies. | Catches renames, unit shifts, missing or duplicate telemetry. |
 
-### 14.1. Ví dụ test mapping với JUnit
+### 14.1. Example Mapping Test with JUnit
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -565,26 +565,26 @@ class FinishReasonMappingTest {
 }
 ```
 
-Đây là **mẫu test ý tưởng**. Để compile, expose phương thức mapping qua API phù hợp hoặc test qua public `normalize(...)` với record đầu vào; không cần biến phương thức private thành public chỉ để test. Bộ raw values phải lấy từ provider fixtures thực, không chỉ dựa trên ví dụ.
+This is a **conceptual test template**. To compile, expose the mapping via an appropriate API or test through public `normalize(...)` with an input record; do not turn private methods public just for testing. Raw values must come from real provider fixtures, not just examples.
 
-### 14.2. Test old/new telemetry cùng workload
+### 14.2. Testing Old/New Telemetry Under the Same Workload
 
-Chạy một tập request fixture qua hai dependency sets:
+Run a set of request fixtures against both dependency sets:
 
-- Cùng model/provider mock và response fixture.
-- Cùng prompt/pipeline/route.
-- Ghi raw spans/metrics của mỗi version.
-- Chuẩn hóa bằng mapping tương ứng.
-- So operation count, attribute presence, type, unit, parent-child và usage completeness.
-- Ghi nhận field deprecated/unmapped và spans bị duplicate.
+- Identical mock model/provider and response fixtures.
+- Identical prompt/pipeline/route.
+- Record raw spans/metrics from each version.
+- Normalize via respective mappings.
+- Compare operation counts, attribute presence, types, units, parent-child links, and usage completeness.
+- Flag deprecated/unmapped fields and duplicated spans.
 
-Không cần gọi provider thật để kiểm tra hầu hết schema mapping; dùng mock server/fixture. Chỉ cần integration sandbox cho các capability không thể mô phỏng hợp lệ bằng fixture.
+You do not need to call a live provider to verify most schema mappings; use mock servers/fixtures. Reserve integration sandboxes for capabilities that cannot be realistically mocked with fixtures.
 
-## 15. Đọc semantic convention trong quy trình đánh giá Spring AI
+## 15. Reading Semantic Conventions in the Spring AI Evaluation Workflow
 
-Khi so prompt/model/pipeline, version của instrumentation cũng là một yếu tố thí nghiệm. Nếu baseline dùng convention cũ còn candidate dùng convention mới, số liệu có thể đổi vì **cách đo** chứ không phải model.
+When comparing prompts/models/pipelines, instrumentation version is itself an experimental variable. If baseline uses an old convention and candidate uses a new one, numbers can shift due to **measurement changes** rather than the model.
 
-### 15.1. Metadata của một evaluation run
+### 15.1. Metadata of an Evaluation Run
 
 ```yaml
 evaluationRun:
@@ -605,139 +605,139 @@ evaluationRun:
     semanticConventionSchema: schema-url-or-unknown
 ```
 
-Đây là **record minh họa**, không phải cấu hình framework. Không đưa tất cả các trường này vào metric tags. Evaluation record/log metadata là nơi phù hợp hơn để giữ các version chi tiết và nối chúng với trace/case.
+This is an **illustrative record**, not framework configuration. Do not put all these fields into metric tags. Evaluation record/log metadata is the right place to keep detailed versions and link them to traces/cases.
 
-### 15.2. Chỉ so metric có cùng semantics
+### 15.2. Only Compare Metrics with Matching Semantics
 
-Trước khi so p95:
+Before comparing p95:
 
-- Cùng ranh giới bắt đầu/kết thúc?
-- Cùng đơn vị?
-- Cùng histogram/aggregation?
-- Cùng sample population và sampling policy?
-- Cùng cách xử lý retries, streaming/cancel?
-- Cùng model invocation hay workflow request?
+- Identical start/end boundaries?
+- Identical units?
+- Identical histogram/aggregation?
+- Identical sample population and sampling policy?
+- Identical handling of retries and streaming/cancellation?
+- Same scope—model invocation or workflow request?
 
-Trước khi so usage/cost:
+Before comparing usage/cost:
 
-- Cùng định nghĩa token?
-- Có cùng coverage?
-- Có cùng rate card/currency?
-- Có cùng cách tính retry, cache, embedding, evaluator?
+- Identical token definitions?
+- Identical coverage?
+- Identical rate card/currency?
+- Identical accounting for retries, cache, embeddings, evaluators?
 
-Trước khi so quality:
+Before comparing quality:
 
-- Cùng dataset/corpus/gold facts?
-- Cùng rubric/judge version?
-- Có ghi nhận đúng finish reason và incomplete output?
-- Có đối chiếu verified tool outcome?
+- Identical dataset/corpus/gold facts?
+- Identical rubric/judge version?
+- Accurate recording of finish reasons and incomplete outputs?
+- Cross-checked against verified tool outcomes?
 
-### 15.3. Ví dụ hồi quy giả định
+### 15.3. Hypothetical Regression Example
 
-| Chỉ số | Baseline | Candidate | Cần kiểm tra |
+| Metric | Baseline | Candidate | What to check |
 |---|---:|---:|---|
-| p95 model latency | 1,2 s | 1,8 s | Có cùng span boundary/unit không? |
-| p95 end-to-end | 2,0 s | 2,4 s | Workflow semantics có đổi không? |
-| Input tokens trung bình | 2.000 | 4.800 | Prompt/context có dài hơn? |
-| Groundedness pass | 94% | 86% | Claim/evidence nào không đạt? |
-| Usage coverage | 100% | 78% | Adapter/convention mới có bỏ field không? |
-| Tool false-success | 0 | 2 | Backend status mapping có đổi? |
+| p95 model latency | 1.2 s | 1.8 s | Same span boundary/unit? |
+| p95 end-to-end | 2.0 s | 2.4 s | Did workflow semantics change? |
+| Average input tokens | 2,000 | 4,800 | Did prompt/context grow longer? |
+| Groundedness pass | 94% | 86% | Which claims/evidence failed? |
+| Usage coverage | 100% | 78% | Did the new adapter/convention drop fields? |
+| Tool false-success | 0 | 2 | Did backend status mapping change? |
 
-Candidate có thể thật sự kém hơn, nhưng usage coverage giảm có thể làm cost và một phần telemetry không đầy đủ. Trước khi quy lỗi cho prompt/model, kiểm tra convention mapping, provider adapter, streaming terminal metadata và evaluator execution.
+Candidate may genuinely be worse, yet lower usage coverage can distort cost and leave telemetry incomplete. Before blaming the prompt/model, inspect convention mappings, provider adapters, streaming terminal metadata, and evaluator execution.
 
-## 16. Cardinality và privacy khi áp dụng convention
+## 16. Cardinality and Privacy When Applying Conventions
 
-Một convention attribute được chuẩn hóa không mặc nhiên phù hợp làm metric label. Cần phân biệt:
+A standardized convention attribute is not automatically fit for a metric label. Distinguish:
 
-- **Low-cardinality attributes:** feature, operation, outcome, criterion, model family đã quản lý.
+- **Low-cardinality attributes:** feature, operation, outcome, criterion, managed model family.
 - **High-cardinality attributes:** request ID, trace ID, user ID, evaluation case ID, provider request ID.
-- **Sensitive attributes:** prompt, tool arguments, raw document content, auth headers, email/order details.
+- **Sensitive attributes:** prompts, tool arguments, raw document contents, auth headers, email/order details.
 
-High-cardinality và sensitive là hai khái niệm khác nhau: một trường có thể cardinality thấp nhưng nhạy cảm, hoặc cardinality cao nhưng không nhạy cảm. Cả hai đều cần policy.
+High-cardinality and sensitivity are two distinct concepts: a field can be low-cardinality yet sensitive, or high-cardinality yet non-sensitive. Both require policies.
 
-Không đưa request/trace/user IDs vào metric labels. Không đưa secrets, raw prompt hoặc dữ liệu RAG vào span attributes/baggage nếu chưa có quyền, redaction và retention rõ ràng.
+Never put request/trace/user IDs into metric labels. Never put secrets, raw prompts, or RAG documents into span attributes/baggage without explicit authorization, redaction, and retention controls.
 
-## 17. Những sai lầm thường gặp khi đọc convention
+## 17. Common Mistakes When Reading Conventions
 
-1. **Lấy version Spring Boot làm convention version của toàn trace.** Các instrumentation có thể đến từ nhiều thư viện/agent.
-2. **Chỉ nhìn span name.** Cần xem scope/version/resource và attributes.
-3. **Cho rằng schema URL luôn có.** Một số instrumentation không phát schema metadata.
-4. **Cho rằng stable là không bao giờ đổi.** Vẫn cần theo dõi major upgrades và migration notes.
-5. **Coi recommended là stable.** Requirement và stability là hai chiều khác nhau.
-6. **Đổi key mà không đổi type/unit.** Dashboard có thể sai dù query chạy.
-7. **Map finish reason unknown thành stop.** Che mất output bị cắt hoặc giá trị mới.
-8. **Map usage missing thành 0.** Cost bị đánh giá thấp.
-9. **Gộp model invocation với workflow duration.** Mẫu số và ranh giới khác nhau.
-10. **Coi metric name của Spring AI là hợp đồng vĩnh viễn.** Cần kiểm tra release cụ thể.
-11. **Dùng raw provider field làm label.** Cardinality và privacy có thể bùng nổ.
-12. **Gộp technical success, quality PASS và business success.** Làm dashboard sai bản chất.
-13. **Không kiểm thử agent và library instrumentation cùng lúc.** Có thể mất hoặc nhân đôi spans.
-14. **Backfill dữ liệu cũ theo semantics mới.** Lịch sử trở nên không còn trung thực.
-15. **Bỏ field experimental mà không có migration.** Có thể làm mất khả năng chẩn đoán đang được dùng.
+1. **Treating Spring Boot version as the convention version of the entire trace.** Instrumentations can come from multiple libraries/agents.
+2. **Looking only at span names.** Check scope/version/resource and attributes too.
+3. **Assuming a schema URL is always present.** Some instrumentations omit schema metadata.
+4. **Assuming stable means never changing.** Still watch major upgrades and migration notes.
+5. **Equating recommended with stable.** Requirement and stability are two separate dimensions.
+6. **Renaming keys without checking type/unit changes.** Dashboards can break silently even when queries run.
+7. **Mapping unknown finish reason to stop.** Hides truncated outputs or new values.
+8. **Mapping missing usage to 0.** Understates cost.
+9. **Mixing model invocation with workflow duration.** Denominators and boundaries differ.
+10. **Treating Spring AI metric names as permanent contracts.** Verify each specific release.
+11. **Using raw provider fields as labels.** Cardinality and privacy can explode.
+12. **Merging technical success, quality PASS, and business success.** Corrupts dashboard meaning.
+13. **Failing to test agent and library instrumentation together.** Can drop or duplicate spans.
+14. **Backfilling old data under new semantics.** Makes historical baselines dishonest.
+15. **Dropping experimental fields without a migration plan.** Can break active diagnostic workflows.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Một ứng dụng nâng đồng thời Spring Boot, Spring AI và OTel Java instrumentation. Sau deploy, dashboard có các biểu hiện:
+An application upgrades Spring Boot, Spring AI, and OTel Java instrumentation simultaneously. After deployment, dashboards show:
 
 ```text
-1. Metric HTTP cũ không còn xuất hiện.
-2. Metric mới có unit khác.
-3. Model span vẫn có nhưng finish reason không thấy.
-4. Token usage giảm gần 30%.
-5. Số spans HTTP tăng gần gấp đôi.
-6. Groundedness pass giảm từ 94% xuống 86%.
-7. Tool backend trả PENDING nhưng assistant nói SUCCEEDED.
+1. Old HTTP metric no longer appears.
+2. New metric has a different unit.
+3. Model span still exists yet finish reason is missing.
+4. Token usage dropped by nearly 30%.
+5. HTTP span count nearly doubled.
+6. Groundedness pass dropped from 94% to 86%.
+7. Tool backend returns PENDING yet assistant says SUCCEEDED.
 ```
 
-### Câu hỏi
+### Questions
 
-1. Tại sao không thể kết luận model chất lượng kém chỉ từ bảng dashboard?
-2. Cần ghi lại những version nào để xác định nguồn convention?
-3. Schema URL giúp gì và giới hạn của nó là gì?
-4. Phân biệt field missing, unsupported và not collected.
-5. Vì sao unit thay đổi có thể làm p95 sai?
-6. Nêu hai nguyên nhân spans HTTP tăng gấp đôi.
-7. Token usage giảm có thể do provider, streaming hay adapter như thế nào?
-8. Business status PENDING cần được xử lý ra sao trong final answer?
-9. Thiết kế bốn contract tests trước khi nâng version tiếp theo.
-10. Dữ liệu nào nên giữ ở evaluation record thay vì metric labels?
+1. Why can you not conclude model quality degraded solely from the dashboard?
+2. Which versions must be recorded to identify convention sources?
+3. How does a Schema URL help and what are its limits?
+4. Distinguish missing, unsupported, and not-collected fields.
+5. Why can a unit change distort p95?
+6. Name two causes for HTTP spans doubling.
+7. How can dropping token usage stem from the provider, streaming, or adapter?
+8. How must a `PENDING` business status be handled in the final answer?
+9. Design four contract tests before the next version upgrade.
+10. Which data should stay in evaluation records instead of metric labels?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Có thể do semantic convention, unit, instrumentation duplication, usage mapping hoặc evaluator thay đổi. Phải xác minh telemetry trước khi kết luận chất lượng model.
+**1.** Semantic conventions, units, duplicate instrumentation, usage mappings, or the evaluator may have changed. Verify telemetry first before concluding model quality dropped.
 
-**2.** Spring Boot, Spring AI, Micrometer, OTel SDK/Java agent, HTTP client/SDK, provider adapter và convention/schema version nếu có.
+**2.** Spring Boot, Spring AI, Micrometer, OTel SDK/Java agent, HTTP client/SDK, provider adapter, and convention/schema version if available.
 
-**3.** Schema URL chỉ ra schema dùng diễn giải telemetry ở scope/resource khi được phát; không phải mọi instrumentation/backend đều giữ nó, và nó không thay migration notes hoặc test dữ liệu thật.
+**3.** A Schema URL indicates the schema used to interpret telemetry on a scope/resource when emitted; not every instrumentation/backend preserves it, and it never replaces migration notes or real data tests.
 
-**4.** Unsupported: endpoint không có capability; missing/not reported: response cụ thể không có field; not collected: provider trả nhưng adapter/processor không lấy hoặc export.
+**4.** Unsupported: endpoint lacks the capability; missing/not reported: that response omitted the field; not collected: provider returned it, yet adapter/processor failed to extract or export it.
 
-**5.** Nếu số cũ là milliseconds còn mới là seconds, không quy đổi sẽ lệch hệ số 1.000; boundary khác nhau còn làm hai số không tương đương ngay cả khi unit giống.
+**5.** If old values were milliseconds and new ones are seconds, skipping conversion creates a 1,000x skew; boundary shifts also make numbers incomparable even when units match.
 
-**6.** OTel agent và Micrometer/HTTP instrumentation cùng đo một client call; hoặc retry thực sự tăng. Kiểm tra instrumentation scope, parent-child, request attempt và retry count.
+**6.** OTel agent and Micrometer/HTTP instrumentation both measuring the same client call, or actual retries increasing. Inspect instrumentation scope, parent-child links, request attempts, and retry counts.
 
-**7.** Provider có thể không gửi usage cuối stream; client cancel trước terminal chunk; adapter không map field; convention/response schema đổi; code biến null thành 0.
+**7.** Provider may omit usage at stream end; client may cancel before terminal chunk; adapter may fail to map the field; convention/response schema changed; code defaulted null to 0.
 
-**8.** Không xác nhận hoàn tất. Assistant phải nói đang chờ xử lý/chưa thể xác nhận theo contract; chỉ backend có thẩm quyền mới chuyển task sang SUCCEEDED.
+**8.** Do not confirm completion. The assistant must say pending/unconfirmed per contract; only the authoritative backend transitions the task to SUCCEEDED.
 
-**9.** Ví dụ: HTTP attribute/type/unit migration; GenAI usage streaming final chunk; span duplicate/propagation; finish reason + unknown mapping; evaluator/tool outcome contract.
+**9.** Examples: HTTP attribute/type/unit migration; GenAI streaming final-chunk usage; span duplication/propagation; finish reason + unknown mapping; evaluator/tool outcome contracts.
 
-**10.** Case ID, trace ID, used source IDs, claim-level evidence, raw finish reason, detailed provider request reference và rubric/corpus/prompt version chi tiết nên ở trace/log/evaluation store có phân quyền, không phải metric labels.
+**10.** Case ID, trace ID, used source IDs, claim-level evidence, raw finish reason, detailed provider request references, and detailed rubric/corpus/prompt versions belong in access-controlled traces/logs/evaluation stores, never metric labels.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Semantic convention mô tả ý nghĩa, tên, kiểu, đơn vị và cách dùng của telemetry; version thư viện và version convention không nhất thiết trùng nhau.** Trong một ứng dụng Spring AI, HTTP spans, model observations, Micrometer handlers, provider metadata và custom evaluation có thể đến từ nhiều nguồn. Khi nâng cấp, phải đọc stability/migration notes, kiểm tra schema URL nếu có, so name/type/unit/semantics và xác minh instrumentation thực sự phát gì. Dùng mapping layer có version, giữ missing khác 0, tránh gộp metrics khác ranh giới, test old/new fixtures và chỉ so quality/latency/cost khi dữ liệu tương đương. Trace cho biết luồng kỹ thuật; evaluation record và backend nghiệp vụ mới giúp xác định câu trả lời có đúng và tác vụ đã hoàn tất hay chưa.
+**Semantic conventions define telemetry meaning, names, types, units, and usage; library versions and convention versions do not necessarily match.** In a Spring AI application, HTTP spans, model observations, Micrometer handlers, provider metadata, and custom evaluations can originate from multiple sources. When upgrading, read stability/migration notes, inspect schema URLs if present, compare names/types/units/semantics, and verify what instrumentation actually emits. Use a version-aware mapping layer, keep missing distinct from zero, avoid merging metrics across different boundaries, test old/new fixtures, and compare quality/latency/cost only when data is semantically equivalent. Traces reveal technical flow; evaluation records and authoritative business backends determine whether answers are accurate and tasks actually completed.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): quy ước attributes, metrics và spans theo domain.
-- [OpenTelemetry — Semantic Convention Stability](https://opentelemetry.io/docs/specs/semconv/general/semantic-conventions/): nguyên tắc stability và tiến hóa convention.
-- [OpenTelemetry — Schemas](https://opentelemetry.io/docs/specs/otel/schemas/): schema URL và chuyển đổi schema.
-- [OpenTelemetry — Instrumentation Scope](https://opentelemetry.io/docs/specs/otel/common/instrumentation-scope/): tên/version của instrumentation scope.
-- [OpenTelemetry — Resources](https://opentelemetry.io/docs/specs/otel/resource/): resource attributes và service identity.
-- [OpenTelemetry — GenAI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): convention cho GenAI, cần kiểm tra stability theo release.
-- [OpenTelemetry — HTTP Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/http/): convention cho HTTP client/server.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, handlers và conventions.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/index.html): tracing bridges, spans và propagation.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): observability integration theo Spring Boot version.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observability của Spring AI theo release.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): attribute, metric, and span conventions by domain.
+- [OpenTelemetry — Semantic Convention Stability](https://opentelemetry.io/docs/specs/semconv/general/semantic-conventions/): stability principles and convention evolution.
+- [OpenTelemetry — Schemas](https://opentelemetry.io/docs/specs/otel/schemas/): schema URLs and schema transformations.
+- [OpenTelemetry — Instrumentation Scope](https://opentelemetry.io/docs/specs/otel/common/instrumentation-scope/): instrumentation scope name/version.
+- [OpenTelemetry — Resources](https://opentelemetry.io/docs/specs/otel/resource/): resource attributes and service identity.
+- [OpenTelemetry — GenAI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/): GenAI conventions—check stability per release.
+- [OpenTelemetry — HTTP Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/http/): HTTP client/server conventions.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, handlers, and conventions.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/index.html): tracing bridges, spans, and propagation.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): observability integration by Spring Boot version.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): Spring AI observability by release.

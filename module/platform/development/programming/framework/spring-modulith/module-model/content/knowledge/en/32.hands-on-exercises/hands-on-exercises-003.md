@@ -1,27 +1,27 @@
-# Đặt API package và internal package
+# Setting Up an API Package and an Internal Package
 
-Trong bài thực hành này, bạn sẽ tổ chức một application module `catalog` thành hai vùng rõ ràng: package API được phép module khác sử dụng và package internal chỉ phục vụ triển khai bên trong `catalog`. Sau đó, module `orders` sẽ gọi API công khai, còn architecture test sẽ xác nhận rằng nó không thể tham chiếu repository hoặc kiểu triển khai nội bộ.
+In this hands-on exercise, you will organize a `catalog` application module into two distinct regions: an API package that other modules are allowed to use, and an internal package that only serves internal implementation inside `catalog`. Then, the `orders` module will call the public API, while an architecture test verifies that it cannot reference internal repositories or implementation types.
 
-Mục tiêu không chỉ là sắp xếp class vào hai thư mục. Bạn sẽ dùng `@NamedInterface` để công khai một package con, `allowedDependencies` để giới hạn module tiêu thụ vào đúng hợp đồng và `ApplicationModules.verify()` để biến ranh giới đó thành quy tắc có thể kiểm tra tự động.
+The goal is not merely sorting classes into two folders. You will use `@NamedInterface` to expose a subpackage, `allowedDependencies` to restrict consuming modules to the exact contract, and `ApplicationModules.verify()` to turn that boundary into an automatically verifiable rule.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, cấu trúc phải đáp ứng các điều kiện:
+Upon completion, the structure must satisfy these conditions:
 
-- `catalog.api` là named interface có tên `catalog-api`.
-- `catalog.internal` và các package con của nó vẫn là chi tiết triển khai nội bộ.
-- `orders` chỉ được phép phụ thuộc `catalog :: catalog-api`.
-- `orders` gọi `ProductCatalog`, không gọi `ProductStore` hoặc `ProductRecord`.
-- `ApplicationModules.verify()` thành công khi code chỉ dùng API công khai.
-- Khi cố ý import một type từ `catalog.internal`, architecture test phát hiện vi phạm.
+- `catalog.api` is a named interface named `catalog-api`.
+- `catalog.internal` and its subpackages remain internal implementation details.
+- `orders` is only allowed to depend on `catalog :: catalog-api`.
+- `orders` calls `ProductCatalog`, not `ProductStore` or `ProductRecord`.
+- `ApplicationModules.verify()` passes when code uses only the public API.
+- When intentionally importing a type from `catalog.internal`, the architecture test detects a violation.
 
-Thời lượng gợi ý: 45–60 phút. Bài tập dùng Java và cấu trúc package mặc định của Spring Modulith.
+Suggested duration: 45–60 minutes. This exercise uses Java and Spring Modulith's default package structure.
 
-## 2. Chuẩn bị cấu trúc project
+## 2. Preparing the Project Structure
 
-Giả sử ứng dụng Spring Boot có package gốc `com.acme.shop` và lớp khởi động `ShopApplication`. Theo detection strategy mặc định, `catalog` và `orders` là hai application module vì chúng là package con trực tiếp của root package.
+Assume a Spring Boot application with root package `com.acme.shop` and startup class `ShopApplication`. Under the default detection strategy, `catalog` and `orders` are two application modules because they are direct subpackages of the root package.
 
-Tạo cấu trúc sau:
+Create the following structure:
 
 ```text
 src/main/java/com/acme/shop
@@ -46,22 +46,22 @@ src/test/java/com/acme/shop
 └── ModuleStructureTests.java
 ```
 
-Nếu project đã có package khác, giữ chúng trong module sở hữu tương ứng. Trong bài tập này, tập trung vào `catalog` và `orders` để dễ quan sát quan hệ phụ thuộc.
+If the project already has other packages, keep them in their respective owning modules. In this exercise, focus on `catalog` and `orders` to make dependency relationships easy to observe.
 
-Đảm bảo project có `spring-modulith-core` trên compile classpath và JUnit 5 trong test scope. Nếu muốn mở rộng bài tập sang `@ApplicationModuleTest`, thêm `spring-modulith-starter-test` ở test scope. Nếu project đã dùng Spring Modulith BOM, không khai báo version riêng cho từng artifact.
+Ensure the project has `spring-modulith-core` on the compile classpath and JUnit 5 in test scope. If you want to extend the exercise to `@ApplicationModuleTest`, add `spring-modulith-starter-test` in test scope. If the project already uses the Spring Modulith BOM, do not declare individual versions for each artifact.
 
-## 3. Tạo API package cho catalog
+## 3. Creating the API Package for catalog
 
-API package chứa những type mà module khác được phép tham chiếu. Tạo file `catalog/api/package-info.java`:
+The API package contains types that other modules are permitted to reference. Create `catalog/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("catalog-api")
 package com.acme.shop.catalog.api;
 ```
 
-`@NamedInterface("catalog-api")` đưa các type trong package `catalog.api` vào named interface có tên `catalog-api`. Tên này sẽ được dùng trong `allowedDependencies` của module tiêu thụ. Nó không nhất thiết phải trùng với tên package `api`.
+`@NamedInterface("catalog-api")` places the types in the `catalog.api` package into a named interface named `catalog-api`. This name will be used in the consuming module's `allowedDependencies`. It does not have to match the `api` package name.
 
-Tạo hợp đồng `ProductCatalog.java`:
+Create the `ProductCatalog.java` contract:
 
 ```java
 package com.acme.shop.catalog.api;
@@ -74,7 +74,7 @@ public interface ProductCatalog {
 }
 ```
 
-Tạo DTO công khai `ProductView.java`:
+Create the public DTO `ProductView.java`:
 
 ```java
 package com.acme.shop.catalog.api;
@@ -88,13 +88,13 @@ public record ProductView(
 }
 ```
 
-`ProductCatalog` diễn đạt capability nghiệp vụ mà `catalog` cung cấp. `ProductView` là dữ liệu trả về qua hợp đồng. Cả hai type nằm trong cùng named interface, nên module tiêu thụ có thể dùng cả interface lẫn kiểu dữ liệu xuất hiện trong chữ ký của nó.
+`ProductCatalog` expresses the business capability provided by `catalog`. `ProductView` is the data returned through the contract. Both types reside in the same named interface, so consuming modules can use both the interface and the data types appearing in its signature.
 
-Giữ package API nhỏ và ổn định. Không đặt repository, entity persistence, mapper nội bộ hoặc implementation vào package này chỉ vì chúng có modifier `public`.
+Keep the API package small and stable. Do not place repositories, persistence entities, internal mappers, or implementations into this package simply because they have the `public` modifier.
 
-## 4. Đánh dấu package gốc và package internal
+## 4. Marking the Root Package and Internal Package
 
-Module `catalog` mặc định có kiểu `CLOSED`. Có thể ghi rõ ý định trong `catalog/package-info.java`:
+The `catalog` module defaults to type `CLOSED`. You can state this intent explicitly in `catalog/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -103,11 +103,11 @@ Module `catalog` mặc định có kiểu `CLOSED`. Có thể ghi rõ ý định
 package com.acme.shop.catalog;
 ```
 
-`CLOSED` có nghĩa module khác chỉ được truy cập API của module: package gốc và các named interface đã công khai. Những package con không được đánh dấu named interface là internal. Trong ví dụ, `catalog.internal` không có `@NamedInterface`, nên các type ở đó không được module khác sử dụng.
+`CLOSED` means other modules may only access the module's API: its root package and exposed named interfaces. Subpackages not marked as named interfaces are internal. In this example, `catalog.internal` has no `@NamedInterface`, so types inside it cannot be used by other modules.
 
-Không cần tạo `package-info.java` cho `catalog.internal` để tuyên bố nó là internal. Theo quy tắc mặc định, package con không được expose vốn đã là internal. Điều quan trọng là không đánh dấu package đó bằng `@NamedInterface`.
+You do not need to create a `package-info.java` for `catalog.internal` to declare it internal. By default, unexposed subpackages are already internal. The important thing is not marking that package with `@NamedInterface`.
 
-Tạo một abstraction lưu trữ nội bộ trong `catalog/internal/persistence/ProductStore.java`:
+Create an internal storage abstraction in `catalog/internal/persistence/ProductStore.java`:
 
 ```java
 package com.acme.shop.catalog.internal.persistence;
@@ -120,7 +120,7 @@ public interface ProductStore {
 }
 ```
 
-Tạo record nội bộ `ProductRecord.java`:
+Create the internal record `ProductRecord.java`:
 
 ```java
 package com.acme.shop.catalog.internal.persistence;
@@ -134,9 +134,9 @@ public record ProductRecord(
 }
 ```
 
-Hai type trên có modifier `public` vì chúng được dùng giữa các package con trong cùng module. Modifier `public` chỉ quyết định khả năng truy cập theo Java; nó không tự biến package `catalog.internal.persistence` thành API của application module.
+These two types have the `public` modifier because they are used across subpackages within the same module. The `public` modifier only governs Java-level visibility; it does not turn the `catalog.internal.persistence` package into an application module API.
 
-Tạo implementation đơn giản `InMemoryProductStore.java`:
+Create a simple implementation `InMemoryProductStore.java`:
 
 ```java
 package com.acme.shop.catalog.internal.persistence;
@@ -163,11 +163,11 @@ class InMemoryProductStore implements ProductStore {
 }
 ```
 
-Implementation này chỉ là test fixture đơn giản để tập trung vào package boundary. Trong ứng dụng thật, module có thể thay nó bằng JPA repository, JDBC adapter hoặc một nguồn dữ liệu khác mà không cần thay đổi hợp đồng `ProductCatalog`.
+This implementation is just a simple test fixture to keep the focus on package boundaries. In a real application, the module can swap it for a JPA repository, a JDBC adapter, or another data source without changing the `ProductCatalog` contract.
 
-## 5. Nối implementation nội bộ với API
+## 5. Wiring the Internal Implementation to the API
 
-Tạo `catalog/internal/ProductCatalogService.java`:
+Create `catalog/internal/ProductCatalogService.java`:
 
 ```java
 package com.acme.shop.catalog.internal;
@@ -204,16 +204,16 @@ class ProductCatalogService implements ProductCatalog {
 }
 ```
 
-`ProductCatalogService` là implementation nội bộ của API. Nó có thể dùng `ProductStore` và `ProductRecord` vì các type đó thuộc cùng module `catalog`. Module khác chỉ nhìn thấy `ProductCatalog` và `ProductView` qua named interface.
+`ProductCatalogService` is the internal implementation of the API. It can use `ProductStore` and `ProductRecord` because those types belong to the same `catalog` module. Other modules only see `ProductCatalog` and `ProductView` through the named interface.
 
-Spring component scanning vẫn có thể phát hiện `@Service` và `@Repository` trong package con của root application. Việc package là internal theo Spring Modulith không có nghĩa Spring không thể tạo bean từ package đó. Hai khái niệm cần tách biệt:
+Spring component scanning can still discover `@Service` and `@Repository` in subpackages of the root application. A package being internal in Spring Modulith does not mean Spring cannot instantiate beans from that package. Keep two concepts separate:
 
-- Spring Modulith quyết định module khác có được phép phụ thuộc vào type hay không.
-- Spring container quyết định bean nào được phát hiện và quản lý trong application context.
+- Spring Modulith determines whether other modules are allowed to depend on a type.
+- The Spring container determines which beans are discovered and managed in the application context.
 
-## 6. Giới hạn orders vào named interface
+## 6. Restricting orders to the Named Interface
 
-Module `orders` cần tra cứu sản phẩm nhưng chỉ được dùng `catalog-api`. Tạo `orders/package-info.java`:
+The `orders` module needs to look up products, but may only use `catalog-api`. Create `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -222,9 +222,9 @@ Module `orders` cần tra cứu sản phẩm nhưng chỉ được dùng `catalo
 package com.acme.shop.orders;
 ```
 
-Selector gồm module identifier `catalog`, dấu phân cách `::` và tên named interface `catalog-api`. Vì đã khai báo allowlist, module `orders` chỉ được phụ thuộc vào named interface đó trong module `catalog` và các dependency khác được Spring Modulith cho phép theo quy tắc chung, chẳng hạn shared modules được cấu hình.
+The selector consists of the module identifier `catalog`, the separator `::`, and the named interface name `catalog-api`. Because an allowlist is declared, the `orders` module may only depend on that named interface in `catalog` and other dependencies permitted by Spring Modulith under general rules, such as configured shared modules.
 
-Tạo `orders/OrderApplicationService.java`:
+Create `orders/OrderApplicationService.java`:
 
 ```java
 package com.acme.shop.orders;
@@ -250,11 +250,11 @@ public class OrderApplicationService {
 }
 ```
 
-`orders` không biết `ProductCatalogService` được triển khai ra sao, dữ liệu được lưu bằng JPA hay in-memory, hoặc `ProductRecord` có những field nào. Nó chỉ phụ thuộc vào hợp đồng công khai mà capability `catalog` cam kết cung cấp.
+`orders` does not know how `ProductCatalogService` is implemented, whether data is stored via JPA or in memory, or what fields `ProductRecord` has. It depends solely on the public contract that the `catalog` capability commits to providing.
 
-## 7. Chạy architecture verification
+## 7. Running Architecture Verification
 
-Tạo `src/test/java/com/acme/shop/ModuleStructureTests.java`:
+Create `src/test/java/com/acme/shop/ModuleStructureTests.java`:
 
 ```java
 package com.acme.shop;
@@ -271,19 +271,19 @@ class ModuleStructureTests {
 }
 ```
 
-Khi code chỉ tham chiếu `catalog.api`, verification phải thành công. Spring Modulith kiểm tra các quy tắc chính:
+When the code references only `catalog.api`, verification should succeed. Spring Modulith checks the core rules:
 
-- Không có chu trình phụ thuộc giữa application module.
-- Module khác chỉ tham chiếu API được công khai của `catalog`.
-- Dependency của `orders` tuân thủ `allowedDependencies`.
+- There are no dependency cycles between application modules.
+- Other modules reference only the exposed API of `catalog`.
+- Dependencies of `orders` comply with `allowedDependencies`.
 
-Nếu test thất bại, đọc toàn bộ `Violations`. Kiểm tra module nguồn, module đích, type nguồn và type đích trước khi sửa code. Không nên mở module thành `OPEN` chỉ để làm cho test vượt qua, vì như vậy sẽ cho phép truy cập rộng vào internal package.
+If the test fails, read all `Violations`. Inspect the source module, target module, source type, and target type before editing code. Do not open a module to `OPEN` just to make the test pass, as doing so grants broad access to internal packages.
 
-## 8. Thử tạo một dependency vi phạm
+## 8. Intentionally Creating a Violating Dependency
 
-Sau khi kiểm tra trường hợp hợp lệ, cố ý tạo một thay đổi để quan sát ranh giới được bảo vệ.
+After verifying the valid case, intentionally make a change to observe the protected boundary in action.
 
-Trong `OrderApplicationService`, thêm import và constructor dependency tham chiếu tới repository nội bộ. Ví dụ phần class sau khi sửa tạm thời:
+In `OrderApplicationService`, add an import and a constructor dependency referencing the internal repository. For example, the temporarily modified class:
 
 ```java
 package com.acme.shop.orders;
@@ -314,64 +314,64 @@ public class OrderApplicationService {
 }
 ```
 
-Vì interface được khai báo `public`, đoạn code có thể biên dịch và Spring có thể inject bean nếu implementation được đăng ký. Tuy nhiên, Spring Modulith sẽ phát hiện `orders` đang truy cập package nội bộ `catalog.internal.persistence`, đồng thời dependency đó không thuộc allowlist `catalog :: catalog-api`.
+Because the interface is declared `public`, the code compiles and Spring can inject the bean if the implementation is registered. However, Spring Modulith detects that `orders` is accessing the internal package `catalog.internal.persistence`, and that this dependency is also not in the `catalog :: catalog-api` allowlist.
 
-Kết quả mong đợi là `ApplicationModules.verify()` ném `Violations`, với thông báo chỉ ra type không được expose hoặc dependency không được phép. Nội dung cụ thể tùy phiên bản và các vi phạm được phát hiện đồng thời.
+The expected result is that `ApplicationModules.verify()` throws `Violations`, with a message pointing out the non-exposed type or disallowed dependency. The exact wording depends on the version and any concurrent violations detected.
 
-Sau khi quan sát kết quả, xóa import và field vi phạm. Chạy lại architecture test để xác nhận trạng thái hợp lệ đã được khôi phục.
+After observing the output, remove the violating import and field. Re-run the architecture test to confirm the valid state is restored.
 
-Điểm cần ghi nhớ: Java compiler kiểm tra visibility của class và member; Spring Modulith kiểm tra visibility ở cấp application module. Một type có thể `public` trong Java nhưng vẫn là internal của module.
+Key takeaway: the Java compiler checks class and member visibility; Spring Modulith checks visibility at the application module level. A type can be `public` in Java while still remaining internal to a module.
 
-## 9. Phân biệt API package và internal package
+## 9. Distinguishing API Packages from Internal Packages
 
-| Đặc điểm | `catalog.api` | `catalog.internal` |
+| Characteristic | `catalog.api` | `catalog.internal` |
 |---|---|---|
-| Có `@NamedInterface` | Có, tên `catalog-api` | Không |
-| Module khác được tham chiếu | Có, nếu dependency được phép | Không |
-| Chứa hợp đồng nghiệp vụ | Có | Không nên |
-| Chứa repository và persistence detail | Không | Có |
-| Được phép thay đổi implementation tự do | Hạn chế bởi hợp đồng công khai | Có thể thay đổi nội bộ nếu không làm hỏng hành vi module |
-| Được Spring tạo bean | Có thể | Có thể |
+| Has `@NamedInterface` | Yes, named `catalog-api` | No |
+| Other modules allowed to reference | Yes, if the dependency is permitted | No |
+| Contains business contracts | Yes | Should not |
+| Contains repositories and persistence details | No | Yes |
+| Free to change implementation | Constrained by the public contract | Can change internally without breaking module behavior |
+| Managed as Spring beans | Possible | Possible |
 
-Không cần đặt mọi class `public` vào API package. Một implementation có thể là package-private nếu các class cộng tác nằm cùng Java package; các type cần được sử dụng từ package khác trong cùng module có thể cần modifier `public`. Dù vậy, package internal vẫn được Spring Modulith bảo vệ khỏi module khác.
+You do not need to put every `public` class in the API package. An implementation can be package-private if collaborating classes sit in the same Java package; types needed across different packages within the same module may require the `public` modifier. Even then, internal packages remain protected from other modules by Spring Modulith.
 
-## 10. Mở rộng bài tập
+## 10. Extending the Exercise
 
-Sau khi hoàn thành phần chính, thử các thay đổi sau:
+After finishing the main part, try the following modifications:
 
-1. **Tạo named interface thứ hai:** thêm `catalog.spi` với `@NamedInterface("catalog-spi")`, rồi đặt một hợp đồng tích hợp riêng trong đó.
-2. **Thu hẹp allowlist:** giữ `orders` chỉ được phụ thuộc `catalog :: catalog-api`; thử import type từ `catalog.spi` và quan sát verification thất bại.
-3. **Thử wildcard:** đổi allowlist thành `catalog :: *` để cho phép mọi named interface của `catalog`, rồi so sánh với `catalog :: **`, vốn bao gồm cả base package API.
-4. **Di chuyển implementation:** chuyển `ProductCatalogService` sang package khác bên trong `catalog`, giữ nguyên `ProductCatalog` và xác nhận module `orders` không cần thay đổi.
-5. **Đổi persistence:** thay `InMemoryProductStore` bằng adapter khác mà không thay public API. Kiểm tra caller vẫn chỉ phụ thuộc `ProductCatalog`.
+1. **Create a second named interface:** add `catalog.spi` with `@NamedInterface("catalog-spi")`, then place a separate integration contract in it.
+2. **Narrow the allowlist:** keep `orders` restricted to `catalog :: catalog-api`; try importing a type from `catalog.spi` and observe verification failing.
+3. **Try wildcards:** change the allowlist to `catalog :: *` to permit all named interfaces of `catalog`, then compare with `catalog :: **`, which also includes the base package API.
+4. **Move the implementation:** move `ProductCatalogService` to another package inside `catalog`, keep `ProductCatalog` unchanged, and confirm the `orders` module needs no changes.
+5. **Swap persistence:** replace `InMemoryProductStore` with another adapter without changing the public API. Verify that callers still depend only on `ProductCatalog`.
 
-Sau mỗi thay đổi, xác định trước kết quả mong đợi rồi chạy lại architecture test. Ghi lại thay đổi nào ảnh hưởng module dependency và thay đổi nào chỉ ảnh hưởng implementation nội bộ.
+Before each change, predict the expected result and then re-run the architecture test. Record which changes affect module dependencies and which only affect internal implementation.
 
-## 11. Bảng xử lý lỗi thường gặp
+## 11. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `orders` không import được `ProductCatalog` | Package API chưa được đánh dấu named interface hoặc tên package sai | Kiểm tra `catalog/api/package-info.java` và package declaration |
-| `verify()` báo dependency không được phép | `allowedDependencies` thiếu hoặc sai tên module/interface | Dùng đúng `catalog :: catalog-api` |
-| `verify()` báo truy cập non-exposed type | Caller import type từ `catalog.internal` | Chuyển caller sang API hoặc thêm một named interface có chủ đích |
-| Import internal vẫn compile nhưng architecture test fail | Java `public` không đồng nghĩa module API | Giữ internal package và sửa dependency của caller |
-| Spring không tạo `ProductCatalogService` | Component scan hoặc bean configuration không bao phủ package | Kiểm tra Spring Boot root package và component scan; không đổi internal thành API để sửa bean scan |
-| Named interface expose quá nhiều type | Package API chứa cả helper hoặc implementation | Chuyển chi tiết triển khai sang internal package |
-| Đổi tên named interface làm test fail | Selector trong `allowedDependencies` vẫn dùng tên cũ | Cập nhật metadata của module tiêu thụ và kiểm tra lại |
+| `orders` cannot import `ProductCatalog` | API package not marked as a named interface or wrong package name | Check `catalog/api/package-info.java` and package declaration |
+| `verify()` reports disallowed dependency | `allowedDependencies` missing or wrong module/interface name | Use exact `catalog :: catalog-api` |
+| `verify()` reports non-exposed type access | Caller imports a type from `catalog.internal` | Switch caller to the API or add an intentional named interface |
+| Internal import compiles but architecture test fails | Java `public` does not equal module API | Keep the internal package and fix the caller's dependency |
+| Spring fails to create `ProductCatalogService` | Component scan or bean configuration does not cover the package | Check the Spring Boot root package and component scan; do not turn internal into API to fix bean scanning |
+| Named interface exposes too many types | API package also contains helpers or implementations | Move implementation details into an internal package |
+| Renaming a named interface breaks tests | Selector in `allowedDependencies` still uses the old name | Update consuming module metadata and re-test |
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-- [ ] `catalog.api` được đánh dấu `@NamedInterface("catalog-api")`.
-- [ ] `ProductCatalog` và `ProductView` nằm trong API package.
-- [ ] `ProductStore`, `ProductRecord` và implementation nằm trong internal package.
-- [ ] `orders` khai báo `allowedDependencies = "catalog :: catalog-api"`.
-- [ ] `OrderApplicationService` chỉ import type từ `catalog.api`.
-- [ ] Architecture test chạy thành công khi dependency hợp lệ.
-- [ ] Đã thử import `ProductStore` từ `orders` và quan sát `Violations`.
-- [ ] Đã xóa dependency vi phạm và chạy lại verification thành công.
-- [ ] Đã giải thích được khác biệt giữa Java visibility và module visibility.
+- [ ] `catalog.api` is annotated with `@NamedInterface("catalog-api")`.
+- [ ] `ProductCatalog` and `ProductView` reside in the API package.
+- [ ] `ProductStore`, `ProductRecord`, and the implementation reside in the internal package.
+- [ ] `orders` declares `allowedDependencies = "catalog :: catalog-api"`.
+- [ ] `OrderApplicationService` only imports types from `catalog.api`.
+- [ ] The architecture test passes when dependencies are valid.
+- [ ] Tried importing `ProductStore` from `orders` and observed `Violations`.
+- [ ] Removed the violating dependency and verified that verification passes again.
+- [ ] Can explain the difference between Java visibility and module visibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Named Interfaces and Explicit Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

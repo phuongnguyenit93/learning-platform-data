@@ -1,217 +1,217 @@
-# Cập nhật gói thất bại trong khi instance vẫn đang được sử dụng
+# Package Update Fails While Instance Is Still in Use
 
-Một service instance có thể vẫn phục vụ ứng dụng trong khi đội vận hành yêu cầu cập nhật gói dịch vụ: nâng phiên bản engine, áp dụng bản vá bảo mật, thay runtime package, cập nhật extension hoặc chuyển sang cấu hình provider mới. Thao tác này phức tạp hơn cập nhật metadata vì tài nguyên đang có consumer, connection, transaction và dữ liệu cần bảo vệ. Nếu provider từ chối update do instance đang được sử dụng, broker cần xác định chính xác điều kiện chặn, giữ nguyên trạng thái hiện tại và hướng dẫn một quy trình nâng cấp an toàn.
+A service instance may still be serving applications when an operations team requests a package update: upgrading an engine version, applying a security patch, replacing a runtime package, updating an extension, or switching to a new provider configuration. This operation is more complex than updating metadata because the resource has active consumers, connections, transactions, and data that must be protected. If the provider rejects the update because the instance is in use, the broker must pinpoint the blocking condition, preserve current state, and guide a safe upgrade workflow.
 
-Trong SPRING_CLOUD_SERVICE_BROKER, cần phân biệt thay đổi service plan theo Open Service Broker API với nâng cấp package/version ở provider. Đổi plan là thay đổi cấu hình dịch vụ được nền tảng yêu cầu qua endpoint update; nâng package là thao tác kỹ thuật có thể xảy ra bên trong provider ngay cả khi plan không đổi. Cả hai có thể cùng xuất hiện trong một workflow, nhưng có precondition, rủi ro và cách rollback khác nhau.
+In `SPRING_CLOUD_SERVICE_BROKER`, it is important to distinguish a service plan change under the Open Service Broker API from a package/version upgrade at the provider. Changing a plan is a service configuration change requested by the platform via the update endpoint; upgrading a package is a technical operation that can occur inside the provider even when the plan does not change. Both may appear in the same workflow, yet they have different preconditions, risks, and rollback options.
 
-## 1. Xác định chính xác loại update đang thất bại
+## 1. Identifying the Exact Type of Update Failing
 
-Trước khi xử lý, hãy xác định request đang yêu cầu thay đổi gì. Từ “package” có thể chỉ nhiều loại artifact khác nhau.
+Before acting, determine what the request is asking to change. The word "package" can refer to several different artifacts.
 
-| Loại thay đổi | Ví dụ | Thành phần chịu trách nhiệm |
+| Change Type | Example | Responsible Component |
 |---|---|---|
-| Service plan update | Chuyển từ plan standard sang plan production | Broker và OSB update workflow |
-| Provider engine upgrade | PostgreSQL 15 lên PostgreSQL 16 | Provider adapter và dịch vụ hạ tầng |
-| Security patch | Cập nhật minor/patch version của database engine | Provider maintenance workflow |
-| Extension/package update | Nâng extension PostgreSQL hoặc plugin Redis | Provider hoặc engine quản lý package |
-| Runtime image update | Thay image của workload do broker quản lý | Provider/container platform |
-| Broker software deployment | Nâng phiên bản chính service broker | Đội triển khai broker; không phải update service instance |
+| Service plan update | Switching from `standard` plan to `production` plan | Broker and OSB update workflow |
+| Provider engine upgrade | PostgreSQL 15 to PostgreSQL 16 | Provider adapter and infrastructure service |
+| Security patch | Updating a minor/patch version of a database engine | Provider maintenance workflow |
+| Extension/package update | Upgrading a PostgreSQL extension or Redis plugin | Provider or package-management engine |
+| Runtime image update | Replacing the image of a broker-managed workload | Provider/container platform |
+| Broker software deployment | Upgrading the service broker itself | Broker deployment team; not a service instance update |
 
-Không nên xử lý tất cả các trường hợp như một PATCH plan. Ví dụ, plan standard có thể vẫn giữ nguyên nhưng provider cần nâng engine để vá CVE. Ngược lại, đổi plan có thể chỉ thay quota hoặc giới hạn mà không cần cài package mới.
+Do not treat all cases as a plan `PATCH`. For instance, the `standard` plan may stay unchanged while the provider needs an engine upgrade to patch a CVE. Conversely, a plan change may only adjust quotas or limits without installing a new package.
 
-## 2. Mô tả triệu chứng và ảnh hưởng
+## 2. Describing Symptoms and Impact
 
-Một số triệu chứng thường gặp:
+Common symptoms include:
 
-- OSB update trả lỗi vì provider báo instance đang có connection hoặc transaction hoạt động.
-- Provider job chuyển sang FAILED do không thể dừng engine hoặc không lấy được maintenance lock.
-- Update chạy quá lâu vì consumer không đóng session.
-- Package mới cài được một phần nhưng service chưa thể khởi động lại.
-- Provider từ chối nâng cấp do thiếu dung lượng, quota hoặc phiên bản nguồn không được hỗ trợ.
-- Instance vẫn trả traffic nhưng broker ghi nhận operation failed.
-- Một số binding tiếp tục kết nối được, một số binding lỗi do endpoint, protocol hoặc authentication thay đổi.
-- Retry PATCH tạo nhiều job nâng cấp hoặc làm trạng thái instance khó xác định.
+- OSB update returns an error because the provider reports the instance has active connections or transactions.
+- The provider job moves to `FAILED` because it cannot stop the engine or acquire a maintenance lock.
+- The update runs too long because consumers do not close sessions.
+- The new package is partially installed, but the service cannot restart yet.
+- The provider rejects the upgrade due to insufficient capacity, quota, or an unsupported source version.
+- The instance still serves traffic while the broker records the operation as failed.
+- Some bindings keep connecting while others fail due to changed endpoints, protocols, or authentication.
+- Retrying `PATCH` spawns multiple upgrade jobs or leaves instance state ambiguous.
 
-Trước khi thay đổi trạng thái, cần ghi lại instance ID, service ID, plan ID, request fingerprint, broker operation ID, provider job ID, provider resource ID, thời điểm lỗi và phiên bản package nguồn/đích. Không đưa password, token hoặc payload nhạy cảm vào ticket/log.
+Before modifying state, record the instance ID, service ID, plan ID, request fingerprint, broker operation ID, provider job ID, provider resource ID, failure timestamp, and source/target package versions. Do not put passwords, tokens, or sensitive payloads into tickets or logs.
 
-## 3. Kiểm tra instance có thực sự đang được sử dụng
+## 3. Verifying Whether the Instance Is Actually in Use
 
-Thông báo “instance is in use” không nhất thiết chỉ có nghĩa ứng dụng đang gửi request. Provider có thể coi nhiều loại hoạt động là consumer đang sử dụng tài nguyên.
+An "instance is in use" message does not always mean an application is actively sending requests. A provider may treat several kinds of activity as active resource usage.
 
-| Dấu hiệu | Cách kiểm tra | Tác động đến update |
+| Indicator | How to Check | Impact on Update |
 |---|---|---|
-| Active client connections | Connection count, session list, pool metrics | Có thể cần drain hoặc chờ session kết thúc |
-| Long-running transaction | Transaction age, lock wait, query duration | Migration/restart có thể bị chặn hoặc gây rollback |
-| Prepared statement/session state | Session metadata theo engine | Restart có thể làm consumer mất trạng thái phiên |
-| Background jobs | Scheduler, replication, backup, vacuum, compaction | Có thể cần đợi job hoàn tất |
-| Active bindings | Binding records và provider principals | Xác định consumer nào cần thông báo hoặc phối hợp |
-| Shared service instance | Danh sách space/app đang dùng cùng instance | Không thể chỉ hỏi một nhóm consumer |
-| Replication/failover | Replica lag, cluster membership, failover state | Upgrade cần thứ tự và quorum phù hợp |
+| Active client connections | Connection count, session list, pool metrics | May require draining or waiting for sessions to finish |
+| Long-running transactions | Transaction age, lock waits, query duration | Migration/restart may be blocked or cause rollbacks |
+| Prepared statements/session state | Engine-specific session metadata | Restart may drop consumer session state |
+| Background jobs | Schedulers, replication, backups, vacuum, compaction | May need to wait for jobs to complete |
+| Active bindings | Binding records and provider principals | Identifies which consumers to notify or coordinate with |
+| Shared service instance | List of spaces/apps using the same instance | Cannot coordinate with only a single consumer group |
+| Replication/failover | Replica lag, cluster membership, failover state | Upgrade requires proper ordering and quorum |
 
-Active binding không đồng nghĩa luôn có connection đang mở. Một ứng dụng có thể đã bind nhưng đang idle; ngược lại, consumer có thể kết nối bằng credential được chia sẻ ngoài binding mà broker không quan sát trực tiếp. Vì vậy cần kết hợp dữ liệu broker với telemetry của provider.
+An active binding does not always mean open connections exist. An application may be bound while idle; conversely, a consumer may connect using credentials shared outside bindings that the broker cannot observe directly. Therefore, combine broker records with provider telemetry.
 
-## 4. Phân biệt binding, connection và dependency
+## 4. Distinguishing Bindings, Connections, and Dependencies
 
-Broker thường lưu binding ID, principal ID và secret reference. Provider lại quan sát connection/session thực tế. Hai góc nhìn này bổ sung cho nhau:
+The broker typically stores binding IDs, principal IDs, and secret references. The provider observes real connections/sessions. These two views complement each other:
 
-- Binding cho biết consumer nào đã được cấp quyền sử dụng service.
-- Connection cho biết client nào đang kết nối tại thời điểm kiểm tra.
-- Transaction/job cho biết workload nào đang thực hiện thao tác có thể bị ảnh hưởng.
-- Dependency map cho biết ứng dụng hoặc dịch vụ nào sẽ bị gián đoạn nếu instance restart.
+- Bindings tell you which consumers have been authorized to use the service.
+- Connections tell you which clients are connected at the time of inspection.
+- Transactions/jobs tell you which workloads are executing operations that could be disrupted.
+- Dependency maps tell you which applications or services will experience downtime if the instance restarts.
 
-Không tự động unbind mọi consumer để làm cho update thành công. Unbind có thể thu hồi credential và khiến ứng dụng mất khả năng kết nối, trong khi nguyên nhân thật chỉ là một transaction dài cần chờ hoàn tất.
+Do not automatically unbind all consumers just to make an update succeed. Unbinding can revoke credentials and break application connectivity when the real cause is simply a long transaction waiting to finish.
 
-## 5. Thu thập bằng chứng trước khi retry
+## 5. Gathering Evidence Before Retrying
 
-Một lần update thất bại cần có đủ dữ liệu để phân loại. Thu thập:
+A failed update needs enough data for classification. Collect:
 
-1. Request OSB: method, endpoint, query, API version và các field đã chuẩn hóa; che dữ liệu nhạy cảm.
-2. Broker operation: ID, state, attempt, request fingerprint và thời điểm bắt đầu/kết thúc.
-3. Provider operation: job ID, raw status, error code và provider request ID.
-4. Instance state: trạng thái broker lưu và trạng thái resource provider quan sát.
-5. Consumer usage: active connections, transaction, binding và maintenance dependencies.
-6. Package metadata: source version, target version, compatibility range và release notes.
-7. Capacity: storage, memory, CPU, quota, replica lag và maintenance lock.
-8. Timeline: thời điểm provider nhận update, bắt đầu maintenance, thất bại và có thể đã áp dụng một phần.
+1. OSB request: method, endpoint, query, API version, and normalized fields; redact sensitive data.
+2. Broker operation: ID, state, attempt count, request fingerprint, and start/end timestamps.
+3. Provider operation: job ID, raw status, error code, and provider request ID.
+4. Instance state: state stored by the broker and resource state observed by the provider.
+5. Consumer usage: active connections, transactions, bindings, and maintenance dependencies.
+6. Package metadata: source version, target version, compatibility range, and release notes.
+7. Capacity: storage, memory, CPU, quota, replica lag, and maintenance locks.
+8. Timeline: when the provider accepted the update, started maintenance, failed, and whether partial changes were applied.
 
-Nếu provider timeout sau khi đã nhận yêu cầu, kết quả là UNKNOWN cho đến khi tra cứu job/resource xác nhận. Không gửi lệnh update mới ngay chỉ vì broker chưa nhận được response.
+If the provider timed out after accepting the request, the outcome is `UNKNOWN` until a job/resource lookup confirms it. Do not send a new update command immediately just because the broker missed the response.
 
-## 6. Kiểm tra khả năng tương thích source và target package
+## 6. Checking Source and Target Package Compatibility
 
-Một update có thể thất bại vì phiên bản nguồn không nằm trong đường nâng cấp được hỗ trợ. Một số provider yêu cầu nâng tuần tự qua phiên bản trung gian hoặc chạy pre-upgrade migration.
+An update can fail because the source version is not on a supported upgrade path. Some providers require stepping through intermediate versions or running pre-upgrade migrations.
 
-Kiểm tra:
+Check:
 
-- Phiên bản engine hiện tại và target có nằm trong ma trận nâng cấp được provider hỗ trợ không.
-- Có cần nâng minor version trước khi nâng major version không.
-- Extension, plugin, driver hoặc stored procedure có tương thích không.
-- Consumer dùng protocol/client version nào.
-- Có thay đổi authentication, TLS, cipher, endpoint hoặc certificate không.
-- Có thay đổi format dữ liệu hoặc system catalog không.
-- Có yêu cầu snapshot/backup trước khi update không.
-- Có thể downgrade package sau khi data format đã được migrate không.
+- Whether current and target engine versions fall within the provider's supported upgrade matrix.
+- Whether a minor version upgrade is needed before a major version upgrade.
+- Whether extensions, plugins, drivers, or stored procedures are compatible.
+- Which protocol/client versions consumers use.
+- Whether authentication, TLS, ciphers, endpoints, or certificates change.
+- Whether data formats or system catalogs change.
+- Whether a snapshot/backup is required before updating.
+- Whether a package can be downgraded after data formats have been migrated.
 
-Không suy luận rằng package version cao hơn luôn tương thích ngược. Major upgrade có thể thay đổi data directory, SQL behavior, wire protocol hoặc extension ABI. Cần kiểm tra release notes và ma trận tương thích của provider/engine trước khi cho phép update.
+Do not assume a higher package version is always backward compatible. A major upgrade can alter data directories, SQL behavior, wire protocols, or extension ABIs. Review provider/engine release notes and compatibility matrices before permitting the update.
 
-## 7. Kiểm tra điều kiện provider đang chặn update
+## 7. Checking the Provider Condition Blocking the Update
 
-Provider thường trả một mã lỗi hoặc precondition cụ thể. Hãy phân loại thay vì chỉ lưu một thông báo chung “instance in use”.
+Providers typically return a specific error code or precondition. Classify it instead of merely storing a generic "instance in use" message.
 
-| Nhóm lỗi | Dấu hiệu | Hướng xử lý |
+| Error Category | Symptom | Handling |
 |---|---|---|
-| Active connection | Provider yêu cầu không còn session | Xác định client, lên lịch drain hoặc dùng rolling upgrade nếu hỗ trợ |
-| Active transaction/lock | Có transaction dài hoặc DDL lock | Tìm owner, xác nhận an toàn rồi chờ hoặc xử lý transaction theo runbook |
-| Maintenance already running | Có operation khác đang chiếm maintenance lock | Theo dõi operation hiện tại; không khởi chạy job thứ hai |
-| Unsupported source version | Phiên bản hiện tại không thể nâng trực tiếp | Nâng theo các bước trung gian được hỗ trợ |
-| Insufficient capacity | Thiếu disk, memory, quota hoặc replica | Tăng capacity hoặc giải phóng tài nguyên an toàn |
-| Backup prerequisite | Chưa có snapshot/backup hợp lệ | Tạo và xác minh backup trước khi tiếp tục |
-| Replication lag | Replica chưa đồng bộ | Đợi lag về ngưỡng an toàn hoặc xử lý replication theo provider |
-| Extension incompatibility | Package phụ thuộc không tương thích | Cập nhật extension theo thứ tự hoặc giữ package hiện tại |
-| Permission denied | Provider account thiếu quyền maintenance | Sửa role/service account theo least privilege |
-| Provider transient failure | 429, 5xx hoặc timeout | Retry theo backoff sau khi kiểm tra side effect |
+| Active connection | Provider requires zero sessions | Identify clients, schedule drain, or use rolling upgrade if supported |
+| Active transaction/lock | Long transaction or DDL lock exists | Find owner, confirm safety, then wait or handle per runbook |
+| Maintenance already running | Another operation holds the maintenance lock | Track the active operation; do not launch a second job |
+| Unsupported source version | Current version cannot upgrade directly | Upgrade via supported intermediate steps |
+| Insufficient capacity | Insufficient disk, memory, quota, or replicas | Increase capacity or safely free resources |
+| Backup prerequisite | No valid snapshot/backup exists | Create and verify backup before proceeding |
+| Replication lag | Replicas out of sync | Wait for lag to drop below safe threshold or handle per provider |
+| Extension incompatibility | Dependent package incompatible | Update extensions in order or hold current package |
+| Permission denied | Provider account lacks maintenance permissions | Fix role/service account following least privilege |
+| Provider transient failure | 429, 5xx, or timeout | Retry with backoff after checking side effects |
 
-Lưu raw provider code trong trường nội bộ có kiểm soát để chẩn đoán; trả description an toàn và ổn định cho nền tảng OSB. Không trả nguyên stack trace hoặc thông tin account nhạy cảm.
+Store raw provider codes in a controlled internal field for diagnostics; return a safe, stable `description` to the OSB platform. Never expose raw stack traces or sensitive account details.
 
-## 8. Kiểm tra OSB update request và capability
+## 8. Checking the OSB Update Request and Capabilities
 
-OSB API dùng PATCH service instance để yêu cầu update. Broker cần kiểm tra service ID, plan ID nếu được thay đổi, parameters, context và previous_values theo request contract. Request có thể yêu cầu xử lý bất đồng bộ bằng accepts_incomplete=true.
+The OSB API uses `PATCH` service instance to request an update. The broker must inspect `service_id`, `plan_id` if changed, `parameters`, `context`, and `previous_values` per the request contract. Requests may ask for asynchronous processing with `accepts_incomplete=true`.
 
-Trước khi gọi provider:
+Before calling the provider:
 
-- Xác minh service instance tồn tại và thuộc đúng tenant/owner context.
-- Xác minh service/plan hỗ trợ loại update được yêu cầu.
-- Kiểm tra capability plan_updateable khi thay đổi plan theo catalog contract.
-- Validate parameters theo schema của plan đích.
-- Dùng previous_values như thông tin trạng thái trước đó để kiểm tra transition khi được gửi.
-- Kiểm tra instance không ở trạng thái provisioning, deprovisioning, deleting hoặc một update khác.
-- Kiểm tra maintenance/package target có nằm trong policy cho phép.
+- Verify the service instance exists and belongs to the right tenant/owner context.
+- Verify the service/plan supports the requested update type.
+- Check the `plan_updateable` capability when changing plans per the catalog contract.
+- Validate `parameters` against the target plan's schema.
+- Use `previous_values` as prior state info to validate transitions when sent.
+- Verify the instance is not in `provisioning`, `deprovisioning`, `deleting`, or another `update`.
+- Verify the maintenance/package target complies with allowed policy.
 
-Không coi plan_updateable là bằng chứng rằng mọi package upgrade đều được phép. Capability này liên quan đến việc cập nhật plan theo OSB; provider package upgrade có thể là maintenance workflow riêng được broker công bố và kiểm soát theo policy.
+Do not treat `plan_updateable` as proof that every package upgrade is allowed. That capability relates to OSB plan updates; provider package upgrades may be a separate maintenance workflow published and policy-controlled by the broker.
 
-## 9. Phân biệt đổi plan và nâng package trong OSB
+## 9. Distinguishing Plan Changes from Package Upgrades in OSB
 
-Hai hoạt động có thể cùng dùng logic update nội bộ nhưng không nên nhập nhằng:
+Both activities may share internal update logic, yet they must not be conflated:
 
-| Đặc điểm | Đổi service plan | Nâng package/provider version |
+| Characteristic | Service Plan Update | Package/Provider Version Upgrade |
 |---|---|---|
-| Mục tiêu | Thay quota, tier, feature hoặc SLA | Thay phiên bản engine/runtime/extension |
-| Nguồn yêu cầu | Nền tảng gọi OSB PATCH | Operator, maintenance policy hoặc workflow update được broker hỗ trợ |
-| Kiểm tra chính | plan_updateable, plan schema, transition rules | Compatibility, backup, maintenance window, active workload |
-| Side effect | Thay cấu hình/quota; có thể cần resize | Có thể restart, migrate data hoặc failover |
-| Rollback | Có thể chuyển về plan cũ nếu provider cho phép | Có thể không downgrade được sau data migration |
-| Kết quả | Instance có plan mới | Instance chạy package version mới đã xác minh |
+| Goal | Change quota, tier, features, or SLA | Change engine/runtime/extension version |
+| Request source | Platform calls OSB `PATCH` | Operator, maintenance policy, or broker-supported update workflow |
+| Primary checks | `plan_updateable`, plan schema, transition rules | Compatibility, backup, maintenance window, active workload |
+| Side effects | Config/quota changes; may require resize | May restart, migrate data, or fail over |
+| Rollback | Can revert to old plan if provider allows | May not be downgradable after data migration |
+| Outcome | Instance runs on the new plan | Instance runs the verified new package version |
 
-Nếu broker dùng OSB PATCH để thực hiện package upgrade theo maintenance_info hoặc parameters được định nghĩa, phải lưu target version và request context rõ ràng. Nếu package upgrade là tác vụ operator riêng, không giả mạo nó thành plan change hoặc tự tạo một request OSB từ dữ liệu không có authorization.
+If the broker uses OSB `PATCH` to perform package upgrades via `maintenance_info` or defined `parameters`, record the target version and request context explicitly. If package upgrades are separate operator tasks, do not disguise them as plan changes or synthesize an OSB request from unauthorized data.
 
-## 10. Khi instance đang có workload, chọn chiến lược nâng cấp nào?
+## 10. Choosing an Upgrade Strategy When the Instance Has Active Workloads
 
-Không phải mọi package update đều yêu cầu dừng toàn bộ consumer. Tùy khả năng provider, có thể chọn:
+Not every package update requires stopping all consumers. Depending on provider capabilities, you can choose:
 
-| Chiến lược | Cách hoạt động | Khi phù hợp |
+| Strategy | How It Works | When Appropriate |
 |---|---|---|
-| In-place maintenance | Dừng/khởi động lại cùng instance để cập nhật package | Provider chỉ hỗ trợ một node hoặc workload chấp nhận downtime |
-| Rolling upgrade | Nâng từng node/replica trong cluster | Có replication và topology hỗ trợ chuyển traffic |
-| Blue-green replacement | Tạo instance/package mới, đồng bộ dữ liệu, chuyển endpoint rồi bỏ bản cũ | Cần giảm rủi ro và có thể chuyển traffic |
-| Online patch | Cập nhật thành phần không yêu cầu restart toàn bộ | Provider/engine hỗ trợ rõ ràng |
-| Deferred maintenance | Đánh dấu pending và chờ maintenance window | Workload đang bận hoặc khách hàng chọn lịch |
+| In-place maintenance | Stops/restarts the same instance to update the package | Provider supports single node only or workload tolerates downtime |
+| Rolling upgrade | Upgrades one node/replica at a time in a cluster | Replication and topology support traffic shifting |
+| Blue-green replacement | Creates new instance/package, syncs data, switches endpoints, retires old | Need minimal risk and traffic cutover is feasible |
+| Online patch | Updates components without requiring a full restart | Explicitly supported by provider/engine |
+| Deferred maintenance | Marks pending and waits for maintenance window | Workload is busy or customer selects a schedule |
 
-Broker không nên tự chọn chiến lược chỉ dựa trên số connection hiện tại. Cần biết provider có hỗ trợ rolling/online upgrade hay không, dữ liệu có thể migrate không và consumer có thể reconnect/retry không.
+The broker should not pick a strategy based solely on current connection counts. It must know whether the provider supports rolling/online upgrades, whether data can be migrated, and whether consumers can reconnect/retry.
 
-## 11. Quy trình drain consumer an toàn
+## 11. Safe Consumer Drain Procedure
 
-Nếu provider yêu cầu không còn session, cần có kế hoạch drain:
+If the provider requires zero active sessions, follow a drain plan:
 
-1. Xác định tất cả binding/consumer có thể truy cập instance.
-2. Thông báo maintenance window và thời gian dự kiến.
-3. Kiểm tra ứng dụng hỗ trợ retry kết nối, graceful close và connection pool refresh.
-4. Dừng nhận workload mới ở consumer hoặc chuyển traffic sang instance/replica khác.
-5. Chờ request và transaction đang chạy hoàn tất.
-6. Xác minh connection count giảm về ngưỡng provider yêu cầu.
-7. Thực hiện update trong thời gian maintenance đã thống nhất.
-8. Xác minh service endpoint, health và package version.
-9. Cho consumer reconnect từng nhóm và theo dõi lỗi.
-10. Khôi phục traffic đầy đủ sau khi kiểm tra thành công.
+1. Identify all bindings/consumers that can access the instance.
+2. Announce the maintenance window and expected duration.
+3. Verify applications support connection retries, graceful close, and connection pool refresh.
+4. Stop accepting new workload at consumers or shift traffic to another instance/replica.
+5. Wait for in-flight requests and transactions to finish.
+6. Confirm connection count drops below the provider's required threshold.
+7. Execute the update within the agreed maintenance window.
+8. Verify service endpoints, health, and package version.
+9. Allow consumers to reconnect in batches and monitor errors.
+10. Restore full traffic after verification succeeds.
 
-Không tự kill session hoặc terminate transaction nếu chưa hiểu tác động. Một transaction có thể đang commit dữ liệu quan trọng; chấm dứt cưỡng bức có thể gây rollback, retry hoặc lỗi ứng dụng.
+Do not blindly kill sessions or terminate transactions without understanding the impact. A transaction may be committing critical data; forced termination can trigger rollbacks, retries, or application failures.
 
-## 12. Maintenance window và điều phối nhiều consumer
+## 12. Maintenance Windows and Multi-Consumer Coordination
 
-Nếu instance được dùng bởi nhiều ứng dụng hoặc nhiều space, một consumer có thể sẵn sàng nhưng consumer khác vẫn đang xử lý. Broker cần một maintenance policy có owner, thời gian và trạng thái rõ ràng.
+If an instance is shared across multiple applications or spaces, one consumer may be ready while another is still busy. The broker needs a maintenance policy with clear owners, timing, and state.
 
-Thông tin nên theo dõi:
+Information to track:
 
-- Maintenance request ID và target package version.
-- Người/actor yêu cầu và phạm vi tenant.
-- Danh sách consumer/binding bị ảnh hưởng.
-- Maintenance window đã lên lịch.
-- Thời gian drain bắt đầu và deadline.
-- Trạng thái provider job và từng bước rollout.
-- Kết quả verification và thời điểm mở traffic lại.
+- Maintenance request ID and target package version.
+- Requesting actor and tenant scope.
+- List of affected consumers/bindings.
+- Scheduled maintenance window.
+- Drain start time and deadline.
+- Provider job status and rollout steps.
+- Verification outcome and traffic restoration timestamp.
 
-Nếu consumer không thể dừng trong cửa sổ đã chọn, cần quyết định hoãn, chuyển sang chiến lược rolling hoặc yêu cầu chủ sở hữu chấp nhận downtime. Không âm thầm tiếp tục update phá vỡ SLA của consumer.
+If a consumer cannot stop within the chosen window, decide whether to defer, switch to a rolling strategy, or obtain owner sign-off for downtime. Never silently proceed with an update that breaks a consumer's SLA.
 
-## 13. Xử lý update bất đồng bộ
+## 13. Handling Asynchronous Updates
 
-Package upgrade có thể kéo dài vì backup, migration, restart, failover và kiểm tra dữ liệu. Nếu thao tác được thực hiện qua OSB PATCH và nền tảng gửi accepts_incomplete=true, broker có thể trả 202 Accepted cùng operation ID sau khi đã lưu operation bền vững.
+Package upgrades can take significant time due to backups, migrations, restarts, failovers, and data verification. If performed via OSB `PATCH` and the platform sends `accepts_incomplete=true`, the broker can return `202 Accepted` with an operation ID after durably persisting the operation.
 
-Luồng điển hình:
+Typical flow:
 
-1. Nhận PATCH và xác thực request.
-2. Tạo operation record cùng request fingerprint và target package version.
-3. Kiểm tra instance/plan/capability và maintenance policy.
-4. Lưu trạng thái ACCEPTED/QUEUED trước khi trả 202.
-5. Worker kiểm tra consumer usage và provider preconditions.
-6. Gọi provider update với idempotency key.
-7. Lưu provider job ID và poll/callback.
-8. Khi provider báo hoàn tất, xác minh package version, health, replication và data state.
-9. Chuyển operation thành SUCCEEDED hoặc FAILED.
-10. Trả trạng thái qua last_operation.
+1. Receive `PATCH` and authenticate the request.
+2. Create the operation record with request fingerprint and target package version.
+3. Validate instance/plan/capabilities and maintenance policy.
+4. Persist `ACCEPTED`/`QUEUED` state before returning 202.
+5. Worker checks consumer usage and provider preconditions.
+6. Call provider update with an idempotency key.
+7. Save the provider job ID and poll/handle callbacks.
+8. When the provider reports completion, verify package version, health, replication, and data state.
+9. Transition the operation to `SUCCEEDED` or `FAILED`.
+10. Report status via `last_operation`.
 
-Nếu broker chỉ có thể xử lý async nhưng request không chấp nhận async, phải trả lỗi OSB phù hợp, thường là 422 với error AsyncRequired. Không trả 202 trước khi operation đã được lưu bền vững.
+If the broker can only process asynchronously while the request does not accept async, return the appropriate OSB error, typically `422` with error `AsyncRequired`. Do not return 202 before the operation is durably saved.
 
-## 14. Theo dõi state machine của update
+## 14. Tracking the Update State Machine
 
-Một state machine nội bộ giúp phân biệt lỗi precondition với lỗi trong lúc nâng cấp:
+An internal state machine helps distinguish precondition blocks from failures during the upgrade itself:
 
 ~~~mermaid
 stateDiagram-v2
@@ -230,102 +230,102 @@ stateDiagram-v2
     VALIDATING --> FAILED: permanent precondition failure
 ~~~
 
-State machine này là mô hình nội bộ gợi ý. OSB last_operation chỉ công bố các trạng thái giao thức như in progress, succeeded hoặc failed; không trả trực tiếp BLOCKED_IN_USE hay UPGRADING nếu đó không phải giá trị OSB hợp lệ. Description có thể giải thích rằng operation đang chờ maintenance window hoặc consumer drain.
+This state machine is a suggested internal model. OSB `last_operation` only publishes protocol states such as `in progress`, `succeeded`, or `failed`; do not return `BLOCKED_IN_USE` or `UPGRADING` directly if they are not valid OSB values. The `description` can explain that the operation is waiting for a maintenance window or consumer drain.
 
-Không để operation ở in progress vô thời hạn. Cần deadline, alert và chính sách kết luận khi provider job không còn truy vấn được.
+Do not leave operations `in progress` indefinitely. Establish deadlines, alerts, and a conclusion policy when a provider job can no longer be queried.
 
-## 15. Đọc và phân loại lỗi provider
+## 15. Reading and Classifying Provider Errors
 
-Khi provider update thất bại, hãy lưu:
+When a provider update fails, record:
 
-- Provider job ID và raw provider state.
-- Error code ổn định của provider.
-- Step thất bại: precheck, backup, package install, restart, migration, failover hay verification.
-- Package source/target version.
-- Resource health trước và sau lỗi.
-- Operation có side effect một phần hay chưa.
-- Provider có hỗ trợ retry, resume, rollback hoặc cancel không.
+- Provider job ID and raw provider state.
+- Stable provider error code.
+- Failed step: precheck, backup, package install, restart, migration, failover, or verification.
+- Source/target package versions.
+- Resource health before and after the error.
+- Whether the operation produced partial side effects.
+- Whether the provider supports retry, resume, rollback, or cancel.
 
-Ví dụ mapping lỗi nội bộ:
+Example internal error mapping:
 
-| Provider error | Broker classification | Hành động |
+| Provider Error | Broker Classification | Action |
 |---|---|---|
-| ACTIVE_SESSIONS | BLOCKED_IN_USE | Drain hoặc lên lịch lại |
-| TRANSACTION_TIMEOUT | RETRYABLE_AFTER_DRAIN | Kiểm tra transaction owner |
-| VERSION_PATH_UNSUPPORTED | PERMANENT_PRECONDITION | Chọn đường nâng cấp trung gian |
-| DISK_CAPACITY_LOW | CAPACITY_BLOCKED | Tăng dung lượng hoặc giải phóng an toàn |
-| BACKUP_FAILED | SAFE_TO_RETRY_AFTER_REPAIR | Không bắt đầu package migration |
-| PACKAGE_INSTALL_FAILED | PARTIAL_UPDATE_UNKNOWN | Kiểm tra package/resource state |
-| RESTART_TIMEOUT | RECOVERING | Xác minh process và health provider |
-| DATA_MIGRATION_FAILED | RECOVERY_REQUIRED | Dừng rollout và đánh giá backup/restore |
-| RATE_LIMITED | TRANSIENT | Backoff và tôn trọng Retry-After |
+| `ACTIVE_SESSIONS` | `BLOCKED_IN_USE` | Drain or reschedule |
+| `TRANSACTION_TIMEOUT` | `RETRYABLE_AFTER_DRAIN` | Identify transaction owner |
+| `VERSION_PATH_UNSUPPORTED` | `PERMANENT_PRECONDITION` | Choose intermediate upgrade path |
+| `DISK_CAPACITY_LOW` | `CAPACITY_BLOCKED` | Increase capacity or safely free space |
+| `BACKUP_FAILED` | `SAFE_TO_RETRY_AFTER_REPAIR` | Do not start package migration |
+| `PACKAGE_INSTALL_FAILED` | `PARTIAL_UPDATE_UNKNOWN` | Inspect package/resource state |
+| `RESTART_TIMEOUT` | `RECOVERING` | Verify provider process and health |
+| `DATA_MIGRATION_FAILED` | `RECOVERY_REQUIRED` | Halt rollout and evaluate backup/restore |
+| `RATE_LIMITED` | `TRANSIENT` | Back off and respect `Retry-After` |
 
-Không chuyển mọi provider error thành cùng một exception 500. Broker cần phân loại lỗi có thể retry, lỗi chờ điều kiện, lỗi cấu hình vĩnh viễn và lỗi có thể đã thay đổi tài nguyên.
+Do not collapse every provider error into the same 500 exception. The broker must separate retryable errors, precondition waits, permanent config errors, and errors that may have altered resources.
 
-## 16. Nếu package đã được cài một phần
+## 16. If the Package Was Partially Installed
 
-Đây là tình huống rủi ro cao. Provider có thể đã:
+This is a high-risk situation. The provider may have:
 
-- Tải package mới nhưng chưa kích hoạt.
-- Thay binary nhưng chưa restart engine.
-- Restart một replica trong cluster nhưng replica khác chưa nâng.
-- Chạy schema/data migration một phần.
-- Chuyển primary sang node mới nhưng health check chưa ổn định.
+- Downloaded the new package without activating it.
+- Replaced binaries without restarting the engine.
+- Restarted one cluster replica while others remain un-upgraded.
+- Run schema/data migrations partway through.
+- Failed over primary to a new node whose health checks are still unstable.
 
-Khi đó, broker không nên ghi nhận instance vẫn hoàn toàn ở phiên bản cũ hoặc đã hoàn toàn ở phiên bản mới nếu chưa xác minh. Đánh dấu trạng thái nội bộ cần recovery/reconciliation, ngăn một update mới cạnh tranh và truy vấn provider theo từng node/step.
+In that case, the broker must not record the instance as still wholly on the old version or fully on the new version without verification. Mark internal state as needing recovery/reconciliation, block competing updates, and query the provider per node/step.
 
-Nếu provider hỗ trợ resume job, tiếp tục cùng job theo idempotency key. Nếu provider không hỗ trợ, dùng runbook recovery của provider. Không tự chạy lại package installer hoặc migration script nếu không biết bước trước đã commit đến đâu.
+If the provider supports resuming the job, continue the same job using the idempotency key. If not, follow the provider's recovery runbook. Do not re-run package installers or migration scripts blindly without knowing how far the previous step committed.
 
-## 17. Rollback và forward recovery
+## 17. Rollback and Forward Recovery
 
-Rollback package không phải lúc nào cũng an toàn. Một số engine không hỗ trợ downgrade sau khi data directory hoặc catalog đã được migrate. Vì vậy cần phân biệt:
+Package rollback is not always safe. Some engines do not support downgrading after data directories or catalogs have been migrated. Therefore distinguish:
 
-- **Rollback application/client:** quay consumer về phiên bản driver hoặc application trước.
-- **Rollback package:** cài lại engine/package cũ; chỉ làm nếu provider hỗ trợ và dữ liệu tương thích.
-- **Restore from backup:** phục hồi dữ liệu từ snapshot/PITR; có thể mất các thay đổi sau thời điểm backup.
-- **Forward recovery:** sửa lỗi ở phiên bản hiện tại, tiếp tục migration hoặc hoàn tất rollout.
+- **Application/client rollback:** revert consumers to a prior driver or application version.
+- **Package rollback:** reinstall the old engine/package; do this only if the provider supports it and data is compatible.
+- **Restore from backup:** restore data from a snapshot/PITR; may lose changes made after the backup timestamp.
+- **Forward recovery:** fix the error on the current version, resume migration, or complete the rollout.
 
-Trước khi update, xác định phương án phục hồi và kiểm tra backup có thể restore. Với migration không thể đảo ngược, ưu tiên forward recovery theo hướng dẫn provider thay vì cố downgrade.
+Before updating, identify the recovery plan and test that backups are restorable. For irreversible migrations, prefer forward recovery per provider guidance rather than attempting a downgrade.
 
-Nếu provider update đã làm thay đổi dữ liệu, không dùng snapshot cũ một cách tự động vì có thể mất giao dịch hợp lệ phát sinh trong thời gian giữa backup và restore. Quyết định restore cần có owner, RPO/RTO và đánh giá mất dữ liệu rõ ràng.
+If a provider update already modified data, do not automatically restore an old snapshot, as valid transactions committed between backup and restore could be lost. Restore decisions require clear ownership, RPO/RTO targets, and data-loss assessment.
 
-## 18. Giữ broker state nhất quán với provider state
+## 18. Keeping Broker State Consistent with Provider State
 
-Broker cần lưu desired package version và observed package version riêng:
+The broker should track `desired_package_version` and `observed_package_version` separately:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| desired_package_version | Phiên bản mà operation yêu cầu |
-| observed_package_version | Phiên bản provider xác nhận đang chạy |
-| operation_id | OSB update operation |
-| provider_job_id | Job provider thực hiện nâng cấp |
-| update_phase | Bước hiện tại của workflow |
-| maintenance_window | Cửa sổ bảo trì đã chọn |
-| last_verified_at | Thời điểm kiểm tra version/health gần nhất |
-| recovery_state | Trạng thái xử lý khi có lỗi một phần |
+| `desired_package_version` | Version requested by the operation |
+| `observed_package_version` | Version confirmed running by the provider |
+| `operation_id` | OSB update operation |
+| `provider_job_id` | Provider job executing the upgrade |
+| `update_phase` | Current workflow step |
+| `maintenance_window` | Selected maintenance window |
+| `last_verified_at` | Timestamp of latest version/health check |
+| `recovery_state` | Handling status when a partial failure occurs |
 
-Không cập nhật observed_package_version chỉ dựa trên request đã được gửi. Chỉ cập nhật sau khi provider xác nhận và broker verify instance thực sự chạy target version. Nếu broker restart giữa chừng, worker mới đọc desired version và provider job ID để tiếp tục.
+Do not update `observed_package_version` solely because a request was sent. Update it only after the provider confirms and the broker verifies the instance actually runs the target version. If the broker restarts mid-flight, the new worker reads the desired version and provider job ID to continue.
 
-## 19. Reconciliation sau lỗi hoặc restart
+## 19. Reconciliation After Errors or Restarts
 
-Reconciliation so sánh trạng thái broker với tài nguyên thật:
+Reconciliation compares broker state against the real resource:
 
-1. Đọc operation chưa terminal và desired package version.
-2. Truy vấn provider job bằng provider job ID.
-3. Truy vấn instance/package version thực tế.
-4. Kiểm tra cluster health, replica status, connection acceptance và migration state.
-5. So sánh với target version và provider maintenance state.
-6. Nếu job vẫn chạy, tiếp tục polling.
-7. Nếu job thất bại trước khi có side effect, cho phép retry theo policy.
-8. Nếu package đã thay đổi một phần, chuyển recovery workflow và ngăn update trùng.
-9. Nếu provider đã hoàn tất nhưng broker chưa commit, hoàn tất operation dựa trên bằng chứng provider.
-10. Ghi audit và metric cho kết quả reconciliation.
+1. Read non-terminal operations and `desired_package_version`.
+2. Query the provider job using `provider_job_id`.
+3. Query the actual instance/package version.
+4. Check cluster health, replica status, connection acceptance, and migration state.
+5. Compare against the target version and provider maintenance state.
+6. If the job is still running, keep polling.
+7. If the job failed prior to side effects, allow retry per policy.
+8. If the package changed partially, switch to the recovery workflow and block duplicate updates.
+9. If the provider finished while the broker failed to commit, complete the operation based on provider evidence.
+10. Record audit logs and metrics for the reconciliation outcome.
 
-Không dùng trạng thái database broker làm bằng chứng duy nhất khi provider đã báo lỗi hoặc process từng bị crash. Provider resource state là nguồn quan sát cần thiết để xác định side effect thật.
+Do not rely on broker database state as sole proof when the provider reported an error or a process crashed. Provider resource state is the authoritative observation needed to confirm real side effects.
 
-## 20. Ví dụ kiểm tra precondition trong Spring
+## 20. Precondition Check Example in Spring
 
-Tách việc kiểm tra sử dụng instance khỏi controller OSB:
+Separate instance usage inspection from the OSB controller:
 
 ~~~java
 public Mono<UpdateDecision> validatePackageUpdate(
@@ -356,11 +356,11 @@ public Mono<UpdateDecision> validatePackageUpdate(
 }
 ~~~
 
-Đây là pseudocode minh họa. Các ngưỡng connection và điều kiện transaction phải đến từ provider capability hoặc policy đã được xác định, không tự đặt một giá trị chung cho mọi engine. Việc kiểm tra precondition cần có thời điểm hiệu lực; usage có thể thay đổi ngay sau khi kiểm tra, vì vậy provider vẫn phải thực hiện validation cuối cùng khi bắt đầu update.
+This is illustrative pseudocode. Connection thresholds and transaction criteria must come from provider capabilities or defined policies rather than hardcoding one threshold across all engines. Precondition checks are point-in-time; usage can change right after the check, so the provider must still perform final validation when starting the update.
 
-## 21. Ví dụ xử lý update async
+## 21. Asynchronous Update Handling Example
 
-Application service có thể tạo operation trước rồi để worker chạy:
+The application service can create the operation first and let the worker run it:
 
 ~~~java
 public Mono<UpdateResult> requestUpdate(UpdateCommand command) {
@@ -377,9 +377,9 @@ public Mono<UpdateResult> requestUpdate(UpdateCommand command) {
 }
 ~~~
 
-Đoạn code chỉ minh họa việc tạo/tra cứu operation; implementation cần unique constraint hoặc lock để hai request đồng thời không tạo hai update. OSB adapter chỉ trả 202 sau khi transaction ghi operation đã commit và request thực sự chấp nhận async.
+This snippet only illustrates creating/looking up an operation; a real implementation needs a unique constraint or lock so two concurrent requests do not create two updates. The OSB adapter returns 202 only after the operation-writing transaction commits and the request actually accepts async.
 
-Worker thực hiện:
+Worker execution:
 
 ~~~java
 public Mono<Void> executePackageUpdate(UpdateOperation operation) {
@@ -398,94 +398,94 @@ public Mono<Void> executePackageUpdate(UpdateOperation operation) {
 }
 ~~~
 
-Trong thực tế, cần xử lý timeout sau provider accept, retry, lease, callback, error classification và recovery khi provider job đã tồn tại. Không giữ transaction database trong suốt thời gian poll provider.
+In practice, handle timeouts after provider acceptance, retries, leases, callbacks, error classification, and recovery when a provider job already exists. Never keep a database transaction open while polling the provider.
 
-## 22. Trả trạng thái OSB đúng với kết quả update
+## 22. Returning the Right OSB Status for the Update Result
 
-Nếu update chạy đồng bộ và hoàn tất, broker trả response update thành công theo OSB. Nếu được chấp nhận bất đồng bộ, trả 202 cùng operation ID. Nền tảng truy vấn last_operation; endpoint này trả HTTP 200 với state in progress, succeeded hoặc failed.
+If the update runs synchronously and completes, the broker returns a successful OSB update response. If accepted asynchronously, return 202 with an operation ID. The platform polls `last_operation`; this endpoint returns HTTP 200 with state `in progress`, `succeeded`, or `failed`.
 
-Một provider error do instance đang được sử dụng có thể được xử lý theo hai cách:
+A provider error caused by the instance being in use can be handled in two ways:
 
-- Nếu điều kiện có thể tự hết và broker có thể tiếp tục theo policy, giữ operation async ở in progress, mô tả rằng đang chờ consumer drain/maintenance window.
-- Nếu request không thể thực hiện và không có cơ chế chờ/retry được chấp nhận, kết thúc operation failed với description an toàn và hướng dẫn cụ thể.
+- If the condition can clear on its own and policy allows waiting, keep the async operation `in progress` and describe that it is waiting for consumer drain/maintenance window.
+- If the request cannot proceed and no waiting/retry mechanism is acceptable, end the operation as `failed` with a safe description and actionable guidance.
 
-Không để operation ở in progress vô hạn chỉ vì có connection hoạt động. Cần deadline, cancellation/recovery policy và cảnh báo. Không trả succeeded khi provider chỉ mới tiếp nhận update hoặc package chưa được xác minh.
+Do not leave an operation `in progress` forever just because active connections exist. Enforce deadlines, cancellation/recovery policies, and alerts. Do not return `succeeded` when the provider only accepted the update or the package has not been verified.
 
-## 23. Những việc không nên làm khi update thất bại
+## 23. Things to Avoid When an Update Fails
 
-- Không retry PATCH liên tục khi chưa biết provider job cũ đã tạo side effect hay chưa.
-- Không xóa binding chỉ để giảm active connection count.
-- Không terminate transaction hoặc session mà không đánh giá tác động dữ liệu.
-- Không cập nhật observed package version trước khi provider xác nhận.
-- Không đánh dấu operation failed nếu provider vẫn đang thực hiện job mà broker chưa truy vấn được.
-- Không rollback major engine package nếu provider không hỗ trợ downgrade.
-- Không restore backup mà chưa xác định RPO và lượng dữ liệu có thể mất.
-- Không mở maintenance window đồng thời cho nhiều update trên cùng instance.
-- Không bỏ qua consumer ở shared space hoặc credential được sử dụng ngoài binding đã biết.
-- Không log password, token, raw provider response chứa secret hoặc connection string đầy đủ.
+- Do not retry `PATCH` repeatedly before knowing whether the previous provider job caused side effects.
+- Do not delete bindings just to lower the active connection count.
+- Do not terminate transactions or sessions without evaluating data impact.
+- Do not update the observed package version before provider confirmation.
+- Do not mark an operation `failed` if the provider is still executing a job the broker has not queried yet.
+- Do not roll back a major engine package if the provider does not support downgrades.
+- Do not restore a backup without confirming RPO and acceptable data loss.
+- Do not open concurrent maintenance windows for multiple updates on the same instance.
+- Do not overlook consumers in shared spaces or credentials used outside known bindings.
+- Do not log passwords, tokens, raw provider responses containing secrets, or full connection strings.
 
-## 24. Runbook chẩn đoán theo thứ tự
+## 24. Ordered Troubleshooting Runbook
 
-| Bước | Hành động | Kết quả cần đạt |
+| Step | Action | Expected Outcome |
 |---|---|---|
-| 1. Identify | Xác định loại update, instance, source/target version | Không nhầm plan update với package upgrade |
-| 2. Freeze duplicate | Chặn operation update cạnh tranh cho instance | Không tạo nhiều provider jobs |
-| 3. Capture evidence | Lưu broker/provider operation IDs, error code và timeline | Có thể truy vết cùng một workflow |
-| 4. Inspect usage | Kiểm tra binding, active connection, transaction và jobs | Biết chính xác điều kiện đang chặn |
-| 5. Validate target | Kiểm tra compatibility, backup, capacity và version path | Biết update có thể tiếp tục an toàn không |
-| 6. Choose window | Drain consumer hoặc chọn rolling/online/deferred strategy | Có kế hoạch giảm ảnh hưởng |
-| 7. Resume/repair | Tiếp tục job, sửa precondition hoặc recovery theo provider | Không lặp side effect mù quáng |
-| 8. Verify | Kiểm tra version, health, replication và consumer reconnect | Xác nhận service thực sự hoạt động |
-| 9. Reconcile | Cập nhật broker observed state và terminal operation | Broker/provider state nhất quán |
-| 10. Close incident | Ghi nguyên nhân, thời gian gián đoạn và hành động phòng ngừa | Có dữ liệu cải thiện quy trình |
+| 1. Identify | Identify update type, instance, source/target version | Do not confuse plan updates with package upgrades |
+| 2. Freeze duplicate | Block competing update operations on the instance | Avoid spawning multiple provider jobs |
+| 3. Capture evidence | Save broker/provider operation IDs, error codes, and timeline | Trace the full workflow end-to-end |
+| 4. Inspect usage | Check bindings, active connections, transactions, and jobs | Know the exact blocking condition |
+| 5. Validate target | Check compatibility, backups, capacity, and upgrade path | Know whether the update can proceed safely |
+| 6. Choose window | Drain consumers or pick rolling/online/deferred strategy | Have a plan to minimize impact |
+| 7. Resume/repair | Resume job, fix preconditions, or recover per provider | Avoid repeating side effects blindly |
+| 8. Verify | Check version, health, replication, and consumer reconnects | Confirm the service truly works |
+| 9. Reconcile | Update broker observed state and terminal operation | Broker and provider state align |
+| 10. Close incident | Document root cause, downtime, and preventive actions | Capture data to improve processes |
 
-## 25. Ma trận kiểm thử
+## 25. Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Instance không có consumer hoạt động | Update có thể bắt đầu khi các precondition khác đạt |
-| Có connection idle nhưng provider cho phép online upgrade | Adapter không chặn sai dựa trên connection count đơn thuần |
-| Có transaction dài bị provider chặn | Operation chờ hoặc failed theo policy, không kill transaction tự động |
-| Có maintenance job khác | Không tạo update job cạnh tranh |
-| Source version không được hỗ trợ | Từ chối trước provider side effect |
-| Thiếu backup prerequisite | Không bắt đầu migration package |
-| Provider timeout sau khi nhận job | Tra cứu job/idempotency key trước retry |
-| Package cài một phần | State chuyển recovery/reconciliation, không báo success |
-| Provider hoàn tất nhưng broker restart | Worker mới verify version và hoàn tất operation |
-| Một consumer không reconnect được | Không đánh dấu rollout hoàn tất cho đến khi xử lý |
-| Nhiều binding ở nhiều space | Tất cả consumer liên quan được tính vào maintenance plan |
-| Update request lặp | Cùng operation được tiếp tục, không tạo job trùng |
-| Rollback không được hỗ trợ | Dùng forward recovery hoặc restore theo phê duyệt |
-| Plan update và package upgrade khác nhau | Mỗi luồng áp dụng đúng capability và policy |
+| Instance has no active consumers | Update can start when other preconditions pass |
+| Idle connections exist, provider allows online upgrade | Adapter does not falsely block based on raw connection count |
+| Long transaction blocked by provider | Operation waits or fails per policy; never auto-kills transaction |
+| Another maintenance job is running | Does not create a competing update job |
+| Unsupported source version | Rejected before provider side effects |
+| Missing backup prerequisite | Does not start package migration |
+| Provider times out after accepting job | Looks up job/idempotency key before retrying |
+| Package partially installed | Transitions to recovery/reconciliation; never reports success |
+| Provider finishes while broker restarts | New worker verifies version and completes operation |
+| One consumer fails to reconnect | Rollout is not marked complete until resolved |
+| Multiple bindings across spaces | All affected consumers are included in the maintenance plan |
+| Duplicate update request | Continues the same operation; does not create duplicate jobs |
+| Rollback unsupported | Uses forward recovery or approved restore |
+| Plan update vs. package upgrade | Each flow enforces its own capabilities and policies |
 
-## 26. Checklist phòng ngừa
+## 26. Prevention Checklist
 
-- [ ] Phân biệt plan update, provider package upgrade và broker deployment.
-- [ ] Lưu source version và desired target version.
-- [ ] Có compatibility matrix và đường nâng cấp được hỗ trợ.
-- [ ] Kiểm tra backup/restore trước thay đổi có rủi ro dữ liệu.
-- [ ] Theo dõi binding, connection, transaction, replication và background job.
-- [ ] Có maintenance window và quy trình thông báo consumer.
-- [ ] Hỗ trợ rolling/online upgrade nếu provider cho phép.
-- [ ] Có idempotency key, operation store và provider job mapping.
-- [ ] Có timeout, retry policy và recovery cho partial update.
-- [ ] Xác minh package version, health và consumer reconnect trước khi báo thành công.
-- [ ] Có reconciliation sau restart hoặc provider timeout.
-- [ ] Có audit, metric và cảnh báo cho operation bị chặn hoặc kéo dài.
+- [ ] Separate plan updates, provider package upgrades, and broker deployments.
+- [ ] Store source version and desired target version.
+- [ ] Maintain compatibility matrices and supported upgrade paths.
+- [ ] Verify backup/restore before changes carrying data risk.
+- [ ] Monitor bindings, connections, transactions, replication, and background jobs.
+- [ ] Establish maintenance windows and consumer notification procedures.
+- [ ] Support rolling/online upgrades where the provider permits.
+- [ ] Maintain idempotency keys, an operation store, and provider job mappings.
+- [ ] Enforce timeouts, retry policies, and partial-update recovery.
+- [ ] Verify package version, health, and consumer reconnection before reporting success.
+- [ ] Implement reconciliation after restarts or provider timeouts.
+- [ ] Maintain audits, metrics, and alerts for blocked or prolonged operations.
 
-## 27. Trình tự triển khai cho service broker
+## 27. Implementation Sequence for a Service Broker
 
-Để xử lý cập nhật gói khi instance đang được sử dụng, có thể triển khai theo trình tự:
+To handle package updates while an instance is in use, implement in this sequence:
 
-1. Chuẩn hóa model update để phân biệt plan change với package maintenance.
-2. Lưu owner, binding và consumer context để xác định phạm vi ảnh hưởng.
-3. Tích hợp provider usage inspection cho connection, transaction, replication và maintenance state.
-4. Kiểm tra compatibility, backup, capacity và maintenance policy trước side effect.
-5. Thiết kế async operation có idempotency, provider job ID, checkpoint và deadline.
-6. Hỗ trợ drain consumer hoặc chiến lược rolling/blue-green khi provider cho phép.
-7. Xử lý partial update bằng recovery workflow, không tự downgrade khi chưa được hỗ trợ.
-8. Verify observed package version và service health trước khi hoàn tất.
-9. Đồng bộ broker state, OSB last_operation và provider state.
-10. Kiểm thử active workload, timeout, retry, restart, partial migration và consumer reconnect.
+1. Standardize the update model to distinguish plan changes from package maintenance.
+2. Persist owner, binding, and consumer context to determine blast radius.
+3. Integrate provider usage inspection for connections, transactions, replication, and maintenance state.
+4. Validate compatibility, backups, capacity, and maintenance policy before side effects.
+5. Design async operations with idempotency, provider job IDs, checkpoints, and deadlines.
+6. Support consumer draining or rolling/blue-green strategies where the provider allows.
+7. Handle partial updates via recovery workflows; never auto-downgrade when unsupported.
+8. Verify observed package version and service health before completion.
+9. Synchronize broker state, OSB `last_operation`, and provider state.
+10. Test active workloads, timeouts, retries, restarts, partial migrations, and consumer reconnection.
 
-Một lần cập nhật thất bại khi instance đang được dùng không nên dẫn đến retry mù quáng hoặc thu hồi quyền của consumer. Broker cần xác định loại update, hiểu chính xác provider đang bị chặn ở đâu, bảo vệ dữ liệu và connection hiện có, rồi tiếp tục trong maintenance window hoặc chiến lược nâng cấp phù hợp. Khi operation state, provider job và observed package version được lưu riêng và đối soát, broker có thể phục hồi có kiểm soát mà không báo thành công giả hoặc làm mất dấu tài nguyên đang phục vụ.
+A failed update while an instance is in use should not trigger blind retries or revocation of consumer access. The broker must identify the update type, pinpoint exactly what blocks the provider, protect existing data and connections, and proceed within an appropriate maintenance window or upgrade strategy. When operation state, provider jobs, and observed package versions are tracked separately and reconciled, the broker can recover in a controlled manner without reporting false success or losing track of active resources.

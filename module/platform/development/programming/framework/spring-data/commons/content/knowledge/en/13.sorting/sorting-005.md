@@ -1,22 +1,22 @@
-# Sắp xếp có kiểu với TypedSort hoặc TypedPropertyPath theo phiên bản
+# Typed Sorting with TypedSort or TypedPropertyPath by Version
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`Sort.by("lastName")` ngắn gọn nhưng tên thuộc tính nằm trong một chuỗi. Nếu đổi tên getter hoặc gõ sai tên, trình biên dịch Java không trực tiếp phát hiện mối liên hệ giữa chuỗi đó và domain. Sắp xếp có kiểu giúp biểu đạt thuộc tính bằng API gắn với kiểu domain và, trong những API phù hợp, bằng method reference.
+`Sort.by("lastName")` is concise, but the property name lives inside a string. If a getter is renamed or typed incorrectly, the Java compiler cannot directly detect the mismatch between that string and the domain. Typed sorting helps express properties using an API bound to the domain type and, in suitable APIs, via method references.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo thứ tự bằng `Sort.TypedSort<T>` ở dòng API hỗ trợ.
-- Kết hợp nhiều thuộc tính và hướng mà vẫn giữ đúng thứ tự ưu tiên.
-- Phân biệt mức an toàn tại thời điểm biên dịch với khả năng truy vấn thực tế của store.
-- Nhận diện các ràng buộc do cơ chế ghi nhận getter bằng proxy của TypedSort.
-- Chọn đúng hướng API khi dự án sử dụng `TypedSort` hoặc một API đường dẫn có kiểu như `TypedPropertyPath` theo phiên bản.
+- Build ordering with `Sort.TypedSort<T>` in API lines that support it.
+- Combine multiple properties and directions while preserving priority order.
+- Distinguish compile-time safety from actual store query capabilities.
+- Recognize constraints caused by TypedSort's proxy-based getter recording mechanism.
+- Choose the right API direction when a project uses `TypedSort` or a typed path API like `TypedPropertyPath` depending on version.
 
-Bài học cung cấp ví dụ Java cụ thể với TypedSort. Với TypedPropertyPath, cần dùng đúng điểm tạo đường dẫn và cách tích hợp với Sort mà phiên bản dependency thực tế công bố; không suy ra chữ ký Java chỉ từ tên lớp.
+This lesson provides concrete Java examples with TypedSort. For TypedPropertyPath, use the exact path-creation entry point and Sort integration exposed by the actual dependency version; do not infer Java signatures from the class name alone.
 
-## 1. Vì sao chuỗi tên thuộc tính có giới hạn?
+## 1. Why string property names have limitations
 
-Giả sử domain khách hàng có các thuộc tính:
+Suppose the customer domain has the following properties:
 
 ```text
 Customer
@@ -30,7 +30,7 @@ Customer
     └── city: String
 ```
 
-Một thứ tự dùng chuỗi:
+An ordering using strings:
 
 ```java
 Sort sort = Sort.by(
@@ -40,37 +40,37 @@ Sort sort = Sort.by(
 );
 ```
 
-Java chỉ biết rằng các đối số là chuỗi. Những giá trị như `"lastNmae"` vẫn là chuỗi hợp lệ với trình biên dịch, dù không phải thuộc tính đúng.
+Java only knows that the arguments are strings. Values like `"lastNmae"` remain valid strings to the compiler, even though they are not valid properties.
 
-Một IDE có thể hỗ trợ refactor hoặc kiểm tra chuỗi trong vài ngữ cảnh, nhưng đó không phải bảo đảm của hệ kiểu Java. Nếu tên getter đổi mà chuỗi chưa được cập nhật, lỗi có thể chỉ xuất hiện lúc store phân tích hoặc thực thi truy vấn.
+An IDE may assist with refactoring or string checks in some contexts, but that is not a guarantee of the Java type system. If a getter name changes and the string is not updated, the error may only surface when the store parses or executes the query.
 
-Sắp xếp có kiểu giảm một phần rủi ro đó bằng cách liên kết biểu thức chọn thuộc tính với domain. Nó vẫn phải tạo ra một yêu cầu sort mà module lưu trữ hiểu được.
+Typed sorting reduces part of that risk by linking the property selection expression to the domain. It still must produce a sort request that the storage module understands.
 
-## 2. Chọn API theo dependency đang dùng
+## 2. Choose the API based on the dependency in use
 
-Không nên trộn ví dụ từ nhiều dòng tài liệu vào cùng một đoạn code. Cùng mục tiêu chọn thuộc tính có kiểu có thể được biểu đạt bằng các API khác nhau theo phiên bản.
+Do not mix examples from multiple documentation lines into the same snippet. The same goal of typed property selection may be expressed by different APIs across versions.
 
-| Dấu hiệu trong API của dự án | Hướng sử dụng |
+| Signal in the project's API | Approach to use |
 | --- | --- |
-| Có `Sort.sort(Class<T>)` và `Sort.TypedSort<T>` | Dùng TypedSort theo ví dụ trong bài |
-| Phiên bản cung cấp `TypedPropertyPath` cùng cách tích hợp sắp xếp | Tạo đường dẫn có kiểu và chuyển sang Order/Sort bằng đúng API của dòng đó |
-| Chỉ có overload Sort dựa trên tên thuộc tính đáp ứng môi trường hiện tại | Giữ Sort dùng chuỗi với chính sách tập trung và kiểm tra mapping phù hợp |
-| Dự án đã có tích hợp metamodel như Querydsl | Xem API sắp xếp của tích hợp đó và mức hỗ trợ của store |
+| `Sort.sort(Class<T>)` and `Sort.TypedSort<T>` exist | Use TypedSort as shown in the lesson examples |
+| Version provides `TypedPropertyPath` along with sort integration | Create a typed path and convert to Order/Sort using that version's exact API |
+| Only property-name Sort overloads satisfy the current environment | Keep string-based Sort with centralized policy and proper mapping checks |
+| Project already integrates a metamodel like Querydsl | Check that integration's sorting API and store support level |
 
-Tên lớp mới trong một tài liệu không có nghĩa mọi ứng dụng Spring Data đã có lớp đó. Cần xét phiên bản `spring-data-commons`, module store, bộ dependency được quản lý và mức Java của dự án.
+A new class name in documentation does not mean every Spring Data application already has that class. Check the `spring-data-commons` version, store module, managed dependency BOM, and project Java level.
 
-Khả năng tạo một đường dẫn có kiểu cũng chưa đủ: phải có cách hợp lệ để dùng đường dẫn đó trong yêu cầu sắp xếp của phiên bản tương ứng. Không tự chuyển đường dẫn bằng `toString()` rồi coi chuỗi debug là hợp đồng tên thuộc tính.
+Being able to construct a typed path is also not enough: there must be a valid way to use that path in a sort request in that version. Do not convert a path using `toString()` and treat the debug string as a property-name contract.
 
-### Phân biệt hai loại tương thích
+### Distinguish two types of compatibility
 
-- **Tương thích API:** đoạn code có dùng đúng lớp, package, overload và generic mà dependency cung cấp không?
-- **Tương thích thực thi:** store và môi trường chạy có hỗ trợ đường dẫn, kiểu query và cơ chế xây dựng sort đó không?
+- **API compatibility:** does the code use the exact classes, packages, overloads, and generics provided by the dependency?
+- **Execution compatibility:** do the store and runtime environment support that path, query type, and sort construction mechanism?
 
-Có thể vượt qua loại thứ nhất nhưng vẫn thất bại ở loại thứ hai, chẳng hạn getter có tồn tại nhưng thuộc tính không được mapping.
+You can pass the first kind and still fail at the second, such as when a getter exists but the property is unmapped.
 
-## 3. Tạo TypedSort từ kiểu domain
+## 3. Creating TypedSort from the domain type
 
-Với dòng API cung cấp TypedSort:
+In API lines providing TypedSort:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -80,35 +80,35 @@ Sort.TypedSort<Customer> customer = Sort.sort(Customer.class);
 Sort sort = customer.by(Customer::getLastName).ascending();
 ```
 
-Ví dụ giả định `Customer` có getter JavaBean công khai tương ứng và kiểu có thể được cơ chế TypedSort ghi nhận bằng proxy. Mapping persistence được cấu hình riêng theo store.
+The example assumes `Customer` has the corresponding public JavaBean getter and the type can be recorded via TypedSort's proxy mechanism. Persistence mapping is configured separately per store.
 
-Ý nghĩa:
+Meaning:
 
-1. `Sort.sort(Customer.class)` bắt đầu từ kiểu domain `Customer`.
-2. `by(Customer::getLastName)` chọn accessor của thuộc tính cần sắp xếp.
-3. `ascending()` tạo yêu cầu thứ tự tăng dần.
+1. `Sort.sort(Customer.class)` starts from the `Customer` domain type.
+2. `by(Customer::getLastName)` selects the accessor of the property to sort.
+3. `ascending()` creates an ascending ordering request.
 
-Với getter JavaBean thông thường, thuộc tính được biểu đạt là `lastName`. Không cần có một đối tượng Customer được đọc từ database để viết biểu thức này.
+With standard JavaBean getters, the expressed property is `lastName`. You do not need an actual Customer instance loaded from the database to write this expression.
 
-### Method reference giúp được gì?
+### What method references help with
 
-Trình biên dịch có thể phát hiện nhiều lỗi tại nơi khai báo:
+The compiler can catch several errors at the declaration site:
 
-- Getter được tham chiếu không tồn tại.
-- Method reference không phù hợp với kiểu đầu vào mà API yêu cầu.
-- Việc đổi tên hoặc xóa getter làm biểu thức hiện tại không còn hợp lệ.
+- The referenced getter does not exist.
+- The method reference does not match the input type expected by the API.
+- Renaming or deleting the getter makes the current expression invalid.
 
-Những bảo đảm này hữu ích khi refactor. Tuy vậy, trình biên dịch không kiểm tra rằng `lastName` đã được ánh xạ vào một cột hay trường mà store có thể sắp xếp.
+These guarantees are helpful during refactoring. However, the compiler does not verify that `lastName` is mapped to a column or field that the store can sort.
 
-## 4. Nhiều thuộc tính và hướng khác nhau
+## 4. Multiple properties and different directions
 
-Yêu cầu:
+Requirement:
 
 ```text
 lastName ASC, firstName ASC, id ASC
 ```
 
-Có thể viết:
+Can be written as:
 
 ```java
 Sort.TypedSort<Customer> customer = Sort.sort(Customer.class);
@@ -118,7 +118,7 @@ Sort byName = customer.by(Customer::getLastName).ascending()
         .and(customer.by(Customer::getId).ascending());
 ```
 
-Yêu cầu khác:
+Another requirement:
 
 ```text
 createdAt DESC, id DESC
@@ -129,13 +129,13 @@ Sort newestFirst = customer.by(Customer::getCreatedAt).descending()
         .and(customer.by(Customer::getId).descending());
 ```
 
-Kiểu của accessor không quyết định hướng. Bạn vẫn chọn `ascending()` hoặc `descending()` một cách tường minh theo yêu cầu nghiệp vụ.
+The accessor's return type does not dictate the direction. You still explicitly select `ascending()` or `descending()` according to the business requirement.
 
-### Thứ tự ưu tiên vẫn từ trái sang phải
+### Priority order remains left-to-right
 
-Trong `byName`, chỉ khi `lastName` bằng nhau thì `firstName` mới được xét; nếu cả hai bằng nhau, `id` phân biệt các khách hàng.
+In `byName`, `firstName` is evaluated only when `lastName` is equal; if both are equal, `id` distinguishes customers.
 
-Method reference không thay đổi nguyên tắc nhiều tiêu chí của `Sort`. `.and()` vẫn nối tiêu chí sau những tiêu chí hiện có và không tự ghi đè theo tên thuộc tính.
+Method references do not change `Sort`'s multi-criteria principle. `.and()` still appends criteria after existing ones and does not automatically override by property name.
 
 ```java
 Sort a = customer.by(Customer::getLastName).ascending();
@@ -145,9 +145,9 @@ Sort nameFirst = a.and(b);
 Sort timeFirst = b.and(a);
 ```
 
-Hai thứ tự có ưu tiên khác nhau. Sắp xếp có kiểu không làm phép kết hợp trở thành giao hoán.
+These two orders have different priorities. Typed sorting does not make combination commutative.
 
-### Cần giữ kết quả trả về
+### Keep the return value
 
 ```java
 Sort sort = customer.by(Customer::getLastName).ascending();
@@ -155,11 +155,11 @@ Sort sort = customer.by(Customer::getLastName).ascending();
 sort = sort.and(customer.by(Customer::getId).ascending());
 ```
 
-Việc bỏ qua kết quả của `.and()` không bổ sung tiêu chí vào biến `sort`. Tính bất biến của giá trị Sort vẫn áp dụng khi nó được xây dựng từ TypedSort.
+Ignoring the return value of `.and()` does not add criteria to the `sort` variable. Immutability of Sort values still applies when built from TypedSort.
 
-## 5. Đường dẫn thuộc tính lồng nhau
+## 5. Nested property paths
 
-Với các dòng TypedSort hỗ trợ việc nối các bước chọn accessor, có thể diễn đạt một đường dẫn lồng nhau theo kiểu:
+In TypedSort lines that support chaining accessor selection steps, you can express a nested path like:
 
 ```java
 Sort.TypedSort<Customer> customer = Sort.sort(Customer.class);
@@ -171,36 +171,36 @@ Sort byCity = customer
         .and(customer.by(Customer::getId).ascending());
 ```
 
-Ví dụ giả định `Customer.getAddress()` trả `Address`, `Address.getCity()` trả `String`, và các kiểu cần thiết đều phù hợp với cơ chế ghi nhận của API.
+The example assumes `Customer.getAddress()` returns `Address`, `Address.getCity()` returns `String`, and the required types are compatible with the API's recording mechanism.
 
-Điểm hữu ích là bước tiếp theo được gắn với kiểu trả về của bước trước. Nếu accessor địa chỉ đổi sang một kiểu khác không có `getCity`, biểu thức cần được cập nhật.
+A useful property is that each subsequent step is bound to the return type of the preceding step. If the address accessor changes to another type without `getCity`, the expression must be updated.
 
-Tuy vậy, đường dẫn Java có thể biểu đạt được không có nghĩa backend hỗ trợ nó trong mọi query:
+However, a path expressible in Java does not mean the backend supports it in every query:
 
-- JPA có thể cần điều hướng quan hệ và quy tắc join tương ứng.
-- Document store có cách điều hướng trường lồng nhau riêng.
-- Đường dẫn đi qua collection có thể tạo ra yêu cầu khác với đường dẫn đơn trị.
-- Giá trị trung gian bị thiếu/null có thể ảnh hưởng kết quả và null ordering.
+- JPA may require relationship navigation and corresponding join rules.
+- Document stores have their own nested-field navigation rules.
+- Paths traversing collections can create different requirements from single-valued paths.
+- Missing/null intermediate values can affect results and null ordering.
 
-Không tự diễn giải một đường dẫn lồng nhau thành yêu cầu inner join, outer join hoặc một chính sách đặt null cụ thể chỉ từ chuỗi method reference.
+Do not automatically interpret a nested path as an inner join, outer join, or a specific null-placement policy just from the chain of method references.
 
-Nếu một phiên bản có chữ ký chọn đường dẫn khác, cần dùng đúng API của phiên bản đó. Không ghép một bước chọn accessor của TypedSort với một bước của TypedPropertyPath mà chưa có hợp đồng tích hợp rõ ràng.
+If a version has different path-selection signatures, use that version's exact API. Do not mix a TypedSort accessor step with a TypedPropertyPath step without an explicit integration contract.
 
-## 6. Cơ chế proxy của TypedSort và các giới hạn thực tế
+## 6. TypedSort's proxy mechanism and practical limitations
 
-TypedSort sử dụng cơ chế ghi nhận lời gọi thuộc tính bằng runtime proxy; trong các môi trường thông thường cơ chế này có thể dựa vào proxy lớp như CGLIB.
+TypedSort uses a runtime proxy mechanism to record property invocations; in standard environments this mechanism can rely on class proxies such as CGLIB.
 
-Method reference trong ví dụ dùng để ghi nhận accessor, không phải để lấy một giá trị thật từ một khách hàng đang tồn tại. Đây là lý do chỉ nhìn việc code biên dịch được chưa đủ để biết việc tạo sort sẽ thành công ở runtime.
+Method references in the example are used to record the accessor, not to read an actual value from an existing customer. This is why seeing the code compile is not enough to know that sort creation will succeed at runtime.
 
-### 6.1. Kiểu hoặc method không phù hợp với proxy
+### 6.1. Types or methods incompatible with proxies
 
-Các lớp final, record và method final có thể gặp hạn chế với cơ chế proxy lớp và chặn lời gọi tương ứng. Không mặc định rằng một domain có accessor hợp lệ với Java thì cũng dùng được với mọi cách ghi nhận của TypedSort.
+Final classes, records, and final methods can run into limitations with class-proxy mechanisms and block the corresponding invocations. Do not assume that a domain with valid Java accessors works with every TypedSort recording strategy.
 
-Với ví dụ TypedSort trong bài, nên dùng domain/getter phù hợp với cơ chế này và kiểm tra việc tạo sort trong môi trường thực thi mục tiêu. Không nên bỏ đặc tính final hoặc đổi toàn bộ mô hình domain chỉ để né một vấn đề mà một hướng xây dựng sort khác có thể giải quyết rõ hơn.
+For the TypedSort examples in this lesson, use domains/getters compatible with this mechanism and verify sort creation in the target execution environment. You should not strip `final` modifiers or redesign an entire domain model just to work around an issue that another sort construction approach solves cleanly.
 
-### 6.2. Method reference nên chỉ biểu đạt accessor
+### 6.2. Method references should only express accessors
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 Sort sort = customer
@@ -208,71 +208,71 @@ Sort sort = customer
         .ascending();
 ```
 
-Biểu thức trên trộn chọn thuộc tính với xử lý chuỗi trên một giá trị mà cơ chế ghi nhận có thể không cung cấp như một đối tượng thật. Nó cũng không tự tạo yêu cầu `lower(lastName)` ở database.
+The expression above mixes property selection with string processing on a value that the recording mechanism may not provide as a real object. Nor does it automatically generate a `lower(lastName)` request in the database.
 
-Nếu cần so sánh không phân biệt hoa thường hoặc một biểu thức backend, hãy dùng cơ chế được store hỗ trợ và một hợp đồng truy vấn phù hợp. Một lambda Java có thể thực hiện tính toán không có nghĩa tính toán đó được dịch thành cú pháp truy vấn.
+If you need case-insensitive comparison or a backend expression, use a mechanism supported by the store and an appropriate query contract. The fact that a Java lambda can perform a computation does not mean that computation is translated into query syntax.
 
-### 6.3. Getter tính toán chưa chắc là thuộc tính persistent
+### 6.3. Computed getters are not necessarily persistent properties
 
-Một getter như `getDisplayLabel()` có thể chỉ nối họ và tên trong Java. Việc tham chiếu getter đó có thể hợp lệ với trình biên dịch, nhưng store không nhất thiết có một thuộc tính queryable tương ứng.
+A getter like `getDisplayLabel()` might simply concatenate first and last names in Java. Referencing that getter may compile cleanly, but the store does not necessarily have a corresponding queryable property.
 
-TypedSort không tự dịch nội dung getter thành phép nối chuỗi, không tự tạo cột tính toán và không quyết định index cho kết quả tính toán ấy.
+TypedSort does not automatically translate getter bodies into string concatenation, create computed columns, or determine indexes for those computed results.
 
-### 6.4. AOT và native image
+### 6.4. AOT and native images
 
-Runtime proxy có thể tạo thêm ràng buộc khi ứng dụng dùng AOT hoặc native image. Không kết luận rằng TypedSort luôn hoạt động hoặc luôn không hoạt động trong mọi cấu hình native; cần xác minh đúng dòng API, cơ chế proxy và môi trường build/run đang dùng.
+Runtime proxies can introduce additional constraints when applications use AOT or native images. Do not conclude that TypedSort always works or always fails across all native configurations; verify the exact API line, proxy mechanism, and build/run environment in use.
 
-Khi chọn một API khác như TypedPropertyPath trong dòng có hỗ trợ, cần đánh giá cơ chế thực tế của API đó. Không tự áp toàn bộ hạn chế proxy của TypedSort cho một API chỉ vì cả hai đều chọn thuộc tính có kiểu.
+When choosing another API like TypedPropertyPath in versions that support it, evaluate that API's actual mechanism. Do not automatically apply all of TypedSort's proxy limitations to an API just because both perform typed property selection.
 
-## 7. Cách tiếp cận khi phiên bản dùng TypedPropertyPath
+## 7. Approach when a version uses TypedPropertyPath
 
-Một API đường dẫn có kiểu như TypedPropertyPath tách vấn đề chọn thuộc tính thành một biểu diễn đường dẫn có thông tin kiểu. Để dùng cho sort, cần quan tâm cả kiểu gốc, đường dẫn được chọn và cách chuyển thành tiêu chí có hướng.
+A typed path API such as TypedPropertyPath separates property selection into a path representation carrying type information. To use it for sorting, pay attention to the root type, the selected path, and how it converts into a directional criterion.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-Kiểu domain
-    ↓ chọn thuộc tính hoặc nối đường dẫn theo API có hỗ trợ
-Đường dẫn thuộc tính có kiểu
-    ↓ chọn hướng qua cơ chế tích hợp của phiên bản
-Order hoặc Sort
-    ↓ kết hợp các tiêu chí theo ưu tiên
-Yêu cầu sắp xếp đưa vào repository
+Domain type
+    ↓ select property or chain path via supported API
+Typed property path
+    ↓ choose direction via the version's integration mechanism
+Order or Sort
+    ↓ combine criteria by priority
+Sort request passed to repository
 ```
 
-Đây là mô tả các bước, không phải một bộ tên factory Java dùng chung cho mọi phiên bản.
+This is a description of the steps, not a set of Java factory names shared across all versions.
 
-Khi áp dụng một ví dụ TypedPropertyPath, hãy làm rõ:
+When applying a TypedPropertyPath example, clarify:
 
-| Thành phần | Điều cần đối chiếu |
+| Aspect | What to verify |
 | --- | --- |
-| Package và kiểu generic | Đúng với artifact đang có, không chỉ cùng tên đơn giản |
-| Cách khởi tạo | Factory/entry point thật sự được phiên bản công bố |
-| Chọn thuộc tính | Accessor, metamodel hoặc hình thức mà API đó hỗ trợ |
-| Đường dẫn lồng nhau | Cách giữ thông tin kiểu giữa các bước |
-| Tích hợp Sort | Overload/factory tạo Order hoặc Sort phù hợp |
-| Giới hạn thực thi | Những ràng buộc được API và store quy định |
+| Package and generics | Matches the artifact in use, not just the simple class name |
+| Initialization | Actual factory/entry point published by that version |
+| Property selection | Accessor, metamodel, or form supported by that API |
+| Nested paths | How type information is preserved across steps |
+| Sort integration | Appropriate overload/factory creating Order or Sort |
+| Execution limits | Constraints defined by the API and store |
 
-Nếu dependency chưa có API này, giữ một ví dụ TypedSort tương thích hoặc một cách xây dựng Sort khác đã được dự án hỗ trợ. Không thêm một đoạn code có tên lớp đúng nhưng factory suy đoán, vì người đọc sẽ không thể biên dịch nó.
+If your dependency does not yet include this API, keep a compatible TypedSort example or another Sort construction approach already supported by the project. Do not insert snippets with real-looking class names and guessed factories, because readers will not be able to compile them.
 
-Một lợi ích chung của hướng đường dẫn có kiểu là tập trung metadata thuộc tính để tái sử dụng. Tuy nhiên, không tự suy ra rằng một đường dẫn hợp lệ cũng dùng được cho mọi thao tác query, projection, update hay sort. Mỗi điểm tích hợp có thể có mức hỗ trợ riêng.
+A general benefit of typed paths is centralizing property metadata for reuse. However, do not assume a valid path works for every query, projection, update, or sort operation. Each integration point may have its own support level.
 
-## 8. Kiểu trả về cuối cùng vẫn cần được dùng đúng domain
+## 8. The final return type still needs to be used with the right domain
 
-Một chi tiết quan trọng trong TypedSort là kết quả được truyền cho repository thường là `Sort`, không phải một kiểu kết quả vẫn mang generic `Customer` ở chữ ký repository.
+An important detail in TypedSort is that the result passed to a repository is usually `Sort`, not a result type that still carries the `Customer` generic in the repository signature.
 
 ```java
 Sort.TypedSort<Customer> customer = Sort.sort(Customer.class);
 Sort customerSort = customer.by(Customer::getLastName).ascending();
 ```
 
-Khi đã nhận `Sort`, một phương thức repository khác nhận tham số `Sort` vẫn có thể chấp nhận đối tượng đó ở mức kiểu Java. Trình biên dịch không tự biết bạn đang truyền sort của Customer cho một domain khác.
+Once you have a `Sort`, another repository method taking a `Sort` parameter can still accept that object at the Java type level. The compiler does not automatically know you are passing a Customer sort to a different domain.
 
-Vì vậy, sắp xếp có kiểu bảo vệ tốt hơn tại điểm xây dựng, nhưng không bảo đảm mọi bước sử dụng về sau đều gắn chặt với cùng domain.
+Therefore, typed sorting protects better at construction time, but does not guarantee every downstream usage stays bound to the same domain.
 
-Một cách tổ chức rõ ràng là tập trung factory sắp xếp trong một policy của đúng domain và chỉ cung cấp các lựa chọn nghiệp vụ cần thiết.
+A clean organizational pattern is centralizing sort factories in a domain-specific policy and exposing only the necessary business choices.
 
-### Ví dụ policy có lựa chọn hữu hạn
+### Example policy with finite choices
 
 ```java
 import java.util.Objects;
@@ -306,19 +306,19 @@ final class CustomerSorts {
 
             default:
                 throw new IllegalArgumentException(
-                        "Lựa chọn sắp xếp chưa được hỗ trợ");
+                        "Unsupported sort option");
         }
     }
 }
 ```
 
-Policy cho người gọi một tập lựa chọn rõ ràng, gắn tên lựa chọn với thứ tự cụ thể và giữ khóa phụ ở một nơi. Việc chuyển một tham số HTTP sang `CustomerOrder` vẫn cần được xử lý tại biên API.
+The policy gives callers an explicit set of choices, ties choice names to concrete orders, and keeps the secondary key in one place. Mapping an HTTP parameter to `CustomerOrder` still needs to happen at the API boundary.
 
-Nếu domain hoặc môi trường không phù hợp với TypedSort, có thể thay implementation trong policy bằng cách xây dựng Sort khác được hỗ trợ mà vẫn giữ nguyên hợp đồng các lựa chọn này.
+If the domain or environment does not suit TypedSort, you can replace the implementation inside the policy with another supported Sort construction approach while keeping this option contract unchanged.
 
-## 9. Dùng với repository, phân trang và phạm vi dữ liệu
+## 9. Using with repositories, pagination, and data scoping
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -338,7 +338,7 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Lấy danh sách:
+Fetching a list:
 
 ```java
 Sort sort = CustomerSorts.forOrder(CustomerOrder.NAME_ASC);
@@ -347,7 +347,7 @@ List<Customer> customers = repository.findByTenantIdAndActiveTrue(
         tenantId, sort);
 ```
 
-Lấy trang:
+Fetching a page:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -359,38 +359,38 @@ Page<Customer> page = repository.findByTenantIdAndActiveTrue(
         tenantId, pageable);
 ```
 
-Ví dụ cần store hỗ trợ derived query, Sort và kiểu trả về tương ứng. Domain và kết nối được cấu hình riêng.
+The example requires the store to support derived queries, Sort, and the corresponding return types. Domain mapping and connections are configured separately.
 
-Khóa phụ `id` giúp phân biệt các khách hàng có cùng tên hoặc cùng thời điểm tạo, nếu id duy nhất trong phạm vi kết quả. Nó không tự tạo snapshot xuyên nhiều request và không ngăn dữ liệu thay đổi giữa các lần đọc trang.
+The secondary key `id` distinguishes customers with the same name or creation timestamp, provided id is unique within the result scope. It does not create a snapshot across multiple requests and does not prevent data from changing between page reads.
 
-Điều kiện tenant và trạng thái đến từ query method. Sắp xếp có kiểu không thay thế điều kiện phân quyền, không tự lọc dữ liệu và không xác định tenant mà người gọi được phép truy cập.
+Tenant and status conditions come from the query method. Typed sorting does not replace authorization checks, automatically filter data, or determine which tenant a caller is allowed to access.
 
-## 10. Những gì hệ kiểu chưa bảo đảm
+## 10. What the type system still does not guarantee
 
-| Điều có thể được hỗ trợ tại lúc xây dựng | Điều vẫn phải kiểm tra riêng |
+| What may be assisted at construction time | What must still be verified separately |
 | --- | --- |
-| Accessor tồn tại trên kiểu Java | Thuộc tính có được mapping cho store không |
-| Method reference phù hợp với kiểu gốc | Sort có được dùng cho đúng repository về sau không |
-| Bước điều hướng phù hợp với kiểu trả về | Backend có hỗ trợ đường dẫn lồng nhau đó không |
-| Refactor getter có thể làm lỗi lộ sớm | Cột, field, alias hoặc query khai báo có còn phù hợp không |
-| Tạo tiêu chí từ accessor | Runtime proxy và native image có hoạt động trong môi trường đích không |
-| Chọn hướng rõ ràng | Collation, null ordering và hiệu năng có đúng yêu cầu không |
+| Accessor exists on the Java type | Is the property mapped for the store? |
+| Method reference matches the root type | Is Sort passed to the right repository downstream? |
+| Navigation step matches return type | Does the backend support that nested path? |
+| Refactoring getters exposes errors early | Do columns, fields, aliases, or declared queries still match? |
+| Creating criteria from accessors | Do runtime proxies and native images work in the target environment? |
+| Explicit direction selection | Do collation, null ordering, and performance meet requirements? |
 
-Sắp xếp có kiểu cũng không tự tạo index. Một thứ tự hợp lệ có thể vẫn cần sort tốn tài nguyên nếu không có đường truy cập dữ liệu phù hợp. Cần xem điều kiện lọc, độ chọn lọc và thứ tự ưu tiên cùng nhau trên backend.
+Typed sorting also does not automatically create indexes. A valid order can still require an expensive sort if there is no suitable data access path. Evaluate filter conditions, selectivity, and criterion priority together on the backend.
 
-Các thay đổi mapping có thể không làm method reference lỗi biên dịch nhưng vẫn đổi cách truy vấn thực thi. Ví dụ, chuyển một thuộc tính sang dạng tính toán chỉ có trong Java cần được xem lại tại policy sort và query tương ứng.
+Mapping changes may leave method references compiling cleanly while still altering how queries execute. For example, turning a property into a Java-only computed value requires revisiting the sort policy and corresponding queries.
 
-## 11. Cách xác minh hợp đồng sắp xếp có kiểu
+## 11. How to verify the typed sorting contract
 
-Có ba nhóm việc cần phân biệt:
+There are three areas to keep distinct:
 
-1. **Biên dịch:** method reference và chữ ký API phù hợp với dependency.
-2. **Tạo Sort:** cơ chế ghi nhận đường dẫn hoạt động, không vướng giới hạn proxy hoặc API.
-3. **Thực thi query:** store hiểu các thuộc tính và trả dữ liệu đúng thứ tự.
+1. **Compilation:** method references and API signatures match the dependency.
+2. **Sort creation:** path recording works without hitting proxy or API restrictions.
+3. **Query execution:** the store understands the properties and returns data in the right order.
 
-Một kiểm tra ở nhóm thứ nhất không thay thế hai nhóm sau.
+A check in the first area does not replace the latter two.
 
-Có thể quan sát metadata Sort bằng cách duyệt các tiêu chí:
+You can inspect Sort metadata by iterating over its criteria:
 
 ```java
 Sort sort = CustomerSorts.forOrder(CustomerOrder.NAME_ASC);
@@ -400,7 +400,7 @@ for (Sort.Order order : sort) {
 }
 ```
 
-Với getter JavaBean như trong ví dụ, thứ tự mong đợi là:
+With JavaBean getters as in the example, the expected order is:
 
 ```text
 lastName ASC
@@ -408,52 +408,52 @@ firstName ASC
 id ASC
 ```
 
-Đối với hành vi query, dữ liệu nên có các khách hàng cùng họ, cùng cả họ lẫn tên, cùng thời điểm tạo và nằm sát biên trang. Khi dùng đường dẫn lồng nhau, cần có dữ liệu phù hợp với chính sách null/thiếu liên kết của store.
+For query behavior, test data should include customers sharing the same last name, sharing both last and first names, sharing the same creation timestamp, and sitting near page boundaries. When using nested paths, include data exercising the store's null/missing association policy.
 
-Nếu chạy native image hoặc một cấu hình AOT khác môi trường JVM thông thường, việc tạo và sử dụng sort cần được xác minh tại chính môi trường đó.
+If running native image or an AOT configuration different from a standard JVM environment, verify sort creation and usage in that exact environment.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-### Bài 1: Refactor thuộc tính
+### Exercise 1: Property refactoring
 
-Nếu `Customer::getLastName` bị đổi tên nhưng code sort chưa cập nhật, lợi ích của TypedSort là gì so với chuỗi `"lastName"`?
+If `Customer::getLastName` is renamed while sort code is not updated, what is the advantage of TypedSort compared to the string `"lastName"`?
 
-**Gợi ý đáp án:** Method reference cũ không còn hợp lệ và có thể làm lỗi lộ ở lúc biên dịch. Chuỗi vẫn là một đối số Java hợp lệ, dù không còn khớp domain.
+**Answer hint:** The old method reference becomes invalid and can surface the error at compile time. A string remains a valid Java argument even when it no longer matches the domain.
 
-### Bài 2: Getter tính toán
+### Exercise 2: Computed getter
 
-Một getter `getFullName()` chỉ nối firstName và lastName trong Java. Có thể tự kết luận TypedSort sẽ dịch nội dung getter thành phép nối chuỗi ở database không?
+A getter `getFullName()` simply concatenates firstName and lastName in Java. Can you conclude TypedSort will translate the getter body into database string concatenation?
 
-**Gợi ý đáp án:** Không. Chọn accessor không có nghĩa dịch thân getter thành biểu thức truy vấn. Cần một thuộc tính hoặc cơ chế sort được store hỗ trợ.
+**Answer hint:** No. Selecting an accessor does not mean translating the getter body into a query expression. You need a property or sort mechanism supported by the store.
 
-### Bài 3: Domain final
+### Exercise 3: Final domain
 
-Một record có accessor hợp lệ với Java. Điều đó có đủ bảo đảm cơ chế runtime proxy của mọi dòng TypedSort sẽ hoạt động không?
+A record has valid Java accessors. Is that enough to guarantee every TypedSort line's runtime proxy mechanism will work?
 
-**Gợi ý đáp án:** Không. Cần xem cơ chế ghi nhận và giới hạn proxy của phiên bản. Có thể cần một API chọn đường dẫn khác hoặc một policy Sort tương thích với môi trường.
+**Answer hint:** No. You must check the version's recording mechanism and proxy constraints. You may need a different path-selection API or a Sort policy compatible with the environment.
 
-### Bài 4: Sort dùng nhầm nơi
+### Exercise 4: Sort used in the wrong place
 
-Sau khi tạo `Sort` từ Customer, Java có tự ngăn bạn truyền nó vào repository của domain khác nhận tham số `Sort` không?
+After creating a `Sort` from Customer, does Java automatically prevent passing it into a repository of another domain that accepts a `Sort` parameter?
 
-**Gợi ý đáp án:** Không phải trong chữ ký Sort thông thường. Vì kiểu cuối là Sort, cần tổ chức policy và cách sử dụng theo domain để tránh dùng nhầm.
+**Answer hint:** Not in standard Sort signatures. Because the final type is Sort, organize policies and usage by domain to avoid misuse.
 
-### Bài 5: Hai dòng API
+### Exercise 5: Two API lines
 
-Tài liệu của một dòng mới dùng TypedPropertyPath nhưng dependency của dự án chỉ có TypedSort. Có nên tự đoán factory của TypedPropertyPath và thêm import để thử không?
+Documentation for a newer version uses TypedPropertyPath, while the project's dependencies only have TypedSort. Should you guess TypedPropertyPath factories and add imports to try it?
 
-**Gợi ý đáp án:** Không. Chọn API thực sự có trong bộ dependency, hoặc thực hiện một thay đổi phiên bản có chủ đích và tương thích. Không trộn chữ ký của các dòng tài liệu.
+**Answer hint:** No. Choose an API actually present in the dependency set, or perform a deliberate, compatible version upgrade. Do not mix signatures across documentation lines.
 
-### Bài 6: Khóa phụ
+### Exercise 6: Secondary key
 
-TypedSort đã chọn `createdAt DESC`. Có tự bảo đảm thứ tự giữa hai khách hàng có cùng thời điểm không?
+TypedSort selected `createdAt DESC`. Does that automatically guarantee order between two customers with the same timestamp?
 
-**Gợi ý đáp án:** Không. Cần thêm khóa phụ đủ phân biệt theo yêu cầu, chẳng hạn id trong phạm vi mà nó duy nhất. Cách tạo có kiểu không tự bổ sung tiêu chí.
+**Answer hint:** No. You must add a sufficiently distinct secondary key per requirements, such as id within the scope where it is unique. Typed construction does not add criteria automatically.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Sắp xếp có kiểu giúp liên kết khai báo thuộc tính với domain, nhưng store vẫn quyết định khả năng thực thi.
-- Với TypedSort, bắt đầu từ `Sort.sort(Domain.class)`, chọn accessor và ghép các tiêu chí theo đúng ưu tiên.
-- Cơ chế runtime proxy tạo ra những giới hạn cần xem xét với kiểu final, getter, AOT và native image.
-- TypedPropertyPath phải được dùng theo API và điểm tích hợp Sort của đúng phiên bản, không theo một chữ ký suy đoán.
-- Kết quả Sort, mapping, khóa phụ, phạm vi tenant và index vẫn cần hợp đồng rõ ràng như khi sắp xếp bằng chuỗi.
+- Typed sorting binds property declarations to the domain, but the store still determines execution capability.
+- With TypedSort, start from `Sort.sort(Domain.class)`, select accessors, and combine criteria in the right priority order.
+- Runtime proxy mechanisms introduce constraints to check with final types, getters, AOT, and native images.
+- TypedPropertyPath must be used according to the exact version's API and Sort integration point, not guessed signatures.
+- Resulting Sort values, mappings, secondary keys, tenant scoping, and indexes still require explicit contracts just like string-based sorting.

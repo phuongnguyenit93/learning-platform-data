@@ -1,36 +1,36 @@
-# Asynchronous event publication và thời điểm quan sát
+# Asynchronous Event Publication and Observation Timing
 
-## 1. Đặt vấn đề: một event được “phát” vào lúc nào?
+## 1. Problem Statement: When Is an Event "Published"?
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, người học kiểm chứng hai chiều của ứng dụng Spring Modulith: **ranh giới kiến trúc** bằng `ApplicationModules` và quy tắc phụ thuộc module; **hành vi tích hợp** bằng `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và quality gate CI. Chương **Scenario** tập trung vào việc mô tả đầu vào, chờ kết quả quan sát được và xác nhận hệ thống đã đáp ứng hợp đồng.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, learners verify two dimensions of a Spring Modulith application: **architectural boundaries** via `ApplicationModules` and module dependency rules; and **integration behavior** via `@ApplicationModuleTest`, events, databases, and the CI quality gate. The **Scenario** chapter focuses on describing inputs, waiting for observable outcomes, and confirming that the system satisfies its contract.
 
-Với giao tiếp bất đồng bộ, câu “event đã được phát” có thể đề cập đến những mốc rất khác nhau:
+With asynchronous communication, the statement "the event has been published" can refer to very different milestones:
 
-1. Publisher đã gọi `ApplicationEventPublisher.publishEvent(event)`.
-2. Transaction nguồn đã **commit** thành công.
-3. Event đã được **đưa tới executor** của listener bất đồng bộ.
-4. Listener đã **bắt đầu** thực thi.
-5. Listener đã **phát một event kết quả** như `ShipmentRequested`.
-6. Transaction của listener đã **commit dữ liệu kết quả**.
-7. Một module khác, broker ngoài hoặc hệ thống tích hợp đã **xử lý** kết quả.
+1. The publisher called `ApplicationEventPublisher.publishEvent(event)`.
+2. The source transaction **committed** successfully.
+3. The event was **dispatched to the executor** of an asynchronous listener.
+4. The listener **started** executing.
+5. The listener **published an outcome event** such as `ShipmentRequested`.
+6. The listener's transaction **committed the resulting data**.
+7. Another module, an external broker, or an integrating system **processed** the outcome.
 
-**Không được đồng nhất các mốc trên.** Bài test nhận thấy `ShipmentRequested` xuất hiện chưa chắc đã chứng minh bản ghi shipment được commit, và việc gọi `publishEvent` thành công cũng chưa chắc chứng minh listener bất đồng bộ đã chạy.
+**Never conflate these milestones.** A test observing `ShipmentRequested` does not automatically prove the shipment record committed, and a successful `publishEvent` call does not automatically prove the asynchronous listener has run.
 
-> Trong Spring Framework, lời gọi `ApplicationEventPublisher.publishEvent(...)` được phân phối **đồng bộ theo mặc định**. Cụm “asynchronous event publication” trong bài này chủ yếu đề cập đến **việc chuyển giao và xử lý sự kiện bất đồng bộ** sau khi phát, chẳng hạn với `@Async` hoặc `@ApplicationModuleListener`; không phải có một phương thức bắt buộc tên `publishAsync(...)`.
+> In Spring Framework, `ApplicationEventPublisher.publishEvent(...)` is dispatched **synchronously by default**. The phrase "asynchronous event publication" in this article primarily refers to **asynchronous delivery and handling of events** after publication, such as with `@Async` or `@ApplicationModuleListener`; there is no required method named `publishAsync(...)`.
 
-Một kịch bản nghiệp vụ:
+A business scenario:
 
-> **Given:** Đơn hàng `orderId` đã thanh toán, và module shipping sẵn sàng xử lý.
+> **Given:** Order `orderId` is paid, and the shipping module is ready to process.
 >
-> **When:** Module order phát `OrderPaid(orderId)`.
+> **When:** The order module publishes `OrderPaid(orderId)`.
 >
-> **Then:** Module shipping xử lý sau commit, phát `ShipmentRequested(orderId)` và cuối cùng ghi trạng thái shipment `READY`.
+> **Then:** The shipping module processes after commit, publishes `ShipmentRequested(orderId)`, and finally writes shipment status `READY`.
 
-Trong bài test, **Then** phải trả lời cụ thể: ta muốn xác minh **event**, hay **trạng thái bền vững**, hay cả hai bằng hai phép kiểm có phạm vi rõ ràng?
+In a test, **Then** must answer concretely: are we verifying **an event**, **durable state**, or both through two clearly scoped checks?
 
-## 2. Sơ đồ thời gian: ai làm gì và lúc nào?
+## 2. Timeline Diagram: Who Does What and When?
 
-Giả sử module `order` dùng transaction A để thanh toán. Module `shipping` xử lý `@ApplicationModuleListener` trong transaction B.
+Suppose the `order` module uses transaction A for payment. The `shipping` module runs an `@ApplicationModuleListener` in transaction B.
 
 ```mermaid
 sequenceDiagram
@@ -42,46 +42,46 @@ sequenceDiagram
     participant C as Scenario event capture
 
     T->>O: publish(OrderPaid(orderId))
-    Note over O: Publisher phát Spring event
+    Note over O: Publisher emits Spring event
     O->>O: Commit transaction A
-    O->>Q: Sau commit, lên lịch listener
-    Note over Q,S: Đường xử lý bất đồng bộ
-    Q-->>S: Gọi @ApplicationModuleListener
-    Note over S: Mở transaction B
-    S->>D: INSERT shipment READY (chưa commit)
+    O->>Q: After commit, schedule listener
+    Note over Q,S: Asynchronous execution path
+    Q-->>S: Invoke @ApplicationModuleListener
+    Note over S: Open transaction B
+    S->>D: INSERT shipment READY (uncommitted)
     S->>C: publish ShipmentRequested(orderId)
-    Note over C: Event test có thể thấy ngay tại đây
+    Note over C: Event test may observe it right here
     S->>D: Commit transaction B
-    Note over D: State test mới nên coi dữ liệu là sẵn sàng
-    C-->>T: Event predicate khớp
-    D-->>T: State query thấy READY
+    Note over D: State test should only treat data as ready now
+    C-->>T: Event predicate matches
+    D-->>T: State query observes READY
 ```
 
-Đây là **một thứ tự khả dĩ** để làm rõ ranh giới quan sát: listener có thể phát event kết quả khi transaction B còn mở; sau đó transaction B mới commit. Lịch thread thực tế thay đổi theo executor và hệ thống. Hai phép kiểm cần chọn đúng loại dấu hiệu hoàn tất.
+This is **one possible ordering** to clarify observation boundaries: a listener can publish an outcome event while transaction B is still open; transaction B commits only afterward. Actual thread scheduling varies by executor and system. Both checks must choose the right kind of completion signal.
 
-| Mốc | Sự kiện nào đã xảy ra? | Điều **chưa thể kết luận** |
+| Milestone | What Happened? | What **Cannot Yet Be Concluded** |
 | --- | --- | --- |
-| `publishEvent(OrderPaid)` được gọi | Event đã được chuyển cho cơ chế phát sự kiện của Spring. | Listener async đã bắt đầu hoặc hoàn thành. |
-| Transaction A commit | Dữ liệu nguồn đã commit; callback `AFTER_COMMIT` đủ điều kiện chạy. | Transaction B đã bắt đầu hoặc commit. |
-| Listener bắt đầu | Module shipping đang xử lý. | Event kết quả đã phát hay DB đã commit. |
-| `ShipmentRequested` được quan sát | Đã có một event tương ứng trong Spring context kiểm thử. | DB shipping chắc chắn đã commit. |
-| DB query đọc được `READY` | Đã thấy trạng thái theo quy tắc cô lập/transaction của truy vấn. | Broker ngoài hoặc hệ thống vận chuyển đã xử lý. |
-| Publication registry ghi “completed” | Listener được registry theo dõi đã thực thi thành công theo quy tắc hoàn tất của nó. | Mọi tác vụ bên ngoài listener, retry khác hoặc eventual consistency toàn hệ thống đã xong. |
+| `publishEvent(OrderPaid)` called | The event was handed to Spring's event dispatch mechanism. | That the async listener started or completed. |
+| Transaction A commits | Source data committed; `AFTER_COMMIT` callbacks are eligible to run. | That transaction B started or committed. |
+| Listener begins | The shipping module is processing. | That outcome events were published or DB writes committed. |
+| `ShipmentRequested` observed | A matching event existed in the test Spring context. | That the shipping DB definitely committed. |
+| DB query reads `READY` | State was seen under the query's isolation/transaction rules. | That an external broker or carrier system processed it. |
+| Publication registry marks "completed" | The registry-tracked listener finished according to its completion rules. | That every external task, separate retry, or system-wide eventual consistency is done. |
 
-## 3. Đồng bộ và bất đồng bộ trong Spring Modulith
+## 3. Synchronous vs. Asynchronous in Spring Modulith
 
-Các annotation có ý nghĩa khác nhau:
+Annotations carry distinct semantics:
 
-| Listener | Thời điểm chạy | Transaction | Quan sát cần chọn |
+| Listener | When It Runs | Transaction | Observation to Choose |
 | --- | --- | --- | --- |
-| `@EventListener` mặc định | Khi Spring multicaster phân phối event, thường cùng thread publisher. | Có thể tham gia transaction hiện tại. | Gọi service và assert ngay **nếu** hợp đồng yêu cầu đồng bộ. |
-| `@EventListener` kết hợp `@Async` | Khi executor nhận và thực thi task. | Không tự mang transaction của thread phát event. | Chờ event/state hoặc kết quả bất đồng bộ. |
-| `@TransactionalEventListener` (mặc định `AFTER_COMMIT`) | Sau commit của transaction phát event. | Chạy theo ngữ cảnh callback giao dịch; không tự mở transaction mới để ghi dữ liệu. | Chờ kết quả; cân nhắc transaction mới nếu listener cần ghi DB. |
-| `@ApplicationModuleListener` | Sau commit và bất đồng bộ. | Tự chạy với transaction `REQUIRES_NEW`. | `Scenario` chờ event hoặc trạng thái đã commit. |
+| Default `@EventListener` | When Spring multicaster dispatches the event, usually on publisher's thread. | Can join the current transaction. | Call service and assert immediately **if** the contract requires synchronicity. |
+| `@EventListener` combined with `@Async` | When the executor picks up and runs the task. | Does not carry the publishing thread's transaction automatically. | Wait for events/state or async results. |
+| `@TransactionalEventListener` (default `AFTER_COMMIT`) | After the publishing transaction commits. | Runs inside the transactional callback context; does not open a new write transaction automatically. | Wait for outcomes; consider a new transaction if the listener must write DB. |
+| `@ApplicationModuleListener` | After commit and asynchronously. | Runs with a `REQUIRES_NEW` transaction. | `Scenario` waits for events or committed state. |
 
-`@ApplicationModuleListener` tương đương về mặt mục đích với tổ hợp `@Async`, `@TransactionalEventListener` và `@Transactional(propagation = REQUIRES_NEW)`. Nó thích hợp để **tích hợp giữa các application module bằng sự kiện**, giúp một chức năng thứ cấp không kéo dài transaction chính.
+`@ApplicationModuleListener` is functionally equivalent to combining `@Async`, `@TransactionalEventListener`, and `@Transactional(propagation = REQUIRES_NEW)`. It fits **inter-module event integration**, preventing secondary reactions from prolonging the main transaction.
 
-### Ví dụ khai báo listener
+### Listener Declaration Example
 
 ```java
 @Component
@@ -100,15 +100,15 @@ class ShippingEventHandler {
 }
 ```
 
-`ShippingOperations` là một cổng nghiệp vụ do dự án định nghĩa. Trong môi trường thực tế, phải có cấu hình Spring async và executor phù hợp để các phương thức `@Async` được thực thi bất đồng bộ. Đừng dùng thời gian chạy trên máy để suy đoán rằng annotation đang hoạt động; cần bảo đảm config của context test phản ánh config dự kiến.
+`ShippingOperations` is a project-defined business port. In real environments, proper Spring async and executor configuration must be enabled so `@Async` methods actually execute asynchronously. Never guess from local runtime timings that an annotation is active; ensure the test context configuration reflects the intended setup.
 
-**Điều cần tránh:** tự biến một lời gọi `publishEvent` bình thường thành “synchronous toàn hệ thống”. Nếu có listener async, kết quả sau commit không chịu ràng buộc thời điểm với dòng lệnh tiếp theo của publisher.
+**What to avoid:** assuming a plain `publishEvent` call is "system-wide synchronous". When async listeners exist, post-commit outcomes have no timing guarantee relative to the line immediately following the publisher call.
 
-## 4. `Scenario` giải quyết việc chờ như thế nào?
+## 4. How Does `Scenario` Handle Waiting?
 
-Spring Modulith cung cấp `org.springframework.modulith.test.Scenario` dưới dạng tham số JUnit trong `@ApplicationModuleTest`.
+Spring Modulith provides `org.springframework.modulith.test.Scenario` as a JUnit parameter in `@ApplicationModuleTest`.
 
-Kịch bản thường được viết theo một chuỗi:
+Scenarios are typically written as a chain:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -118,12 +118,12 @@ scenario.publish(new OrderPaid(orderId))
                 assertThat(event.serviceLevel()).isEqualTo("STANDARD"));
 ```
 
-- `scenario.publish(...)`: tạo **stimulus**, phát event trong transaction mà `Scenario` quản lý.
-- `andWaitForEventOfType(...)`: khai báo loại event kết quả cần chờ.
-- `matching(...)`: yêu cầu event thuộc đúng **giao dịch đang test**.
-- `toArriveAndVerify(...)`: **terminal operation** thực thi kịch bản, chờ event phù hợp và chạy assertion trên payload.
+- `scenario.publish(...)`: creates the **stimulus**, publishing an event inside a transaction managed by `Scenario`.
+- `andWaitForEventOfType(...)`: declares the outcome event type to wait for.
+- `matching(...)`: requires the event to belong to **the test transaction under test**.
+- `toArriveAndVerify(...)`: **terminal operation** executing the scenario, waiting for the matching event, and running payload assertions.
 
-Cách khác là kích hoạt qua service:
+Another option is stimulating via a service:
 
 ```java
 scenario.stimulate(() -> orderService.markPaid(orderId))
@@ -132,17 +132,17 @@ scenario.stimulate(() -> orderService.markPaid(orderId))
         .toArrive();
 ```
 
-`stimulate` kiểm thử luôn **cổng vào của module nguồn**; `publish` phù hợp để kiểm tra phản ứng của **module nhận** với một event mà module khác đã định nghĩa. Không dùng `publish` nếu yêu cầu thực sự là xác nhận service `markPaid` có phát event.
+`stimulate` also tests **the source module's entry point**; `publish` suits testing the reaction of **a receiving module** to an event defined by another module. Do not use `publish` if the real requirement is confirming that `markPaid` actually emits the event.
 
-`Scenario` dùng cơ chế chờ/polling để tránh lỗi thời điểm của xử lý bất đồng bộ. Nhưng **không có terminal operation** (`toArrive...` hoặc `andVerify(...)`) thì chuỗi chỉ mới cấu hình, chưa hoàn tất thực thi test.
+`Scenario` uses waiting/polling to avoid asynchronous timing bugs. However, **without a terminal operation** (`toArrive...` or `andVerify(...)`), the chain is only configured and never completes test execution.
 
-## 5. Ví dụ chính: listener async phát event kết quả
+## 5. Primary Example: Async Listener Emitting an Outcome Event
 
-Để tập trung vào thời điểm **công bố event kết quả**, ví dụ đầu tiên chưa truy cập DB. Module `order` có hợp đồng event công khai `OrderPaid`, còn module `shipping` phát `ShipmentRequested`.
+To focus on **outcome event publication timing**, the first example does not touch a DB. Module `order` exposes public event contract `OrderPaid`, while module `shipping` emits `ShipmentRequested`.
 
-### 5.1. Event nguồn
+### 5.1. Source Event
 
-`com/acme/order/OrderPaid.java`, đặt ở package gốc công khai mặc định của module `order`:
+`com/acme/order/OrderPaid.java`, placed in the default public root package of module `order`:
 
 ```java
 package com.acme.order;
@@ -152,9 +152,9 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Nếu đặt event trong một subpackage của module khác, cần công bố API đó qua cơ chế package/module interface (`@NamedInterface`) khi áp dụng các quy tắc ranh giới Spring Modulith.
+If you place the event in a subpackage of another module, expose that API via the corresponding package/module interface mechanism (`@NamedInterface`) when enforcing Spring Modulith boundary rules.
 
-### 5.2. Event đầu ra
+### 5.2. Output Event
 
 `com/acme/shipping/ShipmentRequested.java`:
 
@@ -166,7 +166,7 @@ import java.util.UUID;
 public record ShipmentRequested(UUID orderId, String serviceLevel) {}
 ```
 
-### 5.3. Listener `@ApplicationModuleListener`
+### 5.3. `@ApplicationModuleListener` Listener
 
 `com/acme/shipping/ShippingListener.java`:
 
@@ -189,16 +189,16 @@ class ShippingListener {
 
     @ApplicationModuleListener
     public void on(OrderPaid paid) {
-        // Logic minh họa: hệ thống thật còn kiểm tra điều kiện nghiệp vụ.
+        // Illustrative logic: a real system also checks business rules.
         events.publishEvent(
                 new ShipmentRequested(paid.orderId(), "STANDARD"));
     }
 }
 ```
 
-**Điều diễn ra:** `Scenario.publish(OrderPaid)` chạy trong transaction A; listener được lên lịch sau commit, ở transaction B và thread async, rồi công bố `ShipmentRequested`. Thời gian từ lúc phát `OrderPaid` đến lúc thấy `ShipmentRequested` phụ thuộc executor.
+**What happens:** `Scenario.publish(OrderPaid)` runs in transaction A; the listener is scheduled after commit, in transaction B and an async thread, and publishes `ShipmentRequested`. How long it takes from publishing `OrderPaid` to observing `ShipmentRequested` depends on the executor.
 
-### 5.4. Test quan sát event
+### 5.4. Event-Observing Test
 
 `src/test/java/com/acme/shipping/ShippingAsyncScenarioTests.java`:
 
@@ -232,29 +232,29 @@ class ShippingAsyncScenarioTests {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-1. `@ApplicationModuleTest` mặc định khởi động module chứa lớp test: `shipping`. Module order chỉ cần cung cấp event thuộc API công khai; test không nhất thiết phải khởi động bean của order.
-2. `UUID.randomUUID()` cô lập test, để không bắt nhầm event của order khác.
-3. `Scenario.publish(...)` bảo đảm stimulus chạy trong transaction đủ điều kiện cho listener giao dịch được kích hoạt sau commit.
-4. `andWaitAtMost(Duration.ofSeconds(5)).forEventOfType(...)` là cách cấu hình giới hạn chờ và loại event.
-5. `matchingMappedValue(...)` yêu cầu ID đúng, còn `toArriveAndVerify(...)` khẳng định payload đúng.
-6. Ví dụ listener này **không tạo dữ liệu** nên không cần cleanup DB; nếu thêm ghi DB hay gọi hệ thống khác, phải quản lý fixture và side effect.
+1. `@ApplicationModuleTest` defaults to booting the module containing the test class: `shipping`. Module `order` only provides the public API event; the test does not need to start `order`'s beans.
+2. `UUID.randomUUID()` isolates the test so it does not catch events from other orders.
+3. `Scenario.publish(...)` ensures the stimulus runs in a transaction eligible to trigger transactional listeners after commit.
+4. `andWaitAtMost(Duration.ofSeconds(5)).forEventOfType(...)` configures the wait limit and event type.
+5. `matchingMappedValue(...)` requires the matching ID, while `toArriveAndVerify(...)` verifies the payload.
+6. This example listener **creates no data**, so DB cleanup is unnecessary; if you add DB writes or external calls, manage fixtures and side effects.
 
-Test sẽ thất bại nếu không có event phù hợp trước deadline, nhưng **không tự chứng minh listener đã commit một dữ liệu DB** hay message đã đến hệ thống vận chuyển bên ngoài.
+The test fails if no matching event arrives before the deadline, yet it **does not by itself prove the listener committed DB data** or that a message reached an external shipping system.
 
-### Những điều test này chứng minh và chưa chứng minh
+### What This Test Proves and Does Not Prove
 
-| Chứng minh được | Chưa chứng minh được |
+| Proved | Not Yet Proved |
 | --- | --- |
-| Với `OrderPaid(orderId)`, context module shipping phát `ShipmentRequested` cùng ID trong thời gian chờ. | Listener phải chạy trong thời gian chính xác bao nhiêu mili giây. |
-| Payload `serviceLevel` là `STANDARD`. | Có đúng một event duy nhất nếu retry hoặc nhiều listener cùng phát. |
-| Listener được Spring context của bài test khởi động và đáp ứng hợp đồng event. | Shipment DB đã commit hay broker ngoài đã tiếp nhận sự kiện. |
-| `Scenario` vượt qua chênh lệch thời điểm phát/quan sát bằng cơ chế chờ. | Sự kiện sẽ không mất sau sự cố tiến trình hay luôn được xử lý thành công ở production. |
+| Given `OrderPaid(orderId)`, the shipping module context publishes `ShipmentRequested` with the same ID within the wait window. | The exact number of milliseconds the listener must take. |
+| Payload `serviceLevel` is `STANDARD`. | That there was only a single event if retries or multiple listeners emit. |
+| The listener is bootstrapped by the test's Spring context and satisfies the event contract. | That the shipping DB committed or an external broker accepted the event. |
+| `Scenario` bridges the gap between publish time and observation time via polling. | That events cannot be lost on process crash or always succeed in production. |
 
-## 6. “Thời điểm quan sát” phụ thuộc tín hiệu nào?
+## 6. Which Signal Does "Observation Timing" Depend On?
 
-Giả sử thay listener trên bằng handler **vừa ghi DB vừa phát event kết quả**:
+Suppose you replace the listener above with a handler that **both writes to the DB and emits an outcome event**:
 
 ```java
 @ApplicationModuleListener
@@ -265,15 +265,15 @@ public void on(OrderPaid paid) {
 }
 ```
 
-Đoạn mã là **biến thể** của listener ở mục 5, không đăng ký đồng thời hai listener cùng xử lý `OrderPaid` trong một demo. Trong transaction B, `insertReady(...)` có thể ghi SQL trước khi transaction commit. Lời gọi `publishEvent(ShipmentRequested)` diễn ra **trong khi transaction B vẫn còn mở**.
+This snippet is a **variant** of the listener in section 5; do not register both listeners simultaneously handling `OrderPaid` in one demo. Inside transaction B, `insertReady(...)` may execute SQL before the transaction commits. Calling `publishEvent(ShipmentRequested)` happens **while transaction B is still open**.
 
-Kết quả:
+Consequence:
 
-- **Event test:** có thể thấy `ShipmentRequested` **trước commit của transaction B**.
-- **State test:** cần truy vấn từ transaction phù hợp và chờ tới khi thấy bản ghi `READY` đã commit.
-- **Test broker:** cần tín hiệu từ broker/consumer nếu hợp đồng đòi xác nhận việc chuyển sang hạ tầng ngoài.
+- **Event test:** can observe `ShipmentRequested` **before transaction B commits**.
+- **State test:** must query from an appropriate transaction and wait until the committed `READY` row is visible.
+- **Broker test:** needs signals from the broker/consumer if the contract requires confirming handoff to external infrastructure.
 
-Vì vậy, bài test như sau có thể **không ổn định**:
+Therefore, a test like the following can be **unstable**:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -281,17 +281,17 @@ scenario.publish(new OrderPaid(orderId))
         .matching(event -> event.orderId().equals(orderId))
         .toArriveAndVerify(event -> {
             assertThat(repository.findStatus(orderId))
-                    .contains("READY"); // Có thể đọc quá sớm!
+                    .contains("READY"); // May read too early!
         });
 ```
 
-Assertion thứ hai chạy ngay sau khi quan sát event, trong khi transaction B có thể còn chưa commit. **Không nên dùng “đã nhận event” làm bằng chứng thay thế cho “DB đã commit”.**
+The second assertion runs right after observing the event, while transaction B may not have committed yet. **Do not use "event received" as a substitute proof for "DB committed".**
 
-## 7. Chờ trạng thái DB đã commit bằng `andWaitForStateChange`
+## 7. Waiting for Committed DB State with `andWaitForStateChange`
 
-Khi hợp đồng là “shipment phải ở trạng thái `READY`”, nên chờ chính trạng thái đó.
+When the contract is "shipment must be in `READY` status", wait for that exact state.
 
-Ví dụ schema cho thử nghiệm:
+Illustrative test schema:
 
 ```sql
 CREATE TABLE shipments (
@@ -300,7 +300,7 @@ CREATE TABLE shipments (
 );
 ```
 
-Một repository JDBC tối giản (do dự án triển khai) có các phương thức:
+A minimal JDBC repository (implemented by the project) has these methods:
 
 ```java
 package com.acme.shipping;
@@ -342,9 +342,9 @@ class ShipmentRepository {
 }
 ```
 
-Truy vấn trả `Optional.empty()` khi chưa có bản ghi, để trong lúc polling không phát sinh lỗi truy vấn chỉ vì dữ liệu chưa được commit.
+The query returns `Optional.empty()` when no row exists yet, preventing query exceptions during polling just because data has not committed.
 
-**Scenario test chờ trạng thái:**
+**State-waiting Scenario test:**
 
 ```java
 @Test
@@ -362,14 +362,14 @@ void eventuallyPersistsReadyShipment(Scenario scenario) {
 }
 ```
 
-Đoạn trên là phương thức bổ sung vào `@ApplicationModuleTest` có inject `ShipmentRepository repository` và `TransactionTemplate transactions`. Listener đang dùng **biến thể có `repository.insertReady(...)`** ở mục 6. Điều kiện chờ yêu cầu `Optional` **có phần tử và giá trị bằng `READY`**; nếu chưa commit hoặc giá trị `PENDING`, phép chờ tiếp tục.
+This snippet is a method added to an `@ApplicationModuleTest` injecting `ShipmentRepository repository` and `TransactionTemplate transactions`. The listener uses **the variant containing `repository.insertReady(...)`** from section 6. The wait condition requires `Optional` to **be present and equal `READY`**; if uncommitted or `PENDING`, waiting continues.
 
-- `andWaitForStateChange(Supplier, Predicate)` sẽ gọi supplier lặp lại.
-- `andVerify(...)` là terminal operation, nhận trạng thái đã thỏa điều kiện.
-- `andCleanup(...)` xóa dữ liệu do listener đã commit; transaction cleanup nên được bảo đảm rõ ràng.
-- Với DB/test tích hợp, phải có datasource, transaction manager, schema và migration tương thích ứng dụng.
+- `andWaitForStateChange(Supplier, Predicate)` calls the supplier repeatedly.
+- `andVerify(...)` is the terminal operation, receiving the state that satisfied the condition.
+- `andCleanup(...)` deletes data committed by the listener; cleanup transactions should be explicit.
+- For DB/integration tests, ensure compatible datasource, transaction manager, schema, and migrations.
 
-Một lựa chọn khác là:
+Another option is:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -380,15 +380,15 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(status -> assertThat(status).contains("READY"));
 ```
 
-`forStateChange(...)` cho phép chuỗi đọc tự nhiên sau `andWaitAtMost(...)`. Ví dụ rút gọn này chưa hiện cleanup; nếu tạo bản ghi thật trong test, cần bổ sung cleanup như đoạn trước.
+`forStateChange(...)` lets the fluent chain read naturally after `andWaitAtMost(...)`. This abbreviated snippet omits cleanup; if real records are created in a test, add cleanup as shown above.
 
-### Vì sao không chỉ dùng overload không có predicate?
+### Why Not Just Use the Overload Without a Predicate?
 
-`andWaitForStateChange(() -> repository.findStatus(orderId))` coi `Optional.of("PENDING")` là điều kiện hoàn tất, dù nghiệp vụ yêu cầu `READY`. Predicate `status.filter("READY"::equals).isPresent()` ngăn test đạt sai khi chỉ mới có trạng thái trung gian. Tương tự, `Integer` khác `null` hoặc danh sách rỗng chưa chứng minh điều kiện nghiệp vụ đã hoàn thành.
+`andWaitForStateChange(() -> repository.findStatus(orderId))` treats `Optional.of("PENDING")` as complete, even though business rules require `READY`. The predicate `status.filter("READY"::equals).isPresent()` prevents false passes on intermediate states. Similarly, a non-`null` `Integer` or an empty list does not prove business completion.
 
-## 8. Kiểm soát timeout mà không dùng `Thread.sleep`
+## 8. Controlling Timeouts Without Using `Thread.sleep`
 
-Cách viết dễ bị flaky:
+A flaky way to write it:
 
 ```java
 events.publishEvent(new OrderPaid(orderId));
@@ -396,9 +396,9 @@ Thread.sleep(1000);
 assertThat(repository.findStatus(orderId)).contains("READY");
 ```
 
-Có ba vấn đề: đoạn test tự phát event mà không bảo đảm transaction cho `@TransactionalEventListener`, chờ **thời gian cố định**, và phụ thuộc vào tốc độ CI. Một giây có thể quá ngắn ở máy bận hoặc lãng phí khi handler chạy nhanh.
+There are three problems: the test publishes the event itself without ensuring a transaction for `@TransactionalEventListener`, waits a **fixed duration**, and depends on CI machine speed. One second can be too short on a busy machine or wasteful when the handler runs fast.
 
-Dùng `Scenario` với giới hạn chờ:
+Use `Scenario` with a wait bound:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -409,18 +409,18 @@ scenario.publish(new OrderPaid(orderId))
                 assertThat(event.serviceLevel()).isEqualTo("STANDARD"));
 ```
 
-`customize(...)` sử dụng cấu hình chờ dựa trên Awaitility. Khi chỉ cần thời gian tối đa, `andWaitAtMost(...)` ngắn gọn hơn.
+`customize(...)` uses Awaitility-based wait configuration. When you only need a max wait time, `andWaitAtMost(...)` is more concise.
 
-**Nguyên tắc timeout:**
+**Timeout principles:**
 
-1. Giới hạn đủ cho độ trễ có thể chấp nhận của transaction, executor và DB trong CI.
-2. Có giới hạn hữu hạn để phát hiện listener bị treo, sai matcher hoặc không chạy.
-3. Quan sát và phân tích các timeout lặp lại; không tăng deadline vô hạn để che lỗi nghiệp vụ.
-4. Không dùng giả định “event đến trước/đến sau bao nhiêu mili giây” như một phần của hợp đồng nếu ứng dụng không có SLA thời gian cụ thể.
+1. Allow enough room for acceptable latency of transactions, executors, and DB in CI.
+2. Keep a finite bound to detect hung listeners, wrong matchers, or listeners that never ran.
+3. Track and investigate recurring timeouts; never raise deadlines indefinitely to mask business bugs.
+4. Do not treat "event arrives within X milliseconds" as part of the contract unless the application has an explicit timing SLA.
 
-## 9. Đối chiếu `PublishedEvents` và `Scenario`
+## 9. Comparing `PublishedEvents` and `Scenario`
 
-Spring Modulith cho phép truyền `PublishedEvents` vào test `@ApplicationModuleTest` để truy vấn các event đã được ghi nhận trong lần test:
+Spring Modulith allows injecting `PublishedEvents` into `@ApplicationModuleTest` methods to query events recorded during the test:
 
 ```java
 @Test
@@ -433,9 +433,9 @@ void publishesExpectedEvent(PublishedEvents events) {
 }
 ```
 
-Đây là đoạn minh họa, giả định đã có `shippingService` và `orderId` trong test. Nó phù hợp khi service và listener đều **đồng bộ**, và event được phát trước khi lời gọi trả về.
+This is an illustrative snippet assuming `shippingService` and `orderId` exist in the test. It fits when both service and listeners are **synchronous**, and events are published before the call returns.
 
-Với listener async, assertion ngay sau `shippingService.requestShipment(...)` có thể chạy trước handler. Do đó, **`PublishedEvents` không tự chờ** sự kiện của listener bất đồng bộ; có thể dẫn đến test pass/fail phụ thuộc thời điểm. `Scenario` giải quyết phần chờ:
+With async listeners, an assertion right after `shippingService.requestShipment(...)` may run before the handler. Thus, **`PublishedEvents` does not automatically wait** for events from asynchronous listeners, leading to timing-dependent pass/fail behavior. `Scenario` solves waiting:
 
 ```java
 scenario.stimulate(() -> shippingService.requestShipment(orderId))
@@ -444,34 +444,34 @@ scenario.stimulate(() -> shippingService.requestShipment(orderId))
         .toArrive();
 ```
 
-| Tiêu chí | `PublishedEvents` | `Scenario` |
+| Criterion | `PublishedEvents` | `Scenario` |
 | --- | --- | --- |
-| Mục tiêu | Truy vấn các Spring event đã được ghi nhận trong test. | Mô tả stimulus, chờ kết quả và assertion. |
-| Chờ bất đồng bộ tự động? | Không, chỉ đọc các event được ghi nhận tại thời điểm truy vấn. | Có, khi có terminal operation chờ event/state. |
-| Chạy stimulus trong transaction mới? | Không tự làm thay code được test. | Có qua `publish`/`stimulate`. |
-| Kiểm tra số event trùng? | Có thể assert kích thước tập event phù hợp. | `toArrive()` chỉ cần ít nhất một event phù hợp. |
-| Đọc DB state đã commit? | Cần mã truy vấn/assert riêng. | Dùng `andWaitForStateChange(...)`. |
+| Goal | Query Spring events recorded during the test. | Express stimulus, wait for outcome, and assert. |
+| Automatic async waiting? | No, only reads events recorded at query time. | Yes, via terminal operations waiting on events/state. |
+| Runs stimulus in a new transaction? | Does not handle this for code under test. | Yes, via `publish`/`stimulate`. |
+| Checks duplicate event counts? | Can assert the size of the matching event set. | `toArrive()` only requires at least one matching event. |
+| Reads committed DB state? | Requires separate query/assertion code. | Uses `andWaitForStateChange(...)`. |
 
-**Lưu ý:** `Scenario.toArrive()` không xác minh event được phát **đúng một lần**. Nếu nghiệp vụ đòi idempotency, nên kiểm tra trạng thái bền vững hoặc dùng cơ chế tập hợp/đếm sự kiện được thiết kế cho concurrency.
+**Note:** `Scenario.toArrive()` does not verify that an event was published **exactly once**. If business rules require idempotency, verify durable state or use a concurrency-safe event collection/counting check.
 
-## 10. Transaction của Given và những dữ liệu đã commit
+## 10. Given Transactions and Committed Data
 
-`Scenario.publish(...)`/`stimulate(...)` chạy stimulus trong **transaction mới**. Nếu `@ApplicationModuleListener` xử lý trong transaction riêng, thay đổi đã commit ở cả hai phía **không tự rollback** khi phương thức JUnit kết thúc.
+`Scenario.publish(...)`/`stimulate(...)` runs the stimulus inside a **new transaction**. If `@ApplicationModuleListener` processes in its own transaction, committed changes on both sides **do not automatically roll back** when the JUnit method finishes.
 
-Do đó, cần dọn:
+Therefore, clean up:
 
-- **Given**: bản ghi tạo trước stimulus, ví dụ order test, customer test, hàng hóa thử nghiệm.
-- **Side effect**: shipment, outbox, lịch xử lý hoặc projection do listener sinh ra.
-- **Kết quả ngoài DB**: resource giả lập, stub state, message thử nghiệm nếu có.
+- **Given**: records created before the stimulus, such as test orders, test customers, or test inventory items.
+- **Side effects**: shipments, outbox rows, processing schedules, or projections created by listeners.
+- **Non-DB state**: mocked resources, stub states, or test messages if applicable.
 
-Nếu Given cần được listener async đọc, nó phải **được commit trước khi listener bắt đầu**. Ví dụ:
+If Given must be read by an async listener, it must **be committed before the listener starts**. Example:
 
 ```java
-// GIVEN: tạo trạng thái nguồn trong transaction đã commit.
+// GIVEN: create source state in a committed transaction.
 transactions.executeWithoutResult(tx ->
         orders.insertPaidOrder(orderId));
 
-// WHEN: phát event trong transaction do Scenario quản lý.
+// WHEN: publish event in a transaction managed by Scenario.
 scenario.publish(new OrderPaid(orderId))
         .andCleanup(() -> transactions.executeWithoutResult(tx -> {
             shipments.delete(orderId);
@@ -483,73 +483,73 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(status -> assertThat(status).contains("READY"));
 ```
 
-`orders` và `shipments` là repository minh họa; cần triển khai phương thức tương ứng theo schema thực. Nếu khóa ngoại tồn tại, xóa bản ghi con trước bản ghi cha.
+`orders` and `shipments` are illustrative repositories; implement the corresponding methods matching your real schema. Where foreign keys exist, delete child rows before parent rows.
 
-**Đừng phụ thuộc vào `@Transactional` trên test** để rollback mọi thứ: transaction mới của stimulus và listener có thể đã commit độc lập. Nếu test bao ngoài một transaction chưa commit, listener ở transaction khác cũng có thể **không nhìn thấy dữ liệu Given**.
+**Do not rely on `@Transactional` on the test** to roll everything back: the new transactions of the stimulus and listener may have committed independently. If the test wraps an uncommitted outer transaction, a listener in another transaction may also **fail to see Given data**.
 
-## 11. Bất đồng bộ thất bại: event registry giải quyết vấn đề nào?
+## 11. Asynchronous Failures: What Does the Event Registry Solve?
 
-Bất đồng bộ tạo ra một khoảng cách giữa **transaction nguồn đã commit** và **listener xử lý thành công**. Nếu tiến trình dừng, executor lỗi hoặc listener ném exception trong khoảng này, event có nguy cơ không được xử lý như mong đợi.
+Asynchrony introduces a gap between **the source transaction committing** and **the listener succeeding**. If the process stops, the executor fails, or the listener throws an exception in that window, the event risks not being processed as expected.
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi việc chuyển sự kiện cho **transactional event listeners** khi đã cấu hình persistence phù hợp (ví dụ JDBC/JPA hoặc datastore được hỗ trợ). Các publication entry được ghi cùng transaction nguồn; framework theo dõi thành công của listener để đánh dấu hoàn tất. Nếu listener lỗi, publication có thể còn ở trạng thái chưa hoàn tất hoặc failed tùy phiên bản/cấu hình và được xử lý lại bằng cơ chế resubmission.
+Spring Modulith provides the **Event Publication Registry** to track event delivery to **transactional event listeners** when suitable persistence is configured (such as JDBC/JPA or a supported datastore). Publication entries are written in the same source transaction; the framework tracks listener success to mark completion. If a listener fails, the publication remains incomplete or failed depending on version/configuration and can be reprocessed via resubmission mechanisms.
 
 ```mermaid
 flowchart TD
-    A["OrderPaid được phát trong transaction A"] --> B["Registry ghi publication cho listener"]
-    B --> C{"Transaction A commit?"}
-    C -->|Không| X["Rollback publication và nghiệp vụ nguồn"]
-    C -->|Có| D["Listener được phân phối async"]
-    D --> E{"Listener thành công?"}
-    E -->|Có| F["Đánh dấu publication hoàn tất"]
-    E -->|Lỗi| G["Publication chưa hoàn tất / failed"]
-    G --> H["Điều tra, resubmit theo chính sách"]
+    A["OrderPaid published in transaction A"] --> B["Registry records publication for listener"]
+    B --> C{"Transaction A commits?"}
+    C -->|No| X["Roll back publication and source business work"]
+    C -->|Yes| D["Listener dispatched asynchronously"]
+    D --> E{"Listener succeeds?"}
+    E -->|Yes| F["Mark publication completed"]
+    E -->|Error| G["Publication incomplete / failed"]
+    G --> H["Investigate, resubmit per policy"]
 ```
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-- **Không có registry được cấu hình**: `@ApplicationModuleListener` vẫn có thể hoạt động, nhưng không mặc nhiên có cơ chế ghi publication bền vững để phục hồi.
-- **Có registry**: publication được theo dõi cho mỗi listener thuộc phạm vi cấu hình; cơ chế này không biến một Java method thành message broker và không bảo đảm mọi side effect bên ngoài transaction có thể rollback.
-- **Spring Modulith 2.0+** có vòng đời publication rõ hơn, ví dụ `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, `RESUBMITTED`. Không áp dụng tên status của 2.x cho dự án chạy 1.x khi chưa kiểm tra phiên bản.
-- **Resubmit/retry** có thể khiến listener được gọi lại. Vì vậy, idempotency theo `orderId` hoặc business key là yêu cầu thiết kế quan trọng.
-- Cấu hình `spring.modulith.events.republish-outstanding-events-on-restart` có tồn tại, nhưng không nên bật tùy tiện cho nhiều instance nếu chưa thiết kế cách phối hợp xử lý và bản ghi publication.
+- **Without a configured registry**: `@ApplicationModuleListener` can still run, but there is no default durable publication log for recovery.
+- **With a registry**: publications are tracked per configured listener; this does not turn a Java method into a message broker and cannot roll back external side effects outside the transaction.
+- **Spring Modulith 2.0+** has a more explicit publication lifecycle, such as `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, `RESUBMITTED`. Do not apply 2.x status names to a 1.x project without checking your version.
+- **Resubmit/retry** can invoke a listener again. Thus, idempotency keyed by `orderId` or a business key is an essential design requirement.
+- `spring.modulith.events.republish-outstanding-events-on-restart` exists, but should not be turned on carelessly across multiple instances without designing coordination and publication handling.
 
-### Event registry có thay thế Scenario test không?
+### Does the Event Registry Replace Scenario Tests?
 
-Không. Registry theo dõi **vòng đời chuyển event tới listener**, còn `Scenario` xác nhận **hành vi được quan sát trong bài test**. Một publication `COMPLETED` không nhất thiết chứng minh đối tác bên ngoài đã nhận hàng hoặc các tác vụ được giao tiếp qua một hàng đợi khác đã hoàn tất. Khi cần bảo đảm kết quả bên ngoài, viết integration test tương ứng.
+No. The registry tracks **the lifecycle of delivering events to listeners**, whereas `Scenario` verifies **behavior observed in tests**. A `COMPLETED` publication does not necessarily prove an external partner received goods or that work handed off to another queue completed. When external outcomes must be guaranteed, write corresponding integration tests.
 
-Trong CI, có thể bổ sung test liên quan retry/idempotency và event registry nếu module thực sự sử dụng nó; đừng ngầm coi mọi ứng dụng Modulith đều đã bật Event Publication Registry.
+In CI, you can add tests covering retries/idempotency and the event registry if the module actually uses it; never implicitly assume every Modulith application has enabled the Event Publication Registry.
 
-## 12. Những lỗi flaky điển hình và cách xử lý
+## 12. Typical Flaky Issues and How to Handle Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common Cause | How to Check and Fix |
 | --- | --- | --- |
-| Test pass máy dev, timeout CI. | Executor/DB chạy chậm hơn, timeout nhỏ. | Chờ bằng `Scenario`, chọn deadline có lý do, đọc log listener. |
-| Test thấy event nhưng DB chưa có bản ghi. | Event kết quả phát trước commit của listener. | Chờ state sau commit bằng `andWaitForStateChange`. |
-| Gọi `publishEvent` mà listener `@TransactionalEventListener` không chạy. | Không có transaction hợp lệ khi phát; mặc định không fallback. | Dùng `Scenario.publish` hoặc transaction được cấu hình đúng. |
-| Đôi lúc test pass với event của đơn khác. | Chỉ lọc theo type, thiếu correlation ID. | Dùng `matchingMappedValue` hoặc predicate theo `orderId`. |
-| Test thất bại trước khi handler kịp chạy. | Assertion ngay sau publisher đối với listener async. | Dùng terminal operation chờ kết quả. |
-| Đôi khi handler cập nhật DB hai lần. | Retry/resubmit, event trùng, chưa có idempotency. | Dùng unique business key, deduplication, test state cuối cùng. |
-| Sau suite có dữ liệu dư. | Transaction stimulus/listener đã commit độc lập. | `andCleanup`, seed cô lập và dọn cả fixture/side effect. |
-| Listener bị thiếu trong context test. | `@ApplicationModuleTest` chạy `STANDALONE` nhưng listener nằm module khác. | Đặt test tại module nhận hoặc mở rộng bootstrap đúng nhu cầu. |
-| Test event pass nhưng nghiệp vụ sai. | Chỉ assert “có event”, không kiểm tra payload hoặc trạng thái. | Assert ID, các trường nghiệp vụ và DB state quan trọng. |
-| Sự kiện mất khi tiến trình khởi động lại. | Không theo dõi publication hoặc chính sách recovery chưa phù hợp. | Xem Event Publication Registry, idempotency, monitoring và resubmission. |
+| Passes locally, times out in CI. | Slower executor/DB, timeout too tight. | Wait via `Scenario`, pick reasoned deadlines, check listener logs. |
+| Test sees event but DB lacks record. | Outcome event published before listener commit. | Wait for post-commit state with `andWaitForStateChange`. |
+| Calling `publishEvent` does not run `@TransactionalEventListener`. | No active transaction during publish; no fallback by default. | Use `Scenario.publish` or a properly configured transaction. |
+| Test occasionally passes with another order's event. | Filtered only by type, missing correlation ID. | Use `matchingMappedValue` or a predicate by `orderId`. |
+| Test fails before handler finishes running. | Asserting right after publisher for an async listener. | Use terminal operations waiting for outcomes. |
+| Handler occasionally updates DB twice. | Retry/resubmit, duplicate event, missing idempotency. | Use unique business keys, deduplication, test final state. |
+| Leftover data remains after suite. | Stimulus/listener transactions committed independently. | `andCleanup`, isolated seeding, clean up both fixtures and side effects. |
+| Listener missing from test context. | `@ApplicationModuleTest` runs `STANDALONE` while listener lives in another module. | Place test in receiving module or widen bootstrap scope as needed. |
+| Event test passes while business logic is wrong. | Only asserted "event exists", skipped payload or state checks. | Assert IDs, business fields, and critical DB state. |
+| Events lost upon process restart. | No publication tracking or unsuitable recovery policy. | Review Event Publication Registry, idempotency, monitoring, and resubmission. |
 
-### Anti-pattern: dùng thread hoặc sleep để ép thứ tự
+### Anti-Pattern: Using Threads or Sleep to Force Ordering
 
 ```java
-// Không nên: thời gian cố định không bảo đảm listener đã hoàn thành.
+// Avoid: fixed delays do not guarantee the listener has completed.
 publisher.publishEvent(new OrderPaid(orderId));
 Thread.sleep(500);
 assertThat(repository.findStatus(orderId)).contains("READY");
 ```
 
-Tốt hơn, viết lại thành `Scenario.publish(...)` kết hợp `andWaitForStateChange(...)` với một predicate đúng nghiệp vụ. Nếu muốn kiểm tra listener **thật sự chạy async**, đừng kết luận chỉ bằng việc nhìn tên thread ở một lần test: cần xác định cấu hình `@Async`/executor và contract về thứ tự thực thi.
+Better: rewrite with `Scenario.publish(...)` combined with `andWaitForStateChange(...)` using a business-accurate predicate. If you want to verify a listener **truly runs asynchronously**, do not conclude solely from thread names in a single test run: verify `@Async`/executor configuration and execution-order contracts explicitly.
 
-## 13. Thiết kế quality gate CI cho luồng bất đồng bộ
+## 13. Designing the CI Quality Gate for Asynchronous Flows
 
-Ứng dụng Spring Modulith cần **cả** hai nhóm phép kiểm.
+A Spring Modulith application needs **both** groups of checks.
 
-### A. Ranh giới kiến trúc
+### A. Architectural Boundaries
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -564,56 +564,56 @@ class ModuleArchitectureTests {
 }
 ```
 
-`Application.class` là lớp ứng dụng Spring Boot thực tế. `ApplicationModules.verify()` kiểm chứng phụ thuộc module, ranh giới package công khai/nội bộ và quy tắc phụ thuộc đã khai báo. Nó không chứng minh listener async xử lý thành công.
+`Application.class` is the actual Spring Boot application class. `ApplicationModules.verify()` verifies module dependencies, public/internal package boundaries, and declared dependency rules. It does not prove async listeners succeed.
 
-### B. Hành vi tích hợp
+### B. Integration Behavior
 
-Dùng `@ApplicationModuleTest` và `Scenario` để kiểm chứng:
+Use `@ApplicationModuleTest` and `Scenario` to verify:
 
-- Event kết quả phù hợp: `andWaitForEventOfType(...)`, matcher theo ID và assertion payload.
-- Trạng thái DB sau commit: `andWaitForStateChange(supplier, predicate)`.
-- Timeout hữu hạn theo độ trễ thực tế của CI; không `Thread.sleep` cố định.
-- Dữ liệu đầu vào độc lập và cleanup cho side effect đã commit.
-- Nếu có event registry: cân nhắc test thêm failure/retry/idempotency ở phạm vi tích hợp thích hợp.
+- Matching outcome events: `andWaitForEventOfType(...)`, ID matchers, and payload assertions.
+- Post-commit DB state: `andWaitForStateChange(supplier, predicate)`.
+- Bounded timeouts reflecting realistic CI latency; no fixed `Thread.sleep`.
+- Independent input data and cleanup for committed side effects.
+- If an event registry is enabled: consider adding failure/retry/idempotency tests at the right integration scope.
 
-Pipeline có thể chạy test thông qua `./mvnw test` hoặc `./gradlew test` tùy build tool của dự án và đánh dấu thất bại khi test kiến trúc/hành vi fail. DB kiểm thử nên được tạo từ migration chuẩn; Testcontainers là lựa chọn hữu ích khi transaction, lock hoặc dialect SQL cần giống môi trường production.
+The pipeline can run tests via `./mvnw test` or `./gradlew test` depending on the project's build tool and fail whenever architectural or behavioral tests fail. Test DBs should be built from standard migrations; Testcontainers is helpful when transaction, locking, or SQL dialect semantics must match production.
 
-### Checklist kiểm tra thời điểm quan sát
+### Checklist for Checking Observation Timing
 
-- [ ] Đã xác định **event nguồn**, **listener**, **event kết quả** và **trạng thái cuối**.
-- [ ] Biết listener là `@EventListener`, `@Async`, `@TransactionalEventListener` hay `@ApplicationModuleListener`.
-- [ ] Biết transaction nguồn commit lúc nào; Given đã commit trước khi listener cần đọc.
-- [ ] Chọn event test nếu hợp đồng là **sự kiện xuất hiện**; state test nếu hợp đồng là **dữ liệu đã sẵn sàng**.
-- [ ] Event matcher lọc `orderId` hoặc correlation ID duy nhất.
-- [ ] Có terminal operation `toArrive...` / `andVerify(...)`.
-- [ ] Timeout hữu hạn và có lý do trên CI.
-- [ ] Không dùng `Thread.sleep` để che race condition.
-- [ ] Cleanup cả dữ liệu Given và side effect; lưu ý listener có thể còn chạy sau event.
-- [ ] Khi có retry, kiểm chứng idempotency và không khẳng định “đúng một lần” chỉ bằng `toArrive()`.
-- [ ] Có `ApplicationModules.verify()` độc lập để giữ ranh giới kiến trúc.
+- [ ] Identified **source event**, **listener**, **outcome event**, and **final state**.
+- [ ] Know whether the listener is `@EventListener`, `@Async`, `@TransactionalEventListener`, or `@ApplicationModuleListener`.
+- [ ] Know when the source transaction commits; Given is committed before listeners need to read it.
+- [ ] Chose an event test if the contract is **event arrival**; a state test if the contract is **data readiness**.
+- [ ] Event matcher filters by unique `orderId` or correlation ID.
+- [ ] Included terminal operations `toArrive...` / `andVerify(...)`.
+- [ ] Timeout is finite and reasoned for CI.
+- [ ] Not using `Thread.sleep` to mask race conditions.
+- [ ] Cleanup handles both Given data and side effects; watch out for listeners continuing after the event.
+- [ ] When retries exist, verified idempotency and never claimed "exactly once" solely via `toArrive()`.
+- [ ] Independent `ApplicationModules.verify()` test protects architectural boundaries.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Dựa trên `OrderPaid` và `ShipmentRequested` trong bài:
+Based on `OrderPaid` and `ShipmentRequested` in this lesson:
 
-1. **Vẽ timeline:** Đánh dấu transaction A commit, thread async bắt đầu, listener phát `ShipmentRequested` và transaction B commit. Giải thích test event có thể pass ở đâu.
-2. **Event test:** Viết `Scenario.publish(new OrderPaid(orderId))` chờ `ShipmentRequested` đúng `orderId`. Thêm timeout 3 giây và kiểm tra `serviceLevel`.
-3. **State test:** Sửa listener để ghi `shipments(order_id, status)`. Viết `andWaitForStateChange` chờ `READY` và cleanup.
-4. **Race condition:** Cho listener `insertReady` rồi `publishEvent(ShipmentRequested)` nhưng transaction B chưa commit. Vì sao assert DB trong `toArriveAndVerify` có thể lỗi?
-5. **So sánh API:** Khi nào dùng `scenario.stimulate(() -> service.markPaid(id))` thay vì `scenario.publish(new OrderPaid(id))`?
-6. **Retry:** Giả sử event registry thử xử lý lại cùng `OrderPaid`. Thiết kế ràng buộc dữ liệu để không tạo hai shipment cho một `orderId`.
-7. **Phạm vi module:** Test đặt ở module order trong `STANDALONE` và muốn chờ event do shipping phát. Vì sao có thể timeout dù production hoạt động đúng?
-8. **Kiến trúc:** Module shipping import `com.acme.order.internal.OrderEntity`. Test gì kiểm chứng vi phạm này dù mọi event test đều pass?
+1. **Draw the timeline:** Mark when transaction A commits, the async thread starts, the listener publishes `ShipmentRequested`, and transaction B commits. Explain where an event test can pass.
+2. **Event test:** Write `Scenario.publish(new OrderPaid(orderId))` waiting for `ShipmentRequested` with the matching `orderId`. Add a 3-second timeout and check `serviceLevel`.
+3. **State test:** Modify the listener to write `shipments(order_id, status)`. Write `andWaitForStateChange` waiting for `READY` and clean up.
+4. **Race condition:** Have the listener call `insertReady` then `publishEvent(ShipmentRequested)` while transaction B has not yet committed. Why might asserting DB state inside `toArriveAndVerify` fail?
+5. **API comparison:** When should you use `scenario.stimulate(() -> service.markPaid(id))` instead of `scenario.publish(new OrderPaid(id))`?
+6. **Retries:** Suppose the event registry retries the same `OrderPaid`. Design data constraints so two shipments are never created for one `orderId`.
+7. **Module scope:** A test lives in the `order` module under `STANDALONE` and wants to wait for an event emitted by `shipping`. Why might it time out even when production works fine?
+8. **Architecture:** Module `shipping` imports `com.acme.order.internal.OrderEntity`. Which test catches this violation even when all event tests pass?
 
-**Gợi ý đáp án:** (1) event có thể đến trước commit B; (2) `andWaitAtMost(...).forEventOfType(...).matchingMappedValue(...).toArriveAndVerify(...)`; (3) supplier DB + predicate `READY`; (4) event đã phát bên trong transaction B nhưng dữ liệu chưa bền vững; (5) `stimulate` kiểm tra cả service nguồn; (6) idempotency theo ID và unique constraint; (7) listener shipping chưa được boot trong context; (8) `ApplicationModules.verify()`.
+**Answer hints:** (1) the event can arrive before B commits; (2) `andWaitAtMost(...).forEventOfType(...).matchingMappedValue(...).toArriveAndVerify(...)`; (3) DB supplier + `READY` predicate; (4) event published inside transaction B before data is durable; (5) `stimulate` tests the source service too; (6) idempotency by ID and unique constraints; (7) shipping listener is not booted in context; (8) `ApplicationModules.verify()`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario.publish`, `stimulate`, transaction của stimulus, event/state polling, timeout và cleanup.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): phát sự kiện, `@ApplicationModuleListener`, event registry và quá trình hoàn tất publication.
-- [Spring Modulith — ApplicationModuleListener Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html): liên hệ với `@Async`, `@TransactionalEventListener` và `REQUIRES_NEW`.
-- [Spring Modulith — Scenario Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): stimulus `publish`/`stimulate`.
-- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForEventOfType`, `andWaitForStateChange`, timeout và cleanup.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): thời điểm của `@TransactionalEventListener` so với commit.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, task executor và xử lý exception bất đồng bộ.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` kiểm soát ranh giới module.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `Scenario.publish`, `stimulate`, stimulus transactions, event/state polling, timeouts, and cleanup.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, `@ApplicationModuleListener`, event registry, and publication completion.
+- [Spring Modulith — ApplicationModuleListener Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html): relationship to `@Async`, `@TransactionalEventListener`, and `REQUIRES_NEW`.
+- [Spring Modulith — Scenario Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `publish`/`stimulate` stimuli.
+- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForEventOfType`, `andWaitForStateChange`, timeouts, and cleanup.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` timing relative to commit.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Async`, task executors, and async exception handling.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` enforcing module boundaries.

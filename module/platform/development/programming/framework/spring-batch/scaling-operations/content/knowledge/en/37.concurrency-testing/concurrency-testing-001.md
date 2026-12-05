@@ -1,79 +1,79 @@
 # Test multi-threaded step
 
-## 1. Mục tiêu của bài kiểm thử
+## 1. Objectives of the test
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các kiến trúc phân tán phù hợp. Việc thêm `TaskExecutor` vào Step chỉ có ý nghĩa nếu chứng minh được **xử lý đồng thời thật, kết quả nghiệp vụ chính xác, có thể retry/restart an toàn và thông lượng cải thiện trong giới hạn tài nguyên**.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and suitable distributed architectures. Adding a `TaskExecutor` to a Step only makes sense if it proves **real concurrent execution, accurate business results, safe retry/restart, and improved throughput within resource limits**.
 
-Bài thuộc chương **Testing concurrency**, tập trung vào **Test multi-threaded step**: thiết kế phép kiểm thử cho một chunk-oriented Step được cấu hình thực thi song song.
+This lesson belongs to the **Testing concurrency** chapter and focuses on **Test multi-threaded step**: designing test cases for a chunk-oriented Step configured for parallel execution.
 
-Giả sử job xử lý 100.000 hóa đơn:
+Suppose a job processes 100,000 invoices:
 
-1. `ItemReader` đọc hóa đơn theo ID.
-2. `ItemProcessor` tính phí và kiểm tra quy tắc nghiệp vụ.
-3. `ItemWriter` cập nhật bảng `invoice_result` với khóa duy nhất `invoice_id`.
-4. Step sử dụng executor có tối đa bốn worker.
+1. `ItemReader` reads invoices by ID.
+2. `ItemProcessor` calculates fees and validates business rules.
+3. `ItemWriter` updates the `invoice_result` table with a unique key `invoice_id`.
+4. The Step uses an executor with up to four workers.
 
-Câu hỏi kiểm thử không dừng ở “job trả về `COMPLETED` chưa?”. Cần trả lời:
+The testing question does not stop at "did the job return `COMPLETED`?". It must answer:
 
-- Có **ít nhất hai lời gọi chạy chồng lấp về thời gian** hay chỉ có nhiều tên thread khác nhau?
-- Mỗi khóa hóa đơn đầu vào có đúng một kết quả hợp lệ ở đầu ra khi không có skip/filter?
-- Khi reader, processor hoặc writer gặp lỗi, số lượng commit/rollback, retry và checkpoint có hợp lý?
-- Cùng một `JobInstance` restart sau lỗi có bỏ sót hoặc nhân đôi dữ liệu không?
-- Khi tăng độ song song, hệ thống có chạm trần CPU, connection pool, khóa DB, timeout hay hàng đợi executor không?
+- Are there **at least two calls overlapping in time**, or just multiple different thread names?
+- Does each input invoice key have exactly one valid result in the output when there is no skip/filter?
+- When the reader, processor, or writer fails, are the commit/rollback counts, retries, and checkpoints reasonable?
+- Does restarting the same `JobInstance` after a failure skip or duplicate any data?
+- When increasing concurrency, does the system hit CPU limits, connection pool limits, DB locks, timeouts, or executor queue limits?
 
-Chúng ta sẽ tách kiểm tra **tính đúng đắn** và **hiệu năng**. Một benchmark throughput không thể thay thế kiểm thử race condition; một test có latches cũng không chứng minh cấu hình tối ưu ở production.
+We will separate testing **correctness** and **performance**. A throughput benchmark cannot replace race condition testing; a test with latches also does not prove an optimal configuration in production.
 
-## 2. Xác định đúng phiên bản Spring Batch trước khi kiểm tra
+## 2. Identify the exact Spring Batch version before testing
 
-Cùng phương thức `.taskExecutor(...)` nhưng đơn vị thực thi đồng thời khác nhau giữa các thế hệ Spring Batch. Đây là nguồn gốc của nhiều test đưa ra kết luận sai.
+The same `.taskExecutor(...)` method has different units of concurrent execution across Spring Batch generations. This is the root cause of many tests drawing wrong conclusions.
 
-| Đặc điểm | Spring Batch 5.2 | Spring Batch 6.0 trở lên, chunk-oriented Step |
+| Characteristic | Spring Batch 5.2 | Spring Batch 6.0 and later, chunk-oriented Step |
 | --- | --- | --- |
-| Công việc được đưa sang worker | **Toàn bộ chunk**: đọc → xử lý → ghi → commit | Các lời gọi **`ItemProcessor.process(...)`** được chạy đồng thời |
-| Reader | Có thể được gọi từ nhiều worker | Đọc tuần tự trên thread điều phối Step |
-| Processor | Có thể được gọi đồng thời | Có thể được gọi đồng thời |
-| Writer | Có thể được gọi từ nhiều worker | Ghi tuần tự trên thread điều phối Step |
-| Transaction | Chunk transaction chạy trong worker của chunk | Chunk transaction ở thread điều phối; transaction không tự truyền vào worker processor |
-| Kiểu cấu hình chunk | `.chunk(size, transactionManager)` | `.chunk(size).transactionManager(transactionManager)` |
-| Test concurrency đặt probe ở đâu? | Có thể đo tại chu trình chunk hoặc processor, đồng thời kiểm tra reader/writer | Đặt probe **bên trong processor**; không đòi writer có nhiều thread |
+| Work dispatched to worker | **The entire chunk**: read → process → write → commit | **`ItemProcessor.process(...)`** calls are executed concurrently |
+| Reader | Can be called from multiple workers | Reads sequentially on the Step coordinator thread |
+| Processor | Can be called concurrently | Can be called concurrently |
+| Writer | Can be called from multiple workers | Writes sequentially on the Step coordinator thread |
+| Transaction | Chunk transaction runs inside the chunk worker | Chunk transaction is on the coordinator thread; the transaction is not automatically propagated to processor workers |
+| Chunk configuration style | `.chunk(size, transactionManager)` | `.chunk(size).transactionManager(transactionManager)` |
+| Where to place concurrency probes in tests? | Can measure at the chunk cycle or processor, while also checking reader/writer | Place probes **inside the processor**; do not require the writer to run on multiple threads |
 
-**Hệ quả:** Trong Spring Batch 6.x, một test thất bại vì writer không chạy đồng thời là **test sai kỳ vọng**. Ngược lại, trong Spring Batch 5.x, nếu reader dùng shared mutable cursor không thread-safe, test chỉ kiểm tra processor sẽ chưa phát hiện hết rủi ro.
+**Consequence:** In Spring Batch 6.x, a test that fails because the writer does not run concurrently is a **test with wrong expectations**. Conversely, in Spring Batch 5.x, if the reader uses a shared mutable cursor that is not thread-safe, a test that only checks the processor will miss risks.
 
-Spring Batch 6.x cung cấp `ChunkOrientedStepBuilder.taskExecutor(AsyncTaskExecutor)` cho xử lý item đồng thời. Cách chạy tasklet/chunk cũ qua `AbstractTaskletStepBuilder.taskExecutor(TaskExecutor)` đã deprecated từ 6.0. Khi nâng cấp, phải sửa **cả giả định kiểm thử** lẫn cấu hình Step.
+Spring Batch 6.x provides `ChunkOrientedStepBuilder.taskExecutor(AsyncTaskExecutor)` for concurrent item processing. The legacy approach of running tasklet/chunk via `AbstractTaskletStepBuilder.taskExecutor(TaskExecutor)` has been deprecated since 6.0. When upgrading, both **test assumptions** and Step configuration must be updated.
 
-## 3. Bộ tiêu chí PASS của một multi-threaded Step
+## 3. PASS criteria set for a multi-threaded Step
 
-Trước khi viết test, chuyển yêu cầu thành **invariants** có thể kiểm chứng.
+Before writing tests, translate requirements into verifiable **invariants**.
 
-| Nhóm | Điều kiện PASS | Bằng chứng tốt |
+| Category | PASS condition | Good evidence |
 | --- | --- | --- |
-| Có concurrency | Ít nhất hai tác vụ thực hiện `process` cùng lúc (6.x), hoặc hai chunk thực hiện đồng thời (5.x) | `maxActive >= 2`; latch/phaser có timeout; trace theo thời gian |
-| Đủ dữ liệu | Với N item, không filter/skip: N khóa đầu vào xuất hiện ở bảng đích | Đối soát tập khóa và count từ **DB đã commit** |
-| Không trùng | Mỗi khóa nghiệp vụ có đúng một bản ghi đầu ra | `UNIQUE(invoice_id)` và truy vấn `GROUP BY ... HAVING COUNT(*) > 1` |
-| Không lệ thuộc order | Các kết quả logic giống baseline tuần tự, dù thứ tự hoàn thành khác | So sánh `Map<BusinessKey, Result>` hoặc set; không so sánh thứ tự ghi |
-| Retry đúng | Lỗi tạm thời được retry đúng chính sách, lỗi cố định được skip/fail | Fault injection, audit số lần thử, status của Step |
-| Restart an toàn | Job thất bại rồi restart cùng identifying parameters không bỏ sót/trùng | Lịch sử `JobExecution`, checkpoint, kết quả cuối ở DB |
-| Cô lập dữ liệu | Hai test chạy độc lập không tranh cùng JobInstance, metadata và input | Fixture riêng, tên schema/job params riêng hoặc dọn đúng phạm vi |
-| Tài nguyên ổn định | Không từ chối task bất ngờ, leak thread/connection hoặc deadlock | Queue/active thread, Hikari, database locks, timeout |
-| Hiệu năng | Throughput cải thiện mà kết quả vẫn chính xác | Đo cùng tập dữ liệu và tải nền; nhiều lần chạy |
+| Concurrency present | At least two tasks execute `process` simultaneously (6.x), or two chunks execute concurrently (5.x) | `maxActive >= 2`; latch/phaser with timeout; timeline trace |
+| Complete data | For N items, without filter/skip: N input keys appear in the target table | Reconcile key set and count from **committed DB** |
+| No duplicates | Each business key has exactly one output record | `UNIQUE(invoice_id)` and query `GROUP BY ... HAVING COUNT(*) > 1` |
+| Order-independent | Logical results match the sequential baseline, even if completion order differs | Compare `Map<BusinessKey, Result>` or sets; do not compare write order |
+| Correct retry | Transient errors are retried according to policy, permanent errors are skipped/failed | Fault injection, retry attempt audit, Step status |
+| Safe restart | Failed job restarted with the same identifying parameters neither misses nor duplicates | `JobExecution` history, checkpoint, final DB results |
+| Data isolation | Two independent tests do not contend for the same JobInstance, metadata, and input | Dedicated fixtures, separate schema/job params, or properly scoped cleanup |
+| Stable resources | No unexpected task rejections, thread/connection leaks, or deadlocks | Queue/active threads, Hikari, database locks, timeouts |
+| Performance | Throughput improves while results remain accurate | Measured with the same dataset and background load; multiple runs |
 
-**Không đánh đồng:** `BatchStatus.COMPLETED` chỉ nói rằng framework hoàn thành luồng xử lý theo cấu hình. Nó không chứng minh dữ liệu không bị duplicate, không mất bản ghi hoặc không xuất hiện side effect bên ngoài transaction.
+**Do not equate:** `BatchStatus.COMPLETED` only states that the framework completed the processing flow as configured. It does not prove that data has no duplicates, no lost records, or no side effects outside the transaction.
 
-## 4. Chiến lược kiểm thử ba tầng
+## 4. Three-tier testing strategy
 
-**Tầng A — Kiểm thử đồng thời của component.** Gọi processor nhiều lần từ hai hay nhiều thread, dựng tình huống interleaving có chủ đích. Phù hợp tìm shared mutable state, tài nguyên dùng chung và race condition; nhanh hơn chạy cả job.
+**Tier A — Component concurrency testing.** Invoke the processor multiple times from two or more threads, creating deliberate interleaving scenarios. Suitable for finding shared mutable state, shared resources, and race conditions; faster than running the entire job.
 
-**Tầng B — Kiểm thử tích hợp Step/Job.** Khởi tạo Spring Batch với `JobRepository` thực, truyền `TaskExecutor`, chạy một Step từ fixture có giới hạn. Kiểm tra actual concurrency và dữ liệu đã ghi. Đây là trọng tâm bài.
+**Tier B — Step/Job integration testing.** Initialize Spring Batch with a real `JobRepository`, pass a `TaskExecutor`, and run a Step on a bounded fixture. Verify actual concurrency and written data. This is the focus of this lesson.
 
-**Tầng C — Kiểm thử lỗi và hiệu năng gần production.** Sử dụng database/container, dữ liệu lớn hơn, pool/timeout gần hệ thống thật; fault injection, restart, concurrent launches, stop/shutdown và benchmark. Chỉ tầng này mới quan sát được lock contention, connection pool và isolation level trên DB dùng trong production.
+**Tier C — Production-like failure and performance testing.** Use a real database/container, larger datasets, pools/timeouts close to the real system; fault injection, restart, concurrent launches, stop/shutdown, and benchmarks. Only at this tier can you observe lock contention, connection pools, and isolation levels on the production DB.
 
-Với các test cần checkpoint/restart hoặc đồng thời nhiều execution, dùng **JDBC JobRepository** có schema metadata phù hợp. Ở Spring Batch 6.x, cấu hình mặc định `@EnableBatchProcessing` có thể dùng `ResourcelessJobRepository`, implementation **không thread-safe, không lưu bền vững và không phù hợp cho test restart đa luồng**. Trong test mẫu dưới đây, chúng ta bật tường minh `@EnableJdbcJobRepository` và dùng H2.
+For tests requiring checkpoints/restarts or multiple concurrent executions, use a **JDBC JobRepository** with an appropriate metadata schema. In Spring Batch 6.x, the default `@EnableBatchProcessing` configuration may use `ResourcelessJobRepository`, an implementation that is **not thread-safe, not persistent, and unsuitable for multi-threaded restart tests**. In the sample test below, we explicitly enable `@EnableJdbcJobRepository` and use H2.
 
-## 5. Dùng latch để chứng minh hai processor chạy đồng thời
+## 5. Using a latch to prove two processors run concurrently
 
-### 5.1 Vì sao đếm tên thread hoặc dùng sleep là chưa đủ?
+### 5.1 Why counting thread names or using sleep is not enough?
 
-Đoạn mã sau không đủ mạnh:
+The following snippet is not strong enough:
 
 ```java
 Set<String> threadNames = ConcurrentHashMap.newKeySet();
@@ -84,26 +84,26 @@ public ScoredInvoice process(Invoice invoice) {
 }
 ```
 
-Kết quả có hai tên thread không chứng minh chúng đã chạy **chồng lấp**. Một executor có thể dùng luân phiên nhiều worker nhưng chỉ làm một việc mỗi thời điểm. Ngược lại, một test `Thread.sleep(100)` rồi so tổng thời gian dễ bị flaky vì CPU, GC, CI và tốc độ đĩa khác nhau.
+Seeing two thread names does not prove they ran **overlapping in time**. An executor can alternate between multiple workers while only doing one piece of work at a time. Conversely, a test using `Thread.sleep(100)` and comparing total duration is easily flaky because CPU, GC, CI, and disk speeds vary.
 
-Cách đáng tin cậy hơn là dùng **`CountDownLatch`** để cho hai lời gọi processor cùng đi tới một điểm trước khi được phép kết thúc. Đồng thời đo số lời gọi đang hoạt động:
+A more reliable approach is to use a **`CountDownLatch`** so that two processor calls reach the same point before being allowed to finish. At the same time, measure the number of active calls:
 
 ```text
 worker-1: process(1) -> active=1 -> arrived ----┐
-                                                 ├── cả hai arrived -> cùng đi tiếp
+                                                 ├── both arrived -> proceed together
 worker-2: process(2) -> active=2 -> arrived ----┘
 
-maxActive == 2    => đã có ít nhất hai process(...) chồng lấp
-maxActive == 1    => chưa chứng minh được song song
+maxActive == 2    => at least two process(...) calls overlapped
+maxActive == 1    => parallelism has not been proven
 ```
 
-**Điều kiện để test hợp lệ:** pool phải có ít nhất hai worker, Step có ít nhất hai item độc lập, và `chunkSize >= 2` trong ví dụ Spring Batch 6.x. Latch phải **có timeout** để khi cấu hình sai test trả về lỗi rõ ràng, tránh treo vô hạn.
+**Conditions for a valid test:** the pool must have at least two workers, the Step must have at least two independent items, and `chunkSize >= 2` in the Spring Batch 6.x example. The latch must **have a timeout** so that when misconfigured, the test fails with a clear error instead of hanging indefinitely.
 
-### 5.2 Ví dụ tích hợp JUnit Jupiter + Spring Batch 6.x
+### 5.2 JUnit Jupiter + Spring Batch 6.x integration example
 
-Mẫu dưới đây dựng một job hai item, processor dùng latch, writer lưu kết quả vào bộ nhớ để minh họa kiểm chứng overlap. Đây là **test concurrency thành công**, chưa phải test transaction/restart của dữ liệu nghiệp vụ: để kiểm tra rollback thực sự, thay writer bằng JDBC và đối soát database như phần sau.
+The sample below sets up a two-item job where the processor uses a latch and the writer stores results in memory to demonstrate overlap verification. This is a **concurrency success test**, not yet a business data transaction/restart test: to test real rollback, replace the writer with JDBC and reconcile against the database as shown later.
 
-Yêu cầu trong test classpath: Spring Batch 6.x (`spring-batch-core`, `spring-batch-test`), Spring Test/JUnit Jupiter, Spring JDBC và H2. Các import sử dụng **package của Spring Batch 6.x**.
+Required on the test classpath: Spring Batch 6.x (`spring-batch-core`, `spring-batch-test`), Spring Test/JUnit Jupiter, Spring JDBC, and H2. The imports use **Spring Batch 6.x packages**.
 
 ```java
 import java.util.ArrayList;
@@ -159,7 +159,7 @@ class MultiThreadedStepTest {
 
     @Test
     void processorsReallyOverlapAndAllItemsAreWritten() throws Exception {
-        // JobOperatorTestUtils tự tạo JobParameters duy nhất cho lần chạy này.
+        // JobOperatorTestUtils automatically generates unique JobParameters for this run.
         JobExecution execution = batchTests.startJob();
 
         assertEquals(BatchStatus.COMPLETED, execution.getStatus());
@@ -242,7 +242,7 @@ class MultiThreadedStepTest {
             executor.setMaxPoolSize(2);
             executor.setQueueCapacity(2);
             executor.setThreadNamePrefix("test-process-");
-            // Spring quản lý việc initialize/destroy bean này.
+            // Spring manages initializing/destroying this bean.
             return executor;
         }
 
@@ -300,22 +300,22 @@ class MultiThreadedStepTest {
 }
 ```
 
-**Cách kết luận từ ví dụ:**
+**Conclusions from the example:**
 
-- `bothArrived` chỉ về 0 khi **hai lần gọi processor đều đã bắt đầu**; nếu step xử lý tuần tự hoặc pool chỉ một thread, worker thứ nhất đợi tối đa năm giây rồi thất bại.
-- `active` được tăng trước khi đợi latch, giảm trong `finally`; `peak` ghi lại số processor cùng hoạt động. Test khẳng định `peak >= 2` thay vì ép chính xác mọi lần đều chỉ có hai worker.
-- Hai item đầu vào `1L, 2L` tạo ra `10L, 20L`. Test kiểm tra **vừa kích thước vừa tập giá trị** để không bỏ lọt kết quả trùng.
-- `@EnableJdbcJobRepository` tạo repository JDBC với metadata H2 qua schema, tránh kiểm thử concurrency trên `ResourcelessJobRepository`.
-- `JobOperatorTestUtils.startJob()` là API thử nghiệm khuyến nghị ở Spring Batch 6.x; test có một bean `Job`. Nếu context có nhiều job, cần chỉ rõ job mục tiêu bằng `setJob(...)`.
-- Trong cấu hình minh họa, job được launch đồng bộ. Nếu ứng dụng thay `JobOperator` bằng cơ chế launch bất đồng bộ, cần chờ execution chuyển tới trạng thái kết thúc qua repository/explorer **có timeout** rồi mới assert.
+- `bothArrived` only reaches 0 when **both processor calls have started**; if the Step runs sequentially or the pool has only one thread, the first worker waits up to five seconds and then fails.
+- `active` is incremented before waiting on the latch and decremented in `finally`; `peak` records the maximum number of simultaneously active processors. The test asserts `peak >= 2` instead of strictly forcing only two workers in every run.
+- Two input items `1L, 2L` produce `10L, 20L`. The test checks **both size and value set** so duplicate outputs do not slip through.
+- `@EnableJdbcJobRepository` creates a JDBC repository with H2 metadata via the schema script, avoiding concurrency testing on `ResourcelessJobRepository`.
+- `JobOperatorTestUtils.startJob()` is the recommended testing API in Spring Batch 6.x; the test has a single `Job` bean. If the context has multiple jobs, you must specify the target job using `setJob(...)`.
+- In this illustrative configuration, the job is launched synchronously. If the application replaces `JobOperator` with an asynchronous launch mechanism, you must wait for the execution to reach a terminal state via the repository/explorer **with a timeout** before asserting.
 
-**Giới hạn có chủ đích:** reader dùng `AtomicInteger` chỉ sinh dữ liệu tại một lần chạy, writer dùng danh sách trong RAM và không rollback. Chúng **không có checkpoint bền vững** và không kiểm chứng tính atomic của ghi dữ liệu. Không sử dụng fixture này để kết luận restart, transactional writer hoặc exactly-once đã an toàn.
+**Intentional limitations:** the reader uses `AtomicInteger` which only generates data for a single run, and the writer uses an in-memory list and does not roll back. They **do not have persistent checkpoints** and do not verify write atomicity. Do not use this fixture to conclude that restart, transactional writers, or exactly-once are safe.
 
-### 5.3 Điều khiển race một cách chủ động
+### 5.3 Actively driving a race condition
 
-Để thử một processor có state, dùng `CyclicBarrier` hoặc `Phaser` ép hai worker vào cùng điểm cập nhật shared state, ví dụ gần thao tác `read-modify-write`. Viết một phiên bản intentionally unsafe để **chứng minh test có thể phát hiện lỗi**, sau đó thay bằng thiết kế stateless/atomic và chạy lại. Mỗi barrier phải có timeout hoặc cơ chế cancel, và số participants không vượt số worker thực sự có thể chạy.
+To test a stateful processor, use `CyclicBarrier` or `Phaser` to force two workers into the same point of updating shared state, such as near a `read-modify-write` operation. Write an intentionally unsafe version to **prove the test can catch the bug**, then replace it with a stateless/atomic design and re-run. Every barrier must have a timeout or cancellation mechanism, and the number of participants must not exceed the number of workers that can actually run concurrently.
 
-Ví dụ sai:
+Faulty example:
 
 ```java
 class UnsafeCounterProcessor
@@ -324,7 +324,7 @@ class UnsafeCounterProcessor
 
     @Override
     public Long process(Long id) {
-        count++;         // read-modify-write không atomic
+        count++;         // non-atomic read-modify-write
         return id * 10L;
     }
 
@@ -334,14 +334,14 @@ class UnsafeCounterProcessor
 }
 ```
 
-`volatile long count` cũng **không** làm `count++` atomic. Cách tốt nhất nếu processor không cần giữ state là bỏ `count` và tính đầu ra thuần túy theo input. Nếu cần đo số lượt gọi, dùng `AtomicLong` hoặc metric phù hợp; đừng lấy một counter runtime làm checkpoint của job.
+`volatile long count` also does **not** make `count++` atomic. The best approach if the processor does not need to keep state is to remove `count` and compute the output purely from the input. If you need to measure invocation counts, use `AtomicLong` or an appropriate metric; never use a runtime counter as a job checkpoint.
 
-## 6. Điều chỉnh cho Spring Batch 5.2
+## 6. Adjustments for Spring Batch 5.2
 
-Spring Batch 5.2 thường được cấu hình theo dạng:
+Spring Batch 5.2 is typically configured as:
 
 ```java
-// Spring Batch 5.2: mỗi chunk được thực thi trên worker.
+// Spring Batch 5.2: each chunk is executed on a worker.
 new StepBuilder("invoiceStep", jobRepository)
         .<Invoice, InvoiceResult>chunk(100, transactionManager)
         .reader(invoiceReader)
@@ -351,24 +351,24 @@ new StepBuilder("invoiceStep", jobRepository)
         .build();
 ```
 
-Các interface item ở Spring Batch 5.x dùng package `org.springframework.batch.item.*`; các interface của Spring Batch 6.x dùng `org.springframework.batch.infrastructure.item.*`. Trong 5.x, công việc **read/process/write** của nhiều chunk có thể xen kẽ trên nhiều worker, nên kiểm thử thread safety của reader và writer là bắt buộc nếu chúng chia sẻ trạng thái.
+Item interfaces in Spring Batch 5.x use the `org.springframework.batch.item.*` package; Spring Batch 6.x interfaces use `org.springframework.batch.infrastructure.item.*`. In 5.x, the **read/process/write** work of multiple chunks can interleave across multiple workers, so testing thread safety of the reader and writer is mandatory if they share state.
 
-Một kế hoạch test bổ sung cho 5.x:
+An additional test plan for 5.x:
 
-1. Chạy reader với input có ID cố định và writer ghi vào bảng có `UNIQUE(invoice_id)`.
-2. Tăng số item đủ tạo nhiều chunk, dùng latch trong processor để xác nhận overlap giữa ít nhất hai worker.
-3. Thu thập ID thực sự được đọc/ghi, đối soát không thiếu/trùng trên DB; không chỉ so `readCount`.
-4. Kiểm tra các implementation như `FlatFileItemReader` hoặc cursor reader có bảo đảm thread safety hay không. Có thể dùng `SynchronizedItemStreamReader` để đồng bộ `read()` nhưng **không mặc nhiên bảo đảm restart an toàn** khi retry/rollback làm item được đọc lại.
-5. Tiêm lỗi giữa hai chunk đồng thời và xác nhận checkpoint nhất quán, kể cả lúc chunk hoàn thành không đúng thứ tự.
-6. Chạy benchmark với giới hạn concurrency thực. Ở cơ chế cũ, `throttleLimit` đã deprecated từ 5.0; kích thước thread pool không luôn phản ánh số chunk được phép chạy đồng thời.
+1. Run the reader with fixed-ID input and the writer writing to a table with `UNIQUE(invoice_id)`.
+2. Increase the number of items enough to create multiple chunks, and use a latch in the processor to confirm overlap between at least two workers.
+3. Collect the actual IDs read/written and reconcile no missing/duplicate rows in the DB; do not compare only `readCount`.
+4. Check whether implementations like `FlatFileItemReader` or cursor readers guarantee thread safety. `SynchronizedItemStreamReader` can be used to synchronize `read()`, but it **does not automatically guarantee safe restarts** when retry/rollback causes items to be re-read.
+5. Inject failures between two concurrent chunks and verify consistent checkpoints, even when chunks finish out of order.
+6. Run benchmarks with actual concurrency limits. In the legacy mechanism, `throttleLimit` has been deprecated since 5.0; thread pool size does not always reflect the number of chunks allowed to run concurrently.
 
-**Không dùng `@SpringBatchTest` như một dấu hiệu phân biệt phiên bản:** cả 5.x và 6.x đều có annotation này. Điểm khác ở test utility: Spring Batch 5.2 dùng `JobLauncherTestUtils.launchStep(...)` / `launchJob(...)`; từ 6.0 khuyến nghị `JobOperatorTestUtils.startStep(...)` / `startJob(...)`.
+**Do not use `@SpringBatchTest` as a version indicator:** both 5.x and 6.x have this annotation. The difference lies in the test utility: Spring Batch 5.2 uses `JobLauncherTestUtils.launchStep(...)` / `launchJob(...)`; from 6.0 onward, `JobOperatorTestUtils.startStep(...)` / `startJob(...)` is recommended.
 
-## 7. Kiểm tra tính đúng đắn với DB đã commit
+## 7. Verifying correctness with the committed DB
 
-Fixture trong RAM phù hợp để đo overlap, nhưng kiểm thử nghiệp vụ phải quan sát kết quả ở database hoặc hệ thống đích.
+In-memory fixtures are suitable for measuring overlap, but business verification must observe results in the database or target system.
 
-Giả sử bảng đầu vào `invoice_input` chứa các ID từ 1 đến 10.000 và bảng kết quả có cấu trúc:
+Suppose the input table `invoice_input` contains IDs from 1 to 10,000 and the result table has the structure:
 
 ```sql
 CREATE TABLE invoice_result (
@@ -377,9 +377,9 @@ CREATE TABLE invoice_result (
 );
 ```
 
-Bảng này nên thuộc test schema riêng; test cần quyết định cách setup/cleanup để không ảnh hưởng dữ liệu khác. Với output có một hàng/khóa, các truy vấn dưới đây kiểm tra ba loại lỗi:
+This table should belong to a dedicated test schema; the test needs to decide how to set up/clean up so as not to affect other data. For output with one row per key, the queries below check three types of errors:
 
-**Thiếu dữ liệu** — không có kết quả tương ứng với input:
+**Missing data** — no corresponding result for an input:
 
 ```sql
 SELECT i.invoice_id
@@ -389,7 +389,7 @@ LEFT JOIN invoice_result r
 WHERE r.invoice_id IS NULL;
 ```
 
-**Có kết quả ngoài tập input** — writer ghi nhầm dữ liệu:
+**Unexpected results outside the input set** — writer wrote wrong data:
 
 ```sql
 SELECT r.invoice_id
@@ -399,7 +399,7 @@ LEFT JOIN invoice_input i
 WHERE i.invoice_id IS NULL;
 ```
 
-**Lỗi nghiệp vụ** — so kết quả với oracle tính độc lập:
+**Business logic errors** — compare results against an independently computed oracle:
 
 ```sql
 SELECT r.invoice_id, r.fee_cents, e.expected_fee_cents
@@ -408,7 +408,7 @@ JOIN expected_fee e ON e.invoice_id = r.invoice_id
 WHERE r.fee_cents <> e.expected_fee_cents;
 ```
 
-Khóa chính `invoice_id` sẽ từ chối hai hàng trùng. Nếu bảng đích chưa có unique key, bổ sung:
+The primary key `invoice_id` rejects two duplicate rows. If the target table does not yet have a unique key, add:
 
 ```sql
 SELECT invoice_id, COUNT(*) AS copies
@@ -417,45 +417,45 @@ GROUP BY invoice_id
 HAVING COUNT(*) > 1;
 ```
 
-**Định nghĩa oracle rõ ràng:** nếu có filter/skip, bộ khóa mong đợi phải phản ánh chính sách nghiệp vụ. Khi tổng hợp từ nhiều record vào một record, không dùng công thức ngây thơ `readCount = writeCount`. Có thể dùng snapshot của các kết quả baseline tuần tự như oracle, nhưng cần xác nhận baseline thực sự đúng và không phụ thuộc thứ tự.
+**Define a clear oracle:** if there is filtering/skipping, the expected key set must reflect the business policy. When aggregating multiple records into a single record, do not use the naive formula `readCount = writeCount`. You can use a snapshot of sequential baseline results as the oracle, provided you verify that the baseline is actually correct and order-independent.
 
-### Không assert thứ tự hoàn thành
+### Do not assert completion order
 
-Đừng viết:
+Do not write:
 
 ```java
 assertEquals(List.of(1L, 2L, 3L, 4L), writtenIds);
 ```
 
-nếu contract nghiệp vụ không yêu cầu output có thứ tự. Các worker có thể hoàn tất khác thứ tự. Hãy so theo khóa:
+if the business contract does not require ordered output. Workers may finish in a different order. Compare by key instead:
 
 ```java
 assertEquals(expectedById, actualById);
 assertEquals(expectedById.size(), writtenRows.size());
 ```
 
-Nếu thứ tự là yêu cầu thật (ví dụ xuất file theo timestamp), phải thiết kế stage sắp xếp ổn định hoặc cơ chế writer có thứ tự, rồi **kiểm thử cả ordering contract**.
+If ordering is a real requirement (for example, exporting a file sorted by timestamp), you must design a stable sorting stage or an ordered writer mechanism, and then **test the ordering contract as well**.
 
-## 8. Tiêm lỗi để kiểm tra retry, rollback và restart
+## 8. Fault injection to test retry, rollback, and restart
 
-Một Step chạy tốt khi mọi thứ thành công là chưa đủ. Đối với workload lớn, giá trị của JobRepository và `ExecutionContext` thể hiện rõ nhất khi job dừng giữa chừng.
+A Step that runs well when everything succeeds is not enough. For large workloads, the value of `JobRepository` and `ExecutionContext` is most evident when a job stops mid-way.
 
-### Kịch bản tái hiện có kiểm soát
+### Controlled reproducible scenario
 
-Giả sử input có **40 item**, `chunkSize=10`, output được ghi vào bảng có khóa duy nhất. Dùng reader hỗ trợ `ItemStream` và checkpoint, ví dụ `JdbcPagingItemReader` hoặc `FlatFileItemReader` được cấu hình phù hợp. Tạo lỗi một lần ở item 25 hoặc một lần ngay trước commit của một chunk. Với lỗi không retry, lần chạy đầu tiên kết thúc `FAILED`.
+Suppose the input has **40 items**, `chunkSize=10`, and output is written to a table with a unique key. Use a reader that supports `ItemStream` and checkpointing, such as `JdbcPagingItemReader` or an appropriately configured `FlatFileItemReader`. Trigger a single failure on item 25 or right before a chunk commits. With a non-retriable error, the first run finishes with `FAILED`.
 
-Các bước test:
+Test steps:
 
-1. **Setup:** nạp 40 khóa nghiệp vụ cố định, metadata repository riêng và database đầu ra sạch.
-2. **Run #1:** chạy cùng bộ `JobParameters` identifying; kích hoạt lỗi có kiểm soát. Xác nhận `BatchStatus.FAILED`, các checkpoint/context tồn tại và bảng đầu ra chỉ chứa dữ liệu **đã commit**.
-3. **Fix lỗi:** tắt fault injector, giữ nguyên dữ liệu và metadata đã lưu; không tạo `run.id` identifying mới.
-4. **Restart:** thực hiện restart theo API `JobOperator` của phiên bản, sử dụng execution đã lỗi. Xác nhận execution mới thuộc **cùng JobInstance**.
-5. **Đối soát:** status cuối `COMPLETED`, bảng đầu ra có đúng 40 khóa với giá trị đúng, không trùng; tổng số item được xử lý lại có thể lớn hơn 40 vì rollback/retry.
-6. **Điều tra metadata:** xem `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` và `BATCH_STEP_EXECUTION_CONTEXT` để xác nhận vị trí restart và số rollback/skip.
+1. **Setup:** load 40 fixed business keys, a dedicated metadata repository, and a clean output database.
+2. **Run #1:** run with the identifying `JobParameters`; trigger the controlled failure. Verify `BatchStatus.FAILED`, that checkpoints/contexts exist, and that the output table contains only **committed** data.
+3. **Fix the fault:** disable the fault injector, keeping persisted data and metadata intact; do not create a new identifying `run.id`.
+4. **Restart:** restart via the version's `JobOperator` API using the failed execution. Verify the new execution belongs to the **same JobInstance**.
+5. **Reconcile:** final status `COMPLETED`, the output table has all 40 keys with correct values and no duplicates; total reprocessed items may exceed 40 due to rollback/retry.
+6. **Inspect metadata:** check `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, and `BATCH_STEP_EXECUTION_CONTEXT` to confirm the restart position and rollback/skip counts.
 
-Không đặt assert cứng rằng lỗi ở item 25 đồng nghĩa **chính xác 20 item** phải commit trước đó: fault-tolerance, chunk rollback, buffer, thứ tự xử lý và thời điểm phát lỗi có thể khiến cách đếm khác. Hãy assert dữ liệu đã commit và semantics nghiệp vụ thay vì đoán thứ tự worker.
+Do not make a rigid assertion that failing at item 25 means **exactly 20 items** must have been committed before it: fault-tolerance, chunk rollback, buffering, processing order, and failure timing can cause counts to differ. Assert committed data and business semantics rather than guessing worker order.
 
-### Một fault injector có thể bật/tắt
+### A toggleable fault injector
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -476,25 +476,25 @@ final class FailOnce {
 }
 ```
 
-Trong processor/writer test, gọi `maybeFail(...)` ở vị trí chủ đích. Nếu đã cấu hình retry cho lỗi đó, lần fail đầu có thể được xử lý ngay **trong cùng một lần chạy**, nên phải chọn rõ test muốn đo **retry thành công** hay **restart sau FAILED**. Với mục tiêu restart, tắt retry hoặc dùng lỗi vượt `retryLimit`; giữ điều kiện lỗi ổn định đến khi run đầu thật sự thất bại.
+In processor/writer tests, call `maybeFail(...)` at a deliberate location. If retry is configured for that error, the first failure may be handled **within the same run**, so you must clearly decide whether the test aims to measure **successful retry** or **restart after FAILED**. For restart testing, disable retry or use an error exceeding `retryLimit`; keep the failure condition stable until the first run genuinely fails.
 
-**Quan trọng với processor song song 6.x:** đừng để processor thực hiện side effect bên ngoài rồi hy vọng rollback chunk ở thread chính hoàn tác được. Spring transaction gắn với thread; các processor worker **không tự thừa hưởng transaction** của chunk. Test nên đưa trường hợp gọi DB/API trong processor vào matrix riêng và xác minh có transaction riêng phù hợp hoặc cơ chế idempotency.
+**Important for 6.x parallel processors:** do not let a processor perform external side effects and expect a chunk rollback on the main thread to undo them. Spring transactions are bound to threads; processor workers **do not automatically inherit the chunk's transaction**. Tests should place DB/API calls inside the processor into a separate matrix and verify an appropriate dedicated transaction or idempotency mechanism.
 
-### Thử nghiệm lost update, duplicate và idempotency
+### Testing lost updates, duplicates, and idempotency
 
-- **Lost update:** cho hai worker cập nhật cùng một bản ghi/counter nghiệp vụ; dùng optimistic locking/atomic update và assert phiên bản hoặc giá trị cuối.
-- **Duplicate:** cố ý retry một tác vụ đã gửi request API hoặc đã ghi output ở transaction riêng; assert idempotency key hoặc unique constraint chặn hành động lặp.
-- **Poison item:** đưa dữ liệu vi phạm validation, xác định item bị skip/fail đúng chính sách và không biến thành retry vô hạn.
-- **Timeout:** làm chậm DB/API; xác nhận timeout/bounded retry, không treo pool mãi.
-- **Stop/shutdown:** yêu cầu dừng job khi nhiều tác vụ đang chạy; xác nhận trạng thái thực thi, cleanup và chính sách khôi phục.
+- **Lost update:** have two workers update the same business record/counter; use optimistic locking/atomic updates and assert the final version or value.
+- **Duplicate:** intentionally retry a task that has already sent an API request or written output in a separate transaction; assert that an idempotency key or unique constraint blocks duplicate actions.
+- **Poison item:** feed data violating validation, verify the item is skipped/failed per policy and does not turn into an infinite retry loop.
+- **Timeout:** slow down DB/API calls; verify timeouts/bounded retries so the pool does not hang forever.
+- **Stop/shutdown:** request stopping the job while multiple tasks are running; verify execution status, cleanup, and recovery policy.
 
-Không bao giờ gắn nhãn `exactly-once` chỉ vì `JobRepository` báo completed. Metadata có thể giúp khôi phục trạng thái framework, nhưng side effect bên ngoài cần hợp đồng idempotency riêng.
+Never label a job `exactly-once` simply because `JobRepository` reports completed. Metadata can help recover framework state, but external side effects require their own idempotency contract.
 
-## 9. Kiểm tra transaction, thread context và resource sharing
+## 9. Testing transactions, thread context, and resource sharing
 
 ### 9.1 Transaction propagation
 
-Trong Spring Batch 6.x, nếu processor **không chủ động mở transaction riêng**, callback trên worker không tham gia transaction chunk của thread chính. Có thể đặt probe trong processor:
+In Spring Batch 6.x, if the processor **does not explicitly open its own transaction**, callbacks on workers do not participate in the main thread's chunk transaction. You can place a probe inside the processor:
 
 ```java
 boolean transactionActive =
@@ -502,131 +502,131 @@ boolean transactionActive =
 
 String thread = Thread.currentThread().getName();
 
-// Chỉ assert !transactionActive nếu test bảo đảm rằng
-// processor không được bao bởi một transaction khác.
+// Only assert !transactionActive if the test guarantees that
+// the processor is not wrapped by another transaction.
 assertFalse(transactionActive);
 ```
 
-Import `TransactionSynchronizationManager` từ `org.springframework.transaction.support`.
+Import `TransactionSynchronizationManager` from `org.springframework.transaction.support`.
 
-Nếu code production yêu cầu transaction trong processor, cần test **đúng** proxy `@Transactional` và propagation. `@Transactional(MANDATORY)` có thể thất bại trên worker vì không tồn tại transaction thừa hưởng từ chunk. `@Transactional(REQUIRED)` trên một Spring bean được gọi qua proxy có thể tạo transaction mới, nhưng transaction đó **độc lập với commit/rollback của chunk**. Tự gọi phương thức annotated trong cùng object thường không kích hoạt Spring proxy.
+If production code requires a transaction in the processor, you must test the **actual** `@Transactional` proxy and propagation. `@Transactional(MANDATORY)` can fail on a worker because there is no inherited transaction from the chunk. `@Transactional(REQUIRED)` on a Spring bean called through a proxy can start a new transaction, but that transaction is **independent of the chunk's commit/rollback**. Self-invoking an annotated method within the same object typically does not trigger the Spring proxy.
 
-### 9.2 Các trạng thái dễ gây race
+### 9.2 Race-prone states
 
-| Thành phần | Race cần mô phỏng | Phép xác nhận |
+| Component | Race to simulate | Verification |
 | --- | --- | --- |
-| Processor singleton | `HashMap`, `ArrayList`, counter mutable chia sẻ | Không lost update/`ConcurrentModificationException`; ưu tiên stateless |
-| Reader 5.x | Cursor và bộ đếm vị trí bị đọc song song | Mỗi ID được đọc theo contract, không bỏ sót/trùng sau rollback |
-| Writer 5.x | Buffer mutable và tài nguyên I/O dùng chung | Kết quả DB đúng, không ghi lẫn record giữa chunk |
-| Database | Hai worker cập nhật cùng row | Optimistic lock hoặc SQL atomic update đúng; không deadlock kéo dài |
-| HTTP client | Pool/request limit bị bão hòa | Không vượt concurrency limit, retry có backoff |
-| `ExecutionContext` | Nhiều luồng ghi cùng key/checkpoint | Restart không bỏ sót; mỗi partition có state riêng khi phù hợp |
-| `ThreadLocal`/MDC/security | Context luồng chính không xuất hiện ở worker | Truyền context có chủ đích, không rò rỉ giữa job |
-| Thread pool | Hàng đợi đầy khi submit task | Hành vi từ chối tác vụ rõ ràng, job fail/retry theo chính sách |
-| JobRepository | Hai launcher bắt đầu cùng identifying params | Không tạo hai execution đang chạy trái chính sách |
+| Singleton processor | Shared mutable `HashMap`, `ArrayList`, counters | No lost updates/`ConcurrentModificationException`; prefer stateless |
+| 5.x Reader | Cursor and position counter read in parallel | Each ID read per contract, no gaps/duplicates after rollback |
+| 5.x Writer | Shared mutable buffer and I/O resources | Correct DB results, no records mixed across chunks |
+| Database | Two workers updating the same row | Correct optimistic lock or atomic SQL update; no prolonged deadlocks |
+| HTTP client | Saturated pool/request limit | Does not exceed concurrency limit, retries with backoff |
+| `ExecutionContext` | Multiple threads writing the same key/checkpoint | Restart misses nothing; each partition has separate state when appropriate |
+| `ThreadLocal`/MDC/security | Main thread context missing on worker | Intentional context propagation, no leaks across jobs |
+| Thread pool | Queue full on task submission | Clear task rejection behavior, job fails/retries per policy |
+| JobRepository | Two launchers start with the same identifying params | Does not create two running executions violating policy |
 
-`StepScope` hoặc `@Bean` **không đồng nghĩa với thread safety**. Một object step-scoped vẫn có thể được chia sẻ bởi các worker trong cùng StepExecution tùy kiến trúc.
+`StepScope` or `@Bean` **does not imply thread safety**. A step-scoped object can still be shared across workers within the same `StepExecution` depending on the architecture.
 
-## 10. Stress test và benchmark không làm test trở nên flaky
+## 10. Stress testing and benchmarking without making tests flaky
 
-**Kiểm thử xác định (deterministic concurrency test)** và **stress/benchmark** có mục đích khác nhau:
+**Deterministic concurrency tests** and **stress/benchmarks** serve different purposes:
 
-- Test có latch/phaser giúp ép vào tình huống đồng thời cụ thể, ưu tiên chạy thường xuyên trong CI.
-- Stress test chạy trên tập dữ liệu lớn, nhiều mức pool/chunk và nhiều lần, nhằm phát hiện tranh chấp tài nguyên và race xác suất thấp. Nó không thể bảo đảm đã duyệt hết mọi lịch lập thread.
-- Benchmark throughput cần dùng cùng dataset, phần cứng, cấu hình DB, JDK, warm-up và tải nền. Đừng dùng ngưỡng “phải chạy dưới 50 ms” như một unit test logic cứng.
+- Tests with latches/phasers force specific concurrent situations and should run regularly in CI.
+- Stress tests run on large datasets, across multiple pool/chunk sizes and multiple iterations, to uncover resource contention and low-probability races. They cannot guarantee that every thread schedule has been explored.
+- Throughput benchmarks require the same dataset, hardware, DB configuration, JDK, warm-up, and background load. Do not use a threshold like "must run in under 50 ms" as a rigid unit-test logic assertion.
 
-Bảng thử nghiệm ví dụ:
+Example test matrix:
 
-| Lần chạy | Pool worker | Chunk size | Input | Chỉ số chính |
+| Run | Worker pool | Chunk size | Input | Key metrics |
 | --- | ---: | ---: | ---: | --- |
-| Baseline | 1 | 100 | 100.000 | Thời gian, số hàng, lỗi |
-| A | 2 | 100 | 100.000 | `maxActive`, throughput, CPU |
-| B | 4 | 100 | 100.000 | Queue wait, DB connection, GC |
-| C | 8 | 100 | 100.000 | Deadlocks, timeout, retry, throughput |
-| D | 4 | 500 | 100.000 | Commit count, heap, latency chunk |
-| E | 4 | 100 | 100.000 | Fault injection + restart + đối soát DB |
+| Baseline | 1 | 100 | 100,000 | Duration, row count, errors |
+| A | 2 | 100 | 100,000 | `maxActive`, throughput, CPU |
+| B | 4 | 100 | 100,000 | Queue wait, DB connections, GC |
+| C | 8 | 100 | 100,000 | Deadlocks, timeouts, retries, throughput |
+| D | 4 | 500 | 100,000 | Commit count, heap, chunk latency |
+| E | 4 | 100 | 100,000 | Fault injection + restart + DB reconciliation |
 
-Lưu ý:
+Notes:
 
-- Với Spring Batch 6.x, số processor đang chạy đồng thời còn bị giới hạn bởi **số item sẵn sàng trong chunk**, số worker thực và scheduler. Chỉ tăng worker mà vẫn `chunkSize=1` không cho test được mức overlap 2.
-- Nếu processor chiếm rất ít thời gian và reader/writer mới là bottleneck, thêm thread không tạo tăng tốc đáng kể. Cần đo từng giai đoạn thay vì đổ lỗi cho executor.
-- Khi processor chủ yếu gọi HTTP/DB, pool cỡ lớn có thể khiến connection pool, rate limit hoặc database trở thành nút thắt mới.
-- `ThreadPoolTaskExecutor` có `corePoolSize`, `maxPoolSize` và `queueCapacity`: `maxPoolSize` không đồng nghĩa luôn có bấy nhiêu worker. Test phải quan sát **active threads và queue** thực tế.
-- So sánh throughput **cùng với dữ liệu và error rate**; throughput cao nhưng có record trùng hoặc nhiều retry thì không phải cải thiện hợp lệ.
+- With Spring Batch 6.x, the number of concurrently running processors is also bounded by the **number of ready items in the chunk**, actual worker count, and scheduler. Simply increasing workers while keeping `chunkSize=1` will not allow testing an overlap of 2.
+- If the processor takes very little time and the reader/writer is the bottleneck, adding threads will not produce noticeable speedup. Measure each phase instead of blaming the executor.
+- When the processor mainly performs HTTP/DB calls, a large thread pool can turn the connection pool, rate limits, or database into the new bottleneck.
+- `ThreadPoolTaskExecutor` has `corePoolSize`, `maxPoolSize`, and `queueCapacity`: `maxPoolSize` does not guarantee that many workers are always active. Tests must observe actual **active threads and queue size**.
+- Compare throughput **alongside data correctness and error rates**; high throughput with duplicate records or excessive retries is not a valid improvement.
 
-Thu thập: `items/s`, Step/Job duration, read/process/write time, active/queued tasks, `commitCount`, `rollbackCount`, retry/skip, CPU, GC, Hikari active/pending, DB lock wait, API latency. Một dashboard chỉ có CPU và thời gian tổng thường không đủ để định vị bottleneck.
+Collect: `items/s`, Step/Job duration, read/process/write time, active/queued tasks, `commitCount`, `rollbackCount`, retries/skips, CPU, GC, Hikari active/pending, DB lock wait, API latency. A dashboard showing only CPU and total time is usually insufficient to locate bottlenecks.
 
-### Chạy nhiều lần với seed có thể tái hiện
+### Running multiple times with reproducible seeds
 
-Dữ liệu stress nên có phân bố độ khó:
+Stress data should vary in difficulty:
 
-- ID ngẫu nhiên nhưng **seed cố định** để tái hiện lần lỗi;
-- Một phần item rất chậm để tạo chênh lệch thời gian worker;
-- Item có cùng khóa logical để thử contention;
-- Item gây exception tại pha read/process/write;
-- Số item không chia hết chunk size để kiểm tra chunk cuối;
-- Input rỗng, input một item, số item nhỏ hơn và lớn hơn pool size.
+- Random IDs with a **fixed seed** to reproduce failed runs;
+- Some very slow items to create worker timing skew;
+- Items sharing the same logical key to test contention;
+- Items triggering exceptions in read/process/write phases;
+- Item counts not divisible by chunk size to test the final chunk;
+- Empty input, single-item input, item counts smaller and larger than pool size.
 
-Khi stress thất bại, lưu seed, bộ job params, phiên bản Spring Batch/JDK, schema DB, thread dump, log lỗi và trạng thái metadata. Không dựa vào một lần không lỗi để kết luận race đã được loại bỏ.
+When a stress test fails, save the seed, job params, Spring Batch/JDK versions, DB schema, thread dumps, error logs, and metadata state. Never rely on a single error-free run to conclude that a race condition has been eliminated.
 
-## 11. Những lỗi thường gặp trong test concurrency
+## 11. Common pitfalls in concurrency testing
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Test pass dù Step chạy tuần tự | Chỉ assert `COMPLETED` hoặc có hai thread name | Dùng latch/barrier và `maxActive >= 2` |
-| Test treo vĩnh viễn | Latch thiếu timeout; pool 1 thread nhưng barrier cần 2 | Timeout cho `await`, chunk và pool đủ lớn, fail rõ ràng |
-| Test chạy flaky khi CI tải cao | So wall-clock duration với ngưỡng nhỏ; dùng sleep để hy vọng overlap | Bỏ điều kiện timing mong manh; dùng phối hợp xác định |
-| Test Spring Batch 6.x đòi reader/writer song song | Hiểu nhầm khác biệt phiên bản | Đặt overlap probe trong processor |
-| Test 5.x bỏ sót mất item | Reader/writer dùng shared mutable state không thread-safe | Kiểm tra các khóa đầu/cuối, retry/restart và DB |
-| `startJob()` không chạy job mong muốn | ApplicationContext có nhiều bean `Job` | Chỉ rõ job mục tiêu trong test utility |
-| Lặp test bị `JobInstanceAlreadyCompleteException` | Dùng lại identifying params của instance đã completed | Dùng params duy nhất cho test mới; giữ nguyên params khi muốn test restart |
-| Test restart luôn đọc lại từ đầu | Dùng reader không hỗ trợ checkpoint hoặc tạo instance mới | Dùng reader `ItemStream`, JDBC repository và params đúng |
-| Test thấy dữ liệu xuất hiện dù transaction fail | Writer RAM/file/HTTP nằm ngoài rollback của DB | Kiểm tra bằng transactional JDBC writer; kiểm tra side effect riêng |
-| Test lọc/skip nhưng assert `readCount == writeCount` | Không xây oracle theo nghiệp vụ | Tính expected keys đã loại filtered/skipped |
-| Thử tải lớn trên H2 nhưng production dùng PostgreSQL/Oracle | H2 có isolation/locks/index khác DB thật | Thêm integration suite trên DB cùng vendor, ví dụ Testcontainers |
-| Shutdown CI còn thread chạy | Executor hoặc client async chưa cleanup | Giao lifecycle cho Spring; close pools, timeout và dọn tài nguyên |
+| Test passes even though Step runs sequentially | Only asserting `COMPLETED` or two thread names | Use latch/barrier and `maxActive >= 2` |
+| Test hangs forever | Latch missing timeout; pool has 1 thread while barrier needs 2 | Add timeout to `await`, ensure chunk and pool are large enough, fail clearly |
+| Test is flaky under high CI load | Comparing wall-clock duration against tight threshold; using sleep hoping for overlap | Remove fragile timing conditions; use deterministic coordination |
+| Spring Batch 6.x test expects parallel reader/writer | Misunderstanding version differences | Place overlap probe in the processor |
+| 5.x test misses lost items | Reader/writer uses non-thread-safe shared mutable state | Check first/last keys, retry/restart, and DB |
+| `startJob()` does not run expected job | ApplicationContext has multiple `Job` beans | Specify the target job in the test utility |
+| Re-running test throws `JobInstanceAlreadyCompleteException` | Reusing identifying params of an already completed instance | Use unique params for new tests; keep the same params when testing restart |
+| Restart test always reads from the beginning | Using a reader without checkpoint support or creating a new instance | Use an `ItemStream` reader, JDBC repository, and matching params |
+| Test sees data even though transaction fails | In-memory/file/HTTP writer is outside DB rollback | Verify with transactional JDBC writer; verify side effects separately |
+| Test filters/skips but asserts `readCount == writeCount` | No business oracle constructed | Compute expected keys excluding filtered/skipped items |
+| Heavy load tests on H2 while production uses PostgreSQL/Oracle | H2 has different isolation/locks/indexes than real DB | Add an integration suite on the same DB vendor, e.g., Testcontainers |
+| Threads still running at CI shutdown | Executor or async client not cleaned up | Let Spring manage lifecycle; close pools, set timeouts, and clean up resources |
 
-## 12. Ma trận test tối thiểu trước khi đưa vào production
+## 12. Minimum test matrix before going to production
 
-| Mã | Trường hợp | Kết quả phải kiểm tra |
+| ID | Case | Expected outcome to verify |
 | --- | --- | --- |
-| MT-01 | 2 item, pool=2, chunk=2, latch | Hai `process` chồng lấp và Step completed (6.x) |
-| MT-02 | Pool=1 (negative control) | Bằng chứng overlap không đạt, test phát hiện cấu hình sai |
-| MT-03 | N item duy nhất, concurrency=1/2/4 | Output theo khóa giống baseline; không thiếu/trùng |
-| MT-04 | Input rỗng, một item, chunk cuối thiếu item | Hoàn thành hợp lệ, không giả định luôn có concurrency |
-| MT-05 | Processor dùng shared state nguy hiểm | Tái hiện lỗi, sau đó xác nhận bản stateless/atomic sửa được |
-| MT-06 | Tiêm lỗi process/writer và retry | Số lần thử và DB sau commit theo chính sách |
-| MT-07 | Fail sau một số chunk, restart cùng JobInstance | Không bỏ sót/duplicate, checkpoint và lịch sử execution đúng |
-| MT-08 | Bão hòa DB pool/HTTP pool/queue | Timeout/reject hợp lý, job không treo |
-| MT-09 | Stop/shutdown giữa lúc đang xử lý | Không còn tác vụ mồ côi gây side effect ngoài dự kiến |
-| MT-10 | Tăng pool và chunk trên dataset lớn | Throughput/latency và resource metrics được ghi lại |
-| MT-11 | Hai launcher gửi cùng identifying params | JobRepository giữ tính nhất quán về instance/execution |
-| MT-12 | Cùng bộ test trên DB gần production | Xác nhận lock/isolation và restart tương ứng thực tế |
+| MT-01 | 2 items, pool=2, chunk=2, latch | Two `process` calls overlap and Step completed (6.x) |
+| MT-02 | Pool=1 (negative control) | Overlap proof fails, test catches misconfiguration |
+| MT-03 | N unique items, concurrency=1/2/4 | Output by key matches baseline; no missing/duplicate items |
+| MT-04 | Empty input, single item, partial final chunk | Completes validly without assuming concurrency is always present |
+| MT-05 | Processor with unsafe shared state | Reproduce the bug, then confirm stateless/atomic version fixes it |
+| MT-06 | Inject process/writer failure and retry | Attempt count and committed DB match policy |
+| MT-07 | Fail after a few chunks, restart same JobInstance | No gaps/duplicates, accurate checkpoint and execution history |
+| MT-08 | Saturate DB pool/HTTP pool/queue | Reasonable timeout/rejection, job does not hang |
+| MT-09 | Stop/shutdown mid-processing | No orphaned tasks causing unexpected side effects |
+| MT-10 | Increase pool and chunk on large dataset | Throughput/latency and resource metrics recorded |
+| MT-11 | Two launchers submit same identifying params | JobRepository maintains instance/execution consistency |
+| MT-12 | Same test suite on production-like DB | Confirms locks/isolation and restart match reality |
 
-Ma trận này không buộc chạy toàn bộ stress suite trên mọi commit. Test nhỏ có latch và đối soát dữ liệu nên chạy thường xuyên; các kịch bản DB nặng, fault injection, shutdown và benchmark có thể chạy ở pipeline kiểm thử tích hợp định kỳ hoặc trước release.
+This matrix does not require running the entire stress suite on every commit. Small tests with latches and data reconciliation should run frequently; heavy DB scenarios, fault injection, shutdown, and benchmarks can run in periodic integration pipelines or before release.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Vì sao **hai tên thread khác nhau** không đủ để chứng minh processor chạy đồng thời?
-2. Trong Spring Batch 5.2 và 6.x, probe trong reader/writer mang ý nghĩa khác nhau thế nào?
-3. Tại sao một latch có hai participants có thể khiến test treo khi pool chỉ có một worker? Cách phòng tránh?
-4. Vì sao vừa kiểm tra `actual.size()` vừa kiểm tra `Set.copyOf(actual)` trong ví dụ hai item?
-5. Tại sao output từ writer trong RAM không thể dùng làm chứng cứ cho rollback/restart chính xác?
-6. Khi test restart, đổi `run.id` identifying sẽ ảnh hưởng gì tới `JobInstance`?
-7. Vì sao processor trong worker Spring Batch 6.x không tự tham gia transaction chunk? Test trường hợp này bằng cách nào?
-8. Khi job có filter/skip, vì sao `READ_COUNT == WRITE_COUNT` không còn là điều kiện bắt buộc?
-9. Nếu throughput tăng nhưng duplicate tăng, nên coi benchmark là PASS hay FAIL?
-10. Trong hệ thống dùng PostgreSQL production, tại sao H2 test có thể pass nhưng vẫn cần suite trên PostgreSQL?
+1. Why are **two different thread names** insufficient to prove that processors ran concurrently?
+2. In Spring Batch 5.2 vs. 6.x, how do probes in the reader/writer differ in meaning?
+3. Why can a latch with two participants cause a test to hang when the pool has only one worker? How do you prevent this?
+4. Why check both `actual.size()` and `Set.copyOf(actual)` in the two-item example?
+5. Why can't output from an in-memory writer be used as evidence of accurate rollback/restart?
+6. When testing restart, how does changing an identifying `run.id` affect `JobInstance`?
+7. Why do processors in Spring Batch 6.x workers not automatically participate in the chunk transaction? How do you test this case?
+8. When a job has filtering/skipping, why is `READ_COUNT == WRITE_COUNT` no longer a mandatory condition?
+9. If throughput increases but duplicates also increase, should the benchmark be considered PASS or FAIL?
+10. In a system using PostgreSQL in production, why might H2 tests pass while a PostgreSQL suite is still necessary?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): multi-threaded Step, executor chạy processor, transaction theo thread, local chunking và partitioning.
-- [Spring Batch 6.0 — Unit Testing](https://docs.spring.io/spring-batch/reference/6.0/testing.html): `@SpringBatchTest`, `@SpringJUnitConfig`, `JobOperatorTestUtils` và kiểm thử step.
-- [Spring Batch 6.0 — JobOperatorTestUtils API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/test/JobOperatorTestUtils.html): `startJob(...)` và `startStep(...)`.
-- [Spring Batch 6.0 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/6.0/job/configuring-repository.html): repository JDBC, resourceless và yêu cầu thread safety.
+- [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): multi-threaded Step, executor running processor, thread-bound transactions, local chunking, and partitioning.
+- [Spring Batch 6.0 — Unit Testing](https://docs.spring.io/spring-batch/reference/6.0/testing.html): `@SpringBatchTest`, `@SpringJUnitConfig`, `JobOperatorTestUtils`, and step testing.
+- [Spring Batch 6.0 — JobOperatorTestUtils API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/test/JobOperatorTestUtils.html): `startJob(...)` and `startStep(...)`.
+- [Spring Batch 6.0 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/6.0/job/configuring-repository.html): JDBC repository, resourceless, and thread-safety requirements.
 - [Spring Batch 6.0 — ChunkOrientedStepBuilder API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/step/builder/ChunkOrientedStepBuilder.html): `taskExecutor(AsyncTaskExecutor)`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): mô hình multi-threaded chunk cũ, thread safety và đồng bộ reader.
-- [Spring Batch 5.2 — Unit Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `JobLauncherTestUtils` và kiểm thử tích hợp với JUnit.
-- [Spring Batch 6.0 Migration Guide](https://github.com/spring-projects/spring-batch/wiki/Spring-Batch-6.0-Migration-Guide): chuyển cấu hình hạ tầng, JDBC JobRepository và API phù hợp.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): legacy multi-threaded chunk model, thread safety, and reader synchronization.
+- [Spring Batch 5.2 — Unit Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `JobLauncherTestUtils` and JUnit integration testing.
+- [Spring Batch 6.0 Migration Guide](https://github.com/spring-projects/spring-batch/wiki/Spring-Batch-6.0-Migration-Guide): migrating infrastructure configuration, JDBC JobRepository, and appropriate APIs.
 
-**Nguyên tắc kết thúc:** Một multi-threaded Step chỉ được xem là triển khai tốt khi test chứng minh **concurrency có thật**, đồng thời giữ **đầy đủ dữ liệu, chống trùng, retry/restart chính xác và vận hành ổn định** ở cấu hình tài nguyên thực tế. Đo các thuộc tính này độc lập, rồi kết hợp chúng trong integration suite.
+**Closing principle:** A multi-threaded Step is only considered well-implemented when tests prove **real concurrency**, while maintaining **data completeness, duplicate prevention, accurate retry/restart, and stable operation** under realistic resource configurations. Measure these properties independently, then combine them in an integration suite.

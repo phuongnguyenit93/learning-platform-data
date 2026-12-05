@@ -1,28 +1,28 @@
-# Snapshot phạm vi dữ liệu trước khi partitioning trong Spring Batch
+# Snapshotting Data Scope Before Partitioning in Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **snapshot phạm vi dữ liệu** là gì và vì sao nó là điều kiện để chia dữ liệu, restart và đối soát kết quả chính xác khi Spring Batch chạy song song.
-- Phân biệt **chốt tập khóa đầu vào**, **chốt giá trị/phiên bản bản ghi**, **snapshot transaction của database**, **snapshot materialized** và **watermark**; nhận diện những đảm bảo mà từng kỹ thuật **không** cung cấp.
-- Xác định ranh giới dữ liệu theo snapshot ID, business window, khoảng ID, file manifest hoặc CDC offset, kể cả khi dữ liệu nguồn đang thay đổi.
-- Thiết kế bảng snapshot và **manifest partition bất biến**, bao phủ đầy đủ, không chồng lấn; dùng `Partitioner` giao các ranh giới qua `StepExecutionContext`.
-- Xây dựng ví dụ Spring Batch **5.x / Java 17** với manager step, worker step, reader `@StepScope`, writer idempotent và `TaskExecutor` có giới hạn.
-- Phân tích ảnh hưởng của isolation level, checkpoint `ItemStream`, transaction, retry/restart và việc worker chạy trên nhiều JVM.
-- Lập kế hoạch retention, dung lượng, quyền truy cập, kiểm thử lỗi và đối soát dữ liệu để lựa chọn kiến trúc mở rộng phù hợp.
+- Explain what a **data scope snapshot** is and why it is a prerequisite for accurate data partitioning, restarts, and result reconciliation when Spring Batch runs in parallel.
+- Distinguish **freezing input key membership**, **freezing record values/versions**, **database transaction snapshots**, **materialized snapshots**, and **watermarks**; identify the guarantees each technique does **not** provide.
+- Define data boundaries by snapshot ID, business window, ID range, file manifest, or CDC offset, even while the source data is mutating.
+- Design snapshot tables and an **immutable partition manifest** that covers the scope completely without overlap; use `Partitioner` to deliver boundaries via `StepExecutionContext`.
+- Build a **Spring Batch 5.x / Java 17** example with a manager step, worker step, `@StepScope` reader, idempotent writer, and bounded `TaskExecutor`.
+- Analyze the impact of isolation levels, `ItemStream` checkpoints, transactions, retries/restarts, and workers running across multiple JVMs.
+- Plan retention, storage capacity, access control, fault testing, and data reconciliation to pick the right scaling architecture.
 
-## 1. Vấn đề: dữ liệu nguồn thay đổi khi job đang chạy
+## 1. The Problem: Source Data Mutates While the Job Runs
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, một job phải xử lý 10 triệu đơn hàng. Để giảm thời gian, nhóm phát triển chia dữ liệu thành bốn partition và chạy bốn worker cùng lúc.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, a job must process 10 million orders. To cut runtime, the team splits the data into four partitions and runs four workers concurrently.
 
-Nếu mỗi worker truy vấn trực tiếp bảng `source_order` đang được hệ thống giao dịch cập nhật, có thể xảy ra:
+If every worker queries a live `source_order` table being updated by transactional apps, several issues arise:
 
-- **Insert mới trong lúc chạy**: một worker thấy bản ghi mới, worker khác không thấy; lần restart có thể quét tập dữ liệu khác.
-- **Update bản ghi cũ**: worker A đọc giá trị trước update, worker B đọc giá trị sau update, nên kết quả tổng hợp không cùng một thời điểm logic.
-- **Delete**: bản ghi biến mất trước khi worker đọc tới dù nó thuộc phạm vi ban đầu.
-- **Đổi khóa phân vùng**: một record chuyển từ miền của worker A sang worker B, có thể bị bỏ sót hoặc xử lý hai lần.
-- **Restart từ checkpoint**: reader trở lại “vị trí cũ” nhưng thứ tự hoặc số lượng record đã thay đổi.
+- **Mid-run inserts:** one worker sees the new record while another misses it; a restart may scan a different dataset.
+- **Updates to existing rows:** worker A reads pre-update values while worker B reads post-update values, so aggregates do not reflect a single logical point in time.
+- **Deletes:** a record disappears before a worker reaches it even though it belonged to the initial scope.
+- **Partition key changes:** a record shifts from worker A's slice to worker B's slice, risking omission or double processing.
+- **Checkpoint restarts:** the reader resumes at its "old position," yet row ordering or row counts have shifted.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,85 +30,85 @@ sequenceDiagram
     participant S as Source DB
     participant W0 as Worker partition 0
     participant W1 as Worker partition 1
-    T->>S: Có các đơn hàng version 1
-    W0->>S: Đọc các ID nhỏ
+    T->>S: Orders exist at version 1
+    W0->>S: Read lower IDs
     S-->>W0: Order 100 / version 1
     T->>S: Update order 900000 / version 2
-    W1->>S: Đọc các ID lớn
+    W1->>S: Read higher IDs
     S-->>W1: Order 900000 / version 2
-    Note over W0,W1: Hai worker có thể thấy những phiên bản khác nhau
+    Note over W0,W1: Two workers can observe different versions
 ~~~
 
-Hai worker xử lý thành công về mặt kỹ thuật **không chứng minh** chúng đã xử lý cùng một tập dữ liệu nhất quán.
+Two workers succeeding technically **does not prove** they processed the same consistent dataset.
 
-**Giải pháp nền tảng:** xác định một **snapshot logic của công việc** trước khi fan-out, rồi giao những miền dữ liệu ổn định cho các worker. Mọi lần retry/restart của **cùng `JobInstance`** phải tiếp tục trên snapshot ấy, thay vì tự xác định lại phạm vi đầu vào.
+**Foundational solution:** establish a **logical job snapshot** before fanning out, then hand stable data slices to workers. Every retry or restart of **the same `JobInstance`** must continue on that exact snapshot rather than re-deriving the input scope.
 
-## 2. “Snapshot phạm vi dữ liệu” gồm những điều gì?
+## 2. What Does a "Data Scope Snapshot" Include?
 
-Trong hệ batch, snapshot là **một hợp đồng về dữ liệu đầu vào của một lần xử lý logic**. Tùy nghiệp vụ, hợp đồng phải nêu rõ:
+In batch systems, a snapshot is **a contract defining the input data for one logical processing run**. Depending on business requirements, the contract must specify:
 
-| Khía cạnh | Câu hỏi | Ví dụ |
+| Aspect | Question | Example |
 | --- | --- | --- |
-| **Membership** | Những bản ghi nào thuộc lần chạy này? | Tất cả order của snapshot `snap-20261125-01` |
-| **Version/content** | Giá trị bản ghi ở phiên bản nào? | `source_version` và `payload` tại lúc capture |
-| **Boundaries** | Ranh giới mỗi partition nằm ở đâu? | `[1, 2_500_001)`, `[2_500_001, 5_000_001)` |
-| **Ordering** | Reader resume dựa trên thứ tự nào? | `ORDER BY id` với khóa duy nhất |
-| **Identity** | Lần chạy lại nhận diện snapshot bằng gì? | Identifying `JobParameter snapshotId` |
-| **Lifecycle** | Snapshot sẵn sàng, bất biến và được giữ tới khi nào? | `BUILDING → READY → EXPIRED` theo chính sách |
-| **Consistency** | Snapshot có đại diện cho một thời điểm đồng nhất không? | DB materialization trong transaction có isolation phù hợp |
-| **Reconciliation** | Làm sao chứng minh đã xử lý đủ? | Expected count, business keys, version và checksum |
+| **Membership** | Which records belong to this run? | All orders in snapshot `snap-20261125-01` |
+| **Version/content** | Which version of each record's values? | `source_version` and `payload` at capture time |
+| **Boundaries** | Where are each partition's bounds? | `[1, 2_500_001)`, `[2_500_001, 5_000_001)` |
+| **Ordering** | What order does reader recovery rely on? | `ORDER BY id` on a unique key |
+| **Identity** | How do restarts identify the snapshot? | Identifying `JobParameter snapshotId` |
+| **Lifecycle** | When is the snapshot ready, immutable, and expired? | `BUILDING → READY → EXPIRED` per policy |
+| **Consistency** | Does the snapshot represent a unified point in time? | DB materialization inside a transaction with proper isolation |
+| **Reconciliation** | How do we prove full processing? | Expected count, business keys, versions, and checksums |
 
-**Tập dữ liệu ổn định** không đồng nghĩa **giá trị bản ghi ổn định**. Ví dụ danh sách 10 triệu order ID đã chốt nhưng worker vẫn đọc `source_order.payload` bản mới nhất; phép xử lý này có membership cố định nhưng **không có content snapshot**.
+**A stable set of keys** is not the same as **stable record values**. For instance, locking a manifest of 10 million order IDs while workers still read the latest `source_order.payload` gives fixed membership **without a content snapshot**.
 
-### Bốn hình thức thường gặp
+### Common Snapshot Approaches
 
-| Kỹ thuật | Điều chốt được | Điều không tự bảo đảm |
+| Technique | What it freezes | What it does not guarantee on its own |
 | --- | --- | --- |
-| **ID high-watermark** (`id <= maxId`) | Chặn một số insert có ID lớn hơn watermark | Không ngăn update/delete record cũ; ID có thể commit muộn hoặc được chèn lệch thứ tự |
-| **Time watermark** (`updated_at < cutoff`) | Xác định predicate theo mốc thời gian | Timestamp không tự chứng minh dữ liệu nhất quán; update lại làm record ra khỏi predicate |
-| **Database MVCC snapshot** | Một góc nhìn dữ liệu nhất quán **trong transaction/snapshot** theo DB và isolation level | Các worker/transaction khác không tự chia sẻ cùng MVCC snapshot; transaction dài tạo chi phí |
-| **Materialized immutable snapshot** | Tập khóa và nội dung được copy/chốt tại một version | Cần lưu trữ, thời gian capture, quyền truy cập và retention |
-| **Versioned files/manifest** | Danh sách file/object versions và thứ tự được đóng băng | Không bảo vệ nếu dùng file mutable hoặc URL không giữ version |
-| **CDC position + consistent snapshot** | Ranh giới chụp ban đầu và thay đổi kể từ log position | Cần protocol CDC đúng, retention log, dedup và ordering |
+| **ID high-watermark** (`id <= maxId`) | Excludes some inserts above the watermark | Does not prevent updates/deletes on older rows; IDs can commit late or out of order |
+| **Time watermark** (`updated_at < cutoff`) | Defines a timestamp predicate | Timestamps do not prove consistency; updates push rows out of the predicate |
+| **Database MVCC snapshot** | A consistent view **within one transaction/snapshot** per DB isolation level | Other workers/transactions do not automatically share that MVCC snapshot; long TXs are costly |
+| **Materialized immutable snapshot** | Key set and contents copied/frozen at a specific version | Requires storage, capture time, access control, and retention |
+| **Versioned files/manifest** | File/object versions and ordering frozen | Offers no protection if files are mutable or URLs are unversioned |
+| **CDC position + consistent snapshot** | Initial capture boundary plus changes since a log position | Needs sound CDC protocols, log retention, deduplication, and ordering |
 
-Không có lựa chọn nào mặc nhiên đúng cho mọi workload. Phần còn lại dùng **materialized snapshot + immutable manifest** làm ví dụ rõ ràng để phân tích correctness; sau đó bàn khi nào chọn watermark, file manifest hoặc CDC.
+No single option fits every workload by default. The remainder uses a **materialized snapshot + immutable manifest** as a clear example for analyzing correctness, then discusses when to choose watermarks, file manifests, or CDC.
 
-## 3. Các bất biến cần quyết định trước khi chia partition
+## 3. Invariants to Decide Before Partitioning
 
-Đối với một `snapshotId` cố định, cần có các bất biến có thể **kiểm thử**, không chỉ là quy ước trên giấy.
+For a fixed `snapshotId`, establish **testable** invariants, not just paper agreements.
 
-1. **Danh tính bất biến:** `snapshotId` định danh duy nhất một input đã chốt; không tái sử dụng ID cũ để trỏ tập mới.
-2. **Tập đầu vào bất biến:** record của snapshot không bị thêm, sửa, xóa trong suốt thời gian job có thể restart.
-3. **Ranh giới deterministic:** cùng partition name luôn tương ứng cùng miền dữ liệu trong các attempt của một `JobInstance`.
-4. **Coverage:** mọi business key phải thuộc ít nhất một partition được dự kiến xử lý.
-5. **Disjointness:** mỗi key thuộc **tối đa một** partition nếu không có thiết kế dedup/chia sẻ rõ ràng.
-6. **Thứ tự đọc xác định:** `ORDER BY` trên khóa hoặc bộ khóa duy nhất, tương thích checkpoint.
-7. **Writer replay-safe:** replay cùng bản ghi snapshot không nhân đôi hiệu ứng.
-8. **Nguồn bền vững:** cả local và remote worker đều truy cập được đúng snapshot/version.
-9. **Không công bố sớm:** worker chỉ bắt đầu khi manifest có trạng thái `READY` và đã được validate.
-10. **Retention đủ lâu:** snapshot không biến mất khi worker fail, job restart hoặc cần đối soát theo chính sách.
-11. **Bảo vệ an toàn:** snapshot và manifest tuân thủ quyền truy cập, tránh vô tình nhân bản dữ liệu nhạy cảm.
+1. **Immutable identity:** `snapshotId` uniquely identifies one sealed input set; never reuse an old ID for a new set.
+2. **Immutable input set:** snapshot records are never inserted, updated, or deleted while the job can still restart.
+3. **Deterministic boundaries:** the same partition name always maps to the exact same data slice across attempts of a `JobInstance`.
+4. **Coverage:** every business key belongs to at least one scheduled partition.
+5. **Disjointness:** each key belongs to **at most one** partition unless explicit deduplication/sharing is designed.
+6. **Deterministic read order:** `ORDER BY` on a unique key or composite key compatible with checkpoints.
+7. **Replay-safe writer:** replaying the same snapshot record never doubles side effects.
+8. **Durable source:** both local and remote workers can access the exact snapshot/version.
+9. **No premature start:** workers start only once the manifest is `READY` and validated.
+10. **Sufficient retention:** the snapshot does not vanish while workers fail, jobs restart, or reconciliation runs.
+11. **Security controls:** snapshots and manifests enforce access control and avoid unnecessary duplication of sensitive data.
 
 ~~~mermaid
 flowchart LR
-    S["Source đang thay đổi"] --> C["Capture snapshot / versioned manifest"]
+    S["Mutating source"] --> C["Capture snapshot / versioned manifest"]
     C --> V["Validate: count, coverage, version"]
-    V --> R["READY: bất biến"]
-    R --> P["Partitioner: tên + ranh giới"]
+    V --> R["READY: immutable"]
+    R --> P["Partitioner: names + bounds"]
     P --> W0["Worker 0"]
     P --> W1["Worker 1"]
     P --> W2["Worker N"]
-    W0 --> O["Output idempotent"]
+    W0 --> O["Idempotent output"]
     W1 --> O
     W2 --> O
     O --> X["Reconciliation / Job completion"]
 ~~~
 
-Nếu business logic không cần nội dung tại cùng một thời điểm, có thể nới điều kiện version/content, **nhưng phải ghi rõ** đó là một mô hình nhất quán khác; không dùng thuật ngữ “snapshot hoàn chỉnh” để che đi mức đảm bảo yếu hơn.
+If business logic does not require point-in-time content consistency, you can relax version/content constraints—**but state explicitly** that it uses a weaker consistency model rather than calling it a "full snapshot."
 
-## 4. Ví dụ thiết kế: chốt snapshot trước khi manager step chạy
+## 4. Design Example: Sealing the Snapshot Before the Manager Step Runs
 
-Giả sử bảng nguồn PostgreSQL:
+Suppose the PostgreSQL source table is:
 
 ~~~sql
 CREATE TABLE source_order (
@@ -119,16 +119,16 @@ CREATE TABLE source_order (
 );
 ~~~
 
-Ứng dụng có thể tiếp tục `INSERT`, `UPDATE` hoặc `DELETE` ở bảng này. Job Batch sẽ **không** đọc trực tiếp dữ liệu đang thay đổi sau khi snapshot được chốt.
+Applications can continue `INSERT`, `UPDATE`, or `DELETE` operations on this table. The Batch job will **not** read live mutating rows once the snapshot is sealed.
 
-Chúng ta sử dụng:
+We use:
 
-- `batch_snapshot_manifest`: một record cho mỗi snapshot, với lifecycle và expected count.
-- `batch_snapshot_order`: bản sao vật lý của **ID, version và payload**.
-- `batch_snapshot_partition`: danh sách partition name, range và expected count.
-- `batch_order_result`: output có unique business key để replay an toàn.
+- `batch_snapshot_manifest`: one record per snapshot, tracking lifecycle and expected count.
+- `batch_snapshot_order`: physical copy of **ID, version, and payload**.
+- `batch_snapshot_partition`: partition names, ranges, and expected counts.
+- `batch_order_result`: output keyed by unique business key for safe replay.
 
-### Schema PostgreSQL minh họa
+### Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE batch_snapshot_manifest (
@@ -176,23 +176,23 @@ CREATE TABLE batch_order_result (
 );
 ~~~
 
-`batch_snapshot_order` có index theo `(snapshot_id, id)` từ primary key, phù hợp query range của worker. `batch_snapshot_partition` lưu ranh giới đủ nhỏ để không phải serialize toàn bộ record vào `ExecutionContext`.
+`batch_snapshot_order` is indexed on `(snapshot_id, id)` via its primary key, fitting worker range queries. `batch_snapshot_partition` stores bounds compactly so entire record lists never enter `ExecutionContext`.
 
-**Lưu ý:** `CHECK (start_id < end_exclusive)` chỉ đảm bảo range có độ dài dương, **không tự đảm bảo** hai hàng không overlap hay bao phủ hết miền. Cần validation có chủ đích hoặc constraint bổ sung phù hợp DB. Mục 7 sẽ nêu quy tắc kiểm tra.
+**Note:** `CHECK (start_id < end_exclusive)` only ensures positive-width ranges; it **does not automatically ensure** rows do not overlap or cover the full domain. You need explicit validation or DB constraints (e.g., exclusion constraints where supported). Section 7 details the checks.
 
-### Vì sao không lưu toàn bộ danh sách record vào ExecutionContext?
+### Why Not Store the Whole Record List in ExecutionContext?
 
-Một partition có thể chứa hàng triệu record. `ExecutionContext` là metadata checkpoint, không phải kho dữ liệu hàng loạt. Chỉ lưu `snapshotId`, ranh giới ID, input key nhỏ và state của `ItemStream`; payload nằm trong bảng snapshot hoặc object storage được version hóa.
+One partition can hold millions of records. `ExecutionContext` is checkpoint metadata, not bulk data storage. Store only `snapshotId`, ID bounds, small input keys, and `ItemStream` state; payloads live in the snapshot table or versioned object storage.
 
-## 5. Materialize snapshot nhất quán trong PostgreSQL
+## 5. Materializing a Consistent Snapshot in PostgreSQL
 
-Một cách đơn giản cho bài toán minh họa là **copy từ bảng nguồn vào bảng snapshot trong một transaction có isolation phù hợp**, sau đó đánh dấu manifest `READY` **sau khi** có dữ liệu và partition mapping hợp lệ.
+A straightforward pattern for this illustrative case is **copying from the source table into the snapshot table inside a single transaction with suitable isolation**, then marking the manifest `READY` **after** data and partition mappings validate.
 
-Giả sử business window yêu cầu các ID trong miền `[1, 10_000_001)`. Một workflow SQL ý tưởng:
+Suppose the business window requests IDs in `[1, 10_000_001)`. A conceptual SQL workflow:
 
 ~~~sql
--- Các tham số :snapshotId là bind parameters của ứng dụng
--- (chẳng hạn NamedParameterJdbcTemplate), không phải cú pháp psql thuần.
+-- :snapshotId parameters are application bind parameters
+-- (e.g. NamedParameterJdbcTemplate), not raw psql syntax.
 
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 
@@ -208,8 +208,8 @@ SELECT :snapshotId, id, source_version, payload
 FROM source_order
 WHERE id >= 1 AND id < 10000001;
 
--- Thêm bốn range, mỗi range được dùng đúng một lần
--- trong cùng transaction; ví dụ một range:
+-- Insert four ranges, each used exactly once
+-- within the same transaction; example for one range:
 INSERT INTO batch_snapshot_partition(
     snapshot_id, partition_name, start_id,
     end_exclusive, expected_count
@@ -220,10 +220,10 @@ FROM batch_snapshot_order
 WHERE snapshot_id = :snapshotId
   AND id >= :startId AND id < :endExclusive;
 
--- Lặp thao tác trên cho bốn partition có ranh giới
+-- Repeat the operation above for four partitions with bounds
 -- [1,2500001), [2500001,5000001),
 -- [5000001,7500001), [7500001,10000001).
--- Sau khi ứng dụng kiểm tra coverage/disjointness:
+-- After the application verifies coverage/disjointness:
 
 UPDATE batch_snapshot_manifest
 SET expected_count = (
@@ -239,76 +239,76 @@ WHERE snapshot_id = :snapshotId
 COMMIT;
 ~~~
 
-Ví dụ mô tả **trình tự transaction và các câu SQL được ứng dụng gọi với bind parameters**, không phải một script có thể paste vào `psql` mà không thay tham số/không lặp đủ range. Trong ứng dụng, nên dùng transaction manager thống nhất để chạy tất cả bước. Nếu validation thất bại, **rollback**, không chuyển `READY`.
+This example depicts **the transaction sequence and SQL statements invoked with bind parameters by the application**, not a standalone `psql` script runnable without substituting parameters and repeating all ranges. In the application, run all steps under one unified transaction manager. If validation fails, **roll back** and never transition to `READY`.
 
-Trong PostgreSQL, `REPEATABLE READ` giúp các truy vấn đọc trong **cùng transaction** thấy một MVCC snapshot ổn định theo semantics của DB. Khi copy xong và commit, `batch_snapshot_order` trở thành nguồn đã materialize, nên **worker không cần giữ transaction dài của bước capture**.
+In PostgreSQL, `REPEATABLE READ` ensures read queries within **that same transaction** observe a stable MVCC snapshot per DB semantics. Once copied and committed, `batch_snapshot_order` becomes the materialized source, so **workers do not need to keep a long capture transaction open**.
 
-### Những điều isolation không tự giải quyết
+### What Isolation Alone Does Not Solve
 
-- Một transaction `REPEATABLE READ` trên manager **không tự chia sẻ MVCC snapshot** với bốn worker trong các transaction khác.
-- Nếu copy theo **nhiều transaction độc lập**, mỗi transaction có thể thấy một thời điểm khác; khi đó phải có cơ chế source version/CDC hoặc reconciliation để đạt consistency.
-- Nếu dữ liệu cần chụp nằm ở **nhiều database**, một transaction của PostgreSQL không tự bảo đảm atomic snapshot xuyên DB.
-- Transaction capture rất dài có thể giữ phiên bản MVCC cũ, làm tăng chi phí vacuum/bloat, WAL, lock/resource và thời gian hoàn thành. Phải đo và chọn chiến lược phù hợp.
-- Cột `ready_at` là mốc **manifest sẵn sàng**, không nên diễn giải máy móc là “thời điểm mọi nguồn bên ngoài cùng được chụp”.
-- Việc bảng snapshot **không bị sửa sau READY** vẫn cần enforcement bằng quyền, service, transaction/policy hoặc thiết kế immutable storage. Schema ở trên chưa có trigger ngăn update/delete sau READY.
+- A `REPEATABLE READ` transaction on the manager **does not automatically share its MVCC snapshot** with four workers running in separate transactions.
+- If copying across **multiple independent transactions**, each transaction can observe a different point in time; you then need source versioning/CDC or reconciliation for consistency.
+- If source data spans **multiple databases**, a single PostgreSQL transaction cannot provide an atomic cross-DB snapshot.
+- Very long capture transactions pin old MVCC row versions, inflating vacuum/bloat, WAL, lock/resource pressure, and duration. Measure and size appropriately.
+- `ready_at` marks when **the manifest became ready**, not "the exact instant every external source was captured."
+- Keeping snapshot rows **immutable after `READY`** still requires enforcement via permissions, service boundaries, policies, or immutable storage. The schema above lacks triggers blocking post-`READY` updates/deletes.
 
-### READY phải là ranh giới công bố dữ liệu
+### READY Must Be the Data Publication Gate
 
-Có hai kiểu triển khai:
+Two common rollout patterns:
 
-1. **Một transaction capture:** tất cả dữ liệu + partition ranges + manifest `READY` cùng commit. Những reader chạy bình thường ở isolation thích hợp sẽ không thấy một snapshot mới công bố ở trạng thái thiếu dữ liệu.
-2. **Nhiều batch copy hoặc object storage:** tạo `BUILDING`, copy từng phần ra kho bền vững, kiểm chứng manifest/version/count/checksum, rồi **công bố READY bằng bước cuối**. Khi copy và công bố nằm ở hệ thống khác nhau, không có atomic transaction tổng thể; cần protocol publish và guard không cho worker đọc trước khi đủ dữ liệu.
+1. **Single capture transaction:** all data + partition ranges + `READY` manifest commit together. Normal readers at appropriate isolation never observe a newly published snapshot in an incomplete state.
+2. **Multi-batch copy or object storage:** create `BUILDING`, copy parts into durable storage, verify manifest/versions/counts/checksums, then **flip `READY` as the final step**. Because copying and publishing span separate steps/systems, there is no global atomic transaction; enforce a publish protocol and block workers from reading before completion.
 
-Với phương án nhiều transaction, cần thêm một **snapshot generation/version** rõ ràng. Một run bị hỏng không được dùng lại cùng `snapshotId` với nội dung khác rồi đánh dấu READY.
+With multi-transaction capture, add an explicit **snapshot generation/version**. A failed run must never reuse the same `snapshotId` with different content and mark it `READY`.
 
-## 6. Manifest partition cố định: chia việc chứ không tính lại nguồn
+## 6. Fixed Partition Manifest: Dividing Work Without Recomputing Source Bounds
 
-Ví dụ bốn partition của miền `[1, 10_000_001)`:
+Example four partitions of `[1, 10_000_001)`:
 
-| Partition | `start_id` | `end_exclusive` | Điều kiện đọc |
+| Partition | `start_id` | `end_exclusive` | Read predicate |
 | --- | ---: | ---: | --- |
 | `partition0000` | 1 | 2500001 | `id >= 1 AND id < 2500001` |
 | `partition0001` | 2500001 | 5000001 | `id >= 2500001 AND id < 5000001` |
 | `partition0002` | 5000001 | 7500001 | `id >= 5000001 AND id < 7500001` |
 | `partition0003` | 7500001 | 10000001 | `id >= 7500001 AND id < 10000001` |
 
-Sử dụng quy ước **đầu bao gồm, cuối không bao gồm** (`[startId, endExclusive)`) giúp tránh record biên bị đọc hai lần.
+Using a **lower-inclusive, upper-exclusive** convention (`[startId, endExclusive)`) avoids reading boundary records twice.
 
-Với bảng snapshot có ID thưa, các range có thể chứa số record khác nhau. Ví dụ 90% dữ liệu nằm ở đoạn ID cuối, `partition0003` sẽ chậm hơn. Cần chia theo **phân bố/chi phí thật** nếu muốn cân bằng, nhưng mapping đã dùng cho một `JobInstance` phải giữ ổn định khi restart.
+On snapshot tables with sparse IDs, ranges can contain uneven record counts. If 90% of rows sit in the trailing ID band, `partition0003` will run much slower. Split by **actual distribution/cost** when balancing is needed, while keeping the mapping fixed for a given `JobInstance` across restarts.
 
-### Ba lớp định danh
+### Identity Layers
 
-| Thành phần | Ví dụ | Bất biến restart |
+| Component | Example | Restart invariant |
 | --- | --- | --- |
-| Job identifying parameter | `snapshotId=snap-20261125-01` | Cùng dữ liệu logic, không gán lại snapshot mới |
-| Tên partition | `partition0002` | Cùng tên → cùng miền dữ liệu |
-| Worker StepExecutionContext | `startId=5000001`, `endExclusive=7500001` | Biên của partition không đổi |
-| ItemStream checkpoint | `snapshotReader.read.count` | Khôi phục tiến độ **trong** miền ấy |
-| Business output key | `(snapshotId,id)` | Replay cùng item không nhân đôi hiệu ứng |
+| Job identifying parameter | `snapshotId=snap-20261125-01` | Same logical dataset; never reassign to a newer snapshot |
+| Partition name | `partition0002` | Same name → same data domain |
+| Worker `StepExecutionContext` | `startId=5000001`, `endExclusive=7500001` | Partition bounds stay unchanged |
+| `ItemStream` checkpoint | `snapshotReader.read.count` | Resumes progress **within** that domain |
+| Business output key | `(snapshotId,id)` | Replaying an item never duplicates business effect |
 
-**Cảnh báo:** nếu job restart mà manager tính lại `MAX(id)` từ bảng nguồn đang thay đổi, `partition0002` có thể nhận range mới. Reader checkpoint cũ lúc đó không còn tham chiếu chính xác tập dữ liệu của nó.
+**Warning:** if the job restarts and the manager recomputes `MAX(id)` from a mutating source table, `partition0002` may receive a shifted range. The old reader checkpoint would no longer point to its original data subset.
 
-### Chốt partition name trước khi chạy
+### Freeze Partition Names Before Execution
 
-Các partition name nên deterministic (`partition0000`, `partition0001`), dựa vào danh sách đã ghi trong manifest. Không tạo tên mới theo timestamp/UUID mỗi lần gọi `Partitioner.partition()`. Nếu sử dụng `PartitionNameProvider` để tối ưu restart, tên nó trả về phải khớp tên đã tạo lúc phân công lần đầu.
+Partition names should be deterministic (`partition0000`, `partition0001`), read directly from the persisted manifest. Never generate timestamp/UUID names on each `Partitioner.partition()` call. If using `PartitionNameProvider` to optimize restarts, returned names must match those generated during initial assignment.
 
-Đối với bảng partition có hàng nghìn miền, việc chốt danh sách partition trước vẫn có lợi: một lần chạy lại không bị “trượt” vì kế hoạch phân chia mới, mặc dù có thể cần chiến lược rebalancing **cho một JobInstance mới**.
+Even with thousands of partitions, freezing the partition list upfront pays off: restarts never "drift" due to re-planning, while rebalancing can wait for **a new `JobInstance`**.
 
-## 7. Kiểm tra coverage và disjointness trước khi READY
+## 7. Checking Coverage and Disjointness Before READY
 
-Chỉ có `COUNT(*)` bằng nhau là chưa đủ: hai partition có thể chồng lấn hai record và một partition khác bỏ sót đúng hai record; tổng count giả có thể vẫn khớp.
+Matching `COUNT(*)` alone is insufficient: two partitions could overlap on two records while another partition drops two records, leaving the bogus total unchanged.
 
-### Kiểm tra tính liên tục của range
+### Checking Range Contiguity
 
-Với các interval `[start_id,end_exclusive)` đã sắp xếp, để chúng **bao phủ chính xác toàn miền** của manifest:
+For sorted `[start_id, end_exclusive)` intervals to **cover the manifest's entire domain exactly**:
 
-1. `start_id` của partition đầu phải bằng `start_inclusive` của manifest.
-2. Với mọi partition kế tiếp, `start_id` phải bằng `end_exclusive` của partition ngay trước.
-3. `end_exclusive` của partition cuối phải bằng giá trị của manifest.
-4. Mỗi range phải có `start_id < end_exclusive`.
-5. Tên partition duy nhất và không bị đổi nghĩa giữa các lần chạy.
+1. The first partition's `start_id` must equal the manifest's `start_inclusive`.
+2. For every subsequent partition, `start_id` must equal the immediately preceding partition's `end_exclusive`.
+3. The final partition's `end_exclusive` must equal the manifest's `end_exclusive`.
+4. Every range must satisfy `start_id < end_exclusive`.
+5. Partition names are unique and never change meaning between runs.
 
-Ví dụ query phát hiện “gap” hoặc overlap bằng window function PostgreSQL:
+Example query detecting gaps or overlaps using a PostgreSQL window function:
 
 ~~~sql
 WITH ordered AS (
@@ -325,9 +325,9 @@ WHERE prior_end IS NOT NULL
   AND start_id <> prior_end;
 ~~~
 
-Kết quả **0 hàng** chỉ chứng minh không có gap/overlap **giữa các range liền kề**; vẫn phải kiểm tra **biên đầu/cuối** so với manifest. Nếu chỉ có một range hoặc thiếu range đầu/cuối, query trên có thể vẫn trả 0 hàng.
+Returning **0 rows** only proves there are no gaps/overlaps **between adjacent ranges**; you still must verify **outer start/end boundaries** against the manifest. With only one range or missing leading/trailing ranges, the query above still returns 0 rows.
 
-### Kiểm tra expected count
+### Checking Expected Counts
 
 ~~~sql
 SELECT
@@ -341,9 +341,9 @@ WHERE m.snapshot_id = :snapshotId
 GROUP BY m.snapshot_id, m.expected_count;
 ~~~
 
-Hai số phải bằng nhau sau khi manifest đã có đủ partition. Với các miền liên tục bao phủ toàn snapshot và expected counts được tính từ bảng snapshot bất biến, phép đối chiếu này là bằng chứng hữu ích.
+Both figures must match once all partitions exist for the manifest. Given contiguous ranges covering the whole snapshot and expected counts computed from the immutable snapshot table, this reconciliation provides solid verification.
 
-Nếu cần kiểm tra độc lập ở mức record trong staging hoặc khi phát hiện lỗi chia:
+When record-level staging checks are needed or a split bug is suspected:
 
 ~~~sql
 WITH assignments AS (
@@ -362,11 +362,11 @@ SELECT
 FROM assignments;
 ~~~
 
-Kỳ vọng `missing = 0` và `duplicate = 0`. Truy vấn có thể tốn chi phí với nguồn cực lớn; production có thể kết hợp kiểm tra range ở metadata với phép đối soát mẫu/chunk và toàn bộ output theo chính sách, nhưng không được bỏ qua invariant correctness.
+Expect `missing = 0` and `duplicate = 0`. This query can be heavy on massive sources; production can combine metadata range checks with sample/chunk verification and full output reconciliation per policy, without ever skipping correctness invariants.
 
-## 8. Java: Partitioner đọc manifest đã chốt
+## 8. Java: Partitioner Reading the Sealed Manifest
 
-Ví dụ sau áp dụng API phổ biến **Spring Batch 5.x, Java 17**. `Partitioner` đọc bảng `batch_snapshot_partition` của snapshot đã `READY` và chỉ đưa **tham số nhỏ** vào `ExecutionContext`.
+The example below uses standard **Spring Batch 5.x, Java 17** APIs. `Partitioner` reads `batch_snapshot_partition` for a `READY` snapshot and places only **compact parameters** into `ExecutionContext`.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -449,22 +449,22 @@ public final class SnapshotManifestPartitioner implements Partitioner {
             previousEnd = range.endExclusive();
         }
 
-        // Để ngắn gọn, chưa đối chiếu biên đầu/cuối trong Java.
-        // Bước validation ở mục 7 là bắt buộc trước READY.
+        // For brevity, start/end bounds are not cross-checked in Java here.
+        // The validation step in section 7 is mandatory before READY.
         return parts;
     }
 }
 ~~~
 
-Mỗi map entry có `new ExecutionContext()` riêng; không được tái sử dụng một object rồi liên tục thay `startId`/`endExclusive`. Tên `range.name()` đến từ manifest **không bị sinh lại** trong mỗi attempt.
+Every map entry receives its own `new ExecutionContext()`; never reuse one object and mutate `startId`/`endExclusive` in a loop. `range.name()` comes from the manifest and is **never regenerated** across attempts.
 
-Giá trị `gridSize` **không phải số worker thực chạy**. Ví dụ trả tất cả range trong manifest kể cả khi `gridSize=4`; executor/partition handler sẽ giới hạn concurrency. Cách chọn number of partitions ở bước capture cần được cân đối với CPU/DB/metadata overhead.
+`gridSize` is **not the actual running worker count**. The example emits every range in the manifest even when `gridSize=4`; the executor/partition handler throttles concurrency. The number of partitions created during capture should be balanced against CPU, DB, and metadata overhead.
 
-**Cảnh báo mã ví dụ:** validation trong Java chỉ kiểm tra continuity giữa các row; production phải kiểm tra thêm biên đầu/cuối và số lượng với `batch_snapshot_manifest`, uniqueness của tên, trạng thái READY và tính bất biến của snapshot. `READY` ở đây được xem là một hợp đồng đã được validator bên capture bảo đảm, không phải chỉ một cờ do ai cũng có thể cập nhật.
+**Example code caveat:** the Java check only validates continuity across rows; production must also check outer bounds and row counts against `batch_snapshot_manifest`, name uniqueness, `READY` status, and snapshot immutability. `READY` here represents a contract enforced by capture-side validation, not an arbitrary flag anyone can flip.
 
-## 9. Java: reader @StepScope nhận đúng snapshot và range
+## 9. Java: @StepScope Reader Receiving the Exact Snapshot and Range
 
-Một worker step của Spring Batch được gắn một `StepExecutionContext` riêng cho mỗi partition. Bean reader `@StepScope` có thể bind `snapshotId` và boundary, mở cursor **chỉ trên bảng snapshot đã chốt**.
+Each Spring Batch worker step receives a dedicated `StepExecutionContext` per partition. A `@StepScope` reader bean binds `snapshotId` and bounds, opening a cursor **strictly on the sealed snapshot table**.
 
 ~~~java
 import javax.sql.DataSource;
@@ -526,25 +526,25 @@ class SnapshotReaderConfiguration {
 }
 ~~~
 
-- `@StepScope` tạo reader trong scope của **worker `StepExecution`**, nên mỗi partition có cursor và checkpoint riêng.
-- Predicate `id >= ? AND id < ?` khớp đúng ranh giới đã chốt.
-- `ORDER BY id` xác định thứ tự duy nhất nhờ primary key `(snapshot_id,id)`.
-- `.saveState(true)` cho phép `JdbcCursorItemReader` lưu state thông qua `ItemStream` và metadata khi framework quản lý lifecycle đúng.
-- `fetchSize(500)` là gợi ý tối ưu JDBC/driver, không phải cam kết mỗi lần mạng luôn fetch đúng 500 row; cần benchmark.
+- `@StepScope` creates the reader scoped to the **worker `StepExecution`**, giving each partition its own cursor and checkpoint.
+- `id >= ? AND id < ?` matches the locked bounds exactly.
+- `ORDER BY id` guarantees a unique total order thanks to primary key `(snapshot_id,id)`.
+- `.saveState(true)` lets `JdbcCursorItemReader` save state via `ItemStream` and metadata when managed cleanly by the framework.
+- `fetchSize(500)` is a JDBC/driver tuning hint, not a guarantee every network round-trip fetches exactly 500 rows; benchmark it.
 
-Trong **multi-threaded step** dùng một `StepExecution` cho nhiều thread, `@StepScope` không tự biến reader cursor thành thread-safe. Ví dụ này dựa trên **partitioning**, nơi các worker có `StepExecution` riêng.
+In a **multi-threaded step** sharing one `StepExecution` across threads, `@StepScope` does not make a cursor reader thread-safe. This example relies on **partitioning**, where each worker has its own `StepExecution`.
 
-### Checkpoint có nghĩa gì khi input đã bất biến?
+### What Does a Checkpoint Mean When the Input Is Immutable?
 
-Khi snapshot và `ORDER BY` cố định, checkpoint theo số item/offset của reader có thể tiếp tục đúng tập. Nếu nguồn còn bị insert/delete, cùng một read count lại có thể chỉ vào record khác. Đó là lý do tính bất biến của snapshot liên quan trực tiếp đến restart.
+When the snapshot and `ORDER BY` are fixed, item-count/offset checkpoints resume cleanly over the exact same set. If rows were still being inserted or deleted, the same read count would land on a different record. That is why snapshot immutability directly governs restart safety.
 
-Với range lớn, một số reader có thể phải điều hướng/skip lại nhiều record để phục hồi cursor, gây chi phí restart đáng kể. Khi yêu cầu RTO thấp, xem xét **keyset paging** (`id > lastCommittedId` trong range) và cơ chế checkpoint được thiết kế/kiểm thử kỹ; không tự lưu `lastReadId` trước commit rồi tưởng rằng nó là `lastCommittedId`.
+For very large ranges, cursor-based readers may have to skip back through many rows upon restart, incurring noticeable recovery time. When low RTO is required, consider **keyset paging** (`id > lastCommittedId` within the range) with carefully designed/tested checkpointing—never persist `lastReadId` prior to commit and mistake it for `lastCommittedId`.
 
-## 10. Java: writer idempotent, manager step và worker step
+## 10. Java: Idempotent Writer, Manager Step, and Worker Step
 
-Dữ liệu đã chốt vẫn có thể được xử lý **nhiều lần**: worker crash sau DB commit nhưng trước metadata update, retry của step hoặc remote message bị giao lại.
+Even sealed data can be processed **multiple times**: a worker crashing after DB commit but before metadata update, step retries, or redelivered remote messages.
 
-Writer nên có hiệu ứng cuối **ổn định theo business key**. Với snapshot đơn hàng bất biến, ví dụ PostgreSQL:
+Writers should produce an **idempotent final state per business key**. For the immutable order snapshot, PostgreSQL example:
 
 ~~~java
 import org.springframework.batch.item.ItemWriter;
@@ -557,7 +557,7 @@ class SnapshotWriterConfiguration {
 
     @Bean("snapshotWriter")
     ItemWriter<SnapshotOrderRow> snapshotWriter(JdbcTemplate jdbc) {
-        // Không có mutable currentItem/cursor dùng chung.
+        // No shared mutable currentItem/cursor.
         return chunk -> {
             for (SnapshotOrderRow row : chunk) {
                 jdbc.update("""
@@ -583,9 +583,9 @@ class SnapshotWriterConfiguration {
 }
 ~~~
 
-Trong snapshot bất biến, replay cùng record có **cùng giá trị cuối** ở bảng output. Điều này không tự bảo đảm mọi side effect ngoài DB (HTTP, email, broker, trigger audit) đều idempotent; với những hiệu ứng đó cần transactional outbox, ledger hoặc idempotency key tương ứng.
+In an immutable snapshot, replaying the same record yields the **exact same final state** in the output table. This does not automatically make external non-DB side effects (HTTP, email, broker messages, audit triggers) idempotent; those require a transactional outbox, ledger, or idempotency keys.
 
-### Cấu hình local partitioning trong một JVM
+### Local Partitioning Configuration in One JVM
 
 ~~~java
 import org.springframework.batch.core.Job;
@@ -672,66 +672,66 @@ class SnapshotPartitionJobConfiguration {
 }
 ~~~
 
-Ba class configuration trong mục 9 và 10 được dùng cùng nhau; `SnapshotOrderRow` và `SnapshotManifestPartitioner` được định nghĩa trong các snippet trước. Giả định Spring Boot đã cung cấp `JdbcTemplate`, `DataSource`, `JobRepository`, `PlatformTransactionManager` và sơ đồ metadata Spring Batch. `snapshotId` phải được truyền dưới dạng **identifying `JobParameter`** trỏ vào manifest đã `READY`.
+The three configuration classes in sections 9 and 10 work together; `SnapshotOrderRow` and `SnapshotManifestPartitioner` were defined in earlier snippets. This assumes Spring Boot supplies `JdbcTemplate`, `DataSource`, `JobRepository`, `PlatformTransactionManager`, and the Spring Batch metadata schema. `snapshotId` must be passed as an **identifying `JobParameter`** pointing to a `READY` manifest.
 
-Ví dụ này minh họa logic chính, không triển khai đầy đủ cơ chế tạo snapshot, transaction capture, bảo mật, migration và đối soát thành một project chạy ngay. Những bước đó phải được tích hợp đúng lifecycle trước production.
+This example illustrates core wiring rather than implementing a full production project with snapshot capture, transaction isolation setup, security, migrations, and reconciliation. Integrate those pieces into your lifecycle before production.
 
-**Lưu ý version:** API `StepBuilder`/`JobBuilder` trong ví dụ phù hợp với dòng **Spring Batch 5.x**. Trước khi dùng ở Spring Batch 6.x hoặc release khác, đối chiếu lại API, executor semantics và transaction model của phiên bản đó.
+**Version note:** `StepBuilder`/`JobBuilder` APIs here match **Spring Batch 5.x**. Before using in Spring Batch 6.x or another release, verify APIs, executor semantics, and transaction models for that version.
 
-## 11. Snapshot và restart: một JobInstance, một phạm vi bất biến
+## 11. Snapshots and Restarts: One JobInstance, One Immutable Scope
 
-Giả sử các partition của snapshot `snap-20261125-01` có kết quả:
+Suppose the partitions of `snap-20261125-01` reach these states:
 
-| Partition | Trạng thái khi lỗi | Điều xảy ra khi restart |
+| Partition | State at failure | What happens on restart |
 | --- | --- | --- |
-| `partition0000` | `COMPLETED` | Theo policy mặc định, thường được bỏ qua |
-| `partition0001` | `COMPLETED` | Giữ output đã commit |
-| `partition0002` | `FAILED` sau 180 chunk đã commit | Tiếp tục từ checkpoint phù hợp hoặc xử lý lại phần chưa chắc chắn |
-| `partition0003` | Worker JVM chết khi xử lý chunk | Cần phục hồi metadata và transaction còn dang dở |
+| `partition0000` | `COMPLETED` | Under default policy, normally skipped |
+| `partition0001` | `COMPLETED` | Preserves already-committed outputs |
+| `partition0002` | `FAILED` after 180 committed chunks | Resumes from valid checkpoint or reprocesses uncertain tail |
+| `partition0003` | Worker JVM killed mid-chunk | Needs metadata and in-flight transaction recovery |
 
-Nếu snapshot không đổi, reader của `partition0002` có thể mở lại đúng **cùng range, cùng thứ tự và cùng nội dung**. Nếu lúc restart manager thay `snapshotId` hay dựng lại range từ nguồn, checkpoint trước đó không còn an toàn.
+If the snapshot did not change, `partition0002`'s reader reopens **the exact same range, ordering, and content**. If on restart the manager changes `snapshotId` or re-derives ranges from the live source, prior checkpoints are no longer safe.
 
-### Phân biệt ba hành động
+### Distinguish Three Actions
 
-| Hành động | Nhận diện | Hệ quả |
+| Action | Identification | Consequence |
 | --- | --- | --- |
-| **Restart** | Cùng `JobInstance`, identifying parameters không đổi | Dùng metadata/checkpoint để phục hồi phần cần chạy |
-| **Reprocess snapshot cũ** | Tạo `JobInstance` mới có chủ đích trên cùng snapshot | Có thể quét lại tất cả dữ liệu; phải idempotent/reconcile |
-| **Processing snapshot mới** | Snapshot version/ID mới, dữ liệu scope mới | Bắt đầu công việc logic mới với manifest mới |
+| **Restart** | Same `JobInstance`, identifying parameters unchanged | Uses metadata/checkpoints to recover incomplete work |
+| **Reprocess old snapshot** | Intentionally creates a new `JobInstance` on the same snapshot | May rescan all data; must be idempotent and reconciled |
+| **Process new snapshot** | New snapshot version/ID, new data scope | Begins a fresh logical run with a fresh manifest |
 
-Một timestamp/`run.id` identifying mới có thể tạo `JobInstance` mới và bỏ qua checkpoint cũ. **Đừng gọi đó là restart** chỉ vì mục đích là “thử lại cho xong”.
+Adding a new identifying timestamp/`run.id` creates a new `JobInstance` and discards prior checkpoints. **Never call that a restart** simply because the intent is "retry until it succeeds."
 
-### Một số chi tiết dễ sai
+### Easy-to-Miss Details
 
-- `JobRepository` giữ `StepExecutionContext` riêng cho từng partition; tên context key giống nhau không gây xung đột giữa partitions.
-- `ItemStream` lưu state theo lifecycle; một biến `static` hoặc `AtomicLong` trong JVM không phải checkpoint bền vững.
-- Nếu business DB và metadata DB nằm ở **hai transaction manager khác nhau**, không mặc định commit writer và checkpoint là atomic. Worker có thể ghi thành công nhưng metadata chưa phản ánh.
-- Nếu crash để lại `JobExecution` ở `STARTED`, phải xác minh worker cũ thật sự dừng và dùng runbook/`JobOperator` phù hợp để phục hồi. Không xóa bảng `BATCH_*` để “mở khóa”.
-- Khi restart, `PartitionNameProvider` hoặc partitioner phải giữ tên/mapping tương thích; không tự re-partition cùng snapshot đang có execution history.
+- `JobRepository` stores an isolated `StepExecutionContext` per partition; identical context key names do not collide across partitions.
+- `ItemStream` persists state per lifecycle; a `static` variable or `AtomicLong` in JVM memory is not a durable checkpoint.
+- If the business DB and metadata DB sit under **two separate transaction managers**, never assume writer commits and checkpoint commits are atomic. A worker can write business rows without metadata reflecting it.
+- If a crash leaves a `JobExecution` stuck in `STARTED`, verify the old worker actually terminated and use proper runbooks/`JobOperator` recovery—never delete `BATCH_*` rows to "unlock" it.
+- On restart, `PartitionNameProvider` or the partitioner must preserve compatible names/mappings; never re-partition a snapshot that already has execution history.
 
-## 12. Vì sao MAX(id) hoặc updated_at không luôn là snapshot?
+## 12. Why Aren't MAX(id) or updated_at Always Snapshots?
 
-### High-watermark chỉ đóng “trần ID”
+### A High-Watermark Only Caps the "ID Ceiling"
 
-Giả sử trước khi chạy:
+Suppose before execution:
 
 ~~~sql
-SELECT MAX(id) FROM source_order;  -- Ví dụ trả 10.000.000
+SELECT MAX(id) FROM source_order;  -- For example returns 10,000,000
 ~~~
 
-Worker đọc `WHERE id <= 10000000`. Điều này ngăn nhiều insert có ID lớn hơn 10 triệu, nhưng **không ngăn**:
+Workers query `WHERE id <= 10000000`. That blocks many inserts above 10 million, yet **does not prevent**:
 
-1. Một record ID 900.000 bị update sau khi worker A đọc và trước khi worker B tính aggregate.
-2. Một record cũ bị delete trước khi tới lượt worker đọc.
-3. Một transaction insert ID nhỏ hơn 10 triệu **commit muộn** sau khi watermark đã được đo.
-4. Một record chuyển tenant hoặc khóa partition do nghiệp vụ cập nhật.
-5. Một lần retry đọc payload khác trong cùng ID.
+1. Record ID 900,000 being updated after worker A reads and before worker B aggregates.
+2. An older record being deleted before a worker reaches it.
+3. A transaction inserting an ID below 10 million **committing late** after the watermark was queried.
+4. A record switching tenants or partition keys due to a business update.
+5. A retry reading a modified payload for the same ID.
 
-Vì thế high-watermark có thể đủ với **nguồn append-only có cam kết ID/commit ordering**, nhưng không mặc nhiên tương đương materialized snapshot.
+Thus a high-watermark can suffice for **strictly append-only sources with guaranteed ID/commit ordering**, but is never automatically equivalent to a materialized snapshot.
 
-### Watermark theo thời gian cũng cần hợp đồng
+### Time-Based Watermarks Also Need a Contract
 
-Query:
+The query:
 
 ~~~sql
 SELECT id, payload
@@ -739,34 +739,34 @@ FROM source_order
 WHERE updated_at < :cutoff;
 ~~~
 
-có thể loại một record ban đầu thuộc tập nếu record đó được update sau cutoff: `updated_at` mới khiến nó không còn match. Ngược lại, hệ thống có backdated timestamp hoặc clock skew có thể đưa record mới vào “quá khứ”.
+can drop a record that originally qualified if it gets updated after the cutoff: its new `updated_at` stops matching. Conversely, backdated timestamps or clock skew can inject new records into "the past."
 
-Nếu business yêu cầu snapshot *as-of* một thời điểm, cần nguồn cung cấp **temporal history**, CDC hoặc dữ liệu versioned để truy lại giá trị tại cutoff; chỉ predicate theo một cột mutable không đủ.
+If the business requires an *as-of* snapshot at a point in time, use a source offering **temporal history**, CDC, or versioned records to reconstruct values at cutoff; a plain predicate on a mutable column is not enough.
 
-### Có thể dùng transaction snapshot của DB cho toàn job?
+### Can You Use One DB Transaction Snapshot for the Entire Job?
 
-Về mặt lý thuyết, một số DB có cơ chế export/share snapshot hoặc temporal query. Nhưng:
+Theoretically, some DBs offer snapshot export/sharing or temporal queries. However:
 
-- Một transaction `REPEATABLE READ` của manager **không tự lan qua thread/process/connection**.
-- Worker cần sử dụng đúng protocol và điều kiện của DB để chia snapshot; không thể chỉ gửi timestamp rồi nghĩ rằng đã chia sẻ MVCC.
-- Giữ transaction nhất quán hàng giờ có thể tạo gánh nặng DB, connection, vacuum/retention và khó phục hồi khi JVM chết.
-- Với hệ thống distributed nhiều DB, consistency xuyên nguồn càng cần thiết kế riêng.
+- One `REPEATABLE READ` transaction on the manager **does not automatically span threads, processes, or connections**.
+- Workers must use explicit DB protocols/features to share a snapshot; you cannot pass a timestamp and assume MVCC sharing works automatically.
+- Holding a consistent transaction open for hours stresses the DB, connections, vacuum/retention, and complicates recovery if a JVM dies.
+- Across multiple distributed DBs, cross-source consistency requires dedicated design.
 
-Materialize snapshot nhanh rồi xử lý nhiều giờ thường dễ restart hơn trong nhiều workload, đổi lại tốn dung lượng và thời gian capture. Nếu không thể materialize, cần chứng minh đảm bảo tương đương bằng công cụ/versioned source cụ thể.
+Materializing a snapshot quickly and processing it over hours is usually far easier to restart across many workloads, trading off storage and capture time. If materializing is impossible, prove equivalent guarantees using explicit temporal/versioned source tooling.
 
-## 13. CDC, event log và snapshot nhiều nguồn
+## 13. CDC, Event Logs, and Multi-Source Snapshots
 
-Khi input đến từ database có Change Data Capture (CDC), một mẫu kiến trúc thường là:
+When inputs come from a database with Change Data Capture (CDC), a common architectural pattern is:
 
-1. **Chốt vị trí log/offset phù hợp** theo protocol CDC.
-2. **Lấy snapshot nhất quán của dữ liệu ban đầu**, đồng thời theo dõi thay đổi xảy ra trong khoảng capture.
-3. **Reconcile các event** để tránh mất hoặc đếm hai lần ở ranh giới snapshot → streaming.
-4. Đóng manifest của một **business window** hoặc một `as-of version` có định nghĩa rõ.
-5. Cho batch partitioning xử lý manifest bất biến, hoặc tiếp tục streaming riêng.
+1. **Record the log/offset position** per the CDC protocol.
+2. **Take a consistent initial snapshot**, while tracking changes occurring during the capture window.
+3. **Reconcile events** so nothing is dropped or double-counted across the snapshot → streaming handoff.
+4. Freeze a manifest for a **business window** or well-defined `as-of version`.
+5. Have batch partitioning process the immutable manifest, or continue streaming separately.
 
 ~~~mermaid
 flowchart LR
-    DB["Source DB đang thay đổi"] --> SS["Consistent initial snapshot"]
+    DB["Mutating source DB"] --> SS["Consistent initial snapshot"]
     DB --> LOG["CDC log / offset"]
     SS --> MERGE["Reconcile snapshot ↔ change events"]
     LOG --> MERGE
@@ -775,167 +775,167 @@ flowchart LR
     PART --> WORK["Workers"]
 ~~~
 
-Chi tiết cách lấy consistent snapshot và log position **phụ thuộc DB, connector, isolation và CDC protocol**. Không tự lấy `MAX(id)` cộng với một Kafka offset rồi cho rằng đã có atomic point-in-time snapshot; có thể mất hoặc lặp những transaction đang commit quanh thời điểm chốt.
+Exact mechanics for obtaining a consistent snapshot and log position **depend on the DB, connector, isolation level, and CDC protocol**. Never grab `MAX(id)` plus a Kafka offset and assume you have an atomic point-in-time snapshot; transactions committing right around the cut can be missed or duplicated.
 
-### Nhiều database hay file nguồn
+### Multiple Databases or File Sources
 
-Một job hợp nhất dữ liệu từ CRM, billing và inventory có thể không có transaction chung. Cần chọn:
+A job joining CRM, billing, and inventory data may lack a shared transaction. Choose deliberately:
 
-- **Eventual-consistent business snapshot**: mỗi nguồn có version riêng, manifest ghi vector version và quy tắc reconcile được doanh nghiệp chấp nhận.
-- **As-of snapshot có lịch sử**: các nguồn hỗ trợ time travel/versioned reads với mốc đã thống nhất.
-- **Materialization có bước xác nhận**: copy vào staging, kiểm tra completeness, chỉ phát `READY` khi đạt các invariant.
-- **Compensation/reconciliation**: khi không thể có một thời điểm chung, phải chấp nhận phát hiện và xử lý sai lệch sau.
+- **Eventually consistent business snapshot:** each source carries its own version; the manifest records a version vector and business-approved reconciliation rules.
+- **Temporal as-of snapshot:** all sources support time travel/versioned reads at an agreed timestamp.
+- **Validated materialization:** copy into staging, verify completeness, and flip `READY` only once invariants pass.
+- **Compensation/reconciliation:** when no shared point in time exists, accept detecting and reconciling discrepancies downstream.
 
-Điều quan trọng là **ghi rõ consistency contract**, không tuyên bố mạnh hơn những gì hạ tầng cung cấp.
+The key is **documenting the consistency contract explicitly**, never claiming stronger guarantees than the infrastructure actually provides.
 
-## 14. Local vs remote partitioning: snapshot giúp gì?
+## 14. Local vs. Remote Partitioning: How Do Snapshots Help?
 
-Với **local partitioning**, manager và worker chạy cùng JVM; mỗi worker nhận range riêng và đọc bảng snapshot ổn định. Với **remote partitioning**, các worker chạy trên các JVM/host khác nhau, nhưng vẫn dùng cùng manifest và `snapshotId`.
+With **local partitioning**, manager and workers share one JVM; each worker receives a range and reads the stable snapshot table. With **remote partitioning**, workers run on separate JVMs/hosts while sharing the exact same manifest and `snapshotId`.
 
-| Câu hỏi | Local partitioning | Remote partitioning |
+| Question | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Reader chạy ở đâu? | Worker thread cùng JVM | Worker JVM/process khác |
-| Nguồn snapshot | Chung DB/storage hoặc datasource | Phải truy cập được qua network/ACL từ từng worker |
-| Boundary | `StepExecutionContext` per partition | Cùng logic, metadata/protocol qua mạng |
-| Checkpoint | Theo `StepExecution` | Theo `StepExecution` và repository/protocol tương ứng |
-| Failure | Một JVM chết ảnh hưởng mọi worker local | Worker mất network/ACK/reply, cần ownership/recovery |
-| Bottleneck | CPU/DB/memory một node | DB/metadata/network/broker dùng chung toàn cluster |
-| Snapshot immutability | Bắt buộc theo contract | Càng quan trọng vì worker có thể restart trên máy khác |
+| Where does the reader run? | Worker threads in the same JVM | Separate worker JVMs/processes |
+| Snapshot source | Shared DB/storage or datasource | Must be reachable over network/ACLs from every worker |
+| Boundaries | `StepExecutionContext` per partition | Same logic, metadata/transport over network |
+| Checkpoints | Per `StepExecution` | Per `StepExecution` and shared repository/protocol |
+| Failure | One JVM crash affects all local workers | Worker loses network/ACK/reply; requires ownership/recovery |
+| Bottleneck | Single-node CPU/DB/memory | Shared DB/metadata/network/broker across the cluster |
+| Snapshot immutability | Mandatory per contract | Even more critical since workers may restart on different hosts |
 
-Snapshot ổn định cho phép **retry/restart đúng dữ liệu**, nhưng không làm các transaction worker trở thành một transaction chung. Worker A commit chunk không tự rollback khi worker B gặp lỗi.
+A stable snapshot enables **accurate retries/restarts on identical data**, yet does not merge worker transactions into one global transaction. Worker A's committed chunk never rolls back automatically when worker B fails.
 
-### Remote chunking có khác không?
+### Is Remote Chunking Different?
 
-Trong **remote chunking**, manager thường sở hữu `ItemReader` và gửi **chunk items** tới worker qua broker. Snapshot của reader ở manager vẫn cần ổn định khi restart, nhưng **worker không mặc nhiên tự đọc một partition range** như trong remote partitioning.
+In **remote chunking**, the manager normally owns the `ItemReader` and dispatches **chunk items** to workers via a broker. The manager's reader snapshot must still stay stable across restarts, yet **workers do not read a partition range themselves** as they do in remote partitioning.
 
-Nếu chunk payload chứa dữ liệu nhạy cảm hoặc cực lớn, cân nhắc đổi sang remote partitioning/reference-based model khi nguồn cho phép. Không tự gửi toàn bộ snapshot data qua `ExecutionContext` hay broker nếu chỉ cần truyền tham số nguồn.
+If chunk payloads contain sensitive data or are huge, consider switching to remote partitioning or a reference-based design when the source allows. Never shove full snapshot data into `ExecutionContext` or broker messages when passing source references suffices.
 
-## 15. Tính dung lượng và hiệu năng trước khi chốt snapshot
+## 15. Sizing Storage and Performance Before Locking a Snapshot
 
-Một snapshot vật lý tăng chi phí **capture + lưu trữ + đọc lại**. Điều đó cần được tính cùng throughput mục tiêu thay vì chỉ đo thời gian xử lý worker.
+A physical snapshot adds **capture + storage + re-read** costs. Factor those into target throughput instead of measuring only worker execution time.
 
-Giả sử:
+Suppose:
 
-- 10.000.000 record.
-- Payload trung bình 1 KiB/record trong snapshot (chỉ giả định kích thước dữ liệu).
-- Tốc độ copy snapshot thực tế `15.000 record/s`.
-- Bốn worker, mỗi worker có thể xử lý `4.000 record/s` khi không bị nghẽn.
-- Business DB writer đạt tối đa `11.000 record/s` trên toàn hệ.
+- 10,000,000 records.
+- Average 1 KiB/record payload in the snapshot (purely hypothetical size).
+- Actual snapshot copy speed of `15,000 records/s`.
+- Four workers, each capable of `4,000 records/s` uncontended.
+- Business DB writer capped at `11,000 records/s` system-wide.
 
 ~~~text
-Dung lượng payload snapshot lý tưởng:
-10.000.000 × 1 KiB ≈ 9,54 GiB
+Ideal snapshot payload size:
+10,000,000 × 1 KiB ≈ 9.54 GiB
 
-Thời gian capture:
-10.000.000 / 15.000 ≈ 667 giây ≈ 11,1 phút
+Capture time:
+10,000,000 / 15,000 ≈ 667 seconds ≈ 11.1 minutes
 
-Worker capacity lý tưởng:
-4 × 4.000 = 16.000 record/s
+Ideal worker capacity:
+4 × 4,000 = 16,000 records/s
 
-Throughput worker thực tế bị DB giới hạn:
-min(16.000, 11.000) = 11.000 record/s
+Actual worker throughput capped by DB:
+min(16,000, 11,000) = 11,000 records/s
 
-Thời gian xử lý:
-10.000.000 / 11.000 ≈ 909 giây ≈ 15,2 phút
+Processing time:
+10,000,000 / 11,000 ≈ 909 seconds ≈ 15.2 minutes
 
-Nếu capture và processing tuần tự:
-Tổng ≈ 11,1 + 15,2 ≈ 26,3 phút
+If capture and processing are sequential:
+Total ≈ 11.1 + 15.2 ≈ 26.3 minutes
 ~~~
 
-Các con số là **giả định sizing**, không phải benchmark Spring Batch. Dung lượng thật còn có index, tuple/page overhead, WAL, replication, backup, object metadata và nhiều bản snapshot chờ restart. Nếu cần hai snapshot đồng thời và retention dài, ngân sách tăng tương ứng.
+These figures are **hypothetical sizing math**, not a Spring Batch benchmark. Real disk footprint also includes indexes, tuple/page overhead, WAL, replication, backups, object metadata, and multiple snapshots awaiting restart retention. Keep multiple concurrent snapshots and long retention in your capacity budget.
 
-### Những bottleneck cần đo
+### Bottlenecks to Measure
 
-| Thành phần | Số đo | Dấu hiệu cần chú ý |
+| Component | Measurements | Signals to watch |
 | --- | --- | --- |
-| Capture | Rows/s, isolation wait, WAL/IO, transaction age | Transaction quá dài, DB nguồn bị ảnh hưởng |
-| Snapshot storage | Dung lượng, read IOPS, scan latency, index hit rate | Bốn worker cùng đọc gây nghẽn IO |
-| Partitioning | Record/byte per range, duration/skew | Một partition chứa phần lớn dữ liệu |
-| Worker | CPU, heap, GC, read/write count, chunk p95 | Worker CPU-bound hoặc GC pause |
-| JDBC pool | Active, pending, acquisition wait | Tổng worker nhiều process làm cạn connection |
-| Business DB | Commit latency, deadlocks, lock wait | Writer đạt trần, tăng worker không hiệu quả |
-| JobRepository | Metadata write latency, step count | Too many partitions/chunk checkpoint overhead |
-| Business result | Unique keys/s, missing/duplicate/version mismatch | Throughput kỹ thuật không phản ánh kết quả |
+| Capture | Rows/s, isolation waits, WAL/IO, TX age | Overly long transaction impacting source DB |
+| Snapshot storage | Size, read IOPS, scan latency, index hit rate | Four concurrent workers saturating I/O |
+| Partitioning | Records/bytes per range, duration/skew | One partition holding most of the data |
+| Worker | CPU, heap, GC, read/write counts, chunk p95 | CPU-bound worker or GC pauses |
+| JDBC pool | Active, pending, acquisition wait | Multi-process workers exhausting DB connections |
+| Business DB | Commit latency, deadlocks, lock waits | Writer at ceiling; adding workers yields zero gain |
+| JobRepository | Metadata write latency, step count | Too many partitions/chunk checkpoint churn |
+| Business result | Unique keys/s, missing/duplicate/version mismatches | Technical throughput masking wrong results |
 
-**Bài học scaling:** nếu snapshot capture tốn 50 phút còn xử lý song song chỉ tốn 10 phút, tối ưu worker từ 10 xuống 5 phút chỉ giảm tổng 60 xuống 55 phút. Nên đo **critical path end-to-end**, bao gồm capture, validation, processing và reconciliation.
+**Scaling lesson:** if snapshot capture takes 50 minutes while parallel processing takes 10 minutes, cutting worker time from 10 to 5 minutes only trims total time from 60 to 55 minutes. Measure **the end-to-end critical path**, including capture, validation, processing, and reconciliation.
 
-### Chunk size và overhead checkpoint
+### Chunk Size and Checkpoint Overhead
 
-Chunk 100 giúp checkpoint thường xuyên nhưng tăng transaction/metadata overhead; chunk 2.000 giảm số commit nhưng tăng rollback/retry work và memory. Không có giá trị chuẩn cho mọi DB/payload. Ưu tiên đo với snapshot thật và lỗi giả lập, thay vì tối ưu riêng số record/s khi không có lỗi.
+Chunk size 100 checkpoints frequently while increasing transaction/metadata overhead; chunk size 2,000 cuts commits while increasing rollback/retry work and heap usage. No single value fits every DB and payload. Benchmark with real snapshots and injected faults rather than tuning strictly for error-free records/s.
 
-## 16. Bảo mật và vòng đời snapshot
+## 16. Security and Snapshot Lifecycle
 
-Materialized snapshot có thể chứa **một bản sao đầy đủ dữ liệu cá nhân/tài chính**, làm tăng nguy cơ nếu retention và quyền không được kiểm soát.
+Materialized snapshots often hold **a full copy of personal or financial data**, expanding blast radius if retention and permissions are lax.
 
-- **Phân quyền nguồn:** chỉ process capture có quyền đọc nguồn và ghi snapshot; worker thường chỉ cần quyền đọc snapshot.
-- **Phân quyền đích:** writer chỉ ghi output được phân công, không dùng credential admin nếu không cần.
-- **Mã hóa:** bảo vệ storage/backup at rest và kết nối in transit theo chính sách; tránh log payload nhạy cảm.
-- **Least data:** nếu chỉ cần ID và source version, đừng copy các cột PII khác vào snapshot.
-- **Không chứa secret:** `ExecutionContext` và manifest không nên giữ token, password, signed URL dài hạn hoặc blob nhạy cảm.
-- **Truy cập remote worker:** mọi JVM cần resolve đúng snapshot từ nguồn dùng chung; không gửi path local ephemeral mà máy khác không thấy.
-- **Retention:** giữ snapshot đủ cho restart và đối soát theo yêu cầu; xóa có kiểm soát sau khi hết nghĩa vụ, kể cả backup/derived artifacts.
-- **Audit:** theo dõi ai tạo READY, thay policy, truy cập snapshot hoặc xóa dữ liệu.
-- **Immutable enforcement:** DB permissions, append-only/versioned object hoặc policy/trigger phù hợp; cờ `READY` một mình chưa ngăn người dùng sửa dữ liệu.
-- **Phân loại snapshot:** dữ liệu test phải là synthetic hoặc đã được xử lý theo chính sách, không tự copy snapshot production sang staging.
+- **Source permissions:** only the capture process has permission to read source and write snapshots; workers usually need read-only access to snapshots.
+- **Target permissions:** writers write only to assigned output targets without admin credentials.
+- **Encryption:** protect storage/backups at rest and connections in transit per policy; never log sensitive payloads.
+- **Least data:** if you only need IDs and source versions, omit extra PII columns from the snapshot.
+- **No secrets:** `ExecutionContext` and manifests must never store tokens, passwords, long-lived signed URLs, or sensitive blobs.
+- **Remote worker access:** every JVM must resolve the exact snapshot from shared storage; never send ephemeral local paths invisible to other hosts.
+- **Retention:** retain snapshots long enough for restarts and reconciliation; purge cleanly once obligations end, including backups and derived artifacts.
+- **Audit:** track who flipped `READY`, modified policies, accessed snapshots, or deleted data.
+- **Immutability enforcement:** DB permissions, append-only/versioned objects, or policies/triggers; a `READY` flag alone does not block manual edits.
+- **Snapshot classification:** test data must be synthetic or policy-sanitized—never copy production snapshots straight into staging.
 
-Một snapshot đã bị mất version hoặc bị sửa khi job đang chạy không nên được xử lý tiếp như thể nó còn bất biến. Fail rõ ràng và đối soát là an toàn hơn âm thầm đọc nội dung mới bằng checkpoint cũ.
+A snapshot whose version disappeared or was altered mid-run must never continue as though it were immutable. Failing loudly and reconciling is far safer than reading newer content under an old checkpoint.
 
-## 17. Những lỗi phổ biến cần tránh
+## 17. Common Pitfalls to Avoid
 
-| Anti-pattern | Hậu quả | Cách thiết kế an toàn |
+| Anti-pattern | Consequence | Safe design |
 | --- | --- | --- |
-| Chỉ chốt `MAX(id)` và gọi là snapshot hoàn chỉnh | Update/delete/commit muộn làm scope lệch | Chứng minh append-only hoặc materialize/version nguồn |
-| Dùng `updated_at < cutoff` trên bảng mutable | Update làm record rời tập, clock skew/backdate | Dùng temporal/CDC hoặc snapshot bất biến |
-| Worker tự chạy `SELECT MAX(id)` | Mỗi worker có phạm vi khác nhau | Một manifest đã chốt trước fan-out |
-| Snapshot `READY` trước khi copy đủ | Worker đọc dữ liệu thiếu | Validation/publish step cuối theo protocol |
-| Snapshot row vẫn cho UPDATE sau READY | Checkpoint cùng ID thấy payload khác | Quyền/immutability enforcement |
-| Tái tạo tên partition theo UUID/timestamp | Không map vào metadata restart cũ | Tên deterministic trong manifest |
-| Đổi grid/range khi restart cùng `JobInstance` | Checkpoint sai miền | Giữ mapping cũ hoặc tạo run mới có kiểm soát |
-| Dùng `BETWEEN` với biên liền nhau đều inclusive | Record biên được đọc hai lần | `[start,endExclusive)` |
-| Dùng offset paging trên nguồn thay đổi | Trang dữ liệu dịch chuyển | Snapshot bất biến và deterministic order |
-| Nghĩ `@StepScope` tự thread-safe | Nhiều thread trong cùng StepExecution vẫn chia bean | Phân biệt partitioning với multi-threaded step |
-| Lưu toàn bộ record vào `ExecutionContext` | Metadata phình to, serialize chậm | Chỉ lưu snapshot/range/checkpoint nhỏ |
-| Xóa snapshot ngay khi manager fail | Không thể restart / mất đối soát | Retention theo lifecycle JobInstance |
-| Business DB commit nhưng checkpoint chưa lưu | Replay item tạo effect trùng | Idempotent writer/ledger/outbox |
-| Tăng worker khi DB đạt trần | Lock, IO và timeout tăng | Tối ưu DB và dữ liệu trước |
-| Tin `writeCount` bằng số business effect duy nhất | Retry/upsert gây chênh lệch | Reconciliation theo business key |
-| Giữ MVCC transaction nhiều giờ mà không đo | Bloat, resource/connection pressure | Materialize sớm hoặc protocol snapshot chuyên dụng |
+| Locking only `MAX(id)` and calling it a full snapshot | Updates, deletes, and late commits skew scope | Prove append-only or materialize/version the source |
+| Using `updated_at < cutoff` on a mutable table | Updates push rows out; clock skew/backdates | Use temporal/CDC or immutable snapshots |
+| Workers running `SELECT MAX(id)` independently | Each worker sees a different scope | Freeze one manifest before fan-out |
+| Marking snapshot `READY` before copy finishes | Workers read incomplete data | Run validation/publish as the final protocol step |
+| Allowing `UPDATE` on snapshot rows after `READY` | Checkpoint resumes into mutated payload | Enforce permissions/immutability |
+| Generating UUID/timestamp partition names | Cannot map back to restart metadata | Deterministic names persisted in manifest |
+| Changing grid/range on restart of same `JobInstance` | Checkpoints point into wrong slices | Preserve old mapping or start a controlled new run |
+| Using `BETWEEN` across adjacent inclusive bounds | Boundary records processed twice | Use `[start,endExclusive)` |
+| Using offset paging on mutating sources | Pages shift mid-read | Immutable snapshot and deterministic ordering |
+| Assuming `@StepScope` makes beans thread-safe | Multiple threads in one `StepExecution` still share beans | Distinguish partitioning from multi-threaded steps |
+| Storing entire records in `ExecutionContext` | Bloat metadata and slow serialization | Store only compact snapshot/range/checkpoint keys |
+| Deleting snapshots as soon as the manager fails | Prevents restarts and breaks reconciliation | Tie retention to `JobInstance` lifecycle |
+| Business DB commits before checkpoint saves | Item replays duplicate side effects | Idempotent writer/ledger/outbox |
+| Adding workers once the DB hits its ceiling | Locks, I/O, and timeouts spike | Tune DB and data layout first |
+| Assuming `writeCount` equals unique business effects | Retries/upserts skew counts | Reconcile by business keys |
+| Holding MVCC transactions open for hours unmeasured | Bloat, resource/connection pressure | Materialize early or use dedicated snapshot protocols |
 
-## 18. Kiểm thử correctness và fault injection
+## 18. Testing Correctness and Fault Injection
 
-Trước khi đưa snapshot partitioning vào production, hãy kiểm tra cả **scope**, **version** và **khả năng phục hồi**:
+Before shipping snapshot partitioning to production, test **scope**, **versions**, and **recoverability**:
 
-1. **Snapshot ban đầu:** lấy một tập dữ liệu chuẩn, tạo `snapshotId`, xác nhận status chuyển `BUILDING → READY` sau validation.
-2. **Insert khi capture:** trong staging, tạo transaction insert trước/sau điểm snapshot của DB; xác minh membership theo isolation contract.
-3. **Update và delete nguồn khi worker chạy:** output phải phản ánh **snapshot đã materialize**, không phản ánh dữ liệu mới nhất.
-4. **Transaction capture rollback:** tạo lỗi trước READY; snapshot lỗi không được công bố như hoàn chỉnh.
-5. **Copy nhiều transaction:** giả lập một segment thất bại; không cho manager chạy trước khi mọi segment và checksum/count hợp lệ.
-6. **Range boundary:** bản ghi tại `endExclusive` chỉ thuộc partition kế tiếp; các ID thưa vẫn được xử lý.
-7. **Coverage/disjointness:** kiểm tra cả số row của range và các phép join cho missing/duplicate assignments.
-8. **Partition skew:** tạo 80% record ở một range; đo critical path, thử manifest chia theo quantile.
-9. **Late binding:** mỗi `@StepScope` reader chỉ đọc đúng snapshot/range được giao.
-10. **Crash trước commit chunk:** worker rollback phần chưa commit và tiếp tục đúng dữ liệu.
-11. **Crash sau business commit trước checkpoint:** replay không tạo duplicate effect.
-12. **Restart cùng `JobInstance`:** completed partitions thường được bỏ qua; failed partitions tiếp tục trên **cùng snapshot và boundaries**.
-13. **Reprocess instance mới:** phải có contract nghiệp vụ rõ; output tránh duplicate với bản trước khi cần.
-14. **Remote worker failure:** worker mới trên host khác có quyền đọc snapshot/version và không phụ thuộc file local tạm.
-15. **Snapshot retention:** thử restart sau một khoảng chờ dài; snapshot chưa bị cleanup nếu còn cần.
-16. **Security:** worker chỉ đọc đúng snapshot/resource; log, broker, metadata không lộ secret/PII không cần thiết.
-17. **Load test:** thay số worker 1 → 2 → 4 → 8, đo throughput hữu ích, DB IO/lock/connection, JobRepository và RTO.
-18. **Reconciliation:** so sánh tập khóa, version và payload giữa snapshot và output theo business invariant.
+1. **Initial snapshot:** capture a standard dataset, create `snapshotId`, verify `BUILDING → READY` transitions only after validation.
+2. **Inserts during capture:** on staging, run inserts straddling the DB snapshot point; verify membership matches the isolation contract.
+3. **Source updates and deletes while workers run:** outputs must reflect the **materialized snapshot**, not live mutations.
+4. **Capture transaction rollback:** inject failure before `READY`; failed snapshots must never appear ready.
+5. **Multi-transaction copy:** fail one copy segment; block manager launch until all segments and checksums/counts pass.
+6. **Range boundaries:** records at `endExclusive` belong strictly to the next partition; sparse IDs still process cleanly.
+7. **Coverage/disjointness:** verify both range row counts and assignment joins for missing/duplicate keys.
+8. **Partition skew:** concentrate 80% of records in one range; measure critical path and test quantile-split manifests.
+9. **Late binding:** each `@StepScope` reader reads strictly its assigned snapshot/range.
+10. **Crash before chunk commit:** worker rolls back uncommitted chunk and resumes cleanly.
+11. **Crash after business commit before checkpoint:** replay produces zero duplicate effects.
+12. **Restart same `JobInstance`:** completed partitions are skipped; failed partitions resume on **the exact same snapshot and bounds**.
+13. **Reprocess new instance:** enforce explicit business contracts; prevent unintended duplicates against prior runs.
+14. **Remote worker failure:** replacement worker on another host accesses exact snapshot/version without relying on ephemeral local files.
+15. **Snapshot retention:** restart after a long delay; verify cleanup has not deleted still-needed snapshots.
+16. **Security:** workers read only assigned snapshots/resources; logs, brokers, and metadata leak no unnecessary secrets/PII.
+17. **Load test:** sweep workers 1 → 2 → 4 → 8, tracking useful throughput, DB IO/locks/connections, `JobRepository`, and RTO.
+18. **Reconciliation:** compare key sets, versions, and payloads between snapshot and output per business invariants.
 
-**Một test bắt buộc:** chạy job, để một partition `COMPLETED`, một partition `FAILED`, sửa bản ghi nguồn ngoài snapshot rồi restart. Nếu output sau restart bị thay đổi theo nguồn mới, hệ thống **chưa có snapshot isolation phù hợp với hợp đồng**.
+**One mandatory test:** run the job, let one partition reach `COMPLETED` and one reach `FAILED`, mutate a source record outside the snapshot, then restart. If post-restart output changes to match the mutated live source, your system **lacks contract-compliant snapshot isolation**.
 
-## 19. Đối soát kết quả bằng dữ liệu, không chỉ bằng status
+## 19. Reconciling Results by Data, Not Just Status
 
-Với ví dụ copy snapshot sang bảng kết quả, câu hỏi cuối cùng là:
+For our snapshot-to-result-table copy example, the final questions are:
 
-- Có record snapshot nào **thiếu** trong output không?
-- Có record output nào **không thuộc snapshot** không?
-- Có bản ghi nào đúng ID nhưng **sai version/payload** không?
-- Có side effect ngoài bảng output nào bị lặp hoặc bỏ sót không?
+- Are any snapshot records **missing** from the output?
+- Are any output records **not in the snapshot**?
+- Do any records share the right ID yet hold **the wrong version or payload**?
+- Were any external non-table side effects duplicated or missed?
 
-### Thiếu khóa
+### Missing Keys
 
 ~~~sql
 SELECT id
@@ -947,7 +947,7 @@ FROM batch_order_result
 WHERE snapshot_id = :snapshotId;
 ~~~
 
-### Khóa thừa
+### Extra Keys
 
 ~~~sql
 SELECT id
@@ -959,7 +959,7 @@ FROM batch_snapshot_order
 WHERE snapshot_id = :snapshotId;
 ~~~
 
-### Sai phiên bản hoặc payload
+### Mismatched Version or Payload
 
 ~~~sql
 SELECT s.id
@@ -974,41 +974,41 @@ WHERE s.snapshot_id = :snapshotId
   );
 ~~~
 
-Kỳ vọng **0 hàng** ở cả ba phép kiểm tra nếu nghiệp vụ là copy nguyên version/payload. Nếu processor hợp lệ có transform/filter, phải đối soát với output kỳ vọng theo business rule, không bắt output giống raw input.
+Expect **0 rows** across all three checks when business semantics require exact version/payload copies. If a valid processor transforms or filters items, reconcile against expected outputs per business rules rather than raw inputs.
 
-### Metadata là dấu vết, không phải bằng chứng tuyệt đối
+### Metadata Is an Audit Trail, Not Absolute Proof
 
-`BATCH_STEP_EXECUTION` giúp biết partition nào chạy, status, `readCount`, `writeCount` và commit count. Nhưng `writeCount` không luôn bằng số row cuối cùng được thay đổi khi writer dùng `UPSERT`, skip, filter, retry hoặc side effect ngoài DB. Metadata phục vụ chẩn đoán và restart; **business reconciliation mới chứng minh tính đúng đầu ra**.
+`BATCH_STEP_EXECUTION` shows which partitions ran, statuses, `readCount`, `writeCount`, and commit counts. Yet `writeCount` does not always equal final affected rows when writers use `UPSERT`, skips, filters, retries, or external side effects. Metadata serves diagnostics and restarts; **business reconciliation proves output correctness**.
 
-## 20. Runbook khi snapshot hoặc partition drift
+## 20. Runbook for Snapshot or Partition Drift
 
-Khi phát hiện một partition đọc ngoài phạm vi, snapshot bị sửa hoặc không thể restart, vận hành theo trình tự:
+When you detect a partition reading out of scope, a mutated snapshot, or a broken restart, follow this sequence:
 
-1. **Khoanh vùng**: xác định `snapshotId`, `JobInstance`, job/step execution ID, partition names và worker đang chạy.
-2. **Ngừng phát việc mới có kiểm soát**; tránh hai owner cùng ghi trong lúc điều tra.
-3. **Đọc manifest và trạng thái**: snapshot có `READY` hợp lệ, bản ghi và version có còn nguyên, các boundary có đổi không?
-4. **Xác minh nguồn gốc**: audit người/hệ thống ghi snapshot, transaction capture, checksum/version, object retention.
-5. **Bảo vệ dữ liệu đã commit**: không xóa output hoặc bảng metadata `BATCH_*` để “thử chạy lại”.
-6. **Đối soát**: xác định bản ghi đã xử lý, thiếu, trùng hoặc phiên bản sai; phân loại side effect ngoài DB.
-7. **Kiểm tra worker cũ dừng** nếu có network timeout/lease expiration; tránh owner cũ tiếp tục ghi.
-8. **Đánh giá recoverability**: có thể phục hồi đúng snapshot từ backup/versioned storage và restart với checkpoint cũ không?
-9. **Nếu không thể phục hồi**: lập kế hoạch reprocess instance mới có snapshot ID mới, writer idempotent và reconciliation, không giả vờ tiếp tục từ checkpoint sai.
-10. **Khắc phục và phòng ngừa**: thêm immutable enforcement, validation trước READY, fixture/test restart, alert khi source/version drift.
+1. **Contain:** identify `snapshotId`, `JobInstance`, job/step execution IDs, partition names, and running workers.
+2. **Pause new dispatches safely;** ensure two owners never write concurrently during investigation.
+3. **Inspect manifest and state:** is the snapshot validly `READY`, are rows and versions intact, did boundaries shift?
+4. **Trace provenance:** audit who/what wrote the snapshot, capture transactions, checksums/versions, and object retention.
+5. **Protect committed outputs:** never delete outputs or `BATCH_*` tables just to "try running again."
+6. **Reconcile:** identify processed, missing, duplicate, or version-mismatched records; classify external side effects.
+7. **Confirm old workers stopped** after network timeouts or lease expirations so zombie owners stop writing.
+8. **Assess recoverability:** can the exact snapshot be restored from backups/versioned storage and resumed with old checkpoints?
+9. **If unrecoverable:** plan a new `JobInstance` reprocessing run with a fresh snapshot ID, idempotent writer, and reconciliation—never fake resuming from broken checkpoints.
+10. **Remediate and prevent:** add immutability enforcement, pre-`READY` validation, restart regression tests, and alerts on source/version drift.
 
-### Cảnh báo về cleanup
+### Cleanup Warning
 
-Một snapshot `EXPIRED` không nên còn là input đang được xử lý; trạng thái này phải được đặt theo chính sách lifecycle sau khi xác minh không còn job/restart/reconciliation phụ thuộc. Xóa vật lý có thể cần phối hợp backup retention và nghĩa vụ dữ liệu. Không thiết kế GC chỉ dựa trên “job status cuối là FAILED” vì chính job lỗi thường **cần** snapshot để restart.
+An `EXPIRED` snapshot must no longer be active input; transition to this state under lifecycle policies only after confirming no job, restart, or reconciliation depends on it. Physical deletion may require coordinating with backup retention and compliance rules. Never base GC solely on "latest job status != FAILED," because failed jobs specifically **need** their snapshots to restart.
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercise
 
-Một hệ thống có bảng `source_order` cập nhật liên tục, cần tổng hợp **6 triệu đơn hàng trước 06:00**. Nhóm đề xuất:
+A system has a continuously updated `source_order` table and must aggregate **6 million orders before 06:00**. The team proposes:
 
-- **A:** Tại 02:00 lấy `MAX(id)` rồi chia ID range. Các worker đọc trực tiếp `source_order`, bất kể có update/delete tới 06:00.
-- **B:** Chụp danh sách order ID vào manifest, nhưng worker vẫn đọc `payload` mới nhất từ `source_order`.
-- **C:** Materialize `(snapshotId,id,source_version,payload)` vào snapshot bất biến với cơ chế capture nhất quán; validate manifest/partition, công bố READY rồi chạy các worker theo ranh giới đã chốt.
-- **D:** Dùng cơ chế temporal/CDC có as-of version được chứng minh đúng, giao các worker đọc snapshot logic theo version ấy mà không cần copy toàn bộ payload.
+- **A:** At 02:00 query `MAX(id)` and split ID ranges. Workers read `source_order` directly regardless of updates/deletes through 06:00.
+- **B:** Snapshot the list of order IDs into a manifest, while workers still read the latest `payload` from `source_order`.
+- **C:** Materialize `(snapshotId,id,source_version,payload)` into an immutable snapshot via consistent capture; validate manifest/partitions, mark `READY`, then run workers on locked bounds.
+- **D:** Use a proven temporal/CDC mechanism with as-of versions, letting workers read a logical snapshot at that version without copying full payloads.
 
-Trong lần chạy C:
+During run C:
 
 ~~~text
 snapshotId = snap-20261125-01
@@ -1017,67 +1017,67 @@ partition0001 = [1500001, 3000001)
 partition0002 = [3000001, 4500001)
 partition0003 = [4500001, 6000001)
 
-Trước khi lỗi:
+Before failure:
   partition0000  COMPLETED
   partition0001  COMPLETED
-  partition0002  FAILED sau 90 chunk commit
-  partition0003  STARTED, worker JVM bị kill
+  partition0002  FAILED after 90 committed chunks
+  partition0003  STARTED, worker JVM killed
 ~~~
 
-Trong thời gian job bị dừng, `source_order.id=3_200_000` được cập nhật từ version 1 sang version 2, còn bảng snapshot của C vẫn giữ version 1.
+While the job is stopped, `source_order.id=3_200_000` is updated from version 1 to version 2, while C's snapshot table still holds version 1.
 
-**Câu hỏi:**
+**Questions:**
 
-1. A có bảo đảm cả membership lẫn content ổn định không? Vì sao?
-2. B đã giải quyết khía cạnh nào và còn thiếu khía cạnh nào?
-3. C cần chứng minh những invariant nào trước khi trạng thái chuyển READY?
-4. Khi restart C cùng identifying `snapshotId`, bản ghi `id=3_200_000` phải dùng version nào?
-5. Nếu manager đổi `partition0002` thành `[3000001, 5000001)` khi restart, điều gì có thể sai?
-6. Nếu writer cộng `daily_total = daily_total + amount`, replay chunk có an toàn không?
-7. D có thể tránh copy vật lý trong điều kiện nào? Có thể chỉ dùng timestamp trên bảng mutable không?
-8. Giả sử capture tốn 12 phút, worker bị DB giới hạn 20 phút và reconciliation tốn 3 phút. Tổng end-to-end nếu ba pha tuần tự là bao nhiêu?
-9. Nếu snapshot chứa PII, việc materialize thêm bản sao đòi hỏi những kiểm soát nào?
+1. Does A guarantee both stable membership and stable content? Why or why not?
+2. Which aspect did B solve and which aspect is it still missing?
+3. Which invariants must C verify before transitioning to `READY`?
+4. When restarting C with the identifying `snapshotId`, which version must `id=3_200_000` use?
+5. If the manager changes `partition0002` to `[3000001, 5000001)` on restart, what can go wrong?
+6. If the writer runs `daily_total = daily_total + amount`, are chunk replays safe?
+7. Under what conditions can D avoid physical copying? Can it rely solely on a timestamp column on a mutable table?
+8. Suppose capture takes 12 minutes, DB-bound workers take 20 minutes, and reconciliation takes 3 minutes. What is the sequential end-to-end total?
+9. If the snapshot contains PII, what controls does materializing an extra copy require?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **(1)** Không. `MAX(id)` chỉ tạo một điều kiện lọc, không ngăn update/delete và commit muộn của ID nhỏ.
-- **(2)** B chốt membership danh sách ID nhưng không chốt content/version; worker vẫn có thể xử lý payload khác thời điểm.
-- **(3)** Snapshot đủ record đúng business window, phiên bản nội dung ổn định, partition coverage/disjointness, expected count/checksum phù hợp, trạng thái công bố sau validation.
-- **(4)** Version **1** đã nằm trong snapshot C; xử lý version 2 là một công việc mới hoặc delta/backfill có chủ đích.
-- **(5)** Checkpoint cũ của partition002 chỉ tới miền cũ; range mới có thể chồng lên partition003 hoặc gây bỏ sót/ghi trùng.
-- **(6)** Không. Cần partial aggregate + merge, operation ledger hoặc cách ghi idempotent khác.
-- **(7)** D cần nguồn hỗ trợ temporal/CDC consistent version và protocol rõ; timestamp mutable đơn thuần không đủ.
-- **(8)** `12 + 20 + 3 = 35 phút`, chưa tính overhead khác.
-- **(9)** Least privilege, encryption, audit, retention/cleanup, không log payload và kiểm soát remote worker.
+- **(1)** No. `MAX(id)` only adds a filter bound; it does not prevent updates, deletes, or late commits of smaller IDs.
+- **(2)** B freezes ID membership but not content/version; workers can still process payloads from mixed points in time.
+- **(3)** Complete records for the business window, stable content versions, partition coverage/disjointness, matching expected counts/checksums, and publishing `READY` only after validation.
+- **(4)** Version **1**, which is inside snapshot C; processing version 2 belongs to a new job or an intentional delta/backfill.
+- **(5)** `partition0002`'s old checkpoint points to the old range; the new range overlaps `partition0003` and risks omissions or duplicate writes.
+- **(6)** No. You need partial aggregates + merge, an operation ledger, or another idempotent write design.
+- **(7)** D requires a source supporting consistent temporal/CDC versioning and explicit protocols; a bare mutable timestamp column is insufficient.
+- **(8)** `12 + 20 + 3 = 35 minutes`, excluding additional overhead.
+- **(9)** Least privilege, encryption, auditing, retention/cleanup, avoiding payload logging, and strict remote-worker access controls.
 
-## Checklist thiết kế trước production
+## Pre-Production Design Checklist
 
-- [ ] Định nghĩa rõ **membership + version/content** của snapshot theo nghiệp vụ.
-- [ ] Chọn snapshot materialized, versioned files, temporal/CDC hoặc watermark với guarantee được chứng minh.
-- [ ] Chỉ công bố `READY` khi input, manifest và partition mapping đã hoàn chỉnh/được validation.
-- [ ] Snapshot ID là identifying `JobParameter` và mapping partition **không đổi** khi restart.
-- [ ] Worker nhận `StepExecutionContext` nhỏ, đọc dữ liệu bất biến qua `@StepScope`.
-- [ ] Các range không overlap, bao phủ nguồn và có `ORDER BY` deterministic.
-- [ ] Reader/checkpoint và writer idempotent được kiểm thử bằng crash giữa các commit.
-- [ ] Worker remote có quyền đọc snapshot đúng version; broker không phải nơi chở toàn bộ payload nếu không cần.
-- [ ] Có dung lượng/IO/WAL/connection budget cho capture và processing.
-- [ ] Snapshot chứa dữ liệu nhạy cảm có retention, quyền, encryption và audit phù hợp.
-- [ ] Có metric theo snapshot/partition, query/DB bottleneck, restart latency và throughput business hữu ích.
-- [ ] Có reconciliation đủ khóa/version/payload và kế hoạch xử lý lỗi/reprocess rõ ràng.
+- [ ] Clearly defined **membership + version/content** of the snapshot per business rules.
+- [ ] Chose materialized snapshot, versioned files, temporal/CDC, or watermark with proven guarantees.
+- [ ] `READY` is published only after inputs, manifest, and partition mappings are complete and validated.
+- [ ] Snapshot ID is an identifying `JobParameter` and partition mappings **never change** on restart.
+- [ ] Workers receive compact `StepExecutionContext`s and read immutable data via `@StepScope`.
+- [ ] Ranges never overlap, cover the source fully, and use deterministic `ORDER BY`.
+- [ ] Reader/checkpoints and idempotent writers are tested via mid-commit crashes.
+- [ ] Remote workers have permission to read the exact snapshot version; brokers do not haul whole payloads unnecessarily.
+- [ ] Storage, I/O, WAL, and connection budgets cover both capture and processing.
+- [ ] Snapshots holding sensitive data enforce retention, access controls, encryption, and auditing.
+- [ ] Metrics track per-snapshot/partition progress, query/DB bottlenecks, restart latency, and useful business throughput.
+- [ ] Full reconciliation covers keys/versions/payloads with clear failure/reprocessing runbooks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): local/remote partitioning, `Partitioner`, `StepExecution` và `StepScope`.
-- [Spring Batch 5.2 – Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cấu hình manager/worker và API của Spring Batch dòng 5.x.
-- [Spring Batch – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext`.
-- [Spring Batch – Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html): `ItemStream`, cursor và checkpoint.
-- [Spring Batch – Restarting Jobs](https://docs.spring.io/spring-batch/reference/job.html): lifecycle job, parameters và restart.
-- [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction snapshot, `READ COMMITTED`, `REPEATABLE READ`.
-- [PostgreSQL – MVCC Introduction](https://www.postgresql.org/docs/current/mvcc-intro.html): cách đọc dữ liệu nhất quán trong transaction.
-- [PostgreSQL – Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html): backup/WAL và khôi phục dữ liệu.
-- [Debezium Documentation](https://debezium.io/documentation/): CDC và quy trình snapshot theo connector.
-- [Spring Batch – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): phân phối worker qua messaging khi scale-out.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): local/remote partitioning, `Partitioner`, `StepExecution`, and `@StepScope`.
+- [Spring Batch 5.2 – Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): manager/worker configuration and Spring Batch 5.x APIs.
+- [Spring Batch – Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext`.
+- [Spring Batch – Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/index.html): `ItemStream`, cursors, and checkpoints.
+- [Spring Batch – Restarting Jobs](https://docs.spring.io/spring-batch/reference/job.html): job lifecycle, parameters, and restarts.
+- [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction snapshots, `READ COMMITTED`, and `REPEATABLE READ`.
+- [PostgreSQL – MVCC Introduction](https://www.postgresql.org/docs/current/mvcc-intro.html): reading consistent data within a transaction.
+- [PostgreSQL – Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html): backups/WAL and data recovery.
+- [Debezium Documentation](https://debezium.io/documentation/): CDC and connector snapshot workflows.
+- [Spring Batch – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): distributing workers via messaging when scaling out.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Snapshot phạm vi dữ liệu là hợp đồng bất biến về những record nào và phiên bản nội dung nào thuộc một lần xử lý logic.** Chỉ chia `ID range` hoặc lấy `MAX(id)` không đủ nếu nguồn còn bị update/delete hoặc commit muộn. Với Spring Batch dữ liệu lớn, hãy **chốt snapshot/manifest trước fan-out**, giao ranh giới qua `Partitioner` và `StepExecutionContext`, để reader `@StepScope` đọc đúng tập dữ liệu, lưu checkpoint theo `ItemStream` và ghi output idempotent. Đừng thay snapshot, tên partition hoặc boundary khi restart cùng `JobInstance`. Đánh giá cả chi phí capture, dung lượng, source/DB bottleneck, retention và phép đối soát đầu ra; **mở rộng concurrency chỉ an toàn khi cùng một công việc có thể được phục hồi trên cùng một snapshot đúng nghĩa**.
+**A data scope snapshot is an immutable contract specifying which records and which content versions belong to one logical run.** Splitting ID ranges or querying `MAX(id)` alone is insufficient if the source still accepts updates, deletes, or late commits. For large-data Spring Batch jobs, **freeze the snapshot and manifest before fanning out**, deliver bounds via `Partitioner` and `StepExecutionContext`, let `@StepScope` readers scan the exact set, persist checkpoints via `ItemStream`, and write idempotent outputs. Never change the snapshot, partition names, or bounds when restarting the same `JobInstance`. Account for capture cost, storage, source/DB bottlenecks, retention, and output reconciliation: **scaling concurrency is only safe when the exact same job can recover cleanly on the exact same snapshot**.

@@ -1,21 +1,21 @@
-# Filter tùy biến bằng hardcoded filter
+# Custom Filters Using Hardcoded Filters
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **hardcoded filter** là gì và khi nào cần dùng thay cho các điều kiện `where(...).is(...)` của `LdapQueryBuilder`.
-- Phân biệt chính xác ba overload: `filter(String hardcodedFilter)`, `filter(String filterFormat, Object... params)` và `filter(Filter filter)`.
-- Viết LDAP filter phức hợp bằng `&`, `|`, `!`, equality, presence và substring theo RFC 4515.
-- Nhận ra rằng **`filter(String)` không kiểm tra cú pháp, không escape input**, trong khi overload có tham số và các filter builder phù hợp sẽ xử lý dữ liệu đầu vào theo quy tắc filter.
-- Không trộn `filter(...)` với `where(...)`, không cấu hình search base/scope sau khi đã xác định điều kiện lọc, và không nhầm escape DN với escape LDAP filter.
-- Đánh giá tác động của hardcoded filter đến quyền truy cập, chỉ mục, chi phí truy vấn, TLS, logging và kiểm thử trong **Spring LDAP**.
+- Explain what a **hardcoded filter** is and when to use it instead of `LdapQueryBuilder`'s `where(...).is(...)` conditions.
+- Accurately distinguish the three overloads: `filter(String hardcodedFilter)`, `filter(String filterFormat, Object... params)`, and `filter(Filter filter)`.
+- Write composite LDAP filters with `&`, `|`, `!`, equality, presence, and substring per RFC 4515.
+- Recognize that **`filter(String)` neither validates syntax nor escapes input**, whereas the parameterized overload and appropriate filter builders handle input data according to filter rules.
+- Avoid mixing `filter(...)` with `where(...)`, avoid configuring search base/scope after filter criteria have been defined, and avoid confusing DN escaping with LDAP filter escaping.
+- Evaluate the impact of hardcoded filters on access permissions, indexes, query cost, TLS, logging, and testing in **Spring LDAP**.
 
-Bài thuộc chương **Query builder** trong module **SPRING_LDAP**. Người học đã làm quen với DN, schema, LDAP filter và tìm kiếm; ở đây, bạn sẽ biết cách truyền **một filter được định nghĩa rõ ràng** cho `LdapTemplate` hoặc `LdapClient`, đồng thời giữ đúng ranh giới giữa cú pháp do lập trình viên kiểm soát và dữ liệu đến từ người dùng.
+This lesson belongs to the **Query builder** chapter in the **SPRING_LDAP** module. Learners are already familiar with DNs, schemas, LDAP filters, and searches; here, you will learn how to pass **a well-defined filter** to `LdapTemplate` or `LdapClient`, while preserving the boundary between developer-controlled syntax and user-supplied data.
 
-## 1. Vì sao cần hardcoded filter?
+## 1. Why Are Hardcoded Filters Needed?
 
-Giả sử ứng dụng có LDAP directory chứa nhân viên:
+Suppose an application has an LDAP directory containing employees:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -29,7 +29,7 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-Một truy vấn đơn giản có thể được xây từ DSL:
+A simple query can be built from the DSL:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -37,55 +37,55 @@ LdapQuery query = LdapQueryBuilder.query()
     .where("uid").is("lan");
 ~~~
 
-Truy vấn trên cần một equality assertion. Nhưng một số nghiệp vụ có điều kiện lọc đã được mô tả bằng filter RFC 4515 phức hợp, chẳng hạn:
+The query above needs a single equality assertion. However, some business rules have filter criteria already expressed as composite RFC 4515 filters, for example:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(mail=*)(!(uid=svc*)))
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Entry thuộc object class `inetOrgPerson`.
-2. Entry **có** thuộc tính `mail`.
-3. Entry có `uid` **không** bắt đầu bằng `svc` theo substring matching rule áp dụng.
+1. Entry belongs to object class `inetOrgPerson`.
+2. Entry **has** the `mail` attribute.
+3. Entry has a `uid` that does **not** start with `svc` per the applicable substring matching rule.
 
-Nếu filter cố định này là một quy tắc hệ thống đã được xem xét, có thể truyền nguyên chuỗi cho query builder. Cách làm đó được gọi là **hardcoded filter**: mã lập trình hoặc cấu hình tin cậy chứa **cú pháp LDAP filter hoàn chỉnh**, thay vì xây mọi điều kiện qua `where(...)`.
+If this fixed filter is a reviewed system rule, the raw string can be passed directly to the query builder. That approach is called a **hardcoded filter**: application code or trusted configuration holds the **complete LDAP filter syntax**, instead of constructing every condition via `where(...)`.
 
-**Hardcoded không nhất thiết có nghĩa “được viết trực tiếp trong Java source”.** Filter có thể được đọc từ cấu hình được quản trị kiểm soát. Điều quan trọng là **nguồn và quyền sửa filter**: một chuỗi lấy nguyên từ HTTP request, form, query parameter hoặc hệ thống bên ngoài không trở thành an toàn chỉ vì được gán vào biến có tên `hardcodedFilter`.
+**Hardcoded does not necessarily mean "written literally in Java source".** A filter may be read from administrator-controlled configuration. What matters is the **source and permission to modify the filter**: a string taken verbatim from an HTTP request, form, query parameter, or external system does not become safe merely by being assigned to a variable named `hardcodedFilter`.
 
-## 2. Phân biệt ba cách truyền filter cho LdapQueryBuilder
+## 2. Distinguishing Three Ways to Pass a Filter to LdapQueryBuilder
 
-Spring LDAP công bố ba overload quan trọng:
+Spring LDAP exposes three key overloads:
 
-| API | Cách xử lý | Dùng khi nào? | Rủi ro cần nhớ |
+| API | How It Works | When to Use? | Risks to Remember |
 | --- | --- | --- | --- |
-| `filter(String hardcodedFilter)` | Dùng chuỗi **nguyên trạng**, không escape/validate | Filter hoàn chỉnh, cố định và được kiểm soát | Input không tin cậy có thể tạo LDAP filter injection |
-| `filter(String filterFormat, Object... params)` | Dùng mẫu `MessageFormat` và **encode tham số** theo LDAP filter | Có cú pháp filter cố định nhưng giá trị được cung cấp động | Không cho người dùng kiểm soát mẫu hoặc tên attribute |
-| `filter(Filter filter)` | Dùng đối tượng `Filter` đã tạo | Muốn ghép `AndFilter`, `OrFilter`, `EqualsFilter` và phần hardcoded | Chất lượng bảo vệ phụ thuộc từng thành phần; `HardcodedFilter` vẫn raw |
+| `filter(String hardcodedFilter)` | Uses the string **as-is**, no escaping/validation | Complete, fixed, and controlled filter | Untrusted input can cause LDAP filter injection |
+| `filter(String filterFormat, Object... params)` | Uses a `MessageFormat` pattern and **encodes parameters** for LDAP filters | Fixed filter syntax, dynamically supplied values | Never let users control the pattern or attribute names |
+| `filter(Filter filter)` | Uses a constructed `Filter` object | Combining `AndFilter`, `OrFilter`, `EqualsFilter`, and hardcoded parts | Protection depends on each component; `HardcodedFilter` remains raw |
 
-Ba phương án đều tạo một `LdapQuery` có thể truyền vào `LdapTemplate.search(query, mapper)`.
+All three approaches produce an `LdapQuery` that can be passed to `LdapTemplate.search(query, mapper)`.
 
 ~~~mermaid
 flowchart TD
-    Need["Cần biểu diễn LDAP filter"]
-    Dynamic{"Có dữ liệu động từ người dùng?"}
+    Need["Need to express an LDAP filter"]
+    Dynamic{"Is there dynamic user data?"}
     Need --> Dynamic
-    Dynamic -->|"Không: điều kiện cố định, đã duyệt"| Raw["filter(String hardcodedFilter)<br/>Chuỗi được giữ nguyên"]
-    Dynamic -->|"Có"| Choice{"Dạng điều kiện"}
-    Choice -->|"Equality/and/or đơn giản"| Where["where(...).is(...)<br/>hoặc EqualsFilter"]
-    Choice -->|"Mẫu RFC 4515 cố định"| Params["filter(String format, Object... params)<br/>Escape từng tham số"]
-    Choice -->|"Lắp từ nhiều Filter"| Typed["filter(Filter)<br/>AndFilter/EqualsFilter/..."]
+    Dynamic -->|"No: fixed, reviewed condition"| Raw["filter(String hardcodedFilter)<br/>String is kept verbatim"]
+    Dynamic -->|"Yes"| Choice{"Condition form"}
+    Choice -->|"Simple equality/and/or"| Where["where(...).is(...)<br/>or EqualsFilter"]
+    Choice -->|"Fixed RFC 4515 template"| Params["filter(String format, Object... params)<br/>Escapes each parameter"]
+    Choice -->|"Assembled from multiple Filters"| Typed["filter(Filter)<br/>AndFilter/EqualsFilter/..."]
     Raw --> Server["LdapQuery -> LDAP server"]
     Where --> Server
     Params --> Server
     Typed --> Server
 ~~~
 
-**Không có cách nào trong bảng thay thế schema, matching rule, ACL hoặc TLS của LDAP server.** Query builder hỗ trợ biểu diễn và encode truy vấn, không tự cấp quyền đọc dữ liệu.
+**None of the options in the table replace LDAP server schema, matching rules, ACLs, or TLS.** The query builder helps represent and encode queries; it does not grant permission to read data.
 
-## 3. filter(String hardcodedFilter): giữ nguyên toàn bộ cú pháp
+## 3. filter(String hardcodedFilter): Preserving Complete Syntax
 
-Ví dụ một filter **không có dữ liệu đầu vào**:
+Example of a filter **with no input data**:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -101,17 +101,17 @@ LdapQuery query = LdapQueryBuilder.query()
     .filter("(&(objectClass=inetOrgPerson)(mail=*)(!(uid=svc*)))");
 ~~~
 
-Các phần của query có trách nhiệm khác nhau:
+Different parts of the query carry distinct responsibilities:
 
-- `base("ou=people")`: chỉ định nhánh bắt đầu tìm kiếm, thường **tương đối** với `ContextSource.base`.
-- `searchScope(SearchScope.SUBTREE)`: xét base và mọi hậu duệ của nó.
-- `attributes(...)`: yêu cầu các thuộc tính cần map.
-- `countLimit(100)` và `timeLimit(2_000)`: giới hạn kết quả/thời gian, **không** bảo đảm server chỉ kiểm tra 100 entry.
-- `filter(String)`: đặt filter hoàn chỉnh ở cuối chuỗi builder.
+- `base("ou=people")`: specifies the starting search branch, typically **relative** to `ContextSource.base`.
+- `searchScope(SearchScope.SUBTREE)`: inspects the base and all its descendants.
+- `attributes(...)`: requests attributes to map.
+- `countLimit(100)` and `timeLimit(2_000)`: bounds results/time; does **not** guarantee the server inspects only 100 entries.
+- `filter(String)`: sets the complete filter at the end of the builder chain.
 
-Đặc biệt, `filter(String)` **không** tự kiểm tra dấu ngoặc, tên thuộc tính, matching rule hoặc escape ký tự. Nếu chuỗi bị sai, query builder không nhất thiết phát hiện trước khi gửi request; lỗi có thể chỉ xuất hiện khi LDAP server hoặc tầng provider phân tích filter.
+Specifically, `filter(String)` does **not** automatically check parentheses, attribute names, matching rules, or character escaping. If the string is malformed, the query builder will not necessarily catch it before sending the request; errors may surface only when the LDAP server or provider layer parses the filter.
 
-### 3.1. Truyền filter vào LdapTemplate
+### 3.1. Passing the Filter to LdapTemplate
 
 ~~~java
 import java.util.List;
@@ -141,74 +141,74 @@ public List<String> listCommonNames(LdapTemplate ldapTemplate) {
 }
 ~~~
 
-Mapper trên minh họa cách lấy attribute từ entry. Ứng dụng thực cần quyết định hành vi nếu `cn` vắng mặt/đã bị ACL che, hoặc thuộc tính có nhiều giá trị. Ví dụ không khẳng định `mail` hay `cn` luôn hiện diện trên mọi LDAP server.
+The mapper above illustrates extracting an attribute from an entry. A real application must decide how to behave if `cn` is missing/hidden by ACLs or if an attribute is multi-valued. The example does not claim `mail` or `cn` are always present on every LDAP server.
 
-### 3.2. Hardcoded filter có thể ở file cấu hình
+### 3.2. Hardcoded Filters Can Live in Configuration Files
 
-Một filter do đội vận hành quản lý có thể là:
+A filter managed by an operations team might be:
 
 ~~~properties
 directory.people.filter=(&(objectClass=inetOrgPerson)(mail=*)(!(uid=svc*)))
 ~~~
 
-Ứng dụng đọc property này và truyền vào `filter(String)` như một filter **cấu hình tin cậy**. Điều cần kiểm soát:
+The application reads this property and passes it to `filter(String)` as a **trusted configuration** filter. Controls to verify:
 
-- Ai có quyền thay đổi cấu hình?
-- Có review/cấu hình kiểm thử trước triển khai không?
-- Có cấm đưa dữ liệu request trực tiếp vào property/filter không?
-- Có giới hạn base/scope và thuộc tính được trả về không?
-- Nếu môi trường có nhiều tenant, filter có thể bỏ qua ranh giới tenant không?
+- Who has permission to modify configuration?
+- Is there configuration review/testing prior to deployment?
+- Is placing raw request data directly into properties/filters prohibited?
+- Are base/scope and returned attributes restricted?
+- In a multi-tenant environment, could the filter bypass tenant boundaries?
 
-**Không để người dùng cuối gửi một “filter hoàn chỉnh” như một chuỗi rồi gọi `filter(userInput)`.** Đó là một API cho phép điều khiển truy vấn LDAP, có thể phá vỡ ràng buộc nghiệp vụ hoặc tạo điều kiện đọc quá rộng tùy ACL.
+**Never let end users submit a "complete filter" as a string and pass it to `filter(userInput)`.** That exposes an API that controls the LDAP query directly, potentially breaking business constraints or enabling overly broad reads depending on ACLs.
 
-## 4. Vì sao filter(String) không an toàn cho input động?
+## 4. Why Is filter(String) Unsafe for Dynamic Input?
 
-Xét cách viết sai:
+Consider this broken code:
 
 ~~~java
 String filter = "(uid=" + usernameFromHttpRequest + ")";
 
 LdapQuery query = LdapQueryBuilder.query()
     .base("ou=people")
-    .filter(filter); // NGUY HIỂM: filter(String) không escape!
+    .filter(filter); // DANGEROUS: filter(String) does not escape!
 ~~~
 
-Nếu `usernameFromHttpRequest` là `lan*`, biểu thức cuối cùng trở thành:
+If `usernameFromHttpRequest` is `lan*`, the final expression becomes:
 
 ~~~ldap
 (uid=lan*)
 ~~~
 
-Cú pháp này không còn là equality tìm literal `lan*` nữa, mà là **prefix substring** tìm các giá trị bắt đầu bằng `lan`. Các ký tự đặc biệt khác như `(`, `)` và gạch chéo ngược có thể làm thay đổi cấu trúc hoặc khiến filter không hợp lệ.
+This syntax is no longer an equality search for literal `lan*`, but a **prefix substring** search matching values starting with `lan`. Other special characters like `(`, `)`, and backslash can alter the structure or render the filter invalid.
 
-Trường hợp nghiêm trọng hơn là LDAP filter injection: attacker cố chèn các toán tử vào một chuỗi filter do ứng dụng nối thủ công. Cùng một lỗ hổng có thể khiến ứng dụng trả nhiều entry ngoài dự định hoặc sử dụng logic truy vấn sai.
+A more severe case is LDAP filter injection: an attacker injects operators into a manually concatenated filter string. The same flaw can cause the application to return unintended entries or evaluate distorted query logic.
 
-### 4.1. Các ký tự phải escape trong assertion value
+### 4.1. Characters That Must Be Escaped in Assertion Values
 
-RFC 4515 yêu cầu biểu diễn những ký tự sau theo cú pháp escape của filter khi chúng là **dữ liệu literal**:
+RFC 4515 requires representing the following characters using filter escape syntax when they are **literal data**:
 
-| Ký tự dữ liệu | Dạng escape trong filter | Nếu không escape |
+| Data Character | Escaped Form in Filter | If Unescaped |
 | --- | --- | --- |
-| `*` | `\2a` | Có thể trở thành wildcard |
-| `(` | `\28` | Có thể làm hỏng cấu trúc filter |
-| `)` | `\29` | Có thể làm hỏng cấu trúc filter |
-| `\` | `\5c` | Có thể ảnh hưởng cách diễn giải escape |
-| Byte NUL | `\00` | Không được đưa trực tiếp vào filter string |
+| `*` | `\2a` | May become a wildcard |
+| `(` | `\28` | May break filter structure |
+| `)` | `\29` | May break filter structure |
+| `\` | `\5c` | May affect escape sequence interpretation |
+| NUL byte | `\00` | Must not appear raw in a filter string |
 
-Khi đầu vào có ký tự Unicode cần encode, quy tắc biểu diễn octet theo RFC 4515 cũng phải được tôn trọng. Không dùng cách tự viết `replace("*", "\\2a")` làm phương pháp duy nhất: rất dễ quên những ký tự còn lại hoặc escape sai khi vừa có wildcard chủ động vừa có dữ liệu literal.
+When input contains Unicode characters requiring encoding, RFC 4515 octet-representation rules must also be respected. Do not rely on manual `replace("*", "\\2a")` as your sole safeguard: it is easy to miss remaining characters or mis-escape when mixing intentional wildcards with literal data.
 
-Trong Java string literal, cần viết dấu backslash đúng với cú pháp Java:
+In Java string literals, write backslashes according to Java syntax:
 
 ~~~java
 String expected = "(uid=lan\\2a)";
 // Runtime string: (uid=lan\2a)
 ~~~
 
-Trong thực tế, không cần tự ghép chuỗi expected để thực thi truy vấn nếu có thể sử dụng API Spring LDAP chịu trách nhiệm encode giá trị.
+In practice, you do not need to construct expected strings manually to run queries when you can use Spring LDAP APIs responsible for encoding values.
 
-## 5. filter(String filterFormat, Object... params): cú pháp cố định, giá trị động
+## 5. filter(String filterFormat, Object... params): Fixed Syntax, Dynamic Values
 
-Khi format do ứng dụng kiểm soát nhưng giá trị nhận từ request, dùng overload có tham số:
+When the format is controlled by the application while values come from requests, use the parameterized overload:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -225,16 +225,16 @@ public LdapQuery queryByUsername(String username) {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. Chuỗi format chứa **cấu trúc filter cố định**.
-2. `{0}` đánh dấu nơi chèn tham số.
-3. Spring LDAP sử dụng `MessageFormat` và **`LdapEncoder.filterEncode(...)`** cho giá trị tham số trước khi chèn.
-4. Giá trị `lan*` được xử lý như chuỗi literal chứa dấu sao, **không** biến thành prefix wildcard.
+1. The format string holds a **fixed filter structure**.
+2. `{0}` marks where the parameter is inserted.
+3. Spring LDAP applies `MessageFormat` and **`LdapEncoder.filterEncode(...)`** to the parameter value before insertion.
+4. The value `lan*` is treated as a literal string containing an asterisk, **not** turned into a prefix wildcard.
 
-**Tính an toàn nằm ở ranh giới “format cố định — value động”.** Overload này không thể bảo đảm an toàn nếu bạn tự ghép dữ liệu người dùng vào chuỗi format trước khi gọi.
+**Safety rests on the "fixed format — dynamic value" boundary.** This overload cannot guarantee safety if you concatenate user data into the format string before calling it.
 
-### 5.1. Hai tham số trong filter OR
+### 5.1. Two Parameters in an OR Filter
 
 ~~~java
 public LdapQuery queryByUidOrMail(
@@ -252,40 +252,40 @@ public LdapQuery queryByUidOrMail(
 }
 ~~~
 
-Đây là một filter phức hợp:
+This is a composite filter:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(|(uid=...)(mail=...)))
 ~~~
 
-Nếu hai tham số đến từ request, chúng vẫn được encode như **giá trị**; dấu `|`, `&` và các dấu ngoặc thuộc **template tin cậy**. Filter không cho phép input động thay đổi tên attribute `uid`, `mail` hoặc cấu trúc OR.
+Even when both parameters come from a request, they are encoded as **values**; `|`, `&`, and parentheses belong to the **trusted template**. The filter prevents dynamic input from altering attribute names `uid`, `mail`, or the OR structure.
 
-Điều kiện OR có thể trả nhiều entry khi hai giá trị tìm kiếm thuộc hai người khác nhau. Không dùng kết quả đầu tiên làm căn cứ xác thực danh tính. Nếu yêu cầu nghiệp vụ cần duy nhất một user, phải thiết kế identifier/uniqueness phù hợp.
+An OR condition can return multiple entries when the two search values belong to two different people. Never rely on the first result as proof of identity. If business logic requires a single unique user, design appropriate identifiers/uniqueness rules.
 
-### 5.2. Lưu ý cú pháp MessageFormat
+### 5.2. Notes on MessageFormat Syntax
 
-Overload format sử dụng `java.text.MessageFormat`. Do đó cần nhớ:
+The format overload uses `java.text.MessageFormat`. Keep in mind:
 
-- Placeholder dạng `{0}`, `{1}` có ý nghĩa trong **format string**.
-- Dấu nháy đơn và dấu ngoặc nhọn dùng trong format có quy tắc escape/quote của `MessageFormat`; không tự tạo format có những ký tự này bằng cách nối chuỗi từ input.
-- Không đưa `{0}` vào dữ liệu user với kỳ vọng nó sẽ bị hiểu thành placeholder: user value là dữ liệu, không phải format.
-- Không dùng format động do người dùng chọn. Nếu phải chọn các kiểu tìm kiếm khác nhau, hãy chọn từ các **template cố định được whitelist**.
+- Placeholders like `{0}`, `{1}` have meaning inside the **format string**.
+- Single quotes and curly braces in formats follow `MessageFormat` quoting/escaping rules; never construct formats containing such characters by concatenating input.
+- Never put `{0}` inside user data expecting it to be interpreted as a placeholder: user values are data, not formats.
+- Never accept dynamic formats chosen by users. If different search modes are needed, select from **allowlisted fixed templates**.
 
-Trong Spring LDAP, overload này được dùng để escape **giá trị assertion trong filter**. Nó **không** escape tên attribute tùy ý hoặc DN/search base: hai đối tượng đó có cú pháp và cơ chế kiểm soát riêng.
+In Spring LDAP, this overload escapes **assertion values inside filters**. It does **not** escape arbitrary attribute names or DNs/search bases: those two have separate syntax and control mechanisms.
 
-## 6. filter(Filter filter): ghép các thành phần có cấu trúc
+## 6. filter(Filter filter): Composing Structured Components
 
-Spring LDAP core có các lớp Filter như:
+Spring LDAP core provides Filter classes such as:
 
-- `EqualsFilter` cho equality.
-- `AndFilter` cho điều kiện AND.
-- `OrFilter` cho điều kiện OR.
-- `PresentFilter` cho presence.
-- `HardcodedFilter` để chèn một phần filter **đã được tin cậy**.
+- `EqualsFilter` for equality.
+- `AndFilter` for AND conditions.
+- `OrFilter` for OR conditions.
+- `PresentFilter` for presence.
+- `HardcodedFilter` to insert a **trusted** filter fragment.
 
-Lựa chọn đối tượng `Filter` giúp xây điều kiện phức hợp mà không phải nối dấu ngoặc thủ công.
+Using `Filter` objects lets you build composite conditions without manually balancing parentheses.
 
-### 6.1. Ghép phần cố định và input an toàn
+### 6.1. Combining Fixed Parts with Safe Input
 
 ~~~java
 import org.springframework.ldap.filter.AndFilter;
@@ -297,12 +297,12 @@ import org.springframework.ldap.query.LdapQueryBuilder;
 public LdapQuery employeesByUid(String username) {
     AndFilter filter = new AndFilter();
 
-    // Cố định và do ứng dụng kiểm soát.
+    // Fixed and application-controlled.
     filter.and(
         new HardcodedFilter("(objectClass=inetOrgPerson)")
     );
 
-    // Dữ liệu động: EqualsFilter encode giá trị.
+    // Dynamic data: EqualsFilter encodes the value.
     filter.and(new EqualsFilter("uid", username));
 
     return LdapQueryBuilder.query()
@@ -312,15 +312,15 @@ public LdapQuery employeesByUid(String username) {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Phần hardcoded không cần tự đặt `&` bao quanh nhiều điều kiện.
-- Input `username` đi qua `EqualsFilter`, thay vì được chèn thẳng vào chuỗi raw.
-- Khi số điều kiện tăng, `AndFilter` có thể giúp giữ cấu trúc rõ ràng.
+- The hardcoded fragment does not need manual `&` wrapping across multiple conditions.
+- `username` passes through `EqualsFilter` instead of being inserted directly into a raw string.
+- As conditions grow, `AndFilter` helps keep the structure clean.
 
-**Cảnh báo:** `HardcodedFilter` **không xác minh hay escape** nội dung truyền vào constructor. Chỉ dùng lớp này với fragment **đã được kiểm soát**, ví dụ `"(objectClass=inetOrgPerson)"`, tuyệt đối không dùng `new HardcodedFilter("(uid=" + input + ")")`.
+**Warning:** `HardcodedFilter` does **not validate or escape** what is passed to its constructor. Use it only with **controlled** fragments, such as `"(objectClass=inetOrgPerson)"`, and never `new HardcodedFilter("(uid=" + input + ")")`.
 
-### 6.2. Ghép AND/OR với hai giá trị động
+### 6.2. Combining AND/OR with Two Dynamic Values
 
 ~~~java
 import org.springframework.ldap.filter.AndFilter;
@@ -346,38 +346,38 @@ public LdapQuery findMatchingProfiles(
 }
 ~~~
 
-Filter này tương đương về cấu trúc với:
+This filter is structurally equivalent to:
 
 ~~~ldap
-(&(cn=*)(|(uid=<giá_trị_đã_escape>)(mail=<giá_trị_đã_escape>)))
+(&(cn=*)(|(uid=<escaped_value>)(mail=<escaped_value>)))
 ~~~
 
-Các chỗ viết `<giá_trị_đã_escape>` trong ví dụ giải thích **không phải cú pháp LDAP literal để copy vào server**; lúc chạy, các lớp filter builder sẽ tạo giá trị đã encode.
+The `<escaped_value>` placeholders in this explanation are **not literal LDAP syntax to copy into a server**; at runtime, the filter builder classes generate the encoded values.
 
-Dùng `Filter` object thường phù hợp hơn hardcoded string khi ứng dụng phải hỗ trợ nhiều tổ hợp AND/OR. Ngược lại, với một filter chuẩn không có tham số, `filter(String)` có thể ngắn gọn và dễ đọc.
+Using `Filter` objects is usually better than hardcoded strings when the application must support many AND/OR combinations. Conversely, for a standard parameterless filter, `filter(String)` can be concise and easy to read.
 
-## 7. Không trộn filter(...) và where(...)
+## 7. Do Not Mix filter(...) and where(...)
 
-**Đây là ràng buộc quan trọng của `LdapQueryBuilder`.** Theo tài liệu Spring LDAP, bạn chọn **một** trong hai cách xác định filter:
+**This is an important constraint of `LdapQueryBuilder`.** Per Spring LDAP documentation, choose **one** of the two ways to define a filter:
 
-1. **DSL điều kiện:** bắt đầu bằng `where("attribute")` và tiếp tục `is`, `and`, `or`…
-2. **Filter hoàn chỉnh:** bắt đầu bằng một trong ba overload `filter(...)`.
+1. **Criteria DSL:** start with `where("attribute")` and chain `is`, `and`, `or`…
+2. **Complete filter:** start with one of the three `filter(...)` overloads.
 
-Không kết hợp:
+Do not combine them:
 
 ~~~java
-// Cách làm sai: cố khai báo filter hai lần.
+// Wrong approach: attempting to declare the filter twice.
 LdapQueryBuilder builder = LdapQueryBuilder.query();
 builder.filter("(objectClass=inetOrgPerson)");
 builder.where("uid").is("lan");
-// IllegalStateException: đã xác định filter trước đó.
+// IllegalStateException: filter already specified.
 ~~~
 
-Với mã sử dụng fluent chain, còn có vấn đề về kiểu trả về: `filter(...)` trả `LdapQuery`, nên không nên mong gọi tiếp các phương thức cấu hình builder sau đó.
+With fluent chaining, there is also a return-type aspect: `filter(...)` returns `LdapQuery`, so you should not expect to keep calling builder configuration methods afterward.
 
-### 7.1. Phải cấu hình base, scope và limits **trước filter**
+### 7.1. Configure base, scope, and limits **Before the Filter**
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -389,21 +389,21 @@ LdapQuery query = LdapQueryBuilder.query()
     .filter("(&(objectClass=inetOrgPerson)(mail=*))");
 ~~~
 
-Không nên đặt cấu hình như `base(...)` hoặc `countLimit(...)` **sau** `where(...)` hoặc `filter(...)`: builder yêu cầu cấu hình thuộc tính tìm kiếm trước khi bắt đầu xây filter, và các bước sau khi filter được xác định có thể bị từ chối theo contract.
+Do not place configuration calls like `base(...)` or `countLimit(...)` **after** `where(...)` or `filter(...)`: the builder requires search properties to be configured before filter construction begins, and steps after the filter is finalized may be rejected per contract.
 
-### 7.2. Nếu cần điều kiện động, xây lại filter
+### 7.2. If Dynamic Conditions Are Needed, Rebuild the Filter
 
-Thay vì bắt đầu `where(...)` rồi cố nối thêm một hardcoded filter, hãy:
+Instead of starting `where(...)` and trying to tack on a hardcoded filter:
 
-- Xây **toàn bộ filter bằng DSL** nếu đủ khả năng biểu diễn; hoặc
-- Xây **một `AndFilter`** gồm phần raw tin cậy và các `EqualsFilter` động; hoặc
-- Dùng **một mẫu `filter(format, params)`** có đầy đủ AND/OR và placeholder.
+- Build the **entire filter using the DSL** if it is expressive enough; or
+- Build **an `AndFilter`** combining the trusted raw part and dynamic `EqualsFilter`s; or
+- Use **a `filter(format, params)` pattern** containing the complete AND/OR logic and placeholders.
 
-Đây là ba chiến lược thay thế nhau, **không phải ba bước bắt buộc trong cùng query**.
+These are three alternative strategies, **not three mandatory steps in the same query**.
 
-## 8. Hardcoded filter trong LdapTemplate và LdapClient
+## 8. Hardcoded Filters in LdapTemplate and LdapClient
 
-`LdapQuery` được tạo bởi `LdapQueryBuilder` có thể được dùng với `LdapTemplate`:
+An `LdapQuery` created by `LdapQueryBuilder` can be used with `LdapTemplate`:
 
 ~~~java
 import java.util.List;
@@ -422,10 +422,10 @@ public List<String> searchUids(
 }
 ~~~
 
-Với `LdapClient` (tùy phiên bản Spring LDAP mà ứng dụng dùng), tư duy tương tự: `LdapQuery` mô tả base/scope/filter, rồi client thực thi và ánh xạ kết quả qua API fluent. Không nên sửa filter trực tiếp trong khâu mapping.
+With `LdapClient` (depending on the Spring LDAP version your application uses), the idea is identical: `LdapQuery` describes base/scope/filter, and the client executes and maps results via the fluent API. Do not mutate filters inside the mapping step.
 
 ~~~java
-// Minh họa ý tưởng với LdapClient có API search fluent.
+// Illustrating the idea with LdapClient's fluent search API.
 List<String> uids = ldapClient.search()
     .query(query)
     .map((AttributesMapper<String>) attrs ->
@@ -433,17 +433,17 @@ List<String> uids = ldapClient.search()
     .list();
 ~~~
 
-Khi triển khai thực tế, kiểm tra chính xác phiên bản Spring LDAP và overload mapping đang có; các method fluent có thể thay đổi giữa các phiên bản. Nội dung quan trọng là **query được xây riêng và cùng cơ chế an toàn**, không phải việc chuyển `LdapTemplate` sang `LdapClient` sẽ tự động sửa lỗi injection.
+In real implementations, verify your exact Spring LDAP version and available mapping overloads; fluent methods may vary between versions. The key point is that **the query is built separately with the same safety mechanisms**—switching from `LdapTemplate` to `LdapClient` does not automatically fix injection flaws.
 
-### 8.1. Spring Data LDAP và ODM có vai trò gì?
+### 8.1. Where Do Spring Data LDAP and ODM Fit?
 
-Repository trong Spring Data LDAP sử dụng mapping entity và phương thức truy cập khác với việc truyền raw `LdapQuery` vào template. Hardcoded filter phù hợp với những truy vấn directory chuyên biệt hoặc query phức tạp; ODM/repository phù hợp khi thao tác entry có cấu trúc nhất quán.
+Repositories in Spring Data LDAP use entity mapping and different access methods than passing a raw `LdapQuery` to a template. Hardcoded filters fit specialized directory queries or complex predicates; ODM/repositories fit working with entries that have a consistent object structure.
 
-Một `@Attribute(name = "uid")` trong ODM không làm thay đổi syntax hay matching rule của `uid`. Mọi query vẫn chịu schema/ACL server.
+An `@Attribute(name = "uid")` in ODM does not change the syntax or matching rule of `uid`. Every query remains subject to server schema and ACLs.
 
-## 9. Base DN, scope và filter phải hợp tác đúng
+## 9. Base DN, Scope, and Filter Must Work Together Properly
 
-Giả sử `ContextSource` có cấu hình:
+Suppose `ContextSource` is configured as:
 
 ~~~yaml
 spring:
@@ -452,24 +452,24 @@ spring:
       - ldaps://ldap.example.org:636
     base: dc=example,dc=org
     username: uid=directory-reader,ou=services,dc=example,dc=org
-    # password: cung cấp qua secret manager / environment.
+    # password: provided via secret manager / environment.
 ~~~
 
-Khi query builder đặt `base("ou=people")`, nhiều API Spring LDAP hiểu đây là DN **tương đối** với `dc=example,dc=org`. Không gắn thêm base đầy đủ lần nữa khi API đang xử lý relative DN.
+When the query builder sets `base("ou=people")`, many Spring LDAP APIs interpret this as a DN **relative** to `dc=example,dc=org`. Do not append the full base again when the API expects a relative DN.
 
-| Thành phần | Ví dụ | Lỗi dễ gặp |
+| Component | Example | Common Mistake |
 | --- | --- | --- |
-| `ContextSource.base` | `dc=example,dc=org` | Quên rằng base đã cấu hình |
-| Query base | `ou=people` | Truyền lại `ou=people,dc=example,dc=org` vào chỗ nhận relative DN |
-| Scope | `SearchScope.ONELEVEL` | Bỏ sót user nằm sâu trong OU con |
-| Scope | `SearchScope.SUBTREE` | Chọn base quá cao, tìm quá rộng |
-| Filter | `(&(objectClass=inetOrgPerson)(uid={0}))` | Ghép input vào raw string thay vì bind parameter |
-| Attributes | `"uid", "cn"` | Mapper đọc thêm `mail` nhưng không yêu cầu mail |
-| Count/time limits | `countLimit(50)`, `timeLimit(2000)` | Nghĩ giới hạn output đồng nghĩa toàn bộ tập kết quả |
+| `ContextSource.base` | `dc=example,dc=org` | Forgetting that the base is already configured |
+| Query base | `ou=people` | Passing `ou=people,dc=example,dc=org` again where a relative DN is expected |
+| Scope | `SearchScope.ONELEVEL` | Missing users sitting deeper in child OUs |
+| Scope | `SearchScope.SUBTREE` | Picking too high a base, scanning too broadly |
+| Filter | `(&(objectClass=inetOrgPerson)(uid={0}))` | Concatenating input into a raw string instead of binding parameters |
+| Attributes | `"uid", "cn"` | Mapper reads `mail` too without requesting `mail` |
+| Count/time limits | `countLimit(50)`, `timeLimit(2000)` | Assuming output limits equal the entire result set |
 
-### 9.1. Filter không giúp tìm entry ngoài scope
+### 9.1. A Filter Cannot Find Entries Outside Scope
 
-Ví dụ directory:
+Directory example:
 
 ~~~text
 dc=example,dc=org
@@ -479,114 +479,114 @@ dc=example,dc=org
         └── uid=minh
 ~~~
 
-Nếu base là `ou=people` và scope `ONELEVEL`, filter `(uid=minh)` không thể tìm entry dưới `ou=engineering`, dù filter rất chính xác. Chọn `SUBTREE` nếu nghiệp vụ cần bao phủ OU con.
+If base is `ou=people` and scope is `ONELEVEL`, the filter `(uid=minh)` cannot find the entry under `ou=engineering`, even though the filter itself is exact. Choose `SUBTREE` if business logic needs to cover child OUs.
 
-### 9.2. Hardcoded filter không bảo đảm truy vấn nhanh
+### 9.2. A Hardcoded Filter Does Not Guarantee Fast Queries
 
-Filter như:
+A filter like:
 
 ~~~ldap
 (cn=*a*)
 ~~~
 
-có thể có số lượng match rất lớn hoặc chi phí cao. Query builder không tự thêm chỉ mục, không tự đặt giới hạn độ dài prefix và không biết tốc độ backend. Khi dùng hardcoded filter:
+can have a huge match count or high evaluation cost. The query builder does not add indexes, enforce prefix length limits, or know backend speed. When using hardcoded filters:
 
-- Chọn base và scope nhỏ nhất đáp ứng yêu cầu nghiệp vụ.
-- Ưu tiên equality trên identifier đáng tin cậy khi muốn tìm một người.
-- Xem schema có `EQUALITY`/`SUBSTR` rule phù hợp không.
-- Xác định indexing thực tế của LDAP server.
-- Giới hạn số thuộc tính và kết quả; nếu cần paging, phải dùng cơ chế server/client phù hợp.
-- Đo latency, lỗi giới hạn, tài nguyên server và tải đồng thời.
+- Choose the smallest base and scope that satisfy business requirements.
+- Prefer equality on reliable identifiers when looking up a single person.
+- Check whether the schema defines suitable `EQUALITY`/`SUBSTR` rules.
+- Verify actual LDAP server indexing.
+- Limit returned attributes and result counts; if paging is needed, use appropriate server/client mechanisms.
+- Measure latency, limit errors, server resources, and concurrent load.
 
-**Đừng khẳng định wildcard ở đầu luôn full scan**: nhiều LDAP backend hỗ trợ substring index. Ngược lại, có index cũng không bảo đảm một filter rất rộng sẽ nhanh.
+**Do not assume leading wildcards always trigger a full scan**: many LDAP backends support substring indexes. Conversely, having an index does not guarantee an overly broad filter will be fast.
 
-## 10. Bảo mật: “filter tin cậy” nghĩa là gì?
+## 10. Security: What Does "Trusted Filter" Mean?
 
-Một filter raw nên được xem như **đoạn truy vấn có đặc quyền cấu trúc**. Nó được quyền quyết định attribute nào được hỏi, dùng AND/OR ra sao, có phủ định hay wildcard nào.
+A raw filter should be treated as a **structurally privileged query fragment**. It gets to decide which attributes are queried, how AND/OR are combined, and what negations or wildcards apply.
 
-### 10.1. Phân loại nguồn filter
+### 10.1. Classifying Filter Sources
 
-| Nguồn | Có nên đưa thẳng vào `filter(String)`? | Lý do |
+| Source | Pass Directly to `filter(String)`? | Reason |
 | --- | --- | --- |
-| Hằng Java do đội phát triển review | Có thể, khi cú pháp đã kiểm tra | Ứng dụng kiểm soát toàn bộ cấu trúc |
-| Cấu hình version-controlled có review | Có thể, với kiểm thử và quyền sửa nghiêm ngặt | Dễ thay đổi, cần bảo vệ cấu hình |
-| Bộ mẫu cố định được chọn bằng enum | Có thể, nếu mỗi mẫu là constant an toàn | Người dùng chỉ chọn mẫu, không sửa cú pháp |
-| Username/email từ HTTP request | **Không** | Chứa ký tự đặc biệt, phải được encode như value |
-| Text từ search box/autocomplete | **Không** | Có thể tạo wildcard hoặc cấu trúc ngoài dự định |
-| LDAP filter hoàn chỉnh được gửi qua REST API | **Không mặc định** | Có thể vượt qua ràng buộc nghiệp vụ, gây injection |
-| Cấu hình có thể sửa bởi tenant chưa được tin cậy | **Không mặc định** | Ranh giới tenant/ACL không thể chỉ dựa vào string |
+| Java constant reviewed by dev team | Yes, once syntax is verified | Application controls the entire structure |
+| Version-controlled config with review | Yes, with tests and strict edit permissions | Easy to change; configuration must be protected |
+| Fixed template set selected by enum | Yes, if each template is a safe constant | Users only pick a template, never edit syntax |
+| Username/email from HTTP request | **No** | Contains special characters; must be encoded as a value |
+| Text from search box/autocomplete | **No** | Could introduce wildcards or unintended structure |
+| Complete LDAP filter sent via REST API | **No by default** | Can bypass business rules and cause injection |
+| Config editable by untrusted tenant | **No by default** | Tenant/ACL boundaries cannot rely solely on strings |
 
-Nếu API cần “advanced search”, nên nhận một **cấu trúc điều kiện giới hạn** (field, operator, value), whitelist thuộc tính/operation, rồi tự tạo `Filter` hoặc dùng template cố định. Không expose raw LDAP filter cho mọi client.
+If an API needs "advanced search", accept a **constrained condition structure** (field, operator, value), allowlist attributes and operations, and build `Filter` objects yourself or use fixed templates. Never expose raw LDAP filters to arbitrary clients.
 
-### 10.2. Không nhầm filter escaping với quyền truy cập
+### 10.2. Do Not Confuse Filter Escaping with Access Control
 
-Giả sử `username` đã được encode đúng nhưng filter cố định chọn toàn bộ directory và tài khoản bind có quyền đọc quá rộng. Truy vấn vẫn có thể trả dữ liệu không phù hợp nghiệp vụ.
+Suppose `username` is properly encoded, yet the fixed filter selects the entire directory and the bind account has overly broad read permissions. The query can still return data inappropriate for the business context.
 
-An toàn gồm nhiều lớp:
+Safety comprises multiple layers:
 
-1. **Cấu trúc truy vấn** được ứng dụng kiểm soát.
-2. **Value** được encode theo RFC 4515.
-3. **DN và base** được tạo/kiểm tra theo cú pháp DN.
-4. **ACL** giới hạn quyền của tài khoản `ContextSource`.
-5. **Authorization** của ứng dụng quyết định ai được gọi chức năng.
-6. **TLS**, giới hạn tài nguyên và logging bảo vệ vận hành.
+1. **Query structure** controlled by the application.
+2. **Values** encoded per RFC 4515.
+3. **DNs and bases** constructed/validated per DN syntax.
+4. **ACLs** restricting permissions of the `ContextSource` account.
+5. **Application authorization** deciding who may invoke the feature.
+6. **TLS**, resource limits, and operational logging protection.
 
-**Không coi “không có injection” là đủ để truy vấn được quyền truy cập mọi attribute.**
+**Never treat "no injection" as sufficient authorization to access every attribute.**
 
-### 10.3. Filter dùng cho authentication cần đặc biệt thận trọng
+### 10.3. Filters Used for Authentication Require Extra Care
 
-Nếu filter phục vụ tìm DN để bind authentication, không dùng một hardcoded filter quá rộng như `(cn=*)` rồi chọn entry đầu tiên. Filter phải xác định đúng danh tính cần kiểm tra và trả về **một entry duy nhất** theo chính sách directory.
+If a filter looks up a DN for bind authentication, never use an overly broad hardcoded filter like `(cn=*)` and pick the first entry. The filter must identify the exact account being verified and return **a single unique entry** per directory policy.
 
-Việc tìm thấy entry bằng search **không** chứng minh mật khẩu đúng. Spring Security LDAP nên chịu trách nhiệm chuyển kết quả bind thành `Authentication`, ánh xạ authorities và bảo vệ endpoint.
+Finding an entry via search does **not** prove the password is valid. Spring Security LDAP should handle converting bind success into an `Authentication`, mapping authorities, and securing endpoints.
 
-### 10.4. Không log secrets hoặc truy vấn chứa dữ liệu nhạy cảm
+### 10.4. Do Not Log Secrets or Queries Containing Sensitive Data
 
-Không ghi mật khẩu, `userPassword`, credentials của service account hoặc toàn bộ JNDI environment vào log. Với truy vấn theo email/DN, filter có thể chứa thông tin định danh; chỉ log ở mức cần thiết và theo chính sách dữ liệu. Để quan sát hiệu năng, ưu tiên log mẫu truy vấn/loại operation, thời gian, số kết quả và mã lỗi thay vì luôn ghi nguyên giá trị.
+Never log passwords, `userPassword`, service account credentials, or the full JNDI environment. For email/DN lookups, filters may contain identifying information; log only as needed and per data policy. For performance observability, prefer logging query templates/operation types, duration, result count, and error codes instead of always logging raw values.
 
-## 11. Một số trường hợp dễ sai khi dùng hardcoded filter
+## 11. Common Mistakes When Using Hardcoded Filters
 
-### 11.1. Không dùng “SQL escaping” cho LDAP
+### 11.1. Do Not Use "SQL Escaping" for LDAP
 
 ~~~java
-// Sai tư duy: giá trị được quote như SQL không đồng nghĩa an toàn LDAP.
+// Wrong mindset: quoting like SQL does not make LDAP safe.
 String filter = "(uid='" + username + "')";
 ~~~
 
-LDAP filter không dùng cơ chế SQL parameters hay SQL quotes. Dấu nháy đơn trong LDAP assertion value không phải biện pháp escape những dấu như `*`, `(`, `)`, `\`. Dùng overload `filter(format, params)` hoặc các lớp `Filter`.
+LDAP filters do not use SQL parameter quoting or SQL quotes. Single quotes inside an LDAP assertion value do not escape characters like `*`, `(`, `)`, or `\`. Use the `filter(format, params)` overload or `Filter` classes.
 
-### 11.2. Không dùng DN escaping cho filter
+### 11.2. Do Not Use DN Escaping for Filters
 
 ~~~text
-DN có giá trị chứa dấu phẩy:
+DN with a value containing a comma:
 cn=Nguyen\, Lan,ou=people,dc=example,dc=org
 
-LDAP filter tìm giá trị cn:
+LDAP filter searching for cn value:
 (cn=Nguyen, Lan)
 ~~~
 
-DN escape giải quyết ranh giới RDN; filter escape giải quyết ký tự cú pháp trong assertion value. Khi mã hóa đầu vào filter, dùng API của Spring LDAP; không tự sửa chuỗi DN rồi bỏ vào filter mà không hiểu mục đích.
+DN escaping handles RDN boundaries; filter escaping handles syntax characters inside assertion values. When encoding filter inputs, use Spring LDAP's APIs; never mangle DN strings and drop them into a filter without understanding their purpose.
 
-### 11.3. Không thêm wildcard để “sửa” mọi truy vấn
+### 11.3. Do Not Add Wildcards to "Fix" Every Query
 
-Một người dùng nhập `lan` và muốn tìm UID chính xác. Nếu ứng dụng biến nó thành `(uid=*lan*)`, kết quả có thể bao gồm nhiều username và tạo tập ứng viên lớn. `(uid=lan)` phù hợp hơn khi nghiệp vụ yêu cầu equality.
+A user enters `lan` wanting an exact UID lookup. If the application turns it into `(uid=*lan*)`, results may include many usernames and create a huge candidate set. `(uid=lan)` is right when business logic calls for equality.
 
-### 11.4. Không ghép filter của hai nguồn raw
+### 11.4. Do Not Concatenate Filters from Two Raw Sources
 
 ~~~java
 String filter = "(&" + configFilter + userFilter + ")";
 ~~~
 
-Mẫu này khó kiểm soát khi `userFilter` đến từ request hoặc `configFilter` có cú pháp lỗi. Dùng `AndFilter` với mỗi thành phần được xác định nguồn tin cậy và encode value; hoặc một mẫu `filter(format, params)` đã kiểm soát hoàn toàn.
+This pattern is hard to control when `userFilter` comes from a request or `configFilter` has syntax errors. Use `AndFilter` with each component coming from a trusted source and encoded values, or a fully controlled `filter(format, params)` template.
 
-### 11.5. Không bỏ qua điều kiện không hỗ trợ trong schema
+### 11.5. Do Not Ignore Unsupported Schema Conditions
 
-Một filter có thể đúng RFC 4515 nhưng không cho kết quả mong muốn nếu attribute type không hỗ trợ equality/substring matching rule phù hợp. Tên attribute LDAP không phân biệt hoa/thường, nhưng **giá trị** có case-sensitive hay không do schema và matching rule quyết định.
+A filter can be valid RFC 4515 syntax yet fail to produce expected results if the attribute type lacks an appropriate equality/substring matching rule. LDAP attribute names are case-insensitive, but whether **values** are case-sensitive depends on schema and matching rules.
 
-## 12. Mẫu ứng dụng thực tế: tìm nhân viên theo nhiều tiêu chí
+## 12. Real-World Application Pattern: Multi-Criteria Employee Search
 
-Giả sử REST API cho phép tra cứu nhân viên theo **một trong hai khóa**: UID hoặc email. Hệ thống muốn giới hạn kết quả thuộc `inetOrgPerson` và chỉ đọc `uid`, `cn`, `mail`.
+Suppose a REST API allows looking up employees by **either of two keys**: UID or email. The system wants to restrict results to `inetOrgPerson` and read only `uid`, `cn`, and `mail`.
 
-### 12.1. Service dùng parameterized hardcoded filter
+### 12.1. Service Using a Parameterized Hardcoded Filter
 
 ~~~java
 import java.util.List;
@@ -619,7 +619,7 @@ public class EmployeeDirectorySearchService {
         if (uid == null || uid.isBlank()
                 || email == null || email.isBlank()) {
             throw new IllegalArgumentException(
-                "UID và email phải có giá trị"
+                "UID and email must have values"
             );
         }
 
@@ -651,7 +651,7 @@ public class EmployeeDirectorySearchService {
         Attribute a = attrs.get(name);
         if (a == null || a.size() == 0) {
             throw new IllegalArgumentException(
-                "LDAP entry thiếu thuộc tính " + name
+                "LDAP entry is missing attribute " + name
             );
         }
         return (String) a.get();
@@ -666,18 +666,18 @@ public class EmployeeDirectorySearchService {
 }
 ~~~
 
-Ví dụ này có các giới hạn được nêu rõ:
+This example explicitly states its boundaries:
 
-- Filter cấu trúc do ứng dụng quản lý; `uid` và `email` được encode như các giá trị.
-- Chỉ cần thông tin hiển thị; method trả danh sách, **không tự giả định UID/email duy nhất toàn directory**.
-- Code chặn tham số rỗng để tránh truy vấn không có ý nghĩa; API thực có thể thiết kế tìm bằng một trường hoặc hai trường theo hợp đồng khác.
-- `SearchScope.SUBTREE` bao phủ các OU con dưới `ou=people`, miễn tài khoản dịch vụ có quyền.
-- `countLimit` và `timeLimit` là hàng rào quản lý tải, không thay thế schema/index hay một SLA đã được đo.
-- Các thuộc tính `uid`, `cn` và `mail` được giả định là string. Với binary/multivalued attributes, phải kiểm tra kiểu theo schema trước khi map.
+- Filter structure is managed by the application; `uid` and `email` are encoded as values.
+- Only display fields are needed; the method returns a list and **does not assume UID/email are directory-wide unique**.
+- The code rejects blank parameters to avoid meaningless queries; real APIs may search by one field or two under a different contract.
+- `SearchScope.SUBTREE` covers child OUs under `ou=people`, provided the service account has permissions.
+- `countLimit` and `timeLimit` are load guardrails, not substitutes for schema/indexes or a measured SLA.
+- Attributes `uid`, `cn`, and `mail` are assumed to be strings. For binary/multi-valued attributes, verify types against the schema before mapping.
 
-### 12.2. Kịch bản filter bị tấn công
+### 12.2. Adversarial Filter Test Cases
 
-Hãy thử các giá trị trong test:
+Try these values in tests:
 
 ~~~text
 lan
@@ -689,33 +689,33 @@ Lan Nguyen
 Nguyễn Lan
 ~~~
 
-Với overload `filter(format, params)` hoặc các lớp `EqualsFilter`, những giá trị đó phải được xử lý như **dữ liệu literal** trong equality assertion, không biến thành tên attribute, wildcard hay nhánh logic mới. Kiểm tra filter được encode là một phần; để xác nhận server trả đúng entry, vẫn cần LDAP integration test.
+With `filter(format, params)` or `EqualsFilter`, these values must be handled as **literal data** inside equality assertions, never turning into attribute names, wildcards, or new logic branches. Checking encoded filter strings is one part; verifying the server returns the right entries still requires LDAP integration tests.
 
-### 12.3. Nếu cần hardcoded cấu hình và trường động khác nhau
+### 12.3. When Combining Hardcoded Config with Different Dynamic Fields
 
-Ví dụ một filter nền cố định:
+Example of a fixed base filter:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(mail=*))
 ~~~
 
-Có thể dùng `HardcodedFilter` ghép với `EqualsFilter("uid", uid)` bằng `AndFilter`. Cách này phù hợp nếu filter nền được cấu hình riêng và đã được kiểm duyệt. Chỉ dùng một query builder `filter(Filter)` để tránh trộn `filter` và `where`.
+You can combine a `HardcodedFilter` with `EqualsFilter("uid", uid)` using `AndFilter`. This fits well when the base filter comes from reviewed configuration. Use a single `filter(Filter)` call on the query builder to avoid mixing `filter` and `where`.
 
-## 13. Kiểm thử và chẩn đoán
+## 13. Testing and Diagnostics
 
-### 13.1. Unit test điều kiện query
+### 13.1. Unit Testing Query Conditions
 
-Dùng unit test để xác minh:
+Use unit tests to verify:
 
-1. Filter hằng được giữ nguyên, cú pháp dấu ngoặc khớp và không vô tình có input động.
-2. Với `filter(format, params)`, username `lan*` tạo **literal `*` đã được escape**.
-3. Các ký tự `(`, `)`, `\` và Unicode không thể tạo nhánh filter mới ngoài ý định.
-4. Không được trộn `filter(...)` với `where(...)`; kỳ vọng `IllegalStateException` theo contract.
-5. Cấu hình base/scope/attributes/countLimit/timeLimit được đặt trước filter.
-6. Mapper xử lý attribute bắt buộc/vắng mặt và giá trị có kiểu không mong đợi.
-7. Bộ lọc chọn từ enum/whitelist không cho phép client gửi raw filter.
+1. Constant filters remain verbatim, parentheses match, and no dynamic input leaks in.
+2. With `filter(format, params)`, username `lan*` produces an **escaped literal `*`**.
+3. `(`, `)`, `\`, and Unicode characters cannot create unintended filter branches.
+4. `filter(...)` is never mixed with `where(...)`; expect `IllegalStateException` per contract.
+5. `base/scope/attributes/countLimit/timeLimit` are configured before the filter.
+6. The mapper handles required/missing attributes and unexpected value types.
+7. Enum/allowlist-based filter selection does not allow clients to pass raw filters.
 
-Ví dụ minh họa kiểm tra output của query:
+Illustrative example checking query output:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -728,92 +728,92 @@ String encoded = query.filter().encode();
 
 if (!"(uid=lan\\2a)".equalsIgnoreCase(encoded)) {
     throw new AssertionError(
-        "Input '*' phải là literal trong equality filter"
+        "Input '*' must be literal in an equality filter"
     );
 }
 ~~~
 
-Đây là kiểm tra **cú pháp filter được sinh ra** (hex có thể viết hoa/thường); nó không xác minh schema hoặc kết quả search trên LDAP server. Với test production, dùng assertion framework phù hợp và tránh phụ thuộc vào định dạng không có cam kết canonical nếu so sánh biểu diễn dài/phức tạp.
+This checks **the generated filter syntax** (hex may be uppercase or lowercase); it does not verify schema or search results on an LDAP server. In production tests, use a proper assertion framework and avoid brittle canonical formatting dependencies when comparing long/complex expressions.
 
-### 13.2. Integration test với LDAP server
+### 13.2. Integration Testing Against an LDAP Server
 
-Chuẩn bị LDAP test server (embedded hoặc môi trường cô lập) chứa entry đúng schema, với tài khoản bind có quyền phù hợp.
+Set up a test LDAP server (embedded or isolated environment) containing schema-compliant entries and a bind account with appropriate permissions.
 
-| Tình huống | Cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Filter cố định hợp lệ | Truy vấn trả đúng tập entry trong base/scope |
-| Filter cố định sai dấu ngoặc | Truy vấn báo lỗi phù hợp, không bị nuốt |
-| Attribute chưa có trong schema | Không mặc định coi filter hợp lệ về cú pháp là khớp dữ liệu |
-| Input có dấu `*` literal | Không trở thành substring |
-| Input có dấu ngoặc/backslash | Không thay cấu trúc filter |
-| OR hai trường | Không có hành vi chọn một entry tùy ý |
-| Scope ONELEVEL vs SUBTREE | OU lồng nhau được/bị loại đúng kỳ vọng |
-| Account với ACL đọc hạn chế | Filter không vượt qua ràng buộc ACL |
-| Index substring/equality khác nhau | Đo chi phí và độ trễ trên directory đại diện |
-| Size/time limits | Không coi tập kết quả bị giới hạn là danh sách đầy đủ |
-| TLS/bind thất bại | Lỗi được phân loại, không báo “không có người dùng” |
+| Valid fixed filter | Query returns the right entry set within base/scope |
+| Fixed filter with mismatched parentheses | Query reports an error properly, not swallowed |
+| Attribute missing from schema | Do not assume a syntactically valid filter matches data |
+| Input containing literal `*` | Does not become a substring search |
+| Input containing parens/backslash | Does not alter filter structure |
+| Two-field OR | Never picks an arbitrary entry blindly |
+| `ONELEVEL` vs `SUBTREE` scope | Nested OUs included/excluded as expected |
+| Account with restricted read ACLs | Filter cannot bypass ACL constraints |
+| Different substring/equality indexes | Measure cost and latency on a representative directory |
+| Size/time limits | Do not treat a truncated result set as the full list |
+| TLS/bind failure | Errors classified properly, not reported as "user not found" |
 
-**Không coi unit test filter đủ để kết luận ứng dụng an toàn.** Filter có thể được encode đúng nhưng query vẫn có scope quá rộng, quyền bind quá lớn hoặc nghiệp vụ cấp quyền dựa trên kết quả chưa xác thực.
+**Never treat filter unit tests alone as proof that an application is secure.** A filter may encode properly while the query still has an overly broad scope, excessive bind privileges, or authorization flaws relying on unverified results.
 
-### 13.3. Tình huống lỗi cần phân biệt
+### 13.3. Error Scenarios to Distinguish
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible Cause | Resolution |
 | --- | --- | --- |
-| `IllegalStateException` khi xây query | Trộn `filter(...)` và `where(...)` hoặc khai báo lại filter | Chọn một cách xác định filter |
-| Filter không hợp lệ | Chuỗi hardcoded sai RFC 4515 | Review cú pháp, test trước khi đưa cấu hình vào production |
-| Query trả nhiều người | Filter OR/substrings quá rộng | Tăng độ chọn lọc; đừng chọn entry đầu tiên nếu cần danh tính |
-| Query trả rỗng | Base/scope/filter/schema/ACL hoặc dữ liệu | Kiểm tra từng yếu tố, không đoán từ một danh sách rỗng |
-| `NameNotFoundException` hoặc lỗi DN | Base DN hoặc relative DN sai | Kiểm tra `ContextSource.base` và DN |
-| Timeout/mất kết nối | Server quá tải, mạng, TLS, DNS hoặc pool | Phân loại lỗi vận hành, giới hạn retry có kiểm soát |
-| `AuthenticationException` khi bind | Credentials hoặc chính sách server | Xử lý xác thực qua cơ chế phù hợp |
-| Lỗi schema/permission | Attribute bị hạn chế, matching rule không áp dụng | Kiểm tra schema và ACL, không thay filter bằng wildcard rộng |
+| `IllegalStateException` when building query | Mixing `filter(...)` and `where(...)` or re-declaring the filter | Pick one way to specify the filter |
+| Invalid filter | Hardcoded string violates RFC 4515 | Review syntax, test before deploying config to production |
+| Query returns multiple people | Overly broad OR/substring filter | Increase selectivity; never pick the first entry for identity |
+| Query returns empty | Base/scope/filter/schema/ACLs or data | Check each factor individually; do not guess from an empty list |
+| `NameNotFoundException` or DN error | Wrong base DN or relative DN | Inspect `ContextSource.base` and DN |
+| Timeout/connection loss | Overloaded server, network, TLS, DNS, or pool | Classify operational errors, bound retries cleanly |
+| `AuthenticationException` on bind | Invalid credentials or server policy | Handle authentication through proper mechanisms |
+| Schema/permission error | Restricted attribute or inapplicable matching rule | Check schema and ACLs; never swap filters for broad wildcards |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `filter(String hardcodedFilter)` làm gì với các ký tự đặc biệt bên trong chuỗi?
-2. Vì sao `filter("(uid=" + userInput + ")")` không an toàn?
-3. Nếu `userInput = "lan*"`, làm sao tìm **literal** `lan*` chứ không phải prefix `lan`?
-4. Sự khác biệt giữa `filter("(uid={0})", userInput)` và `filter("(uid={0})")` là gì?
-5. Khi nào `filter(Filter filter)` phù hợp hơn `filter(String)`?
-6. `HardcodedFilter` có tự validate và escape input động không?
-7. Vì sao không thể tiếp tục `where(...)` sau khi đã gọi `filter(...)` trên cùng builder?
-8. Tại sao phải đặt `base(...)`, `attributes(...)`, `countLimit(...)` trước khi xác định filter?
-9. Với filter `(&(objectClass=inetOrgPerson)(mail=*)(!(uid=svc*)))`, entry nào có thể khớp?
-10. Cùng filter nhưng search base `ou=people` và `ou=groups` khác gì nhau?
-11. Đã dùng parameterized filter an toàn thì còn cần ACL/TLS/authorization không?
-12. Khi có cả username và email, vì sao filter OR có thể trả hơn một entry?
-13. Tại sao `(cn=*)` là presence, còn `(cn=*Lan*)` là substring?
-14. Nếu filter được giữ trong một tệp cấu hình được deploy cùng ứng dụng, ai phải có quyền chỉnh sửa tệp đó?
-15. Làm sao biết một filter hiệu năng thấp do hardcoded string, do schema/index, hay do phạm vi tìm kiếm?
+1. What does `filter(String hardcodedFilter)` do with special characters inside the string?
+2. Why is `filter("(uid=" + userInput + ")")` unsafe?
+3. If `userInput = "lan*"`, how do you search for **literal** `lan*` instead of prefix `lan`?
+4. What is the difference between `filter("(uid={0})", userInput)` and `filter("(uid={0})")`?
+5. When is `filter(Filter filter)` preferable to `filter(String)`?
+6. Does `HardcodedFilter` automatically validate and escape dynamic input?
+7. Why cannot you chain `where(...)` after calling `filter(...)` on the same builder?
+8. Why must `base(...)`, `attributes(...)`, and `countLimit(...)` be set before specifying the filter?
+9. With filter `(&(objectClass=inetOrgPerson)(mail=*)(!(uid=svc*)))`, which entries can match?
+10. With the same filter, how do search bases `ou=people` and `ou=groups` differ?
+11. If a safe parameterized filter is already used, are ACLs/TLS/authorization still needed?
+12. When both username and email are supplied, why can an OR filter return more than one entry?
+13. Why is `(cn=*)` presence while `(cn=*Lan*)` is substring?
+14. If a filter is stored in a configuration file deployed with the app, who should have permission to edit that file?
+15. How can you tell whether slow filter performance comes from a hardcoded string, schema/indexes, or search scope?
 
-**Gợi ý đáp án:** (1) Giữ nguyên, không escape/validate; (2) input có thể làm thay đổi cấu trúc hoặc wildcard; (3) overload tham số hoặc `EqualsFilter`; (4) trường hợp thứ nhất encode dữ liệu và chèn vào placeholder, trường hợp thứ hai chỉ là một chuỗi raw chứa literal `{0}`; (5) cần ghép điều kiện có cấu trúc; (6) không; (7) builder chỉ nhận một cách xác định filter; (8) cấu hình tìm kiếm được thiết kế trước khi thiết lập filter; (9) inetOrgPerson có mail, uid không bắt đầu svc theo rule; (10) khác phạm vi cây; (11) có; (12) điều kiện có thể khớp hai entry riêng; (13) ký hiệu `*` đơn độc vs các fragment; (14) người quản trị/đội phát triển có quyền kiểm soát cấu hình; (15) đo thực tế, xem base/scope/schema/index/ACL và log server.
+**Suggested Answers:** (1) Keeps it verbatim without escaping or validation; (2) input can alter structure or introduce wildcards; (3) parameterized overload or `EqualsFilter`; (4) the first encodes data and inserts it at the placeholder, while the second is just a raw string containing literal `{0}`; (5) when composing structured conditions; (6) no; (7) the builder accepts only one filter-definition strategy; (8) search configuration must be established before finalizing the filter; (9) `inetOrgPerson` entries with `mail` whose `uid` does not start with `svc` per rule; (10) different tree scopes; (11) yes; (12) conditions may match two separate entries; (13) standalone `*` vs. fragments; (14) administrators/developers authorized to control configuration; (15) measure in practice, inspect base/scope/schema/indexes/ACLs and server logs.
 
-## 15. Checklist sử dụng trong dự án
+## 15. Project Usage Checklist
 
-- [ ] Filter hardcoded **không chứa** dữ liệu raw từ request hoặc nguồn không tin cậy.
-- [ ] Nếu có giá trị động, dùng `filter(format, params)`, `where(...).is(...)` hoặc các lớp `Filter` phù hợp.
-- [ ] Không dùng `HardcodedFilter` cho input không tin cậy.
-- [ ] Không trộn `filter(...)` với `where(...)` trong cùng query builder.
-- [ ] Đặt base, scope, returning attributes, count/time limit **trước** filter.
-- [ ] Phân biệt LDAP filter escaping với DN escaping.
-- [ ] Kiểm tra cấu trúc `&`/`|`/`!` và matching rule của schema.
-- [ ] Kiểm tra search base tương đối với `ContextSource.base`.
-- [ ] Hạn chế filter rộng, nhiều wildcard và số nhánh OR không kiểm soát.
-- [ ] Dùng LDAPS/StartTLS với xác minh chứng chỉ, không ghi credentials vào log.
-- [ ] Tài khoản bind có ACL tối thiểu; authorization của ứng dụng được kiểm tra riêng.
-- [ ] Unit test input có ký tự đặc biệt và integration test với directory có schema thực tế.
-- [ ] Đo hiệu năng thực tế trước khi quyết định thay đổi chỉ mục/pooling.
-- [ ] Nếu cấu hình cho phép sửa filter, phải có quyền truy cập, review và quy trình rollback rõ ràng.
+- [ ] Hardcoded filters **contain no** raw data from requests or untrusted sources.
+- [ ] For dynamic values, use `filter(format, params)`, `where(...).is(...)`, or appropriate `Filter` classes.
+- [ ] Never use `HardcodedFilter` with untrusted input.
+- [ ] Never mix `filter(...)` and `where(...)` on the same query builder.
+- [ ] Set base, scope, returning attributes, and count/time limits **before** the filter.
+- [ ] Distinguish LDAP filter escaping from DN escaping.
+- [ ] Verify `&`/`|`/`!` structure and schema matching rules.
+- [ ] Verify search base relative to `ContextSource.base`.
+- [ ] Avoid broad filters, excessive wildcards, and uncontrolled OR branches.
+- [ ] Use LDAPS/StartTLS with certificate verification, and never log credentials.
+- [ ] Bind account has least-privilege ACLs; application authorization is checked separately.
+- [ ] Unit test special-character inputs and integration test against a directory with a real schema.
+- [ ] Measure real performance before deciding to change indexes or pooling.
+- [ ] If config allows editing filters, enforce strict access control, reviews, and clear rollback procedures.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**`LdapQueryBuilder.filter(String)` là lối thoát hữu ích khi bạn đã có một LDAP filter hoàn chỉnh, cố định và được kiểm soát.** Đổi lại, API này **không escape và không validate** chuỗi, nên tuyệt đối không chuyển thẳng input người dùng thành filter.
+**`LdapQueryBuilder.filter(String)` is a useful escape hatch when you already have a complete, fixed, and controlled LDAP filter.** In return, this API **neither escapes nor validates** the string, so never turn raw user input directly into a filter.
 
-Khi muốn giữ cấu trúc filter nhưng truyền giá trị động, dùng **`filter(String format, Object... params)`**, vốn áp dụng `LdapEncoder.filterEncode` cho tham số; hoặc dùng **`filter(Filter)`** với `AndFilter`, `OrFilter`, `EqualsFilter` và một phần hardcoded tin cậy khi cần. `filter(...)` và `where(...)` là **hai cách thay thế nhau**, không kết hợp trên cùng query.
+When you want to keep a fixed filter structure while supplying dynamic values, use **`filter(String format, Object... params)`**, which applies `LdapEncoder.filterEncode` to parameters; or use **`filter(Filter)`** with `AndFilter`, `OrFilter`, `EqualsFilter`, and a trusted hardcoded fragment when needed. `filter(...)` and `where(...)` are **two mutually exclusive alternatives**, never combined on the same query.
 
-Trong **Spring LDAP**, một filter đúng phải đi cùng search base/scope, schema/matching rule, ACL, TLS và việc xử lý lỗi/giới hạn. Chỉ khi các lớp đó phối hợp đúng, bạn mới có một truy vấn an toàn, chính xác và có thể vận hành được.
+In **Spring LDAP**, a proper filter must work alongside search base/scope, schema/matching rules, ACLs, TLS, and error/limit handling. Only when all those layers coordinate properly do you get a secure, accurate, and production-ready query.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Advanced LDAP Queries: Hardcoded Filters](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)
 - [Spring LDAP Javadoc — LdapQueryBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html)

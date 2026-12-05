@@ -1,12 +1,12 @@
-# Vì sao package phẳng làm boundary khó nhìn?
+# Why Flat Packages Make Boundaries Hard to See
 
-Một ứng dụng Spring Boot có thể biên dịch và chạy tốt dù hàng trăm lớp nằm trong một package hoặc được chia theo các tầng kỹ thuật như `controller`, `service`, `repository`. Cách sắp xếp này giúp tìm một loại lớp quen thuộc, nhưng thường không cho biết năng lực nghiệp vụ nào sở hữu lớp đó, API nào được phép dùng từ bên ngoài và phần triển khai nào cần được giữ kín.
+A Spring Boot application can compile and run fine even when hundreds of classes reside in a single package or are split by technical layers such as `controller`, `service`, and `repository`. This arrangement makes it easy to find a familiar type of class, yet it usually does not reveal which business capability owns that class, which APIs are allowed to be used externally, and which implementation parts should stay hidden.
 
-Đây là vấn đề của ranh giới kiến trúc. Spring Modulith nhận diện application module từ cấu trúc package và kiểm tra quan hệ phụ thuộc giữa chúng. Vì vậy, cách tổ chức package ảnh hưởng trực tiếp đến việc mô hình mô-đun có phản ánh đúng nghiệp vụ hay không. Với modular monolith, tổ chức theo năng lực nghiệp vụ thường giúp nhìn thấy boundary rõ hơn tổ chức toàn bộ ứng dụng theo tầng kỹ thuật.
+This is a question of architectural boundaries. Spring Modulith identifies application modules from the package structure and verifies the dependency relationships between them. Therefore, how packages are organized directly affects whether the module model accurately reflects the business domain. For a modular monolith, organizing by business capability generally makes boundaries easier to see than organizing the entire application by technical layer.
 
-## 1. Package phẳng che khuất quyền sở hữu nghiệp vụ
+## 1. Flat packages obscure business ownership
 
-Hãy hình dung ứng dụng bán hàng có các năng lực `order`, `inventory` và `customer`. Khi tất cả lớp nằm trong cùng một package, cấu trúc có thể trông như sau:
+Imagine a sales application with `order`, `inventory`, and `customer` capabilities. When all classes live in the same package, the structure might look like this:
 
 ```text
 com.acme.shop
@@ -22,20 +22,20 @@ com.acme.shop
 └── CustomerRepository.java
 ```
 
-Nhìn tên lớp, người đọc có thể đoán một phần trách nhiệm, nhưng package không thể hiện rõ ba nhóm nghiệp vụ. Khi cần thay đổi quy tắc tạo đơn hàng, nhà phát triển phải lần theo tên lớp và các lời gọi để tìm tất cả thành phần liên quan. Khi cần đánh giá một phụ thuộc, cấu trúc cũng không cho biết `OrderService` đang sử dụng một API được công bố của `inventory` hay đang truy cập thẳng vào chi tiết lưu trữ của nó.
+Looking at the class names, a reader can guess part of their responsibilities, but the package does not clearly represent the three business groups. When order-creation rules need to change, developers have to trace class names and call sites to find all related components. When evaluating a dependency, the structure also does not tell whether `OrderService` is using a published API of `inventory` or directly accessing its persistence details.
 
-Package phẳng thường dẫn đến một số hệ quả:
+Flat packages often lead to several consequences:
 
-- **Khó xác định chủ sở hữu:** một lớp thuộc nghiệp vụ nào phải được suy ra từ tên, nội dung hoặc lịch sử dự án.
-- **API dễ bị mở rộng vô tình:** các lớp nghiệp vụ và lớp triển khai nằm cạnh nhau, nên ranh giới giữa hợp đồng và chi tiết nội bộ không rõ.
-- **Phụ thuộc khó kiểm soát:** code của một năng lực có thể gọi bất kỳ lớp nào khác mà không có cấu trúc package giúp cảnh báo.
-- **Thay đổi khó khoanh vùng:** một thay đổi nghiệp vụ thường kéo theo chỉnh sửa ở nhiều vị trí phân tán.
+- **Hard to determine ownership:** which business capability owns a class has to be inferred from its name, contents, or project history.
+- **APIs easily expand unintentionally:** business classes and implementation classes sit side by side, blurring the line between contract and internal detail.
+- **Dependencies are difficult to control:** code in one capability can call any other class without a package structure to signal a warning.
+- **Changes are hard to isolate:** a business change often entails edits across many scattered locations.
 
-Vấn đề không nằm ở số lượng package ít hay nhiều. Vấn đề là cấu trúc không cho thấy mỗi năng lực nghiệp vụ sở hữu những gì và cho phép phần còn lại của ứng dụng sử dụng những gì.
+The problem is not whether there are few or many packages. The problem is that the structure does not show what each business capability owns and what it allows the rest of the application to use.
 
-## 2. Chia package theo tầng kỹ thuật vẫn có thể làm boundary khó nhìn
+## 2. Splitting packages by technical layer can still make boundaries hard to see
 
-Một bước tổ chức phổ biến là chuyển các lớp vào package theo vai trò kỹ thuật:
+A common organizational step is moving classes into packages by technical role:
 
 ```text
 com.acme.shop
@@ -54,17 +54,17 @@ com.acme.shop
     └── CustomerRepository.java
 ```
 
-Cấu trúc này dễ tìm controller, service hoặc repository. Tuy nhiên, code của từng năng lực nghiệp vụ lại bị chia ra nhiều package. Muốn hiểu trọn vẹn `order`, người đọc phải ghép `OrderController` từ `controller`, `OrderService` từ `service` và `OrderRepository` từ `repository`.
+This structure makes it easy to find a controller, service, or repository. However, the code for each business capability is split across multiple packages. To fully understand `order`, a reader must piece together `OrderController` from `controller`, `OrderService` from `service`, and `OrderRepository` from `repository`.
 
-Điều này còn có ý nghĩa cụ thể với cách Spring Modulith phát hiện module mặc định. Mỗi package con trực tiếp của package chứa lớp ứng dụng là một ứng viên application module. Với cấu trúc trên, các package `controller`, `service` và `repository` có thể được nhận diện như những module riêng. Chúng là các nhóm kỹ thuật, không phải các năng lực nghiệp vụ mà ứng dụng cần mô hình hóa.
+This also has a specific implication for how Spring Modulith discovers modules by default. Each direct sub-package of the package containing the application class is an application module candidate. With the structure above, `controller`, `service`, and `repository` may be recognized as separate modules. They are technical groupings, not the business capabilities the application needs to model.
 
-Khi đó, dependency graph có nguy cơ phản ánh quan hệ giữa tầng kỹ thuật thay vì quan hệ giữa các capability. Ví dụ, `controller` cần gọi `service`, `service` cần dùng `repository`; các module này trở thành những đơn vị phụ thuộc xuyên suốt mọi nghiệp vụ. Ranh giới `order`, `inventory` và `customer` vẫn chưa được thể hiện.
+In that case, the dependency graph risks reflecting relationships between technical layers rather than relationships between capabilities. For example, `controller` needs to call `service`, and `service` needs to use `repository`; these modules become dependency units cutting across every business area. The boundaries of `order`, `inventory`, and `customer` remain unexpressed.
 
-Chia package theo tầng có thể phù hợp với một số ứng dụng nhỏ hoặc quy ước tổ chức code khác. Nhưng nếu mục tiêu là kiểm soát boundary theo application module của Spring Modulith, các package cấp module nên đại diện cho phần chức năng mà nhóm muốn đóng gói.
+Splitting packages by layer can fit some small applications or other code organization conventions. However, if the goal is to govern boundaries through Spring Modulith application modules, module-level packages should represent the functional slices the team wants to encapsulate.
 
-## 3. Spring Modulith dùng cấu trúc package để nhận diện module
+## 3. Spring Modulith uses the package structure to identify modules
 
-Giả sử lớp khởi chạy nằm trong package `com.acme.shop`:
+Suppose the launcher class resides in the `com.acme.shop` package:
 
 ```java
 package com.acme.shop;
@@ -76,17 +76,17 @@ public class ShopApplication {
 }
 ```
 
-Theo quy tắc phát hiện mặc định, các package con trực tiếp bên dưới package ứng dụng được xem là application module. Những package sâu hơn thuộc về module cha theo cấu trúc package, trừ khi ứng dụng khai báo một cấu trúc mô-đun lồng nhau.
+Under the default detection rules, direct sub-packages beneath the application package are treated as application modules. Deeper packages belong to the parent module according to the package structure, unless the application declares a nested module structure.
 
-Ví dụ, nếu có `com.acme.shop.order`, `com.acme.shop.inventory` và `com.acme.shop.customer`, Spring Modulith có thể nhận diện ba module tương ứng. `com.acme.shop.order.internal` là package con của module `order`, không tự động trở thành module ngang hàng với `order`.
+For example, if you have `com.acme.shop.order`, `com.acme.shop.inventory`, and `com.acme.shop.customer`, Spring Modulith can identify three corresponding modules. `com.acme.shop.order.internal` is a sub-package of the `order` module; it does not automatically become a peer module alongside `order`.
 
-Điểm này giải thích tại sao cấu trúc package không chỉ là cách đặt file. Nó là đầu vào để Spring Modulith xây dựng mô hình module, xác định package API mặc định và phân tích phụ thuộc.
+This explains why the package structure is more than just a way of placing files. It is the input Spring Modulith uses to build the module model, determine the default API package, and analyze dependencies.
 
-Nếu tất cả lớp nằm trực tiếp trong `com.acme.shop`, không có package con theo từng năng lực để tạo ra các boundary module mặc định. Nếu package con là các tầng kỹ thuật, framework sẽ nhìn thấy các package kỹ thuật đó như các đơn vị cấp module. Trong cả hai trường hợp, cấu trúc không diễn đạt được các capability mà nhóm muốn đóng gói.
+If all classes sit directly in `com.acme.shop`, there are no per-capability sub-packages to form default module boundaries. If the sub-packages are technical layers, the framework sees those technical packages as module-level units. In both cases, the structure fails to express the capabilities the team wants to encapsulate.
 
-## 4. Tổ chức theo năng lực nghiệp vụ (package by feature)
+## 4. Organizing by business capability (package by feature)
 
-Với modular monolith, cách tổ chức thường dễ hiểu hơn là đặt tất cả thành phần của một năng lực vào cùng một module:
+In a modular monolith, a generally clearer way to organize is to place all components of a capability in the same module:
 
 ```text
 com.acme.shop
@@ -113,11 +113,11 @@ com.acme.shop
         └── CustomerRepository.java
 ```
 
-Giờ đây, mọi thành phần liên quan đến `order` đều nằm trong phạm vi module `order`, dù chúng đảm nhiệm vai trò controller, service hay repository. Người đọc có thể bắt đầu từ package `order` để hiểu năng lực tạo đơn hàng, thay vì tìm kiếm qua các tầng kỹ thuật của toàn ứng dụng.
+Now, every component related to `order` resides within the `order` module scope, regardless of whether it acts as a controller, service, or repository. A reader can start from the `order` package to understand the order placement capability rather than searching across technical layers of the entire application.
 
-Trong module đóng mặc định, package gốc như `com.acme.shop.order` là API package. Các type được công bố tại đây là điểm truy cập mà module khác có thể sử dụng. Các package con như `order.internal` chứa phần triển khai nội bộ. Nếu một package con cần được công bố có chủ đích, có thể khai báo Named Interface.
+In a closed-by-default module, the root package such as `com.acme.shop.order` is the API package. Types exposed here are entry points that other modules may use. Sub-packages such as `order.internal` hold the internal implementation. If a sub-package needs to be exposed intentionally, a Named Interface can be declared.
 
-Ví dụ API của `order`:
+Example API of `order`:
 
 ```java
 package com.acme.shop.order;
@@ -128,7 +128,7 @@ public interface OrderManagement {
 }
 ```
 
-Phần triển khai ở package nội bộ:
+Implementation in the internal package:
 
 ```java
 package com.acme.shop.order.internal;
@@ -149,43 +149,43 @@ class PlaceOrderService implements OrderManagement {
 
     @Override
     public OrderId placeOrder(PlaceOrder command) {
-        // Thực hiện quy trình tạo và lưu đơn hàng.
+        // Execute the order creation and persistence workflow.
         return OrderId.newId();
     }
 }
 ```
 
-Ví dụ lược bỏ chi tiết domain để làm rõ vị trí của hợp đồng và triển khai. `OrderManagement` là API mà module khác có thể phụ thuộc; `PlaceOrderService` và `OrderRepository` thuộc phần nội bộ của `order`.
+The example omits domain details to highlight the placement of the contract and the implementation. `OrderManagement` is the API that other modules can depend on; `PlaceOrderService` and `OrderRepository` belong to the internals of `order`.
 
-## 5. Boundary rõ hơn giúp kiểm soát API và dependency
+## 5. Clearer boundaries help control APIs and dependencies
 
-Khi mỗi module đại diện cho một năng lực nghiệp vụ, ta có thể diễn đạt các quy tắc kiến trúc bằng code.
+When each module represents a business capability, architectural rules can be expressed in code.
 
-Một module khác có thể gọi API công khai:
+Another module can call the public API:
 
 ```java
 import com.acme.shop.order.OrderManagement;
 ```
 
-Nó không nên import chi tiết nội bộ:
+It should not import internal details:
 
 ```java
-// Vi phạm boundary của module đóng mặc định.
+// Violates the boundary of the closed-by-default module.
 import com.acme.shop.order.internal.OrderRepository;
 ```
 
-Java có thể vẫn cho phép import một lớp `public` ở package con. Vì vậy, compiler không đủ để thực thi mọi quy tắc boundary. Spring Modulith cung cấp kiểm tra kiến trúc để phát hiện việc module khác truy cập package nội bộ.
+Java may still allow importing a `public` class in a sub-package. Therefore, the compiler is not enough to enforce all boundary rules. Spring Modulith provides architectural checks to detect when another module accesses an internal package.
 
-Lưu ý rằng package con cũng là một Java package riêng. Quyền truy cập package-private của Java chỉ áp dụng trong đúng package, không tự mở rộng sang package con như `order.internal`. Vì vậy, một lớp nội bộ có thể cần khai báo `public` để các thành phần ở package khác trong cùng module sử dụng. `public` ở đây phục vụ khả năng truy cập của Java; Spring Modulith vẫn có thể kiểm tra và ngăn module bên ngoài phụ thuộc vào package nội bộ đó.
+Note that a sub-package is also a separate Java package. Java's package-private visibility applies only within the exact package and does not automatically extend to sub-packages such as `order.internal`. Consequently, an internal class may need to be declared `public` so that components in other packages within the same module can use it. `public` here serves Java language accessibility; Spring Modulith can still inspect and prevent external modules from depending on that internal package.
 
-Nếu `shipping` cần dùng một event được `order` công bố trong package `order.events`, hãy khai báo package đó là Named Interface:
+If `shipping` needs to use an event published by `order` in the `order.events` package, declare that package as a Named Interface:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ```
 
-Sau đó, module `shipping` có thể giới hạn phụ thuộc đến giao diện đó:
+Then, the `shipping` module can restrict its dependency to that interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -194,13 +194,13 @@ Sau đó, module `shipping` có thể giới hạn phụ thuộc đến giao di�
 package com.acme.shop.shipping;
 ```
 
-Khai báo này làm cho hợp đồng tích hợp được thể hiện rõ. `shipping` có thể sử dụng event được công bố mà không cần truy cập repository hoặc service nội bộ của `order`.
+This declaration makes the integration contract explicit. `shipping` can use the published event without accessing `order`'s internal repositories or services.
 
-## 6. Cấu trúc package làm dependency graph dễ đọc hơn
+## 6. Package structure makes the dependency graph easier to read
 
-Một trong những giá trị của Spring Modulith là khả năng phân tích các phụ thuộc giữa module. Khi package phản ánh capability, dependency graph thường gần với cách nhóm hiểu về nghiệp vụ hơn.
+One of Spring Modulith's values is the ability to analyze dependencies between modules. When packages reflect capabilities, the dependency graph usually aligns more closely with how the team understands the business domain.
 
-Ví dụ:
+For example:
 
 ```text
 order -------> inventory
@@ -210,22 +210,22 @@ order -------> inventory
 shipping ----> order :: events
 ```
 
-Sơ đồ minh họa các hợp đồng phụ thuộc ở mức khái niệm. `order` có thể gọi API của `inventory` và `customer` trong luồng tạo đơn. `shipping` nhận event từ Named Interface `order :: events` để chuẩn bị giao hàng. Những module này không cần biết các repository nội bộ của nhau.
+The diagram illustrates dependency contracts at a conceptual level. `order` can call the APIs of `inventory` and `customer` during the order creation flow. `shipping` receives events from the `order :: events` Named Interface to prepare shipment. These modules do not need to know each other's internal repositories.
 
-Khi package bị chia theo tầng kỹ thuật, đồ thị có thể trông như `controller -> service -> repository`. Cách nhìn đó hữu ích để hiểu luồng gọi kỹ thuật, nhưng không cho biết module nghiệp vụ nào phụ thuộc vào module nào. Nó cũng dễ tạo ra những module cấp cao mà mọi nghiệp vụ đều phải đi qua.
+When packages are split by technical layer, the graph can look like `controller -> service -> repository`. That view is useful for understanding the technical call flow, but it does not show which business module depends on which. It also tends to create high-level modules that every business capability has to pass through.
 
-Boundary theo capability giúp nhóm đặt câu hỏi cụ thể hơn:
+Capability-based boundaries help the team ask more concrete questions:
 
-- `order` có thực sự cần API nào từ `inventory`?
-- `shipping` có cần gọi trực tiếp `order` hay chỉ cần nhận `OrderPlaced`?
-- Có module nào đang phụ thuộc ngược lại vào `order` khiến đồ thị tạo chu trình không?
-- Một thay đổi trong `customer` có làm lộ chi tiết nội bộ sang `order` không?
+- Which API from `inventory` does `order` actually need?
+- Does `shipping` need to call `order` directly, or only receive `OrderPlaced`?
+- Is any module depending back on `order` and creating a cycle in the graph?
+- Does a change in `customer` leak internal details to `order`?
 
-Những câu hỏi này hỗ trợ kiểm soát coupling và ngăn cấu trúc modular monolith suy giảm theo thời gian.
+These questions help control coupling and prevent the modular monolith structure from degrading over time.
 
-## 7. Kiểm chứng boundary bằng ApplicationModules
+## 7. Verifying boundaries with ApplicationModules
 
-Sau khi tổ chức package theo capability, hãy đưa kiểm tra kiến trúc vào test:
+After organizing packages by capability, add architecture verification to your tests:
 
 ```java
 package com.acme.shop;
@@ -242,44 +242,44 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc mà mô hình hỗ trợ, bao gồm chu trình phụ thuộc và việc truy cập package nội bộ của module khác. Nếu ứng dụng khai báo `allowedDependencies`, các phụ thuộc cũng được đối chiếu với danh sách cho phép.
+`verify()` checks the architectural rules supported by the model, including dependency cycles and accesses to another module's internal packages. If the application declares `allowedDependencies`, dependencies are also checked against the allowed list.
 
-Kiểm tra này hữu ích nhất khi được chạy thường xuyên trong test suite hoặc CI. Khi ai đó thêm một import từ `order.internal` vào `shipping`, bài test có thể phát hiện vi phạm ngay trong quá trình phát triển.
+This check is most valuable when run regularly in the test suite or CI. When someone adds an import from `order.internal` into `shipping`, the test can catch the violation immediately during development.
 
-Việc đổi cấu trúc package không tự động làm cho thiết kế tốt. Nếu nhóm gom các lớp không liên quan vào cùng một package `order`, hoặc công bố mọi package con thành Named Interface, boundary vẫn khó duy trì. `verify()` giúp thực thi quy tắc kỹ thuật, còn việc chọn capability và hợp đồng API vẫn cần quyết định kiến trúc có chủ đích.
+Changing package structure does not automatically make a design good. If a team puts unrelated classes into the same `order` package, or exposes every sub-package as a Named Interface, boundaries will still be hard to maintain. `verify()` enforces the technical rules, while choosing capabilities and API contracts still requires intentional architectural decisions.
 
-## 8. Chuyển từ package phẳng sang package theo feature
+## 8. Moving from flat packages to package by feature
 
-Không cần di chuyển toàn bộ code trong một lần. Có thể tổ chức lại theo từng năng lực nghiệp vụ:
+You do not need to move all code in one go. You can reorganize one business capability at a time:
 
-1. **Chọn một capability:** bắt đầu với phần có trách nhiệm rõ như `order` hoặc `inventory`.
-2. **Tập hợp code liên quan:** chuyển controller, service, repository và domain type của capability vào package module tương ứng.
-3. **Xác định API:** đưa các hợp đồng mà module khác thực sự cần dùng vào package gốc của module.
-4. **Đóng gói triển khai:** chuyển chi tiết nội bộ vào package con như `internal`.
-5. **Công bố hợp đồng bổ sung khi cần:** dùng Named Interface cho event hoặc SPI có người tiêu thụ cụ thể.
-6. **Sửa các điểm phụ thuộc:** thay import đến lớp nội bộ bằng lời gọi API hoặc giao tiếp qua event phù hợp.
-7. **Thêm kiểm tra kiến trúc:** chạy `ApplicationModules.verify()` để giữ boundary sau khi tái cấu trúc.
+1. **Pick one capability:** start with an area that has clear responsibilities such as `order` or `inventory`.
+2. **Gather related code:** move the capability's controllers, services, repositories, and domain types into the corresponding module package.
+3. **Define the API:** place the contracts that other modules actually need into the module's root package.
+4. **Encapsulate the implementation:** move internal details into a sub-package such as `internal`.
+5. **Expose additional contracts when needed:** use a Named Interface for events or SPIs with specific consumers.
+6. **Fix dependency points:** replace imports to internal classes with appropriate API calls or event-based communication.
+7. **Add architecture checks:** run `ApplicationModules.verify()` to preserve boundaries after refactoring.
 
-Sau mỗi capability, hãy kiểm tra lại package tree và dependency graph. Cách làm theo từng bước giúp phát hiện sớm những lớp đang phục vụ nhiều nghiệp vụ hoặc những API chưa được xác định rõ.
+After each capability, review the package tree and dependency graph again. This incremental approach helps uncover classes serving multiple business areas or poorly defined APIs early.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| Càng ít package thì code càng đơn giản. | Ít package có thể làm mất dấu ownership và API boundary khi ứng dụng lớn lên. |
-| Chia thành `controller`, `service`, `repository` là đã có modular monolith. | Đó là tổ chức theo tầng kỹ thuật; package cấp module nên phản ánh capability nếu muốn mô hình hóa module nghiệp vụ. |
-| Mỗi package con luôn là một application module. | Theo mặc định, các package con trực tiếp của application root là module; package sâu hơn thường thuộc module cha. |
-| Đặt một lớp vào package `internal` là compiler sẽ cấm module khác truy cập. | Java có thể vẫn cho phép truy cập lớp `public`; cần dùng quy tắc và kiểm tra kiến trúc của Spring Modulith. |
-| Mọi package con đều phải là nội bộ. | Có thể công bố một package con bằng Named Interface khi nó là hợp đồng cần thiết. |
-| Chỉ cần đổi tên package là boundary đã tốt. | Cần xác định ownership, API công khai và các dependency được phép; cấu trúc chỉ là nền tảng để thể hiện các quyết định đó. |
+| Fewer packages make code simpler. | Too few packages can obscure ownership and API boundaries as the application grows. |
+| Splitting into `controller`, `service`, `repository` already makes a modular monolith. | That is organizing by technical layer; module-level packages should reflect capabilities if you want to model business modules. |
+| Every sub-package is always an application module. | By default, direct sub-packages of the application root are modules; deeper packages usually belong to the parent module. |
+| Putting a class in an `internal` package makes the compiler forbid other modules from accessing it. | Java may still allow accessing `public` classes; you need Spring Modulith's rules and architectural verification. |
+| Every sub-package must be internal. | A sub-package can be exposed using a Named Interface when it is a necessary contract. |
+| Renaming packages alone guarantees good boundaries. | Ownership, public APIs, and allowed dependencies still need to be defined; the structure is merely the foundation for expressing those decisions. |
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Package phẳng làm boundary khó nhìn vì các lớp của nhiều năng lực nghiệp vụ cùng nằm trong một phạm vi hoặc bị chia theo tầng kỹ thuật. Người đọc khó xác định module nào sở hữu một lớp, phần nào là API và phần nào chỉ là triển khai nội bộ. Trong Spring Modulith, vấn đề này còn ảnh hưởng đến cách framework nhận diện application module từ các package con trực tiếp của package ứng dụng.
+Flat packages make boundaries hard to see because classes from multiple business capabilities sit in the same scope or are divided by technical layers. Readers find it difficult to tell which module owns a class, which part is API, and which part is only internal implementation. In Spring Modulith, this also affects how the framework recognizes application modules from the direct sub-packages of the application package.
 
-Tổ chức theo feature đặt các thành phần liên quan của `order`, `inventory` hay `customer` vào từng module. Package gốc thể hiện API mặc định, package con chứa triển khai nội bộ, còn Named Interface công bố những hợp đồng bổ sung có chủ đích. Kết hợp cấu trúc đó với `ApplicationModules.verify()` giúp modular monolith có boundary dễ đọc, dễ kiểm tra và dễ duy trì.
+Organizing by feature places related components of `order`, `inventory`, or `customer` into each module. The root package expresses the default API, sub-packages contain internal implementations, and Named Interfaces expose intentional additional contracts. Combining that structure with `ApplicationModules.verify()` gives a modular monolith boundaries that are easy to read, verify, and maintain.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

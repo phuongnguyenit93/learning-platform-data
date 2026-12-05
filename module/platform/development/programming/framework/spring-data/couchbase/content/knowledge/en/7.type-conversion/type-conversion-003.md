@@ -1,10 +1,10 @@
-# Ngày giờ, múi giờ và lựa chọn định dạng lưu trữ
+# Date/Time, Time Zones, and Storage Format Choices
 
-## 1. Bài toán ngày giờ trong Spring Data Couchbase
+## 1. The Date/Time Problem in Spring Data Couchbase
 
-Trong **SPRING_DATA_COUCHBASE**, ứng dụng dùng Java entity, repository và `CouchbaseTemplate` để làm việc với JSON document. Khi cần lưu thời điểm tạo đơn hàng, ngày giao hàng, lịch hẹn hoặc khoảng thời gian hiệu lực, câu hỏi không chỉ là "dùng kiểu Java nào?". Ta còn phải xác định **ý nghĩa của thời gian**, **múi giờ**, **độ chính xác**, **định dạng trong JSON** và **cách truy vấn SQL++**.
+In **SPRING_DATA_COUCHBASE**, applications use Java entities, repositories, and `CouchbaseTemplate` to work with JSON documents. When storing order creation timestamps, delivery dates, appointment schedules, or validity windows, the question is not just "which Java type should I use?". You also need to define the **temporal semantics**, **time zone**, **precision**, **JSON format**, and **SQL++ query strategy**.
 
-JSON không có kiểu ngày giờ riêng. Một thời điểm có thể được biểu diễn thành:
+JSON has no native date/time type. A point in time can be represented as:
 
 ```json
 {
@@ -16,51 +16,51 @@ JSON không có kiểu ngày giờ riêng. Một thời điểm có thể đư�
 }
 ```
 
-Hai field đầu có thể mô tả **cùng một thời điểm tuyệt đối**, nhưng field ngày giao hàng và giờ giao hàng biểu diễn **lịch địa phương**; muốn đổi chúng thành một thời điểm tuyệt đối phải biết múi giờ và cách giải quyết các trường hợp thay đổi giờ mùa hè (DST).
+The first two fields can describe the **same absolute instant**, whereas the delivery date and delivery time fields represent a **local calendar**; converting them into an absolute instant requires knowing the time zone and how daylight saving time (DST) transitions are resolved.
 
-Mục tiêu của bài là:
+The objectives of this lesson are:
 
-1. Phân biệt các kiểu `java.time` theo ý nghĩa nghiệp vụ.
-2. Hiểu sự khác biệt giữa **instant**, **offset**, **time zone**, **local date/time** và **duration**.
-3. Chọn một hợp đồng lưu trữ ổn định: ISO-8601 string, epoch milliseconds hoặc dữ liệu lịch kèm `ZoneId`.
-4. Biết tầng mapping Spring Data Couchbase tham gia chuyển đổi ra sao và khi nào cần custom converter.
-5. Viết truy vấn SQL++ đúng đơn vị thời gian, phù hợp index và kiểm thử qua DST, timezone, dữ liệu cũ.
+1. Distinguish `java.time` types according to business semantics.
+2. Understand the difference between **instant**, **offset**, **time zone**, **local date/time**, and **duration**.
+3. Choose a stable storage contract: ISO-8601 string, epoch milliseconds, or calendar values paired with `ZoneId`.
+4. Know how Spring Data Couchbase's mapping layer participates in conversion and when custom converters are needed.
+5. Write SQL++ queries using the right time units, suitable for indexes, and test across DST, time zones, and legacy data.
 
-Các ví dụ tập trung vào document mapping và chuyển đổi kiểu; TTL/CAS, giao dịch và reactive API chỉ được liên hệ để tránh nhầm các khái niệm.
+Examples focus on document mapping and type conversion; TTL/CAS, transactions, and reactive APIs are only referenced to avoid confusing concepts.
 
-## 2. Phân biệt thời điểm tuyệt đối và lịch địa phương
+## 2. Distinguishing Absolute Instants from Local Calendars
 
-Một hệ thống bán hàng ở Việt Nam có thể ghi nhận:
+A sales system in Vietnam might record:
 
-- Khách đã thanh toán vào **09:30 ngày 15/05/2026 tại Thành phố Hồ Chí Minh**.
-- Chi nhánh phải giao hàng vào **ngày 16/05/2026**, bất kể thời điểm đồng hồ nào trong ngày.
-- Buổi hẹn diễn ra **09:30 mỗi sáng thứ Hai** theo múi giờ của chi nhánh.
-- Đơn phải được xử lý trong vòng **30 phút sau khi nhận**.
+- A customer paid at **09:30 on 15/05/2026 in Ho Chi Minh City**.
+- The branch must deliver on **16/05/2026**, regardless of clock time during that day.
+- An appointment takes place at **09:30 every Monday morning** in the branch's time zone.
+- An order must be processed within **30 minutes of receipt**.
 
-Bốn yêu cầu này mang bốn ngữ nghĩa khác nhau:
+These four requirements carry four distinct semantics:
 
-| Ngữ nghĩa | Kiểu Java thường chọn | Điều cần lưu |
+| Semantics | Typical Java Type | What Must Be Stored |
 | --- | --- | --- |
-| Sự kiện tại một thời điểm trên dòng thời gian | `Instant` | Epoch milliseconds hoặc ISO-8601 UTC, theo hợp đồng đã chọn. |
-| Một thời điểm có kèm offset cụ thể | `OffsetDateTime` | ISO-8601 có offset, hoặc chuẩn hóa về `Instant` và lưu offset riêng nếu cần. |
-| Thời điểm gắn với quy tắc múi giờ địa lý | `ZonedDateTime` | Instant và `ZoneId` nếu cần giữ cả thời điểm lẫn danh tính múi giờ. |
-| Một ngày theo lịch, không kèm giờ | `LocalDate` | Chuỗi `YYYY-MM-DD`. |
-| Một giờ trong ngày, chưa có ngày | `LocalTime` | Chuỗi `HH:mm:ss` theo độ chính xác đã thống nhất. |
-| Ngày và giờ trên đồng hồ địa phương, không có múi giờ | `LocalDateTime` | Chuỗi local datetime **kèm quy ước zone ở nơi khác** nếu sau này cần suy ra instant. |
-| Khoảng thời gian có độ dài đo bằng thời gian thực | `Duration` | Đơn vị thống nhất, ví dụ số giây hoặc ISO-8601 duration `PT30M`. |
-| Khoảng thời gian theo lịch như một tháng | `Period` | ISO-8601 period `P1M` và quy tắc lịch đi kèm. |
+| An event at an instant on the timeline | `Instant` | Epoch milliseconds or UTC ISO-8601, per the chosen contract. |
+| An instant accompanied by a specific offset | `OffsetDateTime` | ISO-8601 with offset, or normalized to `Instant` with offset stored separately if needed. |
+| An instant bound to geographic time zone rules | `ZonedDateTime` | Instant and `ZoneId` if both the instant and zone identity must be kept. |
+| A calendar date, without time of day | `LocalDate` | `YYYY-MM-DD` string. |
+| A time of day, without a date | `LocalTime` | `HH:mm:ss` string at the agreed precision. |
+| Date and time on a local clock, without a time zone | `LocalDateTime` | Local datetime string **paired with a zone convention elsewhere** if an instant must be derived later. |
+| A time span measured in elapsed real time | `Duration` | Consistent unit, such as seconds or ISO-8601 duration `PT30M`. |
+| A calendar-based span such as one month | `Period` | ISO-8601 period `P1M` and accompanying calendar rules. |
 
-**Nguyên tắc:** Không dùng `LocalDateTime` một mình để biểu diễn thời điểm thanh toán có tính toàn cầu. Nó không chứa offset hoặc vùng múi giờ, nên `2026-05-15T09:30:00` có thể trỏ đến nhiều instant khác nhau.
+**Rule of thumb:** Do not use `LocalDateTime` alone to represent a globally unambiguous payment timestamp. It carries neither an offset nor a time zone, so `2026-05-15T09:30:00` can point to multiple different instants.
 
-### 2.1. `Instant`, `ZoneOffset` và `ZoneId` không đồng nghĩa
+### 2.1. `Instant`, `ZoneOffset`, and `ZoneId` Are Not Synonymous
 
-- `Instant`: một điểm trên trục UTC; không có múi giờ trình bày.
-- `ZoneOffset`: độ lệch cụ thể so với UTC, chẳng hạn `+07:00` hoặc `-04:00`.
-- `ZoneId`: tên vùng như `Asia/Ho_Chi_Minh` hoặc `America/New_York`; có tập quy tắc lịch sử và chuyển đổi offset theo ngày.
-- `OffsetDateTime`: local datetime cùng một offset; đủ xác định instant, nhưng riêng offset không nói được toàn bộ quy tắc của vùng.
-- `ZonedDateTime`: local datetime, zone ID và offset áp dụng ở thời điểm đó.
+- `Instant`: a point on the UTC timeline; has no display time zone.
+- `ZoneOffset`: a fixed offset from UTC, such as `+07:00` or `-04:00`.
+- `ZoneId`: a region identifier such as `Asia/Ho_Chi_Minh` or `America/New_York`; holds historical rules and offset transitions by date.
+- `OffsetDateTime`: a local datetime paired with an offset; sufficient to identify an instant, though an offset alone does not capture full regional rules.
+- `ZonedDateTime`: a local datetime, a zone ID, and the offset in effect at that moment.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.*;
@@ -76,19 +76,19 @@ ZonedDateTime shownInHcm = instant.atZone(hcm);
 // 2026-05-15T09:30+07:00[Asia/Ho_Chi_Minh]
 ```
 
-Gọi `instant.atZone(hcm)` chỉ thay **cách biểu diễn địa phương**, không làm dịch chuyển instant. Ngược lại, tự gán zone vào một `LocalDateTime` chưa có zone là thao tác **diễn giải một giờ địa phương**, có thể sinh ra instant khác.
+Calling `instant.atZone(hcm)` only changes the **local presentation**; it does not shift the instant. Conversely, attaching a zone to an unzoned `LocalDateTime` **interprets a local clock time**, which can yield different instants.
 
-### 2.2. UTC là quy ước ghi nhận, không phải múi giờ nghiệp vụ của mọi lịch
+### 2.2. UTC Is a Recording Convention, Not Every Schedule's Business Time Zone
 
-Ghi timestamp sự kiện bằng UTC giúp hệ thống ở nhiều vùng trao đổi dữ liệu nhất quán. Tuy nhiên, "giao hàng trước 17:00 ngày 16/05 theo giờ chi nhánh" vẫn phải được đánh giá bằng lịch và `ZoneId` của chi nhánh. Chỉ lưu UTC mà bỏ mất thông tin zone có thể khiến việc sửa lịch hay tính ngày kinh doanh gặp khó khăn.
+Recording event timestamps in UTC helps multi-region systems exchange data consistently. However, "deliver before 17:00 on May 16 in branch time" must still be evaluated against the branch's calendar and `ZoneId`. Storing only UTC and discarding zone information can make schedule edits or business-date calculations difficult.
 
-## 3. JSON không có `Date`: ba lựa chọn lưu trữ chính
+## 3. JSON Has No `Date`: Three Primary Storage Options
 
-Couchbase lưu JSON và không tự biến mọi chuỗi giống ngày giờ thành một kiểu timestamp đặc biệt. Spring Data sử dụng converter để ánh xạ kiểu Java sang các giá trị JSON được hỗ trợ.
+Couchbase stores JSON and does not automatically turn every date-like string into a special timestamp type. Spring Data uses converters to map Java types into supported JSON values.
 
-### 3.1. Unix epoch milliseconds: số nguyên có đơn vị rõ ràng
+### 3.1. Unix Epoch Milliseconds: Integer with an Explicit Unit
 
-Epoch milliseconds là số mili giây tính từ `1970-01-01T00:00:00Z`. Ví dụ:
+Epoch milliseconds is the number of milliseconds since `1970-01-01T00:00:00Z`. Example:
 
 ```json
 { "occurredAtEpochMs": 1735689600000 }
@@ -102,31 +102,31 @@ long epochMs = event.toEpochMilli();   // 1735689600000
 Instant roundTrip = Instant.ofEpochMilli(epochMs);
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có thứ tự số học theo thời gian và dễ so sánh khoảng bằng `>=`, `<`.
-- Dễ dùng index trên field số khi truy vấn theo khoảng.
-- Không mang định dạng trình bày hay phụ thuộc múi giờ khi lưu.
-- Có thể trao đổi thuận tiện giữa Java, SQL++ và các dịch vụ hiểu cùng đơn vị.
+- Chronological numeric ordering and straightforward range comparisons with `>=`, `<`.
+- Easy to index numeric fields for range queries.
+- Carries no display formatting or time zone dependency at storage time.
+- Convenient to exchange across Java, SQL++, and services sharing the same unit.
 
-Nhược điểm:
+Drawbacks:
 
-- Con số không thể tự nói nó là **seconds**, **milliseconds** hay **microseconds**.
-- Dùng milliseconds làm mất phần thời gian nhỏ hơn một mili giây.
-- Client JavaScript dùng `Number` có giới hạn độ chính xác số nguyên, cần chú ý với timestamp cực xa hoặc đơn vị nano/micro.
-- Không lưu được trực tiếp `ZoneId` hay ý nghĩa lịch địa phương.
+- A bare number cannot self-describe whether it is **seconds**, **milliseconds**, or **microseconds**.
+- Using milliseconds truncates sub-millisecond fractions.
+- JavaScript clients using `Number` have integer precision limits, requiring care for far-future timestamps or nano/microsecond units.
+- Cannot directly store a `ZoneId` or local calendar intent.
 
-Một lỗi phổ biến là truyền epoch seconds (10 chữ số ở giai đoạn hiện nay) vào API kỳ vọng epoch milliseconds (thường 13 chữ số). **Không dùng số chữ số làm validation chính thức**: hãy đặt tên field và đơn vị rõ ràng, kiểm tra miền giá trị nghiệp vụ.
+A common mistake is passing epoch seconds (currently 10 digits) into an API expecting epoch milliseconds (typically 13 digits). **Do not use digit count as official validation**: name fields and units clearly, and validate against business value bounds.
 
-### 3.2. ISO-8601 string: dễ đọc và dễ tích hợp
+### 3.2. ISO-8601 String: Human-Readable and Easy to Integrate
 
-Ví dụ:
+Example:
 
 ```json
 { "occurredAtUtc": "2026-05-15T02:30:00.000Z" }
 ```
 
-Trong Java:
+In Java:
 
 ```java
 Instant event = Instant.parse("2026-05-15T02:30:00Z");
@@ -134,32 +134,32 @@ String text = event.toString();
 Instant restored = Instant.parse(text);
 ```
 
-Ưu điểm:
+Advantages:
 
-- Con người và API bên ngoài dễ đọc; có thể thấy offset/UTC ngay.
-- Dễ giữ hợp đồng trao đổi theo ISO-8601/RFC 3339.
-- Ít nhầm đơn vị seconds/milliseconds nếu quy định định dạng đủ chặt.
+- Readable for humans and external APIs; offset/UTC is immediately visible.
+- Easy to uphold ISO-8601/RFC 3339 interchange contracts.
+- Less likely to confuse seconds vs. milliseconds when format rules are strict.
 
-Nhược điểm:
+Drawbacks:
 
-- Truy vấn theo thời gian có thể cần chuyển chuỗi thành epoch milliseconds.
-- **Sắp xếp string không tự bảo đảm sắp xếp thời gian** khi trộn offset, độ dài phân số giây hoặc các cách viết khác nhau.
-- Format parser, precision và quy ước UTC phải được thống nhất giữa các hệ thống.
+- Time-based queries may need to convert strings into epoch milliseconds.
+- **String sorting does not automatically guarantee chronological order** when mixing offsets, fractional-second lengths, or formatting variants.
+- Parser formats, precision, and UTC conventions must be agreed across systems.
 
-Ví dụ hai chuỗi:
+Consider two strings:
 
 ```text
 2026-05-15T09:30:00+07:00
 2026-05-15T02:30:00Z
 ```
 
-Chúng chỉ cùng **một instant**, nhưng không bằng nhau về giá trị string. Tương tự, khi trộn `...00Z` với `...00.100Z`, so sánh từ điển có thể cho thứ tự không đúng theo thời gian vì độ dài chuỗi khác nhau.
+They denote the **same instant**, yet they are unequal as strings. Likewise, mixing `...00Z` with `...00.100Z` can produce incorrect chronological order under lexicographical comparison because of differing string lengths.
 
-Nếu định sử dụng **range query trực tiếp trên string**, hãy chuẩn hóa tất cả timestamp về cùng UTC, cùng độ rộng thành phần và cùng precision, ví dụ luôn `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`. Nếu không bảo đảm được, hãy chuyển sang range query trên giá trị epoch milliseconds hoặc dùng hàm parse có chiến lược index thích hợp.
+If you plan to run **direct range queries on strings**, normalize all timestamps to UTC with fixed component widths and fixed precision—for example, always `yyyy-MM-dd'T'HH:mm:ss.SSS'Z'`. If you cannot guarantee that, switch to range queries over epoch milliseconds or use a parsing function with an appropriate indexing strategy.
 
-### 3.3. Lịch địa phương + zone ID: cho lịch hẹn, cửa sổ kinh doanh
+### 3.3. Local Calendar + Zone ID: For Appointments and Business Windows
 
-Ví dụ khi cửa hàng mở lịch hẹn "09:30 ngày 10/12 tại Hồ Chí Minh":
+For example, when a store schedules an appointment for "09:30 on Dec 10 in Ho Chi Minh City":
 
 ```json
 {
@@ -168,7 +168,7 @@ Ví dụ khi cửa hàng mở lịch hẹn "09:30 ngày 10/12 tại Hồ Chí Mi
 }
 ```
 
-Khi cần instant:
+When the instant is needed:
 
 ```java
 LocalDateTime local = LocalDateTime.parse("2026-12-10T09:30:00");
@@ -177,54 +177,54 @@ ZonedDateTime zoned = local.atZone(zone);
 Instant exactTime = zoned.toInstant();
 ```
 
-Với lịch tái diễn, lưu `LocalTime`, quy tắc ngày trong tuần và `ZoneId` thường đúng ngữ nghĩa hơn so với cố định một epoch timestamp. Lưu thêm instant đã tính cho **mỗi lần diễn ra cụ thể** nếu cần đối chiếu và sắp lịch hiệu quả.
+For recurring schedules, storing `LocalTime`, day-of-week rules, and `ZoneId` is usually more semantically accurate than fixing a single epoch timestamp. Additionally store the computed instant for **each concrete occurrence** if you need efficient reconciliation and scheduling.
 
-## 4. Chọn kiểu Java phù hợp
+## 4. Choosing the Right Java Type
 
-Các lớp `java.time` có ranh giới ngữ nghĩa quan trọng:
+The `java.time` classes have important semantic boundaries:
 
-| Loại dữ liệu trong nghiệp vụ | Kiểu ưu tiên | Vì sao |
+| Domain Data | Preferred Type | Why |
 | --- | --- | --- |
-| `createdAt`, `paidAt`, `processedAt` | `Instant` | Là một thời điểm tuyệt đối; dễ chuẩn hóa UTC. |
-| Ngày sinh, ngày giao dự kiến | `LocalDate` | Không tự gắn giờ 00:00 UTC, tránh lệch ngày. |
-| Giờ mở cửa trong ngày | `LocalTime` và `ZoneId` | Là giờ đồng hồ tại địa điểm cụ thể. |
-| Cuộc họp do người dùng chọn theo vùng | `LocalDateTime` + `ZoneId`; hoặc `ZonedDateTime` | Cần quy tắc vùng và xử lý DST. |
-| Chuỗi thời gian có offset từ API ngoài | `OffsetDateTime` | Giữ được thông tin offset đã nhận. |
-| Thời gian timeout hoặc độ trễ | `Duration` | Đo thời lượng thực tế, không phụ thuộc lịch. |
-| Gia hạn một tháng theo lịch | `Period` | Không tương đương với 30 ngày hay 30 × 24 giờ. |
-| Hệ thống Java đời cũ | `Date`, `Calendar` khi buộc tương thích | Nên đổi sang `java.time` ở ranh giới ứng dụng khi có thể. |
+| `createdAt`, `paidAt`, `processedAt` | `Instant` | Absolute instant; easy to normalize to UTC. |
+| Birth date, expected delivery date | `LocalDate` | Does not implicitly attach 00:00 UTC, avoiding off-by-one-day shifts. |
+| Daily opening hours | `LocalTime` and `ZoneId` | Wall-clock time at a specific location. |
+| User-selected meeting in a region | `LocalDateTime` + `ZoneId`; or `ZonedDateTime` | Requires regional rules and DST handling. |
+| Timestamp string with offset from external API | `OffsetDateTime` | Preserves the received offset information. |
+| Timeout duration or latency | `Duration` | Measures actual elapsed time, independent of calendars. |
+| One-calendar-month extension | `Period` | Not equivalent to 30 days or 30 × 24 hours. |
+| Legacy Java systems | `Date`, `Calendar` when compatibility is mandatory | Convert to `java.time` at the application boundary whenever possible. |
 
-**Không đồng nhất ngày lịch với thời điểm midnight UTC.** Ví dụ, giá trị `2026-05-15` cho ngày giao hàng không có thông tin giờ/múi giờ. Nếu biến thành `2026-05-15T00:00:00Z`, khi hiển thị ở một số múi giờ phía Tây, người dùng có thể thấy ngày 14/05.
+**Do not equate a calendar date with midnight UTC.** For example, `2026-05-15` for a delivery date carries no time or time zone. Turning it into `2026-05-15T00:00:00Z` can display May 14 to users in western time zones.
 
-**Không đồng nhất một ngày với 24 giờ.** Khi có thay đổi DST, khoảng từ 00:00 hôm nay đến 00:00 ngày hôm sau theo múi giờ địa phương có thể dài 23 hoặc 25 giờ.
+**Do not equate one day with 24 hours.** Across a DST transition, the interval from 00:00 today to 00:00 tomorrow in local time can be 23 or 25 hours long.
 
-## 5. Spring Data Couchbase chuyển đổi ngày giờ ra sao?
+## 5. How Does Spring Data Couchbase Convert Dates and Times?
 
-Khi entity chứa thuộc tính ngày giờ, `MappingCouchbaseConverter` và tập converters của Spring Data chịu trách nhiệm đưa các giá trị Java thành cấu trúc tương thích với JSON. Khi đọc, converter dùng kiểu Java đích và metadata mapping để chuyển trở lại.
+When an entity contains temporal properties, `MappingCouchbaseConverter` and Spring Data's converter suite translate Java values into JSON-compatible structures. On read, the converter uses the target Java type and mapping metadata to convert back.
 
 ```mermaid
 flowchart LR
     A["Instant / LocalDate / Date"] --> B["MappingCouchbaseConverter"]
-    B --> C["Built-in hoặc CustomConversions"]
-    C --> D["JSON number hoặc string"]
+    B --> C["Built-in or CustomConversions"]
+    C --> D["JSON number or string"]
     D --> E["Couchbase document"]
-    E --> F["Đọc JSON & metadata"]
-    F --> G["Converter đọc"]
-    G --> H["Kiểu java.time đích"]
+    E --> F["Read JSON & metadata"]
+    F --> G["Read converter"]
+    G --> H["Target java.time type"]
 ```
 
-Những điểm cần nắm:
+Key points to grasp:
 
-1. `Instant`, `LocalDate` hay `Date` **không thể được lưu nguyên vẹn như kiểu Java trong JSON**; phải có biểu diễn số/chuỗi và quy tắc chuyển đổi.
-2. Spring Data Couchbase có các bộ converter sẵn có, trong đó có các converter cho `java.time`. **Biểu diễn chính xác của từng kiểu và từng phiên bản cần được đo bằng round-trip**; không nên khẳng định mọi loại temporal đều mặc định thành ISO string hoặc đều mặc định là epoch milliseconds.
-3. Tài liệu Spring Data Couchbase có ví dụ `Date` và `Calendar` được lưu thành các timestamp số với cách biểu diễn có thể **khác đơn vị**. Điều này là lý do phải tránh suy luận đơn vị chỉ từ việc JSON chứa số.
-4. Các converter thông dụng cho temporal type **không chứa múi giờ** có thể phụ thuộc system-default timezone ở một số đường chuyển đổi. Hai ứng dụng dùng timezone mặc định khác nhau có thể đọc/ghi khác nhau nếu không quy định hợp đồng rõ ràng.
-5. `@Field` xác định tên field lưu trữ; nó **không tự chọn timezone, precision hoặc định dạng ISO-8601**.
-6. `@Id`, CAS và TTL là metadata của document; chúng không phải định dạng lưu trữ của một field nghiệp vụ như `createdAt`.
+1. `Instant`, `LocalDate`, or `Date` **cannot be stored verbatim as Java types in JSON**; they require a numeric/string representation and conversion rules.
+2. Spring Data Couchbase provides built-in converters, including converters for `java.time`. **The exact representation for each type and version should be verified with a round-trip test**; do not assume every temporal type defaults to an ISO string or every one defaults to epoch milliseconds.
+3. Spring Data Couchbase documentation includes examples where `Date` and `Calendar` are stored as numeric timestamps with representations that may **differ in units**. This is why you must avoid inferring units solely from seeing a number in JSON.
+4. Common converters for temporal types **without a time zone** may depend on the system-default time zone in some conversion paths. Two applications with different default time zones may read/write differently if no explicit contract is enforced.
+5. `@Field` determines the stored field name; it **does not select time zone, precision, or ISO-8601 format**.
+6. `@Id`, CAS, and TTL are document metadata; they are not storage formats for a domain field like `createdAt`.
 
-### 5.1. Kiểm tra thay vì đoán default converter
+### 5.1. Verify Instead of Guessing Default Converters
 
-Ví dụ một entity đơn giản:
+Example simple entity:
 
 ```java
 import java.time.Instant;
@@ -241,7 +241,7 @@ public record AuditEvent(
 ) {}
 ```
 
-Một bước tự kiểm tra trong ứng dụng đang chạy:
+A self-check step inside a running application:
 
 ```java
 AuditEvent input = new AuditEvent(
@@ -253,27 +253,27 @@ AuditEvent input = new AuditEvent(
 CouchbaseDocument doc = new CouchbaseDocument();
 converter.write(input, doc);
 
-System.out.println(doc.export()); // Xem kiểu Number/String và giá trị thật.
+System.out.println(doc.export()); // Inspect Number/String type and actual value.
 
 AuditEvent output = converter.read(AuditEvent.class, doc);
-// So sánh input.occurredAt(), input.businessDate() với output.
+// Compare input.occurredAt(), input.businessDate() with output.
 ```
 
-Đoạn trên là **kiểm tra mapping trong bộ nhớ**, không ghi dữ liệu vào server. Kết quả phụ thuộc bộ converter đang cấu hình. Nếu `businessDate` không round-trip đúng giữa những môi trường có timezone khác nhau, hãy xây hợp đồng lưu trữ tường minh và kiểm tra quy tắc timezone.
+This snippet is an **in-memory mapping check**; it writes nothing to the server. Results depend on the configured converters. If `businessDate` does not round-trip consistently across environments with different time zones, establish an explicit storage contract and test time zone rules.
 
-### 5.2. Vì sao không dùng Jackson annotation để thay thế mapping converter?
+### 5.2. Why Not Use Jackson Annotations Instead of Mapping Converters?
 
-`@JsonFormat` hoặc cấu hình `ObjectMapper` có thể tác động tới API JSON qua Jackson, nhưng không nên mặc định rằng cùng quy tắc sẽ tự động điều khiển việc ghi entity bằng Spring Data Couchbase. Tầng Spring Data có cơ chế mapping và custom conversions riêng. Để tránh hai định dạng mâu thuẫn, hãy test cả JSON API và document thật trong Couchbase.
+`@JsonFormat` or `ObjectMapper` settings affect JSON APIs via Jackson, but do not assume the same rules automatically govern entity persistence in Spring Data Couchbase. The Spring Data layer has its own mapping and custom conversions pipeline. To prevent two conflicting formats, test both the JSON API and the actual document in Couchbase.
 
-## 6. Một thiết kế lưu trữ tường minh cho hệ thống đơn hàng
+## 6. An Explicit Storage Design for an Order System
 
-Giả sử dịch vụ muốn:
+Suppose a service wants to:
 
-- Truy vấn thời gian tạo đơn theo khoảng với index.
-- Hiển thị thời gian tại múi giờ của cửa hàng.
-- Lưu một ngày giao hàng theo lịch cửa hàng, không gắn giờ.
+- Query order creation times by range using an index.
+- Display times in the store's time zone.
+- Store a delivery date in the store's calendar, with no time component.
 
-Có thể lưu một document với các field tường minh:
+A document can be stored with explicit fields:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -289,7 +289,7 @@ public record OrderTimingDocument(
 ) {}
 ```
 
-Dữ liệu Java trước khi tạo entity lưu trữ:
+Java data before building the persisted entity:
 
 ```java
 import java.time.*;
@@ -306,7 +306,7 @@ OrderTimingDocument doc = new OrderTimingDocument(
 );
 ```
 
-Mô hình JSON là:
+The JSON model is:
 
 ```json
 {
@@ -317,15 +317,15 @@ Mô hình JSON là:
 }
 ```
 
-Tên class trong `_class` giả định entity thuộc package `com.example.orders` và type mapper dùng cấu hình thông dụng; giá trị này không phải bắt buộc nếu ứng dụng thay đổi alias. ID `order::42` là document key, không cần được lặp lại trong body JSON.
+The class name in `_class` assumes the entity belongs to package `com.example.orders` and the type mapper uses standard settings; this value is not mandatory if the application configures an alias. ID `order::42` is the document key and does not need to be repeated in the JSON body.
 
-Đây là một **hợp đồng lưu trữ do ứng dụng chủ động định nghĩa**: trường epoch là số `long`, zone và ngày lịch là chuỗi. Cơ chế mapping mặc định không cần phải chọn định dạng temporal phức tạp vì ứng dụng đã chuyển đổi ở ranh giới domain/persistence. Đổi lại, ứng dụng phải giữ quy tắc parse/format khi chuyển giữa entity lưu trữ và model nghiệp vụ.
+This is an **application-defined explicit storage contract**: the epoch field is a `long`, while the zone and calendar date are strings. The default mapping layer does not need to guess complex temporal formats because the application converts at the domain/persistence boundary. In exchange, the application must maintain parse/format rules when translating between the stored entity and the domain model.
 
-Một hướng khác là giữ `Instant`, `LocalDate` trong entity và đăng ký custom converters. Khi chọn hướng đó, phải bảo đảm JSON thực tế vẫn đúng hợp đồng đã thống nhất.
+Another approach is keeping `Instant` and `LocalDate` in the entity and registering custom converters. When choosing that approach, verify that the resulting JSON still matches the agreed contract.
 
-## 7. Tùy biến converter để lưu `Instant` bằng ISO-8601 string
+## 7. Customizing Converters to Store `Instant` as an ISO-8601 String
 
-Nếu hợp đồng cần field `occurredAt` là string UTC, có thể đăng ký bộ converter theo cả hai chiều:
+If the contract requires `occurredAt` to be a UTC string, you can register converters in both directions:
 
 ```java
 import java.time.Instant;
@@ -350,7 +350,7 @@ public class StringToInstant implements Converter<String, Instant> {
 }
 ```
 
-Với một cấu hình kế thừa `AbstractCouchbaseConfiguration`, có thể đưa converter vào danh sách bổ sung của ứng dụng (ví dụ API trong các phiên bản hiện đại):
+In a configuration class extending `AbstractCouchbaseConfiguration`, you can add converters to the application's additional converter list (e.g., the API in modern versions):
 
 ```java
 @Override
@@ -360,11 +360,11 @@ protected void additionalConverters(List<Object> converters) {
 }
 ```
 
-Cần import `java.util.List` trong lớp cấu hình. Các converter phải **được đăng ký thực sự** trong `CouchbaseCustomConversions`/cấu hình của phiên bản đang sử dụng; chỉ đặt class vào source code không đủ. Cần kiểm thử xem bộ converter người dùng có được ưu tiên so với default converter trong phiên bản Spring Data Couchbase được triển khai.
+Import `java.util.List` in the configuration class. Converters must **actually be registered** with `CouchbaseCustomConversions`/the active version's configuration; simply placing the classes in source code is not enough. Verify whether custom converters take precedence over default converters in your deployed Spring Data Couchbase version.
 
-Có một hạn chế quan trọng: `Instant.toString()` cho ISO-8601 UTC **nhưng độ dài phần thập phân giây có thể thay đổi** theo precision dữ liệu. Hợp đồng này tốt cho parse/round-trip; nếu muốn range query bằng so sánh string trực tiếp, hãy chọn chuẩn định dạng có **precision cố định** hoặc dùng epoch number.
+There is an important caveat: `Instant.toString()` produces ISO-8601 UTC, **but the fractional-second length can vary** depending on the data's precision. This contract works well for parsing/round-trips; if you want range queries using direct string comparison, choose a **fixed-precision** format or use an epoch number.
 
-### 7.1. Nếu cần precision cố định ở mức mili giây
+### 7.1. When Fixed Millisecond Precision Is Needed
 
 ```java
 import java.time.Instant;
@@ -381,18 +381,18 @@ String stored = UTC_MILLIS.format(source.truncatedTo(ChronoUnit.MILLIS));
 // "2026-05-15T02:30:00.123Z"
 ```
 
-Quy ước này **mất phần micro/nano giây** và phải được ghi vào hợp đồng dữ liệu. Không âm thầm đổi sang định dạng mili giây nếu ứng dụng đang cần độ chính xác nano giây. Khi đọc, `Instant.parse(stored)` có thể phục hồi instant ở độ chính xác mili giây đã lưu.
+This convention **discards micro/nanoseconds** and must be documented in the data contract. Do not silently switch to millisecond formatting if the application requires nanosecond precision. On read, `Instant.parse(stored)` restores the instant at the stored millisecond precision.
 
-Nếu dùng `ZonedDateTime` hoặc `OffsetDateTime`, hãy xác định rõ liệu có cần lưu lại offset/zone ban đầu. Việc chỉ lưu `Instant` sẽ giữ **thời điểm**, nhưng không giữ chính xác chuỗi local time và zone name nguồn nếu đây là dữ liệu cần kiểm toán.
+If using `ZonedDateTime` or `OffsetDateTime`, clarify whether the original offset/zone must be preserved. Storing only `Instant` preserves the **point in time**, but loses the original local clock representation and source zone name if needed for auditing.
 
-## 8. DST và những trường hợp không thể giải bằng cộng/trừ 7 giờ
+## 8. DST and Cases That Cannot Be Solved by Adding/Subtracting 7 Hours
 
-Việt Nam hiện sử dụng `Asia/Ho_Chi_Minh` với offset `+07:00`, nhưng nhiều vùng khác có DST. Ví dụ `America/New_York`:
+Vietnam currently uses `Asia/Ho_Chi_Minh` with offset `+07:00`, but many other regions observe DST. For example, `America/New_York`:
 
-- **01:30 ngày 01/11/2026** xuất hiện **hai lần** khi đồng hồ lùi từ DST sang giờ chuẩn. Local datetime này có thể tương ứng hai instant khác nhau.
-- **02:30 ngày 08/03/2026** không tồn tại ở vùng đó khi đồng hồ nhảy tiến.
+- **01:30 on 01/11/2026** occurs **twice** when clocks fall back from DST to standard time. This local datetime can map to two different instants.
+- **02:30 on 08/03/2026** does not exist in that zone when clocks spring forward.
 
-Kiểm tra bằng Java:
+Check in Java:
 
 ```java
 import java.time.*;
@@ -403,26 +403,26 @@ ZoneId newYork = ZoneId.of("America/New_York");
 LocalDateTime overlap = LocalDateTime.of(2026, 11, 1, 1, 30);
 List<ZoneOffset> offsetsInOverlap =
     newYork.getRules().getValidOffsets(overlap);
-// Có thể có 2 offset hợp lệ.
+// There can be 2 valid offsets.
 
 LocalDateTime gap = LocalDateTime.of(2026, 3, 8, 2, 30);
 List<ZoneOffset> offsetsInGap =
     newYork.getRules().getValidOffsets(gap);
-// Danh sách rỗng: local time không tồn tại.
+// Empty list: local time does not exist.
 ```
 
-Không nên để hành vi giải quyết overlap/gap ngầm định quyết định số tiền, lịch đặt chỗ hoặc SLA. Ứng dụng có thể:
+Do not let implicit overlap/gap resolution determine monetary amounts, bookings, or SLAs. Applications can:
 
-1. Bắt người dùng chọn offset cụ thể khi local time bị trùng.
-2. Từ chối khung giờ không tồn tại, hoặc chuyển theo một quy tắc công khai.
-3. Lưu `ZoneId` và, với sự kiện đã chốt lịch, lưu cả instant chính xác.
-4. Kiểm thử quy tắc DST với dữ liệu lịch của vùng sử dụng.
+1. Require the user to choose a specific offset when local time is ambiguous.
+2. Reject nonexistent time slots, or adjust them according to an explicit, published rule.
+3. Store `ZoneId` and, for confirmed scheduled events, also store the exact instant.
+4. Test DST rules against calendar data for the supported regions.
 
-Đối với lịch lặp, giữ `ZoneId` còn quan trọng vì quy tắc múi giờ và DST có thể được các chính phủ thay đổi trong tương lai. Chỉ lưu `+07:00` hoặc `-05:00` không đủ mô tả chính sách thời gian ở mọi ngày.
+For recurring schedules, keeping `ZoneId` is also vital because governments may change time zone and DST rules in the future. Storing only `+07:00` or `-05:00` cannot describe scheduling policy across all dates.
 
-## 9. Truy vấn SQL++ khi lưu epoch milliseconds
+## 9. SQL++ Queries When Storing Epoch Milliseconds
 
-Giả sử các document đặt trong bucket `shop`, scope `ops`, collection `events`, và field `created_at_epoch_ms` là JSON number theo **mili giây**:
+Suppose documents reside in bucket `shop`, scope `ops`, collection `events`, and `created_at_epoch_ms` is a JSON number in **milliseconds**:
 
 ```sql
 SELECT META(e).id AS eventId,
@@ -434,30 +434,30 @@ WHERE e.created_at_epoch_ms >= $fromMs
 ORDER BY e.created_at_epoch_ms;
 ```
 
-Ở đây `$fromMs` và `$toMs` là **tham số truy vấn**; ứng dụng truyền long milliseconds tương ứng. Khoảng `[from, to)` (gồm đầu, không gồm cuối) tránh đếm trùng sự kiện ở ranh giới hai khoảng liên tiếp.
+Here `$fromMs` and `$toMs` are **query parameters**; the application passes the corresponding long milliseconds. The half-open interval `[from, to)` (inclusive start, exclusive end) avoids double-counting events on the boundary between consecutive ranges.
 
-Một index phù hợp với truy vấn thời gian có thể là:
+An index suitable for time-range queries might be:
 
 ```sql
 CREATE INDEX ix_events_created_at
 ON `shop`.`ops`.`events`(created_at_epoch_ms);
 ```
 
-Index thực tế phải được thiết kế theo predicate, filter bổ sung, sort và workload. Converter Java không tự tạo index; nhiệm vụ của nó là thống nhất đơn vị và kiểu dữ liệu ở tầng lưu/đọc.
+Actual indexes must be designed around predicates, additional filters, sorts, and workload. Java converters do not create indexes automatically; their job is to unify units and data types at the read/write layer.
 
-Các hàm SQL++ thường gặp:
+Common SQL++ date functions:
 
-| Hàm | Đầu vào | Mục đích |
+| Function | Input | Purpose |
 | --- | --- | --- |
-| `STR_TO_MILLIS(s)` | Chuỗi ngày giờ hợp lệ | Parse thành epoch milliseconds. |
-| `MILLIS_TO_UTC(ms)` | Epoch **milliseconds** | Biểu diễn thời điểm ở UTC dạng chuỗi. |
-| `MILLIS_TO_TZ(ms, zone)` | Epoch milliseconds, tên zone | Hiển thị thời gian ở múi giờ chỉ định. |
-| `DATE_PART_STR(s, part)` | Chuỗi ngày giờ | Lấy một thành phần ngày giờ theo cú pháp được hỗ trợ. |
-| `NOW_MILLIS()` | Không tham số | Thời điểm hiện tại của truy vấn dưới dạng epoch milliseconds. |
+| `STR_TO_MILLIS(s)` | Valid date/time string | Parses into epoch milliseconds. |
+| `MILLIS_TO_UTC(ms)` | Epoch **milliseconds** | Formats the instant in UTC as a string. |
+| `MILLIS_TO_TZ(ms, zone)` | Epoch milliseconds, zone name | Formats the time in the specified time zone. |
+| `DATE_PART_STR(s, part)` | Date/time string | Extracts a date/time component using supported syntax. |
+| `NOW_MILLIS()` | No parameters | Current query timestamp as epoch milliseconds. |
 
-Lưu ý: SQL++ date functions của Couchbase xử lý số epoch theo **milliseconds**; không truyền số epoch seconds rồi chờ hàm tự nhận biết.
+Note: Couchbase SQL++ date functions operate on epoch numbers in **milliseconds**; do not pass epoch seconds expecting the function to auto-detect the unit.
 
-Ví dụ kiểm tra nhanh một instant và thời gian ở chi nhánh:
+Quick check example for an instant and branch local time:
 
 ```sql
 SELECT STR_TO_MILLIS("2025-01-01T00:00:00Z") AS epochMs,
@@ -468,7 +468,7 @@ SELECT STR_TO_MILLIS("2025-01-01T00:00:00Z") AS epochMs,
        ) AS hcmText;
 ```
 
-Khi query một field kiểu ISO string không được chuẩn hóa:
+When querying an unnormalized ISO string field:
 
 ```sql
 SELECT META(e).id AS eventId
@@ -477,17 +477,17 @@ WHERE STR_TO_MILLIS(e.created_at_iso) >= $fromMs
   AND STR_TO_MILLIS(e.created_at_iso) < $toMs;
 ```
 
-Truy vấn này rõ ràng về ngữ nghĩa, nhưng **gọi hàm trên field trong WHERE có thể làm giảm khả năng dùng index thường** trên chuỗi gốc. Cần dùng index biểu thức hoặc field số đã chuẩn hóa nếu truy vấn range thường xuyên; kiểm tra `EXPLAIN` và thống kê thực tế trước khi kết luận.
+This query is semantically clear, but **wrapping a field in a function inside `WHERE` can reduce the ability to use a plain index** on the original string. Use an expression index or a normalized numeric field for frequent range queries; inspect `EXPLAIN` and real statistics before drawing conclusions.
 
-## 10. Lưu ngày theo lịch và truy vấn theo ngày kinh doanh
+## 10. Storing Calendar Dates and Querying by Business Date
 
-Với trường `delivery_date` lưu cố định theo `YYYY-MM-DD`:
+With a `delivery_date` field consistently stored as `YYYY-MM-DD`:
 
 ```json
 { "delivery_date": "2026-05-16" }
 ```
 
-Nếu mọi ngày đều được chuẩn hóa thành `YYYY-MM-DD` (zero-padded, cùng lịch), so sánh chuỗi có thể dùng cho sắp xếp và lọc theo thứ tự ngày:
+If every date is normalized to `YYYY-MM-DD` (zero-padded, same calendar), string comparisons can be used for chronological sorting and filtering:
 
 ```sql
 SELECT META(o).id AS orderId, o.delivery_date
@@ -496,25 +496,25 @@ WHERE o.delivery_date >= "2026-05-01"
   AND o.delivery_date <  "2026-06-01";
 ```
 
-Điều này áp dụng cho **ngày lịch thuần**, không có offset và giờ. Với timestamp chứa nhiều offset hoặc precision khác nhau, không được áp dụng máy móc quy tắc sắp xếp chuỗi.
+This applies to **pure calendar dates**, without offsets or times. Do not mechanically apply string sorting to timestamps that contain varying offsets or precisions.
 
-Khi tạo báo cáo "doanh thu theo ngày tại Hà Nội", phải đổi instant sang vùng nghiệp vụ trước khi lấy `LocalDate`:
+When generating a "daily revenue in Hanoi" report, convert the instant to the business time zone before extracting `LocalDate`:
 
 ```java
 Instant paidAt = Instant.parse("2026-05-15T23:30:00Z");
 ZoneId storeZone = ZoneId.of("Asia/Ho_Chi_Minh");
 
 LocalDate businessDate = paidAt.atZone(storeZone).toLocalDate();
-// 2026-05-16, khác ngày UTC là 2026-05-15.
+// 2026-05-16, different from UTC date 2026-05-15.
 ```
 
-Nếu lấy ngày theo UTC rồi nhóm, báo cáo có thể chuyển một giao dịch sang sai ngày của chi nhánh. Với dữ liệu tổng hợp lớn, có thể lưu `business_date` được tính theo zone tại thời điểm ghi, kèm ID vùng, và có chiến lược cập nhật khi quy tắc nghiệp vụ thay đổi.
+Grouping by UTC date instead can shift a transaction onto the wrong branch day. For large-scale aggregations, you can store `business_date` computed in the zone at write time alongside the zone ID, with a strategy to recompute if business rules change.
 
-## 11. Khác biệt giữa ngày giờ nghiệp vụ với TTL của Couchbase
+## 11. Difference Between Business Timestamps and Couchbase TTL
 
-Timestamp `createdAt` là thuộc tính nghiệp vụ trong JSON. **Document expiry/TTL** là metadata do Couchbase quản lý, ảnh hưởng đến thời điểm document hết hiệu lực trên server.
+A `createdAt` timestamp is a business property inside JSON. **Document expiry/TTL** is metadata managed by Couchbase that governs when the document expires on the server.
 
-Ví dụ:
+Example:
 
 ```java
 @Document(expiry = 3600)
@@ -525,20 +525,20 @@ public class TemporaryEvent {
 }
 ```
 
-Trong ví dụ này, `expiry = 3600` mô tả thiết lập thời hạn trên document theo đơn vị được annotation quy định (giây), còn `occurredAt` mô tả thời điểm sự kiện. Không coi chúng là cùng một thông tin:
+In this example, `expiry = 3600` specifies the document lifetime setting in the unit defined by the annotation (seconds), while `occurredAt` records when the event happened. Do not treat them as the same information:
 
-- Đổi `occurredAt` không tự động làm đổi expiry của document.
-- Truy vấn `occurredAt` không cho biết chính xác còn bao lâu document bị xóa.
-- CAS là metadata kiểm soát ghi đồng thời, không phải timestamp `updatedAt`.
-- Giữ nguyên/đặt lại TTL trên thao tác update còn phụ thuộc API, cấu hình và phiên bản Couchbase.
+- Changing `occurredAt` does not automatically alter the document's expiry.
+- Querying `occurredAt` does not tell you exactly how much time remains before the document is deleted.
+- CAS is concurrency-control metadata, not an `updatedAt` timestamp.
+- Preserving/resetting TTL on updates also depends on the API, configuration, and Couchbase version.
 
-Giao dịch, reactive API và consistency của SQL++ cũng không làm thay đổi ngữ nghĩa seconds/milliseconds của JSON date fields. Cần duy trì hợp đồng kiểu dữ liệu nhất quán xuyên các đường truy cập.
+Transactions, reactive APIs, and SQL++ consistency settings likewise do not change the seconds/milliseconds semantics of JSON date fields. Keep the data type contract consistent across all access paths.
 
-## 12. Mất precision, dữ liệu rỗng và phiên bản hóa schema
+## 12. Precision Loss, Missing/Null Data, and Schema Versioning
 
-### 12.1. Micro/nanosecond không tự sống sót qua epoch milliseconds
+### 12.1. Micro/Nanoseconds Do Not Automatically Survive Epoch Milliseconds
 
-`Instant` hỗ trợ precision đến nanosecond, nhưng `toEpochMilli()` chỉ giữ milliseconds. Ví dụ:
+`Instant` supports precision down to nanoseconds, whereas `toEpochMilli()` only retains milliseconds. Example:
 
 ```java
 Instant precise = Instant.parse("2026-05-15T02:30:00.123456789Z");
@@ -548,60 +548,60 @@ Instant decoded = Instant.ofEpochMilli(millis);
 // decoded = 2026-05-15T02:30:00.123Z
 ```
 
-Nếu phải phân biệt nhiều sự kiện trong cùng một mili giây, xem xét một định dạng có fractional precision đủ lớn hoặc sử dụng timestamp kết hợp sequence/document key. Không nên tự lưu "nano timestamp" kiểu `long` nếu chưa kiểm tra miền giá trị và khả năng tương thích với SQL++/JavaScript.
+If you must distinguish multiple events within the same millisecond, consider a format with sufficient fractional precision or combine the timestamp with a sequence/document key. Do not store a "nano timestamp" as a `long` without checking value ranges and compatibility with SQL++/JavaScript.
 
-### 12.2. Missing, null và dữ liệu cũ sai định dạng
+### 12.2. Missing, Null, and Malformed Legacy Data
 
-Một document có `{"created_at": null}` khác với document thiếu field `created_at`. Spring Data Couchbase thường bỏ qua property Java có giá trị `null` khi ghi entity mặc định, nhưng document do SDK/import khác có thể có JSON `null`. Khi đọc sang kiểu tham chiếu `Instant`, cả hai trường hợp có thể dẫn tới `null` tùy constructor và converter.
+A document with `{"created_at": null}` differs from a document missing the `created_at` field. Spring Data Couchbase typically omits `null` Java properties on default entity writes, but documents written by the SDK or external imports may contain JSON `null`. When read into a reference type `Instant`, both cases can yield `null` depending on constructor and converter.
 
-Nếu thêm trường bắt buộc mới vào một entity bất biến, document cũ thiếu field có thể làm quá trình dựng entity thất bại. Hãy xác định chính sách migrate/backfill hoặc default; tránh coi `1970-01-01T00:00:00Z` là "không có thời gian" nếu hệ thống có thể có sự kiện thật vào epoch.
+If a new required field is added to an immutable entity, legacy documents missing that field may cause entity instantiation to fail. Define a migration/backfill or default policy; avoid treating `1970-01-01T00:00:00Z` as "no timestamp" if real events could occur near the epoch.
 
-### 12.3. Thay đổi định dạng cần migration có kiểm soát
+### 12.3. Format Changes Require Controlled Migration
 
-Giả sử hệ thống cũ lưu:
+Suppose the legacy system stored:
 
 ```json
 { "createdAt": 1735689600 }
 ```
 
-đây là epoch **seconds**; hệ thống mới dùng:
+which is epoch **seconds**; the new system uses:
 
 ```json
 { "created_at_epoch_ms": 1735689600000 }
 ```
 
-Đây là thay đổi cả **tên field** lẫn **đơn vị**. Đổi kiểu Java từ `long` sang `Instant` không làm dữ liệu cũ tự chuyển đúng; cần migration hoặc trình đọc tương thích.
+This changes both the **field name** and the **unit**. Switching the Java type from `long` to `Instant` will not automatically convert legacy data properly; a migration or backward-compatible reader is needed.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Kiểm kê field thật trong JSON: kiểu number/string, đơn vị, timezone, precision, giá trị thiếu.
-2. Chọn một hợp đồng đích có tên rõ ràng, ví dụ `created_at_epoch_ms`.
-3. Xây đường đọc tương thích có validation, quan sát lỗi trên dữ liệu hiện có.
-4. Backfill theo lô có thể chạy lại, đo sai lệch và phạm vi thời gian bất thường.
-5. Khi mọi client đã chuyển, loại bỏ đường cũ và cập nhật index/truy vấn.
+1. Inventory actual JSON fields: number/string type, unit, time zone, precision, missing values.
+2. Pick a clearly named target contract, such as `created_at_epoch_ms`.
+3. Build a compatible read path with validation and monitor errors against existing data.
+4. Backfill in idempotent batches, measuring anomalies and out-of-range timestamps.
+5. Once all clients have switched over, remove the legacy path and update indexes/queries.
 
-Tránh suy đơn vị chỉ bằng độ lớn con số mà không xác nhận nguồn dữ liệu; timestamp âm hoặc thời điểm xa có thể làm heuristic sai.
+Avoid guessing units purely from numeric magnitude without confirming the data source; negative timestamps or far-future dates can break heuristics.
 
-## 13. Kiểm thử round-trip và lỗi múi giờ
+## 13. Round-Trip Testing and Time Zone Bugs
 
-Tối thiểu nên kiểm thử các tình huống:
+At a minimum, test the following scenarios:
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| `Instant` chuẩn UTC | `write → read` giữ đúng instant và precision cam kết. |
-| Cùng instant với offset khác | Parse `2026-05-15T09:30+07:00` và `2026-05-15T02:30Z` cho cùng một thời điểm. |
-| Chạy ở timezone JVM khác nhau | Kết quả mapping cho `LocalDate`/`LocalDateTime` có thay đổi không. |
-| DST overlap/gap | Chính sách khi local time có hai hoặc không có offset hợp lệ. |
-| Giờ sát nửa đêm UTC | Ngày nghiệp vụ tại `Asia/Ho_Chi_Minh` được tính đúng. |
-| Fractional seconds | Mili giây có mất micro/nano như hợp đồng nêu rõ không. |
-| Null/missing | Entity cũ đọc được hay báo lỗi có thể xử lý. |
-| Seconds ↔ milliseconds | Không xuất hiện sai lệch gấp 1000 lần. |
-| Query range | Dữ liệu tại đúng `from` và `to` có thuộc khoảng theo quy ước `[from,to)` không. |
-| Đường SDK và repository | Hai đường ghi có cùng kiểu JSON và cùng đơn vị không. |
+| Standard UTC `Instant` | `write → read` preserves the exact instant and promised precision. |
+| Same instant with different offsets | Parsing `2026-05-15T09:30+07:00` and `2026-05-15T02:30Z` produces the same instant. |
+| Running under different JVM time zones | Whether mapping results for `LocalDate`/`LocalDateTime` change. |
+| DST overlap/gap | Policy when a local time has two or zero valid offsets. |
+| Hours near UTC midnight | Business date in `Asia/Ho_Chi_Minh` is calculated accurately. |
+| Fractional seconds | Whether milliseconds truncate micro/nanoseconds as stated in the contract. |
+| Null/missing | Whether legacy entities can be read or report handleable errors. |
+| Seconds ↔ milliseconds | No 1000x discrepancy occurs. |
+| Range queries | Whether boundary data at `from` and `to` matches the `[from,to)` convention. |
+| SDK and repository paths | Whether both write paths produce the same JSON type and unit. |
 
-### 13.1. Kiểm thử deterministic bằng `Clock`
+### 13.1. Deterministic Testing with `Clock`
 
-`Clock.fixed` giúp test không phụ thuộc thời gian thực khi chạy:
+`Clock.fixed` keeps tests independent of wall-clock execution time:
 
 ```java
 import java.time.*;
@@ -618,58 +618,57 @@ LocalDate hcmDate =
 assert hcmDate.equals(LocalDate.of(2026, 5, 16));
 ```
 
-Trong ứng dụng Spring, có thể inject bean `Clock` để code nghiệp vụ không gọi `Instant.now()` rải rác. Test timezone/DST nên chỉ rõ vùng và ngày, không phụ thuộc timezone của máy CI.
+In a Spring application, you can inject a `Clock` bean so business logic does not scatter calls to `Instant.now()`. Time zone/DST tests should specify explicit regions and dates rather than relying on the CI runner's time zone.
 
-### 13.2. Dấu hiệu lỗi và cách tìm nguyên nhân
+### 13.2. Failure Symptoms and Root-Cause Investigation
 
-| Hiện tượng | Nghi vấn | Cách xử lý |
+| Symptom | Suspects | Resolution |
 | --- | --- | --- |
-| Ngày/giờ lệch 7 tiếng | Dùng local datetime như UTC hoặc gán zone nhầm | Ghi rõ nguồn timezone, so sánh `Instant` trước/sau mapping. |
-| Thời gian thành năm 1970 hoặc rất xa | Nhầm seconds/milliseconds | In số epoch và đơn vị, đối chiếu bằng `Instant.ofEpochSecond` / `ofEpochMilli`. |
-| Query trả thiếu sự kiện | Trộn offset/precision ISO hoặc ranh giới range sai | Chuẩn hóa UTC/format, dùng khoảng `[from,to)`. |
-| `LocalDateTime` đọc lệch trên CI | Converter phụ thuộc default JVM zone | Dùng converter tường minh hoặc đổi dữ liệu sang kiểu mang timezone phù hợp. |
-| Một lịch hẹn rơi vào giờ sai sau DST | Chỉ lưu offset hoặc resolve giờ local mơ hồ | Lưu `ZoneId`; kiểm tra gap/overlap. |
-| Trường thời gian không parse được | Chuỗi cũ dùng format lạ hoặc number không đúng kiểu | Xác minh JSON thực, phiên bản converter, migration. |
-| Mất micro/nano | Dùng milliseconds hoặc formatter precision cố định | Xác nhận nhu cầu độ chính xác, đổi hợp đồng lưu nếu cần. |
-| Lọc theo index kém hiệu quả | Dùng `STR_TO_MILLIS(field)` trên field string có index thường | Dùng field epoch được index hoặc index biểu thức phù hợp. |
+| Date/time shifted by 7 hours | Treating local datetime as UTC or applying the wrong zone | Document timezone source; compare `Instant` before and after mapping. |
+| Timestamp lands in 1970 or far future | Mixing up seconds and milliseconds | Print raw epoch number and unit; verify with `Instant.ofEpochSecond` / `ofEpochMilli`. |
+| Query misses events | Mixing ISO offsets/precision or wrong range bounds | Normalize UTC/format; use half-open `[from,to)` intervals. |
+| `LocalDateTime` reads differently on CI | Converter relies on default JVM zone | Use explicit converters or switch data to a timezone-aware type. |
+| Appointment lands on wrong hour after DST | Storing only offset or implicitly resolving ambiguous local time | Store `ZoneId`; handle gaps/overlaps explicitly. |
+| Temporal field fails to parse | Legacy string uses unexpected format or wrong JSON number type | Inspect actual JSON, converter version, and migration state. |
+| Micro/nanoseconds lost | Using milliseconds or fixed-precision formatter | Confirm precision needs; adjust storage contract if necessary. |
+| Poor index usage when filtering | Using `STR_TO_MILLIS(field)` on a plain-indexed string field | Use an indexed epoch field or an appropriate expression index. |
 
-Khi debug, kiểm tra theo thứ tự **Java source → giá trị trong `CouchbaseDocument` → JSON trên server → SQL++ query → Java sau đọc**. Đây là cách khoanh vùng sai lệch giữa mapping, serialization, truy vấn và logic timezone.
+When debugging, check in order: **Java source → value in `CouchbaseDocument` → JSON on server → SQL++ query → Java after read**. This isolates discrepancies among mapping, serialization, querying, and time zone logic.
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Practice Exercises
 
-**Bài 1 — Định dạng và cùng thời điểm.** Với giá trị `2026-05-15T09:30:00+07:00`, chuyển sang `Instant`, ISO UTC và epoch milliseconds. Chứng minh giờ địa phương và giờ UTC đại diện cùng instant. So sánh kết quả parse hai chuỗi khác offset.
+**Exercise 1 — Formats and Equivalent Instants.** Given `2026-05-15T09:30:00+07:00`, convert it to `Instant`, UTC ISO, and epoch milliseconds. Prove that the local time and UTC time represent the same instant. Compare the parsed results of two strings with different offsets.
 
-**Bài 2 — So sánh hai hợp đồng lưu trữ.** Tạo một entity dùng `long createdAtEpochMs` và một entity dùng `Instant createdAt` với custom converter ISO. Ghi/đọc bằng repository hoặc `CouchbaseTemplate` trong collection thử nghiệm, kiểm tra JSON thực tế và precision còn giữ.
+**Exercise 2 — Comparing Two Storage Contracts.** Create one entity using `long createdAtEpochMs` and another using `Instant createdAt` with custom ISO converters. Write/read via repository or `CouchbaseTemplate` in a test collection, and inspect the actual JSON and preserved precision.
 
-**Bài 3 — Ngày kinh doanh.** Với timestamp `2026-05-15T23:30:00Z`, tính `LocalDate` ở UTC và `Asia/Ho_Chi_Minh`. Thiết kế một field `business_date` để báo cáo đúng theo vùng của cửa hàng.
+**Exercise 3 — Business Date.** Given timestamp `2026-05-15T23:30:00Z`, compute `LocalDate` in UTC and in `Asia/Ho_Chi_Minh`. Design a `business_date` field to report accurately for the store's region.
 
-**Bài 4 — SQL++ và index.** Tạo bộ dữ liệu có `created_at_epoch_ms` và một index trên field đó. So sánh khoảng truy vấn bằng number với phép lọc dùng `STR_TO_MILLIS(created_at_iso)`, xem `EXPLAIN` và rút ra lựa chọn cho workload nhiều truy vấn range.
+**Exercise 4 — SQL++ and Indexes.** Create a dataset with `created_at_epoch_ms` and an index on that field. Compare a numeric range query against filtering with `STR_TO_MILLIS(created_at_iso)`, inspect `EXPLAIN`, and determine the better choice for range-heavy workloads.
 
-**Bài 5 — DST.** Dùng `ZoneRules.getValidOffsets` kiểm tra `2026-11-01T01:30` và `2026-03-08T02:30` ở `America/New_York`. Viết quy tắc ứng dụng cho từng trường hợp và lưu dữ liệu cần thiết để khôi phục một lịch hẹn chính xác.
+**Exercise 5 — DST.** Use `ZoneRules.getValidOffsets` to check `2026-11-01T01:30` and `2026-03-08T02:30` in `America/New_York`. Write application rules for each case and store the data required to reconstruct an accurate appointment.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `Instant` thích hợp cho `createdAt` nhưng `LocalDate` thích hợp cho ngày sinh?
-2. `LocalDateTime` thiếu thông tin nào để xác định một instant duy nhất?
-3. Khác biệt giữa `ZoneOffset` và `ZoneId` là gì?
-4. Tại sao epoch milliseconds cần ghi rõ đơn vị trong tên field/hợp đồng?
-5. Hai timestamp ISO có offset khác nhau có thể đại diện cùng một instant không?
-6. Khi nào so sánh ISO string theo thứ tự từ điển có thể sai?
-7. `Instant.toEpochMilli()` có thể làm mất dữ liệu nào?
-8. Tại sao custom converter cho ngày giờ cần được thử cả chiều ghi và đọc?
-9. Vì sao lưu trữ TTL của document không thay thế được field `createdAt`?
-10. Vì sao báo cáo doanh thu theo ngày cần biết múi giờ của địa điểm kinh doanh?
-11. Vì sao một local time ở vùng có DST có thể không tồn tại hoặc xuất hiện hai lần?
-12. Điều gì khác nhau khi truy vấn SQL++ trên field timestamp number và field timestamp string phải parse?
+1. Why is `Instant` suitable for `createdAt` while `LocalDate` is suitable for a birth date?
+2. What information does `LocalDateTime` lack to identify a unique instant?
+3. What is the difference between `ZoneOffset` and `ZoneId`?
+4. Why should epoch milliseconds explicitly state its unit in the field name or contract?
+5. Can two ISO timestamps with different offsets represent the same instant?
+6. When can lexicographical comparison of ISO strings produce wrong ordering?
+7. What data can `Instant.toEpochMilli()` lose?
+8. Why must custom date/time converters be tested in both write and read directions?
+9. Why does document TTL not replace a `createdAt` field?
+10. Why must daily revenue reports know the business location's time zone?
+11. Why can a local time in a DST-observing zone fail to exist or occur twice?
+12. What differs in SQL++ queries between a numeric timestamp field and a string timestamp field that must be parsed?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): ánh xạ entity, ví dụ kiểu `Date`/`Calendar`, dữ liệu JSON và custom converters.
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): đăng ký converter, phân biệt chiều `@ReadingConverter`/`@WritingConverter` và lưu ý system-default timezone cho temporal type không mang timezone.
-- [Spring Data Couchbase — CouchbaseJsr310Converters API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseJsr310Converters.html): danh sách converter hỗ trợ kiểu `java.time`.
-- [Couchbase Java SDK — JSON Modelling / Dates](https://docs.couchbase.com/java-sdk/current/howtos/json.html): lựa chọn ISO-8601 string hoặc Unix epoch số cho ngày giờ.
-- [Couchbase Server — SQL++ Date Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datefun.html): `STR_TO_MILLIS`, `MILLIS_TO_UTC`, `MILLIS_TO_TZ`, quy ước timestamps trong hàm SQL++.
-- [Java SE — `java.time`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/package-summary.html): `Instant`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, `Duration` và `Period`.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, `Date`/`Calendar` examples, JSON data, and custom converters.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): registering converters, distinguishing `@ReadingConverter`/`@WritingConverter`, and notes on system-default time zones for zoneless temporal types.
+- [Spring Data Couchbase — CouchbaseJsr310Converters API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseJsr310Converters.html): list of converters supporting `java.time` types.
+- [Couchbase Java SDK — JSON Modelling / Dates](https://docs.couchbase.com/java-sdk/current/howtos/json.html): choosing ISO-8601 strings or numeric Unix epochs for dates/times.
+- [Couchbase Server — SQL++ Date Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datefun.html): `STR_TO_MILLIS`, `MILLIS_TO_UTC`, `MILLIS_TO_TZ`, and timestamp conventions in SQL++ functions.
+- [Java SE — `java.time`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/package-summary.html): `Instant`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, `Duration`, and `Period`.
 
-> Lựa chọn kiểu thời gian phải xuất phát từ **ngữ nghĩa nghiệp vụ** trước, sau đó mới quyết định định dạng JSON và chiến lược mapping. Với hệ thống Couchbase nhiều service/client, hãy coi timezone, precision và đơn vị timestamp là một phần của hợp đồng dữ liệu phải kiểm thử và giám sát.
-
+> Temporal type choices must start from **business semantics**, and only then determine the JSON format and mapping strategy. In multi-service/multi-client Couchbase systems, treat time zones, precision, and timestamp units as part of the data contract that must be tested and monitored.

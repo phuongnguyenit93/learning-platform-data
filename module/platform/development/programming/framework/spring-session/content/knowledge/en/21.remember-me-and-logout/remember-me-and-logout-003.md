@@ -1,39 +1,39 @@
-# Phối hợp remember-me với DefaultCookieSerializer được tùy chỉnh
+# Coordinating remember-me with a customized DefaultCookieSerializer
 
-Trong ứng dụng Servlet dùng Spring Session và Spring Security, trình duyệt có thể giữ hai loại cookie khác nhau: cookie chứa session ID do Spring Session quản lý và cookie remember-me do Spring Security phát hành. Hai cookie có thể cùng xuất hiện trên một request, nhưng chúng có mục đích, thời hạn và cơ chế xác minh riêng.
+In a Servlet application using Spring Session and Spring Security, the browser may hold two different types of cookies: the session ID cookie managed by Spring Session and the remember-me cookie issued by Spring Security. Both cookies may appear together on the same request, but they have distinct purposes, lifetimes, and verification mechanisms.
 
-`DefaultCookieSerializer` chỉ định cách Spring Session đọc và ghi cookie mang session ID, thường có tên `SESSION`. Nó không định dạng, xác minh hoặc gia hạn cookie remember-me. Cookie remember-me được quản lý bởi `RememberMeServices` của Spring Security. Khi tùy chỉnh cookie session, cần giữ hai cơ chế tách biệt và cấu hình chúng phối hợp về domain, path, HTTPS, HttpOnly, SameSite, thời hạn và đăng xuất.
+`DefaultCookieSerializer` specifies how Spring Session reads and writes the cookie carrying the session ID, commonly named `SESSION`. It does not format, verify, or renew the remember-me cookie. The remember-me cookie is managed by Spring Security's `RememberMeServices`. When customizing session cookies, keep both mechanisms separate and configure them to coordinate on domain, path, HTTPS, `HttpOnly`, `SameSite`, lifetimes, and logout.
 
-## 1. Hai cookie, hai trách nhiệm
+## 1. Two cookies, two responsibilities
 
-| Cookie | Thành phần quản lý | Giá trị chứa | Vai trò |
+| Cookie | Managing component | Value carried | Role |
 |---|---|---|---|
-| `SESSION` (hoặc `JSESSIONID` nếu đã cấu hình tên này) | Spring Session qua `CookieSerializer` | Session ID opaque | Khôi phục session phía server, bao gồm SecurityContext và các attributes |
-| `remember-me` (tên mặc định thường gặp) | Spring Security `RememberMeServices` | Token remember-me | Tự động xác thực lại người dùng khi session hiện tại không còn trạng thái xác thực |
+| `SESSION` (or `JSESSIONID` if configured with that name) | Spring Session via `CookieSerializer` | Opaque session ID | Restores the server-side session, including `SecurityContext` and attributes |
+| `remember-me` (common default name) | Spring Security `RememberMeServices` | Remember-me token | Automatically re-authenticates the user when the current session no longer holds authentication state |
 
-Cookie session là chìa khóa tra cứu một Web/HTTP session phía server. Cookie remember-me là credential có thể cho phép tạo lại trạng thái xác thực sau khi session hết hạn. Vì vậy, remember-me thường có thời hạn dài hơn session cookie và cần được bảo vệ như một bí mật xác thực.
+The session cookie is a lookup key for a server-side Web/HTTP session. The remember-me cookie is a credential that allows recreating authentication state after the session expires. Therefore, remember-me typically has a longer lifetime than the session cookie and must be protected as an authentication secret.
 
-Ví dụ response có thể chứa hai header riêng:
+An example response may contain two separate headers:
 
 ```http
 Set-Cookie: SESSION=opaque-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: remember-me=series-and-token; Path=/; Max-Age=1209600; Secure; HttpOnly; SameSite=Lax
 ```
 
-Giá trị trên chỉ minh họa. Định dạng token phụ thuộc loại `RememberMeServices`; không tự tạo token bằng cách ghép chuỗi theo ví dụ. Hai cookie có thể dùng cùng host và path nhưng vẫn là hai cookie độc lập vì tên khác nhau.
+The values above are illustrative only. Token format depends on the `RememberMeServices` implementation; do not build tokens manually by concatenating strings like the example. Both cookies can share the same host and path while remaining two independent cookies because their names differ.
 
-## 2. DefaultCookieSerializer quản lý cookie session
+## 2. DefaultCookieSerializer manages the session cookie
 
-Spring Session dùng `CookieHttpSessionIdResolver` kết hợp `CookieSerializer` để trao đổi session ID qua HTTP. `DefaultCookieSerializer` là implementation phổ biến. Các thuộc tính thường được tùy chỉnh gồm:
+Spring Session uses `CookieHttpSessionIdResolver` paired with `CookieSerializer` to exchange the session ID over HTTP. `DefaultCookieSerializer` is the common implementation. Commonly customized properties include:
 
-- Tên cookie, ví dụ `SESSION`.
-- `Path` và `Domain`.
-- `Secure` để chỉ gửi qua HTTPS.
-- `HttpOnly` để JavaScript không đọc trực tiếp cookie.
-- `SameSite` để kiểm soát một số ngữ cảnh cross-site.
-- `Max-Age` nếu muốn trình duyệt lưu cookie qua lần đóng/mở trình duyệt.
+- Cookie name, such as `SESSION`.
+- `Path` and `Domain`.
+- `Secure` so it is sent only over HTTPS.
+- `HttpOnly` so JavaScript cannot read the cookie directly.
+- `SameSite` to control certain cross-site contexts.
+- `Max-Age` if you want the browser to persist the cookie across browser restarts.
 
-Ví dụ cấu hình cookie session:
+Example session cookie configuration:
 
 ```java
 @Configuration
@@ -52,28 +52,28 @@ class SessionCookieConfiguration {
 }
 ```
 
-Bean này được Spring Session dùng để đọc và ghi cookie chứa session ID. Nó không thay đổi tên cookie remember-me và cũng không thay đổi thời gian hiệu lực của token remember-me.
+This bean is used by Spring Session to read and write the cookie carrying the session ID. It does not change the remember-me cookie name, nor does it alter the validity duration of the remember-me token.
 
-Trong production chạy HTTPS, bật `Secure`. Nếu TLS kết thúc ở reverse proxy, cấu hình forwarded headers và chỉ tin proxy được kiểm soát để ứng dụng nhận diện đúng scheme bên ngoài. Nếu ứng dụng không nhận biết request gốc là HTTPS, cookie serializer có thể đánh giá sai việc thêm thuộc tính Secure khi dùng chế độ tự xác định.
+In HTTPS production deployments, enable `Secure`. If TLS terminates at a reverse proxy, configure forwarded headers and trust only controlled proxies so the application detects the external scheme accurately. If the application does not recognize that the original request was HTTPS, the cookie serializer may misjudge adding the `Secure` attribute when using auto-detection mode.
 
-`Path=/` cho phép cookie được gửi tới mọi đường dẫn trên host. Nếu cùng host có nhiều ứng dụng độc lập, cân nhắc giới hạn path theo context path để tránh cookie bị gửi rộng hơn cần thiết. Chỉ đặt domain chung cho nhiều subdomain khi thực sự cần chia sẻ cookie và đã đánh giá phạm vi tin cậy.
+`Path=/` allows the cookie to be sent to every path on the host. If multiple independent applications share the same host, consider scoping the path to the context path to avoid sending the cookie more broadly than necessary. Only set a shared domain across subdomains when sharing the cookie is genuinely required and the trust boundary has been evaluated.
 
-## 3. Remember-me cookie do Spring Security quản lý
+## 3. The remember-me cookie is managed by Spring Security
 
-Spring Security cung cấp cơ chế remember-me cho ứng dụng Servlet. Khi người dùng đăng nhập và chọn tùy chọn “remember me”, `RememberMeServices` phát một cookie riêng. Ở request sau, nếu SecurityContext chưa có Authentication, filter remember-me có thể dùng cookie để xác thực lại người dùng.
+Spring Security provides the remember-me mechanism for Servlet applications. When a user logs in and selects the "remember me" option, `RememberMeServices` issues a dedicated cookie. On a later request, if `SecurityContext` does not yet hold an `Authentication`, the remember-me filter can use the cookie to re-authenticate the user.
 
-Có hai cách triển khai phổ biến:
+There are two common implementation approaches:
 
-1. **Token-based remember-me:** cookie chứa thông tin định danh, thời hạn và chữ ký được tạo từ khóa bí mật cùng thông tin người dùng. Server xác minh chữ ký khi token được sử dụng.
-2. **Persistent-token remember-me:** cookie chứa cặp `series` và `token`; server lưu token tương ứng trong `PersistentTokenRepository`, thường là JDBC. Token được luân chuyển khi sử dụng thành công, giúp phát hiện một số trường hợp token bị đánh cắp và phát lại.
+1. **Token-based remember-me:** the cookie contains identifier data, an expiration time, and a signature generated from a secret key and user information. The server verifies the signature when the token is used.
+2. **Persistent-token remember-me:** the cookie carries a `series` and `token` pair; the server stores the corresponding token in `PersistentTokenRepository`, typically via JDBC. The token is rotated on successful use, helping detect certain cases of stolen and replayed tokens.
 
-Token-based đơn giản hơn về lưu trữ nhưng khó thu hồi riêng từng thiết bị trước khi token hết hạn nếu không bổ sung cơ chế quản lý. Persistent-token cần bảng lưu trữ và thao tác cập nhật, nhưng hỗ trợ thu hồi theo người dùng/series và phát hiện token reuse theo cơ chế của Spring Security.
+Token-based is simpler in terms of storage, but harder to revoke per device before expiration without adding extra management mechanisms. Persistent-token requires a storage table and update operations, yet supports per-user/series revocation and token reuse detection per Spring Security's mechanism.
 
-Remember-me không phải session ID và không được Spring Session repository dùng để tìm WebSession. Khi remember-me xác thực thành công, Spring Security tạo Authentication cho request và có thể lưu SecurityContext vào session mới thông qua `SecurityContextRepository`.
+Remember-me is not a session ID and is not used by the Spring Session repository to look up a `WebSession`. When remember-me authenticates successfully, Spring Security creates an `Authentication` for the request and may save `SecurityContext` into a new session via `SecurityContextRepository`.
 
-## 4. Cấu hình remember-me với persistent token repository
+## 4. Configuring remember-me with a persistent token repository
 
-Ví dụ cấu hình Spring Security Servlet dùng JDBC để lưu persistent remember-me token:
+Example Spring Security Servlet configuration using JDBC to store persistent remember-me tokens:
 
 ```java
 @Configuration
@@ -110,112 +110,112 @@ class SecurityConfiguration {
 }
 ```
 
-Đoạn mã minh họa cấu hình Servlet. Cần có `DataSource`, `UserDetailsService` và schema persistent login phù hợp với phiên bản Spring Security. Khi dùng `JdbcTokenRepositoryImpl`, bảng `persistent_logins` thường có các cột `username`, `series`, `token` và `last_used`; dùng schema script chính thức tương ứng hoặc migration do ứng dụng quản lý.
+This snippet illustrates a Servlet configuration. It requires a `DataSource`, a `UserDetailsService`, and a persistent login schema matching your Spring Security version. When using `JdbcTokenRepositoryImpl`, the `persistent_logins` table typically has columns `username`, `series`, `token`, and `last_used`; use the corresponding official schema script or application-managed migrations.
 
-`rememberMeParameter` phải khớp với tên field checkbox trong form login. Nếu không chỉ định `alwaysRemember(true)`, người dùng thường phải gửi tham số remember-me khi đăng nhập để yêu cầu cookie dài hạn. `tokenValiditySeconds` là thời hạn remember-me token, không phải session timeout.
+`rememberMeParameter` must match the checkbox field name in the login form. Unless `alwaysRemember(true)` is specified, the user typically must submit the remember-me parameter on login to request a long-lived cookie. `tokenValiditySeconds` is the remember-me token lifetime, not the session timeout.
 
-Trong ứng dụng có nhiều instance, các instance phải dùng chung persistent token repository và cùng cấu hình xác thực. Nếu dùng token-based remember-me, khóa ký cần được quản lý an toàn và thống nhất giữa các instance; không hard-code khóa bí mật vào source code.
+In multi-instance applications, all instances must share the persistent token repository and use the same authentication configuration. If using token-based remember-me, the signing key must be securely managed and consistent across instances; never hard-code secret keys into source code.
 
-## 5. DefaultCookieSerializer không cấu hình remember-me cookie
+## 5. DefaultCookieSerializer does not configure the remember-me cookie
 
-Đây là điểm cần nhớ khi tùy chỉnh cookie:
+Keep this in mind when customizing cookies:
 
-- `CookieSerializer` được Spring Session gọi khi đọc hoặc ghi session ID.
-- `RememberMeServices` của Spring Security tạo, kiểm tra và xóa remember-me cookie.
-- `tokenValiditySeconds` điều khiển thời hạn token remember-me ở phía Spring Security.
-- Session timeout điều khiển thời gian không hoạt động tối đa của session phía server.
+- `CookieSerializer` is invoked by Spring Session when reading or writing the session ID.
+- Spring Security's `RememberMeServices` creates, validates, and deletes the remember-me cookie.
+- `tokenValiditySeconds` controls the remember-me token lifetime on the Spring Security side.
+- Session timeout controls the maximum inactive duration of the server-side session.
 
-Ví dụ đổi tên cookie session:
+For example, renaming the session cookie:
 
 ```java
 serializer.setCookieName("APP_SESSION");
 ```
 
-Chỉ cookie session đổi thành `APP_SESSION`. Remember-me cookie vẫn có tên do Spring Security cấu hình, ví dụ `remember-me`. Ngược lại, đổi `.rememberMeCookieName("persistent-login")` chỉ đổi cookie remember-me; nó không đổi tên session cookie.
+Only the session cookie changes to `APP_SESSION`. The remember-me cookie keeps the name configured by Spring Security, such as `remember-me`. Conversely, changing `.rememberMeCookieName("persistent-login")` only renames the remember-me cookie; it does not change the session cookie name.
 
-Nếu cần tùy chỉnh `Secure`, `HttpOnly`, `SameSite`, `Domain` hoặc `Path` cho remember-me cookie, cấu hình riêng trên `RememberMeServices`/implementation Spring Security đang sử dụng theo API của phiên bản dự án. Không giả định `DefaultCookieSerializer` sẽ áp dụng các thuộc tính đó cho mọi cookie response. Kiểm tra trực tiếp các header `Set-Cookie` của cả hai cookie trong integration test.
+If you need to customize `Secure`, `HttpOnly`, `SameSite`, `Domain`, or `Path` for the remember-me cookie, configure them separately on the `RememberMeServices`/Spring Security implementation according to your project version's API. Do not assume `DefaultCookieSerializer` applies those attributes to every response cookie. Inspect the `Set-Cookie` headers for both cookies directly in integration tests.
 
-## 6. Thời hạn session và remember-me là hai đồng hồ khác nhau
+## 6. Session expiration and remember-me are two separate clocks
 
-Giả sử session timeout là 30 phút không hoạt động, còn remember-me token có thời hạn 14 ngày:
+Suppose the session timeout is 30 minutes of inactivity, while the remember-me token validity is 14 days:
 
-1. Người dùng đăng nhập và chọn remember-me.
-2. Spring Security tạo remember-me cookie với thời hạn dài hơn.
-3. Spring Session lưu SecurityContext vào session và phát cookie session.
-4. Sau 30 phút không hoạt động, session hết hạn logic và không còn khôi phục được.
-5. Trình duyệt vẫn có thể gửi remember-me cookie nếu token chưa hết hạn.
-6. Spring Security xác minh remember-me token và xác thực lại người dùng.
-7. Một SecurityContext mới được tạo; ứng dụng có thể lưu context vào WebSession mới và phát session ID mới.
+1. The user logs in and selects remember-me.
+2. Spring Security creates a remember-me cookie with a longer expiration.
+3. Spring Session saves `SecurityContext` into the session and issues the session cookie.
+4. After 30 minutes of inactivity, the session logically expires and can no longer be restored.
+5. The browser can still send the remember-me cookie if the token has not expired.
+6. Spring Security verifies the remember-me token and re-authenticates the user.
+7. A new `SecurityContext` is created; the application may save the context into a new `WebSession` and issue a new session ID.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant SS as Spring Security
     participant SP as Spring Session
     participant R as Session/Token store
     B->>SS: Login + remember-me checkbox
-    SS->>SP: Lưu SecurityContext vào session
-    SP->>R: Lưu session
+    SS->>SP: Save SecurityContext to session
+    SP->>R: Save session
     SS-->>B: Set-Cookie remember-me
     SP-->>B: Set-Cookie SESSION
-    Note over B,R: Session hết hạn sau 30 phút không hoạt động
-    B->>SS: Request sau với remember-me cookie
-    SS->>R: Xác minh persistent token
-    R-->>SS: Token hợp lệ
-    SS->>SP: Tạo/lưu session mới với SecurityContext
-    SP->>R: Ghi WebSession mới
-    SS-->>B: Response với session cookie mới
+    Note over B,R: Session expires after 30 minutes of inactivity
+    B->>SS: Subsequent request with remember-me cookie
+    SS->>R: Verify persistent token
+    R-->>SS: Token valid
+    SS->>SP: Create/save new session with SecurityContext
+    SP->>R: Write new WebSession
+    SS-->>B: Response with new session cookie
 ```
 
-Sơ đồ thể hiện ý tưởng tổng quát. Filter order và chi tiết tạo session phụ thuộc cấu hình Spring Security/Spring Session. Điều quan trọng là remember-me có thể tái xác thực sau khi session hết hạn, trong khi cookie session cũ không tự làm phiên sống lại.
+The diagram shows the general idea. Filter order and session creation details depend on the Spring Security/Spring Session configuration. The key takeaway is that remember-me can re-authenticate after the session expires, whereas the old session cookie does not bring the expired session back to life.
 
-## 7. Cookie Max-Age không thay thế server-side timeout
+## 7. Cookie Max-Age does not replace server-side timeout
 
-Cookie `Max-Age` điều khiển thời gian trình duyệt giữ cookie. Session timeout và remember-me token validity là thời hạn do server kiểm tra. Ba giá trị này có thể khác nhau:
+Cookie `Max-Age` controls how long the browser keeps the cookie. Session timeout and remember-me token validity are server-enforced lifetimes. These values can differ:
 
-| Thời hạn | Thành phần kiểm soát | Kết quả khi hết hạn |
+| Lifetime | Controlling component | Outcome when expired |
 |---|---|---|
-| Session timeout | Spring Session/repository | Session không còn được khôi phục như phiên hợp lệ |
-| Session cookie Max-Age | `DefaultCookieSerializer` | Trình duyệt ngừng lưu/gửi session ID theo thời hạn cookie |
-| Remember-me token validity | Spring Security `RememberMeServices` | Remember-me credential không còn được chấp nhận |
-| Remember-me cookie Max-Age | Spring Security cookie writer | Trình duyệt ngừng lưu/gửi remember-me token |
+| Session timeout | Spring Session/repository | Session is no longer restored as valid |
+| Session cookie Max-Age | `DefaultCookieSerializer` | Browser stops storing/sending session ID per cookie expiry |
+| Remember-me token validity | Spring Security `RememberMeServices` | Remember-me credential is no longer accepted |
+| Remember-me cookie Max-Age | Spring Security cookie writer | Browser stops storing/sending remember-me token |
 
-Không đặt `DefaultCookieSerializer.cookieMaxAge` bằng 14 ngày rồi kết luận người dùng đã có remember-me. Việc đó chỉ khiến trình duyệt giữ session ID lâu hơn; nếu session đã hết hạn hoặc bị xóa ở server, ID vẫn không khôi phục được session. Remember-me phải được cấu hình qua Spring Security.
+Do not set `DefaultCookieSerializer.cookieMaxAge` to 14 days and conclude that the user now has remember-me. That only makes the browser keep the session ID longer; if the session has expired or been deleted on the server, the ID still cannot restore the session. Remember-me must be configured through Spring Security.
 
-Tương tự, cookie remember-me có thể còn trong trình duyệt sau khi token đã bị thu hồi hoặc hết hạn phía server. Mỗi request tự động đăng nhập vẫn phải được xác minh bởi `RememberMeServices` và `UserDetailsService`.
+Similarly, a remember-me cookie may remain in the browser after the token has been revoked or expired on the server. Every auto-login request must still be verified by `RememberMeServices` and `UserDetailsService`.
 
-## 8. Filter order: Spring Session phải bọc request trước Spring Security
+## 8. Filter order: Spring Session must wrap the request before Spring Security
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` của Spring Session cần chạy trước Spring Security filter chain. Nhờ vậy, khi Spring Security đọc hoặc ghi `HttpSession` để lưu `SecurityContext`, nó thao tác trên session được Spring Session quản lý thay vì session manager cục bộ của container.
+In a Servlet application, Spring Session's `SessionRepositoryFilter` must run before the Spring Security filter chain. This ensures that when Spring Security reads or writes `HttpSession` to store `SecurityContext`, it operates on the session managed by Spring Session rather than the container's local session manager.
 
-Luồng khái quát:
+High-level flow:
 
-1. `SessionRepositoryFilter` đọc session ID từ cookie `SESSION` hoặc tên đã cấu hình.
-2. Filter bọc request/response để `HttpSession` đi qua Spring Session.
-3. Spring Security filter chain tải SecurityContext từ session.
-4. Nếu context chưa có và remember-me cookie hợp lệ, remember-me filter xác thực người dùng.
-5. SecurityContext mới được lưu vào `HttpSession` đã được bọc.
-6. Khi response hoàn tất, Spring Session lưu session và `DefaultCookieSerializer` xử lý session cookie.
+1. `SessionRepositoryFilter` reads the session ID from the `SESSION` cookie (or configured name).
+2. The filter wraps the request/response so `HttpSession` passes through Spring Session.
+3. The Spring Security filter chain loads `SecurityContext` from the session.
+4. If the context is absent and a valid remember-me cookie is present, the remember-me filter authenticates the user.
+5. The new `SecurityContext` is saved into the wrapped `HttpSession`.
+6. When the response finishes, Spring Session persists the session and `DefaultCookieSerializer` handles the session cookie.
 
-Nếu filter order sai hoặc có filter chạy trước SessionRepositoryFilter tự gọi `request.getSession()`, container có thể tạo session native riêng. Dấu hiệu thường gặp là đồng thời có `JSESSIONID` và `SESSION`, hoặc SecurityContext được lưu vào session container thay vì kho Spring Session. Hãy kiểm tra thứ tự đăng ký filter và mọi thành phần truy cập session sớm.
+If filter order is wrong or a filter running before `SessionRepositoryFilter` calls `request.getSession()`, the container may create its own native session. Common symptoms include seeing both `JSESSIONID` and `SESSION`, or `SecurityContext` being stored in the container session instead of the Spring Session store. Check filter registration order and any component that accesses the session early.
 
-Không đăng ký thêm một `SessionRepositoryFilter` thủ công nếu Spring Boot/Spring Session đã đăng ký filter tự động. Việc đăng ký trùng có thể tạo hai lớp quản lý session và gây hành vi khó dự đoán.
+Do not manually register an extra `SessionRepositoryFilter` if Spring Boot/Spring Session already registers it automatically. Duplicate registration can create two session management layers and cause unpredictable behavior.
 
-## 9. Đăng xuất phải xử lý cả session và remember-me
+## 9. Logout must handle both session and remember-me
 
-Đăng xuất hoàn chỉnh trong ứng dụng có remember-me cần xử lý các trạng thái sau:
+A complete logout in an application with remember-me must handle the following state:
 
-- Xóa SecurityContext hiện tại.
-- Invalidate session phía server để session ID cũ không còn khôi phục được.
-- Xóa session cookie ở trình duyệt theo đúng tên, domain và path.
-- Xóa remember-me cookie ở trình duyệt.
-- Với persistent-token remember-me, thu hồi token lưu trong `PersistentTokenRepository` theo cơ chế Spring Security.
+- Clear the current `SecurityContext`.
+- Invalidate the server-side session so the old session ID can no longer be restored.
+- Delete the session cookie in the browser with the matching name, domain, and path.
+- Delete the remember-me cookie in the browser.
+- With persistent-token remember-me, revoke the token stored in `PersistentTokenRepository` per Spring Security's mechanism.
 
-Khi dùng logout mặc định của Spring Security cùng remember-me config, logout filter phối hợp các handler để xóa trạng thái bảo mật và gọi `RememberMeServices` xóa cookie/token. Nếu thay thế logout handler hoặc viết endpoint logout riêng, phải kiểm tra rằng cả session lẫn remember-me token đều được thu hồi.
+When using Spring Security's default logout with remember-me configuration, the logout filter coordinates handlers to clear security state and calls `RememberMeServices` to delete the cookie/token. If replacing logout handlers or writing a custom logout endpoint, verify that both the session and remember-me token are revoked.
 
-Logout nên dùng POST và giữ CSRF protection cho ứng dụng cookie-based. Không thiết kế endpoint GET có thể bị website khác kích hoạt để đăng xuất hoặc thay đổi trạng thái người dùng.
+Logout should use `POST` and keep CSRF protection enabled for cookie-based applications. Do not design a `GET` endpoint that another website could trigger to log users out or alter user state.
 
-Ví dụ cấu hình logout mặc định:
+Example default logout configuration:
 
 ```java
 http
@@ -227,112 +227,112 @@ http
         .logoutUrl("/logout"));
 ```
 
-Đây là cấu hình minh họa; khi dùng CSRF mặc định, client cần gửi CSRF token cho POST logout. Nếu ứng dụng có custom `LogoutHandler`, hãy kiểm thử repository token và response cookie sau logout.
+This is an illustrative configuration; with default CSRF enabled, the client must send the CSRF token on the `POST` logout. If the application has a custom `LogoutHandler`, test the token repository and response cookies after logout.
 
-## 10. Thu hồi remember-me khi tài khoản thay đổi
+## 10. Revoking remember-me on account changes
 
-Remember-me là credential dài hạn, do đó cần chính sách thu hồi khi:
+Remember-me is a long-lived credential, so revocation policies are needed when:
 
-- Người dùng chủ động đăng xuất khỏi tất cả thiết bị.
-- Mật khẩu được đổi hoặc reset.
-- Tài khoản bị khóa, vô hiệu hóa hoặc nghi ngờ bị xâm nhập.
-- Thiết bị bị mất hoặc token bị phát hiện sử dụng bất thường.
-- Quản trị viên thu hồi toàn bộ phiên đăng nhập.
+- The user explicitly logs out of all devices.
+- The password is changed or reset.
+- The account is locked, disabled, or suspected of compromise.
+- A device is lost or abnormal token usage is detected.
+- An administrator revokes all login sessions.
 
-Với `PersistentTokenRepository`, ứng dụng có thể xóa token theo username bằng API phù hợp, ví dụ `removeUserTokens(username)`. Khi người dùng logout bình thường, persistent remember-me service cũng có thể thu hồi token theo người dùng đã xác thực. Với luồng đổi mật khẩu hoặc khóa tài khoản, hãy gọi cơ chế thu hồi tương ứng thay vì chỉ đổi session ID.
+With `PersistentTokenRepository`, the application can delete tokens by username using the appropriate API, such as `removeUserTokens(username)`. During normal logout, persistent remember-me services can also revoke tokens for the authenticated user. On password change or account lock flows, invoke the corresponding revocation mechanism instead of merely rotating the session ID.
 
-Với token-based remember-me, thay đổi password có thể làm chữ ký token cũ không còn hợp lệ nếu chữ ký được tạo từ password hiện tại; tuy nhiên, không nên dựa vào hành vi đó như chính sách thu hồi duy nhất cho mọi implementation. Cần kiểm tra loại `RememberMeServices`, key, user lookup và cách ứng dụng quản lý tài khoản.
+With token-based remember-me, changing the password may invalidate old token signatures if the signature is derived from the current password; however, do not rely on that behavior as the sole revocation policy across all implementations. Check your `RememberMeServices` type, key, user lookup, and how your application manages accounts.
 
-## 11. Bảo vệ cookie session và remember-me
+## 11. Protecting session and remember-me cookies
 
-Cả session ID và remember-me token đều là bearer credentials. Kẻ có được giá trị còn hiệu lực có thể thử sử dụng phiên hoặc tự động đăng nhập. Cần bảo vệ cả hai cookie:
+Both the session ID and remember-me token are bearer credentials. Anyone obtaining a valid value can attempt to hijack the session or auto-authenticate. Both cookies must be protected:
 
-| Thuộc tính | Cookie session | Cookie remember-me |
+| Attribute | Session cookie | Remember-me cookie |
 |---|---|---|
-| `Secure` | Bật khi production dùng HTTPS | Bật khi production dùng HTTPS |
-| `HttpOnly` | Nên bật | Nên bật |
-| `SameSite` | Chọn theo luồng ứng dụng và SSO | Chọn tương thích với luồng đăng nhập/SSO, đồng thời giảm cross-site exposure |
-| `Domain` | Giới hạn trong host/subdomain cần thiết | Giới hạn độc lập theo phạm vi cần thiết |
-| `Path` | Giới hạn theo ứng dụng nếu có thể | Đặt để cookie được gửi tới endpoint cần xử lý remember-me |
-| Max-Age | Thường là session cookie trừ khi có yêu cầu khác | Theo token validity và chính sách remember-me |
+| `Secure` | Enable in HTTPS production | Enable in HTTPS production |
+| `HttpOnly` | Should be enabled | Should be enabled |
+| `SameSite` | Choose based on app and SSO flows | Choose compatible with login/SSO flows while reducing cross-site exposure |
+| `Domain` | Restrict to required host/subdomain | Scope independently as needed |
+| `Path` | Restrict to application if possible | Set so cookie is sent to endpoints needing remember-me handling |
+| `Max-Age` | Typically session cookie unless otherwise required | Based on token validity and remember-me policy |
 
-`HttpOnly` ngăn JavaScript đọc cookie qua API trình duyệt nhưng không ngăn XSS thực hiện request thay mặt người dùng. `SameSite` giảm một số request cross-site nhưng không thay thế CSRF protection. HTTPS bảo vệ cookie trên đường truyền; nó không bảo vệ cookie khỏi malware hoặc extension độc hại trên thiết bị người dùng.
+`HttpOnly` prevents JavaScript from reading the cookie via browser APIs, but does not prevent XSS from issuing requests on the user's behalf. `SameSite` reduces certain cross-site requests but does not replace CSRF protection. HTTPS protects cookies in transit; it does not protect cookies from malware or malicious extensions on the user's device.
 
-Không log giá trị cookie. Ở reverse proxy, API gateway và hệ thống tracing, cần che `Cookie` và `Set-Cookie` hoặc loại bỏ các header nhạy cảm khỏi log.
+Never log cookie values. At reverse proxies, API gateways, and tracing systems, mask `Cookie` and `Set-Cookie` or strip sensitive headers from logs.
 
-## 12. Domain và path phải tương thích giữa hai cookie
+## 12. Domain and path must be compatible between both cookies
 
-Cookie session và remember-me có thể có path/domain khác nhau. Nếu người dùng truy cập một ứng dụng dưới context path `/shop`, nhưng remember-me cookie chỉ được gửi tới `/login` hoặc session cookie bị giới hạn path khác, một số request có thể nhận được cookie này nhưng không nhận cookie kia.
+The session and remember-me cookies may have different paths/domains. If a user accesses an application under context path `/shop`, while the remember-me cookie is only sent to `/login` or the session cookie is restricted to another path, some requests may receive one cookie without the other.
 
-Khi cấu hình nhiều subdomain:
+When configuring multiple subdomains:
 
-- Chỉ dùng domain chung khi các subdomain nằm trong cùng ranh giới tin cậy.
-- Tránh để cookie remember-me có domain rộng hơn cần thiết; token có giá trị xác thực lâu dài.
-- Đảm bảo endpoint login, logout và các endpoint cần tự động xác thực nhận được remember-me cookie.
-- Khi đổi path hoặc domain, phải xóa cookie cũ bằng đúng cặp name/domain/path đã dùng để tạo nó; cookie cùng tên nhưng khác path có thể vẫn tồn tại.
+- Only use a shared domain when subdomains lie within the same trust boundary.
+- Avoid giving the remember-me cookie a broader domain than necessary; the token carries long-lived authentication value.
+- Ensure login, logout, and endpoints requiring auto-authentication receive the remember-me cookie.
+- When changing path or domain, expire the old cookie using the exact name/domain/path tuple used to create it; a cookie with the same name but a different path can still linger.
 
-Không dùng cùng tên cookie cho session ID và remember-me token. Hai giá trị có định dạng và cách xử lý khác nhau; trùng tên có thể khiến browser gửi giá trị không rõ ràng và server giải mã sai.
+Never use the same cookie name for both the session ID and the remember-me token. The two values have different formats and handling; colliding names can cause the browser to send ambiguous values and the server to decode them incorrectly.
 
-## 13. Tình huống nhiều instance
+## 13. Multi-instance scenarios
 
-Trong hệ thống có nhiều instance Spring Boot, session và remember-me phải được chia sẻ nhất quán:
+In a multi-instance Spring Boot system, sessions and remember-me must be shared consistently:
 
-1. Mọi instance dùng chung Spring Session repository hoặc cùng kho session tương thích.
-2. Mọi instance dùng cùng tên cookie session, domain/path và serializer.
-3. Mọi instance dùng chung `PersistentTokenRepository` nếu dùng persistent remember-me.
-4. Mọi instance có cùng `UserDetailsService` logic và cách kiểm tra trạng thái tài khoản.
-5. Với token-based remember-me, mọi instance dùng cùng key được quản lý an toàn.
-6. SecurityContext/principal được serialize theo định dạng mà mọi instance đọc được.
+1. All instances share the same Spring Session repository or compatible session store.
+2. All instances use the same session cookie name, domain/path, and serializer.
+3. All instances share the same `PersistentTokenRepository` when using persistent remember-me.
+4. All instances share the same `UserDetailsService` logic and account status checks.
+5. For token-based remember-me, all instances share the same securely managed key.
+6. `SecurityContext`/principals serialize in a format readable by all instances.
 
-Nếu instance A phát remember-me token nhưng instance B không tìm thấy persistent token trong database riêng, tự động đăng nhập sẽ thất bại. Nếu A và B có key khác nhau trong token-based mode, B có thể không xác minh được chữ ký token do A phát. Sticky session không giải quyết được việc token cần được xác minh ở bất kỳ instance nào.
+If instance A issues a remember-me token but instance B cannot find the persistent token in a separate database, auto-login will fail. If A and B have different keys in token-based mode, B may fail to verify signatures issued by A. Sticky sessions do not solve the requirement that any instance must be able to verify tokens.
 
-Khi triển khai rolling update, kiểm thử login ở instance A, để session hết hạn, rồi gửi request với remember-me cookie tới instance B. Xác nhận B xác minh token, tạo Web/HttpSession mới, lưu SecurityContext vào kho dùng chung và trả session cookie phù hợp.
+During rolling updates, test logging in on instance A, letting the session expire, and then sending a request with the remember-me cookie to instance B. Verify B validates the token, creates a new Web/HttpSession, saves `SecurityContext` to the shared store, and returns the appropriate session cookie.
 
-## 14. Kiểm thử hai cookie riêng biệt
+## 14. Testing the two cookies separately
 
-Kiểm thử tích hợp nên quan sát header HTTP, repository và hành vi nhiều request:
+Integration tests should observe HTTP headers, repositories, and multi-request behavior:
 
-1. Gửi login request với remember-me parameter.
-2. Xác nhận response có cookie session (ví dụ `SESSION`) và remember-me cookie (ví dụ `remember-me`) riêng biệt.
-3. Kiểm tra cookie session có thuộc tính từ `DefaultCookieSerializer` như Path, Secure, HttpOnly và SameSite.
-4. Kiểm tra remember-me cookie có tên, thời hạn và thuộc tính bảo mật do Spring Security cấu hình.
-5. Gửi request tiếp theo với cả hai cookie; xác nhận session hiện tại được khôi phục và không cần remember-me reauthentication.
-6. Xóa/để session hết hạn nhưng giữ remember-me cookie; gửi request mới và xác nhận Spring Security tự động xác thực lại.
-7. Xác nhận response có session cookie mới nếu ứng dụng tạo session mới sau remember-me authentication.
-8. Logout; xác nhận session cookie và remember-me cookie được expire, session phía server bị invalidate và persistent token bị thu hồi.
-9. Gửi lại hai cookie cũ; xác nhận chúng không khôi phục phiên hoặc xác thực lại được.
-10. Lặp lại trên instance khác và xác nhận shared repository/key hoạt động.
+1. Send a login request with the remember-me parameter.
+2. Verify the response contains distinct session cookie (e.g., `SESSION`) and remember-me cookie (e.g., `remember-me`).
+3. Verify the session cookie carries attributes from `DefaultCookieSerializer` such as `Path`, `Secure`, `HttpOnly`, and `SameSite`.
+4. Verify the remember-me cookie has the name, expiration, and security attributes configured by Spring Security.
+5. Send a follow-up request with both cookies; verify the existing session is restored and no remember-me re-authentication is triggered.
+6. Delete or expire the session while keeping the remember-me cookie; send a new request and verify Spring Security automatically re-authenticates.
+7. Verify the response returns a new session cookie if the application creates a new session after remember-me authentication.
+8. Log out; verify both the session cookie and remember-me cookie are expired, the server-side session is invalidated, and the persistent token is revoked.
+9. Resend both old cookies; verify they neither restore a session nor re-authenticate.
+10. Repeat against another instance and verify the shared repository/key works.
 
-Khi dùng `MockMvc`, có thể kiểm tra cookie trong response và mô phỏng request tiếp theo. Để xác nhận filter order, Redis/JDBC persistence và hành vi browser cookie thực tế, nên có integration test với server/container và kho dữ liệu tương ứng.
+With `MockMvc`, you can inspect response cookies and simulate follow-up requests. To verify filter order, Redis/JDBC persistence, and real browser cookie behavior, run integration tests against the actual server/container and data store.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Đổi cookie name trong serializer nhưng remember-me cookie không đổi | Hai cookie do hai thành phần khác nhau quản lý | Cấu hình `rememberMeCookieName` riêng trong Spring Security |
-| Remember-me cookie còn nhưng session không khôi phục | Session đã hết hạn hoặc bị xóa; đây là hành vi bình thường trước khi remember-me tái xác thực | Kiểm tra token và `RememberMeServices` |
-| Session cookie còn nhưng người dùng thành anonymous | Session hết hạn, không tìm thấy trong repository hoặc SecurityContext deserialize lỗi | Kiểm tra session store, timeout và serializer |
-| Login có remember-me nhưng không có cookie dài hạn | Form không gửi parameter, `alwaysRemember` tắt hoặc authentication flow không gọi remember-me service | Kiểm tra form field và filter config |
-| Cookie được phát nhưng request sau không gửi | Path/domain/SameSite/Secure không phù hợp với URL hoặc scheme | Kiểm tra browser cookie storage và request headers |
-| Instance khác không chấp nhận remember-me token | Persistent token repository hoặc signing key không dùng chung | So sánh DataSource, key và cấu hình giữa instance |
-| Logout xong tự động đăng nhập lại | Remember-me cookie/token chưa bị xóa hoặc custom logout handler bỏ qua service | Kiểm tra response Set-Cookie, `RememberMeServices.logout` và token repository |
-| Có cả `JSESSIONID` và `SESSION` ngoài dự kiến | Container tạo native session trước Spring Session filter hoặc cookie path/domain cũ | Kiểm tra filter order và cookie scope |
-| Đổi cookie path nhưng browser vẫn gửi cookie cũ | Cookie cũ chưa được xóa theo đúng name/domain/path | Phát expire header cho phạm vi cũ và kiểm thử lại |
+| Changed cookie name in serializer but remember-me cookie did not change | Two cookies are managed by two different components | Configure `rememberMeCookieName` separately in Spring Security |
+| Remember-me cookie remains but session does not restore | Session expired or deleted; normal behavior before remember-me re-authenticates | Check token and `RememberMeServices` |
+| Session cookie remains but user is anonymous | Session expired, missing from repository, or `SecurityContext` deserialization failed | Check session store, timeout, and serializer |
+| Login with remember-me but no long-lived cookie issued | Form missing parameter, `alwaysRemember` off, or auth flow bypassed remember-me service | Check form field and filter configuration |
+| Cookie issued but not sent on subsequent requests | `Path`/`Domain`/`SameSite`/`Secure` mismatch with URL or scheme | Inspect browser cookie storage and request headers |
+| Another instance rejects remember-me token | Persistent token repository or signing key not shared | Compare `DataSource`, key, and configs across instances |
+| Auto-logged back in right after logout | Remember-me cookie/token not cleared or custom logout handler skipped service | Inspect response `Set-Cookie`, `RememberMeServices.logout`, and token repository |
+| Unexpected presence of both `JSESSIONID` and `SESSION` | Container created native session before Spring Session filter or stale cookie path/domain | Check filter order and cookie scope |
+| Changed cookie path but browser still sends old cookie | Old cookie was not cleared with matching name/domain/path | Issue expire header for the old scope and retest |
 
-## 16. Quy trình cấu hình khuyến nghị
+## 16. Recommended configuration workflow
 
-1. Xác định session store và timeout: Spring Session quản lý session ID cùng trạng thái phía server.
-2. Cấu hình `DefaultCookieSerializer` cho cookie session với tên, path, domain, Secure, HttpOnly và SameSite phù hợp.
-3. Cấu hình remember-me qua Spring Security, chọn token-based hoặc persistent-token theo yêu cầu thu hồi và vận hành.
-4. Dùng `rememberMeCookieName` riêng, đặt token validity và bảo đảm form gửi đúng parameter.
-5. Nếu dùng persistent token, tạo schema `persistent_logins` bằng migration và dùng database chung giữa các instance.
-6. Bảo đảm `SessionRepositoryFilter` chạy trước Spring Security filter chain.
-7. Kiểm tra logout xóa SecurityContext, invalidate session và thu hồi remember-me cookie/token.
-8. Kiểm thử session hết hạn nhưng remember-me còn hạn, rồi xác nhận người dùng được xác thực lại và session mới được tạo.
-9. Theo dõi login tự động, token reuse, lỗi token repository và session deserialize; không ghi credential vào log.
+1. Define the session store and timeout: Spring Session manages the session ID and server-side state.
+2. Configure `DefaultCookieSerializer` for the session cookie with appropriate name, path, domain, `Secure`, `HttpOnly`, and `SameSite`.
+3. Configure remember-me via Spring Security, selecting token-based or persistent-token based on revocation and operational requirements.
+4. Use a distinct `rememberMeCookieName`, set token validity, and ensure the form sends the matching parameter.
+5. If using persistent tokens, create the `persistent_logins` schema via migrations and share the database across instances.
+6. Ensure `SessionRepositoryFilter` runs before the Spring Security filter chain.
+7. Verify logout clears `SecurityContext`, invalidates the session, and revokes the remember-me cookie/token.
+8. Test session expiration while remember-me remains valid, confirming the user is re-authenticated and a new session is created.
+9. Monitor auto-logins, token reuse, token repository errors, and session deserialization; never log credentials.
 
-## 17. Kết luận kỹ thuật
+## 17. Technical conclusion
 
-`DefaultCookieSerializer` và remember-me của Spring Security giải quyết hai phần khác nhau của quá trình đăng nhập. Serializer quản lý cookie session ID; `RememberMeServices` quản lý credential dài hạn dùng để xác thực lại khi session không còn. Một ứng dụng có thể tùy chỉnh cookie `SESSION` mà không ảnh hưởng cookie `remember-me`, và cũng có thể đổi tên remember-me cookie mà không thay đổi session cookie.
+`DefaultCookieSerializer` and Spring Security remember-me address two different parts of the login process. The serializer manages the session ID cookie; `RememberMeServices` manages the long-lived credential used to re-authenticate when the session is gone. An application can customize the `SESSION` cookie without affecting the `remember-me` cookie, and can rename the remember-me cookie without altering the session cookie.
 
-Khi phối hợp hai cơ chế, hãy đặt thời hạn session và remember-me riêng biệt, cấu hình thuộc tính bảo mật cho từng cookie, dùng repository/key dùng chung giữa các instance và bảo đảm filter order đúng. Logout phải thu hồi cả session phía server lẫn remember-me credential. Kiểm thử hai cookie như hai luồng độc lập sẽ giúp tránh lỗi cấu hình, đăng nhập lại ngoài ý muốn và rủi ro giữ credential lâu hơn chính sách ứng dụng cho phép.
+When coordinating the two mechanisms, configure session and remember-me lifetimes separately, set security attributes on each cookie, share repositories/keys across instances, and ensure proper filter ordering. Logout must revoke both the server-side session and remember-me credentials. Testing the two cookies as independent flows prevents misconfiguration, unintended re-logins, and the risk of retaining credentials longer than application policy permits.

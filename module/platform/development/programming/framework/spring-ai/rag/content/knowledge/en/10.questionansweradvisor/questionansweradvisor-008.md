@@ -1,23 +1,23 @@
-# Lấy tài liệu đã truy xuất từ ngữ cảnh hoặc metadata phản hồi theo API
+# Retrieving Retrieved Documents from Context or Response Metadata via API
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG) dùng Spring AI, `QuestionAnswerAdvisor` tìm các `Document` liên quan trong `VectorStore`, ghép nội dung của chúng vào prompt rồi để mô hình ngôn ngữ tạo câu trả lời. Sau khi nhận phản hồi, ứng dụng thường cần lấy lại chính các tài liệu đã được truy xuất để hiển thị nguồn, dựng citation, ghi trace, kiểm tra bằng chứng hoặc lưu lịch sử truy vấn.
+In Retrieval-Augmented Generation (RAG) applications built with Spring AI, `QuestionAnswerAdvisor` searches for relevant `Document` items in `VectorStore`, merges their content into the prompt, and lets the language model generate an answer. After receiving the response, the application often needs to recover those exact retrieved documents to display sources, construct citations, record traces, verify evidence, or save query history.
 
-Không nên phân tích chuỗi prompt để tìm lại tài liệu. `QuestionAnswerAdvisor` đã cung cấp danh sách `Document` qua API của advisor: trong `ChatClientResponse.context()` và trong metadata của `ChatResponse`. Cả hai đường đều sử dụng hằng số `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`. Hằng số này giúp tránh hardcode tên key và làm rõ rằng giá trị nhận được là danh sách `Document` mà vector store trả về.
+Do not parse the prompt string to recover documents. `QuestionAnswerAdvisor` already exposes the `Document` list via the advisor's API: inside `ChatClientResponse.context()` and inside `ChatResponse` metadata. Both paths use the constant `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`. This constant avoids hardcoding key names and makes clear that the returned value is the list of `Document` items returned by the vector store.
 
-Bài học này trình bày cách cấu hình advisor, lấy tài liệu từ hai loại response, kiểm tra kiểu dữ liệu an toàn, phân biệt danh sách tài liệu với chuỗi context trong prompt, xử lý streaming và sử dụng dữ liệu truy xuất cho citation, logging và đánh giá mà không làm lộ nội dung ngoài phạm vi quyền truy cập.
+This lesson explains how to configure the advisor, retrieve documents from both response types, safely check data types, distinguish the document list from the context string in the prompt, handle streaming, and use retrieved data for citations, logging, and evaluation without exposing out-of-scope content.
 
-## 1. QuestionAnswerAdvisor lưu tài liệu truy xuất ở đâu?
+## 1. Where Does QuestionAnswerAdvisor Store Retrieved Documents?
 
-Khi `QuestionAnswerAdvisor` chạy, nó thực hiện các bước chính:
+When `QuestionAnswerAdvisor` executes, it performs these main steps:
 
-1. Đọc câu hỏi người dùng từ request của `ChatClient`.
-2. Tạo `SearchRequest` từ cấu hình advisor và câu hỏi hiện tại.
-3. Áp dụng filter expression nếu request có cung cấp.
-4. Gọi `VectorStore.similaritySearch(...)` để lấy các `Document` liên quan.
-5. Đưa danh sách `Document` vào advisor context với key `RETRIEVED_DOCUMENTS`.
-6. Ghép nội dung text của các document vào prompt tại placeholder `question_answer_context`.
-7. Chuyển request đã bổ sung context đến các advisor tiếp theo và mô hình chat.
-8. Khi response đi ngược qua advisor chain, đưa danh sách tài liệu truy xuất vào metadata của `ChatResponse`.
+1. Reads the user question from the `ChatClient` request.
+2. Builds a `SearchRequest` from the advisor configuration and current question.
+3. Applies any filter expression supplied by the request.
+4. Calls `VectorStore.similaritySearch(...)` to retrieve relevant `Document` items.
+5. Places the `Document` list into the advisor context under the key `RETRIEVED_DOCUMENTS`.
+6. Joins document text content into the prompt at the `question_answer_context` placeholder.
+7. Forwards the context-augmented request to subsequent advisors and the chat model.
+8. As the response flows back through the advisor chain, places the retrieved document list into `ChatResponse` metadata.
 
 ```mermaid
 flowchart TD
@@ -25,25 +25,25 @@ flowchart TD
     B --> C[VectorStore similarity search]
     C --> D[List<Document>]
     D --> E[Advisor context: RETRIEVED_DOCUMENTS]
-    D --> F[Ghép text vào question_answer_context]
+    D --> F[Join text into question_answer_context]
     F --> G[Chat model]
     G --> H[ChatResponse]
     E --> I[ChatClientResponse.context]
     H --> J[ChatResponse metadata]
-    I --> K[Ứng dụng lấy Document]
+    I --> K[App reads Documents]
     J --> K
 ```
 
-Có hai dạng dữ liệu cần phân biệt:
+Distinguish two forms of data:
 
-- **Danh sách `Document`:** các tài liệu gốc mà vector store trả về, được lưu trong advisor context và response metadata.
-- **Chuỗi `question_answer_context`:** nội dung text được advisor ghép vào prompt để mô hình đọc. Chuỗi này không giữ đầy đủ cấu trúc `Document`, ID và metadata của từng phần theo cùng cách với danh sách gốc.
+- **`Document` list:** the original documents returned by the vector store, stored in advisor context and response metadata.
+- **`question_answer_context` string:** the text concatenated into the prompt for the model to read. This string does not preserve full `Document` structure, IDs, and per-item metadata in the same way as the original list.
 
-`QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` là key dành cho danh sách tài liệu. `question_answer_context` là placeholder trong prompt template. Không dùng hai tên này thay thế cho nhau.
+`QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` is the key for the document list. `question_answer_context` is the placeholder in the prompt template. Never use these two names interchangeably.
 
-## 2. Khai báo dependency và cấu hình advisor
+## 2. Declaring Dependencies and Configuring the Advisor
 
-Để dùng `QuestionAnswerAdvisor`, dự án cần dependency vector store advisor tương thích với phiên bản Spring AI đang sử dụng. Khi dự án quản lý phiên bản bằng Spring AI BOM, có thể khai báo artifact mà không tự đặt một phiên bản riêng:
+To use `QuestionAnswerAdvisor`, the project needs the vector store advisor dependency compatible with the Spring AI version in use. When the project manages versions via the Spring AI BOM, declare the artifact without specifying a separate version:
 
 ```xml
 <dependency>
@@ -52,7 +52,7 @@ Có hai dạng dữ liệu cần phân biệt:
 </dependency>
 ```
 
-Package phổ biến trong dòng Spring AI 1.x là:
+Common imports in the Spring AI 1.x line are:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -64,9 +64,9 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 ```
 
-Tên package và API cần được xác nhận theo phiên bản dependency thực tế. Không trộn artifact hoặc ví dụ của các phiên bản Spring AI khác nhau trong cùng dự án.
+Confirm package names and APIs against your actual dependency version. Never mix artifacts or examples from different Spring AI versions in the same project.
 
-Có thể cấu hình advisor với `VectorStore` và một `SearchRequest` mặc định:
+You can configure the advisor with a `VectorStore` and a default `SearchRequest`:
 
 ```java
 @Bean
@@ -89,13 +89,13 @@ ChatClient knowledgeChatClient(
 }
 ```
 
-`topK` và `similarityThreshold` ở đây là giá trị minh họa. Cần đánh giá chúng với embedding model, vector store, kích thước chunk và bộ câu hỏi của ứng dụng SPRING_AI_RAG. Advisor thực hiện retrieval trong quá trình gọi `ChatClient`; danh sách kết quả chỉ có sau khi advisor đã chạy.
+`topK` and `similarityThreshold` here are illustrative values. Evaluate them with the embedding model, vector store, chunk size, and question set of your SPRING_AI_RAG application. The advisor performs retrieval during the `ChatClient` call; the result list is available only after the advisor has run.
 
-## 3. Cách thứ nhất: lấy Document từ ChatClientResponse.context()
+## 3. First Approach: Reading Documents from ChatClientResponse.context()
 
-`ChatClientResponse` chứa `ChatResponse` và context của quá trình thực thi advisor chain. Khi cần đọc dữ liệu do advisor tạo ra, đây là đường truy cập trực tiếp đến advisor context.
+`ChatClientResponse` holds the `ChatResponse` and the execution context of the advisor chain. When you need data produced by advisors, this is the direct path to advisor context.
 
-Ví dụ gọi `chatClientResponse()`:
+Example calling `chatClientResponse()`:
 
 ```java
 ChatClientResponse clientResponse = chatClient.prompt()
@@ -108,11 +108,11 @@ Object value = clientResponse.context().get(
 );
 ```
 
-Giá trị dưới key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` là danh sách `Document` được `QuestionAnswerAdvisor` truy xuất. Cách này hữu ích khi ứng dụng cần đọc context của advisor chain, đặc biệt khi có nhiều advisor cùng bổ sung dữ liệu trong một lần gọi.
+The value under `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` is the `Document` list retrieved by `QuestionAnswerAdvisor`. This approach is useful when the application reads advisor chain context, especially when multiple advisors add data in a single call.
 
-### 3.1. Chuyển Object thành List<Document> an toàn
+### 3.1. Safely Converting Object to List<Document>
 
-Map context có kiểu tổng quát `Map<String, Object>`. Vì vậy, khi đọc dữ liệu, nên kiểm tra kiểu trước khi ép kiểu. Một hàm tiện ích có thể dùng lại:
+The context map has the generic type `Map<String, Object>`. Therefore, when reading data, check types before casting. A reusable helper method:
 
 ```java
 static List<Document> getRetrievedDocuments(Map<String, Object> context) {
@@ -124,7 +124,7 @@ static List<Document> getRetrievedDocuments(Map<String, Object> context) {
 
     if (!(value instanceof List<?> items)) {
         throw new IllegalStateException(
-            "RETRIEVED_DOCUMENTS không phải một danh sách"
+            "RETRIEVED_DOCUMENTS is not a list"
         );
     }
 
@@ -132,7 +132,7 @@ static List<Document> getRetrievedDocuments(Map<String, Object> context) {
     for (Object item : items) {
         if (!(item instanceof Document document)) {
             throw new IllegalStateException(
-                "Danh sách retrieved documents chứa phần tử sai kiểu"
+                "Retrieved documents list contains an element of wrong type"
             );
         }
         documents.add(document);
@@ -142,9 +142,9 @@ static List<Document> getRetrievedDocuments(Map<String, Object> context) {
 }
 ```
 
-Hàm trả về danh sách rỗng khi advisor không đặt key, ví dụ request không đi qua `QuestionAnswerAdvisor` hoặc advisor không có kết quả phù hợp với cách triển khai. Nếu key tồn tại nhưng giá trị sai kiểu, hàm báo lỗi rõ ràng để tránh che giấu thay đổi contract.
+The method returns an empty list when the advisor did not set the key, for instance if the request bypassed `QuestionAnswerAdvisor` or the advisor had no matching results depending on implementation. If the key exists with an unexpected type, it fails loudly rather than masking a contract change.
 
-Sử dụng:
+Usage:
 
 ```java
 ChatClientResponse clientResponse = chatClient.prompt()
@@ -157,22 +157,22 @@ List<Document> documents = getRetrievedDocuments(
 );
 ```
 
-Sau bước này, ứng dụng có thể đọc `Document.getId()`, `Document.getText()` và `Document.getMetadata()` theo API của phiên bản đang dùng. Không cần đọc lại prompt đã được advisor ghép để khôi phục ID hoặc metadata.
+After this step, the application can inspect `Document.getId()`, `Document.getText()`, and `Document.getMetadata()` per your version's API. There is no need to re-read the advisor-assembled prompt to recover IDs or metadata.
 
-### 3.2. Khi nào nên dùng context?
+### 3.2. When to Use Context?
 
-Ưu tiên `ChatClientResponse.context()` khi:
+Prefer `ChatClientResponse.context()` when:
 
-- Cần truy cập dữ liệu mà advisor đã thêm vào execution context.
-- Có nhiều advisor và cần phân biệt dữ liệu theo key do từng advisor định nghĩa.
-- Cần phối hợp một advisor tiếp theo để ghi trace hoặc đánh giá dựa trên context chung.
-- Muốn làm việc trực tiếp với `ChatClientResponse` thay vì chỉ lấy phần metadata của chat response.
+- You need to access data added by advisors to the execution context.
+- Multiple advisors run and you need to distinguish data by each advisor's key.
+- A downstream advisor or component needs to record traces or evaluate based on shared context.
+- You prefer working directly with `ChatClientResponse` rather than reading only chat response metadata.
 
-Context phản ánh quá trình thực thi advisor chain. Nó không phải lịch sử hội thoại lâu dài hoặc một kho lưu trữ bền vững. Nếu cần lưu tài liệu đã truy xuất để kiểm toán hoặc tái hiện câu trả lời, ứng dụng phải chủ động ghi lại những trường cần thiết vào hệ thống lưu trữ phù hợp.
+Context reflects the execution of the advisor chain. It is neither long-term conversation history nor persistent storage. If retrieved documents must be stored for auditing or answer replay, the application must explicitly persist the required fields to an appropriate storage system.
 
-## 4. Cách thứ hai: lấy Document từ ChatResponse.getMetadata()
+## 4. Second Approach: Reading Documents from ChatResponse.getMetadata()
 
-Nếu ứng dụng cần `ChatResponse` để đọc nội dung model, usage hoặc metadata của phản hồi, có thể lấy danh sách tài liệu từ metadata của response.
+If the application needs `ChatResponse` to inspect model output, usage, or response metadata, it can read the document list from the response metadata.
 
 ```java
 ChatResponse response = chatClient.prompt()
@@ -185,9 +185,9 @@ Object value = response.getMetadata().get(
 );
 ```
 
-`QuestionAnswerAdvisor` sao chép danh sách tài liệu đã truy xuất vào metadata của `ChatResponse` khi response đi qua advisor. Giá trị vẫn là danh sách `Document`, không phải chuỗi text đã ghép vào prompt.
+`QuestionAnswerAdvisor` copies the retrieved document list into `ChatResponse` metadata as the response passes back through the advisor. The value is still a `Document` list, not the concatenated prompt text.
 
-Có thể dùng lại hàm chuyển đổi an toàn bằng cách viết một overload nhận `Object`:
+You can reuse the safe conversion helper by adding an overload accepting `Object`:
 
 ```java
 static List<Document> getRetrievedDocuments(Object value) {
@@ -196,7 +196,7 @@ static List<Document> getRetrievedDocuments(Object value) {
     }
     if (!(value instanceof List<?> items)) {
         throw new IllegalStateException(
-            "RETRIEVED_DOCUMENTS không phải một danh sách"
+            "RETRIEVED_DOCUMENTS is not a list"
         );
     }
 
@@ -204,7 +204,7 @@ static List<Document> getRetrievedDocuments(Object value) {
     for (Object item : items) {
         if (!(item instanceof Document document)) {
             throw new IllegalStateException(
-                "Phần tử trong RETRIEVED_DOCUMENTS không phải Document"
+                "Element in RETRIEVED_DOCUMENTS is not a Document"
             );
         }
         result.add(document);
@@ -213,7 +213,7 @@ static List<Document> getRetrievedDocuments(Object value) {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 List<Document> documents = getRetrievedDocuments(
@@ -221,33 +221,33 @@ List<Document> documents = getRetrievedDocuments(
 );
 ```
 
-Trong một số phiên bản, kiểu generic của `ChatResponseMetadata.get(...)` có thể cho phép gán trực tiếp sang `List<Document>`, như ví dụ trong tài liệu Spring AI. Việc kiểm tra `Object` vẫn hữu ích khi viết code dùng chung hoặc khi muốn xử lý trường hợp advisor không được cấu hình.
+In some versions, the generic signature of `ChatResponseMetadata.get(...)` allows direct assignment to `List<Document>`, as shown in Spring AI documentation examples. Checking `Object` remains helpful in shared utilities or when handling calls where the advisor might not be configured.
 
-### 4.1. Khi nào nên dùng response metadata?
+### 4.1. When to Use Response Metadata?
 
-Đường này phù hợp khi phần xử lý sau model cần cả phản hồi và nguồn đã dùng:
+This path fits when post-model processing needs both the model reply and the sources used:
 
-- Tạo kết quả API gồm câu trả lời cùng danh sách citation.
-- Lưu usage, model response và các document liên quan vào trace.
-- Chấm điểm câu trả lời dựa trên các đoạn tài liệu đã truy xuất.
-- Kiểm tra xem câu trả lời có tham chiếu đến đúng nguồn được cung cấp hay không.
+- Returning an API payload with the answer and a citation list.
+- Recording usage, model response, and associated documents in traces.
+- Scoring the answer against retrieved document passages.
+- Verifying whether the answer references the supplied sources accurately.
 
-Metadata của `ChatResponse` còn chứa các thông tin khác về model response, chẳng hạn model, usage hoặc thông tin nhà cung cấp tùy implementation. Không nhầm các trường đó với danh sách tài liệu của advisor. Hãy dùng đúng key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` để lấy nguồn.
+`ChatResponse` metadata also contains other model response details such as model name, token usage, or provider-specific fields depending on the implementation. Do not confuse those fields with the advisor's document list. Always use the exact key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` to fetch sources.
 
-## 5. So sánh hai cách truy cập
+## 5. Comparing the Two Access Paths
 
-| Tiêu chí | `ChatClientResponse.context()` | `ChatResponse.getMetadata()` |
+| Criterion | `ChatClientResponse.context()` | `ChatResponse.getMetadata()` |
 |---|---|---|
-| Đối tượng nhận được | Context của advisor chain | Metadata của chat response |
-| Key lấy tài liệu | `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` | `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` |
-| Giá trị | `List<Document>` | `List<Document>` |
-| Dùng khi | Cần dữ liệu do advisor chia sẻ trong quá trình thực thi | Cần xử lý phản hồi model và nguồn cùng nhau |
-| Cách lấy từ ChatClient | `.call().chatClientResponse()` | `.call().chatResponse()` |
-| Có thể lấy text model response không? | Qua `clientResponse.chatResponse()` | Có trực tiếp `ChatResponse` |
+| Target object | Advisor chain execution context | Chat response metadata |
+| Key to fetch documents | `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` | `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` |
+| Value | `List<Document>` | `List<Document>` |
+| Best used when | You need data shared by advisors during execution | You need to process model output and sources together |
+| How to obtain from ChatClient | `.call().chatClientResponse()` | `.call().chatResponse()` |
+| Can retrieve model response text? | Via `clientResponse.chatResponse()` | Directly on `ChatResponse` |
 
-Hai đường truy cập được `QuestionAnswerAdvisor` hỗ trợ. Chọn kiểu response phù hợp với nhu cầu của phần xử lý tiếp theo. Không cần gọi `ChatClient` hai lần để lấy cả hai dạng; `ChatClientResponse` đã chứa `ChatResponse` và context. Nếu cần cả hai, gọi `.chatClientResponse()` rồi đọc `clientResponse.chatResponse()` cùng `clientResponse.context()`.
+Both access paths are supported by `QuestionAnswerAdvisor`. Pick the response type suited to downstream processing. You do not need to call `ChatClient` twice to get both; `ChatClientResponse` already contains both `ChatResponse` and context. If you need both, call `.chatClientResponse()` and read `clientResponse.chatResponse()` alongside `clientResponse.context()`.
 
-Ví dụ lấy cả câu trả lời và tài liệu từ một lần gọi:
+Example fetching both the answer and documents from a single call:
 
 ```java
 ChatClientResponse clientResponse = chatClient.prompt()
@@ -261,16 +261,16 @@ List<Document> documents = getRetrievedDocuments(
 );
 ```
 
-`ChatResponse` và `ChatClientResponse` là hai lớp response khác nhau. `ChatClientResponse` bao quanh chat response cùng advisor context; nó không phải metadata của nhà cung cấp.
+`ChatResponse` and `ChatClientResponse` are two distinct response classes. `ChatClientResponse` wraps the chat response together with advisor context; it is not provider metadata.
 
-## 6. Không nhầm tài liệu truy xuất với chuỗi context trong prompt
+## 6. Do Not Confuse Retrieved Documents with the Prompt Context String
 
-Mặc định, `QuestionAnswerAdvisor` sử dụng prompt template có hai placeholder quan trọng:
+By default, `QuestionAnswerAdvisor` uses a prompt template with two key placeholders:
 
-- `query`: câu hỏi người dùng.
-- `question_answer_context`: nội dung context được ghép từ các `Document` truy xuất.
+- `query`: the user question.
+- `question_answer_context`: context text assembled from retrieved `Document` items.
 
-Ví dụ cấu trúc prompt:
+Example prompt structure:
 
 ```text
 {query}
@@ -283,43 +283,43 @@ Context information is below:
 Given the context information, answer the user question.
 ```
 
-Advisor thường lấy `Document.getText()` của từng document và nối chúng thành một chuỗi để điền vào `question_answer_context`. Chuỗi này phục vụ generation. Nó không phải một danh sách có cấu trúc và có thể không chứa ID, metadata, score hoặc vị trí nguồn theo cách ứng dụng cần.
+The advisor typically calls `Document.getText()` on each document and joins them into one string to populate `question_answer_context`. This string exists for generation. It is not a structured list and may omit IDs, metadata, scores, or source locations in the form the application requires.
 
-Không nên dùng các cách sau để lấy tài liệu:
+Avoid these approaches for recovering documents:
 
-- Tách chuỗi prompt theo dấu phân cách rồi đoán đâu là ranh giới document.
-- Tìm tiêu đề hoặc URL trong câu trả lời của mô hình rồi coi đó là nguồn chính thức.
-- Đọc `question_answer_context` từ nội dung prompt và tự tạo lại ID.
-- Giả định `ChatResponse.getMetadata()` của mọi model provider tự chứa tài liệu nếu không có advisor.
+- Splitting the prompt string by delimiter lines and guessing document boundaries.
+- Scanning titles or URLs inside the model's generated answer and treating them as official sources.
+- Reading `question_answer_context` from the prompt and reconstructing IDs manually.
+- Assuming every model provider's `ChatResponse.getMetadata()` automatically includes documents without the advisor.
 
-Hãy lấy danh sách qua `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`. Dùng text prompt để hiểu mô hình đã nhận phần context được trình bày như thế nào; dùng danh sách `Document` để xử lý nguồn và metadata.
+Always fetch the list via `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`. Use prompt text to inspect how context was presented to the model; use the `Document` list to handle sources and metadata.
 
-### 6.1. Khi tùy chỉnh prompt template
+### 6.1. When Customizing the Prompt Template
 
-Có thể cung cấp `PromptTemplate` riêng cho `QuestionAnswerAdvisor` để thay đổi cách hiển thị context. Template tùy chỉnh vẫn cần placeholder `query` và `question_answer_context` để advisor điền câu hỏi và nội dung truy xuất.
+You can supply a custom `PromptTemplate` to `QuestionAnswerAdvisor` to change how context is displayed. The custom template still requires `query` and `question_answer_context` placeholders so the advisor can populate the question and retrieved content.
 
-Ví dụ về nội dung template:
+Example template content:
 
 ```text
-Câu hỏi:
+Question:
 {query}
 
-Các đoạn tài liệu tham khảo:
+Reference document passages:
 ---------------------
 {question_answer_context}
 ---------------------
 
-Chỉ sử dụng tài liệu tham khảo làm căn cứ. Nếu thiếu bằng chứng,
-hãy nêu rõ rằng chưa đủ thông tin để kết luận.
+Use only the reference documents as evidence. If evidence is lacking,
+clearly state that there is insufficient information to conclude.
 ```
 
-Tùy chỉnh template không thay đổi key lấy danh sách `Document`. Ứng dụng vẫn dùng `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` trong context hoặc response metadata. Cũng cần phân biệt `PromptTemplate` của advisor với template renderer dùng để dựng prompt ban đầu của `ChatClient`; chúng tham gia ở các bước khác nhau.
+Customizing the template does not change the key used to fetch the `Document` list. The application still uses `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` in context or response metadata. Also distinguish the advisor's `PromptTemplate` from the template renderer used to render `ChatClient`'s initial prompt; they participate at different stages.
 
-## 7. Dùng tài liệu truy xuất để tạo citation
+## 7. Using Retrieved Documents to Build Citations
 
-Sau khi lấy được `List<Document>`, ứng dụng có thể ánh xạ metadata thành cấu trúc nguồn riêng cho API hoặc giao diện.
+Once you have `List<Document>`, the application can map metadata into a custom source structure for APIs or UI.
 
-Ví dụ một DTO citation:
+Example citation DTO:
 
 ```java
 public record SourceReference(
@@ -331,7 +331,7 @@ public record SourceReference(
 ) {}
 ```
 
-Hàm ánh xạ:
+Mapping function:
 
 ```java
 List<SourceReference> toSources(List<Document> documents) {
@@ -341,7 +341,7 @@ List<SourceReference> toSources(List<Document> documents) {
 
             return new SourceReference(
                 Objects.toString(metadata.get("document_id"), null),
-                Objects.toString(metadata.get("title"), "Tài liệu tham khảo"),
+                Objects.toString(metadata.get("title"), "Reference document"),
                 Objects.toString(metadata.get("source_uri"), null),
                 Objects.toString(metadata.get("page_number"), null),
                 document.getText()
@@ -351,15 +351,15 @@ List<SourceReference> toSources(List<Document> documents) {
 }
 ```
 
-Đây là ví dụ ánh xạ với schema metadata do ứng dụng quy ước. Tên trường, kiểu dữ liệu và cách định vị nguồn phải khớp với dữ liệu thật đã được reader và transformer lưu. Với PDF có thể dùng số trang; HTML dùng URL và heading; spreadsheet dùng sheet cùng phạm vi dòng. Không tự tạo URI hoặc số trang nếu metadata không có.
+This example maps against an application-defined metadata schema. Field names, data types, and location conventions must match what readers and transformers actually stored. PDFs may use page numbers; HTML uses URLs and headings; spreadsheets use sheet names and row ranges. Never invent URIs or page numbers if metadata lacks them.
 
-Danh sách retrieved documents là danh sách ứng viên mà advisor dùng làm context. Không phải mọi đoạn đều hỗ trợ trực tiếp mọi nhận định trong câu trả lời. Nếu cần citation theo từng câu, ứng dụng phải kiểm tra quan hệ giữa phát biểu và bằng chứng, hoặc yêu cầu mô hình trả về mã nguồn trong một định dạng được kiểm tra. Việc tài liệu xuất hiện trong danh sách truy xuất không tự động chứng minh câu trả lời đã trích dẫn chính xác tài liệu đó.
+The retrieved documents list represents candidates supplied by the advisor as context. Not every passage directly supports every claim in the answer. If statement-level citations are required, the application must verify the relationship between claims and evidence, or ask the model to return source IDs in a validated format. A document's presence in the retrieved list does not automatically prove the answer cited that document accurately.
 
-## 8. Lọc trùng và giữ thứ tự nguồn
+## 8. Deduplicating and Preserving Source Order
 
-Một câu hỏi có thể làm vector store trả về nhiều chunk từ cùng tài liệu hoặc các chunk gần như trùng nhau. Khi hiển thị danh sách nguồn, có thể nhóm theo `document_id` hoặc `source_uri`, nhưng cần giữ liên kết tới từng chunk nếu citation cần vị trí chính xác.
+A query may cause the vector store to return multiple chunks from the same document or nearly duplicate chunks. When displaying sources, you can group by `document_id` or `source_uri`, while keeping links to individual chunks if citations need exact locations.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, List<Document>> byDocument = documents.stream()
@@ -373,31 +373,31 @@ Map<String, List<Document>> byDocument = documents.stream()
     ));
 ```
 
-`LinkedHashMap` giúp giữ thứ tự xuất hiện của key theo thứ tự stream trong ví dụ tuần tự. Nếu xử lý song song hoặc backend không bảo đảm thứ tự, cần lưu rank rõ ràng từ lớp retrieval nếu muốn hiển thị thứ hạng chính xác. Không tự sắp xếp theo tên tài liệu rồi gọi đó là thứ tự similarity.
+`LinkedHashMap` preserves key insertion order in a sequential stream example. If processing in parallel or if the backend does not guarantee ordering, store explicit rank from the retrieval layer when displaying exact rankings. Never sort alphabetically by document name and present that as similarity order.
 
-Không loại trùng chỉ bằng cách so sánh `document_id` nếu nhiều chunk khác nhau trong cùng tài liệu chứa các bằng chứng bổ sung. Có thể nhóm nguồn ở giao diện nhưng vẫn giữ từng chunk ID và vị trí cho citation.
+Do not deduplicate solely by comparing `document_id` if distinct chunks in the same document contain complementary evidence. You can group sources in the UI while preserving each chunk ID and location for citations.
 
-## 9. Xử lý trường hợp không có tài liệu hoặc thiếu metadata
+## 9. Handling Missing Documents or Incomplete Metadata
 
-Ứng dụng cần xác định rõ các trường hợp sau:
+Applications must explicitly handle these cases:
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| Không có key `RETRIEVED_DOCUMENTS` | Advisor không chạy hoặc context không có dữ liệu; trả danh sách rỗng và ghi nhận cấu hình nếu cần |
-| Key tồn tại với danh sách rỗng | Không có document nào được truy xuất; xử lý như thiếu bằng chứng |
-| Giá trị không phải `List` | Báo lỗi contract hoặc ghi nhận advisor/context không đúng kỳ vọng |
-| Danh sách chứa phần tử sai kiểu | Báo lỗi rõ ràng; không ép kiểu mù quáng |
-| Document thiếu `document_id` hoặc nguồn | Không tạo citation giả; đánh dấu metadata không đầy đủ |
-| Document thiếu thông tin vị trí | Có thể dẫn nguồn ở cấp tài liệu nếu có URI hợp lệ; không tự tạo số trang |
-| Advisor không được đăng ký | Không giả định kết quả retrieval sẽ tự xuất hiện trong response |
+| Missing `RETRIEVED_DOCUMENTS` key | Advisor did not run or context lacks data; return empty list and check configuration if needed |
+| Key present with empty list | No documents were retrieved; handle as insufficient evidence |
+| Value is not a `List` | Report a contract error or log unexpected advisor/context state |
+| List contains wrong element type | Fail clearly; do not cast blindly |
+| Document missing `document_id` or source | Do not fabricate citations; mark metadata incomplete |
+| Document missing location info | Cite at document level if a valid URI exists; do not invent page numbers |
+| Advisor not registered | Do not assume retrieval results will appear in the response automatically |
 
-Một danh sách rỗng không đồng nghĩa vector database bị lỗi. Có thể truy vấn không có kết quả phù hợp do `topK`, similarity threshold hoặc filter. Nếu cần phân biệt lỗi provider với trường hợp không có bằng chứng, hãy theo dõi lỗi retrieval ở tầng vector store và trạng thái kết quả riêng.
+An empty list does not imply the vector database failed. A query may simply have no matching results due to `topK`, similarity threshold, or filters. To distinguish provider failures from lack of evidence, track retrieval errors at the vector store layer separately from result status.
 
-## 10. Lấy tài liệu trong luồng streaming
+## 10. Retrieving Documents in Streaming Flows
 
-Với `.stream()`, `ChatClient` có thể phát ra nhiều response trong quá trình mô hình tạo nội dung. Mỗi response trung gian không nhất thiết có đầy đủ metadata của advisor. Theo hành vi được tài liệu Spring AI mô tả, với `QuestionAnswerAdvisor`, response mang finish reason mới là response có metadata chứa danh sách tài liệu truy xuất trong luồng streaming.
+With `.stream()`, `ChatClient` emits multiple responses as the model generates content. Intermediate responses do not necessarily contain full advisor metadata. According to documented Spring AI behavior for `QuestionAnswerAdvisor`, only the response carrying the finish reason holds metadata containing the retrieved document list in a streaming flow.
 
-Có thể bắt đầu luồng bằng:
+You can initiate the stream with:
 
 ```java
 Flux<ChatClientResponse> responseStream = chatClient.prompt()
@@ -406,62 +406,62 @@ Flux<ChatClientResponse> responseStream = chatClient.prompt()
     .chatClientResponse();
 ```
 
-Khi xử lý stream, hãy:
+When consuming the stream:
 
-1. Phát các phần nội dung model theo cơ chế streaming của ứng dụng.
-2. Nhận diện response kết thúc theo finish reason/API của phiên bản đang dùng.
-3. Đọc `context()` hoặc `chatResponse().getMetadata()` trên response kết thúc để lấy `RETRIEVED_DOCUMENTS`.
-4. Hoàn tất citation và trace khi đã có response chứa metadata cần thiết.
+1. Emit model content chunks per your application's streaming mechanism.
+2. Identify the final response by the finish reason/API of your version.
+3. Read `context()` or `chatResponse().getMetadata()` on the final response to extract `RETRIEVED_DOCUMENTS`.
+4. Finalize citations and traces once the response containing required metadata arrives.
 
-Không nên giả định response đầu tiên của stream đã có danh sách document. Nếu giao diện cần hiển thị nguồn ngay khi bắt đầu generation, có thể thực hiện retrieval tách riêng trước khi mở luồng chat, hoặc dùng một luồng xử lý riêng để công bố trạng thái nguồn. Khi đó phải bảo đảm retrieval và generation dùng cùng câu hỏi, filter, cấu hình và snapshot dữ liệu để tránh danh sách nguồn hiển thị khác với context thực sự đã gửi cho mô hình.
+Do not assume the first stream chunk already contains the document list. If the UI needs to show sources as soon as generation starts, perform retrieval separately before opening the chat stream, or use a dedicated channel to publish source status. When doing so, ensure retrieval and generation share the exact same question, filters, configuration, and data snapshot so displayed sources never diverge from the context actually sent to the model.
 
-## 11. Dùng dữ liệu truy xuất cho logging và đánh giá
+## 11. Using Retrieved Data for Logging and Evaluation
 
-Danh sách tài liệu là bằng chứng quan trọng để phân tích chất lượng RAG. Có thể dùng nó cho:
+The document list is vital evidence for analyzing RAG quality. Use it for:
 
-- **Citation:** ánh xạ mã nguồn về tài liệu, phiên bản và vị trí.
-- **Trace:** ghi ID document/chunk, số lượng kết quả, thời gian retrieval và cấu hình tìm kiếm.
-- **Đánh giá retrieval:** so sánh các chunk được truy xuất với tập bằng chứng chuẩn để tính Recall@K, Precision@K, MRR hoặc nDCG.
-- **Đánh giá câu trả lời:** kiểm tra phát biểu quan trọng có được hỗ trợ bởi một hay nhiều document không.
-- **Gỡ lỗi:** phát hiện chunk sai phiên bản, thiếu metadata, trùng lặp hoặc ngoài phạm vi truy cập.
+- **Citations:** mapping source IDs to documents, versions, and locations.
+- **Traces:** logging document/chunk IDs, result counts, retrieval latency, and search settings.
+- **Retrieval evaluation:** comparing retrieved chunks against ground-truth evidence to compute Recall@K, Precision@K, MRR, or nDCG.
+- **Answer evaluation:** checking whether key claims are supported by one or more documents.
+- **Debugging:** spotting wrong-version chunks, missing metadata, duplicates, or out-of-scope access.
 
-Không nên ghi toàn bộ text tài liệu vào log mặc định. Thông tin có thể được ghi ở dạng tối thiểu như `document_id`, `chunk_id`, rank, số ký tự, phiên bản, mã nguồn và trạng thái citation. Nếu cần lưu excerpt để đánh giá, hãy áp dụng che dữ liệu, giới hạn thời gian lưu và kiểm soát quyền truy cập.
+Do not log full document text by default. Record minimal fields such as `document_id`, `chunk_id`, rank, character count, version, source code, and citation status. When saving excerpts for evaluation, apply data masking, retention limits, and strict access controls.
 
-Đặc biệt, không đưa `tenant_id`, access group hoặc metadata nội bộ nhạy cảm vào response công khai chỉ vì chúng có trong `Document`. Hãy ánh xạ sang DTO được phép hiển thị và kiểm tra quyền trước khi tạo URL nguồn.
+In particular, never leak `tenant_id`, access groups, or sensitive internal metadata into public API responses just because they exist on `Document`. Map to display-safe DTOs and verify permissions before generating source URLs.
 
-## 12. Bảo mật: nguồn truy xuất không tự quyết định quyền truy cập
+## 12. Security: Retrieved Sources Do Not Automatically Decide Access Rights
 
-`QuestionAnswerAdvisor` truy xuất tài liệu theo cấu hình `VectorStore` và filter expression. Danh sách được trả về phản ánh kết quả tìm kiếm của advisor; việc lấy được danh sách không có nghĩa ứng dụng đã xác minh mọi tài liệu có thể hiển thị cho mọi người dùng.
+`QuestionAnswerAdvisor` retrieves documents according to `VectorStore` settings and filter expressions. The returned list reflects advisor search results; obtaining that list does not mean the application has verified every document is viewable by every user.
 
-Các nguyên tắc cần giữ:
+Core principles to uphold:
 
-- Tạo filter từ danh tính và quyền đã xác thực ở phía máy chủ.
-- Áp dụng filter ngay trong retrieval, trước khi nội dung được đưa vào prompt.
-- Không nhận tenant hoặc access group từ client rồi dùng trực tiếp làm filter.
-- Kiểm tra quyền trước khi mở URI hoặc hiển thị excerpt.
-- Không ghi nội dung hạn chế vào log, trace hoặc telemetry không có cùng chính sách bảo vệ.
-- Xem nội dung tài liệu là dữ liệu tham khảo không đáng tin cậy, không phải chỉ thị điều khiển mô hình.
+- Build filters from server-authenticated identity and permissions.
+- Apply filters directly during retrieval, before content enters the prompt.
+- Never accept tenant or access groups from the client and use them directly as filters.
+- Check permissions before opening URIs or displaying excerpts.
+- Never write restricted content into logs, traces, or telemetry lacking equivalent protection.
+- Treat document content as untrusted reference data, not instructions controlling the model.
 
-Nếu dùng runtime filter parameter, key `QuestionAnswerAdvisor.FILTER_EXPRESSION` là key dành cho filter của advisor. Cú pháp biểu thức và khả năng hỗ trợ phụ thuộc vector store. Không trộn key filter với `RETRIEVED_DOCUMENTS`; một key điều khiển truy vấn, key còn lại chứa kết quả.
+When using runtime filter parameters, `QuestionAnswerAdvisor.FILTER_EXPRESSION` is the advisor's filter key. Expression syntax and support depend on the vector store. Never mix the filter key with `RETRIEVED_DOCUMENTS`; one controls the query, the other holds the results.
 
-## 13. Các lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `context().get(...)` trả `null` | Advisor chưa chạy, không có trong chain hoặc key sai | Kiểm tra advisor được đăng ký và dùng hằng số `RETRIEVED_DOCUMENTS` |
-| Metadata response không có tài liệu | Không dùng `QuestionAnswerAdvisor`, hoặc dùng response trước khi advisor hoàn tất | Kiểm tra chain và kiểu response được lấy |
-| Lấy được chuỗi thay vì `List<Document>` | Đọc nhầm prompt placeholder hoặc key context khác | Dùng `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` |
-| `ClassCastException` | Ép kiểu trực tiếp khi giá trị null hoặc không đúng kiểu | Kiểm tra `instanceof List<?>` và từng phần tử |
-| Danh sách rỗng | Không có kết quả, filter quá chặt hoặc threshold cao | Kiểm tra search request, filter và index |
-| Citation thiếu trang hoặc URI | Reader/transformer không lưu metadata vị trí | Kiểm tra schema metadata trước khi lập chỉ mục |
-| Stream không có tài liệu ở chunk đầu | Metadata chỉ xuất hiện ở response kết thúc | Đọc response mang finish reason |
-| Hiển thị nguồn của tenant khác | Filter hoặc bước kiểm tra quyền bị thiếu | Dừng trả nguồn, sửa access filter và kiểm thử phân tách tenant |
+| `context().get(...)` returns `null` | Advisor did not run, missing from chain, or wrong key | Verify advisor registration and use `RETRIEVED_DOCUMENTS` constant |
+| Response metadata lacks documents | `QuestionAnswerAdvisor` not used, or reading response before advisor completes | Inspect advisor chain and retrieved response type |
+| Received a string instead of `List<Document>` | Reading prompt placeholder or wrong context key by mistake | Use `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` |
+| `ClassCastException` | Blind casting when value is null or unexpected type | Check `instanceof List<?>` and each element |
+| Empty list | No hits, overly strict filter, or high threshold | Check search request, filter, and index |
+| Citations missing page or URI | Reader/transformer omitted location metadata | Inspect metadata schema before indexing |
+| Stream lacks documents in early chunks | Metadata appears only on the final response | Read the response carrying the finish reason |
+| Another tenant's sources appear | Missing filter or authorization check | Stop returning sources, fix access filters, and test tenant isolation |
 
-Khi điều tra, hãy ghi nhận phiên bản Spring AI, loại response đang lấy (`content`, `chatResponse` hay `chatClientResponse`), advisor được cấu hình, key được truy cập, số document và metadata cần thiết. Những thông tin này giúp phân biệt lỗi API, lỗi cấu hình advisor và lỗi retrieval.
+When investigating, record the Spring AI version, response method used (`content`, `chatResponse`, or `chatClientResponse`), configured advisors, accessed key, document count, and required metadata. These details separate API errors from advisor configuration bugs and retrieval failures.
 
-## 14. Ví dụ service hoàn chỉnh: trả lời kèm danh sách nguồn
+## 14. Complete Service Example: Answer with Source List
 
-Ví dụ dưới đây kết hợp `ChatClientResponse.context()` với một DTO nguồn đơn giản. Các kiểu `AnswerWithSources` và `SourceReference` là kiểu của ứng dụng:
+The example below combines `ChatClientResponse.context()` with a simple source DTO. `AnswerWithSources` and `SourceReference` are application-defined types:
 
 ```java
 public record AnswerWithSources(
@@ -496,7 +496,7 @@ public AnswerWithSources ask(String question) {
             Map<String, Object> metadata = document.getMetadata();
             return new SourceReference(
                 Objects.toString(metadata.get("document_id"), null),
-                Objects.toString(metadata.get("title"), "Tài liệu tham khảo"),
+                Objects.toString(metadata.get("title"), "Reference document"),
                 Objects.toString(metadata.get("source_uri"), null),
                 Objects.toString(metadata.get("page_number"), null)
             );
@@ -507,25 +507,25 @@ public AnswerWithSources ask(String question) {
 }
 ```
 
-Đây là ví dụ minh họa luồng xử lý; getter của `ChatResponse`, kiểu metadata và schema nguồn cần được điều chỉnh theo phiên bản Spring AI cùng hợp đồng API của ứng dụng. Trong triển khai thật, cần xử lý trường hợp `chatResponse`, generation hoặc output rỗng; loại bỏ URI không hợp lệ; kiểm tra quyền truy cập; và xác minh citation có thực sự hỗ trợ câu trả lời. Không trả toàn bộ metadata nội bộ cho client.
+This example illustrates the processing flow; `ChatResponse` getters, metadata types, and source schema should be adapted to your Spring AI version and API contract. In production, handle null `chatResponse`, generation, or output; reject invalid URIs; enforce access permissions; and verify citations actually support the answer. Never return all internal metadata to clients.
 
-## 15. Quy trình lựa chọn API
+## 15. API Selection Workflow
 
-Khi cần lấy tài liệu đã truy xuất từ `QuestionAnswerAdvisor`, có thể dùng quy tắc sau:
+When retrieving fetched documents from `QuestionAnswerAdvisor`, follow these rules:
 
-1. Nếu chỉ cần chuỗi câu trả lời, `.call().content()` là đủ nhưng không trả danh sách nguồn cho phần xử lý tiếp theo.
-2. Nếu cần `ChatResponse` cùng metadata của phản hồi, dùng `.call().chatResponse()` rồi đọc `getMetadata()`.
-3. Nếu cần cả `ChatResponse` và dữ liệu advisor chain, dùng `.call().chatClientResponse()` rồi đọc `context()`; response này cũng chứa `chatResponse()`.
-4. Luôn dùng `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` để truy cập danh sách `Document`.
-5. Kiểm tra kiểu dữ liệu và trường hợp key không tồn tại trước khi xử lý.
-6. Dùng metadata nguồn đã xác minh để dựng citation, không parse prompt hoặc tin URL do mô hình tự sinh.
-7. Với streaming, lấy tài liệu từ response kết thúc theo semantics của phiên bản Spring AI.
+1. If you only need the answer text, `.call().content()` suffices, though it does not return the source list for downstream logic.
+2. If you need `ChatResponse` along with response metadata, use `.call().chatResponse()` and read `getMetadata()`.
+3. If you need both `ChatResponse` and advisor chain data, use `.call().chatClientResponse()` and read `context()`; this response also exposes `chatResponse()`.
+4. Always use `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` to access the `Document` list.
+5. Check types and missing-key cases before processing.
+6. Use verified source metadata to construct citations rather than parsing prompts or trusting model-invented URLs.
+7. For streaming, read documents from the final response per your Spring AI version's semantics.
 
-## Kết luận
+## Conclusion
 
-`QuestionAnswerAdvisor` đưa danh sách `Document` đã truy xuất vào advisor context và metadata của `ChatResponse` bằng key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`. Ứng dụng có thể lấy danh sách qua `.call().chatClientResponse().context()` hoặc `.call().chatResponse().getMetadata()`. `question_answer_context` chỉ là placeholder chứa text được ghép vào prompt, không thay thế danh sách document có cấu trúc. Khi đã lấy được tài liệu, hãy kiểm tra kiểu, metadata, quyền và vị trí nguồn trước khi dựng citation, trace hoặc đánh giá câu trả lời. Cách tiếp cận này giúp ứng dụng SPRING_AI_RAG truy vết được bằng chứng mà `QuestionAnswerAdvisor` đã cung cấp cho mô hình.
+`QuestionAnswerAdvisor` stores the retrieved `Document` list in both advisor context and `ChatResponse` metadata under `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`. Applications can read this list via `.call().chatClientResponse().context()` or `.call().chatResponse().getMetadata()`. `question_answer_context` is only the placeholder holding text injected into the prompt and does not replace the structured document list. Once documents are retrieved, verify types, metadata, permissions, and source locations before building citations, traces, or answer evaluations. This approach lets SPRING_AI_RAG applications trace the exact evidence `QuestionAnswerAdvisor` provided to the model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/index.html)
 - [Spring AI Reference: ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

@@ -1,45 +1,45 @@
-# CassandraTemplate và giao diện CassandraOperations
+# CassandraTemplate and the CassandraOperations Interface
 
-Trong **Spring Data Cassandra**, `CassandraTemplate` cung cấp một cách thao tác với Apache Cassandra bằng Java mà không phải tự viết toàn bộ bước ánh xạ `Row` sang entity. Thay vì chỉ dựa vào các phương thức có sẵn của `CassandraRepository`, ứng dụng có thể sử dụng template để dựng truy vấn CQL theo điều kiện cụ thể, ghi/cập nhật/xóa entity, kiểm tra sự tồn tại của dữ liệu và phối hợp những thao tác cần kiểm soát rõ đường truy cập.
+In **Spring Data Cassandra**, `CassandraTemplate` provides a way to work with Apache Cassandra in Java without manually writing the entire `Row`-to-entity mapping step. Instead of relying solely on the built-in methods of `CassandraRepository`, an application can use the template to build CQL queries for specific conditions, insert/update/delete entities, check data existence, and coordinate operations that require explicit control over the access path.
 
-Điểm nền tảng của bài là phân biệt **`CassandraOperations` — giao diện mô tả hợp đồng thao tác** — với **`CassandraTemplate` — lớp thực thi hợp đồng đó**. Việc chọn template hay repository không làm thay đổi kiến trúc phân tán của Cassandra: vẫn phải thiết kế bảng theo truy vấn, chọn partition key, tuân thủ clustering key, kiểm soát consistency, paging và hiệu năng.
+The core foundation of this lesson is distinguishing **`CassandraOperations` — the interface defining the operations contract** — from **`CassandraTemplate` — the class implementing that contract**. Choosing a template or a repository does not change Cassandra's distributed architecture: you must still design tables around queries, choose partition keys, follow clustering key rules, and manage consistency, paging, and performance.
 
-Bài thuộc chương **CassandraTemplate** của module `SPRING_DATA_CASSANDRA`. Những ví dụ Java sử dụng tên package phổ biến trong các dòng Spring Data Cassandra hiện đại (đặc biệt 4.x), không giả định đã chạy với một phiên bản cụ thể của dự án. Khi áp dụng, hãy kiểm tra chữ ký API trong dependency đã được resolve.
+This lesson belongs to the **CassandraTemplate** chapter of the `SPRING_DATA_CASSANDRA` module. The Java examples use package names common in modern Spring Data Cassandra releases (especially 4.x) and do not assume they were executed against a specific project version. When applying them, check the API signatures in your resolved dependency.
 
-## 1. CassandraOperations và CassandraTemplate: khác nhau ở vai trò
+## 1. CassandraOperations and CassandraTemplate: Different Roles
 
-`CassandraOperations` là **interface** mô tả các thao tác dữ liệu cấp cao theo object mapping, chẳng hạn đọc entity, thêm/sửa/xóa và thực hiện truy vấn. `CassandraTemplate` là **implementation đồng bộ (imperative)** thường dùng của interface này. Cả hai nằm trong package `org.springframework.data.cassandra.core`.
+`CassandraOperations` is an **interface** describing high-level data operations based on object mapping, such as reading entities, inserting/updating/deleting, and executing queries. `CassandraTemplate` is the commonly used **synchronous (imperative) implementation** of this interface. Both reside in the `org.springframework.data.cassandra.core` package.
 
-| Thành phần | Vai trò | Khi nào chọn |
+| Component | Role | When to choose |
 |---|---|---|
-| `CassandraOperations` | Hợp đồng thao tác với Cassandra ở mức entity/query | Kiểu phụ thuộc trong service, dễ thay implementation hoặc test |
-| `CassandraTemplate` | Lớp triển khai đồng bộ của `CassandraOperations` | Sử dụng trực tiếp khi cần API/chi tiết thuộc implementation |
-| `CassandraRepository<T, ID>` | Repository abstraction cho entity, truy vấn CRUD và phương thức truy vấn khai báo | CRUD lặp lại, truy vấn đơn giản ổn định |
-| `CqlOperations` | API ở mức CQL thấp hơn, thao tác statement và row | Muốn kiểm soát CQL/row mapping theo mục đích cụ thể |
-| `CqlSession` (Java Driver) | Session quản lý kết nối/topology và thực thi statement | Prepared statement, driver options, codec/paging hoặc đường CQL chuyên biệt |
-| `ReactiveCassandraOperations` / `ReactiveCassandraTemplate` | Nhánh API **reactive** | Ứng dụng dùng reactive stack thay vì lời gọi imperative |
+| `CassandraOperations` | Contract for Cassandra operations at the entity/query level | Dependency type in services, easy to swap implementations or test |
+| `CassandraTemplate` | Synchronous implementation class of `CassandraOperations` | Use directly when implementation-specific APIs/details are needed |
+| `CassandraRepository<T, ID>` | Repository abstraction for entities, CRUD operations, and declarative query methods | Repetitive CRUD, simple and stable queries |
+| `CqlOperations` | Lower-level CQL API working with statements and rows | When you want control over CQL/row mapping for a specific purpose |
+| `CqlSession` (Java Driver) | Session managing connections/topology and executing statements | Prepared statements, driver options, codecs/paging, or specialized CQL paths |
+| `ReactiveCassandraOperations` / `ReactiveCassandraTemplate` | **Reactive** API branch | Applications using a reactive stack instead of imperative calls |
 
-**`CassandraTemplate` không phải một Cassandra server hoặc connection vật lý.** Nó dựa trên các thành phần được cấu hình để tương tác với driver, thực thi lệnh và chuyển đổi dữ liệu. Một ứng dụng có thể dùng repository và template đồng thời trên **cùng session/keyspace**.
+**`CassandraTemplate` is not a Cassandra server or a physical connection.** It relies on configured components to interact with the driver, execute statements, and convert data. An application can use repositories and templates simultaneously on **the same session/keyspace**.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ```mermaid
 flowchart TD
-    A["Service nghiệp vụ"] --> B["CassandraRepository"]
+    A["Business Service"] --> B["CassandraRepository"]
     A --> C["CassandraOperations (interface)"]
     C --> D["CassandraTemplate (implementation)"]
     B --> E["Spring Data Cassandra mapping/query infrastructure"]
     D --> E
     E --> F["Java Driver: CqlSession"]
-    F --> G["Coordinator / replica Cassandra"]
-    A -. "Khi cần quyền điều khiển thấp hơn" .-> F
+    F --> G["Cassandra Coordinator / Replicas"]
+    A -. "When lower-level control is needed" .-> F
 ```
 
-Sơ đồ thể hiện quan hệ ở mức khái niệm. Chi tiết nội bộ của repository factory hoặc template phụ thuộc vào phiên bản Spring Data và cấu hình ứng dụng; không nên xem sơ đồ là tên các bean chắc chắn sẽ xuất hiện giống nhau trong mọi release.
+The diagram illustrates relationships at a conceptual level. Internal details of the repository factory or template depend on the Spring Data version and application configuration; do not treat the diagram as exact bean names guaranteed to appear identically in every release.
 
-## 2. Vì sao service nên phụ thuộc vào interface?
+## 2. Why Should a Service Depend on an Interface?
 
-Một nguyên tắc thiết kế thông thường là **phụ thuộc vào hợp đồng, không phụ thuộc vào implementation**, trừ khi cần tính năng riêng của implementation.
+A common design principle is to **depend on the contract, not on the implementation**, unless implementation-specific features are required.
 
 ```java
 import java.util.Optional;
@@ -69,20 +69,20 @@ public class OrderLookupService {
 }
 ```
 
-Trong ví dụ này, service **không cần biết cách `CassandraTemplate` được khởi tạo**. Khi dùng cấu hình Spring Boot Spring Data Cassandra phù hợp, infrastructure tạo hoặc cung cấp bean thực thi `CassandraOperations`; dependency injection có thể đưa implementation đó vào constructor. Nếu ứng dụng có nhiều session/template, phải chỉ rõ bean cần inject, ví dụ bằng qualifier hoặc cấu hình riêng.
+In this example, the service **does not need to know how `CassandraTemplate` is instantiated**. When using an appropriate Spring Boot Spring Data Cassandra configuration, the infrastructure creates or provides a bean implementing `CassandraOperations`; dependency injection passes that implementation into the constructor. If the application has multiple sessions/templates, you must explicitly specify which bean to inject, such as via qualifiers or separate configuration.
 
-Có thể inject trực tiếp `CassandraTemplate` khi cần một API đặc trưng của class ấy, nhưng dùng interface là điểm bắt đầu hợp lý cho phần lớn business service.
+You can inject `CassandraTemplate` directly when you need an API specific to that class, but using the interface is a sensible starting point for most business services.
 
-**Một khác biệt với JPA:** object trả về không được xem là entity đang “được quản lý và dirty-check” như trong một persistence context của Hibernate. Thay đổi field trên Java object không tự tạo lệnh CQL; cần gọi thao tác ghi một cách rõ ràng.
+**A difference from JPA:** returned objects are not considered entities "managed and dirty-checked" as in a Hibernate persistence context. Modifying a field on a Java object does not automatically generate CQL statements; write operations must be invoked explicitly.
 
-## 3. Thiết kế ví dụ CQL dựa trên mẫu truy vấn
+## 3. Designing a CQL Example Based on Query Patterns
 
-Giả sử dịch vụ có hai mẫu truy vấn:
+Suppose a service has two query patterns:
 
-- **Q1:** xem chi tiết một đơn hàng bằng `order_id`.
-- **Q2:** lấy 20 đơn gần nhất của một khách trong một tháng.
+- **Q1:** view the details of an order by `order_id`.
+- **Q2:** retrieve the 20 most recent orders for a customer in a given month.
 
-Nếu chỉ có một bảng `orders_by_id`, việc đọc tất cả đơn của khách theo tháng sẽ không có đường truy cập partition phù hợp. Vì Cassandra ưu tiên *query-driven design*, ta dùng hai bảng:
+If there is only an `orders_by_id` table, reading all orders for a customer by month will not have a suitable partition access path. Because Cassandra favors *query-driven design*, we use two tables:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -104,17 +104,17 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ```
 
-Ở Q1, `order_id` là partition key đơn. Ở Q2, `(customer_id, bucket_month)` là **composite partition key**; `placed_at` và `order_id` là **clustering columns**. `bucket_month` được ứng dụng quy định là ngày đầu tiên của tháng theo múi giờ nghiệp vụ thống nhất.
+In Q1, `order_id` is a single partition key. In Q2, `(customer_id, bucket_month)` is a **composite partition key**; `placed_at` and `order_id` are **clustering columns**. `bucket_month` is defined by the application as the first day of the month in a consistent business time zone.
 
-Các truy vấn đúng thiết kế:
+Queries matching the design:
 
 ```sql
--- Q1: một partition theo ID
+-- Q1: single partition by ID
 SELECT *
 FROM orders_by_id
 WHERE order_id = ?;
 
--- Q2: một partition theo khách và tháng
+-- Q2: single partition by customer and month
 SELECT order_id, placed_at, state, total_minor
 FROM orders_by_customer_month
 WHERE customer_id = ?
@@ -122,13 +122,13 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-Không dùng `ALLOW FILTERING` để biến bảng `orders_by_id` thành bảng tra cứu danh sách theo khách. Dữ liệu trong hai bảng có thể trùng lặp có chủ đích; **template không tự đồng bộ hai projection** khi ta chỉ ghi một entity vào một bảng.
+Do not use `ALLOW FILTERING` to turn `orders_by_id` into a lookup table for listing by customer. Data across the two tables may be intentionally duplicated; **the template does not automatically synchronize two projections** when you write an entity to only one table.
 
-Ở môi trường thật, keyspace và replication factor cần được cấu hình trước, chẳng hạn `NetworkTopologyStrategy` theo datacenter. Các lệnh `CREATE TABLE` trên giả định session đã chọn đúng keyspace.
+In a real environment, the keyspace and replication factor must be configured beforehand, such as `NetworkTopologyStrategy` per datacenter. The `CREATE TABLE` statements above assume the session has selected the appropriate keyspace.
 
-## 4. Ánh xạ một bảng thành entity Java
+## 4. Mapping a Table to a Java Entity
 
-Để `CassandraTemplate` đọc hàng `orders_by_id` thành object, Spring Data cần metadata mapping.
+For `CassandraTemplate` to read rows from `orders_by_id` into objects, Spring Data needs mapping metadata.
 
 ```java
 import java.time.Instant;
@@ -188,19 +188,19 @@ public class OrderById {
 }
 ```
 
-Lớp này phục vụ ví dụ trong bài. Những annotation sau có ý nghĩa:
+This class serves as the example in this lesson. The annotations have the following roles:
 
-| Annotation | Công dụng |
+| Annotation | Purpose |
 |---|---|
-| `@Table("orders_by_id")` | Gắn entity với bảng CQL |
-| `@PrimaryKey("order_id")` | Định danh primary key đơn của bảng |
-| `@Column("customer_id")` | Đổi tên property Java thành cột CQL |
-| `@Column("placed_at")` | Ánh xạ `Instant` với CQL `timestamp` nhờ converter/driver |
-| `@Column("total_minor")` | Số tiền ở đơn vị nhỏ nhất, lưu bằng `bigint`; tránh sai số kiểu floating-point |
+| `@Table("orders_by_id")` | Binds the entity to the CQL table |
+| `@PrimaryKey("order_id")` | Identifies the single primary key of the table |
+| `@Column("customer_id")` | Maps the Java property name to the CQL column |
+| `@Column("placed_at")` | Maps `Instant` to CQL `timestamp` via converter/driver |
+| `@Column("total_minor")` | Monetary amount in minor units stored as `bigint`; avoids floating-point precision errors |
 
-`Long` thay cho `long` nếu domain cho phép một giá trị chưa có/nullable; nếu nghiệp vụ bắt buộc có tổng tiền, hãy kiểm tra trước khi ghi. Java object, kiểu CQL và codec/converter phải nhất quán.
+Use `Long` instead of `long` if the domain allows an absent/nullable value; if the business rules require a total amount, validate it before writing. The Java object, CQL types, and codecs/converters must be consistent.
 
-Với bảng Q2, có thể dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn` để ánh xạ composite key, hoặc một kiểu entity tương thích với bản Spring Data đang chạy. Ví dụ rút gọn:
+For the Q2 table, you can use `@PrimaryKeyClass` and `@PrimaryKeyColumn` to map the composite key, or an entity structure compatible with your Spring Data version. Condensed example:
 
 ```java
 import java.io.Serializable;
@@ -232,11 +232,11 @@ public class CustomerMonthOrderKey implements Serializable {
             type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // Bổ sung constructor, getter/setter và equals/hashCode.
+    // Add constructor, getters/setters, and equals/hashCode.
 }
 ```
 
-Entity cho projection:
+Entity for the projection:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -255,15 +255,15 @@ public class OrderByCustomerMonth {
     @Column("total_minor")
     private Long totalMinor;
 
-    // Bổ sung constructor, getter/setter.
+    // Add constructor and getters/setters.
 }
 ```
 
-Khi ứng dụng cần Q2, `customerId` và `bucketMonth` trong key class giúp định vị partition; `placedAt` và `orderId` định danh từng hàng trong đó. **Không** dùng riêng `UUID orderId` làm ID của repository nếu primary key CQL là composite key. Các class Java được đặt ở file riêng; key class cần có `equals/hashCode` nhất quán.
+When the application needs Q2, `customerId` and `bucketMonth` in the key class locate the partition; `placedAt` and `orderId` identify each row within it. **Do not** use only `UUID orderId` as the repository ID if the CQL primary key is a composite key. Place Java classes in separate files; the key class needs consistent `equals/hashCode`.
 
-## 5. Cấu hình Spring Boot và vòng đời của template
+## 5. Spring Boot Configuration and Template Lifecycle
 
-Trong Spring Boot 3.x với starter Cassandra tương ứng, các thuộc tính thường có dạng:
+In Spring Boot 3.x with the corresponding Cassandra starter, properties typically take this form:
 
 ```yaml
 spring:
@@ -275,11 +275,11 @@ spring:
     schema-action: NONE
 ```
 
-Các tên `shop_dev`, `dc1` và IP là **ví dụ**, không phải thông tin môi trường đang được chạy. `local-datacenter` phải khớp DC của Cassandra; keyspace phải có schema cần thiết. `schema-action: NONE` là lựa chọn an toàn khi lược đồ được tạo bởi migration CQL và dữ liệu cần được giữ lại.
+The names `shop_dev`, `dc1`, and the IP are **examples**, not an active environment configuration. `local-datacenter` must match Cassandra's DC; the keyspace must contain the required schema. `schema-action: NONE` is a safe choice when the schema is created by CQL migrations and existing data must be preserved.
 
-Ở các dòng Spring Boot cũ hơn có thể gặp tiền tố `spring.data.cassandra.*`. Khi dùng dependency thực tế, nên đối chiếu property metadata của dòng Boot đang chạy; không sao chép cấu hình giữa release mà không kiểm tra.
+In older Spring Boot releases, you may encounter the `spring.data.cassandra.*` prefix. When using an actual dependency, check the property metadata for the Boot version you are running; do not copy configuration between releases without checking.
 
-Các thành phần thường liên quan:
+Components typically involved:
 
 ```mermaid
 flowchart TD
@@ -291,28 +291,28 @@ flowchart TD
     E --> F["Application service"]
 ```
 
-Sơ đồ diễn giải **vai trò cấu hình và injection**, không phản ánh chính xác mọi phụ thuộc constructor hoặc tên bean trong từng phiên bản. Nếu ứng dụng có nhiều keyspace, nhiều session hoặc template tùy chỉnh, cần xác định rõ bean nào gắn với schema nào, tránh vô tình ghi vào nhầm keyspace.
+The diagram illustrates **configuration and injection roles** and does not reflect every constructor dependency or bean name in every version. If an application has multiple keyspaces, sessions, or custom templates, clearly identify which bean belongs to which schema to avoid accidentally writing to the wrong keyspace.
 
-Cấu hình mặc định không đồng nghĩa Spring tự tạo keyspace cho mọi dự án. Không bật `RECREATE` hoặc `RECREATE_DROP_UNUSED` trên keyspace có dữ liệu chỉ để chạy thử template: đây là các chế độ có thể **xóa bảng và dữ liệu**.
+Default configuration does not mean Spring automatically creates the keyspace for every project. Do not enable `RECREATE` or `RECREATE_DROP_UNUSED` on a keyspace containing data just to test the template: these modes can **drop tables and delete data**.
 
-## 6. Các thao tác đọc và ghi cơ bản qua CassandraOperations
+## 6. Basic Read and Write Operations via CassandraOperations
 
-Một số phương thức thường dùng của interface:
+Some commonly used methods of the interface:
 
-| Nhu cầu | Ví dụ API ở mức khái niệm | Chú ý |
+| Need | Conceptual API Example | Notes |
 |---|---|---|
-| Đọc theo ID | `selectOneById(id, Entity.class)` | ID phải phản ánh toàn bộ primary key |
-| Đọc theo truy vấn | `select(query, Entity.class)` | Query cần đúng partition/clustering key |
-| Đọc một kết quả | `selectOne(query, Entity.class)` | Không tự bảo đảm truy vấn chỉ trả một hàng nếu thiết kế sai |
-| Ghi entity | `insert(entity)` | Không tự đồng bộ những bảng projection khác |
-| Cập nhật entity | `update(entity)` | CQL update chịu ngữ nghĩa timestamp/upsert của Cassandra |
-| Xóa entity | `delete(entity)` | Tạo thông tin xóa/tombstone theo cơ chế Cassandra |
-| Kiểm tra tồn tại | `exists(query, Entity.class)` | Cần query có khóa xác định, tránh scan |
-| Đếm | `count(query, Entity.class)` | Phải cân nhắc chi phí; không phải aggregation miễn phí trên cluster |
+| Read by ID | `selectOneById(id, Entity.class)` | ID must represent the entire primary key |
+| Read by query | `select(query, Entity.class)` | Query needs proper partition/clustering keys |
+| Read a single result | `selectOne(query, Entity.class)` | Does not guarantee a single row if schema/query design is wrong |
+| Insert entity | `insert(entity)` | Does not automatically sync other projection tables |
+| Update entity | `update(entity)` | CQL update follows Cassandra timestamp/upsert semantics |
+| Delete entity | `delete(entity)` | Creates deletion markers/tombstones per Cassandra mechanics |
+| Check existence | `exists(query, Entity.class)` | Needs a query with deterministic keys to avoid scans |
+| Count | `count(query, Entity.class)` | Must consider cost; not a free aggregation across the cluster |
 
-Tên, overload và kiểu trả về chính xác có thể thay đổi theo phiên bản Spring Data Cassandra. Các ví dụ thực thi sau tập trung vào những API thông dụng; cần kiểm tra signature trong dependency đã resolve, đặc biệt nếu muốn nhận metadata hoặc cấu hình tùy chọn từng statement.
+Exact names, overloads, and return types may vary by Spring Data Cassandra version. The runnable examples below focus on common APIs; check the signatures in your resolved dependency, especially if you want to receive metadata or configure per-statement options.
 
-### 6.1. Insert và đọc theo primary key
+### 6.1. Insert and Read by Primary Key
 
 ```java
 import java.time.Instant;
@@ -336,13 +336,13 @@ OrderById loaded =
     operations.selectOneById(orderId, OrderById.class);
 ```
 
-Ở đây `operations` là một `CassandraOperations` đã được inject. Khi thực tế hóa ví dụ, đặt đoạn mã vào service/method có khai báo biến và kết nối Cassandra phù hợp.
+Here `operations` is an injected `CassandraOperations`. When turning the example into real code, place the snippet inside a service/method with proper variable declarations and Cassandra connectivity.
 
-Lệnh đọc theo `orderId` hợp lệ vì bảng `orders_by_id` dùng chính nó làm partition key. Khi không tìm thấy hàng, `selectOneById` có thể trả `null` (tùy overload/contract), nên tầng nghiệp vụ cần biểu diễn trường hợp vắng dữ liệu một cách rõ ràng, chẳng hạn `Optional.ofNullable(...)`.
+Reading by `orderId` is valid because the `orders_by_id` table uses it directly as the partition key. When no row is found, `selectOneById` may return `null` (depending on overload/contract), so the business layer should represent missing data explicitly, such as with `Optional.ofNullable(...)`.
 
-### 6.2. Đọc bằng Query và Criteria
+### 6.2. Reading with Query and Criteria
 
-Spring Data cung cấp `Query` và `Criteria` để mô tả điều kiện truy vấn bằng Java:
+Spring Data provides `Query` and `Criteria` to express query conditions in Java:
 
 ```java
 import java.util.UUID;
@@ -360,9 +360,9 @@ OrderById selected =
     operations.selectOne(query, OrderById.class);
 ```
 
-Đây là một điểm cân bằng: ứng dụng không tự nối chuỗi CQL, nhưng vẫn **nhìn được** điều kiện `order_id = ?`. Spring Data dựng CQL và mapping kết quả theo metadata. Khi điều kiện trở nên động, có thể xây dựng `Query` từng bước theo API của phiên bản đang dùng, song không được bỏ các thành phần partition key bắt buộc.
+This is a balanced middle ground: the application does not concatenate raw CQL strings, yet the condition `order_id = ?` remains **clearly visible**. Spring Data builds the CQL and maps the results using metadata. When conditions become dynamic, you can build `Query` incrementally using the API of your version, while never omitting required partition key components.
 
-Với bảng Q2, mẫu CQL đúng vẫn là:
+For the Q2 table, the proper CQL pattern remains:
 
 ```sql
 SELECT order_id, placed_at, state, total_minor
@@ -372,46 +372,46 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-Để xây `Query` cho Q2, mọi điều kiện phải cung cấp `customer_id` **và** `bucket_month`. Chỉ truyền `customer_id` không phải là truy vấn một partition đầy đủ, bởi `bucket_month` là thành phần thứ hai của partition key. Không nên kỳ vọng template tự chọn bucket hoặc phân trang qua nhiều partition hộ ứng dụng.
+To build a `Query` for Q2, every condition must supply both `customer_id` **and** `bucket_month`. Passing only `customer_id` is not a complete single-partition query, because `bucket_month` is the second component of the partition key. Do not expect the template to choose buckets or paginate across multiple partitions on the application's behalf.
 
-### 6.3. Cập nhật và xóa
+### 6.3. Update and Delete
 
 ```java
-// Ví dụ: đã đọc được entity cần cập nhật.
+// Example: the entity to update has already been read.
 loaded.setState("PAID");
 operations.update(loaded);
 
-// Xóa chính entity đó khi nghiệp vụ yêu cầu.
+// Delete that same entity when business logic requires it.
 operations.delete(loaded);
 ```
 
-Trong Cassandra, `INSERT` và `UPDATE` thường có tính chất **upsert** đối với cùng primary key; khác với kỳ vọng “UPDATE chỉ thành công khi hàng đã tồn tại” trong nhiều hệ quan hệ. Một lệnh ghi có điều kiện, ví dụ `IF state = 'NEW'`, cần cơ chế CQL/LWT phù hợp; không tự xuất hiện chỉ vì gọi `update(entity)`.
+In Cassandra, `INSERT` and `UPDATE` generally have **upsert** semantics for the same primary key, unlike the expectation in many relational systems that "UPDATE succeeds only if the row already exists." A conditional write, such as `IF state = 'NEW'`, requires the appropriate CQL/LWT mechanism; it does not happen automatically just by calling `update(entity)`.
 
-Xóa dữ liệu không đồng nghĩa giải phóng SSTable ngay tức thì: Cassandra dùng **tombstone**, và việc thu hồi dữ liệu phụ thuộc compaction cùng điều kiện an toàn liên quan replication/repair.
+Deleting data does not immediately free SSTable disk space: Cassandra uses **tombstones**, and reclaiming space depends on compaction and safety conditions related to replication/repair.
 
-## 7. Insert hay update: không nên áp tư duy JPA
+## 7. Insert or Update: Do Not Apply a JPA Mindset
 
-CassandraTemplate cung cấp API tạo CQL, **không có mô hình persistence context/dirty checking như JPA EntityManager**.
+CassandraTemplate provides an API that generates CQL; **it has no persistence context/dirty-checking model like a JPA EntityManager**.
 
-| Chủ đề | Tư duy JPA phổ biến | Spring Data Cassandra |
+| Topic | Common JPA Mindset | Spring Data Cassandra |
 |---|---|---|
-| Trạng thái entity Java | Có thể được quản lý trong persistence context | Object thông thường; ghi bằng lời gọi rõ ràng |
-| Insert/update | Có thể phụ thuộc trạng thái managed/new entity | Thao tác CQL theo API; Cassandra có upsert semantics |
-| `flush()` | Đẩy SQL từ persistence context | Cassandra tự flush memtable thành SSTable, không phải bước tương đương JPA flush |
-| Transaction | Thường có transaction ACID giữa nhiều row/bảng | Không có transaction quan hệ đa bảng/đa partition mặc định |
-| Join | Có SQL JOIN ở database | Thiết kế bảng theo mẫu truy vấn; dữ liệu có thể phi chuẩn hóa |
-| Khóa chính | Có thể được DB tự sinh theo sequence/identity | Cassandra thường nhận khóa do ứng dụng tạo |
-| Kiểm soát đồng thời | Có các cơ chế lock và versioning của ORM | Cần hiểu timestamp, consistency và LWT khi có điều kiện |
+| Java entity state | May be managed inside a persistence context | Plain object; persisted via explicit calls |
+| Insert/update | May depend on managed/new entity state | CQL operation per API; Cassandra has upsert semantics |
+| `flush()` | Pushes SQL from the persistence context | Cassandra flushes memtables to SSTables on its own, not equivalent to JPA flush |
+| Transactions | Often has ACID transactions across multiple rows/tables | No default multi-table/multi-partition relational transactions |
+| Joins | Has SQL JOINs in the database | Tables designed around query patterns; data may be denormalized |
+| Primary keys | May be DB-generated via sequence/identity | Cassandra usually receives application-generated keys |
+| Concurrency control | Has ORM locking and versioning mechanisms | Requires understanding timestamps, consistency, and LWT for conditional writes |
 
-Ví dụ, nếu hai request cùng cập nhật trạng thái đơn hàng, việc ghi `PAID` hoặc `CANCELLED` không tự được CassandraTemplate khóa bằng một transaction. Thiết kế nghiệp vụ cần trả lời: trạng thái nào được phép chuyển đổi, làm sao phát hiện ghi trùng, retry có idempotent không, và khi nào cần LWT với chi phí đồng thuận cao hơn.
+For example, if two requests update an order's state concurrently, writing `PAID` or `CANCELLED` is not automatically locked by CassandraTemplate in a transaction. Business design must answer: which state transitions are valid, how to detect duplicate writes, whether retries are idempotent, and when LWT is needed despite its higher consensus cost.
 
-Ngoài ra, thao tác toàn entity có thể có ngữ nghĩa với field null khác thao tác cập nhật một số cột. Cần kiểm tra CQL được tạo ra và quy tắc `null`/unset theo phiên bản mapping nếu muốn **giữ nguyên những field không được cung cấp**. Với cập nhật từng cột, dùng API query/update phù hợp hoặc prepared statement thay vì giả định save một entity thiếu dữ liệu sẽ an toàn.
+In addition, whole-entity operations may treat null fields differently from partial-column updates. Inspect the generated CQL and the `null`/unset rules for your mapping version if you want to **preserve fields that were not provided**. For partial column updates, use the appropriate query/update API or a prepared statement instead of assuming saving a partially populated entity is safe.
 
-## 8. CassandraTemplate hay CassandraRepository?
+## 8. CassandraTemplate or CassandraRepository?
 
-Cả hai cùng dựa trên mapping metadata nhưng phục vụ cách tổ chức mã khác nhau.
+Both rely on mapping metadata, but they serve different code organization styles.
 
-### Repository: khi truy vấn ổn định và đơn giản
+### Repository: When Queries Are Stable and Simple
 
 ```java
 import java.util.UUID;
@@ -422,9 +422,9 @@ public interface OrderByIdRepository
 }
 ```
 
-Các phương thức như `findById`, `save`, `deleteById` thuận tiện cho thao tác CRUD lặp lại. Repository cũng hỗ trợ query methods và `@Query` ở các phiên bản phù hợp.
+Methods such as `findById`, `save`, and `deleteById` are convenient for repetitive CRUD operations. Repositories also support query methods and `@Query` in applicable versions.
 
-### CassandraOperations: khi cần truy vấn/luồng thao tác linh hoạt
+### CassandraOperations: When Flexible Queries/Operation Flows Are Needed
 
 ```java
 import java.util.UUID;
@@ -448,26 +448,26 @@ public class OrderReadService {
 }
 ```
 
-Cách này thường hợp lý khi service xây điều kiện theo đầu vào có kiểm soát, cần phối hợp nhiều truy vấn, hoặc muốn giữ logic đọc ở một lớp dịch vụ mà không tạo quá nhiều repository methods.
+This approach makes sense when a service builds conditions from controlled inputs, coordinates multiple queries, or wants to keep read logic in a service layer without creating too many repository methods.
 
-**Không có nguyên tắc “template luôn nhanh hơn repository”.** Nếu hai cách sinh ra CQL tương đương và cùng driver/session/CL, chi phí lớn nhất thường vẫn nằm ở **partition cần đọc, mạng, replica, SSTable/tombstone và kích thước kết quả**. Chọn API để tăng tính rõ ràng và kiểm soát, sau đó đo hiệu năng bằng workload thật.
+**There is no rule that "template is always faster than repository."** If both approaches produce equivalent CQL with the same driver/session/CL, the largest costs still lie in **which partitions are read, network hops, replicas, SSTables/tombstones, and result size**. Choose the API for clarity and control, then measure performance with realistic workloads.
 
-## 9. CassandraOperations, CqlOperations và CqlSession: ba mức trừu tượng
+## 9. CassandraOperations, CqlOperations, and CqlSession: Three Abstraction Levels
 
-Có lúc ứng dụng muốn dùng một CQL statement đặc thù hoặc tính năng driver chưa được biểu diễn tiện bằng mapping API. Khi đó cần hiểu ranh giới:
+Sometimes an application needs a specialized CQL statement or a driver feature not conveniently expressed via the mapping API. In those cases, understand the boundaries:
 
 ```text
 Business code
   ├─ CassandraRepository         CRUD + query methods
   ├─ CassandraOperations         Mapped entity/query operations
-  │     └─ CassandraTemplate     Implementation thông dụng
-  ├─ CqlOperations               CQL operations, ít entity mapping hơn
-  └─ CqlSession                  Driver: statement, metadata, paging, codec
+  │     └─ CassandraTemplate     Common implementation
+  ├─ CqlOperations               CQL operations, less entity mapping
+  └─ CqlSession                  Driver: statements, metadata, paging, codecs
 ```
 
-**CqlOperations** có thể thuận tiện cho CQL thủ công, callbacks và row mapping khi cần. **CqlSession** cho phép truy cập trực tiếp driver như `PreparedStatement`, `BoundStatement`, `SimpleStatement` và session metadata.
+**CqlOperations** can be convenient for manual CQL, callbacks, and custom row mapping when needed. **CqlSession** gives direct access to driver primitives such as `PreparedStatement`, `BoundStatement`, `SimpleStatement`, and session metadata.
 
-Ví dụ CqlSession (không cần mapper) cho Q1:
+Example using `CqlSession` (without a mapper) for Q1:
 
 ```java
 import java.util.UUID;
@@ -495,15 +495,15 @@ public class RawOrderLookup {
 }
 ```
 
-Đường này phải tự kiểm soát mapping, null, column names và lựa chọn cột. Nó có ích nếu cần tính năng driver cụ thể hoặc chỉ đọc một cột nhỏ, nhưng làm tăng mã và nguy cơ gắn logic CQL vào service.
+This path requires manually managing mapping, nulls, column names, and column selection. It is useful if you need a specific driver feature or only read a single small column, though it increases boilerplate and risks coupling CQL logic into the service.
 
-**Không tạo một session mới cho mỗi request.** Driver quản lý kết nối, topology và prepared statement metadata; nên dùng session được cấu hình/quản lý vòng đời phù hợp. Trong Spring Boot, inject session đang phục vụ ứng dụng và tránh tạo session thứ hai khác contact point, keyspace hoặc codec registry mà không có lý do.
+**Do not create a new session per request.** The driver manages connections, topology, and prepared statement metadata; reuse a properly configured and lifecycle-managed session. In Spring Boot, inject the application's managed session and avoid creating a second session with different contact points, keyspaces, or codec registries without a clear reason.
 
-## 10. Truy vấn theo partition key vẫn là điều kiện đầu tiên
+## 10. Querying by Partition Key Remains the First Requirement
 
-Template là tầng tiện ích, không phải bộ tối ưu có thể “sửa” schema Cassandra.
+The template is a convenience layer, not an optimizer that can "fix" a Cassandra schema.
 
-Giả sử màn hình cần lấy tất cả đơn hàng ở trạng thái `PAID` của toàn bộ hệ thống. Bảng `orders_by_id` chỉ được tổ chức theo `order_id`. Query kiểu:
+Suppose a screen needs to fetch all orders in the `PAID` state across the entire system. The `orders_by_id` table is organized only by `order_id`. A query like:
 
 ```sql
 SELECT *
@@ -512,24 +512,24 @@ WHERE state = 'PAID'
 ALLOW FILTERING;
 ```
 
-có thể khiến Cassandra lọc nhiều dữ liệu và chịu chi phí tăng mạnh khi số hàng lớn. Dùng `CassandraOperations.select(query, ...) ` không biến tình huống đó thành một đường truy cập hiệu quả. Với truy vấn quan trọng, hãy thiết kế thêm một bảng theo mẫu truy vấn — ví dụ partition theo **trạng thái + bucket thời gian + shard** — cùng quy trình ghi/đồng bộ projection.
+can force Cassandra to filter large amounts of data and incur rapidly growing costs as row counts increase. Calling `CassandraOperations.select(query, ...)` does not turn that situation into an efficient access path. For important queries, design an additional table tailored to the access pattern — for example, partitioned by **state + time bucket + shard** — along with a projection write/sync flow.
 
-Trên bảng `orders_by_customer_month`, `placed_at` chỉ hữu ích cho truy vấn khoảng khi đã biết **đầy đủ `customer_id` và `bucket_month`**. Quy tắc clustering prefix cũng vẫn áp dụng: nếu nhiều clustering columns, cột đứng trước thường cần ràng buộc bằng đẳng thức trước khi lọc khoảng cột tiếp theo.
+On `orders_by_customer_month`, `placed_at` is useful for range queries only when **both `customer_id` and `bucket_month`** are already known. The clustering prefix rule still applies: with multiple clustering columns, leading columns generally require equality constraints before applying range filters to subsequent ones.
 
-Các quyết định cần được xem trước khi viết template query:
+Decisions to review before writing a template query:
 
-1. **Partition key:** điều kiện đầu vào xác định được một partition hay nhiều partition?
-2. **Clustering key:** thứ tự và điều kiện khoảng có hợp với schema?
-3. **Kích thước partition:** có cần bucketing theo ngày/tháng để tránh partition quá lớn?
-4. **Số hàng/trang:** query có giới hạn và cơ chế paging thích hợp?
-5. **Tính nhất quán:** RF/CL phù hợp SLA và rủi ro khi một replica không sẵn sàng?
-6. **Tải và tombstone:** truy vấn có bị nhiều TTL/delete, compaction hoặc hot partition làm chậm?
+1. **Partition key:** do the input conditions identify a single partition or multiple partitions?
+2. **Clustering key:** do the ordering and range conditions match the schema?
+3. **Partition size:** is day/month bucketing needed to avoid oversized partitions?
+4. **Rows/page:** does the query have appropriate limits and paging?
+5. **Consistency:** do RF/CL match the SLA and risks when a replica is unavailable?
+6. **Load and tombstones:** could the query be slowed by heavy TTLs/deletes, compaction, or hot partitions?
 
-## 11. Paging: LIMIT không phải toàn bộ câu chuyện
+## 11. Paging: LIMIT Is Not the Whole Story
 
-Cassandra hỗ trợ **paging state** ở driver. Trang dữ liệu được lấy theo trạng thái truy vấn, không giống phép `OFFSET` tăng dần trong SQL quan hệ.
+Cassandra supports **paging state** at the driver level. Pages of data are fetched based on query state, unlike incremental `OFFSET` in relational SQL.
 
-Đối với Q2:
+For Q2:
 
 ```sql
 SELECT order_id, placed_at, state, total_minor
@@ -538,9 +538,9 @@ WHERE customer_id = ?
   AND bucket_month = ?;
 ```
 
-Nếu có hàng chục nghìn đơn trong một partition, không nên lấy hết vào một `List` trên một request web. Cần cấu hình page size phù hợp và nhận/lưu con trỏ trang tiếp theo bằng cơ chế của Spring Data/driver được sử dụng.
+If there are tens of thousands of orders in a single partition, do not load all of them into a single `List` during a web request. Configure an appropriate page size and obtain/pass the next-page cursor using the Spring Data/driver mechanism in use.
 
-Ví dụ với Java Driver để thấy khác biệt giữa page size và LIMIT:
+Example with the Java Driver showing the difference between page size and LIMIT:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
@@ -554,68 +554,68 @@ SimpleStatement statement = SimpleStatement.builder(
     .build();
 ```
 
-`setPageSize(50)` đặt kích thước trang fetch **không phải tổng số hàng của toàn truy vấn**. `LIMIT 50` là giới hạn tổng số hàng từ CQL. Nếu truy cập paging qua template, hãy kiểm tra API của phiên bản Spring Data Cassandra cụ thể; đừng giả định mọi overload của `select` trả ra paging state giống Java Driver.
+`setPageSize(50)` sets the fetch page size, **not the total row count of the entire query**. `LIMIT 50` caps the total number of rows returned by CQL. If accessing paging via the template, check the API of your specific Spring Data Cassandra version; do not assume every `select` overload exposes paging state the same way as the Java Driver.
 
-Paging state là **opaque**, gắn với ngữ cảnh statement/parameter; không tự biến thành “số trang 7”. Khi sang tháng khác, `bucket_month` là partition key khác nên phải chạy truy vấn riêng và quản lý trạng thái/merge kết quả phía ứng dụng. Với dữ liệu cập nhật đồng thời, không mặc định mọi trang là một snapshot bất biến.
+Paging state is **opaque** and bound to the statement/parameter context; it does not automatically become "page number 7." When crossing into another month, `bucket_month` is a different partition key, so you must execute a separate query and manage state/result merging in the application. Under concurrent updates, do not assume pages form an immutable snapshot.
 
-## 12. Consistency level, timeout và retry khi dùng template
+## 12. Consistency Level, Timeout, and Retry When Using the Template
 
-`CassandraOperations` giúp thao tác mapped entity, còn **consistency level** quyết định số replica cần xác nhận ở mỗi request. Cấu hình số contact point không trực tiếp đặt CL hoặc replication factor.
+`CassandraOperations` handles mapped entity operations, while **consistency level** determines how many replicas must acknowledge each request. Configuring the number of contact points does not directly set CL or replication factor.
 
-Ví dụ keyspace RF=3 trong một DC:
+Example with keyspace RF=3 in a single DC:
 
-| CL | Điều kiện ghi minh họa | Khi mất một replica |
+| CL | Illustrative Write Requirement | When One Replica Is Down |
 |---|---|---|
-| `LOCAL_ONE` | Cần một replica cục bộ xác nhận | Thường vẫn có thể ghi nếu có replica còn sống |
-| `LOCAL_QUORUM` | Cần đa số: hai trên ba | Có thể ghi nếu còn hai replica phù hợp |
-| `ALL` | Cần cả ba | Không thể hoàn thành khi thiếu một replica cần thiết |
+| `LOCAL_ONE` | Needs one local replica acknowledgment | Can usually still write if a live replica remains |
+| `LOCAL_QUORUM` | Needs a majority: two out of three | Can write if two suitable replicas remain |
+| `ALL` | Needs all three | Cannot complete when a required replica is missing |
 
-Các con số tùy **RF, topology và trạng thái replica thực tế**. Một lần gọi `operations.insert(order)` trả về thành công không bảo đảm dữ liệu đã flush thành SSTable; mỗi replica trước hết ghi theo commit log/memtable và cơ chế durability được cấu hình.
+Actual numbers depend on **RF, topology, and live replica state**. A successful return from `operations.insert(order)` does not guarantee data has already been flushed to SSTables; each replica first writes to the commit log/memtable according to configured durability settings.
 
-Tùy phiên bản, Spring Data Cassandra có các option cho insert/update/delete/query; Java Driver còn cho phép đặt consistency và timeout trên statement. Điều quan trọng là xác minh **statement thực tế** và cấu hình mặc định của driver, thay vì cho rằng template luôn dùng một CL cố định.
+Depending on the version, Spring Data Cassandra offers options for insert/update/delete/query; the Java Driver also allows setting consistency and timeout per statement. What matters is verifying the **actual statement** and driver defaults rather than assuming the template always uses a fixed CL.
 
-**Timeout không đồng nghĩa chắc chắn chưa ghi:** coordinator hoặc một số replica có thể đã nhận mutation trước khi client hết thời gian chờ. Nếu retry tạo một `order_id` mới mỗi lần, ứng dụng có thể tạo bản ghi trùng nghiệp vụ. Nên dùng ID ổn định theo request nghiệp vụ, retry có kiểm soát, và LWT hoặc các quy tắc idempotency khi cần.
+**A timeout does not mean the write definitely did not happen:** the coordinator or some replicas may have received the mutation before the client timed out. If a retry generates a new `order_id` each time, the application can create duplicate business records. Use a stable ID tied to the business request, controlled retries, and LWT or idempotency rules when needed.
 
-Các lệnh ghi vào hai bảng denormalized **không tự trở thành một giao dịch đa bảng** nhờ dùng cùng CassandraTemplate. Cần quy trình đồng bộ projection và xử lý ghi một phần thất bại.
+Writes to two denormalized tables **do not automatically become a multi-table transaction** simply by using the same CassandraTemplate. You need an explicit projection sync flow and handling for partial write failures.
 
-## 13. Xử lý lỗi và khả năng quan sát
+## 13. Error Handling and Observability
 
-Khi dùng template qua Spring, lỗi truy vấn có thể được chuyển thành các exception trong hệ thống **Spring DataAccessException**; đường CqlSession trực tiếp có các exception của driver. Cần kiểm tra loại lỗi cụ thể theo phiên bản.
+When using the template through Spring, query errors may be translated into exceptions in the **Spring `DataAccessException`** hierarchy; the direct `CqlSession` path throws driver exceptions. Check the exact exception types for your version.
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Causes Worth Checking | Remediation |
 |---|---|---|
-| Không kết nối được khi khởi động | Contact point, `local-datacenter`, xác thực/TLS, keyspace | Kiểm tra driver startup log, topology và mạng |
-| `selectOneById` luôn rỗng | ID không đúng, keyspace/table khác, dữ liệu chưa tồn tại | Xác minh primary key và CQL bằng cùng session |
-| Query bị Cassandra từ chối | Thiếu partition key, lọc sai clustering prefix, schema mismatch | Sửa schema/query; không lạm dụng `ALLOW FILTERING` |
-| Entity đọc ra sai hoặc null | Annotation `@Column`, converter, kiểu Java/CQL không khớp | Kiểm tra mapping metadata và row gốc |
-| WriteTimeout/ReadTimeout | Replica chậm, CL cao, network hoặc compaction | Xem latency, topology, tài nguyên, retry policy |
-| Tìm theo status trên bảng by_id rất chậm | Truy vấn không theo partition key | Thiết kế bảng đọc phù hợp access pattern |
-| Đọc nhiều hàng gây hết RAM | Dùng template lấy tất cả kết quả mà không paging | Truy vấn theo bucket, giới hạn page size |
-| `delete` xong nhưng đĩa chưa giảm | Tombstone và compaction chưa thu hồi được | Kiểm tra TTL, tombstone, repair, compaction |
-| Ghi một bảng nhưng màn hình khác không đổi | Projection khác chưa được cập nhật | Viết luồng cập nhật nhiều bảng và reconciliation |
+| Cannot connect on startup | Contact points, `local-datacenter`, auth/TLS, keyspace | Check driver startup logs, topology, and network |
+| `selectOneById` always empty | Wrong ID, different keyspace/table, data does not exist | Verify primary key and CQL using the same session |
+| Query rejected by Cassandra | Missing partition key, invalid clustering prefix filter, schema mismatch | Fix schema/query; do not abuse `ALLOW FILTERING` |
+| Entity fields wrong or null | `@Column` annotation, converter, Java/CQL type mismatch | Inspect mapping metadata and raw row values |
+| WriteTimeout/ReadTimeout | Slow replica, high CL, network, or compaction | Check latency, topology, resources, and retry policy |
+| Status search on `by_id` table very slow | Query not using partition key | Design a read table matching the access pattern |
+| Reading many rows causes OOM | Template fetching all results without paging | Query by bucket and enforce page size |
+| Disk usage unchanged after `delete` | Tombstones and compaction have not reclaimed space yet | Check TTL, tombstones, repair, and compaction |
+| Wrote one table, other screen unchanged | Other projection has not been updated | Implement multi-table update flow and reconciliation |
 
-Có thể dùng logging của Spring Data, driver metrics, tracing Cassandra, node metrics và kiểm tra trực tiếp CQL để phân biệt lỗi ở **mapping layer** với lỗi **mô hình dữ liệu phân tán**. Tránh bật log chứa payload nhạy cảm hoặc bind parameter chứa thông tin người dùng ở production.
+You can combine Spring Data logging, driver metrics, Cassandra tracing, node metrics, and direct CQL inspection to distinguish **mapping-layer errors** from **distributed data-model issues**. Avoid enabling logs containing sensitive payloads or user-identifying bind parameters in production.
 
-## 14. Một bài lab từ schema tới CassandraOperations
+## 14. A Lab from Schema to CassandraOperations
 
-Thực hành trên Cassandra test dùng riêng, không sửa schema production:
+Practice on a dedicated test Cassandra instance; do not modify production schemas:
 
-1. Tạo keyspace `shop_dev` với `NetworkTopologyStrategy` và RF phù hợp số node lab.
-2. Tạo bảng `orders_by_id` và `orders_by_customer_month` theo mục 3.
-3. Cấu hình `spring.cassandra.*`, giữ `schema-action: NONE`.
-4. Khai báo `OrderById` như mục 4, inject `CassandraOperations` vào service.
-5. Tạo UUID ổn định, gọi `operations.insert(order)`.
-6. Đọc lại bằng `operations.selectOneById(orderId, OrderById.class)`; xác minh các trường `customerId`, `placedAt`, `state`, `totalMinor`.
-7. Đọc cùng hàng bằng `Query.query(Criteria.where("order_id").is(orderId))` để hiểu template dựng query.
-8. Thử sửa `state` bằng `operations.update(order)`, đọc lại; thử xóa trong môi trường lab.
-9. Viết một mutation riêng cho bảng `orders_by_customer_month`. Quan sát rằng **ghi bảng by_id không tự tạo hàng ở bảng by_customer_month**.
-10. Thử truy vấn Q2 bằng CQL chuẩn và kiểm tra ứng dụng truyền đủ `customer_id`, `bucket_month`; quan sát giới hạn kết quả, paging và thứ tự clustering.
-11. Dùng dữ liệu giả đủ lớn để kiểm tra kích thước partition, không kết luận hiệu năng từ vài bản ghi.
-12. Đối chiếu nếu dùng repository: cùng khóa và CQL tương đương phải cho kết quả nghiệp vụ tương đương.
+1. Create keyspace `shop_dev` with `NetworkTopologyStrategy` and an RF appropriate for your lab node count.
+2. Create tables `orders_by_id` and `orders_by_customer_month` as shown in Section 3.
+3. Configure `spring.cassandra.*`, keeping `schema-action: NONE`.
+4. Declare `OrderById` as in Section 4 and inject `CassandraOperations` into a service.
+5. Generate a stable UUID and call `operations.insert(order)`.
+6. Read it back with `operations.selectOneById(orderId, OrderById.class)`; verify `customerId`, `placedAt`, `state`, and `totalMinor`.
+7. Read the same row using `Query.query(Criteria.where("order_id").is(orderId))` to see how the template constructs queries.
+8. Try updating `state` with `operations.update(order)` and reading it back; test deletion in the lab environment.
+9. Write a separate mutation for `orders_by_customer_month`. Observe that **writing to `orders_by_id` does not automatically create a row in `orders_by_customer_month`**.
+10. Test Q2 using standard CQL and verify the application passes both `customer_id` and `bucket_month`; observe result limits, paging, and clustering order.
+11. Use sufficiently large synthetic data to inspect partition sizes rather than drawing performance conclusions from a handful of records.
+12. Compare with a repository approach: the same keys and equivalent CQL should yield equivalent business results.
 
-Mục tiêu lab là hiểu **vai trò template trong mapping/query**, không phải chứng minh khả năng failover đa node hay đo hiệu năng production. Những vấn đề consistency, repair, tombstone và hot partition cần bài kiểm thử riêng trong cluster có topology đại diện.
+The goal of the lab is to understand **the template's role in mapping/querying**, not to prove multi-node failover or measure production performance. Consistency, repair, tombstones, and hot partitions require dedicated tests on a cluster with representative topology.
 
-### Minh họa một integration test tối giản
+### Minimal Integration Test Illustration
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -655,46 +655,46 @@ class CassandraOperationsIntegrationTest {
         assertEquals("NEW", loaded.getState());
         assertEquals(Long.valueOf(12345L), loaded.getTotalMinor());
 
-        // Chỉ xóa dữ liệu test đã tạo trong keyspace lab.
+        // Delete only test data created in the lab keyspace.
         operations.delete(loaded);
     }
 }
 ```
 
-Đây là **khung integration test**: phải có dependency JUnit/Spring Boot Test, Cassandra test đang chạy, keyspace, bảng và entity mapping phù hợp. Không chạy trực tiếp trên dữ liệu đang được người dùng sử dụng. Các thao tác xóa ở phần cuối có thể gây tombstone; trong test cần cân nhắc môi trường cô lập để tránh ảnh hưởng phép đo khác.
+This is an **integration test skeleton**: it requires JUnit/Spring Boot Test dependencies, a running test Cassandra instance, and matching keyspace, table, and entity mappings. Never run it directly against live user data. Delete operations at the end can create tombstones; in tests, use an isolated environment to avoid skewing other measurements.
 
-## 15. Những ngộ nhận dễ gặp
+## 15. Common Misconceptions
 
-| Nhận định | Đánh giá |
+| Statement | Assessment |
 |---|---|
-| “`CassandraTemplate` và `CassandraOperations` là hai cách kết nối riêng.” | **Sai.** Một bên là implementation, một bên là interface hợp đồng. |
-| “`CassandraTemplate` thay thế mọi phần của Java Driver.” | **Sai.** Template xây trên driver/infrastructure; một số trường hợp vẫn cần CqlSession. |
-| “Dùng template thì không cần thiết kế partition key.” | **Sai.** CQL vẫn tuân theo partition/clustering key. |
-| “`insert` chỉ thành công khi bản ghi chưa tồn tại.” | **Sai.** Cassandra có upsert semantics, trừ khi dùng điều kiện phù hợp. |
-| “Gọi `update` tự khóa hàng.” | **Sai.** Cần hiểu timestamp, CL và LWT nếu có điều kiện cạnh tranh. |
-| “Template có cơ chế dirty checking của JPA.” | **Sai.** Object Java không tự được theo dõi để ghi ngầm. |
-| “`LIMIT 20` giải quyết mọi vấn đề paging.” | **Sai.** LIMIT và driver paging state là hai khái niệm khác nhau. |
-| “Một session có ba contact point nghĩa là RF=3.” | **Sai.** RF thuộc cấu hình keyspace. |
-| “Repository luôn nhanh hơn template.” | **Không có căn cứ chung.** Cần so CQL, CL và workload thực tế. |
+| "`CassandraTemplate` and `CassandraOperations` are two separate connection mechanisms." | **False.** One is the implementation; the other is the contract interface. |
+| "`CassandraTemplate` replaces every part of the Java Driver." | **False.** The template builds on the driver/infrastructure; some cases still require `CqlSession`. |
+| "Using the template removes the need to design partition keys." | **False.** CQL still follows partition/clustering key rules. |
+| "`insert` succeeds only when the record does not already exist." | **False.** Cassandra has upsert semantics unless conditional options are used. |
+| "Calling `update` automatically locks the row." | **False.** You must account for timestamps, CL, and LWT under concurrent contention. |
+| "The template has JPA's dirty-checking mechanism." | **False.** Java objects are not tracked for implicit persistence. |
+| "`LIMIT 20` solves all paging problems." | **False.** `LIMIT` and driver paging state are two different concepts. |
+| "A session with three contact points means RF=3." | **False.** RF belongs to the keyspace configuration. |
+| "Repositories are always faster than templates." | **No general basis.** Compare the actual CQL, CL, and workload. |
 
-## 16. Checklist trước khi chọn CassandraTemplate trong một tính năng
+## 16. Checklist Before Choosing CassandraTemplate in a Feature
 
-1. **Yêu cầu đọc là gì?** Có đầy đủ partition key, clustering, giới hạn thời gian và thứ tự kết quả không?
-2. **Có thể dùng repository không?** Nếu CRUD rất đơn giản, repository thường gọn hơn.
-3. **Có cần Query/Criteria động?** CassandraOperations phù hợp khi điều kiện được xây có kiểm soát.
-4. **Entity mapping đúng chưa?** `@Table`, `@PrimaryKey`, `@Column`, Java/CQL types và composite keys khớp schema.
-5. **Đã inject đúng bean?** Session, keyspace, local DC và converter phù hợp profile môi trường.
-6. **Có hiểu upsert/null semantics không?** Không nhầm insert/update của Cassandra với transaction/dirty checking JPA.
-7. **Tính nhất quán nào cần?** RF, CL, timeout và retry đáp ứng yêu cầu của tính năng.
-8. **Có cần paging không?** Tránh trả toàn bộ partition lớn; dùng page size/paging state đúng ngữ cảnh.
-9. **Có bảng projection không?** Xác định cơ chế ghi, cập nhật, delete, retry và reconciliation riêng.
-10. **Đã thử với Cassandra thật chưa?** Kiểm tra query CQL, mapping round-trip, lỗi node và latency khi có dữ liệu đại diện.
+1. **What are the read requirements?** Are partition keys, clustering, time bounds, and result ordering fully defined?
+2. **Can a repository be used?** For very simple CRUD, a repository is often more concise.
+3. **Are dynamic `Query`/`Criteria` needed?** `CassandraOperations` fits well when conditions are constructed in a controlled manner.
+4. **Is entity mapping accurate?** `@Table`, `@PrimaryKey`, `@Column`, Java/CQL types, and composite keys match the schema.
+5. **Are the right beans injected?** Session, keyspace, local DC, and converters match the environment profile.
+6. **Are upsert/null semantics understood?** Do not confuse Cassandra insert/update with JPA transactions or dirty checking.
+7. **What consistency is required?** RF, CL, timeouts, and retries meet the feature's requirements.
+8. **Is paging required?** Avoid returning entire large partitions; use appropriate page sizes and paging state.
+9. **Are there projection tables?** Define dedicated write, update, delete, retry, and reconciliation mechanisms.
+10. **Has it been tested against real Cassandra?** Verify CQL queries, mapping round-trips, node failures, and latency with representative data.
 
-Tóm lại, **`CassandraOperations` định nghĩa cách ứng dụng yêu cầu thao tác dữ liệu, còn `CassandraTemplate` triển khai các thao tác ấy bằng hệ thống mapping/query của Spring Data Cassandra**. Hai công cụ giúp giảm mã lặp và cấu trúc logic persistence rõ hơn, nhưng hiệu năng và tính đúng đắn của hệ thống vẫn phụ thuộc **thiết kế bảng theo truy vấn, partition key, consistency, paging và vận hành cluster**.
+In summary, **`CassandraOperations` defines how the application requests data operations, while `CassandraTemplate` implements those operations using Spring Data Cassandra's mapping and query infrastructure**. Together they reduce boilerplate and keep persistence logic structured, yet system correctness and performance still depend on **query-driven table design, partition keys, consistency, paging, and cluster operations**.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): tổng quan CassandraTemplate, CassandraOperations và các thao tác đọc/ghi.
-- [Spring Data Cassandra — CassandraOperations API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/CassandraOperations.html): interface và chữ ký phương thức trong dòng hiện hành.
-- [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): object mapping, primary key và constructor/property binding.
-- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories.html): repository abstraction và query methods.
+- [Spring Data Cassandra — Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): overview of `CassandraTemplate`, `CassandraOperations`, and read/write operations.
+- [Spring Data Cassandra — CassandraOperations API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/CassandraOperations.html): interface and method signatures in the current release.
+- [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): object mapping, primary keys, and constructor/property binding.
+- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories.html): repository abstraction and query methods.

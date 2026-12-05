@@ -1,80 +1,80 @@
-# Chuỗi rỗng, chuỗi trắng và tùy chọn không xuất hiện
+# Empty Strings, Blank Strings, and Absent Options
 
-Khi một command nhận tham số kiểu `String`, có ba trạng thái đầu vào cần phân biệt: người dùng không truyền option, người dùng truyền chuỗi rỗng (`""`) và người dùng truyền một chuỗi chỉ chứa ký tự trắng như dấu cách. Ba trạng thái này có thể mang ý nghĩa nghiệp vụ khác nhau, vì vậy không nên tự động coi chúng là một.
+When a command accepts a `String` parameter, three input states must be distinguished: the user does not pass the option, the user passes an empty string (`""`), and the user passes a string containing only whitespace characters such as spaces. These three states can carry different business meanings, so they should not automatically be treated as the same thing.
 
-Ví dụ, với command cập nhật hồ sơ, option `--nickname` có thể được hiểu như sau:
+For example, in a profile update command, the `--nickname` option might be interpreted as follows:
 
-- Không xuất hiện: giữ nguyên biệt danh hiện tại.
-- Có mặt với giá trị rỗng: xóa biệt danh.
-- Có mặt với giá trị chỉ gồm dấu cách: dữ liệu không hợp lệ.
-- Có mặt với văn bản: cập nhật biệt danh theo giá trị đó.
+- Absent: keep the current nickname unchanged.
+- Present with an empty value: clear the nickname.
+- Present with a whitespace-only value: invalid input.
+- Present with text: update the nickname to that value.
 
-Spring Shell chuyển dòng lệnh thành giá trị tham số trước khi gọi command. Nhà phát triển cần quyết định chính sách xử lý từng trạng thái sau khi nhận được giá trị.
+Spring Shell converts the command line into parameter values before invoking the command. The developer must decide the policy for handling each state once the value is received.
 
-## Ba trạng thái của một String
+## Three States of a String
 
-Trong Java, `null`, chuỗi rỗng và chuỗi trắng là ba giá trị khác nhau:
+In Java, `null`, an empty string, and a blank string are three distinct values:
 
-| Trạng thái | Giá trị Java | `isEmpty()` | `isBlank()` | Ý nghĩa |
+| State | Java Value | `isEmpty()` | `isBlank()` | Meaning |
 |---|---|---:|---:|---|
-| Option không xuất hiện | `null` (khi option là optional và không có default) | Không gọi được | Không gọi được | Người dùng không cung cấp giá trị |
-| Chuỗi rỗng | `""` | `true` | `true` | Có một String nhưng độ dài bằng 0 |
-| Chuỗi có dấu cách | `"   "` | `false` | `true` | Có ký tự, nhưng không có nội dung ngoài khoảng trắng |
-| Chuỗi có nội dung | `"Lan"` | `false` | `false` | Có ít nhất một ký tự không phải khoảng trắng |
+| Option absent | `null` (when option is optional with no default) | Cannot invoke | Cannot invoke | User supplied no value |
+| Empty string | `""` | `true` | `true` | A String exists with length 0 |
+| Whitespace-only string | `"   "` | `false` | `true` | Has characters, but no non-whitespace content |
+| String with content | `"Lan"` | `false` | `false` | Has at least one non-whitespace character |
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `null` biểu thị không có đối tượng String.
-- `""` là một đối tượng String có độ dài bằng 0.
-- `"   "` có độ dài lớn hơn 0, nhưng chỉ chứa khoảng trắng.
+- `null` represents the absence of a String object.
+- `""` is a String object of length 0.
+- `"   "` has length greater than 0, yet contains only whitespace.
 
-Không gọi `isEmpty()` hoặc `isBlank()` trước khi kiểm tra `null`, nếu không command có thể phát sinh `NullPointerException` khi người dùng bỏ qua option.
+Never call `isEmpty()` or `isBlank()` before checking for `null`; otherwise, the command can throw a `NullPointerException` when the user omits the option.
 
-## Spring Shell đọc các giá trị này như thế nào?
+## How Does Spring Shell Read These Values?
 
-Trong Spring Shell 4.0.4, parser tách đầu vào thành các từ theo khoảng trắng. Nếu giá trị cần chứa khoảng trắng, hãy đặt toàn bộ giá trị trong dấu nháy đơn hoặc dấu nháy kép. Dấu nháy bao ngoài được loại bỏ khi parser tạo giá trị.
+In Spring Shell 4.0.4, the parser splits input into words on whitespace. If a value needs to contain spaces, wrap the entire value in single or double quotes. Surrounding quotes are stripped when the parser produces the value.
 
-Giả sử command nhận option `--nickname`:
+Suppose a command accepts the `--nickname` option:
 
 ```text
 shell:>profile-update
 ```
 
-Option không xuất hiện trong dòng lệnh.
+The option does not appear on the command line.
 
 ```text
 shell:>profile-update --nickname=""
 ```
 
-Option có mặt và giá trị là chuỗi rỗng.
+The option is present and its value is an empty string.
 
 ```text
 shell:>profile-update --nickname="   "
 ```
 
-Option có mặt và giá trị chứa ba dấu cách. Dấu nháy giúp parser giữ các khoảng trắng bên trong thành một giá trị.
+The option is present and its value contains three spaces. Quotes tell the parser to preserve the inner spaces as a single value.
 
 ```text
 shell:>profile-update --nickname="Lan Nguyen"
 ```
 
-Option có mặt và giá trị là `Lan Nguyen`, gồm cả dấu cách ở giữa.
+The option is present and its value is `Lan Nguyen`, including the space in the middle.
 
-Với option kiểu String, chỉ viết tên option mà không có giá trị, ví dụ `profile-update --nickname`, là trường hợp thiếu giá trị của option. Đây không phải cách biểu diễn option vắng mặt. Muốn bỏ qua option, hãy không đưa `--nickname` vào dòng lệnh.
+For a String option, writing only the option name without a value—such as `profile-update --nickname`—is a missing option value error. This is not how an absent option is represented. To omit an option, leave `--nickname` out of the command line entirely.
 
-| Cách gọi | Ý nghĩa đầu vào |
+| Invocation | Input Meaning |
 |---|---|
-| `profile-update` | Không truyền `nickname` |
-| `profile-update --nickname=""` | Truyền String rỗng |
-| `profile-update --nickname="   "` | Truyền String chỉ có dấu cách |
-| `profile-update --nickname="Lan Nguyen"` | Truyền String có nội dung và khoảng trắng |
-| `profile-update --nickname` | Thiếu giá trị cho option String |
+| `profile-update` | `nickname` not passed |
+| `profile-update --nickname=""` | Empty String passed |
+| `profile-update --nickname="   "` | Space-only String passed |
+| `profile-update --nickname="Lan Nguyen"` | String with content and spaces passed |
+| `profile-update --nickname` | Missing value for String option |
 
-Các ví dụ dùng cú pháp parser của Spring Shell 4.0.4. Khi dự án dùng parser tùy chỉnh hoặc nâng/hạ phiên bản, hãy kiểm thử các trường hợp giá trị rỗng và dấu nháy trong shell tích hợp của ứng dụng.
+These examples use the Spring Shell 4.0.4 parser syntax. When a project uses a custom parser or upgrades/downgrades versions, test empty values and quoting inside the application's integrated shell.
 
-## Option optional và giá trị nhận trong Spring Shell 4.x
+## Optional Options and Received Values in Spring Shell 4.x
 
-`@Option` trong Spring Shell 4.x có thuộc tính `required`; mặc định là `false`. Khi option optional không được truyền và không khai báo giá trị mặc định, tham số kiểu tham chiếu như `String` nhận `null` trong Spring Shell 4.0.1 trở đi.
+`@Option` in Spring Shell 4.x has a `required` attribute; its default is `false`. When an optional option is not passed and no default value is declared, reference-type parameters such as `String` receive `null` from Spring Shell 4.0.1 onward.
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -89,93 +89,93 @@ class ProfileCommands {
             @Option(longName = "nickname", required = false) String nickname) {
 
         if (nickname == null) {
-            return "Không có bộ lọc biệt danh.";
+            return "No nickname filter.";
         }
         if (nickname.isEmpty()) {
-            return "Bộ lọc biệt danh là chuỗi rỗng.";
+            return "Nickname filter is an empty string.";
         }
         if (nickname.isBlank()) {
-            return "Bộ lọc biệt danh chỉ chứa khoảng trắng.";
+            return "Nickname filter contains only whitespace.";
         }
-        return "Tìm theo biệt danh: " + nickname;
+        return "Searching by nickname: " + nickname;
     }
 }
 ```
 
-Phương thức trên thể hiện thứ tự kiểm tra cần thiết: kiểm tra `null` trước, sau đó mới kiểm tra chuỗi rỗng và chuỗi trắng. Vì `isBlank()` trả về `true` cho cả `""` lẫn chuỗi chỉ có khoảng trắng, cần kiểm tra `isEmpty()` trước nếu nghiệp vụ muốn phân biệt hai trường hợp.
+The method above shows the required check order: check `null` first, then check empty strings and blank strings. Because `isBlank()` returns `true` for both `""` and whitespace-only strings, check `isEmpty()` first if business logic needs to distinguish those two cases.
 
-### Lưu ý thay đổi giữa 4.0.0 và 4.0.1
+### Note on Behavior Change Between 4.0.0 and 4.0.1
 
-Spring Shell 4.0.0 từng có thay đổi ngoài ý muốn: option kiểu String không được truyền nhận `""` thay vì `null`, khác với hành vi của 3.x. Vấn đề này được ghi nhận trong issue #1273 và sửa bằng commit `6ad1448`: nếu không có `defaultValue`, các kiểu tham chiếu nhận `null`; kiểu nguyên thủy nhận giá trị mặc định của kiểu Java. Bản sửa được đưa vào dòng 4.0.1.
+Spring Shell 4.0.0 briefly had an unintended change where an omitted String option received `""` instead of `null`, differing from 3.x behavior. This issue was tracked in issue #1273 and fixed in commit `6ad1448`: when no `defaultValue` is set, reference types receive `null` while primitive types receive the Java type's default value. The fix shipped in the 4.0.1 line.
 
-Vì vậy, khi đọc code cũ hoặc điều tra hành vi khác nhau giữa môi trường, hãy kiểm tra chính xác phiên bản Spring Shell. Không dựa vào hành vi quan sát được trên 4.0.0 để kết luận cách xử lý của các bản 4.x sau đó.
+Therefore, when reading older code or investigating differing behavior across environments, verify the exact Spring Shell version. Do not rely on behavior observed on 4.0.0 to draw conclusions about later 4.x releases.
 
-### Khi có defaultValue
+### When `defaultValue` Is Declared
 
-Nếu khai báo `defaultValue`, Spring Shell dùng giá trị đó khi người dùng không truyền option:
+If `defaultValue` is declared, Spring Shell uses that value when the user omits the option:
 
 ```java
 @Command(name = "report-list")
 public String list(
         @Option(longName = "status", defaultValue = "active") String status) {
-    return "Lọc báo cáo theo trạng thái: " + status;
+    return "Filtering reports by status: " + status;
 }
 ```
 
-Khi gọi `report-list`, phương thức nhận `"active"`. Khi gọi `report-list --status=archived`, phương thức nhận `"archived"`.
+When calling `report-list`, the method receives `"active"`. When calling `report-list --status=archived`, the method receives `"archived"`.
 
-Default value thay đổi ý nghĩa của trạng thái vắng mặt: tham số không còn là `null` để biểu thị người dùng bỏ qua. Nếu nghiệp vụ cần phân biệt rõ “không truyền” với “truyền đúng giá trị mặc định”, hãy cân nhắc không khai báo default ở tham số đó và xử lý trường hợp `null` trong command. Giá trị mặc định là chính sách của command, không phải bằng chứng rằng người dùng đã nhập option.
+A default value changes the meaning of an absent option: the parameter is no longer `null` to indicate omission. If business logic must clearly distinguish “not passed” from “explicitly passed the default value”, consider omitting the default on that parameter and handling `null` inside the command. A default value is a command policy, not proof that the user entered the option.
 
-## Xử lý whitespace và chuẩn hóa chuỗi
+## Handling Whitespace and String Normalization
 
-`String.isBlank()` kiểm tra xem chuỗi rỗng hoặc chỉ chứa ký tự trắng hay không. Phương thức này phù hợp khi quy tắc nghiệp vụ yêu cầu có ít nhất một ký tự nội dung.
+`String.isBlank()` checks whether a string is empty or contains only whitespace characters. This method is suitable when business rules require at least one content character.
 
 ```java
 String value = "   ";
 
 if (value == null) {
-    // Người dùng không truyền option.
+    // User did not pass the option.
 } else if (value.isEmpty()) {
-    // Người dùng truyền chuỗi rỗng.
+    // User passed an empty string.
 } else if (value.isBlank()) {
-    // Người dùng truyền ký tự trắng, nhưng không có nội dung.
+    // User passed whitespace characters, with no content.
 } else {
-    // Có nội dung thực sự.
+    // Has actual content.
 }
 ```
 
-Nếu nghiệp vụ xem chuỗi rỗng và chuỗi trắng là tương đương, có thể chuẩn hóa bằng `strip()` sau khi đã xử lý `null`:
+If business logic treats empty strings and whitespace-only strings identically, you can normalize with `strip()` after handling `null`:
 
 ```java
 String normalized = value == null ? null : value.strip();
 
 if (normalized == null || normalized.isEmpty()) {
-    // Không có nội dung để tìm kiếm.
+    // No content to search for.
 } else {
-    // Dùng normalized cho truy vấn.
+    // Use normalized value for the query.
 }
 ```
 
-`strip()` loại bỏ khoảng trắng ở đầu và cuối chuỗi theo quy tắc `Character.isWhitespace`. Nó không xóa khoảng trắng nằm giữa các từ. Ví dụ `"  Lan Nguyen  "` trở thành `"Lan Nguyen"`.
+`strip()` removes leading and trailing whitespace according to `Character.isWhitespace` rules. It does not remove spaces between words. For example, `"  Lan Nguyen  "` becomes `"Lan Nguyen"`.
 
-Không nên tự động trim mọi đầu vào. Với một số dữ liệu, khoảng trắng có ý nghĩa hoặc cần được giữ nguyên, chẳng hạn nội dung ghi chú, chuỗi mật khẩu hoặc dữ liệu định dạng. Hãy quy định rõ chính sách chuẩn hóa cho từng tham số.
+Do not automatically trim every input. For some data, whitespace is meaningful or must be preserved verbatim, such as note contents, password strings, or formatted text. Define a clear normalization policy for each parameter.
 
-Lưu ý rằng `isBlank()` và `strip()` dựa trên định nghĩa whitespace của Java (`Character.isWhitespace`). Một số ký tự khoảng trắng Unicode đặc biệt, ví dụ non-breaking space, có thể cần quy tắc chuẩn hóa riêng nếu ứng dụng nhận dữ liệu copy từ tài liệu hoặc trình duyệt.
+Note that `isBlank()` and `strip()` rely on Java's whitespace definition (`Character.isWhitespace`). Special Unicode whitespace characters, such as non-breaking spaces, may require custom normalization rules if the application receives text copied from documents or browsers.
 
-## Chọn validation phù hợp
+## Choosing the Right Validation
 
-Spring Shell tích hợp Bean Validation và thực hiện kiểm tra tham số trước khi gọi command. Chọn constraint theo đúng chính sách về việc option có được phép vắng mặt, rỗng hay chỉ chứa khoảng trắng hay không.
+Spring Shell integrates Bean Validation and performs parameter checks before invoking the command. Choose constraints matching your policy on whether an option may be absent, empty, or whitespace-only.
 
-| Constraint | `null` | `""` | `"   "` | Khi nào dùng |
+| Constraint | `null` | `""` | `"   "` | When to Use |
 |---|---:|---:|---:|---|
-| `@NotNull` | Không hợp lệ | Hợp lệ | Hợp lệ | Bắt buộc có đối tượng String, nhưng không quan tâm nội dung |
-| `@NotEmpty` | Không hợp lệ | Không hợp lệ | Hợp lệ | Không chấp nhận null hoặc độ dài bằng 0 |
-| `@NotBlank` | Không hợp lệ | Không hợp lệ | Không hợp lệ | Cần ít nhất một ký tự không phải whitespace |
-| `@Size(min = 1)` | Hợp lệ | Không hợp lệ | Hợp lệ | Cho phép null nhưng không cho chuỗi độ dài 0 |
+| `@NotNull` | Invalid | Valid | Valid | Requires a String object, regardless of content |
+| `@NotEmpty` | Invalid | Invalid | Valid | Disallows null or length 0 |
+| `@NotBlank` | Invalid | Invalid | Invalid | Requires at least one non-whitespace character |
+| `@Size(min = 1)` | Valid | Invalid | Valid | Allows null but forbids length-0 strings |
 
-### Option bắt buộc và không được rỗng/trắng
+### Option Required and Must Not Be Empty or Blank
 
-Khi option bắt buộc, kết hợp `required = true` để yêu cầu người dùng cung cấp option và `@NotBlank` để kiểm tra nội dung:
+When an option is required, combine `required = true` to require the user to supply the option and `@NotBlank` to validate its content:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -185,149 +185,149 @@ import org.springframework.shell.core.command.annotation.Option;
 @Command(name = "user-create")
 public String create(
         @Option(longName = "name", required = true)
-        @NotBlank(message = "Tên người dùng không được để trống hoặc chỉ chứa khoảng trắng")
+        @NotBlank(message = "User name must not be empty or whitespace-only")
         String name) {
-    return "Đã tạo người dùng: " + name;
+    return "Created user: " + name;
 }
 ```
 
-Hai lớp kiểm tra có vai trò khác nhau:
+The two validation layers serve distinct roles:
 
-- `required = true` yêu cầu option `--name` phải xuất hiện.
-- `@NotBlank` từ chối `null`, `""` và chuỗi chỉ có whitespace trước khi command thực thi.
+- `required = true` requires the `--name` option to appear.
+- `@NotBlank` rejects `null`, `""`, and whitespace-only strings before the command executes.
 
-### Option không bắt buộc nhưng nếu xuất hiện phải có nội dung
+### Optional Option That Must Have Content When Present
 
-Không nên đặt `@NotBlank` trực tiếp lên một option optional nếu việc bỏ qua là hợp lệ. `@NotBlank` cũng từ chối `null`, vì vậy trường hợp người dùng không truyền option sẽ không qua validation.
+Do not place `@NotBlank` directly on an optional option if omitting it is valid. `@NotBlank` also rejects `null`, so omitting the option would fail validation.
 
-Thay vào đó, kiểm tra điều kiện trong command hoặc dùng constraint tùy chỉnh có ngữ nghĩa phù hợp:
+Instead, check the condition inside the command or use a custom constraint with matching semantics:
 
 ```java
 @Command(name = "customer-search")
 public String search(
-        @Option(longName = "email", description = "Email dùng để lọc kết quả") String email) {
+        @Option(longName = "email", description = "Email used to filter results") String email) {
 
     if (email == null) {
-        return "Tìm khách hàng mà không áp dụng bộ lọc email.";
+        return "Searching customers without an email filter.";
     }
     if (email.isBlank()) {
-        throw new IllegalArgumentException("Email không được rỗng hoặc chỉ chứa khoảng trắng.");
+        throw new IllegalArgumentException("Email must not be empty or whitespace-only.");
     }
 
-    return "Tìm khách hàng theo email: " + email;
+    return "Searching customers by email: " + email;
 }
 ```
 
-Trong ví dụ này, không truyền `--email` là hợp lệ; truyền `--email=""` hoặc `--email="   "` là không hợp lệ. Nếu muốn chuỗi rỗng có nghĩa là xóa bộ lọc hoặc xóa dữ liệu, hãy xử lý riêng bằng `isEmpty()` trước `isBlank()`.
+In this example, omitting `--email` is valid; passing `--email=""` or `--email="   "` is invalid. If an empty string should mean clearing a filter or deleting data, handle it separately with `isEmpty()` before `isBlank()`.
 
-### Phân biệt @NotEmpty và @NotBlank
+### Distinguishing `@NotEmpty` and `@NotBlank`
 
-Hai constraint này thường bị nhầm:
+These two constraints are frequently confused:
 
-- `@NotEmpty` chỉ yêu cầu giá trị khác `null` và có độ dài lớn hơn 0. Chuỗi `"   "` vẫn hợp lệ.
-- `@NotBlank` yêu cầu có ít nhất một ký tự không phải whitespace. Chuỗi rỗng và chuỗi chỉ có khoảng trắng đều không hợp lệ.
+- `@NotEmpty` only requires the value to be non-`null` and have length greater than 0. The string `"   "` is still valid.
+- `@NotBlank` requires at least one non-whitespace character. Both empty strings and whitespace-only strings are invalid.
 
-Ví dụ, mã định danh `"   "` không nên được chấp nhận chỉ vì độ dài lớn hơn 0. Với trường hợp này, `@NotBlank` thể hiện đúng quy tắc hơn.
+For instance, an identifier `"   "` should not be accepted just because its length is greater than 0. In this case, `@NotBlank` captures the rule accurately.
 
-## Mô hình xử lý ba trạng thái trong nghiệp vụ
+## Three-State Handling Pattern in Business Logic
 
-Một command cập nhật hồ sơ có thể dùng ba trạng thái để biểu diễn thao tác rõ ràng:
+A profile update command can use three states to express operations clearly:
 
 ```java
 @Command(name = "profile-update")
 public String update(
-        @Option(longName = "nickname", description = "Biệt danh mới; chuỗi rỗng để xóa")
+        @Option(longName = "nickname", description = "New nickname; empty string to clear")
         String nickname) {
 
     if (nickname == null) {
-        return "Giữ nguyên biệt danh hiện tại.";
+        return "Keeping current nickname.";
     }
     if (nickname.isEmpty()) {
         profileService.clearNickname();
-        return "Đã xóa biệt danh.";
+        return "Nickname cleared.";
     }
     if (nickname.isBlank()) {
-        throw new IllegalArgumentException("Biệt danh không được chỉ chứa khoảng trắng.");
+        throw new IllegalArgumentException("Nickname must not contain only whitespace.");
     }
 
     profileService.updateNickname(nickname.strip());
-    return "Đã cập nhật biệt danh.";
+    return "Nickname updated.";
 }
 ```
 
-`profileService` là service nghiệp vụ do ứng dụng định nghĩa. Cách ánh xạ trạng thái trong ví dụ:
+`profileService` is a business service defined by the application. State mapping in this example:
 
-| Lệnh | Giá trị tham số | Hành động |
+| Command | Parameter Value | Action |
 |---|---|---|
-| `profile-update` | `null` | Giữ nguyên biệt danh |
-| `profile-update --nickname=""` | `""` | Xóa biệt danh |
-| `profile-update --nickname="   "` | Chuỗi trắng | Từ chối dữ liệu |
-| `profile-update --nickname="Lan"` | `"Lan"` | Cập nhật biệt danh |
+| `profile-update` | `null` | Keep current nickname |
+| `profile-update --nickname=""` | `""` | Clear nickname |
+| `profile-update --nickname="   "` | Blank string | Reject input |
+| `profile-update --nickname="Lan"` | `"Lan"` | Update nickname |
 
-Mô hình này hữu ích cho thao tác cập nhật một phần dữ liệu. Tuy nhiên, nếu API nghiệp vụ không cần phân biệt “giữ nguyên” và “xóa”, có thể chọn quy tắc đơn giản hơn, chẳng hạn coi cả `null` và chuỗi trắng là không có bộ lọc.
+This pattern works well for partial updates. However, if the business API does not need to distinguish “keep unchanged” from “clear”, you can choose a simpler rule, such as treating both `null` and blank strings as having no filter.
 
-## Kiểm thử các trường hợp đầu vào
+## Testing Input Cases
 
-Nên kiểm thử parser và command bằng các đầu vào đại diện cho từng trạng thái:
+Test the parser and command with inputs representing each state:
 
-| Đầu vào | Giá trị mong đợi trong command | Kết quả cần xác minh |
+| Input | Expected Value in Command | Outcome to Verify |
 |---|---|---|
-| `customer-search` | `null` | Option optional được bỏ qua |
-| `customer-search --email=""` | `""` | Chuỗi rỗng được phân biệt với null |
-| `customer-search --email="   "` | Chuỗi ba dấu cách | Khoảng trắng bên trong dấu nháy được giữ nguyên |
-| `customer-search --email="a@b.test"` | `"a@b.test"` | Giá trị bình thường được truyền đúng |
-| `customer-search --email` | Không gọi command thành công | Parser báo thiếu giá trị cho option String |
-| `user-create` | Không thực thi method | Option required bị thiếu |
-| `user-create --name=""` | Validation thất bại | `@NotBlank` từ chối chuỗi rỗng |
-| `user-create --name="   "` | Validation thất bại | `@NotBlank` từ chối chuỗi trắng |
+| `customer-search` | `null` | Optional option omitted |
+| `customer-search --email=""` | `""` | Empty string distinguished from null |
+| `customer-search --email="   "` | Three-space string | Whitespace inside quotes is preserved |
+| `customer-search --email="a@b.test"` | `"a@b.test"` | Normal value passed accurately |
+| `customer-search --email` | Command does not succeed | Parser reports missing value for String option |
+| `user-create` | Method not executed | Required option is missing |
+| `user-create --name=""` | Validation fails | `@NotBlank` rejects empty string |
+| `user-create --name="   "` | Validation fails | `@NotBlank` rejects blank string |
 
-Khi kiểm thử, hãy xác nhận cả giá trị mà method nhận được và phản hồi của shell. Chỉ gọi trực tiếp method Java không kiểm tra được parser có giữ đúng chuỗi rỗng hoặc whitespace đã đặt trong dấu nháy hay không.
+When testing, verify both the value received by the method and the shell's response. Calling the Java method directly does not verify whether the parser preserves empty strings or quoted whitespace.
 
-Các nhóm kiểm thử nên bao gồm:
+Test suites should cover:
 
-1. Option không xuất hiện, có và không có `defaultValue`.
-2. Option xuất hiện với giá trị rỗng được đặt trong dấu nháy.
-3. Option xuất hiện với một hoặc nhiều dấu cách bên trong dấu nháy.
-4. Option có khoảng trắng đầu/cuối và khoảng trắng giữa các từ.
-5. Option thiếu giá trị và option bắt buộc bị bỏ qua.
-6. Validation với `@NotNull`, `@NotEmpty`, `@NotBlank` hoặc logic tùy chỉnh.
-7. Hành vi trên đúng phiên bản Spring Shell được khai báo trong dự án.
+1. Option absent, with and without `defaultValue`.
+2. Option present with a quoted empty value.
+3. Option present with one or more spaces inside quotes.
+4. Option with leading/trailing spaces and spaces between words.
+5. Option missing a value and omitted required option.
+6. Validation with `@NotNull`, `@NotEmpty`, `@NotBlank`, or custom logic.
+7. Behavior on the exact Spring Shell version declared by the project.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| `NullPointerException` khi gọi `isBlank()` | Option optional không xuất hiện và giá trị là `null` | Kiểm tra `null` trước |
-| Option bỏ qua nhưng method nhận `""` | Dự án đang dùng Spring Shell 4.0.0 hoặc có default/logic chuyển đổi riêng | Kiểm tra phiên bản; bản sửa null cho kiểu tham chiếu có từ 4.0.1 |
-| `@NotBlank` làm option optional luôn lỗi khi bỏ qua | Constraint từ chối cả `null` | Bỏ `@NotBlank` hoặc thay bằng kiểm tra có điều kiện khi option có mặt |
-| `@NotEmpty` vẫn chấp nhận dấu cách | Constraint chỉ kiểm tra null và độ dài | Dùng `@NotBlank` hoặc `isBlank()` nếu whitespace không hợp lệ |
-| Dấu cách trong giá trị biến mất hoặc tách thành nhiều token | Giá trị không được đặt trong dấu nháy | Dùng `--option="nhiều từ"` |
-| `--option` báo thiếu giá trị | Option String được khai báo nhưng không có token giá trị | Truyền giá trị, dùng `--option=""` nếu chủ đích là chuỗi rỗng, hoặc bỏ hẳn option nếu muốn biểu thị vắng mặt |
-| Dữ liệu bị thay đổi ngoài ý muốn | Tự động `trim()`/`strip()` mọi tham số | Chỉ chuẩn hóa theo quy tắc của từng trường nghiệp vụ |
+| `NullPointerException` when calling `isBlank()` | Optional option absent and value is `null` | Check `null` first |
+| Option omitted yet method receives `""` | Project uses Spring Shell 4.0.0 or custom default/conversion logic | Check version; reference-type null fix shipped in 4.0.1 |
+| `@NotBlank` causes optional option to fail when omitted | Constraint also rejects `null` | Remove `@NotBlank` or replace with conditional check when option is present |
+| `@NotEmpty` still accepts spaces | Constraint only checks null and length | Use `@NotBlank` or `isBlank()` if whitespace is invalid |
+| Spaces in value disappear or split into tokens | Value was not quoted | Use `--option="multiple words"` |
+| `--option` reports missing value | String option declared without a value token | Supply a value, use `--option=""` if empty string is intended, or omit the option entirely to represent absence |
+| Data unexpectedly altered | Blanket `trim()`/`strip()` applied to every parameter | Normalize only according to each business field's rules |
 
-## Quy trình xử lý đầu vào String
+## String Input Handling Workflow
 
-Khi thiết kế command có option kiểu String, hãy xác định trước ý nghĩa của từng trạng thái rồi triển khai theo thứ tự:
+When designing a command with String options, define the meaning of each state up front and implement in order:
 
-1. Quyết định option là bắt buộc hay optional.
-2. Nếu optional, quyết định trường hợp vắng mặt có nghĩa là bỏ qua, dùng mặc định hay giữ nguyên dữ liệu.
-3. Quyết định chuỗi rỗng có hợp lệ hay mang ý nghĩa xóa dữ liệu.
-4. Quyết định chuỗi chỉ chứa whitespace có hợp lệ hay cần từ chối.
-5. Dùng `required`, `defaultValue` và Bean Validation đúng với chính sách đó.
-6. Kiểm tra `null` trước khi gọi phương thức trên String.
-7. Chỉ chuẩn hóa khoảng trắng khi nghiệp vụ cho phép.
-8. Viết kiểm thử tích hợp cho absent, empty, blank và valid text.
+1. Decide whether the option is required or optional.
+2. If optional, decide whether absence means skip, use default, or keep existing data.
+3. Decide whether an empty string is valid or means clearing data.
+4. Decide whether whitespace-only strings are valid or must be rejected.
+5. Use `required`, `defaultValue`, and Bean Validation matching that policy.
+6. Check `null` before calling methods on String.
+7. Normalize whitespace only when business rules permit.
+8. Write integration tests for absent, empty, blank, and valid text.
 
-Khi tách rõ các trạng thái này, command có thể xử lý đúng ý định người dùng, đồng thời tránh việc dữ liệu rỗng vô tình ghi đè thông tin hiện có hoặc dữ liệu chỉ có dấu cách lọt qua validation.
+By clearly separating these states, commands handle user intent accurately while preventing empty inputs from accidentally overwriting existing data or whitespace-only inputs from slipping past validation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): quy tắc tách từ, quote, escape và giá trị option.
-- [Spring Shell 4.0.4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): thuộc tính `required` và `defaultValue`.
-- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): Bean Validation trên tham số command và validation trước khi thực thi.
-- [Spring Shell 3.4.1 — Optional Value](https://docs.spring.io/spring-shell/reference/options/optional.html): khai báo option optional và mandatory trong các mô hình 3.x.
-- [Spring Shell 3.4.1 — Default Value](https://docs.spring.io/spring-shell/reference/options/default.html): hành vi khi option không được truyền và có default value.
-- [Spring Shell issue #1273](https://github.com/spring-projects/spring-shell/issues/1273): hồi quy ở 4.0.0 khi option String vắng mặt nhận chuỗi rỗng thay vì null.
-- [Spring Shell commit 6ad1448](https://github.com/spring-projects/spring-shell/commit/6ad1448a44629cc35b4e3e95c6c3a9e3b20010fc): sửa hành vi mặc định của option không có default value cho kiểu tham chiếu.
-- [Jakarta Validation 3.1 — @NotBlank](https://jakarta.ee/specifications/bean-validation/3.1/apidocs/jakarta/validation/constraints/NotBlank.html): constraint yêu cầu giá trị khác null và có ít nhất một ký tự không phải whitespace.
-- [Jakarta Validation 3.1 — @NotEmpty](https://jakarta.ee/specifications/bean-validation/3.1/apidocs/jakarta/validation/constraints/NotEmpty.html): constraint từ chối null và giá trị rỗng.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): word splitting, quoting, escaping, and option values.
+- [Spring Shell 4.0.4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): `required` and `defaultValue` attributes.
+- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): Bean Validation on command parameters and pre-execution validation.
+- [Spring Shell 3.4.1 — Optional Value](https://docs.spring.io/spring-shell/reference/options/optional.html): declaring optional and mandatory options in 3.x models.
+- [Spring Shell 3.4.1 — Default Value](https://docs.spring.io/spring-shell/reference/options/default.html): behavior when an option is omitted and has a default value.
+- [Spring Shell issue #1273](https://github.com/spring-projects/spring-shell/issues/1273): regression in 4.0.0 where absent String options received an empty string instead of null.
+- [Spring Shell commit 6ad1448](https://github.com/spring-projects/spring-shell/commit/6ad1448a44629cc35b4e3e95c6c3a9e3b20010fc): fix for default behavior of options without default value for reference types.
+- [Jakarta Validation 3.1 — @NotBlank](https://jakarta.ee/specifications/bean-validation/3.1/apidocs/jakarta/validation/constraints/NotBlank.html): constraint requiring a non-null value with at least one non-whitespace character.
+- [Jakarta Validation 3.1 — @NotEmpty](https://jakarta.ee/specifications/bean-validation/3.1/apidocs/jakarta/validation/constraints/NotEmpty.html): constraint rejecting null and empty values.

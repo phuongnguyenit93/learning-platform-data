@@ -1,26 +1,26 @@
-# Giới hạn của cơ chế tự cập nhật tham chiếu theo máy chủ
+# Limitations of Server-Side Automatic Reference Updates
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java làm việc với directory qua **LdapTemplate** hoặc **Spring Data LDAP repository**, ánh xạ các entry phân cấp sang object Java theo **DN**, **objectClass** và schema. Khi đổi tên hoặc chuyển một entry sang OU khác, **DN của entry thay đổi**. Nếu entry đó được các nhóm, người quản lý, ứng dụng hoặc hệ thống khác tham chiếu bằng DN cũ, các tham chiếu ấy sẽ ra sao?
+In **SPRING_DATA_LDAP**, a Java application interacts with a directory via **LdapTemplate** or **Spring Data LDAP repositories**, mapping hierarchical entries to Java objects based on **DN**, **objectClass**, and schema. When renaming an entry or moving it to another OU, **the entry's DN changes**. If that entry is referenced by groups, managers, applications, or external systems using the old DN, what happens to those references?
 
-Một số LDAP server cung cấp **referential integrity**: khi một entry bị rename, move hoặc delete, server có thể tự cập nhật/xóa một số thuộc tính tham chiếu đến DN cũ. Nhưng **khả năng tự cập nhật phụ thuộc sản phẩm, loại thuộc tính, cấu hình plugin/overlay, naming context, ACL, replication và thời điểm quan sát**. LDAP protocol không bảo đảm rằng *mọi chuỗi có dạng DN trong mọi hệ thống* được tự động sửa.
+Some LDAP servers provide **referential integrity**: when an entry is renamed, moved, or deleted, the server can automatically update or delete certain attributes referencing the old DN. However, **this automatic update capability depends on the product, attribute type, plugin/overlay configuration, naming context, ACLs, replication, and timing of observation**. The LDAP protocol does not guarantee that *every DN-like string across every system* will be updated automatically.
 
-Bài thuộc chương **Đổi tên và di chuyển**, trực tiếp giải thích **giới hạn của cơ chế tự cập nhật tham chiếu theo máy chủ** và cách ứng dụng Spring Data LDAP xác minh, đối soát hoặc tự sửa những tham chiếu ngoài phạm vi tự động.
+This lesson belongs to the **Rename and Move** chapter and directly explains **the limitations of server-side automatic reference updates**, along with how a Spring Data LDAP application verifies, reconciles, or manually repairs references outside automatic coverage.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Modify DN (rename/move)** với **Modify attribute** và việc sửa các *reference attributes*.
-- Giải thích vì sao đổi DN không mặc định cập nhật **member**, **uniqueMember**, **manager**, **seeAlso**, **owner**, các trường tùy chỉnh hay khóa ngoại ở hệ thống khác.
-- Đánh giá sự khác nhau giữa **OpenLDAP refint overlay**, **Red Hat/389 Directory Server Referential Integrity plugin** và **AD DS linked attributes**.
-- Xác định giới hạn của **naming context**, phạm vi tìm tham chiếu, thuộc tính có **DN syntax**, độ trễ cập nhật/replication và nhóm có giá trị bắt buộc.
-- Dùng **LdapTemplate.rename(Name, Name)** với DN tương đối; đọc lại entry và kiểm tra group membership sau khi move.
-- Biết khi nào cần **đối soát bằng ứng dụng**, không tự sửa hai lần một tham chiếu server đã tự cập nhật.
-- Thiết kế kế hoạch migration/reconciliation có idempotency, audit, ACL và kiểm thử tích hợp trên đúng directory đích.
+- Distinguish **Modify DN (rename/move)** from **Modify attribute** and from updating *reference attributes*.
+- Explain why changing a DN does not automatically update **member**, **uniqueMember**, **manager**, **seeAlso**, **owner**, custom fields, or foreign keys in other systems.
+- Compare **OpenLDAP refint overlay**, **Red Hat/389 Directory Server Referential Integrity plugin**, and **AD DS linked attributes**.
+- Identify limits around **naming contexts**, reference search scope, **DN syntax** attributes, update/replication lag, and groups with mandatory values.
+- Use **LdapTemplate.rename(Name, Name)** with relative DNs; re-read the entry and inspect group memberships after a move.
+- Know when **application-side reconciliation** is needed, avoiding modifying a reference twice when the server already updated it.
+- Design a migration/reconciliation plan with idempotency, auditing, ACLs, and integration tests on the actual target directory.
 
-## 1. Tình huống: chuyển người dùng nhưng nhóm vẫn tham chiếu DN cũ
+## 1. Scenario: Moving a User While the Group Still References the Old DN
 
-Directory ví dụ:
+Example directory:
 
 ~~~text
 dc=example,dc=org
@@ -32,7 +32,7 @@ dc=example,dc=org
     └── cn=backend
 ~~~
 
-Trước khi chuyển An:
+Before moving An:
 
 ~~~ldif
 dn: uid=an,ou=employees,ou=people,dc=example,dc=org
@@ -52,148 +52,148 @@ cn: backend
 member: uid=an,ou=employees,ou=people,dc=example,dc=org
 ~~~
 
-Một thao tác **Modify DN** chuyển An sang:
+A **Modify DN** operation moves An to:
 
 ~~~text
 uid=an,ou=alumni,ou=people,dc=example,dc=org
 ~~~
 
-**Hai trạng thái cần kiểm tra riêng biệt:**
+**Two separate states must be verified:**
 
-1. Entry An ở DN mới và không còn ở DN cũ — kết quả của thao tác rename/move.
-2. Thuộc tính **member** của nhóm backend chứa DN mới thay vì DN cũ — kết quả của cơ chế duy trì tham chiếu, **nếu server hỗ trợ và được cấu hình phù hợp**.
+1. An's entry exists at the new DN and no longer exists at the old DN — the outcome of the rename/move operation.
+2. The **member** attribute of group `backend` contains the new DN instead of the old DN — the outcome of a reference maintenance mechanism, **if supported and properly configured on the server**.
 
-Một server không có cơ chế tự cập nhật có thể cho phép rename thành công nhưng giữ nguyên:
+A server without automatic updates may allow the rename to succeed while keeping:
 
 ~~~ldif
 member: uid=an,ou=employees,ou=people,dc=example,dc=org
 ~~~
 
-Lúc đó nhóm chứa **dangling reference**: một giá trị DN trỏ tới entry đã đổi tên hoặc không còn ở vị trí cũ.
+In that case the group contains a **dangling reference**: a DN value pointing to an entry that was renamed or moved away from its old location.
 
 ~~~mermaid
 flowchart TD
-    A["LDAP Modify DN: oldDn → newDn"] --> B["Entry chuyển tới newDn"]
-    B --> C{"Server có duy trì đúng loại tham chiếu?"}
-    C -->|Có và trong phạm vi| D["Sửa member/thuộc tính được cấu hình"]
-    C -->|Không hoặc ngoài phạm vi| E["DN cũ có thể còn trong nơi tham chiếu"]
-    D --> F["Ứng dụng kiểm tra lại"]
+    A["LDAP Modify DN: oldDn → newDn"] --> B["Entry moves to newDn"]
+    B --> C{"Does server maintain this reference type?"}
+    C -->|Yes and in scope| D["Update configured member/attributes"]
+    C -->|No or out of scope| E["Old DN may remain in referencing places"]
+    D --> F["Application re-verifies"]
     E --> F
-    F --> G{"Actual state đúng mong đợi?"}
-    G -->|Có| H["Hoàn tất và làm mới cache"]
-    G -->|Không| I["Đối soát / sửa có điều kiện / cảnh báo"]
+    F --> G{"Actual state as expected?"}
+    G -->|Yes| H["Complete and refresh cache"]
+    G -->|No| I["Reconcile / conditional repair / alert"]
 ~~~
 
-**Kết luận quan trọng:** “LDAP rename trả success” xác nhận một operation theo giao thức đã được server chấp nhận; **không phải bằng chứng mọi danh sách thành viên, mọi tham chiếu hoặc cache ứng dụng đã đồng bộ**.
+**Key takeaway:** "LDAP rename returned success" confirms a protocol operation was accepted by the server; **it is not proof that all membership lists, references, or application caches are synchronized**.
 
-## 2. Ba khái niệm khác nhau: vị trí, tham chiếu và định danh người dùng
+## 2. Three Distinct Concepts: Location, Reference, and User Identity
 
-| Khái niệm | Ví dụ | Bản chất | Ảnh hưởng sau rename/move |
+| Concept | Example | Nature | Impact after rename/move |
 | --- | --- | --- | --- |
-| **DN của entry** | uid=an,ou=employees,ou=people,dc=example,dc=org | Tên phân biệt trong cây LDAP | **Thay đổi** theo vị trí/RDN mới |
-| **RDN** | uid=an | Tên của entry trong phạm vi parent | Có thể giữ nguyên khi chuyển OU, hoặc thay khi rename |
-| **Thuộc tính tham chiếu DN** | member: uid=an,... | Giá trị trong entry **khác** trỏ tới một DN | Chỉ được sửa tự động khi có hỗ trợ/chính sách |
-| **Tên đăng nhập** | uid: an | Thuộc tính nghiệp vụ/xác thực | Không nhất thiết thay khi move; không phải DN |
-| **ID server-managed** | entryUUID / objectGUID | Định danh do server quản lý, tùy sản phẩm | Có thể giữ nguyên qua rename trong cùng directory, phải kiểm chứng |
-| **Dữ liệu tham chiếu ngoài LDAP** | SQL user.ldap_dn, Redis key, message | Bản sao/khóa của ứng dụng khác | LDAP server **không thể tự sửa** |
+| **Entry DN** | uid=an,ou=employees,ou=people,dc=example,dc=org | Distinguished name in the LDAP tree | **Changes** per new location/RDN |
+| **RDN** | uid=an | Entry name within its parent scope | May stay the same on OU move, or change on rename |
+| **DN reference attribute** | member: uid=an,... | Value inside **another** entry pointing to a DN | Only auto-updated when supported/configured |
+| **Login name** | uid: an | Business/authentication attribute | Does not necessarily change on move; not a DN |
+| **Server-managed ID** | entryUUID / objectGUID | Server-managed identifier, product-dependent | May stay constant across in-directory renames; must verify |
+| **External reference data** | SQL user.ldap_dn, Redis key, message | Copy/key in another application | LDAP server **cannot fix it automatically** |
 
-### 2.1. RDN và DN không phải login name
+### 2.1. RDN and DN Are Not Login Names
 
-Một entry có thể có DN **cn=An Tran,ou=people,...** nhưng vẫn chứa **uid: an** hoặc **userPrincipalName: an@corp.example.org**. Trong Active Directory, **sAMAccountName**, **userPrincipalName** và **distinguishedName** là những dữ liệu khác nhau.
+An entry can have DN **cn=An Tran,ou=people,...** while holding **uid: an** or **userPrincipalName: an@corp.example.org**. In Active Directory, **sAMAccountName**, **userPrincipalName**, and **distinguishedName** are distinct pieces of data.
 
-Nếu user chuyển OU mà giữ nguyên uid, login theo uid có thể tiếp tục hoạt động **nếu search base/authentication policy còn cho phép**, trong khi cache chứa DN cũ có thể hỏng. Không suy rằng “move user” đồng nghĩa “đổi username” hoặc “đổi mọi reference”.
+If a user moves OUs while keeping their `uid`, logging in by `uid` may continue working **if the search base/authentication policy still covers it**, whereas caches storing the old DN may break. Do not infer that "move user" means "change username" or "update every reference."
 
-### 2.2. Không phải mọi chuỗi giống DN đều là thuộc tính DN
+### 2.2. Not Every DN-Like String Is a DN Attribute
 
-Một thuộc tính chuẩn như **member** của **groupOfNames** thường có cú pháp DN. Một thuộc tính tùy chỉnh **legacyMemberText** lại có thể là **Directory String** chứa các ký tự trông giống DN. Server không nhất thiết hiểu nó là tham chiếu, dù giá trị nhìn bằng mắt giống **uid=an,...**.
+A standard attribute like **member** on **groupOfNames** normally has DN syntax. A custom attribute **legacyMemberText** might be a **Directory String** containing characters that look like a DN. The server does not necessarily treat it as a reference even if visually it resembles **uid=an,...**.
 
-Tương tự, **memberUid** ở một số schema nhóm kiểu **posixGroup** lưu username (thường là chuỗi), **không phải full DN**. Chuyển user sang OU khác không tự có nghĩa thay memberUid; đổi uid lại là vấn đề khác. Cơ chế refint dựa trên DN không thể sửa mọi dữ liệu không có DN syntax.
+Similarly, **memberUid** in some **posixGroup** schemas stores usernames (typically plain strings), **not full DNs**. Moving a user to another OU does not mean `memberUid` changes; changing `uid` is a separate matter. A DN-based refint mechanism cannot fix arbitrary non-DN-syntax data.
 
-## 3. LDAP Modify DN không quy định tự sửa mọi tham chiếu
+## 3. LDAP Modify DN Does Not Mandate Auto-Fixing All References
 
-**RFC 4511** định nghĩa **Modify DN operation** để đổi RDN hoặc chuyển entry tới vị trí mới, khi server và naming context cho phép. Request có **entry**, **newRDN**, **deleteOldRDN** và **newSuperior** (khi dùng chuyển parent). Đây **không phải** LDAP Modify request cho mọi entry liên quan.
+**RFC 4511** defines the **Modify DN operation** to rename an RDN or move an entry to a new location when permitted by the server and naming context. The request contains **entry**, **newRDN**, **deleteOldRDN**, and **newSuperior** (when changing parent). It is **not** an LDAP Modify request across all related entries.
 
-Một thao tác rename có thể thay:
+A rename operation may change:
 
 ~~~text
 Old: cn=An Tran,ou=employees,dc=example,dc=org
 New: cn=An Nguyen,ou=employees,dc=example,dc=org
 ~~~
 
-Một thao tác move có thể thay:
+A move operation may change:
 
 ~~~text
 Old: uid=an,ou=employees,dc=example,dc=org
 New: uid=an,ou=alumni,dc=example,dc=org
 ~~~
 
-Những vấn đề vẫn riêng biệt:
+Separate questions remain:
 
-- Có cập nhật **member**, **uniqueMember**, **manager**, **owner**, **seeAlso** không?
-- Có xử lý các entry **con** khi đổi tên OU cha theo cách ứng dụng mong đợi không?
-- Có cập nhật DN trong group ở **backend khác**, trên **server khác**, một **domain/naming context khác** không?
-- Có sửa **LDAP URL**, custom string, các điều kiện nhóm động hoặc DN lưu trong database ứng dụng không?
-- Có cập nhật ngay trước response hay qua hàng đợi/post-operation plugin, khiến client tạm thấy giá trị cũ không?
+- Does it update **member**, **uniqueMember**, **manager**, **owner**, **seeAlso**?
+- Does it handle **child** entries when renaming a parent OU the way the application expects?
+- Does it update DNs in groups located in **another backend**, on **another server**, or in **another domain/naming context**?
+- Does it fix **LDAP URLs**, custom strings, dynamic group conditions, or DNs stored in application databases?
+- Does it update immediately before the response or via a queue/post-operation plugin, causing clients to temporarily observe stale values?
 
-**RFC về Modify DN không áp đặt câu trả lời “có” cho tất cả các câu hỏi ấy.** Đây là chức năng ở tầng directory implementation và cấu hình vận hành.
+**The RFC for Modify DN does not mandate "yes" to any of those questions.** Those are directory implementation and operational configuration features.
 
-### 3.1. Đổi DN của entry và sửa reference có thể khác thời điểm
+### 3.1. Entry DN Change and Reference Updates Can Happen at Different Times
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring service
     participant Server as LDAP server
     participant Plugin as Referential integrity
-    participant Reader as Client khác
+    participant Reader as Another client
     App->>Server: Modify DN old → new
-    Server->>Server: Thay vị trí/tên entry
+    Server->>Server: Change entry location/name
     Server-->>App: success
-    opt Server dùng cập nhật tham chiếu sau operation
-        Plugin->>Server: Tìm và sửa reference attrs
-        Reader->>Server: Đọc member lúc update chưa hoàn tất
-        Server-->>Reader: Có thể thấy DN cũ
+    opt Server uses post-operation reference updates
+        Plugin->>Server: Find and update reference attrs
+        Reader->>Server: Read member before updates finish
+        Server-->>Reader: May observe old DN
     end
-    App->>Server: Kiểm tra member sau rename
+    App->>Server: Inspect member after rename
     Server-->>App: Actual member values
 ~~~
 
-Sơ đồ diễn tả **một khả năng triển khai có cập nhật sau operation**, không khẳng định mọi server trả response trước khi sửa reference. Một số sản phẩm/cấu hình cập nhật đồng bộ, sản phẩm khác cho phép trì hoãn; replication còn có thể tạo độ trễ giữa các node. **Thời điểm chính xác phải kiểm tra theo server đích.**
+This diagram shows **one possible implementation using post-operation updates**; it does not assert every server replies before fixing references. Some products/configs update synchronously, while others allow delays; replication can also introduce lag across nodes. **Exact timing must be verified on the target server.**
 
-## 4. Referential integrity theo từng directory server
+## 4. Referential Integrity Across Directory Servers
 
-| Directory | Cơ chế có liên quan | Giới hạn cần xác minh |
+| Directory | Relevant mechanism | Limits to verify |
 | --- | --- | --- |
-| **OpenLDAP slapd** | **slapo-refint overlay** nếu được bật và cấu hình | Chỉ theo dõi những DN-valued attributes và backend/phạm vi được cấu hình; không tự bảo vệ dữ liệu ngoài LDAP |
-| **Red Hat / 389 Directory Server** | **Referential Integrity plugin** | Có thể tắt; thuộc tính, scope, thời gian update và replication phụ thuộc cấu hình |
-| **Active Directory Domain Services (AD DS)** | **linked attributes** và cơ chế duy trì liên kết đối tượng, ví dụ **member** | Chỉ những mối liên kết được mô hình AD hỗ trợ; không bao phủ mọi custom string, app DB hoặc LDAP bên ngoài |
-| **LDAP directory khác** | Chính sách riêng hoặc không có refint | Kiểm tra tài liệu sản phẩm và integration test; không suy từ thao tác Modify DN |
+| **OpenLDAP slapd** | **slapo-refint overlay** if enabled and configured | Watches only configured DN-valued attributes and backends/scopes; does not protect non-LDAP data |
+| **Red Hat / 389 Directory Server** | **Referential Integrity plugin** | May be disabled; attributes, scope, update timing, and replication depend on config |
+| **Active Directory Domain Services (AD DS)** | **linked attributes** and object link maintenance, e.g., **member** | Covers only links supported by the AD model; does not cover custom strings, app DBs, or external LDAPs |
+| **Other LDAP directories** | Vendor-specific policy or no refint | Check product docs and integration tests; do not infer from Modify DN |
 
-Không lấy hành vi thành công trên server test này để kết luận server production khác sẽ tự cập nhật y hệt. Ngay **cùng một sản phẩm**, bật/tắt overlay, cấu hình attribute list hoặc mô hình replication khác nhau đã có thể làm kết quả thay đổi.
+Never take successful behavior on one test server as proof that another production server updates identically. Even within **the same product**, toggling an overlay, changing the attribute list, or using a different replication topology can change the outcome.
 
-## 5. OpenLDAP: slapo-refint không tự bật trong mọi hệ thống
+## 5. OpenLDAP: slapo-refint Is Not Automatically Enabled Everywhere
 
-OpenLDAP cung cấp **Referential Integrity Overlay** để quản lý những attribute chứa DN được chỉ định. Khi một entry bị **modrdn/rename** hoặc **delete**, overlay có thể tìm các reference đến DN đó và cập nhật hoặc xóa giá trị tương ứng.
+OpenLDAP provides the **Referential Integrity Overlay** to manage designated DN-containing attributes. When an entry undergoes **modrdn/rename** or **delete**, the overlay can search for references to that DN and update or remove the corresponding values.
 
-Một cấu hình theo cú pháp **slapd.conf** để *minh họa ý nghĩa*, không phải lệnh áp thẳng lên production:
+An illustrative configuration using **slapd.conf** syntax (to *demonstrate the concept*, not a command to paste into production):
 
 ~~~text
-# Ví dụ cấu hình server-side; không nằm trong application.yml.
+# Server-side config example; does not go in application.yml.
 overlay refint
 refint_attributes member manager owner seeAlso
 refint_nothing "cn=refint-placeholder,ou=system,dc=example,dc=org"
 ~~~
 
-**Lưu ý quan trọng về cấu hình:**
+**Important configuration notes:**
 
-1. **refint_attributes** liệt kê *đích danh* các thuộc tính mà overlay xử lý; không bao trùm mọi attribute một cách tự động. Những attribute này phải có **distinguishedName syntax** phù hợp.
-2. **member** của groupOfNames có thể khớp một người dùng sắp được chuyển, nhưng **legacyMemberText** kiểu chuỗi không được sửa chỉ vì chứa văn bản giống DN. **uniqueMember** của groupOfUniqueNames dùng cú pháp **Name And Optional UID**, không đồng nhất với cú pháp **distinguishedName** thuần: đừng đưa nó vào refint_attributes của OpenLDAP nếu chưa kiểm tra hỗ trợ và yêu cầu cú pháp ở phiên bản cụ thể.
-3. **refint_nothing** có thể cung cấp DN thay thế khi xóa reference cuối cùng sẽ làm vi phạm schema, chẳng hạn **groupOfNames yêu cầu ít nhất một member**. Đây là **placeholder có hậu quả nghiệp vụ/bảo mật**, không nên sử dụng một principal đang có quyền hoặc DN tùy ý mà không được phê duyệt.
-4. Ví dụ chỉ dành để đọc hiểu. Với OpenLDAP sử dụng **cn=config** và backend thực tế, quản trị viên phải cấu hình overlay đúng vị trí, quyền và chính sách replication.
-5. Các thay đổi do overlay phát sinh có đặc thù replication: theo tài liệu **slapo-refint(5)**, thay đổi của overlay không mặc định được lan truyền như một thao tác bình thường trong một số mô hình, nên cần đặt chính sách trên các replica/consumer phù hợp. **Không giả định một provider bật overlay là toàn bộ cluster nhất quán.**
+1. **refint_attributes** lists *explicitly* the attributes the overlay handles; it does not automatically cover every attribute. Those attributes must have an appropriate **distinguishedName syntax**.
+2. **member** on `groupOfNames` can match a user being moved, whereas a string-typed **legacyMemberText** will not be updated just because it looks like a DN. **uniqueMember** on `groupOfUniqueNames` uses **Name And Optional UID** syntax, not plain **distinguishedName** syntax: do not add it to OpenLDAP's `refint_attributes` without checking support and syntax requirements in your specific version.
+3. **refint_nothing** can supply a replacement DN when deleting the last reference would violate schema, such as **`groupOfNames` requiring at least one member**. This is a **placeholder with business/security implications**—never use a privileged principal or arbitrary DN without approval.
+4. This example is for reading comprehension only. On OpenLDAP using **cn=config** and real backends, administrators must place and configure the overlay properly with appropriate permissions and replication policies.
+5. Changes generated by the overlay have replication specifics: per **slapo-refint(5)** documentation, overlay modifications are not automatically propagated like normal client operations in all topologies, so appropriate policies must be configured on replicas/consumers. **Never assume enabling the overlay on one provider keeps the whole cluster consistent.**
 
-### 5.1. Ví dụ với member khi rename
+### 5.1. Example with member During Rename
 
-Trước:
+Before:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -203,7 +203,7 @@ cn: backend
 member: uid=an,ou=employees,ou=people,dc=example,dc=org
 ~~~
 
-Sau khi đổi An sang nhánh **alumni**, **nếu refint được bật và member thuộc phạm vi được quản lý**, giá trị kỳ vọng:
+After moving An to the **alumni** branch, **if refint is enabled and `member` is within its managed scope**, expected value:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -213,163 +213,163 @@ cn: backend
 member: uid=an,ou=alumni,ou=people,dc=example,dc=org
 ~~~
 
-Nếu overlay **không bật**, **member** có thể còn DN cũ. Nếu đang xóa An chứ không rename, overlay có thể xóa giá trị **member**. Khi đó nếu An là thành viên **cuối**, **groupOfNames** có ràng buộc **MUST member**, khiến hệ thống cần chính sách **refint_nothing**, không được giả định nhóm rỗng hợp lệ.
+If the overlay is **disabled**, **member** may keep the old DN. If An is being deleted rather than renamed, the overlay may delete the **member** value. If An was the **last** member, **groupOfNames** enforces **MUST member**, requiring a **refint_nothing** policy—never assume an empty group is valid.
 
-### 5.2. Chỉ mục và chi phí cập nhật
+### 5.2. Indexing and Update Overhead
 
-Overlay phải tìm các entry chứa DN cũ trong các thuộc tính được quản lý. Nếu những thuộc tính này không có index phù hợp, hoặc chứa vô số nhóm/reference, **rename/delete có thể trở thành thao tác tốn tài nguyên**. Chọn index theo workload với sự tham gia của quản trị viên; index giúp tra cứu nhưng cũng có chi phí lưu trữ và cập nhật.
+The overlay must search for entries holding the old DN in managed attributes. If those attributes lack proper indexes, or if there are huge numbers of groups/references, **rename/delete can become an expensive operation**. Choose indexes based on workload with administrator involvement; indexes speed up lookups at the cost of storage and write overhead.
 
-**Tự cập nhật tham chiếu không miễn phí.** Đo latency của rename, lượng entry bị cập nhật, tải backend và thời gian replication, nhất là khi chuyển/xóa một OU chứa nhiều entry.
+**Automatic reference updates are not free.** Measure rename latency, number of updated entries, backend load, and replication time, especially when moving or deleting an OU with many entries.
 
-## 6. Red Hat / 389 Directory Server: plugin có cấu hình riêng
+## 6. Red Hat / 389 Directory Server: Plugin with Its Own Configuration
 
-Red Hat Directory Server, dựa trên hệ sinh thái 389 Directory Server, có **Referential Integrity plugin**. Khi được bật, plugin có thể duy trì những reference attributes như **member**, **uniqueMember**, **owner**, **seeAlso** khi entry bị rename/move/delete, theo phiên bản và danh sách thuộc tính đã cấu hình.
+Red Hat Directory Server, built on the 389 Directory Server ecosystem, includes a **Referential Integrity plugin**. When enabled, the plugin can maintain reference attributes such as **member**, **uniqueMember**, **owner**, and **seeAlso** when entries are renamed/moved/deleted, per version and configured attribute list.
 
-Điểm cần kiểm tra ở server đích:
+Items to verify on the target server:
 
-| Nội dung cấu hình | Câu hỏi vận hành |
+| Configuration item | Operational question |
 | --- | --- |
-| **Plugin có bật không?** | Môi trường dev/staging/prod có cùng cấu hình không? |
-| **Danh sách attributes** | Chỉ member, hay còn uniqueMember, manager hoặc custom DN attributes? |
-| **Entry scope và update scope** | Plugin có quan sát entry bị đổi tên và có tìm các nhóm ở OU liên quan không? |
-| **Update delay / lịch xử lý** | Mỗi reference được sửa đồng bộ hay có thể xuất hiện trạng thái trung gian? |
-| **Replication topology** | Có nhiều suppliers không; plugin được bật và cấu hình trên những node nào? |
-| **Index và tải** | Thuộc tính tham chiếu đã có index phù hợp chưa; thao tác move có đột ngột chậm không? |
-| **ACL và hoạt động plugin** | Plugin có thực hiện được internal modification và lỗi được ghi nhận/giám sát không? |
+| **Is the plugin enabled?** | Do dev/staging/prod environments share the same config? |
+| **Attribute list** | Only `member`, or also `uniqueMember`, `manager`, or custom DN attributes? |
+| **Entry scope and update scope** | Does the plugin observe the renamed entry and search groups in relevant OUs? |
+| **Update delay / schedule** | Is each reference updated synchronously or can intermediate states appear? |
+| **Replication topology** | Are there multiple suppliers; on which nodes is the plugin enabled and configured? |
+| **Indexes and load** | Are reference attributes properly indexed; do move operations spike in latency? |
+| **ACLs and plugin operation** | Can the plugin perform internal modifications, and are errors logged/monitored? |
 
-Một điểm khác biệt đáng chú ý so với lối suy nghĩ “rename đã trả success là tất cả xong”: tài liệu Red Hat mô tả **post-operation referential integrity** và tùy chọn **trì hoãn cập nhật**. Điều đó có nghĩa một hệ thống có thể quan sát **entry ở DN mới nhưng một số tham chiếu chưa chuyển ngay**, tùy cấu hình. Với môi trường nhiều supplier, chính sách plugin/replication phải được triển khai đồng bộ.
+A notable difference from assuming "rename returned success means everything is done": Red Hat documentation describes **post-operation referential integrity** and an **update delay** option. This means a system can observe **the entry at its new DN while some references have not switched yet**, depending on config. In multi-supplier environments, plugin/replication policies must be deployed consistently.
 
-**Không copy cú pháp OpenLDAP** như **overlay refint** vào Red Hat Directory Server: đây là plugin có cách quản lý, tùy chọn và semantics riêng. Hãy xem cấu hình bằng công cụ quản trị thích hợp với đúng phiên bản, thay vì suy từ tên tính năng giống nhau.
+**Never copy OpenLDAP syntax** such as **overlay refint** into Red Hat Directory Server: this plugin has its own administration, options, and semantics. Inspect configuration via admin tools for your exact version rather than guessing from similar feature names.
 
-## 7. Active Directory: linked attributes không bao phủ mọi tham chiếu
+## 7. Active Directory: Linked Attributes Do Not Cover Every Reference
 
-Trong **Active Directory Domain Services (AD DS)**, thuộc tính **member** của group là một **linked reference** đến user/group/contact object. Microsoft mô tả rằng khi một member object được rename hoặc move, AD DS **tự duy trì DN hiển thị ở member**.
+In **Active Directory Domain Services (AD DS)**, a group's **member** attribute is a **linked reference** to user/group/contact objects. Microsoft documents that when a member object is renamed or moved, AD DS **automatically maintains the DN displayed in `member`**.
 
-Ví dụ:
+Example:
 
 ~~~text
-User trước move:
+User before move:
   CN=An Tran,OU=Employees,DC=corp,DC=example,DC=org
 
-User sau move:
+User after move:
   CN=An Tran,OU=Alumni,DC=corp,DC=example,DC=org
 
 Group member:
-  DN cũ -> DN mới (theo linked-reference semantics của AD DS)
+  Old DN -> New DN (per AD DS linked-reference semantics)
 ~~~
 
-Đây là khác biệt quan trọng so với một LDAP server chỉ lưu giá trị DN như một chuỗi/attribute không có refint. Tuy nhiên, **khả năng linked-object không phải dịch vụ sửa mọi bản sao của DN**.
+This differs significantly from an LDAP server storing DN values merely as unlinked strings/attributes without refint. However, **linked-object capability is not a universal service fixing every copy of a DN**.
 
-### 7.1. Forward link và backlink
+### 7.1. Forward Link and Backlink
 
-| Thuộc tính / khái niệm | Vai trò |
+| Attribute / concept | Role |
 | --- | --- |
-| **member** của group | Forward link chứa liên kết tới các đối tượng thành viên |
-| **memberOf** của user | Backlink phản ánh những group memberships tương ứng |
-| **primaryGroupID** | Cơ chế primary group riêng trong AD; không nên suy primary group luôn xuất hiện qua memberOf như group thường |
-| **manager/directReports** | Các thuộc tính linked reference khác của AD theo schema, khác với chuỗi text tùy chỉnh |
-| **distinguishedName** | DN hiện tại của object; thay đổi theo rename/move |
-| **objectGUID** | Định danh đối tượng do AD quản lý; không thay thế DN trong mọi LDAP API |
+| **member** on group | Forward link holding links to member objects |
+| **memberOf** on user | Backlink reflecting corresponding group memberships |
+| **primaryGroupID** | Separate primary group mechanism in AD; do not assume primary group always appears in `memberOf` like regular groups |
+| **manager/directReports** | Other schema-defined AD linked reference attributes, unlike custom text strings |
+| **distinguishedName** | Current DN of the object; changes on rename/move |
+| **objectGUID** | AD-managed object identifier; does not replace DN across all LDAP APIs |
 
-Đối với AD DS, **memberOf** thông thường là backlink được tính/duy trì từ quan hệ membership, không phải thuộc tính đa giá trị mà ứng dụng nên tự tùy ý **REPLACE** để sửa membership. Thay đổi membership thường thực hiện thông qua **group.member** hoặc API quản trị được hỗ trợ.
+In AD DS, **memberOf** is normally a computed/maintained backlink from membership relationships, not a multi-valued attribute applications should arbitrarily **REPLACE** to alter memberships. Membership changes are normally performed via **group.member** or supported admin APIs.
 
-**Primary group là ngoại lệ quan trọng:** không dùng danh sách **memberOf** đơn thuần để kết luận toàn bộ group membership hiệu lực của user AD. Ngoài primaryGroupID, nested groups, group scope, dynamic authorization và token evaluation cũng có ngữ nghĩa riêng.
+**Primary group is an important exception:** never rely solely on **memberOf** to determine an AD user's complete effective group memberships. Beyond `primaryGroupID`, nested groups, group scope, dynamic authorization, and token evaluation each have their own semantics.
 
-### 7.2. Các giới hạn mà linked attributes không giải quyết
+### 7.2. Limits That Linked Attributes Do Not Solve
 
-- Giá trị **customProfileDn** lưu dạng **Directory String** thay vì linked DN attribute.
-- Danh sách DN nằm trong JSON, LDAP URL, mô tả text, Java properties hoặc SQL/Redis cache.
-- References trong một **LDAP server độc lập**, ứng dụng SaaS khác hay kho dữ liệu được đồng bộ bất đồng bộ.
-- Dữ liệu của AD Domain/Forest khác nếu mối quan hệ không được mô hình dưới dạng liên kết được AD hỗ trợ và quản trị đúng.
-- Thành viên nhóm kiểu ứng dụng khác, mapping role dựa trên username hoặc script cố định DN cũ.
-- Hệ thống đọc từ replica hoặc Global Catalog có dữ liệu chưa đồng bộ theo yêu cầu quan sát.
+- A **customProfileDn** value stored as a **Directory String** rather than a linked DN attribute.
+- Lists of DNs embedded in JSON, LDAP URLs, text descriptions, Java properties, or SQL/Redis caches.
+- References in a **standalone LDAP server**, another SaaS application, or asynchronously synced data stores.
+- Data in another AD Domain/Forest if the relationship is not modeled as a properly managed AD-supported link.
+- Other application-style group memberships, username-based role mappings, or scripts hardcoding old DNs.
+- Systems reading from a replica or Global Catalog whose data has not replicated in time for the query.
 
-**Không tự động sửa group.member trong AD sau mỗi move** chỉ vì một service muốn “chắc ăn”: nếu AD đã duy trì liên kết, thao tác sửa dư có thể trả lỗi giá trị không tồn tại/đã có, xung đột với một tác nhân khác hoặc tạo chi phí không cần thiết. Việc cần làm đầu tiên là **đọc lại và xác minh**.
+**Do not blindly edit `group.member` in AD after every move** just to "play it safe": if AD already maintains the link, redundant edits can fail with value-already-exists/does-not-exist errors, race with another actor, or add unnecessary load. The first action must be to **re-read and verify**.
 
-### 7.3. Di chuyển cross-domain/cross-forest không phải rename thường
+### 7.3. Cross-Domain / Cross-Forest Moves Are Not Ordinary Renames
 
-Move một object giữa hai OU thuộc cùng naming context thường khác với **cross-domain move** hoặc migration giữa forest. Các thao tác sau có chính sách, công cụ, quyền và giới hạn riêng; một số thao tác không thể biểu diễn như một **LdapTemplate.rename** đơn giản.
+Moving an object between two OUs in the same naming context is fundamentally different from a **cross-domain move** or **cross-forest migration**. The latter have dedicated policies, tools, permissions, and limits; some cannot be expressed as a simple **LdapTemplate.rename**.
 
-Không suy rằng objectGUID, objectSID, DN, ACL, primary group, account logon name và mọi linked reference đều giữ nguyên hoặc được cập nhật tự động sau migration. Với trường hợp này phải có **quy trình AD migration được phê duyệt**, bao gồm mapping định danh và reconciliation, thay vì gọi rename theo suy đoán.
+Do not assume `objectGUID`, `objectSID`, DN, ACLs, primary group, account logon name, and all linked references remain unchanged or update automatically after migration. Such cases require an **approved AD migration workflow**, including identity mapping and reconciliation, instead of guessing with `rename`.
 
-## 8. Ranh giới của cơ chế tự cập nhật
+## 8. Boundaries of Automatic Updates
 
-Các tình huống sau giúp phân loại rõ **“server có thể sửa”** và **“không thể kỳ vọng”**.
+The following cases clearly separate **"server can fix"** from **"cannot expect it"**.
 
-| Nơi có reference | Ví dụ | Có thể tự cập nhật khi rename? | Điều kiện/hành động |
+| Reference location | Example | Auto-updated on rename? | Condition / action |
 | --- | --- | --- | --- |
-| **Group DN attribute cùng LDAP server** | groupOfNames.member | **Có thể** | Server hỗ trợ refint/linked attribute, scope và attribute được chọn |
-| **DN-valued custom attribute** | owner, manager theo schema | **Có thể** | Có DN syntax, thuộc phạm vi refint/linked schema và policy |
-| **uniqueMember** | groupOfUniqueNames.uniqueMember | **Phụ thuộc** | Cú pháp Name And Optional UID; kiểm tra sản phẩm/plugin cụ thể |
-| **posixGroup.memberUid** | memberUid: an | **Không nên kỳ vọng do đổi DN** | Lưu username thay vì DN; xử lý khi login identifier thay đổi |
-| **Thuộc tính text tùy chỉnh** | description: uid=an,... | **Không** theo cơ chế DN thông thường | Ứng dụng quản lý dữ liệu string |
-| **LDAP URL hoặc filter string** | ldap:///ou=employees,... | **Không** | Cập nhật cấu hình/URL/filter theo quy tắc riêng |
-| **Nhóm động** | memberURL với LDAP filter | **Không đồng nghĩa** rewrite URL | Membership là kết quả tính theo filter; cần test kết quả sau move |
-| **Các group ở backend/naming context khác** | member trỏ ra suffix khác | **Không bảo đảm** | Kiểm tra scope, federation, referral, backend và replication |
-| **SQL/Redis/search index** | user.ldap_dn | **Không** | Application event, outbox, reconciliation |
-| **Cấu hình quyền/ứng dụng ngoài LDAP** | Policy chứa DN cũ | **Không bảo đảm** | Sửa tại hệ thống sở hữu policy đó |
-| **Cache client đã đọc DN** | Session lưu oldDn | **Không** | Invalidate/refresh bằng stable ID hoặc directory event |
-| **Entry nằm ngoài nơi tài khoản có thể đọc** | Nhánh bảo vệ bằng ACL | **Không quan sát được** qua tài khoản đó | Kiểm tra bằng tài khoản kiểm thử/admin được cấp phép |
+| **Group DN attribute on same LDAP server** | groupOfNames.member | **Possibly** | Server supports refint/linked attribute, scope, and chosen attribute |
+| **DN-valued custom attribute** | schema-defined owner, manager | **Possibly** | Has DN syntax, within refint/linked schema and policy scope |
+| **uniqueMember** | groupOfUniqueNames.uniqueMember | **Depends** | Name And Optional UID syntax; check specific product/plugin |
+| **posixGroup.memberUid** | memberUid: an | **Do not expect from DN change** | Stores username rather than DN; handle when login identifier changes |
+| **Custom text attribute** | description: uid=an,... | **No** via standard DN mechanisms | Application manages string data |
+| **LDAP URL or filter string** | ldap:///ou=employees,... | **No** | Update configs/URLs/filters via dedicated rules |
+| **Dynamic groups** | memberURL with LDAP filter | **Does not imply** URL rewrite | Membership is filter-computed; re-test results after move |
+| **Groups in another backend/naming context** | member pointing to another suffix | **Not guaranteed** | Check scope, federation, referrals, backends, and replication |
+| **SQL/Redis/search index** | user.ldap_dn | **No** | Application events, outbox, reconciliation |
+| **Non-LDAP authorization/app configs** | Policy containing old DN | **Not guaranteed** | Update in the system owning that policy |
+| **Client caches holding DN** | Session storing oldDn | **No** | Invalidate/refresh via stable ID or directory event |
+| **Entries unreadable by account** | ACL-protected branch | **Unobservable** via that account | Verify using an authorized test/admin account |
 
-### 8.1. Rename một OU có nhiều entry con
+### 8.1. Renaming an OU Containing Child Entries
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
   ou=employees,dc=example,dc=org
   uid=an,ou=employees,dc=example,dc=org
   uid=binh,ou=employees,dc=example,dc=org
 
-Sau:
+After:
   ou=staff,dc=example,dc=org
   uid=an,ou=staff,dc=example,dc=org
   uid=binh,ou=staff,dc=example,dc=org
 ~~~
 
-**DN của mọi entry con cũng đổi về mặt đường dẫn** khi ancestor được rename. Nhưng server có tự sửa **tất cả reference trỏ tới descendants** không là câu hỏi riêng, tùy cách plugin/overlay theo dõi rename subtree và phạm vi cấu hình. Một plugin chỉ nhận sự kiện liên quan DN của OU cha có thể không xử lý mọi chuỗi DN con theo cách bạn mong đợi.
+**Every child entry's DN path also changes** when an ancestor is renamed. Whether the server automatically updates **all references pointing to descendants** is a separate question, depending on how the plugin/overlay tracks subtree renames and configured scope. A plugin that only handles events for the parent OU's DN may not process every descendant DN string as you expect.
 
-**Cần integration test cho cả ancestor và descendant DN**, không chỉ kiểm tra entry OU cha. Trên một số directory, thao tác đổi tên entry có con còn bị giới hạn hoặc yêu cầu bước nghiệp vụ đặc thù.
+**Integration tests must cover both ancestor and descendant DNs**, not just the parent OU entry. On some directories, renaming an entry with children is restricted or requires special business steps.
 
-### 8.2. Xóa entry và ràng buộc member bắt buộc
+### 8.2. Entry Deletion and Mandatory member Constraints
 
-Nếu nhóm groupOfNames chỉ có một **member**, xóa user đó và xóa luôn reference có thể khiến nhóm không còn **member** — vi phạm objectClass **groupOfNames**. Vì vậy một số server/plugin có chính sách thay thế bằng placeholder hoặc từ chối operation.
+If a `groupOfNames` group has only one **member**, deleting that user and removing the reference can leave the group with zero **member** values — violating the **groupOfNames** objectClass. Therefore, some servers/plugins substitute a placeholder or reject the operation.
 
-Không coi placeholder là “thành viên vô hại” một cách mặc định. Nếu placeholder DN trỏ tới tài khoản có quyền, nó có thể vô tình cấp quyền; nếu placeholder không trỏ tới entry thật, ứng dụng/group sync có thể xử lý không như mong đợi. Thiết kế phải được **quản trị viên directory và chủ sở hữu IAM** phê duyệt.
+Never treat a placeholder as a "harmless member" by default. If a placeholder DN points to a privileged account, it could unintentionally grant access; if it points to no real entry, application/group sync logic may misbehave. Designs must be approved by **directory administrators and IAM owners**.
 
-### 8.3. Lặp lại thao tác có thể gây race
+### 8.3. Repeating Operations Can Cause Races
 
-Giả sử rename đã thành công, server tự cập nhật group.member, rồi ứng dụng tiếp tục cố:
+Suppose a rename succeeds, the server updates `group.member` automatically, and the application then tries:
 
 ~~~text
 REMOVE_ATTRIBUTE member=oldDn
 ADD_ATTRIBUTE    member=newDn
 ~~~
 
-Nếu oldDn đã được server xóa, thao tác remove có thể thất bại với **noSuchAttribute (16)**; nếu newDn đã có, thao tác add có thể thất bại với **attributeOrValueExists (20)**. Quan trọng hơn, một client khác có thể thay đổi membership trong lúc bạn đang kiểm tra.
+If `oldDn` was already removed by the server, removing it may fail with **noSuchAttribute (16)**; if `newDn` is already present, adding it may fail with **attributeOrValueExists (20)**. More importantly, another client could modify membership while you are checking.
 
-**Vì vậy không chạy “sửa lại tất cả references” một cách vô điều kiện.** Dùng chiến lược **quan sát → so sánh → sửa có điều kiện nếu cần → đọc lại**, giữ nhật ký thao tác và có cơ chế dừng khi gặp dữ liệu không nhất quán.
+**Therefore, never blindly run "fix all references again."** Follow an **observe → compare → conditionally repair if needed → re-read** strategy, keeping an operation log and stopping on inconsistent data.
 
-## 9. Nhận biết và kiểm chứng server có tự sửa reference hay không
+## 9. Identifying and Verifying Whether the Server Auto-Fixes References
 
-Một checklist thực tế cho đội phát triển và quản trị:
+A practical checklist for development and ops teams:
 
-1. **Xác định server**: OpenLDAP, AD DS, 389 DS hoặc một sản phẩm LDAP khác, cùng phiên bản và backend.
-2. **Liệt kê reference attributes** thật sự dùng: member, uniqueMember, manager, owner, seeAlso, các custom attribute, cache và bên ngoài LDAP.
-3. **Kiểm tra schema**: attribute mang DN syntax, NameAndOptionalUID hay Directory String? Phải dùng cách so sánh/phân giải phù hợp.
-4. **Xác minh cơ chế**: overlay/plugin có bật không, AD có linked attribute thật không, attribute list và scope là gì?
-5. **Tìm giới hạn directory**: rename trong naming context nào, có support move across parent hay không, có referral/backend khác không?
-6. **Kiểm tra tài khoản/ACL**: service account có quyền rename, đọc nhóm và kiểm tra kết quả không? Server plugin có quyền internal modification?
-7. **Xác minh replication**: sau bao lâu các node khác nhìn thấy DN/reference mới? Đừng kiểm tra ngay tại replica chậm rồi kết luận refint không hoạt động.
-8. **Dùng fixture có chủ đích**: user thuộc hai nhóm, nested group, manager, memberUid, một custom string và cache ứng dụng.
-9. **Đo hiệu năng**: số reference được sửa, thời gian rename, thời gian đồng bộ, tỷ lệ lỗi và tải tìm kiếm.
-10. **Định nghĩa trách nhiệm**: cái gì server sở hữu, cái gì ứng dụng phải cập nhật; không để cả hai cùng ghi một reference mà không có phối hợp.
+1. **Identify the server**: OpenLDAP, AD DS, 389 DS, or another LDAP product, including version and backend.
+2. **List all reference attributes** actually used: `member`, `uniqueMember`, `manager`, `owner`, `seeAlso`, custom attributes, caches, and non-LDAP stores.
+3. **Check schema**: does the attribute use DN syntax, NameAndOptionalUID, or Directory String? Use matching comparison/resolution logic.
+4. **Verify the mechanism**: is the overlay/plugin enabled, does AD have true linked attributes, and what are the attribute list and scope?
+5. **Find directory limits**: which naming context can be renamed, are cross-parent moves supported, and are there referrals/other backends?
+6. **Check accounts/ACLs**: does the service account have permissions to rename, read groups, and verify results? Does the server plugin have internal modification rights?
+7. **Verify replication**: how long before other nodes see the new DN/reference? Never query a lagging replica right away and conclude refint is broken.
+8. **Use deliberate fixtures**: a user in two groups, nested groups, `manager`, `memberUid`, a custom string, and an app cache.
+9. **Measure performance**: count of modified references, rename duration, sync time, error rate, and search load.
+10. **Define ownership**: what the server owns vs. what the app must update; never let both blindly write the same reference without coordination.
 
-**Thử trên đúng directory đích** là quan trọng: một OpenLDAP test chưa bật refint không phản ánh AD DS linked attributes; một AD development domain không chứng minh mọi custom attribute trên LDAP production sẽ cập nhật.
+**Testing on the exact target directory** is vital: an OpenLDAP test instance without refint enabled does not reflect AD DS linked attributes; an AD dev domain does not prove every custom attribute on production LDAP will update.
 
-## 10. Ví dụ Spring Boot: gọi Modify DN mà không đoán server sẽ sửa nhóm
+## 10. Spring Boot Example: Calling Modify DN Without Assuming Group Auto-Updates
 
-Các ví dụ tiếp theo dùng Java 17+, Spring Boot với Spring LDAP và một directory test:
+The following examples use Java 17+, Spring Boot with Spring LDAP, and a test directory:
 
 ~~~groovy
 dependencies {
@@ -386,27 +386,27 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-**Tiền đề:** LDAP server có **ou=people**, hai nhánh **ou=employees** và **ou=alumni**, cùng **ou=groups**. Service account có quyền rename trong hai nhánh và đọc những group có liên quan. JVM xác minh certificate chain và hostname SAN; không bỏ qua TLS validation.
+**Preconditions:** The LDAP server has **ou=people**, two branches **ou=employees** and **ou=alumni**, and **ou=groups**. The service account has rename permissions in both branches and read access to relevant groups. The JVM verifies the certificate chain and hostname SAN; never disable TLS validation.
 
-Các DN dùng trong Spring LDAP:
+DNs used in Spring LDAP:
 
 ~~~text
 ContextSource base:
   dc=example,dc=org
 
-Old DN tương đối:
+Relative old DN:
   uid=an,ou=employees,ou=people
 
-New DN tương đối:
+Relative new DN:
   uid=an,ou=alumni,ou=people
 
-Full DN dùng trong group.member:
+Full DN used in group.member:
   uid=an,ou=alumni,ou=people,dc=example,dc=org
 ~~~
 
-**Không gửi full DN có thêm suffix lần nữa vào template đã có base**; nhưng **member** lưu DN đầy đủ của user. Đó là hai ngữ cảnh khác nhau.
+**Do not append the base suffix again when passing DNs to a template already configured with a base**; meanwhile **member** stores the user's full DN. Those are two different contexts.
 
-### 10.1. Đổi DN bằng LdapTemplate.rename
+### 10.1. Changing DN with LdapTemplate.rename
 
 ~~~java
 package org.example.directory;
@@ -428,11 +428,11 @@ public class DirectoryMoveService {
 
     public void moveKnownUidFromEmployeesToAlumni(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
-        // Giả định rõ: mọi user của API này được đặt RDN uid
-        // và nằm trực tiếp dưới ou=employees.
+        // Explicit assumption: every user handled by this API has a uid RDN
+        // and resides directly under ou=employees.
         Name oldDn = LdapNameBuilder
                 .newInstance("ou=employees,ou=people")
                 .add("uid", uid)
@@ -442,35 +442,35 @@ public class DirectoryMoveService {
                 .add("uid", uid)
                 .build();
 
-        // Preflight: kiểm tra đúng entry dự định di chuyển.
+        // Preflight: verify this is the intended entry to move.
         String actualUid = ldapTemplate.lookup(
                 oldDn,
                 new String[]{"uid"},
                 (AttributesMapper<String>) attrs -> {
                     if (attrs.get("uid") == null) {
-                        throw new IllegalStateException("Thiếu uid");
+                        throw new IllegalStateException("Missing uid");
                     }
                     return (String) attrs.get("uid").get();
                 });
 
         if (!uid.equalsIgnoreCase(actualUid)) {
             throw new IllegalStateException(
-                    "DN cũ không chứa user mong đợi");
+                    "Old DN does not contain expected user");
         }
 
-        // Gửi LDAP Modify DN, KHÔNG mặc định sửa được group.member.
+        // Sends LDAP Modify DN; does NOT assume group.member is updated.
         ldapTemplate.rename(oldDn, newDn);
     }
 }
 ~~~
 
-**LdapTemplate.rename(Name, Name)** gửi thao tác đổi tên/chuyển entry tại directory; đó không phải “move một Java object” hay một phép cập nhật tất cả references do Spring thực hiện. Cả **oldDn** lẫn **newDn** trong ví dụ là **DN tương đối** theo base của ContextSource. Việc giữ nguyên RDN **uid=an** khi chuyển parent là một lựa chọn nghiệp vụ; ví dụ không giải quyết các entry dùng RDN **cn**.
+**LdapTemplate.rename(Name, Name)** issues an entry rename/move at the directory; it is not "moving a Java object" nor a Spring-driven update of all references. Both **oldDn** and **newDn** in this example are **relative DNs** under the ContextSource base. Keeping the **uid=an** RDN while changing parent is a business choice; this example does not handle entries using **cn** RDNs.
 
-**Chỉ gọi code này qua một endpoint đã phân quyền**: người gửi request không được tự chọn DN đích tùy ý để di chuyển user sang OU nhạy cảm. Dùng các đích từ allowlist chính sách nghiệp vụ. Preflight chỉ là kiểm tra đầu vào; một client khác vẫn có thể rename/move entry trước khi lời gọi thực tế tới server.
+**Only expose this code behind an authorized endpoint**: callers must never supply arbitrary target DNs to move users into sensitive OUs. Derive targets from a business-policy allowlist. Preflight is only an initial check; another client can still rename/move the entry before the call reaches the server.
 
-### 10.2. Khi username không trùng RDN hoặc entry nằm trong OU lồng nhau
+### 10.2. When Username Differs from RDN or Entry Is in Nested OUs
 
-Nếu directory có entry:
+If the directory contains:
 
 ~~~ldif
 dn: cn=An Tran,ou=employees,ou=people,dc=example,dc=org
@@ -478,7 +478,7 @@ uid: an
 cn: An Tran
 ~~~
 
-thì tự dựng DN **uid=an,ou=employees,...** là sai. Cần **search theo uid**, kiểm tra **0/1/nhiều kết quả**, lấy **DN thật** qua **ContextMapper/DirContextOperations.getDn()**, rồi mới quyết định new DN theo quy tắc giữ RDN hoặc thay RDN được phê duyệt.
+constructing **uid=an,ou=employees,...** directly is wrong. You must **search by uid**, check **0/1/many results**, retrieve the **actual DN** via **ContextMapper/DirContextOperations.getDn()**, and then construct the new DN per approved RDN-preserving or RDN-changing rules.
 
 ~~~java
 import java.util.List;
@@ -502,19 +502,19 @@ List<Name> actualDns = ldapTemplate.search(
 
 if (actualDns.size() != 1) {
     throw new IllegalStateException(
-            "Không thể phân giải duy nhất DN của user");
+            "Unable to resolve unique user DN");
 }
 
 Name oldRelativeDn = actualDns.get(0);
-// oldRelativeDn là DN thực tế; bước xây new DN phải dùng naming
-// policy được quản trị, không chỉ lấy username để đoán.
+// oldRelativeDn is the actual DN; building the new DN must follow
+// governed naming policy rather than guessing from username alone.
 ~~~
 
-Đoạn này minh họa phần **identity resolution**. Trong ứng dụng thật, lỗi **size/time limit, partial result, referral** phải được phân loại riêng; nếu query bị cắt kết quả, không được khẳng định **duy nhất** chỉ vì danh sách tạm thời có một entry.
+This snippet illustrates **identity resolution**. In real applications, **size/time limit, partial result, and referral** errors must be handled separately; if a query is truncated, never claim **uniqueness** just because the partial list has one entry.
 
-### 10.3. Spring Data LDAP repository sau rename
+### 10.3. Spring Data LDAP Repository After Rename
 
-Repository ánh xạ DN bằng **@Id** kiểu **javax.naming.Name**, không phải username:
+Repositories map DNs via **@Id** of type **javax.naming.Name**, not by username:
 
 ~~~java
 package org.example.directory;
@@ -566,15 +566,15 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Sau rename, tìm lại theo **findByUid("an")** nếu scope repository bao phủ entry ở nhánh mới, kiểm tra **getDn()** đã phản ánh DN mới. **findById(oldDn)** không tự trở thành **findById(newDn)**.
+After renaming, searching again via **findByUid("an")** works if the repository scope covers the new branch, and **getDn()** reflects the new DN. **findById(oldDn)** does not automatically redirect to **findById(newDn)**.
 
-Không dùng **repository.save(entity)** như một lệnh “rename và tự cập nhật group references”. Hành vi ODM khi thay ID hoặc tính DN mới còn phụ thuộc mapping và phiên bản, có thể bao gồm bind/unbind thay vì một Modify DN đơn giản. Đối với nhu cầu đổi DN rõ ràng, chủ động dùng **LdapTemplate.rename** hoặc API Modify DN được hỗ trợ, rồi đối soát tham chiếu như một công việc riêng.
+Do not use **repository.save(entity)** as a "rename and auto-update group references" command. ODM behavior when changing `@Id` or recomputing a new DN depends on mapping and version, and may involve unbind/bind instead of a simple Modify DN. For explicit DN changes, actively use **LdapTemplate.rename** or a supported Modify DN API, and reconcile references as a distinct step.
 
-## 11. Kiểm tra tham chiếu trước và sau move
+## 11. Checking References Before and After a Move
 
-Ứng dụng không nên đoán server có refint; có thể **lấy snapshot những nhóm đang tham chiếu DN cũ trước khi rename**, rồi kiểm tra sau khi server đã thực thi.
+The application should not guess whether the server has refint; it can **take a snapshot of groups referencing the old DN before renaming**, then inspect them after execution.
 
-### 11.1. Tìm group có member DN cụ thể
+### 11.1. Finding Groups Holding a Specific member DN
 
 ~~~java
 package org.example.directory;
@@ -600,7 +600,7 @@ public class GroupReferenceFinder {
 
     public List<Name> findGroupDnsReferencing(String fullMemberDn) {
         if (fullMemberDn == null || fullMemberDn.isBlank()) {
-            throw new IllegalArgumentException("DN không hợp lệ");
+            throw new IllegalArgumentException("Invalid DN");
         }
 
         return ldapTemplate.search(
@@ -618,19 +618,19 @@ public class GroupReferenceFinder {
 }
 ~~~
 
-**Filter (member=fullDn)** dùng matching rule LDAP cho attribute **member**; các ký tự đặc biệt trong giá trị được query builder escape phù hợp với cú pháp filter. Không tạo filter bằng **"(member=" + requestDn + ")"**.
+**Filter `(member=fullDn)`** uses the LDAP matching rule for the **member** attribute; special characters in the value are escaped by the query builder per filter syntax. Never construct filters with `"(member=" + requestDn + ")"`.
 
-Các điều kiện quan trọng:
+Important conditions:
 
-- **fullMemberDn** là **DN đầy đủ**, không phải DN tương đối mà LdapTemplate dùng làm search base.
-- **Attributes("cn")** chỉ cần cho ví dụ ánh xạ; **getDn()** của adapter lấy DN group theo quy ước ContextSource.
-- **500 kết quả và 2.000 ms** chỉ là giới hạn ví dụ. Đừng tuyên bố tìm đủ mọi nhóm khi server có size/time limit hoặc filter bị cắt; cần paging hoặc chiến lược quét phù hợp.
-- **ACL** có thể làm service account không thấy những group ngoài quyền đọc. “Không tìm thấy reference” không chứng minh “toàn directory không có reference”.
-- Một group có thể dùng **uniqueMember**, schema tùy chỉnh hoặc thuộc tính khác. Hàm này chỉ tìm **groupOfNames.member** trong **ou=groups**.
+- **fullMemberDn** is the **full DN**, not the relative DN used by `LdapTemplate` as a search base.
+- **Attributes("cn")** is only needed for mapping convenience; the adapter's **getDn()** obtains the group DN per ContextSource conventions.
+- **500 results and 2,000 ms** are illustrative limits only. Never claim to have found all groups if the server enforces size/time limits or truncates results; use paging or an appropriate scan strategy.
+- **ACLs** may hide groups outside the service account's read permissions. "Found zero references" does not prove "zero references exist in the entire directory."
+- A group might use **uniqueMember**, a custom schema, or another attribute. This method only checks **groupOfNames.member** under **ou=groups**.
 
-### 11.2. Pre/post-check không phải transaction đa-entry
+### 11.2. Pre/Post-Check Is Not a Multi-Entry Transaction
 
-Quy trình:
+Workflow:
 
 ~~~text
 Before:
@@ -639,20 +639,20 @@ Before:
 Rename:
   ldapTemplate.rename(oldRelativeDn, newRelativeDn)
 
-After (có xét độ trễ/replication):
+After (accounting for lag/replication):
   staleGroups = search member=oldFullDn
   updatedGroups = search member=newFullDn
 
-Đối chiếu từng expectedGroup:
-  - có reference newDn, không còn oldDn → đạt kỳ vọng
-  - vẫn còn oldDn → cần kiểm tra refint/repair policy
-  - không còn cả hai → membership bị mất hoặc query/ACL có vấn đề
-  - có cả hai → trạng thái mâu thuẫn, không tự sửa mù
+Reconcile each expectedGroup:
+  - has newDn reference, no oldDn → meets expectation
+  - still has oldDn → check refint/repair policy
+  - missing both → membership lost or query/ACL issue
+  - has both → conflicting state; do not repair blindly
 ~~~
 
-Để làm đủ, cần giữ **operationId, oldDn, newDn, expectedGroups, directoryAlias và trạng thái quan sát** trong journal nếu workflow kéo dài hoặc phải phục hồi sau crash. Với plugin xử lý bất đồng bộ, sử dụng **bounded retries/backoff** trước khi kết luận thiếu cập nhật; không đợi vô hạn và không thay đổi nhóm trong lúc server plugin đang sửa cùng dữ liệu mà không có cơ chế phối hợp.
+To make this thorough, persist **operationId, oldDn, newDn, expectedGroups, directoryAlias, and observed state** in a journal if the workflow spans time or needs crash recovery. For asynchronous plugins, use **bounded retries/backoff** before concluding an update is missing; never wait indefinitely or edit groups concurrently while a server plugin is modifying the same data without coordination.
 
-### 11.3. Lưu full DN dùng cho tham chiếu
+### 11.3. Storing Full DNs for References
 
 ~~~java
 import javax.naming.Name;
@@ -673,19 +673,19 @@ Name newFullDn = LdapNameBuilder
         .build();
 ~~~
 
-**Name** giúp xử lý cú pháp DN (bao gồm ký tự cần escaping) thay vì ghép chuỗi không kiểm soát. Nếu entry dùng RDN **cn**, ví dụ này không còn đúng; phải dựng từ **DN thật** và naming policy. DN so sánh trong Java nên dùng **LdapName/Rdn** khi phù hợp, nhưng **matching rule thực sự vẫn do server quyết định**.
+**Name** handles DN syntax (including characters needing escaping) instead of uncontrolled string concatenation. If an entry uses a **cn** RDN, this snippet no longer applies; build from the **actual DN** and naming policy. Comparing DNs in Java should use **LdapName/Rdn** where suitable, though **actual matching rules remain server-determined**.
 
-## 12. Khi server không tự cập nhật: sửa thủ công có điều kiện
+## 12. When the Server Does Not Auto-Update: Conditional Manual Repair
 
-Một ứng dụng có thể sở hữu nhóm **groupOfNames** trên một OpenLDAP test không bật refint. Với một nhóm cụ thể, chính sách là:
+An application may own `groupOfNames` groups on a test OpenLDAP server with refint disabled. For a given group, the policy is:
 
-1. Đọc thuộc tính **member** hiện tại.
-2. Nếu oldDN còn và newDN chưa có, yêu cầu **REMOVE oldDN + ADD newDN** trong **một LDAP Modify request** cho group đó.
-3. Nếu oldDN không còn và newDN đã có, coi thao tác được xác minh là **đã hoàn thành**, không ghi thêm.
-4. Nếu cả hai tồn tại, không tồn tại cả hai hoặc không đọc được member, **không quyết định thay thế một cách mù quáng**.
-5. Đọc lại để xác minh trạng thái sau Modify; xử lý race và lỗi mạng.
+1. Read the current **member** attribute.
+2. If `oldDN` is present and `newDN` is absent, issue **REMOVE oldDN + ADD newDN** in **one LDAP Modify request** for that group.
+3. If `oldDN` is absent and `newDN` is present, treat the operation as verified **already complete** and perform no extra write.
+4. If both are present, neither is present, or `member` cannot be read, **do not blindly overwrite**.
+5. Re-read to verify state after Modify; handle races and network errors.
 
-Ví dụ minh họa ở mức một group (không dùng trực tiếp cho AD linked member):
+Illustrative single-group example (do not apply directly to AD linked members):
 
 ~~~java
 package org.example.directory;
@@ -715,14 +715,14 @@ public class GroupMemberRepairService {
             Name oldFullDn,
             Name newFullDn) {
 
-        // GroupRelativeDn do service tạo từ allowlist OU/groups;
-        // không nhận arbitrary DN từ HTTP request.
+        // groupRelativeDn is built by the service from an OU/groups allowlist;
+        // never accept arbitrary DNs from HTTP requests.
         DirContextOperations group =
                 ldapTemplate.lookupContext(groupRelativeDn);
 
         String[] values = group.getStringAttributes("member");
         if (values == null || values.length == 0) {
-            return Result.CONFLICT; // hoặc attribute bị ACL hạn chế
+            return Result.CONFLICT; // or attribute is restricted by ACL
         }
 
         String oldValueOnServer =
@@ -737,8 +737,8 @@ public class GroupMemberRepairService {
             return Result.CONFLICT;
         }
 
-        // LDAP Modify trên 1 entry chứa hai modification;
-        // lỗi/noSuchAttribute nếu có ai sửa cùng lúc vẫn có thể xảy ra.
+        // Single-entry LDAP Modify containing two modifications;
+        // errors/noSuchAttribute can still happen on concurrent edits.
         ModificationItem[] changes = {
             new ModificationItem(
                     DirContext.ADD_ATTRIBUTE,
@@ -749,8 +749,8 @@ public class GroupMemberRepairService {
         };
         ldapTemplate.modifyAttributes(groupRelativeDn, changes);
 
-        // Production: đọc lại group sau thao tác và đối soát;
-        // nếu mất response, chuyển OUTCOME_UNKNOWN trước khi retry.
+        // Production: re-read the group afterward and reconcile;
+        // if response is lost, transition to OUTCOME_UNKNOWN before retrying.
         return Result.REPAIRED;
     }
 
@@ -763,7 +763,7 @@ public class GroupMemberRepairService {
                 }
             } catch (javax.naming.InvalidNameException e) {
                 throw new IllegalStateException(
-                        "Group có DN member sai cú pháp", e);
+                        "Group has malformed member DN", e);
             }
         }
         return null;
@@ -771,60 +771,60 @@ public class GroupMemberRepairService {
 }
 ~~~
 
-**Những giới hạn của ví dụ sửa thủ công:**
+**Limitations of this manual repair example:**
 
-- **Một LDAP Modify operation trên một group** có xử lý nguyên tử của operation, nhưng việc sửa **nhiều group không trở thành transaction atomic đa-entry**.
-- Code chỉ áp dụng cho **groupOfNames.member** với giá trị DN có thể đọc đầy đủ và nhỏ vừa phải; trên AD, một nhóm có lượng member rất lớn có thể cần **ranged retrieval** và quan hệ linked attributes đã được server quản lý — **không dùng lại logic này một cách máy móc**.
-- **LdapName.equals** hữu ích để so DN cú pháp Java, nhưng không thay cho matching rule của server và không giải quyết mọi đặc thù server schema.
-- Sau preflight, một client khác có thể sửa group trước LDAP Modify; server có thể trả **noSuchAttribute (16)** hoặc **attributeOrValueExists (20)**. Phải phân loại là race/outcome cần đối soát, không catch rồi coi đã sửa xong.
-- Nếu server/plugin vẫn tự sửa references, code này có thể **đua ghi với plugin**. Chỉ bật repair trong một vùng/phương thức được xác định có trách nhiệm application-side.
-- Return **REPAIRED** trong ví dụ nghĩa là **Modify trả success**, không bảo đảm tất cả replicas/cache đã cập nhật; khi yêu cầu nhất quán chặt, service phải đọc lại và ghi trạng thái xác nhận riêng.
+- **One LDAP Modify operation on one group** executes atomically for that operation, yet repairing **multiple groups does not form a multi-entry atomic transaction**.
+- This code applies only to **groupOfNames.member** with fully readable, moderately sized DN lists; in AD, very large groups may require **ranged retrieval** and linked attributes are already server-managed — **never reuse this logic mechanically**.
+- **LdapName.equals** is useful for Java syntactic DN comparison, but does not replace server matching rules or solve every server schema quirk.
+- Between preflight and LDAP Modify, another client may edit the group; the server may return **noSuchAttribute (16)** or **attributeOrValueExists (20)**. Classify that as a race/outcome needing reconciliation rather than catching and assuming it succeeded.
+- If a server/plugin still updates references automatically, this code could **race with the plugin**. Only enable repair inside a scope/method explicitly assigned application-side responsibility.
+- Returning **REPAIRED** here means **Modify returned success**, not that all replicas/caches updated; where strict consistency is required, re-read and record a dedicated confirmation state.
 
-Trong thực tế, một reconciliation job nên lưu từng group đã xử lý, retry giới hạn và bản ghi trạng thái bền vững. **Không dùng Java catch(Exception) rồi xóa cả group.member** như một cách nhanh để vượt lỗi.
+In practice, a reconciliation job should track each processed group, enforce bounded retries, and persist durable status records. **Never use a Java `catch(Exception)` to wipe and rewrite the entire `group.member` attribute** as a shortcut past errors.
 
-## 13. Referential integrity bảo toàn quan hệ, không quyết định quyền truy cập
+## 13. Referential Integrity Preserves Relationships, Not Access Policy
 
-Một điểm có ý nghĩa bảo mật: **tự cập nhật DN trong group.member có thể giữ nguyên quyền nhóm**. Điều đó đúng về mặt referential integrity nhưng có thể **sai về chính sách tổ chức**.
+A security-critical point: **auto-updating DNs in `group.member` can preserve group permissions**. That is right for referential integrity, yet may be **wrong for organizational policy**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
-  An nằm ở ou=employees.
-  An là thành viên cn=production-admins.
+Before:
+  An resides under ou=employees.
+  An is a member of cn=production-admins.
 
-Yêu cầu nghiệp vụ:
-  Chuyển An sang ou=alumni (nghỉ việc).
+Business request:
+  Move An to ou=alumni (offboarded).
 
-Server có refint:
+Server with refint:
   member=oldDn -> member=newDn
-  Quan hệ tới nhóm production-admins vẫn còn.
+  Membership in production-admins remains intact.
 ~~~
 
-Trong trường hợp này server đã làm **đúng việc bảo toàn tham chiếu**, nhưng nghiệp vụ có thể yêu cầu **thu hồi quyền**, **vô hiệu hóa tài khoản** và **xóa membership**. Do đó:
+Here the server did **the right thing for referential integrity**, yet business policy may require **revoking privileges**, **disabling the account**, and **removing memberships**. Therefore:
 
-- **Move OU** không mặc nhiên đồng nghĩa user bị disable, bị revoke role hoặc không thể bind.
-- **Refint tự động** không biết group nào mang ý nghĩa production access, nhóm nào chỉ là mailing list.
-- **memberOf** hay nested group membership có thể vẫn có hiệu lực; cần đánh giá quyền thực tế qua cơ chế IAM/AD tương ứng.
-- **Không nên tắt refint để làm cách gián tiếp thu hồi quyền.** Dangling references không phải chính sách authorization đáng tin.
+- **Moving OUs** does not inherently mean a user is disabled, stripped of roles, or unable to bind.
+- **Automatic refint** does not know which group grants production access versus which is just a mailing list.
+- **memberOf** or nested group memberships may still grant access; evaluate effective permissions through the appropriate IAM/AD mechanism.
+- **Never disable refint as an indirect way to revoke permissions.** Dangling references are not a trustworthy authorization policy.
 
-Một workflow nghỉ việc nên có các bước nghiệp vụ được phê duyệt: xác minh identity, hạn chế/disable login theo directory hỗ trợ, thu hồi các quyền cần thiết, điều chỉnh nhóm, move entry nếu phù hợp và đối soát session/token ngoài LDAP. Nếu workflow nhiều hệ thống bị lỗi giữa chừng, phải lưu trạng thái và cơ chế recovery; không coi rename đơn lẻ là đã offboard hoàn tất.
+An offboarding workflow should execute approved business steps: verify identity, restrict/disable login per directory support, revoke required privileges, adjust groups, move the entry if appropriate, and reconcile non-LDAP sessions/tokens. If a multi-system workflow fails mid-way, persist state and recovery logic; never treat a lone rename as complete offboarding.
 
-### 13.1. Đúng dữ liệu không có nghĩa đúng chính sách
+### 13.1. Correct Data Does Not Mean Correct Policy
 
-| Quan sát | Đánh giá kỹ thuật | Câu hỏi nghiệp vụ |
+| Observation | Technical assessment | Business question |
 | --- | --- | --- |
-| Group.member được cập nhật từ DN cũ sang DN mới | Reference không bị đứt | User có còn được phép thuộc nhóm ấy không? |
-| Group.member vẫn DN cũ | Reference có thể stale | Cần sửa hay cần gỡ membership hẳn? |
-| Không còn member sau rename | Reference có thể đã bị mất | Có làm mất quyền hợp lệ cần giữ không? |
-| memberOf thay đổi theo linked attributes | AD đã duy trì backlink | Có primary/nested group quyền chưa được tính không? |
-| Login name giữ nguyên sau move | Identity có thể ổn định | Account có cần disable/rotate credentials? |
+| `Group.member` updated from old DN to new DN | Reference is unbroken | Should the user still belong to that group? |
+| `Group.member` still holds old DN | Reference may be stale | Should it be repaired or completely removed? |
+| `member` missing after rename | Reference may have been lost | Were legitimate required permissions dropped? |
+| `memberOf` updated via linked attributes | AD maintained the backlink | Are there uncounted primary/nested group permissions? |
+| Login name unchanged after move | Identity may stay stable | Does the account need disabling or credential rotation? |
 
-**Vì vậy yêu cầu chấp nhận phải bao gồm cả hai lớp:** trạng thái liên kết kỹ thuật và chính sách quyền của người dùng.
+**Acceptance criteria must therefore cover both layers:** technical link state and user authorization policy.
 
-## 14. Rename/move trong workflow nhiều hệ thống
+## 14. Rename/Move in a Multi-System Workflow
 
-Một hệ thống thực tế có thể chứa DN trong:
+A real system may store DNs in:
 
 ~~~text
 LDAP:
@@ -840,27 +840,27 @@ External app:
   policy.subjectDn = uid=an,ou=employees,dc=example,dc=org
 ~~~
 
-**LDAP server không thể tự sửa database, cache hoặc hệ thống ngoài**. Ứng dụng cần cơ chế điều phối:
+**The LDAP server cannot update databases, caches, or external systems.** The application needs an orchestration mechanism:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu rename/move đã được phê duyệt"] --> B["Ghi journal: operationId, oldDn, newDn"]
+    A["Approved rename/move request"] --> B["Write journal: operationId, oldDn, newDn"]
     B --> C["Preflight: entry + group refs + ACL"]
     C --> D["LDAP Modify DN"]
-    D --> E{"Biết rõ kết quả?"}
-    E -->|Success| F["Kiểm tra LDAP entry và refs"]
-    E -->|Mất response| G["OUTCOME_UNKNOWN: đọc actual LDAP state"]
+    D --> E{"Outcome clearly known?"}
+    E -->|Success| F["Inspect LDAP entry and refs"]
+    E -->|Lost response| G["OUTCOME_UNKNOWN: read actual LDAP state"]
     G --> F
-    F --> H{"Có thiếu/sai references?"}
-    H -->|Không| I["Sửa DB/cache/external links theo owner"]
-    H -->|Có| J["Đối soát hoặc repair có điều kiện"]
+    F --> H{"Missing/wrong references?"}
+    H -->|No| I["Update DB/cache/external links per owner"]
+    H -->|Yes| J["Reconcile or conditionally repair"]
     J --> I
-    I --> K["Xác minh policy và đánh dấu COMPLETED"]
+    I --> K["Verify policy and mark COMPLETED"]
 ~~~
 
-### 14.1. Journal trạng thái cần lưu gì?
+### 14.1. What Should the State Journal Store?
 
-Ví dụ một bản ghi theo workflow do ứng dụng quản lý:
+Example of an application-managed workflow record:
 
 ~~~json
 {
@@ -877,85 +877,85 @@ Ví dụ một bản ghi theo workflow do ứng dụng quản lý:
 }
 ~~~
 
-Đây chỉ là format minh họa; **Spring LDAP không tự tạo durable journal**. Các **oldDnRef/newDnRef** đại diện dữ liệu được bảo vệ, tránh ghi DN/PII thẳng vào log công khai. Ứng dụng cần thêm idempotency key, optimistic version/CAS, retry budget, lease của worker và thời hạn lưu khi triển khai thật.
+This format is illustrative only; **Spring LDAP does not create a durable journal automatically**. `oldDnRef`/`newDnRef` represent protected data references, avoiding logging raw DNs/PII into public logs. Production deployments need idempotency keys, optimistic versioning/CAS, retry budgets, worker leases, and retention policies.
 
-### 14.2. Những trạng thái cần phân biệt
+### 14.2. States to Distinguish
 
-| Trạng thái | Ý nghĩa | Việc cần làm |
+| State | Meaning | Action required |
 | --- | --- | --- |
-| **PREPARED** | Đã lưu kế hoạch và preflight | Gửi Modify DN |
-| **LDAP_RENAME_APPLYING** | Đã gửi hoặc chuẩn bị gửi request | Chờ response/kiểm tra actual state |
-| **LDAP_RENAME_APPLIED** | Xác minh entry đã đến DN mới | Kiểm tra references |
-| **OUTCOME_UNKNOWN** | Không biết rename có được server áp dụng chưa | Đọc old/new DN và ID server-managed |
-| **REFERENCES_RECONCILING** | Đang kiểm tra/điều chỉnh nơi tham chiếu | Retry bounded, xử lý ACL/concurrency |
-| **EXTERNAL_SYNC_PENDING** | LDAP ổn nhưng DB/cache/ứng dụng khác chưa đồng bộ | Outbox/event và reconciliation |
-| **COMPLETED** | Đã kiểm chứng mọi invariant của nghiệp vụ | Kết thúc và audit |
-| **NEEDS_RECONCILIATION** | State mâu thuẫn, sửa tự động không an toàn | Điều tra, can thiệp được phê duyệt |
+| **PREPARED** | Plan and preflight saved | Send Modify DN |
+| **LDAP_RENAME_APPLYING** | Request sent or about to be sent | Wait for response / check actual state |
+| **LDAP_RENAME_APPLIED** | Verified entry reached new DN | Check references |
+| **OUTCOME_UNKNOWN** | Unknown whether server applied rename | Read old/new DNs and server-managed ID |
+| **REFERENCES_RECONCILING** | Checking/adjusting referencing entries | Bounded retries; handle ACL/concurrency |
+| **EXTERNAL_SYNC_PENDING** | LDAP is healthy, but DB/cache/other apps are not yet synced | Outbox/events and reconciliation |
+| **COMPLETED** | All business invariants verified | Finish and audit |
+| **NEEDS_RECONCILIATION** | Conflicting state; automatic fix unsafe | Investigate and apply approved intervention |
 
-Không biến **LDAP_RENAME_APPLIED** thành **COMPLETED** nếu hợp đồng yêu cầu group membership, authorization và database key cũng đã đúng. Đây là nguyên tắc chung cho **Spring LDAP compensating transactions**: client có thể cố bù trừ nhưng **không có transaction ACID nguyên tử giữa LDAP, SQL và cache**.
+Never transition **LDAP_RENAME_APPLIED** to **COMPLETED** if the contract requires group memberships, authorization, and database keys to be updated as well. This is the general principle for **Spring LDAP compensating transactions**: clients can attempt best-effort compensation, yet **no atomic ACID transaction spans LDAP, SQL, and caches**.
 
-### 14.3. Khi LDAP rename trả lỗi mạng
+### 14.3. When LDAP Rename Returns a Network Error
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring service
     participant LDAP as LDAP server
     App->>LDAP: Modify DN oldDn -> newDn
-    LDAP->>LDAP: Đổi tên entry thành công
-    LDAP--xApp: Mất kết nối trước response
-    Note over App: CommunicationException, outcome chưa rõ
-    App->>LDAP: Lookup oldDn và newDn khi kết nối phục hồi
+    LDAP->>LDAP: Entry renamed successfully
+    LDAP--xApp: Connection lost before response
+    Note over App: CommunicationException, outcome unknown
+    App->>LDAP: Look up oldDn and newDn once reconnected
     LDAP-->>App: Actual directory state
 ~~~
 
-Nếu oldDn không còn và newDn tồn tại, **chưa đủ** để kết luận đó là đúng entry do request này chuyển. Nên đối chiếu **server-managed object identity**, thông tin journal và concurrency theo chính sách. Nếu cả hai DN tồn tại, hoặc cả hai đều không tồn tại, không thực hiện rename lại/xóa tự động.
+Even if `oldDn` is gone and `newDn` exists, **that alone is insufficient** to prove it is the exact entry moved by this request. Reconcile **server-managed object identity**, journal records, and concurrency per policy. If both DNs exist, or neither exists, never automatically re-issue rename or delete.
 
-Đừng retry **LdapTemplate.rename(oldDn,newDn)** vô điều kiện sau **CommunicationException**: lần đầu có thể đã thành công, và lần lặp có thể trả **noSuchObject (32)** hoặc xung đột, khiến ứng dụng hiểu sai trạng thái.
+Never unconditionally retry **LdapTemplate.rename(oldDn, newDn)** after **CommunicationException**: the first attempt may have succeeded, and the repeat attempt could fail with **noSuchObject (32)** or a conflict, misleading the application about state.
 
-### 14.4. Idempotency và đồng bộ tham chiếu ngoài LDAP
+### 14.4. Idempotency and Synchronizing Non-LDAP References
 
-Một workflow tốt cần phân biệt:
+A well-designed workflow distinguishes:
 
-- **Cùng operationId được gọi lại**: không gửi lại Modify DN nếu đã xác nhận hoặc đang đối soát.
-- **Cùng user nhưng hai yêu cầu move khác nhau**: có thể cạnh tranh, phải dùng version/lease hoặc cơ chế ownership.
-- **LDAP server tự sửa group**: app chỉ xác minh, không chạy repair trùng.
-- **Ứng dụng chịu trách nhiệm custom attribute**: cập nhật có điều kiện, ghi checkpoint từng entry.
-- **DB/cache**: dùng outbox/event có idempotency key, invalidate cache bằng định danh ổn định hơn DN nếu có thể.
-- **Có replication lag**: đừng trả negative verdict khi mới đọc từ replica chưa đồng bộ.
+- **Same `operationId` invoked again**: do not re-send Modify DN if already confirmed or currently reconciling.
+- **Same user, two different move requests**: may compete; use versioning/leases or ownership locks.
+- **LDAP server auto-updates groups**: app only verifies, avoiding duplicate repair writes.
+- **Application owns custom attributes**: conditionally update and checkpoint per entry.
+- **DB/cache**: use outbox/events with idempotency keys, invalidating caches by a more stable identifier than DN whenever possible.
+- **Replication lag present**: do not issue a negative verdict right after reading from an unsynchronized replica.
 
-Với **entryUUID** của OpenLDAP hoặc **objectGUID** của AD, có thể dùng làm bằng chứng danh tính mạnh hơn chuỗi DN qua rename nội bộ, nhưng phải xác minh khả năng đọc và tính ổn định theo môi trường; không coi ID giữ nguyên trong mọi migration giữa directory/forest.
+OpenLDAP's **entryUUID** or AD's **objectGUID** can provide stronger identity evidence than a DN string across internal renames, provided readability and stability are verified for your environment; do not assume IDs remain identical across every cross-directory or cross-forest migration.
 
-## 15. Bảo mật của chức năng đổi tên và tự cập nhật tham chiếu
+## 15. Security of Renaming and Automatic Reference Updates
 
-Đổi tên/move LDAP entry thường nhạy cảm vì có thể thay đổi **vùng ACL, phạm vi search, policy áp dụng và group/authorization side effects**.
+Renaming/moving LDAP entries is sensitive because it can alter **ACL zones, search scopes, applied policies, and group/authorization side effects**.
 
-Các nguyên tắc:
+Principles:
 
-1. **Xác thực và phân quyền HTTP** tách biệt với ACL của service account LDAP. Không cho một caller thường tự di chuyển người dùng đến **ou=admins**.
-2. **Allowlist parent DN**, naming context và loại entry có thể move; không nhận raw DN từ request rồi đưa thẳng vào **ldapTemplate.rename**.
-3. Tạo DN bằng **LdapNameBuilder/Rdn**; tạo filter bằng **LdapQueryBuilder**. DN escaping khác filter escaping.
-4. Dùng **LDAPS/StartTLS** với CA và hostname verification, không tắt trust validation để vượt lỗi Modify DN.
-5. Chỉ cấp quyền **rename, đọc group, sửa reference** cho các account thực sự cần; phân quyền sửa membership thường phải chặt hơn đọc LDAP.
-6. Không log bind password, token, toàn bộ LDAP attributes, raw DN chứa PII hoặc diagnosticMessage chưa xử lý.
-7. Không cho API sửa **member** hoặc **memberOf** tùy tiện để “khôi phục” nếu không có chính sách IAM xác định đúng quyền.
-8. Hạn chế **rate/concurrency** của operation có thể kích hoạt refint search trên nhiều nhóm; log metric nhưng tránh rò rỉ danh sách users/groups.
-9. Kiểm tra hậu điều kiện **không cấp quyền ngoài ý muốn**, nhất là khi chuyển user vào/ra OU chịu chính sách đặc biệt.
-10. Các tác vụ repair hoặc xóa dangling reference phải có audit, dry-run và quyền operator phù hợp.
+1. **HTTP authentication and authorization** are separate from the LDAP service account's ACLs. Never allow an ordinary caller to move users into **ou=admins**.
+2. **Allowlist parent DNs**, naming contexts, and movable entry types; never pass raw DNs from requests directly into **ldapTemplate.rename**.
+3. Construct DNs with **LdapNameBuilder/Rdn**; construct filters with **LdapQueryBuilder**. DN escaping differs from filter escaping.
+4. Use **LDAPS/StartTLS** with CA and hostname verification; never disable trust validation to bypass Modify DN errors.
+5. Grant **rename, group-read, and reference-modify** permissions only to accounts that genuinely need them; membership write rights must normally be tighter than LDAP read rights.
+6. Never log bind passwords, tokens, full LDAP attributes, raw DNs containing PII, or unsanitized diagnostic messages.
+7. Never let an API arbitrarily edit **member** or **memberOf** to "recover" without an IAM policy enforcing proper permissions.
+8. Limit **rate/concurrency** of operations that trigger refint scans across many groups; log metrics without leaking user/group lists.
+9. Verify postconditions **do not grant unintended privileges**, especially when moving users into or out of OUs governed by special policies.
+10. Repair tasks or dangling-reference cleanups require auditing, dry-run support, and appropriate operator privileges.
 
-**Một refint overlay/plugin có thể chạy bằng quyền cao ở server** để sửa các attribute mà client không tự sửa được. Vì vậy nó cũng cần kiểm soát cấu hình và theo dõi thay đổi: không cho người dùng ít quyền tự đăng ký attribute tùy ý vào danh sách refint.
+**A refint overlay/plugin may run with elevated internal privileges on the server** to update attributes clients cannot modify themselves. Therefore its configuration must also be protected and monitored: never allow low-privilege users to register arbitrary attributes into refint's watched list.
 
-## 16. Kiểm thử tích hợp: rename thành công chưa đủ để khẳng định refint
+## 16. Integration Testing: A Successful Rename Does Not Prove Refint Works
 
-Cần có hai nhóm kiểm thử:
+Two groups of tests are needed:
 
-- **Kiểm thử LDAP Modify DN**: entry thực sự có DN mới, DN cũ không còn, thuộc tính RDN và children xử lý đúng schema.
-- **Kiểm thử referential integrity**: từng reference attribute được cập nhật/xóa theo **cấu hình server cụ thể**, đúng cả khi chuyển người dùng, đổi tên OU cha, xóa entry hoặc gặp replication delay.
+- **LDAP Modify DN tests**: entry actually exists at the new DN, old DN is gone, and RDN attributes and children obey schema.
+- **Referential integrity tests**: each reference attribute is updated/removed per **specific server configuration**, across user moves, parent OU renames, deletions, and replication delays.
 
-Không chỉ mock **LdapTemplate.rename** rồi tuyên bố plugin server hoạt động: plugin/linked attributes chạy trong LDAP server, không chạy trong Java mock.
+Never merely mock **LdapTemplate.rename** and declare the server plugin works: plugins and linked attributes execute inside the LDAP server, not inside a Java mock.
 
-### 16.1. Chuẩn bị LDIF fixture
+### 16.1. Preparing an LDIF Fixture
 
-Ví dụ sau dành cho directory test, không áp thẳng vào production:
+The following example is for a test directory; do not apply directly to production:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -999,14 +999,14 @@ cn: backend
 member: uid=an,ou=employees,ou=people,dc=example,dc=org
 ~~~
 
-**Lưu ý:** Import chỉ những entry chưa tồn tại. Một LDAP server AD DS không nhận nguyên mẫu schema/LDIF OpenLDAP này theo cùng cách; với AD, chuẩn bị fixture bằng phương thức tạo user/group được AD hỗ trợ. Nhóm **groupOfNames** phải có ít nhất một member, vì vậy fixture tạo member trước khi thử rename.
+**Note:** Import only entries that do not yet exist. An AD DS server will not accept this OpenLDAP schema/LDIF template verbatim; for AD, prepare fixtures using AD-supported user/group creation methods. A **groupOfNames** group must have at least one member, so the fixture creates the member before testing rename.
 
-### 16.2. Xác minh bằng ldapsearch
+### 16.2. Verification with ldapsearch
 
-Tại một OpenLDAP/389 test có LDAPS hợp lệ, dùng tài khoản read-only:
+Against a test OpenLDAP/389 server with valid LDAPS, using a read-only account:
 
 ~~~bash
-# Trước move: tìm nhóm đang giữ full DN cũ.
+# Before move: find groups holding the old full DN.
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "ou=groups,dc=example,dc=org" -s sub \
@@ -1014,17 +1014,17 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   dn cn member
 ~~~
 
-Sau khi chạy service move user, kiểm tra cả filter cũ và mới:
+After running the move service, check both old and new filters:
 
 ~~~bash
-# Nhóm nào còn trỏ tới DN cũ?
+# Which groups still point to the old DN?
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "ou=groups,dc=example,dc=org" -s sub \
   "(member=uid=an,ou=employees,ou=people,dc=example,dc=org)" \
   dn member
 
-# Nhóm nào đã trỏ tới DN mới?
+# Which groups now point to the new DN?
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "ou=groups,dc=example,dc=org" -s sub \
@@ -1032,9 +1032,9 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   dn member
 ~~~
 
-Giá trị DN trong các filter trên là **fixture cố định**. Trong ứng dụng thật, không nối raw input vào LDAP filter; dùng LdapQueryBuilder/Filter API. Không ghi password vào command; **-W** yêu cầu nhập tương tác. Kiểm tra certificate chain/hostname của server.
+DN values in these filters are **fixed fixtures**. In real apps, never interpolate raw input into LDAP filters; use `LdapQueryBuilder`/Filter APIs. Never put passwords in commands; **-W** prompts interactively. Validate the server's certificate chain and hostname.
 
-### 16.3. Integration test Java kiểm tra entry mới
+### 16.3. Java Integration Test Checking the New Entry
 
 ~~~java
 package org.example.directory;
@@ -1057,8 +1057,8 @@ class DirectoryMoveIntegrationTest {
 
     @Test
     void moveChangesEntryDn() {
-        // Precondition: uid=test-move được seed dưới ou=employees;
-        // uid=test-move chưa tồn tại dưới ou=alumni.
+        // Precondition: uid=test-move is seeded under ou=employees;
+        // uid=test-move does not yet exist under ou=alumni.
         String uid = "test-move";
 
         Name oldDn = LdapNameBuilder
@@ -1087,127 +1087,127 @@ class DirectoryMoveIntegrationTest {
 }
 ~~~
 
-**Test này chỉ xác minh DN của entry**, không xác minh các group references. Fixture cần seed một user test có cn/sn hợp lệ và quyền rename, dọn dữ liệu sau test bằng workflow an toàn. Trên môi trường có LDAP alias/referral, cách diễn giải DN cũ có thể khác; phải dùng đúng naming/context policy.
+**This test only verifies the entry's DN**, not group references. The fixture must seed a test user with valid `cn`/`sn` and rename permissions, cleaning up data afterward safely. In environments with LDAP aliases/referrals, old-DN resolution can differ; follow the proper naming/context policy.
 
-### 16.4. Integration test referential integrity có cấu hình mong đợi
+### 16.4. Integration Test for Referential Integrity Based on Expected Configuration
 
-Để kiểm chứng plugin, cần một fixture riêng **uid=test-refint** và group chỉ dành cho test. Pseudocode JUnit:
+To verify the plugin, use a dedicated fixture **uid=test-refint** and a test-only group. JUnit pseudocode:
 
 ~~~java
-// Giả định preflight đã xác nhận:
+// Assume preflight confirmed:
 //   oldFullDn = uid=test-refint,ou=employees,ou=people,dc=example,dc=org
 //   newFullDn = uid=test-refint,ou=alumni,ou=people,dc=example,dc=org
-//   expectedGroups = [cn=refint-test,ou=groups] (Name tương đối)
+//   expectedGroups = [cn=refint-test,ou=groups] (relative Name)
 //
-// 1. assert old references tồn tại trước rename
+// 1. assert old references exist before rename
 // 2. moveService.moveKnownUidFromEmployeesToAlumni("test-refint")
-// 3. Đọc entry mới và chờ bounded nếu plugin async/replication chậm
+// 3. Re-read new entry and use bounded wait if plugin is async or replication lags
 // 4. oldRefs = finder.findGroupDnsReferencing(oldFullDn)
 // 5. newRefs = finder.findGroupDnsReferencing(newFullDn)
 //
-// Khi test profile được khai báo refintEnabled = true:
-//     assert oldRefs không chứa expectedGroups
-//     assert newRefs chứa expectedGroups
+// When test profile declares refintEnabled = true:
+//     assert oldRefs does not contain expectedGroups
+//     assert newRefs contains expectedGroups
 //
-// Khi test profile khai báo refintEnabled = false:
-//     kiểm chứng reference có thể còn oldDn;
-//     không dùng kết quả đó để kết luận server khác.
+// When test profile declares refintEnabled = false:
+//     verify reference may still hold oldDn;
+//     do not use that result to draw conclusions about other servers.
 //
-// 6. Nếu yêu cầu offboarding, kiểm tra quyền nhóm thật đã bị
-//    thu hồi theo policy, không chỉ kiểm tra DN trong member.
-// 7. Cleanup group + user thuộc đúng OU test theo runbook.
+// 6. If offboarding is required, verify effective group permissions were
+//    revoked per policy, not just DN in member.
+// 7. Clean up group + user in the right test OU per runbook.
 ~~~
 
-Không dùng vòng sleep vô hạn trong test. Với asynchronous plugin hoặc replication, dùng **deadline hữu hạn**, kiểm tra trạng thái khi timeout và ghi lại server endpoint mà test đọc. Mỗi test phải biết **kỳ vọng theo cấu hình backend**, không gọi “refint đã lỗi” chỉ vì server test cố ý tắt plugin.
+Never use unbounded sleep loops in tests. For asynchronous plugins or replication, use a **finite deadline**, check state on timeout, and record which server endpoint the test queried. Each test must know **the expected behavior for the configured backend**—never declare "refint is broken" merely because the test server intentionally disabled the plugin.
 
-### 16.5. Ma trận test quan trọng
+### 16.5. Essential Test Matrix
 
-| Kịch bản | Thiết lập | Điều phải xác minh |
+| Scenario | Setup | What must be verified |
 | --- | --- | --- |
-| Rename RDN trong cùng OU | uid hoặc cn đổi RDN | Entry có DN mới, thuộc tính RDN xử lý đúng server policy |
-| Move giữa OU cùng suffix | employees → alumni | Entry ở newDn, không còn oldDn |
-| **member** khi refint bật | Group trỏ tới oldDn | Group tham chiếu newDn theo cấu hình |
-| **member** khi refint tắt | Group trỏ tới oldDn | Reference stale được phát hiện, workflow repair đúng trách nhiệm |
-| **uniqueMember** | GroupOfUniqueNames | Kết quả theo khả năng/plugin/cú pháp đích, không suy từ member |
-| **manager** hoặc **seeAlso** | Thuộc tính DN-valued | Chỉ được sửa khi server quản lý attribute ấy |
-| **memberUid** | posixGroup lưu username | Move OU không làm thay đổi memberUid theo refint DN |
-| GroupOfNames member cuối | Thử delete user trong nhóm một member | Kiểm tra policy/schema/placeholder hoặc lỗi |
-| Rename OU có child | Một OU chứa nhiều user | Test references tới OU cha **và** descendants |
-| AD **member/memberOf** | Linked group relationship | Auto update, primary group ngoại lệ |
-| Group dynamic | memberURL và filter | Re-evaluate membership, không mặc định rewrite URL |
-| Custom text DN | description/legacyMemberText | Không kỳ vọng server tự sửa |
-| Cross-directory | Một reference tới LDAP khác | Không có tính toàn vẹn liên server tự động |
-| Replication lag | Hai servers/replicas | Đo độ trễ, không kết luận sai từ stale read |
-| Rename bị từ chối ACL | Account read-only | LDAP operation thất bại; group/reference không được coi là đã đồng bộ |
-| Move vào OU có policy khác | employees → alumni | Kiểm tra authentication/group access đúng policy |
-| Kết nối mất sau rename | Fault injection test | OUTCOME_UNKNOWN và recovery đọc actual state |
-| External DB/cache | Có cache oldDn | Làm mới qua event/outbox, không dựa refint của LDAP |
-| Concurrent group modify | Client khác sửa member cùng lúc | Repair không làm mất membership mới |
+| Rename RDN in same OU | Change `uid` or `cn` RDN | Entry has new DN; RDN attribute follows server policy |
+| Move between OUs in same suffix | employees → alumni | Entry at `newDn`; `oldDn` gone |
+| **member** with refint enabled | Group points to `oldDn` | Group references `newDn` per config |
+| **member** with refint disabled | Group points to `oldDn` | Stale reference detected; repair workflow acts per ownership |
+| **uniqueMember** | GroupOfUniqueNames | Behavior matches target capability/plugin/syntax; do not infer from `member` |
+| **manager** or **seeAlso** | DN-valued attributes | Auto-updated only when server manages those attributes |
+| **memberUid** | posixGroup storing usernames | OU move does not change `memberUid` via DN refint |
+| Last member of GroupOfNames | Try deleting user in single-member group | Verify policy/schema/placeholder or rejection error |
+| Rename OU with children | An OU containing multiple users | Test references to parent OU **and** descendants |
+| AD **member/memberOf** | Linked group relationship | Auto-updated; primary group exception |
+| Dynamic groups | `memberURL` and filter | Re-evaluate membership; do not assume URL rewrite |
+| Custom text DN | `description`/`legacyMemberText` | Do not expect server auto-fix |
+| Cross-directory | Reference to another LDAP | No automatic cross-server referential integrity |
+| Replication lag | Two servers/replicas | Measure lag; do not misdiagnose from stale reads |
+| Rename rejected by ACL | Read-only account | LDAP operation fails; groups/references must not be marked synced |
+| Move to OU with different policy | employees → alumni | Verify authentication/group access complies with policy |
+| Connection lost after rename | Fault injection test | `OUTCOME_UNKNOWN` and recovery reading actual state |
+| External DB/cache | Cache holding `oldDn` | Refresh via event/outbox, not LDAP refint |
+| Concurrent group modify | Another client edits `member` concurrently | Repair does not lose newly added memberships |
 
-**Đừng chạy thử delete hoặc rename subtree lớn trên production**. Thử trong OU test, dữ liệu giả hoặc directory được sao chép có kiểm soát, với người vận hành phê duyệt.
+**Never test deleting or renaming large subtrees in production.** Test inside a test OU, with dummy data, or in a controlled cloned directory with operator approval.
 
-## 17. Lỗi thường gặp và cách điều tra
+## 17. Common Errors and Investigation Steps
 
-| Hiện tượng | Giải thích có thể | Hướng xử lý |
+| Symptom | Possible explanation | Resolution |
 | --- | --- | --- |
-| LDAP rename success nhưng member vẫn oldDn | Refint chưa bật, không quản lý member hoặc đang delay | Kiểm tra plugin/overlay, phạm vi và replication; đối soát |
-| member ở group A đã sửa, group B chưa sửa | Scope plugin, ACL, index, replication hoặc group ngoài vùng | Ghi danh sách expectedGroups và kiểm tra từng group |
-| Trong AD, group.member đúng nhưng ứng dụng vẫn thấy DN cũ | Cache, replica/GC stale hoặc snapshot của app | Đọc endpoint phù hợp, invalidate cache |
-| group.memberOf không có group mong đợi | AD primaryGroupID, nested semantics, ACL hoặc membership khác | Kiểm tra group/member và policy AD, không coi backlink là toàn bộ quyền |
-| **noSuchObject (32)** | OldDn bị move rồi, hoặc base/parent sai | Kiểm tra old/new DN và identity trước khi retry |
-| **entryAlreadyExists (68)** | New DN đã bị chiếm | Không overwrite, giải quyết xung đột tên |
-| **invalidDNSyntax (34)** | DN được ghép chuỗi/escape sai | Dùng LdapNameBuilder/Rdn |
-| **insufficientAccessRights (50)** | Bind identity thiếu quyền rename/move hoặc modify group | Kiểm tra ACL theo thao tác; không dùng admin quyền rộng theo mặc định |
-| **objectClassViolation (65)** | RDN hoặc attributes vi phạm schema, refint xóa member cuối | Kiểm tra MUST/MAY, refint_nothing/placeholder policy |
-| **notAllowedOnNonLeaf (66)** | Server từ chối thao tác trên entry có con theo policy | Kiểm tra loại operation và ràng buộc server |
-| **affectsMultipleDSAs (71)** | Rename/move vượt vùng quản lý DSA | Không dùng rename đơn giản; thiết kế migration riêng |
-| **unwillingToPerform (53)** | Server policy từ chối rename/modify hoặc AD có quy tắc riêng | Xem diagnostic nội bộ và chính sách vendor |
-| **busy (51) / unavailable (52)** | Directory quá tải/không sẵn sàng | Backoff, rate-limit, giữ trạng thái workflow |
-| Modify member trả 16/20 | Server đã tự sửa hoặc client khác sửa trong lúc preflight | Đọc lại actual state, không retry sửa mù |
-| Tài khoản vẫn có quyền sau offboarding | Refint giữ nguyên group membership | Thực hiện thu hồi quyền theo policy, không dựa move OU |
+| LDAP rename succeeds, yet `member` still holds `oldDn` | Refint disabled, does not manage `member`, or delayed | Check plugin/overlay, scope, and replication; reconcile |
+| `member` updated in group A, not in group B | Plugin scope, ACLs, index, replication, or out-of-scope group | Record `expectedGroups` and inspect each group |
+| In AD, `group.member` is right, yet app sees old DN | Cache, stale replica/GC, or app snapshot | Query appropriate endpoint; invalidate cache |
+| `group.memberOf` lacks expected group | AD `primaryGroupID`, nested semantics, ACLs, or other membership | Inspect `group`/`member` and AD policy; do not treat backlink as complete permissions |
+| **noSuchObject (32)** | `oldDn` already moved, or wrong base/parent | Check old/new DN and identity before retrying |
+| **entryAlreadyExists (68)** | New DN already occupied | Do not overwrite; resolve naming conflict |
+| **invalidDNSyntax (34)** | DN concatenated/escaped improperly | Use `LdapNameBuilder`/`Rdn` |
+| **insufficientAccessRights (50)** | Bind identity lacks rename/move or group modify rights | Check ACLs per operation; do not default to broad admin accounts |
+| **objectClassViolation (65)** | RDN or attributes violate schema, or refint removed last member | Check `MUST`/`MAY` and `refint_nothing`/placeholder policy |
+| **notAllowedOnNonLeaf (66)** | Server disallows operation on entry with children per policy | Check operation type and server constraints |
+| **affectsMultipleDSAs (71)** | Rename/move crosses DSA management boundaries | Do not use plain rename; design dedicated migration |
+| **unwillingToPerform (53)** | Server policy rejects rename/modify, or AD-specific rules | Inspect internal diagnostics and vendor policies |
+| **busy (51) / unavailable (52)** | Directory overloaded/unavailable | Backoff, rate-limit, preserve workflow state |
+| Modify `member` returns 16/20 | Server already fixed it or another client edited between preflight | Re-read actual state; do not retry blindly |
+| Account retains access after offboarding | Refint preserved group membership | Explicitly revoke access per policy; do not rely on OU move |
 
-### 17.1. Quy trình chẩn đoán theo thứ tự
+### 17.1. Diagnostic Sequence in Order
 
-1. **Entry đã đổi DN chưa?** Lookup DN cũ/mới bằng một tài khoản đủ quyền và đúng ContextSource.
-2. **Đang kiểm tra reference nào?** Xác định member/uniqueMember/manager/custom và syntax thực tế.
-3. **Server sở hữu reference ấy không?** Kiểm tra refint overlay/plugin/AD linked attributes.
-4. **Vùng tìm reference đúng chưa?** Base DN, OU, ACL, naming contexts, directoryAlias.
-5. **Đã xét độ trễ chưa?** Plugin async, replication hoặc cache của client.
-6. **Có thay đổi đồng thời không?** Audit log/operationId, group cập nhật bởi client khác.
-7. **Nghiệp vụ cần giữ hay thu hồi quan hệ?** Đừng mặc định refint đúng về IAM.
-8. **Nếu thiếu update, ai sửa?** Server config hay app repair; không để hai cơ chế sửa cùng dữ liệu vô điều kiện.
+1. **Has the entry's DN changed?** Look up old/new DNs using an authorized account and proper ContextSource.
+2. **Which reference is being checked?** Identify `member`/`uniqueMember`/`manager`/custom and its actual syntax.
+3. **Does the server own that reference?** Check refint overlay/plugin/AD linked attributes.
+4. **Is the reference search scope right?** Base DN, OU, ACLs, naming contexts, `directoryAlias`.
+5. **Was lag accounted for?** Async plugins, replication, or client caches.
+6. **Were there concurrent changes?** Audit logs/`operationId`, groups modified by other clients.
+7. **Should the relationship be kept or revoked?** Never assume refint implies right IAM policy.
+8. **If updates are missing, who repairs them?** Server config or app repair; never let both modify the same data unconditionally.
 
-## 18. Tổng kết và bài tập tự luyện
+## 18. Summary and Practice Exercises
 
-**Cơ chế tự cập nhật tham chiếu theo máy chủ có giới hạn rõ ràng.** **LDAP Modify DN** đổi tên/vị trí entry, nhưng không yêu cầu mọi attribute chứa DN hoặc mọi hệ thống bên ngoài phải tự cập nhật. **OpenLDAP** cần **slapo-refint** và danh sách DN attributes phù hợp; **Red Hat/389 Directory Server** dùng plugin với scope/delay/replication riêng; **AD DS** có linked attributes như **member** được duy trì theo object link. **Không thể dùng hành vi của một directory làm cam kết cho mọi directory khác.**
+**Server-side automatic reference updates have clear limits.** **LDAP Modify DN** changes an entry's name/location, but does not require every DN-holding attribute or external system to update automatically. **OpenLDAP** requires **slapo-refint** and an explicit list of DN attributes; **Red Hat/389 Directory Server** uses a plugin with its own scope/delay/replication behavior; **AD DS** provides linked attributes such as **member** maintained via object links. **Behavior on one directory cannot serve as a guarantee for all other directories.**
 
-Trong ứng dụng **Spring Data LDAP**, hãy dùng **LdapTemplate.rename** cho thao tác rõ nghĩa, lấy DN thực tế thay vì đoán từ username khi naming convention không đảm bảo, kiểm tra reference trước/sau, phân biệt dữ liệu server có thể sửa với dữ liệu ứng dụng phải sửa và dùng reconciliation có điều kiện. Đặc biệt, **bảo toàn tham chiếu không thay thế quy tắc cấp/thu hồi quyền**: move user sang alumni có thể vẫn để user thuộc nhóm đặc quyền nếu không có bước nghiệp vụ bổ sung.
+In **Spring Data LDAP** applications, use **LdapTemplate.rename** for explicit rename/move intent, look up actual DNs rather than guessing from usernames when naming conventions aren't guaranteed, check references before/after, separate server-managed data from app-managed data, and apply conditional reconciliation. In particular, **preserving references does not replace privilege grant/revocation rules**: moving a user to alumni may leave them in privileged groups unless additional business steps run.
 
-**Bài tập:**
+**Exercises:**
 
-1. Trong ví dụ An chuyển employees → alumni, hãy chỉ ra **old DN**, **new DN** và giá trị **member** mong đợi nếu server bật refint cho member.
-2. Vì sao rename thành công không chứng minh bảng SQL lưu **ldap_dn** hoặc cache Redis đã được cập nhật?
-3. So sánh **slapo-refint** của OpenLDAP, Referential Integrity plugin của 389 DS và **linked attribute member** của AD DS.
-4. Vì sao một giá trị **legacyMemberText** trông giống DN có thể không được refint cập nhật? Khác biệt của **memberUid** là gì?
-5. Nếu OpenLDAP groupOfNames chỉ có một member và user bị xóa, cần xét schema/placeholder policy nào? Rủi ro bảo mật của placeholder?
-6. Đề xuất một bộ integration test kiểm tra **rename user**, **rename OU cha**, **member**, **manager**, **uniqueMember** và **custom string**.
-7. Viết cách tìm các group trỏ tới oldFullDn bằng LdapTemplate/LdapQueryBuilder mà không ghép filter raw.
-8. Nếu group đã có newDn và không còn oldDn sau move, tại sao app không nên gửi lệnh REMOVE oldDn + ADD newDn?
-9. Trong AD, vì sao **memberOf** đơn thuần có thể không phản ánh primary group hoặc toàn bộ quyền của user?
-10. Một user chuyển vào **ou=alumni** nhưng vẫn ở **cn=production-admins**. Bạn sẽ thiết kế workflow offboarding thế nào cho đúng bảo mật?
-11. Khi LDAP Modify DN bị mất response, làm sao phân biệt request chưa thực hiện và đã thực hiện trước khi retry?
-12. Nếu plugin cập nhật references sau operation với delay, ứng dụng nên trả trạng thái và áp dụng polling/timeout như thế nào?
+1. In the example moving An from `employees` → `alumni`, identify **old DN**, **new DN**, and the expected **member** value if the server enables refint for `member`.
+2. Why does a successful rename not prove an SQL table storing **ldap_dn** or a Redis cache has been updated?
+3. Compare OpenLDAP's **slapo-refint**, 389 DS's Referential Integrity plugin, and AD DS's **linked attribute `member`**.
+4. Why might a **legacyMemberText** value resembling a DN not be updated by refint? How does **memberUid** differ?
+5. If an OpenLDAP `groupOfNames` has only one member and the user is deleted, which schema/placeholder policies apply? What are the security risks of placeholders?
+6. Design an integration test suite covering **user rename**, **parent OU rename**, **member**, **manager**, **uniqueMember**, and **custom string**.
+7. Write a way to find groups pointing to `oldFullDn` via `LdapTemplate`/`LdapQueryBuilder` without raw filter string concatenation.
+8. If a group already contains `newDn` and no longer contains `oldDn` after a move, why should the app not send `REMOVE oldDn + ADD newDn`?
+9. In AD, why might **memberOf** alone fail to reflect primary groups or a user's full permissions?
+10. A user moved to **ou=alumni** yet remains in **cn=production-admins**. How would you design a secure offboarding workflow?
+11. When an LDAP Modify DN loses its response, how do you distinguish an unexecuted request from an executed one before retrying?
+12. If a plugin updates references post-operation with a delay, how should the application report status and apply polling/timeouts?
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Modify DN, Modify, result codes và giới hạn thao tác LDAP.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — DN, objectClass, attribute syntaxes, naming contexts.
-- [RFC 4514 — String Representation of DNs](https://www.rfc-editor.org/rfc/rfc4514) và [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — cú pháp escaping DN/filter.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — rename(Name, Name), lookup, search, modifyAttributes.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — ODM @Entry/@Id/@Attribute và repository.
-- [OpenLDAP 2.6 Administrator's Guide — Referential Integrity](https://cvs.openldap.org/doc/admin26/guide.html) — refint overlay, lựa chọn DN attributes, placeholder và giới hạn cấu hình.
-- [OpenLDAP slapo-refint(5)](https://man7.org/linux/man-pages/man5/slapo-refint.5.html) — tham số refint, hạn chế cú pháp DN/replication.
-- [Red Hat Directory Server 13 — Referential Integrity plugin](https://docs.redhat.com/en/documentation/red_hat_directory_server/13/html/security_and_access_control/user-management-and-authentication) — cấu hình plugin và bảo trì group/member references.
-- [Red Hat Directory Server 12 — Using Referential Integrity](https://docs.redhat.com/en/documentation/red_hat_directory_server/12/html/user_management_and_authentication/assembly_using-referential-integrity-to-maintain-relationships-between-entries) — chính sách delay và hoạt động sau rename/delete.
-- [Microsoft Learn — Active Directory Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects) — thuộc tính member và tự cập nhật DN của linked member khi move/rename.
-- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-domain-services) — đặc điểm AD DS, schema và các quy tắc khác LDAP thông thường.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — Modify DN, Modify, result codes, and LDAP operation limits.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — DNs, objectClass, attribute syntaxes, naming contexts.
+- [RFC 4514 — String Representation of DNs](https://www.rfc-editor.org/rfc/rfc4514) and [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — DN/filter escaping syntax.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `rename(Name, Name)`, `lookup`, `search`, `modifyAttributes`.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — ODM `@Entry`/`@Id`/`@Attribute` and repositories.
+- [OpenLDAP 2.6 Administrator's Guide — Referential Integrity](https://cvs.openldap.org/doc/admin26/guide.html) — refint overlay, selecting DN attributes, placeholders, and configuration limits.
+- [OpenLDAP slapo-refint(5)](https://man7.org/linux/man-pages/man5/slapo-refint.5.html) — refint parameters, DN syntax/replication constraints.
+- [Red Hat Directory Server 13 — Referential Integrity plugin](https://docs.redhat.com/en/documentation/red_hat_directory_server/13/html/security_and_access_control/user-management-and-authentication) — plugin configuration and maintaining group/member references.
+- [Red Hat Directory Server 12 — Using Referential Integrity](https://docs.redhat.com/en/documentation/red_hat_directory_server/12/html/user_management_and_authentication/assembly_using-referential-integrity-to-maintain-relationships-between-entries) — delay policies and post-rename/delete behavior.
+- [Microsoft Learn — Active Directory Group Objects](https://learn.microsoft.com/en-us/windows/win32/ad/group-objects) — `member` attribute and automatic DN updates for linked members on move/rename.
+- [Microsoft Learn — Active Directory Domain Services](https://learn.microsoft.com/en-us/windows/win32/ad/active-directory-domain-services) — AD DS characteristics, schema, and rules differing from standard LDAP.

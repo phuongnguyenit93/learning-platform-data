@@ -1,12 +1,12 @@
-# WITH, phạm vi biến và truy vấn nhiều giai đoạn
+# WITH, Variable Scope, and Multi-Stage Queries
 
-Trong Cypher, một truy vấn đồ thị thường không chỉ tìm node rồi trả về ngay. Ta có thể cần lọc dữ liệu, tính số lượng, sắp xếp, giữ lại một nhóm kết quả, sau đó tiếp tục đi qua relationship để lấy thêm thông tin. `WITH` giúp chia truy vấn thành các giai đoạn như vậy.
+In Cypher, a graph query often does more than match nodes and return them immediately. You may need to filter data, compute counts, sort, keep a subset of results, and then continue traversing relationships to fetch additional information. `WITH` lets you split a query into such stages.
 
-`WITH` nhận các hàng kết quả từ phần trước, chọn những biến hoặc biểu thức sẽ chuyển tiếp, có thể đổi tên, tính toán, gom nhóm và lọc chúng. Nó đồng thời tạo ranh giới phạm vi biến: chỉ những biến được đưa qua `WITH` mới còn dùng được ở phần tiếp theo. Nắm vững hai vai trò này giúp viết Cypher nhiều bước dễ đọc và tránh lỗi tham chiếu biến.
+`WITH` takes the result rows from the preceding part, selects which variables or expressions to carry forward, and can rename, compute, group, and filter them. At the same time, it creates a variable scope boundary: only variables passed through `WITH` remain available in the subsequent part. Mastering these two roles makes multi-step Cypher easier to read and prevents variable reference errors.
 
-## 1. `WITH` hoạt động như một bước chuyển tiếp
+## 1. `WITH` Acts as a Pipeline Step
 
-Hãy hình dung Cypher xử lý kết quả theo một luồng hàng. Mỗi hàng chứa các biến đang có, chẳng hạn node `p`, node `m` hoặc một giá trị số. `WITH` tạo một tập hàng trung gian mới từ luồng đó.
+Picture Cypher processing results as a stream of rows. Each row contains the currently bound variables, such as node `p`, node `m`, or a numeric value. `WITH` builds a new intermediate set of rows from that stream.
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -16,16 +16,16 @@ RETURN p.name AS actor, m.title AS movie
 ORDER BY actor, movie
 ```
 
-Truy vấn thực hiện theo thứ tự:
+The query executes in order:
 
-1. `MATCH` tìm các cặp người và phim được nối bởi relationship `ACTED_IN`.
-2. `WITH p, m` chuyển hai node sang giai đoạn tiếp theo.
-3. `WHERE` gắn với `WITH` lọc các hàng theo năm phát hành.
-4. `RETURN` chọn các giá trị cần trả về; `ORDER BY` sắp xếp kết quả cuối.
+1. `MATCH` finds person-and-movie pairs connected by an `ACTED_IN` relationship.
+2. `WITH p, m` passes both nodes to the next stage.
+3. `WHERE` attached to `WITH` filters the rows by release year.
+4. `RETURN` selects the values to return; `ORDER BY` sorts the final result.
 
-`WITH` không phải lệnh lưu dữ liệu tạm xuống database và cũng không tạo một transaction mới. Nó tổ chức luồng xử lý logic bên trong cùng một câu lệnh Cypher. Nếu truy vấn chạy qua Spring Data Neo4j, ranh giới transaction vẫn do cấu hình transaction của ứng dụng và Spring quản lý.
+`WITH` does not save temporary data to the database, nor does it start a new transaction. It organizes the logical processing flow within a single Cypher statement. When executed through Spring Data Neo4j, transaction boundaries are still managed by your application and Spring transaction configuration.
 
-Một `WITH` có thể chuyển tiếp node, relationship, scalar, list, map hoặc biểu thức được tính toán. Ta cũng có thể đặt bí danh bằng `AS`:
+A `WITH` clause can forward nodes, relationships, scalars, lists, maps, or computed expressions. You can also assign aliases with `AS`:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -34,13 +34,13 @@ WHERE releaseYear >= 2020
 RETURN actorName, releaseYear
 ```
 
-Sau `WITH`, phần truy vấn phía sau làm việc với `actorName` và `releaseYear`. Hai biến `p` và `m` không còn trong phạm vi vì chúng không được chuyển tiếp.
+After `WITH`, the rest of the query works with `actorName` and `releaseYear`. The variables `p` and `m` are no longer in scope because they were not passed forward.
 
-## 2. Phạm vi biến: biến nào còn tồn tại sau `WITH`?
+## 2. Variable Scope: Which Variables Survive After `WITH`?
 
-Quy tắc quan trọng nhất là: một biến chỉ còn khả dụng sau `WITH` nếu nó xuất hiện trong danh sách biểu thức của `WITH`, kể cả dưới một bí danh mới.
+The most important rule is: a variable remains available after `WITH` only if it appears in the `WITH` expression list, including under a new alias.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -49,9 +49,9 @@ MATCH (actor)-[:ACTED_IN]->(nextMovie:Movie)
 RETURN actor.name AS actorName, movieTitle, nextMovie.title AS nextTitle
 ```
 
-`p` được chuyển tiếp dưới tên `actor`, còn tiêu đề phim được chuyển tiếp dưới tên `movieTitle`. Vì thế giai đoạn tiếp theo có thể dùng `actor`, `movieTitle`; nó không thể dùng tên cũ `p` hoặc `m`.
+`p` is forwarded under the name `actor`, and the movie title is forwarded under `movieTitle`. Therefore, the next stage can use `actor` and `movieTitle`; it cannot use the old names `p` or `m`.
 
-Ví dụ lỗi phạm vi biến:
+Variable scope error example:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -60,7 +60,7 @@ MATCH (p)-[:ACTED_IN]->(otherMovie:Movie)
 RETURN actorName, otherMovie.title
 ```
 
-Đoạn trên không hợp lệ vì `p` đã bị loại khỏi phạm vi ở `WITH`. Nếu giai đoạn sau cần node người, hãy chuyển tiếp node đó:
+The snippet above is invalid because `p` was dropped from scope at `WITH`. If the next stage needs the person node, forward that node as well:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -69,7 +69,7 @@ MATCH (actor)-[:ACTED_IN]->(otherMovie:Movie)
 RETURN actorName, otherMovie.title
 ```
 
-`WITH *` chuyển tiếp tất cả biến hiện đang có trong phạm vi:
+`WITH *` forwards all variables currently in scope:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -78,13 +78,13 @@ WHERE m.released >= 2020
 RETURN p.name, m.title
 ```
 
-Cách này tiện khi chỉ muốn thêm một bước lọc mà chưa muốn thay đổi danh sách biến. Tuy nhiên, nó có thể giữ lại nhiều biến hơn mức cần thiết và làm phạm vi truy vấn khó theo dõi. Trong truy vấn nhiều giai đoạn, nên liệt kê tường minh các biến thực sự cần dùng ở bước kế tiếp.
+This is convenient when you just want to add a filtering step without rewriting the variable list. However, it can retain more variables than necessary and make query scope harder to follow. In multi-stage queries, explicitly list only the variables actually needed in the next step.
 
-Khi đổi tên bằng `AS`, hãy dùng bí danh mới ở các phần sau. Ví dụ `WITH p AS actor` có nghĩa là giai đoạn tiếp theo tham chiếu `actor`, không tham chiếu `p`.
+When renaming with `AS`, use the new alias in subsequent parts. For example, `WITH p AS actor` means the next stage references `actor`, not `p`.
 
-## 3. Lọc, sắp xếp và giới hạn kết quả giữa các giai đoạn
+## 3. Filtering, Sorting, and Limiting Results Between Stages
 
-`WITH` có thể kết hợp với `WHERE`, `ORDER BY`, `SKIP` và `LIMIT`. Nhờ đó, ta kiểm soát số hàng được chuyển sang phần truy vấn tiếp theo.
+`WITH` can be combined with `WHERE`, `ORDER BY`, `SKIP`, and `LIMIT`. This lets you control how many rows flow into the next part of the query.
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -97,11 +97,11 @@ RETURN p.name AS actor, movieCount, collect(DISTINCT m.title) AS movies
 ORDER BY movieCount DESC, actor
 ```
 
-Ở giai đoạn đầu, truy vấn đếm số phim khác nhau của mỗi người. `WHERE` giữ lại người có số phim đạt ngưỡng; `ORDER BY` sắp xếp theo số phim và tên; `LIMIT 10` chỉ chuyển tối đa mười người sang giai đoạn tiếp theo. Sau đó truy vấn tìm lại các phim của những người đã chọn và gom tiêu đề thành danh sách.
+In the first stage, the query counts the distinct movies for each person. `WHERE` keeps people whose movie count meets the threshold; `ORDER BY` sorts by movie count and name; `LIMIT 10` passes at most ten people to the next stage. Then the query matches the movies of those selected people again and collects their titles into a list.
 
-Thứ tự các bước làm thay đổi ý nghĩa truy vấn. `LIMIT 10` ở trên giới hạn mười người sau khi đã gom nhóm, trước khi tìm lại danh sách phim. Nếu đặt `LIMIT` sau lần `MATCH` thứ hai, nó có thể giới hạn mười hàng phim thay vì mười người. Khi đọc hoặc sửa truy vấn, hãy xác định mỗi `LIMIT` đang giới hạn loại hàng nào.
+The order of steps changes the query's meaning. `LIMIT 10` above limits to ten people after grouping, before fetching their movie lists. Placing `LIMIT` after the second `MATCH` could limit to ten movie rows instead of ten people. When reading or editing a query, identify what kind of rows each `LIMIT` applies to.
 
-Có thể dùng `SKIP` và `LIMIT` để phân trang một giai đoạn:
+You can use `SKIP` and `LIMIT` to paginate a stage:
 
 ```cypher
 MATCH (m:Movie)
@@ -112,11 +112,11 @@ LIMIT $pageSize
 RETURN m.title AS title, m.released AS released
 ```
 
-Luôn dùng `ORDER BY` với tiêu chí ổn định trước khi phân trang. Nếu không có thứ tự xác định, các hàng ở từng trang có thể thay đổi giữa các lần chạy. Trong ứng dụng, truyền `offset` và `pageSize` dưới dạng tham số; đồng thời kiểm tra giới hạn kích thước trang ở tầng service.
+Always use `ORDER BY` with stable criteria before paginating. Without deterministic ordering, the rows on each page can shift between executions. In an application, pass `offset` and `pageSize` as parameters, and validate page size limits in the service layer.
 
-## 4. Gom nhóm và tính toán với `WITH`
+## 4. Grouping and Aggregating with `WITH`
 
-Một công dụng quan trọng của `WITH` là gom nhóm hàng và tạo giá trị tổng hợp. Khi có hàm tổng hợp như `count()`, `collect()`, `sum()`, `avg()`, `min()` hoặc `max()`, các biểu thức không tổng hợp trong cùng `WITH` trở thành khóa nhóm.
+An important use of `WITH` is grouping rows and computing aggregate values. When an aggregate function such as `count()`, `collect()`, `sum()`, `avg()`, `min()`, or `max()` is present, the non-aggregate expressions in the same `WITH` become the grouping keys.
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -125,19 +125,19 @@ RETURN p.name AS actor, movieCount
 ORDER BY movieCount DESC
 ```
 
-Ở đây `p` là khóa nhóm, vì vậy mỗi người tạo ra một hàng với số phim khác nhau. `count(DISTINCT m)` đếm node phim duy nhất; dùng `count(m)` nếu muốn đếm số hàng có `m`, kể cả khi một node có thể xuất hiện ở nhiều hàng.
+Here `p` is the grouping key, so each person produces one row with their distinct movie count. `count(DISTINCT m)` counts unique movie nodes; use `count(m)` if you want to count rows containing `m`, even when a node may appear across multiple rows.
 
-Các hàm tổng hợp thường dùng:
+Common aggregate functions:
 
-| Hàm | Ý nghĩa |
+| Function | Meaning |
 | --- | --- |
-| `count(x)` | Đếm số giá trị khác `null`; `count(*)` đếm số hàng |
-| `collect(x)` | Gom các giá trị thành một list; giá trị `null` bị bỏ qua |
-| `sum(x)` | Tính tổng |
-| `avg(x)` | Tính trung bình |
-| `min(x)`, `max(x)` | Lấy giá trị nhỏ nhất hoặc lớn nhất |
+| `count(x)` | Counts non-`null` values; `count(*)` counts rows |
+| `collect(x)` | Gathers values into a list; `null` values are ignored |
+| `sum(x)` | Computes the sum |
+| `avg(x)` | Computes the average |
+| `min(x)`, `max(x)` | Returns the minimum or maximum value |
 
-Ví dụ, muốn có danh sách phim của từng người:
+For example, to get each person's list of movies:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -145,7 +145,7 @@ WITH p, collect(DISTINCT m.title) AS movieTitles
 RETURN p.name AS actor, movieTitles
 ```
 
-Nếu thứ tự phần tử trong list có ý nghĩa, hãy sắp xếp các hàng trước khi gom:
+If the order of elements inside the list matters, sort the rows before collecting:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -155,11 +155,11 @@ WITH p, collect(m.title) AS newestFirst
 RETURN p.name AS actor, newestFirst
 ```
 
-Đừng dựa vào thứ tự ngẫu nhiên của các hàng đầu vào để suy ra thứ tự trong list. Đặt `ORDER BY` ở giai đoạn ngay trước `collect()` để thể hiện rõ thứ tự mong muốn.
+Do not rely on arbitrary input row ordering to assume the list order. Place `ORDER BY` in the stage immediately preceding `collect()` to make the intended order explicit.
 
-## 5. Xây dựng truy vấn nhiều giai đoạn
+## 5. Building Multi-Stage Queries
 
-Một truy vấn nhiều giai đoạn thường có dạng:
+A multi-stage query typically follows this structure:
 
 ```cypher
 MATCH ...
@@ -170,7 +170,7 @@ WITH ...
 RETURN ...
 ```
 
-Mỗi `WITH` nên có một mục đích cụ thể: giảm số hàng, tính chỉ số, đổi tên biến, loại trùng lặp hoặc chuẩn bị dữ liệu cho bước tiếp theo. Ví dụ sau tìm những diễn viên đã tham gia ít nhất một số lượng phim nhất định, rồi trả về số phim và danh sách tiêu đề:
+Each `WITH` should have a specific purpose: reducing row count, computing metrics, renaming variables, deduplicating, or preparing data for the next step. The following example finds actors who have appeared in at least a given number of movies, then returns the movie count and list of titles:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -182,19 +182,19 @@ RETURN p.name AS actorName, movieCount, movieTitles
 ORDER BY movieCount DESC, actorName
 ```
 
-Truy vấn này có ba giai đoạn rõ ràng:
+This query has three clear stages:
 
-1. Tìm người và phim, sau đó gom nhóm theo người để tính `movieCount`.
-2. Lọc theo `$minMovies`, rồi dùng node `p` đã chuyển tiếp để tìm các phim của người đó.
-3. Gom tiêu đề phim và trả về một hàng cho mỗi người.
+1. Find people and movies, then group by person to compute `movieCount`.
+2. Filter by `$minMovies`, then use the forwarded node `p` to find that person's movies.
+3. Collect movie titles and return one row per person.
 
-Lưu ý rằng `p` và `movieCount` phải được chuyển qua giai đoạn thứ hai. Ở `WITH` tiếp theo, cả hai tiếp tục được giữ lại vì kết quả cuối vẫn cần node người và số lượng phim. Nếu bỏ `p` khỏi danh sách `WITH`, `MATCH` sau đó sẽ không thể dùng nó.
+Notice that both `p` and `movieCount` must be carried through the second stage. In the next `WITH`, both are kept again because the final output still needs the person node and the movie count. If `p` is omitted from the `WITH` list, the subsequent `MATCH` cannot use it.
 
-## 6. Dùng truy vấn nhiều giai đoạn trong Spring Data Neo4j
+## 6. Using Multi-Stage Queries in Spring Data Neo4j
 
-Cypher nhiều giai đoạn có thể đặt trong `@Query` của repository khi truy vấn ổn định và gắn với một thao tác nghiệp vụ cụ thể. Nếu kết quả là thống kê hoặc DTO thay vì entity, `Neo4jClient` giúp ánh xạ các cột trả về một cách tường minh.
+Multi-stage Cypher can be placed in a repository `@Query` when the query is stable and tied to a specific business operation. When the output consists of statistics or DTOs rather than entities, `Neo4jClient` provides explicit mapping for the returned columns.
 
-Ví dụ dùng `Neo4jClient` với DTO:
+Example using `Neo4jClient` with a DTO:
 
 ```java
 public record ActorSummary(
@@ -226,33 +226,33 @@ public Collection<ActorSummary> findActors(long minMovies) {
 }
 ```
 
-Các bí danh trong `RETURN` (`actorName`, `movieCount`, `movieTitles`) là tên cột mà mapper đọc. Tham số `$minMovies` được bind riêng, không ghép trực tiếp vào chuỗi Cypher. Ví dụ giả định đã inject `Neo4jClient` và dùng Neo4j Java Driver có kiểu `Value` tương ứng. Tùy phiên bản Spring Data Neo4j, hãy kiểm tra API mapping thực tế của dependency trong dự án.
+The aliases in `RETURN` (`actorName`, `movieCount`, `movieTitles`) are the column names the mapper reads. The `$minMovies` parameter is bound separately rather than concatenated into the Cypher string. This example assumes `Neo4jClient` is injected and uses the Neo4j Java Driver with its `Value` type. Depending on your Spring Data Neo4j version, check the actual mapping API of the dependency in your project.
 
-Nếu truy vấn trả về node entity, có thể cân nhắc `@Query` trên repository để SDN ánh xạ kết quả theo metadata entity. Nếu trả về projection hoặc DTO, bảo đảm các alias và kiểu dữ liệu trả về khớp với cấu trúc projection hoặc mapper. Không nên trả về toàn bộ node và relationship khi API chỉ cần một vài trường tổng hợp.
+If a query returns node entities, consider using `@Query` on a repository so SDN maps the results using entity metadata. If returning a projection or DTO, ensure the returned aliases and data types match the projection structure or mapper. Avoid returning entire nodes and relationships when the API only needs a few aggregated fields.
 
-`WITH` không chia một câu Cypher thành nhiều transaction. Toàn bộ truy vấn vẫn chạy trong transaction của câu lệnh. Khi gọi từ service có `@Transactional`, hãy cấu hình và sử dụng transaction manager của Spring Data Neo4j nhất quán với repository, template và client.
+`WITH` does not split a Cypher statement into multiple transactions. The entire query still runs inside the statement's transaction. When calling from a service annotated with `@Transactional`, configure and use the Spring Data Neo4j transaction manager consistently across repositories, templates, and clients.
 
-## 7. Lỗi thường gặp và cách khắc phục
+## 7. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 | --- | --- | --- |
-| `Variable ... not defined` sau `WITH` | Biến cần dùng đã không được chuyển tiếp | Thêm biến vào danh sách `WITH`, hoặc dùng đúng bí danh mới |
-| Kết quả có ít hàng hơn dự kiến | `WHERE`, `DISTINCT` hoặc `LIMIT` đặt ở giai đoạn trước khi mở rộng dữ liệu | Kiểm tra số hàng sau từng giai đoạn và xác định đúng thứ tự xử lý |
-| Số lượng bị nhân đôi | Một node xuất hiện qua nhiều đường đi hoặc nhiều relationship | Dùng `count(DISTINCT node)` khi ý nghĩa nghiệp vụ là đếm node duy nhất |
-| List chứa phần tử trùng | Nhiều hàng mang cùng giá trị được đưa vào `collect()` | Dùng `collect(DISTINCT expression)` nếu cần loại trùng |
-| Trang kết quả thiếu hoặc lặp dữ liệu | Phân trang không có thứ tự ổn định | Thêm `ORDER BY` với tiêu chí xác định trước `SKIP` và `LIMIT` |
-| Truy vấn giữ quá nhiều dữ liệu trung gian | Dùng `WITH *` hoặc mang theo biến không cần thiết | Chỉ chuyển tiếp các biến và giá trị cần cho giai đoạn tiếp theo |
+| `Variable ... not defined` after `WITH` | The needed variable was not forwarded | Add the variable to the `WITH` list, or use the new alias |
+| Fewer rows than expected | `WHERE`, `DISTINCT`, or `LIMIT` was placed before expanding data | Inspect row counts after each stage and verify the processing order |
+| Inflated counts | A node appears across multiple paths or relationships | Use `count(DISTINCT node)` when business logic counts unique nodes |
+| List contains duplicate elements | Multiple rows carrying the same value were passed into `collect()` | Use `collect(DISTINCT expression)` when deduplication is needed |
+| Paginated results skip or repeat rows | Pagination lacks deterministic ordering | Add `ORDER BY` with deterministic criteria before `SKIP` and `LIMIT` |
+| Query carries too much intermediate data | Using `WITH *` or carrying unused variables | Forward only the variables and values needed for the next stage |
 
-Khi truy vấn phức tạp, hãy tạm kết thúc từng giai đoạn bằng một `RETURN` để quan sát kết quả trung gian trong Neo4j Browser hoặc công cụ truy vấn. Sau khi xác nhận logic, chuyển lại thành `WITH` để tiếp tục pipeline. Có thể dùng `EXPLAIN` để xem kế hoạch thực thi hoặc `PROFILE` để đo số hàng và lượng công việc thực tế của từng operator. `WITH` giúp biểu đạt luồng xử lý; bản thân nó không đảm bảo truy vấn nhanh hơn.
+For complex queries, temporarily end each stage with a `RETURN` to inspect intermediate results in Neo4j Browser or your query tool. Once the logic is verified, switch it back to `WITH` to continue the pipeline. You can use `EXPLAIN` to view the execution plan or `PROFILE` to measure the actual row counts and work performed by each operator. `WITH` expresses processing flow; by itself, it does not guarantee a faster query.
 
-## 8. Nguyên tắc viết `WITH` dễ bảo trì
+## 8. Principles for Writing Maintainable `WITH` Clauses
 
-- Chuyển tiếp đúng những biến cần dùng ở bước tiếp theo; tránh giữ toàn bộ phạm vi bằng `WITH *` trong truy vấn dài.
-- Đặt bí danh dễ hiểu cho biểu thức tính toán, ví dụ `movieCount`, `totalRevenue` hoặc `averageScore`.
-- Dùng `WHERE` ngay sau giai đoạn tạo ra giá trị cần lọc để thể hiện rõ điều kiện áp dụng.
-- Đặt `ORDER BY` trước `SKIP` và `LIMIT` khi cần phân trang hoặc chọn top-N.
-- Dùng `DISTINCT` theo đúng ý nghĩa dữ liệu; phân biệt số hàng với số node duy nhất.
-- Giảm số hàng sớm khi có thể, nhưng không đẩy điều kiện qua một giai đoạn nếu việc đó làm thay đổi ý nghĩa gom nhóm hoặc kết quả.
-- Dùng tham số Cypher cho dữ liệu đầu vào và giữ alias kết quả nhất quán với mapping ở tầng Spring Data Neo4j.
+- Forward only the variables needed in the next step; avoid carrying the entire scope with `WITH *` in long queries.
+- Use clear aliases for computed expressions, such as `movieCount`, `totalRevenue`, or `averageScore`.
+- Place `WHERE` right after the stage that produces the filtered values to clarify which condition applies.
+- Place `ORDER BY` before `SKIP` and `LIMIT` when paginating or selecting top-N rows.
+- Use `DISTINCT` according to the actual data semantics; distinguish row counts from unique node counts.
+- Reduce row counts early when possible, but do not push conditions across a stage if doing so alters grouping semantics or results.
+- Use Cypher parameters for input data and keep result aliases consistent with mappings in the Spring Data Neo4j layer.
 
-Khi biết cách điều khiển phạm vi biến và luồng hàng qua `WITH`, ta có thể ghép nhiều thao tác `MATCH`, lọc và tổng hợp thành một truy vấn Cypher rõ ràng. Điều đó đặc biệt hữu ích trong Spring Data Neo4j khi cần trả về entity, projection hoặc DTO từ một đồ thị có nhiều node và relationship.
+By controlling variable scope and row flow through `WITH`, you can chain multiple `MATCH`, filtering, and aggregation steps into one readable Cypher query. This is especially useful in Spring Data Neo4j when returning entities, projections, or DTOs from a graph with many nodes and relationships.

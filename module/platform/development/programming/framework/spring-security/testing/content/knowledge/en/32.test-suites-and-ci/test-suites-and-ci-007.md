@@ -1,86 +1,86 @@
-# Context cache và tác động của cấu hình mock khác nhau
+# Context Caching and the Impact of Different Mock Configurations
 
-Trong một bộ kiểm thử Spring Security, hai lớp test có thể cùng chạy `MockMvc`, cùng gọi `GET /api/reports/r-1` và cùng giả lập Alice bằng `@WithMockUser`, nhưng một lớp khởi động Spring rất nhanh trong khi lớp còn lại mất nhiều thời gian tạo `ApplicationContext`. Một nguyên nhân thường gặp là **hai lớp có cấu hình mock bean khác nhau**, nên Spring TestContext không thể dùng cùng context đã cache. Ở chiều ngược lại, **hai test dùng lại cùng context** có thể vô tình chia sẻ trạng thái của mock, singleton bean, database hoặc HTTP session và tạo ra kết quả không ổn định.
+In a Spring Security test suite, two test classes might both run `MockMvc`, both call `GET /api/reports/r-1`, and both simulate Alice with `@WithMockUser`, yet one class boots Spring very quickly while the other takes a long time creating an `ApplicationContext`. A common reason is that **the two classes have different mock bean configurations**, preventing Spring TestContext from reusing the cached context. Conversely, **two tests reusing the same context** can accidentally share state across mocks, singleton beans, databases, or HTTP sessions and produce flaky results.
 
-Bài thuộc chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**. Chúng ta sẽ phân tích cơ chế cache của Spring TestContext, cách `@MockitoBean`/`@MockBean` ảnh hưởng đến cache key, cách tổ chức test Servlet và Reactive bằng `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, mock JWT/OAuth2/OIDC, và cách đo đạc trước khi tối ưu CI.
+This lesson belongs to the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module. We will examine Spring TestContext's caching mechanism, how `@MockitoBean`/`@MockBean` affects cache keys, how to organize Servlet and Reactive tests with `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, mock JWT/OAuth2/OIDC, and how to measure before optimizing CI.
 
-Mục tiêu không phải ép mọi lớp test dùng chung một context. **Cache hit chỉ có lợi nếu cấu hình thực sự tương đương và state giữa các test được cô lập**. Test kiểm tra sai policy để tiết kiệm vài giây khởi động là một tối ưu hóa không chấp nhận được.
+The goal is not to force every test class to share one context. **A cache hit is only beneficial if configurations are genuinely equivalent and state between tests is isolated.** Writing tests against the wrong policy just to save a few seconds of startup time is an unacceptable optimization.
 
-## 1. Spring TestContext cache điều gì?
+## 1. What does Spring TestContext cache?
 
-Khi một test dùng `@SpringBootTest`, `@WebMvcTest` hoặc `@WebFluxTest`, Spring TestContext Framework tạo `ApplicationContext` dựa trên cấu hình của test. Sau khi context khởi động thành công, framework có thể lưu nó trong một **static context cache** để lớp test khác có cấu hình tương đương dùng lại.
+When a test uses `@SpringBootTest`, `@WebMvcTest`, or `@WebFluxTest`, the Spring TestContext Framework builds an `ApplicationContext` from the test's configuration. After the context starts successfully, the framework can store it in a **static context cache** so other test classes with equivalent configurations can reuse it.
 
-Ví dụ:
+For example:
 
 ~~~text
-ReportReadMvcTest         -> cấu hình A ─┐
-                                        ├── context A (reuse nếu cùng cache key)
-ReportRejectMvcTest       -> cấu hình A ─┘
+ReportReadMvcTest         -> config A ─┐
+                                       ├── context A (reused if same cache key)
+ReportRejectMvcTest       -> config A ─┘
 
-ReportAuditMvcTest        -> cấu hình B ───── context B (mock thêm AuditGateway)
+ReportAuditMvcTest        -> config B ───── context B (adds mock AuditGateway)
 
-ReportJwtIntegrationTest  -> cấu hình C ───── context C (Resource Server profile)
+ReportJwtIntegrationTest  -> config C ───── context C (Resource Server profile)
 ~~~
 
-Giới hạn quan trọng:
+Important boundaries:
 
-- Cache **tồn tại trong phạm vi một JVM/test process**. Các Gradle test worker, Maven Surefire fork hoặc CI job khác nhau không chia sẻ nguyên một Spring `ApplicationContext` in-memory.
-- Cache dùng **khóa cấu hình**, không phải so tên lớp test hay đoán rằng hai test “trông giống nhau”.
-- Khi một test method kết thúc, context được cache **không tự bị hủy**. Các singleton Spring bean trong context còn tồn tại để những test tiếp theo tái sử dụng.
-- Cache có giới hạn dung lượng và cơ chế loại bỏ mục ít dùng gần đây. Khi quá nhiều cấu hình khác nhau, context có thể bị đóng rồi phải khởi động lại.
-- `@DirtiesContext` có thể yêu cầu loại context ra khỏi cache; đó là công cụ cho test thật sự thay đổi trạng thái context, không phải cách dọn mock mặc định cho mọi test.
+- The cache **lives within a single JVM/test process**. Separate Gradle test workers, Maven Surefire forks, or CI jobs do not share one in-memory Spring `ApplicationContext`.
+- The cache uses a **configuration key**, not class-name matching or guessing that two tests "look similar".
+- When a test method finishes, the cached context is **not automatically destroyed**. Singleton Spring beans inside the context remain alive for subsequent tests to reuse.
+- The cache has a capacity limit and an eviction policy for least recently used entries. When there are too many distinct configurations, contexts may be closed and forced to restart later.
+- `@DirtiesContext` can evict a context from the cache; it is a tool for tests that genuinely mutate context state, not a default mock-resetting mechanism for every test.
 
-Spring TestContext mặc định dùng cache kích thước tối đa **32 context** (có thể cấu hình bằng `spring.test.context.cache.maxSize`). Con số này là **số context trong một JVM**, không phải số test method hay số request. Việc tăng giới hạn có thể giảm reload khi có rất nhiều tổ hợp cấu hình, nhưng cũng tăng mức dùng heap; cần đo trước khi thay đổi.
+Spring TestContext defaults to a maximum cache size of **32 contexts** (configurable via `spring.test.context.cache.maxSize`). That number is **the number of contexts in one JVM**, not the number of test methods or requests. Increasing the limit can reduce reloads when many configuration variants exist, yet also increases heap usage; measure before changing it.
 
-## 2. Cache key được hình thành từ những gì?
+## 2. What makes up the cache key?
 
-Theo mô hình cache của Spring TestContext, cấu hình context bao gồm các thành phần như:
+Under Spring TestContext's cache model, a context configuration includes components such as:
 
-| Thành phần cấu hình | Ví dụ | Khi nào có thể tạo context khác |
+| Configuration component | Example | When it may create a different context |
 | --- | --- | --- |
-| Configuration classes / locations | `@SpringBootTest(classes=...)`, `@ContextConfiguration` | Chọn class cấu hình khác |
-| Context initializer/loader/parent | `@ContextConfiguration(initializers=...)`, context hierarchy | Test dùng cách khởi động hoặc cây context khác |
-| Active profiles | `@ActiveProfiles("test")` so với `@ActiveProfiles("jwt")` | Bộ bean/properties hoạt động khác nhau |
-| Test properties | `@TestPropertySource`, `@SpringBootTest(properties=...)` | Giá trị hoặc nguồn property cấu hình khác |
-| Context customizers | Bean override từ `@MockitoBean`, `@MockitoSpyBean`, `@MockBean`; `@DynamicPropertySource` | Khác mock/spy hoặc phương thức cấu hình động |
-| Web resource base path | `@WebAppConfiguration` và Servlet web context | Web test dùng path tài nguyên khác |
-| Test slice/bootstrap | `@WebMvcTest`, `@WebFluxTest`, `@SpringBootTest` | Cấu hình bean và bộ lọc context khác nhau |
+| Configuration classes / locations | `@SpringBootTest(classes=...)`, `@ContextConfiguration` | Selecting different configuration classes |
+| Context initializer/loader/parent | `@ContextConfiguration(initializers=...)`, context hierarchy | Tests use different bootstrap logic or context trees |
+| Active profiles | `@ActiveProfiles("test")` vs. `@ActiveProfiles("jwt")` | Different active beans/properties |
+| Test properties | `@TestPropertySource`, `@SpringBootTest(properties=...)` | Different property values or sources |
+| Context customizers | Bean overrides from `@MockitoBean`, `@MockitoSpyBean`, `@MockBean`; `@DynamicPropertySource` | Different mocks/spies or dynamic property methods |
+| Web resource base path | `@WebAppConfiguration` and Servlet web context | Web tests using different resource base paths |
+| Test slice/bootstrap | `@WebMvcTest`, `@WebFluxTest`, `@SpringBootTest` | Different bean configurations and context filters |
 
-Đây là **khóa logic gồm nhiều phần**, không đơn thuần là một checksum của source test. Các annotation meta, bean qualifiers và cơ chế bootstrap cũng có thể đóng góp vào cấu hình tương đương.
+This is a **multi-part logical key**, not simply a checksum of test source code. Meta-annotations, bean qualifiers, and bootstrap mechanisms can also contribute to configuration equivalence.
 
 ~~~mermaid
 flowchart TD
     A["Test class"] --> B["Merged context configuration"]
     B --> C["Classes, profiles, properties, customizers"]
-    C --> D{"Context cache có cùng key?"}
-    D -->|Có| E["Tái sử dụng ApplicationContext"]
-    D -->|Không| F["Khởi tạo ApplicationContext mới"]
-    F --> G["Lưu context vào cache"]
-    G --> H["Thực thi test"]
+    C --> D{"Same key in context cache?"}
+    D -->|Yes| E["Reuse ApplicationContext"]
+    D -->|No| F["Create new ApplicationContext"]
+    F --> G["Store context in cache"]
+    G --> H["Execute test"]
     E --> H
     H --> I{"Context marked dirty?"}
-    I -->|Có| J["Đóng/loại context khỏi cache"]
-    I -->|Không| K["Giữ lại cho test tiếp theo"]
+    I -->|Yes| J["Close/evict context from cache"]
+    I -->|No| K["Retain for next test"]
 ~~~
 
-**Giá trị `@WithMockUser` không phải lý do thông thường để tạo context mới.** `@WithMockUser(username="alice")` và `@WithMockUser(username="bob")` thiết lập Authentication cho từng test qua Spring Security Test listener; chúng không thêm một định nghĩa bean mới vào `ApplicationContext`. Tương tự, `mvc.perform(...).with(user("alice"))` hay `webTestClient.mutateWith(mockUser("bob"))` chỉ thiết lập danh tính ở ranh giới request.
+**`@WithMockUser` values are normally not a reason to create a new context.** `@WithMockUser(username="alice")` and `@WithMockUser(username="bob")` set up Authentication per test via the Spring Security Test listener; they do not add new bean definitions to the `ApplicationContext`. Likewise, `mvc.perform(...).with(user("alice"))` or `webTestClient.mutateWith(mockUser("bob"))` only set identity at the request boundary.
 
-Ngược lại, `@MockitoBean` thay đổi **các bean có mặt trong Spring context** và được đưa vào context customization, nên cấu hình mock khác có thể tạo cache key khác.
+By contrast, `@MockitoBean` alters **the beans present in the Spring context** and enters context customization, so different mock configurations can produce different cache keys.
 
-## 3. @Mock, @MockitoBean, @MockBean và sự khác nhau quan trọng
+## 3. @Mock, @MockitoBean, @MockBean, and key differences
 
-| Công cụ | Tạo gì? | Có làm thay đổi Spring context? | Cách sử dụng phù hợp |
+| Tool | What does it create? | Changes the Spring context? | Appropriate usage |
 | --- | --- | --- | --- |
-| Mockito `@Mock` | Mock trong test instance, do Mockito/JUnit quản lý | Không tự thêm/thay Spring bean | Unit test thuần, không cần Spring |
-| Mockito `@InjectMocks` | Đối tượng thử được inject các mock theo Mockito | Không thay Spring context | Test business class đơn lẻ |
-| Spring `@MockitoBean` | Bean override dùng Mockito trong Spring TestContext | **Có**, ảnh hưởng cấu hình context/cache key | Spring Framework 6.2+ và các bản Spring Boot tương thích |
-| Spring `@MockitoSpyBean` | Spy của bean thật trong Spring context | **Có**, tùy bean và vị trí override | Cần quan sát hoặc stub một phần bean |
-| Spring Boot `@MockBean` | Mock/bean replacement theo cơ chế Spring Boot cũ | **Có** | Dự án Spring Boot cũ trước khi chuyển sang `@MockitoBean` |
-| `@WithMockUser`, `user()`, `mockJwt()` | Authentication cho test/request | Không tự thay bean cấu hình | Test quy tắc Security với identity giả lập |
+| Mockito `@Mock` | Mock on the test instance, managed by Mockito/JUnit | Does not add/replace Spring beans | Pure unit tests without Spring |
+| Mockito `@InjectMocks` | Subject under test injected with Mockito mocks | Does not change Spring context | Testing a standalone business class |
+| Spring `@MockitoBean` | Bean override using Mockito inside Spring TestContext | **Yes**, affects context config/cache key | Spring Framework 6.2+ and compatible Spring Boot versions |
+| Spring `@MockitoSpyBean` | Spy wrapping a real bean in the Spring context | **Yes**, depending on bean and override target | Observing or partially stubbing a bean |
+| Spring Boot `@MockBean` | Mock/bean replacement via older Spring Boot mechanism | **Yes** | Older Spring Boot projects before migrating to `@MockitoBean` |
+| `@WithMockUser`, `user()`, `mockJwt()` | Authentication for test/request | Does not alter bean config | Testing Security rules with simulated identities |
 
-**Lưu ý phiên bản:** `@MockitoBean` và `@MockitoSpyBean` thuộc Spring Framework Test từ **6.2**. Spring Boot **3.4** bắt đầu deprecate `@MockBean`/`@SpyBean` để hướng sang cơ chế mới; những ứng dụng còn dùng Spring Boot cũ hơn phải kiểm tra API hỗ trợ trước khi sao chép ví dụ. Đừng vừa khai báo cả `@MockBean` lẫn `@MockitoBean` cho cùng mục đích rồi cho rằng đó là hai cách tương đương hoàn toàn trong cache key.
+**Version note:** `@MockitoBean` and `@MockitoSpyBean` belong to Spring Framework Test starting in **6.2**. Spring Boot **3.4** began deprecating `@MockBean`/`@SpyBean` in favor of the new mechanism; applications on older Spring Boot versions must check supported APIs before copying examples. Do not mix both `@MockBean` and `@MockitoBean` for the same purpose and assume they yield identical cache keys.
 
-Ví dụ unit test thuần Mockito, **không cache ApplicationContext**:
+Example of a pure Mockito unit test, **no ApplicationContext cached**:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -102,11 +102,11 @@ class ReportFacadeUnitTest {
 }
 ~~~
 
-`@Mock` là một mock bình thường của Mockito. Nếu chuyển đúng test này sang `@WebMvcTest` và muốn controller nhận mock từ dependency injection của Spring, chỉ `@Mock` không đủ: cần một bean override như `@MockitoBean` hoặc một test configuration tạo bean thích hợp.
+`@Mock` is an ordinary Mockito mock. If you move this test into `@WebMvcTest` and want the controller to receive the mock via Spring dependency injection, `@Mock` alone is not enough: you need a bean override like `@MockitoBean` or a test configuration providing the bean.
 
-## 4. Ứng dụng Servlet nhỏ dùng để nghiên cứu cache
+## 4. A small Servlet application for studying caching
 
-Tạo một API có một dependency bên ngoài được giả lập trong HTTP slice test:
+Create an API with one external dependency mocked in HTTP slice tests:
 
 ~~~java
 public record Report(String id, String owner) {}
@@ -133,7 +133,7 @@ public class ReportController {
 }
 ~~~
 
-Các import cần thiết gồm `Optional`, các annotation Spring MVC và `ResponseEntity`. Controller cố ý không chứa logic authentication; chúng ta sẽ kiểm tra bảo vệ HTTP bằng SecurityFilterChain:
+Required imports include `Optional`, Spring MVC annotations, and `ResponseEntity`. The controller intentionally holds no authentication logic; we will verify HTTP protection using `SecurityFilterChain`:
 
 ~~~java
 @Configuration
@@ -154,13 +154,13 @@ class ReportHttpSecurity {
 }
 ~~~
 
-Ví dụ dùng API Servlet với Spring Security hiện đại, HTTP Basic và request GET nên không phải xử lý CSRF ở ca đọc. Các import gồm `HttpMethod`, `@Configuration`, `@EnableWebSecurity`, `@Bean`, `SecurityFilterChain`, `HttpSecurity`, `Customizer` và `AbstractHttpConfigurer`.
+The example uses a Servlet API with modern Spring Security, HTTP Basic, and GET requests so CSRF does not need special handling on read cases. Imports include `HttpMethod`, `@Configuration`, `@EnableWebSecurity`, `@Bean`, `SecurityFilterChain`, `HttpSecurity`, `Customizer`, and `AbstractHttpConfigurer`.
 
-Đây là cấu hình dành cho mô hình test; trong ứng dụng thực, nếu `SecurityFilterChain` còn giới hạn các URL khác, cần bảo đảm test dùng đúng bean/config chính thức thay vì một chain lược bỏ chính sách cần kiểm chứng. Với test resource server JWT, phải dùng chain có `oauth2ResourceServer(...)` khi mục tiêu là xác minh token thật.
+This configuration is for the test model; in a real application, if `SecurityFilterChain` restricts other URLs, ensure tests use the official bean/config rather than a chain that drops policies under test. For JWT Resource Server tests, use a chain with `oauth2ResourceServer(...)` when verifying real tokens.
 
-## 5. Hai lớp @WebMvcTest chia sẻ cùng cấu hình mock
+## 5. Two @WebMvcTest classes sharing the same mock configuration
 
-Spring MVC slice nạp controller, MVC infrastructure và các bean được lựa chọn theo slice. Để kiểm tra security chain, có thể import cấu hình `ReportHttpSecurity`. Hai lớp dưới đây khai báo **cùng controller, cùng import và cùng bean override**:
+The Spring MVC slice loads the controller, MVC infrastructure, and slice-selected beans. To test the security chain, you can import `ReportHttpSecurity`. The two classes below declare **the same controller, the same import, and the same bean override**:
 
 ~~~java
 @WebMvcTest(controllers = ReportController.class)
@@ -214,15 +214,15 @@ class ReportDeniedMvcTest {
 }
 ~~~
 
-Trong dự án Spring Boot 3.4+/Spring Framework 6.2+, `@MockitoBean` có thể thay `ReportStore` mà controller yêu cầu. Nếu ứng dụng đang ở phiên bản khác, chọn cơ chế bean override đúng phiên bản.
+In a Spring Boot 3.4+/Spring Framework 6.2+ project, `@MockitoBean` replaces the `ReportStore` required by the controller. On another version, choose the matching bean override mechanism.
 
-Hai lớp **có thể cache-hit** vì cấu hình tương đương; việc Alice/Bob khác nhau qua `@WithMockUser` không tạo một bean override khác. Đây không phải cam kết 100% cache hit trong mọi project: nếu có meta-annotation, test properties, cấu hình động hoặc customizer khác nhau, khóa context vẫn có thể khác. Hãy xác minh bằng log thống kê cache, không suy luận chỉ từ đoạn source.
+The two classes **can cache-hit** because their configurations are equivalent; differing Alice/Bob values via `@WithMockUser` do not create a different bean override. This is not a 100% cache-hit guarantee across every project: if meta-annotations, test properties, dynamic configs, or customizers differ, context keys can still diverge. Confirm via cache statistics logs rather than inferring from source code alone.
 
-Lưu ý: `@MockitoBean` field trong hai lớp đều mang tên `reportStore` và cùng kiểu. Tên field/qualifier có thể tham gia xác định target bean, thậm chí ảnh hưởng cache key ở các trường hợp bean override. Giữ định danh nhất quán giúp tránh tạo context khác chỉ vì cách khai báo mock không đồng nhất.
+Note: the `@MockitoBean` field in both classes has the same name `reportStore` and type. Field names/qualifiers can participate in resolving the target bean and even affect the cache key in bean-override scenarios. Keeping identifiers consistent avoids creating extra contexts solely from inconsistent mock declarations.
 
-## 6. Chỉ một mock bean khác cũng có thể tạo context thứ hai
+## 6. Even one extra mock bean can create a second context
 
-Giả sử một lớp test khác cũng dùng `@WebMvcTest(ReportController.class)` nhưng khai báo thêm mock:
+Suppose another test class also uses `@WebMvcTest(ReportController.class)` yet declares an additional mock:
 
 ~~~java
 interface AuditGateway {
@@ -239,7 +239,7 @@ class ReportWithAuditMvcTest {
     @MockitoBean
     ReportStore reportStore;
 
-    // Khác biệt so với hai lớp trước:
+    // Difference compared to the previous two classes:
     @MockitoBean
     AuditGateway auditGateway;
 
@@ -255,7 +255,7 @@ class ReportWithAuditMvcTest {
 }
 ~~~
 
-Trong ví dụ, `AuditGateway` thậm chí **chưa được controller sử dụng**. Nhưng sự hiện diện của `@MockitoBean AuditGateway` vẫn là một phần của context customization. Cấu hình mock không còn tương đương với `ReportReadMvcTest`, nên framework có thể cần tạo context riêng. Đây là lý do nên khai báo **chỉ những mock thực sự cần**.
+In this example, `AuditGateway` is not even **used by the controller yet**. Still, the presence of `@MockitoBean AuditGateway` forms part of context customization. The mock configuration is no longer equivalent to `ReportReadMvcTest`, so the framework may need to create a separate context. That is why you should declare **only mocks that are genuinely needed**.
 
 ~~~text
 Key A:
@@ -269,26 +269,26 @@ Key B:
   @MockitoBean ReportStore reportStore
   @MockitoBean AuditGateway auditGateway
 
-=> Key A != Key B về tập bean overrides
-=> Không dùng chung ApplicationContext.
+=> Key A != Key B on bean override set
+=> ApplicationContext is not shared.
 ~~~
 
-Tương tự, thay một mock bằng `@MockitoSpyBean` không chỉ đổi hành vi Mockito: nó thay đổi chiến lược override và những bean được tạo/lấy từ context. Không nên coi `@MockitoBean` và `@MockitoSpyBean` là giống nhau ở cache key.
+Likewise, replacing a mock with `@MockitoSpyBean` does not only alter Mockito behavior: it changes the override strategy and which beans are created/retrieved from the context. Never treat `@MockitoBean` and `@MockitoSpyBean` as identical in cache keys.
 
-### Thêm mock không phải lúc nào cũng cải thiện tốc độ
+### Adding more mocks does not always improve speed
 
-Một test có nhiều mock có thể giảm số dependency thật phải khởi tạo, nhưng lại tạo thêm **một biến thể context** nếu những lớp khác dùng tập mock khác. Vì vậy tối ưu cần cân bằng:
+A test with many mocks may reduce real dependencies to initialize, yet introduce **another context variant** if other classes use a different mock set. Optimization therefore requires balance:
 
-- `@WebMvcTest`/`@WebFluxTest` giúp giới hạn bean theo slice, thường rẻ hơn một `@SpringBootTest` lớn.
-- Mỗi mock cần thiết giúp cô lập dependency ngoài và chủ động tạo các phản hồi lỗi.
-- Mock thêm một service không được gọi chỉ để “cho chắc” có thể phá cơ hội reuse context.
-- Gộp tất cả test vào một `@SpringBootTest` khổng lồ để có cache hit không nhất thiết nhanh hơn test slice gọn và có thể làm giảm chất lượng kiểm chứng dependency thật.
+- `@WebMvcTest`/`@WebFluxTest` limits beans by slice and is typically cheaper than a large `@SpringBootTest`.
+- Each necessary mock isolates an external dependency and lets you simulate failure responses easily.
+- Mocking an unused service "just in case" can break context-reuse opportunities.
+- Cramming every test into one giant `@SpringBootTest` just for cache hits is not necessarily faster than clean slice tests and can weaken real-dependency verification.
 
-## 7. Khác biệt tên field, qualifier và tên bean trong @MockitoBean
+## 7. Differences in field names, qualifiers, and bean names in @MockitoBean
 
-Khi override bean theo kiểu, `@MockitoBean` cần xác định **bean mục tiêu**. Nếu ứng dụng có nhiều bean cùng kiểu, qualifier hoặc tên bean có vai trò quan trọng. Spring Test bean override cũng sử dụng thông tin field name làm fallback qualifier trong một số trường hợp.
+When overriding a bean by type, `@MockitoBean` must identify **the target bean**. If the application has multiple beans of the same type, qualifiers or bean names matter. Spring Test bean overrides also use the field name as a fallback qualifier in certain cases.
 
-Ví dụ hai cách viết trông gần tương tự:
+Consider two nearly identical declarations:
 
 ~~~java
 @MockitoBean
@@ -300,42 +300,42 @@ ReportStore reportStore;
 ReportStore store;
 ~~~
 
-Nếu project có bean override bằng qualifier fallback, hai field trên có thể tạo **context cache key khác nhau** hoặc nhắm vào target khác. Đừng tự khẳng định đổi tên field luôn luôn tạo context mới trong mọi trường hợp; yếu tố này phụ thuộc cách resolve bean, annotations và phiên bản Spring Framework. Nhưng để tối đa hóa tính nhất quán, hãy đặt **cùng tên field cho cùng dependency** trong các test có ý định chia sẻ context.
+If the project resolves bean overrides using qualifier fallback, those two fields can produce **different context cache keys** or target different beans. Do not assume renaming a field always forces a new context in every case; it depends on bean resolution, annotations, and Spring Framework version. Still, to maximize consistency, use **the same field name for the same dependency** across tests meant to share a context.
 
-Nếu app định nghĩa bean theo tên, có thể ghi rõ:
+If the app defines a bean by name, you can specify it explicitly:
 
 ~~~java
 @MockitoBean(name = "reportStore")
 ReportStore reportStore;
 ~~~
 
-Điều này hữu ích khi cần chọn bean cụ thể, nhưng **không phải cách gộp hai cấu hình khác nhau thành một**. Nếu class A mock `reportStore` và class B mock `archiveStore`, chúng thực sự cần môi trường dependency khác; ép hai lớp dùng chung một mock không làm test chính xác hơn.
+This helps when selecting a specific bean, yet is **not a trick to merge two genuinely different configurations into one**. If class A mocks `reportStore` and class B mocks `archiveStore`, they genuinely need different dependency environments; forcing both classes to share one mock does not make tests more accurate.
 
-`@MockitoBean` còn hỗ trợ chế độ buộc phải có bean mục tiêu, chẳng hạn:
+`@MockitoBean` also supports requiring a target bean to already exist:
 
 ~~~java
 @MockitoBean(enforceOverride = true)
 ReportStore reportStore;
 ~~~
 
-Tùy contract phiên bản, chế độ mặc định của `@MockitoBean` có thể **tạo bean mới nếu không tìm thấy bean để thay thế**. `enforceOverride = true` yêu cầu việc thay bean đã tồn tại; nếu bean không có, context sẽ không thể khởi động. Dùng tùy chọn này khi muốn test **bảo đảm đang thay đúng dependency thật**, không vô tình tạo thêm mock cho dependency bị cấu hình thiếu. Tuy vậy, trong test slice như `@WebMvcTest`, dependency ngoài slice thường **không có sẵn**, nên áp dụng `enforceOverride = true` cho `ReportStore` có thể làm test thất bại có chủ đích. Đây không phải cấu hình mặc định nên sao chép cho mọi test.
+Depending on the version contract, `@MockitoBean`'s default mode may **create a new bean if no matching bean exists to replace**. `enforceOverride = true` requires replacing an existing bean; if absent, context startup fails. Use this option when a test must **guarantee it overrides a real dependency** rather than silently creating a mock for a misconfigured bean. However, in slice tests like `@WebMvcTest`, out-of-slice dependencies are often **absent**, so setting `enforceOverride = true` on `ReportStore` will fail intentionally. This is not a default to copy blindly into every test.
 
-## 8. Mock được reset không có nghĩa Spring tạo context mới
+## 8. Resetting mocks does not mean Spring creates a new context
 
-Một điểm thường bị nhầm:
+A common source of confusion:
 
-> Nếu Spring tái sử dụng `ApplicationContext`, tại sao test sau không giữ lại toàn bộ các lời gọi `when(...)` và interaction của test trước?
+> If Spring reuses the `ApplicationContext`, why doesn't the next test retain all `when(...)` stubs and interactions from the previous test?
 
-Spring Test/Mockito integration có cơ chế **reset mock theo lifecycle test**, với `@MockitoBean` thông thường có chính sách reset sau mỗi test method. Bean mock **vẫn nằm trong cùng context** nhưng lịch sử tương tác và stubbing được reset theo cấu hình.
+Spring Test/Mockito integration includes **test-lifecycle mock resetting**, where `@MockitoBean` typically has an after-test-method reset policy. The mock bean **remains inside the same context**, while interaction history and stubbings are reset per configuration.
 
-Điều này khác hoàn toàn với:
+This differs completely from:
 
-1. **Reset mock**: xóa interaction/stubbing trên mock, không hủy context.
-2. **Reset state trong singleton thật**: dọn collection/cache/database do bean chứa; mock reset không làm thay.
-3. **Đánh dấu dirty context**: đóng/loại context và tạo lại nếu test sau cần cùng key.
-4. **Tạo context khác**: khi cache key khác do cấu hình, không phải do test vừa gọi Mockito.
+1. **Mock reset**: clears interactions/stubbing on the mock without destroying the context.
+2. **State reset inside real singletons**: clears collections/caches/databases held by beans; mock reset does not do this.
+3. **Dirtying the context**: closes/evicts the context and rebuilds it if a later test needs the same key.
+4. **Creating a different context**: when the cache key differs due to configuration, not because a test called Mockito.
 
-Ví dụ hai test cùng dùng `@MockitoBean ReportStore`:
+Example of two tests sharing `@MockitoBean ReportStore`:
 
 ~~~java
 @Test
@@ -361,51 +361,51 @@ void secondTestStubsIndependently() throws Exception {
 }
 ~~~
 
-Đưa các phương thức vào lớp test có `MockMvc mvc` và `@MockitoBean ReportStore reportStore`. Test thứ hai không cần dựng lại `ApplicationContext` chỉ vì stub khác; nó thiết lập expectation **của chính test đó**. Mỗi test nên tự stub đủ dữ liệu và không giả định một method chạy trước sẽ cung cấp behavior.
+Place these methods inside a test class having `MockMvc mvc` and `@MockitoBean ReportStore reportStore`. The second test does not need to rebuild the `ApplicationContext` just because its stub differs; it sets up **its own** expectations. Every test should stub all data it requires and never assume a preceding method supplies behavior.
 
-### Thận trọng với test chạy song song
+### Caution with parallel tests
 
-Nếu hai method dùng cùng `ApplicationContext` và **cùng mock bean**, test A có thể đang gọi mock trong khi test B reset hoặc sửa stub trên mock đó. Mockito reset theo lifecycle giúp test tuần tự sạch hơn, **không tự giải quyết race condition khi thao tác trên cùng mock đồng thời**.
+If two methods share the same `ApplicationContext` and **the same mock bean**, test A may be calling the mock while test B resets or modifies stubbing on that mock. Lifecycle-based Mockito reset keeps sequential tests clean, yet **does not automatically solve race conditions during concurrent access to the same mock**.
 
-Các biện pháp khả thi:
+Practical mitigations:
 
-- Giữ các test chia sẻ mock không chạy đồng thời khi chúng thay stubbing/interaction của cùng bean.
-- Dùng `@ResourceLock` của JUnit Jupiter với một khóa tài nguyên chung khi cần đồng bộ những ca có shared state.
-- Tách những nhóm cần dependency state hoàn toàn khác nhau vào test context riêng một cách có chủ đích.
-- Ưu tiên unit test với `@Mock` ở mỗi test instance nếu mục tiêu chỉ là logic thuần, không cần HTTP/security filter.
-- Tránh `Mockito.reset(...)` thủ công trong một test đang chạy đồng thời với test khác dùng cùng mock.
+- Keep tests sharing a mock from running concurrently when they alter stubbing/interactions on the same bean.
+- Use JUnit Jupiter's `@ResourceLock` with a shared resource key when synchronizing cases that share state.
+- Intentionally separate groups needing completely different dependency states into dedicated test contexts.
+- Prefer pure unit tests using per-instance `@Mock` when testing plain logic without HTTP/security filters.
+- Avoid manual `Mockito.reset(...)` inside one test running concurrently with another test using the same mock.
 
-Nếu dùng `@ResourceLock` ở nhiều lớp, các test liên quan phải sử dụng **cùng tên khóa**; chỉ đặt lock ở một lớp không đồng bộ với lớp khác nếu lớp kia không tham gia cùng quy tắc. `@Execution(SAME_THREAD)` chỉ nên hiểu trong phạm vi hành vi chạy của JUnit đối với test node được annotate, không mặc định là khóa toàn bộ test suite.
+When using `@ResourceLock` across multiple classes, all related tests must use **the same lock name**; placing the lock on only one class does not synchronize with another class that omits it. `@Execution(SAME_THREAD)` should be understood only within JUnit's execution scope for the annotated test node, not assumed to lock the entire test suite.
 
-## 9. @DirtiesContext: đúng khi thay đổi context, tốn khi dùng tràn lan
+## 9. @DirtiesContext: right when mutating context, costly when overused
 
-Spring Test cho phép:
+Spring Test allows:
 
 ~~~java
 @DirtiesContext(
     classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD
 )
 class ContextMutatingIntegrationTest {
-    // Chỉ dùng nếu mỗi method thật sự làm bẩn ApplicationContext.
+    // Use only if each method genuinely dirties the ApplicationContext.
 }
 ~~~
 
-Với annotation trên, sau mỗi method context có thể bị loại khỏi cache, nên test sau phải xây dựng lại context. Chi phí đó có thể rất cao khi khởi động web server, datasource, SAML/OAuth2 configuration, JWT decoder, filter chain hoặc kết nối Testcontainers.
+With that annotation, the context may be evicted after every method, forcing subsequent tests to rebuild it. That cost can be very high when booting web servers, datasources, SAML/OAuth2 configurations, JWT decoders, filter chains, or Testcontainers connections.
 
-**Không dùng `@DirtiesContext` chỉ vì test đặt `when(...)` lên `@MockitoBean`.** Mock thường đã có reset lifecycle. Chỉ cân nhắc dirty context khi test làm thay đổi một phần trạng thái **không thể reset đáng tin cậy** trong Spring context, ví dụ tác động cấu hình singleton hoặc nội bộ bean không khôi phục được.
+**Do not use `@DirtiesContext` just because a test sets `when(...)` on `@MockitoBean`.** Mocks already follow a reset lifecycle. Only consider dirtying the context when a test mutates state that **cannot be reliably reset** inside the Spring context, such as modifying singleton configuration or unrecoverable bean internals.
 
-`@DirtiesContext` cũng **không xóa toàn bộ dữ liệu bên ngoài**:
+`@DirtiesContext` also **does not wipe all external data**:
 
-- Dữ liệu đã commit trong PostgreSQL/Redis có thể vẫn tồn tại.
-- `static` mutable state và cache toàn JVM ngoài Spring context có thể vẫn còn.
-- Các service/process ngoài JVM không bị reset.
-- Những thread pool tự tạo mà không gắn lifecycle Spring vẫn có thể tồn tại.
+- Committed data in PostgreSQL/Redis can still remain.
+- JVM-wide `static` mutable state and caches outside the Spring context can still persist.
+- External services/processes outside the JVM are not reset.
+- Manually created thread pools not tied to the Spring lifecycle can still survive.
 
-Nên thiết kế fixture độc lập, transaction/cleanup phù hợp và key namespace cho storage test. Với HTTP test chạy ở server thread và transaction riêng, `@Transactional` trên test method không chắc rollback những thay đổi đã commit ở request; phải hiểu đường transaction thật.
+Design independent fixtures, appropriate transactions/cleanup, and storage key namespaces. For HTTP tests executing on server threads with separate transactions, `@Transactional` on the test method may not roll back changes already committed during the request; understand the real transaction boundary.
 
-## 10. Properties và profile khác cũng phân mảnh cache
+## 10. Different properties and profiles also fragment the cache
 
-Giả sử hai lớp sử dụng cùng mock nhưng cấu hình khác:
+Suppose two classes use the same mocks yet differ in configuration:
 
 ~~~java
 @SpringBootTest(properties = "app.reports.mode=strict")
@@ -419,9 +419,9 @@ class StrictModeTest { /* ... */ }
 class LegacyModeTest { /* ... */ }
 ~~~
 
-Hai lớp có **khác biệt thực sự về property**, vì vậy không nên chia sẻ context. Tương tự, `@ActiveProfiles("jwt-test")` so với `@ActiveProfiles("basic-test")` có thể chọn các bean SecurityFilterChain/AuthenticationProvider khác; ép chung context sẽ làm sai mục tiêu kiểm thử.
+The two classes have **a genuine property difference**, so they should not share a context. Similarly, `@ActiveProfiles("jwt-test")` versus `@ActiveProfiles("basic-test")` may select different `SecurityFilterChain`/`AuthenticationProvider` beans; forcing a shared context would invalidate the test's purpose.
 
-Một số điều kiện làm cache key thay đổi:
+Examples of conditions that change the cache key:
 
 ~~~text
 @TestPropertySource(properties = "feature.authz.enabled=true")
@@ -437,11 +437,11 @@ Một số điều kiện làm cache key thay đổi:
 @Import(JwtSecurityConfig.class)
 ~~~
 
-Không cần “chuẩn hóa” những cấu hình trên nếu chúng đại diện cho các đường sản phẩm cần được kiểm tra thật. Chỉ giảm các property/override **vô nghĩa hoặc khác nhau do copy-paste**.
+Do not "standardize away" those differences if they represent real product paths that must be verified. Only eliminate **meaningless or copy-pasted** property/override variations.
 
-### @DynamicPropertySource và bẫy khác giá trị nhưng cùng method
+### @DynamicPropertySource and the same-method, different-values trap
 
-Spring Test đưa **định nghĩa method `@DynamicPropertySource`** vào phần context customizers. Giá trị property được tính ở runtime từ supplier, nên không nên giả định **mọi thay đổi giá trị từ cùng method** luôn tạo cache key mới.
+Spring Test includes **the `@DynamicPropertySource` method definition** among context customizers. Property values are evaluated at runtime via suppliers, so never assume **every value change from the same method** automatically produces a new cache key.
 
 ~~~java
 @DynamicPropertySource
@@ -455,11 +455,11 @@ static void databaseProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Khi các test subclass kế thừa cùng method này nhưng chạy với database/container khác nhau, context có thể bị tái sử dụng mặc dù **nguồn giá trị động đã thay đổi**. Cần thiết kế container lifecycle nhất quán hoặc đánh dấu context dirty ở ranh giới thích hợp. Không đưa một URL database ngẫu nhiên vào log rồi kết luận Spring đã tự đổi cache key theo URL.
+When test subclasses inherit the same method yet run against different databases/containers, the context may be reused even though **the dynamic value source changed**. Design a consistent container lifecycle or dirty the context at the right boundary. Never log a random database URL and conclude Spring automatically keyed the cache by URL.
 
-## 11. @WithMockUser, mockJwt và OAuth2/OIDC fixture thường không phân mảnh context
+## 11. @WithMockUser, mockJwt, and OAuth2/OIDC fixtures rarely fragment the cache
 
-Một chiến lược hiệu quả với Spring Security là **giữ nguyên cấu hình bean**, rồi thay identity **ở phạm vi từng test/request**:
+An effective Spring Security strategy is to **keep bean configuration constant** and swap identities **at the test/request scope**:
 
 ~~~java
 @Test
@@ -482,9 +482,9 @@ void sameContextWithDifferentPrincipalGetsForbidden()
 }
 ~~~
 
-Việc đổi username, roles hoặc authorities qua `@WithMockUser` không tạo thêm bean. Nó không cần `@DirtiesContext`. Trong Spring Security Test, listener quản lý test `SecurityContext` theo lifecycle; nếu test tự `SecurityContextHolder.setContext(...)`, vẫn phải dọn đúng cách và không chia sẻ context khả biến giữa các method.
+Changing username, roles, or authorities via `@WithMockUser` creates no extra beans. It needs no `@DirtiesContext`. In Spring Security Test, listeners manage the test `SecurityContext` per lifecycle; if a test manually calls `SecurityContextHolder.setContext(...)`, it must still clean up properly and never share mutable contexts across methods.
 
-Với MockMvc, có thể thay identity **ngay trong request**:
+With MockMvc, identity can also change **right on the request**:
 
 ~~~java
 mvc.perform(get("/api/reports/r-1")
@@ -497,9 +497,9 @@ mvc.perform(get("/api/reports/r-1")
     .andExpect(status().isForbidden());
 ~~~
 
-Các ví dụ cần import `SecurityMockMvcRequestPostProcessors.user` và `SimpleGrantedAuthority`. Khi kiểm tra SAML2 hoặc custom Authentication, dùng `authentication(customAuthentication)` trên request cũng là dữ liệu ở mức request, không thay bean graph.
+These examples require importing `SecurityMockMvcRequestPostProcessors.user` and `SimpleGrantedAuthority`. When testing SAML2 or custom `Authentication`, passing `authentication(customAuthentication)` on the request is likewise request-level data and does not alter the bean graph.
 
-### JWT giả lập: thay token claims chứ không thay decoder bean
+### Mock JWT: alters token claims, not the decoder bean
 
 ~~~java
 mvc.perform(get("/api/reports/r-1")
@@ -512,34 +512,34 @@ mvc.perform(get("/api/reports/r-1")
     .andExpect(status().isOk());
 ~~~
 
-`jwt()` trong `spring-security-test` tạo JWT authentication giả cho servlet request, thuận tiện kiểm tra quyền theo subject/scope. `oauth2Login()`, `oidcLogin()`, `oauth2Client()` và `opaqueToken()` cũng cung cấp các fixture theo mục tiêu riêng. Chúng không tự bắt Spring tạo context mới chỉ vì identity/claim khác ở hai request.
+`jwt()` in `spring-security-test` creates simulated JWT authentication for servlet requests, making subject/scope authorization easy to test. `oauth2Login()`, `oidcLogin()`, `oauth2Client()`, and `opaqueToken()` similarly provide targeted fixtures. They do not force Spring to create a new context just because two requests differ in identity or claims.
 
-Nhưng **không nhầm với JWT integration test**: `jwt()` bỏ qua quá trình `JwtDecoder` xác minh chữ ký, issuer và thời hạn. Nếu test nhằm xác minh Bearer token thật, cần chạy security filter và decoder thật, có thể là một context khác với cấu hình Resource Server hoặc verification keys test tương ứng. Không làm yếu test bằng cách thay decoder bằng mock chỉ để cùng cache key.
+Still, **never confuse this with a JWT integration test**: `jwt()` bypasses `JwtDecoder` verification of signatures, issuer, and expiration. If a test must verify real Bearer tokens, it must run the real security filter and decoder, potentially in a separate context with the matching Resource Server config or test verification keys. Never weaken a test by mocking the decoder just to hit the same cache key.
 
-### Tại sao không dùng @MockitoBean JwtDecoder cho mọi lớp?
+### Why not use @MockitoBean JwtDecoder on every class?
 
-Một lớp test Resource Server có thể khai báo:
+A Resource Server test class might declare:
 
 ~~~java
 @MockitoBean
 JwtDecoder jwtDecoder;
 ~~~
 
-Khi làm vậy, cấu hình context có thêm bean override, và `JwtDecoder` **không còn xác minh JWT cryptographically** trừ khi test chủ động stub logic như mong muốn. Nó có thể phù hợp để kiểm tra phản ứng HTTP với decoder trả `Jwt` hoặc ném `JwtException`, nhưng không chứng minh trust boundary thật.
+Doing so adds a bean override to the context configuration, and `JwtDecoder` **no longer cryptographically verifies JWTs** unless the test explicitly stubs matching behavior. This can fit tests checking HTTP reactions when the decoder returns a `Jwt` or throws a `JwtException`, yet does not prove the real trust boundary.
 
-Vì vậy nên phân tách rõ:
+Therefore keep a clear separation:
 
-| Test | Authentication đầu vào | Được phép kết luận |
+| Test | Input Authentication | Valid conclusion |
 | --- | --- | --- |
-| `MockMvc.with(jwt())` | JWT principal giả lập | Phân quyền sau khi identity có sẵn |
-| `@MockitoBean JwtDecoder`, stub decode | Decoder giả lập | Filter xử lý response/exception từ decoder theo stub |
-| Bearer JWT thật + decoder/key test | Token qua filter và xác minh thật | Chữ ký, claim validation và phân quyền liên quan |
+| `MockMvc.with(jwt())` | Simulated JWT principal | Authorization once identity is established |
+| `@MockitoBean JwtDecoder`, stubbed decode | Simulated decoder | Filter handles response/exception from decoder per stub |
+| Real Bearer JWT + test decoder/keys | Token passes filter and real verification | Signature, claim validation, and related authorization |
 
-Chúng có thể dùng các context khác nhau vì **nội dung bảo mật thực sự đang được kiểm tra khác nhau**, không phải do thiếu tối ưu cache.
+These may use different contexts because **the security property under test genuinely differs**, not from poor cache optimization.
 
-## 12. WebFlux và WebTestClient: cùng nguyên tắc, context khác nhau
+## 12. WebFlux and WebTestClient: same principles, different context
 
-Trong WebFlux, `WebTestClient` có thể gắn vào application context hoặc gửi HTTP thật tới server. Khi test Reactive authorization, `mockUser()`/`mockJwt()` thiết lập danh tính cho request; không tự thêm mock service bean vào Spring context.
+In WebFlux, `WebTestClient` can bind to an application context or send real HTTP to a server. When testing Reactive authorization, `mockUser()`/`mockJwt()` attach identity per request without adding mock service beans to the Spring context.
 
 ~~~java
 @SpringBootTest(
@@ -572,9 +572,9 @@ class ReactiveReportSecurityTest {
 }
 ~~~
 
-Đoạn này **giả định** một ứng dụng WebFlux có endpoint `GET /api/reactive/reports/{id}` và `SecurityWebFilterChain` cho phép `SCOPE_reports.read`. Nó minh họa mẫu test danh tính; không lấy controller Servlet của mục 4 áp vào WebFlux. Các import cần thiết gồm `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Autowired`, `WebTestClient`, `mockUser` và `SimpleGrantedAuthority`.
+This snippet **assumes** a WebFlux application with `GET /api/reactive/reports/{id}` and a `SecurityWebFilterChain` permitting `SCOPE_reports.read`. It illustrates identity-testing patterns; do not drop the Servlet controller from section 4 into WebFlux. Required imports include `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Autowired`, `WebTestClient`, `mockUser`, and `SimpleGrantedAuthority`.
 
-Khi một test dùng `@WebFluxTest` và test khác dùng `@SpringBootTest(webEnvironment=RANDOM_PORT)`, chúng thường có cấu hình context khác nhau và **không nên ép dùng chung**. Một test Reactive context-bound cũng chưa chứng minh transport qua TCP socket dù dùng cùng lớp `WebTestClient`.
+When one test uses `@WebFluxTest` and another uses `@SpringBootTest(webEnvironment=RANDOM_PORT)`, they typically have different context configurations and **should not be forced to share**. Even a context-bound Reactive test using the same `WebTestClient` class does not prove transport over TCP sockets.
 
 ~~~java
 client.mutateWith(mockJwt()
@@ -587,32 +587,32 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ~~~
 
-Ví dụ `mockJwt()` dành cho test context có cơ chế Resource Server Reactive và chính sách tương ứng. Nó không chạy `ReactiveJwtDecoder`; vì vậy nội dung bằng chứng khác test Bearer thật. Khi mô hình hóa OIDC/OAuth2 ở WebFlux, `mockOAuth2Login()`, `mockOidcLogin()` hoặc `mockOAuth2Client()` cũng cần được chọn theo cơ chế mà endpoint sử dụng.
+The `mockJwt()` example targets a test context with Reactive Resource Server support and matching policies. It does not invoke `ReactiveJwtDecoder`; hence its evidence differs from a real Bearer test. When modeling OIDC/OAuth2 in WebFlux, `mockOAuth2Login()`, `mockOidcLogin()`, or `mockOAuth2Client()` must likewise match the mechanism used by the endpoint.
 
-## 13. Mối liên hệ giữa context cache và dữ liệu độc lập
+## 13. The relationship between context caching and data isolation
 
-**Cùng context không đồng nghĩa cùng Authentication.** Ngược lại, **khác context không bảo đảm mọi dữ liệu đều độc lập**.
+**Same context does not mean same Authentication.** Conversely, **different contexts do not guarantee all data is isolated**.
 
-| Dữ liệu/đối tượng | Cấp vòng đời phổ biến | Giải pháp cô lập |
+| Data / object | Typical lifecycle scope | Isolation solution |
 | --- | --- | --- |
-| `@WithMockUser` identity | Test method | Listener Spring Security Test và không chia sẻ custom principal khả biến |
-| `MockMvc.with(user(...))` | HTTP request | Tạo mới theo request |
-| `WebTestClient.mutateWith(mockUser(...))` | HTTP request/test client | Không mutate một principal chung |
-| `@MockitoBean` | Bean của cached Spring context | Reset mock và tự stub đầy đủ mỗi test; kiểm soát song song |
-| Singleton `@Bean` thật | Cached Spring context | Thiết kế stateless hoặc reset dữ liệu test được quản lý |
-| HTTP session/WebSession | Theo session/cookie | Tạo session/cookie riêng, đừng reuse giữa test vô tình |
-| Database/Redis | Ngoài context | Transaction/cleanup/schema/container/namespace theo test |
-| `SecurityContextHolder` ThreadLocal | Thread thực thi | Setup/cleanup theo scope; không để auth cũ trên pool |
-| Reactor Context | Reactive subscription | Gắn context theo subscription, không dùng chung Authentication mutable |
-| `static` mutable field | JVM | Tránh giữ dữ liệu danh tính/quyền ở static, không trông chờ `@DirtiesContext` |
+| `@WithMockUser` identity | Test method | Spring Security Test listener and avoiding shared mutable custom principals |
+| `MockMvc.with(user(...))` | HTTP request | Constructed fresh per request |
+| `WebTestClient.mutateWith(mockUser(...))` | HTTP request/test client | Do not mutate a shared principal |
+| `@MockitoBean` | Bean inside cached Spring context | Reset mocks and fully stub per test; control concurrency |
+| Real `@Bean` singleton | Cached Spring context | Stateless design or managed test-data reset |
+| HTTP session/WebSession | Per session/cookie | Create separate sessions/cookies; never accidentally reuse across tests |
+| Database/Redis | External to context | Per-test transactions/cleanup/schemas/containers/namespaces |
+| `SecurityContextHolder` ThreadLocal | Executing thread | Scoped setup/cleanup; never leave stale auth on thread pools |
+| Reactor Context | Reactive subscription | Attach context per subscription; never share mutable Authentication |
+| `static` mutable fields | JVM | Avoid storing identity/authority data in statics; do not rely on `@DirtiesContext` |
 
-Một ví dụ test method A stub `ReportStore` trả báo cáo Alice, test method B stub lại mock trả báo cáo Bob. Reset mock giúp các stub không tích lũy. Nhưng nếu service thật còn giữ cache `Map<String, Report>` dạng singleton, cache ấy vẫn có thể giữ report từ test A. Test B có thể được `200` với dữ liệu cũ hoặc gặp `403` sai do owner không đúng.
+For example, test method A stubs `ReportStore` to return Alice's report, and test method B stubs the mock to return Bob's report. Mock resetting keeps stubs from accumulating. However, if a real service holds a singleton `Map<String, Report>` cache, that cache can still retain the report from test A. Test B might receive `200` with stale data or fail with `403` due to the wrong owner.
 
-Vì vậy khi thấy test phụ thuộc thứ tự, đừng vội đánh dấu `@DirtiesContext` trên mọi lớp. Hãy xác định **nguồn trạng thái nào được đọc/ghi**: mock stubs, bean cache, session, database, ThreadLocal, Reactor Context hay một dịch vụ ngoài.
+Thus, when tests become order-dependent, do not rush to slap `@DirtiesContext` on every class. Identify **which state source is being read/written**: mock stubs, bean caches, sessions, databases, ThreadLocals, Reactor Context, or an external service.
 
-### Một bài test có @WithMockUser không cần context riêng cho từng user
+### A test using @WithMockUser does not need a separate context per user
 
-Test với:
+Tests with:
 
 ~~~java
 @Test
@@ -624,19 +624,19 @@ void adminCanAccess() { /* ... */ }
 void userCannotAccess() { /* ... */ }
 ~~~
 
-không nên thêm `@DirtiesContext(AFTER_EACH_TEST_METHOD)` chỉ vì Alice và Bob có role khác. Spring Security Test thiết lập authentication ở vòng đời test; ApplicationContext chứa SecurityFilterChain và các bean dùng chung vẫn có thể được cache.
+should not add `@DirtiesContext(AFTER_EACH_TEST_METHOD)` merely because Alice and Bob have different roles. Spring Security Test manages authentication within the test lifecycle; the `ApplicationContext` holding `SecurityFilterChain` and shared beans can still be cached.
 
-Đối với integration test sử dụng session thực hoặc Authentication được lưu trong database, cần tạo dữ liệu riêng và cleanup phù hợp. Giả lập identity theo test không dọn mọi thứ một request khác đã ghi.
+For integration tests using real sessions or database-persisted Authentication, create separate data and clean up appropriately. Per-test simulated identity does not clean up records written by a previous request.
 
-## 14. Đo cache hit/miss thay vì đoán từ thời gian chạy
+## 14. Measuring cache hits/misses instead of guessing from runtime
 
-Spring Test có logger `org.springframework.test.context.cache`. Bật mức DEBUG cho suite khi chẩn đoán:
+Spring Test has the logger `org.springframework.test.context.cache`. Enable `DEBUG` for the suite during diagnostics:
 
 ~~~properties
 logging.level.org.springframework.test.context.cache=DEBUG
 ~~~
 
-Trong một số môi trường test, có thể cấu hình logging trực tiếp (ví dụ `logback-test.xml`) để bảo đảm logger của Spring TestContext hiển thị:
+In some test setups, you can configure logging directly (e.g., `logback-test.xml`) to ensure the Spring TestContext logger is visible:
 
 ~~~xml
 <configuration>
@@ -653,96 +653,96 @@ Trong một số môi trường test, có thể cấu hình logging trực tiế
 </configuration>
 ~~~
 
-Hai đoạn này là **các lựa chọn cấu hình log mẫu**, không cần đồng thời áp dụng nếu môi trường đã có logging phù hợp. Không sửa cấu hình log production chỉ để đo cache test; bật tạm trong test environment/CI diagnostics.
+These two snippets are **illustrative logging options**; do not apply both simultaneously if the environment already configures logging properly. Never edit production logging config just to measure test caching; enable it temporarily in test environments/CI diagnostics.
 
-Một thống kê cache thường có các thông tin:
+A cache statistics line typically includes:
 
 ~~~text
 size=3, maxSize=32, parentContextCount=0,
 hitCount=..., missCount=..., failureCount=...
 ~~~
 
-Các con số là cấu trúc minh họa, không phải kết quả đo của dự án. Không suy ra “đã cache hit” chỉ vì test sau chạy nhanh: JVM class loading, JIT, connection pool, daemon và IO cache cũng có thể làm thay đổi thời gian.
+The numbers illustrate structure, not measurements from a specific project. Never infer "cache hit occurred" just because later tests ran faster: JVM class loading, JIT, connection pools, daemons, and I/O caches also shift timings.
 
-Khi đọc log:
+When reading logs:
 
-1. **Cache hit**: test dùng được context đã có, không phải dựng lại toàn bộ bean graph.
-2. **Cache miss**: framework không tìm thấy key tương ứng hoặc context cũ đã bị loại khỏi cache.
-3. **Cache eviction**: số context khác nhau vượt giới hạn hoặc lifecycle đóng context.
-4. **Context dirtied**: test đánh dấu context không còn được reuse.
-5. **Context load failure**: lỗi khởi động là vấn đề cấu hình; không tự động coi là cache miss bình thường.
+1. **Cache hit**: the test reused an existing context without rebuilding the entire bean graph.
+2. **Cache miss**: the framework found no matching key, or an older context was evicted.
+3. **Cache eviction**: distinct contexts exceeded capacity, or a lifecycle event closed a context.
+4. **Context dirtied**: a test marked the context ineligible for reuse.
+5. **Context load failure**: startup failure is a configuration issue; never treat it as a normal cache miss.
 
-Spring Framework còn có **failure threshold** để tránh thử khởi tạo lặp lại một context đã xác định lỗi trong cùng bộ test; đừng diễn giải những test fail nhanh sau lỗi boot đầu tiên thành bằng chứng context cache hoạt động tốt.
+Spring Framework also enforces a **failure threshold** to avoid repeatedly booting a context known to fail within the same test run; never interpret subsequent fast failures after an initial boot error as proof that context caching works well.
 
-## 15. Tối ưu CI: không phải càng nhiều test worker càng nhanh
+## 15. Optimizing CI: more test workers is not always faster
 
-Trong CI, một cấu hình thường có hai cấp song song:
+In CI, configurations typically involve two levels of parallelism:
 
-1. **Nhiều JVM/test process** (Gradle test worker, Maven fork, nhiều CI jobs).
-2. **Nhiều test class/method chạy đồng thời trong cùng JVM** (ví dụ JUnit Jupiter parallel execution).
+1. **Multiple JVMs/test processes** (Gradle test workers, Maven forks, multiple CI jobs).
+2. **Concurrent test classes/methods within one JVM** (e.g., JUnit Jupiter parallel execution).
 
-Cache `ApplicationContext` không được chia sẻ giữa các JVM. Vì vậy tăng số fork có thể giúp dùng nhiều CPU nhưng đồng thời khiến mỗi process phải **khởi động lại context tương tự**, nhân bộ nhớ và số kết nối database. Nếu một full Spring Boot context nặng, tốc độ có thể giảm khi tăng quá nhiều fork.
+The `ApplicationContext` cache is not shared across JVMs. Increasing fork count can utilize more CPUs while forcing each process to **boot similar contexts anew**, multiplying memory usage and database connections. If a full Spring Boot context is heavy, throughput can actually drop with too many forks.
 
-Ví dụ Gradle Kotlin DSL để điều chỉnh **số JVM worker**, không phải bật JUnit parallel trong cùng JVM:
+Gradle Kotlin DSL example adjusting **JVM worker count** (not intra-JVM JUnit parallelism):
 
 ~~~kotlin
 tasks.test {
     useJUnitPlatform()
 
-    // Minh họa: đo thử 1, 2, ... dựa trên CPU/heap của CI.
+    // Illustrative: measure 1, 2, ... against CI CPU/heap.
     maxParallelForks = 2
 
-    // 0 = không tự tạo fork mới sau mỗi N test class.
+    // 0 = do not spawn a fresh fork after every N test classes.
     forkEvery = 0
 
-    // Giới hạn context cache trong mỗi JVM test worker.
+    // Limit context cache size inside each JVM test worker.
     systemProperty("spring.test.context.cache.maxSize", "32")
 }
 ~~~
 
-Đây là cấu hình tham khảo, **không phải đề xuất cố định cho mọi runner**. Với dự án có rất ít lõi CPU, RAM hạn chế hoặc nhiều Testcontainers, `maxParallelForks = 1` có thể hiệu quả và ổn định hơn. Ngược lại, suite nhiều unit test độc lập có thể hưởng lợi từ song song cao hơn.
+This is a reference configuration, **not a fixed recommendation for every runner**. In projects with few CPU cores, tight RAM, or many Testcontainers, `maxParallelForks = 1` can be faster and more stable. Conversely, suites with many independent unit tests can benefit from higher parallelism.
 
-Trong Maven Surefire, `forkCount` và `reuseForks` cũng ảnh hưởng đến số JVM và cơ hội reuse context. Một context được cache bởi fork A không thể được fork B lấy lại. Khi phân tích CI, cần so sánh **tổng thời gian, số lần load context và peak memory**, không chỉ tổng số test chạy mỗi giây.
+In Maven Surefire, `forkCount` and `reuseForks` similarly affect JVM count and context reuse opportunities. A context cached by fork A cannot be retrieved by fork B. When analyzing CI, compare **total runtime, context load counts, and peak memory**, not just tests per second.
 
-### Tổ chức các cấp test theo mục tiêu
+### Organizing test tiers by goal
 
-| Cấp test | Công cụ | Context cache | Vị trí thường hợp lý trong pipeline |
+| Test tier | Tools | Context cache | Typical pipeline placement |
 | --- | --- | --- | --- |
-| Unit test thuần | JUnit + Mockito `@Mock` | Không cần Spring context | Chạy thường xuyên, parallel khi dữ liệu độc lập |
-| Servlet controller/security slice | `@WebMvcTest` + `@MockitoBean` + `MockMvc` | Reuse trong cùng nhóm cấu hình | Pull request, phản hồi nhanh |
-| WebFlux slice/security | `@WebFluxTest` + `WebTestClient` | Reuse trong cùng nhóm Reactive config | Pull request |
-| Application integration | `@SpringBootTest` + database/test resources | Cache nếu cấu hình tương đương, start đắt hơn | PR hoặc pipeline tích hợp |
-| Auth protocol thật | JWT decoder, OAuth2/OIDC/SAML endpoint và IdP test | Thường có cấu hình/key/container riêng | Pipeline integration hoặc nightly theo mức rủi ro |
-| E2E triển khai | HTTP socket, cookie/browser, proxy/TLS | Không phụ thuộc Spring in-process cache | Staging/release gate |
+| Pure unit tests | JUnit + Mockito `@Mock` | No Spring context needed | Run frequently, parallel when data is independent |
+| Servlet controller/security slice | `@WebMvcTest` + `@MockitoBean` + `MockMvc` | Reused within same config group | Pull request, fast feedback |
+| WebFlux slice/security | `@WebFluxTest` + `WebTestClient` | Reused within same Reactive config group | Pull request |
+| Application integration | `@SpringBootTest` + database/test resources | Cached if configs match, heavier startup | PR or integration pipeline |
+| Real auth protocols | JWT decoder, OAuth2/OIDC/SAML endpoints, and test IdP | Often dedicated configs/keys/containers | Integration pipeline or nightly by risk level |
+| Deployed E2E | HTTP sockets, cookies/browsers, proxy/TLS | Independent of Spring in-process cache | Staging/release gate |
 
-Các lớp test bảo mật không nên **chỉ** nằm trong suite chạy nightly: những chính sách truy cập cốt lõi như `401` khi chưa xác thực, `403` khi thiếu scope, và `200` với user hợp lệ nên có trong suite PR nhanh. Các case E2E đắt hơn bổ sung bằng chứng về transport và protocol thật.
+Security test layers must not live **only** in nightly suites: core access policies such as `401` when unauthenticated, `403` when lacking scope, and `200` for valid users belong in the fast PR suite. Costlier E2E cases add evidence for real transport and protocols.
 
-### Một quy trình đo có kiểm soát
+### A controlled measurement workflow
 
-1. Chạy cùng một bộ test ổn định với **một JVM fork**, bật thống kê cache và ghi tổng thời gian/heap.
-2. Nhóm các lớp test cùng `@WebMvcTest`/`@SpringBootTest`, cùng import/profile/properties và cùng tập bean overrides.
-3. Đếm những biến thể chỉ khác mock không cần thiết hoặc tên field/qualifier thiếu nhất quán.
-4. Loại bỏ mock thừa, chuẩn hóa cấu hình test được chia sẻ **mà không bỏ coverage**.
-5. Chạy lại suite và so sánh số context load, thời gian, peak memory cùng tỷ lệ fail.
-6. Sau đó mới thử tăng `maxParallelForks` hoặc JUnit parallel và đo lại trên cùng mức tài nguyên CI.
+1. Run the same stable suite with **one JVM fork**, enable cache statistics, and record total duration/heap.
+2. Group test classes sharing the same `@WebMvcTest`/`@SpringBootTest`, imports/profiles/properties, and bean overrides.
+3. Count variants that differ only by unnecessary mocks or inconsistent field/qualifier names.
+4. Remove redundant mocks and standardize shared test configs **without dropping coverage**.
+5. Re-run the suite and compare context loads, duration, peak memory, and failure rates.
+6. Only then experiment with increasing `maxParallelForks` or JUnit parallelism and re-measure on the same CI resources.
 
-Nếu cache hit tăng mà bài test security bị thay bằng việc mock luôn policy/decoder, tối ưu đó **không hợp lệ**. Hiệu quả CI phải đi cùng chất lượng bảo mật.
+If cache hits increase only because security tests were weakened by mocking the policy or decoder itself, that optimization is **invalid**. CI efficiency must go hand in hand with security rigor.
 
-## 16. Những anti-pattern đặc biệt nguy hiểm trong Spring Security Testing
+## 16. Especially dangerous anti-patterns in Spring Security testing
 
-### Tắt security filters để test chạy nhanh
+### Disabling security filters to make tests fast
 
 ~~~java
 @AutoConfigureMockMvc(addFilters = false)
 ~~~
 
-Khi dùng cấu hình này, Spring Security filters không còn bảo vệ request của MockMvc. Một test `GET /api/private` trả `200` **không chứng minh SecurityFilterChain cho phép đúng người**. Tùy mục tiêu, có thể tắt filters để chỉ test controller thuần; nhưng phải đặt tên và mô tả đúng: nó **không phải HTTP security test**.
+With this setting, Spring Security filters no longer guard MockMvc requests. A `GET /api/private` test returning `200` **does not prove `SecurityFilterChain` admits the right caller**. Depending on the goal, filters may be disabled to test a pure controller; however, name and document it accurately: it is **not an HTTP security test**.
 
-Nếu muốn kiểm chứng authorization, dùng `@AutoConfigureMockMvc` mặc định với filters hoặc `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())` trong setup tương ứng.
+To verify authorization, use default `@AutoConfigureMockMvc` with filters enabled or `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())` in the matching setup.
 
-### Mock luôn thành phần cần kiểm chứng
+### Mocking the very component under verification
 
-Các ví dụ có thể làm mất ranh giới bảo mật:
+Examples that erase security boundaries:
 
 ~~~java
 @MockitoBean
@@ -752,9 +752,9 @@ AuthorizationManager<?> authorizationManager;
 JwtDecoder jwtDecoder;
 ~~~
 
-Nếu test chủ đích kiểm tra policy của `AuthorizationManager`, một mock “cho phép tất cả” sẽ không kiểm tra policy thật. Nếu test nhằm kiểm tra JWT signature, mock `JwtDecoder` khiến không có xác minh mật mã thật. Chỉ mock những thành phần **ngoài phạm vi điều đang được chứng minh** và ghi rõ giới hạn trong test case.
+If a test intends to verify `AuthorizationManager` policy, an "allow all" mock tests nothing real. If a test intends to verify JWT signatures, mocking `JwtDecoder` skips real cryptographic verification. Mock only components **outside the scope of what is being proved**, and document those boundaries in the test case.
 
-### Mỗi class có một @TestConfiguration hơi khác
+### Giving each class a slightly different @TestConfiguration
 
 ~~~java
 @TestConfiguration
@@ -778,84 +778,84 @@ class ReportTestBeansB {
 }
 ~~~
 
-Nếu hai lớp import hai configuration classes khác nhau, context key có thể khác. Không nhất thiết là lỗi: thời gian cố định khác nhau có thể phục vụ các ca token expired/not-before quan trọng. Nhưng nếu các lớp dùng hai cấu hình giống nhau về ý nghĩa chỉ vì mỗi người copy một bản, nên hợp nhất một test configuration ổn định.
+If two classes import two different configuration classes, cache keys can diverge. That is not always a bug: distinct fixed times may serve important expired/not-before token tests. Yet if classes import semantically identical configs solely from copy-pasting, consolidate into one stable test configuration.
 
-Với fake clock **có thể sửa thời gian** trong singleton, phải cẩn thận: dùng một context để tăng cache hit có thể làm test ảnh hưởng lẫn nhau. Tốt hơn là một fixture bất biến theo lớp, hoặc reset hoàn toàn trạng thái clock sau mỗi test và không chạy các test sửa cùng clock đồng thời.
+With a **mutable** fake clock inside a singleton, be careful: sharing one context for cache hits can let tests interfere with one another. Prefer immutable per-class fixtures, or fully reset clock state after each test without running clock-mutating tests concurrently.
 
-### Đặt @DirtiesContext cho cả suite như cách reset mock
+### Putting @DirtiesContext on the whole suite as a mock-reset trick
 
 ~~~java
 @DirtiesContext(classMode =
     DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 ~~~
 
-Nếu chỉ cần reset stub của `@MockitoBean`, đây thường là cách làm quá mức. Nó khiến mỗi method có thể nạp lại context, làm tăng thời gian CI và khiến nguyên nhân shared state trong database/session khó thấy rõ. Hãy xác định state cần reset và để cơ chế reset mock làm đúng phần việc của nó.
+If you only need to reset `@MockitoBean` stubs, this is usually overkill. It forces context reloads per method, inflates CI duration, and obscures real shared-state bugs in databases/sessions. Identify which state needs resetting and let mock reset handle its own job.
 
-### Dùng chung custom principal/Authentication khả biến
+### Sharing mutable custom principals/Authentications
 
-Một test có thể để lại một `Authentication` có authorities hoặc principal custom thay đổi được trong singleton. Cache context khiến bean đó tồn tại ở test sau, có thể làm Bob nhận role Alice. `@WithMockUser` tạo identity theo test nhưng **không sửa được việc bean ứng dụng đang giữ một principal mutable sai thiết kế**.
+One test can leave a mutable custom principal or `Authentication` with modifiable authorities inside a singleton. Context caching keeps that bean alive into the next test, potentially giving Bob Alice's roles. `@WithMockUser` isolates test identity, yet **cannot fix an application bean holding a poorly designed mutable principal**.
 
-### Dùng log “không có 403” làm bằng chứng quyền
+### Treating "no 403 in logs" as proof of authorization
 
-Mỗi security test quan trọng cần có **đối chứng dương và âm**: user có scope được `200`, user thiếu scope bị `403`, anonymous bị `401` hoặc redirect theo entry point. Nếu mọi request đều trả `403` do lỗi CSRF, các case âm tính vẫn “xanh”. Với request thay đổi state, thêm CSRF token khi cấu hình yêu cầu để không nhầm lý do chặn.
+Every critical security test needs **positive and negative controls**: scoped user gets `200`, missing-scope user gets `403`, anonymous gets `401` or the configured entry-point redirect. If every request returns `403` due to a CSRF error, negative cases still appear "green". For state-changing requests, supply a CSRF token when required by config so the denial reason is never ambiguous.
 
-## 17. Bảng quyết định: cần cùng hay khác context?
+## 17. Decision table: same context or different context?
 
-| Tình huống hai test | Có thể tái sử dụng context? | Lý do |
+| Two-test scenario | Can reuse context? | Reason |
 | --- | --- | --- |
-| Khác `@WithMockUser` Alice/Bob | Thường có | Identity là dữ liệu test, không phải bean config |
-| Khác `with(user(...))` trong MockMvc | Thường có | Authentication gắn cho request |
-| Khác `jwt()` subject/authorities | Thường có | JWT principal giả lập theo request |
-| Khác `mockUser()` trong WebTestClient | Thường có | Identity gắn cho request Reactive |
-| Khác `when(reportStore.findById(...))` | Có thể | Stub reset theo lifecycle; phải tránh race khi parallel |
-| Một class thêm `@MockitoBean AuditGateway` | Thường không | Khác tập bean overrides/customizers |
-| Một class `@MockitoBean`, class kia `@MockitoSpyBean` | Thường không | Khác chiến lược bean override |
-| Khác qualifier/name của bean override | Có thể không | Khác target resolution/cache customization |
-| Khác `@ActiveProfiles` | Thường không | Khác cấu hình bean/properties |
-| Khác `@TestPropertySource` | Thường không | Khác properties trong cache key |
-| Cùng method `@DynamicPropertySource` nhưng giá trị container đổi | Có thể reuse **sai** | Key có thể chưa phản ánh thay đổi runtime value |
-| `@WebMvcTest` so với `@SpringBootTest` | Thường không | Khác test bootstrap/bean graph |
-| `@WebFluxTest` so với `@WebMvcTest` | Thường không | Khác web stack và slice |
-| Một test làm dirty Spring context | Không reuse context đã bị loại | Context cần khởi động lại |
-| Hai CI jobs độc lập | Không | Context cache trong từng JVM/test process |
+| Different `@WithMockUser` Alice/Bob | Usually yes | Identity is test data, not bean config |
+| Different `with(user(...))` in MockMvc | Usually yes | Authentication attached per request |
+| Different `jwt()` subject/authorities | Usually yes | Simulated JWT principal per request |
+| Different `mockUser()` in WebTestClient | Usually yes | Identity attached per Reactive request |
+| Different `when(reportStore.findById(...))` | Possible | Stubs reset per lifecycle; guard against parallel races |
+| One class adds `@MockitoBean AuditGateway` | Usually no | Different bean override/customizer set |
+| One class uses `@MockitoBean`, another `@MockitoSpyBean` | Usually no | Different bean override strategy |
+| Different qualifier/name on bean override | Possibly no | Different target resolution/cache customization |
+| Different `@ActiveProfiles` | Usually no | Different bean/property configuration |
+| Different `@TestPropertySource` | Usually no | Different properties in cache key |
+| Same `@DynamicPropertySource` method yet container value changed | May reuse **wrongly** | Key may not reflect runtime value changes |
+| `@WebMvcTest` vs. `@SpringBootTest` | Usually no | Different test bootstrap/bean graph |
+| `@WebFluxTest` vs. `@WebMvcTest` | Usually no | Different web stack and slice |
+| One test dirties the Spring context | Cannot reuse evicted context | Context must restart |
+| Two independent CI jobs | No | Context cache lives per JVM/test process |
 
-Các ô “thường” và “có thể” phản ánh thực tế cache key có nhiều thành phần; **chỉ log cache thống kê mới xác nhận cache hit cụ thể**. Hai context có cùng tên bean hoặc cùng số mock chưa chắc tương đương nếu profile, bean qualifier, property hoặc bootstrap khác nhau.
+"Usually" and "possible" reflect that cache keys have multiple components; **only cache statistics logs confirm concrete cache hits**. Two contexts with identical bean names or mock counts may still differ if profiles, bean qualifiers, properties, or bootstraps differ.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-1. **Hai lớp cùng mock:** triển khai `ReportReadMvcTest` và `ReportDeniedMvcTest` cùng `@WebMvcTest`, `@Import` và `@MockitoBean ReportStore`. Chạy trong cùng JVM với cache DEBUG; ghi lại hit/miss trước và sau khi thêm lớp thứ hai.
-2. **Thêm một mock:** bổ sung `@MockitoBean AuditGateway` chỉ ở lớp thứ hai. So sánh số context tạo ra, giải thích vì sao một mock không được controller dùng vẫn ảnh hưởng cấu hình.
-3. **Đổi field name:** đổi `reportStore` thành `store` trong một lớp, kiểm tra log cache ở phiên bản Spring đang dùng. Nếu bean selection dựa vào qualifier fallback, xác nhận thay đổi và chuẩn hóa tên.
-4. **Mockito unit vs Spring slice:** chuyển một bài test chỉ kiểm tra `ReportFacade` sang `@Mock`/`@InjectMocks` không dùng Spring. So sánh thời gian chạy và loại bằng chứng kiểm tra được.
-5. **Đổi identity, giữ context:** viết test Alice có `SCOPE_reports.read`, Bob không có scope, anonymous. Không thêm `@DirtiesContext`. Kiểm tra các response `200`, `403`, `401`.
-6. **Mock reset:** test A stub báo cáo `r-1` tồn tại, test B stub `r-1` không tồn tại. Chạy cả hai theo thứ tự ngược lại; mỗi test phải tự đủ stubbing.
-7. **Test parallel:** cố ý cho hai test sửa cùng `@MockitoBean` đồng thời. Xác nhận hiện tượng không ổn định, rồi dùng cấu trúc test/synchronization phù hợp để loại race; không chỉ tăng timeout.
-8. **Profiles khác nhau:** tạo một lớp test HTTP Basic và một lớp test JWT Resource Server dùng profile hoặc bean configuration khác nhau. Chứng minh chúng cần context khác để kiểm tra đúng authentication mechanism.
-9. **Decoder thật vs giả:** viết test `with(jwt())` cho scope, và test Bearer JWT ký bằng khóa test đi qua `JwtDecoder` thật. Ghi rõ từng test chứng minh điều gì.
-10. **Dynamic property:** dùng một method `@DynamicPropertySource` lấy URL từ container; thử kịch bản container thay đổi giữa các subclass và xác định có cần `@DirtiesContext` hay test environment thống nhất không.
-11. **So sánh CI:** chạy suite với một và hai test worker JVM, đo tổng thời gian, cache stats và peak memory. Không kết luận số worker nào tốt hơn nếu chưa có số liệu.
-12. **Test Servlet và Reactive:** viết `MockMvc` security test và `WebTestClient` Reactive security test với principal giả lập. Phân tích vì sao không nên ép chung một Spring context giữa hai web stack.
-13. **Phát hiện cấu hình lọt quyền:** thêm `@AutoConfigureMockMvc(addFilters=false)` vào một test security và quan sát hậu quả; khôi phục filters để các ca anonymous/thiếu scope hoạt động.
-14. **Đánh giá @DirtiesContext:** tìm một lớp chỉ dùng `@MockitoBean` nhưng đang có `@DirtiesContext`. Loại bỏ annotation trong nhánh thử nghiệm, kiểm tra lại mock isolation và cache hit; chỉ giữ dirty context nếu thật sự có state cần tái khởi tạo.
+1. **Two classes, same mocks:** implement `ReportReadMvcTest` and `ReportDeniedMvcTest` with the same `@WebMvcTest`, `@Import`, and `@MockitoBean ReportStore`. Run in the same JVM with cache DEBUG logging; record hit/miss counts before and after adding the second class.
+2. **Add one mock:** add `@MockitoBean AuditGateway` only to the second class. Compare created context counts and explain why a mock unused by the controller still affects configuration.
+3. **Rename a field:** rename `reportStore` to `store` in one class and inspect cache logs on your Spring version. If bean resolution relies on qualifier fallback, observe the difference and standardize names.
+4. **Mockito unit vs. Spring slice:** move a test checking only `ReportFacade` to `@Mock`/`@InjectMocks` without Spring. Compare runtime and the type of evidence verified.
+5. **Vary identity, keep context:** write tests for Alice with `SCOPE_reports.read`, Bob lacking scope, and anonymous. Do not add `@DirtiesContext`. Verify `200`, `403`, and `401`.
+6. **Mock reset:** test A stubs report `r-1` as existing; test B stubs `r-1` as missing. Run both in reverse order; each test must carry self-sufficient stubbing.
+7. **Parallel tests:** intentionally let two tests mutate the same `@MockitoBean` concurrently. Observe flakiness, then apply proper test structure/synchronization to eliminate the race rather than bumping timeouts.
+8. **Different profiles:** create one HTTP Basic test class and one JWT Resource Server test class using distinct profiles or bean configs. Show why they need separate contexts to verify the real authentication mechanism.
+9. **Real vs. mock decoder:** write a `with(jwt())` test for scope and a Bearer JWT test signed with test keys hitting a real `JwtDecoder`. Document what each test proves.
+10. **Dynamic properties:** use one `@DynamicPropertySource` method reading container URLs; test a scenario where containers differ between subclasses and determine whether `@DirtiesContext` or a unified test environment is needed.
+11. **CI comparison:** run the suite with one and two JVM test workers, measuring total duration, cache stats, and peak memory. Do not claim which worker count is better without measurements.
+12. **Servlet and Reactive tests:** write a `MockMvc` security test and a `WebTestClient` Reactive security test with simulated principals. Analyze why one Spring context should not be forced across both web stacks.
+13. **Catching permissive configs:** add `@AutoConfigureMockMvc(addFilters=false)` to a security test and observe the impact; restore filters so anonymous/missing-scope cases enforce protection.
+14. **Evaluating `@DirtiesContext`:** find a class using only `@MockitoBean` that has `@DirtiesContext`. Remove the annotation on a scratch branch, re-check mock isolation and cache hits, and keep dirtying only if genuine context state requires re-initialization.
 
-## 19. Checklist trước khi kết luận đã tối ưu CI
+## 19. Checklist before concluding CI is optimized
 
-1. **Phạm vi:** Test nào chứng minh authentication, HTTP authorization, method/domain authorization, JWT/OAuth2/OIDC protocol, Servlet hay Reactive?
-2. **Context key:** Các lớp cùng mục tiêu có cùng test slice, imports, profiles, properties và bean overrides không?
-3. **Mock:** Mỗi `@MockitoBean` có thật sự cần không? Có mock nhầm bean chứa chính policy cần kiểm tra không?
-4. **Tên/qualifier:** Bean overrides tương đương có dùng cách đặt tên nhất quán không?
-5. **Reset:** Test nào cần reset Mockito stubs, test nào cần dọn singleton/database/session, test nào thực sự cần `@DirtiesContext`?
-6. **Danh tính:** `@WithMockUser`, `jwt()`, `mockUser()` có được tạo theo test/request, không dùng chung principal mutable không?
-7. **Parallel:** Có hai test cùng sửa mock, bean singleton hoặc session trong lúc chạy đồng thời không?
-8. **CI process:** Có bao nhiêu JVM worker/fork? Mỗi worker khởi tạo bao nhiêu context? Có CPU/RAM đủ để tăng parallel không?
-9. **Bằng chứng:** Cache hit/miss, thời gian chạy, peak memory và các test `200`/`401`/`403` đều được kiểm tra chưa?
-10. **Ranh giới thật:** Các ca JWT signature, OAuth2/OIDC/SAML flow, cookie/TLS/HTTP socket có test tích hợp riêng nếu hệ thống yêu cầu không?
+1. **Scope:** Which tests verify authentication, HTTP authorization, method/domain authorization, JWT/OAuth2/OIDC protocols, Servlet, or Reactive?
+2. **Context keys:** Do classes with the same goal share identical test slices, imports, profiles, properties, and bean overrides?
+3. **Mocks:** Is every `@MockitoBean` truly needed? Did any mock accidentally replace the bean containing the policy under test?
+4. **Names/qualifiers:** Do equivalent bean overrides use consistent naming?
+5. **Resetting:** Which tests need Mockito stub resets, which need singleton/database/session cleanup, and which genuinely need `@DirtiesContext`?
+6. **Identities:** Are `@WithMockUser`, `jwt()`, and `mockUser()` scoped per test/request without sharing mutable principals?
+7. **Parallelism:** Are any two tests mutating the same mock, singleton bean, or session concurrently?
+8. **CI processes:** How many JVM workers/forks run? How many contexts does each worker boot? Are CPU/RAM sufficient for higher parallelism?
+9. **Evidence:** Have cache hits/misses, runtime, peak memory, and `200`/`401`/`403` tests all been verified?
+10. **Real boundaries:** Do JWT signatures, OAuth2/OIDC/SAML flows, and cookie/TLS/HTTP sockets have separate integration tests if required by the system?
 
-### Kết quả cần đạt
+### Expected outcome
 
-Người học cần hiểu rằng **Spring TestContext cache theo cấu hình, không theo tên test hoặc danh tính Alice/Bob**. `@MockitoBean`, `@MockitoSpyBean`, profile, properties, test slice và các customizer có thể làm phân mảnh cache; còn `@WithMockUser` hoặc fixture authentication ở mức request thường không đòi context mới. **Reset mock** khác với **đóng ApplicationContext**, và cả hai đều không thay thế cô lập session/database/singleton state. Một chiến lược CI tốt giữ test security nhanh nhờ reuse đúng chỗ, nhưng không mock bỏ các ranh giới xác thực/phân quyền mà dự án cần kiểm chứng.
+Learners must understand that **Spring TestContext caches by configuration, not by test name or Alice/Bob identity**. `@MockitoBean`, `@MockitoSpyBean`, profiles, properties, test slices, and customizers can fragment the cache; whereas `@WithMockUser` or request-level authentication fixtures usually do not require a new context. **Mock reset** is distinct from **closing an `ApplicationContext`**, and neither replaces isolating session/database/singleton state. A sound CI strategy keeps security tests fast through appropriate reuse without mocking away the authentication/authorization boundaries the project must verify.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)
 - [Spring Framework — Bean Overriding in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html)

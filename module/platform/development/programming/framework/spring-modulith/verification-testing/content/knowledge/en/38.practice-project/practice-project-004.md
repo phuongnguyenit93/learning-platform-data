@@ -1,42 +1,42 @@
-# Khai báo named interface cho public API
+# Declaring a Named Interface for the Public API
 
-Trong dự án thực hành **Store Modular Monolith**, module `inventory` sở hữu dữ liệu tồn kho; module `checkout` chỉ cần hỏi *“có đủ hàng cho số lượng này không?”*. Một cách làm nhanh là cho `checkout` inject trực tiếp `inventory.internal.StockBook`. Java có thể cho phép nếu class là `public`, nhưng thiết kế sẽ buộc module checkout biết chi tiết lưu trữ của inventory. Khi inventory đổi sang JPA hoặc Redis, checkout cũng dễ bị kéo theo.
+In the **Store Modular Monolith** practice project, the `inventory` module owns stock data; the `checkout` module only needs to ask *"is there enough stock for this quantity?"*. A quick shortcut is letting `checkout` directly inject `inventory.internal.StockBook`. Java may allow it if the class is `public`, yet that design forces `checkout` to know `inventory`'s storage details. When `inventory` switches to JPA or Redis, `checkout` is easily dragged along.
 
-Nhiệm vụ của bài là **khai báo một named interface dành riêng cho public API**, không phải mở tất cả mã inventory. Học viên sẽ tạo `inventory::availability`, định nghĩa request/response có ngữ nghĩa rõ ràng, triển khai adapter nội bộ, cho checkout chỉ phụ thuộc vào giao diện được công bố, rồi **chứng minh bằng JUnit** rằng ranh giới và hợp đồng vẫn đúng sau khi refactor.
+This lesson's task is to **declare a named interface dedicated to the public API**, rather than exposing all `inventory` code. Learners will create `inventory::availability`, define request/response types with clear semantics, implement an internal adapter, make `checkout` depend solely on the exposed interface, and then **prove with JUnit** that boundaries and contracts hold after refactoring.
 
-Bài thuộc chương **Dự án thực hành** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Điểm nghiệm thu quan trọng là **kết quả có thể kiểm chứng**: source code biên dịch theo module model, `ApplicationModules.verify()` PASS trên thiết kế hợp lệ và FAIL khi cố ý dùng kiểu nội bộ, còn `@ApplicationModuleTest` phát hiện hồi quy hành vi trên public API.
+This lesson belongs to the **Practice Project** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The key acceptance point is **verifiable results**: the source code compiles under the module model, `ApplicationModules.verify()` PASSes on a valid design and FAILs when intentionally referencing an internal type, and `@ApplicationModuleTest` detects behavioral regressions on the public API.
 
-> **Phạm vi:** Đây là một bài thiết kế và kiểm chứng **Java API trong Spring Modulith**, không phải tạo HTTP REST endpoint. Ví dụ dùng tồn kho cố định trong JVM để tập trung vào `@NamedInterface`; khi chuyển sang database hoặc event-driven flow, cần bài test tích hợp riêng theo contract tương ứng.
+> **Scope:** This is an exercise in designing and verifying a **Java API in Spring Modulith**, not building HTTP REST endpoints. The example uses fixed in-JVM stock to focus on `@NamedInterface`; when moving to a database or event-driven flow, dedicated integration tests matching those contracts are required.
 
-## 1. Chốt yêu cầu và tiêu chí nghiệm thu trước khi tạo package
+## 1. Locking Down Requirements and Acceptance Criteria Before Creating Packages
 
-Giả định nghiệp vụ của dự án: nhân viên checkout cần kiểm tra số lượng có thể đáp ứng của một SKU, nhưng không được chỉnh tồn kho hoặc đọc trực tiếp storage của inventory.
+Project business assumption: checkout staff need to verify the fulfillable quantity of a SKU, but must not modify stock or directly read inventory storage.
 
-Ta chọn hai **application module**:
+We select two **application modules**:
 
-- **`inventory`**: sở hữu dữ liệu và thuật toán xác định khả dụng; công bố duy nhất một nhóm kiểu cho mục đích tra cứu là `inventory::availability`.
-- **`checkout`**: nhận yêu cầu từ use case và dùng `AvailabilityQuery`; không tham chiếu entity, repository, cache hay adapter nội bộ của inventory.
+- **`inventory`**: owns the data and algorithm determining availability; exposes only one group of types for lookup purposes: `inventory::availability`.
+- **`checkout`**: accepts use-case requests and uses `AvailabilityQuery`; does not reference entities, repositories, caches, or internal adapters of `inventory`.
 
-### Tiêu chí phải có bằng chứng
+### Criteria Requiring Evidence
 
-| Mã | Tiêu chí | Cách kiểm chứng |
+| Code | Criterion | Verification Method |
 | --- | --- | --- |
-| **A1** | `inventory.availability` được công bố với tên `availability` | `package-info.java` + module model/architecture test |
-| **A2** | `checkout` chỉ phụ thuộc `inventory::availability` | `allowedDependencies` + `ApplicationModules.verify()` |
-| **A3** | Class ở `inventory.internal` không được checkout sử dụng | Mutation public-internal làm architecture test FAIL |
-| **C1** | API nhận SKU và số lượng hợp lệ, trả đủ dữ liệu để checkout quyết định | Provider contract test qua `AvailabilityQuery` |
-| **C2** | Đủ hàng **kể cả khi số lượng yêu cầu bằng tồn** | Boundary JUnit: available = requested |
-| **C3** | SKU không tồn tại và input lỗi có hành vi xác định | Negative contract tests |
-| **I1** | Checkout gọi được provider thật mà không import implementation | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` |
-| **CI1** | Vi phạm A2/A3 hoặc C2/C3 làm CI đỏ | Test discovery + required status check |
+| **A1** | `inventory.availability` is exposed under the name `availability` | `package-info.java` + module model/architecture test |
+| **A2** | `checkout` depends only on `inventory::availability` | `allowedDependencies` + `ApplicationModules.verify()` |
+| **A3** | Classes in `inventory.internal` cannot be used by `checkout` | Public-internal mutation makes the architecture test FAIL |
+| **C1** | API accepts valid SKU and quantity, returning enough data for `checkout` to decide | Provider contract test via `AvailabilityQuery` |
+| **C2** | Sufficient stock **even when requested quantity equals available** | Boundary JUnit: available = requested |
+| **C3** | Unknown SKUs and invalid inputs have deterministic behavior | Negative contract tests |
+| **I1** | `checkout` invokes the real provider without importing the implementation | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` |
+| **CI1** | Violating A2/A3 or C2/C3 turns CI red | Test discovery + required status check |
 
-**Định nghĩa contract cho dự án:** `SKU-101` có 5 sản phẩm, `SKU-EMPTY` có 0; SKU khác được coi có 0. `requested` phải lớn hơn 0, SKU không null/rỗng; đầu vào sai ném `IllegalArgumentException`. Kết quả `fulfillable = (available >= requested)`. Đây là **quy ước của bài tập**, không phải quy tắc chung cho mọi hệ thống tồn kho.
+**Project contract definition:** `SKU-101` has 5 units, `SKU-EMPTY` has 0; any other SKU is treated as having 0. `requested` must be greater than 0, and SKU must not be null/blank; invalid input throws `IllegalArgumentException`. Result `fulfillable = (available >= requested)`. This is an **exercise convention**, not a universal rule for every inventory system.
 
-**Không cam kết ngoài phạm vi:** lệnh tra cứu không giữ hàng, không giảm stock, không tạo order, không bảo đảm stock không bị thay đổi bởi giao dịch khác. Điều này giúp các assertion có ý nghĩa chính xác.
+**Out-of-scope non-guarantees:** the lookup command does not reserve stock, does not decrement stock, does not create an order, and does not guarantee stock will not be modified by another transaction. This keeps test assertions exact.
 
-## 2. Tạo project và bố cục package thể hiện đúng ranh giới
+## 2. Creating the Project and Package Layout Reflecting Clean Boundaries
 
-Trong dự án Spring Boot sử dụng Java 17+ (ví dụ dùng Java 21), đặt lớp ứng dụng ở package **cha** của các application module:
+In a Spring Boot project using Java 17+ (e.g., Java 21), place the application class in the **parent** package of the application modules:
 
 ```text
 src/main/java/com/example/store/
@@ -48,7 +48,7 @@ src/main/java/com/example/store/
 │   │   ├── AvailabilityRequest.java       # public input
 │   │   └── AvailabilityQuote.java         # public output
 │   └── internal/
-│       ├── FixedStockBook.java            # state/adapter nội bộ
+│       ├── FixedStockBook.java            # internal state/adapter
 │       └── AvailabilityAdapter.java       # implements public contract
 └── checkout/                               # application module checkout
     ├── package-info.java                  # allowedDependencies
@@ -61,9 +61,9 @@ src/test/java/com/example/store/
 └── checkout/CheckoutInventoryIntegrationTest.java
 ```
 
-Với quy ước phát hiện module theo các package con trực tiếp của Spring Boot root, `inventory` và `checkout` là hai application module. Nếu một project đã cấu hình custom module detection, **phải đối chiếu mô hình được phát hiện với hai module mong muốn** trước khi tin vào kết quả `verify()`.
+With default module detection based on direct subpackages of the Spring Boot root, `inventory` and `checkout` are two application modules. If a project configures custom module detection, **you must cross-check the detected model against the two intended modules** before trusting `verify()` results.
 
-Lớp root:
+Root class:
 
 ```java
 // src/main/java/com/example/store/StoreApplication.java
@@ -81,9 +81,9 @@ public class StoreApplication {
 }
 ```
 
-### Phụ thuộc cần thiết
+### Required Dependencies
 
-Đây là **đoạn trích `dependencies`**, giả định build đã quản lý phiên bản Spring Boot và Spring Modulith tương thích qua plugin/BOM, có cấu hình JUnit Platform:
+This is a **`dependencies` snippet**, assuming the build manages compatible Spring Boot and Spring Modulith versions via plugins/BOM and configures JUnit Platform:
 
 ```groovy
 dependencies {
@@ -95,26 +95,26 @@ dependencies {
 }
 ```
 
-Không cần H2, Testcontainers, JPA hay external broker để kiểm tra **named interface của một read-only API**. Thêm database chỉ có giá trị nếu bài tập mở rộng sang truy vấn repository/migration thật. Đừng dùng việc bootstrap database làm điều kiện “phải có” cho một luật phụ thuộc tĩnh.
+You do not need H2, Testcontainers, JPA, or an external broker to verify **a named interface for a read-only API**. Adding a database only adds value if the exercise extends to real repository/migration queries. Do not treat database bootstrapping as a "must-have" prerequisite for a static dependency rule.
 
-## 3. Khai báo `@NamedInterface` và định nghĩa toàn bộ public contract
+## 3. Declaring `@NamedInterface` and Defining the Complete Public Contract
 
-**Đây là bước trung tâm của dự án.** Đặt annotation **trên package** chứa các kiểu muốn xuất, trong đúng file `inventory/availability/package-info.java`:
+**This is the central step of the project.** Place the annotation **on the package** containing the types to expose, in the exact file `inventory/availability/package-info.java`:
 
 ```java
 /**
- * Public contract của inventory dành cho tra cứu khả dụng.
+ * Public contract of inventory for availability lookups.
  *
- * Chỉ công bố AvailabilityQuery và các kiểu request/response.
- * Không công bố cách lưu trữ, repository hoặc cache.
+ * Exposes only AvailabilityQuery and the request/response types.
+ * Does not expose storage, repositories, or caches.
  */
 @org.springframework.modulith.NamedInterface("availability")
 package com.example.store.inventory.availability;
 ```
 
-Giá trị `"availability"` là **tên named interface**. Kết hợp với tên application module `inventory`, consumer sẽ dùng định danh **`inventory::availability`** trong quy tắc phụ thuộc. Đây không phải tên class, URL hay chuỗi import trong Java.
+The value `"availability"` is the **named interface name**. Combined with the application module name `inventory`, consumers use the identifier **`inventory::availability`** in dependency rules. This is not a class name, URL, or Java import string.
 
-### Input: một DTO thuộc chính package được công bố
+### Input: A DTO Belonging to the Exposed Package Itself
 
 ```java
 // inventory/availability/AvailabilityRequest.java
@@ -139,9 +139,9 @@ public record AvailabilityRequest(
 }
 ```
 
-Dùng record giúp request bất biến về các thành phần đã khai báo và ràng buộc input ngay khi tạo. `requested` là số lượng đơn vị, không phải giá tiền hoặc thời gian. Quy tắc này cũng có nghĩa **client không thể truyền quantity=0 rồi mong service xử lý tiếp**.
+Using a record makes the request immutable for the declared components and enforces input validation at construction time. `requested` is a unit count, not a price or duration. This rule also means **clients cannot pass quantity=0 and expect the service to keep processing**.
 
-### Output: expose dữ liệu cần thiết, không expose implementation
+### Output: Expose Required Data Without Exposing Implementation
 
 ```java
 // inventory/availability/AvailabilityQuote.java
@@ -155,7 +155,7 @@ public record AvailabilityQuote(
 ) {}
 ```
 
-### Interface công khai
+### Public Interface
 
 ```java
 // inventory/availability/AvailabilityQuery.java
@@ -167,21 +167,21 @@ public interface AvailabilityQuery {
 }
 ```
 
-Đánh giá ba chữ ký trên:
+Evaluating the three signatures above:
 
-- Các kiểu `AvailabilityRequest`, `AvailabilityQuote`, `AvailabilityQuery` đều thuộc **named interface được công bố**.
-- Không tham số, kiểu trả về hoặc exception public nào buộc checkout import `inventory.internal`.
-- Kết quả chứa `available` để checkout có thể giải thích quyết định, thay vì chỉ trả một boolean thiếu ngữ cảnh.
+- `AvailabilityRequest`, `AvailabilityQuote`, and `AvailabilityQuery` all belong to the **exposed named interface**.
+- No parameter, return type, or public exception forces `checkout` to import `inventory.internal`.
+- The result includes `available` so `checkout` can explain its decision rather than receiving an uncontextualized boolean.
 
-**Không có quy tắc “mọi class `public` đều là public module API”.** Java `public` cho phép truy cập ở mức ngôn ngữ; Spring Modulith còn có ranh giới **closed module** và phần API **được công bố**. Một `public class` ở `inventory.internal` vẫn là chi tiết module không nên để checkout sử dụng.
+**There is no rule saying "every `public` class is a public module API."** Java `public` grants access at the language level; Spring Modulith also enforces **closed module** boundaries and **exposed** API portions. A `public class` in `inventory.internal` remains a module detail that `checkout` must not use.
 
-### Vì sao phải để các DTO cùng named interface?
+### Why Must DTOs Reside in the Same Named Interface?
 
-Phản ví dụ dễ mắc: đặt `AvailabilityQuery` trong `inventory.availability` nhưng cho method trả về `inventory.internal.StockRecord`. Khi consumer gọi API, kiểu internal rò vào chữ ký và làm mất mục đích công bố giao diện hẹp. **Contract phải khép kín về những kiểu consumer cần biết**; với generic types, nên kiểm tra cả generic type arguments và exception types, không chỉ tên interface.
+An easy anti-pattern to fall into: placing `AvailabilityQuery` in `inventory.availability` while having a method return `inventory.internal.StockRecord`. When a consumer calls the API, the internal type leaks into the signature and defeats the narrow exposed interface. **The contract must be self-contained regarding types consumers need to know**; with generic types, check generic type arguments and exception types too, not just the interface name.
 
-## 4. Triển khai trong `internal` mà không mở rộng public API
+## 4. Implementing Inside `internal` Without Expanding the Public API
 
-Giờ tạo implementation thực. Dữ liệu cố định làm ví dụ có thể đọc và kiểm thử nhanh; internal code có thể thay bằng JPA mà không cần đổi contract.
+Now create the real implementation. Fixed sample data makes it fast to read and test; internal code can later be swapped to JPA without changing the contract.
 
 ```java
 // inventory/internal/FixedStockBook.java
@@ -204,7 +204,7 @@ class FixedStockBook {
 }
 ```
 
-Class và method đều có thể **package-private** vì adapter gọi nó trong cùng package `inventory.internal`. Đây là cách giảm diện tích API Java ngay từ đầu, ngoài luật module của Spring Modulith.
+Both class and method can be **package-private** because the adapter calls it from the same `inventory.internal` package. This shrinks the Java API surface upfront, in addition to Spring Modulith's module rules.
 
 ```java
 // inventory/internal/AvailabilityAdapter.java
@@ -244,9 +244,9 @@ class AvailabilityAdapter implements AvailabilityQuery {
 }
 ```
 
-**Mục tiêu của bước này:** Spring cung cấp một bean triển khai `AvailabilityQuery`, nhưng consumer **inject interface**, không inject `AvailabilityAdapter`. Việc class implementation package-private là hợp lệ trong cấu hình component scanning phù hợp; test provider sẽ xác nhận Spring thực sự bootstrap được interface.
+**Goal of this step:** Spring provides a bean implementing `AvailabilityQuery`, yet consumers **inject the interface**, not `AvailabilityAdapter`. Package-private implementation classes are valid under standard component scanning; the provider test will confirm Spring actually bootstraps the interface.
 
-### Kiểm chứng bằng bảng dữ liệu
+### Verifying with a Data Table
 
 | Request | `available` | `fulfillable` |
 | --- | ---: | --- |
@@ -256,11 +256,11 @@ class AvailabilityAdapter implements AvailabilityQuery {
 | `("SKU-EMPTY", 1)` | 0 | `false` |
 | `("SKU-UNKNOWN", 1)` | 0 | `false` |
 
-Biên `requested == available` phải **được chấp nhận**; mutation từ `>=` sang `>` sẽ làm test contract FAIL. Đổi cách lưu dữ liệu mà giữ bảng contract như cũ **không nên** làm test công khai thất bại.
+The boundary `requested == available` must **be accepted**; mutating `>=` to `>` will make the contract test FAIL. Changing how data is stored while keeping the contract table intact **should not** fail the public test.
 
-## 5. Khai báo consumer chỉ được dùng `inventory::availability`
+## 5. Declaring That the Consumer May Use Only `inventory::availability`
 
-Đặt `checkout/package-info.java`:
+Create `checkout/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -269,9 +269,9 @@ Biên `requested == available` phải **được chấp nhận**; mutation từ 
 package com.example.store.checkout;
 ```
 
-Đây là một **policy có thể kiểm chứng**: checkout được phép tham chiếu các kiểu thuộc nhóm `availability` của inventory, nhưng không tự do dùng các package khác của inventory.
+This is a **verifiable policy**: `checkout` is permitted to reference types in the `availability` group of `inventory`, but cannot freely access other packages inside `inventory`.
 
-API kết quả của checkout:
+Checkout result API:
 
 ```java
 // checkout/CheckoutDecision.java
@@ -318,9 +318,9 @@ public class CheckoutService {
 }
 ```
 
-Ở đây checkout **không import** `FixedStockBook` hoặc `AvailabilityAdapter`. Nếu inventory đổi implementation, source của checkout vẫn dùng **hợp đồng ổn định**.
+Here `checkout` **does not import** `FixedStockBook` or `AvailabilityAdapter`. If `inventory` changes its implementation, `checkout` source code continues using the **stable contract**.
 
-### Phân biệt hai chiều phụ thuộc
+### Distinguishing the Two Dependency Aspects
 
 ```mermaid
 flowchart LR
@@ -332,17 +332,17 @@ flowchart LR
     subgraph CHECK["Application module: checkout"]
         USE["CheckoutService"]
     end
-    USE -->|"được phép dùng"| API
-    USE -.->|"không được dùng"| IMPL
+    USE -->|"allowed to use"| API
+    USE -.->|"forbidden to use"| IMPL
 ```
 
-Dù có nhiều package trong inventory, **đơn vị quyết định kiến trúc** vẫn là application module. `inventory::availability` biểu diễn **một tập API được công bố** bên trong module ấy; nó không tạo ra một application module hoàn toàn mới.
+Even with multiple packages inside `inventory`, the **architectural unit of decision** remains the application module. `inventory::availability` represents **an exposed set of APIs** within that module; it does not create an entirely new application module.
 
-**Đừng chỉ sửa `allowedDependencies` sau khi import trái phép xuất hiện.** Nếu checkout thực sự cần chức năng mới, thảo luận để mở một named interface hẹp hoặc bổ sung method vào contract hiện hữu có chủ đích, kèm behavioral contract test và review tương thích.
+**Do not merely edit `allowedDependencies` after an unauthorized import appears.** If `checkout` genuinely needs new functionality, discuss opening a narrow named interface or intentionally adding a method to the existing contract, backed by behavioral contract tests and compatibility review.
 
-## 6. Architecture JUnit: chứng minh ranh giới được verifier chấp nhận
+## 6. Architecture JUnit: Proving Boundaries Are Accepted by the Verifier
 
-Tạo test ở package gốc của ứng dụng:
+Create the test in the application's root package:
 
 ```java
 // src/test/java/com/example/store/ModulithArchitectureTest.java
@@ -360,40 +360,40 @@ class ModulithArchitectureTest {
 }
 ```
 
-Test này **không cần `@SpringBootTest`** và không cần database. Nó chỉ kiểm tra mô hình module và các luật mà Spring Modulith hỗ trợ, như phụ thuộc vòng, truy cập phần không công bố của closed module và `allowedDependencies`.
+This test **does not need `@SpringBootTest`** and does not need a database. It verifies only the module model and the rules Spring Modulith supports, such as circular dependencies, accessing non-exposed parts of a closed module, and `allowedDependencies`.
 
-### Kết quả PASS cho phép kết luận gì?
+### What Can a PASS Result Conclude?
 
-- Các dependency tĩnh được bộ phân tích nhìn thấy tuân thủ rules trên **những module được mô hình phát hiện**.
-- `checkout` tham chiếu `inventory.availability` là quan hệ hợp lệ theo metadata.
-- Không có vi phạm khác được `verify()` hỗ trợ trong mô hình hiện tại.
+- Static dependencies visible to the analyzer obey the rules across **the modules detected by the model**.
+- `checkout` referencing `inventory.availability` is a valid relationship per metadata.
+- No other violations supported by `verify()` exist in the current model.
 
-**Không suy ra:** stock lookup tính đúng, Spring bean thực tế được tạo, transaction commit hay sự kiện đã tới consumer. Những kết luận ấy cần test hành vi tương ứng.
+**Do not infer:** that stock lookups calculate accurately, Spring beans are actually instantiated, transactions commit, or events reach consumers. Those conclusions require corresponding behavioral tests.
 
-### Một phép kiểm tra không nên nhầm với verifier
+### An Inspection Call Not to Be Confused with the Verifier
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of(StoreApplication.class);
 
-// Dùng khi cần đọc/điều tra mô hình:
+// Use when inspecting/investigating the model:
 System.out.println(modules);
 
-// Điều kiện làm JUnit FAIL nếu architecture vi phạm:
+// Condition that makes JUnit FAIL if architecture is violated:
 modules.verify();
 ```
 
-`toString()` là mô tả hỗ trợ chẩn đoán; **đừng snapshot nguyên văn** output để thay `verify()`. Thêm một dòng log “modules OK” cũng không phải assertion.
+`toString()` is a diagnostic aid; **do not snapshot its verbatim text** to replace `verify()`. Logging `"modules OK"` is not an assertion either.
 
-### Bằng chứng kiểm thử cần lưu
+### Test Evidence to Preserve
 
-Khi chạy JUnit qua Gradle/Maven, hãy xác nhận **`ModulithArchitectureTest` thực sự được runner phát hiện** trong test report. Nếu class không được chạy do filter, annotation thiếu hoặc task bị skip, CI xanh không đồng nghĩa luật đã được kiểm chứng.
+When running JUnit via Gradle/Maven, confirm that **`ModulithArchitectureTest` was actually discovered by the runner** in the test report. If the class was skipped due to filters, missing annotations, or skipped tasks, a green CI run does not mean the rules were verified.
 
-## 7. Provider contract test và consumer module test: chứng minh API dùng được
+## 7. Provider Contract Test and Consumer Module Test: Proving the API Works
 
-Một tên named interface đúng không bảo đảm implementation trả kết quả đúng. Vì vậy, bài thực hành cần **hai lớp bằng chứng hành vi**, song song với `verify()`.
+A valid named interface name does not guarantee the implementation returns the right results. Therefore, the practice exercise requires **two layers of behavioral evidence** alongside `verify()`.
 
-### 7.1. Provider test chạy qua interface đã công bố
+### 7.1. Provider Test Running Through the Exposed Interface
 
 ```java
 // src/test/java/com/example/store/inventory/
@@ -465,11 +465,11 @@ class AvailabilityContractTest {
 }
 ```
 
-**Vì sao inject `AvailabilityQuery` thay vì `AvailabilityAdapter`?** Test phải bảo vệ lời hứa mà consumer nhìn thấy. Khi adapter nội bộ đổi từ map sang JPA, contract test vẫn có thể giữ nguyên, chỉ fixture/hạ tầng phải được cấu hình phù hợp.
+**Why inject `AvailabilityQuery` instead of `AvailabilityAdapter`?** The test must protect the promise visible to consumers. When the internal adapter switches from a map to JPA, the contract test can remain unchanged, needing only appropriate fixture/infrastructure configuration.
 
-**Vì sao test biên bằng nhau?** Nếu implementation bị đổi từ `available >= requested` thành `available > requested`, nhiều happy-path vẫn PASS; riêng case `5 == 5` sẽ FAIL và chỉ đúng hồi quy của contract.
+**Why test the equality boundary?** If the implementation is altered from `available >= requested` to `available > requested`, many happy-path tests still PASS; only the `5 == 5` case FAILs and pinpoints the contract regression.
 
-### 7.2. Consumer test dùng inventory thật, không dùng fake thay provider
+### 7.2. Consumer Test Using Real Inventory, Not a Fake Provider
 
 ```java
 // src/test/java/com/example/store/checkout/
@@ -506,20 +506,20 @@ class CheckoutInventoryIntegrationTest {
 }
 ```
 
-`DIRECT_DEPENDENCIES` khởi tạo checkout **và module inventory mà checkout phụ thuộc trực tiếp**, nhờ đó test dùng implementation inventory thật qua named interface. Nếu dùng `STANDALONE` cho checkout, thường phải cung cấp `AvailabilityQuery` test double; khi đó test có thể kiểm tra logic checkout nhưng **không chứng minh integration với provider thật**.
+`DIRECT_DEPENDENCIES` boots `checkout` **and the `inventory` module it directly depends on**, allowing the test to exercise the real `inventory` implementation through the named interface. If using `STANDALONE` for `checkout`, you would normally have to supply an `AvailabilityQuery` test double; that test could check `checkout` logic, yet **it would not prove integration with the real provider**.
 
-Một consumer test khác dùng fake là hợp lý nếu cần cô lập nhiều nhánh của checkout, nhưng **fake không thay cho provider contract**. Cặp test trên làm rõ hai nguồn bằng chứng: provider thực hiện đúng API, consumer sử dụng được API trong Spring context.
+Another consumer test using a fake makes sense to isolate multiple `checkout` branches, but **fakes do not replace the provider contract**. The pair of tests above establishes two pieces of evidence: the provider implements the API accurately, and the consumer uses it properly inside a Spring context.
 
-## 8. Thực hiện phép thử âm để chứng minh named interface được bảo vệ
+## 8. Running Negative Probes to Prove the Named Interface Is Protected
 
-Đây là phần quan trọng nhất của *practice project*: tạo mutation, chạy test phù hợp, ghi kết quả kỳ vọng rồi **hoàn nguyên**. Test chỉ PASS trên baseline chưa đủ chứng minh gate sẽ bắt được lỗi.
+This is the most important part of the *practice project*: introduce a mutation, run the corresponding tests, record the expected failure, and **revert**. Tests that only PASS on the baseline are not enough to prove the gate catches violations.
 
-### Mutation A — `public` nhưng nằm trong `inventory.internal`
+### Mutation A — `public` Class Yet Inside `inventory.internal`
 
-Tạm tạo kiểu Java `public`:
+Temporarily create a Java `public` type:
 
 ```java
-// inventory/internal/InternalStockState.java — chỉ để thử vi phạm
+// inventory/internal/InternalStockState.java — only to test a violation
 package com.example.store.inventory.internal;
 
 public class InternalStockState {
@@ -530,10 +530,10 @@ public class InternalStockState {
 }
 ```
 
-Trong checkout, thêm một dependency **thực sự**:
+In `checkout`, add a **real** dependency:
 
 ```java
-// checkout/IllegalInventoryAccess.java — KHÔNG GIỮ LẠI
+// checkout/IllegalInventoryAccess.java — DO NOT KEEP
 package com.example.store.checkout;
 
 import com.example.store.inventory.internal.InternalStockState;
@@ -552,116 +552,116 @@ class IllegalInventoryAccess {
 }
 ```
 
-**Kỳ vọng:** Java có thể compile vì kiểu `InternalStockState` là `public`. Nhưng `ApplicationModules.verify()` phải **FAIL** do checkout đã dùng phần inventory **không được công bố** và không nằm trong `inventory::availability`. Provider behavior test vẫn có thể PASS vì không gọi class sai.
+**Expected:** Java compiles because `InternalStockState` is `public`. Yet `ApplicationModules.verify()` must **FAIL** because `checkout` used a **non-exposed** part of `inventory` outside `inventory::availability`. Provider behavior tests may still PASS because they do not invoke the offending class.
 
-Nếu chỉ viết một dòng `import` không dùng, compiler có thể không giữ dependency trong bytecode. Vì vậy mutation dùng **field và method thật**. Nếu để `InternalStockState` package-private, compiler chặn trước khi tới verifier; đó là một phép thử khác, không cô lập được ranh giới Modulith.
+If you only write an unused `import` line, the compiler may strip the dependency from bytecode. That is why the mutation uses **a real field and method call**. Leaving `InternalStockState` package-private causes the compiler to block it before reaching the verifier; that tests Java visibility, not Spring Modulith boundaries.
 
-### Mutation B — kiểu thuộc API mặc định nhưng không nằm trong quyền checkout
+### Mutation B — Type in the Default API Yet Outside `checkout`'s Permission
 
-Giả sử inventory có `public class InventoryAdmin` tại package gốc `com.example.store.inventory`. Kiểu ở root có thể thuộc **default API** của inventory, nhưng checkout chỉ được cấp **`inventory::availability`**. Cho checkout giữ một field kiểu `InventoryAdmin` rồi chạy `verify()`: kỳ vọng **FAIL theo `allowedDependencies`**.
+Suppose `inventory` has `public class InventoryAdmin` in the root package `com.example.store.inventory`. A type in the root package may belong to `inventory`'s **default API**, yet `checkout` is granted only **`inventory::availability`**. Have `checkout` hold a field of type `InventoryAdmin` and run `verify()`: expect **FAIL due to `allowedDependencies`**.
 
-Thử nghiệm này phân biệt hai tầng:
+This experiment distinguishes two layers:
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| API được công bố | Class nằm trong default API/named interface hay thuộc internal? |
-| Quyền dependency của checkout | Consumer này có được dùng **phần API đó** hay không? |
+| Exposed API | Is the class in the default API / named interface or internal? |
+| Consumer dependency permission | Is this consumer permitted to use **that part of the API**? |
 
-Một kiểu có thể vượt qua tầng thứ nhất nhưng vẫn vi phạm tầng thứ hai. Không nên xóa `allowedDependencies` để “cho qua” nếu policy thiết kế là chỉ dùng availability.
+A type may pass the first layer while violating the second. Never delete `allowedDependencies` just to "let it pass" if the design policy restricts usage to availability only.
 
-### Mutation C — xóa `@NamedInterface`
+### Mutation C — Removing `@NamedInterface`
 
-Xóa annotation ở `inventory/availability/package-info.java` nhưng **giữ nguyên** `allowedDependencies = "inventory::availability"` và imports từ checkout. Khi đó mô hình không còn named interface `availability` đã khai báo; verifier hoặc quá trình xây dựng module model phải báo trạng thái không tương thích với baseline. Thông điệp/lỗi chính xác phụ thuộc phiên bản Spring Modulith, **không nên assert nguyên văn**.
+Delete the annotation in `inventory/availability/package-info.java` while **keeping** `allowedDependencies = "inventory::availability"` and the imports in `checkout`. At that point, the model no longer has the declared named interface `availability`; the verifier or module-model builder must report an error incompatible with the baseline. Exact error wording depends on the Spring Modulith version and **should not be asserted verbatim**.
 
-### Mutation D — làm sai ngữ nghĩa API
+### Mutation D — Breaking API Semantics
 
-Đổi trong `AvailabilityAdapter.quote(...)`:
+Change in `AvailabilityAdapter.quote(...)`:
 
 ```java
-// Mutation cố ý SAI ở boundary:
+// Intentionally WRONG boundary mutation:
 available > request.requested()
 ```
 
-thay cho `available >= request.requested()`. Architecture gate có thể vẫn PASS vì dependency graph không đổi, nhưng `AvailabilityContractTest.exactStockBoundaryIsFulfillable` và `CheckoutInventoryIntegrationTest` phải FAIL.
+instead of `available >= request.requested()`. The architecture gate may still PASS because the dependency graph is unchanged, yet `AvailabilityContractTest.exactStockBoundaryIsFulfillable` and `CheckoutInventoryIntegrationTest` must FAIL.
 
-**Bốn phép thử chứng minh hai loại bảo vệ khác nhau:** A/B/C xác nhận **named interface và quyền phụ thuộc** được kiểm tra, D xác nhận **hợp đồng sử dụng API** được bảo vệ.
+**The four probes prove two distinct protections:** A/B/C confirm **named interfaces and dependency permissions** are enforced, while D confirms **API usage contracts** are protected.
 
-### Ma trận kỳ vọng
+### Expected Matrix
 
-| Thay đổi | Compile | `verify()` | Provider contract | Consumer integration |
+| Change | Compile | `verify()` | Provider Contract | Consumer Integration |
 | --- | --- | --- | --- | --- |
-| Baseline đúng | PASS | PASS | PASS | PASS |
-| Checkout dùng public class ở `inventory.internal` | Có thể PASS | **FAIL** | Có thể PASS | Có thể PASS |
-| Checkout dùng default API ngoài quyền cấp | PASS | **FAIL** | Có thể PASS | Có thể PASS |
-| Xóa `@NamedInterface("availability")` | Java có thể compile | **FAIL/lỗi module model** | Có thể PASS | Có thể bị ảnh hưởng |
-| Đổi `>=` thành `>` | PASS | Có thể PASS | **FAIL** ở 5/5 | **FAIL** ở 5/5 |
-| Chỉ đổi tên implementation internal | PASS | PASS nếu graph giữ nguyên | PASS | PASS |
-| Đưa entity nội bộ vào chữ ký API | Có thể compile | Phụ thuộc loại dependency mà model nhận diện | Cần signature/API review thêm | Có thể ảnh hưởng compile |
+| Valid baseline | PASS | PASS | PASS | PASS |
+| `checkout` uses public class in `inventory.internal` | May PASS | **FAIL** | May PASS | May PASS |
+| `checkout` uses ungranted default API | PASS | **FAIL** | May PASS | May PASS |
+| Remove `@NamedInterface("availability")` | Java may compile | **FAIL/module model error** | May PASS | May be affected |
+| Change `>=` to `>` | PASS | May PASS | **FAIL** on 5/5 | **FAIL** on 5/5 |
+| Only rename internal implementation | PASS | PASS if graph unchanged | PASS | PASS |
+| Put internal entity in API signature | May compile | Depends on dependency detected by model | Needs additional signature/API review | May affect compilation |
 
-Các ô trên là **kết quả mong đợi theo thiết kế**, không phải thông báo đã chạy Gradle trên workspace. Không giữ mutation sau khi thử; lưu bằng chứng đỏ → xanh theo đúng test.
+The cells above represent **design expectations**, not a report of having executed Gradle in the workspace. Do not keep mutations after testing; record the red → green evidence per test.
 
-## 9. Giữ named interface có giá trị khi public API thay đổi
+## 9. Keeping a Named Interface Valuable as Public APIs Evolve
 
-Khai báo `@NamedInterface` không nên trở thành thao tác “đánh dấu mọi package dùng được”. Một public API tốt có **chủ sở hữu rõ**, **semantics ổn định** và **bề mặt hẹp**.
+Declaring `@NamedInterface` must not become a habit of "marking every package usable." A good public API has **a clear owner**, **stable semantics**, and **a narrow surface**.
 
-### Các thay đổi cần review như thay đổi contract
+### Changes That Must Be Reviewed as Contract Changes
 
-| Thay đổi | Ảnh hưởng có thể xảy ra | Việc kiểm chứng |
+| Change | Potential Impact | Verification Needed |
 | --- | --- | --- |
-| Đổi `@NamedInterface("availability")` thành `"stock"` | Consumer `allowedDependencies` mất định danh cũ | Cập nhật có chủ đích, chạy `verify()` |
-| Di chuyển `AvailabilityQuote` sang package internal | Consumer phải import kiểu không công bố | Compilation/architecture + API review |
-| Thay chữ ký `quote(AvailabilityRequest)` | Consumer có thể không compile | Build + contract/integration tests |
-| Giữ chữ ký nhưng đổi quy tắc `>=` thành `>` | Consumer compile nhưng sai semantics | Provider/consumer contract tests |
-| Thêm `StockEntity` nội bộ vào kiểu trả về | Rò chi tiết persistence sang public API | Kiểm tra signature/generic type arguments |
-| Đổi map nội bộ thành JPA | Có thể giữ nguyên public contract | Contract test với fixture/schema phù hợp |
-| Thêm public API mặc định ở root inventory | Có thể mở bề mặt dùng chung | Review, kiểm tra `allowedDependencies` |
-| Chuyển inventory sang module open | Có thể làm mất giới hạn internal exposure | Cần quyết định kiến trúc rõ ràng |
+| Rename `@NamedInterface("availability")` to `"stock"` | Consumer `allowedDependencies` loses the old identifier | Update intentionally, run `verify()` |
+| Move `AvailabilityQuote` to an internal package | Consumer must import a non-exposed type | Compilation/architecture + API review |
+| Change `quote(AvailabilityRequest)` signature | Consumers may fail to compile | Build + contract/integration tests |
+| Keep signature yet change `>=` rule to `>` | Consumers compile yet semantics break | Provider/consumer contract tests |
+| Add internal `StockEntity` to return type | Leaks persistence details into public API | Signature/generic type argument inspection |
+| Swap internal map to JPA | Can preserve the public contract | Contract tests with appropriate fixtures/schema |
+| Add default public API at `inventory` root | Can widen shared surface | Review, check `allowedDependencies` |
+| Turn `inventory` into an open module | Can eliminate internal exposure limits | Requires explicit architectural decision |
 
-**Lưu ý tương thích:** Java record public không phải chi tiết không đáng kể. Đổi components của `AvailabilityQuote` ảnh hưởng canonical constructor, accessor, equality và có thể serialization. Khi consumer build cùng repo, compiler bắt được nhiều lỗi signature; nếu public API còn được phát hành như binary/library, cần kiểm tra ABI và versioning riêng — `verify()` không phải công cụ binary compatibility.
+**Compatibility note:** A `public` Java record is not an insignificant detail. Changing components of `AvailabilityQuote` affects its canonical constructor, accessors, equality, and potentially serialization. When consumers build in the same repository, the compiler catches many signature breaks; if the public API is also distributed as a binary/library, separate ABI and versioning checks are needed — `verify()` is not a binary compatibility tool.
 
-### Tránh lạm dụng named interface
+### Avoiding Named Interface Abuse
 
-- Không đánh dấu toàn bộ `inventory.internal` là named interface chỉ để checkout import repository.
-- Không đưa entity JPA hoặc `JdbcTemplate` ra public signature để người dùng API tiện truy vấn.
-- Không tạo nhiều named interface trùng ý nghĩa chỉ để hợp thức hóa dependency đã phát sinh.
-- Không cho phép `inventory::*` hoặc làm module open theo thói quen; hãy cấp quyền cụ thể theo chính sách và cú pháp framework được phiên bản hỗ trợ.
-- Không coi `public` của Java và **public module API** là hai khái niệm giống nhau.
+- Do not mark all of `inventory.internal` as a named interface just so `checkout` can import repositories.
+- Do not put JPA entities or `JdbcTemplate` into public signatures for consumer query convenience.
+- Do not create duplicate named interfaces with overlapping meanings just to legalize existing bad dependencies.
+- Do not allow `inventory::*` or open modules out of habit; grant explicit permissions matching policy and framework syntax supported by your version.
+- Do not treat Java `public` and **public module API** as identical concepts.
 
-Nếu sau này module cần công bố **events** cho module khác, có thể tạo **named interface thứ hai** như `inventory::events` ở package riêng. Khi đó event types/payload và consumer permissions phải được review/test riêng; không cần trộn event contract vào `availability` chỉ vì cả hai đều là “public”.
+If the module later needs to publish **events** to other modules, you can create a **second named interface** such as `inventory::events` in its own package. Event types/payloads and consumer permissions must then be reviewed/tested separately; do not mix event contracts into `availability` merely because both are "public."
 
-### Ranh giới giữa structural và behavioral QA
+### Boundary Between Structural and Behavioral QA
 
-`ApplicationModules.verify()` xem xét đồ thị dependency được nhận diện; nó **không bảo đảm mọi chữ ký public đều sạch khỏi mọi kiểu internal chưa có consumer sử dụng**. Với policy nghiêm ngặt về API leakage, có thể bổ sung kiểm tra public method signatures bằng ArchUnit hoặc rule riêng; giữ contract JUnit để bảo vệ ngữ nghĩa. Không diễn giải quá mức một architecture PASS thành “mọi thiết kế API đều hoàn hảo”.
+`ApplicationModules.verify()` inspects the detected dependency graph; it **does not guarantee every public signature is free of internal types that have no active consumer yet**. For strict API leakage policies, you can add ArchUnit or custom rules checking public method signatures; keep contract JUnit tests to protect semantics. Never over-interpret an architecture PASS as "every API design is flawless."
 
-## 10. Chạy nghiệm thu, CI quality gate và bài tập mở rộng
+## 10. Running Acceptance, CI Quality Gate, and Extension Exercises
 
-### 10.1. Chạy test trong dự án
+### 10.1. Running Tests in the Project
 
-Với Gradle và JUnit Platform đã được cấu hình:
+With Gradle and JUnit Platform configured:
 
 ```bash
-# Kiểm tra module boundaries:
+# Check module boundaries:
 ./gradlew test --tests 'com.example.store.ModulithArchitectureTest'
 
-# Kiểm tra API do inventory cung cấp:
+# Test API provided by inventory:
 ./gradlew test --tests 'com.example.store.inventory.AvailabilityContractTest'
 
-# Kiểm tra consumer dùng provider thật:
+# Test consumer using the real provider:
 ./gradlew test --tests 'com.example.store.checkout.CheckoutInventoryIntegrationTest'
 
-# Chạy toàn bộ suite thuộc task test:
+# Run the entire suite under the test task:
 ./gradlew test
 ```
 
-Với Maven/Surefire được cấu hình tương ứng:
+With Maven/Surefire configured accordingly:
 
 ```bash
 mvn -B test
 ```
 
-**Đây là các lệnh hướng dẫn thực hành, không phải lệnh đã thực thi trong nhiệm vụ soạn tài liệu.** Nếu dự án có `integrationTest` task/source set riêng, phải gọi đúng task và có database/container thích hợp; `test` không tự bao gồm mọi suite.
+**These are practice instructions, not commands executed during documentation authoring.** If the project has a separate `integrationTest` task/source set, invoke the right task with appropriate databases/containers; `test` does not automatically include every suite.
 
-### 10.2. Quality gate GitHub Actions
+### 10.2. GitHub Actions Quality Gate
 
 ```yaml
 name: Inventory named-interface verification
@@ -699,37 +699,37 @@ jobs:
           if-no-files-found: warn
 ```
 
-Workflow chỉ là ví dụ; muốn dùng phải có wrapper, Java tương thích và dependency/test task phù hợp. Để **chặn merge**, cần cấu hình branch protection/ruleset bắt buộc job `modulith-public-api` PASS. `if: always()` chỉ lưu report ngay cả khi test đỏ, **không biến FAIL thành PASS**.
+This workflow is illustrative; using it requires the wrapper, compatible Java, and appropriate dependencies/test tasks. To **block merges**, configure branch protection/rulesets requiring `modulith-public-api` to PASS. `if: always()` only preserves reports even when tests turn red; **it does not turn FAIL into PASS**.
 
-### 10.3. Bài tập mở rộng ngắn
+### 10.3. Short Extension Exercises
 
-Giữ nguyên `AvailabilityQuery` rồi thực hiện:
+Keep `AvailabilityQuery` intact, then perform:
 
-1. Thêm `StockQuote.explanationCode` **có chủ đích** nếu nhóm cần phân biệt `INSUFFICIENT` và `UNKNOWN`; cập nhật public contract, các constructor call và tests. Thảo luận tại sao đổi Java record components ảnh hưởng consumer.
-2. Chuyển `FixedStockBook` sang một implementation đọc database test (JPA/JDBC) nhưng **không sửa imports của checkout**. Giữ các behavior assertions và bổ sung test migration/transaction khi cần.
-3. Tạo mutation `checkout → inventory.internal`, chứng minh architecture gate đỏ; hoàn nguyên.
-4. Tạo mutation `available > requested`, chứng minh contract gate đỏ; hoàn nguyên.
-5. Đề xuất named interface khác `inventory::events` nếu có event nghiệp vụ cần công bố. Nêu rõ consumer nào được phép sử dụng, và test event payload bằng `ApplicationEvents` hoặc `Scenario` khi code thật sự phát event.
+1. **Intentionally** add `StockQuote.explanationCode` if the team needs to distinguish `INSUFFICIENT` from `UNKNOWN`; update the public contract, constructor calls, and tests. Discuss why changing Java record components impacts consumers.
+2. Migrate `FixedStockBook` to an implementation reading a test database (JPA/JDBC) **without modifying `checkout`'s imports**. Keep the behavior assertions and add migration/transaction tests where needed.
+3. Introduce mutation `checkout → inventory.internal`, prove the architecture gate turns red; revert.
+4. Introduce mutation `available > requested`, prove the contract gate turns red; revert.
+5. Propose another named interface `inventory::events` if business events need publishing. Specify which consumers are permitted to use it, and test event payloads with `ApplicationEvents` or `Scenario` once code actually publishes events.
 
-### 10.4. Checklist bàn giao bài thực hành
+### 10.4. Practice Handover Checklist
 
-- [ ] `inventory/availability/package-info.java` khai báo đúng `@NamedInterface("availability")`.
-- [ ] `AvailabilityQuery` cùng request/quote DTO thuộc package được công bố; không tham chiếu kiểu internal trong chữ ký.
-- [ ] `FixedStockBook` và `AvailabilityAdapter` ở `inventory.internal`; checkout chỉ inject interface.
-- [ ] `checkout/package-info.java` giới hạn `allowedDependencies = "inventory::availability"`.
-- [ ] `ModulithArchitectureTest` gọi `ApplicationModules.of(StoreApplication.class).verify()` và **được runner phát hiện**.
-- [ ] `AvailabilityContractTest` kiểm tra biên `5 == 5`, thiếu hàng, SKU chưa biết và input sai.
-- [ ] `CheckoutInventoryIntegrationTest` chạy với `DIRECT_DEPENDENCIES` và provider thật.
-- [ ] Mutation import internal làm architecture test **FAIL**; mutation so sánh sai làm contract test **FAIL**.
-- [ ] Toàn bộ mutation đã hoàn nguyên; build và các test bắt buộc PASS.
-- [ ] CI chạy đủ suite, giữ JUnit reports và có required status check.
-- [ ] Nhóm ghi rõ phần **chưa kiểm tra**: transaction database, concurrency, event delivery và SLO (không được suy từ bài này).
+- [ ] `inventory/availability/package-info.java` properly declares `@NamedInterface("availability")`.
+- [ ] `AvailabilityQuery` along with request/quote DTOs belong to the exposed package; no internal types appear in signatures.
+- [ ] `FixedStockBook` and `AvailabilityAdapter` reside in `inventory.internal`; `checkout` injects only the interface.
+- [ ] `checkout/package-info.java` restricts `allowedDependencies = "inventory::availability"`.
+- [ ] `ModulithArchitectureTest` invokes `ApplicationModules.of(StoreApplication.class).verify()` and **is discovered by the runner**.
+- [ ] `AvailabilityContractTest` tests the `5 == 5` boundary, shortage, unknown SKU, and invalid input.
+- [ ] `CheckoutInventoryIntegrationTest` runs with `DIRECT_DEPENDENCIES` and the real provider.
+- [ ] Internal-import mutation makes the architecture test **FAIL**; comparison mutation makes the contract test **FAIL**.
+- [ ] All mutations have been reverted; the build and required tests PASS.
+- [ ] CI runs the full suite, archives JUnit reports, and enforces a required status check.
+- [ ] The team explicitly documents what is **not yet tested**: database transactions, concurrency, event delivery, and SLOs (none inferred from this lesson).
 
-### Kết luận
+### Conclusion
 
-**Một named interface có giá trị khi public API được công bố hẹp, có luật consumer rõ ràng và có test chứng minh ranh giới thực sự được bảo vệ.** Trong dự án này, `@NamedInterface("availability")` định nghĩa phần inventory được xuất; `allowedDependencies = "inventory::availability"` giới hạn checkout; `ApplicationModules.verify()` ngăn đường vòng vào internal; và `@ApplicationModuleTest` kiểm tra contract qua interface thật. Chỉ khi cả **architecture gate** và **behavior contract gate** cùng hoạt động, việc di chuyển implementation hoặc refactor package mới ít có nguy cơ phá modularity mà không ai phát hiện.
+**A named interface has value when the public API is narrowly exposed, consumer rules are explicit, and tests prove the boundary is genuinely enforced.** In this project, `@NamedInterface("availability")` defines what `inventory` exports; `allowedDependencies = "inventory::availability"` constrains `checkout`; `ApplicationModules.verify()` blocks shortcuts into `internal`; and `@ApplicationModuleTest` tests the contract through the real interface. Only when both the **architecture gate** and the **behavioral contract gate** work together can implementation migrations or package refactors proceed with low risk of silently breaking modularity.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

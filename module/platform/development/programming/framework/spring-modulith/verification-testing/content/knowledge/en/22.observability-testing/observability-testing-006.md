@@ -1,30 +1,30 @@
-# Correlation ID giữa stimulus và listener
+# Correlation ID Between Stimulus and Listener
 
-Khi kiểm thử sự kiện trong Spring Modulith, một *stimulus* (tác nhân kích hoạt) có thể là lời gọi `placeOrder(...)`, một lệnh nghiệp vụ, hoặc một event đầu vào. Lời gọi đó phát sinh một hoặc nhiều sự kiện; listener ở module khác nhận sự kiện và tạo tác dụng phụ. Nếu test chỉ viết “chờ một `OrderPlaced` xuất hiện”, nó có thể nhận nhầm sự kiện từ một thao tác khác, nhất là khi test chạy song song hoặc listener hoạt động bất đồng bộ.
+When testing events in Spring Modulith, a *stimulus* can be a `placeOrder(...)` call, a business command, or an incoming event. That call triggers one or more events; listeners in other modules receive them and produce side effects. If a test merely asserts "wait for an `OrderPlaced` to appear," it can accidentally match an event from another operation, especially when tests run in parallel or listeners run asynchronously.
 
-**Correlation ID** là một định danh được tạo hoặc tiếp nhận tại điểm bắt đầu luồng nghiệp vụ và được **truyền nhất quán** qua các bước liên quan. Nhờ đó, bài test có thể hỏi chính xác: “Sự kiện nào và tác dụng phụ nào thuộc về **stimulus này**?”, thay vì chấp nhận bất kỳ sự kiện cùng kiểu nào.
+A **Correlation ID** is an identifier generated or accepted at the start of a business flow and **propagated consistently** across related steps. That lets the test ask precisely: "Which event and which side effect belong to **this stimulus**?" rather than accepting any event of the same type.
 
-Bài học thuộc chương **Observability tests** của **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ thiết kế correlation ID giữa `order` và `billing`, thực hành `@ApplicationModuleTest`, `@RecordApplicationEvents`, `Scenario` và test tích hợp; phân biệt correlation với completion của Event Publication Registry; rồi kết hợp `ApplicationModules.verify()` và quality gate CI để ngăn phụ thuộc sai, nhầm event và hồi quy dữ liệu.
+This lesson belongs to the **Observability tests** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will design a correlation ID flow between `order` and `billing`, practice with `@ApplicationModuleTest`, `@RecordApplicationEvents`, `Scenario`, and integration tests; distinguish correlation from Event Publication Registry completion; and combine `ApplicationModules.verify()` with CI quality gates to prevent invalid dependencies, misattributed events, and data regressions.
 
-> **Tư tưởng chính:** Một correlation ID có giá trị khi nó đi từ **stimulus → sự kiện → listener → tác dụng phụ/log**, và test kiểm tra **cùng một giá trị** ở các mốc ấy. Correlation ID **không tự bảo đảm** event được giao, transaction được commit, listener chạy đúng hoặc xử lý exactly-once.
+> **Main idea:** A correlation ID is valuable when it travels from **stimulus → event → listener → side effects/logs**, and tests verify **the exact same value** at each milestone. A correlation ID **does not automatically guarantee** event delivery, transaction commit, correct listener execution, or exactly-once processing.
 
-## 1. Vấn đề: chờ đúng loại event nhưng nhầm giao dịch
+## 1. The Problem: Waiting for the Right Event Type from the Wrong Transaction
 
-Giả sử hai lời gọi diễn ra gần nhau:
+Suppose two calls happen close together:
 
-- Stimulus A: tạo đơn cho `SKU-101`.
-- Stimulus B: tạo đơn cho `SKU-202`.
+- Stimulus A: create an order for `SKU-101`.
+- Stimulus B: create an order for `SKU-202`.
 
-Cả hai đều phát `OrderPlaced`. Listener `billing` có thể nhận hai event ở thứ tự khác với thứ tự thao tác bắt đầu. Một test viết như sau không đủ sức phân biệt:
+Both emit `OrderPlaced`. The `billing` listener may receive the two events in a different order from when the calls began. A test written like this cannot tell them apart:
 
 ```java
-// VÍ DỤ YẾU: chỉ kiểm tra loại event.
+// WEAK EXAMPLE: checks event type only.
 assertThat(events.stream(OrderPlaced.class).findAny()).isPresent();
 ```
 
-Test có thể PASS nhờ event B dù thao tác A không phát gì. Tương tự, một bài test kiểm tra “có bản ghi hóa đơn” mà không gắn bản ghi với đơn hiện tại có thể PASS vì dữ liệu được tạo từ test khác.
+The test can PASS thanks to event B even if operation A emitted nothing. Similarly, a test checking "an invoice row exists" without linking that row to the current order can PASS using data created by another test.
 
-Thay vào đó, stimulus A tạo một `correlationId` riêng và truyền vào lời gọi:
+Instead, stimulus A creates a unique `correlationId` and passes it into the call:
 
 ```java
 UUID correlationId = UUID.randomUUID();
@@ -33,7 +33,7 @@ UUID orderId = orders.placeOrder(
 );
 ```
 
-Sau đó phải kiểm tra `OrderPlaced.correlationId()` **bằng đúng** `correlationId`, và hóa đơn do listener tạo cũng mang correlation ID đó.
+Then you must verify `OrderPlaced.correlationId()` **equals** `correlationId`, and the invoice created by the listener also carries that correlation ID.
 
 ```mermaid
 sequenceDiagram
@@ -42,64 +42,64 @@ sequenceDiagram
     participant Event as OrderPlaced
     participant Billing as billing listener
     participant DB as billing_invoices
-    Test->>Test: tạo correlationId = C1
+    Test->>Test: generate correlationId = C1
     Test->>Order: placeOrder(SKU-101, 2, C1)
-    Order->>Order: lưu orderId = O1
+    Order->>Order: save orderId = O1
     Order->>Event: publish(OrderPlaced(O1, C1))
-    Event-->>Billing: chuyển event (có thể sau commit)
-    Billing->>DB: ghi invoice(orderId=O1, correlationId=C1)
-    Test-->>DB: chờ và truy vấn theo O1 + C1
-    DB-->>Test: đúng một bản ghi tương ứng
+    Event-->>Billing: deliver event (possibly post-commit)
+    Billing->>DB: write invoice(orderId=O1, correlationId=C1)
+    Test-->>DB: poll and query by O1 + C1
+    DB-->>Test: exactly one matching row
 ```
 
-Sơ đồ trên mô tả **mối liên hệ dữ liệu**. Nó không cam kết thời điểm dispatch: hành vi trước/sau commit, thực thi bất đồng bộ và lưu publication phụ thuộc listener, transaction cùng cấu hình Spring Modulith thực tế.
+The diagram above describes **data association**. It makes no commitment about dispatch timing: pre/post-commit behavior, asynchronous execution, and publication persistence depend on the listener, transactions, and actual Spring Modulith configuration.
 
-## 2. Correlation ID khác gì `orderId`, `eventId`, `traceId`?
+## 2. How Does Correlation ID Differ from `orderId`, `eventId`, and `traceId`?
 
-Các ID có mục đích khác nhau; dùng lẫn sẽ khiến test và log khó diễn giải.
+Different IDs serve different purposes; mixing them up makes tests and logs hard to interpret.
 
-| Định danh | Đại diện cho | Vòng đời điển hình | Khi kiểm thử |
+| Identifier | Represents | Typical lifecycle | In testing |
 | --- | --- | --- | --- |
-| **`correlationId`** | Một luồng nghiệp vụ hoặc một yêu cầu cần theo dõi xuyên bước | Có thể giữ nguyên qua nhiều event/listener | So khớp stimulus với event và side effect |
-| **`orderId`** | Một thực thể/aggregate đơn hàng | Bền vững theo vòng đời đơn | Kiểm tra dữ liệu đơn/hóa đơn gắn đúng đơn |
-| **`eventId`** | Một lần phát sinh sự kiện có danh tính riêng | Riêng cho từng sự kiện | Khử trùng lặp theo thông điệp, kiểm chứng retry |
-| **`causationId`** | Event/lệnh trực tiếp gây ra event kế tiếp | Thay đổi qua từng bước trong chuỗi | Lần theo quan hệ cha–con giữa các sự kiện |
-| **`traceId`** | Trace quan sát phân tán của hệ thống telemetry | Tùy phạm vi trace và sampling | Liên kết span/log trong tracing |
-| **`requestId`** | Một HTTP/message request tại điểm vào | Có thể chỉ gắn với request đầu tiên | Điều tra request đầu vào |
+| **`correlationId`** | A business flow or request tracked across steps | Can stay constant across multiple events/listeners | Matches stimulus to events and side effects |
+| **`orderId`** | An order entity/aggregate | Persists across the order lifecycle | Verifies order/invoice data belongs to the right order |
+| **`eventId`** | One distinct event emission instance | Unique per event | Message-level deduplication, retry verification |
+| **`causationId`** | The event/command that directly caused the next event | Changes at each step in a chain | Traces parent–child causality between events |
+| **`traceId`** | Distributed observability trace from telemetry | Depends on trace scope and sampling | Links spans/logs in tracing |
+| **`requestId`** | An HTTP/message request at the entry point | May belong only to the initial request | Investigates incoming request |
 
-Trong một thao tác tạo đơn đơn giản, `correlationId` *có thể* bằng một request ID, nhưng đó là **quy ước có chủ đích**, không phải điều Spring Modulith tự làm. Nếu một luồng kéo dài qua retry, hàng đợi hoặc nhiều yêu cầu HTTP, correlation ID nghiệp vụ có thể cần tồn tại lâu hơn một `traceId` kỹ thuật.
+In a simple order-creation call, `correlationId` *may* equal a request ID, yet that is an **intentional convention**, not something Spring Modulith does automatically. If a flow spans retries, queues, or multiple HTTP calls, a business correlation ID may need to outlive a single technical `traceId`.
 
-Một `orderId` có thể đủ làm khóa liên kết cho **một luồng chỉ xử lý một đơn**. Tuy nhiên, nếu một nghiệp vụ tạo nhiều đơn, gửi nhiều event hoặc hoàn thành qua nhiều bước, correlation ID riêng giúp biểu thị quan hệ chung mà không phải tái sử dụng danh tính aggregate.
+An `orderId` may suffice as a linking key for **a flow handling a single order**. However, if a business action creates multiple orders, emits multiple events, or spans multiple steps, a dedicated correlation ID expresses the shared relationship without overloading aggregate identity.
 
-**Không dùng correlation ID làm khóa idempotency một cách máy móc.** Nếu cùng một luồng có nhiều tác vụ hợp lệ, chỉ một correlation ID có thể gom chúng lại và vô tình chặn công việc cần thiết. Tính idempotent thường dựa trên `eventId`, `orderId` cùng loại tác vụ, hoặc khóa nghiệp vụ được định nghĩa rõ.
+**Do not mechanically use `correlationId` as an idempotency key.** If the same flow legitimately triggers multiple actions, a single correlation ID could collapse them and inadvertently block required work. Idempotency usually relies on `eventId`, `orderId` paired with action type, or a well-defined business key.
 
-## 3. Quy tắc thiết kế correlation ID
+## 3. Correlation ID Design Rules
 
-Một thiết kế có thể kiểm thử và bảo trì được nên thống nhất:
+A testable and maintainable design should standardize:
 
-1. **Một nguồn tạo:** xác định ranh giới nào tạo correlation ID. Ví dụ controller, API command handler hoặc test stimulus, không phải mỗi listener tự sinh giá trị mới.
-2. **Truyền tường minh:** đưa ID trong command/event payload hoặc metadata có hợp đồng; đừng dựa duy nhất vào `ThreadLocal`.
-3. **Không đổi giữa chặng:** listener giữ correlation ID từ event đầu vào khi ghi trạng thái hoặc phát event tiếp theo.
-4. **Có mặt trong log:** dùng cùng một tên như `correlationId` ở publisher và listener; nếu cần MDC, đặt và dọn đúng phạm vi xử lý.
-5. **Dữ liệu và telemetry tách bạch:** correlation ID nối nghiệp vụ; trace ID phục vụ tracing; có thể ghi cả hai nếu có lợi.
-6. **Có quy tắc validate:** xác định hành vi khi đầu vào thiếu ID. Trong ví dụ này, `null` là lỗi; hệ thống khác có thể cho service đầu vào tạo ID một lần.
-7. **Không chứa thông tin nhạy cảm:** dùng UUID ngẫu nhiên hoặc ID không đoán được; không đặt email, số thẻ hoặc dữ liệu cá nhân làm correlation ID.
-8. **Có phép kiểm tra âm:** test chứng minh event của stimulus B **không làm** bài test dành cho stimulus A PASS.
+1. **Single creation source:** decide which boundary generates the correlation ID—for example a controller, API command handler, or test stimulus—rather than having each listener mint a new value.
+2. **Explicit propagation:** carry the ID in command/event payloads or contracted metadata; never rely solely on `ThreadLocal`.
+3. **Immutable across hops:** listeners preserve the correlation ID from the incoming event when persisting state or emitting subsequent events.
+4. **Present in logs:** use a consistent key like `correlationId` across publisher and listener; if using MDC, set and clear it cleanly around the execution scope.
+5. **Separate business data from telemetry:** correlation ID links business flow; trace ID serves tracing; both can be logged when helpful.
+6. **Validation rules:** define behavior when input lacks an ID. In this example, `null` fails fast; other systems may let the entry service generate an ID once.
+7. **No sensitive data:** use random UUIDs or opaque identifiers; never put emails, card numbers, or personal data into a correlation ID.
+8. **Negative verification:** tests prove events from stimulus B **do not cause** stimulus A's test to PASS.
 
-Trong tài liệu sau, ta dùng `UUID correlationId` làm hợp đồng giữa các module. Đây là **lựa chọn của ví dụ**, không phải annotation hay API có sẵn của Spring Modulith.
+In what follows, we use `UUID correlationId` as the cross-module contract. This is **an example design choice**, not a built-in Spring Modulith annotation or API.
 
-## 4. Thiết kế module: `order` phát, `billing` nhận
+## 4. Module Design: `order` Emits, `billing` Receives
 
-Giả sử `StoreApplication` đặt tại package gốc `com.example.store` và các package con là application module theo cơ chế phát hiện mặc định:
+Suppose `StoreApplication` sits in the root package `com.example.store` and subpackages are application modules under default detection:
 
 ```text
 com.example.store
 ├── StoreApplication.java
 ├── order/                                  ← application module
-│   ├── OrderPlacementService.java         ← điểm vào nghiệp vụ
+│   ├── OrderPlacementService.java         ← business entry point
 │   ├── events/
 │   │   ├── package-info.java             ← @NamedInterface("events")
-│   │   └── OrderPlaced.java              ← payload có correlationId
+│   │   └── OrderPlaced.java              ← payload with correlationId
 │   └── internal/
 │       ├── OrderEntity.java
 │       └── OrderRepository.java
@@ -110,7 +110,7 @@ com.example.store
         └── InvoiceService.java
 ```
 
-Trong mô hình này, `order` sở hữu transaction tạo đơn và kiểu `OrderPlaced`; `billing` sở hữu hóa đơn cùng listener. **`billing` tham chiếu `order::events`**, nhưng `order` không nhập repository hoặc service thuộc `billing`.
+In this model, `order` owns the order-creation transaction and `OrderPlaced`; `billing` owns invoices and the listener. **`billing` references `order::events`**, while `order` never imports repositories or services from `billing`.
 
 ```mermaid
 flowchart LR
@@ -127,20 +127,20 @@ flowchart LR
         LISTENER --> INV
     end
     LISTENER -->|"allowed: order::events"| EVT
-    PLACE -.->|"không import"| INV
+    PLACE -.->|"no import"| INV
 ```
 
-### API event được công bố
+### Exposed Event API
 
 File `src/main/java/com/example/store/order/events/package-info.java`:
 
 ```java
 /**
- * Sự kiện nghiệp vụ order được công bố cho module khác.
- * Không trả entity hoặc repository nội bộ.
+ * Business events from order exposed to other modules.
+ * Must not expose internal entities or repositories.
  *
- * <p>correlationId giữ nguyên từ yêu cầu tạo đơn.
- * eventId xác định riêng đối tượng sự kiện này.
+ * <p>correlationId is preserved from the order-placement request.
+ * eventId uniquely identifies this specific event instance.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.store.order.events;
@@ -177,9 +177,9 @@ public record OrderPlaced(
 }
 ```
 
-Dùng record công khai giúp các module tiêu thụ không phải đọc `OrderEntity`. `eventId` là ID **riêng cho event**, còn `correlationId` là ID **chung của luồng**; hai giá trị không nên mặc định bằng nhau.
+Using a public record prevents consuming modules from reading `OrderEntity`. `eventId` is **unique per event**, whereas `correlationId` is **shared across the flow**; the two values should not default to being equal.
 
-Bên `billing` chỉ được dùng event API này:
+`billing` is restricted to this event API:
 
 ```java
 // src/main/java/com/example/store/billing/package-info.java
@@ -189,9 +189,9 @@ Bên `billing` chỉ được dùng event API này:
 package com.example.store.billing;
 ```
 
-## 5. Producer: nhận correlation ID từ stimulus và truyền vào event
+## 5. Producer: Accepting Correlation ID from Stimulus and Passing It to the Event
 
-Để ví dụ có transaction thật, module `order` dùng một entity JPA tối giản:
+To give the example a real transaction, `order` uses a minimal JPA entity:
 
 ```java
 // order/internal/OrderEntity.java
@@ -229,7 +229,7 @@ public class OrderEntity {
 }
 ```
 
-Repository nội bộ:
+Internal repository:
 
 ```java
 // order/internal/OrderRepository.java
@@ -238,12 +238,12 @@ package com.example.store.order.internal;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-/** Java-public nhưng vẫn thuộc package internal của module order. */
+/** Java-public but still resides inside the internal package of module order. */
 public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ```
 
-Service tại package gốc của module `order`:
+Service in the root package of `order`:
 
 ```java
 // order/OrderPlacementService.java
@@ -288,8 +288,8 @@ public class OrderPlacementService {
         ));
 
         events.publishEvent(new OrderPlaced(
-                UUID.randomUUID(), // eventId riêng cho event
-                correlationId,     // giữ từ stimulus
+                UUID.randomUUID(), // dedicated eventId for this event
+                correlationId,     // preserved from stimulus
                 orderId,
                 sku,
                 quantity,
@@ -301,20 +301,20 @@ public class OrderPlacementService {
 }
 ```
 
-Đây là **mã minh họa phục vụ test**: cần Spring Data JPA, transaction manager, schema `shop_orders` và datasource test phù hợp. Trong dự án thực tế, còn cần chính sách idempotency cho chính thao tác `placeOrder`: một request bị gửi lại có thể tạo đơn mới nếu không có command ID hay unique constraint thích hợp.
+This is **illustrative code for testing**: it requires Spring Data JPA, a transaction manager, a `shop_orders` schema, and an appropriate test datasource. In production, you also need an idempotency policy for `placeOrder` itself: a retried request can create a duplicate order without a command ID or unique constraint.
 
-Những điểm quan trọng:
+Key points:
 
-- Test tạo `correlationId` **một lần** rồi truyền vào service.
-- Service không gọi `UUID.randomUUID()` để **thay thế** correlation ID đã nhận; nó chỉ tạo các ID có mục đích khác là `orderId` và `eventId`.
-- `@Transactional` được áp dụng khi service được gọi qua Spring proxy; nếu một method cùng object tự gọi `placeOrder`, transaction proxy có thể không kích hoạt.
-- `publishEvent` được gọi khi transaction còn hoạt động, nên recorder có thể nhìn thấy event trước khi database commit; test sau commit phải xử lý khác.
+- The test creates `correlationId` **once** and passes it into the service.
+- The service does not call `UUID.randomUUID()` to **overwrite** the received correlation ID; it only generates separate IDs (`orderId` and `eventId`) for their own purposes.
+- `@Transactional` applies when the service is invoked through a Spring proxy; self-invocation from another method on the same object may bypass the transaction proxy.
+- `publishEvent` is called while the transaction is active, so a recorder can observe the event before database commit; post-commit tests must be written differently.
 
-Nếu ứng dụng nhận correlation ID qua HTTP header, cần có quy tắc kiểm tra độ dài/định dạng, mức độ tin cậy và cách tạo mới khi header không hợp lệ. **Không được tin mù quáng ID do bên ngoài cung cấp** trong một ranh giới an ninh.
+If the application accepts correlation IDs via HTTP headers, enforce length/format validation, trust rules, and fallback generation when invalid. **Never blindly trust an externally supplied ID** across a security boundary.
 
-## 6. Test producer: `@RecordApplicationEvents` so khớp stimulus với event
+## 6. Producer Test: `@RecordApplicationEvents` Matching Stimulus to Event
 
-Test đầu tiên xác nhận **đúng thao tác đã phát đúng event**, không cần module `billing` chạy.
+The first test confirms **the exact operation emitted the exact event**, without needing `billing` running.
 
 ```java
 // src/test/java/com/example/store/order/OrderCorrelationPublicationTest.java
@@ -382,23 +382,23 @@ class OrderCorrelationPublicationTest {
 }
 ```
 
-**Vì sao lọc theo correlation ID?** Một test context có thể phát event do các thao tác khác; nếu chỉ kiểm tra sự tồn tại của một `OrderPlaced` bất kỳ thì test có thể cho PASS giả. Kết hợp `correlationId` với `orderId` còn giúp bảo vệ trường hợp service tạo đúng một event nhưng điền sai đơn.
+**Why filter by correlation ID?** A test context may emit events from other actions; checking only whether *any* `OrderPlaced` exists can yield a false PASS. Combining `correlationId` with `orderId` also catches bugs where the service emits one event but populates the wrong order.
 
-**Giới hạn:** `ApplicationEvents` ghi lại event được **publish** trong Spring Test context; nó không chứng minh listener `billing` đã xử lý hoặc Event Publication Registry đã đánh dấu completion. Test `@ApplicationModuleTest` của `order` ở chế độ cô lập cũng thường không boot module `billing`.
+**Limitation:** `ApplicationEvents` records events **published** in the Spring Test context; it does not prove the `billing` listener handled them or the Event Publication Registry marked completion. An isolated `@ApplicationModuleTest` on `order` normally does not boot `billing` either.
 
-**Dữ liệu test:** ví dụ cần datasource/schema cho repository JPA. Có thể thay JPA bằng test double hợp lệ khi chỉ muốn test producer, nhưng phải giữ một test transaction/database riêng nếu tính nhất quán dữ liệu là yêu cầu nghiệp vụ.
+**Test data:** the example needs a datasource/schema for the JPA repository. You can swap JPA for a valid test double when testing only the producer, but keep dedicated transaction/database tests when data consistency is a business requirement.
 
-### Cạm bẫy: test có `@Transactional` ngoài ý muốn
+### Pitfall: Unintended `@Transactional` on the Test
 
-Nếu gắn `@Transactional` lên phương thức hoặc class test, Spring Test thường rollback transaction do test quản lý sau mỗi bài test. Listener `AFTER_COMMIT` có thể **không chạy** vì không xảy ra commit thật. Vì thế, khi kiểm tra bước xử lý của listener, nên để service transactional được gọi qua proxy và commit trước khi test chờ tác dụng phụ, hoặc dùng `TestTransaction`/`TransactionTemplate` có chủ đích.
+Putting `@Transactional` on a test method or class causes Spring Test to roll back the test-managed transaction after each test by default. `AFTER_COMMIT` listeners may **never run** because no real commit happens. Therefore, when testing listener execution, invoke a transactional service via its proxy so it commits before the test waits for side effects, or deliberately use `TestTransaction`/`TransactionTemplate`.
 
-Test ở trên cố ý **không gắn `@Transactional` trên lớp test**. Nó kiểm tra event đã publish, không tự khẳng định toàn bộ luồng end-to-end đã hoàn tất.
+The test above intentionally **omits `@Transactional` on the test class**. It tests event publication, without claiming the entire end-to-end flow completed.
 
-## 7. Dùng `Scenario` của Spring Modulith để chờ đúng event
+## 7. Using Spring Modulith `Scenario` to Wait for the Right Event
 
-Trong các phiên bản Spring Modulith hỗ trợ test scenario API, `org.springframework.modulith.test.Scenario` cho phép mô tả **stimulus và điều kiện cần chờ** dưới dạng một chuỗi thao tác.
+In Spring Modulith versions supporting the test scenario API, `org.springframework.modulith.test.Scenario` lets you express **the stimulus and expected condition** as a fluent chain.
 
-Ví dụ test tại package `order`:
+Example test in package `order`:
 
 ```java
 // src/test/java/com/example/store/order/OrderScenarioCorrelationTest.java
@@ -439,33 +439,33 @@ class OrderScenarioCorrelationTest {
 }
 ```
 
-Đọc chuỗi thao tác:
+Reading the chain:
 
-1. `stimulate(...)`: kích hoạt use case, ở đây là gọi service tạo đơn.
-2. `andWaitForEventOfType(OrderPlaced.class)`: chỉ quan sát loại event cần thiết.
-3. `matching(...)`: **lọc correlation ID trùng với stimulus**.
-4. `toArriveAndVerify(...)`: kiểm tra payload của event được chọn thay vì một event bất kỳ.
+1. `stimulate(...)`: triggers the use case, here calling the order-placement service.
+2. `andWaitForEventOfType(OrderPlaced.class)`: narrows observation to the required event type.
+3. `matching(...)`: **filters for the correlation ID matching the stimulus**.
+4. `toArriveAndVerify(...)`: inspects the payload of the selected event instead of an arbitrary one.
 
-Mục tiêu của `Scenario` là mô tả rõ logic **“làm A, chờ B của chính A”**; đây không phải bằng chứng rằng một module tiêu thụ khác đã hoàn tất mọi tác dụng phụ. Với listener bất đồng bộ hoặc trạng thái persisted, cần dùng phép chờ **state change**/integration test phù hợp.
+The purpose of `Scenario` is to clearly express **"do A, wait for A's own B"**; it is not proof that another consuming module finished all side effects. For asynchronous listeners or persisted state, use appropriate **state-change** waits and integration tests.
 
-**Chú ý phiên bản:** DSL `Scenario` có thể có khác biệt về tùy chọn chờ và API nâng cao giữa các phiên bản Spring Modulith. Ví dụ sử dụng chuỗi thao tác cơ bản; khi thực thi, đối chiếu dependency `spring-modulith-test` và reference/Javadoc của phiên bản đang dùng.
+**Version note:** the `Scenario` DSL may differ in wait options and advanced APIs across Spring Modulith versions. This example uses the basic chain; check your `spring-modulith-test` dependency and matching reference/Javadoc when implementing.
 
-### Vì sao chỉ chờ `OrderPlaced` là chưa đủ?
+### Why Waiting for `OrderPlaced` Alone Is Not Enough
 
-Ví dụ dễ gây PASS giả:
+An example prone to false PASSes:
 
 ```java
-// DỄ NHẬN NHẦM EVENT, đặc biệt khi có nhiều stimulus:
+// PRONE TO MATCHING THE WRONG EVENT, especially with multiple stimuli:
 scenario.stimulate(() -> orders.placeOrder("SKU-101", 2, id))
         .andWaitForEventOfType(OrderPlaced.class)
         .toArriveAndVerify(event -> assertThat(event).isNotNull());
 ```
 
-Đoạn này chỉ chứng minh có event đúng **loại**, chưa chứng minh event đó thuộc stimulus `id`. Dùng `.matching(event -> id.equals(event.correlationId()))` và assert các khóa nghiệp vụ để xác định **đúng event**.
+This only proves an event of the right **type** appeared, not that it belonged to stimulus `id`. Use `.matching(event -> id.equals(event.correlationId()))` and assert business keys to identify **the right event**.
 
-## 8. Listener: giữ correlation ID khi xử lý bất đồng bộ
+## 8. Listener: Preserving Correlation ID Across Async Handling
 
-Module `billing` tiêu thụ `OrderPlaced` được công bố trong `order::events`. Một listener minh họa:
+The `billing` module consumes `OrderPlaced` exposed via `order::events`. An illustrative listener:
 
 ```java
 // billing/internal/OrderPlacedListener.java
@@ -487,7 +487,7 @@ class OrderPlacedListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Đặt MDC ngay trong thread đang xử lý listener.
+        // Set MDC inside the thread currently executing the listener.
         try (MDC.MDCCloseable ignored = MDC.putCloseable(
                 "correlationId",
                 event.correlationId().toString())) {
@@ -500,21 +500,21 @@ class OrderPlacedListener {
 }
 ```
 
-`InvoiceService.startInvoiceOnce(...)` là một dịch vụ **nội bộ của billing**. Nó cần ghi correlation ID cùng trạng thái hóa đơn và bảo đảm xử lý lặp an toàn. Đoạn listener trên là ví dụ tương tác; muốn chạy cần một implementation `InvoiceService`, database và schema của `billing`.
+`InvoiceService.startInvoiceOnce(...)` is an **internal service of `billing`**. It must persist the correlation ID alongside invoice status and ensure duplicate deliveries are safe. The listener above is an interaction example; running it requires an `InvoiceService` implementation, database, and `billing` schema.
 
-### Tại sao không chỉ dựa vào MDC ở publisher?
+### Why Not Rely Only on MDC at the Publisher?
 
-`MDC` (Mapped Diagnostic Context) của SLF4J thường gắn với **thread hiện tại**. `@ApplicationModuleListener` có thể chạy bất đồng bộ hoặc trong ngữ cảnh thực thi khác; vì thế correlation ID đặt ở MDC của request/publisher **không mặc nhiên xuất hiện** trong thread listener.
+SLF4J's `MDC` (Mapped Diagnostic Context) is normally bound to the **current thread**. `@ApplicationModuleListener` can execute asynchronously or in another execution context; therefore, a correlation ID placed in the request/publisher thread's MDC **does not automatically appear** on the listener thread.
 
-Giải pháp của ví dụ:
+The example's solution:
 
-- Correlation ID được **truyền bền vững trong event payload**; listener lấy từ `event.correlationId()`.
-- Listener tự đặt MDC trong thread mình đang chạy để log có cùng khóa liên kết.
-- `try-with-resources` đóng `MDCCloseable` để khôi phục/xóa giá trị trong phạm vi tương ứng, tránh “rò rỉ” correlation ID sang công việc khác của thread pool.
+- The correlation ID is **durably carried in the event payload**; the listener reads `event.correlationId()`.
+- The listener sets MDC on its own running thread so logs share the same linking key.
+- `try-with-resources` closes `MDCCloseable` to restore/clear the value within that scope, preventing correlation ID "leaks" onto subsequent thread-pool tasks.
 
-Nếu ứng dụng dùng Micrometer Tracing hoặc context-propagation tự động, có thể cấu hình thêm việc truyền trace context qua executor và messaging; **không nên coi MDC và trace ID được truyền tự động ở mọi cấu hình**.
+If the application uses Micrometer Tracing or automatic context propagation, you can additionally configure trace context propagation across executors and messaging; **never assume MDC and trace IDs propagate automatically in every setup**.
 
-### Ví dụ log tương quan
+### Example Correlated Logs
 
 ```text
 INFO  order   event=OrderPlaced stage=PUBLISHED  correlationId=C1 orderId=O1
@@ -522,16 +522,16 @@ INFO  billing event=OrderPlaced stage=HANDLING   correlationId=C1 orderId=O1
 INFO  billing event=OrderPlaced stage=COMPLETED  correlationId=C1 orderId=O1
 ```
 
-Đây là **mẫu log do ứng dụng định nghĩa**, không phải output mặc định của Spring Modulith. Các nhãn `C1`, `O1` tượng trưng cho ID thực. Log giúp điều tra nhưng không thể thay thế assertion về database hoặc publication registry.
+This is an **application-defined log format**, not default Spring Modulith output. Labels `C1` and `O1` stand in for real IDs. Logs assist investigation but cannot replace assertions on the database or publication registry.
 
-## 9. Test listener: kiểm tra tác dụng phụ gắn đúng correlation ID
+## 9. Listener Test: Verifying Side Effects Carry the Matching Correlation ID
 
-Muốn kết luận listener thực sự hoàn thành việc tạo hóa đơn, cần một bài test tích hợp nạp cả `order` và `billing`, cho transaction tạo đơn commit và **chờ dữ liệu có cùng `orderId` + `correlationId`**.
+To conclude the listener actually finished creating the invoice, write an integration test loading both `order` and `billing`, committing the order transaction, and **waiting for data carrying both `orderId` + `correlationId`**.
 
-Ví dụ áp dụng khi dùng PostgreSQL với bảng hóa đơn:
+Example using PostgreSQL with an invoices table:
 
 ```sql
--- DDL minh họa cho module billing (không phải schema có sẵn):
+-- Illustrative DDL for billing module (not a pre-existing schema):
 create table billing_invoices (
     order_id uuid primary key,
     correlation_id uuid not null,
@@ -539,9 +539,9 @@ create table billing_invoices (
 );
 ```
 
-Một phương thức `InvoiceService.startInvoiceOnce(orderId, correlationId)` có thể dùng giao dịch và ràng buộc `primary key (order_id)` để không tạo hai bản ghi hóa đơn cho cùng một đơn. Phải định nghĩa rõ cách xử lý nếu một `orderId` được gửi lại với **correlation ID mâu thuẫn**, tránh âm thầm coi hai luồng không liên quan là một.
+An `InvoiceService.startInvoiceOnce(orderId, correlationId)` method can use transactions and `primary key (order_id)` to avoid creating two invoice rows for the same order. Explicitly define how to handle an `orderId` arriving again with a **conflicting correlation ID**, rather than silently merging two unrelated flows.
 
-Test tích hợp:
+Integration test:
 
 ```java
 // src/test/java/com/example/store/OrderBillingCorrelationTest.java
@@ -592,27 +592,27 @@ class OrderBillingCorrelationTest {
 }
 ```
 
-**Điều kiện để ví dụ chạy:**
+**Conditions for the example to run:**
 
-1. Có bean `InvoiceService` thực hiện ghi hóa đơn và listener `OrderPlacedListener` đã được Spring đăng ký.
-2. Có datasource và schema/test migrations cho cả `shop_orders` lẫn `billing_invoices`, cùng transaction manager thích hợp.
-3. Có dependency Awaitility; test không bọc ngoài bởi một transaction tự rollback khiến listener sau commit không được kích hoạt.
-4. `@ApplicationModuleListener` được cấu hình để xử lý theo semantics của phiên bản Spring Modulith đang sử dụng.
-5. Từng lần chạy có correlation ID riêng và dữ liệu được cô lập/cleanup để tránh kết quả từ lần chạy trước.
+1. An `InvoiceService` bean persisting invoices and the `OrderPlacedListener` are registered by Spring.
+2. A datasource, schema/test migrations for both `shop_orders` and `billing_invoices`, and an appropriate transaction manager exist.
+3. Awaitility is on the test classpath; the test is not wrapped in an auto-rolling-back transaction that suppresses post-commit listeners.
+4. `@ApplicationModuleListener` is configured to behave according to your Spring Modulith version's semantics.
+5. Each run uses a distinct correlation ID and isolated/cleaned data so earlier runs do not interfere.
 
-Đây là **mẫu integration test có các giả định rõ ràng**, không phải bằng chứng test đã chạy ở workspace hiện tại.
+This is an **integration test template with explicit assumptions**, not proof that the test ran in the current workspace.
 
-### Vì sao chờ cả `orderId` lẫn `correlationId`?
+### Why Query by Both `orderId` and `correlationId`?
 
-Chỉ đếm “tổng số hóa đơn lớn hơn 0” có thể PASS nhờ dữ liệu cũ. Chỉ lọc correlation ID cũng có thể chưa đủ nếu một luồng nghiệp vụ tạo nhiều đơn; kiểm tra cả hai khóa giúp xác nhận **đúng hóa đơn của đúng stimulus**.
+Simply checking "total invoices > 0" can PASS on leftover data. Filtering only by correlation ID can also be insufficient if one business flow creates multiple orders; checking both keys confirms **the exact invoice for the exact stimulus**.
 
-Nếu yêu cầu là “listener không tạo hóa đơn trùng”, bài test còn phải kiểm tra unique constraint và thử xử lý lại cùng event. Không nên dùng `Thread.sleep(1000)` rồi giả định listener đã chạy; chờ điều kiện có timeout hữu hạn giúp tránh flaky test.
+If the requirement is "the listener never creates duplicate invoices," the test must also verify the unique constraint and replay the same event. Never use `Thread.sleep(1000)` and assume the listener ran; bounded conditional waiting prevents flaky tests.
 
-## 10. Test âm: hai stimulus song song không được nhận nhầm event
+## 10. Negative Test: Two Parallel Stimuli Must Not Cross-Match Events
 
-Một bài test correlation ID đáng tin cần có **ít nhất một ca âm** chứng minh bộ lọc thực sự chọn đúng thao tác.
+A trustworthy correlation ID test suite needs **at least one negative test** proving filters select the right operation.
 
-Ví dụ ở producer test:
+Example in the producer test:
 
 ```java
 @Test
@@ -644,13 +644,13 @@ void eventFromAnotherStimulusMustNotMatch() {
 }
 ```
 
-Đây là **phương thức bổ sung cho lớp `OrderCorrelationPublicationTest`** ở phần 6, dùng lại các field `orders` và `recordedEvents`, không phải một class Java độc lập.
+This is an **additional method for the `OrderCorrelationPublicationTest` class** in section 6, reusing the `orders` and `recordedEvents` fields, rather than a standalone Java class.
 
-Điều này kiểm chứng hai luồng liên tiếp trong cùng test context. Để kiểm tra race condition thực sự, cần điều phối hai thao tác đồng thời bằng executor/test harness, có timeout và môi trường DB cô lập. **Một test thực hiện hai lời gọi tuần tự không chứng minh hệ thống an toàn dưới đồng thời.**
+This verifies two consecutive flows inside the same test context. To test true race conditions, coordinate two concurrent executions with an executor/test harness, timeouts, and an isolated DB environment. **A test executing two sequential calls does not prove concurrency safety.**
 
-### Nếu listener phát thêm sự kiện?
+### What If the Listener Emits Another Event?
 
-Giả sử `billing` tạo `InvoiceIssued(eventId, correlationId, orderId,...)`. Khi đó **correlation ID vẫn giữ nguyên**, còn `eventId` mới được tạo. Nếu cần biết sự kiện `InvoiceIssued` cụ thể nào xuất phát trực tiếp từ `OrderPlaced`, có thể thêm `causationId = OrderPlaced.eventId()`.
+Suppose `billing` emits `InvoiceIssued(eventId, correlationId, orderId, ...)`. Then **the correlation ID stays unchanged**, while a fresh `eventId` is generated. If you need to know which specific `InvoiceIssued` came directly from `OrderPlaced`, add `causationId = OrderPlaced.eventId()`.
 
 ```text
 Stimulus:      correlationId=C1
@@ -658,92 +658,92 @@ OrderPlaced:   eventId=E1, correlationId=C1
 InvoiceIssued: eventId=E2, correlationId=C1, causationId=E1
 ```
 
-Phân biệt như vậy giúp log/test biểu diễn được cả **một luồng chung** và **quan hệ nguyên nhân trực tiếp** giữa từng event. Không sử dụng cùng một `eventId` cho nhiều event khác nhau để tạo cảm giác chúng thuộc một luồng.
+Separating these allows logs and tests to represent both **a shared flow** and **direct causal links** between individual events. Never reuse the same `eventId` across distinct events to imply they belong to one flow.
 
-## 11. Từ correlation tới Event Publication Registry
+## 11. From Correlation to the Event Publication Registry
 
-Spring Modulith có cơ chế **Event Publication Registry** để theo dõi publication đến các transactional event listener khi hạ tầng tương ứng được bật. Correlation ID là **metadata nghiệp vụ để liên kết**; registry là **cơ chế theo dõi vòng đời gửi/hoàn thành publication**. Hai khái niệm bổ trợ nhau nhưng không thay thế nhau.
+Spring Modulith provides the **Event Publication Registry** to track publications to transactional event listeners when the corresponding infrastructure is enabled. Correlation ID is **business metadata for linking**; the registry is **the mechanism tracking publication delivery/completion lifecycles**. Both complement each other without replacing one another.
 
-| Điều cần hỏi | Correlation ID giúp gì? | Cần thêm gì để kiểm chứng? |
+| Question | How does Correlation ID help? | What else is needed to verify? |
 | --- | --- | --- |
-| Sự kiện này thuộc request nào? | Truy vết từ stimulus sang event | Test recorder hoặc log |
-| Listener xử lý đúng đơn không? | Gắn event với `orderId` + `correlationId` | Database/integration assertion |
-| Publication đã hoàn tất chưa? | Giúp truy tìm publication liên quan nếu registry/backend lưu được thông tin đó | Event Publication Registry và trạng thái completion |
-| Listener thất bại thì sao? | Gắn lỗi với luồng nghiệp vụ | Test failure, trạng thái chưa hoàn tất, recovery |
-| Sau retry có tạo hóa đơn trùng? | Nối các lần xử lý cùng tác vụ | Unique constraint/idempotency test |
-| Có phụ thuộc sai giữa hai module? | Không | `ApplicationModules.verify()` |
+| Which request does this event belong to? | Traces from stimulus to event | Test recorder or logs |
+| Did the listener process the right order? | Ties event to `orderId` + `correlationId` | Database/integration assertions |
+| Has the publication completed? | Helps locate related publications if registry/backend stores that info | Event Publication Registry and completion status |
+| What if the listener fails? | Links failure to the business flow | Failure test, incomplete state, recovery |
+| Does retry create duplicate invoices? | Links attempts for the same task | Unique constraint/idempotency test |
+| Is there an invalid dependency between modules? | Does not help | `ApplicationModules.verify()` |
 
-**Không mặc định Event Publication Registry cho phép truy vấn trực tiếp bằng correlation ID.** API công khai, metadata của publication, cách lưu event và schema phụ thuộc phiên bản Spring Modulith/backend. Một thiết kế có thể cần adapter read-only dành cho test hoặc tra cứu qua event payload, nhưng phải xác nhận khả năng thực tế thay vì đoán tên bảng/cột hay phương thức.
+**Do not assume the Event Publication Registry supports querying directly by correlation ID.** Public APIs, publication metadata, event serialization, and schemas depend on the Spring Modulith version/backend. A design might need a read-only test adapter or event payload inspection, but verify real capabilities instead of guessing table/column names or methods.
 
-Một bộ kiểm tra riêng về registry cần:
+A dedicated registry test suite needs:
 
-- Backend publication phù hợp (JDBC/JPA hoặc backend khác được hỗ trợ) và schema test.
-- Transactional listener được nhận diện; một event không có listener phù hợp không tự tạo publication cần theo dõi.
-- Test listener thất bại một lần rồi recovery theo cơ chế mà ứng dụng thực sự bật.
-- Assertion publication **chưa hoàn tất** sau lỗi và hoàn tất sau xử lý thành công.
-- Cleanup và dữ liệu test cô lập.
+- An appropriate publication backend (JDBC/JPA or another supported backend) and test schema.
+- Recognized transactional listeners; an event without an eligible listener does not automatically generate tracked publications.
+- A test making the listener fail once and then recovering via the mechanism actually enabled in the app.
+- Assertions that publication is **incomplete** after failure and completed after successful handling.
+- Cleanup and isolated test data.
 
-**Recorder nhìn thấy event không đồng nghĩa registry đã ghi publication.** Và một publication được đánh dấu hoàn tất cũng không chứng minh mọi tác dụng phụ nghiệp vụ đúng nếu listener có bug; luôn đối chiếu với database và contract test.
+**The recorder seeing an event does not mean the registry wrote a publication.** Likewise, a publication marked completed does not prove all business side effects are right if the listener has a bug; always cross-check with database and contract tests.
 
-## 12. `@ApplicationModuleTest`, bootstrap mode và quan sát listener
+## 12. `@ApplicationModuleTest`, Bootstrap Modes, and Observing Listeners
 
-Test module `order` có thể chạy trong phạm vi cô lập, thường theo chế độ `STANDALONE`, nên không nạp implementation của `billing`. Đây là hành vi hữu ích: producer contract test **không phải chịu rủi ro hạ tầng của consumer**.
+Tests for `order` can run in isolated scope—normally `STANDALONE`—and therefore avoid loading `billing`'s implementations. That is helpful: producer contract tests **are shielded from consumer infrastructure risks**.
 
-Khi muốn kiểm tra listener và trạng thái hóa đơn, có vài lựa chọn:
+When you want to verify listeners and invoice state, you have several options:
 
-| Mục tiêu | Phạm vi đề xuất | Bằng chứng |
+| Goal | Recommended scope | Evidence |
 | --- | --- | --- |
-| Publisher phát đúng event và correlation ID | `@ApplicationModuleTest` cho `order` | `ApplicationEvents` hoặc `Scenario` |
-| Listener `billing` xử lý một event và ghi đúng dữ liệu | `@ApplicationModuleTest` cho `billing` với phụ thuộc/test setup thích hợp | Assert hóa đơn |
-| Event chạy xuyên cả hai module thực tế | `@SpringBootTest` hoặc module test có phạm vi được lựa chọn rõ | Assert event và side effect sau commit |
-| Retry/completion publication | Integration test có registry backend và listener thật | Pending/completed + DB |
-| Ranh giới dependency đúng | JUnit `ApplicationModules.verify()` | Architecture gate |
+| Publisher emits right event and correlation ID | `@ApplicationModuleTest` on `order` | `ApplicationEvents` or `Scenario` |
+| `billing` listener handles an event and writes right data | `@ApplicationModuleTest` on `billing` with proper dependencies/test setup | Assert invoice |
+| Event flows across both real modules | `@SpringBootTest` or explicitly scoped module test | Assert event and post-commit side effects |
+| Publication retry/completion | Integration test with real registry backend and listener | Pending/completed + DB |
+| Valid dependency boundaries | JUnit `ApplicationModules.verify()` | Architecture gate |
 
-Trong Spring Modulith, các `BootstrapMode` như `STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES` điều khiển các module được đưa vào bootstrap. **Không nên hiểu `ALL_DEPENDENCIES` là mọi module của ứng dụng**, hoặc mở rộng mode chỉ để test vô tình nhìn thấy listener cần thiết.
+In Spring Modulith, `BootstrapMode` values such as `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` govern which modules join bootstrap. **Do not treat `ALL_DEPENDENCIES` as "every module in the application,"** or broaden modes merely so a test happens to pick up a listener.
 
-Trong ví dụ `billing` phụ thuộc `order::events`, test `billing` với `DIRECT_DEPENDENCIES` có thể nạp cả `order` và `billing`, nhưng phạm vi runtime/bean vẫn tùy cấu hình; cần xem test context và dữ liệu thật. Nếu mục tiêu là luồng đầy đủ, một integration test rõ phạm vi thường dễ đọc hơn.
+In this example where `billing` depends on `order::events`, testing `billing` with `DIRECT_DEPENDENCIES` can load both `order` and `billing`, yet runtime/bean scope still depends on configuration; inspect the test context and real data. When targeting full flows, an explicitly scoped integration test is often clearer.
 
-## 13. Không nhầm log correlation với trace propagation
+## 13. Do Not Confuse Log Correlation with Trace Propagation
 
-Có ba lớp dễ bị lẫn:
+Three layers are often conflated:
 
-1. **Correlation ở payload:** `OrderPlaced.correlationId()` — tồn tại cùng event và có thể được lưu, phát lại, kiểm thử.
-2. **Correlation trong MDC/log:** một cặp key–value ở thread hiện tại — hữu ích cho log tại bước xử lý, nhưng cần tự truyền/khôi phục trên ranh giới async nếu chưa có hỗ trợ.
-3. **Distributed tracing:** `traceId`/`spanId` từ Micrometer Tracing/OpenTelemetry — mô tả quan hệ quan sát giữa các span, cần instrument/context propagation và có thể bị sampling.
+1. **Payload correlation:** `OrderPlaced.correlationId()` — lives with the event and can be persisted, replayed, and asserted.
+2. **MDC/log correlation:** a key–value pair on the current thread — useful for logging during execution, but requires explicit propagation/cleanup across async boundaries if not automated.
+3. **Distributed tracing:** `traceId`/`spanId` from Micrometer Tracing/OpenTelemetry — captures observability links across spans, requires instrumentation/context propagation, and may be sampled.
 
-Một chuỗi log có cùng `correlationId` là **dấu hiệu hỗ trợ chẩn đoán**, không phải assertion cho tác dụng phụ. Ví dụ code có thể log “COMPLETED” trước khi transaction sau đó rollback; test phải xác minh dữ liệu và thời điểm commit.
+A log sequence sharing the same `correlationId` is **a diagnostic aid**, not an assertion on side effects. For example, code might log `"COMPLETED"` before a transaction later rolls back; tests must verify persisted data and commit timing.
 
-Đừng nhét toàn bộ `OrderEntity` hoặc thông tin thanh toán vào MDC/event chỉ để giúp debug. Correlation ID nên là ID kỹ thuật/kinh doanh tối thiểu, tránh dữ liệu nhạy cảm và có chính sách retention phù hợp.
+Never stuff entire `OrderEntity` objects or payment details into MDC or events just to ease debugging. Correlation IDs should be minimal technical/business IDs, free of sensitive data and governed by proper retention policies.
 
-### Quy tắc khi chuyển sang broker bên ngoài
+### Rules When Moving to an External Broker
 
-Nếu sau này event được gửi qua Kafka, RabbitMQ hoặc một giao thức message khác, cần **quyết định rõ** correlation ID nằm trong payload hay header, cách serialize/deserialize và khả năng tương thích với consumer. Không giả định Spring in-process `ApplicationEventPublisher` tự truyền metadata sang một broker ngoài.
+If events later move to Kafka, RabbitMQ, or another messaging protocol, **explicitly decide** whether the correlation ID lives in payloads or headers, how it serializes/deserializes, and how consumers stay compatible. Never assume Spring's in-process `ApplicationEventPublisher` automatically forwards metadata onto an external broker.
 
-Có thể dùng cả header và payload tùy yêu cầu, nhưng phải xác định nguồn giá trị chính và test hai nơi **khớp nhau**, tránh tình trạng cùng một event có hai correlation ID khác nhau.
+You can carry it in both headers and payloads if needed, but designate one primary source of truth and test that both **match**, avoiding split-brain correlation IDs on the same event.
 
-## 14. Những lỗi và cách chẩn đoán thường gặp
+## 14. Common Mistakes and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Test/sửa đúng |
+| Symptom | Possible cause | Proper test/fix |
 | --- | --- | --- |
-| Test nhận `OrderPlaced` của stimulus khác | Chỉ lọc theo event type | Lọc `correlationId` và `orderId` |
-| Publisher log C1 nhưng listener log ID rỗng | MDC không qua async thread | Đọc `event.correlationId()`, đặt MDC trong listener |
-| Listener tự tạo C2 khi nhận C1 | Không truyền ID qua contract | Giữ C1 trong payload và side effect |
-| `@RecordApplicationEvents` PASS, chưa có invoice | Recorder chỉ xác nhận publish | Thêm test tích hợp chờ trạng thái hóa đơn |
-| Listener không chạy trong test `@Transactional` | Không commit transaction do test quản lý | Commit có chủ đích hoặc test không bao transaction ngoài |
-| Test chập chờn khi chờ listener | Assert ngay hoặc ngủ cố định | Chờ điều kiện với timeout hữu hạn |
-| Test ghi nhận đúng correlation nhưng hóa đơn trùng | Thiếu idempotency | Unique constraint và test retry |
-| Không có publication trong registry | Chưa bật backend/không có listener phù hợp | Kiểm tra cấu hình registry và target |
-| Event được xử lý nhưng completion chưa có | Listener hoặc hạ tầng completion lỗi/race | Test E4 có đồng bộ hóa phù hợp |
-| Event/DB test PASS nhưng module import nội bộ | Test hành vi không kiểm chứng architecture | `ApplicationModules.verify()` |
-| Test xanh dù ID bị trộn giữa hai luồng | Assert quá chung, dùng dữ liệu cũ | Tạo ID riêng và test âm nhiều stimulus |
+| Test picks up `OrderPlaced` from another stimulus | Filtering only by event type | Filter by `correlationId` and `orderId` |
+| Publisher logs C1 but listener logs empty ID | MDC does not cross async threads | Read `event.correlationId()`, set MDC inside listener |
+| Listener generates C2 after receiving C1 | ID not carried through contract | Preserve C1 in payload and side effects |
+| `@RecordApplicationEvents` PASSES, no invoice exists | Recorder only confirms publish | Add integration test awaiting invoice state |
+| Listener never runs in `@Transactional` test | Test-managed transaction never commits | Commit deliberately or remove outer test transaction |
+| Flaky test awaiting listener | Immediate assertion or fixed sleep | Conditional wait with bounded timeout |
+| Test records right correlation yet duplicate invoices appear | Missing idempotency | Unique constraint and retry test |
+| No publication in registry | Backend disabled / no eligible listener | Check registry config and targets |
+| Event processed yet completion missing | Listener or completion infrastructure error/race | E4 test with proper synchronization |
+| Event/DB tests PASS while module imports internals | Behavior tests do not check architecture | `ApplicationModules.verify()` |
+| Test passes even with IDs mixed across flows | Overly broad assertions, stale data | Generate unique IDs and run multi-stimulus negative tests |
 
-Khi CI báo lỗi event bất đồng bộ, hãy giữ **stack trace, correlation ID và các mốc quan sát** trong test report. Chỉ tăng log level trên package liên quan; không bật TRACE toàn bộ Spring một cách mặc định làm che mất nguyên nhân và tăng nguy cơ lộ dữ liệu.
+When CI reports async event failures, retain **stack traces, correlation IDs, and observation milestones** in test reports. Raise log levels only on relevant packages; never enable `TRACE` across all of Spring by default, which buries root causes and risks leaking data.
 
-## 15. Kiểm chứng ranh giới bằng `ApplicationModules.verify()`
+## 15. Verifying Boundaries with `ApplicationModules.verify()`
 
-Correlation ID giúp gắn kết các bước nghiệp vụ, nhưng **không phải quy tắc phụ thuộc kiến trúc**. Một listener có thể ghi đúng correlation ID trong khi lại import trực tiếp `order.internal.OrderRepository` — thiết kế đó vẫn sai đối với closed module.
+Correlation ID links business steps together, yet **is not an architectural dependency rule**. A listener can log the exact right correlation ID while importing `order.internal.OrderRepository` directly—a design that still violates closed modules.
 
-Đặt bài test độc lập tại package gốc:
+Place an independent test in the root package:
 
 ```java
 // src/test/java/com/example/store/ModulithArchitectureTest.java
@@ -761,51 +761,51 @@ class ModulithArchitectureTest {
 }
 ```
 
-Bài test dùng Spring Modulith để kiểm chứng các quy tắc cấu trúc chủ yếu: phụ thuộc xuyên module phải đi qua API được công bố, `allowedDependencies` phải được tuân thủ và không có chu trình phụ thuộc bị cấm.
+The test uses Spring Modulith to verify core structural rules: cross-module dependencies must go through exposed APIs, `allowedDependencies` must be respected, and forbidden dependency cycles must not exist.
 
-| Thay đổi | `verify()` mong đợi | Test correlation mong đợi |
+| Change | Expected `verify()` | Expected correlation tests |
 | --- | --- | --- |
-| `billing` chỉ tham chiếu `order::events` | PASS nếu các module khác hợp lệ | PASS khi ID giữ nguyên |
-| `billing` import kiểu `public` từ `order.internal` | **FAIL** | Có thể PASS vì event vẫn được xử lý |
-| `billing` dùng named interface khác chưa được cho phép | **FAIL** | Có thể PASS |
-| `order` phụ thuộc ngược vào `billing` tạo vòng | **FAIL** | Có thể PASS |
-| Listener thay C1 bằng C2 nhưng ranh giới đúng | Có thể PASS | **FAIL** khi assert ID |
-| Publisher phát event của đơn khác | Có thể PASS | **FAIL** khi assert `orderId` |
-| Thêm repository public vào chính package `order.events` | Có thể PASS | Cần API review và test hợp đồng bổ sung |
+| `billing` references only `order::events` | PASS if remaining modules are valid | PASS when ID is preserved |
+| `billing` imports `public` type from `order.internal` | **FAIL** | May PASS because event still processes |
+| `billing` uses another unauthorized named interface | **FAIL** | May PASS |
+| `order` depends back on `billing`, forming a cycle | **FAIL** | May PASS |
+| Listener replaces C1 with C2 while boundaries remain valid | May PASS | **FAIL** when asserting ID |
+| Publisher emits event for another order | May PASS | **FAIL** when asserting `orderId` |
+| Public repository placed directly in `order.events` | May PASS | Needs API review and additional contract tests |
 
-**Đối với thí nghiệm truy cập internal:** nếu class package-private, Java có thể từ chối biên dịch trước khi chạy `verify()`. Muốn kiểm tra riêng luật Modulith, tạo kiểu `public` giả lập trong `order.internal` và thực sự dùng từ module ngoài bằng field/chữ ký; đừng chỉ thêm một `import` không dùng.
+**For internal-access experiments:** if a class is package-private, Java may reject compilation before `verify()` runs. To test Modulith's own rules, create a dummy `public` type in `order.internal` and actually reference it via a field or method signature from outside; do not merely add an unused `import`.
 
-Không giải quyết vi phạm bằng cách chuyển module thành open, chuyển repository sang named interface hoặc nới quyền `allowedDependencies` vô điều kiện. Hãy sửa hợp đồng module hoặc cách phối hợp nghiệp vụ.
+Never resolve violations by making modules open, moving repositories into named interfaces, or widening `allowedDependencies` unconditionally. Fix the module contract or business coordination instead.
 
-## 16. CI quality gate: chặn trộn event giữa các stimulus
+## 16. CI Quality Gate: Blocking Cross-Stimulus Event Mixing
 
-Một pipeline đáng tin cần phân biệt loại kiểm tra:
+A reliable pipeline separates check categories:
 
-| Gate | Kiểm tra điều gì? | Ví dụ lỗi phải chặn |
+| Gate | What does it verify? | Example defect it must block |
 | --- | --- | --- |
-| **Compile** | Java type và chữ ký hợp lệ | DTO/event đổi constructor mà caller chưa cập nhật |
-| **Architecture** | `ApplicationModules.verify()` | Listener phụ thuộc vào kiểu nội bộ của module khác |
-| **Producer contract** | `@RecordApplicationEvents`, `Scenario` | Event mang sai correlation ID hoặc sai orderId |
-| **Listener/DB integration** | Chờ side effect sau commit | Hóa đơn ghi correlation ID sai, listener không chạy |
-| **Publication lifecycle** | Registry/backend, khi được dùng | Publication kẹt hoặc recovery không đúng |
-| **Idempotency** | Duplicate/retry/concurrency | Một đơn bị lập hai hóa đơn |
-| **Review bảo mật và API** | Payload/log không lộ dữ liệu, bề mặt public tối thiểu | Đưa entity hoặc dữ liệu nhạy cảm vào event |
+| **Compile** | Java types and signatures valid | DTO/event constructor changed without updating callers |
+| **Architecture** | `ApplicationModules.verify()` | Listener depends on another module's internal type |
+| **Producer contract** | `@RecordApplicationEvents`, `Scenario` | Event carries wrong correlation ID or wrong `orderId` |
+| **Listener/DB integration** | Awaits post-commit side effects | Invoice records wrong correlation ID, listener never runs |
+| **Publication lifecycle** | Registry/backend, when used | Stuck publications or broken recovery |
+| **Idempotency** | Duplicates/retries/concurrency | Single order generates two invoices |
+| **Security & API review** | Payloads/logs leak no data, minimal public surface | Entities or sensitive data leaked in events |
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn -B test
 ```
 
-Nếu các bài test PostgreSQL/Awaitility/registry được tách vào task `integrationTest` hoặc Maven Failsafe, pipeline phải gọi thêm task/plugin thực tế. **Lệnh `test` không mặc định chạy mọi integration test** trong mọi dự án.
+If PostgreSQL/Awaitility/registry tests are isolated into an `integrationTest` task or Maven Failsafe, the pipeline must invoke the actual task/plugin. **The `test` command does not run every integration test by default** in every project.
 
-Ví dụ workflow GitHub Actions khi repository đã có Gradle `integrationTest` task:
+Example GitHub Actions workflow when the repository already defines a Gradle `integrationTest` task:
 
 ```yaml
 name: Modulith correlation and event tests
@@ -846,67 +846,67 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là **cấu hình minh họa**, không phải workflow đã chạy trên repository được giao. Cần Gradle wrapper, Java phù hợp, một task `integrationTest` đã được định nghĩa và môi trường database/testcontainers hợp lệ. Nếu dùng PostgreSQL container, phải cung cấp cơ chế tạo schema và dữ liệu test đúng phiên bản.
+This is an **illustrative configuration**, not a workflow executed against the provided repository. It requires a Gradle wrapper, compatible Java, a defined `integrationTest` task, and a working database/Testcontainers environment. If using a PostgreSQL container, provide schema creation and version-compatible test data.
 
-Để job thực sự chặn merge, repository cần đánh dấu status check bắt buộc qua branch protection/ruleset. Upload report với `if: always()` giúp lấy chẩn đoán dù test FAIL, nhưng **không biến kết quả FAIL thành PASS**.
+For the job to actually block merges, mark its status check required via branch protection/rulesets. Uploading reports with `if: always()` captures diagnostics even when tests FAIL, **without turning FAIL into PASS**.
 
-## 17. Bài thực hành: từ stimulus đến listener có cùng correlation ID
+## 17. Exercise: From Stimulus to Listener Sharing One Correlation ID
 
-### Bối cảnh
+### Context
 
-Module `order` phát `OrderPlaced`; module `billing` lắng nghe và tạo hóa đơn. Một đợt chạy CI phát hiện có event `OrderPlaced` nhưng không xác định được hóa đơn nào thuộc lời gọi tạo đơn nào. Học viên phải bổ sung correlation ID và viết test đủ mạnh để không nhận nhầm kết quả.
+Module `order` emits `OrderPlaced`; module `billing` listens and creates invoices. A CI run noticed `OrderPlaced` events existed, yet could not tell which invoice belonged to which order-creation call. Learners must add correlation IDs and write strong enough tests to prevent misattribution.
 
-### Các bước thực hiện
+### Steps
 
-1. **Thiết kế ranh giới:** `order` và `billing` là hai closed module; công bố `order::events`, cho `billing` chỉ dùng named interface này.
-2. **Chọn danh tính:** định nghĩa riêng `orderId`, `eventId`, `correlationId`. Viết rõ nguồn tạo và phạm vi tồn tại của từng ID.
-3. **Tạo hợp đồng event:** đặt `OrderPlaced` trong package `order.events` có `@NamedInterface("events")` và chứa `correlationId` bất biến.
-4. **Tạo stimulus:** test tạo `UUID correlationId = UUID.randomUUID()` và truyền vào `OrderPlacementService.placeOrder(...)`.
-5. **Test producer:** dùng `@ApplicationModuleTest` + `@RecordApplicationEvents`, lọc `ApplicationEvents` theo correlation ID rồi assert `orderId`, `eventId`, SKU và quantity.
-6. **Test scenario:** dùng `Scenario.stimulate(...).andWaitForEventOfType(...).matching(...)` để chờ event của đúng stimulus.
-7. **Viết listener:** `billing` nhận `OrderPlaced`, đọc `event.correlationId()`, ghi cùng ID vào hóa đơn. Nếu đặt MDC, bảo đảm dọn sau khi xử lý.
-8. **Test tích hợp:** chạy test có commit thật, chờ bản ghi `billing_invoices` theo cả `orderId` và correlation ID bằng điều kiện có timeout.
-9. **Test âm hai stimulus:** phát liên tiếp hai `OrderPlaced` với correlation ID khác nhau; xác nhận event và dữ liệu không bị đối chiếu chéo.
-10. **Thử lỗi trộn ID:** cố tình để listener tạo `UUID.randomUUID()` làm correlation ID mới, xác nhận integration test FAIL, rồi khôi phục.
-11. **Thử lỗi retry:** xử lý lại cùng event; xác nhận unique constraint/idempotency ngăn hóa đơn trùng. Nếu dùng registry, kiểm tra pending/completed theo backend thật.
-12. **Thử lỗi kiến trúc:** để `billing` tham chiếu kiểu `public` giả lập ở `order.internal`; xác nhận `ApplicationModules.verify()` phát hiện và bỏ mã sai.
-13. **Khóa CI:** chạy architecture, producer, listener/database và publication tests bắt buộc; lưu log tương quan và test report; kiểm tra rằng lỗi cố tình tạo làm job FAIL.
+1. **Design boundaries:** make `order` and `billing` closed modules; expose `order::events`, and allow `billing` to depend only on that named interface.
+2. **Define identities:** separate `orderId`, `eventId`, and `correlationId`. Document the creation source and lifetime of each ID.
+3. **Create event contract:** place `OrderPlaced` inside `order.events` annotated with `@NamedInterface("events")` containing an immutable `correlationId`.
+4. **Create stimulus:** have the test generate `UUID correlationId = UUID.randomUUID()` and pass it to `OrderPlacementService.placeOrder(...)`.
+5. **Producer test:** use `@ApplicationModuleTest` + `@RecordApplicationEvents`, filter `ApplicationEvents` by correlation ID, and assert `orderId`, `eventId`, SKU, and quantity.
+6. **Scenario test:** use `Scenario.stimulate(...).andWaitForEventOfType(...).matching(...)` to wait for the exact stimulus's event.
+7. **Write listener:** `billing` receives `OrderPlaced`, reads `event.correlationId()`, and persists the same ID on the invoice. If setting MDC, ensure cleanup afterward.
+8. **Integration test:** run a real committing test awaiting the `billing_invoices` row by both `orderId` and correlation ID with a bounded timeout.
+9. **Two-stimulus negative test:** trigger two `OrderPlaced` events sequentially with distinct correlation IDs; verify events and rows are never cross-matched.
+10. **Test ID-mixing fault:** deliberately let the listener mint `UUID.randomUUID()` as a new correlation ID, confirm the integration test FAILS, then revert.
+11. **Test retry fault:** reprocess the same event; confirm unique constraint/idempotency blocks duplicate invoices. If using the registry, verify pending/completed states against the real backend.
+12. **Test architectural fault:** make `billing` reference a dummy `public` type in `order.internal`; confirm `ApplicationModules.verify()` catches it and remove the bad code.
+13. **Lock CI:** run mandatory architecture, producer, listener/database, and publication tests; preserve correlated logs and test reports; verify intentional faults fail the job.
 
-### Ma trận nghiệm thu
+### Acceptance Matrix
 
-| Tình trạng | Producer test | Listener/DB test | Architecture test |
+| State | Producer test | Listener/DB test | Architecture test |
 | --- | --- | --- | --- |
-| Đúng event, cùng ID, dữ liệu đúng | PASS | PASS | PASS nếu cấu trúc hợp lệ |
-| Event có correlation ID của stimulus khác | **FAIL** | Có thể FAIL | Có thể PASS |
-| Không phát event | **FAIL** | **FAIL/timeout** | Có thể PASS |
-| Listener tự đổi ID | Producer có thể PASS | **FAIL** | Có thể PASS |
-| Listener chưa được khởi tạo trong module test cô lập | Producer có thể PASS | Không được suy luận; chạy integration | Có thể PASS |
-| Retry tạo hai hóa đơn | Producer có thể PASS | **FAIL** nếu test idempotency phù hợp | Có thể PASS |
-| `billing` dùng `order.internal` | Có thể PASS | Có thể PASS | **FAIL** |
+| Right event, matching ID, valid data | PASS | PASS | PASS if structure is valid |
+| Event carries another stimulus's correlation ID | **FAIL** | May FAIL | May PASS |
+| No event published | **FAIL** | **FAIL/timeout** | May PASS |
+| Listener replaces ID | Producer may PASS | **FAIL** | May PASS |
+| Listener not started in isolated module test | Producer may PASS | Do not infer; run integration | May PASS |
+| Retry creates two invoices | Producer may PASS | **FAIL** with proper idempotency test | May PASS |
+| `billing` uses `order.internal` | May PASS | May PASS | **FAIL** |
 
-Kết quả ở bảng là **kỳ vọng thiết kế**, không phải kết quả đã chạy trên workspace hiện tại.
+Table results reflect **design expectations**, not execution runs in the current workspace.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. Vì sao không đủ khi chỉ đợi một `OrderPlaced` bất kỳ?** Vì nó có thể thuộc stimulus khác; phải lọc cùng correlation ID và kiểm tra khóa nghiệp vụ.
+**1. Why is waiting for any `OrderPlaced` insufficient?** Because it could belong to another stimulus; you must filter by matching correlation ID and check business keys.
 
-**2. Có nên dùng `traceId` thay `correlationId` ở mọi nơi không?** Không mặc định. Trace ID thuộc telemetry và phạm vi trace; correlation ID có thể là định danh nghiệp vụ kéo dài qua nhiều giao dịch/retry.
+**2. Should `traceId` replace `correlationId` everywhere?** Not by default. Trace ID belongs to telemetry and trace scopes; correlation ID can serve as a business identifier spanning multiple transactions/retries.
 
-**3. Vì sao MDC ở publisher có thể biến mất trong listener?** Vì MDC thường gắn với thread; listener async có thể chạy ở thread khác. Đưa ID vào event payload và đặt MDC tại listener.
+**3. Why can MDC at the publisher vanish inside the listener?** Because MDC is typically thread-bound; async listeners may run on another thread. Carry the ID in the event payload and set MDC inside the listener.
 
-**4. `@RecordApplicationEvents` có chứng minh listener đã ghi hóa đơn chưa?** Không. Nó ghi nhận event được publish; cần test tích hợp chờ side effect thật sau commit.
+**4. Does `@RecordApplicationEvents` prove the listener wrote the invoice?** No. It records published events; you need integration tests awaiting real post-commit side effects.
 
-**5. `Scenario` giúp ích gì?** Nó diễn tả stimulus và điều kiện chờ event/state theo một chuỗi kiểm thử, đồng thời cho phép lọc đúng event bằng correlation ID.
+**5. How does `Scenario` help?** It expresses stimulus and event/state wait conditions in one fluent test chain, while allowing filtering for the right event by correlation ID.
 
-**6. Correlation ID có bảo đảm xử lý exactly-once không?** Không. Cần cơ chế publication/retry phù hợp, khóa idempotency và kiểm thử database.
+**6. Does a correlation ID guarantee exactly-once processing?** No. You need proper publication/retry mechanics, idempotency keys, and database tests.
 
-**7. `ApplicationModules.verify()` có phát hiện correlation ID bị thay sai không?** Không. Nó kiểm tra dependency graph/ràng buộc kiến trúc, không phân tích giá trị payload hoặc side effect của listener.
+**7. Does `ApplicationModules.verify()` detect a replaced correlation ID?** No. It checks the dependency graph and architectural constraints, not payload values or listener side effects.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Correlation ID là sợi dây liên kết stimulus với event và listener.** Hãy tạo/tiếp nhận một ID tại điểm bắt đầu nghiệp vụ, đưa nó vào payload công khai, giữ nguyên khi listener xử lý và ghi nó vào dữ liệu/log cần quan sát. Dùng **`@RecordApplicationEvents` / `ApplicationEvents`** hoặc **`Scenario`** trong `@ApplicationModuleTest` để bắt đúng event; dùng **test tích hợp sau commit và Awaitility** để kiểm tra tác dụng phụ; nếu có **Event Publication Registry**, kiểm tra thêm vòng đời publication và recovery. Phân biệt correlation với `eventId`, `orderId` và `traceId`, đồng thời bảo vệ idempotency. Cuối cùng, chạy **`ApplicationModules.verify()`** như architecture gate độc lập và duy trì các phép kiểm tra bắt buộc trong **CI** để ngăn phụ thuộc sai, trộn event và hồi quy.
+**A correlation ID is the thread connecting stimulus to event and listener.** Generate or accept one ID at the business entry point, carry it in public payloads, preserve it during listener handling, and record it in observed data and logs. Use **`@RecordApplicationEvents` / `ApplicationEvents`** or **`Scenario`** inside `@ApplicationModuleTest` to catch the exact event; use **post-commit integration tests with Awaitility** to verify side effects; if using the **Event Publication Registry**, additionally test publication lifecycle and recovery. Distinguish correlation from `eventId`, `orderId`, and `traceId`, while guarding idempotency. Finally, run **`ApplicationModules.verify()`** as an independent architecture gate and enforce required checks in **CI** to prevent invalid dependencies, mixed events, and regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

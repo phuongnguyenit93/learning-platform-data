@@ -1,30 +1,30 @@
-# Batch insert và batch update trong Spring Batch
+# Batch Inserts and Batch Updates in Spring Batch
 
-## 1. Vì sao một triệu lệnh INSERT chưa chắc phải là một triệu round-trip?
+## 1. Why One Million `INSERT`s Shouldn't Mean One Million Round Trips
 
-Một job tổng hợp đơn hàng cần đưa 12 triệu bản ghi từ bảng staging sang bảng đích. Nếu mỗi item được ghi bằng một lệnh `INSERT` riêng lẻ, thời gian có thể bị chi phối bởi **network round-trip**, parse/bind/execute, transaction commit và cập nhật index. Mở thêm 32 worker không chắc giúp ích: các worker có thể cùng tạo áp lực lên connection pool, WAL, unique index và row locks của database.
+An order aggregation job must move 12 million records from a staging table to a target table. If each item is written with an individual `INSERT` statement, runtime is dominated by **network round trips**, parse/bind/execute overhead, transaction commits, and index maintenance. Adding 32 workers rarely rescues this: those workers simply pile pressure onto the connection pool, WAL, unique indexes, and database row locks.
 
-**Batch insert** và **batch update** là kỹ thuật gom nhiều thao tác ghi dữ liệu thành một hoặc một số lượt thực thi có tổ chức. Trong Spring Batch, kỹ thuật này thường phối hợp với **chunk-oriented step**, `JdbcBatchItemWriter` và JDBC driver, nhưng ba khái niệm không đồng nhất:
+**Batch insert** and **batch update** group many write operations into organized batches. In Spring Batch, this typically pairs a **chunk-oriented step**, `JdbcBatchItemWriter`, and the JDBC driver—yet three distinct concepts must not be conflated:
 
-- **Spring Batch chunk** quyết định ranh giới xử lý/commit/checkpoint của một nhóm item.
-- **JDBC batch** gom nhiều lần bind cùng một câu SQL để driver thực thi với ít overhead hơn.
-- **Set-based SQL** thao tác trực tiếp trên một tập hàng trong database, ví dụ `INSERT ... SELECT` hoặc `UPDATE ... FROM`, đôi khi còn hiệu quả hơn item-oriented JDBC batching.
+- **Spring Batch chunk** defines the processing, commit, and checkpoint boundary for a group of items.
+- **JDBC batch** groups multiple parameter bindings of a single SQL template so the driver executes them with lower overhead.
+- **Set-based SQL** operates directly across row sets inside the database, such as `INSERT ... SELECT` or `UPDATE ... FROM`, which can outperform item-oriented JDBC batching.
 
-Bài **“Batch insert và batch update”** thuộc chương **Database scaling** trong module `SPRING_BATCH_SCALING_OPERATIONS`. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán phù hợp; đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và vận hành job dựa trên tài nguyên thực tế.
+This lesson, **"Batch Inserts and Batch Updates,"** sits in the **Database scaling** chapter of `SPRING_BATCH_SCALING_OPERATIONS`. The module aims to scale Spring Batch for large workloads using multi-threaded steps, parallel steps, partitioning, and suitable distributed models while profiling bottlenecks, guaranteeing thread safety, handling retries/restarts, and operating within real resource limits.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt được `chunk size`, `JDBC batch size` và số lượng statement/transaction thực tế.
-2. Cấu hình `JdbcBatchItemWriter` để insert/update bằng prepared statement và tham số an toàn.
-3. Hiểu ý nghĩa **update count**, `assertUpdates`, optimistic locking và xử lý record không được cập nhật.
-4. Thiết kế **idempotency** cho duplicate delivery, crash sau commit và restart.
-5. So sánh batch INSERT, PostgreSQL UPSERT và set-based staging/merge.
-6. Đo DB throughput, WAL/lock/I/O, pool pending, p95 latency để chọn batch/chunk/concurrency.
-7. Viết kiểm thử fault injection và runbook khi worker gặp deadlock, duplicate key hoặc database timeout.
+1. Distinguish `chunk size`, `JDBC batch size`, and actual executed statements/transactions.
+2. Configure `JdbcBatchItemWriter` for inserts/updates using prepared statements and safe parameter binding.
+3. Understand **update counts**, `assertUpdates`, optimistic locking, and handling un-updated records.
+4. Design **idempotency** across duplicate deliveries, post-commit crashes, and restarts.
+5. Compare batch `INSERT`, PostgreSQL UPSERT, and set-based staging/merges.
+6. Measure DB throughput, WAL/locks/I/O, pool pending counts, and p95 latency to tune batch, chunk, and concurrency settings.
+7. Write fault-injection tests and runbooks for deadlocks, duplicate keys, and database timeouts.
 
-**Phiên bản ví dụ:** Java 17+, Spring Batch **5.2.x**, Spring Boot **3.x** và PostgreSQL. Các nguyên tắc áp dụng cho những phiên bản mới hơn, nhưng API/import của Spring Batch 6.x cần đối chiếu với phiên bản triển khai. Ví dụ PostgreSQL không mặc nhiên dùng được nguyên vẹn với MySQL, SQL Server hoặc Oracle.
+**Example versions:** Java 17+, Spring Batch **5.2.x**, Spring Boot **3.x**, and PostgreSQL. Core principles carry over to newer versions, though Spring Batch 6.x APIs/imports should be checked against your target release. PostgreSQL-specific examples do not translate verbatim to MySQL, SQL Server, or Oracle.
 
-## 2. Ba tầng batching không giống nhau
+## 2. Three Distinct Batching Layers
 
 ~~~mermaid
 flowchart LR
@@ -33,26 +33,26 @@ flowchart LR
     C --> W[JdbcBatchItemWriter]
     W --> B["JDBC PreparedStatement batch"]
     B --> D[(PostgreSQL)]
-    C <-->|Commit và checkpoint| J[(JobRepository)]
+    C <-->|Commit and checkpoint| J[(JobRepository)]
 ~~~
 
-### 2.1. Spring Batch chunk
+### 2.1. Spring Batch Chunk
 
-Một step chunk-oriented được khai báo, chẳng hạn `chunk(500, transactionManager)`. Framework thường tích lũy tối đa 500 item để ghi trước khi kết thúc một transaction; tùy filter, EOF, retry/skip và reader semantics, số item thực sự tới writer có thể ít hơn.
+A chunk-oriented step is configured with, say, `chunk(500, transactionManager)`. The framework accumulates up to 500 items per write cycle before committing the transaction; depending on filtering, EOF, retries/skips, and reader behavior, fewer items may actually reach the writer.
 
 ~~~text
-Đọc 500 item
-  -> Process 500 item (có thể filter)
-  -> Writer nhận một Chunk với số item thực tế
-  -> Transaction commit
-  -> ItemStream/StepExecution metadata được cập nhật theo lifecycle
+Read 500 items
+  -> Process 500 items (may filter)
+  -> Writer receives a Chunk with actual item count
+  -> Transaction commits
+  -> ItemStream/StepExecution metadata updated per lifecycle
 ~~~
 
-Điều này **không** có nghĩa framework tạo 500 connection hay mọi statement trong chunk được DB commit độc lập. Với transaction manager và writer đúng cấu hình, business writes trong một chunk được commit/rollback theo giao dịch của nó. Khi metadata và business database là hai resource manager riêng, **không mặc định** commit hai bên nguyên tử.
+This does **not** mean the framework opens 500 connections or commits each statement independently. With properly configured transaction managers and writers, business writes in a chunk commit or roll back together. When metadata and business databases use separate resource managers, **do not assume** commits across both sides are atomic.
 
-### 2.2. JDBC batch
+### 2.2. JDBC Batch
 
-Với JDBC tiêu chuẩn, một `PreparedStatement` có thể dùng:
+In standard JDBC, a `PreparedStatement` can batch bindings:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -72,11 +72,11 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Đây chỉ là **một đoạn giải thích JDBC**, không phải writer Spring Batch hoàn chỉnh: cần khai báo/import các kiểu `OrderRow`, `Connection`, `PreparedStatement`, `DataSource`, và **transaction management**. Nếu tự mở connection bên ngoài Spring transaction, không được mặc định thao tác ấy tự tham gia chunk transaction. Khi viết ứng dụng Spring Batch, ưu tiên `JdbcBatchItemWriter` hoặc `JdbcTemplate.batchUpdate` và để framework quản lý transaction.
+This is **an explanatory JDBC snippet**, not a complete Spring Batch writer: it omits `OrderRow`, imports, `DataSource`, and **transaction management**. Opening a raw connection outside Spring's transaction does not automatically enlist it in the chunk transaction. In Spring Batch applications, prefer `JdbcBatchItemWriter` or `JdbcTemplate.batchUpdate` so the framework manages transactions.
 
-`executeBatch()` có thể giảm overhead ở client/driver, nhưng **không cam kết** driver gửi đúng một request SQL qua mạng hoặc một statement duy nhất tới server. Hành vi phụ thuộc driver, câu SQL, cấu hình và kích thước batch.
+`executeBatch()` reduces client/driver overhead, yet it **does not guarantee** the driver sends a single network packet or a single SQL statement to the server. Actual wire behavior depends on driver, SQL shape, driver options, and batch size.
 
-### 2.3. Set-based SQL
+### 2.3. Set-Based SQL
 
 ~~~sql
 INSERT INTO processed_orders
@@ -89,22 +89,22 @@ WHERE snapshot_key = :snapshotKey
 ON CONFLICT (source_snapshot, source_order_id) DO NOTHING;
 ~~~
 
-Database tự thực hiện thao tác **theo tập hàng**, không cần Java đọc rồi bind từng item. Đây là lựa chọn mạnh khi chỉ di chuyển/biến đổi SQL đơn giản và không cần processor Java phức tạp. Nó có thể gây transaction/lock/WAL rất lớn nếu quét một tập quá rộng; vẫn cần phân lô, checkpoint và kiểm soát restart.
+The database executes **across entire row sets** without streaming every row through Java and re-binding parameters. This excels for straightforward SQL moves/transformations lacking complex Java processor logic. It can generate massive transactions, locks, and WAL if scanning too wide a slice; you still need slicing, checkpointing, and restart logic.
 
-| Tiêu chí | Item + JDBC batch | Set-based SQL |
+| Criterion | Item + JDBC batch | Set-based SQL |
 |---|---|---|
-| Biến đổi Java phức tạp | Linh hoạt với `ItemProcessor` | Thường khó, cần diễn đạt bằng SQL |
-| Số lần chuyển dữ liệu qua ứng dụng | Có đọc và bind item | Có thể không đưa item qua JVM |
-| Checkpoint | Theo chunk/reader `ItemStream` | Phải thiết kế theo range hoặc đơn vị SQL riêng |
-| Retry một item lỗi | Có cơ chế fault tolerance nhưng cần hiểu batch failure | Thường retry cả đơn vị SQL/set, hoặc tách tập để xác định row lỗi |
-| Lock/WAL/IO | Phụ thuộc batch/chunk và index | Phụ thuộc số row tác động trong mỗi statement/transaction |
-| Tính đúng | Cần unique key và writer idempotent | Vẫn cần unique key, consistency và restart |
+| Complex Java transformations | Flexible via `ItemProcessor` | Often awkward; must be expressed in SQL |
+| App data movement | Reads and binds each item | Can avoid pulling rows through the JVM |
+| Checkpointing | Built-in per chunk / `ItemStream` | Must be designed per range or SQL unit |
+| Single bad-item retry | Fault tolerance exists, though batch failures require unpacking | Usually retries the whole SQL unit, or splits sets to isolate bad rows |
+| Locks / WAL / I/O | Governed by chunk/batch size and indexes | Governed by rows touched per statement/transaction |
+| Correctness | Needs unique keys and idempotent writers | Still needs unique keys, consistency, and restartability |
 
-Không có kỹ thuật nào luôn nhanh nhất. Đo cả **thời gian xử lý**, **DB resource usage** và **tính đúng** trên dữ liệu thực.
+No single technique always wins. Measure **elapsed time**, **DB resource consumption**, and **correctness** on real data.
 
-## 3. Bài toán xuyên suốt: xử lý đơn hàng từ immutable snapshot
+## 3. Running Example: Processing Orders from an Immutable Snapshot
 
-Một ETL nhận snapshot cố định `snap-2026-11-25-v1`. Input là các row trong `incoming_orders`; output là `processed_orders`. Mỗi đơn hàng có ID duy nhất trong nguồn, `snapshot_key` bất biến và các cột dữ liệu không thay đổi trong lúc job chạy.
+An ETL job receives a fixed snapshot `snap-2026-11-25-v1`. Inputs live in `incoming_orders`; outputs land in `processed_orders`. Each order has a unique source ID, immutable `snapshot_key`, and unchanging column values during job execution.
 
 ~~~sql
 CREATE TABLE incoming_orders (
@@ -128,9 +128,9 @@ CREATE TABLE processed_orders (
 );
 ~~~
 
-Đây là schema **minh họa**. Trong hệ thống thực tế, cột money, precision, constraint, tenant key và retention phải được thiết kế theo nghiệp vụ; không dùng `BIGINT` làm số tiền nếu có nguy cơ overflow mà chưa kiểm tra. Unique key `(source_snapshot, source_order_id)` giúp nhận diện một item đã ghi cho **snapshot cụ thể**, nhưng không thể phát hiện việc nguồn tái sử dụng ID với payload khác nếu writer chỉ `DO NOTHING`.
+This is an **illustrative schema**. In production, monetary columns, precision, constraints, tenant keys, and retention must match business rules; avoid `BIGINT` for currency if overflow is possible without validation. The unique key `(source_snapshot, source_order_id)` identifies an item written for a **specific snapshot**, though it cannot detect source ID reuse with altered payloads if the writer merely executes `DO NOTHING`.
 
-### Contract đầu vào
+### Input Contract
 
 ~~~text
 JobParameters:
@@ -138,21 +138,21 @@ JobParameters:
   fromId      = 1
   toId        = 12000001  (exclusive)
 
-Một partition:
+Partitions:
   [1, 500001)
   [500001, 1000001)
   ...
 ~~~
 
-Mỗi worker xử lý khoảng `[fromId, toId)` không giao nhau, SQL đọc `id >= fromId AND id < toId`. Đây là cách giảm overlap khi partition theo ID; nếu dùng nhiều worker, phải có `ExecutionContext` riêng cho mỗi `StepExecution` và giữ plan cố định khi restart.
+Each worker handles a disjoint `[fromId, toId)` range via `id >= fromId AND id < toId`. This prevents overlap during ID partitioning; with multiple workers, isolate `ExecutionContext` per `StepExecution` and keep the plan fixed across restarts.
 
-**Immutable snapshot là giả định thiết kế**, không phải kết quả tự sinh ra từ một chuỗi `snapshotKey`. Nếu upstream vẫn sửa/xóa/append vào tập snapshot trong lúc chạy, reader restart có thể bỏ sót hoặc xử lý lặp record.
+**An immutable snapshot is a design assumption**, not something automatically enforced by passing a `snapshotKey` string. If upstream mutates, deletes, or appends rows inside the snapshot mid-run, restarts can miss or duplicate records.
 
-## 4. JDBC batch INSERT với JdbcBatchItemWriter
+## 4. JDBC Batch `INSERT` with `JdbcBatchItemWriter`
 
-`JdbcBatchItemWriter` nhận một `Chunk<T>` từ Spring Batch và dùng Spring JDBC để thực thi batch các tham số của cùng SQL. Khi sử dụng named parameters, `JdbcBatchItemWriterBuilder` có thể nhận `ItemSqlParameterSourceProvider<T>`.
+`JdbcBatchItemWriter` accepts a Spring Batch `Chunk<T>` and uses Spring JDBC to batch-execute parameter sets for a single SQL template. With named parameters, `JdbcBatchItemWriterBuilder` takes an `ItemSqlParameterSourceProvider<T>`.
 
-### 4.1. Record và writer bean
+### 4.1. Record and Writer Bean
 
 ~~~java
 import java.time.OffsetDateTime;
@@ -201,20 +201,20 @@ public class OrderInsertWriterConfiguration {
 }
 ~~~
 
-`OrderRow` là record **package-private** trong ví dụ; khi tách ra file Java riêng, dùng `OrderRow.java` và khai báo `public` nếu cần truy cập từ package khác. `businessDataSource` phải là bean trỏ tới business DB, không vô tình trỏ sang metadata database của `JobRepository`.
+`OrderRow` is a **package-private** record here; when splitting across packages, place it in `OrderRow.java` and declare it `public`. Ensure `businessDataSource` points to the business DB, never accidentally hitting the `JobRepository` metadata DB.
 
-**Vì sao `assertUpdates(false)`?** Với PostgreSQL `ON CONFLICT DO NOTHING`, một item đã tồn tại hợp lệ có thể ảnh hưởng **0 row**. Chế độ assert updates mặc định trong nhiều cấu hình `JdbcBatchItemWriter` yêu cầu mỗi item cập nhật ít nhất một row; nếu giữ `true`, duplicate hợp lệ có thể bị coi là lỗi. Tắt kiểm tra **chỉ khi** duplicate thực sự thuộc contract idempotency.
+**Why `assertUpdates(false)`?** With PostgreSQL `ON CONFLICT DO NOTHING`, a valid replayed item affects **0 rows**. Default `assertUpdates(true)` in `JdbcBatchItemWriter` expects every item to update at least one row; keeping `true` would treat valid duplicates as failures. Disable this check **only when** zero-row outcomes for duplicates match your idempotency contract.
 
-**Không coi `DO NOTHING` là giải pháp mọi lỗi:**
+**Never treat `DO NOTHING` as a cure-all:**
 
-- Duplicate ID với amount/customer khác có thể bị bỏ qua mà không cảnh báo.
-- Nếu cần cập nhật dữ liệu phiên bản mới, phải dùng `ON CONFLICT ... DO UPDATE` với quy tắc version/checksum.
-- Unique index vẫn có thể gây contention/wait khi hai transaction insert cùng key đồng thời.
-- Writer không bảo đảm side effect ở API/broker ngoài transaction được thực hiện đúng một lần.
+- Duplicate IDs carrying different amounts or customers get silently ignored.
+- If newer versions must overwrite old rows, use `ON CONFLICT ... DO UPDATE` guarded by version or checksum rules.
+- Unique indexes still incur conflict waits/contention when two transactions insert the same key concurrently.
+- The writer does not guarantee once-only execution for external API or broker side effects outside the DB transaction.
 
-### 4.2. Reader theo range ID cho mỗi partition
+### 4.2. ID-Range Reader per Partition
 
-Để ghép writer với input đã đóng băng, có thể dùng reader `@StepScope`. Nó lấy `snapshotKey` từ `JobParameters` và ranh giới `fromId`/`toId` từ `StepExecutionContext`; mỗi worker `StepExecution` sẽ có một cursor riêng. Các ranh giới do `Partitioner` tạo, trong đó `toId` là **exclusive**:
+To pair the writer with the frozen input, use a `@StepScope` reader pulling `snapshotKey` from `JobParameters` and `fromId`/`toId` from `StepExecutionContext`; each worker `StepExecution` gets its own cursor. Boundaries come from a `Partitioner` where `toId` is **exclusive**:
 
 ~~~java
 import java.time.OffsetDateTime;
@@ -272,9 +272,9 @@ public class OrderRangeReaderConfiguration {
 }
 ~~~
 
-`OrderRow` là record từ phần 4.1. `JdbcCursorItemReader` giữ state/cursor nên phải được tạo riêng theo partition và có `ItemStream` checkpoint. Driver PostgreSQL hiện đại hỗ trợ `OffsetDateTime` cho `TIMESTAMPTZ`; với driver khác phải thử binder/mapper thực tế. **Không chia sẻ một cursor giữa các chunk thread của cùng một `StepExecution`** chỉ vì bean có `@StepScope`.
+`OrderRow` is the record from Section 4.1. `JdbcCursorItemReader` holds cursor state and must be isolated per partition with `ItemStream` checkpointing. Modern PostgreSQL drivers map `OffsetDateTime` cleanly for `TIMESTAMPTZ`; test binding/mapping on other drivers. **Never share one cursor across multiple chunk threads inside a single `StepExecution`** merely because the bean is `@StepScope`.
 
-### 4.3. Một worker step dùng chunk transaction
+### 4.3. Worker Step Using Chunk Transactions
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -310,9 +310,9 @@ public class OrderInsertStepConfiguration {
 }
 ~~~
 
-Đây là cấu hình **một worker step** dùng reader và writer ở trên; vẫn cần bean `businessTransactionManager`, `JobRepository`, `Job`/`JobLauncher` và partition manager phù hợp. Tên `businessTransactionManager` trong `@Qualifier` là contract bean ứng dụng phải cung cấp. Reader stateful dùng `@StepScope` khi partitioning, và phải quản lý `ItemStream` checkpoint; không chia sẻ một `JdbcCursorItemReader` singleton mutable giữa nhiều partition execution.
+This configures **one worker step** wiring the reader and writer above; you still need `businessTransactionManager`, `JobRepository`, a `Job`/`JobLauncher`, and a partition manager. The `@Qualifier("businessTransactionManager")` name represents a bean your application provides. Stateful readers use `@StepScope` during partitioning and manage `ItemStream` checkpoints; never share a single mutable `JdbcCursorItemReader` singleton across partition executions.
 
-### 4.4. Transaction và checkpoint
+### 4.4. Transactions and Checkpoints
 
 ~~~mermaid
 sequenceDiagram
@@ -320,19 +320,19 @@ sequenceDiagram
     participant W as JdbcBatchItemWriter
     participant D as Business DB
     participant J as JobRepository
-    R->>R: Đọc tới 500 item
-    W->>D: Batch INSERT 500 tham số
-    D-->>W: Update counts / kết quả batch
-    Note over W,D: Commit/rollback theo transaction của chunk
-    W-->>J: Spring Batch lưu metadata theo lifecycle
-    J-->>R: Checkpoint sử dụng cho restart
+    R->>R: Read up to 500 items
+    W->>D: Batch INSERT 500 parameter sets
+    D-->>W: Update counts / batch result
+    Note over W,D: Commit/rollback per chunk transaction
+    W-->>J: Spring Batch persists metadata per lifecycle
+    J-->>R: Checkpoint used for restart
 ~~~
 
-Sơ đồ mô tả **dòng logic**, không cam kết commit business DB và commit metadata DB là một thao tác nguyên tử nếu hai datasource dùng hai resource manager khác nhau. Với lỗi mạng ở thời điểm commit, ứng dụng có thể không biết ngay transaction thực sự đã commit hay chưa. Unique key/idempotency và đối soát là hàng rào quan trọng.
+This diagram shows **logical flow**; it does not guarantee atomic commits across business and metadata DBs when those two `DataSource`s use separate resource managers. On network failures right at commit time, the app may not know immediately whether the transaction committed. Unique keys, idempotency, and reconciliation remain essential safeguards.
 
-## 5. JDBC batch UPDATE và kiểm tra row count
+## 5. JDBC Batch `UPDATE` and Row Count Verification
 
-Trong ETL, batch update thường dùng để thay đổi trạng thái, gắn mã đối soát hoặc sửa dữ liệu theo key đã biết:
+In ETL, batch updates commonly adjust statuses, attach reconciliation codes, or correct records by known keys:
 
 ~~~sql
 UPDATE processed_orders
@@ -341,23 +341,23 @@ WHERE source_snapshot = :snapshotKey
   AND source_order_id = :sourceOrderId;
 ~~~
 
-Tuy nhiên, **0 updated rows** có thể mang ít nhất ba nghĩa khác nhau:
+However, **0 updated rows** can mean at least three different things:
 
-1. Row không tồn tại trong DB.
-2. Row đã bị worker khác thay đổi, nên điều kiện optimistic version không còn đúng.
-3. SQL cố tình có điều kiện lọc mà bản ghi không thỏa.
+1. The row does not exist in the DB.
+2. Another worker modified the row, causing the optimistic version predicate to fail.
+3. The SQL intentionally includes a filter predicate the record did not match.
 
-Vì vậy, `assertUpdates` không có một giá trị thích hợp cho mọi writer.
+Consequently, no single `assertUpdates` setting fits every writer.
 
-### 5.1. Optimistic update theo version
+### 5.1. Optimistic Update by Version
 
-Mở rộng schema để theo dõi thay đổi:
+Extend the schema to track row versions:
 
 ~~~sql
 ALTER TABLE processed_orders
 ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 
--- Update chỉ thành công khi row còn ở version đã đọc:
+-- Update succeeds only while the row remains at the read version:
 UPDATE processed_orders
 SET amount_cents = :amountCents,
     version = version + 1
@@ -366,9 +366,9 @@ WHERE source_snapshot = :snapshotKey
   AND version = :expectedVersion;
 ~~~
 
-`ALTER TABLE` là ví dụ migration, phải xem dữ liệu hiện có và thời gian lock DDL trước khi chạy production. Với optimistic locking, khi update count bằng **0**, không được âm thầm coi như thành công vì có thể đã xảy ra **lost-update conflict**.
+`ALTER TABLE` is an example migration—evaluate existing data and DDL lock durations before running in production. With optimistic locking, a **0** update count must never be treated silently as success because a **lost-update conflict** may have occurred.
 
-### 5.2. Một JdbcBatchItemWriter dùng assertUpdates(true)
+### 5.2. A `JdbcBatchItemWriter` Using `assertUpdates(true)`
 
 ~~~java
 import javax.sql.DataSource;
@@ -382,7 +382,7 @@ record OrderChange(
         long amountCents,
         long expectedVersion) {}
 
-// Phương thức @Bean đặt trong class @Configuration tương ứng.
+// @Bean method placed inside the corresponding @Configuration class.
 @Bean
 public JdbcBatchItemWriter<OrderChange> optimisticOrderUpdateWriter(
         DataSource businessDataSource) {
@@ -408,25 +408,25 @@ public JdbcBatchItemWriter<OrderChange> optimisticOrderUpdateWriter(
 }
 ~~~
 
-`assertUpdates(true)` buộc writer phát hiện các item có **0 row updated** khi driver trả được row count tương ứng. Với JDBC batching, driver có thể trả các giá trị đặc biệt như `Statement.SUCCESS_NO_INFO (-2)`; không được suy diễn mọi update count trên mọi driver là số row chính xác. Nếu nghiệp vụ cần phân biệt “không tìm thấy row”, “version conflict” và “trạng thái đã đạt”, hãy dùng một writer/DAO có logic kiểm tra và đối soát phù hợp thay vì chỉ dựa vào cờ assert.
+`assertUpdates(true)` forces the writer to flag items returning **0 rows updated** when the driver reports exact counts. Under JDBC batching, some drivers return special values such as `Statement.SUCCESS_NO_INFO (-2)`; never assume every driver reports exact row counts. When business logic must distinguish "row not found," "version conflict," and "already at target state," implement explicit verification in a custom writer/DAO instead of relying solely on the assert flag.
 
-Nếu một item trong batch optimistic update thất bại, writer có thể ném exception khiến **toàn chunk transaction rollback**, tùy cách định nghĩa datasource và transaction manager. Đó có thể là hành vi đúng: cần quyết định rõ liệu conflict thuộc retry, skip hay failure; không bỏ qua trừ khi nghiệp vụ cho phép.
+If one item in an optimistic batch update fails, the writer throws an exception that can **roll back the entire chunk transaction**, depending on datasource and transaction manager wiring. Decide explicitly whether conflicts trigger retries, skips, or failures; never ignore them unless business rules permit.
 
-### 5.3. Idempotency và optimistic update khác nhau
+### 5.3. Idempotency and Optimistic Updates Are Different
 
-`UPDATE ... WHERE version = expectedVersion` bảo vệ **không ghi đè thay đổi đồng thời** nhưng **không tự làm lần chạy lại idempotent**:
+`UPDATE ... WHERE version = expectedVersion` prevents **overwriting concurrent changes**, yet it **does not automatically make retries idempotent**:
 
 ~~~text
-Lần đầu: version 4 -> 5, commit thành công.
-Worker mất ACK, cùng event được phát lại.
-Lần hai: WHERE version = 4 -> cập nhật 0 row.
+First attempt: version 4 -> 5, commits successfully.
+Worker loses ACK; same event is redelivered.
+Second attempt: WHERE version = 4 -> updates 0 rows.
 ~~~
 
-Row count bằng 0 có thể là **replay của event đã áp dụng** hoặc **conflict thật với event khác**. Chỉ có một business event key/version tracking rõ mới phân biệt an toàn hai tình huống. Với một sự kiện phải được áp dụng tối đa một lần, cần event ledger/unique constraint cùng transaction với cập nhật dữ liệu.
+A 0-row update could be a **harmless replay of an already-applied event** or a **genuine conflict with a newer event**. Only an explicit business event key or version history separates the two safely. For events that must take effect at most once, record an event ledger/unique constraint in the same transaction as the data update.
 
-## 6. UPSERT: update khi key đã tồn tại
+## 6. UPSERT: Updating When the Key Already Exists
 
-PostgreSQL hỗ trợ:
+PostgreSQL supports:
 
 ~~~sql
 INSERT INTO processed_orders
@@ -439,14 +439,14 @@ DO UPDATE SET
     amount_cents = EXCLUDED.amount_cents;
 ~~~
 
-Khác `DO NOTHING`, nhánh `DO UPDATE` **chạm vào row hiện có** và có thể gây lock contention, WAL, trigger hoặc updated timestamp thay đổi. Với input chứa hai row cùng conflict key **trong một SQL multi-row INSERT ... ON CONFLICT DO UPDATE**, PostgreSQL có thể từ chối vì một row đích không được phép bị tác động hai lần bởi cùng statement; cần deduplicate/stabilize input trước khi gộp thành multi-row SQL.
+Unlike `DO NOTHING`, the `DO UPDATE` branch **mutates the existing row**, potentially causing lock contention, WAL writes, triggers, or updated timestamps. If a **single multi-row `INSERT ... ON CONFLICT DO UPDATE` statement** contains two input rows hitting the same conflict key, PostgreSQL rejects it because one target row cannot be modified twice by the same command; deduplicate or stabilize inputs before building multi-row SQL.
 
-### Một UPSERT có điều kiện theo phiên bản dữ liệu
+### Conditional UPSERT by Data Version
 
-Giả sử nguồn có `source_version` tăng đơn điệu cho mỗi order:
+Suppose the source provides a monotonically increasing `source_version` per order:
 
 ~~~sql
--- Cần thêm processed_orders.source_version qua migration trước:
+-- Requires adding processed_orders.source_version via migration first:
 INSERT INTO processed_orders
     (source_snapshot, source_order_id,
      customer_id, amount_cents, source_version)
@@ -461,43 +461,43 @@ DO UPDATE SET
 WHERE processed_orders.source_version < EXCLUDED.source_version;
 ~~~
 
-Nếu incoming version bằng hoặc thấp hơn version đã ghi, `DO UPDATE` không được áp dụng. Đây là **last-version-wins** có điều kiện, **chỉ đúng** khi nguồn bảo đảm thứ tự/version tăng ổn định và sự kiện không bị mâu thuẫn với cùng version. Với các event additive (ví dụ cộng tiền), upsert thay giá trị tuyệt đối có thể **khác hoàn toàn ngữ nghĩa** so với áp dụng từng delta.
+If the incoming version is equal to or older than the stored version, `DO UPDATE` does not fire. This implements conditional **last-version-wins**, which is **valid only when** the source guarantees monotonic versioning and conflicting events never share the same version. For additive events (such as balance credits), overwriting with absolute values has **completely different semantics** from applying incremental deltas.
 
-**Không mặc định `ON CONFLICT DO UPDATE` là “idempotent”**. Nếu mỗi lần retry lại thực hiện `counter = counter + EXCLUDED.delta`, một duplicate vẫn cộng hai lần. Cần unique event ID/ledger hoặc logic guard transactionally.
+**Never assume `ON CONFLICT DO UPDATE` is automatically "idempotent."** If every retry executes `counter = counter + EXCLUDED.delta`, duplicates still double-count. Use a unique event ID/ledger or transactional guard.
 
-## 7. Tối ưu truyền lệnh: JDBC batch và PostgreSQL driver
+## 7. Optimizing Transmission: JDBC Batching and the PostgreSQL Driver
 
-Với PostgreSQL JDBC (pgjdbc), có tùy chọn connection `reWriteBatchedInserts=true` giúp driver **có thể** biến những batch `INSERT` phù hợp thành dạng multi-row INSERT, giảm overhead gửi lệnh.
+With PostgreSQL JDBC (`pgjdbc`), the connection option `reWriteBatchedInserts=true` lets the driver **potentially** rewrite eligible `INSERT` batches into multi-row `INSERT` forms to reduce statement overhead.
 
 ~~~properties
-# Giá trị minh họa trong cấu hình datasource/driver:
+# Illustrative value in datasource/driver configuration:
 jdbc:postgresql://db.internal:5432/app?reWriteBatchedInserts=true
 ~~~
 
-Đây là **tùy chọn của pgjdbc**, không phải property Spring Batch. Việc rewrite có xảy ra hay không phụ thuộc **version driver, SQL shape, batch parameterization, RETURNING/upsert và những hạn chế của driver**. Không quảng bá kết quả “N INSERT thành 1 statement” nếu chưa kiểm tra query/log/benchmark với driver đang dùng.
+This is a **`pgjdbc` driver option**, not a Spring Batch property. Whether rewriting actually triggers depends on **driver version, SQL shape, batch parameterization, `RETURNING`/upsert clauses, and driver limitations**. Never claim "N INSERTs became 1 statement" without inspecting queries, logs, and benchmarks on your active driver.
 
-| Kỹ thuật | Lợi ích có thể có | Giới hạn/rủi ro |
+| Technique | Potential benefit | Limits / risks |
 |---|---|---|
-| `PreparedStatement.addBatch/executeBatch` | Giảm overhead từ Java/driver | Còn phụ thuộc network round trips và server execution |
-| `JdbcBatchItemWriter` | Tích hợp chunk transaction, lỗi và Spring Batch lifecycle | Chunk lớn giữ transaction/lock lâu |
-| pgjdbc `reWriteBatchedInserts` | Có thể giảm lệnh gửi cho INSERT phù hợp | Không áp dụng cho mọi SQL hoặc driver/version |
-| SQL multi-row `INSERT ... VALUES (...), (...)` | Một statement xử lý nhiều row | Giới hạn số bind params, độ dài SQL, memory và duplicate keys trong cùng statement |
-| PostgreSQL `COPY` | Nạp dữ liệu lớn rất hiệu quả | API/semantics PostgreSQL riêng, cần transaction/validation/restart |
-| `INSERT ... SELECT` | Không chuyển từng row qua JVM | Lock/WAL/transaction size và checkpoint theo range phải tự thiết kế |
+| `PreparedStatement.addBatch/executeBatch` | Cuts Java/driver call overhead | Still subject to network round trips and server execution |
+| `JdbcBatchItemWriter` | Integrates chunk transactions, error handling, and Spring Batch lifecycle | Large chunks hold transactions/locks longer |
+| `pgjdbc` `reWriteBatchedInserts` | Can reduce wire commands for eligible `INSERT`s | Does not apply to all SQL shapes or driver versions |
+| Multi-row SQL `INSERT ... VALUES (...), (...)` | One statement handles multiple rows | Bind parameter limits, SQL length, memory, duplicate keys in one statement |
+| PostgreSQL `COPY` | High-throughput bulk loading | PostgreSQL-specific API/semantics; needs custom validation/restart |
+| `INSERT ... SELECT` | Keeps rows inside DB without JVM round trips | Must design range slicing, lock/WAL limits, and checkpoints manually |
 
-### Parameter count và memory
+### Parameter Counts and Memory
 
-Nếu một multi-row SQL có 4 parameters/row và bạn thử gộp 20.000 row, SQL có thể cần khoảng **80.000 bound parameters**. Giới hạn protocol/driver và chi phí parse/memory có thể làm chiến lược đó thất bại; không viết SQL khổng lồ không giới hạn.
+If a multi-row SQL statement binds 4 parameters per row and you pack 20,000 rows, the statement needs roughly **80,000 bound parameters**. Protocol/driver parameter limits and parse/memory costs can break that strategy; never build unboundedly huge SQL statements.
 
-JDBC batch gửi cùng prepared SQL và tham số theo từng item có cách biểu diễn khác multi-row SQL do ứng dụng tự dựng. Hãy đo **batch size**, kích thước payload, JDBC/DB latency, WAL và memory thay vì giả định gộp càng lớn càng nhanh.
+JDBC batching sends one prepared SQL template with per-item parameter sets differently from hand-built multi-row SQL. Measure **batch size**, payload size, JDBC/DB latency, WAL, and heap usage instead of assuming bigger batches are always faster.
 
-### Generated keys và RETURNING
+### Generated Keys and `RETURNING`
 
-Nếu ứng dụng cần ID do database tự sinh cho từng row, một số JDBC generated-key/`RETURNING` flow có thể giảm lợi ích của batch rewrite hoặc cần đường xử lý khác. Với ETL, thường tốt hơn nếu **business key ổn định đã có sẵn ở input** và có unique constraint rõ ràng; đừng tạo ngẫu nhiên một ID mới mỗi lần retry rồi kỳ vọng writer idempotent.
+If the application needs database-generated IDs back for every row, certain generated-key or `RETURNING` flows negate batch rewriting or require different handling. In ETL, it is generally better when **a stable business key already exists in the input** paired with a unique constraint; never generate a fresh random ID on every retry and expect the writer to remain idempotent.
 
-## 8. SQL set-based thay thế update từng item
+## 8. Set-Based SQL Instead of Per-Item Updates
 
-Khi dữ liệu đã nằm trong database, thay vì đọc 1 triệu row vào Java rồi gửi 1 triệu `UPDATE`, có thể chạy một câu SQL **theo tập**:
+When data already resides in the database, rather than pulling 1 million rows into Java and sending 1 million `UPDATE`s, run a **set-based** query:
 
 ~~~sql
 UPDATE processed_orders AS dst
@@ -511,58 +511,58 @@ WHERE src.snapshot_key = :snapshotKey
   AND dst.amount_cents IS DISTINCT FROM src.amount_cents;
 ~~~
 
-`IS DISTINCT FROM` là cú pháp PostgreSQL xử lý so sánh có `NULL`; ví dụ này dùng cột NOT NULL nhưng vẫn giúp diễn đạt “chỉ update khi giá trị thay đổi”. Tránh ghi lại hàng triệu row không thay đổi để giảm WAL, index maintenance và row locks. Nếu row nguồn có nhiều bản cho cùng target key, phải deduplicate trước khi `UPDATE ... FROM`; PostgreSQL không cam kết bạn chọn được “đúng bản” nếu JOIN trả nhiều source row cho một target.
+`IS DISTINCT FROM` is PostgreSQL's `NULL`-safe inequality operator; even with `NOT NULL` columns, it clearly expresses "update only when the value actually changed." Skipping unchanged rows saves WAL, index updates, and row locks. If the source contains multiple rows per target key, deduplicate before `UPDATE ... FROM`; PostgreSQL does not guarantee deterministic winner selection if a `JOIN` matches multiple source rows to one target row.
 
-### Thiết kế staging theo job/partition
+### Per-Job / Per-Partition Staging Pattern
 
-Nếu processor Java cần biến đổi dữ liệu phức tạp, có thể:
+When complex transformations require Java processors, combine both approaches:
 
 ~~~text
-Step 1: đọc và validate nguồn
-  -> JDBC batch INSERT vào staging (job_execution_id + partition_id + item_key)
+Step 1: read and validate source
+  -> JDBC batch INSERT into staging (job_execution_id + partition_id + item_key)
 
-Step 2: một hoặc nhiều SQL set-based theo range/partition
+Step 2: one or more set-based SQL statements by range/partition
   -> UPDATE target FROM staging
-  -> kiểm tra affected rows và business invariant
+  -> verify affected rows and business invariants
 
-Step 3: đánh dấu đã áp dụng và cleanup staging có kiểm soát
+Step 3: mark applied and clean up staging under control
 ~~~
 
-Staging cần **khóa duy nhất** gắn với dữ liệu và attempt/job phù hợp, để restart có thể nhận biết bản ghi đã ghi. Không dùng `TRUNCATE staging` trên bảng dùng chung khi các job khác còn active; cleanup theo `job_execution_id` hoặc retention sau khi đối soát.
+Staging requires a **unique key** tied to the data and attempt/job so restarts recognize already-staged rows. Never run `TRUNCATE staging` on a shared table while other jobs may be active; clean up by `job_execution_id` or retention window after reconciliation.
 
-### Bulk insert không bỏ qua khóa ghi
+### Bulk Writes Do Not Bypass Write Locks
 
-`INSERT ... SELECT`, `COPY` và `UPDATE ... FROM` có thể đẩy rất nhiều write vào DB nhanh hơn; nếu nhiều worker cùng upsert một hot key, chúng vẫn có thể chờ row/unique locks. SQL set-based với một transaction cực lớn có thể giữ lock dài, tăng WAL và làm rollback nặng. Cần chia theo **khóa sở hữu ghi**, range và ngân sách concurrency, không chỉ đổi API.
+`INSERT ... SELECT`, `COPY`, and `UPDATE ... FROM` push writes into the DB far faster; if multiple workers still upsert the same hot key, they still block on row or unique locks. One gigantic set-based transaction also holds locks long, bloats WAL, and makes rollbacks costly. Slice work by **write ownership**, ranges, and concurrency budgets—not merely by switching APIs.
 
-## 9. Tuning chunk size, batch size và concurrency
+## 9. Tuning Chunk Size, Batch Size, and Concurrency
 
-Không có một giá trị `chunk(1000)` hay `pool.max=20` đúng cho mọi workload. Một chiến lược tuning có ba núm riêng:
+No single `chunk(1000)` or `pool.max=20` fits every workload. Tuning has three distinct dials:
 
-1. **Chunk size**: bao nhiêu item đi vào một đơn vị transaction/commit/checkpoint.
-2. **JDBC batch size**: bao nhiêu parameter sets đưa vào một lần `executeBatch` hoặc `batchUpdate`.
-3. **Worker concurrency**: có bao nhiêu chunk/partition/worker đang đồng thời đọc và ghi.
+1. **Chunk size**: how many items enter one transaction, commit, and checkpoint unit.
+2. **JDBC batch size**: how many parameter sets enter one `executeBatch` or `batchUpdate` call.
+3. **Worker concurrency**: how many chunks, partitions, or workers read and write simultaneously.
 
-Với `JdbcBatchItemWriter` thông thường, mỗi lần `write(Chunk<T>)` thường thực hiện một JDBC batch cho các item trong chunk. Do đó **batch size thực tế thường gần số item được truyền vào writer**; nhưng không phải quy tắc bất biến: filter, skip, end-of-input, custom writer hoặc chính driver có thể thay đổi số item/statement thực tế.
+In standard `JdbcBatchItemWriter`, each `write(Chunk<T>)` call executes one JDBC batch for the items in that chunk. Thus **actual batch size closely tracks the item count passed to the writer**, though not rigidly: filters, skips, end-of-input, custom writers, or the driver itself can change the exact count.
 
-### 9.1. Phân biệt số row và số parameter set
+### 9.1. Distinguishing Row Counts from Parameter Sets
 
 ~~~text
 chunk(500)
-    reader đọc 500 item
-    processor filter 40 item
-    writer nhận 460 item
-    jdbc batchUpdate chạy 460 parameter sets
-    ON CONFLICT DO NOTHING bỏ qua 20 duplicate
+    reader reads 500 items
+    processor filters 40 items
+    writer receives 460 items
+    jdbc batchUpdate runs 460 parameter sets
+    ON CONFLICT DO NOTHING skips 20 duplicates
 
-Spring Batch writeCount có thể tăng theo 460 item tới writer.
-Số row thực tế INSERT thành công có thể chỉ là 440.
+Spring Batch writeCount may increment by all 460 items passed to writer.
+Actual newly INSERTed rows may be only 440.
 ~~~
 
-Đây là **kịch bản minh họa**. `writeCount` là một chỉ số về item Spring Batch xử lý ở tầng writer, không phải một phép đo vĩnh viễn của **số row mới được tạo trong database**. Với `DO NOTHING`, trigger, batching hoặc stored procedures, chênh lệch có thể còn lớn hơn. Khi cần kế toán dữ liệu, hãy đối soát unique business keys, audit tables hoặc truy vấn độc lập trên output.
+This is an **illustrative scenario**. `writeCount` tracks items handed to the Spring Batch writer, not an exact count of **newly inserted database rows**. With `DO NOTHING`, triggers, batching, or stored procedures, the gap widens further. For data accounting, reconcile unique business keys, audit tables, or direct target queries.
 
-### 9.2. Tăng batch size giảm overhead đến một mức
+### 9.2. Larger Batches Reduce Overhead Only Up to a Point
 
-Một mô hình thời gian đơn giản:
+A simple latency model:
 
 \[
 T_{\mathrm{total}}\approx
@@ -571,76 +571,76 @@ T_{\mathrm{total}}\approx
 +T_{\mathrm{commit/locks/WAL}}
 \]
 
-Với `N` là số item, `B` là số item được gửi theo lô, `L` là overhead mỗi lần gọi JDBC/round-trip, `t_{\mathrm{db}}` là thời gian DB xử lý trung bình mỗi row. Đây chỉ là **ước lượng để giải thích trade-off**, không phải công thức dự đoán benchmark: driver rewrite, mạng, query plan, lock, I/O, WAL và transaction có hành vi phi tuyến.
+Here `N` is item count, `B` is batch size, `L` is per-call JDBC/round-trip overhead, and `t_{\mathrm{db}}` is average DB time per row. This is **an intuition aid for trade-offs**, not a predictive benchmark formula: driver rewrites, networking, query plans, locks, I/O, WAL, and transactions behave nonlinearly.
 
-Tăng `B` có thể giảm số lần gọi, nhưng cũng có thể:
+Increasing `B` reduces call count, yet it can also:
 
-- Giữ transaction/row lock lâu hơn.
-- Tăng memory cho chunk, parameter arrays và driver buffer.
-- Tạo nhiều WAL/redo log và áp lực disk flush.
-- Làm rollback/retry phải xử lý lại nhiều item hơn.
-- Kéo dài thời gian giữ JDBC connection và làm worker khác chờ pool.
-- Tạo độ trễ lớn trên một statement khi có constraint/trigger phức tạp.
+- Hold transactions and row locks longer.
+- Increase memory for chunks, parameter arrays, and driver buffers.
+- Generate larger WAL/redo spikes and disk flush pressure.
+- Force larger rollbacks and retries when a batch fails.
+- Pin JDBC connections longer, starving other workers for pool slots.
+- Cause long single-statement stalls when complex constraints or triggers run.
 
-### 9.3. Bắt đầu với phép thử có kiểm soát
+### 9.3. Starting with Controlled Experiments
 
-| Cấu hình thử nghiệm | Chunk size | Worker active | Mục tiêu đo |
+| Test config | Chunk size | Active workers | Measurement goal |
 |---|---:|---:|---|
-| A | 50 | 1 | Baseline, overhead commit |
-| B | 200 | 1 | Lợi ích giảm số lần batch call |
-| C | 500 | 1 | Transaction p95 và tốc độ ghi |
-| D | 1000 | 1 | Memory/WAL/lock và rollback cost |
-| E | 500 | 4 | Scale ngang khi DB còn capacity |
-| F | 500 | 8 | Điểm nghẽn pool/lock/IO khi tăng worker |
+| A | 50 | 1 | Baseline, commit overhead |
+| B | 200 | 1 | Gain from fewer batch calls |
+| C | 500 | 1 | Transaction p95 and write rate |
+| D | 1000 | 1 | Memory/WAL/locks and rollback cost |
+| E | 500 | 4 | Horizontal scaling while DB has headroom |
+| F | 500 | 8 | Pool/lock/I/O saturation as workers grow |
 
-**Đây là ma trận thử nghiệm, không phải kết quả đo thực.** Giữ nguyên snapshot, SQL, schema/index, transaction isolation, driver/version và cấu hình database giữa các lần thử. Không cùng lúc đổi chunk size, pool size và số pod rồi suy luận một thay đổi là nguyên nhân cải thiện.
+**This is an experimental matrix, not measured results.** Hold snapshot, SQL, schema/indexes, isolation level, driver version, and DB config constant between runs. Never change chunk size, pool size, and pod count simultaneously and guess which change helped.
 
-### 9.4. Sizing nhiều worker với connection pool
+### 9.4. Sizing Multiple Workers with Connection Pools
 
-Giả sử `N=8` worker pod, mỗi pod có business Hikari pool tối đa `P=12`:
+Suppose `N = 8` worker pods, each with business Hikari pool max `P = 12`:
 
 \[
 C_{\mathrm{workerPools}}\le N\times P=8\times12=96
 \]
 
-Đây là trần **connection có thể mở từ các pool worker**, không phải số connection active. Phải cộng cả pool manager, metadata `JobRepository`, web/API và số pod có thể tồn tại khi HPA/rolling update. Nếu metadata DB và business DB nằm trên hai instance khác nhau, tính ngân sách từng instance; nếu cùng instance, tất cả cùng chiếm `max_connections`.
+This is the ceiling of **openable connections from worker pools**, not active connections. Add manager pools, `JobRepository` metadata pools, web/API traffic, and surge pods during HPA or rolling updates. Budget separately if metadata and business DBs run on separate instances; sum them against `max_connections` if they share one instance.
 
-**Một worker không nhất thiết chỉ dùng một connection.** `JdbcCursorItemReader` có thể giữ connection lâu, trong khi transaction writer mượn connection khác; nested `REQUIRES_NEW` còn có thể cần thêm slot. Khi pool pending tăng mà DB CPU thấp, xem transaction/connection hold time trước khi tăng pool.
+**One worker does not necessarily use only one connection.** `JdbcCursorItemReader` may pin a connection long while writer transactions borrow another; nested `REQUIRES_NEW` needs yet another slot. When pool `pending` rises while DB CPU stays low, audit transaction/connection hold times before enlarging pools.
 
-## 10. Transaction dài, khóa ghi và hot keys
+## 10. Long Transactions, Write Locks, and Hot Keys
 
-Một câu SQL batched có thể ghi nhanh hơn nhưng nhiều writer vẫn tranh nhau cùng dữ liệu đích:
+Batched SQL writes faster, yet multiple writers can still collide on identical target rows:
 
 ~~~mermaid
 flowchart TB
-    P[Partitioner chia input theo thời gian] --> W1[Worker A]
+    P[Partitioner splits input by time] --> W1[Worker A]
     P --> W2[Worker B]
     P --> W3[Worker C]
-    W1 --> U1["UPSERT tổng hợp account 42"]
-    W2 --> U2["UPSERT tổng hợp account 42"]
-    W3 --> U3["UPSERT tổng hợp account 42"]
-    U1 --> H[(Một hot row trong DB)]
+    W1 --> U1["UPSERT aggregate for account 42"]
+    W2 --> U2["UPSERT aggregate for account 42"]
+    W3 --> U3["UPSERT aggregate for account 42"]
+    U1 --> H[(Single hot row in DB)]
     U2 --> H
     U3 --> H
 ~~~
 
-**Partition theo input không đồng nghĩa partition theo write keys.** Mỗi partition có thể đọc một range ID độc lập nhưng cùng cập nhật row tổng hợp khách hàng. PostgreSQL phải phối hợp khóa, làm các transaction chờ nhau; khi đó tăng batch size/concurrency có thể kéo dài lock wait và giảm throughput.
+**Partitioning inputs does not automatically partition write keys.** Each partition may read disjoint ID ranges while updating the same customer summary row. PostgreSQL must serialize lock access, stalling transactions; enlarging batches or concurrency can lengthen lock waits and cut throughput.
 
-### Giảm write contention
+### Reducing Write Contention
 
-- **Partition theo khóa ghi** (tenant, customer, account hoặc bucket) nếu đảm bảo một key chỉ được một worker sở hữu trong job.
-- **Append-only staging/ledger** với unique business key trước, aggregate sau bằng một owner hoặc theo các bucket xác định.
-- **Atomic SQL update** thay vì Java đọc trạng thái cũ rồi ghi đè (tránh lost update).
-- **Thứ tự khóa ổn định** khi mỗi transaction cập nhật nhiều key để giảm deadlock.
-- **Transaction ngắn**; tránh gọi HTTP, tải file, chờ async job trong lúc đang giữ row locks.
-- **Giới hạn concurrency** thay vì tăng worker vô hạn; giảm số connection đợi lock.
+- **Partition by write key** (`tenant`, `customer`, `account`, or bucket) when one key is owned by one worker per job.
+- **Append-only staging/ledger** with unique business keys first, then aggregate later via a single owner or deterministic buckets.
+- **Atomic SQL updates** instead of Java read–modify–write overwrites (avoiding lost updates).
+- **Consistent lock ordering** whenever a transaction updates multiple keys to prevent deadlocks.
+- **Short transactions**: never make HTTP calls, download files, or await async work while holding row locks.
+- **Cap concurrency** instead of scaling workers unboundedly, reducing connections stalled on locks.
 
-Với PostgreSQL, lỗi deadlock thường có SQLSTATE `40P01`, còn serialization failure có thể là `40001`. Cả hai thường cần **rollback và retry toàn đơn vị transaction** với giới hạn; không thể chữa bằng cách gọi lại cùng JDBC statement trong một PostgreSQL transaction đã ở trạng thái aborted.
+In PostgreSQL, deadlocks raise SQLSTATE `40P01` and serialization failures raise `40001`. Both generally require **rolling back and retrying the whole transaction unit** within limits; you cannot recover by re-issuing JDBC statements inside an already aborted PostgreSQL transaction.
 
-### Một UPSERT update “không đổi” vẫn có chi phí
+### Even a "No-Op" UPSERT Update Has Cost
 
 ~~~sql
--- Hạn chế update row khi dữ liệu mới giống hệt:
+-- Skip updating row when new data is identical:
 ON CONFLICT (source_snapshot, source_order_id)
 DO UPDATE SET
     customer_id = EXCLUDED.customer_id,
@@ -650,138 +650,138 @@ WHERE (processed_orders.customer_id, processed_orders.amount_cents)
       (EXCLUDED.customer_id, EXCLUDED.amount_cents);
 ~~~
 
-Đây là **phần nối tiếp của câu INSERT ... ON CONFLICT**, không phải SQL độc lập. Điều kiện `IS DISTINCT FROM` giảm những update không cần thiết. Tuy nhiên, việc đi vào conflict path vẫn có thể cần lock/check uniqueness; nó **không đảm bảo** toàn bộ contention biến mất.
+This is the **trailing clause of `INSERT ... ON CONFLICT`**, not standalone SQL. The `IS DISTINCT FROM` guard avoids unnecessary row rewrites. Even so, hitting the conflict path still exercises uniqueness checks and locking; it **does not guarantee** contention vanishes.
 
-## 11. JDBC batch failure và vấn đề “item nào lỗi?”
+## 11. JDBC Batch Failures and the "Which Item Failed?" Problem
 
-Với một batch 500 parameter sets, chỉ một record vi phạm constraint cũng có thể làm batch call thất bại. JDBC có `BatchUpdateException` và `getUpdateCounts()`, nhưng **không nên giả định** một mảng counts luôn mô tả chính xác từng item đã commit:
+In a batch of 500 parameter sets, a single constraint violation can fail the entire batch call. JDBC provides `BatchUpdateException` and `getUpdateCounts()`, yet **never assume** the counts array cleanly identifies every committed item:
 
-- Driver có thể dừng ngay tại statement lỗi hoặc tiếp tục tùy cơ chế.
-- Mỗi count có thể là số row, `Statement.SUCCESS_NO_INFO (-2)` hoặc `Statement.EXECUTE_FAILED (-3)`.
-- Câu lệnh có thể chạy trong một transaction rồi **rollback toàn bộ** khi writer ném exception.
-- Một số database/driver không xác định rõ transaction đã commit hay chưa khi kết nối mất đúng thời điểm commit.
-- Với skip/retry ở mức item, framework có thể cần phân tách/replay để xác định item gây lỗi; **chi phí rất lớn** nếu batch chứa hàng nghìn item.
+- Depending on driver mode, execution may halt at the first error or continue.
+- Entries may be row counts, `Statement.SUCCESS_NO_INFO (-2)`, or `Statement.EXECUTE_FAILED (-3)`.
+- Statements typically run inside one transaction that **rolls back completely** when the writer throws.
+- Some DBs/drivers leave commit ambiguity if the connection drops right at commit time.
+- Item-level skip/retry forces the framework to split and replay batches to pinpoint the bad item—**very expensive** for batches of thousands of items.
 
-### 11.1. Phân loại lỗi trước khi retry
+### 11.1. Classifying Errors Before Retrying
 
-| Lỗi hoặc tín hiệu | Nguyên nhân thường gặp | Phản ứng gợi ý |
+| Error or signal | Common cause | Suggested response |
 |---|---|---|
-| `23505` PostgreSQL unique violation | Trùng business key hoặc dữ liệu bất hợp lệ | Nếu duplicate hợp lệ: thiết kế idempotent SQL; nếu payload sai: fail/quarantine |
-| `23502` NOT NULL violation | Dữ liệu thiếu trường bắt buộc | Validate trước writer; không retry vô hạn |
-| `23503` foreign-key violation | Thiếu row tham chiếu hoặc thứ tự load sai | Chỉnh dependency/validation; chỉ retry nếu parent sẽ tới sau theo contract |
-| `40P01` deadlock detected | Hai transaction khóa trái thứ tự | Rollback và retry có giới hạn, backoff; sửa lock ordering |
-| `40001` serialization failure | Isolation yêu cầu chạy lại transaction | Retry transaction từ đầu, giữ idempotency |
-| `55P03` lock not available | NOWAIT hoặc lock timeout | Điều tra blockers, retry theo SLA |
-| `57014` query canceled | Statement timeout hoặc cancellation | Xác định timeout/hủy chủ động, tránh retry mù |
-| `08xxx` connection exception | Kết nối DB lỗi | Đối soát khả năng commit trước khi phát lại |
-| Hikari acquisition timeout | Không mượn được connection | Đo pool pending, SQL/transaction hold, giảm concurrency |
+| `23505` PostgreSQL unique violation | Duplicate business key or invalid input | If valid duplicate: use idempotent SQL; if bad payload: fail/quarantine |
+| `23502` NOT NULL violation | Missing required field | Validate before writer; never retry indefinitely |
+| `23503` foreign-key violation | Missing parent row or bad load order | Fix dependency/validation; retry only if parent arrives asynchronously per contract |
+| `40P01` deadlock detected | Two transactions locked out of order | Roll back and run bounded retry with backoff; fix lock ordering |
+| `40001` serialization failure | Isolation requires transaction re-execution | Retry transaction from start while preserving idempotency |
+| `55P03` lock not available | `NOWAIT` or `lock_timeout` | Investigate blockers; retry per SLA |
+| `57014` query canceled | Statement timeout or cancel | Separate intentional timeouts/cancels; avoid blind retries |
+| `08xxx` connection exception | DB connection failure | Reconcile commit status before replaying |
+| Hikari acquisition timeout | Failed to borrow connection | Inspect pool `pending` and SQL/transaction hold times; reduce concurrency |
 
-SQLSTATE là mã của **PostgreSQL**; Spring exception translation có thể bọc trong các loại `DataAccessException` khác nhau. Khi cấu hình `.retry(...)` hoặc `.skip(...)` cho Spring Batch, hãy kiểm tra exception **thực tế của driver + Spring JDBC + transaction manager**. Không coi mọi `DataAccessException` là transient.
+SQLSTATE codes above are **PostgreSQL** codes; Spring exception translation wraps them in various `DataAccessException` subclasses. Before configuring `.retry(...)` or `.skip(...)` in Spring Batch, check the **actual exceptions emitted by your driver + Spring JDBC + transaction manager**. Never treat every `DataAccessException` as transient.
 
-### 11.2. Validate trước writer thay vì “thử rồi skip”
+### 11.2. Validate Before the Writer Instead of "Try and Skip"
 
-Nếu `amount_cents` phải không âm và `customer_id` phải hợp lệ, validate bằng processor/reader hoặc staging constraint sớm. Với lỗi dữ liệu vĩnh viễn, cần chính sách quarantine có audit và số bản ghi bị loại; không để batch cứ retry một payload sai.
+If `amount_cents` must be non-negative and `customer_id` must be valid, validate early in the processor, reader, or staging constraints. For permanent data errors, enforce an audited quarantine policy with explicit counts rather than letting batches endlessly retry malformed payloads.
 
-Nếu lỗi writer xảy ra ở item thứ 417 nhưng batch driver chỉ báo lỗi chung, việc debug có thể khó hơn khi ghi từng item. Cân nhắc một fallback chẩn đoán **chỉ trong luồng lỗi** để cô lập item xấu trên một transaction riêng/nguồn test; đừng luôn ghi per-row trong production vì sẽ đánh mất lợi ích batching. Tập dữ liệu lỗi phải được bảo vệ thông tin nhạy cảm.
+If a batch fails at item 417 and the driver only surfaces a generic batch exception, debugging is harder than single-row writes. Consider a diagnostic fallback **exclusively on the error path** to isolate bad items in an isolated test/quarantine transaction; never write single-row in production by default, as doing so throws away batching gains. Protect sensitive fields in error dumps.
 
-### 11.3. Skip và retry phải bảo toàn tính đúng
+### 11.3. Skips and Retries Must Preserve Correctness
 
-- **Skip** một item là quyết định nghiệp vụ: nếu bỏ qua dữ liệu bắt buộc đối soát, `COMPLETED` có thể vẫn sai.
-- **Retry** deadlock cần rollback đúng transaction, tránh transaction đã bị PostgreSQL đánh dấu aborted.
-- Với chunk đã có side effect bên ngoài DB, cần outbox/idempotency trước khi retry.
-- Không chuyển một lỗi unique-key do **hai worker xử lý trùng cùng input** thành `skip` mà bỏ qua vấn đề partition plan.
-- Trong hệ thống tài chính, một item sai thường nên **fail và điều tra** thay vì cho phép skip đến một ngưỡng lớn.
+- **Skipping** an item is a business decision: skipping mandatory reconciliation data leaves even a `COMPLETED` job wrong.
+- **Retrying** deadlocks must roll back the failed transaction cleanly rather than reusing an aborted PostgreSQL transaction.
+- When a chunk triggers external non-DB side effects, enforce outboxes/idempotency before retrying.
+- Never convert a unique-key error caused by **two workers processing overlapping inputs** into a `skip` while ignoring the broken partition plan.
+- In financial domains, bad items should usually **fail and trigger investigation** rather than silently skipping up to a generous threshold.
 
-## 12. Retry, restart và idempotency xuyên nhiều resource
+## 12. Retries, Restarts, and Idempotency Across Multiple Resources
 
-Sơ đồ lỗi quan trọng:
+Critical failure timeline:
 
 ~~~mermaid
 sequenceDiagram
     participant W as Worker Step
     participant B as Business DB
     participant J as JobRepository
-    participant Q as Broker hoặc manager
-    W->>B: Batch INSERT một chunk
-    B-->>W: Commit thành công
-    Note over W,J: Mất điện/kết nối trước khi toàn bộ metadata được thấy
-    W--xJ: Checkpoint chưa phản ánh đầy đủ
+    participant Q as Broker or manager
+    W->>B: Batch INSERT a chunk
+    B-->>W: Commit succeeds
+    Note over W,J: Power/connection lost before all metadata is persisted
+    W--xJ: Checkpoint does not reflect full commit
     Q->>W: Restart / redelivery
-    W->>B: Item được thử lại
-    B-->>W: Unique key/idempotent conflict
+    W->>B: Items retried
+    B-->>W: Unique key / idempotent conflict
 ~~~
 
-Trong hệ thống đơn giản mà business writer và metadata cùng transaction database, khả năng nguyên tử có thể tốt hơn; nhưng **đừng mặc định** mọi cấu hình Spring Batch có một giao dịch bao trùm business DB, metadata DB và broker. Thực tế nhiều hệ thống có hai datasources và transport khác nhau.
+In simple setups where business writes and metadata share one database transaction, atomicity is tighter—yet **never assume** every Spring Batch configuration wraps business DB, metadata DB, and message broker in one atomic transaction. Real systems frequently span separate datasources and transports.
 
-### Bốn bất biến restart
+### Four Restart Invariants
 
-1. **Input bất biến:** snapshot/cutoff, identifying `JobParameters` và dữ liệu trong partition không dịch chuyển giữa các lần chạy.
-2. **Partition plan ổn định:** cùng tên partition và ranh giới, không tạo lại với `gridSize`/bucket count khác sau khi một số partition đã commit.
-3. **Checkpoint ổn định:** `ItemStream` name/key và thứ tự reader không thay đổi tùy ý; không thay cursor sang paging mà bỏ qua migration state.
-4. **Side effect idempotent:** unique key/upsert/ledger/outbox đảm bảo cùng item thử lại không sinh thêm kết quả ngoài ý muốn.
+1. **Immutable inputs:** snapshot/cutoff, identifying `JobParameters`, and partition data never shift across runs.
+2. **Stable partition plan:** identical partition names and bounds; never regenerate with a different `gridSize` or bucket count after any partition has committed.
+3. **Stable checkpoints:** `ItemStream` names/keys and reader sort order remain unchanged; never switch cursor to paging mid-instance without handling checkpoint compatibility.
+4. **Idempotent side effects:** unique keys, upserts, ledgers, or outboxes guarantee re-running an item produces no unintended duplicate effects.
 
-Nếu dùng `JobRepository` để restart, hãy giữ **cùng identifying `JobParameters`** của `JobInstance` bị lỗi. Thêm `run.id` mới có thể tạo job instance mới, không phải tiếp tục instance cũ.
+When restarting via `JobRepository`, supply the **exact identifying `JobParameters`** of the failed `JobInstance`. Adding a fresh `run.id` creates a brand-new job instance instead of resuming the failed one.
 
-### Idempotent không có nghĩa “bỏ qua mọi duplicate”
+### Idempotent Does Not Mean "Ignore Every Duplicate"
 
-Trong bài toán đơn hàng, cùng `snapshotKey` + `id` đến lại với payload **giống nhau** có thể là retry hợp lệ. Nhưng cùng khóa với `amountCents` khác có thể là **nguồn dữ liệu bị sửa trái contract**. Phải chọn một trong các cách rõ ràng:
+In the order pipeline, receiving the same `snapshotKey` + `id` with an **identical** payload is a valid retry. Receiving the same key with a different `amountCents`, however, indicates **upstream contract mutation**. Choose an explicit rule:
 
-- Immutable snapshot và checksum: duplicate phải cùng payload/checksum.
-- Versioned upsert: chỉ nhận source version mới hơn, có quy tắc giải quyết equal-version conflict.
-- Reject/quarantine: báo lỗi nếu business key trùng nhưng payload khác.
-- Event ledger: một event ID chỉ gây một hiệu ứng, sửa sai dùng event bù trừ mới thay vì ghi đè lịch sử.
+- Immutable snapshot + checksum: duplicates must match payload/checksum.
+- Versioned upsert: accept only newer `source_version`s, with explicit equal-version conflict rules.
+- Reject/quarantine: raise an error when business keys match but payloads differ.
+- Event ledger: each event ID takes effect once; corrections emit compensating events instead of mutating history.
 
-Một statement `ON CONFLICT DO NOTHING` **chỉ giải quyết việc không thêm row trùng**, không chứng minh dữ liệu nguồn đúng. Kiểm thử cần cố tình gửi duplicate **cùng key nhưng khác amount** để xác nhận hệ thống phát hiện hoặc xử lý theo chính sách.
+An `ON CONFLICT DO NOTHING` statement **only prevents inserting duplicate rows**—it does not verify source integrity. Test intentionally with duplicates carrying **the same key but differing amounts** to confirm your system detects or handles them per policy.
 
-## 13. Multi-threaded step, partitioning và remote workers
+## 13. Multi-Threaded Steps, Partitioning, and Remote Workers
 
-Spring Batch có nhiều cơ chế mở rộng; batch INSERT/UPDATE tương tác khác nhau với từng mô hình:
+Spring Batch provides several scaling models, each interacting differently with batch inserts/updates:
 
-| Mô hình | Cách writer được gọi | Điểm cần bảo vệ |
+| Model | How the writer is invoked | What to protect |
 |---|---|---|
-| Step tuần tự | Các chunk chạy lần lượt | Chunk size, SQL index và transaction duration |
-| Multi-threaded step | Nhiều chunk cùng một `StepExecution` | Reader/processor/writer thread safety, checkpoint và pool |
-| Parallel steps | Nhiều `StepExecution` chạy song song | Cross-step write keys, contention và pool budget |
-| Local partitioning | Nhiều worker `StepExecution` trong cùng JVM | Một reader stateful theo partition; writer idempotent |
-| Remote partitioning | Mỗi pod xử lý partition executions | Tổng `replicas × pool max`, message redelivery, version compatibility |
-| Remote chunking | Manager đọc, worker xử lý/ghi chunk | Manager reader bottleneck, payload size, worker idempotency |
-| Remote step (Spring Batch 6.x) | Step logic chạy tại một process khác | Placement không tự làm một step thành nhiều partition |
+| Sequential step | Chunks execute one by one | Chunk size, SQL indexes, and transaction duration |
+| Multi-threaded step | Multiple chunks inside one `StepExecution` | Reader/processor/writer thread safety, checkpoints, and pool size |
+| Parallel steps | Multiple `StepExecution`s running concurrently | Cross-step write keys, lock contention, and pool budget |
+| Local partitioning | Multiple worker `StepExecution`s in one JVM | Per-partition stateful reader; idempotent writer |
+| Remote partitioning | Separate pods run partition executions | Cluster-wide `replicas × pool max`, redelivery, version skew |
+| Remote chunking | Manager reads; workers process/write chunks | Manager reader bottleneck, payload size, worker idempotency |
+| Remote step (Spring Batch 6.x) | Step executes on a remote process | Placement alone does not split a step into partitions |
 
-**Đừng dùng `@StepScope` để giải quyết mọi lỗi concurrency.** Nó tạo bean theo **`StepExecution`**, không theo thread; trong multi-threaded step, nhiều thread có thể chia sẻ cùng một reader target. Với partitioning, mỗi execution có `ExecutionContext` và reader instance riêng, nhưng writer SQL vẫn có thể va chạm các hot rows ở database.
+**Never rely on `@StepScope` to fix all concurrency bugs.** It scopes beans per **`StepExecution`**, not per thread; inside a multi-threaded step, multiple threads share the same reader target. Under partitioning, each execution gets its own `ExecutionContext` and reader instance, yet writer SQL can still collide on hot database rows.
 
-### Partition theo write keys
+### Partitioning by Write Keys
 
-Giả sử 16 partition cùng INSERT vào `processed_orders` với unique key `(snapshotKey,id)`. Nếu các ID partition hoàn toàn không overlap và input cố định, xung đột thường thấp. Nhưng nếu mỗi partition còn update `daily_customer_totals`, một khách hàng xuất hiện ở nhiều range ID có thể tạo hot row.
+Suppose 16 partitions all `INSERT` into `processed_orders` keyed by `(snapshotKey, id)`. With strictly disjoint IDs and immutable inputs, conflicts stay low. Yet if every partition also updates `daily_customer_totals`, any customer spanning multiple ID ranges creates a hot row.
 
-Khi đó có thể dùng:
+A two-stage pattern solves this:
 
 ~~~text
-Giai đoạn A:
-  N worker -> batch INSERT kết quả immutable với unique event/order key
+Stage A:
+  N workers -> batch INSERT immutable results with unique event/order key
 
-Giai đoạn B:
-  chia theo customer_id/bucket -> GROUP BY/aggregate
-  một owner cho mỗi customer key tại thời điểm merge
+Stage B:
+  split by customer_id/bucket -> GROUP BY/aggregate
+  one owner per customer key at merge time
 ~~~
 
-Đánh đổi là thêm một bước và có thể có độ trễ tổng hợp; lợi ích là **tách concurrent ingestion khỏi việc cập nhật aggregate row có khóa nóng**. Benchmark phải đo cả hai giai đoạn, không chỉ thời gian của bước ingest.
+The trade-off is an extra stage and potential aggregation lag; the payoff is **decoupling concurrent ingestion from contended aggregate-row updates**. Benchmark both stages together, not just ingestion speed.
 
-## 14. Observability: không chỉ nhìn writeCount
+## 14. Observability: Look Beyond `writeCount`
 
-Một hệ thống cần số đo từ **worker → Spring Batch → JDBC driver → database → business output**.
+Instrument the full path: **worker → Spring Batch → JDBC driver → database → business output**.
 
-| Tầng | Metric/tín hiệu | Câu hỏi |
+| Layer | Metrics / signals | Question answered |
 |---|---|---|
-| Spring Batch | `readCount`, `filterCount`, `writeCount`, skip/retry, commit/rollback | Có item nào bị filter/skip/rollback? |
-| Writer/JDBC | Số parameter sets/call, batch duration, update count failures | Một lần gọi chứa bao nhiêu item, có lỗi row count? |
-| HikariCP | active, idle, pending, acquire/usage p95 | Worker đợi connection hay giữ connection lâu? |
-| PostgreSQL | SQL latency, wait events, lock/IO, WAL, buffer hit, active sessions | DB nghẽn ở đâu khi tăng batch/concurrency? |
-| JVM/pod | CPU, GC, heap, allocation, throttling | Lô lớn có gây áp lực bộ nhớ/CPU? |
-| Business | Unique target keys, checksum, amount totals, duplicate conflicts | Kết quả thực tế có chính xác? |
+| Spring Batch | `readCount`, `filterCount`, `writeCount`, skips/retries, commits/rollbacks | Were items filtered, skipped, or rolled back? |
+| Writer / JDBC | Parameter sets/call, batch duration, update count errors | How many items per batch; any row-count mismatches? |
+| HikariCP | `active`, `idle`, `pending`, acquire/usage p95 | Are workers waiting on connections or holding them long? |
+| PostgreSQL | SQL latency, wait events, locks/I/O, WAL, buffer hits, active sessions | Where does the DB bottleneck as batch/concurrency scales? |
+| JVM / pod | CPU, GC, heap, allocations, throttling | Are oversized batches straining memory or CPU? |
+| Business | Unique target keys, checksums, amount totals, duplicate conflicts | Is the actual output accurate? |
 
-### Query chẩn đoán PostgreSQL
+### PostgreSQL Diagnostic Queries
 
-Một truy vấn read-only thống kê session/wait event:
+Read-only session and wait-event summary:
 
 ~~~sql
 SELECT state, wait_event_type, wait_event, count(*) AS sessions
@@ -791,9 +791,9 @@ GROUP BY state, wait_event_type, wait_event
 ORDER BY sessions DESC;
 ~~~
 
-Nếu `wait_event_type='Lock'` tăng khi worker tăng, nên xem hot keys/transaction duration, không tăng pool vô hạn. Nếu `IO`/WAL trở thành giới hạn, thay batch size hoặc SQL plan có thể hữu ích hơn tăng replicas.
+If `wait_event_type = 'Lock'` climbs with worker count, inspect hot keys and transaction durations rather than blindly enlarging pools. If `IO`/WAL dominates, adjusting batch size or SQL plans helps more than adding replicas.
 
-Để kiểm tra row đích sau khi load một snapshot:
+Target verification after loading a snapshot:
 
 ~~~sql
 SELECT
@@ -804,151 +804,151 @@ FROM processed_orders
 WHERE source_snapshot = :snapshotKey;
 ~~~
 
-Đây chỉ là **một bước đối soát**. Cần so sánh với count/tổng trên **immutable input snapshot**, và khi có thể so sánh **tập khóa ID**, checksum hoặc audit theo partition. Tổng count và sum vẫn có thể tình cờ khớp trong một dataset trùng và thiếu dữ liệu khác.
+This is **only one reconciliation check**. Compare counts and totals against the **immutable input snapshot**, and wherever feasible verify **full ID key sets**, checksums, or per-partition audits. Raw row counts and sums can still match by coincidence when one item is duplicated and another is missing.
 
-### Metric cardinality và điều tra execution
+### Metric Cardinality and Execution Tracing
 
-`jobExecutionId`, `stepExecutionId`, `partitionName` rất quan trọng trong log/trace, nhưng không nên dùng mỗi execution ID làm nhãn time series có retention dài trên mọi metric. Tập trung metrics theo `jobName`, `stepName`, `poolName` và dùng structured logs/traces để truy đúng execution khi có sự cố.
+`jobExecutionId`, `stepExecutionId`, and `partitionName` are essential in logs and traces, but never attach unbounded execution IDs as long-lived labels on time-series metrics. Aggregate metrics by `jobName`, `stepName`, and `poolName`, and use structured logs/traces to drill down into specific failed executions.
 
-## 15. Runbook: batch insert/update bị chậm hoặc thất bại
+## 15. Runbook: Slow or Failing Batch Inserts/Updates
 
-### Bước 1 — Xác định phạm vi lỗi
+### Step 1 — Isolate the Failure Scope
 
-Ghi job name, `jobExecutionId`, `stepExecutionId`, SQL template, datasource, số worker/partition, chunk size và driver version. Phân biệt lỗi xảy ra tại **reader**, **processor**, **writer batch**, **transaction commit** hay **metadata repository**.
+Record job name, `jobExecutionId`, `stepExecutionId`, SQL template, datasource, worker/partition counts, chunk size, and driver version. Pinpoint whether the issue occurs in the **reader**, **processor**, **writer batch**, **transaction commit**, or **metadata repository**.
 
-### Bước 2 — Kiểm tra tính đúng trước khi retry
+### Step 2 — Verify Data Integrity Before Retrying
 
-Từ unique business key, xác định item/partition nào đã ghi thành công, output có bị trùng hoặc thiếu không. Khi connection mất trong commit, **không coi exception là bằng chứng chắc chắn transaction chưa commit**.
+Using unique business keys, determine which items or partitions committed successfully and check for duplicates or omissions. If a connection drops during commit, **never treat the exception as proof that the transaction rolled back**.
 
-### Bước 3 — Phân loại nguyên nhân kỹ thuật
+### Step 3 — Classify the Technical Cause
 
-- Unique conflict `23505`: duplicate retry hợp lệ hay dữ liệu sai?
-- NOT NULL/FK violation: validation hoặc thứ tự nạp dữ liệu có sai?
-- `40P01`/`40001`: lock ordering, isolation hoặc hot rows?
-- Pool acquisition timeout: pending cao do nhiều cursor/transaction hay DB bị chậm?
-- Statement timeout: query/IO/lock đang kéo dài, batch quá lớn?
-- Metadata lỗi: business DB đã commit nhưng checkpoint có theo kịp không?
+- Unique violation `23505`: valid duplicate retry or corrupt input?
+- `NOT NULL` / FK violation: broken validation or wrong load order?
+- `40P01` / `40001`: lock-order inversion, isolation conflicts, or hot rows?
+- Pool acquisition timeout: high `pending` from held cursors/transactions or slow DB?
+- Statement timeout: query/I/O/lock stall or oversized batch?
+- Metadata errors: did business writes commit while checkpoints fell behind?
 
-### Bước 4 — Kiểm soát tải
+### Step 4 — Shed Load
 
-Khi DB quá tải, **giảm concurrency**, tạm dừng producer hoặc áp backpressure. Đừng tăng số worker cùng retry ngay; các transaction có thể tiếp tục xếp hàng trên cùng hot key và làm pool cạn.
+When the DB saturates, **lower concurrency**, pause producers, or enforce backpressure. Never add workers and trigger immediate retries simultaneously; queued transactions simply pile up behind the same hot keys and exhaust pools.
 
-### Bước 5 — Sửa theo bottleneck
+### Step 5 — Remediate Based on the Bottleneck
 
-- Batch size quá nhỏ: tăng thử 50 → 200 → 500 và đo giảm round-trip.
-- Batch quá lớn: giảm chunk/batch để rút ngắn transaction và rollback cost.
-- Không dùng prepared statements: chuyển sang JDBC batching/`JdbcBatchItemWriter` phù hợp.
-- Upsert hot row: phân write ownership, append-only staging rồi aggregate.
-- DB I/O/WAL bão hòa: tối ưu SQL/index, batching, scheduling và tài nguyên DB.
-- Pool pending: đo cursor/transaction hold time trước khi tăng pool.
-- Poison record: validate, quarantine hoặc fail theo contract, không retry vô hạn.
+- Batch too small: test 50 → 200 → 500 and measure round-trip reduction.
+- Batch too large: shrink chunks/batches to shorten transactions and cut rollback scope.
+- Missing prepared statements: switch to proper JDBC batching / `JdbcBatchItemWriter`.
+- Hot-row upserts: partition write ownership or use append-only staging + aggregation.
+- DB I/O / WAL saturation: optimize SQL/indexes, batching, scheduling, and DB capacity.
+- Pool `pending`: measure cursor/transaction hold times before enlarging the pool.
+- Poison records: validate, quarantine, or fail per contract—never retry forever.
 
-### Bước 6 — Restart đúng metadata
+### Step 6 — Restart via Official Metadata
 
-Dùng Spring Batch lifecycle/`JobOperator` theo phiên bản, không sửa `BATCH_STEP_EXECUTION.STATUS` bằng SQL để “ép” job hoàn tất. Giữ identifying parameters, snapshot và partition plan ổn định; xác minh worker cũ đã dừng trước khi dispatch lại cùng execution.
+Use Spring Batch's lifecycle / `JobOperator` per your version; never edit `BATCH_STEP_EXECUTION.STATUS` via SQL to "force" completion. Keep identifying parameters, snapshots, and partition plans fixed; confirm old workers have exited before re-dispatching the same execution.
 
-### Bước 7 — Đối soát kết quả
+### Step 7 — Reconcile Outputs
 
-So sánh **tập khóa ID**, tổng tiền hoặc checksum theo business contract, số unique conflicts và trạng thái downstream. Một job `COMPLETED` nhưng có những item bị `DO NOTHING` vì cùng ID khác payload cần được kiểm tra riêng.
+Compare **ID key sets**, monetary totals or checksums per business contract, unique conflict counts, and downstream state. A job marked `COMPLETED` that skipped rows via `DO NOTHING` due to matching IDs with differing payloads warrants explicit audit.
 
-### Bước 8 — Ghi benchmark và giới hạn production
+### Step 8 — Document Benchmarks and Production Guardrails
 
-Lưu chunk size, driver version, pool max, số worker, DB stats và throughput thực trước/sau thay đổi. Bổ sung cảnh báo retry/lock/pool pending và quy tắc không autoscale vượt ngân sách connection của cụm.
+Record chunk size, driver version, pool max, worker count, DB metrics, and actual throughput before and after changes. Add alerts on retries, locks, and pool `pending`, and cap autoscaling within the cluster's connection budget.
 
-## 16. Ma trận kiểm thử trước production
+## 16. Pre-Production Test Matrix
 
-| Test | Input/sự cố | Điều kiện đạt |
+| Test | Input / fault | Pass criteria |
 |---|---|---|
-| Happy path INSERT | 500 item hợp lệ, key duy nhất | Ghi đúng 500 row, checksum/tập key khớp |
-| Chunk cuối ngắn | 1.203 item, `chunk(500)` | Xử lý 500+500+203, không bỏ sót |
-| Duplicate replay hợp lệ | Một `snapshotKey`+ID lặp cùng payload | Không có row trùng, status/restart hợp lệ |
-| Duplicate khác payload | Cùng key nhưng amount khác | Phát hiện/quarantine hoặc xử lý theo version contract, không bỏ im lặng |
-| Optimistic update success | Version đúng | Update một row và tăng version |
-| Optimistic update conflict | Version đã bị worker khác tăng | 0-row update được phân loại đúng, không coi là thành công |
-| Multi-row UPSERT duplicate | Hai source rows cùng conflict key trong một statement | Dữ liệu được dedupe trước hoặc lỗi được xử lý rõ |
-| Một item sai constraint | Batch có một row NOT NULL/FK sai | Transaction/skip/fail policy đúng, không mất item hợp lệ |
-| JDBC batch failure | Driver báo `BatchUpdateException` | Không giả định counts là committed rows; đối soát và rollback |
-| Worker crash giữa chunk | Kill worker trước commit | Chunk rollback hoặc recovery đúng, writer idempotent |
-| Crash sau business commit | Mất kết nối trước checkpoint/ACK | Restart không tạo side effect trùng |
-| Lock contention | Nhiều worker update một hot key | Đo lock wait, bounded retry và concurrency |
-| Pool exhaustion | Active executions vượt pool budget | Có backpressure/timeout theo policy, không sai dữ liệu |
-| PgJDBC rewrite option | So sánh cùng input có/tắt rewrite | Đo SQL behavior và throughput; không khẳng định rewrite luôn xảy ra |
-| Set-based SQL | `INSERT ... SELECT` theo các range | Range không overlap, đúng row counts và restart |
-| Benchmark | Chunk 50/200/500/1000, worker 1/4/8 | So sánh throughput, p95, WAL/lock và output correctness |
+| Happy-path `INSERT` | 500 valid items, unique keys | Exact 500 rows written; checksums/keys match |
+| Short trailing chunk | 1,203 items, `chunk(500)` | Processes 500 + 500 + 203 with zero omissions |
+| Valid duplicate replay | Repeated `snapshotKey` + ID, identical payload | Zero duplicate rows; clean status/restart |
+| Duplicate with altered payload | Same key, differing amount | Flagged/quarantined or handled per version contract, never silently dropped |
+| Optimistic update success | Matching version | Updates one row and increments version |
+| Optimistic update conflict | Version already incremented by another worker | 0-row update detected properly, not treated as success |
+| Multi-row UPSERT duplicate | Two source rows share conflict key in one statement | Inputs deduplicated beforehand or error handled explicitly |
+| Single constraint violation | Batch contains one bad `NOT NULL`/FK row | Transaction/skip/fail policy behaves properly; valid items preserved |
+| JDBC batch failure | Driver throws `BatchUpdateException` | Never assumes counts equal committed rows; rolls back and reconciles |
+| Crash mid-chunk | Kill worker before commit | Clean rollback/recovery with idempotent writes |
+| Crash post-commit | Drop connection before checkpoint/ACK | Restart causes zero duplicate side effects |
+| Lock contention | Multiple workers update one hot key | Lock waits measured; bounded retries and concurrency hold |
+| Pool exhaustion | Active executions exceed pool budget | Policy-driven backpressure/timeouts, zero data corruption |
+| `pgjdbc` rewrite toggle | Identical input with rewrite on vs. off | SQL behavior and throughput measured without assuming rewrite always fires |
+| Set-based SQL | `INSERT ... SELECT` across ranges | Non-overlapping ranges, exact counts, safe restarts |
+| Benchmark | Chunks 50/200/500/1000, workers 1/4/8 | Compares throughput, p95, WAL/locks, and output accuracy |
 
-### Một test đối soát bằng tập khóa
+### Key-Set Reconciliation Test
 
-Với input ID từ 1 đến 1.000, có thể lấy hai tập:
+For input IDs 1 through 1,000, compare two sets:
 
 ~~~text
-expected = các (snapshotKey, id) hợp lệ trong immutable snapshot
-actual   = các (source_snapshot, source_order_id) trong output
+expected = valid (snapshotKey, id) pairs in immutable snapshot
+actual   = (source_snapshot, source_order_id) pairs in output
 
 assert expected == actual
-assert mỗi khóa trong output xuất hiện đúng một lần
-assert amount/related fields phù hợp với business rule
+assert each key in output appears exactly once
+assert amount/related fields satisfy business rules
 ~~~
 
-Đây là **pseudocode**. Nếu hệ thống cố tình filter item, tập expected phải tính sau những quy tắc lọc đã được công nhận; nếu có late events hoặc nhiều snapshot versions, chúng phải là input riêng có dấu vết.
+This is **pseudocode**. If the pipeline intentionally filters items, compute `expected` after applying approved filter rules; if late events or multiple snapshot versions exist, track them as separate auditable inputs.
 
-## 17. Checklist vận hành và thiết kế
+## 17. Design and Operations Checklist
 
-- [ ] Phân biệt `chunk size`, số tham số trong JDBC batch và số statement DB thực thi.
-- [ ] Có unique business key/idempotency key phù hợp với retry/restart.
-- [ ] Không coi `writeCount` là số row mới inserted khi dùng `ON CONFLICT DO NOTHING`.
-- [ ] Đã chọn rõ INSERT, UPDATE, UPSERT hay set-based SQL theo ngữ nghĩa nghiệp vụ.
-- [ ] `JdbcBatchItemWriter` dùng prepared/named parameters, không nối chuỗi input vào SQL.
-- [ ] `assertUpdates` phù hợp: false cho 0-row outcome hợp lệ, true khi update bắt buộc tác động row.
-- [ ] Optimistic locking phân biệt replay và conflict thực, không che 0-row update.
-- [ ] Đã kiểm tra duplicate key với payload khác, không bỏ qua dữ liệu sai.
-- [ ] Input snapshot/cutoff, partition plan và ItemStream checkpoint ổn định qua restart.
-- [ ] Reader stateful có scope/lifecycle đúng; multi-threaded step không chia cursor không an toàn.
-- [ ] Chunk/batch size đã benchmark với dữ liệu thật, không chọn chỉ vì một con số phổ biến.
-- [ ] Đã đo Hikari active/pending/acquire, SQL latency, WAL/IO và lock wait.
-- [ ] Số worker/concurrency nằm trong ngân sách connection của business và metadata DB.
-- [ ] pgjdbc rewrite/COPY/multi-row SQL chỉ bật khi kiểm thử đúng driver và SQL shape.
-- [ ] Retry lỗi transient có giới hạn và backoff, lỗi dữ liệu vĩnh viễn không retry vô hạn.
-- [ ] Các side effect ngoài DB có outbox/dedupe hoặc bảo vệ idempotency phù hợp.
-- [ ] Đã thử crash trước/sau commit, duplicate redelivery, version conflict và đối soát output.
+- [ ] Distinguished `chunk size`, JDBC batch parameter-set count, and actual DB statements executed.
+- [ ] Unique business keys / idempotency keys align with retry and restart semantics.
+- [ ] Never treat `writeCount` as newly inserted row count when using `ON CONFLICT DO NOTHING`.
+- [ ] Explicitly chose `INSERT`, `UPDATE`, `UPSERT`, or set-based SQL according to business semantics.
+- [ ] `JdbcBatchItemWriter` uses prepared/named parameters without string concatenation.
+- [ ] `assertUpdates` matches semantics: `false` for valid 0-row duplicates, `true` when updates must touch rows.
+- [ ] Optimistic locking separates replays from real conflicts without masking 0-row updates.
+- [ ] Duplicate keys with altered payloads are detected rather than silently ignored.
+- [ ] Input snapshots/cutoffs, partition plans, and `ItemStream` checkpoints remain stable across restarts.
+- [ ] Stateful readers have proper scope/lifecycle; multi-threaded steps never share unsafe cursors.
+- [ ] Chunk and batch sizes are benchmarked on realistic data rather than chosen from folklore.
+- [ ] Measured Hikari active/pending/acquire, SQL latency, WAL/I/O, and lock waits.
+- [ ] Worker concurrency stays within connection budgets of both business and metadata DBs.
+- [ ] `pgjdbc` rewrite, `COPY`, and multi-row SQL enabled only after testing driver and SQL shape.
+- [ ] Transient retries are bounded with backoff; permanent data errors never loop indefinitely.
+- [ ] External non-DB side effects are protected by outboxes, deduplication, or idempotency keys.
+- [ ] Tested pre/post-commit crashes, duplicate redeliveries, version conflicts, and output reconciliation.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài tập 1 — Chunk khác JDBC batch
+### Exercise 1 — Chunk vs. JDBC Batch
 
-Với 1.203 item, `chunk(500)`, processor loại 13 item trong chunk đầu và 6 item trong chunk cuối, hãy tính số item writer nhận ở mỗi lượt và giải thích vì sao `writeCount` không nhất thiết bằng số row mới khi SQL có `DO NOTHING`.
+Given 1,203 items and `chunk(500)` where the processor filters 13 items in the first chunk and 6 in the final chunk, calculate how many items the writer receives per call and explain why `writeCount` need not equal newly inserted rows when using `DO NOTHING`.
 
-### Bài tập 2 — Tạo JdbcBatchItemWriter INSERT
+### Exercise 2 — Building an INSERT `JdbcBatchItemWriter`
 
-Viết writer nhận `OrderRow` và insert vào `processed_orders`. Thử `assertUpdates(true)` rồi phát lại một duplicate hợp lệ với `ON CONFLICT DO NOTHING`; ghi nhận hành vi, giải thích lúc nào dùng `assertUpdates(false)` và cách kiểm tra duplicate khác payload.
+Write a writer consuming `OrderRow` and inserting into `processed_orders`. Test `assertUpdates(true)` and replay a valid duplicate with `ON CONFLICT DO NOTHING`; observe the failure, explain when `assertUpdates(false)` is appropriate, and design a check for duplicates carrying altered payloads.
 
-### Bài tập 3 — UPDATE theo version
+### Exercise 3 — Versioned `UPDATE`
 
-Thêm cột `version` và viết writer update với `WHERE version = :expectedVersion`. Chạy hai worker cùng đọc version 4. Xác minh chỉ một update thành công; worker còn lại phải phân loại 0-row update và quyết định retry/reconcile theo business rule, không ghi đè dữ liệu.
+Add a `version` column and implement an update writer with `WHERE version = :expectedVersion`. Have two workers read version 4 simultaneously. Verify only one succeeds; ensure the other classifies the 0-row update and retries or reconciles per business rules without overwriting data.
 
-### Bài tập 4 — Benchmark pgjdbc
+### Exercise 4 — `pgjdbc` Benchmarking
 
-Trên cùng snapshot và driver, so sánh JDBC batch INSERT khi tắt/bật `reWriteBatchedInserts` với các SQL shape khác nhau (plain insert, insert with conflict handling). Quan sát driver/server logs/query metrics xem rewrite có thực sự xảy ra và có thay đổi throughput hay không.
+On the same snapshot and driver, compare JDBC batch `INSERT` with `reWriteBatchedInserts` disabled vs. enabled across different SQL shapes (plain insert, insert with conflict handling). Inspect driver/server logs and query metrics to verify whether rewriting triggered and how throughput changed.
 
-### Bài tập 5 — JDBC batch so với INSERT SELECT
+### Exercise 5 — JDBC Batch vs. `INSERT ... SELECT`
 
-Với một phép biến đổi chỉ đổi tên cột và tính thêm một số đơn giản, so sánh Spring Batch `JdbcBatchItemWriter` với `INSERT ... SELECT` theo range. Đo wall-clock, DB CPU/IO/WAL, transaction duration, output keys và khả năng restart mỗi range.
+For a transformation involving simple column renaming and arithmetic, compare Spring Batch `JdbcBatchItemWriter` against range-based `INSERT ... SELECT`. Measure wall-clock time, DB CPU/I/O/WAL, transaction duration, output keys, and per-range restartability.
 
-### Bài tập 6 — Tìm batch size hợp lý
+### Exercise 6 — Finding the Right Batch Size
 
-Chạy các mức `chunk(50)`, `chunk(200)`, `chunk(500)` và `chunk(1000)` với worker 1, 4, 8 trên cùng snapshot. Thu throughput, p95 query/commit time, lock wait, Hikari pending, rollbacks và memory. Giải thích khi nào tăng chunk hoặc worker bắt đầu làm hệ thống chậm đi.
+Run `chunk(50)`, `chunk(200)`, `chunk(500)`, and `chunk(1000)` across 1, 4, and 8 workers on the same snapshot. Capture throughput, p95 query/commit latency, lock waits, Hikari `pending`, rollbacks, and heap usage. Explain where raising chunk size or worker count starts degrading performance.
 
-### Bài tập 7 — Fault injection sau commit
+### Exercise 7 — Post-Commit Fault Injection
 
-Cho worker commit một batch thành công rồi mất kết nối trước khi manager nhìn thấy checkpoint. Restart cùng `JobInstance` và xác minh unique business keys/output đúng. Thử lại với writer không idempotent để chỉ ra lỗi data duplication, sau đó bổ sung guard phù hợp.
+Allow a worker to commit a batch successfully, then sever connectivity before the manager records the checkpoint. Restart the same `JobInstance` and verify unique business keys and outputs remain exact. Repeat with a non-idempotent writer to demonstrate duplication, then add proper guards.
 
-### Bài tập 8 — Runbook dữ liệu sai
+### Exercise 8 — Bad-Data Runbook
 
-Một job báo `COMPLETED` và `writeCount=1.000.000` nhưng output chỉ có 998.700 row vì nhiều `ON CONFLICT DO NOTHING`. Thiết kế cách phân biệt duplicate hợp lệ, source reuse ID, processing overlap và thiếu bản ghi; nêu số liệu/audit cần có trước khi cho job downstream sử dụng output.
+A job finishes `COMPLETED` with `writeCount=1,000,000`, yet the output holds only 998,700 rows due to `ON CONFLICT DO NOTHING`. Design a diagnostic procedure distinguishing valid duplicates, source ID reuse, overlapping partitions, and dropped rows; list the metrics/audits required before releasing output to downstream jobs.
 
-**Câu hỏi tự kiểm tra:** Vì sao `chunk(500)` không đồng nghĩa 500 connection? `JdbcBatchItemWriter` có bắt buộc driver gửi một SQL duy nhất không? Khi nào `assertUpdates(false)` hợp lý và khi nào nguy hiểm? Tại sao UPSERT cộng thêm delta có thể không idempotent? Vì sao `writeCount` khác số row inserted? Khi nào `INSERT ... SELECT` thích hợp hơn ItemWriter Java? Tại sao một batch quá lớn có thể làm rollback/lock/pool pressure tệ hơn? Làm thế nào chứng minh dữ liệu chính xác sau crash giữa commit và checkpoint?
+**Self-check:** Why doesn't `chunk(500)` imply 500 connections? Does `JdbcBatchItemWriter` force the driver to send one single SQL statement? When is `assertUpdates(false)` valid, and when is it dangerous? Why is an additive UPSERT not automatically idempotent? Why can `writeCount` differ from inserted rows? When does `INSERT ... SELECT` beat a Java `ItemWriter`? Why can oversized batches worsen rollback, lock, and pool pressure? How do you prove data correctness after a crash between commit and checkpoint?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Batch insert và batch update** giúp Spring Batch giảm overhead khi ghi dữ liệu lớn, nhưng kỹ thuật này phải được hiểu ở **ba tầng riêng**: Spring Batch chunk điều phối transaction/checkpoint, JDBC batch gom parameter sets và SQL set-based tận dụng xử lý tập của database. `JdbcBatchItemWriter` kết nối thuận tiện với chunk-oriented steps; PostgreSQL UPSERT, pgjdbc rewrite và `INSERT ... SELECT` là những lựa chọn cần đo theo SQL shape, driver và workload thực.
+**Batch inserts and batch updates** cut overhead when Spring Batch writes large datasets, yet they must be understood across **three distinct layers**: Spring Batch chunks governing transactions and checkpoints, JDBC batching grouping parameter sets, and set-based SQL leveraging database set operations. `JdbcBatchItemWriter` integrates cleanly with chunk-oriented steps; PostgreSQL UPSERTs, `pgjdbc` batch rewriting, and `INSERT ... SELECT` are tools to evaluate against your SQL shape, driver, and real workload.
 
-Hiệu năng không được đánh đổi bằng dữ liệu sai. Cần thiết kế **unique business key, lựa chọn `assertUpdates` đúng nghĩa, optimistic update có kiểm tra conflict, reader/checkpoint ổn định, retry/rollback đúng transaction, side effect idempotent và đối soát tập khóa nghiệp vụ**. Chỉ tăng batch size hoặc số worker khi throughput, lock/I/O, connection pool và khả năng restart đã được kiểm chứng bằng phép đo trên dữ liệu đại diện.
+Performance must never come at the expense of corrupt data. Pair throughput tuning with **unique business keys, deliberate `assertUpdates` settings, conflict-aware optimistic updates, stable readers/checkpoints, transaction-boundary retries/rollbacks, idempotent external side effects, and business-key reconciliation**. Increase batch size or worker count only after measuring throughput, lock/I/O behavior, pool pressure, and restart correctness on representative data.

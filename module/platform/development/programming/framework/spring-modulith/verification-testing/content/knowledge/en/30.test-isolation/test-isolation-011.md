@@ -1,10 +1,10 @@
-# Xóa dữ liệu sau test thất bại trong Spring Modulith
+# Deleting Data After Failed Tests in Spring Modulith
 
-## 1. Câu hỏi chính: assertion FAIL rồi ai dọn dữ liệu đã commit?
+## 1. Main Question: After an Assertion FAILS, Who Cleans Up Committed Data?
 
-Một test `@ApplicationModuleTest` tạo order `O-1`, phát `PaymentCaptured(E-1)` rồi chờ trạng thái `PAID`. Listener gặp lỗi, `Scenario` hết thời gian chờ và test FAIL. Database vẫn có order do fixture đã commit; Event Publication Registry có thể còn publication chưa hoàn tất, còn executor thì vẫn đang chạy listener hoặc retry.
+An `@ApplicationModuleTest` creates order `O-1`, emits `PaymentCaptured(E-1)`, and waits for `PAID`. The listener hits an error, `Scenario` times out, and the test FAILS. The database still holds the order committed by the fixture; the Event Publication Registry may hold an incomplete publication; and the executor may still be running the listener or retries.
 
-Nếu phần xóa dữ liệu được đặt **sau assertion**:
+If data deletion sits **after the assertion**:
 
 ```java
 UUID orderId = fixture.createAndCommit();
@@ -15,32 +15,32 @@ scenario.publish(event)
         .andVerify(value ->
                 assertThat(value).contains(OrderStatus.PAID));
 
-// Không chắc dòng này được chạy khi assertion/timeout ném lỗi.
+// Not guaranteed to execute when assertion/timeout throws.
 fixture.delete(orderId);
 ```
 
-thì một exception sẽ bỏ qua câu lệnh cleanup. Lần chạy tiếp theo có thể gặp dữ liệu cũ, còn một test khác có thể pass sai vì đọc trạng thái mà test thất bại để lại.
+then an exception skips the cleanup call. The next run can run into stale data, and another test might pass falsely by reading the state left behind by the failed test.
 
-**Bài học này tập trung trực tiếp vào cách đảm bảo cleanup được *thử thực hiện* khi test thất bại, nhưng không xóa dữ liệu sai thời điểm khi worker bất đồng bộ chưa dừng.** Hai yêu cầu phải cùng đúng:
+**This lesson focuses directly on ensuring cleanup is *attempted* when a test fails, without deleting data at the wrong time while asynchronous workers have not yet stopped.** Two requirements must hold together:
 
-1. **Failure-safe invocation:** teardown vẫn được kích hoạt khi test method ném exception, assertion fail, timeout hoặc setup đã tạo một phần dữ liệu.
-2. **Safe effect:** cleanup chỉ thao tác đúng dữ liệu/tài nguyên do test sở hữu và theo transaction/lifecycle phù hợp, không phá test khác hay làm sai Event Publication Registry.
+1. **Failure-safe invocation:** teardown still runs when the test method throws an exception, fails an assertion, times out, or setup created partial data.
+2. **Safe effect:** cleanup touches only data/resources owned by the test and follows appropriate transaction/lifecycle semantics, without breaking other tests or corrupting the Event Publication Registry.
 
-Đây là chủ đề *Test isolation* trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần nhấn mạnh kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, `@ApplicationModuleTest`, kiểm thử event, database/tích hợp và CI quality gate chống phụ thuộc sai/hồi quy. Vì thế, cleanup cũng phải giữ ownership của module: không dùng một bài test consumer để xóa bừa bảng nội bộ của module khác.
+This is a *Test isolation* topic in the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit emphasizes verifying architectural boundaries with `ApplicationModules`, `@ApplicationModuleTest`, event testing, database/integration testing, and CI quality gates against invalid dependencies and regressions. Accordingly, cleanup must also respect module ownership: never use a consumer test to arbitrarily delete another module's internal tables.
 
-**Tiêu chí đạt:** mô phỏng một assertion thất bại, xác minh cleanup được gọi, dữ liệu được loại bỏ an toàn sau khi worker đã quiescent, và bài tiếp theo không thấy dữ liệu thất bại còn sót.
+**Completion criteria:** simulate a failing assertion, confirm cleanup is invoked, remove data safely after workers reach quiescence, and ensure subsequent tests see no leftover failure data.
 
-## 2. Ba kết quả phải đo riêng: cleanup gọi, cleanup hoàn tất, dữ liệu sạch
+## 2. Three Outcomes to Measure Separately: Cleanup Invoked, Cleanup Completed, Data Clean
 
-Trong test có ngoại lệ, “đã vào `@AfterEach`” chưa phải “database sạch”.
+In tests with exceptions, "entered `@AfterEach`" is not yet "database is clean."
 
-| Cấp độ | Bằng chứng | Điều vẫn có thể sai |
+| Level | Evidence | What Can Still Go Wrong |
 | --- | --- | --- |
-| **Cleanup invoked** | Callback `@AfterEach` hoặc `finally` chạy. | Xóa sai ID, rollback thao tác xóa, gặp FK error. |
-| **Cleanup completed** | Thao tác xóa/close commit hoặc trả kết quả thành công. | Worker còn sống có thể ghi lại dữ liệu ngay sau cleanup. |
-| **Isolation restored** | Không còn side effect thuộc scenario và không còn producer/consumer có thể ghi lại vào resource đó. | Một external broker/registry khác vẫn còn state. |
+| **Cleanup invoked** | `@AfterEach` or `finally` callback executes. | Wrong ID deleted, delete rolled back, FK error hit. |
+| **Cleanup completed** | Delete/close commits or returns success. | A live worker can write data back right after cleanup. |
+| **Isolation restored** | No scenario side effects remain and no producer/consumer can still write to that resource. | An external broker/registry still holds stale state. |
 
-Ví dụ với listener async:
+Example with an async listener:
 
 ```mermaid
 sequenceDiagram
@@ -53,20 +53,20 @@ sequenceDiagram
     T->>F: Commit order O1
     T->>W: Publish E1
     T->>T: Await PAID -> timeout
-    T->>C: @AfterEach bắt đầu
-    W->>R: Retry / publication còn pending
+    T->>C: @AfterEach starts
+    W->>R: Retry / publication still pending
     C->>F: DELETE order O1
-    W->>F: UPDATE order O1 (trễ)
-    F-->>W: Row không tồn tại / foreign-key error
+    W->>F: UPDATE order O1 (late)
+    F-->>W: Row missing / foreign-key error
 ```
 
-**Xóa đúng ID nhưng quá sớm vẫn là cleanup sai.** Khi timeout, phải có chính sách xử lý worker chưa hoàn tất (chờ hữu hạn, ngừng stimulus/retry trong phạm vi test, cách ly DB/container, hoặc báo lỗi và giữ resource phục vụ chẩn đoán). Không đơn giản chạy `deleteAll()` trong mọi `@AfterEach`.
+**Deleting the right ID too early is still faulty cleanup.** On timeout, there must be a policy for unfinished workers (bounded wait, halting test-scoped stimuli/retries, isolating the DB/container, or failing and preserving resources for diagnosis). Never blindly run `deleteAll()` in every `@AfterEach`.
 
-## 3. Chọn callback phù hợp khi test FAIL
+## 3. Choosing the Right Callback When a Test FAILS
 
-### 3.1. `@AfterEach` cho dữ liệu do mỗi test method sở hữu
+### 3.1. `@AfterEach` for Data Owned by Each Test Method
 
-JUnit Jupiter chạy `@AfterEach` trong đường teardown của test method, kể cả khi phần thân test ném assertion error/exception thông thường. Dùng callback này cho tài nguyên sống suốt method.
+JUnit Jupiter runs `@AfterEach` during test-method teardown even when the test body throws normal assertion errors/exceptions. Use this callback for resources living for the duration of the method.
 
 ```java
 import java.util.LinkedHashSet;
@@ -77,26 +77,26 @@ import org.junit.jupiter.api.AfterEach;
 
 class PaymentScenarioTests {
 
-    // Mặc định JUnit PER_METHOD: instance fields không dùng chung giữa methods.
+    // Default JUnit PER_METHOD: instance fields are not shared across methods.
     private final Set<UUID> ownedOrderIds = new LinkedHashSet<>();
 
     @AfterEach
     void cleanupOwnedData() {
         for (UUID orderId : ownedOrderIds) {
-            // Xóa theo ID đúng scope, bằng một cleanup adapter hợp lệ.
-            // Không gọi global deleteAll().
+            // Delete by ID within the right scope via a valid cleanup adapter.
+            // Never call global deleteAll().
         }
     }
 }
 ```
 
-Đây là **khung phương pháp**, chưa phải bài test chạy độc lập. Chỉ lưu `ownedOrderIds` trong instance có lifecycle theo method; nếu chọn `@TestInstance(PER_CLASS)`, tập có thể tồn tại xuyên methods và cần thay đổi thiết kế owner/reset.
+This is a **methodological skeleton**, not a standalone runnable test. Keep `ownedOrderIds` only on a method-scoped instance; if using `@TestInstance(PER_CLASS)`, the set persists across methods and requires updating ownership/reset design.
 
-**Giới hạn:** JUnit không thể bảo đảm callback chạy nếu JVM bị kill, process crash/halt, máy CI mất điện hoặc môi trường chết đột ngột. Với dữ liệu bền vững, vẫn cần resource/namespace test riêng và janitor vận hành có TTL/ownership rõ ràng để xử lý run bị đứt.
+**Limitation:** JUnit cannot guarantee callbacks run if the JVM is killed, the process crashes/halts, the CI machine loses power, or the environment dies abruptly. For durable storage, you still need isolated test resources/namespaces and operational janitors with clear TTL/ownership to handle aborted runs.
 
-### 3.2. `try/finally` khi cleanup phải nằm sát stimulus
+### 3.2. `try/finally` When Cleanup Must Sit Right Next to the Stimulus
 
-Nếu resource được tạo trong một đoạn code ngắn, dùng `try/finally` để bảo đảm code cleanup được gọi khi assertion ném lỗi:
+If a resource is created inside a short block, use `try/finally` so cleanup runs when an assertion throws:
 
 ```java
 UUID orderId = fixture.createAndCommit();
@@ -108,68 +108,68 @@ try {
 }
 ```
 
-Đoạn này tốt cho một thao tác đồng bộ, tài nguyên chỉ thuộc test và **không có worker còn ghi**. Với event async, `finally` cần gọi một coordinator kiểm soát quiescence trước khi xóa, không tự xóa ngay sau timeout.
+This works well for synchronous operations where the resource belongs solely to the test and **no workers are still writing**. For async events, `finally` must invoke a coordinator that enforces quiescence before deleting, rather than deleting immediately upon timeout.
 
-### 3.3. `try-with-resources` cho listener/consumer/fixture handle
+### 3.3. `try-with-resources` for Listener/Consumer/Fixture Handles
 
-Khi resource có `AutoCloseable`:
+When the resource implements `AutoCloseable`:
 
 ```java
 try (var observer = testBroker.openObserverFor(eventId)) {
     publishAndVerify();
-} // close() chạy khi thân try ném exception.
+} // close() runs even if the try body throws an exception.
 ```
 
-`testBroker` là test-support do dự án định nghĩa. `close()` cần thực hiện những hành động phù hợp như unsubscribe/stop observer, nhưng **không mặc định** xóa toàn bộ topic/queue của broker dùng chung.
+`testBroker` is project-defined test support. `close()` should perform appropriate actions like unsubscribing/stopping the observer, without **by default** deleting an entire shared broker topic/queue.
 
-### 3.4. Callback nào không phải lựa chọn thích hợp?
+### 3.4. Which Callbacks Are Not the Right Choice?
 
-| Cơ chế | Phù hợp | Cần tránh hiểu nhầm |
+| Mechanism | Fits | Misconception to Avoid |
 | --- | --- | --- |
-| `@AfterEach` | Cleanup per-test kể cả assertion failure | Không bảo đảm quiescence hoặc commit DB. |
-| `@AfterAll` | Release resource do cả test class sở hữu | Không tự tách dữ liệu từng method; method FAIL vẫn có thể để lại state tới method sau. |
-| `try/finally` / `AutoCloseable` | Cleanup gắn đúng registration/resource | Không tự giải quyết pending retry/async work. |
-| `@Sql(AFTER_TEST_METHOD)` | SQL cleanup có phạm vi rõ | Transaction mode/order/cleanup toàn bảng phải được xem xét. |
-| `@DirtiesContext` | Evict/recreate context không còn an toàn | Không xóa DB/broker/registry hoặc static state. |
-| `TestWatcher` extension | Thu status thành công/thất bại để report | Không nên là cơ chế sở hữu cleanup chính; xử lý exception trong watcher có thể có semantics khác. |
+| `@AfterEach` | Per-test cleanup even on assertion failure | Does not guarantee quiescence or DB commits. |
+| `@AfterAll` | Releasing resources owned by the whole test class | Does not separate per-method data; a failing method can still leave state for the next method. |
+| `try/finally` / `AutoCloseable` | Cleanup tied to a specific registration/resource | Does not automatically resolve pending retries/async work. |
+| `@Sql(AFTER_TEST_METHOD)` | Clearly scoped SQL cleanup | Transaction mode, ordering, and whole-table effects must be checked. |
+| `@DirtiesContext` | Evicting/recreating an unsafe context | Does not wipe DBs/brokers/registries or static state. |
+| `TestWatcher` extension | Recording pass/fail status for reporting | Should not be the primary cleanup owner; exception handling in watchers has different semantics. |
 
-## 4. Đăng ký ownership **trước khi** setup có thể thất bại
+## 4. Register Ownership **Before** Setup Steps That Can Fail
 
-Một lỗi khó thấy: setup đã chèn dữ liệu rồi ném exception **trước khi lưu ID** cần cleanup.
+A subtle bug: setup inserts rows and then throws an exception **before saving the ID** that needs cleanup.
 
 Anti-pattern:
 
 ```java
-UUID orderId = fixture.createAndCommit(); // Có thể commit rồi ném lỗi.
-ownedOrderIds.add(orderId);                // Có thể chưa chạy.
+UUID orderId = fixture.createAndCommit(); // May commit and then throw.
+ownedOrderIds.add(orderId);                // May never execute.
 ```
 
-Nếu helper đã tạo row nhưng lỗi ở bước sau commit/trước khi trả ID, teardown không biết phải xóa row nào. Hãy tạo **ID ở test trước** rồi đăng ký ownership trước thao tác có side effect:
+If the helper created rows and failed after commit / before returning the ID, teardown does not know which row to delete. Generate the **ID in the test first** and register ownership before the side-effecting call:
 
 ```java
 UUID orderId = UUID.randomUUID();
-ownedOrderIds.add(orderId);          // Ghi nhận trước.
-fixture.createAndCommit(orderId);    // Nếu fail, vẫn biết ID để kiểm tra/dọn.
+ownedOrderIds.add(orderId);          // Record upfront.
+fixture.createAndCommit(orderId);    // If it fails, the ID is still known for inspection/cleanup.
 ```
 
-Thiết kế này đòi fixture chấp nhận ID được cấp, hoặc trả về một handle đã đăng ký cleanup **ngay khi tạo resource**, theo cách atomic với lifecycle test-support.
+This design requires the fixture to accept a caller-provided ID, or return a handle that registers cleanup **atomically upon resource creation** within the test-support lifecycle.
 
-### 4.1. Setup có nhiều bước phải dọn những bước đã hoàn thành
+### 4.1. Multi-Step Setup Must Clean Up Already-Completed Steps
 
-Giả sử setup gồm:
+Suppose setup consists of:
 
-1. Tạo order.
-2. Tạo reservation.
-3. Khởi chạy broker observer.
-4. Phát event.
+1. Creating an order.
+2. Creating a reservation.
+3. Starting a broker observer.
+4. Emitting an event.
 
-Nếu bước 3 fail, order/reservation vẫn cần dọn. Nên xây một stack cleanup theo scope test, đăng ký action ngay sau/bên cạnh mỗi resource creation. Các action đóng nguồn dữ liệu/consumer thường được thực hiện **ngược thứ tự tạo**, nhưng phụ thuộc quan hệ resource thật.
+If step 3 fails, the order and reservation still need cleanup. Maintain a test-scoped cleanup stack, pushing actions right alongside each resource creation. Closing data sources/consumers is typically performed in **reverse creation order**, subject to real resource dependencies.
 
-Không chỉ đăng ký cleanup sau **toàn bộ** setup. Một failure-path test phải kiểm tra được tình huống partial setup.
+Do not register cleanup only after **all** of setup succeeds. A failure-path test must exercise partial-setup failure as well.
 
-## 5. Ví dụ JUnit kiểm chứng cleanup khi assertion ném lỗi
+## 5. JUnit Example Verifying Cleanup When Assertions Throw
 
-Không nên commit một test luôn FAIL vào CI chỉ để chứng minh `finally`. Có thể mô phỏng failure bằng `assertThrows(...)` để chính test kiểm chứng vẫn PASS:
+Never commit an always-FAILING test to CI just to prove `finally` works. Simulate the failure with `assertThrows(...)` so the verification test itself PASSES:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -201,11 +201,11 @@ class CleanupOnFailureContractTests {
 }
 ```
 
-Test này minh họa **Java try-with-resources** và exception safety, không kiểm chứng JUnit `@AfterEach` hay database. Muốn kiểm chứng lifecycle teardown do JUnit quản lý, có thể dùng JUnit Platform TestKit/test engine fixture riêng hoặc một test được cố ý chạy thất bại trong môi trường học tập cô lập rồi quan sát callback/log. Không nên để một intentional FAIL sống trong quality gate chính.
+This test demonstrates **Java try-with-resources** and exception safety, not JUnit `@AfterEach` or databases. To test JUnit-managed teardown lifecycles, write a fixture test class with `@AfterEach`, execute it via JUnit Platform TestKit or a dedicated test-engine harness, and assert both the engine report and post-execution database state. Never leave an intentionally FAILING test active in the main quality gate.
 
-### 5.1. Test cleanup khi setup fail giữa chừng
+### 5.1. Testing Cleanup When Setup Fails Mid-Way
 
-Một fixture nhỏ có hai bước, bước hai ném lỗi:
+A small two-step fixture where step two throws:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -239,26 +239,26 @@ class PartialSetupCleanupTests {
 }
 ```
 
-Chú ý: test này không có database, vì mục tiêu chỉ là xác minh **cleanup vẫn diễn ra trong nhánh exception**. Các bài integration test tiếp theo mới chứng minh transaction/row đã commit được xóa.
+Note: this test has no database because its sole goal is verifying **cleanup still executes along the exception path**. Follow-up integration tests are what prove committed transactions/rows are deleted.
 
-## 6. Transaction rollback không phải chiến lược xóa mọi dữ liệu
+## 6. Transaction Rollback Is Not a Universal Data-Deletion Strategy
 
-Spring TestContext với test `@Transactional` thường rollback **test-managed transaction** khi method kết thúc. Điều đó hữu ích cho những bài test đồng bộ chỉ ghi trong cùng transaction, nhưng không bao phủ mọi side effect.
+Spring TestContext with `@Transactional` tests typically rolls back the **test-managed transaction** when the method finishes. That works for synchronous tests writing inside that same transaction, but does not cover all side effects.
 
-| Dữ liệu / side effect | Rollback của test có tự hoàn tác? | Ghi chú |
+| Data / Side Effect | Automatically Undone by Test Rollback? | Notes |
 | --- | --- | --- |
-| Ghi DB nằm trong chính test-managed transaction | Thường có | Trừ khi test chủ động commit hoặc cấu hình khác. |
-| Fixture dùng transaction `REQUIRES_NEW` đã commit | Không | Commit độc lập với test transaction ngoài. |
-| Listener `@Async` trong thread/transaction khác | Không | Transaction context không tự chuyển qua thread. |
-| `@TransactionalEventListener(AFTER_COMMIT)` sau commit thật | Không bảo đảm | Callback có thể mở transaction riêng và commit. |
-| Kafka/RabbitMQ message đã broker nhận | Không | Hệ thống ngoài JDBC transaction. |
-| Event Publication Registry record đã commit | Không | Cần hiểu transaction/provider/retention. |
-| Static recorder hoặc singleton fake | Không | Không thuộc transaction. |
-| HTTP call tới service ngoài | Không | Side effect ngoài tiến trình. |
+| DB writes inside the test-managed transaction itself | Usually yes | Unless the test explicitly commits or configures otherwise. |
+| Fixture committed using `REQUIRES_NEW` | No | Committed independently of the outer test transaction. |
+| `@Async` listener on another thread/transaction | No | Transaction context does not cross threads automatically. |
+| `@TransactionalEventListener(AFTER_COMMIT)` after real commit | Not guaranteed | Callback may open and commit its own transaction. |
+| Kafka/RabbitMQ message already accepted by broker | No | Outside JDBC transactions. |
+| Committed Event Publication Registry record | No | Requires understanding transactions/providers/retention. |
+| Static recorder or singleton fake | No | Not transactional. |
+| HTTP call to external service | No | Out-of-process side effect. |
 
-### 6.1. Bẫy: cleanup trong `@AfterEach` cũng có thể nằm trong test transaction
+### 6.1. Trap: Cleanup in `@AfterEach` Can Also Run Inside the Test Transaction
 
-Trong cơ chế Spring TestContext, các lifecycle methods cấp test như `@BeforeEach` và `@AfterEach` thường được thực thi trong phạm vi **test-managed transaction** nếu test được đánh dấu `@Transactional`. Do đó:
+Under Spring TestContext mechanics, test-level lifecycle methods such as `@BeforeEach` and `@AfterEach` normally execute inside the **test-managed transaction** when the test is annotated with `@Transactional`. Therefore:
 
 ```java
 @AfterEach
@@ -267,29 +267,29 @@ void cleanup() {
 }
 ```
 
-có thể chỉ làm thay đổi transaction **sắp bị rollback**. Nếu row cần dọn đã được fixture/listener commit trong transaction khác, thao tác xóa ở trên cũng có thể bị rollback, khiến row vẫn tồn tại.
+may modify a transaction **about to be rolled back**. If the row needing cleanup was committed by a fixture or listener in another transaction, the delete above can also get rolled back, leaving the row behind.
 
-Đây là một trong những nguyên nhân làm test chỉ FAIL khi chạy lại hoặc chạy sau một test thất bại.
+This is a frequent reason tests FAIL only on reruns or after a failed test.
 
-Khi cần xóa **dữ liệu đã commit**, cleanup adapter nên dùng một transaction riêng được commit rõ ràng hoặc thực hiện cleanup sau khi test-managed transaction đã kết thúc, bằng cơ chế test infrastructure phù hợp. Đừng gắn `@Transactional` lên mọi test rồi nghĩ `@AfterEach` sẽ commit thao tác dọn.
+When deleting **committed data**, the cleanup adapter should use an explicitly committed separate transaction or run after the test-managed transaction finishes via appropriate test infrastructure. Never put `@Transactional` on every test assuming `@AfterEach` commits cleanup.
 
-### 6.2. Không dùng `saveAndFlush(...)` làm bằng chứng commit
+### 6.2. Never Use `saveAndFlush(...)` as Proof of Commit
 
-`flush` đẩy SQL xuống database trong phạm vi transaction nhưng không bảo đảm transaction kết thúc. Nếu listener chạy ở thread khác, nó có thể không thấy row chưa commit. Cleanup cũng tương tự: `deleteAllInBatch(...)` hay `flush()` không bảo đảm thao tác xóa trở thành durable nếu transaction cuối cùng rollback.
+`flush` pushes SQL to the database inside the transaction without ending the transaction. If a listener runs on another thread, it may miss uncommitted rows. Cleanup works the same way: `deleteAllInBatch(...)` or `flush()` does not make deletion durable if the enclosing transaction later rolls back.
 
-### 6.3. Khi nào cần `REQUIRES_NEW`?
+### 6.3. When Is `REQUIRES_NEW` Needed?
 
-Một cleanup adapter trong test infrastructure có thể dùng `TransactionTemplate` với `PROPAGATION_REQUIRES_NEW` để xóa dữ liệu test đã commit trong transaction mới. Nhưng:
+A cleanup adapter in test infrastructure can use `TransactionTemplate` with `PROPAGATION_REQUIRES_NEW` to delete committed test data in a fresh transaction. However:
 
-- Chỉ nên xóa ID do test sở hữu.
-- Cần chọn **đúng transaction manager/DataSource** của các bản ghi muốn dọn.
-- Nếu transaction ngoài vẫn giữ connection/lock, `REQUIRES_NEW` có thể cần connection thứ hai hoặc bị block.
-- Không gọi cleanup trước khi async worker hoàn tất.
-- Không trộn xóa business data với xóa registry/broker bên ngoài mà không hiểu transaction boundaries.
+- Delete only IDs owned by the test.
+- Select **the exact transaction manager / DataSource** for the records being cleaned.
+- If an outer transaction holds a connection/lock, `REQUIRES_NEW` may need a second connection or get blocked.
+- Never run cleanup before async workers finish.
+- Do not mix deleting business data with deleting external registries/brokers without understanding transaction boundaries.
 
-## 7. Mẫu cleanup adapter có transaction riêng và phạm vi ID
+## 7. Pattern for a Cleanup Adapter with Its Own Transaction and Scoped IDs
 
-Đây là một adapter **test-support** minh họa: database là PostgreSQL, schema nghiệp vụ giả định có `orders` và `payment_receipts`. Tên bảng/cột cần điều chỉnh theo dự án; **không** phải bảng mặc định Spring Modulith.
+This is an illustrative **test-support** adapter: PostgreSQL database, hypothetical business schema with `orders` and `payment_receipts`. Table/column names must match your project; these are **not** default Spring Modulith tables.
 
 ```java
 import java.util.Collection;
@@ -340,33 +340,33 @@ final class OrderTestDataCleaner {
 }
 ```
 
-**Giả định/giới hạn** của ví dụ:
+**Assumptions and limitations** of the example:
 
-- `OrderTestDataCleaner` được cung cấp bởi test configuration/integration-test fixture thích hợp; nó không tự là Spring bean.
-- Các bảng `orders`, `payment_receipts` và khóa ngoại đúng như giả định.
-- `countRemaining(...)` cần được gọi ngoài transaction giữ snapshot cũ, nếu bạn muốn quan sát hậu điều kiện đã commit.
-- Xóa receipts trước orders chỉ phù hợp nếu quan hệ khóa ngoại đúng với schema mẫu.
-- Nếu có audit, outbox, reservation, registry hoặc queue, phải xử lý chúng theo **ownership và vòng đời riêng**, không thêm một global `TRUNCATE`.
-- Xóa dữ liệu test của module khác cần một integration-test cleanup owner hợp lệ; production module không nên import repository `internal` của module khác.
+- `OrderTestDataCleaner` is supplied by an appropriate test configuration / integration-test fixture; it is not a Spring bean by itself.
+- Tables `orders`, `payment_receipts`, and foreign keys exist as assumed.
+- `countRemaining(...)` must be called outside any transaction holding a stale snapshot if you want to verify committed post-conditions.
+- Deleting receipts before orders only applies if foreign keys match the sample schema.
+- If audits, outboxes, reservations, registries, or queues exist, clean them according to **their own ownership and lifecycle**, rather than adding a global `TRUNCATE`.
+- Cleaning test data of another module requires a valid integration-test cleanup owner; production modules must never import another module's `internal` repository.
 
-Nếu schema có cascade hoặc soft delete, phép xóa và hậu điều kiện phải theo chính sách dữ liệu thật. Một số hệ thống pháp lý/kiểm toán không cho phép hard-delete ngay cả trong production, nhưng môi trường test riêng có thể hủy **toàn bộ schema/container test** thay vì can thiệp vào logic domain.
+If the schema uses cascades or soft deletes, deletions and post-conditions must follow real data policies. Some compliance/audit systems disallow hard deletes even in production, whereas dedicated test environments can tear down **the entire test schema/container** instead of bending domain logic.
 
-### 7.1. Vì sao không `deleteAll()`?
+### 7.1. Why Not `deleteAll()`?
 
 ```java
 @AfterEach
 void cleanup() {
-    orderRepository.deleteAll(); // Nguy hiểm với DB dùng chung.
+    orderRepository.deleteAll(); // Dangerous with a shared DB.
 }
 ```
 
-Nếu test A FAIL trong lúc test B đang chạy, A có thể xóa dữ liệu của B. Ngay cả suite tuần tự, `deleteAll()` có thể xóa dữ liệu seeded mà test kế tiếp cần hoặc hủy incomplete publication phục vụ recovery test.
+If test A FAILS while test B is running, A can wipe B's data. Even in sequential suites, `deleteAll()` can wipe seeded data needed by the next test or destroy incomplete publications needed for a recovery test.
 
-**Quy tắc:** cleanup theo **orderId/eventId/tenant/test namespace** thuộc scenario. Nếu muốn reset toàn DB, chỉ thực hiện trên **database/schema/container dành riêng cho test**, sau khi đã dừng worker và không có test khác đang dùng.
+**Rule:** clean up by **orderId/eventId/tenant/test namespace** owned by the scenario. If resetting an entire DB, do so only on a **database/schema/container dedicated to tests**, after workers are stopped and no other test is using it.
 
-## 8. Mẫu `@ApplicationModuleTest` có cleanup cả khi assertion thất bại
+## 8. `@ApplicationModuleTest` Pattern with Cleanup Even When Assertions Fail
 
-Giả sử module `orders` nhận event công khai `PaymentCaptured` từ `payments.events`. Các kiểu sau là **contract do ứng dụng ví dụ tự định nghĩa**, mỗi kiểu public nằm trong file Java riêng:
+Suppose `orders` receives the public event `PaymentCaptured` from `payments.events`. The following types are **contracts defined by the example application**, each public type in its own Java file:
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -430,7 +430,7 @@ public interface OrderQueries {
 }
 ```
 
-Test fixture chấp nhận ID **đã đăng ký ownership**:
+A test fixture accepting an ID whose **ownership is already registered**:
 
 ```java
 // File: test-support OrderFixture.java
@@ -444,7 +444,7 @@ interface OrderFixture {
 }
 ```
 
-Một coordinator test-only dùng để quản lý điểm an toàn trước cleanup:
+A test-only coordinator managing the safety checkpoint before cleanup:
 
 ```java
 // File: test-support ScenarioCleanupCoordinator.java
@@ -456,17 +456,17 @@ import java.util.UUID;
 
 interface ScenarioCleanupCoordinator {
 
-    // Ngừng stimulus mới do test tạo và đồng bộ các handler liên quan.
-    // Contract phải được dự án thực hiện, không phải Spring Modulith API.
+    // Stops new test-created stimuli and synchronizes involved handlers.
+    // Contract must be implemented by the project, not a Spring Modulith API.
     void awaitQuiescence(
             Set<UUID> eventIds, Duration timeout);
 
-    // Dọn đúng DB rows test-owned trong transaction đã commit.
+    // Cleans up exact test-owned DB rows in a committed transaction.
     void deleteCommittedOrders(Set<UUID> orderIds);
 }
 ```
 
-Bài test tập trung vào **đường cleanup khi assertion/timeout FAIL**:
+The test focusing on **the cleanup path when an assertion/timeout FAILS**:
 
 ```java
 package com.example.shop.orders;
@@ -501,7 +501,7 @@ class PaymentFailureSafeCleanupTests {
         BigDecimal amount = new BigDecimal("125000.00");
 
         UUID orderId = UUID.randomUUID();
-        ownedOrders.add(orderId); // Register trước khi DB write.
+        ownedOrders.add(orderId); // Register before DB write.
         fixture.createAndCommit(orderId, amount);
 
         UUID eventId = UUID.randomUUID();
@@ -531,8 +531,8 @@ class PaymentFailureSafeCleanupTests {
 
     @AfterEach
     void removeDataEvenWhenTestFails() {
-        // Nếu handler còn sống, coordinator phải fail rõ hoặc
-        // cách ly resource; KHÔNG xóa trong lúc nó còn ghi.
+        // If handlers are still live, coordinator must fail explicitly or
+        // isolate resources; DO NOT delete while they are still writing.
         cleanup.awaitQuiescence(
                 Set.copyOf(publishedEvents),
                 Duration.ofSeconds(10));
@@ -543,34 +543,34 @@ class PaymentFailureSafeCleanupTests {
 }
 ```
 
-### 8.1. Điều gì làm ví dụ kiểm chứng được?
+### 8.1. What Makes This Example Verifiable?
 
-- Mỗi test có instance field `ownedOrders`/`publishedEvents` riêng theo JUnit `PER_METHOD` mặc định.
-- ID được ghi nhận **trước** khi fixture ghi DB hoặc publish event.
-- Test kiểm tra baseline trước stimulus để không pass nhờ dữ liệu cũ.
-- `Scenario` chờ state của đúng event/transaction/amount thay vì một row bất kỳ.
-- `@AfterEach` được gọi trên đường teardown của test method dù `andVerify(...)` ném assertion error thông thường.
-- Cleanup được tách thành **chờ quiescence** rồi **xóa theo ID trong transaction riêng**.
+- Each test gets its own `ownedOrders`/`publishedEvents` instance fields under JUnit's default `PER_METHOD` lifecycle.
+- IDs are recorded **before** the fixture writes to the DB or publishes the event.
+- The test verifies the baseline before the stimulus so it cannot pass on leftover data.
+- `Scenario` waits for the state of the exact event/transaction/amount instead of any arbitrary row.
+- `@AfterEach` runs during test-method teardown even if `andVerify(...)` throws normal assertion errors.
+- Cleanup is separated into **awaiting quiescence** followed by **deleting by ID in a separate transaction**.
 
-**Những điều cần triển khai thật:** listener, fixture, query adapter, coordinator, bean registration và transaction manager. `ScenarioCleanupCoordinator` **không phải API Spring Modulith**; ứng dụng phải có cách quan sát/điều khiển completion theo event ID. Nếu không có tín hiệu này, không được coi `Thread.sleep(...)` là một triển khai đúng.
+**What must be implemented for real:** the listener, fixture, query adapter, coordinator, bean registration, and transaction manager. `ScenarioCleanupCoordinator` **is not a Spring Modulith API**; the application must have a way to observe/control completion by event ID. Without that signal, `Thread.sleep(...)` must never be treated as a valid implementation.
 
-### 8.2. Nếu `awaitQuiescence(...)` timeout thì sao?
+### 8.2. What If `awaitQuiescence(...)` Times Out?
 
-Khi coordinator không thể chứng minh worker đã dừng, method `@AfterEach` ở trên ném lỗi và **không chạy bước xóa DB**, để tránh race. Đây là lựa chọn có chủ đích cho môi trường có thể cô lập dữ liệu theo ID/schema. CI phải báo cleanup failure và không giả vờ dữ liệu đã sạch.
+When the coordinator cannot prove workers have stopped, `@AfterEach` above throws an error and **skips the DB delete step** to avoid a race. This is a deliberate choice for environments able to isolate data by ID/schema. CI must report a cleanup failure and never pretend data is clean.
 
-Nhưng bỏ lại dữ liệu test vĩnh viễn cũng không ổn. Chiến lược hoàn chỉnh là:
+Leaving test data behind forever is not acceptable either. The complete strategy is:
 
-1. Ghi correlation IDs và lý do không quiescent.
-2. Ngăn resource này ảnh hưởng các test tiếp theo bằng namespace/schema/container **riêng** cho test hoặc test class.
-3. Stop/cancel worker theo API của owner nếu an toàn.
-4. Khi tài nguyên đã đóng/quiescent, dọn hoặc hủy toàn bộ môi trường cô lập.
-5. Nếu cleanup vẫn thất bại, đánh dấu job FAIL và báo tài nguyên còn tồn, không xóa resource dùng chung.
+1. Log correlation IDs and why quiescence failed.
+2. Prevent this resource from affecting follow-up tests using a **dedicated** namespace/schema/container per test or test class.
+3. Stop/cancel workers via their owner's API if safe.
+4. Once resources are closed/quiescent, clean up or destroy the entire isolated environment.
+5. If cleanup still fails, mark the job FAILED and report lingering resources without deleting shared resources.
 
-**Không dùng `finally { deleteAll(); }` để cưỡng ép “sạch” khi background tasks vẫn chạy.**
+**Never use `finally { deleteAll(); }` to force "cleanliness" while background tasks are still running.**
 
-## 9. Cơ chế cleanup stack cho setup nhiều resource
+## 9. Cleanup Stack Mechanism for Multi-Resource Setups
 
-Khi test tạo broker observer, listener thủ công, HTTP stub và dữ liệu DB, nên có một cleanup stack sở hữu **chính xác resource được tạo**, đóng ngược thứ tự tạo.
+When a test creates a broker observer, manual listener, HTTP stub, and DB rows, maintain a cleanup stack owning **the exact created resources**, closing in reverse creation order.
 
 ```java
 import java.util.ArrayDeque;
@@ -608,7 +608,7 @@ final class CleanupStack implements AutoCloseable {
 }
 ```
 
-Một ví dụ sử dụng:
+Usage example:
 
 ```java
 try (var owned = new CleanupStack()) {
@@ -617,20 +617,20 @@ try (var owned = new CleanupStack()) {
     var registration = owned.register(
             testEvents.registerListenerFor(eventId));
 
-    // Tạo fixture, kích hoạt event, chờ outcome.
-    // Nếu assertion FAIL, close() vẫn được gọi.
+    // Create fixture, trigger event, await outcome.
+    // If assertion FAILS, close() is still invoked.
 }
 ```
 
-Các kiểu `testBroker`/`testEvents` và handle trả về là **test-support giả định**, không phải Spring Modulith API. Cleanup stack đóng observer/listener do test sở hữu; **không** tự xóa DB, broker topic hay publication registry. Mỗi resource wrapper phải có lifecycle hợp lệ.
+`testBroker`/`testEvents` and returned handles are **hypothetical test support**, not Spring Modulith APIs. The cleanup stack closes test-owned observers/listeners; it **does not** automatically wipe DBs, broker topics, or publication registries. Each resource wrapper must have a valid lifecycle.
 
-**Lưu ý thứ tự:** nếu observer phải còn sống tới khi nhận terminal message, đừng close nó trước khi chờ completion. Khi resource close ném lỗi, stack tiếp tục dọn các resource còn lại và báo lỗi; đây là điểm quan trọng trong failure path vì một cleanup failure không nên làm các resource khác bị bỏ quên.
+**Ordering note:** if an observer must stay alive until a terminal message arrives, do not close it before awaiting completion. When closing one resource throws an error, the stack continues closing the remaining resources and rethrows; this matters on failure paths so one cleanup error never leaves other resources leaked.
 
-### 9.1. Lỗi gốc và lỗi cleanup
+### 9.1. Original Error and Cleanup Error
 
-Nếu assertion FAIL rồi cleanup cũng ném exception, log cần bảo toàn **cả hai**. Với try-with-resources, Java có cơ chế suppressed exception khi thân try ném lỗi và `close()` cũng lỗi. Trong JUnit `@AfterEach`, lỗi lifecycle callback cũng cần được báo rõ theo cách Jupiter/extension xử lý.
+If an assertion FAILS and cleanup also throws, logs must preserve **both**. With `try-with-resources`, Java preserves cleanup failures as suppressed exceptions when the `try` body also throws. In JUnit `@AfterEach`, lifecycle callback errors must also be surfaced per Jupiter/extension semantics.
 
-Đừng viết:
+Never write:
 
 ```java
 try {
@@ -639,18 +639,18 @@ try {
     try {
         cleanup();
     } catch (Exception ignored) {
-        // Anti-pattern: bỏ qua mọi cleanup failure.
+        // Anti-pattern: ignoring every cleanup failure.
     }
 }
 ```
 
-Nếu cleanup thất bại mà suite vẫn tiếp tục, những test sau có thể bị nhiễm, khiến kết quả CI không còn đáng tin.
+If cleanup fails and the suite silently continues, later tests can get polluted, making CI results untrustworthy.
 
-## 10. Xóa DB dưới failure injection: kiểm tra bằng case có thể PASS
+## 10. Deleting DB Rows Under Fault Injection: Testing with PASSING Cases
 
-Một bài kiểm thử dọn sau exception có thể dùng test transaction thật, cố tình ném exception **bên trong một scope do test kiểm soát**, rồi kiểm tra row đã bị xóa. Không cần tạo một @Test luôn FAIL.
+A test verifying post-exception cleanup can use a real test transaction, deliberately throw an exception **inside a test-controlled scope**, and verify the row was deleted. No always-FAILING `@Test` is needed.
 
-Giả định có test-support `OrderFixture` và `OrderTestDataCleaner` hoạt động trên test DB riêng. Một phép thử về cleanup:
+Assume test-support `OrderFixture` and `OrderTestDataCleaner` run against an isolated test DB. A cleanup verification test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -685,136 +685,136 @@ class CleanupAfterExceptionalFlowTests {
 }
 ```
 
-Code là **trích đoạn test**: `fixture`/`cleaner` cần được inject hoặc khai báo, phải dùng DB test phù hợp và transaction đọc sau commit; nếu chạy trên schema thật, lỗi có thể do FK/transaction khác.
+The code is a **test snippet**: `fixture`/`cleaner` must be injected or declared, using an appropriate test DB and post-commit read transaction; against a real schema, failures can arise from FKs or other transactions.
 
-Test này chứng minh **cleanup sau một exception**, không tự chứng minh `@AfterEach` chạy sau test method FAIL. Để test đúng cơ chế JUnit callback, có thể viết một fixture test class có `@AfterEach` và chạy qua JUnit Platform TestKit, rồi assert engine report và database state sau execution. Đó là một integration test cho **test framework lifecycle** và cần dependency/chạy engine riêng.
+This test proves **cleanup after an exception**, not automatically that `@AfterEach` runs after a FAILING test method. To verify JUnit's callback mechanics directly, write a fixture test class with `@AfterEach`, run it via JUnit Platform TestKit, and assert both the engine report and post-execution database state. That is an integration test of **the test framework lifecycle** requiring its own dependencies/engine execution.
 
-### 10.1. Một phương pháp quan sát failure path không làm đỏ CI chính
+### 10.1. Observing the Failure Path Without Turning Main CI Red
 
-Nếu muốn mô phỏng chính test `Scenario` timeout:
+To simulate an actual `Scenario` timeout:
 
-1. Trong **test suite chuyên kiểm thử harness**, cấu hình listener cố ý fail theo một event ID duy nhất.
-2. Gọi test case qua JUnit engine ở scope riêng, có database/schema riêng và teardown thật.
-3. Xác nhận kết quả nội bộ của test case là FAIL như thiết kế.
-4. Sau khi engine kết thúc, query database từ một connection/context hợp lệ để xác nhận fixture ID đã được dọn.
-5. Harness test bên ngoài PASS nếu nó quan sát đúng lỗi nội bộ **và** cleanup thành công.
+1. In a **suite dedicated to testing the test harness**, configure a listener to intentionally fail for one unique event ID.
+2. Run the inner test case through the JUnit engine in an isolated scope with its own database/schema and real teardown.
+3. Confirm the inner test case reports FAIL as designed.
+4. After the engine finishes, query the database from a valid connection/context to verify the fixture ID was cleaned up.
+5. The outer harness test PASSES if it observes both the expected inner failure **and** successful cleanup.
 
-Không giữ một test method luôn FAIL trong main unit-test task rồi chỉ dựa vào CI ignore-failures. Mục tiêu là kiểm chứng harness, không che lỗi.
+Never leave an always-FAILING test method in the main unit-test task while relying on CI ignore-failures. The goal is verifying the harness, not hiding errors.
 
-## 11. Dọn đúng sau failure có listener bất đồng bộ
+## 11. Cleaning Up Properly After Failure with Asynchronous Listeners
 
-Một kịch bản thường gặp:
+A common timeline:
 
 ```text
-T0: Test tạo order O1 và commit.
-T1: Test publish PaymentCaptured(E1).
-T2: Listener nhận E1, đang ghi payment.
-T3: Scenario timeout hoặc assertion fail.
-T4: @AfterEach chạy.
-T5: Listener commit hoặc retry E1.
+T0: Test creates order O1 and commits.
+T1: Test publishes PaymentCaptured(E1).
+T2: Listener receives E1 and is writing payment.
+T3: Scenario times out or assertion fails.
+T4: @AfterEach runs.
+T5: Listener commits or retries E1.
 ```
 
-Nếu dọn tại T4 không kiểm soát T5, database có thể bị ghi lại, còn broker/registry có thể replay event khi test sau khởi động.
+If cleanup at T4 ignores T5, the database can be written again, and brokers/registries may replay the event when the next test starts.
 
-### 11.1. Chờ theo event ID, không dựa vào active thread count
+### 11.1. Wait by Event ID, Not Active Thread Count
 
-Một test-only completion probe có thể thu future/terminal outcome theo logical event ID hoặc listener target. Nếu background process chưa nhận completion signal:
+A test-only completion probe can track futures/terminal outcomes by logical event ID or listener target. If background processes have not signaled completion:
 
-- `Executor.getActiveCount() == 0` không đủ vì có thể còn task queue hoặc task chuyển sang executor khác.
-- `Order.status == PAID` không đủ nếu listener còn gửi broker/audit/mark publication complete.
-- `Thread.sleep(1000)` không tạo bảo đảm về thời điểm hoàn tất.
-- `future.cancel(true)` không hoàn tác transaction đã commit; task cũng có thể không dừng ngay.
+- `Executor.getActiveCount() == 0` is insufficient because tasks may remain queued or handed off to another executor.
+- `Order.status == PAID` is insufficient if the listener still sends broker messages, writes audits, or marks publication completion.
+- `Thread.sleep(1000)` provides no guarantee about completion timing.
+- `future.cancel(true)` does not undo committed transactions; tasks may not stop immediately either.
 
-Nên có **completion signal rõ từ nơi sở hữu side effect**. Với listener chỉ cập nhật order, một transaction-confirmed terminal state có thể đủ. Với listener còn publish/downstream, cần thêm tín hiệu send/ack/registry completion tương ứng.
+Require an **explicit completion signal from the side-effect owner**. For a listener that only updates an order, a transaction-confirmed terminal state may suffice. For a listener also publishing downstream, require matching send/ack/registry completion signals.
 
-### 11.2. Cleanup khi listener bị treo hoặc không thể cancel
+### 11.2. Cleanup When a Listener Hangs or Cannot Be Cancelled
 
-Nếu test cố tình inject lỗi làm worker treo, đừng để teardown chờ vô hạn. Sau timeout hữu hạn:
+If a test deliberately injects a hang into a worker, do not let teardown wait forever. After a finite timeout:
 
-1. Thử release test gate/latch trong `finally` nếu test sở hữu.
-2. Stop test-owned executor/consumer theo API, xác minh termination khi có thể.
-3. Không stop executor production dùng chung của Spring context chỉ để xử lý một test.
-4. Đánh dấu failure và cô lập môi trường để worker không tiếp tục ghi vào dữ liệu test khác.
-5. Cleanup có kiểm soát sau khi worker đã không còn truy cập được tài nguyên đó.
+1. Attempt to release any test-owned gates/latches in `finally`.
+2. Stop test-owned executors/consumers via their APIs, verifying termination where possible.
+3. Never stop the Spring context's shared production executor just to handle one test.
+4. Flag the failure and isolate the environment so the worker cannot write into other tests' data.
+5. Run controlled cleanup only after the worker can no longer access those resources.
 
-Một database/container riêng cho fault-injection suite rất hữu ích: khi cần, có thể đóng **toàn bộ application/workers của suite đó** rồi hủy container, thay vì xóa các row trong database dùng chung khi worker chưa ngừng.
+A dedicated database/container for the fault-injection suite is very helpful: when needed, you can close **the entire application/workers of that suite** and destroy the container, instead of deleting rows in a shared database while workers remain alive.
 
-## 12. Dọn Event Publication Registry khi test FAIL
+## 12. Cleaning Up the Event Publication Registry When Tests FAIL
 
-Event Publication Registry của Spring Modulith có thể lưu incomplete publication của event đã publish tới từng listener target. Nếu test FAIL vì listener không hoàn tất, một incomplete publication **có thể chính là bằng chứng lỗi cần giữ để debug** hoặc có thể được retry ở run sau.
+Spring Modulith's Event Publication Registry can store incomplete publications for events published to each listener target. If a test FAILS because a listener did not finish, an incomplete publication **may be the exact failure evidence needed for debugging** or might get retried in a subsequent run.
 
-Cần kiểm tra:
+Check carefully:
 
-| Mục tiêu test | Cách xử lý registry sau failure |
+| Test Goal | How to Handle the Registry After Failure |
 | --- | --- |
-| Test event happy path | Đợi listener hoàn tất, kiểm tra không còn outstanding **đúng event/target** nếu đó là hợp đồng, rồi cleanup theo provider policy. |
-| Test listener failure/incomplete publication | Giữ publication tới sau assertion của failure path; **không xóa trước khi kiểm chứng**. |
-| Test resubmission/restart | Giữ registry data qua hai pha **cùng scenario**, nhưng cô lập DB khỏi test khác. |
-| Test độc lập tiếp theo | Không để incomplete publication cũ bị resubmit bất ngờ vào nó. |
-| Test timeout chưa xác định worker state | Không purge registry trong khi retry worker còn chạy. |
+| Happy-path event test | Wait for listener completion, verify no outstanding entry remains for **that event/target** if contracted, then clean per provider policy. |
+| Listener failure / incomplete-publication test | Keep the publication until after failure-path assertions; **do not delete before verifying**. |
+| Resubmission / restart test | Preserve registry data across both phases **of the same scenario**, while isolating the DB from other tests. |
+| Subsequent independent test | Never let stale incomplete publications get unexpectedly resubmitted into it. |
+| Timeout test with unknown worker state | Never purge the registry while retry workers are still running. |
 
-### 12.1. Đừng dùng một SQL DELETE chung cho mọi provider
+### 12.1. Never Use One Generic `SQL DELETE` Across All Providers
 
-Các provider (ví dụ JDBC/JPA hoặc loại persistence được ứng dụng lựa chọn) có cấu trúc và retention khác nhau. Không tự giả định tên bảng/cột, primary key, trạng thái completed giống nhau.
+Providers (e.g., JDBC/JPA or application-chosen persistence) differ in schema and retention. Do not assume identical table/column names, primary keys, or completed status representations.
 
-Nếu phải dọn publication, dùng **provider-aware test infrastructure** được cấu hình đúng phiên bản, truy vấn theo event/correlation và target, và chỉ dọn sau khi đã kiểm soát retry/resubmission. Khi provider không hỗ trợ cleanup theo event an toàn, dùng **database/schema riêng** và hủy cả môi trường ở cuối suite.
+If publications must be cleaned, use **provider-aware test infrastructure** configured for your exact version, querying by event/correlation and target, and cleaning only after retries/resubmission are controlled. When a provider does not safely support per-event cleanup, use a **dedicated database/schema** and tear down the entire environment at suite end.
 
-### 12.2. Đừng coi registry sạch là listener chưa từng fail
+### 12.2. Never Treat an Empty Registry as Proof a Listener Never Failed
 
-Một publication completed có thể bị xóa/purge theo retention. “Không còn row” không chứng minh publication đã hoàn tất hoặc không từng tồn tại. Khi kiểm chứng failure path, kết hợp tín hiệu listener/transaction với quan sát registry theo provider.
+A completed publication can be deleted/purged per retention policy. "No row found" does not prove a publication completed or never existed. When verifying failure paths, combine listener/transaction signals with provider-accurate registry observations.
 
-## 13. Dọn message broker và external resource sau failure
+## 13. Cleaning Up Message Brokers and External Resources After Failure
 
-### 13.1. Kafka: offsets và retry topic là state còn tồn tại
+### 13.1. Kafka: Offsets and Retry Topics Persist as State
 
-Giả sử test A FAIL sau khi producer send tới Kafka; test teardown chỉ xóa order. Topic vẫn chứa record và consumer group có thể chưa commit offset. Test B dùng lại group/topic có thể đọc event A, hoặc vì offset từ A mà bỏ qua record mong đợi.
+Suppose test A FAILS after a producer sends to Kafka; test teardown deletes only the order. The topic still holds the record and the consumer group may not have committed its offset. Test B reusing the group/topic may read A's event, or skip its expected record because of A's offset.
 
-Cách cleanup an toàn:
+Safe cleanup:
 
-- Topic/consumer group namespace riêng theo test class/suite nếu cần.
-- Observer do test tạo phải được đóng dù assertion FAIL.
-- Đợi các producer send futures/acks liên quan theo hợp đồng trước khi hủy broker resource.
-- Không reset offset hoặc xóa topic **dùng chung** khi các test khác đang chạy.
-- Retry/DLT topic cũng phải được tính vào phạm vi dọn.
-- Khi test recovery cần state qua restart, giữ topic/group qua hai pha cùng scenario rồi release sau.
+- Dedicated topic/consumer-group namespaces per test class/suite when needed.
+- Test-created observers must be closed even when assertions FAIL.
+- Wait for relevant producer send futures/acks per contract before tearing down broker resources.
+- Never reset offsets or delete **shared** topics while other tests are running.
+- Include retry/DLT topics in cleanup scope.
+- When recovery tests need state across restarts, preserve topics/groups across both phases of the scenario and release afterward.
 
-### 13.2. RabbitMQ: queue chưa ack có thể requeue
+### 13.2. RabbitMQ: Unacked Queues Can Requeue
 
-Một consumer RabbitMQ lỗi trước ack có thể khiến message được giao lại. Xóa business DB row nhưng bỏ qua queue có thể làm listener của test sau nhận message cũ.
+A RabbitMQ consumer failing before ack can cause message redelivery. Deleting business DB rows while ignoring queues can feed stale messages to a later test's listener.
 
-- Đóng test-owned consumer/observer.
-- Đợi ack/nack/requeue đạt trạng thái phù hợp.
-- Dọn/hủy **queue riêng** của test khi không còn consumer in-flight.
-- Không purge queue production/shared-test hoặc DLQ toàn cục.
-- Nếu dùng queue bền để kiểm thử retry, ghi correlation ID và giữ đúng state cho đến khi assertion xong.
+- Close test-owned consumers/observers.
+- Wait for ack/nack/requeue to settle into the right state.
+- Clean/delete the test's **dedicated queue** once no consumers are in flight.
+- Never purge production/shared-test queues or global DLQs.
+- When using durable queues to test retries, record correlation IDs and preserve state until assertions finish.
 
-### 13.3. Listener subscription, HTTP stub và Testcontainers
+### 13.3. Listener Subscriptions, HTTP Stubs, and Testcontainers
 
-Các resource này cũng cần cleanup khi assertion FAIL:
+These resources also need cleanup when assertions FAIL:
 
-- `ApplicationListener` được test tự `addApplicationListener(...)`: remove **chính instance** đã thêm.
-- Reactor `Disposable`: dispose subscription do test sở hữu.
-- Spring Integration `SubscribableChannel`: unsubscribe đúng handler.
-- HTTP mock server/test server: close theo fixture lifecycle.
-- Testcontainers: dừng khi không còn context/client/worker dùng endpoint; không hủy container suite-shared chỉ vì một method fail.
+- Test-added `ApplicationListener` via `addApplicationListener(...)`: remove **the exact instance** added.
+- Reactor `Disposable`: dispose test-owned subscriptions.
+- Spring Integration `SubscribableChannel`: unsubscribe the exact handler.
+- HTTP mock servers / test servers: close per fixture lifecycle.
+- Testcontainers: stop once no contexts/clients/workers still use the endpoint; never destroy a suite-shared container just because one method failed.
 
-**`@DirtiesContext` không thay thế các bước trên.** Nó thay đổi Spring context cache; dữ liệu bền và resource ngoài context vẫn có thể tồn tại.
+**`@DirtiesContext` does not replace the steps above.** It modifies the Spring context cache; durable storage and out-of-context resources still persist.
 
-## 14. Khi cleanup có thể thất bại: ưu tiên giữ thông tin chẩn đoán
+## 14. When Cleanup Itself Can Fail: Prioritize Diagnostic Evidence
 
-Một cleanup failure có thể do:
+A cleanup failure can happen because:
 
-- Database connection pool đã cạn vì listener bị treo.
-- Foreign key từ receipt/ledger/outbox chưa được dọn theo đúng thứ tự.
-- Transaction delete bị rollback hoặc deadlock.
-- Retry worker đang khóa publication/aggregate.
-- Broker observer không ngừng được.
-- Context bị đóng sớm, cleaner bean không còn hoạt động.
-- Container bị hủy trước khi cleanup truy cập database.
+- The database connection pool is exhausted by a hung listener.
+- Foreign keys from receipts/ledgers/outboxes were not deleted in order.
+- The delete transaction rolled back or deadlocked.
+- A retry worker holds a lock on the publication/aggregate.
+- A broker observer failed to stop.
+- The context closed prematurely so cleaner beans no longer work.
+- The container was destroyed before cleanup accessed the database.
 
-**Đừng che lỗi gốc bằng cleanup exception mất dấu.** Kết quả kiểm thử nên báo cả assertion failure và cleanup failure, kèm IDs/resource namespace. Không cần dump toàn bộ event payload hay secret để chẩn đoán.
+**Never mask the original error with an untracked cleanup exception.** Test results should report both the assertion failure and the cleanup failure, along with IDs/resource namespaces. Never dump entire event payloads or secrets for diagnosis.
 
-### 14.1. Report tối thiểu
+### 14.1. Minimal Report
 
 ```text
 testCase: PaymentFailureSafeCleanupTests.paysTheCurrentOrder
@@ -832,15 +832,15 @@ testEnvironmentAction: quarantine/teardown-after-worker-stop
 overallResult: FAILED
 ```
 
-Đây là **mẫu report**, không phải sự kiện thật. Một job không được ghi `cleanup=PASS` nếu chỉ mới gọi method mà chưa xác minh hậu điều kiện.
+This is a **report template**, not real events. A job must never report `cleanup=PASS` merely because it called a method without verifying post-conditions.
 
-### 14.2. Không log dữ liệu nhạy cảm
+### 14.2. Never Log Sensitive Data
 
-Trong báo cáo cleanup, dùng ID giả và trạng thái kỹ thuật. Không in API key, database password, payment card detail, cookie hay toàn bộ `System.getenv()`.
+In cleanup reports, use dummy IDs and technical statuses. Never print API keys, database passwords, payment card details, cookies, or all of `System.getenv()`.
 
-## 15. `@Sql(AFTER_TEST_METHOD)`: hữu ích nhưng không phải một nút “dọn sạch”
+## 15. `@Sql(AFTER_TEST_METHOD)`: Useful, Yet Not a "Clean Everything" Button
 
-Spring TestContext hỗ trợ `@Sql` sau test method:
+Spring TestContext supports `@Sql` after a test method:
 
 ```java
 import org.springframework.test.context.jdbc.Sql;
@@ -850,60 +850,60 @@ import org.springframework.test.context.jdbc.Sql;
     executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD
 )
 class SqlCleanupExampleTests {
-    // Các test minh họa.
+    // Illustrative tests.
 }
 ```
 
-Đây chỉ là ví dụ annotation; bài học này **không tạo** file SQL đó. Script phải tồn tại trong classpath và phải có phạm vi dữ liệu đúng.
+This is only an annotation example; this lesson **does not create** that SQL file. The script must exist on the classpath and target the exact right data scope.
 
-Nhược điểm của một file SQL tĩnh:
+Drawbacks of a static SQL file:
 
-- Khó biết `orderId` ngẫu nhiên do method tạo nếu không có test namespace/owner column.
-- Một lệnh `TRUNCATE` toàn bảng có thể phá test song song.
-- Transaction mode và thứ tự thực thi listener/cleanup cần được kiểm soát.
-- SQL chạy sau test không tự đợi async worker hoặc resubmission job.
-- Cleanup database không xóa Kafka offset/RabbitMQ queue.
+- Hard to target random `orderId` values created per method without a test namespace/owner column.
+- A whole-table `TRUNCATE` breaks parallel tests.
+- Transaction mode and execution order between listeners and cleanup must be controlled.
+- Post-test SQL does not wait for async workers or resubmission jobs.
+- Database cleanup does not clear Kafka offsets or RabbitMQ queues.
 
-### 15.1. Transaction mode `ISOLATED` không sửa lỗi ownership
+### 15.1. `ISOLATED` Transaction Mode Does Not Fix Ownership Bugs
 
-Spring `@SqlConfig(transactionMode = ISOLATED)` có thể dùng để chạy script trong transaction mới, commit độc lập theo cơ chế listener/transaction manager được cấu hình. Điều này có thể cần khi row đã commit trong transaction khác, nhưng vẫn phải đảm bảo:
+Spring's `@SqlConfig(transactionMode = ISOLATED)` runs scripts in a new transaction that commits independently per the configured listener/transaction manager. This may be needed when rows committed in another transaction, yet you must still ensure:
 
-1. Script chỉ dọn dữ liệu thuộc test.
-2. Không xóa khi worker còn truy cập.
-3. Provider/data source và transaction manager đúng.
-4. Không mặc định script “sạch” khi có các side effect bên ngoài DB.
+1. The script deletes only data belonging to the test.
+2. It never deletes while workers still access rows.
+3. The provider/data source and transaction manager match.
+4. You never assume the script leaves everything "clean" when side effects exist outside the DB.
 
-Không thêm `ISOLATED` vào một script global-delete rồi coi đó là giải pháp.
+Do not slap `ISOLATED` onto a global-delete script and treat it as a solution.
 
-## 16. Quyết định khi nào nên **không xóa ngay**
+## 16. Deciding When **Not to Delete Immediately**
 
-Có những trường hợp “dọn sau test thất bại” nên được triển khai bằng **hủy môi trường riêng**, không phải xóa các row ngay tức khắc.
+Some "cleanup after test failure" cases are best handled by **destroying an isolated environment**, rather than deleting rows immediately.
 
-| Hoàn cảnh | Hành động được ưu tiên |
+| Situation | Preferred Action |
 | --- | --- |
-| Unit test chỉ tạo object local | Không cần DB cleanup; tạo fixture mới mỗi method. |
-| Test đồng bộ chỉ ghi trong test-managed transaction | Rollback thường đủ; xác minh không có commit riêng. |
-| Fixture/listener đã commit, không còn worker pending | Cleanup theo IDs với transaction commit riêng. |
-| Test timeout, worker chưa quiescent | Trì hoãn xóa, dừng worker/giữ namespace riêng, báo cleanup failure. |
-| Test intentionally để publication incomplete | Giữ để assert/recovery, sau đó dọn theo provider/scope. |
-| Fault injection phá DB schema/topic toàn cục | Dùng schema/container/broker riêng rồi hủy environment. |
-| CI job bị kill, `@AfterEach` không chạy | TTL/janitor theo job namespace hoặc container lifecycle. |
-| Hai test chạy parallel trên shared DB | Không global reset; ID/namespace/test-owned cleanup. |
+| Unit test creating only local objects | No DB cleanup needed; fresh fixtures per method. |
+| Synchronous test writing only in test-managed tx | Rollback usually suffices; verify no separate commits occurred. |
+| Committed fixture/listener, no pending workers | Delete by IDs in a separate committed transaction. |
+| Test timed out, workers not quiescent | Defer delete, stop workers / isolate namespace, report cleanup failure. |
+| Test intentionally leaves incomplete publication | Retain for assertions/recovery, then clean by provider/scope. |
+| Fault injection mutates global DB schema/topics | Use dedicated schema/container/broker, then destroy environment. |
+| CI job killed, `@AfterEach` never ran | TTL/janitor by job namespace or container lifecycle. |
+| Two tests running in parallel on shared DB | No global reset; ID/namespace/test-owned cleanup. |
 
-**Nguyên tắc:** “không để lại rò rỉ” không đồng nghĩa “xóa bất chấp trong cùng millisecond”. Nó nghĩa là không để tài nguyên của một test ảnh hưởng test khác, và có kế hoạch kết thúc vòng đời tài nguyên ngay cả khi test FAIL.
+**Principle:** "leave no leaks" does not mean "delete recklessly within the same millisecond." It means ensuring one test's resources never affect another test, and having a plan to end resource lifecycles even when tests FAIL.
 
-## 17. Cleanup của nhiều module phải giữ nguyên ranh giới Modulith
+## 17. Multi-Module Cleanup Must Preserve Modulith Boundaries
 
-Một test `orders` không nên import `payments.internal.PaymentRepository` hoặc `notifications.internal.OutboxRepository` chỉ để dọn dữ liệu. Cách đó phá ranh giới kiến trúc và có thể bỏ qua invariant của module sở hữu.
+An `orders` test must not import `payments.internal.PaymentRepository` or `notifications.internal.OutboxRepository` just to clean up data. That breaks architectural boundaries and can bypass owning modules' invariants.
 
-Tách trách nhiệm:
+Separate responsibilities:
 
-- **Module test:** gọi public command/query API để tạo baseline và quan sát state.
-- **Fixture/cleanup test-support ở module sở hữu:** có thể thao tác repository nội bộ *của chính module đó* theo scope hợp lệ.
-- **Integration-test infrastructure:** quản trị database schema/container, registry provider và broker namespace ở cấp môi trường, không biến admin API thành production contract xuyên module.
-- **Architecture verification:** bảo đảm production dependencies không vượt public API/named interface.
+- **Module tests:** invoke public command/query APIs to establish baselines and observe state.
+- **Fixture/cleanup test-support in the owning module:** may interact with *that module's own* internal repository within valid scope.
+- **Integration-test infrastructure:** manages database schemas/containers, registry providers, and broker namespaces at the environment level without turning admin APIs into cross-module production contracts.
+- **Architecture verification:** ensures production dependencies never bypass public APIs / named interfaces.
 
-Ví dụ cho event contract:
+Example event contract:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -911,7 +911,7 @@ Ví dụ cho event contract:
 package com.example.shop.payments.events;
 ```
 
-Và module `orders` chỉ phụ thuộc interface công khai đó:
+And `orders` depends solely on that public interface:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -920,7 +920,7 @@ Và module `orders` chỉ phụ thuộc interface công khai đó:
 package com.example.shop.orders;
 ```
 
-Test cấu trúc:
+Structural test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -935,90 +935,90 @@ class ModuleBoundaryTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class giả định. `verify()` kiểm tra module dependency graph, **không** kiểm chứng cleanup hoặc transaction delete đã commit. Cần kết hợp architecture test với behavior/isolation test.
+`ShopApplication` is a hypothetical Spring Boot application class. `verify()` checks the module dependency graph; it **does not** verify cleanup or committed delete transactions. Combine architecture tests with behavioral/isolation tests.
 
-## 18. CI quality gate: kiểm tra thất bại lẫn dọn dẹp
+## 18. CI Quality Gate: Testing Both Failures and Cleanup
 
-Một pipeline đáng tin không chỉ chạy happy path. Nên có:
+A trustworthy pipeline tests more than happy paths. Include:
 
-1. **Test lifecycle contract:** JUnit test kiểm chứng `finally`/`AutoCloseable` vẫn cleanup khi exception.
-2. **Failure-path harness:** cố ý làm test nội bộ fail, xác nhận `@AfterEach` thực thi và database/resource hậu điều kiện đúng.
-3. **Module behavior:** `@ApplicationModuleTest` + `Scenario` kiểm chứng event-specific state và baseline.
-4. **Committed DB cleanup:** test adapter xóa row theo ID trong transaction phù hợp; chạy cả sau lỗi setup/timeout.
-5. **Async quiescence:** test failure path có task pending và đảm bảo không xóa dữ liệu trước worker kết thúc.
-6. **Registry recovery:** incomplete publication được giữ qua pha cần thiết và không rò sang test khác.
-7. **Broker isolation:** Kafka/RabbitMQ consumer/group/queue retry/DLQ không bị bỏ lại.
-8. **Parallel safety:** nhiều test FAIL/pass cạnh nhau không xóa dữ liệu của nhau.
-9. **Architecture gate:** `ApplicationModules.of(...).verify()` vẫn PASS.
-10. **Cleanup evidence:** CI báo cleanup incomplete là failure, không green do retry che lỗi.
+1. **Test lifecycle contracts:** JUnit tests proving `finally`/`AutoCloseable` still cleans up on exceptions.
+2. **Failure-path harness:** intentionally fail an inner test, confirm `@AfterEach` executes, and verify database/resource post-conditions.
+3. **Module behavior:** `@ApplicationModuleTest` + `Scenario` verifying event-specific state and baselines.
+4. **Committed DB cleanup:** test adapters deleting rows by ID in proper transactions; run after setup errors/timeouts too.
+5. **Async quiescence:** failure-path tests with pending tasks verifying data is not deleted before workers finish.
+6. **Registry recovery:** incomplete publications retained across required phases without leaking to other tests.
+7. **Broker isolation:** Kafka/RabbitMQ consumers/groups/queues and retry/DLQs never left behind.
+8. **Parallel safety:** failing and passing tests running side by side never delete each other's data.
+9. **Architecture gate:** `ApplicationModules.of(...).verify()` keeps PASSING.
+10. **Cleanup evidence:** CI flags incomplete cleanup as a failure, never green because retries masked failures.
 
-Với Gradle project đã có task `test`:
+With a Gradle project containing the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu project có task integration/recovery riêng, CI cần chạy các task đó. Bài học này chỉ mô tả cách tổ chức quality gate, **không** thực thi Gradle hay Content QA.
+If the project has separate integration/recovery tasks, CI must run those tasks too. This lesson only describes how to organize quality gates; it **does not** execute Gradle or Content QA.
 
-### 18.1. Checklist trước khi merge
+### 18.1. Pre-Merge Checklist
 
-- [ ] Test có thể FAIL ở assertion mà teardown vẫn được gọi.
-- [ ] IDs/resource owner được ghi lại trước thao tác có thể commit rồi fail.
-- [ ] Cleanup không phụ thuộc test body đi đến dòng cuối.
-- [ ] Dữ liệu đã commit được dọn bằng transaction thực sự commit.
-- [ ] Không suy “`@Transactional` rollback” áp dụng cho worker ngoài test thread.
-- [ ] Không dùng `deleteAll()/TRUNCATE` trên database dùng chung.
-- [ ] Có completion/quiescence signal trước xóa nếu listener async.
-- [ ] Timeout cleanup hữu hạn; khi không an toàn, đánh dấu failure/quarantine.
-- [ ] Incomplete Event Publication Registry được quản lý theo event/target.
-- [ ] Kafka/RabbitMQ retry/offset/queue được cleanup trong scope test.
-- [ ] Observer/subscription/executor nào do test tạo đều có owner close.
-- [ ] Cleanup không làm mất dữ liệu của test parallel khác.
-- [ ] Test vẫn xác minh state bằng public module API, không import `internal` sai ranh giới.
-- [ ] CI giữ được cả assertion failure và cleanup failure để chẩn đoán.
+- [ ] Can tests FAIL an assertion while teardown is still invoked?
+- [ ] Are IDs/resource owners recorded before operations that may commit and then fail?
+- [ ] Does cleanup avoid relying on the test body reaching its final line?
+- [ ] Is committed data cleaned up by an actually committed transaction?
+- [ ] Is "`@Transactional` rollback" never assumed to cover workers outside the test thread?
+- [ ] Are `deleteAll()/TRUNCATE` avoided on shared databases?
+- [ ] Is there a completion/quiescence signal before deletion when listeners are async?
+- [ ] Are cleanup timeouts finite, flagging failures/quarantines when unsafe?
+- [ ] Are incomplete Event Publication Registry entries managed by event/target?
+- [ ] Are Kafka/RabbitMQ retries/offsets/queues cleaned up within test scope?
+- [ ] Do all test-created observers/subscriptions/executors have owners that close them?
+- [ ] Does cleanup avoid deleting data belonging to parallel tests?
+- [ ] Do tests verify state via public module APIs without importing `internal` across boundaries?
+- [ ] Does CI preserve both assertion failures and cleanup failures for diagnosis?
 
-## 19. Bài thực hành kiểm chứng thực tế
+## 19. Practical Verification Exercises
 
-**Bài A — bỏ cleanup sau assertion:** viết test tạo row đã commit, dùng `assertThrows` để mô phỏng một assertion fail trước câu lệnh xóa. Quan sát row còn tồn tại. Sửa bằng `try/finally`, kiểm chứng row count = 0 trong DB test riêng.
+**Exercise A — Skipped cleanup after assertion:** Write a test creating a committed row, use `assertThrows` to simulate an assertion failure before the delete call, and observe the row remains. Fix with `try/finally` and assert row count = 0 in an isolated test DB.
 
-**Bài B — `@AfterEach` lifecycle:** tạo một fixture test class cố ý FAIL ở method, teardown đánh dấu đã chạy. Dùng JUnit Platform TestKit hoặc engine harness để xác minh kết quả nội bộ FAIL và callback đã thực thi; harness ngoài phải PASS khi quan sát đúng.
+**Exercise B — `@AfterEach` lifecycle:** Create a fixture test class that intentionally FAILS in a test method while teardown records execution. Use JUnit Platform TestKit or an engine harness to verify the inner result FAILS and the callback ran; the outer harness must PASS upon observing both.
 
-**Bài C — partial setup:** fixture tạo order rồi ném exception khi khởi tạo observer. So sánh cách ghi nhận order ID trước/sau lệnh tạo. Sửa để cleanup có ID ngay cả khi setup chỉ thành công một phần.
+**Exercise C — Partial setup:** Have a fixture create an order and then throw when initializing an observer. Compare recording the order ID before vs. after creation. Fix so cleanup still has the ID even when setup only partially succeeds.
 
-**Bài D — transaction cleanup rollback:** fixture `REQUIRES_NEW` commit order, test đánh dấu `@Transactional`. Thử xóa row trong `@AfterEach` nhưng cùng test transaction bị rollback; quan sát row vẫn có. Sửa bằng cleanup transaction độc lập hoặc hạ tầng after-transaction phù hợp.
+**Exercise D — Cleanup transaction rollback:** Have a `REQUIRES_NEW` fixture commit an order in a `@Transactional` test. Try deleting the row in `@AfterEach` inside that same rolled-back test transaction and observe the row persists. Fix with an independent cleanup transaction or post-transaction infrastructure.
 
-**Bài E — async tail:** listener update order rồi còn xử lý audit/broker. Cho test fail sau khi thấy state đầu tiên. Chứng minh xóa DB ngay gây race; thêm completion signal, cleanup chỉ sau quiescence.
+**Exercise E — Async tail:** Have a listener update the order and then perform audit/broker work. Fail the test after observing the initial state. Show how immediate DB deletion causes a race; add a completion signal so cleanup waits for quiescence.
 
-**Bài F — failed retry:** một listener fail để registry giữ incomplete publication. Xác minh registry event/target của scenario, sau đó dọn theo provider đúng scope hoặc hủy DB test riêng. Không để resubmission của test sau xử lý event cũ.
+**Exercise F — Failed retry:** Have a listener fail so the registry retains an incomplete publication. Verify the scenario's registry event/target, then clean up per provider scope or destroy the dedicated test DB. Prevent subsequent tests' resubmission from processing the old event.
 
-**Bài G — Kafka:** producer send message rồi assertion fail; observer phải close và topic/group namespace phải được dọn/giải phóng theo ownership. Test kế tiếp không được nhận message từ scenario trước.
+**Exercise G — Kafka:** Have a producer send a message before an assertion fails; ensure the observer closes and topic/group namespaces are cleaned/released by ownership. Subsequent tests must not receive messages from the prior scenario.
 
-**Bài H — RabbitMQ:** consumer lỗi trước ack khiến message requeue. Thử cleanup DB khi queue còn message, quan sát nguy cơ redelivery. Sửa bằng queue/consumer lifecycle và namespace riêng.
+**Exercise H — RabbitMQ:** Fail a consumer before ack so the message requeues. Test cleaning the DB while the queue still holds the message and observe redelivery risk. Fix with queue/consumer lifecycles and dedicated namespaces.
 
-**Bài I — parallel failure:** hai tests chạy concurrent, test A cố tình fail và cleanup. Xác minh A chỉ xóa row thuộc A, không đụng row B. Tránh câu SQL `TRUNCATE` chung.
+**Exercise I — Parallel failures:** Run two tests concurrently where test A intentionally fails and cleans up. Verify A deletes only A's row without touching B's row. Avoid shared `TRUNCATE` SQL.
 
-**Bài J — cleanup lỗi kép:** assertion ném `AssertionError`, cleanup cũng ném `IOException`. Dùng `AutoCloseable`/try-with-resources và kiểm tra original failure cùng suppressed cleanup exception không bị nuốt.
+**Exercise J — Double failure in cleanup:** Have an assertion throw `AssertionError` while cleanup also throws `IOException`. Use `AutoCloseable`/`try-with-resources` and verify neither the original failure nor the suppressed cleanup exception is lost.
 
-**Bài K — kiến trúc:** kiểm tra `ApplicationModules.verify()` trong cùng CI; thử một cleanup adapter production import repository `internal` của module khác ở nhánh học tập, xác minh architecture gate bắt lỗi rồi hoàn nguyên.
+**Exercise K — Architecture:** Verify `ApplicationModules.verify()` in the same CI; try having a production cleanup adapter import another module's `internal` repository on a learning branch, confirm the architecture gate catches it, then revert.
 
-**Tiêu chí đạt:** test thất bại không làm tài nguyên của nó ảnh hưởng test khác; biết phân biệt callback được gọi với deletion đã commit; có chiến lược an toàn khi worker chưa dừng; cleanup đúng ID/transaction/provider và kiểm chứng hậu điều kiện.
+**Completion criteria:** Failed tests never let their resources affect other tests; learners distinguish callback invocation from committed deletion; safe strategies exist when workers haven't stopped; cleanup uses accurate IDs/transactions/providers; and post-conditions are verified.
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and References
 
-**Muốn xóa dữ liệu sau test thất bại, phải bảo đảm teardown chạy khi assertion ném lỗi, nhưng còn quan trọng hơn là xóa *đúng dữ liệu, đúng transaction, đúng thời điểm*.** `@AfterEach`/`finally` là điểm gọi cleanup; `TransactionTemplate` hoặc test infrastructure quyết định thao tác xóa đã commit hay chưa; completion signal và resource ownership quyết định có an toàn để xóa không.
+**To delete data after failed tests, ensure teardown runs when assertions throw, and even more importantly, delete *the exact data, in the right transaction, at the right time*.** `@AfterEach`/`finally` triggers cleanup; `TransactionTemplate` or test infrastructure determines whether deletion commits; completion signals and resource ownership determine whether deletion is safe.
 
-Trong Spring Modulith, event-driven tests còn có listener async, registry publication, message broker và module boundaries. Nếu timeout, không dùng global `deleteAll()` để ép suite sạch; ưu tiên dữ liệu theo ID, môi trường/schema/namespace riêng và quiescence trước teardown. Kết hợp `@ApplicationModuleTest`, `Scenario`, `ApplicationModules.verify()` cùng CI failure-path tests để giữ chất lượng bài kiểm thử kể cả khi test không thành công.
+In Spring Modulith, event-driven tests also involve async listeners, publication registries, message brokers, and module boundaries. On timeouts, never use global `deleteAll()` to force a clean suite; prefer ID-scoped data, dedicated environments/schemas/namespaces, and quiescence before teardown. Pair `@ApplicationModuleTest`, `Scenario`, and `ApplicationModules.verify()` with CI failure-path tests to keep test quality high even when tests fail.
 
-Tài liệu tham khảo:
+References:
 
-- [JUnit 5 — Lifecycle Methods](https://junit.org/junit5/docs/current/user-guide/#writing-tests-annotations): `@AfterEach`, `@AfterAll` và JUnit lifecycle.
-- [JUnit 5 — Extension Model](https://junit.org/junit5/docs/current/user-guide/#extensions): callback lifecycle, test watcher và quản lý resource.
-- [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): rollback, transaction boundary và lifecycle methods.
-- [Spring Framework — Executing SQL Scripts](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html): `@Sql`, execution phase và transaction mode.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context lifetime, cache và `@DirtiesContext`.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và event/state testing.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, listener và recovery.
-- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundary.
-- [Testcontainers for Java](https://java.testcontainers.org/): hủy môi trường DB/broker cô lập sau failure.
-- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): consumer, offsets, retry/DLT.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): RabbitMQ queue, ack/retry và lifecycle.
+- [JUnit 5 — Lifecycle Methods](https://junit.org/junit5/docs/current/user-guide/#writing-tests-annotations): `@AfterEach`, `@AfterAll`, and JUnit lifecycles.
+- [JUnit 5 — Extension Model](https://junit.org/junit5/docs/current/user-guide/#extensions): lifecycle callbacks, test watchers, and resource management.
+- [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): rollbacks, transaction boundaries, and lifecycle methods.
+- [Spring Framework — Executing SQL Scripts](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html): `@Sql`, execution phases, and transaction modes.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context lifetimes, caching, and `@DirtiesContext`.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and event/state testing.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, listeners, and recovery.
+- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
+- [Testcontainers for Java](https://java.testcontainers.org/): destroying isolated DB/broker environments after failures.
+- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): consumers, offsets, retries/DLT.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): RabbitMQ queues, acks/retries, and lifecycles.

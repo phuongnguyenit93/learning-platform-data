@@ -1,32 +1,32 @@
-# Kiểm tra đăng ký và danh sách command hiệu lực
+# Verifying Command Registration and Effective Command Lists
 
-## 1. Vì sao cần kiểm tra danh sách command khi ứng dụng khởi động?
+## 1. Why Verify the Command List at Application Startup?
 
-Một command có thể đã được viết trong source code nhưng chưa chắc đã xuất hiện trong Spring Shell. Command chỉ hoạt động khi cơ chế đăng ký nhận diện được lớp hoặc bean chứa nó, tạo được `CommandRegistration` và đưa registration vào catalog đang được shell sử dụng.
+A command may be written in source code without actually appearing in Spring Shell. A command only works when the registration mechanism discovers the class or bean containing it, builds a `CommandRegistration`, and places that registration into the catalog used by the shell.
 
-Ví dụ, một lớp `ProjectCommands` có thể chứa `@ShellMethod`, nhưng nếu package của lớp bị loại khỏi component scan thì Spring không tạo bean. Tương tự, một phương thức mang `@Command` cần được cơ chế đăng ký của annotation model nhận diện. Một `CommandRegistration` khai báo trong cấu hình cũng không có tác dụng nếu bean cấu hình đó không được nạp.
+For example, a `ProjectCommands` class may contain `@ShellMethod`, yet if its package is excluded from component scanning, Spring will never create the bean. Similarly, a method annotated with `@Command` must be picked up by the annotation model's registration mechanism. A `CommandRegistration` declared in a configuration class also has no effect if that configuration bean is never loaded.
 
-Kiểm tra danh sách command hiệu lực giúp phát hiện các lỗi này ngay trong test, trước khi người dùng mở REPL và thử từng lệnh.
+Verifying the effective command list catches these misconfigurations directly in tests, before a user opens the REPL and tries commands one by one.
 
-## 2. Phân biệt command được khai báo, được đăng ký và có thể thực thi
+## 2. Distinguishing Declared, Registered, and Executable Commands
 
-Khi kiểm thử, cần phân biệt ba trạng thái:
+When testing, distinguish between three states:
 
-| Trạng thái | Ý nghĩa | Cách kiểm tra |
+| State | Meaning | How to Verify |
 |---|---|---|
-| Được khai báo | Có method hoặc cấu hình mô tả command trong source code | Code review hoặc test cấu hình. |
-| Được đăng ký | Có `CommandRegistration` trong catalog hoặc được resolver cung cấp khi shell phân giải lệnh | Đọc `CommandCatalog` và kiểm tra `CommandResolver`. |
-| Có thể thực thi | Command hiện diện, không bị ẩn, đang available và target thực thi được | Kiểm tra metadata rồi gọi command qua test client. |
+| Declared | A method or configuration describing a command exists in source code | Code review or configuration tests. |
+| Registered | A `CommandRegistration` exists in the catalog or is supplied by a resolver during shell resolution | Inspect `CommandCatalog` and test `CommandResolver`. |
+| Executable | The command is present, not hidden, currently available, and its target runs properly | Check metadata, then invoke the command through the test client. |
 
-Một command có thể được đăng ký nhưng đang unavailable vì người dùng chưa kết nối máy chủ. Command cũng có thể được đăng ký nhưng bị đánh dấu hidden để không xuất hiện trong help và completion. Vì vậy, chỉ đếm số command trong catalog chưa đủ để kết luận người dùng nhìn thấy hoặc chạy được tất cả các lệnh đó.
+A command can be registered yet unavailable because the user has not connected to a server. A command can also be registered yet marked hidden so it stays out of help and completion. Therefore, simply counting commands in the catalog is not enough to conclude that users can see or run all of them.
 
-## 3. Những nguồn đăng ký command trong Spring Shell 3.x
+## 3. Command Registration Sources in Spring Shell 3.x
 
-Spring Shell 3.x hỗ trợ nhiều cách tạo command registration. Dù dùng annotation hay khai báo trực tiếp, shell cuối cùng vẫn làm việc với cấu trúc đăng ký command.
+Spring Shell 3.x supports multiple ways of creating command registrations. Regardless of whether annotations or programmatic builders are used, the shell ultimately works with command registration structures.
 
-### Annotation legacy: `@ShellComponent` và `@ShellMethod`
+### Legacy Annotations: `@ShellComponent` and `@ShellMethod`
 
-Đây là mô hình annotation quen thuộc trong các ứng dụng Spring Shell 3.x:
+This is the classic annotation model in Spring Shell 3.x applications:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -36,25 +36,25 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class ProjectCommands {
 
-    @ShellMethod(key = "project list", value = "Liệt kê các project")
+    @ShellMethod(key = "project list", value = "List projects")
     public String list(@ShellOption(value = "--owner", defaultValue = "all") String owner) {
         return "project-a, project-b";
     }
 
-    @ShellMethod(key = "project create", value = "Tạo một project")
+    @ShellMethod(key = "project create", value = "Create a project")
     public String create() {
-        return "Đã tạo project";
+        return "Project created";
     }
 }
 ~~~
 
-`@ShellComponent` đánh dấu bean có thể chứa shell method; `@ShellMethod` đánh dấu method được đăng ký thành command. Lớp phải được component scan tìm thấy. Nếu package chứa command bị loại bằng `excludeFilters`, bean sẽ không được tạo và các method cũng không được đăng ký.
+`@ShellComponent` marks a bean that can hold shell methods; `@ShellMethod` marks a method registered as a command. The class must be discovered by component scanning. If the command package is excluded via `excludeFilters`, the bean will not be created and its methods will not be registered.
 
-Nếu không đặt `key`, Spring Shell suy ra tên command từ tên method. Khi test danh sách command, hãy kiểm tra tên thực tế trong registration thay vì suy ra từ tên class hoặc tên bean.
+If `key` is omitted, Spring Shell derives the command name from the method name. When testing the command list, assert on the actual command name in the registration rather than inferring it from class or bean names.
 
-### Annotation model mới: `@Command`
+### Newer Annotation Model: `@Command`
 
-Spring Shell 3.x cũng có annotation model mới trong package `org.springframework.shell.command.annotation`. Lớp hoặc method dùng `@Command` cần được đăng ký thông qua `@EnableCommand` hoặc cơ chế scan tương ứng.
+Spring Shell 3.x also includes a newer annotation model in the `org.springframework.shell.command.annotation` package. Classes or methods annotated with `@Command` must be registered via `@EnableCommand` or an equivalent scanning mechanism.
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -76,11 +76,11 @@ class ShellCommandConfiguration {
 }
 ~~~
 
-Trong ứng dụng Spring Boot, auto-configuration có thể đảm nhiệm việc đăng ký các command target. Với ứng dụng không dùng Spring Boot hoặc cấu hình thủ công, cần khai báo rõ cơ chế enable/scan phù hợp. Khi test, hãy nạp đúng configuration chứa `@EnableCommand`.
+In a Spring Boot application, auto-configuration can handle registering command targets. In non-Boot applications or manual setups, explicitly declare the appropriate enable/scan mechanism. In tests, make sure to load the configuration containing `@EnableCommand`.
 
-### Programmatic registration bằng `CommandRegistration`
+### Programmatic Registration with `CommandRegistration`
 
-Với programmatic model, có thể định nghĩa registration thành bean:
+With the programmatic model, you can define registrations as beans:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -95,7 +95,7 @@ public class ProjectCommandConfiguration {
             CommandRegistration.BuilderSupplier builders) {
         return builders.get()
                 .command("project ping")
-                .description("Kiểm tra project service")
+                .description("Check project service")
                 .group("Project")
                 .withTarget()
                     .function(context -> "pong")
@@ -105,13 +105,13 @@ public class ProjectCommandConfiguration {
 }
 ~~~
 
-`CommandRegistration.BuilderSupplier` cung cấp builder đã được áp dụng các customizer mặc định của ứng dụng. Spring Shell auto-configuration sử dụng `CommandCatalogCustomizer` để đưa các `CommandRegistration` bean vào catalog.
+`CommandRegistration.BuilderSupplier` provides a builder pre-configured with the application's default customizers. Spring Shell auto-configuration uses `CommandCatalogCustomizer` to place `CommandRegistration` beans into the catalog.
 
-Nếu cần đăng ký hoặc hủy đăng ký command trong lúc ứng dụng đang chạy, có thể inject `CommandCatalog` rồi gọi `register(...)` hoặc `unregister(...)`.
+If you need to register or unregister commands dynamically at runtime, inject `CommandCatalog` and call `register(...)` or `unregister(...)`.
 
-## 4. Đọc danh sách command hiệu lực qua CommandCatalog
+## 4. Reading the Effective Command List via CommandCatalog
 
-Trong Spring Shell 3.x, `CommandCatalog` là API quản lý các `CommandRegistration`. Có thể inject catalog vào test hoặc một service chẩn đoán:
+In Spring Shell 3.x, `CommandCatalog` is the API managing `CommandRegistration` instances. You can inject the catalog into tests or diagnostic services:
 
 ~~~java
 import java.util.Map;
@@ -135,9 +135,9 @@ public class CommandInventory {
 }
 ~~~
 
-`getRegistrations()` trả về map các registration được catalog quản lý, được ánh xạ theo tên command. Map trả về là bản sao; sửa map này không đăng ký hoặc hủy đăng ký command trong catalog. Muốn thay đổi catalog, hãy gọi `register(...)` hoặc `unregister(...)` trên chính `CommandCatalog`.
+`getRegistrations()` returns a map of registrations managed by the catalog, keyed by command name. The returned map is a copy; mutating it does not register or unregister commands in the catalog. To modify the catalog, call `register(...)` or `unregister(...)` directly on `CommandCatalog`.
 
-Có thể lấy tên command và sắp xếp để hiển thị ổn định:
+You can extract and sort command names for deterministic output:
 
 ~~~java
 import java.util.List;
@@ -150,11 +150,11 @@ public List<String> commandNames() {
 }
 ~~~
 
-`getCommand()` trả về tên command đã đăng ký, có thể gồm nhiều từ như `project list`. Không dùng tên class hoặc tên method làm khóa test khi command đã khai báo `key`/`command` tường minh.
+`getCommand()` returns the registered command name, which may contain multiple words like `project list`. Do not use class names or method names as test keys when the command explicitly specifies `key`/`command`.
 
-## 5. Viết test xác nhận các command bắt buộc đã được đăng ký
+## 5. Writing Tests to Verify Required Commands Are Registered
 
-Đây là test cơ bản để kiểm tra catalog sau khi Spring context được khởi tạo:
+Here is a foundational test to verify the catalog once the Spring context initializes:
 
 ~~~java
 import java.util.Map;
@@ -186,28 +186,28 @@ class CommandRegistrationTests {
 }
 ~~~
 
-`ShellApplication` là configuration hoặc lớp Spring Boot chính của ứng dụng, nơi component scan và các configuration đăng ký command được kích hoạt. `@ShellTest` chuẩn bị hạ tầng test cho Spring Shell.
+`ShellApplication` is the application's main Spring Boot class or configuration where component scanning and command registration configurations are enabled. `@ShellTest` prepares the test infrastructure for Spring Shell.
 
-Các test dùng `@ShellTest` cần test support của Spring Shell: `spring-shell-test` và `spring-shell-test-autoconfigure` với test scope. Ví dụ dùng `await()` cần Awaitility trên test classpath; nếu dependency này chưa được kéo vào qua cấu hình test hiện tại, hãy khai báo thêm nó.
+Tests using `@ShellTest` require Spring Shell test support: `spring-shell-test` and `spring-shell-test-autoconfigure` in test scope. Examples using `await()` require Awaitility on the test classpath; if it is not already pulled in by your current test setup, declare it explicitly.
 
-Nên kiểm tra những command nghiệp vụ quan trọng bằng `containsKeys(...)` thay vì khóa cứng tổng số phần tử trong catalog. Số lượng command có thể thay đổi theo built-in commands, profile, feature flag hoặc cấu hình bật/tắt một command có sẵn.
+Prefer checking critical business commands with `containsKeys(...)` instead of hardcoding the exact total size of the catalog. The command count can vary with built-in commands, active profiles, feature flags, or properties enabling/disabling built-in commands.
 
-## 6. Kiểm tra metadata của từng registration
+## 6. Inspecting Metadata on Each Registration
 
-`CommandRegistration` cung cấp nhiều thuộc tính để xác nhận command được đăng ký đúng cấu hình:
+`CommandRegistration` exposes multiple properties to verify that a command is configured accurately:
 
-| Getter | Thông tin |
+| Getter | Information |
 |---|---|
-| `getCommand()` | Tên command. |
-| `getDescription()` | Mô tả command. |
-| `getGroup()` | Nhóm hiển thị trong help. |
-| `getOptions()` | Danh sách option. |
-| `getAliases()` | Alias của command. |
-| `getAvailability()` | Trạng thái availability hiện tại. |
-| `getInteractionMode()` | Chế độ tương tác được khai báo. |
-| `isHidden()` | Command có bị ẩn hay không. |
+| `getCommand()` | Command name. |
+| `getDescription()` | Command description. |
+| `getGroup()` | Group displayed in help. |
+| `getOptions()` | List of options. |
+| `getAliases()` | Command aliases. |
+| `getAvailability()` | Current availability state. |
+| `getInteractionMode()` | Declared interaction mode. |
+| `isHidden()` | Whether the command is hidden. |
 
-Ví dụ kiểm tra tên, mô tả và option:
+Example checking name, description, and options:
 
 ~~~java
 @Test
@@ -217,32 +217,32 @@ void projectListHasExpectedMetadata() {
 
     assertThat(registration).isNotNull();
     assertThat(registration.getCommand()).isEqualTo("project list");
-    assertThat(registration.getDescription()).isEqualTo("Liệt kê các project");
+    assertThat(registration.getDescription()).isEqualTo("List projects");
     assertThat(registration.getGroup()).isEqualTo("Project");
     assertThat(registration.getOptions()).hasSize(1);
 }
 ~~~
 
-Đoạn test khớp với ví dụ `ProjectCommands` ở phần 3: `project list` khai báo một option `--owner`. Hãy điều chỉnh assertion theo contract thật của command. Khi chỉ cần bảo đảm option tồn tại, có thể kiểm tra số lượng hoặc tên option thay vì so sánh toàn bộ object nội bộ.
+This test matches the `ProjectCommands` example in section 3: `project list` declares one `--owner` option. Adjust assertions to match your command's real contract. When you only need to confirm an option exists, checking option count or names is preferable to comparing full internal objects.
 
-Metadata giúp phát hiện những lỗi như mô tả bị bỏ trống, command bị đưa vào sai group, option không được đăng ký hoặc key command khác với tài liệu hướng dẫn.
+Metadata checks catch defects like blank descriptions, commands placed in the wrong group, unregistered options, or command keys diverging from user documentation.
 
-## 7. Phân biệt hidden với unavailable
+## 7. Distinguishing Hidden from Unavailable
 
-Hai trạng thái này có ý nghĩa khác nhau:
+These two states carry distinct meanings:
 
-| Trạng thái | Registration có tồn tại? | Hiển thị trong help/completion? | Có thể gọi? |
+| State | Registration Exists? | Shown in Help/Completion? | Can Be Invoked? |
 |---|---|---|---|
-| Command bình thường và available | Có | Có | Có. |
-| Command unavailable | Có | Có thể vẫn xuất hiện kèm lý do không khả dụng | Không thể thực thi cho đến khi điều kiện được đáp ứng. |
-| Command hidden | Có | Không xuất hiện trong danh sách help và completion | Vẫn có thể gọi nếu biết tên và command không bị chặn bởi điều kiện khác. |
-| Không được đăng ký | Không | Không | Không. |
+| Normal and available command | Yes | Yes | Yes. |
+| Unavailable command | Yes | May still appear alongside an unavailability reason | Cannot execute until the condition is satisfied. |
+| Hidden command | Yes | Omitted from help and completion lists | Still invocable if the name is known and no other guard blocks it. |
+| Unregistered | No | No | No. |
 
-Có thể đặt `hidden` trên programmatic `CommandRegistration` hoặc dùng thuộc tính `hidden` của annotation model mới `@Command`. Không nên xem việc ẩn command như cơ chế phân quyền hoặc bảo mật. Nếu command có thể thay đổi dữ liệu nhạy cảm, vẫn phải kiểm tra quyền ở tầng nghiệp vụ.
+You can set `hidden` on a programmatic `CommandRegistration` or via the `hidden` attribute of the newer `@Command` annotation. Never treat hiding a command as an authorization or security boundary. If a command mutates sensitive data, still enforce permissions at the business layer.
 
-Availability có thể thay đổi theo trạng thái ứng dụng. Ví dụ, `project deploy` chỉ khả dụng sau khi người dùng kết nối môi trường đích:
+Availability can change dynamically based on application state. For instance, `project deploy` is only available after the user connects to a target environment:
 
-Đây là phần trích từ một `@Configuration` bean; `connected` là trạng thái được cập nhật bởi luồng kết nối của ứng dụng, còn `deployProject()` đại diện cho service triển khai.
+Below is an excerpt from a `@Configuration` bean; `connected` represents state updated by the application's connection flow, and `deployProject()` represents the deployment service call.
 
 ~~~java
 import org.springframework.shell.Availability;
@@ -253,10 +253,10 @@ private boolean connected;
 CommandRegistration deployCommand(CommandRegistration.BuilderSupplier builders) {
     return builders.get()
             .command("project deploy")
-            .description("Triển khai project")
+            .description("Deploy project")
             .availability(() -> connected
                     ? Availability.available()
-                    : Availability.unavailable("Chưa kết nối môi trường đích"))
+                    : Availability.unavailable("Not connected to target environment"))
             .withTarget()
                 .consumer(context -> deployProject())
                 .and()
@@ -264,7 +264,7 @@ CommandRegistration deployCommand(CommandRegistration.BuilderSupplier builders) 
 }
 ~~~
 
-Khi test availability, hãy thiết lập trạng thái ứng dụng trước khi đọc `getAvailability()`:
+When testing availability, establish the application state before reading `getAvailability()`:
 
 ~~~java
 @Test
@@ -274,17 +274,17 @@ void deployCommandIsUnavailableBeforeConnection() {
 
     assertThat(registration.getAvailability().isAvailable()).isFalse();
     assertThat(registration.getAvailability().getReason())
-            .contains("Chưa kết nối");
+            .contains("Not connected");
 }
 ~~~
 
-Test khác nên kết nối môi trường rồi xác nhận command trở thành available. Đừng đánh dấu test thất bại chỉ vì một command được đăng ký nhưng hiện tại chưa thể thực thi; đó có thể là hành vi đúng theo nghiệp vụ.
+Another test should connect to the environment and confirm the command becomes available. Do not mark a test as failed simply because a registered command is currently unavailable; that may be the exact expected business behavior.
 
-## 8. Kiểm tra danh sách hiển thị trong help
+## 8. Checking the List Displayed by Help
 
-Catalog là nơi kiểm tra registration. Lệnh `help` xác nhận điều người dùng thực sự nhìn thấy sau khi shell áp dụng quy tắc hiển thị, group và availability.
+The catalog verifies registrations. The `help` command verifies what users actually see after the shell applies visibility, grouping, and availability rules.
 
-Spring Shell cung cấp `ShellTestClient` để chạy shell trong test. Với non-interactive session, có thể gọi help rồi kiểm tra màn hình:
+Spring Shell provides `ShellTestClient` to run the shell in tests. Using a non-interactive session, you can run `help` and inspect the screen:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -321,13 +321,13 @@ class CommandHelpTests {
 }
 ~~~
 
-Awaitility chờ output ổn định trước khi assertion. Điều này hữu ích vì test shell mô phỏng terminal và việc cập nhật màn hình có thể diễn ra bất đồng bộ.
+Awaitility waits for the output to settle before running assertions. This is helpful because shell tests emulate a terminal and screen updates can happen asynchronously.
 
-Nếu một command hidden, hãy xác nhận nó vẫn có registration trong catalog nhưng không xuất hiện trong output help. Nếu command unavailable, kiểm tra cả lý do hiển thị và trạng thái availability thay vì chỉ tìm chuỗi tên command.
+If a command is hidden, verify that its registration exists in the catalog while its name does not appear in `help` output. If a command is unavailable, verify both its displayed reason and availability state rather than merely searching for the command name string.
 
-## 9. Kiểm tra command có thực sự thực thi được
+## 9. Verifying That Commands Actually Execute
 
-Một registration có thể có mặt trong catalog nhưng target vẫn cấu hình sai. Hãy chạy command qua `ShellTestClient` để xác nhận parser, target và output hoạt động cùng nhau.
+A registration can exist in the catalog while its target is still misconfigured. Run the command through `ShellTestClient` to verify that the parser, target, and output work together.
 
 ~~~java
 @Test
@@ -343,13 +343,13 @@ void projectListCanBeInvoked() {
 }
 ~~~
 
-Test này xác nhận command không chỉ tồn tại trong catalog mà còn có thể được shell phân giải, gọi target và hiển thị kết quả. Với command nhận option, hãy chạy thêm trường hợp có và không có option, giá trị hợp lệ và không hợp lệ.
+This test confirms that the command not only exists in the catalog, but can also be resolved by the shell, invoke its target, and display output. For commands accepting options, test both with and without options, using valid and invalid values.
 
-Đối với command cần nhập liệu tương tác, dùng `shellTestClient.interactive().run()` rồi gửi chuỗi phím vào session. Với command non-interactive, `nonInteractive("command name", "--option", "value")` phù hợp hơn.
+For commands requiring interactive input, use `shellTestClient.interactive().run()` and write key sequences into the session. For non-interactive commands, `nonInteractive("command name", "--option", "value")` is better suited.
 
-## 10. Kiểm tra đăng ký động và hủy đăng ký
+## 10. Testing Dynamic Registration and Unregistration
 
-`CommandCatalog` cho phép đăng ký hoặc hủy đăng ký command khi ứng dụng đang chạy. Test cần dọn registration sau khi hoàn tất để không làm ảnh hưởng test khác:
+`CommandCatalog` lets you register or unregister commands while the application is running. Tests must clean up dynamic registrations afterward so they do not affect other tests:
 
 ~~~java
 import org.springframework.shell.command.CommandRegistration;
@@ -358,7 +358,7 @@ import org.springframework.shell.command.CommandRegistration;
 void commandCanBeRegisteredAndUnregisteredDynamically() {
     CommandRegistration diagnostic = CommandRegistration.builder()
             .command("diagnostics ping")
-            .description("Kiểm tra trạng thái diagnostics")
+            .description("Check diagnostics status")
             .withTarget()
                 .function(context -> "pong")
                 .and()
@@ -379,15 +379,15 @@ void commandCanBeRegisteredAndUnregisteredDynamically() {
 }
 ~~~
 
-Không cố thêm command vào map do `getRegistrations()` trả về. Map đó chỉ là bản sao. Việc đăng ký phải gọi `commandCatalog.register(...)`; việc hủy phải gọi `commandCatalog.unregister(...)`.
+Do not try to insert commands into the map returned by `getRegistrations()`. That map is only a copy. Registration must call `commandCatalog.register(...)`; removal must call `commandCatalog.unregister(...)`.
 
-Trong ứng dụng thực tế, chỉ đăng ký hoặc hủy command khi trạng thái nghiệp vụ thực sự yêu cầu. Tránh để nhiều nơi cùng tự ý thay đổi catalog vì sẽ khó kiểm soát danh sách lệnh theo từng thời điểm.
+In real applications, only register or unregister commands dynamically when business state genuinely requires it. Avoid mutating the catalog from too many places, as it becomes hard to track the active command list over time.
 
-## 11. Kiểm tra CommandCatalogCustomizer và CommandResolver
+## 11. Testing CommandCatalogCustomizer and CommandResolver
 
-Hai extension point này giải quyết hai nhu cầu khác nhau.
+These two extension points address different needs.
 
-**`CommandCatalogCustomizer`** thay đổi catalog trong giai đoạn cấu hình. Ví dụ, ứng dụng có thể đăng ký thêm command chẩn đoán dùng chung:
+**`CommandCatalogCustomizer`** modifies the catalog during configuration. For instance, an application might register shared diagnostic commands:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -400,7 +400,7 @@ CommandCatalogCustomizer diagnosticsCustomizer(
     return catalog -> {
         CommandRegistration registration = builders.get()
                 .command("diagnostics version")
-                .description("Hiển thị phiên bản ứng dụng")
+                .description("Display application version")
                 .withTarget()
                     .function(context -> "1.0.0")
                     .and()
@@ -411,9 +411,9 @@ CommandCatalogCustomizer diagnosticsCustomizer(
 }
 ~~~
 
-Test nên xác nhận command do customizer thêm vào xuất hiện trong `getRegistrations()` sau khi context khởi tạo.
+Tests should verify that the command added by the customizer appears in `getRegistrations()` once the context initializes.
 
-**`CommandResolver`** cung cấp registration động theo trạng thái runtime. Ví dụ, một số command chỉ tồn tại khi ứng dụng đang kết nối với một môi trường đích:
+**`CommandResolver`** supplies registrations dynamically according to runtime state. For example, certain commands may only exist when the application is connected to a remote target environment:
 
 ~~~java
 import java.util.List;
@@ -432,7 +432,7 @@ public class RemoteCommandResolver implements CommandResolver {
         this.connectionState = connectionState;
         this.remoteStatus = CommandRegistration.builder()
                 .command("remote status")
-                .description("Xem trạng thái môi trường từ xa")
+                .description("View remote environment status")
                 .withTarget()
                     .function(context -> "connected")
                     .and()
@@ -448,69 +448,69 @@ public class RemoteCommandResolver implements CommandResolver {
 }
 ~~~
 
-`CommandResolver.resolve()` được gọi mỗi khi shell cần phân giải command. Không thực hiện truy vấn mạng chậm hoặc thao tác nặng trong resolver vì điều đó làm việc nhập lệnh bị chậm. Nếu cần kiểm tra trạng thái từ xa, hãy cập nhật `ConnectionState` ở một luồng riêng và để resolver đọc snapshot nhanh.
+`CommandResolver.resolve()` is called whenever the shell needs to resolve commands. Never perform slow network requests or heavy operations inside a resolver, as that degrades command input responsiveness. If you need to check remote state, update `ConnectionState` on a separate thread and let the resolver read a fast snapshot.
 
-Với resolver, nên có hai loại test:
+For a resolver, write two kinds of tests:
 
-1. Unit test gọi `resolve()` trực tiếp khi trạng thái kết nối bật và tắt.
-2. Integration test dùng `ShellTestClient` để xác nhận `remote status` có thể được phân giải ở trạng thái phù hợp và không được phân giải khi điều kiện không còn đúng.
+1. Unit tests calling `resolve()` directly with connection state toggled on and off.
+2. Integration tests using `ShellTestClient` to verify that `remote status` resolves when connected and fails to resolve when disconnected.
 
-Không chỉ dựa vào một lần đọc `CommandCatalog.getRegistrations()` để kết luận về command do resolver cung cấp. Hãy kiểm tra cả kết quả resolver và hành vi phân giải thực tế của shell.
+Do not rely solely on a single read of `CommandCatalog.getRegistrations()` to draw conclusions about resolver-supplied commands. Test both the resolver output and the shell's actual resolution behavior.
 
-## 12. Những nguyên nhân thường khiến command không xuất hiện
+## 12. Common Reasons Commands Fail to Appear
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Lớp `@ShellComponent` không có trong catalog | Package không nằm trong component scan hoặc bị exclude | Kiểm tra package của application class và `ComponentScan`. |
-| Method không thành command | Thiếu `@ShellMethod` hoặc annotation đặt sai | Kiểm tra method và lớp chứa method. |
-| `@Command` không được đăng ký | Thiếu `@EnableCommand` hoặc cấu hình scan tương ứng | Kiểm tra configuration được nạp trong test. |
-| Programmatic command không có | Bean `CommandRegistration` hoặc configuration không được tạo | Kiểm tra profile, condition và context configuration. |
-| Command do customizer thêm không xuất hiện | `CommandCatalogCustomizer` không phải Spring bean hoặc không được nạp | Kiểm tra bean và catalog sau khi context khởi tạo. |
-| Command động lúc có lúc không | `CommandResolver` trả danh sách theo trạng thái hiện tại | Test `resolve()` với từng trạng thái. |
-| Command có trong catalog nhưng không thấy trong help | Registration được đánh dấu hidden | Kiểm tra `isHidden()`. |
-| Command có trong help nhưng không chạy | Availability hiện tại là unavailable hoặc target lỗi | Kiểm tra `getAvailability()` và gọi command qua test client. |
-| Tên command trong test khác thực tế | `key`/`command` nhiều từ hoặc tên mặc định được suy ra từ method | Đọc `getCommand()` trong registration. |
+| `@ShellComponent` class missing from catalog | Package is outside component scan or excluded | Check the application class package and `ComponentScan`. |
+| Method does not become a command | Missing `@ShellMethod` or annotation placed incorrectly | Inspect the method and its enclosing class. |
+| `@Command` is not registered | Missing `@EnableCommand` or corresponding scan config | Verify the configurations loaded in the test. |
+| Programmatic command missing | `CommandRegistration` bean or configuration not created | Check profiles, conditions, and context configuration. |
+| Customizer-added command missing | `CommandCatalogCustomizer` is not a Spring bean or not loaded | Check the bean and inspect the catalog after context startup. |
+| Dynamic command appears inconsistently | `CommandResolver` returns lists based on current state | Test `resolve()` under each state. |
+| Command is in catalog but missing from help | Registration is marked hidden | Check `isHidden()`. |
+| Command appears in help but fails to run | Current availability is unavailable or target fails | Check `getAvailability()` and invoke via the test client. |
+| Command name in test differs from runtime | Multi-word `key`/`command` or default name derived from method | Inspect `getCommand()` on the registration. |
 
-Ngoài ra, các command built-in có thể được bật hoặc tắt theo cấu hình. Không nên viết test phụ thuộc vào tổng số command cố định nếu test không kiểm soát tất cả properties và extension point.
+In addition, built-in commands can be enabled or disabled via configuration. Avoid writing tests that depend on a fixed total command count unless the test controls all properties and extension points.
 
-## 13. Bộ test đề xuất cho danh sách command
+## 13. Recommended Test Suite for Command Lists
 
-Một bộ test tốt nên bao phủ nhiều lớp:
+A solid test suite covers multiple layers:
 
-| Phạm vi | Điều cần xác nhận |
+| Scope | What to Verify |
 |---|---|
-| Catalog | Các command nghiệp vụ bắt buộc đã được đăng ký. |
-| Metadata | Tên, mô tả, group, option và alias đúng. |
-| Hidden | Command nội bộ được ẩn khỏi help/completion theo yêu cầu. |
-| Availability | Command chuyển trạng thái available/unavailable theo điều kiện. |
-| Help | Các command người dùng cần biết xuất hiện trong danh sách help. |
-| Invocation | Command được parser phân giải, gọi target và trả output đúng. |
-| Dynamic registration | `register` và `unregister` cập nhật catalog như mong đợi. |
-| Resolver | Danh sách động phản ánh trạng thái runtime và không gây chậm khi phân giải. |
-| Configuration | Profile, property và component scan tạo đúng danh sách command ở từng cấu hình. |
+| Catalog | Required business commands are registered. |
+| Metadata | Names, descriptions, groups, options, and aliases match expectations. |
+| Hidden | Internal commands are hidden from help/completion as intended. |
+| Availability | Commands transition between available and unavailable based on conditions. |
+| Help | User-facing commands appear in the `help` listing. |
+| Invocation | Commands are resolved by the parser, invoke targets, and return expected output. |
+| Dynamic registration | `register` and `unregister` update the catalog as expected. |
+| Resolver | Dynamic command lists reflect runtime state without slowing down resolution. |
+| Configuration | Profiles, properties, and component scans produce the right command list per configuration. |
 
-Nên kiểm tra cả cấu hình mặc định và các profile/feature flag quan trọng. Với mỗi profile, chỉ assert các command thuộc contract của profile đó; không so sánh tổng số registration giữa những môi trường có built-in command khác nhau.
+Test both the default configuration and major profiles or feature flags. For each profile, assert only on the commands belonging to that profile's contract; never compare total registration counts across environments with differing built-in commands.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Mọi lớp chứa command annotation đều được Spring tạo bean hoặc được enable đúng cách.
-- [ ] Các `CommandRegistration` bean được nạp trong application context.
-- [ ] Các `CommandCatalogCustomizer` cần thiết đã chạy.
-- [ ] Các `CommandResolver` trả đúng danh sách theo trạng thái runtime.
-- [ ] Các command bắt buộc có mặt trong `CommandCatalog.getRegistrations()`.
-- [ ] Tên command, mô tả, group và options đúng.
-- [ ] Command hidden không xuất hiện ngoài ý muốn.
-- [ ] Availability và lý do unavailable được kiểm tra.
-- [ ] Help hiển thị đúng command người dùng cần thấy.
-- [ ] Các command quan trọng thực thi thành công qua `ShellTestClient`.
-- [ ] Test không phụ thuộc vào tổng số command built-in cố định.
-- [ ] Các test đăng ký động luôn hủy registration sau khi hoàn tất.
+- [ ] Every class with command annotations is created as a Spring bean or properly enabled.
+- [ ] All `CommandRegistration` beans are loaded into the application context.
+- [ ] Required `CommandCatalogCustomizer` beans have executed.
+- [ ] All `CommandResolver` implementations return the expected list per runtime state.
+- [ ] Required commands are present in `CommandCatalog.getRegistrations()`.
+- [ ] Command names, descriptions, groups, and options are accurate.
+- [ ] Hidden commands do not appear unintentionally.
+- [ ] Availability states and unavailability reasons are verified.
+- [ ] Help displays the exact commands users should see.
+- [ ] Critical commands execute successfully through `ShellTestClient`.
+- [ ] Tests do not depend on a hardcoded total number of built-in commands.
+- [ ] Dynamic registration tests always unregister commands upon completion.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Shell 3.x, kiểm tra danh sách command hiệu lực nên bắt đầu từ `CommandCatalog.getRegistrations()`. Map này cho biết những `CommandRegistration` catalog đang quản lý và cung cấp metadata để test tên, mô tả, group, options, aliases, hidden và availability. Sau đó dùng `ShellTestClient` để xác nhận help hiển thị đúng và command thực sự chạy được. Với command động, cần kiểm tra riêng `CommandResolver.resolve()` và hành vi phân giải của shell. Kết hợp test catalog, metadata, help và invocation sẽ phát hiện sớm lỗi component scan, thiếu cấu hình enable, condition sai hoặc command không khả dụng.
+In Spring Shell 3.x, verifying the effective command list should start with `CommandCatalog.getRegistrations()`. This map reveals every `CommandRegistration` managed by the catalog and exposes metadata to test names, descriptions, groups, options, aliases, hidden flags, and availability. Next, use `ShellTestClient` to verify that `help` renders properly and commands actually execute. For dynamic commands, test `CommandResolver.resolve()` separately alongside shell resolution behavior. Combining catalog, metadata, help, and invocation tests catches component scan mistakes, missing enablement configuration, wrong conditions, and unavailable commands early.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Command Registration](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/registration.html)
 - [Spring Shell 3.4 – Command Catalog](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/commandcatalog.html)

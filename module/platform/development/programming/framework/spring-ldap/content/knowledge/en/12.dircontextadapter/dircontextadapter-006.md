@@ -1,8 +1,8 @@
-# ModificationItem sinh ra từ thay đổi trên DirContextAdapter trong Spring LDAP
+# ModificationItem Generated from Changes on DirContextAdapter in Spring LDAP
 
-## 1. Bài toán: thay đổi entry mà không tự lập mảng ModificationItem
+## 1. Problem: Updating an Entry Without Manually Building ModificationItem Arrays
 
-Trong một ứng dụng sử dụng **Spring LDAP**, lập trình viên thường đọc một entry, sửa vài thuộc tính rồi gửi cập nhật tới LDAP server. Với API JNDI trực tiếp, cách phổ biến là tự tạo các phần tử `ModificationItem`:
+In an application using **Spring LDAP**, developers often read an entry, edit a few attributes, and send updates to the LDAP server. With the raw JNDI API, a common approach is manually constructing `ModificationItem` elements:
 
 ~~~java
 ModificationItem[] changes = {
@@ -15,91 +15,91 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(dn, changes);
 ~~~
 
-Cách này phù hợp khi đã biết chính xác những thay đổi cần gửi. Nhưng nếu entry có nhiều trường tùy chọn, form chỉnh sửa có thể thay một số thuộc tính và giữ nguyên phần còn lại. Việc tự xây mảng thay đổi dễ dẫn đến **ghi đè giá trị cũ**, đặc biệt với thuộc tính đa trị.
+This works well when you already know the exact modifications to send. However, when an entry has many optional fields, an edit form may change some attributes and leave the rest untouched. Manually building modification arrays easily leads to **overwriting existing values**, especially for multi-valued attributes.
 
-**`DirContextAdapter`** của Spring LDAP giải quyết một phần khó khăn đó: adapter biểu diễn entry LDAP dưới dạng `DirContextOperations`, cung cấp phương thức đọc/sửa thuộc tính và có thể tạo các `ModificationItem` từ thay đổi đã thực hiện so với trạng thái ban đầu. Điểm cần hiểu là **adapter hỗ trợ theo dõi thay đổi ở phía client**; LDAP server chỉ thấy yêu cầu Modify sau khi ứng dụng chủ động gọi template.
+Spring LDAP's **`DirContextAdapter`** solves part of this difficulty: the adapter represents an LDAP entry as `DirContextOperations`, provides methods to read/edit attributes, and can generate `ModificationItem`s from the changes made relative to the initial state. The key point is that **the adapter handles change tracking on the client side**; the LDAP server only sees a Modify request after the application explicitly calls the template.
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ~~~text
-1. LDAP server trả entry Alice
+1. LDAP server returns Alice's entry
            |
            v
 2. LdapTemplate.lookupContext(dn)
            |
            v
 3. DirContextOperations / DirContextAdapter
-   - trạng thái thuộc tính lúc đọc
-   - trạng thái thuộc tính được sửa qua API adapter
+   - attribute state when read
+   - attribute state modified via adapter API
            |
            v
 4. context.setAttributeValue("mail", "alice.new@example.org")
            |
            v
 5. context.getModificationItems()
-   -> ModificationItem[] đại diện thay đổi
+   -> ModificationItem[] representing changes
            |
            v
 6. ldapTemplate.modifyAttributes(context)
            |
            v
-7. LDAP Modify request -> server kiểm tra ACL, schema, DN
+7. LDAP Modify request -> server checks ACL, schema, DN
 ~~~
 
-**Mục tiêu bài học:**
+**Lesson Objectives:**
 
-- Hiểu vai trò `DirContextAdapter`, `DirContextOperations` và `ModificationItem` trong Spring LDAP.
-- Biết cách đọc entry bằng `lookupContext`, thay đổi bằng API adapter và gửi thay đổi bằng `modifyAttributes`.
-- Phân biệt ba mã JNDI **ADD**, **REPLACE**, **REMOVE** với logic theo dõi trạng thái.
-- Hiểu thuộc tính đa trị, no-op, rủi ro thay đổi qua đường vòng, concurrency và kiểm thử.
-- Thực hành cập nhật an toàn với DN, schema, TLS, pooling và quyền LDAP tối thiểu.
+- Understand the roles of `DirContextAdapter`, `DirContextOperations`, and `ModificationItem` in Spring LDAP.
+- Know how to read an entry with `lookupContext`, modify it via the adapter API, and send changes with `modifyAttributes`.
+- Distinguish the three JNDI opcodes **ADD**, **REPLACE**, and **REMOVE** alongside state-tracking logic.
+- Understand multi-valued attributes, no-ops, risks of bypassing the API, concurrency, and testing.
+- Practice safe updates with DNs, schemas, TLS, pooling, and least-privilege LDAP permissions.
 
-Bài học thuộc chương **DirContextAdapter** của module **Spring LDAP**, liên hệ từ schema, DN, filter/tìm kiếm đến thao tác entry qua `LdapTemplate`, `LdapClient` hoặc ODM.
+This lesson belongs to the **DirContextAdapter** chapter of the **Spring LDAP** module, connecting schemas, DNs, filters/searches, and entry operations via `LdapTemplate`, `LdapClient`, or ODM.
 
-## 2. Những thành phần tham gia vào quy trình
+## 2. Components Involved in the Workflow
 
-| Thành phần | Nằm ở đâu? | Vai trò |
+| Component | Where it lives | Role |
 | --- | --- | --- |
-| `DirContextOperations` | Spring LDAP | Giao diện đọc/thay đổi thuộc tính entry qua API cấp cao |
-| `DirContextAdapter` | Spring LDAP | Triển khai thông dụng của `DirContextOperations`, hỗ trợ tính thay đổi |
-| `Attributes`, `Attribute` | JNDI | Tập thuộc tính và các giá trị |
-| `ModificationItem` | JNDI | Một hành động sửa thuộc tính |
-| `DirContext.ADD_ATTRIBUTE` | JNDI | Mã thao tác thêm thuộc tính/giá trị |
-| `DirContext.REPLACE_ATTRIBUTE` | JNDI | Mã thao tác thay tập giá trị |
-| `DirContext.REMOVE_ATTRIBUTE` | JNDI | Mã thao tác loại bỏ thuộc tính/giá trị |
-| `LdapTemplate` | Spring LDAP | Đọc entry, gửi LDAP Modify và quản lý vòng đời context |
-| `ContextSource` | Spring LDAP | Tạo/cung cấp context đã bind để truy cập máy chủ |
+| `DirContextOperations` | Spring LDAP | High-level interface for reading/modifying entry attributes |
+| `DirContextAdapter` | Spring LDAP | Common implementation of `DirContextOperations` with diff calculation |
+| `Attributes`, `Attribute` | JNDI | Set of attributes and their values |
+| `ModificationItem` | JNDI | A single attribute modification action |
+| `DirContext.ADD_ATTRIBUTE` | JNDI | Operation code to add an attribute/value |
+| `DirContext.REPLACE_ATTRIBUTE` | JNDI | Operation code to replace a value set |
+| `DirContext.REMOVE_ATTRIBUTE` | JNDI | Operation code to remove an attribute/value |
+| `LdapTemplate` | Spring LDAP | Reads entries, sends LDAP Modify, and manages context lifecycle |
+| `ContextSource` | Spring LDAP | Creates/provides bound contexts to access the server |
 
-### 2.1. Phân biệt “cập nhật object Java” và “cập nhật LDAP server”
+### 2.1. Distinguishing "Updating the Java Object" from "Updating the LDAP Server"
 
-Xét đoạn mã:
+Consider this snippet:
 
 ~~~java
 DirContextOperations context = ldapTemplate.lookupContext(dn);
 context.setAttributeValue("mail", "alice.new@example.org");
 ~~~
 
-Đến đây, bạn chỉ mới thay đổi **đối tượng adapter trong bộ nhớ**. LDAP server **chưa** nhận yêu cầu Modify chỉ vì một setter được gọi.
+At this point, you have only changed **the adapter object in memory**. The LDAP server has **not** received a Modify request merely because a setter was called.
 
-Cần thao tác tiếp:
+You must follow up with:
 
 ~~~java
 ldapTemplate.modifyAttributes(context);
 ~~~
 
-Bước này mới yêu cầu template gửi thay đổi qua kết nối LDAP. Thành công hay thất bại được quyết định bởi server, ACL, schema và trạng thái entry.
+Only this step instructs the template to send the modifications over the LDAP connection. Success or failure is determined by the server, ACLs, schema, and entry state.
 
-> **Nguyên tắc:** setter trên `DirContextAdapter` không đồng nghĩa đã commit; `modifyAttributes` là điểm gửi thao tác ra LDAP.
+> **Rule:** calling a setter on `DirContextAdapter` does not mean changes are committed; `modifyAttributes` is the point where operations are sent to LDAP.
 
-### 2.2. Vì sao không nên coi adapter là một ORM có transaction?
+### 2.2. Why You Should Not Treat the Adapter as a Transactional ORM
 
-`DirContextAdapter` có một số đặc điểm giống cơ chế **dirty tracking**, nhưng không phải một entity manager có transaction xuyên nhiều entry. Mỗi LDAP Modify request tác động lên **một entry**; việc đọc và sửa hai entry liên tiếp không tự thành một transaction đa đối tượng. Nếu server cập nhật entry A rồi gặp lỗi ở entry B, adapter không tự rollback entry A.
+`DirContextAdapter` has some characteristics similar to **dirty tracking**, but it is not an entity manager with transactions spanning multiple entries. Each LDAP Modify request operates on **a single entry**; reading and modifying two entries sequentially does not automatically form a multi-object transaction. If the server updates entry A and then fails on entry B, the adapter does not automatically roll back entry A.
 
-Tương tự, adapter không tự giải quyết xung đột giữa hai client cùng thay đổi một entry.
+Likewise, the adapter does not automatically resolve conflicts between two clients modifying the same entry concurrently.
 
-## 3. Cấu hình ContextSource và LdapTemplate
+## 3. Configuring ContextSource and LdapTemplate
 
-Ví dụ dùng LDAP server **thử nghiệm** ở `ldap.example.org`. Tài khoản bind cần có quyền phù hợp cho việc đọc và thay đổi thuộc tính được thực hành; không dùng mật khẩu hoặc entry thật.
+This example uses a **test** LDAP server at `ldap.example.org`. The bind account needs appropriate permissions for reading and modifying the practiced attributes; do not use real passwords or production entries.
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -143,26 +143,26 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Ở đây:
+Here:
 
-- **URL** chọn máy chủ và giao thức; `ldaps://` sử dụng TLS từ đầu kết nối.
-- **Base DN** `dc=example,dc=org` là gốc để giải quyết DN tương đối khi gọi template.
-- **Bind DN** chọn danh tính dịch vụ; có thể là `cn=directory-editor,ou=system,dc=example,dc=org`.
-- **Mật khẩu** được đưa từ môi trường/secret manager, không đưa vào mã nguồn hoặc log.
+- **URL** selects the server and protocol; `ldaps://` uses TLS from the start of the connection.
+- **Base DN** `dc=example,dc=org` is the root for resolving relative DNs in template calls.
+- **Bind DN** selects the service identity; for example `cn=directory-editor,ou=system,dc=example,dc=org`.
+- **Password** is supplied via environment/secret manager, never hardcoded in source code or logs.
 
-Khi dự án dùng Spring Boot LDAP auto-configuration, có thể sử dụng các property chuẩn `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, `spring.ldap.password` tương ứng với dependency và phiên bản. Không cấu hình cả bean thủ công và auto-configuration trùng lặp mà không kiểm tra bean được tiêm.
+When a project uses Spring Boot LDAP auto-configuration, you can use the standard properties `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, and `spring.ldap.password` matching your dependencies and version. Do not configure both manual beans and duplicate auto-configuration without verifying which beans get injected.
 
-**Bảo mật:** phải xác minh chứng chỉ và hostname LDAPS. Nếu dùng `ldap://` với StartTLS thì cần thực sự nâng cấp TLS **trước khi gửi credentials**; chỉ đặt URL `ldap://` không tự bật StartTLS.
+**Security:** you must verify LDAPS certificates and hostnames. If using `ldap://` with StartTLS, you must actually upgrade to TLS **before sending credentials**; simply setting an `ldap://` URL does not enable StartTLS automatically.
 
-## 4. Ví dụ nền tảng: tra cứu, thay thuộc tính, gửi modification
+## 4. Foundational Example: Lookup, Modify Attribute, Send Modifications
 
-Giả sử entry có DN:
+Suppose an entry has the DN:
 
 ~~~text
 uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-và dữ liệu:
+and data:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -177,7 +177,7 @@ mail: alice@example.org
 description: active
 ~~~
 
-Một thao tác đổi email sử dụng adapter:
+An operation changing email using the adapter:
 
 ~~~java
 import javax.naming.Name;
@@ -212,7 +212,7 @@ public class PersonDirectoryRepository {
 
         String oldMail = context.getStringAttribute("mail");
         if (newMail.equals(oldMail)) {
-            return; // Không cần gửi Modify nếu nghiệp vụ không đổi.
+            return; // No need to send Modify if business value did not change.
         }
 
         context.setAttributeValue("mail", newMail);
@@ -228,36 +228,36 @@ public class PersonDirectoryRepository {
 }
 ~~~
 
-### 4.1. Vai trò của từng dòng
+### 4.1. Role of Each Line
 
-1. `LdapNameBuilder` xây DN tương đối `uid=alice,ou=people`, escape RDN thay vì nối chuỗi tùy ý.
-2. `ldapTemplate.lookupContext(dn)` đọc entry và trả một `DirContextOperations` có dữ liệu ban đầu để adapter đối chiếu thay đổi.
-3. `getStringAttribute("mail")` đọc giá trị cho use case một email; trong ứng dụng khác cần xác định mail có thể đa trị hay không.
-4. `setAttributeValue("mail", newMail)` sửa giá trị trên adapter, **chưa gửi LDAP Modify**.
-5. `getModificationItems()` tạo tập `ModificationItem` để quan sát điều sắp gửi.
-6. `ldapTemplate.modifyAttributes(context)` dùng thông tin DN và thay đổi của adapter để gửi cập nhật.
+1. `LdapNameBuilder` constructs the relative DN `uid=alice,ou=people`, escaping RDNs instead of arbitrary string concatenation.
+2. `ldapTemplate.lookupContext(dn)` reads the entry and returns a `DirContextOperations` holding initial data for diff comparison.
+3. `getStringAttribute("mail")` reads the value for a single-email use case; in other applications, verify whether `mail` may be multi-valued.
+4. `setAttributeValue("mail", newMail)` updates the value on the adapter, **without yet sending LDAP Modify**.
+5. `getModificationItems()` produces the `ModificationItem` array so you can inspect what will be sent.
+6. `ldapTemplate.modifyAttributes(context)` uses the adapter's DN and changes to send the update.
 
-Nếu phiên bản API hoặc mô hình đối tượng dùng overload `modifyAttributes(dn, items)`, ứng dụng có thể chủ động gửi mảng `changes` được lấy từ adapter. **Chỉ chọn một đường gửi** cho một đợt sửa: đừng gọi cả `modifyAttributes(context)` lẫn `modifyAttributes(dn, changes)` liên tiếp vì sẽ gửi thay đổi hai lần.
+If your API version or object model uses the `modifyAttributes(dn, items)` overload, the application can explicitly pass the `changes` array retrieved from the adapter. **Choose only one submission path** per update batch: never call both `modifyAttributes(context)` and `modifyAttributes(dn, changes)` back-to-back, as that would send changes twice.
 
-### 4.2. Base DN và DN truyền vào template
+### 4.2. Base DN and DNs Passed to the Template
 
-Cấu hình mẫu có `ContextSource.base = dc=example,dc=org`. Vì vậy:
+The sample configuration has `ContextSource.base = dc=example,dc=org`. Therefore:
 
 ~~~text
-DN tương đối trong Java: uid=alice,ou=people
-DN đầy đủ trên server:   uid=alice,ou=people,dc=example,dc=org
+Relative DN in Java: uid=alice,ou=people
+Full DN on server:   uid=alice,ou=people,dc=example,dc=org
 ~~~
 
-Không thêm lại `dc=example,dc=org` vào DN tương đối nếu đã có base trong `ContextSource`. Nếu người dùng ở OU con như `ou=engineering`, phải xác định DN thật trước khi lookup; không tự giả định tất cả tài khoản nằm trực tiếp dưới `ou=people`.
+Do not append `dc=example,dc=org` again to a relative DN when `ContextSource` already configures the base. If a user resides in a sub-OU such as `ou=engineering`, determine the real DN before lookup; do not assume all accounts live directly under `ou=people`.
 
-## 5. Cơ chế sinh ModificationItem từ trạng thái của adapter
+## 5. How ModificationItem Is Generated from Adapter State
 
-`DirContextAdapter` hỗ trợ biểu diễn trạng thái của entry và theo dõi các thay đổi qua API adapter. Khi được tạo từ lookup một entry đã tồn tại, nó có **dữ liệu ban đầu** làm cơ sở xác định những thuộc tính đã thay.
+`DirContextAdapter` represents entry state and tracks changes through the adapter API. When created by looking up an existing entry, it holds **initial data** as a baseline to identify modified attributes.
 
-Cách tư duy hữu ích:
+A useful mental model:
 
 ~~~text
-Trạng thái trước (LDAP lookup)       Trạng thái sau (adapter)
+Before state (LDAP lookup)           After state (adapter)
 ------------------------------       ------------------------
 mail: alice@example.org              mail: alice.new@example.org
 description: active                   description: active
@@ -267,35 +267,35 @@ telephoneNumber: [a, b]              telephoneNumber: [a, b, c]
                            getModificationItems()
                                       |
                                       v
-                        Thay đổi có ý nghĩa phải gửi
-                        - mail thay giá trị
-                        - telephoneNumber thay tập giá trị
-                          hoặc thao tác bổ sung phù hợp
-                        - description giữ nguyên
+                        Meaningful changes to send
+                        - mail value changed
+                        - telephoneNumber value set changed
+                          or appropriate add operation
+                        - description unchanged
 ~~~
 
-**Điều cần tránh:** khẳng định rằng mọi lời gọi `setAttributeValue` **luôn** sinh đúng một `REPLACE_ATTRIBUTE`, hoặc `addAttributeValue` **luôn** sinh một `ADD_ATTRIBUTE`. Mảng thực tế có thể phụ thuộc **trạng thái gốc**, sự tồn tại/đơn trị/đa trị của thuộc tính, chuỗi thao tác trên adapter và cách thư viện tính thay đổi ở phiên bản cụ thể.
+**What to avoid:** claiming that every `setAttributeValue` call **always** produces exactly one `REPLACE_ATTRIBUTE`, or that `addAttributeValue` **always** produces one `ADD_ATTRIBUTE`. The actual array can depend on the **original state**, whether the attribute exists / is single-valued / is multi-valued, the sequence of operations on the adapter, and how the library computes diffs in your specific version.
 
-Khi cần dự đoán chính xác mã `ADD/REPLACE/REMOVE`, hãy **kiểm tra chính mảng `getModificationItems()` và chạy test** với phiên bản Spring LDAP đang dùng, thay vì suy từ tên setter.
+When you need to predict exact `ADD/REPLACE/REMOVE` codes, **inspect `getModificationItems()` directly and run tests** against the Spring LDAP version in use, rather than guessing from setter names.
 
-### 5.1. Khi không có thay đổi
+### 5.1. When Nothing Changed
 
-Ví dụ entry đã có `mail: alice@example.org` và ứng dụng không chỉnh sửa gì:
+For example, if the entry already has `mail: alice@example.org` and the application edits nothing:
 
 ~~~java
 DirContextOperations context = ldapTemplate.lookupContext(dn);
 ModificationItem[] changes = context.getModificationItems();
 
 if (changes.length == 0) {
-    // Không có thay đổi nào được adapter đưa vào yêu cầu Modify.
+    // No changes included by the adapter in the Modify request.
 }
 ~~~
 
-Nếu ứng dụng gọi setter nhưng gán lại giá trị tương đương, việc có phát sinh modification hay không phải dựa trên **so sánh trạng thái và API tracking** của phiên bản thư viện. Cách an toàn là có điều kiện nghiệp vụ kiểm tra trước (như ví dụ đổi email), và nếu cần thì xác minh `getModificationItems().length`.
+If the application calls a setter with an equivalent value, whether a modification is generated depends on the library version's **state comparison and tracking API**. A safe practice is adding a business precondition check beforehand (as in the email update example), and verifying `getModificationItems().length` when needed.
 
-### 5.2. Thêm thuộc tính mới so với thay thuộc tính đã có
+### 5.2. Adding a New Attribute vs. Changing an Existing Attribute
 
-Giả sử entry chưa có `description`:
+Suppose the entry does not yet have `description`:
 
 ~~~java
 DirContextOperations context = ldapTemplate.lookupContext(dn);
@@ -304,44 +304,44 @@ context.setAttributeValue("description", "training account");
 ModificationItem[] changes = context.getModificationItems();
 ~~~
 
-Ở mức LDAP, mục tiêu là **entry có một giá trị `description` mới**. Một thay đổi có thể được biểu diễn bằng thao tác ADD/REPLACE phù hợp, nhưng không nên suy ra mã trực tiếp chỉ từ tên `setAttributeValue`. Hãy quan sát `changes` nếu bài toán cần phân biệt.
+At the LDAP level, the goal is for **the entry to have a new `description` value**. A change may be represented with an appropriate ADD/REPLACE operation, so do not deduce the opcode solely from the name `setAttributeValue`. Inspect `changes` if your logic needs to distinguish them.
 
-Ngược lại, nếu `description` đã tồn tại, setter mô tả **giá trị mong muốn sau sửa**. Điều này khác hẳn mục tiêu “chỉ bổ sung một giá trị” trên thuộc tính đa trị.
+Conversely, if `description` already exists, the setter describes **the desired value after editing**. This is completely different from the goal of "only appending one value" on a multi-valued attribute.
 
-### 5.3. Xóa một giá trị và xóa toàn bộ thuộc tính
+### 5.3. Removing One Value vs. Removing the Entire Attribute
 
-Với thuộc tính `description` đa trị, có hai nhu cầu:
+For a multi-valued `description` attribute, there are two distinct needs:
 
-- Xóa **một giá trị** như `training` nhưng giữ `active`.
-- Xóa **toàn bộ giá trị** của thuộc tính, nếu schema cho phép.
+- Removing **a single value** such as `training` while keeping `active`.
+- Removing **all values** of the attribute, if the schema allows it.
 
-Các API chuyên biệt trên adapter như `removeAttributeValue` có thể phục vụ nhu cầu đầu tiên. Một thao tác làm rỗng/loại thuộc tính có thể được thể hiện thành `REMOVE_ATTRIBUTE` khi chuyển sang Modify.
+Dedicated adapter APIs such as `removeAttributeValue` serve the first need. Emptying/removing an attribute can be expressed as `REMOVE_ATTRIBUTE` when converted to Modify.
 
-**Không dùng cùng một cách cho mọi thuộc tính.** Nếu xóa `sn` trên entry `inetOrgPerson`, server có thể từ chối vì `person` yêu cầu `sn`. Nếu đụng thuộc tính nằm trong RDN, có thể phải dùng thao tác Modify DN/rename thay vì xóa bằng Modify thông thường.
+**Do not use the same approach for every attribute.** If you delete `sn` on an `inetOrgPerson` entry, the server may reject it because `person` requires `sn`. If you touch an attribute in the RDN, you may need Modify DN/rename rather than deleting via a standard Modify.
 
-## 6. Các phương thức sửa thuộc tính trên DirContextOperations
+## 6. Attribute-Editing Methods on DirContextOperations
 
-Những phương thức được dùng thường xuyên:
+Frequently used methods:
 
 ~~~java
 DirContextOperations context = ldapTemplate.lookupContext(dn);
 
-// Đặt một giá trị đơn theo ý định nghiệp vụ.
+// Set a single value per business intent.
 context.setAttributeValue("mail", "alice.new@example.org");
 
-// Đặt toàn bộ tập giá trị của một thuộc tính đa trị.
+// Set the entire value set of a multi-valued attribute.
 context.setAttributeValues(
         "telephoneNumber",
         new String[] {"+84 28 1111 2222", "+84 28 3333 4444"}
 );
 
-// Bổ sung một giá trị vào thuộc tính đa trị.
+// Add a value to a multi-valued attribute.
 context.addAttributeValue(
         "description",
         "engineering"
 );
 
-// Loại một giá trị khỏi thuộc tính đa trị.
+// Remove a value from a multi-valued attribute.
 context.removeAttributeValue(
         "description",
         "training"
@@ -350,18 +350,18 @@ context.removeAttributeValue(
 ModificationItem[] changes = context.getModificationItems();
 ~~~
 
-Đoạn mã trên là minh họa thao tác liên tiếp, **không phải kịch bản chắc chắn hợp lệ cho mọi entry**. Cần kiểm tra `description: training` có tồn tại trước khi xóa; việc bổ sung hoặc xóa có thể tác động đến cùng thuộc tính nhiều lần, nên các modification cuối cùng phụ thuộc vào trạng thái gốc và các thao tác đã thực hiện.
+The snippet above illustrates consecutive operations, **not a scenario guaranteed valid for every entry**. Verify that `description: training` exists before removing it; adding or removing can affect the same attribute multiple times, so the final modifications depend on the initial state and the sequence of operations performed.
 
-### 6.1. `setAttributeValues` là một quyết định quan trọng
+### 6.1. `setAttributeValues` Is a Critical Decision
 
-Giả sử dữ liệu LDAP có:
+Suppose LDAP data contains:
 
 ~~~ldif
 telephoneNumber: +84 28 1111 2222
 telephoneNumber: +84 28 3333 4444
 ~~~
 
-Nếu form chỉ cho phép sửa số thứ nhất và bạn gọi:
+If a form only allows editing the first number and you call:
 
 ~~~java
 context.setAttributeValues(
@@ -370,19 +370,19 @@ context.setAttributeValues(
 );
 ~~~
 
-thì bạn vừa mô tả tập giá trị mới **chỉ còn một số**. Số thứ hai có nguy cơ bị loại khỏi entry, dù form không hiển thị nó. Bởi vậy, **đừng chuyển một form chứa một phần dữ liệu thành yêu cầu replace toàn bộ thuộc tính đa trị**.
+you have just described a new value set **containing only one number**. The second number risks being removed from the entry, even though the form did not display it. Therefore, **never turn a form containing partial data into a full replacement of a multi-valued attribute**.
 
-Để “thêm một số” hoặc “loại một số”, dùng API phản ánh mục đích, rồi kiểm tra `getModificationItems()` và trạng thái đọc lại. Trường hợp cạnh tranh với client khác phải được xử lý bằng chiến lược đồng thời phù hợp nếu mất cập nhật là vấn đề nghiêm trọng.
+To "add one number" or "remove one number," use the API reflecting that intent, then inspect `getModificationItems()` and the re-read state. Contention with other clients must be handled via an appropriate concurrency strategy if lost updates are critical.
 
-### 6.2. Khác biệt giữa tên attribute và giá trị attribute
+### 6.2. Difference Between Attribute Name and Attribute Value
 
-`setAttributeValue("mail", value)` nhận **tên thuộc tính** và **giá trị**. Tên `mail` cần hợp schema/allowlist của ứng dụng; không nên cho client tự chọn tên trường bất kỳ.
+`setAttributeValue("mail", value)` takes an **attribute name** and a **value**. The name `mail` should match the schema and an application allowlist; never let clients choose arbitrary field names.
 
-Giá trị truyền trực tiếp cho API adapter không phải một đoạn LDAP search filter. Vì vậy, **không tự thêm dấu ngoặc của filter** hoặc escape filter-value để “làm sạch” email trước khi set. Tuy nhiên, ứng dụng vẫn phải validate format, độ dài, kiểu dữ liệu và quyền người gọi.
+A value passed directly to the adapter API is not an LDAP search filter snippet. Thus, **do not add filter parentheses** or filter-value escaping to "sanitize" an email before setting it. However, the application must still validate format, length, data type, and caller authorization.
 
-## 7. Đọc mảng ModificationItem để hiểu delta
+## 7. Inspecting the ModificationItem Array to Understand the Delta
 
-Để học và debug, có thể kiểm tra mã thao tác được sinh trước khi gửi. Trong production, **không log giá trị thuộc tính nhạy cảm**.
+For learning and debugging, you can inspect the generated opcodes before sending. In production, **do not log sensitive attribute values**.
 
 ~~~java
 import javax.naming.directory.DirContext;
@@ -413,70 +413,70 @@ for (ModificationItem item : items) {
 }
 ~~~
 
-Đây là mã **minh họa trong ứng dụng thử nghiệm**. Việc in `operationName` và `attributeId` có thể hữu ích để quan sát cấu trúc; đừng log trực tiếp `item.getAttribute().toString()` khi thuộc tính có email, nhóm, thông tin xác thực hay dữ liệu cá nhân.
+This is **illustrative code for a test application**. Printing `operationName` and `attributeId` can be helpful to observe structure; never log `item.getAttribute().toString()` directly when attributes contain emails, groups, credentials, or personal data.
 
-### 7.1. Chỉ nhìn số lượng ModificationItem có đủ không?
+### 7.1. Is Checking the ModificationItem Count Enough?
 
-Không. Giả sử `getModificationItems()` có một phần tử, bạn vẫn cần biết:
+No. Suppose `getModificationItems()` has one element; you still need to know:
 
-- Phần tử thuộc attribute type nào?
-- Là ADD, REPLACE hay REMOVE?
-- Chứa giá trị cụ thể hay thao tác trên cả thuộc tính?
-- Có tác động lên giá trị khác ngoài ý định ban đầu không?
-- Có vi phạm schema, SINGLE-VALUE hoặc ACL không?
+- Which attribute type does the element belong to?
+- Is it ADD, REPLACE, or REMOVE?
+- Does it carry a specific value or act on the entire attribute?
+- Does it affect other values beyond the original intent?
+- Does it violate schema, SINGLE-VALUE, or ACLs?
 
-Với test tích hợp, **kiểm tra entry sau Modify** quan trọng hơn việc assert máy móc rằng mảng luôn có đúng một phần tử và một opcode cố định trong mọi phiên bản.
+For integration tests, **checking the entry after Modify** is more important than mechanically asserting that the array always has one element with a fixed opcode across every library version.
 
-### 7.2. Phân biệt sửa một giá trị và thay toàn bộ tập
+### 7.2. Distinguishing Editing One Value from Replacing the Whole Set
 
-Ở JNDI, các mã thao tác có ý nghĩa:
+In JNDI, the opcodes mean:
 
-| Mã | Ý nghĩa LDAP Modify thường gặp | Lưu ý |
+| Code | Common LDAP Modify meaning | Note |
 | --- | --- | --- |
-| `ADD_ATTRIBUTE` | Thêm attribute hoặc giá trị vào attribute đa trị | Có thể lỗi nếu trùng giá trị hoặc SINGLE-VALUE |
-| `REPLACE_ATTRIBUTE` | Đặt tập giá trị mới cho thuộc tính | Các giá trị cũ không được giữ lại trừ khi nằm trong tập mới |
-| `REMOVE_ATTRIBUTE` | Loại giá trị được chỉ định hoặc toàn bộ thuộc tính | Có thể lỗi nếu giá trị/thuộc tính không tồn tại |
+| `ADD_ATTRIBUTE` | Add attribute or value to multi-valued attribute | May fail on duplicate value or SINGLE-VALUE |
+| `REPLACE_ATTRIBUTE` | Set new value set for the attribute | Old values are not kept unless included in the new set |
+| `REMOVE_ATTRIBUTE` | Remove specified values or entire attribute | May fail if value/attribute does not exist |
 
-`DirContextAdapter` tạo `ModificationItem` để biểu diễn **kết quả thay đổi trạng thái**, nhưng không thể tự biết ý định UI là “thêm” hay “ghi đè” nếu code chỉ cung cấp một tập giá trị mới. Vì vậy việc chọn đúng phương thức adapter **quan trọng hơn** dựa vào cơ chế diff để sửa một thiết kế dữ liệu thiếu thông tin.
+`DirContextAdapter` generates `ModificationItem`s to represent **state-change results**, but it cannot infer whether UI intent was "add" or "overwrite" if code only supplies a new set of values. Choosing the right adapter method is therefore **more important** than relying on diff calculation to rescue an under-specified data design.
 
-## 8. Điểm dễ sai: thay đổi Attributes qua đường vòng
+## 8. Common Mistake: Modifying Attributes Through a Backdoor
 
-Khi đã có `DirContextOperations`, lập trình viên có thể muốn truy cập `getAttributes()` rồi sửa trực tiếp đối tượng JNDI:
+Once you have `DirContextOperations`, you might be tempted to access `getAttributes()` and mutate the JNDI object directly:
 
 ~~~java
-// Không nên dựa vào cách sửa này để đảm bảo adapter nhận biết delta:
+// Do not rely on this mutation to ensure the adapter detects the delta:
 context.getAttributes().put(
         new BasicAttribute("mail", "alice.new@example.org")
 );
 ~~~
 
-Vấn đề: cơ chế theo dõi thay đổi của adapter dựa trên **hợp đồng phương thức chỉnh sửa mà nó cung cấp**. Việc thao tác trực tiếp trên tập `Attributes` hoặc trên một `Attribute` lấy ra có thể **bỏ qua hoặc làm sai lệch** logic ghi nhận thay đổi, tùy chi tiết triển khai.
+The problem: the adapter's change-tracking mechanism relies on **the modification method contract it exposes**. Mutating the `Attributes` collection or a retrieved `Attribute` directly can **bypass or corrupt** change recording, depending on implementation details.
 
-**Hãy dùng API adapter thay thế:**
+**Use the adapter API instead:**
 
 ~~~java
 context.setAttributeValue("mail", "alice.new@example.org");
 ModificationItem[] items = context.getModificationItems();
 ~~~
 
-Không chỉnh sửa tập `Attributes` bên trong rồi giả định `getModificationItems()` nhất định biết tất cả các thay đổi.
+Do not edit the internal `Attributes` set and assume `getModificationItems()` is guaranteed to detect every change.
 
-### 8.1. Không trộn nhiều đường cập nhật trên cùng adapter
+### 8.1. Do Not Mix Multiple Update Paths on the Same Adapter
 
-Ví dụ một luồng code vừa gọi `setAttributeValues(...)`, vừa sửa trực tiếp `BasicAttribute` trả về từ `getAttributes()` thì khó xác định đâu là trạng thái cuối được tracker nhìn thấy. Chọn một cách rõ ràng: **các setter/add/remove của adapter**, và kiểm tra delta trước khi gửi.
+If a code path calls `setAttributeValues(...)` and also directly mutates a `BasicAttribute` returned by `getAttributes()`, it becomes hard to determine the final state seen by the tracker. Pick one clear approach—**the adapter's setter/add/remove methods**—and inspect the delta before sending.
 
-### 8.2. Adapter tạo từ entry mới khác adapter tra cứu từ server
+### 8.2. An Adapter Created for a New Entry Differs from One Looked Up from the Server
 
-Có hai loại tình huống cần phân biệt:
+Two scenarios must be kept separate:
 
-- **Tạo entry mới:** có thể dùng một `DirContextAdapter` mới, đặt các thuộc tính `objectClass`, `cn`, `sn` rồi gọi `ldapTemplate.bind(...)`. Đây là LDAP **Add**, không phải Modify một entry có baseline.
-- **Sửa entry hiện có:** nên `lookupContext(dn)` để lấy trạng thái hiện tại, sau đó sửa qua adapter và gọi `modifyAttributes(...)`.
+- **Creating a new entry:** you can use a new `DirContextAdapter`, set `objectClass`, `cn`, and `sn`, then call `ldapTemplate.bind(...)`. This is LDAP **Add**, not modifying an entry with a baseline.
+- **Updating an existing entry:** call `lookupContext(dn)` to get the current state, edit through the adapter, and call `modifyAttributes(...)`.
 
-Đừng tạo adapter rỗng, chỉ đặt `mail` rồi tưởng rằng nó biết trước những giá trị còn lại của entry tồn tại trên server. Thiếu trạng thái gốc có thể làm thay đổi không phản ánh ý định sửa một phần.
+Do not create an empty adapter, set only `mail`, and expect it to know the remaining values of an existing entry on the server. Missing the original state can prevent changes from reflecting partial-update intent.
 
-## 9. Ví dụ đa trị: giữ, thêm và loại một mô tả
+## 9. Multi-Valued Example: Keeping, Adding, and Removing a Description
 
-Giả sử Alice có:
+Suppose Alice has:
 
 ~~~ldif
 description: active
@@ -484,7 +484,7 @@ description: training
 telephoneNumber: +84 28 1111 2222
 ~~~
 
-Yêu cầu: **bỏ `training` và thêm `engineering`**, giữ `active` và số điện thoại cũ.
+Requirement: **remove `training` and add `engineering`**, keeping `active` and the existing phone number.
 
 ~~~java
 import javax.naming.Name;
@@ -512,9 +512,9 @@ public void updateDescriptions(LdapTemplate template, String uid) {
 }
 ~~~
 
-Trong bài thực hành, xác nhận dữ liệu ban đầu có đúng `description: training`. Nếu không, phiên bản adapter/server và chính sách thay đổi có thể xử lý giá trị vắng mặt khác nhau. Không nên suy rằng xóa một giá trị không tồn tại luôn thành công mà không phát sinh lỗi.
+In practice, verify the initial data actually contains `description: training`. Otherwise, the adapter/server version and change policy may handle an absent value differently. Do not assume removing a non-existent value always succeeds without error.
 
-Sau khi cập nhật thành công, **kết quả nghiệp vụ mong đợi** là:
+After a successful update, the **expected business result** is:
 
 ~~~ldif
 description: active
@@ -522,11 +522,11 @@ description: engineering
 telephoneNumber: +84 28 1111 2222
 ~~~
 
-Lưu ý rằng **giá trị của attribute đa trị không có thứ tự nghiệp vụ đảm bảo**. Khi test hãy so sánh tập giá trị, không dựa vào vị trí phần tử đầu tiên.
+Note that **multi-valued attribute values have no guaranteed business order**. In tests, compare value sets rather than relying on the first element's position.
 
-### 9.1. Readback để kiểm tra dữ liệu sau Modify
+### 9.1. Readback to Verify Data After Modify
 
-Có thể lookup lại entry (bằng tài khoản có quyền đọc phù hợp), lấy toàn bộ giá trị `description` và đối chiếu với tập mong đợi:
+You can look up the entry again (using an account with appropriate read permissions), retrieve all `description` values, and compare against the expected set:
 
 ~~~java
 import java.util.HashSet;
@@ -560,13 +560,13 @@ Set<String> descriptions = template.lookup(
 );
 ~~~
 
-Đây là đoạn trong phương thức đã có `template` và `dn`. Khi dữ liệu thuộc tính có thể là `byte[]`, cần mapper phù hợp; cách chuyển sang chuỗi chỉ áp dụng cho các giá trị văn bản trong ví dụ. Cũng không thể kết luận một giá trị **không tồn tại ở server** chỉ từ lookup bị ACL che.
+This snippet belongs inside a method that already has `template` and `dn`. When attribute data may be `byte[]`, use an appropriate mapper; converting to strings only applies to the text values in this example. Also, you cannot conclude a value **does not exist on the server** solely from a lookup hidden by ACLs.
 
-## 10. Adapter và ModificationItem so với thao tác JNDI thủ công
+## 10. Adapter and ModificationItem vs. Manual JNDI Operations
 
-Cả hai cách đều tạo yêu cầu Modify đối với **một DN** nhưng khác trách nhiệm lập trình viên.
+Both approaches create a Modify request for **a single DN**, but assign different responsibilities to the developer.
 
-### 10.1. Tự tạo ModificationItem
+### 10.1. Building ModificationItem Manually
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -583,9 +583,9 @@ ModificationItem[] manual = {
 ldapTemplate.modifyAttributes(dn, manual);
 ~~~
 
-Lợi ích: mã biểu diễn **chính xác ý định Modify** khi update đơn giản, không cần lookup chỉ để dựng delta. Hạn chế: nếu code tự tạo nhiều thay đổi phụ thuộc trạng thái hiện tại, cần xử lý thủ công điều kiện tồn tại và thuộc tính đa trị.
+Benefit: code expresses the **exact Modify intent** for simple updates without needing a lookup just to compute a delta. Drawback: if code builds multiple conditional modifications depending on current state, you must manually handle existence checks and multi-valued attributes.
 
-### 10.2. Đọc entry, sửa adapter, lấy delta
+### 10.2. Read Entry, Edit Adapter, Retrieve Delta
 
 ~~~java
 DirContextOperations context = ldapTemplate.lookupContext(dn);
@@ -595,98 +595,98 @@ ModificationItem[] calculated = context.getModificationItems();
 ldapTemplate.modifyAttributes(context);
 ~~~
 
-Lợi ích: hữu ích khi UI chỉnh sửa một đối tượng phức tạp, cần giữ trạng thái cũ và so sánh với dữ liệu mới. Hạn chế: cần lookup trước, có thể gặp **race condition** nếu LDAP entry thay đổi sau khi được đọc; adapter không thay thế cơ chế đồng bộ phiên bản.
+Benefit: useful when a UI edits a complex object, keeping old state and comparing against new data. Drawback: requires a prior lookup and is exposed to **race conditions** if the LDAP entry changes after being read; the adapter does not replace version synchronization.
 
-| Tiêu chí | ModificationItem thủ công | DirContextAdapter tự tính delta |
+| Criterion | Manual ModificationItem | DirContextAdapter computed delta |
 | --- | --- | --- |
-| Điều kiện có sẵn entry gốc | Không nhất thiết cần lookup | Thường lookup để có baseline |
-| Kiểm soát opcode | Trực tiếp chọn ADD/REPLACE/REMOVE | Xem `getModificationItems()` sau các thao tác adapter |
-| Update nhiều field trên form | Phải tạo nhiều item có điều kiện | Có thể tập trung sửa trạng thái trên context |
-| Tránh ghi đè đa trị | Phụ thuộc cách xây item | Vẫn phụ thuộc phương thức set/add/remove được chọn |
-| Truyền qua Spring LDAP | `modifyAttributes(dn, items)` | `modifyAttributes(context)` |
-| Xử lý ACL, schema, xung đột | Server quyết định | **Server vẫn quyết định** |
+| Requires existing baseline entry | Does not necessarily need lookup | Usually looks up to establish baseline |
+| Opcode control | Directly choose ADD/REPLACE/REMOVE | Inspect `getModificationItems()` after adapter calls |
+| Multi-field form updates | Must build multiple conditional items | Can centralize state edits on the context |
+| Avoiding multi-value overwrites | Depends on how items are built | Still depends on chosen set/add/remove methods |
+| Passing to Spring LDAP | `modifyAttributes(dn, items)` | `modifyAttributes(context)` |
+| Handling ACL, schema, conflicts | Server decides | **Server still decides** |
 
-Không nên xem adapter là lựa chọn luôn tốt hơn manual API. Chọn hướng phù hợp số trường, điều kiện dữ liệu và yêu cầu đồng thời của ứng dụng.
+Do not view the adapter as always superior to the manual API. Choose the approach matching the number of fields, data preconditions, and concurrency needs of the application.
 
-## 11. Một LDAP Modify có tính nguyên tử nhưng lookup + modify không tự là transaction
+## 11. One LDAP Modify Is Atomic, But Lookup + Modify Is Not Automatically a Transaction
 
-Theo ngữ nghĩa LDAP, danh sách thay đổi trong **một Modify request trên một entry** được xử lý theo thứ tự và nguyên tử: nếu một thay đổi không hợp lệ, server không được để entry ở trạng thái chỉ áp dụng một phần của request đó.
+Under LDAP semantics, the list of changes in **a single Modify request on a single entry** is processed sequentially and atomically: if one change is invalid, the server must not leave the entry partially modified by that request.
 
-Ví dụ:
+Example:
 
 ~~~text
-Một request:
+One request:
 - Replace mail
 - Add telephoneNumber
 - Remove description=training
 
-Nếu tất cả hợp lệ: áp dụng cả ba.
-Nếu một phần không hợp lệ: request phải thất bại như một thao tác nguyên tử.
+If all valid: apply all three.
+If one part is invalid: the request must fail atomically.
 ~~~
 
-Tuy nhiên:
+However:
 
 ~~~text
-lookupContext(dn)          <-- đọc ở thời điểm T1
-setAttributeValue(...)     <-- đổi adapter tại client
-modifyAttributes(context)  <-- gửi Modify tại thời điểm T2
+lookupContext(dn)          <-- read at time T1
+setAttributeValue(...)     <-- mutate adapter on client
+modifyAttributes(context)  <-- send Modify at time T2
 ~~~
 
-Giữa **T1** và **T2**, một client khác có thể sửa entry đó. Adapter thường tính delta so với baseline T1, nhưng **không đảm bảo tránh mất cập nhật** khi có cập nhật đồng thời, đặc biệt với các phép thay toàn bộ tập giá trị.
+Between **T1** and **T2**, another client may edit that entry. The adapter typically computes the delta relative to baseline T1, which **does not guarantee protection against lost updates** under concurrent writes, especially for full-set replacements.
 
-### 11.1. Đặt chiến lược concurrency theo nghiệp vụ
+### 11.1. Choosing a Business-Appropriate Concurrency Strategy
 
-Các lựa chọn đáng cân nhắc:
+Options worth considering:
 
-- Dùng các thao tác thêm/loại giá trị nhỏ thay vì replace cả attribute đa trị khi phù hợp.
-- Đọc lại dữ liệu và kiểm tra bất biến nghiệp vụ trước/sau khi gửi.
-- Dùng LDAP assertion control hoặc cơ chế kiểm soát phiên bản mà server hỗ trợ nếu cần đảm bảo điều kiện đồng thời thực sự.
-- Tránh giả định một chuỗi thao tác với nhiều entry được rollback cùng nhau.
-- Nếu kết nối đứt sau khi gửi Modify, **đọc lại trạng thái trước khi tự retry**, vì server có thể đã áp dụng thay đổi nhưng client chưa nhận response.
+- Use small add/remove value operations instead of replacing the entire multi-valued attribute when appropriate.
+- Re-read data and check business invariants before/after sending.
+- Use an LDAP assertion control or server-supported versioning mechanism if true concurrency preconditions must be enforced.
+- Avoid assuming a sequence of operations across multiple entries will roll back together.
+- If the connection drops after sending Modify, **re-read state before retrying**, because the server may have applied the change while the client missed the response.
 
-Không nên chạy hai cập nhật đồng thời trên cùng entry thử nghiệm rồi lấy kết quả một lần làm bằng chứng thuật toán delta luôn an toàn.
+Do not run two concurrent updates on a test entry once and treat a passing run as proof that the delta algorithm is always concurrency-safe.
 
-## 12. Schema và quyền truy cập: adapter không bỏ qua LDAP server
+## 12. Schema and Access Permissions: The Adapter Does Not Bypass the LDAP Server
 
-Một mảng `ModificationItem[]` hợp lệ về cấu trúc Java vẫn có thể bị LDAP server từ chối.
+A `ModificationItem[]` array that is structurally valid in Java can still be rejected by the LDAP server.
 
-| Mã LDAP phổ biến | Tên | Tình huống cần xem |
+| Common LDAP code | Name | Case to examine |
 | --- | --- | --- |
-| **16** | `noSuchAttribute` | Xóa giá trị/thuộc tính không tồn tại |
-| **17** | `undefinedAttributeType` | Attribute type chưa được schema định nghĩa |
-| **19** | `constraintViolation` | Vi phạm ràng buộc, ví dụ thuộc tính đơn trị |
-| **20** | `attributeOrValueExists` | Thêm giá trị trùng |
-| **21** | `invalidAttributeSyntax` | Giá trị sai syntax |
-| **32** | `noSuchObject` | DN đích/base không tồn tại hoặc không được hiển thị |
-| **50** | `insufficientAccessRights` | Bind identity thiếu quyền sửa |
-| **53** | `unwillingToPerform` | Server từ chối theo chính sách |
-| **65** | `objectClassViolation` | Thao tác làm entry vi phạm MUST/MAY/objectClass |
-| **67** | `notAllowedOnRDN` | Sửa giá trị RDN theo cách không được phép |
+| **16** | `noSuchAttribute` | Deleting a non-existent value/attribute |
+| **17** | `undefinedAttributeType` | Attribute type not defined in schema |
+| **19** | `constraintViolation` | Constraint violation, e.g., single-valued attribute |
+| **20** | `attributeOrValueExists` | Adding a duplicate value |
+| **21** | `invalidAttributeSyntax` | Value has invalid syntax |
+| **32** | `noSuchObject` | Target/base DN does not exist or is hidden |
+| **50** | `insufficientAccessRights` | Bind identity lacks edit permission |
+| **53** | `unwillingToPerform` | Server refuses per policy |
+| **65** | `objectClassViolation` | Operation causes entry to violate MUST/MAY/objectClass |
+| **67** | `notAllowedOnRDN` | Editing an RDN value in a disallowed manner |
 
-Thông báo và mã thực tế phụ thuộc LDAP server và chính sách bảo mật. Một số máy chủ che chi tiết quyền truy cập; không nên coi mọi `noSuchObject` là DN thật sự không tồn tại.
+Actual messages and codes depend on the LDAP server and security policy. Some servers mask permission details; do not assume every `noSuchObject` means the DN truly does not exist.
 
-### 12.1. Cần phân biệt lỗi adapter với lỗi server
+### 12.1. Distinguishing Adapter Errors from Server Errors
 
-- **Không có ModificationItem:** có thể không có thay đổi được tracker nhận biết; không tự suy ra “server đã cập nhật”.
-- **Adapter phát sinh exception khi sửa trạng thái:** có thể sai dữ liệu/kiểu, null hoặc điều kiện ở tầng Java.
-- **Modify bị server từ chối:** có thể do ACL, schema, attribute value, DN hoặc chính sách server.
-- **Lỗi TLS/bind/timeout:** là lỗi hạ tầng; không có cơ sở kết luận giá trị đã/không được cập nhật nếu mất response sau khi gửi yêu cầu.
+- **No ModificationItem:** the tracker may not have detected any change; do not assume "the server updated."
+- **Adapter throws an exception when mutating state:** may be invalid data/type, null, or a Java-layer precondition.
+- **Modify rejected by server:** may be due to ACLs, schema, attribute values, DN, or server policy.
+- **TLS/bind/timeout errors:** infrastructure errors; there is no basis to conclude whether values were updated if the response was lost after sending the request.
 
-Spring LDAP chuyển nhiều ngoại lệ JNDI thành các ngoại lệ thuộc hệ Spring LDAP. Hãy phân loại để service/API có phản hồi phù hợp, tránh bắt mọi lỗi rồi trả thành công hoặc trả “không tìm thấy”.
+Spring LDAP translates many JNDI exceptions into Spring LDAP runtime exceptions. Classify them so the service/API responds appropriately, rather than catching everything and returning success or "not found."
 
-### 12.2. Quyền tối thiểu
+### 12.2. Least Privilege
 
-`ContextSource.getReadWriteContext()` không tự cấp quyền ghi; quyền phụ thuộc bind DN và ACL ở LDAP server. Ứng dụng chỉ cần tra cứu có thể dùng tài khoản reader. Chức năng cập nhật nên dùng tài khoản editor chỉ được sửa **đúng OU và đúng thuộc tính** nghiệp vụ cho phép.
+`ContextSource.getReadWriteContext()` does not grant write permissions on its own; permissions depend on the bind DN and LDAP server ACLs. Applications that only perform lookups can use a reader account. Update features should use an editor account allowed to modify **only the specific OUs and attributes** permitted by business logic.
 
-Một endpoint cho phép client chọn tùy ý attribute name rồi gọi `setAttributeValue(name, value)` là thiết kế rủi ro. Cần allowlist rõ ràng, kiểm soát quyền người dùng và schema, tránh mở khả năng sửa `objectClass`, thuộc tính nhạy cảm hoặc dữ liệu nhóm mà không có phê duyệt.
+An endpoint letting clients pick arbitrary attribute names and calling `setAttributeValue(name, value)` is a risky design. Enforce an explicit allowlist, user authorization checks, and schema validation, avoiding unapproved edits to `objectClass`, sensitive attributes, or group data.
 
-## 13. Kiểm thử cách adapter sinh ModificationItem
+## 13. Testing How the Adapter Generates ModificationItems
 
-Có hai mức kiểm thử: **đơn vị** để kiểm tra logic của adapter/bộ dựng dữ liệu và **tích hợp** để chứng minh LDAP server thực thi cập nhật.
+There are two testing levels: **unit tests** for adapter/builder logic, and **integration tests** to prove the LDAP server executes the update.
 
-### 13.1. Một bài test tích hợp đầy đủ
+### 13.1. A Complete Integration Test
 
-Giả sử dự án có một bean `LdapTemplate` trỏ đến LDAP server thử nghiệm và entry `uid=training-01,ou=people,...` đã được tạo hợp schema:
+Suppose the project has an `LdapTemplate` bean pointing to a test LDAP server and a schema-valid entry `uid=training-01,ou=people,...` has been created:
 
 ~~~java
 import javax.naming.Name;
@@ -703,7 +703,7 @@ class AdapterModificationIntegrationTest {
 
     private final LdapTemplate template;
 
-    // Test fixture/Spring Test của dự án cung cấp template.
+    // Project test fixture/Spring Test supplies template.
     AdapterModificationIntegrationTest(LdapTemplate template) {
         this.template = template;
     }
@@ -733,69 +733,69 @@ class AdapterModificationIntegrationTest {
 }
 ~~~
 
-Đây là **khung test**; cần test fixture/Spring Test cung cấp `LdapTemplate` và LDAP server thực sự, đồng thời khởi tạo/dọn entry dữ liệu giả. Đừng cho rằng constructor JUnit trong ví dụ tự được inject nếu chưa có cấu hình kiểm thử tương ứng.
+This is a **test skeleton**; it requires a test fixture/Spring Test setup providing `LdapTemplate` and a real LDAP server, as well as creating/cleaning up test entry data. Do not assume the JUnit constructor in the example will be injected automatically without the corresponding test configuration.
 
-Kiểm thử trên tập dữ liệu ban đầu phải biết rõ giá trị `mail` **khác** giá trị muốn set, nếu không `items.length > 0` có thể không phản ánh điều kiện thử. Nên tạo giá trị ban đầu cố định hoặc reset entry trước mỗi case.
+Tests must ensure the initial dataset's `mail` value **differs** from the value being set; otherwise `items.length > 0` might not reflect the intended test condition. Initialize fixed baseline values or reset the entry before each case.
 
-### 13.2. Các tình huống cần kiểm chứng
+### 13.2. Scenarios to Verify
 
-| Tình huống | Đầu vào | Kết quả kiểm tra |
+| Scenario | Input | Verification outcome |
 | --- | --- | --- |
-| Không sửa gì | Lookup, gọi ngay `getModificationItems()` | Không có delta cần gửi |
-| Thay mail | Mail cũ khác mail mới | Có thay đổi liên quan mail; readback mail mới |
-| Set lại giá trị cũ | Gán cùng mail | Quan sát no-op/delta theo phiên bản; không suy từ tên setter |
-| Thêm description mới | Ban đầu không có description | Sau Modify entry chứa giá trị mới |
-| Thêm một giá trị đa trị | Có `active`, thêm `training` | Giữ giá trị cũ và thêm giá trị mới |
-| Loại một giá trị đa trị | Có `active` và `training` | Bỏ training, giữ active |
-| Thay cả tập giá trị | Đặt hai giá trị thành một | Xác minh chính xác tập giá trị sau |
-| Thiếu quyền ghi | Bind bằng reader | Server từ chối Modify |
-| Sai schema | Xóa thuộc tính MUST | Server từ chối; entry không bị hỏng |
-| Sai DN/base | Entry không tồn tại | Lỗi DN phù hợp, không giả là kết quả search rỗng |
-| Kết nối đứt sau gửi | Gián đoạn mạng trong test | Đọc lại trạng thái trước khi retry |
-| Dùng API Attributes trực tiếp | Sửa qua `getAttributes()` | So sánh tracking với setter, xác minh tránh cách ngoài hợp đồng |
+| No edits | Lookup, immediately call `getModificationItems()` | No delta to send |
+| Replace mail | Old mail differs from new mail | Mail-related modification exists; readback shows new mail |
+| Re-set old value | Assign same mail | Observe no-op/delta per version; do not guess from setter name |
+| Add new description | Initially no description | After Modify, entry contains new value |
+| Add one multi-valued item | Has `active`, add `training` | Keeps old value and adds new value |
+| Remove one multi-valued item | Has `active` and `training` | Removes `training`, keeps `active` |
+| Replace entire value set | Replace two values with one | Verify exact resulting value set |
+| Missing write permission | Bind as reader | Server rejects Modify |
+| Invalid schema | Delete MUST attribute | Server rejects; entry remains intact |
+| Wrong DN/base | Entry does not exist | Proper DN error, not disguised as empty search result |
+| Disconnect after send | Network interruption during test | Re-read state before retrying |
+| Direct Attributes API | Edit via `getAttributes()` | Compare tracking with setters; verify avoiding off-contract paths |
 
-### 13.3. Kiểm thử không phụ thuộc số lượng opcode cụ thể
+### 13.3. Testing Without Depending on Exact Opcode Counts
 
-Một test chỉ khẳng định `items[0].getModificationOp() == DirContext.REPLACE_ATTRIBUTE` có thể gắn chặt vào thuật toán sinh delta của một phiên bản thư viện. Với bài toán nghiệp vụ, ưu tiên kiểm tra:
+A test asserting only `items[0].getModificationOp() == DirContext.REPLACE_ATTRIBUTE` can tie itself tightly to one library version's delta algorithm. For business logic, prioritize verifying:
 
-- Thuộc tính nào thực sự được thay đổi.
-- Những thuộc tính không liên quan còn giữ nguyên.
-- Giá trị đa trị được bảo toàn hoặc loại bỏ **đúng như yêu cầu**.
-- LDAP server có phản hồi thành công hay lỗi hợp lệ.
-- Kết quả sau cập nhật được đọc lại đúng.
+- Which attributes actually changed.
+- That unrelated attributes remain intact.
+- That multi-valued items are preserved or removed **as requested**.
+- Whether the LDAP server returned success or the proper error.
+- That the post-update readback is accurate.
 
-Có thể thêm test cụ thể về opcode nếu hệ thống cần hợp đồng đầu ra của `getModificationItems()` và đã cố định phiên bản Spring LDAP; khi đó test làm rõ rủi ro khi nâng cấp.
+You can add opcode-specific tests if the system relies on an explicit `getModificationItems()` output contract and pins the Spring LDAP version; such tests then highlight upgrade risks.
 
-## 14. Thực hành: quan sát delta rồi cập nhật entry thử nghiệm
+## 14. Practice: Observe the Delta and Update a Test Entry
 
-**Bối cảnh:** một trang hồ sơ cho phép sửa email và tập ghi chú `description`, nhưng phải giữ nguyên `uid`, `cn` và số điện thoại của người dùng.
+**Context:** A profile page allows editing email and a set of `description` notes, while preserving the user's `uid`, `cn`, and phone number.
 
-1. Tạo entry `training-01` hợp schema trong một OU thử nghiệm; chuẩn bị `mail` và hai giá trị `description`.
-2. Cấu hình `LdapContextSource` với LDAPS đã xác minh chứng chỉ, `ContextSource.base` và tài khoản editor chỉ có quyền sửa trong OU thử nghiệm.
-3. Dùng `ldapTemplate.lookupContext(dn)` để đọc entry thành `DirContextOperations`.
-4. Gọi `getModificationItems()` **trước khi sửa**; ghi nhận trạng thái không có delta cần gửi.
-5. Gọi `setAttributeValue("mail", ...)` với email mới; đọc lại mảng ModificationItem và chỉ log **tên thuộc tính + mã thao tác**, không log email.
-6. Bổ sung một giá trị `description`, sau đó bỏ một giá trị cũ qua API adapter. Quan sát thay đổi ở mảng và giải thích vì sao không nên dựa vào đúng một opcode nếu chưa kiểm chứng.
-7. Gọi `ldapTemplate.modifyAttributes(context)` **một lần**; lookup lại để xác minh mail mới, ghi chú đúng và các thuộc tính không liên quan không đổi.
-8. Thử `setAttributeValues` thay toàn bộ `description`; xác định rủi ro mất một giá trị mà form không hiển thị.
-9. Dùng reader không có quyền ghi thử cùng thao tác; xác minh server từ chối và entry không thay đổi.
-10. Thử sửa một thuộc tính bắt buộc sai schema trong directory test, xác nhận lỗi và tính nguyên tử của một Modify request.
-11. Mô phỏng một cập nhật khác xảy ra giữa lookup và modify; giải thích cách tránh mất cập nhật và vì sao adapter không tự làm optimistic locking.
-12. Thu hồi/dọn dữ liệu kiểm thử, bảo đảm không để lộ credentials, DN nhạy cảm hoặc toàn bộ entry trong log.
+1. Create a schema-valid `training-01` entry in a test OU; prepare `mail` and two `description` values.
+2. Configure `LdapContextSource` with certificate-verified LDAPS, `ContextSource.base`, and an editor account permitted to write only inside the test OU.
+3. Use `ldapTemplate.lookupContext(dn)` to read the entry into `DirContextOperations`.
+4. Call `getModificationItems()` **before making edits**; verify there is no delta to send.
+5. Call `setAttributeValue("mail", ...)` with a new email; inspect the `ModificationItem` array and log only **attribute name + operation code**, not the email.
+6. Add a `description` value, then remove an old value via the adapter API. Observe the array changes and explain why you shouldn't assume a single fixed opcode without verifying.
+7. Call `ldapTemplate.modifyAttributes(context)` **once**; look up again to verify the new email, accurate notes, and untouched unrelated attributes.
+8. Try `setAttributeValues` replacing all of `description`; identify the risk of losing a value not shown by the form.
+9. Retry the same operation with a read-only reader account; verify the server rejects it and the entry stays unchanged.
+10. Attempt to modify a required attribute violating schema in the test directory; confirm the error and the atomicity of a Modify request.
+11. Simulate a concurrent update occurring between lookup and modify; explain how to avoid lost updates and why the adapter does not perform optimistic locking on its own.
+12. Clean up/remove test data, ensuring no credentials, sensitive DNs, or full entries leak into logs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `lookupContext(dn)` khác một adapter mới dùng để tạo entry ra sao?
-2. Gọi `setAttributeValue` đã làm LDAP server đổi dữ liệu chưa?
-3. `getModificationItems()` trả về gì và tại sao phải quan sát nó với dữ liệu gốc?
-4. Có thể suy rằng `addAttributeValue` luôn tạo đúng một `ADD_ATTRIBUTE` không?
-5. Vì sao sửa `getAttributes()` trực tiếp có thể khiến tracker không nhận biết đúng delta?
-6. Khi nào `setAttributeValues` gây nguy cơ làm mất giá trị đa trị?
-7. Vì sao không nên gọi cả hai overload `modifyAttributes` liên tiếp cho cùng đợt cập nhật?
-8. Nếu một LDAP Modify request là nguyên tử, tại sao lookup + modify vẫn có nguy cơ race condition?
-9. Đặc điểm nào thuộc adapter ở client, đặc điểm nào do schema/ACL trên LDAP server quyết định?
-10. Tại sao cần đọc lại trạng thái entry khi kết nối bị timeout sau khi gửi yêu cầu ghi?
+1. How does `lookupContext(dn)` differ from a new adapter used to create an entry?
+2. Does calling `setAttributeValue` change data on the LDAP server?
+3. What does `getModificationItems()` return, and why should you examine it against the original data?
+4. Can you assume `addAttributeValue` always generates exactly one `ADD_ATTRIBUTE`?
+5. Why can mutating `getAttributes()` directly prevent the tracker from detecting deltas properly?
+6. When does `setAttributeValues` risk losing multi-valued data?
+7. Why shouldn't you call both `modifyAttributes` overloads back-to-back for the same update?
+8. If an LDAP Modify request is atomic, why do lookup + modify still carry a race condition risk?
+9. Which aspects belong to the client-side adapter, and which are decided by schema/ACLs on the LDAP server?
+10. Why must you re-read entry state when a connection times out after sending a write request?
 
-## 15. Tổng kết
+## 15. Summary
 
-**`DirContextAdapter` và `DirContextOperations`** giúp thao tác với thuộc tính entry trong Spring LDAP như với một đối tượng Java, đồng thời cung cấp cơ chế sinh **`ModificationItem[]`** từ những thay đổi mà adapter theo dõi. Quy trình điển hình là **`lookupContext(dn)` → sửa bằng `setAttributeValue`/`setAttributeValues`/`addAttributeValue`/`removeAttributeValue` → quan sát `getModificationItems()` → `modifyAttributes(context)`**. Không tự suy đoán mã ADD/REPLACE/REMOVE chỉ từ tên setter và không bypass tracking bằng cách sửa `Attributes` trực tiếp. Adapter không thay thế kiểm tra DN, schema, ACL, quyền tối thiểu, TLS, xử lý đa trị hay chiến lược concurrency. Kiểm thử cả thay đổi dự kiến và **trạng thái thực tế sau Modify** là cách bảo đảm cập nhật LDAP chính xác, an toàn và dễ bảo trì.
+**`DirContextAdapter` and `DirContextOperations`** let you work with entry attributes in Spring LDAP like a Java object while generating **`ModificationItem[]`** from the changes tracked by the adapter. The standard workflow is **`lookupContext(dn)` → edit via `setAttributeValue`/`setAttributeValues`/`addAttributeValue`/`removeAttributeValue` → inspect `getModificationItems()` → `modifyAttributes(context)`**. Do not guess ADD/REPLACE/REMOVE opcodes solely from setter names and do not bypass tracking by mutating `Attributes` directly. The adapter does not replace checking DNs, schemas, ACLs, least privilege, TLS, multi-valued semantics, or concurrency strategies. Testing both planned modifications and **actual state after Modify** is the way to ensure accurate, safe, and maintainable LDAP updates.

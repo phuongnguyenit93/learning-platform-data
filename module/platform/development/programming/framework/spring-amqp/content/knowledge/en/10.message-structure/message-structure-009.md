@@ -1,40 +1,40 @@
-# Phân biệt Spring AMQP Message với Spring Messaging Message<?>
+# Distinguishing Spring AMQP Message from Spring Messaging Message<?>
 
-## 1. Mục tiêu và vị trí của hai kiểu Message
+## 1. Purpose and role of the two Message types
 
-Trong module **SPRING_AMQP**, ứng dụng dùng `RabbitTemplate` để gửi thông điệp đến RabbitMQ, `@RabbitListener` để nhận thông điệp từ queue, và exchange/binding để định tuyến. Khi đọc tài liệu hoặc viết Java, bạn sẽ gặp **hai lớp cùng tên `Message`**:
+In the **SPRING_AMQP** module, applications use `RabbitTemplate` to send messages to RabbitMQ, `@RabbitListener` to receive messages from queues, and exchanges/bindings for routing. When reading documentation or writing Java code, you will encounter **two different classes sharing the name `Message`**:
 
-- `org.springframework.amqp.core.Message`: biểu diễn **thông điệp AMQP** với body là `byte[]` và metadata ở `MessageProperties`.
-- `org.springframework.messaging.Message<T>`: biểu diễn **thông điệp ở tầng ứng dụng Spring Messaging** với payload kiểu `T` và các header trong `MessageHeaders`.
+- `org.springframework.amqp.core.Message`: represents an **AMQP message** with a `byte[]` body and metadata in `MessageProperties`.
+- `org.springframework.messaging.Message<T>`: represents a **Spring Messaging application-layer message** with a payload of type `T` and headers in `MessageHeaders`.
 
-Hai lớp này thuộc hai package khác nhau, phục vụ hai mục đích khác nhau và **không hoán đổi trực tiếp** cho nhau. Nhầm lẫn chúng dễ dẫn đến lỗi import, lỗi kiểu dữ liệu, giả định sai về message converter hoặc đọc nhầm metadata của broker.
+These two types live in different packages, serve different purposes, and **are not directly interchangeable**. Confusing them easily leads to import errors, type mismatches, wrong assumptions about message converters, or misreading broker metadata.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện đúng hai lớp `Message` qua package, phương thức và dữ liệu mà chúng chứa.
-2. Phân biệt **AMQP body**, **AMQP message properties**, **AMQP application headers**, **Spring Messaging payload** và **Spring Messaging headers**.
-3. Sử dụng `RabbitTemplate.send(...)`, `convertAndSend(...)` và `@RabbitListener` với đúng kiểu Message.
-4. Hiểu hai giai đoạn chuyển đổi dữ liệu trong listener và vai trò của `MessageConverter`.
-5. Biết lấy routing key, correlation ID, delivery tag và các thông tin phục vụ xác nhận giao nhận, retry hoặc quan sát hệ thống ở đúng tầng.
+1. Identify both `Message` types accurately by package, methods, and the data they hold.
+2. Distinguish **AMQP body**, **AMQP message properties**, **AMQP application headers**, **Spring Messaging payload**, and **Spring Messaging headers**.
+3. Use `RabbitTemplate.send(...)`, `convertAndSend(...)`, and `@RabbitListener` with the right Message type.
+4. Understand the two data conversion stages in a listener and the role of `MessageConverter`.
+5. Retrieve routing keys, correlation IDs, delivery tags, and fields used for delivery confirmation, retries, or observability at the right layer.
 
-> Bài tập trung vào cấu trúc dữ liệu và chuyển đổi thông điệp. Publisher confirms, consumer acknowledgements, retry, dead-letter và giao dịch có dùng những metadata liên quan, nhưng được thiết kế ở những bước riêng. Không nên suy ra bảo đảm giao nhận chỉ từ kiểu lớp `Message`.
+> This lesson focuses on data structure and message conversion. Publisher confirms, consumer acknowledgements, retries, dead-lettering, and transactions use related metadata, but are designed in separate steps. Never infer delivery guarantees from the `Message` class type alone.
 
-## 2. Nhìn toàn cảnh: một message đi qua những tầng nào?
+## 2. Big picture: which layers does a message pass through?
 
-RabbitMQ nhận và giao thông điệp theo AMQP 0-9-1. Phía Java, Spring AMQP biểu diễn thông điệp ở mức giao thức; Spring Messaging đưa ra một abstraction thống nhất cho việc xử lý payload và headers.
+RabbitMQ receives and delivers messages via AMQP 0-9-1. On the Java side, Spring AMQP models messages at the protocol level; Spring Messaging provides a unified abstraction for handling payloads and headers.
 
 ```mermaid
 flowchart TB
-    A["Domain object hoặc String trong Java"] --> B["RabbitTemplate.convertAndSend(...)"]
+    A["Domain object or String in Java"] --> B["RabbitTemplate.convertAndSend(...)"]
     B --> C["AMQP Message<br/>byte[] body + MessageProperties"]
     C --> D{"Exchange → Queue<br/>RabbitMQ"}
-    D --> E["AMQP Message nhận từ broker"]
+    D --> E["AMQP Message received from broker"]
     E --> F["AMQP MessageConverter<br/>byte[] → payload object"]
     F --> G["Spring Messaging Message&lt;T&gt;<br/>payload + MessageHeaders"]
-    G --> H["@RabbitListener<br/>tham số Java"]
+    G --> H["@RabbitListener<br/>Java parameter"]
 ```
 
-Đây là đường đi điển hình của **listener dạng method được đánh dấu `@RabbitListener`**. Ngoài ra, code còn có thể dùng trực tiếp thông điệp AMQP thô, bỏ qua việc chuyển body thành object ở handler:
+This is the typical path for a **method-level listener annotated with `@RabbitListener`**. Alternatively, code can work directly with raw AMQP messages, bypassing body-to-object conversion in the handler:
 
 ```text
 RabbitTemplate.send(exchange, routingKey, org.springframework.amqp.core.Message)
@@ -45,63 +45,63 @@ RabbitTemplate.send(exchange, routingKey, org.springframework.amqp.core.Message)
                                       ▼
 @RabbitListener(org.springframework.amqp.core.Message rawMessage)
                                       │
-                         tự đọc byte[] và MessageProperties
+                         manually read byte[] and MessageProperties
 ```
 
-**Lưu ý:** Không phải mọi luồng đều nhất thiết tạo cùng một chuỗi object như sơ đồ. Các listener adapter có đường chuyển đổi riêng; code thao tác trực tiếp `Channel` hoặc dùng API thấp hơn có thể nhận dữ liệu theo cách khác.
+**Note:** Not every flow necessarily constructs the exact object sequence in the diagram. Listener adapters have their own conversion pipelines; code interacting directly with `Channel` or lower-level APIs may receive data differently.
 
-## 3. So sánh nhanh hai lớp
+## 3. Quick comparison of the two types
 
-| Tiêu chí | Spring AMQP `Message` | Spring Messaging `Message<T>` |
+| Criterion | Spring AMQP `Message` | Spring Messaging `Message<T>` |
 |---|---|---|
 | Package | `org.springframework.amqp.core.Message` | `org.springframework.messaging.Message` |
-| Kiểu Java | Class cụ thể | Interface generic |
-| Nội dung | `byte[] body` | `T payload`: `String`, `byte[]`, DTO, v.v. |
+| Java kind | Concrete class | Generic interface |
+| Content | `byte[] body` | `T payload`: `String`, `byte[]`, DTO, etc. |
 | Metadata | `MessageProperties` | `MessageHeaders` |
-| Truy cập body/payload | `getBody()` | `getPayload()` |
-| Truy cập metadata | `getMessageProperties()` | `getHeaders()` |
-| Mục đích | Gần với cấu trúc thông điệp đi qua RabbitMQ | API messaging ở tầng ứng dụng, dùng được ở nhiều integration của Spring |
-| Khi publish | Thích hợp với `RabbitTemplate.send(...)` | Có thể xây bằng `MessageBuilder`; cần adapter/converter thích hợp nếu gửi qua RabbitTemplate |
-| Khi consume | Thích hợp để lấy raw bytes và AMQP properties | Thích hợp trong `@RabbitListener` để làm việc với payload đã chuyển đổi và header đã được ánh xạ |
-| Đặc điểm mutability | `MessageProperties` có các setter; body là `byte[]` | `MessageHeaders` không cho sửa trực tiếp qua giao diện map; thường xây message mới bằng `MessageBuilder` |
-| Thông tin delivery riêng của RabbitMQ | Có thể có `deliveryTag`, `receivedExchange`, `receivedRoutingKey`, `redelivered` ở phía nhận | Chỉ xuất hiện khi listener/header mapper ánh xạ thành headers và phụ thuộc ngữ cảnh |
+| Accessing body/payload | `getBody()` | `getPayload()` |
+| Accessing metadata | `getMessageProperties()` | `getHeaders()` |
+| Purpose | Close to the wire structure passing through RabbitMQ | Application-layer messaging API usable across Spring integrations |
+| When publishing | Fits `RabbitTemplate.send(...)` | Can be built with `MessageBuilder`; requires appropriate adapter/converter if sent via RabbitTemplate |
+| When consuming | Fits reading raw bytes and AMQP properties | Fits `@RabbitListener` working with converted payloads and mapped headers |
+| Mutability | `MessageProperties` has setters; body is `byte[]` | `MessageHeaders` disallows direct mutation via the Map interface; usually build a new message with `MessageBuilder` |
+| RabbitMQ-specific delivery info | Can include `deliveryTag`, `receivedExchange`, `receivedRoutingKey`, `redelivered` on receive | Only appears when the listener/header mapper maps them to headers, depending on context |
 
-Vì tên lớp bị trùng, khi một file Java cần dùng **cả hai**, nên viết **fully qualified name** cho ít nhất một kiểu hoặc tách chúng thành các lớp khác nhau:
+Because the simple class name collides, when a single Java file needs **both**, write a **fully qualified name** for at least one type or split them into separate classes:
 
 ```java
-// Chỉ import Spring AMQP Message:
+// Import only Spring AMQP Message:
 import org.springframework.amqp.core.Message;
 
-// Khi cần Spring Messaging Message, ghi tên đầy đủ:
+// When Spring Messaging Message is needed, use its fully qualified name:
 org.springframework.messaging.Message<String> typedMessage;
 ```
 
-Java **không hỗ trợ alias import** kiểu `import ... as ...`. Hai lệnh `import org.springframework.amqp.core.Message;` và `import org.springframework.messaging.Message;` trong cùng file gây trùng tên đơn giản `Message`.
+Java **does not support import aliases** like `import ... as ...`. Having both `import org.springframework.amqp.core.Message;` and `import org.springframework.messaging.Message;` in the same file causes a simple-name collision on `Message`.
 
-## 4. Spring AMQP Message: byte[] và MessageProperties
+## 4. Spring AMQP Message: byte[] and MessageProperties
 
-### 4.1. Cấu tạo
+### 4.1. Structure
 
-`org.springframework.amqp.core.Message` có hai thành phần quan trọng:
+`org.springframework.amqp.core.Message` has two key components:
 
 ```text
 AMQP Message
   ├── body: byte[]
-  │     └── bytes thực tế được truyền
+  │     └── actual bytes transmitted
   └── messageProperties: MessageProperties
         ├── contentType / contentEncoding
         ├── messageId / correlationId / timestamp
         ├── deliveryMode / priority / expiration
         ├── headers: Map<String, Object>
-        └── các thông tin nhận từ broker (nếu là message inbound)
+        └── broker delivery details (if inbound message)
               ├── receivedExchange / receivedRoutingKey
               ├── deliveryTag
               └── redelivered
 ```
 
-**Body luôn là bytes ở kiểu AMQP `Message`.** Nếu đó là JSON, UTF-8 text hay một định dạng nhị phân, code đọc `getBody()` vẫn nhận `byte[]`. `contentType` và `contentEncoding` giúp bên nhận diễn giải bytes, nhưng bản thân `Message` không tự chuyển bytes thành DTO.
+**Body is always bytes in AMQP `Message`.** Whether it holds JSON, UTF-8 text, or a binary format, calling `getBody()` returns `byte[]`. `contentType` and `contentEncoding` help the receiver interpret those bytes, but `Message` itself does not convert bytes into a DTO.
 
-### 4.2. Tạo message thô
+### 4.2. Building a raw message
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -124,29 +124,29 @@ byte[] body = "{\"orderId\":\"42\"}"
 Message raw = new Message(body, properties);
 ```
 
-Ví dụ trên tạo message có body là chuỗi JSON được mã hóa thành bytes. `setContentType(...JSON)` **chỉ gán metadata**; nó không kiểm tra JSON hợp lệ, không tự serialize một Java object và không có nghĩa broker hiểu cấu trúc `orderId`.
+The example above builds a message whose body is a JSON string encoded into bytes. `setContentType(...JSON)` **only attaches metadata**; it does not validate JSON syntax, automatically serialize a Java object, or make the broker understand the `orderId` structure.
 
-Trong thực tế, nếu body được tạo từ một DTO Java, nên dùng JSON converter có cấu hình rõ ràng thay vì tự nối chuỗi.
+In production, if the body comes from a Java DTO, use a properly configured JSON converter instead of concatenating strings.
 
-### 4.3. Các trường MessageProperties cần phân biệt
+### 4.3. MessageProperties fields to distinguish
 
-| Thuộc tính | Vai trò | Lưu ý |
+| Property | Role | Notes |
 |---|---|---|
-| `contentType` | Diễn giải media type, ví dụ `application/json` hoặc `text/plain` | Không đồng nghĩa payload đã được deserialize. |
-| `contentEncoding` | Chỉ ra encoding, thường `UTF-8` cho text | Không có encoding chính xác dễ gây lỗi ký tự. |
-| `headers` | Application headers dạng key-value | Header tùy ý khác với các basic properties chuẩn của AMQP. |
-| `messageId` | ID do publisher/ứng dụng có thể gán | RabbitMQ không tự bảo đảm idempotency chỉ vì có ID. |
-| `correlationId` | Liên kết request/response hoặc trace nghiệp vụ | Cần quy ước rõ và không tự sinh đủ mọi trường hợp. |
-| `deliveryMode` | Ví dụ `PERSISTENT` khi publish | Chỉ là một phần của thiết kế durability, không tự bảo đảm broker đã lưu an toàn. |
-| `expiration` | TTL trên từng message | Thường là chuỗi biểu diễn mili giây trong AMQP properties. |
-| `receivedExchange` | Exchange broker báo đã nhận ở phía consumer | Là metadata phía nhận; không thay thế tên exchange trong lệnh publish. |
-| `receivedRoutingKey` | Routing key nhận được ở phía consumer | Có thể khác binding key của queue, vì binding là điều kiện lọc. |
-| `deliveryTag` | Số định danh delivery trên channel consumer | Cần đi cùng đúng channel nếu manual acknowledgement. |
-| `redelivered` | Cờ delivery được broker đánh dấu là giao lại | Không phải cơ chế đếm chính xác số lần retry nghiệp vụ. |
+| `contentType` | Interprets media type, e.g., `application/json` or `text/plain` | Does not mean the payload is already deserialized. |
+| `contentEncoding` | Indicates encoding, typically `UTF-8` for text | Missing or mismatched encoding easily causes garbled text. |
+| `headers` | Key-value application headers | Custom headers distinct from standard AMQP basic properties. |
+| `messageId` | ID optionally assigned by publisher/application | RabbitMQ does not enforce idempotency just because an ID exists. |
+| `correlationId` | Links request/response or business traces | Requires clear conventions; not auto-populated in every flow. |
+| `deliveryMode` | E.g., `PERSISTENT` on publish | Only one part of durability design; does not guarantee safe broker storage on its own. |
+| `expiration` | Per-message TTL | Usually a millisecond string in AMQP properties. |
+| `receivedExchange` | Exchange reported by broker on consumer side | Receive-time metadata; does not replace exchange name in publish calls. |
+| `receivedRoutingKey` | Routing key received on consumer side | Can differ from the queue's binding key, as bindings perform pattern matching. |
+| `deliveryTag` | Delivery identifier on the consumer channel | Must be paired with the exact channel for manual acknowledgement. |
+| `redelivered` | Flag set by broker marking a redelivery | Not an accurate counter of business retry attempts. |
 
-**Nhận xét quan trọng:** `headers` của `MessageProperties` **không phải toàn bộ** `MessageProperties`. `contentType`, `deliveryMode` và `correlationId` là các thuộc tính AMQP riêng; chúng có thể được ánh xạ sang headers trong Spring Messaging khi nhận, nhưng không đồng nghĩa chúng vốn nằm trong map `getHeaders()` của `MessageProperties`.
+**Important observation:** `MessageProperties.headers` is **not the entirety** of `MessageProperties`. `contentType`, `deliveryMode`, and `correlationId` are separate AMQP properties; they may be mapped into Spring Messaging headers on receive, which does not mean they originally lived inside `MessageProperties.getHeaders()`.
 
-### 4.4. `RabbitTemplate.send(...)` làm việc với AMQP Message
+### 4.4. `RabbitTemplate.send(...)` works with AMQP Message
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -178,11 +178,11 @@ public class RawPublisher {
 }
 ```
 
-`send(exchange, routingKey, message)` nhận **`org.springframework.amqp.core.Message`**. Ứng dụng chịu trách nhiệm body bytes và properties đã dựng. Exchange `demo.events` phải tồn tại và có binding phù hợp, nếu không message có thể không vào queue nào.
+`send(exchange, routingKey, message)` accepts **`org.springframework.amqp.core.Message`**. The application takes responsibility for the constructed body bytes and properties. The `demo.events` exchange must exist with a matching binding, otherwise the message may reach no queue.
 
-## 5. Spring Messaging Message<T>: payload và MessageHeaders
+## 5. Spring Messaging Message<T>: payload and MessageHeaders
 
-`org.springframework.messaging.Message<T>` là abstraction của Spring Messaging. Nó phù hợp khi handler muốn xử lý **nội dung Java đã được chuyển đổi**, thay vì bytes AMQP ban đầu:
+`org.springframework.messaging.Message<T>` is the Spring Messaging abstraction. It fits when handlers want to process **already-converted Java content** rather than raw AMQP bytes:
 
 ```java
 import org.springframework.messaging.Message;
@@ -197,36 +197,36 @@ String payload = message.getPayload();
 String eventType = (String) message.getHeaders().get("eventType");
 ```
 
-Ở đây:
+Here:
 
-- Payload là `String`, không bắt buộc là `byte[]`.
-- `getHeaders()` trả về `MessageHeaders`, cung cấp cả các header do ứng dụng đặt và header framework cung cấp tùy ngữ cảnh.
-- `MessageBuilder` tạo một message mang payload và headers; **chưa hề publish** vào RabbitMQ.
+- The payload is `String`, not required to be `byte[]`.
+- `getHeaders()` returns `MessageHeaders`, providing both application-set headers and framework-supplied headers depending on context.
+- `MessageBuilder` constructs a message carrying payload and headers; **nothing has been published** to RabbitMQ yet.
 
-### 5.1. Generic T không tự làm dữ liệu biến thành DTO
+### 5.1. Generic T does not automatically turn data into a DTO
 
-`Message<OrderCreated>` trong code diễn tả kỳ vọng kiểu Java của payload. Để một payload từ RabbitMQ thực sự trở thành `OrderCreated`, tầng nhận phải có converter phù hợp và cần xác định đúng loại dữ liệu.
+`Message<OrderCreated>` in code expresses the expected Java type of the payload. For a payload from RabbitMQ to actually become an `OrderCreated`, the receiving layer must have an appropriate converter and properly resolve the target type.
 
 ```java
 public record OrderCreated(String orderId, long createdAtEpochMillis) {
 }
 
-// Kiểu mong muốn trong một listener sau khi cấu hình conversion:
+// Desired type in a listener once conversion is configured:
 org.springframework.messaging.Message<OrderCreated>
 ```
 
-Chỉ đổi chữ ký từ `Message<String>` sang `Message<OrderCreated>` **không tự đảm bảo** body JSON được deserialize. Nếu container vẫn dùng một converter chỉ hỗ trợ String/bytes thì listener có thể nhận không đúng kiểu mong đợi và thất bại khi invoke.
+Merely changing a method signature from `Message<String>` to `Message<OrderCreated>` **does not guarantee** JSON body deserialization. If the container still uses a converter supporting only Strings/bytes, the listener may receive the wrong type and fail on invocation.
 
-### 5.2. MessageHeaders và việc sửa headers
+### 5.2. MessageHeaders and modifying headers
 
-`MessageHeaders` được thiết kế như một tập header không cho sửa trực tiếp qua API map. Đừng viết:
+`MessageHeaders` is designed as a header collection that cannot be mutated directly through the Map API. Do not write:
 
 ```java
-// Sai: không sửa headers trực tiếp theo cách này.
+// Wrong: do not mutate headers directly like this.
 message.getHeaders().put("eventType", "changed");
 ```
 
-Thay vào đó, tạo **message mới**:
+Instead, build a **new message**:
 
 ```java
 import org.springframework.messaging.Message;
@@ -238,13 +238,13 @@ Message<String> updated = MessageBuilder
         .build();
 ```
 
-Mẫu này thay giá trị trong message mới mà không phụ thuộc việc biến đổi bản gốc. Cũng cần tránh cho các payload mutable (ví dụ byte array, mutable DTO) bị thay đổi ngoài ý muốn sau khi message đã được dựng.
+This pattern replaces values in a new message without mutating the original. Also avoid letting mutable payloads (such as byte arrays or mutable DTOs) be altered unexpectedly after the message has been built.
 
-## 6. Chuyển đổi giữa bytes, object và Message<T>
+## 6. Converting between bytes, objects, and Message<T>
 
-### 6.1. Khi publisher gọi `convertAndSend(...)`
+### 6.1. When the publisher calls `convertAndSend(...)`
 
-`RabbitTemplate.convertAndSend(...)` nhận một **Object** và nhờ Spring AMQP `MessageConverter` tạo ra `org.springframework.amqp.core.Message` trước khi gửi.
+`RabbitTemplate.convertAndSend(...)` takes an **Object** and delegates to Spring AMQP's `MessageConverter` to produce an `org.springframework.amqp.core.Message` before sending.
 
 ```text
 String / DTO / Object
@@ -262,7 +262,7 @@ AMQP Message (byte[] body + MessageProperties)
 RabbitMQ exchange → queue
 ```
 
-Ví dụ:
+Example:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -272,9 +272,9 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Mặc định với những cấu hình quen thuộc, `SimpleMessageConverter` biết xử lý `String` và `byte[]`; với một số đối tượng Java `Serializable`, nó có thể dùng Java serialization theo cấu hình/phiên bản. **Không dùng Java native deserialization cho dữ liệu không tin cậy**. Với DTO giao tiếp giữa các service, định dạng JSON có schema/hợp đồng rõ ràng thường dễ quản lý hơn.
+By default in familiar setups, `SimpleMessageConverter` knows how to handle `String` and `byte[]`; for certain `Serializable` Java objects, it may use Java serialization depending on configuration/version. **Never use Java native deserialization for untrusted data**. For DTOs exchanged across services, JSON with an explicit schema/contract is usually much easier to manage.
 
-Nếu muốn thay đổi nội dung hoặc header trên **AMQP Message sau conversion**, sử dụng `MessagePostProcessor`:
+If you want to modify content or headers on the **AMQP Message after conversion**, use a `MessagePostProcessor`:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -289,52 +289,52 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Biến `amqpMessage` ở callback này là **Spring AMQP `Message`**, dù đối tượng đầu vào `convertAndSend` là `String`.
+The `amqpMessage` parameter in this callback is a **Spring AMQP `Message`**, even though the input passed to `convertAndSend` was a `String`.
 
-### 6.2. Khi listener dùng Spring Messaging Message<T>
+### 6.2. When the listener uses Spring Messaging Message<T>
 
-Một method được đánh dấu `@RabbitListener` có thể nhận `org.springframework.messaging.Message<T>`. Trong đường xử lý điển hình, listener adapter:
+A method annotated with `@RabbitListener` can accept `org.springframework.messaging.Message<T>`. In the typical execution path, the listener adapter:
 
-1. Nhận AMQP `Message` có body `byte[]` và `MessageProperties` từ broker.
-2. Dùng **AMQP `MessageConverter`** để chuyển body thành payload Java theo cấu hình.
-3. Đóng gói payload cùng những header đã ánh xạ trong một **Spring Messaging `Message<?>`** để gọi phương thức handler.
-4. Có thể dùng thêm cơ chế chuyển đổi tham số method (`GenericMessageConverter` hoặc converter đã được tùy chỉnh) để khớp kiểu tham số được khai báo.
+1. Receives the AMQP `Message` with `byte[]` body and `MessageProperties` from the broker.
+2. Uses the **AMQP `MessageConverter`** to convert the body into a Java payload per configuration.
+3. Wraps the payload along with mapped headers in a **Spring Messaging `Message<?>`** to invoke the handler method.
+4. May apply additional method argument conversion (`GenericMessageConverter` or custom converters) to match the declared parameter type.
 
 ```mermaid
 flowchart LR
     A["AMQP Message<br/>byte[] + properties"] --> B["AMQP MessageConverter"]
-    B --> C["Payload Java"]
+    B --> C["Java Payload"]
     A --> D["Header mapping"]
     C --> E["Spring Messaging Message&lt;T&gt;"]
     D --> E
     E --> F["@RabbitListener method"]
 ```
 
-Đây là lý do bạn có thể thấy cùng message ở **hai dạng** trong các tầng của ứng dụng. Khi làm việc với `@RabbitListener` nhận `Message<T>`, cần biết converter nào đang xử lý body, kiểu payload thực tế là gì và header nào được ánh xạ.
+This is why you can observe the same message in **two forms** across application layers. When working with a `@RabbitListener` taking `Message<T>`, know which converter processes the body, what the actual payload type is, and which headers get mapped.
 
-### 6.3. Không nhầm hai giao diện converter
+### 6.3. Do not confuse the converter interfaces
 
-| API | Namespace | Chức năng |
+| API | Namespace | Function |
 |---|---|---|
-| `org.springframework.amqp.support.converter.MessageConverter` | Spring AMQP | Đổi Object ↔ **AMQP Message** (bytes + properties). |
-| `org.springframework.messaging.converter.MessageConverter` | Spring Messaging | Chuyển payload/kiểu của **Spring Messaging Message** khi phù hợp với framework, method hoặc kênh messaging. |
-| `org.springframework.amqp.support.converter.MessagingMessageConverter` | Bridge trong Spring AMQP | Có thể chuyển giữa **AMQP Message** và **Spring Messaging Message<?>**, sử dụng payload converter/header mapping phù hợp. |
+| `org.springframework.amqp.support.converter.MessageConverter` | Spring AMQP | Converts Object ↔ **AMQP Message** (bytes + properties). |
+| `org.springframework.messaging.converter.MessageConverter` | Spring Messaging | Converts payload/type of **Spring Messaging Message** for frameworks, methods, or messaging channels. |
+| `org.springframework.amqp.support.converter.MessagingMessageConverter` | Bridge in Spring AMQP | Converts between **AMQP Message** and **Spring Messaging Message<?>** using an appropriate payload converter and header mapping. |
 
-Ba thành phần có tên gần giống nhau nhưng **không thể tự động thay thế bằng một import khác**. Khi cấu hình JSON converter cho `RabbitTemplate` hoặc listener container, hãy kiểm tra chính xác API `MessageConverter` mà bean/factory method cần.
+These three components have similar names yet **cannot be swapped by changing an import**. When configuring a JSON converter on `RabbitTemplate` or a listener container, verify the exact `MessageConverter` API expected by the bean or factory method.
 
-### 6.4. JSON converter và hợp đồng dữ liệu
+### 6.4. JSON converters and data contracts
 
-Với JSON, ứng dụng thường cấu hình một converter thích hợp với **phiên bản Spring AMQP đang dùng** (tên class và API có thể khác giữa các major version). Sau đó:
+For JSON, applications typically configure a converter matching their **Spring AMQP version** (class names and APIs can differ across major versions). Then:
 
-- Publisher chuyển `OrderCreated` thành bytes JSON và đặt media type phù hợp.
-- Listener chuyển bytes JSON thành DTO dựa trên class mục tiêu, type metadata và cấu hình converter.
-- Header `__TypeId__` hoặc metadata kiểu tương tự có thể được một số Jackson converter sử dụng; nó là chi tiết của converter, **không phải luật của RabbitMQ**.
+- The publisher serializes `OrderCreated` into JSON bytes and sets the appropriate media type.
+- The listener deserializes JSON bytes into a DTO based on target class, type metadata, and converter settings.
+- Headers like `__TypeId__` or similar type metadata may be used by some Jackson converters; they are converter implementation details, **not RabbitMQ rules**.
 
-Không nên coi một header kiểu dữ liệu do bên ngoài gửi là bằng chứng an toàn để deserialize bất kỳ class Java nào. Hãy giới hạn các kiểu được phép, kiểm soát schema, validate payload và áp dụng chính sách tin cậy của converter.
+Never treat an externally supplied type header as safe authorization to deserialize arbitrary Java classes. Restrict permitted types, enforce schemas, validate payloads, and apply converter trust policies.
 
-## 7. Sử dụng cả hai kiểu Message trong @RabbitListener
+## 7. Using both Message types in @RabbitListener
 
-### 7.1. Nhận AMQP Message để đọc raw body và delivery metadata
+### 7.1. Receiving AMQP Message to read raw body and delivery metadata
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -363,11 +363,11 @@ public class RawInvoiceListener {
 }
 ```
 
-Trong ví dụ này, handler nhận **thông điệp AMQP thô**. `getReceivedRoutingKey()` và `getDeliveryTag()` là những thông tin do broker/adapter cung cấp **khi message được nhận**, không phải trường mà publisher tự ý đặt để chọn queue.
+In this example, the handler receives a **raw AMQP message**. `getReceivedRoutingKey()` and `getDeliveryTag()` are supplied by the broker/adapter **when the message is received**, not publisher-chosen fields for selecting a queue.
 
-Đừng lấy `deliveryTag` làm ID nghiệp vụ hoặc ID toàn cục: delivery tag thuộc **channel consumer** và có phạm vi tương ứng. Nếu cấu hình manual acknowledgement, phải xác nhận trên **đúng channel** mang delivery tag đó.
+Never treat `deliveryTag` as a business ID or global ID: delivery tags belong to a **consumer channel** and carry that scope. If manual acknowledgement is configured, you must acknowledge on the **exact channel** owning that delivery tag.
 
-### 7.2. Nhận Spring Messaging Message<String> để xử lý payload
+### 7.2. Receiving Spring Messaging Message<String> to process payload
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -388,11 +388,11 @@ public class TypedInvoiceListener {
 }
 ```
 
-Nếu publisher gửi một `String` với converter mặc định xử lý `text/plain`, payload thường được chuyển thành `String` phù hợp với chữ ký trên. Nhưng nếu publisher gửi bytes chứa JSON và listener chưa có JSON converter, chữ ký `Message<MyDto>` **không tự khiến framework hiểu cấu trúc JSON**.
+If the publisher sends a `String` with the default converter handling `text/plain`, the payload is converted to a `String` matching the signature above. However, if the publisher sends bytes containing JSON and the listener lacks a JSON converter, declaring `Message<MyDto>` **will not automatically make the framework understand JSON**.
 
-### 7.3. Nhận trực tiếp @Payload và @Header
+### 7.3. Receiving @Payload and @Header directly
 
-Bạn không cần lúc nào cũng đưa cả `Message<?>` vào method. `@RabbitListener` còn hỗ trợ biểu diễn rõ các phần cần thiết:
+You do not always need to pass the entire `Message<?>` into the method. `@RabbitListener` also supports declaring just the parts you need:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -413,11 +413,11 @@ public class InvoicePayloadListener {
 }
 ```
 
-`@Header("eventType")` yêu cầu header có sẵn và chuyển được sang `String`. Nếu producer không gắn header hoặc header có kiểu không phù hợp, việc gọi handler có thể thất bại. Với header tùy chọn, có thể dùng `@Header(value = "eventType", required = false)` và xử lý giá trị rỗng/`null`.
+`@Header("eventType")` requires the header to be present and convertible to `String`. If the producer omits the header or sends an incompatible type, method invocation can fail. For optional headers, use `@Header(value = "eventType", required = false)` and handle empty/`null` values.
 
-### 7.4. Khi cần Channel để manual ack
+### 7.4. When Channel is needed for manual ack
 
-Một handler có thể khai báo thêm RabbitMQ Java Client `Channel` để thao tác xác nhận theo cấu hình manual acknowledgement:
+A handler can also declare RabbitMQ Java Client's `Channel` to perform acknowledgements under manual acknowledgement configuration:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -437,33 +437,33 @@ public class ManualAckInvoiceListener {
 
         long tag = message.getMessageProperties().getDeliveryTag();
 
-        // Chỉ ack sau khi xử lý nghiệp vụ thành công.
+        // Only ack after business processing succeeds.
         process(message.getBody());
         channel.basicAck(tag, false);
     }
 
     private void process(byte[] body) {
-        // Logic xử lý và kiểm tra dữ liệu.
+        // Processing logic and data validation.
     }
 }
 ```
 
-Đoạn trên **giả định** bạn đã tạo bean listener container factory có tên `manualAckContainerFactory` và đặt `AcknowledgeMode.MANUAL`. Nếu chưa cấu hình container factory đó, ví dụ sẽ không hoạt động. Trong chế độ `AUTO` của Spring AMQP, container thông thường ack sau khi handler hoàn tất; đừng tự gửi `basicAck` nếu container đang quản lý ack theo chế độ khác.
+The snippet above **assumes** you created a listener container factory bean named `manualAckContainerFactory` configured with `AcknowledgeMode.MANUAL`. Without that container factory configured, the example will not work. In Spring AMQP's `AUTO` mode, the container normally acks after the handler completes; never send `basicAck` manually if the container is already managing acks under another mode.
 
-Đây cũng là lý do kiểu **AMQP `Message`** thường được chọn khi cần toàn bộ metadata của broker. Với Spring Messaging `Message<T>`, một số thông tin có thể được ánh xạ sang `MessageHeaders`, nhưng code không nên đoán rằng tất cả trường AMQP đều tồn tại dưới tên header giống hệt.
+This is also why **AMQP `Message`** is often chosen when full broker metadata is needed. With Spring Messaging `Message<T>`, some fields may be mapped into `MessageHeaders`, but code should not assume every AMQP field appears under the exact same Java name.
 
-## 8. Ví dụ Spring Boot: hai đường nhận cùng kiểu nội dung
+## 8. Spring Boot example: two receiving paths for the same content type
 
-Ví dụ tối thiểu sau tạo **hai queue riêng**:
+The following minimal example creates **two separate queues**:
 
-- Queue `demo.invoice.raw` được lắng nghe bằng `org.springframework.amqp.core.Message`.
-- Queue `demo.invoice.typed` được lắng nghe bằng `org.springframework.messaging.Message<String>`.
+- Queue `demo.invoice.raw` consumed with `org.springframework.amqp.core.Message`.
+- Queue `demo.invoice.typed` consumed with `org.springframework.messaging.Message<String>`.
 
-Hai queue độc lập giúp so sánh cách đọc body và headers; nếu nhiều listener cùng đọc **một queue**, chúng cạnh tranh nhận message chứ không tự nhận hai bản sao.
+Two independent queues let us compare reading body and headers; if multiple listeners read **the same queue**, they compete for messages rather than each receiving a copy.
 
-### 8.1. Dependency và cấu hình kết nối
+### 8.1. Dependencies and connection settings
 
-Dự án Spring Boot có dependency `spring-boot-starter-amqp`. Với Gradle Groovy DSL:
+A Spring Boot project with the `spring-boot-starter-amqp` dependency. With Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -471,7 +471,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -480,7 +480,7 @@ Với Maven:
 </dependency>
 ```
 
-Sử dụng dependency management của Spring Boot để chọn version tương thích. Cấu hình `application.yml` cho RabbitMQ local:
+Rely on Spring Boot dependency management to select compatible versions. `application.yml` configuration for local RabbitMQ:
 
 ```yaml
 spring:
@@ -491,9 +491,9 @@ spring:
     password: guest
 ```
 
-`guest/guest` chỉ dùng thử nghiệm local; môi trường thật cần credentials và bảo vệ secret riêng.
+`guest/guest` is strictly for local testing; production environments require dedicated credentials and secret protection.
 
-Nếu dùng Docker và chưa có broker, có thể khởi chạy một instance RabbitMQ có plugin quản trị:
+If using Docker and no broker is running yet, you can launch a RabbitMQ instance with the management plugin:
 
 ```bash
 docker run -d --name rabbitmq-message-types \
@@ -501,7 +501,7 @@ docker run -d --name rabbitmq-message-types \
   rabbitmq:4-management
 ```
 
-### 8.2. Khai báo topology
+### 8.2. Declaring topology
 
 File `MessageStructureApplication.java`:
 
@@ -536,9 +536,9 @@ public class MessageStructureApplication {
 }
 ```
 
-Spring AMQP `RabbitAdmin` được auto-configure trong những ứng dụng Spring Boot thông thường sẽ khai báo các queue này khi kết nối RabbitMQ được tạo, nếu không có cấu hình tắt cơ chế đó. Các queue được gắn với **default exchange** `""` bằng tên queue.
+An auto-configured Spring AMQP `RabbitAdmin` in standard Spring Boot apps will declare these queues once the RabbitMQ connection is established, unless disabled. Both queues bind to the **default exchange** `""` by queue name.
 
-### 8.3. Publisher gửi một thông điệp raw và một thông điệp converted
+### 8.3. Publisher sending one raw message and one converted message
 
 File `DemoPublisher.java`:
 
@@ -587,9 +587,9 @@ public class DemoPublisher {
 }
 ```
 
-**Khác biệt quan trọng:** Lời gọi `send(...)` nhận `raw` là AMQP `Message` có body bytes do ta tự chuẩn bị. Lời gọi `convertAndSend(...)` nhận một `String` và dùng AMQP converter để tạo `Message` trước khi publish; `MessagePostProcessor` sau đó bổ sung header lên AMQP `Message`.
+**Key difference:** Calling `send(...)` passes `raw`, an AMQP `Message` whose body bytes we prepared ourselves. Calling `convertAndSend(...)` passes a `String` and uses the AMQP converter to build a `Message` before publishing; `MessagePostProcessor` then adds the header onto the AMQP `Message`.
 
-### 8.4. Hai listener để quan sát khác biệt
+### 8.4. Two listeners to observe the difference
 
 File `MessageTypeListeners.java`:
 
@@ -631,7 +631,7 @@ public class MessageTypeListeners {
 }
 ```
 
-Đặt `DemoPublisher` và `MessageTypeListeners` dưới cùng package gốc của ứng dụng để Spring quét được. Để kích hoạt ví dụ một lần khi khởi động, thêm bean `ApplicationRunner` vào class `MessageStructureApplication`:
+Place `DemoPublisher` and `MessageTypeListeners` under the application's root package so Spring scans them. To trigger the demo once at startup, add an `ApplicationRunner` bean inside `MessageStructureApplication`:
 
 ```java
 @Bean
@@ -640,37 +640,37 @@ org.springframework.boot.ApplicationRunner sendDemo(DemoPublisher publisher) {
 }
 ```
 
-Chèn method này **bên trong class `MessageStructureApplication`** (không đặt bên ngoài class), rồi khởi động ứng dụng. Kết quả dự kiến, thứ tự có thể thay đổi:
+Insert this method **inside the `MessageStructureApplication` class** (not outside it), then start the application. Expected output (ordering may vary):
 
 ```text
 RAW: body=invoiceId=42, messageId=..., routingKey=demo.invoice.raw, eventType=invoice.created
 TYPED: payload=invoiceId=42, eventType=invoice.created
 ```
 
-Log của listener raw cho thấy mã định danh publisher tự tạo và routing key do broker báo ở phía nhận. Listener typed nhận payload `String` và header đã ánh xạ; trong ứng dụng nhiều consumer hoặc nhiều message tồn đọng, thứ tự log không phải bảo đảm nghiệp vụ.
+The raw listener log shows the publisher-assigned message ID and the broker-reported routing key on receipt. The typed listener receives the `String` payload and mapped header; in apps with multiple consumers or queued backlogs, log order is not a business ordering guarantee.
 
-## 9. Những lỗi hay gặp khi trộn hai kiểu Message
+## 9. Common errors when mixing the two Message types
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | How to fix |
 |---|---|---|
-| Java báo ambiguous hoặc duplicate import `Message` | Import cả `org.springframework.amqp.core.Message` và `org.springframework.messaging.Message` | Giữ một import và viết fully qualified name cho kiểu còn lại. |
-| Gọi `getPayload()` trên AMQP `Message` | AMQP `Message` chỉ có `getBody()` | Sử dụng `getBody()`, hoặc chuyển sang Spring Messaging `Message<T>` khi cần payload. |
-| Gọi `getBody()` trên Spring Messaging `Message<String>` | Giao diện Spring Messaging chỉ có `getPayload()` | Dùng `getPayload()`. |
-| Coi `getHeaders()` như mọi AMQP basic property | AMQP có các properties riêng; adapter quyết định ánh xạ | Dùng `getMessageProperties()` trên raw message hoặc đọc header mapping đúng tên. |
-| Cho `Message<OrderCreated>` nhưng payload vẫn là bytes/chuỗi | Chưa cấu hình converter phù hợp | Cấu hình JSON converter và kiểm tra type mapping theo phiên bản Spring AMQP. |
-| Gọi `RabbitTemplate.send(..., springMessagingMessage)` | `send` cần **AMQP `Message`** | Dùng `convertAndSend` với payload phù hợp hoặc converter/adapter thích hợp cho Spring Messaging Message. |
-| Đọc JSON body bằng `new String(...)` rồi ép thành DTO | Chuỗi JSON không phải DTO Java | Deserialize qua JSON converter và validate hợp đồng dữ liệu. |
-| Sửa `message.getHeaders().put(...)` | Spring Messaging headers không cho sửa trực tiếp | Tạo message mới bằng `MessageBuilder`. |
-| Dùng `deliveryTag` làm ID nghiệp vụ | Tag chỉ có phạm vi một channel consumer | Sử dụng `messageId`/business key cho idempotency; dùng tag với đúng channel khi ack. |
-| Coi `redelivered=true` nghĩa là đã retry đúng N lần | Đây không phải bộ đếm retry chính xác | Dùng trạng thái retry/DLQ headers/metrics và thiết kế idempotent. |
-| Tin rằng `contentType=application/json` đã bảo đảm payload hợp lệ | Content type là metadata | Validate JSON/schema và không tin tưởng type headers tùy ý. |
-| Cho hai listener cùng đọc một queue và mong cả hai nhận message | Consumer trên cùng queue thường cạnh tranh nhận message | Tạo hai queue có binding phù hợp nếu muốn mỗi nhánh xử lý một bản sao. |
+| Java reports ambiguous or duplicate `Message` import | Importing both `org.springframework.amqp.core.Message` and `org.springframework.messaging.Message` | Keep one import and use the fully qualified name for the other. |
+| Calling `getPayload()` on AMQP `Message` | AMQP `Message` only has `getBody()` | Use `getBody()`, or switch to Spring Messaging `Message<T>` when a payload is desired. |
+| Calling `getBody()` on Spring Messaging `Message<String>` | Spring Messaging interface only has `getPayload()` | Use `getPayload()`. |
+| Treating `getHeaders()` as containing every AMQP basic property | AMQP has dedicated properties; adapters control mapping | Use `getMessageProperties()` on raw messages or read the exact mapped header names. |
+| Using `Message<OrderCreated>` yet payload remains bytes/string | No matching converter configured | Configure a JSON converter and check type mapping for your Spring AMQP version. |
+| Calling `RabbitTemplate.send(..., springMessagingMessage)` | `send` expects an **AMQP `Message`** | Use `convertAndSend` with a suitable payload or adapter/converter for Spring Messaging Message. |
+| Reading JSON body with `new String(...)` and casting to DTO | A JSON string is not a Java DTO | Deserialize via JSON converter and validate the data contract. |
+| Calling `message.getHeaders().put(...)` | Spring Messaging headers disallow direct mutation | Create a new message with `MessageBuilder`. |
+| Using `deliveryTag` as a business ID | Tag is scoped to a single consumer channel | Use `messageId`/business key for idempotency; pair tag with its channel when ACKing. |
+| Treating `redelivered=true` as exactly N retries | It is not an exact retry counter | Use retry state/DLQ headers/metrics and idempotent design. |
+| Assuming `contentType=application/json` guarantees valid payload | Content type is just metadata | Validate JSON/schema and do not trust arbitrary type headers. |
+| Having two listeners read the same queue expecting both to receive every message | Consumers on the same queue normally compete for messages | Declare two bound queues if each branch must receive its own copy. |
 
-## 10. Bài thực hành suy luận
+## 10. Reasoning Exercises
 
-### Bài 1. Xác định kiểu từ method
+### Exercise 1. Identify the type from its methods
 
-Với mỗi đoạn code sau, cho biết đang xử lý kiểu Message nào:
+For each snippet below, identify which Message type is being used:
 
 ```java
 // A
@@ -682,11 +682,11 @@ message.getPayload();
 message.getHeaders().get("eventType");
 ```
 
-**Đáp án:** A là **Spring AMQP `Message`**; B là **Spring Messaging `Message<T>`**.
+**Answer:** A is **Spring AMQP `Message`**; B is **Spring Messaging `Message<T>`**.
 
-### Bài 2. Có phải generic T đủ để deserialize JSON?
+### Exercise 2. Is generic T alone enough to deserialize JSON?
 
-Publisher gửi body bytes chứa `{"orderId":"42"}` và content type `application/json`. Listener khai báo:
+The publisher sends body bytes containing `{"orderId":"42"}` with content type `application/json`. The listener declares:
 
 ```java
 public void onMessage(
@@ -695,55 +695,55 @@ public void onMessage(
 }
 ```
 
-**Câu hỏi:** Chỉ bằng cách thay generic thành `OrderCreated` là đủ chưa?
+**Question:** Is changing the generic type parameter to `OrderCreated` enough?
 
-**Đáp án:** **Chưa.** Cần một converter hiểu JSON và có cách chọn kiểu mục tiêu phù hợp với chữ ký listener / type mapping; cũng cần đối chiếu với phiên bản Spring AMQP và cấu hình listener container.
+**Answer:** **No.** You need a JSON-capable converter and a mechanism to resolve the target type for the listener signature / type mapping; also verify against your Spring AMQP version and listener container configuration.
 
-### Bài 3. Hai cách publish khác nhau gì?
+### Exercise 3. How do these two publish calls differ?
 
 ```java
 rabbitTemplate.send("", "orders.queue", amqpMessage);
 rabbitTemplate.convertAndSend("", "orders.queue", orderCreated);
 ```
 
-**Đáp án:** `send` nhận AMQP `Message` đã có bytes và properties; `convertAndSend` nhận object Java và yêu cầu AMQP converter chuyển thành AMQP `Message` trước khi gửi. Cả hai đều có thể đi qua default exchange `""` nếu routing key trùng tên queue.
+**Answer:** `send` takes an AMQP `Message` already carrying bytes and properties; `convertAndSend` takes a Java object and asks the AMQP converter to build an AMQP `Message` before sending. Both can route via the default exchange `""` if the routing key matches the queue name.
 
-### Bài 4. Header eventType đặt ở đâu?
+### Exercise 4. Where does the eventType header live?
 
-Publisher dùng:
+The publisher executes:
 
 ```java
 message.getMessageProperties().setHeader("eventType", "order.created");
 ```
 
-Consumer raw đọc `message.getMessageProperties().getHeaders().get("eventType")`, còn consumer typed đọc `message.getHeaders().get("eventType")`.
+The raw consumer reads `message.getMessageProperties().getHeaders().get("eventType")`, while the typed consumer reads `message.getHeaders().get("eventType")`.
 
-**Đáp án:** Hai cách đọc có thể cùng trả về `order.created` **nếu header mapping được cấu hình để mang header này qua adapter**. Đừng suy luận mọi AMQP property sẽ tự xuất hiện trong `MessageHeaders` dưới đúng tên Java gốc.
+**Answer:** Both reads can return `order.created` **if header mapping is configured to carry this header across the adapter**. Never assume every AMQP property automatically appears in `MessageHeaders` under its exact Java field name.
 
-### Bài 5. Cần manual ack thì chọn kiểu nào?
+### Exercise 5. Which type to choose for manual ack?
 
-**Đáp án:** Có thể chọn **raw AMQP `Message`** để lấy `getMessageProperties().getDeliveryTag()` và khai báo thêm `Channel` trong handler khi container cấu hình `AcknowledgeMode.MANUAL`. Spring Messaging headers cũng có thể ánh xạ delivery tag theo adapter, nhưng với ví dụ học về manual ack, raw AMQP Message giúp thấy rõ delivery metadata và channel scope.
+**Answer:** You can choose **raw AMQP `Message`** to access `getMessageProperties().getDeliveryTag()` and declare `Channel` in the handler when the container uses `AcknowledgeMode.MANUAL`. Spring Messaging headers can also expose delivery tags via the adapter, but for learning manual ack, raw AMQP Message clearly shows delivery metadata and channel scope.
 
-## 11. Checklist lựa chọn trong dự án thực tế
+## 11. Selection checklist in real projects
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Usually appropriate choice |
 |---|---|
-| Muốn thao tác chính xác body bytes, content type và AMQP properties | `org.springframework.amqp.core.Message` |
-| Muốn xử lý DTO/String và headers ở tầng nghiệp vụ | `org.springframework.messaging.Message<T>` hoặc `@Payload T` |
-| Muốn tự dựng bytes và properties khi publish | `RabbitTemplate.send(..., AMQP Message)` |
-| Muốn publisher đưa DTO vào converter | `RabbitTemplate.convertAndSend(..., DTO)` |
-| Muốn thêm AMQP headers sau conversion | `MessagePostProcessor` trong `convertAndSend` |
-| Muốn giao tiếp nhiều service bằng JSON | Chọn JSON converter/schema/hợp đồng dữ liệu cụ thể |
-| Muốn xử lý delivery tag, redelivery và manual ack | Xem raw AMQP properties, `Channel` và cấu hình ack của listener |
-| Muốn sửa Spring Messaging headers | `MessageBuilder.fromMessage(...).setHeader(...).build()` |
+| Direct control over body bytes, content type, and AMQP properties | `org.springframework.amqp.core.Message` |
+| Handling DTO/String and headers at the business layer | `org.springframework.messaging.Message<T>` or `@Payload T` |
+| Manually constructing bytes and properties when publishing | `RabbitTemplate.send(..., AMQP Message)` |
+| Passing a DTO through a converter when publishing | `RabbitTemplate.convertAndSend(..., DTO)` |
+| Adding AMQP headers after conversion | `MessagePostProcessor` inside `convertAndSend` |
+| Exchanging JSON across multiple services | Choose an explicit JSON converter/schema/data contract |
+| Handling delivery tag, redelivery, and manual ack | Inspect raw AMQP properties, `Channel`, and listener ack settings |
+| Modifying Spring Messaging headers | `MessageBuilder.fromMessage(...).setHeader(...).build()` |
 
-Trước khi đưa vào production, cần xác định rõ nơi đặt **messageId**, **correlationId**, **contentType**, version của schema và các headers theo dõi trace. Đảm bảo không log toàn bộ payload/headers nhạy cảm, validate dữ liệu không tin cậy và theo dõi kết quả giao nhận bằng confirms, acknowledgements, retry/DLX phù hợp.
+Before moving to production, define clearly where **messageId**, **correlationId**, **contentType**, schema version, and trace headers live. Ensure you do not log full sensitive payloads/headers, validate untrusted inputs, and monitor delivery outcomes using confirms, acknowledgements, and appropriate retry/DLX flows.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Spring AMQP `Message` = `byte[] body` + `MessageProperties`**; kiểu này gần giao thức RabbitMQ và được `RabbitTemplate.send(...)` sử dụng.
-- **Spring Messaging `Message<T>` = `T payload` + `MessageHeaders`**; kiểu này phù hợp xử lý tầng ứng dụng trong `@RabbitListener`.
-- `RabbitTemplate.convertAndSend(...)` dùng **AMQP MessageConverter** để tạo AMQP `Message` từ object; annotated listener có đường chuyển đổi và header mapping để cung cấp payload và Spring Messaging headers.
-- Generic `Message<T>` **không tự bảo đảm deserialize**; converter, content type, schema và cách xác định type phải được cấu hình đúng.
-- AMQP properties, application headers và Spring Messaging headers là những khái niệm liên quan nhưng **không đồng nhất**. Phải đọc đúng API để không nhầm routing key, delivery tag hoặc correlation ID.
-- Hiểu rõ cấu trúc thông điệp là cơ sở để xây xử lý bất đồng bộ đáng tin cậy với RabbitTemplate, `@RabbitListener`, định tuyến exchange/queue/binding, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống.
+- **Spring AMQP `Message` = `byte[] body` + `MessageProperties`**; it stays close to the RabbitMQ protocol and is used by `RabbitTemplate.send(...)`.
+- **Spring Messaging `Message<T>` = `T payload` + `MessageHeaders`**; it fits application-layer processing in `@RabbitListener`.
+- `RabbitTemplate.convertAndSend(...)` uses an **AMQP MessageConverter** to build an AMQP `Message` from an object; annotated listeners run conversion and header mapping to supply payloads and Spring Messaging headers.
+- Generic `Message<T>` **does not guarantee deserialization on its own**; converter, content type, schema, and type resolution must be configured properly.
+- AMQP properties, application headers, and Spring Messaging headers are related concepts yet **not identical**. Use the right API so you do not confuse routing keys, delivery tags, or correlation IDs.
+- Understanding message structure is the foundation for reliable asynchronous processing with RabbitTemplate, `@RabbitListener`, exchange/queue/binding routing, delivery confirmations, retries, dead-lettering, transactions, and observability.

@@ -1,14 +1,14 @@
-# Cấu hình application.yml và tách cấu hình theo môi trường
+# Configuring application.yml and Separating Configuration by Environment
 
-Một service broker xây dựng bằng Spring Cloud cần nhiều nhóm cấu hình để khởi động và vận hành: tên ứng dụng, cổng HTTP, kết nối cơ sở dữ liệu lưu trạng thái, địa chỉ provisioner, thời gian chờ, chính sách retry, logging, health check và thông tin xác thực. Spring Boot cho phép tập trung các giá trị này trong `application.yml`, đồng thời thay thế chúng theo từng môi trường triển khai.
+A service broker built with Spring Cloud requires multiple configuration groups to start and operate: application name, HTTP port, state-store database connection, provisioner endpoint, timeouts, retry policies, logging, health checks, and authentication details. Spring Boot allows you to centralize these values in `application.yml` while overriding them per deployment environment.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, cấu hình cần phục vụ một broker triển khai Open Service Broker API (OSB API): platform gọi các endpoint của broker để đọc catalog, provision, update, bind, unbind và deprovision tài nguyên. Vì những thao tác này có thể chạy bất đồng bộ và phải an toàn khi retry, broker cần lưu trạng thái bền vững, gọi được hệ thống cung cấp tài nguyên và bảo vệ credential. Cấu hình vì thế phải thể hiện rõ đâu là thiết lập chung, đâu là khác biệt theo môi trường và đâu là bí mật cần được cấp từ hệ thống triển khai.
+For the `SPRING_CLOUD_SERVICE_BROKER` module, configuration must support a broker implementing the Open Service Broker API (OSB API): the platform calls broker endpoints to fetch the catalog and to provision, update, bind, unbind, and deprovision resources. Because these operations can run asynchronously and must be retry-safe, the broker needs durable state persistence, connectivity to resource-provisioning systems, and credential protection. Configuration must therefore make it clear what is shared, what differs per environment, and what constitutes a secret supplied by the deployment system.
 
-## 1. Vai trò của application.yml
+## 1. The Role of application.yml
 
-Spring Boot tự động nạp cấu hình từ các nguồn như file `application.properties`, `application.yml`, biến môi trường, tham số JVM và tham số dòng lệnh. YAML phù hợp khi cấu hình có cấu trúc lồng nhau, ví dụ nhóm `spring.datasource`, `management` và nhóm cấu hình nghiệp vụ riêng của broker.
+Spring Boot automatically loads configuration from sources such as `application.properties`, `application.yml`, environment variables, JVM arguments, and command-line arguments. YAML works well when configuration has nested structures, such as `spring.datasource`, `management`, and broker-specific business configuration groups.
 
-Một cấu trúc dự án thường có dạng:
+A typical project structure looks like:
 
 ```text
 src/main/resources/
@@ -19,29 +19,29 @@ src/main/resources/
   application-prod.yml
 ```
 
-`application.yml` chứa những thiết lập dùng chung và các giá trị bắt buộc phải được cung cấp từ môi trường. Các file có hậu tố profile như `application-local.yml` hoặc `application-prod.yml` chỉ chứa phần khác biệt của profile tương ứng. Spring Boot hợp nhất các nguồn cấu hình; giá trị từ nguồn có độ ưu tiên cao hơn sẽ ghi đè giá trị thấp hơn.
+`application.yml` holds shared settings and values that must be supplied by the environment. Profile-suffixed files such as `application-local.yml` or `application-prod.yml` contain only the overrides for their respective profiles. Spring Boot merges configuration sources; values from higher-priority sources override lower-priority ones.
 
-Ví dụ, `server.port` có thể được đặt trong `application.yml` với giá trị mặc định, sau đó môi trường triển khai ghi đè bằng biến `SERVER_PORT`. Tương tự, `broker.provisioner.base-url` có thể được cấu hình khác nhau cho máy phát triển, môi trường kiểm thử và production.
+For example, `server.port` can be defined in `application.yml` with a default value, and then overridden by the deployment environment via `SERVER_PORT`. Similarly, `broker.provisioner.base-url` can be configured differently for developer machines, test environments, and production.
 
-## 2. Phân loại cấu hình của service broker
+## 2. Categorizing Service Broker Configuration
 
-Trước khi viết YAML, nên phân loại các giá trị theo mục đích và mức độ nhạy cảm.
+Before writing YAML, categorize values by purpose and sensitivity.
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Group | Examples | How to Manage |
 |---|---|---|
-| Nhận dạng ứng dụng | `spring.application.name` | Thường dùng chung giữa các môi trường. |
-| HTTP server | `server.port`, graceful shutdown | Có thể dùng mặc định và ghi đè khi triển khai. |
-| Kết nối lưu trạng thái | JDBC URL, pool size, timeout | URL và giới hạn pool theo môi trường; tài khoản lấy từ secret. |
-| Provisioner | Base URL, connect timeout, read timeout | Endpoint thay đổi theo môi trường; timeout được kiểm soát rõ ràng. |
-| Vòng đời operation | Retry, thời gian chờ, lịch polling | Đặt giá trị có giới hạn để thao tác async không chạy vô hạn. |
-| Quan sát hệ thống | Log level, health endpoint, metrics | Production chỉ mở các endpoint cần thiết và bảo vệ truy cập. |
-| Bảo mật | Mật khẩu DB, credential gọi provider, khóa ký | Cấp từ secret manager, biến môi trường hoặc mounted secret. |
+| Application identity | `spring.application.name` | Usually shared across environments. |
+| HTTP server | `server.port`, graceful shutdown | Can use defaults and be overridden at deployment time. |
+| State-store connection | JDBC URL, pool size, timeouts | URL and pool limits vary by environment; credentials come from secrets. |
+| Provisioner | Base URL, connect timeout, read timeout | Endpoint varies by environment; timeouts are explicitly bounded. |
+| Operation lifecycle | Retries, timeouts, polling intervals | Use bounded values so async operations do not run forever. |
+| Observability | Log levels, health endpoints, metrics | Production exposes only necessary endpoints and protects access. |
+| Security | DB password, provider credentials, signing keys | Supplied via secret manager, environment variables, or mounted secrets. |
 
-Không phải mọi giá trị đều nên nằm trong YAML. Tên service và plan của catalog là dữ liệu nghiệp vụ của broker. Tùy phiên bản và cách tích hợp Spring Cloud Open Service Broker, catalog có thể được tạo bằng API hoặc bean Java. Không nên tự đặt một khóa YAML tùy ý rồi giả định thư viện sẽ tự động hiểu nó; chỉ dùng các thuộc tính mà phiên bản thư viện đang sử dụng thực sự hỗ trợ. Các thông số vận hành riêng của ứng dụng có thể được đặt dưới prefix do nhóm phát triển định nghĩa, chẳng hạn `broker.*`, rồi bind vào một lớp `@ConfigurationProperties`.
+Not every value belongs in YAML. Catalog service and plan names are broker business data. Depending on your Spring Cloud Open Service Broker version and integration approach, the catalog may be built via Java APIs or beans. Do not invent arbitrary YAML keys assuming the library will automatically understand them; only use properties actually supported by the library version in use. Application-specific operational parameters can be placed under a team-defined prefix such as `broker.*` and bound to a `@ConfigurationProperties` class.
 
-## 3. File application.yml dùng chung
+## 3. Shared application.yml File
 
-Ví dụ sau minh họa một broker dùng PostgreSQL để lưu trạng thái instance, binding và operation, đồng thời gọi một provisioner nội bộ. Tên `broker.*` là prefix cấu hình do ứng dụng tự định nghĩa; các khóa `spring.*`, `server.*` và `management.*` là nhóm cấu hình Spring Boot.
+The following example illustrates a broker using PostgreSQL to store instance, binding, and operation state while calling an internal provisioner. The `broker.*` prefix is application-defined configuration; `spring.*`, `server.*`, and `management.*` are Spring Boot configuration groups.
 
 ```yaml
 spring:
@@ -89,27 +89,27 @@ logging:
     org.springframework: INFO
 ```
 
-Một số điểm cần chú ý:
+Key points to note:
 
-- `spring.application.name` định danh ứng dụng trong log, tracing và các tích hợp của hệ sinh thái Spring.
-- `spring.datasource.*` chỉ cần thiết nếu broker dùng JDBC để lưu trạng thái hoặc dữ liệu nghiệp vụ. Nếu dùng một kho dữ liệu khác, hãy cấu hình đúng client tương ứng thay vì giữ cấu hình datasource không sử dụng.
-- `server.port` cho phép nền tảng triển khai quyết định cổng HTTP qua biến môi trường. Broker cần được đặt sau ingress hoặc load balancer có TLS khi triển khai thực tế.
-- `spring.lifecycle.timeout-per-shutdown-phase` cho phép các thành phần có thời gian đóng kết nối và hoàn tất giai đoạn shutdown. Giá trị này cần phù hợp với thời gian dừng của container và quy trình triển khai.
-- `broker.provisioner.*` và `broker.operations.*` là cấu hình riêng của ứng dụng. Các giá trị timeout và retry phải hữu hạn để worker không giữ tài nguyên vô thời hạn.
-- `management.endpoints.web.exposure.include` chỉ công bố `health` và `info` qua web. Không mở rộng các endpoint nhạy cảm như `env`, `configprops` hoặc `beans` ra mạng công khai.
+- `spring.application.name` identifies the application in logs, tracing, and Spring ecosystem integrations.
+- `spring.datasource.*` is only needed if the broker uses JDBC to store state or business data. If you use a different data store, configure its corresponding client instead of leaving unused datasource settings.
+- `server.port` lets the deployment platform control the HTTP port via an environment variable. In real deployments, the broker should sit behind a TLS-terminating ingress or load balancer.
+- `spring.lifecycle.timeout-per-shutdown-phase` gives components time to close connections and finish shutdown phases. This value should align with container termination grace periods and deployment procedures.
+- `broker.provisioner.*` and `broker.operations.*` are application-specific configuration. Timeout and retry values must be finite so workers do not hold resources indefinitely.
+- `management.endpoints.web.exposure.include` exposes only `health` and `info` over the web. Never expose sensitive endpoints such as `env`, `configprops`, or `beans` to public networks.
 
-Các placeholder `${TEN_BIEN}` yêu cầu biến môi trường tương ứng phải tồn tại. Placeholder `${TEN_BIEN:gia-tri}` cung cấp giá trị mặc định khi biến chưa được thiết lập. Chỉ dùng mặc định cho giá trị không nhạy cảm hoặc cấu hình phát triển có chủ đích; không đặt mật khẩu production hay khóa truy cập mặc định trong file dùng chung.
+Placeholders like `${ENV_VAR}` require the corresponding environment variable to exist. Placeholders like `${ENV_VAR:default-value}` supply a default when the variable is unset. Only provide defaults for non-sensitive values or intentional local development settings; never place production passwords or default access keys in shared files.
 
-## 4. Tách cấu hình theo Spring Profile
+## 4. Separating Configuration by Spring Profile
 
-Spring Profile cho phép chọn tập cấu hình theo môi trường mà không cần thay đổi mã nguồn. Ví dụ:
+Spring Profiles let you choose environment-specific configuration sets without changing source code. For example:
 
-- `local`: chạy trên máy phát triển, kết nối database cục bộ và provisioner giả lập.
-- `dev`: tích hợp với dịch vụ phát triển dùng chung.
-- `staging`: gần với production để kiểm tra trước khi phát hành.
-- `prod`: sử dụng endpoint, tài nguyên và secret của môi trường thật.
+- `local`: runs on a developer machine, connecting to a local database and a mock provisioner.
+- `dev`: integrates with shared development services.
+- `staging`: mirrors production for pre-release verification.
+- `prod`: uses real-environment endpoints, resources, and secrets.
 
-File `application-local.yml` có thể cung cấp giá trị tiện dụng cho môi trường phát triển:
+An `application-local.yml` file can provide convenient defaults for development:
 
 ```yaml
 spring:
@@ -126,9 +126,9 @@ broker:
     retry-delay: 2s
 ```
 
-Các giá trị mặc định trong file này chỉ dành cho môi trường local dùng dữ liệu thử nghiệm. Không tái sử dụng mật khẩu mẫu hoặc endpoint giả lập trong môi trường có dữ liệu thật.
+Defaults in this file are strictly for local environments with test data. Never reuse sample passwords or mock endpoints in environments holding real data.
 
-File `application-prod.yml` chỉ ghi đè những giá trị cần điều chỉnh cho production:
+`application-prod.yml` overrides only the values that need tuning for production:
 
 ```yaml
 spring:
@@ -150,9 +150,9 @@ logging:
     root: INFO
 ```
 
-Endpoint provisioner và thông tin database của production tiếp tục được cung cấp qua biến môi trường hoặc secret store. Khi file profile không khai báo một thuộc tính, Spring Boot dùng giá trị đã được nạp từ cấu hình chung hoặc nguồn cấu hình khác.
+Production provisioner endpoints and database details continue to come from environment variables or a secret store. When a profile file omits a property, Spring Boot uses the value loaded from the shared configuration or another property source.
 
-Chọn profile khi khởi động:
+Selecting a profile at startup:
 
 ```bash
 # Linux/macOS
@@ -163,13 +163,13 @@ $env:SPRING_PROFILES_ACTIVE = "local"
 ./mvnw spring-boot:run
 ```
 
-Trong container, có thể đặt `SPRING_PROFILES_ACTIVE=prod` qua cấu hình triển khai. Không nên cố định `spring.profiles.active: prod` trong `application.yml` vì như vậy artifact khó được tái sử dụng giữa các môi trường và có thể vô tình khởi động sai profile.
+In containers, you can set `SPRING_PROFILES_ACTIVE=prod` via deployment configuration. Avoid hard-coding `spring.profiles.active: prod` inside `application.yml`, as that makes the artifact harder to reuse across environments and risks accidentally booting the wrong profile.
 
-## 5. Bind cấu hình riêng của broker bằng @ConfigurationProperties
+## 5. Binding Custom Broker Configuration with @ConfigurationProperties
 
-Các thuộc tính tùy chỉnh nên được gom vào một lớp có kiểu dữ liệu thay vì đọc rải rác bằng `@Value`. `@ConfigurationProperties` hỗ trợ relaxed binding, cấu trúc lồng nhau, chuyển đổi kiểu `Duration` và kiểm tra hợp lệ.
+Custom properties should be grouped into a strongly typed class rather than read piecemeal with `@Value`. `@ConfigurationProperties` supports relaxed binding, nested structures, `Duration` conversion, and validation.
 
-Ví dụ với Spring Boot 3 và Jakarta Validation:
+Example with Spring Boot 3 and Jakarta Validation:
 
 ```java
 package com.example.broker.config;
@@ -203,7 +203,7 @@ public record BrokerProperties(
 }
 ```
 
-Đăng ký lớp cấu hình bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc `@EnableConfigurationProperties(BrokerProperties.class)` trong một lớp cấu hình:
+Register the configuration class with `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(BrokerProperties.class)` on a configuration class:
 
 ```java
 package com.example.broker;
@@ -222,15 +222,15 @@ public class ServiceBrokerApplication {
 }
 ```
 
-Với YAML ở phần trước, Spring Boot bind `broker.provisioner.base-url` vào `Provisioner.baseUrl`, `broker.operations.max-attempts` vào `Operations.maxAttempts` và các chuỗi `2s`, `30s`, `15m` thành `Duration`. Nếu URL sai định dạng, thuộc tính bắt buộc bị thiếu hoặc số lần thử nhỏ hơn 1, ứng dụng có thể thất bại ngay khi khởi động. Fail-fast giúp phát hiện cấu hình sai trước khi broker nhận request từ platform.
+With the YAML above, Spring Boot binds `broker.provisioner.base-url` to `Provisioner.baseUrl`, `broker.operations.max-attempts` to `Operations.maxAttempts`, and strings like `2s`, `30s`, `15m` to `Duration`. If the URL is malformed, a required property is missing, or `maxAttempts` is less than 1, the application fails fast at startup. Failing fast catches misconfiguration before the broker receives requests from the platform.
 
-Nếu dự án dùng Spring Boot 2, cần đối chiếu phiên bản thư viện và dùng namespace validation tương ứng (`javax.validation` thay cho `jakarta.validation` ở các phiên bản phù hợp). Không sao chép nguyên import của Boot 3 vào dự án Boot 2.
+If your project uses Spring Boot 2, check your library version and use the matching validation namespace (`javax.validation` instead of `jakarta.validation` where applicable). Do not copy Boot 3 imports verbatim into a Boot 2 project.
 
-## 6. Biến môi trường và quy tắc ánh xạ tên
+## 6. Environment Variables and Name Mapping Rules
 
-Spring Boot hỗ trợ relaxed binding giữa tên thuộc tính dạng kebab-case và tên biến môi trường viết hoa. Quy tắc thực hành phổ biến là đổi dấu chấm thành dấu gạch dưới, bỏ dấu gạch ngang và viết hoa toàn bộ:
+Spring Boot supports relaxed binding between kebab-case property names and uppercase environment variable names. A common rule of thumb is replacing dots with underscores, stripping hyphens, and converting to uppercase:
 
-| Thuộc tính | Biến môi trường |
+| Property | Environment Variable |
 |---|---|
 | `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` |
 | `server.port` | `SERVER_PORT` |
@@ -238,9 +238,9 @@ Spring Boot hỗ trợ relaxed binding giữa tên thuộc tính dạng kebab-ca
 | `broker.provisioner.base-url` | `BROKER_PROVISIONER_BASEURL` |
 | `broker.operations.max-attempts` | `BROKER_OPERATIONS_MAXATTEMPTS` |
 
-Với các thuộc tính có dấu gạch ngang, relaxed binding của Spring Boot loại bỏ dấu gạch ngang khi tạo tên biến môi trường. Vì vậy `base-url` ánh xạ thành `BASEURL`, không phải `BASE_URL`. Đối với biến do tổ chức tự đặt tên như `PROVISIONER_BASE_URL`, có thể tham chiếu trực tiếp bằng placeholder `${PROVISIONER_BASE_URL}` trong YAML rồi bind vào thuộc tính `broker.provisioner.base-url`.
+For properties containing hyphens, Spring Boot's relaxed binding strips hyphens when generating environment variable names. Thus, `base-url` maps to `BASEURL`, not `BASE_URL`. For organization-named variables such as `PROVISIONER_BASE_URL`, reference them directly via `${PROVISIONER_BASE_URL}` in YAML to bind into `broker.provisioner.base-url`.
 
-Ví dụ cấu hình khi chạy container:
+Example configuration when running a container:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod
@@ -250,19 +250,19 @@ BROKER_DB_USERNAME=service_broker
 PROVISIONER_BASE_URL=https://provisioner.internal
 ```
 
-Không đưa giá trị mật khẩu vào lệnh shell được lưu trong lịch sử terminal hoặc pipeline log. Hãy cấp `BROKER_DB_PASSWORD` từ secret store của nền tảng triển khai.
+Never pass password values directly in shell commands stored in terminal history or pipeline logs. Supply `BROKER_DB_PASSWORD` from the deployment platform's secret store.
 
-## 7. Quản lý secret và cấu hình nhạy cảm
+## 7. Managing Secrets and Sensitive Configuration
 
-Broker có thể cần mật khẩu database, credential gọi API của nhà cung cấp tài nguyên, token hoặc khóa mã hóa. Các giá trị này không nên được commit vào Git, ghi trực tiếp trong `application.yml`, đóng gói vào image hay ghi vào log.
+A broker may require database passwords, resource-provider API credentials, tokens, or encryption keys. Never commit these values to Git, hard-code them in `application.yml`, bake them into container images, or write them to logs.
 
-Có một số cách phổ biến để cấp secret:
+Common ways to supply secrets:
 
-1. **Secret manager của nền tảng:** pipeline hoặc workload lấy secret từ hệ thống quản lý bí mật và cấp cho process/container theo quyền tối thiểu.
-2. **Biến môi trường:** phù hợp với nhiều nền tảng triển khai; cần kiểm soát quyền đọc cấu hình process và tránh in toàn bộ environment ra log.
-3. **Mounted secret/config tree:** nền tảng mount mỗi giá trị thành một file, ứng dụng import thư mục đó bằng `spring.config.import`.
+1. **Platform secret manager:** pipelines or workloads retrieve secrets from a secret management system and inject them into processes/containers with least privilege.
+2. **Environment variables:** supported on many deployment platforms; restrict access to process configuration and avoid dumping the entire environment to logs.
+3. **Mounted secret/config tree:** the platform mounts each value as a file, and the application imports that directory using `spring.config.import`.
 
-Ví dụ import một thư mục secret dạng config tree:
+Example importing a configtree secret directory:
 
 ```yaml
 spring:
@@ -270,77 +270,77 @@ spring:
     import: optional:configtree:/run/secrets/
 ```
 
-Nếu trong `/run/secrets/` có file tên `spring.datasource.password`, nội dung file được nạp như giá trị của thuộc tính tương ứng. Từ khóa `optional:` cho phép ứng dụng khởi động khi thư mục không tồn tại; chỉ dùng nó khi môi trường đó thực sự không yêu cầu secret này. Production cần kiểm tra secret bắt buộc có mặt và hợp lệ trước khi nhận traffic.
+If `/run/secrets/` contains a file named `spring.datasource.password`, its contents are loaded as the value of that property. The `optional:` prefix allows the application to start if the directory does not exist; only use it when that environment genuinely does not require the secret. Production must verify that required secrets are present and valid before accepting traffic.
 
-Khi dùng Kubernetes, ConfigMap phù hợp với cấu hình không nhạy cảm như endpoint hoặc giới hạn timeout; Secret phù hợp với credential. Cần giới hạn RBAC, quyền mount, quyền đọc và bật cơ chế bảo vệ dữ liệu secret theo chính sách của cluster. Với Cloud Foundry hoặc nền tảng tương tự, cấp biến cấu hình và secret qua cơ chế environment/service binding được nền tảng hỗ trợ. Cách phân phối khác nhau nhưng ứng dụng vẫn nên đọc cấu hình qua Spring Environment hoặc `@ConfigurationProperties`.
+In Kubernetes, ConfigMaps suit non-sensitive settings such as endpoints or timeout limits; Secrets suit credentials. Restrict RBAC, mount permissions, and read permissions, and enable secret data protection according to cluster policy. In Cloud Foundry or similar platforms, supply configuration variables and secrets through platform-supported environment or service binding mechanisms. Delivery mechanisms differ, yet the application should still read configuration via Spring Environment or `@ConfigurationProperties`.
 
-Một file `.env` không được Spring Boot tự động nạp chỉ vì nó nằm cạnh `pom.xml` hoặc `application.yml`. Nếu dùng `.env`, cần có công cụ chạy local hoặc thư viện tích hợp chủ động nạp file đó. Không nhầm hành vi của Docker Compose, shell hoặc IDE với hành vi mặc định của Spring Boot.
+A `.env` file is not automatically loaded by Spring Boot just because it sits next to `pom.xml` or `application.yml`. If you use `.env`, a local runner or integration library must explicitly load it. Do not confuse Docker Compose, shell, or IDE behavior with Spring Boot's default behavior.
 
-## 8. Thứ tự ưu tiên và cách tránh cấu hình bị ghi đè
+## 8. Precedence Order and Avoiding Configuration Overrides
 
-Spring Boot hợp nhất cấu hình từ nhiều property source. Trong vận hành, các nguồn như file YAML, file profile, biến môi trường, system property và tham số dòng lệnh có thể cùng khai báo một khóa. Nguồn có độ ưu tiên cao hơn sẽ quyết định giá trị cuối cùng.
+Spring Boot merges configuration from multiple property sources. In operations, sources like YAML files, profile files, environment variables, system properties, and command-line arguments can define the same key. Higher-priority sources determine the final value.
 
-Ví dụ `application.yml` khai báo:
+For example, if `application.yml` declares:
 
 ```yaml
 server:
   port: 8080
 ```
 
-nhưng container được chạy với `SERVER_PORT=9090`, server sẽ dùng cổng 9090. Đây là cơ chế hữu ích để dùng cùng một artifact cho nhiều môi trường, nhưng cũng dễ gây nhầm nếu pipeline vô tình giữ biến môi trường cũ.
+but the container starts with `SERVER_PORT=9090`, the server will listen on port 9090. This mechanism makes it easy to reuse a single artifact across environments, but it can also cause surprises if a pipeline accidentally retains stale environment variables.
 
-Khi điều tra cấu hình sai, hãy kiểm tra theo trình tự:
+When troubleshooting misconfiguration, inspect in this order:
 
-1. Xác nhận profile thực sự đang active.
-2. Kiểm tra file cấu hình chung và file profile được nạp.
-3. Kiểm tra biến môi trường và system properties của process.
-4. Kiểm tra tham số command line hoặc cấu hình do nền tảng inject.
-5. Xác minh kiểu dữ liệu, placeholder, secret mount và quyền đọc file.
+1. Confirm which profile is actually active.
+2. Check the base configuration file and loaded profile files.
+3. Inspect the process's environment variables and system properties.
+4. Check command-line arguments or platform-injected configuration.
+5. Verify data types, placeholders, secret mounts, and file read permissions.
 
-Không bật endpoint Actuator `env` hoặc `configprops` công khai chỉ để debug. Nếu cần xem cấu hình đã bind, hãy dùng môi trường kiểm thử, quyền truy cập hạn chế và che giá trị nhạy cảm. Với lỗi khởi động, ưu tiên thông báo validation có tên thuộc tính và nguồn cấu hình mà không in giá trị secret.
+Do not expose Actuator's `env` or `configprops` endpoints publicly just for debugging. If you need to inspect bound configuration, use a test environment with restricted access and masked sensitive values. For startup errors, favor validation messages that name the property and configuration source without printing secret values.
 
-## 9. Cấu hình phù hợp với vòng đời OSB API
+## 9. Aligning Configuration with the OSB API Lifecycle
 
-Cấu hình broker ảnh hưởng trực tiếp tới độ tin cậy của các thao tác OSB API:
+Broker configuration directly affects the reliability of OSB API operations:
 
-- **Provision:** timeout kết nối và timeout xử lý provider phải phù hợp với khả năng tạo tài nguyên. Nếu công việc kéo dài, broker ghi operation bền vững và trả phản hồi async theo hợp đồng; không tăng HTTP timeout vô hạn.
-- **Update:** giới hạn retry và timeout cần cho phép worker phục hồi khi provider tạm lỗi, đồng thời tránh áp dụng lặp cấu hình không idempotent.
-- **Bind/unbind:** cấu hình credential provider và chính sách bảo mật phải đủ để tạo hoặc thu hồi quyền truy cập cho từng binding. Không dùng một secret chung làm credential cho tất cả ứng dụng.
-- **Deprovision:** worker phải có đủ quyền thu hồi tài nguyên; timeout và retry phải xử lý được trường hợp provider đã xóa tài nguyên nhưng phản hồi bị mất.
-- **Last operation:** kho trạng thái phải bền vững để endpoint polling đọc được trạng thái sau khi process restart hoặc request được chuyển sang instance broker khác.
+- **Provision:** connection and provider processing timeouts must align with resource creation behavior. If work takes a long time, the broker records the operation durably and returns an async response per contract rather than raising HTTP timeouts indefinitely.
+- **Update:** retry limits and timeouts should allow workers to recover from transient provider errors while avoiding repeated application of non-idempotent configuration.
+- **Bind/unbind:** provider credential configuration and security policies must suffice to create or revoke access per binding. Never reuse one shared secret as credentials for all applications.
+- **Deprovision:** workers must have permission to reclaim resources; timeouts and retries must handle cases where the provider deleted the resource but the response was lost.
+- **Last operation:** the state store must be durable so polling endpoints can read status after process restarts or when requests hit a different broker replica.
 
-Các giá trị `max-attempts`, `retry-delay` và `timeout` trong ví dụ là tham số minh họa. Hãy chọn chúng dựa trên SLA của provider, giới hạn rate, thời gian provisioning thực tế và cách triển khai worker. Retry quá nhanh có thể gây quá tải provider; timeout quá ngắn có thể đánh dấu sai một operation vẫn đang chạy.
+Values like `max-attempts`, `retry-delay`, and `timeout` in the examples are illustrative parameters. Tune them based on provider SLAs, rate limits, actual provisioning durations, and worker design. Retrying too aggressively can overload the provider; timeouts that are too short can falsely mark a still-running operation as failed.
 
-Không lưu trạng thái operation chỉ trong biến static hoặc bộ nhớ của một instance ứng dụng nếu broker chạy nhiều replica. Khi platform gửi request tới replica khác để polling, replica đó vẫn phải đọc được cùng trạng thái từ kho lưu trữ dùng chung.
+Never store operation state solely in static variables or in-memory on a single application instance if the broker runs multiple replicas. When the platform sends a polling request to another replica, that replica must still read the exact same state from the shared store.
 
-## 10. Kiểm tra cấu hình trước khi nhận traffic
+## 10. Pre-Traffic Configuration Checks
 
-Một broker nên xác minh cấu hình ngay trong giai đoạn khởi động:
+A broker should validate configuration right at startup:
 
-- Các thuộc tính bắt buộc như URL database và provisioner có tồn tại và đúng định dạng.
-- Timeout dương và có giới hạn; số lần retry không nhỏ hơn 1.
-- Profile production được chọn đúng; không vô tình bật profile local.
-- Secret bắt buộc được cấp và process có quyền đọc.
-- Kết nối database và các dependency quan trọng có thể được kiểm tra bằng startup validation hoặc readiness probe.
-- Health endpoint chỉ tiết lộ trạng thái cần thiết và không trả thông tin credential hoặc topology nhạy cảm.
-- Log level production không bật DEBUG/TRACE cho request chứa token hoặc thông tin kết nối.
+- Required properties such as database and provisioner URLs exist and are well-formed.
+- Timeouts are positive and bounded; retry counts are at least 1.
+- The production profile is selected properly; the local profile is not accidentally active.
+- Required secrets are supplied and readable by the process.
+- Database connectivity and critical dependencies can be verified via startup validation or readiness probes.
+- Health endpoints expose only necessary status and do not leak credentials or sensitive topology.
+- Production log levels do not enable `DEBUG`/`TRACE` for requests containing tokens or connection details.
 
-Ví dụ, nếu `BROKER_DB_URL` không được cấp, placeholder `${BROKER_DB_URL}` sẽ khiến cấu hình không thể resolve và ứng dụng thất bại khi khởi động. Đây là kết quả phù hợp cho một dependency bắt buộc: broker không nên nhận lệnh provision khi không thể lưu trạng thái vòng đời một cách bền vững.
+For example, if `BROKER_DB_URL` is not provided, the `${BROKER_DB_URL}` placeholder fails to resolve and the application fails on startup. This is the right outcome for a mandatory dependency: a broker must not accept provision requests when it cannot persist lifecycle state durably.
 
-Trong pipeline, nên kiểm tra tối thiểu việc ứng dụng khởi động được với cấu hình kiểm thử, các thuộc tính bắt buộc được bind đúng và profile mong muốn được chọn. Không cần đưa secret production vào bước build image; secret chỉ nên xuất hiện ở runtime với quyền tối thiểu.
+In your CI pipeline, verify at minimum that the application starts with test configuration, required properties bind cleanly, and the intended profile is selected. Never embed production secrets in image build steps; secrets belong only at runtime with least privilege.
 
-## 11. Ví dụ triển khai trên Kubernetes và Cloud Foundry
+## 11. Deployment Examples on Kubernetes and Cloud Foundry
 
 ### Kubernetes
 
-Một triển khai Kubernetes thường tách cấu hình không nhạy cảm và bí mật:
+A Kubernetes deployment typically separates non-sensitive configuration from secrets:
 
-- ConfigMap chứa `SPRING_PROFILES_ACTIVE=prod`, `PROVISIONER_BASE_URL`, pool size và timeout.
-- Secret hoặc secret manager cung cấp `BROKER_DB_USERNAME`, `BROKER_DB_PASSWORD` và credential provider.
-- Deployment inject giá trị vào container qua `env`, `envFrom` hoặc mount file secret.
-- Readiness/liveness probe gọi endpoint health phù hợp; service chỉ chuyển traffic tới pod đã sẵn sàng.
+- A ConfigMap holds `SPRING_PROFILES_ACTIVE=prod`, `PROVISIONER_BASE_URL`, pool sizes, and timeouts.
+- A Secret or secret manager supplies `BROKER_DB_USERNAME`, `BROKER_DB_PASSWORD`, and provider credentials.
+- The Deployment injects values into containers via `env`, `envFrom`, or secret file mounts.
+- Readiness/liveness probes call appropriate health endpoints; the Service routes traffic only to ready pods.
 
-Minh họa phần cấu hình container (các tên ConfigMap/Secret là ví dụ):
+Illustrative container configuration snippet (ConfigMap/Secret names are examples):
 
 ```yaml
 env:
@@ -360,31 +360,31 @@ env:
 
 ### Cloud Foundry
 
-Với Cloud Foundry, ứng dụng broker có thể nhận profile và các biến cấu hình từ manifest hoặc cơ chế environment của platform. Credential nên được cấp qua cơ chế quản lý service credential hoặc secret mà tổ chức sử dụng. Cần phân biệt hai luồng: cấu hình của chính ứng dụng broker khi nó chạy trên Cloud Foundry, và các request OSB API mà broker nhận từ platform để provision dịch vụ cho ứng dụng khác.
+With Cloud Foundry, the broker application can receive its profile and configuration variables from a manifest or the platform's environment mechanism. Credentials should be provided through your organization's service credential or secret management mechanism. Distinguish two flows: the configuration of the broker application itself when running on Cloud Foundry, and the OSB API requests the broker receives from the platform to provision services for other applications.
 
-Trong cả hai trường hợp, artifact của broker có thể giữ nguyên giữa các môi trường. Mỗi môi trường cung cấp profile, endpoint và secret riêng lúc triển khai; nhờ vậy việc chuyển từ dev sang staging rồi production không đòi hỏi sửa source code hoặc đóng gói lại ứng dụng chỉ để đổi URL.
+In both environments, the broker artifact can remain identical across stages. Each environment supplies its own profile, endpoints, and secrets at deployment time; thus promoting from dev to staging to production requires no source code edits or rebuilds just to change URLs.
 
-## 12. Lỗi cấu hình thường gặp
+## 12. Common Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ứng dụng không khởi động vì placeholder | Thiếu biến môi trường hoặc secret mount | Kiểm tra tên biến, profile và quyền đọc secret. |
-| Broker gọi nhầm provisioner | Profile không đúng hoặc biến môi trường ghi đè URL | Xác nhận profile active và nguồn cấu hình cuối cùng. |
-| Kết nối DB thất bại | JDBC URL, DNS, credential hoặc network policy sai | Kiểm tra URL, secret, DNS và quyền truy cập mạng. |
-| Worker retry liên tục | Retry delay quá ngắn hoặc provider lỗi kéo dài | Đặt giới hạn retry, backoff và timeout; bổ sung quan sát operation. |
-| Polling trả trạng thái không nhất quán | Trạng thái chỉ lưu trong memory của một replica | Dùng kho trạng thái bền vững và dùng chung. |
-| Secret xuất hiện trong log | Log toàn bộ Environment, request hoặc exception | Che dữ liệu nhạy cảm và giảm phạm vi log. |
-| Profile local chạy trên production | Profile bị đặt cứng hoặc pipeline inject nhầm | Đặt profile tại runtime và kiểm tra trong bước triển khai. |
+| App fails to start due to placeholder | Missing environment variable or secret mount | Check variable names, profile, and secret read permissions. |
+| Broker calls the wrong provisioner | Wrong profile or environment variable overriding the URL | Verify the active profile and final winning property source. |
+| DB connection fails | Wrong JDBC URL, DNS, credentials, or network policy | Check URL, secret, DNS, and network access permissions. |
+| Worker retries continuously | Retry delay too short or persistent provider outage | Cap retries, add backoff and timeouts; improve operation observability. |
+| Polling returns inconsistent state | State stored only in one replica's memory | Use a durable, shared state store. |
+| Secrets appear in logs | Logging full Environment, requests, or exceptions | Mask sensitive data and narrow log scope. |
+| Local profile runs in production | Profile hard-coded or mis-injected by pipeline | Set profile at runtime and verify during deployment. |
 
-## 13. Checklist cấu hình cho một môi trường mới
+## 13. Configuration Checklist for a New Environment
 
-1. Chọn profile và xác nhận profile đó không chứa cấu hình của môi trường khác.
-2. Cấp endpoint database và provisioner qua cấu hình runtime.
-3. Cấp username, password, token và khóa qua secret store.
-4. Đặt pool size, timeout, retry và giới hạn worker theo tải dự kiến.
-5. Bật health/readiness endpoint cần thiết và giới hạn quyền truy cập.
-6. Khởi động thử, kiểm tra validation và kết nối dependency.
-7. Xác nhận broker có thể lưu operation bền vững và polling hoạt động qua nhiều replica.
-8. Kiểm tra log không chứa secret và profile production được chọn đúng.
+1. Select the profile and confirm it contains no configuration from another environment.
+2. Provide database and provisioner endpoints via runtime configuration.
+3. Supply usernames, passwords, tokens, and keys via a secret store.
+4. Set pool sizes, timeouts, retries, and worker limits according to expected load.
+5. Enable necessary health/readiness endpoints and restrict access.
+6. Run a test startup, checking validation and dependency connectivity.
+7. Confirm the broker persists operations durably and polling works across multiple replicas.
+8. Verify logs contain no secrets and the production profile is selected correctly.
 
-Khi cấu hình được phân lớp như vậy, `application.yml` mô tả nền tảng chung của ứng dụng, Spring Profile mô tả khác biệt giữa các môi trường, còn secret store cung cấp thông tin nhạy cảm tại thời điểm chạy. Service broker có thể được triển khai nhất quán trên máy phát triển, Cloud Foundry hoặc Kubernetes trong khi vẫn kết nối đúng database và provisioner, quản lý operation bền vững và bảo vệ credential trong toàn bộ vòng đời OSB API.
+When configuration is layered this way, `application.yml` defines the shared application baseline, Spring Profiles capture environment differences, and the secret store supplies sensitive values at runtime. The service broker can then be deployed consistently on developer workstations, Cloud Foundry, or Kubernetes while connecting to the right database and provisioner, managing operations durably, and protecting credentials throughout the entire OSB API lifecycle.

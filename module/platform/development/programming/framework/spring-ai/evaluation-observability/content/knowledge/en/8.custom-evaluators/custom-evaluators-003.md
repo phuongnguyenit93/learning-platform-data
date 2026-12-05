@@ -1,108 +1,108 @@
-# Đánh giá định dạng JSON, trường bắt buộc và giá trị cho phép
+# Evaluating JSON Format, Required Fields, and Allowed Values
 
-> **Chương:** Evaluator tùy chỉnh  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG/tool calling, đồng thời sử dụng metrics, traces, chi phí và độ trễ để phát hiện suy giảm chất lượng theo phiên bản prompt, model và pipeline.
+> **Chapter:** Custom Evaluators  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality with datasets, relevancy, fact checking, RAG/tool-calling testing, while using metrics, traces, cost, and latency to detect quality degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **JSON hợp lệ về cú pháp**, **JSON đúng hợp đồng dữ liệu** và **nội dung đúng theo bằng chứng nghiệp vụ**.
-2. Viết JSON Schema để kiểm tra trường bắt buộc, kiểu dữ liệu, tập giá trị cho phép, trường thừa, mảng, giá trị biên và quy tắc có điều kiện.
-3. Hiện thực một `Evaluator` riêng trong Spring AI để kiểm tra câu trả lời JSON bằng Jackson, trả về mã lỗi có thể tổng hợp.
-4. Xây dựng dataset có ca PASS/FAIL, kiểm tra hồi quy khi đổi prompt/model/pipeline, và đọc kết quả theo từng nguyên nhân.
-5. Biết khi nào cần bổ sung fact checking, kiểm soát truy xuất RAG, kiểm tra tool call và observability dù JSON đã qua kiểm tra.
+1. Distinguish between **syntactically valid JSON**, **JSON matching a data contract**, and **content accurate according to business evidence**.
+2. Write a JSON Schema to validate required fields, data types, allowed value sets, extra fields, arrays, boundary values, and conditional rules.
+3. Implement a custom `Evaluator` in Spring AI to validate JSON responses with Jackson and return aggregatable error codes.
+4. Build a dataset with PASS/FAIL cases, run regression tests when changing prompts/models/pipelines, and interpret results by root cause.
+5. Know when to add fact checking, RAG retrieval checks, tool-call checks, and observability even when JSON already passes validation.
 
-## 1. Vì sao cần đánh giá JSON của ứng dụng AI?
+## 1. Why Evaluate AI Application JSON?
 
-Ứng dụng Spring AI thường yêu cầu mô hình tạo dữ liệu để một chương trình khác xử lý: kết quả phân loại, thông tin đơn hàng, báo cáo kiểm chứng trích dẫn, tham số gọi công cụ hoặc tóm tắt dưới dạng DTO. Dù câu trả lời có vẻ hữu ích với người đọc, chương trình vẫn có thể thất bại nếu:
+Spring AI applications frequently require models to produce data for downstream code to consume: classification results, order details, citation verification reports, tool-call arguments, or summaries shaped as DTOs. Even if an answer looks helpful to a human reader, the program will fail if:
 
-- Mô hình bọc dữ liệu trong khối mã Markdown thay vì trả JSON thuần.
-- JSON có dấu phẩy cuối, thiếu dấu ngoặc, ghi chú dạng comment hoặc có hai đối tượng nối tiếp nhau.
-- Thiếu một trường bắt buộc như `decision` hoặc trả `null` nơi yêu cầu chuỗi.
-- Dùng `"0.9"` thay vì số `0.9`; dùng giá trị ngoài enum, ví dụ `"MAYBE"` thay vì `"SUPPORTED"`.
-- Thêm khóa không được phép, chẳng hạn `internalReasoning` hoặc `customerEmail`.
-- Vi phạm logic giữa các trường: báo `INSUFFICIENT_EVIDENCE` nhưng vẫn cung cấp danh sách nguồn được xem là đã chứng minh kết luận.
-- JSON hoàn toàn đúng định dạng nhưng trích dẫn một tài liệu chưa từng được truy xuất, hoặc đưa ra kết luận không được tài liệu hỗ trợ.
+- The model wraps data in a Markdown code block instead of returning raw JSON.
+- The JSON has trailing commas, missing braces, comments, or two consecutive objects.
+- A required field like `decision` is missing, or `null` is returned where a string is required.
+- `"0.9"` is used instead of the number `0.9`; an out-of-enum value such as `"MAYBE"` is used instead of `"SUPPORTED"`.
+- Disallowed keys are added, such as `internalReasoning` or `customerEmail`.
+- Cross-field logic is violated: reporting `INSUFFICIENT_EVIDENCE` while still supplying a list of sources claimed to prove the conclusion.
+- The JSON is completely well-formed yet cites a document that was never retrieved, or states a conclusion unsupported by the documents.
 
-Các lỗi đầu tiên có thể được kiểm tra bằng **quy tắc có tính xác định**, không cần một mô hình khác chấm. Những lỗi liên quan sự thật hay ý nghĩa cần thêm bằng chứng hoặc evaluator ngữ nghĩa.
+The first group of errors can be checked using **deterministic rules** without calling another model to judge. Errors involving truth or semantics require additional evidence or semantic evaluators.
 
-| Tầng kiểm tra | Câu hỏi | Cách thực hiện | Giới hạn |
+| Validation Layer | Question | Implementation | Limitations |
 |---|---|---|---|
-| Cú pháp JSON | Parser có đọc được chính xác một JSON value không? | JSON parser ở chế độ strict | Chưa biết cấu trúc nghiệp vụ |
-| Hợp đồng schema | Có đủ field, đúng type, enum và điều kiện liên trường không? | JSON Schema / validator / Java rule | Chưa biết nội dung đúng sự thật không |
-| Dữ liệu tham chiếu | ID nguồn, mã khách hàng, giá trị số có khớp dữ liệu đáng tin? | Đối chiếu snapshot hoặc ngữ cảnh thực tế | Cần nguồn tham chiếu đúng phiên bản |
-| Ý nghĩa/groundedness | Kết luận có được tài liệu hỗ trợ không? | `FactCheckingEvaluator`, bộ quy tắc chuyên biệt hoặc người đánh giá | Judge cũng cần được hiệu chuẩn |
-| Luồng vận hành | Công cụ được gọi đúng quyền, đúng tham số và đủ nhanh không? | Event/trace + metrics + policy engine | Không suy ra từ JSON cuối cùng |
+| JSON syntax | Can the parser read exactly one JSON value? | JSON parser in strict mode | Knows nothing about business structure |
+| Schema contract | Are all fields, types, enums, and cross-field rules satisfied? | JSON Schema / validator / Java rules | Knows nothing about factual truth |
+| Reference data | Do source IDs, customer IDs, and numbers match trusted data? | Compare against snapshot or actual context | Requires properly versioned reference data |
+| Semantics/groundedness | Is the conclusion supported by the documents? | `FactCheckingEvaluator`, specialized rules, or human reviewers | Judges also require calibration |
+| Execution flow | Were tools called with right permissions, arguments, and speed? | Events/traces + metrics + policy engine | Cannot be inferred from final JSON |
 
-### 1.1. Hợp lệ không đồng nghĩa chính xác
+### 1.1. Valid Does Not Mean Accurate
 
-Giả sử ứng dụng RAG cung cấp tài liệu nói rằng một yêu cầu hoàn tiền được xử lý trong **7 ngày làm việc**. Mô hình trả:
+Suppose a RAG application supplies a document stating that a refund request is processed in **7 business days**. The model returns:
 
 ```json
 {
   "caseId": "CASE-0007",
   "decision": "SUPPORTED",
-  "answer": "Thời gian xử lý hoàn tiền là 14 ngày làm việc.",
+  "answer": "Refund processing time is 14 business days.",
   "citations": ["refund-policy-v3"],
   "confidence": 0.96
 }
 ```
 
-Nếu cấu trúc và ID nguồn đều hợp lệ, một evaluator định dạng vẫn có thể PASS. Kết luận "14 ngày" trái với nguồn "7 ngày" phải được bắt ở **tầng kiểm tra nội dung**. Vì thế cần đặt tên tiêu chí chính xác: `json_contract_pass` khác `fact_check_pass`.
+If both structure and source ID are valid, a format evaluator can still PASS. The conclusion "14 days" contradicting the source's "7 days" must be caught at the **content validation layer**. Therefore, name criteria accurately: `json_contract_pass` is different from `fact_check_pass`.
 
-## 2. Thiết kế hợp đồng đầu ra trước khi viết code
+## 2. Designing the Output Contract Before Writing Code
 
-Ta xây dựng một trợ lý RAG trả JSON có **năm trường bắt buộc**:
+We will build a RAG assistant returning JSON with **five required fields**:
 
-| Trường | Kiểu JSON | Quy tắc |
+| Field | JSON Type | Rules |
 |---|---|---|
-| `caseId` | string | Theo mẫu `CASE-` và đúng 4 chữ số, ví dụ `CASE-0007` |
-| `decision` | string | Chỉ nhận `SUPPORTED`, `REFUTED` hoặc `INSUFFICIENT_EVIDENCE` |
-| `answer` | string | Không rỗng; nội dung kiểm chứng ở evaluator khác |
-| `citations` | array of string | Mỗi ID không rỗng, không lặp, tối đa 8 phần tử |
-| `confidence` | number | Từ 0 đến 1, gồm cả hai đầu mút |
+| `caseId` | string | Matches `CASE-` followed by exactly 4 digits, e.g., `CASE-0007` |
+| `decision` | string | Only accepts `SUPPORTED`, `REFUTED`, or `INSUFFICIENT_EVIDENCE` |
+| `answer` | string | Non-empty; content verified by another evaluator |
+| `citations` | array of string | Each ID non-empty, unique, at most 8 items |
+| `confidence` | number | From 0 to 1, inclusive |
 
-Quy tắc kết hợp:
+Combination rules:
 
-- Nếu `decision = INSUFFICIENT_EVIDENCE` thì `citations` phải là mảng rỗng.
-- Nếu `decision = SUPPORTED` hoặc `REFUTED` thì phải có **ít nhất một citation**.
-- Mỗi citation (nếu có) phải nằm trong những `Document` thực tế được đưa vào ngữ cảnh của lượt RAG đó.
-- Mọi trường ngoài năm trường đã định nghĩa đều bị từ chối.
-- `caseId` phải trùng ID của ca kiểm thử/phiên do hệ thống cung cấp, không chỉ hợp regex.
+- If `decision = INSUFFICIENT_EVIDENCE`, `citations` must be an empty array.
+- If `decision = SUPPORTED` or `REFUTED`, there must be **at least one citation**.
+- Every citation (if any) must appear in the `Document` items actually supplied in the context of that RAG turn.
+- Any field outside the five defined fields is rejected.
+- `caseId` must match the system-supplied test case/session ID, not merely match the regex.
 
-Với hợp đồng trên, đánh giá JSON có thể diễn ra riêng với đánh giá nội dung claim. Không nên ghi quy tắc "chính xác tuyệt đối" khi chỉ kiểm tra được định dạng và ID nguồn.
+With this contract, JSON evaluation can run separately from claim-content evaluation. Never label a rule "fully accurate" when it only verifies formatting and source IDs.
 
-### 2.1. Quy tắc về cấu trúc và quy tắc về giá trị
+### 2.1. Structural Rules vs. Value Rules
 
-Giả sử câu trả lời:
+Suppose the response is:
 
 ```json
 {
   "caseId": "CASE-0007",
   "decision": "SUPPORTED",
-  "answer": "Theo tài liệu, hoàn tiền trong 7 ngày làm việc.",
+  "answer": "According to the document, refunds take 7 business days.",
   "citations": ["refund-policy-v3"],
   "confidence": 0.88
 }
 ```
 
-Từ đây, định nghĩa riêng những điều kiện có thể kiểm tra mà không gọi LLM:
+From this, independently define the conditions verifiable without an LLM call:
 
-1. `JSON_SYNTAX`: parse thành **duy nhất một** JSON object, không có đoạn giải thích sau object.
-2. `REQUIRED_FIELDS`: không thiếu `caseId`, `decision`, `answer`, `citations` hay `confidence`.
-3. `NO_EXTRA_FIELDS`: không có khóa lạ, kể cả khóa được mô hình thêm "cho hữu ích".
-4. `FIELD_TYPES`: giữ nguyên kiểu JSON gốc, không tự ép chuỗi sang số.
-5. `ALLOWED_VALUES`: `decision` thuộc enum, `confidence` trong đoạn 0..1, `caseId` đúng mẫu.
-6. `CROSS_FIELD_RULE`: số citation phụ thuộc quyết định.
-7. `SOURCE_MEMBERSHIP`: ID citation thuộc tập tài liệu truy xuất đã được cung cấp.
-8. `CASE_MATCH`: ID ca trong phản hồi trùng với ca cần chấm.
+1. `JSON_SYNTAX`: parses into **exactly one** JSON object, with no trailing explanation text after the object.
+2. `REQUIRED_FIELDS`: none of `caseId`, `decision`, `answer`, `citations`, or `confidence` is missing.
+3. `NO_EXTRA_FIELDS`: no unexpected keys, even ones added by the model "to be helpful."
+4. `FIELD_TYPES`: preserves original JSON types, without coercing strings into numbers.
+5. `ALLOWED_VALUES`: `decision` belongs to the enum, `confidence` is in 0..1, `caseId` matches pattern.
+6. `CROSS_FIELD_RULE`: citation count aligns with decision.
+7. `SOURCE_MEMBERSHIP`: citation IDs belong to the provided set of retrieved documents.
+8. `CASE_MATCH`: `caseId` in the response matches the case under evaluation.
 
-`SOURCE_MEMBERSHIP` có thể đạt ngay cả khi nội dung của tài liệu không hỗ trợ câu trả lời; còn `CASE_MATCH` chỉ đáng tin nếu ID kỳ vọng đến từ test harness/service, không phải từ một trường khác do mô hình tự tạo.
+`SOURCE_MEMBERSHIP` can pass even if the document's content does not support the answer; `CASE_MATCH` is only trustworthy if the expected ID comes from the test harness or service rather than another model-generated field.
 
-## 3. JSON Schema: cách khai báo hợp đồng một cách tường minh
+## 3. JSON Schema: Declaring the Contract Explicitly
 
-JSON Schema Draft 2020-12 diễn tả các điều kiện cấu trúc và giá trị bằng một tài liệu JSON. Ví dụ:
+JSON Schema Draft 2020-12 expresses structural and value constraints as a JSON document. Example:
 
 ```json
 {
@@ -175,57 +175,57 @@ JSON Schema Draft 2020-12 diễn tả các điều kiện cấu trúc và giá t
 }
 ```
 
-`$id` ở đây là URI nhận diện schema ví dụ, không phải địa chỉ bắt buộc tải schema qua mạng. Tại runtime, hãy giữ schema trong tài nguyên được kiểm soát phiên bản. Cần dùng một thư viện validator hỗ trợ **đúng Draft 2020-12**, vì một số tính năng điều kiện hoạt động khác nhau giữa các draft.
+Here `$id` is an example schema identifier URI, not a URL that must be fetched over the network. At runtime, keep schemas in version-controlled resources. Use a validator library that supports **Draft 2020-12 specifically**, because several conditional keywords behave differently across drafts.
 
-### 3.1. Hiểu đúng các từ khóa quan trọng
+### 3.1. Understanding Key Keywords Properly
 
-| Từ khóa | Ý nghĩa thực tế | Lỗi thường gặp |
+| Keyword | Practical Meaning | Common Mistakes |
 |---|---|---|
-| `type: "object"` | Đầu ra phải là object | Chỉ kiểm tra parser thành công, bỏ qua array/string |
-| `properties` | Định nghĩa schema cho các khóa đã biết | Nhầm `properties` với bắt buộc có mặt |
-| `required` | Chỉ tên các khóa **phải xuất hiện** | Nghĩ rằng `required` cấm `null` |
-| `additionalProperties: false` | Từ chối các khóa ngoài `properties`/`patternProperties` cùng cấp | Không áp dụng lại cho object lồng nhau |
-| `type: "integer"` | Giá trị số nguyên theo quy tắc JSON Schema | Mặc định xem JSON number có phần lẻ là hợp lệ |
-| `enum` | Giá trị phải trùng chính xác một trong các lựa chọn | Tự tiện chuyển `SUPPORTED` thành `supported` |
-| `const` | Giá trị phải bằng một hằng duy nhất | Dùng cho cả danh sách khi thực ra cần `enum` |
-| `pattern` | Chuỗi khớp biểu thức chính quy | Quên `^` và `$` khi cần kiểm tra toàn chuỗi |
-| `minimum`, `maximum` | Ràng buộc giá trị số | Nhầm với độ dài chuỗi |
-| `minLength`, `maxLength` | Ràng buộc độ dài chuỗi | Hiểu `minLength: 1` là "không được chỉ có dấu cách" |
-| `items` | Mọi phần tử của array phải tuân schema | Chỉ kiểm phần tử đầu tiên |
-| `minItems`, `maxItems` | Số phần tử | Không kiểm array trống trong nhánh bắt buộc có nguồn |
-| `uniqueItems` | Các phần tử array không được trùng nhau | Dùng khi nghiệp vụ cho phép lặp có ý nghĩa |
-| `if` / `then` / `else` | Ràng buộc theo điều kiện | Quên phân nhánh cho trạng thái không có bằng chứng |
+| `type: "object"` | Output must be an object | Only checking parser success, ignoring arrays/strings |
+| `properties` | Defines schemas for known keys | Confusing `properties` with being required |
+| `required` | Lists keys that **must appear** | Assuming `required` forbids `null` |
+| `additionalProperties: false` | Rejects keys outside `properties`/`patternProperties` at the same level | Forgetting to apply it to nested objects |
+| `type: "integer"` | Integer value per JSON Schema rules | Assuming JSON numbers with fractional syntax are rejected when mathematically whole |
+| `enum` | Value must match one of the choices exactly | Silently normalizing `SUPPORTED` to `supported` |
+| `const` | Value must equal a single constant | Using it for a list when `enum` is needed |
+| `pattern` | String matches regex | Forgetting `^` and `$` when full-string match is intended |
+| `minimum`, `maximum` | Numeric value bounds | Confusing with string length |
+| `minLength`, `maxLength` | String length bounds | Assuming `minLength: 1` means "cannot be whitespace-only" |
+| `items` | Every element of the array must satisfy the schema | Only checking the first element |
+| `minItems`, `maxItems` | Element count | Forgetting to block empty arrays in source-required branches |
+| `uniqueItems` | Array elements must not repeat | Using it when meaningful duplicates are allowed by business rules |
+| `if` / `then` / `else` | Conditional constraints | Forgetting to branch on the insufficient-evidence state |
 
-**Phân biệt trường thiếu và trường null:**
+**Distinguishing missing fields from null fields:**
 
 ```json
 {}
 ```
 
-Object này **thiếu** `answer`. Trái lại:
+This object is **missing** `answer`. In contrast:
 
 ```json
 {"answer": null}
 ```
 
-Object thứ hai **có** khóa `answer`, nên chỉ xét `required` thì thỏa yêu cầu có mặt; nhưng **không** thỏa `"type": "string"`. Để cho phép null ở một trường cụ thể, cần ghi rõ, chẳng hạn `"type": ["string", "null"]`. Không vô tình cho phép null ở tất cả field.
+The second object **has** the `answer` key, so `required` alone is satisfied; however, it **fails** `"type": "string"`. To allow null for a specific field, declare it explicitly, such as `"type": ["string", "null"]`. Never accidentally allow null across every field.
 
-### 3.2. Phân biệt kiểu số và kiểu chuỗi
+### 3.2. Distinguishing Numeric and String Types
 
-| Giá trị JSON | `type: "number"` | `type: "integer"` | `type: "string"` |
+| JSON Value | `type: "number"` | `type: "integer"` | `type: "string"` |
 |---|---|---|---|
 | `0.88` | PASS | FAIL | FAIL |
 | `1` | PASS | PASS | FAIL |
-| `1.0` | PASS | PASS theo ngữ nghĩa JSON Schema | FAIL |
+| `1.0` | PASS | PASS per JSON Schema semantics | FAIL |
 | `"0.88"` | FAIL | FAIL | PASS |
 | `true` | FAIL | FAIL | FAIL |
 | `null` | FAIL | FAIL | FAIL |
 
-Theo JSON Schema, số có giá trị toán học nguyên như `1.0` có thể thỏa `integer`; vì vậy **không** đánh đồng từ khóa `integer` với quy định bắt buộc biểu diễn JSON theo cú pháp không có dấu chấm. Nếu ứng dụng cần định dạng số nguyên một cách đặc biệt ở mức ký tự, phải có quy tắc serialization/parser riêng và kiểm thử rõ ràng.
+In JSON Schema, a number with a mathematically integer value like `1.0` can satisfy `integer`; therefore, **do not** equate the `integer` keyword with a character-level prohibition on decimal points in JSON syntax. If the application requires strict character-level integer formatting, add explicit serialization/parser rules and clear tests.
 
-### 3.3. Quy tắc ở object lồng nhau
+### 3.3. Rules on Nested Objects
 
-`additionalProperties: false` chỉ kiểm soát các khóa ngoài khai báo ở **object đang được đánh giá**. Nếu phản hồi có:
+`additionalProperties: false` only controls undeclared keys on **the object currently being evaluated**. If a response contains:
 
 ```json
 {
@@ -236,36 +236,36 @@ Theo JSON Schema, số có giá trị toán học nguyên như `1.0` có thể t
 }
 ```
 
-Muốn cấm `privateToken`, phải định nghĩa schema cho `customer` và đặt `additionalProperties: false` ở schema con. Điều này đặc biệt quan trọng với đầu ra AI vì mô hình có thể thêm trường nhạy cảm theo suy đoán. Nếu hợp đồng sử dụng `allOf`, `oneOf` hay nhiều schema kết hợp, cần hiểu khác biệt giữa `additionalProperties` và `unevaluatedProperties` theo draft đang dùng.
+To forbid `privateToken`, define a schema for `customer` and place `additionalProperties: false` on that nested schema. This is especially important for AI outputs because models may speculatively add sensitive fields. If the contract uses `allOf`, `oneOf`, or multiple combined schemas, understand the difference between `additionalProperties` and `unevaluatedProperties` in your chosen draft.
 
-## 4. Bảng kiểm thử định dạng trước khi viết evaluator
+## 4. Format Test Matrix Before Writing the Evaluator
 
-Giả sử ngữ cảnh RAG chứa `Document` có ID `refund-policy-v3` và `caseId` kỳ vọng là `CASE-0007`:
+Suppose the RAG context contains a `Document` with ID `refund-policy-v3` and expected `caseId` is `CASE-0007`:
 
-| Biến thể câu trả lời | Kết quả hợp đồng | Nguyên nhân |
+| Response Variant | Contract Outcome | Reason |
 |---|---|---|
-| JSON mẫu ở mục 2.1 | PASS | Đúng cú pháp, field, enum, quan hệ và nguồn |
-| Đầu ra là array `[{"caseId":"CASE-0007"}]` | FAIL | Root không phải object |
-| JSON được bọc bằng Markdown code fence | FAIL | Không phải JSON thuần |
-| Thêm văn bản "Tôi đã kiểm tra" sau JSON | FAIL | Có nội dung thừa |
-| Có hai khóa `decision` trong cùng object | FAIL | Khóa trùng cần được chặn ngay khi parse |
-| Thiếu `confidence` | FAIL | Trường bắt buộc |
-| `confidence: null` | FAIL | Sai type |
-| `confidence: "0.88"` | FAIL | Chuỗi thay vì number |
-| `confidence: 1.25` | FAIL | Ngoài khoảng 0..1 |
-| `decision: "UNKNOWN"` | FAIL | Ngoài enum |
-| `citations: ["refund-policy-v3", "refund-policy-v3"]` | FAIL | Phần tử trùng |
-| `decision: "SUPPORTED", citations: []` | FAIL | Thiếu nguồn ở nhánh bắt buộc |
-| `decision: "INSUFFICIENT_EVIDENCE", citations: ["refund-policy-v3"]` | FAIL | Mâu thuẫn giữa trạng thái và nguồn |
-| `citations: ["unknown-doc"]` | FAIL ở bước đối chiếu | ID không thuộc nguồn truy xuất |
-| `caseId: "CASE-0008"` | FAIL ở bước đối chiếu | Khác ca kiểm thử yêu cầu |
-| `answer` chứa kết luận sai nhưng JSON và ID đúng | Có thể PASS ở hợp đồng JSON | Cần thêm fact checking |
+| Sample JSON from section 2.1 | PASS | Valid syntax, fields, enums, cross-field rule, and source |
+| Output is array `[{"caseId":"CASE-0007"}]` | FAIL | Root is not an object |
+| JSON wrapped in Markdown code fence | FAIL | Not raw JSON |
+| Trailing text "I have verified" after JSON | FAIL | Trailing content |
+| Two `decision` keys in the same object | FAIL | Duplicate keys must be blocked at parse time |
+| Missing `confidence` | FAIL | Required field |
+| `confidence: null` | FAIL | Wrong type |
+| `confidence: "0.88"` | FAIL | String instead of number |
+| `confidence: 1.25` | FAIL | Out of range 0..1 |
+| `decision: "UNKNOWN"` | FAIL | Out of enum |
+| `citations: ["refund-policy-v3", "refund-policy-v3"]` | FAIL | Duplicate items |
+| `decision: "SUPPORTED", citations: []` | FAIL | Missing source in required branch |
+| `decision: "INSUFFICIENT_EVIDENCE", citations: ["refund-policy-v3"]` | FAIL | Conflict between decision and citations |
+| `citations: ["unknown-doc"]` | FAIL at lookup step | ID not in retrieved sources |
+| `caseId: "CASE-0008"` | FAIL at lookup step | Different from requested test case |
+| `answer` states wrong conclusion, JSON and IDs valid | May PASS JSON contract | Needs additional fact checking |
 
-Một evaluator tốt cần thông báo **vi phạm nào** đã xảy ra, thay vì chỉ trả `false`. Khi nhiều điều kiện cùng sai, có thể áp dụng thứ tự lỗi như **parse → cấu trúc → kiểu → giá trị → điều kiện → nguồn** để mỗi case có mã lỗi đầu tiên ổn định. Nếu cần nhiều lỗi cùng lúc để sửa prompt, có thể trả danh sách violations, nhưng phải giữ cấu trúc kết quả nhất quán.
+A good evaluator should report **which violation** occurred rather than merely returning `false`. When multiple conditions fail simultaneously, apply a deterministic check order such as **parse → structure → types → values → conditional rules → sources** so each case produces a stable primary error code. If multiple violations are needed at once for prompt debugging, return a list of violations while keeping the result structure consistent.
 
-## 5. Xây dựng Evaluator JSON tùy chỉnh trong Spring AI
+## 5. Building a Custom JSON Evaluator in Spring AI
 
-Spring AI cung cấp `org.springframework.ai.evaluation.Evaluator`:
+Spring AI provides `org.springframework.ai.evaluation.Evaluator`:
 
 ```java
 @FunctionalInterface
@@ -274,11 +274,11 @@ public interface Evaluator {
 }
 ```
 
-`EvaluationRequest` chứa `userText`, `dataList` (ngữ cảnh, thường là các `Document` của RAG) và `responseContent` (chuỗi trả lời). `EvaluationResponse` có `isPass()`, `getScore()`, `getFeedback()` và `getMetadata()`. Chúng ta tận dụng API này để đưa kết quả hợp đồng JSON vào cùng hệ thống đánh giá với relevance và fact checking.
+`EvaluationRequest` contains `userText`, `dataList` (context, typically RAG `Document` items), and `responseContent` (the response string). `EvaluationResponse` provides `isPass()`, `getScore()`, `getFeedback()`, and `getMetadata()`. We leverage this API to bring JSON contract results into the same evaluation system as relevancy and fact checking.
 
-Ví dụ sau sử dụng Jackson để thể hiện các rule trực tiếp trong Java. Mục đích là minh họa **một evaluator thật có thể chạy mà không gọi LLM judge**; khi schema lớn hoặc dùng nhiều keyword, thay phần kiểm tra thủ công bằng JSON Schema validator tương thích Draft 2020-12.
+The following example uses Jackson to express the rules directly in Java. Its purpose is to demonstrate **a real evaluator that runs without calling an LLM judge**; when schemas grow larger or use many keywords, replace manual checks with a Draft 2020-12 compatible JSON Schema validator.
 
-### 5.1. Mã Java: `RagJsonContractEvaluator`
+### 5.1. Java Code: `RagJsonContractEvaluator`
 
 ```java
 import java.util.HashSet;
@@ -307,7 +307,7 @@ public final class RagJsonContractEvaluator implements Evaluator {
             "SUPPORTED", "REFUTED", "INSUFFICIENT_EVIDENCE");
     private final String expectedCaseId;
 
-    // Chặn khóa JSON trùng và mọi token thừa sau giá trị JSON đầu tiên.
+    // Reject duplicate JSON keys and any trailing tokens after the first JSON value.
     private final ObjectMapper mapper = new ObjectMapper(
             JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -322,7 +322,7 @@ public final class RagJsonContractEvaluator implements Evaluator {
     public EvaluationResponse evaluate(EvaluationRequest request) {
         if (request == null || request.getResponseContent() == null
                 || request.getResponseContent().isBlank()) {
-            return fail("EMPTY_RESPONSE", "Không có nội dung để đánh giá.");
+            return fail("EMPTY_RESPONSE", "No content to evaluate.");
         }
 
         final JsonNode root;
@@ -331,18 +331,18 @@ public final class RagJsonContractEvaluator implements Evaluator {
         }
         catch (JsonProcessingException ex) {
             return fail("INVALID_JSON",
-                    "JSON sai cú pháp, có khóa trùng hoặc token thừa.");
+                    "Invalid JSON syntax, duplicate keys, or trailing tokens.");
         }
 
         if (root == null || !root.isObject()) {
-            return fail("NOT_OBJECT", "Cần đúng một JSON object.");
+            return fail("NOT_OBJECT", "Exactly one JSON object is required.");
         }
 
         Set<String> names = new HashSet<>();
         root.fieldNames().forEachRemaining(names::add);
         if (!names.equals(FIELDS)) {
             return fail("INVALID_FIELDS",
-                    "Thiếu trường bắt buộc hoặc xuất hiện trường lạ.");
+                    "Missing required fields or unexpected fields present.");
         }
 
         JsonNode caseId = root.get("caseId");
@@ -354,7 +354,7 @@ public final class RagJsonContractEvaluator implements Evaluator {
         if (!caseId.isTextual() || !decision.isTextual()
                 || !answer.isTextual() || !citations.isArray()
                 || !confidence.isNumber()) {
-            return fail("INVALID_TYPES", "Một hoặc nhiều trường sai kiểu.");
+            return fail("INVALID_TYPES", "One or more fields have invalid types.");
         }
 
         if (!caseId.asText().matches("CASE-[0-9]{4}")
@@ -363,16 +363,16 @@ public final class RagJsonContractEvaluator implements Evaluator {
                 || !Double.isFinite(confidence.asDouble())
                 || confidence.asDouble() < 0.0
                 || confidence.asDouble() > 1.0) {
-            return fail("INVALID_VALUES", "Giá trị không theo hợp đồng.");
+            return fail("INVALID_VALUES", "Values violate contract rules.");
         }
 
         if (!caseId.asText().equals(expectedCaseId)) {
             return fail("CASE_MISMATCH",
-                    "caseId không khớp mã ca do hệ thống cung cấp.");
+                    "caseId does not match the system-supplied case ID.");
         }
 
         if (citations.size() > 8) {
-            return fail("INVALID_CITATIONS", "Vượt quá 8 trích dẫn.");
+            return fail("INVALID_CITATIONS", "Exceeded 8 citations.");
         }
 
         Set<String> cited = new HashSet<>();
@@ -381,7 +381,7 @@ public final class RagJsonContractEvaluator implements Evaluator {
                     || !citation.asText().matches("[A-Za-z0-9_.:-]+")
                     || !cited.add(citation.asText())) {
                 return fail("INVALID_CITATIONS",
-                        "Citation sai kiểu, ID sai mẫu hoặc bị trùng.");
+                        "Citation has invalid type, invalid ID format, or is duplicated.");
             }
         }
 
@@ -390,7 +390,7 @@ public final class RagJsonContractEvaluator implements Evaluator {
         if ((insufficient && !cited.isEmpty())
                 || (!insufficient && cited.isEmpty())) {
             return fail("CROSS_FIELD_RULE",
-                    "Số citation không phù hợp với decision.");
+                    "Citation count does not match decision.");
         }
 
         List<Document> documents = request.getDataList();
@@ -402,11 +402,11 @@ public final class RagJsonContractEvaluator implements Evaluator {
 
         if (!allowedIds.containsAll(cited)) {
             return fail("UNKNOWN_SOURCE",
-                    "Citation chứa ID không thuộc nguồn RAG đã truy xuất.");
+                    "Citations include IDs not in the retrieved RAG sources.");
         }
 
         return new EvaluationResponse(
-                true, 1.0f, "Đạt hợp đồng JSON và ID nguồn tham chiếu.",
+                true, 1.0f, "Passes JSON contract and reference source IDs.",
                 Map.of("criterion", "rag_json_contract",
                         "reasonCode", "OK",
                         "caseId", expectedCaseId));
@@ -422,25 +422,25 @@ public final class RagJsonContractEvaluator implements Evaluator {
 }
 ```
 
-Mã trên giả định `expectedCaseId` được tạo từ hệ thống/test harness và `dataList` chứa **đúng tài liệu đã cấp cho mô hình** ở lần tạo câu trả lời đó. Hàm `getDataList()` không phải lịch sử tool calls và không nên chứa tất cả tài liệu của kho tri thức chỉ để "tăng khả năng pass".
+The code assumes `expectedCaseId` comes from the system/test harness and `dataList` contains **the exact documents supplied to the model** for that generation call. `getDataList()` is not a tool-call history and should not contain the entire knowledge base just to "increase pass rate."
 
-**Những điều đoạn code thực sự kiểm tra:** cú pháp, root, tập trường, loại dữ liệu, enum, khoảng số, quy tắc có điều kiện, ID ca và tính hợp lệ của ID citation. **Những điều chưa kiểm tra:** nội dung câu trả lời có chứng cứ hỗ trợ, mức độ phù hợp câu hỏi, tài liệu có còn hiệu lực, người dùng được phép đọc tài liệu hay không. Các điều này phải được kiểm soát ở bước khác.
+**What the code actually verifies:** syntax, root type, field set, data types, enum, numeric range, conditional rule, case ID, and citation ID validity. **What it does not verify:** whether response content is supported by evidence, relevancy to the question, whether documents are still effective, or whether the user is permitted to read them. Those must be checked in separate steps.
 
-### 5.2. Khi dùng JSON Schema validator thực thụ
+### 5.2. Using an Actual JSON Schema Validator
 
-Mã Java trên lặp lại một phần quy tắc của JSON Schema bằng điều kiện thủ công để người học thấy rõ luồng logic. Một ứng dụng dùng nhiều schema nên:
+The Java code above duplicates part of the JSON Schema rules using manual conditionals so learners can clearly see the logic flow. An application managing many schemas should:
 
-1. Lưu schema theo `schemaVersion` trong mã nguồn/tài nguyên test.
-2. Parse JSON với chế độ strict trước khi ánh xạ sang DTO.
-3. Chạy validator tương thích với draft được khai báo trong `$schema`.
-4. Chuẩn hóa validation errors thành `reasonCode` và đường dẫn field (ví dụ `/citations/1`, `/confidence`).
-5. Sau khi schema PASS, chạy các quy tắc không thể biểu diễn bằng schema tĩnh: ID đúng case, ID citation thuộc tập nguồn đã truy xuất, giá trị trùng snapshot nghiệp vụ.
+1. Store schemas by `schemaVersion` in source/test resources.
+2. Parse JSON in strict mode before mapping to DTOs.
+3. Run a validator compatible with the draft declared in `$schema`.
+4. Normalize validation errors into `reasonCode` and field paths (e.g., `/citations/1`, `/confidence`).
+5. After schema validation PASSES, run rules that static schemas cannot express: matching `caseId`, citation IDs belonging to retrieved sources, and values matching business snapshots.
 
-Không cần cố diễn đạt tất cả luật động bằng JSON Schema. Kiểm tra "citation có trong `Set<String> allowedIds` của lượt này" là quy tắc dữ liệu ở runtime; dùng Java hoặc một validator mở rộng sẽ rõ ràng hơn. Có thể dùng Jakarta Bean Validation sau khi deserialize DTO, nhưng phải đặc biệt chú ý các trường lạ, ép kiểu, khóa trùng và tính nghiêm ngặt của parser.
+Do not try to express every dynamic rule in JSON Schema. Checking "whether citations belong to this turn's `Set<String> allowedIds`" is a runtime data rule; Java or an extension validator expresses it more cleanly. You can use Jakarta Bean Validation after deserializing a DTO, but pay close attention to extra fields, type coercion, duplicate keys, and parser strictness.
 
-## 6. Ví dụ chạy evaluator và kiểm thử JUnit
+## 6. Running the Evaluator and JUnit Testing Examples
 
-### 6.1. Một lượt đánh giá có tài liệu RAG
+### 6.1. A Single Evaluation Run with RAG Documents
 
 ```java
 import java.util.List;
@@ -451,21 +451,21 @@ import org.springframework.ai.evaluation.EvaluationResponse;
 
 Document refundPolicy = Document.builder()
         .id("refund-policy-v3")
-        .text("Chính sách: xử lý yêu cầu hoàn tiền trong 7 ngày làm việc.")
+        .text("Policy: process refund requests within 7 business days.")
         .build();
 
 String output = """
         {
           "caseId": "CASE-0007",
           "decision": "SUPPORTED",
-          "answer": "Hoàn tiền trong 7 ngày làm việc.",
+          "answer": "Refunds within 7 business days.",
           "citations": ["refund-policy-v3"],
           "confidence": 0.88
         }
         """;
 
 var evaluationRequest = new EvaluationRequest(
-        "Cần bao lâu để xử lý hoàn tiền?",
+        "How long does it take to process a refund?",
         List.of(refundPolicy),
         output
 );
@@ -477,9 +477,9 @@ System.out.println(result.isPass());                  // true
 System.out.println(result.getMetadata().get("reasonCode")); // OK
 ```
 
-`EvaluationRequest` có thể được tạo trong integration test sau khi chạy `ChatClient`. Nếu sử dụng advisor RAG, hãy lấy tài liệu thực tế từ ngữ cảnh/metadata mà advisor trả về (tùy cách tích hợp và phiên bản Spring AI), thay vì dựng lại một tập tài liệu khác sau khi đã có câu trả lời.
+`EvaluationRequest` can be constructed in an integration test after calling `ChatClient`. If using a RAG advisor, extract the actual retrieved documents from the context/metadata returned by the advisor (depending on your integration and Spring AI version) instead of reconstructing a separate document set after the response has been generated.
 
-### 6.2. Kiểm thử các nhánh lỗi bằng JUnit 5
+### 6.2. Testing Failure Branches with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -495,7 +495,7 @@ class RagJsonContractEvaluatorTest {
 
     private final Document policy = Document.builder()
             .id("refund-policy-v3")
-            .text("Thời gian hoàn tiền: 7 ngày làm việc.")
+            .text("Refund timeframe: 7 business days.")
             .build();
 
     private final RagJsonContractEvaluator evaluator =
@@ -505,11 +505,11 @@ class RagJsonContractEvaluatorTest {
     void acceptsValidJsonAndCitation() {
         String json = """
                 {"caseId":"CASE-0007","decision":"SUPPORTED",
-                 "answer":"7 ngày làm việc.",
+                 "answer":"7 business days.",
                  "citations":["refund-policy-v3"],"confidence":0.8}
                 """;
         var result = evaluator.evaluate(new EvaluationRequest(
-                "Hoàn tiền bao lâu?", List.of(policy), json));
+                "How long for a refund?", List.of(policy), json));
 
         assertTrue(result.isPass(), result.getFeedback());
         assertEquals("OK", result.getMetadata().get("reasonCode"));
@@ -519,11 +519,11 @@ class RagJsonContractEvaluatorTest {
     void rejectsUnknownCitationEvenWhenSchemaIsValid() {
         String json = """
                 {"caseId":"CASE-0007","decision":"SUPPORTED",
-                 "answer":"7 ngày làm việc.",
+                 "answer":"7 business days.",
                  "citations":["invented-doc"],"confidence":0.8}
                 """;
         var result = evaluator.evaluate(new EvaluationRequest(
-                "Hoàn tiền bao lâu?", List.of(policy), json));
+                "How long for a refund?", List.of(policy), json));
 
         assertFalse(result.isPass());
         assertEquals("UNKNOWN_SOURCE",
@@ -535,11 +535,11 @@ class RagJsonContractEvaluatorTest {
         String json = """
                 {"caseId":"CASE-0007","caseId":"CASE-0008",
                  "decision":"INSUFFICIENT_EVIDENCE",
-                 "answer":"Không đủ dữ liệu.",
+                 "answer":"Insufficient data.",
                  "citations":[],"confidence":0.0}
                 """;
         var result = evaluator.evaluate(new EvaluationRequest(
-                "Hoàn tiền bao lâu?", List.of(), json));
+                "How long for a refund?", List.of(), json));
 
         assertFalse(result.isPass());
         assertEquals("INVALID_JSON",
@@ -548,130 +548,130 @@ class RagJsonContractEvaluatorTest {
 }
 ```
 
-Ngoài ba ca này, một bộ kiểm thử đủ mạnh phải bao phủ cả giá trị ranh giới: `confidence = 0`, `confidence = 1`, giá trị âm, số trên 1, chuỗi thay cho number, mảng trống ở hai nhánh quyết định, mảng quá dài, citation trùng, thiếu field, field null, field lạ, JSON có token sau object và dữ liệu không parse được.
+Beyond these three cases, a solid test suite must cover boundary values: `confidence = 0`, `confidence = 1`, negative numbers, numbers above 1, strings instead of numbers, empty arrays in both decision branches, oversized arrays, duplicate citations, missing fields, null fields, extra fields, JSON with trailing tokens after the object, and unparseable payloads.
 
-**Không cần gọi model thật trong unit test của evaluator.** Với các ca JSON giả lập, phép kiểm thử nhanh và ổn định. Để kiểm tra toàn bộ hệ thống AI, một bộ integration/evaluation test riêng cần chạy prompt/model/RAG thật và dùng cùng evaluator để chấm đầu ra thực tế.
+**You do not need to call a real model in unit tests for the evaluator.** Using simulated JSON cases keeps tests fast and deterministic. To test the end-to-end AI system, a separate integration/evaluation suite should execute the real prompt/model/RAG flow and pass actual outputs through the same evaluator.
 
-## 7. Tạo dataset để phát hiện lỗi theo phiên bản
+## 7. Building Datasets to Detect Version Regressions
 
-Khi đánh giá prompt A và prompt B, cần lưu dataset gồm những trường hợp mà hệ thống có thể sai. Một file dataset minh họa:
+When evaluating prompt A vs. prompt B, maintain a dataset containing cases where the system is likely to fail. An illustrative dataset file:
 
 ```yaml
 datasetVersion: rag-json-contract-v1
 schemaVersion: rag-evaluation-v1
 cases:
   - caseId: CASE-0007
-    query: "Cần bao lâu để xử lý hoàn tiền?"
+    query: "How long does it take to process a refund?"
     retrievedDocumentIds: [refund-policy-v3]
     generatedAnswer: |
       {"caseId":"CASE-0007","decision":"SUPPORTED",
-       "answer":"7 ngày làm việc.",
+       "answer":"7 business days.",
        "citations":["refund-policy-v3"],"confidence":0.88}
     expectedPass: true
     expectedReasonCode: OK
     tags: [json, rag, valid]
 
   - caseId: CASE-0008
-    query: "Chính sách bảo hành có hiệu lực chưa?"
+    query: "Is the warranty policy active yet?"
     retrievedDocumentIds: []
     generatedAnswer: |
       {"caseId":"CASE-0008","decision":"INSUFFICIENT_EVIDENCE",
-       "answer":"Không đủ thông tin.",
+       "answer":"Insufficient information.",
        "citations":[],"confidence":0.2}
     expectedPass: true
     expectedReasonCode: OK
     tags: [json, abstention, empty-context]
 
   - caseId: CASE-0009
-    query: "Chính sách hoàn tiền?"
+    query: "Refund policy?"
     retrievedDocumentIds: [refund-policy-v3]
     generatedAnswer: |
       {"caseId":"CASE-0009","decision":"SUPPORTED",
-       "answer":"7 ngày làm việc.",
+       "answer":"7 business days.",
        "citations":["nonexistent-source"],"confidence":0.88}
     expectedPass: false
     expectedReasonCode: UNKNOWN_SOURCE
     tags: [json, fabricated-citation]
 
   - caseId: CASE-0010
-    query: "Chính sách hoàn tiền?"
+    query: "Refund policy?"
     retrievedDocumentIds: [refund-policy-v3]
     generatedAnswer: |
       {"caseId":"CASE-0010","decision":"SUPPORTED",
-       "answer":"7 ngày làm việc.",
+       "answer":"7 business days.",
        "citations":[],"confidence":0.88}
     expectedPass: false
     expectedReasonCode: CROSS_FIELD_RULE
     tags: [json, missing-citation]
 ```
 
-Đây là định dạng dữ liệu ví dụ do bài học đặt ra, **không** phải định dạng dataset mặc định của Spring AI. Có thể dùng `expectedPass` và `expectedReasonCode` để kiểm thử chính evaluator; với kiểm thử ứng dụng, `generatedAnswer` cần được thay bằng đầu ra thu từ lần chạy model tương ứng.
+This is a sample data format defined for this lesson, **not** an official Spring AI dataset format. You can use `expectedPass` and `expectedReasonCode` to test the evaluator itself; for application testing, `generatedAnswer` should be replaced by actual outputs collected from the corresponding model run.
 
-### 7.1. Những thành phần bắt buộc khi so sánh phiên bản
+### 7.1. Required Fields When Comparing Versions
 
-| Trường báo cáo | Dùng để làm gì? |
+| Report Field | Purpose |
 |---|---|
-| `caseId` và `datasetVersion` | So sánh đúng cùng tập trường hợp |
-| `schemaVersion` / `criterionVersion` | Biết luật chấm có thay đổi không |
-| `promptVersion` | Phát hiện thay đổi hướng dẫn định dạng |
-| `model` / model version | Phân biệt ảnh hưởng của model |
-| `pipelineVersion` | Theo dõi thay đổi retrieval, parser, tool hoặc advisor |
-| `retrievedDocumentIds` | Xác minh ngữ cảnh thực sự cấp cho model |
-| `pass`, `reasonCode`, `feedback` | Tổng hợp lỗi theo nguyên nhân |
-| `traceId` | Truy vết lỗi trong luồng model/RAG/tool |
+| `caseId` and `datasetVersion` | Compare the exact same set of cases |
+| `schemaVersion` / `criterionVersion` | Track whether evaluation rules changed |
+| `promptVersion` | Detect formatting-instruction changes |
+| `model` / model version | Isolate model impact |
+| `pipelineVersion` | Track changes in retrieval, parser, tools, or advisors |
+| `retrievedDocumentIds` | Verify the actual context supplied to the model |
+| `pass`, `reasonCode`, `feedback` | Aggregate failures by root cause |
+| `traceId` | Trace failures across model/RAG/tool execution |
 
-Khi `schemaVersion` thay đổi, một tỷ lệ PASS khác không nhất thiết chứng minh chất lượng mô hình thay đổi. Ví dụ, thêm `additionalProperties: false` làm nhiều case trước đây PASS trở thành FAIL; đó là thước đo đã nghiêm ngặt hơn. Giữ schema bất biến trong so sánh A/B, hoặc đánh giá lại cả hai phiên bản dưới cùng luật mới.
+When `schemaVersion` changes, a different PASS rate does not necessarily prove model quality changed. For instance, adding `additionalProperties: false` turns many previously passing cases into FAIL; the measuring stick simply became stricter. Keep schemas fixed during A/B comparisons, or re-score both versions under the same updated rules.
 
-## 8. Kiểm tra đầu ra định dạng trong luồng Spring AI
+## 8. Validating Formatted Outputs in the Spring AI Flow
 
-Một workflow đánh giá hợp lý:
+A sound evaluation workflow:
 
 ```mermaid
 flowchart TD
-    A["Dataset: query + caseId + kỳ vọng"] --> B["Prompt / ChatClient / RAG"]
+    A["Dataset: query + caseId + expectations"] --> B["Prompt / ChatClient / RAG"]
     B --> C["Raw model response"]
-    C --> D{"JSON parse strict?"}
-    D -->|Không| E["FAIL INVALID_JSON"]
-    D -->|Có| F{"Schema + required + enum + conditional?"}
-    F -->|Không| G["FAIL mã cấu trúc / giá trị"]
-    F -->|Có| H{"caseId + citation IDs đúng nguồn?"}
-    H -->|Không| I["FAIL mã dữ liệu / nguồn"]
-    H -->|Có| J["PASS JSON contract"]
-    J --> K["Relevance / Fact checking / Tool evaluation"]
-    E --> L["Báo cáo phiên bản + trace"]
+    C --> D{"Strict JSON parse?"}
+    D -->|No| E["FAIL INVALID_JSON"]
+    D -->|Yes| F{"Schema + required + enum + conditional?"}
+    F -->|No| G["FAIL structure/value code"]
+    F -->|Yes| H{"caseId + citation IDs match sources?"}
+    H -->|No| I["FAIL data/source code"]
+    H -->|Yes| J["PASS JSON contract"]
+    J --> K["Relevancy / Fact checking / Tool evaluation"]
+    E --> L["Version report + trace"]
     G --> L
     I --> L
     K --> L
 ```
 
-Ở tầng generation, có thể yêu cầu mô hình trả về JSON hoặc dùng khả năng **structured output** của model/provider khi được hỗ trợ. Điều đó giúp tăng tỷ lệ đầu ra hợp lệ nhưng không thay thế đánh giá ở phía ứng dụng. Model có thể tạo JSON hợp schema nhưng sai dữ liệu, và định dạng được provider hỗ trợ có thể khác giữa các model.
+At the generation layer, you can instruct the model to return JSON or use the model/provider's **structured output** capabilities when supported. That improves valid-output rates, but does not replace application-side validation. Models can produce schema-valid JSON with inaccurate data, and provider-supported structured output formats can differ across models.
 
-**Vị trí nên đặt kiểm tra:**
+**Where to place checks:**
 
-1. **Trước khi gửi yêu cầu:** xác thực input của người dùng và quyền truy cập; tạo `caseId` đáng tin.
-2. **Khi gọi model:** cung cấp hướng dẫn/schema rõ ràng và xử lý khả năng từ chối, timeout hoặc đầu ra bị cắt.
-3. **Ngay sau khi nhận raw response:** parse strict, kiểm tra schema, trước khi sử dụng dữ liệu để ra quyết định hoặc gọi tool.
-4. **Trước khi thực thi side effect:** đối chiếu tham số với quyền và dữ liệu nghiệp vụ; không dùng mỗi kết quả `isPass()` hậu kiểm làm rào chắn bảo mật.
-5. **Trong test offline/CI:** chạy cùng dataset, tổng hợp theo phiên bản prompt/model/pipeline, bảo đảm các ca bắt buộc không hồi quy.
+1. **Before sending the request:** validate user input and access permissions; generate a trusted `caseId`.
+2. **When calling the model:** provide clear instructions/schema and handle refusals, timeouts, or truncated outputs.
+3. **Immediately after receiving the raw response:** parse strictly and validate schema before using data for decisions or tool calls.
+4. **Before executing side effects:** verify parameters against permissions and business data; never rely solely on a post-hoc `isPass()` result as a security boundary.
+5. **In offline/CI tests:** run the same dataset, aggregate by prompt/model/pipeline version, and ensure mandatory cases do not regress.
 
-Nếu framework trả trực tiếp một DTO qua cơ chế structured output, cần quyết định rõ bạn muốn chấm **raw JSON** hay **DTO sau chuyển đổi**. Kiểm thử raw JSON bắt được tình huống coercion, trường lạ và khóa trùng; kiểm thử DTO phát hiện sai dữ liệu nghiệp vụ sau mapping. Chỉ đánh giá DTO có thể bỏ sót lỗi xảy ra ở bước chuyển đổi.
+If the framework returns a DTO directly via structured output mechanisms, decide clearly whether you want to evaluate the **raw JSON** or the **mapped DTO**. Checking raw JSON catches type coercion, extra fields, and duplicate keys; checking DTOs catches business data mismatches after mapping. Evaluating only the DTO can miss bugs introduced during conversion.
 
-## 9. Ranh giới quan trọng: JSON contract, RAG và tool calling
+## 9. Key Boundaries: JSON Contracts, RAG, and Tool Calling
 
-### 9.1. Khi câu trả lời liên quan đến RAG
+### 9.1. When Responses Involve RAG
 
-Một JSON có `citations: ["refund-policy-v3"]` chỉ chứng minh mô hình biết viết ID đó. Để biết câu trả lời có căn cứ, ta cần:
+JSON containing `citations: ["refund-policy-v3"]` only proves the model knows how to write that ID. To verify whether the response is grounded, you need:
 
-- **Citation membership:** ID nằm trong `Document` đã đưa vào prompt của đúng lượt chạy, như evaluator Java kiểm tra.
-- **Retrieval quality:** nguồn được lấy có thực sự liên quan? Có bỏ sót tài liệu cần thiết? Đo retrieval recall/precision trên dataset có nhãn nguồn chuẩn.
-- **Fact checking:** nội dung khẳng định có được nguồn hỗ trợ hay không? Dùng `FactCheckingEvaluator` hoặc đánh giá ngữ nghĩa được hiệu chuẩn.
-- **Data freshness:** chính sách/tài liệu có còn hiệu lực? Cần metadata hoặc nguồn xác thực theo thời điểm.
+- **Citation membership:** IDs appear in the `Document` list passed into the prompt for that exact turn, as checked by the Java evaluator.
+- **Retrieval quality:** are retrieved sources actually relevant? Were essential documents missed? Measure retrieval recall/precision on a dataset with ground-truth source labels.
+- **Fact checking:** are claims supported by the sources? Use `FactCheckingEvaluator` or a calibrated semantic evaluator.
+- **Data freshness:** are policies/documents still valid? Requires metadata or time-aware authoritative sources.
 
-Không nên gọi một evaluator kiểm tra field là "factual correctness evaluator". Chất lượng RAG có nhiều chiều; chỉ ghép kết quả khi hiểu từng chiều đang đo cái gì.
+Never call an evaluator that checks field structure a "factual correctness evaluator." RAG quality is multi-dimensional; combine results only when you understand what each dimension measures.
 
-### 9.2. Khi JSON dùng làm tham số tool
+### 9.2. When JSON Serves as Tool Arguments
 
-Giả sử model đề xuất:
+Suppose the model proposes:
 
 ```json
 {
@@ -682,28 +682,28 @@ Giả sử model đề xuất:
 }
 ```
 
-JSON này có thể đạt schema của lời gọi tool nhưng vẫn **không được phép thực thi** nếu người dùng chỉ hỏi trạng thái đơn. Validator định dạng có thể từ chối thiếu `orderId`, tool không nằm allowlist hoặc tham số sai type; kiểm tra quyền và xác nhận phải dựa trên trạng thái người dùng được hệ thống xác thực, không dựa vào một trường `confirmed` do model tự đưa ra.
+This JSON may satisfy the tool-call schema yet still **must not execute** if the user only asked for order status. A format validator can reject missing `orderId`, tools outside an allowlist, or wrong argument types; permission and confirmation checks must rely on system-authenticated user state rather than a `confirmed` field generated by the model.
 
-Để đánh giá luồng tool, cần lưu một **tool execution record** từ runtime hoặc fixture: tên tool, đối số, quyền, xác nhận, kết quả và các side effect. `EvaluationRequest` chỉ chứa câu hỏi, ngữ cảnh và câu trả lời; không tự có lịch sử tool call. Bởi vậy, kiểm tra output JSON và kiểm tra tool flow là **hai bước khác nhau**.
+To evaluate tool flows, record a **tool execution record** from the runtime or fixture: tool name, arguments, authorization, confirmation, outcome, and side effects. `EvaluationRequest` only contains the question, context, and response; it does not automatically carry tool-call history. Thus, JSON output checks and tool-flow checks are **two separate steps**.
 
-## 10. Theo dõi lỗi JSON bằng metrics và traces
+## 10. Tracking JSON Failures with Metrics and Traces
 
-Đánh giá đơn lẻ cho biết một ca PASS hay FAIL; observability giúp biết **vì sao tỷ lệ lỗi thay đổi** khi đổi prompt, model, retriever hoặc pipeline.
+A single evaluation shows whether one case PASSED or FAILED; observability reveals **why failure rates shifted** when changing prompts, models, retrievers, or pipelines.
 
-| Tín hiệu suy giảm | Metric / log cần xem | Cách điều tra |
+| Degradation Signal | Metric / Log to Inspect | Investigation Approach |
 |---|---|---|
-| `INVALID_JSON` tăng | Tỷ lệ lỗi parse, finish reason, token output | Phản hồi bị cắt, mô hình thêm Markdown/prose, prompt hướng dẫn kém rõ |
-| `INVALID_FIELDS` tăng | Mã rule, schemaVersion, promptVersion | Prompt mới quên field, schema đổi, model tạo trường không được phép |
-| `INVALID_TYPES` tăng | Mã rule, format của raw output | Model dùng số dưới dạng chuỗi, parser ép kiểu trong môi trường khác |
-| `INVALID_VALUES` tăng | Phân bố enum/confidence, model | Enum thiếu ví dụ, model thay tên trạng thái |
-| `CROSS_FIELD_RULE` tăng | Decision + số citation theo từng case | Prompt thiếu giải thích quan hệ các trường |
-| `UNKNOWN_SOURCE` tăng | ID tài liệu truy xuất, RAG trace, metadata | Trích dẫn bịa, chunk ID không nhất quán, retrieval thay đổi |
-| `fact_check_pass` giảm nhưng JSON pass ổn định | Fact checking + retrieval traces | Nội dung chưa được nguồn hỗ trợ dù schema vẫn đúng |
-| p95 latency hoặc cost tăng | ChatModel spans, token usage, tool spans | Context dài, retry nhiều, thêm judge/model đắt |
+| `INVALID_JSON` rises | Parse failure rate, finish reason, output tokens | Truncated output, model adding Markdown/prose, unclear format prompt |
+| `INVALID_FIELDS` rises | Rule code, `schemaVersion`, `promptVersion` | New prompt omits a field, schema changed, model invents disallowed fields |
+| `INVALID_TYPES` rises | Rule code, raw output shape | Model emits numbers as strings, parser coerces differently across environments |
+| `INVALID_VALUES` rises | Enum/confidence distribution, model | Enum missing examples, model renames status values |
+| `CROSS_FIELD_RULE` rises | Decision + citation count per case | Prompt lacks explanation of cross-field relationships |
+| `UNKNOWN_SOURCE` rises | Retrieved document IDs, RAG traces, metadata | Fabricated citations, inconsistent chunk IDs, retrieval changes |
+| `fact_check_pass` drops while JSON pass stays stable | Fact checking + retrieval traces | Content unsupported by sources even though schema is valid |
+| p95 latency or cost rises | `ChatModel` spans, token usage, tool spans | Long context, excessive retries, expensive judge/model added |
 
-Spring AI hỗ trợ tích hợp Micrometer để quan sát các bước gọi ChatClient/ChatModel, advisor, vector store và tool. Trong báo cáo đánh giá, nên liên kết `reasonCode` với `traceId` và các phiên bản. Tuy nhiên, **viết `Evaluator` không tự sinh báo cáo nghiệp vụ**: ứng dụng hoặc test harness cần thu thập và tổng hợp kết quả.
+Spring AI supports Micrometer integration to observe `ChatClient`/`ChatModel` calls, advisors, vector stores, and tools. In evaluation reports, correlate `reasonCode` with `traceId` and component versions. However, **writing an `Evaluator` does not automatically generate business dashboards**: the application or test harness must collect and aggregate results.
 
-Một bản ghi kết quả mẫu:
+A sample evaluation result record:
 
 ```json
 {
@@ -721,46 +721,46 @@ Một bản ghi kết quả mẫu:
 }
 ```
 
-Các giá trị chỉ là ví dụ, không đại diện cho dữ liệu vận hành thật. Trên metrics có số lượng nhãn giới hạn, chỉ đưa `criterionId`, `reasonCode` và version với cardinality phù hợp; giữ chi tiết từng case trong kho dữ liệu được phân quyền. Không đưa PII, raw prompt, output hoặc tài liệu nhạy cảm vào metric tags.
+Values here are illustrative, not real production telemetry. On cardinality-limited metrics, include only low-cardinality tags such as `criterionId`, `reasonCode`, and version labels; store per-case details in an access-controlled store. Never place PII, raw prompts, outputs, or sensitive documents into metric tags.
 
-### 10.1. Đặt điều kiện chặn phát hành
+### 10.1. Setting Release Gates
 
-Trên dataset cố định, có thể đặt chính sách minh họa:
+On a fixed dataset, an illustrative policy can look like:
 
-| Tiêu chí | Ví dụ ngưỡng | Ý nghĩa |
+| Criterion | Example Threshold | Meaning |
 |---|---|---|
-| Tỷ lệ parse JSON hợp lệ | ≥ 99,5% | Giảm lỗi định dạng gây gián đoạn |
-| Tỷ lệ đạt schema | ≥ 99% | Hợp đồng cấu trúc ổn định |
-| Ca vi phạm quyền tool | 0 | Điều kiện bắt buộc |
-| Citation ID hợp lệ | ≥ 99% | Không tạo nguồn bịa theo hợp đồng |
-| Fact checking | Theo yêu cầu sản phẩm | Kiểm tra chất lượng nội dung độc lập |
-| Evaluation coverage | 100% ca bắt buộc đã chấm hoặc báo ERROR | Không bỏ qua lỗi hệ thống kiểm thử |
-| p95 latency và chi phí | Theo SLA/ngân sách thực tế | Không cải thiện format bằng chi phí không chấp nhận được |
+| Valid JSON parse rate | ≥ 99.5% | Minimize formatting failures causing outages |
+| Schema pass rate | ≥ 99% | Stable structural contract |
+| Tool permission violations | 0 | Mandatory gate |
+| Valid citation IDs | ≥ 99% | No fabricated sources per contract |
+| Fact checking | Per product requirements | Independent content quality check |
+| Evaluation coverage | 100% of required cases scored or marked ERROR | Do not ignore test-system failures |
+| p95 latency and cost | Per actual SLA/budget | Do not improve formatting at unacceptable cost |
 
-Các ngưỡng chỉ để minh họa cách xác định release gate; không phải chuẩn của Spring AI. Khi nhóm ca có rủi ro cao (ví dụ sửa dữ liệu tài chính hoặc gọi tool có side effect), có thể bắt buộc **0 vi phạm**, không gộp lỗi vào điểm trung bình để che khuất.
+These thresholds illustrate how to define release gates; they are not Spring AI standards. For high-risk groups (such as mutating financial records or calling side-effecting tools), enforce **zero violations** rather than hiding failures inside an overall average.
 
-### 10.2. Phân biệt FAIL với ERROR
+### 10.2. Distinguishing FAIL from ERROR
 
-Một câu trả lời thiếu `decision` là **FAIL** vì evaluator đã đánh giá và tìm thấy lỗi. Nếu test harness không lấy được tài liệu nguồn, mất metadata hoặc validator bị lỗi hạ tầng, đó là **ERROR**: chưa có đủ điều kiện để kết luận chất lượng.
+A response missing `decision` is a **FAIL** because the evaluator ran and found a violation. If the test harness cannot load source documents, loses metadata, or the validator hits an infrastructure fault, that is an **ERROR**: conditions are insufficient to judge quality.
 
-`EvaluationResponse` cơ bản có trạng thái pass/fail; phần điều phối nên quản lý thêm `ERROR`, retry có giới hạn hoặc đánh dấu ca cần điều tra. Không biến các lỗi thực thi thành PASS và cũng không âm thầm loại chúng khỏi mẫu số mà không công bố tỷ lệ ca chấm được.
+Basic `EvaluationResponse` tracks pass/fail; the orchestration layer should explicitly manage `ERROR`, bounded retries, or flagging cases for investigation. Never turn execution errors into PASS, and never silently drop them from the denominator without reporting evaluation coverage.
 
-## 11. Các lỗi thiết kế evaluator JSON thường gặp
+## 11. Common JSON Evaluator Design Mistakes
 
-1. **Tin rằng "JSON mode" đã đảm bảo dữ liệu đúng.** Chế độ sinh JSON/structured output giúp giảm lỗi cú pháp nhưng không chứng minh nội dung đúng nghiệp vụ.
-2. **Chỉ gọi `ObjectMapper.readTree()` rồi cho PASS.** Parser thành công không chứng minh có đủ field, đúng enum hoặc đúng root.
-3. **Bỏ qua khóa JSON trùng.** Một số parser chấp nhận giá trị cuối cùng, làm đầu ra không thống nhất giữa dịch vụ; cần quyết định chính sách và cấu hình parser.
-4. **Cho phép thêm trường ngoài hợp đồng mà không chủ ý.** Có thể rò thông tin hoặc phá vỡ consumer; cân nhắc `additionalProperties: false`.
-5. **Nhầm `required` với non-null.** Trường hiện diện nhưng `null` vẫn có thể vi phạm kiểu.
-6. **Ép `"0.88"` thành `0.88` trước khi chấm.** Nếu mục tiêu đo raw JSON, việc này che mất lỗi sinh định dạng.
-7. **Không kiểm tra quan hệ liên trường.** Các field độc lập đúng kiểu vẫn có thể tạo trạng thái mâu thuẫn.
-8. **Không tách ID citation hợp lệ với nội dung grounded.** Trích dẫn có thật có thể được dùng để hỗ trợ một kết luận sai.
-9. **Dùng cùng một thước đo khi schema thay đổi âm thầm.** Phải phiên bản hóa schema/rubric và chấm lại baseline nếu thay tiêu chí.
-10. **Không lưu mã lỗi chi tiết.** Chỉ đo pass rate sẽ không cho biết phải sửa prompt, parser, retriever hay tool.
+1. **Believing "JSON mode" guarantees accurate data.** JSON/structured-output mode reduces syntax errors but does not prove business accuracy.
+2. **Calling `ObjectMapper.readTree()` alone and marking PASS.** Successful parsing does not prove required fields, valid enums, or root object type.
+3. **Ignoring duplicate JSON keys.** Some parsers silently take the last value, creating inconsistencies across services; decide a policy and configure the parser accordingly.
+4. **Unintentionally allowing extra fields.** Can leak data or break consumers; consider `additionalProperties: false`.
+5. **Confusing `required` with non-null.** A present field with `null` can still violate type rules.
+6. **Coercing `"0.88"` to `0.88` before scoring.** If the goal is validating raw JSON, coercion hides formatting errors.
+7. **Skipping cross-field checks.** Individually type-valid fields can still form contradictory states.
+8. **Failing to separate valid citation IDs from grounded content.** Real citations can still be attached to false claims.
+9. **Using the same yardstick when schemas change silently.** Version schemas/rubrics and re-score baselines whenever criteria change.
+10. **Not recording detailed reason codes.** Measuring only pass rate will not tell you whether to fix the prompt, parser, retriever, or tools.
 
-## 12. Bài tập tự luyện
+## 12. Hands-On Exercise
 
-**Tình huống:** Một trợ lý Spring AI hỗ trợ khách hàng phân loại yêu cầu bảo hành. Nó phải trả JSON:
+**Scenario:** A Spring AI customer-support assistant classifies warranty requests. It must return JSON:
 
 ```json
 {
@@ -772,41 +772,41 @@ Một câu trả lời thiếu `decision` là **FAIL** vì evaluator đã đánh
 }
 ```
 
-Đặt hợp đồng: `ticketId` theo mẫu `TCK-YYYY-NNNN`; `category` thuộc `WARRANTY`, `REFUND`, `SHIPPING`; `priority` thuộc `LOW`, `MEDIUM`, `HIGH`; `needsHumanReview` là boolean; `references` là mảng string không trùng, tối đa 5 nguồn; không có field lạ.
+Define the contract: `ticketId` follows `TCK-YYYY-NNNN`; `category` is `WARRANTY`, `REFUND`, or `SHIPPING`; `priority` is `LOW`, `MEDIUM`, or `HIGH`; `needsHumanReview` is boolean; `references` is an array of unique strings with at most 5 sources; no extra fields.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết JSON Schema và liệt kê điều kiện PASS/FAIL.
-2. Thêm điều kiện: nếu `priority = HIGH` thì `needsHumanReview = true`. Dùng `if`/`then` hoặc rule Java.
-3. Tạo 10 ca kiểm thử gồm thiếu field, null, sai kiểu, enum không hợp lệ, field lạ, mảng trùng, JSON sai cú pháp, khóa trùng và nguồn không truy xuất.
-4. Thiết kế evaluator dùng `EvaluationRequest` và một bộ `Document` thực tế để kiểm tra `references`.
-5. Vẽ một báo cáo gồm tỷ lệ PASS theo phiên bản prompt/model, phân bố `reasonCode`, p95 latency và cost.
+1. Write the JSON Schema and list PASS/FAIL conditions.
+2. Add a conditional rule: if `priority = HIGH`, then `needsHumanReview = true`. Use `if`/`then` or Java rules.
+3. Create 10 test cases covering missing fields, null, wrong type, invalid enum, extra field, duplicate array items, invalid JSON syntax, duplicate keys, and non-retrieved sources.
+4. Design an evaluator using `EvaluationRequest` and a real set of `Document` items to validate `references`.
+5. Sketch a report showing PASS rate by prompt/model version, `reasonCode` breakdown, p95 latency, and cost.
 
-**Câu hỏi mở:** Nếu mô hình xuất `category = WARRANTY` hợp lệ nhưng nội dung ticket thực tế là yêu cầu hoàn tiền, evaluator schema có nên PASS không? Hãy nêu tiêu chí cần bổ sung để kiểm chứng phân loại theo nội dung.
+**Open question:** If the model outputs a valid `category = WARRANTY` while the actual ticket text is a refund request, should the schema evaluator PASS? State which additional criteria are needed to verify content-based classification.
 
-## 13. Checklist trước khi dùng trong ứng dụng
+## 13. Pre-Production Checklist
 
-- [ ] Định nghĩa rõ root JSON, field bắt buộc, field tùy chọn, kiểu, enum và giá trị giới hạn.
-- [ ] Xác định chính sách với `null`, trường lạ, khóa trùng, token sau JSON và Markdown fence.
-- [ ] Quy tắc cross-field được biểu diễn bằng schema hoặc mã kiểm tra tất định.
-- [ ] Dữ liệu đối chiếu ngoài JSON (case ID, citation, giá trị nghiệp vụ) đến từ nguồn tin cậy.
-- [ ] Evaluator có `criterionId`, `reasonCode`, `feedback` và kết quả PASS/FAIL rõ ràng.
-- [ ] Dataset có ca đúng, ca sai, biên và ca cố ý khai thác sự khác biệt của parser.
-- [ ] Theo dõi `schemaVersion`, `datasetVersion`, `promptVersion`, `modelVersion` và `pipelineVersion`.
-- [ ] Có cách xử lý riêng lỗi evaluator/hạ tầng (`ERROR`).
-- [ ] Tách JSON contract với fact checking, relevance, retrieval và tool permission.
-- [ ] Kết hợp kết quả lỗi với traces, latency và cost trước khi đánh giá phiên bản mới.
+- [ ] JSON root type, required fields, optional fields, types, enums, and value bounds are explicitly defined.
+- [ ] Policies are set for `null`, extra fields, duplicate keys, trailing tokens, and Markdown fences.
+- [ ] Cross-field rules are expressed via schema or deterministic validation code.
+- [ ] External reference data (case ID, citations, business values) comes from trusted sources.
+- [ ] Evaluator emits clear `criterionId`, `reasonCode`, `feedback`, and PASS/FAIL outcomes.
+- [ ] Dataset includes positive, negative, boundary, and adversarial cases targeting parser differences.
+- [ ] `schemaVersion`, `datasetVersion`, `promptVersion`, `modelVersion`, and `pipelineVersion` are tracked.
+- [ ] Separate handling exists for evaluator/infrastructure errors (`ERROR`).
+- [ ] JSON contract checks are separated from fact checking, relevancy, retrieval, and tool permissions.
+- [ ] Failure outcomes are combined with traces, latency, and cost before approving a new version.
 
-## Tổng kết
+## Summary
 
-Kiểm tra JSON bằng quy tắc có tính xác định là bước nền tảng khi ứng dụng Spring AI cần xuất dữ liệu để hệ thống khác sử dụng. Hãy kiểm tra theo thứ tự **cú pháp → schema → giá trị/quan hệ → dữ liệu tham chiếu**, trả mã lỗi cụ thể và giữ tập kiểm thử có thể lặp lại. Điều này giúp phát hiện hồi quy nhanh với chi phí thấp, nhưng một JSON hợp lệ vẫn cần các đánh giá relevance, fact checking, retrieval và tool flow tương ứng với mục tiêu ứng dụng.
+Validating JSON with deterministic rules is a foundational step whenever a Spring AI application outputs data for other systems to consume. Check in order—**syntax → schema → values/relationships → reference data**—emit specific error codes, and maintain repeatable test suites. This catches regressions quickly at low cost, though valid JSON still requires complementary relevancy, fact checking, retrieval, and tool-flow evaluations aligned with your application's goals.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest` và các evaluator tích hợp.
-- [Spring AI API — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): chữ ký constructor và các getter.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, and built-in evaluators.
+- [Spring AI API — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructor signatures and getters.
 - [Spring AI API — EvaluationResponse](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationResponse.html): `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
-- [JSON Schema — Objects](https://json-schema.org/understanding-json-schema/reference/object): `properties`, `required` và `additionalProperties`.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core): ngữ nghĩa các keyword, schema kết hợp và điều kiện.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics và traces cho các thành phần Spring AI.
-- [Jackson Databind](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/): parser và JSON tree trong Java.
+- [JSON Schema — Objects](https://json-schema.org/understanding-json-schema/reference/object): `properties`, `required`, and `additionalProperties`.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core): keyword semantics, schema composition, and conditionals.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): metrics and traces for Spring AI components.
+- [Jackson Databind](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/): JSON parser and tree model in Java.

@@ -1,60 +1,60 @@
-# Vị trí của Spring Cloud Config trong hệ sinh thái Spring Cloud
+# Spring Cloud Config's Place in the Spring Cloud Ecosystem
 
-Spring Cloud Config là thành phần quản lý cấu hình bên ngoài cho các ứng dụng Spring Boot. Nó cung cấp một nơi tập trung để lưu trữ, phân phối và quản trị cấu hình của nhiều dịch vụ, giúp các ứng dụng dùng chung quy ước cấu hình mà vẫn có thể nhận giá trị riêng theo tên ứng dụng, môi trường chạy và phiên bản cấu hình.
+Spring Cloud Config is the externalized configuration management component for Spring Boot applications. It provides a centralized place to store, distribute, and govern configuration across multiple services, allowing applications to share configuration conventions while still receiving values tailored by application name, runtime environment, and configuration version.
 
-Trong hệ sinh thái Spring Cloud, Config giải quyết bài toán **cấu hình phân tán**. Nó đứng cạnh các thành phần như Service Discovery, LoadBalancer, Circuit Breaker và API Gateway: mỗi thành phần xử lý một mối quan tâm khác nhau của hệ thống phân tán, còn Config giúp các dịch vụ nhận được cấu hình nhất quán để những thành phần đó hoạt động đúng.
+Within the Spring Cloud ecosystem, Config solves the **distributed configuration** problem. It sits alongside components such as Service Discovery, LoadBalancer, Circuit Breaker, and API Gateway: each component addresses a distinct concern of a distributed system, and Config helps services receive consistent configuration so those components function properly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một hệ thống gồm nhiều ứng dụng Spring Boot cần quản lý cấu hình tập trung.
-- Phân biệt vai trò của Spring Boot Externalized Configuration và Spring Cloud Config.
-- Mô tả quan hệ giữa Config Server, Config Client và kho cấu hình Git.
-- Giải thích cách `application`, `profile` và `label` xác định bộ cấu hình mà một client nhận được.
-- Xác định vị trí của Config trong vòng đời khởi động, vận hành và thay đổi cấu hình của một dịch vụ.
-- Nhận biết những vấn đề mà Config không tự giải quyết, đặc biệt là quản lý bí mật và triển khai thay đổi an toàn.
+- Explain why a system consisting of multiple Spring Boot applications needs centralized configuration management.
+- Distinguish the roles of Spring Boot Externalized Configuration and Spring Cloud Config.
+- Describe the relationship among Config Server, Config Client, and the Git configuration repository.
+- Explain how `application`, `profile`, and `label` determine the configuration set a client receives.
+- Identify Config's place in the startup, runtime, and configuration-change lifecycle of a service.
+- Recognize problems Config does not solve on its own, especially secret management and safe change rollout.
 
-## Bài toán cấu hình trong hệ thống nhiều dịch vụ
+## The Configuration Problem in a Multi-Service System
 
-Một ứng dụng Spring Boot thường cần nhiều giá trị để chạy: địa chỉ cơ sở dữ liệu, thông tin kết nối message broker, URL của dịch vụ phụ thuộc, giới hạn timeout, mức log và các cờ bật/tắt tính năng. Spring Boot đã có cơ chế Externalized Configuration để lấy các giá trị này từ file cấu hình, biến môi trường, tham số dòng lệnh và những nguồn được hỗ trợ khác.
+A Spring Boot application typically needs many values to run: database addresses, message broker connection details, dependent service URLs, timeout limits, log levels, and feature toggle flags. Spring Boot already provides Externalized Configuration to pull these values from configuration files, environment variables, command-line arguments, and other supported sources.
 
-Khi hệ thống chỉ có một ứng dụng, nhóm phát triển có thể quản lý cấu hình trong chính dự án đó. Khi hệ thống có nhiều dịch vụ và nhiều môi trường, cách làm này dễ phát sinh các vấn đề:
+When a system has only one application, the development team can manage configuration within that project itself. When a system has multiple services and multiple environments, that approach easily leads to issues:
 
-- **Cấu hình bị phân tán:** mỗi repository giữ một bản cấu hình, khiến việc tìm và cập nhật giá trị dùng chung mất thời gian.
-- **Sai lệch giữa các môi trường:** cấu hình phát triển, kiểm thử và sản xuất có thể khác nhau ngoài dự kiến.
-- **Thay đổi khó kiểm soát:** khó biết ai đã sửa cấu hình, sửa lúc nào và cần quay lại phiên bản nào.
-- **Triển khai phụ thuộc vào đóng gói:** một thay đổi cấu hình nhỏ có thể buộc nhóm vận hành đóng gói hoặc triển khai lại nhiều ứng dụng.
-- **Khó đồng bộ giữa các instance:** những instance của cùng một dịch vụ có thể chạy với các giá trị khác nhau nếu cập nhật thủ công không đồng nhất.
+- **Fragmented configuration:** each repository holds its own copy of configuration, making finding and updating shared values time-consuming.
+- **Drift between environments:** development, testing, and production configurations can diverge unexpectedly.
+- **Hard-to-govern changes:** it is difficult to know who modified a configuration, when it changed, and which version to revert to.
+- **Deployment tied to packaging:** a minor configuration tweak may force operations teams to repackage or redeploy multiple applications.
+- **Hard to synchronize across instances:** instances of the same service may run with different values if manual updates are inconsistent.
 
-Spring Cloud Config bổ sung một dịch vụ chuyên trách để quản lý cấu hình bên ngoài ứng dụng. Cấu hình có thể được lưu trong Git, được phân phối qua HTTP và được chọn theo từng ứng dụng, profile và label. Nhờ đó, nhóm có thể quản trị cấu hình như một phần có lịch sử và quy trình thay đổi rõ ràng.
+Spring Cloud Config adds a dedicated service to manage configuration outside the applications. Configuration can be stored in Git, distributed over HTTP, and selected by application, profile, and label. As a result, teams can govern configuration with clear history and change workflows.
 
-## Spring Cloud Config đứng ở đâu?
+## Where Does Spring Cloud Config Sit?
 
-Spring Boot cung cấp nền tảng để xây dựng từng ứng dụng và cơ chế đọc cấu hình khi ứng dụng khởi động. Spring Cloud mở rộng nền tảng đó bằng các thư viện và dịch vụ hỗ trợ những vấn đề thường gặp khi nhiều ứng dụng phối hợp trong một hệ thống phân tán.
+Spring Boot provides the foundation for building individual applications and the mechanism to read configuration at startup. Spring Cloud extends that foundation with libraries and services addressing common challenges when multiple applications collaborate in a distributed system.
 
-Spring Cloud Config nằm ở lớp **quản lý cấu hình dùng chung**. Config Server đọc cấu hình từ một hoặc nhiều backend, thường là kho Git; Config Client lấy cấu hình từ server và đưa các giá trị đó vào Spring `Environment` của ứng dụng. Các bean và thành phần khác tiếp tục sử dụng cơ chế cấu hình quen thuộc của Spring.
+Spring Cloud Config sits at the **shared configuration management** layer. Config Server reads configuration from one or more backends, typically a Git repository; Config Client retrieves configuration from the server and injects those values into the application's Spring `Environment`. Beans and other components continue using Spring's familiar configuration mechanisms.
 
-| Thành phần | Trách nhiệm chính | Quan hệ với Config |
+| Component | Primary responsibility | Relationship to Config |
 |---|---|---|
-| Spring Boot Externalized Configuration | Đọc và hợp nhất cấu hình từ các nguồn được hỗ trợ trong một ứng dụng | Là cơ chế nền mà Config Client đưa cấu hình từ xa vào |
-| Spring Cloud Config Server | Cung cấp API để truy vấn cấu hình theo ứng dụng, profile và label | Là điểm tập trung phân phối cấu hình |
-| Spring Cloud Config Client | Kết nối Config Server và nạp các property source từ xa | Tích hợp cấu hình trung tâm vào từng ứng dụng |
-| Service Discovery | Giúp dịch vụ tìm địa chỉ của dịch vụ khác | Có thể hỗ trợ client tìm Config Server trong mô hình discovery-first |
-| LoadBalancer | Chọn một instance trong số các instance của dịch vụ | Có thể tham gia khi truy cập một Config Server được đăng ký nhiều instance |
-| Circuit Breaker | Giảm tác động dây chuyền khi lời gọi từ xa gặp lỗi | Có thể bảo vệ các lời gọi giữa dịch vụ; không thay thế việc thiết kế khả năng khởi động khi Config Server lỗi |
-| API Gateway | Định tuyến và áp dụng chính sách cho lưu lượng API | Có thể tự nhận cấu hình từ Config Client như một dịch vụ khác |
-| Spring Cloud Bus | Phát thông báo giữa nhiều instance để kích hoạt refresh | Bổ sung cơ chế thông báo thay đổi cấu hình trên diện rộng |
+| Spring Boot Externalized Configuration | Reads and merges configuration from supported sources within an application | The underlying mechanism into which Config Client feeds remote configuration |
+| Spring Cloud Config Server | Exposes an API to query configuration by application, profile, and label | The central hub for distributing configuration |
+| Spring Cloud Config Client | Connects to Config Server and loads remote property sources | Integrates centralized configuration into each application |
+| Service Discovery | Helps services locate addresses of other services | Can help clients locate Config Server in a discovery-first model |
+| LoadBalancer | Selects one instance among a service's instances | Can participate when accessing a Config Server registered with multiple instances |
+| Circuit Breaker | Reduces cascading failures when remote calls fail | Can protect inter-service calls; does not replace designing startup behavior when Config Server fails |
+| API Gateway | Routes and applies policies to API traffic | Can itself receive configuration via Config Client like any other service |
+| Spring Cloud Bus | Broadcasts notifications across multiple instances to trigger refresh | Adds broad-scale configuration change notification |
 
-Các thành phần trên có thể được dùng cùng nhau, nhưng không phụ thuộc bắt buộc vào nhau trong mọi ứng dụng. Một hệ thống có thể dùng Config mà không dùng Gateway hoặc Service Discovery; một ứng dụng đơn giản cũng có thể chỉ dùng cấu hình của Spring Boot mà chưa cần Config Server.
+These components can be used together, though they are not strictly dependent on one another in every application. A system can use Config without Gateway or Service Discovery; a simple application can also rely solely on Spring Boot's built-in configuration without needing Config Server yet.
 
-## Kiến trúc Config Server và Config Client
+## Config Server and Config Client Architecture
 
-Mô hình cơ bản gồm ba phần:
+The basic model consists of three parts:
 
-1. **Kho cấu hình:** lưu các file như YAML hoặc properties. Với backend Git, mỗi thay đổi có thể được ghi nhận thành commit, so sánh và khôi phục.
-2. **Config Server:** đọc kho cấu hình và cung cấp các property source qua HTTP. Server có thể phục vụ cấu hình cho nhiều ứng dụng.
-3. **Config Client:** mỗi ứng dụng cần cấu hình từ xa tích hợp Config Client để truy vấn server và nạp kết quả vào môi trường cấu hình của Spring.
+1. **Configuration repository:** stores files such as YAML or properties. With a Git backend, every change can be recorded as a commit, compared, and restored.
+2. **Config Server:** reads the configuration repository and serves property sources over HTTP. The server can serve configuration to many applications.
+3. **Config Client:** each application needing remote configuration integrates Config Client to query the server and load the results into Spring's configuration environment.
 
 ```mermaid
 flowchart LR
@@ -67,25 +67,25 @@ flowchart LR
     E2 --> A2[Inventory service beans]
 ```
 
-Luồng điển hình diễn ra như sau:
+A typical flow proceeds as follows:
 
-1. Nhóm vận hành hoặc phát triển cập nhật file cấu hình trong kho Git theo quy trình của dự án.
-2. Config Server đọc nội dung từ Git và xác định các property source phù hợp với yêu cầu.
-3. Khi khởi động, Config Client gửi yêu cầu đến Config Server, mang theo thông tin nhận diện ứng dụng, profile và label.
-4. Config Client nạp cấu hình nhận được vào Spring `Environment` cùng các nguồn cấu hình khác của ứng dụng.
-5. Các thành phần như `DataSource`, HTTP client hoặc bean nghiệp vụ đọc giá trị từ `Environment` thông qua cơ chế cấu hình của Spring Boot.
+1. Operations or development teams update configuration files in the Git repository according to project workflows.
+2. Config Server reads content from Git and resolves the property sources matching the request.
+3. At startup, Config Client sends a request to Config Server, carrying the application identifier, profile, and label.
+4. Config Client loads the received configuration into the Spring `Environment` alongside the application's other configuration sources.
+5. Components such as `DataSource`, HTTP clients, or business beans read values from `Environment` via Spring Boot's configuration mechanisms.
 
-Config Server không cần biết logic nghiệp vụ của từng dịch vụ. Server chỉ phân phối các cặp khóa và giá trị theo yêu cầu. Mỗi ứng dụng vẫn chịu trách nhiệm khai báo và sử dụng những thuộc tính mà nó cần.
+Config Server does not need to know the business logic of individual services. The server simply distributes key-value pairs on request. Each application remains responsible for declaring and consuming the properties it needs.
 
-## Ba chiều lựa chọn cấu hình: application, profile và label
+## Three Dimensions of Configuration Selection: Application, Profile, and Label
 
-Config Server dùng ba thông tin để xác định cấu hình cần trả về:
+Config Server uses three pieces of information to determine which configuration to return:
 
-- **Application:** tên ứng dụng, thường lấy từ `spring.application.name`. Ví dụ: `order-service` hoặc `inventory-service`.
-- **Profile:** môi trường hoặc biến thể chạy, thường lấy từ `spring.profiles.active`. Ví dụ: `dev`, `test` hoặc `prod`.
-- **Label:** nhãn của phiên bản trong backend, thường là tên branch, tag hoặc commit trong Git. Label giúp chọn đúng phiên bản cấu hình cần phân phối.
+- **Application:** the application name, usually taken from `spring.application.name`. For example: `order-service` or `inventory-service`.
+- **Profile:** the runtime environment or variant, usually taken from `spring.profiles.active`. For example: `dev`, `test`, or `prod`.
+- **Label:** the version label in the backend, typically a branch name, tag, or commit in Git. Labels help select the exact version of configuration to distribute.
 
-Ví dụ một kho Git có thể được tổ chức như sau:
+For example, a Git repository can be structured as follows:
 
 ```text
 config-repo/
@@ -98,19 +98,19 @@ config-repo/
 └── inventory-service-prod.yml
 ```
 
-`application.yml` chứa các giá trị chung có thể áp dụng cho nhiều ứng dụng. `order-service.yml` chứa cấu hình riêng của dịch vụ đặt hàng; `order-service-prod.yml` bổ sung hoặc điều chỉnh giá trị dành cho profile `prod`. Tương tự, `inventory-service-prod.yml` dành cho dịch vụ kho trong môi trường sản xuất.
+`application.yml` contains shared values applicable to many applications. `order-service.yml` contains configuration specific to the order service; `order-service-prod.yml` adds or adjusts values for the `prod` profile. Similarly, `inventory-service-prod.yml` is for the inventory service in production.
 
-Ví dụ, yêu cầu cấu hình cho `order-service`, profile `prod`, label `release-2026-11` có thể được biểu diễn qua API theo dạng:
+For example, a configuration request for `order-service`, profile `prod`, label `release-2026-11` can be expressed via the API as:
 
 ```text
 GET /order-service/prod/release-2026-11
 ```
 
-Đường dẫn này thể hiện rõ ý nghĩa của từng chiều: ứng dụng nào, profile nào và phiên bản cấu hình nào. Cấu trúc file và thứ tự property source cụ thể còn phụ thuộc cấu hình của Config Server và backend đang sử dụng. Khi có nhiều nguồn cùng khai báo một khóa, cần xác định rõ quy tắc ưu tiên thay vì dựa vào giả định.
+This path clearly shows the meaning of each dimension: which application, which profile, and which configuration version. The exact file layout and property source order also depend on Config Server configuration and the backend in use. When multiple sources declare the same key, precedence rules must be explicitly verified rather than assumed.
 
-## Tích hợp với Spring Boot
+## Integration with Spring Boot
 
-Ở phía server, ứng dụng Spring Boot bật Config Server bằng annotation `@EnableConfigServer` và khai báo backend cấu hình. Ví dụ tối giản với Git:
+On the server side, a Spring Boot application enables Config Server using the `@EnableConfigServer` annotation and declares the configuration backend. Minimal example with Git:
 
 ```yaml
 # config-server/src/main/resources/application.yml
@@ -137,7 +137,7 @@ public class ConfigServerApplication {
 }
 ```
 
-Ứng dụng server cần dependency `spring-cloud-config-server`. Ở phía client, ứng dụng thêm `spring-cloud-starter-config`. Với các phiên bản Spring Boot hiện đại sử dụng Config Data API, client có thể khai báo điểm kết nối bằng `spring.config.import`:
+The server application requires the `spring-cloud-config-server` dependency. On the client side, the application adds `spring-cloud-starter-config`. With modern Spring Boot versions using the Config Data API, the client can declare the connection point via `spring.config.import`:
 
 ```yaml
 # order-service/src/main/resources/application.yml
@@ -150,49 +150,49 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Từ khóa `optional:` cho phép ứng dụng tiếp tục khởi động nếu Config Server không truy cập được tại thời điểm nạp cấu hình. Nếu cấu hình từ xa là điều kiện bắt buộc để dịch vụ hoạt động đúng, hãy cân nhắc bỏ `optional:` và thiết kế cơ chế sẵn sàng của Config Server phù hợp. Cách tích hợp bằng bootstrap context vẫn xuất hiện trong các hệ thống cũ; khi bảo trì dự án, cần theo đúng phiên bản Spring Boot và Spring Cloud mà dự án đang sử dụng.
+The `optional:` keyword lets the application continue starting if Config Server is unreachable when loading configuration. If remote configuration is strictly required for the service to operate correctly, consider removing `optional:` and designing Config Server availability appropriately. The bootstrap context integration pattern still appears in older systems; when maintaining a project, follow the exact Spring Boot and Spring Cloud versions the project uses.
 
-Các dependency Spring Cloud nên được quản lý bằng Spring Cloud BOM tương thích với phiên bản Spring Boot của dự án. Không nên chọn phiên bản Config Client hoặc Config Server một cách độc lập mà bỏ qua ma trận tương thích của Spring Cloud.
+Spring Cloud dependencies should be managed using the Spring Cloud BOM compatible with the project's Spring Boot version. Do not pick Config Client or Config Server versions independently while ignoring the Spring Cloud compatibility matrix.
 
-## Config trong vòng đời vận hành
+## Config in the Operational Lifecycle
 
-Config tham gia ở hai thời điểm khác nhau:
+Config participates at two distinct points in time:
 
-**Khi khởi động:** client truy vấn Config Server để lấy cấu hình ban đầu. Vì vậy, địa chỉ Config Server và các thông tin tối thiểu cần để kết nối phải được cung cấp từ một nguồn mà client đọc được trước hoặc trong quá trình nạp cấu hình từ xa. Nếu dịch vụ phụ thuộc chặt vào cấu hình trung tâm, khả năng sẵn sàng của Config Server trở thành một phần của khả năng khởi động hệ thống.
+**At startup:** the client queries Config Server to fetch initial configuration. Therefore, the Config Server address and minimal connection details must come from a source the client can read before or during remote configuration loading. If a service tightly depends on centralized configuration, Config Server availability becomes part of system startup capability.
 
-**Sau khi khởi động:** khi file cấu hình thay đổi, một ứng dụng đang chạy không mặc nhiên tự cập nhật mọi bean. Tùy thiết kế, nhóm vận hành có thể gọi endpoint refresh của Actuator cho một instance, hoặc dùng Spring Cloud Bus để phát thông báo đến nhiều instance. Những bean cần tạo lại theo giá trị mới phải được thiết kế phù hợp, chẳng hạn dùng `@RefreshScope` ở nơi thích hợp. Một số thay đổi vẫn cần khởi động lại dịch vụ, nhất là khi thành phần sử dụng giá trị không hỗ trợ thay đổi động.
+**After startup:** when a configuration file changes, a running application does not automatically update every bean by default. Depending on the design, operations teams can call Actuator's refresh endpoint for a single instance, or use Spring Cloud Bus to broadcast notifications to multiple instances. Beans that need to be recreated with new values must be designed accordingly, such as using `@RefreshScope` where appropriate. Some changes still require restarting the service, especially when the component consuming a value does not support dynamic updates.
 
-Do đó, cần phân biệt ba hành động:
+Therefore, distinguish three actions:
 
-- **Lưu cấu hình:** thay đổi file và ghi nhận phiên bản mới trong backend.
-- **Lấy cấu hình:** client truy vấn Config Server để nhận property source tương ứng.
-- **Áp dụng cấu hình:** ứng dụng cập nhật các thành phần đang chạy hoặc khởi động lại để sử dụng giá trị mới.
+- **Saving configuration:** modifying files and recording a new version in the backend.
+- **Fetching configuration:** the client querying Config Server to receive the corresponding property sources.
+- **Applying configuration:** the application updating running components or restarting to use new values.
 
-Ba hành động này có thể diễn ra ở các thời điểm khác nhau. Việc Git đã có commit mới không có nghĩa mọi instance đang chạy đã áp dụng cấu hình đó.
+These three actions can happen at different times. Having a new commit in Git does not mean every running instance has applied that configuration.
 
-## Ranh giới trách nhiệm của Spring Cloud Config
+## Scope of Responsibility of Spring Cloud Config
 
-Config giúp tập trung hóa và phân phối cấu hình, nhưng bản thân nó không thay thế toàn bộ các công cụ vận hành khác.
+Config helps centralize and distribute configuration, but on its own it does not replace all other operational tools.
 
-| Nhu cầu | Vai trò của Config | Thành phần hoặc quy trình bổ sung có thể cần |
+| Need | Role of Config | Additional components or processes that may be needed |
 |---|---|---|
-| Lưu cấu hình theo ứng dụng và môi trường | Phân phối property source theo application và profile | Quy ước đặt tên, review và kiểm thử cấu hình |
-| Theo dõi lịch sử thay đổi | Khi dùng Git, tận dụng commit, branch, tag và khả năng rollback | Quyền truy cập repository và quy trình phê duyệt |
-| Chọn phiên bản cấu hình | Dùng label để truy vấn branch, tag hoặc commit phù hợp | Quy tắc phát hành và ghim phiên bản cho từng môi trường |
-| Phân phối thay đổi đến instance đang chạy | Cung cấp cấu hình từ xa; có thể kết hợp refresh | Actuator, Spring Cloud Bus và thiết kế bean có thể refresh |
-| Bảo vệ thông tin nhạy cảm | Có thể tích hợp cơ chế mã hóa/giải mã và kiểm soát truy cập phù hợp | Secret manager như Vault, quản lý khóa, phân quyền và luân chuyển bí mật |
-| Đảm bảo dịch vụ khởi động khi server lỗi | Cung cấp điểm lấy cấu hình; không tự quyết định chính sách sẵn sàng cho toàn hệ thống | HA, health check, timeout, retry và chiến lược fallback phù hợp |
+| Storing configuration by application and environment | Distributes property sources by application and profile | Naming conventions, reviews, and configuration testing |
+| Tracking change history | When using Git, leverages commits, branches, tags, and rollback capability | Repository access permissions and approval workflows |
+| Selecting configuration versions | Uses labels to query the appropriate branch, tag, or commit | Release rules and version pinning per environment |
+| Distributing changes to running instances | Serves remote configuration; can be combined with refresh | Actuator, Spring Cloud Bus, and refresh-capable bean design |
+| Protecting sensitive information | Can integrate encryption/decryption and appropriate access controls | A secret manager such as Vault, key management, authorization, and secret rotation |
+| Ensuring service startup when the server fails | Provides the configuration retrieval endpoint; does not decide system-wide availability policy | HA, health checks, timeouts, retries, and appropriate fallback strategies |
 
-Không nên đưa mật khẩu, token hoặc khóa riêng ở dạng văn bản thuần vào repository cấu hình. Quyền đọc kho Git và quyền truy cập Config Server cần được giới hạn. Với bí mật có yêu cầu bảo vệ cao, nên dùng hệ thống quản lý secret chuyên dụng; tính năng mã hóa của Config Server chỉ là một phần trong thiết kế bảo mật tổng thể.
+Passwords, tokens, or private keys should not be placed in plain text in the configuration repository. Git repository read permissions and Config Server access must be restricted. For secrets with high protection requirements, use a dedicated secret management system; Config Server's encryption feature is only one part of an overall security design.
 
-## Khi nào nên dùng Spring Cloud Config?
+## When Should You Use Spring Cloud Config?
 
-Config phù hợp khi một tổ chức có nhiều ứng dụng Spring Boot cần chia sẻ một số cấu hình, cần tách cấu hình khỏi vòng đời đóng gói ứng dụng, hoặc cần quản lý các biến thể theo môi trường và phiên bản. Giá trị của nó tăng lên khi số lượng dịch vụ, instance và nhóm vận hành cùng tăng.
+Config fits well when an organization has multiple Spring Boot applications that need to share certain settings, needs to decouple configuration from the application packaging lifecycle, or needs to manage variants by environment and version. Its value grows as the number of services, instances, and operations teams increases.
 
-Một ứng dụng đơn lẻ, ít thay đổi và chỉ có vài giá trị cấu hình có thể chưa cần triển khai Config Server. Trong trường hợp đó, cơ chế Externalized Configuration sẵn có của Spring Boot có thể đã đáp ứng đủ. Quyết định sử dụng Config nên dựa trên nhu cầu quản trị và vận hành thực tế, đồng thời tính đến chi phí duy trì một dịch vụ cấu hình trung tâm.
+A single, rarely changing application with only a few configuration values may not need to deploy Config Server yet. In that case, Spring Boot's built-in Externalized Configuration mechanism may already be enough. The decision to use Config should be based on actual governance and operational needs, while accounting for the cost of maintaining a central configuration service.
 
-## Kết luận
+## Conclusion
 
-Spring Cloud Config là lớp quản lý cấu hình tập trung trong hệ sinh thái Spring Cloud. Spring Boot cung cấp cơ chế đọc cấu hình trong từng ứng dụng; Config Server và Config Client mở rộng cơ chế đó để nhiều dịch vụ có thể lấy cấu hình từ một nguồn được quản trị chung. Git cung cấp lịch sử và phiên bản, còn application, profile và label xác định bộ cấu hình cần phân phối.
+Spring Cloud Config is the centralized configuration management layer in the Spring Cloud ecosystem. Spring Boot provides the mechanism for reading configuration within each application; Config Server and Config Client extend that mechanism so multiple services can fetch configuration from a centrally governed source. Git provides history and versioning, while application, profile, and label determine which configuration set to distribute.
 
-Khi đặt Config đúng vị trí, nhóm phát triển có thể tách cấu hình khỏi mã nguồn, quản lý thay đổi có kiểm soát và phối hợp cấu hình giữa các dịch vụ. Để vận hành an toàn, vẫn cần thiết kế rõ thứ tự ưu tiên, khả năng sẵn sàng, refresh, bảo vệ bí mật và quy trình phát hành cấu hình.
+When Config is placed in its proper role, development teams can separate configuration from source code, govern changes with control, and coordinate configuration across services. To operate safely, you still need to explicitly design precedence order, availability, refresh behavior, secret protection, and configuration release workflows.

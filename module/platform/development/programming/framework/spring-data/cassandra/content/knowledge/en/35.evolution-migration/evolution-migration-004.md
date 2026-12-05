@@ -1,36 +1,36 @@
-# Thay đổi mẫu truy vấn và tạo bảng truy cập mới
+# Changing Query Patterns and Creating a New Access Table
 
-Trong **Spring Data Cassandra**, bảng thường được thiết kế để phục vụ **một nhóm truy vấn cụ thể**. Giả sử hệ thống ban đầu chỉ hiển thị đơn hàng theo khách hàng, nhưng sau một thời gian bộ phận vận hành cần xem tất cả đơn ở trạng thái `PAID` theo thời gian trong từng tenant. Truy vấn mới không phù hợp partition key của bảng cũ. Cố thêm một phương thức `Repository` hoặc dùng `ALLOW FILTERING` không làm thay đổi cách Cassandra phân phối dữ liệu; đây là tình huống cần **tiến hóa mô hình đọc** bằng một bảng truy cập mới.
+In **Spring Data Cassandra**, tables are usually designed to serve **a specific set of queries**. Suppose a system initially displays orders only by customer, but later operations need to view all orders in `PAID` status over time within each tenant. The new query does not match the partition key of the old table. Simply adding a `Repository` method or using `ALLOW FILTERING` does not change how Cassandra distributes data; this is when you need to **evolve the read model** by creating a new access table.
 
-Bài thuộc chương **Tiến hóa và di trú** của module `SPRING_DATA_CASSANDRA`. Nội dung hướng dẫn nhận diện thay đổi mẫu truy vấn, thiết kế bảng denormalized theo partition key và clustering key, kết nối entity/repository/CassandraTemplate với bảng mới, đưa dữ liệu quá khứ sang bảng mới, đồng bộ dữ liệu phát sinh, chuyển lưu lượng đọc có kiểm soát và xử lý rollback. Các ví dụ sử dụng CQL cùng Apache Cassandra Java Driver 4.x và Spring Data Cassandra; chi tiết API và khả năng triển khai cần được đối chiếu với phiên bản dự án.
+This lesson belongs to the **Evolution and Migration** chapter of the `SPRING_DATA_CASSANDRA` module. It covers identifying query-pattern changes, designing denormalized tables with partition and clustering keys, wiring entities/repositories/`CassandraTemplate` to the new table, backfilling historical data, syncing live changes, shifting read traffic safely, and handling rollback. Examples use CQL alongside Apache Cassandra Java Driver 4.x and Spring Data Cassandra; verify exact API details and behavior against your project's versions.
 
-## 1. Vì sao thay đổi truy vấn thường dẫn đến bảng mới?
+## 1. Why Do Query Changes Often Lead to a New Table?
 
-Cassandra tối ưu khi yêu cầu đọc được định tuyến tới **partition** cần thiết. Partition key quyết định dữ liệu được phân phối tới nhóm replica nào; clustering key quyết định thứ tự trong partition. Một bảng được tổ chức theo `customer_id` không tự nhiên phục vụ truy vấn cần tìm mọi đơn theo `status` trên hàng nghìn khách hàng.
+Cassandra performs best when read requests route directly to the required **partition**. The partition key determines which replica group stores the data; the clustering key determines ordering within a partition. A table organized by `customer_id` does not naturally serve queries searching across thousands of customers by `status`.
 
-| Truy vấn nghiệp vụ | Bảng phù hợp | Khóa dẫn hướng truy vấn |
+| Business Query | Appropriate Table | Query-Driving Key |
 | --- | --- | --- |
-| Liệt kê đơn của một khách hàng theo thời gian | `orders_by_customer` | `(tenant_id, customer_id)` |
-| Liệt kê đơn trạng thái `PAID` trong tháng của một tenant | `orders_by_tenant_status` | `(tenant_id, status, month_bucket)` |
-| Tra cứu một đơn bằng `order_id` không biết khách hàng | Có thể cần `orders_by_id` | `order_id` hoặc `(tenant_id, order_id)` |
+| List a customer's orders over time | `orders_by_customer` | `(tenant_id, customer_id)` |
+| List `PAID` orders in a month for a tenant | `orders_by_tenant_status` | `(tenant_id, status, month_bucket)` |
+| Look up one order by `order_id` without knowing customer | May need `orders_by_id` | `order_id` or `(tenant_id, order_id)` |
 
-Các bảng này có thể **lặp dữ liệu có chủ đích**. Đó là mô hình *query-based denormalization*: lưu một bản ghi theo nhiều cách truy cập để mỗi truy vấn quan trọng có đường đọc dự đoán được. Điểm đánh đổi là một thay đổi nghiệp vụ có thể phải cập nhật nhiều bảng; Cassandra **không tự bảo đảm** mọi bản sao truy cập luôn đồng bộ ngay lập tức.
+These tables may **intentionally duplicate data**. That is the *query-based denormalization* model: storing one record across multiple access structures so every critical query has a predictable read path. The trade-off is that a single business change may need to update multiple tables; Cassandra **does not automatically keep** all access copies synchronized instantaneously.
 
 ```mermaid
 flowchart TD
-    Q[Thêm truy vấn: đơn PAID theo tenant/tháng] --> A{Partition key bảng cũ có đáp ứng?}
-    A -->|Có| B[Kiểm tra clustering, giới hạn trang, tải]
-    A -->|Không| C[Thiết kế bảng truy cập mới]
-    C --> D[DDL + code tương thích]
-    D --> E[Đồng bộ thay đổi mới + backfill]
-    E --> F[Đối soát và shadow read]
-    F --> G[Chuyển đọc có kiểm soát]
-    G --> H[Giám sát, rollback hoặc hoàn tất]
+    Q[New query: PAID orders by tenant/month] --> A{Does old table partition key fit?}
+    A -->|Yes| B[Check clustering, page limits, load]
+    A -->|No| C[Design new access table]
+    C --> D[DDL + compatible code]
+    D --> E[Sync live changes + backfill]
+    E --> F[Reconcile and shadow read]
+    F --> G[Controlled read cutover]
+    G --> H[Monitor, roll back, or complete]
 ```
 
-## 2. Bảng cũ và yêu cầu truy vấn mới
+## 2. Old Table and New Query Requirement
 
-Giả sử ứng dụng dùng keyspace `commerce_app`, có bảng:
+Suppose the application uses keyspace `commerce_app` with the following table:
 
 ```sql
 CREATE TABLE commerce_app.orders_by_customer (
@@ -45,7 +45,7 @@ CREATE TABLE commerce_app.orders_by_customer (
 WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Truy vấn hiện tại rất phù hợp với khóa chính:
+The current query aligns cleanly with the primary key:
 
 ```sql
 SELECT order_id, created_at, status, total
@@ -54,34 +54,34 @@ WHERE tenant_id = ? AND customer_id = ?
 LIMIT 50;
 ```
 
-Yêu cầu mới là: **“Trong tenant T, hiển thị 50 đơn `PAID` mới nhất của tháng 11/2026, không phụ thuộc khách hàng.”** Một truy vấn dạng sau không có điều kiện đầy đủ cho partition key của bảng cũ:
+The new requirement is: **"Within tenant T, display the 50 newest `PAID` orders for November 2026, regardless of customer."** A query like the following does not provide the full partition key of the old table:
 
 ```sql
--- Không phải đường truy cập phù hợp cho bảng orders_by_customer:
+-- Not a suitable access path for orders_by_customer:
 SELECT order_id, created_at, total
 FROM commerce_app.orders_by_customer
 WHERE tenant_id = ? AND status = 'PAID';
 ```
 
-Với bảng cũ, `tenant_id` chỉ là **một phần của partition key ghép** `(tenant_id, customer_id)`. Cassandra không có một partition chung chứa tất cả khách của tenant. Thêm `ALLOW FILTERING` có thể dẫn đến quét một lượng lớn dữ liệu, khó dự đoán độ trễ, tăng tải và có thể bị từ chối nếu không chỉ rõ phương án truy vấn hợp lệ. Không nên dùng nó làm chiến lược di trú cho endpoint quan trọng.
+On the old table, `tenant_id` is only **part of a composite partition key** `(tenant_id, customer_id)`. Cassandra does not maintain a single shared partition holding all customers of a tenant. Adding `ALLOW FILTERING` can trigger scanning large volumes of data, produce unpredictable latency, increase cluster load, and be rejected unless a valid query plan is clear. Do not use it as a migration strategy for an important endpoint.
 
-### Đặc tả truy vấn trước khi thiết kế schema
+### Specify the Query Before Designing the Schema
 
-| Câu hỏi cần chốt | Ví dụ trả lời |
+| Question to Lock Down | Example Answer |
 | --- | --- |
-| Ai gọi và theo chiều dữ liệu nào? | Trang quản trị theo `tenant_id`, `status`, tháng. |
-| Có giới hạn thời gian không? | Một tháng hoặc khoảng tháng được chỉ định. |
-| Trả bao nhiêu hàng/trang? | 50 hàng/trang, thường xem trang đầu tiên. |
-| Thứ tự yêu cầu? | `created_at DESC`; `order_id` làm khóa phân biệt khi trùng thời gian. |
-| Trạng thái có thay đổi không? | Có: `CREATED → PAID → SHIPPED → CANCELLED` theo quy tắc nghiệp vụ. |
-| Quy mô? | Tenant lớn có thể tạo hàng triệu đơn/tháng. |
-| Mức nhất quán? | Ví dụ danh sách quản trị chấp nhận trễ cập nhật ngắn; cần ghi rõ SLO đồng bộ. |
+| Who calls it and along which dimensions? | Admin dashboard by `tenant_id`, `status`, month. |
+| Is there a time bound? | One month or a specified month range. |
+| How many rows per page? | 50 rows/page, typically viewing the first page. |
+| Required ordering? | `created_at DESC`; `order_id` as tie-breaker for identical timestamps. |
+| Can status change? | Yes: `CREATED -> PAID -> SHIPPED -> CANCELLED` per business rules. |
+| Scale? | Large tenants may generate millions of orders/month. |
+| Consistency expectations? | E.g., admin list tolerates brief sync lag; explicitly document the sync SLO. |
 
-Không có câu trả lời chung rằng một partition theo tháng là đủ nhỏ: **ước lượng phân bố tenant/status/tháng bằng dữ liệu thực**, theo dõi partition lớn và hot key trước khi chọn kích thước bucket.
+There is no universal rule that a monthly partition is always small enough: **estimate the tenant/status/month distribution from real data**, checking for large partitions and hot keys before choosing a bucket size.
 
-## 3. Thiết kế bảng truy cập mới theo truy vấn
+## 3. Designing the New Query-Driven Access Table
 
-Một thiết kế ban đầu có thể là:
+An initial design might look like:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_app.orders_by_tenant_status (
@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS commerce_app.orders_by_tenant_status (
 WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Truy vấn mới sử dụng **đầy đủ partition key**:
+The new query uses the **full partition key**:
 
 ```sql
 SELECT order_id, customer_id, created_at, total
@@ -108,35 +108,35 @@ WHERE tenant_id = ?
 LIMIT 50;
 ```
 
-Trong ví dụ, `month_bucket` là chuỗi dạng `YYYY-MM` được tính từ `created_at` theo **UTC**, chẳng hạn `2026-11`. Ứng dụng phải dùng cùng một cách tính khi **ghi**, **đọc** và **xóa** hàng. Nếu mỗi service dùng múi giờ khác nhau, cùng một đơn sát ranh giới tháng có thể bị ghi và truy vấn ở hai bucket khác nhau.
+In this example, `month_bucket` is a `YYYY-MM` string computed from `created_at` in **UTC**, such as `2026-11`. The application must apply the exact same calculation when **writing**, **reading**, and **deleting** rows. If services use different time zones, an order near a month boundary can be written to and queried from two different buckets.
 
-| Thành phần khóa | Công dụng | Lưu ý |
+| Key Component | Purpose | Note |
 | --- | --- | --- |
-| `(tenant_id, status, month_bucket)` | Định tuyến truy vấn đúng partition | Phải truyền đủ ba thành phần. Một trạng thái phổ biến của tenant lớn có thể vẫn tạo partition nóng. |
-| `created_at DESC` | Đọc đơn mới trước trong partition | Không cần sắp xếp toàn cluster. |
-| `order_id ASC` | Phân biệt đơn có cùng timestamp | Giúp thứ tự ổn định trong partition; phải đưa vào logic phân trang nếu dùng cursor tự thiết kế. |
-| `customer_id`, `total` | Dữ liệu hiển thị sao chép từ nguồn | Mỗi thay đổi liên quan cần cơ chế đồng bộ. |
+| `(tenant_id, status, month_bucket)` | Routes queries to the right partition | All three components must be supplied. A dominant status for a large tenant can still form a hot partition. |
+| `created_at DESC` | Reads newest orders first within the partition | No cluster-wide sort needed. |
+| `order_id ASC` | Breaks ties for orders with the same timestamp | Keeps ordering deterministic within a partition; include in cursor logic if building custom paging. |
+| `customer_id`, `total` | Display fields copied from the source | Any relevant change requires a synchronization mechanism. |
 
-`created_at` là thuộc tính bất biến của đơn trong ví dụ; nếu ứng dụng cho phép sửa, cập nhật khóa chính Cassandra tương đương **xóa hàng theo khóa cũ và chèn hàng theo khóa mới**. Điều này cũng đúng khi `status` thay đổi vì `status` nằm trong **partition key** của bảng truy cập mới.
+`created_at` is an immutable order attribute in this example; if the application allows editing it, updating a Cassandra primary key equates to **deleting the row under the old key and inserting under the new key**. The same applies when `status` changes because `status` is part of the **partition key** in the new access table.
 
-### Bucket và nguy cơ hot partition
+### Buckets and Hot Partition Risk
 
-Bucket tháng giúp giới hạn khoảng thời gian mỗi partition, nhưng không bảo đảm kích thước an toàn. Nếu `PAID` chiếm phần lớn đơn của một tenant lớn, một partition `(tenant_id, PAID, 2026-11)` vẫn có thể rất rộng và có tải tập trung. Khi đó có thể cân nhắc bucket theo **ngày**, bucket bổ sung theo **shard** có quy tắc deterministic, hoặc thiết kế bảng khác. Đổi lại, đọc toàn bộ khoảng thời gian cần fan-out sang nhiều partition rồi hợp nhất kết quả ở ứng dụng. Quyết định phải dựa trên SLO đọc, tốc độ ghi, phân bố dữ liệu và chi phí vận hành, không chỉ số hàng trung bình.
+Monthly buckets bound the time span per partition, but they do not guarantee safe partition sizes. If `PAID` accounts for most orders of a large tenant, a `(tenant_id, PAID, 2026-11)` partition can still grow very wide and attract concentrated traffic. In that case, consider **daily** buckets, an additional deterministic **shard** bucket, or an alternative table design. The trade-off is that reading across an entire range requires fanning out across multiple partitions and merging results in the application. Decide based on read SLOs, write rate, data distribution, and operational cost—not just average row counts.
 
-## 4. So sánh tạo bảng mới với những lựa chọn khác
+## 4. Comparing a New Table with Alternative Options
 
-| Phương án | Điểm mạnh | Giới hạn cần đánh giá |
+| Option | Strengths | Limitations to Evaluate |
 | --- | --- | --- |
-| **Bảng truy cập mới** | Đường đọc theo partition key rõ ràng, kiểm soát thứ tự/paging và dữ liệu phục vụ UI | Tốn lưu trữ, cần duy trì đồng bộ/backfill và xử lý xóa/chuyển trạng thái. |
-| **Secondary index / SAI** (nếu phiên bản hỗ trợ) | Hỗ trợ một số kiểu predicate mà không phải tự duy trì mọi bảng | Phạm vi tính năng, độ chọn lọc, fan-out, chi phí index và SLA tùy phiên bản/workload; không mặc nhiên giải quyết mọi truy vấn. |
-| **Materialized view** | Cassandra quản lý một phần cập nhật view theo định nghĩa | Có ràng buộc về khóa, thuộc tính, trạng thái tính năng và chi phí vận hành; phải đánh giá với phiên bản/cluster cụ thể. |
-| **`ALLOW FILTERING`** | Có thể hữu ích cho thăm dò có kiểm soát trên dữ liệu nhỏ | Dễ tạo truy vấn scan khó dự đoán, không phù hợp làm giải pháp mặc định cho tải production. |
+| **New access table** | Explicit partition-key read path, control over ordering/paging and UI projection fields | Extra storage, requires sync/backfill and delete/status-transition handling. |
+| **Secondary index / SAI** (if supported by version) | Supports certain predicates without maintaining separate tables | Feature scope, selectivity, fan-out, index overhead, and SLAs vary by version/workload; not a universal fix for every query. |
+| **Materialized view** | Cassandra partially manages view updates per definition | Has key/property constraints, feature status considerations, and operational overhead; must evaluate for your exact version/cluster. |
+| **`ALLOW FILTERING`** | Can be useful for controlled exploration on small data | Easily produces unpredictable scan queries; unsuitable as a default solution for production load. |
 
-Khi access pattern mới là tính năng nghiệp vụ trọng yếu, yêu cầu phân trang theo thời gian ổn định và có đường đọc rõ ràng, **bảng truy cập riêng** thường là lựa chọn đáng cân nhắc. Tuy vậy, không có nghĩa phải tạo bảng mới cho mọi filter. Trước tiên cần xác định tỷ lệ sử dụng, độ chọn lọc, kích thước dữ liệu và khả năng tối ưu bằng cơ chế được Cassandra hỗ trợ trong hệ đang vận hành.
+When a new access pattern is a core business feature requiring stable time-ordered pagination and a predictable read path, a **dedicated access table** is usually worth considering. However, that does not mean creating a new table for every filter. First evaluate usage frequency, selectivity, data size, and whether mechanisms supported by your running Cassandra version fit better.
 
-## 5. Tích hợp bảng mới với Spring Data Cassandra
+## 5. Integrating the New Table with Spring Data Cassandra
 
-Trong Spring Data Cassandra, có thể ánh xạ bảng mới sang một entity riêng. Ví dụ dưới đây mô tả chính xác **partition key ghép** và **clustering key** để tránh nhầm lẫn giữa bảng cũ và bảng mới:
+In Spring Data Cassandra, the new table can be mapped to its own entity. The example below defines the **composite partition key** and **clustering keys** explicitly to avoid confusion between old and new tables:
 
 ```java
 import java.io.Serializable;
@@ -176,7 +176,7 @@ public class OrderStatusKey implements Serializable {
                       ordering = Ordering.ASCENDING)
     private UUID orderId;
 
-    // Constructor, getter/setter, equals/hashCode cho value object khóa chính.
+    // Constructors, getters/setters, equals/hashCode for the primary key value object.
 }
 
 @Table("orders_by_tenant_status")
@@ -190,13 +190,13 @@ public class OrderByTenantStatus {
     @Column("total")
     private BigDecimal total;
 
-    // Constructor, getter/setter theo cơ chế mapping dự án sử dụng.
+    // Constructors, getters/setters per project mapping conventions.
 }
 ```
 
-Đây là **khung entity minh họa**; cần bổ sung constructors/getters/setters và triển khai value-object `equals/hashCode` đúng quy ước dự án. Với Spring Data Cassandra, `@PrimaryKeyColumn` cung cấp thông tin partition/clustering cho mapping nhưng **không tạo ra khả năng truy vấn mới nếu Cassandra chưa có bảng tương ứng**. CQL DDL nên do migration được kiểm soát tạo trước khi code mới đọc bảng.
+This is an **illustrative entity skeleton**; add constructors, getters, setters, and value-object `equals/hashCode` following project conventions. In Spring Data Cassandra, `@PrimaryKeyColumn` supplies partition/clustering metadata for mapping, **but it does not enable querying if the table does not exist in Cassandra yet**. CQL DDL should be created via controlled migrations before new code reads the table.
 
-Nếu không muốn dùng derived query name dài và khó kiểm chứng, có thể tạo repository với câu CQL tường minh:
+If you prefer not to rely on long, hard-to-verify derived query names, you can declare explicit CQL on the repository:
 
 ```java
 import java.util.List;
@@ -222,13 +222,13 @@ public interface OrderStatusRepository
 }
 ```
 
-**Lưu ý quan trọng về paging:** phương thức trả `List` với `LIMIT 50` mô tả phần kết quả đầu theo truy vấn. Tùy API/framework, nhiều trang và paging state cần được hỗ trợ bằng `Slice`/paging abstraction hoặc gọi trực tiếp `CqlSession` để kiểm soát rõ `pageSize`, `pagingState` và thời điểm fetch. Không nên coi `List` trên là giải pháp truy cập mọi trang hay tính tổng số đơn. Ngoài ra, named parameter trong `@Query` phụ thuộc phiên bản/cấu hình Spring Data Cassandra; nếu mapping tham số không được hỗ trợ như ví dụ, dùng positional bind markers `?0`, `?1`, `?2` theo phiên bản đang dùng.
+**Important note on paging:** a method returning `List` with `LIMIT 50` fetches only the first slice of results. Depending on your API/framework, multi-page navigation and paging state require `Slice`/paging abstractions or calling `CqlSession` directly to control `pageSize`, `pagingState`, and fetch timing explicitly. Do not treat the `List` method above as a solution for traversing all pages or counting total orders. Additionally, named parameters in `@Query` depend on your Spring Data Cassandra version/configuration; if parameter binding like the example is unsupported, use positional bind markers `?0`, `?1`, `?2` for your version.
 
-Một lựa chọn dễ kiểm soát khi thay đổi schema là đặt lớp gateway `CqlSession` hoặc `CassandraTemplate` có interface rõ ràng, để feature flag có thể chọn bảng cũ hay mới mà không làm endpoint phụ thuộc trực tiếp vào tên bảng.
+A manageable pattern during schema changes is placing a `CqlSession` or `CassandraTemplate` gateway behind a clean interface so a feature flag can switch between old and new tables without coupling endpoints directly to table names.
 
-## 6. Một truy vấn Java Driver có phân trang
+## 6. A Paginated Java Driver Query
 
-Khi dùng trực tiếp Java Driver để nhận paging state, các tham số cần được bind (không ghép chuỗi chứa giá trị do client cung cấp):
+When using the Java Driver directly to obtain paging state, bind all parameters (never concatenate client-supplied strings into CQL):
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -259,48 +259,48 @@ public final class StatusQueryGateway {
 }
 ```
 
-`setPageSize(50)` yêu cầu driver lấy khoảng 50 hàng mỗi trang, **không tự giới hạn toàn bộ kết quả còn đúng 50 hàng**; `ResultSet` đồng bộ có thể tự fetch trang tiếp theo khi iteration đi hết trang hiện tại. Nếu chỉ cần trang đầu, giới hạn vòng lặp tiêu thụ ở 50 hàng và xem paging state theo `ExecutionInfo`/API phiên bản tương ứng. Với nhiều request phân trang, paging state chỉ dùng trong **ngữ cảnh cùng câu truy vấn và cùng tập tham số**, không được dùng như token tùy ý sửa được hoặc áp vào truy vấn khác.
+`setPageSize(50)` asks the driver to fetch roughly 50 rows per network page; **it does not cap the total result set at 50 rows**; iterating a synchronous `ResultSet` past the first page automatically fetches subsequent pages. If only the first page is needed, stop iterating at 50 rows and inspect paging state via `ExecutionInfo`/the corresponding API for your version. Across multiple paginated requests, a paging state is only valid within **the context of the same query and the exact same parameter values**—never treat it as an arbitrary mutable token or apply it to a different query.
 
-Nếu giao diện yêu cầu lấy những đơn `PAID` mới nhất **qua nhiều tháng**, ứng dụng phải truy vấn nhiều `month_bucket` và hợp nhất kết quả theo thứ tự. Cassandra không thực hiện một phép `ORDER BY` xuyên các partition khác nhau cho bạn. Cần thiết kế cursor chứa bucket hiện tại, vị trí và chiến lược xử lý bản ghi mới phát sinh; không suy ra một paging state Cassandra duy nhất có thể đi xuyên nhiều bucket.
+If the UI asks for the newest `PAID` orders **across multiple months**, the application must query multiple `month_bucket` values and merge results in order. Cassandra does not run a cross-partition `ORDER BY` for you. Design a cursor capturing the current bucket, position, and strategy for newly arriving records; never assume one Cassandra paging state can walk across multiple buckets.
 
-## 7. Quy trình di trú: mở rộng, đồng bộ, backfill, chuyển đọc
+## 7. Migration Workflow: Expand, Sync, Backfill, Cutover
 
-Di trú access pattern thường là **thay đổi dữ liệu và luồng xử lý**, không đơn thuần là chạy `CREATE TABLE`. Một kế hoạch triển khai an toàn thường có các pha:
+Access-pattern migration is a **data and processing-pipeline change**, not merely running `CREATE TABLE`. A safe rollout plan usually follows these phases:
 
-| Pha | Thực hiện | Điều kiện chuyển pha |
+| Phase | Action | Gate to Advance |
 | --- | --- | --- |
-| 1. **Expand** | Tạo bảng mới bằng migration, xác minh schema agreement và quyền truy cập | Bảng/khóa/cột khớp DDL, runtime có quyền cần thiết. |
-| 2. **Capture changes** | Triển khai đường đồng bộ mọi ghi mới/sửa/xóa có thể ảnh hưởng bảng mới | Thay đổi được ghi nhận bền vững và xử lý lại được; đo độ trễ đồng bộ. |
-| 3. **Backfill** | Chuyển dữ liệu quá khứ từ nguồn thẩm quyền qua pipeline có checkpoint | Tiến độ quan sát được; có cơ chế chạy lại và sửa sai. |
-| 4. **Reconcile** | Đối soát hàng, trạng thái, giá trị, TTL và dữ liệu stale | Sai lệch đạt ngưỡng chấp nhận công bố. |
-| 5. **Shadow read** | Đọc bảng mới ở chế độ kiểm tra, chưa dùng làm câu trả lời chính | Độ chính xác/paging/latency đáp ứng tiêu chí. |
-| 6. **Cutover** | Chuyển dần endpoint sang bảng mới qua feature flag | Giám sát lỗi, `p95/p99`, kết quả và replication lag. |
-| 7. **Contract** | Dọn code và bảng truy cập không còn cần thiết, sau thời gian quan sát | Đã chắc chắn không còn reader/writer phụ thuộc bảng đó. |
+| 1. **Expand** | Create the new table via migration; verify schema agreement and permissions | Table/keys/columns match DDL; runtime has required permissions. |
+| 2. **Capture changes** | Deploy sync path for all creates/updates/deletes affecting the new table | Changes are recorded durably and replayable; sync lag is measured. |
+| 3. **Backfill** | Copy historical data from authoritative source via checkpointed pipeline | Progress observable; supports re-runs and error remediation. |
+| 4. **Reconcile** | Compare rows, statuses, values, TTLs, and stale data | Drift within published acceptance threshold. |
+| 5. **Shadow read** | Read the new table in verification mode without serving primary responses | Accuracy/paging/latency meet criteria. |
+| 6. **Cutover** | Gradually shift endpoint reads to the new table via feature flag | Monitor errors, `p95/p99`, results, and replication lag. |
+| 7. **Contract** | Remove unneeded code and access tables after observation period | Confirmed zero readers/writers still depend on the old table. |
 
 ```mermaid
 flowchart LR
     W[Write service] --> S[Source of truth / orders_by_customer]
-    W --> E[Change event / CDC có thể replay]
-    S --> B[Backfill có checkpoint]
+    W --> E[Replayable change event / CDC]
+    S --> B[Checkpointed backfill]
     E --> P[Projection updater]
     B --> P
     P --> N[orders_by_tenant_status]
     N --> SR[Shadow read / reconciliation]
-    SR --> C{Đã đạt điều kiện?}
-    C -->|Có| R[Chuyển đọc bằng feature flag]
-    C -->|Chưa| P
+    SR --> C{Criteria met?}
+    C -->|Yes| R[Switch reads via feature flag]
+    C -->|No| P
 ```
 
-Trong pha transition, vẫn giữ bảng cũ phục vụ đường đọc cũ. Không dừng cập nhật bảng cũ ngay khi bảng mới bắt đầu nhận dữ liệu; nó có thể vẫn là nguồn thẩm quyền cho những truy vấn hiện hữu hoặc quá trình phục hồi.
+During the transition, keep the old table serving the old read path. Do not stop updating the old table as soon as the new table starts receiving writes; it may still be the authoritative source for existing queries or recovery.
 
-## 8. Đồng bộ thay đổi mới: trường hợp khó là đổi `status`
+## 8. Syncing Live Changes: The Hard Case Is Changing `status`
 
-Vì `status` nằm trong partition key của bảng mới, cập nhật `CREATED` thành `PAID` không phải chỉ `UPDATE status` của hàng index. Cần **xóa hàng ở partition trạng thái cũ** và **thêm hàng ở partition trạng thái mới**.
+Because `status` is part of the new table's partition key, transitioning from `CREATED` to `PAID` is not just `UPDATE status` on an index row. You must **delete the row in the old-status partition** and **insert the row in the new-status partition**.
 
-Ví dụ với một đơn có `created_at` ở tháng `2026-11`:
+Example for an order with `created_at` in `2026-11`:
 
 ```sql
--- Hàng nguồn dùng khóa chính cũ; chỉ status là thuộc tính có thể cập nhật:
+-- Source row uses old primary key; only status is a mutable attribute:
 UPDATE commerce_app.orders_by_customer
 SET status = 'PAID'
 WHERE tenant_id = 2b06b38a-3d2c-4aad-93c2-95bd8bac960b
@@ -308,7 +308,7 @@ WHERE tenant_id = 2b06b38a-3d2c-4aad-93c2-95bd8bac960b
   AND created_at = '2026-11-20T08:30:00Z'
   AND order_id = 0b9f0fb9-195f-47d3-9485-480b3cf9d395;
 
--- Xóa bản truy cập ở trạng thái cũ:
+-- Remove access row under the old status:
 DELETE FROM commerce_app.orders_by_tenant_status
 WHERE tenant_id = 2b06b38a-3d2c-4aad-93c2-95bd8bac960b
   AND status = 'CREATED'
@@ -316,7 +316,7 @@ WHERE tenant_id = 2b06b38a-3d2c-4aad-93c2-95bd8bac960b
   AND created_at = '2026-11-20T08:30:00Z'
   AND order_id = 0b9f0fb9-195f-47d3-9485-480b3cf9d395;
 
--- Chèn bản truy cập theo trạng thái mới:
+-- Insert access row under the new status:
 INSERT INTO commerce_app.orders_by_tenant_status
     (tenant_id, status, month_bucket, created_at,
      order_id, customer_id, total)
@@ -329,17 +329,17 @@ VALUES (
 );
 ```
 
-Các câu CQL trên minh họa **hiệu ứng cần đạt**, không phải một giao dịch nguyên tử xuyên hai bảng. Nếu service lỗi sau khi cập nhật nguồn nhưng trước khi cập nhật bảng mới, người dùng có thể thấy trạng thái cũ hoặc thiếu đơn trong danh sách mới. Nếu event `PAID` được xử lý trước event `CREATED` do consumer chạy lại/trễ, một hàng index cũ có thể xuất hiện lại.
+These CQL statements illustrate the **desired net effect**, not an atomic cross-table transaction. If the service fails after updating the source but before updating the new table, users may see stale status or miss the order in the new list. If a `PAID` event is processed before a `CREATED` event due to consumer retries or lag, a stale index row could reappear.
 
-### Vì sao không chỉ dùng dual-write đồng bộ trong request?
+### Why Synchronous Dual-Write in the Request Is Not Enough
 
-Gửi liên tiếp hai lệnh từ một phương thức service dễ triển khai, nhưng vẫn có **cửa sổ lỗi** khi lệnh đầu thành công và lệnh sau timeout/thất bại. Client retry không thể suy ra lệnh trước chắc chắn chưa được áp dụng. Batch giữa nhiều partition cũng không biến toàn bộ luồng nghiệp vụ thành một giao dịch cách ly theo kiểu database quan hệ; không giả định reader sẽ thấy mọi bảng cập nhật đồng thời.
+Issuing two consecutive statements from a service method is simple to write, yet leaves a **failure window** when the first statement succeeds and the second times out or fails. Client retries cannot assume the prior statement was definitely not applied. Cross-partition batches also do not turn the overall business flow into an isolated relational transaction; never assume readers observe all tables updating simultaneously.
 
-Cần thiết kế **mô hình phục hồi** phù hợp: một luồng thay đổi bền vững có thể replay (CDC, hệ thống sự kiện có outbox bảo đảm bởi nguồn thẩm quyền, hoặc cơ chế tương đương), consumer cập nhật projection idempotent, retry có kiểm soát và công việc đối soát. Nếu tự dùng một bảng outbox Cassandra riêng, phải giải quyết vấn đề ghi nguồn và ghi outbox có thể thất bại lệch nhau; **tạo thêm bảng outbox không tự mang lại atomicity**.
+Design a proper **recovery model**: a durable, replayable change stream (CDC, an event system backed by an outbox from the authoritative source, or equivalent), idempotent projection consumers, bounded retries, and reconciliation jobs. If building a custom Cassandra outbox table, you still must solve split failures between writing the source and writing the outbox; **adding an outbox table does not create atomicity by itself**.
 
-### Dùng sự kiện có version và handler idempotent
+### Using Versioned Events and Idempotent Handlers
 
-Một event chuẩn hóa có thể chứa:
+A normalized event might look like:
 
 ```json
 {
@@ -354,61 +354,61 @@ Một event chuẩn hóa có thể chứa:
 }
 ```
 
-`version` phải được cấp theo **một nguồn thứ tự có thể tin cậy trên từng order**, không đơn thuần là thời điểm nhận event của consumer. Handler cần xử lý trường hợp event lặp, event đảo thứ tự, trạng thái cũ không còn tồn tại và dữ liệu thiếu. Một cơ chế là ghi/kiểm tra version theo order tại projection worker và chỉ chấp nhận thay đổi mới hơn; nếu nhiều consumer có thể cập nhật cùng order, cơ chế kiểm tra này phải an toàn trước cập nhật đồng thời (qua thiết kế thứ tự xử lý theo key, CAS/LWT thích hợp hoặc một nguồn phối hợp đáng tin cậy).
+`version` must be assigned by a **reliable per-order ordering source**, not merely the consumer's receipt timestamp. Handlers must tolerate duplicate events, out-of-order events, missing prior states, and missing fields. One technique is tracking/checking per-order version in the projection worker and accepting only newer changes; if multiple consumers can update the same order, that check must be safe under concurrent updates (via per-key ordered processing, appropriate CAS/LWT, or a reliable coordinator).
 
-Cassandra sử dụng timestamp và quy tắc phân giải xung đột ở mức cell/tombstone; **đừng coi last-write-wins theo clock của coordinator là cơ chế kiểm tra version nghiệp vụ**. Replay event cũ với timestamp mới có thể làm sống lại trạng thái cũ. Nếu thay đổi đã được xử lý nhiều lần, các lệnh `DELETE` theo **đúng khóa**, `INSERT` với cùng nội dung và quy tắc version/TTL ổn định phải tạo trạng thái cuối tương đương một lần xử lý.
+Cassandra uses timestamps and cell/tombstone conflict resolution; **do not rely on coordinator clock last-write-wins as a business version check**. Replaying an old event with a fresh timestamp can resurrect stale state. If a change is processed multiple times, `DELETE` statements targeting the **exact key**, `INSERT` statements with identical payloads, and consistent version/TTL rules must yield the same final state as a single execution.
 
-## 9. Backfill dữ liệu quá khứ mà không chặn traffic
+## 9. Backfilling Historical Data Without Blocking Traffic
 
-Sau khi tạo bảng mới, dữ liệu có từ trước **không tự xuất hiện** ở bảng mới. Backfill phải lấy dữ liệu từ nguồn thẩm quyền, chuyển sang partition key mới và ghi vào projection.
+Once the new table is created, pre-existing data **does not appear automatically**. Backfill must read from the authoritative source, transform into the new partition key, and write to the projection.
 
-Phương pháp tùy khối lượng dữ liệu:
+Choose the method based on data volume:
 
-| Quy mô và khả năng truy cập nguồn | Cách triển khai |
+| Scale and Source Accessibility | Implementation Approach |
 | --- | --- |
-| Biết tập `tenant_id/customer_id` cần chuyển, tập dữ liệu nhỏ | Đọc từng partition cũ, phân trang có giới hạn, map và ghi bảng mới. |
-| Khối lượng lớn ở nhiều partition, có hạ tầng dữ liệu | Dùng job phân tán/connector/ingestion phù hợp Cassandra và token range, giới hạn throughput. |
-| Hệ thống đã có nguồn sự kiện hoặc snapshot chuẩn | Khôi phục/snapshot cộng replay các thay đổi sau mốc nhất quán. |
+| Known set of `tenant_id/customer_id`, small dataset | Read each old partition with bounded paging, map, and write to new table. |
+| Large volume across many partitions, data infra available | Use distributed jobs/connectors/ingestion suited to Cassandra and token ranges with throughput caps. |
+| System already has an event source or clean snapshot | Restore/snapshot plus replay of changes after the consistency watermark. |
 
-Không viết job production chỉ chạy `SELECT * FROM orders_by_customer` rồi đọc toàn bộ vào RAM. Cassandra cần có kế hoạch scan/partition rõ ràng, phân trang, phân luồng và tác động lên replica. Nếu đọc theo `customer_id`, phải có cách **liệt kê đầy đủ** các partition cần backfill; không thể giả định có sẵn danh sách khách hàng chỉ từ bảng `orders_by_customer` nếu hệ thống không quản lý danh sách đó.
+Never write a production job that runs `SELECT * FROM orders_by_customer` and loads everything into RAM. Cassandra requires an explicit scan/partitioning plan, pagination, concurrency control, and attention to replica impact. If scanning by `customer_id`, you need a way to **enumerate all partitions** to backfill; you cannot assume a customer list exists from `orders_by_customer` alone if the system does not maintain one.
 
-Một backfill đủ tin cậy cần:
+A reliable backfill requires:
 
-1. **Checkpoint** theo tenant/partition, token range hoặc lô xử lý, có khả năng resume và chạy lại.
-2. **Bounded concurrency/rate limit** để tránh tranh I/O, CPU và compaction với traffic thật.
-3. **Deterministic transform**: bucket theo UTC, giữ nguyên `order_id`, `created_at` và các thuộc tính được duyệt.
-4. **Idempotence**: chạy lại một lô không tạo nhiều hàng với khóa khác nhau hay ghi sai state.
-5. **Watermark/catch-up**: ghi nhận mốc snapshot và xử lý mọi thay đổi phát sinh trong lúc scan.
-6. **Reconciliation**: so sánh dữ liệu sau backfill thay vì chỉ nhìn số dòng đã ghi.
+1. **Checkpointing** by tenant/partition, token range, or batch, supporting resume and re-runs.
+2. **Bounded concurrency/rate limiting** to avoid starving live traffic of I/O, CPU, and compaction.
+3. **Deterministic transforms**: UTC bucketing, preserving `order_id`, `created_at`, and approved attributes.
+4. **Idempotence**: re-running a batch never creates duplicate rows under different keys or corrupts state.
+5. **Watermark/catch-up**: record the snapshot watermark and process all changes occurring during the scan.
+6. **Reconciliation**: compare data after backfill rather than only checking written row counts.
 
-### Tránh backfill ghi đè thay đổi mới
+### Avoiding Backfill Overwriting Newer Changes
 
-Ví dụ job đọc trạng thái `CREATED` lúc 08:00, trong khi đơn chuyển sang `PAID` lúc 08:01. Nếu lúc 08:05 job mới chèn hàng `CREATED` vào bảng mới, kết quả có thể xuất hiện **cả đơn `CREATED` lẫn `PAID`**. Không thể sửa bằng cách tăng consistency level khi đọc snapshot.
+Suppose the job reads `CREATED` at 08:00 while the order transitions to `PAID` at 08:01. If at 08:05 the job inserts the `CREATED` row into the new table, the result may show **both `CREATED` and `PAID` rows**. Raising consistency levels on the snapshot read cannot fix this.
 
-Cách giải quyết phải thuộc thiết kế pipeline: sử dụng snapshot + change stream có watermark được xác minh, áp dụng event theo version, kiểm tra lại bản ghi nguồn ở bước reconcile và xóa projection stale. Có thể backfill trước rồi replay mọi event phát sinh từ trước mốc snapshot/cutover; phần quan trọng là có **quy tắc tổng thứ tự/phiên bản theo từng order** để late backfill không đảo ngược kết quả cuối.
+The fix belongs in pipeline design: combine snapshot + change stream with a verified watermark, apply events by version, re-check source records during reconciliation, and delete stale projection rows. You can backfill first and then replay all events from before the snapshot/cutover watermark; the critical piece is a **per-order total order/version rule** so late backfill never reverses the final outcome.
 
-### TTL và dữ liệu đã xóa
+### TTL and Deleted Data
 
-Nếu bảng cũ có TTL, sao chép giá trị sang bảng mới với TTL mới tính từ lúc backfill sẽ **kéo dài tuổi thọ dữ liệu** không chủ ý. Nếu bảng mới được phép có retention khác, điều này cần là quyết định nghiệp vụ được ghi rõ. Nếu phải giữ cùng hạn hết hiệu lực, cần lấy thông tin expiry/TTL còn lại theo cột và tính lại một cách nhất quán trong pipeline, tránh giả định một TTL chung cho tất cả cell.
+If the old table uses TTL, copying values to the new table with a fresh TTL starting at backfill time will **unintentionally extend data lifetime**. If the new table is allowed a different retention period, document that as an explicit business decision. If the original expiration must be preserved, inspect per-column remaining expiry/TTL and recompute it consistently in the pipeline, avoiding assuming one uniform TTL across all cells.
 
-`DELETE` và tombstone cũng quan trọng: nếu đơn bị xóa khỏi nguồn nhưng backfill dùng snapshot cũ, job có thể ghi lại một hàng đã hết hiệu lực. Quá trình catch-up phải bao gồm xóa và đối soát; chỉ đếm `INSERT` thành công không chứng minh bảng mới đúng.
+`DELETE` and tombstones matter too: if an order was deleted from the source while backfill reads an older snapshot, the job can re-insert an expired row. Catch-up must include deletes and reconciliation; counting successful `INSERT`s alone does not prove the new table is accurate.
 
-## 10. Đối soát dữ liệu: không chỉ so sánh `COUNT(*)`
+## 10. Data Reconciliation: Beyond Comparing `COUNT(*)`
 
-Một bảng truy cập mới có thể sai theo nhiều cách dù tổng số hàng giống nhau: đơn ở nhầm `month_bucket`, trạng thái stale, thiếu `total`, hàng bị lặp theo status khác hoặc ordering không như yêu cầu. `COUNT(*)` trên bảng lớn cũng có thể rất tốn chi phí và không phù hợp để chạy liên tục trên production.
+A new access table can be wrong in many ways even when total row counts match: orders in the wrong `month_bucket`, stale statuses, missing `total`, duplicate rows under different statuses, or incorrect ordering. Running `COUNT(*)` on large tables is also expensive and unsuitable for frequent production checks.
 
-Các phép đối soát nên thực hiện theo lô có giới hạn, trên những partition thuộc phạm vi kiểm soát:
+Run reconciliation in bounded batches over controlled partitions:
 
-| Phép kiểm tra | Điều cần phát hiện |
+| Check | What It Detects |
 | --- | --- |
-| So cặp `(tenant_id, order_id)` với nguồn thẩm quyền | Thiếu đơn hoặc thừa đơn trong projection. |
-| So `status`, `created_at`, `customer_id`, `total` | Giá trị cũ, dữ liệu mapping sai hoặc thiếu field. |
-| So bucket UTC sinh từ `created_at` | Đơn bị ghi nhầm tháng/múi giờ. |
-| Kiểm tra cùng đơn xuất hiện ở nhiều trạng thái | Hàng trạng thái cũ chưa được xóa. |
-| Kiểm tra delete/TTL/retention | Hàng đã xóa hoặc hết hạn còn xuất hiện. |
-| So kết quả trang đầu, thứ tự và paging | Query mới trả đúng subset/sort và không mất hàng ở ranh giới trang. |
+| Compare `(tenant_id, order_id)` pairs with authoritative source | Missing or extra orders in the projection. |
+| Compare `status`, `created_at`, `customer_id`, `total` | Stale values, mapping bugs, or missing fields. |
+| Verify UTC bucket derived from `created_at` | Orders placed into wrong month/time zone. |
+| Check whether the same order appears in multiple statuses | Unremoved row under the old status. |
+| Check deletes/TTL/retention | Deleted or expired rows still lingering. |
+| Compare first-page results, order, and paging | New query returns the expected subset/sort without boundary drops. |
 
-Ví dụ CQL kiểm chứng một partition cụ thể:
+Example CQL verifying one specific partition:
 
 ```sql
 SELECT order_id, created_at, customer_id, total
@@ -419,88 +419,92 @@ WHERE tenant_id = 2b06b38a-3d2c-4aad-93c2-95bd8bac960b
 LIMIT 50;
 ```
 
-Chạy so sánh với danh sách kỳ vọng lấy từ nguồn thẩm quyền theo **cùng phạm vi**, lưu số lỗi và phân loại lỗi. Với dữ liệu lớn, dùng lấy mẫu có chủ đích, reconciliation nền theo partition/bucket hoặc checksum trên snapshot được định nghĩa; không dùng một truy vấn tổng hợp tùy tiện làm bằng chứng duy nhất.
+Compare against the expected list derived from the authoritative source over **the same scope**, recording error counts and categories. For large datasets, use targeted sampling, background per-partition/bucket reconciliation, or checksums over defined snapshots; never rely on one ad-hoc aggregate query as sole proof.
 
-## 11. Shadow read và chuyển traffic từng bước
+## 11. Shadow Reads and Gradual Traffic Cutover
 
-Trước khi trả dữ liệu từ bảng mới cho tất cả người dùng, có thể thực hiện **shadow read**: đối với một phần request đọc hiện tại hoặc tập truy vấn quản trị đã biết, chạy câu truy vấn tương đương lên bảng mới nhưng vẫn trả kết quả từ đường hiện hữu/nguồn thẩm quyền. Sau đó so sánh kết quả và ghi metrics sai lệch.
+Before serving the new table to all users, run **shadow reads**: for a fraction of live requests or known admin queries, execute the equivalent query against the new table while still returning the response from the existing path/authoritative source. Compare results and record mismatch metrics.
 
-Lưu ý: truy vấn mới theo tenant+status không có đường tương đương rẻ trong bảng cũ. Để kiểm chứng shadow read, có thể dùng một tập đơn tham chiếu từ nguồn nghiệp vụ, truy vấn có kiểm soát, hoặc dữ liệu đối soát tiền xử lý; **đừng tạo một câu `ALLOW FILTERING` toàn cluster cho mỗi request** chỉ nhằm shadow compare.
+Note: the new tenant+status query has no cheap equivalent in the old table. To validate shadow reads, use a reference order set from the business source, controlled queries, or pre-computed reconciliation datasets; **never issue a cluster-wide `ALLOW FILTERING` query per request** just for shadow comparison.
 
-Một lộ trình cutover có feature flag:
+A feature-flagged cutover roadmap:
 
-1. Đọc từ bảng mới chỉ trong integration test, đo truy vấn theo khóa và paging.
-2. Bật shadow read hoặc nhóm canary nhỏ, chỉ cho những tenant/bucket đã được backfill và bắt kịp change stream.
-3. Chuyển một phần lưu lượng đọc thực sang bảng mới, theo dõi read errors, `p95/p99`, timeout, độ trễ đồng bộ và sai lệch dữ liệu.
-4. Tăng dần tỷ lệ và phạm vi tenant theo tiêu chí định lượng, có khả năng chuyển lại đường cũ.
-5. Chỉ gỡ cơ chế đọc cũ khi không còn use case phụ thuộc và rollback đã được giải quyết theo thời gian lưu trữ/khả năng tái tạo dữ liệu.
+1. Read from the new table only in integration tests, measuring key-based queries and paging.
+2. Enable shadow reads or a small canary cohort limited to tenants/buckets already backfilled and caught up with the change stream.
+3. Shift a small percentage of live read traffic to the new table, watching read errors, `p95/p99`, timeouts, sync lag, and data discrepancies.
+4. Ramp traffic percentage and tenant scope against quantitative gates, keeping rollback to the old path ready.
+5. Remove the old read mechanism only once no use cases depend on it and rollback needs are satisfied by retention/rebuild capabilities.
 
-**Feature flag chỉ thay đổi đường đọc**, không khôi phục dữ liệu tự động. Nếu projection bị sai, rollback sang đường cũ phải được bảo đảm rằng đường cũ vẫn được duy trì đầy đủ và còn đáp ứng yêu cầu sản phẩm. Với endpoint *mới hoàn toàn* không có đường truy vấn tương ứng ở bảng cũ, rollback thực tế có thể là **tắt endpoint mới**, trả lỗi có kiểm soát hoặc đưa dữ liệu sang cơ chế dự phòng được thiết kế trước.
+**A feature flag only switches the read path**, not data recovery. If the projection is corrupted, rolling back to the old path assumes the old path stayed fully maintained and still satisfies product needs. For a *brand-new* endpoint with no equivalent query on the old table, practical rollback may mean **disabling the new endpoint**, returning a controlled error, or routing to a pre-designed fallback.
 
-## 12. Hiệu năng và paging sau migration
+## 12. Performance and Paging After Migration
 
-Một bảng truy cập mới có thể cho phép truy vấn đúng khóa nhưng vẫn không đạt mục tiêu vận hành do một số partition quá rộng, hot tenant hoặc nhiều lần fetch trang. Các chỉ số cần quan sát trong và sau cutover:
+A new access table may allow valid key lookups yet miss operational targets if certain partitions grow too wide, hot tenants emerge, or requests fetch excessive pages. Track these metrics during and after cutover:
 
-| Nhóm | Metric và câu hỏi |
+| Group | Metrics and Questions |
 | --- | --- |
-| Độ trễ | `p50/p95/p99` theo operation, tenant cohort hoặc nhóm workload có cardinality thấp; request thành công/lỗi. |
-| Throughput | Lưu lượng đọc bảng cũ/mới và write amplification do nhiều projection. |
-| Consistency | Độ trễ áp dụng change event, backlog consumer, sự kiện thất bại và số sai lệch reconcile. |
-| Data shape | Kích thước partition theo bucket, hot partition, hàng và byte mỗi trang. |
-| Cluster | Per-node CPU, disk I/O, GC, compaction backlog, timeout và tombstone scan. |
-| Paging | Số page một yêu cầu tiêu thụ, thời gian trang đầu, thời gian load thêm, tính ổn định của cursor. |
+| Latency | `p50/p95/p99` by operation, tenant cohort, or low-cardinality workload group; success/error counts. |
+| Throughput | Read volume on old/new tables and write amplification across multiple projections. |
+| Consistency | Change-event application lag, consumer backlog, failed events, and reconciliation discrepancy counts. |
+| Data shape | Partition sizes per bucket, hot partitions, rows and bytes per page. |
+| Cluster | Per-node CPU, disk I/O, GC, compaction backlog, timeouts, and tombstone scans. |
+| Paging | Pages consumed per request, first-page latency, load-more latency, cursor stability. |
 
-Với bảng truy cập theo `(tenant_id, status, month_bucket)`, `SELECT ... LIMIT 50` cho một partition có thể nhanh, nhưng dashboard yêu cầu **tất cả tháng trong năm** sẽ phải duyệt nhiều partition. Nếu cần sort toàn cục giữa các tháng, ứng dụng phải merge các luồng kết quả có ràng buộc; cursor phải lưu ngữ cảnh đủ để tiếp tục. Không dùng `COUNT(*)` trên partition lớn hoặc offset giả lập bằng cách đọc và bỏ qua hàng làm thiết kế phân trang mặc định.
+With an access table keyed by `(tenant_id, status, month_bucket)`, `SELECT ... LIMIT 50` on one partition is fast, whereas a dashboard asking for **every month of the year** must query multiple partitions. If global cross-month sorting is needed, the application must merge bounded streams and store enough cursor context to resume. Never use `COUNT(*)` on large partitions or simulate offsets by reading and discarding rows as a default pagination design.
 
-Với dữ liệu được cập nhật liên tục, phân trang không tự động tạo snapshot bất biến giữa các request. Một hàng đổi `status` khi đang phân trang có thể biến mất khỏi bucket đang xem hoặc xuất hiện ở bucket khác. Hãy công bố rõ ngữ nghĩa UI (gần thời gian thực, eventual, snapshot tại mốc cố định nếu có hạ tầng hỗ trợ) và kiểm thử các chuyển động dữ liệu giữa các trang.
+With continuously updated data, pagination does not automatically provide an immutable snapshot across requests. A row changing `status` mid-pagination may vanish from the current bucket or appear in another. Clearly state UI semantics (near real-time, eventual, or fixed-watermark snapshot if infrastructure supports it) and test row movement across page boundaries.
 
-## 13. Thử nghiệm migration và rollback
+## 13. Testing Migration and Rollback
 
-Unit test chỉ mock repository không thể xác nhận primary key, clustering order, behavior của TTL hay tính đúng của CQL. Nên có integration test trên Cassandra thật (ví dụ Testcontainers với phiên bản phù hợp), tách bài thử chức năng khỏi benchmark nhiều node.
+Unit tests that only mock repositories cannot verify primary keys, clustering order, TTL behavior, or CQL correctness. Write integration tests against real Cassandra (e.g., Testcontainers with a matching version), separating functional tests from multi-node benchmarks.
 
-| Bài thử | Kết quả cần xác minh |
+| Test | Verification Target |
 | --- | --- |
-| DDL tạo bảng mới | Schema đúng partition/clustering key và tên cột; `IF NOT EXISTS` không che schema sai. |
-| Tạo đơn | Nguồn và projection xuất hiện đúng theo khóa và bucket UTC. |
-| Chuyển `CREATED → PAID` | Hàng `CREATED` bị xóa, hàng `PAID` xuất hiện sau khi pipeline bắt kịp. |
-| Event lặp / đảo thứ tự | Projection cuối không quay về trạng thái cũ. |
-| Consumer tạm dừng rồi phục hồi | Backlog được replay, không mất thay đổi. |
-| Backfill chạy lại | Không tạo bản sao không mong muốn hoặc làm sống lại stale status. |
-| Xóa và TTL | Projection không giữ dữ liệu đã hết hạn ngoài chính sách. |
-| Paging | Trang đầu, trang kế tiếp, ranh giới bucket và khóa có cùng timestamp xử lý đúng. |
-| Canary/rollback | Feature flag đổi đường đọc an toàn; nguồn cũ vẫn đúng trong thời gian cần thiết. |
+| DDL creating new table | Schema matches partition/clustering keys and column names; `IF NOT EXISTS` does not mask wrong schemas. |
+| Order creation | Source and projection appear under correct keys and UTC bucket. |
+| `CREATED -> PAID` transition | `CREATED` row is deleted; `PAID` row appears after pipeline catches up. |
+| Duplicate / out-of-order events | Final projection does not revert to stale state. |
+| Consumer pause and recovery | Backlog replays cleanly without losing changes. |
+| Backfill re-run | Produces no unwanted duplicates and does not resurrect stale status. |
+| Deletes and TTL | Projection does not retain expired data beyond policy. |
+| Paging | First page, next page, bucket boundaries, and ties in timestamp behave properly. |
+| Canary/rollback | Feature flag switches read paths cleanly; old source remains accurate while needed. |
 
-Trong test sự cố, hãy cố ý gây lỗi **giữa lúc ghi nguồn và ghi projection**, hoặc để event handler nhận lại cùng event sau timeout. Đây là những trường hợp chỉ kiểm thử đường thành công sẽ bỏ qua. Nếu dùng nhiều node/consistency level, phải kiểm tra trên cluster tương ứng; một container Cassandra không mô phỏng được toàn bộ hành vi phân tán và failure mode production.
+In fault-injection tests, deliberately inject failures **between writing the source and writing the projection**, or re-deliver the same event after a timeout. Happy-path-only tests miss these cases. If using multi-node topologies/consistency levels, test on an appropriate cluster; a single Cassandra container cannot simulate every distributed behavior or production failure mode.
 
-## 14. Những lỗi thường gặp
+### Checking Consistency Conditions
 
-| Lỗi | Hậu quả | Cách xử lý |
+If your environment runs RF=3 in a single datacenter, `LOCAL_QUORUM` reads and writes can help improve visibility of recently acknowledged writes. Even so, **there is no cross-table transaction** just because both operations use quorum. You must verify business-level synchronization, replayability, idempotency, and timestamp/concurrency rules.
+
+## 14. Common Mistakes
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo method repository `findByStatus(...)` trên bảng cũ rồi hy vọng Cassandra tự tìm | Thiếu partition key, lỗi CQL hoặc full scan tốn kém | Thiết kế bảng mới theo access pattern, kiểm tra CQL thật. |
-| Dùng `ALLOW FILTERING` cho endpoint chính | Tail latency khó dự đoán, tải cluster cao | Chọn đúng partition key hoặc phương án indexing đã được đánh giá. |
-| Tạo bảng rồi lập tức chuyển đọc | Bảng mới thiếu toàn bộ lịch sử | Capture writes, backfill, reconcile, shadow read trước. |
-| Backfill xong nhưng quên event phát sinh trong lúc backfill | Mất cập nhật xảy ra trong cửa sổ migration | Snapshot/watermark + replay change stream. |
-| Chỉ `INSERT` hàng theo status mới | Một order có thể xuất hiện ở nhiều status | Xóa hàng theo status cũ bằng đầy đủ primary key, đối soát stale rows. |
-| Dùng timestamp nhận event làm business version | Event cũ đến muộn ghi đè state mới | Áp dụng thứ tự/version đáng tin cậy theo order. |
-| Dùng batch giữa nhiều bảng như transaction ACID | Reader thấy dữ liệu không đồng bộ, không có rollback như mong đợi | Thiết kế pipeline eventual, retry và reconciliation. |
-| Backfill với TTL mới mặc định | Kéo dài thời gian lưu của dữ liệu đã gần hết hạn | Xác định retention và chuyển TTL/expiry theo chính sách. |
-| Partition bucket quá lớn hoặc hot | Một nhóm replica bị quá tải | Đo phân bố và chia bucket/shard phù hợp. |
-| Dùng paging state của partition này cho partition khác | Kết quả không hợp lệ hoặc thiếu/lặp hàng | Gắn paging state với câu query và tham số; thiết kế cursor đa bucket. |
-| Xóa bảng cũ ngay sau chuyển đọc | Không thể rollback, hỏng use case khác | Duy trì đến khi hoàn tất thời gian giám sát và xác nhận không còn phụ thuộc. |
+| Adding `findByStatus(...)` on the old table expecting Cassandra to find rows | Missing partition key, CQL errors, or expensive full scans | Design a new access-pattern table; inspect actual CQL. |
+| Using `ALLOW FILTERING` for primary endpoints | Unpredictable tail latency, high cluster load | Choose the right partition key or an evaluated indexing approach. |
+| Creating the table and switching reads immediately | New table lacks all historical data | Capture writes, backfill, reconcile, and shadow read first. |
+| Completing backfill while forgetting events emitted during backfill | Lost updates during the migration window | Snapshot/watermark + change stream replay. |
+| Only `INSERT`ing the row under the new status | One order appears under multiple statuses | Delete the old-status row by full primary key; reconcile stale rows. |
+| Using event receipt timestamp as business version | Late old event overwrites newer state | Enforce reliable per-order ordering/versioning. |
+| Using cross-table batches like ACID transactions | Readers observe out-of-sync tables without relational rollback | Design eventual pipelines, retries, and reconciliation. |
+| Backfilling with a fresh default TTL | Extends lifetime of nearly expired records | Define retention and migrate TTL/expiry per policy. |
+| Overly large or hot bucket partitions | Replica group becomes overloaded | Measure distribution and tune buckets/sharding. |
+| Reusing one partition's paging state on another partition | Invalid results or missing/duplicate rows | Scope paging state to the exact query and parameters; build multi-bucket cursors. |
+| Dropping old table right after cutover | Cannot roll back; breaks other use cases | Retain until monitoring completes and zero dependencies remain. |
 
-## 15. Checklist thiết kế và triển khai
+## 15. Design and Deployment Checklist
 
-- [ ] Mô tả truy vấn mới: `WHERE`, sort, paging, lượng dữ liệu, mức tải, độ mới của dữ liệu và consistency.
-- [ ] Kiểm tra rõ vì sao partition/clustering key của bảng cũ không đáp ứng; không dùng `ALLOW FILTERING` làm mặc định.
-- [ ] Thiết kế bảng mới với partition key đủ chọn lọc, bucket/shard phù hợp và các cột thực sự cần để hiển thị.
-- [ ] Tạo schema bằng migration có kiểm soát; xác minh metadata/schema agreement và quyền runtime trước khi deploy code.
-- [ ] Ánh xạ entity/repository/CassandraTemplate hoặc `CqlSession` đúng bảng/khóa mới; test CQL thực tế, không chỉ tên method.
-- [ ] Có nguồn thẩm quyền và pipeline thay đổi **replayable**; dự phòng lỗi giữa ghi nguồn và cập nhật projection.
-- [ ] Có logic đổi khóa khi status/bucket thay đổi, xử lý event lặp/đảo thứ tự và điều kiện idempotence.
-- [ ] Backfill có checkpoint, rate limit, watermark/catch-up, xử lý xóa và chính sách TTL rõ ràng.
-- [ ] Có đối soát theo khóa và trạng thái, không chỉ nhìn `COUNT(*)` hoặc số hàng job ghi thành công.
-- [ ] Có shadow read/canary/feature flag, ngưỡng chuyển pha và kế hoạch rollback đúng khả năng của đường đọc cũ.
-- [ ] Quan sát `p95/p99`, timeout, lag cập nhật, partition hot/size, write amplification và compaction khi tăng traffic.
-- [ ] Chỉ loại bỏ code/bảng cũ sau khi hoàn tất giám sát và xác nhận không còn phụ thuộc.
+- [ ] Documented the new query: `WHERE`, sort order, paging, data volume, load, freshness, and consistency.
+- [ ] Verified why the old table's partition/clustering keys cannot serve it; avoided defaulting to `ALLOW FILTERING`.
+- [ ] Designed the new table with a selective partition key, appropriate buckets/shards, and only necessary display columns.
+- [ ] Created schema via controlled migrations; verified metadata/schema agreement and runtime permissions before code deployment.
+- [ ] Mapped entity/repository/`CassandraTemplate` or `CqlSession` accurately to the new table/keys; tested real CQL, not just method names.
+- [ ] Established an authoritative source and a **replayable** change pipeline; handled failures between source write and projection update.
+- [ ] Implemented key-relocation logic for status/bucket changes, duplicate/out-of-order event handling, and idempotency guards.
+- [ ] Built backfill with checkpoints, rate limits, watermark/catch-up, delete handling, and clear TTL policy.
+- [ ] Implemented key- and state-level reconciliation rather than checking only `COUNT(*)` or job write counts.
+- [ ] Configured shadow reads/canary/feature flags, phase gates, and a rollback plan matching old-path capabilities.
+- [ ] Monitored `p95/p99`, timeouts, sync lag, hot/large partitions, write amplification, and compaction during traffic ramp.
+- [ ] Scheduled old code/table removal only after monitoring completes and zero dependencies remain.
 
-**Ghi nhớ:** trong Cassandra, **thay đổi mẫu truy vấn thường là thay đổi mô hình lưu trữ theo đường truy cập mới**. Tạo bảng mới chỉ là bước đầu; chất lượng migration phụ thuộc vào **đồng bộ cập nhật trong thời gian chuyển tiếp, backfill có thể chạy lại, xử lý xóa/TTL, đối soát và chuyển đọc theo từng giai đoạn**. Khi thiết kế cùng lúc schema, nghiệp vụ và vận hành, Spring Data Cassandra có thể mở rộng nhu cầu truy vấn mà vẫn kiểm soát tính đúng và hiệu năng của hệ thống phân tán.
+**Key takeaway:** In Cassandra, **changing a query pattern usually means changing the storage model for the new access path**. Creating the new table is only the first step; migration quality depends on **syncing live updates during transition, re-runnable backfills, delete/TTL handling, reconciliation, and phased read cutover**. When schema, business logic, and operations are designed together, Spring Data Cassandra can scale to new query needs while preserving correctness and performance in a distributed system.

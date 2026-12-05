@@ -1,18 +1,18 @@
-# Phạm vi tùy chỉnh ConfigDataLocationResolver và ConfigDataLoader
+# Scope of Customizing ConfigDataLocationResolver and ConfigDataLoader
 
-Spring Boot Config Data cho phép ứng dụng nạp cấu hình từ nhiều nguồn thông qua thuộc tính `spring.config.import`. Ngoài các location có sẵn như file, classpath, config tree hoặc Spring Cloud Config Server, một thư viện có thể bổ sung scheme riêng bằng hai SPI `ConfigDataLocationResolver` và `ConfigDataLoader`.
+Spring Boot Config Data allows an application to load configuration from multiple sources through the `spring.config.import` property. Beyond built-in locations such as files, classpath, config trees, or Spring Cloud Config Server, a library can add its own custom scheme using two SPIs: `ConfigDataLocationResolver` and `ConfigDataLoader`.
 
-Hai SPI có trách nhiệm khác nhau. Resolver nhận diện và phân tích chuỗi location, sau đó chuyển nó thành một hoặc nhiều resource có cấu trúc. Loader đọc từng resource, lấy dữ liệu từ nguồn tương ứng và trả về các `PropertySource` để Spring đưa vào Environment. Ranh giới này giúp mở rộng Config Data mà không phải tự viết lại toàn bộ quy trình khởi động Spring Boot.
+The two SPIs have distinct responsibilities. The resolver recognizes and parses a location string, then converts it into one or more structured resources. The loader reads each resource, fetches data from the corresponding source, and returns `PropertySource` entries for Spring to add to the Environment. This boundary makes it possible to extend Config Data without rewriting Spring Boot's entire startup pipeline.
 
-Trong hệ thống Spring Cloud Configuration, cơ chế này hữu ích khi một ứng dụng cần nạp thêm dữ liệu từ một nguồn riêng, chẳng hạn file được mount, dịch vụ cấu hình nội bộ hoặc kho dữ liệu chuyên biệt. Cần xác định rõ phạm vi: Config Data resolver/loader chạy trong từng ứng dụng client; nếu mục tiêu là cung cấp cấu hình tập trung cho nhiều ứng dụng qua một endpoint thống nhất, phần mở rộng phía Config Server có thể phù hợp hơn.
+In a Spring Cloud Configuration system, this mechanism is useful when an application needs to load additional data from a proprietary source, such as mounted files, an internal configuration service, or a specialized data store. Be clear about the scope: Config Data resolvers/loaders execute inside each client application; if the goal is serving centralized configuration to many applications through a unified endpoint, a Config Server-side extension may be a better fit.
 
-## 1. Config Data SPI nằm ở giai đoạn nào?
+## 1. At What Stage Does the Config Data SPI Run?
 
-Spring Boot xử lý Config Data rất sớm trong quá trình khởi động, trước khi ApplicationContext thông thường được tạo đầy đủ. Khi đọc `spring.config.import`, framework phân tích location, tìm resolver phù hợp, tạo resource và gọi loader để lấy PropertySource.
+Spring Boot processes Config Data very early in startup, before the regular `ApplicationContext` is fully constructed. While reading `spring.config.import`, the framework parses locations, finds matching resolvers, creates resources, and calls loaders to obtain PropertySources.
 
 ~~~mermaid
 flowchart TD
-    A[SpringApplication startup] --> B[Đọc spring.config.import]
+    A[SpringApplication startup] --> B[Read spring.config.import]
     B --> C[ConfigDataLocationResolver]
     C --> D[ConfigDataResource]
     D --> E[ConfigDataLoader]
@@ -22,43 +22,43 @@ flowchart TD
     H --> I[ConfigurationProperties / beans]
 ~~~
 
-Resolver và loader tham gia vào bootstrap Config Data, vì vậy chúng không hoạt động như một service bean thông thường. Không nên dựa vào `@Autowired`, `@Value`, repository bean hoặc một `@Configuration` class của application context để thực hiện việc nạp dữ liệu. Các giá trị cần thiết để xác định nguồn phải được lấy từ location, từ bootstrap context phù hợp hoặc từ môi trường runtime có sẵn ở giai đoạn này.
+Resolvers and loaders participate in Config Data bootstrap, so they do not behave like regular service beans. Do not rely on `@Autowired`, `@Value`, repository beans, or an application context `@Configuration` class to perform data loading. Values needed to locate the source must come from the location string, an appropriate bootstrap context, or the runtime environment available at this stage.
 
-## 2. Phân chia trách nhiệm giữa Resolver và Loader
+## 2. Separation of Responsibilities Between Resolver and Loader
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| `ConfigDataLocationResolver` | Nhận diện scheme, phân tích location, xác định resource cần đọc | Nhận `acme:/etc/orders/orders.properties` |
-| `ConfigDataResource` | Mô tả resource bất biến và trạng thái optional | Giữ đường dẫn file, URI hoặc định danh nguồn |
-| `ConfigDataLoader` | Đọc resource, phân tích dữ liệu và tạo PropertySource | Đọc file properties hoặc gọi API cấu hình |
-| `ConfigData` | Đóng gói các PropertySource loader đã tạo | Trả danh sách property source cho Spring |
+| `ConfigDataLocationResolver` | Recognizes scheme, parses location, determines resources to read | Receives `acme:/etc/orders/orders.properties` |
+| `ConfigDataResource` | Describes an immutable resource and its optional status | Holds file path, URI, or source identifier |
+| `ConfigDataLoader` | Reads the resource, parses data, and builds PropertySources | Reads properties files or calls a config API |
+| `ConfigData` | Wraps the PropertySources created by the loader | Returns the property source list to Spring |
 
-Một resolver tốt chỉ làm nhiệm vụ định tuyến và mô tả resource. Nó không nên tải nội dung lớn hoặc tự xây dựng toàn bộ Environment. Loader mới là nơi thực hiện I/O và chuyển dữ liệu thành PropertySource.
+A well-designed resolver handles only routing and describing resources. It should not load large contents or assemble the entire Environment itself. The loader is where I/O and conversion into PropertySources happen.
 
-Cách tách này có một lợi ích thực tế: cú pháp location có thể giữ ổn định trong khi cách đọc nguồn thay đổi. Ví dụ `acme:` ban đầu đọc file được mount, sau đó loader có thể được thay bằng adapter gọi dịch vụ nội bộ mà client vẫn dùng một cú pháp import nhất quán.
+This separation brings a practical advantage: location syntax can stay stable while how the source is read evolves. For example, `acme:` may initially read mounted files, and later the loader can be swapped for an adapter calling an internal service while clients keep using the same consistent import syntax.
 
-## 3. Khi nào nên mở rộng Config Data?
+## 3. When Should You Extend Config Data?
 
-Một scheme riêng có thể phù hợp khi:
+A custom scheme may be suitable when:
 
-- Ứng dụng cần đọc một định dạng hoặc nguồn cấu hình mà Config Data hiện có chưa hỗ trợ.
-- Nhiều ứng dụng dùng chung một thư viện client để đọc một hệ thống cấu hình nội bộ.
-- Cần chuyển một location ngắn thành nhiều resource, ví dụ file chung và file theo profile.
-- Cần kiểm soát cách parse, validate và đưa dữ liệu vào Spring Environment.
-- Nguồn cấu hình có thể được truy cập an toàn trong giai đoạn bootstrap.
+- The application needs to read a configuration format or source not supported by built-in Config Data.
+- Multiple applications share a client library to read from an internal configuration system.
+- One concise location needs to expand into multiple resources, such as a shared file and profile-specific files.
+- You need control over how data is parsed, validated, and inserted into the Spring Environment.
+- The configuration source can be safely accessed during bootstrap.
 
-Nên cân nhắc cách tích hợp khác khi:
+Consider a different integration approach when:
 
-- Cần quản lý tập trung application/profile/label, phân quyền theo service, audit và rollout cấu hình cho nhiều client: Spring Cloud Config Server có sẵn mô hình server/client và có thể mở rộng backend.
-- Nguồn là Vault và nhu cầu chủ yếu là secret lifecycle, lease hoặc dynamic credentials: ưu tiên integration Spring Cloud Vault phù hợp.
-- Nguồn là file hoặc config tree thông thường: dùng location có sẵn của Spring Boot thay vì tạo scheme mới.
-- Cần thay đổi cấu hình động sau startup: phải thiết kế cơ chế cập nhật Environment/bean riêng; Config Data SPI tự nó không phải cơ chế watch và refresh runtime.
+- You need centralized application/profile/label management, per-service authorization, auditing, and configuration rollouts across many clients: Spring Cloud Config Server provides a server/client model with extensible backends.
+- The source is Vault and primary needs are secret lifecycle, leases, or dynamic credentials: prefer an appropriate Spring Cloud Vault integration.
+- The source is a standard file or config tree: use Spring Boot's built-in locations instead of inventing a new scheme.
+- Dynamic configuration updates after startup are required: you must design a dedicated Environment/bean update mechanism; the Config Data SPI by itself is not a runtime watch-and-refresh mechanism.
 
-Một extension chỉ nên sở hữu phần việc mà nó có thể thực hiện và kiểm thử rõ ràng. Không biến resolver thành một Config Server thứ hai với authentication, cache, versioning và event distribution tự phát nếu những năng lực đó đã thuộc hệ thống cấu hình trung tâm.
+An extension should own only what it can execute and test cleanly. Do not turn a resolver into a second Config Server with ad-hoc authentication, caching, versioning, and event distribution if those capabilities already belong to the central configuration system.
 
-## 4. Cú pháp location và tiền tố riêng
+## 4. Location Syntax and Custom Prefixes
 
-Ví dụ một thư viện hỗ trợ scheme `acme:`:
+Example of a library supporting the `acme:` scheme:
 
 ~~~yaml
 spring:
@@ -66,9 +66,9 @@ spring:
     import: "acme:/etc/orders/orders.properties"
 ~~~
 
-Resolver nhận location và kiểm tra tiền tố. Nếu location thuộc scheme của mình, resolver lấy phần còn lại để tạo resource. Các resolver khác không nên nhận nhầm location này.
+The resolver receives the location and checks the prefix. If the location matches its scheme, the resolver extracts the remainder to construct resources. Other resolvers should not mistakenly claim this location.
 
-Có thể cho phép optional import:
+Optional imports can be allowed:
 
 ~~~yaml
 spring:
@@ -76,24 +76,24 @@ spring:
     import: "optional:acme:/etc/orders/extra.properties"
 ~~~
 
-Tiền tố `optional:` do Config Data xử lý. Resolver cần giữ trạng thái optional trong resource để loader biết cách xử lý khi resource không tồn tại. Không nên tự xóa hoặc tự diễn giải optional theo một cú pháp riêng.
+The `optional:` prefix is handled by Config Data. The resolver must preserve the optional flag in the resource so the loader knows how to behave when the resource does not exist. Do not strip or reinterpret `optional` using custom syntax.
 
-Nên định nghĩa cú pháp rõ ràng:
+Define clear syntax:
 
-| Phần location | Ý nghĩa ví dụ |
+| Location Part | Example Meaning |
 | --- | --- |
-| `acme:` | Scheme do thư viện đăng ký |
-| `/etc/orders/orders.properties` | Định danh resource |
-| `optional:` | Cho phép bỏ qua resource không tồn tại theo quy tắc Config Data |
-| profile suffix | Resource riêng cho profile nếu backend hỗ trợ |
+| `acme:` | Scheme registered by the library |
+| `/etc/orders/orders.properties` | Resource identifier |
+| `optional:` | Permits skipping a non-existent resource per Config Data rules |
+| profile suffix | Profile-specific resource if supported by the backend |
 
-Tránh đặt password, access token hoặc secret trực tiếp trong location. Chuỗi location có thể xuất hiện trong log khởi động, exception, diagnostics hoặc metadata. Location nên chứa định danh nguồn; credential phải được cấp qua cơ chế secret phù hợp.
+Avoid embedding passwords, access tokens, or secrets directly in the location. Location strings can appear in startup logs, exceptions, diagnostics, or metadata. Locations should hold source identifiers; credentials must be supplied via an appropriate secret mechanism.
 
-## 5. Tạo ConfigDataResource bất biến
+## 5. Creating an Immutable ConfigDataResource
 
-Resource là đối tượng trung gian giữa resolver và loader. Nó nên chứa đủ thông tin để loader biết cần đọc gì, đồng thời giữ trạng thái optional.
+The resource is the intermediary object between resolver and loader. It should contain enough information for the loader to know what to read, while preserving the optional flag.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.configdata;
@@ -120,19 +120,19 @@ public final class AcmeConfigDataResource extends ConfigDataResource {
 }
 ~~~
 
-Trong ứng dụng thực tế, resource nên được thiết kế như value object:
+In real applications, the resource should be designed as a value object:
 
-- Các field là `final`, không thay đổi sau khi tạo.
-- Constructor validate định dạng path/URI.
-- `equals` và `hashCode` phản ánh định danh resource nếu framework hoặc extension cần nhận diện resource trùng.
-- `toString` không chứa credential, token hoặc dữ liệu cấu hình.
-- Optional được truyền từ `ConfigDataLocation` sang resource.
+- Fields are `final`, immutable after construction.
+- The constructor validates path/URI format.
+- `equals` and `hashCode` reflect the resource identifier if the framework or extension needs to detect duplicate resources.
+- `toString` does not expose credentials, tokens, or configuration data.
+- Optional status is propagated from `ConfigDataLocation` to the resource.
 
-Không đặt nội dung secret vào resource. Resource có thể được giữ trong log hoặc exception; nó chỉ nên mô tả vị trí hay định danh nguồn.
+Do not store secret contents inside the resource. Resources can be retained in logs or exceptions; they should only describe the source location or identifier.
 
-## 6. Viết ConfigDataLocationResolver
+## 6. Writing a ConfigDataLocationResolver
 
-Resolver nhận diện scheme và chuyển location thành resource. Ví dụ dưới đây hỗ trợ file properties với prefix `acme:`:
+The resolver recognizes the scheme and converts locations into resources. The example below supports properties files with the `acme:` prefix:
 
 ~~~java
 package com.example.configdata;
@@ -163,7 +163,7 @@ public final class AcmeConfigDataLocationResolver
         String path = location.getNonPrefixedValue(PREFIX);
         if (path.isBlank()) {
             throw new IllegalArgumentException(
-                    "acme: location phải có đường dẫn resource");
+                    "acme: location must specify a resource path");
         }
 
         return List.of(
@@ -201,38 +201,38 @@ public final class AcmeConfigDataLocationResolver
 }
 ~~~
 
-Các đoạn mã trên minh họa API Config Data theo Spring Boot 3.x và Java 17 trở lên. Nếu thư viện còn hỗ trợ Spring Boot 2.4/Java cũ hơn, cần điều chỉnh các API Java như `List.of()` và `Stream.toList()` sang cách tương thích, đồng thời biên dịch kiểm tra với đúng phiên bản Boot mục tiêu.
+The snippets above illustrate the Config Data API as of Spring Boot 3.x and Java 17+. If your library still targets Spring Boot 2.4/older Java, adapt Java APIs such as `List.of()` and `Stream.toList()` accordingly and compile-check against the exact target Boot version.
 
-Các điểm quan trọng:
+Key points:
 
-- `isResolvable` phải chỉ nhận scheme mà extension sở hữu.
-- `resolve` phân tích location và tạo resource nền.
-- `resolveProfileSpecific` tạo resource theo profile khi nguồn có quy ước profile-specific.
-- `location.isOptional()` được chuyển sang resource.
-- `getOrder()` xác định thứ tự resolver khi có nhiều implementation cùng được đăng ký.
+- `isResolvable` must match only the scheme owned by the extension.
+- `resolve` parses the location and creates baseline resources.
+- `resolveProfileSpecific` creates per-profile resources when the source has profile-specific conventions.
+- `location.isOptional()` is propagated to the resource.
+- `getOrder()` determines resolver ordering when multiple implementations are registered.
 
-Đoạn profile suffix ở trên giả định file có tên như `orders.properties`, `orders-prod.properties`. Nếu backend dùng URL, path hierarchy hoặc profile separator khác, hãy định nghĩa quy ước tương ứng. Không ghép profile tùy tiện vào URI đã mã hóa hoặc vào path có query string.
+The profile suffix snippet above assumes filenames like `orders.properties` and `orders-prod.properties`. If the backend uses URLs, path hierarchies, or a different profile separator, define the corresponding convention. Do not blindly append profile suffixes to encoded URIs or paths containing query strings.
 
-Nếu nguồn không có dữ liệu riêng theo profile, resolver có thể không tạo thêm resource profile-specific. Nếu có, phải xác định rõ thứ tự các profile và precedence giữa file chung với file theo profile; kiểm thử với nhiều profile đang hoạt động.
+If the source has no per-profile data, the resolver can omit creating profile-specific resources. If it does, explicitly define profile ordering and precedence between shared files and per-profile files; test with multiple active profiles.
 
-## 7. Resolver order và tránh nhận nhầm location
+## 7. Resolver Order and Avoiding Misclaimed Locations
 
-Một ứng dụng có thể cài nhiều thư viện Config Data. Framework cần chọn resolver phù hợp cho từng location. Nếu resolver quá rộng, chẳng hạn nhận mọi chuỗi không phải URL chuẩn, nó có thể xung đột với resolver của thư viện khác.
+An application may include multiple Config Data libraries. The framework needs to pick the right resolver for each location. If a resolver is too broad—for instance, accepting every string that is not a standard URL—it can conflict with another library's resolver.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng scheme riêng, ngắn và có namespace rõ.
-- `isResolvable` kiểm tra chính xác prefix.
-- Chỉ dùng `Ordered` hoặc `@Order` khi có lý do về thứ tự xử lý.
-- Không dùng thứ tự để chiếm location của resolver khác.
-- Nếu nhiều resolver có thể nhận một location, thiết kế prefix để chỉ một resolver nhận.
-- Test khi extension được dùng cùng các import location mặc định và extension khác.
+- Use a dedicated, short, cleanly namespaced scheme.
+- `isResolvable` checks the prefix precisely.
+- Use `Ordered` or `@Order` only when there is a processing-order reason.
+- Do not use ordering to hijack locations belonging to another resolver.
+- If multiple resolvers might match a location, design prefixes so only one resolver accepts it.
+- Test when the extension is used alongside default import locations and other extensions.
 
-Order của resolver quyết định cách framework tìm implementation xử lý location. Nó không phải thứ tự ưu tiên của các giá trị property trong Environment. Hai khái niệm này không được dùng thay thế cho nhau.
+Resolver order governs how the framework finds the implementation to handle a location. It is not the precedence order of property values in the Environment. These two concepts must never be used interchangeably.
 
-## 8. Viết ConfigDataLoader
+## 8. Writing a ConfigDataLoader
 
-Loader nhận resource, đọc nội dung và tạo PropertySource. Ví dụ dưới đây đọc file Java properties:
+The loader receives a resource, reads its content, and produces PropertySources. The example below reads Java properties files:
 
 ~~~java
 package com.example.configdata;
@@ -287,15 +287,15 @@ public final class AcmeConfigDataLoader
 }
 ~~~
 
-Ví dụ này minh họa loader cho file local. Trong môi trường production, phải kiểm soát thư mục được phép đọc, symlink, file permission và quyền của user chạy ứng dụng. Không cho phép một location tùy ý đọc mọi file trên máy chủ.
+This example illustrates a loader for local files. In production, you must control allowed directories, symlinks, file permissions, and OS permissions of the user running the application. Do not allow an arbitrary location to read any file on the host.
 
-Loader có thể dùng `ConfigDataLoaderContext` để truy cập bootstrap context hoặc resource loader phù hợp. Không lấy dependency từ ApplicationContext thông thường vì context đó chưa được khởi tạo ở giai đoạn Config Data.
+The loader can use `ConfigDataLoaderContext` to access the bootstrap context or an appropriate resource loader. Do not pull dependencies from the regular `ApplicationContext`, because that context has not been initialized yet during the Config Data stage.
 
-Nếu loader đọc HTTP API hoặc kho cấu hình từ xa, cần bổ sung timeout, TLS verification, authentication, retry có giới hạn và xử lý response code. Không retry vô hạn trong startup; điều đó có thể khiến ứng dụng treo lâu và che khuất lỗi cấu hình.
+If the loader reads an HTTP API or remote configuration store, add timeouts, TLS verification, authentication, bounded retries, and response code handling. Never retry indefinitely during startup; doing so can hang the application and obscure configuration errors.
 
-## 9. Optional và xử lý resource không tồn tại
+## 9. Optional Resources and Handling Missing Resources
 
-Optional import hữu ích khi resource chỉ bổ sung cấu hình và ứng dụng có fallback an toàn. Ví dụ:
+Optional imports are useful when a resource only supplements configuration and the application has safe fallbacks. Example:
 
 ~~~yaml
 spring:
@@ -303,22 +303,22 @@ spring:
     import: "optional:acme:/etc/orders/extra.properties"
 ~~~
 
-Loader phải phân biệt resource không tồn tại với lỗi nội dung hoặc lỗi bảo mật:
+The loader must distinguish missing resources from content errors or security failures:
 
-| Tình huống | Xử lý phù hợp |
+| Scenario | Appropriate Handling |
 | --- | --- |
-| File optional không tồn tại | Trả về không có PropertySource hoặc dùng cơ chế not-found phù hợp của Config Data |
-| File bắt buộc không tồn tại | Làm startup thất bại với thông báo resource rõ ràng |
-| File tồn tại nhưng sai định dạng | Báo lỗi parse; không âm thầm bỏ qua |
-| Không đủ quyền đọc | Báo lỗi permission; không giả vờ resource không tồn tại |
-| Server trả 401/403 | Báo lỗi xác thực/phân quyền; không coi là optional missing |
-| Timeout hoặc lỗi mạng | Áp dụng retry giới hạn và fail theo chính sách |
+| Optional file does not exist | Return no PropertySources or use Config Data's appropriate not-found mechanism |
+| Required file does not exist | Fail startup with a clear resource error message |
+| File exists but has invalid format | Report a parse error; do not silently ignore |
+| Insufficient read permissions | Report a permission error; do not pretend the resource does not exist |
+| Server returns 401/403 | Report an authentication/authorization error; do not treat as optional missing |
+| Timeout or network failure | Apply bounded retries and fail per policy |
 
-Ví dụ loader ở trên trả ConfigData rỗng khi resource optional không tồn tại và để `NoSuchFileException` thoát ra nếu resource bắt buộc không tồn tại. Với backend phức tạp hơn, có thể dùng exception not-found chuyên biệt của Config Data để giữ ngữ nghĩa optional thống nhất. Không bắt mọi exception rồi trả danh sách rỗng; cách đó biến lỗi bảo mật, parse hoặc network thành cấu hình mặc định khó phát hiện.
+The loader example above returns an empty `ConfigData` when an optional resource does not exist and lets `NoSuchFileException` propagate if a required resource is missing. For more complex backends, you can use Config Data's dedicated not-found exception to preserve consistent optional semantics. Never catch all exceptions and return an empty list; that turns security, parse, or network failures into silent default configurations.
 
-## 10. Đăng ký Resolver và Loader
+## 10. Registering Resolver and Loader
 
-Resolver và loader phải được đăng ký để Spring Boot tìm thấy. Với Config Data SPI, dùng file `META-INF/spring.factories` trong JAR chứa extension:
+Resolvers and loaders must be registered so Spring Boot discovers them. For the Config Data SPI, use `META-INF/spring.factories` inside the extension JAR:
 
 ~~~properties
 org.springframework.boot.context.config.ConfigDataLocationResolver=\
@@ -328,19 +328,19 @@ org.springframework.boot.context.config.ConfigDataLoader=\
 com.example.configdata.AcmeConfigDataLoader
 ~~~
 
-Đảm bảo file nằm đúng đường dẫn:
+Ensure the file is at the exact path:
 
 ~~~text
 src/main/resources/META-INF/spring.factories
 ~~~
 
-Giá trị bên phải là tên đầy đủ của class implementation. Nếu đăng ký sai package, sai key hoặc resource file không được đóng gói vào JAR, Spring Boot sẽ không tìm thấy extension và location `acme:` không được xử lý.
+Values on the right-hand side are fully qualified names of implementation classes. If the package is wrong, the key is wrong, or the resource file is not packaged into the JAR, Spring Boot will not discover the extension and the `acme:` location will not be handled.
 
-Một thư viện có thể đăng ký nhiều implementation bằng danh sách class phân tách theo dòng theo định dạng Spring factories. Khi đóng gói fat JAR hoặc shaded JAR, kiểm tra công cụ build có hợp nhất các file `spring.factories` từ dependency hay không; không để file của một thư viện ghi đè file của thư viện khác.
+A library can register multiple implementations as a line-separated class list using Spring factories format. When packaging fat JARs or shaded JARs, verify that your build tool merges `spring.factories` files from dependencies; do not let one library's file overwrite another's.
 
-## 11. Dùng extension trong ứng dụng
+## 11. Using the Extension in an Application
 
-Sau khi thư viện chứa resolver/loader nằm trên classpath, ứng dụng khai báo:
+Once the library containing the resolver/loader is on the classpath, the application declares:
 
 ~~~yaml
 spring:
@@ -353,14 +353,14 @@ spring:
       - "acme:/etc/orders/orders.properties"
 ~~~
 
-Với ví dụ resolver phía trên, các resource được tìm gồm:
+With the resolver example above, the resolved resources include:
 
 ~~~text
 /etc/orders/orders.properties
 /etc/orders/orders-prod.properties
 ~~~
 
-Loader tạo PropertySource từ từng file. Các giá trị được đưa vào Spring Environment và có thể bind vào bean:
+The loader builds a PropertySource from each file. Values are added to the Spring Environment and can be bound to beans:
 
 ~~~java
 @ConfigurationProperties(prefix = "orders.http")
@@ -370,13 +370,13 @@ public record OrdersHttpProperties(
 }
 ~~~
 
-Ứng dụng có thể tiếp tục dùng các cơ chế Spring thông thường như `@ConfigurationProperties`, `@Value` hoặc `Environment`. Extension chịu trách nhiệm nạp PropertySource; nó không cần tự tạo bean nghiệp vụ.
+The application can continue using standard Spring mechanisms such as `@ConfigurationProperties`, `@Value`, or `Environment`. The extension is responsible for loading PropertySources; it does not need to create business beans itself.
 
-## 12. Profile và thứ tự ưu tiên
+## 12. Profiles and Precedence Order
 
-Config Data hỗ trợ import gắn với cấu hình chung và cấu hình profile-specific. Resolver có thể sử dụng `resolveProfileSpecific` để tạo resource tương ứng với các profile được chấp nhận trong giai đoạn xử lý Config Data.
+Config Data supports imports tied to shared and profile-specific configurations. The resolver can use `resolveProfileSpecific` to create resources corresponding to profiles accepted during Config Data processing.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -390,7 +390,7 @@ spring:
     import: "acme:/etc/orders/orders.properties"
 ~~~
 
-Theo quy ước suffix của ví dụ, resolver có thể tạo:
+Following the example's suffix convention, the resolver can generate:
 
 ~~~text
 orders.properties
@@ -398,15 +398,15 @@ orders-prod.properties
 orders-observability.properties
 ~~~
 
-Cần kiểm tra thứ tự ưu tiên giữa các profile theo đúng quy tắc Config Data và thứ tự active profile của ứng dụng. Không giả định file được nạp sau luôn thắng trong mọi tình huống nếu còn nhiều import, profile group hoặc document activation. Viết integration test cho các key trùng nhau để chứng minh giá trị cuối cùng.
+Verify precedence across profiles according to Config Data rules and the application's active profile order. Do not assume files loaded later always win in every scenario when multiple imports, profile groups, or document activations exist. Write integration tests for overlapping keys to prove the final value.
 
-Trong một hệ thống dùng Spring Cloud Config Server, Config Server thường xử lý application/profile/label ở phía server. Custom Config Data source có thể bổ sung nguồn riêng, nhưng phải có quy ước rõ để tránh xung đột với remote property source. Ghi lại origin và tên PropertySource để khi chẩn đoán có thể xác định giá trị thắng đến từ đâu.
+In a system using Spring Cloud Config Server, Config Server typically handles application/profile/label on the server side. A custom Config Data source can supply an additional local/custom source, but must establish clear conventions to avoid conflicting with remote property sources. Record origins and PropertySource names so diagnostics can identify where the winning value came from.
 
-## 13. Thứ tự ưu tiên giữa nhiều import
+## 13. Precedence Across Multiple Imports
 
-Khi một document khai báo nhiều location trong `spring.config.import`, thứ tự import và vị trí của document ảnh hưởng tới precedence. Theo quy tắc Config Data, dữ liệu được import có thể ghi đè giá trị trong document khai báo import; khi có nhiều import, thứ tự được xử lý theo quy tắc import của Spring Boot.
+When a document declares multiple locations in `spring.config.import`, import order and document position affect precedence. By Config Data rules, imported data can override values in the document declaring the import; when multiple imports exist, order is processed according to Spring Boot import rules.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -416,187 +416,186 @@ spring:
       - "acme:/etc/orders/overrides.properties"
 ~~~
 
-Nếu hai resource cùng định nghĩa `orders.http.read-timeout`, cần xác nhận thứ tự thực tế bằng integration test với phiên bản Spring Boot mục tiêu. Không dùng resolver order để điều khiển property precedence: resolver order chỉ chọn implementation xử lý location, còn precedence thuộc Config Data/Environment.
+If both resources define `orders.http.read-timeout`, verify the actual ordering with integration tests on your target Spring Boot version. Do not use resolver order to control property precedence: resolver order only picks which implementation handles a location, whereas precedence belongs to Config Data/Environment.
 
-Để giảm xung đột, nên phân chia ownership của key. Ví dụ file shared chứa timeout mặc định, file profile chứa giá trị theo môi trường và một import override chỉ dành cho ngoại lệ được phê duyệt.
+To reduce conflicts, partition key ownership. For instance, the shared file holds default timeouts, profile files hold environment-specific values, and an override import is reserved strictly for approved exceptions.
 
-## 14. Phạm vi profile-specific import và vòng lặp cấu hình
+## 14. Scope of Profile-Specific Imports and Configuration Cycles
 
-Resolver cần hoạt động tốt khi location xuất hiện trong document chung hoặc document được kích hoạt theo profile. Một số lưu ý:
+The resolver must behave reliably whether a location appears in a shared document or a profile-activated document. A few notes:
 
-- Không giả định active profile đã có đầy đủ ngay ở lần resolve đầu tiên.
-- Dùng `resolveProfileSpecific` cho phần cần tạo resource theo profile.
-- Tránh trả lại cùng resource vô hạn trong mỗi vòng profile resolution.
-- Không dùng dữ liệu từ resource vừa tải để âm thầm thay đổi cú pháp location của những lần resolve tiếp theo.
-- Không kích hoạt profile mới tùy tiện chỉ bằng cách nạp property source nếu điều đó làm luồng Config Data khó dự đoán.
-- Kiểm tra profile group, `spring.config.activate.on-profile` và nhiều profile cùng hoạt động.
+- Do not assume all active profiles are finalized on the very first resolve pass.
+- Use `resolveProfileSpecific` for parts that need per-profile resource generation.
+- Avoid emitting the same resource infinitely across profile resolution passes.
+- Do not use data from a freshly loaded resource to silently mutate the location syntax of subsequent resolve passes.
+- Do not arbitrarily activate new profiles simply by loading a property source if doing so makes Config Data flow unpredictable.
+- Test profile groups, `spring.config.activate.on-profile`, and multiple active profiles together.
 
-Resolver nên có kết quả xác định: cùng location và cùng tập profile sẽ tạo cùng danh sách resource. Tính xác định giúp khởi động có thể tái lập và giảm lỗi khó chẩn đoán.
+A resolver should be deterministic: the same location and same set of profiles produce the same list of resources. Determinism makes startup reproducible and reduces hard-to-diagnose issues.
 
-## 15. Bootstrap context và truy cập dependency ở giai đoạn sớm
+## 15. Bootstrap Context and Early-Stage Dependency Access
 
-Resolver và loader chạy trước ApplicationContext chính. Khi cần tạo client để truy cập một backend, dùng API được cung cấp qua resolver/loader context hoặc bootstrap context theo phiên bản Spring Boot.
+Resolvers and loaders run before the main `ApplicationContext`. When you need to build a client to access a backend, use APIs provided via the resolver/loader context or bootstrap context according to your Spring Boot version.
 
-Một số nguyên tắc:
+Principles:
 
-- Không inject service bean từ application context chưa tồn tại.
-- Không dựa vào `@ConfigurationProperties` bean thông thường để khởi tạo chính nguồn Config Data của nó.
-- Không gọi `SpringApplication.run()` lồng bên trong loader.
-- Không tạo connection pool hoặc thread pool không có lifecycle rõ ràng.
-- Tái sử dụng dependency đã đăng ký trong bootstrap context khi framework hỗ trợ.
-- Đóng tài nguyên đúng cách nếu extension tự tạo client hoặc stream.
-- Giữ resolver nhẹ; để I/O chính trong loader.
+- Do not inject service beans from an application context that does not yet exist.
+- Do not rely on regular `@ConfigurationProperties` beans to initialize their own Config Data source.
+- Do not invoke nested `SpringApplication.run()` inside a loader.
+- Do not create connection pools or thread pools without a clear lifecycle.
+- Reuse dependencies registered in the bootstrap context when supported by the framework.
+- Close resources properly if the extension creates clients or streams itself.
+- Keep the resolver lightweight; keep primary I/O in the loader.
 
-Nếu cần cấu hình cho chính client truy cập backend, dùng bootstrap property độc lập, biến môi trường, system property hoặc workload identity. Không tạo vòng phụ thuộc kiểu “cần đọc config source để lấy password dùng đọc chính config source đó”.
+If configuration is needed for the backend client itself, use standalone bootstrap properties, environment variables, system properties, or workload identity. Avoid circular dependencies like "need to read the config source to obtain the password used to read that very config source".
 
-## 16. Bảo mật location và loader
+## 16. Securing Locations and Loaders
 
-Một custom loader có thể mở rộng đáng kể bề mặt truy cập của ứng dụng. Nếu location nhận path hoặc URI do người dùng điều khiển, nó có thể trở thành đường đọc file tùy ý hoặc gọi endpoint không mong muốn.
+A custom loader can significantly expand the application's access surface. If a location accepts user-controlled paths or URIs, it can become an arbitrary file read or unintended endpoint call vector.
 
-Các biện pháp cần áp dụng:
+Measures to apply:
 
-- Giới hạn scheme và định dạng location được phép.
-- Với file, giới hạn trong một root directory được cấu hình; chuẩn hóa path và kiểm tra path sau khi resolve symlink.
-- Với HTTP, dùng allowlist host, TLS verification và chặn địa chỉ nội bộ không được phép.
-- Không đặt token/password trong location string.
-- Lấy credential từ secret manager hoặc workload identity.
-- Giới hạn timeout, response size và số lần retry.
-- Không log response body hoặc property value nhạy cảm.
-- Dùng tên PropertySource không chứa secret.
-- Giữ quyền đọc nguồn cấu hình theo nguyên tắc tối thiểu.
+- Restrict permitted schemes and location formats.
+- For files, confine to a configured root directory; normalize paths and verify paths after symlink resolution.
+- For HTTP, enforce host allowlists, TLS verification, and block unauthorized internal addresses.
+- Do not embed tokens/passwords in location strings.
+- Obtain credentials from a secret manager or workload identity.
+- Bound timeouts, response sizes, and retry counts.
+- Do not log response bodies or sensitive property values.
+- Use PropertySource names that contain no secrets.
+- Follow least-privilege permissions when reading the configuration source.
 
-Nếu loader trả secret vào Environment, giá trị vẫn có thể xuất hiện trong heap, bean, diagnostic endpoint hoặc request gửi tới downstream. Loader không làm cho secret tự động an toàn; phải bảo vệ cả Config Server/Client, Actuator, log và đường truyền.
+If the loader places secrets into the Environment, values can still appear in heap, beans, diagnostic endpoints, or downstream requests. A loader does not automatically make secrets safe; you must protect Config Server/Client, Actuator, logs, and transport channels as well.
 
-## 17. Refresh sau startup: giới hạn quan trọng
+## 17. Refresh After Startup: An Important Limitation
 
-Config Data SPI chủ yếu phục vụ giai đoạn khởi động. Khi ứng dụng đã chạy, thay đổi file hoặc backend không tự động khiến `ConfigDataLoader` được gọi lại. `POST /actuator/refresh` của Spring Cloud Context cũng không phải cam kết rerun toàn bộ Config Data resolver/loader cho mọi scheme tùy chỉnh.
+The Config Data SPI primarily serves startup. Once the application is running, changes to files or backends do not automatically re-invoke `ConfigDataLoader`. Spring Cloud Context's `POST /actuator/refresh` also does not guarantee re-running all Config Data resolvers/loaders for every custom scheme.
 
-Nếu cần cập nhật động, phải chọn và triển khai một cơ chế riêng:
+If dynamic updates are required, select and implement a separate mechanism:
 
-1. Dùng Spring Cloud Config Client và refresh flow đã được hỗ trợ nếu nguồn phù hợp được phục vụ qua Config Server.
-2. Tích hợp watcher/polling cho nguồn riêng, cập nhật Environment theo API được hỗ trợ và phát sự kiện thay đổi.
-3. Dùng một service quản lý snapshot cấu hình bất biến, công bố snapshot mới và cho bean tiêu thụ thay thế theo ranh giới an toàn.
-4. Rolling restart ứng dụng khi cấu hình chỉ được thiết kế để nạp lúc startup.
+1. Use Spring Cloud Config Client and its supported refresh flow when the source is appropriately served through Config Server.
+2. Integrate a watcher/poller for the custom source, update the Environment via supported APIs, and publish change events.
+3. Use a service managing immutable configuration snapshots, publishing new snapshots for consuming beans to swap at safe boundaries.
+4. Perform rolling restarts of the application when configuration is designed purely for startup loading.
 
-Khi cập nhật Environment thủ công, phải xác định cách thay PropertySource, precedence, validation, event và bean lifecycle. Không chỉ sửa một MapPropertySource đang được nhiều thread đọc mà không có cơ chế đồng bộ. Với key liên quan, nên tạo snapshot đầy đủ rồi thay thế nguyên tử.
+When updating the Environment manually, define how PropertySources are replaced, precedence, validation, events, and bean lifecycles. Do not mutate a `MapPropertySource` concurrently read by multiple threads without synchronization. For related keys, build a complete snapshot and swap atomically.
 
-Nếu nguồn là Git và cần phân phối đến nhiều ứng dụng, webhook/Bus của Spring Cloud Config có thể quản lý refresh ở tầng client. Custom Config Data loader không tự tham gia Spring Cloud Bus chỉ vì nó trả PropertySource.
+If the source is Git and needs distribution to many applications, Spring Cloud Config webhooks/Bus can manage client-side refreshes. A custom Config Data loader does not automatically participate in Spring Cloud Bus merely because it returns a PropertySource.
 
-## 18. Kiểm thử Resolver độc lập
+## 18. Testing the Resolver in Isolation
 
-Resolver nên được kiểm thử không cần khởi động toàn bộ ứng dụng:
+The resolver should be tested without booting the full application:
 
-| Test | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Location bắt đầu bằng `acme:` | `isResolvable` trả true |
-| Location bắt đầu bằng `file:` hoặc `configserver:` | Resolver trả false |
-| Location thiếu path | Bị từ chối với lỗi dễ hiểu |
-| Location có `optional:` | Resource giữ optional=true |
-| Location bắt buộc | Resource giữ optional=false |
-| Profile `prod` | Tạo đúng resource suffix `-prod` |
-| Nhiều profile | Tạo resource theo quy ước và thứ tự đã định nghĩa |
-| Nhiều resolver cùng classpath | Chỉ resolver sở hữu scheme nhận location |
+| Location starting with `acme:` | `isResolvable` returns true |
+| Location starting with `file:` or `configserver:` | Resolver returns false |
+| Location missing path | Rejected with a clear error |
+| Location with `optional:` | Resource preserves `optional=true` |
+| Required location | Resource preserves `optional=false` |
+| Profile `prod` | Generates proper `-prod` resource suffix |
+| Multiple profiles | Generates resources per defined convention and order |
+| Multiple resolvers on classpath | Only the resolver owning the scheme accepts the location |
 
-Kiểm tra cả path có extension, path không extension, profile chứa ký tự hợp lệ và URI có query nếu cú pháp cho phép. Không dùng string concatenation đơn giản nếu backend có quy tắc encode riêng.
+Test paths with extensions, paths without extensions, profiles with valid characters, and URIs with queries if syntax allows. Do not use naive string concatenation if the backend has specific encoding rules.
 
-## 19. Kiểm thử Loader và Config Data integration
+## 19. Testing the Loader and Config Data Integration
 
-Loader cần các test độc lập:
+The loader needs isolated tests:
 
-- File hợp lệ tạo đúng key/value.
-- File rỗng trả PropertySource rỗng hoặc kết quả được định nghĩa rõ.
-- File optional không tồn tại không làm startup thất bại.
-- File bắt buộc không tồn tại tạo lỗi có ngữ cảnh.
-- File sai encoding hoặc sai định dạng báo lỗi.
-- Permission denied không bị biến thành optional missing.
-- Backend timeout và HTTP 401/403 được phân biệt.
-- Nội dung secret không xuất hiện trong exception hoặc log.
+- Valid file produces exact keys/values.
+- Empty file returns an empty PropertySource or well-defined result.
+- Non-existent optional file does not fail startup.
+- Non-existent required file produces a contextual error.
+- Invalid encoding or malformed file reports an error.
+- Permission denied is not turned into optional missing.
+- Backend timeouts and HTTP 401/403 are distinguished.
+- Secret contents do not appear in exceptions or logs.
 
-Integration test nên chạy một `SpringApplication` nhỏ với import `acme:` thật và xác nhận:
+Integration tests should run a small `SpringApplication` with an actual `acme:` import and verify:
 
-1. Resolver/loader được phát hiện qua `spring.factories`.
-2. PropertySource xuất hiện trong Environment.
-3. `@ConfigurationProperties` bind đúng.
-4. Profile-specific resource được nạp.
-5. Import optional và required có hành vi khác nhau.
-6. Precedence giữa nhiều import đúng với quy tắc dự án.
-7. Config Data từ extension tương tác đúng với environment variable và command line.
-8. Lỗi nạp cấu hình làm startup thất bại theo chính sách đã chọn.
+1. Resolver/loader are discovered via `spring.factories`.
+2. PropertySource appears in the Environment.
+3. `@ConfigurationProperties` binds properly.
+4. Profile-specific resources are loaded.
+5. Optional and required imports behave differently.
+6. Precedence across multiple imports matches project rules.
+7. Config Data from the extension interacts properly with environment variables and command-line arguments.
+8. Configuration loading failures fail startup per chosen policy.
 
-Test integration cần dùng file tạm trong thư mục test được kiểm soát; không đọc file hệ thống tùy ý. Không để test phụ thuộc vào một Vault, Git server hoặc broker production.
+Integration tests should use temporary files inside controlled test directories; do not read arbitrary system files. Never let tests depend on a production Vault, Git server, or broker.
 
-## 20. Tương thích phiên bản và đóng gói
+## 20. Version Compatibility and Packaging
 
-Config Data SPI được giới thiệu trong mô hình Config Data của Spring Boot 2.4. Các package và hợp đồng API cần được đối chiếu với phiên bản Spring Boot mà thư viện hỗ trợ.
+The Config Data SPI was introduced in Spring Boot 2.4's Config Data model. Packages and API contracts must be cross-checked against the Spring Boot versions supported by the library.
 
-- Dùng Spring Boot BOM hoặc dependency management tương thích với Spring Cloud release train.
-- Không đóng gói một phiên bản Spring Boot khác vào thư viện extension để ép ứng dụng tiêu thụ.
-- Kiểm tra API của `ConfigDataLocationResolver`, `ConfigDataLoader`, `ConfigDataResource` trên từng major/minor được hỗ trợ.
-- Kiểm tra `spring.factories` được giữ khi build fat JAR hoặc shaded JAR.
-- Test trên Java version và Spring Boot version thực tế của ứng dụng.
-- Nếu hỗ trợ nhiều major Boot, cân nhắc module build riêng thay vì reflection để né khác biệt API.
+- Use a Spring Boot BOM or dependency management compatible with the Spring Cloud release train.
+- Do not bundle a different Spring Boot version inside the extension library to force it onto consuming applications.
+- Verify APIs of `ConfigDataLocationResolver`, `ConfigDataLoader`, and `ConfigDataResource` across each supported major/minor version.
+- Verify `spring.factories` is preserved when building fat JARs or shaded JARs.
+- Test on the actual Java version and Spring Boot version of target applications.
+- If supporting multiple Boot majors, consider separate build modules instead of reflection hacks to work around API differences.
 
-Một extension hoạt động ở môi trường IDE nhưng không hoạt động trong executable JAR thường liên quan đến đăng ký factory, resource packaging hoặc classpath. Kiểm tra nội dung JAR để xác nhận file `META-INF/spring.factories` và class implementation thực sự được đóng gói.
+An extension that works in an IDE but fails in an executable JAR usually points to factory registration, resource packaging, or classpath issues. Inspect the JAR contents to verify that `META-INF/spring.factories` and implementation classes are actually packaged.
 
-## 21. Lỗi thường gặp và cách chẩn đoán
+## 21. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không tìm thấy resolver cho `acme:` | Thiếu entry trong `spring.factories` hoặc sai class name | Kiểm tra JAR và key factory |
-| Resolver không nhận location | Prefix sai hoặc `isResolvable` kiểm tra quá rộng/hẹp | Test trực tiếp location |
-| Loader không được gọi | Resolver không trả resource hoặc resource type không khớp generic | Kiểm tra resolve result và loader registration |
-| Startup báo resource không tồn tại | Path sai hoặc file chưa mount | Kiểm tra location, mount và optional flag |
-| Optional import vẫn làm startup lỗi | Loader biến lỗi khác thành not-found hoặc không xử lý optional đúng | Phân biệt missing, permission, parse và network |
-| Giá trị không xuất hiện trong Environment | Loader không tạo PropertySource hoặc map key sai | Kiểm tra ConfigData và MapPropertySource |
-| Giá trị bị nguồn khác ghi đè | Precedence giữa import và property source khác | Xem origin trong Actuator env |
-| Profile không nạp file riêng | Không implement profile-specific resolution hoặc suffix sai | Kiểm tra Profiles và resource path |
-| Refresh không đọc lại nguồn | Config Data loader chỉ chạy trong startup pipeline | Dùng cơ chế refresh riêng hoặc restart |
-| Extension chạy ở IDE nhưng lỗi trong JAR | Factory metadata không được đóng gói/hợp nhất | Kiểm tra META-INF/spring.factories |
-| Nạp cấu hình làm lộ secret | Log location, response hoặc Environment | Sanitize log và bảo vệ Actuator |
+| No resolver found for `acme:` | Missing entry in `spring.factories` or wrong class name | Inspect JAR and factory keys |
+| Resolver ignores location | Wrong prefix or `isResolvable` check too broad/narrow | Test location directly |
+| Loader is never called | Resolver returns no resources or resource type mismatches generic | Check resolve result and loader registration |
+| Startup reports missing resource | Wrong path or file not mounted | Check location, mount, and optional flag |
+| Optional import still fails startup | Loader converts other errors to not-found or mishandles optional | Distinguish missing, permission, parse, and network errors |
+| Values do not appear in Environment | Loader creates no PropertySource or wrong map keys | Inspect ConfigData and MapPropertySource |
+| Values overridden by another source | Precedence across imports and other property sources | View origin in Actuator env |
+| Profile fails to load specific file | Profile-specific resolution not implemented or wrong suffix | Check `Profiles` and resource paths |
+| Refresh does not re-read source | Config Data loader only runs in startup pipeline | Use a separate refresh mechanism or restart |
+| Extension works in IDE but fails in JAR | Factory metadata not packaged/merged | Inspect `META-INF/spring.factories` |
+| Config loading leaks secrets | Logging location, response, or Environment | Sanitize logs and protect Actuator |
 
-Khi chẩn đoán, đi theo thứ tự: import string → resolver matching → resource creation → loader invocation → PropertySource creation → Environment precedence → bean binding. Nếu Environment đã có giá trị đúng nhưng bean sai, chuyển sang kiểm tra bean lifecycle thay vì sửa resolver.
+When diagnosing, trace in order: import string → resolver matching → resource creation → loader invocation → PropertySource creation → Environment precedence → bean binding. If the Environment already holds the right value but the bean is wrong, investigate bean lifecycle instead of modifying the resolver.
 
-## 22. Quy trình triển khai extension có kiểm soát
+## 22. Controlled Extension Rollout Process
 
-Một quy trình phù hợp cho thư viện dùng trong nhiều ứng dụng:
+A suitable process for a library shared across multiple applications:
 
-1. Xác định nguồn dữ liệu và lý do cần scheme riêng.
-2. Định nghĩa grammar của location, optional semantics và profile behavior.
-3. Tạo resource bất biến, không chứa secret.
-4. Viết resolver chỉ parse location và tạo resource.
-5. Viết loader thực hiện I/O, validate và tạo PropertySource.
-6. Đăng ký hai SPI trong `META-INF/spring.factories`.
-7. Thêm thư viện vào một ứng dụng test nhỏ.
-8. Kiểm thử profile, precedence, optional, lỗi nguồn và security.
-9. Xác nhận refresh/runtime behavior hoặc xác định restart policy.
-10. Kiểm tra executable JAR và tương thích Spring Boot/Spring Cloud.
-11. Triển khai canary cho một ứng dụng.
-12. Mở rộng sang các client khác sau khi quan sát ổn định.
+1. Identify the data source and why a custom scheme is needed.
+2. Define location grammar, optional semantics, and profile behavior.
+3. Build an immutable resource containing no secrets.
+4. Write the resolver solely to parse locations and create resources.
+5. Write the loader to perform I/O, validate, and create PropertySources.
+6. Register both SPIs in `META-INF/spring.factories`.
+7. Add the library to a small test application.
+8. Test profiles, precedence, optional handling, source failures, and security.
+9. Verify refresh/runtime behavior or define a restart policy.
+10. Verify executable JARs and Spring Boot/Spring Cloud compatibility.
+11. Canary-deploy to a single application.
+12. Roll out to other clients after observing stability.
 
-Khi scheme được dùng bởi nhiều service, version hóa thư viện extension và ghi lại nguồn cấu hình, profile, release ID cùng phiên bản loader. Nếu thay đổi grammar hoặc precedence, xem đó là thay đổi hợp đồng cấu hình và phát hành theo quy trình có review.
+When the scheme is used by multiple services, version the extension library and record configuration source, profile, release ID, and loader version. If changing grammar or precedence, treat it as a configuration contract change and ship through a reviewed process.
 
-## 23. Nguyên tắc thiết kế
+## 23. Design Principles
 
-- Dùng Resolver để nhận diện và mô tả resource; dùng Loader để đọc dữ liệu và tạo PropertySource.
-- Giữ location grammar ổn định, cụ thể và không chứa credential.
-- Làm cho resource bất biến, có optional flag và định danh an toàn.
-- Resolver phải xác định, nhanh và không thực hiện I/O nặng.
-- Loader phải giới hạn I/O, timeout, retry và kích thước dữ liệu.
-- Hỗ trợ profile-specific resource chỉ khi nguồn có quy ước profile rõ.
-- Phân biệt resolver order với property source precedence.
-- Đăng ký SPI đúng trong `META-INF/spring.factories`.
-- Không dựa vào application bean ở giai đoạn Config Data bootstrap.
-- Không giả định refresh endpoint tự gọi lại custom loader.
-- Bảo vệ secret, file path, remote endpoint và Actuator.
-- Kiểm thử cả startup, profile, precedence, lỗi nguồn và runtime lifecycle.
-- Nếu cần phân phối cấu hình tập trung cho nhiều client, xác định rõ ranh giới giữa client-side Config Data extension và server-side Config Server backend.
+- Use the Resolver to recognize and describe resources; use the Loader to read data and build PropertySources.
+- Keep location grammar stable, explicit, and free of credentials.
+- Make resources immutable, with an optional flag and safe identifiers.
+- Resolvers must be deterministic, fast, and free of heavy I/O.
+- Loaders must bound I/O, timeouts, retries, and data sizes.
+- Support profile-specific resources only when the source has explicit profile conventions.
+- Distinguish resolver ordering from property source precedence.
+- Register SPIs properly in `META-INF/spring.factories`.
+- Do not rely on application beans during Config Data bootstrap.
+- Do not assume the refresh endpoint automatically re-invokes custom loaders.
+- Protect secrets, file paths, remote endpoints, and Actuator.
+- Test startup, profiles, precedence, source errors, and runtime lifecycle.
+- If centralized distribution to many clients is needed, clearly separate client-side Config Data extensions from server-side Config Server backends.
 
-`ConfigDataLocationResolver` và `ConfigDataLoader` mở rộng điểm nạp cấu hình của Spring Boot theo một hợp đồng rõ ràng: resolver biến location thành resource, loader biến resource thành PropertySource. Phân chia trách nhiệm, xử lý profile và optional đúng cách, đăng ký SPI chính xác và kiểm thử precedence giúp extension dễ tái sử dụng trong nhiều ứng dụng. Quan trọng nhất, cần xác định đây là cơ chế nạp ở startup; refresh động, phân phối qua Bus và vòng đời bean phải được thiết kế riêng để hệ thống cấu hình tập trung vận hành nhất quán.
+`ConfigDataLocationResolver` and `ConfigDataLoader` extend Spring Boot's configuration loading point under a clear contract: the resolver turns locations into resources, and the loader turns resources into PropertySources. Clean separation of responsibilities, proper profile and optional handling, accurate SPI registration, and thorough precedence testing make extensions easy to reuse across applications. Most importantly, treat this as a startup loading mechanism; dynamic refresh, Bus distribution, and bean lifecycles must be designed separately for a centralized configuration system to operate consistently.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot API – ConfigDataLocationResolver](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/config/ConfigDataLocationResolver.html)
 - [Spring Boot API – ConfigDataLoader](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/config/ConfigDataLoader.html)
 - [Spring Cloud Config Reference](https://docs.spring.io/spring-cloud-config/reference/)
-

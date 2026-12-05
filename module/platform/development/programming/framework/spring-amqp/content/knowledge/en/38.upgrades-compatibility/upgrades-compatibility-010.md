@@ -1,25 +1,25 @@
-# Kiểm thử hồi quy, phát hành từng phần và kế hoạch khôi phục trong Spring AMQP
+# Regression Testing, Progressive Delivery, and Recovery Planning in Spring AMQP
 
-Một bản nâng cấp Spring AMQP có thể **khởi động thành công, kết nối RabbitMQ được và vẫn làm mất hiệu quả nghiệp vụ**. Ví dụ: phiên bản consumer mới đọc không được message JSON đã nằm trong queue từ trước; cấu hình retry thay đổi khiến poison message được requeue vô hạn; một lần rolling deployment tạo ra hai phiên bản consumer có xử lý side effect khác nhau; hoặc producer phát event phiên bản mới rồi đội vận hành rollback consumer về mã cũ không còn hiểu schema đó.
+A Spring AMQP upgrade can **start up cleanly, connect to RabbitMQ, and still break business outcomes**. For example: a new consumer fails to read JSON messages already sitting in a queue; altered retry configuration makes poison messages requeue forever; a rolling deployment leaves two consumer versions producing different side effects; or a producer emits a new event version right before operators roll consumers back to old code that no longer understands that schema.
 
-Trong chương **Nâng cấp và tương thích** của **SPRING_AMQP**, bài này xây dựng cách **kiểm thử hồi quy (regression testing)** và **phát hành từng phần (progressive delivery)** cho ứng dụng tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding. Mục tiêu không chỉ là “deploy không báo lỗi”, mà là giữ được các bảo đảm về **định tuyến, publisher confirms, acknowledgements, retry, dead-letter, idempotency, thứ tự và kết quả nghiệp vụ**.
+In the **Upgrades and Compatibility** chapter of **SPRING_AMQP**, this lesson develops **regression testing** and **progressive delivery** practices for applications integrating RabbitMQ via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings. The goal is not merely "deploy without errors", but preserving guarantees for **routing, publisher confirms, acknowledgements, retries, dead-lettering, idempotency, ordering, and business results**.
 
-Bài học tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-1. **Trước khi nâng cấp, cần kiểm thử những hành vi nào để phát hiện hồi quy?**
-2. **Làm sao cho phiên bản cũ và mới cùng hoạt động trong một khoảng chuyển tiếp mà không mất hoặc xử lý trùng dữ liệu?**
-3. **Nếu metric xấu đi, phải dừng, rollback hoặc khôi phục message như thế nào cho an toàn?**
+1. **Before upgrading, which behaviors must be tested to catch regressions?**
+2. **How can old and new versions coexist during a transition window without losing or duplicating data?**
+3. **If metrics degrade, how do you stop, roll back, or recover messages safely?**
 
-Các ví dụ hướng tới Spring Boot, Java 17+ và Spring AMQP qua **AMQP 0-9-1**. API cụ thể, BOM, cấu hình auto-configuration và broker image phải được điều chỉnh theo phiên bản dự án; bài không giả định một cặp Spring Boot–RabbitMQ duy nhất phù hợp mọi môi trường.
+Examples target Spring Boot, Java 17+, and Spring AMQP over **AMQP 0-9-1**. Specific APIs, BOMs, auto-configurations, and broker images must be adjusted to your project's versions; this lesson does not assume one Spring Boot–RabbitMQ pair fits every environment.
 
-## 1. “Hồi quy” trong hệ thống bất đồng bộ có nghĩa gì?
+## 1. What Does "Regression" Mean in Asynchronous Systems?
 
-Trong ứng dụng HTTP, có thể phát hiện hồi quy khi một request trước đây trả 200 nay trả 500. Với RabbitMQ, cùng một event còn có nhiều giai đoạn:
+In an HTTP app, a regression shows up immediately when an endpoint that returned 200 starts returning 500. With RabbitMQ, a single event spans multiple stages:
 
 ```mermaid
 flowchart LR
-    DB["Commit nghiệp vụ"]
-    O["Outbox / ý định publish"]
+    DB["Business commit"]
+    O["Outbox / publish intent"]
     P["RabbitTemplate"]
     X["Exchange + binding"]
     Q["Queue"]
@@ -29,131 +29,131 @@ flowchart LR
     DB --> O --> P --> X --> Q --> L --> S --> A
 ```
 
-Một hồi quy có thể xuất hiện tại bất kỳ mũi tên nào:
+A regression can occur at any arrow:
 
-| Hồi quy | Biểu hiện có thể thấy | Hậu quả |
+| Regression | Observable Symptom | Consequence |
 |---|---|---|
-| **Serialization** | Consumer mới không đọc được payload/header cũ | Retry, DLQ, backlog |
-| **Routing** | Producer đổi routing key nhưng binding chưa đổi | Event không tới queue mong muốn |
-| **Publish reliability** | Tắt nhầm correlated confirms/returns | Không phát hiện publish chưa được xác nhận/unroutable |
-| **Acknowledgement** | Listener ack sớm hoặc quên ack manual | Mất cơ hội xử lý lại hoặc tăng unacked |
-| **Retry/recoverer** | Lỗi vĩnh viễn bị requeue liên tục, hoặc hết retry bị xử lý sai | Retry storm, dead-letter sai |
-| **Idempotency** | Sau redelivery tạo lại email/charge/payment | Side effect trùng |
-| **Ordering** | Consumer mới thay đổi concurrency/batch | Event cập nhật trạng thái sai thứ tự |
-| **Performance** | P95 tăng, prefetch giữ quá nhiều message | Lag, OOM, tăng time-to-recover |
-| **Observability** | Meter hoặc tag đổi sau nâng phiên bản | Dashboard/alert báo xanh giả |
+| **Serialization** | New consumer cannot read legacy payloads/headers | Retries, DLQ growth, backlog |
+| **Routing** | Producer changes routing key before bindings update | Events never reach the intended queue |
+| **Publish reliability** | Correlated confirms/returns accidentally disabled | Unconfirmed or unroutable publishes go undetected |
+| **Acknowledgement** | Listener ACKs early or forgets manual ACK | Lost retry opportunity or growing unacked count |
+| **Retry/recoverer** | Permanent errors requeue endlessly, or exhaustion is mishandled | Retry storm, wrong dead-lettering |
+| **Idempotency** | Redelivery triggers duplicate email/charge/payment | Duplicate side effects |
+| **Ordering** | New consumer alters concurrency/batching | State updated out of order |
+| **Performance** | P95 rises; prefetch buffers too many messages | Lag, OOM, slower time-to-recover |
+| **Observability** | Meter names or tags change after framework bump | Dashboards/alerts falsely show green |
 
-**Một phép thử “`convertAndSend` không ném exception” không bảo đảm toàn bộ chuỗi này.** Trong mô hình at-least-once, hệ thống vẫn có khả năng nhận duplicate khi kết quả publish hoặc ack không xác định. Kiểm thử hồi quy phải xác minh **kết quả cuối**, chứ không chỉ một tín hiệu cục bộ.
+**A test checking "`convertAndSend` did not throw" does not verify this entire chain.** Under at-least-once delivery, duplicates can still arrive when publish or ACK outcomes are unknown. Regression tests must verify **final business outcomes**, not just a single local signal.
 
-## 2. Chuẩn bị baseline trước khi đổi code hoặc broker
+## 2. Capture a Baseline Before Changing Code or Broker
 
-Trước khi bắt đầu, lưu một **bản chụp cấu hình và hành vi đã biết là đúng**. Nó là cơ sở để so sánh canary và quyết định rollback.
+Before starting, record a **snapshot of known-good configuration and behavior**. It serves as the reference for comparing canaries and deciding rollbacks.
 
-### 2.1. Inventory tối thiểu
+### 2.1. Minimum Inventory
 
-| Nhóm | Dữ liệu cần ghi nhận |
+| Group | Data to Record |
 |---|---|
-| Runtime | Java/JDK, Spring Boot, Spring AMQP, RabbitMQ Java client, RabbitMQ broker version |
-| Topology | Virtual host, exchange type, queue type, durability, binding/routing key, DLX/DLQ |
-| Producer | `RabbitTemplate` được dùng, converter, confirms, returns, `mandatory`, outbox |
-| Consumer | Listener id, container type, `acknowledgeMode`, prefetch, concurrency, retry advice/recoverer |
-| Event contract | `eventType`, `schemaVersion`, content type, headers, dữ liệu bắt buộc |
-| Data integrity | Idempotency key, inbox/outbox table, trạng thái business transaction |
+| Runtime | Java/JDK, Spring Boot, Spring AMQP, RabbitMQ Java client, RabbitMQ broker versions |
+| Topology | Virtual host, exchange types, queue types, durability, bindings/routing keys, DLX/DLQ |
+| Producer | `RabbitTemplate` beans used, converters, confirms, returns, `mandatory`, outbox |
+| Consumer | Listener IDs, container types, `acknowledgeMode`, prefetch, concurrency, retry advice/recoverer |
+| Event contract | `eventType`, `schemaVersion`, content type, headers, required fields |
+| Data integrity | Idempotency keys, inbox/outbox tables, business transaction boundaries |
 | Metrics | Publish attempts/confirms/returns, ready/unacked, ack rate, DLQ, listener errors, latency |
-| Operations | Rollout strategy, quyền thực hiện rollback, nguồn replay, retention/backlog và điểm dừng |
+| Operations | Rollout strategy, rollback authority, replay sources, retention/backlog, and halt criteria |
 
-Đặc biệt cần lưu **dependency graph runtime thực**, không chỉ tên starter trong `build.gradle`, vì Spring Boot BOM và các override có thể chọn phiên bản thư viện khác dự kiến.
+Especially record the **actual resolved runtime dependency graph**, not just starter names in `build.gradle`, because the Spring Boot BOM and overrides can select different library versions than expected.
 
-### 2.2. Baseline nên được đo bằng tải đại diện
+### 2.2. Baselines Should Reflect Representative Load
 
-Ví dụ trước upgrade, với queue `orders.email.q`:
+Example pre-upgrade snapshot for queue `orders.email.q`:
 
 ```text
-Publish attempts:          1.000/min
+Publish attempts:          1,000/min
 Publisher confirm NACK:    0
 Mandatory returns:         0
 Listener business success: 995/min
 Retry attempts:            8/min
 DLQ ingress:               1/min
 Listener p95:              120 ms
-Queue ready:               dao động 0–300
-Unacked:                   dao động 10–40
+Queue ready:               fluctuates 0–300
+Unacked:                   fluctuates 10–40
 ```
 
-Những con số trên **chỉ là dữ liệu giả lập để minh họa cách đặt baseline**, không phải ngưỡng tốt cho mọi hệ thống. Trong vận hành thực, cần so sánh theo traffic mix, giờ cao điểm, kích thước payload, số replica và tình trạng downstream. Một canary có request ít hơn chưa chắc chứng minh latency/tỷ lệ lỗi tốt hơn.
+These figures are **simulated sample numbers illustrating how to set a baseline**, not target thresholds for every system. In real operations, compare under matching traffic mix, peak hours, payload sizes, replica counts, and downstream health. A canary receiving fewer requests does not automatically prove better latency or error rates.
 
-## 3. Phân cấp kiểm thử: cái gì cần broker thật?
+## 3. Test Pyramid: What Requires a Real Broker?
 
-Một chiến lược hiệu quả dùng nhiều cấp kiểm thử với mục tiêu khác nhau:
+An effective strategy combines multiple test tiers with distinct goals:
 
-| Cấp | Cách thực hiện | Xác minh tốt | Không đủ để khẳng định |
+| Tier | How It Runs | Verifies Well | Insufficient to Prove |
 |---|---|---|---|
-| **Unit** | JUnit/Mockito gọi service, mock `RabbitTemplate` | Validation, business mapping, retry decision thuần | Routing, ack, confirm từ broker |
-| **Component không broker** | `TestRabbitTemplate` gọi listener trong Spring context | Converter/adapter, listener method, reply đơn giản | Exchange/binding, TTL, DLX, network |
-| **Contract** | JSON/schema fixtures của producer V1, V2 và consumer | Tương thích message contract | Broker routing/retention thực |
-| **Integration broker-backed** | Spring context với RabbitMQ thật/Testcontainers | Routing, confirms, returns, consumer ack, DLQ, ACL | Tải production, sự cố nhiều node |
-| **E2E/smoke** | Cả producer, queue, consumer và dữ liệu nghiệp vụ | Tác động cuối cùng theo `eventId` | Mọi failure path/chaos |
-| **Load/chaos** | Tải đại diện, ngắt kết nối/pod, restart broker | Backlog, redelivery, recovery, SLO | Không thay thế kiểm thử contract |
+| **Unit** | JUnit/Mockito invoking services with mocked `RabbitTemplate` | Validation, business mapping, pure retry decisions | Broker routing, acks, confirms |
+| **Brokerless component** | `TestRabbitTemplate` invoking listeners in a Spring context | Converters/adapters, listener methods, simple replies | Exchanges/bindings, TTL, DLX, networking |
+| **Contract** | JSON/schema fixtures from V1, V2 producers and consumers | Message contract compatibility | Real broker routing and retention |
+| **Broker-backed integration** | Spring context against real RabbitMQ / Testcontainers | Routing, confirms, returns, consumer acks, DLQ, ACLs | Production load, multi-node failures |
+| **E2E / smoke** | Producer, queue, consumer, and real business data | End-to-end effect keyed by `eventId` | Every failure path / chaos condition |
+| **Load / chaos** | Representative load, connection/pod drops, broker restarts | Backlog draining, redelivery, recovery, SLOs | Does not replace contract testing |
 
-**Điểm phân biệt quan trọng:** `TestRabbitTemplate` rất hữu ích để test listener nhanh, nhưng nó định tuyến trực tiếp tới listener theo **tên queue**. Nó không mô phỏng exchange, binding, publisher confirm, consumer ack, DLX hay prefetch thực. Muốn kiểm chứng những cơ chế đó phải dùng **RabbitMQ thật**.
+**Key distinction:** `TestRabbitTemplate` is great for fast listener tests, yet it routes straight to listeners by **queue name**. It does not simulate exchanges, bindings, publisher confirms, consumer ACKs, DLXs, or real prefetch. Verifying those requires a **real RabbitMQ broker**.
 
-### Tại sao cần nhiều cấp?
+### Why Multiple Tiers Matter
 
-- Unit test cho phản hồi nhanh và phát hiện nhiều lỗi nghiệp vụ.
-- Contract test giữ producer/consumer tương thích khi deploy lệch phiên bản.
-- Integration test bảo đảm topology và giao thức thật.
-- Smoke test trả lời câu hỏi: “Event đã tạo kết quả nghiệp vụ đúng chưa?”.
-- Fault test giúp xác minh điều không thể thấy khi đường đi luôn thành công.
+- Unit tests give rapid feedback and catch business logic bugs early.
+- Contract tests keep producers/consumers compatible during staggered deployments.
+- Integration tests validate real topology and wire protocol behavior.
+- Smoke tests answer: "Did the event produce the expected business outcome?"
+- Fault tests uncover failures invisible on happy-path runs.
 
-## 4. Ma trận hồi quy bắt buộc cho `RabbitTemplate` và `@RabbitListener`
+## 4. Mandatory Regression Matrix for `RabbitTemplate` and `@RabbitListener`
 
-Không nên chỉ có “happy-path test”. Một bộ test đủ ý nghĩa cần bao trùm ít nhất các nhóm sau.
+Do not stop at "happy-path tests". A meaningful suite covers at least these categories.
 
-### 4.1. Producer và định tuyến
+### 4.1. Producer and Routing
 
-| Tình huống | Assertion cần có |
+| Scenario | Required Assertion |
 |---|---|
-| Publish exchange/routing key đúng | Queue mong muốn nhận đúng `eventId` |
-| Sai routing key với `mandatory=true` | Xem publisher returned message khi không queue nào nhận |
-| Exchange không tồn tại | Bắt được channel/protocol error; không nhầm với unroutable |
-| Exchange có nhiều queue đích | Kiểm tra **từng queue bắt buộc** có message, không chỉ confirm ACK |
-| Confirm ACK | Broker đã xác nhận publish theo chế độ confirm, **không suy ra consumer hoàn tất** |
-| Confirm NACK hoặc timeout | Outbox/retry xử lý đúng kết quả chưa rõ; không mất event |
-| Publisher crash sau commit DB trước send | Relay outbox phát được event khi hồi phục |
-| Publisher crash sau send trước ghi nhận confirm | Replay không tạo side effect trùng |
+| Publish with valid exchange/routing key | Intended queue receives the exact `eventId` |
+| Invalid routing key with `mandatory=true` | Publisher receives returned message when no queue matches |
+| Nonexistent exchange | Channel/protocol error caught; not confused with unroutable |
+| Exchange with multiple target queues | Verify **every mandatory queue** receives the message, not just confirm ACK |
+| Confirm ACK | Broker acknowledged publish per confirm mode; **does not imply consumer finished** |
+| Confirm NACK or timeout | Outbox/retry handles unknown outcome safely without losing the event |
+| Producer crashes after DB commit before send | Outbox relay publishes the event upon recovery |
+| Producer crashes after send before recording confirm | Replay produces no duplicate side effects |
 
-Đặc biệt, một **mandatory return** thường chỉ báo message không thể route tới **bất kỳ queue nào** theo điều kiện áp dụng. Nếu message đã vào queue A nhưng binding tới queue B thiếu, return có thể **không xảy ra**. Kiểm thử pub/sub phải xác minh từng subscription.
+Notably, a **mandatory return** generally fires only when a message cannot route to **any queue** under the active rules. If a message enters queue A while queue B lost its binding, no return may occur. Pub/sub tests must assert every subscription individually.
 
-### 4.2. Consumer, ack và xử lý lỗi
+### 4.2. Consumer, ACK, and Error Handling
 
-| Tình huống | Assertion cần có |
+| Scenario | Required Assertion |
 |---|---|
-| Payload hợp lệ | Listener xử lý và ack sau khi business commit |
-| Payload/schema không hợp lệ | Error classifier/recoverer đưa đến trạng thái đã định, không loop mãi |
-| Dependency timeout | Retry/backoff đúng số lần, sau đó chuyển DLQ nếu policy yêu cầu |
-| Crash sau commit trước ack | Delivery có thể đến lại; side effect chỉ hoàn tất logic một lần |
-| `AcknowledgeMode.MANUAL` | Mọi nhánh xử lý có ack/nack đúng delivery tag |
-| Prefetch/concurrency thay đổi | Không vượt resource budget, không tạo race condition sai nghiệp vụ |
-| Nhiều consumer cùng queue | Mỗi delivery được phân cho một consumer trong nhóm, không mặc nhiên broadcast |
-| Listener async | Kết quả hoàn tất/exception quyết định ack như thiết kế, không ack trước completion |
-| DLQ re-drive | Event giữ ID để dedup, không gây vòng lặp vô tận |
+| Valid payload | Listener processes and ACKs after business commit |
+| Invalid payload/schema | Error classifier/recoverer routes to defined state without infinite looping |
+| Dependency timeout | Exact retry/backoff attempts, then DLQ per policy |
+| Crash after DB commit before ACK | Delivery may redeliver; logical side effect applies only once |
+| `AcknowledgeMode.MANUAL` | Every execution branch calls ack/nack on the exact delivery tag |
+| Prefetch/concurrency changes | Stays within resource budgets without creating business race conditions |
+| Multiple consumers on one queue | Each delivery goes to one consumer in the group, not broadcast by default |
+| Async listener | Future completion/exception drives ACK as designed, never ACKing early |
+| DLQ redrive | Event retains ID for deduplication without infinite retry cycles |
 
-**Không đồng nhất “số lần listener được gọi” với “số event logic xử lý thành công”.** Retry/redelivery có thể gọi nhiều lần cùng `eventId`; chính sách đúng phải được đo bằng side effect cuối và trạng thái inbox.
+**Never equate "listener invocation count" with "successful logical events processed".** Retries and redeliveries can invoke a listener multiple times for the same `eventId`; correctness is measured by final side effects and inbox state.
 
-### 4.3. Compatibility matrix giữa release cũ và mới
+### 4.3. Compatibility Matrix Across Old and New Releases
 
-| Producer | Consumer | Dữ liệu phải thử | Ý nghĩa |
+| Producer | Consumer | Data to Test | Meaning |
 |---|---|---|---|
 | V1 | V1 | Event V1 | Baseline |
-| V1 | **V2** | Event V1, gồm message đang chờ từ trước | Consumer mới phải đọc backlog cũ |
-| **V2** | V1 | Event V2 nếu vẫn có consumer cũ | Không được phát schema phá tương thích sớm |
-| **V2** | **V2** | Event V1 và V2 khi có replay | Đúng khi đã hoàn tất rollout |
+| V1 | **V2** | Event V1, including pre-existing queued backlog | New consumer must handle aged backlogs |
+| **V2** | V1 | Event V2 if legacy consumers remain | Must not emit breaking schemas prematurely |
+| **V2** | **V2** | Events V1 and V2 on replay | Clean state once rollout completes |
 
-Không chỉ thử deserialize một JSON tối giản. Nên có **fixture** cho event thiếu trường tùy chọn, giá trị null, enum không biết trước, Java time, headers, routing key, content type và bản schema cũ nhất vẫn còn trong queue.
+Do not test only a minimal JSON payload. Maintain **fixtures** for omitted optional fields, nulls, unknown enums, Java time values, headers, routing keys, content types, and the oldest schema version still lingering in queues.
 
-## 5. Một contract sự kiện làm điểm tựa hồi quy
+## 5. An Event Contract as the Regression Anchor
 
-Ví dụ một event `OrderCreatedV1`:
+Sample `OrderCreatedV1` event:
 
 ```json
 {
@@ -165,16 +165,16 @@ Ví dụ một event `OrderCreatedV1`:
 }
 ```
 
-Các nguyên tắc contract:
+Contract principles:
 
-1. `eventId` là danh tính **sự kiện logic**, không tạo lại khi retry/replay.
-2. `schemaVersion` cho consumer biết cách diễn giải payload.
-3. `occurredAt` có timezone rõ; không dùng timestamp làm idempotency key.
-4. Field mới nên được thêm theo hướng tương thích khi consumer cũ cho phép.
-5. Không âm thầm đổi ý nghĩa/kiểu của field cũ.
-6. Không gửi nguyên database entity có lazy references hoặc dữ liệu nhạy cảm không cần thiết.
+1. `eventId` is the **logical event** identity, never regenerated on retry/replay.
+2. `schemaVersion` tells consumers how to interpret the payload.
+3. `occurredAt` carries an explicit timezone; never use timestamps as idempotency keys.
+4. New fields should be added backward/forward compatibly when legacy consumers exist.
+5. Never silently change the meaning or type of an existing field.
+6. Never publish raw database entities containing lazy references or unnecessary sensitive data.
 
-Ví dụ Java record ở **một file riêng**:
+Sample Java record in a **separate file**:
 
 ```java
 import java.time.Instant;
@@ -187,27 +187,27 @@ public record OrderCreatedV1(
 }
 ```
 
-Khi dùng JSON converter (ví dụ Jackson-based converter của Spring AMQP), phải kiểm thử cả **body và headers**. Việc nâng Spring AMQP/Jackson có thể thay đổi cách tạo type metadata, target type và ánh xạ `Instant`. **Mã consumer V2 không được giả định chỉ nhận event do producer V2 phát**, vì queue có thể chứa message V1 chưa được ack từ nhiều giờ trước.
+When using JSON converters (such as Spring AMQP's Jackson-based converter), test both **body and headers**. Upgrading Spring AMQP/Jackson can alter type metadata generation, target typing, and `Instant` serialization. **Consumer V2 code must never assume it only receives events from producer V2**, because queues can still hold unacked V1 messages published hours earlier.
 
-### Ví dụ contract test cần ghi rõ
+### Explicit Contract Test Specification
 
 ```text
-Given: file fixture của OrderCreatedV1 (payload thực đã publish bởi V1)
-When: consumer/converter V2 deserialize
+Given: fixture file for OrderCreatedV1 (real payload published by V1)
+When: consumer/converter V2 deserializes it
 Then:
-  eventId, orderId, occurredAt, schemaVersion đều đúng
-  không tự thực thi side effect trước khi validate xong
-  field mới (nếu có) không làm mất dữ liệu cũ
-  payload lỗi được xử lý theo failure policy, không loop mãi
+  eventId, orderId, occurredAt, schemaVersion all match
+  no side effects execute before validation finishes
+  new fields (if any) do not corrupt legacy data
+  invalid payloads follow failure policy without looping forever
 ```
 
-Nếu phải phát `OrderCreatedV2` không tương thích, cân nhắc **routing key/queue mới**, adapter chuyển đổi hoặc dual-publish có kiểm soát thay vì lén thay schema dưới cùng routing key.
+If an incompatible `OrderCreatedV2` must be published, consider a **new routing key/queue**, a translation adapter, or controlled dual-publishing instead of silently changing schemas under the same routing key.
 
-## 6. Integration test với RabbitMQ thật: cơ sở hạ tầng
+## 6. Real-Broker Integration Test: Infrastructure Setup
 
-Đây là ví dụ dùng Spring Boot 3.x, Java 17+, JUnit 5 và Testcontainers. Mục đích là kiểm tra **một publish thật qua direct exchange và binding**, rồi phân biệt key đúng và key sai.
+This example uses Spring Boot 3.x, Java 17+, JUnit 5, and Testcontainers. It verifies a **real publish through a direct exchange and binding**, distinguishing valid from invalid routing keys.
 
-Ví dụ dependencies Gradle:
+Example Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -220,9 +220,9 @@ dependencies {
 }
 ```
 
-Nếu dùng Spring Boot major khác, hãy đối chiếu tên starter và BOM theo release đích. Để kiểm chứng AMQP 0-9-1 của `RabbitTemplate` phải chọn **starter Spring Rabbit phù hợp**, không mặc định mọi starter mang tên AMQP đều có cùng API ở các thế hệ Boot.
+When targeting a different Spring Boot major version, verify starter names and BOM per the target release. To test AMQP 0-9-1 with `RabbitTemplate`, select the **matching Spring Rabbit starter** rather than assuming every AMQP-named starter keeps identical APIs across Boot generations.
 
-### Test mẫu với một queue riêng, không có listener cạnh tranh
+### Sample Test Using an Isolated Queue Without Competing Listeners
 
 ```java
 import java.util.UUID;
@@ -284,7 +284,7 @@ class OrderRoutingRegressionIT {
         rabbitAdmin.declareQueue(queue);
         rabbitAdmin.declareBinding(
                 BindingBuilder.bind(queue).to(exchange).with(KEY));
-        rabbitAdmin.purgeQueue(Q, false); // Chờ purge hoàn tất trong test.
+        rabbitAdmin.purgeQueue(Q, false); // Wait for purge completion in test.
     }
 
     @Test
@@ -318,38 +318,38 @@ class OrderRoutingRegressionIT {
 }
 ```
 
-**Phạm vi và điều kiện:** test trên cần Spring Boot context đã có `RabbitAdmin` auto-configured, broker container, quyền khai báo, correlated confirms/returns, `mandatory=true` và queue không bị consumer khác rút message. Tag `rabbitmq:4.1-management` chỉ là **ví dụ để chạy test**, không đại diện cho bản broker cần triển khai; CI nên pin patch image đã được tổ chức hỗ trợ/kiểm chứng.
+**Scope and prerequisites:** this test requires a Spring Boot context with auto-configured `RabbitAdmin`, a broker container, declaration permissions, correlated confirms/returns, `mandatory=true`, and no other consumer draining the queue. The `rabbitmq:4.1-management` tag is **an example for running tests**, not necessarily the exact broker version you deploy; CI should pin the patch image approved by your organization.
 
-Đây là test **routing và confirm/return**, chưa kiểm tra listener business logic. Không dùng queue chung với production hoặc test khác; `purgeQueue` trong ví dụ **chỉ hợp lệ với queue test riêng**. Đối với kiểm thử consumer thật, bỏ cách nhận bằng `receiveAndConvert` và dùng test recorder/inbox/latch để chờ `@RabbitListener` xử lý.
+This tests **routing and confirms/returns**, not listener business logic. Never share queues with production or other tests; `purgeQueue` in the snippet is **valid only for a dedicated test queue**. For real consumer tests, replace `receiveAndConvert` with a test recorder/inbox/latch awaiting `@RabbitListener` execution.
 
-### Thêm test negative path
+### Adding Negative-Path Tests
 
-Với broker test riêng, có thể bổ sung các ca:
+On an isolated test broker, add cases for:
 
-- Publish tới exchange không tồn tại, xem channel exception và recovery.
-- Bỏ binding rồi thử publish; xác minh returned message.
-- Chạy consumer với lỗi validation; xác minh DLQ thực sự nhận event.
-- Làm mất connection **sau khi commit database nhưng trước ack**; xác minh redelivery và idempotency.
-- Restart broker/consumer giữa xử lý; đo backlog và thời gian phục hồi.
+- Publishing to a nonexistent exchange, inspecting channel exceptions and recovery.
+- Removing a binding and publishing; asserting the returned message.
+- Running a consumer on validation errors; asserting the DLQ actually receives the event.
+- Dropping the connection **after DB commit but before ACK**; asserting redelivery and idempotency.
+- Restarting the broker/consumer mid-processing; measuring backlog and recovery time.
 
-**Không cố tình phá topology hoặc publish message lỗi trên queue production** chỉ để test negative path.
+**Never intentionally break topology or publish poison messages onto production queues** just to test negative paths.
 
-## 7. Test idempotency bằng dữ liệu thật, không chỉ đếm lời gọi
+## 7. Testing Idempotency Against Real Data, Not Call Counts
 
-Một lần xử lý có thể hoàn tất DB nhưng consumer chưa kịp gửi ack; RabbitMQ có thể giao lại message. Do đó, khi nâng cấp listener, cần kiểm thử:
+A handler can commit to the DB and crash before sending the ACK; RabbitMQ will redeliver the message. When upgrading listeners, test:
 
 ```text
 eventId = evt-7c1f
 
-Lần 1: ghi dữ liệu nghiệp vụ thành công, crash trước khi ack.
-Lần 2: RabbitMQ redeliver cùng event.
+Attempt 1: business write succeeds, crashes before ACK.
+Attempt 2: RabbitMQ redelivers the same event.
 
-Kết quả mong muốn:
-  số delivery hoặc listener invocation có thể là 2,
-  nhưng trạng thái business chỉ thay đổi đúng một lần.
+Expected result:
+  delivery or listener invocation count may be 2,
+  yet business state mutates exactly once.
 ```
 
-Một thiết kế inbox với khóa duy nhất:
+An inbox table with a unique primary key:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -360,7 +360,7 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-Ví dụ service dùng PostgreSQL và Spring transaction:
+Example service using PostgreSQL and Spring transactions:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -384,7 +384,7 @@ public class OrderProjectionService {
                 """, "order-projection", event.eventId());
 
         if (inserted == 0) {
-            return; // Event logic đã được xử lý trong transaction cũ.
+            return; // Logical event already processed in an earlier transaction.
         }
 
         jdbc.update("""
@@ -397,29 +397,29 @@ public class OrderProjectionService {
 }
 ```
 
-**Điều kiện bắt buộc:** ví dụ cần Spring JDBC và transaction manager phù hợp; table `order_projection` phải tồn tại, `order_id` có unique constraint, và cả inbox + projection được ghi trong **cùng transaction database**. Code này chỉ minh họa projection cho `OrderCreatedV1`, không bao quát ordering/version khi nhiều loại event cùng sửa một aggregate.
+**Mandatory prerequisites:** this example requires Spring JDBC and an active transaction manager; `order_projection` must exist with a unique constraint on `order_id`, and both inbox and projection writes must occur in the **same database transaction**. This code illustrates projection for `OrderCreatedV1` only and does not cover ordering/versioning across multiple event types mutating one aggregate.
 
-Nếu listener gọi **API ngoài** (thanh toán, email), transaction database không tự bao gồm side effect của provider. Cần idempotency key ở provider, outbox cho side effect hoặc reconciliation chuyên biệt. **Inbox không tự tạo exactly-once** cho các hành động ngoài DB.
+If the listener calls **external APIs** (payments, email), a database transaction does not cover the external provider's side effects. You need provider-level idempotency keys, an outbox for outbound calls, or dedicated reconciliation. **An inbox alone does not guarantee exactly-once for non-DB actions.**
 
-## 8. Regression test cho retry, reject/requeue và DLQ
+## 8. Regression Testing Retries, Reject/Requeue, and DLQ
 
-Đây là nơi nâng Spring AMQP/framework hoặc đổi listener factory có thể tạo khác biệt lớn dù code nghiệp vụ không thay đổi.
+Upgrading Spring AMQP/framework versions or switching listener factories can significantly alter behavior here even when business code is untouched.
 
-### Các kịch bản cần tạo có chủ đích
+### Scenarios to Construct Deliberately
 
-| Lỗi | Thiết lập test | Kỳ vọng |
+| Failure | Test Setup | Expectation |
 |---|---|---|
-| Validation error không thể sửa | Event thiếu field bắt buộc | Reject/quarantine theo policy; không requeue mãi |
-| HTTP timeout nhất thời | Stub downstream timeout 2 lần rồi thành công | Đúng số lần thử, không tạo side effect lặp |
-| Database luôn unavailable | Stub DB luôn lỗi | Hết retry -> DLQ hoặc parking lot theo policy |
-| Poison message trong queue nhiều message | Một payload sai giữa nhiều payload đúng | Không làm toàn bộ consumer group tê liệt vô thời hạn |
-| Dead-letter routing sai | DLX thiếu binding hoặc queue bị xóa trong test | Test phát hiện DLQ không nhận; không tuyên bố “không mất” |
-| Re-drive từ DLQ | Replay cùng `eventId` | Dedupe đúng và không tạo vòng lặp retry–DLQ |
-| Manual ack bị bỏ quên | Không gọi ack/nack một nhánh | Test phát hiện unacked tăng và consumer hết tín dụng QoS |
+| Unrecoverable validation error | Event missing a required field | Reject/quarantine per policy; no infinite requeue |
+| Transient HTTP timeout | Stub downstream to time out twice then succeed | Exact attempt count; zero duplicate side effects |
+| Database permanently unavailable | Stub DB to always fail | Retries exhaust -> DLQ or parking lot per policy |
+| Poison message among valid messages | One bad payload mixed with good payloads | Does not stall the entire consumer group indefinitely |
+| Misconfigured dead-letter routing | DLX missing binding or queue deleted in test | Test catches missing DLQ delivery; never assumes "no loss" |
+| Redrive from DLQ | Replay with the same `eventId` | Deduplicates cleanly without creating a retry–DLQ loop |
+| Forgotten manual ACK | Omit ack/nack on one code branch | Test detects rising unacked and exhausted QoS credit |
 
-**Lưu ý:** `AcknowledgeMode.AUTO` là container ack khi listener thành công, không phải RabbitMQ auto-ack ngay khi delivery. Với `MANUAL`, ứng dụng chịu trách nhiệm gọi `basicAck`/`basicNack` đúng trên channel và delivery tag. Cần test các nhánh exception sau khi transaction commit, trước ack, và sau khi retry exhausted.
+**Note:** `AcknowledgeMode.AUTO` means the container ACKs upon normal listener return, not broker auto-ack on delivery. With `MANUAL`, application code must invoke `basicAck`/`basicNack` on the right channel and delivery tag. Test exception paths after transaction commit, before ACK, and after retry exhaustion.
 
-### Ví dụ cấu hình listener có dead-letter path
+### Sample Listener Configuration with a Dead-Letter Path
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -469,27 +469,27 @@ public class OrderQueues {
 }
 ```
 
-Với queue được khai báo đủ DLX/DLQ, test có thể cố ý để listener reject `requeue=false` rồi chờ message xuất hiện tại `orders.created.dlq`. Cấu hình trên **chưa tự đặt retry count hoặc BackOff**; phải tạo retry policy riêng và kiểm chứng theo Spring AMQP version đang dùng.
+With a complete DLX/DLQ declared, tests can intentionally have the listener reject with `requeue=false` and verify the message arrives in `orders.created.dlq`. This configuration **does not set retry counts or backoff** by itself; configure a separate retry policy and verify it against your Spring AMQP version.
 
-Không sửa arguments của queue production đã tồn tại chỉ để thêm DLX trong một release mà chưa đánh giá compatibility. Đổi arguments có thể tạo `PRECONDITION_FAILED`; với topology có sẵn, cân nhắc broker policies/migration phù hợp.
+Never modify arguments of an existing production queue just to add a DLX in a release without compatibility planning. Changing arguments can trigger `PRECONDITION_FAILED`; for existing queues, use broker policies or a controlled queue migration.
 
-## 9. Định nghĩa “phát hành từng phần” cho producer và consumer
+## 9. Defining "Progressive Delivery" for Producers and Consumers
 
-Progressive delivery thường gồm **canary**, **rolling update** hoặc **blue–green**. Nhưng các kỹ thuật này hoạt động **không giống HTTP request routing** khi ứng dụng nhận message từ cùng một RabbitMQ queue.
+Progressive delivery normally uses **canary**, **rolling update**, or **blue–green** patterns. However, these behave **differently from HTTP request routing** when apps read from a shared RabbitMQ queue.
 
-### Với producer
+### For Producers
 
-Nếu producer nhận HTTP request, ingress/load balancer có thể hướng một phần request tới phiên bản mới; nhưng cả hai phiên bản có thể publish vào **cùng exchange**. Điều kiện an toàn là **consumer hiện tại phải đọc được cả event cũ lẫn event mới**.
+If an ingress/load balancer routes a slice of HTTP requests to a new producer version, both old and new producers still publish into the **same exchange**. Safety requires that **existing consumers can read both old and new events**.
 
-Khi áp dụng canary producer:
+When canarying producers:
 
-- Không đổi routing key hoặc schema phá tương thích cho 1% request nếu 99% consumer còn ở V1.
-- Có thể bật code mới bằng feature flag cho một tập business key ổn định.
-- Đo riêng publish confirms, returns, outbox lag và kết quả của event do V2 tạo.
+- Never switch to a breaking routing key or schema for 1% of requests while 99% of consumers remain on V1.
+- Optionally gate new behavior behind a feature flag keyed to a stable business identifier.
+- Measure publish confirms, returns, outbox lag, and outcomes specifically for V2-emitted events.
 
-### Với consumer
+### For Consumers
 
-Nếu hai deployment **V1 và V2 cùng consume một queue**, RabbitMQ phân phối các delivery giữa những consumer đang sẵn sàng. Tăng canary lên 1 pod trong 10 pod **không bảo đảm chính xác 10% message** tới V2, vì prefetch, tốc độ xử lý, consumer count và trạng thái ack ảnh hưởng phân phối.
+When **V1 and V2 deployments consume the same queue**, RabbitMQ distributes deliveries across ready consumers. Running 1 canary pod out of 10 pods **does not guarantee exactly 10% of messages** reach V2, because prefetch, processing speed, consumer count, and ACK timing skew dispatch.
 
 ```mermaid
 flowchart TD
@@ -502,11 +502,11 @@ flowchart TD
     Q -->|"Competing consumers"| V2
 ```
 
-Chỉ dùng canary chung queue khi **V1 và V2 đều có thể xử lý an toàn mọi message của queue**, và side effects có thể dedup/đối soát. Không dùng cùng queue để thử consumer V2 chưa tương thích với message V1 còn tồn tại.
+Share a queue for a canary only when **both V1 and V2 can safely process every message in the queue**, and side effects can be deduplicated and reconciled. Never attach a V2 consumer that breaks on remaining V1 backlog messages to the shared queue.
 
-### Shadow consumption qua queue riêng
+### Shadow Consumption via a Dedicated Queue
 
-Một mô hình kiểm thử an toàn hơn cho code xử lý mới:
+A safer pattern to validate new processing logic:
 
 ```text
 Topic exchange: orders.events
@@ -516,247 +516,247 @@ Topic exchange: orders.events
        +-- orders.created.shadow.q -> Consumer V2 shadow
 ```
 
-**Shadow queue nhận bản sao riêng** từ khi binding được tạo; không tự chứa event đã phát trước đó. Phải **tắt hoặc sandbox mọi side effect** của shadow consumer (email, thanh toán, ghi dữ liệu production), đồng thời giới hạn retention và lưu lượng broker. Shadow giúp so sánh parse/validation/logic, **không thay thế canary thật cho side effect cuối**.
+**A shadow queue receives its own copy** from the moment its binding is added; it does not backfill earlier events. You must **disable or sandbox all real side effects** on the shadow consumer (emails, payments, production writes) while bounding retention and broker load. Shadowing compares parsing, validation, and logic, **and does not replace a real canary for final side effects**.
 
-Nếu cần đo một phần traffic được quyết định chính xác theo business key, hãy thiết kế routing/feature flag có chủ đích và kiểm thử phân phối; không giả định số replica tương đương tỷ lệ delivery.
+If you need a precise traffic split by business key, build explicit routing or feature flags and verify distribution; never assume replica ratios equal delivery ratios.
 
-## 10. Thiết kế rollout theo expand → migrate → contract
+## 10. Designing Rollouts with Expand → Migrate → Contract
 
-Để phiên bản cũ và mới cùng tồn tại, cần đổi theo thứ tự **mở rộng khả năng nhận trước, thay đổi phát sau, loại bỏ cấu hình cũ cuối cùng**.
+For old and new versions to coexist, apply changes in order: **expand read/routing capacity first, migrate emissions second, contract legacy config last**.
 
 ```mermaid
 flowchart LR
-    A["Expand: thêm queue/binding/schema support"]
-    B["Migrate: deploy consumer hiểu cả V1/V2"]
-    C["Producer V2 phát dần"]
-    D["Quan sát và drain backlog"]
-    E["Contract: dọn phiên bản cũ sau xác minh"]
+    A["Expand: add queue/binding/schema support"]
+    B["Migrate: deploy consumers reading V1 & V2"]
+    C["Gradually emit from Producer V2"]
+    D["Observe and drain backlog"]
+    E["Contract: remove legacy versions after verification"]
     A --> B --> C --> D --> E
 ```
 
-### 10.1. Bước Expand
+### 10.1. Expand Step
 
-- Provision topology cần thiết **trước khi** producer bắt đầu phát bằng routing key mới.
-- Giữ binding cũ còn hiệu lực.
-- Chuẩn bị DLQ/parking lot và permission của consumer phiên bản mới.
-- Bổ sung consumer code hiểu schema V1 và V2, kể cả message V1 có thể còn trong queue.
+- Provision needed topology **before** producers emit with any new routing key.
+- Keep legacy bindings active.
+- Provision DLQ/parking queues and permissions for the new consumer version.
+- Deploy consumer code capable of reading both V1 and V2 schemas, including aged V1 backlog messages.
 
-### 10.2. Bước Migrate
+### 10.2. Migrate Step
 
-- Deploy một số consumer V2 hoặc shadow queue theo ràng buộc an toàn.
-- Kiểm thử với backlog cũ, duplicate, poison message và sự cố downstream.
-- Bật publish V2 theo một feature flag/nhóm traffic nhỏ nếu các consumer đã tương thích.
-- Theo dõi business success, retry/DLQ và latency theo version.
+- Deploy initial V2 consumers or shadow queues under safety constraints.
+- Test against aged backlogs, duplicates, poison messages, and downstream faults.
+- Enable V2 publishing behind a feature flag or small traffic cohort once all consumers are compatible.
+- Track business success, retry/DLQ, and latency segmented by version.
 
-### 10.3. Bước Contract
+### 10.3. Contract Step
 
-- Chỉ bỏ binding/queue/handler V1 khi biết chắc dữ liệu V1 không còn cần xử lý hoặc đã được migrate/replay.
-- Không `purgeQueue` để “dọn đường” trong production nếu backlog còn giá trị.
-- Ghi rõ điều kiện khôi phục và thời điểm không còn rollback về V1 được.
+- Remove V1 bindings/queues/handlers only when certain no V1 data still requires processing or all remaining data has been migrated/replayed.
+- Never call `purgeQueue` to "clear the path" in production while valuable backlog exists.
+- Document recovery rules and the point of no return for rolling back to V1.
 
-**Một queue chứa message là dữ liệu đang tồn tại, không phải cấu hình có thể xóa tùy ý.** Nâng cấp consumer phải tương thích với dữ liệu *đã được ghi vào queue*, không chỉ với producer đang chạy.
+**A queue holding messages is live persisted data, not disposable config.** Consumer upgrades must stay compatible with data *already sitting in the queue*, not only with live producers.
 
-## 11. Đặt cổng quyết định (release gates) trước rollout
+## 11. Setting Release Gates Before Rollout
 
-Mỗi bước tăng tỷ lệ canary nên có **điều kiện vào, điều kiện đạt và ngưỡng dừng** đã thống nhất trước khi deploy.
+Every canary ramp step should have pre-agreed **entry criteria, pass criteria, and halt thresholds** before deployment begins.
 
-| Gate | Phải chứng minh | Nếu không đạt |
+| Gate | Must Prove | If Not Met |
 |---|---|---|
-| **G0 — Build & contract** | Dependency phù hợp; các test V1↔V2, fixtures pass | Không phát hành |
-| **G1 — Broker integration** | Routing, confirms/returns, ack, retry/DLQ, idempotency pass | Sửa test/config, không canary |
-| **G2 — Staging soak/fault** | Tải, reconnect, redelivery, DLQ re-drive hoạt động | Không promote |
-| **G3 — Canary** | Không tăng bất thường business failure, DLQ, return, backlog và latency | Pause/rollback canary |
-| **G4 — Rolling** | V1/V2 cùng hoạt động; backlog và error budget trong ngưỡng | Dừng tăng rollout |
-| **G5 — Hoàn tất** | Drain/đối soát dữ liệu, alarm sạch, rollback window được quyết định | Chưa xóa topology/schema cũ |
+| **G0 — Build & contract** | Dependencies aligned; V1↔V2 and fixture tests pass | Do not release |
+| **G1 — Broker integration** | Routing, confirms/returns, ack, retry/DLQ, idempotency pass | Fix tests/config; no canary |
+| **G2 — Staging soak/fault** | Load, reconnects, redeliveries, DLQ redrives succeed | Do not promote |
+| **G3 — Canary** | No abnormal rise in business failures, DLQ, returns, backlog, latency | Pause/roll back canary |
+| **G4 — Rolling** | V1/V2 coexist; backlog and error budget stay within thresholds | Halt rollout ramp |
+| **G5 — Complete** | Data drained/reconciled, alarms clear, rollback window closed | Hold off deleting old topology/schemas |
 
-### Ví dụ tiêu chí minh họa
+### Illustrative Threshold Example
 
 ```text
-Canary observation window: 30 phút
-Điều kiện tối thiểu: đủ số event có ý nghĩa thống kê
+Canary observation window: 30 minutes
+Minimum sample: statistically meaningful event volume
 
-Stop immediately nếu:
-  mandatory returned messages không mong muốn > 0,
-  có charge/email trùng phát sinh do V2,
-  message lỗi không được DLQ/retry đúng chính sách,
-  user-facing business outcome sai.
+Stop immediately if:
+  unexpected mandatory returned messages > 0,
+  any duplicate charge/email caused by V2,
+  failed messages bypass configured DLQ/retry policy,
+  user-facing business outcomes are wrong.
 
-Hold/pause nếu:
-  retry rate hoặc DLQ ingress vượt baseline đã phê duyệt,
-  queue lag tăng liên tục dù traffic tương đương,
-  listener p95 tăng rõ và không do downstream chung.
+Hold/pause if:
+  retry rate or DLQ ingress exceeds approved baseline,
+  queue lag climbs steadily under comparable traffic,
+  listener p95 degrades significantly unrelated to shared downstreams.
 ```
 
-Các số lượng/thời gian trên là **minh họa phương pháp**. Ngưỡng thực tế phải do team xác định từ SLO và error budget; không so sánh p95 khi sample size quá nhỏ hoặc mix event khác biệt lớn.
+These numbers and durations **illustrate the method**. Real thresholds must reflect your SLOs and error budgets; never compare p95s across tiny samples or wildly different event mixes.
 
-### Phân biệt tín hiệu producer và consumer
+### Distinguishing Producer Signals from Consumer Signals
 
-- `RabbitTemplate` gọi thành công không chứng minh message đã tới queue.
-- Publisher confirm ACK không chứng minh consumer đã xử lý.
-- `mandatory`/returns không phát hiện **một subscriber bị thiếu** nếu message vẫn được route tới queue khác.
-- Queue ready bằng 0 có thể do consumer xử lý rất nhanh, không nhất thiết là mất message.
-- Listener count có thể tăng vì retry, không đồng nghĩa business events thành công tăng.
+- `RabbitTemplate` returning without error does not prove the message reached a queue.
+- Publisher confirm ACK does not prove a consumer processed it.
+- `mandatory`/returns do not catch **a single missing subscriber** if another queue still matched.
+- Queue `ready=0` may mean fast consumers, not necessarily lost messages.
+- Rising listener invocation counts may reflect retries, not higher business throughput.
 
-Do đó gate tốt phải kết hợp **broker metrics và business metrics**.
+Effective gates therefore combine **broker metrics and business metrics**.
 
-## 12. Giám sát canary và rolling deployment
+## 12. Monitoring Canaries and Rolling Deployments
 
-Theo dõi ít nhất bốn nhóm số liệu sau.
+Monitor at least these four metric groups.
 
 ### 12.1. Producer
 
-- Publish attempts/rate và lỗi chuyển đổi message.
-- Confirm ACK/NACK/timeout, độ trễ xác nhận.
-- `mandatory` returned messages và exchange/routing key ở mức label hữu hạn.
-- Outbox backlog/age và số event chưa được đối soát.
+- Publish attempt rates and conversion errors.
+- Confirm ACK/NACK/timeout counts and confirmation latency.
+- `mandatory` returned messages with bounded exchange/routing-key labels.
+- Outbox backlog/age and unreconciled event counts.
 
 ### 12.2. Broker
 
-- `messages_ready`, `messages_unacknowledged`, consumer count **theo queue**.
-- Deliver/ack/redelivery rate và queue ingress.
+- `messages_ready`, `messages_unacknowledged`, and consumer counts **per queue**.
+- Deliver/ack/redelivery rates and queue ingress.
 - Resource alarms, memory/disk headroom, connection/channel churn.
-- Quorum queue/replica health nếu sử dụng.
+- Quorum queue/replica health where applicable.
 
 ### 12.3. Consumer
 
-- Listener success/failure và latency P50/P95/P99.
-- Retry count, exception category, số message bị chuyển DLQ.
-- Số consumer thực tế, prefetch, batch size, thời gian graceful shutdown.
-- Trạng thái dedup/inbox và lỗi downstream.
+- Listener success/failure counts and P50/P95/P99 latencies.
+- Retry counts, exception categories, and DLQ transfer rates.
+- Actual consumer counts, prefetch, batch sizes, and graceful shutdown duration.
+- Dedup/inbox state and downstream error rates.
 
-### 12.4. Nghiệp vụ
+### 12.4. Business
 
-- Tỷ lệ order được cập nhật, email gửi hoặc index tạo thành công.
-- Duplicate side effects theo `eventId`/business key.
-- Event age / end-to-end latency từ event được tạo tới khi xử lý hoàn tất.
-- Số event cần replay và thời gian khôi phục backlog.
+- Order update rates, sent emails, or search index completions.
+- Duplicate side effects per `eventId`/business key.
+- Event age / end-to-end latency from creation to final business completion.
+- Events awaiting replay and backlog recovery time.
 
-Ví dụ bảng quyết định:
+Sample decision table:
 
-| Tín hiệu | Khả năng | Cách phản ứng |
+| Signal | Likely Cause | Response |
 |---|---|---|
-| Producer confirms bình thường, queue ready tăng | Consumer không theo kịp hoặc dừng | Kiểm tra listener/downstream/concurrency |
-| Returned publish tăng ngay sau deploy | Routing key/binding sai | Pause producer mới, sửa topology, xác định event cần replay |
-| DLQ tăng chỉ ở consumer V2 | Converter/logic V2 hồi quy | Dừng V2, giữ DLQ để điều tra |
-| Duplicate business outcomes | Idempotency hoặc ack/replay sai | Dừng đường side effect, đối soát dữ liệu trước replay |
-| Unacked cao, consumer count vẫn có | Manual ack quên, xử lý chậm, prefetch lớn | Kiểm tra ack và Thread/DB/API state |
-| Metric biến mất sau nâng framework | Meter/tag hoặc Observation thay đổi | Khôi phục instrumentation/alert trước promote |
+| Producer confirms normal, queue `ready` grows | Consumers falling behind or stopped | Check listeners, downstreams, concurrency |
+| Returned publishes jump right after deploy | Wrong routing key/binding | Pause new producer, fix topology, identify events to replay |
+| DLQ spikes only on consumer V2 | V2 converter/logic regression | Halt V2; preserve DLQ for investigation |
+| Duplicate business outcomes | Broken idempotency or ACK/replay handling | Stop side-effect path; reconcile data before replaying |
+| High unacked with active consumers | Forgotten manual ACK, slow handler, excessive prefetch | Inspect ACKs, threads, DB, and API health |
+| Metrics vanish after framework upgrade | Meter/tag or Observation changes | Restore instrumentation/alerts before promoting |
 
-**Đừng dùng `eventId`, `orderId` hoặc `traceId` làm nhãn Micrometer/Prometheus** vì cardinality có thể rất cao. Lưu chúng trong structured log/tracing và inbox/outbox có kiểm soát.
+**Never use `eventId`, `orderId`, or `traceId` as Micrometer/Prometheus labels** due to unbounded cardinality. Keep them in structured logs, distributed traces, and controlled inbox/outbox tables.
 
-## 13. Khi nào nên pause, rollback hoặc roll forward?
+## 13. When to Pause, Roll Back, or Roll Forward?
 
-Không phải lỗi nào cũng nên rollback ngay; đôi khi sửa một binding hoặc feature flag sẽ an toàn hơn. Quyết định phải dựa trên **các thay đổi đã xảy ra với message và dữ liệu**.
+Not every error calls for an immediate rollback; sometimes fixing a binding or flipping a feature flag is safer. Base decisions on **what already happened to messages and data**.
 
-| Tình huống | Hướng xử lý thường phù hợp | Điều kiện |
+| Scenario | Typical Best Action | Condition |
 |---|---|---|
-| Canary V2 parse event V1 lỗi, producer vẫn phát V1 | **Rollback/pause consumer V2** | Consumer V1 còn đọc được backlog |
-| Producer V2 mới phát V2 phá tương thích | **Ngừng phát V2**, cân nhắc adapter/roll forward | Không rollback consumer về V1 khi queue còn V2 chưa xử lý |
-| Sai binding mới gây unroutable | **Sửa topology**, đối soát/replay từ outbox | Event có nguồn phục hồi và idempotency |
-| Retry policy gây vòng requeue | **Tắt consumer lỗi**, sửa policy, giữ DLQ/backlog | Không xóa dữ liệu đang chờ |
-| Schema DB đã migration một chiều | Có thể phải **roll forward** hoặc restore có kiểm soát | Rollback binary không khôi phục schema |
-| Broker major upgrade thay đổi feature flags/queue type | Theo **quy trình khôi phục broker** riêng | Không giả định downgrade broker được hỗ trợ |
-| Side effect thanh toán/email đã xảy ra sai | Incident response nghiệp vụ + reconciliation | Deploy lại code cũ không đảo ngược side effect |
+| Canary V2 fails parsing V1 events while producers still emit V1 | **Roll back/pause consumer V2** | Consumer V1 can still process backlog |
+| New producer V2 emits breaking V2 payloads | **Stop emitting V2**; consider adapter/roll-forward | Never roll consumers back to V1 while unprocessed V2 sits in queues |
+| Missing new binding causes unroutables | **Fix topology**, reconcile/replay from outbox | Events have a durable source and idempotency |
+| Retry policy causes requeue loop | **Stop faulty consumers**, fix policy, preserve DLQ/backlog | Never delete waiting data |
+| DB schema underwent one-way migration | May need **roll-forward** or controlled restore | Binary rollback will not revert DB schemas |
+| Broker major upgrade altered feature flags/queue types | Follow **dedicated broker recovery plan** | Never assume broker downgrade is supported |
+| External payment/email side effects ran wrongly | Business incident response + reconciliation | Redeploying old code does not undo external side effects |
 
-**Rollback binary không phải là “undo mọi sự kiện”.** Nó chỉ đổi code/config đang chạy, không xóa message đã publish, không hoàn nguyên ack, database transaction hoặc API ngoài.
+**A binary rollback is not "undo all events".** It only swaps running code/config; it does not erase published messages or undo ACKs, database transactions, or external API calls.
 
-## 14. Kế hoạch rollback ứng dụng phải được soạn trước release
+## 14. Write Application Rollback Plans Before Releasing
 
-Một rollback khả thi gồm **người quyết định, điều kiện kích hoạt, thao tác dừng luồng lỗi, phương án phục hồi, tiêu chí xác minh và cửa sổ tương thích**.
+An actionable rollback plan defines **decision makers, trigger conditions, steps to halt faulty flows, recovery methods, verification criteria, and compatibility windows**.
 
-### Runbook đề xuất
+### Recommended Runbook
 
-1. **Phát hiện và xác nhận:** chỉ rõ metric/alert, version bị ảnh hưởng, event ID mẫu, thời điểm bắt đầu.
-2. **Ngăn phát sinh tác động sai:** pause canary, tắt feature flag producer V2 hoặc chặn nguồn side effect theo runbook được phê duyệt.
-3. **Giữ lại dữ liệu:** bảo vệ outbox, queue ready/unacked và DLQ; không purge queue hay xóa binding khi chưa đánh giá.
-4. **Xác định tính tương thích:** consumer V1 có đọc được event đang nằm trong queue không? DB schema có còn tương thích không?
-5. **Chọn hành động:** rollback deployment, roll forward hotfix, thay đổi binding/feature flag hoặc cô lập queue.
-6. **Thực hiện có kiểm soát:** chỉ định owner và ghi lại timestamp/version/broker/vhost của thay đổi.
-7. **Theo dõi redelivery:** khi consumer V2 dừng, message chưa ack có thể được giao lại; inbox/idempotency phải xử lý được.
-8. **Đối soát và replay:** xác định event bị thiếu/thừa từ outbox, DLQ, event store và business DB; giữ `eventId`.
-9. **Xác minh sau khôi phục:** các message mới route đúng, backlog được drain, DLQ ổn định, không có side effect trùng.
-10. **Đóng sự cố:** lưu bằng chứng, bổ sung regression case và cải thiện release gate trước lần thử tiếp.
+1. **Detect and confirm:** identify exact metrics/alerts, affected versions, sample event IDs, and start timestamp.
+2. **Halt bad side effects:** pause canary, turn off producer V2 feature flags, or isolate side-effect paths per approved runbook.
+3. **Preserve data:** safeguard outboxes, ready/unacked queues, and DLQs; never purge queues or delete bindings before assessing.
+4. **Assess compatibility:** can consumer V1 read events currently sitting in the queue? Is the DB schema still compatible?
+5. **Choose action:** roll back deployment, roll forward a hotfix, repair bindings/feature flags, or isolate queues.
+6. **Execute under control:** assign an owner and log timestamp/version/broker/vhost for every change.
+7. **Watch redeliveries:** stopping consumer V2 can trigger redelivery of unacked messages; inbox/idempotency must absorb them.
+8. **Reconcile and replay:** identify missing/extra events across outbox, DLQ, event store, and business DB; preserve `eventId`.
+9. **Verify post-recovery:** new messages route cleanly, backlogs drain, DLQ stabilizes, and zero duplicate side effects occur.
+10. **Close incident:** archive evidence, add regression tests, and tighten release gates before the next attempt.
 
-### Ví dụ thao tác Kubernetes minh họa
+### Illustrative Kubernetes Commands
 
 ```bash
-# Chỉ dùng khi rollout policy và quyền vận hành đã cho phép.
+# Run only when permitted by rollout policy and operational access.
 kubectl rollout status deployment/orders-consumer -n orders
 
-# Tạm dừng một rollout đang triển khai.
+# Pause an ongoing rollout.
 kubectl rollout pause deployment/orders-consumer -n orders
 
-# Xem các revision trước khi chọn hướng rollback.
+# Inspect revisions before choosing a rollback target.
 kubectl rollout history deployment/orders-consumer -n orders
 
-# Thao tác này CHỈ đổi deployment binary/config, không undo message.
+# This ONLY reverts deployment binary/config; it does NOT undo messages.
 kubectl rollout undo deployment/orders-consumer -n orders
 ```
 
-**Không chạy `rollout undo` một cách mù quáng** nếu producer V2 đã phát payload mới, DB đã đổi schema hoặc topology đã thay thế. Trong các trường hợp ấy, có thể cần deploy một **consumer bridge** hiểu cả V1/V2 rồi mới quyết định co cụm phiên bản.
+**Never run `rollout undo` blindly** if producer V2 already emitted new payloads, the DB schema changed, or topology was replaced. In such cases you may need a **bridge consumer** understanding both V1 and V2 before scaling down versions.
 
-### Pause rollout khác stop consumer
+### Pausing a Rollout ≠ Stopping Consumers
 
-`kubectl rollout pause` ngừng tiến trình cập nhật Deployment, **không tự dừng các pod đang chạy**. Nếu phiên bản canary đang xử lý message sai, phải có phương án thực sự vô hiệu hóa listener của nó (feature flag, scale/điều phối phù hợp hoặc remove khỏi queue theo kế hoạch). Chỉ pause Deployment rồi giả định V2 không còn consume là sai.
+`kubectl rollout pause` freezes Deployment rollout progress; **it does not stop already-running pods**. If canary pods are mishandling messages, actively disable their listeners (via feature flag, scaling down, or scheduled queue detach). Merely pausing the Deployment and assuming V2 stopped consuming is wrong.
 
-## 15. Khôi phục message: outbox, DLQ và replay
+## 15. Message Recovery: Outbox, DLQ, and Replay
 
-Khi release sai gây mất route hoặc lỗi xử lý, có thể không có cách “undo” đơn giản. Nguồn phục hồi quyết định khả năng replay:
+When a bad release loses routes or fails processing, there is rarely a simple "undo". Your recovery source determines what can be replayed:
 
-| Nguồn | Dùng được để | Điều phải lưu ý |
+| Source | Useful For | Caveats |
 |---|---|---|
-| **Transactional outbox** | Publish lại ý định phát event đã commit với DB | Relay có thể gửi lặp sau confirm không rõ |
-| **DLQ/parking lot** | Điều tra payload lỗi và thử lại sau khi sửa code | Cần giữ metadata, retry policy, tránh vòng lặp |
-| **Alternate exchange/fallback queue** | Lưu một số message unroutable theo topology đã cấu hình | Không tự lưu các message phát trước lúc fallback tồn tại |
-| **Event store/CDC** | Backfill theo ID hoặc khoảng thời gian | Giữ ordering/version/idempotency |
-| **Business DB** | Tái tạo event nếu dữ liệu gốc đủ | Không phải mọi thông tin event đều khôi phục được |
-| **Không giữ nguồn** | Chỉ có thể điều tra/phục hồi thủ công khi khả thi | Không được tuyên bố “đã replay đầy đủ” |
+| **Transactional outbox** | Republishing publish intents committed with the DB | Relay may emit duplicates after uncertain confirms |
+| **DLQ / parking lot** | Investigating failed payloads and retrying after fixes | Retain metadata, retry policy, and loop guards |
+| **Alternate exchange / fallback queue** | Capturing unroutable messages per configured topology | Does not capture messages sent before fallback existed |
+| **Event store / CDC** | Backfilling by ID or time window | Preserve ordering, versions, and idempotency |
+| **Business DB** | Reconstructing events if source columns suffice | Not all original event details may be reconstructible |
+| **No durable source** | Manual investigation/recovery only where possible | Never claim "complete replay" |
 
-### Quy trình re-drive chuẩn
+### Standard Redrive Procedure
 
 ```text
-1. Xác định phạm vi: vhost, exchange, routing key, queue, từ T1 đến T2.
-2. Truy danh sách eventId bị ảnh hưởng từ outbox/DLQ/event store.
-3. Sửa schema/routing/binding/retry và test bằng một event không gây side effect.
-4. Đối soát event nào đã tạo business outcome, event nào chưa.
-5. Replay với eventId gốc, rate limit và ghi dấu replayAttempt.
-6. Giám sát queue ready/unacked, retry/DLQ, confirms và business success.
-7. Dừng khi có dấu hiệu duplicate side effect hoặc backlog tăng bất thường.
-8. Đối chiếu số lượng và kết quả nghiệp vụ, rồi lưu audit trail.
+1. Define scope: vhost, exchange, routing key, queue, from T1 to T2.
+2. Extract affected eventId list from outbox/DLQ/event store.
+3. Fix schema/routing/bindings/retry and test with one non-mutating/sandboxed event.
+4. Reconcile which events already produced business outcomes vs. which did not.
+5. Replay with original eventId, rate limits, and a replayAttempt marker.
+6. Monitor queue ready/unacked, retry/DLQ, confirms, and business success.
+7. Halt immediately on duplicate side effects or abnormal backlog growth.
+8. Reconcile counts and business results, then save the audit trail.
 ```
 
-Không dùng “republish mọi message trong DLQ” như thao tác chuẩn không cần kiểm tra. Một số event đã được xử lý thành công ở nơi khác, có thể mang version không còn được hỗ trợ, hoặc sẽ kích hoạt lại payment/email. Cần **xác minh idempotency, phiên bản schema và quyền truy cập** trước khi re-drive.
+Never treat "republish everything in the DLQ" as a blind standard action. Some events may already have succeeded elsewhere, carry retired schema versions, or re-trigger payments/emails. Always **verify idempotency, schema versions, and access rights** before redriving.
 
-## 16. Broker upgrade là một change riêng với rollback riêng
+## 16. Broker Upgrades Are Separate Changes with Separate Rollbacks
 
-Nâng Spring Boot/Spring AMQP và nâng RabbitMQ broker **không nhất thiết phải xảy ra cùng lúc**. Nếu có thể, hãy tách để giảm số biến và dễ xác định nguyên nhân:
+Upgrading Spring Boot/Spring AMQP and upgrading the RabbitMQ broker **do not have to happen simultaneously**. Whenever possible, separate them to reduce variables and simplify root-cause isolation:
 
 ```text
-Phase A: nâng ứng dụng, giữ broker stable
+Phase A: upgrade application, keep broker stable
        -> contract tests, integration, canary, rollback window
 
-Phase B: nâng broker theo supported upgrade path
+Phase B: upgrade broker along supported upgrade path
        -> feature flags, Erlang/OTP, queue types, cluster health
-       -> test client cũ/mới và bài kiểm thử giao nhận
+       -> test old/new clients and delivery guarantees
 ```
 
-Khi broker major upgrade, cần đọc **đúng tài liệu release đích** về upgrade path, feature flags, classic/quorum queue, plugins và khả năng downgrade. Một số thay đổi metadata, queue type hoặc feature flags **không thể đảo ngược bằng đổi image tag**.
+For major broker upgrades, read **your exact target release's documentation** on upgrade paths, feature flags, classic/quorum queues, plugins, and downgrade support. Many metadata, queue type, or feature flag changes **cannot be reversed by changing a container image tag**.
 
-Kế hoạch khôi phục broker có thể gồm:
+Broker recovery plans may include:
 
-- Snapshot/backup definitions theo quy trình, lưu secret/certificate an toàn.
-- Phương án blue–green cluster có kiểm soát, chống publish kép và duplicate.
-- Lượng disk/memory headroom để duy trì replication/recovery.
-- Thứ tự cutover producer/consumer và cách xử lý unacked deliveries.
-- Đối soát message backlog trước/sau migration; không giả định definitions backup là backup đầy đủ message.
+- Scheduled definitions snapshots/backups plus secure secret/certificate backups.
+- Controlled blue–green clusters guarding against dual publishing and duplicates.
+- Disk/memory headroom to sustain replication and recovery.
+- Producer/consumer cutover sequence and unacked delivery handling.
+- Pre/post-migration backlog reconciliation; never assume definitions backups include messages.
 
-**Không khuyến nghị downgrade broker không được nhà cung cấp hỗ trợ** chỉ để khắc phục một incident nhanh. Khi quay về cluster cũ, cần xem lại dữ liệu đã nhận trên cluster mới và kế hoạch đồng bộ, tránh vừa mất vừa nhân bản message.
+**Never perform vendor-unsupported broker downgrades** just to patch an incident quickly. When falling back to an older cluster, account for data already accepted on the new cluster and sync carefully to avoid both message loss and duplication.
 
-## 17. Thực hành: mô phỏng một release sai và cách quyết định khôi phục
+## 17. Practice: Simulating a Broken Release and Choosing Recovery
 
-### Bối cảnh
+### Context
 
-Service `orders-producer` và `orders-search-consumer` dùng:
+`orders-producer` and `orders-search-consumer` use:
 
 ```text
 Exchange: orders.events (topic)
@@ -765,92 +765,92 @@ Event:    OrderCreatedV1
 Consumer: @RabbitListener(queues="orders.search.q")
 ```
 
-Phiên bản V2 muốn bổ sung `customerTier` và đổi routing key sang `order.created.v2`.
+Release V2 wants to add `customerTier` and change the routing key to `order.created.v2`.
 
-### Lần triển khai sai
+### Broken Deployment
 
-1. Producer V2 bắt đầu phát `order.created.v2`.
-2. Binding `order.created.v2` chưa được provision.
-3. Producer không bật mandatory returns và không đối soát outbox.
-4. Queue `orders.search.q` không nhận event mới, nhưng publish API không ném exception.
-5. Đội vận hành thử rollback producer về V1; các event V2 **đã phát sai route** không tự được tạo lại.
+1. Producer V2 starts emitting `order.created.v2`.
+2. Binding `order.created.v2` was not provisioned yet.
+3. Producer lacked mandatory returns and outbox reconciliation.
+4. `orders.search.q` receives zero new events, yet the publish API throws no exception.
+5. Operators roll the producer back to V1; V2 events **already sent to a dead route** do not magically regenerate.
 
-### Cách triển khai đúng
+### Proper Deployment
 
-1. Provision binding/schema V2 và thử bằng broker thật trước.
-2. Deploy consumer V2 biết cả V1/V2; backlog V1 vẫn xử lý được.
-3. Bật correlated confirms/returns và đối soát outbox.
-4. Canary producer V2 có metric theo event version và business outcome.
-5. Nếu metrics không ổn, **dừng phát V2**, không xóa topology V2 ngay.
-6. Xác định event thiếu từ outbox/event store và replay có kiểm soát theo `eventId`.
-7. Chỉ contract/bỏ V1 sau khi các queue và consumer cũ đã drain/migrate.
+1. Provision the V2 binding/schema and test against a real broker first.
+2. Deploy consumer V2 supporting both V1 and V2; V1 backlogs keep draining.
+3. Enable correlated confirms/returns and outbox reconciliation.
+4. Canary producer V2 with metrics segmented by event version and business outcome.
+5. If metrics degrade, **stop emitting V2** without deleting V2 topology immediately.
+6. Identify missing events from outbox/event store and replay safely using original `eventId`s.
+7. Contract/remove V1 only after old queues and consumers have drained and migrated.
 
-### Ba câu hỏi kiểm tra trước khi rollback
+### Three Questions Before Rolling Back
 
-1. **Có payload mới đang tồn tại trong queue/DLQ không?** Nếu có, consumer cũ có hiểu không?
-2. **Có side effect đã xảy ra ngoài hệ thống không?** Nếu có, undo binary không đảo ngược tác động đó.
-3. **Có nguồn khôi phục event không?** Nếu không, rollback chỉ dừng lỗi mới chứ không tự phục hồi dữ liệu đã mất.
+1. **Are new payloads sitting in queues/DLQs?** If so, can the old consumer understand them?
+2. **Did external side effects already happen?** If so, undoing the binary does not reverse them.
+3. **Do we have a source to recover events?** If not, rollback stops new errors without restoring lost data.
 
-## 18. Các lỗi nhận thức thường gặp
+## 18. Common Misconceptions
 
-**“Canary 1/10 consumer nghĩa là đúng 10% message chạy V2.”** Không. Competing consumers phân phối theo credit, prefetch, consumer count và tốc độ; không cam kết tỷ lệ chính xác.
+**"A 1/10 consumer canary means exactly 10% of messages go to V2."** False. Competing consumers distribute by credit, prefetch, consumer count, and speed; no exact percentage is guaranteed.
 
-**“Rollback consumer V2 về V1 là an toàn nếu CI đã xanh.”** Chưa chắc. Producer có thể đã phát V2 schema không tương thích; queue còn backlog V2.
+**"Rolling back consumer V2 to V1 is safe as long as CI is green."** Not necessarily. Producers may already have sent incompatible V2 schemas sitting in the queue backlog.
 
-**“Publisher confirm ACK nghĩa là mọi subscriber đã xử lý.”** Sai. Confirm là tín hiệu broker về publish, không phải consumer business completion.
+**"Publisher confirm ACK means every subscriber processed the message."** False. Confirm only reflects broker publish acceptance, not consumer business completion.
 
-**“`mandatory` phát hiện mọi queue thiếu binding.”** Sai. Nếu message vẫn route vào một queue khác, không có nghĩa mọi subscriber bắt buộc đã nhận.
+**"`mandatory` catches every queue missing a binding."** False. If a message still routes to another queue, missing subscribers will not trigger a return.
 
-**“`TestRabbitTemplate` test thành công là không cần test broker.”** Sai. Nó không mô phỏng đầy đủ broker routing, ack, confirms hay DLQ.
+**"`TestRabbitTemplate` passing means we don't need real broker tests."** False. It does not simulate real broker routing, ACKs, confirms, or DLQs.
 
-**“Retry và redelivery không ảnh hưởng business nếu listener dùng AUTO ack.”** Sai. Nếu side effect hoàn tất trước khi ack tới broker, event có thể bị giao lại.
+**"Retries and redeliveries cannot affect business logic if listeners use `AUTO` ack."** False. If side effects commit before ACK reaches the broker, redelivery can still happen.
 
-**“Tăng consumer concurrency là rollback của latency regression.”** Không nhất thiết. Nếu downstream đã quá tải, tăng concurrency còn gây nhiều timeout/retry hơn.
+**"Increasing consumer concurrency fixes latency regressions."** Not always. If downstreams are already saturated, higher concurrency worsens timeouts and retries.
 
-**“Xóa queue/DLQ sẽ giúp deploy sạch.”** Không. Xóa/purge có thể làm mất dữ liệu cần xử lý; cần đánh giá backlog và replay.
+**"Deleting/purging queues/DLQs gives a clean deploy."** False. Purging destroys data needing processing; evaluate backlogs and replay properly.
 
-**“Rollback Docker tag broker tự đưa dữ liệu về trạng thái cũ.”** Không. Broker metadata, feature flags, queue type và message đã xử lý không tự đảo ngược.
+**"Reverting the broker's Docker tag automatically restores old state."** False. Broker metadata, feature flags, queue types, and processed messages do not auto-revert.
 
-## 19. Checklist phát hành Spring AMQP an toàn
+## 19. Safe Spring AMQP Release Checklist
 
-### Trước release
+### Before Release
 
-- [ ] Có inventory runtime/BOM, Java client, broker, topology và tài khoản/vhost.
-- [ ] Có fixtures V1/V2; producer/consumer chạy được trong giai đoạn cùng tồn tại.
-- [ ] Unit, contract, integration trên broker thật, DLQ và idempotency đều pass.
-- [ ] Confirm/returns, retry, ack, outbox và inbox đã kiểm chứng bằng failure-path.
-- [ ] Có baseline và go/no-go thresholds theo SLO, không chỉ “ứng dụng start”.
-- [ ] Có backup/migration plan cho topology và dữ liệu, rollback window rõ ràng.
-- [ ] Có người trực, quyền thao tác và runbook phù hợp từng môi trường.
+- [ ] Inventoried runtime/BOM, Java client, broker, topology, and accounts/vhosts.
+- [ ] Created V1/V2 fixtures; producers/consumers verified under coexistence.
+- [ ] Unit, contract, real-broker integration, DLQ, and idempotency tests all pass.
+- [ ] Confirms/returns, retries, ACKs, outbox, and inbox verified along failure paths.
+- [ ] Captured baseline and SLO-driven go/no-go thresholds, not just "app starts".
+- [ ] Documented topology/data backup and migration plans with a clear rollback window.
+- [ ] Assigned on-call owners, operational permissions, and environment-specific runbooks.
 
-### Trong release
+### During Release
 
-- [ ] Provision topology tương thích trước khi producer phát event mới.
-- [ ] Rollout consumer mới **hiểu message cũ trước**, sau đó mới bật producer/schema mới.
-- [ ] Canary được quan sát đủ thời gian và mẫu traffic; biết rõ shared queue vs shadow queue.
-- [ ] Giám sát confirm, returns, queue ready/unacked, DLQ, business outcomes và duplicate effects.
-- [ ] Có khả năng pause/thực sự vô hiệu hóa đường xử lý lỗi; không chỉ pause rollout controller.
+- [ ] Provisioned compatible topology before producers emit new events.
+- [ ] Rolled out new consumers **reading old messages first**, then switched producers/schemas.
+- [ ] Observed canaries over sufficient duration and traffic; respected shared vs. shadow queues.
+- [ ] Monitored confirms, returns, queue ready/unacked, DLQs, business outcomes, and duplicate effects.
+- [ ] Maintained a way to pause/actually disable faulty handlers, not just pause rollout controllers.
 
-### Khi cần khôi phục
+### When Recovery Is Needed
 
-- [ ] Xác nhận tính tương thích của consumer cũ với payload đang chờ.
-- [ ] Ngăn side effect sai tiếp tục xảy ra mà không làm mất backlog.
-- [ ] Chọn rollback, roll forward hoặc bridge dựa trên schema/topology/data state.
-- [ ] Outbox, DLQ, event store và audit trail được bảo vệ.
-- [ ] Replay có dedup, rate limit và xác minh kết quả cuối.
-- [ ] Sau khôi phục, bổ sung regression case để lỗi không lặp lại ở release sau.
+- [ ] Confirmed old-consumer compatibility with waiting payloads.
+- [ ] Halted bad side effects without losing backlogs.
+- [ ] Chose rollback, roll-forward, or bridging based on schema/topology/data state.
+- [ ] Protected outboxes, DLQs, event stores, and audit trails.
+- [ ] Replayed with deduplication, rate limits, and end-outcome verification.
+- [ ] Added post-incident regression tests so the failure cannot recur in future releases.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một release `RabbitTemplate`/`@RabbitListener` cần kiểm thử cả routing, confirms, retry, ack và DLQ, không chỉ business method?
-2. Khi consumer V2 nhận được message V1 còn tồn tại trong queue, điều này kiểm chứng dạng tương thích nào?
-3. Vì sao một pod consumer V2 trong chín pod V1 không đảm bảo nhận đúng 10% deliveries?
-4. Shadow queue hỗ trợ quan sát điều gì, và tại sao phải tắt side effect thật?
-5. Nếu producer V2 đã phát event V2 nhưng consumer V1 không đọc được, rollback consumer về V1 có an toàn không?
-6. Publisher confirm ACK và mandatory return khác nhau thế nào? Chúng có chứng minh tất cả subscriber nhận message không?
-7. Vì sao crash sau commit DB nhưng trước consumer ack yêu cầu idempotency?
-8. `kubectl rollout pause` có làm consumer V2 ngừng đọc queue ngay không?
-9. Khi sửa một binding thiếu, các event đã bị unroutable trước đó có tự xuất hiện lại không? Cần nguồn nào để replay?
-10. Vì sao nâng broker major có thể cần kế hoạch khôi phục khác với rollback application image?
+1. Why must a `RabbitTemplate`/`@RabbitListener` release test routing, confirms, retries, ACKs, and DLQs—not just business methods?
+2. When consumer V2 receives a V1 message still sitting in a queue, which compatibility direction does that verify?
+3. Why does one V2 consumer pod alongside nine V1 pods not guarantee receiving exactly 10% of deliveries?
+4. What does a shadow queue help observe, and why must real side effects be disabled on it?
+5. If producer V2 already emitted V2 events that consumer V1 cannot parse, is rolling consumers back to V1 safe?
+6. How do publisher confirm ACKs differ from mandatory returns? Do either prove every subscriber received the message?
+7. Why does a crash after DB commit but before consumer ACK require idempotency?
+8. Does `kubectl rollout pause` immediately stop consumer V2 from reading the queue?
+9. After fixing a missing binding, do previously unroutable events automatically reappear? Which sources enable replay?
+10. Why can a major broker upgrade require a different recovery plan than rolling back an application image?
 
-**Ghi nhớ:** **Phát hành từng phần chỉ an toàn khi phiên bản cũ, phiên bản mới và dữ liệu đang nằm trong RabbitMQ còn tương thích.** Trước release, tạo regression suite trên broker thật cho `RabbitTemplate`, `@RabbitListener`, routing, confirms/returns, ack, retry, DLQ và idempotency. Khi canary/rolling, theo dõi cả tín hiệu giao nhận lẫn business outcomes; với competing consumers, số replica không đảm bảo tỷ lệ message. Khi sự cố xảy ra, **giữ dữ liệu, dừng luồng tạo side effect sai, đối chiếu schema/topology, rồi mới chọn rollback, roll forward hoặc replay có kiểm soát**. Rollback code không có nghĩa rollback message hay business transaction.
+**Remember:** **Progressive delivery is safe only while old versions, new versions, and messages sitting in RabbitMQ remain compatible.** Before releasing, run a real-broker regression suite covering `RabbitTemplate`, `@RabbitListener`, routing, confirms/returns, ACKs, retries, DLQs, and idempotency. During canaries and rolling updates, monitor both delivery signals and business outcomes; with competing consumers, replica counts never guarantee exact traffic percentages. When incidents strike, **preserve data, stop bad side-effect paths, verify schemas/topology, and then execute a controlled rollback, roll-forward, or replay**. Rolling back code never rolls back messages or business transactions.

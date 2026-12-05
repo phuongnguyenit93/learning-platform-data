@@ -1,30 +1,30 @@
-# Đưa implementation detail ra khỏi public API
+# Keeping Implementation Details Out of the Public API
 
-Trong ứng dụng Spring Modulith, việc chia mã thành các package `catalog`, `ordering`, `billing` chưa bảo đảm các module có thể thay đổi độc lập. Nếu `ordering` gọi thẳng `catalog.internal.ProductJpaRepository` hoặc một API của `catalog` trả về `ProductEntity`, chi tiết triển khai vẫn bị truyền qua ranh giới. Hậu quả là thay đổi bảng dữ liệu, ORM, thuật toán định giá hoặc trạng thái nội bộ ở `catalog` có thể buộc các module tiêu thụ phải sửa theo.
+In a Spring Modulith application, splitting code into packages like `catalog`, `ordering`, and `billing` does not guarantee that modules can evolve independently. If `ordering` calls `catalog.internal.ProductJpaRepository` directly or a `catalog` API returns `ProductEntity`, implementation details still cross the boundary. As a result, changing a database table, ORM, pricing algorithm, or internal state in `catalog` can force consuming modules to change alongside it.
 
-**Đưa implementation detail ra khỏi public API** nghĩa là chỉ công bố **hợp đồng nghiệp vụ có ý nghĩa với bên sử dụng**, còn entity lưu trữ, repository, framework, adapter, thuật toán và cấu trúc điều phối nằm phía sau ranh giới. Bài học thuộc chương **Thiết kế module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Sau khi cải thiện hợp đồng, ta sẽ dùng `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp cùng quality gate CI để ngăn phụ thuộc sai và hồi quy.
+**Keeping implementation details out of the public API** means exposing only **a business contract meaningful to consumers**, while storage entities, repositories, frameworks, adapters, algorithms, and orchestration structures stay behind the boundary. This lesson belongs to the **Module Design** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. After refining the contract, we will use `ApplicationModules.verify()`, `@ApplicationModuleTest`, event, database, and integration tests together with CI quality gates to prevent invalid dependencies and regressions.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Hoàn thành bài này, bạn có thể:
+Upon completing this lesson, you can:
 
-1. Nhận diện các đường rò rỉ triển khai qua tham số, kiểu trả về, generic, exception, event và hành vi của API.
-2. Thiết kế request/response DTO, value object và interface thể hiện năng lực nghiệp vụ mà không xuất bản JPA entity hoặc repository.
-3. Đặt đúng API ở package gốc hoặc `@NamedInterface`, giữ triển khai trong package nội bộ của closed module.
-4. Refactor một API đã bị tiêu thụ ở nhiều nơi bằng lộ trình có kiểm chứng, hạn chế thay đổi hành vi.
-5. Phân biệt lỗi mà `ApplicationModules.verify()` phát hiện với lỗi về contract, transaction, đồng thời, sự kiện và dữ liệu phải kiểm thử bổ sung.
+1. Identify leaks of implementation details via API parameters, return types, generics, exceptions, events, and behavior.
+2. Design request/response DTOs, value objects, and interfaces expressing business capabilities without publishing JPA entities or repositories.
+3. Place APIs properly in the root package or a `@NamedInterface`, keeping implementations in internal packages of closed modules.
+4. Refactor a widely consumed API using a verified roadmap that minimizes behavioral regressions.
+5. Distinguish defects caught by `ApplicationModules.verify()` from contract, transaction, concurrency, event, and data issues requiring additional tests.
 
-## 2. Khi nào một chi tiết triển khai đã bị lộ?
+## 2. When Has an Implementation Detail Leaked?
 
-Một kiểu, công nghệ hoặc quyết định nội bộ bị **rò rỉ khỏi module** khi bên tiêu thụ phải biết hoặc phải tuân theo nó mới sử dụng được chức năng công khai. Có hai kiểu rò rỉ:
+An internal type, technology, or decision has **leaked out of a module** when consumers must know about it or comply with it to use public functionality. There are two kinds of leaks:
 
-- **Rò rỉ cấu trúc:** chữ ký API hoặc code của caller chứa các lớp như `ProductEntity`, `JpaRepository`, `EntityManager`, `Pageable`, `ResponseEntity`, DTO nội bộ hoặc package `internal`.
-- **Rò rỉ hành vi:** API bắt caller tự thực hiện quy trình nội bộ, chẳng hạn gọi `findStock()` rồi `saveStock()` để trừ tồn, hoặc tự suy trạng thái từ những cột persistence.
+- **Structural leak:** the API signature or caller code contains classes such as `ProductEntity`, `JpaRepository`, `EntityManager`, `Pageable`, `ResponseEntity`, internal DTOs, or `internal` packages.
+- **Behavioral leak:** the API forces callers to perform internal workflows themselves, such as calling `findStock()` followed by `saveStock()` to deduct stock, or inferring business state from persistence columns.
 
-Một method nhìn bề ngoài có thể rất đơn giản nhưng vẫn làm rò rỉ:
+A method can look deceptively simple yet still leak:
 
 ```java
-// catalog/CatalogApi.java — thiết kế có vấn đề
+// catalog/CatalogApi.java — problematic design
 package com.example.shop.catalog;
 
 import com.example.shop.catalog.internal.persistence.ProductEntity;
@@ -39,49 +39,49 @@ public interface CatalogApi {
 }
 ```
 
-API nằm ở **package gốc**, tức vị trí có thể được xem là giao diện công khai của application module kiểu `CLOSED`. Tuy nhiên, các chữ ký khiến caller biết cấu trúc JPA và cơ chế phân trang của Spring Data. Trả `JpaRepository` còn giao quyền truy cập dữ liệu quá rộng cho caller: người dùng API có thể bỏ qua kiểm tra nghiệp vụ của `catalog`.
+The API sits in the **root package**, the location recognized as the public interface of a `CLOSED` application module. However, its signatures expose JPA structure and Spring Data pagination to callers. Returning a `JpaRepository` also hands overly broad data access to callers: API consumers could bypass `catalog`'s business validations.
 
-Đổi `ProductEntity` thành tên `ProductDto` mà vẫn gắn trực tiếp annotation ORM, cho phép caller sửa và gọi `save()` không giải quyết được bản chất vấn đề. Cần nhìn vào **dữ liệu, quyền quyết định và hành vi** đang vượt qua ranh giới.
+Renaming `ProductEntity` to `ProductDto` while keeping ORM annotations attached and letting callers mutate and call `save()` does not solve the underlying issue. You must look at the **data, decision authority, and behavior** crossing the boundary.
 
-### 2.1. Bảng nhận diện dấu hiệu rò rỉ
+### 2.1. Leak-Detection Table
 
-| Dấu hiệu | Phụ thuộc bị tạo ra | Thay bằng gì? |
+| Sign | Coupling created | What to replace it with |
 | --- | --- | --- |
-| API trả `ProductEntity` hoặc `List<ProductEntity>` | Caller biết mapping và vòng đời entity | DTO/record chứa dữ liệu nghiệp vụ cần thiết |
-| API trả `JpaRepository`/`EntityManager` | Caller được quyết định cách đọc/ghi dữ liệu | Lệnh/truy vấn theo use case |
-| API trả `Page<ProductEntity>` | Caller biết entity và kiểu phân trang của hạ tầng | Kết quả phân trang do hợp đồng sở hữu, nếu thực sự cần |
-| Lệnh nhận `Specification<ProductEntity>` | Caller phải hiểu mô hình persistence | Bộ lọc nghiệp vụ được mô tả rõ |
-| API ném exception JDBC/JPA như một phần lỗi dự kiến | Caller phải hiểu driver/schema | Lỗi nghiệp vụ ổn định; lỗi hạ tầng bất ngờ được xử lý riêng |
-| Sự kiện chứa `ProductEntity` | Listener phụ thuộc persistence và lazy loading | Sự kiện bất biến mang dữ kiện đã xảy ra |
-| API trả service hoặc factory class ở `internal` | Caller biết đồ thị triển khai | Interface công khai và DTO độc lập |
-| Caller phải `load → mutate → save` | Caller nắm quy tắc thay đổi trạng thái | Lệnh nguyên tử theo nghiệp vụ, ví dụ `reserveStock(...)` |
+| API returns `ProductEntity` or `List<ProductEntity>` | Callers learn entity mapping and lifecycle | DTOs/records carrying only needed business data |
+| API returns `JpaRepository` / `EntityManager` | Callers dictate how data is read/written | Use-case-driven commands and queries |
+| API returns `Page<ProductEntity>` | Callers learn entities and infrastructure paging types | Contract-owned paged result, if genuinely needed |
+| Command accepts `Specification<ProductEntity>` | Callers must understand the persistence model | Explicitly defined business filter criteria |
+| API throws JDBC/JPA exceptions as expected errors | Callers must understand drivers/schemas | Stable business errors; handle unexpected infra failures separately |
+| Event contains `ProductEntity` | Listeners depend on persistence and lazy loading | Immutable event carrying business facts that occurred |
+| API returns service or factory classes from `internal` | Callers depend on the implementation graph | Public interfaces and independent DTOs |
+| Callers must `load → mutate → save` | Callers hold state-mutation rules | Atomic business command, e.g., `reserveStock(...)` |
 
-**Không phải mọi kiểu đến từ thư viện đều là sai.** `UUID`, `BigDecimal`, `Instant` hoặc `Optional` có thể là lựa chọn hợp đồng hợp lý. Một framework type như `Page` cũng có thể được chấp nhận nếu nhóm **chủ động** chọn nó làm phụ thuộc công khai có kiểm soát. Vấn đề là chi phí ràng buộc và trách nhiệm: API cần ổn định ở mức nào, ai được sửa nó và liệu consumer có cần biết chi tiết đó hay không.
+**Not every library type is wrong.** `UUID`, `BigDecimal`, `Instant`, or `Optional` can be sound contract choices. Even a framework type like `Page` may be acceptable if the team **intentionally** adopts it as a controlled public dependency. The trade-off is coupling cost and responsibility: how stable must the API be, who may modify it, and whether consumers need to know that detail.
 
-### 2.2. Kiểm tra cả đường rò rỉ gián tiếp
+### 2.2. Check Indirect Leak Paths Too
 
-Khi review API, đừng chỉ nhìn kiểu trả về ngoài cùng:
+When reviewing an API, do not inspect only the outermost return type:
 
 ```java
-// Các chữ ký dưới đây vẫn có thể làm rò rỉ triển khai.
+// The signatures below can still leak implementation.
 Optional<ProductEntity> find(String sku);
 List<Map<String, StockRow>> lookup(List<String> skus);
 Result<ProductJpaModel, RepositoryException> query(QuerySpec spec);
 void registerListener(Consumer<InternalOrderEvent> listener);
 ```
 
-Generic type argument, phần tử collection, checked exception, callback và superclass/interface mà kiểu công khai kế thừa cũng có thể kéo các kiểu nội bộ vào hợp đồng. Việc một entity không xuất hiện trực tiếp trong tên method không có nghĩa nó đã được che giấu.
+Generic type arguments, collection elements, checked exceptions, callbacks, and superclasses or interfaces inherited by public types can also drag internal types into the contract. Just because an entity does not appear directly in the method name does not mean it is hidden.
 
-Đối với dữ liệu trả về JSON hoặc sự kiện, còn phải xét **schema được serialize**, tên trường, ý nghĩa trạng thái và khả năng tương thích. Một DTO độc lập với JPA vẫn có thể là hợp đồng tồi nếu nó công bố mọi trường nội bộ không cần thiết.
+For data serialized to JSON or events, also evaluate the **serialized schema**, field names, status semantics, and compatibility. Even a JPA-independent DTO can be a poor contract if it exposes unnecessary internal fields.
 
-## 3. Ví dụ xuyên suốt: module Catalog và Ordering
+## 3. Running Example: Catalog and Ordering Modules
 
-Giả sử `catalog` quản lý sản phẩm và giá niêm yết. Khi đặt hàng, `ordering` cần biết sản phẩm có được bán hay không và giá cần chốt tại thời điểm đặt. `ordering` **không cần biết** `catalog` lưu dữ liệu bằng JPA, JDBC hay gọi hệ thống sản phẩm bên ngoài.
+Suppose `catalog` manages products and list prices. When placing an order, `ordering` needs to know whether a product is sellable and the price to lock in at order time. `ordering` **does not need to know** whether `catalog` stores data via JPA, JDBC, or an external product system.
 
-Trước khi sửa, code trong `ordering` làm việc trực tiếp với entity:
+Before fixing, `ordering` code worked directly with the entity:
 
 ```java
-// ordering/internal/PlaceOrderService.java — phụ thuộc sai
+// ordering/internal/PlaceOrderService.java — invalid dependency
 package com.example.shop.ordering.internal;
 
 import com.example.shop.catalog.internal.persistence.ProductEntity;
@@ -99,48 +99,48 @@ class PlaceOrderService {
         ProductEntity product = products.findBySku(sku)
             .orElseThrow();
         if (!product.isActive()) {
-            throw new IllegalStateException("Không được bán");
+            throw new IllegalStateException("Not available for sale");
         }
-        // ordering lấy dữ liệu từ entity persistence để chốt đơn.
+        // ordering reads data from persistence entity to lock in the order.
     }
 }
 ```
 
-Đoạn code có thể biên dịch nếu các lớp Java đủ quyền truy cập. Nhưng ở mức kiến trúc, `ordering` đang đi vào package nội bộ của một `catalog` closed module; khi kiểm chứng Spring Modulith có thể phát hiện vi phạm. Về nghiệp vụ, `ordering` còn có nguy cơ tự diễn giải sai ý nghĩa của trường `active`, quy tắc giá hoặc trạng thái sản phẩm.
+This snippet can compile if Java classes have sufficient visibility. Architecturally, however, `ordering` reaches into an internal package of a closed `catalog` module; during verification, Spring Modulith can flag a violation. On the business side, `ordering` also risks misinterpreting the `active` field, pricing rules, or product lifecycle.
 
-### 3.1. Chọn thông tin mà consumer thực sự cần
+### 3.1. Select Only What Consumers Actually Need
 
-Trao đổi với người sở hữu `ordering` và `catalog` trước khi đặt tên DTO:
+Discuss with the owners of `ordering` and `catalog` before naming DTOs:
 
-| Câu hỏi | Quyết định minh họa |
+| Question | Illustrative decision |
 | --- | --- |
-| `ordering` muốn quyết định điều gì? | Có thể chấp nhận dòng hàng với SKU và số lượng này không? |
-| `catalog` sở hữu điều gì? | Sản phẩm còn được bán không; giá niêm yết hiện tại có ý nghĩa gì |
-| `ordering` sở hữu điều gì? | Giá chốt của dòng đơn, trạng thái đơn và tổng tiền tại lúc đặt |
-| Phải trả dữ liệu nào? | SKU, tên hiển thị, giá, tiền tệ và trạng thái có thể bán |
-| Không nên trả gì? | JPA ID nội bộ, version ORM, quan hệ lazy, entity lifecycle, repository |
-| Khi nào cần lệnh thay vì truy vấn? | Nếu phải giữ hàng, `inventory` cần API giữ hàng nguyên tử; `ordering` không tự trừ tồn |
+| What does `ordering` want to decide? | Can an order line with this SKU and quantity be accepted? |
+| What does `catalog` own? | Whether the product is still for sale; what the current list price means |
+| What does `ordering` own? | Locked-in unit price on the order line, order status, and total at order time |
+| Which data must be returned? | SKU, display name, price, currency, and sellable status |
+| What must not be returned? | Internal JPA ID, ORM version, lazy associations, entity lifecycle, repository |
+| When is a command needed instead of a query? | If stock must be held, `inventory` needs an atomic reservation API; `ordering` does not deduct stock itself |
 
-Với yêu cầu đọc thông tin sản phẩm, ta sẽ xây dựng **truy vấn theo nghiệp vụ** `ProductQueries` và bản chụp `ProductSnapshot`. Nếu quy tắc giá yêu cầu tính ưu đãi theo người mua, API thực tế có thể cần thêm ngữ cảnh khách hàng và một khái niệm như `PriceQuote`; ví dụ sau giả định giá niêm yết đủ để minh họa việc loại rò rỉ ORM.
+For reading product details, we will build a **business-oriented query** `ProductQueries` and a snapshot `ProductSnapshot`. If pricing rules require buyer-specific discounts, a real API might need customer context and a concept like `PriceQuote`; the example below assumes list price suffices to demonstrate removing ORM leaks.
 
-## 4. Thiết kế hợp đồng công khai độc lập với triển khai
+## 4. Designing an Implementation-Independent Public Contract
 
-Cấu trúc mục tiêu:
+Target structure:
 
 ```text
 com/example/shop/
 ├── ShopApplication.java
 ├── catalog/                                # application module
-│   ├── package-info.java                  # CLOSED (mặc định)
+│   ├── package-info.java                  # CLOSED (default)
 │   ├── queries/
 │   │   ├── package-info.java              # @NamedInterface("queries")
-│   │   ├── ProductQueries.java            # hợp đồng công khai
-│   │   └── ProductSnapshot.java           # DTO công khai
+│   │   ├── ProductQueries.java            # public contract
+│   │   └── ProductSnapshot.java           # public DTO
 │   ├── events/
 │   │   ├── package-info.java              # @NamedInterface("events")
 │   │   └── ProductPriceChanged.java
 │   └── internal/
-│       ├── ProductQueriesAdapter.java     # triển khai hợp đồng
+│       ├── ProductQueriesAdapter.java     # contract implementation
 │       ├── CatalogDomainService.java
 │       └── persistence/
 │           ├── ProductEntity.java
@@ -152,18 +152,18 @@ com/example/shop/
         └── OrderRepository.java
 ```
 
-Theo quy ước phát hiện module mặc định, `catalog` và `ordering` là các application module trực tiếp dưới package ứng dụng. `catalog.internal` không cần đặt ở đúng package tên `internal` để được coi là nội bộ, nhưng tên này làm ý định rõ ràng.
+Under default module detection, `catalog` and `ordering` are direct application modules under the application root package. `catalog.internal` does not have to be named literally `internal` to be treated as internal, yet that name makes intent clear.
 
-### 4.1. Công bố một named interface cho truy vấn sản phẩm
+### 4.1. Exposing a Named Interface for Product Queries
 
-Tạo `catalog/queries/package-info.java`:
+Create `catalog/queries/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("queries")
 package com.example.shop.catalog.queries;
 ```
 
-DTO chỉ chứa những trường consumer cần:
+The DTO contains only fields consumers need:
 
 ```java
 // catalog/queries/ProductSnapshot.java
@@ -189,9 +189,9 @@ public record ProductSnapshot(
 }
 ```
 
-Đặt tên là `ProductSnapshot` nhấn mạnh giá trị **tại thời điểm đọc**, không phải entity được theo dõi bởi persistence context. Nó bất biến ở mức các trường record; các loại field được chọn (`String`, `BigDecimal`, `Currency`) cũng không cung cấp thao tác sửa trực tiếp vào ORM.
+Naming it `ProductSnapshot` emphasizes a value **at read time**, not an entity tracked by a persistence context. It is immutable at the record-field level; the chosen field types (`String`, `BigDecimal`, `Currency`) also offer no direct mutation handle into the ORM.
 
-Hợp đồng truy vấn:
+Query contract:
 
 ```java
 // catalog/queries/ProductQueries.java
@@ -204,13 +204,13 @@ public interface ProductQueries {
 }
 ```
 
-Hãy tài liệu hóa rõ `Optional.empty()` có nghĩa SKU không tồn tại, SKU bị ẩn hay không được bán. Trong ví dụ này, `findForSale` được hiểu là **trả bản chụp có thông tin `sellable` khi SKU tồn tại; trả empty khi SKU không tồn tại**. Nếu sản phẩm tồn tại nhưng không bán được, caller nhận `sellable = false`; không suy diễn từ việc không tìm thấy.
+Document clearly whether `Optional.empty()` means the SKU does not exist, is hidden, or is not for sale. In this example, `findForSale` is defined to **return a snapshot with `sellable` when the SKU exists, and empty when the SKU does not exist**. If the product exists but is not sellable, callers receive `sellable = false`; they do not infer that from not-found.
 
-Tên và ngữ nghĩa cần được chọn nhất quán với nghiệp vụ thực tế. Nếu không muốn caller tự quyết định chính sách “có được bán hay không”, nên đổi API thành hành vi `checkOrderability(...)` hoặc `quoteProduct(...)` có kết quả nghiệp vụ cụ thể.
+Naming and semantics must stay consistent with actual business rules. If you do not want callers deciding "whether it can be sold", reshape the API into a specific business behavior such as `checkOrderability(...)` or `quoteProduct(...)`.
 
-### 4.2. Đưa việc ánh xạ entity vào adapter nội bộ
+### 4.2. Putting Entity Mapping Inside an Internal Adapter
 
-Ở `catalog.internal`, một bean implement hợp đồng:
+In `catalog.internal`, a bean implements the contract:
 
 ```java
 // catalog/internal/ProductQueriesAdapter.java
@@ -247,13 +247,13 @@ class ProductQueriesAdapter implements ProductQueries {
 }
 ```
 
-`ProductJpaRepository` và `ProductEntity` là thành phần của **chính module `catalog`**, nên adapter được phép biết chúng. Đoạn code giả định entity có các getter tương ứng và repository có `findBySku(...)`; chúng cần được triển khai/cấu hình trong dự án thật. Nếu có quy tắc `sellable` phức tạp, việc tính nó phải do domain service nội bộ của `catalog` đảm nhận, thay vì chỉ đọc `isActive()`.
+`ProductJpaRepository` and `ProductEntity` belong to **the `catalog` module itself**, so the adapter is permitted to know them. The snippet assumes the entity has matching getters and the repository has `findBySku(...)`; those must be implemented and configured in a real project. If `sellable` involves complex rules, calculating it should belong to an internal `catalog` domain service rather than simply reading `isActive()`.
 
-Adapter là điểm dịch giữa **mô hình nội bộ** và **hợp đồng công khai**. Khi chuyển từ JPA sang JDBC, nhóm có thể thay `ProductQueriesAdapter` và persistence mà không làm consumer thay đổi nếu ngữ nghĩa API được giữ nguyên.
+The adapter translates between the **internal model** and the **public contract**. When migrating from JPA to JDBC, the team can replace `ProductQueriesAdapter` and persistence without changing consumers as long as API semantics stay intact.
 
-### 4.3. Caller chỉ phụ thuộc vào hợp đồng
+### 4.3. Callers Depend Only on the Contract
 
-Trong `ordering/internal/PlaceOrderService.java`:
+In `ordering/internal/PlaceOrderService.java`:
 
 ```java
 package com.example.shop.ordering.internal;
@@ -272,39 +272,39 @@ class PlaceOrderService {
 
     BigDecimal priceForOrderLine(String sku) {
         ProductSnapshot product = catalog.findForSale(sku)
-            .orElseThrow(() -> new IllegalArgumentException("SKU không tồn tại"));
+            .orElseThrow(() -> new IllegalArgumentException("SKU does not exist"));
 
         if (!product.sellable()) {
-            throw new IllegalStateException("Sản phẩm không còn được bán");
+            throw new IllegalStateException("Product is no longer for sale");
         }
 
-        // Giá sẽ được chốt vào dữ liệu đơn hàng do ordering sở hữu.
+        // Price will be locked into order data owned by ordering.
         return product.price();
     }
 }
 ```
 
-Đoạn ví dụ tập trung vào ranh giới đọc giá, chưa xử lý tỷ giá, chiết khấu, số lượng, quy tắc nhất quán giá hoặc giữ hàng. Đặc biệt, `ProductSnapshot` không cấp quyền cho `ordering` sửa sản phẩm; lệnh thay đổi sản phẩm phải đi qua hành vi do `catalog` sở hữu.
+This snippet focuses on the price-lookup boundary; it does not yet handle currency conversion, discounts, quantities, price-consistency rules, or stock reservation. Notably, `ProductSnapshot` grants `ordering` no authority to modify products; commands mutating products must go through behaviors owned by `catalog`.
 
-**Điểm thay đổi quyết định:** `ordering` import `catalog.queries.ProductQueries` và `ProductSnapshot`, không import `catalog.internal.persistence.ProductEntity` hay `ProductJpaRepository`.
+**The decisive shift:** `ordering` imports `catalog.queries.ProductQueries` and `ProductSnapshot`, rather than `catalog.internal.persistence.ProductEntity` or `ProductJpaRepository`.
 
-## 5. Giới hạn ranh giới bằng Spring Modulith
+## 5. Enforcing Boundaries with Spring Modulith
 
-Một API được thiết kế tốt cần **được công bố rõ** và **được giới hạn người sử dụng đúng**.
+A well-designed API must be **explicitly published** and **properly bounded for consumers**.
 
-### 5.1. `@NamedInterface` là bề mặt được công bố
+### 5.1. `@NamedInterface` Is the Published Surface
 
-Ở module kiểu `CLOSED` mặc định:
+In a default `CLOSED` module:
 
-- Các kiểu truy cập được trong **package gốc** của application module thuộc API mặc định.
-- Package con như `catalog.queries` chỉ là API khi được công bố bằng named interface thích hợp.
-- Package con `catalog.internal` hoặc `catalog.internal.persistence` vẫn là phần nội bộ, kể cả khi class Java được khai báo `public`.
+- Accessible types in the application module's **root package** form the default API.
+- Sub-packages like `catalog.queries` are APIs only when published with an appropriate named interface.
+- Sub-packages `catalog.internal` or `catalog.internal.persistence` remain internal, even when Java classes are declared `public`.
 
-`@NamedInterface("queries")` đánh dấu **nhóm kiểu tại package** `catalog.queries`, không công bố mặc định tất cả package con còn lại. `OPEN` nới kiểm tra đóng gói; không nên chuyển `catalog` thành `OPEN` chỉ vì một caller cần hai trường dữ liệu sản phẩm.
+`@NamedInterface("queries")` marks **the group of types in package** `catalog.queries`, without automatically exposing all other sub-packages. `OPEN` relaxes encapsulation checks; do not turn `catalog` into `OPEN` simply because a caller needs two product fields.
 
-### 5.2. `allowedDependencies` khống chế hướng phụ thuộc
+### 5.2. `allowedDependencies` Constrains Dependency Direction
 
-Trong `ordering/package-info.java`:
+In `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -313,7 +313,7 @@ Trong `ordering/package-info.java`:
 package com.example.shop.ordering;
 ```
 
-`catalog::queries` là **tên module + named interface**, khác với FQCN Java. Quy tắc này thể hiện rằng `ordering` chỉ được phép tham chiếu vào phần `queries` đã công bố của `catalog` theo cấu hình ví dụ.
+`catalog::queries` is **module name + named interface**, distinct from a Java FQCN. This rule expresses that `ordering` may only reference the published `queries` slice of `catalog` under this example setup.
 
 ```mermaid
 flowchart LR
@@ -325,68 +325,68 @@ flowchart LR
         A["internal / ProductQueriesAdapter"]
         R["internal.persistence / ProductJpaRepository"]
     end
-    P -->|"tham chiếu hợp lệ"| Q
+    P -->|"valid reference"| Q
     A -->|"implements"| Q
     A --> R
-    P -.->|"không được phụ thuộc trực tiếp"| R
+    P -.->|"must not depend directly"| R
 ```
 
-Mũi tên ở đây minh họa các **tham chiếu mã nguồn**. Mặc dù `ProductQueriesAdapter` implement `ProductQueries` nằm ở package con khác, hai package đều thuộc **cùng module `catalog`**, nên không tạo phụ thuộc xuyên application module.
+Arrows here depict **source-code references**. Even though `ProductQueriesAdapter` implements `ProductQueries` from another sub-package, both packages belong to **the same `catalog` module**, so they do not create a cross-application-module dependency.
 
-### 5.3. `public` trong Java không có nghĩa là public API của module
+### 5.3. `public` in Java Does Not Mean Module Public API
 
-Giả sử `ProductJpaRepository` là interface Java `public` để các lớp ở package khác có thể sử dụng. Việc này **không** tự công bố repository cho `ordering` khi `catalog` là closed application module.
+Suppose `ProductJpaRepository` is a `public` Java interface so classes in sibling sub-packages can use it. That **does not** publish the repository to `ordering` when `catalog` is a closed application module.
 
-Thực tế Java có thể biên dịch các tham chiếu xuyên module vì chúng cùng nằm trên classpath. Spring Modulith bảo vệ giới hạn thông qua mô hình module và kiểm chứng kiến trúc, ví dụ `ApplicationModules.verify()`. Nó không tạo rào cản giống JPMS `module-info.java` hoặc tách tiến trình như microservice.
+Java can compile cross-module references because everything sits on the same classpath. Spring Modulith protects boundaries through its module model and architectural verification such as `ApplicationModules.verify()`. It does not create barriers like JPMS `module-info.java` or process isolation like microservices.
 
-## 6. Refactor API rò rỉ: đi từ nhu cầu người dùng tới hợp đồng mới
+## 6. Refactoring a Leaky API: From Consumer Needs to New Contracts
 
-Không nên chỉ kéo các class từ package gốc xuống `internal` rồi sửa import hàng loạt. Nếu nhiều consumer đang phụ thuộc vào cấu trúc cũ, việc làm đó có thể gây lỗi build hoặc thay đổi ngữ nghĩa nghiệp vụ. Lộ trình sau giúp tách quyết định API khỏi chi tiết triển khai.
+Do not merely drag classes from the root package down into `internal` and fix imports in bulk. When multiple consumers already depend on the old structure, doing so can cause build failures or alter business semantics. The following roadmap separates API decisions from implementation details.
 
-### Bước 1 — Kiểm kê toàn bộ surface đang bị dùng
+### Step 1 — Inventory the Entire Surface Currently in Use
 
-Với từng phương thức công khai, liệt kê:
+For each public method, list:
 
-- Ai gọi? Module nào, use case nào?
-- Caller thực sự cần kết quả gì?
-- Chữ ký hoặc exception nào đang kéo kiểu nội bộ/framework ra ngoài?
-- Caller có quyền **đọc dữ liệu**, **ra lệnh thay đổi** hay **lắng nghe sự kiện**?
-- Những phần nào phải giữ tương thích trong thời gian chuyển đổi?
+- Who calls it? Which module, which use case?
+- Which outcome does the caller actually need?
+- Which signatures or exceptions expose internal or framework types?
+- Should the caller **read data**, **issue a mutation command**, or **listen to events**?
+- Which parts must remain compatible during the transition?
 
-Ví dụ bản ghi kiểm kê:
+Example inventory record:
 
-| Consumer | Phụ thuộc hiện tại | Nhu cầu thật | API đề xuất |
+| Consumer | Current dependency | Real need | Proposed API |
 | --- | --- | --- | --- |
-| `ordering` | `ProductJpaRepository.findBySku(...)` | Giá, tiền tệ, điều kiện bán | `ProductQueries.findForSale(sku)` |
-| `promotion` | `ProductEntity.setPrice(...)` | Yêu cầu thay đổi giá hợp lệ | `ProductPricing.changePrice(...)` |
-| `reporting` | `ProductEntity` trong sự kiện | Biết sản phẩm đã đổi giá | `ProductPriceChanged` có payload ổn định |
-| `admin` | `Page<ProductEntity>` | Lọc và phân trang sản phẩm | `ProductSearch.search(Filter, PageRequest)` với DTO/contract chủ đích |
+| `ordering` | `ProductJpaRepository.findBySku(...)` | Price, currency, sellable status | `ProductQueries.findForSale(sku)` |
+| `promotion` | `ProductEntity.setPrice(...)` | Request a valid price change | `ProductPricing.changePrice(...)` |
+| `reporting` | `ProductEntity` inside event | Know a product's price changed | `ProductPriceChanged` with stable payload |
+| `admin` | `Page<ProductEntity>` | Filter and paginate products | `ProductSearch.search(Filter, PageRequest)` with intentional DTOs/contracts |
 
-### Bước 2 — Tách hợp đồng khỏi persistence
+### Step 2 — Separate Contracts from Persistence
 
-Tạo interface và DTO phù hợp ở package gốc hoặc named interface. Kiểm tra **toàn bộ chữ ký**, gồm tham số, kiểu generic, field của DTO, exception, event payload và type inheritance. Một `ProductSnapshot` có field `ProductEntity entity` vẫn làm rò rỉ nội bộ dù tên ngoài cùng đã được đổi.
+Create appropriate interfaces and DTOs in the root package or named interfaces. Inspect **entire signatures**, including parameters, generics, DTO fields, exceptions, event payloads, and type inheritance. A `ProductSnapshot` containing a `ProductEntity entity` field still leaks internals even if the outer name changed.
 
-### Bước 3 — Dịch dữ liệu bên trong module sở hữu
+### Step 3 — Translate Data Inside the Owning Module
 
-Việc ánh xạ entity → DTO diễn ra ở adapter/service **nội bộ** của `catalog`. Nếu có nhiều nguồn dữ liệu, `catalog` quyết định cách phối hợp và tính giá trị nghiệp vụ. Consumer không được tự nối dữ liệu từ các repository để suy ra quyết định do `catalog` sở hữu.
+Mapping entity → DTO takes place inside an **internal** adapter or service of `catalog`. When multiple data sources exist, `catalog` decides how to coordinate them and compute business values. Consumers must not join data from multiple repositories themselves to derive decisions owned by `catalog`.
 
-### Bước 4 — Chuyển consumer theo từng use case
+### Step 4 — Migrate Consumers Use Case by Use Case
 
-Trong ứng dụng đang chạy, có thể giữ tạm API cũ khi cần tương thích và chuyển từng caller sang API mới. Đánh dấu phần cũ là deprecated **kèm kế hoạch loại bỏ**, không coi nó là hợp đồng dài hạn. Nếu import nội bộ cũ gây `verify()` thất bại, cần quản lý giai đoạn chuyển đổi có kiểm soát; không nới tất cả `allowedDependencies` hoặc bật `OPEN` vĩnh viễn chỉ để pipeline xanh.
+In a live application, you can temporarily keep legacy APIs for compatibility while migrating callers one by one to the new API. Mark old parts deprecated **with a removal plan**, rather than treating them as long-term contracts. If legacy internal imports fail `verify()`, manage the transition deliberately; do not widen all `allowedDependencies` or enable `OPEN` permanently just to make the pipeline green.
 
-Nếu việc chặn vi phạm phải được trì hoãn trong hệ thống brownfield, hãy lập rõ phạm vi nợ kiến trúc và tiêu chí kết thúc. Có thể dùng chiến lược quản lý ngoại lệ hoặc chuyển đổi module theo kế hoạch đã thống nhất; điều quan trọng là không để chính sách kiểm chứng âm thầm chấp nhận thêm phụ thuộc mới.
+If enforcing violations must be deferred in a brownfield system, document the scope of architectural debt and exit criteria explicitly. You can apply exception management or module-by-module migration under an agreed plan; what matters is not letting verification policy silently accept new invalid dependencies.
 
-### Bước 5 — Thu hẹp API và khóa quy tắc
+### Step 5 — Narrow the API and Lock Rules
 
-Khi không còn consumer của đường cũ, loại bỏ phương thức lộ repository/entity, chuyển mọi thành phần triển khai xuống package nội bộ và chỉ giữ các named interface thực sự được dùng. Chạy `ApplicationModules.verify()` để khẳng định bề mặt module và hướng phụ thuộc đã đúng. Tiếp tục kiểm thử hành vi và dữ liệu để chứng minh refactor không làm đổi kết quả nghiệp vụ.
+Once no consumers use the old path, remove methods exposing repositories/entities, move all implementation components into internal packages, and keep only named interfaces actually in use. Run `ApplicationModules.verify()` to confirm module surface and dependency directions are sound. Continue behavioral and data testing to prove refactoring did not alter business outcomes.
 
-## 7. Thiết kế hợp đồng lỗi, phân trang và trạng thái
+## 7. Designing Contracts for Errors, Pagination, and Status
 
-Sau khi thay entity bằng DTO, vẫn còn nguy cơ chuyển **implementation detail ở dạng khác** ra ngoài.
+Even after replacing entities with DTOs, **implementation details can still slip out in another form**.
 
-### 7.1. Đừng chuyển nguyên exception của hạ tầng thành lỗi nghiệp vụ
+### 7.1. Do Not Pass Raw Infrastructure Exceptions as Business Errors
 
-Ví dụ không nên buộc consumer bắt `SQLIntegrityConstraintViolationException` để biết SKU trùng hay `DataAccessException` để biết sản phẩm không tồn tại. Hợp đồng có thể chọn:
+For instance, never force consumers to catch `SQLIntegrityConstraintViolationException` to detect a duplicate SKU or `DataAccessException` to learn a product does not exist. A contract might choose:
 
 ```java
 public sealed interface ProductLookupResult
@@ -398,13 +398,13 @@ public sealed interface ProductLookupResult
 }
 ```
 
-Ví dụ có thể đặt trong `ProductLookupResult.java` thuộc package `catalog.queries`: hai record lồng trong interface đều là kiểu công khai của hợp đồng. Có thể dùng `Optional<ProductSnapshot>` nếu chỉ cần phân biệt có/không; không nhất thiết xây result hierarchy cho mọi truy vấn.
+This example can live in `ProductLookupResult.java` under `catalog.queries`: both nested records inside the interface are public contract types. You can use `Optional<ProductSnapshot>` when only presence/absence matters; there is no need to build a result hierarchy for every query.
 
-Lỗi database bất ngờ **khác** sản phẩm không tồn tại: không nên tùy tiện bắt mọi lỗi rồi trả `ProductMissing`, vì như vậy sẽ giấu mất lỗi hạ tầng cần được quan sát và xử lý. Phân biệt rõ lỗi nghiệp vụ dự kiến, lỗi input và lỗi kỹ thuật/khả năng thử lại.
+An unexpected database failure **is different from** a missing product: do not swallow every exception and return `ProductMissing`, as that hides infrastructure failures needing observability and handling. Clearly separate expected business errors, input errors, and technical/retryable failures.
 
-### 7.2. Thiết kế phân trang ở mức ý nghĩa của API
+### 7.2. Designing Pagination at the API Meaning Level
 
-Một API đọc danh sách không nhất thiết phải trả `Page<ProductEntity>`. Có thể công bố kiểu riêng:
+A list-reading API does not have to return `Page<ProductEntity>`. It can expose dedicated types:
 
 ```java
 // catalog/queries/ProductSearchRequest.java
@@ -434,24 +434,24 @@ public record ProductPage(
 }
 ```
 
-Nếu caller cần tổng số kết quả hoặc cursor, bổ sung theo nhu cầu thật và công bố semantics của thứ tự sắp xếp, kích thước trang, nhất quán dữ liệu. Việc tách khỏi `Pageable`/`Page` giúp API bớt bị buộc với Spring Data, nhưng không có nghĩa mọi hệ thống đều phải tự viết pagination abstraction. Đó là lựa chọn thiết kế có chi phí; hãy cân nhắc bối cảnh trước khi đổi.
+If callers need total counts or cursors, add them per genuine need and document ordering, page-size, and data-consistency semantics. Decoupling from `Pageable`/`Page` keeps the API free of Spring Data coupling, though not every system must hand-roll pagination abstractions. It is a design trade-off with a cost; weigh context before switching.
 
-### 7.3. Chỉ công bố trạng thái nghiệp vụ có ý nghĩa
+### 7.3. Expose Only Meaningful Business States
 
-Không nên bắt consumer diễn giải `databaseStatus = 7` hoặc `deletedFlag = 0` để quyết định có được bán hay không. Nên công bố `sellable` hoặc trạng thái nghiệp vụ như `ProductSaleStatus` nếu consumer thực sự cần phân biệt nhiều lý do. **Trạng thái nội bộ** có thể thay đổi cách biểu diễn; **quy tắc được công bố** phải giữ ngữ nghĩa hợp đồng đã thống nhất.
+Do not force consumers to interpret `databaseStatus = 7` or `deletedFlag = 0` to decide whether an item is sellable. Expose `sellable` or a business status like `ProductSaleStatus` when consumers genuinely need to distinguish multiple reasons. **Internal state representations** may evolve; **published rules** must preserve agreed contract semantics.
 
-## 8. Sự kiện cũng là một public API
+## 8. Events Are Public APIs Too
 
-Khi module phát sự kiện cho module khác, kiểu và payload sự kiện cũng là **hợp đồng**, dù không có lời gọi đồng bộ. Một event kiểu:
+When a module publishes events for other modules, event types and payloads are **contracts** as well, even without synchronous calls. An event like:
 
 ```java
-// Sai: event chứa JPA entity của catalog.
+// Invalid: event contains catalog's JPA entity.
 public record ProductUpdated(ProductEntity product) {}
 ```
 
-buộc listener nhận biết entity và có thể vướng persistence context, lazy loading, serialization hoặc dữ liệu nội bộ ngoài nhu cầu.
+forces listeners to know the entity and risks persistence-context issues, lazy loading, serialization problems, and leaking unneeded internal data.
 
-Thay bằng sự kiện có ý nghĩa nghiệp vụ rõ:
+Replace it with an event carrying clear business meaning:
 
 ```java
 // catalog/events/ProductPriceChanged.java
@@ -468,7 +468,7 @@ public record ProductPriceChanged(
 ) {}
 ```
 
-Và công bố đúng package:
+And expose the package properly:
 
 ```java
 // catalog/events/package-info.java
@@ -476,15 +476,15 @@ Và công bố đúng package:
 package com.example.shop.catalog.events;
 ```
 
-Module `reporting` có thể đăng ký listener bằng kiểu sự kiện `ProductPriceChanged` và khai báo `allowedDependencies = "catalog::events"` nếu chỉ cần sự kiện. **Hướng luồng event** từ `catalog` sang `reporting` khác với **hướng phụ thuộc kiểu trong mã nguồn** từ `reporting` tới API event của `catalog`.
+The `reporting` module can subscribe to `ProductPriceChanged` and declare `allowedDependencies = "catalog::events"` if it only needs events. **Event flow direction** from `catalog` to `reporting` differs from **source-code type dependency direction** from `reporting` to `catalog`'s event API.
 
-Đừng đưa `ProductSnapshot` của API truy vấn vào sự kiện một cách máy móc: hai hợp đồng có vòng đời, thời điểm và đối tượng tiêu thụ khác nhau. Event phản ánh **điều đã xảy ra**; DTO truy vấn phản ánh **ảnh chụp dữ liệu tại lúc hỏi**. Khi sửa schema sự kiện, cần kiểm tra khả năng tương thích của listener và cơ chế lưu/phát lại sự kiện.
+Do not mechanically copy query API `ProductSnapshot` into events: the two contracts serve different lifecycles, timing, and consumers. An event reflects **what occurred**; a query DTO reflects **a data snapshot at inquiry time**. When evolving event schemas, verify listener compatibility and event storage/replay mechanics.
 
-**Lưu ý về độ tin cậy:** Việc dùng `@NamedInterface` không bảo đảm phát đúng một lần. Các listener bất đồng bộ cần xem xét transaction sau commit, lỗi handler, phát lại và idempotency. Kiểm thử sự kiện/tích hợp cần chứng minh các cam kết đó theo cách ứng dụng triển khai Spring Modulith.
+**Note on reliability:** Using `@NamedInterface` does not guarantee exactly-once delivery. Asynchronous listeners must account for post-commit transactions, handler failures, replay, and idempotency. Event and integration tests must prove those guarantees according to how your application deploys Spring Modulith.
 
-## 9. Kiểm chứng cấu trúc bằng `ApplicationModules`
+## 9. Verifying Structure with `ApplicationModules`
 
-Tạo kiểm thử JUnit 5:
+Create a JUnit 5 test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -502,15 +502,15 @@ class ModularityTests {
 }
 ```
 
-Với module `CLOSED`, `verify()` kiểm chứng những quy tắc kiến trúc của Spring Modulith, điển hình gồm:
+With `CLOSED` modules, `verify()` checks Spring Modulith's architectural rules, typically including:
 
-- Phụ thuộc vòng giữa các application module.
-- Tham chiếu vào phần nội bộ chưa công bố của module khác.
-- Phụ thuộc vượt ra ngoài `allowedDependencies` nếu có khai báo.
+- Cyclic dependencies between application modules.
+- References into unpublished internals of other modules.
+- Dependencies exceeding `allowedDependencies` where declared.
 
-### 9.1. Ví dụ thất bại và cách sửa
+### 9.1. Failure Example and Fix
 
-Giả sử `ordering` lại tham chiếu trực tiếp kiểu nội bộ:
+Suppose `ordering` directly references an internal type again:
 
 ```java
 package com.example.shop.ordering.internal;
@@ -526,23 +526,23 @@ class WrongDependency {
 }
 ```
 
-Đây là một quan hệ phụ thuộc **thật** trong chữ ký field/constructor, nên công cụ kiến trúc có thể phân tích được. Nếu `ProductJpaRepository` có quyền truy cập Java phù hợp, đoạn mã vẫn có thể biên dịch, nhưng phải bị xem là sai ranh giới khi `catalog` đóng và caller bị giới hạn vào `catalog::queries`.
+This is a **real** dependency in the field and constructor signatures, so the architecture checker can analyze it. If `ProductJpaRepository` has sufficient Java visibility, this code can still compile, yet it must be treated as a boundary violation when `catalog` is closed and the caller is restricted to `catalog::queries`.
 
-Sửa field thành `ProductQueries`, chuyển việc mapping và persistence về `catalog`, đồng thời giữ API công khai là `ProductSnapshot`.
+Fix the field to `ProductQueries`, keep mapping and persistence inside `catalog`, and maintain `ProductSnapshot` as the public contract.
 
-### 9.2. `verify()` không tự động chứng minh API không rò rỉ
+### 9.2. `verify()` Does Not Automatically Prove an API Is Leak-Free
 
-Đây là giới hạn quan trọng: một API nằm đúng package công khai **vẫn có thể có thiết kế tồi**. Ví dụ `catalog` công khai `JpaRepository` ở package gốc, và caller chỉ sử dụng nó qua API được cho phép; một số quan hệ phụ thuộc cấu trúc có thể thỏa quy tắc Modulith nhưng vẫn làm lộ persistence.
+This is a crucial limitation: an API placed in the right public package **can still be poorly designed**. For instance, if `catalog` exposes a `JpaRepository` in its root package and callers use it through that permitted API, structural dependencies may satisfy Modulith rules while still leaking persistence.
 
-`ApplicationModules.verify()` **không phải** công cụ bảo đảm mọi method signature đều thuần domain hoặc mọi field DTO đều có ý nghĩa. Vì vậy cần **review bề mặt API** và, khi có nhu cầu, bổ sung quy tắc kiến trúc riêng bằng ArchUnit/kiểm tra source hay test phản chiếu để cấm kiểu `EntityManager`, `JpaRepository`, các kiểu `internal` trong API công khai. Chỉ thêm quy tắc nào phục vụ một chính sách cụ thể và bảo trì được.
+`ApplicationModules.verify()` is **not** a tool guaranteeing that every method signature is pure domain or every DTO field is meaningful. You still need **API surface reviews** and, where warranted, custom architecture rules using ArchUnit/source checks or reflection tests to forbid `EntityManager`, `JpaRepository`, or `internal` types in public APIs. Only add rules that serve a concrete, maintainable policy.
 
-## 10. Kiểm thử hành vi sau refactor
+## 10. Behavioral Testing After Refactoring
 
-Chuyển consumer từ entity sang DTO là một thay đổi dễ gây lỗi **ngữ nghĩa** dù kiến trúc mới đã đúng. Chẳng hạn, giá niêm yết trả về đúng kiểu `BigDecimal` nhưng sai tiền tệ, sản phẩm hết kinh doanh vẫn cho đặt, hoặc dữ liệu đọc sau transaction có giá trị khác thời điểm chốt đơn.
+Migrating consumers from entities to DTOs easily introduces **semantic** bugs even when the new architecture is clean. For instance, list prices may return `BigDecimal` in the wrong currency, discontinued items may still pass ordering checks, or data read outside a transaction may drift from the value at order confirmation.
 
-### 10.1. `@ApplicationModuleTest` tại module sở hữu
+### 10.1. `@ApplicationModuleTest` in the Owning Module
 
-Kiểm thử hợp đồng truy vấn ngay trong `catalog`:
+Test the query contract directly inside `catalog`:
 
 ```java
 // src/test/java/com/example/shop/catalog/CatalogModuleTests.java
@@ -567,53 +567,53 @@ class CatalogModuleTests {
 }
 ```
 
-Test giả định fixture/database không chứa SKU đó và hạ tầng Spring cho `catalog` được cấu hình. Bài test đầy đủ còn phải nạp sản phẩm hợp lệ, xác minh tất cả trường DTO và trường hợp `sellable = false`. `@ApplicationModuleTest` chọn phạm vi context theo module; khi module đang kiểm thử cần collaborator ngoài, lựa chọn chế độ bootstrap (`STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`) và test double tùy mục tiêu.
+This test assumes the fixture/database does not contain that SKU and Spring infrastructure for `catalog` is configured. A complete test suite must also load valid products, verify all DTO fields, and check `sellable = false`. `@ApplicationModuleTest` scopes the context by module; when the tested module needs external collaborators, pick the bootstrap mode (`STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`) and test doubles suited to the goal.
 
-### 10.2. Kiểm thử consumer không còn hiểu entity
+### 10.2. Testing Consumers No Longer Understand Entities
 
-Ở `ordering`, test use case đặt hàng thông qua `ProductQueries`. Ví dụ, khi API trả `ProductSnapshot("A-1", "Áo", 100000 VND, true)`, hệ thống chốt đơn với giá và tiền tệ tương ứng; khi `sellable = false`, không tạo đơn. Một test cô lập có thể giả lập `ProductQueries`, còn test tích hợp kiểm tra dữ liệu catalog thật. Những điều này **khác** bài test chỉ kiểm tra constructor nhận đúng interface.
+In `ordering`, test the order-placement use case via `ProductQueries`. For example, when the API returns `ProductSnapshot("A-1", "Shirt", 100000 VND, true)`, the system locks in the matching price and currency; when `sellable = false`, no order is created. Isolated tests can mock `ProductQueries`, while integration tests exercise real catalog data. These **differ** from tests that merely assert the constructor receives the right interface.
 
-### 10.3. Kiểm thử database, transaction, đồng thời
+### 10.3. Database, Transaction, and Concurrency Tests
 
-Nếu module `inventory` cung cấp API giữ hàng, invariant “không giữ vượt tồn” phải được kiểm tra tại module sở hữu với database/hạ tầng thích hợp. Ví dụ tồn `1` và hai yêu cầu giữ `1` chạy đồng thời: tối đa một yêu cầu thành công, dữ liệu không âm và việc ghi phiếu giữ hàng phải nhất quán. Không nên đổi thao tác này thành `getStock → setStock` trong API vì tưởng DTO đã giải quyết mọi rò rỉ.
+If `inventory` exposes a reservation API, the invariant "never reserve over available stock" must be tested inside the owning module with an appropriate database/infrastructure setup. For example, with stock `1` and two concurrent `reserve(1)` requests: at most one request succeeds, stock stays non-negative, and reservation persistence stays consistent. Never replace this operation with `getStock → setStock` in the API thinking DTOs solved all leaks.
 
-Với refactor truy vấn catalog, test tích hợp phải kiểm tra mapping entity → snapshot, kiểu tiền, trạng thái bán và tình huống cập nhật dữ liệu khi đồng thời đọc. Transaction `readOnly = true` không tự đảm bảo snapshot giá được chốt nhất quán với một thao tác nghiệp vụ rộng hơn; cần quy tắc cụ thể về thời điểm chốt và độ nhất quán.
+For refactored catalog queries, integration tests must verify entity-to-snapshot mapping, currency handling, sellable status, and behavior when updates occur concurrently with reads. A `readOnly = true` transaction does not automatically guarantee price snapshots remain consistent across a broader business operation; explicit rules are needed for locking in prices and consistency levels.
 
-### 10.4. Kiểm thử sự kiện
+### 10.4. Event Tests
 
-Khi `catalog` phát `ProductPriceChanged`, kiểm tra payload chỉ chứa dữ liệu được công bố; listener `reporting` xử lý đúng thay đổi; sự kiện bị phát lại không tạo kết quả trùng ngoài ý muốn; các trường hợp rollback hoặc lỗi handler được giải quyết theo cơ chế đã lựa chọn.
+When `catalog` publishes `ProductPriceChanged`, verify the payload contains only published data; the `reporting` listener handles changes accurately; replayed events do not create unintended duplicate results; and rollbacks or handler errors follow the chosen mechanism.
 
-### 10.5. Ma trận quality gate
+### 10.5. Quality Gate Matrix
 
-| Kiểm thử | Điều bảo vệ | Hồi quy cần chặn |
+| Test | What it protects | Regression to block |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Phụ thuộc hợp lệ, không truy cập nội bộ hoặc tạo chu trình | `ordering` lại inject `ProductJpaRepository` |
-| Review/test bề mặt API | Signature không xuất bản persistence/framework ngoài chủ đích | `ProductQueries` trả `ProductEntity` |
-| `@ApplicationModuleTest` | DTO có dữ liệu và ý nghĩa chính xác | `sellable` sai hoặc thiếu tiền tệ |
-| Consumer/module contract test | Consumer hiểu đúng kết quả API mới | Đơn hàng lấy sai giá chốt |
-| Database/transaction/concurrency test | Bất biến dữ liệu, isolation, rollback | Thao tác giữ hàng bị race condition |
-| Event/integration test | Payload, listener, retry và idempotency | Báo cáo bị cập nhật hai lần bởi event lặp |
-| CI quality gate | Các bài kiểm thử bắt buộc được chạy trước merge | Code mới đưa phụ thuộc nội bộ trở lại |
+| `ApplicationModules.verify()` | Valid dependencies, no internal access or cycles | `ordering` injects `ProductJpaRepository` again |
+| API surface review / checks | Signatures do not unintentionally expose persistence/framework types | `ProductQueries` returns `ProductEntity` |
+| `@ApplicationModuleTest` | DTO carries accurate data and semantics | Wrong `sellable` flag or missing currency |
+| Consumer / module contract test | Consumers interpret new API results properly | Orders lock in wrong unit price |
+| Database / transaction / concurrency test | Data invariants, isolation, rollback | Stock reservation suffers a race condition |
+| Event / integration test | Payloads, listeners, retries, and idempotency | Reports get updated twice on duplicate event |
+| CI quality gate | Mandatory tests run before merge | New code reintroduces internal dependencies |
 
-Một pipeline Maven có thể chạy `./mvnw test` nếu các test nằm trong bộ unit/integration phù hợp của dự án; Gradle dùng lệnh tương ứng. Cần xác nhận `ModularityTests` không bị loại khỏi test discovery và lỗi `verify()` thực sự làm pipeline thất bại. Việc tách test nhanh/chậm được quyết định theo khả năng CI, nhưng các quy tắc cần bảo vệ phải có vị trí thực thi rõ ràng.
+A Maven pipeline can run `./mvnw test` if tests belong to the project's unit/integration suites; Gradle uses its equivalent test task. Ensure `ModularityTests` is never excluded from test discovery and that a `verify()` failure actually fails the pipeline. Splitting fast and slow tests depends on CI capacity, yet protected rules must have a clear enforcement point.
 
-## 11. Những lựa chọn sai khi cố che implementation detail
+## 11. Wrong Choices When Trying to Hide Implementation Details
 
-| Cách làm | Vì sao chưa giải quyết vấn đề | Hướng phù hợp hơn |
+| Approach | Why it fails to solve the problem | Better direction |
 | --- | --- | --- |
-| Đổi `ProductEntity` thành `ProductDto` nhưng vẫn cho caller gọi `save()` | Caller tiếp tục sở hữu quy trình ghi và invariant | Cung cấp lệnh nghiệp vụ có transaction |
-| Chuyển repository vào một package tên `api` | Tên package mới không thay đổi trách nhiệm | Công bố truy vấn/lệnh theo nhu cầu |
-| Tạo facade chỉ gọi `repository.findAll()` rồi trả entity | Facade trở thành wrapper mỏng mà vẫn lộ ORM | Mapper nội bộ trả DTO chuyên biệt |
-| Công bố toàn bộ `internal` bằng `@NamedInterface` | Giữ nguyên coupling, chỉ hợp thức hóa phụ thuộc | Tạo nhóm API nhỏ và dịch dữ liệu |
-| Đổi module thành `OPEN` vì `verify()` thất bại | Mở rộng quyền truy cập vào chi tiết triển khai | Sửa hợp đồng hoặc dùng OPEN tạm khi có kế hoạch migration |
-| Gom mọi kiểu chia sẻ vào module `common` | Mất chủ sở hữu nghiệp vụ và vòng đời hợp đồng | Đặt kiểu tại module sở hữu và công bố có kiểm soát |
-| Trả lỗi SQL/JPA để caller tự diễn giải | Ràng buộc vào schema/driver | Chuẩn hóa lỗi nghiệp vụ, xử lý lỗi kỹ thuật riêng |
-| Dùng event mang entity JPA | Rò rỉ lazy loading, persistence, dữ liệu thừa | Event immutable với payload nghiệp vụ |
-| Chỉ chạy `verify()` rồi bỏ qua tests khác | Không bảo đảm DTO đúng, không có race, không lỗi event | Bổ sung module, DB, sự kiện và integration tests |
+| Renaming `ProductEntity` to `ProductDto` while still letting callers call `save()` | Callers still own write workflow and invariants | Provide transactional business commands |
+| Moving the repository into a package named `api` | New package name does not change responsibility | Expose queries/commands tailored to needs |
+| Creating a facade that calls `repository.findAll()` and returns entities | Facade is a thin wrapper still leaking ORM | Internal mapper returning dedicated DTOs |
+| Exposing all of `internal` via `@NamedInterface` | Keeps coupling intact, merely legalizes the dependency | Create small API groups and translate data |
+| Switching a module to `OPEN` when `verify()` fails | Widens access to implementation details | Fix contracts or use `OPEN` temporarily with a migration plan |
+| Dumping every shared type into a `common` module | Loses business ownership and contract lifecycle | Keep types in the owning module and expose selectively |
+| Returning SQL/JPA errors for callers to interpret | Couples callers to schema/driver | Standardize business errors, handle technical errors separately |
+| Putting JPA entities inside events | Leaks lazy loading, persistence, unnecessary data | Immutable events with business payloads |
+| Running only `verify()` and skipping other tests | Does not prevent wrong DTOs, race conditions, or event bugs | Add module, DB, event, and integration tests |
 
-## 12. Bài thực hành: bỏ rò rỉ từ module Inventory
+## 12. Practice Exercise: Removing Leaks from the Inventory Module
 
-Một nhóm có module `inventory` chứa `StockEntity`, `StockJpaRepository` và `StockService`. Họ công bố:
+A team has an `inventory` module containing `StockEntity`, `StockJpaRepository`, and `StockService`. They exposed:
 
 ```java
 package com.example.shop.inventory;
@@ -627,20 +627,20 @@ public interface InventoryApi {
 }
 ```
 
-`ordering` dùng `findStock()`, tự trừ `available` rồi gọi `saveStock()`. Khi có hai yêu cầu đặt hàng đồng thời, tồn kho có thể bị cập nhật sai. Hãy giải các nhiệm vụ sau:
+`ordering` calls `findStock()`, subtracts `available` itself, and calls `saveStock()`. Under two concurrent order requests, stock gets corrupted. Complete the following tasks:
 
-1. Xác định rò rỉ **cấu trúc** và rò rỉ **hành vi** ở `InventoryApi`.
-2. Thiết kế một API mới cho thao tác “giữ hàng” với command, result và lỗi nghiệp vụ; không trả entity.
-3. Xác định module nào chịu trách nhiệm kiểm tra và cập nhật tồn kho đồng thời.
-4. Đặt interface/DTO ở package gốc hoặc named interface và đưa implementation vào package nội bộ.
-5. Khai báo `allowedDependencies` cho `ordering` và viết một test kiến trúc kiểm tra ranh giới.
-6. Liệt kê các test database, transaction, event và integration cần để chứng minh refactor không gây hồi quy.
+1. Identify the **structural** leak and **behavioral** leak in `InventoryApi`.
+2. Design a new API for the "reserve stock" operation with command, result, and business exception; do not return entities.
+3. Identify which module is responsible for checking and updating stock concurrently.
+4. Place interfaces/DTOs in the root package or a named interface and move implementations to internal packages.
+5. Declare `allowedDependencies` for `ordering` and write an architecture test checking boundaries.
+6. List the database, transaction, event, and integration tests needed to prove the refactoring causes no regressions.
 
-### Gợi ý đáp án
+### Suggested Answer
 
-Rò rỉ cấu trúc là `StockEntity` xuất hiện trong `Optional<StockEntity>` và tham số `saveStock(...)`. Rò rỉ hành vi là `ordering` tự thực hiện chuỗi *đọc, tính, ghi* thuộc trách nhiệm `inventory`, khiến invariant “không giữ vượt tồn” không được bảo vệ tập trung.
+The structural leak is `StockEntity` appearing in `Optional<StockEntity>` and the `saveStock(...)` parameter. The behavioral leak is `ordering` executing the *read, compute, write* sequence owned by `inventory`, leaving the invariant "never reserve over available stock" unprotected in one central place.
 
-Tạo hợp đồng như:
+Create contracts such as:
 
 ```java
 // inventory/api/InventoryReservations.java
@@ -660,9 +660,9 @@ package com.example.shop.inventory.api;
 public record ReserveStock(String sku, int quantity) {}
 ```
 
-Trong dự án thật, cần bổ sung kiểm tra đầu vào, ngữ nghĩa `reservationId`, lỗi hết hàng, thời hạn giữ hàng và xử lý request lặp; những phần này quyết định chất lượng hợp đồng. Module `inventory` implement `reserve(...)` ở `internal`, sử dụng cập nhật dữ liệu an toàn đồng thời cùng transaction khi ghi phiếu giữ hàng.
+In a real project, add input validation, `reservationId` semantics, out-of-stock errors, reservation expiration, and duplicate-request handling; these define contract quality. The `inventory` module implements `reserve(...)` in `internal`, using concurrency-safe data updates inside the same transaction when recording the reservation.
 
-Khai báo:
+Declarations:
 
 ```java
 // inventory/api/package-info.java
@@ -678,23 +678,23 @@ package com.example.shop.inventory.api;
 package com.example.shop.ordering;
 ```
 
-`ordering` chỉ import `InventoryReservations` và `ReserveStock`. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để phát hiện import trở lại `inventory.internal`, sau đó kiểm thử hai lệnh giữ hàng cạnh tranh cùng SKU, rollback khi ghi phiếu lỗi và trường hợp giữ hàng bị từ chối. Nếu có sự kiện giữ hàng thành công, kiểm thử payload, phát sau commit và xử lý lặp theo chính sách hệ thống.
+`ordering` imports only `InventoryReservations` and `ReserveStock`. Run `ApplicationModules.of(ShopApplication.class).verify()` to catch any return to importing `inventory.internal`, then test two competing reservation commands on the same SKU, rollback when saving the reservation fails, and rejected reservation cases. If a reservation-succeeded event is emitted, test its payload, post-commit publication, and duplicate handling per system policy.
 
-**Câu hỏi mở rộng:** Nếu `ordering` chỉ cần **xem** còn bao nhiêu hàng để hiển thị trước khi đặt, có thể tạo API `StockAvailabilityQuery` với DTO đọc. Tuy nhiên, giá trị đọc có thể thay đổi ngay sau khi trả về; nó **không thay thế** lời gọi `reserve(...)` khi xác nhận đơn.
+**Follow-up question:** If `ordering` only needs to **display** available stock before placing an order, you can create a `StockAvailabilityQuery` API with a read DTO. However, the read value can become stale immediately after being returned; it **does not replace** calling `reserve(...)` when confirming the order.
 
-## 13. Checklist trước khi coi API đã độc lập với triển khai
+## 13. Checklist Before Considering an API Implementation-Independent
 
-- [ ] Mỗi phương thức API thể hiện nhu cầu nghiệp vụ cụ thể của consumer.
-- [ ] Chữ ký, generic, DTO, exception, event payload không rò rỉ kiểu nội bộ ngoài chủ đích.
-- [ ] Không công bố `EntityManager`, repository hoặc entity persistence như quyền thao tác xuyên module.
-- [ ] Việc mapping dữ liệu và bảo vệ invariant ở bên trong module sở hữu.
-- [ ] DTO công khai có ngữ nghĩa, đơn vị, trạng thái và lỗi được tài liệu hóa.
-- [ ] API nằm ở package gốc hoặc named interface; class triển khai ở package nội bộ.
-- [ ] `allowedDependencies` chỉ cho phép hướng phụ thuộc và giao diện cần thiết.
-- [ ] Đã loại bỏ hoặc có kế hoạch rõ cho các consumer còn phụ thuộc API cũ.
-- [ ] `ApplicationModules.verify()` chạy trong CI và phát hiện import vào nội bộ.
-- [ ] Kiểm thử module và consumer bảo đảm dữ liệu/kết quả không đổi ý nghĩa sau refactor.
-- [ ] Kiểm thử database, transaction, đồng thời và sự kiện bảo vệ các invariant/tác dụng phụ quan trọng.
-- [ ] Review API kiểm tra cả **rò rỉ cấu trúc** lẫn **rò rỉ hành vi**; không chỉ xét tên class/package.
+- [ ] Every API method expresses a concrete business need of consumers.
+- [ ] Signatures, generics, DTOs, exceptions, and event payloads do not unintentionally leak internal types.
+- [ ] `EntityManager`, repositories, and persistence entities are never exposed for cross-module manipulation.
+- [ ] Data mapping and invariant protection happen inside the owning module.
+- [ ] Public DTOs have documented semantics, units, statuses, and errors.
+- [ ] APIs live in the root package or a named interface; implementation classes live in internal packages.
+- [ ] `allowedDependencies` permits only required dependency directions and interfaces.
+- [ ] Consumers still depending on legacy APIs are removed or have a clear migration plan.
+- [ ] `ApplicationModules.verify()` runs in CI and detects imports into internals.
+- [ ] Module and consumer tests confirm data and outcomes retain the same business meaning after refactoring.
+- [ ] Database, transaction, concurrency, and event tests protect critical invariants and side effects.
+- [ ] API reviews check both **structural leaks** and **behavioral leaks**, not just class or package names.
 
-**Điểm cốt lõi:** Một public API tốt cho Spring Modulith công bố **điều module cam kết làm và dữ liệu cần trao đổi**, đồng thời che giấu **cách module thực hiện lời hứa đó**. Tách hợp đồng khỏi implementation detail giúp giảm ảnh hưởng lan truyền khi thay đổi công nghệ hoặc mô hình nội bộ; kiểm chứng kiến trúc và kiểm thử hành vi giúp bảo vệ sự tách biệt ấy lâu dài.
+**Key takeaway:** A good public API in Spring Modulith exposes **what the module commits to do and the data exchanged**, while hiding **how the module fulfills that promise**. Separating contracts from implementation details limits blast radius when internal technologies or models change; architectural verification and behavioral testing preserve that separation over time.

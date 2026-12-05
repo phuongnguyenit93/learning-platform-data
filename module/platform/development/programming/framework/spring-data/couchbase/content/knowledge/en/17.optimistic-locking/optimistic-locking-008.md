@@ -1,8 +1,8 @@
-# Giữ CAS trong kết quả truy vấn dùng để cập nhật trong Spring Data Couchbase
+# Preserving CAS in Query Results Used for Updates in Spring Data Couchbase
 
-## 1. Bài toán: truy vấn thấy document nhưng đánh mất phiên bản dùng để ghi
+## 1. The Problem: A Query Finds the Document but Drops the Version Used for Writing
 
-Một ứng dụng đào tạo lưu document sức chứa khóa học:
+A training application stores course capacity documents:
 
 ```json
 {
@@ -15,13 +15,13 @@ Một ứng dụng đào tạo lưu document sức chứa khóa học:
 }
 ```
 
-ID của document:
+Document ID:
 
 ```text
 course-capacity::acme::java-101
 ```
 
-Ứng dụng dùng SQL++ để tìm các lớp còn chỗ, cho quản trị viên chọn một lớp rồi ghi cập nhật. Một truy vấn chỉ lấy các trường hiển thị có thể trả:
+The application uses SQL++ to find classes with open seats, lets an administrator pick one, and writes an update. A query fetching only display fields might return:
 
 ```json
 {
@@ -30,34 +30,34 @@ course-capacity::acme::java-101
 }
 ```
 
-Nhìn qua, kết quả này đủ để tính `remainingSeats - 1`. Nhưng còn thiếu **document ID thực tế**, các trường nghiệp vụ khác và **CAS (Compare-And-Swap)** của phiên bản đã đọc. Nếu lập trình viên dựng entity từ kết quả ấy rồi `save`, có thể xảy ra hai kiểu lỗi:
+At first glance, this suffices to compute `remainingSeats - 1`. Yet it lacks the **actual document ID**, the remaining business fields, and the **CAS (Compare-And-Swap)** of the read version. If a developer builds an entity from that result and calls `save`, two failure modes arise:
 
-1. **Mất CAS:** persistence layer không còn token phiên bản để phát hiện một writer khác đã thay document.
-2. **Mất dữ liệu:** kết quả chỉ chứa một vài thuộc tính nhưng lại được ghi thay toàn bộ body; các trường không được SELECT có nguy cơ bị xóa/đưa về giá trị mặc định.
+1. **Lost CAS:** the persistence layer has no version token to detect that another writer changed the document.
+2. **Data loss:** the result holds only a few fields, yet is written as a full-body replacement; unselected fields risk being wiped out or reset to defaults.
 
-Trong Spring Data Couchbase, `@Version` ánh xạ CAS vào entity khi đường đọc có đủ metadata. Điều đó cho phép một entity được đọc qua query trở thành **snapshot đủ cơ sở cho optimistic locking** khi sau này cập nhật.
+In Spring Data Couchbase, `@Version` maps CAS onto the entity when the read path carries full metadata. That turns an entity loaded via query into a **valid optimistic-locking snapshot** for subsequent updates.
 
-> **Nguyên tắc:** nếu định dùng kết quả truy vấn để cập nhật một document, phải biết rõ kết quả có mang **đúng ID, đúng CAS và đúng nội dung cần bảo toàn** hay không. Không suy luận điều đó chỉ từ việc một câu SQL++ trả được vài trường của document.
+> **Principle:** if you plan to use query results to update a document, confirm whether the result carries **the right ID, the right CAS, and all content that must be preserved**. Never assume that just because a SQL++ query returned a few document fields.
 
-Bài thuộc chương **Khóa lạc quan** của module `SPRING_DATA_COUCHBASE`, đặt trong quy trình xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate`, SQL++, TTL, CAS, transaction và API reactive.
+This article belongs to the **Optimistic Locking** chapter of `SPRING_DATA_COUCHBASE`, positioned within building a Couchbase data-access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, SQL++, TTL, CAS, transactions, and the Reactive API.
 
-## 2. Phân biệt nội dung JSON, document ID và metadata CAS
+## 2. Distinguishing JSON Content, Document ID, and CAS Metadata
 
-Couchbase lưu một document theo một **key** trong bucket/scope/collection, kèm metadata của phiên bản. Những thành phần liên quan đến cập nhật là:
+Couchbase stores each document under a **key** in a bucket/scope/collection alongside version metadata. Components relevant to updates:
 
-| Thành phần | Ví dụ | Công dụng |
+| Component | Example | Role |
 | --- | --- | --- |
-| Document ID | `course-capacity::acme::java-101` | Chọn document đích |
-| JSON body | `status`, `remainingSeats`, `published` | Trạng thái nghiệp vụ |
-| CAS | Token 64 bit server quản lý | Kiểm tra phiên bản đã đọc còn hiện hành khi ghi |
-| Expiry/TTL | Thời gian hết hạn | Kiểm soát vòng đời document, không thay CAS |
-| Entity `@Version` | Trường `Long version` | Cầu nối CAS của Couchbase và Spring Data mapping |
+| Document ID | `course-capacity::acme::java-101` | Selects target document |
+| JSON body | `status`, `remainingSeats`, `published` | Business state |
+| CAS | Server-managed 64-bit token | Verifies read version is still current at write time |
+| Expiry / TTL | Expiration time | Controls document lifetime; does not replace CAS |
+| Entity `@Version` | `Long version` field | Bridge between Couchbase CAS and Spring Data mapping |
 
-CAS là một **token opaque**. Không được tự gán `version++` hay so `casA > casB` để xác định tài liệu nào “mới hơn”. Khi document thay đổi, server cấp phiên bản mới; ứng dụng giữ CAS của **chính bản đã đọc** và dùng nó làm điều kiện cho mutation.
+CAS is an **opaque token**. Never assign `version++` or compare `casA > casB` to decide which document is "newer". When a document changes, the server assigns a new version; the application keeps the CAS of **the exact snapshot it read** and supplies it as the mutation condition.
 
-### 2.1. KV GET thường trả body và CAS cùng nhau
+### 2.1. KV GET Returns Body and CAS Together
 
-Ví dụ Couchbase Java SDK:
+Couchbase Java SDK example:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -82,13 +82,13 @@ public final class CapacityKvReader {
 }
 ```
 
-Kết quả `GetResult` cung cấp **body và CAS quan sát cùng phiên bản**. Khi dùng `replaceOptions().cas(result.cas())`, ứng dụng có thể yêu cầu Couchbase chỉ ghi nếu document chưa bị thay đổi.
+`GetResult` delivers **both the body and the CAS observed for that exact version**. Passing `replaceOptions().cas(result.cas())` instructs Couchbase to write only if the document has not changed.
 
-### 2.2. SQL++ là một đường đọc khác
+### 2.2. SQL++ Is a Different Read Path
 
-SQL++ trả **các trường mà SELECT yêu cầu**. Nó không tự biến mọi kết quả SQL++ thành entity đầy đủ có CAS để cập nhật. Đặc biệt, query dạng projection, `SELECT RAW`, DTO, count, aggregate hoặc custom row có thể hoàn toàn không mang metadata phiên bản.
+SQL++ returns **the fields requested by `SELECT`**. It does not automatically turn every SQL++ result into a full, CAS-backed updatable entity. Projections, `SELECT RAW`, DTOs, counts, aggregates, and custom rows can omit version metadata entirely.
 
-Couchbase SQL++ cung cấp hàm `META(alias)` để truy cập metadata, gồm ID và CAS trong ngữ cảnh document có hỗ trợ:
+Couchbase SQL++ provides `META(alias)` to access metadata, including ID and CAS where supported by document context:
 
 ```sql
 SELECT
@@ -101,27 +101,27 @@ WHERE c.tenantId = $tenantId
   AND c.status = "OPEN";
 ```
 
-Truy vấn trên **có chọn** CAS nhưng trả về một row tùy biến; điều đó không có nghĩa Spring Data tự ánh xạ trường `cas` vào `@Version` của bất kỳ entity nào. Để ánh xạ entity đúng, phải tuân thủ **quy ước metadata của Spring Data Couchbase** hoặc để framework tạo phần SELECT phù hợp.
+The query above **selects** CAS, yet returns a custom row; that does not make Spring Data automatically map the `cas` column into `@Version` on any entity. For proper entity mapping, follow **Spring Data Couchbase's metadata conventions** or let the framework generate the `SELECT` clause.
 
-## 3. Ba dạng kết quả SQL++ và mức độ sẵn sàng để cập nhật
+## 3. Three SQL++ Result Shapes and Update Readiness
 
-| Dạng đọc | Ví dụ | Có sẵn CAS cho update? | Rủi ro |
+| Read Shape | Example | Has Ready-to-Use CAS for Updates? | Risks |
 | --- | --- | --- | --- |
-| KV `get(key)` | `GetResult` | Có, qua `cas()` | Phải truyền CAS vào mutation |
-| Spring Data entity query đúng mapping | `@Query` với `#{#n1ql.selectEntity}` | Có thể được ánh xạ vào `@Version` khi dùng đúng contract | Cần integration test theo version |
-| SQL++ row trả `META(c).cas` | `SELECT META(c).cas AS cas` | Có metadata trong row, nhưng **tự xử lý** | Không tự gắn thành `@Version` |
-| Projection một phần | `SELECT c.courseCode, c.remainingSeats` | Không, trừ khi chọn thêm CAS | Body không đầy đủ |
-| DTO summary | `CourseSummary` | Tùy định nghĩa DTO | Không được coi là persistence entity |
-| `SELECT RAW` | `SELECT RAW META(c).id` | Chỉ ID nếu đó là biểu thức được chọn | Phải GET lại để lấy body + CAS |
-| Aggregate | `COUNT(*)` | Không có phiên bản một document đích | Không thể save như entity |
+| KV `get(key)` | `GetResult` | Yes, via `cas()` | Must pass CAS into mutation |
+| Properly mapped Spring Data entity query | `@Query` with `#{#n1ql.selectEntity}` | Can map into `@Version` when using right contract | Requires integration testing per version |
+| SQL++ row returning `META(c).cas` | `SELECT META(c).cas AS cas` | Metadata present in row, **handled manually** | Does not auto-bind to `@Version` |
+| Partial projection | `SELECT c.courseCode, c.remainingSeats` | No, unless CAS is also selected | Body is incomplete |
+| Summary DTO | `CourseSummary` | Depends on DTO definition | Must not be treated as a persistence entity |
+| `SELECT RAW` | `SELECT RAW META(c).id` | ID only if that expression is selected | Must re-GET to fetch body + CAS |
+| Aggregate | `COUNT(*)` | No single target document version | Cannot be saved as an entity |
 
-**Hệ quả:** kết quả truy vấn phục vụ **hiển thị/tìm kiếm** và kết quả truy vấn phục vụ **đọc–sửa–ghi (read–modify–write)** có yêu cầu khác nhau.
+**Consequence:** queries built for **display/search** and queries built for **read–modify–write** have different requirements.
 
-Một DTO search nhẹ là thiết kế tốt để hiển thị danh sách. Nhưng không nên nạp DTO ấy vào entity persistence, gán ID rồi gọi `save` với giả định tất cả metadata được bảo toàn.
+A lightweight search DTO is great for list views. Do not copy that DTO into a persistence entity, assign an ID, and call `save` assuming all metadata and unselected fields are preserved.
 
-## 4. Entity Spring Data Couchbase có `@Version`
+## 4. A Spring Data Couchbase Entity with `@Version`
 
-Entity mẫu:
+Sample entity:
 
 ```java
 import java.time.Instant;
@@ -148,14 +148,14 @@ public class CourseCapacityDocument {
     private Instant updatedAt;
 
     protected CourseCapacityDocument() {
-        // Dành cho Spring Data mapping.
+        // For Spring Data mapping.
     }
 
     public CourseCapacityDocument(
             String id, String tenantId, String courseCode, int seats) {
 
         if (seats < 0) {
-            throw new IllegalArgumentException("Số chỗ ban đầu phải >= 0");
+            throw new IllegalArgumentException("Initial seats must be >= 0");
         }
         this.id = id;
         this.tenantId = tenantId;
@@ -177,13 +177,13 @@ public class CourseCapacityDocument {
 
     public void reserve(int units, String actor) {
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải dương");
+            throw new IllegalArgumentException("units must be positive");
         }
         if (!"OPEN".equals(status) || !published) {
-            throw new IllegalStateException("Khóa học không nhận đăng ký");
+            throw new IllegalStateException("Course is not accepting registrations");
         }
         if (remainingSeats < units) {
-            throw new IllegalStateException("Không đủ chỗ");
+            throw new IllegalStateException("Not enough seats");
         }
 
         remainingSeats -= units;
@@ -193,18 +193,18 @@ public class CourseCapacityDocument {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `@Id` dùng `org.springframework.data.annotation.Id`; key xác định document trong collection được cấu hình.
-- `@Version` dùng **`org.springframework.data.annotation.Version`**, không phải JPA.
-- `Long version` là nơi Spring Data Couchbase quản lý CAS của entity khi qua đường mapping hỗ trợ.
-- Entity mới trước khi lưu có thể có `version == null`; entity đã đọc đúng mapping phải nhận CAS hiện hành.
-- Không có setter công khai cho CAS; caller không tự sửa version để ép ghi.
-- Domain method `reserve` kiểm tra bất biến trên phiên bản đang giữ; sau conflict, điều kiện phải được kiểm tra lại.
+- `@Id` uses `org.springframework.data.annotation.Id`; the key identifies the document in the configured collection.
+- `@Version` uses **`org.springframework.data.annotation.Version`**, not JPA.
+- `Long version` is where Spring Data Couchbase stores entity CAS on supported mapping paths.
+- A new unsaved entity may have `version == null`; an entity loaded through proper mapping must receive the current CAS.
+- There is no public setter for CAS; callers cannot edit version to force writes.
+- The `reserve` domain method checks invariants on the held snapshot; after a conflict, preconditions must be rechecked.
 
-### 4.1. CAS là metadata, không phải JSON field buộc phải có
+### 4.1. CAS Is Metadata, Not a Required JSON Field
 
-Không cần tự ghi:
+Do not write:
 
 ```json
 {
@@ -213,15 +213,15 @@ Không cần tự ghi:
 }
 ```
 
-rồi mong Couchbase kiểm tra version khi `upsert`. CAS nằm ở metadata của document; một field JSON tên `version` không tự kích hoạt atomic compare-and-swap.
+expecting Couchbase to check the version on `upsert`. CAS lives in document metadata; a JSON field named `version` does not trigger atomic compare-and-swap.
 
-Với Spring Data, hãy để `@Version` và mapping lấy token từ kết quả đọc. Nếu vừa dùng repository vừa dùng SDK để ghi cùng collection, cần hiểu **đường SDK trực tiếp không đọc annotation Spring Data**.
+With Spring Data, let `@Version` and mapping extract the token from reads. If both repositories and the SDK write to the same collection, remember **the direct SDK path does not read Spring Data annotations**.
 
-## 5. Repository query trả entity: ưu tiên `#{#n1ql.selectEntity}`
+## 5. Repository Queries Returning Entities: Prefer `#{#n1ql.selectEntity}`
 
-Spring Data Couchbase có các biểu thức SpEL đặc thù cho N1QL/SQL++ để xây dựng truy vấn entity, trong đó `#{#n1ql.selectEntity}` được dùng nhằm chọn các trường và metadata cần thiết cho entity mapping.
+Spring Data Couchbase provides N1QL/SQL++-specific SpEL expressions to build entity queries, among which `#{#n1ql.selectEntity}` selects the fields and metadata required for entity mapping.
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -240,11 +240,11 @@ public interface CourseCapacityRepository
 }
 ```
 
-Ý tưởng của ví dụ là **truy vấn entity đầy đủ**, không phải một phép chiếu chỉ lấy vài field. Với các phiên bản Spring Data Couchbase hỗ trợ biểu thức này, `selectEntity` xây dựng phần SELECT phù hợp với mapping (bao gồm metadata thiết yếu như document ID và CAS theo convention của phiên bản), còn `filter` áp dụng bộ lọc mapping như phân loại entity khi cần.
+This example aims for a **full entity query**, not a partial projection fetching only a few fields. In Spring Data Couchbase versions supporting these expressions, `selectEntity` generates a mapping-compliant `SELECT` clause (including essential metadata such as document ID and CAS per the version's convention), while `filter` applies mapping filters such as entity type discrimination when needed.
 
-**Không hard-code giả định về cú pháp mở rộng của SpEL qua mọi release.** Khi thay dependency, phải chạy integration test kiểm tra ID và `@Version` của entity trả về, đồng thời đối chiếu SQL++ cuối cùng nếu có vấn đề.
+**Do not hardcode assumptions about SpEL expansion syntax across every release.** Whenever upgrading dependencies, run integration tests verifying `@Id` and `@Version` on returned entities and inspect the generated SQL++ if issues arise.
 
-### 5.1. Điểm kiểm tra bắt buộc sau query
+### 5.1. Mandatory Post-Query Sanity Check
 
 ```java
 List<CourseCapacityDocument> rows =
@@ -253,24 +253,24 @@ List<CourseCapacityDocument> rows =
 for (CourseCapacityDocument row : rows) {
     if (row.getId() == null || row.getId().isBlank()) {
         throw new IllegalStateException(
-            "Query thiếu document ID cho entity update");
+            "Query is missing document ID for entity update");
     }
 
     if (row.getVersion() == null ||
         row.getVersion().longValue() == 0L) {
         throw new IllegalStateException(
-            "Query không cung cấp CAS hợp lệ cho update");
+            "Query did not provide a valid CAS for update");
     }
 }
 ```
 
-Phần kiểm tra này nhằm **fail fast** nếu query hoặc converter trả entity thiếu metadata. Trong Couchbase entity lifecycle, `null`/`0` có thể được xem là trạng thái chưa có version, không thích hợp để diễn giải là snapshot update của một document đã tồn tại.
+This check **fails fast** if a query or converter returns an entity lacking metadata. In Couchbase entity lifecycles, `null`/`0` can be treated as unversioned, unsuitable as an update snapshot of an existing document.
 
-Đây là một **điểm kiểm tra logic**, không thay thế integration test. Cũng không nên để client tự gửi một `version` bất kỳ để vượt qua kiểm tra.
+This is a **runtime guard**, not a replacement for integration tests. Also never let clients pass an arbitrary `version` to satisfy this check.
 
-### 5.2. Spring Data query và metadata alias
+### 5.2. Spring Data Queries and Metadata Aliases
 
-Một số phiên bản/quy ước ánh xạ entity dùng các alias metadata nội bộ, thường được thấy dưới dạng gần như:
+Some versions and entity mapping conventions use internal metadata aliases, often resembling:
 
 ```sql
 SELECT c.*,
@@ -280,9 +280,9 @@ FROM `learning`.`training`.`course_capacity` AS c
 WHERE c.tenantId = $tenantId;
 ```
 
-Đây là **mẫu SQL++ giải thích ý tưởng**, không phải câu lệnh được hứa tương thích trực tiếp với mọi phiên bản mapping. Alias, chọn type discriminator, cách định danh keyspace và phần SELECT được Spring Data sinh ra có thể khác. Trong code repository, ưu tiên SpEL entity-selection được framework cung cấp; khi tự viết SELECT, phải kiểm tra **đúng tên alias metadata mà converter của dependency đang chờ**.
+This is a **conceptual SQL++ example**, not a statement guaranteed compatible across every mapping version. Aliases, type discriminators, keyspace qualifiers, and the `SELECT` projection generated by Spring Data can differ. In repository code, prefer framework-provided entity-selection SpEL; if writing raw `SELECT` clauses manually, verify **the exact metadata alias names expected by your dependency's converter**.
 
-Đặc biệt, nếu viết:
+Specifically, writing:
 
 ```sql
 SELECT c.courseCode, c.remainingSeats
@@ -290,11 +290,11 @@ FROM `learning`.`training`.`course_capacity` AS c
 WHERE c.status = "OPEN";
 ```
 
-thì **không có** metadata CAS hay phần lớn body. Nó phù hợp làm projection cho danh sách, **không phù hợp mặc định** làm persistence entity để `save`.
+provides **no** CAS metadata and omits most of the body. It fits a list projection, **not** a persistence entity meant for `save`.
 
-## 6. Quy trình đọc entity qua query rồi cập nhật có CAS
+## 6. Workflow: Query Entities, Then Update with CAS
 
-Một service có thể gọi repository query, tìm đúng course rồi áp dụng một command:
+A service can call a repository query, pick the right course, and execute a command:
 
 ```java
 import java.util.List;
@@ -322,32 +322,32 @@ public final class CapacityRepositoryService {
             .filter(item -> courseCode.equals(item.getCourseCode()))
             .findFirst()
             .orElseThrow(() ->
-                new NoSuchElementException("Không thấy course OPEN"));
+                new NoSuchElementException("No OPEN course found"));
 
         if (!trustedTenantId.equals(selected.getTenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Wrong tenant");
         }
 
         if (selected.getId() == null ||
             selected.getVersion() == null ||
             selected.getVersion().longValue() == 0L) {
             throw new IllegalStateException(
-                "Query không ánh xạ đầy đủ ID/CAS");
+                "Query did not fully map ID/CAS");
         }
 
         selected.reserve(units, actor);
 
-        // save sẽ dùng @Version/CAS khi đường mapping hỗ trợ.
+        // save will use @Version/CAS when the mapping path supports it.
         return repository.save(selected);
     }
 }
 ```
 
-Ví dụ chỉ minh họa luồng **query entity → kiểm tra ID/CAS → domain method → save**. Nó cố tình tách validation metadata để người học nhận diện lỗi query mapping. Với production, không nên tải **toàn bộ course OPEN của tenant** rồi lọc trong Java; hãy thêm điều kiện courseCode trong query, phân trang hoặc dùng trực tiếp `findById` khi đã biết ID. Phần sau sẽ trình bày một hướng an toàn và hiệu quả hơn.
+This illustrates the flow **entity query → ID/CAS check → domain method → `save`**. It intentionally highlights metadata validation so learners can spot query mapping defects. In production, do not load **every OPEN course for a tenant** and filter in Java; filter by `courseCode` in the query, paginate, or call `findById` directly when the ID is known. Later sections present a safer, more efficient pattern.
 
-**Không tự retry** trong hàm trên. Nếu một writer khác sửa document sau lúc query nhưng trước lúc save, Spring Data có thể báo `OptimisticLockingFailureException`. Đây là hành vi bảo vệ, không phải dấu hiệu để bỏ CAS hoặc dùng upsert.
+**There is no automatic retry** in the method above. If another writer alters the document after the query and before `save`, Spring Data can throw `OptimisticLockingFailureException`. That protection is intentional — not a reason to drop CAS or switch to `upsert`.
 
-### 6.1. Timeline hai reader cùng lấy CAS qua query
+### 6.1. Timeline of Two Readers Fetching CAS via Query
 
 ```mermaid
 sequenceDiagram
@@ -363,25 +363,25 @@ sequenceDiagram
     K-->>A: OK, CAS c1
     B->>K: save / replace(K, CAS=c0)
     K-->>B: CAS mismatch
-    Note over B,K: Query có giữ CAS nên stale write bị chặn
+    Note over B,K: Query preserved CAS so the stale write is blocked
 ```
 
-Giả sử cả hai câu query trả cùng snapshot và đường mapping thực sự mang CAS vào entity. B phải đọc lại/giải quyết conflict theo quy tắc nghiệp vụ, không tự đặt version thành c1 mà vẫn giữ body cũ.
+Assuming both queries return the same snapshot and mapping propagates CAS into the entities, B must re-read/resolve the conflict per business rules rather than setting `version` to `c1` while keeping the old body.
 
-### 6.2. CAS cần được giữ đến đúng bước ghi
+### 6.2. CAS Must Survive All the Way to the Write Step
 
 ```text
 Query entity -> entity.id + entity.version + full body
-             -> chỉnh sửa entity đó
+             -> modify that entity
              -> repository.save(entity)
-             -> KV write kiểm tra CAS c0
+             -> KV write checks CAS c0
 ```
 
-Không phải chỉ **SELECT được CAS** là đủ: nếu trong quá trình qua DTO, mapper, JSON serializer hoặc builder, thông tin phiên bản bị bỏ, bước save cuối vẫn có thể mất cơ chế optimistic locking.
+Simply **selecting CAS** is not enough: if version information gets dropped along the way through DTOs, mappers, JSON serializers, or builders, the final `save` still loses optimistic locking.
 
-## 7. Lỗi nguy hiểm: SELECT một phần rồi `save` nguyên entity
+## 7. Dangerous Bug: Partial `SELECT` Followed by Full-Entity `save`
 
-Giả sử bản gốc là:
+Suppose the original document is:
 
 ```json
 {
@@ -394,7 +394,7 @@ Giả sử bản gốc là:
 }
 ```
 
-Nhưng SELECT chỉ lấy:
+Yet the `SELECT` fetches only:
 
 ```sql
 SELECT
@@ -406,7 +406,7 @@ FROM `learning`.`training`.`course_capacity` AS c
 WHERE c.courseCode = $courseCode;
 ```
 
-Giả sử mapping đặt `id` và `version` đúng. Các thuộc tính `tenantId`, `status`, `published`, `updatedBy` **không xuất hiện trong row**. Nếu mapper nạp chúng thành `null`/`false`/mặc định rồi application gọi `save` theo kiểu thay toàn body:
+Suppose mapping populates `id` and `version` properly. The fields `tenantId`, `status`, `published`, and `updatedBy` **are absent from the row**. If the mapper fills them with `null`/`false`/defaults and the application calls `save` as a full-body replace:
 
 ```json
 {
@@ -419,27 +419,27 @@ Giả sử mapping đặt `id` và `version` đúng. Các thuộc tính `tenantI
 }
 ```
 
-Document có thể bị mất thông tin, **ngay cả khi CAS khớp và lệnh ghi thành công**.
+The document suffers silent data loss, **even though CAS matched and the write succeeded**.
 
-### 7.1. CAS không đảm bảo payload đủ dữ liệu
+### 7.1. CAS Does Not Guarantee Payload Completeness
 
-CAS bảo đảm:
+CAS guarantees:
 
-> Không ai thay phiên bản document giữa lúc snapshot được đọc và lúc mutation có điều kiện được thực hiện.
+> Nobody changed the document version between when the snapshot was read and when the conditional mutation executed.
 
-CAS **không** bảo đảm:
+CAS does **not** guarantee:
 
-- Query đã chọn đầy đủ mọi field.
-- Mapper đã phân biệt field không được chọn với field thật sự bằng `null`.
-- Các default của Java là dữ liệu hợp lệ để ghi.
-- Lệnh save ghi patch thay vì replace body.
-- Quy tắc merge giữa các field luôn đúng.
+- That the query selected every field.
+- That the mapper distinguished unselected fields from actual `null` values.
+- That Java field defaults are valid data to persist.
+- That `save` sends a patch rather than replacing the full body.
+- That cross-field merge rules are respected.
 
-**Giữ CAS là điều kiện cần cho optimistic update, nhưng chưa đủ để bảo toàn một document được SELECT thiếu field.**
+**Preserving CAS is necessary for optimistic updates, yet insufficient to protect a document queried with missing fields.**
 
-### 7.2. Khi cần projection, hãy trả DTO chứ không phải entity để save
+### 7.2. When You Need a Projection, Return a DTO — Not an Entity for `save`
 
-Ví dụ DTO chỉ dùng cho màn hình danh sách:
+Example DTO strictly for list screens:
 
 ```java
 public record CourseCapacitySummary(
@@ -449,69 +449,69 @@ public record CourseCapacitySummary(
 ) {}
 ```
 
-Định nghĩa DTO **không** tự sinh optimistic locking. Một API đọc có thể dùng summary để hiển thị, nhưng khi người dùng thực hiện lệnh cập nhật, service phải:
+Defining a DTO **does not** generate optimistic locking. A read API can display a summary, and when the user submits an update command, the service must:
 
-1. Xác định document ID hợp lệ và tenant đã xác thực.
-2. Đọc lại entity đầy đủ bằng repository/SDK KV.
-3. Kiểm tra lại nghiệp vụ trên phiên bản hiện tại.
-4. Áp dụng thay đổi có chủ đích.
-5. Ghi bằng CAS.
+1. Validate the document ID and authenticated tenant.
+2. Re-read the full entity via repository or KV SDK.
+3. Revalidate business rules on the current version.
+4. Apply the intentional change.
+5. Write with CAS.
 
-Nếu API bảo vệ **phiên bản người dùng đã thấy trước đó**, phải giữ và kiểm tra thêm version token từ client; không được tự lấy version mới nhất rồi coi như client đã đồng ý với mọi thay đổi.
+If the API protects **the version the user saw earlier**, also store and validate a client version token; never silently read the latest version and pretend the client approved intervening changes.
 
-### 7.3. Không lấy một DTO rồi ép thành entity đã lưu
+### 7.3. Never Force a DTO into a Saved Entity
 
 Anti-pattern:
 
 ```java
 CourseCapacitySummary summary = getSummaryFromQuery();
 
-// Sai về tư duy: dựng một persistence entity mới chỉ từ projection.
+// Conceptual mistake: building a new persistence entity solely from a projection.
 CourseCapacityDocument detached = new CourseCapacityDocument(
     summary.documentId(),
     "acme",
     summary.courseCode(),
     summary.remainingSeats());
 
-// detached.version vẫn null; trạng thái khác chưa chắc đúng.
+// detached.version is still null, and other fields may be wrong.
 repository.save(detached);
 ```
 
-Trong Spring Data Couchbase, một entity versioned với `@Version == null` có thể đi theo **nhánh insert** chứ không phải cập nhật đã có CAS. Nếu thay bằng một API upsert không điều kiện thì rủi ro lost update còn rõ hơn.
+In Spring Data Couchbase, a versioned entity with `@Version == null` may follow the **insert** branch rather than a CAS-checked update. Switching to an unconditional `upsert` API introduces clear lost-update risk.
 
-Không “sửa nhanh” bằng cách gán một CAS mới cho entity bị thiếu nội dung, vì phiên bản mới không chứng minh các field trong payload đã được nạp đúng.
+Never "quick-fix" by attaching a fresh CAS onto an incomplete entity, because the fresh version does not prove omitted fields were loaded accurately.
 
-## 8. Mẫu an toàn: query chỉ tìm ID, sau đó KV GET trước khi cập nhật
+## 8. Safe Pattern: Query Only for IDs, Then KV `get` Before Updating
 
-Trong nhiều hệ thống, SQL++ phù hợp nhất để **tìm document ứng viên**; KV `get` phù hợp hơn để **lấy snapshot cập nhật**. Mẫu:
+In many systems, SQL++ is best suited to **finding candidate documents**, while KV `get` is better suited to **fetching the update snapshot**. Pattern:
 
 ```text
-SQL++ query -> danh sách document ID ứng viên
+SQL++ query -> list of candidate document IDs
    |
    v
-KV get(ID) -> body đầy đủ + CAS mới
+KV get(ID) -> full body + fresh CAS
    |
    v
-Kiểm tra tenant/điều kiện trên body MỚI
+Check tenant/preconditions on the NEW body
    |
    v
-Tính thay đổi từ body mới
+Compute changes from the new body
    |
    v
-KV replace(ID, body mới, CAS vừa đọc)
+KV replace(ID, new body, newly read CAS)
 ```
 
-Ưu điểm:
+Advantages:
 
-- Query có thể chỉ trả ID, giảm kích thước row và không phụ thuộc mapping CAS từ SQL++.
-- Không biến partial projection thành full entity.
-- KV `get` cung cấp body và CAS cùng phiên bản.
-- Nếu điều kiện tìm kiếm đã thay đổi sau query, service nhận ra khi **kiểm tra lại trên body mới**.
-- Mutation cuối vẫn bảo vệ race giữa GET và REPLACE.
+- Queries return only IDs, shrinking row size and avoiding reliance on SQL++ CAS mapping.
+- Partial projections are never turned into full entities.
+- KV `get` provides the body and CAS from the exact same version.
+- If search predicates changed after the query, the service catches it when **revalidating on the fresh body**.
+- The final mutation still guards the race between GET and REPLACE.
 
-### 8.1. Ví dụ Couchbase Java SDK: tìm ID qua SQL++
+### 8.1. Couchbase Java SDK Example: Finding IDs via SQL++
 
-Giả sử tên bucket/scope/collection được cấu hình cố định (không lấy từ input client). Từ service đã có `Cluster` và `Collection` đúng keyspace:
+Assume bucket/scope/collection names are statically configured (never taken from client input). Inside a service holding `Cluster` and `Collection` for the right keyspace:
 
 ```java
 import java.util.List;
@@ -549,9 +549,9 @@ public final class CapacitySearch {
 }
 ```
 
-`SELECT RAW META(c).id` chọn ID trực tiếp, không ngụ ý đã trả full entity hoặc CAS. `rowsAs(String.class)` minh họa cách đọc các row string từ SDK. Nếu query/mapping/version đang dùng có ràng buộc khác, hãy xác nhận bằng integration test.
+`SELECT RAW META(c).id` selects IDs directly without pretending to return full entities or CAS. `rowsAs(String.class)` reads string rows from the SDK. Verify any query/mapping/version constraints in your environment with integration tests.
 
-### 8.2. Sau khi tìm ID, cập nhật qua KV có CAS
+### 8.2. After Finding the ID, Update via KV with CAS
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -573,23 +573,23 @@ public final class CapacityKvUpdater {
             String key, String trustedTenantId, int units) {
 
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải dương");
+            throw new IllegalArgumentException("units must be positive");
         }
 
         GetResult loaded = collection.get(key);
         JsonObject body = loaded.contentAsObject();
 
-        // Không tin kết quả query ứng viên đã còn đúng.
+        // Do not trust that the candidate query result is still accurate.
         if (!trustedTenantId.equals(body.getString("tenantId"))) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Wrong tenant");
         }
         if (!"OPEN".equals(body.getString("status"))) {
-            throw new IllegalStateException("Lớp đã đóng đăng ký");
+            throw new IllegalStateException("Class registration is closed");
         }
 
         int remaining = body.getInt("remainingSeats");
         if (remaining < units) {
-            throw new IllegalStateException("Không đủ chỗ");
+            throw new IllegalStateException("Not enough seats");
         }
 
         body.put("remainingSeats", remaining - units);
@@ -602,11 +602,11 @@ public final class CapacityKvUpdater {
 }
 ```
 
-Khi CAS mismatch, **đừng đổi ngay sang upsert**. Nếu command cho phép retry, phải tải lại body/CAS và đánh giá lại điều kiện; nếu API yêu cầu If-Match của một snapshot cụ thể, cần trả conflict theo hợp đồng.
+On CAS mismatch, **do not switch to `upsert`**. If the command allows retries, reload the body/CAS and re-evaluate preconditions; if the API requires `If-Match` for a specific snapshot, return a conflict per contract.
 
-### 8.3. Đường Spring Data tương tự: query ID rồi `findById`
+### 8.3. Equivalent Spring Data Path: Query IDs, Then `findById`
 
-Nếu `CourseCapacityRepository` có thể trả danh sách ID bằng một projection hợp lệ, service có thể:
+Once `CourseCapacityRepository` returns a list of IDs via a valid projection, the service can do:
 
 ```java
 public CourseCapacityDocument reserveByKnownId(
@@ -617,10 +617,10 @@ public CourseCapacityDocument reserveByKnownId(
         .orElseThrow();
 
     if (!trustedTenantId.equals(fresh.getTenantId())) {
-        throw new SecurityException("Sai tenant");
+        throw new SecurityException("Wrong tenant");
     }
     if (fresh.getVersion() == null) {
-        throw new IllegalStateException("Entity thiếu CAS");
+        throw new IllegalStateException("Entity is missing CAS");
     }
 
     fresh.reserve(units, actor);
@@ -628,36 +628,36 @@ public CourseCapacityDocument reserveByKnownId(
 }
 ```
 
-Đây là phương thức minh họa trong service có trường `repository`. Dù query ứng viên từng xác nhận course OPEN, điều kiện vẫn phải được kiểm tra lại trong `fresh.reserve(...)`.
+This illustrates a method inside a service holding `repository`. Even though the candidate query confirmed the course was `OPEN`, preconditions must still be rechecked inside `fresh.reserve(...)`.
 
-**Khi đã biết ID, thường không cần SQL++ để tìm lại chính document đó.** Truy cập KV theo ID thường đơn giản hơn, tránh phụ thuộc chỉ mục và giảm số bước không cần thiết.
+**When you already know the ID, you rarely need SQL++ to look up that document again.** Key-based KV access is simpler, avoids index dependencies, and eliminates extra steps.
 
-## 9. Truy vấn SQL++ trả cả ID và CAS nhưng mapping bị mất ở đâu?
+## 9. Where Can CAS Be Lost Even When SQL++ Selects Both ID and CAS?
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ```mermaid
 flowchart LR
     A["SQL++ SELECT"] --> B["QueryResult row"]
     B --> C["Converter / projection"]
-    C --> D["Entity hoặc DTO"]
+    C --> D["Entity or DTO"]
     D --> E["Service domain method"]
     E --> F["save/replace"]
-    B -. "Có thể có CAS metadata" .-> C
-    C -. "Mapping bỏ CAS?" .-> G["version=null/0"]
-    G --> H["Insert nhầm hoặc mất điều kiện cập nhật"]
+    B -. "May contain CAS metadata" .-> C
+    C -. "Mapping dropped CAS?" .-> G["version=null/0"]
+    G --> H["Accidental insert or lost update guard"]
 ```
 
-Có ít nhất bốn điểm dễ làm mất thông tin:
+There are at least four places where metadata gets lost:
 
-1. **SELECT không lấy CAS:** row chưa từng chứa metadata.
-2. **Alias không đúng quy ước:** có `META(c).cas AS cas` nhưng mapper không biết field nào là metadata `@Version`.
-3. **Projection/DTO bỏ version:** query có CAS nhưng object trả về không giữ lại token.
-4. **Copy/serialization bỏ version:** entity ban đầu có CAS nhưng được dựng lại bằng constructor/builder trước khi save.
+1. **`SELECT` omits CAS:** the row never contained metadata.
+2. **Wrong alias convention:** `META(c).cas AS cas` is selected, yet the mapper does not know which field holds `@Version` metadata.
+3. **Projection/DTO drops version:** the query returned CAS, yet the returned object discards the token.
+4. **Copy/serialization drops version:** the entity originally had CAS, yet was reconstructed via constructor/builder before `save`.
 
-### 9.1. Dùng alias tùy ý không tương đương gắn `@Version`
+### 9.1. Arbitrary Aliases Are Not Equivalent to `@Version` Mapping
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT META(c).cas AS version,
@@ -666,13 +666,13 @@ SELECT META(c).cas AS version,
 FROM `learning`.`training`.`course_capacity` AS c;
 ```
 
-Đây là **row SQL++ có thuộc tính `version`**. Không mặc định Spring Data hiểu đó là metadata phiên bản của `CourseCapacityDocument` chỉ vì tên giống field Java.
+This produces a **SQL++ row with a `version` column**. Never assume Spring Data treats it as `CourseCapacityDocument`'s version metadata simply because the name matches the Java field.
 
-Entity converter của Spring Data Couchbase có những quy ước metadata riêng. Trong các query entity thông thường, nên dùng phần SELECT do `#{#n1ql.selectEntity}` sinh ra hoặc kiểm tra chính xác alias bắt buộc khi tự viết query.
+Spring Data Couchbase's entity converter uses specific metadata conventions. In entity queries, prefer the `SELECT` generated by `#{#n1ql.selectEntity}`, or verify the exact metadata aliases expected by your dependency when writing custom queries.
 
-### 9.2. Nếu muốn tự xử lý row SQL++ với CAS, phải kiểm soát kiểu dữ liệu
+### 9.2. If Handling SQL++ Rows with CAS Manually, Control Data Types
 
-Ví dụ SDK có thể dùng:
+With the SDK you might write:
 
 ```sql
 SELECT META(c).id  AS documentId,
@@ -682,50 +682,50 @@ FROM `learning`.`training`.`course_capacity` AS c
 WHERE c.courseCode = $courseCode;
 ```
 
-Khi lấy `observedCas`, không đưa qua JSON number trong trình duyệt vì 64 bit có thể vượt giới hạn số nguyên chính xác của JavaScript. Trong Java, nếu tự đọc JSON query row rồi đổi sang `long`, cần xác minh representation/decoder theo SDK/version được dùng, tránh `double`.
+When extracting `observedCas`, never pass it through a JSON number in a browser because 64 bits can exceed JavaScript's safe integer limit. In Java, when reading JSON query rows into `long`, verify the representation/decoder used by your SDK version and avoid `double`.
 
-Quan trọng hơn: **CAS thu được từ row chưa đủ để đưa một partial row vào replace toàn document**. Nếu cần update, ưu tiên GET theo ID để có full body + CAS, hoặc dùng đúng API thao tác một field và kiểm soát điều kiện thích hợp.
+More importantly: **having CAS from a row does not make a partial row safe for full-document `replace`**. For updates, prefer KV `get` by ID for full body + CAS, or use an appropriate single-field API with proper conditions.
 
-### 9.3. Một quy trình kiểm chứng metadata mapping
+### 9.3. A Metadata Mapping Verification Procedure
 
-Khi thêm một custom repository query trả entity:
+Whenever adding a custom repository query returning entities:
 
-1. Tạo document test bằng SDK/repository.
-2. GET document bằng SDK, lưu `GetResult.cas()` làm nguồn đối chiếu.
-3. Chạy query entity.
-4. Assert entity có `@Id` đúng key và `@Version` không null.
-5. Nếu không có writer nào xen vào, đối chiếu bit-pattern CAS entity với CAS của cùng phiên bản SDK đọc.
-6. Sửa document bằng writer khác.
-7. Lưu lại entity đã query và assert stale update bị từ chối.
-8. Đọc lại document để bảo đảm thay đổi của writer mới **không mất**.
+1. Create a test document via SDK/repository.
+2. `GET` the document with the SDK and save `GetResult.cas()` as the reference.
+3. Run the entity query.
+4. Assert `@Id` matches the key and `@Version` is non-null.
+5. With no intervening writers, verify the entity's CAS bit-pattern matches the SDK read for the same version.
+6. Modify the document via another writer.
+7. Save the queried entity and assert the stale update is rejected.
+8. Re-read the document to confirm the newer writer's update **was not lost**.
 
-So sánh CAS ở bước 5 chỉ có nghĩa khi test kiểm soát không có mutation chen giữa hai lần đọc.
+Comparing CAS in step 5 is meaningful only when the test ensures no mutation happened between the two reads.
 
-## 10. Query consistency không thay thế CAS
+## 10. Query Consistency Does Not Replace CAS
 
-SQL++ sử dụng chỉ mục để tìm các document phù hợp. Tùy cấu hình và lựa chọn scan consistency, một query có thể không nhìn thấy ngay mutation mới nhất qua chỉ mục.
+SQL++ uses indexes to locate matching documents. Depending on configuration and scan consistency, a query may not immediately reflect the latest mutation in the index.
 
-Ví dụ:
+For example:
 
 ```text
-T0: Query index ghi nhận status=OPEN
-T1: Writer khác đổi status=CLOSED
-T2: Query tìm status=OPEN có thể gặp tình huống visibility khác kỳ vọng
-T3: Service dựa vào kết quả query rồi cố reserve
+T0: Query index sees status=OPEN
+T1: Another writer updates status=CLOSED
+T2: Query filtering status=OPEN may observe unexpected visibility
+T3: Service uses query result and tries to reserve
 ```
 
-Hai vấn đề cần xử lý **độc lập**:
+Handle these two concerns **independently**:
 
-- **Query visibility / scan consistency:** query có nhìn thấy các cập nhật cần thiết qua chỉ mục hay không?
-- **Write concurrency / CAS:** document còn đúng phiên bản đã đọc ở thời điểm mutation không?
+- **Query visibility / scan consistency:** does the query observe recent updates through the index?
+- **Write concurrency / CAS:** is the document still at the read version at mutation time?
 
-Ngay cả khi chọn scan consistency mạnh hơn, một writer vẫn có thể cập nhật **sau khi query trả kết quả nhưng trước khi service save**. CAS ở bước ghi vẫn cần thiết.
+Even with stronger scan consistency, another writer can still update **after the query returns and before the service calls `save`**. CAS at write time remains mandatory.
 
-### 10.1. `REQUEST_PLUS` giải quyết điều gì?
+### 10.1. What Does `REQUEST_PLUS` Solve?
 
-Trong Couchbase Java SDK, `QueryScanConsistency.REQUEST_PLUS` có thể được sử dụng cho một số truy vấn SQL++ khi cần chờ chỉ mục bắt kịp các mutation trước thời điểm query theo ngữ nghĩa của chế độ đó.
+In the Couchbase Java SDK, `QueryScanConsistency.REQUEST_PLUS` can be used on SQL++ queries when the index must catch up to mutations prior to the query according to that mode's semantics.
 
-Ví dụ:
+Example:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -738,27 +738,27 @@ var result = cluster.query(
         .parameters(params));
 ```
 
-Snippet giả định `cluster`, `statement`, `params` đã được chuẩn bị trong service. Cấu hình scan consistency có thể tăng latency; chỉ dùng khi cần read-after-write visibility và hiểu trade-off.
+This assumes `cluster`, `statement`, and `params` are prepared in the service. Stronger scan consistency can increase query latency; use it only when read-after-write visibility is required and trade-offs are understood.
 
-**Không hiểu nhầm `REQUEST_PLUS` là khóa dữ liệu hoặc transaction**. Nó không bảo đảm document đứng yên sau khi query trả kết quả và không thay thế CAS.
+**Do not mistake `REQUEST_PLUS` for data locking or a transaction.** It does not freeze documents after the query returns, and it never replaces CAS.
 
-### 10.2. Nút thắt từ khóa nghiệp vụ
+### 10.2. Revalidating Business Predicates
 
-Nếu dùng query để tìm “lớp còn chỗ”, kết quả đó chỉ là **danh sách ứng viên tại một thời điểm**. Khi thực hiện reserve, phải GET lại và kiểm tra:
+When querying for "classes with open seats", the result is only a **candidate list at a point in time**. When reserving, re-GET and verify:
 
 ```text
-tenantId đúng?
-status vẫn OPEN?
-published vẫn true?
-remainingSeats vẫn >= requested?
-CAS của snapshot này còn khớp khi ghi?
+tenantId valid?
+status still OPEN?
+published still true?
+remainingSeats still >= requested?
+CAS of this snapshot still matches at write time?
 ```
 
-Nếu một điều kiện không còn đúng, trả lỗi nghiệp vụ hoặc chọn ứng viên khác theo policy; không dùng CAS mới để hợp thức hóa phép tính từ row cũ.
+If any condition no longer holds, return a business error or pick another candidate per policy; never use a fresh CAS to push through a calculation made from an old row.
 
-## 11. Kết quả query đi qua DTO, event hoặc HTTP: giữ ý nghĩa phiên bản
+## 11. Query Results Flowing Through DTOs, Events, or HTTP: Preserving Version Semantics
 
-Một API GET có thể trả dữ liệu để người dùng chỉnh sửa:
+A GET endpoint may return data for a user to edit:
 
 ```http
 GET /api/courses/java-101
@@ -770,7 +770,7 @@ Content-Type: application/json
 {"courseCode":"java-101","remainingSeats":2}
 ```
 
-Khi PUT/PATCH, client gửi:
+On PUT/PATCH, the client sends:
 
 ```http
 PATCH /api/courses/java-101
@@ -780,72 +780,72 @@ Content-Type: application/json
 {"remainingSeats":1}
 ```
 
-Chuỗi `opaque-cas-token` chỉ là placeholder; API cần quy định cách mã hóa/giải mã CAS an toàn. Khi client dùng JavaScript, nên giữ token dưới dạng chuỗi thay vì đưa qua JSON number 64 bit.
+`"opaque-cas-token"` is a placeholder; the API must define safe CAS encoding/decoding. For JavaScript clients, keep the token as a string rather than a 64-bit JSON number.
 
-Tuy nhiên, có **hai hợp đồng** cần phân biệt.
+Distinguish **two contracts**:
 
-### 11.1. Command áp dụng lên dữ liệu mới nhất
+### 11.1. Commands Applied to the Latest State
 
-Ví dụ worker nói “đặt thêm một chỗ nếu còn chỗ”. Service có thể GET document mới nhất, kiểm tra điều kiện, tính lại và save với CAS. Nếu CAS mismatch có thể retry toàn chu trình với giới hạn và idempotency thích hợp.
+For instance, a worker says "reserve one more seat if available". The service can `GET` the latest document, recheck preconditions, recompute, and `save` with CAS. On CAS mismatch, it may retry the full cycle with bounded attempts and idempotency.
 
-Lúc này query result ban đầu chỉ dùng để **tìm ứng viên**; không nhất thiết cần chuyển CAS cũ qua client.
+Here the initial query result is used solely to **find candidates**; passing an old CAS through the client is not necessary.
 
-### 11.2. Command chỉ sửa phiên bản người dùng đã xem
+### 11.2. Commands Modifying Only the Version the User Viewed
 
-Một form quản trị nói “chỉ lưu nếu document vẫn giống khi tôi mở trang”. Service phải kiểm tra token mà client đã nhận ở GET:
+An admin form says "save only if the document is still identical to when I opened the page". The service must check the token the client received on GET:
 
-1. Nhận `If-Match` từ client.
-2. Đọc entity hiện hành và CAS.
-3. Kiểm tra CAS hiện hành khớp token client.
-4. Áp dụng thay đổi trên entity đầy đủ vừa đọc.
-5. Save với CAS để bảo vệ writer xen vào giữa kiểm tra và ghi.
-6. Nếu token khác hoặc save báo CAS conflict, trả lỗi tiền điều kiện, thường `412 Precondition Failed`.
+1. Receive `If-Match` from the client.
+2. Read the current entity and CAS.
+3. Verify current CAS matches the client token.
+4. Apply edits onto the newly read full entity.
+5. Save with CAS to block writers intervening between check and write.
+6. If tokens differ or `save` hits a CAS conflict, return a precondition error, typically `412 Precondition Failed`.
 
-**Sai lầm:** bỏ qua ETag client, gọi `findById` lấy CAS mới nhất rồi ghi payload từ form cũ. CAS có thể hợp lệ về mặt kỹ thuật nhưng vẫn ghi đè phiên bản mà người dùng chưa xem.
+**Mistake:** ignoring the client's ETag, calling `findById` to grab the latest CAS, and saving the old form's payload. That CAS is technically current yet still overwrites changes the user never saw.
 
-### 11.3. Một summary DTO có cần CAS không?
+### 11.3. Does a Summary DTO Need CAS?
 
-Nếu DTO **chỉ hiển thị thông tin** và command luôn được tính lại trên snapshot hiện tại, không nhất thiết phải mang CAS.
+If the DTO is **display-only** and commands always recompute from the current snapshot, carrying CAS is unnecessary.
 
-Nếu DTO dùng làm cơ sở cho **chỉnh sửa có điều kiện**, cần một version token rõ ràng (thường qua ETag) và hợp đồng so khớp. Dù token được gắn trong response, **không** dựng persistence entity trực tiếp từ DTO rồi save; service nên tải entity đầy đủ, so token client và ghi có CAS.
+If the DTO backs **conditional editing**, expose an explicit version token (typically via `ETag`) and enforce matching. Even when a token is returned, **never** construct a persistence entity directly from the DTO and call `save`; load the full entity, verify the client token, and write with CAS.
 
-## 12. Tránh mất CAS khi dùng mapper, builder và immutable entity
+## 12. Avoiding CAS Loss in Mappers, Builders, and Immutable Entities
 
-Những thao tác tưởng như vô hại có thể bỏ `@Version`:
+Seemingly harmless code can strip `@Version`:
 
 ```java
-// Entity đã đọc có version c0.
+// Read entity has version c0.
 CourseCapacityDocument loaded =
     repository.findById(id).orElseThrow();
 
-// Anti-pattern: dựng object mới chỉ từ vài field.
+// Anti-pattern: building a new object from only a few fields.
 CourseCapacityDocument copy = new CourseCapacityDocument(
     loaded.getId(),
     loaded.getTenantId(),
     loaded.getCourseCode(),
     loaded.getRemainingSeats());
 
-// copy.getVersion() == null, không còn snapshot c0.
+// copy.getVersion() == null, no longer holds snapshot c0.
 repository.save(copy);
 ```
 
-Với entity versioned, `save` có thể chọn đường **insert** khi version null/0, hoặc báo lỗi do document đã tồn tại. Nếu đường ghi khác dùng upsert, có thể gây lost update và mất các field không được sao chép.
+For versioned entities, `save` may take the **insert** path when version is `null`/`0`, or fail because the document already exists. If another write path uses `upsert`, you risk lost updates and wiping out uncopied fields.
 
-### 12.1. Cần kiểm soát mapping ở ranh giới persistence
+### 12.1. Control Mapping at Persistence Boundaries
 
-| Cách biến đổi | Rủi ro | Chính sách đề xuất |
+| Transformation | Risk | Recommended Policy |
 | --- | --- | --- |
-| Entity → DTO → entity | Mất ID/CAS/field không có trong DTO | Không dùng DTO làm entity save |
-| MapStruct map mới object | Không copy `@Version` | Dùng update-in-place có kiểm soát |
-| Lombok builder/copy | Bỏ version hoặc gán null | Test snapshot copy, dùng object trả về sau save |
-| Java record/immutable copy | Không giữ CAS trong constructor copy | Chỉ dùng với mapping được xác nhận |
-| JSON serialization rồi deserialize | Version metadata không nằm trong JSON body | Không coi JSON round-trip là snapshot persistence |
-| Query projection interface | Chỉ có field được yêu cầu | Không gán projection là full entity |
-| SDK JSON object từ SELECT | Thiếu metadata điều kiện ghi | GET lại hoặc dùng CAS được xử lý rõ |
+| Entity → DTO → entity | Drops ID/CAS/fields absent from DTO | Never save DTOs as persistence entities |
+| MapStruct mapping new object | Fails to copy `@Version` | Use controlled update-in-place |
+| Lombok builder/copy | Drops version or resets to null | Test snapshot copying; use object returned by `save` |
+| Java record / immutable copy | Omits CAS in copy constructor | Use only with verified mapping |
+| JSON serialize then deserialize | Version metadata not inside JSON body | Do not treat JSON round-trips as persistence snapshots |
+| Query projection interface | Holds only requested fields | Never treat a projection as a full entity |
+| SDK JSON object from `SELECT` | Missing conditional-write metadata | Re-GET or handle CAS explicitly |
 
-### 12.2. Dùng domain method trên entity đã tải
+### 12.2. Invoke Domain Methods on the Loaded Entity
 
-Ưu tiên:
+Prefer:
 
 ```java
 CourseCapacityDocument current =
@@ -856,11 +856,11 @@ current.reserve(1, "admin-7");
 CourseCapacityDocument saved = repository.save(current);
 ```
 
-Nếu cần entity immutable, hãy bảo toàn version theo cách mà Spring Data Couchbase hỗ trợ và dùng **object kết quả** của `save`, vì framework có thể trả một instance với CAS mới. Không tự tăng version.
+If immutable entities are needed, preserve version as supported by Spring Data Couchbase and use **the returned instance** from `save`, since the framework may return a new instance carrying the fresh CAS. Never increment `version` manually.
 
-## 13. Khi query trả nhiều kết quả: nhất quán từng document, không phải cả tập
+## 13. Multi-Row Queries: Consistency Is Per Document, Not Set-Wide
 
-Một query có thể trả 100 document:
+A query may return 100 documents:
 
 ```sql
 SELECT META(c).id AS documentId, c.courseCode
@@ -869,83 +869,83 @@ WHERE c.tenantId = $tenantId
   AND c.status = "OPEN";
 ```
 
-Không tồn tại một CAS duy nhất bảo vệ **toàn bộ 100 document**. Mỗi document có token phiên bản riêng, và các writer có thể thay đổi từng document sau khi query trả về.
+There is no single CAS guarding **all 100 documents together**. Each document has its own version token, and other writers can mutate individual documents after the query returns.
 
-Nếu ứng dụng lặp qua các entity và gọi `save`:
+If the application loops through entities and calls `save`:
 
 ```text
-Entity 1 -> cập nhật thành công
-Entity 2 -> cập nhật thành công
+Entity 1 -> updated successfully
+Entity 2 -> updated successfully
 Entity 3 -> CAS mismatch
-Entity 4 ... 100 -> chưa xử lý
+Entity 4 ... 100 -> not yet processed
 ```
 
-Không thể kết luận các cập nhật 1–2 tự rollback khi 3 thất bại. Một vòng xử lý batch độc lập cần policy partial success, retry từng item và idempotency. Khi **tất cả** phải commit cùng nhau, hãy cân nhắc Couchbase distributed transactions theo API được hỗ trợ.
+You cannot assume updates 1–2 automatically roll back when 3 fails. Independent batch loops need partial-success policies, per-item retries, and idempotency. When **all** changes must commit together, consider Couchbase distributed transactions via supported APIs.
 
-### 13.1. CAS không bảo vệ điều kiện toàn cục của query
+### 13.1. CAS Does Not Enforce Query-Wide Global Invariants
 
-Giả sử yêu cầu “giữ tổng số chỗ được cấp trên tất cả lớp không vượt 100”. Hai worker có thể cùng query toàn tập, mỗi worker cập nhật một document riêng, và **CAS từng document đều khớp**, nhưng bất biến tổng có thể sai.
+Suppose the rule is "keep total allocated seats across all classes at or below 100". Two workers can query the entire set, each update a different document, and **every individual CAS check passes** — yet the global sum invariant breaks.
 
-Đây là một dạng bất thường liên document như **write skew**. Cần transaction, dữ liệu aggregate điều phối hoặc mô hình khác, không chỉ CAS trên từng row query.
+This is a cross-document anomaly like **write skew**. Enforcing it requires transactions, coordinating aggregates, or a different model — not per-row CAS alone.
 
-### 13.2. Không giữ query result quá lâu
+### 13.2. Do Not Hold Query Snapshots for Too Long
 
-Một batch đọc 10.000 row rồi xử lý lần lượt có thể khiến CAS của các row cuối trở nên stale trước khi writer tới chúng.
+A batch reading 10,000 rows and processing them sequentially can leave later rows' CAS tokens stale before the writer reaches them.
 
-Các cách giảm xung đột:
+Ways to reduce contention:
 
-- Phân trang hoặc xử lý theo nhóm nhỏ.
-- Rút ngắn khoảng từ GET tới mutation.
-- Dùng query chỉ lấy ID, sau đó KV GET gần thời điểm ghi.
-- Không gọi API ngoài hoặc xử lý CPU lâu giữa read và write nếu không cần.
-- Giới hạn retry và đo tỷ lệ conflict/hot key.
+- Paginate or process in small chunks.
+- Shorten the window between `GET` and mutation.
+- Query only IDs, then KV `GET` right before writing.
+- Avoid unnecessary external API calls or heavy CPU work between read and write.
+- Bound retries and measure conflict/hot-key rates.
 
-**Giảm thời gian giữ snapshot không thay thế CAS**, nhưng giúp tỷ lệ conflict dễ kiểm soát hơn.
+**Shortening snapshot hold times does not replace CAS**, yet keeps conflict rates manageable.
 
-## 14. `CouchbaseTemplate` và native SQL++: xác minh đường ánh xạ
+## 14. `CouchbaseTemplate` and Native SQL++: Verify the Mapping Path
 
-Repository là một cách viết. Dự án có thể sử dụng:
+Repositories are only one style. Projects may use:
 
-- `CouchbaseTemplate` hoặc fluent entity operations.
-- `@Query` trên repository.
-- Native SQL++ qua `Cluster.query(...)`.
+- `CouchbaseTemplate` or fluent entity operations.
+- `@Query` on repositories.
+- Native SQL++ via `Cluster.query(...)`.
 - Couchbase Java SDK `Collection.get(...)`.
-- Reactive repository và Reactive SDK.
+- Reactive repositories and the Reactive SDK.
 
-Không phải đường nào cũng áp dụng metadata và `@Version` theo cách giống nhau.
+Not every path handles metadata and `@Version` identically.
 
-### 14.1. Các câu hỏi phải trả lời cho một query tùy biến
+### 14.1. Questions Every Custom Query Must Answer
 
-1. Row có document ID thực tế không?
-2. Row có CAS metadata không?
-3. Converter nhận CAS vào trường `@Version` hay chỉ vào một property DTO?
-4. Row chứa full document hay chỉ projection?
-5. Có type discriminator cần thiết để ánh xạ đúng class không?
-6. Query chạy trên bucket/scope/collection nào?
-7. Entity ghi trở lại cùng collection đó không?
-8. `save` thực sự dùng optimistic locking hay một API ghi không điều kiện?
-9. Sau lần ghi thành công, CAS mới được truyền trở lại service ra sao?
-10. Các writer ngoài mapping (SDK, SQL++ UPDATE, job) có tôn trọng policy không?
+1. Does the row contain the actual document ID?
+2. Does the row contain CAS metadata?
+3. Does the converter load CAS into `@Version`, or only into a DTO property?
+4. Does the row contain the full document or only a projection?
+5. Is the type discriminator needed for proper class mapping present?
+6. Which bucket/scope/collection does the query hit?
+7. Does the entity write back to that exact collection?
+8. Does `save` genuinely enforce optimistic locking or execute an unconditional write?
+9. After a successful write, how does the new CAS propagate back to the service?
+10. Do writers outside mapping (SDK, SQL++ `UPDATE`, jobs) honor the policy?
 
-### 14.2. Bảng contract nên lưu trong test suite
+### 14.2. Contract Table to Keep in Your Test Suite
 
-| Đường đọc | Đường ghi | Điều phải xác nhận |
+| Read Path | Write Path | What Must Be Verified |
 | --- | --- | --- |
-| Repository `findById` | Repository `save` | `@Version` được dùng cho CAS |
-| Repository `@Query(selectEntity)` | Repository `save` | Query trả đúng ID và CAS |
-| Query projection DTO | KV GET rồi replace | GET lấy full body/CAS, kiểm tra lại predicate |
-| Native SQL++ row có `META().cas` | SDK replace có `cas(...)` | Chuyển kiểu CAS đúng và không ghi partial body |
-| `CouchbaseTemplate` entity query | Template entity write | Mapper và overload có optimistic locking thật |
-| Reactive repository query | Reactive save | Có version trong publisher, retry đọc lại |
-| SQL++ UPDATE trực tiếp | Không qua entity mapping | Cần concurrency policy riêng |
+| Repository `findById` | Repository `save` | `@Version` is used for CAS |
+| Repository `@Query(selectEntity)` | Repository `save` | Query returns valid ID and CAS |
+| DTO query projection | KV `GET` then CAS `replace` | `GET` fetches full body/CAS; predicates rechecked |
+| Native SQL++ row with `META().cas` | SDK `replace` with `cas(...)` | Accurate CAS conversion and no partial-body overwrite |
+| `CouchbaseTemplate` entity query | Template entity write | Mapper and overload genuinely enforce optimistic locking |
+| Reactive repository query | Reactive `save` | Version carried in publisher; retries re-read |
+| Direct SQL++ `UPDATE` | Bypasses entity mapping | Needs its own concurrency policy |
 
-Khi một query tự viết thay `#{#n1ql.selectEntity}`, **đây phải được xem là thay đổi cần test**, không phải tối ưu vô hại.
+Replacing `#{#n1ql.selectEntity}` with a custom query **must be treated as a change requiring tests**, never a harmless optimization.
 
-## 15. Reactive query và pipeline cập nhật
+## 15. Reactive Queries and Update Pipelines
 
-Trong Reactive API, CAS vẫn có cùng vai trò. Một publisher trả entity có `@Version`, còn `save` áp dụng optimistic locking nếu mapping và đường ghi hỗ trợ.
+In the Reactive API, CAS plays the exact same role. A publisher emits entities with `@Version`, and `save` enforces optimistic locking when mapping and write paths support it.
 
-Ví dụ repository reactive:
+Reactive repository example:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -970,15 +970,15 @@ public final class ReactiveCapacityService {
 
         return repository.findById(documentId)
             .switchIfEmpty(Mono.error(
-                new IllegalStateException("Document không tồn tại")))
+                new IllegalStateException("Document does not exist")))
             .flatMap(entity -> {
                 if (!trustedTenantId.equals(entity.getTenantId())) {
                     return Mono.error(
-                        new SecurityException("Sai tenant"));
+                        new SecurityException("Wrong tenant"));
                 }
                 if (entity.getVersion() == null) {
                     return Mono.error(
-                        new IllegalStateException("Thiếu CAS"));
+                        new IllegalStateException("Missing CAS"));
                 }
 
                 entity.reserve(units, actor);
@@ -988,9 +988,9 @@ public final class ReactiveCapacityService {
 }
 ```
 
-Mẫu này GET theo ID, thuận tiện để chứng minh body/version cùng được giữ trong một entity. Nếu query reactive trả `Flux<CourseCapacityDocument>`, vẫn phải xác nhận metadata CAS được ánh xạ cho **mỗi phần tử**.
+This pattern fetches by ID, making it easy to guarantee body and version come together in one entity. If a reactive query returns `Flux<CourseCapacityDocument>`, verify CAS metadata maps cleanly onto **every element**.
 
-### 15.1. `retryWhen` phải bao quanh đọc mới, không chỉ save cũ
+### 15.1. `retryWhen` Must Wrap a Fresh Read, Not Just the Stale Save
 
 ```java
 import java.time.Duration;
@@ -1011,19 +1011,19 @@ public Mono<CourseCapacityDocument> reserveWithRetry(
 }
 ```
 
-Đây là method minh họa trong service có method `reserveById` ở trên. Lượt resubscribe chạy lại toàn bộ GET–validate–modify–save. Không đặt retry **chỉ** quanh `repository.save(staleEntity)`.
+This illustrates a method inside the service containing `reserveById` above. Resubscription re-runs the full GET–validate–modify–save cycle. Never wrap **only** `repository.save(staleEntity)` in a retry.
 
-Nếu API dùng `If-Match` từ client, **không tự chấp nhận CAS mới để vượt qua phiên bản người dùng đã xem**. Với request idempotency quan trọng, timeout có outcome chưa rõ cũng không được retry mù.
+If the API uses client `If-Match`, **never accept a newer CAS to override the version the user saw**. For idempotency-sensitive requests, never blindly retry timeouts with unknown commit status.
 
-### 15.2. Query result publisher có thể được subscribe lại
+### 15.2. Query Result Publishers Can Resubscribe
 
-Một pipeline reactive có thể chạy lại SQL++ query và tạo ra tập candidate khác. Không đặt việc sinh operation ID mới, tạo order hoặc gửi email trong nhánh có thể resubscribe nếu không có idempotency.
+A reactive pipeline can re-run a SQL++ query and produce a different candidate set. Never generate a new operation ID, create an order, or send an email inside a resubscribable branch without idempotency.
 
-Một kết quả query có CAS không tự làm mọi subscription “exactly once”; nó chỉ bảo vệ mutation có điều kiện trên phiên bản được đọc ở subscription cụ thể.
+A query result carrying CAS does not make subscriptions "exactly once"; it only guards a conditional mutation against the version read during that specific subscription.
 
-## 16. SQL++ UPDATE trực tiếp không tự kế thừa `@Version`
+## 16. Direct SQL++ `UPDATE` Does Not Automatically Inherit `@Version`
 
-Một đoạn SQL++:
+A SQL++ statement:
 
 ```sql
 UPDATE `learning`.`training`.`course_capacity` AS c
@@ -1032,21 +1032,21 @@ WHERE c.tenantId = $tenantId
   AND c.courseCode = $courseCode;
 ```
 
-là một **đường mutation riêng**. Annotation `@Version` của một Java entity ở tầng Spring Data **không tự được chèn** vào mọi query UPDATE.
+is a **separate mutation path**. A Java entity's `@Version` annotation in Spring Data **is not automatically injected** into arbitrary `UPDATE` queries.
 
-Những câu hỏi cần xem:
+Check carefully:
 
-- Câu UPDATE có kiểm tra `remainingSeats >= 1` và `status = "OPEN"` không?
-- Có kiểm soát stale version mà client đã xem không?
-- Số document được cập nhật là bao nhiêu?
-- Có tránh cập nhật trùng một business operation khi request retry không?
-- Query/index/transaction semantics có đúng với mức nhất quán mong muốn không?
+- Does the `UPDATE` check `remainingSeats >= 1` and `status = "OPEN"`?
+- Does it guard against stale versions the client viewed?
+- How many documents did it update?
+- Does it prevent duplicate deductions when a request retries?
+- Do query/index/transaction semantics match the consistency level required?
 
-Không suy luận rằng chỉ vì câu lệnh SQL++ tự cập nhật một trường, toàn bộ nghiệp vụ đã an toàn dưới concurrency.
+Never assume that just because SQL++ updates a single field directly, the business logic is automatically concurrency-safe.
 
-### 16.1. Khi cần conditional mutation theo CAS, KV thường rõ ràng hơn
+### 16.1. When Conditional Mutation by CAS Is Needed, KV Is Usually Clearer
 
-Với một document ID đã biết:
+For a known document ID:
 
 ```java
 GetResult observed = collection.get(key);
@@ -1062,41 +1062,41 @@ collection.replace(
     replaceOptions().cas(observed.cas()));
 ```
 
-Đây là pseudocode thể hiện luồng KV; các helper và biến được giả định tồn tại. Cách dùng `CAS của đúng body đã kiểm tra` trực quan hơn việc tự thiết kế một UPDATE SQL++ phức tạp.
+This pseudocode shows the KV flow, assuming the helper methods and variables exist. Passing the `CAS of the exact validated body` is far more straightforward than crafting complex conditional SQL++ `UPDATE` statements.
 
-Nếu bắt buộc mutation theo query, cần đối chiếu chính xác hợp đồng query, điều kiện metadata, consistency và kết quả ghi của phiên bản Couchbase đang dùng; nên kiểm chứng bằng integration test thay vì đoán.
+When query-based mutations are unavoidable, verify the exact query contract, metadata conditions, consistency, and write behavior of your Couchbase version with integration tests rather than guessing.
 
-## 17. TTL, xóa/tạo lại và kết quả query đã cũ
+## 17. TTL, Delete/Recreate, and Stale Query Results
 
-Một document có thể có TTL. Từ lúc query trả về cho đến lúc service save:
+Documents can have TTLs. Between query return and service save:
 
 ```text
-T0: SQL++ query trả K với CAS c0
-T1: K hết hạn TTL hoặc bị xóa
-T2: Service muốn cập nhật K dựa trên c0
+T0: SQL++ query returns K with CAS c0
+T1: K expires via TTL or is deleted
+T2: Service attempts to update K based on c0
 ```
 
-Lệnh `replace` có CAS có thể báo **document không tồn tại**, chứ không nhất thiết chỉ là CAS mismatch.
+A CAS-checked `replace` can report **document not found**, not necessarily just a CAS mismatch.
 
-Nếu document được tạo lại với cùng ID, đó có thể là một **vòng đời nghiệp vụ mới**. Không được dùng snapshot cũ từ query để tự cập nhật vào vòng đời mới bằng cách bỏ CAS, đặt version null hoặc upsert.
+If a document is recreated under the same ID, that may be a **new business lifecycle**. Never force a stale query snapshot onto the new lifecycle by stripping CAS, nulling `version`, or upserting.
 
-Tương tự, query có thể trả ID của document đã được chuyển collection hoặc migration. Vì CAS thuộc phiên bản document trong keyspace cụ thể, phải bảo đảm reader/writer dùng đúng bucket/scope/collection.
+Likewise, a query might return the ID of a document moved across collections or migrations. Because CAS belongs to a document version in a specific keyspace, make sure readers and writers target the exact same bucket/scope/collection.
 
-### 17.1. Version không thay thế expiry
+### 17.1. Version Does Not Replace Expiry
 
-- CAS: kiểm tra phiên bản còn hiện hành khi ghi.
-- TTL: xác định khi nào document hết hiệu lực.
-- Durability: mức bền vững được yêu cầu ở mutation.
+- CAS: checks whether the version is still current at write time.
+- TTL: determines when the document expires.
+- Durability: persistence/replication guarantees required for the mutation.
 
-Một `save`/`replace` hợp lệ về CAS **không tự đảm bảo** expiry được giữ nguyên đúng nghiệp vụ; kiểm tra API/tùy chọn preserve expiry thích hợp trong SDK hay mapping.
+A CAS-valid `save`/`replace` **does not guarantee** expiry is preserved per business policy; check the appropriate preserve-expiry API/options in your SDK or mapping layer.
 
-## 18. Kiểm thử tích hợp: chứng minh CAS đi từ SQL++ tới save
+## 18. Integration Testing: Proving CAS Flows from SQL++ to `save`
 
-Muốn biết custom query có thật sự giữ CAS hay không, phải test với Couchbase thật và dependency đang dùng. Unit test chỉ mock `repository.find...` không chứng minh converter ánh xạ metadata đúng.
+To know whether a custom query genuinely preserves CAS, test against real Couchbase and your exact dependencies. Unit tests mocking `repository.find...` cannot prove the converter maps metadata properly.
 
-### 18.1. Test 1 — query entity phải có ID và CAS
+### 18.1. Test 1 — Entity Queries Must Populate ID and CAS
 
-Khung JUnit 5:
+JUnit 5 skeleton:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1105,7 +1105,7 @@ import org.junit.jupiter.api.Test;
 
 class CapacityQueryVersionIntegrationTest {
 
-    // Fixture thực tế inject repository vào class test.
+    // Real fixture injects repository into the test class.
     private CourseCapacityRepository repository;
 
     @Test
@@ -1130,18 +1130,18 @@ class CapacityQueryVersionIntegrationTest {
 }
 ```
 
-Đây là **khung test minh họa**, chưa chạy độc lập: cần cấu hình Spring, collection, chỉ mục, repository bean và cleanup. Nếu test dùng SQL++ ngay sau insert, phải kiểm soát **scan consistency/index visibility**; không được nhầm “query chưa nhìn thấy document” với “CAS không được map”.
+This is an **illustrative test skeleton**, not runnable standalone: configure Spring, collection, index, repository bean, and cleanup. When running SQL++ immediately after insert, control **scan consistency / index visibility**; never confuse "query hasn't indexed the document yet" with "CAS failed to map".
 
-### 18.2. Test 2 — query entity stale phải bị từ chối khi save
+### 18.2. Test 2 — Stale Queried Entities Must Be Rejected on `save`
 
-Các bước:
+Steps:
 
-1. Tạo K.
-2. Query entity K, lưu object A có CAS c0.
-3. Dùng một writer khác (KV hoặc repository) đổi K thành c1.
-4. Từ object A cũ, thực hiện một domain method.
-5. Gọi `save(A)`, kỳ vọng optimistic locking failure.
-6. GET lại, xác minh body c1 vẫn tồn tại và không bị A ghi đè.
+1. Create `K`.
+2. Query entity `K` and keep instance `A` with CAS `c0`.
+3. Use another writer (KV or repository) to advance `K` to `c1`.
+4. Invoke a domain method on stale `A`.
+5. Call `save(A)` and assert optimistic locking failure.
+6. `GET` again and verify body `c1` remains intact and unoverwritten by `A`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1171,7 +1171,7 @@ class StaleQueryEntityIntegrationTest {
             repository.findById(id).orElseThrow();
 
         other.reserve(1, "worker-B");
-        repository.save(other); // CAS mới, còn 1 chỗ.
+        repository.save(other); // New CAS, 1 seat remaining.
 
         fromQuery.reserve(1, "worker-A");
 
@@ -1188,68 +1188,68 @@ class StaleQueryEntityIntegrationTest {
 }
 ```
 
-Phần test phải đọc query entity **trước** khi writer B ghi. Nếu A query sau B thì A có CAS mới và không tái tạo stale snapshot.
+The test must query the entity **before** writer B saves. If A queries after B, A receives the new CAS and fails to reproduce a stale snapshot.
 
-### 18.3. Test 3 — projection không được thay full body
+### 18.3. Test 3 — Projections Must Never Overwrite Full Bodies
 
-1. Tạo document có `status`, `published`, `updatedBy` và các field bắt buộc.
-2. Chạy query partial chỉ lấy `courseCode` và `remainingSeats`.
-3. Assert DTO chứa đúng thông tin để hiển thị.
-4. Command cập nhật phải GET full entity/JSON body mới, **không** save DTO như entity.
-5. Sau write, assert các trường không sửa vẫn được giữ nguyên.
-6. Bổ sung writer cạnh tranh và kiểm tra không mất thay đổi.
+1. Create a document with `status`, `published`, `updatedBy`, and required fields.
+2. Run a partial query selecting only `courseCode` and `remainingSeats`.
+3. Assert the DTO holds accurate display fields.
+4. Have the update command `GET` the full entity/JSON body fresh — **never** save the DTO as an entity.
+5. After the write, assert unmodified fields remain intact.
+6. Add a concurrent writer and confirm no changes are lost.
 
-### 18.4. Test 4 — metadata alias và converter
+### 18.4. Test 4 — Metadata Aliases and Converters
 
-Nếu project tự viết `SELECT META(c).id AS __id, META(c).cas AS __cas, c.*`:
+If the project writes `SELECT META(c).id AS __id, META(c).cas AS __cas, c.*` manually:
 
-- Assert `@Id` và `@Version` được nạp.
-- Assert type discriminator/field mapping không lỗi.
-- Assert CAS từ query khớp CAS KV của cùng phiên bản khi không có race.
-- Assert một stale write bị từ chối.
-- Test tương thích sau khi nâng phiên bản Spring Data.
+- Assert `@Id` and `@Version` are populated.
+- Assert type discriminator/field mapping succeeds without errors.
+- Assert CAS from the query matches KV CAS for the same version when uncontended.
+- Assert a stale write is rejected.
+- Retest compatibility after any Spring Data upgrade.
 
-Không nên chỉ assert `query chạy không lỗi`; một query có thể trả row đầy đủ về mặt SQL nhưng **converter không nhận được CAS**.
+Never assert merely that "the query ran without error"; a query can return valid SQL rows while **the converter fails to capture CAS**.
 
-### 18.5. Ma trận kiểm thử bắt buộc
+### 18.5. Mandatory Test Matrix
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected Result |
 | --- | --- |
-| `findById` entity versioned | ID và CAS đúng |
-| `@Query(selectEntity)` entity | ID và CAS đúng |
-| Custom SELECT thiếu CAS | Test fail fast hoặc dùng DTO, không save |
-| Custom SELECT alias sai | Test phát hiện converter không nạp version |
-| Partial projection thành DTO | Không có đường lưu trực tiếp DTO |
-| Full entity query rồi writer khác sửa | Save stale bị từ chối |
-| Query chỉ ID → KV GET → replace CAS | Cập nhật được bảo vệ |
-| Query candidate bị thay status sau query | Revalidation chặn command sai |
-| Query index chưa cập nhật | Visibility được kiểm soát bằng policy riêng |
-| CAS 64 bit qua HTTP | Không mất precision |
-| Builder/copy bỏ version | Test phát hiện, không save mù |
-| SQL++ UPDATE bên ngoài repository | Repository cũ phát hiện stale CAS |
-| Document hết TTL | Not-found được xử lý rõ |
-| Multi-document batch | Partial success/transaction được xử lý |
-| Reactive publisher resubscribe | Không lặp side effect, có fresh CAS nếu retry |
-| Wrong tenant/collection | Không ghi nhầm data |
-| Outcome mutation timeout | Reconciliation/idempotency, không tự kết luận |
+| `findById` on versioned entity | Valid ID and CAS |
+| `@Query(selectEntity)` entity | Valid ID and CAS |
+| Custom `SELECT` missing CAS | Fails fast or uses DTO; never saves |
+| Custom `SELECT` with wrong alias | Test catches converter missing version |
+| Partial projection into DTO | No direct DTO save path exists |
+| Full entity query then another writer edits | Stale save is rejected |
+| ID-only query → KV `GET` → CAS `replace` | Update is protected |
+| Candidate's status changed after query | Revalidation blocks invalid command |
+| Query index slightly behind | Visibility governed by explicit policy |
+| 64-bit CAS over HTTP | No precision loss |
+| Builder/copy strips version | Test catches it; no blind save |
+| SQL++ `UPDATE` outside repository | Stale repository detects CAS mismatch |
+| Document expires via TTL | Not-found handled explicitly |
+| Multi-document batch | Partial success/transaction handled |
+| Reactive publisher resubscribes | No duplicate side effects; fresh CAS on retry |
+| Wrong tenant/collection | No cross-tenant or wrong-collection write |
+| Ambiguous mutation timeout | Reconciled/idempotent; never guessed |
 
-## 19. Quan sát và vận hành
+## 19. Observability and Operations
 
-Khi dữ liệu được tìm qua SQL++ rồi ghi qua repository/KV, cần giám sát cả đường query và đường ghi:
+When records are discovered via SQL++ and written via repositories/KV, monitor both the query and write paths:
 
-- **Query mapping failures:** entity thiếu ID hoặc CAS sau custom SELECT.
-- **Optimistic conflict rate:** `OptimisticLockingFailureException`/`CasMismatchException` theo use case.
-- **Read-to-write latency:** thời gian giữ snapshot query trước lúc save.
-- **Query consistency latency:** thời gian do chế độ scan consistency và chỉ mục.
-- **Index staleness symptoms:** tỷ lệ ứng viên tìm thấy nhưng không còn thỏa điều kiện khi KV GET lại.
-- **Retry count:** số lượt retry có kiểm tra lại nghiệp vụ, số lần vượt budget.
-- **Partial projection writes:** kiểm tra/đánh giá code path có thể ghi từ DTO.
-- **Hot document keys:** tần suất nhiều worker cùng sửa một key.
-- **TTL/not-found:** document biến mất sau query.
-- **Idempotency outcomes:** request trùng hoặc timeout được đối soát thế nào.
-- **Data invariants:** không âm số chỗ, không ghi lùi trạng thái, không mất field bắt buộc.
+- **Query mapping failures:** entities missing ID or CAS after custom `SELECT`.
+- **Optimistic conflict rate:** `OptimisticLockingFailureException` / `CasMismatchException` by use case.
+- **Read-to-write latency:** how long query snapshots sit before `save`.
+- **Query consistency latency:** delays introduced by scan consistency and indexing.
+- **Index staleness symptoms:** rate of candidates returned by queries that fail revalidation on KV `GET`.
+- **Retry counts:** retries with business revalidation and budget-exhaustion counts.
+- **Partial projection writes:** audits flagging any code paths saving from DTOs.
+- **Hot document keys:** frequency of multiple workers updating one key.
+- **TTL/not-found:** documents vanishing after query.
+- **Idempotency outcomes:** how duplicate requests or timeouts reconcile.
+- **Data invariants:** zero negative seats, zero backward transitions, zero dropped required fields.
 
-Ví dụ event log nội bộ:
+Example internal log event:
 
 ```text
 event=query_entity_metadata_missing
@@ -1260,24 +1260,24 @@ hasCas=false
 requestId=<correlation-id>
 ```
 
-Không log raw payload nhạy cảm, token có thể tiết lộ thông tin nội bộ hoặc ID chứa PII nếu policy không cho phép. Quan sát nên giúp tìm **lỗi mapping** khác với **conflict hợp lệ**.
+Never log sensitive raw payloads, internal tokens, or PII-containing IDs unless permitted by policy. Observability should cleanly separate **mapping bugs** from **legitimate concurrency conflicts**.
 
-### 19.1. Khi nào nên thay kiến trúc?
+### 19.1. When Should You Change the Architecture?
 
-Nếu query ra hàng nghìn entity rồi giữ CAS lâu trước khi save, tỷ lệ conflict cao có thể là tín hiệu cần thay đổi:
+If a query loads thousands of entities and holds CAS tokens for a long time before saving, high conflict rates signal a design change is needed:
 
-- Dùng query lấy ID, KV GET ngay sát lúc mutation.
-- Tách xử lý thành batch nhỏ.
-- Giảm việc serialize nguyên document lớn khi chỉ cần một thao tác phù hợp sub-document API.
-- Dùng thao tác atomic counter khi có thể bảo vệ bất biến.
-- Dùng transaction/aggregate phù hợp nếu điều kiện liên nhiều document.
-- Dùng queue/điều phối theo key khi document nóng.
+- Query for IDs only, and KV `GET` right before mutating.
+- Split processing into small batches.
+- Avoid rewriting huge full documents when the sub-document API fits.
+- Use atomic counters where invariants allow.
+- Use transactions or right-sized aggregates when invariants span multiple documents.
+- Use queues or per-key serialization for hot documents.
 
-Không giải quyết bằng cách bỏ CAS hoặc tự nạp version mới vào object dữ liệu cũ.
+Never "solve" high conflicts by dropping CAS or overwriting stale data with a freshly fetched version.
 
-## 20. Bài tập tình huống: danh sách khóa học còn chỗ
+## 20. Case Study Exercise: Listing Classes with Open Seats
 
-Một trang quản trị hiển thị các lớp:
+An admin page displays classes:
 
 ```text
 Course A: remainingSeats=2, status=OPEN
@@ -1285,7 +1285,7 @@ Course B: remainingSeats=1, status=OPEN
 Course C: remainingSeats=0, status=CLOSED
 ```
 
-Hệ thống hiện dùng custom query:
+The system currently runs a custom query:
 
 ```sql
 SELECT c.courseCode, c.remainingSeats
@@ -1294,60 +1294,60 @@ WHERE c.tenantId = $tenantId
   AND c.remainingSeats > 0;
 ```
 
-Sau khi admin chọn A, controller dựng entity mới từ row này và gọi repository save. Trong lúc đó một worker khác đã đặt chỗ cuối của A.
+After an admin picks A, the controller builds a new entity from that row and calls `repository.save`. Meanwhile, another worker books the last seats of A.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Truy vấn hiện tại có trả document ID và CAS không?
-2. Vì sao dù row `remainingSeats=2` chính xác tại thời điểm query, save sau đó vẫn có thể mất cập nhật?
-3. Nếu thêm `META(c).cas AS cas`, đã chắc chắn Spring Data `@Version` được ánh xạ đúng chưa?
-4. Nếu row chỉ chứa hai field, hậu quả nào xảy ra khi save như full entity?
-5. Nếu dùng `#{#n1ql.selectEntity}`, cần integration test những điều gì trước khi coi kết quả là entity update hợp lệ?
-6. Nếu dùng `SELECT RAW META(c).id` rồi `findById`, cần revalidate những điều kiện nào?
-7. Nếu query dùng `REQUEST_PLUS`, có còn cần CAS ở bước write không?
-8. Nếu client mang ETag cũ, server có được lấy CAS mới nhất rồi lưu payload cũ không?
-9. Nếu document hết TTL sau query, lỗi not-found khác gì CAS mismatch?
-10. Nếu cần cập nhật nhiều lớp trong một lần, CAS của từng lớp có tạo transaction toàn tập không?
+1. Does the current query return document ID and CAS?
+2. Why can the subsequent `save` still cause a lost update even though `remainingSeats=2` was accurate at query time?
+3. If you add `META(c).cas AS cas`, does that guarantee Spring Data's `@Version` maps properly?
+4. Since the row contains only two fields, what happens if you save it as a full entity?
+5. If you switch to `#{#n1ql.selectEntity}`, what must integration tests verify before trusting the result for updates?
+6. If you switch to `SELECT RAW META(c).id` followed by `findById`, which preconditions must be revalidated?
+7. If the query uses `REQUEST_PLUS`, is CAS still required on the write step?
+8. If a client carries a stale ETag, may the server fetch the latest CAS and save the stale payload?
+9. If the document expires via TTL after the query, how does not-found differ from CAS mismatch?
+10. If multiple classes must update in one batch, does each class's CAS create an all-or-nothing transaction?
 
-**Gợi ý:** query ban đầu không mang ID/CAS; projection partial không được coi là entity persistence đầy đủ. Thêm CAS dưới một alias bất kỳ không bảo đảm converter nhận metadata. Ưu tiên entity-selection được mapping hỗ trợ hoặc query ID rồi KV GET. Dù có scan consistency mạnh hơn, vẫn có race sau read; CAS cần được kiểm tra ở mutation. API If-Match phải tôn trọng phiên bản client đã xem. TTL và multi-document cần chính sách riêng.
+**Hints:** the initial query lacks ID and CAS; partial projections are never full persistence entities. Adding CAS under an arbitrary alias does not guarantee converter metadata binding. Prefer supported entity-selection or ID-only queries followed by KV `GET`. Even stronger scan consistency leaves a post-read race window; CAS is still needed on mutations. `If-Match` APIs must honor the version the client saw. TTL and multi-document updates need separate policies.
 
-## 21. Checklist trước khi dùng kết quả query để update
+## 21. Pre-Query-to-Update Checklist
 
-1. Đã xác định query trả **full entity** hay chỉ projection/DTO?
-2. Query trả document ID thực tế đúng collection?
-3. Query trả CAS và Spring Data converter ánh xạ được vào `@Version`?
-4. Có kiểm tra `version != null`/khác 0 cho entity đã lưu?
-5. Nếu tự viết SQL++, đã đối chiếu metadata alias với **đúng phiên bản dependency**?
-6. Với repository `@Query`, đã cân nhắc dùng `#{#n1ql.selectEntity}` và `#{#n1ql.filter}`?
-7. Có type mapping/discriminator và keyspace đúng với entity?
-8. Không đưa DTO partial trực tiếp vào repository save?
-9. Mapper, builder, serialization hoặc copy có giữ CAS và full body khi cần?
-10. Nếu query chỉ dùng tìm ứng viên, có KV GET trước write và revalidate predicate?
-11. CAS dùng ở mutation có thuộc **cùng snapshot** với body/điều kiện đã kiểm tra?
-12. Không lấy CAS mới nhất rồi dùng payload cũ để ép write?
-13. Với SDK, đã truyền `replaceOptions().cas(observed.cas())`?
-14. Với Spring Data, entity thực sự dùng `@Version` và save qua đường mapping hỗ trợ?
-15. Query scan consistency được chọn theo yêu cầu đọc, **không bị nhầm với locking**?
-16. API chỉnh sửa có bảo toàn token phiên bản client đã xem bằng If-Match khi cần?
-17. Có phân biệt CAS conflict với not-found, TTL, duplicate key và timeout không rõ commit?
-18. Command có idempotency khi retry HTTP có thể lặp nghiệp vụ?
-19. Batch nhiều entity có policy partial success hoặc transaction?
-20. Reactive retry có đọc lại + kiểm tra lại thay vì save stale entity?
-21. Có integration test query entity ID/CAS và stale update?
-22. Có test bảo toàn field không được sửa khi chuyển từ projection sang update?
-23. Có metrics query mapping failure, conflict rate và read-to-write window?
-24. Có xác minh mọi đường writer SDK/SQL++/repository dùng concurrency policy thống nhất?
+1. Have you verified whether the query returns a **full entity** or just a projection/DTO?
+2. Does the query return the real document ID from the right collection?
+3. Does the query return CAS and does the Spring Data converter bind it to `@Version`?
+4. Do you check `version != null` and non-zero for existing entities?
+5. When writing raw SQL++, have you verified metadata aliases against your **exact dependency version**?
+6. For repository `@Query`, have you considered `#{#n1ql.selectEntity}` and `#{#n1ql.filter}`?
+7. Are type mapping/discriminators and keyspaces consistent with the entity?
+8. Do you avoid passing partial DTOs directly into repository `save`?
+9. Do mappers, builders, serialization, and copy helpers preserve CAS and full bodies when needed?
+10. When queries only find candidates, do you perform a KV `GET` before writing and revalidate predicates?
+11. Does the CAS passed to the mutation belong to the **exact same snapshot** as the validated body and conditions?
+12. Do you avoid fetching the latest CAS to force-save a stale payload?
+13. In the SDK, do you pass `replaceOptions().cas(observed.cas())`?
+14. In Spring Data, does the entity use `@Version` and save along a supported mapping path?
+15. Is query scan consistency chosen for read requirements rather than **confused with locking**?
+16. Do edit APIs preserve the client's viewed version token with `If-Match` when required?
+17. Are CAS conflicts distinguished from not-found, TTL, duplicate keys, and ambiguous-commit timeouts?
+18. Do commands enforce idempotency when HTTP retries could repeat business effects?
+19. Do multi-entity batches define partial-success policies or use transactions?
+20. Do reactive retries re-read and revalidate rather than resaving stale entities?
+21. Are there integration tests for queried entity ID/CAS and stale-update rejection?
+22. Are there tests ensuring unmodified fields survive when going from projection to update?
+23. Are metrics tracking query mapping failures, conflict rates, and read-to-write windows?
+24. Do all SDK, SQL++, and repository write paths follow one consistent concurrency policy?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): repository, truy vấn SQL++, SpEL entity selection, metadata mapping và optimistic locking.
-- [Spring Data Couchbase — Querying](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): derived queries, `@Query` và kết quả entity/projection.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate`, entity operations và quy ước mapping.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): body/CAS của `GetResult` và mutation có điều kiện.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): query parameters, result rows và scan consistency.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `META()`, `SELECT`, `UPDATE` và semantics truy vấn.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): tính nguyên tử khi cập nhật nhiều document.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): repositories, SQL++ queries, SpEL entity selection, metadata mapping, and optimistic locking.
+- [Spring Data Couchbase — Querying](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): derived queries, `@Query`, and entity/projection results.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `CouchbaseTemplate`, entity operations, and mapping conventions.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult` body/CAS and conditional mutations.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): query parameters, result rows, and scan consistency.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `META()`, `SELECT`, `UPDATE`, and query semantics.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): atomicity when updates span multiple documents.
 
-## Kết luận
+## Conclusion
 
-**Khi dùng kết quả SQL++ để cập nhật document Couchbase, phải bảo toàn cả định danh, CAS và dữ liệu cần giữ nguyên.** Một query chỉ trả `courseCode` và `remainingSeats` có thể đủ để hiển thị danh sách, nhưng không phải snapshot an toàn để `save`. Trong Spring Data Couchbase, `@Version` cần được ánh xạ từ CAS của kết quả entity query; với repository `@Query`, ưu tiên cơ chế chọn entity như `#{#n1ql.selectEntity}` và kiểm thử rằng `@Id`/`@Version` có mặt. Khi chỉ cần query để tìm ứng viên, mô hình rõ ràng hơn là **SQL++ lấy ID → KV GET full body + CAS → kiểm tra lại nghiệp vụ → replace/save có điều kiện**. Scan consistency không thay CAS; token có đúng nhưng payload partial vẫn có thể mất field; và mọi conflict, TTL, HTTP If-Match, retry, idempotency hoặc transaction đa document đều cần chính sách riêng. Điều quan trọng nhất là **chứng minh bằng integration test rằng CAS đã đi nguyên vẹn từ lần đọc tới chính mutation cập nhật**.
+**When using SQL++ query results to update Couchbase documents, preserve identity, CAS, and all fields that must not be lost.** A query returning only `courseCode` and `remainingSeats` may work for displaying a list, yet it is never a safe snapshot for `save`. In Spring Data Couchbase, `@Version` must be mapped from the entity query's CAS; for repository `@Query`, prefer entity selection such as `#{#n1ql.selectEntity}` and verify `@Id`/`@Version` are populated. When queries are used purely to find candidates, a cleaner pattern is **SQL++ for IDs → KV `GET` full body + CAS → revalidate business rules → conditional `replace`/`save`**. Scan consistency does not replace CAS; a valid token on a partial payload still drops fields; and conflicts, TTL, HTTP `If-Match`, retries, idempotency, and multi-document transactions each require dedicated policies. Above all, **prove with integration tests that CAS travels intact from the read right into the update mutation**.

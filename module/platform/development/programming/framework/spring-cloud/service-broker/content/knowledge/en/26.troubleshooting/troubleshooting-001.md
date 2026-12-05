@@ -1,12 +1,12 @@
-# Broker khởi động nhưng endpoint /v2/catalog trả 404
+# Broker Starts Up but the /v2/catalog Endpoint Returns 404
 
-Một Spring Cloud Service Broker có thể khởi động thành công, health check trả `UP`, nhưng Cloud Foundry hoặc OSB client vẫn nhận `404 Not Found` khi gọi `GET /v2/catalog`. Tình huống này thường khiến người vận hành nghi ngờ catalog service hoặc dữ liệu service/plan. Tuy nhiên, HTTP 404 trước hết cho biết request không tới được handler mà client mong đợi. Nguyên nhân có thể nằm ở ingress/reverse proxy, route hoặc context path, web stack, auto-configuration của Spring Cloud Open Service Broker, hay một security/router rule tùy chỉnh.
+A Spring Cloud Service Broker may start up successfully, with its health check returning `UP`, yet Cloud Foundry or an OSB client still receives `404 Not Found` when calling `GET /v2/catalog`. This situation often leads operators to suspect the catalog service or service/plan data. However, an HTTP 404 first and foremost indicates that the request is not reaching the handler expected by the client. The root cause may lie in the ingress/reverse proxy, route or context path, web stack, Spring Cloud Open Service Broker auto-configuration, or a custom security/router rule.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, cần xác định chính xác request đang tới thành phần nào và path thực tế mà ứng dụng nhận được. Health endpoint hoạt động chỉ chứng minh một phần ứng dụng đang chạy; nó không chứng minh OSB controller đã được đăng ký. Tương tự, catalog rỗng thường là vấn đề nội dung response hoặc cấu hình catalog, không nên tự động giải thích thành 404. Bài này trình bày quy trình chẩn đoán từ ngoài vào trong, các kiểm tra cụ thể và cách khôi phục an toàn.
+With `SPRING_CLOUD_SERVICE_BROKER`, it is necessary to determine exactly which component the request is reaching and what actual path the application receives. A working health endpoint only proves that part of the application is running; it does not prove that the OSB controller has been registered. Similarly, an empty catalog is usually a response content or catalog configuration issue and should not automatically be explained as a 404. This article presents an outside-in troubleshooting workflow, specific checks, and safe recovery steps.
 
-## 1. Hiểu đúng endpoint và ý nghĩa của 404
+## 1. Understanding the Endpoint and the Meaning of 404
 
-OSB API định nghĩa catalog endpoint:
+The OSB API defines the catalog endpoint as:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -16,30 +16,30 @@ Accept: application/json
 Authorization: Basic <broker-credentials>
 ```
 
-Broker thường trả `200 OK` cùng JSON catalog nếu request được định tuyến và xử lý thành công. Catalog có thể có danh sách service rỗng tùy nội dung broker công bố; điều đó khác với endpoint không tồn tại.
+The broker typically returns `200 OK` along with the JSON catalog if the request is routed and processed successfully. The catalog may have an empty list of services depending on what the broker publishes; this is different from the endpoint not existing.
 
-Phân biệt các kết quả:
+Distinguishing between outcomes:
 
-| Kết quả | Điều cần kiểm tra |
+| Result | What to Check |
 |---|---|
-| `200 OK` với `services: []` | Endpoint hoạt động; kiểm tra catalog implementation và dữ liệu service/plan. |
-| `401 Unauthorized` | Request đã tới lớp xác thực; kiểm tra broker credentials/auth scheme. |
-| `403 Forbidden` | Caller đã được nhận diện nhưng không được phép theo policy. |
-| `404 Not Found` | Host/path/route không ánh xạ tới handler mong đợi, hoặc lớp proxy/security chủ động che giấu endpoint. |
-| `405 Method Not Allowed` | Path có thể tồn tại nhưng method không được hỗ trợ hoặc proxy rewrite sai. |
-| `500 Internal Server Error` | Handler đã được gọi nhưng xử lý bên trong thất bại; xem log và exception. |
-| `502/503/504` | Gateway không kết nối được backend, backend không healthy hoặc timeout. |
+| `200 OK` with `services: []` | The endpoint works; inspect the catalog implementation and service/plan data. |
+| `401 Unauthorized` | The request reached the authentication layer; check broker credentials/auth scheme. |
+| `403 Forbidden` | The caller was identified but is not permitted by policy. |
+| `404 Not Found` | The host/path/route does not map to the expected handler, or a proxy/security layer is actively concealing the endpoint. |
+| `405 Method Not Allowed` | The path may exist, but the method is not supported or the proxy is rewriting it incorrectly. |
+| `500 Internal Server Error` | The handler was invoked, but internal processing failed; check logs and exceptions. |
+| `502/503/504` | The gateway cannot connect to the backend, the backend is unhealthy, or it timed out. |
 
-Mã lỗi thực tế còn phụ thuộc ingress, gateway và security configuration. Đừng kết luận rằng catalog bean bị thiếu chỉ từ status 404; trước hết hãy tìm thành phần đã tạo response đó.
+The actual status code also depends on the ingress, gateway, and security configuration. Do not conclude that the catalog bean is missing solely from a 404 status; first identify which component generated that response.
 
-## 2. Khoanh vùng: 404 do ingress hay do Spring Boot?
+## 2. Isolating the Issue: 404 from Ingress or from Spring Boot?
 
-Đây là bước quan trọng nhất. Gọi cùng một endpoint qua hai đường:
+This is the most important step. Call the same endpoint via two paths:
 
-1. URL công khai mà Cloud Foundry/OSB client đang sử dụng.
-2. Port nội bộ của broker, bỏ qua ingress/load balancer nếu có thể.
+1. The public URL that Cloud Foundry or the OSB client is using.
+2. The broker's internal port, bypassing the ingress/load balancer if possible.
 
-Ví dụ kiểm tra public endpoint:
+Example check on the public endpoint:
 
 ```bash
 curl -i -v \
@@ -49,7 +49,7 @@ curl -i -v \
   https://broker.example.internal/v2/catalog
 ```
 
-Ví dụ kiểm tra trực tiếp trong container hoặc trên host:
+Example direct check inside the container or on the host:
 
 ```bash
 curl -i -v \
@@ -58,38 +58,38 @@ curl -i -v \
   http://127.0.0.1:8080/v2/catalog
 ```
 
-Không đặt password thật trực tiếp trong command line nếu môi trường có thể lưu shell history hoặc process arguments; dùng secret injection, prompt hoặc cơ chế an toàn của hệ thống vận hành. Ví dụ trên chỉ minh họa các header và URL cần kiểm tra.
+Do not place real passwords directly on the command line if the environment can store shell history or process arguments; use secret injection, prompts, or your operations platform's secure mechanism. The examples above only illustrate the headers and URLs to check.
 
-Diễn giải kết quả:
+Interpreting the results:
 
-- **Public 404, internal 200:** tập trung vào ingress, router, reverse proxy, host/path rewrite và service target port.
-- **Public 404, internal 404:** tập trung vào context path, controller mapping, dependency/auto-configuration và web stack.
-- **Public 502/503, internal 200:** kiểm tra backend Service/target port, readiness và routing của gateway.
-- **Internal 401/403 nhưng public 404:** proxy hoặc security layer có thể đang thay đổi response; kiểm tra auth forwarding và custom error handling.
-- **Cả hai 200 nhưng platform báo lỗi:** so sánh URL, credentials, API version header và response thực tế mà platform nhận được.
+- **Public 404, internal 200:** focus on ingress, router, reverse proxy, host/path rewrites, and the service target port.
+- **Public 404, internal 404:** focus on context path, controller mapping, dependencies/auto-configuration, and the web stack.
+- **Public 502/503, internal 200:** check the backend Service/target port, readiness, and gateway routing.
+- **Internal 401/403 but public 404:** the proxy or security layer may be altering the response; check auth forwarding and custom error handling.
+- **Both 200 but the platform reports an error:** compare the URL, credentials, API version header, and actual response received by the platform.
 
-Nếu không thể gọi trực tiếp localhost, dùng port-forward hoặc lệnh exec trong môi trường triển khai. Ví dụ với Kubernetes:
+If you cannot call localhost directly, use port-forwarding or an exec command in the deployment environment. For example, with Kubernetes:
 
 ```bash
 kubectl port-forward deployment/service-broker 18080:8080 -n broker-system
 curl -i http://127.0.0.1:18080/v2/catalog
 ```
 
-Tên deployment, namespace và port cần thay bằng giá trị của môi trường thực tế. Không mở port-forward hoặc actuator ra mạng public chỉ để chẩn đoán.
+Replace the deployment name, namespace, and port with the values from your actual environment. Do not expose port-forwards or actuator endpoints to a public network just for diagnostics.
 
-## 3. Nhận diện response đến từ thành phần nào
+## 3. Identifying Which Component Returned the Response
 
-Response 404 từ NGINX, ingress controller, API gateway và Spring Boot có thể khác nhau về header, body và log. Thu thập:
+A 404 response from NGINX, an ingress controller, an API gateway, and Spring Boot can differ in headers, body, and logs. Collect:
 
-- Status code và response body.
-- `Server`, `Via`, request ID hoặc header đặc trưng của gateway nếu có.
-- Access log của ingress và application log cùng timestamp.
-- Host header, path gốc, path sau rewrite và backend target.
-- Trace/correlation ID nếu gateway và broker truyền tiếp.
+- Status code and response body.
+- `Server`, `Via`, request ID, or gateway-specific headers if present.
+- Ingress access logs and application logs at the same timestamp.
+- Host header, original path, post-rewrite path, and backend target.
+- Trace/correlation ID if propagated by the gateway and broker.
 
-Ví dụ, một trang HTML mặc định của ingress có thể cho thấy request chưa tới Spring Boot. Một JSON error body hoặc trang lỗi do ứng dụng tạo có thể cho thấy request đã tới application, nhưng không đủ để khẳng định OSB handler đã được gọi. Header `Server` có thể bị proxy xóa hoặc ghi đè nên chỉ là manh mối, không phải bằng chứng duy nhất.
+For example, a default HTML page from the ingress may indicate the request never reached Spring Boot. A JSON error body or application-generated error page may indicate the request reached the application, though it is not sufficient on its own to confirm the OSB handler was invoked. The `Server` header may be stripped or overwritten by a proxy, so treat it only as a clue rather than sole proof.
 
-Đối chiếu log theo cùng một request:
+Correlate logs for the same request:
 
 ```text
 Ingress access log:
@@ -99,21 +99,21 @@ Broker access log:
   requestId=... method=GET path=/v2/catalog status=404
 ```
 
-Nếu ingress ghi 404 nhưng không có request tương ứng ở broker, kiểm tra route và upstream. Nếu broker ghi nhận request và trả 404, kiểm tra path mapping trong ứng dụng hoặc security handler. Nếu broker không ghi access log, xác minh logging có bao phủ request hay không trước khi kết luận request chưa tới app.
+If the ingress logs a 404 but there is no corresponding request at the broker, check the route and upstream. If the broker records the request and returns 404, check the path mapping inside the application or the security handler. If the broker does not write access logs, verify whether logging covers that request before concluding the request never reached the app.
 
-## 4. Kiểm tra host, route và backend port
+## 4. Checking Host, Route, and Backend Port
 
-Một broker có thể chạy bình thường nhưng platform gọi nhầm hostname, route cũ hoặc port. Kiểm tra cấu hình registration của platform và deployment:
+A broker may be running normally while the platform calls the wrong hostname, an old route, or the wrong port. Check the platform registration and deployment configuration:
 
-- Hostname đăng ký có đúng broker đang chạy không?
-- DNS có trỏ tới ingress/load balancer hiện tại không?
-- Route có trỏ tới đúng service/deployment không?
-- Backend service có target port đúng với `server.port` không?
-- Có route rule khác bắt `/v2/**` trước route broker không?
-- TLS termination có chuyển tiếp đúng Host và path không?
-- Broker có chạy dưới subpath như `/broker` trong khi platform gọi `/v2/catalog` ở root không?
+- Does the registered hostname match the broker currently running?
+- Does DNS point to the current ingress/load balancer?
+- Does the route point to the right service/deployment?
+- Does the backend service have a target port matching `server.port`?
+- Is another route rule capturing `/v2/**` before the broker route?
+- Does TLS termination forward the Host and path properly?
+- Is the broker running under a subpath such as `/broker` while the platform calls `/v2/catalog` at the root?
 
-Với Kubernetes, kiểm tra Service selector và target port. Pod `Running` không đồng nghĩa Service chọn đúng Pod hoặc port:
+With Kubernetes, check the Service selector and target port. A `Running` Pod does not guarantee the Service selects the right Pod or port:
 
 ```bash
 kubectl get pods -n broker-system -o wide
@@ -122,13 +122,13 @@ kubectl get endpointslice -n broker-system
 kubectl describe ingress -n broker-system
 ```
 
-Với Cloud Foundry, kiểm tra route của application và URL được dùng trong broker registration bằng CLI/API tương ứng với phiên bản foundation. Đảm bảo platform đang gọi route hiện tại sau khi app được restage hoặc đổi domain. Không sửa registration bằng cách đoán URL; đối chiếu với route mà app thực sự đang nhận traffic.
+With Cloud Foundry, check the application's route and the URL used in the broker registration using the CLI/API for your foundation version. Make sure the platform is calling the current route after the app is restaged or its domain changes. Do not fix the registration by guessing the URL; cross-check against the route that the app is actually receiving traffic on.
 
-## 5. Kiểm tra context path và servlet path
+## 5. Checking Context Path and Servlet Path
 
-Đây là nguyên nhân phổ biến khi app có health endpoint nhưng OSB endpoint nằm ở một prefix khác.
+This is a common cause when the app has a health endpoint but OSB endpoints are located under a different prefix.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 server:
@@ -136,15 +136,15 @@ server:
     context-path: /broker
 ```
 
-Trong Spring MVC, context path này làm URL thực tế trở thành:
+In Spring MVC, this context path makes the actual URL become:
 
 ```text
 /broker/v2/catalog
 ```
 
-Nếu platform gọi `/v2/catalog`, app có thể trả 404 dù controller tồn tại.
+If the platform calls `/v2/catalog`, the app may return 404 even though the controller exists.
 
-Một cấu hình khác có thể thay đổi servlet mapping:
+Another configuration can change the servlet mapping:
 
 ```yaml
 spring:
@@ -153,52 +153,52 @@ spring:
       path: /api
 ```
 
-Tùy cấu hình và stack, endpoint có thể được phục vụ dưới prefix `/api`. Đối với WebFlux, kiểm tra `spring.webflux.base-path` nếu ứng dụng đặt base path riêng. Không áp dụng property của MVC cho WebFlux hoặc ngược lại.
+Depending on the configuration and stack, endpoints may be served under the `/api` prefix. For WebFlux, check `spring.webflux.base-path` if the application sets a custom base path. Do not apply MVC properties to WebFlux or vice versa.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Đọc cấu hình runtime thực tế, bao gồm profile đang active và environment variables override.
-2. Kiểm tra `server.servlet.context-path`, `spring.mvc.servlet.path` hoặc `spring.webflux.base-path` tùy web stack.
-3. Kiểm tra prefix rewrite của ingress/reverse proxy.
-4. Gọi thử URL có và không có prefix trên internal port.
-5. Chọn một nơi duy nhất chịu trách nhiệm thêm/bỏ prefix; tránh rewrite hai lần.
+1. Read the actual runtime configuration, including active profiles and environment variable overrides.
+2. Check `server.servlet.context-path`, `spring.mvc.servlet.path`, or `spring.webflux.base-path` depending on the web stack.
+3. Check the ingress/reverse proxy prefix rewrite rules.
+4. Test calling the URL with and without the prefix on the internal port.
+5. Choose a single place responsible for adding or stripping the prefix; avoid double-rewriting.
 
-Không đổi context path trong production trước khi xác minh các endpoint khác và broker registration có phụ thuộc prefix đó không.
+Do not change the context path in production before verifying whether other endpoints and the broker registration depend on that prefix.
 
-## 6. Kiểm tra Spring Cloud Open Service Broker dependency
+## 6. Checking the Spring Cloud Open Service Broker Dependency
 
-Spring Cloud Open Service Broker cung cấp server-side adapter để ánh xạ OSB API vào service implementation của ứng dụng. Nếu dependency server không có trong runtime classpath, bị exclude hoặc không tương thích với Spring Boot/web stack, các endpoint OSB có thể không được đăng ký.
+Spring Cloud Open Service Broker provides the server-side adapter to map the OSB API to the application's service implementations. If the server dependency is missing from the runtime classpath, excluded, or incompatible with Spring Boot/the web stack, the OSB endpoints may not be registered.
 
-Kiểm tra:
+Check:
 
-- Dependency Spring Cloud Open Service Broker server có trong artifact runtime được deploy không?
-- Dependency có bị đánh dấu `test`/`provided` hoặc bị loại bởi packaging/shading không?
-- Spring Boot và Spring Cloud Open Service Broker versions có tương thích theo release train đang dùng không?
-- Auto-configuration của thư viện có bị exclude bằng annotation/property hoặc cấu hình custom không?
-- Ứng dụng có khởi tạo đúng web application type (Servlet hay Reactive) không?
-- Có dependency conflict khiến class hoặc auto-configuration không được load không?
+- Is the Spring Cloud Open Service Broker server dependency included in the deployed runtime artifact?
+- Is the dependency marked `test`/`provided` or stripped out by packaging/shading?
+- Are the Spring Boot and Spring Cloud Open Service Broker versions compatible according to the release train in use?
+- Is the library's auto-configuration excluded via annotations/properties or custom configuration?
+- Does the application initialize the right web application type (Servlet vs. Reactive)?
+- Is there a dependency conflict preventing classes or auto-configuration from loading?
 
-Đừng chỉ nhìn build file ở source; hãy xác minh artifact thực tế và startup log của đúng phiên bản đang chạy. Một số lỗi dependency incompatibility sẽ làm app fail startup; một số cấu hình có thể khiến endpoint adapter không được đăng ký. Cần đọc log để phân biệt.
+Do not only look at the build file in source control; verify the actual artifact and startup logs of the exact running version. Some dependency incompatibility errors will cause startup to fail; some configurations can cause the endpoint adapter not to register. Read the logs to distinguish between them.
 
-Nếu ứng dụng dùng custom `@SpringBootApplication(exclude = ...)`, kiểm tra danh sách auto-configuration bị loại. Nếu có `@EnableWebMvc` hoặc `@EnableWebFlux` tùy chỉnh, kiểm tra xem cấu hình đó có làm thay đổi auto-configuration mà thư viện OSB dựa vào không. Chỉ bỏ cấu hình custom sau khi xác nhận nó là nguyên nhân và đánh giá ảnh hưởng tới các endpoint khác.
+If the application uses a custom `@SpringBootApplication(exclude = ...)`, inspect the list of excluded auto-configurations. If there is custom `@EnableWebMvc` or `@EnableWebFlux`, check whether that configuration alters the auto-configuration the OSB library relies on. Only remove custom configuration after confirming it is the root cause and assessing its impact on other endpoints.
 
-## 7. Kiểm tra MVC và WebFlux có khớp nhau không
+## 7. Checking Whether MVC and WebFlux Match
 
-Spring MVC và WebFlux dùng web stack và security/filter infrastructure khác nhau. Một ứng dụng có thể khởi động nhưng endpoint không được ánh xạ như mong đợi nếu dependency và application type bị trộn lẫn.
+Spring MVC and WebFlux use different web stacks and security/filter infrastructures. An application can start up while endpoints are not mapped as expected if dependencies and application types are mixed.
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| App chạy Servlet container | Spring MVC dependencies, `DispatcherServlet` và MVC security configuration. |
-| App chạy Reactor Netty | WebFlux dependencies, reactive OSB adapter và `SecurityWebFilterChain`. |
-| Có cả `spring-boot-starter-web` và `spring-boot-starter-webflux` | Xác định application type thực tế; Boot có thể chọn MVC khi cả hai cùng có mặt theo quy tắc auto-configuration. |
-| Security chain không khớp stack | Kiểm tra chain được đăng ký và matcher có bao phủ `/v2/catalog` không. |
-| Custom servlet/filter/router | Kiểm tra thứ tự và path matcher không chặn hoặc rewrite OSB endpoint. |
+| App runs on a Servlet container | Spring MVC dependencies, `DispatcherServlet`, and MVC security configuration. |
+| App runs on Reactor Netty | WebFlux dependencies, reactive OSB adapter, and `SecurityWebFilterChain`. |
+| Both `spring-boot-starter-web` and `spring-boot-starter-webflux` are present | Determine the actual application type; Boot may choose MVC when both are present per auto-configuration rules. |
+| Security chain does not match the stack | Check the registered chain and whether its matcher covers `/v2/catalog`. |
+| Custom servlet/filter/router | Check ordering and path matchers to ensure they do not block or rewrite OSB endpoints. |
 
-Không thêm `@RestController` thủ công cho `/v2/catalog` chỉ để làm mất 404. Khi dùng Spring Cloud Open Service Broker, thư viện server adapter chịu trách nhiệm công bố endpoint; ứng dụng cung cấp catalog/service implementation theo abstraction của thư viện. Tự tạo controller trùng path có thể che lỗi cấu hình và tạo response không đúng OSB contract.
+Do not manually add a `@RestController` for `/v2/catalog` just to make the 404 go away. When using Spring Cloud Open Service Broker, the server adapter library is responsible for publishing the endpoints; the application provides catalog/service implementations using the library's abstractions. Creating a duplicate controller on the same path can mask configuration errors and produce responses that violate the OSB contract.
 
-## 8. Xác minh OSB controller mapping
+## 8. Verifying the OSB Controller Mapping
 
-Nếu đã xác nhận request tới đúng Spring Boot process, kiểm tra mapping của endpoint. Với Spring Boot Actuator, endpoint `mappings` có thể cho biết handler mapping hiện tại:
+Once you have confirmed the request reaches the right Spring Boot process, inspect the endpoint mappings. With Spring Boot Actuator, the `mappings` endpoint can show the current handler mappings:
 
 ```yaml
 management:
@@ -208,43 +208,43 @@ management:
         include: health,info,mappings
 ```
 
-Sau khi cấu hình exposure tạm thời trong môi trường chẩn đoán được bảo vệ, kiểm tra:
+After enabling this exposure temporarily in a protected diagnostic environment, inspect:
 
 ```bash
 curl -i http://127.0.0.1:8080/actuator/mappings
 ```
 
-Tìm mapping tương ứng với `/v2/catalog` và xác nhận nó được đăng ký. Endpoint `mappings` có thể tiết lộ cấu trúc ứng dụng; không expose công khai. Chỉ bật tạm thời, giới hạn network/authorization, thu thập bằng chứng cần thiết rồi tắt lại.
+Look for the mapping corresponding to `/v2/catalog` and confirm it is registered. The `mappings` endpoint can expose application structure; do not expose it publicly. Only enable it temporarily, restrict network/authorization access, collect the needed evidence, and then disable it again.
 
-Nếu mapping không có:
+If the mapping is missing:
 
-- Kiểm tra server dependency và auto-configuration.
-- Kiểm tra application type và conditional configuration.
-- Kiểm tra context path/servlet path/base path.
-- Kiểm tra custom MVC/WebFlux configuration hoặc component scan.
-- Kiểm tra log startup xem OSB adapter có được khởi tạo không.
+- Check the server dependency and auto-configuration.
+- Check the application type and conditional configuration.
+- Check the context path/servlet path/base path.
+- Check custom MVC/WebFlux configuration or component scanning.
+- Check startup logs to see whether the OSB adapter was initialized.
 
-Nếu mapping có nhưng request vẫn 404, so sánh path mà framework ghi nhận với path mapping, servlet path, context path và forwarded prefix. Kiểm tra custom filter/security handler có trả 404 thay cho handler hay không.
+If the mapping exists yet the request still returns 404, compare the path observed by the framework with the mapping path, servlet path, context path, and forwarded prefix. Check whether a custom filter/security handler is returning 404 instead of forwarding to the handler.
 
-## 9. Kiểm tra catalog service và service/plan definitions
+## 9. Checking the Catalog Service and Service/Plan Definitions
 
-Catalog implementation chịu trách nhiệm cung cấp các service và plan mà broker công bố. Nhưng cần tách hai tình huống:
+The catalog implementation is responsible for providing the services and plans advertised by the broker. However, distinguish between two situations:
 
-- **Route `/v2/catalog` trả 404:** request chưa tới catalog handler hoặc handler không được đăng ký/định tuyến đúng.
-- **Route trả 200 nhưng catalog rỗng hoặc thiếu service:** endpoint đã hoạt động; kiểm tra catalog implementation, profile, feature flag, dữ liệu service/plan và điều kiện công bố.
+- **Route `/v2/catalog` returns 404:** the request has not reached the catalog handler or the handler is not properly registered/routed.
+- **Route returns 200 but the catalog is empty or missing services:** the endpoint is working; inspect the catalog implementation, profile, feature flags, service/plan data, and publishing conditions.
 
-Spring Cloud Open Service Broker có abstraction catalog service; tên interface/model và kiểu blocking/reactive tùy phiên bản thư viện. Xác minh implementation của ứng dụng được Spring tạo thành bean đúng kiểu mà server adapter yêu cầu. Nếu implementation nằm ngoài component scan hoặc profile không active, startup log/condition report có thể cho thấy bean bị thiếu. Thông thường lỗi catalog implementation sẽ thể hiện qua startup/bean error hoặc lỗi server khi gọi handler; không nên mặc định nó luôn tạo 404.
+Spring Cloud Open Service Broker provides a catalog service abstraction; interface/model names and blocking/reactive styles vary by library version. Verify that your application's implementation is instantiated by Spring as a bean of the exact type required by the server adapter. If the implementation is outside component scan or the profile is inactive, startup logs or the condition report may show the bean is missing. Normally, catalog implementation errors surface as startup/bean errors or server errors when calling the handler; do not assume they always produce a 404.
 
-Kiểm tra các nội dung:
+Check the following:
 
-- Service ID và plan ID ổn định, không null.
-- Service có plan phù hợp và metadata hợp lệ.
-- Catalog bean được đăng ký trong application context.
-- Profile/environment đúng với deployment đang kiểm tra.
-- Không có exception khi build catalog hoặc truy vấn cấu hình.
-- Catalog response được serialize đúng JSON và có `services` theo OSB API.
+- Service IDs and plan IDs are stable and non-null.
+- Services have appropriate plans and valid metadata.
+- The catalog bean is registered in the application context.
+- The active profile/environment matches the deployment under inspection.
+- No exceptions occur when building the catalog or querying configuration.
+- The catalog response serializes to valid JSON containing `services` per the OSB API.
 
-Ví dụ cấu trúc JSON thành công:
+Example of a successful JSON structure:
 
 ```json
 {
@@ -266,98 +266,98 @@ Ví dụ cấu trúc JSON thành công:
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa response thành công, không phải catalog đầy đủ cho mọi capability. Khi endpoint trả 200 nhưng dữ liệu sai, xử lý như lỗi catalog/configuration chứ không phải route 404.
+This is a minimal example to illustrate a successful response, not a full catalog for all capabilities. When the endpoint returns 200 but the data is wrong, treat it as a catalog/configuration issue rather than a 404 routing issue.
 
-## 10. Kiểm tra security filter và authorization matcher
+## 10. Checking Security Filters and Authorization Matchers
 
-Security thường trả `401` hoặc `403` khi authentication/authorization thất bại. Tuy nhiên, ứng dụng có thể cấu hình custom entry point, access denied handler hoặc gateway policy để cố ý trả 404 nhằm che giấu endpoint. Vì vậy cần kiểm tra security sau khi đã xác minh route.
+Security typically returns `401` or `403` when authentication/authorization fails. However, an application can configure a custom entry point, access denied handler, or gateway policy to intentionally return 404 in order to conceal endpoints. Therefore, check security after verifying the route.
 
-Kiểm tra:
+Check:
 
-- Security chain có matcher cho `/v2/**` không?
-- Chain nào có `@Order` ưu tiên cao nhất cho path này?
-- Có fallback chain `denyAll()` hoặc custom handler trả 404 không?
-- Reverse proxy có loại bỏ hoặc không forward `Authorization` header không?
-- Có rule chỉ cho phép một host/path/method nhất định không?
-- CSRF filter có áp dụng nhầm lên machine-to-machine API không? Thông thường CSRF sai cấu hình gây 403, không phải 404, nhưng cần đọc response thực tế.
+- Does the security chain have a matcher for `/v2/**`?
+- Which chain has the highest-priority `@Order` for this path?
+- Is there a fallback `denyAll()` chain or a custom handler returning 404?
+- Is the reverse proxy stripping or failing to forward the `Authorization` header?
+- Is there a rule allowing only a specific host/path/method?
+- Is a CSRF filter mistakenly applied to a machine-to-machine API? Usually misconfigured CSRF causes 403 rather than 404, but read the actual response.
 
-Không tắt toàn bộ Spring Security để kiểm tra trong production. Dùng test profile hoặc môi trường staging, rồi xác minh security chain và credentials. Nếu endpoint được cố ý ẩn với unauthenticated caller, hãy kiểm tra bằng credential hợp lệ từ đường truy cập được phép.
+Do not disable Spring Security completely to test in production. Use a test profile or staging environment, then verify the security chain and credentials. If the endpoint is intentionally hidden from unauthenticated callers, test with valid credentials from an authorized access path.
 
-## 11. API version header không phải path prefix
+## 11. The API Version Header Is Not a Path Prefix
 
-OSB client thường gửi `X-Broker-API-Version` để khai báo phiên bản API. Header này không thay thế path `/v2/catalog` và không biến endpoint thành `/v2.14/catalog`.
+OSB clients typically send `X-Broker-API-Version` to declare the API version. This header does not replace the `/v2/catalog` path and does not turn the endpoint into `/v2.14/catalog`.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v2/catalog HTTP/1.1
 X-Broker-API-Version: 2.14
 ```
 
-Nếu version header không được hỗ trợ, broker có thể trả lỗi version/validation theo contract và implementation. Điều đó thường khác với route 404. Hãy kiểm tra header trong request thực tế và không thêm version vào URL trừ khi reverse proxy/adapter riêng của tổ chức định nghĩa rõ như vậy.
+If the version header is unsupported, the broker may return a version/validation error according to the contract and implementation. That is usually distinct from a 404 route error. Check the header in the actual request and do not add the version to the URL unless your organization's custom reverse proxy/adapter explicitly defines it that way.
 
-## 12. Kiểm tra log startup và condition report
+## 12. Checking Startup Logs and the Condition Report
 
-Khởi động thành công không có nghĩa mọi auto-configuration đã được áp dụng. Tìm log liên quan:
+A successful startup does not mean every auto-configuration was applied. Look for relevant logs:
 
 - Spring Cloud Open Service Broker server auto-configuration.
-- Web application type và server port/context path.
+- Web application type and server port/context path.
 - Controller/handler mappings.
-- Bean creation cho catalog service và service implementations.
-- Security filter chain và matcher (không bật log quá chi tiết ở production nếu có nguy cơ lộ dữ liệu).
-- Conditional configuration được match hoặc không match.
-- Dependency/version conflict hoặc class loading warning.
+- Bean creation for the catalog service and service implementations.
+- Security filter chains and matchers (do not enable overly verbose logging in production if it risks leaking sensitive data).
+- Conditional configurations that matched or did not match.
+- Dependency/version conflicts or class-loading warnings.
 
-Trong môi trường local/staging, có thể bật debug condition report để xem lý do auto-configuration được kích hoạt hoặc bị bỏ qua. Không bật trace/debug security hoặc HTTP wire logging dài hạn trong production nếu có thể ghi lại credential hoặc request chứa secret.
+In local or staging environments, you can enable the debug condition report to see why auto-configurations were activated or skipped. Do not leave trace/debug security or HTTP wire logging enabled long-term in production if it can record credentials or requests containing secrets.
 
-Nếu ứng dụng không có mapping `/v2/catalog`, hãy xác định điều kiện nào khiến adapter không được đăng ký. Không thêm controller thủ công hoặc trả một JSON giả để che vấn đề; cần khôi phục server adapter đúng phiên bản và cấu hình.
+If the application does not have the `/v2/catalog` mapping, determine which condition prevented the adapter from being registered. Do not add a manual controller or return a fake JSON response to mask the issue; restore the server adapter with the right version and configuration.
 
-## 13. Kiểm tra ingress path rewrite
+## 13. Checking Ingress Path Rewrites
 
-Ingress có thể nhận `/v2/catalog` nhưng chuyển tiếp thành path khác, ví dụ `/catalog`, `/broker/v2/catalog` hoặc `/v2/v2/catalog`. Cấu hình rewrite sai có thể tạo 404 dù ứng dụng hoạt động.
+An ingress may receive `/v2/catalog` but forward a different path, such as `/catalog`, `/broker/v2/catalog`, or `/v2/v2/catalog`. Misconfigured rewrites can produce a 404 even when the application works properly.
 
-Kiểm tra ba giá trị:
+Check three values:
 
-1. **Client path:** URL platform gửi.
-2. **Upstream path:** path ingress gửi tới backend sau rewrite.
-3. **Application mapping:** path mà Spring handler đăng ký.
+1. **Client path:** the URL sent by the platform.
+2. **Upstream path:** the path the ingress sends to the backend after rewriting.
+3. **Application mapping:** the path registered by the Spring handler.
 
-Ba giá trị cần khớp theo đúng quy tắc prefix. Ví dụ nếu app không có context path và mapping là `/v2/catalog`, upstream path phải là `/v2/catalog`. Nếu app có context path `/broker`, upstream path phải bao gồm prefix đó hoặc proxy phải cấu hình tương ứng.
+All three values must align according to consistent prefix rules. For example, if the app has no context path and the mapping is `/v2/catalog`, the upstream path must be `/v2/catalog`. If the app has context path `/broker`, the upstream path must include that prefix or the proxy must be configured accordingly.
 
-Không cấu hình rewrite regex rộng như xóa mọi prefix `/v2` nếu nó làm mất version path mà OSB adapter cần. Kiểm tra cả trailing slash và path normalization; proxy có thể phân biệt hoặc chuẩn hóa `/v2/catalog/` và `/v2/catalog` khác nhau.
+Do not configure broad regex rewrites that strip every `/v2` prefix if doing so removes the version path needed by the OSB adapter. Check trailing slashes and path normalization as well; proxies may treat or normalize `/v2/catalog/` and `/v2/catalog` differently.
 
-## 14. Ma trận nguyên nhân và hướng xử lý
+## 14. Cause and Resolution Matrix
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động xác minh |
+| Symptom | Possible Cause | Verification Action |
 |---|---|---|
-| Public 404, internal 200 | Ingress route/rewrite/host sai | Đọc ingress access log và upstream path. |
-| Public và internal đều 404 | Mapping không có hoặc context path sai | Kiểm tra `/actuator/mappings`, runtime properties và startup log. |
-| `/actuator/health` 200, `/v2/catalog` 404 | Health controller hoạt động nhưng OSB adapter không đăng ký hoặc path khác | Xác minh dependency, auto-configuration, web stack và catalog handler mapping. |
-| `/broker/v2/catalog` 200, `/v2/catalog` 404 | App có context/base path `/broker` | Điều chỉnh registration hoặc proxy prefix theo kiến trúc. |
-| App log không có request nhưng ingress ghi 404 | Request không tới backend | Kiểm tra host, route, service selector, target port và rewrite. |
-| Mapping tồn tại nhưng request 404 | Path thực tế khác mapping hoặc custom filter/handler | Ghi path sau proxy và path trong app; kiểm tra security/router. |
-| `/v2/catalog` 200 nhưng services rỗng | Catalog configuration/bean trả danh sách rỗng | Kiểm tra service/plan definitions, profile và feature flags. |
-| 401/403 thay đổi thành 404 sau proxy | Auth forwarding hoặc concealment policy | Kiểm tra security entry point và gateway error mapping. |
-| Sau deployment mới mới xuất hiện 404 | Artifact/version/config/route thay đổi | So sánh dependency, image, active profile, context path và ingress revision. |
+| Public 404, internal 200 | Wrong ingress route/rewrite/host | Read ingress access logs and upstream path. |
+| Both public and internal return 404 | Missing mapping or wrong context path | Check `/actuator/mappings`, runtime properties, and startup logs. |
+| `/actuator/health` 200, `/v2/catalog` 404 | Health controller works, but OSB adapter is not registered or path differs | Verify dependency, auto-configuration, web stack, and catalog handler mapping. |
+| `/broker/v2/catalog` 200, `/v2/catalog` 404 | App has `/broker` context/base path | Align registration or proxy prefix according to architecture. |
+| App logs have no request, ingress logs 404 | Request is not reaching backend | Check host, route, service selector, target port, and rewrite. |
+| Mapping exists but request returns 404 | Actual path differs from mapping or custom filter/handler intercepts it | Log the post-proxy path and in-app path; inspect security/router. |
+| `/v2/catalog` 200 but services empty | Catalog configuration/bean returns an empty list | Check service/plan definitions, profile, and feature flags. |
+| 401/403 turns into 404 behind proxy | Auth forwarding or concealment policy | Check security entry point and gateway error mapping. |
+| 404 appears right after a new deployment | Artifact/version/config/route changed | Compare dependencies, image, active profile, context path, and ingress revision. |
 
-## 15. Quy trình chẩn đoán từng bước
+## 15. Step-by-Step Troubleshooting Workflow
 
-Thực hiện theo thứ tự để tránh thay đổi nhiều lớp cùng lúc:
+Follow these steps in order to avoid changing multiple layers at once:
 
-1. **Ghi nhận request:** URL đầy đủ, method, Host, API version header, thời điểm, status và response body đã làm sạch.
-2. **Xác nhận đúng broker:** đối chiếu DNS/route/registration với deployment đang chạy.
-3. **Gọi public URL:** dùng `curl -i -v` và credential hợp lệ; lưu request ID.
-4. **Gọi internal port:** bỏ qua ingress để phân biệt lỗi gateway và lỗi ứng dụng.
-5. **Đối chiếu log:** ingress access log, broker access log và startup log cùng timestamp.
-6. **Kiểm tra path prefix:** context path, servlet path/base path, ingress rewrite và trailing slash.
-7. **Kiểm tra handler mapping:** dùng Actuator mappings trong môi trường được bảo vệ hoặc log mapping startup.
-8. **Kiểm tra auto-configuration:** dependency runtime, version compatibility, web stack và custom configuration.
-9. **Kiểm tra catalog bean:** chỉ sau khi route tồn tại, xác minh service/plan và response body.
-10. **Kiểm tra security:** xác thực matcher, entry point, authorization và forwarded Authorization header.
-11. **Sửa một nguyên nhân đã xác định:** thay đổi route/config/dependency tối thiểu, không đồng thời tắt security và đổi path.
-12. **Regression test:** kiểm tra endpoint nội bộ, public route, catalog JSON và các endpoint OSB lifecycle cần thiết.
+1. **Record the request:** full URL, method, Host, API version header, timestamp, status, and sanitized response body.
+2. **Confirm the target broker:** cross-check DNS/route/registration against the running deployment.
+3. **Call the public URL:** use `curl -i -v` and valid credentials; save the request ID.
+4. **Call the internal port:** bypass the ingress to separate gateway errors from application errors.
+5. **Correlate logs:** ingress access logs, broker access logs, and startup logs at the same timestamp.
+6. **Check path prefixes:** context path, servlet path/base path, ingress rewrite, and trailing slash.
+7. **Check handler mappings:** use Actuator mappings in a protected environment or startup mapping logs.
+8. **Check auto-configuration:** runtime dependencies, version compatibility, web stack, and custom configuration.
+9. **Check the catalog bean:** only after the route exists, verify service/plan entries and the response body.
+10. **Check security:** validate matchers, entry points, authorization, and the forwarded Authorization header.
+11. **Fix one identified cause:** make minimal route/config/dependency changes; do not disable security and change paths at the same time.
+12. **Regression test:** verify the internal endpoint, public route, catalog JSON, and required OSB lifecycle endpoints.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
@@ -376,28 +376,28 @@ flowchart TD
     J --> K
 ```
 
-## 16. Kiểm thử hồi quy cho `/v2/catalog`
+## 16. Regression Testing for `/v2/catalog`
 
-Sau khi sửa, không chỉ kiểm tra endpoint trả 200 trên localhost. Cần có kiểm thử ở các tầng:
+After fixing the issue, do not only check that the endpoint returns 200 on localhost. Test across layers:
 
 ### Web/contract test
 
-- Gọi đúng `GET /v2/catalog`.
-- Gửi header `X-Broker-API-Version` phù hợp.
-- Kiểm tra authentication theo contract đã cấu hình.
-- Kiểm tra status `200` và JSON có field `services`.
-- Kiểm tra service/plan ID và capability cần công bố.
-- Kiểm tra request sai auth nhận response phù hợp, không bị custom handler đổi thành response khó hiểu.
+- Call `GET /v2/catalog` directly.
+- Send the appropriate `X-Broker-API-Version` header.
+- Verify authentication according to the configured contract.
+- Verify status `200` and that the JSON contains the `services` field.
+- Verify the service/plan IDs and capabilities to be published.
+- Verify requests with invalid auth receive an appropriate response rather than being converted by a custom handler into a misleading one.
 
 ### Deployment smoke test
 
-- Gọi endpoint qua URL nội bộ của app.
-- Gọi endpoint qua ingress/router public mà platform sử dụng.
-- Xác nhận host/path rewrite giống nhau giữa staging và production.
-- Xác nhận readiness chỉ báo sẵn sàng khi ứng dụng có thể phục vụ OSB API theo policy.
-- Xác nhận Actuator mapping/health không bị expose ngoài phạm vi cho phép.
+- Call the endpoint via the app's internal URL.
+- Call the endpoint via the public ingress/router used by the platform.
+- Confirm host/path rewrites match between staging and production.
+- Confirm readiness reports ready only when the application can serve the OSB API per policy.
+- Confirm Actuator mappings/health are not exposed beyond authorized scope.
 
-Ví dụ smoke test:
+Example smoke test:
 
 ```bash
 curl --fail-with-body -sS \
@@ -407,32 +407,32 @@ curl --fail-with-body -sS \
   https://broker.example.internal/v2/catalog
 ```
 
-Nếu CI không có credential thật, dùng secret test và broker test environment. Không đưa credential production vào pipeline log hoặc command arguments.
+If CI does not have real credentials, use test secrets and a test broker environment. Do not put production credentials in pipeline logs or command arguments.
 
-## 17. Các cách sửa sai cần tránh
+## 17. Anti-Patterns to Avoid
 
-- **Không tạo controller giả cho `/v2/catalog`:** có thể làm endpoint trả 200 nhưng response không tuân thủ OSB API và che mất lỗi auto-configuration.
-- **Không trả catalog tĩnh từ ingress:** catalog cần phản ánh broker service/plan và capability thật.
-- **Không đổi URL registration trước khi xác định path app:** có thể chỉ chuyển lỗi sang endpoint khác hoặc làm sai các thao tác provision/bind.
-- **Không tắt toàn bộ security:** 404 có thể do routing; tắt auth không sửa mapping và làm lộ broker.
-- **Không expose `/actuator/mappings` công khai:** endpoint này có thể tiết lộ cấu trúc ứng dụng.
-- **Không thêm prefix `/v2` hai lần:** OSB version path đã nằm trong endpoint chuẩn.
-- **Không coi health `UP` là bằng chứng OSB API sẵn sàng:** health và handler mapping là hai kiểm tra khác nhau.
-- **Không restart liên tục khi chưa thu thập log:** restart có thể xóa bằng chứng tạm thời và không sửa cấu hình route.
+- **Do not create a fake controller for `/v2/catalog`:** this may make the endpoint return 200, but the response will not comply with the OSB API and it masks auto-configuration errors.
+- **Do not return a static catalog from the ingress:** the catalog needs to reflect real broker services/plans and capabilities.
+- **Do not change the registration URL before determining the app path:** you may just shift the failure to another endpoint or break provision/bind operations.
+- **Do not disable all security:** a 404 may be caused by routing; disabling auth does not fix mappings and leaves the broker exposed.
+- **Do not expose `/actuator/mappings` publicly:** this endpoint can reveal the internal structure of the application.
+- **Do not add the `/v2` prefix twice:** the OSB version path is already part of the standard endpoint.
+- **Do not treat health `UP` as proof the OSB API is ready:** health and handler mappings are two separate checks.
+- **Do not restart repeatedly before collecting logs:** restarts can wipe transient evidence and do not fix route configuration.
 
-## 18. Checklist hoàn tất xử lý sự cố
+## 18. Troubleshooting Completion Checklist
 
-- Xác định được response 404 do ingress/proxy hay Spring Boot.
-- Xác nhận platform gọi đúng hostname, route, port và path.
-- Context path, servlet path/base path và rewrite khớp với `/v2/catalog`.
-- Spring Cloud Open Service Broker server dependency có trong runtime artifact.
-- Auto-configuration và handler mapping OSB được đăng ký.
-- MVC/WebFlux stack và security chain đúng với runtime.
-- Catalog service được tạo và trả service/plan hợp lệ.
-- API version header được gửi đúng nhưng không bị ghép vào URL.
-- Security/authorization không che giấu route ngoài chủ đích.
-- Public endpoint và internal endpoint đều được kiểm tra sau thay đổi.
-- Không expose actuator diagnostic endpoint hoặc secret trong log.
-- Có regression/smoke test để phát hiện lỗi tương tự sau deployment.
+- Determined whether the 404 response comes from ingress/proxy or Spring Boot.
+- Confirmed the platform calls the right hostname, route, port, and path.
+- Context path, servlet path/base path, and rewrites align with `/v2/catalog`.
+- Spring Cloud Open Service Broker server dependency is present in the runtime artifact.
+- OSB auto-configuration and handler mappings are registered.
+- MVC/WebFlux stack and security chain match the runtime.
+- Catalog service is instantiated and returns valid services/plans.
+- API version header is sent properly and not concatenated into the URL.
+- Security/authorization is not unintentionally concealing the route.
+- Both public and internal endpoints are verified after changes.
+- No Actuator diagnostic endpoints or secrets are exposed in logs.
+- Regression/smoke tests are in place to catch similar issues after deployments.
 
-Khi broker khởi động nhưng `/v2/catalog` trả 404, hãy bắt đầu bằng việc gọi endpoint qua internal port để tách lỗi ingress khỏi lỗi ứng dụng. Sau đó kiểm tra path prefix, handler mapping, dependency/auto-configuration và web stack; chỉ kiểm tra catalog data sau khi route đã tồn tại. Quy trình này giúp sửa đúng lớp gây lỗi, giữ nguyên security và bảo đảm endpoint được khôi phục vẫn tuân thủ OSB API.
+When a broker starts up but `/v2/catalog` returns 404, begin by calling the endpoint via the internal port to separate ingress errors from application errors. Then inspect path prefixes, handler mappings, dependencies/auto-configuration, and the web stack; inspect catalog data only after the route exists. This workflow fixes the exact failing layer, preserves security, and ensures the restored endpoint remains compliant with the OSB API.

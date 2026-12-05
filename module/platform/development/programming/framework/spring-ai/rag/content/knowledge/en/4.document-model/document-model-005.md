@@ -1,20 +1,20 @@
-# Metadata cho phiên bản, ngôn ngữ, thời điểm hiệu lực và trạng thái
+# Metadata for Version, Language, Effective Time, and Status
 
-Trong module **SPRING_AI_RAG**, mỗi đoạn tài liệu được đưa vào vector store cần mang đủ thông tin để hệ thống xác định nó thuộc tài liệu nào, phiên bản nào, ngôn ngữ gì và có được phép dùng để trả lời ở thời điểm hiện tại hay không. Những thông tin này được lưu trong metadata của `Document` trong Spring AI, sau đó dùng để lọc kết quả truy xuất, quản lý vòng đời tài liệu, kiểm tra nguồn và giải thích câu trả lời.
+In the **SPRING_AI_RAG** module, every document segment inserted into the vector store must carry enough information for the system to determine which document it belongs to, which version it is, what language it is written in, and whether it is permitted for answering at the current time. This information is stored in the metadata of Spring AI's `Document`, then used to filter retrieval results, manage the document lifecycle, verify sources, and explain answers.
 
-Metadata có ảnh hưởng trực tiếp đến chất lượng và độ an toàn của RAG. Nếu vector store trả về một đoạn thuộc bản nháp, phiên bản đã hết hiệu lực, ngôn ngữ không phù hợp hoặc tenant khác, mô hình vẫn có thể tạo ra câu trả lời trôi chảy dựa trên đoạn đó. Vì vậy, metadata phải có quy ước rõ ràng, được kiểm tra khi nạp dữ liệu và được áp dụng nhất quán trong truy xuất.
+Metadata directly affects both the quality and safety of RAG. If the vector store returns a passage from a draft, an expired version, the wrong language, or another tenant, the model can still generate a fluent answer based on that passage. Therefore, metadata must follow clear conventions, be validated upon ingestion, and be enforced consistently during retrieval.
 
-## 1. Metadata nằm ở đâu trong mô hình Document?
+## 1. Where Does Metadata Live in the Document Model?
 
-Trong Spring AI, `Document` là đối tượng mang nội dung hoặc media, một định danh duy nhất và một map metadata. Với tài liệu văn bản, nội dung nằm trong `text`; các thuộc tính như `document_id`, `version`, `language`, `status` và `valid_from_epoch_ms` nằm trong `metadata`.
+In Spring AI, `Document` is an object carrying text or media content, a unique identifier, and a metadata map. For text documents, the content resides in `text`; attributes such as `document_id`, `version`, `language`, `status`, and `valid_from_epoch_ms` reside in `metadata`.
 
-Một tài liệu nguồn thường được chia thành nhiều chunk trước khi ghi vào vector store. Vì vậy, mỗi `Document` được lập chỉ mục thường đại diện cho **một chunk**, còn metadata lặp lại một số thông tin cấp tài liệu để từng chunk có thể được lọc độc lập. ID của chunk cần duy nhất trong vector store; `document_id` giữ định danh ổn định của tài liệu logic.
+A source document is usually split into multiple chunks before writing to the vector store. Consequently, each indexed `Document` typically represents **one chunk**, while metadata repeats certain document-level attributes so each chunk can be filtered independently. The chunk ID must be unique within the vector store; `document_id` maintains the stable identifier of the logical document.
 
 ```mermaid
 flowchart TB
-    S[Tài liệu nguồn] --> V[Thông tin phiên bản và vòng đời]
-    S --> C[Chia thành các chunk]
-    V --> M[Metadata cấp tài liệu]
+    S[Source document] --> V[Version and lifecycle info]
+    S --> C[Split into chunks]
+    V --> M[Document-level metadata]
     C --> D1[Document chunk 0]
     C --> D2[Document chunk 1]
     C --> D3[Document chunk n]
@@ -26,12 +26,12 @@ flowchart TB
     D3 --> I
 ```
 
-Ví dụ tạo một `Document`:
+Example of creating a `Document`:
 
 ```java
 Document chunk = Document.builder()
         .id("tenant-42:POLICY-ACCESS:v3:c0007")
-        .text("Người dùng phải xác thực trước khi truy cập API...")
+        .text("Users must authenticate before accessing the API...")
         .metadata("tenant_id", "tenant-42")
         .metadata("document_id", "POLICY-ACCESS")
         .metadata("document_version", "3.0")
@@ -42,155 +42,155 @@ Document chunk = Document.builder()
         .build();
 ```
 
-`Document.builder()` yêu cầu có nội dung `text` hoặc `media` trước khi gọi `build()`. Metadata được biểu diễn bằng `Map<String, Object>`; nên dùng các giá trị scalar đơn giản như chuỗi, số và boolean để tăng khả năng tương thích với vector database. Không đưa giá trị `null` vào map metadata. Xem [Spring AI Document API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html).
+`Document.builder()` requires `text` or `media` content before calling `build()`. Metadata is represented as `Map<String, Object>`; prefer simple scalar values such as strings, numbers, and booleans to maximize compatibility with vector databases. Never put `null` values in the metadata map. See [Spring AI Document API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html).
 
-## 2. Thiết kế schema metadata nhất quán
+## 2. Designing a Consistent Metadata Schema
 
-Nên chuẩn hóa tên field theo `snake_case`, dùng cùng kiểu dữ liệu cho mọi chunk và định nghĩa rõ field nào bắt buộc. Bảng sau là schema tham khảo cho một kho tri thức có nhiều tenant, nhiều ngôn ngữ và có quản lý phiên bản:
+Standardize field names using `snake_case`, use consistent data types across all chunks, and clearly define which fields are required. The following table is a reference schema for a multi-tenant, multilingual, versioned knowledge base:
 
-| Field | Kiểu | Bắt buộc | Ý nghĩa |
+| Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `tenant_id` | String | Có | Phạm vi tổ chức hoặc khách hàng sở hữu dữ liệu; do máy chủ xác định |
-| `access_group` | String | Tùy chọn | Nhóm truy cập đơn giản nếu vector store adapter hỗ trợ lọc field này |
-| `document_id` | String | Có | Định danh ổn định của tài liệu logic qua các phiên bản |
-| `document_version` | String | Có | Nhãn phiên bản để hiển thị, ví dụ `3.0` hoặc `2026-04` |
-| `version_seq` | Integer | Có | Số thứ tự tăng đơn điệu để so sánh phiên bản |
-| `language` | String | Có | Mã ngôn ngữ BCP 47 của chunk, ví dụ `vi-VN`, `en-US` |
-| `status` | String | Có | Trạng thái phát hành và vòng đời của phiên bản |
-| `valid_from_epoch_ms` | Number | Có | Thời điểm bắt đầu hiệu lực, tính bằng epoch milliseconds UTC |
-| `valid_until_epoch_ms` | Number | Có | Thời điểm kết thúc hiệu lực, theo quy ước không bao gồm mốc kết thúc |
-| `published_at_epoch_ms` | Number | Có khi đã phát hành | Thời điểm hệ thống phê duyệt/phát hành phiên bản |
-| `ingested_at_epoch_ms` | Number | Có | Thời điểm pipeline nạp dữ liệu vào hệ thống |
-| `chunk_index` | Integer | Có | Vị trí chunk trong phiên bản tài liệu |
-| `chunk_count` | Integer | Có | Tổng số chunk của phiên bản tại lần lập chỉ mục |
-| `document_type` | String | Có | Loại tài liệu, ví dụ `POLICY`, `MANUAL`, `FAQ` |
-| `source_ref` | String | Có | Mã tham chiếu để ứng dụng tra cứu tài liệu gốc và vị trí |
-| `source_checksum` | String | Khuyến nghị | Hash nội dung nguồn để phát hiện thay đổi |
+| `tenant_id` | String | Yes | Organization or customer scope owning the data; determined server-side |
+| `access_group` | String | Optional | Simple access group if the vector store adapter supports filtering on this field |
+| `document_id` | String | Yes | Stable identifier of the logical document across versions |
+| `document_version` | String | Yes | Display version label, e.g. `3.0` or `2026-04` |
+| `version_seq` | Integer | Yes | Monotonically increasing sequence number for comparing versions |
+| `language` | String | Yes | BCP 47 language tag of the chunk, e.g. `vi-VN`, `en-US` |
+| `status` | String | Yes | Publication and lifecycle status of the version |
+| `valid_from_epoch_ms` | Number | Yes | Effective start time in UTC epoch milliseconds |
+| `valid_until_epoch_ms` | Number | Yes | Effective end time, exclusive by convention |
+| `published_at_epoch_ms` | Number | Yes when published | Timestamp when the system approved/published the version |
+| `ingested_at_epoch_ms` | Number | Yes | Timestamp when the pipeline ingested data into the system |
+| `chunk_index` | Integer | Yes | Chunk position within the document version |
+| `chunk_count` | Integer | Yes | Total chunk count of the version at indexing time |
+| `document_type` | String | Yes | Document category, e.g. `POLICY`, `MANUAL`, `FAQ` |
+| `source_ref` | String | Yes | Reference key for the application to look up the source document and location |
+| `source_checksum` | String | Recommended | Hash of source content to detect changes |
 
-Các field như `title`, `section`, `page`, `author` hoặc `department` có thể được bổ sung khi có nhu cầu hiển thị, lọc hoặc dẫn nguồn. Hãy giữ schema nhỏ và có mục đích. Metadata được sao chép trên từng chunk làm tăng dung lượng index và có thể được đưa vào các thao tác lọc; không cần sao chép toàn bộ hồ sơ nghiệp vụ vào vector store.
+Fields such as `title`, `section`, `page`, `author`, or `department` can be added when needed for display, filtering, or citation. Keep the schema small and purposeful. Metadata replicated across every chunk increases index size and participates in filter evaluations; you do not need to copy the entire business record into the vector store.
 
-### Tách định danh tài liệu và định danh chunk
+### Separating Document Identifiers from Chunk Identifiers
 
-`document_id` xác định tài liệu logic, ví dụ `POLICY-ACCESS`. `document_version` xác định phiên bản của tài liệu đó, ví dụ `3.0`. `Document.id` xác định một chunk cụ thể, ví dụ `tenant-42:POLICY-ACCESS:v3:c0007`.
+`document_id` identifies the logical document, e.g. `POLICY-ACCESS`. `document_version` identifies a version of that document, e.g. `3.0`. `Document.id` identifies a specific chunk, e.g. `tenant-42:POLICY-ACCESS:v3:c0007`.
 
-Không dùng cùng một `Document.id` cho mọi chunk của tài liệu. Cũng không chỉ dùng `document_id` làm ID chunk vì nhiều phiên bản và nhiều chunk sẽ ghi đè hoặc xung đột nhau tùy cách vector store xử lý. ID chunk nên ổn định qua các lần nạp lại cùng một phiên bản và cùng một quy tắc chia chunk; điều này giúp xóa hoặc thay thế chính xác khi cần lập chỉ mục lại.
+Do not reuse the same `Document.id` for every chunk of a document. Nor should you use `document_id` alone as the chunk ID, because multiple versions and multiple chunks will overwrite or collide depending on how the vector store handles duplicates. Chunk IDs should be deterministic across re-ingestions of the same version and chunking rule; this enables exact deletion or replacement when re-indexing.
 
-### Chọn kiểu dữ liệu cho metadata
+### Choosing Data Types for Metadata
 
-Các vector store có thể ánh xạ metadata sang kiểu dữ liệu và hệ lọc riêng. Để giảm khác biệt giữa adapter, nên ưu tiên:
+Vector stores map metadata to their own native types and filter engines. To minimize differences across adapters, prefer:
 
-- Chuỗi cho mã định danh, phiên bản hiển thị, mã ngôn ngữ, trạng thái và loại tài liệu.
-- Số nguyên cho thứ tự phiên bản, chỉ số chunk và thời gian epoch.
-- Boolean cho cờ đơn giản như `is_public`, nếu nghiệp vụ thật sự cần.
+- Strings for identifiers, display versions, language tags, statuses, and document types.
+- Integers for version sequence numbers, chunk indexes, and epoch timestamps.
+- Booleans for simple flags such as `is_public`, when business logic genuinely requires them.
 
-Tránh lưu object lồng nhau, collection tùy ý hoặc chuỗi JSON lớn trong một field metadata. Nếu cần quyền truy cập phức tạp với nhiều nhóm, hãy quản lý quan hệ đó trong hệ thống phân quyền hoặc catalog riêng; chỉ đưa các thuộc tính lọc cần thiết và được hỗ trợ vào vector store.
+Avoid storing nested objects, arbitrary collections, or large JSON strings in a single metadata field. If complex multi-group access control is needed, manage those relationships in a dedicated authorization system or catalog; place only essential, supported filter attributes in the vector store.
 
-## 3. Quản lý phiên bản tài liệu
+## 3. Document Version Management
 
-Một tài liệu logic có thể có nhiều phiên bản theo thời gian. Ví dụ, chính sách truy cập `POLICY-ACCESS` có phiên bản `2.0` đang áp dụng, sau đó tổ chức phê duyệt phiên bản `3.0` có hiệu lực từ ngày 01/07/2026. Hệ thống cần lưu được cả hai bản để truy vấn hiện tại chọn đúng bản, còn truy vấn lịch sử có thể giải thích quy định đã áp dụng tại một ngày trước đó.
+A logical document can have multiple versions over time. For example, access policy `POLICY-ACCESS` has an active version `2.0`, and then the organization approves version `3.0` effective July 1, 2026. The system must store both versions so current queries select the active version while historical queries can explain the rules in effect on an earlier date.
 
-Hãy xem phiên bản đã phát hành là bất biến. Khi nội dung thay đổi, tạo revision mới với `version_seq` mới, chia chunk và lập chỉ mục lại. Không sửa nội dung của version cũ tại chỗ rồi giữ nguyên version number; cách đó làm mất khả năng tái lập câu trả lời và đối chiếu bằng chứng đã dùng trước đây.
+Treat published versions as immutable. When content changes, create a new revision with a new `version_seq`, split into chunks, and re-index. Never edit an old version's content in place while keeping the same version number; doing so destroys answer reproducibility and evidence traceability.
 
-Ví dụ hai phiên bản:
+Example with two versions:
 
 | document_id | document_version | version_seq | valid_from | valid_until |
 | --- | --- | ---: | --- | --- |
 | `POLICY-ACCESS` | `2.0` | 2 | 2025-01-01T00:00:00Z | 2026-07-01T00:00:00Z |
 | `POLICY-ACCESS` | `3.0` | 3 | 2026-07-01T00:00:00Z | 9999-12-31T23:59:59.999Z |
 
-Với cùng một `document_id`, tenant và ngôn ngữ, các khoảng hiệu lực của những phiên bản được phát hành không nên chồng lấn nếu nghiệp vụ yêu cầu chỉ có một bản áp dụng tại một thời điểm. Mốc bắt đầu của bản mới nên khớp mốc kết thúc của bản cũ để không có khoảng trống ngoài ý muốn.
+For the same `document_id`, tenant, and language, effective intervals of published versions must not overlap if business rules require only one active version at any point in time. The start timestamp of the new version should align with the end timestamp of the old version so no unintended gap occurs.
 
-### Quy trình phát hành phiên bản mới
+### New Version Publishing Workflow
 
 ```mermaid
 flowchart TD
-    A[Nhận tài liệu mới] --> B[Tạo revision DRAFT]
-    B --> C[Kiểm tra nội dung và metadata]
-    C --> D[Chia chunk và tạo embedding]
-    D --> E[Kiểm tra index và truy xuất thử]
-    E --> F{Được phê duyệt?}
-    F -->|Chưa| G[Giữ DRAFT hoặc trả về chỉnh sửa]
-    F -->|Rồi| H[Phát hành phiên bản]
-    H --> I[Cập nhật khoảng hiệu lực]
-    I --> J[Theo dõi kết quả truy xuất]
+    A[Receive new document] --> B[Create DRAFT revision]
+    B --> C[Validate content and metadata]
+    C --> D[Split chunks and generate embeddings]
+    D --> E[Verify index and run test retrieval]
+    E --> F{Approved?}
+    F -->|No| G[Keep DRAFT or return for edits]
+    F -->|Yes| H[Publish version]
+    H --> I[Update effective interval]
+    I --> J[Monitor retrieval results]
 ```
 
-Trình tự thực tế nên được điều phối bởi catalog hoặc cơ sở dữ liệu nghiệp vụ làm nguồn sự thật. Vector store là bản chiếu phục vụ tìm kiếm. Một quy trình phát hành có thể nạp các chunk vào vùng staging, kiểm tra đủ số chunk và embedding, sau đó chuyển trạng thái/đưa vào index truy vấn. Nếu thao tác thay thế nhiều chunk không có transaction nguyên tử ở vector store, cần có cơ chế publish có kiểm soát để truy vấn không nhìn thấy trạng thái nửa cũ nửa mới.
+The actual sequence should be orchestrated by a catalog or operational database acting as the source of truth. The vector store is a search projection. A publishing workflow can load chunks into a staging scope, verify chunk counts and embeddings, and then flip status or promote them into the active query index. If replacing multiple chunks is not atomic in the vector store, implement a controlled publish mechanism so queries never observe a half-old, half-new state.
 
-Spring AI `VectorStore` cung cấp các thao tác thêm, tìm kiếm và xóa tài liệu; khả năng cập nhật metadata tại chỗ, upsert và tính nguyên tử của thay đổi phụ thuộc adapter. Không giả định mọi vector store có một API cập nhật metadata đồng nhất. Khi adapter không hỗ trợ cập nhật an toàn, xóa các chunk thuộc revision cũ theo ID hoặc filter có kiểm soát rồi thêm lại tập chunk hoàn chỉnh.
+Spring AI's `VectorStore` provides operations to add, search, and delete documents; in-place metadata updates, upserts, and atomicity depend on the adapter. Do not assume every vector store shares a uniform metadata-update API. When an adapter does not support safe in-place updates, delete the old revision's chunks by controlled IDs or filters and then add the complete new chunk set.
 
-## 4. Phân biệt thời điểm hiệu lực và thời điểm hệ thống ghi nhận
+## 4. Distinguishing Valid Time from System Record Time
 
-Hai khái niệm thời gian thường bị nhầm lẫn:
+Two time concepts are frequently confused:
 
-- **Thời điểm hiệu lực (valid time)** cho biết nội dung áp dụng trong nghiệp vụ từ khi nào đến khi nào. Ví dụ, chính sách có hiệu lực từ 01/07/2026.
-- **Thời điểm hệ thống ghi nhận (transaction/record time)** cho biết hệ thống nhận, nạp hoặc phát hành thông tin vào lúc nào. Ví dụ, phiên bản mới được nhập vào ngày 20/06/2026 nhưng được lên lịch có hiệu lực ngày 01/07/2026.
+- **Valid time** indicates when content applies in the business domain. For example, a policy is effective starting July 1, 2026.
+- **System record/transaction time** indicates when the system received, ingested, or published the information. For example, a new version is entered on June 20, 2026, but scheduled to take effect on July 1, 2026.
 
-`published_at_epoch_ms` và `ingested_at_epoch_ms` không thay thế `valid_from_epoch_ms` hoặc `valid_until_epoch_ms`. Một tài liệu có thể đã được phát hành nhưng chưa đến ngày hiệu lực. Tương tự, một bản sửa hồi tố có thể được ghi nhận hôm nay nhưng có hiệu lực từ một ngày trước đó; nếu nghiệp vụ cho phép trường hợp này, cần lưu cả thời điểm ghi nhận và thời điểm hiệu lực để truy vết.
+`published_at_epoch_ms` and `ingested_at_epoch_ms` do not replace `valid_from_epoch_ms` or `valid_until_epoch_ms`. A document can already be published yet not yet effective. Similarly, a retroactive amendment may be recorded today while taking effect on an earlier date; if the domain permits this, store both record time and valid time for auditability.
 
-### Quy ước khoảng thời gian
+### Interval Convention
 
-Nên dùng khoảng nửa mở **[valid_from, valid_until)**:
+Use the half-open interval **[valid_from, valid_until)**:
 
-- `valid_from` được tính vào khoảng hiệu lực.
-- `valid_until` không được tính vào khoảng hiệu lực.
-- Hai phiên bản liền kề có thể dùng cùng một mốc kết thúc/bắt đầu mà không bị trùng ở thời điểm chuyển tiếp.
+- `valid_from` is included in the effective interval.
+- `valid_until` is excluded from the effective interval.
+- Two adjacent versions can share the same end/start boundary without overlapping at the transition instant.
 
-Lưu thời gian dưới dạng UTC epoch milliseconds trong metadata để truy vấn so sánh số. Đồng thời, catalog nghiệp vụ có thể lưu `Instant` hoặc timestamp có timezone để phục vụ kiểm toán và hiển thị. Nếu cần ngày hiệu lực theo múi giờ tổ chức, hãy chuyển đầu ngày địa phương sang `Instant` bằng `ZoneId` đã được cấu hình rồi mới lưu. Không dùng ngày giờ local không có timezone làm khóa lọc toàn hệ thống.
+Store timestamps as UTC epoch milliseconds in metadata for numeric range queries. Meanwhile, the business catalog can store `Instant` or timezone-aware timestamps for auditing and display. If effective dates follow an organization's timezone, convert the local start-of-day to `Instant` using the configured `ZoneId` before storing. Never use timezone-less local datetimes as system-wide filter keys.
 
-Đối với phiên bản không có ngày kết thúc, metadata vector store vẫn cần giá trị có thể lọc được. Có thể dùng một mốc kết thúc quy ước ở tương lai rất xa, ví dụ `253402300799999` milliseconds tương ứng `9999-12-31T23:59:59.999Z`, và ghi rõ quy ước này trong schema. Ở catalog nghiệp vụ, trường kết thúc vẫn có thể biểu diễn là không giới hạn. Không đưa `null` vào map metadata của `Document`.
+For open-ended versions with no end date, vector store metadata still needs a filterable value. You can use a conventional far-future sentinel such as `253402300799999` milliseconds corresponding to `9999-12-31T23:59:59.999Z`, and document this convention clearly in the schema. In the business catalog, the end field can still be represented as unbounded. Never insert `null` into the `Document` metadata map.
 
-## 5. Chuẩn hóa metadata ngôn ngữ
+## 5. Standardizing Language Metadata
 
-Lưu ngôn ngữ dưới dạng language tag theo BCP 47, ví dụ:
+Store language as BCP 47 language tags, for example:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `vi` | Tiếng Việt, không chỉ rõ vùng |
-| `vi-VN` | Tiếng Việt tại Việt Nam |
-| `en` | Tiếng Anh, không chỉ rõ vùng |
-| `en-US` | Tiếng Anh tại Hoa Kỳ |
-| `en-GB` | Tiếng Anh tại Vương quốc Anh |
+| `vi` | Vietnamese, region unspecified |
+| `vi-VN` | Vietnamese (Vietnam) |
+| `en` | English, region unspecified |
+| `en-US` | English (United States) |
+| `en-GB` | English (United Kingdom) |
 
-Không tự đặt các mã tùy ý như `vn`, `eng` hoặc `Vietnamese` nếu hệ thống đã thống nhất BCP 47. Chuẩn hóa tag khi ingest để `vi-vn`, `vi_VN` và `vi-VN` không trở thành các giá trị rời rạc. Có thể dùng `Locale.forLanguageTag(...).toLanguageTag()` sau khi kiểm tra đầu vào hợp lệ.
+Do not invent arbitrary codes like `vn`, `eng`, or `Vietnamese` once the system adopts BCP 47. Normalize tags at ingestion time so `vi-vn`, `vi_VN`, and `vi-VN` do not fragment into distinct values. You can use `Locale.forLanguageTag(...).toLanguageTag()` after validating input.
 
-Nếu một tài liệu có nhiều ngôn ngữ, cần xác định ngôn ngữ ở cấp chunk. Ví dụ, tài liệu song ngữ có phần tiếng Việt và phần tiếng Anh thì mỗi chunk nên mang `language` tương ứng. Nếu chỉ lưu ngôn ngữ cấp tài liệu, bộ lọc `language == 'vi-VN'` có thể loại nhầm chunk tiếng Việt hoặc trả về chunk tiếng Anh trong khi người dùng cần tiếng Việt.
+If a document contains multiple languages, determine language at the chunk level. For instance, in a bilingual document with Vietnamese and English sections, each chunk should carry its respective `language`. If language is stored only at the document level, a `language == 'vi-VN'` filter might wrongly exclude Vietnamese chunks or return English chunks when the user needs Vietnamese.
 
-Lọc chính xác theo locale có thể giảm kết quả khi tài liệu chỉ lưu `vi` còn truy vấn dùng `vi-VN`. Ứng dụng có thể xây dựng chiến lược fallback có chủ đích: tìm `vi-VN` trước, sau đó tìm `vi` nếu thiếu bằng chứng. Với model embedding đa ngôn ngữ, cũng có thể tìm xuyên ngôn ngữ rồi xếp hạng theo mức phù hợp; cách này cần được đánh giá bằng tập câu hỏi thực tế. Không nên bỏ filter ngôn ngữ một cách ngẫu nhiên vì kết quả có thể trộn các bản dịch khác nhau.
+Exact locale filtering can reduce recall when documents store `vi` while queries filter on `vi-VN`. The application can implement an intentional fallback strategy: search `vi-VN` first, then fall back to `vi` if evidence is lacking. With strong multilingual embedding models, cross-lingual retrieval followed by relevance ranking is also an option, though it must be evaluated against real query sets. Never drop language filters randomly, as results may mix incompatible translations.
 
-## 6. Quản lý trạng thái tài liệu
+## 6. Document Status Management
 
-Trạng thái thể hiện tài liệu có được phép tham gia truy xuất thông thường hay không. Một bộ enum tham khảo:
+Status indicates whether a document is allowed to participate in standard retrieval. A reference enum:
 
-| Status | Ý nghĩa | Có đưa vào truy xuất thông thường? |
+| Status | Meaning | Included in standard retrieval? |
 | --- | --- | --- |
-| `DRAFT` | Đang soạn hoặc chờ phê duyệt | Không |
-| `PUBLISHED` | Đã được phê duyệt và có thể áp dụng trong khoảng hiệu lực | Có, nếu thỏa điều kiện thời gian và quyền |
-| `WITHDRAWN` | Bị rút lại do sai sót, thay đổi chính sách hoặc lý do pháp lý | Không |
-| `ARCHIVED` | Được lưu để tra cứu/audit lịch sử | Không; chỉ qua luồng lịch sử có quyền |
+| `DRAFT` | Being authored or awaiting approval | No |
+| `PUBLISHED` | Approved and applicable within its effective interval | Yes, if time and permission conditions hold |
+| `WITHDRAWN` | Retracted due to error, policy change, or legal reasons | No |
+| `ARCHIVED` | Retained for historical lookup/auditing | No; only via authorized historical workflows |
 
-`PUBLISHED` không có nghĩa là luôn hiệu lực ở hiện tại. Một phiên bản đã phát hành nhưng có `valid_from` trong tương lai phải chờ đến ngày áp dụng; một phiên bản đã hết `valid_until` cũng không được dùng cho câu hỏi hiện tại. Trạng thái và khoảng hiệu lực phải được kiểm tra đồng thời.
+`PUBLISHED` does not mean currently effective. A published version with `valid_from` in the future must wait until its effective date; a version past `valid_until` must not be used for current questions either. Status and effective interval must be checked together.
 
-`DELETED` thường là thao tác vòng đời ở catalog hoặc tombstone audit. Khi yêu cầu xóa đã được chấp thuận, ứng dụng cần xóa các vector tương ứng và các bản sao theo chính sách lưu trữ. Không giữ một chunk `DELETED` trong index rồi hy vọng prompt sẽ bỏ qua nó. Nếu cần giữ bằng chứng về việc xóa, lưu sự kiện audit ở hệ thống phù hợp.
+`DELETED` is typically a catalog lifecycle action or tombstone audit marker. Once a deletion request is approved, the application must delete corresponding vectors and replicas per retention policies. Never leave a `DELETED` chunk in the index hoping the prompt will ignore it. If proof of deletion must be kept, record an audit event in the appropriate audit store.
 
-Luồng trạng thái điển hình:
+Typical status lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PUBLISHED: Phê duyệt
-    DRAFT --> WITHDRAWN: Hủy bản nháp
-    PUBLISHED --> WITHDRAWN: Rút lại
-    PUBLISHED --> ARCHIVED: Kết thúc lưu hành
-    WITHDRAWN --> ARCHIVED: Lưu hồ sơ
+    DRAFT --> PUBLISHED: Approve
+    DRAFT --> WITHDRAWN: Cancel draft
+    PUBLISHED --> WITHDRAWN: Withdraw
+    PUBLISHED --> ARCHIVED: End circulation
+    WITHDRAWN --> ARCHIVED: Retain in archive
     ARCHIVED --> [*]
 ```
 
-Không cho phép mọi người dùng tự đặt `status` thành `PUBLISHED`. Chỉ quy trình phê duyệt phía máy chủ hoặc người có quyền mới được phát hành. Nếu nội dung bị rút lại khẩn cấp, phải có cơ chế chặn truy xuất ngay và đồng bộ việc xóa/đánh dấu với vector store.
+Never allow arbitrary users to set `status` to `PUBLISHED`. Only server-side approval workflows or authorized roles may publish. If content is withdrawn urgently, there must be a mechanism to block retrieval immediately and synchronize deletion/marking with the vector store.
 
-## 7. Tạo Document với metadata đầy đủ trong Spring AI
+## 7. Creating Documents with Full Metadata in Spring AI
 
-Ví dụ sau tạo chunk đã được phê duyệt để ghi vào vector store. Giả định `revision` là đối tượng miền nghiệp vụ đã được kiểm tra, `tenantId` được lấy từ máy chủ, và `chunkText` là nội dung đã được chia nhỏ. Mốc kết thúc quy ước được dùng khi phiên bản không có thời hạn kết thúc.
+The example below builds an approved chunk for writing to the vector store. Assume `revision` is a validated domain object, `tenantId` comes from the server, and `chunkText` is the segmented content. A sentinel end timestamp is used when the version is open-ended.
 
 ```java
 import java.time.Clock;
@@ -280,7 +280,7 @@ public class DocumentIndexer {
 }
 ```
 
-`DocumentRevision` ở đây là kiểu dữ liệu nghiệp vụ của ứng dụng, không phải lớp có sẵn của Spring AI. Có thể biểu diễn nó bằng Java record:
+`DocumentRevision` here is an application domain type, not a built-in Spring AI class. It can be represented as a Java record:
 
 ```java
 import java.time.Instant;
@@ -298,21 +298,21 @@ public record DocumentRevision(
 }
 ```
 
-Trong code production, hãy kiểm tra thêm `tenantId`, `documentId`, `versionSeq`, `chunkIndex`, `chunkCount` và `sourceRef`; kiểm tra `chunkIndex` nằm trong khoảng hợp lệ; và xác nhận `validUntil` lớn hơn `validFrom`. Ví dụ inject `Clock` để thời điểm nạp có thể được cố định trong test. Nếu metadata cần thay đổi sau khi ghi, hãy thực hiện qua quy trình cập nhật/reindex có kiểm soát.
+In production code, additionally validate `tenantId`, `documentId`, `versionSeq`, `chunkIndex`, `chunkCount`, and `sourceRef`; verify `chunkIndex` is in range; and confirm `validUntil` is strictly after `validFrom`. The example injects a `Clock` so ingestion timestamps can be deterministic in tests. If metadata needs to change after writing, perform it through a controlled update/reindex workflow.
 
-Ví dụ dùng `HashMap` để thêm field tùy chọn theo điều kiện, sau đó gọi `Map.copyOf` để tạo map metadata không thể sửa và không chứa `null`. Nếu một thuộc tính là tùy chọn, hãy bỏ field đó khi không có giá trị thay vì truyền `null`.
+The example uses a `HashMap` to add optional fields conditionally, then calls `Map.copyOf` to produce an unmodifiable metadata map containing no `null` values. When an optional attribute has no value, omit the field rather than passing `null`.
 
-## 8. Lọc truy xuất theo tenant, ngôn ngữ, trạng thái và hiệu lực
+## 8. Filtering Retrieval by Tenant, Language, Status, and Validity
 
-Metadata chỉ có giá trị khi được dùng nhất quán trong truy xuất. Với câu hỏi hiện tại, điều kiện thường gồm:
+Metadata is only valuable when applied consistently during retrieval. For a current-state query, conditions typically include:
 
-1. `tenant_id` bằng tenant được xác định từ security context.
-2. `status` bằng `PUBLISHED`.
-3. `language` khớp locale được chọn theo chính sách ngôn ngữ.
-4. `valid_from_epoch_ms` nhỏ hơn hoặc bằng thời điểm truy vấn.
-5. `valid_until_epoch_ms` lớn hơn thời điểm truy vấn.
+1. `tenant_id` equals the tenant determined from the security context.
+2. `status` equals `PUBLISHED`.
+3. `language` matches the locale selected by the language policy.
+4. `valid_from_epoch_ms` is less than or equal to the query timestamp.
+5. `valid_until_epoch_ms` is greater than the query timestamp.
 
-Spring AI cung cấp `SearchRequest` và `FilterExpressionBuilder` để tạo metadata filter. Ví dụ:
+Spring AI provides `SearchRequest` and `FilterExpressionBuilder` to construct metadata filters. For example:
 
 ```java
 import java.time.Instant;
@@ -365,17 +365,17 @@ public class KnowledgeRetriever {
 }
 ```
 
-`authenticatedTenantId` phải đến từ danh tính đã xác thực ở phía máy chủ. Không nhận `tenant_id`, `status`, ngày hiệu lực hoặc nhóm quyền từ câu hỏi của người dùng rồi dùng trực tiếp làm điều kiện lọc. `FilterExpressionBuilder` giúp biểu diễn điều kiện có kiểu dữ liệu; các phép toán và khả năng filter thực tế vẫn phụ thuộc vector store adapter. Hãy kiểm tra tài liệu adapter và chạy integration test với đúng vector database đang dùng. Xem [Spring AI Vector Store metadata filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html).
+`authenticatedTenantId` must originate from the server-side authenticated identity. Never extract `tenant_id`, `status`, effective date, or permission groups from the user's question and use them directly as filter criteria. `FilterExpressionBuilder` helps express typed conditions; actual supported operators and filtering capabilities still depend on the vector store adapter. Check your adapter's documentation and run integration tests against the exact vector database in use. See [Spring AI Vector Store metadata filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html).
 
-### Truy vấn theo thời điểm lịch sử
+### Point-in-Time Historical Queries
 
-Một số nghiệp vụ cần trả lời “Tại ngày 15/03/2025, quy định nào có hiệu lực?”. Khi đó, `asOf` là thời điểm được yêu cầu, không phải lúc hệ thống nhận câu hỏi. Vẫn phải giữ filter tenant và quyền truy cập, đồng thời lọc theo khoảng hiệu lực tại `asOf`.
+Some business workflows need to answer “On March 15, 2025, which rule was in effect?”. In that case, `asOf` is the requested point in time, not the time the system received the question. Tenant and access-control filters must still be enforced while filtering the effective interval at `asOf`.
 
-Truy vấn lịch sử có thể cần xem cả phiên bản `ARCHIVED`, nhưng chỉ qua một API hoặc policy riêng có kiểm soát quyền. Không bỏ filter `status` cho mọi request chỉ để hỗ trợ lịch sử. Có thể định nghĩa filter cho chế độ lịch sử cho phép `PUBLISHED` và `ARCHIVED`, rồi xác thực quyền audit trước khi gọi vector store.
+Historical queries may need to view `ARCHIVED` versions as well, but only through a dedicated, permission-checked API or policy. Never drop the `status` filter for all requests just to support history. You can define a historical-mode filter allowing `PUBLISHED` and `ARCHIVED`, then verify audit permissions before calling the vector store.
 
-## 9. Ngôn ngữ, metadata và dẫn nguồn
+## 9. Language, Metadata, and Source Citation
 
-Khi truy xuất trả về một `Document`, ứng dụng có thể đọc metadata để xác định tài liệu, phiên bản, ngôn ngữ và vị trí chunk. Ví dụ:
+When retrieval returns a `Document`, the application can read metadata to identify the document, version, language, and chunk position. For example:
 
 ```java
 for (Document result : results) {
@@ -388,93 +388,93 @@ for (Document result : results) {
     int chunkIndex = chunkIndexValue.intValue();
     String sourceRef = (String) metadata.get("source_ref");
 
-    // Dùng sourceRef và các trường đã kiểm tra để tra cứu nguồn hiển thị.
+    // Use sourceRef and validated fields to look up the display source.
 }
 ```
 
-Ứng dụng nên ánh xạ `source_ref` sang tiêu đề, mục, trang và URL mà người dùng được phép mở. Không nên gửi đường dẫn nội bộ hoặc metadata nhạy cảm cho mô hình chỉ để tạo citation. Mô hình có thể nhận một nhãn nguồn ngắn như `[S1]`; sau khi sinh câu trả lời, ứng dụng xác thực nhãn đó và ánh xạ sang nguồn thật. Cần kiểm tra citation trỏ đúng tài liệu và đúng phiên bản đã được truy xuất.
+The application should map `source_ref` to a title, section, page, and URL the user is allowed to open. Do not send internal paths or sensitive metadata to the model just to generate citations. The model can receive a short source tag such as `[S1]`; after generating the answer, the application validates that tag and maps it back to the real source. Verify that citations point to the exact document and version that were retrieved.
 
-Nếu câu trả lời kết hợp nhiều ngôn ngữ, nên ghi nhận ngôn ngữ từng chunk và ngôn ngữ đầu ra yêu cầu. Một chunk tiếng Anh được truy xuất cho câu hỏi tiếng Việt có thể vẫn hữu ích nếu embedding model đa ngôn ngữ tốt, nhưng giao diện cần hiển thị rõ ngôn ngữ nguồn và không tự gắn nhãn bản dịch là nội dung nguyên bản.
+If an answer combines multiple languages, record the language of each chunk and the requested output language. An English chunk retrieved for a Vietnamese question may still be helpful when using a strong multilingual embedding model, but the UI should clearly display the source language and never label a translation as original verbatim text.
 
-## 10. Bảo vệ dữ liệu và tính toàn vẹn metadata
+## 10. Data Protection and Metadata Integrity
 
-Metadata có thể chứa định danh tenant, đường dẫn nguồn, mã nhóm quyền hoặc thông tin nghiệp vụ. Những field này phải được bảo vệ như dữ liệu ứng dụng:
+Metadata can contain tenant identifiers, source paths, permission group codes, or business details. These fields must be protected like application data:
 
-- **Gán từ nguồn tin cậy**: `tenant_id`, `status`, `published_at` và nhóm quyền do backend hoặc quy trình phê duyệt tạo ra. Không cho phép file tải lên hoặc người dùng tự gán các field kiểm soát truy cập.
-- **Áp dụng filter trước khi mô hình thấy dữ liệu**: chỉ đưa các chunk đã qua kiểm tra tenant, quyền, trạng thái và thời gian vào prompt. Không dùng system prompt để yêu cầu mô hình tự loại dữ liệu sai tenant.
-- **Kiểm tra lại quyền khi mở nguồn**: có citation hợp lệ không có nghĩa người dùng được phép truy cập URL nguồn. Endpoint xem tài liệu phải kiểm tra quyền độc lập.
-- **Giới hạn metadata được log**: không ghi nội dung nhạy cảm, token, thông tin cá nhân hoặc URL chứa credential vào log. Dùng ID tham chiếu và request ID để điều tra.
-- **Bảo toàn lịch sử thay đổi**: lưu ai phê duyệt, thời điểm phát hành, checksum và sự kiện rút lại trong audit log hoặc catalog; vector metadata chỉ là bản chiếu phục vụ tìm kiếm.
+- **Assign from trusted sources**: `tenant_id`, `status`, `published_at`, and permission groups are produced by the backend or approval workflow. Never allow uploaded files or end users to set access-control fields themselves.
+- **Apply filters before the model sees data**: only pass chunks that have passed tenant, permission, status, and validity checks into the prompt. Never rely on system prompts to ask the model to exclude wrong-tenant data.
+- **Re-check permissions when opening sources**: holding a valid citation does not automatically mean the user can access the source URL. The document-viewing endpoint must verify permissions independently.
+- **Limit logged metadata**: never write sensitive content, tokens, personal data, or URLs containing credentials to logs. Use reference IDs and request IDs for investigation.
+- **Preserve change history**: record who approved, when it was published, checksums, and withdrawal events in an audit log or catalog; vector metadata is only a search projection.
 
-Đặc biệt, không lấy `status == 'PUBLISHED'` làm cơ chế phân quyền. Trạng thái phát hành chỉ nói tài liệu đã được duyệt sử dụng; `tenant_id` và ACL mới xác định ai được phép truy cập. Một tài liệu đã phát hành vẫn có thể chỉ dành cho một nhóm người dùng.
+In particular, never treat `status == 'PUBLISHED'` as an authorization mechanism. Publication status only states that the document is approved for use; `tenant_id` and ACLs determine who is allowed to access it. A published document may still be restricted to a specific group of users.
 
-## 11. Cập nhật, rút lại và đồng bộ index
+## 11. Updating, Withdrawing, and Synchronizing the Index
 
-Metadata thay đổi khi tài liệu được sửa, dịch, phát hành, hết hiệu lực hoặc rút lại. Hãy xác định rõ hệ thống nào là nguồn sự thật:
+Metadata changes when a document is edited, translated, published, expired, or withdrawn. Clearly define which system is the source of truth:
 
-1. Catalog nghiệp vụ giữ tài liệu logic, phiên bản, trạng thái, ngôn ngữ, khoảng hiệu lực, quyền và checksum.
-2. Pipeline tạo chunk và embedding từ một revision cụ thể.
-3. Vector store lưu nội dung chunk cùng metadata đã chuẩn hóa để tìm kiếm.
-4. Khi revision được phát hành, cập nhật catalog và index theo một quy trình có thể khôi phục nếu một bước thất bại.
-5. Khi rút lại hoặc xóa, chặn truy xuất ngay theo policy và xóa/đánh dấu các chunk tương ứng; xác minh bằng truy vấn sau thao tác.
+1. The business catalog stores the logical document, versions, statuses, languages, effective intervals, permissions, and checksums.
+2. The pipeline builds chunks and embeddings from a specific revision.
+3. The vector store holds chunk content along with normalized metadata for search.
+4. When a revision is published, update the catalog and index via a workflow that can recover if a step fails.
+5. When withdrawing or deleting, block retrieval immediately per policy and delete/mark corresponding chunks; verify with a post-operation query.
 
-Không chỉ cập nhật metadata trong catalog rồi giả định vector store đã nhận thay đổi. Nếu adapter không hỗ trợ cập nhật field metadata, cần reindex chunk. Cũng không chỉ xóa bản ghi catalog mà để embedding cũ tồn tại trong index; dữ liệu đó có thể tiếp tục xuất hiện trong kết quả truy xuất.
+Never update metadata only in the catalog and assume the vector store picked up the change. If the adapter does not support updating metadata fields, re-index the chunks. Nor should you delete a catalog record while leaving old embeddings in the index; that data can continue appearing in retrieval results.
 
-Với kho dữ liệu lớn, nên có job đối soát định kỳ: so sánh revision đang được phép truy xuất trong catalog với ID và checksum trong vector store; tìm chunk thiếu, chunk mồ côi, phiên bản hết hiệu lực chưa được xử lý và metadata không hợp lệ. Các thao tác xóa hàng loạt cần có filter giới hạn tenant và revision, log kết quả, cùng cơ chế xác minh sau xóa.
+For large repositories, run periodic reconciliation jobs: compare revisions allowed for retrieval in the catalog against IDs and checksums in the vector store; detect missing chunks, orphaned chunks, unprocessed expired versions, and invalid metadata. Bulk deletion operations should scope filters by tenant and revision, log outcomes, and run post-deletion verification.
 
-## 12. Kiểm thử schema metadata
+## 12. Testing the Metadata Schema
 
-Nên kiểm tra metadata ở hai lớp: unit test cho logic chuẩn hóa/validation và integration test cho hành vi filter thực tế của vector store.
+Test metadata at two layers: unit tests for normalization/validation logic and integration tests for real vector store filtering behavior.
 
-| Trường hợp | Dữ liệu kiểm thử | Kết quả mong đợi |
+| Scenario | Test data | Expected outcome |
 | --- | --- | --- |
-| Đúng phiên bản hiện hành | `PUBLISHED`, thời điểm nằm trong `[valid_from, valid_until)` | Được phép truy xuất |
-| Chưa đến ngày hiệu lực | `valid_from` lớn hơn thời điểm truy vấn | Không được truy xuất |
-| Đã hết hiệu lực | `valid_until` nhỏ hơn hoặc bằng thời điểm truy vấn | Không được truy xuất |
-| Bản nháp | `status = DRAFT` | Không xuất hiện trong truy vấn thông thường |
-| Đã rút lại | `status = WITHDRAWN` | Không xuất hiện trong truy vấn thông thường |
-| Sai tenant | `tenant_id` khác security context | Không được trả về |
-| Sai ngôn ngữ | `language` không thuộc locale/fallback được phép | Bị loại hoặc chỉ xuất hiện theo chiến lược đa ngôn ngữ đã định nghĩa |
-| Hai phiên bản liền kề | `valid_until` bản cũ bằng `valid_from` bản mới | Chỉ một bản phù hợp ở đúng thời điểm biên |
-| Phiên bản chồng lấn | Hai bản cùng hiệu lực cho một tài liệu và locale | Validation phát hiện xung đột trước publish |
-| Metadata thiếu hoặc sai kiểu | Thiếu `document_id`, `status`, hoặc thời gian là chuỗi không chuẩn | Ingestion bị từ chối hoặc đưa vào vùng cách ly |
-| Chunk trùng ID | Cùng tenant, tài liệu, version và chunk index | Phát hiện xung đột hoặc xử lý idempotent theo chính sách |
+| Active current version | `PUBLISHED`, timestamp within `[valid_from, valid_until)` | Allowed in retrieval |
+| Not yet effective | `valid_from` greater than query timestamp | Excluded from retrieval |
+| Expired | `valid_until` less than or equal to query timestamp | Excluded from retrieval |
+| Draft | `status = DRAFT` | Absent from standard queries |
+| Withdrawn | `status = WITHDRAWN` | Absent from standard queries |
+| Wrong tenant | `tenant_id` differs from security context | Never returned |
+| Wrong language | `language` outside allowed locale/fallback | Excluded or surfaced only per defined multilingual strategy |
+| Adjacent versions | Old `valid_until` equals new `valid_from` | Only one version matches right at the boundary timestamp |
+| Overlapping versions | Two versions active concurrently for one document and locale | Validation detects conflict prior to publish |
+| Missing or wrong-typed metadata | Missing `document_id`, `status`, or non-standard date string | Ingestion rejected or quarantined |
+| Duplicate chunk ID | Same tenant, document, version, and chunk index | Conflict detected or handled idempotently per policy |
 
-Một test biên thời gian quan trọng là kiểm tra đúng tại `valid_from` và `valid_until`: tại `valid_from`, phiên bản được xem là có hiệu lực; tại `valid_until`, phiên bản đã hết hiệu lực. Hãy cố định `Clock` trong unit test thay vì phụ thuộc `Instant.now()`.
+An essential time-boundary test verifies exact values at `valid_from` and `valid_until`: at `valid_from`, the version is active; at `valid_until`, the version has expired. Fix a `Clock` in unit tests instead of relying on `Instant.now()`.
 
-## 13. Quan sát metadata trong pipeline RAG
+## 13. Observing Metadata in the RAG Pipeline
 
-Khi một câu trả lời sai, cần xác định chunk được chọn thuộc phiên bản, ngôn ngữ và trạng thái nào. Nên ghi log cấu trúc với request ID, số lượng kết quả, ID chunk, `document_id`, `document_version`, `language`, `status`, khoảng hiệu lực và lý do filter. Có thể ghi điểm retrieval để phân tích thứ hạng nhưng không xem điểm đó là độ tin cậy của nội dung.
+When an answer is wrong, you need to determine which version, language, and status the selected chunks belonged to. Emit structured logs with request ID, result count, chunk ID, `document_id`, `document_version`, `language`, `status`, effective interval, and filter reason. You can log retrieval scores for ranking analysis, without treating those scores as content reliability.
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ chunk bị loại vì trạng thái hoặc thời gian hiệu lực.
-- Tỷ lệ truy vấn không tìm thấy tài liệu ở locale chính và tỷ lệ phải dùng fallback.
-- Số lần phát hiện phiên bản chồng lấn, metadata thiếu hoặc chunk mồ côi.
-- Độ trễ filter/retrieval, số chunk được chọn và số token ngữ cảnh.
-- Tỷ lệ citation ánh xạ được về nguồn và phiên bản đúng.
+- Rate of chunks filtered out due to status or effective time.
+- Rate of queries finding no documents in the primary locale and falling back.
+- Count of detected version overlaps, missing metadata, or orphaned chunks.
+- Filter/retrieval latency, selected chunk count, and context token count.
+- Rate of citations mapping cleanly back to the right source and version.
 
-Tránh ghi toàn bộ metadata vào log nếu chứa đường dẫn nội bộ, tên người dùng hoặc thông tin nhạy cảm. Chỉ log các trường cần cho vận hành, áp dụng quyền truy cập log và thời hạn lưu phù hợp.
+Avoid logging full metadata maps if they contain internal paths, usernames, or sensitive attributes. Log only operationally required fields, and apply appropriate log access controls and retention limits.
 
-## 14. Quy trình triển khai đề xuất
+## 14. Recommended Implementation Workflow
 
-Khi xây dựng metadata cho kho tri thức Spring AI, có thể đi theo trình tự sau:
+When designing metadata for a Spring AI knowledge base, follow this sequence:
 
-1. Xác định định danh tài liệu logic, quy tắc version và ID chunk ổn định.
-2. Thống nhất schema metadata, kiểu dữ liệu, language tag và từ điển status.
-3. Định nghĩa rõ valid time, transaction time, timezone và quy ước khoảng `[from, until)`.
-4. Xác định nguồn tin cậy cho tenant, quyền truy cập và trạng thái phát hành.
-5. Xây dựng validator để từ chối metadata thiếu, sai kiểu, khoảng thời gian không hợp lệ hoặc revision chồng lấn.
-6. Gắn metadata vào từng chunk trước khi ghi vào vector store.
-7. Tạo filter theo tenant, status, language và thời điểm hiệu lực trong mọi truy vấn RAG.
-8. Kiểm thử các trường hợp ranh giới thời gian, version, ngôn ngữ, tenant và vòng đời bằng vector store thực tế.
-9. Xây dựng quy trình publish, withdraw, archive, delete và đối soát index có audit.
-10. Theo dõi metadata của các chunk được truy xuất để giải thích và cải thiện câu trả lời.
+1. Define logical document identifiers, versioning rules, and deterministic chunk IDs.
+2. Standardize metadata schema, data types, language tags, and status dictionary.
+3. Explicitly define valid time, transaction time, timezone handling, and the `[from, until)` interval convention.
+4. Establish trusted sources for tenant, access permissions, and publication status.
+5. Build validators to reject missing metadata, wrong types, invalid time ranges, or overlapping revisions.
+6. Attach metadata to every chunk before writing to the vector store.
+7. Construct filters for tenant, status, language, and effective time in every RAG query.
+8. Test boundary timestamps, versions, languages, tenants, and lifecycle transitions against the real vector store.
+9. Implement audited workflows for publishing, withdrawing, archiving, deleting, and reconciling the index.
+10. Monitor metadata of retrieved chunks to explain and improve answers.
 
-Metadata tốt giúp mỗi câu trả lời RAG có thể truy ngược đến đúng tài liệu, đúng phiên bản, đúng ngôn ngữ và đúng thời điểm áp dụng. Khi schema được chuẩn hóa và filter được thực thi ở tầng truy xuất, ứng dụng Spring AI có cơ sở để tạo câu trả lời phù hợp với ngữ cảnh nghiệp vụ và bảo vệ ranh giới dữ liệu.
+Well-designed metadata enables every RAG answer to trace back to the right document, version, language, and effective date. When schemas are standardized and filters are enforced at the retrieval layer, a Spring AI application has a solid foundation for generating domain-accurate answers while protecting data boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Document API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): định danh, nội dung và metadata của `Document`.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, metadata filter và các phép toán lọc.
-- [Spring AI — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL tạo biểu thức metadata filter có kiểu dữ liệu.
+- [Spring AI — Document API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): `Document` identity, content, and metadata.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, metadata filters, and filter operations.
+- [Spring AI — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): typed DSL for building metadata filter expressions.

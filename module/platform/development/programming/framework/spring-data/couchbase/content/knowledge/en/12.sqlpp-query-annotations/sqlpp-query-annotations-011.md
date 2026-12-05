@@ -1,26 +1,26 @@
-# #n1ql.bucket, #n1ql.scope và #n1ql.collection trong Spring Data Couchbase
+# #n1ql.bucket, #n1ql.scope, and #n1ql.collection in Spring Data Couchbase
 
-> **Mục tiêu bài học:** Hiểu cách Spring Data Couchbase xác định **bucket, scope, collection** khi tạo truy vấn SQL++; phân biệt các biến SpEL `#{#n1ql.bucket}`, `#{#n1ql.scope}` và `#{#n1ql.collection}` với `#{#n1ql.selectEntity}`, `#{#n1ql.fields}` và tham số `$1/$name`; viết truy vấn `@Query` đúng keyspace và giải quyết tình huống dùng nhầm collection, query context hoặc tên định danh động.
+> **Lesson Goal:** Understand how Spring Data Couchbase resolves **bucket, scope, and collection** when generating SQL++ queries; distinguish SpEL variables `#{#n1ql.bucket}`, `#{#n1ql.scope}`, and `#{#n1ql.collection}` from `#{#n1ql.selectEntity}`, `#{#n1ql.fields}`, and `$1/$name` parameters; write `@Query` statements targeting the right keyspace; and resolve issues involving wrong collections, query contexts, or dynamic identifiers.
 
-Trong module **SPRING_DATA_COUCHBASE**, lập trình viên xây dựng tầng truy cập Couchbase bằng **document mapping**, Repository, `CouchbaseTemplate` và truy vấn **SQL++**. Cùng một hệ thống có thể chứa hàng triệu JSON document, được tổ chức theo **bucket → scope → collection**. Tổ chức dữ liệu đúng keyspace là bước đầu để các thao tác tìm kiếm, index, TTL, CAS, transaction và API reactive hoạt động trên đúng đối tượng.
+In the **SPRING_DATA_COUCHBASE** module, developers build the Couchbase data access layer using **document mapping**, Repositories, `CouchbaseTemplate`, and **SQL++** queries. A single system may hold millions of JSON documents organized by **bucket → scope → collection**. Placing data in the right keyspace is the foundation for search, indexing, TTL, CAS, transactions, and reactive APIs to operate on the intended targets.
 
-SQL++ là tên hiện dùng của ngôn ngữ trước đây gọi là **N1QL**. Spring Data vẫn giữ tên `#n1ql` trong một số biểu thức **Spring Expression Language (SpEL)** để tương thích API. Vì vậy, `#{#n1ql.collection}` là biến SpEL của **Spring Data**, không phải cú pháp SQL++ thuần có thể gửi trực tiếp đến Couchbase Query Service.
+SQL++ is the current name of the language formerly called **N1QL**. Spring Data still retains `#n1ql` in several **Spring Expression Language (SpEL)** expressions for API compatibility. Therefore, `#{#n1ql.collection}` is a **Spring Data** SpEL variable, not pure SQL++ syntax you can send directly to the Couchbase Query Service.
 
-Một câu SQL++ có thể **hợp lệ về cú pháp nhưng đọc nhầm collection**. Với ứng dụng đa scope, lỗi này nguy hiểm hơn chỉ trả danh sách rỗng: nó có thể đọc dữ liệu của domain khác hoặc, nếu sai cả điều kiện quyền truy cập, làm lộ dữ liệu không thuộc phạm vi được phép.
+A SQL++ statement can be **syntactically valid yet read from the wrong collection**. In multi-scope applications, this mistake is worse than just returning an empty list: it can read data from another domain or, if access predicates are also wrong, expose unauthorized data.
 
-| Thành phần | Vai trò | Ví dụ trong bài |
+| Component | Role | Example in This Lesson |
 | --- | --- | --- |
-| Bucket | Container lưu trữ cấp cao của Couchbase | `catalog` |
-| Scope | Nhóm logic các collection trong bucket | `commerce` |
-| Collection | Nơi chứa JSON document và là đơn vị đặt index | `products` |
-| Keyspace đầy đủ | Đường dẫn ba cấp trong SQL++ | `catalog.commerce.products` |
-| `#{#n1ql.bucket}` | Biểu thức SpEL cho tên bucket theo mapping | Không thay thế một giá trị tìm kiếm |
-| `#{#n1ql.scope}` | Biểu thức SpEL cho tên scope theo mapping | Không phải SQL++ `$scope` |
-| `#{#n1ql.collection}` | Biểu thức SpEL cho tên collection theo mapping | Không phải SQL++ `$collection` |
+| Bucket | Top-level Couchbase storage container | `catalog` |
+| Scope | Logical grouping of collections within a bucket | `commerce` |
+| Collection | Holds JSON documents and serves as the unit for indexes | `products` |
+| Full keyspace | Three-level path in SQL++ | `catalog.commerce.products` |
+| `#{#n1ql.bucket}` | SpEL expression for the mapped bucket name | Does not substitute a search value |
+| `#{#n1ql.scope}` | SpEL expression for the mapped scope name | Not SQL++ `$scope` |
+| `#{#n1ql.collection}` | SpEL expression for the mapped collection name | Not SQL++ `$collection` |
 
-## 1. Phân cấp bucket, scope, collection
+## 1. Bucket, Scope, and Collection Hierarchy
 
-Couchbase phân cấp dữ liệu theo mô hình:
+Couchbase organizes data hierarchically:
 
 ```text
 Cluster
@@ -33,11 +33,11 @@ Cluster
         └── collection: reservations
 ```
 
-Trong ví dụ này, `products` và `promotions` ở cùng scope `commerce` nhưng là **hai collection riêng**. Một câu truy vấn vào `catalog.commerce.products` không tự tìm document ở `catalog.commerce.promotions`.
+In this structure, `products` and `promotions` live in the same `commerce` scope yet are **two separate collections**. A query targeting `catalog.commerce.products` will not automatically search documents in `catalog.commerce.promotions`.
 
-### Đường dẫn keyspace trong SQL++
+### Keyspace Path in SQL++
 
-SQL++ thường biểu diễn keyspace đủ ba cấp bằng các định danh được quote bởi **backtick**:
+SQL++ typically represents a full three-level keyspace using identifiers quoted with **backticks**:
 
 ```sql
 SELECT p.sku, p.name
@@ -45,36 +45,36 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.active = true;
 ```
 
-Trong đó:
+Where:
 
-- `catalog` là bucket;
-- `commerce` là scope;
-- `products` là collection;
-- `p` là **alias của nguồn dữ liệu** ở trong câu SQL++, không phải tên collection hay tên biến Java.
+- `catalog` is the bucket;
+- `commerce` is the scope;
+- `products` is the collection;
+- `p` is the **data source alias** inside the SQL++ statement, not a collection name or Java variable.
 
-Các dấu backtick bao quanh **định danh**. Chúng khác dấu nháy của **giá trị chuỗi**, ví dụ `"keyboard"` hoặc `'keyboard'`. Tên bucket, scope và collection là một phần của cấu trúc câu truy vấn; không được coi chúng như tham số giá trị.
+Backticks enclose **identifiers**. They differ from quotes used for **string literals**, such as `"keyboard"` or `'keyboard'`. Bucket, scope, and collection names are part of the query structure; never treat them as value parameters.
 
-### Vì sao cần phân biệt cả ba cấp?
+### Why Distinguish All Three Levels?
 
-Hai scope có thể chứa collection cùng tên:
+Two scopes can hold collections with identical names:
 
 ```text
 catalog.commerce.products
 catalog.archive.products
 ```
 
-Chỉ biết “collection là `products`” chưa đủ để xác định nguồn chính xác nếu query context không được khai báo hoặc không đúng. Đồng thời, index trên `catalog.commerce.products` không phải index của `catalog.archive.products`.
+Knowing only "the collection is `products`" is not enough to identify the exact source if the query context is unset or wrong. Likewise, an index on `catalog.commerce.products` is not an index on `catalog.archive.products`.
 
-## 2. Dữ liệu mẫu và entity ánh xạ đến collection
+## 2. Sample Data and Entities Mapped to Collections
 
-Giả sử ứng dụng bán hàng có ba product document trong `catalog.commerce.products`.
+Suppose an e-commerce app stores three product documents in `catalog.commerce.products`.
 
 **Document ID `product::KB-101`**
 
 ```json
 {
   "sku": "KB-101",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "category": "keyboard",
   "price": 1450000,
   "active": true,
@@ -87,7 +87,7 @@ Giả sử ứng dụng bán hàng có ba product document trong `catalog.commer
 ```json
 {
   "sku": "KB-202",
-  "name": "Bàn phím không dây",
+  "name": "Wireless Keyboard",
   "category": "keyboard",
   "price": 1950000,
   "active": true,
@@ -100,7 +100,7 @@ Giả sử ứng dụng bán hàng có ba product document trong `catalog.commer
 ```json
 {
   "sku": "MS-301",
-  "name": "Chuột văn phòng",
+  "name": "Office Mouse",
   "category": "mouse",
   "price": 420000,
   "active": false,
@@ -108,23 +108,23 @@ Giả sử ứng dụng bán hàng có ba product document trong `catalog.commer
 }
 ```
 
-Collection `catalog.commerce.promotions` chứa một document **khác loại**:
+Collection `catalog.commerce.promotions` holds a **different kind of document**:
 
 **Document ID `promotion::KBDISCOUNT`**
 
 ```json
 {
   "code": "KBDISCOUNT",
-  "name": "Giảm giá bàn phím",
+  "name": "Keyboard Discount",
   "category": "keyboard",
   "active": true,
   "discountPercent": 10
 }
 ```
 
-Trong `catalog.inventory.stock_events` có thể có một sự kiện tồn kho `sku = "KB-101"`, nhưng nó **không phải Product** và không thuộc collection `products`. Các JSON trên chỉ mô tả trường nghiệp vụ; khi được lưu qua Spring Data Couchbase, converter có thể ghi thêm trường type discriminator, ví dụ `_class`.
+In `catalog.inventory.stock_events` there may be an inventory event with `sku = "KB-101"`, yet it is **not a Product** and does not belong to the `products` collection. The JSON snippets above only show business fields; when saved via Spring Data Couchbase, converters may add a type discriminator field such as `_class`.
 
-### Entity Product
+### Product Entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -152,15 +152,15 @@ public class Product {
 
     public Product() {}
 
-    // Getter/setter hoặc constructor tùy convention dự án.
+    // Getters/setters or constructors per project convention.
 }
 ```
 
-`@Document` đánh dấu entity Spring Data Couchbase. `@Scope("commerce")` và `@Collection("products")` xác định scope/collection của entity. Bucket `catalog` được chọn qua cấu hình Spring Data/SDK của ứng dụng, không phải được lấy từ tên class `Product`.
+`@Document` marks a Spring Data Couchbase entity. `@Scope("commerce")` and `@Collection("products")` specify the entity's scope/collection. Bucket `catalog` is chosen via the application's Spring Data/SDK configuration, not derived from the `Product` class name.
 
-`@Id` ánh xạ document key như `product::KB-101`; key này không cần xuất hiện dưới field JSON `id`. `@Version` có thể ánh xạ CAS để hỗ trợ optimistic locking. Vì vậy, khi trả về full entity bằng SQL++, Spring Data cần phép chiếu có metadata phù hợp, không chỉ `sku` và `price`.
+`@Id` maps the document key such as `product::KB-101`; this key does not have to appear as an `id` JSON field. `@Version` can map CAS to support optimistic locking. Consequently, when returning full entities via SQL++, Spring Data needs a projection carrying the right metadata, not just `sku` and `price`.
 
-### Repository tương ứng
+### Corresponding Repository
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -170,21 +170,21 @@ public interface ProductRepository
 }
 ```
 
-Khi dùng `repository.findById("product::KB-101")`, Spring Data có thể đọc bằng đường **Key/Value** trực tiếp theo ID và mapping. Khi tìm bằng category hoặc price, một `@Query` dùng SQL++ sẽ phụ thuộc keyspace và chỉ mục của Query Service.
+When calling `repository.findById("product::KB-101")`, Spring Data can read directly via the **Key/Value** path by ID and mapping. When searching by category or price, a `@Query` using SQL++ depends on the Query Service's keyspace and indexes.
 
-## 3. Ba biến SpEL `#n1ql.bucket`, `#n1ql.scope`, `#n1ql.collection`
+## 3. The Three SpEL Variables `#n1ql.bucket`, `#n1ql.scope`, `#n1ql.collection`
 
-Spring Data Couchbase cung cấp các biểu thức SpEL dựa trên metadata entity:
+Spring Data Couchbase exposes SpEL expressions derived from entity metadata:
 
-| Biểu thức | Đại diện | Điều không nên giả định |
+| Expression | Represents | What Not to Assume |
 | --- | --- | --- |
-| `#{#n1ql.bucket}` | Tên bucket đã được Spring Data xác định | Không tự mang nghĩa “toàn bộ đường dẫn ba cấp” |
-| `#{#n1ql.scope}` | Tên scope tương ứng entity | Không chỉ ra collection nếu dùng riêng |
-| `#{#n1ql.collection}` | Tên collection tương ứng entity | Không thay thế được bucket/scope ngoài query context |
+| `#{#n1ql.bucket}` | Bucket name resolved by Spring Data | Does not automatically mean "full three-level path" |
+| `#{#n1ql.scope}` | Scope name matching the entity | Does not identify a collection on its own |
+| `#{#n1ql.collection}` | Collection name matching the entity | Cannot substitute bucket/scope outside query context |
 
-Các biểu thức được Spring Data xử lý **trước khi SQL++ chạy**. Trong các phiên bản hỗ trợ chúng, giá trị được dùng làm **định danh query** đã được Spring Data chuẩn bị theo metadata; chúng không giống các chuỗi Java tùy ý được nối vào câu lệnh.
+These expressions are evaluated by Spring Data **before SQL++ runs**. In versions supporting them, their values serve as **query identifiers** prepared by Spring Data from metadata; they are not arbitrary Java strings concatenated into the statement.
 
-Ví dụ, đối với `Product` ở trên, ý nghĩa của ba biến tương ứng:
+For example, for `Product` above, the corresponding logical values are:
 
 ```text
 #n1ql.bucket      -> catalog
@@ -192,23 +192,23 @@ Ví dụ, đối với `Product` ở trên, ý nghĩa của ba biến tương �
 #n1ql.collection  -> products
 ```
 
-Đây là sơ đồ **giá trị tên logic**, không phải lời cam kết về văn bản SQL++ cuối cùng. Thư viện có thể quote định danh và áp dụng **query context** phù hợp với phiên bản/cấu hình. Trước khi tự lắp đường dẫn từ các biến, hãy xác minh cú pháp trong phiên bản Spring Data Couchbase thực tế.
+This is a diagram of **logical name values**, not a promise of exact emitted SQL++ text. The library may quote identifiers and apply **query context** according to version and configuration. Before assembling paths from variables yourself, verify the syntax in your actual Spring Data Couchbase version.
 
-### Điểm dễ nhầm: `#n1ql.collection` không tự là một URI đầy đủ
+### Common Pitfall: `#n1ql.collection` Is Not a Full URI by Itself
 
-Không có quy tắc chung rằng chỉ cần thay:
+There is no universal rule that writing:
 
 ```sql
 FROM products
 ```
 
-vào mọi môi trường sẽ luôn tìm đúng `catalog.commerce.products`. Tên collection không chứa bucket/scope và có thể được hiểu theo **query context** hiện tại. Nếu query context chưa được đặt, đặt sai scope, hoặc trong cùng bucket có nhiều scope với collection `products`, kết quả có thể khác kỳ vọng hoặc câu query không chạy.
+in every environment will always target `catalog.commerce.products`. A bare collection name omits bucket/scope and can be interpreted relative to the current **query context**. If query context is unset, points to the wrong scope, or multiple scopes in the same bucket contain a `products` collection, results can diverge from expectations or the query can fail.
 
-Trong một `@Query` trả full entity, cách ít rủi ro nhất thường là dùng `#{#n1ql.selectEntity}` để Spring Data tự tạo phần `SELECT/FROM` theo metadata thực tế.
+In a `@Query` returning full entities, the lowest-risk approach is usually `#{#n1ql.selectEntity}` so Spring Data generates `SELECT/FROM` from actual metadata.
 
-## 4. Dùng `#{#n1ql.selectEntity}` khi truy vấn trả full entity
+## 4. Using `#{#n1ql.selectEntity}` When Queries Return Full Entities
 
-Trong `ProductRepository`, phương thức sau tìm các sản phẩm đang hoạt động của một danh mục:
+In `ProductRepository`, the following method finds active products in a category:
 
 ```java
 import java.util.List;
@@ -222,31 +222,31 @@ List<Product> findActiveInCategory(
 );
 ```
 
-Đây là **khai báo phương thức bên trong interface `ProductRepository`**. Cú pháp `#{#n1ql.selectEntity}` được Spring Data xử lý thành phần `SELECT/FROM` tương thích với entity và collection của Repository.
+This is a **method declaration inside the `ProductRepository` interface**. `#{#n1ql.selectEntity}` is resolved by Spring Data into a `SELECT/FROM` clause matching the Repository's entity and collection.
 
-Gọi:
+Call:
 
 ```java
 List<Product> keyboards =
     productRepository.findActiveInCategory("keyboard");
 ```
 
-Với ba document mẫu và mapping Spring Data phù hợp, kết quả gồm KB-101 và KB-202. MS-301 có `active = false` và `category = "mouse"` nên bị loại. Document khuyến mại `KBDISCOUNT` nằm ở **collection khác**, không phải nguồn của câu truy vấn này.
+With the three sample documents and matching Spring Data mapping, results include KB-101 and KB-202. MS-301 has `active = false` and `category = "mouse"`, so it is excluded. The promotion document `KBDISCOUNT` resides in **a different collection**, not the source of this query.
 
-### Vì sao không cần tự ghép ba biến?
+### Why Don't You Need to Assemble the Three Variables Manually?
 
-`#n1ql.selectEntity` không chỉ biết tên keyspace; nó còn tạo phép chiếu phù hợp với ánh xạ document:
+`#n1ql.selectEntity` not only knows the keyspace; it also builds the projection matching document mapping:
 
-- JSON body của entity;
-- document ID cần cho `@Id`;
-- CAS nếu mapper sử dụng `@Version`;
-- tên/alias phép chiếu mà Spring Data kỳ vọng.
+- The entity's JSON body;
+- Document ID needed for `@Id`;
+- CAS if the mapper uses `@Version`;
+- Projection names/aliases expected by Spring Data.
 
-Để trả về full entity, việc tự chọn `SELECT p.sku, p.price` rồi cố ánh xạ thành `Product` là không đủ. `#n1ql.selectEntity` giảm nguy cơ sai cả **FROM** lẫn **metadata**.
+To return full entities, selecting `SELECT p.sku, p.price` and trying to map into `Product` is not enough. `#n1ql.selectEntity` lowers the risk of getting either **FROM** or **metadata** wrong.
 
-### `#{#n1ql.filter}` có vai trò gì?
+### What Is the Role of `#{#n1ql.filter}`?
 
-`#n1ql.filter` tạo điều kiện lọc kiểu entity/discriminator theo mapping của Spring Data. Nếu một collection chứa nhiều Java entity, filter này giúp tránh đọc nhầm document chỉ vì các field JSON trùng tên.
+`#n1ql.filter` generates the entity type/discriminator predicate according to Spring Data mapping. If a collection holds multiple Java entities, this filter prevents reading unrelated documents that happen to share field names.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -256,29 +256,29 @@ List<Product> findBelowPrice(
 );
 ```
 
-**Không nhầm `filter` với bucket/scope/collection**: keyspace chỉ ra **tập document nguồn**, còn discriminator xác định **kiểu entity trong nguồn ấy**. Filter cũng không thay điều kiện tenant hoặc kiểm tra phân quyền.
+**Do not confuse `filter` with bucket/scope/collection**: the keyspace identifies **the source document set**, while the discriminator identifies **the entity type within that source**. The filter also does not replace tenant predicates or authorization checks.
 
-### Chỉ viết một `WHERE`
+### Write Only One `WHERE`
 
 ```java
-// Đúng: FROM được tạo bởi selectEntity, một WHERE, nhiều điều kiện.
+// Right: FROM generated by selectEntity, one WHERE, multiple conditions.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $1")
 List<Product> good(String category);
 
-// Sai cấu trúc: selectEntity đã sinh SELECT/FROM.
+// Invalid structure: selectEntity already generates SELECT/FROM.
 @Query("SELECT #{#n1ql.selectEntity} "
      + "FROM #{#n1ql.collection} WHERE category = $1")
 List<Product> bad(String category);
 ```
 
-Không đặt `SELECT`/`FROM` thêm một lần nữa trước hoặc sau `selectEntity`. Lỗi khác là viết `WHERE #{#n1ql.filter} WHERE category ...`, khiến SQL++ có hai mệnh đề `WHERE`.
+Never add another `SELECT`/`FROM` before or after `selectEntity`. Another error is writing `WHERE #{#n1ql.filter} WHERE category ...`, giving SQL++ two `WHERE` clauses.
 
-## 5. Khi nào dùng `#{#n1ql.fields}` và `#{#n1ql.collection}`?
+## 5. When to Use `#{#n1ql.fields}` and `#{#n1ql.collection}`?
 
-Nếu cần tự viết phần `SELECT/FROM` của một truy vấn trả full entity, Spring Data có biến `#n1ql.fields` tạo **danh sách phép chiếu** phục vụ mapping. Khác với `selectEntity`, nó **không tạo từ khóa `SELECT` hoặc mệnh đề `FROM`**.
+When you need to write the `SELECT/FROM` portion of a full-entity query manually, Spring Data provides `#n1ql.fields` to generate the **projection list** for mapping. Unlike `selectEntity`, it **does not emit the `SELECT` keyword or `FROM` clause**.
 
-Ví dụ dạng query được tài liệu Spring Data Couchbase mô tả:
+Example form described in Spring Data Couchbase documentation:
 
 ```java
 @Query("SELECT #{#n1ql.fields} "
@@ -287,19 +287,19 @@ Ví dụ dạng query được tài liệu Spring Data Couchbase mô tả:
 List<Product> findByCategoryWithExplicitSelect(String category);
 ```
 
-Điều kiện quan trọng là tên collection rút gọn trong `FROM` được giải nghĩa đúng theo **query context** của ứng dụng. Khi cần truy vấn đủ ba cấp, phải xây đường dẫn hợp lệ với bucket/scope/collection của version đang chạy.
+A crucial condition is that the shortened collection name in `FROM` resolves properly under the application's **query context**. When a full three-level query is required, build a path valid for your active version's bucket/scope/collection.
 
-### So sánh các biểu thức theo phạm vi
+### Comparing Expressions by Scope
 
-| Biểu thức | Bao gồm | Người viết phải thêm |
+| Expression | Includes | Author Must Add |
 | --- | --- | --- |
-| `#{#n1ql.selectEntity}` | `SELECT/FROM` và phép chiếu cần thiết | `WHERE`, `ORDER BY`, điều kiện nghiệp vụ khi cần |
-| `#{#n1ql.fields}` | Các biểu thức trong danh sách `SELECT` | `SELECT`, `FROM`, `WHERE` khi cần |
-| `#{#n1ql.collection}` | Tên collection từ mapping | Các cấp keyspace ngoài phạm vi query context nếu cần |
-| `#{#n1ql.bucket}` | Tên bucket từ mapping | Scope/collection nếu cần đến collection con |
-| `#{#n1ql.scope}` | Tên scope từ mapping | Bucket/collection nếu cần keyspace đầy đủ |
+| `#{#n1ql.selectEntity}` | `SELECT/FROM` and required projections | `WHERE`, `ORDER BY`, business predicates as needed |
+| `#{#n1ql.fields}` | Expressions inside the `SELECT` list | `SELECT`, `FROM`, `WHERE` as needed |
+| `#{#n1ql.collection}` | Collection name from mapping | Keyspace levels outside query context if needed |
+| `#{#n1ql.bucket}` | Bucket name from mapping | Scope/collection if targeting a sub-collection |
+| `#{#n1ql.scope}` | Scope name from mapping | Bucket/collection if full keyspace is needed |
 
-Ví dụ khái niệm về đường dẫn đầy đủ:
+Conceptual example of a full path:
 
 ```text
 bucket        scope        collection
@@ -309,19 +309,19 @@ catalog  .  commerce  .       products
              keyspace
 ```
 
-Tùy cách Spring Data cung cấp các biến keyspace ở version cụ thể, một query có thể dùng các biểu thức SpEL để lắp đường dẫn:
+Depending on how a specific Spring Data version exposes keyspace variables, a query might assemble the path using SpEL expressions:
 
 ```java
-// Mẫu cần kiểm chứng trên phiên bản đang dùng và query context thực tế.
+// Pattern to verify against your active version and actual query context.
 @Query("SELECT #{#n1ql.fields} "
      + "FROM #{#n1ql.bucket}.#{#n1ql.scope}.#{#n1ql.collection} "
      + "WHERE #{#n1ql.filter} AND active = true")
 List<Product> findActiveWithExplicitKeyspace();
 ```
 
-**Chú ý:** đây là mẫu minh họa cách tham chiếu từng cấp keyspace. Hành vi escape tên, alias của `fields` và cách xử lý `FROM` có thể khác giữa version Spring Data/SDK. Không sao chép mẫu vào production mà chưa chạy test tích hợp đối chiếu câu SQL++ cuối cùng. Nếu không có lý do phải tự viết `FROM`, dùng `#{#n1ql.selectEntity}` là lựa chọn đáng ưu tiên.
+**Attention:** this illustrates referencing each keyspace level. Identifier escaping, `fields` aliases, and `FROM` resolution can differ across Spring Data/SDK versions. Never ship such a template to production without running integration tests comparing the final SQL++. Unless you have a specific reason to author `FROM` yourself, prefer `#{#n1ql.selectEntity}`.
 
-### Phân biệt tên keyspace và alias trong query
+### Distinguishing Keyspace Name From Query Alias
 
 ```sql
 SELECT p.sku
@@ -329,48 +329,48 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-`p` chỉ là alias cục bộ của SQL++. `#n1ql.collection` không phải tên alias `p`; nó đại diện cho tên collection của entity. Nếu phép chiếu Spring Data sinh ra tham chiếu một alias nhất định, không tùy ý thay alias ở `FROM` mà không xét tác động đến ánh xạ.
+`p` is only a local SQL++ alias. `#n1ql.collection` is not the alias `p`; it represents the entity's collection name. If Spring Data's generated projection references a specific alias, do not arbitrarily rename the alias in `FROM` without checking mapping effects.
 
-## 6. Query context và collection được viết không đủ cấp
+## 6. Query Context and Unqualified Collection Names
 
-Một SQL++ query có thể dùng keyspace đầy đủ hoặc được thực thi với **query context** xác định bucket/scope mặc định. Đây là hai cách diễn đạt nguồn dữ liệu khác nhau:
+A SQL++ query can use a full keyspace or run with a **query context** specifying default bucket/scope. These are two distinct ways of identifying a data source:
 
 ```sql
--- Không phụ thuộc vào query context cho việc xác định keyspace.
+-- Independent of query context for keyspace resolution.
 SELECT p.sku
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.active = true;
 ```
 
 ```sql
--- Chỉ đúng khi query context tương ứng đã được thiết lập.
+-- Valid only when the corresponding query context is set.
 SELECT p.sku
 FROM `products` AS p
 WHERE p.active = true;
 ```
 
-Ở câu thứ hai, `products` là tên collection rút gọn. Query Service phải biết **bucket/scope hiện tại** để xác định đó là `catalog.commerce.products`. Nếu query context là `catalog.archive`, cùng tên `products` sẽ chỉ tới nguồn khác hoặc có thể trả lỗi nếu collection không tồn tại.
+In the second query, `products` is a shortened collection name. The Query Service must know the **current bucket/scope** to resolve it as `catalog.commerce.products`. If the query context is `catalog.archive`, the same `products` name points elsewhere or fails if the collection does not exist.
 
-### Query context đến từ đâu?
+### Where Does Query Context Come From?
 
-Tùy môi trường, query context có thể được chỉ định trong Query Workbench, câu lệnh hoặc tùy chọn của Couchbase SDK, hoặc được Spring Data thiết lập theo cấu hình mapping. Không suy luận rằng “ứng dụng đã kết nối bucket `catalog`” cũng có nghĩa mọi query đang mặc định dùng scope `commerce`.
+Depending on the environment, query context may be configured in Query Workbench, Couchbase SDK query statements/options, or set by Spring Data from mapping configuration. Do not assume "the app connected to bucket `catalog`" automatically means every query defaults to scope `commerce`.
 
-Khi gỡ lỗi, cần xác minh cả bốn yếu tố:
+When troubleshooting, verify all four elements:
 
-1. Bucket mà ứng dụng kết nối/chọn để thao tác.
-2. Scope được map vào entity hoặc được đặt trong query context.
-3. Collection được map vào entity hoặc được viết sau `FROM`.
-4. Quyền và index của **đúng** collection mà Query Service truy vấn.
+1. Bucket the application connects to / targets.
+2. Scope mapped on the entity or set in query context.
+3. Collection mapped on the entity or written after `FROM`.
+4. Permissions and indexes on **that exact** collection queried by the Query Service.
 
-### Không dùng `#n1ql.collection` để đoán query context
+### Do Not Use `#n1ql.collection` to Guess Query Context
 
-Biết Spring Data trả tên collection `products` **không chứng minh** câu query rút gọn có thể chạy trong một SDK call tự viết mà không có query context. Một câu `Cluster.query(...)` trực tiếp qua SDK không tự xử lý SpEL `#{#n1ql.collection}` và có thể không dùng ngữ cảnh của Spring Data Repository.
+Knowing Spring Data yields the collection name `products` **does not prove** a shortened query will work in a raw SDK call lacking query context. Calling `Cluster.query(...)` directly through the SDK does not evaluate `#{#n1ql.collection}` SpEL and may not inherit the Spring Data Repository's context.
 
-Đối với công cụ ngoài Spring Data, dùng **đường dẫn keyspace đủ cấp** hoặc thiết lập query context tường minh theo API của công cụ ấy.
+For tools outside Spring Data, use **full three-level keyspace paths** or explicitly set query context via that tool's API.
 
-## 7. `@Scope`, `@Collection` và sự thay đổi keyspace
+## 7. `@Scope`, `@Collection`, and Keyspace Changes
 
-Spring Data Couchbase có thể đọc mapping keyspace từ entity. Để minh họa, một entity `Promotion` được lưu tại `catalog.commerce.promotions`:
+Spring Data Couchbase reads keyspace mapping from entities. To illustrate, a `Promotion` entity is stored at `catalog.commerce.promotions`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -390,11 +390,11 @@ public class Promotion {
 
     public Promotion() {}
 
-    // Getter/setter hoặc constructor theo convention dự án.
+    // Getters/setters or constructors per project convention.
 }
 ```
 
-Repository này có **metadata entity khác** với `ProductRepository`:
+This Repository carries **different entity metadata** from `ProductRepository`:
 
 ```java
 import java.util.List;
@@ -410,44 +410,44 @@ public interface PromotionRepository
 }
 ```
 
-Mặc dù chuỗi `@Query` có hình thức giống `ProductRepository`, `selectEntity` và các biến keyspace dùng metadata của **Promotion**, vì vậy Repository nhắm tới `promotions` thay vì `products`. Với dữ liệu mẫu, `promotionRepository.findByCategory("keyboard")` chọn `KBDISCOUNT`, không chọn KB-101 hay KB-202.
+Even though the `@Query` string looks identical to `ProductRepository`, `selectEntity` and the keyspace variables use **Promotion**'s metadata, so the Repository targets `promotions` instead of `products`. With the sample data, `promotionRepository.findByCategory("keyboard")` selects `KBDISCOUNT`, not KB-101 or KB-202.
 
-### Đổi annotation không di chuyển document
+### Changing Annotations Does Not Move Documents
 
-Giả sử thay:
+Suppose you change:
 
 ```java
 @Scope("commerce")
 @Collection("products")
 ```
 
-thành:
+to:
 
 ```java
 @Scope("archive")
 @Collection("products")
 ```
 
-Việc sửa source code **không tự chuyển các document đang lưu** từ `catalog.commerce.products` sang `catalog.archive.products`. Phương thức Repository mới có thể bắt đầu truy vấn collection khác, trả rỗng hoặc trả dữ liệu không giống trước. Để đổi keyspace production, cần quy trình migration dữ liệu, index, quyền, TTL và kiểm thử đọc/ghi theo kế hoạch riêng.
+Editing source code **does not automatically move stored documents** from `catalog.commerce.products` to `catalog.archive.products`. Repository methods may start querying a different collection, returning empty or unexpected data. Changing keyspaces in production requires a planned data migration, indexes, permissions, TTL, and read/write verification.
 
-### Về `_default` scope và collection
+### About the `_default` Scope and Collection
 
-Couchbase có scope/collection mặc định mang tên `_default`. Một số ứng dụng cũ dùng trực tiếp bucket như keyspace, trong khi ứng dụng mới dùng scope/collection tùy biến:
+Couchbase includes a default scope/collection named `_default`. Some legacy apps target the bucket directly as keyspace, whereas newer apps use custom scopes/collections:
 
 ```text
 catalog._default._default
 catalog.commerce.products
 ```
 
-Hai địa chỉ này **không cùng là collection products**. Nếu entity không khai báo `@Scope`/`@Collection`, hành vi mặc định phải được xác định theo cấu hình và phiên bản Spring Data đang dùng; không tự suy luận sẽ dùng `commerce.products` chỉ vì bucket được đặt là `catalog`.
+These two addresses **are not the same `products` collection**. If an entity omits `@Scope`/`@Collection`, default behavior must be verified against your configuration and Spring Data version; never assume it will use `commerce.products` just because the bucket is named `catalog`.
 
-Khi chuyển một ứng dụng từ truy vấn ở default collection sang `commerce.products`, cần cập nhật đồng bộ mapping, phương thức Repository, các câu SQL++ viết tay, index, quyền và bước migration. Biến SpEL giúp giảm hardcode, nhưng không thay thế công việc chuyển dữ liệu.
+When migrating an app from the default collection to `commerce.products`, update mapping, Repository methods, hand-written SQL++, indexes, permissions, and migration scripts in sync. SpEL variables reduce hardcoding, yet they do not replace data migration.
 
-## 8. Khác biệt giữa SpEL keyspace và tham số SQL++
+## 8. Differences Between Keyspace SpEL and SQL++ Parameters
 
-Ba biến `#n1ql.bucket`, `#n1ql.scope`, `#n1ql.collection` là **biểu thức Spring** phục vụ dựng truy vấn. Trái lại, `$1` hay `$category` là **placeholder giá trị SQL++**. Chúng không hoán đổi cho nhau.
+The three variables `#n1ql.bucket`, `#n1ql.scope`, and `#n1ql.collection` are **Spring expressions** for building queries. Conversely, `$1` or `$category` are **SQL++ value placeholders**. They are not interchangeable.
 
-### Đúng: ràng buộc một giá trị nghiệp vụ
+### Right: Binding a Business Value
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -458,32 +458,32 @@ List<Product> findInBudget(
 );
 ```
 
-Nếu caller gọi `findInBudget("keyboard", 1600000L)`, kết quả trên dữ liệu mẫu là KB-101. `$category` là giá trị `"keyboard"`; `$maxPrice` là số `1600000`. Câu query vẫn nhắm tới **collection của entity**, không phải một collection mang tên `keyboard`.
+If a caller invokes `findInBudget("keyboard", 1600000L)`, the result on sample data is KB-101. `$category` is the value `"keyboard"`; `$maxPrice` is the number `1600000`. The query still targets **the entity's collection**, not a collection named `keyboard`.
 
-### Sai: dùng tham số giá trị thay tên collection
+### Wrong: Using a Value Parameter Instead of a Collection Name
 
 ```sql
--- Không phải cách chọn collection động.
+-- Not a way to choose collections dynamically.
 SELECT p.sku
 FROM $collection AS p
 WHERE p.category = $category;
 ```
 
-`$collection` không phải macro biến thành định danh `catalog.commerce.products`. Nó là một placeholder giá trị và không thay cấu trúc `FROM` theo cách mong muốn.
+`$collection` is not a macro expanding into the identifier `catalog.commerce.products`. It is a value placeholder and will not modify `FROM` structure as intended.
 
-Đây cũng là lý do không nên tạo query bằng cách ghép trực tiếp tên collection do người dùng nhập:
+This is also why you must never build queries by concatenating user-supplied collection names:
 
 ```java
-// KHÔNG AN TOÀN: tên collection không được kiểm soát.
+// UNSAFE: collection name is unvalidated.
 String sql = "SELECT p.sku FROM " + requestCollection
            + " AS p WHERE p.category = $category";
 ```
 
-Điều kiện `p.category = $category` có được binding an toàn cũng không sửa được rủi ro từ phần `FROM` đã bị ghép bằng chuỗi không tin cậy.
+Safely binding `p.category = $category` does not fix the injection risk introduced by concatenating untrusted text into `FROM`.
 
-### Tên keyspace động cần một tập lựa chọn tin cậy
+### Dynamic Keyspaces Require a Trusted Choice Set
 
-Trong một số hệ thống, cùng một ứng dụng có nhiều collection cần đọc theo mục đích nghiệp vụ. Nếu buộc phải chọn collection động, hãy giới hạn lựa chọn bằng enum hoặc bảng ánh xạ do ứng dụng sở hữu:
+In some systems, a single application reads from multiple collections depending on business context. If you must select collections dynamically, restrict choices via an enum or application-owned mapping table:
 
 ```java
 public enum CatalogView {
@@ -503,19 +503,19 @@ public final class AllowedKeyspaces {
 }
 ```
 
-Đây là ví dụ Java 17+ dùng switch expression. Hai chuỗi keyspace được **hardcode như hằng đã kiểm soát bởi ứng dụng**, không phải tạo từ request tùy ý. Còn các giá trị nghiệp vụ, như `category` và `maxPrice`, vẫn phải truyền bằng parameter binding.
+This is a Java 17+ example using a switch expression. Both keyspace strings are **hardcoded as application-controlled constants**, never constructed from arbitrary requests. Business values such as `category` and `maxPrice` must still be passed via parameter binding.
 
-Khi ứng dụng có Repository dành riêng cho từng loại entity, thường **không cần** dựng keyspace động: `ProductRepository` và `PromotionRepository` với metadata mapping riêng đơn giản và dễ kiểm tra hơn.
+When an application has dedicated Repositories per entity type, dynamic keyspace construction is usually **unnecessary**: `ProductRepository` and `PromotionRepository` with separate mapping metadata are simpler and easier to test.
 
-### Tại sao không đưa tham số người dùng vào `#{...}`?
+### Why Not Put User Input Into `#{...}`?
 
-SpEL có thể chèn **nội dung vào chuỗi truy vấn** trước khi SQL++ thực thi. Nó không phải cơ chế binding giá trị an toàn nếu dùng để nội suy tên bucket/collection đến từ request. Các biến `#n1ql...` về keyspace có giá trị vì được lấy từ **metadata mapping mà ứng dụng kiểm soát**, không phải một chuỗi có thể đổi tùy ý bởi người dùng.
+SpEL can insert **text into the query string** before SQL++ executes. It is not a safe value-binding mechanism if used to interpolate bucket/collection names coming from requests. Keyspace `#n1ql...` variables are safe precisely because they come from **application-controlled mapping metadata**, not arbitrary user strings.
 
-**Ranh giới bảo mật:** whitelist cho định danh/cú pháp; binding `$name`/`$1` cho giá trị. Khi scope/collection gắn với tenant, cần kiểm tra cả authorization của tenant và quyền đọc keyspace tại Couchbase; whitelist đơn thuần không phải toàn bộ hệ thống phân quyền.
+**Security boundary:** allowlists for identifiers/syntax; `$name`/`$1` binding for values. When scopes/collections map to tenants, enforce both tenant authorization and Couchbase keyspace permissions; an allowlist alone is not a complete authorization system.
 
-## 9. Trường hợp truy vấn nhiều collection
+## 9. Multi-Collection Query Scenarios
 
-Một báo cáo có thể cần sản phẩm từ `commerce.products` và sự kiện tồn kho từ `inventory.stock_events`. Trong SQL++ thuần, hai keyspace được chỉ định riêng:
+A report might need products from `commerce.products` and stock events from `inventory.stock_events`. In pure SQL++, both keyspaces are specified explicitly:
 
 ```sql
 SELECT p.sku,
@@ -527,25 +527,25 @@ JOIN `catalog`.`inventory`.`stock_events` AS e
 WHERE p.active = true;
 ```
 
-Ví dụ này giả định collection `stock_events` có trường `sku` và `delta`. Nếu một SKU có nhiều sự kiện tồn kho, câu JOIN có thể trả **nhiều hàng cho cùng một sản phẩm**; không được giả định một hàng JOIN tương đương một entity `Product`.
+This example assumes `stock_events` contains `sku` and `delta` fields. If one SKU has multiple stock events, the JOIN can return **multiple rows for the same product**; never assume a JOIN row equals a single `Product` entity.
 
-### Giới hạn quan trọng của `#n1ql.collection`
+### Important Limitation of `#n1ql.collection`
 
-Biểu thức `#n1ql.collection` trong `ProductRepository` đại diện collection được mapping cho **Product**, không tự tạo tên collection thứ hai `stock_events`. Truy vấn đa collection phải định nghĩa nguồn dữ liệu bổ sung theo cách SQL++ hỗ trợ và bảo đảm quyền/index cho **cả hai collection**.
+`#n1ql.collection` inside `ProductRepository` represents the collection mapped for **Product**; it does not emit a second collection name like `stock_events`. Multi-collection queries must specify additional sources using supported SQL++ syntax and verify permissions/indexes on **both collections**.
 
-Nếu kết quả là một báo cáo `sku + stockChange`, nên ánh xạ vào **DTO/projection báo cáo** được hỗ trợ, hoặc thực thi query qua SDK và dựng DTO. Đừng cố gắn `#{#n1ql.selectEntity}` vào một phép JOIN nhiều hàng rồi mặc định mọi hàng trả về là một `Product` duy nhất với CAS/ID chính xác.
+If the output is a `sku + stockChange` report, map it into a supported **reporting DTO/projection**, or execute the query via the SDK and build DTOs manually. Never force `#{#n1ql.selectEntity}` onto a multi-row JOIN assuming every returned row is a unique `Product` with valid CAS/ID.
 
-### Index cho truy vấn nhiều collection
+### Indexes for Multi-Collection Queries
 
-Couchbase quản lý secondary index theo keyspace. Index trên `commerce.products` không hỗ trợ toàn bộ điều kiện JOIN ở `inventory.stock_events` nếu phía events cần quét theo `sku`. Cần xem `EXPLAIN` trên query thực tế và tối ưu theo điều kiện lọc/join, kích thước dữ liệu và số lượng hàng kết quả.
+Couchbase maintains secondary indexes per keyspace. An index on `commerce.products` does not cover JOIN lookups on `inventory.stock_events` when the events side needs to scan by `sku`. Inspect `EXPLAIN` on the actual query and tune for filter/join predicates, data sizes, and output cardinality.
 
-### Có nên dùng query chéo scope cho mọi nghiệp vụ?
+### Should You Use Cross-Scope Queries for Every Need?
 
-Không. Với yêu cầu đọc một product theo ID, đường KV là phù hợp hơn. Với dashboard tồn kho tổng hợp, SQL++ JOIN có thể đúng bài toán nhưng cần đánh giá số event, độ trễ index và độ mới dữ liệu. Với nhiều thao tác cập nhật cần tính nguyên tử, xem xét cơ chế transaction và mô hình dữ liệu trước khi quyết định cách đọc/ghi.
+No. For reading one product by ID, the KV path fits better. For an aggregate inventory dashboard, a SQL++ JOIN can fit the problem, provided you evaluate event volume, index latency, and freshness. For multi-document updates requiring atomicity, review transaction support and data modeling before choosing read/write strategies.
 
-## 10. Chỉ mục gắn với keyspace: cùng tên collection không dùng chung index
+## 10. Indexes Are Tied to Keyspaces: Identical Collection Names Do Not Share Indexes
 
-Một query SQL++ thường cần **secondary index** trên collection mà nó truy cập. Với truy vấn sản phẩm đang hoạt động theo category và mức giá:
+A SQL++ query typically requires a **secondary index** on the exact collection it accesses. For querying active products by category and price ceiling:
 
 ```sql
 SELECT p.sku, p.price
@@ -555,7 +555,7 @@ WHERE p.category = "keyboard"
   AND p.price <= 1600000;
 ```
 
-Có thể cân nhắc index:
+You can evaluate an index:
 
 ```sql
 CREATE INDEX idx_products_category_active_price
@@ -564,11 +564,11 @@ ON `catalog`.`commerce`.`products`(
 );
 ```
 
-Đây là **index ứng viên** để đánh giá trên dữ liệu thực, không phải cấu hình mặc định tối ưu cho mọi workload. Thứ tự trường và nhu cầu index phụ thuộc độ chọn lọc, range predicate, sắp xếp và phép chiếu thực tế.
+This is a **candidate index** to benchmark against real data, not an optimal default for every workload. Field order and index needs depend on selectivity, range predicates, sorting, and actual projections.
 
-Nếu cũng có `catalog.archive.products`, chỉ mục trên `catalog.commerce.products` **không tự là chỉ mục của `catalog.archive.products`**. Vì vậy, query nhắm sai scope có thể trả rỗng, lỗi “không có index phù hợp” hoặc số liệu khác dự kiến.
+If `catalog.archive.products` also exists, an index on `catalog.commerce.products` **does not serve `catalog.archive.products`**. Thus, querying the wrong scope can return empty, error out with "no index available", or yield unexpected numbers.
 
-### Kiểm tra bằng `EXPLAIN`
+### Inspecting With `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -579,77 +579,77 @@ WHERE p.category = "keyboard"
   AND p.price <= 1600000;
 ```
 
-Trong kế hoạch, hãy xem Query Service chọn index nào, số lượng bản ghi ước lượng, có cần Fetch body và có phải sắp xếp thêm không.
+In the plan, inspect which index the Query Service chooses, estimated row counts, whether a body `Fetch` is needed, and whether extra sorting occurs.
 
-Khi chạy `@Query` từ Repository, SQL++ cuối cùng có thể:
+When running `@Query` from a Repository, the final SQL++ may:
 
-- thêm điều kiện type discriminator nhờ `#{#n1ql.filter}`;
-- chiếu toàn entity cùng ID/CAS qua `#{#n1ql.selectEntity}`;
-- có mệnh đề `ORDER BY`/`LIMIT` và tham số do người gọi cung cấp;
-- resolve keyspace thông qua cấu hình scope/collection của Spring Data.
+- add a type discriminator predicate via `#{#n1ql.filter}`;
+- project full entities with ID/CAS via `#{#n1ql.selectEntity}`;
+- include `ORDER BY`/`LIMIT` clauses and caller-supplied parameters;
+- resolve keyspaces via Spring Data's scope/collection config.
 
-Vì vậy, một phép `EXPLAIN SELECT p.sku` thuần **không luôn đại diện chính xác** cho chi phí ánh xạ full entity của Repository. Cần đối chiếu query thực tế hoặc một câu SQL++ tương đương đầy đủ.
+Therefore, a plain `EXPLAIN SELECT p.sku` **does not always accurately represent** the cost of a Repository's full-entity mapping. Always compare against the actual query or a full equivalent SQL++ statement.
 
-### Đừng dùng primary index như giải pháp thay thế thiết kế
+### Do Not Use Primary Indexes as a Substitute for Design
 
-Primary index có thể giúp thử query đơn giản trong môi trường phát triển nhưng không phải câu trả lời mặc định cho mọi truy vấn production. Nếu chỉ dùng primary index để “chạy được”, ứng dụng có thể phải quét quá nhiều document. Thiết kế secondary index theo collection và workload rõ ràng thường giúp kiểm soát chi phí tốt hơn.
+A primary index helps test simple queries in development, yet it is not the default answer for production workloads. Relying on a primary index just to "make queries run" can scan far too many documents. Designing workload-specific secondary indexes per collection keeps resource costs under control.
 
-### Query context và lỗi index dễ bị đánh đồng
+### Confusing Query Context Issues With Index Errors
 
-Nếu log ghi “index not found” hoặc query rất chậm, đừng vội tạo thêm index trên bucket dự đoán. Trước tiên xác định:
+If logs report "index not found" or queries crawl, do not immediately create extra indexes on a guessed bucket. First verify:
 
-1. SQL++ thực sự truy vấn `catalog.commerce.products` hay keyspace khác?
-2. Query context trong Workbench/SDK có giống môi trường Spring Data không?
-3. Index đã được tạo **trên đúng collection** và ở trạng thái sẵn sàng?
-4. Điều kiện lọc có khớp key của index, kể cả type discriminator hoặc trường dùng trong `ANY`?
-5. User/service account có quyền Query và quyền truy cập index/keyspace thích hợp?
+1. Does SQL++ actually query `catalog.commerce.products` or another keyspace?
+2. Does query context in Workbench/SDK match the Spring Data environment?
+3. Was the index created **on the exact target collection** and is it online?
+4. Do filter predicates match index keys, including type discriminators or `ANY` expressions?
+5. Does the user/service account have Query permissions and access to the index/keyspace?
 
-## 11. Scan consistency, TTL, CAS và transaction khi thay đổi collection
+## 11. Scan Consistency, TTL, CAS, and Transactions When Changing Collections
 
-Việc truy vấn đúng collection là điều kiện cần nhưng **chưa bảo đảm kết quả chứa ghi mới nhất**. Couchbase cập nhật index của Query Service bất đồng bộ so với một số thao tác Key/Value.
+Querying the right collection is necessary, yet **does not guarantee results contain the latest writes**. Couchbase updates Query Service indexes asynchronously relative to Key/Value operations.
 
-Ví dụ sau khi lưu `Product`:
+Example after saving a `Product`:
 
 ```java
 Product saved = productRepository.save(product);
 
-// Đọc theo ID bằng API Repository thường đi qua Key/Value.
+// Reading by ID via Repository API typically goes through Key/Value.
 Product reread = productRepository.findById(saved.getId())
     .orElseThrow();
 
-// Tìm theo category qua SQL++ có thể phụ thuộc độ mới của index.
+// Searching by category via SQL++ can depend on index freshness.
 List<Product> matches =
     productRepository.findActiveInCategory("keyboard");
 ```
 
-Các đoạn mã giả định entity có getter `getId()` và service đã chuẩn bị `product` hợp lệ. Dưới scan consistency `NOT_BOUNDED`, truy vấn theo category có thể chưa thấy document vừa ghi. `REQUEST_PLUS` yêu cầu Query Service đợi index cập nhật các thay đổi trước thời điểm truy vấn, nhưng có thể tăng độ trễ.
+These snippets assume the entity has a `getId()` getter and the service prepared a valid `product`. Under `NOT_BOUNDED` scan consistency, the category query might miss the just-written document. `REQUEST_PLUS` instructs the Query Service to wait for indexes to process prior changes, though it may raise latency.
 
-| Mối quan tâm | Cơ chế | Có được giải quyết bởi `#n1ql.collection` không? |
+| Concern | Mechanism | Solved by `#n1ql.collection`? |
 | --- | --- | --- |
-| Chọn đúng nơi lưu | Mapping bucket/scope/collection | **Có liên quan trực tiếp** |
-| Thấy ghi mới trong tìm kiếm | Query scan consistency | **Không** |
-| Phát hiện ghi đè do concurrent update | CAS/`@Version` | **Không** |
-| Quy định thời điểm document hết hạn | TTL/expiry | **Không** |
-| Nhiều cập nhật cần nguyên tử | Couchbase transaction | **Không** |
-| Giảm chi phí tìm theo thuộc tính | Secondary index | **Không tự tạo index** |
+| Choosing the right storage target | Bucket/scope/collection mapping | **Directly related** |
+| Seeing new writes in searches | Query scan consistency | **No** |
+| Detecting concurrent-update overwrites | CAS/`@Version` | **No** |
+| Controlling when documents expire | TTL/expiry | **No** |
+| Atomic multi-document updates | Couchbase transactions | **No** |
+| Reducing attribute search cost | Secondary indexes | **Does not auto-create indexes** |
 
-### TTL theo vòng đời document
+### TTL by Document Lifecycle
 
-Một document hết hạn TTL sẽ không tồn tại vĩnh viễn chỉ vì entity vẫn được map đến collection ấy. Nếu các sản phẩm tồn tại dài hạn còn sự kiện tồn kho chỉ giữ 30 ngày, việc tổ chức chúng ở collection khác nhau có thể hỗ trợ chính sách vận hành riêng. Tuy nhiên, cần thiết lập expiry và chính sách lưu thực tế; việc tách collection **không tự động cấu hình TTL**.
+A document whose TTL expires will not live forever just because an entity remains mapped to that collection. If products live long-term while inventory events expire after 30 days, separating them into distinct collections supports independent operational policies. Still, you must explicitly configure expiry and retention; splitting collections **does not configure TTL automatically**.
 
-### CAS khi lưu entity
+### CAS When Saving Entities
 
-`@Version` ở entity `Product` có thể dùng CAS để phát hiện xung đột khi hai tác nhân cùng sửa một document. Đổi `@Scope`/`@Collection` khiến thao tác nhắm tới **keyspace khác**; CAS của một document ở collection cũ không tự quản lý một document “cùng ID” trong collection mới.
+`@Version` on `Product` uses CAS to detect conflicts when two actors edit the same document. Changing `@Scope`/`@Collection` targets a **different keyspace**; a document's CAS in the old collection does not automatically govern a document with the "same ID" in the new collection.
 
-Do đó, migration giữa collection cần kế hoạch xử lý các cập nhật diễn ra đồng thời, không chỉ sửa annotation rồi lưu lại entity theo dữ liệu cũ.
+Consequently, migrating between collections requires a plan for concurrent updates rather than merely editing annotations and re-saving entities from old data.
 
-### Transactions có tạo keyspace tự động không?
+### Do Transactions Create Keyspaces Automatically?
 
-Không. Transaction có thể liên quan nhiều document/collection trong phạm vi mà Couchbase hỗ trợ, nhưng **không tự tạo bucket/scope/collection**, không thay đổi một đường dẫn `FROM` sai và không tự di chuyển dữ liệu sau khi sửa mapping. Cần thiết kế thứ tự thao tác, xử lý retry và kiểm thử các điều kiện lỗi thực tế.
+No. Transactions can span multiple documents/collections within Couchbase's supported scope, yet **they do not create buckets/scopes/collections**, fix an incorrect `FROM` path, or automatically migrate data after mapping changes. Design operation ordering, retries, and error-case tests explicitly.
 
-## 12. Reactive Repository và `CouchbaseTemplate` vẫn dùng cùng metadata
+## 12. Reactive Repositories and `CouchbaseTemplate` Use the Same Metadata
 
-Repository reactive sử dụng cùng kiểu entity với scope/collection mapping:
+Reactive repositories use the exact same entity type with scope/collection mapping:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -668,17 +668,17 @@ public interface ReactiveProductRepository
 }
 ```
 
-`Flux<Product>` làm thay đổi mô hình nhận kết quả nhưng **không làm tên collection hay query context đổi nghĩa**. Cùng metadata `Product` vẫn cần ánh xạ về `commerce.products`, cùng điều kiện type discriminator và index tương ứng.
+`Flux<Product>` changes the result consumption model, yet **does not change collection names or query context semantics**. The same `Product` metadata still maps to `commerce.products`, with the same type discriminator and index requirements.
 
-### Với `CouchbaseTemplate`
+### With `CouchbaseTemplate`
 
-`CouchbaseTemplate` cho phép thực hiện thao tác dựa trên mapping entity và xây điều kiện linh hoạt. Khi dùng API mapping-driven, cần xác minh nó chọn đúng collection của entity. Khi dùng SQL++ thô, người viết vẫn chịu trách nhiệm keyspace, tham số và hình dạng phép chiếu theo cách API hỗ trợ.
+`CouchbaseTemplate` enables entity-mapped operations and flexible predicate construction. When using mapping-driven APIs, verify they target the entity's exact collection. When writing raw SQL++, the author remains responsible for keyspace, parameters, and projection shapes as supported by the API.
 
-Không giả định rằng mọi phương thức Template đều chèn cùng một `#n1ql.filter` hoặc tự hiểu macro SpEL như Repository `@Query`. Những chuỗi SQL++ truyền thẳng tới Query Service không có sẵn trình phân giải SpEL của `@Query`.
+Do not assume every Template method injects the same `#n1ql.filter` or evaluates SpEL macros like Repository `@Query`. Raw SQL++ strings sent straight to the Query Service do not run `@Query`'s SpEL processor.
 
-### Với Couchbase Java SDK
+### With Couchbase Java SDK
 
-Một ví dụ SDK tìm theo category không cần SpEL:
+An SDK example searching by category without SpEL:
 
 ```java
 import java.util.List;
@@ -712,49 +712,49 @@ public class ProductSearchService {
 }
 ```
 
-Ví dụ trên dùng Java 17+ vì có text block; `Cluster` phải được cấu hình và tái sử dụng theo vòng đời ứng dụng. Chuỗi SQL++ **khai báo đầy đủ bucket/scope/collection**, còn `$category` là placeholder giá trị. SDK không tự thay thế `#{#n1ql.collection}` vì nó không phải Spring Data Repository.
+This example uses Java 17+ for text blocks; `Cluster` must be configured and reused across the app's lifecycle. The SQL++ string **explicitly specifies bucket/scope/collection**, while `$category` is a value placeholder. The SDK does not substitute `#{#n1ql.collection}` because it is not a Spring Data Repository.
 
-Nếu cần ánh xạ thành `Product` đầy đủ thay vì `JsonObject` chiếu hai trường, sử dụng cơ chế mapping/entity phù hợp hoặc tự đọc đủ metadata với một chiến lược có kiểm chứng; không mặc định DTO gồm `sku` và `name` là một full entity có ID/CAS.
+If you need full `Product` entities instead of `JsonObject` rows with two fields, use the proper mapping/entity mechanism or fetch full metadata with a verified strategy; never assume a DTO with `sku` and `name` is a full entity carrying ID/CAS.
 
-## 13. Bảng lỗi thường gặp khi chọn bucket, scope và collection
+## 13. Common Errors When Choosing Bucket, Scope, and Collection
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Workbench trả đúng dữ liệu nhưng Repository trả rỗng | Query context, mapping collection hoặc discriminator khác | Xác nhận SQL++ thực tế, `@Scope`/`@Collection` và type key |
-| SQL++ không nhận `#{#n1ql.collection}` | Đưa SpEL nguyên văn vào Query Workbench/SDK | Chỉ dùng SpEL trong `@Query` của Spring Data; Workbench dùng đường dẫn SQL++ thuần |
-| `FROM products` không xác định được keyspace | Chưa đặt query context hoặc đặt sai bucket/scope | Dùng keyspace đầy đủ hoặc thiết lập query context đúng |
-| Index đã tạo nhưng query vẫn báo thiếu index | Index nằm ở collection/scope khác với nguồn `FROM` | Kiểm tra đường dẫn index và keyspace thực tế |
-| Sửa `@Collection("products")` sang `@Collection("archived_products")` rồi mất dữ liệu | Sửa mapping không tự chuyển document | Dùng quy trình migration và tạo index trên collection mới |
-| `#n1ql.bucket` trỏ đúng bucket nhưng query vẫn sai | Bucket không đồng nghĩa collection trong scope tùy biến | Kiểm tra cả `#n1ql.scope`, `#n1ql.collection` và query context |
-| Truy vấn trả một document `Promotion` thay vì `Product` | Câu SQL++ thô dùng chung collection/field, thiếu type filter | Dùng Repository đúng entity, `#n1ql.filter` hoặc điều kiện loại tin cậy |
-| `SELECT *` trả JSON nhưng entity thiếu ID/CAS | Phép chiếu không theo hợp đồng full entity | Dùng `#n1ql.selectEntity` hoặc phép chiếu entity được thư viện hỗ trợ |
-| Câu `@Query` có hai `FROM` | Thêm `FROM` sau `#n1ql.selectEntity` | Dùng macro ở đầu query hoặc tự viết `SELECT #{#n1ql.fields} FROM ...` |
-| Dùng `FROM $collection` không chạy như mong muốn | Placeholder SQL++ là giá trị, không phải định danh | Chọn keyspace từ metadata hoặc whitelist rồi tạo cú pháp có kiểm soát |
-| Query của tenant A đọc nhầm dữ liệu tenant B | Chỉ định đúng collection nhưng không có ràng buộc tenant | Bảo vệ quyền truy cập ở cả KV và SQL++, không chỉ dựa vào keyspace |
-| Truy vấn JOIN nhân nhiều hàng cho một SKU | Collection sự kiện có nhiều bản ghi trên cùng SKU | Dùng DTO/report hoặc tổng hợp theo nghiệp vụ; không coi mỗi row là một entity |
-| API SDK không hiểu `#n1ql.filter` | SDK không có SpEL context của Spring Data | Tự khai báo SQL++ đúng với schema/type mapping thực |
-| Vừa lưu được theo ID nhưng `@Query` chưa thấy | Index cập nhật bất đồng bộ theo consistency | Dùng KV khi có ID hoặc cấu hình scan consistency phù hợp |
-| Truy vấn collection có tên giống nhau ở hai scope trả kết quả khác | `FROM` rút gọn phụ thuộc query context | Chỉ rõ keyspace đầy đủ và đối chiếu môi trường |
-| Đổi cách phân cấp scope làm phép thử cũ lỗi | Môi trường test không có cùng scope/collection/index | Đồng bộ tạo keyspace, migration, quyền và index giữa các môi trường |
+| Workbench returns expected data, Repository returns empty | Different query context, mapped collection, or discriminator | Check actual SQL++, `@Scope`/`@Collection`, and type key |
+| SQL++ rejects `#{#n1ql.collection}` | Raw SpEL sent straight to Query Workbench/SDK | Use SpEL only inside Spring Data `@Query`; use pure SQL++ paths in Workbench |
+| `FROM products` fails to resolve keyspace | Missing query context or wrong bucket/scope | Use full three-level keyspace or set query context properly |
+| Index exists yet query reports missing index | Index resides on a different collection/scope than `FROM` | Verify index path and actual target keyspace |
+| Changing `@Collection("products")` to `@Collection("archived_products")` loses data | Changing mapping does not move documents | Run data migration and create indexes on the new collection |
+| `#n1ql.bucket` points to right bucket yet query still fails | Bucket alone is not a collection in a custom scope | Check `#n1ql.scope`, `#n1ql.collection`, and query context |
+| Query returns a `Promotion` document instead of `Product` | Raw SQL++ uses shared collection/fields without type filter | Use proper entity Repository, `#n1ql.filter`, or trusted type check |
+| `SELECT *` returns JSON but entity lacks ID/CAS | Projection violates full-entity contract | Use `#n1ql.selectEntity` or a library-supported entity projection |
+| `@Query` has two `FROM` clauses | Added `FROM` after `#n1ql.selectEntity` | Start with the macro or write `SELECT #{#n1ql.fields} FROM ...` |
+| Using `FROM $collection` fails to work as expected | SQL++ placeholders are values, not identifiers | Derive keyspace from metadata or allowlist to build controlled syntax |
+| Tenant A query reads tenant B data | Correct collection specified without tenant predicate | Enforce access control on both KV and SQL++, not just keyspace |
+| JOIN query multiplies rows for one SKU | Events collection has multiple records per SKU | Use a DTO/report or aggregate per business logic; don't treat rows as entities |
+| SDK API does not understand `#n1ql.filter` | SDK lacks Spring Data's SpEL context | Write pure SQL++ matching actual schema/type mapping |
+| Read by ID finds document, `@Query` misses it | Index updates asynchronously per consistency | Use KV when ID is known or configure suitable scan consistency |
+| Querying identically named collections in two scopes gives different results | Shortened `FROM` depends on query context | Specify full three-level keyspace and verify environments |
+| Changing scope hierarchy breaks old tests | Test environment lacks matching scope/collection/indexes | Synchronize keyspaces, migrations, permissions, and indexes across environments |
 
-### Quy trình xử lý lỗi theo thứ tự
+### Ordered Troubleshooting Workflow
 
-1. **Xác định document gốc:** ID nào, body JSON nào, document thực sự nằm trong collection nào?
-2. **Xác định mapping:** entity nào được Repository quản lý, có `@Scope`/`@Collection` đúng không, bucket được cấu hình là gì?
-3. **Xác định SpEL:** `selectEntity`, `fields`, `bucket`, `scope`, `collection` và `filter` đã được Spring Data phân giải đúng chưa?
-4. **Xác định SQL++ cuối cùng:** `FROM` trỏ tới đâu, có alias, type discriminator, tenant filter và tham số đúng không?
-5. **Xác định query context:** có đang dùng tên collection rút gọn không? Workbench, Spring Data và SDK có cùng context không?
-6. **Xác định vận hành:** quyền, index, `EXPLAIN`, TTL, scan consistency và dữ liệu vừa ghi.
+1. **Identify the source document:** Which ID, JSON body, and collection does the document actually live in?
+2. **Identify mapping:** Which entity does the Repository manage, are `@Scope`/`@Collection` right, and what bucket is configured?
+3. **Identify SpEL:** Were `selectEntity`, `fields`, `bucket`, `scope`, `collection`, and `filter` resolved accurately by Spring Data?
+4. **Identify final SQL++:** Where does `FROM` point, and are aliases, type discriminator, tenant filter, and parameters right?
+5. **Identify query context:** Is a shortened collection name used? Do Workbench, Spring Data, and SDK share the same context?
+6. **Identify operations:** Permissions, indexes, `EXPLAIN`, TTL, scan consistency, and recent writes.
 
-Khi log câu truy vấn, ẩn thông tin nhạy cảm của user/tenant và các giá trị tham số theo chính sách bảo mật. Câu SQL++ có thể được sử dụng để xác định nguồn dữ liệu, nhưng không nên ghi bừa bãi document body hoặc khóa truy cập.
+When logging queries, mask sensitive user/tenant info and parameter values per security policy. SQL++ statements can help verify data sources, yet document bodies or access keys should never be logged indiscriminately.
 
-## 14. Bài thực hành có đáp án
+## 14. Practice Exercises With Answers
 
-Các bài sau dùng dữ liệu mẫu ở phần 2. Khi kiểm thử Repository, nên lưu document bằng Spring Data converter của dự án để có discriminator phù hợp và tạo index cần thiết. Các phép tính/kết quả được suy ra từ dữ liệu mẫu, không phải kết quả chạy trên một cluster thật trong bài viết này.
+The following exercises use the sample data from Section 2. When testing Repositories, save documents via your project's Spring Data converter for compatible discriminators and create required indexes. Calculations/outcomes below are derived from the sample data, not executed against a live cluster in this article.
 
-### Bài 1 — Viết đường dẫn keyspace đầy đủ
+### Exercise 1 — Write a Full Keyspace Path
 
-**Yêu cầu:** Tìm SKU và giá của sản phẩm đang hoạt động trong bucket `catalog`, scope `commerce`, collection `products`.
+**Requirement:** Find SKU and price of active products in bucket `catalog`, scope `commerce`, collection `products`.
 
 ```sql
 SELECT p.sku, p.price
@@ -763,11 +763,11 @@ WHERE p.active = true
 ORDER BY p.sku;
 ```
 
-**Đáp án:** Hai hàng KB-101 (1.450.000) và KB-202 (1.950.000). MS-301 bị loại do `active = false`. Document `KBDISCOUNT` không xuất hiện vì ở collection `promotions`.
+**Answer:** Two rows: KB-101 (1,450,000) and KB-202 (1,950,000). MS-301 is excluded due to `active = false`. `KBDISCOUNT` does not appear because it sits in the `promotions` collection.
 
-### Bài 2 — Viết `@Query` không hardcode `FROM`
+### Exercise 2 — Write `@Query` Without Hardcoding `FROM`
 
-**Yêu cầu:** Repository trả full entity `Product` thuộc category do caller truyền. Sử dụng phép chiếu phù hợp mapping.
+**Requirement:** Repository returns full `Product` entities for a caller-supplied category using a mapping-compatible projection.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -777,11 +777,11 @@ List<Product> findByCategoryMapped(
 );
 ```
 
-**Đáp án:** Gọi `findByCategoryMapped("keyboard")` tìm KB-101, KB-202. `selectEntity` sinh `SELECT/FROM` theo entity; `filter` lọc type; `$category` binding giá trị. Không cần tự viết tên bucket/scope/collection trong method này.
+**Answer:** Calling `findByCategoryMapped("keyboard")` finds KB-101 and KB-202. `selectEntity` generates entity `SELECT/FROM`; `filter` filters type; `$category` binds the value. You do not need to write bucket/scope/collection names manually in this method.
 
-### Bài 3 — Phân biệt `selectEntity` và `fields`
+### Exercise 3 — Distinguish `selectEntity` and `fields`
 
-**Yêu cầu:** Dạng nào sau đây hợp lý cho `List<Product>`?
+**Requirement:** Which of the following forms is valid for `List<Product>`?
 
 ```java
 // A
@@ -802,28 +802,28 @@ List<Product> queryB();
 List<Product> queryC();
 ```
 
-**Đáp án:** A là mẫu đơn giản đúng mục đích full entity. B minh họa cách tự cung cấp `SELECT/FROM` nhưng phải xác minh query context và version. C sai vì `selectEntity` đã tạo `SELECT/FROM`, không thể lồng lại vào `SELECT`.
+**Answer:** A is the simple pattern suited for full entities. B illustrates supplying `SELECT/FROM` manually, though you must verify query context and version. C is wrong because `selectEntity` already emits `SELECT/FROM` and cannot be nested inside `SELECT`.
 
-### Bài 4 — Query context thay đổi nguồn dữ liệu như thế nào?
+### Exercise 4 — How Does Query Context Change the Data Source?
 
-**Tình huống:** Có hai collection `catalog.commerce.products` và `catalog.archive.products`. Truy vấn ghi:
+**Scenario:** Two collections exist: `catalog.commerce.products` and `catalog.archive.products`. A query reads:
 
 ```sql
 SELECT p.sku
 FROM `products` AS p;
 ```
 
-**Đáp án:** Không thể kết luận nó đang đọc `commerce.products` chỉ từ câu SQL++ này. Kết quả phụ thuộc query context; nếu không có context phù hợp có thể lỗi, nếu context khác có thể đọc dữ liệu khác. Dùng keyspace ba cấp để chắc chắn hoặc đặt query context tường minh và kiểm thử.
+**Answer:** You cannot conclude it reads `commerce.products` from this SQL++ alone. Output depends on query context; without a suitable context it can error, and with a different context it reads different data. Use the three-level keyspace for certainty, or set query context explicitly and test.
 
-### Bài 5 — Chọn collection động một cách an toàn
+### Exercise 5 — Select a Collection Dynamically Safely
 
-**Tình huống:** User nhập `collection=promotions` qua HTTP. Có nên nội suy chuỗi này vào `FROM` bằng `String.concat` hoặc SpEL?
+**Scenario:** A user sends `collection=promotions` over HTTP. Should you interpolate this string into `FROM` via `String.concat` or SpEL?
 
-**Đáp án:** Không. Giá trị từ user không được dùng làm định danh SQL++ nếu chưa qua cơ chế kiểm soát. Khi nghiệp vụ cho phép hai lựa chọn, ánh xạ enum/whitelist cố định đến hai keyspace đã được ứng dụng phê duyệt, đồng thời kiểm tra authorization. Giá trị `category` hoặc `maxPrice` vẫn được binding bằng `$name`.
+**Answer:** No. User-supplied input must never become a SQL++ identifier without strict validation. When business rules allow two choices, map a fixed enum/allowlist to the two application-approved keyspaces while enforcing authorization. Search values like `category` or `maxPrice` must still use `$name` binding.
 
-### Bài 6 — Sửa câu query đang dùng sai placeholder
+### Exercise 6 — Fix a Query Misusing a Placeholder
 
-**Đầu bài:**
+**Prompt:**
 
 ```sql
 SELECT p.sku
@@ -831,7 +831,7 @@ FROM $collection AS p
 WHERE p.category = $category;
 ```
 
-**Đáp án sửa:** Chọn `FROM` theo keyspace cố định:
+**Fixed Answer:** Pick `FROM` with a fixed keyspace:
 
 ```sql
 SELECT p.sku
@@ -839,11 +839,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = $category;
 ```
 
-Sau đó SDK/Repository binding `$category` như một **giá trị**. Không binding `$collection` để thay tên collection.
+Then let SDK/Repository bind `$category` as a **value**. Never bind `$collection` to substitute a collection name.
 
-### Bài 7 — Chỉ mục trên collection nào?
+### Exercise 7 — Index on Which Collection?
 
-**Yêu cầu:** Có hai collection tên `products` ở scope `commerce` và `archive`. Truy vấn trong ứng dụng luôn tìm sản phẩm đang hoạt động ở `commerce.products` theo `category` và `price`. Hãy đề xuất index để đánh giá.
+**Requirement:** Two collections named `products` exist in scopes `commerce` and `archive`. App queries always search active products in `commerce.products` by `category` and `price`. Propose an index to evaluate.
 
 ```sql
 CREATE INDEX idx_commerce_products_filter
@@ -852,52 +852,52 @@ ON `catalog`.`commerce`.`products`(
 );
 ```
 
-**Đáp án phân tích:** Index nằm ở `commerce.products`, không phải `archive.products`. Dùng `EXPLAIN` trên query chính xác, đối chiếu thêm filter kiểu và phép chiếu entity. Không khẳng định index này là tối ưu khi chưa có số liệu thực tế.
+**Analysis Answer:** The index lives on `commerce.products`, not `archive.products`. Run `EXPLAIN` on the exact query, also factoring in type filters and entity projections. Do not declare this index optimal before testing on real metrics.
 
-### Bài 8 — Phân biệt readback theo ID và query theo category
+### Exercise 8 — Distinguish ID Readback From Category Query
 
-**Tình huống:** Vừa lưu KB-404 vào `catalog.commerce.products`. `findById("product::KB-404")` đọc được document, nhưng `@Query` tìm theo category chưa thấy.
+**Scenario:** You just saved KB-404 into `catalog.commerce.products`. `findById("product::KB-404")` reads the document, yet `@Query` searching by category misses it.
 
-**Đáp án:** Trước tiên xác minh mapping và đường dẫn collection. Nếu cả hai đúng, khả năng khác biệt do **index chưa cập nhật** dưới scan consistency `NOT_BOUNDED`. Cân nhắc `REQUEST_PLUS` cho yêu cầu thấy ghi mới hoặc dùng KV khi đã có ID. Đổi `#n1ql.collection` sang một chuỗi khác không giải quyết vấn đề độ mới index.
+**Answer:** First confirm mapping and collection path. If both are right, the likely cause is **index lag** under `NOT_BOUNDED` scan consistency. Consider `REQUEST_PLUS` when fresh results are required, or use KV when ID is known. Changing `#n1ql.collection` to another string does not solve index freshness.
 
-### Bài 9 — Khi nào cần projection thay full entity?
+### Exercise 9 — When Is a Projection Needed Instead of Full Entities?
 
-**Yêu cầu:** Join `commerce.products` với `inventory.stock_events` để trả danh sách SKU và số thay đổi tồn kho, có thể nhiều sự kiện cho một SKU. Nên trả `List<Product>` và dùng `selectEntity` không?
+**Requirement:** Join `commerce.products` with `inventory.stock_events` to return SKUs and stock changes, potentially with multiple events per SKU. Should you return `List<Product>` using `selectEntity`?
 
-**Đáp án:** Thường không. Kết quả JOIN là **hàng báo cáo**, có thể nhiều hàng cho cùng product. Cần DTO/projection hoặc JSON row mapping tương ứng với `sku` và `stockChange`, không cố giả định mỗi hàng có document ID/CAS của một entity duy nhất.
+**Answer:** Typically no. JOIN results are **summary rows**, potentially yielding multiple rows per product. Use a matching DTO/projection or JSON row mapping for `sku` and `stockChange`, without assuming every row carries the document ID/CAS of a unique entity.
 
-### Bài 10 — Kiểm tra migration giữa scope
+### Exercise 10 — Pre-Migration Checklist Across Scopes
 
-**Yêu cầu:** Chuyển Product từ `catalog._default._default` sang `catalog.commerce.products`. Lập checklist tối thiểu trước khi đổi annotation.
+**Requirement:** Move `Product` from `catalog._default._default` to `catalog.commerce.products`. Draft a minimal checklist before editing annotations.
 
-**Đáp án tham khảo:** Xác định document nguồn/đích và ID; tạo scope/collection đích; chuyển dữ liệu bảo đảm mapping type và CAS/TTL theo chính sách; tạo index và quyền cho đích; cập nhật Repository/Template/SDK query; kiểm thử tìm theo ID và `@Query`; xác nhận scan consistency; chuẩn bị rollback và xử lý concurrent writes. Chỉ sửa `@Collection` không thực hiện migration.
+**Reference Answer:** Identify source/target documents and IDs; create target scope/collection; migrate data preserving type mapping and CAS/TTL per policy; create target indexes and permissions; update Repository/Template/SDK queries; test ID reads and `@Query`; verify scan consistency; prepare rollback and handle concurrent writes. Editing `@Collection` alone does not perform migration.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **`#n1ql.bucket` đại diện cấp nào?** Bucket theo metadata mapping, không tự là đường dẫn ba cấp.
-2. **`#n1ql.scope` dùng để làm gì?** Xác định scope tương ứng entity theo Spring Data.
-3. **`#n1ql.collection` có phải alias SQL++ như `p` không?** Không, nó đại diện tên collection của entity.
-4. **Đâu là keyspace đầy đủ của sản phẩm trong bài?** `catalog.commerce.products`.
-5. **`selectEntity` khác ba biến keyspace thế nào?** Nó tạo phần `SELECT/FROM` và phép chiếu cần cho full entity; các biến keyspace chỉ biểu diễn thành phần tên nguồn.
-6. **`fields` có tự thêm `FROM` không?** Không; phải viết `SELECT/FROM` và xác minh context nếu dùng riêng.
-7. **`$category` có thể thay `#n1ql.collection` không?** Không; một bên là giá trị, bên kia là định danh do Spring Data xử lý.
-8. **Tại sao `FROM products` chưa chắc trỏ đúng collection?** Vì thiếu bucket/scope và phụ thuộc query context.
-9. **Tại sao có index nhưng query báo thiếu index?** Có thể query vào keyspace khác index được tạo.
-10. **Đổi `@Collection` có tự chuyển dữ liệu không?** Không.
-11. **`#n1ql.filter` có thay điều kiện tenant và authorization không?** Không; nó chủ yếu lọc loại entity.
-12. **SDK `Cluster.query` có phân giải `#{#n1ql.bucket}` không?** Không; đó là biểu thức Spring Data.
-13. **Reactive repository có tự đổi tên collection không?** Không; mapping vẫn xác định keyspace.
-14. **CAS và TTL có được cấu hình bằng `#n1ql.scope` không?** Không; đây là các cơ chế phiên bản và thời hạn sống document.
-15. **Khi có document ID và cần đọc nhanh, có nhất thiết dùng SQL++ không?** Không; Key/Value thường thích hợp hơn.
+1. **Which level does `#n1ql.bucket` represent?** The mapped bucket per metadata, not the full three-level path.
+2. **What is `#n1ql.scope` used for?** Identifying the entity's scope per Spring Data.
+3. **Is `#n1ql.collection` a SQL++ alias like `p`?** No, it represents the entity's collection name.
+4. **What is the full product keyspace in this lesson?** `catalog.commerce.products`.
+5. **How does `selectEntity` differ from the three keyspace variables?** It generates `SELECT/FROM` and projections needed for full entities; keyspace variables only represent source name components.
+6. **Does `fields` add `FROM` automatically?** No; you must write `SELECT/FROM` and verify context if used standalone.
+7. **Can `$category` replace `#n1ql.collection`?** No; one is a bound value, while the other is an identifier resolved by Spring Data.
+8. **Why might `FROM products` fail to target the right collection?** It omits bucket/scope and depends on query context.
+9. **Why might a query report missing index even though an index exists?** The query may target a different keyspace from where the index was built.
+10. **Does changing `@Collection` move existing data automatically?** No.
+11. **Does `#n1ql.filter` replace tenant and authorization predicates?** No; it primarily filters entity type.
+12. **Does SDK `Cluster.query` resolve `#{#n1ql.bucket}`?** No; that is a Spring Data expression.
+13. **Do reactive repositories alter collection names automatically?** No; mapping still determines the keyspace.
+14. **Are CAS and TTL configured through `#n1ql.scope`?** No; those are document versioning and expiration mechanisms.
+15. **When you have a document ID and need fast reads, must you use SQL++?** No; Key/Value is typically more suitable.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL `#n1ql`, phép chiếu entity và tham số.
-- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): ánh xạ bucket, scope, collection trong domain object và Repository.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Version` và metadata document.
-- [Couchbase Server — Buckets, Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html): mô hình tổ chức dữ liệu nhiều cấp.
-- [Couchbase Server — SQL++ SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): keyspace trong `FROM` và cấu trúc truy vấn.
-- [Couchbase Server — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): index theo keyspace và phân tích kế hoạch.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): tham số hóa, query context và truy vấn bằng SDK.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, `#n1ql` SpEL, entity projections, and parameters.
+- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): mapping bucket, scope, and collection in domain objects and Repositories.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Version`, and document metadata.
+- [Couchbase Server — Buckets, Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html): multi-level data organization model.
+- [Couchbase Server — SQL++ SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): keyspace in `FROM` and query structure.
+- [Couchbase Server — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): keyspace-scoped indexes and plan analysis.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): parameterization, query context, and SDK querying.
 
-**Ghi nhớ:** **`#{#n1ql.bucket}`, `#{#n1ql.scope}` và `#{#n1ql.collection}` là SpEL đại diện các cấp keyspace theo metadata Spring Data Couchbase**; chúng không phải tham số giá trị SQL++ hay cơ chế chọn nguồn dữ liệu tùy ý từ HTTP request. Với `@Query` trả full entity, thường nên dùng **`#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND ...`** để bảo toàn phép chiếu và loại document. Khi tự viết `FROM`, phải hiểu query context, đúng bucket/scope/collection, quyền và index của nguồn thực tế; sau đó mới đánh giá hiệu năng, scan consistency, TTL/CAS và transaction.
+**Remember:** **`#{#n1ql.bucket}`, `#{#n1ql.scope}`, and `#{#n1ql.collection}` are SpEL expressions representing keyspace levels from Spring Data Couchbase metadata**; they are neither SQL++ value parameters nor a way to inject arbitrary sources from HTTP requests. For full-entity `@Query` methods, prefer **`#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND ...`** to preserve projections and document types. When writing `FROM` manually, verify query context, exact bucket/scope/collection, permissions, and target indexes before tuning performance, scan consistency, TTL/CAS, and transactions.

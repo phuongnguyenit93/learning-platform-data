@@ -1,51 +1,51 @@
-# Mô hình dữ liệu bảng từ mảng, danh sách hoặc thuộc tính đối tượng
+# Table Data Models from Arrays, Lists, or Object Properties
 
-Spring Shell có API dựng bảng văn bản trong terminal. Phần dữ liệu được mô tả bằng một TableModel, còn TableBuilder quyết định cách hiển thị như đường viền, độ rộng cột, ngắt dòng và căn lề. Nhờ tách dữ liệu khỏi cách trình bày, cùng một nguồn dữ liệu có thể được hiển thị theo nhiều kiểu bảng.
+Spring Shell provides an API for building text tables in the terminal. Data is described by a TableModel, while TableBuilder controls presentation such as borders, column widths, line wrapping, and alignment. By separating data from presentation, the same data source can be displayed in multiple table styles.
 
-Có ba cách tạo mô hình thường dùng:
+Three common ways to build a model are:
 
-- ArrayTableModel nhận mảng hai chiều theo thứ tự hàng trước.
-- TableModelBuilder tạo mô hình từng hàng và từng ô, phù hợp khi dữ liệu được thu thập dần từ danh sách.
-- BeanListTableModel đọc thuộc tính từ danh sách object, cho phép chọn và sắp xếp các cột theo tên property.
+- ArrayTableModel accepts a row-major two-dimensional array.
+- TableModelBuilder builds a model row by row and cell by cell, suitable when data is collected incrementally from a list.
+- BeanListTableModel reads properties from a list of objects, allowing columns to be selected and ordered by property name.
 
-Các ví dụ dùng Spring Shell 3.1.x và đối chiếu API Spring Shell 4.0.4. Khác biệt đáng chú ý khi nâng cấp là package của các lớp table: 3.x dùng org.springframework.shell.table, còn API JLine table trong 4.x dùng org.springframework.shell.jline.tui.table.
+The examples use Spring Shell 3.1.x and cross-reference the Spring Shell 4.0.4 API. A notable difference when upgrading is the package of the table classes: 3.x uses org.springframework.shell.table, whereas the JLine table API in 4.x uses org.springframework.shell.jline.tui.table.
 
-## 1. Tách mô hình dữ liệu khỏi cách trình bày
+## 1. Separating the Data Model from Presentation
 
-Một bảng có hai phần:
+A table has two parts:
 
-1. **TableModel** cung cấp số hàng, số cột và giá trị tại từng vị trí.
-2. **TableBuilder** nhận model rồi cấu hình cách dựng bảng thành chuỗi có thể in ra terminal.
+1. **TableModel** provides the row count, column count, and value at each position.
+2. **TableBuilder** accepts the model and configures how the table is built into a string that can be printed to the terminal.
 
-Hợp đồng cơ bản của TableModel gồm ba phương thức:
+The core TableModel contract consists of three methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| getRowCount() | Số hàng có thể đọc |
-| getColumnCount() | Số cột có thể đọc |
-| getValue(row, column) | Giá trị tại hàng và cột được chỉ định |
+| getRowCount() | Number of readable rows |
+| getColumnCount() | Number of readable columns |
+| getValue(row, column) | Value at the specified row and column |
 
-Chỉ số hàng và cột bắt đầu từ 0. TableModel không bắt buộc dữ liệu phải đến từ mảng hoặc bean; bất kỳ lớp nào cung cấp đúng ba phương thức này đều có thể làm nguồn dữ liệu cho Table.
+Row and column indices start at 0. TableModel does not require data to come from an array or bean; any class implementing these three methods can serve as a data source for Table.
 
-Luồng tạo bảng thường là:
+The typical flow for creating a table is:
 
 ~~~text
-Nguồn dữ liệu
+Data source
     |
     v
 TableModel
     |
     v
-TableBuilder + cấu hình
+TableBuilder + configuration
     |
     v
 Table.render(width)
     |
     v
-Chuỗi kết quả được in ra terminal
+Rendered string printed to terminal
 ~~~
 
-Ví dụ, command có thể trả về chuỗi đã render:
+For example, a command can return the rendered string:
 
 ~~~java
 return new TableBuilder(model)
@@ -54,20 +54,20 @@ return new TableBuilder(model)
         .render(100);
 ~~~
 
-Nếu command trả về String, result handler của Spring Shell sẽ hiển thị chuỗi đó. Khi cần kiểm soát output hoặc kết hợp nhiều phần nội dung, có thể render bảng rồi ghi chuỗi qua writer/terminal của mô hình command đang sử dụng.
+If a command returns a String, Spring Shell's result handler displays that string. When you need finer output control or want to combine multiple content sections, you can render the table and write the string through the writer/terminal of the command model in use.
 
-## 2. Tạo bảng từ mảng hai chiều với ArrayTableModel
+## 2. Building Tables from 2D Arrays with ArrayTableModel
 
-ArrayTableModel phù hợp khi dữ liệu đã có sẵn dưới dạng Object[][]. Đây là mô hình theo hàng: mỗi mảng con biểu diễn một hàng, và mỗi phần tử trong mảng con là một ô.
+ArrayTableModel is suitable when data is already available as Object[][]. It is a row-major model: each subarray represents one row, and each element in the subarray is a cell.
 
-Ví dụ:
+Example:
 
 ~~~java
 Object[][] data = {
-        {"Mã SKU", "Tên sản phẩm", "Tồn kho"},
-        {"SKU-101", "Bàn phím cơ", 12},
-        {"SKU-102", "Chuột không dây", 25},
-        {"SKU-103", "Màn hình", 7}
+        {"SKU", "Product Name", "Stock"},
+        {"SKU-101", "Mechanical Keyboard", 12},
+        {"SKU-102", "Wireless Mouse", 25},
+        {"SKU-103", "Monitor", 7}
 };
 
 TableModel model = new ArrayTableModel(data);
@@ -79,30 +79,30 @@ Table table = new TableBuilder(model)
 return table.render(100);
 ~~~
 
-Hàng đầu tiên trong mảng được dùng làm dữ liệu hàng đầu tiên. TableModel không tự suy luận tên cột từ tên biến; vì vậy, nếu muốn có hàng tiêu đề, hãy thêm hàng tiêu đề vào mảng như ví dụ. addHeaderAndVerticalsBorders vẽ đường viền để làm nổi bật hàng đầu tiên và các cột, nhưng không thay đổi cấu trúc dữ liệu.
+The first row in the array is used as the first row's data. TableModel does not infer column names from variable names; therefore, if you want a header row, include the header row in the array as shown. addHeaderAndVerticalsBorders draws borders to highlight the first row and columns, without altering the data structure.
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
-┌─────────┬─────────────────┬─────────┐
-│ Mã SKU  │ Tên sản phẩm    │ Tồn kho │
-├─────────┼─────────────────┼─────────┤
-│ SKU-101 │ Bàn phím cơ     │ 12      │
-│ SKU-102 │ Chuột không dây │ 25      │
-│ SKU-103 │ Màn hình        │ 7       │
-└─────────┴─────────────────┴─────────┘
+┌─────────┬─────────────────────┬───────┐
+│ SKU     │ Product Name        │ Stock │
+├─────────┼─────────────────────┼───────┤
+│ SKU-101 │ Mechanical Keyboard │ 12    │
+│ SKU-102 │ Wireless Mouse      │ 25    │
+│ SKU-103 │ Monitor             │ 7     │
+└─────────┴─────────────────────┴───────┘
 ~~~
 
-Giữ số ô của các hàng nhất quán. Nếu một hàng có ít cột hơn hàng đầu tiên, việc truy cập ô có thể không hợp lệ hoặc bảng không hiển thị đúng cấu trúc dự kiến. Với giá trị không có dữ liệu, hãy cân nhắc dùng chuỗi rỗng hoặc một ký hiệu như dấu gạch ngang để người đọc phân biệt với lỗi định dạng.
+Keep the number of cells per row consistent. If a row has fewer columns than the first row, cell access may fail or the table may not render the expected structure. For missing values, consider using an empty string or a placeholder such as a dash so readers can distinguish it from a formatting bug.
 
-## 3. Chuyển List thành mảng hai chiều
+## 3. Converting a List to a 2D Array
 
-Nếu dữ liệu ban đầu là danh sách các mảng hàng, có thể chuyển sang Object[][] rồi dùng ArrayTableModel. Cách này hữu ích khi các hàng được tạo trong một vòng xử lý hoặc lấy từ nhiều nguồn trước khi dựng bảng.
+If the initial data is a list of row arrays, you can convert it to Object[][] and use ArrayTableModel. This is useful when rows are generated in a loop or gathered from multiple sources before building the table.
 
 ~~~java
 List<Object[]> rows = new ArrayList<>();
 
-rows.add(new Object[] {"Mã SKU", "Kho", "Số lượng"});
+rows.add(new Object[] {"SKU", "Warehouse", "Quantity"});
 rows.add(new Object[] {"SKU-201", "HN", 10});
 rows.add(new Object[] {"SKU-202", "HCM", 18});
 rows.add(new Object[] {"SKU-203", "DN", 6});
@@ -116,28 +116,28 @@ return new TableBuilder(model)
         .render(90);
 ~~~
 
-Với Java 11 trở lên, Object[][]::new là cách gọn để chuyển List<Object[]> thành mảng hai chiều. Nếu dùng Java cũ hơn, có thể dùng rows.toArray(new Object[0][]).
+With Java 11 and later, Object[][]::new is a concise way to convert List<Object[]> into a two-dimensional array. On older Java versions, you can use rows.toArray(new Object[0][]).
 
-Đừng chuyển một List<Product> thành Object[][] bằng cách đưa nguyên object vào từng ô nếu mục tiêu là hiển thị nhiều thuộc tính. Khi đó, BeanListTableModel thường rõ ràng hơn vì nó biết cách đọc từng property của object.
+Do not convert a List<Product> into Object[][] by putting the whole object into a single cell when the goal is to display multiple attributes. In that case, BeanListTableModel is usually clearer because it knows how to read each property of the object.
 
-## 4. Xây dựng mô hình từng hàng với TableModelBuilder
+## 4. Building a Model Row by Row with TableModelBuilder
 
-TableModelBuilder phù hợp khi dữ liệu được thêm từng ô hoặc từng hàng. Gọi addRow() để bắt đầu hàng mới, rồi gọi addValue(...) cho từng cột. Cuối cùng gọi build() để tạo TableModel.
+TableModelBuilder is suitable when data is added cell by cell or row by row. Call addRow() to start a new row, then call addValue(...) for each column. Finally, call build() to produce the TableModel.
 
 ~~~java
 TableModel model = new TableModelBuilder<Object>()
         .addRow()
-            .addValue("Mã đơn")
-            .addValue("Khách hàng")
-            .addValue("Trạng thái")
+            .addValue("Order ID")
+            .addValue("Customer")
+            .addValue("Status")
         .addRow()
             .addValue("ORD-501")
-            .addValue("Nguyễn An")
-            .addValue("Đang xử lý")
+            .addValue("Nguyen An")
+            .addValue("Processing")
         .addRow()
             .addValue("ORD-502")
-            .addValue("Trần Bình")
-            .addValue("Đã giao")
+            .addValue("Tran Binh")
+            .addValue("Delivered")
         .build();
 
 return new TableBuilder(model)
@@ -146,15 +146,15 @@ return new TableBuilder(model)
         .render(100);
 ~~~
 
-Builder giúp tránh phải khai báo mảng lớn ngay từ đầu. Mỗi hàng cần có cùng số lượng giá trị; nếu chuyển sang hàng mới khi hàng trước chưa đủ cột hoặc thêm quá nhiều giá trị, builder có thể từ chối cấu trúc không đồng nhất.
+The builder avoids having to pre-allocate a large array upfront. Each row must have the same number of values; moving to a new row before the previous row has enough columns or adding too many values can cause the builder to reject the inconsistent structure.
 
-TableModelBuilder không tự biết đâu là header. Hãy thêm hàng tiêu đề đầu tiên như ví dụ và chọn kiểu border để phân biệt hàng đó.
+TableModelBuilder does not automatically know which row is the header. Add the header row first as shown in the example and pick a border style to visually distinguish it.
 
-## 5. Tạo bảng từ danh sách object với BeanListTableModel
+## 5. Building Tables from Object Lists with BeanListTableModel
 
-Khi dữ liệu là List<ProductRow>, BeanListTableModel có thể đọc các thuộc tính JavaBean của từng object. Có thể chỉ định property nào được đưa vào bảng và thứ tự của chúng.
+When the data is a List<ProductRow>, BeanListTableModel can read the JavaBean properties of each object. You can specify which properties are included in the table and their order.
 
-Ví dụ lớp dữ liệu:
+Example data class:
 
 ~~~java
 public class ProductRow {
@@ -183,13 +183,13 @@ public class ProductRow {
 }
 ~~~
 
-Tạo danh sách và chọn các property cần hiển thị:
+Create a list and choose which properties to display:
 
 ~~~java
 List<ProductRow> products = List.of(
-        new ProductRow("SKU-301", "Bàn phím cơ", 12),
-        new ProductRow("SKU-302", "Chuột không dây", 25),
-        new ProductRow("SKU-303", "Màn hình", 7)
+        new ProductRow("SKU-301", "Mechanical Keyboard", 12),
+        new ProductRow("SKU-302", "Wireless Mouse", 25),
+        new ProductRow("SKU-303", "Monitor", 7)
 );
 
 TableModel model = new BeanListTableModel<>(
@@ -199,19 +199,19 @@ TableModel model = new BeanListTableModel<>(
         "quantity");
 ~~~
 
-Danh sách propertyNames quyết định những cột nào được đọc và thứ tự hiển thị. Đây là cách tốt để chỉ công khai các trường cần thiết; không phải mọi thuộc tính của object đều nên xuất hiện trong terminal.
+The propertyNames list determines which columns are read and their display order. This is a good way to expose only the necessary fields; not every property of an object should appear in the terminal.
 
-Nếu dùng constructor BeanListTableModel(Class<T>, Iterable<T>), model có thể tự phát hiện các property của bean. Tuy nhiên, với command nghiệp vụ, nên chọn rõ property để thứ tự cột ổn định và tránh vô tình hiển thị trường nội bộ.
+If you use the BeanListTableModel(Class<T>, Iterable<T>) constructor, the model can automatically discover bean properties. However, for business commands, explicitly choosing properties keeps column order stable and prevents accidentally exposing internal fields.
 
-## 6. Đặt nhãn cột thân thiện bằng LinkedHashMap
+## 6. Setting Friendly Column Labels with LinkedHashMap
 
-Constructor nhận LinkedHashMap<String, Object> cho phép kết hợp tên property với nhãn cột. Key là tên property cần đọc từ bean; value là nội dung tiêu đề được hiển thị. Dùng LinkedHashMap để giữ thứ tự cột.
+The constructor taking a LinkedHashMap<String, Object> lets you pair property names with column labels. The key is the property name to read from the bean; the value is the header text to display. Use LinkedHashMap to preserve column order.
 
 ~~~java
 LinkedHashMap<String, Object> headers = new LinkedHashMap<>();
-headers.put("sku", "Mã SKU");
-headers.put("name", "Tên sản phẩm");
-headers.put("quantity", "Tồn kho");
+headers.put("sku", "SKU");
+headers.put("name", "Product Name");
+headers.put("quantity", "Stock");
 
 TableModel model = new BeanListTableModel<>(products, headers);
 
@@ -221,26 +221,26 @@ return new TableBuilder(model)
         .render(100);
 ~~~
 
-Constructor này tạo một hàng tiêu đề từ các value của map rồi đọc dữ liệu ở các hàng tiếp theo theo property tương ứng. Vì vậy, không cần chèn thêm một hàng tiêu đề thủ công như khi dùng ArrayTableModel hoặc TableModelBuilder.
+This constructor generates a header row from the map's values and then reads subsequent rows using the corresponding properties. As a result, you do not need to insert a manual header row as with ArrayTableModel or TableModelBuilder.
 
-Nếu thứ tự cột quan trọng, đừng thay LinkedHashMap bằng HashMap. HashMap không cam kết thứ tự lặp, trong khi header và property cần khớp đúng cột.
+If column order matters, do not replace LinkedHashMap with HashMap. HashMap does not guarantee iteration order, whereas headers and properties must align by column.
 
-## 7. Chọn model phù hợp với nguồn dữ liệu
+## 7. Choosing the Right Model for the Data Source
 
-| Nguồn dữ liệu | Model phù hợp | Cách xác định cột |
+| Data source | Suitable model | How columns are determined |
 |---|---|---|
-| Mảng hai chiều Object[][] | ArrayTableModel | Mỗi phần tử của hàng là một ô; thêm header thành hàng đầu tiên |
-| List<Object[]> | Chuyển sang Object[][] rồi dùng ArrayTableModel | Thứ tự phần tử trong mỗi mảng |
-| Dữ liệu được tạo dần | TableModelBuilder | addRow() và addValue() theo thứ tự |
-| List JavaBean | BeanListTableModel | Tên property và thứ tự propertyNames |
-| List JavaBean cần nhãn riêng | BeanListTableModel với LinkedHashMap | Key là property, value là nhãn cột |
-| Dữ liệu tính toán hoặc nguồn tùy chỉnh | Tự triển khai TableModel | Cài getRowCount(), getColumnCount(), getValue() |
+| 2D array Object[][] | ArrayTableModel | Each element in a row is a cell; add header as the first row |
+| List<Object[]> | Convert to Object[][] then use ArrayTableModel | Element order in each array |
+| Incrementally built data | TableModelBuilder | addRow() and addValue() in order |
+| List of JavaBeans | BeanListTableModel | Property names and propertyNames order |
+| List of JavaBeans needing custom labels | BeanListTableModel with LinkedHashMap | Key is property, value is column label |
+| Computed data or custom source | Custom TableModel implementation | Implement getRowCount(), getColumnCount(), getValue() |
 
-Không có model nào luôn tốt nhất. ArrayTableModel dễ dùng khi dữ liệu đã phẳng và có cấu trúc cố định. BeanListTableModel giúp tránh chuyển object thành mảng thủ công. TableModelBuilder thuận tiện khi xây bảng từng bước. Custom TableModel phù hợp khi dữ liệu cần tính toán theo chỉ số hoặc lấy từ một nguồn không phải collection thông thường.
+No single model is always best. ArrayTableModel is straightforward when data is already flat and fixed in structure. BeanListTableModel avoids manually converting objects into arrays. TableModelBuilder is convenient when building a table step by step. A custom TableModel fits when data must be computed by index or fetched from a non-collection source.
 
-## 8. Tự triển khai TableModel
+## 8. Implementing a Custom TableModel
 
-Nếu DTO không có JavaBean getter hoặc cần tạo cột dẫn xuất, có thể triển khai TableModel trực tiếp.
+If a DTO lacks JavaBean getters or needs derived columns, you can implement TableModel directly.
 
 ~~~java
 List<ProductRow> products = productService.findAll();
@@ -261,9 +261,9 @@ TableModel model = new TableModel() {
     public Object getValue(int row, int column) {
         if (row == 0) {
             return switch (column) {
-                case 0 -> "Mã SKU";
-                case 1 -> "Tên sản phẩm";
-                case 2 -> "Tồn kho";
+                case 0 -> "SKU";
+                case 1 -> "Product Name";
+                case 2 -> "Stock";
                 default -> "";
             };
         }
@@ -279,23 +279,23 @@ TableModel model = new TableModel() {
 };
 ~~~
 
-Ở đây hàng 0 là header; các hàng sau ánh xạ sang danh sách products. Cách này giúp tính giá trị từng ô theo nhu cầu mà không cần tạo một bản sao Object[][] của toàn bộ dữ liệu.
+Here row 0 is the header; subsequent rows map into the products list. This approach lets you compute each cell's value on demand without creating an Object[][] copy of the entire dataset.
 
-Hãy đảm bảo các chỉ số hợp lệ và giá trị trả về có thể được format. getValue() có thể trả null theo hợp đồng API, nhưng cần quyết định cách hiển thị null để bảng không gây hiểu nhầm.
+Ensure indices remain valid and returned values can be formatted. getValue() may return null per the API contract, so decide how null should be rendered to avoid confusing readers.
 
-## 9. Cấu hình đường viền và cách render
+## 9. Configuring Borders and Rendering
 
-TableBuilder nhận TableModel và cho phép chọn kiểu đường viền. Một số kiểu thường gặp:
+TableBuilder takes a TableModel and lets you choose a border style. Common styles include:
 
-| BorderStyle | Cách hiển thị |
+| BorderStyle | Appearance |
 |---|---|
-| oldschool | Ký tự ASCII đơn giản như dấu gạch và dấu phân cách |
-| fancy_light | Ký tự box-drawing nét mảnh |
-| fancy_double | Đường viền kép |
-| fancy_heavy | Đường viền đậm |
-| air | Không vẽ đường viền, tạo khoảng trống giữa cột |
+| oldschool | Plain ASCII characters such as dashes and pipes |
+| fancy_light | Light box-drawing characters |
+| fancy_double | Double-line borders |
+| fancy_heavy | Heavy box-drawing borders |
+| air | No borders drawn, leaving whitespace between columns |
 
-Các cách cấu hình thường dùng:
+Common configuration methods:
 
 ~~~java
 TableBuilder builder = new TableBuilder(model);
@@ -310,51 +310,51 @@ Table table = builder.build();
 String output = table.render(100);
 ~~~
 
-Chỉ chọn một kiểu border phù hợp với bố cục mong muốn; đoạn code trên liệt kê các API có thể dùng, không phải cấu hình cần gọi tất cả liên tiếp. addHeaderBorder làm nổi bật hàng đầu và đường viền ngoài. addFullBorder kẻ viền từng ô. addOutlineBorder chỉ kẻ đường viền ngoài.
+Pick only the single border configuration that fits your desired layout; the snippet above lists available APIs rather than calls meant to be chained all together. addHeaderBorder highlights the first row and outer border. addFullBorder draws borders around every cell. addOutlineBorder draws only the outer frame.
 
-render(totalAvailableWidth) nhận chiều rộng tối đa có sẵn và trả về String. Hãy chọn chiều rộng phù hợp với terminal; bảng quá rộng có thể xuống dòng hoặc khó đọc trên màn hình nhỏ.
+render(totalAvailableWidth) takes the maximum available width and returns a String. Choose a width suited to the terminal; overly wide tables can wrap awkwardly or become hard to read on smaller screens.
 
-## 10. Căn lề, wrap và format giá trị
+## 10. Alignment, Wrapping, and Value Formatting
 
-TableBuilder mặc định format giá trị bằng toString(), chọn kích thước cột dựa trên không gian có thể dùng, ngắt dòng theo khoảng trắng và căn trái. Cấu hình này phù hợp với bảng đơn giản nhưng có thể chưa đủ cho số tiền, ngày tháng, phần trăm hoặc nội dung dài.
+By default, TableBuilder formats values using toString(), sizes columns based on available space, wraps lines at whitespace, and aligns left. These defaults work for simple tables but may fall short for currency amounts, dates, percentages, or long content.
 
-Khi cần trình bày tốt hơn, có thể tùy chỉnh theo CellMatcher:
+When better presentation is needed, you can customize behavior using a CellMatcher:
 
-- Formatter chuyển giá trị thô thành chuỗi hiển thị, ví dụ định dạng tiền theo locale.
-- SizeConstraints quyết định giới hạn chiều rộng cột.
-- TextWrapper quyết định cách ngắt hoặc cắt nội dung.
-- Aligner quyết định căn trái, phải hoặc giữa theo từng ô.
-- CellMatcher chọn nhóm ô cần áp dụng các cấu hình trên, chẳng hạn cột số lượng hoặc tất cả ô chứa kiểu Map.
+- Formatter converts raw values into display strings, such as locale-aware currency formatting.
+- SizeConstraints determines column width bounds.
+- TextWrapper decides how content is wrapped or truncated.
+- Aligner sets left, right, or center alignment per cell.
+- CellMatcher selects which group of cells receives the configuration above, such as the quantity column or all cells holding a Map.
 
-Ví dụ về quyết định định dạng:
+Examples of formatting decisions:
 
-| Dữ liệu | Cách hiển thị nên cân nhắc |
+| Data | Presentation to consider |
 |---|---|
-| Giá tiền | Định dạng theo locale, có đơn vị tiền tệ |
-| Ngày giờ | Chọn mẫu ngày giờ ngắn và thống nhất |
-| Số lượng | Căn phải để dễ so sánh |
-| Mô tả dài | Wrap hoặc giới hạn độ rộng |
-| Giá trị null | Hiển thị dấu gạch ngang hoặc chuỗi rỗng |
-| Mã định danh | Giữ nguyên chuỗi, tránh wrap nếu có thể |
+| Prices | Format per locale, including currency unit |
+| Dates and times | Use a short, consistent date-time pattern |
+| Quantities | Right-align for easy comparison |
+| Long descriptions | Wrap or cap width |
+| Null values | Display a dash or empty string |
+| Identifiers | Keep strings intact; avoid wrapping if possible |
 
-Không nên mặc định rằng toString() của mọi kiểu dữ liệu tạo ra nội dung phù hợp cho người dùng. Với kiểu ngày, tiền hoặc object lồng nhau, hãy format rõ ràng trước khi đưa vào model hoặc cấu hình formatter cho cell.
+Do not assume that toString() on every data type produces user-friendly output. For dates, money, or nested objects, format values explicitly before putting them into the model or configure a cell formatter.
 
-## 11. Xử lý dữ liệu rỗng, null và cột dài
+## 11. Handling Empty Data, Nulls, and Wide Columns
 
-Một số trường hợp cần xử lý trước khi render:
+Several edge cases should be handled before rendering:
 
-- **Danh sách rỗng:** quyết định hiển thị bảng chỉ có header hay thông báo “Không có dữ liệu”. Với bảng không có dòng dữ liệu, thông báo riêng thường dễ hiểu hơn.
-- **Giá trị null:** thay bằng chuỗi có ý nghĩa hoặc cấu hình formatter; không để người dùng phải đoán ô trống có nghĩa gì.
-- **Độ dài không đồng nhất:** bảo đảm các hàng có cùng số cột và cùng thứ tự trường.
-- **Chuỗi rất dài:** giới hạn chiều rộng hoặc wrap để không làm vỡ bố cục terminal.
-- **Nhiều dòng:** kiểm tra cách TextWrapper xử lý newline; có thể cần chuẩn hóa thành một dòng hoặc chủ động wrap.
-- **Số lượng bản ghi lớn:** phân trang hoặc giới hạn số hàng trả về thay vì in hàng nghìn dòng cùng lúc.
+- **Empty lists:** decide whether to display a header-only table or a “No data” message. When a table has zero data rows, a dedicated message is usually clearer.
+- **Null values:** replace with a meaningful string or configure a formatter; do not leave users guessing what a blank cell means.
+- **Inconsistent row lengths:** ensure every row has the same column count and field order.
+- **Very long strings:** cap widths or wrap so they do not break the terminal layout.
+- **Multi-line text:** check how TextWrapper handles newlines; you may need to normalize to a single line or wrap intentionally.
+- **Large record counts:** paginate or limit returned rows instead of printing thousands of lines at once.
 
-Nếu dữ liệu đến từ database, nên chọn đúng cột và giới hạn số bản ghi ở truy vấn/service. Đừng tải toàn bộ bảng dữ liệu lớn chỉ để render một trang terminal.
+If data comes from a database, project only the required columns and limit rows at the query/service layer. Do not load an entire large table just to render a single terminal page.
 
-## 12. Khác biệt package khi nâng lên Spring Shell 4.x
+## 12. Package Differences When Upgrading to Spring Shell 4.x
 
-Các model vẫn có tên quen thuộc, nhưng API table trong Spring Shell 4.0.4 nằm trong package JLine-specific:
+Model names remain familiar, but the table API in Spring Shell 4.0.4 resides in a JLine-specific package:
 
 | Spring Shell 3.1.x | Spring Shell 4.0.4 |
 |---|---|
@@ -365,7 +365,7 @@ Các model vẫn có tên quen thuộc, nhưng API table trong Spring Shell 4.0.
 | org.springframework.shell.table.TableBuilder | org.springframework.shell.jline.tui.table.TableBuilder |
 | org.springframework.shell.table.BorderStyle | org.springframework.shell.jline.tui.table.BorderStyle |
 
-Ví dụ import trong Spring Shell 3.x:
+Example imports in Spring Shell 3.x:
 
 ~~~java
 import org.springframework.shell.table.ArrayTableModel;
@@ -374,7 +374,7 @@ import org.springframework.shell.table.TableBuilder;
 import org.springframework.shell.table.TableModel;
 ~~~
 
-Import trong Spring Shell 4.0.4:
+Imports in Spring Shell 4.0.4:
 
 ~~~java
 import org.springframework.shell.jline.tui.table.ArrayTableModel;
@@ -383,52 +383,52 @@ import org.springframework.shell.jline.tui.table.TableBuilder;
 import org.springframework.shell.jline.tui.table.TableModel;
 ~~~
 
-Khi nâng cấp, cập nhật package import theo API đang dùng và kiểm tra dependency JLine của ứng dụng. Nếu project chỉ có core module mà không có module cung cấp JLine table API, các import trong package jline.tui.table sẽ không có trên compile classpath.
+When upgrading, update package imports to match the API in use and verify your application's JLine dependencies. If a project only includes the core module without the module providing the JLine table API, imports under jline.tui.table will not exist on the compile classpath.
 
-Không trộn class TableModel của package 3.x với ArrayTableModel hoặc TableBuilder của package 4.x. Dù tên lớp giống nhau, chúng thuộc hai package khác nhau và không thể truyền qua lại như cùng một kiểu Java.
+Do not mix TableModel from the 3.x package with ArrayTableModel or TableBuilder from the 4.x package. Even though class names match, they belong to different packages and are incompatible Java types.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Không thấy hàng tiêu đề | Mảng không có hàng header hoặc BeanListTableModel dùng constructor propertyNames | Thêm hàng đầu tiên hoặc dùng constructor LinkedHashMap để tạo header |
-| Cột xuất hiện sai thứ tự | Property list hoặc map không giữ thứ tự mong muốn | Truyền propertyNames rõ ràng hoặc dùng LinkedHashMap |
-| BeanListTableModel không đọc được cột | Tên property không đúng hoặc object không có JavaBean property tương ứng | Kiểm tra getter và tên property |
-| Bảng báo lỗi khi đọc một ô | Các hàng có số cột không đồng nhất hoặc index sai | Kiểm tra kích thước từng hàng và chỉ số row/column |
-| Giá trị object hiển thị khó hiểu | Formatter mặc định dùng toString() | Chuyển đổi giá trị trước hoặc cấu hình formatter |
-| Bảng quá rộng | Nội dung dài và sizing strategy cấp quá nhiều không gian | Giới hạn width, wrap/crop và chỉ chọn cột cần thiết |
-| Bảng không có viền | Chưa cấu hình border hoặc đang dùng BorderStyle.air | Chọn addHeaderBorder, addOutlineBorder hoặc addFullBorder |
-| Import table không biên dịch sau khi nâng 4.x | Package đã chuyển sang jline.tui.table | Cập nhật import và kiểm tra dependency JLine |
-| Header bị lặp | Đã thêm header trong dữ liệu rồi lại thêm một hàng header ở model bean | Chỉ dùng một cách tạo header |
+| No header row shown | Array lacks a header row or BeanListTableModel uses the propertyNames constructor | Add a first row or use the LinkedHashMap constructor to generate headers |
+| Columns appear in the wrong order | Property list or map does not preserve the desired order | Pass propertyNames explicitly or use LinkedHashMap |
+| BeanListTableModel fails to read a column | Incorrect property name or object lacks a matching JavaBean property | Check getters and property names |
+| Table throws an error when reading a cell | Rows have uneven column counts or wrong indices | Check row sizes and row/column indices |
+| Object values render awkwardly | Default formatter calls toString() | Convert values beforehand or configure a formatter |
+| Table is too wide | Long content and sizing strategy allocate too much space | Cap width, wrap/crop, and select only essential columns |
+| Table has no borders | No border configured or BorderStyle.air is used | Choose addHeaderBorder, addOutlineBorder, or addFullBorder |
+| Table imports fail to compile after upgrading to 4.x | Package moved to jline.tui.table | Update imports and check the JLine dependency |
+| Duplicate header | Header added in data and again by a bean model | Use only one way to define the header |
 
-## 14. Quy trình xây dựng bảng cho command
+## 14. Workflow for Building a Command Table
 
-1. Xác định nguồn dữ liệu: Object[][], List<Object[]>, List<Bean> hay dữ liệu cần tính toán.
-2. Chọn ArrayTableModel, TableModelBuilder, BeanListTableModel hoặc tự triển khai TableModel.
-3. Quyết định hàng header được tạo trong mảng, trong builder hay bằng LinkedHashMap.
-4. Chọn cột hiển thị và thứ tự cột; không đưa trường nhạy cảm hoặc nội bộ vào output.
-5. Chuẩn hóa giá trị null, ngày tháng, số tiền và chuỗi dài trước khi render.
-6. Dùng TableBuilder để cấu hình border, sizing, wrapping và alignment.
-7. Gọi render(width) với chiều rộng terminal hợp lý.
-8. Kiểm tra bảng với danh sách rỗng, một dòng, nhiều dòng và giá trị dài.
-9. Khi nâng cấp 4.x, đổi package sang org.springframework.shell.jline.tui.table và xác nhận module cần thiết có trên classpath.
+1. Identify the data source: Object[][], List<Object[]>, List<Bean>, or computed data.
+2. Choose ArrayTableModel, TableModelBuilder, BeanListTableModel, or implement TableModel directly.
+3. Decide whether the header row comes from the array, the builder, or a LinkedHashMap.
+4. Select visible columns and column order; exclude sensitive or internal fields from output.
+5. Normalize null values, dates, currency amounts, and long strings before rendering.
+6. Use TableBuilder to configure borders, sizing, wrapping, and alignment.
+7. Call render(width) with a sensible terminal width.
+8. Test the table with empty lists, single rows, multiple rows, and long values.
+9. When upgrading to 4.x, switch packages to org.springframework.shell.jline.tui.table and confirm the required module is on the classpath.
 
-## 15. Tổng kết
+## 15. Summary
 
-TableModel là hợp đồng cung cấp dữ liệu theo hàng và cột; TableBuilder quyết định cách dữ liệu được trình bày trong terminal. ArrayTableModel phù hợp với mảng hai chiều hoặc danh sách hàng đã chuyển thành Object[][]. TableModelBuilder giúp thêm dữ liệu từng hàng. BeanListTableModel đọc property từ danh sách JavaBean, cho phép chọn cột và dùng LinkedHashMap để đặt nhãn tiêu đề.
+TableModel is the contract that supplies row-and-column data; TableBuilder decides how that data is presented in the terminal. ArrayTableModel fits two-dimensional arrays or row lists converted to Object[][]. TableModelBuilder helps append data row by row. BeanListTableModel reads properties from a list of JavaBeans, letting you select columns and use LinkedHashMap for header labels.
 
-Hãy chọn model theo hình dạng dữ liệu, giữ số cột nhất quán, kiểm soát header và định dạng giá trị trước khi render. Spring Shell 3.1.x dùng package org.springframework.shell.table; API table trong Spring Shell 4.0.4 dùng org.springframework.shell.jline.tui.table. Khi nâng cấp, cập nhật import và kiểm tra dependency JLine cùng các trường hợp dữ liệu rỗng, null và cột dài.
+Choose the model that matches your data shape, keep column counts consistent, control headers, and format values before rendering. Spring Shell 3.1.x uses the org.springframework.shell.table package; the table API in Spring Shell 4.0.4 uses org.springframework.shell.jline.tui.table. When upgrading, update imports and check JLine dependencies along with empty data, nulls, and wide-column edge cases.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.x TableModel API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableModel.html) — hợp đồng getRowCount, getColumnCount, getValue và transpose.
-- [Spring Shell 3.1.x ArrayTableModel API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/ArrayTableModel.html) — model lấy dữ liệu từ mảng hai chiều theo hàng.
-- [Spring Shell 3.1.x BeanListTableModel API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/BeanListTableModel.html) — model từ Iterable bean, chọn property và header map.
-- [Spring Shell 3.1.x TableModelBuilder API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableModelBuilder.html) — tạo model tăng dần bằng addRow và addValue.
-- [Spring Shell 3.1.x TableBuilder API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableBuilder.html) — cấu hình border và xây Table.
-- [Spring Shell 3.1.x Table API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/Table.html) — render bảng theo chiều rộng khả dụng.
-- [Spring Shell 4.0.4 ArrayTableModel API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/ArrayTableModel.html) — mảng hai chiều trong package JLine table.
-- [Spring Shell 4.0.4 BeanListTableModel API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/BeanListTableModel.html) — danh sách bean và property được chọn.
-- [Spring Shell 4.0.4 TableModelBuilder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModelBuilder.html) — xây dựng model từng hàng.
-- [Spring Shell 4.0.4 TableBuilder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html) — border, cell matcher và cách dựng bảng.
-- [Spring Shell 4.0.3 Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html) — formatter, size constraints, wrapping, alignment và render.
+- [Spring Shell 3.1.x TableModel API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableModel.html) — contract for getRowCount, getColumnCount, getValue, and transpose.
+- [Spring Shell 3.1.x ArrayTableModel API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/ArrayTableModel.html) — model backed by a row-major two-dimensional array.
+- [Spring Shell 3.1.x BeanListTableModel API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/BeanListTableModel.html) — model from an Iterable of beans, property selection, and header map.
+- [Spring Shell 3.1.x TableModelBuilder API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableModelBuilder.html) — incremental model creation via addRow and addValue.
+- [Spring Shell 3.1.x TableBuilder API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/TableBuilder.html) — border configuration and building a Table.
+- [Spring Shell 3.1.x Table API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/table/Table.html) — rendering tables within available width.
+- [Spring Shell 4.0.4 ArrayTableModel API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/ArrayTableModel.html) — two-dimensional array model in the JLine table package.
+- [Spring Shell 4.0.4 BeanListTableModel API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/BeanListTableModel.html) — bean list and selected properties.
+- [Spring Shell 4.0.4 TableModelBuilder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModelBuilder.html) — building a model row by row.
+- [Spring Shell 4.0.4 TableBuilder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html) — borders, cell matchers, and table construction.
+- [Spring Shell 4.0.3 Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html) — formatters, size constraints, wrapping, alignment, and rendering.

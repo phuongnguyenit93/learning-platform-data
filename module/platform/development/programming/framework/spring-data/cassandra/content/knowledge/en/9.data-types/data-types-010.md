@@ -1,43 +1,43 @@
-# Enum, kiểu giá trị nghiệp vụ và biểu diễn lưu trữ trong Spring Data Cassandra
+# Enums, Domain Value Types, and Storage Representations in Spring Data Cassandra
 
-Trong mô hình nghiệp vụ Java, chúng ta thường dùng `enum`, `Money`, `CurrencyCode`, `OrderStatus` hoặc `ShippingAddress` để diễn đạt dữ liệu có ý nghĩa. Nhưng **Apache Cassandra không có kiểu CQL `ENUM` riêng** và không tự hiểu các bất biến của những kiểu Java này. Trước khi Spring Data Cassandra ghi một entity, mỗi giá trị nghiệp vụ phải được chuyển thành **biểu diễn lưu trữ phù hợp schema CQL**.
+In Java domain models, we frequently use `enum`, `Money`, `CurrencyCode`, `OrderStatus`, or `ShippingAddress` to express meaningful data. However, **Apache Cassandra has no native CQL `ENUM` type** and does not enforce the invariants of those Java types automatically. Before Spring Data Cassandra writes an entity, each domain value must be converted into a **storage representation compatible with the CQL schema**.
 
-Bài thuộc chương **Kiểu dữ liệu** của module **SPRING_DATA_CASSANDRA**. Trọng tâm là cách chọn kiểu CQL cho enum và value object, chuyển đổi dữ liệu bằng Spring Data, bảo đảm tương thích khi nghiệp vụ thay đổi và tránh để lựa chọn kiểu dữ liệu làm hỏng truy vấn theo partition key. Ví dụ áp dụng cho Java 17+, Spring Data Cassandra hiện đại và Apache Cassandra thông dụng; chi tiết API có thể thay đổi giữa các phiên bản.
+This lesson belongs to the **Data Types** chapter of the **SPRING_DATA_CASSANDRA** module. The focus is on choosing CQL types for enums and value objects, converting data with Spring Data, preserving compatibility as domain rules evolve, and preventing type choices from breaking partition-key queries. Examples target Java 17+, modern Spring Data Cassandra, and mainstream Apache Cassandra; exact API details may vary across versions.
 
-## 1. Từ mô hình nghiệp vụ đến dữ liệu được Cassandra lưu
+## 1. From Domain Model to Cassandra Storage
 
-Một hệ thống đơn hàng có các khái niệm:
+An order system contains concepts such as:
 
-- **Trạng thái**: `PENDING`, `PAID`, `CANCELLED` là tập giá trị có tên, thích hợp cho `enum` trong Java.
-- **Số tiền**: giá trị thập phân chính xác, không nên dùng `double` để đại diện tiền tệ.
-- **Đơn vị tiền**: mã như `VND` hoặc `USD`, cần kiểm tra tính hợp lệ.
-- **Địa chỉ giao hàng**: nhóm trường có quan hệ với nhau, có thể đặt trong nhiều cột hoặc một user-defined type (UDT).
+- **Status:** `PENDING`, `PAID`, and `CANCELLED` form a named set of values, well suited for a Java `enum`.
+- **Amount:** an exact decimal value; `double` should never represent money.
+- **Currency:** a code such as `VND` or `USD`, requiring format/domain validation.
+- **Shipping address:** a group of related fields placed in multiple columns or a user-defined type (UDT).
 
-Luồng dữ liệu khi dùng `CassandraRepository` hay `CassandraTemplate`:
+Data flow when using `CassandraRepository` or `CassandraTemplate`:
 
 ```mermaid
 flowchart LR
-    APP["Giá trị nghiệp vụ Java"] --> MAP["Spring Data Cassandra mapping / converters"]
+    APP["Java Domain Value"] --> MAP["Spring Data Cassandra mapping / converters"]
     MAP --> DRIVER["Java driver / CQL codec"]
-    DRIVER --> CQL["Cột CQL: text, decimal, date, UDT..."]
-    CQL --> BACK["Đọc CQL và chuyển ngược"]
+    DRIVER --> CQL["CQL Column: text, decimal, date, UDT..."]
+    CQL --> BACK["Read CQL and convert back"]
     BACK --> APP
 ```
 
-Bốn quyết định cần tách biệt:
+Separate four distinct decisions:
 
-| Quyết định | Ví dụ | Ảnh hưởng |
+| Decision | Example | Impact |
 | --- | --- | --- |
-| Kiểu Java | `OrderStatus`, `CurrencyCode`, `BigDecimal` | Tính rõ ràng và bất biến ở tầng nghiệp vụ. |
-| Biểu diễn CQL | `text`, `int`, `decimal`, `frozen<shipping_address>` | Khả năng tương thích và giới hạn do Cassandra áp dụng. |
-| Cách chuyển đổi | Converter hoặc ánh xạ UDT | Ghi/đọc hai chiều, xử lý giá trị không nhận diện được. |
-| Mô hình bảng | `orders_by_id`, `orders_by_status_day` | Truy vấn nào hiệu quả, partition nào bị nóng, cách paging. |
+| Java type | `OrderStatus`, `CurrencyCode`, `BigDecimal` | Clarity and invariants at the business layer. |
+| CQL representation | `text`, `int`, `decimal`, `frozen<shipping_address>` | Compatibility and constraints enforced by Cassandra. |
+| Conversion strategy | Converters or UDT mapping | Bidirectional read/write and handling unrecognized values. |
+| Table model | `orders_by_id`, `orders_by_status_day` | Which queries are efficient, which partitions become hot, and how paging works. |
 
-Một bộ converter tốt không thể sửa một schema có partition key sai. Ngược lại, chọn partition key đúng không bảo đảm enum hoặc số tiền được chuyển đổi đúng khi Java và CQL có kiểu khác nhau.
+A great converter cannot fix a schema with the wrong partition key. Conversely, picking the right partition key does not ensure enums or monetary amounts convert cleanly if Java and CQL types disagree.
 
-## 2. CQL không có ENUM: chọn `text` hay `int`?
+## 2. CQL Has No `ENUM`: Choose `text` or `int`?
 
-Giả sử Java định nghĩa:
+Suppose Java defines:
 
 ```java
 public enum OrderStatus {
@@ -47,26 +47,26 @@ public enum OrderStatus {
 }
 ```
 
-Ta có thể lưu trạng thái bằng nhiều cách:
+Status can be stored in several ways:
 
-| Biểu diễn CQL | Ví dụ lưu | Ưu điểm | Rủi ro |
+| CQL Representation | Stored Example | Pros | Risks |
 | --- | --- | --- | --- |
-| `text` hoặc `varchar` chứa tên Java enum | `"PENDING"`, `"PAID"` | Dễ đọc, dễ quan sát CQL. | Đổi tên hằng enum có thể làm dữ liệu cũ không ánh xạ được. |
-| `text` chứa mã nghiệp vụ ổn định | `"pending"`, `"paid"` | Tách mã lưu trữ khỏi tên trong source; phù hợp hệ thống có nhiều client. | Cần quy tắc mapping và quản lý mã. |
-| `int` chứa mã nghiệp vụ định trước | `10`, `20`, `30` | Biểu diễn ngắn, có thể dùng khi hợp đồng dữ liệu định nghĩa mã số. | Khó đọc trực tiếp; không được nhầm với ordinal của enum. |
-| `int` chứa `ordinal()` | `0`, `1`, `2` | Ít code ban đầu. | **Rất dễ sai:** sắp xếp/chèn enum làm thay đổi nghĩa của số đã lưu. |
+| `text` or `varchar` holding the Java enum name | `"PENDING"`, `"PAID"` | Human-readable and easy to inspect in CQL. | Renaming an enum constant breaks reading legacy data. |
+| `text` holding a stable domain code | `"pending"`, `"paid"` | Decouples storage codes from source identifiers; suits multi-client systems. | Requires explicit mapping rules and code governance. |
+| `int` holding a predefined numeric code | `10`, `20`, `30` | Compact representation when data contracts define numeric codes. | Harder to read directly; never confuse with enum ordinal. |
+| `int` holding `ordinal()` | `0`, `1`, `2` | Minimal initial code. | **Extremely fragile:** reordering or inserting enum constants silently changes the meaning of stored numbers. |
 
-Đặc biệt, không nên lưu `OrderStatus.ordinal()`. Nếu mã `1` ban đầu là `PAID`, nhưng sau đó lập trình viên chèn thêm một enum ở vị trí trước nó, dữ liệu cũ có thể bị hiểu thành trạng thái khác mà không có lỗi cú pháp.
+In particular, never store `OrderStatus.ordinal()`. If code `1` originally meant `PAID`, and a developer later inserts another enum constant before it, legacy rows silently decode into the wrong status with zero syntax errors.
 
-Cassandra **không tự giới hạn** nội dung của cột `text` theo tập giá trị trong enum Java. Một client CQL khác vẫn có thể ghi `"refunded_later"` hay `"Piad"` nếu có quyền `MODIFY`. Cần kiểm tra hợp lệ ở tầng ứng dụng và quản lý hợp đồng dữ liệu giữa các client.
+Cassandra **does not restrict** a `text` column's contents to the values of your Java enum. Another CQL client with `MODIFY` privileges could still write `"refunded_later"` or `"Piad"`. Enforce validation in the application layer and govern the data contract across clients.
 
-### Khuyến nghị mặc định
+### Default Recommendation
 
-Đối với trường trạng thái nghiệp vụ có thể thay đổi theo thời gian, hãy cân nhắc **`text` chứa một mã ổn định** như `"pending"` hoặc `"paid"`. Mã là hợp đồng dữ liệu; tên hằng Java chỉ là chi tiết triển khai. Khi hệ thống đã quy định mã `int` ổn định và các bên cùng tuân thủ, `int` vẫn hợp lệ.
+For domain status fields that may evolve over time, prefer **`text` holding a stable code** such as `"pending"` or `"paid"`. The code is the data contract; the Java constant name is an implementation detail. When a system already standardizes on stable `int` codes followed by all consumers, `int` remains valid.
 
-## 3. Thiết kế enum với mã lưu trữ ổn định
+## 3. Designing Enums with Stable Storage Codes
 
-Không để tên `enum.name()` vô tình trở thành giao thức lưu trữ nếu nghiệp vụ muốn quyền đổi tên hằng trong Java.
+Avoid letting `enum.name()` accidentally become the storage protocol if the domain needs the freedom to rename Java constants.
 
 ```java
 import java.util.Arrays;
@@ -96,16 +96,16 @@ public enum OrderStatus {
 }
 ```
 
-Ở đây:
+Here:
 
-- `PENDING` là tên hằng dành cho Java; `"pending"` là biểu diễn được ghi trong Cassandra.
-- Có thể đổi tên hằng Java trong một lần refactor mà vẫn giữ nguyên `storageCode` và dữ liệu đã lưu.
-- `fromStorageCode` xử lý chiều đọc và **báo lỗi có chủ đích** khi gặp mã lạ, thay vì âm thầm gán sang một trạng thái sai.
+- `PENDING` is the Java constant name; `"pending"` is the representation stored in Cassandra.
+- You can rename Java constants during refactoring while keeping `storageCode` and persisted data intact.
+- `fromStorageCode` handles reads and **fails intentionally** on unknown codes rather than silently mapping to an incorrect status.
 
-Ví dụ bảng:
+Table example:
 
 ```sql
--- Giả sử keyspace commerce đã tồn tại.
+-- Assume the commerce keyspace already exists.
 CREATE TABLE commerce.orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -128,13 +128,13 @@ INSERT INTO commerce.orders_by_id (
 );
 ```
 
-Trong CQL, `status` là `text` còn giá trị `'pending'` là string literal. Cột `total_amount` dùng `decimal` để lưu thập phân với độ chính xác không cố định kiểu số thực dấu phẩy động. `currency_code` là cột riêng, vì **một số tiền không xác định đầy đủ nếu thiếu đơn vị tiền tệ**.
+In CQL, `status` is `text` and `'pending'` is a string literal. `total_amount` uses `decimal` for exact decimal precision without binary floating-point rounding errors. `currency_code` is its own column because **a monetary amount is incomplete without its currency**.
 
-## 4. Mapping enum bằng Spring Data Cassandra
+## 4. Mapping Enums in Spring Data Cassandra
 
-Trong ứng dụng Spring Data Cassandra, ta có thể chủ động chuyển `OrderStatus` thành `String` khi ghi, và đổi ngược khi đọc. Cách này tránh phụ thuộc vào hành vi mặc định của từng phiên bản mapping framework khi hợp đồng lưu trữ đòi hỏi mã ổn định.
+In a Spring Data Cassandra application, you can explicitly convert `OrderStatus` to `String` on write and back on read. This avoids relying on default framework behavior across versions when the storage contract mandates stable codes.
 
-### 4.1. Converter cho hai chiều
+### 4.1. Bidirectional Converters
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -166,9 +166,9 @@ public final class OrderStatusReadConverter
 }
 ```
 
-`@WritingConverter` và `@ReadingConverter` chỉ rõ hướng chuyển đổi, giúp Spring Data không nhầm một converter đọc với converter ghi. Các class trên có thể để trong những file Java riêng trong ứng dụng thật.
+`@WritingConverter` and `@ReadingConverter` clarify conversion direction so Spring Data never mistakes a reading converter for a writing converter. Each class can live in its own Java file in a real application.
 
-### 4.2. Đăng ký `CassandraCustomConversions`
+### 4.2. Registering `CassandraCustomConversions`
 
 ```java
 import java.util.List;
@@ -189,9 +189,9 @@ public class CassandraValueConversionConfig {
 }
 ```
 
-Đây là cấu hình minh họa cho ứng dụng có Spring Data Cassandra phù hợp. Nếu dự án đã khai báo `CassandraCustomConversions` hoặc dùng cấu hình dựa trên `AbstractCassandraConfiguration`, **gộp các converter vào cấu hình hiện hành** thay vì tạo nhiều bean chồng chéo. Với phiên bản Spring Data cụ thể, kiểm tra cơ chế đăng ký converter và các converter đã có của dự án.
+This configuration illustrates a Spring Data Cassandra setup. If the project already defines `CassandraCustomConversions` or extends `AbstractCassandraConfiguration`, **merge these converters into the existing configuration** rather than registering conflicting beans. Check converter registration hooks and existing converters for your exact Spring Data version.
 
-### 4.3. Ánh xạ entity
+### 4.3. Entity Mapping
 
 ```java
 import java.math.BigDecimal;
@@ -248,7 +248,7 @@ public interface OrderRepository
 }
 ```
 
-Đường đi dữ liệu:
+Data path:
 
 ```text
 Java:   OrderStatus.PAID
@@ -266,15 +266,15 @@ Spring: OrderStatusReadConverter
 Java:   OrderStatus.PAID
 ```
 
-Khi gọi `repository.save(order)`, mapper dùng converter ghi cho thuộc tính trạng thái; khi gọi `repository.findById(id)`, mapper dùng converter đọc. `CassandraTemplate` hoạt động với cùng metadata entity/conversion service đã cấu hình.
+When `repository.save(order)` runs, the mapper invokes the write converter for `status`; when `repository.findById(id)` runs, it invokes the read converter. `CassandraTemplate` uses the same configured entity metadata and conversion service.
 
-**Chú ý:** `@Column("status")` chỉ chọn **tên cột**, không khai báo enum hợp lệ hay quyết định `text`/`int`. CQL schema và converter mới quyết định dạng dữ liệu được gửi tới driver.
+**Note:** `@Column("status")` only sets the **column name**; it does not declare valid enum values or choose `text` vs. `int`. The CQL schema and converters determine what gets sent to the driver.
 
-## 5. Value object: kiểu nghiệp vụ mang bất biến
+## 5. Value Objects: Domain Types Carrying Invariants
 
-Value object biểu diễn một giá trị qua **ý nghĩa và bất biến**, thường không có định danh độc lập như entity. Ví dụ `CurrencyCode` luôn phải có đúng ba chữ cái in hoa; `Money` gồm số lượng và mã tiền.
+A value object represents a value through its **meaning and invariants**, typically without an independent identity like an entity. For example, `CurrencyCode` must always have three uppercase letters; `Money` pairs an amount with a currency code.
 
-Java 17 có thể viết:
+In Java 17:
 
 ```java
 import java.util.Locale;
@@ -297,16 +297,16 @@ public record CurrencyCode(String value) {
 }
 ```
 
-Điều kiện trên chỉ kiểm tra **định dạng**; không chứng minh mã có thực sự nằm trong danh mục tiền tệ được doanh nghiệp chấp nhận. Nếu cần, hãy kiểm tra thêm bằng bộ mã chuẩn hoặc danh sách tiền tệ được hỗ trợ.
+The check above validates **format** only; it does not verify that the code belongs to the business's supported currencies. If needed, validate against standard ISO codes or a supported-currency catalog.
 
-Converter cho một value object lưu trong **một cột `text`**:
+Converters for a value object stored in a **single `text` column**:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.WritingConverter;
 import org.springframework.data.convert.ReadingConverter;
 
-// Có thể đặt mỗi public type trong file riêng.
+// Each public type can be placed in its own file.
 @WritingConverter
 public final class CurrencyWriteConverter
         implements Converter<CurrencyCode, String> {
@@ -328,11 +328,11 @@ public final class CurrencyReadConverter
 }
 ```
 
-Khi sử dụng `CurrencyCode` thay cho `String` trong entity, bổ sung **cả hai converter** vào bean `CassandraCustomConversions` đang có. Một converter từ `CurrencyCode` sang `String` không thể tự tạo thêm cột lưu số tiền; điều đó là bài toán mô hình dữ liệu.
+When using `CurrencyCode` instead of `String` in an entity, register **both converters** in the existing `CassandraCustomConversions` bean. A converter from `CurrencyCode` to `String` cannot create an extra column to store the amount; that belongs to data modeling.
 
-### Value object nhiều thuộc tính không thể ép tùy tiện vào một cột
+### Multi-Attribute Value Objects Cannot Be Arbitrarily Forced into One Column
 
-Giả sử:
+Suppose:
 
 ```java
 import java.math.BigDecimal;
@@ -349,19 +349,19 @@ public record Money(BigDecimal amount, CurrencyCode currency) {
 }
 ```
 
-Có hai cách biểu diễn thường gặp:
+Two common representations exist:
 
-1. **Tách thành các cột** `total_amount decimal` và `currency_code text`. Rất dễ đọc qua CQL, linh hoạt cho các bảng được thiết kế theo truy vấn. Dịch vụ có thể dựng lại `Money` từ hai cột khi đi từ persistence model sang domain model.
-2. **Dùng UDT** có các trường `amount` và `currency_code` nếu cần đóng gói một cấu trúc được lưu như một giá trị Cassandra. Cách này cần schema UDT, ánh xạ/codec thích hợp và kế hoạch thay đổi cấu trúc.
+1. **Split into separate columns** `total_amount decimal` and `currency_code text`. Very readable in CQL and flexible across query-driven tables. Services reconstruct `Money` from the two columns when mapping from persistence models to domain models.
+2. **Use a UDT** with fields `amount` and `currency_code` if you want to encapsulate a structure stored as a single Cassandra value. This requires a UDT schema, appropriate mapping/codecs, and an evolution plan.
 
-Không lưu tiền bằng `double` hoặc `float` nếu nghiệp vụ yêu cầu tính toán thập phân chính xác. `decimal` trong CQL phù hợp với Java `BigDecimal`, nhưng quy tắc **làm tròn, số chữ số thập phân, giới hạn tiền và quy đổi đơn vị** vẫn thuộc tầng nghiệp vụ.
+Never store money using `double` or `float` when business logic requires exact decimal math. CQL `decimal` aligns with Java `BigDecimal`, while **rounding rules, decimal places, bounds, and unit conversions** remain business-layer responsibilities.
 
-## 6. Khi nào dùng UDT để lưu một nhóm giá trị?
+## 6. When to Use a UDT to Store a Group of Values
 
-Apache Cassandra hỗ trợ **user-defined type (UDT)**: một cấu trúc đặt tên chứa các trường CQL xác định trước. UDT phù hợp với một nhóm giá trị gắn chặt với bản ghi, ví dụ địa chỉ giao hàng.
+Apache Cassandra supports **user-defined types (UDTs)**: named structures holding predefined CQL fields. UDTs suit tightly coupled groups of values attached to a row, such as a shipping address.
 
 ```sql
--- Giả sử đang dùng keyspace commerce.
+-- Assume the commerce keyspace is active.
 CREATE TYPE commerce.shipping_address (
     line1 text,
     city text,
@@ -383,9 +383,9 @@ INSERT INTO commerce.orders_with_shipping (
 );
 ```
 
-`frozen<shipping_address>` lưu nhóm trường như một giá trị được xử lý nguyên khối cho thao tác cập nhật: khi muốn đổi một thành phần, ứng dụng thường phải cung cấp **giá trị UDT mới hoàn chỉnh**. Bản chất atomicity và thao tác riêng lẻ của non-frozen UDT còn tùy phiên bản và schema, vì vậy cần phân biệt rõ hai mô hình khi thiết kế.
+`frozen<shipping_address>` stores the field group as one value updated wholesale: to change a single component, the application normally supplies the **complete new UDT value**. Atomicity and field-level operations on non-frozen UDTs vary by version and schema, so distinguish the two models clearly during design.
 
-Trong Spring Data Cassandra có thể ánh xạ kiểu này bằng `@UserDefinedType` và `@Field`:
+In Spring Data Cassandra, map this type using `@UserDefinedType` and `@Field`:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Field;
@@ -447,34 +447,34 @@ public class OrderWithShipping {
 }
 ```
 
-Trong ví dụ này, mã enum `status` tiếp tục được xử lý qua converter của phần trước, còn `shipping_address` đi theo đường mapping UDT. Không cần viết một converter `ShippingAddress -> String` để serialize toàn bộ địa chỉ thành JSON nếu schema đã chọn UDT.
+In this example, the `status` enum continues using the converters from Section 4, while `shipping_address` uses UDT mapping. You do not need a `ShippingAddress -> String` converter to serialize the address as JSON once the schema chooses a UDT.
 
-### UDT hay nhiều cột?
+### UDT or Multiple Flat Columns?
 
-| Tiêu chí | Nhiều cột phẳng | UDT |
+| Criterion | Multiple Flat Columns | UDT |
 | --- | --- | --- |
-| Truy vấn | Dễ chọn riêng từng cột và thiết kế access pattern. | Thể hiện cấu trúc lồng nhau; thao tác theo field phụ thuộc frozen/non-frozen. |
-| Mapping Java | Entity chứa các thuộc tính trực tiếp. | Có thể dùng `@UserDefinedType` cho kiểu con. |
-| Thay đổi schema | Thêm cột mới tương đối đơn giản, vẫn cần xét tương thích. | Thay đổi UDT cần xem giới hạn `ALTER TYPE`, client/driver và version. |
-| Cập nhật | Có thể cập nhật các cột độc lập. | Với `frozen`, thường thay cả giá trị. |
-| Phù hợp | Thuộc tính cần thao tác/đọc riêng, ưu tiên đơn giản. | Nhóm giá trị có cấu trúc chung và vòng đời gắn với bản ghi. |
+| Queries | Easy to select individual columns and design access paths. | Expresses nested structure; field-level ops depend on frozen/non-frozen. |
+| Java mapping | Entity holds attributes directly. | Uses `@UserDefinedType` for the nested type. |
+| Schema evolution | Adding new columns is relatively simple, still checking compatibility. | Changing a UDT requires checking `ALTER TYPE`, client/driver, and version limits. |
+| Updates | Columns can be updated independently. | With `frozen`, usually replaces the whole value. |
+| Best suited for | Attributes read/edited independently, favoring simplicity. | Cohesive structured value groups sharing the record's lifecycle. |
 
-Không chọn UDT chỉ để mô phỏng entity quan hệ hoặc giảm số file Java. Mô hình dữ liệu Cassandra vẫn phải xuất phát từ truy vấn và partition key.
+Never choose a UDT merely to imitate relational entities or reduce Java file counts. Cassandra data modeling still starts from queries and partition keys.
 
-## 7. Cẩn thận với trạng thái trong partition key và truy vấn theo enum
+## 7. Watch Out for Status in Partition Keys and Querying by Enum
 
-Một lỗi phổ biến là lưu `status text` rồi mong có thể tìm mọi đơn hàng đang `paid` bằng:
+A common mistake is storing `status text` and expecting to find all `paid` orders via:
 
 ```sql
--- Với orders_by_id có PRIMARY KEY (order_id), câu này không phải
--- đường truy vấn một partition hiệu quả.
+-- With orders_by_id having PRIMARY KEY (order_id), this is not
+-- an efficient single-partition query path.
 SELECT * FROM commerce.orders_by_id
 WHERE status = 'paid';
 ```
 
-Không có index hoặc mô hình truy cập bổ sung phù hợp, Cassandra không thể định tuyến câu truy vấn này như một truy vấn theo `order_id`. Spring Data repository và converter enum **không tự tạo index hay thay đổi partition key**.
+Without an appropriate index or secondary access model, Cassandra cannot route this query like an `order_id` lookup. Spring Data repositories and enum converters **do not create indexes or change partition keys**.
 
-Nếu nghiệp vụ cần “50 đơn hàng mới nhất có trạng thái `paid` trong một tenant/ngày”, có thể thiết kế bảng đọc chuyên biệt:
+If the business needs "the 50 most recent `paid` orders for a tenant/day," design a dedicated read table:
 
 ```sql
 CREATE TABLE commerce.orders_by_tenant_status_day (
@@ -489,7 +489,7 @@ CREATE TABLE commerce.orders_by_tenant_status_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Đường đọc:
+Read path:
 
 ```sql
 SELECT created_at, order_id, customer_id, total_amount
@@ -500,70 +500,70 @@ WHERE tenant_id = 'store-42'
 LIMIT 50;
 ```
 
-**Đánh đổi rất quan trọng:** khi `status` nằm trong partition key, việc chuyển đơn từ `pending` sang `paid` là **chuyển vị trí dữ liệu sang partition khác**, không thể chỉ `UPDATE` primary key tại chỗ. Ứng dụng phải duy trì bảng đọc bằng các thao tác ghi/xóa theo khóa phù hợp, xử lý thử lại và sai lệch tạm thời nếu cần nhiều bảng. Ngoài ra, tổ hợp trạng thái/ngày ít phân tán có thể tạo **hot partition** nếu một tenant có lưu lượng quá lớn; cân nhắc bucket khi số liệu thực tế yêu cầu.
+**Critical trade-off:** when `status` is part of the partition key, transitioning an order from `pending` to `paid` means **moving the row to a different partition**—you cannot simply `UPDATE` a primary key in place. The application must maintain the read table via appropriate writes/deletes by key, handling retries and temporary divergence across tables. Additionally, low-cardinality status/day combinations can create a **hot partition** for high-traffic tenants; introduce bucketing when real metrics demand it.
 
-Do đó, quyết định mã enum và vị trí cột trong primary key phải được chốt cùng **thiết kế bảng theo truy vấn**, không chỉ trong class Java.
+Therefore, enum coding and column placement in the primary key must be decided alongside **query-driven table design**, not solely inside Java classes.
 
-## 8. Thay đổi enum an toàn khi hệ thống đã có dữ liệu
+## 8. Evolving Enums Safely When Data Already Exists
 
-Giả sử phiên bản v1 của ứng dụng chỉ có `pending` và `paid`. Phiên bản v2 bổ sung `refunded`. Trong một đợt triển khai cuốn chiếu, các instance v1 và v2 có thể cùng đọc chung bảng. Nếu v1 dùng converter **ném exception với mã lạ**, những bản ghi do v2 tạo có thể khiến v1 lỗi khi đọc.
+Suppose v1 of an application only knows `pending` and `paid`. Version v2 introduces `refunded`. During a rolling deployment, v1 and v2 instances read the same table simultaneously. If v1's converter **throws an exception on unknown codes**, rows created by v2 will cause v1 reads to fail.
 
-Một chiến lược triển khai theo giai đoạn:
+A phased rollout strategy:
 
-1. **Mở rộng bộ đọc trước:** triển khai code hiểu mã mới hoặc có chính sách xử lý unknown value cho toàn bộ reader.
-2. **Bật ghi giá trị mới sau:** chỉ cho producer tạo `refunded` khi các reader đã hỗ trợ.
-3. **Giám sát compatibility:** theo dõi số lần đọc mã lạ, tỉ lệ lỗi mapping và các phiên bản đang chạy.
-4. **Dọn code cũ:** sau khi mọi client đã chuyển đổi, mới bỏ đường tương thích hoặc dữ liệu legacy theo kế hoạch.
+1. **Expand readers first:** deploy code across all readers that recognizes the new code or applies an explicit unknown-value policy.
+2. **Enable writing the new value later:** allow producers to write `refunded` only once all readers support it.
+3. **Monitor compatibility:** track unknown-code occurrences, mapping error rates, and active versions.
+4. **Clean up legacy code:** remove compatibility branches or legacy values only after every client has migrated.
 
-### Nên ném lỗi hay dùng trạng thái `UNKNOWN`?
+### Throw an Exception or Use an `UNKNOWN` Status?
 
-| Chiến lược | Khi thích hợp | Rủi ro |
+| Strategy | When Appropriate | Risk |
 | --- | --- | --- |
-| **Fail fast** với ngoại lệ | Dữ liệu thuộc miền trạng thái đóng, gặp mã lạ là lỗi hệ thống nghiêm trọng. | Trong rolling deployment, reader cũ có thể không đọc được bản ghi mới. |
-| **UNKNOWN sentinel** | Giao diện có thể hiển thị “chưa nhận diện trạng thái” và tiếp tục hoạt động. | Dễ mất **mã gốc** nếu ghi ngược lại thành `unknown`. |
-| **Kiểu giá trị mở** giữ raw code | Tích hợp nhiều phiên bản/client, cần round-trip mã chưa biết. | Domain phức tạp hơn; mỗi business action phải quyết định xử lý mã lạ. |
+| **Fail fast** with an exception | Closed domain state where an unknown code indicates a serious system error. | During rolling deployments, older readers fail on rows written by newer writers. |
+| **`UNKNOWN` sentinel** | UI can display "unrecognized status" and keep operating. | Risks losing the **original code** if accidentally written back as `unknown`. |
+| **Open value type** preserving raw code | Multi-version/multi-client integrations needing lossless round-trips of unknown codes. | Higher domain complexity; each business action must decide how to handle unknown codes. |
 
-Khi cần giữ nguyên mã chưa biết, `enum` thuần có thể không đáp ứng tốt. Có thể dùng một value object như `OrderStatusCode(String raw)`, kèm logic nhận diện các mã chuẩn ở tầng domain. Nếu bắt buộc trả `UNKNOWN`, đừng cho nó bị ghi lại vào Cassandra thay cho mã nguyên gốc khi chưa có chủ đích.
+When unknown codes must be preserved intact, a plain `enum` falls short. Consider a value object like `OrderStatusCode(String raw)` paired with domain recognition for known codes. If you must map to an `UNKNOWN` sentinel on read, ensure it is never written back to Cassandra in place of the original code unintentionally.
 
-### Migration khi đang lưu `enum.name()` hoặc ordinal
+### Migrating When `enum.name()` or `ordinal()` Is Already Stored
 
-Ví dụ hệ thống cũ ghi `"PENDING"` vào `text`, muốn chuyển sang `"pending"`:
+Suppose a legacy system wrote `"PENDING"` into `text` and wants to migrate to `"pending"`:
 
-1. Cập nhật reader để chấp nhận cả `"PENDING"` và `"pending"`.
-2. Khi toàn bộ reader đã tương thích, đổi writer sang `"pending"`.
-3. Backfill dữ liệu cũ theo phạm vi và tốc độ kiểm soát, chú ý TTL/timestamp, consistency và chi phí I/O.
-4. Giám sát để chắc chắn không còn record dùng mã cũ trước khi bỏ nhánh đọc legacy.
+1. Update readers to accept both `"PENDING"` and `"pending"`.
+2. Once all readers are compatible, switch writers to `"pending"`.
+3. Backfill old rows within controlled scope and throughput limits, mindful of TTL/timestamps, consistency, and I/O cost.
+4. Monitor until zero legacy-coded rows remain before removing the legacy read branch.
 
-Nếu dùng ordinal `0`, `1`, `2`, cần chốt rõ ánh xạ lịch sử và không suy đoán theo vị trí enum **hiện tại**. Việc đổi cột từ `int` sang `text` không phải luôn có thể thực hiện bằng một lệnh `ALTER TABLE` đơn giản; nhiều trường hợp cần cột/bảng mới và quy trình chuyển dữ liệu.
+If ordinals `0`, `1`, `2` were stored, lock down the historical mapping explicitly and never guess from the **current** enum order. Changing a column from `int` to `text` is not always possible via a simple `ALTER TABLE`; many cases require a new column/table and data migration.
 
-## 9. Null, TTL và dữ liệu không hợp lệ
+## 9. Nulls, TTL, and Invalid Data
 
-Chuyển đổi enum/value object phải xử lý rõ việc một thuộc tính không có giá trị:
+Enum and value object conversions must handle missing values explicitly:
 
-- **Cột không có giá trị** trong Cassandra thường được biểu diễn như `null` ở tầng Java khi đọc. Converter không nhất thiết nhận một chuỗi `null` như đầu vào; cần kiểm tra luồng mapping và ràng buộc nghiệp vụ.
-- Việc ghi `null` vào một cột có thể tạo cơ chế xóa/tombstone tùy thao tác; không đồng nghĩa với chuỗi `"null"`.
-- Với **TTL**, dữ liệu có thể hết hạn và trở nên vắng mặt; kiểu Java có `@NotNull` hoặc constructor bắt buộc không khiến TTL vô hiệu.
-- `BigDecimal` và `decimal` giữ giá trị thập phân, nhưng không xác nhận đơn hàng có loại tiền hợp lệ, số tiền dương hoặc số chữ số thập phân đúng quy định.
-- Các kiểu ngày/giờ như `Instant` và CQL `timestamp` cần quy tắc múi giờ/độ chính xác rõ ràng; thời điểm và ngày kinh doanh không phải một khái niệm.
+- **An absent column** in Cassandra typically reads as `null` in Java. Converters do not necessarily receive `null` inputs; verify mapping behavior and business constraints.
+- Writing `null` to a column can act as a delete/tombstone depending on the operation; it is not the string `"null"`.
+- With **TTL**, data can expire and become absent; `@NotNull` or required constructor checks in Java do not stop TTLs from expiring rows.
+- `BigDecimal` and `decimal` preserve decimal digits, yet do not verify that an order has a valid currency, positive amount, or required decimal scale.
+- Date/time types like `Instant` and CQL `timestamp` require clear time-zone and precision rules; absolute instants and business dates are distinct concepts.
 
-Khi đọc một record cũ thiếu `currency_code`, thay vì mặc định nó là `USD` chỉ vì dễ code, cần xác định hợp đồng dữ liệu: giá trị mặc định hợp lệ, dữ liệu lỗi phải từ chối, hay quy trình backfill. Điều này ngăn silent data corruption ở tầng nghiệp vụ.
+When reading legacy rows missing `currency_code`, instead of defaulting to `USD` for coding convenience, establish the data contract: valid default, reject invalid data, or backfill. This prevents silent business-layer corruption.
 
-## 10. Kiểm tra mapping và vận hành
+## 10. Testing Mappings and Operations
 
-Không nên kết luận mapping đã đúng chỉ vì ứng dụng khởi động thành công. Hãy kiểm tra đủ chiều ghi, đọc và trường hợp không hợp lệ.
+Never conclude a mapping is valid simply because the application starts up. Test writes, reads, and invalid inputs.
 
-| Kiểm tra | Thao tác | Điều mong đợi |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| Round-trip enum | `OrderStatus.PAID` → ghi → đọc | Giá trị là `PAID`; CQL chứa `'paid'`. |
-| Đổi tên hằng Java | Giữ `storageCode`, refactor tên hằng | Dữ liệu lịch sử vẫn đọc được khi converter được cập nhật đúng. |
-| Mã lạ | Đọc `'refunded'` bằng reader chưa hỗ trợ | Có hành vi được thiết kế rõ: lỗi hoặc giữ raw code. |
-| Value object hợp lệ | `CurrencyCode.of("vnd")` | Lưu `'VND'` khi quy tắc chuyển đổi cho phép. |
-| Value object không hợp lệ | Đọc `'V-N'` | Báo lỗi validation thay vì âm thầm đổi mã. |
-| Tiền tệ | Ghi `BigDecimal("125000.00")` | Đọc giá trị đúng với quy tắc tính toán nghiệp vụ. |
-| UDT | Ghi và đọc `ShippingAddress` | Đúng các field, đúng chiến lược frozen/non-frozen. |
-| CQL trực tiếp | Truy vấn theo khóa `order_id` | Kết quả khớp repository và schema. |
+| Enum round-trip | `OrderStatus.PAID` → write → read | Java value is `PAID`; CQL holds `'paid'`. |
+| Renaming Java constant | Keep `storageCode`, refactor constant name | Historical rows still deserialize cleanly once converter is updated. |
+| Unknown code | Read `'refunded'` with an older reader | Matches designed behavior: throws or retains raw code. |
+| Valid value object | `CurrencyCode.of("vnd")` | Stores `'VND'` when normalization rules permit. |
+| Invalid value object | Read `'V-N'` | Raises validation error instead of silently mutating the code. |
+| Currency amount | Write `BigDecimal("125000.00")` | Reads back accurately per domain arithmetic rules. |
+| UDT | Write and read `ShippingAddress` | Correct fields and frozen/non-frozen update behavior. |
+| Direct CQL | Query by `order_id` key | Matches repository output and schema. |
 
-Ví dụ bài kiểm tra mức converter **không cần Cassandra chạy**:
+Example converter-level unit test **without needing a running Cassandra**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -591,33 +591,33 @@ class OrderStatusConverterTest {
 }
 ```
 
-Bài test trên xác minh **converter do ứng dụng viết**, chưa kiểm chứng chính Spring Data đã đăng ký converter và Java driver ghi đúng cột. Bước xác minh đầy đủ cần **integration test** với một Cassandra tương ứng phiên bản dự án: tạo schema, ghi qua repository/template, kiểm tra CQL thực tế rồi đọc ngược.
+This test verifies **application-written converters**, not that Spring Data actually registered them or that the Java Driver writes the right column. Complete verification requires **integration tests** against a Cassandra instance matching your target version: create the schema, write via repository/template, inspect actual CQL data, and read it back.
 
-### Checklist trước khi đưa kiểu mới vào hệ thống
+### Checklist Before Introducing a New Type
 
-1. Kiểu nghiệp vụ cần bất biến nào (ví dụ trạng thái hợp lệ, currency code, số tiền không âm)?
-2. Kiểu CQL nào biểu diễn đúng dữ liệu (`text`, `int`, `decimal`, UDT)?
-3. Bộ converter có đầy đủ **hai chiều**, đăng ký vào đúng context và xử lý mã lạ/`null` không?
-4. Các bảng hiện có hoặc ứng dụng phiên bản cũ có đọc được dữ liệu do writer mới tạo không?
-5. Trạng thái hay loại tiền có nằm trong **partition key** hoặc điều kiện truy vấn cần thiết kế lại không?
-6. Có cần migration, backfill, đo tải, cơ chế retry hoặc đảm bảo tính nhất quán giữa nhiều bảng không?
-7. Có kiểm tra schema, bài test round-trip và số liệu lỗi mapping sau triển khai không?
+1. What invariants does the domain type enforce (e.g., valid statuses, currency codes, non-negative amounts)?
+2. Which CQL type represents the data accurately (`text`, `int`, `decimal`, UDT)?
+3. Are **bidirectional** converters registered in the right context and handling unknown codes/`null`?
+4. Can existing tables or older application versions read records written by the new writer?
+5. Do status or currency values appear in a **partition key** or query predicates needing table redesign?
+6. Do you need migrations, backfills, load tests, retry handling, or multi-table consistency mechanisms?
+7. Do you have schema checks, round-trip tests, and post-deploy mapping error metrics?
 
-## 11. Bài tập tình huống
+## 11. Case-Study Exercises
 
-**Tình huống A — Trạng thái đơn hàng:** Nhóm A đang lưu `OrderStatus.ordinal()` vào CQL `int`. Họ muốn thêm trạng thái `ON_HOLD` giữa `PENDING` và `PAID` trong enum Java. Điều gì có thể xảy ra với dữ liệu đã lưu? Hãy đề xuất phương án tránh lỗi này cho dữ liệu mới và kế hoạch đọc dữ liệu cũ.
+**Scenario A — Order Status:** Team A stores `OrderStatus.ordinal()` in CQL `int`. They want to insert `ON_HOLD` between `PENDING` and `PAID` in the Java enum. What happens to persisted rows? Propose a fix for new data and a plan for reading legacy rows.
 
-**Tình huống B — Giá trị tiền:** Nhóm B tạo `Money(BigDecimal amount, CurrencyCode currency)` nhưng chỉ lưu `amount decimal`. Dữ liệu thiếu gì? Khi nào nên dùng hai cột riêng, khi nào có thể cân nhắc UDT?
+**Scenario B — Monetary Values:** Team B creates `Money(BigDecimal amount, CurrencyCode currency)` but stores only `amount decimal`. What data is missing? When should you use two separate columns vs. a UDT?
 
-**Tình huống C — Truy vấn theo trạng thái:** Endpoint tìm tất cả đơn có trạng thái `paid` nhưng bảng chỉ có `PRIMARY KEY (order_id)`. Vì sao thêm converter `OrderStatus -> String` không khiến truy vấn này hiệu quả? Thiết kế bảng phục vụ truy vấn như thế nào nếu bắt buộc lấy 50 đơn của một tenant/ngày?
+**Scenario C — Querying by Status:** An endpoint searches for all `paid` orders, yet the table only has `PRIMARY KEY (order_id)`. Why doesn't adding an `OrderStatus -> String` converter make this query efficient? How should you design a query-serving table if you must fetch 50 orders for a tenant/day?
 
-**Tình huống D — Rolling deployment:** Reader v1 chỉ hiểu mã `pending`/`paid`; writer v2 bắt đầu ghi `refunded`. Vì sao có thể xuất hiện lỗi ở v1, và nên triển khai theo thứ tự nào?
+**Scenario D — Rolling Deployment:** Reader v1 only recognizes `pending`/`paid`; writer v2 starts writing `refunded`. Why can errors appear in v1, and in what order should changes deploy?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. `ordinal()` thay đổi ý nghĩa khi thứ tự enum đổi; nên dùng mã ổn định, và migration cần ánh xạ số cũ theo lịch sử chứ không theo enum mới.
-2. Thiếu currency; hai cột phù hợp khi cần thao tác độc lập, UDT phù hợp khi nhóm giá trị có cấu trúc/vòng đời chung. Với tiền luôn cần quy tắc làm tròn, độ chính xác và kiểm tra đơn vị.
-3. Converter chỉ thay biểu diễn một ô; nó không tạo partition key/index. Cần bảng `orders_by_tenant_status_day` hoặc mô hình khác khớp truy vấn, đồng thời kiểm soát sự thay đổi status giữa các partition.
-4. Reader v1 gặp mã không biết sẽ lỗi nếu converter strict. Mở rộng reader trước, bật writer mới sau, cuối cùng mới loại bỏ tương thích.
+1. `ordinal()` shifts meaning whenever enum order changes; use stable storage codes, and migrate legacy integers using the historical mapping rather than the new enum order.
+2. Currency is missing; two columns suit independent access and filtering, while a UDT suits a cohesive structure sharing one lifecycle. Money always requires explicit rounding, precision, and unit validation.
+3. Converters only change a single cell's representation; they never create partition keys or indexes. Design `orders_by_tenant_status_day` or another query-matched table while handling status transitions across partitions.
+4. Reader v1 fails on unknown codes if its converter is strict. Expand readers first, enable the new writer afterward, and drop legacy compatibility last.
 
-**Ghi nhớ:** Enum và value object giúp biểu diễn **ý nghĩa nghiệp vụ trong Java**, còn Cassandra lưu **kiểu CQL đã chọn**. Hãy dùng mã lưu trữ ổn định thay cho ordinal, chuyển đổi dữ liệu hai chiều có chủ đích, giữ các bất biến của domain, và đánh giá tính tương thích lâu dài cùng mô hình bảng theo truy vấn. Dù dùng `CassandraRepository` hay `CassandraTemplate`, dữ liệu chính xác phụ thuộc vào cả converter, schema, partition key và quy trình triển khai.
+**Key takeaway:** Enums and value objects express **domain meaning in Java**, while Cassandra persists the **chosen CQL type**. Use stable storage codes instead of ordinals, implement intentional bidirectional conversions, enforce domain invariants, and evaluate long-term compatibility alongside query-driven table design. Whether using `CassandraRepository` or `CassandraTemplate`, data integrity depends on converters, schema, partition keys, and deployment order together.

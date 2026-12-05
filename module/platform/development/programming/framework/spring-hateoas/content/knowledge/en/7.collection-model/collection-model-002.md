@@ -1,20 +1,20 @@
-# Tập hợp tài nguyên
+# Resource Collections
 
-Trong REST API, một **tập hợp tài nguyên** (*resource collection*) là một resource đại diện cho nhóm các resource cùng loại hoặc cùng một tiêu chí nghiệp vụ. Ví dụ, `/orders` có thể đại diện cho tập hợp đơn hàng; `/customers/C-105/orders` đại diện cho các đơn hàng thuộc về một khách hàng. Client truy cập collection để duyệt, lọc hoặc lấy các phần tử, sau đó có thể đi đến từng resource riêng lẻ.
+In a REST API, a **resource collection** is a resource that represents a group of resources of the same type or sharing a domain criterion. For example, `/orders` can represent the collection of orders; `/customers/C-105/orders` represents the orders belonging to a customer. A client accesses the collection to browse, filter, or retrieve elements, and can then navigate to each individual resource.
 
-Spring HATEOAS cung cấp `CollectionModel<T>` để biểu diễn một tập hợp hypermedia. Mô hình này chứa các representation của phần tử và có thể mang các liên kết ở cấp collection như `self`, `next`, `prev` hoặc `create`. Mỗi phần tử cũng có thể có các liên kết riêng như `self`, `customer` hay `cancel`. Nhờ vậy, response mô tả được cả tập hợp và cách client tiếp tục tương tác với từng resource.
+Spring HATEOAS provides `CollectionModel<T>` to represent a hypermedia collection. This model contains the element representations and can carry collection-level links such as `self`, `next`, `prev`, or `create`. Each element can also have its own links such as `self`, `customer`, or `cancel`. Thus, the response describes both the collection and how the client continues interacting with each resource.
 
-## 1. Collection là một resource
+## 1. A Collection Is a Resource
 
-Một collection không chỉ là một mảng JSON. Nó có URI, có thể có trạng thái và quy tắc truy cập riêng, đồng thời có thể cung cấp các liên kết điều hướng. Ví dụ, collection đơn hàng có thể hỗ trợ:
+A collection is not just a JSON array. It has a URI, can have its own state and access rules, and can provide navigation links. For example, an orders collection can support:
 
-- Liệt kê các đơn hàng mà người dùng hiện tại được phép xem.
-- Lọc theo trạng thái, ngày tạo hoặc khách hàng.
-- Phân trang và sắp xếp kết quả.
-- Điều hướng đến từng đơn hàng.
-- Khởi tạo một đơn hàng mới nếu API công bố hành động đó.
+- Listing the orders that the current user is allowed to view.
+- Filtering by status, creation date, or customer.
+- Paginating and sorting the results.
+- Navigating to individual orders.
+- Initiating a new order if the API advertises that action.
 
-Có thể hình dung cấu trúc như sau:
+You can visualize the structure as follows:
 
 ```mermaid
 flowchart TD
@@ -27,25 +27,25 @@ flowchart TD
     O2 -->|self| O2
 ```
 
-Collection và phần tử là hai cấp representation khác nhau. Link `next` thuộc collection vì nó điều hướng giữa các trang của cùng một tập hợp. Link `self` của từng đơn hàng thuộc representation của đơn hàng vì nó trỏ đến chính phần tử đó.
+The collection and its elements are two different levels of representation. The `next` link belongs to the collection because it navigates between pages of the same collection. Each order's `self` link belongs to the order's representation because it points to that specific element.
 
-## 2. Vì sao dùng CollectionModel?
+## 2. Why Use CollectionModel?
 
-Nếu controller trả về `List<OrderDto>`, Spring MVC có thể tuần tự hóa danh sách thành một JSON array. Cách này phù hợp với API đơn giản, nhưng bản thân array không có chỗ chuẩn hóa để gắn link ở cấp collection. Client phải dựa vào quy ước URI bên ngoài để biết trang tiếp theo hoặc cách quay về collection.
+If a controller returns `List<OrderDto>`, Spring MVC can serialize the list into a JSON array. This works for simple APIs, but the array itself has no standardized place to attach collection-level links. Clients have to rely on external URI conventions to know the next page or how to return to the collection.
 
-`CollectionModel<T>` giải quyết điều đó bằng cách bọc các representation thành phần tử và cho phép thêm link ở cấp tập hợp. Trong Spring HATEOAS, `T` phải là một kiểu representation kế thừa `RepresentationModel<?>`, chẳng hạn `EntityModel<OrderRepresentation>` hoặc một model tùy chỉnh.
+`CollectionModel<T>` solves this by wrapping representations as elements and allowing links to be added at the collection level. In Spring HATEOAS, `T` must be a representation type extending `RepresentationModel<?>`, such as `EntityModel<OrderRepresentation>` or a custom model.
 
-| Kiểu trả về | Nội dung chính | Khả năng hypermedia |
+| Return Type | Primary Content | Hypermedia Capability |
 | --- | --- | --- |
-| `List<OrderDto>` | Danh sách DTO | Không có API của Spring HATEOAS để gắn link collection trực tiếp |
-| `CollectionModel<EntityModel<OrderDto>>` | Collection gồm các phần tử có thể mang link | Có link cấp collection và link riêng cho từng phần tử |
-| `PagedModel<EntityModel<OrderDto>>` | Collection có thêm metadata phân trang | Có link điều hướng cùng thông tin trang |
+| `List<OrderDto>` | List of DTOs | No Spring HATEOAS API to attach collection links directly |
+| `CollectionModel<EntityModel<OrderDto>>` | Collection of elements that can carry links | Has collection-level links and per-element links |
+| `PagedModel<EntityModel<OrderDto>>` | Collection with additional pagination metadata | Has navigation links along with page information |
 
-`CollectionModel` phù hợp cho một tập hợp nói chung. Khi cần mô tả số trang, kích thước trang và tổng số phần tử, có thể dùng `PagedModel` hoặc tích hợp Spring Data để tạo paged representation.
+`CollectionModel` is appropriate for a general collection. When you need to describe the page number, page size, and total number of elements, you can use `PagedModel` or integrate with Spring Data to build a paged representation.
 
-## 3. Tạo CollectionModel cơ bản
+## 3. Creating a Basic CollectionModel
 
-Giả sử ứng dụng có `Order` là domain object và `OrderRepresentation` là DTO công khai:
+Suppose the application has `Order` as a domain object and `OrderRepresentation` as the public DTO:
 
 ```java
 import java.util.UUID;
@@ -60,7 +60,7 @@ public record OrderRepresentation(UUID id, String status) {
 }
 ```
 
-Ta có thể chuyển từng DTO thành `EntityModel` rồi đưa vào `CollectionModel`:
+We can convert each DTO into an `EntityModel` and place it into a `CollectionModel`:
 
 ```java
 import java.util.List;
@@ -83,17 +83,17 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
                 linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Trong ví dụ:
+In this example:
 
-- Mỗi `EntityModel` chứa dữ liệu của một đơn hàng và link `self` đến endpoint chi tiết.
-- `CollectionModel.of(...)` nhận danh sách các model cùng link `self` của collection.
-- `linkTo(methodOn(...))` tạo URI từ mapping của controller, hạn chế việc nối chuỗi URL thủ công.
+- Each `EntityModel` contains the data of one order and a `self` link to the detail endpoint.
+- `CollectionModel.of(...)` accepts the list of models along with the collection's `self` link.
+- `linkTo(methodOn(...))` builds URIs from controller mappings, reducing manual URL string concatenation.
 
-Các lớp `Order`, `OrderService`, `OrderController` và các phương thức được gọi là thành phần minh họa của ứng dụng. Phương thức `one(...)` cần có mapping cho chi tiết đơn hàng; `all()` cần có mapping cho collection. `methodOn(...)` tạo proxy mô tả lời gọi handler để dựng URI, không thực thi logic nghiệp vụ của handler.
+The classes `Order`, `OrderService`, `OrderController`, and the invoked methods are illustrative application components. The `one(...)` method needs a mapping for order details; `all()` needs a mapping for the collection. `methodOn(...)` creates a proxy describing the handler invocation to construct the URI without executing the handler's business logic.
 
-## 4. Dùng CollectionModel trong controller
+## 4. Using CollectionModel in a Controller
 
-Trong ứng dụng Spring MVC, controller có thể trả về `CollectionModel` trực tiếp. Ví dụ sau dùng assembler để tạo representation nhất quán cho từng đơn hàng:
+In a Spring MVC application, a controller can return `CollectionModel` directly. The following example uses an assembler to build a consistent representation for each order:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -128,13 +128,13 @@ class OrderController {
 }
 ```
 
-`RepresentationModelAssembler` cung cấp phương thức mặc định `toCollectionModel(Iterable<? extends T>)`. Phương thức này gọi `toModel(...)` cho từng phần tử và trả về `CollectionModel` chứa các representation đã tạo. Controller bổ sung link `self` ở cấp collection để client có thể nhận diện địa chỉ của tập hợp.
+`RepresentationModelAssembler` provides a default method `toCollectionModel(Iterable<? extends T>)`. This method calls `toModel(...)` for each element and returns a `CollectionModel` containing the created representations. The controller adds the collection-level `self` link so the client can identify the address of the collection.
 
-Trong dự án thực tế, `OrderModelAssembler` có thể thêm link `self`, `customer`, `items` hoặc các link hành động cho mỗi đơn hàng. Collection controller không cần lặp lại logic đó. Nếu một phần tử có trạng thái khác nhau, assembler quyết định các link của phần tử dựa trên trạng thái tương ứng.
+In a real-world project, `OrderModelAssembler` can add `self`, `customer`, `items`, or action links for each order. The collection controller does not need to repeat that logic. If elements have different states, the assembler decides each element's links based on its corresponding state.
 
-## 5. Cấu trúc HAL của collection
+## 5. HAL Structure of a Collection
 
-Khi ứng dụng xuất HAL, các phần tử của collection thường được đặt trong `_embedded`, còn các liên kết ở cấp collection nằm trong `_links`. Ví dụ minh họa:
+When the application produces HAL, the elements of the collection are typically placed under `_embedded`, while collection-level links reside in `_links`. Illustrative example:
 
 ```json
 {
@@ -171,27 +171,27 @@ Khi ứng dụng xuất HAL, các phần tử của collection thường đượ
 }
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `_embedded.orders` là danh sách representation đơn hàng được nhúng; `orders` là tên relation của collection nhúng.
-- `_links.self` trỏ đến chính collection.
-- `_links.next` cho client biết có thể theo liên kết để lấy trang kế tiếp.
-- Mỗi phần tử có `_links.self` riêng để client truy cập resource đơn hàng độc lập.
+- `_embedded.orders` is the list of embedded order representations; `orders` is the relation name of the embedded collection.
+- `_links.self` points to the collection itself.
+- `_links.next` tells the client it can follow the link to retrieve the next page.
+- Each element has its own `_links.self` so the client can access the individual order resource independently.
 
-Tên relation trong `_embedded` phụ thuộc vào cách Spring HATEOAS xác định relation cho kiểu representation. Có thể tùy chỉnh relation bằng annotation `@Relation` trên kiểu model khi cần công bố tên collection cụ thể. Vì vậy, nếu client phụ thuộc vào tên `orders`, cần kiểm tra JSON thực tế và giữ tên relation ổn định.
+The relation name inside `_embedded` depends on how Spring HATEOAS resolves the relation for the representation type. You can customize the relation using the `@Relation` annotation on the model type when you need to publish a specific collection name. Therefore, if clients depend on the name `orders`, inspect the actual JSON and keep the relation name stable.
 
-Client nên đọc relation và `href` thay vì tự tạo URI `?page=1`. Server có thể đổi cách biểu diễn trang, thêm tham số lọc hoặc chuyển sang URI khác mà client vẫn có thể tiếp tục theo link được công bố.
+Clients should read the relation and `href` instead of constructing `?page=1` URIs themselves. The server can change how pages are represented, add filter parameters, or switch to a different URI while the client can still continue following the advertised links.
 
-## 6. CollectionModel và PagedModel
+## 6. CollectionModel and PagedModel
 
-`CollectionModel` biểu diễn một tập hợp và các liên kết liên quan. Nó không bắt buộc chứa thông tin về số trang hay tổng số phần tử. Nếu API có phân trang, client thường cần biết thêm:
+`CollectionModel` represents a collection and its related links. It is not required to contain information about the page number or total element count. If the API supports pagination, clients typically also need to know:
 
-- Trang hiện tại hoặc vị trí hiện tại.
-- Kích thước trang.
-- Tổng số phần tử hoặc tổng số trang nếu API cung cấp.
-- Các liên kết điều hướng đến trang trước, trang sau, trang đầu hoặc trang cuối.
+- The current page or current position.
+- The page size.
+- The total number of elements or total number of pages, if provided by the API.
+- Navigation links to the previous, next, first, or last page.
 
-`PagedModel<T>` mở rộng ý tưởng collection bằng metadata trang. Trong ứng dụng tích hợp Spring Data, `PagedResourcesAssembler` có thể chuyển `Page<T>` thành `PagedModel` và sử dụng một `RepresentationModelAssembler` để tạo representation cho từng phần tử:
+`PagedModel<T>` extends the collection concept with page metadata. In an application integrated with Spring Data, `PagedResourcesAssembler` can convert `Page<T>` into `PagedModel` and use a `RepresentationModelAssembler` to build the representation for each element:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -209,13 +209,13 @@ PagedModel<EntityModel<OrderRepresentation>> all(Pageable pageable) {
 }
 ```
 
-Đoạn code minh họa trường hợp ứng dụng đã cấu hình Spring Data Web và inject `PagedResourcesAssembler<Order>` cùng assembler phù hợp. Nếu không dùng Spring Data, có thể tự tạo `PagedModel` từ nội dung trang và `PagedModel.PageMetadata` theo dữ liệu phân trang của ứng dụng.
+This snippet illustrates the case where the application has Spring Data Web configured and injects `PagedResourcesAssembler<Order>` along with an appropriate assembler. If Spring Data is not used, you can construct `PagedModel` manually from the page content and `PagedModel.PageMetadata` based on the application's pagination data.
 
-Không nên dùng `CollectionModel` thay cho `PagedModel` khi hợp đồng cần công bố metadata trang. Ngược lại, nếu collection nhỏ hoặc không có khái niệm trang, `CollectionModel` đơn giản hơn và đủ dùng.
+Do not use `CollectionModel` instead of `PagedModel` when the contract needs to publish page metadata. Conversely, if the collection is small or has no concept of pages, `CollectionModel` is simpler and sufficient.
 
-## 7. Collection rỗng và link điều hướng
+## 7. Empty Collections and Navigation Links
 
-Một collection không có phần tử vẫn là một resource hợp lệ. Ví dụ, khách hàng mới tạo có thể chưa có đơn hàng. Response có thể chứa collection rỗng nhưng vẫn cung cấp link `self` và các hành động có ý nghĩa như `create` nếu người dùng được phép tạo đơn:
+A collection with no elements is still a valid resource. For example, a newly created customer might not have any orders yet. The response can contain an empty collection while still providing the `self` link and meaningful actions such as `create` if the user is allowed to create an order:
 
 ```java
 CollectionModel<EntityModel<OrderRepresentation>> model =
@@ -224,43 +224,43 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
 model.add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Nếu API công bố hành động tạo đơn, có thể bổ sung relation `create` bằng cách tham chiếu handler tạo đơn phù hợp với chữ ký thực tế của controller. Link đó chỉ nên xuất hiện khi hành động phù hợp với ngữ cảnh và quyền của người gọi. Endpoint tạo đơn vẫn phải kiểm tra phân quyền và dữ liệu đầu vào.
+If the API advertises an order creation action, you can add a `create` relation by referencing the order creation handler matching the controller's actual signature. That link should only appear when the action is valid for the caller's context and permissions. The creation endpoint must still validate authorization and input data.
 
-Không nên xem collection rỗng là lỗi chỉ vì không có phần tử. Thông thường, API trả về thành công với representation của collection rỗng. Lỗi như không tìm thấy khách hàng hoặc không có quyền truy cập collection là tình huống khác và cần mã HTTP phù hợp.
+Do not treat an empty collection as an error simply because it has no elements. Normally, the API returns success with the representation of an empty collection. Errors such as customer not found or lacking permission to access the collection are different situations and require appropriate HTTP status codes.
 
-## 8. Link ở cấp collection và link ở cấp phần tử
+## 8. Collection-Level Links vs. Element-Level Links
 
-Khi thiết kế response, cần phân biệt rõ hai nhóm liên kết:
+When designing a response, clearly distinguish between the two groups of links:
 
-| Vị trí | Ví dụ relation | Vai trò |
+| Location | Example Relations | Role |
 | --- | --- | --- |
-| Collection | `self` | Trỏ đến tập hợp hiện tại |
-| Collection | `next`, `prev`, `first`, `last` | Điều hướng giữa các trang |
-| Collection | `create`, `search` | Hành động hoặc điểm truy cập áp dụng cho tập hợp |
-| Phần tử | `self` | Trỏ đến resource cụ thể |
-| Phần tử | `customer`, `items`, `product` | Truy cập resource liên quan |
-| Phần tử | `cancel`, `approve` | Hành động phụ thuộc trạng thái của phần tử |
+| Collection | `self` | Points to the current collection |
+| Collection | `next`, `prev`, `first`, `last` | Navigates between pages |
+| Collection | `create`, `search` | Actions or entry points that apply to the collection |
+| Element | `self` | Points to a specific resource |
+| Element | `customer`, `items`, `product` | Accesses related resources |
+| Element | `cancel`, `approve` | Actions depending on the element's state |
 
-Không nên đặt link `next` vào từng phần tử vì nó không điều hướng giữa các resource đơn lẻ. Cũng không nên đặt link `cancel` ở cấp collection nếu hành động hủy chỉ áp dụng cho từng đơn hàng cụ thể. Chọn đúng cấp giúp client hiểu ngữ cảnh của liên kết.
+Do not place a `next` link on individual elements because it does not navigate between individual resources. Likewise, do not place a `cancel` link at the collection level if cancellation only applies to specific orders. Choosing the right level helps clients understand the link's context.
 
-## 9. Lọc, sắp xếp và phân trang
+## 9. Filtering, Sorting, and Pagination
 
-Collection endpoint thường hỗ trợ query parameter để lọc và sắp xếp. Ví dụ:
+Collection endpoints often support query parameters for filtering and sorting. For example:
 
 ```http
 GET /orders?status=PENDING&sort=createdAt,desc&page=0&size=20
 Accept: application/hal+json
 ```
 
-Khi response có link `next`, URI của nó nên giữ lại điều kiện `status=PENDING`, thứ tự `createdAt,desc` và kích thước trang. Nếu bỏ các điều kiện đó, client có thể chuyển sang một tập kết quả khác khi điều hướng.
+When the response includes a `next` link, its URI should preserve the `status=PENDING` condition, the `createdAt,desc` sort order, and the page size. If those parameters are dropped, the client could move to a different result set when navigating.
 
-Spring HATEOAS hỗ trợ tạo link từ URI hoặc controller mapping; phần tạo link phân trang cần dựa trên đối tượng `Pageable` hoặc metadata truy vấn thực tế. Không nên tự ghép link `next` từ một số trang cố định nếu có thể dùng thông tin phân trang do service trả về.
+Spring HATEOAS supports building links from URIs or controller mappings; pagination link generation should rely on the `Pageable` object or actual query metadata. Do not manually assemble a `next` link from a hardcoded page number if you can use the pagination information returned by the service.
 
-Với dữ liệu thay đổi liên tục, offset pagination có thể khiến phần tử trùng hoặc bị bỏ qua giữa các trang khi có bản ghi mới được thêm vào. API có thể cân nhắc cursor pagination nếu nghiệp vụ cần duyệt ổn định trên tập dữ liệu lớn. Dù dùng cách nào, relation và ý nghĩa của các link điều hướng phải rõ ràng.
+With continuously changing data, offset pagination can cause duplicate or skipped items across pages when new records are inserted. An API may consider cursor pagination if the domain requires stable traversal over large datasets. Whichever approach is used, the relations and semantics of navigation links must be clear.
 
-## 10. Kiểm thử CollectionModel
+## 10. Testing CollectionModel
 
-Kiểm thử collection cần xác nhận cả dữ liệu, link cấp collection và link của từng phần tử. Với `MockMvc`, có thể kiểm tra response HAL:
+Testing a collection should verify both the data, collection-level links, and per-element links. With `MockMvc`, you can verify the HAL response:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -271,41 +271,41 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-Đây là ví dụ minh họa; test thực tế cần có dữ liệu cho `OrderService`, cấu hình HAL và relation collection đúng với kiểu representation của dự án. Ngoài trường hợp có dữ liệu, nên kiểm thử:
+This is an illustrative example; actual tests need data for `OrderService`, HAL configuration, and the collection relation matching the project's representation type. In addition to populated results, you should test:
 
-- Collection rỗng vẫn trả representation hợp lệ và giữ link `self`.
-- Link `next` và `prev` xuất hiện đúng theo trang hiện tại.
-- Link phân trang giữ lại filter và sort.
-- Mỗi phần tử có link `self` trỏ đúng resource.
-- Link hành động của từng phần tử phản ánh trạng thái hiện tại.
-- Quyền truy cập collection và từng phần tử được kiểm tra độc lập.
-- Response sử dụng đúng media type mà API công bố.
+- An empty collection still returns a valid representation and keeps the `self` link.
+- `next` and `prev` links appear appropriately for the current page.
+- Pagination links preserve filters and sorting.
+- Each element has a `self` link pointing to the correct resource.
+- Action links on each element reflect its current state.
+- Access permissions for the collection and each element are tested independently.
+- The response uses the exact media type advertised by the API.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Trả về List khi cần hypermedia:** array thuần không mang link cấp collection. Dùng `CollectionModel` khi client cần khám phá collection và điều hướng.
+**Returning List when hypermedia is needed:** a plain array does not carry collection-level links. Use `CollectionModel` when clients need to discover the collection and navigate.
 
-**Chỉ thêm link self cho collection:** client có thể mở collection nhưng không biết cách truy cập từng phần tử. Hãy dùng assembler để thêm link cho mỗi phần tử khi API hỗ trợ truy cập độc lập.
+**Adding only a self link to the collection:** clients can open the collection but do not know how to access individual elements. Use an assembler to add links for each element when the API supports independent access.
 
-**Nhầm link cấp collection với link cấp phần tử:** `next` thuộc collection; `cancel` thường thuộc một đơn hàng. Đặt link đúng ngữ cảnh để tránh client hiểu sai.
+**Confusing collection-level links with element-level links:** `next` belongs to the collection; `cancel` usually belongs to an order. Place links in the right context to avoid confusing clients.
 
-**Nhúng tất cả phần tử vào response:** collection lớn gây response nặng và khó cập nhật. Dùng link đến collection và phân trang khi dữ liệu lớn.
+**Embedding all elements into the response:** large collections produce heavy responses that are difficult to update. Use links to collections and pagination when data volume is large.
 
-**Coi CollectionModel là cơ chế phân trang:** `CollectionModel` không tự cung cấp metadata trang. Dùng `PagedModel` hoặc giải pháp phân trang phù hợp nếu hợp đồng cần thông tin trang.
+**Treating CollectionModel as a pagination mechanism:** `CollectionModel` does not automatically provide page metadata. Use `PagedModel` or an appropriate pagination solution if the contract requires page information.
 
-**Giả định tên relation `_embedded` luôn tự động đúng:** tên relation phụ thuộc quy tắc xác định relation hoặc cấu hình của ứng dụng. Hãy kiểm tra output và công bố relation ổn định.
+**Assuming the `_embedded` relation name is always automatically right:** the relation name depends on relation resolution rules or application configuration. Inspect the output and publish stable relation names.
 
-## 12. Checklist thiết kế collection resource
+## 12. Collection Resource Design Checklist
 
-- Xác định URI và phạm vi nghiệp vụ của collection.
-- Dùng `CollectionModel` khi response cần link ở cấp collection.
-- Dùng `EntityModel` hoặc model kế thừa `RepresentationModel` cho từng phần tử khi cần link riêng.
-- Thêm link `self` cho collection và từng resource phù hợp.
-- Dùng relation nhất quán cho `_embedded` và link điều hướng.
-- Chọn `PagedModel` khi cần metadata phân trang.
-- Giữ filter, sort và kích thước trang trong link điều hướng.
-- Trả representation hợp lệ cho collection rỗng.
-- Kiểm tra phân quyền ở endpoint collection và endpoint phần tử.
-- Kiểm thử JSON HAL, relation, URI và các trường hợp có/không có dữ liệu.
+- Define the URI and domain scope of the collection.
+- Use `CollectionModel` when the response needs collection-level links.
+- Use `EntityModel` or a model extending `RepresentationModel` for each element when per-item links are needed.
+- Add a `self` link for the collection and for each appropriate resource.
+- Use consistent relations for `_embedded` and navigation links.
+- Choose `PagedModel` when pagination metadata is required.
+- Preserve filters, sorting, and page size in navigation links.
+- Return a valid representation for empty collections.
+- Verify authorization on both the collection endpoint and the element endpoint.
+- Test HAL JSON, relations, URIs, and both populated and empty cases.
 
-`CollectionModel` giúp Spring HATEOAS biểu diễn tập hợp tài nguyên như một phần của hợp đồng hypermedia. Khi kết hợp link cấp collection, link cấp phần tử và metadata phân trang phù hợp, client có thể duyệt dữ liệu theo các quan hệ do server công bố thay vì phụ thuộc vào cấu trúc URL được mã hóa sẵn.
+`CollectionModel` enables Spring HATEOAS to represent a resource collection as part of the hypermedia contract. By combining collection-level links, element-level links, and appropriate pagination metadata, clients can traverse data using relations advertised by the server instead of relying on hardcoded URL structures.

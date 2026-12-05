@@ -1,70 +1,70 @@
-# Bổ sung converter và validation cho kiểu dữ liệu miền
+# Adding Converters and Validation for Domain Data Types
 
-Một command Spring Shell thường nhận dữ liệu dưới dạng chuỗi, nhưng nghiệp vụ không nên phải xử lý mọi thứ bằng `String`. Mã dự án, phiên bản phát hành, mã khách hàng hoặc khoảng thời gian đều có quy tắc biểu diễn riêng. Chuyển các chuỗi đầu vào thành kiểu dữ liệu miền giúp chữ ký command rõ ràng hơn, giảm lỗi truyền nhầm giá trị và gom quy tắc định dạng vào một nơi.
+A Spring Shell command typically receives data as strings, yet business logic should not handle everything as `String`. Project keys, release versions, customer IDs, or time ranges each have their own representation rules. Converting input strings into domain data types clarifies command signatures, reduces accidental argument mismatches, and centralizes formatting rules in one place.
 
-Trong bài thực hành này, ta xây dựng command lập kế hoạch phát hành. Người dùng nhập mã dự án như `PRJ-0042` và phiên bản như `2.4.1`. Spring Shell chuyển hai chuỗi này thành `ProjectKey` và `ReleaseVersion` bằng custom converter. Bean Validation kiểm tra thêm các điều kiện đầu vào ở command boundary, còn service bảo vệ quy tắc nghiệp vụ cần đúng với mọi caller.
+In this practice exercise, we build a release-planning command. Users enter a project key such as `PRJ-0042` and a version such as `2.4.1`. Spring Shell converts these two strings into `ProjectKey` and `ReleaseVersion` using custom converters. Bean Validation checks additional input constraints at the command boundary, while the service protects business rules that must hold for every caller.
 
-Bài học thuộc chương **Thực hành tổng hợp**. Nội dung kết hợp command annotation, Spring ConversionService, domain value object, Jakarta Bean Validation, service layer và kiểm thử. Ví dụ chính dùng Spring Shell 4.0.4; phần cuối chỉ ra khác biệt quan trọng của các bản 4.0.2 và 4.0.3.
+This lesson belongs to the **Integrated Shell Practice** chapter. It combines command annotations, Spring ConversionService, domain value objects, Jakarta Bean Validation, the service layer, and testing. The primary example uses Spring Shell 4.0.4; the end notes important differences in versions 4.0.2 and 4.0.3.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Thiết kế value object có invariant rõ ràng cho dữ liệu miền.
-- Viết `Converter<String, T>` để chuyển token của command thành kiểu miền.
-- Đăng ký converter bean trong Spring context và dùng với command annotation.
-- Phân biệt lỗi cú pháp chuyển đổi với lỗi validation.
-- Dùng Bean Validation trên tham số command bằng `@NotNull`, `@NotBlank`, `@Size` và custom constraint.
-- Đặt quy tắc nghiệp vụ ở service để mọi đường gọi đều được bảo vệ.
-- Kiểm thử converter, validation, command binding và service.
-- Nhận biết lỗi custom converter trong Spring Shell 4.0.2 và bản sửa 4.0.3.
+- Design value objects with clear invariants for domain data.
+- Write `Converter<String, T>` to convert command tokens into domain types.
+- Register converter beans in the Spring context and use them with command annotations.
+- Distinguish conversion syntax errors from validation errors.
+- Apply Bean Validation on command parameters using `@NotNull`, `@NotBlank`, `@Size`, and custom constraints.
+- Place business rules in the service so every call path is protected.
+- Test converters, validation, command binding, and services.
+- Recognize the custom converter bug in Spring Shell 4.0.2 and its fix in 4.0.3.
 
-## Bài toán thực hành
+## Practice Problem
 
-Ta cần command sau:
+We need the following command:
 
 ```text
-release plan --project prj-0042 --version 2.4.1 --target staging --summary "Chuẩn bị bản phát hành tháng 4"
+release plan --project prj-0042 --version 2.4.1 --target staging --summary "Prepare April release"
 ```
 
-Command phải:
+The command must:
 
-1. Chuẩn hóa mã dự án thành chữ hoa và kiểm tra cú pháp `PRJ-` theo sau bởi bốn chữ số.
-2. Chuyển chuỗi phiên bản thành ba thành phần major, minor và patch.
-3. Từ chối mã dự án dành riêng `PRJ-0000`.
-4. Yêu cầu `target` là `staging` hoặc `production`.
-5. Yêu cầu summary không rỗng và không dài quá 80 ký tự.
-6. Không cho phép phát hành phiên bản major `0` lên production.
+1. Normalize the project key to uppercase and verify the syntax `PRJ-` followed by four digits.
+2. Parse the version string into three components: major, minor, and patch.
+3. Reject the reserved project key `PRJ-0000`.
+4. Require `target` to be `staging` or `production`.
+5. Require summary to be non-blank and no longer than 80 characters.
+6. Disallow releasing a major version `0` to production.
 
-Các quy tắc này thuộc nhiều lớp khác nhau. Chuyển đổi xử lý cú pháp và biểu diễn. Bean Validation kiểm tra đầu vào của command. Service kiểm tra điều kiện nghiệp vụ trước khi tạo kế hoạch phát hành.
+These rules belong to different layers. Conversion handles syntax and representation. Bean Validation checks command inputs. The service enforces business conditions before creating a release plan.
 
-## Phân biệt conversion và validation
+## Distinguishing Conversion and Validation
 
-Conversion và validation thường diễn ra gần nhau nhưng giải quyết hai câu hỏi khác nhau:
+Conversion and validation happen close together, yet they answer two different questions:
 
-| Giai đoạn | Câu hỏi | Ví dụ | Kết quả khi thất bại |
+| Stage | Question | Example | Result on Failure |
 | --- | --- | --- | --- |
-| Parsing/conversion | Chuỗi có thể biểu diễn thành kiểu dữ liệu đích không? | `prj-0042` có chuyển thành `ProjectKey` được không? | Converter ném `IllegalArgumentException`, Spring báo lỗi chuyển đổi. |
-| Command validation | Giá trị đã chuyển đổi có thỏa điều kiện đầu vào của command không? | `PRJ-0000` có phải mã dự án được phép dùng không? | Bean Validation báo constraint violation trước khi command chạy. |
-| Domain/business validation | Thao tác có hợp lệ theo trạng thái nghiệp vụ không? | Phiên bản major `0` có được phát hành lên production không? | Service từ chối thao tác bằng lỗi nghiệp vụ. |
+| Parsing/conversion | Can the string be represented as the target data type? | Can `prj-0042` be converted into `ProjectKey`? | Converter throws `IllegalArgumentException`; Spring reports a conversion error. |
+| Command validation | Does the converted value satisfy command input rules? | Is `PRJ-0000` an allowed project key? | Bean Validation reports a constraint violation before the command executes. |
+| Domain/business validation | Is the operation valid according to business state? | Can a major `0` version be released to production? | Service rejects the operation with a business error. |
 
-Ví dụ, `PRJ-ABCD` sai cú pháp mã dự án nên converter từ chối. `PRJ-0000` đúng cú pháp nên chuyển đổi thành công, nhưng custom constraint từ chối vì đây là mã dành riêng. Mã `PRJ-0042` và phiên bản `0.8.0` có thể qua conversion và command validation, nhưng service vẫn từ chối nếu target là production.
+For example, `PRJ-ABCD` has invalid project key syntax, so the converter rejects it. `PRJ-0000` has valid syntax, so conversion succeeds, but a custom constraint rejects it because it is a reserved key. Key `PRJ-0042` and version `0.8.0` pass both conversion and command validation, yet the service still rejects them if the target is production.
 
 ```mermaid
 flowchart TD
-    A[Token người dùng nhập] --> B[Spring ConversionService]
-    B -->|Không chuyển đổi được| C[Lỗi conversion]
-    B -->|ProjectKey / ReleaseVersion| D[Bean Validation trên tham số command]
-    D -->|Constraint violation| E[Thông báo lỗi đầu vào]
-    D -->|Hợp lệ| F[Command method]
-    F --> G[ReleasePlanningService]
-    G -->|Vi phạm quy tắc miền| H[Lỗi nghiệp vụ]
-    G -->|Hợp lệ| I[Tạo kế hoạch phát hành]
+    A["User-entered token"] --> B["Spring ConversionService"]
+    B -->|"Cannot convert"| C["Conversion error"]
+    B -->|"ProjectKey / ReleaseVersion"| D["Bean Validation on command parameters"]
+    D -->|"Constraint violation"| E["Input error message"]
+    D -->|"Valid"| F["Command method"]
+    F --> G["ReleasePlanningService"]
+    G -->|"Domain rule violation"| H["Business error"]
+    G -->|"Valid"| I["Create release plan"]
 ```
 
-Không nên đưa truy vấn database hoặc kiểm tra quyền truy cập vào converter. Converter nên chuyển đổi một cách xác định từ chuỗi sang giá trị. Kiểm tra dữ liệu tồn tại, trạng thái dự án, quyền người dùng hoặc điều kiện liên quan nhiều aggregate thuộc service/domain layer.
+Do not put database queries or access-control checks inside a converter. A converter should deterministically turn a string into a value. Checking whether data exists, project status, user permissions, or rules spanning multiple aggregates belongs in the service/domain layer.
 
-## Dependency cần có
+## Required Dependencies
 
-Ứng dụng Spring Boot 4.x dùng Spring Shell 4.x và cần Bean Validation. Thêm validation starter vào module ứng dụng:
+A Spring Boot 4.x application uses Spring Shell 4.x and requires Bean Validation. Add the validation starter to the application module:
 
 ```xml
 <dependency>
@@ -73,13 +73,13 @@ Không nên đưa truy vấn database hoặc kiểm tra quyền truy cập vào 
 </dependency>
 ```
 
-Dependency management của Spring Boot quản lý version. Với Spring Shell 3.3.x trên Spring Boot 3.x, starter có cùng artifact ID; hãy để BOM của Spring Boot 3.x quản lý phiên bản tương thích.
+Spring Boot's dependency management manages the version. For Spring Shell 3.3.x on Spring Boot 3.x, the starter has the same artifact ID; let the Spring Boot 3.x BOM manage compatible versions.
 
-Validation starter cung cấp Bean Validation API và Hibernate Validator. Spring Shell tích hợp Bean Validation để thực hiện constraint trên tham số command trước khi gọi method.
+The validation starter provides the Bean Validation API and Hibernate Validator. Spring Shell integrates Bean Validation to enforce constraints on command parameters before invoking the method.
 
-## Bước 1: Tạo domain value object
+## Step 1: Create Domain Value Objects
 
-`ProjectKey` là mã định danh dự án. Ta muốn mã luôn có dạng chuẩn `PRJ-1234`, không phân biệt chữ hoa/thường ở đầu vào nhưng lưu nội bộ bằng chữ hoa.
+`ProjectKey` is a project identifier. We want keys to always use the canonical format `PRJ-1234`, case-insensitive on input but stored internally in uppercase.
 
 ```java
 import java.util.Locale;
@@ -94,7 +94,7 @@ public record ProjectKey(String value) {
         Objects.requireNonNull(value, "Project key must not be null");
         if (!FORMAT.matcher(value).matches()) {
             throw new IllegalArgumentException(
-                "Mã dự án phải có dạng PRJ-1234");
+                "Project key must follow the PRJ-1234 format");
         }
     }
 
@@ -110,9 +110,9 @@ public record ProjectKey(String value) {
 }
 ```
 
-Constructor của record bảo vệ invariant nên code khác không thể tạo `ProjectKey` sai định dạng bằng cách gọi `new ProjectKey(...)`. Factory `parse` chuẩn hóa đầu vào trước khi tạo object. `toString()` trả về biểu diễn chuẩn để log và thông báo lỗi dễ đọc.
+The record's compact constructor protects the invariant so other code cannot create a malformed `ProjectKey` by calling `new ProjectKey(...)`. The `parse` factory normalizes input before creating the object. `toString()` returns the canonical representation so logs and error messages stay readable.
 
-`ReleaseVersion` biểu diễn phiên bản gồm ba số nguyên không âm:
+`ReleaseVersion` represents a version composed of three non-negative integers:
 
 ```java
 import java.util.regex.Matcher;
@@ -126,7 +126,7 @@ public record ReleaseVersion(int major, int minor, int patch) {
     public ReleaseVersion {
         if (major < 0 || minor < 0 || patch < 0) {
             throw new IllegalArgumentException(
-                "Các thành phần phiên bản phải không âm");
+                "Version components must be non-negative");
         }
     }
 
@@ -134,7 +134,7 @@ public record ReleaseVersion(int major, int minor, int patch) {
         Matcher matcher = FORMAT.matcher(source.trim());
         if (!matcher.matches()) {
             throw new IllegalArgumentException(
-                "Phiên bản phải có dạng major.minor.patch, ví dụ 2.4.1");
+                "Version must follow major.minor.patch format, e.g. 2.4.1");
         }
 
         try {
@@ -145,7 +145,7 @@ public record ReleaseVersion(int major, int minor, int patch) {
         }
         catch (NumberFormatException ex) {
             throw new IllegalArgumentException(
-                "Thành phần phiên bản vượt phạm vi số nguyên", ex);
+                "Version component exceeds integer range", ex);
         }
     }
 
@@ -156,13 +156,13 @@ public record ReleaseVersion(int major, int minor, int patch) {
 }
 ```
 
-Ở đây ta cố ý chỉ hỗ trợ phiên bản dạng `major.minor.patch`. Nếu sản phẩm cần prerelease như `2.4.1-rc.1` hoặc build metadata như `2.4.1+build.7`, hãy mở rộng parser theo quy ước version mà hệ thống thực sự sử dụng. Không âm thầm chấp nhận một chuỗi rộng hơn quy tắc miền.
+Here we intentionally support only the `major.minor.patch` form. If a product needs prereleases like `2.4.1-rc.1` or build metadata like `2.4.1+build.7`, extend the parser to match the versioning convention the system actually uses. Do not silently accept a broader string format than the domain allows.
 
-Value object tự bảo vệ invariant cơ bản. Vì vậy, kể cả object được tạo từ REST API, batch job hoặc test mà không đi qua Spring Shell, nó vẫn không thể chứa giá trị sai định dạng.
+Value objects protect their core invariants themselves. Thus, even if an object is constructed from a REST API, batch job, or test without going through Spring Shell, it still cannot hold a malformed value.
 
-## Bước 2: Viết custom converter
+## Step 2: Write Custom Converters
 
-Spring Framework cung cấp `Converter<S, T>` cho chuyển đổi kiểu có kiểu nguồn và đích rõ ràng. Với `ProjectKey`, nguồn là `String`, đích là `ProjectKey`:
+Spring Framework provides `Converter<S, T>` for type conversions with explicit source and target types. For `ProjectKey`, the source is `String` and the target is `ProjectKey`:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -179,7 +179,7 @@ public class StringToProjectKeyConverter
 }
 ```
 
-Converter cho `ReleaseVersion` tương tự:
+The converter for `ReleaseVersion` is similar:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -196,35 +196,35 @@ public class StringToReleaseVersionConverter
 }
 ```
 
-Spring Shell dùng Spring ConversionService để chuyển token thành kiểu tham số command. Với Spring Shell 4.0.3 trở lên, các converter bean trong application context được thu thập khi framework tạo conversion service mặc định cho command annotation. Vì vậy, một bean `Converter<String, ProjectKey>` như ví dụ trên có thể được dùng trực tiếp bởi `@Command`.
+Spring Shell uses Spring's ConversionService to turn tokens into command parameter types. Starting with Spring Shell 4.0.3, converter beans in the application context are collected when the framework builds the default conversion service for annotation-based commands. Therefore, a `Converter<String, ProjectKey>` bean as shown above can be used directly by `@Command`.
 
-Hãy giữ converter stateless và thread-safe. Spring Framework bảo đảm source truyền vào `Converter.convert` không null; nếu giá trị không hợp lệ, ném `IllegalArgumentException` với thông báo cụ thể. Không trả về `null` để biểu thị chuỗi sai định dạng, vì điều đó làm lỗi khó chẩn đoán và có thể biến thành lỗi null ở lớp sau.
+Keep converters stateless and thread-safe. Spring Framework guarantees the source passed to `Converter.convert` is non-null; if the value is invalid, throw `IllegalArgumentException` with a specific message. Do not return `null` to indicate a malformed string, as that makes errors harder to diagnose and can turn into a null error downstream.
 
-### Khi nào dùng Converter, ConverterFactory hoặc GenericConverter?
+### When to Use Converter, ConverterFactory, or GenericConverter?
 
-| SPI | Trường hợp phù hợp | Ví dụ |
+| SPI | Suitable Case | Example |
 | --- | --- | --- |
-| `Converter<S, T>` | Một cặp kiểu nguồn/đích cụ thể. | `String` thành `ProjectKey`. |
-| `ConverterFactory<S, R>` | Nhiều kiểu đích trong cùng một hierarchy. | `String` thành các subtype của một loại domain identifier. |
-| `GenericConverter` | Một converter hỗ trợ nhiều cặp kiểu hoặc cần đọc `TypeDescriptor`. | Chuyển đổi phụ thuộc generic collection hoặc metadata annotation. |
+| `Converter<S, T>` | One specific source/target type pair. | `String` to `ProjectKey`. |
+| `ConverterFactory<S, R>` | Multiple target types in the same hierarchy. | `String` to subtypes of a domain identifier hierarchy. |
+| `GenericConverter` | A single converter supporting multiple type pairs or needing `TypeDescriptor`. | Conversion depending on generic collections or annotation metadata. |
 
-Ưu tiên `Converter` cho các value object đơn giản. `GenericConverter` linh hoạt hơn nhưng có nhiều trách nhiệm hơn; chỉ dùng khi `Converter` hoặc `ConverterFactory` không đủ.
+Prefer `Converter` for simple value objects. `GenericConverter` is more flexible but carries more responsibility; use it only when `Converter` or `ConverterFactory` is insufficient.
 
-### Lưu ý quan trọng về Spring Shell 4.0.2 và 4.0.3
+### Important Note on Spring Shell 4.0.2 and 4.0.3
 
-Spring Shell 4.0.2 có lỗi khiến custom `Converter` bean không được đăng ký đúng khi command được tạo từ `@Command` annotation. Command đăng ký programmatically không gặp cùng vấn đề. Lỗi này được sửa trong 4.0.3 qua issue #1352/#1353.
+Spring Shell 4.0.2 had a bug where custom `Converter` beans were not properly registered when commands were created from the `@Command` annotation. Programmatically registered commands did not suffer from the same issue. This bug was fixed in 4.0.3 via issue #1352/#1353.
 
-Trong 4.0.3+, khi không có `ConfigurableConversionService` bean riêng, `CommandFactoryBean` tạo `DefaultConversionService` và thu thập các bean kiểu `Converter`, `GenericConverter` và `ConverterFactory` từ application context. Với converter lambda được khai báo qua `@Bean`, framework lấy generic source/target từ merged bean definition để đăng ký converter có kiểu cụ thể.
+In 4.0.3+, when no custom `ConfigurableConversionService` bean is present, `CommandFactoryBean` creates a `DefaultConversionService` and collects beans of type `Converter`, `GenericConverter`, and `ConverterFactory` from the application context. For lambda converters declared via `@Bean`, the framework inspects generic source/target types from the merged bean definition to register a typed converter.
 
-Nếu ứng dụng đang ở 4.0.2 và command annotation báo `ConverterNotFoundException`, hãy kiểm tra version trước khi viết workaround. Ưu tiên nâng lên 4.0.3 hoặc patch mới hơn. Trên dòng 4.0.4, vẫn nên có command integration test để xác nhận converter thực sự được dùng.
+If an application is on 4.0.2 and an annotated command throws `ConverterNotFoundException`, check the version before writing a workaround. Prefer upgrading to 4.0.3 or a newer patch. On the 4.0.4 line, still maintain a command integration test to verify the converter is actually used.
 
-Nếu tự khai báo một `ConfigurableConversionService` riêng, bạn phải đăng ký các converter cần thiết vào service đó. Tránh thay thế conversion service mặc định chỉ để thêm một converter đơn lẻ. Việc dùng bean tên `conversionService` còn có thể ảnh hưởng đến Spring Boot configuration-properties binding; nếu có lý do phải tạo service riêng cho shell, hãy tách tên bean và kiểm thử cả khởi tạo context lẫn command binding.
+If you declare a custom `ConfigurableConversionService` yourself, you must register all required converters on that service. Avoid replacing the default conversion service just to add a single converter. Defining a bean named `conversionService` can also affect Spring Boot configuration-properties binding; if there is a reason to create a dedicated service for the shell, use a distinct bean name and test both context startup and command binding.
 
-## Bước 3: Tạo custom Bean Validation constraint
+## Step 3: Create a Custom Bean Validation Constraint
 
-Converter đã bảo đảm cú pháp mã dự án. Ta còn có một quy tắc khác: `PRJ-0000` là mã dành riêng, không được dùng để lập kế hoạch phát hành. Đây là validation policy, không phải cú pháp chuyển đổi.
+The converter already guarantees project key syntax. We have another rule: `PRJ-0000` is a reserved key and must not be used for release planning. This is a validation policy, not conversion syntax.
 
-Khai báo constraint `@ValidProjectKey`:
+Declare the `@ValidProjectKey` constraint:
 
 ```java
 import jakarta.validation.Constraint;
@@ -242,7 +242,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ValidProjectKey {
 
-    String message() default "Mã dự án này được dành riêng và không thể phát hành";
+    String message() default "This project key is reserved and cannot be released";
 
     Class<?>[] groups() default {};
 
@@ -250,7 +250,7 @@ public @interface ValidProjectKey {
 }
 ```
 
-Viết validator:
+Write the validator:
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -263,19 +263,19 @@ public class ProjectKeyValidator
     public boolean isValid(
             ProjectKey value,
             ConstraintValidatorContext context) {
-        // @NotNull xử lý trường hợp null riêng.
+        // @NotNull handles the null case separately.
         return value == null || !value.value().equals("PRJ-0000");
     }
 }
 ```
 
-Validator này là stateless và chỉ kiểm tra quy tắc xác định từ chính giá trị. `null` được xem là hợp lệ ở constraint này để có thể kết hợp `@NotNull`; mỗi constraint chịu trách nhiệm cho một điều kiện rõ ràng.
+This validator is stateless and checks a deterministic rule from the value itself. `null` is treated as valid by this constraint so it can compose cleanly with `@NotNull`; each constraint stays responsible for one clear condition.
 
-Không nên dùng custom constraint này để truy vấn trạng thái dự án trong database nếu việc đó có thể thay đổi theo thời gian hoặc phụ thuộc transaction. Với quy tắc như “dự án đang hoạt động”, “người dùng có quyền triển khai” hoặc “chưa có release đang chạy”, service cần truy vấn nguồn dữ liệu có thẩm quyền và từ chối thao tác khi điều kiện không thỏa.
+Do not use this custom constraint to query project state in a database if that state can change over time or depends on a transaction. For rules such as "project is active", "user has deployment permission", or "no active release is running", the service must query the authoritative data source and reject the operation when the condition fails.
 
-## Bước 4: Đặt validation trên tham số command
+## Step 4: Place Validation on Command Parameters
 
-Spring Shell tích hợp Bean Validation. Constraint đặt trực tiếp trên tham số command được kiểm tra trước khi method thực thi.
+Spring Shell integrates Bean Validation. Constraints placed directly on command parameters are checked before the method executes.
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -296,7 +296,7 @@ public class ReleaseCommands {
         this.releasePlanningService = releasePlanningService;
     }
 
-    @Command(name = "release plan", description = "Lập kế hoạch phát hành")
+    @Command(name = "release plan", description = "Create a release plan")
     public String plan(
             @Option(longName = "project", required = true)
             @NotNull
@@ -322,24 +322,24 @@ public class ReleaseCommands {
 }
 ```
 
-Các lớp annotation có vai trò riêng:
+Each annotation layer has its own role:
 
-- `required = true` làm option bắt buộc trong command syntax.
-- `@NotNull` kiểm tra giá trị sau binding không null.
-- `@ValidProjectKey` kiểm tra mã dự án không thuộc nhóm reserved.
-- `@Pattern` giới hạn target vào hai giá trị được hỗ trợ.
-- `@NotBlank` từ chối chuỗi rỗng hoặc chỉ có khoảng trắng.
-- `@Size(max = 80)` giới hạn độ dài summary.
+- `required = true` makes the option mandatory in command syntax.
+- `@NotNull` verifies the bound value is not null.
+- `@ValidProjectKey` verifies the project key is not reserved.
+- `@Pattern` restricts target to the two supported values.
+- `@NotBlank` rejects empty or whitespace-only strings.
+- `@Size(max = 80)` limits the length of summary.
 
-Spring Shell hiển thị constraint violation trước khi gọi command method. Ví dụ nếu summary dài hơn 80 ký tự, command không gọi `ReleasePlanningService`. Nếu token `--project` sai cú pháp, conversion thất bại trước khi Bean Validation có thể kiểm tra `ProjectKey`.
+Spring Shell displays constraint violations before invoking the command method. For instance, if summary exceeds 80 characters, the command does not call `ReleasePlanningService`. If the `--project` token has invalid syntax, conversion fails before Bean Validation can inspect `ProjectKey`.
 
-### Phân biệt required và @NotNull
+### Distinguishing required and @NotNull
 
-`required = true` thuộc command parser: người dùng phải cung cấp option. `@NotNull` thuộc Bean Validation: giá trị được bind phải không null. Dùng cả hai có thể giúp tài liệu help và validation rõ ràng hơn, nhưng không thay thế nhau trong mọi kiểu command registration.
+`required = true` belongs to the command parser: the user must supply the option. `@NotNull` belongs to Bean Validation: the bound value must not be null. Using both can clarify help documentation and validation, though they do not substitute for each other across all command registration styles.
 
-## Bước 5: Giữ quy tắc nghiệp vụ trong service
+## Step 5: Keep Business Rules in the Service
 
-Một command CLI không phải caller duy nhất của service. REST adapter, batch job hoặc test có thể gọi cùng nghiệp vụ. Vì vậy, điều kiện phát hành lên production phải nằm trong service/domain layer.
+A CLI command is not the only caller of the service. A REST adapter, batch job, or test may invoke the same business operation. Therefore, the condition restricting production releases must live in the service/domain layer.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -355,25 +355,25 @@ public class ReleasePlanningService {
 
         if ("production".equals(target) && version.major() == 0) {
             throw new IllegalArgumentException(
-                "Không thể phát hành phiên bản major 0 lên production");
+                "Cannot release a major 0 version to production");
         }
 
-        // Ở ứng dụng thật, lưu ReleasePlan qua repository sau các kiểm tra miền.
-        return "Đã lập kế hoạch " + project
-            + " phiên bản " + version
-            + " cho " + target
+        // In a real application, save ReleasePlan via a repository after domain checks.
+        return "Planned " + project
+            + " version " + version
+            + " for " + target
             + ": " + summary;
     }
 }
 ```
 
-Đây là quy tắc nghiệp vụ. Nếu chỉ kiểm tra trong command, một caller khác có thể bỏ qua nó. Service cũng nên thực hiện các kiểm tra phụ thuộc trạng thái như dự án tồn tại, đang hoạt động, người dùng có quyền và chưa có kế hoạch phát hành xung đột.
+This is a business rule. If it were checked only in the command, another caller could bypass it. The service should also perform state-dependent checks such as verifying the project exists, is active, the user is authorized, and no conflicting release plan exists.
 
-Nếu service được gọi từ nhiều adapter, có thể tách policy thành domain service hoặc validator chuyên biệt. Dù đặt ở đâu, quy tắc phải được thực thi ở đường nghiệp vụ có thẩm quyền, không chỉ trong giao diện terminal.
+If the service is invoked by multiple adapters, policies can be extracted into a domain service or dedicated validator. Regardless of placement, rules must be enforced along the authoritative business path, not only in the terminal interface.
 
-## Bước 6: Kiểm thử converter và value object
+## Step 6: Test Converters and Value Objects
 
-Converter là đơn vị nhỏ, có thể kiểm thử mà không cần khởi động Spring Shell:
+Converters are small units that can be tested without starting Spring Shell:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -417,11 +417,11 @@ class DomainConverterTests {
 }
 ```
 
-Các test này xác nhận chuẩn hóa và cú pháp của value object. Không cần mock `ConversionService` vì converter được gọi trực tiếp.
+These tests verify normalization and value object syntax. There is no need to mock `ConversionService` because converters are invoked directly.
 
-## Bước 7: Kiểm thử validation và service
+## Step 7: Test Validation and Service
 
-Kiểm thử validator cho reserved key:
+Test the validator for the reserved key:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -446,7 +446,7 @@ class ProjectKeyValidatorTests {
 }
 ```
 
-Kiểm thử service bảo đảm quy tắc nghiệp vụ vẫn được áp dụng khi gọi trực tiếp:
+Testing the service ensures business rules are still enforced when called directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -470,13 +470,13 @@ class ReleasePlanningServiceTests {
 }
 ```
 
-Test service không khởi tạo terminal và không phụ thuộc parser. Đây là nơi kiểm tra quy tắc nghiệp vụ cần đúng với mọi caller.
+The service test does not start a terminal and does not depend on the parser. This is where you verify business rules that must hold for every caller.
 
-## Bước 8: Kiểm thử tích hợp qua ShellTestClient
+## Step 8: Integration Testing via ShellTestClient
 
-Unit test không chứng minh Spring Shell đã thu thập converter bean. Cần một command test chạy qua command registry và parser.
+Unit tests do not prove that Spring Shell collected the converter beans. You need a command test running through the command registry and parser.
 
-Với Spring Shell 4.0.4, dùng `@ShellTest` và `ShellTestClient`:
+With Spring Shell 4.0.4, use `@ShellTest` and `ShellTestClient`:
 
 ```java
 import static org.springframework.shell.test.ShellAssertions.assertThat;
@@ -502,7 +502,7 @@ class ReleaseCommandTests {
                 + "--target staging --summary \"April release\"");
 
         assertThat(screen).containsText(
-            "Đã lập kế hoạch PRJ-0042 phiên bản 2.4.1 cho staging: April release");
+            "Planned PRJ-0042 version 2.4.1 for staging: April release");
     }
 
     @Test
@@ -512,36 +512,36 @@ class ReleaseCommandTests {
                 + "--target staging --summary \"April release\"");
 
         assertThat(screen).containsText(
-            "Mã dự án này được dành riêng và không thể phát hành");
+            "This project key is reserved and cannot be released");
     }
 }
 ```
 
-`ReleaseCliApplication` là Spring Boot application class có component scan bao phủ `ReleaseCommands`, hai converter, validator và service. Nếu package của test không nằm dưới package gốc của ứng dụng, hãy chỉ định cấu hình test phù hợp bằng `@ContextConfiguration` hoặc `@Import`.
+`ReleaseCliApplication` is the Spring Boot application class whose component scan covers `ReleaseCommands`, both converters, the validator, and the service. If the test package does not sit under the application's root package, specify the appropriate test configuration using `@ContextConfiguration` or `@Import`.
 
-Test đầu tiên chứng minh chuỗi `prj-0042` và `2.4.1` được chuyển thành domain types và command gọi service thành công. Test thứ hai chứng minh converter chấp nhận cú pháp `PRJ-0000`, nhưng Bean Validation chặn giá trị reserved trước khi command method chạy.
+The first test proves that strings `prj-0042` and `2.4.1` are converted to domain types and the command invokes the service successfully. The second test proves that the converter accepts the syntax `PRJ-0000`, yet Bean Validation blocks the reserved value before the command method runs.
 
-Với token sai cú pháp như `PRJ-ABCD`, thêm test converter trực tiếp để xác nhận lỗi chuyển đổi. Nếu cần xác nhận thông báo parser ở cấp shell, có thể thêm một command test riêng; không nên phụ thuộc vào toàn bộ chuỗi exception nội bộ vì result handler có thể thay đổi cách hiển thị giữa các patch release.
+For syntactically invalid tokens like `PRJ-ABCD`, add direct converter tests to confirm conversion failure. If you want to verify parser messages at the shell level, add a separate command test; avoid coupling to the entire internal exception string because result handlers can change presentation across patch releases.
 
-## Bước 9: Kiểm tra cấu hình validator và command validation
+## Step 9: Verify Validator Configuration and Command Validation
 
-Nếu Spring Shell không báo constraint violation, kiểm tra:
+If Spring Shell does not report constraint violations, check:
 
-1. `spring-boot-starter-validation` có trong runtime classpath.
-2. Có Bean Validation provider, chẳng hạn Hibernate Validator.
-3. Constraint được đặt trên đúng tham số command method.
-4. Command đang chạy qua Spring Shell command adapter, không phải gọi method Java trực tiếp.
-5. Command test khởi tạo đúng Spring context và command registry.
+1. `spring-boot-starter-validation` is on the runtime classpath.
+2. A Bean Validation provider is present, such as Hibernate Validator.
+3. Constraints are placed directly on the command method parameters.
+4. The command runs through the Spring Shell command adapter rather than a direct Java method call.
+5. The command test initializes the proper Spring context and command registry.
 
-Spring Framework cung cấp `LocalValidatorFactoryBean` để tạo Spring-managed `Validator`. Với custom `ConstraintValidator` cần inject bean Spring, dùng validator factory tích hợp Spring thay vì tự tạo `Validation.buildDefaultValidatorFactory()` độc lập. Trong bài thực hành này, validator chỉ kiểm tra dữ liệu thuần nên không cần dependency injection.
+Spring Framework provides `LocalValidatorFactoryBean` to create a Spring-managed `Validator`. For a custom `ConstraintValidator` that needs Spring bean injection, use the Spring-integrated validator factory instead of constructing a standalone `Validation.buildDefaultValidatorFactory()`. In this exercise, the validator only checks pure data, so no dependency injection is needed.
 
-Nếu validation cần đọc database hoặc gọi service ngoài, cân nhắc chuyển quy tắc đó vào service nghiệp vụ. Custom constraint có thể dùng Spring dependency khi được tạo bởi Spring-aware validator factory, nhưng không nên biến mọi kiểm tra trạng thái thành một constraint chạy ngầm trước command.
+If validation needs to read a database or call an external service, consider moving that rule into the business service. Custom constraints can use Spring dependencies when created by a Spring-aware validator factory, but you should avoid turning every state check into an implicit constraint running before the command.
 
-## Phân biệt validation tham số command và method validation của service
+## Distinguishing Command Parameter Validation and Service Method Validation
 
-Spring Shell có cơ chế validation riêng cho tham số command: constraint được đặt trực tiếp trên tham số command và được kiểm tra trước khi command chạy.
+Spring Shell has its own mechanism for command parameter validation: constraints are placed directly on command parameters and evaluated before the command runs.
 
-Spring Framework method validation là cơ chế khác. Với service, cần provider Bean Validation và `@Validated` trên class; lời gọi method phải đi qua Spring AOP proxy. Ví dụ:
+Spring Framework method validation is a separate mechanism. For services, it requires a Bean Validation provider and `@Validated` on the class; method calls must pass through a Spring AOP proxy. For example:
 
 ```java
 import jakarta.validation.constraints.NotNull;
@@ -558,55 +558,55 @@ public class ProjectLookupService {
 }
 ```
 
-Không nhầm hai cơ chế: annotation trên command parameter được Spring Shell xử lý ở command adapter; annotation trên service method được Spring method validation xử lý khi service được gọi qua proxy. Nếu service là ranh giới nghiệp vụ được nhiều adapter dùng chung, method validation hoặc kiểm tra domain tường minh giúp bảo vệ đường gọi ngoài Spring Shell.
+Do not confuse the two mechanisms: annotations on command parameters are processed by Spring Shell at the command adapter; annotations on service methods are processed by Spring method validation when the service is invoked through a proxy. When a service forms the business boundary shared by multiple adapters, method validation or explicit domain checks protect call paths outside Spring Shell.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `ConverterNotFoundException` cho custom type | Converter chưa được đăng ký hoặc đang dùng Spring Shell 4.0.2 với lỗi #1352. | Kiểm tra component scan và nâng lên 4.0.3+; thêm command integration test. |
-| Converter chạy trong unit test nhưng không chạy qua `@Command` | Test chỉ gọi converter trực tiếp, không kiểm tra command conversion service. | Dùng `ShellTestClient` để kiểm tra binding thực tế. |
-| Token sai cú pháp tạo `NullPointerException` ở service | Converter trả `null` thay vì báo lỗi conversion. | Ném `IllegalArgumentException` với thông báo rõ ràng. |
-| Chuỗi hợp lệ về cú pháp nhưng vẫn không được phép | Converter chỉ kiểm tra định dạng, chưa kiểm tra policy. | Dùng Bean Validation hoặc service/domain rule cho điều kiện đó. |
-| `@Pattern` không áp dụng được lên value object | Constraint `@Pattern` chỉ dành cho `CharSequence`. | Dùng custom constraint tương thích kiểu miền hoặc kiểm tra chuỗi trước conversion. |
-| Validation không chạy | Thiếu validation provider hoặc constraint không đặt trên tham số command. | Thêm validation starter và kiểm tra command test context. |
-| Command method vẫn chạy khi tham số sai | Chỉ validate trong thân method sau khi đã có side effect. | Đặt constraint ở command boundary và giữ invariant trong service/domain. |
-| Service bị gọi từ API khác bỏ qua quy tắc | Quy tắc chỉ nằm trong command. | Chuyển điều kiện nghiệp vụ vào service/domain layer. |
-| Custom validator không inject được repository | Validator factory không được tích hợp Spring hoặc validator đang tự tạo thủ công. | Dùng Spring-managed Validator; với kiểm tra trạng thái phức tạp, ưu tiên service. |
-| Custom `ConversionService` làm mất converter mặc định | Service tự tạo không đăng ký các converter cần thiết. | Dùng service mặc định hoặc đăng ký đầy đủ default/custom converters. |
-| Bean `conversionService` gây vòng phụ thuộc | Spring Boot dùng bean tên này cho configuration-properties binding; converter lại phụ thuộc bean khởi tạo muộn. | Tránh override nếu không cần; nếu cần shell-specific service, dùng tên riêng và kiểm tra dependency graph. |
-| Help không mô tả được kiểu miền | Option không có `description` hoặc biểu diễn kiểu không rõ. | Viết mô tả format cụ thể, ví dụ `PRJ-1234` và `major.minor.patch`. |
+| `ConverterNotFoundException` for a custom type | Converter is not registered or Spring Shell 4.0.2 hits issue #1352. | Check component scan and upgrade to 4.0.3+; add a command integration test. |
+| Converter works in unit tests but not via `@Command` | Tests only call the converter directly without testing command conversion service. | Use `ShellTestClient` to verify actual binding. |
+| Malformed token causes `NullPointerException` in service | Converter returns `null` instead of throwing a conversion error. | Throw `IllegalArgumentException` with a clear message. |
+| Syntactically valid string is still disallowed | Converter only checks format, not policy. | Use Bean Validation or a service/domain rule for that condition. |
+| `@Pattern` cannot be applied to a value object | `@Pattern` constraint applies only to `CharSequence`. | Use a custom constraint compatible with the domain type or validate the string before conversion. |
+| Validation does not execute | Missing validation provider or constraint not placed on command parameter. | Add the validation starter and check the command test context. |
+| Command method still runs with invalid parameters | Validation placed inside method body after side effects occurred. | Put constraints at the command boundary and keep invariants in the service/domain. |
+| Service called from another API bypasses rules | Rule exists only in the command. | Move business conditions into the service/domain layer. |
+| Custom validator cannot inject a repository | Validator factory is not integrated with Spring or validator was created manually. | Use a Spring-managed Validator; for complex state checks, prefer the service. |
+| Custom `ConversionService` loses default converters | Custom service does not register necessary converters. | Use the default service or register all default and custom converters. |
+| `conversionService` bean causes a circular dependency | Spring Boot uses that bean name for configuration-properties binding while a converter depends on late-initialized beans. | Avoid overriding unless necessary; if a shell-specific service is needed, use a separate bean name and inspect the dependency graph. |
+| Help does not describe the domain type | Option lacks `description` or format representation is unclear. | Write a concrete format description, such as `PRJ-1234` and `major.minor.patch`. |
 
-## Checklist trước khi hoàn thành
+## Pre-Completion Checklist
 
-- [ ] Value object có constructor/factory bảo vệ invariant.
-- [ ] `toString()` trả biểu diễn miền ngắn gọn và dễ đọc.
-- [ ] Converter stateless, thread-safe và báo lỗi bằng `IllegalArgumentException`.
-- [ ] Converter được đăng ký thành Spring bean.
-- [ ] Spring Shell version đã được kiểm tra; dùng 4.0.3+ nếu dùng custom converter với `@Command`.
-- [ ] Command test xác nhận converter thực sự được sử dụng.
-- [ ] Conversion chỉ kiểm tra cú pháp và chuẩn hóa dữ liệu.
-- [ ] Bean Validation kiểm tra required, blank, size, pattern và custom policy.
-- [ ] Validation starter/provider có trong runtime classpath.
-- [ ] Quy tắc nghiệp vụ được giữ trong service/domain layer.
-- [ ] Có test cho conversion hợp lệ và không hợp lệ.
-- [ ] Có test cho constraint hợp lệ và vi phạm.
-- [ ] Có test service độc lập với Spring Shell.
-- [ ] Có integration test qua `ShellTestClient`.
-- [ ] Không đưa truy vấn database hoặc side effect vào converter.
+- [ ] Value objects have constructors/factories protecting invariants.
+- [ ] `toString()` returns a concise and readable domain representation.
+- [ ] Converters are stateless, thread-safe, and report errors with `IllegalArgumentException`.
+- [ ] Converters are registered as Spring beans.
+- [ ] Spring Shell version is verified; use 4.0.3+ when using custom converters with `@Command`.
+- [ ] Command tests confirm converters are actually used.
+- [ ] Conversion only validates syntax and normalizes data.
+- [ ] Bean Validation checks required, blank, size, pattern, and custom policy rules.
+- [ ] Validation starter/provider is present on the runtime classpath.
+- [ ] Business rules are kept in the service/domain layer.
+- [ ] Tests cover both valid and invalid conversions.
+- [ ] Tests cover both valid and violated constraints.
+- [ ] Tests cover the service independently of Spring Shell.
+- [ ] Integration tests exist via `ShellTestClient`.
+- [ ] No database queries or side effects are placed inside converters.
 
-## Ghi nhớ
+## Key Takeaways
 
-Custom converter biến token thành domain value object; Bean Validation kiểm tra constraint của tham số command; service/domain layer bảo vệ quy tắc nghiệp vụ. Giữ ba trách nhiệm này tách biệt để command dễ đọc và nghiệp vụ vẫn an toàn khi được gọi từ nơi khác. Với Spring Shell 4.x, đăng ký converter như Spring bean và kiểm thử qua `ShellTestClient`; lỗi khiến converter bean không hoạt động với `@Command` trong 4.0.2 đã được sửa từ 4.0.3. Dùng `spring-boot-starter-validation` để cung cấp Bean Validation provider, đặt constraint trực tiếp trên tham số command và giữ các quy tắc phụ thuộc trạng thái trong service.
+Custom converters turn tokens into domain value objects; Bean Validation checks command parameter constraints; the service/domain layer protects business rules. Keep these three responsibilities separate so commands stay readable and business logic remains safe when invoked elsewhere. In Spring Shell 4.x, register converters as Spring beans and test via `ShellTestClient`; the bug that prevented converter beans from working with `@Command` in 4.0.2 was fixed in 4.0.3. Use `spring-boot-starter-validation` to supply a Bean Validation provider, place constraints directly on command parameters, and keep state-dependent rules in the service.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): Bean Validation trên tham số command và thời điểm validation.
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): option, argument và kiểu dữ liệu command.
-- [Spring Shell 4.0.4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `@ShellTest`, `ShellTestClient` và kiểm thử command.
-- [Spring Shell issue #1352](https://github.com/spring-projects/spring-shell/issues/1352): custom converter không được dùng với command annotation trong 4.0.2 và cách xử lý.
-- [Spring Shell releases](https://github.com/spring-projects/spring-shell/releases): bản sửa converter #1353 trong 4.0.3.
-- [Spring Framework 7.1 — Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html): `Converter`, `ConverterFactory`, `GenericConverter` và `ConversionService`.
-- [Spring Framework 7.1 — Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): `Validator`, `LocalValidatorFactoryBean`, custom constraint và method validation.
-- [Spring Boot — Validation](https://docs.spring.io/spring-boot/reference/io/validation.html): cấu hình validation provider và method validation với `@Validated`.
-- [Spring Boot 4.0.4 — Validation Starter](https://central.sonatype.com/artifact/org.springframework.boot/spring-boot-starter-validation/4.0.4): dependency cung cấp Hibernate Validator cho Spring Boot 4.0.4.
+- [Spring Shell 4.0.4 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): Bean Validation on command parameters and validation timing.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): command options, arguments, and data types.
+- [Spring Shell 4.0.4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `@ShellTest`, `ShellTestClient`, and command testing.
+- [Spring Shell issue #1352](https://github.com/spring-projects/spring-shell/issues/1352): custom converters not used with command annotations in 4.0.2 and workaround.
+- [Spring Shell releases](https://github.com/spring-projects/spring-shell/releases): converter fix #1353 in 4.0.3.
+- [Spring Framework 7.1 — Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html): `Converter`, `ConverterFactory`, `GenericConverter`, and `ConversionService`.
+- [Spring Framework 7.1 — Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): `Validator`, `LocalValidatorFactoryBean`, custom constraints, and method validation.
+- [Spring Boot — Validation](https://docs.spring.io/spring-boot/reference/io/validation.html): configuring the validation provider and method validation with `@Validated`.
+- [Spring Boot 4.0.4 — Validation Starter](https://central.sonatype.com/artifact/org.springframework.boot/spring-boot-starter-validation/4.0.4): dependency providing Hibernate Validator for Spring Boot 4.0.4.

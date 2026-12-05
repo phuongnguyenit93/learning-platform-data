@@ -1,56 +1,56 @@
-# Bảo toàn nguồn gốc và quyền truy cập sau khi ghép
+# Preserving Provenance and Access Permissions After Merging
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), kết quả tìm kiếm có thể đến từ nhiều `VectorStore`, nhiều corpus hoặc nhiều nhánh retrieval như vector search, keyword search và reranking. Trước khi đưa các đoạn tìm được vào prompt, ứng dụng thường khử trùng lặp, hợp nhất thứ hạng và chọn một tập context cuối cùng. Các bước ghép này giúp câu trả lời có đủ bằng chứng, nhưng có thể làm mất thông tin quan trọng nếu chỉ giữ phần văn bản và điểm số.
+In a Retrieval-Augmented Generation (RAG) application, search results can originate from multiple `VectorStore` instances, multiple corpora, or multiple retrieval branches such as vector search, keyword search, and reranking. Before placing retrieved passages into the prompt, the application typically deduplicates, fuses rankings, and selects a final context set. These merging steps ensure the answer has sufficient evidence, yet they can strip away critical information if only text and scores are kept.
 
-Mỗi đoạn kết quả cần giữ được **nguồn gốc (provenance)**: nó đến từ tài liệu nào, nguồn nào, phiên bản nào, vị trí nào và được tìm thấy bởi nhánh truy xuất nào. Đồng thời, việc người dùng có quyền đọc một kết quả phải được kiểm soát xuyên suốt quá trình truy xuất, ghép, tạo prompt, trả citation và cache. Một chunk có score cao hoặc nội dung hữu ích vẫn không được đưa vào context nếu người dùng không có quyền truy cập.
+Every result passage must preserve **provenance**: which document it came from, which source, which version, which location, and which retrieval branch found it. At the same time, whether the user is permitted to read a result must be enforced throughout retrieval, merging, prompt construction, citation rendering, and caching. A chunk with a high score or useful text must still be excluded from the context if the user lacks access permission.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp `Document` với ID, nội dung và metadata; `VectorStore` trả về các document được truy xuất; các thành phần advisor/retriever có thể bổ sung chúng vào pipeline chat. Ứng dụng cần xây dựng quy tắc riêng để chuẩn hóa kết quả, giữ provenance và kiểm tra quyền trên từng nguồn. Bài này trình bày cách thiết kế mô hình kết quả, cách ghép mà không làm mất nguồn, cách áp dụng authorization trước và sau merge, cũng như cách tạo citation và kiểm toán an toàn.
+In **SPRING_AI_RAG**, Spring AI provides `Document` with an ID, content, and metadata; `VectorStore` returns retrieved documents; and advisor/retriever components can inject them into the chat pipeline. Applications must build their own rules to normalize results, preserve provenance, and enforce per-source permissions. This lesson explains how to design a result model, merge without losing provenance, apply authorization before and after merging, and build safe citations and auditing.
 
-## 1. Vì sao provenance phải tồn tại sau khi merge?
+## 1. Why Must Provenance Survive After Merging?
 
-Giả sử câu hỏi yêu cầu giải thích quy trình hoàn trả thiết bị đã kích hoạt. Vector search tìm được một đoạn trong chính sách đổi trả; keyword search tìm được hướng dẫn thao tác của bộ phận hỗ trợ; một kho khác chứa FAQ có câu trả lời gần giống. Khi ghép kết quả, ứng dụng có thể loại hai đoạn trùng nội dung và chỉ giữ một bản.
+Suppose a question asks for the return procedure for an activated device. Vector search finds a passage in the return policy; keyword search finds operational instructions from the support team; another store holds an FAQ with a similar answer. During merging, the application might drop two duplicate passages and keep only one copy.
 
-Nếu kết quả sau dedup chỉ còn `text`, ứng dụng không còn biết đoạn đó đến từ chính sách hay FAQ. Khi tạo câu trả lời, hệ thống có thể dẫn sai nguồn, hiển thị đường dẫn mà người dùng không được phép xem hoặc không thể giải thích tại sao đoạn được chọn. Nếu tài liệu bị thu hồi hoặc quyền truy cập thay đổi, ứng dụng cũng khó xác định chunk nào cần bị loại.
+If post-dedup results retain only `text`, the application no longer knows whether the passage came from the policy or the FAQ. When generating an answer, the system may cite the wrong source, display a link the user is not authorized to view, or be unable to explain why the passage was selected. If a document is revoked or permissions change, the application also struggles to identify which chunks must be removed.
 
-Provenance cần được giữ ít nhất qua các giai đoạn:
+Provenance must be preserved through at least these stages:
 
-1. Nguồn dữ liệu được đăng ký và truy vấn.
-2. Tài liệu/chunk được chuẩn hóa thành một cấu trúc kết quả chung.
-3. Kết quả được deduplicate, fusion và rerank.
-4. Context cuối cùng được chọn cho prompt.
-5. Câu trả lời được gắn citation và trả cho người dùng.
-6. Log, trace, cache và audit lưu lại quyết định cần thiết.
+1. Data sources are registered and queried.
+2. Documents/chunks are normalized into a shared result structure.
+3. Results are deduplicated, fused, and reranked.
+4. Final context is selected for the prompt.
+5. Answers are attached with citations and returned to the user.
+6. Logs, traces, caches, and audits record necessary decisions.
 
-Provenance không chỉ phục vụ hiển thị nguồn. Nó là cơ sở để kiểm tra quyền, xác minh phiên bản, xử lý mâu thuẫn và tái tạo kết quả khi có sự cố.
+Provenance does more than display sources. It serves as the foundation for permission checks, version verification, conflict resolution, and reproducing results during incident investigations.
 
-## 2. Phân biệt source, document, chunk và retrieval event
+## 2. Distinguishing Source, Document, Chunk, and Retrieval Event
 
-Một nguồn có thể chứa nhiều tài liệu; một tài liệu có thể được chia thành nhiều chunk; cùng một chunk có thể xuất hiện trong kết quả của nhiều nhánh retrieval. Vì vậy, không nên dùng một ID duy nhất cho tất cả cấp độ.
+A source can hold many documents; a document can be split into many chunks; the same chunk can appear in results from multiple retrieval branches. Therefore, do not use a single ID across all levels.
 
-| Cấp độ | Định danh gợi ý | Ý nghĩa |
+| Level | Suggested Identifier | Meaning |
 |---|---|---|
-| Source | `source_id` | Kho hoặc hệ thống sở hữu dữ liệu, ví dụ `policy-store` |
-| Document | `document_id` | Tài liệu gốc trong source, ví dụ `refund-policy-v3` |
-| Document version | `document_version` | Phiên bản hoặc revision của tài liệu |
-| Chunk | `chunk_id` | Đoạn nội dung được embedding và truy xuất |
-| Chunk location | `page`, `section`, `offset` | Vị trí để mở lại đúng đoạn trong tài liệu |
-| Retrieval event | `retrieval_run_id`, `query_id` | Lần tìm kiếm đã trả về chunk |
-| Retrieval branch | `retrieval_method` | Vector, keyword, hybrid, source adapter hoặc reranker |
+| Source | `source_id` | Store or system owning the data, e.g., `policy-store` |
+| Document | `document_id` | Original document within the source, e.g., `refund-policy-v3` |
+| Document version | `document_version` | Document version or revision |
+| Chunk | `chunk_id` | Passage embedded and retrieved |
+| Chunk location | `page`, `section`, `offset` | Position to reopen the exact passage in the document |
+| Retrieval event | `retrieval_run_id`, `query_id` | The search execution that returned the chunk |
+| Retrieval branch | `retrieval_method` | Vector, keyword, hybrid, source adapter, or reranker |
 
-Khóa dùng để nhận diện một chunk trong hệ thống hợp nhất nên có namespace, chẳng hạn:
+The key identifying a chunk in the merging system should be namespaced, such as:
 
 ```text
 policy-store:refund-policy-v3:chunk-0042
 support-kb:refund-policy-v3:chunk-0042
 ```
 
-Hai nguồn có thể tình cờ dùng cùng `document_id` hoặc `chunk_id`; không được coi chúng là cùng một bản ghi nếu chưa xác minh. Một `source_id` rõ ràng giúp tránh xung đột ID và giữ đúng nơi chịu trách nhiệm về tài liệu.
+Two sources can coincidentally use the same `document_id` or `chunk_id`; never treat them as the same record without verification. An explicit `source_id` prevents ID collisions and preserves clear ownership of the document.
 
-## 3. Thiết kế mô hình kết quả có provenance
+## 3. Designing a Provenance-Aware Result Model
 
-`Document` của Spring AI có ID, text và metadata. Khi lấy kết quả từ nhiều adapter, có thể chuyển mỗi `Document` sang một DTO chuẩn hóa ở tầng ứng dụng. DTO nên chứa cả thông tin nội dung, nguồn, quyền, score và lịch sử truy xuất.
+Spring AI's `Document` holds an ID, text, and metadata. When collecting results from multiple adapters, you can map each `Document` into a normalized application-layer DTO. The DTO should carry content, source, permissions, scores, and retrieval history.
 
-Ví dụ mô hình minh họa:
+Illustrative model example:
 
 ```java
 import java.time.Instant;
@@ -83,25 +83,25 @@ record RetrievalEvidence(
 ) {}
 ```
 
-Đây là DTO do ứng dụng định nghĩa, không phải kiểu dữ liệu built-in của Spring AI. `SourceRef` giữ thông tin nguồn và vị trí; `RetrievalEvidence` giữ nội dung, score gốc, thứ hạng và các nhánh đã tìm thấy kết quả. `matchedQueryIds` và `retrievalMethods` giúp giải thích tại sao evidence xuất hiện sau khi hợp nhất.
+These are application-defined DTOs, not built-in Spring AI types. `SourceRef` holds source and location details; `RetrievalEvidence` holds content, raw score, rank, and the branches that retrieved the hit. `matchedQueryIds` and `retrievalMethods` help explain why the evidence appears after merging.
 
-Metadata nên được sao chép theo allowlist các trường cần dùng. Không chuyển toàn bộ metadata tùy ý vào prompt hoặc log, vì metadata có thể chứa thông tin nội bộ, đường dẫn nhạy cảm hoặc trường không được tin cậy. Các trường quan trọng như `tenant_id`, `classification`, `document_version` và trạng thái hiệu lực cần có kiểu và quy ước nhất quán.
+Metadata should be copied via an allowlist of needed fields. Do not forward arbitrary metadata blindly into prompts or logs, as metadata may contain internal details, sensitive paths, or untrusted fields. Critical fields such as `tenant_id`, `classification`, `document_version`, and effective status must follow consistent types and conventions.
 
-## 4. Không làm mất provenance khi deduplicate
+## 4. Do Not Lose Provenance During Deduplication
 
-Khi cùng một chunk được tìm thấy bởi nhiều nhánh, ứng dụng thường muốn giữ một bản nội dung để tránh lặp trong prompt. Tuy nhiên, dedup không nên xóa mất thông tin về các lần tìm thấy khác.
+When the same chunk is found by multiple branches, the application usually keeps one copy of the content to avoid repeating it in the prompt. However, deduplication must not erase information about the other occurrences.
 
-Ví dụ, vector search và keyword search đều trả về chunk `policy-store:refund-v3:chunk-12`. Thay vì giữ một bản rồi bỏ toàn bộ thông tin còn lại, hãy:
+For example, both vector search and keyword search return chunk `policy-store:refund-v3:chunk-12`. Rather than keeping one copy and discarding everything else:
 
-- Giữ một evidence đại diện với nội dung chuẩn.
-- Hợp nhất danh sách `matchedQueryIds` và `retrievalMethods`.
-- Lưu các rank/score theo từng nhánh, không ghi đè raw score của backend này bằng score backend khác.
-- Giữ nguyên `SourceRef` của tài liệu gốc.
-- Ghi nhận quy tắc dedup đã áp dụng nếu cần kiểm toán.
+- Keep one representative evidence item with canonical content.
+- Merge the `matchedQueryIds` and `retrievalMethods` lists.
+- Store ranks/scores per branch; do not overwrite one backend's raw score with another backend's score.
+- Preserve the original document's `SourceRef`.
+- Record the deduplication rule applied if needed for auditing.
 
-Nếu hai chunk có nội dung giống nhau nhưng đến từ hai tài liệu khác nhau, không tự động gộp chúng thành một nguồn. Có thể tạo một nhóm nội dung tương đương nhưng phải giữ danh sách tất cả nguồn thành viên, phiên bản và trạng thái quyền riêng. Một bản sao trong tài liệu công khai không cấp quyền đọc bản tương tự trong tài liệu nội bộ.
+If two chunks have identical content but originate from two different documents, do not automatically collapse them into a single source. You can create an equivalence group while keeping the list of all member sources, versions, and separate permission states. A copy in a public document does not grant read access to a matching copy in an internal document.
 
-### Ví dụ gộp metadata truy xuất
+### Example: Merging Retrieval Metadata
 
 ```java
 record RetrievalTrace(
@@ -111,47 +111,47 @@ record RetrievalTrace(
     Map<String, Double> scoreByMethod
 ) {}
 
-// Khi cùng evidenceId xuất hiện lần nữa:
-// 1. Giữ SourceRef và nội dung đã xác minh.
-// 2. Thêm query/method mới vào tập hợp.
-// 3. Lưu rank và score theo tên method riêng biệt.
-// 4. Không cộng trực tiếp raw score khác metric.
+// When the same evidenceId appears again:
+// 1. Keep the verified SourceRef and content.
+// 2. Add the new query/method to the collection.
+// 3. Store rank and score under separate method keys.
+// 4. Do not sum raw scores from different metrics directly.
 ```
 
-Khi dùng Reciprocal Rank Fusion (RRF), điểm fusion có thể được lưu riêng với score gốc. Ví dụ `fusionScore` là kết quả tổng hợp thứ hạng; nó không thay thế cosine similarity hoặc distance do vector store trả về. Phân biệt các trường này giúp điều tra và tái tạo thứ hạng.
+When using Reciprocal Rank Fusion (RRF), the fusion score can be stored separately from original scores. For example, `fusionScore` is a rank-aggregation result; it does not replace cosine similarity or distance returned by a vector store. Keeping these fields distinct aids investigation and ranking reproduction.
 
-## 5. Authorization phải được áp dụng trước khi truy vấn nguồn
+## 5. Authorization Must Be Applied Before Querying Sources
 
-Kiểm tra quyền sau merge là chưa đủ. Nếu ứng dụng đã truy xuất dữ liệu mà người dùng không được phép đọc, dữ liệu đó có thể đã xuất hiện trong log, trace, cache hoặc prompt trước khi bị loại.
+Checking permissions only after merging is not enough. If the application already retrieved data the user is not authorized to read, that data may already have entered logs, traces, caches, or prompts before being filtered out.
 
-Trước khi fan-out hoặc gọi một nguồn, server cần:
+Before fanning out or calling a source, the server must:
 
-1. Xác thực người dùng và lấy tenant, vai trò, nhóm cùng quyền tài liệu từ security context đáng tin cậy.
-2. Xác định danh sách source mà người dùng được phép truy vấn.
-3. Tạo metadata filter hoặc điều kiện truy vấn riêng theo schema của từng source.
-4. Chỉ gọi các nguồn được phép, với filter bắt buộc được áp dụng ở backend khi có thể.
-5. Giới hạn các trường metadata được trả về từ nguồn theo nhu cầu của ứng dụng.
+1. Authenticate the user and extract tenant, roles, groups, and document permissions from a trusted security context.
+2. Determine the list of sources the user is permitted to query.
+3. Build metadata filters or query conditions tailored to each source's schema.
+4. Query only authorized sources, enforcing mandatory filters at the backend whenever possible.
+5. Restrict the metadata fields returned from sources to what the application needs.
 
-Ví dụ, một người dùng thuộc `tenant-42` có thể được truy cập kho hướng dẫn sản phẩm nhưng không được truy cập kho hồ sơ nhân sự. Router hoặc LLM không được tự quyết định rằng kho nhân sự có liên quan nên gọi nó. Quyền được xác định trước bởi policy ở server.
+For instance, a user in `tenant-42` may have access to the product guides store but not the HR records store. A router or LLM must never unilaterally decide that the HR store looks relevant and query it. Permissions are determined upfront by server-side policy.
 
-Filter cần được tạo từ principal đã xác thực, không lấy từ câu hỏi, query expansion hoặc tham số client có thể sửa. Không nối trực tiếp đầu vào người dùng vào `filterExpression`. Với nhiều backend, mỗi adapter có thể dùng filter grammar khác nhau; cần chuyển policy chung thành điều kiện phù hợp và kiểm tra adapter thực sự áp dụng điều kiện đó.
+Filters must be built from the authenticated principal, never from the question, query expansion, or client-modifiable parameters. Never concatenate user input directly into `filterExpression`. With multiple backends, each adapter may use a different filter grammar; translate the shared policy into appropriate conditions and verify each adapter enforces them.
 
-## 6. Kiểm tra quyền lại sau khi merge
+## 6. Re-Checking Permissions After Merging
 
-Sau retrieval, kết quả cần được xác minh lần nữa trước khi đi vào context. Đây là lớp phòng vệ bổ sung để phát hiện metadata thiếu, filter sai, lỗi adapter hoặc quyền đã thay đổi trong lúc request đang chạy.
+After retrieval, results must be verified again before entering the context. This acts as a defense-in-depth layer to catch missing metadata, misconfigured filters, adapter bugs, or permissions revoked mid-request.
 
-Quy trình hậu kiểm có thể gồm:
+A post-check workflow can include:
 
-- Kiểm tra `sourceId` có nằm trong danh sách nguồn được phép của request không.
-- Kiểm tra tenant và classification của evidence phù hợp với principal.
-- Kiểm tra tài liệu vẫn ở trạng thái được phép sử dụng, không bị thu hồi hoặc hết hiệu lực.
-- Gọi authorization service cho các tài liệu có ACL chi tiết nếu metadata trong vector store không đủ thẩm quyền.
-- Loại evidence không xác minh được; ghi lý do ở dạng an toàn.
-- Chỉ tạo context từ tập evidence đã qua kiểm tra.
+- Verifying `sourceId` is in the request's authorized source list.
+- Verifying the evidence's tenant and classification match the principal.
+- Verifying the document remains active, neither revoked nor expired.
+- Calling an authorization service for documents with fine-grained ACLs if vector store metadata is not authoritative.
+- Dropping unverifiable evidence and recording the reason safely.
+- Constructing context strictly from the verified evidence set.
 
-Metadata trong vector store thường là bản sao phục vụ lọc, có thể chậm đồng bộ so với hệ thống ACL chính. Với dữ liệu nhạy cảm, nguồn phân quyền có thẩm quyền phải là hệ thống quản lý danh tính hoặc ACL chính thức. Metadata filter giúp thu hẹp truy vấn, nhưng không nên là bằng chứng duy nhất rằng người dùng được phép đọc tài liệu.
+Metadata in a vector store is often a filtering replica that can lag behind the primary ACL system. For sensitive data, the authoritative permission source must be the official identity or ACL management system. Metadata filters narrow queries, but they should never be the sole proof that a user may read a document.
 
-### Pseudocode kiểm tra quyền sau merge
+### Post-Merge Permission Check Pseudocode
 
 ```text
 authorizedSources = policy.allowedSources(principal)
@@ -171,54 +171,54 @@ for hit in mergedHits:
 context = buildContext(visibleHits)
 ```
 
-Đây là pseudocode mô tả nguyên tắc. Trong triển khai thật, các kiểm tra ACL và trạng thái cần có timeout, cache có kiểm soát và chính sách khi authorization service không khả dụng. Với nguồn yêu cầu kiểm tra quyền bắt buộc, lỗi xác minh phải dẫn tới fail closed: không đưa tài liệu đó vào prompt.
+This pseudocode illustrates the principle. In real implementations, ACL and status checks require timeouts, controlled caching, and a fallback policy when the authorization service is unavailable. For sources requiring mandatory permission checks, verification failures must fail closed: exclude that document from the prompt.
 
-## 7. Quyền truy cập cần được giữ đến tận lúc trả citation
+## 7. Access Permissions Must Hold All the Way to Citation Rendering
 
-Một lỗi thường gặp là kiểm tra quyền lúc retrieval nhưng tạo citation từ metadata gốc mà không kiểm tra lại. Quyền có thể bị thu hồi trong thời gian xử lý, tài liệu có thể bị chuyển classification hoặc link nguồn có thể trỏ tới tài nguyên không còn được phép xem.
+A common mistake is checking permissions at retrieval time while building citations from raw metadata without re-checking. Permissions can be revoked during processing, a document's classification may change, or a source link may point to a resource the user is no longer allowed to view.
 
-Khi tạo citation:
+When generating citations:
 
-1. Chỉ dùng evidence đã được authorization.
-2. Tạo citation ID ổn định trong phạm vi response, ví dụ `[S1]`.
-3. Ánh xạ `[S1]` tới `SourceRef` đã xác minh.
-4. Kiểm tra người dùng có quyền mở tiêu đề, URL, trang hoặc đoạn trích được hiển thị.
-5. Không tiết lộ source ID nội bộ, đường dẫn file hoặc tên kho nhạy cảm nếu không cần.
-6. Nếu quyền thay đổi trước khi người dùng mở liên kết, endpoint tài liệu vẫn phải kiểm tra ACL khi truy cập.
+1. Use only authorized evidence.
+2. Generate stable response-scoped citation IDs, such as `[S1]`.
+3. Map `[S1]` to a verified `SourceRef`.
+4. Check that the user is permitted to open the displayed title, URL, page, or excerpt.
+5. Do not expose internal source IDs, file paths, or sensitive repository names unnecessarily.
+6. If permissions change before the user opens a link, the document endpoint must still enforce ACLs on access.
 
-Ví dụ ánh xạ citation:
+Citation mapping example:
 
-| Citation | Nguồn hiển thị | Vị trí | Dữ liệu nội bộ được giữ |
+| Citation | Displayed Source | Location | Internal Data Retained |
 |---|---|---|---|
-| `[S1]` | Chính sách đổi trả | Mục 4.2 | `source_id`, `document_id`, version, chunk ID |
-| `[S2]` | Hướng dẫn hỗ trợ | Trang 7 | `source_id`, `document_id`, version, page number |
+| `[S1]` | Return Policy | Section 4.2 | `source_id`, `document_id`, version, chunk ID |
+| `[S2]` | Support Guide | Page 7 | `source_id`, `document_id`, version, page number |
 
-LLM có thể được yêu cầu đặt citation marker vào câu trả lời, nhưng ứng dụng phải xác minh marker đó tồn tại trong danh sách evidence hợp lệ. Nếu model tự tạo `[S9]` không có trong map, không được tự biến nó thành một URL hoặc nguồn. Citation phải do ứng dụng ánh xạ và kiểm tra.
+The LLM may be instructed to insert citation markers into its answer, but the application must verify that each marker exists in the valid evidence list. If the model invents `[S9]` outside the map, never turn it into a URL or source. Citations must be mapped and validated by the application.
 
-## 8. Xử lý khi các nguồn có quyền khác nhau hoặc nội dung trùng nhau
+## 8. Handling Sources with Different Permissions or Overlapping Content
 
-Giả sử hai kho chứa nội dung gần như giống nhau:
+Suppose two stores hold nearly identical content:
 
-- Kho A là tài liệu công khai mà mọi người dùng đều được đọc.
-- Kho B là bản hướng dẫn nội bộ chỉ nhóm vận hành được đọc.
+- Store A contains public documentation readable by all users.
+- Store B contains an internal runbook readable only by the operations team.
 
-Nếu người dùng thông thường truy vấn cả hai kho rồi deduplicate theo nội dung, hệ thống có thể giữ bản từ kho B vì score cao hơn và làm lộ nguồn nội bộ. Hoặc nếu metadata của bản công khai bị ghi đè bởi metadata của bản nội bộ, hệ thống có thể chặn nhầm một bằng chứng công khai hợp lệ.
+If a regular user queries both stores and deduplicates by content, the system might keep the copy from Store B because it has a higher score and expose the internal source. Conversely, if the public copy's metadata is overwritten by the internal copy's metadata, the system might mistakenly block valid public evidence.
 
-Do đó, dedup phải giữ danh sách nguồn thành viên và đánh giá quyền trên từng nguồn. Một nhóm nội dung tương đương chỉ được hiển thị nếu có ít nhất một bản thành viên mà người dùng được phép đọc, và citation phải trỏ đúng bản được phép đó. Không được lấy nội dung từ bản hạn chế rồi gắn citation của bản công khai nếu chưa xác minh hai bản thực sự tương đương và chính sách cho phép sử dụng nội dung đó.
+Therefore, deduplication must retain the list of member sources and evaluate permissions per source. An equivalent-content group may be surfaced only if at least one member copy is readable by the user, and the citation must point to that authorized copy. Never take text from a restricted copy and attach a public copy's citation without verifying both copies are truly equivalent and policy permits using that content.
 
-Nếu nội dung trùng nhưng phiên bản hoặc ngày hiệu lực khác nhau, không nên gộp thành một evidence không phân biệt. Có thể giữ hai bản và áp dụng quy tắc chọn phiên bản có hiệu lực; nếu không xác định được nguồn chuẩn, nêu mâu thuẫn thay vì tự chọn theo score.
+If content overlaps across different versions or effective dates, do not collapse them into an undifferentiated evidence item. Keep both copies and apply effective-version selection rules; if the authoritative source cannot be determined, surface the conflict rather than picking by score alone.
 
-## 9. Bảo toàn provenance khi dùng RRF hoặc reranking
+## 9. Preserving Provenance with RRF or Reranking
 
-Khi hợp nhất nhiều danh sách retrieval, nên giữ cả thứ hạng gốc và điểm fusion. RRF sử dụng thứ hạng thay vì cộng trực tiếp raw score:
+When merging multiple retrieval lists, retain both original ranks and fusion scores. RRF uses ranks rather than summing raw scores directly:
 
 \[
 RRF(d) = \sum_{r \in R} \frac{w_r}{k_0 + rank_r(d)}
 \]
 
-Trong đó (R) là các danh sách kết quả, (w_r) là trọng số của nhánh retrieval và (rank_r(d)) là thứ hạng của evidence trong danh sách đó. Kết quả fusion nên được lưu riêng với các score gốc.
+Where (R) denotes the result lists, (w_r) is the retrieval branch weight, and (rank_r(d)) is the evidence's rank within that list. Fusion results should be stored separately from original scores.
 
-Một cấu trúc trace có thể gồm:
+A trace structure might include:
 
 ```java
 record RankedEvidence(
@@ -230,70 +230,70 @@ record RankedEvidence(
 ) {}
 ```
 
-Sau reranking, `rerankerScore` không thay thế `fusionScore` hoặc `rawScore`. Hãy lưu tên model reranker và phiên bản nếu cần tái tạo thứ hạng. Khi một evidence bị loại bởi authorization, không để score fusion hoặc reranker làm nó quay trở lại context.
+After reranking, `rerankerScore` does not replace `fusionScore` or `rawScore`. Record the reranker model name and version if rankings must be reproducible. When an evidence item is excluded by authorization, never allow fusion or reranker scores to bring it back into the context.
 
-## 10. Cache phải phân tách theo quyền và phiên bản
+## 10. Caches Must Be Partitioned by Permissions and Version
 
-Cache retrieval có thể giảm độ trễ và chi phí, nhưng cache key chỉ dựa trên query là không an toàn trong hệ thống nhiều tenant hoặc nhiều mức quyền. Hai người dùng hỏi cùng một câu có thể có tập tài liệu được phép khác nhau.
+Retrieval caching reduces latency and cost, yet a cache key based solely on the query is unsafe in multi-tenant or multi-permission systems. Two users asking the same question may have different sets of authorized documents.
 
-Cache key nên xét các thành phần phù hợp:
+Cache keys should include the appropriate components:
 
-- Query đã chuẩn hóa hoặc query embedding version.
-- Tenant và phạm vi principal/permission nếu ảnh hưởng đến kết quả.
-- Danh sách source được phép hoặc policy version.
-- Filter metadata, ngôn ngữ và phiên bản tài liệu.
-- Embedding model, index version và cấu hình retrieval.
+- Normalized query or query embedding version.
+- Tenant and principal/permission scope whenever they affect results.
+- Authorized source list or policy version.
+- Metadata filters, language, and document version.
+- Embedding model, index version, and retrieval configuration.
 
-Không dùng cache chung để trả evidence của người dùng có quyền cao hơn cho người dùng có quyền thấp hơn. Nếu ACL thay đổi hoặc tài liệu bị thu hồi, cần invalidate cache tương ứng hoặc kiểm tra lại quyền trước khi sử dụng cache hit. Với dữ liệu nhạy cảm, cache có thể cần mã hóa, giới hạn thời gian sống và phân vùng theo tenant.
+Never use a shared cache to serve evidence belonging to a higher-privileged user to a lower-privileged user. When ACLs change or a document is revoked, invalidate affected caches or re-verify permissions before using a cache hit. For sensitive data, caches may require encryption, short TTLs, and tenant partitioning.
 
-Cache answer cũng cần cẩn trọng hơn cache retrieval. Câu trả lời có thể chứa nội dung đã được tổng hợp từ nguồn hạn chế; không được chia sẻ chỉ vì query giống nhau. Nếu không thể chứng minh hai request có cùng quyền và context, không tái sử dụng câu trả lời đã cache.
+Answer caching demands even greater care than retrieval caching. An answer may contain content synthesized from restricted sources; never share it simply because the query matches. If you cannot prove two requests share identical permissions and context, do not reuse cached answers.
 
-## 11. Thu hồi quyền và thay đổi tài liệu trong lúc vận hành
+## 11. Permission Revocation and Document Changes in Production
 
-Quyền đọc có thể thay đổi sau khi tài liệu đã được embedding. Ví dụ, một tài liệu chuyển từ `internal` sang `restricted`, người dùng rời khỏi nhóm được phép, hoặc tài liệu bị thu hồi. Nếu vector store chỉ chứa metadata cũ, filter có thể tiếp tục trả kết quả không còn hợp lệ.
+Read permissions can change after documents have been embedded. For example, a document changes from `internal` to `restricted`, a user leaves an authorized group, or a document is revoked. If the vector store holds stale metadata, filters may continue returning invalid hits.
 
-Hệ thống cần có quy trình đồng bộ ACL và trạng thái tài liệu:
+The system needs an ACL and document-status synchronization flow:
 
-1. Nhận sự kiện thay đổi quyền hoặc trạng thái từ hệ thống nguồn.
-2. Cập nhật metadata/index hoặc đánh dấu tài liệu không còn được truy xuất.
-3. Xóa hoặc vô hiệu hóa cache liên quan.
-4. Kiểm tra lại ACL ở tầng service trước khi đưa evidence vào context.
-5. Ghi nhận thời điểm đồng bộ cuối cùng và độ trễ cập nhật.
+1. Receive permission or status change events from the source system.
+2. Update metadata/index or mark the document as non-retrievable.
+3. Evict or invalidate related cache entries.
+4. Re-check ACLs at the service layer before placing evidence into context.
+5. Record the last sync timestamp and update lag.
 
-Với tài liệu có yêu cầu thu hồi tức thời, không nên phụ thuộc duy nhất vào một job đồng bộ chạy định kỳ. Cần kiểm tra ACL trực tiếp hoặc dùng cơ chế policy version/revocation phù hợp. Nếu nguồn phân quyền không khả dụng và không thể xác minh quyền hiện thời, không dùng bản cache cũ để tiếp tục trả dữ liệu nhạy cảm.
+For documents requiring immediate revocation, do not rely solely on a periodic sync job. Check ACLs directly or use an appropriate policy-version/revocation mechanism. If the authorization source is unavailable and current permissions cannot be verified, never fall back to stale cache entries to serve sensitive data.
 
-## 12. Observability và audit sau merge
+## 12. Post-Merge Observability and Auditing
 
-Để giải thích vì sao một đoạn xuất hiện trong context, cần trace được đường đi từ source đến response. Một record audit có thể lưu:
+To explain why a passage appeared in the context, you must be able to trace its path from source to response. An audit record can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `trace_id` | Liên kết các bước trong một request |
-| `principal_ref` | Định danh giả danh của người dùng hoặc service principal |
-| `source_id` | Nguồn đã truy vấn |
-| `document_ref` / `chunk_ref` | Tài liệu và chunk đã chọn, có thể giả danh |
+| `trace_id` | Links steps within a single request |
+| `principal_ref` | Pseudonymized identifier of the user or service principal |
+| `source_id` | Queried source |
+| `document_ref` / `chunk_ref` | Selected document and chunk, optionally pseudonymized |
 | `retrieval_method` | Vector, keyword, hybrid, reranker |
-| `rank` / `fusion_score` | Giải thích thứ tự sau merge |
-| `authorization_decision` | Cho phép, từ chối hoặc không xác minh được |
-| `citation_id` | Marker được dùng trong câu trả lời |
-| `policy_version` | Phiên bản policy dùng để kiểm tra quyền |
-| `retrieved_at` | Thời điểm truy xuất |
+| `rank` / `fusion_score` | Explains post-merge ordering |
+| `authorization_decision` | Allow, deny, or unverifiable |
+| `citation_id` | Marker used in the answer |
+| `policy_version` | Policy version used for permission evaluation |
+| `retrieved_at` | Retrieval timestamp |
 
-Không log toàn bộ nội dung tài liệu, query nhạy cảm hoặc thông tin định danh thô nếu không có mục đích và quyền rõ ràng. Audit nên có quyền truy cập hạn chế, thời hạn lưu và cơ chế bảo vệ chống sửa đổi. Chỉ ghi các trường cần thiết để điều tra và chứng minh quyết định.
+Do not log full document contents, sensitive queries, or raw personal identifiers without clear purpose and authorization. Audits should have restricted access, retention limits, and tamper protections. Record only the fields necessary to investigate and substantiate decisions.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số evidence trước và sau dedup.
-- Số evidence bị loại theo lý do authorization.
-- Tỷ lệ metadata thiếu `source_id`, version hoặc location.
-- Tỷ lệ citation marker không ánh xạ được.
-- Tỷ lệ cache hit bị loại do ACL thay đổi.
-- Số request có nguồn bắt buộc không khả dụng.
-- Độ trễ của authorization service và bước provenance validation.
+- Evidence count before and after deduplication.
+- Number of evidence items dropped by authorization reason.
+- Rate of metadata missing `source_id`, version, or location.
+- Rate of unmapped citation markers.
+- Rate of cache hits rejected due to ACL changes.
+- Number of requests where a mandatory source was unavailable.
+- Latency of the authorization service and provenance-validation step.
 
-## 13. Ví dụ orchestration trong ứng dụng Spring AI
+## 13. Orchestration Example in a Spring AI Application
 
-Ví dụ sau minh họa nguyên tắc: truy vấn nguồn được phép, chuyển `Document` sang evidence có provenance, hợp nhất, kiểm tra ACL lại rồi mới trả context cho bước generation. Các interface `SourceRegistry`, `AccessPolicy`, `DocumentAclService`, `EvidenceMerger` và DTO trong ví dụ là thành phần ứng dụng tự định nghĩa, không phải API có sẵn của Spring AI.
+The example below illustrates the principle: query authorized sources, convert `Document` to provenance-bearing evidence, merge, re-check ACLs, and only then pass context to generation. The `SourceRegistry`, `AccessPolicy`, `DocumentAclService`, `EvidenceMerger` interfaces and DTOs in the example are application-defined components, not built-in Spring AI APIs.
 
 ```java
 import java.util.List;
@@ -363,67 +363,67 @@ class SecureRetrievalCoordinator {
 }
 ```
 
-Đây là skeleton để thể hiện ranh giới trách nhiệm, chưa phải implementation hoàn chỉnh. Trong ứng dụng thật, `search(...)` phải áp dụng filter metadata được tạo từ principal đã xác thực và theo grammar của từng backend; `mapWithProvenance(...)` phải kiểm tra metadata bắt buộc; `merger.merge(...)` phải giữ lại tất cả nguồn thành viên và trace; còn `canRead(...)` phải xử lý cả trạng thái thu hồi, version và lỗi authorization. Với nguồn cần quyền nghiêm ngặt, nếu ACL service lỗi thì không được trả evidence đó.
+This is a skeleton showing responsibility boundaries, not a complete production implementation. In a real application, `search(...)` must apply metadata filters constructed from the authenticated principal in each backend's grammar; `mapWithProvenance(...)` must validate required metadata; `merger.merge(...)` must preserve all member sources and traces; and `canRead(...)` must handle revocation status, version, and authorization failures. For sources requiring strict authorization, if the ACL service fails, that evidence must not be returned.
 
-Sau khi coordinator trả về danh sách evidence hợp lệ, service mới dựng context và gọi `ChatClient` hoặc advisor generation. Không truyền `raw` hay `merged` chưa qua kiểm tra vào prompt. Khi tạo citation, dùng chính danh sách evidence đã được phép để tạo map citation ID → `SourceRef`.
+Only after the coordinator returns the valid evidence list does the service construct context and invoke `ChatClient` or the generation advisor. Never pass unverified `raw` or `merged` lists into the prompt. When creating citations, use that same authorized evidence list to build the citation ID → `SourceRef` map.
 
-## 14. Kiểm thử quyền và provenance
+## 14. Testing Permissions and Provenance
 
-Các kiểm thử cần bao phủ cả đường đi bình thường và tình huống lỗi. Một bộ kiểm thử tối thiểu:
+Tests should cover both happy paths and failure modes. A minimum test suite:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Cùng chunk xuất hiện từ vector và keyword search | Chỉ một nội dung trong context, nhưng giữ cả hai retrieval method trong trace |
-| Hai source có cùng document ID cục bộ | Không va chạm vì ID đã namespace theo source |
-| Người dùng không có quyền với một source | Source không được truy vấn hoặc kết quả bị chặn trước context |
-| Metadata tenant bị thiếu hoặc không khớp | Không cho phép truy cập theo mặc định |
-| ACL bị thu hồi sau khi index | Evidence bị loại trước generation; cache liên quan được invalidated hoặc kiểm tra lại |
-| Hai bản tài liệu giống nội dung nhưng khác classification | Quyền được kiểm tra riêng cho từng bản; không mượn citation của bản công khai |
-| Citation marker không tồn tại trong evidence map | Không phát hành citation đó |
-| Một source timeout | Trạng thái nguồn là timeout, không bị diễn giải thành không có dữ liệu |
-| Authorization service không khả dụng | Fail closed với nguồn yêu cầu xác minh quyền |
-| Cache được tạo bởi principal khác | Không tái sử dụng nếu phạm vi quyền không tương đương |
+| Same chunk returned by vector and keyword search | Only one content copy in context, while both retrieval methods remain in trace |
+| Two sources share the same local document ID | No collision because IDs are namespaced by source |
+| User lacks permission for a source | Source is not queried or results are blocked before context |
+| Tenant metadata missing or mismatched | Access denied by default |
+| ACL revoked after indexing | Evidence excluded before generation; related cache invalidated or re-checked |
+| Two copies with identical text but different classification | Permissions checked separately per copy; never borrow the public copy's citation |
+| Citation marker absent from evidence map | That citation is not emitted |
+| One source times out | Source status recorded as timeout, not interpreted as no data |
+| Authorization service unavailable | Fail closed for sources requiring permission verification |
+| Cache populated by a different principal | Not reused unless permission scopes are equivalent |
 
-Nên có kiểm thử tích hợp với vector store/backend thật để xác nhận filter được áp dụng đúng, đồng thời có unit test cho merge, namespace ID, citation mapping và policy decision. Kiểm thử bảo mật cần xác nhận nội dung bị chặn không xuất hiện trong prompt, log, trace hoặc cache có thể truy cập bởi principal khác.
+Run integration tests against real vector stores/backends to verify filters are applied properly, alongside unit tests for merging, ID namespacing, citation mapping, and policy decisions. Security tests must confirm blocked content never appears in prompts, logs, traces, or caches accessible by another principal.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Chỉ giữ text sau merge:** mất source, version và vị trí để dẫn chứng.
-- **Deduplicate bằng nội dung rồi bỏ nguồn phụ:** không thể biết các bản tương đương có quyền và hiệu lực khác nhau.
-- **Dùng ID cục bộ giữa nhiều store:** va chạm ID khiến ghép nhầm tài liệu.
-- **Chỉ kiểm tra quyền sau khi LLM đã nhận context:** dữ liệu đã vượt qua ranh giới bảo mật.
-- **Tin metadata ACL trong vector store là nguồn quyền cuối cùng:** metadata có thể cũ hoặc sai.
-- **Tạo citation từ raw metadata không kiểm tra:** có thể làm lộ link hoặc tên nguồn hạn chế.
-- **Cộng raw score khác metric:** thứ hạng sai và khó tái tạo quyết định.
-- **Cache key chỉ dựa trên query:** người dùng có quyền khác nhau có thể nhận cùng context.
-- **Không xử lý revocation:** tài liệu đã thu hồi vẫn xuất hiện từ index hoặc cache cũ.
-- **Không phân biệt source empty và source unavailable:** câu trả lời có thể khẳng định thiếu căn cứ rằng không có tài liệu.
+- **Keeping only text after merging:** loses source, version, and location needed for citations.
+- **Deduplicating by content and dropping secondary sources:** makes it impossible to know that equivalent copies carry different permissions or effective dates.
+- **Using local IDs across multiple stores:** ID collisions cause unrelated documents to be merged incorrectly.
+- **Checking permissions only after the LLM has received the context:** data has already crossed the security boundary.
+- **Trusting ACL metadata in the vector store as the final permission authority:** metadata may be stale or wrong.
+- **Generating citations from unchecked raw metadata:** risks exposing restricted links or source names.
+- **Summing raw scores across different metrics:** produces wrong rankings and makes decisions hard to reproduce.
+- **Keying cache solely on the query:** users with different permissions can receive the same context.
+- **Not handling revocation:** revoked documents continue surfacing from stale indexes or caches.
+- **Failing to distinguish an empty source from an unavailable source:** answers may falsely claim no documents exist.
 
-## 16. Quy trình áp dụng trong Spring AI RAG
+## 16. Workflow for Applying This in Spring AI RAG
 
-Khi ghép kết quả từ nhiều nhánh hoặc nhiều kho, hãy thực hiện theo trình tự:
+When merging results from multiple branches or multiple stores, follow this sequence:
 
-1. Xác thực principal và xác định danh sách source được phép trước khi truy vấn.
-2. Tạo filter riêng cho từng source từ policy server-side.
-3. Truy vấn và chuẩn hóa `Document` thành evidence có source, document, version, chunk và location.
-4. Giữ raw score, score type, rank và retrieval method riêng theo từng nhánh.
-5. Deduplicate theo định danh có namespace; khi gộp nội dung tương đương, giữ danh sách nguồn thành viên.
-6. Hợp nhất thứ hạng bằng RRF hoặc reranking mà không làm mất score gốc.
-7. Kiểm tra lại quyền, trạng thái tài liệu và version sau merge.
-8. Chỉ dựng context từ evidence đã được xác minh.
-9. Tạo citation ID từ evidence hợp lệ và kiểm tra quyền trước khi hiển thị nguồn.
-10. Phân vùng cache theo tenant/quyền/policy version và invalidation khi ACL thay đổi.
-11. Ghi audit và metrics tối thiểu để tái tạo quyết định mà không làm lộ nội dung nhạy cảm.
-12. Kiểm thử các tình huống trùng lặp, quyền bị thu hồi, source timeout, citation sai và cache chéo tenant.
+1. Authenticate the principal and determine the authorized source list before querying.
+2. Build per-source filters from server-side policy.
+3. Query and normalize `Document` objects into evidence carrying source, document, version, chunk, and location.
+4. Keep raw score, score type, rank, and retrieval method separately per branch.
+5. Deduplicate by namespaced identifier; when merging equivalent content, retain the list of member sources.
+6. Fuse rankings via RRF or reranking without losing original scores.
+7. Re-verify permissions, document status, and version after merging.
+8. Construct context strictly from verified evidence.
+9. Generate citation IDs from valid evidence and check permissions before displaying sources.
+10. Partition caches by tenant/permissions/policy version and invalidate when ACLs change.
+11. Log minimal audits and metrics to reproduce decisions without leaking sensitive content.
+12. Test scenarios covering duplicates, revoked permissions, source timeouts, invalid citations, and cross-tenant caches.
 
-Giữ provenance và quyền truy cập sau merge là điều kiện để một hệ thống RAG nhiều nguồn có thể giải thích và kiểm soát được. Mỗi đoạn đưa vào context phải có nguồn gốc rõ ràng, được phép sử dụng trong request hiện tại và có thể ánh xạ trở lại citation hợp lệ. Khi merge không làm mất thông tin này, ứng dụng Spring AI mới có thể tổng hợp bằng chứng từ nhiều kho mà vẫn bảo vệ dữ liệu và hỗ trợ kiểm toán.
+Preserving provenance and access permissions after merging is essential for a multi-source RAG system to remain explainable and controllable. Every passage entering the context must have clear provenance, be authorized for the current request, and map back to a valid citation. Only when merging preserves this information can a Spring AI application synthesize evidence across multiple stores while protecting data and supporting audits.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Vì sao `source_id`, `document_id` và `chunk_id` cần được tách thành các cấp định danh riêng?
-2. Khi cùng một chunk xuất hiện ở nhiều nhánh retrieval, cần giữ lại thông tin gì sau dedup?
-3. Vì sao authorization phải được kiểm tra cả trước truy vấn lẫn sau merge?
-4. Metadata ACL trong vector store có thể lỗi thời như thế nào và nguồn nào nên có thẩm quyền cuối cùng?
-5. Vì sao citation phải được tạo từ evidence đã xác minh thay vì tin marker do LLM tự sinh?
-6. Cache retrieval cần phân vùng theo những yếu tố nào để tránh rò rỉ chéo quyền?
-7. Khi ACL service không khả dụng, vì sao nguồn yêu cầu kiểm tra quyền phải fail closed?
+1. Why must `source_id`, `document_id`, and `chunk_id` be separated into distinct identifier levels?
+2. When the same chunk appears across multiple retrieval branches, what information must be preserved after deduplication?
+3. Why must authorization be checked both before querying and after merging?
+4. How can ACL metadata in a vector store become stale, and which system should hold final authority?
+5. Why must citations be constructed from verified evidence rather than trusting LLM-generated markers?
+6. Which dimensions must retrieval caches be partitioned by to prevent cross-permission leakage?
+7. When the ACL service is unavailable, why must sources requiring permission verification fail closed?

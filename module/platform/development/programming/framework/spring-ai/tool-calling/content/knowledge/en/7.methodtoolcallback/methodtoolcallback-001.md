@@ -1,22 +1,22 @@
-# Khi nào tạo callback từ phương thức thay cho khai báo trực tiếp
+# When to Create a Callback from a Method Instead of Declarative Annotations
 
-Spring AI có thể biến một phương thức Java thành công cụ cho mô hình theo hai cách chính: khai báo bằng `@Tool`, hoặc tạo `MethodToolCallback` bằng code. Cả hai cách đều đưa ra một `ToolCallback` để Spring AI sử dụng trong cùng luồng tool calling. Khác biệt nằm ở cách bạn mô tả và đăng ký công cụ.
+Spring AI can turn a Java method into a tool for a model in two main ways: declaring it with `@Tool`, or creating a `MethodToolCallback` programmatically. Both approaches produce a `ToolCallback` that Spring AI uses in the same tool calling flow. The difference lies in how you describe and register the tool.
 
-Với `@Tool`, bạn đánh dấu phương thức và cung cấp mô tả ngay tại nơi viết logic. Đây là lựa chọn đơn giản khi bạn sở hữu lớp chứa phương thức và công cụ có cấu hình ổn định. Với `MethodToolCallback`, bạn lấy một đối tượng `Method`, tự tạo `ToolDefinition`, gắn method cùng object thực thi và tùy chỉnh metadata hoặc bộ chuyển đổi kết quả. Cách này hữu ích khi danh sách công cụ hoặc hợp đồng công cụ được quyết định lúc chạy.
+With `@Tool`, you annotate the method and provide its description right where the logic is written. This is the simpler option when you own the class containing the method and the tool has a stable configuration. With `MethodToolCallback`, you obtain a `Method` object, build a `ToolDefinition` yourself, bind the method with its target execution object, and customize metadata or the result converter. This approach is useful when the list of tools or the tool contract is decided at runtime.
 
-Trong module Spring AI Tool Calling, `MethodToolCallback` là một cách triển khai `ToolCallback` để gọi phương thức Java. Nó cho phép ứng dụng kiểm soát tên, mô tả, schema, metadata và cách chuyển kết quả mà mô hình nhận được, trong khi phần thực thi vẫn nằm trong method nghiệp vụ.
+In the Spring AI Tool Calling module, `MethodToolCallback` is a `ToolCallback` implementation for invoking a Java method. It allows the application to control the name, description, schema, metadata, and how the result received by the model is converted, while the execution logic remains in the business method.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt khai báo công cụ bằng `@Tool` với việc tạo `MethodToolCallback`.
-- Tạo callback từ một method instance bằng reflection và `MethodToolCallback.Builder`.
-- Tự xây dựng `ToolDefinition` khi cần tên, mô tả hoặc schema khác mặc định.
-- Cấu hình `ToolMetadata` và `ToolCallResultConverter` khi use case yêu cầu.
-- Chọn đúng giữa `@Tool`, `MethodToolCallback`, `FunctionToolCallback` và việc tự triển khai `ToolCallback`.
+- Distinguish declaring a tool with `@Tool` from creating a `MethodToolCallback`.
+- Create a callback from a method instance using reflection and `MethodToolCallback.Builder`.
+- Build a custom `ToolDefinition` when you need a non-default name, description, or schema.
+- Configure `ToolMetadata` and `ToolCallResultConverter` when the use case requires it.
+- Choose appropriately among `@Tool`, `MethodToolCallback`, `FunctionToolCallback`, and a custom `ToolCallback` implementation.
 
-## 1. Hai cách biến một method thành tool
+## 1. Two Ways to Turn a Method into a Tool
 
-Giả sử ứng dụng đã có method tra cứu thời tiết:
+Suppose the application already has a weather lookup method:
 
 ```java
 public class WeatherOperations {
@@ -33,7 +33,7 @@ public class WeatherOperations {
 }
 ```
 
-Nếu bạn sở hữu mã nguồn và muốn công bố method này như một tool cố định, cách khai báo ngắn nhất là dùng `@Tool`:
+If you own the source code and want to expose this method as a fixed tool, the shortest declarative approach is to use `@Tool`:
 
 ```java
 @Component
@@ -47,40 +47,40 @@ public class WeatherTools {
 
     @Tool(
         name = "get_current_weather",
-        description = "Tra cứu thời tiết hiện tại của một thành phố theo tên"
+        description = "Look up the current weather of a city by name"
     )
     public WeatherReport getCurrentWeather(
-            @ToolParam(description = "Tên thành phố cần tra cứu") String city) {
+            @ToolParam(description = "Name of the city to look up") String city) {
         return weatherService.getCurrentWeather(city);
     }
 }
 ```
 
-Sau đó truyền object vào request:
+Then pass the object into the request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Thời tiết hiện tại ở Đà Nẵng thế nào?")
+        .user("What is the current weather in Da Nang?")
         .tools(weatherTools)
         .call()
         .content();
 ```
 
-Spring AI đọc annotation để tạo định nghĩa và callback. Bạn không cần tự tìm `Method` hay dựng `ToolDefinition`.
+Spring AI reads the annotations to create the definition and callback. You do not need to look up the `Method` or build the `ToolDefinition` manually.
 
-Nếu muốn quyết định tên, mô tả và đăng ký bằng code, hãy tạo `MethodToolCallback` từ method có sẵn. Method không bắt buộc phải có `@Tool`:
+If you want to decide the name, description, and registration programmatically, create a `MethodToolCallback` from an existing method. The method does not have to carry `@Tool`:
 
 ```java
 Method method = ReflectionUtils.findMethod(
         WeatherOperations.class, "getWeather", String.class);
 
 if (method == null) {
-    throw new IllegalStateException("Không tìm thấy method getWeather(String)");
+    throw new IllegalStateException("Method getWeather(String) not found");
 }
 
 ToolDefinition definition = ToolDefinitions.builder(method)
         .name("get_current_weather")
-        .description("Tra cứu thời tiết hiện tại theo tên thành phố")
+        .description("Look up current weather by city name")
         .build();
 
 ToolCallback callback = MethodToolCallback.builder()
@@ -90,61 +90,61 @@ ToolCallback callback = MethodToolCallback.builder()
         .build();
 ```
 
-`toolObject` là instance chứa method cần gọi. Tham số này bắt buộc với instance method; method `static` có thể bỏ qua object. Trong ví dụ, `weatherOperations` nên là bean được Spring quản lý để các dependency như `WeatherService` được inject đầy đủ.
+`toolObject` is the instance containing the method to invoke. This parameter is required for instance methods; `static` methods can omit the object. In the example, `weatherOperations` should be a Spring-managed bean so that dependencies such as `WeatherService` are properly injected.
 
-## 2. MethodToolCallback làm nhiệm vụ gì?
+## 2. What Does MethodToolCallback Do?
 
-`MethodToolCallback` kết hợp bốn phần:
+`MethodToolCallback` combines four parts:
 
-| Phần | Vai trò |
+| Part | Role |
 | --- | --- |
-| `ToolDefinition` | Hợp đồng mô hình nhìn thấy: tên tool, mô tả và JSON Schema đầu vào. |
-| `toolMethod` | Method Java sẽ được gọi khi có tool call. |
-| `toolObject` | Instance làm receiver khi gọi instance method. |
-| `ToolMetadata` và `ToolCallResultConverter` | Tùy chọn điều khiển cách xử lý kết quả và cách chuyển kết quả thành chuỗi. |
+| `ToolDefinition` | The contract the model sees: tool name, description, and input JSON Schema. |
+| `toolMethod` | The Java method that will be invoked on a tool call. |
+| `toolObject` | The instance serving as the receiver when invoking an instance method. |
+| `ToolMetadata` and `ToolCallResultConverter` | Options controlling how the result is handled and how the result is converted into a string. |
 
-Ở mức giao diện, `ToolCallback` cung cấp `getToolDefinition()`, `getToolMetadata()` và hai overload `call(...)`: một nhận JSON input, một nhận JSON input cùng `ToolContext`. `MethodToolCallback` hiện thực giao diện đó bằng cách chuyển JSON arguments thành tham số method, gọi method rồi chuyển kết quả về chuỗi để gửi cho mô hình.
+At the interface level, `ToolCallback` provides `getToolDefinition()`, `getToolMetadata()`, and two `call(...)` overloads: one accepting JSON input, and one accepting JSON input along with `ToolContext`. `MethodToolCallback` implements that interface by converting JSON arguments into method parameters, invoking the method, and then converting the result into a string to send back to the model.
 
 ```mermaid
 sequenceDiagram
-    participant M as Mô hình
+    participant M as Model
     participant L as ToolCallingManager
     participant C as MethodToolCallback
     participant D as ToolDefinition
     participant O as toolObject
-    participant R as Kết quả
+    participant R as Result
 
     M-->>L: Tool call: name + JSON arguments
-    L->>C: Tìm callback theo tên
-    C->>D: Đọc schema và metadata
-    C->>O: Gọi toolMethod với arguments
-    O-->>C: Giá trị trả về
-    C->>R: Chuyển kết quả thành String
+    L->>C: Find callback by name
+    C->>D: Read schema and metadata
+    C->>O: Invoke toolMethod with arguments
+    O-->>C: Return value
+    C->>R: Convert result to String
     C-->>L: Tool result
-    L-->>M: Kết quả trong lịch sử hội thoại
+    L-->>M: Result in conversation history
 ```
 
-`MethodToolCallback` không tự quyết định mô hình có gọi công cụ hay không. Nó cung cấp hợp đồng và mã thực thi. Mô hình quyết định yêu cầu gọi dựa trên định nghĩa; `ToolCallingManager` tìm callback phù hợp và gọi nó trong vòng lặp do `ChatClient`/`ToolCallingAdvisor` hoặc caller mức thấp điều phối.
+`MethodToolCallback` does not decide on its own whether the model calls the tool. It provides the contract and the execution code. The model decides to request a call based on the definition; `ToolCallingManager` locates the matching callback and invokes it within the loop orchestrated by `ChatClient`/`ToolCallingAdvisor` or a low-level caller.
 
-## 3. Khi nào nên tạo MethodToolCallback?
+## 3. When Should You Create a MethodToolCallback?
 
-Chọn cách tạo callback tường minh khi có một hoặc nhiều nhu cầu sau:
+Choose explicit callback creation when you have one or more of the following needs:
 
-**Danh sách công cụ được quyết định lúc chạy.** Ví dụ một nền tảng SaaS chỉ bật công cụ tương ứng với module đã mua, tenant hiện tại hoặc vai trò người dùng. Ứng dụng có thể tạo danh sách callback từ cấu hình đã được kiểm tra rồi truyền vào đúng request.
+**The tool list is determined at runtime.** For example, a SaaS platform only enables tools corresponding to purchased modules, the current tenant, or the user's role. The application can build the callback list from verified configuration and pass it to the appropriate request.
 
-**Bạn không muốn hoặc không thể sửa lớp chứa method.** Method nằm trong thư viện nội bộ, module dùng chung hoặc lớp adapter có sẵn. Có thể tạo callback bên ngoài mà không cần thêm annotation vào lớp đó.
+**You do not want or cannot modify the class containing the method.** The method resides in an internal library, a shared module, or an existing adapter class. You can create the callback externally without adding annotations to that class.
 
-**Hợp đồng công cụ cần được tùy chỉnh theo ngữ cảnh.** Cùng một method có thể được công bố với tên, mô tả hoặc schema khác nhau tùy phiên bản API, sản phẩm hoặc quy trình. Mỗi callback vẫn cần tên duy nhất trong tập tool gửi cho một request.
+**The tool contract needs to be customized by context.** The same method may be exposed with a different name, description, or schema depending on the API version, product, or workflow. Each callback still needs a unique name within the tool set sent for a single request.
 
-**Cần cấu hình metadata hoặc converter riêng.** `MethodToolCallback.Builder` cho phép đặt `ToolMetadata` và `ToolCallResultConverter`. Đây là điểm mở rộng khi kết quả cần được trả trực tiếp cho caller hoặc cần định dạng riêng trước khi gửi lại mô hình.
+**Custom metadata or converter configuration is needed.** `MethodToolCallback.Builder` lets you set `ToolMetadata` and `ToolCallResultConverter`. This is the extension point when results need to be returned directly to the caller or formatted specifically before being sent back to the model.
 
-**Muốn xây dựng một registry công cụ rõ ràng.** Ứng dụng có thể khởi tạo callback ở cấu hình Spring, lưu thành bean, kiểm tra tên/schema khi khởi động và chỉ chọn callback phù hợp cho từng request.
+**You want to build an explicit tool registry.** The application can instantiate callbacks in Spring configuration, store them as beans, validate names/schemas at startup, and select only the appropriate callbacks for each request.
 
-Nếu phương thức thuộc lớp bạn sở hữu, công cụ luôn có cấu hình giống nhau và không cần metadata đặc biệt, `@Tool` thường dễ đọc, ít code và dễ bảo trì hơn.
+If the method belongs to a class you own, the tool always has the same configuration, and no special metadata is needed, `@Tool` is usually easier to read, requires less code, and is easier to maintain.
 
-## 4. Tạo callback trong cấu hình Spring
+## 4. Creating Callbacks in Spring Configuration
 
-Một cách tổ chức thực tế là để method nghiệp vụ nằm trong bean, sau đó tạo `ToolCallback` bean trong lớp cấu hình. Spring AI có thể nhận callback này qua `.tools(...)`:
+A practical way to organize this is to keep business methods in a bean, then create `ToolCallback` beans in a configuration class. Spring AI can accept these callbacks via `.tools(...)`:
 
 ```java
 @Component
@@ -172,12 +172,12 @@ public class ToolConfiguration {
                 WeatherOperations.class, "getWeather", String.class);
 
         if (method == null) {
-            throw new IllegalStateException("Không tìm thấy WeatherOperations.getWeather(String)");
+            throw new IllegalStateException("WeatherOperations.getWeather(String) not found");
         }
 
         ToolDefinition definition = ToolDefinitions.builder(method)
                 .name("get_current_weather")
-                .description("Tra cứu thời tiết hiện tại theo tên thành phố")
+                .description("Look up current weather by city name")
                 .build();
 
         return MethodToolCallback.builder()
@@ -189,7 +189,7 @@ public class ToolConfiguration {
 }
 ```
 
-Tiêm callback vào service gọi AI:
+Inject the callback into the service calling the AI:
 
 ```java
 @Service
@@ -213,23 +213,23 @@ public class WeatherAssistant {
 }
 ```
 
-Callback bean có thể được tái sử dụng ở nhiều request. Dù vậy, việc callback tồn tại trong Spring context không có nghĩa mọi người dùng đều nên được phép gọi nó. Hãy chọn callback theo quyền và mục đích của request, đặc biệt với công cụ ghi dữ liệu hoặc tạo tác động bên ngoài.
+Callback beans can be reused across many requests. However, just because a callback exists in the Spring context does not mean every user should be allowed to call it. Select callbacks based on the permissions and purpose of the request, especially for tools that write data or cause external side effects.
 
-## 5. Tùy chỉnh ToolDefinition và JSON Schema
+## 5. Customizing ToolDefinition and JSON Schema
 
-`ToolDefinitions.builder(method)` tạo định nghĩa dựa trên method. Cách này hữu ích khi muốn giữ schema suy ra từ tham số nhưng thay tên hoặc mô tả. Nếu cần toàn quyền khai báo schema, có thể tạo `ToolDefinition` trực tiếp:
+`ToolDefinitions.builder(method)` creates a definition based on the method. This is useful when you want to keep the schema inferred from parameters while changing the name or description. If you need full control over declaring the schema, you can create a `ToolDefinition` directly:
 
 ```java
 ToolDefinition definition = ToolDefinition.builder()
         .name("get_current_weather")
-        .description("Tra cứu thời tiết hiện tại theo tên thành phố")
+        .description("Look up current weather by city name")
         .inputSchema("""
                 {
                   "type": "object",
                   "properties": {
                     "city": {
                       "type": "string",
-                      "description": "Tên thành phố cần tra cứu"
+                      "description": "Name of the city to look up"
                     }
                   },
                   "required": ["city"],
@@ -239,9 +239,9 @@ ToolDefinition definition = ToolDefinition.builder()
         .build();
 ```
 
-Sau đó truyền `definition` vào builder của `MethodToolCallback` cùng `toolMethod` và `toolObject` như ví dụ trước. Khi tự viết schema, tên trường, kiểu dữ liệu và cấu trúc JSON phải khớp với cách Spring AI chuyển arguments sang tham số method. Một schema không khớp có thể khiến callback không chuyển đổi được đầu vào.
+Then pass `definition` into the `MethodToolCallback` builder along with `toolMethod` and `toolObject` as in the previous example. When writing a schema manually, field names, data types, and JSON structure must match how Spring AI converts arguments to method parameters. A mismatched schema can prevent the callback from converting the input.
 
-Bạn có thể kiểm tra định nghĩa trước khi đăng ký:
+You can inspect the definition before registering it:
 
 ```java
 ToolDefinition actualDefinition = callback.getToolDefinition();
@@ -251,11 +251,11 @@ log.info("Tool description: {}", actualDefinition.description());
 log.debug("Tool schema: {}", actualDefinition.inputSchema());
 ```
 
-Đây là cách xác minh tên và schema thực tế được công bố. Nên kiểm tra một lần khi khởi tạo hoặc trong test, thay vì ghi schema vào log ở mọi request.
+This is a way to verify the actual name and schema being exposed. You should check it once during initialization or in tests, rather than logging the schema on every request.
 
-## 6. Metadata và cách chuyển kết quả
+## 6. Metadata and Result Conversion
 
-`ToolMetadata` chứa các tùy chọn điều khiển việc xử lý tool. Một thuộc tính thường gặp là `returnDirect`: nếu bật, kết quả tool được trả thẳng cho caller thay vì gửi lại mô hình để tạo câu trả lời cuối.
+`ToolMetadata` holds options controlling how the tool is handled. A common property is `returnDirect`: when enabled, the tool result is returned straight to the caller instead of being sent back to the model to generate a final answer.
 
 ```java
 ToolMetadata metadata = ToolMetadata.builder()
@@ -270,11 +270,11 @@ ToolCallback callback = MethodToolCallback.builder()
         .build();
 ```
 
-Chỉ bật `returnDirect` khi kết quả đã có định dạng phù hợp cho ứng dụng hoặc giao diện hiển thị. Nếu cần mô hình giải thích, tóm tắt hoặc kết hợp kết quả với dữ liệu khác, hãy để kết quả quay lại mô hình.
+Only enable `returnDirect` when the result is already formatted appropriately for the application or display UI. If you need the model to explain, summarize, or combine the result with other data, let the result go back to the model.
 
-`ToolCallResultConverter` chịu trách nhiệm chuyển giá trị method trả về thành chuỗi gửi cho mô hình. Spring AI dùng converter mặc định nếu bạn không cung cấp converter riêng. Tạo converter tùy chỉnh khi cần chuẩn hóa định dạng hoặc loại bỏ trường không nên gửi đến mô hình. Hãy giữ kết quả ngắn, có cấu trúc và chỉ chứa dữ liệu cần thiết.
+`ToolCallResultConverter` is responsible for converting the method's return value into a string sent to the model. Spring AI uses a default converter if you do not provide a custom one. Create a custom converter when you need to standardize the format or strip fields that should not be sent to the model. Keep results concise, structured, and containing only the necessary data.
 
-Ví dụ, service có thể trả một entity chứa ghi chú nội bộ, dữ liệu audit và trường kỹ thuật. Converter hoặc lớp service nên chuyển nó thành DTO an toàn như:
+For example, a service might return an entity containing internal notes, audit data, and technical fields. The converter or service layer should map it to a safe DTO such as:
 
 ```java
 public record WeatherSummary(
@@ -284,48 +284,48 @@ public record WeatherSummary(
 }
 ```
 
-Không dùng converter để che giấu lỗi phân quyền. Quyền truy cập và lọc dữ liệu phải được thực hiện trước khi kết quả rời khỏi service nghiệp vụ.
+Do not use a converter to hide authorization errors. Access control and data filtering must be performed before the result leaves the business service.
 
-## 7. So sánh các cách định nghĩa công cụ
+## 7. Comparing Tool Definition Approaches
 
-| Cách định nghĩa | Dùng khi | Điểm cần cân nhắc |
+| Definition Approach | Use When | Considerations |
 | --- | --- | --- |
-| `@Tool` | Sở hữu method, tool ổn định, muốn khai báo ngay tại code | Ít cấu hình; khó thay hợp đồng theo runtime nếu chỉ dựa vào annotation. |
-| `MethodToolCallback` | Muốn dựng callback từ Java `Method` và kiểm soát định nghĩa/metadata bằng code | Cần reflection, method và object đúng; nhiều code cấu hình hơn. |
-| `FunctionToolCallback` | Logic phù hợp với `Function`, `Supplier`, `Consumer`, `BiFunction`, lambda hoặc method reference | Đầu vào thường là một kiểu request; không cần tìm `Method` bằng reflection. |
-| Tự triển khai `ToolCallback` | Cần điều khiển toàn bộ việc phân giải và thực thi, ví dụ proxy đến hệ thống tool từ xa | Phải tự quản lý định nghĩa, metadata, context và chuyển kết quả. |
+| `@Tool` | You own the method, the tool is stable, and you want inline declaration in code | Minimal configuration; hard to change the contract at runtime if relying solely on annotations. |
+| `MethodToolCallback` | You want to build a callback from a Java `Method` and control definition/metadata in code | Requires reflection, the right method and object; more configuration code. |
+| `FunctionToolCallback` | Logic fits `Function`, `Supplier`, `Consumer`, `BiFunction`, a lambda, or a method reference | Input is typically a single request type; no need to find `Method` via reflection. |
+| Custom `ToolCallback` implementation | You need full control over resolution and execution, such as proxying to a remote tool system | Must manage definition, metadata, context, and result conversion yourself. |
 
-`@Tool` và `MethodToolCallback` đều là cách tạo callback dựa trên method. Nếu chỉ muốn dùng một method reference hoặc lambda như một hàm, `FunctionToolCallback` thường phù hợp hơn. Nếu tool không thực thi một method Java trong tiến trình hiện tại, ví dụ gọi một server MCP hoặc một dịch vụ tool từ xa, cân nhắc dùng callback riêng hoặc tích hợp tương ứng.
+`@Tool` and `MethodToolCallback` are both method-based ways to create callbacks. If you only want to use a method reference or lambda as a function, `FunctionToolCallback` is often a better fit. If the tool does not execute a Java method in the current process—for instance, calling an MCP server or a remote tool service—consider using a dedicated callback or the corresponding integration.
 
-## 8. Reflection, vòng đời bean và native image
+## 8. Reflection, Bean Lifecycle, and Native Image
 
-`MethodToolCallback` dùng Java reflection để tìm và gọi method. Vì vậy, hãy lưu ý một số điểm:
+`MethodToolCallback` uses Java reflection to find and invoke the method. Therefore, keep a few points in mind:
 
-- Tìm method với đúng tên và danh sách kiểu tham số. Nếu overload nhiều method cùng tên, cần chỉ rõ chữ ký để tránh chọn nhầm.
-- Kiểm tra kết quả `ReflectionUtils.findMethod(...)`; không tiếp tục tạo callback nếu method không tồn tại.
-- Với instance method, dùng đúng object chứa method. Trong ứng dụng Spring, nên inject bean để giữ dependency injection, proxy và cấu hình lifecycle.
-- Không tạo một object mới bằng `new` nếu method phụ thuộc các service cần Spring quản lý.
-- Tránh tạo callback mới cho mọi request nếu định nghĩa và method không thay đổi. Hãy khởi tạo ở cấu hình hoặc cache theo khóa cấu hình đã kiểm soát.
-- Với GraalVM native image/AOT, reflection cần được khai báo để native image giữ lại method. Kiểm tra hướng dẫn reflection registration của phiên bản Spring AI và kiểm thử bản native nếu ứng dụng triển khai theo cách này.
+- Look up the method with the exact name and parameter type list. If multiple methods are overloaded with the same name, specify the full signature to avoid picking the wrong one.
+- Check the result of `ReflectionUtils.findMethod(...)`; do not proceed to build the callback if the method does not exist.
+- For instance methods, use the right object containing the method. In a Spring application, inject the bean to preserve dependency injection, proxies, and lifecycle configuration.
+- Do not instantiate a new object with `new` if the method depends on Spring-managed services.
+- Avoid creating a new callback on every request if the definition and method do not change. Initialize them in configuration or cache them by a controlled configuration key.
+- With GraalVM native image/AOT, reflection must be registered so the native image retains the method. Check the reflection registration guide for your Spring AI version and test the native build if your application deploys that way.
 
-Một method private hoặc package-private có thể được dùng trong những trường hợp Spring AI hỗ trợ reflection, nhưng quyền truy cập và cấu hình native image cần được xác minh trong môi trường thực tế. Với ứng dụng thông thường, method public trên bean Spring thường dễ bảo trì hơn.
+A private or package-private method may work in cases where Spring AI supports reflection, but access permissions and native image configuration must be verified in the target environment. For typical applications, public methods on Spring beans are easier to maintain.
 
-## 9. Đăng ký động nhưng vẫn kiểm soát quyền
+## 9. Dynamic Registration with Access Control
 
-Tạo callback bằng code rất tiện khi danh sách tool thay đổi theo request. Ví dụ một nền tảng có thể chỉ đăng ký `lookup_invoice` cho người dùng thuộc nhóm kế toán. Tuy nhiên, việc ẩn một callback khỏi danh sách tool chỉ giúp giới hạn khả năng mô hình yêu cầu gọi; nó không thay thế kiểm tra quyền ở service.
+Creating callbacks in code is convenient when the tool list changes per request. For example, a platform might register `lookup_invoice` only for users in the accounting group. However, hiding a callback from the tool list only limits the model's ability to request calling it; it does not replace authorization checks in the service.
 
-Một quy trình đăng ký có kiểm soát nên thực hiện các bước:
+A controlled registration workflow should perform the following steps:
 
-1. Xác thực người dùng và xác định tenant từ security context phía server.
-2. Đọc danh sách capability mà người dùng được cấp từ nguồn tin cậy.
-3. Chọn callback từ registry đã được ứng dụng định nghĩa trước.
-4. Truyền đúng tập callback vào request `ChatClient`.
-5. Trong method nghiệp vụ, kiểm tra lại quyền trên từng tài nguyên và hành động.
-6. Ghi audit cho thao tác có tác động và giới hạn timeout, số lần gọi, kích thước kết quả.
+1. Authenticate the user and resolve the tenant from the server-side security context.
+2. Read the list of capabilities granted to the user from a trusted source.
+3. Select callbacks from a registry pre-defined by the application.
+4. Pass the exact set of callbacks into the `ChatClient` request.
+5. Inside the business method, re-verify permissions on each resource and action.
+6. Log audits for mutating operations and enforce timeouts, call limits, and result size limits.
 
-Không tạo tên method, tên class hoặc đoạn code Java trực tiếp từ nội dung mô hình gửi về. Tool name trong tool call chỉ được dùng để tra cứu trong registry callback đã được ứng dụng cho phép.
+Do not construct method names, class names, or Java code snippets directly from content sent by the model. The tool name in a tool call may only be used to look up in an application-approved callback registry.
 
-Ví dụ chọn callback theo quyền:
+Example of selecting callbacks by permission:
 
 ```java
 List<ToolCallback> availableTools = new ArrayList<>();
@@ -342,41 +342,41 @@ return chatClient.prompt()
         .content();
 ```
 
-`currentActor` phải đến từ security context đã xác thực. `authorizationService` và các method tool vẫn cần kiểm tra quyền chi tiết, vì quyền có thể thay đổi hoặc tài nguyên cụ thể có thể nằm ngoài phạm vi của actor.
+`currentActor` must come from the authenticated security context. `authorizationService` and the tool methods still need fine-grained authorization checks, because permissions can change or a specific resource may be outside the actor's scope.
 
-## 10. Xử lý lỗi và kiểm thử MethodToolCallback
+## 10. Error Handling and Testing MethodToolCallback
 
-Lỗi có thể xảy ra khi không tìm thấy method, schema không khớp tham số, callback không có target object, method ném exception hoặc converter không thể tuần tự hóa kết quả. Nên phát hiện lỗi cấu hình càng sớm càng tốt, thường là lúc khởi tạo bean hoặc trong test.
+Errors can happen when the method is not found, the schema does not match the parameters, the callback lacks a target object, the method throws an exception, or the converter cannot serialize the result. Configuration errors should be caught as early as possible, typically during bean initialization or in tests.
 
-Các kiểm thử quan trọng gồm:
+Key tests include:
 
-- Tạo callback thành công với method và object hợp lệ.
-- Kiểm tra `getToolDefinition()` trả đúng tên, mô tả và schema.
-- Gọi callback với JSON hợp lệ và xác minh method nhận đúng tham số.
-- Gọi với JSON thiếu trường, sai kiểu hoặc giá trị ngoài giới hạn và xác minh lỗi được xử lý theo chính sách.
-- Kiểm tra `ToolContext` được chuyển đến method nếu method sử dụng context.
-- Kiểm tra `returnDirect` và converter tùy chỉnh nếu cấu hình chúng.
-- Xác minh callback không cho phép truy cập dữ liệu của tenant hoặc actor khác.
-- Kiểm tra method được gọi đúng một lần trong một tool call và side effect không bị lặp khi retry.
+- Successfully creating the callback with a valid method and object.
+- Checking that `getToolDefinition()` returns the expected name, description, and schema.
+- Invoking the callback with valid JSON and verifying the method receives the right parameters.
+- Invoking with JSON missing fields, having wrong types, or out-of-range values and verifying errors are handled according to policy.
+- Checking that `ToolContext` is passed to the method if the method uses context.
+- Checking `returnDirect` and custom converters if configured.
+- Verifying the callback does not allow access to another tenant's or actor's data.
+- Checking that the method is called exactly once per tool call and side effects are not duplicated on retries.
 
-Không cần gọi mô hình thật trong mọi unit test. Có thể kiểm thử callback trực tiếp và dùng phản hồi chat model giả để kiểm tra vòng lặp tích hợp. Kiểm thử với provider thật nên tập trung vào việc schema được chấp nhận và mô hình chọn tool hợp lý.
+You do not need to call a real model in every unit test. You can test the callback directly and use mocked chat model responses to test the integration loop. Testing against a real provider should focus on ensuring the schema is accepted and the model selects tools sensibly.
 
-## 11. Cách chọn trong một dự án thực tế
+## 11. How to Choose in a Real Project
 
-Hãy bắt đầu bằng câu hỏi: “Method này có cần được biến thành một tool khác nhau tùy runtime không?”
+Start with the question: “Does this method need to be turned into a different tool depending on runtime?”
 
-- Nếu câu trả lời là không, method thuộc code bạn sở hữu và mô tả tool ổn định, dùng `@Tool`.
-- Nếu câu trả lời là có, hoặc bạn cần kiểm soát riêng `ToolDefinition`, `ToolMetadata` hay converter, dùng `MethodToolCallback`.
-- Nếu logic là một function/lambda/method reference có kiểu đầu vào rõ ràng, dùng `FunctionToolCallback`.
-- Nếu cần proxy hoặc tự điều khiển toàn bộ giao thức thực thi, triển khai `ToolCallback` hoặc dùng connector phù hợp.
+- If the answer is no, the method belongs to code you own, and the tool description is stable, use `@Tool`.
+- If the answer is yes, or you need explicit control over `ToolDefinition`, `ToolMetadata`, or the converter, use `MethodToolCallback`.
+- If the logic is a function/lambda/method reference with a clear input type, use `FunctionToolCallback`.
+- If you need to proxy or control the entire execution protocol, implement `ToolCallback` or use an appropriate connector.
 
-Dù chọn cách nào, mô hình chỉ nhận tên, mô tả và schema. Ứng dụng vẫn chịu trách nhiệm chọn callback được phép, xác thực arguments, kiểm tra quyền, gọi service, xử lý lỗi và trả kết quả an toàn.
+Regardless of the approach, the model only receives the name, description, and schema. The application remains responsible for selecting allowed callbacks, validating arguments, checking permissions, invoking services, handling errors, and returning safe results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Defining Tools](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI API — MethodToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.html)
 - [Spring AI API — MethodToolCallback.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.Builder.html)
 - [Spring AI API — ToolDefinitions](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/support/ToolDefinitions.html)
 
-Các ví dụ dùng API Spring AI 2.1.x. Nếu dự án dùng nhánh 1.x hoặc 2.0.x, hãy đối chiếu tài liệu đúng phiên bản vì tên builder và một số chi tiết chuyển đổi API có thể khác nhau.
+The examples use the Spring AI 2.1.x API. If your project uses the 1.x or 2.0.x branch, cross-check the documentation for your exact version since builder names and some API conversion details may differ.

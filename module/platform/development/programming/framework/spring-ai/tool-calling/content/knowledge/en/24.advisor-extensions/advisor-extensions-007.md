@@ -1,53 +1,53 @@
-# Xử lý metadata bổ sung mà không làm đổi hợp đồng công cụ gốc
+# Handling Additional Metadata Without Changing the Original Tool Contract
 
-Trong một ứng dụng Spring AI có nhiều tool dùng để tra cứu dữ liệu hoặc gọi service nghiệp vụ, cùng một công cụ có thể cần thêm request ID, tenant ID, thông tin người thực hiện, loại dữ liệu, nhãn rủi ro, thời hạn xử lý và mã theo dõi audit. Những thông tin này có ích cho logging, authorization, rate limit, metrics và tracing, nhưng không nhất thiết là dữ liệu mà mô hình phải tạo khi gọi tool.
+In a Spring AI application with many tools for querying data or calling business services, a single tool may also need a request ID, tenant ID, actor identity, data classification, risk tier, processing deadline, and audit tracking code. This information is valuable for logging, authorization, rate limiting, metrics, and tracing, yet it does not need to be data that the model must generate when calling the tool.
 
-Ví dụ, công cụ getOrderStatus chỉ cần orderId do mô hình cung cấp. Ứng dụng vẫn phải biết khách hàng thuộc tenant nào, ai được phép đọc đơn hàng và request thuộc trace nào. Nếu thêm tenantId, actorId và traceId thành các tham số @ToolParam, ta đã làm đổi input schema và buộc mô hình đoán dữ liệu đáng lẽ phải do máy chủ xác định.
+For example, the `getOrderStatus` tool only needs `orderId` supplied by the model. The application still needs to know which tenant the customer belongs to, who is allowed to read the order, and which trace the request belongs to. If we turn `tenantId`, `actorId`, and `traceId` into `@ToolParam` parameters, we alter the input schema and force the model to guess data that the server should determine.
 
-Mục tiêu của bài là **bổ sung metadata đúng ranh giới**: enrich pipeline qua advisor context hoặc ToolContext, bổ sung thông tin nội bộ ở registry/observability, nhưng vẫn giữ nguyên tên công cụ, mô tả, input schema, kết quả nghiệp vụ và cơ chế thực thi. Bài lấy Spring AI 2.1.0 làm mốc API, tập trung vào @Tool, ToolCallback, ToolCallingAdvisor và các CallAdvisor/StreamAdvisor.
+The goal of this article is **adding metadata at the right boundaries**: enriching the pipeline via advisor context or `ToolContext`, storing internal information in registries/observability, while keeping the tool name, description, input schema, business result, and execution mechanism unchanged. This article uses Spring AI 2.1.0 as its API baseline, focusing on `@Tool`, `ToolCallback`, `ToolCallingAdvisor`, and `CallAdvisor`/`StreamAdvisor`.
 
-## Nhận diện các lớp metadata khác nhau
+## Identifying Different Metadata Layers
 
-Một tên gọi chung là "metadata" có thể chỉ những thứ hoàn toàn khác nhau:
+One umbrella word "metadata" can refer to completely different things:
 
-| Lớp | Nơi lưu và API | Ai dùng | Có nên đưa dữ liệu bí mật vào không? |
+| Layer | Storage and API | Consumer | Should secrets be placed here? |
 |---|---|---|---|
-| Tool definition | ToolDefinition: name, description, inputSchema | Mô hình chọn tool và tạo arguments | Không. Đây là phần mô hình nhìn thấy. |
-| Framework tool metadata | ToolMetadata: returnDirect, requiresConfirmation, result converter và các cờ framework hỗ trợ | Spring AI quyết định cách xử lý tool | Không xem đây là kho metadata tự do; chỉ dùng đúng thuộc tính được API hỗ trợ. |
-| Advisor context | ChatClientRequest.context() và ChatClientResponse.context() | Các advisor và code gọi ChatClient | Có thể chứa dữ liệu điều phối nội bộ, nhưng vẫn phải hạn chế truy cập và logging. |
-| Tool execution context | ToolContext.getContext(), được truyền qua .toolContext(...) | Callback/service tại lúc thực thi | Có thể mang tenant, actor, correlation ID đáng tin cậy; không gửi thẳng vào prompt hoặc tool result. |
-| Message metadata | .user(u -> u.metadata(...)), .system(s -> s.metadata(...)) | Message processing, provider/model tùy tích hợp | Không mặc định là vùng kín; cần phân loại trước khi dùng. |
-| Operation metadata | Registry riêng, audit store, metrics/tracing | Ứng dụng, vận hành, kiểm toán | Chỉ lưu trường cần thiết, theo quyền và retention policy. |
+| Tool definition | ToolDefinition: name, description, inputSchema | Model chooses tools and generates arguments | No. This is visible to the model. |
+| Framework tool metadata | ToolMetadata: returnDirect, requiresConfirmation, result converter, and framework-supported flags | Spring AI decides how to handle the tool | Do not treat as a free-form metadata map; use only API-supported properties. |
+| Advisor context | ChatClientRequest.context() and ChatClientResponse.context() | Advisors and code calling ChatClient | Can hold internal orchestration data, but still restrict access and logging. |
+| Tool execution context | ToolContext.getContext(), passed via .toolContext(...) | Callback/service at execution time | Can carry trusted tenant, actor, correlation ID; do not dump directly into prompts or tool results. |
+| Message metadata | .user(u -> u.metadata(...)), .system(s -> s.metadata(...)) | Message processing, provider/model depending on integration | Not a private vault by default; classify before use. |
+| Operation metadata | Dedicated registry, audit store, metrics/tracing | Application, operations, auditing | Store only needed fields, per permissions and retention policy. |
 
-ToolDefinition là hợp đồng mô hình nhìn thấy. ToolContext là dữ liệu ứng dụng giao trực tiếp cho callback, không đi qua arguments do mô hình tạo. Advisor context là một map của request/response dùng để chia sẻ trạng thái giữa các advisor. Ba cơ chế này không tự động đồng bộ với nhau.
+`ToolDefinition` is the contract visible to the model. `ToolContext` is application data handed directly to callbacks without going through model-generated arguments. Advisor context is a request/response map used to share state across advisors. These three mechanisms do not automatically synchronize with one another.
 
-### Luồng dữ liệu tổng thể
+### Overall Data Flow
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request đã xác thực] --> B[Application service tạo RequestMetadata]
+    A[Authenticated HTTP request] --> B[Application service creates RequestMetadata]
     B --> C[ChatClient]
-    C --> D[Advisor context: audit ID và telemetry]
+    C --> D[Advisor context: audit ID and telemetry]
     C --> E[ToolContext: tenant, actor, policy]
     C --> F[ToolDefinition: name, description, schema]
-    F --> G[Model nhận tool definitions]
-    G --> H[Model tạo tool name và JSON arguments]
+    F --> G[Model receives tool definitions]
+    G --> H[Model generates tool name and JSON arguments]
     H --> I[ToolCallingAdvisor / ToolCallingManager]
     E --> I
     I --> J[ToolCallback]
-    J --> K[Application service kiểm tra quyền]
-    K --> L[Tool result nghiệp vụ]
-    L --> M[Model tạo câu trả lời cuối]
-    D --> N[Audit và tracing]
+    J --> K[Application service verifies permissions]
+    K --> L[Business tool result]
+    L --> M[Model generates final answer]
+    D --> N[Audit and tracing]
     J --> N
     M --> O[ChatClientResponse + advisor context]
 ~~~
 
-Trong sơ đồ, ToolDefinition được đưa tới mô hình để nó hiểu công cụ. Tenant và actor lấy từ phiên xác thực được chuyển vào ToolContext khi ứng dụng thực thi tool; không yêu cầu mô hình suy ra chúng. Advisor context phục vụ các thành phần điều phối xung quanh vòng gọi, không tự thêm field vào JSON arguments.
+In the diagram, `ToolDefinition` is sent to the model so it understands the tool. Tenant and actor retrieved from the authenticated session are passed into `ToolContext` when the application executes the tool; the model is not asked to infer them. Advisor context serves orchestration components around the call loop and does not add fields to JSON arguments.
 
-## Xác định hợp đồng gốc cần được giữ nguyên
+## Defining the Original Contract to Preserve
 
-Giả sử có một công cụ tra cứu đơn hàng:
+Suppose there is an order status lookup tool:
 
 ~~~java
 @Component
@@ -59,9 +59,9 @@ class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã đơn")
+    @Tool(description = "Look up order status by order ID")
     public OrderSnapshot getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
@@ -72,14 +72,14 @@ class OrderTools {
 }
 ~~~
 
-Tool input schema do Spring AI sinh từ các tham số mà mô hình phải cung cấp. Ở đây chỉ có orderId. ToolContext là tham số đặc biệt do framework cấp khi dispatch, không phải field để mô hình tạo trong JSON.
+The tool input schema is generated by Spring AI from the parameters the model must provide. Here there is only `orderId`. `ToolContext` is a special parameter supplied by the framework upon dispatch, not a field for the model to generate in JSON.
 
-Từ góc nhìn mô hình, tool có thể được mô tả bằng JSON tương đương:
+From the model's perspective, the tool can be represented by equivalent JSON:
 
 ~~~json
 {
   "name": "getOrderStatus",
-  "description": "Tra cứu trạng thái đơn hàng theo mã đơn",
+  "description": "Look up order status by order ID",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -90,28 +90,28 @@ Từ góc nhìn mô hình, tool có thể được mô tả bằng JSON tương 
 }
 ~~~
 
-Đây là bản diễn giải rút gọn của ToolDefinition, không phải lời gọi trực tiếp đến API schema builder. Khi bổ sung audit, tracing hoặc tenant context, các field name, description, inputSchema và kiểu dữ liệu trả về của công cụ phải giữ ý nghĩa ban đầu. Đặc biệt:
+This is a simplified representation of `ToolDefinition`, not a direct call to the schema builder API. When adding audit, tracing, or tenant context, the tool's field names, description, `inputSchema`, and return data type must preserve their original meaning. Specifically:
 
-- Không thêm auditId vào required properties chỉ để theo dõi request.
-- Không đổi tên getOrderStatus thành tên mới nếu mục tiêu chỉ là thêm telemetry.
-- Không chèn dữ liệu nội bộ vào tool description để mô hình đọc.
-- Không thêm wrapper bất ngờ vào result JSON khi downstream đang trông đợi OrderSnapshot.
-- Không tự bật returnDirect hoặc requiresConfirmation chỉ vì thay đổi metadata vận hành.
+- Do not add `auditId` to required properties solely for request tracking.
+- Do not rename `getOrderStatus` to a new name if the only goal is adding telemetry.
+- Do not inject internal data into the tool description for the model to read.
+- Do not wrap the result JSON unexpectedly when downstream expects `OrderSnapshot`.
+- Do not turn on `returnDirect` or `requiresConfirmation` merely because operational metadata changed.
 
-Nếu nghiệp vụ thực sự cần model cung cấp thông tin mới, đó là thay đổi hợp đồng có chủ đích, cần version và kiểm thử riêng.
+If business requirements genuinely need the model to supply new information, that is an intentional contract change requiring separate versioning and testing.
 
-## Advisor context: metadata chạy dọc pipeline
+## Advisor Context: Metadata Flowing Along the Pipeline
 
-ChatClientRequest là record giữ Prompt và context của request. ChatClientResponse giữ ChatResponse và context cùng luồng thực thi. Advisor có thể đọc context để quyết định logging, đo thời gian hoặc gắn dữ liệu bổ sung cho code gọi ChatClient mà không sửa nội dung prompt.
+`ChatClientRequest` is a record holding `Prompt` and request `context`. `ChatClientResponse` holds `ChatResponse` and `context` of the same execution flow. Advisors can read context to control logging, measure duration, or attach extra data for code calling `ChatClient` without modifying prompt content.
 
-Gắn parameter vào advisor context tại chỗ gọi:
+Attach parameters to advisor context at the call site:
 
 ~~~java
 String runId = runIdGenerator.newRunId();
 String traceLabel = requestScope.safeTraceLabel();
 
 ChatClientResponse response = chatClient.prompt()
-        .user("Đơn ORD-100 đang ở trạng thái nào?")
+        .user("What status is order ORD-100 in?")
         .tools(orderTools)
         .advisors(a -> a
                 .param("app.audit.runId", runId)
@@ -120,13 +120,13 @@ ChatClientResponse response = chatClient.prompt()
         .chatClientResponse();
 ~~~
 
-Đường .advisors(a -> a.param(...)) tạo advisor context cho từng request. Nội dung này có thể được custom advisor đọc bằng request.context(). Code gọi có thể đọc metadata sau cùng từ response.context() nếu advisor ghi vào response. Chỉ dùng .call().content() khi chỉ cần câu trả lời văn bản.
+`.advisors(a -> a.param(...))` builds per-request advisor context. Custom advisors can read it via `request.context()`. Calling code can read final metadata from `response.context()` if advisors write it to the response. Only use `.call().content()` when only the text answer is needed.
 
-Lưu ý: việc đặt một giá trị vào advisor context **không tự động** chuyển giá trị đó vào ToolContext, Prompt, ToolDefinition hoặc ToolCallback. Nếu callback cần actor/tenant, hãy truyền qua .toolContext(...) một cách tường minh từ nguồn đáng tin cậy.
+Note: putting a value into advisor context does **not automatically** copy that value into `ToolContext`, `Prompt`, `ToolDefinition`, or `ToolCallback`. If a callback needs actor/tenant, pass them explicitly via `.toolContext(...)` from a trusted source.
 
-### Đặt tên key và tránh đụng nhau
+### Naming Keys and Avoiding Collisions
 
-Không dùng các key chung chung như id, status, data hoặc context. Nên phân vùng namespace:
+Do not use generic keys like `id`, `status`, `data`, or `context`. Use namespaced keys:
 
 ~~~java
 public final class AppAdvisorKeys {
@@ -141,11 +141,11 @@ public final class AppAdvisorKeys {
 }
 ~~~
 
-Nên coi key và kiểu dữ liệu là một hợp đồng nội bộ giữa các advisor. Với dữ liệu quan trọng, kiểm tra tồn tại/kiểu trước khi sử dụng; không cast không an toàn, không dùng null làm giá trị mặc định cho những quyết định liên quan quyền.
+Treat keys and value types as an internal contract among advisors. For important data, check presence/type before using; avoid unsafe casts and never default missing values to null in permission-related decisions.
 
-## Viết một advisor thêm metadata vào response context
+## Writing an Advisor That Attaches Metadata to Response Context
 
-Ví dụ sau đo thời gian và gắn runId vào ChatClientResponse. Nó không sửa prompt, tool definition, tool arguments hoặc content của model:
+The example below measures duration and attaches `runId` to `ChatClientResponse`. It does not modify the prompt, tool definition, tool arguments, or model content:
 
 ~~~java
 public final class RequestMetadataAdvisor implements CallAdvisor, StreamAdvisor {
@@ -215,20 +215,20 @@ public final class RequestMetadataAdvisor implements CallAdvisor, StreamAdvisor 
     private static String requireRunId(Map<String, Object> context) {
         Object value = context.get(AppAdvisorKeys.RUN_ID);
         if (!(value instanceof String runId) || runId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu runId đáng tin cậy");
+            throw new IllegalArgumentException("Missing trusted runId");
         }
         return runId;
     }
 }
 ~~~
 
-Các class AuditSink và AppAdvisorKeys là thành phần của ứng dụng. Mọi lần gọi ChatClient dùng advisor này phải cung cấp runId từ server; thiếu runId là lỗi cấu hình request. Thời gian đo bằng nanoTime để tránh ảnh hưởng của việc đồng hồ hệ thống điều chỉnh.
+`AuditSink` and `AppAdvisorKeys` are application components. Every `ChatClient` call using this advisor must provide a server-generated `runId`; missing `runId` is a request configuration error. Elapsed time uses `nanoTime` to avoid wall-clock drift.
 
-Với call path, metadata được thêm sau khi chain trả response; với stream path, mỗi ChatClientResponse chunk được gắn runId để subscriber có thể ghép đúng luồng. doFinally chỉ ghi nhận COMPLETE, ERROR hoặc CANCEL và thời gian; nó không khẳng định tool đã commit hay rollback.
+On the call path, metadata is attached after the chain returns the response; on the stream path, each `ChatClientResponse` chunk is tagged with `runId` so subscribers can correlate the stream. `doFinally` records `COMPLETE`, `ERROR`, or `CANCEL` and duration; it does not confirm whether tools committed or rolled back.
 
-Khi stream bị hủy, không đảm bảo một chunk cuối được gửi cho UI. Nếu cần sự kiện hoàn tất bền vững, lưu ở event store hoặc out-of-band channel riêng; đừng dựa vào subscriber luôn nhận chunk cuối.
+When a stream is cancelled, there is no guarantee a final chunk reaches the UI. If durable completion events are needed, persist them in an event store or separate out-of-band channel; do not rely on the subscriber always receiving the last chunk.
 
-### Đăng ký advisor mà vẫn giữ vòng tool calling
+### Registering the Advisor While Preserving the Tool Calling Loop
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -236,22 +236,22 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-RequestMetadataAdvisor chỉ implement CallAdvisor và StreamAdvisor, không implement ToolAdvisor. ChatClient vẫn dùng ToolCallingAdvisor mặc định để điều phối công cụ, tránh thay đổi hành vi của vòng gọi.
+`RequestMetadataAdvisor` implements only `CallAdvisor` and `StreamAdvisor`, not `ToolAdvisor`. `ChatClient` still uses the default `ToolCallingAdvisor` to orchestrate tools without changing loop behavior.
 
-Spring AI 2.1.0 có ToolCallingAdvisor mặc định ở order HIGHEST_PRECEDENCE + 300. Advisor ví dụ ở +150 nằm bên ngoài vòng tool loop, vì vậy đo một lần cho toàn bộ user turn. Nếu dùng order lớn hơn +300, advisor nằm bên trong loop và có thể chạy lại trên mỗi iteration model. Lựa chọn order phải dựa vào metadata cần thu thập theo user turn hay theo từng model call.
+Spring AI 2.1.0 places the default `ToolCallingAdvisor` at order `HIGHEST_PRECEDENCE + 300`. The advisor in the example at `+150` sits outside the tool loop, so it measures once for the entire user turn. With an order greater than `+300`, the advisor sits inside the loop and runs on each model iteration. Choose order based on whether metadata should be collected per user turn or per model call.
 
-Một advisor nên có một mục đích rõ và không giữ mutable request state trong field của singleton. Dùng biến local trong adviseCall hoặc Flux.defer của adviseStream, vì một ChatClient thường phục vụ nhiều request đồng thời.
+An advisor should have a single clear purpose and must not store mutable request state in singleton fields. Use local variables inside `adviseCall` or `Flux.defer` in `adviseStream`, because one `ChatClient` typically serves many concurrent requests.
 
-## ToolContext: metadata nội bộ tại thời điểm thực thi
+## ToolContext: Internal Metadata at Execution Time
 
-Nếu callback cần tenantId hoặc actorId để truy cập dữ liệu, ToolContext là kênh phù hợp. Spring AI chuyển map .toolContext(...) tới tool khi callback được dispatch mà không bắt mô hình sinh thêm argument.
+When a callback needs `tenantId` or `actorId` to access data, `ToolContext` is the right channel. Spring AI passes the `.toolContext(...)` map to the tool when the callback is dispatched without forcing the model to generate extra arguments.
 
 ~~~java
 RequestPrincipal principal = authenticatedRequest.principal();
 String runId = runIdGenerator.newRunId();
 
 ChatClientResponse response = chatClient.prompt()
-        .user("Xem trạng thái đơn hàng ORD-100")
+        .user("View status of order ORD-100")
         .tools(orderTools)
         .toolContext(Map.of(
                 "tenantId", principal.tenantId(),
@@ -263,43 +263,43 @@ ChatClientResponse response = chatClient.prompt()
         .chatClientResponse();
 ~~~
 
-Trong ví dụ, RequestPrincipal là thông tin đã xác thực ở server. Model vẫn chỉ thấy getOrderStatus(orderId). Service nghiệp vụ kiểm tra rằng orderId thuộc tenant và actor có quyền đọc đơn; ToolContext không tự tạo authorization.
+In this example, `RequestPrincipal` comes from server-side authentication. The model still sees only `getOrderStatus(orderId)`. The business service verifies that `orderId` belongs to the tenant and the actor is authorized to read it; `ToolContext` does not create authorization by itself.
 
-Đây là trường hợp metadata được chuyển tới hai nơi:
+Here metadata is passed to two places:
 
-- Advisor context giữ runId để thống kê vòng ChatClient và tạo metadata trên response.
-- ToolContext giữ runId, tenantId và actorId để callback/service thực thi đúng phạm vi.
+- Advisor context holds `runId` to track `ChatClient` turns and populate response metadata.
+- `ToolContext` holds `runId`, `tenantId`, and `actorId` so the callback/service executes within the proper scope.
 
-Hai map có một số giá trị giống nhau vì **application service chủ động truyền**, không phải do Spring AI tự sao chép advisor context sang ToolContext.
+Both maps share some values because the **application service explicitly passes them**, not because Spring AI automatically copies advisor context into `ToolContext`.
 
-### Khi metadata đến từ request HTTP
+### When Metadata Originates from an HTTP Request
 
-Hãy lấy metadata nhạy cảm từ Spring Security principal, phiên đăng nhập hoặc request scope đã được xác thực. Không lấy tenantId từ nội dung user prompt hoặc một field do model tạo để quyết định quyền.
+Extract sensitive metadata from the Spring Security principal, login session, or verified request scope. Never take `tenantId` from user prompt content or a model-generated field to make authorization decisions.
 
-Nên dùng các kiểu immutable đơn giản như String, UUID, enum, record nhỏ; tránh đưa EntityManager, Entity JPA sống, credential, HTTP request object hoặc các mutable singleton vào ToolContext. Nếu cần truy cập secret, truyền một reference đã được kiểm tra rồi để service lấy secret từ kho phù hợp.
+Use simple immutable types like `String`, `UUID`, enums, or small records; avoid putting `EntityManager`, live JPA entities, credentials, HTTP request objects, or mutable singletons into `ToolContext`. If secret access is needed, pass a validated reference and let the service fetch the secret from the appropriate store.
 
-Nếu có default toolContext và toolContext ở cấp request, Spring AI merge hai map với giá trị runtime ưu tiên. Vì vậy không được đặt các identity nhạy cảm làm default chung cho một ChatClient nhiều tenant rồi trông chờ mọi request luôn override đúng.
+If both a default `toolContext` and a per-request `toolContext` exist, Spring AI merges the two maps with runtime values taking precedence. Therefore, never put sensitive identities as shared defaults on a multi-tenant `ChatClient` expecting every request to override them reliably.
 
-### Metadata không nên trở thành arguments của mô hình
+### Metadata Should Not Become Model Arguments
 
-Cách triển khai sai:
+Incorrect implementation:
 
 ~~~java
-@Tool(description = "Tra cứu trạng thái đơn hàng")
+@Tool(description = "Look up order status")
 public OrderSnapshot getOrderStatus(
         String orderId,
         String tenantId,
         String actorId,
         String traceId) {
-    // Model phải tự tạo tenantId, actorId, traceId: không phù hợp.
+    // Model must generate tenantId, actorId, traceId itself: inappropriate.
 }
 ~~~
 
-Cách phù hợp là giữ input schema chỉ có orderId và nhận phần còn lại qua ToolContext. Mô hình có thể biết hoặc đoán một mã tenant, nhưng điều đó không làm mã ấy đáng tin cậy.
+The proper approach is keeping the input schema to `orderId` only and receiving the rest via `ToolContext`. The model may know or guess a tenant ID, which does not make that ID trustworthy.
 
-## ToolMetadata chỉ dành cho các thuộc tính xử lý được Spring AI hỗ trợ
+## ToolMetadata Is Only for Spring AI–Supported Execution Attributes
 
-ToolCallback có hai phần riêng:
+`ToolCallback` has two distinct parts:
 
 ~~~java
 public interface ToolCallback {
@@ -310,7 +310,7 @@ public interface ToolCallback {
 }
 ~~~
 
-ToolDefinition cung cấp name, description và inputSchema cho mô hình. ToolMetadata chứa các lựa chọn mà framework dùng khi điều phối công cụ, ví dụ returnDirect hoặc yêu cầu confirmation, cùng những thuộc tính được phiên bản đang dùng hỗ trợ.
+`ToolDefinition` provides `name`, `description`, and `inputSchema` to the model. `ToolMetadata` holds options used by the framework when orchestrating the tool, such as `returnDirect` or confirmation requirement, along with attributes supported by your version.
 
 ~~~java
 ToolMetadata toolMetadata = ToolMetadata.builder()
@@ -318,13 +318,13 @@ ToolMetadata toolMetadata = ToolMetadata.builder()
         .build();
 ~~~
 
-Đây là ví dụ về một thuộc tính xử lý thực sự có sẵn, không phải chỗ để thêm mọi metadata nghiệp vụ. Nếu một dự án muốn bổ sung ownerTeam, dataClassification, costTier hay approvalPolicyId thì không nên tự phỏng đoán ToolMetadata có một map tùy ý tên customMetadata. Hãy lưu chúng trong registry riêng hoặc trong cấu hình của lớp policy/observability.
+This is an example of an actual built-in execution attribute, not a place to dump arbitrary business metadata. If a project wants to add `ownerTeam`, `dataClassification`, `costTier`, or `approvalPolicyId`, do not assume `ToolMetadata` has an arbitrary `customMetadata` map. Store them in a dedicated registry or in the policy/observability layer's configuration.
 
-Đặc biệt, chỉnh ToolMetadata có thể **thay đổi hành vi**: returnDirect khiến tool result được trả trực tiếp cho caller; requiresConfirmation làm thay đổi điểm chờ phê duyệt. Với yêu cầu chỉ thêm audit, đừng sửa những cờ đó.
+Specifically, changing `ToolMetadata` can **alter behavior**: `returnDirect` causes tool results to return directly to the caller; `requiresConfirmation` changes where approval pauses occur. If the requirement is solely adding auditing, do not touch those flags.
 
-## Sidecar registry cho thông tin quản trị riêng của ứng dụng
+## Sidecar Registry for Application-Owned Governance Information
 
-Một registry có thể gắn metadata với tool bằng định danh ổn định mà không thay đổi ToolDefinition:
+A registry can associate metadata with tools by stable identifier without altering `ToolDefinition`:
 
 ~~~java
 public record ToolGovernance(
@@ -364,28 +364,28 @@ class ToolGovernanceRegistry {
     public ToolGovernance require(String toolName) {
         ToolGovernance value = metadata.get(toolName);
         if (value == null) {
-            throw new IllegalArgumentException("Không có policy cho tool");
+            throw new IllegalArgumentException("No policy defined for tool");
         }
         return value;
     }
 }
 ~~~
 
-Registry này minh họa cách gắn metadata ứng dụng bên ngoài hợp đồng tool. Trong sản phẩm lớn, key nên bao gồm namespace/server hoặc phiên bản tool nếu nhiều hệ thống cùng công bố một tên. Nội dung registry có thể đến từ cấu hình, database hoặc service catalog do ứng dụng quản lý.
+This registry illustrates attaching application metadata outside the tool contract. In large systems, keys should include namespace/server or tool version if multiple systems expose the same name. Registry contents can come from configuration, a database, or an application-managed service catalog.
 
-Từ registry, application service có thể:
+From the registry, the application service can:
 
-1. Ghi nhãn metrics theo tool family và risk tier.
-2. Quyết định có cho phép tool xuất hiện trong request không.
-3. Chọn policy xác nhận hay giới hạn chi phí phù hợp.
-4. Kiểm tra owner, lifecycle và khả năng đã bị disable.
-5. Cung cấp thông tin audit nội bộ khi tool được thực thi.
+1. Label metrics by tool family and risk tier.
+2. Decide whether the tool is allowed to appear in a request.
+3. Select the appropriate confirmation policy or cost limit.
+4. Check owner, lifecycle, and disabled status.
+5. Supply internal audit metadata when the tool executes.
 
-Hãy ưu tiên kiểu dữ liệu cụ thể thay vì map tùy ý nếu metadata ảnh hưởng bảo mật hoặc hành vi nghiệp vụ. Với bản ghi không tồn tại, fail closed cho công cụ rủi ro cao là lựa chọn an toàn hơn cho phép chạy theo mặc định.
+Prefer strongly typed records over arbitrary maps when metadata impacts security or business behavior. For missing entries, failing closed on high-risk tools is safer than allowing execution by default.
 
-## Khi cần quan sát riêng từng callback, dùng một wrapper bảo toàn ủy quyền
+## When Per-Callback Observation Is Needed, Use a Delegation-Preserving Wrapper
 
-Advisor là lớp bao quanh lượt gọi model hoặc toàn bộ tool loop. Để biết chính xác callback nào bắt đầu và kết thúc, có thể bọc ToolCallback và ghi nhận thời gian trực tiếp tại ranh giới thực thi. Wrapper phải ủy quyền nguyên vẹn ToolDefinition, ToolMetadata và kết quả.
+Advisors wrap model calls or the entire tool loop. To know precisely when an individual callback starts and finishes, wrap `ToolCallback` and record timing directly at the execution boundary. The wrapper must delegate `ToolDefinition`, `ToolMetadata`, and results intact.
 
 ~~~java
 public final class AuditedToolCallback implements ToolCallback {
@@ -442,9 +442,9 @@ public final class AuditedToolCallback implements ToolCallback {
 }
 ~~~
 
-Wrapper này chỉ đo thời gian và outcome. Nó không log raw toolInput, ToolContext hoặc result vì chúng có thể chứa thông tin cá nhân, dữ liệu nghiệp vụ, tenant identifier hoặc secret.
+This wrapper only measures duration and outcome. It does not log raw `toolInput`, `ToolContext`, or `result` since they may contain personal data, business payloads, tenant identifiers, or secrets.
 
-Có thể tạo callback gốc từ @Tool-annotated object rồi bọc lại trước khi đăng ký:
+You can generate original callbacks from an `@Tool`-annotated object and wrap them before registering:
 
 ~~~java
 ToolCallback[] original = ToolCallbacks.from(orderTools);
@@ -454,7 +454,7 @@ ToolCallback[] observed = Arrays.stream(original)
         .toArray(ToolCallback[]::new);
 
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn hàng ORD-100")
+        .user("Look up order ORD-100")
         .tools((Object[]) observed)
         .toolContext(Map.of(
                 "tenantId", principal.tenantId(),
@@ -463,17 +463,17 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Tùy overload thực tế của phiên bản được dùng, có thể truyền mảng ToolCallback trực tiếp vào .tools(...). Điểm quan trọng là chỉ đăng ký **wrapper được cấp phép** và không để callback gốc cũng có thể được resolve bằng một đường khác mà bỏ qua kiểm tra/quan sát. Đặc biệt phải rà soát ToolCallbackResolver và cơ chế fallback resolution nếu ứng dụng mở đường tìm tool theo tên.
+Depending on the actual overloads in your version, you can pass the `ToolCallback` array directly into `.tools(...)`. The key point is registering **only the authorized wrapper** and ensuring the unwrapped callback cannot also be resolved through another path that bypasses checks/observation. In particular, audit `ToolCallbackResolver` and fallback resolution if the application enables lookup by name.
 
-### Vì sao phải ủy quyền cả hai dạng call?
+### Why Must Both `call` Forms Be Delegated?
 
-ToolCallback có phiên bản call chỉ nhận toolInput và phiên bản nhận thêm ToolContext. Nếu wrapper quên ủy quyền call(toolInput, toolContext), tenant/actor có thể không đến được service hoặc một đường gọi có thể bỏ qua audit. Nếu wrapper quên getToolMetadata, returnDirect/confirmation có thể thay đổi so với callback gốc. Nếu wrapper tự dựng ToolDefinition mới, inputSchema hoặc name có thể lệch và model gọi sai.
+`ToolCallback` has one `call` overload accepting only `toolInput` and another also accepting `ToolContext`. If the wrapper forgets to delegate `call(toolInput, toolContext)`, tenant/actor may never reach the service or a call path may bypass auditing. If the wrapper forgets `getToolMetadata`, `returnDirect`/confirmation may differ from the original callback. If the wrapper constructs a new `ToolDefinition`, `inputSchema` or `name` may drift and cause the model to call it wrongly.
 
-Để chứng minh không đổi hợp đồng, hãy so sánh ToolDefinition trước/sau wrapper và chạy test cho cả hai overload; kiểm tra metadata framework và result String vẫn giống khi delegate thành công.
+To prove the contract is unchanged, compare `ToolDefinition` before and after wrapping, test both overloads, and verify framework metadata and the returned String remain identical when the delegate succeeds.
 
-## Gắn metadata vào response mà không thêm field vào tool result
+## Attaching Metadata to the Response Without Adding Fields to Tool Results
 
-Khi một công cụ trả OrderSnapshot, kết quả tool được ToolCallResultConverter chuyển thành String. Nếu bất ngờ bọc nó trong một object chứa metadata:
+When a tool returns `OrderSnapshot`, `ToolCallResultConverter` converts the tool result into a `String`. If you unexpectedly wrap it inside an object containing metadata:
 
 ~~~json
 {
@@ -486,9 +486,9 @@ Khi một công cụ trả OrderSnapshot, kết quả tool được ToolCallResu
 }
 ~~~
 
-thì cấu trúc kết quả đã thay đổi. Điều này có thể khiến mô hình suy diễn sai hoặc phá vỡ consumer đang kỳ vọng các field orderId/status ở top level.
+the result structure has changed. This can mislead model reasoning or break consumers expecting `orderId`/`status` at the top level.
 
-Nếu mục đích chỉ để backend đọc auditId và chi phí xử lý, hãy đặt chúng trong ChatClientResponse.context hoặc hệ thống audit riêng. Chẳng hạn:
+If the goal is solely for the backend to read `auditId` and processing cost, place them in `ChatClientResponse.context` or a separate audit store. For example:
 
 ~~~java
 ChatClientResponse result = chatClient.prompt()
@@ -503,9 +503,9 @@ Object returnedRunId = result.context().get(AppAdvisorKeys.RUN_ID);
 ChatResponse chatResponse = result.chatResponse();
 ~~~
 
-ChatResponse giữ nội dung trả lời của model và metadata provider; context bên ngoài của ChatClientResponse giữ dữ liệu từ advisor. Không cần nhét application metadata vào AssistantMessage hay ToolResponseMessage chỉ để API caller đọc được.
+`ChatResponse` holds the model's answer content and provider metadata; the outer `ChatClientResponse` context holds data from advisors. There is no need to stuff application metadata into `AssistantMessage` or `ToolResponseMessage` just so the API caller can read it.
 
-Nếu cần gửi kết quả cho client REST, response DTO của ứng dụng có thể có trường requestId bên cạnh answer, nhưng đây là **hợp đồng API REST** được thiết kế riêng, không phải thay đổi JSON input schema hoặc tool result:
+If you need to return results to a REST client, the application's response DTO can include a `requestId` field alongside `answer`, which is a dedicated **REST API contract** rather than altering JSON input schemas or tool results:
 
 ~~~java
 public record AnswerEnvelope(
@@ -514,34 +514,34 @@ public record AnswerEnvelope(
 }
 ~~~
 
-Việc hiển thị requestId cho người dùng phải là lựa chọn có kiểm soát. Không phơi bày tenant secret, trace internal ID hoặc bản ghi audit chi tiết một cách vô tình.
+Exposing `requestId` to users must be a controlled choice. Never accidentally expose tenant secrets, internal trace IDs, or detailed audit records.
 
-## Chọn vị trí advisor so với ToolCallingAdvisor
+## Choosing Advisor Position Relative to ToolCallingAdvisor
 
-ToolCallingAdvisor của Spring AI 2.1.0 xử lý vòng model → tool → model và có order mặc định HIGHEST_PRECEDENCE + 300. Advisor có order nhỏ hơn nằm bên ngoài vòng lặp; advisor có order lớn hơn chạy trong vòng lặp của ToolCallingAdvisor.
+Spring AI 2.1.0's `ToolCallingAdvisor` handles the model → tool → model loop and has default order `HIGHEST_PRECEDENCE + 300`. Advisors with smaller order sit outside the loop; advisors with larger order run inside `ToolCallingAdvisor`'s loop.
 
-| Nhu cầu metadata | Vị trí đề xuất | Lý do |
+| Metadata need | Recommended position | Reason |
 |---|---|---|
-| Correlation ID cho toàn user turn | Bên ngoài vòng loop | Chỉ gắn và ghi một lần cho cả turn. |
-| Tổng latency và outcome của user turn | Bên ngoài vòng loop | Bao gồm các iteration và tool executions. |
-| Mỗi model request riêng | Bên trong loop | Advisor chạy mỗi iteration và có thể đọc response từng lượt. |
-| Đếm tool call cụ thể đã thực thi | Wrapper callback hoặc observer của ToolCallingManager | Phân biệt tool được model đề xuất với tool thực sự được gọi. |
-| Chặn tool có tác động nghiệp vụ | Ở ToolCallingManager/policy và service nghiệp vụ | Cần enforce trước dispatch; logging advisor không đủ. |
-| Trả metadata cho caller cuối | Bên ngoài loop sau khi nhận response | Metadata ổn định, tránh ghi đè không chủ đích từ từng iteration. |
+| Correlation ID for entire user turn | Outside loop | Attached and recorded once per turn. |
+| Total latency and outcome of user turn | Outside loop | Encompasses all iterations and tool executions. |
+| Each individual model request | Inside loop | Advisor runs every iteration and reads per-round responses. |
+| Count actually executed tool calls | Callback wrapper or `ToolCallingManager` observer | Distinguishes tools proposed by model from tools actually invoked. |
+| Block business-impacting tools | In `ToolCallingManager`/policy and business service | Must enforce before dispatch; logging advisors are insufficient. |
+| Return metadata to final caller | Outside loop after response arrives | Stable metadata, avoiding accidental overwrites per iteration. |
 
-Spring AI yêu cầu chỉ có một advisor implement marker ToolAdvisor trong chain. RequestMetadataAdvisor ở ví dụ không phải ToolAdvisor, nên có thể dùng cạnh ToolCallingAdvisor mặc định. Nếu cần thay đổi cơ chế điều phối tool, hãy thay thế ToolCallingAdvisor bằng một custom ToolAdvisor duy nhất hoặc dùng extension hooks của ToolCallingAdvisor.
+Spring AI requires at most one advisor implementing the `ToolAdvisor` marker in a chain. `RequestMetadataAdvisor` in the example is not a `ToolAdvisor`, so it works alongside the default `ToolCallingAdvisor`. If you need to alter tool orchestration itself, replace `ToolCallingAdvisor` with a single custom `ToolAdvisor` or use `ToolCallingAdvisor`'s extension hooks.
 
-### Quan sát tool intent khác với tool execution
+### Observing Tool Intent vs. Tool Execution
 
-Một advisor bên trong loop có thể thấy model trả tool calls, nhưng đó mới là yêu cầu thực thi. ToolCallingManager còn phải resolve callback, kiểm tra confirmation, quyền và exception policy; callback có thể bị từ chối hoặc thất bại.
+An advisor inside the loop may see the model return tool calls, yet that is only an execution request. `ToolCallingManager` still must resolve callbacks, check confirmation, permissions, and exception policies; callbacks can still be rejected or fail.
 
-Đừng phát sự kiện "đã cập nhật đơn hàng" khi mới thấy AssistantMessage chứa tool call updateOrder. Hãy phát intent/proposed ở model boundary và started/succeeded/failed tại execution boundary. Với thao tác ghi, chỉ công bố thành công khi service xác minh side effect đã commit.
+Do not emit an "order updated" event merely upon seeing an `AssistantMessage` containing a `updateOrder` tool call. Emit intent/proposed at the model boundary and started/succeeded/failed at the execution boundary. For write operations, declare success only after the service confirms the side effect committed.
 
-Khi model trả nhiều tool calls trong cùng iteration, mỗi callback cần toolCallId/operationId riêng để ghi nhận đúng và tránh trộn outcome. Không dùng duy nhất tool name làm khóa idempotency vì cùng một tool có thể được gọi nhiều lần với arguments khác nhau.
+When the model returns multiple tool calls in the same iteration, each callback needs its own `toolCallId`/`operationId` to record accurately and avoid mixing outcomes. Never use tool name alone as an idempotency key since the same tool can be called multiple times with different arguments.
 
-## Metadata trong streaming
+## Metadata in Streaming
 
-Trong luồng streaming, ChatClientResponse có thể xuất hiện nhiều lần dưới dạng chunk. Việc gắn runId vào từng chunk không biến nó thành một tool result. Khi downstream dùng .stream().content(), nó chỉ nhận văn bản; muốn đọc advisor context, dùng .stream().chatClientResponse().
+In a streaming flow, `ChatClientResponse` may arrive multiple times as chunks. Attaching `runId` to each chunk does not turn it into a tool result. When downstream uses `.stream().content()`, it receives only text; to read advisor context, use `.stream().chatClientResponse()`.
 
 ~~~java
 Flux<ChatClientResponse> output = chatClient.prompt()
@@ -559,132 +559,132 @@ return output.map(chunk -> {
 });
 ~~~
 
-mapToSafeSseEvent là hàm của ứng dụng: nó không nên đưa nguyên Prompt, ToolContext, raw arguments hay metadata provider nhạy cảm vào SSE. Nhiều chunk có thể cùng runId; UI phải nối text theo thứ tự stream thay vì hiểu mỗi chunk là một câu trả lời hoàn chỉnh.
+`mapToSafeSseEvent` is an application function: it should not push raw `Prompt`, `ToolContext`, raw arguments, or sensitive provider metadata onto SSE. Multiple chunks share the same `runId`; the UI must assemble text in stream order rather than treating each chunk as a complete answer.
 
-Một vài giới hạn cần nắm:
+A few constraints to keep in mind:
 
-- Cancellation có thể xảy ra mà không có response cuối.
-- doFinally ghi nhận tín hiệu của subscription; nó không chứng minh tool side effect đã rollback.
-- Một advisor bên trong loop sẽ thấy nhiều iteration, nên counters cần phân biệt per-iteration và per-turn.
-- Nếu cần kết quả aggregated ở cuối stream, dùng ChatClientMessageAggregator để quan sát response hoàn chỉnh, không tạo thủ công một lượt model mới chỉ để lấy metadata.
-- Nếu response được gắn context bằng mutate(), giữ nguyên chatResponse của chunk để không làm đổi stream semantics.
+- Cancellation may occur without a final response.
+- `doFinally` records subscription signals; it does not prove tool side effects rolled back.
+- An advisor inside the loop sees multiple iterations, so counters must distinguish per-iteration from per-turn.
+- If an aggregated result is needed at stream end, use `ChatClientMessageAggregator` to observe the complete response rather than manually triggering another model round just for metadata.
+- When attaching context via `mutate()`, preserve the chunk's `chatResponse` intact so stream semantics do not change.
 
-## Message metadata không phải một kho bí mật
+## Message Metadata Is Not a Secret Vault
 
-ChatClient hỗ trợ metadata trên user và system messages:
+`ChatClient` supports metadata on user and system messages:
 
 ~~~java
 ChatClientResponse response = chatClient.prompt()
         .user(u -> u
-                .text("Tra cứu đơn hàng ORD-100")
-                .metadata("uiLocale", "vi-VN"))
+                .text("Look up order ORD-100")
+                .metadata("uiLocale", "en-US"))
         .call()
         .chatClientResponse();
 ~~~
 
-Message metadata được gắn với Message và có thể được các advisor hoặc tích hợp model/provider sử dụng. Không mặc định rằng metadata này hoàn toàn tách khỏi model; việc provider có truyền một trường metadata cụ thể hay không còn phụ thuộc implementation.
+Message metadata is attached to a `Message` and may be used by advisors or model/provider integrations. Do not assume this metadata is completely isolated from the model; whether a provider forwards a specific metadata entry depends on the implementation.
 
-Do đó:
+Therefore:
 
-- Chỉ đặt trường thực sự thuộc về message khi cần xử lý message.
-- Không đặt credential, access token, tenant secret hoặc đối tượng session tại đây.
-- Dùng advisor context cho metadata vòng điều phối.
-- Dùng ToolContext cho metadata cần thiết khi callback thực thi.
-- Dùng registry/audit store cho dữ liệu quản trị lâu dài hoặc event bền vững.
+- Only attach fields genuinely belonging to the message when message processing needs them.
+- Never place credentials, access tokens, tenant secrets, or session objects here.
+- Use advisor context for orchestration-loop metadata.
+- Use `ToolContext` for metadata needed when callbacks execute.
+- Use registries/audit stores for long-lived governance data or durable events.
 
-Khi thêm metadata vào message, Spring AI kiểm tra key không rỗng và value không null. Một metadata map lớn cũng có thể làm tăng chi phí lưu trữ/serialization; chỉ giữ dữ liệu cần thiết.
+When adding metadata to messages, Spring AI checks that keys are non-blank and values are non-null. A large metadata map can also increase storage/serialization overhead; keep only necessary data.
 
-## Vòng đời và tính nhất quán của metadata
+## Metadata Lifecycle and Consistency
 
-Metadata như correlation ID, tenant ID và risk tier có vòng đời khác nhau:
+Metadata such as correlation IDs, tenant IDs, and risk tiers have different lifecycles:
 
-| Trường | Phạm vi đúng | Quy tắc quản lý |
+| Field | Correct scope | Management rule |
 |---|---|---|
-| runId | Một lượt request hoặc workflow | Tạo ở server; không tái sử dụng nhầm giữa request độc lập. |
-| trace ID | Một trace phân tán | Theo tracing SDK; không tạo ID mới tùy tiện mỗi advisor. |
-| tenantId/actorId | Một principal/request đã xác thực | Lấy từ security context; kiểm tra lại quyền tại service. |
-| toolCallId | Một tool call cụ thể | Dùng ID framework/provider kèm run ID để tương quan sự kiện. |
-| operationId | Một side effect logic | Giữ ổn định qua retry, dùng idempotency store. |
-| dataClassification | Thuộc tool/data product hoặc result | Quản lý trong registry có version; không để model tự đặt. |
-| riskTier | Chính sách của một tool/action | Có thể thay đổi qua cấu hình; refresh khi policy đổi. |
-| elapsedMs | Một call/iteration/tool execution | Đo bằng monotonic clock; không chứa dữ liệu cá nhân. |
+| `runId` | One request turn or workflow | Server-generated; never accidentally reuse across independent requests. |
+| `trace ID` | One distributed trace | Managed by tracing SDK; do not mint arbitrary new IDs per advisor. |
+| `tenantId`/`actorId` | One authenticated principal/request | Read from security context; recheck permissions in service. |
+| `toolCallId` | One specific tool call | Use framework/provider ID alongside run ID to correlate events. |
+| `operationId` | One logical side effect | Keep stable across retries, backed by an idempotency store. |
+| `dataClassification` | Belongs to tool/data product or result | Managed in versioned registry; never let the model set it. |
+| `riskTier` | Policy of a tool/action | Configurable; refresh when policy changes. |
+| `elapsedMs` | One call/iteration/tool execution | Measured with monotonic clock; contains no personal data. |
 
-Đừng đưa một mutable Map toàn cục vào ChatClient dùng chung. Khi hai request chạy đồng thời, fields singleton có thể bị ghi đè và lộ thông tin của nhau. Dùng request-local context, immutable records và registry đồng bộ hóa phù hợp.
+Never pass a global mutable `Map` into a shared `ChatClient`. When two requests run concurrently, singleton fields can be overwritten and leak each other's data. Use request-local context, immutable records, and properly synchronized registries.
 
-### Metadata thay đổi trong khi tool loop chạy
+### Metadata Changing While the Tool Loop Runs
 
-Một user có thể bị thu hồi quyền sau khi công cụ được đưa vào request. ToolContext chứa snapshot identity ở đầu request, nhưng **service vẫn phải xác thực trạng thái quyền và quyền sở hữu tài nguyên tại thời điểm thao tác** khi nghiệp vụ yêu cầu.
+A user's permissions may be revoked after tools are added to the request. `ToolContext` captures an identity snapshot at request start, yet **the service must still verify permission state and resource ownership at operation time** when business rules demand it.
 
-Ví dụ, advisor gắn riskTier=LOW lúc đầu; trước khi callback thực thi, cấu hình có thể cập nhật tool thành HIGH. Execution policy cần có khả năng tra cứu policy hiện tại hoặc theo một version đã được chốt và cho phép theo hợp đồng. Đừng coi metadata đã gắn từ đầu là quyền bất biến trong suốt một workflow dài.
+For instance, an advisor may tag `riskTier=LOW` initially; before the callback executes, configuration might elevate the tool to `HIGH`. Execution policies should look up current policy or bind to a contractually pinned policy version. Never treat initial metadata as immutable authorization across a long workflow.
 
-### Metadata phát sinh sau khi tool chạy
+### Metadata Produced After a Tool Runs
 
-Một tool có thể tạo business operation ID khi commit. Không nên cố "ghi ngược" operationId vào ToolDefinition hoặc sửa input schema để model thấy. Ghi operationId trong audit store keyed by runId + toolCallId, và chỉ trả một business reference đã lọc trong tool result nếu model thật sự cần để trả lời người dùng.
+A tool may generate a business operation ID on commit. Do not try to "write back" `operationId` into `ToolDefinition` or modify the input schema for the model to see. Record `operationId` in an audit store keyed by `runId + toolCallId`, and return a filtered business reference in the tool result only if the model genuinely needs it to answer the user.
 
-Nếu cần một progress UI, phát event status riêng có correlation ID đã kiểm tra. Không dùng exception message thô hay log payload nhạy cảm như một phương tiện truyền metadata cho client.
+If a progress UI is required, emit separate status events with a validated correlation ID. Never use raw exception messages or sensitive log payloads as a metadata transport to the client.
 
-## Bảo mật và giới hạn observability
+## Security and Observability Boundaries
 
-Spring AI hỗ trợ observation cho advisor và tool calling; có thể ghép với Micrometer/tracing để theo dõi latency và kết quả. Các dữ liệu có số lượng giá trị rất lớn như runId, userId hoặc raw arguments không phù hợp làm nhãn metric cardinality thấp.
+Spring AI supports observations for advisors and tool calling; these integrate with Micrometer/tracing to monitor latency and outcomes. High-cardinality values such as `runId`, `userId`, or raw arguments are unsuitable as low-cardinality metric labels.
 
-| Dữ liệu | Nơi nên đưa |
+| Data | Where it belongs |
 |---|---|
-| Tool name đã chuẩn hóa | Metric label được kiểm soát số lượng giá trị. |
-| Tool family, risk tier, success/failure | Metric label hữu ích khi cardinality thấp. |
-| runId, operationId, toolCallId | Trace/log có kiểm soát hoặc audit store, không là metric label đại trà. |
-| Tenant/user identifier | Audit có quyền truy cập; có thể hash/pseudonymize theo policy. |
-| Raw JSON arguments, model prompt, tool result | Chỉ ghi nếu có nhu cầu hợp lệ và cơ chế redact/retention; mặc định tránh. |
-| Credentials, access token | Không ghi vào model, tool result, metrics, log hoặc trace. |
+| Normalized tool name | Cardinality-controlled metric label. |
+| Tool family, risk tier, success/failure | Useful metric labels when cardinality is low. |
+| `runId`, `operationId`, `toolCallId` | Controlled traces/logs or audit stores, not broad metric labels. |
+| Tenant/user identifier | Access-controlled audit logs; hash/pseudonymize per policy. |
+| Raw JSON arguments, model prompt, tool result | Log only with valid need and redaction/retention controls; avoid by default. |
+| Credentials, access tokens | Never record in model inputs, tool results, metrics, logs, or traces. |
 
-Không log nguyên ChatClientRequest hoặc ChatClientResponse khi trong context có dữ liệu nhạy cảm; record toString() có thể bao gồm nội dung context. Thay vào đó, log các field được allowlist và sanitize trước khi xuất bản.
+Never log an entire `ChatClientRequest` or `ChatClientResponse` when context contains sensitive data; record `toString()` may include context contents. Instead, log allowlisted fields and sanitize before emission.
 
-### Không dựa vào advisor để thay thế authorization
+### Do Not Rely on Advisors to Replace Authorization
 
-Một logging advisor biết tool thuộc riskTier=HIGH không có nghĩa nó ngăn được mọi đường gọi tool. Tool có thể được gọi qua ChatModel trực tiếp, ToolCallingManager thủ công, resolver fallback hoặc một API service khác.
+An observation advisor knowing a tool has `riskTier=HIGH` does not block every invocation path. Tools can be called through `ChatModel` directly, manual `ToolCallingManager`, fallback resolvers, or another service API.
 
-Kiểm soát quyền phải nằm ở ranh giới thực thi đáng tin cậy: application service và lớp policy chung. Advisor có thể bổ trợ bằng cách lọc danh mục hoặc chặn sớm, nhưng authorization cuối cùng phải kiểm tra lại action, resource, tenant, actor và trạng thái nghiệp vụ.
+Access control must live at trusted execution boundaries: application services and shared policy layers. Advisors can assist by filtering catalogs or failing early, but final authorization must re-verify action, resource, tenant, actor, and business state.
 
-Nếu một wrapper callback được dùng để enforce policy, đảm bảo tất cả đường dispatch đều đi qua wrapper đó. Không công bố song song callback gốc hoặc resolver có thể bỏ qua wrapper. Kiểm thử cả call(String) và call(String, ToolContext), cùng nhánh returnDirect/confirmation.
+If a wrapper callback enforces policy, ensure every dispatch path goes through that wrapper. Never simultaneously expose unwrapped callbacks or a resolver that can bypass the wrapper. Test both `call(String)` and `call(String, ToolContext)`, as well as `returnDirect`/confirmation branches.
 
-## Các lỗi thiết kế dễ gặp
+## Common Design Mistakes
 
-| Cách làm sai | Vấn đề | Giải pháp |
+| Wrong approach | Problem | Solution |
 |---|---|---|
-| Thêm tenantId vào @ToolParam | Model có thể đoán hoặc giả mạo tenant. | Truyền tenantId qua ToolContext, kiểm tra ở service. |
-| Đưa traceId vào tool input schema | Đổi contract và tiêu hao token không cần thiết. | Dùng advisor context/ToolContext. |
-| Đổi ToolDefinition chỉ để thêm audit label | Tool name/schema thay đổi ngoài ý muốn. | Dùng sidecar metadata registry. |
-| Gói tool result vào object có audit metadata | Thay đổi result contract và bộc lộ dữ liệu nội bộ. | Gắn metadata vào ChatClientResponse.context hoặc audit store. |
-| Dùng ToolMetadata như map tự do | API có các thuộc tính xử lý cụ thể. | Chỉ sửa metadata framework khi thực sự muốn đổi hành vi. |
-| Wrapper không delegate getToolMetadata | returnDirect hoặc confirmation có thể đổi. | Delegate nguyên vẹn ToolMetadata. |
-| Advisor giữ runId trong instance field | Nhiều request cùng ChatClient có thể trộn state. | Dùng local variable/context theo request. |
-| Advisor ngoài loop để đếm từng model call | Chỉ thấy user turn tổng. | Đổi order vào trong loop hoặc dùng callback observer. |
-| Advisor trong loop ghi "success" khi thấy tool intent | Callback có thể chưa chạy hoặc thất bại. | Quan sát chính ranh giới execution. |
-| Gắn raw arguments vào metric tags | Lộ dữ liệu, cardinality bùng nổ. | Dùng tag thấp cardinality, redact và audit có kiểm soát. |
-| Tin metadata từ client chưa xác thực | Có thể bị giả mạo quyền hoặc tenant. | Lấy identity từ server principal, không từ model. |
+| Adding `tenantId` to `@ToolParam` | Model can guess or spoof tenant. | Pass `tenantId` via `ToolContext`, check in service. |
+| Putting `traceId` in tool input schema | Alters contract and wastes tokens. | Use advisor context / `ToolContext`. |
+| Changing `ToolDefinition` just to add an audit label | Tool name/schema changes unexpectedly. | Use a sidecar metadata registry. |
+| Wrapping tool result in an object with audit metadata | Alters result contract and leaks internal data. | Attach metadata to `ChatClientResponse.context` or audit store. |
+| Treating `ToolMetadata` as a free-form map | API defines specific execution attributes. | Modify framework metadata only when intending to change behavior. |
+| Wrapper omitting `getToolMetadata` delegation | `returnDirect` or confirmation behavior may break. | Delegate `ToolMetadata` intact. |
+| Advisor holding `runId` in an instance field | Concurrent requests on one `ChatClient` mix state. | Use per-request local variables/context. |
+| Outer-loop advisor used to count individual model calls | Sees only aggregate user turn. | Move order inside loop or use callback observer. |
+| Inner-loop advisor logging "success" upon seeing tool intent | Callback may not have run or may fail. | Observe the execution boundary itself. |
+| Putting raw arguments in metric tags | Leaks data and explodes cardinality. | Use low-cardinality tags, redaction, and controlled auditing. |
+| Trusting unverified client metadata | Permissions or tenant can be forged. | Derive identity from server principal, never from model. |
 
-## Kiểm thử không làm đổi hợp đồng gốc
+## Testing Contract Preservation
 
-Nên có một bộ kiểm thử riêng cho tính tương thích, không chỉ kiểm tra advisor đã log đúng.
+Maintain dedicated compatibility tests rather than only checking that advisors logged correctly.
 
-| Kiểm thử | Điều phải giữ/đạt |
+| Test | What must hold |
 |---|---|
-| ToolDefinition trước và sau wrapper | Cùng name, description, inputSchema. |
-| ToolMetadata trước và sau wrapper | Không thay cờ returnDirect, confirmation hoặc converter policy. |
-| Tool arguments khi thêm advisor | JSON vẫn chỉ chứa các field model được phép tạo. |
-| Tool result khi thêm wrapper | String trả về giống callback gốc với cùng input/context. |
-| Advisor context | Có runId/elapsedMs đúng kiểu, không đổi ChatResponse content. |
-| ToolContext | Callback nhận tenantId/actorId từ server; không xuất hiện trong tool schema. |
-| Call path và stream path | Metadata xuất hiện đúng, không trộn request khác. |
-| Multiple tool calls | Mỗi call có audit outcome riêng; runId chung nhưng operationId khác khi cần. |
-| Tool execution failure | Exception được truyền tiếp; audit ghi failure nhưng không sửa kết quả thành success. |
-| returnDirect | Hành vi bypass model giữ nguyên qua wrapper. |
-| Confirmation | Tool chưa được xác nhận không bị thực thi chỉ vì advisor bổ sung metadata. |
-| Resolver fallback | Không có đường gọi callback gốc vượt policy/wrapper. |
-| Two concurrent tenants | Context không lẫn, quyền resource được service kiểm tra. |
-| Cancellation | doFinally phản ánh CANCEL nhưng không xác nhận tool rollback. |
-| Missing required metadata | Bị từ chối rõ ràng trước thao tác cần metadata. |
+| `ToolDefinition` before and after wrapper | Identical name, description, `inputSchema`. |
+| `ToolMetadata` before and after wrapper | `returnDirect`, confirmation, and converter flags unchanged. |
+| Tool arguments when advisor is added | JSON still contains only model-allowed fields. |
+| Tool result when wrapper is added | Returned String matches original callback for same input/context. |
+| Advisor context | Contains properly typed `runId`/`elapsedMs` without altering `ChatResponse` content. |
+| `ToolContext` | Callback receives `tenantId`/`actorId` from server; absent from tool schema. |
+| Call path and stream path | Metadata appears accurately without cross-request mixing. |
+| Multiple tool calls | Each call has its own audit outcome; shared `runId` but distinct `operationId` when needed. |
+| Tool execution failure | Exception propagates; audit records failure without rewriting outcome to success. |
+| `returnDirect` | Model-bypass behavior preserved across wrapper. |
+| Confirmation | Unconfirmed tools do not execute just because advisors added metadata. |
+| Resolver fallback | No path resolves unwrapped callbacks bypassing policy/wrapper. |
+| Two concurrent tenants | Context never mixes; resource permissions verified by service. |
+| Cancellation | `doFinally` reflects `CANCEL` without claiming tool rollback. |
+| Missing required metadata | Rejected explicitly before operations requiring that metadata. |
 
-### Ví dụ test xác minh wrapper
+### Example Test Verifying Wrapper
 
 ~~~java
 @Test
@@ -703,49 +703,49 @@ void wrapperPreservesToolContract() {
 }
 ~~~
 
-Với integration test, dùng service giả có kiểm tra tenant/actor và một model giả yêu cầu gọi getOrderStatus. Xác minh input schema vẫn chỉ có orderId, tool result không thêm audit fields và ChatClientResponse.context chứa runId. Kiểm thử cả stream(), errors và hai request đồng thời.
+For integration tests, use a fake service verifying tenant/actor and a fake model requesting `getOrderStatus`. Verify the input schema still has only `orderId`, the tool result adds no audit fields, and `ChatClientResponse.context` contains `runId`. Also test `stream()`, errors, and two concurrent requests.
 
-## Bài tập thực hành
+## Practice Exercise
 
-Mở rộng một hệ thống hỗ trợ khách hàng với ba công cụ:
+Extend a customer support system with three tools:
 
-1. getOrderStatus(orderId): đọc trạng thái đơn hàng.
-2. getRefundEligibility(orderId): kiểm tra điều kiện hoàn tiền.
-3. requestRefund(orderId): khởi tạo nghiệp vụ hoàn tiền sau authorization/confirmation.
+1. `getOrderStatus(orderId)`: read order status.
+2. `getRefundEligibility(orderId)`: check refund eligibility.
+3. `requestRefund(orderId)`: initiate refund workflow after authorization/confirmation.
 
-Tạo RequestMetadataAdvisor bổ sung runId và latency vào advisor context. Dùng .toolContext(...) để truyền tenantId, actorId, runId từ principal đáng tin cậy. Tạo ToolGovernanceRegistry với ownerTeam, riskTier, sideEffecting cho mỗi tool; không thêm trường vào ToolDefinition.
+Create `RequestMetadataAdvisor` adding `runId` and latency to advisor context. Use `.toolContext(...)` to pass `tenantId`, `actorId`, and `runId` from a trusted principal. Create `ToolGovernanceRegistry` with `ownerTeam`, `riskTier`, and `sideEffecting` for each tool without adding fields to `ToolDefinition`.
 
-Viết AuditedToolCallback để thu duration và outcome ở ranh giới thực thi, đồng thời giữ nguyên getToolDefinition/getToolMetadata và cả hai overload call. Chạy test so sánh schema trước/sau, gọi tool với hai tenant khác nhau, thử một request thiếu runId và một request bị cancel khi stream.
+Write `AuditedToolCallback` to collect duration and outcome at the execution boundary while preserving `getToolDefinition`/`getToolMetadata` and both `call` overloads. Run tests comparing schemas before/after, calling tools with two different tenants, testing a request missing `runId`, and testing a cancelled streaming request.
 
-Kết quả bài tập phải chứng minh: model vẫn chỉ cần các arguments nghiệp vụ ban đầu; quyền được xác thực bằng dữ liệu server; metadata xuất hiện ở đúng nơi; callback không mất returnDirect/confirmation; và tool result không bị bọc thêm fields.
+Your exercise results must prove: the model still needs only the original business arguments; permissions are verified from server data; metadata appears in the right layers; callbacks preserve `returnDirect`/confirmation; and tool results are not wrapped with extra fields.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Phân biệt ToolDefinition, ToolMetadata, advisor context, ToolContext và message metadata.
-- [ ] Có baseline tool name, description, inputSchema và result contract trước khi mở rộng.
-- [ ] Metadata vận hành không trở thành required @ToolParam.
-- [ ] Advisor context dùng key namespace rõ ràng và kiểm tra kiểu dữ liệu.
-- [ ] ToolContext chỉ nhận identity/correlation từ nguồn ứng dụng đáng tin cậy.
-- [ ] Không giả định advisor context tự động trở thành ToolContext.
-- [ ] RequestMetadataAdvisor được đặt đúng order trong/ngoài tool loop.
-- [ ] Trong Spring AI 2.1.0 chỉ có một ToolAdvisor điều phối vòng tool.
-- [ ] ToolMetadata chỉ dùng cho các cờ/framework features được hỗ trợ.
-- [ ] Registry metadata nghiệp vụ tách khỏi ToolDefinition.
-- [ ] Wrapper delegate getToolDefinition, getToolMetadata và cả hai dạng call.
-- [ ] Tool result và model final content không bị gói thêm metadata ngoài hợp đồng.
-- [ ] Sử dụng chatClientResponse() khi downstream cần advisor context.
-- [ ] Stream path có xử lý per-subscription, cancellation và nhiều chunks.
-- [ ] Authorization và confirmation vẫn được enforce ở execution boundary.
-- [ ] Audit/trace/metrics được lọc, tránh secret và nhãn high-cardinality.
-- [ ] Có test contract compatibility, concurrent tenants, errors, returnDirect và streaming.
+- [ ] Distinguished `ToolDefinition`, `ToolMetadata`, advisor context, `ToolContext`, and message metadata.
+- [ ] Captured baseline tool name, description, `inputSchema`, and result contract before extending.
+- [ ] Operational metadata did not become required `@ToolParam`s.
+- [ ] Advisor context uses clear key namespaces and type checks.
+- [ ] `ToolContext` receives identity/correlation solely from trusted application sources.
+- [ ] Did not assume advisor context automatically becomes `ToolContext`.
+- [ ] `RequestMetadataAdvisor` placed at the right order inside/outside the tool loop.
+- [ ] In Spring AI 2.1.0, only one `ToolAdvisor` orchestrates the tool loop.
+- [ ] `ToolMetadata` used only for supported flags/framework features.
+- [ ] Business metadata registry separated from `ToolDefinition`.
+- [ ] Wrapper delegates `getToolDefinition`, `getToolMetadata`, and both `call` overloads.
+- [ ] Tool results and model final content are not wrapped with out-of-contract metadata.
+- [ ] Uses `chatClientResponse()` when downstream needs advisor context.
+- [ ] Stream path handles per-subscription state, cancellation, and multiple chunks.
+- [ ] Authorization and confirmation remain enforced at execution boundaries.
+- [ ] Audits/traces/metrics are filtered, avoiding secrets and high-cardinality labels.
+- [ ] Tests cover contract compatibility, concurrent tenants, errors, `returnDirect`, and streaming.
 
-Metadata bổ sung giúp ứng dụng quan sát, kiểm soát và truy vết tool calling tốt hơn khi được đặt đúng tầng. ToolDefinition và arguments thuộc hợp đồng giữa model và tool; ToolContext cung cấp dữ liệu thực thi đáng tin cậy; advisor context và audit registry phục vụ điều phối nội bộ. Giữ các ranh giới này độc lập giúp thêm tính năng mà không làm công cụ cũ đổi hành vi một cách âm thầm.
+Additional metadata helps applications observe, control, and trace tool calling better when placed in the right layer. `ToolDefinition` and arguments belong to the contract between model and tool; `ToolContext` provides trusted execution data; advisor context and audit registries serve internal orchestration. Keeping these boundaries independent lets you add capabilities without silently changing legacy tool behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)
-- [Spring AI 2.1.0 – Tool Calling, ToolContext và ToolCallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 – ToolCallingAdvisor, hook và advisor ordering](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1.0 – ChatClient API, response/context và message metadata](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI 2.1.0 – Tool Calling, ToolContext, and ToolCallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 – ToolCallingAdvisor, hooks, and advisor ordering](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 – ChatClient API, response/context, and message metadata](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI 2.1.0 – ChatClientRequest.Builder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientRequest.Builder.html)
 - [Spring AI 2.1.0 – ChatClientResponse.Builder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClientResponse.Builder.html)

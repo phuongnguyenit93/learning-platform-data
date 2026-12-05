@@ -1,19 +1,19 @@
-# Các thế hệ annotation legacy, mô hình 3.x và mô hình 4.x
+# Legacy Annotation Generations, the 3.x Model, and the 4.x Model
 
-Spring Shell cung cấp nền tảng để xây dựng ứng dụng CLI theo mô hình Spring. Thay vì tự viết bộ phân tích chuỗi lệnh, cơ chế chuyển đổi kiểu dữ liệu, trợ giúp, tự hoàn thành và vòng lặp tương tác, ứng dụng khai báo command rồi để framework xử lý phần hạ tầng. Phần nghiệp vụ vẫn nằm trong các method hoặc command object do ứng dụng quản lý.
+Spring Shell provides a foundation for building CLI applications using the Spring programming model. Instead of manually writing command-line parsers, type conversion mechanisms, help output, auto-completion, and interactive loops, the application declares commands and lets the framework handle the infrastructure. Business logic remains inside methods or command objects managed by the application.
 
-API khai báo command đã thay đổi qua nhiều thế hệ. Khi đọc mã nguồn cũ hoặc nâng cấp ứng dụng, cần phân biệt ba lớp thường bị gọi chung là “legacy”: annotation CLI của Spring Shell 1.x, annotation kiểu Shell của 2.x và 3.x, cùng mô hình annotation mới được giới thiệu trong 3.1.x. Spring Shell 4.x tiếp tục mô hình mới này nhưng thay đổi package, cách đặt tên và một số hợp đồng runtime.
+The command declaration API has evolved across multiple generations. When reading older source code or upgrading an application, you need to distinguish three layers often grouped together as "legacy": Spring Shell 1.x CLI annotations, 2.x and 3.x Shell-style annotations, and the new annotation model introduced in 3.1.x. Spring Shell 4.x continues this new model while changing packages, naming conventions, and several runtime contracts.
 
-| Thế hệ | Cách khai báo tiêu biểu | Cách đăng ký và thực thi |
+| Generation | Typical Declaration Approach | Registration and Execution |
 |---|---|---|
-| Spring Shell 1.x | **CommandMarker**, **@CliCommand**, **@CliOption**, **@CliAvailabilityIndicator** | Phát hiện command marker trong Spring context và ánh xạ method được đánh dấu |
-| Spring Shell 2.x đến 3.0 | **@ShellComponent**, **@ShellMethod**, **@ShellOption** | Annotation legacy được chuyển thành metadata đăng ký command; từ 2.1 có thêm API **CommandRegistration** |
-| Spring Shell 3.1 đến 3.4 | **@Command**, **@Option** và API **CommandRegistration** | Có mô hình annotation mới, mô hình annotation legacy vẫn được giữ để tương thích; command được quản lý qua command catalog |
-| Spring Shell 4.x | **@Command**, **@Option**, **@Argument**, **@CommandGroup** | Annotation mới được chuẩn hóa; API lập trình dùng **Command** và **CommandRegistry**; annotation legacy đã bị loại bỏ |
+| Spring Shell 1.x | **CommandMarker**, **@CliCommand**, **@CliOption**, **@CliAvailabilityIndicator** | Detects command markers in the Spring context and maps annotated methods |
+| Spring Shell 2.x to 3.0 | **@ShellComponent**, **@ShellMethod**, **@ShellOption** | Legacy annotations are converted into command registration metadata; from 2.1 onward, the **CommandRegistration** API is also available |
+| Spring Shell 3.1 to 3.4 | **@Command**, **@Option**, and **CommandRegistration** API | Provides the new annotation model while keeping the legacy annotation model for compatibility; commands are managed via a command catalog |
+| Spring Shell 4.x | **@Command**, **@Option**, **@Argument**, **@CommandGroup** | New annotations are standardized; the programmatic API uses **Command** and **CommandRegistry**; legacy annotations are removed |
 
-## 1. Spring Shell 1.x: CLI annotations đời đầu
+## 1. Spring Shell 1.x: Early CLI Annotations
 
-Ở thế hệ 1.x, một lớp cung cấp command thường được khai báo là Spring bean bằng **@Component** và triển khai marker interface **CommandMarker**. Marker này giúp Spring Shell nhận diện lớp chứa command. Method được gắn **@CliCommand**, còn tham số được mô tả bằng **@CliOption**.
+In the 1.x generation, a class providing commands was typically declared as a Spring bean using **@Component** and implemented the **CommandMarker** marker interface. This marker helped Spring Shell identify classes containing commands. Methods were annotated with **@CliCommand**, and parameters were described using **@CliOption**.
 
 ~~~java
 import org.springframework.shell.core.CommandMarker;
@@ -25,14 +25,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class GreetingCommands implements CommandMarker {
 
-    @CliCommand(value = "greet", help = "Gửi lời chào đến một người.")
+    @CliCommand(value = "greet", help = "Send a greeting to someone.")
     public String greet(
             @CliOption(
                     key = { "name" },
                     mandatory = true,
-                    help = "Tên người nhận lời chào"
+                    help = "Name of the person to greet"
             ) String name) {
-        return "Xin chào " + name;
+        return "Hello " + name;
     }
 
     @CliAvailabilityIndicator({ "greet" })
@@ -42,24 +42,24 @@ public class GreetingCommands implements CommandMarker {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **CommandMarker** đánh dấu lớp có thể cung cấp command.
-- **@CliCommand** định nghĩa tên lệnh và nội dung trợ giúp. Tên lệnh được khai báo trực tiếp trong annotation, không phụ thuộc tên method Java.
-- **@CliOption** khai báo tên tham số, tính bắt buộc và phần trợ giúp của tham số.
-- **@CliAvailabilityIndicator** cho phép quyết định command có sẵn tại thời điểm hiện tại hay không. Ứng dụng có thể dùng trạng thái nội bộ để khóa một command cho đến khi người dùng hoàn tất bước chuẩn bị.
+- **CommandMarker** marks a class as capable of providing commands.
+- **@CliCommand** defines the command name and help text. The command name is declared directly in the annotation rather than depending on the Java method name.
+- **@CliOption** declares the parameter key, whether it is mandatory, and its help description.
+- **@CliAvailabilityIndicator** determines whether a command is currently available. The application can use internal state to lock a command until the user completes a prerequisite step.
 
-Khi chạy trong shell, người dùng có thể gọi command **greet** và truyền option **name**. Method trả về chuỗi để framework hiển thị kết quả. Mô hình này tận dụng Spring Dependency Injection, nhưng yêu cầu marker interface và bộ annotation CLI riêng.
+When running in the shell, the user can invoke the **greet** command and pass the **name** option. The method returns a string for the framework to display. This model leverages Spring Dependency Injection, but requires a marker interface and a dedicated set of CLI annotations.
 
-Khi gặp code dùng **CommandMarker** hoặc **@CliCommand**, hãy nhận diện đó là API thế hệ 1.x. Không đổi tên máy móc **@CliCommand** thành **@ShellMethod**: cách tổ chức command, tên thuộc tính và cơ chế phát hiện lớp đã thay đổi giữa hai thế hệ.
+When you encounter code using **CommandMarker** or **@CliCommand**, recognize it as the 1.x generation API. Do not mechanically rename **@CliCommand** to **@ShellMethod**: command organization, attribute names, and class discovery mechanisms changed between these two generations.
 
-## 2. Spring Shell 2.x và legacy annotation model
+## 2. Spring Shell 2.x and the Legacy Annotation Model
 
-Ở thế hệ tiếp theo, Spring Shell chuyển sang bộ annotation quen thuộc hơn với ứng dụng Spring:
+In the next generation, Spring Shell moved to an annotation set more familiar to Spring applications:
 
-- **@ShellComponent** đánh dấu một bean có thể chứa command. Annotation này cũng là một stereotype dựa trên **@Component**.
-- **@ShellMethod** đánh dấu method có thể được gọi từ shell. Thuộc tính **value** mô tả command; **key** xác định tên lệnh và các alias.
-- **@ShellOption** gắn với tham số method để khai báo tên option, giá trị mặc định và cách xử lý giá trị đầu vào.
+- **@ShellComponent** marks a bean that can contain commands. This annotation is also a stereotype based on **@Component**.
+- **@ShellMethod** marks a method that can be invoked from the shell. The **value** attribute describes the command; **key** specifies the command name and aliases.
+- **@ShellOption** attaches to method parameters to declare option names, default values, and input handling behavior.
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -70,7 +70,7 @@ import org.springframework.shell.standard.ShellOption;
 public class GreetingCommands {
 
     @ShellMethod(
-            value = "Gửi lời chào đến một người.",
+            value = "Send a greeting to someone.",
             key = "greet"
     )
     public String greet(
@@ -83,15 +83,15 @@ public class GreetingCommands {
 }
 ~~~
 
-Nếu không khai báo **key**, tên method được chuyển từ camelCase sang dạng command có dấu gạch nối. Ví dụ, method **sayHello()** có thể được gọi bằng **say-hello**. Khi muốn tên lệnh ổn định với API công khai của CLI, nên khai báo **key** rõ ràng thay vì phụ thuộc tên method.
+If **key** is omitted, the method name is converted from camelCase to a hyphenated command name. For example, a **sayHello()** method can be invoked via **say-hello**. When you want stable command names for your public CLI API, declare **key** explicitly instead of relying on the method name.
 
-**@ShellOption** cho phép đổi tên option so với tên tham số Java, đặt giá trị mặc định và điều chỉnh cách parse. Spring Shell còn cung cấp các cơ chế liên quan đến availability, validation, completion và help. Các annotation này giúp viết command nhanh, dễ đọc, phù hợp với ứng dụng nhỏ hoặc ứng dụng đã dùng Spring Shell từ thế hệ 2.x.
+**@ShellOption** allows overriding option names relative to Java parameter names, setting default values, and customizing parsing. Spring Shell also provides mechanisms for availability, validation, completion, and help. These annotations make commands quick to write and easy to read, fitting small applications or applications already using Spring Shell since 2.x.
 
-### Bước chuyển kiến trúc trong 2.1
+### Architectural Shift in 2.1
 
-Spring Shell 2.1 giới thiệu **CommandRegistration** như một API lập trình để mô tả command. Trước thay đổi này, phần lớn thông tin command được giữ trong metadata của **@ShellMethod** rồi framework dùng reflection để gọi method. Thiết kế mới đưa định nghĩa command về một cấu trúc đăng ký tường minh hơn.
+Spring Shell 2.1 introduced **CommandRegistration** as a programmatic API for describing commands. Prior to this change, most command information was kept in **@ShellMethod** metadata, and the framework used reflection to invoke the method. The new design moved command definitions into a more explicit registration structure.
 
-**CommandRegistration** cho phép khai báo tên command, target thực thi, option, kiểu dữ liệu, vị trí tham số và các quy tắc parse. Một registration có thể được cung cấp dưới dạng Spring bean hoặc được đăng ký động qua **CommandCatalog**. Nhờ đó, ứng dụng có thể thêm hoặc gỡ command theo trạng thái runtime, thay vì chỉ dựa vào tập method cố định lúc khởi động.
+**CommandRegistration** lets you declare the command name, execution target, options, data types, parameter positions, and parsing rules. A registration can be provided as a Spring bean or registered dynamically via **CommandCatalog**. This enables applications to add or remove commands based on runtime state, instead of relying only on a fixed set of methods at startup.
 
 ~~~java
 @Bean
@@ -99,31 +99,31 @@ CommandRegistration statusCommand() {
     return CommandRegistration.builder()
             .command("status")
             .withTarget()
-                .function(context -> "Ứng dụng đang hoạt động")
+                .function(context -> "Application is running")
                 .and()
             .build();
 }
 ~~~
 
-Điểm quan trọng là annotation **@ShellMethod** và **@ShellOption** vẫn được giữ tương thích. Framework chuyển mô hình annotation thành registration ở phía sau. Vì vậy, từ 2.1 trở đi có thể hiểu hai cách khai báo:
+Crucially, **@ShellMethod** and **@ShellOption** remained compatible. The framework translates the annotation model into registrations under the hood. Thus, starting from 2.1, there are two declaration approaches:
 
-1. Annotation model: mô tả command trên Spring bean và method.
-2. Programmatic model: tạo **CommandRegistration** trực tiếp để kiểm soát đăng ký command.
+1. Annotation model: describes commands on Spring beans and methods.
+2. Programmatic model: creates **CommandRegistration** directly to control command registration.
 
-2.1 cũng mở rộng khả năng trình bày terminal, theming và các thành phần giao diện tương tác. Hỗ trợ GraalVM native image chính thức được đưa vào dòng 3.x; các thử nghiệm trước đó trong 2.1 chưa nên được hiểu là cam kết hỗ trợ chính thức của toàn bộ dòng 2.x.
+Version 2.1 also expanded terminal rendering, theming, and interactive UI components. Official GraalVM native image support was brought into the 3.x line; earlier experiments in 2.1 should not be interpreted as official support across the entire 2.x line.
 
-## 3. Spring Shell 3.x: hai annotation model cùng tồn tại
+## 3. Spring Shell 3.x: Two Annotation Models Coexisting
 
-Spring Shell 3.x đi cùng thế hệ Spring Boot 3 và Spring Framework 6. Ví dụ tài liệu 3.1.3 sử dụng JDK 17, Spring Boot 3.1.2 và Spring Framework 6.0.11. Khi chọn phiên bản, cần đối chiếu đúng dòng Spring Boot và JDK của ứng dụng thay vì chỉ nâng version của riêng Spring Shell.
+Spring Shell 3.x accompanies the Spring Boot 3 and Spring Framework 6 generation. For example, the 3.1.3 documentation uses JDK 17, Spring Boot 3.1.2, and Spring Framework 6.0.11. When choosing versions, cross-check your application's Spring Boot line and JDK rather than bumping Spring Shell alone.
 
-Trong 3.x có hai mô hình annotation:
+In 3.x, two annotation models exist:
 
-- **Legacy annotation model**: **@ShellComponent**, **@ShellMethod**, **@ShellOption** và các annotation liên quan. Chúng tiếp tục được duy trì để ứng dụng cũ có thời gian chuyển đổi, nhưng đã được đánh dấu deprecated trong dòng 3.x.
-- **New annotation model**: bắt đầu được hỗ trợ tốt hơn từ 3.1.x, dùng **@Command** và **@Option**. Mô hình này được thiết kế để bao phủ các khả năng của API **CommandRegistration** và là hướng chuyển tiếp sang 4.x.
+- **Legacy annotation model**: **@ShellComponent**, **@ShellMethod**, **@ShellOption**, and related annotations. They remain supported to give older applications time to migrate, but they are marked deprecated in the 3.x line.
+- **New annotation model**: better supported starting in 3.1.x, using **@Command** and **@Option**. This model is designed to cover the capabilities of the **CommandRegistration** API and serves as the transition path toward 4.x.
 
-### 3.1. Annotation model mới
+### 3.1. The New Annotation Model
 
-Trong 3.x, **@Command** có thể đặt trên method để đánh dấu một command. Annotation cũng có thể đặt trên class để khai báo prefix hoặc thiết lập chung được kế thừa bởi các method command trong class. **@Option** mô tả named option của method.
+In 3.x, **@Command** can be placed on a method to mark a command. The annotation can also be placed on a class to declare a prefix or shared settings inherited by command methods within that class. **@Option** describes a method's named option.
 
 ~~~java
 import org.springframework.shell.command.annotation.Command;
@@ -134,25 +134,25 @@ import org.springframework.stereotype.Component;
 @Command(command = "report", group = "Report commands")
 public class ReportCommands {
 
-    @Command(command = "show", description = "Hiển thị báo cáo.")
+    @Command(command = "show", description = "Display a report.")
     public String show(
             @Option(
                     longNames = "month",
                     shortNames = 'm',
                     required = true
             ) String month) {
-        return "Đang hiển thị báo cáo tháng " + month;
+        return "Displaying report for month " + month;
     }
 }
 ~~~
 
-Với prefix **report** ở cấp class và command **show** ở cấp method, người dùng gọi **report show --month 2026-11**. Các thuộc tính **longNames** và **shortNames** ở 3.x là mảng, do đó có thể khai báo nhiều tên dài hoặc tên ngắn cho cùng một option.
+With the class-level prefix **report** and method-level command **show**, users invoke **report show --month 2026-11**. In 3.x, the **longNames** and **shortNames** attributes are arrays, allowing multiple long or short names to be declared for the same option.
 
-Một khác biệt quan trọng so với legacy model là **@Command** không tự động làm cho mọi class được phát hiện. Ứng dụng cần bật command discovery bằng **@EnableCommand** hoặc **@CommandScan**. Với Spring Boot, có thể đặt **@CommandScan** trên lớp ứng dụng để quét các command target trong phạm vi package tương ứng. Nếu không dùng Spring Boot, có thể chỉ định các class đích bằng **@EnableCommand**.
+An important difference from the legacy model is that **@Command** does not automatically cause every class to be discovered. The application must enable command discovery using **@EnableCommand** or **@CommandScan**. With Spring Boot, you can place **@CommandScan** on the application class to scan command targets within the corresponding package scope. Without Spring Boot, you can specify target classes explicitly using **@EnableCommand**.
 
-### 3.2. Programmatic model trong 3.x
+### 3.2. The Programmatic Model in 3.x
 
-**CommandRegistration** vẫn là API mức thấp để mô tả command. Một registration chứa tên command, target thực thi và các option. **CommandCatalog** quản lý tập registration mà shell biết đến; ứng dụng có thể đăng ký hoặc gỡ một registration khi trạng thái hệ thống thay đổi.
+**CommandRegistration** remains the low-level API for describing commands. A registration holds the command name, execution target, and options. **CommandCatalog** manages the set of registrations known to the shell; the application can register or unregister a registration when system state changes.
 
 ~~~java
 CommandRegistration exportCommand() {
@@ -166,50 +166,50 @@ CommandRegistration exportCommand() {
             .withTarget()
                 .function(context -> {
                     String format = context.getOptionValue("format");
-                    return "Xuất dữ liệu theo định dạng " + format;
+                    return "Exporting data in format " + format;
                 })
                 .and()
             .build();
 }
 ~~~
 
-Ở góc nhìn kiến trúc, annotation model là cách khai báo thuận tiện cho người viết ứng dụng; registration model biểu diễn command theo cấu trúc mà runtime sử dụng. Cả hai cùng đi vào quá trình parse và thực thi command. Vì vậy, không nên hiểu **@Command** là một runtime độc lập với **CommandRegistration** trong 3.x.
+Architecturally, the annotation model is a convenient declaration syntax for application developers; the registration model represents commands in the structure used by the runtime. Both feed into command parsing and execution. Therefore, **@Command** should not be viewed as a separate runtime from **CommandRegistration** in 3.x.
 
 ~~~mermaid
 flowchart TD
-    A["Annotation model<br/>legacy hoặc mới"] --> C["Command registration"]
+    A["Annotation model<br/>legacy or new"] --> C["Command registration"]
     B["Programmatic model<br/>CommandRegistration"] --> C
     C --> D["CommandCatalog"]
-    E["Dòng lệnh người dùng"] --> F["Command parser"]
-    D --> G["Tìm command và target"]
+    E["User command line"] --> F["Command parser"]
+    D --> G["Resolve command and target"]
     F --> G
-    G --> H["Thực thi method hoặc function"]
-    H --> I["Kết quả hiển thị trong shell"]
+    G --> H["Execute method or function"]
+    H --> I["Result displayed in shell"]
 ~~~
 
-Mô hình mới giải quyết một vấn đề thực tế của legacy annotation: những khả năng mới thường phải được thêm vào API registration trước, sau đó mới tìm cách biểu diễn bằng annotation cũ. 3.1.x tạo một bộ annotation mới để có thể đồng bộ tính năng với registration mà không phá vỡ ứng dụng đang dùng **@ShellMethod**.
+The new model solved a practical issue with legacy annotations: new capabilities often had to be added to the registration API first, and only later represented via the old annotations. Version 3.1.x created a new annotation set so features could stay synchronized with registration without breaking applications still using **@ShellMethod**.
 
-### 3.3. Nên dùng mô hình nào trong dự án 3.x?
+### 3.3. Which Model Should You Use in a 3.x Project?
 
-Với code mới trên 3.1–3.4, ưu tiên **@Command** và **@Option** nếu command có cấu trúc ổn định, được khai báo trong Spring bean. Chọn **CommandRegistration** khi cần tạo command động, điều khiển option ở mức chi tiết hoặc xây dựng một lớp tích hợp riêng với runtime.
+For new code on 3.1–3.4, prefer **@Command** and **@Option** when commands have a static structure declared on Spring beans. Choose **CommandRegistration** when you need to create commands dynamically, control options at a fine-grained level, or build a custom runtime integration layer.
 
-Với ứng dụng hiện có dùng **@ShellComponent**, **@ShellMethod** và **@ShellOption**, có thể tiếp tục duy trì trên phiên bản 3.x trong thời gian chuyển đổi. Tuy nhiên, nên tránh tạo thêm command mới theo legacy model, vì các annotation này đã deprecated trong 3.x và bị xóa ở 4.x.
+For existing applications using **@ShellComponent**, **@ShellMethod**, and **@ShellOption**, you can maintain them on 3.x during the transition period. However, avoid adding new commands using the legacy model, as these annotations are deprecated in 3.x and removed in 4.x.
 
-## 4. Spring Shell 4.x: mô hình command được chuẩn hóa lại
+## 4. Spring Shell 4.x: Standardized Command Model
 
-Spring Shell 4 là một major version có thay đổi tương thích. Dòng 4 dựa trên Spring Framework 7 và yêu cầu Spring Boot 4 trở lên khi tích hợp với Spring Boot. Hướng dẫn migration chính thức khuyến nghị nâng ứng dụng lên phiên bản 3.4.x mới nhất trước khi chuyển sang 4.x để giảm số thay đổi phải xử lý cùng lúc.
+Spring Shell 4 is a major version with compatibility changes. The 4.x line is based on Spring Framework 7 and requires Spring Boot 4 or higher when integrated with Spring Boot. The official migration guide recommends upgrading applications to the latest 3.4.x release before moving to 4.x to reduce the number of simultaneous changes.
 
-### 4.1. Legacy annotations đã bị loại bỏ
+### 4.1. Legacy Annotations Removed
 
-Các annotation **@ShellComponent**, **@ShellMethod**, **@ShellOption** và annotation liên quan đã bị xóa trong 4.x. Mã nguồn còn import các kiểu này sẽ không biên dịch sau khi nâng dependency. Hãy chuyển sang **@Command**, **@Option**, **@Argument** và các annotation thuộc package **org.springframework.shell.core.command.annotation**.
+**@ShellComponent**, **@ShellMethod**, **@ShellOption**, and related annotations were removed in 4.x. Source code still importing these types will not compile after upgrading the dependency. Migrate to **@Command**, **@Option**, **@Argument**, and annotations under the **org.springframework.shell.core.command.annotation** package.
 
-Mô hình mới có các quy tắc rõ ràng hơn:
+The new model establishes clearer rules:
 
-- **@Command** chỉ đặt trên method command. Class khai báo method phải là Spring bean, chẳng hạn dùng **@Component** hoặc **@Service**.
-- Thuộc tính **command** của **@Command** trong 3.x được đổi thành **name** trong 4.x.
-- Không còn dùng **@Command** trên class để khai báo prefix. Dùng **@CommandGroup(prefix = ..., name = ...)** để gom các command trong cùng class.
-- **@Option** dùng **shortName** và **longName** dạng đơn trị, thay cho **shortNames** và **longNames** dạng mảng ở 3.x.
-- **@Argument(index = ...)** mô tả tham số vị trí. **@Arguments** có thể gom nhiều đối số còn lại vào một array hoặc collection.
+- **@Command** is placed only on command methods. The class declaring the method must be a Spring bean, such as via **@Component** or **@Service**.
+- The **command** attribute of **@Command** in 3.x is renamed to **name** in 4.x.
+- **@Command** is no longer placed on classes to declare a prefix. Use **@CommandGroup(prefix = ..., name = ...)** to group commands within the same class.
+- **@Option** uses single-valued **shortName** and **longName** instead of the array-based **shortNames** and **longNames** from 3.x.
+- **@Argument(index = ...)** describes positional parameters. **@Arguments** can collect multiple remaining arguments into an array or collection.
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -220,36 +220,36 @@ import org.springframework.shell.core.command.annotation.Option;
 @CommandGroup(prefix = "report", name = "Report commands")
 public class ReportCommands {
 
-    @Command(name = "show", description = "Hiển thị báo cáo.")
+    @Command(name = "show", description = "Display a report.")
     public String show(
-            @Argument(index = 0, description = "Kỳ báo cáo") String period,
+            @Argument(index = 0, description = "Reporting period") String period,
             @Option(
                     shortName = 'v',
                     longName = "verbose",
-                    description = "Hiển thị thông tin chi tiết"
+                    description = "Display detailed information"
             ) boolean verbose) {
         if (verbose) {
-            return "Đang hiển thị báo cáo chi tiết cho " + period;
+            return "Displaying detailed report for " + period;
         }
-        return "Đang hiển thị báo cáo cho " + period;
+        return "Displaying report for " + period;
     }
 }
 ~~~
 
-**@CommandGroup** cũng là một stereotype Spring component. Prefix **report** được áp dụng cho các method command trong class, vì vậy lệnh có dạng **report show 2026-11 --verbose**. Nếu một command cần nhóm khác, có thể khai báo group riêng ở cấp method.
+**@CommandGroup** is also a Spring component stereotype. The **report** prefix applies to the command methods in the class, so the command takes the form **report show 2026-11 --verbose**. If a command needs a different group, a separate group can be declared at the method level.
 
-### 4.2. Khám phá command và đăng ký command
+### 4.2. Command Discovery and Command Registration
 
-Với Spring Boot 4, việc quét command được bật tự động theo cơ chế auto-configuration. Không cần khai báo **@CommandScan** như trong 3.x. Khi chạy Spring Framework mà không dùng Spring Boot, vẫn cần bật discovery bằng **@EnableCommand**.
+With Spring Boot 4, command scanning is enabled automatically via auto-configuration. You do not need to declare **@CommandScan** as in 3.x. When running Spring Framework without Spring Boot, you still need to enable discovery using **@EnableCommand**.
 
-API lập trình cũng được thiết kế lại. Thay cho **CommandRegistration** và **CommandCatalog** của 3.x, 4.x dùng:
+The programmatic API was also redesigned. Replacing **CommandRegistration** and **CommandCatalog** from 3.x, 4.x uses:
 
-- **Command**: hợp đồng của một command. Method **execute(CommandContext)** thực thi command và trả về **ExitStatus**.
-- **Command.Builder**: tạo command bằng builder, khai báo tên, mô tả, option và logic thực thi.
-- **CommandRegistry**: lưu tập command mà shell có thể gọi; có thể đăng ký hoặc gỡ command động.
-- **CommandParser** và **CommandExecutor**: phân tích đầu vào và điều phối việc thực thi command đã tìm thấy.
+- **Command**: the contract for a command. Its **execute(CommandContext)** method runs the command and returns an **ExitStatus**.
+- **Command.Builder**: creates commands via a builder, declaring name, description, options, and execution logic.
+- **CommandRegistry**: stores the set of commands callable by the shell; supports dynamically registering or unregistering commands.
+- **CommandParser** and **CommandExecutor**: parses input and coordinates execution of the resolved command.
 
-Ví dụ tạo một command bằng builder:
+Example of creating a command using the builder:
 
 ~~~java
 @Bean
@@ -257,89 +257,89 @@ Command statusCommand() {
     return Command.builder()
             .name("status")
             .execute(context -> {
-                context.outputWriter().println("CLI sẵn sàng");
+                context.outputWriter().println("CLI ready");
             });
 }
 ~~~
 
-Ở 4.x, bean có kiểu **Command** được tự động đưa vào **CommandRegistry**. Hợp đồng **execute** trả về **ExitStatus**, giúp biểu diễn mã thoát và mô tả kết quả rõ ràng hơn. Cơ chế ánh xạ exception sang exit code dùng **ExitStatusExceptionMapper**; đây là hướng thay thế cho **CommandExceptionResolver** của 3.x.
+In 4.x, beans of type **Command** are automatically added to **CommandRegistry**. The **execute** contract returns **ExitStatus**, making exit codes and outcome descriptions clearer. Exception-to-exit-code mapping uses **ExitStatusExceptionMapper**, which replaces **CommandExceptionResolver** from 3.x.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập lệnh"] --> B["ShellRunner"]
+    A["User enters command"] --> B["ShellRunner"]
     B --> C["CommandParser"]
     C --> D["CommandRegistry"]
     D --> E["CommandExecutor"]
     E --> F["Command.execute(CommandContext)"]
-    F --> G["ExitStatus và output"]
+    F --> G["ExitStatus and output"]
 ~~~
 
-### 4.3. Core và terminal adapter được tách rõ hơn
+### 4.3. Clearer Separation Between Core and Terminal Adapters
 
-Trong 4.x, **spring-shell-core** không còn phụ thuộc trực tiếp vào Spring Boot hoặc JLine:
+In 4.x, **spring-shell-core** no longer depends directly on Spring Boot or JLine:
 
-- Nếu dùng Spring Boot, thêm starter Spring Shell hoặc cấu hình **spring-shell-core-autoconfigure**.
-- Nếu cần trải nghiệm terminal nâng cao của JLine, thêm dependency **spring-shell-jline**.
-- Nếu chỉ cần console cơ bản, **SystemShellRunner** dùng **java.io.Console** của JDK và không cần JLine.
-- **NonInteractiveShellRunner** phục vụ chạy command từ tham số dòng lệnh, script và quy trình tự động hóa.
+- If using Spring Boot, add the Spring Shell starter or configure **spring-shell-core-autoconfigure**.
+- If you need JLine's advanced terminal experience, add the **spring-shell-jline** dependency.
+- If you only need a basic console, **SystemShellRunner** uses the JDK's **java.io.Console** and does not require JLine.
+- **NonInteractiveShellRunner** serves commands executed from command-line arguments, scripts, and automation pipelines.
 
-Các runner là những cách vận hành shell khác nhau. Một application context chỉ chọn một **ShellRunner** để chạy tại một thời điểm. Mặc định 4.x chạy ở chế độ interactive; đặt **spring.shell.interactive.enabled=false** để chạy non-interactive. Khi đã chọn chế độ non-interactive, ứng dụng nhận command từ tham số khởi động, thực thi rồi kết thúc. Command không còn được đánh dấu riêng là chỉ interactive hoặc chỉ non-interactive bằng **InteractionMode** như 3.x.
+Runners represent different ways of operating the shell. An application context selects a single **ShellRunner** to run at a time. By default, 4.x runs in interactive mode; set **spring.shell.interactive.enabled=false** to run non-interactively. In non-interactive mode, the application accepts commands from startup arguments, executes them, and terminates. Commands are no longer marked individually as interactive-only or non-interactive-only via **InteractionMode** as in 3.x.
 
-Sự tách biệt này giúp phần xử lý command không bị buộc vào một thư viện terminal cụ thể. Đổi lại, khi nâng từ 3.x, cần kiểm tra dependency JLine và cấu hình runner thay vì cho rằng mọi khả năng terminal cũ đều còn nằm trong core.
+This separation prevents command processing from being tied to a specific terminal library. In exchange, when upgrading from 3.x, you need to check your JLine dependency and runner configuration rather than assuming all legacy terminal capabilities remain bundled in core.
 
-## 5. Đối chiếu nhanh khi đọc hoặc chuyển đổi code
+## 5. Quick Reference When Reading or Migrating Code
 
-| Trong code 1.x hoặc 2.x–3.x | Hướng xử lý trong 4.x |
+| In 1.x or 2.x–3.x Code | Approach in 4.x |
 |---|---|
-| **CommandMarker** và **@CliCommand** | Tạo Spring bean, đánh dấu method bằng **@Command** |
-| **@CliOption** | Dùng **@Option** cho option có tên hoặc **@Argument** cho tham số vị trí |
-| **@ShellComponent** và **@ShellMethod** | Dùng bean chứa method **@Command** |
-| **@ShellOption** | Dùng **@Option** hoặc **@Argument** tùy cú pháp đầu vào |
-| **@Command(command = "show")** của 3.x | **@Command(name = "show")** |
-| **@Command(command = "report")** trên class của 3.x | **@CommandGroup(prefix = "report", name = "...")** |
-| **@Option(longNames = "verbose", shortNames = 'v')** của 3.x | **@Option(longName = "verbose", shortName = 'v')** |
-| **@CommandScan** trong ứng dụng Spring Boot 3.x | Bỏ annotation này; Spring Boot 4 tự bật command scanning |
-| **@EnableCommand** trong ứng dụng không dùng Boot | Tiếp tục dùng **@EnableCommand** để bật command discovery |
-| **@OptionValues** | Dùng **CompletionProvider** ở cấp command |
-| **@CommandAvailability** | Khai báo **availabilityProvider** trên **@Command** |
-| **CommandRegistration** và **CommandCatalog** | Dùng **Command**, **Command.Builder** và **CommandRegistry** |
-| **CommandExceptionResolver** và **CommandHandlingResult** | Dùng **ExitStatusExceptionMapper** và **ExitStatus** |
-| **InteractionMode** trên command | Chọn chế độ interactive hoặc non-interactive khi khởi động shell |
+| **CommandMarker** and **@CliCommand** | Create a Spring bean and annotate methods with **@Command** |
+| **@CliOption** | Use **@Option** for named options or **@Argument** for positional parameters |
+| **@ShellComponent** and **@ShellMethod** | Use a bean containing **@Command** methods |
+| **@ShellOption** | Use **@Option** or **@Argument** depending on input syntax |
+| **@Command(command = "show")** from 3.x | **@Command(name = "show")** |
+| **@Command(command = "report")** on a class in 3.x | **@CommandGroup(prefix = "report", name = "...")** |
+| **@Option(longNames = "verbose", shortNames = 'v')** from 3.x | **@Option(longName = "verbose", shortName = 'v')** |
+| **@CommandScan** in a Spring Boot 3.x app | Remove this annotation; Spring Boot 4 enables command scanning automatically |
+| **@EnableCommand** in a non-Boot app | Continue using **@EnableCommand** to enable command discovery |
+| **@OptionValues** | Use **CompletionProvider** at the command level |
+| **@CommandAvailability** | Declare **availabilityProvider** on **@Command** |
+| **CommandRegistration** and **CommandCatalog** | Use **Command**, **Command.Builder**, and **CommandRegistry** |
+| **CommandExceptionResolver** and **CommandHandlingResult** | Use **ExitStatusExceptionMapper** and **ExitStatus** |
+| **InteractionMode** on commands | Choose interactive or non-interactive mode at shell startup |
 
-Các bước migration nên được thực hiện theo thứ tự sau:
+Migration steps should be carried out in the following order:
 
-1. **Chốt nền tảng tương thích.** Spring Shell 4 yêu cầu Spring Framework 7 và Spring Boot 4 trở lên khi dùng Boot. Trước khi nâng, cập nhật dự án 3.x lên nhánh 3.4.x mới nhất theo khuyến nghị của migration guide.
-2. **Cập nhật dependency.** Kiểm tra starter đang dùng, tên module auto-configuration và dependency JLine. **spring-shell-autoconfigure** được đổi tên thành **spring-shell-core-autoconfigure**; các module standard được gộp vào core và phần table được chuyển vào JLine.
-3. **Thay annotation legacy.** Chuyển từng command từ **@ShellMethod** sang method **@Command**; phân loại tham số thành **@Option** hoặc **@Argument**. Cập nhật import sang **org.springframework.shell.core.command.annotation**.
-4. **Sửa cách đặt tên.** Đổi **command** thành **name**, **longNames** thành **longName**, **shortNames** thành **shortName**. Nếu class cũ dùng **@Command** để đặt prefix hoặc nhóm, chuyển sang **@CommandGroup**.
-5. **Sửa command discovery.** Bỏ **@CommandScan** trong ứng dụng Spring Boot 4. Với ứng dụng không dùng Boot, giữ **@EnableCommand**.
-6. **Rà soát extension points.** Chuyển completion, availability và exception mapping sang các provider/API mới. Kiểm tra các API đã bị loại bỏ trong migration guide, đặc biệt **@OptionValues**, **CommandExceptionResolver** và **InteractionMode**.
-7. **Chọn runner và kiểm tra hành vi thực tế.** Xác định ứng dụng cần console cơ bản, JLine hay non-interactive; chạy thử cả lệnh tương tác, gọi trực tiếp từ tham số khởi động và script nếu dự án hỗ trợ các luồng đó.
+1. **Lock a compatible foundation.** Spring Shell 4 requires Spring Framework 7 and Spring Boot 4 or higher when using Boot. Before upgrading, update your 3.x project to the latest 3.4.x branch as recommended by the migration guide.
+2. **Update dependencies.** Check the starter in use, the auto-configuration module name, and the JLine dependency. **spring-shell-autoconfigure** was renamed to **spring-shell-core-autoconfigure**; standard modules were merged into core, and table support moved into JLine.
+3. **Replace legacy annotations.** Convert each command from **@ShellMethod** to a **@Command** method; classify parameters into **@Option** or **@Argument**. Update imports to **org.springframework.shell.core.command.annotation**.
+4. **Update naming attributes.** Rename **command** to **name**, **longNames** to **longName**, and **shortNames** to **shortName**. If an older class used **@Command** to set a prefix or group, switch to **@CommandGroup**.
+5. **Fix command discovery.** Remove **@CommandScan** in Spring Boot 4 applications. For non-Boot applications, keep **@EnableCommand**.
+6. **Review extension points.** Migrate completion, availability, and exception mapping to the new providers/APIs. Check APIs removed in the migration guide, especially **@OptionValues**, **CommandExceptionResolver**, and **InteractionMode**.
+7. **Select a runner and test real behavior.** Determine whether the application needs a basic console, JLine, or non-interactive mode; test interactive commands, direct startup argument invocations, and scripts if your project supports those flows.
 
-Không nên thực hiện nâng cấp chỉ bằng thao tác thay import. Một số thay đổi ảnh hưởng đến cú pháp command, cách gom command, discovery, completion, mã thoát và lựa chọn runner. Sau khi chuyển, cần kiểm tra lại help output và các lệnh đang được script hoặc hệ thống bên ngoài gọi.
+Upgrading should not be treated as a simple import replacement. Several changes affect command syntax, command grouping, discovery, completion, exit codes, and runner selection. After migrating, re-verify help output and any commands invoked by scripts or external systems.
 
-### Lưu ý về GraalVM native image
+### Notes on GraalVM Native Image
 
-Hướng dẫn migration hiện ghi nhận rằng, tính đến Spring Shell 4.0.0, đăng ký command bằng annotation chưa được hỗ trợ cho GraalVM native compilation; cách khai báo command bằng API lập trình là hướng được hỗ trợ trong giới hạn được nêu. Nếu ứng dụng cần native image, hãy kiểm tra issue và release notes của đúng phiên bản đang triển khai trước khi quyết định kiến trúc command. Không suy ra khả năng native image chỉ từ việc ứng dụng chạy được trên JVM.
+The migration guide currently notes that, as of Spring Shell 4.0.0, annotation-based command registration is not yet supported for GraalVM native compilation; programmatic command declaration is the supported path within the stated limitations. If your application requires a native image, check the issues and release notes for your exact deployment version before deciding on a command architecture. Do not infer native image compatibility merely because the application runs on the JVM.
 
-## 6. Chọn mô hình theo phiên bản và nhu cầu
+## 6. Choosing a Model by Version and Needs
 
-- **Duy trì ứng dụng 1.x:** giữ nguyên API cũ cho đến khi có kế hoạch nâng cấp rõ ràng. Khi chuyển, cần tái cấu trúc marker interface, tên command và option thay vì đổi annotation theo từng cặp.
-- **Duy trì ứng dụng 2.x hoặc 3.0:** các annotation Shell legacy có thể giúp giữ tương thích. Với dự án cần mở rộng lâu dài, lên dòng 3.x phù hợp trước rồi chuyển command sang annotation model mới hoặc programmatic registration.
-- **Phát triển trên 3.1–3.4:** ưu tiên **@Command** và **@Option** cho command khai báo tĩnh; dùng **CommandRegistration** khi cần đăng ký động hoặc kiểm soát cấu hình mức thấp. Tránh thêm code mới phụ thuộc annotation đã deprecated.
-- **Phát triển hoặc nâng cấp trên 4.x:** dùng annotation package mới và các API **Command**/**CommandRegistry**. Chọn **@CommandGroup** cho nhóm command; chọn programmatic model khi cần đăng ký động hoặc khi yêu cầu native image đòi hỏi.
+- **Maintaining a 1.x application:** keep the legacy API until a clear upgrade plan is in place. When migrating, refactor marker interfaces, command names, and options rather than swapping annotations one-for-one.
+- **Maintaining a 2.x or 3.0 application:** legacy Shell annotations help preserve compatibility. For projects needing long-term extensibility, upgrade to an appropriate 3.x line first and then move commands to the new annotation model or programmatic registration.
+- **Developing on 3.1–3.4:** prefer **@Command** and **@Option** for statically declared commands; use **CommandRegistration** when dynamic registration or low-level configuration control is needed. Avoid adding new code that depends on deprecated annotations.
+- **Developing or upgrading on 4.x:** use the new annotation package and **Command**/**CommandRegistry** APIs. Choose **@CommandGroup** for command groups; choose the programmatic model when dynamic registration or native image requirements demand it.
 
-Tại thời điểm biên soạn ngày 26/11/2026, Spring Shell 4.0.4 đã được phát hành. Nhóm phát triển thông báo dòng 4.x chuyển sang chế độ maintenance, dự kiến tiếp tục nhận bug fix, security update và dependency upgrade đến tháng 12/2027. Với dự án mới, hãy kiểm tra phiên bản Spring Boot, Spring Framework, JDK và chính sách hỗ trợ đang áp dụng trước khi chốt dependency.
+At the time of writing on 2026-11-26, Spring Shell 4.0.4 has been released. The development team announced that the 4.x line has moved to maintenance mode and is expected to continue receiving bug fixes, security updates, and dependency upgrades through December 2027. For new projects, verify your Spring Boot, Spring Framework, JDK versions, and current support policies before locking dependencies.
 
-Điểm mấu chốt khi đọc code qua nhiều đời Spring Shell là nhận diện đúng lớp API: nhóm annotation Cli thuộc 1.x; nhóm annotation Shell là legacy model được giữ trong 2.x và 3.x; **@Command** mới xuất hiện trong 3.1.x và tiếp tục ở 4.x với package cùng hợp đồng mới. Sự khác biệt này quyết định cách khai báo, phát hiện, đăng ký và thực thi command.
+The key when reading code across multiple generations of Spring Shell is identifying the exact API layer: the `Cli` annotation family belongs to 1.x; the `Shell` annotation family is the legacy model retained in 2.x and 3.x; the new **@Command** appeared in 3.1.x and continues in 4.x with new packages and contracts. This distinction determines how commands are declared, discovered, registered, and executed.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 1.1.0 Reference Documentation](https://docs.spring.io/spring-shell/docs/1.1.x/reference/pdf/spring-shell-reference.pdf) — **CommandMarker**, **@CliCommand**, **@CliOption** và availability indicator.
-- [Spring Shell 2.1.0 is now available](https://spring.io/blog/2022/07/25/spring-shell-2-1-0-is-now-available/) — giới thiệu **CommandRegistration**, khả năng đăng ký động, theming và UI components.
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — phân biệt legacy annotation model, new annotation model và programmatic model.
-- [Spring Shell 3.3 Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html) — cách **@ShellComponent** và **@ShellMethod** tạo command.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — breaking changes, package mới, command grouping, registration, runner và native image.
-- [Spring Shell 4 Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation-based registration, programmatic registration và **CommandRegistry**.
-- [Spring Shell 4 Execution](https://docs.spring.io/spring-shell/reference/execution.html) — **ShellRunner** và chế độ interactive/non-interactive.
-- [Spring Shell 4.0.4 available now](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/) — phiên bản phát hành và thời hạn maintenance của dòng 4.x.
+- [Spring Shell 1.1.0 Reference Documentation](https://docs.spring.io/spring-shell/docs/1.1.x/reference/pdf/spring-shell-reference.pdf) — **CommandMarker**, **@CliCommand**, **@CliOption**, and availability indicators.
+- [Spring Shell 2.1.0 is now available](https://spring.io/blog/2022/07/25/spring-shell-2-1-0-is-now-available/) — introduction of **CommandRegistration**, dynamic registration, theming, and UI components.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — distinguishing the legacy annotation model, new annotation model, and programmatic model.
+- [Spring Shell 3.3 Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html) — how **@ShellComponent** and **@ShellMethod** create commands.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — breaking changes, new packages, command grouping, registration, runners, and native images.
+- [Spring Shell 4 Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation-based registration, programmatic registration, and **CommandRegistry**.
+- [Spring Shell 4 Execution](https://docs.spring.io/spring-shell/reference/execution.html) — **ShellRunner** and interactive/non-interactive modes.
+- [Spring Shell 4.0.4 available now](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/) — release version and maintenance timeline for the 4.x line.

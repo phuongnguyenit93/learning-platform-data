@@ -1,17 +1,17 @@
-# Cấu trúc lỗi OSB: error, description và phần mở rộng được hỗ trợ
+# OSB Error Structure: error, description, and Supported Extensions
 
-Open Service Broker API (OSB API) dùng HTTP để platform gửi yêu cầu provision, update, bind, unbind và deprovision tới broker. Khi một thao tác không thể thực hiện, broker phải trả mã HTTP và nội dung lỗi theo hợp đồng OSB API để platform biết request bị từ chối, tài nguyên không tồn tại, thao tác cần chạy bất đồng bộ hay hệ thống gặp sự cố.
+The Open Service Broker API (OSB API) uses HTTP for a platform to send provision, update, bind, unbind, and deprovision requests to a broker. When an operation cannot be performed, the broker must return an HTTP status code and error payload according to the OSB API contract so the platform knows whether the request was rejected, the resource does not exist, the operation requires asynchronous execution, or the system encountered a failure.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, cấu trúc lỗi là một phần của API công khai. `error` giúp nhận diện mã lỗi máy đọc khi hợp đồng có định nghĩa mã tương ứng; `description` giải thích ngắn gọn cho người vận hành hoặc người dùng. Broker cần ánh xạ exception nội bộ sang phản hồi ổn định, không để tên class Java, stack trace, SQL, raw provider response hoặc bí mật lọt ra ngoài. Các trường mở rộng chỉ nên được dùng khi platform và broker đã thống nhất cách hiểu.
+With `SPRING_CLOUD_SERVICE_BROKER`, the error structure is part of the public API. `error` identifies a machine-readable error code when the contract defines a corresponding code; `description` provides a concise explanation for operators or users. The broker must map internal exceptions to stable responses, without leaking Java class names, stack traces, SQL, raw provider responses, or secrets. Extension fields should only be used when the platform and broker have agreed on how to interpret them.
 
-## 1. Một lỗi OSB API gồm những gì?
+## 1. What Makes Up an OSB API Error?
 
-Phản hồi lỗi OSB API là một HTTP response. Cần phân biệt hai phần:
+An OSB API error response is an HTTP response. Two parts must be distinguished:
 
-- **HTTP status code:** cho biết kết quả ở cấp giao thức, ví dụ request không hợp lệ, không tìm thấy tài nguyên, xung đột trạng thái hoặc lỗi server.
-- **JSON error body:** cung cấp thông tin lỗi theo hợp đồng OSB API. Trường `description` mô tả lỗi; trường `error` có thể cung cấp mã lỗi máy đọc khi có mã phù hợp.
+- **HTTP status code:** indicates the outcome at the protocol level, such as an invalid request, resource not found, state conflict, or server error.
+- **JSON error body:** provides error details according to the OSB API contract. The `description` field describes the error; the `error` field can provide a machine-readable error code when an appropriate code exists.
 
-Ví dụ một lỗi có mã nhận diện:
+Example of an error with an identifier code:
 
 ```http
 HTTP/1.1 422 Unprocessable Entity
@@ -19,44 +19,44 @@ Content-Type: application/json
 
 {
   "error": "AsyncRequired",
-  "description": "Thao tác này cần xử lý bất đồng bộ. Hãy gửi lại request với accepts_incomplete=true."
+  "description": "This operation requires asynchronous processing. Please resend the request with accepts_incomplete=true."
 }
 ```
 
-Ví dụ lỗi nghiệp vụ không cần mã tùy chỉnh:
+Example of a business error without a custom code:
 
 ```http
 HTTP/1.1 400 Bad Request
 Content-Type: application/json
 
 {
-  "description": "Tham số yêu cầu không hợp lệ. Hãy kiểm tra schema của service và plan."
+  "description": "Invalid request parameters. Please check the service and plan schema."
 }
 ```
 
-Theo hợp đồng lỗi OSB API, `description` là nội dung quan trọng để giải thích lỗi; `error` được dùng làm mã nhận diện khi phù hợp với quy ước của API. Không coi `error` là nơi chép nguyên exception message hoặc tên class nội bộ. Broker phải tuân thủ schema và semantics của phiên bản OSB API mà nó công bố hỗ trợ.
+According to the OSB API error contract, `description` is the key content explaining the error; `error` is used as an identifier code when appropriate under the API conventions. Do not treat `error` as a place to copy raw exception messages or internal class names. The broker must comply with the schema and semantics of the OSB API version it advertises as supported.
 
-## 2. Phân biệt error với description
+## 2. Distinguishing error from description
 
-Hai trường có mục đích khác nhau:
+The two fields serve different purposes:
 
-| Trường | Vai trò | Đặc điểm |
+| Field | Role | Characteristics |
 |---|---|---|
-| `error` | Mã lỗi để client hoặc platform phân loại | Nên ổn định, ngắn, máy đọc được và chỉ dùng mã đã được định nghĩa/thỏa thuận. |
-| `description` | Giải thích lỗi cho người đọc | Dễ hiểu, an toàn, không phụ thuộc chi tiết triển khai nội bộ. |
+| `error` | Error code for the client or platform to classify the failure | Should be stable, short, machine-readable, and use only defined/agreed-upon codes. |
+| `description` | Human-readable explanation of the error | Clear, safe, and independent of internal implementation details. |
 
-Ví dụ:
+Example:
 
 ```json
 {
   "error": "AsyncRequired",
-  "description": "Thao tác cấp phát cần xử lý bất đồng bộ."
+  "description": "The provisioning operation requires asynchronous processing."
 }
 ```
 
-Ở đây, platform có thể nhận diện `AsyncRequired` để quyết định gửi lại request với `accepts_incomplete=true`; description giúp người vận hành hiểu lý do. Nếu đổi câu chữ mô tả để rõ hơn, client vẫn có thể dựa vào mã lỗi ổn định.
+Here, the platform can recognize `AsyncRequired` to decide to resend the request with `accepts_incomplete=true`; `description` helps the operator understand the reason. If the wording of the description is updated for clarity, the client can still rely on the stable error code.
 
-Không nên trả:
+Avoid returning:
 
 ```json
 {
@@ -65,39 +65,39 @@ Không nên trả:
 }
 ```
 
-Ví dụ này làm lộ tên class, driver, hostname nội bộ và credential. Hãy ánh xạ lỗi kỹ thuật sang mã nghiệp vụ đã duyệt, rồi viết description an toàn.
+This example leaks the class name, driver, internal hostname, and credentials. Map technical errors to an approved business code, then write a safe description.
 
-## 3. HTTP status code và mã lỗi không thay thế nhau
+## 3. HTTP Status Codes and Error Codes Do Not Replace Each Other
 
-HTTP status code biểu thị nhóm kết quả ở tầng giao thức. Trường `error` bổ sung mã nhận diện chi tiết trong body. Hai phần phải nhất quán.
+The HTTP status code indicates the outcome category at the protocol layer. The `error` field adds a detailed identifier code in the body. Both parts must be consistent.
 
-| HTTP status thường dùng | Ý nghĩa tổng quát | Ví dụ xử lý broker |
+| Common HTTP status | General meaning | Example broker handling |
 |---|---|---|
-| `400 Bad Request` | Request không hợp lệ về cú pháp hoặc cấu trúc | JSON sai, thiếu trường bắt buộc hoặc tham số không đúng schema. |
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực | Broker credentials không hợp lệ. |
-| `403 Forbidden` | Caller đã xác thực nhưng không được phép | Platform/client không có quyền thao tác trong phạm vi được yêu cầu. |
-| `404 Not Found` | Endpoint hoặc tài nguyên được yêu cầu không tồn tại | Instance/binding không được tìm thấy, theo semantics của endpoint và phiên bản API. |
-| `409 Conflict` | Request xung đột với trạng thái hiện tại | Có operation khác đang chạy hoặc resource state không cho phép chuyển tiếp, nếu mapping này phù hợp hợp đồng. |
-| `422 Unprocessable Entity` | Request hiểu được nhưng không thể xử lý theo điều kiện nghiệp vụ | `AsyncRequired` khi broker cần async nhưng platform không chấp nhận. |
-| `429 Too Many Requests` | Bị giới hạn tốc độ | Chỉ dùng khi broker/platform thống nhất semantics và có thể hướng dẫn retry phù hợp. |
-| `500 Internal Server Error` | Lỗi nội bộ không dự kiến | Lỗi broker chưa phân loại được. |
-| `502/503/504` | Lỗi gateway, dịch vụ phụ thuộc hoặc timeout theo vai trò HTTP của thành phần | Chỉ dùng khi phù hợp kiến trúc proxy/provider và contract của platform. |
+| `400 Bad Request` | Request is invalid syntactically or structurally | Malformed JSON, missing required fields, or parameters not matching the schema. |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Invalid broker credentials. |
+| `403 Forbidden` | Caller is authenticated but not permitted | Platform/client lacks permission to operate within the requested scope. |
+| `404 Not Found` | Requested endpoint or resource does not exist | Instance/binding not found, according to the endpoint and API version semantics. |
+| `409 Conflict` | Request conflicts with the current state | Another operation is in progress or the resource state does not permit the transition, if this mapping fits the contract. |
+| `422 Unprocessable Entity` | Request is understood but cannot be processed due to business conditions | `AsyncRequired` when the broker requires async execution but the platform does not accept it. |
+| `429 Too Many Requests` | Rate limited | Use only when the broker/platform agree on semantics and can guide appropriate retries. |
+| `500 Internal Server Error` | Unexpected internal error | Unclassified broker failure. |
+| `502/503/504` | Gateway, upstream dependency, or timeout error depending on the component's HTTP role | Use only when appropriate for a proxy/provider architecture and the platform contract. |
 
-Bảng trên là hướng dẫn phân loại HTTP tổng quát. Mỗi thao tác OSB API có quy định riêng về mã phản hồi; broker phải đối chiếu với phiên bản OSB API và mapping của Spring Cloud Open Service Broker đang dùng. Không thay tất cả lỗi thành `400` hoặc `500` chỉ để đơn giản hóa code.
+The table above is a general HTTP classification guide. Each OSB API operation has its own rules for response codes; the broker must cross-check with the OSB API version and the Spring Cloud Open Service Broker mapping in use. Do not collapse all errors into `400` or `500` just to simplify code.
 
-Ví dụ, `AsyncRequired` là trường hợp có ý nghĩa rõ: broker cần xử lý bất đồng bộ nhưng request không cho phép. Đây không phải lỗi cú pháp JSON. Platform cần nhận đúng status và error code để có thể gửi lại request với `accepts_incomplete=true`.
+For example, `AsyncRequired` is a case with a clear meaning: the broker requires asynchronous processing, but the request does not allow it. This is not a JSON syntax error. The platform needs to receive the exact status and error code so it can resend the request with `accepts_incomplete=true`.
 
-## 4. Các mã lỗi OSB và mã lỗi riêng
+## 4. OSB Error Codes and Custom Error Codes
 
-Một số tình huống OSB API có mã lỗi máy đọc được đã được quy định trong đặc tả/phiên bản tương ứng, ví dụ `AsyncRequired`. Với các mã như xung đột concurrency hoặc xung đột maintenance metadata, chỉ dùng khi phiên bản OSB API mà broker hỗ trợ định nghĩa chúng và điều kiện thực tế khớp.
+Some OSB API scenarios have machine-readable error codes specified in the corresponding specification/version, such as `AsyncRequired`. For codes like concurrency conflicts or maintenance metadata conflicts, use them only when the OSB API version supported by the broker defines them and the actual conditions match.
 
-Không tự đặt một mã như `DatabasePasswordInvalid` rồi giả định mọi platform hiểu nó. Nếu cần mã riêng cho vận hành, cần phân biệt:
+Do not invent a code like `DatabasePasswordInvalid` and assume every platform understands it. If specific codes are needed for operations, distinguish between:
 
-- **Mã OSB chuẩn:** tuân theo đặc tả và có thể được platform xử lý theo semantics đã biết.
-- **Mã nội bộ:** phục vụ log, metric, dashboard và hỗ trợ; không nhất thiết xuất hiện trong response công khai.
-- **Mã extension đã thỏa thuận:** mã tùy chỉnh mà broker và một platform cụ thể cùng định nghĩa cách xử lý.
+- **Standard OSB codes:** follow the specification and can be handled by platforms using well-known semantics.
+- **Internal codes:** used for logs, metrics, dashboards, and support; do not necessarily appear in public responses.
+- **Agreed extension codes:** custom codes for which the broker and a specific platform jointly define the handling.
 
-Ví dụ mã nội bộ:
+Examples of internal codes:
 
 ```text
 PROVIDER_AUTH_REJECTED
@@ -107,64 +107,64 @@ INVALID_PLAN_PARAMETERS
 RESOURCE_RECONCILIATION_REQUIRED
 ```
 
-Những mã này có thể được lưu trong operation record và log. Chỉ đưa vào `error` hoặc phần mở rộng của response nếu hợp đồng tích hợp cho phép và consumer biết cách xử lý. Không dùng mã nội bộ thay thế mã chuẩn bắt buộc của OSB API.
+These codes can be stored in operation records and logs. Include them in `error` or response extensions only if the integration contract permits it and the consumer knows how to handle them. Do not use internal codes to replace mandatory standard OSB API codes.
 
-## 5. Nội dung description nên viết như thế nào?
+## 5. How Should description Be Written?
 
-`description` nên trả lời ba câu hỏi ở mức cần thiết:
+`description` should answer three questions at the appropriate level of detail:
 
-1. Thao tác nào không thể hoàn tất hoặc điều kiện nào không được đáp ứng?
-2. Người gọi có thể làm gì tiếp theo, nếu có hành động khắc phục rõ ràng?
-3. Nếu cần hỗ trợ, mã tham chiếu nào giúp đội vận hành tìm đúng log/operation?
+1. Which operation could not be completed, or which condition was not met?
+2. What can the caller do next, if there is a clear corrective action?
+3. If support is needed, which reference ID helps the operations team locate the right log/operation?
 
-Ví dụ:
+Examples:
 
-| Tình huống | Description phù hợp |
+| Scenario | Suitable description |
 |---|---|
-| Tham số sai | `Tham số storage_gb phải nằm trong giới hạn của plan đã chọn.` |
-| Plan không hỗ trợ | `Plan được yêu cầu không hỗ trợ thao tác cập nhật này.` |
-| Cần async | `Thao tác cần xử lý bất đồng bộ. Hãy gửi lại request với accepts_incomplete=true.` |
-| Provider tạm thời lỗi | `Không thể hoàn tất thao tác với nhà cung cấp. Mã tham chiếu: op-7f2a91.` |
-| Instance đang được xử lý | `Service instance đang có một thao tác khác. Hãy kiểm tra trạng thái operation hiện tại.` |
+| Invalid parameters | `The storage_gb parameter must be within the limits of the selected plan.` |
+| Plan not supported | `The requested plan does not support this update operation.` |
+| Async required | `This operation requires asynchronous processing. Please resend the request with accepts_incomplete=true.` |
+| Temporary provider failure | `Unable to complete the operation with the provider. Reference ID: op-7f2a91.` |
+| Instance already being processed | `The service instance has another operation in progress. Please check the current operation status.` |
 
-Description không cần kể toàn bộ quá trình kỹ thuật. Tránh trả tên host nội bộ, tên database, đường dẫn file, SQL, stack trace, request body, provider response nguyên gốc hoặc chi tiết network topology.
+The description does not need to recount the entire technical process. Avoid returning internal hostnames, database names, file paths, SQL, stack traces, request bodies, raw provider responses, or network topology details.
 
-### Không phản chiếu dữ liệu đầu vào
+### Do Not Echo Input Data
 
-Nếu người dùng gửi password sai định dạng, không trả nguyên giá trị đó trong lỗi. Có thể nêu tên trường và quy tắc vi phạm:
-
-```json
-{
-  "description": "Trường admin_password phải có độ dài từ 16 đến 128 ký tự."
-}
-```
-
-Không trả:
+If a user submits an invalidly formatted password, do not return that raw value in the error. You can state the field name and the violated rule:
 
 ```json
 {
-  "description": "Giá trị admin_password=MyPassword123 không hợp lệ."
+  "description": "The admin_password field must be between 16 and 128 characters long."
 }
 ```
 
-Ngay cả khi request thất bại, body lỗi vẫn có thể được lưu trong platform log, ticket hoặc telemetry. Vì vậy description phải được làm sạch trước khi trả về.
+Do not return:
 
-## 6. Phần mở rộng được hỗ trợ là gì?
+```json
+{
+  "description": "The value admin_password=MyPassword123 is invalid."
+}
+```
 
-Một số tích hợp cần thông tin bổ sung ngoài `error` và `description`, ví dụ mã tham chiếu hỗ trợ hoặc chỉ dẫn retry. Tuy nhiên, một trường JSON tùy chỉnh không tự động trở thành một phần của OSB API chuẩn.
+Even when a request fails, the error body may still be stored in platform logs, tickets, or telemetry. Therefore, `description` must be sanitized before being returned.
 
-Có ba nguyên tắc:
+## 6. What Are Supported Extensions?
 
-- Chỉ thêm field khi schema/phiên bản API và platform mục tiêu cho phép hoặc khi hai bên đã thống nhất extension.
-- Giữ nguyên các trường chuẩn và semantics của HTTP status; extension không được thay thế `description` hoặc mã lỗi chuẩn.
-- Client không hiểu extension vẫn phải có thể xử lý response theo phần chuẩn. Không yêu cầu mọi platform đọc field riêng mới hoạt động đúng.
+Some integrations require additional information beyond `error` and `description`, such as a support reference ID or retry guidance. However, a custom JSON field does not automatically become part of the standard OSB API.
 
-Ví dụ một extension có namespace riêng, chỉ dùng khi đã được platform hỗ trợ:
+There are three principles:
+
+- Add fields only when the API schema/version and target platform allow them, or when both parties have agreed on an extension.
+- Preserve standard fields and HTTP status semantics; extensions must not replace `description` or standard error codes.
+- Clients that do not understand the extension must still be able to process the response using the standard parts. Do not require every platform to read custom fields to function properly.
+
+Example of a namespaced extension, used only when supported by the platform:
 
 ```json
 {
   "error": "ProviderUnavailable",
-  "description": "Không thể hoàn tất thao tác với nhà cung cấp. Mã tham chiếu: op-7f2a91.",
+  "description": "Unable to complete the operation with the provider. Reference ID: op-7f2a91.",
   "extensions": {
     "com.example.broker": {
       "supportReference": "op-7f2a91",
@@ -175,23 +175,23 @@ Ví dụ một extension có namespace riêng, chỉ dùng khi đã được pla
 }
 ```
 
-`ProviderUnavailable`, `extensions`, `supportReference`, `retryable` và `retryAfterSeconds` trong ví dụ là quy ước minh họa của một tích hợp riêng, không phải mã/field portable được mọi platform OSB hiểu. Nếu platform không hỗ trợ extension này, broker không được dựa vào nó để yêu cầu platform retry hoặc thay đổi hành vi.
+`ProviderUnavailable`, `extensions`, `supportReference`, `retryable`, and `retryAfterSeconds` in this example are illustrative conventions of a specific integration, not portable codes/fields understood by every OSB platform. If a platform does not support this extension, the broker must not rely on it to tell the platform to retry or alter behavior.
 
-Nếu chỉ cần gợi ý thời gian retry, cân nhắc header HTTP phù hợp như `Retry-After` khi semantics và platform hỗ trợ. Không nhất thiết phải tạo thêm JSON field. Header cũng không được dùng để khẳng định một thao tác có thể retry an toàn nếu side effect chưa được bảo vệ bằng idempotency.
+If you only need to suggest a retry delay, consider an appropriate HTTP header such as `Retry-After` when semantics and the platform support it. It is not always necessary to invent extra JSON fields. Headers must also not be used to claim an operation can be safely retried if side effects are not protected by idempotency.
 
-## 7. Không nhầm error response với last_operation
+## 7. Do Not Confuse Error Responses with last_operation
 
-Trong OSB API, lỗi của request HTTP và kết quả của một operation bất đồng bộ là hai trường hợp khác nhau.
+In the OSB API, an HTTP request error and the outcome of an asynchronous operation are two distinct cases.
 
-### Lỗi ngay trong request
+### Immediate Request Failure
 
-Nếu broker từ chối request trước khi chấp nhận operation, broker trả HTTP error với body lỗi. Ví dụ `AsyncRequired` khi request không cho phép xử lý bất đồng bộ.
+If the broker rejects a request before accepting the operation, the broker returns an HTTP error with an error body. For example, `AsyncRequired` when the request does not allow asynchronous processing.
 
-### Operation đã được chấp nhận nhưng thất bại sau đó
+### Operation Accepted but Fails Later
 
-Nếu broker đã trả `202 Accepted`, platform polling `GET /last_operation`. Khi worker hoàn tất với lỗi, endpoint này vẫn trả response thành công ở tầng HTTP để biểu thị việc truy vấn operation thành công; phần body mô tả trạng thái operation là `failed`.
+If the broker has already returned `202 Accepted`, the platform polls `GET /last_operation`. When the worker finishes with an error, this endpoint still returns an HTTP-level success response to indicate that querying the operation succeeded; the body describes the operation state as `failed`.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -199,17 +199,17 @@ Content-Type: application/json
 
 {
   "state": "failed",
-  "description": "Không thể hoàn tất thao tác cấp phát. Mã tham chiếu: op-7f2a91."
+  "description": "Unable to complete the provisioning operation. Reference ID: op-7f2a91."
 }
 ```
 
-Không trả lại một HTTP `500` chỉ vì operation đã thất bại nếu platform đang truy vấn trạng thái operation đã được chấp nhận. `last_operation` trả trạng thái theo contract riêng; HTTP error dành cho lỗi của chính request truy vấn hoặc lỗi giao thức phù hợp.
+Do not return an HTTP `500` simply because the operation failed when the platform is querying the status of an already accepted operation. `last_operation` returns state under its own contract; HTTP errors are for failures of the polling request itself or appropriate protocol errors.
 
-## 8. Ánh xạ lỗi từ tầng nghiệp vụ
+## 8. Mapping Errors from the Business Layer
 
-Trong Spring Cloud Service Broker, lỗi có thể phát sinh ở controller/framework adapter, service nghiệp vụ, repository, provider client hoặc worker. Không nên để mỗi tầng tự tạo một JSON error body khác nhau.
+In Spring Cloud Service Broker, errors can originate in the controller/framework adapter, business service, repository, provider client, or worker. Each layer should not independently construct a different JSON error body.
 
-Nên có một bước mapping tập trung:
+There should be a centralized mapping step:
 
 ```text
 Provider / Database / Validation exception
@@ -224,7 +224,7 @@ Provider / Database / Validation exception
    Safe error response (error + description)
 ```
 
-Ví dụ mô hình lỗi nội bộ:
+Example internal error model:
 
 ```java
 public enum BrokerErrorCode {
@@ -245,11 +245,11 @@ public record BrokerFailure(
 ) {}
 ```
 
-`BrokerFailure` là mô hình domain nội bộ. Không trả `cause` ra response và không tự serialize toàn bộ record vì `Throwable` có thể chứa thông tin nhạy cảm.
+`BrokerFailure` is an internal domain model. Do not return `cause` in the response and do not serialize the entire record directly because `Throwable` may contain sensitive information.
 
-## 9. Ví dụ error mapper trong Java
+## 9. Example Error Mapper in Java
 
-Một mapper có thể chọn HTTP status và nội dung công khai từ loại lỗi đã chuẩn hóa:
+A mapper can select the HTTP status and public payload from a normalized error type:
 
 ```java
 public record OsbErrorPayload(String error, String description) {}
@@ -285,7 +285,7 @@ public final class OsbErrorMapper {
                     500,
                     new OsbErrorPayload(
                             "",
-                            "Không thể hoàn tất thao tác. Hãy liên hệ hỗ trợ với mã tham chiếu đã cung cấp."
+                            "Unable to complete the operation. Please contact support with the provided reference ID."
                     )
             );
             default -> new MappedOsbError(
@@ -300,24 +300,24 @@ public final class OsbErrorMapper {
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc mapper, không phải bảng mapping phổ quát cho mọi thao tác OSB API. Mã `InvalidParameters` hoặc các mã lỗi riêng phải được kiểm tra theo phiên bản đặc tả và contract platform; nếu không có mã chuẩn tương ứng, không phát minh mã portable. Status cho instance không tồn tại, xung đột hoặc lỗi provider cũng phải theo semantics của endpoint cụ thể. Trong triển khai thật, có thể dùng response model và exception mapping mà Spring Cloud Open Service Broker cung cấp thay vì tự dựng `MappedOsbError`.
+This is an example illustrating the mapper structure, not a universal mapping table for every OSB API operation. Codes such as `InvalidParameters` or custom error codes must be verified against the specification version and platform contract; if no corresponding standard code exists, do not invent a portable code. Status codes for missing instances, conflicts, or provider errors must also follow the semantics of the specific endpoint. In a real implementation, you can use the response models and exception mappings provided by Spring Cloud Open Service Broker rather than building `MappedOsbError` from scratch.
 
-## 10. Tích hợp exception mapping trong Spring Cloud Open Service Broker
+## 10. Integrating Exception Mapping in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho lỗi nghiệp vụ OSB và chuyển chúng thành HTTP response. Các exception class, constructor và cách đăng ký phụ thuộc phiên bản thư viện. Một số tình huống thường cần mapping gồm:
+Spring Cloud Open Service Broker provides abstractions for OSB business errors and converts them into HTTP responses. The exact exception classes, constructors, and registration mechanisms depend on the library version. Common scenarios requiring mapping include:
 
-- Instance hoặc binding không tồn tại.
-- Instance/binding đã tồn tại hoặc request xung đột.
-- Parameters không hợp lệ.
-- Service/plan không hỗ trợ thao tác.
-- Operation cần xử lý bất đồng bộ nhưng request không chấp nhận async.
-- Provider tạm thời không khả dụng.
+- Instance or binding does not exist.
+- Instance/binding already exists or request conflicts.
+- Invalid parameters.
+- Service/plan does not support the operation.
+- Operation requires asynchronous processing, but the request does not accept async.
+- Provider is temporarily unavailable.
 
-Hãy dùng exception type và extension point của phiên bản dependency đang dùng. Tránh thêm một `@RestControllerAdvice` toàn cục bắt mọi exception rồi trả JSON tự định nghĩa cho toàn bộ `/v2/**`; cách đó có thể ghi đè status code, error body hoặc semantics mà framework OSB đã triển khai.
+Use the exception types and extension points of the dependency version in use. Avoid adding a global `@RestControllerAdvice` that catches every exception and returns custom JSON for all of `/v2/**`; doing so can override status codes, error bodies, or semantics implemented by the OSB framework.
 
-Nếu ứng dụng có API quản trị nội bộ ngoài OSB, có thể dùng `@RestControllerAdvice` riêng cho package/path đó. Với endpoint OSB, hãy để adapter OSB xử lý exception theo contract hoặc cấu hình mapping ở extension point được hỗ trợ.
+If the application has internal management APIs outside OSB, you can use a dedicated `@RestControllerAdvice` scoped to that package/path. For OSB endpoints, let the OSB adapter handle exceptions according to the contract or configure mappings at supported extension points.
 
-### Ví dụ tách public description khỏi cause
+### Example: Separating Public Description from Cause
 
 ```java
 public final class SafeBrokerException extends RuntimeException {
@@ -344,92 +344,92 @@ public final class SafeBrokerException extends RuntimeException {
 }
 ```
 
-Khi adapter ánh xạ exception, chỉ dùng `code` và `publicDescription` đã được duyệt. Không dùng `getMessage()` của cause làm description. Khi log, cũng không in stack trace nguyên gốc nếu provider exception có thể chứa request/response hoặc credential; cần bộ lọc chẩn đoán phù hợp.
+When the adapter maps the exception, use only the approved `code` and `publicDescription`. Do not use `cause.getMessage()` as the description. When logging, also avoid printing raw stack traces if provider exceptions might contain requests/responses or credentials; appropriate diagnostic filtering is required.
 
-## 11. Xử lý lỗi từ provider
+## 11. Handling Errors from Providers
 
-Provider có thể trả lỗi rất chi tiết, nhưng broker cần chuyển nó thành lỗi ổn định và an toàn.
+Providers may return very detailed errors, but the broker must translate them into stable and safe errors.
 
-| Provider error | Mã nội bộ gợi ý | Nội dung công khai |
+| Provider error | Suggested internal code | Public content |
 |---|---|---|
-| Rate limit | `PROVIDER_RATE_LIMITED` | `Nhà cung cấp đang giới hạn yêu cầu. Hãy thử lại sau.` |
-| Authentication rejected | `PROVIDER_AUTH_REJECTED` | `Broker chưa thể xác thực với nhà cung cấp. Mã tham chiếu: ...` |
-| Resource quota exceeded | `PROVIDER_QUOTA_EXCEEDED` | `Không thể tạo tài nguyên do giới hạn quota của dịch vụ.` |
-| Temporary unavailable | `PROVIDER_UNAVAILABLE` | `Dịch vụ phụ thuộc tạm thời không khả dụng.` |
-| Resource conflict | `PROVIDER_RESOURCE_CONFLICT` | `Tài nguyên đang ở trạng thái xung đột và cần được kiểm tra.` |
-| Unknown response | `PROVIDER_UNKNOWN_FAILURE` | `Không thể hoàn tất thao tác. Hãy liên hệ hỗ trợ với mã tham chiếu.` |
+| Rate limit | `PROVIDER_RATE_LIMITED` | `The provider is rate limiting requests. Please try again later.` |
+| Authentication rejected | `PROVIDER_AUTH_REJECTED` | `The broker could not authenticate with the provider. Reference ID: ...` |
+| Resource quota exceeded | `PROVIDER_QUOTA_EXCEEDED` | `Unable to create the resource due to service quota limits.` |
+| Temporary unavailable | `PROVIDER_UNAVAILABLE` | `The dependent service is temporarily unavailable.` |
+| Resource conflict | `PROVIDER_RESOURCE_CONFLICT` | `The resource is in a conflicting state and requires inspection.` |
+| Unknown response | `PROVIDER_UNKNOWN_FAILURE` | `Unable to complete the operation. Please contact support with the reference ID.` |
 
-Mapping phải dựa trên loại lỗi và semantics provider, không chỉ dựa vào việc mọi lỗi đều là HTTP 4xx/5xx. Ví dụ provider 429 có thể cho phép retry sau `Retry-After`; provider 401 thường cần sửa credential cấu hình và không nên retry liên tục.
+Mappings must be based on the error category and provider semantics, not merely on whether all errors are HTTP 4xx/5xx. For example, a provider 429 may allow retrying after `Retry-After`; a provider 401 typically requires fixing configured credentials and should not be retried continuously.
 
-Không đưa raw provider error body vào `description`. Có thể lưu mã lỗi provider đã chuẩn hóa, provider request ID và operation ID trong log bảo mật để điều tra.
+Do not include the raw provider error body in `description`. You can store the normalized provider error code, provider request ID, and operation ID in secure logs for investigation.
 
-## 12. Retryability và header hỗ trợ
+## 12. Retryability and Supporting Headers
 
-Một response lỗi có thể hướng dẫn platform hoặc operator về việc thử lại, nhưng broker cần phân biệt retry an toàn và retry có thể tạo side effect trùng.
+An error response can guide the platform or operator on retrying, but the broker must distinguish safe retries from retries that could create duplicate side effects.
 
-- Lỗi validation thường không retry cho tới khi request được sửa.
-- Lỗi xác thực broker/provider cần xử lý cấu hình hoặc quyền trước khi retry.
-- Rate limit có thể retry sau khoảng thời gian được chỉ định nếu operation idempotent.
-- Timeout sau khi provider có thể đã thực hiện side effect cần lookup/reconciliation trước khi gửi lại create.
-- Conflict do operation đang chạy cần kiểm tra `last_operation` hoặc chờ trạng thái hiện tại.
+- Validation errors are typically not retried until the request is corrected.
+- Broker/provider authentication errors require fixing configuration or permissions before retrying.
+- Rate limits can be retried after the specified interval if the operation is idempotent.
+- Timeouts after the provider may have already performed side effects require lookup/reconciliation before resending create.
+- Conflicts caused by an in-progress operation require checking `last_operation` or waiting for the current state.
 
-`Retry-After` là header HTTP tiêu chuẩn có thể được dùng trong các tình huống phù hợp. Chỉ gửi khi broker có ước lượng đáng tin cậy và platform có thể sử dụng header đó. Không thêm custom field `retryable: true` rồi giả định client sẽ hiểu. Tính retryable còn phụ thuộc idempotency key, trạng thái provider và loại thao tác.
+`Retry-After` is a standard HTTP header that can be used in appropriate scenarios. Send it only when the broker has a reliable estimate and the platform can use that header. Do not add a custom `retryable: true` field and assume clients will understand it. Retryability also depends on idempotency keys, provider state, and operation type.
 
-## 13. Phần mở rộng và tương thích ngược
+## 13. Extensions and Backward Compatibility
 
-Nếu cần extension riêng, hãy thiết kế theo nguyên tắc:
+If custom extensions are needed, design them according to these principles:
 
-1. Namespace để tránh trùng key với extension của bên khác.
-2. Tài liệu hóa schema, kiểu dữ liệu, semantics, version và consumer cụ thể.
-3. Field extension là tùy chọn đối với client không hỗ trợ; phần chuẩn vẫn đủ để xử lý lỗi cơ bản.
-4. Không đổi ý nghĩa của `error`, `description` hoặc HTTP status bằng extension.
-5. Không đưa secret, stack trace hoặc internal topology vào extension.
-6. Có contract test với từng platform/adapter thực sự đọc extension.
-7. Có kế hoạch versioning và bỏ field khi tích hợp không còn dùng.
+1. Namespace them to avoid key collisions with third-party extensions.
+2. Document the schema, data types, semantics, version, and specific consumers.
+3. Extension fields are optional for clients that do not support them; the standard part remains sufficient for basic error handling.
+4. Do not alter the meaning of `error`, `description`, or HTTP status through extensions.
+5. Do not include secrets, stack traces, or internal topology in extensions.
+6. Maintain contract tests with each platform/adapter that actually reads the extension.
+7. Have a versioning and deprecation plan when integrations stop using the fields.
 
-Ví dụ extension có thể cung cấp `supportReference` hoặc link tới trang hỗ trợ của broker. Nếu dùng URL, bảo đảm URL không chứa token và có thể truy cập đúng đối tượng. Không đưa internal admin URL hoặc đường dẫn chỉ hoạt động trong mạng riêng cho platform bên ngoài.
+For example, an extension can provide `supportReference` or a link to the broker's support page. If using a URL, ensure the URL contains no tokens and is accessible to the intended audience. Do not expose internal admin URLs or paths that only work inside a private network to external platforms.
 
-Không thêm các trường như `providerResponse`, `stackTrace`, `requestBody`, `debugInfo` hoặc `credentials` vào error body. Chúng vừa không cần thiết cho client vừa tạo nguy cơ rò rỉ dữ liệu.
+Do not add fields like `providerResponse`, `stackTrace`, `requestBody`, `debugInfo`, or `credentials` to the error body. They are unnecessary for clients and create data leakage risks.
 
-## 14. Bảo mật và redaction trong lỗi
+## 14. Security and Redaction in Errors
 
-Error response thường được lưu ở platform log, CLI output, ticket hoặc telemetry. Broker cần bảo vệ nội dung như bảo vệ log:
+Error responses are often persisted in platform logs, CLI output, tickets, or telemetry. The broker must protect error contents just like it protects logs:
 
-- Không phản chiếu password, token, private key, Authorization header hoặc cookie.
-- Không trả connection string có credential hoặc URL query chứa API key.
-- Không trả SQL, stack trace, tên bảng, file path hoặc hostname nội bộ.
-- Không trả raw provider response, request body hoặc serialized DTO.
-- Không dùng tenant ID hoặc instance metadata nhạy cảm nếu không cần thiết.
-- Dùng mã tham chiếu ngẫu nhiên/opaque để liên kết với log đã làm sạch.
-- Chỉ log các trường an toàn như operation ID, error category, provider request ID đã được kiểm soát và thời gian xử lý.
+- Do not echo passwords, tokens, private keys, Authorization headers, or cookies.
+- Do not return connection strings with credentials or URL queries containing API keys.
+- Do not return SQL, stack traces, table names, file paths, or internal hostnames.
+- Do not return raw provider responses, request bodies, or serialized DTOs.
+- Do not expose tenant IDs or sensitive instance metadata unless necessary.
+- Use random/opaque reference IDs to correlate with sanitized logs.
+- Log only safe fields such as operation ID, error category, controlled provider request ID, and processing duration.
 
-Ví dụ response an toàn:
+Example of a safe response:
 
 ```json
 {
   "error": "ProviderUnavailable",
-  "description": "Không thể hoàn tất thao tác. Mã tham chiếu: op-7f2a91."
+  "description": "Unable to complete the operation. Reference ID: op-7f2a91."
 }
 ```
 
-Ví dụ này vẫn dùng `ProviderUnavailable` như mã tích hợp minh họa; nếu platform không hiểu mã tùy chỉnh, broker nên dựa vào status và description phù hợp contract chuẩn. Mã tham chiếu không nên cho phép truy cập log hoặc tài nguyên nếu không có xác thực.
+This example still uses `ProviderUnavailable` as an illustrative integration code; if the platform does not understand custom codes, the broker should rely on standard contract-compliant status codes and descriptions. Reference IDs should not grant access to logs or resources without authentication.
 
-## 15. Kiểm thử error contract
+## 15. Testing the Error Contract
 
-Kiểm thử cần xác minh cả status code, body và khả năng tương thích:
+Testing must verify status codes, bodies, and compatibility:
 
-1. Lỗi validation trả status và JSON body theo mapping OSB API.
-2. `description` luôn có nội dung an toàn, dễ hiểu và không rỗng trong error response theo contract.
-3. `error` chỉ chứa mã chuẩn hoặc mã extension đã thống nhất; không chứa class name.
-4. `AsyncRequired` dùng đúng status và description để platform biết cần bật `accepts_incomplete`.
-5. Lỗi operation async sau khi đã accept được biểu diễn qua `last_operation.state=failed`, không bị nhầm thành lỗi HTTP của request polling.
-6. Extension có schema đúng và client không hỗ trợ extension vẫn xử lý được phần chuẩn.
-7. Không có password/token sentinel trong response, log, trace hoặc metric.
-8. Provider 429/5xx/timeout được phân loại đúng và không tạo retry không an toàn.
-9. Exception handler không ghi đè error mapping của Spring Cloud Open Service Broker.
-10. Các mã lỗi/status được kiểm thử theo từng endpoint: catalog, provision, update, bind, unbind, deprovision và last_operation.
+1. Validation errors return status and JSON body according to the OSB API mapping.
+2. `description` always has safe, understandable, non-empty content in contract-compliant error responses.
+3. `error` contains only standard codes or agreed extension codes; no class names.
+4. `AsyncRequired` uses the proper status and description so the platform knows to enable `accepts_incomplete`.
+5. Async operation failures after acceptance are represented via `last_operation.state=failed`, not mistaken for HTTP errors on polling requests.
+6. Extensions have valid schemas and clients not supporting extensions can still handle the standard parts.
+7. No password/token sentinels appear in responses, logs, traces, or metrics.
+8. Provider 429/5xx/timeouts are classified properly and do not trigger unsafe retries.
+9. Exception handlers do not override Spring Cloud Open Service Broker's error mappings.
+10. Error codes/statuses are tested per endpoint: catalog, provision, update, bind, unbind, deprovision, and last_operation.
 
-Ví dụ test response bằng MockMvc cho một endpoint nội bộ minh họa:
+Example MockMvc response test for an illustrative internal endpoint:
 
 ```java
 mockMvc.perform(post("/internal/provision")
@@ -441,21 +441,21 @@ mockMvc.perform(post("/internal/provision")
             not(containsString("TEST_SECRET"))));
 ```
 
-Đối với endpoint OSB do framework cung cấp, nên viết contract test qua chính route OSB và xác minh JSON được serialize thực tế. Không chỉ test mapper unit vì controller advice hoặc framework handler có thể thay đổi kết quả cuối cùng.
+For framework-provided OSB endpoints, write contract tests against the actual OSB routes and verify the serialized JSON. Do not only unit-test the mapper, because controller advice or framework handlers may alter the final outcome.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-Release Checklist
 
-- HTTP status phản ánh đúng semantics của endpoint OSB API.
-- Error body có `description` rõ ràng và an toàn.
-- `error` dùng mã chuẩn khi đặc tả định nghĩa; mã riêng được thỏa thuận rõ.
-- Không serialize exception hoặc provider response nguyên gốc.
-- `AsyncRequired` và các mã chuẩn khác được xử lý theo đúng phiên bản API.
-- Lỗi operation async được biểu diễn bằng `last_operation` sau khi request đã được accept.
-- Extension có namespace, schema, version và consumer cụ thể.
-- Client không hỗ trợ extension vẫn dùng được phần response chuẩn.
-- Retry guidance không khuyến khích lặp side effect không idempotent.
-- `Retry-After` chỉ được dùng khi phù hợp và có giá trị đáng tin cậy.
-- Secret, stack trace, SQL và internal topology không xuất hiện trong body/log.
-- Contract test chạy qua endpoint OSB thực tế và kiểm tra status/body.
+- HTTP status accurately reflects the semantics of the OSB API endpoint.
+- Error body contains a clear and safe `description`.
+- `error` uses standard codes when defined by the specification; custom codes are explicitly agreed upon.
+- Raw exceptions or provider responses are never serialized.
+- `AsyncRequired` and other standard codes are handled according to the API version.
+- Async operation failures are represented via `last_operation` after the request has been accepted.
+- Extensions have a specific namespace, schema, version, and consumer.
+- Clients that do not support extensions can still use the standard response parts.
+- Retry guidance does not encourage repeating non-idempotent side effects.
+- `Retry-After` is used only when appropriate and with a reliable value.
+- Secrets, stack traces, SQL, and internal topology do not appear in bodies or logs.
+- Contract tests run through actual OSB endpoints and verify status/body.
 
-Cấu trúc lỗi tốt giúp platform xử lý đúng request thất bại và giúp con người biết bước tiếp theo. Hãy giữ HTTP status đúng semantics, dùng `error` làm mã nhận diện ổn định khi hợp đồng hỗ trợ, viết `description` ngắn gọn và an toàn, đồng thời chỉ thêm extension khi platform cụ thể đã thống nhất cách sử dụng. Trong Spring Cloud Service Broker, một lớp mapping rõ ràng giữa exception nội bộ và error contract OSB sẽ giữ API nhất quán qua các provider, thao tác vòng đời và lần phát hành.
+A well-designed error structure helps the platform handle failed requests properly and helps humans know the next step. Keep HTTP statuses semantically accurate, use `error` as a stable identifier when supported by the contract, write concise and safe `description` messages, and add extensions only when a specific platform has agreed on how to use them. In Spring Cloud Service Broker, a clean mapping layer between internal exceptions and the OSB error contract keeps the API consistent across providers, lifecycle operations, and releases.

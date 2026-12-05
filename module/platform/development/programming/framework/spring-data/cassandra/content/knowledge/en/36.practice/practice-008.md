@@ -1,63 +1,63 @@
-# Kiểm thử `@Version` với dữ liệu đã bị cập nhật
+# Testing `@Version` Against Already-Updated Data
 
-Trong **SPRING_DATA_CASSANDRA**, chúng ta truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và truy vấn CQL. Cassandra ưu tiên khả năng mở rộng theo partition key và tính nhất quán được cấu hình theo thao tác; vì thế, một đoạn mã theo kiểu **đọc → sửa object → ghi lại** có thể làm mất cập nhật nếu hai request cùng sửa một hàng.
+In **SPRING_DATA_CASSANDRA**, we access Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL queries. Cassandra prioritizes scalability by partition key and per-operation configurable consistency; consequently, a **read -> modify object -> write back** code flow can suffer lost updates when two requests edit the same row concurrently.
 
-Bài thực hành thuộc chương **Bài thực hành**, yêu cầu bạn tự tạo một entity có `@Version`, lưu nó bằng Spring Data Cassandra, lấy **hai bản đọc độc lập của cùng dữ liệu**, để một bản cập nhật thành công rồi chứng minh rằng bản còn lại bị từ chối vì đã cũ (*stale entity*). Sau đó, bạn sẽ kiểm tra trạng thái còn lưu trong Cassandra, thử cập nhật lại đúng cách và khám phá giới hạn của optimistic locking trong hệ dữ liệu phân tán.
+This practice belongs to the **Practice** chapter and asks you to build an entity with `@Version`, save it via Spring Data Cassandra, fetch **two independent reads of the same record**, let one update succeed, and prove the other is rejected as stale (*stale entity*). You will then inspect the state stored in Cassandra, retry the update properly, and explore the limits of optimistic locking in a distributed database.
 
-> **Kết quả cần đạt:** Bài kiểm thử phải chứng minh được cả ba điều: có xung đột phiên bản thực sự, thao tác ghi cũ bị từ chối và dữ liệu mới đã ghi không bị ghi đè. Chỉ assert có exception mà không đọc lại dữ liệu là chưa đủ.
+> **Expected outcome:** The test must prove all three conditions: an actual version conflict occurred, the stale write was rejected, and the newly written data was not overwritten. Merely asserting an exception without re-reading persisted data is insufficient.
 
-## 1. Mục tiêu học tập và sản phẩm đầu ra
+## 1. Learning Objectives and Deliverables
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-1. Phân biệt **optimistic locking** với khóa độc quyền, transaction ACID và Cassandra consistency level.
-2. Ánh xạ `@Version` vào một cột số trong bảng Cassandra; hiểu vòng đời `null → 0 → 1 → 2` của một phiên bản kiểu `Long`.
-3. Viết integration test dùng `@DataCassandraTest`, Cassandra thật qua Testcontainers, repository và `CassandraTemplate`.
-4. Chủ động tạo dữ liệu stale bằng **hai lần đọc trước khi có update**, tránh phụ thuộc vào race ngẫu nhiên giữa các thread.
-5. Bắt đúng `OptimisticLockingFailureException` khi lần ghi có version cũ không được áp dụng.
-6. Đọc lại bản ghi để xác minh tính đúng đắn; cập nhật lần tiếp theo bằng cách **đọc lại và áp dụng lại quy tắc nghiệp vụ**.
-7. Nhận diện các đường ghi có thể vượt qua `@Version`, ảnh hưởng của retry và chi phí LWT trong môi trường phân tán.
+1. Distinguish **optimistic locking** from exclusive locks, ACID transactions, and Cassandra consistency levels.
+2. Map `@Version` to a numeric column in a Cassandra table; understand the `null -> 0 -> 1 -> 2` lifecycle of a `Long` version.
+3. Write integration tests using `@DataCassandraTest`, real Cassandra via Testcontainers, repositories, and `CassandraTemplate`.
+4. Intentionally create stale data via **two reads before any update**, avoiding reliance on accidental thread race timing.
+5. Catch `OptimisticLockingFailureException` when a write carrying an outdated version is rejected.
+6. Re-read the record to verify correctness; perform the subsequent update by **reloading and reapplying the business rule**.
+7. Identify write paths that bypass `@Version`, retry implications, and LWT overhead in distributed environments.
 
-### Sản phẩm cần bàn giao khi tự thực hành
+### Practice Deliverables
 
-| Thành phần | Vai trò | Điều kiện hoàn thành |
+| Component | Role | Completion Criteria |
 | --- | --- | --- |
-| `stock_by_sku` | Bảng Cassandra có cột `version bigint`. | Schema tạo được, partition key rõ ràng. |
-| `StockItem` | Entity có `@Table`, `@PrimaryKey` và `@Version`. | Mapping đúng; Spring đọc/ghi được version. |
-| `StockRepository` | Repository thao tác một entity theo SKU. | `save`/`findById` hoạt động trên Cassandra test. |
-| `StockOptimisticLockingTest` | Bộ integration test tái hiện stale write. | Có cả assertion exception và assertion dữ liệu persisted. |
-| Ghi chú kết quả | Giải thích vì sao lần ghi cũ thất bại. | Phân biệt version conflict, timeout, stale read và retry. |
+| `stock_by_sku` | Cassandra table with `version bigint` column. | Schema builds cleanly with a clear partition key. |
+| `StockItem` | Entity with `@Table`, `@PrimaryKey`, and `@Version`. | Proper mapping; Spring reads/writes version. |
+| `StockRepository` | Repository operating on one entity by SKU. | `save`/`findById` work against test Cassandra. |
+| `StockOptimisticLockingTest` | Integration test suite reproducing stale writes. | Includes both exception assertions and persisted-data assertions. |
+| Results notes | Explains why the stale write failed. | Distinguishes version conflict, timeout, stale read, and retry. |
 
-Không cần khởi động controller, Kafka hay toàn bộ hệ thống. Mục tiêu trực tiếp của bài là **ngữ nghĩa lưu một hàng Cassandra thông qua Spring Data**.
+No controllers, Kafka, or full system startup are needed. The direct goal here is **single-row Cassandra save semantics through Spring Data**.
 
-## 2. Bối cảnh: hai người cùng chỉnh số lượng hàng
+## 2. Context: Two Editors Modifying Inventory Simultaneously
 
-Giả sử mỗi SKU có một hàng trong bảng `stock_by_sku`. Hai nhân viên A và B cùng mở màn hình chỉnh tồn kho lúc số lượng là 10:
+Suppose each SKU has one row in `stock_by_sku`. Two staff members, A and B, open the stock edit screen when quantity is 10:
 
 ```text
 T0  Cassandra: SKU-01, available = 10, version = 0
-T1  A đọc:    available = 10, version = 0
-T2  B đọc:    available = 10, version = 0
-T3  A lưu:    available = 8,  version = 1  -> thành công
-T4  B lưu:    available = 6,  version = 0  -> PHẢI thất bại
-T5  Cassandra vẫn giữ: available = 8, version = 1
+T1  A reads:   available = 10, version = 0
+T2  B reads:   available = 10, version = 0
+T3  A saves:   available = 8,  version = 1  -> succeeds
+T4  B saves:   available = 6,  version = 0  -> MUST fail
+T5  Cassandra still holds: available = 8, version = 1
 ```
 
-Nếu B ghi mù bằng `UPDATE` thông thường, không kiểm tra version, giá trị 6 có thể ghi đè kết quả của A. Đây là vấn đề **lost update**.
+If B performs a blind unconditional `UPDATE` without checking version, 6 can overwrite A's result. This is the **lost update** problem.
 
-Spring Data Cassandra hỗ trợ **optimistic locking** thông qua annotation `org.springframework.data.annotation.Version`. Theo cơ chế mà Spring Data Cassandra tài liệu hóa:
+Spring Data Cassandra supports **optimistic locking** via `org.springframework.data.annotation.Version`. As documented by Spring Data Cassandra:
 
-- Khi tạo entity mới, đường ghi được bảo vệ bằng thao tác điều kiện tương đương `INSERT ... IF NOT EXISTS`.
-- Khi cập nhật, thao tác kiểm tra **version đang lưu phải bằng version mà entity mang theo**; nếu thắng, version được tăng.
-- Khi xóa theo entity có version, phép xóa cũng kiểm tra điều kiện version.
-- Nếu điều kiện không còn đúng, Spring Data ném `OptimisticLockingFailureException`.
-- Cơ chế dùng **lightweight transaction (LWT)** của Cassandra, có thêm lượt phối hợp replica so với ghi không điều kiện.
-- Bảo đảm được tài liệu hóa cho **thao tác trên từng entity**, không áp dụng như một cơ chế optimistic locking xuyên batch nhiều entity.
+- When creating a new entity, the write path is guarded by a conditional operation equivalent to `INSERT ... IF NOT EXISTS`.
+- When updating, the operation checks that **the stored version equals the version carried by the entity**; if it wins, the version increments.
+- When deleting by a versioned entity, the delete also checks the version condition.
+- If the condition no longer holds, Spring Data throws `OptimisticLockingFailureException`.
+- The mechanism uses Cassandra **lightweight transactions (LWT)**, incurring extra replica coordination round-trips compared to unconditional writes.
+- Guarantees are documented for **single-entity operations**, not as multi-entity optimistic locking across batches.
 
 ```mermaid
 sequenceDiagram
-    participant A as Nhân viên A
-    participant B as Nhân viên B
+    participant A as Staff A
+    participant B as Staff B
     participant C as Spring Data Cassandra
     participant DB as Cassandra
 
@@ -75,26 +75,26 @@ sequenceDiagram
     C->>DB: UPDATE ... IF version=0
     DB-->>C: applied=false
     C-->>B: OptimisticLockingFailureException
-    Note over DB: available=8, version=1 vẫn được giữ
+    Note over DB: available=8, version=1 remains intact
 ```
 
-Điểm quan trọng: **không cần hai thread chạy thực sự song song** để chứng minh lost-update protection. Chỉ cần giữ hai object chứa version cũ được đọc trước lúc có update, rồi lưu tuần tự để tái hiện tình huống kiểm soát được.
+Key point: **you do not need two threads running truly in parallel** to prove lost-update protection. Keeping two objects holding the old version loaded before any update, then saving sequentially, reliably reproduces a deterministic conflict.
 
-## 3. Môi trường bài lab
+## 3. Lab Environment
 
-Ví dụ chi tiết nhắm tới:
+The detailed examples target:
 
-- Java 17 trở lên.
-- Spring Boot **3.5.x** với Spring Data Cassandra thuộc BOM tương ứng.
-- JUnit Jupiter, AssertJ, Testcontainers (nhánh **1.x** được quản lý bởi BOM của Boot 3.5).
-- Apache Cassandra 4.1 trong container dùng riêng cho bài kiểm thử.
-- Docker có thể chạy Testcontainers.
+- Java 17 or later.
+- Spring Boot **3.5.x** with Spring Data Cassandra from its matching BOM.
+- JUnit Jupiter, AssertJ, Testcontainers (**1.x** branch managed by Boot 3.5's BOM).
+- Apache Cassandra 4.1 in a container dedicated to testing.
+- Docker capable of running Testcontainers.
 
-Đây là một bộ phiên bản minh họa để các import nhất quán. Nếu dùng Spring Boot **4.x**, package `@DataCassandraTest` và dependency cho test slice khác Boot 3.x; Testcontainers 2.x cũng thay đổi một số artifact/package. Cần chọn một bộ dependency tương thích thay vì copy lẫn các import của nhiều major version.
+This is an illustrative version set to keep imports consistent. With Spring Boot **4.x**, the `@DataCassandraTest` package and test-slice dependencies differ from Boot 3.x; Testcontainers 2.x also changes certain artifacts/packages. Pick one compatible dependency set instead of mixing imports across major versions.
 
-### 3.1. Dependency Gradle
+### 3.1. Gradle Dependencies
 
-Ví dụ `build.gradle` khi dự án đã có plugin Spring Boot và dependency management phù hợp:
+Example `build.gradle` when the project already configures the Spring Boot plugin and dependency management:
 
 ```groovy
 dependencies {
@@ -111,9 +111,9 @@ tasks.named('test') {
 }
 ```
 
-Không pin một phiên bản rời rạc cho Java Driver, Spring Data hoặc Testcontainers nếu BOM dự án đang quản lý chúng. Sử dụng dependency/version nhất quán giúp tránh các lỗi không liên quan đến mục tiêu `@Version`.
+Do not pin standalone versions for the Java Driver, Spring Data, or Testcontainers if your project BOM manages them. Consistent dependency versions avoid issues unrelated to `@Version`.
 
-### 3.2. Sơ đồ thư mục minh họa
+### 3.2. Illustrative Directory Layout
 
 ```text
 src/
@@ -130,13 +130,13 @@ src/
         stock-schema.cql
 ```
 
-Đặt test cùng package hoặc dưới nhánh package của `@SpringBootApplication` để Spring Boot tìm được cấu hình khởi tạo. `@DataCassandraTest` chỉ nạp các thành phần phù hợp với lát cắt Cassandra; nó không tự nạp tất cả service/controller thông thường.
+Place tests in the same package or under the package hierarchy of `@SpringBootApplication` so Spring Boot finds the bootstrap configuration. `@DataCassandraTest` loads only Cassandra-slice components; it does not load regular services/controllers by default.
 
-**Không dùng H2 để thay Cassandra:** Test slice `@DataCassandraTest` vẫn cần một Cassandra có thể kết nối. Các đặc tính LWT, partition key và kiểu dữ liệu CQL không thể được chứng minh bằng giả lập database quan hệ.
+**Do not substitute H2 for Cassandra:** the `@DataCassandraTest` slice still requires a reachable Cassandra instance. LWT semantics, partition keys, and CQL data types cannot be proved using a relational database emulator.
 
-## 4. Bước 1 — Tạo keyspace và bảng có cột version
+## 4. Step 1 — Create the Keyspace and Table with a Version Column
 
-Tạo file `src/test/resources/cql/stock-schema.cql`:
+Create `src/test/resources/cql/stock-schema.cql`:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS stock_lab
@@ -153,24 +153,24 @@ CREATE TABLE IF NOT EXISTS stock_lab.stock_by_sku (
 );
 ```
 
-Trong bảng:
+In this table:
 
-- `sku` vừa là primary key, vừa là **partition key**; mỗi SKU xác định một hàng duy nhất.
-- `available` là số lượng tồn kho dùng trong bài toán.
-- `note` giúp phân biệt người sửa và hỗ trợ assertion rằng bản ghi mới không bị ghi đè.
-- `version bigint` chứa version mà Spring Data dùng cho optimistic locking. Đây là giá trị **nghiệp vụ của entity mapping**, không phải write timestamp do Cassandra tự sinh.
+- `sku` is both the primary key and **partition key**; each SKU identifies a unique row.
+- `available` holds the inventory count for the domain problem.
+- `note` helps distinguish editors and supports asserting that the newer record was not overwritten.
+- `version bigint` stores the version Spring Data uses for optimistic locking. This is a **domain/entity-mapping value**, not a Cassandra-generated write timestamp.
 
-Cấu hình `SimpleStrategy` với RF=1 chỉ nhằm chạy Cassandra một node trong container. Production nhiều data center phải đánh giá `NetworkTopologyStrategy`, RF, mức nhất quán và khả năng chịu lỗi. Đừng dùng con số RF của bài lab làm cấu hình production.
+`SimpleStrategy` with RF=1 is only for running single-node Cassandra in a container. Multi-datacenter production must evaluate `NetworkTopologyStrategy`, RF, consistency levels, and fault tolerance. Never copy lab RF numbers into production configuration.
 
-### Vì sao bài test tạo schema tường minh?
+### Why Does the Test Create the Schema Explicitly?
 
-Annotation `@Table` hoặc `@Version` trong Java **không phải lời hứa** Cassandra đã có keyspace và table. Để tránh test pass/fail vì dữ liệu còn sót trong máy phát triển, ta tạo schema trước khi Spring Data thực thi truy vấn. Testcontainers sẽ chạy script khởi tạo và cung cấp thông tin kết nối cho Spring Boot.
+`@Table` or `@Version` annotations in Java are **not a guarantee** that Cassandra already has the keyspace and table. To prevent tests from passing/failing due to leftover local data, create the schema before Spring Data runs queries. Testcontainers executes the init script and supplies connection details to Spring Boot.
 
-Có thể quản lý schema bằng migration tool khác, nhưng bài kiểm thử phải biết rõ schema thật đang được sử dụng.
+Schemas can be managed via another migration tool, but tests must know the exact live schema being used.
 
-## 5. Bước 2 — Tạo entity `StockItem`
+## 5. Step 2 — Create the `StockItem` Entity
 
-Tạo `src/main/java/com/example/stock/StockItem.java`:
+Create `src/main/java/com/example/stock/StockItem.java`:
 
 ```java
 package com.example.stock;
@@ -193,14 +193,14 @@ public class StockItem {
     private Long version;
 
     public StockItem() {
-        // Constructor phục vụ cơ chế materialize entity của Spring Data.
+        // Constructor used by Spring Data entity materialization.
     }
 
     public StockItem(String sku, int available, String note) {
         this.sku = sku;
         this.available = available;
         this.note = note;
-        // version = null để Spring Data nhận diện entity mới.
+        // version = null so Spring Data detects a new entity.
     }
 
     public String getSku() {
@@ -229,20 +229,20 @@ public class StockItem {
 }
 ```
 
-Một số chi tiết dễ bỏ sót:
+Details easily overlooked:
 
-1. **Import đúng:** `@Version` ở đây là `org.springframework.data.annotation.Version`; không nhầm với annotation version của một thư viện khác.
-2. Dùng `Long` (wrapper) để phiên bản của entity **mới** là `null`. Spring Data dùng thông tin version trong chiến lược nhận diện entity mới.
-3. Sau khi insert lần đầu, version được Spring Data gán **0**. Sau một lần update thành công, version tăng thành **1**.
-4. Bài lab không cung cấp setter cho `version`. Business code không nên tự thay version; Spring Data quản lý nó khi persist bằng API có hỗ trợ.
-5. Cột Cassandra phải là kiểu phù hợp, ví dụ `bigint` tương ứng với `Long`.
-6. Toàn bộ demo dùng một partition key `sku`. Trong ứng dụng thực tế, composite partition key cần mapping `@PrimaryKeyClass`/`@PrimaryKeyColumn` đúng thiết kế.
+1. **Correct import:** `@Version` here is `org.springframework.data.annotation.Version`; do not confuse it with another library's version annotation.
+2. Use `Long` (the wrapper type) so a **new** entity's version is `null`. Spring Data uses the version field in its new-entity detection strategy.
+3. After the initial insert, Spring Data sets version to **0**. After one successful update, version increments to **1**.
+4. The lab omits a setter for `version`. Business code should not mutate version directly; Spring Data manages it when persisting through supported APIs.
+5. The Cassandra column must match the type, e.g., `bigint` corresponding to `Long`.
+6. The entire demo uses a single partition key `sku`. In real applications, composite partition keys require `@PrimaryKeyClass`/`@PrimaryKeyColumn` mapping matching the design.
 
-**Lưu ý quan trọng về entity state:** Với kiểu `Long`, `null` là tín hiệu entity mới; một entity được load từ Cassandra với version 0 là entity đã tồn tại. Nếu dùng kiểu nguyên thủy `long`, logic nhận diện giá trị 0 có thể khác do không có `null`; bài thực hành dùng wrapper để tránh nhầm giai đoạn insert/update.
+**Important note on entity state:** with `Long`, `null` signals a new entity; an entity loaded from Cassandra with version 0 is an existing entity. With primitive `long`, 0-value detection semantics can behave differently due to the lack of `null`; this practice uses the wrapper to avoid confusing insert vs. update phases.
 
-## 6. Bước 3 — Tạo repository
+## 6. Step 3 — Create the Repository
 
-Tạo `src/main/java/com/example/stock/StockRepository.java`:
+Create `src/main/java/com/example/stock/StockRepository.java`:
 
 ```java
 package com.example.stock;
@@ -254,17 +254,17 @@ public interface StockRepository
 }
 ```
 
-`StockRepository` cho phép gọi:
+`StockRepository` exposes:
 
-- `save(entity)`: ghi qua cơ chế mapping/version của Spring Data.
-- `findById(sku)`: đọc một entity từ partition được xác định bởi SKU.
-- `delete(entity)`: khi đi qua API hỗ trợ kiểm tra version của entity, có thể có bảo vệ optimistic locking theo cơ chế Spring Data.
+- `save(entity)`: writes using Spring Data's mapping and version handling.
+- `findById(sku)`: reads one entity from the partition identified by SKU.
+- `delete(entity)`: when invoked through an API supporting entity version checks, applies optimistic locking per Spring Data's mechanism.
 
-Bài lab dùng `save` và `findById` để minh họa rõ nhất. `deleteById` chỉ nhận khóa, không có version của object để so sánh; không được mặc định đánh đồng mọi đường xóa với xóa theo entity có version.
+The lab uses `save` and `findById` for maximum clarity. `deleteById` takes only the key and has no object version to compare; never assume every delete path behaves like a versioned entity delete.
 
-## 7. Bước 4 — Tạo integration test với Cassandra thật
+## 7. Step 4 — Create an Integration Test Against Real Cassandra
 
-Tạo `src/test/java/com/example/stock/StockOptimisticLockingTest.java`. Toàn bộ mã sau được viết cho dependency Spring Boot 3.5 và Testcontainers 1.x đã nêu.
+Create `src/test/java/com/example/stock/StockOptimisticLockingTest.java`. The code below targets the Spring Boot 3.5 and Testcontainers 1.x dependencies listed earlier.
 
 ```java
 package com.example.stock;
@@ -305,8 +305,8 @@ class StockOptimisticLockingTest {
 
     @BeforeEach
     void cleanTable() {
-        // Chỉ dùng trên cluster/keyspace test được cấp riêng.
-        // Không chạy song song với test khác dùng cùng bảng.
+        // Use only on a dedicated test cluster/keyspace.
+        // Do not run concurrently with other tests sharing this table.
         session.execute("TRUNCATE stock_lab.stock_by_sku");
     }
 
@@ -327,7 +327,7 @@ class StockOptimisticLockingTest {
     void rejectsStaleEntityAfterAnotherUpdate() {
         repository.save(new StockItem("SKU-02", 10, "initial"));
 
-        // Hai object độc lập: cả hai cùng nhìn version 0.
+        // Two independent objects: both observe version 0.
         StockItem editorA = repository.findById("SKU-02").orElseThrow();
         StockItem editorB = repository.findById("SKU-02").orElseThrow();
 
@@ -335,21 +335,21 @@ class StockOptimisticLockingTest {
         assertThat(editorA.getVersion()).isEqualTo(0L);
         assertThat(editorB.getVersion()).isEqualTo(0L);
 
-        // A ghi trước, Cassandra chuyển từ version 0 sang 1.
+        // A writes first; Cassandra transitions version 0 to 1.
         editorA.setAvailable(8);
         editorA.setNote("editor A");
         StockItem savedA = repository.save(editorA);
 
         assertThat(savedA.getVersion()).isEqualTo(1L);
 
-        // B vẫn giữ version 0 và cố ghi đè giá trị mới của A.
+        // B still holds version 0 and attempts to overwrite A's new value.
         editorB.setAvailable(6);
         editorB.setNote("editor B - stale");
 
         assertThatThrownBy(() -> repository.save(editorB))
                 .isInstanceOf(OptimisticLockingFailureException.class);
 
-        // Bị từ chối nghĩa là dữ liệu do A ghi vẫn còn nguyên.
+        // Rejection means A's written data remains intact.
         StockItem persisted =
                 repository.findById("SKU-02").orElseThrow();
 
@@ -372,10 +372,10 @@ class StockOptimisticLockingTest {
         assertThatThrownBy(() -> repository.save(editorB))
                 .isInstanceOf(OptimisticLockingFailureException.class);
 
-        // B đọc lại dữ liệu sau khi A đã ghi.
+        // B reloads data after A's write.
         StockItem latest = repository.findById("SKU-03").orElseThrow();
 
-        // Ví dụ B muốn giảm thêm 1 đơn vị (thay vì đặt số tuyệt đối = 7).
+        // For example, B wants to decrement by 1 more unit (instead of forcing absolute 7).
         assertThat(latest.getAvailable()).isGreaterThanOrEqualTo(1);
         latest.setAvailable(latest.getAvailable() - 1);
         latest.setNote("editor B after reload");
@@ -418,48 +418,48 @@ class StockOptimisticLockingTest {
 }
 ```
 
-### Vì sao dùng `@DataCassandraTest`?
+### Why Use `@DataCassandraTest`?
 
-Test slice này khởi tạo các thành phần dành cho Spring Data Cassandra như entity mapping, repository, `CassandraTemplate` và hạ tầng kết nối tương ứng. Các controller/service thông thường không được quét mặc định. Ta vẫn chạy **CQL trên Cassandra thật**, vì chỉ có môi trường như vậy mới kiểm chứng được thao tác LWT.
+This test slice initializes Spring Data Cassandra components such as entity mapping, repositories, `CassandraTemplate`, and the connection infrastructure. Regular controllers/services are not scanned by default. We still execute **CQL against real Cassandra**, since only that environment verifies LWT behavior.
 
-Trong ví dụ:
+In this example:
 
-- `@Container` và `@Testcontainers` quản lý vòng đời Cassandra container trong phạm vi test class.
-- `@ServiceConnection` cung cấp connection details từ container cho Spring Boot, không cần giả định port Cassandra luôn là `9042` trên máy host.
-- `withInitScript` tạo keyspace/table trước khi test sử dụng chúng.
-- `spring.cassandra.keyspace-name=stock_lab` chọn keyspace mặc định của session.
-- `@BeforeEach` xóa dữ liệu test để mọi phép thử bắt đầu từ trạng thái có thể lặp lại.
+- `@Container` and `@Testcontainers` manage the Cassandra container lifecycle for the test class.
+- `@ServiceConnection` provides container connection details to Spring Boot without assuming Cassandra runs on host port `9042`.
+- `withInitScript` creates the keyspace/table before tests use them.
+- `spring.cassandra.keyspace-name=stock_lab` selects the session's default keyspace.
+- `@BeforeEach` clears test data so every test starts from a repeatable state.
 
-**Cảnh báo về isolation:** `TRUNCATE` tác động thật lên keyspace đang kết nối. Chỉ sử dụng ở môi trường test riêng; không chạy các test dùng chung bảng song song rồi truncate lẫn nhau. `@DataCassandraTest` cũng không có transaction rollback kiểu `@DataJpaTest` để tự khôi phục dữ liệu giữa các test.
+**Isolation warning:** `TRUNCATE` mutates the connected keyspace for real. Use it only in a dedicated test environment; never run tests sharing a table in parallel while truncating one another. `@DataCassandraTest` also does not provide `@DataJpaTest`-style transaction rollbacks to reset data between tests.
 
-### Vì sao các phép thử có thể dự đoán được?
+### Why Are These Tests Deterministic?
 
-Thứ tự đã được kiểm soát:
+The sequence is strictly controlled:
 
-1. Insert hàng mới với version 0.
-2. Đọc **hai object riêng** trước khi ai cập nhật.
-3. Ghi object A, làm version trong Cassandra đổi thành 1.
-4. Ghi object B vẫn mang version 0.
-5. Assert B nhận `OptimisticLockingFailureException`.
-6. Đọc lại trạng thái để bảo đảm write stale không làm mất dữ liệu A.
+1. Insert a new row at version 0.
+2. Read **two separate objects** before anyone updates.
+3. Save object A, advancing the version in Cassandra to 1.
+4. Save object B still carrying version 0.
+5. Assert B throws `OptimisticLockingFailureException`.
+6. Re-read state to ensure the stale write did not lose A's data.
 
-Không cần đoán thứ tự scheduler. Nếu chỉ tạo một object A rồi gán `StockItem editorB = editorA` thì cả hai biến cùng trỏ vào một object; phép thử có thể không tái hiện được hai bản đọc stale.
+No scheduler luck is needed. Assigning `StockItem editorB = editorA` from a single object points both variables to the same instance and fails to reproduce two stale snapshots.
 
-## 8. Bước 5 — Chạy test và đọc kết quả
+## 8. Step 5 — Run the Tests and Read the Results
 
-Trong dự án có Gradle wrapper, chạy đúng test class:
+In a project with Gradle wrapper, run the exact test class:
 
 ```bash
 ./gradlew test --tests "com.example.stock.StockOptimisticLockingTest"
 ```
 
-Trên Windows PowerShell có thể dùng:
+On Windows PowerShell you can run:
 
 ```powershell
 .\gradlew.bat test --tests "com.example.stock.StockOptimisticLockingTest"
 ```
 
-Ví dụ kết quả mong đợi sau khi container và schema khởi động thành công:
+Example expected output once container and schema initialize cleanly:
 
 ```text
 StockOptimisticLockingTest
@@ -471,24 +471,24 @@ StockOptimisticLockingTest
 BUILD SUCCESSFUL
 ```
 
-Đây là **kết quả kỳ vọng**, không phải kết quả của một lần chạy đã được thực hiện trong bài tài liệu này. Trong môi trường của bạn, cần có Docker/Testcontainers, dependency tương thích, quyền kéo image và đủ tài nguyên khởi động Cassandra.
+This is the **expected output**, not the log of an execution run inside this documentation. Your environment requires Docker/Testcontainers, compatible dependencies, image pull access, and enough resources to start Cassandra.
 
-### Cách đọc các giá trị version
+### How to Read Version Values
 
-| Thời điểm | `available` | Version trong Cassandra | Hành vi |
+| Moment | `available` | Version in Cassandra | Behavior |
 | --- | ---: | ---: | --- |
-| Trước khi insert | Chưa có hàng | Chưa có | Entity có `Long version = null`. |
-| Sau insert | 10 | 0 | `IF NOT EXISTS` được áp dụng. |
-| Hai editor cùng đọc | 10 | 0 | A/B đều giữ version 0 trong bộ nhớ. |
-| A save | 8 | 1 | So khớp version 0, cập nhật thành công. |
-| B save từ bản cũ | Muốn ghi 6 | Vẫn 1 | Version B=0 không còn khớp; ném exception. |
-| B đọc lại và giảm 1 | 7 | 2 | Áp dụng lại logic lên giá trị mới; cập nhật thành công. |
+| Before insert | Row absent | Row absent | Entity has `Long version = null`. |
+| After insert | 10 | 0 | `IF NOT EXISTS` applied. |
+| Both editors read | 10 | 0 | Both A and B hold version 0 in memory. |
+| A saves | 8 | 1 | Matched version 0, update succeeded. |
+| B saves stale copy | Wants to write 6 | Still 1 | B's version 0 no longer matches; throws exception. |
+| B reloads and decrements 1 | 7 | 2 | Reapplies logic to new value; update succeeds. |
 
-Khi kiểm thử optimistic locking, quan trọng hơn việc thuộc lòng con số 0 và 1 là **so sánh version của object tại thời điểm đọc với version của cùng hàng tại thời điểm ghi**.
+When testing optimistic locking, more important than memorizing 0 and 1 is **comparing the object's version at read time against the row's version at write time**.
 
-## 9. Tìm hiểu CQL phía sau `@Version`
+## 9. Understanding the CQL Behind `@Version`
 
-Spring Data Cassandra dựa vào LWT để áp dụng điều kiện phiên bản. Để dễ hình dung, với một hàng `SKU-02` đã có version 0, update logic tương đương:
+Spring Data Cassandra relies on LWT to enforce version conditions. Conceptually, for row `SKU-02` at version 0, the logical update corresponds to:
 
 ```sql
 UPDATE stock_by_sku
@@ -499,7 +499,7 @@ WHERE sku = 'SKU-02'
 IF version = 0;
 ```
 
-Cassandra phản hồi kết quả điều kiện qua cờ `[applied]`:
+Cassandra reports the condition outcome via the `[applied]` flag:
 
 ```text
 [applied]
@@ -507,7 +507,7 @@ Cassandra phản hồi kết quả điều kiện qua cờ `[applied]`:
 true
 ```
 
-Nếu editor B gửi cùng điều kiện `IF version = 0` khi version thực tế đã là 1:
+If editor B sends the same condition `IF version = 0` when the actual version is already 1:
 
 ```sql
 UPDATE stock_by_sku
@@ -518,52 +518,52 @@ WHERE sku = 'SKU-02'
 IF version = 0;
 ```
 
-Kết quả điều kiện là `[applied] = false`. Spring Data chuyển tình huống không thể áp dụng update do version không khớp thành `OptimisticLockingFailureException`.
+The condition returns `[applied] = false`. Spring Data translates the failed version match into `OptimisticLockingFailureException`.
 
-Các câu CQL minh họa **ngữ nghĩa**, không phải câu lệnh chính xác mà mọi phiên bản Spring Data luôn tạo ra. Thứ tự cột, bind markers, execution options và CQL cụ thể có thể thay đổi theo phiên bản. Để hiểu câu lệnh thực sự, xem log/tracing có kiểm soát của Java driver và Cassandra.
+These CQL statements illustrate **semantics**, not the exact query string every Spring Data version emits. Column order, bind markers, execution options, and exact CQL vary by version. To inspect the actual emitted statements, use controlled Java driver and Cassandra logging/tracing.
 
-### `@Version` khác consistency level ở đâu?
+### How Does `@Version` Differ from Consistency Levels?
 
-| Thuộc tính | Trả lời câu hỏi nào? | Ví dụ |
+| Mechanism | What Question Does It Answer? | Example |
 | --- | --- | --- |
-| `@Version` + LWT | “Giá trị version còn đúng để được phép cập nhật không?” | B ghi version 0 sau khi A đã ghi version 1 → B bị từ chối. |
-| `LOCAL_QUORUM` | “Bao nhiêu replica trong local data center cần phản hồi thao tác?” | Với RF=3 tại một DC, quorum local yêu cầu 2 replica. |
-| `LOCAL_SERIAL` / `SERIAL` | “Phạm vi serial consistency dùng cho thao tác LWT?” | Chọn theo topology và yêu cầu của thao tác có điều kiện. |
-| Partition key | “Hàng và các replica phụ trách nó được xác định như thế nào?” | `sku` là partition key. |
-| `@Transactional` | “Spring transaction manager quản lý những tài nguyên giao dịch nào?” | Không tự tạo rollback ACID cho mọi CQL qua nhiều partition. |
+| `@Version` + LWT | "Does the stored version still match to allow this update?" | B writes version 0 after A wrote version 1 -> B is rejected. |
+| `LOCAL_QUORUM` | "How many replicas in the local datacenter must acknowledge this operation?" | With RF=3 in one DC, local quorum requires 2 replicas. |
+| `LOCAL_SERIAL` / `SERIAL` | "What serial consistency scope is used for LWT consensus?" | Chosen by topology and conditional operation requirements. |
+| Partition key | "How is the row and its owning replicas determined?" | `sku` is the partition key. |
+| `@Transactional` | "Which transactional resources does Spring's transaction manager coordinate?" | Does not automatically create ACID rollbacks across multi-partition CQL. |
 
-Cả khi đọc và ghi ở quorum, hai client vẫn có thể cùng đọc version 0. **Quorum không tự thực hiện compare-and-set**; LWT mới kiểm tra điều kiện cập nhật tại thời điểm ghi.
+Even when reading and writing at quorum, two clients can still both read version 0. **Quorum does not perform compare-and-set**; LWT checks the update condition at write time.
 
-LWT cần thêm các lượt trao đổi và đồng thuận, vì vậy latency/throughput phải được đo. Đừng gắn `@Version` lên mọi entity chỉ vì “có version thì an toàn hơn”; hãy áp dụng khi **bất biến nghiệp vụ** cần tránh lost update và chi phí LWT chấp nhận được.
+LWT adds coordination round-trips and consensus overhead, so latency/throughput must be measured. Do not slap `@Version` onto every entity just because "versioning feels safer"; apply it when a **business invariant** needs lost-update protection and LWT cost is acceptable.
 
-## 10. Bước 6 — Thử sai có chủ đích
+## 10. Step 6 — Deliberate Failure Experiments
 
-Các bài tập phụ giúp thấy rõ điều gì khiến bài test không còn bảo vệ dữ liệu.
+These side exercises show what causes tests to stop protecting data.
 
-### 10.1. Thử bỏ `@Version`
+### 10.1. Remove `@Version`
 
-Trong một bản sao bài lab, bỏ annotation `@Version` và chạy lại test stale update. Khi hai request ghi thông thường vào cùng một hàng, **không còn điều kiện kiểm tra version do Spring Data sinh từ annotation đó**. Bản ghi cuối có thể bị ghi đè theo ngữ nghĩa timestamp của Cassandra, và assertion exception trong test sẽ không đạt.
+In a copy of the lab, remove `@Version` and re-run the stale update test. When two requests perform regular writes to the same row, **Spring Data no longer emits a version check condition from that annotation**. The last write can overwrite under Cassandra timestamp semantics, and the exception assertion fails.
 
-Không thay đổi bài code đã chạy chính nếu chưa lưu trạng thái ban đầu. Mục tiêu là quan sát sự khác biệt giữa **ghi có điều kiện** và **ghi không điều kiện**.
+Do not modify your working code without keeping the original state. The goal is observing the contrast between **conditional writes** and **unconditional writes**.
 
-### 10.2. Thử chỉ giữ một object trong bộ nhớ
+### 10.2. Keep Only One Object in Memory
 
-Thay hai lần `findById` bằng:
+Replace the two `findById` calls with:
 
 ```java
 StockItem editorA = repository.findById("SKU-02").orElseThrow();
-StockItem editorB = editorA; // Cùng tham chiếu object.
+StockItem editorB = editorA; // Same object reference.
 ```
 
-Khi đó bạn không còn hai snapshot độc lập của cùng hàng. Việc sửa A có thể đồng thời sửa dữ liệu mà B nhìn thấy trong bộ nhớ, dẫn đến một bài test không phản ánh tranh chấp thực tế.
+You no longer have two independent snapshots of the row. Mutating A simultaneously mutates what B sees in memory, yielding a test that fails to simulate real contention.
 
-### 10.3. Thử lưu lại stale object mà không đọc mới
+### 10.3. Retry Saving the Stale Object Without Reloading
 
-Sau `OptimisticLockingFailureException`, gọi `repository.save(editorB)` một lần nữa với version cũ vẫn có thể tiếp tục thất bại. **Retry một object stale không sửa được thông tin stale**. Phải đọc version mới và áp dụng lại quy tắc nghiệp vụ theo trạng thái mới.
+After catching `OptimisticLockingFailureException`, calling `repository.save(editorB)` again with the stale version continues to fail. **Retrying a stale object does not fix stale state.** You must read the latest version and reapply the business rule against the fresh state.
 
-### 10.4. Thử sửa dữ liệu bằng CQL không qua `@Version`
+### 10.4. Modify Data via CQL Bypassing `@Version`
 
-Ví dụ, sau khi đã đọc một entity, một thành phần khác chạy:
+For example, after loading an entity, another component runs:
 
 ```sql
 UPDATE stock_by_sku
@@ -571,28 +571,28 @@ SET available = 100
 WHERE sku = 'SKU-02';
 ```
 
-Câu lệnh này **không** tự kiểm tra hoặc tăng cột `version`. Nếu version trong Cassandra vẫn bằng version của entity đã đọc, một lần `repository.save(entity)` sau đó có thể **ghi đè thay đổi CQL trực tiếp** mà không báo xung đột phiên bản.
+This statement **does not** check or increment the `version` column. If Cassandra's version still matches the entity already loaded in memory, a subsequent `repository.save(entity)` can **overwrite the direct CQL change** without reporting a version conflict.
 
-Bài học rút ra: tất cả các đường ghi **cùng một bất biến** cần thống nhất giao thức version/CAS. Entity có `@Version` không tự ngăn được những writer bỏ qua cột version như batch job, script CQL, DAO driver trực tiếp hay dịch vụ dùng mapper khác.
+Lesson learned: all write paths sharing **the same invariant** must agree on the version/CAS protocol. An `@Version` entity cannot stop writers that bypass the version column, such as batch jobs, CQL scripts, direct driver DAOs, or services using a different mapper.
 
-### 10.5. Thử gán version thủ công
+### 10.5. Manually Override Version
 
-Đừng dùng:
+Do not do this:
 
 ```java
-// Sai về mặt hợp đồng optimistic locking:
+// Breaks the optimistic locking contract:
 StockItem latest = repository.findById("SKU-02").orElseThrow();
-// ... tự đặt latest.version = 999 bằng reflection hoặc setter ...
+// ... manually setting latest.version = 999 via reflection or setter ...
 repository.save(latest);
 ```
 
-Version là thông tin kiểm tra cạnh tranh. Nếu ứng dụng tự sửa version để ép một thao tác qua, nó phá vỡ mục đích của `@Version`. Để giải quyết xung đột, **đọc lại entity và tính lại thay đổi**, hoặc trả thông báo cho người dùng để quyết định.
+Version is concurrency-control metadata. Manually mutating version to force a write through defeats `@Version`. To resolve conflicts, **reload the entity and recompute the change**, or notify the caller to decide.
 
-## 11. Bài mở rộng — Hai thread thật sự tranh chấp
+## 11. Extension — Two Threads Genuinely Racing
 
-Phép thử tuần tự ở mục 7 đủ để kiểm chứng stale update. Khi muốn thấy concurrency thực, có thể tạo hai worker và dùng `CountDownLatch` để bảo đảm **cả hai đã đọc version 0 trước khi bất kỳ ai ghi**.
+The sequential test in section 7 suffices to verify stale updates. To observe real concurrency, spin up two workers and use a `CountDownLatch` to ensure **both read version 0 before either writes**.
 
-Ví dụ thêm một test method trong cùng class (cần import `Callable`, `CountDownLatch`, `ExecutorService`, `Executors`, `Future`, `TimeUnit`, `List`):
+Example additional test method in the same class (requires importing `Callable`, `CountDownLatch`, `ExecutorService`, `Executors`, `Future`, `TimeUnit`, `List`):
 
 ```java
 @Test
@@ -644,30 +644,30 @@ void twoThreadsAllowOnlyOneWriterFromTheSameVersion() throws Exception {
 }
 ```
 
-Trong code, hai worker dùng repository/session do Spring quản lý; rào đồng bộ chỉ điều phối thứ tự **đọc trước, ghi sau**. Test này kiểm tra một điều: **hai update bắt đầu từ cùng version không thể cùng thắng** trong điều kiện cluster và LWT được cấu hình đúng.
+Here both workers share Spring-managed repository/session beans; the barrier only coordinates **read-before-write** ordering. This verifies one invariant: **two updates starting from the same version cannot both win** when the cluster and LWT are properly configured.
 
-Một race test mà không có barrier có thể tình cờ cho hai thread chạy tuần tự: worker B đọc sau khi A đã ghi, vì thế cả hai đều thành công và version tăng lần lượt. Đó không nhất thiết là bug optimistic locking, mà là bài test chưa buộc chúng tranh chấp cùng một snapshot.
+A race test without a barrier can accidentally serialize both threads: worker B reads after A already wrote, so both succeed and version increments sequentially. That is not an optimistic locking bug—it just means the test failed to force contention on the same snapshot.
 
-Bài mở rộng có thể dài hơn thời gian test thường lệ nếu container bị thiếu tài nguyên. Chỉ chạy với timeout hợp lý và ghi log dữ liệu đầu vào đã ẩn danh khi cần điều tra.
+This extension can take longer if the container is resource-constrained. Use reasonable timeouts and log anonymized inputs when investigating failures.
 
-## 12. Xử lý lỗi ở service và API
+## 12. Error Handling at the Service and API Layer
 
-Một hệ thống thực thường cần hành vi rõ khi hai người dùng chỉnh sửa cùng bản ghi:
+A real system needs predictable behavior when two users edit the same record:
 
-| Tình huống | Nhận diện | Phản ứng hợp lý |
+| Situation | Detection | Appropriate Response |
 | --- | --- | --- |
-| Version cũ đã bị thay đổi | `OptimisticLockingFailureException` | Trả conflict (ví dụ HTTP 409) hoặc cho phép đọc lại/áp dụng lại thay đổi có kiểm soát. |
-| Dữ liệu hiện tại vẫn thỏa quy tắc sau khi đọc lại | Lần đọc mới có version hợp lệ | Thử lại hữu hạn, dùng version mới; ghi nhận contention. |
-| Dữ liệu mới không còn thỏa bất biến | Ví dụ số lượng còn 0 nhưng yêu cầu giảm 1 | Từ chối nghiệp vụ; không ép version để ghi. |
-| Cassandra timeout khi ghi | Chưa biết mutation đã được áp dụng hay chưa | Tra trạng thái bằng operation ID, không mặc định “thất bại hoàn toàn”. |
-| LWT thất bại do node/serial consistency không sẵn sàng | Driver có thể trả timeout/unavailable | Xử lý như lỗi hạ tầng; log/metric, retry có giới hạn theo chính sách. |
-| Xung đột xuất hiện liên tục | Nhiều writer trên cùng partition/key | Giới hạn concurrency, cân nhắc mô hình dữ liệu và chiến lược điều phối. |
+| Outdated version changed concurrently | `OptimisticLockingFailureException` | Return conflict (e.g., HTTP 409) or allow controlled reload and reapply. |
+| Current data still satisfies business rules on reload | Fresh read yields valid version | Bounded retry using new version; record contention metric. |
+| Fresh data violates invariant | E.g., remaining stock is 0 but decrement 1 requested | Reject per business rules; never force version to write. |
+| Cassandra write timeout | Unknown whether mutation applied | Check status via operation ID; never assume "total failure." |
+| LWT fails because nodes/serial consistency unavailable | Driver returns timeout/unavailable | Treat as infra failure; log/metric and apply policy-bounded retries. |
+| Constant conflicts | Many writers hitting the same partition/key | Limit concurrency; reconsider data model and coordination strategy. |
 
-### 12.1. Không tự động retry mọi tình huống
+### 12.1. Do Not Blindly Auto-Retry Every Case
 
-Với ví dụ tồn kho, hành động “đặt `available = 7`” khác hành động “giảm `available` đi 1”. Nếu có xung đột, đọc lại và ghi giá trị 7 có thể phá ý định của người sửa khác. Nếu hành động là giảm 1, đọc lại và trừ 1 phải **kiểm tra lại giới hạn tồn kho**. Nếu hành động gây thanh toán/đặt hàng, retry phải kèm **idempotency key** để không thực hiện side effect hai lần.
+In the stock example, "set `available = 7`" differs from "decrement `available` by 1." On conflict, reloading and overwriting with 7 can clobber the other editor's intent. For decrement-by-1, reloading and subtracting 1 must **re-check available stock bounds**. If the action triggers payment/checkout, retries must carry an **idempotency key** so side effects do not execute twice.
 
-Mẫu service mang tính ý tưởng:
+Conceptual service pattern:
 
 ```java
 public StockItem decreaseOnce(String sku, int units) {
@@ -690,7 +690,7 @@ public StockItem decreaseOnce(String sku, int units) {
             if (attempt == 2) {
                 throw conflict;
             }
-            // Lần sau đọc lại version và kiểm tra lại tồn kho.
+            // Next attempt reloads version and re-checks inventory.
         }
     }
 
@@ -698,127 +698,127 @@ public StockItem decreaseOnce(String sku, int units) {
 }
 ```
 
-Đây là **mẫu retry khi chắc chắn nhận version conflict**, không phải một hàm nghiệp vụ hoàn chỉnh để trừ kho trong quy trình thanh toán. Nếu client gửi lại cùng yêu cầu sau timeout, một lần giảm kho trước đó có thể đã thành công. Để bảo vệ hiệu ứng **chỉ một lần cho một operation**, hệ thống còn cần thiết kế idempotency ở cấp nghiệp vụ, ví dụ ledger/operation ID có lưu bền vững và giao thức điều phối phù hợp.
+This is a **retry pattern strictly for confirmed version conflicts**, not a complete checkout inventory deduction function. If a client retries the same request after a timeout, a prior deduction might have already succeeded. To enforce **exactly-once effect per operation**, the system also needs business-level idempotency, such as a durable ledger/operation ID and proper coordination protocol.
 
-### 12.2. Phân biệt optimistic lock với transaction
+### 12.2. Distinguishing Optimistic Locks from Transactions
 
-`@Version` kiểm tra trạng thái một entity khi ghi. Nó không biến các hành động sau thành transaction nguyên tử:
+`@Version` guards a single entity's state on write. It does not make the following actions an atomic transaction:
 
 ```text
-Cập nhật stock_by_sku(SKU-01)      -- LWT trên một hàng
-Ghi order_by_id(Order-123)         -- partition khác
-Gửi sự kiện Kafka                 -- hệ thống ngoài
-Gọi cổng thanh toán               -- hệ thống ngoài
+Update stock_by_sku(SKU-01)        -- LWT on one row
+Write order_by_id(Order-123)       -- different partition
+Publish Kafka event                -- external system
+Call payment gateway               -- external system
 ```
 
-Nếu thao tác tồn kho thành công rồi thao tác đơn hàng thất bại, Spring Data Cassandra không tự rollback LWT đã thành công chỉ nhờ thêm `@Transactional`. Quy trình nhiều bước cần thiết kế state machine/saga, nguồn sự thật, điều kiện ghi rõ và cơ chế đối soát.
+If the inventory update succeeds and the order write fails, Spring Data Cassandra will not automatically roll back the committed LWT just by adding `@Transactional`. Multi-step workflows need a state machine/saga, a designated source of truth, explicit write preconditions, and reconciliation.
 
-## 13. Giới hạn kỹ thuật của `@Version`
+## 13. Technical Limits of `@Version`
 
-### 13.1. Chỉ bảo vệ đường ghi thực sự kiểm tra version
+### 13.1. Only Protects Write Paths That Actually Check Version
 
-Annotation chỉ có ý nghĩa khi persistence API thực hiện thao tác có điều kiện từ version. CQL `UPDATE ...` tự viết, driver statement thuần và một số truy vấn tùy biến có thể **bỏ qua** version. Khi dùng `@Query` cập nhật dữ liệu hoặc batch job riêng, phải tự phân tích CQL đang thực thi; không suy ra rằng entity có annotation là mọi câu lệnh CQL đều an toàn.
+The annotation only takes effect when the persistence API executes a version-conditioned operation. Hand-written CQL `UPDATE ...`, raw driver statements, and some custom queries can **bypass** the version column. When writing `@Query` updates or custom batch jobs, inspect the actual executed CQL; never assume an annotated entity makes every CQL statement safe.
 
-### 13.2. Phạm vi một entity và batch
+### 13.2. Single-Entity Scope and Batches
 
-Tài liệu Spring Data Cassandra nêu optimistic locking được hỗ trợ cho **single-entity operations**, không phải batch operations. Nếu cần ghi đồng thời nhiều bảng theo query pattern, phải thiết kế bảo đảm dữ liệu tương ứng (chọn nguồn sự thật, event/outbox có phạm vi cam kết, idempotency và reconciliation).
+Spring Data Cassandra documentation notes optimistic locking is supported for **single-entity operations**, not batch operations. If you must write across multiple tables for query patterns, design corresponding data-consistency safeguards (source of truth, scoped outbox/events, idempotency, and reconciliation).
 
-Đừng gom một loạt entity có `@Version` vào một CQL batch rồi kỳ vọng framework kiểm tra/rollback atomically tất cả như transaction SQL.
+Never bundle a group of `@Version` entities into a CQL batch expecting the framework to check/roll back all of them atomically like a SQL transaction.
 
-### 13.3. Phân biệt conflict với lỗi tạm thời
+### 13.3. Distinguishing Conflicts from Transient Errors
 
-- **Conflict:** Cassandra trả điều kiện không thỏa; Spring Data có thể ném `OptimisticLockingFailureException`. Ứng dụng nên đọc lại hoặc báo người dùng.
-- **Timeout/unavailable:** không kết luận ngay rằng update chưa áp dụng. Có thể thao tác đã diễn ra nhưng phản hồi bị mất.
-- **Stale read:** replica đọc chưa hội tụ theo consistency level đang dùng có thể khiến kết quả khác kỳ vọng; thiết kế CL và LWT đúng topology.
-- **Hot partition:** nhiều request tranh chấp cùng SKU khiến LWT làm tăng latency và retry; tối ưu hiệu năng đòi hỏi đo tải thực, không chỉ cho test xanh.
+- **Conflict:** Cassandra returns an unmet condition; Spring Data may throw `OptimisticLockingFailureException`. The application should reload or inform the user.
+- **Timeout/unavailable:** never immediately conclude the update did not apply. It may have succeeded while the response was lost.
+- **Stale read:** an unconverged replica under your chosen consistency level can yield unexpected reads; align CL and LWT with topology.
+- **Hot partition:** heavy contention on a single SKU causes LWT latency and retry spikes; performance tuning requires real load testing, not just green unit tests.
 
-### 13.4. Xóa và tái tạo hàng
+### 13.4. Deleting and Recreating Rows
 
-Nếu một entity có version được xóa qua đường API hỗ trợ kiểm tra version, thao tác có điều kiện có thể ngăn xóa stale. Nhưng `deleteById` hoặc câu `DELETE` tự viết có thể chỉ chứa khóa, không mang version. Ngoài ra, nếu hàng bị xóa rồi tạo lại với cùng SKU, version có thể bắt đầu một vòng đời mới. Nếu nghiệp vụ cần chống một yêu cầu cũ tác động tới tài nguyên mới, chỉ cột version số tăng trong một vòng đời có thể chưa đủ: cần generation ID/operation ID hoặc một bất biến có thời gian sống rõ.
+When a versioned entity is deleted via an API supporting version checks, conditional deletes can prevent stale deletions. However, `deleteById` or raw `DELETE` statements may specify only the key without the version. Furthermore, if a row is deleted and recreated under the same SKU, version resets to a new lifecycle. If business logic must prevent a stale request from affecting a newly recreated resource, an incrementing version per lifecycle may not suffice: use a generation ID, operation ID, or explicit lifetime invariant.
 
-### 13.5. TTL và tombstone
+### 13.5. TTL and Tombstones
 
-Cassandra có TTL và tombstone; áp dụng TTL cho các cột dữ liệu/version mà không thiết kế lifecycle có thể làm việc so sánh phiên bản sai hoặc khiến hàng không còn trạng thái mong đợi. Không dùng TTL của version như “giải pháp dọn dẹp” khi vẫn có stale writer/retry. Nếu sử dụng xóa và tái tạo, phải xem xét cửa sổ retry, anti-entropy repair và vòng đời của cùng primary key.
+Cassandra uses TTLs and tombstones; applying TTLs to data/version columns without lifecycle design can break version comparisons or leave rows in unexpected states. Do not rely on version TTL as a "cleanup mechanism" while stale writers or retries still exist. When combining deletes and recreation, account for retry windows, anti-entropy repair, and primary key lifecycle.
 
-## 14. Những lỗi test thường gặp và cách chẩn đoán
+## 14. Common Test Failures and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` cho repository | Test không nằm trong package scan phù hợp hoặc dependency thiếu. | Xác minh vị trí test, `@DataCassandraTest` và repository interface. |
-| `Keyspace ... does not exist` | Script chưa chạy, keyspace name khác. | Kiểm tra `withInitScript`, `spring.cassandra.keyspace-name` và CQL DDL. |
-| `unconfigured table stock_by_sku` | Bảng chưa tạo hoặc entity đang dùng keyspace khác. | Dùng CQL xác minh schema, `@Table` và session. |
-| Insert không có version 0 | Entity mapping/type/chiến lược nhận diện entity mới chưa đúng. | Kiểm tra `@Version Long`, cột `bigint` và phương thức insert/save. |
-| Test stale không ném exception | Hai biến cùng tham chiếu; B đọc sau A; hoặc đường ghi bỏ qua version. | Đảm bảo hai lần đọc trước update A và dùng API Spring Data hỗ trợ version. |
-| Exception xảy ra ngay lần insert đầu | Hàng đã tồn tại hoặc schema/logic new detection không phù hợp. | Dọn đúng bảng test, kiểm tra version khởi tạo là `null`. |
-| Conflict đúng nhưng giá trị sau test sai | Có writer khác, test dùng chung bảng hoặc raw CQL ghi mù. | Cô lập keyspace/khóa, dừng test song song, kiểm tra đường ghi. |
-| Test pass riêng lẻ, fail trong suite | `TRUNCATE` cùng bảng, container/context lifecycle hoặc fixture lẫn nhau. | Dùng SKU duy nhất và cleanup theo khóa, hoặc chạy tuần tự. |
-| Testcontainers không khởi động | Docker thiếu tài nguyên/không sẵn hoặc image chưa tải. | Kiểm tra Docker, Testcontainers và log startup Cassandra. |
-| Code import `@DataCassandraTest` lỗi sau nâng cấp | Thay package/module giữa Boot 3.x và 4.x. | Xác minh tài liệu dependency và import cho đúng Boot major version. |
-| API production chậm hơn sau khi bật `@Version` | LWT có overhead hoặc hot partition. | Đo p95/p99, contention và serial consistency trên topology thật. |
+| `NoSuchBeanDefinitionException` for repository | Test outside component scan package or missing dependency. | Verify test package location, `@DataCassandraTest`, and repository interface. |
+| `Keyspace ... does not exist` | Init script did not run or keyspace name differs. | Check `withInitScript`, `spring.cassandra.keyspace-name`, and CQL DDL. |
+| `unconfigured table stock_by_sku` | Table not created or entity uses wrong keyspace. | Inspect schema via CQL, `@Table`, and session keyspace. |
+| Insert does not yield version 0 | Incorrect entity mapping/type or new-entity detection. | Check `@Version Long`, `bigint` column, and insert/save calls. |
+| Stale test does not throw exception | Both variables reference same object; B read after A; or write bypassed version. | Ensure two reads occur before A updates and use version-aware Spring Data APIs. |
+| Exception on very first insert | Row already exists or schema/new-entity detection mismatch. | Clean test table properly and ensure initial version is `null`. |
+| Conflict fires, but post-test value is wrong | Concurrent writer, shared table across tests, or blind raw CQL. | Isolate keyspace/keys, disable parallel table sharing, audit write paths. |
+| Passes alone, fails in suite | Shared-table `TRUNCATE`, container/context lifecycle, or fixture bleed. | Use unique SKUs with key-based cleanup, or run sequentially. |
+| Testcontainers fails to start | Insufficient Docker resources/unavailable or image pull issue. | Check Docker, Testcontainers, and Cassandra startup logs. |
+| `@DataCassandraTest` import errors after upgrade | Package/module reorganization between Boot 3.x and 4.x. | Check dependency docs and imports for your exact Boot major version. |
+| Production API slower after enabling `@Version` | LWT overhead or hot partition contention. | Measure p95/p99, contention rate, and serial consistency on realistic topology. |
 
-**Lưu ý:** Nếu bỏ một assertion mà test vẫn pass, không có nghĩa hệ thống đang bảo vệ đúng dữ liệu. Phép thử tối thiểu phải xác nhận **giá trị persisted sau conflict**.
+**Note:** if removing an assertion still lets a test pass, the test is not proving data protection. The minimum test must assert **the persisted post-conflict value**.
 
-## 15. Thử nghiệm so sánh có và không có version
+## 15. Comparison Experiment With and Without Version
 
-Để hiểu hiệu quả, tự thực hiện thêm một phép đo trong môi trường test:
+To understand the trade-off, run a small comparison in your test environment:
 
-| Tiêu chí | Bản không dùng `@Version` | Bản dùng `@Version` |
+| Criterion | Without `@Version` | With `@Version` |
 | --- | --- | --- |
-| Đường ghi | Thường là mutation CQL không điều kiện. | LWT, kiểm tra version trước khi cập nhật. |
-| Hai writer cùng giữ bản đọc cũ | Có nguy cơ lost update. | Một writer phải xử lý conflict nếu hai lần ghi dựa vào cùng version. |
-| Exception khi ghi stale | Không có bảo đảm từ version check. | `OptimisticLockingFailureException` theo semantics của Spring Data. |
-| Số lượt trao đổi giữa replica | Thấp hơn với ghi thường. | LWT thường cần thêm lượt phối hợp. |
-| Phù hợp | Dữ liệu độc lập, ghi đè có chủ ý, hoặc xử lý xung đột bằng cơ chế khác. | Entity đơn cần bảo vệ bất biến trước cập nhật cạnh tranh. |
-| Ranh giới | Không ngăn update mất dữ liệu. | Không bảo vệ nhiều partition hoặc side effect ngoài Cassandra. |
+| Write path | Typically unconditional CQL mutation. | LWT, checks version before updating. |
+| Two writers holding stale reads | Risk of lost updates. | One writer must handle conflict when both write from the same version. |
+| Exception on stale write | No version-check guarantee. | `OptimisticLockingFailureException` per Spring Data semantics. |
+| Replica coordination round-trips | Lower for normal writes. | LWT generally requires extra coordination rounds. |
+| Best suited for | Independent data, intentional overwrites, or external conflict handling. | Single entities needing invariant protection against concurrent edits. |
+| Boundaries | Does not prevent data-losing overwrites. | Does not protect multiple partitions or side effects outside Cassandra. |
 
-Không kết luận hệ dùng optimistic locking luôn “nhanh hơn” hoặc “tốt hơn”. Một hệ đo lường phải phân biệt **tính đúng đắn** với **chi phí**. Với SKU rất nóng, mỗi update đều tranh chấp một hàng, khiến tỉ lệ LWT thua cao; lúc đó có thể cần tổ chức lại mô hình ghi, queue/serialization hoặc một cách lưu trữ chuyên biệt hơn.
+Do not conclude optimistic locking is universally "faster" or "better." Measurement must separate **correctness** from **cost**. On an extremely hot SKU where every update hits the same row, LWT failure rates climb; you may need to redesign the write model, add queuing/serialization, or adopt a specialized storage pattern.
 
-### Các chỉ số nên theo dõi
+### Metrics Worth Tracking
 
-- `optimistic_lock_conflicts_total` (metric do ứng dụng tự định nghĩa): số lần xử lý conflict.
-- Latency p50/p95/p99 của `save` có LWT so với ghi thường.
-- Tỷ lệ timeout, unavailable, retry và số request đang chờ.
-- Số lần retry trung bình của một operation và tỷ lệ retry hết giới hạn.
-- Phân bố load theo SKU/partition key; phát hiện một SKU nóng.
-- Số operation được reconciliation sau timeout hoặc lỗi nhiều bước.
+- `optimistic_lock_conflicts_total` (application-defined metric): count of conflict events handled.
+- p50/p95/p99 latency of versioned `save` vs. regular writes.
+- Rates of timeouts, unavailable errors, retries, and in-flight requests.
+- Average retries per operation and retry-exhaustion rate.
+- Load distribution across SKUs/partition keys to spot hot keys.
+- Count of operations reconciled after timeouts or multi-step failures.
 
-Cần tránh log khóa SKU/ID chứa thông tin nhạy cảm với cardinality không giới hạn trong metric labels. Nên dùng tổng hợp theo query shape, class lỗi và nhóm workload.
+Avoid logging sensitive keys or putting unbounded-cardinality SKU/ID values into metric labels. Aggregate by query shape, error class, and workload tier instead.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-Trước khi đánh dấu hoàn thành bài thực hành, hãy xác nhận:
+Before marking this practice complete, confirm:
 
-- [ ] Đã tạo keyspace/table với primary key `sku` và cột `version bigint`.
-- [ ] Entity dùng đúng `org.springframework.data.annotation.Version` và `Long version` khởi tạo `null`.
-- [ ] Test dùng Cassandra thật, không mock toàn bộ repository.
-- [ ] Hai editor là **hai object độc lập** và cùng đọc version 0.
-- [ ] A cập nhật thành công và version tăng lên 1.
-- [ ] B ghi bằng bản stale bị từ chối qua `OptimisticLockingFailureException`.
-- [ ] Đọc lại Cassandra thấy giá trị A vẫn tồn tại, không bị B ghi đè.
-- [ ] Khi retry, B **đọc lại** và áp dụng lại quy tắc nghiệp vụ lên dữ liệu mới.
-- [ ] Đã hiểu retry sau timeout khác retry sau optimistic conflict.
-- [ ] Đã hiểu `@Version` bảo vệ single-entity operation qua Spring Data, không bao phủ mọi CQL, batch hay hệ thống ngoài.
-- [ ] Có thể giải thích chi phí LWT và ảnh hưởng của contention đến p99.
-- [ ] Test được cô lập bằng keyspace/test data riêng, không dựa vào rollback của `@Transactional`.
+- [ ] Created keyspace/table with primary key `sku` and column `version bigint`.
+- [ ] Entity uses `org.springframework.data.annotation.Version` and `Long version` initialized to `null`.
+- [ ] Tests run against real Cassandra rather than mocking the entire repository.
+- [ ] Two editors are **two independent object instances** both reading version 0.
+- [ ] A updates successfully and version increments to 1.
+- [ ] B's stale write is rejected with `OptimisticLockingFailureException`.
+- [ ] Re-reading Cassandra confirms A's value remains intact, unoverwritten by B.
+- [ ] On retry, B **reloads** and reapplies business logic to the latest data.
+- [ ] Understand how retrying after a timeout differs from retrying after an optimistic conflict.
+- [ ] Understand `@Version` protects single-entity operations via Spring Data, not arbitrary CQL, batches, or external systems.
+- [ ] Can explain LWT overhead and contention effects on p99 latency.
+- [ ] Tests are isolated via dedicated keyspaces/fixtures rather than relying on `@Transactional` rollbacks.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao cần **hai lần `findById` trước khi update**, thay vì lấy cùng một object rồi gán vào hai biến?
-2. Version có giá trị nào khi entity còn mới, sau insert đầu tiên và sau update thành công đầu tiên?
-3. Vì sao `OptimisticLockingFailureException` cho biết điều kiện version thất bại nhưng không đồng nghĩa với mọi loại timeout Cassandra?
-4. LWT khác gì việc tăng read/write consistency level?
-5. Nếu B muốn “giảm thêm 1 đơn vị” sau khi A đã giảm 2 đơn vị, B phải xử lý xung đột ra sao?
-6. Vì sao một script CQL `UPDATE` không sửa version có thể làm mất hiệu lực bảo vệ `@Version`?
-7. Có thể dùng `@Version` để transaction hóa cả `stock_by_sku` và `orders_by_id` không?
-8. Vì sao `@DataCassandraTest` không tự rollback dữ liệu giữa các test?
-9. Test nào phát hiện được việc hai writer thực sự cùng cố cập nhật dựa trên một version?
-10. Những metric nào giúp quyết định có nên dùng optimistic locking cho một SKU có hàng nghìn cập nhật/giây?
+1. Why do we need **two `findById` calls before updating**, instead of fetching one object and assigning it to two variables?
+2. What is the version value when an entity is new, after its first insert, and after its first successful update?
+3. Why does `OptimisticLockingFailureException` indicate a version mismatch rather than all Cassandra timeout failures?
+4. How does LWT differ from increasing read/write consistency levels?
+5. If B wants to "decrement 1 more unit" after A already decremented 2 units, how should B handle the conflict?
+6. Why can a CQL `UPDATE` script that ignores `version` invalidate `@Version` protection?
+7. Can `@Version` make updates to both `stock_by_sku` and `orders_by_id` transactional together?
+8. Why doesn't `@DataCassandraTest` automatically roll back data between tests?
+9. Which test detects two writers genuinely trying to update concurrently from the same version?
+10. Which metrics help decide whether optimistic locking fits a SKU receiving thousands of updates per second?
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Cassandra — Persisting Entities: Optimistic Locking](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html)
 - [Spring Data Cassandra — Core Concepts: Entity State Detection](https://docs.spring.io/spring-data/cassandra/reference/repositories/core-concepts.html)
 - [Spring Boot 3.5 — Auto-configured Data Cassandra Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 - [Spring Boot 3.5 — Testcontainers / Service Connections](https://docs.spring.io/spring-boot/3.5/reference/testing/testcontainers.html)
 
-**Điểm cần nắm:** Bài kiểm thử `@Version` thành công khi ta chứng minh một bản đọc stale **không thể ghi đè** phiên bản mới trong Cassandra. Spring Data Cassandra dùng LWT cho optimistic locking trên từng entity; ứng dụng phải hiểu chi phí của cơ chế đó, đọc lại dữ liệu khi có conflict và xử lý retry/side effect theo hợp đồng nghiệp vụ. Kiểm thử trên Cassandra thật, với hai bản đọc độc lập và assertion trạng thái persisted, là cách ngắn gọn và đáng tin để kiểm chứng hành vi này.
+**Key takeaway:** a `@Version` test succeeds when you prove a stale read **cannot overwrite** a newer version in Cassandra. Spring Data Cassandra uses LWT for single-entity optimistic locking; applications must account for its cost, reload data on conflict, and design retries and side effects around business contracts. Testing against real Cassandra with two independent reads and persisted-state assertions is the concise, reliable way to verify this behavior.

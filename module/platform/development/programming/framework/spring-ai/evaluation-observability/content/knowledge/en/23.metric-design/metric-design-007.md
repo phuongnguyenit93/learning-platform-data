@@ -1,95 +1,95 @@
-# Phân biệt không có dữ liệu với giá trị bằng không
+# Distinguishing No Data from a Zero Value
 
-Một dashboard Spring AI hiển thị **0 lỗi** có thể mang hai ý nghĩa hoàn toàn khác nhau: hệ thống đã quan sát request và không có request nào lỗi; hoặc hệ thống không thu thập được metric lỗi, Prometheus chưa scrape được target, hay meter chưa từng được đăng ký. Cả hai trường hợp đều có thể nhìn giống một con số 0 nếu dashboard tự điền giá trị mặc định. Khi đó, một sự cố telemetry có thể bị hiểu nhầm là hệ thống đang khỏe.
+A Spring AI dashboard displaying **0 errors** can mean two completely opposite things: either the system observed requests and none failed, or the system failed to collect error metrics, Prometheus failed to scrape the target, or the meter was never registered. Both situations look like the number 0 if the dashboard auto-fills a default value. When that happens, a telemetry outage can be misread as a healthy system.
 
-Ngược lại, một panel trống cũng không tự động chứng minh ứng dụng bị lỗi. Có thể chưa có traffic, chưa có ca evaluation, metric chỉ được tạo khi có sự kiện đầu tiên, hoặc bộ lọc label đang loại hết dữ liệu. **Không có dữ liệu** và **giá trị bằng 0** là hai trạng thái khác nhau về ngữ nghĩa.
+Conversely, a blank panel does not automatically prove the application is broken. There might be no traffic yet, no evaluation cases run yet, the metric may only be created lazily on first event, or label filters might exclude all series. **No data** and **a zero value** are semantically different states.
 
-Bài học này thuộc chương **Thiết kế metric** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline. Phân biệt missing với zero là điều kiện để dashboard, SLO và báo cáo hồi quy không đưa ra kết luận sai.
+This lesson belongs to the **Metric Design** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance and fact-checking criteria, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions. Distinguishing missing from zero is essential so dashboards, SLOs, and regression reports do not draw false conclusions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **zero**, **empty result**, **missing series**, **no sample**, **NaN**, **stale series** và **scrape failure**.
-2. Giải thích vì sao Counter chưa từng được đăng ký khác với Counter đã đăng ký nhưng có giá trị 0.
-3. Đọc hành vi Prometheus khi selector không khớp series, khi rate thiếu mẫu và khi target không scrape được.
-4. Dùng absent(), absent_over_time(), up, or vector(0) và các phép toán PromQL có chủ đích.
-5. Thiết kế dashboard phân biệt **No traffic**, **No data**, **Zero events** và **Telemetry unavailable**.
-6. Áp dụng cùng nguyên tắc cho evaluation: relevance score bằng 0 khác với chưa chấm, không có tài liệu, evaluator timeout hoặc case bị bỏ qua.
-7. Dùng Micrometer để khởi tạo meter, ghi Gauge/Counter đúng vòng đời và kiểm tra dữ liệu ở registry/exporter.
-8. Thiết kế metric completeness, freshness và coverage để nhận biết dữ liệu quan sát bị thiếu.
-9. Viết cảnh báo và kiểm thử bảo vệ khỏi false green/false zero trong ứng dụng Spring AI.
+1. Distinguish **zero**, **empty result**, **missing series**, **no sample**, **NaN**, **stale series**, and **scrape failure**.
+2. Explain why an unregistered Counter differs from a registered Counter holding value 0.
+3. Understand Prometheus behavior when a selector matches no series, when `rate` lacks enough samples, and when a target fails to scrape.
+4. Use `absent()`, `absent_over_time()`, `up`, `or vector(0)`, and PromQL operators intentionally.
+5. Design dashboards that distinguish **No traffic**, **No data**, **Zero events**, and **Telemetry unavailable**.
+6. Apply the same principle to evaluation: a relevance score of 0 differs from ungraded, no documents, evaluator timeout, or skipped cases.
+7. Use Micrometer to pre-initialize meters, maintain Gauge/Counter lifecycles, and inspect data at the registry/exporter.
+8. Design completeness, freshness, and coverage metrics to detect missing observability data.
+9. Write alerts and tests protecting against false greens and false zeros in Spring AI applications.
 
-## 2. Bốn trạng thái không được đánh đồng
+## 2. Four States That Must Not Be Conflated
 
-Hãy bắt đầu bằng bốn câu hỏi:
+Start with four questions:
 
-- **Có sự kiện được quan sát không?**
-- **Có sample được thu thập không?**
-- **Sample có giá trị bao nhiêu?**
-- **Nếu không có sample, ta có biết lý do không?**
+- **Was an event observed?**
+- **Was a sample collected?**
+- **What value does the sample hold?**
+- **If no sample exists, do we know why?**
 
-Ví dụ metric số tool timeout:
+Example with a tool-timeout metric:
 
-| Trạng thái | Ý nghĩa | Có thể kết luận |
+| State | Meaning | What can be concluded |
 | --- | --- | --- |
-| Sample tồn tại, giá trị 0 | Metric được ghi/thu thập và hiện không có timeout tích lũy (hoặc Gauge đang bằng 0) | Có dữ liệu quan sát với giá trị 0 |
-| Series không tồn tại | Chưa đăng ký, không có label combination, bị filter hoặc exporter không xuất | Chưa biết số timeout |
-| Query trả empty vector | Selector không tìm thấy series/sample hợp lệ trong phạm vi truy vấn | Không có kết quả phù hợp, không phải số 0 |
-| Query trả NaN | Phép tính không xác định hoặc dữ liệu đầu vào đặc biệt | Không thể diễn giải như zero |
+| Sample exists, value 0 | Metric was recorded/collected and currently has 0 cumulative timeouts (or Gauge is 0) | Observed data with value 0 |
+| Series does not exist | Never registered, label combination absent, filtered out, or exporter did not emit | Timeout count unknown |
+| Query returns empty vector | Selector found no matching series/samples in the query scope | No matching result, not the number 0 |
+| Query returns `NaN` | Undefined arithmetic or special input values | Cannot be interpreted as zero |
 
-### 2.1. Zero là một quan sát có ý nghĩa
+### 2.1. Zero Is a Meaningful Observation
 
-Giá trị 0 có thể có nghĩa:
+A value of 0 can mean:
 
-- Không có request nào đang in-flight tại thời điểm scrape.
-- Counter đã được tạo và chưa ghi sự kiện nào.
-- Có 100 evaluation cases, không có case nào FAIL.
-- Retrieval được thực hiện hợp lệ nhưng trả về 0 documents.
-- Có 50 request được kiểm tra limiter và 0 request bị từ chối.
+- No requests are currently in-flight at scrape time.
+- The Counter was registered and has recorded zero events so far.
+- Out of 100 evaluation cases, zero cases FAILED.
+- Retrieval executed validly yet returned 0 documents.
+- 50 requests were evaluated by the limiter and 0 were rejected.
 
-Trong mỗi ví dụ, số 0 có ý nghĩa vì **đã có phép đo hoặc mẫu số/điều kiện quan sát phù hợp**.
+In every example, 0 is meaningful because **there was an actual measurement or valid denominator/observation condition**.
 
-### 2.2. Missing là chưa có bằng chứng
+### 2.2. Missing Means Lack of Evidence
 
-Một series có thể không xuất hiện vì:
+A series may fail to appear because:
 
-- Meter chưa được tạo do code path chưa chạy.
-- Không có sự kiện nào khiến meter lazy được đăng ký.
-- Label combination chưa từng xuất hiện.
-- Meter bị MeterFilter deny hoặc bị registry filter.
-- Endpoint không expose metric đó.
-- Prometheus target chưa scrape hoặc scrape thất bại.
-- Selector dùng sai tên/labels.
-- rate() không đủ số samples trong cửa sổ.
-- Series đã trở nên stale sau khi không còn được scrape.
+- The meter was not created because that code path has not executed.
+- No event triggered lazy meter registration.
+- That label combination has never occurred.
+- The meter was denied by `MeterFilter` or filtered by the registry.
+- The endpoint does not expose that metric.
+- The Prometheus target has not been scraped or scraping failed.
+- The selector uses the wrong name or labels.
+- `rate()` lacked enough samples in the window.
+- The series became stale after no longer being scraped.
 
-Không thể suy ra số sự kiện bằng 0 chỉ từ việc không thấy series.
+You cannot infer zero events merely from the absence of a series.
 
-### 2.3. Bảng quyết định ngắn
+### 2.3. Quick Decision Table
 
-| Quan sát | Cách gọi đúng | Cách gọi sai |
+| Observation | Right interpretation | Wrong interpretation |
 | --- | --- | --- |
-| Counter sample = 0 | Zero events observed | Không có dữ liệu |
-| Gauge sample = 0 | Current value is zero | Chưa từng scrape |
-| Selector trả rỗng | No matching series/sample | Metric bằng 0 |
-| up = 0 | Target scrape thất bại | Ứng dụng chắc chắn không chạy |
-| up không tồn tại | Không có series up trong query range | Target đang khỏe |
-| Evaluation chưa chạy | No evaluation data | PASS rate = 100% |
-| Evaluator trả score 0 | Score thực sự bằng 0 theo rubric | Missing score |
-| Retrieval trả danh sách rỗng hợp lệ | Zero documents retrieved | Retriever không hoạt động |
+| Counter sample = 0 | Zero events observed | No data |
+| Gauge sample = 0 | Current value is zero | Never scraped |
+| Selector returns empty | No matching series/sample | Metric equals 0 |
+| `up = 0` | Target scrape failed | Application is definitely not running |
+| `up` does not exist | No `up` series in query range | Target is healthy |
+| Evaluation has not run | No evaluation data | PASS rate = 100% |
+| Evaluator returns score 0 | True score of 0 per rubric | Missing score |
+| Retrieval returns a valid empty list | Zero documents retrieved | Retriever is down |
 
-## 3. Ví dụ trong Spring AI: 0 lỗi khác với không có metric lỗi
+## 3. Spring AI Example: 0 Errors Differs from Missing Error Metric
 
-Giả sử ứng dụng có Counter logic:
+Suppose the application has a logical Counter:
 
 ~~~text
 app.ai.tool.execution.failed
 ~~~
 
-Hai trạng thái:
+Two states:
 
-**Trường hợp A — đã khởi tạo và không có lỗi**
+**Case A — initialized and zero failures**
 
 ~~~text
 app_ai_tool_execution_failed_total{
@@ -97,198 +97,198 @@ app_ai_tool_execution_failed_total{
 } 0
 ~~~
 
-**Trường hợp B — không có series**
+**Case B — no series**
 
 ~~~text
-# Không có sample nào phù hợp trong scrape.
+# No matching samples in scrape.
 ~~~
 
-Ở trường hợp A, ta có một series và giá trị 0. Ở trường hợp B, có thể meter chưa được đăng ký, label chưa từng xuất hiện hoặc dữ liệu bị mất. Dashboard không nên tự biến B thành cùng một kết luận như A nếu không có thêm bằng chứng.
+In Case A, we have a series and value 0. In Case B, the meter may not have been registered, the label may never have occurred, or data was lost. Dashboards must not turn Case B into the same conclusion as Case A without additional evidence.
 
-### 3.1. Một tình huống thực tế
+### 3.1. A Realistic Scenario
 
-Một deployment mới được rollout nhưng chưa có request nào gọi tool payment. Nếu instrumentation chỉ tạo Counter trong nhánh bắt lỗi, metric tool.execution.failed với tool_family=payment chưa tồn tại. Panel lỗi payment sẽ trống. Người vận hành không thể kết luận payment chưa lỗi; cũng không thể kết luận tool payment đã được kiểm tra và không lỗi.
+A new deployment rolls out, and no request has called the `payment` tool yet. If instrumentation registers the Counter only inside the catch block, `tool.execution.failed` with `tool_family=payment` does not exist yet. The payment error panel is blank. Operators cannot conclude payment has had no errors; nor can they conclude the payment tool was exercised and succeeded.
 
-Nếu ứng dụng đăng ký trước những Counter quan trọng cho từng nhóm tool được hỗ trợ, series có thể xuất giá trị 0 ngay cả khi chưa có lỗi. Tuy vậy, số lần execution vẫn là 0; cần xem thêm request count để biết tool đã được gọi hay chưa.
+If the application pre-registers key Counters for every supported tool family, the series can export 0 even before any failure occurs. Still, execution count remains 0; you need request/execution counts to tell whether the tool was actually called.
 
-### 3.2. Hai metric có thể cùng cần thiết
+### 3.2. Both Metrics May Be Needed Together
 
-Để phân biệt “không có lỗi” với “chưa có lần thực thi”, có thể theo dõi:
+To distinguish "no errors" from "never executed", you can track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| app.ai.tool.execution.completed | Số tool executions đã kết thúc |
-| app.ai.tool.execution.failed | Số tool executions kết thúc lỗi |
+| `app.ai.tool.execution.completed` | Completed tool executions |
+| `app.ai.tool.execution.failed` | Tool executions ending in failure |
 
-Nếu completed = 0 và failed = 0, chưa có lần thực thi nào. Nếu completed = 100 và failed = 0, đã có 100 executions và không có lỗi được ghi nhận. Nếu completed không có series nhưng failed = 0, instrumentation có thể chưa đủ để kết luận.
+If `completed = 0` and `failed = 0`, no execution has occurred yet. If `completed = 100` and `failed = 0`, 100 executions ran with zero recorded failures. If `completed` has no series while `failed = 0`, instrumentation may be insufficient to draw conclusions.
 
-Trong nhiều trường hợp, một Timer có thể cung cấp count và outcome tag thay cho Counter trùng nghĩa. Điều quan trọng là hợp đồng metric xác định rõ **đơn vị quan sát** và cách tạo series.
+In many cases, a single Timer with `count` and an `outcome` tag can substitute for duplicate Counters. What matters is that the metric contract defines the **unit of observation** and how series are created.
 
-## 4. Missing data có nhiều nguyên nhân
+## 4. Missing Data Has Multiple Causes
 
-Không có dữ liệu là một triệu chứng; muốn hiểu nó, cần xác định missing ở tầng nào.
+Missing data is a symptom; to understand it, locate which layer is missing it.
 
-| Tầng | Nguyên nhân | Ví dụ |
+| Layer | Cause | Example |
 | --- | --- | --- |
-| Application | Code path chưa chạy hoặc meter lazy chưa đăng ký | Chưa có tool invocation |
-| Instrumentation | Meter bị filter hoặc sai registry | MeterFilter.deny() |
-| Actuator/exporter | Endpoint chưa expose hoặc sai base path | Không thấy /actuator/prometheus |
-| Scrape | Target DOWN, auth/path/network lỗi | Prometheus không lấy được metrics |
-| Storage | Retention, ingestion failure hoặc stale series | Không còn sample trong query range |
-| Query | Sai metric name/label/range | Filter outcome=ok nhưng value là success |
-| Dashboard | Null được đổi thành 0 | Panel hiện false green |
-| Evaluation pipeline | Batch chưa chạy, evaluator lỗi hoặc case bị skip | Không có verdict |
+| Application | Code path has not run or lazy meter not registered | No tool invocation yet |
+| Instrumentation | Meter filtered out or wrong registry | `MeterFilter.deny()` |
+| Actuator/exporter | Endpoint not exposed or wrong base path | `/actuator/prometheus` unavailable |
+| Scrape | Target DOWN, auth/path/network failure | Prometheus fails to scrape metrics |
+| Storage | Retention, ingestion failure, or stale series | No samples left in query range |
+| Query | Wrong metric name/label/range | Filtering `outcome=ok` when value is `success` |
+| Dashboard | Null converted to 0 | Panel shows false green |
+| Evaluation pipeline | Batch not run, evaluator error, or case skipped | No verdict |
 
-### 4.1. Kiểm tra theo thứ tự
+### 4.1. Check in Order
 
 ~~~mermaid
 flowchart TD
-    A["Panel trống hoặc query rỗng"] --> B{"Target có được scrape?"}
-    B -->|Không| C["Kiểm tra up, target health, path, auth, network"]
-    B -->|Có| D{"Metric có trong scrape output?"}
-    D -->|Không| E["Kiểm tra MeterRegistry, lazy registration, filters, labels"]
-    D -->|Có| F{"Selector có khớp series?"}
-    F -->|Không| G["Sửa metric name, label matchers, range"]
-    F -->|Có| H{"Hàm truy vấn có đủ sample?"}
-    H -->|Không| I["Kiểm tra rate window, scrape interval, staleness"]
-    H -->|Có| J["Đọc giá trị và đơn vị; phân biệt zero/NaN"]
+    A["Empty panel or empty query"] --> B{"Is the target being scraped?"}
+    B -->|No| C["Check up, target health, path, auth, network"]
+    B -->|Yes| D{"Is the metric in scrape output?"}
+    D -->|No| E["Check MeterRegistry, lazy registration, filters, labels"]
+    D -->|Yes| F{"Does selector match series?"}
+    F -->|No| G["Fix metric name, label matchers, range"]
+    F -->|Yes| H{"Does query function have enough samples?"}
+    H -->|No| I["Check rate window, scrape interval, staleness"]
+    H -->|Yes| J["Read value and unit; distinguish zero/NaN"]
 ~~~
 
-Không nên bắt đầu bằng cách thêm or vector(0) vào mọi truy vấn. Trước hết phải biết **vì sao series bị thiếu**.
+Do not start by slapping `or vector(0)` onto every query. First understand **why the series is missing**.
 
-## 5. Prometheus data model: empty vector không phải zero
+## 5. Prometheus Data Model: Empty Vector Is Not Zero
 
-PromQL trả về một trong các dạng kết quả:
+PromQL returns one of four result types:
 
-- **Instant vector:** tập các time series có sample tại thời điểm đánh giá.
-- **Range vector:** tập các dải sample trong một khoảng thời gian.
-- **Scalar:** một giá trị số đơn.
-- **String:** chuỗi (hiếm dùng trong dashboard thông thường).
+- **Instant vector:** set of time series with a sample at the evaluation timestamp.
+- **Range vector:** set of sample ranges over a time span.
+- **Scalar:** a single numeric value.
+- **String:** a string value (rarely used in typical dashboards).
 
-Một selector:
+A selector:
 
 ~~~promql
 app_ai_tool_execution_failed_total
 ~~~
 
-nếu không tìm thấy series sẽ trả **empty instant vector**. Nó không tự tạo một series với giá trị 0.
+if no matching series is found, returns an **empty instant vector**. It does not synthesize a series with value 0.
 
-### 5.1. sum() trên dữ liệu rỗng
+### 5.1. `sum()` Over Empty Data
 
-Một hiểu lầm thường gặp là:
+A common misconception is that:
 
 ~~~promql
 sum(app_ai_tool_execution_failed_total)
 ~~~
 
-sẽ trả 0 nếu không có series. Thực tế, phép tổng hợp trên empty vector trả về **empty vector**, không tự tạo scalar 0. Nếu dashboard muốn hiển thị 0, phải định nghĩa rõ fallback và điều kiện đảm bảo rằng missing thực sự có nghĩa zero.
+returns 0 when no series exist. In reality, aggregating an empty vector returns an **empty vector**, not a scalar 0. If a dashboard wants to display 0, define an explicit fallback and verify conditions ensuring missing truly means zero.
 
-### 5.2. Phép so sánh cũng không tự tạo series
+### 5.2. Comparisons Do Not Synthesize Series Either
 
 ~~~promql
 app_ai_tool_execution_failed_total == 0
 ~~~
 
-Chỉ lọc các series tồn tại và có giá trị 0. Nếu series không tồn tại, kết quả vẫn rỗng. Không thể dùng biểu thức này để phát hiện đồng thời cả zero và missing.
+This only filters existing series whose value equals 0. If the series does not exist, the result remains empty. You cannot use this expression to catch both zero and missing at once.
 
-### 5.3. NaN không phải zero
+### 5.3. `NaN` Is Not Zero
 
-Ví dụ:
+Example:
 
 ~~~promql
 0 / 0
 ~~~
 
-Phép chia 0/0 cho NaN; phép chia một số dương cho 0 có thể cho +Inf theo số học IEEE 754. NaN biểu thị **Not a Number**, không có nghĩa metric bằng 0. Cần kiểm tra mẫu số, selector và cách hiển thị của dashboard.
+Dividing `0/0` yields `NaN`; dividing a positive number by 0 can yield `+Inf` under IEEE 754 arithmetic. `NaN` means **Not a Number**, not that the metric equals 0. Inspect the denominator, selector, and dashboard rendering behavior.
 
-Một số panel có thể ẩn NaN, hiển thị null hoặc để trống tùy frontend. Đừng dựa vào màu sắc hoặc nhãn hiển thị để suy luận; xem query result và raw value.
+Some panels hide `NaN`, show null, or leave blank depending on the frontend. Never infer solely from colors or display labels; inspect the query result and raw values.
 
-## 6. up: target scrape thành công hay thất bại
+## 6. `up`: Target Scrape Succeeded or Failed
 
-Prometheus tạo metric up cho mỗi target được scrape:
+Prometheus generates the `up` metric for every scraped target:
 
-- up = 1: lần scrape gần nhất của target thành công.
-- up = 0: lần scrape gần nhất thất bại.
-- Không có series up: target không có trong phạm vi discovery/query hoặc series không còn hiện diện trong thời gian tra cứu.
+- `up = 1`: the target's most recent scrape succeeded.
+- `up = 0`: the most recent scrape failed.
+- No `up` series: target is outside discovery/query scope or no longer present within the lookup window.
 
-Ví dụ:
+Example:
 
 ~~~promql
 up{job="spring-ai"}
 ~~~
 
-Kiểm tra target nào đang scrape:
+Check which targets are failing scrapes:
 
 ~~~promql
 up{job="spring-ai"} == 0
 ~~~
 
-Biểu thức thứ hai chỉ trả về các series up hiện có với giá trị 0; target không còn series up sẽ không xuất hiện trong kết quả.
+The second expression returns only existing `up` series with value 0; targets with no `up` series will not appear in the result.
 
-### 6.1. Target DOWN khác metric ứng dụng bằng 0
+### 6.1. Target DOWN Differs from Application Metric Being 0
 
-Nếu up=0, Prometheus không lấy được scrape thành công. Một Counter ứng dụng không được cập nhật trong lần scrape đó không có nghĩa Counter bằng 0. Giá trị cũ có thể còn trong storage theo quy tắc staleness/lookback, hoặc query range có thể chứa những sample trước khi target lỗi.
+If `up=0`, Prometheus did not obtain a successful scrape. An application Counter not updating during that scrape does not mean the Counter is 0. Older values may persist in storage under staleness/lookback rules, or a range query may include samples from before the target failed.
 
-Không diễn giải một biểu đồ phẳng trong lúc target DOWN như hệ thống không phát sinh lỗi.
+Do not interpret a flat chart while the target is DOWN as the system having zero errors.
 
-### 6.2. Target không tồn tại trong discovery
+### 6.2. Target Missing from Discovery
 
-Nếu target bị xóa khỏi service discovery hoặc relabeling loại bỏ, up có thể biến mất sau khi Prometheus xử lý stale marker. Cần theo dõi cả **target inventory/expected targets** nếu muốn cảnh báo target biến mất; up đơn lẻ không thể phát hiện mọi target lẽ ra phải tồn tại nhưng chưa bao giờ được discovery.
+If a target disappears from service discovery or gets dropped by relabeling, `up` can vanish after Prometheus processes stale markers. Track **target inventory/expected targets** too if you want to alert on missing targets; `up` alone cannot detect targets that should exist but were never discovered.
 
-## 7. Staleness và lookback: vì sao series có thể biến mất
+## 7. Staleness and Lookback: Why Series Can Disappear
 
-Prometheus lưu samples theo timestamp. Khi một series không còn được scrape hoặc không còn xuất hiện trong exposition, hệ thống có thể đánh dấu series là **stale**. Instant query chỉ chọn sample phù hợp với quy tắc lookback và staleness.
+Prometheus stores samples with timestamps. When a series stops being scraped or disappears from exposition, the system can mark the series **stale**. Instant queries only select samples satisfying lookback and staleness rules.
 
-### 7.1. Lookback delta
+### 7.1. Lookback Delta
 
-Prometheus instant selector thường tìm sample mới nhất trong lookback window (mặc định phổ biến là 5 phút, có thể cấu hình khác). Nếu không có sample đủ mới, series không xuất hiện trong instant vector.
+A Prometheus instant selector typically looks for the most recent sample within a lookback window (commonly 5 minutes by default, configurable). If no sample is recent enough, the series drops out of the instant vector.
 
-Điều này có nghĩa:
+This means:
 
-- Một metric từng có giá trị 5 phút trước có thể không còn xuất hiện trong instant query sau khi stale/lookback hết hiệu lực.
-- Một series không có sample mới không thể được xem là zero.
-- Range query có thể vẫn hiển thị lịch sử trước thời điểm series stale.
+- A metric that had a value 5 minutes ago can vanish from instant queries once staleness/lookback expires.
+- A series with no fresh samples cannot be treated as zero.
+- Range queries may still show history prior to when the series went stale.
 
-### 7.2. absent() và absent_over_time()
+### 7.2. `absent()` and `absent_over_time()`
 
-absent() trả về một series giá trị 1 nếu biểu thức đầu vào không có series; nếu có ít nhất một series, nó không trả về kết quả.
+`absent()` returns a single series with value 1 if the input expression yields no series; if at least one series exists, it returns empty.
 
 ~~~promql
 absent(app_ai_request_completed_total)
 ~~~
 
-Truy vấn này có thể giúp cảnh báo metric family không tồn tại, nhưng không phân biệt metric chưa đăng ký với scrape failure hoặc query sai tên. Phải kết hợp với up và expected target.
+This query helps alert when a metric family is completely absent, though it does not distinguish an unregistered metric from a scrape failure or typo in the query name. Pair it with `up` and expected targets.
 
-absent_over_time() kiểm tra không có sample trong một khoảng thời gian:
+`absent_over_time()` checks for zero samples over a time range:
 
 ~~~promql
 absent_over_time(app_ai_request_completed_total[10m])
 ~~~
 
-Điều này hữu ích khi muốn phát hiện metric không xuất hiện trong 10 phút. Tuy nhiên, nếu service thật sự không có traffic hoặc meter chỉ đăng ký theo nhu cầu, cảnh báo có thể false positive. Cần thiết kế metric heartbeat/registration hoặc điều kiện traffic tương ứng.
+This is useful to detect a metric missing for 10 minutes. However, if the service truly receives no traffic or uses lazy registration, the alert can false-positive. Pair with a heartbeat/registration metric or traffic conditions.
 
-## 8. Phát hiện missing theo từng nhóm
+## 8. Detecting Missing Data Per Group
 
-absent() thường được dùng để phát hiện **toàn bộ selector không có kết quả**. Nhưng nếu một metric có nhiều label values, chỉ một nhóm bị thiếu trong khi các nhóm khác vẫn tồn tại thì absent() không báo missing cho nhóm riêng đó.
+`absent()` is typically used when **an entire selector returns nothing**. If a metric has multiple label values and only one group is missing while others exist, `absent()` will not report that specific missing group.
 
-Ví dụ có retrieval và order nhưng payment chưa có series:
+For example, `retrieval` and `order` exist while `payment` has no series yet:
 
 ~~~text
 app_ai_tool_execution_completed_total{tool_family="retrieval"} 10
 app_ai_tool_execution_completed_total{tool_family="order"} 7
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~promql
 absent(app_ai_tool_execution_completed_total)
 ~~~
 
-trả về empty vector vì metric family vẫn có ít nhất một series. Nó không chỉ ra payment bị thiếu.
+returns an empty vector because the metric family still has at least one series. It does not indicate `payment` is missing.
 
-### 8.1. Dùng metric info làm tập dimension kỳ vọng
+### 8.1. Using an Info Metric as Expected Dimensions
 
-Nếu ứng dụng phát metric info cho các tool families đã cấu hình:
+If the application emits an info metric for configured tool families:
 
 ~~~text
 app_ai_tool_family_info{tool_family="retrieval"} 1
@@ -296,7 +296,7 @@ app_ai_tool_family_info{tool_family="order"} 1
 app_ai_tool_family_info{tool_family="payment"} 1
 ~~~
 
-có thể so sánh dimension kỳ vọng với dimension thực tế:
+you can compare expected dimensions against actual dimensions:
 
 ~~~promql
 app_ai_tool_family_info
@@ -306,9 +306,9 @@ group by (tool_family) (
 )
 ~~~
 
-Kết quả là các tool families có trong danh mục nhưng chưa có series execution. Đây là **chưa thấy execution series**, không tự động là lỗi; có thể tool chưa được gọi. Dashboard nên ghi nhãn rõ “chưa có execution sample”.
+The result lists tool families present in the catalog that do not yet have execution series. That means **no execution series seen yet**, not automatically an error; the tool may simply not have been called. Dashboards should clearly label it "no execution samples yet".
 
-Nếu muốn hiển thị zero executions, có thể dùng tập info để dựng giá trị 0:
+If you want to display zero executions, you can use the info set to synthesize 0:
 
 ~~~promql
 sum by (tool_family) (
@@ -320,29 +320,29 @@ or on (tool_family)
 )
 ~~~
 
-max by (tool_family) loại bỏ các bản sao của cùng một family nếu info metric được scrape từ nhiều instance. Truy vấn giả định info metric được đăng ký cho đúng tập tool families và execution Counter được khởi tạo/được export phù hợp. Nếu mục tiêu là rate trong cửa sổ, cần áp dụng rate() trước khi tổng hợp và bảo đảm đủ samples; không thay một rate rỗng do thiếu scrape thành zero một cách mù quáng.
+`max by (tool_family)` deduplicates identical families when the info metric is scraped across multiple instances. This query assumes the info metric is registered for the exact set of tool families and the execution Counter is initialized/exported properly. If the goal is a windowed rate, apply `rate()` before aggregating and ensure enough samples; never blindly turn an empty rate caused by missed scrapes into zero.
 
-### 8.2. Missing label combination có thể là hợp lệ
+### 8.2. A Missing Label Combination Can Be Valid
 
-Không phải mọi tổ hợp outcome × tool_family đều phải tồn tại. Nếu payment chưa từng timeout, series payment/timeout có thể chưa được tạo. Để khẳng định **0 timeout**, cần một trong các cách:
+Not every `outcome × tool_family` combination has to exist. If `payment` has never timed out, `payment/timeout` may not exist yet. To assert **0 timeouts**, use one of:
 
-- Pre-initialize Counter cho mọi tổ hợp hợp lệ và exporter xuất chúng.
-- Dùng metric info cho tập tổ hợp kỳ vọng và fallback zero có điều kiện.
-- Dùng event store/aggregation job tạo báo cáo có mẫu số đầy đủ.
+- Pre-initialize Counters for all valid combinations and ensure the exporter emits them.
+- Use an info metric for expected combinations with conditional zero fallback.
+- Use an event store/aggregation job generating reports with complete denominators.
 
-Không tạo tất cả tổ hợp nếu taxonomy quá lớn; việc pre-initialize cũng làm tăng cardinality. Chỉ khởi tạo những dimension thực sự cần cho vận hành.
+Do not pre-initialize every combination if the taxonomy is huge; pre-initialization increases cardinality too. Only initialize dimensions truly needed operationally.
 
-### 8.3. absent_over_time không chứng minh service không chạy
+### 8.3. `absent_over_time` Does Not Prove the Service Is Down
 
-absent_over_time(metric[10m]) chỉ chứng minh không có sample phù hợp trong cửa sổ đó. Nguyên nhân có thể là không có event, meter lazy, scrape lỗi hoặc metric bị đổi tên. Kết hợp với up, metric heartbeat/application info, request counter và expected target inventory.
+`absent_over_time(metric[10m])` only proves no matching sample arrived in that window. The cause could be zero events, lazy meters, scrape failures, or renamed metrics. Combine with `up`, heartbeat/application info metrics, request counters, and expected target inventory.
 
-## 9. Thiết kế metric để biểu diễn completeness và freshness
+## 9. Designing Metrics for Completeness and Freshness
 
-Nếu dashboard cần phân biệt no traffic với telemetry failure, hãy đo **tình trạng quan sát** như một phần của hệ thống.
+If a dashboard must separate no traffic from telemetry failure, measure **observability health** as part of the system.
 
-### 9.1. Application heartbeat
+### 9.1. Application Heartbeat
 
-Một Gauge hoặc Info metric có thể được đăng ký khi ứng dụng khởi động:
+A Gauge or Info metric can be registered at application startup:
 
 ~~~java
 Gauge.builder("app.ai.telemetry.ready",
@@ -351,34 +351,34 @@ Gauge.builder("app.ai.telemetry.ready",
         .register(registry);
 ~~~
 
-Nguồn telemetryState phải được giữ sống và cập nhật đúng vòng đời. Giá trị 1 cho biết instrumentation đã khởi tạo theo contract; nó không chứng minh mọi meter đều hoạt động hoặc mọi sự kiện đều được ghi.
+`telemetryState` must remain strongly referenced and follow lifecycle updates. Value 1 means instrumentation initialized per contract; it does not prove every meter works or no events were dropped.
 
-Một metric info tĩnh như service build metadata có thể giúp xác định service/version đã được scrape. Đừng dùng timestamp làm label; nếu cần thời gian heartbeat, dùng Gauge numeric với epoch seconds hoặc timestamp metric theo quy ước đã chọn.
+A static info metric like service build metadata helps confirm the service/version is being scraped. Never use timestamps as labels; if a heartbeat timestamp is needed, use a numeric Gauge with epoch seconds or a timestamp metric per chosen convention.
 
-### 9.2. Heartbeat khác traffic
+### 9.2. Heartbeat Differs from Traffic
 
-Một service có thể healthy nhưng không có request. Vì vậy:
+A service can be healthy with zero requests. Therefore:
 
-- Heartbeat/target health trả lời **service có được quan sát và telemetry sẵn sàng không?**
-- Request counter trả lời **có traffic không?**
-- Error counter trả lời **đã quan sát bao nhiêu lỗi?**
-- Evaluation batch counter trả lời **đã chạy bao nhiêu ca?**
+- Heartbeat/target health answers **is the service observed and telemetry ready?**
+- Request counter answers **is there traffic?**
+- Error counter answers **how many errors were observed?**
+- Evaluation batch counter answers **how many cases ran?**
 
-Không dùng một metric thay cho cả bốn câu hỏi.
+Do not use one metric to answer all four questions.
 
-### 9.3. Freshness của dữ liệu
+### 9.3. Data Freshness
 
-Một panel có thể có sample cũ nhưng không có sample mới. Cần theo dõi thời điểm quan sát gần nhất hoặc heartbeat. Với một Gauge timestamp do ứng dụng cập nhật:
+A panel can have old samples without fresh ones. Track the timestamp of the last observation or heartbeat. With an application-updated timestamp Gauge:
 
 ~~~promql
 time() - app_ai_telemetry_last_successful_observation_timestamp_seconds
 ~~~
 
-Kết quả là tuổi của lần quan sát thành công gần nhất tính bằng giây, nếu metric timestamp có mặt. Nếu selector rỗng, kết quả vẫn rỗng; cần một alert missing riêng. Timestamp phải là giá trị sample theo epoch seconds, không phải label.
+The result is the age of the last successful observation in seconds, when the timestamp metric is present. If the selector is empty, the result is empty; pair with a separate missing alert. The timestamp must be the sample value in epoch seconds, never a label.
 
-### 9.4. Completeness và coverage cho evaluation
+### 9.4. Completeness and Coverage for Evaluation
 
-Một batch có 100 cases:
+A batch has 100 cases:
 
 ~~~text
 cases_expected = 100
@@ -389,43 +389,43 @@ cases_fail = 12
 cases_inconclusive = 4
 ~~~
 
-Ta có:
+We have:
 
 - **Completion coverage** = 96/100 = 96%.
-- **Pass rate trên ca có kết luận** = 80/(80+12) ≈ 86,96%.
-- **Inconclusive rate trên ca hoàn tất** = 4/96 ≈ 4,17%.
-- **Pass yield trên toàn bộ ca kỳ vọng** = 80/100 = 80%.
+- **Pass rate on conclusive cases** = 80/(80+12) ≈ 86.96%.
+- **Inconclusive rate on completed cases** = 4/96 ≈ 4.17%.
+- **Pass yield on all expected cases** = 80/100 = 80%.
 
-Không thể chỉ báo một tỷ lệ mà không nêu mẫu số. Bốn ca INCONCLUSIVE và bốn ca chưa hoàn tất là hai nhóm khác nhau; cả hai đều cần được thể hiện riêng.
+Never report a single ratio without stating the denominator. Four INCONCLUSIVE cases and four unfinished cases are two distinct groups; both must be surfaced separately.
 
-Một batch chưa chạy không có pass rate bằng 0% hay 100%. Nó có **No evaluation data**.
+A batch that has not run does not have a 0% or 100% pass rate. It has **No evaluation data**.
 
-## 10. Dashboard: thể hiện rõ No data, No traffic và Zero
+## 10. Dashboards: Clearly Displaying No Data, No Traffic, and Zero
 
-Dashboard là nơi missing data dễ bị biến thành false green nhất. Cần quy định trạng thái hiển thị cho từng panel.
+Dashboards are where missing data most easily turns into a false green. Define display states for every panel.
 
-### 10.1. Bốn trạng thái panel
+### 10.1. Four Panel States
 
-| Trạng thái | Điều kiện | Cách hiển thị đề xuất |
+| State | Condition | Recommended display |
 | --- | --- | --- |
-| **Zero** | Có sample hợp lệ và giá trị bằng 0 | Hiển thị 0 cùng đơn vị |
-| **No traffic** | Telemetry hoạt động nhưng không có request trong cửa sổ | Hiển thị “No traffic” |
-| **No data** | Không có sample hoặc query rỗng, chưa xác định nguyên nhân | Hiển thị “No data” |
-| **Telemetry unavailable** | Target down, scrape lỗi hoặc heartbeat mất | Cảnh báo riêng, không tô xanh |
+| **Zero** | Valid sample exists and value equals 0 | Display 0 with unit |
+| **No traffic** | Telemetry works yet zero requests in window | Display "No traffic" |
+| **No data** | No sample or empty query, cause undetermined | Display "No data" |
+| **Telemetry unavailable** | Target down, scrape error, or lost heartbeat | Separate warning, never paint green |
 
-Nếu một panel chỉ hỗ trợ số, có thể dùng null/NaN/no value state và thêm panel trạng thái scrape/heartbeat. Đừng ép mọi trạng thái về số 0 chỉ để đồ thị liên tục.
+If a panel only supports numeric values, use null/NaN/no-value states alongside a scrape/heartbeat status panel. Never force every state to 0 just to keep a line chart continuous.
 
-### 10.2. Grafana No Data và Null handling
+### 10.2. Grafana No Data and Null Handling
 
-Grafana có các lựa chọn xử lý No Data/Null ở cấp panel hoặc alert rule tùy phiên bản và loại datasource. Cần kiểm tra cấu hình thực tế:
+Grafana provides No Data/Null handling options at the panel or alert rule level depending on version and datasource type. Check actual configuration:
 
-- No Data có thể được hiển thị là N/A hoặc chuyển thành trạng thái alert.
-- Null có thể bị nối đường, bỏ qua hoặc thay thế tùy chế độ hiển thị.
-- Alert rule có thể phân biệt Normal, Pending, Alerting, No Data và Error.
+- No Data can render as N/A or trigger a dedicated alert state.
+- Null can be connected, skipped, or replaced depending on display mode.
+- Alert rules can distinguish Normal, Pending, Alerting, No Data, and Error.
 
-Không mặc định Grafana luôn chuyển empty query thành zero. Xem query inspector, raw data và alert state của phiên bản đang dùng.
+Never assume Grafana automatically turns empty queries into zero. Inspect the query inspector, raw data, and alert states for your exact version.
 
-### 10.3. Ví dụ bố cục dashboard
+### 10.3. Example Dashboard Layout
 
 ~~~text
 ┌───────────────────────────────┬───────────────────────────────┐
@@ -440,39 +440,39 @@ Không mặc định Grafana luôn chuyển empty query thành zero. Xem query i
 └───────────────────────────────┴───────────────────────────────┘
 ~~~
 
-Ví dụ cho thấy **zero failures** chỉ có thể diễn giải cùng với traffic/execution count và health. Evaluation pass rate cần mẫu số decided cases và coverage riêng.
+This example shows **zero failures** can only be interpreted alongside traffic/execution counts and health. Evaluation pass rate needs the decided-cases denominator and separate coverage.
 
-## 11. Alerting: cảnh báo zero, missing và stale khác nhau
+## 11. Alerting: Zero, Missing, and Stale Alerts Differ
 
-Một alert nên nêu rõ trạng thái đang phát hiện:
+An alert should state clearly which condition it detects:
 
-### 11.1. Cảnh báo target scrape failure
+### 11.1. Alert on Target Scrape Failure
 
 ~~~promql
 up{job="spring-ai"} == 0
 ~~~
 
-Đây là target có series up nhưng scrape gần nhất thất bại. Cần xử lý up missing riêng.
+This catches targets with an `up` series whose latest scrape failed. Handle missing `up` separately.
 
-### 11.2. Cảnh báo metric family không có sample
+### 11.2. Alert on Metric Family Having No Samples
 
 ~~~promql
 absent_over_time(app_ai_request_completed_total[10m])
 ~~~
 
-Alert này cần điều kiện traffic/expected target phù hợp; nếu service không có request trong 10 phút, nó có thể là false positive nếu metric chỉ phát sinh khi request chạy.
+This alert requires appropriate traffic/expected-target conditions; if the service receives no requests for 10 minutes, it can false-positive when metrics are only created on request execution.
 
-### 11.3. Cảnh báo application heartbeat mất
+### 11.3. Alert on Lost Application Heartbeat
 
 ~~~promql
 absent_over_time(app_ai_telemetry_ready[5m])
 ~~~
 
-Có thể dùng nếu metric được đăng ký ngay khi ứng dụng khởi động và được scrape định kỳ. Kết hợp với up để phân biệt target down với instrumentation không xuất heartbeat.
+Useful if the metric is registered at application startup and scraped periodically. Pair with `up` to separate target down from instrumentation failing to emit heartbeat.
 
-### 11.4. Cảnh báo có traffic nhưng không có execution metric
+### 11.4. Alert on Traffic Present Without Execution Metrics
 
-Giả sử request counter được pre-initialize và tool executions chỉ phát khi được gọi:
+Suppose the request counter is pre-initialized while tool executions emit only when called:
 
 ~~~promql
 sum(rate(app_ai_request_completed_total[5m])) > 0
@@ -480,33 +480,33 @@ and
 absent_over_time(app_ai_tool_execution_completed_total[5m])
 ~~~
 
-Đây chỉ là tín hiệu cần điều tra nếu hợp đồng ứng dụng kỳ vọng request có tool executions. Nếu nhiều request là chat-only, không thể coi thiếu tool execution là lỗi. Cần thêm route/case type hoặc một expected component metric.
+This is only worth investigating if the application contract expects requests to invoke tools. If many requests are chat-only, missing tool executions is not an error. Add `route`/`case_type` or an expected-component metric.
 
-### 11.5. Không cảnh báo “zero errors” như sự cố
+### 11.5. Do Not Alert on "Zero Errors" as an Incident
 
-Điều kiện:
+Condition:
 
 ~~~promql
 app_ai_tool_execution_failed_total == 0
 ~~~
 
-thường không phải alert; đó là trạng thái tốt nếu series tồn tại, traffic và telemetry đều hợp lệ. Alert nên tập trung vào error rate tăng, missing series, scrape failure hoặc heartbeat mất. **Zero không phải sự cố; zero không có bằng chứng mới là vấn đề.**
+is normally not an incident; it is a healthy state when the series exists, traffic is present, and telemetry is valid. Alerts should target rising error rates, missing series, scrape failures, or lost heartbeats. **Zero is not an incident; zero without evidence is the problem.**
 
-## 12. or vector(0) và nguy cơ tạo false zero
+## 12. `or vector(0)` and the Risk of Creating False Zeros
 
-PromQL có thể dùng phép toán set **or** để cung cấp fallback khi biểu thức bên trái không có series:
+PromQL can use the **or** set operator to supply a fallback when the left-hand expression returns no series:
 
 ~~~promql
 sum(rate(app_ai_tool_execution_failed_total[5m])) or vector(0)
 ~~~
 
-Nếu vế trái có kết quả, nó được giữ. Nếu vế trái rỗng, vector(0) tạo một instant vector có giá trị 0 và không có labels. Điều này có thể hữu ích cho **một tổng số toàn cục** khi nhóm đã xác minh rằng không có series đồng nghĩa với không có sự kiện trong phạm vi đo.
+If the left side has results, they are kept. If the left side is empty, `vector(0)` creates an instant vector with value 0 and no labels. This can be useful for **a single global total** once the team has verified that missing series truly means zero events in scope.
 
-Nhưng nó cũng có thể che giấu target không scrape được, metric name bị đổi sau deploy, meter bị filter/chưa đăng ký, selector viết sai, hoặc không có traffic. Vì vậy, fallback zero chỉ nên dùng khi có tín hiệu độc lập chứng minh **nguồn dữ liệu đang hoạt động và phạm vi quan sát đã được đăng ký**.
+However, it can also mask unreachable targets, renamed metrics after deploy, filtered/unregistered meters, typos in selectors, or zero traffic. Therefore, use a zero fallback only when an independent signal proves **the data source is active and the observation scope is registered**.
 
-### 12.1. vector(0) không tự giữ labels
+### 12.1. `vector(0)` Does Not Preserve Labels
 
-Giả sử panel muốn hiển thị số tool failures theo tool_family. Truy vấn:
+Suppose a panel displays tool failures by `tool_family`. Query:
 
 ~~~promql
 sum by (tool_family) (
@@ -514,11 +514,11 @@ sum by (tool_family) (
 ) or vector(0)
 ~~~
 
-vector(0) không biết những tool_family nào cần hiển thị. Khi dữ liệu bên trái rỗng, nó chỉ tạo một series không có label tool_family. Khi vế trái có các series mang label tool_family, label set rỗng của vector(0) cũng không khớp với chúng nên có thể xuất thêm một series zero không nhãn bên cạnh các nhóm. Vì vậy, không dùng fallback này cho panel phân nhóm; hãy dùng metric info/pre-initialization nếu cần zero theo từng family.
+`vector(0)` does not know which `tool_family` values to display. When the left side is empty, it produces a single unlabeled series. When the left side has series with `tool_family` labels, `vector(0)`'s empty label set does not match them either, so it can emit an extra unlabeled zero series alongside the grouped ones. Never use this fallback on grouped panels; use info metrics/pre-initialization if per-family zeros are needed.
 
-### 12.2. Tạo fallback theo một tập nhóm đã biết
+### 12.2. Creating Fallbacks Over a Known Group Set
 
-Nếu ứng dụng có một metric info được khởi tạo cho danh sách tool families được hỗ trợ:
+If the application initializes an info metric for supported tool families:
 
 ~~~text
 app_ai_tool_family_info{tool_family="retrieval"} 1
@@ -526,7 +526,7 @@ app_ai_tool_family_info{tool_family="order"} 1
 app_ai_tool_family_info{tool_family="payment"} 1
 ~~~
 
-có thể dùng nó làm tập giá trị chuẩn để tạo zero cho các nhóm không có failure:
+you can use it as the canonical value set to synthesize zeros for families without failures:
 
 ~~~promql
 sum by (tool_family) (
@@ -538,11 +538,11 @@ or on (tool_family)
 )
 ~~~
 
-Vế phải tạo giá trị 0 nhưng giữ label tool_family từ metric info; max by loại bỏ bản sao cùng family từ nhiều instance. Đây là kỹ thuật phù hợp khi **danh sách nhóm kỳ vọng đã biết và được đăng ký ổn định**. Metric info phải được khởi tạo đúng, có cardinality thấp và được giám sát độc lập; nếu chính nó cũng missing, fallback không thể tạo các nhóm mong đợi.
+The right side produces 0 while retaining the `tool_family` label from the info metric; `max by` deduplicates identical families across multiple instances. This technique works when **expected groups are known and stably registered**. The info metric must be properly initialized, low-cardinality, and independently monitored; if it goes missing too, the fallback cannot synthesize expected groups.
 
-### 12.3. Pre-initialize series thường rõ ràng hơn fallback
+### 12.3. Pre-Initializing Series Is Often Clearer Than Fallbacks
 
-Với một tập outcome/tool family hữu hạn, có thể đăng ký Counter ngay khi ứng dụng khởi tạo:
+For a bounded outcome/tool family set, register Counters at application startup:
 
 ~~~java
 for (ToolFamily family : ToolFamily.values()) {
@@ -552,17 +552,17 @@ for (ToolFamily family : ToolFamily.values()) {
 }
 ~~~
 
-Khi registry/exporter hỗ trợ và meter đã được đăng ký, series có thể xuất với giá trị ban đầu 0. Nếu dùng lazy instrumentation chỉ tạo meter khi có lỗi, series sẽ không tồn tại cho nhóm chưa từng lỗi.
+When supported by the registry/exporter and the meter is registered, the series can export with an initial value of 0. With lazy instrumentation that creates meters only on failure, series will not exist for groups that have never failed.
 
-**Pre-initialize chỉ giải quyết missing do meter chưa được đăng ký trong tập dimensions đã biết.** Nó không giải quyết scrape failure, exporter filter, sai query hoặc target biến mất.
+**Pre-initialization only solves missingness caused by unregistered meters in known dimensions.** It does not solve scrape failures, exporter filters, bad queries, or disappearing targets.
 
-## 13. Counter, Gauge và vòng đời meter trong Micrometer
+## 13. Counter, Gauge, and Meter Lifecycle in Micrometer
 
-Micrometer phân biệt giá trị tích lũy với giá trị tức thời. Việc khởi tạo meter và giữ nguồn dữ liệu sống ảnh hưởng tới việc series có xuất hiện hay không.
+Micrometer distinguishes cumulative values from instantaneous values. Initializing meters and keeping data sources alive determines whether series appear.
 
-### 13.1. Counter đăng ký trước và Counter đăng ký khi có lỗi
+### 13.1. Pre-Registered Counter vs. Counter Registered on Error
 
-Đăng ký trước:
+Pre-registered:
 
 ~~~java
 Counter failures = Counter.builder("app.ai.tool.execution.failed")
@@ -570,10 +570,10 @@ Counter failures = Counter.builder("app.ai.tool.execution.failed")
         .tag("tool_family", "retrieval")
         .register(registry);
 
-// Chưa increment; counter đã được đăng ký với giá trị ban đầu 0.
+// Not incremented yet; counter is registered with initial value 0.
 ~~~
 
-Đăng ký lazy trong nhánh lỗi:
+Lazy registration in the error branch:
 
 ~~~java
 if (toolFailed) {
@@ -584,15 +584,15 @@ if (toolFailed) {
 }
 ~~~
 
-Trong ví dụ thứ hai, nếu tool chưa từng lỗi thì meter có thể chưa được đăng ký và series không xuất hiện. Đây là khác biệt quan trọng khi thiết kế dashboard theo outcome.
+In the second example, if the tool has never failed, the meter may not be registered and the series will not appear. This is a crucial distinction when designing dashboards by outcome.
 
-### 13.2. Counter chỉ tăng, không dùng để biểu diễn trạng thái hiện tại
+### 13.2. Counters Only Increase; Never Represent Current State
 
-Counter biểu diễn tổng sự kiện tích lũy từ khi process/meter bắt đầu. Nếu Counter được đăng ký và chưa có event, giá trị 0 là hợp lệ. Khi process restart, Counter có thể reset; PromQL rate/increase được thiết kế để xử lý counter resets trong điều kiện scrape phù hợp.
+A Counter represents cumulative events since the process/meter started. When registered with no events yet, value 0 is valid. On process restart, Counters can reset; PromQL `rate`/`increase` handle counter resets under proper scraping conditions.
 
-Không dùng Counter để biểu diễn số request đang chạy. Dùng Gauge cho trạng thái tức thời.
+Never use a Counter to represent currently running requests. Use a Gauge for instantaneous state.
 
-### 13.3. Gauge bằng 0 khác Gauge không tồn tại
+### 13.3. A Gauge Equal to 0 Differs from a Non-Existent Gauge
 
 ~~~java
 AtomicInteger inFlight = new AtomicInteger(0);
@@ -602,47 +602,47 @@ Gauge.builder("app.ai.request.inflight",
         .register(registry);
 ~~~
 
-Nếu Gauge được đăng ký và source object còn sống, sample 0 nghĩa là **hiện không có request nào in-flight**. Nếu Gauge chưa được đăng ký, query có thể rỗng. Nếu source object bị thu gom bởi garbage collector, Gauge có thể không còn đo được giá trị mong đợi; cần giữ tham chiếu mạnh đến object trong suốt vòng đời.
+If the Gauge is registered and the source object is alive, a sample of 0 means **zero requests are currently in-flight**. If the Gauge was never registered, queries may return empty. If the source object is garbage-collected, the Gauge can stop reporting expected values; maintain a strong reference throughout the lifecycle.
 
-### 13.4. FunctionCounter và Gauge dựa trên object
+### 13.4. `FunctionCounter` and Object-Backed Gauges
 
-Một số meter đọc giá trị từ object được theo dõi. Nếu object không còn tồn tại, meter có thể ngừng cung cấp giá trị hoặc trả trạng thái không hợp lệ tùy loại và implementation. Không nên đăng ký Gauge với một object tạm thời rồi bỏ tham chiếu ngay sau đó.
+Some meters read values from a tracked object. If the object no longer exists, the meter may stop supplying values or return invalid states depending on type and implementation. Never register a Gauge against a temporary object whose reference is dropped immediately.
 
-Giữ nguồn state sống, kiểm tra scrape và kiểm tra lifecycle của bean/registry.
+Keep state sources alive, verify scrape output, and verify bean/registry lifecycles.
 
-### 13.5. Không increment một Counter chỉ để tạo zero
+### 13.5. Never Increment a Counter Just to Create a Zero
 
-Không tăng rồi trừ Counter để cố tạo sample zero; Counter không được thiết kế để giảm. Đăng ký meter mà không increment, hoặc khởi tạo một metric info/gauge phù hợp. Nếu exporter không xuất meter zero theo cấu hình đang dùng, xác minh bằng scrape thay vì giả định.
+Do not increment and subtract a Counter trying to create a zero sample; Counters are not designed to decrease. Register the meter without incrementing, or initialize an appropriate info/gauge metric. If your exporter configuration does not emit zero meters, verify via scrape rather than assuming.
 
-## 14. Đọc rate() và increase() khi thiếu sample
+## 14. Reading `rate()` and `increase()` When Samples Are Missing
 
-rate() và increase() cần đủ samples trong range vector để tính biến thiên. Nếu range có ít hơn hai samples, biểu thức thường không tạo kết quả cho series đó.
+`rate()` and `increase()` require enough samples in the range vector to compute change. If the range contains fewer than two samples, the expression typically yields no result for that series.
 
-Ví dụ:
+Example:
 
 ~~~promql
 rate(app_ai_tool_execution_failed_total[5m])
 ~~~
 
-Nếu target chỉ mới scrape một lần trong 5 phút hoặc metric vừa xuất hiện ở cuối cửa sổ, kết quả có thể rỗng. Điều đó **không có nghĩa rate bằng 0**.
+If the target was scraped only once in 5 minutes or the metric appeared near the end of the window, the result may be empty. That **does not mean the rate is 0**.
 
-### 14.1. Chọn range dựa trên scrape interval và traffic
+### 14.1. Pick Range Based on Scrape Interval and Traffic
 
-Nếu scrape interval là 30 giây, range 1 phút thường chỉ có khoảng hai hoặc ba samples khi scrape đều. Nếu có scrape delay, target restart hoặc metric mới xuất hiện, dữ liệu có thể không đủ. Range dài hơn thường tăng khả năng có đủ mẫu nhưng phản ứng chậm hơn.
+With a 30-second scrape interval, a 1-minute range typically contains only two or three samples under steady scraping. Scrape delays, target restarts, or newly appearing metrics can leave too few samples. Longer ranges increase sample availability at the cost of slower reaction.
 
-Chọn cửa sổ phù hợp với scrape interval, lưu lượng thực tế, độ trễ ingestion, mục tiêu alert/dashboard và độ dài của evaluation batch. Không dùng cùng một range cho mọi metric chỉ vì đó là mẫu copy từ dashboard khác.
+Choose windows matching scrape interval, real traffic, ingestion latency, alert/dashboard goals, and evaluation batch length. Never copy-paste the same range across every metric from another dashboard.
 
-### 14.2. increase() trả số sự kiện ước lượng trong range
+### 14.2. `increase()` Returns Estimated Events in the Range
 
 ~~~promql
 increase(app_ai_tool_execution_failed_total[15m])
 ~~~
 
-Đây là số tăng Counter ước lượng trong 15 phút, có thể được nội suy theo thời điểm samples ở hai đầu range. Nó không phải lúc nào cũng là số nguyên chính xác nếu scrape không khớp biên thời gian.
+This is the estimated Counter increase over 15 minutes, which may be extrapolated to the range boundaries. It is not always an exact integer when scrapes do not align with window edges.
 
-Nếu không đủ samples, kết quả vẫn có thể rỗng. Không thêm fallback zero trước khi xác định có traffic và scrape hoạt động.
+Without enough samples, the result can still be empty. Do not add a zero fallback before confirming traffic and healthy scraping.
 
-### 14.3. Tổng hợp không làm dữ liệu thiếu biến thành zero
+### 14.3. Aggregation Does Not Turn Missing Data into Zero
 
 ~~~promql
 sum by (tool_family) (
@@ -650,101 +650,101 @@ sum by (tool_family) (
 )
 ~~~
 
-Nếu một tool_family không có series đầu vào, nhóm đó không xuất hiện trong kết quả. sum không tự tạo mọi nhóm trong taxonomy. Cần metric info/pre-initialization nếu dashboard bắt buộc hiển thị tất cả nhóm với zero.
+If a `tool_family` has no input series, that group does not appear in the output. `sum` does not synthesize every group in the taxonomy. Use info metrics or pre-initialization if dashboards must display all groups at zero.
 
-## 15. Evaluation: score bằng 0 khác với chưa có kết quả
+## 15. Evaluation: Score of 0 Differs from No Result Yet
 
-Nguyên tắc zero/missing không chỉ áp dụng cho Prometheus. Trong hệ thống đánh giá Spring AI, một giá trị score bằng 0 có thể là kết quả hợp lệ theo rubric; một score không tồn tại có thể là evaluator chưa chạy, evaluator lỗi hoặc case chưa được chấm.
+The zero/missing principle does not apply only to Prometheus. In a Spring AI evaluation system, a score of 0 can be a valid rubric grade; a missing score can mean the evaluator never ran, errored, or the case was not graded.
 
-### 15.1. Relevance score
+### 15.1. Relevance Score
 
-| Trạng thái | Ý nghĩa | Cách báo cáo |
+| State | Meaning | How to report |
 | --- | --- | --- |
-| Score = 0.0 | Evaluator đã chấm và đánh giá không liên quan theo rubric | Giữ sample score 0 |
-| Score = 0.7 | Evaluator đã chấm, điểm trung bình theo rubric | Giữ sample score 0.7 |
-| Score missing | Không có kết quả score | UNKNOWN/NOT_EVALUATED |
-| Evaluator timeout | Judge không trả kết quả đúng deadline | EVALUATOR_ERROR hoặc INCONCLUSIVE |
-| Case skipped | Case bị bỏ qua theo policy | SKIPPED, không tính như score 0 |
+| Score = 0.0 | Evaluator graded and judged irrelevant per rubric | Keep score sample 0 |
+| Score = 0.7 | Evaluator graded, moderate score per rubric | Keep score sample 0.7 |
+| Score missing | No score result | UNKNOWN/NOT_EVALUATED |
+| Evaluator timeout | Judge did not return within deadline | EVALUATOR_ERROR or INCONCLUSIVE |
+| Case skipped | Case skipped per policy | SKIPPED, never count as score 0 |
 
-Nếu lấy missing score và tự thay bằng 0, relevance trung bình sẽ thấp giả. Nếu bỏ tất cả missing score khỏi báo cáo mà không công bố coverage, relevance trung bình có thể cao giả do chỉ giữ những ca dễ chấm.
+Replacing missing scores with 0 artificially drags down mean relevance. Dropping all missing scores without reporting coverage artificially inflates mean relevance by keeping only easy-to-grade cases.
 
-### 15.2. RAG retrieval trả 0 documents
+### 15.2. RAG Retrieval Returns 0 Documents
 
-Ba trạng thái khác nhau:
+Three distinct states:
 
-1. **Retrieval executed, valid empty result:** truy vấn thành công nhưng không có tài liệu đủ điều kiện. Số documents retrieved = 0.
-2. **Retrieval not executed:** pipeline không gọi retriever, ví dụ route không cần RAG. Đây là NOT_APPLICABLE hoặc NOT_RUN.
-3. **Retrieval failed:** vector store timeout hoặc lỗi kết nối; không biết kết quả lẽ ra có bao nhiêu documents.
+1. **Retrieval executed, valid empty result:** query succeeded yet no qualifying documents matched. Retrieved documents = 0.
+2. **Retrieval not executed:** pipeline skipped the retriever, e.g. a non-RAG route. This is NOT_APPLICABLE or NOT_RUN.
+3. **Retrieval failed:** vector store timeout or connection error; unknown how many documents would have matched.
 
-Không gộp ba trạng thái thành documents=0. Nếu retrieval failed mà ghi 0 documents, dashboard có thể khiến nhóm nghĩ retriever hoạt động tốt nhưng không tìm thấy nguồn.
+Never collapse all three into `documents=0`. Recording 0 documents on a failed retrieval misleads teams into thinking the retriever is healthy and just found no sources.
 
-### 15.3. Fact checking và groundedness
+### 15.3. Fact Checking and Groundedness
 
-Một claim được chấm:
+A claim is graded:
 
-- SUPPORTED: có bằng chứng hỗ trợ.
-- UNSUPPORTED: đã kiểm tra và không tìm thấy bằng chứng đủ.
-- CONTRADICTED: nguồn đáng tin mâu thuẫn với claim.
-- INCONCLUSIVE: không đủ evidence hoặc evaluator không kết luận.
-- NOT_CHECKED: policy không yêu cầu chấm claim này.
+- SUPPORTED: supporting evidence exists.
+- UNSUPPORTED: checked and insufficient evidence found.
+- CONTRADICTED: authoritative source contradicts the claim.
+- INCONCLUSIVE: insufficient evidence or evaluator could not conclude.
+- NOT_CHECKED: policy did not require grading this claim.
 
-Không dùng score 0 cho mọi trạng thái ngoài SUPPORTED. Nếu rubric định nghĩa score 0 cho UNSUPPORTED, phải giữ INCONCLUSIVE/NOT_CHECKED riêng để không biến missing evidence thành kết luận sai.
+Do not assign score 0 to every non-SUPPORTED state. If a rubric assigns score 0 to UNSUPPORTED, keep INCONCLUSIVE/NOT_CHECKED separate so missing evidence does not turn into a false verdict.
 
-### 15.4. Token usage bằng 0 khác usage không có
+### 15.4. Token Usage of 0 Differs from Unavailable Usage
 
-Một model request có thể thực sự dùng 0 output tokens trong trường hợp bị từ chối trước khi generation bắt đầu, nhưng nếu provider không trả usage metadata thì đó là **unknown/missing**, không phải 0 tokens.
+A model request can genuinely use 0 output tokens if refused before generation starts, whereas if the provider returns no usage metadata, that is **unknown/missing**, not 0 tokens.
 
-Nếu hệ thống tự ước lượng token từ prompt, phải phân biệt provider-reported input/output tokens, application-estimated tokens và usage unavailable. Không ghi estimated=0 khi tokenizer chưa chạy hoặc không có metadata. Không trộn estimated và reported trong cùng một series mà không có chiều source/estimation method rõ ràng.
+If the system estimates tokens from prompts, separate provider-reported input/output tokens, application-estimated tokens, and usage unavailable. Never record `estimated=0` when the tokenizer did not run or metadata is absent. Never mix estimated and reported values in the same series without a clear source/estimation-method dimension.
 
-### 15.5. Cost bằng 0 khác cost chưa biết
+### 15.5. Cost of 0 Differs from Unknown Cost
 
-Chi phí bằng 0 có thể đúng nếu request được miễn phí theo chính sách, chạy local model không tính phí hoặc chưa phát sinh billable usage. Nhưng nếu không biết giá model, usage hoặc currency, cost là **unknown**, không phải 0 USD.
+Cost equal to 0 can be true when requests are free per policy, run on an unbilled local model, or incur no billable usage. If model pricing, usage, or currency is unknown, cost is **unknown**, not 0 USD.
 
-Không tự tạo cost=0 khi bảng giá thiếu. Báo known estimated cost, provider billed cost nếu có, usage known but price unavailable và usage unavailable. Đồng thời giữ đơn vị tiền tệ và phân biệt estimated với billed.
+Never emit `cost=0` when pricing tables are missing. Report known estimated cost, provider billed cost if available, usage known but price unavailable, and usage unavailable. Also preserve currency units and distinguish estimated from billed.
 
-## 16. PromQL thực hành: phân biệt zero, missing và no traffic
+## 16. Practical PromQL: Separating Zero, Missing, and No Traffic
 
-Các tên metric trong ví dụ là custom names do ứng dụng định nghĩa. Phải xác minh scrape thực tế và labels của registry trước khi dùng.
+Metric names in these examples are application-defined custom names. Verify actual scrape output and registry labels before using them.
 
-### 16.1. Có traffic hay không?
+### 16.1. Is There Traffic?
 
 ~~~promql
 sum(rate(app_ai_request_started_total[5m]))
 ~~~
 
-Nếu kết quả là 0 và series tồn tại, có sample quan sát nhưng tốc độ request bằng 0 trong cửa sổ. Nếu query rỗng, chưa có series hoặc không đủ sample. Cần xem thêm up/heartbeat.
+If the result is 0 and the series exists, samples were observed with zero request rate in the window. If the query returns empty, no series or insufficient samples exist. Inspect `up`/heartbeat too.
 
-### 16.2. Có lỗi hay không?
+### 16.2. Are There Errors?
 
 ~~~promql
 sum(increase(app_ai_tool_execution_failed_total[15m]))
 ~~~
 
-Giá trị 0 có nghĩa Counter không tăng trong cửa sổ nếu có đủ sample và series hợp lệ. Empty result không có nghĩa zero failure.
+A value of 0 means the Counter did not increase in the window, provided enough samples and valid series exist. An empty result does not mean zero failures.
 
-### 16.3. Kiểm tra target health
+### 16.3. Check Target Health
 
 ~~~promql
 up{job="spring-ai"}
 ~~~
 
-Kết hợp với:
+Combine with:
 
 ~~~promql
 absent(up{job="spring-ai"})
 ~~~
 
-Biểu thức thứ hai phát hiện không có series up khớp selector. Nó không tự biết target kỳ vọng là bao nhiêu; cần expected target inventory hoặc service discovery monitoring.
+The second expression detects when no `up` series match the selector. It does not know how many targets are expected; pair with expected target inventory or service discovery monitoring.
 
-### 16.4. Kiểm tra metric freshness
+### 16.4. Check Metric Freshness
 
 ~~~promql
 time() - app_ai_telemetry_last_successful_observation_timestamp_seconds
 ~~~
 
-Nếu metric có mặt, giá trị lớn cho biết observation đã cũ. Nếu metric mất hoàn toàn, truy vấn này rỗng; kết hợp absent_over_time để phát hiện missing.
+When the metric is present, a large value indicates stale observations. If the metric vanishes completely, this query returns empty; pair with `absent_over_time` to detect missingness.
 
-### 16.5. Tính tỷ lệ PASS nhưng không biến thiếu thành 100%
+### 16.5. Compute PASS Rate Without Turning Missing into 100%
 
 ~~~promql
 sum(rate(app_ai_eval_case_completed_total{verdict="pass"}[15m]))
@@ -752,11 +752,11 @@ sum(rate(app_ai_eval_case_completed_total{verdict="pass"}[15m]))
 sum(rate(app_ai_eval_case_completed_total{verdict=~"pass|fail"}[15m]))
 ~~~
 
-Nếu không có ca PASS/FAIL nào, mẫu số bằng 0 hoặc không có series, tỷ lệ không xác định. Dashboard phải hiển thị N/A/no evaluated cases, không điền 100%.
+If there are no PASS/FAIL cases, the denominator is 0, or no series exist, the ratio is undefined. Dashboards must show N/A/no evaluated cases rather than filling 100%.
 
-### 16.6. Coverage của evaluation
+### 16.6. Evaluation Coverage
 
-Nếu có Counter cases expected và completed theo cùng run scope:
+If expected and completed case Counters share the same run scope:
 
 ~~~promql
 sum(app_ai_eval_case_completed_total)
@@ -764,25 +764,25 @@ sum(app_ai_eval_case_completed_total)
 sum(app_ai_eval_case_expected_total)
 ~~~
 
-Đây chỉ là ví dụ cho một batch hiện tại nếu các metric biểu diễn cùng phạm vi và được reset/version hóa phù hợp. Trong production, Counter tích lũy qua nhiều run không thể chia trực tiếp nếu expected/completed không cùng lifecycle. Có thể dùng Gauge cho batch hiện tại hoặc lưu evaluation run summary ở store chuyên dụng.
+This applies only as an example for a single current batch if both metrics share the same scope and are properly reset/versioned. In production, cumulative Counters across multiple runs cannot be divided directly unless `expected`/`completed` share the same lifecycle. Use a Gauge for the active batch or store evaluation run summaries in a dedicated store.
 
-### 16.7. Không traffic nhưng telemetry vẫn khỏe
+### 16.7. No Traffic While Telemetry Remains Healthy
 
-Một panel trạng thái có thể kết hợp:
+A status panel can combine:
 
 ~~~promql
 up{job="spring-ai"} == 1
 ~~~
 
-và:
+and:
 
 ~~~promql
 sum(rate(app_ai_request_started_total[5m])) or vector(0)
 ~~~
 
-Truy vấn traffic fallback chỉ có thể được diễn giải là zero khi up=1 và metric request được pre-initialize/được xuất ổn định. Nếu target down hoặc series missing, panel health phải báo riêng. Không dùng một biểu thức fallback duy nhất để đại diện cho cả traffic lẫn health.
+The fallback traffic query can be read as zero only when `up=1` and the request metric is pre-initialized/stably exported. If the target is down or series are missing, the health panel must alert separately. Never use one fallback expression to represent both traffic and health.
 
-### 16.8. clamp_min không sửa missing data
+### 16.8. `clamp_min` Does Not Fix Missing Data
 
 ~~~promql
 clamp_min(
@@ -791,11 +791,11 @@ clamp_min(
 )
 ~~~
 
-clamp_min chỉ giới hạn giá trị của những series có kết quả; nó không tạo series nếu đầu vào empty. Không dùng nó như cách biến missing thành zero.
+`clamp_min` only clamps values of existing series in the result; it does not create series if the input is empty. Never use it as a way to turn missing into zero.
 
-## 17. Ví dụ Java Micrometer: pre-initialize và theo dõi telemetry
+## 17. Java Micrometer Example: Pre-Initializing and Tracking Telemetry
 
-Ví dụ dưới đây minh họa một component đăng ký sẵn Counter cho danh sách tool family hữu hạn, một Counter request, và Gauge trạng thái telemetry. Các tên là custom metrics của ứng dụng.
+The example below demonstrates a component pre-registering Counters for a bounded list of tool families, a request Counter, and telemetry-state Gauges. Names are application custom metrics.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -832,7 +832,7 @@ public final class AiMetricBootstrap {
     }
 
     public void initialize() {
-        // Tạo trước series cho nhóm tool đã biết.
+        // Pre-create series for known tool families.
         for (ToolFamily family : ToolFamily.values()) {
             Counter.builder("app.ai.tool.execution.failed")
                     .description("Failed tool executions")
@@ -885,15 +885,15 @@ public final class AiMetricBootstrap {
 }
 ~~~
 
-### 17.1. Điều ví dụ này chứng minh và không chứng minh
+### 17.1. What This Example Proves and Does Not Prove
 
-Nó chứng minh rằng ứng dụng có thể **đăng ký trước một tập meter hữu hạn** để series zero có cơ hội xuất hiện sau khi registry được scrape. Nó không chứng minh Prometheus đã scrape thành công, endpoint đã được expose, tất cả instance dùng cùng taxonomy, metric không bị filter hoặc một request không bị mất event.
+It proves the application can **pre-register a bounded set of meters** so zero-valued series have a chance to appear when the registry is scraped. It does not prove Prometheus scraped successfully, endpoints are exposed, all instances share the same taxonomy, metrics were not filtered, or requests never drop events.
 
-Vì vậy, dashboard vẫn cần up, heartbeat và metric completeness. Đừng coi pre-initialization là bảo đảm end-to-end.
+Thus dashboards still need `up`, heartbeats, and metric completeness checks. Never treat pre-initialization as an end-to-end guarantee.
 
-### 17.2. Quản lý Gauge trong finally
+### 17.2. Managing Gauges in `finally`
 
-Khi cập nhật in-flight, dùng try/finally để không làm Gauge bị kẹt nếu request ném exception:
+When updating in-flight counts, use `try`/`finally` so the Gauge never gets stuck if a request throws an exception:
 
 ~~~java
 metrics.requestStarted();
@@ -904,13 +904,13 @@ try {
 }
 ~~~
 
-Với asynchronous work, chỉ decrement khi Future/Publisher thực sự kết thúc hoặc bị cancel theo contract. Không decrement ngay khi trả về một handle đại diện cho công việc còn đang chạy.
+For asynchronous work, decrement only when the `Future`/`Publisher` actually finishes or cancels per contract. Never decrement immediately upon returning a handle for work still running.
 
-## 18. Kiểm thử phân biệt zero và missing
+## 18. Testing Zero vs. Missing Distinction
 
-Một bộ kiểm thử metric nên xác minh không chỉ giá trị mà cả **sự hiện diện của series, điều kiện khởi tạo, coverage và trạng thái scrape**.
+A metric test suite should verify not only values, but also **series presence, initialization conditions, coverage, and scrape health**.
 
-### 18.1. Test registry: meter được đăng ký với zero
+### 18.1. Registry Test: Meter Registered at Zero
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -947,7 +947,7 @@ class ZeroVersusMissingTest {
                 .tag("tool_family", "payment")
                 .counter();
 
-        // Chưa đăng ký meter cho payment.
+        // Meter for payment is not registered yet.
         assertNull(before);
 
         Counter.builder("app.ai.tool.execution.failed")
@@ -965,131 +965,130 @@ class ZeroVersusMissingTest {
 }
 ~~~
 
-Ví dụ dùng SimpleMeterRegistry để kiểm tra logic đăng ký của Micrometer. Để xác nhận tên series và giá trị trong Prometheus exposition, cần integration test bằng Prometheus registry tương ứng.
+This example uses `SimpleMeterRegistry` to test Micrometer registration logic. To verify series names and values in Prometheus exposition, write an integration test with the appropriate Prometheus registry.
 
-### 18.2. Test query và scrape
+### 18.2. Query and Scrape Tests
 
-Trong môi trường tích hợp:
+In an integration environment:
 
-1. Khởi động ứng dụng với registry/exporter được cấu hình.
-2. Xác minh endpoint metrics và Prometheus scrape thành công.
-3. Xác minh meter đã đăng ký xuất sample zero nếu contract yêu cầu.
-4. Không gọi code path lazy và xác nhận series chưa xuất hiện.
-5. Kích hoạt event đầu tiên và xác nhận series xuất hiện với giá trị đúng.
-6. Làm target scrape thất bại có kiểm soát trong test môi trường; xác nhận dashboard/alert không chuyển lỗi scrape thành zero.
-7. Kiểm tra query rate với range có ít hơn hai samples và xác nhận dashboard thể hiện No data.
+1. Start the application with the configured registry/exporter.
+2. Verify metrics endpoints and Prometheus scrape succeed.
+3. Verify pre-registered meters emit zero samples if required by contract.
+4. Skip lazy code paths and confirm those series do not appear yet.
+5. Trigger the first event and confirm the series appears with the right value.
+6. Cause a controlled target scrape failure in the test environment; confirm dashboards/alerts do not convert the scrape error into zero.
+7. Test `rate` queries over a range with fewer than two samples and confirm dashboards show No data.
 
-### 18.3. Test evaluation coverage
+### 18.3. Evaluation Coverage Tests
 
-Với batch fixture:
+With a batch fixture:
 
-- 100 cases expected.
+- 100 expected cases.
 - 96 completed.
 - 80 PASS.
 - 12 FAIL.
 - 4 INCONCLUSIVE.
 - 4 not completed.
 
-Kiểm tra báo cáo giữ riêng completion coverage, pass rate trên decided cases, inconclusive rate và not completed. Không thay missing verdict bằng score 0.
+Verify reports keep completion coverage, pass rate on decided cases, inconclusive rate, and not-completed counts separate. Never replace missing verdicts with score 0.
 
-### 18.4. Test retrieval empty và retrieval failure
+### 18.4. Testing Empty Retrieval vs. Retrieval Failure
 
-Tạo hai ca:
+Create two cases:
 
-1. Retriever chạy thành công, trả empty list.
-2. Retriever ném timeout exception.
+1. Retriever runs successfully and returns an empty list.
+2. Retriever throws a timeout exception.
 
-Ca thứ nhất ghi retrieval execution success và documents count bằng 0. Ca thứ hai ghi outcome timeout/error; documents count không được tự động ghi 0 như thể truy vấn đã hoàn tất. Nếu có metric documents count, phải có trạng thái hoặc outcome đi kèm để diễn giải.
+The first case records retrieval execution success and document count 0. The second case records outcome `timeout`/`error`; document count must not automatically record 0 as if the query had finished. Whenever a document-count metric exists, pair it with a status or outcome for interpretation.
 
-## 19. Bài thực hành
+## 19. Hands-On Exercise
 
-**Bối cảnh:** một ứng dụng Spring AI có ChatClient, tool tra cứu đơn, retriever chính sách và evaluation runner. Dashboard hiện 0 tool failures nhưng nhóm không biết liệu tool chưa được gọi hay đã chạy mà không lỗi.
+**Context:** A Spring AI application has a `ChatClient`, an order lookup tool, a policy retriever, and an evaluation runner. The dashboard currently shows 0 tool failures, yet the team does not know whether the tool has never been called or ran with no errors.
 
-### Phần A — Phân loại trạng thái
+### Part A — Classify States
 
-Với mỗi tình huống, quyết định đó là zero, missing, no traffic, no evaluation data hay telemetry unavailable:
+For each scenario, decide whether it is zero, missing, no traffic, no evaluation data, or telemetry unavailable:
 
-1. Counter tool failure đã được đăng ký và có giá trị 0.
-2. Counter tool failure chỉ được tạo khi có exception; chưa có tool nào lỗi.
-3. Prometheus target có up=0.
-4. Prometheus query trả empty vector vì filter tool_family không khớp.
-5. Có 20 retrieval executions thành công, mỗi lần trả 0 documents.
-6. Retriever không được gọi vì route là chat-only.
-7. Evaluator timeout nên không có relevance score.
-8. Evaluator chấm relevance score đúng bằng 0.
-9. Evaluation batch chưa được chạy.
-10. Evaluation batch có 100 expected cases, chỉ 80 completed.
+1. The tool failure Counter is registered and holds value 0.
+2. The tool failure Counter is created only on exception; no tool has failed yet.
+3. The Prometheus target has `up=0`.
+4. A Prometheus query returns an empty vector because the `tool_family` filter does not match.
+5. 20 retrieval executions succeeded, each returning 0 documents.
+6. The retriever was not called because the route is chat-only.
+7. The evaluator timed out so there is no relevance score.
+8. The evaluator graded a relevance score of exactly 0.
+9. The evaluation batch has not run yet.
+10. The evaluation batch has 100 expected cases, with only 80 completed.
 
-### Phần B — Viết PromQL
+### Part B — Write PromQL
 
-1. Query kiểm tra target scrape health.
-2. Query phát hiện metric family không có sample trong 10 phút.
-3. Query tính số lỗi trong 15 phút khi series tồn tại.
-4. Query phân biệt không có traffic với target down.
-5. Query dùng metric info để tạo zero theo tool_family đã biết.
-6. Query tính pass rate nhưng không trả 100% khi chưa có ca được chấm.
-7. Query kiểm tra tuổi của lần telemetry observation gần nhất.
+1. Query checking target scrape health.
+2. Query detecting a metric family with no samples for 10 minutes.
+3. Query counting errors over 15 minutes when the series exists.
+4. Query distinguishing no traffic from target down.
+5. Query using an info metric to synthesize zero across known `tool_family` values.
+6. Query computing pass rate without returning 100% when zero cases have been graded.
+7. Query checking the age of the latest telemetry observation.
 
-### Phần C — Thiết kế instrumentation
+### Part C — Design Instrumentation
 
-1. Đăng ký trước Counter cho retrieval, order và payment.
-2. Tạo Gauge in-flight với source object được giữ sống.
-3. Tạo heartbeat/telemetry ready metric.
-4. Quy định metric nào lazy và metric nào pre-initialize.
-5. Viết test chứng minh series zero khác series missing.
-6. Xác minh scrape output và dashboard No Data behavior.
+1. Pre-register Counters for `retrieval`, `order`, and `payment`.
+2. Create an in-flight Gauge with a strongly held source object.
+3. Create a heartbeat/telemetry-ready metric.
+4. Specify which meters are lazy and which are pre-initialized.
+5. Write tests proving a zero series differs from a missing series.
+6. Verify scrape output and dashboard No Data behavior.
 
-### Phần D — Phân tích báo cáo evaluation
+### Part D — Analyze an Evaluation Report
 
-Một batch có 100 cases expected: 80 PASS, 12 FAIL, 4 INCONCLUSIVE, 4 chưa hoàn tất.
+A batch has 100 expected cases: 80 PASS, 12 FAIL, 4 INCONCLUSIVE, 4 incomplete.
 
-1. Tính completion coverage.
-2. Tính pass rate trên decided cases.
-3. Tính pass yield trên toàn bộ cases expected.
-4. Giải thích vì sao không được thay bốn ca INCONCLUSIVE hoặc bốn ca chưa hoàn tất bằng score 0.
-5. Nếu relevance score trung bình của 92 ca có kết luận là 0,82, cần công bố coverage và phạm vi mẫu như thế nào?
+1. Compute completion coverage.
+2. Compute pass rate on decided cases.
+3. Compute pass yield across all expected cases.
+4. Explain why the four INCONCLUSIVE cases and four incomplete cases must not be replaced with score 0.
+5. If mean relevance score across the 92 conclusive cases is 0.82, how should coverage and sample scope be reported?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao query trả empty vector không có nghĩa là metric bằng 0?
-- sum() trên empty vector có tự trả scalar 0 không?
-- or vector(0) có giữ label values của các nhóm không?
-- Khi nào nên pre-initialize Counter?
-- Vì sao Gauge bằng 0 khác Gauge không tồn tại?
-- Target up=0 có chứng minh ứng dụng không chạy không?
-- absent() có phát hiện một label combination bị thiếu khi các nhóm khác vẫn tồn tại không?
-- Vì sao rate() có thể rỗng khi series mới chỉ có một sample?
-- Vì sao một batch evaluation chưa chạy không có pass rate 0% hoặc 100%?
-- Relevance score 0 khác missing score ở đâu?
-- Retrieval trả empty list khác retrieval timeout thế nào?
-- Làm sao dashboard phân biệt No traffic với Telemetry unavailable?
+- Why does a query returning an empty vector not mean the metric equals 0?
+- Does `sum()` over an empty vector automatically return scalar 0?
+- Does `or vector(0)` preserve group label values?
+- When should Counters be pre-initialized?
+- Why does a Gauge equal to 0 differ from a missing Gauge?
+- Does target `up=0` prove the application is not running?
+- Does `absent()` detect a single missing label combination when other groups still exist?
+- Why can `rate()` return empty when a new series has only one sample?
+- Why does an evaluation batch that has not run not have a 0% or 100% pass rate?
+- How does a relevance score of 0 differ from a missing score?
+- How does retrieval returning an empty list differ from a retrieval timeout?
+- How does a dashboard distinguish No traffic from Telemetry unavailable?
 
-## 20. Những điều cần ghi nhớ
+## 20. Key Takeaways
 
-1. **Zero là một giá trị được quan sát; missing là thiếu bằng chứng.** Không chuyển empty query thành zero một cách tự động.
-2. **Empty vector, NaN và stale series không phải số 0.** Kiểm tra raw query result, sample timestamps và scrape health.
-3. **up=0 khác up missing.** Một target scrape thất bại khác với target không có trong discovery hoặc không còn series.
-4. **Meter lifecycle quyết định series có xuất hiện hay không.** Pre-initialize meter cho các dimension hữu hạn khi cần zero rõ ràng.
-5. **or vector(0) không giữ labels và có thể che scrape/query failure.** Chỉ dùng fallback khi có expected dimensions và tín hiệu health độc lập.
-6. **rate()/increase() cần đủ samples.** Query rỗng vì thiếu mẫu không đồng nghĩa rate bằng 0.
-7. **No traffic khác No data.** Heartbeat, target health và request counters cần được quan sát riêng.
-8. **Evaluation score 0 khác chưa chấm.** Giữ INCONCLUSIVE, SKIPPED, evaluator error và missing evidence riêng.
-9. **Retrieval empty result khác retrieval failure.** Chỉ ghi documents=0 khi truy vấn đã chạy và trả kết quả hợp lệ.
-10. **Dashboard và alert phải thể hiện completeness/freshness.** Tránh false green do null handling hoặc fallback zero.
+1. **Zero is an observed value; missing is a lack of evidence.** Never convert empty queries into zero automatically.
+2. **Empty vectors, `NaN`, and stale series are not 0.** Check raw query results, sample timestamps, and scrape health.
+3. **`up=0` differs from missing `up`.** A failed target scrape differs from a target absent from discovery or lacking series.
+4. **Meter lifecycle determines whether series appear.** Pre-initialize meters for bounded dimensions when explicit zeros are needed.
+5. **`or vector(0)` does not preserve labels and can mask scrape/query failures.** Use fallbacks only with expected dimensions and independent health signals.
+6. **`rate()`/`increase()` require enough samples.** An empty query due to insufficient samples does not mean rate is 0.
+7. **No traffic differs from No data.** Heartbeats, target health, and request counters must be observed separately.
+8. **Evaluation score 0 differs from ungraded.** Keep INCONCLUSIVE, SKIPPED, evaluator errors, and missing evidence separate.
+9. **Empty retrieval differs from retrieval failure.** Record `documents=0` only when the query ran and returned a valid empty result.
+10. **Dashboards and alerts must surface completeness/freshness.** Avoid false greens caused by null handling or zero fallbacks.
 
-## Tài liệu tham khảo
+## References
 
-- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): instant vector, range vector, selector và lookback.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): absent, absent_over_time, rate, increase và time.
-- [Prometheus — Operators](https://prometheus.io/docs/prometheus/latest/querying/operators/): set operators, or, unless và vector matching.
-- [Prometheus — Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): metric up và target scrape status.
-- [Prometheus — Staleness](https://prometheus.io/docs/prometheus/latest/querying/basics/#staleness): hành vi series stale và instant selectors.
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): Counter registration và semantics.
-- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): Gauge, object lifecycle và giá trị tức thời.
-- [Micrometer Reference — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): lọc meter và giới hạn tag values.
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry, endpoint và metric export.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability cho ChatClient, model và tool.
-- [Grafana Documentation — Alert rule evaluation](https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/): trạng thái No Data và Error trong alert evaluation.
+- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): instant vectors, range vectors, selectors, and lookback.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `absent`, `absent_over_time`, `rate`, `increase`, and `time`.
+- [Prometheus — Operators](https://prometheus.io/docs/prometheus/latest/querying/operators/): set operators, `or`, `unless`, and vector matching.
+- [Prometheus — Jobs and Instances](https://prometheus.io/docs/concepts/jobs_instances/): `up` metric and target scrape status.
+- [Prometheus — Staleness](https://prometheus.io/docs/prometheus/latest/querying/basics/#staleness): stale series behavior and instant selectors.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): Counter registration and semantics.
+- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): Gauges, object lifecycles, and instantaneous values.
+- [Micrometer Reference — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): filtering meters and capping tag values.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries, endpoints, and metric exporting.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability for `ChatClient`, models, and tools.
+- [Grafana Documentation — Alert rule evaluation](https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/): No Data and Error states in alert evaluation.
 
-**Lưu ý phiên bản:** hành vi export meter zero, endpoint Actuator, Prometheus lookback/staleness và Grafana No Data phụ thuộc cấu hình, phiên bản và loại datasource. Các tên app.ai trong bài là metric ví dụ do ứng dụng tự định nghĩa. Trước khi triển khai, xác minh registry, scrape output, query result và dashboard behavior của chính môi trường đang chạy.
-
+**Version note:** zero-meter export behavior, Actuator endpoints, Prometheus lookback/staleness, and Grafana No Data handling depend on configuration, version, and datasource type. `app.ai` names in this lesson are application-defined example metrics. Before deploying, verify registry behavior, scrape output, query results, and dashboard behavior in your actual environment.

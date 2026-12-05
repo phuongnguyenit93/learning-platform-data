@@ -1,39 +1,39 @@
-# Phân biệt số vòng gọi mô hình và tổng số lần gọi công cụ
+# Distinguishing the Number of Model Call Rounds from Total Tool Calls
 
-Trong một request dùng tool calling, mô hình có thể được gọi nhiều lần và mỗi phản hồi của mô hình có thể yêu cầu thực thi một hoặc nhiều công cụ. Vì vậy, số lần gọi mô hình và tổng số lần gọi công cụ là hai đại lượng khác nhau. Một vòng gọi mô hình có thể tạo ra nhiều tool call; ngược lại, mô hình có thể được gọi thêm nhiều vòng để đọc kết quả công cụ và quyết định bước tiếp theo.
+In a request that uses tool calling, the model may be called multiple times and each model response may request the execution of one or more tools. Therefore, the number of model calls and the total number of tool calls are two distinct quantities. A single model call round can produce multiple tool calls; conversely, the model can be called for additional rounds to read tool results and decide the next step.
 
-Spring AI 2.1.0 điều phối vòng lặp này bằng `ToolCallingAdvisor`. `DefaultToolCallingManager` có giới hạn số lần thực thi công cụ trong một turn: mặc định tối đa 40 lần cho mỗi tool và 150 lần cho tất cả tool cộng lại. Các giới hạn này đếm lần gọi công cụ, không đếm số request gửi đến mô hình. Nếu cần giới hạn số vòng gọi mô hình, ứng dụng phải đặt thêm ngân sách ở tầng điều phối.
+Spring AI 2.1.0 orchestrates this loop with `ToolCallingAdvisor`. `DefaultToolCallingManager` enforces limits on the number of tool executions within a single turn: by default, up to 40 calls per tool and 150 calls across all tools combined. These limits count tool calls, not the number of requests sent to the model. If you need to limit the number of model call rounds, the application must set an additional budget at the orchestration layer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt model call, tool-calling round và tool call.
-- Tính số lần gọi mô hình và số lần thực thi công cụ từ một luồng hội thoại.
-- Hiểu cách Spring AI 2.1.0 đếm tool call trong phạm vi một turn.
-- Cấu hình giới hạn cho từng tool và giới hạn tổng số tool call.
-- Chọn cách xử lý khi vượt ngưỡng và hiểu các lần thực thi đã hoàn tất.
-- Thiết kế giới hạn riêng cho số vòng gọi mô hình, thời gian, token và thao tác nghiệp vụ.
+- Distinguish between a model call, a tool-calling round, and a tool call.
+- Calculate the number of model calls and tool executions from a conversation flow.
+- Understand how Spring AI 2.1.0 counts tool calls within the scope of a turn.
+- Configure per-tool limits and the total tool-call limit.
+- Choose how to handle limit breaches and understand already-completed executions.
+- Design separate limits for model call rounds, time, tokens, and business operations.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three concepts to distinguish
 
-Trong bài này, dùng ba thuật ngữ với ý nghĩa cụ thể:
+In this lesson, use three terms with specific meanings:
 
-| Thuật ngữ | Định nghĩa | Ví dụ |
+| Term | Definition | Example |
 | --- | --- | --- |
-| **Model call** (lần gọi mô hình) | Một request gửi đến `ChatModel` và một response tương ứng nhận về. | Gửi câu hỏi lần đầu; gửi kết quả tool để mô hình suy luận tiếp. |
-| **Tool-calling round** (vòng mô hình yêu cầu tool) | Một model response có chứa ít nhất một tool call. | Mô hình trả về yêu cầu gọi `search_orders` và `get_customer`. |
-| **Tool call** (yêu cầu gọi công cụ) | Một yêu cầu thực thi callback riêng, có tên tool và arguments. | Một lần gọi `search_orders` với `status=PAID`. |
+| **Model call** | One request sent to `ChatModel` and its corresponding response received. | Sending the initial question; sending tool results for the model to continue reasoning. |
+| **Tool-calling round** (a round where the model requests tools) | A model response that contains at least one tool call. | The model returns requests to call `search_orders` and `get_customer`. |
+| **Tool call** | An individual callback execution request, with a tool name and arguments. | One call to `search_orders` with `status=PAID`. |
 
-Một tool-calling round có thể chứa nhiều tool call. Khi đó, mô hình chỉ được gọi một lần để tạo ra batch yêu cầu, nhưng ứng dụng phải thực thi từng tool call trong batch đó. Sau khi nhận kết quả, mô hình có thể được gọi thêm để tổng hợp dữ liệu hoặc yêu cầu công cụ khác.
+A single tool-calling round can contain multiple tool calls. In that case, the model is called only once to produce the batch of requests, but the application must execute each tool call in that batch. After receiving the results, the model may be called again to synthesize the data or request other tools.
 
-Đừng dùng từ “số vòng” mà không nói rõ đang đếm model call hay vòng có tool call. Trong phần còn lại:
+Do not say "number of rounds" without specifying whether you are counting model calls or rounds with tool calls. In the remainder of this lesson:
 
-- `M`: tổng số model call trong một turn.
-- `R`: số tool-calling round, tức số model response có tool call.
-- `T`: tổng số tool call mô hình yêu cầu trong turn.
-- `T_exec`: tổng số lần callback được gọi để thực thi trong turn, kể cả lần callback kết thúc bằng lỗi.
-- `nᵢ`: số tool call trong tool-calling round thứ `i`.
+- `M`: total number of model calls in a turn.
+- `R`: number of tool-calling rounds, i.e., the number of model responses containing tool calls.
+- `T`: total number of tool calls requested by the model in the turn.
+- `T_exec`: total number of times callbacks are invoked for execution in the turn, including callbacks that end in an error.
+- `nᵢ`: number of tool calls in the `i`-th tool-calling round.
 
-Nếu vòng lặp kết thúc bình thường bằng một response không có tool call và không bị dừng sớm, ta có:
+If the loop completes normally with a response that has no tool calls and is not stopped early, we have:
 
 \[
 M = R + 1
@@ -43,50 +43,50 @@ M = R + 1
 T = \sum_{i=1}^{R} n_i
 \]
 
-Trong luồng không bị từ chối, không vượt giới hạn và không gặp lỗi, `T_exec` thường bằng `T`. Nếu có xác nhận bị từ chối hoặc tool call bị chặn trước khi dispatch, hai số có thể khác nhau. Hai công thức này mô tả một luồng hoàn tất thông thường; `returnDirect`, xác nhận của người dùng, lỗi hoặc giới hạn thực thi có thể làm vòng lặp dừng trước khi có response cuối từ mô hình.
+In a flow with no rejections, no limit breaches, and no errors, `T_exec` is usually equal to `T`. If a confirmation is rejected or a tool call is blocked before dispatch, the two numbers can differ. These two formulas describe a normal completed flow; `returnDirect`, user confirmation, errors, or execution limits can stop the loop before a final response from the model.
 
-## 2. Ví dụ: ba model call nhưng năm tool call
+## 2. Example: three model calls but five tool calls
 
-Giả sử người dùng hỏi: “Tìm đơn hàng gần nhất của tôi, kiểm tra trạng thái thanh toán và cho biết ngày giao dự kiến”. Mô hình quyết định gọi hai công cụ tra cứu trong vòng đầu, sau đó gọi thêm hai công cụ trong vòng tiếp theo.
+Suppose the user asks: "Find my most recent order, check its payment status, and tell me the estimated delivery date." The model decides to call two lookup tools in the first round, then calls two more tools in the next round.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as ChatClient / ToolCallingAdvisor
-    participant M as Mô hình
+    participant M as Model
     participant T as ToolCallingManager
 
-    U->>A: Tra cứu đơn hàng và ngày giao
+    U->>A: Look up order and delivery date
     A->>M: Model call #1: prompt + tool definitions
     M-->>A: Tool-calling round #1: 3 tool calls
-    A->>T: Thực thi 3 tool calls
+    A->>T: Execute 3 tool calls
     T-->>A: 3 tool responses
-    A->>M: Model call #2: lịch sử + 3 kết quả
+    A->>M: Model call #2: history + 3 results
     M-->>A: Tool-calling round #2: 2 tool calls
-    A->>T: Thực thi 2 tool calls
+    A->>T: Execute 2 tool calls
     T-->>A: 2 tool responses
-    A->>M: Model call #3: lịch sử + 5 kết quả
-    M-->>A: Câu trả lời cuối, không có tool call
-    A-->>U: Kết quả tổng hợp
+    A->>M: Model call #3: history + 5 results
+    M-->>A: Final answer, no tool call
+    A-->>U: Aggregated result
 ```
 
-| Model call | Nội dung response | Tool call được yêu cầu trong response | Tổng tool call được yêu cầu lũy kế |
+| Model call | Response content | Tool calls requested in response | Cumulative tool calls requested |
 | --- | --- | ---: | ---: |
-| #1 | Yêu cầu tra cứu đơn hàng, khách hàng và thanh toán | 3 | 3 |
-| #2 | Yêu cầu tra cứu ngày giao và lịch sử vận chuyển | 2 | 5 |
-| #3 | Câu trả lời cuối, không yêu cầu công cụ | 0 | 5 |
+| #1 | Requests to look up order, customer, and payment | 3 | 3 |
+| #2 | Requests to look up delivery date and shipping history | 2 | 5 |
+| #3 | Final answer, no tools requested | 0 | 5 |
 
-Kết quả:
+Result:
 
 - `M = 3` model calls.
 - `R = 2` tool-calling rounds.
-- `T = 5` tool calls được yêu cầu; nếu cả năm đều thực thi thành công thì `T_exec = 5`.
+- `T = 5` requested tool calls; if all five execute successfully, `T_exec = 5`.
 
-Nếu cấu hình `maxTotalToolCalls(4)`, request này vượt giới hạn vì mô hình yêu cầu năm tool call, dù mô hình chỉ được gọi ba lần. Nếu giới hạn model call là `2`, request cũng không thể hoàn tất vì cần model call thứ ba để tổng hợp kết quả.
+If `maxTotalToolCalls(4)` is configured, this request exceeds the limit because the model requests five tool calls, even though the model is called only three times. If the model call limit is `2`, the request also cannot complete because a third model call is needed to synthesize the results.
 
-## 3. Một model response có thể chứa nhiều tool call
+## 3. A single model response can contain multiple tool calls
 
-Tool calling không nhất thiết đi theo mô hình một lần gọi mô hình rồi một lần gọi công cụ. Mô hình có thể trả về nhiều yêu cầu trong cùng một response, ví dụ:
+Tool calling does not necessarily follow a pattern of one model call followed by one tool call. The model can return multiple requests in the same response, for example:
 
 ```json
 {
@@ -110,52 +110,52 @@ Tool calling không nhất thiết đi theo mô hình một lần gọi mô hìn
 }
 ```
 
-Đây là một tool-calling round nhưng có ba tool call được yêu cầu. `ToolCallingManager` xử lý từng yêu cầu, ghép từng kết quả với tool call tương ứng và tạo lịch sử để mô hình tiếp tục. Giới hạn tổng số lần thực thi tool tính từng yêu cầu riêng biệt.
+This is a single tool-calling round, yet three tool calls are requested. `ToolCallingManager` processes each request, pairs each result with its corresponding tool call, and builds the history for the model to continue. The limit on the total number of tool executions counts each request individually.
 
-Một số model/provider có thể trả nhiều tool call trong một response. Không nên giả định mỗi response chỉ có một tool call hoặc mọi tool call luôn được thực thi theo thứ tự mà mô hình liệt kê. Nếu các thao tác phụ thuộc nhau, hãy thiết kế thành một công cụ nghiệp vụ có bước xử lý tuần tự rõ ràng hoặc yêu cầu mô hình chờ kết quả trước khi gọi bước sau.
+Some models/providers can return multiple tool calls in a single response. You should not assume each response has only one tool call or that all tool calls are always executed in the order listed by the model. If operations depend on one another, design them as a single business tool with explicit sequential processing steps, or instruct the model to wait for the result before calling the next step.
 
-## 4. Vòng lặp của ToolCallingAdvisor đếm điều gì?
+## 4. What does the ToolCallingAdvisor loop count?
 
-Trong Spring AI 2.1.0, `ToolCallingAdvisor` quản lý vòng lặp theo phản hồi của mô hình:
+In Spring AI 2.1.0, `ToolCallingAdvisor` manages the loop based on the model's response:
 
-1. Gửi prompt và tool definitions đến mô hình.
-2. Nhận response.
-3. Nếu response có tool call, chuyển các yêu cầu đến `ToolCallingManager`.
-4. Thêm tool response vào lịch sử hội thoại.
-5. Gọi mô hình tiếp với lịch sử đã cập nhật.
-6. Lặp đến khi response không còn tool call hoặc có điều kiện dừng khác.
+1. Send the prompt and tool definitions to the model.
+2. Receive the response.
+3. If the response has tool calls, pass the requests to `ToolCallingManager`.
+4. Add the tool responses to the conversation history.
+5. Call the model again with the updated history.
+6. Repeat until the response no longer contains tool calls or another stop condition occurs.
 
-Điều kiện mặc định để tiếp tục vòng lặp là `chatResponse.hasToolCalls()`. `ToolExecutionEligibilityChecker` có thể thay đổi predicate này theo metadata/finish reason của provider. Nó quyết định một response có đủ điều kiện để bắt đầu vòng tool tiếp theo hay không; nó không phải bộ đếm số model call.
+The default condition to continue the loop is `chatResponse.hasToolCalls()`. `ToolExecutionEligibilityChecker` can change this predicate based on the provider's metadata/finish reason. It decides whether a response is eligible to start the next tool round; it is not a model-call counter.
 
-Builder của `ToolCallingAdvisor` có các cấu hình cho `ToolCallingManager`, eligibility checker, advisor order và conversation history. Không có một tùy chọn `maxModelCalls` trong builder mặc định của Spring AI 2.1.0. Vì vậy, không thể dùng `maxCallsPerTool` hoặc `maxTotalToolCalls` để thay thế giới hạn số vòng gọi mô hình.
+The `ToolCallingAdvisor` builder has settings for `ToolCallingManager`, the eligibility checker, advisor order, and conversation history. There is no `maxModelCalls` option in the default builder of Spring AI 2.1.0. Therefore, `maxCallsPerTool` or `maxTotalToolCalls` cannot be used as a substitute for limiting the number of model call rounds.
 
-## 5. Giới hạn tool call mặc định trong Spring AI 2.1.0
+## 5. Default tool call limits in Spring AI 2.1.0
 
-`DefaultToolCallingManager` giới hạn số lần công cụ được gọi trong một turn để ngăn vòng lặp chạy quá lâu hoặc mô hình liên tục yêu cầu cùng một công cụ.
+`DefaultToolCallingManager` limits how many times tools are called in a turn to prevent the loop from running too long or the model from repeatedly requesting the same tool.
 
-| Phạm vi | Giới hạn mặc định trong Spring AI 2.1.0 |
+| Scope | Default limit in Spring AI 2.1.0 |
 | --- | ---: |
-| Mỗi tool | 40 lần trong một turn |
-| Tất cả tool cộng lại | 150 lần trong một turn |
+| Per tool | 40 calls per turn |
+| All tools combined | 150 calls per turn |
 
-Hai giới hạn này hoạt động đồng thời:
+These two limits operate simultaneously:
 
-- Giới hạn per-tool ngăn một tool bị gọi lặp quá nhiều lần.
-- Giới hạn tổng ngăn một turn gọi quá nhiều tool khác nhau hoặc phối hợp nhiều tool với nhau để vượt ngân sách.
+- The per-tool limit prevents a single tool from being called too many times repeatedly.
+- The total limit prevents a turn from calling too many different tools or combining multiple tools to exceed the budget.
 
-Ví dụ: một turn gọi `search_orders` 41 lần và không gọi tool nào khác thì chạm giới hạn per-tool mặc định 40. Một turn gọi 30 lần `search_orders`, 30 lần `get_customer` và 30 lần `get_payment` có 90 tool call: chưa vượt giới hạn riêng của từng tool nhưng đã tiêu thụ 90/150 tổng số lần gọi.
+For example: a turn that calls `search_orders` 41 times and calls no other tools hits the default per-tool limit of 40. A turn that calls `search_orders` 30 times, `get_customer` 30 times, and `get_payment` 30 times has 90 tool calls: it has not exceeded any individual tool's limit, yet it has consumed 90/150 of the total call limit.
 
-Các giới hạn mặc định được áp dụng ngay cả khi bạn không gọi builder để cấu hình chúng. Đây là giới hạn trong phạm vi turn hiện tại, không phải hạn mức suốt vòng đời ứng dụng.
+The default limits apply even if you do not call the builder to configure them. These limits are scoped to the current turn, not a lifetime quota for the application.
 
-## 6. Cấu hình giới hạn riêng cho từng tool và tổng số tool call
+## 6. Configuring per-tool limits and the total tool-call limit
 
-Có thể cấu hình bằng `ToolCallingManager.Builder` rồi gắn manager vào `ToolCallingAdvisor`:
+You can configure them with `ToolCallingManager.Builder` and then attach the manager to `ToolCallingAdvisor`:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
-        .maxCallsPerTool(8)                 // Mặc định tối đa 8 lần cho mỗi tool
-        .maxCallsPerTool("search_orders", 5) // Riêng search_orders tối đa 5 lần
-        .maxTotalToolCalls(24)              // Tất cả tool cộng lại tối đa 24 lần
+        .maxCallsPerTool(8)                 // Default maximum of 8 calls per tool
+        .maxCallsPerTool("search_orders", 5) // Maximum of 5 calls specifically for search_orders
+        .maxTotalToolCalls(24)              // Maximum of 24 calls across all tools combined
         .onLimitExceeded(ToolCallLimitBehavior.THROW)
         .build();
 
@@ -168,9 +168,9 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Trong ví dụ, `search_orders` có giới hạn riêng là 5. Các tool khác dùng giới hạn mặc định mới là 8. Tổng số lần gọi mọi tool trong turn không vượt quá 24. Khi tự cung cấp `ToolCallingAdvisor`, `ChatClient` nhận biết `ToolAdvisor` marker và không tạo thêm advisor mặc định thứ hai.
+In this example, `search_orders` has its own limit of 5. Other tools use the new default limit of 8. The total number of calls across all tools in a turn does not exceed 24. When you provide your own `ToolCallingAdvisor`, `ChatClient` recognizes the `ToolAdvisor` marker and does not create a second default advisor.
 
-Nếu ứng dụng dùng Spring Boot auto-configuration, có thể cấu hình bằng properties:
+If the application uses Spring Boot auto-configuration, you can configure them with properties:
 
 ```properties
 spring.ai.tools.limits.max-calls-per-tool-default=8
@@ -179,11 +179,11 @@ spring.ai.tools.limits.max-total-tool-calls=24
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ```
 
-Tên tool trong property per-tool phải khớp với tên callback được công bố cho mô hình. Khi đổi tên tool, hãy cập nhật property và test tương ứng.
+The tool name in the per-tool property must match the callback name exposed to the model. When renaming a tool, update the corresponding property and tests.
 
-## 7. Exclude tool khỏi giới hạn per-tool
+## 7. Excluding a tool from the per-tool limit
 
-Một số tool có thể cần được gọi nhiều lần trong một turn, chẳng hạn tool đọc trang tiếp theo của một tập dữ liệu lớn. Builder có `excludeToolFromLimit(...)` để bỏ giới hạn riêng cho tên tool đó:
+Some tools may need to be called many times in a turn, such as a tool that reads the next page of a large dataset. The builder provides `excludeToolFromLimit(...)` to remove the per-tool limit for that tool name:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -193,32 +193,32 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
         .build();
 ```
 
-`read_next_page` không bị giới hạn per-tool, nhưng mọi lần gọi nó vẫn tính vào `maxTotalToolCalls(40)`. Vì vậy, loại trừ khỏi giới hạn riêng không có nghĩa tool được chạy vô hạn trong turn.
+`read_next_page` is not subject to the per-tool limit, but every call to it still counts toward `maxTotalToolCalls(40)`. Therefore, excluding a tool from its individual limit does not mean the tool can run infinitely within a turn.
 
-Có thể tắt giới hạn per-tool hoặc tổng bằng `unlimitedCallsPerTool()` và `unlimitedTotalToolCalls()`, hoặc đặt giá trị `-1` trong properties tương ứng. Chỉ nên làm vậy khi đã có quota, timeout và giới hạn tài nguyên khác ở tầng ứng dụng. Bỏ giới hạn không làm vòng lặp an toàn hơn.
+You can disable the per-tool or total limits using `unlimitedCallsPerTool()` and `unlimitedTotalToolCalls()`, or by setting `-1` in the corresponding properties. Only do so when you already have quotas, timeouts, and other resource limits at the application layer. Removing limits does not make the loop safer.
 
-## 8. Phạm vi đếm là một turn, không phải toàn bộ lịch sử hội thoại
+## 8. The counting scope is one turn, not the entire conversation history
 
-`DefaultToolCallingManager` tính giới hạn từ các `ToolResponseMessage` kể từ `UserMessage` gần nhất. Kết quả tool và error response được thêm vào lịch sử đều được tính; nếu exception được ném thẳng về caller thì turn có thể dừng trước khi có tool response tương ứng. Các tool response thuộc những turn cũ trong lịch sử hội thoại không làm tăng bộ đếm của turn mới.
+`DefaultToolCallingManager` calculates limits from the `ToolResponseMessage` instances since the most recent `UserMessage`. Both tool results and error responses added to the history are counted; if an exception is thrown directly to the caller, the turn may stop before the corresponding tool response exists. Tool responses from earlier turns in the conversation history do not increment the counter of the new turn.
 
-Ví dụ:
+For example:
 
-| Nội dung lịch sử | Có tính vào giới hạn turn hiện tại? |
+| History entry | Counted toward current turn limit? |
 | --- | --- |
-| Tool response sau user message hiện tại | Có |
-| Tool response của turn trước, nằm trước user message mới nhất | Không |
-| Tool response được thêm trong vòng lặp hiện tại | Có |
-| Một model response cuối không có tool call | Không tăng bộ đếm tool call |
+| Tool response after the current user message | Yes |
+| Tool response from a previous turn, before the latest user message | No |
+| Tool response added during the current loop | Yes |
+| A final model response with no tool calls | Does not increment the tool call counter |
 
-Manager tính lại số lượng từ lịch sử prompt của turn thay vì lưu một counter mutable dùng chung trong instance. Vì vậy, một `ToolCallingManager` có thể được chia sẻ giữa các request đồng thời mà không làm lẫn bộ đếm giữa người dùng. Khi tùy chỉnh cơ chế lịch sử, cần giữ đầy đủ tool response của turn hiện tại để việc đếm phản ánh đúng số lần thực thi.
+The manager recalculates the counts from the turn's prompt history instead of storing a shared mutable counter inside the instance. Therefore, a single `ToolCallingManager` can be shared across concurrent requests without mixing counters between users. When customizing the history mechanism, you must preserve the full tool responses of the current turn so counting accurately reflects the number of executions.
 
-## 9. Điều gì xảy ra khi vượt giới hạn tool call?
+## 9. What happens when a tool call limit is exceeded?
 
-Mặc định, `onLimitExceeded` là `ToolCallLimitBehavior.THROW`. Khi vượt ngưỡng, `DefaultToolCallingManager` ném `ToolCallLimitExceededException`. Exception mang thông tin tên tool (giá trị `null` nếu vượt giới hạn tổng), ngưỡng bị chạm và phần kết quả đã thực thi thành công trong batch hiện tại.
+By default, `onLimitExceeded` is `ToolCallLimitBehavior.THROW`. When the threshold is exceeded, `DefaultToolCallingManager` throws `ToolCallLimitExceededException`. The exception carries the tool name (`null` if the total limit was exceeded), the threshold that was hit, and the partial results already executed successfully in the current batch.
 
-Khi dùng `ToolCallingAdvisor`, advisor bắt exception này và trả tình trạng vượt giới hạn thành response cuối. Các tool call đã thực thi thành công trước thời điểm vượt ngưỡng được giữ lại trong metadata partial tool responses. Vì vậy, vượt giới hạn không đồng nghĩa mọi thao tác trong batch đã được rollback.
+When using `ToolCallingAdvisor`, the advisor catches this exception and returns the limit-exceeded status as the final response. Tool calls that executed successfully before the threshold was exceeded are preserved in the partial tool responses metadata. Therefore, exceeding the limit does not mean every operation in the batch was rolled back.
 
-Có thể chọn `RETURN_ERROR_RESPONSE`:
+You can choose `RETURN_ERROR_RESPONSE`:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -228,22 +228,22 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
         .build();
 ```
 
-Ở chế độ này, lần gọi vượt giới hạn bị bỏ qua và manager tạo một tool response báo lỗi để mô hình nhận biết. Mô hình có thể giải thích rằng đã chạm giới hạn hoặc thử một cách khác. Tuy nhiên, nếu mô hình tiếp tục yêu cầu cùng công cụ, số model call vẫn có thể tăng. Đây là lý do giới hạn tool call cần kết hợp với ngân sách model round.
+In this mode, the call that exceeds the limit is skipped and the manager creates an error tool response so the model is aware. The model can explain that the limit was reached or try another approach. However, if the model keeps requesting the same tool, the number of model calls can still increase. This is why tool call limits need to be combined with a model round budget.
 
-Nếu gọi `ToolCallingManager.executeToolCalls(...)` trực tiếp trong vòng lặp tự viết, bạn cần xử lý exception hoặc cấu hình `RETURN_ERROR_RESPONSE` nếu muốn trả lỗi về mô hình. Không có `ToolCallingAdvisor` bao quanh để xử lý thay bạn.
+If you call `ToolCallingManager.executeToolCalls(...)` directly in a custom loop, you must handle the exception or configure `RETURN_ERROR_RESPONSE` if you want to return the error to the model. There is no surrounding `ToolCallingAdvisor` to handle it for you.
 
-## 10. Giới hạn số model call là ngân sách riêng
+## 10. Limiting the number of model calls is a separate budget
 
-Trong Spring AI 2.1.0, `ToolCallingAdvisor` tiếp tục lặp khi response có tool call. `ToolCallingManager` có giới hạn per-tool và total-tool-call, nhưng builder mặc định của `ToolCallingAdvisor` không cung cấp `maxModelCalls` hoặc `maxIterations` để giới hạn trực tiếp số lần gọi mô hình.
+In Spring AI 2.1.0, `ToolCallingAdvisor` continues looping while the response contains tool calls. `ToolCallingManager` has per-tool and total-tool-call limits, but the default `ToolCallingAdvisor` builder does not provide `maxModelCalls` or `maxIterations` to directly limit the number of model calls.
 
-Nếu nghiệp vụ cần giới hạn số model call, ví dụ tối đa 6 lần gọi mô hình cho mỗi yêu cầu, ứng dụng cần điều khiển ngân sách ở tầng điều phối:
+If the business logic requires limiting the number of model calls, such as at most 6 model calls per request, the application needs to enforce the budget at the orchestration layer:
 
-- Dùng custom `ToolCallingAdvisor` với trạng thái đếm riêng cho từng request/turn và dừng trước khi gọi mô hình vượt ngân sách.
-- Hoặc tắt auto-registration và tự điều phối vòng lặp bằng `ChatModel` cùng `ToolCallingManager`, tăng counter mỗi lần gọi model.
+- Use a custom `ToolCallingAdvisor` with per-request/turn counting state and stop before calling the model beyond the budget.
+- Or disable auto-registration and orchestrate the loop yourself using `ChatModel` together with `ToolCallingManager`, incrementing a counter on each model call.
 
-Không đặt một `AtomicInteger` dùng chung trong singleton `ToolExecutionEligibilityChecker` để đếm vòng. Nhiều request đồng thời sẽ dùng chung counter và làm lẫn ngân sách của các người dùng. `ToolExecutionEligibilityChecker` mặc định chỉ kiểm tra `hasToolCalls()`; nếu cần đếm, state phải gắn với đúng request hoặc session.
+Do not place a shared `AtomicInteger` inside a singleton `ToolExecutionEligibilityChecker` to count rounds. Multiple concurrent requests would share the counter and mix up budgets across users. The default `ToolExecutionEligibilityChecker` only checks `hasToolCalls()`; if counting is needed, the state must be tied to the specific request or session.
 
-Ví dụ sau minh họa cách đếm model call khi tự điều phối bằng `ChatModel`:
+The following example illustrates how to count model calls when orchestrating manually with `ChatModel`:
 
 ```java
 public String askWithModelCallBudget(String question, int maxModelCalls) {
@@ -273,126 +273,126 @@ public String askWithModelCallBudget(String question, int maxModelCalls) {
         ToolExecutionResult execution = manager.executeToolCalls(prompt, response);
 
         if (execution.returnDirect()) {
-            // Ứng dụng trả kết quả tool trực tiếp theo định dạng của mình.
+            // The application returns the tool result directly in its own format.
             return renderDirectToolResult(execution);
         }
 
         prompt = new Prompt(execution.conversationHistory(), options);
     }
 
-    throw new IllegalStateException("Vòng lặp kết thúc ngoài dự kiến");
+    throw new IllegalStateException("Loop ended unexpectedly");
 }
 ```
 
-`ModelCallBudgetExceededException` và `renderDirectToolResult(...)` là thành phần do ứng dụng định nghĩa. Vòng lặp chỉ gọi `chatModel.call(...)` tối đa `maxModelCalls` lần. Nếu response cuối trong ngân sách vẫn yêu cầu tool, code dừng trước khi thực thi batch đó vì không còn ngân sách để gọi mô hình xử lý kết quả. Nếu dùng `returnDirect`, ứng dụng có thể trả kết quả tool mà không cần model call tiếp theo.
+`ModelCallBudgetExceededException` and `renderDirectToolResult(...)` are application-defined components. The loop calls `chatModel.call(...)` at most `maxModelCalls` times. If the final response within the budget still requests tools, the code stops before executing that batch because there is no remaining budget to call the model to process the results. If `returnDirect` is used, the application can return the tool result without needing another model call.
 
-Ví dụ là cách điều phối mức thấp để làm rõ counter. Với `ChatClient` tự động, muốn giữ `ToolCallingAdvisor` mà vẫn áp dụng model-call budget thì cần custom advisor có state theo request hoặc một lớp orchestration bao quanh; không thể thay model-call limit bằng `maxTotalToolCalls`.
+This example is a low-level orchestration approach to make the counter explicit. With automatic `ChatClient`, if you want to keep `ToolCallingAdvisor` while still applying a model-call budget, you need a custom advisor with per-request state or a wrapping orchestration layer; you cannot replace a model-call limit with `maxTotalToolCalls`.
 
-## 11. Những giới hạn khác không được thay thế bởi tool call limit
+## 11. Other limits that tool call limits do not replace
 
-Giới hạn số tool call chỉ kiểm soát số lần `ToolCallback` được thực thi. Nó không trực tiếp giới hạn mọi chi phí và tài nguyên khác.
+Tool call limits only control how many times a `ToolCallback` is executed. They do not directly limit all other costs and resources.
 
-| Ngân sách | Đơn vị đếm | Ví dụ cơ chế kiểm soát |
+| Budget | Counting unit | Example control mechanism |
 | --- | --- | --- |
-| Model call | Số request gửi mô hình | Per-turn model-call budget trong orchestrator |
-| Tool call | Số callback invocation | `maxCallsPerTool`, `maxTotalToolCalls` |
-| Provider retry | Số lần thử lại HTTP/API khi lỗi tạm thời | Retry policy, backoff, max attempts |
-| Token | Prompt và completion tokens | Model/provider usage budget hoặc kiểm tra usage sau từng response |
-| Thời gian | Thời lượng toàn turn và từng tool | Deadline, timeout, cancellation |
-| Tài nguyên nghiệp vụ | Số bản ghi, số email, số giao dịch, số trang | Validation và quota trong service |
-| Tác động phụ | Số lần ghi dữ liệu hoặc gọi hệ thống ngoài | Idempotency key, transaction, rate limit |
+| Model call | Number of requests sent to the model | Per-turn model-call budget in the orchestrator |
+| Tool call | Number of callback invocations | `maxCallsPerTool`, `maxTotalToolCalls` |
+| Provider retry | Number of HTTP/API retries on transient errors | Retry policy, backoff, max attempts |
+| Token | Prompt and completion tokens | Model/provider usage budget or checking usage after each response |
+| Time | Duration of the whole turn and each tool | Deadline, timeout, cancellation |
+| Business resources | Number of records, emails, transactions, pages | Validation and quotas in the service |
+| Side effects | Number of data writes or external system calls | Idempotency key, transaction, rate limit |
 
-Một tool call có thể thực hiện nhiều thao tác nội bộ. Ví dụ một lần gọi `export_report` có thể đọc hàng trăm nghìn bản ghi, gọi nhiều dịch vụ và tạo một file lớn. Spring AI chỉ đếm một lần gọi callback. Service phải tự giới hạn kích thước báo cáo, thời gian truy vấn, số bản ghi và chi phí lưu trữ.
+A single tool call can perform many internal operations. For example, a single call to `export_report` might read hundreds of thousands of records, call multiple services, and generate a large file. Spring AI counts only one callback invocation. The service itself must limit report size, query duration, record count, and storage cost.
 
-Provider retry cũng khác model round. Nếu một lần gọi mô hình bị timeout rồi HTTP client thử lại hai lần, đó là nhiều lần gửi request ở tầng mạng cho cùng một logical model call. Theo dõi cả logical call và transport attempts nếu cần tính chi phí hoặc chẩn đoán độ trễ.
+Provider retries also differ from model rounds. If a model call times out and the HTTP client retries twice, those are multiple network requests for the same logical model call. Track both logical calls and transport attempts if you need to calculate costs or diagnose latency.
 
-## 12. returnDirect, xác nhận và lỗi có thể kết thúc loop sớm
+## 12. returnDirect, confirmations, and errors can end the loop early
 
-Trong một vòng lặp hoàn tất bình thường, nếu có `R` response chứa tool call thì thường có `R + 1` model call, vì cần thêm một response cuối không có tool call. Nhưng có các trường hợp kết thúc sớm:
+In a normally completed loop, if there are `R` responses containing tool calls, there are usually `R + 1` model calls, because one more final response without tool calls is needed. However, there are cases of early termination:
 
-- **`returnDirect`:** nếu kết quả tool đã là kết quả cuối, `ToolCallingAdvisor` dừng loop và trả thẳng cho caller, không cần model call tiếp theo. Nếu một response chứa nhiều tool call, chế độ này chỉ được áp dụng khi tất cả tool trong batch đều bật `returnDirect`.
-- **Confirmation:** nếu tool cần người dùng xác nhận, advisor tạm dừng loop và trả yêu cầu chờ quyết định. Sau khi người dùng cho phép hoặc từ chối, ứng dụng tiếp tục bằng request mới.
-- **Tool call limit:** `THROW` có thể làm advisor trả response báo vượt giới hạn thay vì gọi mô hình tiếp.
-- **Tool execution error:** exception processor có thể ném lỗi cho caller hoặc chuyển thông báo lỗi về mô hình; lựa chọn này ảnh hưởng việc loop có tiếp tục hay không.
-- **Model/provider error:** lỗi gọi mô hình có thể kết thúc request hoặc kích hoạt retry policy ở tầng provider.
+- **`returnDirect`:** if the tool result is already the final result, `ToolCallingAdvisor` stops the loop and returns directly to the caller, without needing another model call. If a response contains multiple tool calls, this mode is applied only when all tools in the batch have `returnDirect` enabled.
+- **Confirmation:** if a tool requires user confirmation, the advisor pauses the loop and returns a request awaiting a decision. After the user allows or denies it, the application continues with a new request.
+- **Tool call limit:** `THROW` can cause the advisor to return a limit-exceeded response instead of calling the model again.
+- **Tool execution error:** the exception processor can throw the error to the caller or convert the error message for the model; this choice affects whether the loop continues.
+- **Model/provider error:** a model invocation error can terminate the request or trigger a retry policy at the provider layer.
 
-Vì vậy, khi thống kê cần ghi riêng số model call thực tế, số tool-calling round, số tool call được yêu cầu, số tool call thực thi thành công, số lần bị từ chối/vượt ngưỡng và số lần retry.
+Therefore, when collecting statistics, separately record the actual number of model calls, tool-calling rounds, requested tool calls, successfully executed tool calls, rejected/limit-exceeded occurrences, and retries.
 
-## 13. Quan sát và đo lường đúng hai loại số lượng
+## 13. Observing and measuring both counts accurately
 
-Để biết hệ thống đang tiêu tốn ngân sách ở đâu, hãy ghi metrics riêng cho model loop và tool execution:
+To know where the system is spending its budget, record separate metrics for the model loop and tool execution:
 
-| Metric gợi ý | Tăng khi nào? | Dùng để trả lời câu hỏi |
+| Suggested metric | When incremented? | Answers the question |
 | --- | --- | --- |
-| `model.calls.per_turn` | Mỗi lần ứng dụng gửi request đến mô hình | Một turn đã gọi mô hình bao nhiêu lần? |
-| `tool.calling.rounds.per_turn` | Mỗi model response có tool call | Mô hình đã yêu cầu công cụ ở bao nhiêu vòng? |
-| `tool.calls.requested.per_turn` | Mỗi tool call trong model response | Mô hình đã yêu cầu bao nhiêu lần gọi công cụ? |
-| `tool.calls.executed.per_turn` | Mỗi callback invocation | Ứng dụng đã thực thi bao nhiêu lần gọi công cụ? |
-| `tool.calls.per_name` | Mỗi callback invocation theo tên tool | Tool nào bị gọi lặp nhiều nhất? |
-| `tool.execution.duration` | Mỗi lần thực thi callback | Tool nào chậm? |
-| `tool.execution.errors` | Mỗi lần callback lỗi | Tool nào thường thất bại? |
-| `model.retry.attempts` | Mỗi lần provider retry | Độ trễ do retry có tăng không? |
-| `tokens.per_turn` | Cộng usage của các model response | Turn tiêu tốn bao nhiêu token? |
+| `model.calls.per_turn` | Each time the application sends a request to the model | How many times did a turn call the model? |
+| `tool.calling.rounds.per_turn` | Each model response with tool calls | In how many rounds did the model request tools? |
+| `tool.calls.requested.per_turn` | Each tool call in a model response | How many tool calls did the model request? |
+| `tool.calls.executed.per_turn` | Each callback invocation | How many tool calls did the application execute? |
+| `tool.calls.per_name` | Each callback invocation by tool name | Which tool is called repeatedly the most? |
+| `tool.execution.duration` | Each callback execution | Which tool is slow? |
+| `tool.execution.errors` | Each callback error | Which tool fails frequently? |
+| `model.retry.attempts` | Each provider retry | Is latency from retries increasing? |
+| `tokens.per_turn` | Summing usage across model responses | How many tokens does a turn consume? |
 
-Spring AI 2.1.0 tích lũy token usage qua các lần gọi mô hình nội bộ của `ToolCallingAdvisor`. Vì vậy, usage trên response cuối phản ánh tổng usage của các lần gọi trong tool loop, không chỉ lượt model cuối cùng. Token usage là một ngân sách khác với số tool call.
+Spring AI 2.1.0 accumulates token usage across the internal model calls of `ToolCallingAdvisor`. Therefore, the usage on the final response reflects the total usage across all calls in the tool loop, not just the last model turn. Token usage is a different budget from the number of tool calls.
 
-Khi tạo metric label, dùng tên tool và loại kết quả có cardinality thấp. Không đưa arguments, user ID, tenant ID hoặc nội dung prompt vào metric label. Nếu cần truy vết một turn, dùng trace/correlation ID trong log hoặc trace có chính sách bảo vệ dữ liệu.
+When creating metric labels, use low-cardinality values such as tool name and result type. Do not put arguments, user ID, tenant ID, or prompt contents into metric labels. If you need to trace a turn, use a trace/correlation ID in logs or traces with a data protection policy.
 
-## 14. Ví dụ chọn ngân sách cho một tác vụ
+## 14. Example of choosing budgets for a task
 
-Giả sử trợ lý hỗ trợ nhân viên tra cứu và đối chiếu đơn hàng. Một turn thông thường có thể cần:
+Suppose an assistant helps staff look up and reconcile orders. A typical turn might need:
 
-- Tối đa 5 model calls để hỏi, tra cứu và tổng hợp.
-- Tối đa 4 lần gọi `search_orders`.
-- Tối đa 3 lần gọi `get_payment_status`.
-- Tối đa 12 tool calls tổng cộng.
-- Timeout tổng turn 25 giây.
+- At most 5 model calls to ask, look up, and summarize.
+- At most 4 calls to `search_orders`.
+- At most 3 calls to `get_payment_status`.
+- At most 12 tool calls in total.
+- A total turn timeout of 25 seconds.
 
-Các giới hạn này bảo vệ các lớp khác nhau. Nếu mô hình lặp lại `search_orders`, per-tool cap ngăn nó gọi mãi. Nếu mô hình phân tán yêu cầu qua nhiều tool khác nhau, total cap chặn tổng số lần thực thi. Nếu mô hình tiếp tục yêu cầu thêm tool ở nhiều response liên tiếp, model-call budget dừng vòng lặp. Timeout giới hạn thời gian chờ ngay cả khi số lượng call vẫn nằm trong ngân sách.
+These limits protect different layers. If the model repeats `search_orders`, the per-tool cap prevents it from calling endlessly. If the model spreads requests across many different tools, the total cap blocks the overall number of executions. If the model keeps requesting more tools across many consecutive responses, the model-call budget stops the loop. The timeout bounds waiting time even when call counts remain within budget.
 
-Không nên đặt các giới hạn quá thấp đến mức luồng hợp lệ không thể hoàn tất. Hãy thu thập số liệu thực tế, xác định phân vị p95/p99 của model calls và tool calls trên mỗi turn, sau đó đặt ngưỡng có khoảng dự phòng và có cảnh báo khi gần chạm ngưỡng.
+Do not set limits so low that valid flows cannot complete. Collect real metrics, determine the p95/p99 percentiles of model calls and tool calls per turn, then set thresholds with headroom and alert when approaching the thresholds.
 
-## 15. Kiểm thử số model call và số tool call độc lập
+## 15. Testing model call count and tool call count independently
 
-Dùng chat model giả để tạo chuỗi response có thể kiểm soát. Không cần gọi model thật để xác minh cách đếm.
+Use a mock chat model to produce controllable sequences of responses. You do not need to call a real model to verify counting behavior.
 
-| Kịch bản | Model calls | Tool-calling rounds | Tool calls | Kết quả mong đợi |
+| Scenario | Model calls | Tool-calling rounds | Tool calls | Expected result |
 | --- | ---: | ---: | ---: | --- |
-| Mô hình trả lời ngay | 1 | 0 | 0 | Không thực thi callback. |
-| Một response yêu cầu một tool, sau đó trả lời | 2 | 1 | 1 | Một callback invocation và hai model calls. |
-| Một response yêu cầu ba tool, sau đó trả lời | 2 | 1 | 3 | Một tool-calling round nhưng ba tool calls được yêu cầu. |
-| Hai response yêu cầu lần lượt hai và ba tool, sau đó trả lời | 3 | 2 | 5 | Ba model calls, năm tool calls được yêu cầu. |
-| Chạm per-tool limit | Tùy response | Tùy response | Bị chặn theo tên tool | Manager báo vượt giới hạn. |
-| Chạm total limit bằng nhiều tool | Tùy response | Tùy response | Bị chặn theo tổng | Manager báo vượt giới hạn tổng. |
-| Vượt model-call budget | Dừng tại ngân sách cấu hình | Có thể còn tool call | Tùy luồng | Orchestrator dừng trước model call vượt ngưỡng. |
-| Provider retry | Logical model call không đổi | Không nhất thiết đổi | Không đổi | Retry được đo riêng ở tầng transport. |
+| Model answers immediately | 1 | 0 | 0 | No callback executed. |
+| One response requests one tool, then answers | 2 | 1 | 1 | One callback invocation and two model calls. |
+| One response requests three tools, then answers | 2 | 1 | 3 | One tool-calling round but three requested tool calls. |
+| Two responses request two and three tools respectively, then answer | 3 | 2 | 5 | Three model calls, five requested tool calls. |
+| Per-tool limit reached | Depends on response | Depends on response | Blocked by tool name | Manager reports limit exceeded. |
+| Total limit reached across multiple tools | Depends on response | Depends on response | Blocked by total | Manager reports total limit exceeded. |
+| Model-call budget exceeded | Stops at configured budget | Tool calls may remain | Depends on flow | Orchestrator stops before exceeding model-call threshold. |
+| Provider retry | Logical model call unchanged | Not necessarily changed | Unchanged | Retries are measured separately at the transport layer. |
 
-Các assertion quan trọng:
+Key assertions:
 
-1. Spy trên `ChatModel` để đếm số lần `call(...)`.
-2. Spy trên từng `ToolCallback` để đếm số lần thực thi theo tên.
-3. Xác minh một response chứa nhiều tool call chỉ tăng model-call counter một lần nhưng tăng tool-call counter theo số callback.
-4. Xác minh giới hạn per-tool và total được áp dụng trong cùng một turn.
-5. Xác minh turn mới bắt đầu lại bộ đếm, còn tool response từ turn cũ không cộng vào.
-6. Xác minh `returnDirect`, confirmation và lỗi dừng loop đúng cách.
-7. Xác minh request đồng thời không dùng chung model-round counter.
+1. Spy on `ChatModel` to count the number of `call(...)` invocations.
+2. Spy on each `ToolCallback` to count executions by name.
+3. Verify that a response containing multiple tool calls increments the model-call counter only once, while incrementing the tool-call counter by the number of callbacks.
+4. Verify that per-tool and total limits are enforced within the same turn.
+5. Verify that a new turn resets the counters, and tool responses from old turns are not added.
+6. Verify that `returnDirect`, confirmation, and errors stop the loop properly.
+7. Verify that concurrent requests do not share a model-round counter.
 
-## Những điểm cần nhớ
+## Key takeaways
 
-- Model call là một request/response với mô hình; tool call là một yêu cầu thực thi callback.
-- Một model response có thể chứa nhiều tool call. Do đó, số tool call có thể lớn hơn số tool-calling round.
-- Với luồng hoàn tất bình thường, `M = R + 1`; `T` là tổng số call trong mọi tool-calling round, còn `T_exec` là số callback thực sự được gọi.
-- Spring AI 2.1.0 mặc định giới hạn 40 lần mỗi tool và 150 lần tổng tất cả tool trong một turn.
-- `maxCallsPerTool` và `maxTotalToolCalls` giới hạn callback invocation, không giới hạn số model call.
-- `ToolCallingAdvisor` tiếp tục khi response có tool call; `ToolExecutionEligibilityChecker` là predicate, không phải bộ đếm model rounds.
-- Muốn giới hạn model call, cần custom advisor hoặc tự điều phối vòng lặp với counter theo request.
-- Tool-call limit không thay thế timeout, token budget, provider retry policy, quota nghiệp vụ và idempotency.
+- A model call is a request/response with the model; a tool call is a callback execution request.
+- A single model response can contain multiple tool calls. Therefore, the number of tool calls can be greater than the number of tool-calling rounds.
+- For a normally completed flow, `M = R + 1`; `T` is the sum of calls across all tool-calling rounds, while `T_exec` is the number of callbacks actually invoked.
+- Spring AI 2.1.0 defaults to a limit of 40 calls per tool and 150 total calls across all tools in a turn.
+- `maxCallsPerTool` and `maxTotalToolCalls` limit callback invocations, not the number of model calls.
+- `ToolCallingAdvisor` continues while the response has tool calls; `ToolExecutionEligibilityChecker` is a predicate, not a model-round counter.
+- To limit model calls, you need a custom advisor or manual loop orchestration with a per-request counter.
+- Tool-call limits do not replace timeouts, token budgets, provider retry policies, business quotas, and idempotency.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
 - [Spring AI 2.1.0 Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/2.1/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 — Tool Call Limits](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
 - [Spring AI Upgrade Notes — Tool Call Limits and Accumulated Usage](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 
-Các giá trị mặc định và ví dụ cấu hình trong bài dựa trên Spring AI 2.1.0. Khi dùng phiên bản khác, hãy đối chiếu API và properties của đúng phiên bản; giới hạn model-call theo request vẫn cần được thiết kế ở tầng điều phối của ứng dụng.
+The default values and configuration examples in this lesson are based on Spring AI 2.1.0. When using another version, verify the API and properties for that exact version; per-request model-call limits still need to be designed at the application's orchestration layer.

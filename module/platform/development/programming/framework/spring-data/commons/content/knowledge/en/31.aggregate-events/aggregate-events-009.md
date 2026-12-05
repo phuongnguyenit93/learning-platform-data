@@ -1,41 +1,41 @@
-# @TransactionalEventListener và thời điểm sau commit
+# @TransactionalEventListener and Post-Commit Execution Timing
 
-Một sự kiện `OrderConfirmed` có thể được công bố khi application service vẫn đang thực hiện giao dịch. Nếu listener gửi email ngay tại thời điểm đó, khách hàng có thể nhận được thư xác nhận trong khi giao dịch sau đó rollback.
+An `OrderConfirmed` event can be published while the application service is still executing its transaction. If a listener sends an email at that exact moment, the customer may receive a confirmation email while the transaction subsequently rolls back.
 
-`@TransactionalEventListener` cho phép gắn việc xử lý sự kiện với một giai đoạn của giao dịch. Với `AFTER_COMMIT`, listener chỉ được xử lý sau khi giao dịch mà nó tham gia đã commit thành công. Đây là một công cụ điều khiển **thời điểm thực thi**, không phải một hàng đợi thông điệp bền vững.
+`@TransactionalEventListener` lets you bind event handling to a specific phase of a transaction. With `AFTER_COMMIT`, the listener is invoked only after the transaction it participated in has committed successfully. This is a tool for controlling **execution timing**, not a durable message queue.
 
-Bài học thuộc chương **Sự kiện aggregate**, module **SPRING_DATA_COMMONS**. Nội dung kết nối các sự kiện từ aggregate root với repository, CRUD và hạ tầng giao dịch của Spring; đồng thời chỉ rõ những bảo đảm phụ thuộc store, transaction manager và cách ứng dụng điều phối use case.
+This lesson belongs to the **Aggregate Events** chapter of the **SPRING_DATA_COMMONS** module. It connects aggregate-root events with repositories, CRUD, and Spring's transaction infrastructure, while clarifying which guarantees depend on the store, transaction manager, and how the application orchestrates the use case.
 
-## 1. Tại sao công bố sự kiện chưa đủ?
+## 1. Why is publishing an event not enough?
 
-Xét một use case xác nhận đơn hàng:
+Consider an order confirmation use case:
 
 ```text
-Bắt đầu transaction
-    Nạp đơn hàng
+Begin transaction
+    Load order
     order.confirm(...)
     repository.save(order)
-    Công bố OrderConfirmed
-    Thực hiện thêm một thao tác ghi
-    Thao tác ghi thất bại
+    Publish OrderConfirmed
+    Perform another write operation
+    Write operation fails
 Rollback
 ```
 
-Nếu một `@EventListener` thông thường gửi email ngay khi sự kiện được công bố, email có thể đã ra khỏi hệ thống trước khi thao tác ghi cuối thất bại.
+If a regular `@EventListener` sends an email as soon as the event is published, the email may already have left the system before the final write fails.
 
-Có ba mốc khác nhau:
+There are three distinct milestones:
 
-| Mốc | Điều đã xảy ra | Điều chưa thể suy ra |
+| Milestone | What happened | What cannot yet be inferred |
 | --- | --- | --- |
-| Aggregate ghi nhận sự kiện | Mô hình đã chấp nhận một chuyển đổi trong bộ nhớ | Dữ liệu đã commit |
-| Sự kiện được công bố | Hạ tầng sự kiện đã tiếp nhận lời gọi publication | Giao dịch sẽ thành công |
-| Giao dịch commit thành công | Thay đổi được commit theo hợp đồng của tài nguyên giao dịch | Hệ thống bên ngoài đã nhận thông báo |
+| Aggregate records the event | The model accepted a transition in memory | Data has committed |
+| Event is published | Event infrastructure received the publication call | Transaction will succeed |
+| Transaction commits successfully | Changes committed per the transactional resource's contract | External systems received the notification |
 
-Listener sau commit phù hợp khi phản ứng chỉ có ý nghĩa nếu dữ liệu đã được commit. Nó không sửa được một mô hình miền sai, không thay invariant của aggregate và không thêm transaction cho một store chưa có cấu hình hỗ trợ.
+A post-commit listener fits when a reaction only makes sense if data has committed. It cannot fix a flawed domain model, replace aggregate invariants, or add transactions to a store lacking supporting configuration.
 
-### 1.1. Sự kiện miền vẫn được tạo ở hành vi nghiệp vụ
+### 1.1. Domain events are still created in business behavior
 
-Aggregate có thể làm như sau:
+An aggregate can do the following:
 
 ```java
 public void confirm(Instant now) {
@@ -47,120 +47,120 @@ public void confirm(Instant now) {
 }
 ```
 
-Đây là đoạn mã minh họa trong một root kế thừa `AbstractAggregateRoot`; `checkConfirmationRules`, `status` và `id` thuộc mô hình ứng dụng.
+This is an illustrative snippet inside a root extending `AbstractAggregateRoot`; `checkConfirmationRules`, `status`, and `id` belong to the application model.
 
-Việc chọn `AFTER_COMMIT` là quyết định của phía xử lý. Không cần chuyển toàn bộ hành vi `confirm` vào listener sau commit. Quy tắc xác nhận và chuyển trạng thái vẫn phải diễn ra trong đường thực hiện nghiệp vụ trước khi lưu.
+Choosing `AFTER_COMMIT` is a consumer-side decision. Do not move the entire `confirm` behavior into a post-commit listener. Confirmation rules and state transitions must still happen on the business execution path before saving.
 
-## 2. Spring Data Commons nối với Spring transaction như thế nào?
+## 2. How does Spring Data Commons connect to Spring transactions?
 
-Hai nhóm API giữ trách nhiệm riêng:
+Two groups of APIs hold separate responsibilities:
 
-| API | Thuộc về | Vai trò |
+| API | Belongs to | Role |
 | --- | --- | --- |
-| `@DomainEvents` | Spring Data Commons | Cung cấp các sự kiện của aggregate |
-| `@AfterDomainEventPublication` | Spring Data Commons | Dọn sự kiện sau publication |
-| `AbstractAggregateRoot` | Spring Data Commons | Hỗ trợ ghi nhận và quản lý sự kiện tạm |
-| `ApplicationEventPublisher` | Spring Framework | Công bố sự kiện ứng dụng |
-| `@EventListener` | Spring Framework | Đăng ký listener ứng dụng thông thường |
-| `@TransactionalEventListener` | Spring Framework | Đăng ký xử lý theo giai đoạn giao dịch |
+| `@DomainEvents` | Spring Data Commons | Supplies the aggregate's events |
+| `@AfterDomainEventPublication` | Spring Data Commons | Clears events after publication |
+| `AbstractAggregateRoot` | Spring Data Commons | Supports recording and managing transient events |
+| `ApplicationEventPublisher` | Spring Framework | Publishes application events |
+| `@EventListener` | Spring Framework | Registers a regular application listener |
+| `@TransactionalEventListener` | Spring Framework | Registers handling bound to a transaction phase |
 
-`@TransactionalEventListener` không phải một annotation chỉ dành cho Spring Data. Nó cũng có thể tiếp nhận sự kiện được công bố trực tiếp qua `ApplicationEventPublisher`.
+`@TransactionalEventListener` is not a Spring Data–only annotation. It can also receive events published directly via `ApplicationEventPublisher`.
 
-Với aggregate events, một luồng điển hình là:
+With aggregate events, a typical flow is:
 
 ```text
-Hành vi trên aggregate
+Behavior on aggregate
         |
         v
-Danh sách sự kiện chờ công bố
+Pending event list
         |
         v
-Lời gọi repository được hỗ trợ, đi qua proxy Spring Data
+Supported repository call through Spring Data proxy
         |
         v
 ApplicationEventPublisher
         |
         v
-Đăng ký xử lý với transaction đang hiện hành
+Register handling with currently active transaction
         |
         v
-Xử lý ở phase đã chọn
+Execute in selected phase
 ```
 
-Danh sách sự kiện trong aggregate và phần đăng ký callback của giao dịch đều là trạng thái trong bộ nhớ. Không bên nào tự trở thành log sự kiện bền vững.
+Both the aggregate's event list and the transaction callback registration are in-memory state. Neither automatically becomes a durable event log.
 
-### 2.1. Publication và dọn danh sách có thể xảy ra trước commit
+### 2.1. Publication and list cleanup can happen before commit
 
-Sau khi công bố các sự kiện, Spring Data có thể gọi phương thức được đánh dấu `@AfterDomainEventPublication` để dọn danh sách trong aggregate. Trong khi đó, listener giao dịch đã đăng ký chờ giao dịch hoàn tất.
+After publishing events, Spring Data can invoke the method annotated with `@AfterDomainEventPublication` to clear the list on the aggregate. Meanwhile, the transactional listener has already registered to wait for transaction completion.
 
-Vì vậy:
+Therefore:
 
-- Danh sách đã rỗng không có nghĩa giao dịch đã commit.
-- Dọn danh sách không hủy callback đã được đăng ký cho sự kiện.
-- Rollback có thể khiến listener `AFTER_COMMIT` không chạy, dù callback dọn sự kiện đã chạy.
-- Không dùng danh sách chờ trong aggregate như một cơ chế retry sau khi tiến trình dừng.
+- An empty list does not mean the transaction committed.
+- Clearing the list does not cancel the callback already registered for the event.
+- A rollback may prevent the `AFTER_COMMIT` listener from running, even though the event-clearing callback already ran.
+- Do not use the pending list inside an aggregate as a retry mechanism after process termination.
 
-### 2.2. Repository không tự quyết định phase của listener
+### 2.2. Repositories do not decide a listener's phase
 
-Repository có thể tạo ra điểm publication, nhưng listener chọn phase thông qua annotation của nó. Một sự kiện có thể được nhiều listener tiếp nhận với các phase khác nhau.
+A repository can provide the publication point, while each listener picks its phase via its annotation. One event can be received by multiple listeners in different phases.
 
-Nếu cần một transaction bao quanh cả thay đổi nghiệp vụ và publication, application service nên thiết lập ranh giới rõ ràng. Không mặc định rằng transaction riêng của một phương thức repository luôn bao trùm mọi interceptor hoặc mọi đoạn mã công bố sự kiện trong ứng dụng.
+If a transaction needs to wrap both business changes and publication, the application service should establish an explicit boundary. Do not assume a repository method's own transaction always spans every interceptor or every event-publishing snippet in the application.
 
-## 3. Các phase của @TransactionalEventListener
+## 3. Phases of @TransactionalEventListener
 
-Annotation thuộc package:
+The annotation belongs to package:
 
 ```java
 org.springframework.transaction.event.TransactionalEventListener
 ```
 
-Các phase được khai báo bằng `TransactionPhase`:
+Phases are declared using `TransactionPhase`:
 
-| Phase | Thời điểm xử lý | Cách hiểu thực tế |
+| Phase | Execution timing | Practical interpretation |
 | --- | --- | --- |
-| `BEFORE_COMMIT` | Trước khi giao dịch commit | Vẫn có thể ảnh hưởng việc commit nếu xử lý thất bại theo quy tắc giao dịch |
-| `AFTER_COMMIT` | Sau khi commit thành công | Không chạy cho một giao dịch đã rollback |
-| `AFTER_ROLLBACK` | Sau khi rollback | Quan sát hoặc xử lý tình huống giao dịch thất bại |
-| `AFTER_COMPLETION` | Sau khi hoàn tất, gồm commit và rollback | Không tự phân biệt thành công chỉ từ việc listener đã được gọi |
+| `BEFORE_COMMIT` | Before the transaction commits | Can still affect the commit if handling fails under transaction rules |
+| `AFTER_COMMIT` | After commit succeeds | Does not run for a rolled-back transaction |
+| `AFTER_ROLLBACK` | After rollback | Observe or handle failed-transaction situations |
+| `AFTER_COMPLETION` | After completion, covering commit and rollback | Does not distinguish success merely from the listener being called |
 
-`AFTER_COMMIT` là phase mặc định của `@TransactionalEventListener`. Viết phase tường minh thường giúp người đọc hiểu ngay ý định:
+`AFTER_COMMIT` is the default phase of `@TransactionalEventListener`. Writing the phase explicitly often makes intent clear immediately:
 
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 ```
 
-### 3.1. BEFORE_COMMIT vẫn chưa phải thành công bền vững
+### 3.1. BEFORE_COMMIT is still not durable success
 
-Một listener `BEFORE_COMMIT` có thể chạy thành công nhưng bước commit sau đó vẫn lỗi, chẳng hạn do xung đột hoặc lỗi tài nguyên.
+A `BEFORE_COMMIT` listener may finish successfully yet the subsequent commit step still fails—for example due to conflicts or resource errors.
 
-Do đó, không gửi một tác động ngoài không thể thu hồi rồi coi việc listener trước commit hoàn tất là bằng chứng giao dịch chắc chắn thành công.
+Therefore, do not trigger an irreversible external side effect and treat completion of a pre-commit listener as proof the transaction is guaranteed to succeed.
 
-Nếu listener ghi thêm dữ liệu cần nguyên tử với dữ liệu chính, nó phải thực sự tham gia transaction hiện tại và dùng tài nguyên có thể tham gia transaction đó. Phase trước commit không tự tạo tính nguyên tử giữa nhiều cơ sở dữ liệu.
+If the listener writes extra data that must be atomic with the main data, it must genuinely participate in the current transaction and use a resource capable of joining that transaction. The pre-commit phase does not create atomicity across multiple databases on its own.
 
-### 3.2. AFTER_COMMIT không có nghĩa sau khi trả HTTP response
+### 3.2. AFTER_COMMIT does not mean after returning the HTTP response
 
-Trong luồng imperative thông dụng, listener giao dịch không có `@Async` chạy trên luồng đang hoàn tất transaction. Service proxy có thể còn đang hoàn tất lời gọi trong lúc listener sau commit được xử lý.
+In typical imperative flows, a transactional listener without `@Async` runs on the thread completing the transaction. The service proxy may still be finishing its call while the post-commit listener executes.
 
-Vì vậy, listener chậm có thể kéo dài thời gian phản hồi của request. Những mốc sau không đồng nhất:
+Consequently, a slow listener can increase request latency. These milestones are not identical:
 
 ```text
-Database commit thành công
-Listener sau commit được xử lý
-Lời gọi service trả về
-HTTP response được gửi xong
+Database commit succeeds
+Post-commit listener executes
+Service call returns
+HTTP response finishes sending
 ```
 
-`AFTER_COMMIT` chỉ ràng buộc với mốc giao dịch. Nó không cam kết HTTP response đã được gửi hoặc người dùng đã nhìn thấy kết quả.
+`AFTER_COMMIT` binds only to the transaction milestone. It does not guarantee the HTTP response has been sent or the user has seen the result.
 
-### 3.3. Chi tiết callback cần phân biệt
+### 3.3. Callback details to distinguish
 
-Trong cơ chế transaction synchronization của Spring, listener phase `AFTER_COMMIT` được thực hiện theo chuỗi xử lý sau khi giao dịch hoàn tất thành công. Không nên đồng nhất nó với việc tự viết một callback `TransactionSynchronization.afterCommit()` và suy ra mọi chi tiết xử lý exception giống hệt nhau.
+In Spring's transaction synchronization mechanism, `AFTER_COMMIT` listeners execute along the post-completion chain after a transaction finishes successfully. Do not equate it 1-to-1 with writing a custom `TransactionSynchronization.afterCommit()` callback and assume every exception-handling detail is identical.
 
-Ở mức thiết kế ứng dụng, kết luận quan trọng là: khi listener này chạy, commit của giao dịch nguồn đã thành công; một lỗi mới không thể rollback giao dịch đã commit.
+At the application design level, the critical conclusion is: when this listener runs, the source transaction's commit has already succeeded; a new error cannot roll back an already committed transaction.
 
-## 4. Ví dụ listener tối thiểu
+## 4. Minimal listener example
 
-Một sự kiện bất biến có thể được khai báo:
+An immutable event can be declared as:
 
 ```java
 import java.time.Instant;
@@ -174,7 +174,7 @@ public record OrderConfirmed(
 }
 ```
 
-`occurredAt` là thời điểm nghiệp vụ được ghi nhận, không tự trở thành thời điểm commit.
+`occurredAt` is when the business action was recorded, and does not automatically become the commit timestamp.
 
 Listener:
 
@@ -199,20 +199,20 @@ public class OrderAfterCommitListener {
 }
 ```
 
-Điều kiện cần:
+Prerequisites:
 
-1. Listener là bean được Spring quản lý và được hạ tầng event listener phát hiện.
-2. Sự kiện được công bố qua hạ tầng Spring phù hợp.
-3. Tại lúc publication, có một transaction phù hợp để đăng ký callback, trừ khi đã chủ động bật fallback.
-4. Transaction đó commit thành công.
+1. The listener is a Spring-managed bean discovered by the event listener infrastructure.
+2. The event is published through appropriate Spring infrastructure.
+3. At publication time, a suitable transaction is active to register the callback, unless fallback is explicitly enabled.
+4. That transaction commits successfully.
 
-Log trong ví dụ chỉ giúp quan sát thời điểm. Nó không phải bằng chứng rằng một email hoặc thông điệp tích hợp đã được giao nhận bền vững.
+Logging in the example only helps observe timing. It is not proof that an email or integration message was durably delivered.
 
-## 5. Ranh giới giao dịch và trường hợp không có transaction
+## 5. Transaction boundaries and the no-transaction case
 
-### 5.1. Đặt transaction ở application service
+### 5.1. Place transactions at the application service
 
-Với mô hình `PurchaseOrder` có hành vi `confirm` và khả năng ghi nhận aggregate events, service có thể điều phối như sau:
+With a `PurchaseOrder` model having `confirm` behavior and aggregate event recording, the service can orchestrate as follows:
 
 ```java
 import java.time.Clock;
@@ -245,17 +245,17 @@ public class ConfirmOrderService {
 }
 ```
 
-`PurchaseOrderRepository` là repository của mô hình, còn mapping `PurchaseOrder`, bean `Clock` và transaction manager cần được cấu hình cho store của dự án. Ví dụ tập trung vào ranh giới điều phối, không khai báo lại toàn bộ entity.
+`PurchaseOrderRepository` is the model's repository, while `PurchaseOrder` mapping, the `Clock` bean, and the transaction manager must be configured for the project's store. The example focuses on orchestration boundaries without redeclaring the entire entity.
 
-Với đường repository hỗ trợ aggregate events, publication xảy ra trong phạm vi use case này. Nếu tự công bố một sự kiện bằng `ApplicationEventPublisher`, cũng cần đặt lời gọi trong transaction mà listener phải gắn vào.
+With a repository path supporting aggregate events, publication occurs within the scope of this use case. If publishing an event manually via `ApplicationEventPublisher`, also place that call inside the transaction the listener must bind to.
 
-Không vừa để Spring Data công bố sự kiện của aggregate, vừa tự `publishEvent` cùng sự kiện trong service mà không có lý do rõ ràng. Hai lời gọi publication có thể tạo hai lần xử lý.
+Do not let Spring Data publish the aggregate's event while also manually calling `publishEvent` for the same event in the service without a clear reason. Two publication calls can cause duplicate processing.
 
-### 5.2. Annotation chỉ có tác dụng khi lời gọi đi qua hạ tầng đúng
+### 5.2. Annotations work only when calls go through proper infrastructure
 
-Trong chế độ proxy giao dịch thông dụng, một phương thức có `@Transactional` chưa đủ nếu nó được gọi trực tiếp từ một phương thức khác của cùng instance theo cách bỏ qua proxy.
+In common transactional proxy mode, annotating a method with `@Transactional` is insufficient if it is called directly from another method on the same instance in a way that bypasses the proxy.
 
-Ví dụ cần xem lại:
+Example to review:
 
 ```java
 public void process(UUID orderId) {
@@ -264,19 +264,19 @@ public void process(UUID orderId) {
 
 @Transactional
 public void confirm(UUID orderId) {
-    // Mong đợi transaction được mở, nhưng self-invocation có thể bỏ qua proxy.
+    // Expects a transaction to open, but self-invocation may bypass the proxy.
 }
 ```
 
-Nếu không có transaction khác bao quanh, listener có thể không đăng ký được phase và bị bỏ qua theo cấu hình mặc định.
+If no outer transaction wraps the call, the listener may fail to register for a phase and be skipped under default configuration.
 
-Cũng cần kiểm tra khi service được tự tạo bằng `new`, transaction manager không đúng hoặc publication nằm sau khi lời gọi transactional service đã trả về. Annotation trên một phương thức không kéo dài transaction sang các đoạn mã chạy sau lời gọi đó.
+Also check cases where the service was instantiated manually with `new`, the wrong transaction manager is used, or publication happens after the transactional service call already returned. An annotation on a method does not extend the transaction to code executing after that call returns.
 
-### 5.3. `fallbackExecution` không tạo một commit giả
+### 5.3. `fallbackExecution` does not fabricate a commit
 
-Mặc định, khi không có transaction phù hợp, `@TransactionalEventListener` không thực thi listener.
+By default, when no suitable transaction is active, `@TransactionalEventListener` does not execute the listener.
 
-Có thể chủ động khai báo:
+You can explicitly declare:
 
 ```java
 @TransactionalEventListener(
@@ -284,47 +284,47 @@ Có thể chủ động khai báo:
         fallbackExecution = true
 )
 public void on(OrderConfirmed event) {
-    // Khi không có transaction, đây là xử lý fallback tại publication.
+    // When no transaction is active, this is fallback execution at publication time.
 }
 ```
 
-Với `fallbackExecution = true`, nếu không có transaction để đăng ký, listener có thể chạy ngay theo đường fallback. Khi đó không có commit nào để chờ.
+With `fallbackExecution = true`, if there is no transaction to bind to, the listener can run immediately on the fallback path. In that case, there is no commit to wait for.
 
-| Transaction tại publication | Fallback | Hành vi đối với listener AFTER_COMMIT |
+| Transaction at publication | Fallback | Behavior for AFTER_COMMIT listener |
 | --- | --- | --- |
-| Có transaction phù hợp, sau đó commit | `false` hoặc `true` | Xử lý sau commit |
-| Có transaction phù hợp, sau đó rollback | `false` hoặc `true` | Không xử lý ở phase AFTER_COMMIT |
-| Không có transaction phù hợp | `false` | Bỏ qua listener |
-| Không có transaction phù hợp | `true` | Xử lý fallback, không có bảo đảm sau commit |
+| Suitable transaction present, then commits | `false` or `true` | Runs after commit |
+| Suitable transaction present, then rolls back | `false` or `true` | Does not run in AFTER_COMMIT phase |
+| No suitable transaction | `false` | Skips listener |
+| No suitable transaction | `true` | Runs fallback immediately, no post-commit guarantee |
 
-Không bật fallback chỉ để làm listener xuất hiện trở lại mà chưa tìm nguyên nhân transaction bị thiếu. Nếu hành vi nghiệp vụ bắt buộc chỉ được chạy sau commit, fallback có thể làm thay đổi chính hợp đồng cần giữ.
+Do not enable fallback just to make a listener show up without investigating why the transaction is missing. If business behavior strictly requires running only after commit, fallback alters the very contract you intended to keep.
 
-### 5.4. Listener gắn với transaction nào?
+### 5.4. Which transaction does the listener bind to?
 
-Trong mô hình imperative, việc đăng ký gắn với transaction hiện hành tại thời điểm publication, không dựa vào tên entity hoặc nội dung sự kiện.
+In the imperative model, registration binds to the currently active transaction at publication time, not based on entity name or event contents.
 
-| Cách điều phối | Ý nghĩa cần hiểu |
+| Orchestration style | Meaning to understand |
 | --- | --- |
-| `REQUIRED` tham gia transaction ngoài | Listener chờ kết quả transaction vật lý đang tham gia |
-| Một service `REQUIRES_NEW` công bố sự kiện | Listener gắn với transaction mới đó |
-| Transaction ngoài rollback sau khi transaction mới đã commit | Không hoàn tác được commit và phản ứng sau commit của transaction mới |
-| `NESTED` dùng savepoint khi được hỗ trợ | Không mặc định việc kết thúc một scope nested là một commit vật lý độc lập |
+| `REQUIRED` joins an outer transaction | Listener waits for the outcome of the physical transaction it joined |
+| A `REQUIRES_NEW` service publishes the event | Listener binds to that new transaction |
+| Outer transaction rolls back after the inner new transaction committed | Cannot undo the inner transaction's commit or post-commit reactions |
+| `NESTED` uses savepoints when supported | Do not assume ending a nested scope equals an independent physical commit |
 
-Nếu cần phân biệt nhiều ranh giới transaction, phải thể hiện chúng trong thiết kế service. Không suy ra rằng mọi listener có cùng tên phase sẽ đợi cùng một commit toàn cục.
+If multiple transaction boundaries must be distinguished, represent them explicitly in the service design. Do not assume every listener with the same phase name waits for one global commit.
 
-## 6. Ghi dữ liệu từ listener sau commit
+## 6. Writing data from a post-commit listener
 
-### 6.1. Tại sao chỉ gọi repository có thể gây hiểu nhầm?
+### 6.1. Why simply calling a repository can be misleading
 
-Sau commit, một số tài nguyên của transaction có thể còn được gắn với luồng trong giai đoạn callback và dọn dẹp. Việc vẫn đọc được dữ liệu hoặc vẫn nhìn thấy persistence context không chứng minh transaction cũ còn có thể commit thêm lần nữa.
+After commit, some transactional resources may remain bound to the thread during cleanup and callback phases. Still being able to read data or seeing a persistence context does not prove the old transaction can commit again.
 
-Vì vậy, nếu listener `AFTER_COMMIT` cần ghi dữ liệu mới, không dựa vào một transaction mặc định `REQUIRED` rồi giả định lệnh ghi sẽ trở thành một phần của giao dịch vừa hoàn tất.
+Therefore, if an `AFTER_COMMIT` listener needs to write new data, do not rely on a default `REQUIRED` propagation and assume the write becomes part of the transaction that just finished.
 
-Với một tác vụ ghi độc lập sau commit, một lựa chọn thường dùng là gọi một bean khác có phương thức `@Transactional(propagation = REQUIRES_NEW)`.
+For an independent post-commit write task, a common option is calling another bean with a `@Transactional(propagation = REQUIRES_NEW)` method.
 
-### 6.2. Ví dụ JDBC với một transaction mới
+### 6.2. JDBC example with a new transaction
 
-Giả sử dự án dùng JDBC và có bảng quan sát xác nhận:
+Suppose the project uses JDBC and has an observation table for confirmations:
 
 ```sql
 create table order_confirmation_audit (
@@ -333,7 +333,7 @@ create table order_confirmation_audit (
 );
 ```
 
-Bảng này chỉ minh họa một tác vụ ghi bổ sung độc lập. Nếu bản ghi audit là yêu cầu bắt buộc phải nguyên tử với thay đổi đơn hàng, hãy đưa nó vào transaction chính hoặc một thiết kế lưu bền vững thích hợp ngay từ đầu.
+This table only illustrates an independent supplemental write task. If the audit record is a mandatory requirement that must be atomic with the order change, put it into the primary transaction or a suitable durable storage design from the start.
 
 Writer:
 
@@ -364,7 +364,7 @@ public class ConfirmationAuditWriter {
 }
 ```
 
-Thay listener quan sát ở mục 4 bằng một listener gọi writer:
+Replace the observing listener from section 4 with a listener calling the writer:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -387,191 +387,191 @@ public class OrderAfterCommitListener {
 }
 ```
 
-Ví dụ giả định `JdbcTemplate` và transaction manager cùng quản lý đúng `DataSource`; đây là lựa chọn riêng cho JDBC. Nếu dự án có nhiều transaction manager, cần chọn manager phù hợp trong annotation thay vì dựa vào một mặc định không rõ ràng.
+The example assumes `JdbcTemplate` and the transaction manager manage the same `DataSource`; this choice is specific to JDBC. If the project has multiple transaction managers, specify the appropriate manager in the annotation rather than relying on an unclear default.
 
-Điểm quan trọng là lời gọi `writer.record` đi qua một bean/proxy khác. Đặt `REQUIRES_NEW` trên một phương thức rồi gọi bằng `this.record(...)` có thể không tạo transaction mới trong chế độ proxy.
+The crucial point is that `writer.record` goes through a different bean/proxy. Putting `REQUIRES_NEW` on a method and calling it via `this.record(...)` may fail to open a new transaction in proxy mode.
 
-### 6.3. Hai transaction có hai kết quả độc lập
+### 6.3. Two transactions have two independent outcomes
 
 ```text
-T1: lưu đơn hàng ----- commit thành công
+T1: save order ---------- commit succeeds
                               |
                               v
-T2: ghi audit mới ---- commit hoặc rollback riêng
+T2: write new audit ----- independent commit or rollback
 ```
 
-Nếu T2 thất bại, đơn hàng đã commit trong T1 vẫn tồn tại. Đây là kết quả của thiết kế hai transaction, không phải một lỗi rollback cần sửa bằng cách ném exception mạnh hơn.
+If T2 fails, the order committed in T1 remains persisted. This is the consequence of a two-transaction design, not a rollback bug to "fix" by throwing a louder exception.
 
-Khóa chính `event_id` ngăn tạo hai hàng có cùng ID, nhưng ví dụ chưa triển khai đầy đủ chính sách xử lý bản trùng. Nếu gửi lại cùng sự kiện, câu lệnh insert có thể lỗi do ràng buộc. Muốn coi bản trùng là đã xử lý, phải thiết kế thao tác ghi và cách xử lý xung đột đúng theo store; không chỉ bắt exception rồi tiếp tục một transaction đã bị đánh dấu lỗi.
+The primary key `event_id` prevents inserting two rows with the same ID, yet the example does not implement a full duplicate-handling policy. If the same event is delivered again, the insert statement may fail due to a constraint violation. To treat duplicates as already processed, design the write operation and conflict handling properly for the store; do not just catch the exception and continue a transaction already marked rollback-only.
 
-Khi mở transaction mới trong lúc tài nguyên transaction ngoài chưa được dọn hết, ứng dụng có thể cần thêm connection. Cần tính đến connection pool và tải đồng thời khi chọn mô hình này.
+When opening a new transaction while outer transaction resources have not finished cleaning up, the application may require an extra connection. Account for connection pool sizing and concurrent load when choosing this pattern.
 
-## 7. Lỗi, latency và bất đồng bộ
+## 7. Errors, latency, and asynchronous execution
 
-### 7.1. Lỗi sau commit không đảo ngược dữ liệu đã commit
+### 7.1. Post-commit failures do not revert committed data
 
-Xét thứ tự:
+Consider the sequence:
 
 ```text
-Commit đơn hàng thành công
-Gọi listener AFTER_COMMIT
-Dịch vụ gửi thông báo lỗi
+Order commit succeeds
+Invoke AFTER_COMMIT listener
+Notification sending service fails
 ```
 
-Kết quả là đơn hàng đã được xác nhận bền vững nhưng phản ứng bổ sung chưa hoàn tất.
+The outcome is that the order is durably confirmed while the supplemental reaction remains incomplete.
 
-Không mô tả tình huống này là toàn bộ use case đã rollback. Cũng không mặc định mọi exception từ listener sau commit sẽ được truyền nguyên vẹn về HTTP caller. Với đường callback sau completion thông dụng, lỗi có thể được hạ tầng ghi log thay vì làm lời gọi nghiệp vụ thất bại theo cách mong đợi; cấu hình và cách thực thi cần được quan sát trong dự án.
+Do not describe this situation as the entire use case rolling back. Nor should you assume every exception from a post-commit listener propagates unaltered back to the HTTP caller. With standard post-completion callback paths, errors may be logged by the infrastructure rather than failing the business call in the expected way; configuration and runtime behavior should be verified in your project.
 
-Ứng dụng cần quyết định rõ:
+The application must decide explicitly:
 
-- Phản ứng thất bại có được bỏ qua không?
-- Có trạng thái pending hoặc bản ghi công việc để xử lý lại không?
-- Ai theo dõi lỗi và retry?
-- Khi client thử lại command, có làm lặp tác động không?
+- Can a failed reaction be ignored?
+- Is there a pending state or job record for reprocessing?
+- Who monitors errors and retries?
+- When the client retries the command, could side effects repeat?
 
-### 7.2. `@Async` thay đổi nơi chạy, không thêm độ bền
+### 7.2. `@Async` changes where work runs, without adding durability
 
-Có thể kết hợp:
+You can combine:
 
 ```java
 @Async
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void on(OrderConfirmed event) {
-    // Chạy trên executor đã cấu hình.
+    // Runs on configured executor.
 }
 ```
 
-Ứng dụng cần cấu hình hỗ trợ async và executor phù hợp. Trong cách dùng này, việc lên lịch listener gắn với phase sau commit, còn phần việc được thực thi trên luồng khác.
+The application must configure async support and an appropriate executor. In this usage, scheduling the listener is bound to the post-commit phase, while the work itself executes on another thread.
 
-Hệ quả:
+Consequences:
 
-- Transaction gắn với luồng nguồn không tự truyền sang luồng async.
-- Security context, tenant context hoặc MDC cần một chiến lược truyền riêng khi cần dùng.
-- Với phương thức async trả `void`, lỗi thường được xử lý qua cơ chế lỗi async thay vì được ném về người công bố sự kiện.
-- Tiến trình dừng hoặc tác vụ không vào được executor vẫn có thể làm mất công việc nếu chưa có lưu trữ bền vững.
+- The transaction bound to the source thread does not automatically propagate to the async thread.
+- Security context, tenant context, or MDC requires a dedicated propagation strategy when needed.
+- With an async method returning `void`, errors are typically handled via the async error handler rather than thrown back to the event publisher.
+- Process termination or task rejection by the executor can still lose work without durable storage.
 
-Không truyền một entity managed cho listener async rồi giả định lazy association sẽ còn truy cập được. Hãy dùng payload có chủ đích và transaction riêng cho các thao tác cần thiết.
+Do not pass a managed entity to an async listener and assume lazy associations remain accessible. Use deliberate payloads and separate transactions for operations that need them.
 
-### 7.3. Thứ tự listener không phải quy trình bền vững
+### 7.3. Listener ordering is not a durable workflow
 
-`@Order` có thể hỗ trợ thứ tự gọi listener trong phạm vi hạ tầng tương ứng. Nó không cung cấp thứ tự hoàn thành giữa các tác vụ async, không tạo transaction chung và không bảo đảm một listener sau luôn quan sát được thành công của listener trước.
+`@Order` can control listener invocation order within the corresponding infrastructure's scope. It does not provide completion order across async tasks, does not create a shared transaction, and does not guarantee a later listener observes durable success from an earlier listener.
 
-Nếu bước B bắt buộc chỉ được thực hiện sau khi bước A hoàn tất bền vững, nên mô hình hóa quan hệ đó bằng một luồng điều phối hoặc trạng thái công việc rõ ràng. Không dựa hoàn toàn vào thứ tự annotation.
+If step B must strictly execute only after step A completes durably, model that relationship with explicit orchestration or job state. Do not rely purely on annotation ordering.
 
-## 8. AFTER_COMMIT và cửa sổ mất thông báo
+## 8. AFTER_COMMIT and the lost-notification window
 
-### 8.1. Commit thành công chưa bảo đảm phản ứng được thực hiện
+### 8.1. Successful commit does not guarantee the reaction executes
 
-Một sự kiện chỉ giữ trong bộ nhớ có thể gặp các cửa sổ lỗi:
+An event held only in memory faces failure windows:
 
-| Thời điểm tiến trình dừng | Trạng thái có thể xảy ra |
+| When the process stops | Possible state |
 | --- | --- |
-| Trước khi giao dịch nguồn commit | Giao dịch chưa có một kết quả commit thành công được ứng dụng xác nhận |
-| Sau commit, trước khi listener hoàn tất | Dữ liệu chính đã commit nhưng phản ứng có thể chưa xảy ra |
-| Sau khi bên ngoài nhận thông báo, trước khi ghi nhận kết quả gửi | Lần xử lý lại có thể tạo bản trùng |
+| Before source transaction commits | Transaction did not reach an application-confirmed commit |
+| After commit, before listener completes | Primary data committed, yet reaction may not have occurred |
+| After external party receives notification, before send result is recorded | Reprocessing may produce a duplicate |
 
-Không thể đóng các cửa sổ này chỉ bằng cách đổi `@EventListener` thành `@TransactionalEventListener` hoặc thêm `@Async`.
+You cannot close these windows simply by switching `@EventListener` to `@TransactionalEventListener` or adding `@Async`.
 
-Nếu phản ứng là thông báo phụ có thể tái tạo từ dữ liệu hiện tại, ứng dụng có thể chấp nhận một chính sách đơn giản. Nếu thông điệp bắt buộc phải được gửi, cần lưu ý định gửi bền vững.
+If the reaction is an auxiliary notification that can be reconstructed from current data, a simple policy may be acceptable. If the message must reliably be sent, persist the send intent durably.
 
-### 8.2. Transactional outbox lưu ý định trước commit
+### 8.2. Transactional outbox saves intent before commit
 
-Một thiết kế thường dùng:
+A common design:
 
 ```text
 T1:
-    Ghi thay đổi PurchaseOrder
-    Ghi bản ghi outbox tương ứng
-    Commit cả hai trong cùng transaction có hiệu lực
+    Write PurchaseOrder changes
+    Write corresponding outbox record
+    Commit both in the same effective transaction
                          |
                          v
 Relay:
-    Đọc bản ghi chưa gửi
-    Gửi message
-    Ghi nhận tiến độ theo chính sách retry
+    Read unsent records
+    Send message
+    Record progress per retry policy
                          |
                          v
 Consumer:
-    Xử lý có kiểm soát bản trùng
+    Process with duplicate handling
 ```
 
-Nếu outbox được ghi cùng transaction với aggregate trên tài nguyên hỗ trợ, hệ thống có một dấu vết bền vững để tiếp tục gửi sau khi tiến trình khởi động lại.
+If the outbox is written in the same transaction as the aggregate on a supporting resource, the system has a durable trail to resume sending after process restarts.
 
-Có thể chuyển domain event thành bản ghi outbox bằng xử lý đồng bộ trong transaction nguồn, hoặc bằng cơ chế trước commit được thiết kế và kiểm chứng phù hợp. Điều kiện quyết định là thao tác ghi outbox thực sự tham gia cùng transaction với dữ liệu chính.
+You can convert a domain event into an outbox record via synchronous handling inside the source transaction, or via a properly designed and verified pre-commit mechanism. The decisive condition is that writing the outbox genuinely participates in the same transaction as the primary data.
 
-Không ghi bản ghi outbox lần đầu ở `AFTER_COMMIT` rồi gọi đó là nguyên tử với cập nhật đơn hàng. Giữa commit đơn hàng và thao tác ghi outbox vẫn có một khoảng trống.
+Do not write the outbox record for the first time inside `AFTER_COMMIT` and call it atomic with the order update. Between the order commit and writing the outbox, a failure gap remains.
 
-Listener sau commit có thể đóng vai trò đánh thức relay để giảm độ trễ, trong khi relay vẫn phải có cách tìm lại các bản ghi pending nếu tín hiệu đánh thức bị mất.
+A post-commit listener can act as a signal waking up the relay to reduce latency, while the relay still needs a way to pick up pending records if the wakeup signal is lost.
 
-### 8.3. Phân biệt hai loại retry
+### 8.3. Distinguishing two kinds of retries
 
-| Loại retry | Câu hỏi cần xử lý |
+| Retry type | Question to handle |
 | --- | --- |
-| Client gọi lại command xác nhận đơn | Làm sao trả kết quả phù hợp mà không xác nhận hai lần? |
-| Relay hoặc consumer xử lý lại một event | Làm sao tránh lặp tác động của cùng một sự kiện? |
+| Client resends the order-confirmation command | How to return the right result without confirming twice? |
+| Relay or consumer reprocesses an event | How to avoid repeating effects of the same event? |
 
-Event ID hỗ trợ nhận diện một lần phát sinh. Nó không tự cung cấp command idempotency và cũng không tự làm consumer trở nên idempotent.
+An event ID helps identify a specific occurrence. It does not provide command idempotency by itself and does not automatically make consumers idempotent.
 
-Khi retry gửi cùng một thông điệp, cần giữ định danh ổn định thay vì tạo một event ID mới cho mỗi lần gửi. Nếu consumer lưu dấu đã xử lý, việc lưu dấu và thay đổi trạng thái của consumer phải có ranh giới nguyên tử phù hợp.
+When retrying delivery of the same message, preserve a stable identifier instead of generating a new event ID on each send attempt. If a consumer records a processed marker, saving that marker and updating consumer state must share an appropriate atomic boundary.
 
-Outbox và idempotency giúp xây dựng độ tin cậy; không nên suy ra một bảo đảm xử lý đúng một lần trên toàn hệ thống chỉ từ các annotation sự kiện.
+Outbox and idempotency help build reliability; never infer a system-wide exactly-once guarantee from event annotations alone.
 
-## 9. Payload, kho dữ liệu và reactive context
+## 9. Payloads, data stores, and reactive contexts
 
-### 9.1. Payload nên giữ đúng ý nghĩa tại thời điểm phát sinh
+### 9.1. Payloads should preserve the exact meaning at emission time
 
-Một listener sau commit có thể chạy muộn hơn publication. Nếu sự kiện giữ tham chiếu tới một object mutable, dữ liệu mà listener nhìn thấy có thể đã thay đổi.
+A post-commit listener can execute later than publication. If an event holds a reference to a mutable object, data seen by the listener may already have changed.
 
-Nên cân nhắc:
+Consider:
 
-- Dùng định danh và các kiểu giá trị bất biến.
-- Tạo snapshot cho dữ liệu cần phản ánh đúng thời điểm nghiệp vụ.
-- Không giữ toàn bộ entity chỉ để thuận tiện truy cập field.
-- Không tự động đưa dữ liệu nhạy cảm vào payload.
-- Chỉ thêm tenant, correlation ID hoặc version khi có nguồn cấp và hợp đồng sử dụng rõ ràng.
+- Using identifiers and immutable value types.
+- Creating snapshots for data that must reflect the exact business instant.
+- Avoiding holding entire entities merely for field-access convenience.
+- Avoiding automatically placing sensitive data in payloads.
+- Adding tenant, correlation ID, or version only when there is a clear source and usage contract.
 
-Nếu event chỉ chứa ID và listener đọc lại entity, hãy chấp nhận rằng đó là trạng thái tại lúc đọc, có thể đã bao gồm thay đổi từ một transaction khác sau sự kiện.
+If an event carries only an ID and the listener re-reads the entity, accept that it reads the state as of read time, which may already include changes from another post-event transaction.
 
-Event được tạo trước commit cũng không tự được bổ sung ID, version hoặc timestamp do store sinh ra sau này. Các metadata đó cần một chiến lược tạo và ánh xạ rõ ràng.
+An event constructed before commit also does not automatically receive an ID, version, or timestamp generated later by the store. Those metadata fields need an explicit generation and mapping strategy.
 
-### 9.2. Sau `save` hoặc `flush` chưa phải sau commit
+### 9.2. After `save` or `flush` is not yet after commit
 
-Trong JPA, `save`, dirty checking, flush và transaction commit là các mốc khác nhau. Một câu lệnh đã được gửi xuống cơ sở dữ liệu vẫn có thể thuộc một transaction sẽ rollback.
+In JPA, `save`, dirty checking, flush, and transaction commit are distinct milestones. A statement already sent to the database can still belong to a transaction that will roll back.
 
-Với store khác, ý nghĩa của thao tác ghi và phạm vi transaction có thể khác. Spring Data Commons chia sẻ abstraction repository, nhưng không áp đặt một mô hình transaction giống nhau cho mọi kho dữ liệu.
+With other stores, the meaning of a write operation and transaction scope may differ. Spring Data Commons shares the repository abstraction, without imposing a uniform transaction model across all data stores.
 
-Ngoài ra, cập nhật bằng SQL trực tiếp, bulk update hoặc client riêng có thể bỏ qua cơ chế aggregate events. Khi đó, không có sự kiện để `@TransactionalEventListener` tự khám phá từ thay đổi trong cơ sở dữ liệu.
+Additionally, direct SQL updates, bulk updates, or direct client calls can bypass the aggregate events mechanism. In those cases, there are no events for `@TransactionalEventListener` to magically discover from database changes.
 
-Nếu ứng dụng cần sự kiện cho những đường ghi đó, phải có một thiết kế publication hoặc một cơ chế theo dõi thay đổi riêng.
+If the application needs events for those write paths, you need an explicit publication design or a separate change-tracking mechanism.
 
-### 9.3. Reactive không dựa vào giả định thread-bound
+### 9.3. Reactive does not rely on thread-bound assumptions
 
-Mô hình imperative thường gắn transaction với luồng hiện tại. Reactive transaction sử dụng context của pipeline thay vì chỉ dựa vào `ThreadLocal`.
+The imperative model typically binds transactions to the current thread. Reactive transactions use pipeline context rather than relying solely on `ThreadLocal`.
 
-Trong các phiên bản Spring có hỗ trợ transactional event cho reactive, sự kiện cần mang hoặc được công bố cùng transaction context theo hợp đồng tương ứng. Spring có helper `TransactionalEventPublisher` cho nhu cầu này.
+In Spring versions supporting reactive transactional events, events need to carry or be published with the transaction context per the corresponding contract. Spring provides `TransactionalEventPublisher` for this need.
 
-Không lấy nguyên ví dụ JDBC đồng bộ rồi suy ra nó giữ đúng context khi chuyển sang repository reactive. Cần xác định phiên bản Spring, reactive transaction manager, cách publication tham gia pipeline và nơi xử lý lỗi.
+Do not take a synchronous JDBC example verbatim and assume it preserves context when switching to reactive repositories. Determine the Spring version, reactive transaction manager, how publication participates in the pipeline, and where errors are handled.
 
-Tương tự, tenant hoặc security metadata phải được lấy từ context đúng trước khi tạo payload; không giả định listener trên một luồng khác sẽ đọc được dữ liệu của luồng ban đầu.
+Similarly, tenant or security metadata must be captured from the proper context before constructing the payload; never assume a listener on another thread can read data from the original thread.
 
-## 10. Kiểm chứng thời điểm thực thi
+## 10. Verifying execution timing
 
-Các đoạn mã trong phần này là gợi ý cho bài thực hành. Cần chạy với cấu hình transaction và dependency thực tế của dự án; việc ghi tài liệu không thay thế kiểm thử tích hợp.
+The code snippets in this section are suggestions for hands-on practice. Run them against your project's actual transaction configuration and dependencies; documentation does not substitute for integration tests.
 
-### 10.1. Tách kiểm tra listener và kiểm tra tích hợp aggregate
+### 10.1. Separate listener tests from aggregate integration tests
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-1. Khi một sự kiện được công bố trong transaction, listener có chạy đúng phase không?
-2. Khi gọi repository trong use case, Spring Data có công bố đúng sự kiện của aggregate không?
+1. When an event is published inside a transaction, does the listener run in the expected phase?
+2. When calling a repository in a use case, does Spring Data publish the aggregate's events properly?
 
-Có thể kiểm tra câu hỏi thứ nhất bằng publication trực tiếp để quan sát phase. Sau đó cần một bài kiểm tra qua application service và repository để xác minh cả đường aggregate events.
+You can test the first question via direct publication to observe phases. Afterward, write a test through the application service and repository to verify the full aggregate events path.
 
-Chỉ kiểm tra publication trực tiếp chưa chứng minh rằng bulk update hoặc repository fragment của ứng dụng đã phát sự kiện đúng.
+Testing direct publication alone does not prove that your application's bulk updates or repository fragments publish events properly.
 
-### 10.2. Dùng transaction có thể điều khiển
+### 10.2. Use controllable transactions
 
-Ví dụ minh họa với `TransactionTemplate` và một probe đồng bộ chỉ dùng trong test:
+Illustrative example with `TransactionTemplate` and a synchronous test-only probe:
 
 ```java
 probe.reset();
@@ -579,17 +579,17 @@ probe.reset();
 transactionTemplate.executeWithoutResult(status -> {
     publisher.publishEvent(event);
 
-    // Transaction vẫn đang mở.
+    // Transaction is still open.
     assertEquals(0, probe.count());
 });
 
-// TransactionTemplate đã hoàn tất commit và callback đồng bộ.
+// TransactionTemplate has finished committing and synchronous callbacks.
 assertEquals(1, probe.count());
 ```
 
-Trong ví dụ, `probe` là bean kiểm tra có listener `AFTER_COMMIT` tăng bộ đếm, còn `publisher` là `ApplicationEventPublisher`. Các assertion thuộc thư viện kiểm tra của dự án.
+In this example, `probe` is a test bean with an `AFTER_COMMIT` listener incrementing a counter, and `publisher` is `ApplicationEventPublisher`. Assertions belong to the project's testing library.
 
-Trường hợp rollback:
+Rollback case:
 
 ```java
 probe.reset();
@@ -602,86 +602,86 @@ transactionTemplate.executeWithoutResult(status -> {
 assertEquals(0, probe.count());
 ```
 
-Điều kiện quan trọng: ví dụ cần kiểm soát được transaction vật lý. Nếu test đang có một transaction ngoài và template chỉ tham gia nó, việc template trả về chưa chắc là lúc commit thật.
+Critical condition: the example requires controlling the physical transaction. If the test already has an outer transaction and the template merely joins it, returning from the template may not correspond to the real commit point.
 
-Vì vậy, với dạng kiểm tra trên, tránh một test transaction bao ngoài không chủ đích, hoặc cấu hình propagation để ranh giới cần quan sát thực sự được hoàn tất.
+Therefore, for this kind of test, avoid an unintended outer test transaction, or configure propagation so the observed boundary actually completes.
 
-### 10.3. Cẩn thận với test mặc định rollback
+### 10.3. Beware of tests that roll back by default
 
-Một test tích hợp có `@Transactional` thường được thiết lập rollback sau khi test kết thúc. Listener `AFTER_COMMIT` sẽ không chạy như một luồng commit thành công chỉ vì repository đã được gọi bên trong test.
+An integration test annotated with `@Transactional` is typically configured to roll back after the test finishes. An `AFTER_COMMIT` listener will not run as in a successful commit flow merely because the repository was called inside the test.
 
-Có thể dùng một test không có transaction bao ngoài, điều khiển transaction tường minh, hoặc dùng công cụ quản lý test transaction phù hợp. Nếu test thực sự commit dữ liệu, cũng cần có cách cô lập và dọn dữ liệu kiểm tra.
+Use a test with no outer transaction, control transactions explicitly, or use appropriate test transaction management utilities. If a test genuinely commits data, also ensure test data isolation and cleanup.
 
-Nếu listener dùng `@Async`, assertion ngay sau commit chưa chắc đã nhìn thấy kết quả. Cần chờ có giới hạn theo trạng thái quan sát được và báo lỗi rõ ràng khi hết hạn, thay vì thêm một thời gian ngủ cố định rồi coi kết quả là bảo đảm.
+If the listener uses `@Async`, assertions immediately after commit may not observe the result yet. Wait conditionally with a bounded timeout based on observable state and fail clearly on timeout, rather than adding a fixed sleep and treating the outcome as guaranteed.
 
-### 10.4. Ma trận hành vi cần quan sát
+### 10.4. Behavior verification matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to verify |
 | --- | --- |
-| Publication trong transaction rồi commit | Listener AFTER_COMMIT xử lý sau commit |
-| Publication trong transaction rồi rollback | Listener AFTER_COMMIT không xử lý |
-| Publication ngoài transaction, fallback mặc định | Listener bị bỏ qua |
-| Publication ngoài transaction, fallback bật | Listener chạy theo đường fallback |
-| Listener sau commit ném exception | Transaction nguồn vẫn đã commit; lỗi được quan sát theo hạ tầng thực tế |
-| Listener gọi writer REQUIRES_NEW thành công | Dữ liệu bổ sung commit trong transaction riêng |
-| Writer REQUIRES_NEW thất bại | Không hoàn tác dữ liệu đã commit của transaction nguồn |
-| Ghi entity bằng đường bỏ qua aggregate events | Không giả định listener sẽ tự được gọi |
-| Hai lần publication của cùng event | Không giả định Spring tự loại bản trùng |
-| Tiến trình dừng sau commit | Công việc cần tin cậy có thể phục hồi từ dữ liệu bền vững đã thiết kế |
+| Publication inside transaction, then commit | `AFTER_COMMIT` listener executes after commit |
+| Publication inside transaction, then rollback | `AFTER_COMMIT` listener does not execute |
+| Publication outside transaction, default fallback | Listener is skipped |
+| Publication outside transaction, fallback enabled | Listener executes via fallback path |
+| Post-commit listener throws an exception | Source transaction remains committed; error observed per actual infrastructure |
+| Listener calls `REQUIRES_NEW` writer and succeeds | Additional data commits in its own transaction |
+| `REQUIRES_NEW` writer fails | Does not revert committed data from source transaction |
+| Writing entity via path bypassing aggregate events | Do not assume the listener will be called automatically |
+| Publishing the same event twice | Do not assume Spring deduplicates automatically |
+| Process stops after commit | Reliability-critical work recovers from designed durable storage |
 
-Để xác minh dữ liệu đã commit, nên đọc bằng một ranh giới truy cập độc lập thích hợp. Việc nhìn thấy cùng object trong persistence context chưa đủ để chứng minh trạng thái bền vững.
+To verify committed data, read through an appropriate independent access boundary. Seeing the same object in the persistence context is insufficient to prove durable state.
 
-## 11. Chẩn đoán các hiểu nhầm thường gặp
+## 11. Diagnosing common misconceptions
 
-| Hiện tượng | Nguyên nhân cần xem | Hướng xử lý |
+| Symptom | Cause to check | Action to take |
 | --- | --- | --- |
-| Listener không chạy | Không có transaction tại publication, fallback mặc định tắt | Kiểm tra ranh giới service và proxy giao dịch |
-| Có `@Transactional` nhưng vẫn không có callback | Self-invocation, bean tự tạo hoặc chọn sai manager | Kiểm tra đường gọi thực tế và cấu hình manager |
-| Test gọi save nhưng listener sau commit không chạy | Test transaction bị rollback hoặc chưa kết thúc | Điều khiển một commit thật trong bài kiểm tra |
-| Request vẫn chậm | Listener sau commit còn chạy đồng bộ | Đo thời gian xử lý; chọn async hoặc công việc bền vững nếu cần |
-| Ghi từ listener nhưng không thấy dữ liệu như mong đợi | Dựa vào tài nguyên của transaction đã hoàn tất | Dùng một transaction mới có chủ đích qua proxy phù hợp |
-| Listener lỗi nhưng đơn hàng vẫn tồn tại | Lỗi xảy ra sau commit | Theo dõi lỗi và xử lý lại; không kỳ vọng rollback transaction cũ |
-| Bật fallback làm listener chạy ngoài transaction | Đây là ý nghĩa của fallback | Chỉ bật nếu hành vi ngoài transaction được chấp nhận |
-| Email hoặc message bị mất | Publication/callback chỉ ở trong bộ nhớ | Lưu ý định xử lý bền vững và thiết kế retry |
-| Consumer xử lý hai lần | Publication lặp hoặc delivery có retry | Giữ event ID và thiết kế idempotency |
-| Async không đọc được tenant hoặc lazy field | Context không được truyền hoặc entity đã tách khỏi phiên | Dùng payload và context có chủ đích |
+| Listener never runs | No transaction at publication, default fallback disabled | Check service boundaries and transactional proxies |
+| `@Transactional` present yet no callback | Self-invocation, manually instantiated bean, or wrong manager | Check actual call path and manager configuration |
+| Test calls save but post-commit listener does not run | Test transaction rolled back or has not ended | Trigger an actual commit in the test |
+| Requests remain slow | Post-commit listener still runs synchronously | Measure execution time; switch to async or durable worker if needed |
+| Listener writes data yet expected persistence fails | Relied on resources of the completed transaction | Open an intentional new transaction via proper proxy |
+| Listener fails yet order still exists | Failure happened after commit | Monitor errors and reprocess; do not expect old transaction rollback |
+| Enabling fallback causes listener to run outside transaction | That is the purpose of fallback | Enable only if non-transactional execution is acceptable |
+| Emails or messages get lost | Publication/callback exists only in memory | Persist processing intent durably and design retries |
+| Consumer processes twice | Duplicate publication or delivery retries | Preserve event ID and design idempotency |
+| Async cannot read tenant or lazy fields | Context not propagated or entity detached from session | Use deliberate payloads and explicit context |
 
-Khi chẩn đoán, ghi nhận event ID, aggregate ID và các mốc publication/commit/handler. Không log toàn bộ payload hoặc dữ liệu xác thực chỉ để chứng minh listener có chạy.
+When diagnosing, record the event ID, aggregate ID, and publication/commit/handler milestones. Never log full sensitive payloads or credentials solely to prove a listener ran.
 
-## 12. Chọn cách xử lý theo yêu cầu
+## 12. Choosing the handling approach by requirement
 
-| Yêu cầu | Hướng thiết kế |
+| Requirement | Design direction |
 | --- | --- |
-| Giữ invariant khi xác nhận đơn | Kiểm tra trong hành vi aggregate và use case trước commit |
-| Ghi dữ liệu phải nguyên tử với đơn hàng | Tham gia transaction nguồn trên tài nguyên hỗ trợ |
-| Quan sát một giao dịch đã commit | Listener AFTER_COMMIT |
-| Ghi bổ sung độc lập sau commit | AFTER_COMMIT gọi một transaction mới phù hợp |
-| Giảm thời gian xử lý trên luồng request | Chọn async hoặc worker theo yêu cầu; xét riêng độ bền |
-| Bắt buộc cuối cùng phải gửi thông điệp | Lưu ý định bền vững, chẳng hạn outbox, cùng retry và idempotency |
-| Theo dõi rollback | AFTER_ROLLBACK, không diễn giải như sự kiện nghiệp vụ thành công |
+| Enforce invariants when confirming an order | Check inside aggregate behavior and use case before commit |
+| Write data atomically with the order | Join source transaction on a supporting resource |
+| Observe a committed transaction | `AFTER_COMMIT` listener |
+| Independent supplemental write after commit | `AFTER_COMMIT` calling a suitable new transaction |
+| Reduce latency on the request thread | Choose async or workers per requirements; handle durability separately |
+| Must guarantee outbound message delivery | Persist intent durably, such as an outbox, with retries and idempotency |
+| Track rollbacks | `AFTER_ROLLBACK`; do not interpret as a successful business event |
 
-Không cần đưa mọi phản ứng vào listener. Một chuỗi xử lý bắt buộc, có phụ thuộc kết quả rõ ràng, có thể được điều phối trực tiếp trong service hoặc một workflow thích hợp.
+Not every reaction belongs in a listener. A mandatory processing chain with strict result dependencies can be orchestrated directly inside a service or an appropriate workflow.
 
-## 13. Bài thực hành
+## 13. Practice exercise
 
-1. Tạo use case xác nhận đơn với repository phù hợp và transaction bao quanh service.
-2. Ghi nhận `OrderConfirmed` từ aggregate; thêm listener AFTER_COMMIT chỉ ghi nhận event ID.
-3. Quan sát sự khác nhau giữa commit thành công và rollback sau publication.
-4. Công bố ngoài transaction để so sánh `fallbackExecution = false` và `true`.
-5. Thêm writer REQUIRES_NEW; gây lỗi ở writer và kiểm tra rằng trạng thái đơn đã commit vẫn tồn tại.
-6. Mô tả điều gì xảy ra nếu tiến trình dừng sau commit nhưng trước listener; đề xuất nơi lưu công việc pending.
-7. Kiểm tra đường ghi tùy biến của repository có còn công bố aggregate events hay không.
+1. Create an order confirmation use case with a suitable repository and a transaction wrapping the service.
+2. Record `OrderConfirmed` from the aggregate; add an `AFTER_COMMIT` listener that only logs the event ID.
+3. Observe the difference between a successful commit and a rollback after publication.
+4. Publish outside a transaction to compare `fallbackExecution = false` and `true`.
+5. Add a `REQUIRES_NEW` writer; cause an error inside the writer and verify that the committed order state remains intact.
+6. Describe what happens if the process stops after commit but before the listener; propose where to store pending work.
+7. Verify whether a custom repository write path still publishes aggregate events.
 
-Trả lời được ba câu hỏi cho mỗi phản ứng: **nó chạy sau mốc nào, thất bại ảnh hưởng dữ liệu nào, và ai chịu trách nhiệm thử lại?**
+Answer three questions for every reaction: **which milestone does it run after, which data is affected by a failure, and who is responsible for retrying?**
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-- `@TransactionalEventListener` gắn xử lý với lifecycle của transaction; AFTER_COMMIT là phase mặc định.
-- Publication phải xảy ra trong một transaction phù hợp nếu muốn giữ hợp đồng sau commit.
-- `fallbackExecution = true` cho phép xử lý ngoài transaction, không tạo một bảo đảm commit mới.
-- Listener sau commit thông thường vẫn có thể chạy đồng bộ và làm tăng latency.
-- Ghi dữ liệu sau commit cần một ranh giới giao dịch thích hợp; REQUIRES_NEW qua bean khác là một lựa chọn thường dùng.
-- Exception sau commit không rollback được transaction nguồn đã thành công.
-- Async, thứ tự listener và danh sách sự kiện trong aggregate không thay thế lưu trữ bền vững.
-- Khi việc giao nhận là bắt buộc, cần thiết kế outbox hoặc cơ chế tương ứng cùng retry, theo dõi lỗi và idempotency.
-- Hành vi cuối cùng phải được đối chiếu với repository method, store, transaction manager và context thực tế của ứng dụng.
+- `@TransactionalEventListener` binds handling to a transaction lifecycle; `AFTER_COMMIT` is the default phase.
+- Publication must occur inside a suitable transaction if you want to uphold the post-commit contract.
+- `fallbackExecution = true` allows execution outside a transaction; it does not create a new commit guarantee.
+- Regular post-commit listeners still run synchronously and can add latency.
+- Writing data post-commit requires an appropriate transaction boundary; `REQUIRES_NEW` via another bean is a common option.
+- Post-commit exceptions cannot roll back an already succeeded source transaction.
+- Async execution, listener ordering, and an aggregate's event list do not substitute for durable storage.
+- When delivery is mandatory, design an outbox or equivalent mechanism along with retries, error tracking, and idempotency.
+- Final behavior must always be verified against the repository method, store, transaction manager, and actual application context.

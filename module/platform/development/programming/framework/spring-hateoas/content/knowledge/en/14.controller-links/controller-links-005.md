@@ -1,31 +1,31 @@
-# Link cho PUT
+# Links for PUT
 
-Một ứng dụng quản lý đơn hàng cho phép người dùng mở chi tiết đơn hàng và thay thế thông tin giao hàng. API có thể cung cấp `GET /api/orders/{id}` để đọc đơn hàng và `PUT /api/orders/{id}` để cập nhật representation của đơn hàng. Khi trả về chi tiết, server có thể mô tả thao tác cập nhật bằng affordance gắn với link. Client biết resource nào có thể được cập nhật và, nếu media type hỗ trợ, biết method cùng các trường đầu vào cần gửi.
+An order management application lets users open order details and replace shipping information. The API can provide `GET /api/orders/{id}` to read the order and `PUT /api/orders/{id}` to update the order representation. When returning the details, the server can describe the update operation using an affordance attached to the link. The client knows which resource can be updated and, if the media type supports it, learns the method and input fields to send.
 
-Spring HATEOAS xây dựng liên kết theo mapping của controller bằng `linkTo(methodOn(...))`. Để mô tả thao tác PUT, có thể dùng `afford(methodOn(...))` rồi gắn affordance vào link bằng `andAffordance(...)`. Link thông thường cho biết đích; affordance bổ sung mô tả cách tương tác. HAL cơ bản biểu diễn link trong `_links`, còn HAL-FORMS có thể biểu diễn thêm template của thao tác trong `_templates`.
+Spring HATEOAS builds links from controller mappings using `linkTo(methodOn(...))`. To describe a PUT operation, you can use `afford(methodOn(...))` and attach the affordance to a link with `andAffordance(...)`. A normal link indicates the destination; an affordance adds a description of how to interact with it. Basic HAL renders links in `_links`, while HAL-FORMS can additionally render operation templates in `_templates`.
 
-## PUT dùng để làm gì?
+## What Is PUT Used For?
 
-HTTP `PUT` yêu cầu server tạo hoặc thay thế trạng thái của resource tại URI đích bằng representation được gửi trong request, theo hợp đồng của endpoint. Trong API cập nhật một đơn hàng đã tồn tại, client gửi toàn bộ các trường mà hợp đồng yêu cầu để thay thế representation hiện tại.
+HTTP `PUT` requests that the server create or replace the state of the resource at the target URI with the representation sent in the request, according to the endpoint's contract. In an API that updates an existing order, the client sends all fields required by the contract to replace the current representation.
 
-PUT có ngữ nghĩa **idempotent**: gửi cùng một request một hoặc nhiều lần phải dẫn đến cùng trạng thái resource như gửi một lần. Điều này không có nghĩa mọi chi tiết vận hành phải giống hệt nhau; server vẫn có thể ghi log hoặc cập nhật metadata kiểm toán, nhưng trạng thái nghiệp vụ được PUT định nghĩa phải ổn định khi lặp lại request.
+PUT has **idempotent** semantics: sending the same request one or more times must result in the same resource state as sending it once. This does not mean every operational detail must be identical; the server can still write logs or update audit metadata, but the business state defined by PUT must remain stable across repeated requests.
 
-Nếu client chỉ gửi một vài trường để cập nhật từng phần, hãy cân nhắc `PATCH` với định dạng patch được công bố rõ ràng. Không nên dùng PUT với body một phần rồi âm thầm giữ lại các trường không được gửi, trừ khi hợp đồng API định nghĩa rõ hành vi đó.
+If the client only sends a few fields for a partial update, consider `PATCH` with a clearly published patch format. Avoid using PUT with a partial body and silently preserving omitted fields, unless the API contract explicitly defines that behavior.
 
-Kết quả của PUT thường là:
+Typical PUT outcomes include:
 
-| Status | Trường hợp thường gặp |
+| Status | Common Case |
 | --- | --- |
-| `200 OK` | Server cập nhật resource và trả representation mới. |
-| `204 No Content` | Server cập nhật thành công nhưng không trả body. |
-| `201 Created` | PUT tạo resource mới tại URI đích và trả kết quả phù hợp. |
-| `400 Bad Request` hoặc `422 Unprocessable Content` | Body không hợp lệ theo hợp đồng hoặc quy tắc nghiệp vụ. |
-| `404 Not Found` | Resource đích không tồn tại và API không hỗ trợ tạo mới qua PUT. |
-| `409 Conflict` hoặc `412 Precondition Failed` | Có xung đột trạng thái hoặc điều kiện cập nhật như `If-Match` không thỏa mãn. |
+| `200 OK` | The server updates the resource and returns the new representation. |
+| `204 No Content` | The server updates successfully without returning a body. |
+| `201 Created` | PUT creates a new resource at the target URI and returns the appropriate result. |
+| `400 Bad Request` or `422 Unprocessable Content` | The body is invalid according to the contract or business rules. |
+| `404 Not Found` | The target resource does not exist and the API does not support creating via PUT. |
+| `409 Conflict` or `412 Precondition Failed` | There is a state conflict or an update precondition such as `If-Match` is not satisfied. |
 
-## Link đến endpoint PUT
+## Linking to a PUT Endpoint
 
-Giả sử controller có endpoint đọc và thay thế đơn hàng:
+Suppose a controller has endpoints to read and replace an order:
 
 ```java
 @RestController
@@ -52,7 +52,7 @@ class OrderController {
 }
 ```
 
-Phương thức `replace(...)` được ánh xạ bằng `@PutMapping`. Để tạo link trỏ đến endpoint này, dùng `methodOn` với đúng chữ ký phương thức:
+The `replace(...)` method is mapped with `@PutMapping`. To build a link pointing to this endpoint, use `methodOn` with the exact method signature:
 
 ```java
 Link update = linkTo(methodOn(OrderController.class)
@@ -60,13 +60,13 @@ Link update = linkTo(methodOn(OrderController.class)
     .withRel("edit");
 ```
 
-`methodOn(...)` tạo proxy để ghi nhận phương thức controller và các đối số. Giá trị `null` ở vị trí body chỉ là placeholder khi tham chiếu phương thức để xây dựng URI và metadata; nó không gọi `replace(...)`, không gửi request PUT và không thực hiện cập nhật dữ liệu. Path variable `orderId` được dùng để tạo phần `/{id}` của URI. Request body không trở thành một phần của URI.
+`methodOn(...)` creates a proxy to record the controller method and its arguments. The `null` value in the body position is merely a placeholder when referencing the method to construct the URI and metadata; it does not call `replace(...)`, does not send a PUT request, and does not perform any data update. The path variable `orderId` is used to build the `/{id}` segment of the URI. The request body does not become part of the URI.
 
-Trong code thật, hãy giữ chữ ký controller rõ ràng và dùng cùng kiểu request DTO mà endpoint nhận. Nếu phương thức có nhiều tham số, thứ tự đối số trong `methodOn` phải khớp chữ ký Java.
+In real code, keep controller signatures clear and use the same request DTO type that the endpoint accepts. If the method has multiple parameters, the argument order in `methodOn` must match the Java signature.
 
-## Mô tả thao tác PUT bằng affordance
+## Describing a PUT Operation with Affordances
 
-Một link với `rel="edit"` và `href` chỉ cho biết đích chỉnh sửa. Bản thân link HAL cơ bản không nói client phải dùng PUT hay PATCH, cũng không mô tả các trường trong request body. Spring HATEOAS cho phép gắn affordance để mô tả thao tác controller tương ứng:
+A link with `rel="edit"` and an `href` only tells the client the edit target. A basic HAL link itself does not tell the client whether to use PUT or PATCH, nor does it describe the fields in the request body. Spring HATEOAS allows attaching an affordance to describe the corresponding controller operation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -79,9 +79,9 @@ Link edit = linkTo(methodOn(OrderController.class).one(orderId))
         methodOn(OrderController.class).replace(orderId, null)));
 ```
 
-Ở đây link `self` trỏ đến representation đơn hàng. Affordance được tạo từ phương thức `replace(...)`, vì vậy Spring HATEOAS có thể đọc metadata mapping, HTTP method PUT và thông tin tham số của phương thức. Client dùng media type có hỗ trợ affordance để khám phá cách thực hiện thao tác.
+Here the `self` link points to the order representation. The affordance is created from the `replace(...)` method, so Spring HATEOAS can read the mapping metadata, the PUT HTTP method, and the method's parameter information. Clients use a media type that supports affordances to discover how to execute the operation.
 
-Có thể gắn affordance vào một link `edit` riêng thay vì link `self`, tùy cách tổ chức hợp đồng:
+You can attach the affordance to a separate `edit` link instead of the `self` link, depending on how you structure the contract:
 
 ```java
 Link edit = linkTo(methodOn(OrderController.class).replace(orderId, null))
@@ -90,11 +90,11 @@ Link edit = linkTo(methodOn(OrderController.class).replace(orderId, null))
         methodOn(OrderController.class).replace(orderId, null)));
 ```
 
-Trong cách này, `self` vẫn đại diện cho resource hiện tại, còn `edit` là quan hệ được API dùng để chỉ thao tác chỉnh sửa. Hãy chọn một quy ước nhất quán và tài liệu hóa relation để client hiểu đúng.
+In this approach, `self` still represents the current resource, while `edit` is the relation used by the API to denote the edit operation. Pick a consistent convention and document the relation so clients interpret it properly.
 
-## Ví dụ đầy đủ với EntityModel
+## Complete Example with EntityModel
 
-Ví dụ sau trả về đơn hàng cùng self link và affordance PUT. Request DTO dùng các trường mà endpoint cho phép thay thế:
+The following example returns an order along with a self link and a PUT affordance. The request DTO defines the fields that the endpoint allows replacing:
 
 ```java
 import java.math.BigDecimal;
@@ -168,9 +168,9 @@ class OrderController {
 }
 ```
 
-Các kiểu `OrderService`, `OrderView` và `ReplaceOrderRequest` được giả định là những thành phần của ứng dụng. Trong dự án thực tế, thêm import cho DTO và service theo package tương ứng. Ví dụ rút gọn cho thấy điểm quan trọng: link self được tạo từ GET, affordance được suy ra từ PUT, còn PUT thật sự chỉ chạy khi client gửi request đến endpoint.
+The `OrderService`, `OrderView`, and `ReplaceOrderRequest` types are assumed to be application components. In a real project, add imports for the DTOs and services from their respective packages. This simplified example highlights the key point: the self link is built from GET, the affordance is derived from PUT, and the actual PUT only executes when a client sends a request to the endpoint.
 
-Nếu đơn hàng chỉ được phép cập nhật khi đang ở trạng thái `PENDING`, chỉ thêm affordance khi trạng thái và quyền hiện tại cho phép:
+If an order may only be updated while in the `PENDING` state, add the affordance only when the current state and permissions allow it:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(id)).withSelfRel();
@@ -181,15 +181,15 @@ if ("PENDING".equals(order.status()) && currentUser.canEdit(order)) {
 }
 ```
 
-`currentUser.canEdit(order)` chỉ là biểu thức minh họa cho chính sách phân quyền của ứng dụng. Endpoint PUT vẫn phải kiểm tra quyền và trạng thái khi request thực sự đến. Việc ẩn affordance không phải là biện pháp bảo mật.
+`currentUser.canEdit(order)` is only an illustrative expression for the application's authorization policy. The PUT endpoint must still check permissions and state when a request actually arrives. Hiding an affordance is not a security measure.
 
-## HAL và HAL-FORMS biểu diễn PUT khác nhau
+## HAL and HAL-FORMS Represent PUT Differently
 
-### HAL cơ bản
+### Basic HAL
 
-HAL (`application/hal+json`) biểu diễn link trong `_links`. Nếu server gắn affordance nhưng client chỉ nhận HAL cơ bản, client vẫn có thể thấy link `self` hoặc `edit` với `href`. HAL cơ bản không cung cấp cấu trúc form tiêu chuẩn để mô tả đầy đủ method PUT và các trường body.
+HAL (`application/hal+json`) represents links in `_links`. If the server attaches an affordance but the client only requests basic HAL, the client still sees the `self` or `edit` link with its `href`. Basic HAL does not provide a standard form structure to fully describe the PUT method and body fields.
 
-Ví dụ HAL rút gọn:
+Simplified HAL example:
 
 ```json
 {
@@ -204,13 +204,13 @@ Ví dụ HAL rút gọn:
 }
 ```
 
-Client muốn gửi PUT trong trường hợp chỉ có HAL cần biết hợp đồng endpoint từ tài liệu hoặc một cơ chế khác. Chỉ nhìn `href` là chưa đủ để suy ra method và body.
+A client wanting to send PUT when only HAL is used needs to know the endpoint contract from documentation or another mechanism. Looking at `href` alone is not enough to infer the method and body.
 
 ### HAL-FORMS
 
-HAL-FORMS (`application/prs.hal-forms+json`) có thể biểu diễn affordance dưới dạng template trong `_templates`. Template mô tả method, target và các property đầu vào mà client có thể gửi.
+HAL-FORMS (`application/prs.hal-forms+json`) can represent affordances as templates inside `_templates`. A template describes the method, target, and input properties that the client can submit.
 
-Ví dụ minh họa cho thao tác thay thế đơn hàng:
+Illustrative example for the replace-order operation:
 
 ```json
 {
@@ -234,16 +234,16 @@ Ví dụ minh họa cho thao tác thay thế đơn hàng:
 }
 ```
 
-Tên template và danh sách property thực tế phụ thuộc relation, cấu hình hypermedia và metadata mà Spring HATEOAS suy ra từ controller/request DTO. JSON trên minh họa cấu trúc và ý nghĩa, không phải cam kết mọi cấu hình đều sinh chính xác cùng tên template.
+The actual template name and property list depend on the relation, hypermedia configuration, and metadata that Spring HATEOAS derives from the controller and request DTO. The JSON above illustrates structure and meaning, not a guarantee that every configuration produces the exact same template name.
 
-Client yêu cầu media type HAL-FORMS bằng header:
+Clients request the HAL-FORMS media type via the header:
 
 ```http
 GET /api/orders/ord-1042
 Accept: application/prs.hal-forms+json
 ```
 
-Ứng dụng Spring Boot dùng starter HATEOAS thường có cấu hình hypermedia tự động. Với cấu hình Spring MVC thủ công, có thể bật HAL-FORMS như sau:
+Spring Boot applications using the HATEOAS starter usually include automatic hypermedia configuration. With manual Spring MVC configuration, HAL-FORMS can be enabled as follows:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -256,11 +256,11 @@ class HypermediaConfiguration {
 }
 ```
 
-Nếu ứng dụng cần hỗ trợ nhiều media type, hãy cấu hình và kiểm thử content negotiation theo phiên bản Spring HATEOAS đang sử dụng.
+If the application needs to support multiple media types, configure and test content negotiation according to the Spring HATEOAS version in use.
 
-## Tạo link PUT trong RepresentationModelAssembler
+## Creating PUT Links in RepresentationModelAssembler
 
-Khi nhiều endpoint cần biểu diễn đơn hàng giống nhau, có thể đặt logic tạo link và affordance trong assembler:
+When multiple endpoints need to represent an order identically, link and affordance creation logic can be placed in an assembler:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -291,26 +291,26 @@ class OrderModelAssembler
 }
 ```
 
-Assembler trên thêm affordance PUT khi trạng thái là `PENDING`. Nếu quyền người dùng ảnh hưởng đến khả năng cập nhật, cần đưa ngữ cảnh phân quyền vào cách xây representation hoặc xử lý tại controller/service phù hợp. Tránh để assembler giả định mọi người dùng đều có cùng quyền.
+The assembler above adds the PUT affordance when the status is `PENDING`. If user permissions affect whether an update is allowed, pass the authorization context into representation building or handle it in the appropriate controller/service. Avoid letting the assembler assume every user has the same permissions.
 
-## PUT, ETag và cập nhật đồng thời
+## PUT, ETag, and Concurrent Updates
 
-Idempotency không tự giải quyết xung đột khi nhiều client cùng sửa một resource. Một client có thể đọc phiên bản cũ, trong khi client khác đã cập nhật trước. Nếu API cần ngăn ghi đè thay đổi mới, có thể dùng validator như `ETag` cùng điều kiện `If-Match`.
+Idempotency alone does not resolve conflicts when multiple clients edit the same resource concurrently. One client may read a stale version while another client has already updated it. If the API needs to prevent overwriting newer changes, you can use a validator such as `ETag` alongside the `If-Match` precondition.
 
-Luồng điển hình:
+Typical flow:
 
-1. Client GET đơn hàng và nhận `ETag: "v7"`.
-2. Client gửi PUT với `If-Match: "v7"`.
-3. Server chỉ cập nhật nếu phiên bản hiện tại vẫn khớp.
-4. Nếu resource đã đổi, server trả `412 Precondition Failed` để client tải lại và xử lý xung đột.
+1. The client GETs the order and receives `ETag: "v7"`.
+2. The client sends PUT with `If-Match: "v7"`.
+3. The server updates only if the current version still matches.
+4. If the resource has changed, the server returns `412 Precondition Failed` so the client reloads and resolves the conflict.
 
-Affordance có thể mô tả thao tác PUT, nhưng không thay thế cơ chế điều kiện HTTP. Client vẫn cần gửi header điều kiện nếu hợp đồng yêu cầu. Tương tự, việc gắn affordance không tự tạo ra ETag hay xử lý optimistic locking; đó là trách nhiệm của controller, service và tầng persistence.
+An affordance can describe the PUT operation, but it does not replace HTTP precondition mechanisms. Clients still need to send precondition headers if the contract requires them. Likewise, attaching an affordance does not automatically generate an ETag or handle optimistic locking; that is the responsibility of the controller, service, and persistence layer.
 
-## Kiểm thử link và affordance PUT
+## Testing PUT Links and Affordances
 
-Kiểm thử nên xác nhận cả relation, URI đích và metadata thao tác theo media type được công bố.
+Tests should verify the relation, target URI, and operation metadata according to the exposed media type.
 
-### Kiểm tra HAL cơ bản
+### Checking Basic HAL
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -319,9 +319,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Test này xác nhận link đến resource có mặt. Nó không chứng minh client có thể suy ra method PUT từ HAL cơ bản.
+This test confirms that the link to the resource is present. It does not prove that a client can infer the PUT method from basic HAL.
 
-### Kiểm tra HAL-FORMS template
+### Checking the HAL-FORMS Template
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -332,11 +332,11 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .value(org.hamcrest.Matchers.endsWith("/api/orders/" + orderId)));
 ```
 
-JSON path `default` là tên template minh họa; nếu cấu hình relation tạo tên template khác, hãy điều chỉnh test theo hợp đồng thực tế. Có thể kiểm tra thêm property `shippingAddress` để xác nhận body schema mà client được mô tả.
+The JSON path `default` is an illustrative template name; if the relation configuration produces a different template name, adjust the test according to the actual contract. You can also assert on the `shippingAddress` property to verify the body schema described to the client.
 
-### Kiểm tra PUT thật sự
+### Checking the Actual PUT
 
-Ngoài link, cần kiểm thử endpoint PUT độc lập:
+In addition to links, test the PUT endpoint independently:
 
 ```java
 mockMvc.perform(put("/api/orders/{id}", orderId)
@@ -349,31 +349,31 @@ mockMvc.perform(put("/api/orders/{id}", orderId)
         .value("12 Nguyen Hue, District 1"));
 ```
 
-Để kiểm tra idempotency, gửi cùng một request PUT hai lần và xác nhận trạng thái resource cuối cùng không thay đổi sau lần gửi thứ hai. Nếu API dùng `If-Match`, bổ sung kiểm thử cập nhật thành công với ETag hiện tại và thất bại với ETag cũ.
+To test idempotency, send the same PUT request twice and verify that the final resource state does not change after the second request. If the API uses `If-Match`, add tests verifying that updates succeed with the current ETag and fail with a stale ETag.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| Chỉ trả link có `href` rồi kỳ vọng client biết phải dùng PUT | HAL cơ bản không mô tả method và body. | Dùng affordance với media type hỗ trợ như HAL-FORMS hoặc công bố hợp đồng endpoint khác. |
-| Dùng `methodOn` như lời gọi controller thật | Có thể hiểu nhầm body `null` sẽ được gửi hoặc nghiệp vụ sẽ chạy. | Xem `methodOn` là proxy ghi nhận invocation để tạo metadata. |
-| Dùng PUT cho cập nhật một phần mà không công bố rõ | Client có thể vô tình xóa hoặc giữ sai các trường. | Định nghĩa PUT là thay thế theo hợp đồng hoặc dùng PATCH cho cập nhật một phần. |
-| Thêm affordance PUT cho mọi trạng thái | Client nhìn thấy hành động không hợp lệ. | Chỉ phát affordance khi trạng thái và quyền cho phép; endpoint vẫn phải kiểm tra lại. |
-| Cho rằng affordance là cơ chế bảo mật | Người gọi vẫn có thể gọi trực tiếp endpoint PUT. | Xác thực, phân quyền và kiểm tra invariant ở server. |
-| Kiểm thử chỉ có self link | Không phát hiện sai method hoặc thiếu property của template. | Kiểm tra HAL-FORMS method, target và property. |
-| Bỏ qua cập nhật đồng thời | PUT có thể ghi đè thay đổi của client khác. | Dùng ETag/If-Match hoặc cơ chế versioning phù hợp. |
+| Returning only a link with `href` and expecting clients to know PUT is required | Basic HAL does not describe the method or body. | Use affordances with a supporting media type like HAL-FORMS, or publish an alternative endpoint contract. |
+| Treating `methodOn` like a real controller invocation | May mistakenly assume a `null` body will be sent or business logic will run. | Treat `methodOn` as a proxy recording an invocation to build metadata. |
+| Using PUT for partial updates without publishing it clearly | Clients may inadvertently clear or preserve the wrong fields. | Define PUT as replacement per the contract, or use PATCH for partial updates. |
+| Adding PUT affordances for every state | Clients see invalid actions. | Only emit the affordance when state and permissions allow; the endpoint must still re-verify. |
+| Assuming affordances are a security mechanism | Callers can still hit the PUT endpoint directly. | Enforce authentication, authorization, and invariants on the server. |
+| Testing only the self link | Fails to catch wrong methods or missing template properties. | Verify HAL-FORMS method, target, and properties. |
+| Ignoring concurrent updates | PUT may overwrite another client's changes. | Use ETag/If-Match or an appropriate versioning mechanism. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- PUT thay thế trạng thái resource theo hợp đồng và có ngữ nghĩa idempotent.
-- Dùng `linkTo(methodOn(...))` để tạo URI từ mapping của controller.
-- Dùng `afford(methodOn(...))` và `andAffordance(...)` để mô tả thao tác PUT gắn với link.
-- `methodOn` chỉ ghi nhận phương thức và đối số; body `null` trong biểu thức tạo affordance không gửi request và không thực thi controller.
-- HAL cơ bản biểu diễn link; HAL-FORMS có thể mô tả method PUT, target và property trong `_templates`.
-- Chỉ phát affordance khi trạng thái và quyền cho phép, nhưng luôn kiểm tra lại ở endpoint.
-- Kiểm thử cả template PUT lẫn endpoint thực tế, idempotency và điều kiện cập nhật đồng thời nếu có.
+- PUT replaces resource state according to the contract and has idempotent semantics.
+- Use `linkTo(methodOn(...))` to generate URIs from controller mappings.
+- Use `afford(methodOn(...))` and `andAffordance(...)` to describe the PUT operation attached to a link.
+- `methodOn` only records the method and arguments; a `null` body in an affordance expression does not send a request or execute the controller.
+- Basic HAL represents links; HAL-FORMS can describe the PUT method, target, and properties inside `_templates`.
+- Emit affordances only when state and permissions allow, but always re-verify at the endpoint.
+- Test both the PUT template and the actual endpoint, idempotency, and concurrent update preconditions if applicable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)

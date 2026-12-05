@@ -1,81 +1,81 @@
-# Quy ước đặt tên
+# Naming Conventions
 
-Tên event, Java type, topic, listener và metadata là một phần của hợp đồng giao tiếp giữa các module. Một tên rõ ràng giúp người đọc hiểu nghiệp vụ nào đã xảy ra, module nào sở hữu sự kiện và consumer cần phản ứng với điều gì. Một tên mơ hồ hoặc gắn chặt với chi tiết triển khai có thể khiến event khó tái sử dụng, khó quan sát và khó duy trì khi hệ thống thay đổi.
+Event names, Java types, topics, listeners, and metadata are part of the communication contract between modules. A clear name tells readers which business fact occurred, which module owns the event, and what consumers need to react to. A vague name or one tightly coupled to implementation details can make an event hard to reuse, hard to observe, and hard to maintain as the system evolves.
 
-Trong Spring Modulith, application event thường được biểu diễn bằng Java type và được phát qua `ApplicationEventPublisher`. Khi cần đưa event ra broker, ứng dụng có thể dùng cơ chế externalization như `@Externalized`. Cần đặt tên nhất quán cho cả event nội bộ, hợp đồng tích hợp, destination/topic và listener, đồng thời hiểu rằng các tên này có phạm vi và vòng đời khác nhau.
+In Spring Modulith, application events are typically represented by Java types and published via `ApplicationEventPublisher`. When an event needs to go out to a broker, the application can use an externalization mechanism such as `@Externalized`. Consistent naming should be applied across internal events, integration contracts, destinations/topics, and listeners, while recognizing that these names have different scopes and lifecycles.
 
-## 1. Nguyên tắc đặt tên event
+## 1. Event naming principles
 
-Một tên event tốt nên thể hiện một sự thật nghiệp vụ đã xảy ra. Tên cần ngắn gọn, dùng thuật ngữ mà domain expert và các module liên quan cùng hiểu, và không phụ thuộc vào cách event được lưu hoặc vận chuyển.
+A good event name should express a business fact that has occurred. Names should be concise, use terminology shared by domain experts and involved modules, and avoid depending on how the event is stored or transported.
 
-Các nguyên tắc chính:
+Core principles:
 
-- **Diễn đạt sự kiện đã xảy ra:** dùng tên quá khứ hoặc cụm danh từ mô tả fact, chẳng hạn `OrderPlaced`, `PaymentCaptured`, `ShipmentDispatched`.
-- **Dùng ngôn ngữ nghiệp vụ:** chọn thuật ngữ trong domain glossary, tránh tên kỹ thuật như `OrderRowChanged` hoặc `KafkaMessageReceived`.
-- **Nêu rõ ý nghĩa:** nếu `OrderUpdated` có thể chỉ nhiều thay đổi khác nhau, hãy dùng tên cụ thể như `OrderAddressChanged` hoặc `OrderCancelled`.
-- **Một event, một fact:** event mô tả điều đã xảy ra; consumer quyết định phản ứng thế nào.
-- **Ổn định theo thời gian:** tên event không đổi chỉ vì class, package, database table hoặc broker được tổ chức lại.
-- **Không gắn tên người nhận vào event:** event mô tả fact của module sở hữu, không phải lệnh gửi riêng cho một listener.
-- **Nhất quán số ít/số nhiều:** một event instance thường biểu diễn một fact; dùng danh từ số ít trong tên type.
+- **Express something that already happened:** use past-tense or fact-describing noun phrases such as `OrderPlaced`, `PaymentCaptured`, `ShipmentDispatched`.
+- **Use business language:** choose terms from the domain glossary; avoid technical names like `OrderRowChanged` or `KafkaMessageReceived`.
+- **Be specific about meaning:** if `OrderUpdated` could mean several distinct changes, use specific names such as `OrderAddressChanged` or `OrderCancelled`.
+- **One event, one fact:** an event describes what happened; consumers decide how to react.
+- **Stable over time:** event names do not change just because classes, packages, database tables, or brokers are reorganized.
+- **Do not put the receiver's name in the event:** an event describes a fact of the owning module, not a command directed at a specific listener.
+- **Consistent singular/plural form:** a single event instance typically represents a single fact; use singular nouns in type names.
 
-Ví dụ:
+Examples:
 
-| Tên nên dùng | Lý do |
+| Recommended name | Reason |
 | --- | --- |
-| `OrderPlaced` | Nêu rõ đơn hàng đã được đặt. |
-| `PaymentCaptured` | Phân biệt thanh toán đã thu tiền với yêu cầu thanh toán. |
-| `OrderAddressChanged` | Nêu rõ trường nghiệp vụ đã thay đổi. |
-| `ShipmentDispatched` | Diễn đạt sự kiện giao hàng đã được bàn giao. |
-| `SubscriptionCancelled` | Nêu rõ trạng thái nghiệp vụ đã xảy ra. |
+| `OrderPlaced` | Clearly states that an order has been placed. |
+| `PaymentCaptured` | Distinguishes captured funds from a payment request. |
+| `OrderAddressChanged` | Specifies which business field changed. |
+| `ShipmentDispatched` | Expresses that the shipment has been handed over. |
+| `SubscriptionCancelled` | Clearly states the business state that occurred. |
 
-Tránh các tên như `OrderEvent`, `OrderChanged`, `ProcessOrder`, `UpdateOrderMessage` hoặc `HandlePayment`. Chúng không nói rõ fact, lẫn lộn event với command/handler hoặc phụ thuộc vào cách triển khai.
+Avoid names like `OrderEvent`, `OrderChanged`, `ProcessOrder`, `UpdateOrderMessage`, or `HandlePayment`. They do not state a clear fact, confuse events with commands/handlers, or depend on implementation details.
 
-## 2. Phân biệt command, event và query
+## 2. Distinguishing commands, events, and queries
 
-Command, event và query có mục đích khác nhau nên cần quy ước tên khác nhau:
+Commands, events, and queries serve different purposes and require distinct naming conventions:
 
-| Loại | Ý nghĩa | Cách đặt tên thường dùng | Ví dụ |
+| Kind | Meaning | Typical naming pattern | Examples |
 | --- | --- | --- | --- |
-| Command | Yêu cầu hệ thống thực hiện hành động. | Động từ mệnh lệnh. | `PlaceOrder`, `CapturePayment`, `CancelSubscription`. |
-| Event | Sự thật nghiệp vụ đã xảy ra. | Quá khứ hoặc fact noun. | `OrderPlaced`, `PaymentCaptured`, `SubscriptionCancelled`. |
-| Query | Yêu cầu đọc dữ liệu. | `Get`, `Find`, `Search`, `List`. | `GetOrderDetails`, `FindAvailableInventory`. |
-| Handler/listener | Thành phần phản ứng với command/event. | Động từ mô tả hành động xử lý. | `reserveInventory`, `onOrderPlaced`. |
+| Command | Request for the system to perform an action. | Imperative verb. | `PlaceOrder`, `CapturePayment`, `CancelSubscription`. |
+| Event | Business fact that has occurred. | Past tense or fact noun. | `OrderPlaced`, `PaymentCaptured`, `SubscriptionCancelled`. |
+| Query | Request to read data. | `Get`, `Find`, `Search`, `List`. | `GetOrderDetails`, `FindAvailableInventory`. |
+| Handler/listener | Component reacting to a command/event. | Verb describing processing action. | `reserveInventory`, `onOrderPlaced`. |
 
-Ví dụ luồng:
+Example flow:
 
 ```text
 PlaceOrder (command)
-    -> OrderManagement xử lý
+    -> OrderManagement processes it
     -> OrderPlaced (event)
-    -> Inventory listener giữ hàng
-    -> Payment listener tạo yêu cầu thanh toán
+    -> Inventory listener reserves stock
+    -> Payment listener creates payment request
 ```
 
-Không đặt tên event là `PlaceOrder`, vì tên đó mô tả yêu cầu cần thực hiện. `OrderPlaced` chỉ được phát sau khi nghiệp vụ tạo đơn đã thành công và transaction phù hợp đã commit theo thiết kế.
+Do not name an event `PlaceOrder`, because that name describes a request to be executed. `OrderPlaced` is emitted only after order creation succeeds and the appropriate transaction commits by design.
 
-Tương tự, `PaymentAuthorizationRequested` có thể là một event nếu nó mô tả một yêu cầu đã được tạo và công bố như một fact trong workflow; nhưng nếu nó là yêu cầu consumer phải thực hiện, có thể đó là command/message. Hãy ghi rõ semantics trong tài liệu để người đọc không suy luận chỉ từ hậu tố.
+Similarly, `PaymentAuthorizationRequested` can be an event if it describes a request that has been created and published as a fact in the workflow; if it is an instruction that a consumer must execute, it may be a command/message. Document semantics explicitly so readers do not guess from suffixes alone.
 
-## 3. Chọn tên theo ngôn ngữ domain
+## 3. Choosing names from the domain language
 
-Tên event nên dùng thuật ngữ được thống nhất trong domain glossary. Nếu nhóm nghiệp vụ gọi trạng thái là “đã xác nhận”, đừng tự đổi thành “approved” ở một module và “accepted” ở module khác nếu chúng có cùng ý nghĩa.
+Event names should use terms agreed upon in the domain glossary. If business stakeholders call a state "confirmed", do not rename it to "approved" in one module and "accepted" in another when they mean the same thing.
 
-Một glossary nhỏ có thể ghi:
+A concise glossary might record:
 
-| Thuật ngữ | Ý nghĩa | Tên event đề xuất |
+| Term | Meaning | Suggested event name |
 | --- | --- | --- |
-| Đặt đơn | Đơn hàng được tạo và chấp nhận. | `OrderPlaced` |
-| Xác nhận thanh toán | Nhà cung cấp thanh toán đã xác nhận thu tiền. | `PaymentCaptured` |
-| Từ chối thanh toán | Nhà cung cấp từ chối yêu cầu thanh toán theo kết quả nghiệp vụ. | `PaymentDeclined` |
-| Giao hàng đi | Kiện hàng đã được bàn giao cho đơn vị vận chuyển. | `ShipmentDispatched` |
-| Hủy đơn | Đơn hàng đã chuyển sang trạng thái hủy hợp lệ. | `OrderCancelled` |
+| Place order | An order is created and accepted. | `OrderPlaced` |
+| Capture payment | The payment provider has confirmed fund capture. | `PaymentCaptured` |
+| Decline payment | The provider declined the payment request as a business outcome. | `PaymentDeclined` |
+| Dispatch shipment | The parcel has been handed over to the carrier. | `ShipmentDispatched` |
+| Cancel order | The order transitioned to a valid cancelled state. | `OrderCancelled` |
 
-Phân biệt kết quả nghiệp vụ với lỗi kỹ thuật. `PaymentDeclined` là kết quả từ chối thanh toán; timeout kết nối tới payment provider không có nghĩa thanh toán đã bị từ chối. Lỗi kỹ thuật có thể được retry và không nhất thiết tạo ra một domain event mới.
+Distinguish business outcomes from technical failures. `PaymentDeclined` is a business payment rejection; a connection timeout to the payment provider does not mean the payment was declined. Technical failures can be retried and do not necessarily produce a new domain event.
 
-Nếu một thuật ngữ có nhiều nghĩa, hãy định nghĩa rõ trong glossary trước khi tạo event. Không dùng tên event để che giấu sự không thống nhất giữa các module.
+If a term has multiple meanings, clarify it in the glossary before creating events. Never use event names to paper over inconsistent terminology across modules.
 
-## 4. Quy ước tên Java type
+## 4. Java type naming conventions
 
-Java type của event thường là class hoặc record bất biến, dùng `UpperCamelCase` và danh từ/cụm fact ở dạng số ít. Ví dụ:
+An event's Java type is typically an immutable class or record using `UpperCamelCase` and a singular noun/fact phrase. Example:
 
 ```java
 package com.acme.shop.orders;
@@ -91,23 +91,23 @@ public record OrderPlaced(
 }
 ```
 
-Một số quy tắc:
+Practical rules:
 
-- Dùng `UpperCamelCase` cho class/record, ví dụ `OrderPlaced`.
-- Không thêm hậu tố `Event` nếu tên domain đã thể hiện rõ đó là event và package đã cung cấp ngữ cảnh.
-- Nếu hậu tố `Event` giúp phân biệt với một type khác trong cùng package, có thể dùng nhưng phải nhất quán, ví dụ `OrderPlacedEvent`.
-- Không dùng hậu tố kỹ thuật như `KafkaMessage`, `JpaEvent`, `Dto` cho domain event.
-- Không đặt tên type theo listener, ví dụ `InventoryListenerOrderMessage`.
-- Field dùng `lowerCamelCase` và diễn đạt đúng ý nghĩa nghiệp vụ.
-- Ưu tiên record hoặc object bất biến để payload không bị thay đổi sau khi publish.
+- Use `UpperCamelCase` for classes/records, e.g., `OrderPlaced`.
+- Omit the `Event` suffix when the domain name already makes it clear it is an event and the package provides context.
+- If an `Event` suffix helps distinguish it from another type in the same package, it may be used consistently, e.g., `OrderPlacedEvent`.
+- Never use technical suffixes like `KafkaMessage`, `JpaEvent`, or `Dto` for domain events.
+- Never name a type after a listener, e.g., `InventoryListenerOrderMessage`.
+- Use `lowerCamelCase` for fields and reflect business meaning accurately.
+- Prefer records or immutable objects so payloads cannot be mutated after publishing.
 
-Không đưa toàn bộ dữ liệu entity hoặc object persistence vào event chỉ vì tên type thuận tiện. Event contract nên chứa snapshot/metadata cần thiết cho consumer và tránh phụ thuộc vào JPA mapping.
+Do not stuff entire entity structures or persistence objects into an event merely for convenience. Event contracts should carry the snapshot/metadata consumers need and avoid coupling to JPA mappings.
 
-## 5. Quy ước package và vị trí event
+## 5. Package conventions and event placement
 
-Đặt event gần module sở hữu fact đó. Với Spring Modulith, package structure thể hiện ranh giới module; event công khai cho module khác cần nằm trong phần API mà module cho phép truy cập theo quy ước dự án.
+Place each event near the module that owns the fact. In Spring Modulith, package structure expresses module boundaries; events exposed to other modules must reside in the API surface that the module permits according to project conventions.
 
-Ví dụ:
+Example:
 
 ```text
 com.acme.shop
@@ -124,35 +124,35 @@ com.acme.shop
         └── NotificationOnOrderPlaced.java
 ```
 
-Trong ví dụ, `orders` sở hữu `OrderPlaced`. Module `inventory` và `notifications` có listener riêng để phản ứng. Không chuyển event sang package của consumer chỉ vì consumer cần import type đó; việc đó làm sai quyền sở hữu domain.
+In this example, `orders` owns `OrderPlaced`. The `inventory` and `notifications` modules have their own listeners to react. Never move an event into a consumer's package simply because the consumer needs to import the type; that violates domain ownership.
 
-Nếu dự án dùng package `events`, có thể đặt event công khai trong package như `com.acme.shop.orders.events`. Hãy áp dụng nhất quán và kiểm tra package đó thuộc API công khai của module theo cấu hình Spring Modulith. Tránh tạo một package `common.events` toàn cục để mọi module tự do thêm event không có owner rõ ràng.
+If a project uses an `events` subpackage, public events can be placed in a package such as `com.acme.shop.orders.events`. Apply this consistently and verify the package is part of the module's public API under Spring Modulith configuration. Avoid creating a global `common.events` package where any module freely drops events without clear ownership.
 
-Tên package dùng chữ thường, không dùng dấu gạch ngang hoặc chữ hoa. Tên package thể hiện module/domain, không phản ánh broker hoặc môi trường triển khai.
+Package names use lowercase letters, without hyphens or uppercase characters. Package names represent the module/domain, not brokers or deployment environments.
 
-## 6. Tên event nội bộ và event tích hợp bên ngoài
+## 6. Internal event names vs. external integration events
 
-Không phải application event nào cũng cần trở thành hợp đồng tích hợp. Một event nội bộ có thể phục vụ điều phối trong module hoặc một phản ứng nội bộ; event externalized cần có schema và semantics ổn định hơn vì consumer có thể nằm ngoài ứng dụng.
+Not every application event needs to become an integration contract. An internal event may serve intra-module coordination or an internal reaction; externalized events require more stable schemas and semantics because consumers may live outside the application.
 
-| Loại | Phạm vi | Yêu cầu tên |
+| Type | Scope | Naming requirement |
 | --- | --- | --- |
-| Internal application event | Trong ứng dụng hoặc module theo thiết kế. | Có thể dùng Java type gắn với domain và package sở hữu. |
-| Cross-module event | Được module khác trong cùng ứng dụng lắng nghe. | Type công khai, thuật ngữ nghiệp vụ thống nhất, tránh lộ chi tiết nội bộ. |
-| Integration event | Được externalize ra broker/hệ thống khác. | Có event type ổn định, schema version và metadata hợp đồng rõ ràng. |
+| Internal application event | Within the application or module by design. | May use Java types tied to the owning domain and package. |
+| Cross-module event | Listened to by other modules in the same application. | Public type, consistent business terminology, avoids leaking internal details. |
+| Integration event | Externalized to a broker/external system. | Stable event type, schema version, and explicit contract metadata. |
 
-Nếu một event nội bộ được externalize về sau, hãy đánh giá lại payload, tên wire-level, versioning, bảo mật và compatibility. Không mặc định mọi field của event nội bộ đều phù hợp để công bố ra ngoài.
+If an internal event is later externalized, re-evaluate its payload, wire-level name, versioning, security, and compatibility. Never assume every field of an internal event is suitable for external publication.
 
-## 7. Tên event type ổn định trên wire
+## 7. Stable wire-level event type names
 
-Tên Java class và tên event trên wire có vòng đời khác nhau. Java class có thể được đổi package hoặc refactor; consumer bên ngoài không nên phải đổi theo tên class Java.
+Java class names and wire-level event names have different lifecycles. Java classes can be moved across packages or refactored; external consumers should not have to change just because a Java class name changed.
 
-Một event type ổn định có thể dùng dạng:
+A stable event type can follow the pattern:
 
 ```text
 <domain>.<fact-name>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 orders.order-placed
@@ -161,15 +161,15 @@ inventory.stock-reserved
 shipping.shipment-dispatched
 ```
 
-Quy ước này dùng chữ thường và kebab-case cho phần fact. Event type là định danh hợp đồng, không phải tên class hay topic bắt buộc. Nếu sử dụng CloudEvents, trường `type` có thể mang định danh này, còn `source`, `id`, `subject` và `time` mang các metadata tương ứng theo hợp đồng CloudEvents.
+This convention uses lowercase and kebab-case for the fact name. The event type is a contract identifier, not necessarily a class name or topic name. If using CloudEvents, the `type` field can carry this identifier, while `source`, `id`, `subject`, and `time` carry their respective CloudEvents metadata.
 
-Không dùng FQCN như `com.acme.shop.orders.OrderPlaced` làm event type công khai nếu consumer không cần phụ thuộc vào Java package. Khi package thay đổi, wire contract sẽ bị đổi theo dù ý nghĩa event không đổi.
+Do not use an FQCN like `com.acme.shop.orders.OrderPlaced` as a public event type if consumers should not depend on Java packages. When packages change, the wire contract would change even though the event's meaning did not.
 
-## 8. Quy ước version trong tên và schema
+## 8. Version conventions in names and schemas
 
-Schema version cho biết cách diễn giải payload. Có thể biểu diễn version bằng field `schemaVersion` trong envelope, hoặc gắn suffix vào event type như `.v1`. Chọn một quy tắc chính và tránh lặp version ở nhiều nơi nếu không có lý do rõ.
+The schema version specifies how to interpret the payload. Versions can be represented by a `schemaVersion` field in the envelope or as a suffix on the event type such as `.v1`. Pick one primary convention and avoid duplicating version numbers in multiple places without a clear reason.
 
-Ví dụ envelope:
+Envelope example:
 
 ```json
 {
@@ -184,15 +184,15 @@ Ví dụ envelope:
 }
 ```
 
-Nếu chọn version trong event type, ví dụ `orders.order-placed.v2`, hãy duy trì quy tắc đó ở mọi producer/consumer và ghi rõ version tương thích. Không tăng version chỉ vì Java class được refactor hoặc đổi tên field nội bộ không xuất hiện trong payload.
+If you put the version in the event type—for example, `orders.order-placed.v2`—follow that convention consistently across all producers/consumers and document version compatibility explicitly. Do not bump the version solely because a Java class was refactored or an internal field absent from the payload was renamed.
 
-Thay đổi ngữ nghĩa, kiểu dữ liệu hoặc cấu trúc không tương thích cần được đánh giá như một thay đổi contract. Thêm field tùy chọn có thể tương thích với nhiều consumer, nhưng vẫn phải xác minh serializer và schema compatibility policy.
+Incompatible semantic, type, or structural changes must be evaluated as contract changes. Adding optional fields may be compatible for many consumers, yet serializer behavior and schema compatibility policies must still be verified.
 
-## 9. Quy ước tên topic và destination
+## 9. Topic and destination naming conventions
 
-Topic là tài nguyên vận chuyển do broker quản lý; nó không đồng nghĩa với event type. Một topic có thể chứa nhiều event type cùng domain hoặc một luồng event cụ thể tùy thiết kế partitioning, retention và consumer.
+A topic is a transport resource managed by the broker; it is not synonymous with an event type. One topic can carry multiple event types from the same domain or a single dedicated event stream depending on partitioning, retention, and consumer design.
 
-Ví dụ tên topic:
+Example topic names:
 
 ```text
 orders.events
@@ -200,19 +200,19 @@ payments.events
 inventory.stock-events
 ```
 
-Quy tắc thường dùng:
+Common rules:
 
-- Dùng chữ thường.
-- Dùng dấu chấm hoặc dấu gạch ngang theo một quy ước nhất quán của nền tảng.
-- Không dùng dấu cách, ký tự có dấu hoặc tên môi trường hard-code trong mã nguồn.
-- Không đưa tên class Java vào topic.
-- Không tạo topic riêng cho từng event type nếu topology, throughput và vận hành không cần điều đó.
-- Xác định rõ topic có chứa nhiều loại event hay một loại event; ghi rõ trong tài liệu contract.
-- Tên môi trường, tenant hoặc version chỉ thêm khi kiến trúc triển khai thật sự yêu cầu.
+- Use lowercase.
+- Use dots or hyphens according to a consistent platform convention.
+- Avoid spaces, accented characters, or environment names hard-coded in source code.
+- Never put Java class names in topic names.
+- Do not create a separate topic for every single event type unless topology, throughput, and operations require it.
+- Clearly specify whether a topic carries multiple event types or a single event type; document this in the contract.
+- Add environment, tenant, or version segments only when deployment architecture truly requires them.
 
-Với Kafka, tên topic hỗ trợ chữ và số cùng một số ký tự như `.`, `_` và `-`; dùng chữ thường cùng một separator thống nhất giúp dễ đọc và tránh nhầm lẫn. Không nên đổi topic chỉ vì tên event class thay đổi.
+With Kafka, topic names allow alphanumeric characters plus `.`, `_`, and `-`; using lowercase with a single consistent separator improves readability and avoids confusion. Never rename a topic merely because a Java event class was renamed.
 
-Trong Spring Modulith, `@Externalized` xác định target externalization theo cơ chế tích hợp được cấu hình. Ví dụ:
+In Spring Modulith, `@Externalized` specifies the externalization target for the configured integration mechanism. Example:
 
 ```java
 import org.springframework.modulith.events.Externalized;
@@ -225,13 +225,13 @@ public record OrderPlaced(
 }
 ```
 
-Chuỗi target là tên/định danh đích theo adapter đang dùng; không mặc định mọi adapter đều ánh xạ trực tiếp chuỗi này thành Kafka topic. Hãy ghi rõ mapping target-to-topic/queue trong cấu hình tích hợp và tránh lặp mapping khác nhau giữa môi trường.
+The target string is a logical target name/identifier according to the active adapter; do not assume every adapter maps this string directly to a Kafka topic name. Document the target-to-topic/queue mapping in integration configuration and avoid inconsistent mappings across environments.
 
-## 10. Tên listener và handler
+## 10. Listener and handler names
 
-Tên listener nên thể hiện event mà nó nhận và hành động mà nó thực hiện. Tên class có thể theo mẫu `<Action><Domain>On<Event>` hoặc `<Domain>On<Event>` tùy quy ước nhóm.
+Listener names should communicate the event they receive and the action they perform. Class names can follow `<Action><Domain>On<Event>` or `<Domain>On<Event>` depending on team conventions.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -239,12 +239,12 @@ class ReserveInventoryOnOrderPlaced {
 
     @ApplicationModuleListener
     void onOrderPlaced(OrderPlaced event) {
-        // Giữ hàng cho đơn hàng.
+        // Reserve stock for the order.
     }
 }
 ```
 
-Hoặc nếu nhóm dùng tên class theo module:
+Or if the team names classes by module:
 
 ```java
 @Component
@@ -252,26 +252,26 @@ class InventoryEventListener {
 
     @ApplicationModuleListener
     void reserveFor(OrderPlaced event) {
-        // Giữ hàng cho đơn hàng.
+        // Reserve stock for the order.
     }
 }
 ```
 
-Chọn một phong cách và dùng nhất quán. Method name nên là động từ hành động như `reserveFor`, `updateProjection`, `sendConfirmation` hoặc `onOrderPlaced`; tránh tên chung chung như `handle`, `process` nếu không có ngữ cảnh đủ rõ.
+Choose one style and apply it consistently. Method names should be action verbs such as `reserveFor`, `updateProjection`, `sendConfirmation`, or `onOrderPlaced`; avoid generic names like `handle` or `process` without sufficient context.
 
-Không đặt listener theo công nghệ vận chuyển nếu nó thực sự là application event listener, ví dụ `KafkaOrderPlacedListener` cho một `@ApplicationModuleListener` nội bộ. Chỉ dùng tên Kafka consumer khi thành phần đó trực tiếp nhận record từ Kafka.
+Do not name a listener after transport technology if it is actually an application event listener—for example, `KafkaOrderPlacedListener` for an internal `@ApplicationModuleListener`. Use Kafka consumer names only for components directly consuming records from Kafka.
 
-## 11. Tên consumer group và subscription
+## 11. Consumer group and subscription names
 
-Với broker như Kafka, consumer group biểu diễn một nhóm consumer cùng chia tải cho một logical subscription. Các replica của cùng một ứng dụng xử lý cùng subscription thường dùng chung group ID; hai ứng dụng cần đọc độc lập thường dùng group ID khác nhau.
+With brokers like Kafka, a consumer group represents a set of consumers sharing load for one logical subscription. Replicas of the same application handling the same subscription typically share a group ID; two applications needing independent reads typically use different group IDs.
 
-Một mẫu dễ hiểu:
+A clear pattern:
 
 ```text
 <application-or-module>-<purpose>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 inventory-reservation
@@ -279,72 +279,72 @@ order-search-projection
 customer-notifications
 ```
 
-Không thêm pod ID, hostname hoặc UUID mỗi lần khởi động vào group ID nếu mục tiêu là các replica chia tải cùng một subscription. Nếu group ID thay đổi mỗi lần deploy, consumer có thể tạo group mới và đọc lại dữ liệu theo offset policy, làm tăng tải hoặc phát sinh tác dụng phụ lặp.
+Never append pod IDs, hostnames, or per-startup UUIDs to a group ID when replicas are meant to share load for a single subscription. If the group ID changes on every deployment, the consumer can create a new group and re-read data according to offset reset policies, increasing load or causing duplicate side effects.
 
-Nếu hai read model cần nhận toàn bộ event độc lập, hãy dùng group ID khác nhau. Không dùng chung group chỉ vì chúng thuộc cùng một module.
+If two read models must independently receive all events, assign distinct group IDs. Do not share one group ID simply because they belong to the same module.
 
-## 12. Quy ước tên field và metadata
+## 12. Field and metadata naming conventions
 
-Tên field nên dùng `lowerCamelCase` trong JSON nếu đó là convention của contract. Header của broker thường dùng chữ thường và dấu gạch ngang để dễ đọc, nhưng cần tuân theo chuẩn tích hợp đã chọn.
+Field names should use `lowerCamelCase` in JSON if that is the contract convention. Broker headers often use lowercase with hyphens for readability, though they should follow the chosen integration standard.
 
-Một bộ metadata thường gặp:
+A common metadata set:
 
-| Field/header | Ý nghĩa |
+| Field/header | Meaning |
 | --- | --- |
-| `eventId` hoặc CloudEvents `id` | Định danh event ổn định. |
-| `eventType` hoặc CloudEvents `type` | Định danh fact nghiệp vụ. |
-| `schemaVersion` | Phiên bản schema payload. |
-| `occurredAt` hoặc CloudEvents `time` | Thời điểm fact xảy ra. |
-| `aggregateId` / `subject` | Aggregate hoặc đối tượng được event mô tả. |
-| `aggregateVersion` | Phiên bản thay đổi của aggregate nếu cần ordering. |
-| `correlationId` | Liên kết các bước cùng một luồng nghiệp vụ. |
-| `causationId` | Event/command trực tiếp gây ra event hiện tại. |
-| `traceparent` | Trace context theo W3C Trace Context khi sử dụng. |
-| `content-type` | Định dạng payload nếu được truyền qua header. |
+| `eventId` or CloudEvents `id` | Stable event identifier. |
+| `eventType` or CloudEvents `type` | Business fact identifier. |
+| `schemaVersion` | Payload schema version. |
+| `occurredAt` or CloudEvents `time` | Timestamp when the fact occurred. |
+| `aggregateId` / `subject` | Aggregate or entity described by the event. |
+| `aggregateVersion` | Aggregate mutation version if ordering is needed. |
+| `correlationId` | Links steps within the same business flow. |
+| `causationId` | Event/command that directly caused the current event. |
+| `traceparent` | Trace context per W3C Trace Context when used. |
+| `content-type` | Payload format if transmitted via headers. |
 
-Không đặt tên cùng một metadata bằng nhiều biến thể như `event_id`, `eventId`, `EventID` trong cùng một hợp đồng. Nếu tích hợp CloudEvents, ưu tiên các attribute chuẩn của CloudEvents thay vì tạo bản sao cùng ý nghĩa với tên khác.
+Do not mix variants like `event_id`, `eventId`, and `EventID` for the same metadata within a single contract. When integrating CloudEvents, prefer standard CloudEvents attributes instead of creating duplicate fields with the same meaning under different names.
 
-Giá trị ID không nên mã hóa thông tin nhạy cảm hoặc mang ý nghĩa nghiệp vụ có thể thay đổi. `eventId` nên là định danh opaque; không dùng email, số điện thoại hoặc tên khách hàng làm event ID.
+ID values should not encode sensitive information or mutable business semantics. `eventId` should be an opaque identifier; never use emails, phone numbers, or customer names as event IDs.
 
-## 13. Quy ước partition key và routing key
+## 13. Partition key and routing key conventions
 
-Partition key hoặc routing key quyết định event được phân phối tới đâu. Key cần phản ánh ranh giới ordering và tải của nghiệp vụ.
+A partition key or routing key determines how events are distributed. Keys should reflect business ordering boundaries and load characteristics.
 
-Ví dụ:
+Examples:
 
-| Event stream | Key thường phù hợp | Lý do |
+| Event stream | Typically suitable key | Reason |
 | --- | --- | --- |
-| Vòng đời đơn hàng | `orderId` | Giữ event của cùng đơn hàng trong một partition. |
-| Giao dịch tài khoản | `accountId` | Duy trì thứ tự cập nhật theo tài khoản. |
-| Tồn kho sản phẩm | `sku` hoặc `warehouseId + sku` | Phù hợp với phạm vi tồn kho cần cập nhật tuần tự. |
+| Order lifecycle | `orderId` | Keeps events for the same order in one partition. |
+| Account transactions | `accountId` | Preserves update order per account. |
+| Product inventory | `sku` or `warehouseId + sku` | Matches the stock scope requiring sequential updates. |
 
-Đặt tên metadata key nhất quán như `aggregateId` hoặc `partitionKey`, nhưng không nhầm tên field với giá trị key. Tránh key ngẫu nhiên nếu các event của cùng aggregate cần thứ tự. Đồng thời, xem xét hot key: một aggregate có lưu lượng quá lớn có thể làm một partition quá tải.
+Name key metadata consistently, such as `aggregateId` or `partitionKey`, without confusing the field name with the key value. Avoid random keys if events for the same aggregate require ordering. At the same time, watch out for hot keys: an aggregate with excessive traffic can overload a single partition.
 
-## 14. Quy ước tên error, retry và dead-letter
+## 14. Error, retry, and dead-letter naming conventions
 
-Tên lỗi nên phân biệt lỗi kỹ thuật với kết quả nghiệp vụ. Không phải mọi exception đều là event và không phải mọi event có chữ `Failed` đều cần retry.
+Error names should distinguish technical failures from business outcomes. Not every exception is an event, and not every event containing `Failed` needs retrying.
 
-Ví dụ:
+Examples:
 
-- `PaymentDeclined`: kết quả nghiệp vụ từ chối thanh toán.
-- `PaymentProviderUnavailable`: trạng thái kỹ thuật của dependency nếu cần công bố như fact vận hành.
-- `OrderCancellationRequested`: yêu cầu hủy, chưa khẳng định đơn đã hủy.
-- `OrderCancelled`: đơn đã được hủy thành công.
+- `PaymentDeclined`: business outcome rejecting a payment.
+- `PaymentProviderUnavailable`: technical state of a dependency if published as an operational fact.
+- `OrderCancellationRequested`: cancellation request, not yet confirming the order is cancelled.
+- `OrderCancelled`: the order has been cancelled successfully.
 
-Tên retry topic/DLT nên gắn với luồng nguồn và có thể nhận diện rõ vai trò:
+Retry topic / DLT names should tie back to the source stream and clearly indicate their role:
 
 ```text
 orders.events.retry
 orders.events.dlt
 ```
 
-Hoặc theo quy ước nền tảng hiện có. Không đặt tên `orders.failed` nếu không rõ đây là event nghiệp vụ, topic lỗi hay metric. Tài liệu cần nêu rõ retention, ai xử lý DLT và cách replay.
+Or follow existing platform conventions. Avoid naming a topic `orders.failed` if it is ambiguous whether it is a business event, an error topic, or a metric. Documentation must state retention, DLT ownership, and replay procedures.
 
-## 15. Tên module, API và tài liệu
+## 15. Module, API, and documentation names
 
-Tên module nên là danh từ domain, thường dùng chữ thường và số ít/số nhiều theo ngôn ngữ nghiệp vụ đã thống nhất: `orders`, `inventory`, `payments`, `shipping`. Không đặt module theo framework hoặc loại database như `kafka-module` hay `order-postgres` nếu module thực sự sở hữu nghiệp vụ đơn hàng.
+Module names should be domain nouns, usually lowercase and singular/plural per the agreed domain language: `orders`, `inventory`, `payments`, `shipping`. Do not name modules after frameworks or databases—such as `kafka-module` or `order-postgres`—when the module actually owns order business logic.
 
-API công khai của module nên dùng tên thể hiện use case:
+Public module APIs should use names that express use cases:
 
 ```java
 public interface OrderManagement {
@@ -353,68 +353,68 @@ public interface OrderManagement {
 }
 ```
 
-Tài liệu event nên có tiêu đề mô tả fact, ví dụ `OrderPlaced`, thay vì tiêu đề chung `Order Event`. Mỗi trang nên ghi owner module, producer, consumer, event type, schema version, key, delivery semantics, retry policy và ví dụ payload.
+Event documentation pages should have titles describing the fact—for example, `OrderPlaced`—rather than a generic title like `Order Event`. Each page should record the owning module, producer, consumers, event type, schema version, key, delivery semantics, retry policy, and payload examples.
 
-## 16. Những tên cần tránh
+## 16. Names to avoid
 
-| Tên không rõ | Vấn đề | Tên rõ hơn |
+| Unclear name | Problem | Better name |
 | --- | --- | --- |
-| `OrderEvent` | Không nói fact nào xảy ra. | `OrderPlaced`, `OrderCancelled`. |
-| `OrderUpdated` | Không biết trường hoặc ý nghĩa thay đổi. | `OrderAddressChanged`, `OrderStatusChanged`. |
-| `ProcessOrder` | Có vẻ là command/handler, không phải fact. | `OrderPlaced` nếu đơn đã được tạo. |
-| `OrderMessage` | Không phân biệt event, command hay payload vận chuyển. | Tên fact cụ thể. |
-| `KafkaOrderPlacedEvent` | Gắn domain event với broker. | `OrderPlaced`; mapping broker nằm ở adapter. |
-| `OrderEntityUpdated` | Lộ chi tiết persistence. | Tên fact nghiệp vụ. |
-| `PaymentFailed` | Không phân biệt decline nghiệp vụ với lỗi kỹ thuật. | `PaymentDeclined` hoặc tên lỗi cụ thể. |
-| `CommonEvent` | Không có owner domain. | Event thuộc module sở hữu fact. |
+| `OrderEvent` | Does not state which fact occurred. | `OrderPlaced`, `OrderCancelled`. |
+| `OrderUpdated` | Unclear which field or meaning changed. | `OrderAddressChanged`, `OrderStatusChanged`. |
+| `ProcessOrder` | Sounds like a command/handler, not a fact. | `OrderPlaced` if the order was created. |
+| `OrderMessage` | Does not distinguish event, command, or transport payload. | Specific fact name. |
+| `KafkaOrderPlacedEvent` | Couples domain event to broker. | `OrderPlaced`; broker mapping belongs in the adapter. |
+| `OrderEntityUpdated` | Leaks persistence details. | Business fact name. |
+| `PaymentFailed` | Does not distinguish business decline from technical failure. | `PaymentDeclined` or a specific error name. |
+| `CommonEvent` | Has no owning domain. | Event belonging to the module owning the fact. |
 
-## 17. Quản lý thay đổi tên đã được công bố
+## 17. Managing changes to published names
 
-Sau khi event type, topic hoặc header đã được consumer sử dụng, tên đó trở thành một phần của hợp đồng. Đổi tên có thể làm consumer không nhận ra event dù payload không đổi.
+Once an event type, topic, or header is used by consumers, that name becomes part of the contract. Renaming it can prevent consumers from recognizing events even if the payload is unchanged.
 
-Khi cần đổi tên:
+When a rename is necessary:
 
-1. Xác định mọi producer, listener, consumer group, topic và tài liệu đang dùng tên cũ.
-2. Phân biệt đổi tên nội bộ Java với đổi tên wire-level. Nếu chỉ refactor class, giữ event type bên ngoài ổn định.
-3. Nếu wire contract buộc phải đổi, hỗ trợ song song tên cũ và mới trong giai đoạn chuyển tiếp.
-4. Định nghĩa mapping và thời hạn hỗ trợ tên cũ.
-5. Theo dõi consumer đã chuyển đổi và số message còn dùng tên cũ.
-6. Chỉ ngừng tên cũ sau khi hết thời gian tương thích, retry và replay.
+1. Identify every producer, listener, consumer group, topic, and document using the old name.
+2. Distinguish internal Java renames from wire-level renames. If only refactoring classes, keep the external event type stable.
+3. If the wire contract must change, support both old and new names in parallel during a transition period.
+4. Define the mapping and support window for the old name.
+5. Track which consumers have migrated and how many messages still use the old name.
+6. Retire the old name only after compatibility, retry, and replay windows have elapsed.
 
-Không đổi topic chỉ để đồng bộ với tên class mới. Nếu đổi destination, cần kế hoạch chuyển dữ liệu, offset, consumer group, retry/DLT và rollback riêng.
+Never rename a topic just to match a new Java class name. Changing a destination requires a dedicated plan for data migration, offsets, consumer groups, retry/DLT streams, and rollback.
 
-## 18. Quy trình đề xuất khi tạo event mới
+## 18. Recommended workflow when creating a new event
 
-Trước khi tạo event, người phát triển và owner module có thể thống nhất theo trình tự:
+Before creating an event, developers and module owners can align using this sequence:
 
-1. Viết một câu mô tả fact đã xảy ra bằng ngôn ngữ nghiệp vụ.
-2. Kiểm tra glossary để dùng thuật ngữ đã tồn tại.
-3. Phân biệt đây là command, event hay query.
-4. Xác định module sở hữu fact và vị trí package của event.
-5. Chọn Java type name theo `UpperCamelCase`.
-6. Nếu externalize, chọn event type ổn định độc lập với Java FQCN.
-7. Xác định schema version và metadata cần thiết.
-8. Chọn target/topic, partition key và consumer group theo topology thực tế.
-9. Đặt tên listener theo hành động và event nhận vào.
-10. Ghi contract, owner, consumer, retry và ví dụ payload vào tài liệu.
+1. Write one sentence describing the occurred fact in business language.
+2. Check the glossary to reuse existing terminology.
+3. Determine whether it is a command, event, or query.
+4. Identify the module owning the fact and the event's package location.
+5. Choose the Java type name in `UpperCamelCase`.
+6. If externalized, choose a stable event type independent of Java FQCN.
+7. Define the schema version and required metadata.
+8. Select target/topic, partition key, and consumer group based on actual topology.
+9. Name the listener after its action and incoming event.
+10. Document contract, owner, consumers, retries, and sample payloads.
 
-Quy trình này giúp tên nhất quán trước khi consumer bên ngoài phụ thuộc vào hợp đồng.
+This workflow keeps names consistent before external consumers take a dependency on the contract.
 
-## Checklist quy ước đặt tên
+## Naming convention checklist
 
-- [ ] Event name mô tả fact đã xảy ra bằng thuật ngữ domain.
-- [ ] Tên event phân biệt rõ với command, query và handler.
-- [ ] Java type dùng `UpperCamelCase`, field dùng convention đã thống nhất.
-- [ ] Event thuộc package và module sở hữu fact.
-- [ ] Internal event được phân biệt với cross-module/integration contract.
-- [ ] Wire-level event type ổn định và không phụ thuộc Java FQCN.
-- [ ] Schema version có một quy tắc biểu diễn rõ ràng.
-- [ ] Topic/destination được phân biệt với event type và có mapping được tài liệu hóa.
-- [ ] Listener name mô tả event nhận và hành động thực hiện.
-- [ ] Consumer group đại diện cho logical subscription ổn định.
-- [ ] Header/metadata có tên nhất quán, không trùng chuẩn đã chọn.
-- [ ] Partition key phản ánh ranh giới ordering của aggregate.
-- [ ] Error, retry và DLT name không mơ hồ giữa fact nghiệp vụ và hạ tầng.
-- [ ] Thay đổi tên đã công bố có compatibility window và kế hoạch chuyển đổi.
+- [ ] Event names describe a fact that has occurred in domain terms.
+- [ ] Event names are clearly distinguished from commands, queries, and handlers.
+- [ ] Java types use `UpperCamelCase`; fields follow the agreed convention.
+- [ ] Events reside in the package and module owning the fact.
+- [ ] Internal events are distinguished from cross-module/integration contracts.
+- [ ] Wire-level event types are stable and independent of Java FQCNs.
+- [ ] Schema versions follow one clear representation rule.
+- [ ] Topics/destinations are distinguished from event types with documented mappings.
+- [ ] Listener names describe the incoming event and the action performed.
+- [ ] Consumer groups represent stable logical subscriptions.
+- [ ] Headers/metadata have consistent names without duplicating the chosen standard.
+- [ ] Partition keys reflect aggregate ordering boundaries.
+- [ ] Error, retry, and DLT names avoid ambiguity between business facts and infrastructure.
+- [ ] Published name changes include a compatibility window and migration plan.
 
-Quy ước đặt tên tốt giúp event trở thành hợp đồng dễ hiểu và ổn định giữa các module. Khi tên thể hiện đúng fact, owner domain, wire type, destination và listener có quy tắc riêng nhưng nhất quán, ứng dụng Spring Modulith dễ phát triển, quan sát và tích hợp mà không bị phụ thuộc vào chi tiết triển khai nhất thời.
+Good naming conventions turn events into understandable, stable contracts across modules. When names accurately reflect facts, domain ownership, wire types, destinations, and listeners follow distinct yet consistent rules, a Spring Modulith application becomes easier to evolve, observe, and integrate without relying on transient implementation details.

@@ -1,29 +1,29 @@
-# Gọi bean có proxy để giữ các cơ chế như transaction hoạt động
+# Calling Proxied Beans to Keep Mechanisms Like Transactions Working
 
-Một command Spring Shell có thể gọi repository, service và các thành phần nghiệp vụ giống như những phần còn lại của ứng dụng Spring. Điểm quan trọng là các đối tượng này phải được Spring quản lý và lời gọi phải đi qua bean reference mà container cung cấp. Khi một bean có `@Transactional`, `@Async`, `@Cacheable` hoặc một cơ chế AOP khác, Spring có thể bọc bean đích bằng proxy để thực hiện hành vi bổ sung trước hoặc sau lời gọi phương thức.
+A Spring Shell command can invoke repositories, services, and business components just like the rest of a Spring application. The key point is that these objects must be managed by Spring and calls must go through the bean reference provided by the container. When a bean has `@Transactional`, `@Async`, `@Cacheable`, or another AOP mechanism, Spring can wrap the target bean with a proxy to perform additional behavior before or after a method invocation.
 
-Nếu command tự tạo service bằng `new`, nó nhận một đối tượng Java thông thường, không phải proxy do Spring quản lý. Nếu một phương thức trong cùng bean gọi phương thức khác bằng `this`, lời gọi nội bộ cũng bỏ qua proxy trong chế độ proxy mặc định. Vì vậy, annotation có thể vẫn xuất hiện trong mã nguồn nhưng advice tương ứng không chạy ở lần gọi đó.
+If a command instantiates a service manually with `new`, it gets a plain Java object rather than a Spring-managed proxy. If one method in the same bean calls another method using `this`, that internal call also bypasses the proxy in default proxy mode. As a result, the annotation may still be present in source code, yet the corresponding advice does not execute on that call.
 
-Với Spring Shell 3.x, lớp `@ShellComponent` là một Spring component và có thể dùng constructor injection. Một command nên nhận service qua constructor, sau đó gọi phương thức nghiệp vụ trên bean được inject. Khi service được cấu hình transaction đúng cách, lời gọi từ command đi qua proxy và transaction interceptor có thể mở, commit hoặc rollback transaction.
+With Spring Shell 3.x, a `@ShellComponent` class is a Spring component and can use constructor injection. A command should receive its service through the constructor, then invoke business methods on the injected bean. When the service is configured with transactions properly, calls from the command pass through the proxy and the transaction interceptor can open, commit, or roll back the transaction.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Hiểu vì sao Spring AOP cần proxy và interceptor để áp dụng transaction.
-- Gọi service từ command bằng constructor injection.
-- Phân biệt Spring-managed bean, target object và proxy reference.
-- Nhận biết các trường hợp `new`, `this` và self-invocation làm bỏ qua proxy.
-- Đặt ranh giới transaction ở service nghiệp vụ.
-- Hiểu khác biệt cơ bản giữa JDK dynamic proxy và CGLIB proxy.
-- Kiểm tra transaction và proxy trong runtime.
-- Xử lý rollback, checked exception và lời gọi chạy trên thread khác.
+- Understand why Spring AOP needs proxies and interceptors to apply transactions.
+- Call services from commands using constructor injection.
+- Distinguish between a Spring-managed bean, target object, and proxy reference.
+- Recognize when `new`, `this`, and self-invocation bypass the proxy.
+- Place transaction boundaries on business services.
+- Understand the basic differences between JDK dynamic proxies and CGLIB proxies.
+- Verify transactions and proxies at runtime.
+- Handle rollbacks, checked exceptions, and calls running on another thread.
 
-> Ví dụ tập trung vào Spring Shell 3.3.x, Spring Boot 3.3.x và Spring Framework 6.1.x. Spring Shell 3.3 dùng mô hình legacy `@ShellComponent`, `@ShellMethod` và `@ShellOption`.
+> Examples focus on Spring Shell 3.3.x, Spring Boot 3.3.x, and Spring Framework 6.1.x. Spring Shell 3.3 uses the legacy `@ShellComponent`, `@ShellMethod`, and `@ShellOption` model.
 
-## 1. Vì sao command cần gọi bean qua Spring?
+## 1. Why must commands call beans through Spring?
 
-Spring Shell đăng ký command từ các bean được Spring quản lý. Với mô hình annotation legacy, `@ShellComponent` là stereotype annotation được meta-annotate bằng `@Component`; phương thức có `@ShellMethod` được Spring Shell nhận diện làm command.
+Spring Shell registers commands from Spring-managed beans. In the legacy annotation model, `@ShellComponent` is a stereotype annotation meta-annotated with `@Component`; methods annotated with `@ShellMethod` are recognized by Spring Shell as commands.
 
-Do đó, command có thể nhận các dependency bằng constructor injection như một Spring component thông thường:
+Therefore, commands can receive dependencies via constructor injection like a regular Spring component:
 
 ~~~java
 @ShellComponent
@@ -35,53 +35,53 @@ public class OrderCommands {
         this.orderService = orderService;
     }
 
-    @ShellMethod(key = "orders create", value = "Tạo một đơn hàng.")
+    @ShellMethod(key = "orders create", value = "Create an order.")
     public String create(
             @ShellOption("--customer-id") long customerId) {
         OrderReceipt receipt = orderService.create(customerId);
-        return "Đã tạo đơn hàng " + receipt.orderNumber();
+        return "Created order " + receipt.orderNumber();
     }
 }
 ~~~
 
-`OrderCommands` không cần biết transaction được mở bằng cách nào. Nó chỉ gọi `OrderService`. Container cung cấp implementation phù hợp cho dependency đó; nếu service được áp dụng transaction advice, reference được inject có thể là proxy.
+`OrderCommands` does not need to know how transactions are opened. It simply calls `OrderService`. The container supplies the appropriate implementation for that dependency; if transaction advice is applied to the service, the injected reference may be a proxy.
 
-Luồng lời gọi:
+Call flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi orders create] --> B[Spring Shell tìm command bean]
+    A[User calls orders create] --> B[Spring Shell locates command bean]
     B --> C[OrderCommands.create]
-    C --> D[OrderService reference được inject]
+    C --> D[Injected OrderService reference]
     D --> E[Transaction proxy]
     E --> F[TransactionInterceptor]
-    F --> G[PlatformTransactionManager bắt đầu transaction]
+    F --> G[PlatformTransactionManager starts transaction]
     G --> H[OrderService target method]
-    H --> I[Repository và các service nghiệp vụ]
-    I --> J[Commit hoặc rollback]
-    J --> K[Kết quả quay về command]
-    K --> L[Spring Shell hiển thị kết quả]
+    H --> I[Repositories and business services]
+    I --> J[Commit or rollback]
+    J --> K[Result returns to command]
+    K --> L[Spring Shell displays result]
 ~~~
 
-Proxy nằm giữa caller và target object. Nó nhận lời gọi trước, chạy interceptor phù hợp rồi mới chuyển tiếp tới phương thức thật. Khi phương thức kết thúc, interceptor có thể commit transaction; khi có exception thỏa điều kiện rollback, interceptor yêu cầu transaction manager rollback trước khi exception quay lại caller.
+The proxy sits between the caller and the target object. It intercepts the call first, runs the matching interceptors, and only then forwards to the actual method. When the method finishes, the interceptor can commit the transaction; when an exception matching rollback rules occurs, the interceptor asks the transaction manager to roll back before propagating the exception back to the caller.
 
-## 2. Phân biệt bean, target object và proxy
+## 2. Distinguishing bean, target object, and proxy
 
-Ba khái niệm thường bị gọi chung là “service”, nhưng chúng có vai trò khác nhau:
+Three concepts are often loosely called “the service”, yet each has a distinct role:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Bean | Đối tượng do Spring container tạo hoặc đăng ký và quản lý vòng đời |
-| Target object | Đối tượng thực thi logic nghiệp vụ |
-| Proxy | Đối tượng trung gian nhận lời gọi và áp dụng các interceptor/advice trước khi chuyển tiếp tới target |
+| Bean | Object created or registered by the Spring container whose lifecycle is container-managed |
+| Target object | Object that executes the actual business logic |
+| Proxy | Intermediary object that intercepts calls and applies interceptors/advice before forwarding to the target |
 
-Ví dụ, `DefaultOrderService` là target class. Khi transaction management được bật và bean có phương thức transactional phù hợp, Spring có thể tạo proxy bao quanh target. Command được inject reference mà container công bố, nên lời gọi đi qua proxy.
+For example, `DefaultOrderService` is the target class. When transaction management is enabled and the bean has eligible transactional methods, Spring can create a proxy wrapping the target. The command is injected with the reference exposed by the container, so calls go through the proxy.
 
-`@Transactional` chỉ là metadata mô tả chính sách transaction. Chỉ thêm annotation vào một class Java được tạo bằng `new` không làm cho đối tượng đó tự có transaction. Cần có transaction infrastructure và bean phải được quản lý trong application context.
+`@Transactional` is only metadata describing transaction policy. Merely adding the annotation to a Java class instantiated with `new` does not automatically give that object transactions. Transaction infrastructure must be active and the bean must be managed in the application context.
 
-### Tự tạo đối tượng bằng new sẽ bỏ qua container
+### Creating objects directly with new bypasses the container
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 @ShellComponent
@@ -96,9 +96,9 @@ public class OrderCommands {
 }
 ~~~
 
-`new DefaultOrderService()` tạo một target object trực tiếp. Spring không có cơ hội áp dụng dependency injection, transaction interceptor, cache advice hoặc các proxy khác cho instance này. Những dependency của service cũng không được tự động inject.
+`new DefaultOrderService()` creates a target object directly. Spring has no opportunity to apply dependency injection, transaction interceptors, cache advice, or other proxies to this instance. The service's own dependencies will not be automatically injected either.
 
-Dùng constructor injection:
+Use constructor injection:
 
 ~~~java
 @ShellComponent
@@ -118,13 +118,13 @@ public class OrderCommands {
 }
 ~~~
 
-Trong ví dụ này, Spring giải quyết `OrderService` từ application context. Nếu bean được proxy, `orderService` là reference cần dùng để đi qua các advice đã cấu hình.
+In this example, Spring resolves `OrderService` from the application context. If the bean is proxied, `orderService` is the reference needed to pass through the configured advice.
 
-## 3. Đặt transaction ở service nghiệp vụ
+## 3. Placing transactions on business services
 
-Command nên tập trung vào việc nhận option, gọi nghiệp vụ và chuyển kết quả thành nội dung hiển thị. Ranh giới transaction thường phù hợp hơn ở service vì một nghiệp vụ có thể được gọi từ nhiều command hoặc từ các kênh khác như REST API, scheduler hay message listener.
+Commands should focus on receiving options, invoking business logic, and converting results into display output. Transaction boundaries generally fit better on services because a business operation can be invoked from multiple commands or other channels such as REST APIs, schedulers, or message listeners.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 public interface OrderService {
@@ -160,15 +160,15 @@ public class DefaultOrderService implements OrderService {
 }
 ~~~
 
-Khi `OrderCommands` gọi `orderService.create(customerId)`, lời gọi đi qua proxy của `DefaultOrderService`. Transaction interceptor bắt đầu transaction trước khi gọi target method. Các thao tác repository thực hiện trong cùng transaction nếu chúng tham gia cùng transaction manager và cùng execution context.
+When `OrderCommands` calls `orderService.create(customerId)`, the call passes through `DefaultOrderService`'s proxy. The transaction interceptor begins a transaction before invoking the target method. Repository operations execute within the same transaction if they participate in the same transaction manager and execution context.
 
-Khi phương thức trả kết quả bình thường, interceptor commit transaction trước khi lời gọi trả về command. Nếu phương thức ném runtime exception hoặc error, mặc định Spring rollback transaction rồi truyền exception ra ngoài.
+When the method returns normally, the interceptor commits the transaction before returning to the command. If the method throws a runtime exception or error, Spring rolls back the transaction by default and propagates the exception outward.
 
-### Transaction manager phải được cấu hình
+### A transaction manager must be configured
 
-Để `@Transactional` hoạt động, ứng dụng cần transaction management và một transaction manager phù hợp với công nghệ truy cập dữ liệu.
+For `@Transactional` to work, the application needs transaction management enabled and a transaction manager matching its data access technology.
 
-Với ứng dụng Spring Framework cấu hình thủ công, có thể bật annotation-driven transaction management:
+In manually configured Spring Framework applications, annotation-driven transaction management can be enabled with:
 
 ~~~java
 @Configuration
@@ -177,11 +177,11 @@ public class TransactionConfiguration {
 }
 ~~~
 
-Đồng thời phải có một `PlatformTransactionManager` phù hợp, chẳng hạn `DataSourceTransactionManager` cho JDBC hoặc transaction manager do JPA cung cấp.
+At the same time, a suitable `PlatformTransactionManager` must be present, such as `DataSourceTransactionManager` for JDBC or the transaction manager provided by JPA.
 
-Trong Spring Boot, các starter truy cập dữ liệu như `spring-boot-starter-jdbc` hoặc `spring-boot-starter-data-jpa` thường cung cấp auto-configuration cho `DataSource`, repository và transaction manager khi điều kiện cấu hình được đáp ứng. `spring-shell-starter` tự nó không tạo database hoặc transaction manager. Hãy kiểm tra dependency và auto-configuration của ứng dụng trước khi kết luận transaction đã sẵn sàng.
+In Spring Boot, data access starters such as `spring-boot-starter-jdbc` or `spring-boot-starter-data-jpa` typically provide auto-configuration for the `DataSource`, repositories, and transaction manager when configuration conditions are met. `spring-shell-starter` by itself does not create a database or transaction manager. Check the application's dependencies and auto-configuration before assuming transactions are ready.
 
-Ví dụ dependency cho ứng dụng dùng JPA:
+Example dependencies for an application using JPA:
 
 ~~~xml
 <dependencies>
@@ -196,32 +196,32 @@ Ví dụ dependency cho ứng dụng dùng JPA:
 </dependencies>
 ~~~
 
-Ví dụ này chỉ minh họa hai nhóm dependency chính. Ứng dụng vẫn cần cấu hình datasource, entity, repository và phiên bản Spring Shell tương thích với Spring Boot đang dùng.
+This example illustrates only the two main dependency groups. The application still requires datasource configuration, entities, repositories, and a Spring Shell version compatible with the Spring Boot version in use.
 
-## 4. Điều gì xảy ra khi gọi qua proxy?
+## 4. What happens when calling through a proxy?
 
-Giả sử command gọi:
+Suppose the command calls:
 
 ~~~java
 orderService.create(customerId);
 ~~~
 
-Với transaction proxy, trình tự thường là:
+With a transaction proxy, the typical sequence is:
 
-1. Command gọi phương thức trên proxy reference.
-2. Proxy tìm các interceptor áp dụng cho phương thức.
-3. `TransactionInterceptor` đọc metadata `@Transactional`.
-4. Transaction manager bắt đầu hoặc tham gia transaction theo propagation.
-5. Proxy gọi phương thức trên target object.
-6. Target thực hiện nghiệp vụ và gọi repository.
-7. Khi target trả về, interceptor commit transaction.
-8. Kết quả trả về command để Spring Shell hiển thị.
+1. The command invokes the method on the proxy reference.
+2. The proxy looks up interceptors applicable to the method.
+3. `TransactionInterceptor` reads `@Transactional` metadata.
+4. The transaction manager begins or joins a transaction according to propagation settings.
+5. The proxy invokes the method on the target object.
+6. The target executes business logic and calls repositories.
+7. When the target returns, the interceptor commits the transaction.
+8. The result returns to the command so Spring Shell can display it.
 
-Nếu target ném exception, interceptor đánh giá rollback rules. Với mặc định, `RuntimeException` và `Error` làm rollback; checked exception không tự động rollback nếu không cấu hình `rollbackFor`.
+If the target throws an exception, the interceptor evaluates rollback rules. By default, `RuntimeException` and `Error` trigger a rollback; checked exceptions do not automatically roll back unless `rollbackFor` is configured.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Spring Shell
     participant C as OrderCommands
     participant P as OrderService proxy
@@ -239,40 +239,40 @@ sequenceDiagram
     P->>T: commit
     P-->>C: OrderReceipt
     C-->>S: message
-    S-->>U: Hiển thị kết quả
+    S-->>U: Display result
 ~~~
 
-Đường đi qua proxy là điều kiện để interceptor được thực thi. Chỉ nhìn thấy annotation trên source code chưa đủ để khẳng định transaction đã bắt đầu.
+Passing through the proxy is a prerequisite for interceptors to run. Simply seeing an annotation in source code is not enough to confirm a transaction has started.
 
-## 5. Self-invocation: gọi phương thức bằng this
+## 5. Self-invocation: calling a method via this
 
-Trong chế độ proxy mặc định, Spring chỉ intercept lời gọi từ bên ngoài đi qua proxy. Khi một phương thức của target gọi một phương thức khác trên chính target bằng `this`, lời gọi không quay lại proxy.
+In default proxy mode, Spring only intercepts external calls passing through the proxy. When a method on the target calls another method on the same target using `this`, the call does not go back through the proxy.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
 public class ImportService {
 
     public void importAll() {
-        // Lời gọi trực tiếp trên target object.
+        // Direct call on the target object.
         this.importOne();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void importOne() {
-        // Lưu một nhóm dữ liệu.
+        // Save a batch of data.
     }
 }
 ~~~
 
-Nếu caller gọi `importAll()` qua proxy, lời gọi bên ngoài tới `importAll()` có thể được intercept. Nhưng khi `importAll()` gọi `this.importOne()`, proxy không nhận được lời gọi thứ hai. Vì thế `REQUIRES_NEW` trên `importOne()` không được áp dụng cho lần gọi nội bộ này.
+If a caller invokes `importAll()` through the proxy, the external call to `importAll()` can be intercepted. However, when `importAll()` calls `this.importOne()`, the proxy never receives that second call. Thus `REQUIRES_NEW` on `importOne()` is not applied to this internal invocation.
 
-Đây là nguyên nhân phổ biến khiến propagation, isolation hoặc rollback rule trên một phương thức không có tác dụng như mong đợi.
+This is a common reason why propagation, isolation, or rollback rules on a method do not take effect as expected.
 
-### Tách phương thức thành một bean khác
+### Extracting the method into another bean
 
-Một cách thiết kế dễ hiểu là đưa đơn vị công việc cần transaction riêng sang service khác:
+A straightforward design is moving the unit of work that needs its own transaction into another service:
 
 ~~~java
 @Service
@@ -309,22 +309,22 @@ public class ImportUnitService {
 }
 ~~~
 
-`ImportCoordinator` gọi `ImportUnitService` thông qua dependency được inject. Đây là lời gọi giữa hai bean, nên có thể đi qua proxy của `ImportUnitService`. Mỗi lần gọi có thể mở transaction mới theo `REQUIRES_NEW`.
+`ImportCoordinator` calls `ImportUnitService` through an injected dependency. Because this is a call between two beans, it goes through `ImportUnitService`'s proxy. Each call can open a new transaction under `REQUIRES_NEW`.
 
-Spring cũng hỗ trợ self-injection hoặc `AopContext.currentProxy()` trong một số trường hợp, nhưng các cách đó khiến class phụ thuộc chặt vào cơ chế AOP. Tách trách nhiệm thành bean phù hợp thường dễ đọc và kiểm thử hơn.
+Spring also supports self-injection or `AopContext.currentProxy()` in certain cases, but those approaches tightly couple the class to AOP mechanics. Splitting responsibilities into appropriate beans is usually easier to read and test.
 
-## 6. JDK dynamic proxy và CGLIB proxy
+## 6. JDK dynamic proxy and CGLIB proxy
 
-Spring AOP có hai cách phổ biến để tạo proxy:
+Spring AOP has two common ways to create proxies:
 
-| Loại proxy | Cách hoạt động | Điều cần chú ý |
+| Proxy type | How it works | Things to note |
 |---|---|---|
-| JDK dynamic proxy | Tạo đối tượng proxy thực thi các interface của target | Caller thường nên inject qua interface; chỉ lời gọi qua interface được proxy hỗ trợ |
-| CGLIB proxy | Tạo subclass của class đích tại runtime | Không thể override class hoặc method `final`; method `private` không thể được intercept |
+| JDK dynamic proxy | Creates a proxy object implementing the target's interfaces | Callers should generally inject via the interface; only calls through proxied interfaces are supported |
+| CGLIB proxy | Creates a subclass of the target class at runtime | Cannot override `final` classes or methods; `private` methods cannot be intercepted |
 
-Nếu service triển khai interface, Spring có thể sử dụng JDK proxy tùy cấu hình. Nếu dùng class-based proxy, Spring tạo subclass bằng CGLIB. Spring Boot có thể đặt mặc định proxy class-based tùy cấu hình AOP của ứng dụng; không nên dựa vào một kiểu proxy cụ thể nếu thiết kế có thể inject qua interface.
+If a service implements an interface, Spring may use a JDK proxy depending on configuration. If class-based proxying is used, Spring creates a subclass using CGLIB. Spring Boot may default to class-based proxies depending on the application's AOP configuration; avoid relying on a specific proxy type if your design can inject via interfaces.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface CustomerService {
@@ -337,12 +337,12 @@ public class DefaultCustomerService implements CustomerService {
     @Override
     @Transactional(readOnly = true)
     public Customer findById(long id) {
-        // Truy vấn dữ liệu.
+        // Query data.
     }
 }
 ~~~
 
-Command nên phụ thuộc vào `CustomerService`:
+The command should depend on `CustomerService`:
 
 ~~~java
 @ShellComponent
@@ -356,79 +356,79 @@ public class CustomerCommands {
 }
 ~~~
 
-Khi sử dụng JDK proxy, reference được inject có thể không phải là instance của `DefaultCustomerService`. Vì vậy, inject qua interface giúp command không phụ thuộc vào lớp triển khai cụ thể.
+When using a JDK proxy, the injected reference might not be an instance of `DefaultCustomerService`. Therefore, injecting by interface keeps the command independent of the concrete implementation class.
 
-### Những method không phù hợp để proxy
+### Methods unsuitable for proxying
 
-- Method `private` không thể được override để CGLIB intercept.
-- Method `final` không thể bị override trong class-based proxy.
-- Class `final` không thể được CGLIB subclass.
-- Với JDK proxy, method cần được gọi qua interface được proxy.
-- Nên đặt method transaction ở mức `public` và gọi qua bean reference.
+- `private` methods cannot be overridden for CGLIB interception.
+- `final` methods cannot be overridden in a class-based proxy.
+- `final` classes cannot be subclassed by CGLIB.
+- With JDK proxies, methods must be invoked through the proxied interface.
+- Keep transactional methods `public` and invoke them via the bean reference.
 
-Spring Framework 6 hỗ trợ thêm method `protected` hoặc package-visible cho class-based proxy trong một số cấu hình; tuy nhiên, dùng method `public` giúp hành vi rõ ràng và nhất quán hơn giữa các loại proxy.
+Spring Framework 6 additionally supports `protected` or package-visible methods for class-based proxies in some configurations; however, using `public` methods keeps behavior clearer and more consistent across proxy types.
 
-## 7. Các cơ chế AOP khác cũng cần lời gọi qua proxy
+## 7. Other AOP mechanisms also require calls through the proxy
 
-Transaction là ví dụ dễ thấy, nhưng nguyên tắc gọi bean qua proxy áp dụng cho nhiều cơ chế dựa trên Spring AOP:
+Transactions are the most visible example, yet the principle of calling beans through a proxy applies to many mechanisms built on Spring AOP:
 
-| Cơ chế | Tác dụng khi lời gọi được intercept |
+| Mechanism | Effect when call is intercepted |
 |---|---|
-| `@Transactional` | Mở, tham gia, commit hoặc rollback transaction |
-| `@Cacheable` | Tra cache trước khi chạy method và lưu kết quả theo cấu hình |
-| `@CacheEvict` | Xóa cache theo điều kiện |
-| `@Async` | Chuyển việc thực thi sang executor được cấu hình |
-| `@Retryable` | Thử lại lời gọi khi gặp lỗi thuộc chính sách retry |
-| `@PreAuthorize` | Kiểm tra quyền truy cập trước khi chạy method khi method security đã bật |
+| `@Transactional` | Opens, joins, commits, or rolls back a transaction |
+| `@Cacheable` | Checks the cache before running the method and stores results per configuration |
+| `@CacheEvict` | Evicts cache entries based on conditions |
+| `@Async` | Dispatches execution to a configured executor |
+| `@Retryable` | Retries the call upon errors matching the retry policy |
+| `@PreAuthorize` | Checks access permissions before running the method when method security is enabled |
 
-Các annotation này không tự hoạt động chỉ vì được viết trên method. Bean phải được quản lý, infrastructure tương ứng phải được bật và lời gọi phải đi qua proxy trong chế độ proxy.
+These annotations do not work merely by being written on a method. The bean must be Spring-managed, the corresponding infrastructure must be enabled, and the call must pass through the proxy in proxy mode.
 
-### Không giả định transaction tự truyền sang thread khác
+### Do not assume transactions propagate across threads
 
-Với transaction imperative dùng `PlatformTransactionManager`, trạng thái transaction thường gắn với thread thực thi. Nếu một method transactional khởi chạy công việc trên thread mới, thread mới không tự động tham gia transaction của thread ban đầu.
+With imperative transactions using `PlatformTransactionManager`, transaction state is typically bound to the executing thread. If a transactional method spawns work onto a new thread, that new thread does not automatically join the original thread's transaction.
 
-Ví dụ, `@Async` có thể chuyển method sang executor khác. Không nên giả định một transaction đang mở trong command tự bao phủ toàn bộ công việc bất đồng bộ. Hãy thiết kế transaction riêng cho tác vụ chạy nền hoặc dùng cơ chế điều phối phù hợp với mô hình dữ liệu.
+For example, `@Async` can offload a method to another executor. Do not assume an open transaction in a command automatically spans asynchronous work. Design separate transactions for background tasks or use coordination mechanisms suited to your data model.
 
-## 8. Rollback và exception khi command gọi service
+## 8. Rollback and exceptions when commands call services
 
-Mặc định của Spring transaction:
+Spring transaction defaults:
 
-| Loại kết quả từ service method | Hành vi mặc định |
+| Outcome from service method | Default behavior |
 |---|---|
-| Trả về bình thường | Commit nếu transaction không bị đánh dấu rollback-only |
-| Ném `RuntimeException` | Rollback |
-| Ném `Error` | Rollback |
-| Ném checked exception | Không tự động rollback |
+| Normal return | Commits if transaction is not marked rollback-only |
+| Throws `RuntimeException` | Rolls back |
+| Throws `Error` | Rolls back |
+| Throws checked exception | Does not automatically roll back |
 
-Nếu checked exception phải làm rollback, khai báo rõ:
+If a checked exception must trigger a rollback, declare it explicitly:
 
 ~~~java
 @Transactional(rollbackFor = ImportFormatException.class)
 public void importFile(Path file) throws ImportFormatException {
-    // Đọc và lưu dữ liệu.
+    // Read and save data.
 }
 ~~~
 
-Command có thể bắt exception sau khi lời gọi service đi qua proxy:
+The command can catch exceptions after the service call passes through the proxy:
 
 ~~~java
 @ShellMethod(key = "orders create")
 public String create(long customerId) {
     try {
         OrderReceipt receipt = orderService.create(customerId);
-        return "Đã tạo đơn hàng " + receipt.orderNumber();
+        return "Created order " + receipt.orderNumber();
     }
     catch (OrderRejectedException ex) {
-        return "Không thể tạo đơn hàng: " + ex.getMessage();
+        return "Cannot create order: " + ex.getMessage();
     }
 }
 ~~~
 
-Exception đã đi ra khỏi phương thức transactional và được transaction interceptor xử lý trước khi trở lại command. Vì vậy, command có thể chuyển lỗi thành thông báo thân thiện sau khi rollback đã diễn ra. Nếu service tự bắt exception bên trong transaction rồi trả về bình thường, transaction có thể commit trừ khi code đánh dấu rollback-only hoặc ném exception phù hợp.
+The exception has already exited the transactional method and been processed by the transaction interceptor before returning to the command. Thus, the command can translate the error into a friendly message after rollback has already happened. If the service itself catches the exception inside the transaction and returns normally, the transaction may commit unless the code marks it rollback-only or throws an appropriate exception.
 
-## 9. Kiểm tra bean có proxy và transaction có hoạt động
+## 9. Checking whether a bean is proxied and a transaction is active
 
-Có thể kiểm tra proxy ở runtime bằng `AopUtils.isAopProxy(...)`:
+You can check for a proxy at runtime using `AopUtils.isAopProxy(...)`:
 
 ~~~java
 import org.springframework.aop.support.AopUtils;
@@ -436,9 +436,9 @@ import org.springframework.aop.support.AopUtils;
 boolean proxied = AopUtils.isAopProxy(orderService);
 ~~~
 
-Kết quả `true` cho biết reference là một Spring AOP proxy. Nó chưa chứng minh transaction cụ thể đang hoạt động, vì proxy có thể được tạo cho một advice khác hoặc method được gọi không khớp transaction metadata.
+A `true` result indicates the reference is a Spring AOP proxy. It does not prove a specific transaction is active, because the proxy could exist for another advice or the invoked method might not match transaction metadata.
 
-Để kiểm tra transaction bên trong service:
+To check for an active transaction inside a service:
 
 ~~~java
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -448,18 +448,18 @@ public OrderReceipt create(long customerId) {
             TransactionSynchronizationManager.isActualTransactionActive();
 
     if (!active) {
-        throw new IllegalStateException("Không có transaction đang hoạt động.");
+        throw new IllegalStateException("No active transaction.");
     }
 
-    // Thực hiện nghiệp vụ.
+    // Execute business logic.
 }
 ~~~
 
-Đoạn kiểm tra này phù hợp cho chẩn đoán hoặc kiểm thử. Trong code nghiệp vụ thông thường, không nên dùng nó thay thế cho thiết kế transaction rõ ràng.
+This check is useful for diagnostics or testing. In normal business code, avoid using it as a substitute for clear transaction design.
 
-### Kiểm thử rollback qua bean được inject
+### Testing rollback through the injected bean
 
-Một kiểm thử Spring context có thể gọi service bean và xác nhận dữ liệu không được lưu sau runtime exception:
+A Spring context test can invoke the service bean and verify that data is not persisted after a runtime exception:
 
 ~~~java
 @SpringBootTest
@@ -483,64 +483,64 @@ class OrderServiceIntegrationTest {
 }
 ~~~
 
-Trong ví dụ, test gọi reference do Spring inject. Phương thức `createWithFailure` cần lưu một bản ghi rồi ném `InventoryUnavailableException`, một runtime exception. Kiểm tra trạng thái database sau khi exception thoát khỏi service giúp xác nhận transaction proxy đã rollback. Không đánh dấu test method bằng `@Transactional` trong ví dụ này để transaction của test không che khuất ranh giới commit/rollback mà service đang kiểm tra.
+In this example, the test invokes the Spring-injected reference. `createWithFailure` should save a record and then throw `InventoryUnavailableException`, a runtime exception. Inspecting database state after the exception exits the service verifies that the transaction proxy rolled back. Do not annotate the test method with `@Transactional` in this example, so the test's own transaction does not mask the commit/rollback boundary being verified on the service.
 
-## 10. Các lỗi thường gặp
+## 10. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 |---|---|---|
-| `@Transactional` không có tác dụng | Service được tạo bằng `new` hoặc không phải bean Spring | Đăng ký service thành bean và inject từ container |
-| Command gọi service nhưng dữ liệu không rollback | Method không được gọi qua proxy, hoặc exception không thỏa rollback rule | Kiểm tra proxy, call path và loại exception |
-| Method có `@Transactional` nhưng không mở transaction | Transaction management hoặc transaction manager chưa được cấu hình | Kiểm tra dependency dữ liệu, `PlatformTransactionManager` và transaction infrastructure |
-| Method nội bộ không có `REQUIRES_NEW` | Self-invocation bằng `this` bỏ qua proxy | Tách method sang bean khác hoặc gọi qua proxy reference |
-| Inject implementation bị lỗi kiểu | Bean được bọc bằng JDK proxy chỉ cung cấp interface | Inject qua interface hoặc cấu hình class-based proxy có chủ đích |
-| Method `final` không được intercept | CGLIB không thể override method `final` | Bỏ `final` khỏi method/class cần proxy hoặc chọn thiết kế khác |
-| `private` method không chạy advice | Private method không thể được proxy override | Đặt ranh giới advice ở method public được gọi từ bên ngoài |
-| Checked exception không rollback | Quy tắc mặc định chỉ rollback `RuntimeException` và `Error` | Khai báo `rollbackFor` nếu nghiệp vụ yêu cầu |
-| Command bắt exception nhưng transaction vẫn commit | Exception bị bắt bên trong service trước khi đi qua transaction interceptor | Ném exception ra ngoài hoặc đánh dấu rollback-only |
-| Tác vụ `@Async` không nằm trong transaction của command | Công việc chạy trên thread khác | Tạo transaction riêng cho tác vụ bất đồng bộ |
-| `AopUtils.isAopProxy` trả `false` | Bean không có advice phù hợp hoặc không được proxy | Kiểm tra bean type, annotation, infrastructure và context scan |
+| `@Transactional` has no effect | Service was created with `new` or is not a Spring bean | Register the service as a bean and inject it from the container |
+| Command calls service but data does not roll back | Method was not called through the proxy, or exception does not match rollback rules | Check the proxy, call path, and exception type |
+| Method has `@Transactional` but opens no transaction | Transaction management or transaction manager is not configured | Check data dependencies, `PlatformTransactionManager`, and transaction infrastructure |
+| Internal method lacks `REQUIRES_NEW` | Self-invocation via `this` bypasses the proxy | Move method to another bean or call through the proxy reference |
+| Injecting implementation fails with type mismatch | Bean is wrapped in a JDK proxy exposing only the interface | Inject via interface or deliberately configure class-based proxying |
+| `final` method is not intercepted | CGLIB cannot override `final` methods | Remove `final` from methods/classes requiring proxying or choose another design |
+| `private` method does not run advice | Private methods cannot be overridden by a proxy | Place advice boundaries on `public` methods invoked externally |
+| Checked exception does not roll back | Default rules only roll back on `RuntimeException` and `Error` | Declare `rollbackFor` when business logic requires rollback |
+| Command catches exception yet transaction still commits | Exception was caught inside the service before reaching the transaction interceptor | Let the exception propagate out or mark rollback-only |
+| `@Async` task is not inside the command's transaction | Work executes on a different thread | Create a dedicated transaction for the asynchronous task |
+| `AopUtils.isAopProxy` returns `false` | Bean has no applicable advice or is not proxied | Check bean type, annotations, infrastructure, and context scanning |
 
-## 11. Checklist tích hợp command với bean có proxy
+## 11. Checklist for integrating commands with proxied beans
 
-- Đăng ký command bằng `@ShellComponent` và service bằng `@Service` hoặc `@Bean`.
-- Dùng constructor injection cho repository và service.
-- Không tự tạo service bằng `new` trong command.
-- Đặt transaction boundary tại service nghiệp vụ.
-- Bảo đảm transaction manager và annotation-driven transaction management đã được cấu hình.
-- Gọi phương thức transactional qua bean reference do Spring inject.
-- Tránh self-invocation cho method cần propagation hoặc advice riêng.
-- Dùng interface khi muốn command không phụ thuộc loại proxy cụ thể.
-- Kiểm tra method visibility và tránh `final`/`private` ở điểm cần proxy.
-- Xác định rollback rule cho checked exception.
-- Không giả định transaction imperative truyền sang thread mới.
-- Kiểm thử bằng Spring context và xác nhận dữ liệu rollback thực tế.
+- Register commands with `@ShellComponent` and services with `@Service` or `@Bean`.
+- Use constructor injection for repositories and services.
+- Never instantiate services manually with `new` inside commands.
+- Place transaction boundaries on business services.
+- Ensure a transaction manager and annotation-driven transaction management are configured.
+- Invoke transactional methods through Spring-injected bean references.
+- Avoid self-invocation for methods requiring distinct propagation or advice.
+- Use interfaces when commands should remain independent of specific proxy types.
+- Check method visibility and avoid `final`/`private` at proxy boundaries.
+- Specify rollback rules for checked exceptions.
+- Do not assume imperative transactions propagate to new threads.
+- Test with a Spring context and verify actual database rollback.
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-Tạo command `orders create --customer-id <id>` với một nghiệp vụ cần ghi dữ liệu:
+Create an `orders create --customer-id <id>` command with a business operation that writes data:
 
-1. Tạo `OrderCommands` bằng `@ShellComponent`, nhận `OrderService` qua constructor.
-2. Tạo `DefaultOrderService` thành bean Spring bằng `@Service`.
-3. Khai báo `@Transactional` trên method `create(...)` của service.
-4. Gọi repository để lưu đơn hàng và gọi `InventoryService` để giữ tồn kho.
-5. Cấu hình transaction manager phù hợp với JDBC hoặc JPA đang sử dụng.
-6. Chạy command thành công và xác nhận đơn hàng được lưu.
-7. Tạo tình huống `InventoryUnavailableException` sau khi lưu đơn hàng; xác nhận dữ liệu đơn hàng được rollback.
-8. Thử thay constructor injection bằng `new DefaultOrderService(...)` và quan sát việc transaction proxy không còn được áp dụng.
-9. Tạo một method `@Transactional(propagation = REQUIRES_NEW)` được gọi bằng `this`, sau đó tách method đó sang bean riêng và so sánh hành vi.
-10. Dùng `AopUtils.isAopProxy(...)` để kiểm tra reference service được inject.
-11. Dùng `TransactionSynchronizationManager.isActualTransactionActive()` trong service để kiểm tra transaction đang hoạt động.
-12. Thử một checked exception và cấu hình `rollbackFor` khi nghiệp vụ yêu cầu rollback.
+1. Create `OrderCommands` using `@ShellComponent`, receiving `OrderService` via constructor.
+2. Create `DefaultOrderService` as a Spring bean using `@Service`.
+3. Declare `@Transactional` on the service's `create(...)` method.
+4. Call a repository to save the order and call `InventoryService` to reserve inventory.
+5. Configure a transaction manager appropriate for the JDBC or JPA setup in use.
+6. Run the command successfully and verify the order is saved.
+7. Trigger an `InventoryUnavailableException` after saving the order; verify the order data is rolled back.
+8. Try replacing constructor injection with `new DefaultOrderService(...)` and observe that the transaction proxy is no longer applied.
+9. Create a `@Transactional(propagation = REQUIRES_NEW)` method called via `this`, then move that method to a separate bean and compare behavior.
+10. Use `AopUtils.isAopProxy(...)` to inspect the injected service reference.
+11. Use `TransactionSynchronizationManager.isActualTransactionActive()` inside the service to verify an active transaction.
+12. Test a checked exception and configure `rollbackFor` when business logic requires rollback.
 
-Khi hoàn thành, hãy giải thích đường đi từ command method qua service proxy tới transaction manager và vì sao lời gọi nội bộ trong cùng bean không kích hoạt advice lần thứ hai.
+Once finished, explain the path from the command method through the service proxy to the transaction manager, and why an internal call within the same bean does not trigger advice a second time.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): tạo command và sử dụng `@ShellComponent`.
-- [Spring Shell 3.3 – Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): cách `@ShellComponent` và `@ShellMethod` đăng ký command từ Spring bean.
-- [Spring Framework – Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): bật transaction management, rollback rule, method visibility và giới hạn self-invocation.
-- [Spring Framework – Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html): JDK dynamic proxy, CGLIB và cách lời gọi đi qua hoặc bỏ qua proxy.
-- [Spring Framework – Declarative Transaction Implementation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-decl-explained.html): vai trò của `TransactionInterceptor`, AOP proxy và transaction manager.
-- [Spring Framework – EnableTransactionManagement API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/transaction/annotation/EnableTransactionManagement.html): bật annotation-driven transaction management.
-- [Spring Framework – Transactional API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/transaction/annotation/Transactional.html): thuộc tính transaction, propagation và rollback rules.
+- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): creating commands and using `@ShellComponent`.
+- [Spring Shell 3.3 – Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): how `@ShellComponent` and `@ShellMethod` register commands from Spring beans.
+- [Spring Framework – Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): enabling transaction management, rollback rules, method visibility, and self-invocation limitations.
+- [Spring Framework – Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html): JDK dynamic proxies, CGLIB, and how calls go through or bypass proxies.
+- [Spring Framework – Declarative Transaction Implementation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-decl-explained.html): roles of `TransactionInterceptor`, AOP proxies, and the transaction manager.
+- [Spring Framework – EnableTransactionManagement API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/transaction/annotation/EnableTransactionManagement.html): enabling annotation-driven transaction management.
+- [Spring Framework – Transactional API](https://docs.spring.io/spring-framework/docs/6.1.15/javadoc-api/org/springframework/transaction/annotation/Transactional.html): transaction attributes, propagation, and rollback rules.

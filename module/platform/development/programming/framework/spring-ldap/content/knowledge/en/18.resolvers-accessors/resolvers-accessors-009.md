@@ -1,14 +1,14 @@
-# Kiểm thử resolver khi attribute thiếu hoặc sai kiểu trong Spring LDAP
+# Testing Resolvers When Attributes Are Missing or Have the Wrong Type in Spring LDAP
 
-Khi ứng dụng dùng Spring LDAP để đọc hồ sơ người dùng, dữ liệu trả về không phải lúc nào cũng có đủ các thuộc tính như mô hình Java mong đợi. Một entry có thể không có `description`, tài khoản bind có thể không được đọc `mail`, hoặc một thuộc tính nhị phân như `jpegPhoto` được trả về dưới dạng `byte[]` trong khi mã lại ép thành `String`. Những sai lệch này dễ dẫn đến `NullPointerException`, `ClassCastException` hoặc đối tượng nghiệp vụ thiếu thông tin nhưng vẫn được coi là hợp lệ.
+When an application uses Spring LDAP to read user profiles, returned data does not always include every attribute expected by the Java model. An entry might lack `description`, the bind account might not be permitted to read `mail`, or a binary attribute like `jpegPhoto` might come back as `byte[]` while code casts it to `String`. Such mismatches easily lead to `NullPointerException`, `ClassCastException`, or incomplete domain objects mistakenly treated as valid.
 
-Trong chương **Resolver và accessor**, *accessor* là cách truy cập giá trị LDAP, ví dụ `Attributes.get(...)` của JNDI hoặc `DirContextAdapter.getStringAttribute(...)` của Spring LDAP. *Resolver* là lớp quy tắc của **ứng dụng**: quyết định thuộc tính nào bắt buộc, thuộc tính nào tùy chọn, chấp nhận kiểu dữ liệu gì và chuyển chúng sang đối tượng Java ra sao. Spring LDAP cung cấp các API như `AttributesMapper`, `ContextMapper` và `DirContextOperations`; tên `PersonAttributeResolver` trong bài là **lớp tự xây dựng**, không phải một resolver có sẵn của Spring LDAP.
+In the **Resolvers and Accessors** chapter, an *accessor* is how LDAP values are retrieved, such as JNDI's `Attributes.get(...)` or Spring LDAP's `DirContextAdapter.getStringAttribute(...)`. A *resolver* is the **application's** rule layer: deciding which attributes are required, which are optional, what data types are accepted, and how they map into Java objects. Spring LDAP provides APIs like `AttributesMapper`, `ContextMapper`, and `DirContextOperations`; the name `PersonAttributeResolver` in this lesson is a **custom-built class**, not a built-in Spring LDAP resolver.
 
-Mục tiêu của bài là xây dựng phép kiểm thử đủ chặt để phân biệt **thuộc tính thiếu**, **thuộc tính rỗng**, **sai kiểu**, **sai số lượng giá trị**, đồng thời giữ những trường hợp tùy chọn hoạt động an toàn.
+The goal of this lesson is to build tests rigorous enough to distinguish **missing attributes**, **empty attributes**, **wrong types**, and **wrong value counts**, while keeping optional cases working safely.
 
-## 1. Vì sao phải kiểm thử những trường hợp này?
+## 1. Why Must We Test These Cases?
 
-Giả sử một tài khoản LDAP có dữ liệu:
+Suppose an LDAP account has the data:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -18,63 +18,63 @@ sn: Nguyen
 uid: an
 mail: an.work@example.org
 mail: an.personal@example.org
-description: Ky su phan mem
+description: Software Engineer
 ~~~
 
-Ứng dụng muốn xây dựng một `DirectoryPerson` gồm `uid`, `cn`, `description` và tập email. Trong môi trường thực tế, những tình huống sau đều có thể gặp:
+The application wants to build a `DirectoryPerson` containing `uid`, `cn`, `description`, and a set of emails. In production environments, all of the following scenarios can arise:
 
-| Dữ liệu nhận được | Ví dụ | Nguy cơ nếu resolver thiếu kiểm tra |
+| Received Data | Example | Risk If Resolver Lacks Checks |
 | --- | --- | --- |
-| Thiếu thuộc tính bắt buộc theo nghiệp vụ | Không có `uid` trong phản hồi | Trả đối tượng không có định danh; lỗi phát sinh ở tầng khác |
-| Thiếu thuộc tính tùy chọn | Không có `description` | Gọi `get()` trên `null`, gây lỗi không cần thiết |
-| Có thuộc tính nhưng không có giá trị | `new BasicAttribute("cn")` trong dữ liệu thử | Đọc phần tử đầu tiên thất bại; nhầm lẫn với giá trị rỗng |
-| Sai kiểu | `cn` trả về `byte[]` thay vì `String` | `ClassCastException` hoặc dữ liệu sai sau chuyển kiểu |
-| Trường đơn trị bị trả nhiều giá trị | `uid={an,an2}` | Lấy `get(0)` và vô tình chọn một giá trị không xác định |
-| Trường đa trị có một giá trị sai kiểu | `mail={String,byte[]}` | Lỗi xảy ra giữa vòng lặp, dễ bỏ sót khi chỉ kiểm tra giá trị đầu |
-| Thuộc tính không được yêu cầu/không có quyền đọc | Lookup chỉ yêu cầu `cn`, hoặc ACL ẩn `mail` | Kết luận nhầm rằng thuộc tính không tồn tại trong thư mục |
+| Missing business-required attribute | No `uid` in response | Returns an unidentifiable object; error surfaces in another layer |
+| Missing optional attribute | No `description` | Calling `get()` on `null`, causing an unnecessary crash |
+| Attribute present with no values | `new BasicAttribute("cn")` in test data | Reading the first element fails; confused with an empty string |
+| Wrong type | `cn` returns `byte[]` instead of `String` | `ClassCastException` or corrupted data after conversion |
+| Single-valued field returned with multiple values | `uid={an,an2}` | Calling `get(0)` and accidentally picking an arbitrary value |
+| Multi-valued field has one wrong-typed value | `mail={String,byte[]}` | Error happens mid-loop, easily missed when testing only the first value |
+| Attribute not requested / unreadable due to permissions | Lookup requested only `cn`, or ACL hides `mail` | Falsely concluding the attribute does not exist in the directory |
 
-Một nguyên tắc quan trọng: **“không được trả về” không luôn đồng nghĩa “không tồn tại trong LDAP”**. Giá trị có thể bị loại bởi danh sách thuộc tính được yêu cầu, quyền đọc ACL, cơ chế trả thuộc tính vận hành, hoặc giới hạn của server. Unit test kiểm tra logic của resolver; integration test cần xác minh cả cấu hình truy vấn và hành vi server.
+An important principle: **“not returned” does not always mean “does not exist in LDAP.”** Values may be omitted due to the requested attribute list, ACL read permissions, operational attribute retrieval rules, or server limits. Unit tests verify resolver logic; integration tests must verify query configuration and server behavior as well.
 
-## 2. Xác định hợp đồng trước khi viết resolver
+## 2. Defining the Contract Before Writing the Resolver
 
-Trong ví dụ của bài, ứng dụng áp dụng quy ước:
+In this lesson's example, the application enforces this contract:
 
-| Thuộc tính | Kiểu mong đợi | Số giá trị | Khi thiếu | Khi sai kiểu/không hợp lệ |
+| Attribute | Expected Type | Value Count | When Missing | When Wrong Type/Invalid |
 | --- | --- | --- | --- | --- |
-| `uid` | `String` | Chính xác 1 | Báo lỗi dữ liệu | Báo lỗi dữ liệu |
-| `cn` | `String` | Chính xác 1 | Báo lỗi dữ liệu | Báo lỗi dữ liệu |
-| `description` | `String` | 0 hoặc 1 | Trả `null` | Báo lỗi dữ liệu |
-| `mail` | `String` | 0 hoặc nhiều | Trả tập rỗng | Báo lỗi nếu có giá trị sai kiểu/rỗng |
+| `uid` | `String` | Exactly 1 | Raise data error | Raise data error |
+| `cn` | `String` | Exactly 1 | Raise data error | Raise data error |
+| `description` | `String` | 0 or 1 | Return `null` | Raise data error |
+| `mail` | `String` | 0 or more | Return empty set | Raise error if any value has wrong type/blank |
 
-`uid` là **bắt buộc theo nghiệp vụ của ứng dụng mẫu**, không phải khẳng định mọi entry `inetOrgPerson` đều bắt buộc có `uid` theo schema. Tương tự, quy tắc coi `description` là đơn trị do mô hình này lựa chọn; schema LDAP thực tế có thể cho phép thuộc tính đó chứa nhiều giá trị. Phải chọn hợp đồng dựa trên **schema, yêu cầu nghiệp vụ và dữ liệu thực tế**, rồi viết test để bảo vệ hợp đồng đó.
+`uid` is **required by the sample application's business rules**, not a claim that every `inetOrgPerson` entry must have `uid` under the LDAP schema. Similarly, treating `description` as single-valued is a choice of this model; real LDAP schemas may allow multiple values for that attribute. Base your contract on **the schema, business requirements, and real data**, then write tests to guard that contract.
 
-Khi một trường tùy chọn thiếu, giá trị mặc định cần có ý nghĩa. Ví dụ tập email rỗng có thể hợp lý cho màn hình hiển thị, nhưng **không thích hợp** để kết luận người dùng chắc chắn không có email nếu tài khoản bind không được đọc thuộc tính.
+When an optional field is missing, the default value must be meaningful. For instance, an empty email set might make sense for display screens, yet is **inappropriate** for concluding a user definitely has no email if the bind account lacks read access to that attribute.
 
-## 3. Hiểu hành vi của accessor JNDI và Spring LDAP
+## 3. Understanding JNDI and Spring LDAP Accessor Behavior
 
-### 3.1. Dùng `AttributesMapper` và JNDI `Attributes`
+### 3.1. Using `AttributesMapper` and JNDI `Attributes`
 
 ~~~java
-Attributes attributes = /* dữ liệu trả về từ LDAP */;
+Attributes attributes = /* data returned from LDAP */;
 Attribute cn = attributes.get("cn");
 
 if (cn != null && cn.size() > 0) {
-    Object raw = cn.get(0); // Có thể ném NamingException
-    // Kiểm tra kiểu raw trước khi ép thành String.
+    Object raw = cn.get(0); // May throw NamingException
+    // Check raw type before casting to String.
 }
 ~~~
 
-`attributes.get("cn")` có thể trả `null`, còn `cn.get(0)` trả `Object`. Vì vậy, cách viết:
+`attributes.get("cn")` can return `null`, and `cn.get(0)` returns `Object`. Consequently, writing:
 
 ~~~java
 String cn = (String) attributes.get("cn").get();
 ~~~
 
-có ít nhất ba điểm dễ lỗi: thuộc tính không có, thuộc tính không có giá trị và giá trị không phải `String`. Trong JNDI, `Attribute` có thể chứa nhiều giá trị; lấy phần tử đầu tiên cũng không xác nhận trường thực sự đơn trị.
+has at least three failure points: absent attribute, empty attribute, and non-`String` value. In JNDI, an `Attribute` can hold multiple values; taking the first element also fails to verify the field is truly single-valued.
 
-### 3.2. Dùng `ContextMapper` và `DirContextAdapter`
+### 3.2. Using `ContextMapper` and `DirContextAdapter`
 
-Spring LDAP hỗ trợ accessor tiện lợi trên `DirContextAdapter`/`DirContextOperations`:
+Spring LDAP provides convenient accessors on `DirContextAdapter`/`DirContextOperations`:
 
 ~~~java
 String one = context.getStringAttribute("cn");
@@ -83,18 +83,18 @@ Object binaryOrOther = context.getObjectAttribute("jpegPhoto");
 boolean hasMail = context.attributeExists("mail");
 ~~~
 
-Theo API `DirContextAdapter`:
+Per the `DirContextAdapter` API:
 
-- `getStringAttribute("cn")` trả **giá trị đầu tiên** nếu có nhiều giá trị, và trả `null` nếu thuộc tính vắng hoặc không có giá trị.
-- `getStringAttributes("mail")` trả `null` nếu thuộc tính không tồn tại, hoặc một mảng (có thể rỗng) nếu tồn tại.
-- `getObjectAttribute(...)` trả giá trị dạng `Object`, thích hợp khi cần đọc thuộc tính nhị phân và kiểm tra kiểu.
-- `attributeExists(...)` kiểm tra sự hiện diện trong **tập thuộc tính đã được nạp vào adapter**, không xác nhận được vì sao một thuộc tính vắng mặt.
+- `getStringAttribute("cn")` returns the **first value** if multiple values exist, and returns `null` if the attribute is absent or has no values.
+- `getStringAttributes("mail")` returns `null` if the attribute does not exist, or an array (potentially empty) if it exists.
+- `getObjectAttribute(...)` returns the value as `Object`, suited for reading binary attributes and performing type checks.
+- `attributeExists(...)` checks presence in **the attribute set loaded into the adapter**, without explaining why an attribute is absent.
 
-Accessor giúp mã gọn hơn nhưng **không thay thế việc xác định kiểu và số lượng giá trị** nếu nghiệp vụ cần hợp đồng nghiêm ngặt. Đặc biệt, không dùng `getStringAttribute` để khẳng định một thuộc tính đa trị chỉ có một giá trị.
+Accessors make code cleaner but **do not replace checking types and value counts** when business logic demands a strict contract. In particular, never use `getStringAttribute` to assert that a multi-valued attribute has only one value.
 
-## 4. Viết resolver có chính sách rõ ràng
+## 4. Writing a Resolver with Explicit Policies
 
-Ví dụ sau là lớp **thuần Java** nhận `javax.naming.directory.Attributes`; nó có thể được truyền trực tiếp cho Spring LDAP qua `AttributesMapper`. Lớp không truy cập server nên có thể kiểm thử nhanh với `BasicAttributes`.
+The example below is a **plain Java** class accepting `javax.naming.directory.Attributes`; it can be passed directly to Spring LDAP via `AttributesMapper`. Since the class does not connect to a server, it can be tested quickly using `BasicAttributes`.
 
 ~~~java
 import java.util.HashSet;
@@ -115,7 +115,7 @@ public final class PersonAttributeResolver {
     public DirectoryPerson resolve(Attributes attributes)
             throws NamingException {
         if (attributes == null) {
-            throw new IllegalArgumentException("LDAP Attributes không được null");
+            throw new IllegalArgumentException("LDAP Attributes must not be null");
         }
 
         String uid = requiredString(attributes, "uid");
@@ -130,7 +130,7 @@ public final class PersonAttributeResolver {
             throws NamingException {
         Attribute attribute = attrs.get(name);
         if (attribute == null) {
-            throw invalid(name, "thiếu thuộc tính bắt buộc");
+            throw invalid(name, "missing required attribute");
         }
         return singleString(attribute, name);
     }
@@ -144,17 +144,17 @@ public final class PersonAttributeResolver {
     private static String singleString(Attribute attribute, String name)
             throws NamingException {
         if (attribute.size() != 1) {
-            throw invalid(name, "phải có chính xác một giá trị");
+            throw invalid(name, "must have exactly one value");
         }
 
         Object raw = attribute.get(0);
         if (!(raw instanceof String)) {
-            throw invalid(name, "giá trị phải là String");
+            throw invalid(name, "value must be a String");
         }
 
         String value = (String) raw;
         if (value.isBlank()) {
-            throw invalid(name, "giá trị không được rỗng");
+            throw invalid(name, "value must not be blank");
         }
         return value;
     }
@@ -166,18 +166,18 @@ public final class PersonAttributeResolver {
             return Set.of();
         }
         if (attribute.size() == 0) {
-            throw invalid(name, "thuộc tính có mặt nhưng không chứa giá trị");
+            throw invalid(name, "attribute is present but contains no values");
         }
 
         Set<String> values = new HashSet<>();
         for (int i = 0; i < attribute.size(); i++) {
             Object raw = attribute.get(i);
             if (!(raw instanceof String)) {
-                throw invalid(name, "giá trị thứ " + i + " không phải String");
+                throw invalid(name, "value at index " + i + " is not a String");
             }
             String value = (String) raw;
             if (value.isBlank()) {
-                throw invalid(name, "giá trị thứ " + i + " bị rỗng");
+                throw invalid(name, "value at index " + i + " is blank");
             }
             values.add(value);
         }
@@ -185,30 +185,30 @@ public final class PersonAttributeResolver {
     }
 
     private static IllegalStateException invalid(String name, String reason) {
-        // Báo tên thuộc tính và lý do; không ghi nội dung giá trị nhạy cảm.
+        // Report attribute name and reason; do not log sensitive value contents.
         return new IllegalStateException(
-            "Dữ liệu LDAP không hợp lệ ở " + name + ": " + reason
+            "Invalid LDAP data for " + name + ": " + reason
         );
     }
 }
 ~~~
 
-Thiết kế này có một số đặc điểm cần kiểm thử:
+This design has several testable characteristics:
 
-1. Thuộc tính **bắt buộc** không có sẽ phát sinh lỗi ngay ở ranh giới ánh xạ.
-2. Thuộc tính **tùy chọn** không có được chuyển thành `null` hoặc `Set.of()` đúng như hợp đồng.
-3. Thuộc tính có tên nhưng không có giá trị được phân biệt với thuộc tính hoàn toàn vắng mặt.
-4. Resolver kiểm tra **từng giá trị** của thuộc tính đa trị, kể cả giá trị thứ hai hoặc thứ ba.
-5. Email được biểu diễn bằng `Set` vì LDAP không bảo đảm thứ tự các giá trị trong thuộc tính đa trị. Việc so sánh test cũng dựa trên tập, không dựa vào vị trí phần tử.
-6. Khi có giá trị sai kiểu, resolver phát sinh lỗi có ngữ cảnh thay vì để `ClassCastException` xuất hiện ở tầng nghiệp vụ xa hơn.
+1. Missing **required** attributes fail immediately at the mapping boundary.
+2. Missing **optional** attributes convert to `null` or `Set.of()` per the contract.
+3. A named attribute with zero values is distinguished from an attribute that is completely absent.
+4. The resolver validates **every value** of a multi-valued attribute, including the second or third element.
+5. Emails are represented as a `Set` because LDAP does not guarantee value ordering in multi-valued attributes. Test assertions compare sets rather than element positions.
+6. When encountering a wrong-typed value, the resolver raises a contextual error instead of letting a `ClassCastException` surface deep in the business layer.
 
-Trong hệ thống thật, có thể dùng ngoại lệ miền riêng như `InvalidDirectoryEntryException` thay cho `IllegalStateException`, gắn thông tin DN và tên nguồn LDAP (đã được xử lý bảo mật) để hỗ trợ chẩn đoán. Không đưa dữ liệu nhạy cảm vào thông điệp lỗi công khai.
+In production systems, you can use a custom domain exception such as `InvalidDirectoryEntryException` instead of `IllegalStateException`, attaching the DN and LDAP source name (suitably sanitized) to aid diagnostics. Never include sensitive data in public error messages.
 
-## 5. Unit test với BasicAttributes, không cần LDAP server
+## 5. Unit Testing with BasicAttributes Without an LDAP Server
 
-`BasicAttributes` và `BasicAttribute` trong JNDI giúp dựng dữ liệu giả ở mức **raw LDAP attributes**. Nhờ vậy, có thể thử cả trường hợp sai kiểu mà một LDAP server có schema nghiêm ngặt thường từ chối lưu trữ.
+JNDI's `BasicAttributes` and `BasicAttribute` let you construct mock data at the **raw LDAP attributes** level. This lets you test wrong-type scenarios that an LDAP server with a strict schema would normally refuse to store.
 
-Ví dụ JUnit 5 dưới đây kiểm thử trực tiếp `PersonAttributeResolver`.
+The JUnit 5 example below tests `PersonAttributeResolver` directly.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -228,7 +228,7 @@ class PersonAttributeResolverTest {
         new PersonAttributeResolver();
 
     private static Attributes attrs(Attribute... attributes) {
-        // true: so tên thuộc tính không phân biệt chữ hoa/chữ thường.
+        // true: match attribute names case-insensitively.
         BasicAttributes result = new BasicAttributes(true);
         for (Attribute attribute : attributes) {
             result.put(attribute);
@@ -292,7 +292,7 @@ class PersonAttributeResolverTest {
     void presentButEmptyCnIsRejected() {
         Attributes input = attrs(
             new BasicAttribute("uid", "an"),
-            new BasicAttribute("cn") // Attribute có 0 giá trị.
+            new BasicAttribute("cn") // Attribute with 0 values.
         );
 
         assertThrows(IllegalStateException.class,
@@ -375,25 +375,25 @@ class PersonAttributeResolverTest {
 }
 ~~~
 
-Các test trên kiểm tra **hợp đồng quan sát được**: đúng dữ liệu, áp dụng default, và từ chối dữ liệu sai. Test dùng `BasicAttributes(true)` để mô phỏng cách định danh thuộc tính LDAP không phân biệt chữ hoa/thường. Vì `BasicAttribute` là một object JNDI trong bộ nhớ, nó cho phép dựng trạng thái bất thường; điều này hữu ích để kiểm tra độ bền của mã, nhưng **không chứng minh rằng server LDAP thực tế sẽ trả đúng kiểu dữ liệu giả lập đó**.
+These tests verify the **observable contract**: accepting valid data, applying defaults, and rejecting invalid data. The tests use `BasicAttributes(true)` to mimic LDAP's case-insensitive attribute identifiers. Because `BasicAttribute` is an in-memory JNDI object, it allows constructing unusual states; this is helpful for testing code resilience, yet **does not prove a real LDAP server will return those simulated data types**.
 
-### Ma trận test tối thiểu
+### Minimal Test Matrix
 
-| Ca | `uid` | `cn` | `mail` | Kết quả mong đợi |
+| Case | `uid` | `cn` | `mail` | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| Hợp lệ | String | String | 2 String | Map thành công |
-| Thiếu tùy chọn | String | String | Không có | `mail = Set.of()` |
-| Thiếu bắt buộc | Không có | String | Không có | Lỗi nêu rõ `uid` |
-| Có mặt nhưng rỗng | String | Không giá trị | Không có | Lỗi `cn` |
-| Chuỗi trắng | String | `"  "` | Không có | Lỗi `cn` |
-| Sai kiểu bắt buộc | String | `byte[]` | Không có | Lỗi kiểu `cn` |
-| Trường đơn trị có 2 giá trị | 2 String | String | Không có | Lỗi số lượng `uid` |
-| Sai kiểu ở phần tử thứ hai | String | String | String + `byte[]` | Lỗi kiểu `mail` |
-| `mail` có mặt nhưng rỗng | String | String | 0 giá trị | Lỗi dữ liệu theo hợp đồng |
+| Valid | String | String | 2 Strings | Maps successfully |
+| Missing optional | String | String | Absent | `mail = Set.of()` |
+| Missing required | Absent | String | Absent | Error naming `uid` |
+| Present but empty | String | No values | Absent | `cn` error |
+| Whitespace string | String | `"  "` | Absent | `cn` error |
+| Wrong type on required | String | `byte[]` | Absent | `cn` type error |
+| Single-valued field with 2 values | 2 Strings | String | Absent | `uid` cardinality error |
+| Wrong type on second element | String | String | String + `byte[]` | `mail` type error |
+| `mail` present but empty | String | String | 0 values | Data error per contract |
 
-## 6. Kiểm thử accessor DirContextAdapter độc lập
+## 6. Testing DirContextAdapter Accessors Independently
 
-Nếu ứng dụng triển khai `ContextMapper`, hãy kiểm thử trực tiếp accessor trên `DirContextAdapter` để xác nhận các giá trị `null` trước khi áp dụng default.
+If the application implements `ContextMapper`, test accessors directly on `DirContextAdapter` to confirm `null` behavior before defaults are applied.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -439,13 +439,13 @@ class DirContextAdapterAccessorTest {
 }
 ~~~
 
-Để kiểm tra thêm một thuộc tính đa trị, tạo `BasicAttribute("mail")`, thêm hai email, truyền vào adapter rồi so sánh `Set.of(adapter.getStringAttributes("mail"))` với tập kỳ vọng (cần đảm bảo mảng không `null`). Không kiểm tra vị trí đầu/ cuối của email: **LDAP không bảo đảm thứ tự các giá trị đa trị**.
+To test a multi-valued attribute as well, create `BasicAttribute("mail")`, add two emails, pass it into the adapter, and compare `Set.of(adapter.getStringAttributes("mail"))` against the expected set (ensuring the array is non-`null`). Do not assert the first/last position of an email: **LDAP does not guarantee the ordering of multi-valued values**.
 
-Nếu dùng `getStringAttribute("mail")` cho thuộc tính nhiều giá trị, chỉ có **một giá trị đầu tiên** được đọc ra. Unit test nên khiến việc dùng sai accessor đó bị phát hiện, ví dụ khẳng định mã nghiệp vụ yêu cầu đủ cả hai email.
+If `getStringAttribute("mail")` is used on a multi-valued attribute, only the **first value** is read. Unit tests should catch that wrong accessor usage — for example, by verifying that business logic receives both emails.
 
-## 7. Kết nối resolver với LdapTemplate
+## 7. Connecting the Resolver to LdapTemplate
 
-Sau khi unit test logic resolver đạt, tích hợp resolver với quá trình search/lookup của Spring LDAP:
+Once resolver unit tests pass, integrate the resolver into Spring LDAP's search/lookup flow:
 
 ~~~java
 import java.util.List;
@@ -477,88 +477,88 @@ public class PersonDirectoryReader {
 }
 ~~~
 
-Ví dụ giả định `ContextSource` đặt base DN `dc=example,dc=org`, nên `"ou=people"` là search base tương đối. Hãy yêu cầu đầy đủ các thuộc tính cần ánh xạ; nếu bỏ `uid` khỏi `returningAttributes`, resolver sẽ thấy `uid` thiếu **ngay cả khi server có lưu thuộc tính đó**.
+This example assumes `ContextSource` sets base DN `dc=example,dc=org`, making `"ou=people"` a relative search base. Request all attributes needed for mapping; if `uid` is omitted from `returningAttributes`, the resolver will see `uid` as missing **even when the server stores that attribute**.
 
-Khi mapper phát hiện dữ liệu không hợp lệ, yêu cầu search có thể thất bại thay vì trả danh sách thiếu một vài người. Đây là lựa chọn có chủ ý của chế độ **strict mapping**. Nếu giao diện cần hiển thị cả entry tốt lẫn entry lỗi, cần thiết kế API riêng ghi nhận **entry nào lỗi, loại lỗi và tính đầy đủ**; không đơn giản nuốt mọi exception rồi trả `List` như thể đã thành công.
+When the mapper detects invalid data, the search call can fail instead of returning a list missing a few people. This is an intentional choice of **strict mapping** mode. If the UI needs to display both valid entries and failed entries, design a dedicated API recording **which entry failed, the error category, and completeness**; never simply swallow exceptions and return a `List` as if everything succeeded.
 
-### Phân biệt lỗi mapper với lỗi LDAP
+### Distinguishing Mapper Errors from LDAP Errors
 
-| Lỗi / tình huống | Thuộc lớp nào | Hành vi nên xác nhận |
+| Error / Scenario | Belongs to Which Layer | Behavior to Verify |
 | --- | --- | --- |
-| Thiếu `uid` trong `Attributes` | Resolver/hợp đồng dữ liệu | Phát hiện lỗi trong unit test, có ngữ cảnh thuộc tính |
-| `cn` là `byte[]` | Resolver/kiểu dữ liệu | Phát hiện trước khi tạo đối tượng không hợp lệ |
-| Entry DN không tồn tại khi lookup | LDAP/JNDI | Xử lý `NameNotFoundException`; không giả làm thuộc tính thiếu |
-| Thiếu quyền đọc `mail` | ACL và tầng LDAP | Xác nhận quyền với test tích hợp; không kết luận mail trống |
-| `PartialResultException`, size/time limit | Tìm kiếm/giới hạn | Không công bố dữ liệu đã map là kết quả hoàn chỉnh |
-| Lỗi TLS/kết nối | Hạ tầng | Không chuyển thành default `null`/`Set.of()` |
+| Missing `uid` in `Attributes` | Resolver / data contract | Caught in unit tests with attribute context |
+| `cn` is `byte[]` | Resolver / data type | Caught before constructing an invalid object |
+| Entry DN does not exist during lookup | LDAP / JNDI | Handle `NameNotFoundException`; do not treat as missing attribute |
+| Lacking permission to read `mail` | ACLs and LDAP layer | Verify permissions in integration tests; do not conclude mail is empty |
+| `PartialResultException`, size/time limit | Search / limits | Do not report mapped data as complete results |
+| TLS / connectivity error | Infrastructure | Never convert into default `null`/`Set.of()` |
 
-## 8. Kiểm thử tích hợp có ý nghĩa
+## 8. Meaningful Integration Testing
 
-Unit test dùng `BasicAttributes` chứng minh resolver xử lý dữ liệu đầu vào đúng quy tắc. Integration test cần chứng minh **ứng dụng truy xuất đúng dữ liệu LDAP thật**:
+Unit tests with `BasicAttributes` prove the resolver processes inputs according to rules. Integration tests must prove **the application retrieves real LDAP data properly**:
 
-1. **Seed entry thử nghiệm** với `uid`, `cn`, `sn` hợp lệ, một entry có `description`, một entry không có `description`, một entry có nhiều `mail`.
-2. **Dùng đúng cấu hình `ContextSource`** (base DN, TLS, bind identity, search scope) và gọi `PersonDirectoryReader.findPeople()`.
-3. **Kiểm tra dữ liệu hợp lệ**: số lượng entry, định danh đúng, giá trị optional và tập `mail` đầy đủ; đừng so thứ tự các email.
-4. **Thử hạn chế thuộc tính trả về**: bỏ `uid` khỏi `returningAttributes` trên truy vấn thử để thấy strict resolver báo thiếu.
-5. **Thử quyền ACL khác nhau**: cùng một entry nhưng bind account chỉ có quyền đọc một phần; xác nhận mapper báo/ghi nhận dữ liệu thiếu thay vì kết luận thuộc tính không tồn tại.
-6. **Thử dữ liệu thực tế khác nhau**: schema, attribute subtype/options, giá trị nhị phân, attribute vận hành, multi-value và định dạng được server chuẩn hóa.
+1. **Seed test entries** with valid `uid`, `cn`, and `sn`: one entry with `description`, one without `description`, and one with multiple `mail` values.
+2. **Use the exact `ContextSource` configuration** (base DN, TLS, bind identity, search scope) and call `PersonDirectoryReader.findPeople()`.
+3. **Verify valid data**: entry count, accurate identifiers, optional values, and full `mail` set; do not assert email ordering.
+4. **Test restricting returned attributes**: remove `uid` from `returningAttributes` in a test query to observe the strict resolver reporting it missing.
+5. **Test differing ACL permissions**: same entry queried with a bind account granted only partial read access; verify the mapper reports/flags missing data rather than concluding the attribute does not exist.
+6. **Test diverse real-world data**: schemas, attribute subtypes/options, binary values, operational attributes, multi-valued attributes, and server-normalized formats.
 
-**Giới hạn của unit test:** `BasicAttributes` không áp schema, ACL, referral, TLS, conversion rule hoặc quy tắc phân trang như máy chủ LDAP. Do đó không nên sử dụng test trong bộ nhớ để khẳng định `jpegPhoto` luôn là `byte[]` trên mọi provider hay thuộc tính `cn` sai kiểu có thể được ghi vào server.
+**Limitations of unit tests:** `BasicAttributes` does not enforce schemas, ACLs, referrals, TLS, conversion rules, or pagination like an LDAP server. Therefore, never use in-memory tests to claim `jpegPhoto` is always `byte[]` across every provider or that a wrong-typed `cn` could be stored on the server.
 
-Đối với Active Directory, một số thuộc tính nhiều giá trị lớn có thể được trả theo dạng **ranged retrieval**. Resolver chỉ có thể kiểm tra các giá trị **đã được trả về**. Muốn kiểm chứng toàn bộ tập, cần có logic truy xuất bổ sung, ví dụ cơ chế incremental retrieval của Spring LDAP, rồi mới áp chính sách so sánh tập giá trị.
+For Active Directory, some large multi-valued attributes may be returned via **ranged retrieval**. A resolver can only validate the values **that were returned**. To verify the complete set, additional retrieval logic such as Spring LDAP's incremental retrieval mechanism is needed before applying set-comparison policies.
 
-## 9. Những sai lầm cần tránh
+## 9. Mistakes to Avoid
 
-| Cách viết dễ sai | Vì sao có vấn đề | Cách thay thế |
+| Error-Prone Pattern | Why It Is Problematic | Alternative |
 | --- | --- | --- |
-| `(String) attrs.get("cn").get()` | NPE khi thiếu, lỗi khi rỗng/sai kiểu | Kiểm tra `null`, `size()`, `instanceof` |
-| `String.valueOf(attrs.get("cn").get())` | Có thể biến `byte[]` thành chuỗi dạng `[B@...` thay vì báo lỗi | Kiểm tra kiểu, chuyển đổi có chủ đích |
-| `getStringAttribute("mail")` cho email đa trị | Chỉ nhận một giá trị; mất email khác | `getStringAttributes` hoặc duyệt `Attribute` |
-| `catch (Exception e) { return null; }` | Che lỗi dữ liệu, quyền và kết nối | Phân loại lỗi, áp default chỉ với optional thật sự |
-| Thiếu `mail` thì kết luận user không có email | ACL/returning attributes có thể ẩn `mail` | Xác nhận điều kiện đọc và hợp đồng nguồn |
-| So sánh các email theo thứ tự trong mảng | LDAP không bảo đảm thứ tự tập giá trị | So sánh `Set` |
-| Chỉ thử dữ liệu hợp lệ | Không bao phủ lỗi khi schema/provider thay đổi | Ma trận missing, empty, wrong type, cardinality |
-| Ghi log toàn bộ raw `Attributes` khi test lỗi | Có thể lộ dữ liệu cá nhân hoặc thông tin nhạy cảm | Ghi tên trường, loại lỗi, DN được bảo vệ và correlation ID |
+| `(String) attrs.get("cn").get()` | NPE when missing, fails when empty/wrong type | Check `null`, `size()`, and `instanceof` |
+| `String.valueOf(attrs.get("cn").get())` | Can turn `byte[]` into `[B@...` string instead of failing | Check type and convert deliberately |
+| `getStringAttribute("mail")` for multi-valued email | Reads only one value; drops other emails | Use `getStringAttributes` or iterate `Attribute` |
+| `catch (Exception e) { return null; }` | Masks data, permission, and connection errors | Classify errors; apply defaults only for true optionals |
+| Concluding missing `mail` means user has no email | ACLs/returning attributes may hide `mail` | Verify read conditions and source contract |
+| Comparing emails by array index order | LDAP does not guarantee value ordering | Compare as a `Set` |
+| Testing only valid data | Fails to cover breakage when schema/provider changes | Test matrix of missing, empty, wrong type, cardinality |
+| Logging full raw `Attributes` on test failures | May leak personal data or sensitive info | Log field name, error category, sanitized DN, and correlation ID |
 
-Nếu cần xử lý kiểu dữ liệu khác `String`, chẳng hạn `jpegPhoto` (`byte[]`) hoặc một thuộc tính chứa DN của thành viên nhóm, hãy viết **resolver chuyên biệt** và test đúng cấu trúc dữ liệu đó. Không ép mọi `Object` sang chuỗi rồi hy vọng dữ liệu có cùng ý nghĩa. Với ODM, `@Attribute` và Spring `ConversionService` có thể hỗ trợ chuyển đổi; các converter tùy chỉnh cũng cần được kiểm thử với giá trị thiếu, sai kiểu và lỗi chuyển đổi.
+If you need to handle non-`String` types such as `jpegPhoto` (`byte[]`) or an attribute holding group member DNs, write a **specialized resolver** and test that exact data structure. Do not coerce every `Object` to a string and hope the data carries the same meaning. With ODM, `@Attribute` and Spring's `ConversionService` can assist conversions; custom converters also require tests for missing values, wrong types, and conversion errors.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Giả sử `PersonAttributeResolver` nhận bốn bộ `Attributes` độc lập:
+Suppose `PersonAttributeResolver` receives four independent `Attributes` sets:
 
-**A.** Có `uid="an"`, `cn="An Nguyen"`, không có `description`, không có `mail`.
+**A.** Has `uid="an"`, `cn="An Nguyen"`, no `description`, no `mail`.
 
-**B.** Có `uid="an"`, `cn` là `byte[]{1,2}`, `mail` là một `String`.
+**B.** Has `uid="an"`, `cn` is `byte[]{1,2}`, `mail` is a single `String`.
 
-**C.** Có `uid="an"`, `cn="An Nguyen"`, `mail` gồm `"a@example.org"` và `byte[]{3}`.
+**C.** Has `uid="an"`, `cn="An Nguyen"`, `mail` contains `"a@example.org"` and `byte[]{3}`.
 
-**D.** Có `uid` hai giá trị `"an"`, `"an2"`, `cn="An Nguyen"`.
+**D.** Has two `uid` values `"an"`, `"an2"`, `cn="An Nguyen"`.
 
-Hãy tự trả lời trước khi xem đáp án:
+Answer on your own before checking the answers:
 
-1. Bộ nào map thành công? Giá trị `description` và `mail` khi đó là gì?
-2. Bộ nào bị từ chối vì **sai kiểu**? Trường nào phải được báo lỗi?
-3. Bộ nào bị từ chối vì **sai số lượng giá trị**?
-4. Nếu `mail` không có trong kết quả truy vấn, cần biết gì trước khi xác nhận người dùng thực sự không có email?
-5. Nếu một phần tử `mail` là `byte[]`, có nên dùng `String.valueOf(...)` để bỏ qua lỗi không?
+1. Which set maps successfully? What are the resulting `description` and `mail` values?
+2. Which sets are rejected due to **wrong type**? Which field must be reported?
+3. Which set is rejected due to **wrong value count**?
+4. If `mail` is absent from query results, what must you check before confirming the user genuinely has no email?
+5. If one `mail` element is `byte[]`, should you use `String.valueOf(...)` to skip the error?
 
-**Đáp án gợi ý:** A map thành công với `description=null` và `mail=Set.of()`. B lỗi kiểu của `cn`. C lỗi kiểu phần tử trong `mail`. D lỗi số lượng giá trị `uid`. Khi `mail` vắng mặt, cần kiểm tra danh sách thuộc tính đã yêu cầu, ACL, server và policy trả dữ liệu; không nên dùng `String.valueOf` để che lỗi kiểu.
+**Suggested answers:** A maps successfully with `description=null` and `mail=Set.of()`. B fails on the type of `cn`. C fails on the element type inside `mail`. D fails on the value count of `uid`. When `mail` is absent, check the requested attribute list, ACLs, server state, and data-return policy; never use `String.valueOf` to hide type errors.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- Resolver là nơi biến **dữ liệu LDAP thô** thành đối tượng Java theo **quy tắc bắt buộc, tùy chọn, kiểu và số lượng giá trị**; trong bài `PersonAttributeResolver` là mã ứng dụng tự viết.
-- Dùng `BasicAttributes` và `BasicAttribute` để unit test các ca **thiếu**, **rỗng**, **sai kiểu**, **đa trị** mà không cần khởi động LDAP server.
-- Accessor `DirContextAdapter.getStringAttribute` tiện lợi nhưng chỉ lấy **một giá trị**; cần dùng accessor đa trị và kiểm tra kiểu khi dữ liệu không đơn giản.
-- Thiếu thuộc tính trong phản hồi **không tự chứng minh** thuộc tính vắng trong directory: xét `returningAttributes`, ACL, schema, provider và nguồn truy vấn.
-- Unit test bảo vệ logic ánh xạ; integration test trên LDAP thật bảo vệ **cấu hình kết nối, truy vấn, quyền, mapping và tính đầy đủ**.
-- Không nuốt mọi ngoại lệ thành default, và không log dữ liệu LDAP nhạy cảm để chẩn đoán lỗi chuyển đổi.
+- A resolver is where **raw LDAP data** turns into Java objects according to **required/optional rules, types, and cardinality**; in this lesson `PersonAttributeResolver` is custom application code.
+- Use `BasicAttributes` and `BasicAttribute` to unit test **missing**, **empty**, **wrong-type**, and **multi-valued** cases without starting an LDAP server.
+- `DirContextAdapter.getStringAttribute` is convenient but retrieves only **one value**; use multi-valued accessors and type checks whenever data is non-trivial.
+- A missing attribute in a response **does not prove** the attribute is absent in the directory: check `returningAttributes`, ACLs, schema, provider, and query source.
+- Unit tests guard mapping logic; integration tests against real LDAP guard **connection config, queries, permissions, mapping, and completeness**.
+- Never swallow all exceptions into defaults, and never log sensitive LDAP data when diagnosing conversion errors.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html)
 - [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextAdapter.html)
-- [Spring LDAP — AttributesMapper và ContextMapper](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/package-summary.html)
-- [Spring LDAP — Object-Directory Mapping (ODM) và Converters](https://docs.spring.io/spring-ldap/reference/odm.html)
+- [Spring LDAP — AttributesMapper and ContextMapper](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/package-summary.html)
+- [Spring LDAP — Object-Directory Mapping (ODM) and Converters](https://docs.spring.io/spring-ldap/reference/odm.html)
 - [Spring LDAP — Operational Attributes FAQ](https://docs.spring.io/spring-ldap/reference/faq.html)
 - [Spring LDAP — Incremental Retrieval of Multi-Valued Attributes](https://docs.spring.io/spring-ldap/reference/utilities.html)
 - [Java JNDI — Attributes, Attribute, BasicAttributes](https://docs.oracle.com/en/java/javase/25/docs/api/java.naming/javax/naming/directory/Attributes.html)

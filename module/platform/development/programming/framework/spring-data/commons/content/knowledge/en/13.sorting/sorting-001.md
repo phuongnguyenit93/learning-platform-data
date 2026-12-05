@@ -1,18 +1,18 @@
-# Sort, Sort.Order và Sort.Direction
+# Sort, Sort.Order, and Sort.Direction
 
-Một yêu cầu “khách hàng mới nhất trước, nếu cùng thời điểm thì theo ID tăng dần” chứa nhiều thông tin: có hai tiêu chí, mỗi tiêu chí có chiều riêng, và tiêu chí thứ nhất được ưu tiên hơn tiêu chí thứ hai. Spring Data Commons biểu diễn yêu cầu đó bằng `Sort`, `Sort.Order` và `Sort.Direction`.
+A request like "newest customers first, and if they have the same timestamp, sort by ID ascending" contains multiple pieces of information: there are two criteria, each criterion has its own direction, and the first criterion takes precedence over the second. Spring Data Commons represents that request using `Sort`, `Sort.Order`, and `Sort.Direction`.
 
-Trong chương **Sắp xếp** của module `SPRING_DATA_COMMONS`, bài này hướng dẫn tạo, kết hợp và truyền các đối tượng sắp xếp vào repository. Mục tiêu là đọc đúng cấu hình thứ tự và hiểu phần nào thuộc hợp đồng Commons, phần nào phải được module store chuyển thành thao tác truy vấn cụ thể.
+In the **Sorting** chapter of the `SPRING_DATA_COMMONS` module, this lesson guides you through creating, combining, and passing sort objects into repositories. The goal is to read the order configuration accurately and understand which parts belong to the Commons contract and which parts must be translated by the store module into concrete query operations.
 
-## 1. Ba thành phần và ba trách nhiệm
+## 1. Three components and three responsibilities
 
-| Thành phần | Đại diện cho điều gì? | Ví dụ |
+| Component | What does it represent? | Example |
 | --- | --- | --- |
-| `Sort.Direction` | Chiều sắp xếp | `ASC`, `DESC` |
-| `Sort.Order` | Một tiêu chí gồm property, chiều và các tùy chọn liên quan | `createdAt DESC` |
-| `Sort` | Danh sách các tiêu chí theo thứ tự ưu tiên | `createdAt DESC`, sau đó `id ASC` |
+| `Sort.Direction` | Sort direction | `ASC`, `DESC` |
+| `Sort.Order` | A criterion consisting of a property, direction, and related options | `createdAt DESC` |
+| `Sort` | A list of criteria in priority order | `createdAt DESC`, then `id ASC` |
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
 Sort
@@ -20,9 +20,9 @@ Sort
   └── Order(property = "id",        direction = ASC)
 ```
 
-`Direction` không chứa tên property. `Order` mô tả một tiêu chí. `Sort` kết hợp một hoặc nhiều tiêu chí, hoặc biểu diễn không yêu cầu sắp xếp động.
+`Direction` does not contain a property name. `Order` describes a single criterion. `Sort` combines one or more criteria, or represents no dynamic sorting requirement.
 
-Các lớp này nằm trong package `org.springframework.data.domain`:
+These classes reside in the `org.springframework.data.domain` package:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -30,33 +30,33 @@ import org.springframework.data.domain.Sort.Direction;
 import org.springframework.data.domain.Sort.Order;
 ```
 
-`Direction` và `Order` là các kiểu lồng trong `Sort`; import riêng chỉ giúp ví dụ ngắn hơn.
+`Direction` and `Order` are nested types inside `Sort`; importing them separately simply keeps examples shorter.
 
-## 2. Sort là mô tả yêu cầu, không phải bộ sắp xếp collection Java
+## 2. Sort is a request description, not a Java collection sorter
 
-Tạo một đối tượng `Sort` chưa làm bất kỳ danh sách nào đổi thứ tự:
+Creating a `Sort` object does not change the order of any list:
 
 ```java
 Sort sort = Sort.by(Direction.DESC, "createdAt");
 ```
 
-Cần truyền đối tượng đó vào một API hỗ trợ, chẳng hạn một method repository nhận `Sort`, hoặc đặt nó vào `Pageable`.
+You need to pass that object into a supported API, such as a repository method that accepts `Sort`, or place it inside a `Pageable`.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng tạo Sort"] --> B["Repository nhận Sort hoặc Pageable"]
-    B --> C["Module store diễn giải property và tùy chọn"]
-    C --> D["Thao tác truy vấn có thứ tự tương ứng"]
-    D --> E["Kết quả trả về theo khả năng và hợp đồng của store"]
+    A["Application creates Sort"] --> B["Repository accepts Sort or Pageable"]
+    B --> C["Store module interprets properties and options"]
+    C --> D["Query operation with corresponding ordering"]
+    D --> E["Results returned per store capability and contract"]
 ```
 
-Sơ đồ không có nghĩa mọi store dùng SQL. Với JPA, thứ tự có thể được chuyển thành biểu thức truy vấn phù hợp; một document store hoặc module khác có cách biểu diễn riêng.
+The diagram does not imply every store uses SQL. With JPA, the order may be translated into an appropriate query expression; a document store or another module has its own representation.
 
-Nếu đã có `List<Customer>` trong bộ nhớ và muốn sắp xếp nó bằng Java, cần dùng API như `Comparator` và `List.sort`. `Sort` không tự đóng vai trò `Comparator` và không sắp lại danh sách chỉ vì được khởi tạo cạnh danh sách đó.
+If you already have a `List<Customer>` in memory and want to sort it in Java, you need to use APIs like `Comparator` and `List.sort`. `Sort` does not act as a `Comparator` itself and does not reorder a list just because it was instantiated alongside it.
 
-## 3. Tạo Sort cho một hoặc nhiều property cùng chiều
+## 3. Creating Sort for one or more properties with the same direction
 
-Giả sử mô hình `Customer` có các property Java:
+Suppose the `Customer` model has the following Java properties:
 
 ```text
 Customer
@@ -67,32 +67,32 @@ Customer
   priority: Integer
 ```
 
-Các ví dụ giả định module store hỗ trợ sắp xếp trên những property tương ứng. `priority` có thể nullable để minh họa tùy chọn xử lý null ở phần sau.
+The examples assume the store module supports sorting on these respective properties. `priority` can be nullable to illustrate null-handling options later.
 
-### 3.1. Mặc định là tăng dần
+### 3.1. Default is ascending
 
 ```java
 Sort byLastName = Sort.by("lastName");
 ```
 
-Cấu hình này biểu diễn `lastName ASC`.
+This configuration represents `lastName ASC`.
 
-Nhiều property cùng chiều mặc định:
+Multiple properties with the default direction:
 
 ```java
 Sort byName = Sort.by("lastName", "firstName");
 ```
 
-Thứ tự tiêu chí là:
+The order of criteria is:
 
 ```text
 1. lastName ASC
 2. firstName ASC
 ```
 
-`firstName` chỉ phân biệt các phần tử bằng nhau theo tiêu chí `lastName`. Nó không được ưu tiên trước chỉ vì xuất hiện cuối.
+`firstName` only distinguishes elements that are equal on the `lastName` criterion. It does not take precedence simply because it appears last.
 
-### 3.2. Chỉ định chiều tường minh
+### 3.2. Specifying the direction explicitly
 
 ```java
 Sort newestFirst = Sort.by(Direction.DESC, "createdAt");
@@ -104,25 +104,25 @@ Sort nameAscending = Sort.by(
 );
 ```
 
-Trong overload nhận một `Direction` và nhiều property, chiều đó áp dụng cho tất cả property được truyền vào.
+In the overload accepting one `Direction` and multiple properties, that direction applies to all passed properties.
 
-Ví dụ:
+For example:
 
 ```java
 Sort sort = Sort.by(Direction.DESC, "createdAt", "id");
 ```
 
-nghĩa là `createdAt DESC`, rồi `id DESC`. Nó không biểu đạt trường hợp `createdAt DESC`, rồi `id ASC`.
+means `createdAt DESC`, then `id DESC`. It does not express the case of `createdAt DESC`, then `id ASC`.
 
-### 3.3. Property phải có ý nghĩa trong mô hình truy vấn
+### 3.3. Properties must have meaning in the query model
 
-`Sort.by("lastName")` nhận một chuỗi, không phải một tham chiếu field được compiler kiểm tra. Viết nhầm `"lastNmae"` vẫn có thể biên dịch nhưng thất bại khi module phân giải property hoặc tạo/thực thi query.
+`Sort.by("lastName")` takes a string, not a compiler-checked field reference. A typo like `"lastNmae"` will still compile, but fails when the module resolves the property or builds/executes the query.
 
-Thời điểm phát hiện lỗi tùy API và store. Việc tạo được đối tượng `Sort` không tự chứng minh property có tồn tại và có thể sắp xếp được.
+When the error is detected depends on the API and store. Successfully creating a `Sort` object does not by itself prove the property exists and is sortable.
 
-## 4. Sort.Order cho các tiêu chí khác chiều
+## 4. Sort.Order for criteria with different directions
 
-Dùng từng `Order` khi mỗi property cần chiều hoặc tùy chọn riêng:
+Use individual `Order` instances when each property needs its own direction or options:
 
 ```java
 Sort newestThenId = Sort.by(
@@ -131,14 +131,14 @@ Sort newestThenId = Sort.by(
 );
 ```
 
-Cấu hình này chính xác là:
+This configuration is precisely:
 
 ```text
 createdAt DESC
 id ASC
 ```
 
-Một tiêu chí `Order` chứa thông tin về property, direction, yêu cầu không phân biệt hoa thường và cách xử lý null được đề nghị. Các getter có thể dùng để quan sát cấu hình:
+An `Order` criterion contains information about the property, direction, case-insensitivity request, and suggested null handling. Getters can be used to inspect the configuration:
 
 ```java
 Order order = Order.desc("createdAt");
@@ -149,46 +149,46 @@ boolean ignoreCase = order.isIgnoreCase();
 Sort.NullHandling nullHandling = order.getNullHandling();
 ```
 
-Đây là đọc metadata của yêu cầu. Nó không kiểm tra database đã chấp nhận hoặc áp dụng mọi tùy chọn hay chưa.
+This reads the request metadata. It does not verify whether the database accepts or applies every option.
 
-### 4.1. So sánh theo thứ tự ưu tiên
+### 4.1. Comparing by priority order
 
-Với hai tiêu chí:
+With two criteria:
 
 ```text
 createdAt DESC, id ASC
 ```
 
-thứ tự được hiểu theo kiểu từ điển:
+the ordering is interpreted lexicographically:
 
-1. So sánh `createdAt` giảm dần.
-2. Chỉ khi bằng nhau theo tiêu chí đó, so sánh `id` tăng dần.
-3. Nếu vẫn bằng nhau theo toàn bộ tiêu chí, cấu hình chưa phân biệt được hai phần tử.
+1. Compare `createdAt` descending.
+2. Only when equal on that criterion, compare `id` ascending.
+3. If still equal across all criteria, the configuration does not distinguish between the two elements.
 
-Nếu muốn ID là tiêu chí chính, phải đặt nó trước. `Sort.by(Order.asc("id"), Order.desc("createdAt"))` có ý nghĩa khác.
+If you want ID to be the primary criterion, you must place it first. `Sort.by(Order.asc("id"), Order.desc("createdAt"))` has a different meaning.
 
-### 4.2. Một ví dụ có thể kiểm chứng
+### 4.2. A verifiable example
 
-Giả sử các giá trị `createdAt` đều không-null:
+Assume all `createdAt` values are non-null:
 
-| Thứ tự dữ liệu đầu vào minh họa | `id` | `createdAt` |
+| Illustrative input data order | `id` | `createdAt` |
 | --- | --- | --- |
 | A | 42 | `2026-11-21T10:00:00Z` |
 | B | 7 | `2026-11-20T10:00:00Z` |
 | C | 21 | `2026-11-21T10:00:00Z` |
 | D | 19 | `2026-11-20T10:00:00Z` |
 
-Với `createdAt DESC, id ASC`, thứ tự ID mong đợi là:
+With `createdAt DESC, id ASC`, the expected ID order is:
 
 ```text
 21, 42, 7, 19
 ```
 
-Hai phần tử mới hơn đứng trước; trong từng nhóm cùng thời điểm, ID nhỏ hơn đứng trước. Thứ tự dữ liệu đầu vào không phải một tiêu chí ngầm của truy vấn.
+The two newer elements come first; within each group sharing the same timestamp, the smaller ID comes first. The input data order is not an implicit criterion of the query.
 
-## 5. Kết hợp Sort và giữ đúng kết quả của thao tác cấu hình
+## 5. Combining Sort instances and keeping configuration results
 
-### 5.1. and nối thêm các tiêu chí phía sau
+### 5.1. and appends additional criteria to the end
 
 ```java
 Sort primary = Sort.by(Direction.DESC, "createdAt");
@@ -197,38 +197,38 @@ Sort secondary = Sort.by(Direction.ASC, "id");
 Sort combined = primary.and(secondary);
 ```
 
-`combined` biểu diễn `createdAt DESC`, rồi `id ASC`. Các tiêu chí của `secondary` được nối sau tiêu chí đã có, nên có mức ưu tiên thấp hơn.
+`combined` represents `createdAt DESC`, then `id ASC`. The criteria of `secondary` are appended after the existing criteria, so they have lower priority.
 
-`and` không phải phép nối điều kiện lọc. Nó không tạo thêm một biểu thức `WHERE` với toán tử `AND`; nó kết hợp danh sách thứ tự.
+`and` is not a filter-joining operation. It does not add a `WHERE` expression with an `AND` operator; it combines the ordering list.
 
-### 5.2. Giữ giá trị trả về
+### 5.2. Keeping the return value
 
-Các thao tác cấu hình như `and`, `ascending`, `descending` và các tùy chọn của `Order` trả về cấu hình kết quả. Không giả định gọi chúng sẽ tự sửa biến ban đầu.
+Configuration operations such as `and`, `ascending`, `descending`, and `Order` options return the resulting configuration. Do not assume calling them mutates the original variable in place.
 
-Ví dụ dễ bỏ sót:
+An easy-to-miss example:
 
 ```java
 Sort sort = Sort.by("lastName");
 sort.and(Sort.by("firstName"));
 ```
 
-Đoạn trên bỏ qua giá trị được trả về. Nếu muốn cấu hình kết hợp:
+The snippet above ignores the returned value. If you want the combined configuration:
 
 ```java
 Sort sort = Sort.by("lastName")
     .and(Sort.by("firstName"));
 ```
 
-Hoặc giữ biến riêng:
+Or keep separate variables:
 
 ```java
 Sort base = Sort.by("lastName");
 Sort detailed = base.and(Sort.by("firstName"));
 ```
 
-Quy tắc sử dụng này giúp nhìn rõ đâu là cấu hình nền và đâu là cấu hình được mở rộng, mà không dựa vào hiệu ứng sửa tại chỗ.
+This usage rule makes it clear which configuration is the base and which is the extended configuration, without relying on in-place mutation side effects.
 
-### 5.3. ascending và descending áp dụng cho toàn bộ tiêu chí
+### 5.3. ascending and descending apply to all criteria
 
 ```java
 Sort mixed = Sort.by(
@@ -239,24 +239,24 @@ Sort mixed = Sort.by(
 Sort allDescending = mixed.descending();
 ```
 
-`allDescending` có `createdAt DESC`, `id DESC`. Nó không đảo từng chiều tương đối để thành `createdAt ASC`, `id DESC`.
+`allDescending` has `createdAt DESC`, `id DESC`. It does not flip each relative direction to become `createdAt ASC`, `id DESC`.
 
-Tương tự, `mixed.ascending()` đặt tất cả tiêu chí thành tăng dần. Muốn giữ các chiều khác nhau, hãy xây hoặc chỉnh từng `Order` theo ý định.
+Similarly, `mixed.ascending()` sets all criteria to ascending. To preserve different directions, build or adjust each `Order` according to your intent.
 
-### 5.4. Không dùng and như phép ghi đè property
+### 5.4. Do not use and as a property override
 
-Ví dụ:
+For example:
 
 ```java
 Sort conflicting = Sort.by(Order.asc("id"))
     .and(Sort.by(Order.desc("id")));
 ```
 
-`and` ghép các tiêu chí; không nên dùng nó với kỳ vọng tiêu chí sau tự thay thế tiêu chí trước cùng property.
+`and` concatenates criteria; do not use it expecting the later criterion to replace an earlier criterion for the same property.
 
-Nếu ứng dụng cho phép caller thay một chiều sắp xếp đã có, hãy xây lại cấu hình cuối cùng sau khi xử lý property trùng. Một tiêu chí lặp theo hai chiều làm cấu hình khó đọc và có thể tạo biểu thức dư thừa ở store.
+If the application allows the caller to change an existing sort direction, rebuild the final configuration after resolving duplicate properties. A criterion repeated with two directions makes the configuration hard to read and can produce redundant expressions in the store.
 
-## 6. Sort.unsorted biểu đạt không có yêu cầu sắp xếp động
+## 6. Sort.unsorted expresses no dynamic sorting requirement
 
 ```java
 Sort none = Sort.unsorted();
@@ -265,23 +265,23 @@ boolean unsorted = none.isUnsorted();
 boolean sorted = none.isSorted();
 ```
 
-Trong ví dụ, `unsorted` là `true`, còn `sorted` là `false`.
+In this example, `unsorted` is `true`, while `sorted` is `false`.
 
-Dùng `Sort.unsorted()` khi API nhận `Sort` nhưng caller không bổ sung thứ tự động. Không truyền null để thay cho ý định này khi API yêu cầu tham số không-null.
+Use `Sort.unsorted()` when an API accepts `Sort` but the caller adds no dynamic ordering. Do not pass null to represent this intent when the API requires a non-null parameter.
 
-### 6.1. Unsorted không phải một thứ tự mặc định có thể dựa vào
+### 6.1. Unsorted is not a default order you can rely on
 
-Nếu query cuối cùng không có một thứ tự được xác định, không mặc định dữ liệu sẽ theo ID, theo thời điểm tạo hoặc theo lần chèn. Một lần chạy có thể trông đúng do kế hoạch truy vấn hiện tại, nhưng đó chưa phải một hợp đồng thứ tự.
+If the final query has no defined order, do not assume data will be ordered by ID, creation time, or insertion order. One run may look right due to the current query plan, but that is not an ordering contract.
 
-Mặt khác, `Sort.unsorted()` không yêu cầu xóa mọi thứ tự đã có trong query. Một method có thứ tự tĩnh hoặc một query khai báo có `ORDER BY` vẫn có thể tạo kết quả có thứ tự.
+On the other hand, `Sort.unsorted()` does not ask to remove any ordering already present in the query. A method with static ordering or a declared query with `ORDER BY` can still produce ordered results.
 
-Nói chính xác, cấu hình unsorted không mang thêm các `Order` động. Hành vi cuối cùng còn cần xem toàn bộ query và quy tắc của module.
+Strictly speaking, an unsorted configuration carries no additional dynamic `Order` entries. Final behavior still depends on reading the full query and module rules.
 
-### 6.2. isSorted chỉ mô tả đối tượng cấu hình
+### 6.2. isSorted only describes the configuration object
 
-`sort.isSorted()` cho biết cấu hình có tiêu chí sắp xếp. Nó không chứng minh store hỗ trợ tất cả property, đã áp dụng case-insensitive sort hay đã thực thi query thành công.
+`sort.isSorted()` indicates that the configuration has sorting criteria. It does not prove that the store supports all properties, applied case-insensitive sorting, or executed the query successfully.
 
-Để đọc từng tiêu chí:
+To read each criterion:
 
 ```java
 for (Order order : sort) {
@@ -291,9 +291,9 @@ for (Order order : sort) {
 }
 ```
 
-`Sort` cho phép duyệt các `Order` theo thứ tự của cấu hình. Đây cũng là thứ tự ưu tiên cần giữ khi truyền tiếp hoặc chuyển đổi yêu cầu sắp xếp.
+`Sort` allows iterating over its `Order` instances in the configuration's order. This is also the priority order that must be preserved when forwarding or transforming the sort request.
 
-Khi dùng `getOrderFor`, phải xử lý trường hợp không tìm thấy:
+When using `getOrderFor`, handle the case where it is not found:
 
 ```java
 Order idOrder = sort.getOrderFor("id");
@@ -302,24 +302,24 @@ if (idOrder != null) {
 }
 ```
 
-Không coi chuỗi do `toString()` tạo ra là một đoạn SQL có thể ghép vào query. Đó là biểu diễn của cấu hình, không phải hợp đồng ngôn ngữ truy vấn chung.
+Do not treat the string produced by `toString()` as a SQL fragment that can be concatenated into a query. It is a representation of the configuration, not a generic query language contract.
 
-## 7. Ignore case và null handling là các yêu cầu cần store hỗ trợ
+## 7. Ignore case and null handling are requests requiring store support
 
-### 7.1. Không phân biệt hoa thường khi sắp xếp
+### 7.1. Case-insensitive sorting
 
 ```java
 Order nameOrder = Order.asc("lastName").ignoreCase();
 Sort sort = Sort.by(nameOrder);
 ```
 
-`ignoreCase()` gắn yêu cầu sắp xếp không phân biệt hoa thường cho tiêu chí đó. Nó không thay đổi giá trị đang lưu, cũng không thêm một điều kiện lọc không phân biệt hoa thường.
+`ignoreCase()` attaches a case-insensitive sorting request to that criterion. It does not modify stored values, nor does it add a case-insensitive filter condition.
 
-Ví dụ, hướng dẫn thứ tự cho `lastName` khác với một derived query có predicate `LastNameIgnoreCase`. Một cái nói cách sắp xếp tập kết quả; cái kia nói cách so sánh để chọn phần tử.
+For example, an ordering instruction for `lastName` is different from a derived query with a `LastNameIgnoreCase` predicate. One specifies how to order the result set; the other specifies how to compare values to select elements.
 
-Cách diễn giải phụ thuộc store, collation, kiểu dữ liệu và API query. Không suy rằng bật `ignoreCase()` sẽ đồng thời bỏ dấu tiếng Việt, chuẩn hóa mọi dạng Unicode hoặc áp dụng một quy tắc ngôn ngữ cụ thể.
+How it is interpreted depends on the store, collation, data type, and query API. Do not infer that enabling `ignoreCase()` will simultaneously remove Vietnamese diacritics, normalize all Unicode forms, or apply a specific locale rule.
 
-### 7.2. Đề nghị đưa null lên trước hoặc xuống cuối
+### 7.2. Suggesting nulls first or nulls last
 
 ```java
 Order priorityOrder = Order.asc("priority").nullsLast();
@@ -329,79 +329,79 @@ Order nameOrder = Order.asc("lastName")
     .nullsFirst();
 ```
 
-Các giá trị trong `Sort.NullHandling`:
+The values in `Sort.NullHandling`:
 
-| Giá trị | Ý nghĩa mong muốn |
+| Value | Intended meaning |
 | --- | --- |
-| `NATIVE` | Để store dùng cách xử lý null bản địa |
-| `NULLS_FIRST` | Đề nghị đặt giá trị null trước giá trị không-null |
-| `NULLS_LAST` | Đề nghị đặt giá trị null sau giá trị không-null |
+| `NATIVE` | Let the store use its native null handling |
+| `NULLS_FIRST` | Suggest placing null values before non-null values |
+| `NULLS_LAST` | Suggest placing null values after non-null values |
 
-Các factory `Order.asc` và `Order.desc` mặc định dùng null handling bản địa. Có thể diễn đạt lại lựa chọn đó bằng `nullsNative()` khi cần xây cấu hình.
+The `Order.asc` and `Order.desc` factories default to native null handling. You can restate that choice explicitly with `nullsNative()` when building a configuration.
 
-**Null handling là một hint trong abstraction Commons.** Module hoặc đường query có thể hỗ trợ, không áp dụng được hoặc từ chối tùy chọn. Tạo được `Order.nullsLast()` không có nghĩa query cuối chắc chắn thực hiện được yêu cầu đó.
+**Null handling is a hint in the Commons abstraction.** A module or query path may support, be unable to apply, or reject the option. Being able to create `Order.nullsLast()` does not mean the final query is guaranteed to fulfill that request.
 
-### 7.3. Chiều và vị trí null là hai thông tin khác nhau
+### 7.3. Direction and null position are two different pieces of information
 
-`ASC` hoặc `DESC` quyết định chiều của các giá trị được so sánh theo quy tắc store. Nó không tự xác định một quy tắc null giống nhau giữa mọi hệ quản trị dữ liệu.
+`ASC` or `DESC` determines the direction of compared values according to store rules. It does not by itself define a uniform null rule across all database systems.
 
-Nếu vị trí null là yêu cầu nghiệp vụ, cần kiểm chứng khả năng hỗ trợ và kết quả trên store thực tế. Không suy `DESC` luôn đồng nghĩa null xuống cuối, hoặc `ASC` luôn đồng nghĩa null lên đầu.
+If null placement is a business requirement, verify support and results on the actual store. Do not assume `DESC` always means nulls last, or `ASC` always means nulls first.
 
-Nếu một module không hỗ trợ null placement mong muốn, có thể phải dùng biểu thức query hoặc giải pháp riêng của store. Không tự sửa dữ liệu null thành một giá trị khác chỉ để làm cho cấu hình Sort có vẻ hoạt động.
+If a module does not support the desired null placement, you may need to use a query expression or store-specific solution. Do not mutate null data into another value just to make a Sort configuration appear to work.
 
-## 8. Tên property và ranh giới với ngôn ngữ truy vấn
+## 8. Property names and the boundary with the query language
 
-### 8.1. Dùng tên trong mô hình mà query nhận diện
+### 8.1. Use names in the model that the query recognizes
 
-Ví dụ JPA có property:
+Consider a JPA property:
 
 ```java
 @Column(name = "last_name")
 private String lastName;
 ```
 
-Cấu hình thông thường là:
+The usual configuration is:
 
 ```java
 Sort.by("lastName");
 ```
 
-Không đổi thành `Sort.by("last_name")` chỉ vì cột mang tên đó. Tên cột vật lý và tên property Java là hai lớp thông tin; module thực hiện ánh xạ tương ứng.
+Do not change it to `Sort.by("last_name")` just because the column has that name. The physical column name and the Java property name are two different layers of information; the module performs the corresponding mapping.
 
-Với query khai báo, một số module có thể chấp nhận alias được chọn trong query theo quy tắc riêng. Khả năng đó không biến mọi tên cột hoặc alias thành property hợp lệ trong mọi query repository.
+With declared queries, some modules may accept aliases selected in the query according to their own rules. That capability does not turn every column name or alias into a valid property across all repository queries.
 
-### 8.2. Đường dẫn lồng phụ thuộc khả năng của store
+### 8.2. Nested paths depend on store capabilities
 
-Nếu mô hình bổ sung `address` có property `city`, một cấu hình có thể là:
+If the model adds `address` with a `city` property, a configuration can be:
 
 ```java
 Sort.by("address.city");
 ```
 
-Ví dụ chỉ có ý nghĩa khi module và query đang dùng hỗ trợ đường dẫn đó. Nó không yêu cầu mọi store tự tạo join, tự duyệt mọi loại tham chiếu hoặc tạo cùng ngữ nghĩa với một document lồng.
+This example is only meaningful when the module and query in use support that path. It does not require every store to automatically create joins, traverse every kind of reference, or produce the same semantics as a nested document.
 
-Đường qua quan hệ nhiều phần tử còn có thể làm yêu cầu thứ tự phức tạp hơn: cần xác định phần tử nào cung cấp giá trị sắp xếp và query có làm thay đổi tập kết quả hay không. Một chuỗi property không thay thế được thiết kế query cho tình huống đó.
+Paths across multi-valued relationships can make the ordering requirement even more complex: you must determine which element provides the sort value and whether the query alters the result set. A property string does not replace query design for that scenario.
 
-Không sao chép máy móc cách dùng `_` trong tên derived query sang mọi chuỗi property của mọi API. Cần dùng dạng đường dẫn mà chính API và module đang nhận hỗ trợ.
+Do not mechanically copy the `_` convention from derived query names into every property string of every API. Use the path syntax that the specific API and module accept and support.
 
-### 8.3. Sort không phải nơi truyền SQL hoặc biểu thức tùy ý
+### 8.3. Sort is not a place to pass SQL or arbitrary expressions
 
-Một chuỗi như `"length(lastName)"` không trở thành property chuẩn của Commons chỉ vì được đưa vào `Sort.by`.
+A string like `"length(lastName)"` does not become a standard Commons property just by passing it to `Sort.by`.
 
-Nếu cần sắp xếp theo hàm, biểu thức tính toán, aggregation hoặc query native, phải dùng cơ chế phù hợp mà module hỗ trợ. Query khai báo và native query cũng có thể có giới hạn riêng về cách nhận Sort động.
+If you need to sort by a function, computed expression, aggregation, or native query, you must use the appropriate mechanism supported by the module. Declared queries and native queries can also have their own restrictions on how dynamic Sort is accepted.
 
-Tách rõ hai trường hợp:
+Separate the two cases clearly:
 
 ```text
-Sắp xếp theo property domain được hỗ trợ
-Sắp xếp theo một biểu thức query đặc thù của store
+Sorting by a supported domain property
+Sorting by a store-specific query expression
 ```
 
-Điều này giúp tránh viết một cấu hình có vẻ dùng chung nhưng chỉ có ý nghĩa ở một đường query cụ thể.
+This helps avoid writing a configuration that looks generic but only has meaning in one specific query path.
 
-## 9. Truyền Sort vào repository
+## 9. Passing Sort into a repository
 
-Ví dụ repository đồng bộ:
+A synchronous repository example:
 
 ```java
 import java.util.List;
@@ -416,9 +416,9 @@ interface CustomerRepository
 }
 ```
 
-Giả định store quản lý repository hỗ trợ API tìm và sắp xếp tương ứng. Interface cơ sở công bố thao tác như `findAll(Sort)`; method derived bổ sung cho phép vừa lọc vừa truyền thứ tự động.
+This assumes the store managing the repository supports the corresponding find and sort APIs. The base interface declares operations like `findAll(Sort)`; additional derived methods allow filtering while passing dynamic ordering.
 
-Cách gọi:
+How to call it:
 
 ```java
 Sort sort = Sort.by(
@@ -434,9 +434,9 @@ List<Customer> matching = repository.findByLastName(
 );
 ```
 
-`lastName` là giá trị điều kiện. `sort` là tham số điều khiển; nó không được bind như một property nghiệp vụ trong predicate của method.
+`lastName` is the filter value. `sort` is a control parameter; it is not bound as a business property in the method's predicate.
 
-Khi không bổ sung sort động:
+When adding no dynamic sort:
 
 ```java
 List<Customer> matching = repository.findByLastName(
@@ -445,17 +445,17 @@ List<Customer> matching = repository.findByLastName(
 );
 ```
 
-Đối tượng trả về có thể vẫn theo thứ tự tĩnh nếu method/query đã công bố thứ tự ở nơi khác. Cần đọc toàn bộ hợp đồng query để biết thứ tự cuối.
+The returned items may still follow a static order if the method/query declares ordering elsewhere. Read the full query contract to know the final order.
 
-### Kết quả projection vẫn cần thứ tự được diễn giải hợp lệ
+### Projection results still require validly interpreted ordering
 
-Một query có thể trả projection thay vì entity và vẫn nhận Sort nếu module hỗ trợ. Tuy nhiên, property hay alias có thể sắp xếp phải được xác định theo query thực tế.
+A query can return a projection instead of an entity and still accept Sort if the module supports it. However, which properties or aliases can be sorted must be determined by the actual query.
 
-Không suy rằng thêm một accessor vào projection là đủ để store tự sắp xếp theo một biểu thức tính toán. Cũng không suy chỉ có các property hiển thị trên projection mới được mọi store cho phép sắp xếp; quy tắc này cần đối chiếu module và dạng query.
+Do not assume that adding an accessor to a projection is enough for the store to automatically sort by a computed expression. Nor assume that only properties visible on the projection are allowed for sorting by every store; this rule must be checked against the module and query type.
 
-## 10. Sort trong Pageable và thứ tự ổn định khi phân trang
+## 10. Sort inside Pageable and stable ordering during pagination
 
-Để dùng cùng yêu cầu thứ tự trong phân trang:
+To use the same ordering requirement in pagination:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -469,53 +469,53 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 20, sort);
 ```
 
-`0` là chỉ số trang đầu trong API này, `20` là kích thước trang. `Sort` nằm trong `Pageable` và được truyền cùng yêu cầu trang.
+`0` is the first page index in this API, and `20` is the page size. `Sort` resides inside `Pageable` and is passed along with the page request.
 
-Một method minh họa có thể là:
+An illustrative method can be:
 
 ```java
 Page<Customer> findByLastName(String lastName, Pageable pageable);
 ```
 
-Đoạn này dùng `org.springframework.data.domain.Page`. Với query method nhận `Pageable`, đặt cấu hình sort trong chính đối tượng đó; không thêm một tham số `Sort` riêng để biểu diễn lại cùng vai trò.
+This snippet uses `org.springframework.data.domain.Page`. For query methods accepting `Pageable`, place the sort configuration inside that object itself; do not add a separate `Sort` parameter to duplicate the same role.
 
-### 10.1. Thêm tiêu chí phân biệt các giá trị trùng nhau
+### 10.1. Adding a criterion to distinguish tied values
 
-Nếu chỉ sắp xếp theo `createdAt`, nhiều khách hàng có thể bằng nhau ở tiêu chí duy nhất. Store chưa có ràng buộc thứ tự giữa những phần tử đó.
+If you only sort by `createdAt`, multiple customers may be equal on that single criterion. The store has no ordering constraint among those elements.
 
-Thêm `id` duy nhất, không-null và có thể sắp xếp giúp xác định thứ tự rõ hơn trong tập dữ liệu đang xét:
+Adding a unique, non-null, sortable `id` helps define a clearer order across the dataset under consideration:
 
 ```text
 createdAt DESC, id ASC
 ```
 
-Điều này hữu ích khi chia trang, lấy nhóm phần tử đầu tiên hoặc so sánh kết quả giữa các lần chạy trên dữ liệu không đổi.
+This is useful when paginating, taking the top group of elements, or comparing results across runs on unchanging data.
 
-### 10.2. Thứ tự xác định không phải snapshot dữ liệu
+### 10.2. Deterministic ordering is not a data snapshot
 
-Nếu dữ liệu được thêm, xóa hoặc thay đổi giữa hai lần lấy trang, vị trí phần tử vẫn có thể dịch chuyển. Một tie-breaker duy nhất không tự tạo snapshot xuyên nhiều request.
+If data is inserted, deleted, or modified between two page fetches, element positions can still shift. A unique tie-breaker does not by itself create a snapshot across multiple requests.
 
-Vì vậy, phân biệt hai yêu cầu: thứ tự không mơ hồ trên một tập dữ liệu và tính nhất quán khi tập dữ liệu thay đổi. Yêu cầu thứ hai còn liên quan đến cách phân trang, transaction và khả năng của store.
+Therefore, distinguish two requirements: unambiguous ordering on a dataset and consistency when the dataset changes. The second requirement also involves pagination strategy, transactions, and store capabilities.
 
-## 11. Chuyển chiều sắp xếp từ dữ liệu đầu vào
+## 11. Parsing sort direction from input data
 
-`Direction` có hai giá trị:
+`Direction` has two values:
 
 ```java
 Direction.ASC;
 Direction.DESC;
 ```
 
-Có thể phân tích một chuỗi bằng API:
+You can parse a string using the API:
 
 ```java
 Direction ascending = Direction.fromString("asc");
 Direction descending = Direction.fromString("DESC");
 ```
 
-API nhận tên chiều không phân biệt hoa thường. Một giá trị không hợp lệ như `"up"` không phải một chiều được định nghĩa và sẽ bị từ chối bằng `IllegalArgumentException`.
+The API accepts direction names case-insensitively. An invalid value such as `"up"` is not a defined direction and will be rejected with `IllegalArgumentException`.
 
-Ứng dụng nên xác định rõ cách xử lý trường hợp thiếu hoặc chuỗi trắng, thay vì trông chờ mọi dạng đầu vào đều tự được chuẩn hóa:
+The application should explicitly define how to handle missing or blank strings, instead of expecting every input format to normalize itself automatically:
 
 ```java
 static Direction parseDirection(String value) {
@@ -526,13 +526,13 @@ static Direction parseDirection(String value) {
 }
 ```
 
-Đây là chính sách ví dụ: thiếu chiều thì mặc định tăng dần; chuỗi được cắt khoảng trắng trước khi phân tích; một từ khác ASC/DESC vẫn là lỗi. `String.isBlank()` yêu cầu Java 11 trở lên.
+This is an example policy: missing direction defaults to ascending; the string is trimmed before parsing; any word other than ASC/DESC remains an error. `String.isBlank()` requires Java 11 or later.
 
-Không bắt mọi exception rồi âm thầm đổi thành ASC nếu hợp đồng API yêu cầu báo một chiều không hợp lệ. Caller cần biết yêu cầu của mình được chấp nhận hay bị thay bằng mặc định.
+Do not catch every exception and silently turn it into ASC if the API contract requires reporting an invalid direction. Callers need to know whether their request was accepted or replaced with a default.
 
-## 12. Ánh xạ khóa sắp xếp của ứng dụng sang property
+## 12. Mapping application sort keys to properties
 
-Tên công khai trên một API không nhất thiết phải giống tên property Java. Có thể giới hạn các lựa chọn và ánh xạ rõ ràng:
+Public names on an API do not have to match Java property names. You can restrict choices and map them explicitly:
 
 ```java
 import java.util.Map;
@@ -560,7 +560,7 @@ final class CustomerSorts {
         String property = PROPERTIES.get(key);
         if (property == null) {
             throw new IllegalArgumentException(
-                "Khóa sắp xếp không được hỗ trợ: " + key
+                "Unsupported sort key: " + key
             );
         }
 
@@ -577,93 +577,93 @@ final class CustomerSorts {
 }
 ```
 
-Cách gọi:
+How to call it:
 
 ```java
 Sort sort = CustomerSorts.resolve("created", "desc");
 ```
 
-Kết quả cấu hình là `createdAt DESC`, rồi `id ASC`.
+The resulting configuration is `createdAt DESC`, then `id ASC`.
 
-Các lựa chọn của ví dụ được công bố rõ:
+The choices in this example are explicitly documented:
 
-| Đầu vào | Chính sách |
+| Input | Policy |
 | --- | --- |
-| Thiếu khóa | Dùng `name`, ánh xạ sang `lastName` |
-| Thiếu chiều | Dùng ASC |
-| Khóa ngoài danh sách | Báo lỗi |
-| Chiều ngoài ASC/DESC | Báo lỗi |
-| Tiêu chí phụ | Luôn thêm `id ASC` |
+| Missing key | Use `name`, mapped to `lastName` |
+| Missing direction | Use ASC |
+| Key outside the list | Throw error |
+| Direction outside ASC/DESC | Throw error |
+| Secondary criterion | Always append `id ASC` |
 
-Giới hạn và ánh xạ giúp API không phụ thuộc trực tiếp vào mọi property nội bộ, đồng thời làm các lựa chọn được hỗ trợ có thể kiểm soát. Các tên trong danh sách vẫn phải phù hợp với domain và query của store thực tế.
+Restricting and mapping keeps the API from directly depending on every internal property, while making supported choices controllable. The names in the list must still match the domain and queries of the actual store.
 
-Ví dụ chỉ nhận một khóa chính. Nếu hỗ trợ nhiều tiêu chí từ caller, cần giữ đúng thứ tự ưu tiên, quyết định cách xử lý property lặp và tránh tự thêm lại một tie-breaker đã có theo một chính sách mâu thuẫn.
+The example only accepts a single primary key. If supporting multiple criteria from the caller, preserve priority order, decide how to handle duplicate properties, and avoid re-adding an already present tie-breaker under a conflicting policy.
 
-Các hint như `ignoreCase` hoặc null placement cũng nên được thêm theo yêu cầu nghiệp vụ và khả năng store đã xác định. Không coi chúng là những cờ có hiệu lực chung trên mọi property và mọi module.
+Hints like `ignoreCase` or null placement should also be added based on business requirements and verified store capabilities. Do not treat them as universally effective flags across all properties and modules.
 
-## 13. Các kịch bản thực hành
+## 13. Practice scenarios
 
-Dùng lại bốn dòng dữ liệu ở phần 4, với `createdAt` không-null. Các kết quả dưới đây mô tả thứ tự mong đợi nếu store hỗ trợ query và áp dụng các tiêu chí tương ứng:
+Reuse the four rows of data from section 4, with non-null `createdAt`. The results below describe the expected order if the store supports the query and applies the corresponding criteria:
 
-| Cấu hình | Thứ tự ID mong đợi |
+| Configuration | Expected ID order |
 | --- | --- |
 | `Sort.by(Order.desc("createdAt"), Order.asc("id"))` | `21, 42, 7, 19` |
 | `Sort.by(Direction.DESC, "createdAt", "id")` | `42, 21, 19, 7` |
 | `Sort.by(Order.asc("id"), Order.desc("createdAt"))` | `7, 19, 21, 42` |
-| `mixed.ascending()` với `mixed` ở phần 5 | `7, 19, 21, 42` |
-| `mixed.descending()` với `mixed` ở phần 5 | `42, 21, 19, 7` |
+| `mixed.ascending()` with `mixed` from section 5 | `7, 19, 21, 42` |
+| `mixed.descending()` with `mixed` from section 5 | `42, 21, 19, 7` |
 
-Đây là kịch bản thiết kế thực hành, không phải kết quả của một bộ test đã được chạy trong bài.
+These are practice design scenarios, not the output of a test suite executed in this lesson.
 
-### 13.1. Kiểm tra việc giữ giá trị trả về
+### 13.1. Checking that return values are kept
 
-So sánh cấu hình tạo bởi:
+Compare the configuration created by:
 
 ```java
 Sort base = Sort.by(Order.desc("createdAt"));
 base.and(Sort.by(Order.asc("id")));
 ```
 
-với:
+with:
 
 ```java
 Sort complete = Sort.by(Order.desc("createdAt"))
     .and(Sort.by(Order.asc("id")));
 ```
 
-Ở đoạn thứ nhất, `base` vẫn không có tiêu chí phụ chỉ vì gọi `and` rồi bỏ qua kết quả. Dữ liệu có thời điểm trùng nhau sẽ giúp phát hiện thiếu sót đó.
+In the first snippet, `base` still lacks the secondary criterion simply because `and` was called and its result ignored. Data with identical timestamps will help expose that omission.
 
-### 13.2. Kiểm tra unsorted theo hợp đồng thay vì một thứ tự tình cờ
+### 13.2. Checking unsorted by contract instead of accidental order
 
-Với `Sort.unsorted()`, hãy kiểm tra cấu hình không thêm tiêu chí động. Không gán một danh sách ID cố định làm thứ tự mặc định nếu query không có yêu cầu thứ tự khác.
+With `Sort.unsorted()`, verify that the configuration adds no dynamic criteria. Do not hardcode a fixed ID list as the default order if the query has no other ordering requirement.
 
-Nếu repository method đã có thứ tự tĩnh, cần kiểm tra hành vi kết hợp của chính query đó, không dùng một giả định chung cho mọi method.
+If a repository method already has static ordering, verify the combined behavior of that specific query rather than using a blanket assumption for every method.
 
-### 13.3. Kiểm tra hint trên store thực tế
+### 13.3. Verifying hints on the actual store
 
-Chuẩn bị dữ liệu có:
+Prepare data containing:
 
-- Giá trị chuỗi khác nhau về hoa thường.
-- Giá trị null và không-null ở property nullable.
-- Các giá trị bằng nhau ở tiêu chí chính.
+- String values differing in letter case.
+- Null and non-null values on a nullable property.
+- Equal values on the primary criterion.
 
-Đối chiếu khả năng hỗ trợ, collation và kết quả thực tế. Một kiểm tra chỉ xem `order.isIgnoreCase()` hoặc `order.getNullHandling()` chỉ xác nhận metadata cấu hình, chưa xác nhận store thực hiện theo hint.
+Cross-check store support, collation, and actual results. A check that only inspects `order.isIgnoreCase()` or `order.getNullHandling()` only verifies configuration metadata, not whether the store executes according to the hint.
 
-## 14. Chẩn đoán cấu hình không cho kết quả mong muốn
+## 14. Diagnosing configurations that do not produce expected results
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Tạo Sort nhưng danh sách trong bộ nhớ không đổi | Sort đã được truyền vào API hỗ trợ hay chưa |
-| Tiêu chí phụ không có tác dụng | Thứ tự ghép và giá trị trả về của `and` có được giữ không |
-| Chiều của nhiều property bị đổi ngoài ý định | Có gọi `ascending()` hoặc `descending()` cho toàn Sort không |
-| Query báo không có property | Tên Java, mapping, đường dẫn và alias của query |
-| Null placement không như mong muốn | Hint có được module và loại query hỗ trợ không |
-| Chữ hoa/thường vẫn có thứ tự khác kỳ vọng | Collation, kiểu dữ liệu và khả năng áp dụng ignoreCase |
-| Có kết quả đảo vị trí giữa các lần lấy trang | Tiêu chí có phân biệt mọi phần tử và dữ liệu có thay đổi không |
-| Dùng unsorted nhưng kết quả vẫn có thứ tự | Query có thứ tự tĩnh hoặc ORDER BY khai báo sẵn không |
-| Cấu hình chứa cùng property nhiều lần | Chính sách kết hợp có đang nhầm and thành override không |
+| Created Sort but in-memory list did not change | Was Sort actually passed into a supported API? |
+| Secondary criterion has no effect | Is the combination order and return value of `and` kept? |
+| Directions of multiple properties changed unintentionally | Was `ascending()` or `descending()` called on the whole Sort? |
+| Query reports missing property | Java name, mapping, path, and query alias |
+| Null placement is not as expected | Is the hint supported by the module and query type? |
+| Upper/lowercase order differs from expectation | Collation, data type, and applicability of ignoreCase |
+| Results swap positions between page fetches | Do criteria distinguish all elements and did data change? |
+| Used unsorted but results are still ordered | Does the query have static ordering or a declared ORDER BY? |
+| Configuration contains the same property multiple times | Is the combination policy mistaking `and` for an override? |
 
-Khi xử lý một trường hợp cụ thể, nên viết ra cấu hình cuối theo thứ tự:
+When troubleshooting a specific case, write out the final configuration in order:
 
 ```text
 1. property, direction, ignoreCase, nullHandling
@@ -671,17 +671,17 @@ Khi xử lý một trường hợp cụ thể, nên viết ra cấu hình cuối
 ...
 ```
 
-Sau đó xác định query thực sự được chọn và cách store diễn giải cấu hình. Cách đọc này giúp tách lỗi tạo Sort khỏi lỗi mapping property, khả năng query và quy tắc so sánh của hệ lưu trữ.
+Then identify the query actually selected and how the store interprets the configuration. This way of reading separates Sort creation bugs from property mapping bugs, query capabilities, and storage engine comparison rules.
 
-## 15. Tự kiểm tra mức độ hiểu
+## 15. Self-check questions
 
-1. Vì sao `Direction.DESC` chưa đủ biểu đạt một tiêu chí sắp xếp?
-2. `Sort.by(Direction.DESC, "createdAt", "id")` khác hai Order có chiều DESC và ASC như thế nào?
-3. `and` thêm tiêu chí vào vị trí nào và có ý nghĩa gì về độ ưu tiên?
-4. Vì sao phải giữ giá trị trả về khi xây cấu hình qua các thao tác kết hợp?
-5. `Sort.unsorted()` có bảo đảm thứ tự theo ID hoặc xóa ORDER BY đã có không?
-6. `nullsLast()` và `ignoreCase()` công bố yêu cầu gì, và điều gì còn phải kiểm tra ở store?
-7. Vì sao tên cột vật lý không tự là tên property dùng chung cho Sort?
-8. Một tie-breaker duy nhất giúp được gì khi phân trang, và vì sao nó chưa tạo snapshot giữa các request?
+1. Why is `Direction.DESC` alone not enough to express a sort criterion?
+2. How does `Sort.by(Direction.DESC, "createdAt", "id")` differ from two `Order` instances with DESC and ASC directions?
+3. Where does `and` add criteria, and what does that mean for priority?
+4. Why must you keep the return value when building configurations through combining operations?
+5. Does `Sort.unsorted()` guarantee ordering by ID or remove an existing ORDER BY?
+6. What requirements do `nullsLast()` and `ignoreCase()` declare, and what still needs to be verified on the store?
+7. Why is a physical column name not automatically a universal property name for Sort?
+8. What does a unique tie-breaker help with during pagination, and why does it not create a snapshot across requests?
 
-Khi tạo thứ tự cho repository, hãy xác định **property cần sắp xếp**, **chiều của từng property** và **độ ưu tiên giữa các tiêu chí** trước. Sau đó thêm các hint được hỗ trợ và truyền cấu hình vào đúng API. `Sort`, `Order` và `Direction` giúp diễn đạt yêu cầu nhất quán; module store quyết định cách thực hiện yêu cầu đó trên dữ liệu thực tế.
+When building ordering for a repository, first determine **the properties to sort by**, **the direction of each property**, and **the priority among criteria**. Then add supported hints and pass the configuration into the appropriate API. `Sort`, `Order`, and `Direction` help express the requirement consistently; the store module decides how to execute that requirement against actual data.

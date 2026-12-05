@@ -1,216 +1,216 @@
-# Đặt tên event trong thiết kế Spring Modulith
+# Naming Events in Spring Modulith Design
 
-## 1. Đặt tên event là thiết kế một hợp đồng nghiệp vụ
+## 1. Naming an event is designing a business contract
 
-Khi module **Orders** phát sự kiện `OrderConfirmed`, module **Notifications** có thể bắt đầu chuẩn bị thông báo, module **Fulfillment** có thể chuẩn bị công việc giao hàng và module **Reporting** có thể cập nhật báo cáo. Các module nhận không cần gọi vào mã nội bộ của Orders để biết kết quả xác nhận.
+When the **Orders** module publishes the `OrderConfirmed` event, the **Notifications** module can begin preparing notifications, the **Fulfillment** module can prepare shipping tasks, and the **Reporting** module can update reports. Receiving modules do not need to call into Orders' internal code to learn the confirmation result.
 
-Cơ chế này là một phần của **SPRING_MODULITH_APPLICATION_EVENTS**: tổ chức giao tiếp giữa các module bằng application events để giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Tuy nhiên, một event đặt tên không rõ sẽ khiến các consumer hiểu sai cùng một thông tin. Chẳng hạn, `OrderProcessed` có thể được hiểu là đơn đã được tạo, đã thanh toán, đã đóng gói hoặc đã giao hoàn tất.
+This mechanism is part of **SPRING_MODULITH_APPLICATION_EVENTS**: organizing inter-module communication using application events to reduce coupling and protect business boundaries. However, a poorly named event causes consumers to misinterpret the same information. For example, `OrderProcessed` might be understood as the order having been created, paid, packed, or delivered.
 
-Vì vậy, **tên event phải mô tả một sự thật nghiệp vụ đủ cụ thể, đã xảy ra và được module phát bảo đảm**. Đây là một hợp đồng công khai: consumer có quyền sử dụng những gì tên và tài liệu của event khẳng định, nhưng không được suy diễn thêm những bước nghiệp vụ chưa hoàn tất.
+Therefore, **an event name must describe a sufficiently specific business fact that has already occurred and is guaranteed by the publishing module**. This is a public contract: consumers are entitled to rely on what the event's name and documentation assert, but must not infer additional business steps that have not yet completed.
 
-Bài này thuộc phần **Thiết kế event**. Trọng tâm là quy trình chọn và rà soát tên event khi viết code Java/Spring Modulith, từ việc lựa chọn danh từ nghiệp vụ và động từ cho tới xử lý tên mơ hồ, sự kiện lỗi, tên công khai qua module và đổi tên khi đã có consumer.
+This lesson belongs to the **Event Design** section. The focus is on the process of choosing and reviewing event names when writing Java/Spring Modulith code, from selecting business nouns and verbs to handling ambiguous names, failure events, public names across modules, and renaming when consumers already exist.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển một yêu cầu nghiệp vụ thành tên event biểu đạt **một sự thật đã xảy ra**.
-- Phân biệt tên event với tên command, tên state, callback kỹ thuật và hành động của consumer.
-- Chọn mốc nghiệp vụ và từ vựng đủ chính xác để tránh hiểu nhầm giữa các module.
-- Áp dụng một naming convention thống nhất trong Java, package và hợp đồng tích hợp.
-- Nhận diện trường hợp không nên đổi tên tùy tiện vì event đã là API giữa các module.
-- Đánh giá tên event bằng ví dụ, bảng kiểm và test cho điều kiện phát hành.
+- Turn a business requirement into an event name expressing **a fact that has occurred**.
+- Distinguish event names from command names, state names, technical callbacks, and consumer actions.
+- Choose sufficiently precise business milestones and vocabulary to avoid misunderstandings across modules.
+- Apply a consistent naming convention across Java, packages, and integration contracts.
+- Identify cases where arbitrary renaming should be avoided because the event is already an API between modules.
+- Evaluate event names using examples, checklists, and tests for publishing conditions.
 
-## 2. Quy tắc đầu tiên: gọi tên điều đã xảy ra
+## 2. The first rule: name what has happened
 
-Một cấu trúc tên phổ biến trong Java là:
+A common naming structure in Java is:
 
 ```text
 <BusinessSubject><PastTenseOrPastParticiple>
 ```
 
-Ví dụ:
+Examples:
 
-| Tên event | Câu khẳng định mà event truyền đạt |
+| Event name | Assertion communicated by the event |
 | --- | --- |
-| `OrderPlaced` | Đơn hàng đã được khách đặt theo định nghĩa của hệ thống |
-| `OrderConfirmed` | Đơn hàng đã được hệ thống xác nhận |
-| `PaymentAuthorized` | Giao dịch đã được chấp thuận ở bước ủy quyền |
-| `PaymentCaptured` | Thao tác thu tiền đã được hệ thống thanh toán xác nhận |
-| `InventoryReserved` | Số lượng hàng yêu cầu đã được giữ thành công |
-| `InvoiceIssued` | Hóa đơn đã được phát hành |
-| `ShipmentDispatched` | Lô hàng đã được bàn giao cho khâu vận chuyển |
-| `SubscriptionCancelled` | Đăng ký đã được hủy theo chính sách nghiệp vụ |
+| `OrderPlaced` | The order has been placed by the customer as defined by the system |
+| `OrderConfirmed` | The order has been confirmed by the system |
+| `PaymentAuthorized` | The transaction has been approved at the authorization step |
+| `PaymentCaptured` | The fund capture operation has been confirmed by the payment system |
+| `InventoryReserved` | The requested quantity of goods has been successfully reserved |
+| `InvoiceIssued` | The invoice has been issued |
+| `ShipmentDispatched` | The shipment has been handed over to the carrier/shipping stage |
+| `SubscriptionCancelled` | The subscription has been cancelled according to business policy |
 
-Tên của một type có thể dùng `PascalCase`, và phần động từ thường diễn đạt kết quả ở thì quá khứ. Đây là **quy ước dễ đọc**, không phải một ràng buộc ngôn ngữ Java hay Spring Modulith. Điều quan trọng là tên nhất quán với từ vựng miền nghiệp vụ (*ubiquitous language*) và đủ chính xác.
+A type name can use `PascalCase`, and the verb part usually expresses the outcome in the past tense. This is a **readability convention**, not a Java language or Spring Modulith constraint. What matters is that the name is consistent with the domain's vocabulary (*ubiquitous language*) and sufficiently precise.
 
-Hãy thử diễn đạt tên dưới dạng một câu đã hoàn tất:
+Try phrasing the name as a completed statement:
 
-> `InventoryReserved` nghĩa là số lượng tồn kho cần thiết đã được giữ thành công cho một yêu cầu xác định.
+> `InventoryReserved` means the required inventory quantity has been successfully reserved for a specific request.
 
-Nếu câu thật sự đúng sau khi event được phát, tên có cơ sở. Nếu lượng tồn kho mới chỉ **được yêu cầu giữ**, tên `InventoryReserved` là quá sớm.
+If the statement is genuinely true after the event is published, the name is well-founded. If the inventory has only **been requested for reservation**, the name `InventoryReserved` is premature.
 
-### Đừng dựa vào hậu tố `Event` để tạo ngữ nghĩa
+### Do not rely on the `Event` suffix to create semantics
 
-Cả `OrderConfirmed` và `OrderConfirmedEvent` đều có thể là tên type hợp lệ. Nhưng `OrderEvent`, `ProcessOrderEvent` và `DataChangedEvent` vẫn mơ hồ dù có hậu tố `Event`.
+Both `OrderConfirmed` and `OrderConfirmedEvent` can be valid type names. However, `OrderEvent`, `ProcessOrderEvent`, and `DataChangedEvent` remain ambiguous even with the `Event` suffix.
 
-Một convention nên giải quyết sự nhất quán trong toàn module. Ví dụ, team có thể dùng `OrderConfirmed` cho mọi domain event và chỉ thêm `Event` ở các loại thông báo hạ tầng nếu thật sự cần. Không nên trộn `OrderConfirmed`, `PaymentCapturedEvent` và `ShipmentDispatchedMessage` nếu các hậu tố không mang ý nghĩa kỹ thuật khác nhau.
+A convention should establish consistency across the entire module. For instance, a team might use `OrderConfirmed` for all domain events and only add `Event` to infrastructure notifications if genuinely needed. Avoid mixing `OrderConfirmed`, `PaymentCapturedEvent`, and `ShipmentDispatchedMessage` when those suffixes do not carry distinct technical meanings.
 
-## 3. Phân biệt event, command, state và action của listener
+## 3. Distinguishing events, commands, states, and listener actions
 
-Bốn dạng tên sau có thể cùng tồn tại nhưng đại diện cho các khái niệm khác nhau:
+The following four naming forms can coexist, yet they represent different concepts:
 
-| Loại | Câu hỏi | Ví dụ | Đơn vị sở hữu |
+| Type | Question | Example | Owner |
 | --- | --- | --- | --- |
-| **Command** | “Hãy thực hiện điều gì?” | `ConfirmOrder` | Module xử lý yêu cầu xác nhận |
-| **State** | “Đang ở trạng thái nào?” | `OrderStatus.CONFIRMED` | Aggregate Order |
-| **Event** | “Điều gì đã xảy ra?” | `OrderConfirmed` | Module Orders |
-| **Consumer action** | “Sau khi biết sự thật đó, tôi làm gì?” | `sendConfirmationEmail()` | Module Notifications |
+| **Command** | “What should be done?” | `ConfirmOrder` | Module handling the confirmation request |
+| **State** | “What state is it in?” | `OrderStatus.CONFIRMED` | Order aggregate |
+| **Event** | “What has happened?” | `OrderConfirmed` | Orders module |
+| **Consumer action** | “After learning that fact, what do I do?” | `sendConfirmationEmail()` | Notifications module |
 
-Từ đó suy ra ba nguyên tắc:
+Three principles follow from this:
 
-1. **Event không ra lệnh cho consumer.** `SendConfirmationEmail` là lệnh/tác vụ; publisher nên phát `OrderConfirmed` khi sự thật nghiệp vụ là đơn đã được xác nhận.
-2. **Event không đơn giản là trường state.** `CONFIRMED` chỉ là một giá trị hiện tại, còn `OrderConfirmed` ghi nhận một mốc đã xảy ra. Nếu sau đó đơn bị hủy, `OrderConfirmed` vẫn là một sự thật lịch sử.
-3. **Event không được đặt theo một callback kỹ thuật vô nghĩa với nghiệp vụ.** `OrderRepositorySaved` không thay thế cho `OrderPlaced` hoặc `OrderConfirmed`.
+1. **Events do not command consumers.** `SendConfirmationEmail` is a command/task; the publisher should publish `OrderConfirmed` when the business fact is that the order has been confirmed.
+2. **An event is not simply a state field.** `CONFIRMED` is merely a current value, whereas `OrderConfirmed` records a milestone that occurred. If the order is later cancelled, `OrderConfirmed` remains a historical fact.
+3. **An event should not be named after a technical callback that has no business meaning.** `OrderRepositorySaved` is no substitute for `OrderPlaced` or `OrderConfirmed`.
 
-Một tên dạng `OrderConfirmationRequested` **có thể** là event đúng nếu hệ thống đã ghi nhận thành công một yêu cầu xác nhận và chính sự thật “đã nhận yêu cầu” có ý nghĩa nghiệp vụ. Tuy nhiên, nó không đồng nghĩa `OrderConfirmed` và không cho phép consumer giả định yêu cầu đã được duyệt.
+A name like `OrderConfirmationRequested` **can** be a valid event if the system has successfully recorded a confirmation request and the fact that “the request was received” itself has business meaning. However, it is not synonymous with `OrderConfirmed` and does not allow consumers to assume the request has been approved.
 
 ~~~mermaid
 flowchart TD
-    A["Command: ConfirmOrder"] --> B{"Điều kiện xác nhận hợp lệ?"}
-    B -->|"Không"| C["Từ chối / phản hồi nghiệp vụ"]
-    B -->|"Có"| D["Orders chuyển state sang CONFIRMED"]
+    A["Command: ConfirmOrder"] --> B{"Are confirmation conditions valid?"}
+    B -->|"No"| C["Reject / business response"]
+    B -->|"Yes"| D["Orders transitions state to CONFIRMED"]
     D --> E["Event: OrderConfirmed"]
-    E --> F["Notifications: lên lịch thông báo"]
-    E --> G["Fulfillment: chuẩn bị xử lý"]
+    E --> F["Notifications: schedule notification"]
+    E --> G["Fulfillment: prepare processing"]
 ~~~
 
-## 4. Quy trình sáu bước để chọn tên event
+## 4. A six-step process for choosing an event name
 
-Đặt tên trước khi định nghĩa rõ nghiệp vụ thường dẫn đến những tên tổng quát như `OrderUpdated`. Quy trình sau giúp đi từ câu chuyện nghiệp vụ tới tên có thể kiểm chứng.
+Naming before clearly defining the business semantics often leads to generic names like `OrderUpdated`. The following process helps move from a business story to a verifiable name.
 
-### Bước 1 — Xác định module sở hữu sự thật
+### Step 1 — Identify the module that owns the fact
 
-Tự hỏi: **module nào có quyền xác nhận điều đã xảy ra?**
+Ask yourself: **which module has the authority to confirm what happened?**
 
-- `OrderConfirmed`: module Orders.
-- `PaymentCaptured`: module Payments hoặc module tích hợp thanh toán đã xác thực kết quả.
-- `InventoryReserved`: module Inventory.
-- `ShipmentDelivered`: module Shipping/Fulfillment, theo cách tổ chức domain thực tế.
+- `OrderConfirmed`: the Orders module.
+- `PaymentCaptured`: the Payments module or a payment integration module that has verified the result.
+- `InventoryReserved`: the Inventory module.
+- `ShipmentDelivered`: the Shipping/Fulfillment module, depending on actual domain organization.
 
-Một consumer chỉ nên phản ứng với sự kiện thuộc quyền sở hữu của publisher. Ví dụ, module Notifications không nên phát `OrderConfirmed` chỉ vì nó đã gửi email xác nhận; nó không có quyền quyết định trạng thái đơn hàng.
+A consumer should only react to events owned by the publisher. For example, the Notifications module should not publish `OrderConfirmed` merely because it sent a confirmation email; it does not have the authority to decide order state.
 
-### Bước 2 — Chọn mốc nghiệp vụ chính xác
+### Step 2 — Choose the exact business milestone
 
-Cần biết trạng thái **trước**, thao tác hoặc điều kiện **gây chuyển**, và trạng thái **sau**.
+You need to know the **before** state, the action or condition **causing the transition**, and the **after** state.
 
-Ví dụ vòng đời đơn:
+Example order lifecycle:
 
 ~~~text
-DRAFT --(khách gửi đơn)--> PLACED
-PLACED --(được chấp nhận)--> CONFIRMED
-CONFIRMED --(đã giao đủ)--> COMPLETED
+DRAFT --(customer submits order)--> PLACED
+PLACED --(accepted)--> CONFIRMED
+CONFIRMED --(fully delivered)--> COMPLETED
 ~~~
 
-Nếu `OrderPlaced` đã được phát ở bước khách gửi đơn, không dùng lại `OrderPlaced` cho bước đơn được duyệt. Hai sự kiện này là hai mốc riêng có thể mang ý nghĩa khác nhau với Inventory, Payments và Notifications.
+If `OrderPlaced` is already published when the customer submits the order, do not reuse `OrderPlaced` for the step where the order is approved. These two events are distinct milestones that can carry different meanings for Inventory, Payments, and Notifications.
 
-### Bước 3 — Viết một câu theo mẫu “đã xảy ra”
+### Step 3 — Write a sentence following the “has happened” template
 
-Mẫu kiểm tra:
+Verification template:
 
-> “Sau khi [điều kiện nghiệp vụ] thành công, [chủ thể] đã [kết quả], nên module [owner] phát [EventName].”
+> “After [business condition] succeeds, [subject] has [outcome], so the [owner] module publishes [EventName].”
 
-Ví dụ:
+Example:
 
-> “Sau khi cổng thanh toán xác nhận capture thành công, giao dịch đã được thu tiền, nên Payments phát `PaymentCaptured`.”
+> “After the payment gateway confirms capture succeeded, the transaction has been captured, so Payments publishes `PaymentCaptured`.”
 
-Nếu chưa có bằng chứng capture thành công, không phát sự kiện đó, kể cả khi đã gửi HTTP request hoặc thấy kết quả timeout.
+If there is no evidence that capture succeeded, do not publish that event, even if an HTTP request was sent or a timeout occurred.
 
-### Bước 4 — Chọn danh từ và động từ theo ubiquitous language
+### Step 4 — Choose nouns and verbs from the ubiquitous language
 
-- **Danh từ** thường là `Order`, `Payment`, `Invoice`, `Shipment`, `Subscription`.
-- **Động từ/kết quả** là `Placed`, `Confirmed`, `Captured`, `Issued`, `Dispatched`, `Cancelled`.
-- Dùng tiếng Anh nhất quán nếu tên class của codebase dùng tiếng Anh; tài liệu tiếng Việt giải thích nghiệp vụ nhưng không thay tên class liên tục.
-- Nếu domain có nhiều loại đơn hàng hoặc nhiều khái niệm cùng tên, thêm một qualifier **có ý nghĩa** như `PurchaseOrderApproved`, `ReturnRequestApproved`.
+- **Nouns** are typically `Order`, `Payment`, `Invoice`, `Shipment`, `Subscription`.
+- **Verbs/outcomes** are `Placed`, `Confirmed`, `Captured`, `Issued`, `Dispatched`, `Cancelled`.
+- Use English consistently if the codebase's class names are in English; Vietnamese documentation explains the business domain without constantly changing class names.
+- If the domain has multiple kinds of orders or multiple concepts sharing the same name, add a **meaningful** qualifier such as `PurchaseOrderApproved`, `ReturnRequestApproved`.
 
-Không cần đặt mọi event theo một danh từ kỹ thuật như `Entity` hoặc `Record`. Người đọc cần nhận ra **đối tượng nghiệp vụ** ngay trong tên.
+There is no need to name every event using a technical noun like `Entity` or `Record`. Readers should immediately recognize the **business object** in the name.
 
-### Bước 5 — Loại bỏ suy diễn hoặc hành động chưa được xác nhận
+### Step 5 — Eliminate assumptions or unconfirmed actions
 
-Hỏi:
+Ask:
 
-- Tên này có vô tình tuyên bố thanh toán đã hoàn tất trong khi mới authorize?
-- Nó có mô tả một tác vụ của consumer thay vì sự thật của publisher?
-- Nó có nói quá kết quả sau một timeout hay một kết quả “pending”?
-- Nó có khiến consumer nghĩ rằng mọi module khác đã xử lý xong?
+- Does this name accidentally claim payment is complete when it was only authorized?
+- Does it describe a consumer task rather than a publisher fact?
+- Does it overstate the outcome after a timeout or a “pending” result?
+- Does it lead consumers to think all other modules have finished processing?
 
-Nếu có, hãy đổi tên hoặc chia thành các event của các mốc khác nhau.
+If yes, rename it or split it into events for different milestones.
 
-### Bước 6 — Thử tên với ít nhất hai consumer
+### Step 6 — Test the name with at least two consumers
 
-Giả sử Orders phát `OrderConfirmed`. Hãy hỏi một lập trình viên Fulfillment và một lập trình viên Reporting họ hiểu gì. Nếu cả hai đều hiểu “Orders đã chấp nhận đơn” và không cho rằng đơn đã giao hoặc đã thanh toán, tên có khả năng tái sử dụng cao.
+Suppose Orders publishes `OrderConfirmed`. Ask a Fulfillment developer and a Reporting developer what they understand from it. If both understand “Orders has accepted the order” and do not assume the order has been shipped or paid, the name has high reusability.
 
-Một tên như `StartShippingEvent` có thể hợp lý với Shipping nhưng vô nghĩa với Reporting; nó cũng khiến Orders quyết định công việc của Shipping. Sử dụng `OrderReadyForFulfillment` chỉ khi **sẵn sàng giao hàng** là một mốc nghiệp vụ do Orders xác định, với điều kiện rõ ràng.
+A name like `StartShippingEvent` might make sense to Shipping but is meaningless to Reporting; it also makes Orders dictate Shipping's work. Use `OrderReadyForFulfillment` only when **ready for fulfillment** is a business milestone defined by Orders, with clear criteria.
 
-## 5. Naming convention đề xuất cho team
+## 5. Recommended naming conventions for teams
 
-Có thể đưa các quy ước sau vào chuẩn code review của module:
+The following conventions can be included in a module's code review standards:
 
-| Quy tắc | Nên | Tránh | Lý do |
+| Rule | Prefer | Avoid | Reason |
 | --- | --- | --- | --- |
-| Tên type Java | `OrderConfirmed` | `order_confirmed` | Theo convention PascalCase |
-| Mốc đã xảy ra | `PaymentCaptured` | `CapturePayment` | Phân biệt event với command |
-| Nghĩa cụ thể | `InvoiceIssued` | `InvoiceProcessed` | Tránh động từ đa nghĩa |
-| Chủ thể rõ | `SubscriptionCancelled` | `Cancelled` | Không thiếu danh từ nghiệp vụ |
-| Không gắn consumer | `OrderConfirmed` | `SendOrderMail` | Publisher không điều khiển listener |
-| Không gắn transport | `InventoryReserved` | `KafkaInventoryReserved` | Event là contract nghiệp vụ |
-| Không dùng chi tiết ORM | `CustomerAddressChanged` | `CustomerRowUpdated` | Tránh rò rỉ persistence |
-| Không rút gọn khó hiểu | `PaymentCaptured` | `PmtCptdEvt` | Dễ đọc và tra cứu |
-| Tên phải đồng nghĩa điều kiện phát | `RefundCompleted` khi đã hoàn tiền | `RefundCompleted` ngay lúc gửi yêu cầu | Ngăn consumer xử lý sai |
+| Java type name | `OrderConfirmed` | `order_confirmed` | Follows PascalCase convention |
+| Occurred milestone | `PaymentCaptured` | `CapturePayment` | Distinguishes event from command |
+| Specific meaning | `InvoiceIssued` | `InvoiceProcessed` | Avoids ambiguous verbs |
+| Clear subject | `SubscriptionCancelled` | `Cancelled` | Does not omit the business noun |
+| No consumer coupling | `OrderConfirmed` | `SendOrderMail` | Publisher does not control listeners |
+| No transport coupling | `InventoryReserved` | `KafkaInventoryReserved` | Event is a business contract |
+| No ORM details | `CustomerAddressChanged` | `CustomerRowUpdated` | Avoids leaking persistence |
+| No cryptic abbreviations | `PaymentCaptured` | `PmtCptdEvt` | Easy to read and search |
+| Name must match publish condition | `RefundCompleted` when refund is finished | `RefundCompleted` immediately upon request | Prevents incorrect consumer processing |
 
-### Có nên thêm suffix `Event`?
+### Should you add the `Event` suffix?
 
-Nếu team muốn, cả `OrderConfirmedEvent` và `OrderConfirmed` đều có thể dùng. Điều cần thống nhất là:
+If the team prefers, either `OrderConfirmedEvent` or `OrderConfirmed` can be used. What needs to be agreed upon is:
 
-- Suffix không thay thế phần tên diễn tả sự thật.
-- Hậu tố có thể giúp phân biệt type khi một codebase đã có class tên giống nhau, nhưng không nên dùng để che lấp ranh giới package.
-- Khi các module đã import tên type công khai, đổi convention đồng loạt có thể tạo công việc migration không cần thiết. Ưu tiên consistency, lợi ích thực tế và tương thích contract.
+- The suffix does not replace the part of the name that expresses the fact.
+- A suffix can help distinguish types when a codebase already has classes with similar names, but it should not be used to mask package boundaries.
+- Once modules already import public type names, changing conventions wholesale can create unnecessary migration work. Prioritize consistency, practical benefit, and contract compatibility.
 
-### Có nên dùng `Created`, `Updated` hoặc `Deleted`?
+### Should you use `Created`, `Updated`, or `Deleted`?
 
-Các tên này **không sai về cú pháp**. Chúng có thể đủ nếu sự kiện thực sự dùng cho audit kỹ thuật hoặc một event bao quát việc thay đổi dữ liệu. Tuy nhiên, đối với giao tiếp nghiệp vụ giữa module, nên cố gắng mô tả biến cố cụ thể hơn:
+These names are **not syntactically wrong**. They may be sufficient if the event is genuinely for technical auditing or a broad data-change event. However, for business communication between modules, try to describe the specific occurrence more precisely:
 
-- `OrderCreated` có thể chỉ mang nghĩa tạo row hoặc khởi tạo đơn nháp; `OrderPlaced` nói rõ khách đã đặt đơn.
-- `CustomerUpdated` không cho biết địa chỉ, email hay trạng thái khách thay đổi; `CustomerAddressChanged` rõ hơn khi đó là mốc cần phản ứng.
-- `InvoiceDeleted` có thể là thao tác dữ liệu; trong nhiều quy trình kế toán, khái niệm nghiệp vụ phù hợp có thể là `InvoiceVoided`, tùy chính sách thực tế.
+- `OrderCreated` may merely mean creating a row or initializing a draft order; `OrderPlaced` clearly states the customer placed the order.
+- `CustomerUpdated` does not indicate whether the customer's address, email, or status changed; `CustomerAddressChanged` is clearer when that is the milestone to react to.
+- `InvoiceDeleted` may be a data operation; in many accounting workflows, the appropriate business concept may be `InvoiceVoided`, depending on actual policy.
 
-Đừng đổi tên thành từ “nghe có vẻ nghiệp vụ” nếu team chưa xác định chính xác điều kiện phát. Cần hỏi chủ sở hữu domain để chọn đúng thuật ngữ.
+Do not rename something into a “business-sounding” phrase if the team has not yet precisely defined the publishing condition. Ask the domain owner to choose the right terminology.
 
-## 6. Bảng sửa tên theo tình huống thực tế
+## 6. Renaming table by real-world scenario
 
-| Tên đang được đề xuất | Cần làm rõ | Tên đề xuất theo tình huống đã làm rõ |
+| Proposed name | Clarification needed | Suggested name once clarified |
 | --- | --- | --- |
-| `OrderProcessing` | Đơn đã được chấp nhận hay mới vào hàng đợi? | `OrderAcceptedForProcessing` hoặc `OrderQueued` |
-| `OrderCompleted` | “Hoàn tất” nghĩa là giao hàng hay đóng hồ sơ? | `ShipmentDelivered` hoặc `OrderClosed` nếu domain xác nhận đúng như vậy |
-| `PaymentSuccess` | Auth, capture hay settlement? | `PaymentAuthorized`, `PaymentCaptured`, `PaymentSettled` |
-| `StockUpdated` | Hàng đã được giữ, xuất hay hoàn lại? | `InventoryReserved`, `InventoryDeducted`, `InventoryReleased` |
-| `CustomerEvent` | Khách đã làm điều gì? | `CustomerRegistered`, `CustomerEmailChanged` |
-| `CreateShipment` | Chỉ ra lệnh tạo shipment? | `OrderReadyForFulfillment` nếu thực sự đã đủ điều kiện |
-| `InvoiceSaveEvent` | Chỉ save dữ liệu hay phát hành hóa đơn? | `InvoiceIssued` nếu đã phát hành |
-| `PaymentFailed` | Bị từ chối hay chỉ timeout chưa biết kết quả? | `PaymentDeclined` khi có xác nhận bị từ chối |
-| `SendEmailDone` | Được đưa vào queue, email provider chấp nhận hay thực sự delivered? | `EmailQueued`, `EmailAcceptedByProvider` hoặc `EmailDelivered` theo bằng chứng |
-| `RetryOrderEvent` | Retry là thao tác kỹ thuật, đang retry việc gì? | Giữ nguyên event gốc và retry publication; chỉ tạo event nghiệp vụ mới nếu có một sự thật mới |
+| `OrderProcessing` | Has the order been accepted or merely queued? | `OrderAcceptedForProcessing` or `OrderQueued` |
+| `OrderCompleted` | Does “completed” mean delivered or file closed? | `ShipmentDelivered` or `OrderClosed` if the domain confirms that meaning |
+| `PaymentSuccess` | Auth, capture, or settlement? | `PaymentAuthorized`, `PaymentCaptured`, `PaymentSettled` |
+| `StockUpdated` | Was inventory reserved, deducted, or released? | `InventoryReserved`, `InventoryDeducted`, `InventoryReleased` |
+| `CustomerEvent` | What did the customer do? | `CustomerRegistered`, `CustomerEmailChanged` |
+| `CreateShipment` | Is it just commanding shipment creation? | `OrderReadyForFulfillment` if conditions are genuinely met |
+| `InvoiceSaveEvent` | Just saving data or issuing the invoice? | `InvoiceIssued` if already issued |
+| `PaymentFailed` | Declined or just timed out with unknown outcome? | `PaymentDeclined` when declination is confirmed |
+| `SendEmailDone` | Queued, accepted by email provider, or actually delivered? | `EmailQueued`, `EmailAcceptedByProvider`, or `EmailDelivered` based on evidence |
+| `RetryOrderEvent` | Retry is a technical operation—what is being retried? | Keep the original event and retry publication; only create a new business event if a new fact occurred |
 
-Một tên mới chỉ hợp lệ khi **nghĩa thực tế của sự kiện** khớp tên. Bảng trên là gợi ý để phân tích, không phải phép đổi tên tự động theo chuỗi ký tự.
+A new name is only valid when the **actual meaning of the event** matches the name. The table above is a guide for analysis, not an automatic string-based renaming rule.
 
-## 7. Ví dụ xuyên suốt: đặt tên các mốc thanh toán đơn hàng
+## 7. End-to-end example: naming order payment milestones
 
-Giả sử khách mua một sản phẩm với quy trình: đặt đơn, yêu cầu thanh toán, cổng thanh toán ủy quyền, thu tiền, giữ hàng và giao hàng.
+Suppose a customer buys a product through the flow: place order, request payment, payment gateway authorizes, capture funds, reserve inventory, and ship.
 
 ~~~mermaid
 flowchart TD
     A["Orders: OrderPlaced"] --> B["Payments: PaymentInitiated"]
-    B --> C{"Nhà cung cấp thanh toán xác nhận?"}
+    B --> C{"Payment provider confirms?"}
     C -->|"Authorized"| D["Payments: PaymentAuthorized"]
     D --> E["Payments: PaymentCaptured"]
     C -->|"Declined"| F["Payments: PaymentDeclined"]
@@ -220,40 +220,40 @@ flowchart TD
     I --> J["Fulfillment: ShipmentDispatched"]
 ~~~
 
-Sơ đồ chỉ biểu diễn một hành trình có thể xảy ra. Không nên giả định mọi nhà cung cấp thanh toán hoặc mọi doanh nghiệp đều đi qua đúng các mốc này, hoặc toàn bộ chúng luôn được xử lý tự động theo thứ tự.
+The diagram illustrates only one possible journey. Do not assume every payment provider or every business goes through these exact milestones, or that all of them are always processed automatically in sequence.
 
-### Tên nào phản ánh sự thật của module nào?
+### Which name reflects which module's fact?
 
-- `OrderPlaced` thuộc Orders và diễn tả việc đặt đơn.
-- `PaymentInitiated` thuộc Payments và chỉ khẳng định yêu cầu thanh toán đã được khởi tạo/ghi nhận.
-- `PaymentAuthorized` và `PaymentCaptured` là **hai mốc khác nhau** của quy trình thanh toán.
-- `OrderPaid` có thể thuộc Orders, nếu Orders định nghĩa việc “đã thanh toán” dựa trên dữ liệu thanh toán được xác nhận; nó không tự đồng nghĩa với `PaymentSettled`.
-- `InventoryReserved` thuộc Inventory và chỉ khẳng định việc giữ hàng, không tự đồng nghĩa đã giao.
-- `ShipmentDispatched` chỉ nên phát khi hoạt động bàn giao vận chuyển thực sự hoàn tất theo định nghĩa của Fulfillment.
+- `OrderPlaced` belongs to Orders and describes order placement.
+- `PaymentInitiated` belongs to Payments and only asserts that a payment request has been initiated/recorded.
+- `PaymentAuthorized` and `PaymentCaptured` are **two different milestones** in the payment workflow.
+- `OrderPaid` can belong to Orders if Orders defines “paid” based on confirmed payment data; it is not automatically synonymous with `PaymentSettled`.
+- `InventoryReserved` belongs to Inventory and only asserts inventory reservation, not delivery.
+- `ShipmentDispatched` should only be published when the shipping handover is genuinely complete as defined by Fulfillment.
 
-Nếu chỉ có một mốc thanh toán mà hệ thống kinh doanh coi là “thu tiền thành công”, có thể đơn giản hóa các event, nhưng phải tài liệu hóa rõ **mốc duy nhất đó là gì**.
+If there is only a single payment milestone that the business considers “funds collected successfully,” you can simplify the events, but you must clearly document **what that single milestone is**.
 
-### Ba sự kiện tên giống nhau nhưng nghĩa khác nhau
+### Three similarly named events with different meanings
 
 ```text
-PaymentRequested    : yêu cầu xử lý thanh toán đã được ghi nhận
-PaymentAuthorized   : nguồn tiền/ủy quyền được xác nhận theo quy tắc provider
-PaymentCaptured     : việc capture được provider xác nhận thành công
+PaymentRequested    : payment processing request has been recorded
+PaymentAuthorized   : funds/authorization confirmed according to provider rules
+PaymentCaptured     : capture confirmed successful by the provider
 ```
 
-Nếu listener của Logistics chuẩn bị xuất hàng khi nghe `PaymentRequested`, nó có thể xuất hàng trước khi khách thanh toán. Vì thế, naming convention giúp bảo vệ business invariant, không chỉ giúp code đẹp.
+If a Logistics listener prepares shipment upon hearing `PaymentRequested`, it could ship goods before the customer has paid. Thus, naming conventions help protect business invariants, not just make code look pretty.
 
-## 8. Event type đặt ở đâu trong Spring Modulith?
+## 8. Where should event types be placed in Spring Modulith?
 
-Với quy ước phát hiện module mặc định, một module thường tương ứng một package trực tiếp dưới package gốc của ứng dụng. Type event cho module khác sử dụng nên thuộc **API công khai của module** hoặc một named interface được công bố rõ ràng.
+With the default module detection convention, a module typically corresponds to a direct subpackage under the application's root package. Event types intended for other modules should belong to the **module's public API** or a clearly declared named interface.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── orders
-│   ├── OrderConfirmed.java             # contract công khai
+│   ├── OrderConfirmed.java             # public contract
 │   └── internal
 │       ├── OrderApplicationService.java
 │       ├── Order.java
@@ -266,26 +266,26 @@ com.example.shop
         └── OrderConfirmedListener.java
 ```
 
-Tên type `com.example.shop.orders.OrderConfirmed` cho biết **module sở hữu contract**. Không cần đặt class trong `orders.internal` rồi cho Notifications import; như vậy consumer đã phụ thuộc vào implementation detail của module khác.
+The type name `com.example.shop.orders.OrderConfirmed` indicates **the module that owns the contract**. There is no need to place the class in `orders.internal` and have Notifications import it; doing so makes the consumer depend on another module's implementation detail.
 
-Nếu team thích đưa event vào package `orders.events`, có thể công bố package này bằng `@NamedInterface` của Spring Modulith ở `package-info.java`:
+If the team prefers placing events in an `orders.events` package, this package can be exposed using Spring Modulith's `@NamedInterface` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ```
 
-Khi đó `OrderConfirmed` nằm trong package công khai có tên `events`. Cách tổ chức package phải thống nhất với cấu hình module thực tế; không phải mọi package con tự động thuộc API public của Spring Modulith.
+Then `OrderConfirmed` resides in a public package named `events`. Package organization must align with the actual module configuration; not every subpackage automatically belongs to Spring Modulith's public API.
 
-### Tên sự kiện và tên Java package không có cùng nhiệm vụ
+### Event names and Java package names do not have the same job
 
-Tên **class** trả lời “sự thật gì vừa xảy ra?”. Tên **package** trả lời “sự thật do ai sở hữu, API nằm ở đâu?”. Cả hai cùng cần thiết để thể hiện ranh giới.
+The **class** name answers “what fact just happened?” The **package** name answers “who owns the fact, and where is the API located?” Both are needed to express boundaries.
 
-Ví dụ một event không cần đổi tên thành `OrdersOrderConfirmed` nếu package `orders` đã xác định rõ ngữ cảnh. Tuy nhiên, nếu có hai ngữ cảnh đều có `OrderConfirmed` nhưng nghĩa khác nhau, dùng package/namespace riêng là điều cần thiết; không ép chúng dùng chung một contract chỉ vì cùng tên đơn giản.
+For example, an event does not need to be renamed `OrdersOrderConfirmed` if the `orders` package already establishes the context. However, if two contexts both have an `OrderConfirmed` with different meanings, using separate packages/namespaces is necessary; do not force them to share a single contract just because they share a simple name.
 
-## 9. Mô hình event Java với tên phản ánh nghiệp vụ
+## 9. Java event model with a business-reflective name
 
-Ví dụ cho event “đơn đã được xác nhận”:
+Example for the “order has been confirmed” event:
 
 ```java
 package com.example.shop.orders;
@@ -300,19 +300,19 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Tách biệt ba tầng định danh:
+Separate three layers of identification:
 
-- **Tên type** `OrderConfirmed`: loại sự thật nghiệp vụ.
-- **`eventId`**: định danh một lần phát sinh event; khi giao lại đúng event đó phải giữ cùng ID.
-- **`orderId`**: định danh aggregate liên quan; một Order có thể phát nhiều loại sự kiện qua các mốc nghiệp vụ khác nhau.
+- **Type name** `OrderConfirmed`: the kind of business fact.
+- **`eventId`**: identifier for a specific event occurrence; redelivering that exact event must preserve the same ID.
+- **`orderId`**: identifier of the related aggregate; one Order can publish multiple event types across different business milestones.
 
-`occurredAt` ghi thời điểm publisher ghi nhận sự kiện. Nó hữu ích cho truy vết, nhưng không tự bảo đảm thứ tự xử lý giữa các listener bất đồng bộ. Khi thực sự cần ordering theo aggregate, thiết kế thêm cơ chế version/sequence phù hợp với nguồn sở hữu state.
+`occurredAt` records when the publisher recorded the event. It is useful for tracing, though it does not by itself guarantee processing order across asynchronous listeners. When per-aggregate ordering is truly required, design an appropriate version/sequence mechanism aligned with the state owner.
 
-Tất cả trường cần có định nghĩa: `confirmedAmount` là số tiền đã chốt ở mốc xác nhận, không được dùng như giá trị tổng tiền hiện tại luôn đồng bộ. Payload là dữ liệu của một sự thật tại thời điểm phát sinh; tránh gửi nguyên entity JPA hoặc object mutable sang module khác.
+All fields should have clear definitions: `confirmedAmount` is the amount finalized at the confirmation milestone, and should not be used as an always-synchronized current total. The payload is data about a fact at the time of publication; avoid passing full JPA entities or mutable objects to other modules.
 
-## 10. Tên phải khớp vị trí phát event và transaction
+## 10. Names must match the publishing point and transaction
 
-Hãy nhìn vào publisher:
+Look at the publisher:
 
 ```java
 package com.example.shop.orders.internal;
@@ -347,10 +347,10 @@ public class OrderApplicationService {
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
         if (order.isConfirmed()) {
-            return; // Không có chuyển trạng thái mới.
+            return; // No new state transition.
         }
 
-        order.confirm(); // Có thể từ chối nếu điều kiện domain chưa hợp lệ.
+        order.confirm(); // May reject if domain conditions are not yet valid.
         orders.save(order);
 
         events.publishEvent(new OrderConfirmed(
@@ -360,11 +360,11 @@ public class OrderApplicationService {
 }
 ```
 
-Ví dụ giả định các type `Order`, `OrderRepository` và bean `Clock` đã tồn tại. `Order.confirm()` chịu trách nhiệm kiểm tra nghiệp vụ trước khi đổi state. Publisher chỉ tạo `OrderConfirmed` sau khi lời gọi domain xác nhận thành công.
+The example assumes types `Order`, `OrderRepository`, and a `Clock` bean already exist. `Order.confirm()` is responsible for checking business rules before changing state. The publisher only creates `OrderConfirmed` after the domain confirmation call succeeds.
 
-**Điểm cần nhớ:** `events.publishEvent(...)` xảy ra trong transaction đang mở, nên lời gọi publish chưa đồng nghĩa transaction đã commit. Nếu consumer cần phản ứng **sau khi state của Orders đã commit**, có thể dùng transactional event listener ở phase `AFTER_COMMIT` hoặc `@ApplicationModuleListener`.
+**Key point to remember:** `events.publishEvent(...)` runs inside the open transaction, so calling publish does not yet mean the transaction has committed. If consumers need to react **after Orders' state has committed**, you can use a transactional event listener in the `AFTER_COMMIT` phase or `@ApplicationModuleListener`.
 
-Ví dụ listener thuộc Notifications:
+Example listener in Notifications:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -388,62 +388,62 @@ class OrderConfirmedListener {
 }
 ```
 
-`@ApplicationModuleListener` hỗ trợ listener chạy bất đồng bộ, sau commit và trong transaction riêng. `scheduleIfAbsent` là phương thức minh họa phải được triển khai theo quy tắc của Notifications, có bảo vệ idempotency và trạng thái gửi phù hợp.
+`@ApplicationModuleListener` supports running the listener asynchronously, after commit, and in its own transaction. `scheduleIfAbsent` is an illustrative method that must be implemented according to Notifications' rules, with idempotency protection and appropriate delivery status tracking.
 
-Nếu Orders rollback, transactional listener sau commit không nên xử lý `OrderConfirmed` như một sự thật đã được commit. Nếu Orders đã commit nhưng Notifications lỗi, tên `OrderConfirmed` vẫn đúng: lỗi gửi thông báo không thay đổi sự thật đơn đã được xác nhận.
+If Orders rolls back, a post-commit transactional listener should not process `OrderConfirmed` as a committed fact. If Orders commits but Notifications fails, the name `OrderConfirmed` remains accurate: a notification failure does not alter the fact that the order was confirmed.
 
-### Đừng đặt tên dựa trên kết quả của listener
+### Do not name an event after the listener's outcome
 
-Một listener nhận `OrderConfirmed` để **lên lịch** email. Không nên gọi event đầu vào là `OrderConfirmationEmailSent` vì tên ấy khẳng định một hành động chưa xảy ra. Khi Notifications thật sự hoàn thành một mốc, nó mới có thể phát event thuộc domain của mình, ví dụ `OrderConfirmationEmailQueued` hoặc `OrderConfirmationEmailAcceptedByProvider`, với tiêu chí phát rõ ràng.
+A listener receives `OrderConfirmed` to **schedule** an email. Do not call the incoming event `OrderConfirmationEmailSent` because that name asserts an action that has not happened yet. Only when Notifications actually completes a milestone can it publish an event from its own domain, such as `OrderConfirmationEmailQueued` or `OrderConfirmationEmailAcceptedByProvider`, with clear publishing criteria.
 
-## 11. Tên event trong xử lý lỗi, retry và công bố lại
+## 11. Event names in error handling, retries, and republication
 
-Event là lời khẳng định về nghiệp vụ; publication là một tiến trình kỹ thuật. Hai vấn đề có tên gọi khác nhau:
+An event is a business assertion; publication is a technical process. The two concerns have different names:
 
-| Thực thể | Ví dụ | Tương ứng câu hỏi |
+| Entity | Example | Corresponding question |
 | --- | --- | --- |
-| Domain event | `OrderConfirmed` | Đơn hàng đã được xác nhận chưa? |
-| Publication record | Một publication đang chờ Notifications xử lý | Event đã được consumer đó xử lý hoàn tất chưa? |
-| Retry attempt | Lần thử giao lại `OrderConfirmed` | Có cần thử xử lý lại publication đang lỗi? |
-| Consumer state | `Notification.status = PENDING` | Module Notifications đang ở bước nào? |
+| Domain event | `OrderConfirmed` | Has the order been confirmed? |
+| Publication record | A publication awaiting processing by Notifications | Has that consumer finished processing the event? |
+| Retry attempt | Redelivery attempt for `OrderConfirmed` | Does the failed publication need to be retried? |
+| Consumer state | `Notification.status = PENDING` | What step is the Notifications module at? |
 
-**Không tạo event mới mang tên `OrderConfirmedRetry` chỉ vì một consumer xử lý thất bại.** Hãy xử lý lại publication của **cùng** sự kiện, giữ `eventId` cũ và bảo vệ consumer trước việc nhận trùng.
+**Do not create a new event named `OrderConfirmedRetry` just because a consumer failed to process it.** Reprocess the publication of the **same** event, keep the original `eventId`, and protect the consumer against duplicate delivery.
 
-Trong Spring Modulith, **Event Publication Registry** có thể giúp theo dõi publication tới transactional listener và những publication chưa hoàn thành khi cấu hình cơ chế lưu trữ phù hợp. Hệ thống có thể vận hành retry/republication theo khả năng và cấu hình của phiên bản đang dùng. Registry không tự bảo đảm exactly-once, vì consumer vẫn có thể nhận lại sự kiện sau khi đã hoàn tất một phần xử lý.
+In Spring Modulith, the **Event Publication Registry** can help track publications to transactional listeners and incomplete publications when an appropriate persistence mechanism is configured. The system can perform retries/republication according to the capabilities and configuration of the version in use. The registry does not by itself guarantee exactly-once delivery, because a consumer can still receive the event again after completing partial processing.
 
-Nếu Payments cần thông báo rằng một giao dịch **bị từ chối vì lý do nghiệp vụ**, `PaymentDeclined` có thể là một event riêng. Nếu HTTP call timeout và chưa biết giao dịch thành công hay thất bại, không nên phát `PaymentFailed` như một khẳng định chắc chắn khi chưa đối soát kết quả.
+If Payments needs to announce that a transaction was **declined for a business reason**, `PaymentDeclined` can be a separate event. If an HTTP call times out and it is unknown whether the transaction succeeded or failed, do not publish `PaymentFailed` as a definitive assertion before reconciling the outcome.
 
-Tên `PaymentFailed` chỉ phù hợp khi team định nghĩa rõ failure là kết quả cuối cùng nào và có bằng chứng rằng kết quả ấy đã xảy ra. Tương tự, `ShipmentDeliveryFailed` cần phân biệt nỗ lực giao thất bại với toàn bộ đơn hàng không thể giao.
+The name `PaymentFailed` is only appropriate when the team clearly defines which final outcome constitutes failure and has evidence that that outcome occurred. Similarly, `ShipmentDeliveryFailed` needs to distinguish a failed delivery attempt from an entire order being undeliverable.
 
-## 12. Xử lý thay đổi ý nghĩa, đổi tên và version
+## 12. Handling meaning changes, renaming, and versioning
 
-Khi một event đã được module khác subscribe, tên, payload và điều kiện phát trở thành API. Đổi tên một Java class làm thay đổi import và có thể ảnh hưởng dữ liệu serialized của các publication đã lưu.
+Once an event is subscribed to by other modules, its name, payload, and publishing conditions become an API. Renaming a Java class changes imports and can affect serialized data of stored publications.
 
-### Trường hợp chỉ cần làm rõ tài liệu
+### When only documentation clarification is needed
 
-`OrderPlaced` được phát sau khi Orders tiếp nhận thành công một đơn. Team thêm consumer mới để xây báo cáo nhưng không thay mốc nghiệp vụ. Có thể giữ nguyên tên và làm rõ tài liệu contract, field và test.
+`OrderPlaced` is published after Orders successfully accepts an order. The team adds a new consumer to build reports without changing the business milestone. You can keep the name unchanged and clarify the contract documentation, fields, and tests.
 
-### Trường hợp phải phân tách mốc
+### When milestones must be split
 
-Ban đầu hệ thống dùng `OrderCompleted` cho lúc đơn được đóng gói. Sau đó nghiệp vụ bổ sung khâu giao hàng và “completed” nay được hiểu là đã giao. Giữ cùng tên cho hai ý nghĩa khác nhau sẽ phá vỡ các consumer đang nghe.
+Initially, the system used `OrderCompleted` for when an order was packed. Later, the business added a delivery step and “completed” came to mean delivered. Keeping the same name for two different meanings will break existing listeners.
 
-Có thể chọn:
+You can choose:
 
-- `OrderPacked` khi đóng gói hoàn tất.
-- `ShipmentDelivered` khi giao hàng được xác nhận thành công.
-- `OrderCompleted` chỉ khi điều kiện hoàn tất của Orders thỏa mãn và được định nghĩa công khai.
+- `OrderPacked` when packing is complete.
+- `ShipmentDelivered` when delivery is confirmed successful.
+- `OrderCompleted` only when Orders' completion criteria are met and publicly defined.
 
-Việc chuyển đổi nên bao gồm phân tích consumer hiện có, thời gian tồn tại của publication cũ, dữ liệu event được lưu, serialization và chiến lược chuyển tiếp phù hợp. Không đổi tên máy móc theo một bảng find/replace rồi coi contract đã được migration an toàn.
+Transitioning should include analyzing existing consumers, the retention period of old publications, stored event data, serialization, and an appropriate migration strategy. Do not mechanically rename via find-and-replace and assume the contract has been safely migrated.
 
-### Tên event với version trong integration event
+### Event names and versioning in integration events
 
-Với event chỉ dùng nội bộ, thường ưu tiên tên theo nghiệp vụ ổn định và quản lý schema thay vì thêm hậu tố phiên bản vào mọi type. Nếu event được phát ra Kafka/broker cho hệ thống khác, convention như `order.confirmed.v1` ở message type hoặc metadata có thể hữu ích tùy contract liên hệ; **transport schema version khác với ý nghĩa nghiệp vụ**.
+For internal-only events, stable business names and schema management are generally preferred over appending version suffixes to every type. If events are published to Kafka/a broker for external systems, a convention such as `order.confirmed.v1` in the message type or metadata may be useful depending on the integration contract; **transport schema version differs from business meaning**.
 
-Không tạo `OrderConfirmedV2` chỉ để thêm một field trong Java nếu cơ chế tương thích còn có thể được giữ. Nhưng khi **ý nghĩa mốc nghiệp vụ thay đổi**, cần xem lại contract, có thể phải đặt tên khác chứ không chỉ tăng số version.
+Do not create `OrderConfirmedV2` just to add a field in Java if compatibility mechanisms can still be maintained. However, when **the meaning of the business milestone changes**, review the contract—you may need a different name rather than merely bumping a version number.
 
-## 13. Đặt tên cho event tổng quát và event audit
+## 13. Naming generic events and audit events
 
-Không phải event nào cũng cần nhiều ngữ nghĩa domain. Một hệ thống audit có thể cần ghi lại mọi thay đổi state:
+Not every event requires rich domain semantics. An audit system may need to record every state change:
 
 ```java
 public record OrderStatusChanged(
@@ -454,37 +454,37 @@ public record OrderStatusChanged(
 ) {}
 ```
 
-Tên `OrderStatusChanged` mô tả một thay đổi tổng quát và có thể phù hợp cho audit hoặc read model. Nhưng nếu Fulfillment cần biết “đã được thanh toán”, đừng ép nó tự so sánh `newStatus.equals("PAID")` rồi suy ra tất cả quy tắc. Một event cụ thể như `OrderPaid` thường truyền ý nghĩa đúng hơn cho nghiệp vụ phụ thuộc mốc đó.
+The name `OrderStatusChanged` describes a generic change and can suit auditing or a read model. However, if Fulfillment needs to know “paid,” do not force it to compare `newStatus.equals("PAID")` and infer all the rules itself. A specific event like `OrderPaid` usually conveys the right meaning for business logic depending on that milestone.
 
-Có thể dùng hai loại event khác nhau nếu thực sự có hai mục đích:
+You can use two different event types if there are genuinely two purposes:
 
-- Event tổng quát phục vụ audit hoặc đồng bộ dữ liệu.
-- Event nghiệp vụ cụ thể phục vụ giao tiếp có ý nghĩa với các module khác.
+- A generic event for auditing or data synchronization.
+- A specific business event for meaningful communication with other modules.
 
-Đây là lựa chọn thiết kế, không phải yêu cầu phát **hai event cho mọi thay đổi**. Quan trọng là tránh trùng lặp không cần thiết và định nghĩa rõ publisher sở hữu mỗi contract.
+This is a design choice, not a requirement to publish **two events for every change**. The key is to avoid unnecessary duplication and clearly define which publisher owns each contract.
 
-### Domain event khác technical event
+### Domain events differ from technical events
 
-Một event kỹ thuật như `DatabaseConnectionLost` có thể dùng cho giám sát, còn `OrderConfirmed` là sự thật nghiệp vụ. Không nên đặt cả hai vào cùng một namespace mang nghĩa “domain events” nếu các consumer và policy của chúng khác nhau.
+A technical event like `DatabaseConnectionLost` can be used for monitoring, whereas `OrderConfirmed` is a business fact. Do not place both in the same namespace meant for “domain events” if their consumers and policies differ.
 
-Cũng không đổi `OrderConfirmed` thành `KafkaOrderConfirmed` chỉ vì đổi cách vận chuyển. Spring application event mặc định nằm trong tiến trình; nếu cần externalization ra ngoài ứng dụng, có thể dùng các cơ chế integration bổ sung nhưng vẫn nên bảo toàn ngữ nghĩa tên.
+Likewise, do not rename `OrderConfirmed` to `KafkaOrderConfirmed` just because the transport mechanism changes. Spring application events are in-process by default; if externalization outside the application is needed, additional integration mechanisms can be used while still preserving the semantic name.
 
-## 14. Kiểm thử sự đúng đắn của tên event
+## 14. Testing the correctness of event names
 
-Một tên chỉ có giá trị khi code phát event đúng thời điểm. Test nên kiểm tra **cả điều kiện nghiệp vụ lẫn sự kiện đã publish**:
+A name is only valuable when code publishes the event at the right moment. Tests should verify **both the business conditions and the published event**:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Đơn đủ điều kiện xác nhận và transaction commit | Có `OrderConfirmed` tương ứng với lần xác nhận thành công |
-| Đơn không hợp lệ | Không phát `OrderConfirmed` như một sự thật đã xảy ra |
-| Gọi `confirm` lần hai nhưng không đổi state | Không phát lần xác nhận mới |
-| Hai request cạnh tranh xác nhận | Cơ chế đồng thời bảo vệ invariant, tránh sự kiện nghiệp vụ trùng |
-| Transaction rollback | Listener `AFTER_COMMIT` không xử lý việc xác nhận bị rollback |
-| Publication được giao lại | Listener idempotent, không nhân đôi side effect |
-| Event đến trễ sau `OrderCancelled` | Consumer không suy diễn trạng thái hiện tại chỉ từ event cũ |
-| Thay đổi tên hoặc trigger | Test hợp đồng giữa các module được cập nhật cùng chiến lược migration |
+| Order is eligible for confirmation and transaction commits | An `OrderConfirmed` corresponding to the successful confirmation is present |
+| Order is invalid | `OrderConfirmed` is not published as an occurred fact |
+| Calling `confirm` a second time without state change | No new confirmation event is published |
+| Two concurrent confirmation requests | Concurrency control protects the invariant, avoiding duplicate business events |
+| Transaction rolls back | `AFTER_COMMIT` listener does not process the rolled-back confirmation |
+| Publication is redelivered | Listener is idempotent and does not duplicate side effects |
+| Event arrives late after `OrderCancelled` | Consumer does not infer current state solely from the old event |
+| Name or trigger changes | Cross-module contract tests are updated alongside a migration strategy |
 
-Một cách để kiểm tra ranh giới module là dùng Spring Modulith:
+One way to verify module boundaries is with Spring Modulith:
 
 ```java
 import com.example.shop.ShopApplication;
@@ -499,27 +499,27 @@ class ModuleBoundaryTest {
 }
 ```
 
-Kiểm tra kiến trúc giúp phát hiện một số dạng phụ thuộc sai ranh giới (ví dụ consumer import type nội bộ). Nhưng nó **không** chứng minh `OrderConfirmed` chỉ được phát khi xác nhận thành công. Cần thêm test nghiệp vụ và integration test.
+Architecture tests help detect certain kinds of boundary violations (for example, a consumer importing an internal type). However, they **do not** prove that `OrderConfirmed` is only published when confirmation succeeds. Business and integration tests are also required.
 
-Với xử lý sau commit và bất đồng bộ, hãy dùng test chờ **điều kiện cuối cùng với timeout hữu hạn**. Đừng giả định listener đã xử lý xong ngay khi `publishEvent` trả về. Nếu test bọc trong một transaction tự rollback thì listener `AFTER_COMMIT` có thể không chạy.
+For post-commit and asynchronous processing, use tests that wait for **the eventual condition with a finite timeout**. Do not assume the listener has finished as soon as `publishEvent` returns. If a test is wrapped in a self-rolling-back transaction, `AFTER_COMMIT` listeners may not execute.
 
-## 15. Bài thực hành: đặt tên từ mô tả nghiệp vụ
+## 15. Practice exercises: naming from business descriptions
 
-### Bài 1 — Hệ thống đăng ký khóa học
+### Exercise 1 — Course enrollment system
 
-Quy trình:
+Workflow:
 
-1. Học viên gửi yêu cầu đăng ký.
-2. Nền tảng chấp nhận đăng ký.
-3. Thanh toán được xác nhận.
-4. Học viên được cấp quyền truy cập.
-5. Học viên hoàn thành khóa học.
+1. A student submits an enrollment request.
+2. The platform accepts the enrollment.
+3. Payment is confirmed.
+4. The student is granted access.
+5. The student completes the course.
 
-Đề xuất các tên như `EnrollmentRequested`, `EnrollmentAccepted`, `PaymentCaptured`, `CourseAccessGranted`, `CourseCompleted`, **nhưng chỉ dùng tên tương ứng khi mốc đúng như mô tả**. Viết cho mỗi tên: module sở hữu, điều kiện phát, một điều consumer không được suy ra.
+Names such as `EnrollmentRequested`, `EnrollmentAccepted`, `PaymentCaptured`, `CourseAccessGranted`, and `CourseCompleted` can be proposed, **but only use each name when the milestone matches the description**. Write for each name: owning module, publishing condition, and one thing consumers must not infer.
 
-### Bài 2 — Sửa tên mơ hồ
+### Exercise 2 — Fixing ambiguous names
 
-Cho danh sách:
+Given the list:
 
 ```text
 UpdateOrderEvent
@@ -529,29 +529,29 @@ InventoryUpdatedEvent
 ShipmentProcessEvent
 ```
 
-Với mỗi tên, hãy chỉ ra: đây là command hay event? Điều gì thực tế đã xảy ra? Consumer nào quan tâm? Sau đó đề xuất một hoặc nhiều tên mới dựa trên các mốc đã xác định, tránh đổi tên theo phỏng đoán.
+For each name, identify: is this a command or an event? What actually happened? Which consumers care? Then propose one or more new names based on identified milestones, avoiding guesswork renaming.
 
-### Bài 3 — Có nên phát event “thất bại”?
+### Exercise 3 — Should a “failed” event be published?
 
-Một provider trả HTTP timeout khi hệ thống gọi capture thanh toán. Thảo luận vì sao **không thể kết luận** `PaymentCaptureFailed` chỉ từ timeout; đề xuất state theo dõi kết quả chưa rõ và một cơ chế đối soát. Khi provider trả kết quả từ chối chắc chắn, tên event nào phù hợp hơn?
+A provider returns an HTTP timeout when the system calls payment capture. Discuss why `PaymentCaptureFailed` **cannot be concluded** solely from a timeout; propose a state to track the unknown result and a reconciliation mechanism. When the provider returns a definite rejection, what event name is more appropriate?
 
-### Bài 4 — Thêm consumer mới
+### Exercise 4 — Adding a new consumer
 
-Orders phát `OrderConfirmed` cho Notifications. Nay team muốn module Loyalty cộng điểm khi đơn thanh toán xong. Loyalty có nên dựa trên `OrderConfirmed`? Điều kiện được cộng điểm là gì? Có cần một event từ Payments hoặc `OrderPaid` từ Orders không? Câu trả lời phải dựa trên nghiệp vụ, không dựa trên mong muốn tái sử dụng tên có sẵn.
+Orders publishes `OrderConfirmed` for Notifications. Now the team wants the Loyalty module to award points once the order is paid. Should Loyalty rely on `OrderConfirmed`? What is the condition for awarding points? Is an event from Payments or `OrderPaid` from Orders needed? The answer must be grounded in business semantics, not the desire to reuse an existing name.
 
-## 16. Checklist để review tên event
+## 16. Checklist for reviewing event names
 
-Trước khi merge một event contract mới, người review có thể dùng danh sách sau:
+Before merging a new event contract, reviewers can use the following list:
 
-- [ ] Tên thể hiện một sự thật nghiệp vụ **đã xảy ra**, không ra lệnh cho consumer.
-- [ ] Có danh từ/chủ thể nghiệp vụ rõ ràng.
-- [ ] Động từ/kết quả được dùng nhất quán với thuật ngữ của domain.
-- [ ] Mốc phát hành cụ thể, có thể viết câu “chỉ phát khi…” và viết test cho câu đó.
-- [ ] Publisher đúng module sở hữu sự thật; consumer không import repository/entity nội bộ.
-- [ ] Không đánh đồng “đã yêu cầu”, “đang xử lý”, “đã chấp thuận” và “đã hoàn tất”.
-- [ ] Tên không tự gắn vào email, broker, retry hay implementation detail không thuộc sự thật nghiệp vụ.
-- [ ] Payload chỉ chứa thông tin cần thiết và nêu rõ nghĩa của dữ liệu tại thời điểm phát.
-- [ ] Điều kiện rollback, duplicate delivery, xử lý muộn được hiểu đúng.
-- [ ] Nếu đã có consumer, thay đổi tên/ý nghĩa đã được đánh giá tương thích và migration.
+- [ ] The name expresses a business fact **that has occurred**, without commanding consumers.
+- [ ] It has a clear business noun/subject.
+- [ ] The verb/outcome is used consistently with domain terminology.
+- [ ] The publishing milestone is specific, expressible as “published only when…” and testable against that statement.
+- [ ] The publisher is the module that owns the fact; consumers do not import internal repositories/entities.
+- [ ] Does not conflate “requested,” “processing,” “approved,” and “completed.”
+- [ ] The name does not couple itself to email, broker, retry, or implementation details outside the business fact.
+- [ ] The payload contains only necessary information and clearly states the meaning of the data at publication time.
+- [ ] Rollback, duplicate delivery, and late processing conditions are properly understood.
+- [ ] If consumers already exist, name/meaning changes have been assessed for compatibility and migration.
 
-**Ghi nhớ:** `OrderConfirmed` không có nghĩa “hãy xác nhận đơn”, “đơn hiện vẫn được xác nhận” hay “email đã gửi”. Nó có nghĩa: **Orders đã xác nhận đơn ở một mốc nghiệp vụ xác định**. Một tên event rõ ràng giúp Spring Modulith giữ các module ít phụ thuộc, còn transaction sau commit, registry, retry, idempotency và kiểm thử giúp thông điệp ấy được xử lý đáng tin cậy.
+**Key takeaway:** `OrderConfirmed` does not mean “please confirm the order,” “the order is still currently confirmed,” or “the email was sent.” It means: **Orders confirmed the order at a defined business milestone**. A clear event name helps Spring Modulith keep modules loosely coupled, while post-commit transactions, the registry, retries, idempotency, and testing ensure that message is processed reliably.

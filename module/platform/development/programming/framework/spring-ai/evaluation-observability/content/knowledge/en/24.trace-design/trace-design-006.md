@@ -1,96 +1,96 @@
-# Sampling theo lưu lượng và nhu cầu điều tra
+# Sampling by Traffic Volume and Investigation Needs
 
-Khi ứng dụng Spring AI bắt đầu nhận nhiều request, giữ lại 100% traces có thể làm tăng đáng kể dung lượng export, chi phí lưu trữ và tải lên collector. Nhưng giảm sampling quá mạnh lại khiến nhóm vận hành không tìm thấy trace của lỗi hiếm, tool call bất thường hoặc một lần RAG trả lời sai. Câu hỏi thiết kế không chỉ là “lấy mẫu bao nhiêu phần trăm?” mà là **giữ trace nào để vừa quan sát được xu hướng theo lưu lượng, vừa có đủ bằng chứng khi cần điều tra?**
+When a Spring AI application begins handling high request volume, retaining 100% of traces can substantially inflate export bandwidth, storage cost, and collector load. Yet cutting sampling too aggressively leaves operations teams unable to find traces for rare errors, unusual tool calls, or a misbehaving RAG response. The design question is not merely "what percentage should we sample?" but **which traces should we keep so we both track traffic trends and preserve enough evidence for investigations?**
 
-Bài học thuộc chương **Thiết kế trace** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module học cách đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ qua các phiên bản prompt, model và pipeline. Vì vậy, sampling cần được thiết kế cùng với SLO, evaluation coverage và ngân sách telemetry.
+This lesson belongs to the **Trace Design** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. The module teaches evaluating Spring AI application quality with datasets, relevance, fact checking, and RAG/tool-calling tests, while tracking metrics, traces, cost, and latency across prompt, model, and pipeline versions. Therefore, sampling must be designed alongside SLOs, evaluation coverage, and telemetry budgets.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt head sampling, tail sampling, parent-based sampling và trace ID ratio sampling.
-- Chọn sampling rate theo lưu lượng, chi phí, độ hiếm của lỗi và mục đích điều tra.
-- Cấu hình sampling cơ bản trong Spring Boot/Micrometer và hiểu vai trò của OpenTelemetry Collector.
-- Giữ các spans của một trace nhất quán qua nhiều service.
-- Kết hợp sampling với error/latency policies, canary release và incident investigation.
-- Bảo đảm sampling không làm sai pass rate, valid coverage hoặc kết quả evaluation dataset.
+- Distinguish head sampling, tail sampling, parent-based sampling, and trace ID ratio sampling.
+- Choose sampling rates based on traffic volume, cost, error rarity, and investigation goals.
+- Configure basic sampling in Spring Boot/Micrometer and understand the role of the OpenTelemetry Collector.
+- Keep spans within a trace consistent across multiple services.
+- Combine sampling with error/latency policies, canary releases, and incident investigations.
+- Ensure sampling never distorts pass rates, valid coverage, or evaluation dataset results.
 
-## 1. Sampling giải quyết bài toán nào?
+## 1. What problem does sampling solve?
 
-Một **trace** có thể chứa HTTP server span, RAG spans, database/client spans, model calls, tool executions và các spans của dịch vụ downstream. Khi traffic tăng, số trace được tạo mỗi giây tăng theo. Sampling chọn một phần traces để lưu/đọc chi tiết.
+A single **trace** can hold HTTP server spans, RAG spans, database/client spans, model calls, tool executions, and downstream service spans. As traffic grows, traces generated per second grow accordingly. Sampling selects a subset of traces to store and inspect in detail.
 
-Sampling giúp:
+Sampling helps:
 
-- Giảm lượng telemetry gửi từ ứng dụng tới collector/backend.
-- Giảm dung lượng lưu trữ và chi phí truy vấn.
-- Giữ đủ traces đại diện cho lưu lượng thông thường.
-- Ưu tiên traces lỗi, chậm hoặc thuộc operation có rủi ro cao nếu dùng policy phù hợp.
-- Duy trì khả năng điều tra thay đổi prompt, model, index và pipeline.
+- Reduce telemetry volume sent from applications to collectors/backends.
+- Lower storage and query costs.
+- Retain enough representative traces for normal traffic.
+- Prioritize error, slow, or high-risk operation traces when using suitable policies.
+- Maintain visibility to investigate changes across prompts, models, indexes, and pipelines.
 
-Sampling **không phải** cơ chế đếm request, đánh giá chất lượng hoặc thay thế metrics. Nếu chỉ giữ 10% traces thì không thể lấy số traces đã lưu làm tổng request count, cũng không thể tính evaluation pass rate bằng số verdict xuất hiện trong những traces được sample.
+Sampling is **not** a mechanism for counting requests, grading quality, or replacing metrics. If you keep only 10% of traces, you cannot use stored trace counts as total request counts, nor compute evaluation pass rates from verdicts found inside sampled traces.
 
-### 1.1. Bốn lớp dữ liệu cần phân biệt
+### 1.1. Four data layers to distinguish
 
-| Dữ liệu | Vai trò | Có phụ thuộc trace sampling? |
+| Data | Role | Dependent on trace sampling? |
 |---|---|---|
-| Metrics | Đếm request, error, latency distribution, token/cost | Không nên |
-| Traces | Điều tra một execution cụ thể | Có |
-| Logs | Chi tiết sự kiện/lỗi, thường gắn trace/span ID | Có thể, tùy pipeline |
-| Evaluation results | PASS/FAIL/INVALID/ERROR và provenance của từng case | Không |
+| Metrics | Counting requests, errors, latency distributions, tokens/cost | Should not be |
+| Traces | Investigating a specific execution | Yes |
+| Logs | Event/error details, often tagged with trace/span IDs | Possibly, depending on pipeline |
+| Evaluation results | PASS/FAIL/INVALID/ERROR and per-case provenance | No |
 
-Ví dụ: API nhận 10.000 request, sampling 10% nên backend chỉ lưu khoảng 1.000 traces nếu xác suất lấy mẫu áp dụng đều. Counter request vẫn phải ghi nhận 10.000; histogram latency vẫn phải nhận toàn bộ observations; evaluation result store vẫn phải lưu toàn bộ cases thuộc run.
+Example: an API receives 10,000 requests with 10% uniform sampling, so the backend retains roughly 1,000 traces. Request counters must still record 10,000; latency histograms must still receive every observation; and the evaluation result store must still store every case in the run.
 
-### 1.2. Sampling rate là xác suất giữ trace
+### 1.2. Sampling rate is the probability of keeping a trace
 
-Nếu xác suất lấy mẫu là \(p\), với \(N\) root traces độc lập, số trace kỳ vọng được giữ:
+With sampling probability \(p\) across \(N\) independent root traces, the expected number of retained traces is:
 
 \[
 E[\text{sampled traces}] = N \times p
 \]
 
-Ví dụ \(N=100.000\), \(p=0{,}05\), kỳ vọng giữ khoảng 5.000 traces. Đây là kỳ vọng thống kê, không cam kết chính xác mỗi ngày có đúng 5.000 trace.
+For example, with \(N=100{,}000\) and \(p=0.05\), we expect roughly 5,000 retained traces. This is a statistical expectation, not a guarantee of exactly 5,000 traces every day.
 
-Với traffic có nhóm rất khác nhau, một tỷ lệ chung có thể bỏ sót nhóm ít request. Ví dụ tool execution chỉ xuất hiện ở 0,2% traffic; sampling ngẫu nhiên 1% có thể không giữ được đủ traces tool để điều tra. Cần cân nhắc stratified sampling hoặc tail policies cho operation đó.
+When traffic spans skewed subgroups, one global rate can miss low-volume groups. For instance, if tool execution appears in only 0.2% of traffic, 1% random sampling may fail to retain enough tool traces for investigation. Consider stratified sampling or tail policies for that operation.
 
-## 2. Hai thời điểm ra quyết định: head và tail sampling
+## 2. Two decision points: head and tail sampling
 
-Điểm khác biệt quan trọng nhất là **sampling quyết định trước hay sau khi biết kết quả của trace**.
+The key distinction is **whether sampling decides before or after knowing the trace outcome**.
 
 ### 2.1. Head sampling
 
-Head sampler quyết định ở lúc trace/root span bắt đầu. Ứng dụng/SDK biết một số metadata ban đầu như service, operation, parent context hoặc trace ID, nhưng chưa biết request sẽ timeout, trả HTTP 500, mất 4 giây hay được judge chấm FAIL.
+A head sampler decides when the trace/root span starts. The app/SDK knows initial metadata like service, operation, parent context, or trace ID, yet does not know whether the request will time out, return HTTP 500, take 4 seconds, or receive a FAIL from the judge.
 
 ```text
-Request bắt đầu
+Request starts
     |
     v
-SDK sampler quyết định giữ/bỏ
+SDK sampler decides keep/drop
     |
-    +---- DROP: spans không được export theo sampling decision
+    +---- DROP: spans are not exported per sampling decision
     |
-    +---- RECORD: spans được ghi và export
+    +---- RECORD: spans are recorded and exported
                    |
                    v
              RAG / model / tool
                    |
                    v
-             kết quả cuối cùng
+             final outcome
 ```
 
-Ưu điểm:
+Advantages:
 
-- Quyết định sớm, giảm overhead và traffic telemetry ngay tại ứng dụng.
-- Dễ triển khai ở SDK/agent, ít phụ thuộc collector.
-- Có thể dùng trace ID ratio sampling để giữ một tỷ lệ ổn định.
-- Parent-based sampling giúp các services trong cùng trace tuân theo quyết định của parent.
+- Decides early, cutting overhead and telemetry traffic right at the application.
+- Simple to configure in SDKs/agents with minimal collector dependency.
+- Can use trace ID ratio sampling to maintain a stable rate.
+- Parent-based sampling keeps services within the same trace aligned with the parent's decision.
 
-Giới hạn:
+Limitations:
 
-- Không thể giữ riêng mọi trace lỗi/chậm nếu lỗi chỉ xuất hiện sau khi quyết định đã được đưa ra.
-- Nếu root bị drop, các child thường không thể tự xuất hiện thành một trace đầy đủ.
-- Một tỷ lệ ngẫu nhiên thấp có thể bỏ qua lỗi hiếm hoặc tool path hiếm.
+- Cannot selectively retain every error/slow trace when failures happen after the decision is made.
+- If the root is dropped, child spans normally cannot appear as a complete trace on their own.
+- Low random rates can miss rare errors or uncommon tool paths.
 
 ### 2.2. Tail sampling
 
-Tail sampler quyết định sau khi collector nhận đủ hoặc đủ phần lớn spans của trace. Nó có thể xem trạng thái cuối, duration, attributes, span errors và số lượng spans để chọn giữ hoặc bỏ.
+A tail sampler decides after the collector receives all or most spans of a trace. It can inspect final status, duration, attributes, span errors, and span count to choose keep or drop.
 
 ```text
 Application SDK (record/export)
@@ -99,71 +99,71 @@ Application SDK (record/export)
 OpenTelemetry Collector
           |
           v
-Tập hợp spans theo trace ID
+Group spans by trace ID
           |
           v
-Chờ decision window / trace completion
+Wait decision window / trace completion
           |
           v
-Áp dụng policy:
+Apply policies:
   - error
-  - latency cao
-  - operation quan trọng
-  - tỷ lệ nền
+  - high latency
+  - critical operation
+  - baseline percentage
           |
      +----+----+
      |         |
     KEEP      DROP
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có thể giữ trace có error hoặc latency cao dù ban đầu chưa biết kết quả.
-- Có thể ưu tiên operation đặc biệt như tool execution hoặc RAG pipeline.
-- Cho phép kết hợp nhiều policy và một tỷ lệ nền.
+- Can retain traces with errors or high latency even when unknown upfront.
+- Can prioritize special operations like tool execution or RAG pipelines.
+- Allows combining multiple policies with a baseline rate.
 
-Chi phí và giới hạn:
+Costs and limitations:
 
-- Ứng dụng vẫn phải record/export spans tới collector; tail sampling không loại bỏ toàn bộ overhead phía SDK/network trước collector.
-- Collector cần bộ nhớ để giữ traces trong decision window.
-- Trace spans có thể đến trễ hoặc không đến đủ; policy có thể quyết định trên trace không hoàn chỉnh.
-- Cần phân phối tất cả spans của cùng trace tới cùng tail-sampling instance/shard (trace affinity).
-- Nếu trace kéo dài, streaming hoặc async job lâu, decision window và memory phải được tính toán phù hợp.
+- Applications still record and export spans to the collector; tail sampling does not eliminate SDK/network overhead before the collector.
+- The collector needs memory to buffer traces during the decision window.
+- Spans can arrive late or incomplete; policies may decide on partial traces.
+- All spans of a trace must route to the same tail-sampling instance/shard (trace affinity).
+- Long-lived traces, streaming, or long async jobs require carefully sized decision windows and memory.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick comparison
 
-| Tiêu chí | Head sampling | Tail sampling |
+| Criterion | Head sampling | Tail sampling |
 |---|---|---|
-| Thời điểm quyết định | Khi root span bắt đầu | Sau khi collector nhận spans |
-| Biết error cuối cùng? | Thường chưa | Có thể |
-| Biết latency tổng? | Chưa | Có thể |
-| Giảm export từ SDK? | Có | Thường không, SDK vẫn gửi đến collector |
-| Độ phức tạp hạ tầng | Thấp hơn | Cao hơn |
-| Yêu cầu memory/trace affinity ở collector | Không bắt buộc | Có |
-| Phù hợp | Baseline traffic sampling, giảm telemetry sớm | Giữ lỗi/chậm và điều tra theo outcome |
+| Decision timing | When root span starts | After collector receives spans |
+| Knows final errors? | Usually no | Can inspect |
+| Knows total latency? | No | Can inspect |
+| Cuts SDK export volume? | Yes | Usually no; SDK still ships to collector |
+| Infrastructure complexity | Lower | Higher |
+| Requires collector memory/trace affinity | Not required | Yes |
+| Best suited for | Baseline traffic sampling, early telemetry reduction | Capturing errors/slow traces and outcome-based investigation |
 
-Hai phương pháp có thể kết hợp. Ví dụ SDK dùng head sampling 100% tới collector nội bộ, collector tail-sample để giữ lỗi/chậm và 5% traffic bình thường. Cần lưu ý nếu head sampler đã drop 90% trước collector thì tail sampler không thể khôi phục các traces đó.
+Both approaches can be combined. For example, SDKs head-sample 100% into an internal collector, which tail-samples to keep errors/slow traces plus 5% of normal traffic. Note that if a head sampler already dropped 90% before the collector, the tail sampler cannot recover those dropped traces.
 
-## 3. Các chiến lược sampling thường dùng
+## 3. Common sampling strategies
 
 ### 3.1. Trace ID ratio sampling
 
-Trace ID ratio sampler chọn trace dựa trên một tỷ lệ xác định từ trace ID. Với cùng cấu hình và trace ID, quyết định thường ổn định, giúp các dịch vụ có thể thống nhất sampled decision khi dùng parent-based propagation.
+A trace ID ratio sampler selects traces deterministically from the trace ID against a configured ratio. Given identical config and trace ID, the decision is consistent, allowing services to agree on the sampled decision under parent-based propagation.
 
-Ví dụ:
+Examples:
 
-- 100%: giữ tất cả traces.
-- 20%: giữ khoảng một phần năm.
-- 5%: giữ khoảng một phần hai mươi.
-- 1%: giữ khoảng một phần trăm.
+- 100%: retain all traces.
+- 20%: retain roughly one in five.
+- 5%: retain roughly one in twenty.
+- 1%: retain roughly one in a hundred.
 
-Không nên tự viết random sampling độc lập ở từng span. Nếu root và child tự bốc thăm riêng, một trace có thể chỉ còn một số spans, làm đứt quan hệ và khó điều tra.
+Do not implement independent random sampling per span. If root and children roll dice separately, a trace ends up missing spans, breaking relationships and hindering investigation.
 
 ### 3.2. Parent-based sampling
 
-Parent-based sampler xem quyết định sampled của parent context để tạo child spans nhất quán. Nếu parent được sample, child thường tiếp tục ghi; nếu parent không được sample, child thường không tự xuất hiện.
+A parent-based sampler inspects the parent context's sampled decision so child spans behave consistently. If the parent is sampled, children continue recording; if the parent is not sampled, children do not appear independently.
 
-Đây là cơ chế quan trọng trong hệ thống nhiều service:
+This is vital in multi-service systems:
 
 ```text
 answer-api (root decision: sampled)
@@ -172,56 +172,56 @@ answer-api (root decision: sampled)
   └── model-provider client (child follows parent)
 ```
 
-Nếu mỗi service tự chọn tỷ lệ độc lập, một trace có thể có root ở answer-api nhưng thiếu retriever hoặc model spans. Hãy chọn một điểm quyết định root sampling rõ ràng và propagate sampled flag xuyên dịch vụ.
+If each service picks an independent ratio, traces appear with missing retriever or model branches. Establish a clear root sampling decision point and propagate the sampled flag across services.
 
 ### 3.3. Rate-limited sampling
 
-Rate-limited sampler giới hạn số traces được giữ trong một khoảng thời gian, ví dụ tối đa một số trace mỗi giây hoặc mỗi phút. Nó giúp bảo vệ hệ thống khi traffic tăng đột biến.
+A rate-limited sampler caps retained traces per time interval, such as at most N traces per second or minute. It protects systems during sudden traffic spikes.
 
-Nhưng rate limit thuần túy có thể làm lệch mẫu:
+However, pure rate limiting can skew samples:
 
-- Traffic burst có thể chiếm hết quota.
-- Một operation hiếm có thể bị loại nếu đến sau operation phổ biến.
-- Một service nhiều traffic có thể chiếm toàn bộ ngân sách nếu không phân chia.
+- Traffic bursts can exhaust the quota.
+- Rare operations may be starved if they arrive after common ones.
+- High-traffic services can consume the entire budget unless partitioned.
 
-Nếu cần fairness, chia ngân sách theo operation/service hoặc dùng tail policies ưu tiên error/critical path. Đừng coi rate-limited sample là mẫu thống kê ngẫu nhiên hoàn toàn.
+For fairness, partition budgets by operation/service or pair with tail policies prioritizing errors/critical paths. Never treat a rate-limited sample as a purely uniform random sample.
 
 ### 3.4. Stratified sampling
 
-Stratified sampling chia traffic thành các nhóm có ý nghĩa rồi lấy mẫu theo tỷ lệ riêng:
+Stratified sampling divides traffic into meaningful strata and samples each at its own rate:
 
-| Nhóm | Sampling rate minh họa | Lý do |
+| Group | Illustrative sampling rate | Reason |
 |---|---:|---|
-| Answer API thông thường | 2% | Traffic lớn, có metrics nền |
-| RAG pipeline | 5% | Cần xem retrieval/source path |
-| Tool-assisted answer | 20% | Nhánh ít gặp, khó debug |
-| Admin/critical workflow | 50% hoặc 100% theo policy | Tác động nghiệp vụ cao |
-| Evaluation worker | Theo run/incident | Cần provenance cho case |
+| Standard Answer API | 2% | High volume, covered by baseline metrics |
+| RAG pipeline | 5% | Need visibility into retrieval/source paths |
+| Tool-assisted answers | 20% | Infrequent branch, harder to debug |
+| Admin/critical workflows | 50% or 100% per policy | High business impact |
+| Evaluation workers | Per run/incident | Need provenance for cases |
 
-Các tỷ lệ trên chỉ là ví dụ. Khi chia nhóm, dùng thuộc tính operation/route/feature đã chuẩn hóa và ít nhạy cảm. Không phân tầng theo raw query, user ID hoặc tenant ID làm nổ cardinality.
+These rates are illustrative only. When stratifying, use normalized, low-sensitivity operation/route/feature attributes. Never stratify by raw queries, user IDs, or tenant IDs that explode cardinality.
 
 ### 3.5. Adaptive sampling
 
-Adaptive sampling điều chỉnh tỷ lệ theo traffic, lỗi, độ trễ hoặc ngân sách telemetry. Ví dụ khi traffic tăng gấp 5, hệ thống giảm baseline rate để giữ export volume trong budget. Khi incident được bật, một nhóm operation có thể tăng tỷ lệ tạm thời.
+Adaptive sampling adjusts rates based on traffic, errors, latency, or telemetry budgets. For example, when traffic jumps 5x, the system lowers the baseline rate to keep export volume within budget. During an incident, a target operation group can temporarily raise its rate.
 
-Adaptive policy cần:
+An adaptive policy needs:
 
-- Rate tối thiểu để vẫn có mẫu nền.
-- Rate tối đa để tránh quá tải.
-- Hysteresis/cooldown để không dao động liên tục.
-- Giới hạn theo service/operation để không nhóm nào chiếm hết budget.
-- Version/config ID để biết trace được lấy mẫu theo policy nào.
-- Audit/expiry cho chế độ tăng sampling trong incident.
+- A minimum floor rate so baseline samples persist.
+- A maximum cap rate to prevent overload.
+- Hysteresis/cooldown so rates do not oscillate wildly.
+- Per-service/operation caps so no single group starves others.
+- A version/config ID showing which policy sampled a trace.
+- Audit/expiry controls for incident sampling overrides.
 
-Không tự điều chỉnh sampling dựa trên dữ liệu nhạy cảm hoặc verdict chưa được xác thực. Cần giữ metrics độc lập để policy có đầu vào tin cậy.
+Never adjust sampling dynamically from sensitive data or unvalidated verdicts. Keep metrics independent so the policy receives trustworthy inputs.
 
-## 4. Chọn sampling rate theo lưu lượng và ngân sách
+## 4. Choosing sampling rates by traffic and budget
 
-Không có một tỷ lệ sampling đúng cho mọi ứng dụng. Hãy bắt đầu từ **ngân sách telemetry** và **mức độ cần điều tra**.
+There is no single sampling rate right for every application. Start from your **telemetry budget** and **investigation needs**.
 
-### 4.1. Ước tính số traces và dung lượng
+### 4.1. Estimating trace counts and storage volume
 
-Một mô hình ước lượng đơn giản:
+A simple estimation model:
 
 \[
 \text{traces/day} =
@@ -235,63 +235,63 @@ Một mô hình ước lượng đơn giản:
 \text{average bytes/span}
 \]
 
-Ví dụ giả định:
+Hypothetical example:
 
-- 2.000.000 requests/ngày.
-- Sampling rate \(p=0{,}02\) (2%).
-- Trung bình 12 spans/trace.
-- Mỗi span sau serialization trung bình 1,5 KB.
+- 2,000,000 requests/day.
+- Sampling rate \(p=0.02\) (2%).
+- Average 12 spans/trace.
+- Average serialized span size 1.5 KB.
 
-Khi đó:
+Then:
 
 \[
-2.000.000 \times 0{,}02 = 40.000
+2{,}000{,}000 \times 0.02 = 40{,}000
 \text{ sampled traces/day}
 \]
 
 \[
-40.000 \times 12 \times 1{,}5
-= 720.000\text{ KB/day}
+40{,}000 \times 12 \times 1.5
+= 720{,}000\text{ KB/day}
 \]
 
-Tức khoảng 720 MB/ngày theo đơn vị thập phân, chưa tính batch overhead, compression, indexes, replication, retention và logs. Đây chỉ là ước lượng ban đầu; hãy đo kích thước thực tế ở collector/backend.
+That is roughly 720 MB/day (decimal), before accounting for batch overhead, compression, indexes, replication, retention, and logs. Treat this as a rough baseline; measure actual sizes in your collector/backend.
 
-### 4.2. Xác định budget theo mục đích
+### 4.2. Defining budgets by purpose
 
-| Mục đích | Câu hỏi cần trả lời | Sampling gợi ý |
+| Purpose | Question to answer | Suggested sampling |
 |---|---|---|
-| Baseline vận hành | Latency/error phân bố thế nào? | Tỷ lệ ổn định đủ đại diện |
-| Điều tra release | Phiên bản mới thay đổi behavior ra sao? | Tăng sample cho canary/variant trong thời gian giới hạn |
-| Điều tra lỗi hiếm | Có trace cho lỗi tool/RAG đặc biệt không? | Tail sampling theo error hoặc operation |
-| Security/critical workflow | Có cần audit từng operation không? | Dùng audit log/event store phù hợp; không mặc định coi traces là audit ledger |
-| Evaluation dataset | Có đủ kết quả cho mọi case không? | Ghi toàn bộ result; không sampling evaluation records |
+| Operational baseline | How are latency/errors distributed? | Stable representative baseline rate |
+| Release investigation | How did the new version alter behavior? | Time-bounded higher sampling on canary/variant |
+| Rare error investigation | Are traces captured for special tool/RAG errors? | Tail sampling on errors or operations |
+| Security/critical workflows | Must every operation be audited? | Use dedicated audit logs/event stores; never treat traces as an audit ledger |
+| Evaluation datasets | Are results recorded for every case? | Persist all results; never sample evaluation records |
 
-### 4.3. Sampling rate phải gắn với mục tiêu thống kê
+### 4.3. Tie sampling rates to statistical goals
 
-Nếu muốn ước lượng tỷ lệ lỗi, mẫu quá nhỏ sẽ có khoảng bất định lớn. Với \(n\) observations độc lập, sai số chuẩn gần đúng của tỷ lệ \(\hat p\) là:
+If you estimate error rates from samples, overly small samples yield wide uncertainty. For \(n\) independent observations, the approximate standard error of proportion \(\hat p\) is:
 
 \[
 SE \approx \sqrt{\frac{\hat p(1-\hat p)}{n}}
 \]
 
-Ví dụ nếu tỷ lệ lỗi khoảng 1% và chỉ có 100 sampled traces, có thể chỉ thấy một lỗi hoặc không thấy lỗi nào. Không nên kết luận lỗi đã biến mất chỉ vì sample không ghi nhận. Metrics request/error counters trên toàn traffic là nguồn tốt hơn để theo dõi tỷ lệ; traces giúp giải thích từng trường hợp.
+For example, if the true error rate is around 1% and you only have 100 sampled traces, you might observe one error or zero errors. Never conclude an error vanished just because it did not show up in a small trace sample. Full-traffic request/error counters are far better for tracking rates; traces explain individual instances.
 
-### 4.4. Dành ngân sách riêng cho operation hiếm
+### 4.4. Reserving budget for rare operations
 
-Một hệ thống Spring AI có thể có:
+A Spring AI system might see:
 
-- 95% direct answer hoặc cached answer.
+- 95% direct or cached answers.
 - 4% RAG retrieval.
-- 0,8% tool-assisted flow.
-- 0,2% fallback hoặc multi-hop flow.
+- 0.8% tool-assisted flows.
+- 0.2% fallback or multi-hop flows.
 
-Nếu dùng sampling 1% cho tất cả, số trace tool/fallback có thể rất thấp. Có thể phân bổ sampling rate theo operation root, hoặc dùng tail sampling để giữ các traces có span tool/fallback. Theo dõi **số lượng gốc** của mỗi nhóm bằng metrics để biết số trace được giữ có đủ cho mục đích điều tra không.
+Using 1% sampling across everything leaves very few tool/fallback traces. Partition sampling rates per root operation, or use tail sampling to retain traces containing tool/fallback spans. Track **raw counts** for each group with metrics so you know whether retained traces suffice for investigation.
 
-## 5. Cấu hình head sampling trong Spring Boot và OpenTelemetry
+## 5. Configuring head sampling in Spring Boot and OpenTelemetry
 
 ### 5.1. Spring Boot Micrometer Tracing
 
-Trong các phiên bản Spring Boot hỗ trợ Micrometer Tracing sampling property, có thể cấu hình xác suất sampling:
+In Spring Boot versions supporting the Micrometer Tracing sampling property, you can configure sampling probability:
 
 ```yaml
 management:
@@ -300,63 +300,63 @@ management:
       probability: 0.10
 ```
 
-Giá trị `0.10` biểu thị tỷ lệ head sampling 10% cho root traces theo cấu hình mặc định của tracing bridge. Cần xác minh property và hành vi cụ thể theo Spring Boot version/bridge (Brave hoặc OpenTelemetry) đang sử dụng. Không copy cấu hình sang mọi release mà không kiểm tra effective configuration.
+The value `0.10` sets a 10% head sampling rate for root traces under the tracing bridge's default configuration. Verify exact properties and behavior for your Spring Boot version and bridge (Brave or OpenTelemetry). Never copy configuration across major releases without checking effective settings.
 
-Nếu dùng Micrometer Tracing với OpenTelemetry bridge, hãy xác nhận parent-based behavior và exporter/propagator được cấu hình đúng. Nếu có custom sampler bean, customizer hoặc agent cùng lúc, cần kiểm tra sampler cuối cùng thực sự được sử dụng.
+When using Micrometer Tracing with the OpenTelemetry bridge, confirm parent-based behavior and exporter/propagator wiring. If custom sampler beans, customizers, or agents are present simultaneously, inspect which effective sampler actually takes precedence.
 
 ### 5.2. OpenTelemetry Java Agent
 
-Với OpenTelemetry Java agent, sampler có thể được chọn bằng environment variables:
+With the OpenTelemetry Java agent, samplers can be selected via environment variables:
 
 ```bash
 OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.10
 ```
 
-Đây là ví dụ cho sampler parent-based bao quanh trace ID ratio sampler 10%. Tên sampler/argument và precedence cấu hình cần theo phiên bản agent/SDK. Không cấu hình đồng thời nhiều lớp sampling mà không hiểu lớp nào quyết định trước; head sampler đã drop trace thì tail sampler downstream không thể khôi phục.
+This illustrates a parent-based sampler wrapping a 10% trace ID ratio sampler. Exact sampler names, arguments, and configuration precedence depend on the agent/SDK version. Never stack multiple sampling layers without knowing which decides first; once a head sampler drops a trace, a downstream tail sampler cannot resurrect it.
 
-### 5.3. Vì sao nên parent-based?
+### 5.3. Why parent-based?
 
-Trong distributed trace:
+In a distributed trace:
 
-1. Root service quyết định sample.
-2. Root inject `traceparent` có sampled flag theo propagator.
-3. Downstream services extract context.
-4. Child spans theo quyết định parent.
+1. The root service makes the head sampling decision.
+2. The root injects `traceparent` with the sampled flag via the propagator.
+3. Downstream services extract the context.
+4. Child spans follow the parent's decision.
 
-Nếu mỗi service áp dụng một ratio độc lập, có thể nhận trace thiếu các nhánh quan trọng. Parent-based sampling giữ tính nhất quán của một trace xuyên HTTP, RAG service, model gateway và tool service.
+If every service applies an independent ratio, traces end up missing crucial branches. Parent-based sampling keeps traces coherent across HTTP, RAG services, model gateways, and tool services.
 
-### 5.4. Sampling probability không phải phần trăm lỗi được giữ
+### 5.4. Sampling probability is not the percentage of errors kept
 
-Nếu cấu hình head sampling 10%, đó là tỷ lệ chọn root traces theo sampler, không có nghĩa “giữ 10% traces lỗi”. Muốn giữ phần lớn traces lỗi cần tail sampling hoặc một cơ chế quyết định trước khi operation chạy dựa trên thông tin đáng tin cậy. Không thể yêu cầu head sampler biết exception sẽ xảy ra ở cuối request.
+Configuring 10% head sampling chooses 10% of root traces at start—it does not mean "keep 10% of error traces". Keeping most error traces requires tail sampling or making an upfront decision from reliable pre-execution signals. A head sampler cannot foresee an exception at the end of a request.
 
-## 6. Tail sampling ở OpenTelemetry Collector
+## 6. Tail sampling in the OpenTelemetry Collector
 
-Tail sampling thường đặt ở collector/gateway layer:
+Tail sampling typically lives at the collector/gateway layer:
 
-1. SDK record và export spans theo cấu hình head sampling.
-2. Collector nhận spans và gom theo trace ID.
-3. Processor giữ trace trong decision window.
-4. Policies quyết định giữ theo status, latency, attributes hoặc tỷ lệ nền.
-5. Exporter gửi traces được giữ tới backend.
+1. SDKs record and export spans per head sampling config.
+2. The collector receives spans and groups them by trace ID.
+3. The processor holds traces during the decision window.
+4. Policies decide to keep based on status, latency, attributes, or baseline percentage.
+5. Exporters forward kept traces to the backend.
 
-### 6.1. Các policy thường gặp
+### 6.1. Common policies
 
-| Policy | Điều kiện | Dùng khi |
+| Policy | Condition | Use when |
 |---|---|---|
-| Status code | Có span/trace error theo status | Giữ traces lỗi |
-| Latency | Duration vượt ngưỡng | Điều tra tail latency |
-| String/numeric attribute | Attribute khớp điều kiện | Giữ tool/RAG/critical operations |
-| Probabilistic | Giữ tỷ lệ nền | Có mẫu traffic thông thường |
-| Rate limiting | Giới hạn traces/giây | Bảo vệ collector/backend |
-| Span count | Trace có số spans bất thường | Điều tra tool loops/retry explosion |
-| OTTL condition | Điều kiện phức hợp | Policy tùy biến theo attributes |
+| Status code | Trace contains an ERROR span per status | Keeping error traces |
+| Latency | Duration exceeds threshold | Investigating tail latency |
+| String/numeric attribute | Attribute matches condition | Keeping tool/RAG/critical operations |
+| Probabilistic | Keep baseline percentage | Maintaining normal traffic samples |
+| Rate limiting | Cap traces/second | Protecting collector/backend |
+| Span count | Trace has abnormal span count | Investigating tool loops/retry explosions |
+| OTTL condition | Compound condition | Custom attribute-based policies |
 
-Tên policy và cú pháp phụ thuộc phiên bản OpenTelemetry Collector/contrib. Cần khóa image/version và tham khảo schema đúng phiên bản trước khi triển khai.
+Exact policy names and syntax depend on the OpenTelemetry Collector/contrib version. Pin image versions and check the exact schema before deploying.
 
-### 6.2. Cấu hình minh họa
+### 6.2. Illustrative configuration
 
-Ví dụ dưới đây mô tả ý tưởng tail sampling, không phải cấu hình production dùng nguyên xi:
+The example below illustrates tail sampling concepts, not a drop-in production config:
 
 ```yaml
 processors:
@@ -394,30 +394,30 @@ service:
       exporters: [otlp/backend]
 ```
 
-Trong cấu hình minh họa, các policy có thể được kết hợp theo cách processor hỗ trợ; cần kiểm tra semantics OR/AND và policy ordering của phiên bản cụ thể. `decision_wait`, `num_traces` và `expected_new_traces_per_sec` phải được sizing theo traffic, trace duration và memory thực tế. `app.ai.mode` phải được đặt trước khi span được export và có value ổn định.
+In this illustration, policies combine as supported by the processor; verify OR/AND semantics and policy ordering for your exact version. Size `decision_wait`, `num_traces`, and `expected_new_traces_per_sec` to real traffic, trace duration, and memory limits. `app.ai.mode` must be set before spans are exported and use stable values.
 
-### 6.3. Không giữ lỗi bằng cách chỉ xem root span nếu lỗi nằm ở child
+### 6.3. Do not detect errors solely on the root span when errors occur in children
 
-Một service downstream có thể đánh dấu child span ERROR trong khi root span không có exception (ví dụ ứng dụng bắt exception và fallback). Tail policy cần được cấu hình để xét spans trong trace, hoặc app cần ghi outcome/fallback rõ ở span nghiệp vụ. Kiểm thử trace có child error nhưng root success để xác minh policy.
+A downstream service may mark a child span ERROR while the root span catches the exception and falls back without ERROR. Configure tail policies to inspect all spans in the trace, or record explicit outcome/fallback attributes on the business span. Test traces with child errors and successful roots to verify policy behavior.
 
-### 6.4. Trace affinity khi scale collector
+### 6.4. Trace affinity when scaling collectors
 
-Tail sampler phải nhận tất cả spans cùng trace ID trên cùng một instance/decision owner. Khi chạy nhiều collector:
+A tail sampler must receive every span sharing a trace ID on the same decision-owning instance. When running multiple collectors:
 
-- Dùng routing/load balancing theo trace ID ở tầng phù hợp.
-- Không round-robin spans tùy ý tới các tail-sampling instances.
-- Đảm bảo retry/export batching không làm một trace bị phân mảnh ngoài khả năng processor xử lý.
-- Theo dõi dropped spans, late spans, decision cache, memory và queue pressure.
+- Route/load-balance by trace ID at the appropriate tier.
+- Never round-robin spans arbitrarily across tail-sampling instances.
+- Ensure retries/export batching do not fragment traces beyond processor bounds.
+- Monitor dropped spans, late spans, decision cache usage, memory, and queue pressure.
 
-Nếu không có trace affinity, collector A có thể chỉ thấy root, collector B chỉ thấy child error; cả hai đều ra quyết định trên một trace không đầy đủ.
+Without trace affinity, collector A might see only the root while collector B sees only the child error; both make decisions on incomplete traces.
 
-## 7. Thiết kế sampling cho từng đường đi Spring AI
+## 7. Designing sampling for each Spring AI path
 
-Một request AI không phải lúc nào cũng có cùng mức độ rủi ro. Direct answer, RAG, tool calling, streaming và evaluation worker có những nhu cầu quan sát khác nhau. Hãy xác định **root operation** và các thuộc tính phân nhóm trước khi thiết kế policy.
+Not every AI request carries the same risk. Direct answers, RAG, tool calling, streaming, and evaluation workers have different observability needs. Identify the **root operation** and grouping attributes before writing policies.
 
-### 7.1. Answer API với RAG
+### 7.1. Answer API with RAG
 
-Root span có thể ghi operation/mode trước khi sampling:
+The root/business span can attach operation/mode before sampling:
 
 ```text
 SERVER POST /api/answers
@@ -430,59 +430,59 @@ SERVER POST /api/answers
     └── app.ai.model.generate
 ```
 
-Nếu dùng head sampling, `app.ai.mode=rag` chỉ hữu ích nếu sampler có thể đọc attribute tại thời điểm span bắt đầu. Nếu attribute được gắn sau khi span đã start, không thể dùng nó cho quyết định head sampling ban đầu. Có thể phân loại theo route/operation đã biết trước hoặc dùng tail sampling.
+With head sampling, `app.ai.mode=rag` helps only if the sampler can read that attribute at span start. Attributes attached after the span starts cannot drive initial head sampling decisions. Either classify by known route/operation upfront or use tail sampling.
 
-### 7.2. Tool calling và operation hiếm
+### 7.2. Tool calling and rare operations
 
-Tool execution thường có giá trị điều tra cao vì có thể gọi dữ liệu bên ngoài hoặc tạo side effects. Có thể:
+Tool executions have high diagnostic value because they read external data or cause side effects. You can:
 
-- Giữ một tỷ lệ baseline cho tất cả answer traces.
-- Dùng tail sampling để giữ trace có tool spans hoặc tool error.
-- Tăng sample cho canary khi thay đổi tool schema/policy.
-- Ghi metrics đầy đủ về tool dispatch/execution count, denial, timeout và latency.
+- Keep a baseline rate for all answer traces.
+- Use tail sampling to retain traces containing tool spans or tool errors.
+- Raise sampling on canaries when changing tool schemas/policies.
+- Record full metrics for tool dispatch/execution counts, denials, timeouts, and latency.
 
-Không giữ trace chỉ dựa vào raw tool arguments hoặc user/order IDs. Dùng tool name đã allowlist, outcome và schema version.
+Never keep traces based on raw tool arguments or user/order IDs. Use allowlisted tool names, outcomes, and schema versions.
 
-### 7.3. Streaming và trace dài
+### 7.3. Streaming and long traces
 
-Streaming có thể kéo dài span qua nhiều chunks. Tail sampler phải có decision window đủ dài để nhận trạng thái cuối hoặc timeout/cancellation. Nếu `decision_wait` ngắn hơn thời gian stream, collector có thể ra quyết định trước khi các spans cuối đến.
+Streaming can stretch a span across many chunks. Tail samplers need a `decision_wait` long enough to observe final status or timeout/cancellation. If `decision_wait` is shorter than stream duration, the collector decides before trailing spans arrive.
 
-Theo dõi:
+Track:
 
 - Time to first token (TTFT).
 - Stream duration.
-- Cancellation/timeout.
-- Số chunks hoặc token count đã xác nhận.
-- Late spans và incomplete trace rate ở collector.
+- Cancellations/timeouts.
+- Confirmed chunk counts or token counts.
+- Late spans and incomplete trace rates at the collector.
 
-Không tạo một span cho từng token; trace nên giữ ranh giới operation và các mốc quan trọng.
+Never create one span per token; traces should preserve operation boundaries and key milestones.
 
-### 7.4. Evaluation worker
+### 7.4. Evaluation workers
 
-Một evaluation worker có thể là trace riêng được link với answer trace. Sampling worker theo nhu cầu điều tra, nhưng result record phải được ghi cho mọi case thuộc evaluation run. Nếu chỉ giữ 5% judge traces, vẫn phải có 100% verdict/ERROR/INVALID records khi run yêu cầu toàn bộ dataset.
+An evaluation worker can run in a separate trace linked to the answer trace. Sample worker traces according to investigation needs, yet write result records for every case in the evaluation run. Even if you keep only 5% of judge traces, you still need 100% of verdict/ERROR/INVALID records when the run requires full dataset coverage.
 
-Với judge model đắt tiền, giảm **số lần gọi judge** là quyết định cost/evaluation policy riêng, không phải trace sampling. Không bỏ chạy evaluation nhưng vẫn báo cáo như thể đã chấm toàn bộ dataset.
+For expensive judge models, cutting **judge invocations** is a cost/evaluation policy decision, not trace sampling. Never skip running evaluations and then report as if the full dataset were graded.
 
-## 8. Giữ metrics đầy đủ khi traces được sample
+## 8. Keeping metrics complete when traces are sampled
 
-Metrics phải được ghi độc lập với trace sampled decision. Nếu counter được tạo chỉ bên trong callback được thực thi khi span sampled, metrics sẽ bị sample theo traces và sai số liệu.
+Metrics must be recorded independently of trace sampling decisions. If counters are incremented only inside callbacks guarded by whether a span is sampled, metrics get sampled alongside traces and report false numbers.
 
-### 8.1. Những metrics nên ghi trên toàn traffic
+### 8.1. Metrics to record on 100% of traffic
 
-| Metric | Đếm/đo | Vì sao không nên sample |
+| Metric | Counts/measures | Why it must not be sampled |
 |---|---|---|
-| HTTP requests total | Mọi request theo route/outcome | Mẫu số SLO |
-| HTTP errors total | Mọi lỗi theo status/type | Error rate chính xác |
-| Request latency histogram | Mọi request | p50/p95/p99 |
-| RAG retrieval requests | Mọi retrieval | Hit/empty/error rate |
-| Tool executions | Mọi lần dispatch/execution | Tỷ lệ tool usage và lỗi |
-| Model tokens | Usage thực tế khi có | Theo dõi quota/cost |
-| Evaluation cases total | Mọi case đã lên lịch | Valid coverage |
-| Evaluation verdict counts | PASS/FAIL/INVALID/ERROR | Chất lượng và lỗi judge |
+| HTTP requests total | Every request by route/outcome | SLO denominator |
+| HTTP errors total | Every error by status/type | Accurate error rate |
+| Request latency histogram | Every request | True p50/p95/p99 |
+| RAG retrieval requests | Every retrieval | Hit/empty/error rates |
+| Tool executions | Every dispatch/execution | Tool usage and error rates |
+| Model tokens | Actual usage when reported | Quota/cost tracking |
+| Evaluation cases total | Every scheduled case | Valid coverage |
+| Evaluation verdict counts | PASS/FAIL/INVALID/ERROR | Quality and judge health |
 
-### 8.2. Ví dụ Counter độc lập sampling
+### 8.2. Example Counter independent of sampling
 
-Counter được cập nhật sau khi operation thực sự hoàn thành, bất kể trace có được export hay không:
+The counter updates whenever the operation completes, regardless of whether the trace was exported:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -513,25 +513,25 @@ final class EvaluationOutcomeMetrics {
 }
 ```
 
-Đây là ví dụ về cardinality nhỏ: `verdict` có enum hữu hạn và `feature` phải đến từ allowlist. Không đưa `runId`, `caseId`, `traceId` hoặc model response text vào metric tags. Nếu muốn thống kê theo prompt variant, chỉ thêm khi tập variant có giới hạn và được quản trị.
+This demonstrates low cardinality: `verdict` is a finite enum and `feature` must come from an allowlist. Never put `runId`, `caseId`, `traceId`, or model response text into metric tags. To aggregate by prompt variant, add it only when the variant set is small and governed.
 
-### 8.3. Sampling không được thay đổi business behavior
+### 8.3. Sampling must never alter business behavior
 
-Không dùng điều kiện `if (span.isRecording())` để quyết định có chạy judge, lưu answer, ghi audit record hoặc kiểm tra tool permission hay không. Sampling là chính sách telemetry. Business operation và security checks phải chạy theo yêu cầu nghiệp vụ, bất kể trace có được sample.
+Never check `if (span.isRecording())` to decide whether to run the judge, persist answers, write audit logs, or enforce tool permissions. Sampling is a telemetry policy. Business operations and security checks must always run per business rules regardless of trace sampling.
 
-## 9. Phối hợp sampling với evaluation dataset
+## 9. Coordinating sampling with evaluation datasets
 
-Trong module evaluation/observability, cần tách rõ:
+In the evaluation/observability module, keep these distinct:
 
-- **Offline evaluation:** chạy dataset có version và golden facts. Thường cần toàn bộ cases đã định nghĩa để tính pass rate, valid coverage và so sánh A/B.
-- **Online evaluation:** chấm một phần traffic production vì cost/latency; cần ghi rõ selection policy, denominator và coverage.
-- **Trace sampling:** chọn traces để điều tra operation. Không quyết định case nào được đánh giá.
+- **Offline evaluation:** runs versioned datasets and golden facts. Usually requires all defined cases to compute pass rate, valid coverage, and A/B comparisons.
+- **Online evaluation:** grades a slice of production traffic due to cost/latency; must record selection policy, denominator, and coverage.
+- **Trace sampling:** selects traces for operational debugging. Never decides which cases get evaluated.
 
-### 9.1. Offline evaluation phải giữ coverage đầy đủ
+### 9.1. Offline evaluation must keep full coverage
 
-Giả sử dataset có 500 cases và run được yêu cầu chạy tất cả:
+Suppose a dataset has 500 cases and the run requires executing all of them:
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 |---|---:|
 | PASS | 420 |
 | FAIL | 50 |
@@ -541,87 +541,87 @@ Giả sử dataset có 500 cases và run được yêu cầu chạy tất cả:
 | Valid verdicts | 470 |
 | Valid coverage | 94% |
 
-Pass rate trên verdict hợp lệ là \(420/470 \approx 89{,}36\%\). Không tính ERROR/INVALID như PASS hoặc loại chúng khỏi mẫu số mà không báo coverage. Dù trace sampling chỉ giữ 5% hoặc 10%, evaluation result store vẫn phải có đủ 500 records nếu run contract yêu cầu toàn bộ cases.
+Pass rate over valid verdicts is \(420/470 \approx 89.36\%\). Never count ERROR/INVALID as PASS or exclude them from the denominator without reporting coverage. Even if trace sampling keeps only 5% or 10%, the evaluation result store must still hold all 500 records if the run contract requires full coverage.
 
-### 9.2. Online evaluation lấy mẫu cần ghi selection policy
+### 9.2. Sampled online evaluation must record its selection policy
 
-Nếu online judge chỉ chạy trên một mẫu traffic:
+If an online judge runs on only a sample of traffic:
 
-- Ghi tổng requests eligible (denominator).
-- Ghi số được chọn để evaluate.
-- Ghi selection probability hoặc stratum.
-- Ghi số case có verdict hợp lệ, ERROR và INVALID.
-- Ghi phiên bản sampling/evaluation policy.
-- Nếu ước lượng tỷ lệ toàn traffic từ mẫu không đồng đều, dùng phương pháp thống kê có trọng số phù hợp; không lấy trung bình đơn giản khi selection probabilities khác nhau.
+- Record total eligible requests (denominator).
+- Record count selected for evaluation.
+- Record selection probability or stratum.
+- Record counts of valid verdicts, ERROR, and INVALID.
+- Record the sampling/evaluation policy version.
+- When estimating full-traffic rates from non-uniform samples, use proper weighted estimators; never take a simple unweighted mean when selection probabilities differ.
 
-Đây là **evaluation sampling**, khác với trace sampling. Hai policy có thể cùng dùng một số metadata nhưng phải có tên, counters và mục tiêu riêng.
+This is **evaluation sampling**, distinct from trace sampling. Both policies may read some shared metadata, yet they must have separate names, counters, and goals.
 
-### 9.3. Đừng dùng trace ID làm random seed cho evaluation mà không có chủ đích
+### 9.3. Do not blindly use trace ID as a random seed for evaluation
 
-Nếu chọn online evaluation theo trace ID ratio, selection có thể ổn định theo trace, nhưng cần đảm bảo sampling key phù hợp với đơn vị thống kê (request, conversation, user/session hoặc case). Nếu một conversation có nhiều requests, lấy mẫu từng trace độc lập có thể tạo nhiều observations tương quan và làm sai giả định thống kê.
+Selecting online evaluation by trace ID ratio may be consistent per trace, yet ensure the sampling key matches your statistical unit (request, conversation, user/session, or case). When a conversation spans many requests, sampling traces independently produces correlated observations that break independence assumptions.
 
-## 10. Sampling theo nhu cầu điều tra
+## 10. Sampling for investigation needs
 
-Sampling policy nên xuất phát từ **câu hỏi điều tra**. Mỗi policy cần nói rõ tín hiệu nào kích hoạt, trace nào được giữ, thời hạn và ngân sách.
+Sampling policies should trace back to **investigation questions**. Every policy should state its trigger signal, what traces it keeps, its duration, and its budget.
 
 ### 10.1. Baseline traffic
 
-Giữ một tỷ lệ ổn định của các root operations để:
+Retain a steady fraction of root operations to:
 
-- Xem cây span điển hình.
-- Phát hiện thay đổi cấu trúc RAG/tool loops.
-- Đối chiếu latency và metadata theo version.
-- Có mẫu để truy vấn khi metrics cho thấy anomaly.
+- Inspect typical span trees.
+- Detect structural shifts in RAG/tool loops.
+- Compare latency and metadata across versions.
+- Have samples ready when metrics show anomalies.
 
-Không cần giữ 100% baseline nếu traffic lớn và metrics đã cung cấp phân bố toàn traffic.
+You do not need 100% baseline retention at high traffic when metrics already capture full-traffic distributions.
 
 ### 10.2. Error traces
 
-Tail sampling có thể giữ traces có span status ERROR. Nhưng cần nhớ:
+Tail sampling can retain traces containing spans with status ERROR. Remember:
 
-- Ứng dụng có thể catch exception và fallback, root không ERROR.
-- Một quality FAIL không phải span ERROR.
-- Một 404 nghiệp vụ có thể là kết quả hợp lệ.
-- Judge ERROR không chứng minh answer FAIL.
+- An app may catch an exception and fall back, leaving the root without ERROR.
+- A quality FAIL is not a span ERROR.
+- A business 404 may be a valid response.
+- A judge ERROR does not prove the answer FAILED.
 
-Hãy ghi `outcome`, `fallback.used`, `error.type`, `evaluation.verdict` đúng operation; tail policy có thể xét child spans hoặc attributes đã chuẩn hóa.
+Record `outcome`, `fallback.used`, `error.type`, and `evaluation.verdict` on the appropriate operations; tail policies can inspect child spans or normalized attributes.
 
 ### 10.3. Slow traces
 
-Chọn latency threshold theo SLO và operation. Ví dụ:
+Choose latency thresholds aligned with SLOs and operations. For example:
 
-| Operation | Ngưỡng ví dụ | Lý do |
+| Operation | Example threshold | Reason |
 |---|---:|---|
-| HTTP answer | > 2.000 ms | Người dùng chờ lâu |
-| RAG retrieval | > 500 ms | Truy vấn nguồn chậm |
-| Tool execution | > 1.000 ms | Downstream/tool bottleneck |
-| Judge worker | > 10.000 ms | Job bất đồng bộ |
+| HTTP answer | > 2,000 ms | Long user wait |
+| RAG retrieval | > 500 ms | Slow source query |
+| Tool execution | > 1,000 ms | Downstream/tool bottleneck |
+| Judge worker | > 10,000 ms | Async background job |
 
-Ngưỡng chỉ minh họa; cần dựa trên baseline p95/p99, SLO, streaming semantics và user impact. Tail sampler thường xét duration của trace hoặc span theo cấu hình processor; xác minh nó đang dùng duration nào.
+Thresholds are illustrative; base them on p95/p99 baselines, SLOs, streaming semantics, and user impact. Tail samplers inspect trace or span duration depending on processor configuration; verify which duration yours evaluates.
 
 ### 10.4. Rare-path traces
 
-Các nhánh hiếm như tool denial, fallback, multi-hop retrieval hoặc model retry có thể được giữ với policy theo operation/outcome. Trước hết phải ghi attributes trước khi collector ra quyết định và đảm bảo value không chứa PII. Nếu chỉ biết rare path sau một child span, policy phải xem toàn trace hoặc attribute của child.
+Rare branches like tool denials, fallbacks, multi-hop retrieval, or model retries can be retained by operation/outcome policies. Ensure attributes are set before the collector decides and contain no PII. When a rare path is only known after a child span runs, the policy must inspect the whole trace or child attributes.
 
 ### 10.5. Release/canary traces
 
-Trong lúc triển khai prompt/model/pipeline mới:
+During a prompt/model/pipeline rollout:
 
-1. Gắn version/variant đã phân bổ vào root hoặc operation span.
-2. Tăng sampling cho canary trong khoảng thời gian xác định.
-3. Giữ baseline sample của control để so sánh.
-4. Theo dõi metrics đầy đủ trên cả control/canary.
-5. Hạ sampling sau khi kết thúc điều tra và lưu policy change history.
+1. Attach assigned version/variant to the root or operation span.
+2. Raise sampling for the canary for a bounded time window.
+3. Keep baseline sampling on control for comparison.
+4. Monitor full metrics on both control and canary.
+5. Dial sampling back down after investigation and record the policy change history.
 
-Không tăng sampling toàn hệ thống vô thời hạn. Dùng expiry/rollback cho chế độ incident.
+Never leave elevated system-wide sampling on indefinitely. Enforce expiry/rollback on incident overrides.
 
-## 11. Kết hợp policy mà không làm quá tải collector
+## 11. Combining policies without overloading the collector
 
-Tail sampling thường có nhiều policies: giữ lỗi, giữ trace chậm, giữ operation quan trọng và giữ một tỷ lệ nền. Cách kết hợp phải được hiểu rõ vì một cấu hình có thể giữ nhiều traces hơn dự kiến.
+Tail sampling often combines multiple policies: keep errors, keep slow traces, keep critical operations, and keep a baseline rate. Understand how policies combine, as misconfigurations can retain far more traces than planned.
 
-### 11.1. Ưu tiên điều tra và baseline
+### 11.1. Investigation priority plus baseline
 
-Một cấu trúc logic thường gặp:
+A common logical structure:
 
 ```text
 KEEP if:
@@ -631,55 +631,55 @@ KEEP if:
   OR trace is selected by baseline probability
 ```
 
-Trong nhiều tail-sampling processor, danh sách policies ở cùng cấp được kết hợp theo logic OR; một số processor hỗ trợ policy combinator để tạo AND/NOT. Hãy kiểm tra semantics đúng phiên bản trước khi giả định. Nếu dùng OR, một trace chỉ cần khớp một policy để được giữ.
+In many tail-sampling processors, sibling policies at the same level combine with OR logic; some processors offer combinators for AND/NOT. Verify exact version semantics before assuming. Under OR logic, matching any single policy retains the trace.
 
-### 11.2. Dự phòng ngân sách khi lỗi tăng đột biến
+### 11.2. Budgeting for error spikes
 
-Một incident có thể làm hàng loạt request lỗi cùng lúc. Nếu policy giữ 100% error traces, collector/backend vẫn có thể quá tải. Cần:
+An incident can trigger massive bursts of failing requests simultaneously. Keeping 100% of error traces without caps can still overload collectors and backends. Put safeguards in place:
 
-- Rate limit hoặc quota riêng cho error traces.
-- Ưu tiên error type/operation có tác động lớn.
-- Giới hạn số spans/trace và kích thước attributes.
-- Bật alert khi collector queue/memory/late spans tăng.
-- Giữ metrics đầy đủ để biết quy mô lỗi ngay cả khi không lưu mọi trace.
-- Có phương án giảm baseline sampling khi error policy đang tiêu thụ ngân sách lớn.
+- Dedicated rate limits or quotas for error traces.
+- Priority tiers favoring high-impact error types/operations.
+- Caps on spans per trace and attribute sizes.
+- Alerts on collector queue depth, memory pressure, and late spans.
+- Full metrics so error magnitude stays visible even when not all traces are kept.
+- Ability to throttle baseline sampling when error policies consume heavy budget.
 
-Không bỏ qua toàn bộ error traces chỉ vì quá tải; thiết kế priority tiers và ghi metrics về số traces bị loại theo từng policy.
+Do not drop all error traces on overload; design priority tiers and emit metrics counting traces dropped by each policy.
 
-### 11.3. Trace budget nên có nhiều tầng
+### 11.3. Multi-layer trace budgets
 
-| Tầng | Mục tiêu | Cách bảo vệ |
+| Layer | Goal | Safeguard |
 |---|---|---|
-| SDK/process | Không làm tăng latency/CPU quá mức | Batch processor, sampling, exporter queue limits |
-| Collector | Không giữ quá nhiều traces trong decision window | Memory limiter, trace affinity, capacity planning |
-| Backend | Không vượt ingest/storage budget | Rate limit, retention, index policy |
-| Analyst/query | Không truy vấn quá rộng | Attribute dictionary, access control, query limits |
+| SDK/process | Avoid excessive latency/CPU overhead | Batch processor, sampling, exporter queue limits |
+| Collector | Avoid buffering too many traces in decision window | Memory limiter, trace affinity, capacity planning |
+| Backend | Stay within ingest/storage budgets | Rate limits, retention, index policies |
+| Analyst/query | Prevent overly broad scans | Attribute dictionary, access controls, query limits |
 
-### 11.4. Giới hạn của keep-all-errors
+### 11.4. Limits of keep-all-errors
 
-Tail policy keep-all-errors không bảo đảm giữ mọi lỗi:
+A keep-all-errors tail policy does not guarantee capturing every failure:
 
-- Lỗi có thể không được ghi thành span status ERROR.
-- Span lỗi có thể không được export do upstream head sampling drop.
-- Collector có thể thiếu spans do network/exporter failure.
-- Error span có thể đến sau decision window.
-- Collector có thể áp dụng rate limit hoặc memory pressure.
+- An error might not be recorded as span status ERROR.
+- The error span might never be exported if upstream head sampling dropped the trace.
+- The collector may lose spans due to network/exporter failures.
+- Error spans might arrive after the decision window closes.
+- The collector may shed load under rate limits or memory pressure.
 
-Vì vậy, phải đo dropped spans/traces và error counters độc lập. “Không tìm thấy trace lỗi” không chứng minh “không có lỗi”.
+Therefore, track dropped spans/traces and error counters independently. "Zero error traces found" does not prove "zero errors occurred".
 
-## 12. Tracing context và sampling xuyên nhiều dịch vụ
+## 12. Tracing context and sampling across multiple services
 
-Một distributed trace Spring AI có thể đi qua API gateway, answer service, retriever, vector database proxy, model gateway và tool service. Để giữ tính nhất quán:
+A distributed Spring AI trace can cross an API gateway, answer service, retriever, vector DB proxy, model gateway, and tool service. To keep traces coherent:
 
-1. Root service đưa ra head sampling decision.
-2. Propagator inject trace context vào HTTP/message carrier.
-3. Downstream extract context.
-4. Parent-based sampler duy trì sampled decision cho child spans.
-5. Exporter/collector nhận spans và áp dụng tail sampling nếu có.
+1. The root service makes the head sampling decision.
+2. The propagator injects trace context into HTTP/message carriers.
+3. Downstream services extract context.
+4. Parent-based samplers preserve the sampled decision on child spans.
+5. Exporters/collectors receive spans and apply tail sampling if configured.
 
-### 12.1. Không sample lại độc lập ở từng service
+### 12.1. Do not re-sample independently at every service
 
-Giả sử answer-api sample 10%, retriever-service sample 5% độc lập và model-gateway sample 20% độc lập. Có thể xảy ra:
+Suppose `answer-api` samples 10%, `retriever-service` independently samples 5%, and `model-gateway` independently samples 20%. You can end up with:
 
 ```text
 answer-api:       root kept
@@ -688,219 +688,219 @@ model-gateway:    child kept
 tool-service:     child dropped
 ```
 
-Trace vẫn xuất hiện nhưng thiếu những nhánh cần để giải thích RAG hoặc tool. Parent-based sampling giúp child theo parent; nếu có nhiều tracing SDK/agent, cần xác nhận cấu hình sampler tương thích.
+The trace appears yet misses branches needed to explain RAG or tools. Parent-based sampling keeps children aligned with the parent; if multiple tracing SDKs/agents coexist, verify sampler configs are compatible.
 
-### 12.2. Async worker và span links
+### 12.2. Async workers and span links
 
-Một judge worker tạo trace riêng và link tới answer trace không tự kế thừa sampled decision của answer. Nếu muốn giữ cả hai:
+A judge worker starting its own trace and linking to an answer trace does not automatically inherit the answer's sampled decision. To keep both:
 
-- Đặt policy sampling riêng cho worker roots.
-- Tail-sample worker theo error/latency/rubric operation.
-- Giữ business correlation trong result store.
-- Không giả định link khiến backend tự lưu trace nguồn.
+- Define explicit sampling policies for worker roots.
+- Tail-sample workers by errors, latency, or rubric operations.
+- Keep business correlation in the result store.
+- Never assume a link forces the backend to retain the source trace.
 
-Nếu answer trace đã bị head-sampled out, link từ worker vẫn có thể chứa SpanContext nhưng trace nguồn có thể không tồn tại ở backend.
+If the answer trace was head-sampled out, the worker's link still carries a `SpanContext`, yet the source trace will not exist in the backend.
 
-### 12.3. Trace context thiếu hoặc không hợp lệ
+### 12.3. Missing or invalid trace context
 
-Khi downstream không nhận được trace context:
+When downstream receives no trace context:
 
-- Có thể tạo root trace mới theo policy và ghi một outcome đã chuẩn hóa như `context_missing`.
-- Không tự dựng parent ID bằng chuỗi trace ID.
-- Không dùng trace headers để xác thực hoặc chọn tenant.
-- Giữ correlation ID nghiệp vụ riêng.
-- Kiểm tra proxy có xóa headers, exporter/propagator có thống nhất và async context có bị mất hay không.
+- Start a new root trace per policy and record a normalized outcome such as `context_missing`.
+- Never synthesize parent IDs from trace ID strings.
+- Never use trace headers for authentication or tenant selection.
+- Keep business correlation IDs separate.
+- Check whether proxies stripped headers, exporters/propagators disagree, or async context was lost.
 
-## 13. Kiểm thử sampling policy
+## 13. Testing sampling policies
 
-Sampling là một phần của kiến trúc observability; cần kiểm thử cả quyết định giữ/bỏ, trace completeness và việc metrics/evaluation không bị sample theo.
+Sampling is part of observability architecture; test keep/drop decisions, trace completeness, and metric/evaluation independence.
 
-### 13.1. Unit test sampler
+### 13.1. Unit-testing samplers
 
-Với sampler có thể kiểm thử trực tiếp:
+For directly testable samplers:
 
-- Cùng trace ID và cùng cấu hình ratio cho kết quả nhất quán.
-- Parent sampled thì child tuân theo parent-based policy.
-- Parent not sampled thì child không tự tạo trace riêng ngoài policy đã thiết kế.
-- Ratio 0 và 1 có hành vi biên đúng.
-- Sampling decision không phụ thuộc raw query hoặc user data.
+- Identical trace IDs and ratio configs yield consistent decisions.
+- Sampled parent leads children to follow parent-based policy.
+- Unsampled parent prevents children from emitting detached traces outside policy.
+- Boundary ratios 0 and 1 behave accurately.
+- Sampling decisions never depend on raw queries or user data.
 
-Không kiểm tra thống kê ratio bằng vài trace; hãy dùng đủ số lượng mẫu để kiểm tra gần đúng hoặc kiểm tra deterministic decisions theo trace IDs đã biết.
+Do not verify statistical ratios using just a handful of traces; use a large sample for approximate checks or deterministic known trace IDs.
 
-### 13.2. Integration test cho distributed trace
+### 13.2. Integration tests for distributed traces
 
-Dùng test exporter hoặc collector test instance:
+Using a test exporter or test collector instance:
 
-1. Gửi một HTTP request qua answer-api.
-2. Để request gọi retriever và tool service.
-3. Xác nhận tất cả child spans được giữ hoặc bị drop theo cùng parent decision.
-4. Xác nhận trace ID/parent span ID liên kết đúng.
-5. Tạo một error span downstream trong khi root span không ERROR; kiểm tra tail policy có giữ trace.
-6. Tạo một trace chậm vượt threshold; kiểm tra được giữ.
-7. Tạo một trace bình thường; xác minh baseline sampling.
+1. Send an HTTP request through `answer-api`.
+2. Let it invoke the retriever and tool service.
+3. Assert all child spans are either retained or dropped together with the parent decision.
+4. Assert trace IDs and parent span IDs link accurately.
+5. Trigger a downstream error span while the root span has no ERROR; verify the tail policy retains the trace.
+6. Trigger a slow trace exceeding the threshold; verify it is retained.
+7. Trigger a normal trace; verify baseline sampling behavior.
 
-### 13.3. Test tail sampling
+### 13.3. Testing tail sampling
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| `SAMPLE-01` | Root + children, root được sample | Các child theo parent decision |
-| `SAMPLE-02` | Root bị head drop | Tail sampler không thể khôi phục trace |
-| `SAMPLE-03` | Child ERROR, root success | Error policy xét child và giữ trace nếu cấu hình yêu cầu |
-| `SAMPLE-04` | Trace duration vượt threshold | Latency policy giữ trace |
-| `SAMPLE-05` | Trace bình thường | Baseline probabilistic policy có thể giữ |
-| `SAMPLE-06` | Tool operation hiếm | Attribute policy giữ theo yêu cầu |
-| `SAMPLE-07` | Nhiều collector instances | Spans cùng trace tới cùng tail-sampler shard |
-| `SAMPLE-08` | Late spans sau decision window | Có metric cảnh báo/đếm trace không đầy đủ |
-| `SAMPLE-09` | Collector memory pressure | Có metric dropped traces và backpressure |
-| `SAMPLE-10` | Sampling policy đổi | Policy version được ghi nhận, metrics không đứt |
+| `SAMPLE-01` | Root + children, root sampled | Children follow parent decision |
+| `SAMPLE-02` | Root head-dropped | Tail sampler cannot recover trace |
+| `SAMPLE-03` | Child ERROR, root success | Error policy inspects child and keeps trace if configured |
+| `SAMPLE-04` | Trace duration exceeds threshold | Latency policy retains trace |
+| `SAMPLE-05` | Normal trace | Baseline probabilistic policy may retain |
+| `SAMPLE-06` | Rare tool operation | Attribute policy retains per config |
+| `SAMPLE-07` | Multiple collector instances | Spans with same trace ID hit the same tail-sampler shard |
+| `SAMPLE-08` | Late spans after decision window | Warning/incomplete trace metrics increment |
+| `SAMPLE-09` | Collector memory pressure | Dropped-trace metrics and backpressure activate |
+| `SAMPLE-10` | Sampling policy updated | Policy version recorded; metrics stay continuous |
 
-### 13.4. Test metrics và evaluation độc lập
+### 13.4. Testing metrics and evaluation independence
 
-Gửi 1.000 requests với sampling rate 10%:
+Send 1,000 requests at a 10% sampling rate:
 
-- Request counter phải ghi nhận 1.000.
-- Latency histogram phải nhận đủ observations theo instrumentation.
-- Trace backend kỳ vọng khoảng 100 traces nếu sampler là ratio 10%.
-- Evaluation dataset 100 cases vẫn phải có 100 result records nếu run yêu cầu full coverage.
-- Nếu online evaluation chỉ chọn 10%, phải ghi denominator, selected count và selection policy riêng.
+- Request counter records 1,000.
+- Latency histogram receives all observations per instrumentation.
+- Trace backend receives roughly 100 traces for a 10% ratio sampler.
+- A 100-case evaluation dataset still records 100 results when the run requires full coverage.
+- If online evaluation samples 10%, it separately records denominator, selected count, and selection policy.
 
-Không assert chính xác 100 traces cho một sample ngẫu nhiên nhỏ; dùng khoảng tin cậy/tolerance hoặc deterministic sampler trong test.
+Do not assert exactly 100 traces on a small random sample; use confidence bounds/tolerance or deterministic samplers in tests.
 
-## 14. Playbook điều tra: khi nào tăng sampling?
+## 14. Investigation playbook: when to raise sampling?
 
-Sampling policy nên có quy trình bật/tắt rõ ràng để không để chế độ debug tồn tại vô thời hạn.
+Sampling policies should have explicit enable/disable procedures so debug overrides never linger indefinitely.
 
-### 14.1. Khi p95/p99 latency tăng
+### 14.1. When p95/p99 latency spikes
 
-1. Dùng metrics toàn traffic xác định route/operation/version bị ảnh hưởng.
-2. Tăng sampling cho canary hoặc operation cụ thể trong khoảng thời gian giới hạn.
-3. Nếu dùng tail sampling, kiểm tra latency threshold, decision window và collector capacity.
-4. Mở traces để xem critical path: retrieval, DB, reranker, model, tool hay queue wait.
-5. So prompt/model/index/pipeline version với control.
-6. Hạ sampling sau khi thu đủ bằng chứng; giữ dashboard/metrics và incident report.
+1. Use full-traffic metrics to identify affected routes, operations, and versions.
+2. Temporarily raise sampling for the canary or target operation for a bounded window.
+3. With tail sampling, verify latency thresholds, decision windows, and collector capacity.
+4. Open traces to inspect the critical path: retrieval, DB, reranker, model, tool, or queue wait.
+5. Compare prompt/model/index/pipeline versions against control.
+6. Lower sampling once evidence is collected; preserve dashboards, metrics, and incident notes.
 
-### 14.2. Khi fact checking hoặc groundedness giảm
+### 14.2. When fact checking or groundedness drops
 
-1. Xác nhận verdict từ evaluation result store, valid coverage và rubric version.
-2. Không dùng quality FAIL làm span ERROR; ghi verdict riêng.
-3. Tăng trace sampling cho pipeline/version bị ảnh hưởng để xem source IDs, filter policy, context truncation và model calls.
-4. Nếu cần lưu nội dung để replay, dùng artifact store có phân quyền/redaction; không bật raw prompt export toàn hệ thống.
-5. Kiểm tra trace sampling không làm thay đổi số case được evaluate.
+1. Confirm verdicts, valid coverage, and rubric version from the evaluation result store.
+2. Never turn quality FAIL into span ERROR; record verdicts separately.
+3. Raise trace sampling for the affected pipeline/version to inspect source IDs, filter policies, context truncation, and model calls.
+4. If content must be saved for replay, use an access-controlled/redacted artifact store; never enable global raw prompt exports.
+5. Verify trace sampling changes did not alter which cases were evaluated.
 
-### 14.3. Khi tool failure tăng
+### 14.3. When tool failures rise
 
-1. Metrics xác định tool name/outcome/error type có tỷ lệ tăng.
-2. Tạm tăng sampling cho tool operation đã allowlist.
-3. Tail-sample traces có child tool error hoặc timeout.
-4. So schema version, dispatch policy, retry count và downstream latency.
-5. Không đưa raw tool arguments vào attributes.
-6. Đặt thời điểm kết thúc chế độ tăng sampling và theo dõi collector budget.
+1. Use metrics to pinpoint which tool name, outcome, and error type climbed.
+2. Temporarily raise sampling for that allowlisted tool operation.
+3. Tail-sample traces with child tool errors or timeouts.
+4. Compare schema version, dispatch policy, retry counts, and downstream latency.
+5. Keep raw tool arguments out of attributes.
+6. Set an end time for elevated sampling and monitor collector budgets.
 
 ### 14.4. Incident mode
 
-Một cấu hình incident nên có:
+An incident config should specify:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Incident ID | Opaque ID trong incident system |
-| Scope | `app.ai.answer` hoặc một tool operation |
+| Incident ID | Opaque ID from incident system |
+| Scope | `app.ai.answer` or one tool operation |
 | Baseline rate | 2% |
-| Incident rate | 25% cho scope đã chọn |
+| Incident rate | 25% for the selected scope |
 | Tail policies | Error + latency + critical operation |
-| Start/end time | Có thời hạn và expiry |
-| Owner | Nhóm chịu trách nhiệm |
+| Start/end time | Bounded duration and expiry |
+| Owner | Responsible team |
 | Capacity guard | Collector queue/memory thresholds |
-| Rollback | Trở lại baseline khi hết hạn |
+| Rollback | Revert to baseline upon expiry |
 
-Các giá trị chỉ minh họa. Không tăng sampling toàn bộ traffic nếu vấn đề chỉ xảy ra ở một operation hoặc release cohort.
+Values are illustrative. Never boost sampling across 100% of traffic if the issue is isolated to one operation or release cohort.
 
-## 15. Những sai lầm thường gặp
+## 15. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Dùng head sampling thấp rồi mong tail sampler giữ mọi lỗi | Trace lỗi đã bị drop trước collector | Head sample đủ để collector thấy trace hoặc đặt tail policy tại đúng tầng |
-| Mỗi service random sample độc lập | Trace thiếu spans | Parent-based propagation |
-| Coi trace count là request count | Sai SLO/error rate | Metrics toàn traffic |
-| Tính evaluation pass rate từ sampled traces | Sai coverage và bias | Result store độc lập sampling |
-| Giữ mọi error vô hạn | Collector/backend quá tải khi incident | Quota, priority, rate limit, metrics |
-| Tail sampler không có trace affinity | Mỗi instance thấy trace không đầy đủ | Route theo trace ID |
-| Decision window quá ngắn | Bỏ late spans/trace chưa hoàn tất | Sizing theo duration/stream/queue |
-| Giữ root ERROR nhưng bỏ qua child ERROR | Bỏ sót lỗi downstream được fallback | Policy xét toàn trace/child attributes |
-| Dùng quality FAIL làm span ERROR | Lẫn lỗi kỹ thuật với chất lượng | Verdict riêng trong evaluation result |
-| Tăng sampling incident nhưng quên tắt | Chi phí telemetry kéo dài | Expiry, owner và rollback |
-| Dùng trace sampling để giảm số lần gọi judge | Thay đổi business/evaluation coverage | Evaluation budget là policy riêng |
-| Dùng raw query/user ID làm sampling key | Rủi ro privacy/cardinality | Key operation/route/opaque cohort |
-| Không theo dõi dropped traces | Tưởng không có lỗi | Metrics exporter/collector drops |
-| Ghi attribute sau start rồi mong head sampler đọc được | Sampling decision không thấy attribute | Đưa metadata cần thiết lên trước start hoặc dùng tail sampling |
+| Low head sampling while expecting tail sampler to keep all errors | Error traces dropped before collector | Head-sample enough to reach collector or place tail policy at the right tier |
+| Every service samples randomly on its own | Traces missing spans | Parent-based propagation |
+| Using trace counts as request counts | Wrong SLOs and error rates | Full-traffic metrics |
+| Computing evaluation pass rate from sampled traces | Skewed coverage and bias | Sampling-independent result store |
+| Keeping all errors uncapped | Collector/backend overload during incidents | Quotas, priority tiers, rate limits, metrics |
+| Tail sampler without trace affinity | Each instance sees partial traces | Route by trace ID |
+| Too-short decision window | Drops late spans / incomplete traces | Size for stream/queue/request durations |
+| Keeping root ERROR while ignoring child ERROR | Misses downstream errors handled by fallbacks | Inspect all spans/child attributes in policy |
+| Recording quality FAIL as span ERROR | Conflates technical errors with answer quality | Separate verdict in evaluation result |
+| Raising incident sampling and forgetting to revert | Ongoing telemetry cost | Expiry, owner, and rollback |
+| Using trace sampling to cut judge calls | Alters business/evaluation coverage | Evaluation budget is a separate policy |
+| Using raw queries/user IDs as sampling keys | Privacy and cardinality risks | Key on operation/route/opaque cohort |
+| Not tracking dropped traces | False sense of zero errors | Metrics on exporter/collector drops |
+| Setting attributes post-start expecting head sampling | Head sampler misses late attributes | Attach needed metadata before start or use tail sampling |
 
-## 16. Bài thực hành: xây sampling policy cho Spring AI
+## 16. Hands-on exercise: building a sampling policy for Spring AI
 
-**Bối cảnh:** Answer API có traffic lớn, dùng RAG qua PGvector và một tool tra cứu đơn hàng. Evaluation worker chấm fact checking bất đồng bộ. Nhóm có baseline SLO, muốn giữ traces lỗi/chậm và có thể tăng quan sát trong lúc phát hành prompt mới.
+**Context:** An Answer API handles high traffic, uses RAG via PGvector, and calls an order-lookup tool. An evaluation worker grades fact checking asynchronously. The team has baseline SLOs, wants to keep error/slow traces, and needs to boost visibility during new prompt rollouts.
 
-### Phần A — Ước lượng traffic
+### Part A — Estimate traffic
 
-1. Đo requests/day, average spans/trace và serialized bytes/span.
-2. Tính baseline trace volume với các tỷ lệ 1%, 2%, 5% và 10%.
-3. Ước tính collector memory cho decision window và peak traces/sec.
-4. Đặt ingest/storage budget và giới hạn rate khi incident.
+1. Measure requests/day, average spans/trace, and serialized bytes/span.
+2. Compute baseline trace volume at 1%, 2%, 5%, and 10%.
+3. Estimate collector memory for the decision window and peak traces/sec.
+4. Set ingest/storage budgets and incident rate limits.
 
-### Phần B — Thiết kế head/tail policies
+### Part B — Design head/tail policies
 
-1. Dùng parent-based trace ID ratio sampling làm baseline nếu cần giảm export sớm.
-2. Nếu cần giữ error/slow traces, để đủ traces tới tail-sampling collector.
-3. Xác định policy cho child ERROR, slow answer, tool-assisted và fallback.
-4. Chọn decision window theo streaming/async duration và sizing memory.
-5. Đảm bảo trace affinity khi scale collector.
+1. Use parent-based trace ID ratio sampling as baseline if early export reduction is needed.
+2. If retaining error/slow traces, ensure enough traces reach the tail-sampling collector.
+3. Define policies for child ERRORs, slow answers, tool-assisted flows, and fallbacks.
+4. Size decision windows for streaming/async durations and memory capacity.
+5. Ensure trace affinity when scaling collectors.
 
-### Phần C — Bảo vệ evaluation và metrics
+### Part C — Protect evaluation and metrics
 
-1. Ghi request/error counters và latency histograms cho toàn traffic.
-2. Ghi evaluation result cho mọi offline dataset case theo run contract.
-3. Nếu online evaluation sample, ghi denominator, selection probability và valid coverage.
-4. Xác minh trace sampling không ảnh hưởng tool permission, answer persistence hoặc judge execution.
+1. Emit request/error counters and latency histograms across 100% of traffic.
+2. Write evaluation results for every offline dataset case per the run contract.
+3. If online evaluation samples traffic, record denominator, selection probability, and valid coverage.
+4. Verify trace sampling never affects tool permissions, answer persistence, or judge execution.
 
-### Phần D — Thực hành incident
+### Part D — Incident drill
 
-1. Mô phỏng một child tool span ERROR nhưng root answer span success.
-2. Mô phỏng answer latency vượt threshold.
-3. Bật incident sampling 25% cho tool operation trong thời hạn ngắn.
-4. So traces theo prompt/model/pipeline version.
-5. Kiểm tra collector queue/memory/drop metrics.
-6. Tắt incident policy và xác minh baseline rate được khôi phục.
+1. Simulate a child tool span ERROR while the root answer span succeeds.
+2. Simulate answer latency exceeding the threshold.
+3. Enable 25% incident sampling for the tool operation for a short bounded window.
+4. Compare traces across prompt/model/pipeline versions.
+5. Inspect collector queue, memory, and drop metrics.
+6. Turn off the incident policy and verify baseline rates are restored.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Head sampling 5% có thể bảo đảm giữ 100% traces lỗi không?**  
-Không. Quyết định xảy ra trước khi lỗi cuối cùng xuất hiện. Muốn giữ theo outcome cần tail sampling hoặc một tín hiệu đáng tin cậy có sẵn trước khi bắt đầu.
+**1. Can 5% head sampling guarantee keeping 100% of error traces?**  
+No. The decision happens before final errors occur. Outcome-based retention requires tail sampling or reliable pre-execution signals.
 
-**2. Tail sampling có giảm toàn bộ overhead ở application SDK không?**  
-Không. SDK vẫn record và export spans tới collector để collector quyết định; tail sampling chủ yếu giảm lượng trace được chuyển tiếp/lưu ở downstream backend.
+**2. Does tail sampling eliminate all application SDK overhead?**  
+No. SDKs still record and export spans to the collector so it can decide; tail sampling primarily cuts downstream forwarding and storage.
 
-**3. Vì sao cần parent-based sampling trong hệ nhiều service?**  
-Để child spans tuân theo quyết định của root và tránh một trace chỉ có vài nhánh do mỗi service tự bốc thăm độc lập.
+**3. Why is parent-based sampling needed across multiple services?**  
+So child spans follow the root's decision instead of each service rolling independently and producing partial traces.
 
-**4. Nếu child span ERROR nhưng root success thì sao?**  
-Tail policy cần xem spans/attributes trong toàn trace hoặc app phải ghi outcome/fallback ở span nghiệp vụ. Không chỉ dựa vào root status.
+**4. What if a child span ERRORS while the root succeeds?**  
+Tail policies must inspect spans/attributes across the whole trace, or the app must record explicit outcomes/fallbacks on the business span. Never rely solely on root status.
 
-**5. Có thể sample 10% traces rồi tính evaluation pass rate từ số traces được lưu không?**  
-Không. Trace sampling không phải evaluation selection. Offline evaluation cần result records đầy đủ; online evaluation sample cần denominator và selection policy riêng.
+**5. Can we sample 10% of traces and compute evaluation pass rates from stored traces?**  
+No. Trace sampling is not evaluation selection. Offline evaluation needs full result records; sampled online evaluation needs its own denominator and selection policy.
 
-**6. Link từ worker trace tới answer trace có bảo đảm answer trace được giữ không?**  
-Không. Span link không tự làm trace nguồn được sample hoặc retained; cần policy sampling/retention cho từng trace.
+**6. Does a link from a worker trace to an answer trace guarantee the answer trace is retained?**  
+No. Span links do not cause the source trace to be sampled or retained; each trace needs its own sampling/retention policy.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- **Head sampling** quyết định ở đầu trace, giảm export sớm nhưng chưa biết lỗi/latency cuối cùng.
-- **Tail sampling** quyết định tại collector sau khi nhận spans, có thể ưu tiên lỗi/chậm nhưng cần memory, decision window và trace affinity.
-- **Parent-based sampling** giúp các service trong cùng trace tuân theo quyết định của root.
-- **Trace ID ratio sampling** phù hợp tạo baseline ổn định; rate-limited/stratified/adaptive sampling hỗ trợ budget và operation hiếm.
-- **Sampling rate phải dựa trên traffic, bytes/trace, spans/trace, SLO, lỗi hiếm và ngân sách backend**, không chọn một tỷ lệ tùy ý.
-- **Tail policies** có thể giữ error, latency cao, tool/fallback hoặc một tỷ lệ nền; xác minh OR/AND và semantics theo Collector version.
-- **Tail sampler cần trace affinity**; các spans cùng trace ID phải đến cùng decision owner.
-- **Metrics toàn traffic không được sample theo traces**; request/error counters, latency histograms, token usage và tool counts phải giữ đúng mẫu số.
-- **Offline evaluation giữ toàn bộ cases theo run contract**; online evaluation sample phải ghi denominator, selection probability và coverage.
-- **Quality verdict không phải span status**; fact checking FAIL không tự biến model span thành ERROR.
-- **Sampling không được thay đổi business behavior**, quyền tool, lưu answer hoặc số lần evaluation đã cam kết.
-- **Incident sampling phải có scope, owner, budget, expiry và rollback.**
+- **Head sampling** decides at trace start, cutting export early before final errors/latency are known.
+- **Tail sampling** decides at the collector after receiving spans, prioritizing errors/slow traces at the cost of memory, decision windows, and trace affinity.
+- **Parent-based sampling** keeps services in one trace aligned with the root's decision.
+- **Trace ID ratio sampling** builds stable baselines; rate-limited, stratified, and adaptive sampling protect budgets and rare paths.
+- **Sampling rates must reflect traffic, bytes/trace, spans/trace, SLOs, rare errors, and backend budgets**, never arbitrary numbers.
+- **Tail policies** can keep errors, high latency, tool/fallback flows, and baseline samples; verify OR/AND semantics for your Collector version.
+- **Tail samplers require trace affinity**; spans with the same trace ID must hit the same decision owner.
+- **Full-traffic metrics must never be sampled with traces**; request/error counters, latency histograms, token usage, and tool counts need accurate denominators.
+- **Offline evaluation retains all cases per run contract**; sampled online evaluation must record denominator, selection probability, and coverage.
+- **Quality verdicts are not span statuses**; fact checking FAIL does not turn a model span into ERROR.
+- **Sampling must never alter business behavior**, tool permissions, answer persistence, or committed evaluation runs.
+- **Incident sampling must define scope, owner, budget, expiry, and rollback.**
 
-Sampling theo lưu lượng và nhu cầu điều tra giúp hệ thống Spring AI giữ được bức tranh vận hành mà không phải lưu mọi trace mãi mãi. Khi baseline, tail policies, metrics và evaluation records được thiết kế riêng nhưng phối hợp nhất quán, nhóm có thể giảm chi phí telemetry, vẫn tìm được những đường đi RAG/tool quan trọng và điều tra chính xác thay đổi latency, lỗi, chất lượng, token cùng chi phí qua từng phiên bản prompt, model và pipeline.
+Sampling by traffic volume and investigation needs lets a Spring AI system maintain operational visibility without storing every trace forever. When baselines, tail policies, metrics, and evaluation records are designed independently yet cohesively, teams reduce telemetry costs while still capturing critical RAG/tool paths and diagnosing changes in latency, errors, quality, tokens, and cost across prompt, model, and pipeline versions.

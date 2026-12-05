@@ -1,32 +1,32 @@
-# POST refresh thành công nhưng bean vẫn giữ giá trị cũ
+# POST Refresh Succeeds but Bean Still Holds the Old Value
 
-Một Config Client có thể trả HTTP 200 từ `POST /actuator/refresh` nhưng service vẫn xử lý request bằng giá trị cấu hình cũ. Tình huống này thường xảy ra vì refresh đã cập nhật Spring Environment nhưng bean đang sử dụng giá trị được capture từ trước, bean không thuộc cơ chế rebind/refresh, hoặc thành phần runtime như connection pool vẫn giữ tài nguyên được tạo bằng cấu hình cũ.
+A Config Client may return HTTP 200 from `POST /actuator/refresh`, yet the service still processes requests using old configuration values. This usually happens because the refresh updated the Spring Environment while a bean continues using a previously captured value, the bean does not participate in rebinding/refresh mechanisms, or a runtime component such as a connection pool still retains resources created with the old configuration.
 
-Muốn chẩn đoán chính xác, cần tách bốn trạng thái: Config Server đã có giá trị mới chưa; Config Client đã nạp giá trị mới vào Environment chưa; bean đã nhận giá trị mới chưa; và tài nguyên thực tế đã chuyển sang cấu hình mới chưa. Bài viết hướng dẫn kiểm tra theo thứ tự đó, giải thích vai trò của `@ConfigurationProperties`, `@Value`, `@RefreshScope`, cách xử lý dependency chain và cách viết integration test để tránh kết luận sai từ một response HTTP thành công.
+To diagnose accurately, separate four states: whether Config Server already has the new value; whether Config Client loaded the new value into its Environment; whether the bean received the new value; and whether actual runtime resources switched to the new configuration. This article walks through checking in that exact order, explains the roles of `@ConfigurationProperties`, `@Value`, and `@RefreshScope`, shows how to handle dependency chains, and demonstrates how to write integration tests so you do not draw false conclusions from a successful HTTP response.
 
-## 1. HTTP 200 từ refresh chứng minh điều gì?
+## 1. What Does HTTP 200 From Refresh Prove?
 
-Endpoint `POST /actuator/refresh` thuộc Spring Cloud Context. Khi được gọi, client thực hiện quy trình làm mới Environment, phát sự kiện thay đổi thuộc tính và làm mới RefreshScope. Response thường là danh sách key được nhận diện là đã thay đổi; danh sách rỗng có thể có nghĩa không phát hiện thay đổi giữa các lần đọc cấu hình.
+The `POST /actuator/refresh` endpoint belongs to Spring Cloud Context. When invoked, the client performs an Environment refresh flow, publishes property change events, and refreshes `RefreshScope`. The response is typically a list of keys detected as changed; an empty list can mean no changes were detected between configuration reads.
 
-HTTP 200 cho biết request đã được xử lý thành công ở endpoint. Nó không chứng minh mọi singleton, mọi object được tạo thủ công, mọi connection pool hoặc mọi instance trong cụm đều đã sử dụng giá trị mới.
+HTTP 200 indicates the request was processed successfully at the endpoint. It does not prove that every singleton, manually instantiated object, connection pool, or instance in the cluster is now using the new value.
 
-| Trạng thái | Câu hỏi | Bằng chứng |
+| State | Question | Evidence |
 | --- | --- | --- |
-| Config Server | Nguồn đã có revision/giá trị mới chưa? | Environment endpoint, label, Git version |
-| Config Client Environment | Client đã nạp property source mới chưa? | `/actuator/env/{property}`, refresh response |
-| Spring bean | Bean đã rebind hoặc được tạo lại chưa? | `/actuator/configprops`, kiểm tra bean có kiểm soát |
-| Runtime resource | Pool/client/cache đang hoạt động theo giá trị nào? | Kết nối mới, metric, hành vi thực tế |
+| Config Server | Does the source have the new revision/value yet? | Environment endpoint, label, Git version |
+| Config Client Environment | Did the client load the new property source? | `/actuator/env/{property}`, refresh response |
+| Spring bean | Was the bean rebound or recreated? | `/actuator/configprops`, controlled bean inspection |
+| Runtime resource | Which value is the pool/client/cache operating with? | New connections, metrics, actual behavior |
 
-Đừng bắt đầu bằng cách restart tất cả instance. Trước hết xác định trạng thái dừng ở lớp nào; điều đó giúp sửa đúng nguyên nhân và giữ lại bằng chứng chẩn đoán.
+Do not start by restarting every instance. First determine at which layer the state stopped updating; doing so helps fix the true cause and preserves diagnostic evidence.
 
-## 2. Luồng refresh từ Config Server đến bean
+## 2. Refresh Flow From Config Server to Bean
 
-Với Config Client dùng Config Data import, luồng thường diễn ra như sau:
+With a Config Client using Config Data import, the flow usually proceeds as follows:
 
 ~~~mermaid
 flowchart TD
     G[Git / Vault / Native backend] --> CS[Config Server]
-    CS -->|Environment mới| E[Config Client Environment]
+    CS -->|New Environment| E[Config Client Environment]
     R[POST /actuator/refresh] --> CR[ContextRefresher]
     CR --> E
     E --> EC[EnvironmentChangeEvent]
@@ -34,107 +34,107 @@ flowchart TD
     EC --> LR[LoggingSystem rebinder]
     CR --> RS[RefreshScope cache invalidation]
     RP --> B[Rebound configuration beans]
-    RS --> T[RefreshScope target tạo lại khi được gọi]
+    RS --> T[RefreshScope target recreated on call]
     B --> A[Application service]
     T --> A
     A --> D[DataSource / HTTP client / cache]
 ~~~
 
-Các bước có trách nhiệm khác nhau:
+The steps have distinct responsibilities:
 
-1. Config Client lấy cấu hình mới từ Config Server.
-2. Spring Environment cập nhật property source.
-3. Spring Cloud Context phát `EnvironmentChangeEvent`.
-4. Các listener phù hợp, ví dụ rebinder, cập nhật bean được hỗ trợ.
-5. RefreshScope xóa target bean khỏi cache; target mới được tạo khi proxy được gọi lần tiếp theo.
-6. Các resource do bean quản lý cần xử lý vòng đời riêng.
+1. Config Client fetches new configuration from Config Server.
+2. The Spring Environment updates property sources.
+3. Spring Cloud Context publishes `EnvironmentChangeEvent`.
+4. Matching listeners, such as the rebinder, update supported beans.
+5. `RefreshScope` evicts the target bean from its cache; a new target is created the next time the proxy is invoked.
+6. Resources managed by beans require their own lifecycle handling.
 
-Nếu Environment đã có giá trị mới nhưng bean vẫn cũ, tập trung kiểm tra bước 4 đến 6. Nếu Environment cũng cũ, quay lại Config Server, application/profile/label và property source precedence.
+If the Environment already has the new value while the bean remains stale, focus on steps 4 through 6. If the Environment is also stale, go back to Config Server, application/profile/label, and property source precedence.
 
-## 3. Xác nhận Config Server thực sự trả giá trị mới
+## 3. Confirm Config Server Actually Returns the New Value
 
-Trước khi kiểm tra client, gọi trực tiếp Config Server với đúng application, profile và label:
+Before checking the client, call Config Server directly with the exact application, profile, and label:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://config.internal.example/orders-service/prod/main
 ~~~
 
-Với Git backend, response Environment thường có các trường:
+With a Git backend, the Environment response typically contains these fields:
 
-- `name`: application được yêu cầu.
-- `profiles`: profile được áp dụng.
-- `label`: branch, tag hoặc revision được yêu cầu.
-- `version`: Git revision đã dùng.
-- `propertySources`: các nguồn cung cấp thuộc tính.
+- `name`: requested application.
+- `profiles`: applied profiles.
+- `label`: requested branch, tag, or revision.
+- `version`: Git revision used.
+- `propertySources`: sources supplying properties.
 
-Chỉ kiểm tra key không nhạy cảm hoặc metadata. Config Server có thể giải mã secret trước khi trả Environment; không lưu toàn bộ response vào ticket, terminal transcript hoặc log tập trung.
+Inspect only non-sensitive keys or metadata. Config Server may decrypt secrets before returning the Environment; do not save the entire response into tickets, terminal transcripts, or centralized logs.
 
-Nếu Config Server vẫn trả giá trị cũ:
+If Config Server still returns the old value:
 
-1. Kiểm tra commit đã được merge/push lên đúng repository chưa.
-2. Kiểm tra label có trỏ đến revision mới không.
-3. Kiểm tra application name và profile có đúng không.
-4. Kiểm tra Git backend đã fetch revision mới chưa.
-5. Kiểm tra search paths và file cấu hình tương ứng.
-6. Nếu dùng Vault hoặc composite backend, kiểm tra version của từng nguồn.
+1. Verify the commit was merged/pushed to the right repository.
+2. Verify the label points to the new revision.
+3. Verify the application name and profile are right.
+4. Verify the Git backend has fetched the new revision.
+5. Verify search paths and matching configuration files.
+6. If using Vault or a composite backend, check the version of each source.
 
-Refresh trên client không thể làm xuất hiện một giá trị mà Config Server chưa cung cấp. Khi server đã trả đúng giá trị, mới tiếp tục kiểm tra client.
+Refreshing on the client cannot make a value appear that Config Server does not yet provide. Only after the server returns the expected value should you continue inspecting the client.
 
-## 4. Xác nhận Config Client Environment đã đổi
+## 4. Confirm Config Client Environment Changed
 
-Dùng Actuator `env` cho một key không nhạy cảm:
+Use Actuator `env` for a non-sensitive key:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://orders-1.internal/actuator/env/orders.http.read-timeout
 ~~~
 
-Response của endpoint có thể cho biết giá trị hiệu lực, property source và origin tùy phiên bản Spring Boot. So sánh kết quả trước và sau refresh.
+The endpoint response can display the effective value, property source, and origin depending on the Spring Boot version. Compare the result before and after refresh.
 
-Nếu Environment vẫn giữ giá trị cũ, kiểm tra:
+If the Environment still holds the old value, check:
 
-- Client có kết nối đúng Config Server không?
-- Client có đúng `spring.application.name`, profile và label không?
-- Config Data import có được cấu hình không?
-- Có lỗi network, TLS, authentication hoặc authorization khi fetch không?
-- Có biến môi trường, JVM system property, command line hoặc file local ghi đè remote không?
-- Remote override policy có cho phép nguồn local thắng hay không?
+- Is the client connecting to the right Config Server?
+- Does the client have the right `spring.application.name`, profile, and label?
+- Is Config Data import configured?
+- Were there network, TLS, authentication, or authorization errors during fetch?
+- Is an environment variable, JVM system property, command-line argument, or local file overriding remote config?
+- Does the remote override policy allow local sources to win?
 
-Ví dụ key `orders.http.read-timeout` có thể bị biến môi trường `ORDERS_HTTP_READTIMEOUT` ghi đè tùy thứ tự ưu tiên và chính sách Config Server. Khi response Environment cho thấy local property source thắng, cần sửa nguồn override hoặc quy tắc precedence; gọi refresh lặp lại sẽ không thay đổi kết quả.
+For example, the key `orders.http.read-timeout` may be overridden by the `ORDERS_HTTP_READTIMEOUT` environment variable depending on precedence order and Config Server policy. When the Environment response shows a local property source winning, fix the overriding source or precedence rules; calling refresh repeatedly will not change the outcome.
 
-Actuator `env` có thể tiết lộ thông tin nhạy cảm. Chỉ expose trong mạng quản trị với authentication, authorization và sanitization. Không tắt sanitization để đọc password hoặc token.
+Actuator `env` can reveal sensitive data. Expose it only on management networks with authentication, authorization, and sanitization. Do not disable sanitization just to read passwords or tokens.
 
-## 5. Đọc danh sách key trong response refresh
+## 5. Read the Key List in the Refresh Response
 
-Ví dụ gọi endpoint:
+Example calling the endpoint:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   https://orders-1.internal/actuator/refresh
 ~~~
 
-Spring Cloud Context thường trả về danh sách key thay đổi trong Environment. Có thể diễn giải kết quả:
+Spring Cloud Context typically returns the list of keys changed in the Environment. You can interpret the result as follows:
 
-| Kết quả | Ý nghĩa cần kiểm tra |
+| Result | Meaning to Verify |
 | --- | --- |
-| Có key trong danh sách | Context refresher nhận diện được thay đổi của key đó |
-| Danh sách rỗng | Không phát hiện key thay đổi; có thể client đang nhận cùng giá trị hoặc property source không đổi |
-| HTTP 401/403 | Request bị chặn bởi authentication/authorization |
-| HTTP 404 | Endpoint chưa được expose hoặc Actuator không được cấu hình |
-| HTTP 5xx | Có lỗi trong quá trình refresh; cần đọc log đã sanitize |
+| Keys present in list | Context refresher detected changes for those keys |
+| Empty list | No changed keys detected; client may be receiving the same values or property sources did not change |
+| HTTP 401/403 | Request blocked by authentication/authorization |
+| HTTP 404 | Endpoint not exposed or Actuator not configured |
+| HTTP 5xx | Error occurred during refresh; read sanitized logs |
 
-Danh sách key không phải danh sách bean đã được tạo lại. Một key có trong response không chứng minh mọi bean sử dụng key đó đã nhận giá trị mới. Cần kiểm tra bean và resource ở các bước tiếp theo.
+The key list is not a list of recreated beans. A key appearing in the response does not prove every bean using that key received the new value. Inspect beans and resources in the following steps.
 
-Nếu endpoint trả danh sách rỗng nhưng Config Server đã có revision mới, kiểm tra client có thật sự fetch đúng label không và property source có thay đổi đối với application/profile đó không. Một thay đổi trong file của service khác sẽ không nhất thiết tạo thay đổi ở client hiện tại.
+If the endpoint returns an empty list even though Config Server has a new revision, verify the client actually fetched the right label and that property sources changed for that specific application/profile. A change in another service's file will not necessarily produce a change on the current client.
 
-## 6. Phân biệt @Value với @ConfigurationProperties
+## 6. Distinguish `@Value` From `@ConfigurationProperties`
 
-Hai cách binding phổ biến có hành vi khác nhau khi refresh.
+The two common binding approaches behave differently on refresh.
 
-### @Value trên singleton thông thường
+### `@Value` on a Regular Singleton
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -153,13 +153,13 @@ public class OrderService {
 }
 ~~~
 
-Constructor chỉ chạy khi Spring tạo bean. Nếu `OrderService` là singleton thông thường, field `readTimeout` giữ giá trị đã capture lúc khởi tạo. Environment đổi không tự chạy lại constructor.
+The constructor runs only when Spring creates the bean. If `OrderService` is a regular singleton, the `readTimeout` field keeps the value captured at initialization. Changing the Environment does not automatically re-run the constructor.
 
-Đây là nguyên nhân phổ biến khiến endpoint refresh trả thành công nhưng service vẫn dùng giá trị cũ. Muốn thay đổi động, có thể đưa cấu hình vào một bean được hỗ trợ rebind hoặc đặt component phụ thuộc cấu hình trong RefreshScope để tạo target mới.
+This is a common reason why the refresh endpoint returns success yet the service still uses the old value. For dynamic updates, move configuration into a bean that supports rebinding or place the config-dependent component in `RefreshScope` so a new target is created.
 
-### @ConfigurationProperties mutable
+### Mutable `@ConfigurationProperties`
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -178,19 +178,19 @@ public class OrdersHttpProperties {
 }
 ~~~
 
-Spring Cloud Context có cơ chế rebind các bean `@ConfigurationProperties` được hỗ trợ khi Environment thay đổi. Tuy nhiên, cần xác nhận bean được đăng ký đúng, binder có thể bind lại các thuộc tính và code không giữ một bản sao cũ ở nơi khác.
+Spring Cloud Context has a mechanism to rebind supported `@ConfigurationProperties` beans when the Environment changes. However, verify the bean is properly registered, the binder can rebind the properties, and code does not keep an old copy elsewhere.
 
-Nếu service đã copy giá trị từ `OrdersHttpProperties` vào field lúc khởi tạo, việc rebind properties bean không tự cập nhật field copy đó. Service cần đọc properties bean khi sử dụng hoặc được tạo lại theo vòng đời phù hợp.
+If a service copied a value from `OrdersHttpProperties` into its own field at startup, rebinding the properties bean will not automatically update that copied field. The service must read from the properties bean at usage time or be recreated under an appropriate lifecycle.
 
-### Constructor-bound immutable properties
+### Constructor-Bound Immutable Properties
 
-Record hoặc immutable configuration properties rất hữu ích để bảo đảm dữ liệu không bị sửa tùy tiện, nhưng không có setter để rebind từng thuộc tính. Không nên giả định mọi immutable bean tự cập nhật sau refresh. Hãy kiểm tra khả năng refresh của kiểu binding trong phiên bản đang dùng; nếu cần tạo lại object, đặt nó sau một proxy/bean có vòng đời refresh hoặc xây dựng snapshot mới bằng cơ chế rõ ràng.
+Records or immutable configuration properties are very useful for preventing arbitrary mutation, yet they lack setters to rebind individual fields. Do not assume every immutable bean updates automatically after refresh. Check refresh support for that binding style in the version in use; if the object needs to be recreated, place it behind a refresh-scoped proxy/bean or construct a new snapshot via an explicit mechanism.
 
-## 7. Dùng @RefreshScope cho bean cần tạo lại
+## 7. Use `@RefreshScope` for Beans That Must Be Recreated
 
-`@RefreshScope` tạo scoped proxy cho bean. Khi refresh scope, target hiện tại bị loại khỏi cache; lần gọi tiếp theo qua proxy sẽ tạo target mới với Environment hiện hành.
+`@RefreshScope` creates a scoped proxy for the bean. When the scope is refreshed, the current target is evicted from the cache; the next call through the proxy creates a new target using the current Environment.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -217,31 +217,31 @@ public class DynamicOrderPolicy {
 }
 ~~~
 
-Khi `DynamicOrderPolicy` được gọi qua proxy sau refresh, target mới được tạo và constructor đọc giá trị mới.
+When `DynamicOrderPolicy` is called through its proxy after refresh, a new target is created and the constructor reads the new values.
 
-Có một số lưu ý:
+Keep several caveats in mind:
 
-- Bean phải được Spring quản lý và được inject qua proxy, không tự gọi `new DynamicOrderPolicy(...)`.
-- Caller không nên giữ reference tới target nội bộ cũ hoặc copy các field cấu hình ra nơi khác.
-- Target mới thường được tạo lười ở lần gọi tiếp theo, không nhất thiết ngay trong request refresh.
-- Nếu target quản lý resource cần đóng, hãy xác định destroy lifecycle và request đang sử dụng target cũ.
-- Không phải mọi bean đều phù hợp để refresh; connection pool và thread pool cần chiến lược thay thế riêng.
+- The bean must be Spring-managed and injected via its proxy; never instantiate it manually with `new DynamicOrderPolicy(...)`.
+- Callers must not hold references to the old internal target or copy configuration fields elsewhere.
+- The new target is typically created lazily on the next call, not necessarily immediately during the refresh request.
+- If the target manages closeable resources, define a destroy lifecycle and account for in-flight requests using the old target.
+- Not every bean is suitable for refresh; connection pools and thread pools need dedicated replacement strategies.
 
-Đặt `@RefreshScope` trên một class `@Configuration` không đồng nghĩa mọi bean được khai báo bên trong đều tự động trở thành refresh-scoped. Nếu một bean cụ thể cần tạo lại, hãy đặt scope trên chính bean đó hoặc thiết kế dependency chain để bean tiêu thụ được tạo lại cùng lúc.
+Putting `@RefreshScope` on a `@Configuration` class does not mean every bean declared inside it automatically becomes refresh-scoped. If a specific bean needs recreation, put the scope on that bean itself or structure the dependency chain so consuming beans are recreated as well.
 
-## 8. Kiểm tra bean thực sự có đi qua proxy
+## 8. Verify Calls Actually Go Through the Proxy
 
-Một lỗi thường gặp là code gọi bean từ reference không qua Spring proxy. Ví dụ:
+A common mistake is code calling the bean through a reference that bypasses the Spring proxy. Example:
 
 ~~~java
-// Không nên tự tạo bean cấu hình
+// Do not manually instantiate configuration beans
 DynamicOrderPolicy policy = new DynamicOrderPolicy(
         Duration.ofSeconds(5), 3);
 ~~~
 
-Đối tượng tạo bằng `new` không thuộc ApplicationContext, nên Spring không quản lý RefreshScope cho nó.
+An object created with `new` does not belong to the `ApplicationContext`, so Spring does not manage `RefreshScope` for it.
 
-Hãy inject bean qua constructor:
+Inject the bean via constructor instead:
 
 ~~~java
 @Service
@@ -259,13 +259,13 @@ public class OrderFacade {
 }
 ~~~
 
-Trong Spring AOP, proxy được inject vào `OrderFacade`. Khi gọi method sau refresh, proxy phân giải target hiện hành. Nếu caller tự unwrap proxy hoặc giữ target reference nội bộ, cơ chế thay target có thể bị bỏ qua.
+In Spring AOP, the proxy is injected into `OrderFacade`. When invoking a method after refresh, the proxy resolves the current target. If the caller manually unwraps the proxy or holds an internal target reference, target replacement may be bypassed.
 
-Không cần log toàn bộ object hoặc proxy metadata trong production. Có thể xác minh trong integration test bằng cách đọc giá trị qua chính service đang sử dụng bean.
+There is no need to log full objects or proxy metadata in production. You can verify this in an integration test by reading values through the actual service consuming the bean.
 
-## 9. Dependency chain có thể giữ giá trị cũ
+## 9. Dependency Chains Can Retain Old Values
 
-Giả sử `OrderFacade` phụ thuộc vào `HttpClientFactory`, và factory tạo một `WebClient` lúc khởi động:
+Suppose `OrderFacade` depends on `HttpClientFactory`, and the factory builds a `WebClient` at startup:
 
 ~~~java
 @Configuration
@@ -275,7 +275,7 @@ public class HttpClientConfiguration {
     WebClient orderWebClient(
             @Value("${orders.http.base-url}") String baseUrl,
             @Value("${orders.http.read-timeout}") Duration timeout) {
-        // Tạo WebClient với base URL và timeout.
+        // Build WebClient with base URL and timeout.
         return WebClient.builder()
                 .baseUrl(baseUrl)
                 .build();
@@ -283,9 +283,9 @@ public class HttpClientConfiguration {
 }
 ~~~
 
-Ngay cả khi một bean properties đã rebind, `WebClient` được tạo trước đó có thể giữ timeout cũ. Nếu `OrderFacade` giữ WebClient singleton, nó tiếp tục sử dụng object cũ.
+Even when a properties bean rebinds, a previously built `WebClient` may keep the old timeout. If `OrderFacade` holds a singleton `WebClient`, it continues using the old object.
 
-Có thể đặt refresh scope lên bean tạo client:
+You can place refresh scope on the bean creating the client:
 
 ~~~java
 @Bean
@@ -303,57 +303,57 @@ WebClient orderWebClient(
 }
 ~~~
 
-Ví dụ dùng Reactor Netty: `HttpClient` được cấu hình response timeout rồi gắn vào WebClient qua `ReactorClientHttpConnector`. Cần có Reactor Netty trên classpath; nếu dự án dùng connector khác, cấu hình timeout bằng API của connector đó. Khi làm mới client có resource, phải kiểm tra cách đóng connection pool và tài nguyên native.
+This example uses Reactor Netty: `HttpClient` is configured with a response timeout and attached to `WebClient` via `ReactorClientHttpConnector`. Reactor Netty must be on the classpath; if the project uses another connector, configure timeouts using that connector's API. When refreshing stateful clients holding resources, verify how connection pools and native resources are closed.
 
-Với dependency chain dài, xác định object nào đã capture cấu hình và object nào phải được tạo lại. Có thể chỉ cần refresh-scoped factory hoặc client, nhưng caller phải tiếp tục gọi qua proxy thay vì giữ một instance cũ được tạo thủ công.
+For long dependency chains, identify which objects captured configuration and which objects must be recreated. You may only need a refresh-scoped factory or client, provided callers continue going through the proxy instead of keeping a manually created old instance.
 
-## 10. Connection pool và DataSource cần xử lý riêng
+## 10. Connection Pools and `DataSource` Need Special Handling
 
-DataSource thường tạo connection pool khi bean được khởi tạo. Pool có thể giữ username/password, JDBC URL, maximum pool size và timeout đã đọc trước đó. Environment thay đổi không tự thay đổi những thông số đã được truyền vào pool.
+A `DataSource` typically creates a connection pool when the bean is initialized. The pool may hold the username/password, JDBC URL, maximum pool size, and timeouts read earlier. Environment changes do not automatically alter settings already passed into the pool.
 
-Đối với credential hoặc endpoint thay đổi, quy trình an toàn thường là:
+For credential or endpoint changes, the safe procedure is usually:
 
-1. Tạo pool mới bằng cấu hình mới.
-2. Kiểm tra pool mới mở được connection.
-3. Chuyển request mới sang pool mới.
-4. Chờ transaction và request đang dùng pool cũ hoàn tất.
-5. Đóng pool cũ sau khi drain.
-6. Thu hồi credential cũ sau khi không còn kết nối cần nó.
+1. Create a new pool with the new configuration.
+2. Verify the new pool can open connections.
+3. Route new requests to the new pool.
+4. Wait for active transactions and requests on the old pool to finish.
+5. Close the old pool after draining.
+6. Revoke old credentials once no connections still need them.
 
-Không nên mặc định đánh dấu HikariDataSource là refreshable rồi để Spring đóng pool cũ ngay khi refresh. Một số loại bean được đánh dấu never-refreshable theo mặc định vì việc tạo lại không an toàn. Cần kiểm tra danh sách refreshable/never-refreshable trong phiên bản Spring Cloud đang dùng và thiết kế pool replacement có kiểm soát.
+Do not blindly mark `HikariDataSource` as refreshable and let Spring close the old pool immediately upon refresh. Some bean types are marked never-refreshable by default because recreating them in place is unsafe. Check the refreshable/never-refreshable list in the Spring Cloud version in use and design controlled pool replacement.
 
-Nếu chỉ thay đổi `maximum-pool-size`, kiểm tra xem pool implementation có API runtime để cập nhật thuộc tính đó an toàn không. Có thể cập nhật trực tiếp một số thuộc tính được hỗ trợ thay vì tạo lại toàn bộ pool. Không áp dụng chung một cách cho mọi datasource.
+If only `maximum-pool-size` changes, check whether the pool implementation exposes a runtime API to update that attribute safely. Some supported properties can be updated in place rather than recreating the whole pool. Do not apply one blanket approach to every datasource.
 
-## 11. Kiểm tra @ConfigurationProperties bằng Actuator
+## 11. Check `@ConfigurationProperties` With Actuator
 
-Actuator `configprops` giúp kiểm tra giá trị đã bind vào các bean `@ConfigurationProperties`:
+Actuator `configprops` helps inspect values bound to `@ConfigurationProperties` beans:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://orders-1.internal/actuator/configprops
 ~~~
 
-Chỉ expose endpoint trong môi trường quản trị với authentication/authorization và sanitization. Tập trung vào bean prefix liên quan, ví dụ `orders.http`, và so sánh giá trị không nhạy cảm trước/sau refresh.
+Expose the endpoint only in management environments with authentication/authorization and sanitization. Focus on the relevant bean prefix, such as `orders.http`, and compare non-sensitive values before and after refresh.
 
-Kết hợp với `env`:
+Combine with `env`:
 
 ~~~bash
 curl --fail --silent --show-error \
   https://orders-1.internal/actuator/env/orders.http.read-timeout
 ~~~
 
-Có thể diễn giải:
+You can interpret the results as:
 
-- Environment mới, configprops mới: binding đã cập nhật.
-- Environment mới, configprops cũ: kiểm tra rebinder, registration và kiểu binding.
-- Environment mới, configprops mới, hành vi cũ: kiểm tra service đã copy giá trị hay resource giữ cấu hình cũ.
-- Environment cũ: quay lại Config Server, fetch và precedence.
+- New Environment, new `configprops`: binding updated.
+- New Environment, old `configprops`: check rebinder, bean registration, and binding style.
+- New Environment, new `configprops`, old behavior: check whether a service copied the value or a resource holds the old config.
+- Old Environment: go back to Config Server, fetch, and precedence.
 
-Không tắt sanitization để xem secret. Với credential, xác minh bằng kết nối thử hoặc metric, không trả password ra endpoint.
+Do not disable sanitization to view secrets. For credentials, verify via test connections or metrics without returning passwords from endpoints.
 
-## 12. Ví dụ test chứng minh singleton giữ giá trị cũ
+## 12. Example Test Proving a Singleton Keeps the Old Value
 
-Một test đơn giản có thể thể hiện vì sao constructor-injected singleton không tự cập nhật:
+A simple test can illustrate why a constructor-injected singleton does not update automatically:
 
 ~~~java
 @SpringBootTest
@@ -379,24 +379,24 @@ class RefreshBehaviorTest {
 }
 ~~~
 
-Đây là test minh họa cho một tình huống trong đó Environment đã đổi nhưng bean singleton vẫn giữ giá trị cũ. Trong dự án thật, cần điều khiển Config Server/test property source và gọi refresh trong test; không giả định Spring Test tự thay Environment nếu không có thao tác cập nhật.
+This test illustrates a state where the Environment changed yet a singleton bean still holds the old value. In a real project, you must control the Config Server/test property source and invoke refresh inside the test; do not assume Spring Test alters the Environment by itself without an update operation.
 
-Một integration test đầy đủ nên xác nhận cả trước và sau:
+A complete integration test should verify both before and after:
 
-1. Khởi động client với `read-timeout=5s`.
-2. Xác nhận Environment và bean ban đầu đều là 5s.
-3. Thay Config Server test source thành 10s.
-4. Gọi `POST /actuator/refresh`.
-5. Xác nhận Environment là 10s.
-6. Xác nhận bean mutable properties hoặc RefreshScope target là 10s.
-7. Xác nhận singleton không refresh vẫn là 5s nếu thiết kế giữ giá trị đã capture.
-8. Chuyển service sang bean refresh-aware và xác nhận request mới dùng 10s.
-9. Kiểm tra request đang chạy trước refresh hoàn tất theo policy cũ nếu thiết kế cho phép.
-10. Xác nhận không có secret xuất hiện trong assertion message hoặc log.
+1. Start the client with `read-timeout=5s`.
+2. Confirm both Environment and bean initially report `5s`.
+3. Change the Config Server test source to `10s`.
+4. Call `POST /actuator/refresh`.
+5. Confirm Environment is `10s`.
+6. Confirm mutable properties beans or `RefreshScope` targets are `10s`.
+7. Confirm a non-refreshed singleton remains `5s` if designed to keep its captured value.
+8. Switch the service to a refresh-aware bean and confirm new requests use `10s`.
+9. Verify in-flight requests started before refresh complete under the old policy if allowed by design.
+10. Confirm no secrets appear in assertion messages or logs.
 
-## 13. Ví dụ test RefreshScope với Awaitility
+## 13. Example `RefreshScope` Test With Awaitility
 
-RefreshScope target thường được tạo lại ở lần gọi proxy tiếp theo. Có thể kiểm tra giá trị qua service được inject:
+A `RefreshScope` target is typically recreated on the next proxy call. You can verify the value through the injected service:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -425,99 +425,99 @@ class RefreshScopeIntegrationTest {
 }
 ~~~
 
-`ConfigTestSupport` là helper của dự án test, chịu trách nhiệm cập nhật backend và gọi endpoint refresh. Nó không phải class có sẵn của Spring. Nếu refresh diễn ra đồng bộ trong test, assertion có thể chạy ngay sau response; Awaitility hữu ích khi backend, event hoặc test harness xử lý bất đồng bộ.
+`ConfigTestSupport` is a project test helper responsible for updating the backend and calling the refresh endpoint. It is not a built-in Spring class. If refresh executes synchronously in the test, assertions can run immediately after the response; Awaitility is useful when the backend, events, or test harness process asynchronously.
 
-Không dùng `Thread.sleep()` để đoán thời điểm target mới xuất hiện. Dùng điều kiện quan sát được và timeout rõ ràng.
+Do not use `Thread.sleep()` to guess when the new target appears. Use observable conditions and explicit timeouts.
 
-## 14. Khi nào cần @RefreshScope, khi nào cần restart?
+## 14. When to Use `@RefreshScope` vs. When to Restart
 
-Không phải mọi bean đều nên refresh.
+Not every bean should be refreshed dynamically.
 
-| Thành phần | Cách xử lý thường phù hợp |
+| Component | Typically Appropriate Approach |
 | --- | --- |
-| Mutable `@ConfigurationProperties` được hỗ trợ rebind | Kiểm tra rebinding sau refresh |
-| Singleton dùng `@Value` trong constructor | Đưa cấu hình vào bean refresh-aware hoặc restart |
-| HTTP client được tạo từ URL/timeout | Tạo lại client có kiểm soát hoặc dùng client hỗ trợ cập nhật |
-| DataSource/connection pool | Pool replacement, drain hoặc rolling restart |
-| Thread pool/executor | Xem API runtime hoặc tạo lại với lifecycle an toàn |
-| Static final field | Không thể cập nhật bằng refresh thông thường; thay thiết kế hoặc restart |
-| Cache chứa kết quả từ cấu hình cũ | Invalidate/rebuild cache theo policy |
-| Bean không hỗ trợ refresh | Rolling restart nếu không có cơ chế cập nhật riêng |
+| Mutable `@ConfigurationProperties` supporting rebind | Verify rebinding after refresh |
+| Singleton using `@Value` in constructor | Move config to a refresh-aware bean or restart |
+| HTTP client built from URL/timeout | Recreate client in a controlled way or use an updatable client |
+| `DataSource`/connection pool | Pool replacement, draining, or rolling restart |
+| Thread pool/executor | Check runtime API or recreate with safe lifecycle |
+| `static final` field | Cannot be updated via normal refresh; redesign or restart |
+| Cache holding results from old config | Invalidate/rebuild cache according to policy |
+| Bean that does not support refresh | Rolling restart if no dedicated update mechanism exists |
 
-Restart là lựa chọn hợp lý khi resource không thể thay thế an toàn hoặc ứng dụng chưa được thiết kế để refresh động. Trong cụm nhiều instance, dùng rolling restart để giữ khả năng phục vụ; xác nhận Config Server đã có revision đích trước khi tạo process mới.
+Restarting is a reasonable choice when resources cannot be replaced safely or the application is not designed for dynamic refresh. In multi-instance clusters, use rolling restarts to preserve availability; confirm Config Server already serves the target revision before starting new processes.
 
-## 15. Kiểm tra property source precedence và override
+## 15. Check Property Source Precedence and Overrides
 
-Một nguyên nhân khác là client đã refresh nhưng giá trị hiệu lực vẫn không đổi vì một nguồn có ưu tiên cao hơn remote.
+Another cause is that the client refreshed successfully, yet the effective value remains unchanged because a source has higher precedence than remote config.
 
-Ví dụ:
+Example:
 
-| Nguồn | Giá trị |
+| Source | Value |
 | --- | --- |
 | Config Server | `10s` |
-| `application.yml` local | `5s` |
+| Local `application.yml` | `5s` |
 | Environment variable | `3s` |
 | Command line | `2s` |
 
-Giá trị cuối cùng phụ thuộc vị trí ưu tiên và remote override flags mà Config Server gửi. Nếu client được phép override remote, biến môi trường hoặc command line có thể tiếp tục thắng sau refresh.
+The final value depends on precedence position and the remote override flags sent by Config Server. If the client is allowed to override remote config, environment variables or command-line arguments can keep winning after refresh.
 
-Kiểm tra origin/property source trong `/actuator/env/{key}`. Nếu giá trị cũ đến từ local source, sửa nguồn đó hoặc điều chỉnh chính sách override. Đừng tiếp tục gọi refresh vì endpoint không thể thay đổi thứ tự ưu tiên đã cấu hình.
+Check the origin/property source in `/actuator/env/{key}`. If the old value comes from a local source, fix that source or adjust the override policy. Do not keep calling refresh because the endpoint cannot alter configured precedence order.
 
-## 16. Phân biệt refresh một instance với refresh toàn cụm
+## 16. Distinguish Single-Instance Refresh From Cluster-Wide Refresh
 
-`POST /actuator/refresh` chỉ refresh instance nhận request. Nếu có nhiều replica, gọi endpoint trên một pod không làm các pod khác tự cập nhật.
+`POST /actuator/refresh` only refreshes the instance receiving the request. With multiple replicas, calling the endpoint on one pod does not automatically update the other pods.
 
-Có thể dùng Spring Cloud Bus:
+You can use Spring Cloud Bus:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   https://orders-1.internal/actuator/busrefresh
 ~~~
 
-Hoặc destination có chọn lọc theo service/instance nếu phiên bản hỗ trợ:
+Or target selectively by service/instance if supported by your version:
 
 ~~~bash
 curl --fail --silent --show-error -X POST \
   https://orders-1.internal/actuator/busrefresh/orders-service:**
 ~~~
 
-Bus event được xử lý bất đồng bộ. Cần kiểm tra từng instance sau event; HTTP 200 chỉ cho biết endpoint đã tiếp nhận lệnh phát sự kiện. Nếu client không kết nối broker hoặc không nhận event, instance đó có thể tiếp tục dùng giá trị cũ.
+Bus events are processed asynchronously. Verify each instance after the event; HTTP 200 only means the endpoint accepted the publish command. If a client is disconnected from the broker or misses the event, that instance may continue using the old value.
 
-Không dùng Bus để che giấu lỗi bean lifecycle. Nếu tất cả instance nhận event nhưng cùng một singleton vẫn giữ giá trị cũ, nguyên nhân nằm ở cách bean capture cấu hình, không phải phạm vi event.
+Do not use Bus to hide bean lifecycle bugs. If every instance receives the event yet the same singleton still keeps the old value, the cause lies in how the bean captures configuration, not in event delivery scope.
 
-## 17. Log và metric phục vụ chẩn đoán
+## 17. Logs and Metrics for Diagnostics
 
-Trong môi trường test hoặc staging, có thể bật log có mục tiêu cho Spring Cloud Context, Config Client và binding. Chỉ tăng log level trong thời gian ngắn, tránh log request body hoặc secret.
+In test or staging environments, you can enable targeted logging for Spring Cloud Context, Config Client, and binding. Raise log levels only briefly, and avoid logging request bodies or secrets.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Điều cần quan sát |
+| Signal | What to Observe |
 | --- | --- |
-| Refresh request count/result | Endpoint có được gọi và xử lý không |
-| Changed key count | Environment có phát hiện thay đổi không |
-| Config fetch status/duration | Client lấy Environment thành công không |
-| Active config release ID | Instance đang dùng release nào |
-| RefreshScope target generation | Target mới đã được tạo chưa |
-| Bean binding validation failure | Binding/rebind có lỗi không |
-| Pool/client generation | Resource đang dùng cấu hình nào |
-| Last successful application time | Khi nào runtime xác nhận áp dụng thành công |
+| Refresh request count/result | Whether the endpoint was called and processed |
+| Changed key count | Whether the Environment detected changes |
+| Config fetch status/duration | Whether the client retrieved the Environment successfully |
+| Active config release ID | Which release the instance is running |
+| `RefreshScope` target generation | Whether a new target was created |
+| Bean binding validation failure | Whether binding/rebinding threw errors |
+| Pool/client generation | Which configuration the resource is using |
+| Last successful application time | When runtime confirmed successful application |
 
-Không đưa giá trị secret, token, password hoặc user-specific data vào metric label. Release ID và generation nên là metadata không nhạy cảm. Nếu cần xác minh một secret đã đổi, kiểm tra kết nối hoặc trạng thái xác thực mà không in giá trị.
+Do not put secret values, tokens, passwords, or user-specific data into metric labels. Release IDs and generations should be non-sensitive metadata. If you need to verify a secret rotated, test the connection or authentication state without printing the value.
 
-## 18. Bảo vệ endpoint refresh và dữ liệu chẩn đoán
+## 18. Protect Refresh Endpoints and Diagnostic Data
 
-Endpoint `refresh`, `env` và `configprops` có thể ảnh hưởng hoặc tiết lộ trạng thái ứng dụng.
+The `refresh`, `env`, and `configprops` endpoints can affect or expose application state.
 
-- Chỉ expose endpoint cần thiết trong `management.endpoints.web.exposure.include`.
-- Bảo vệ POST refresh bằng authentication và authorization.
-- Giới hạn truy cập Actuator qua mạng quản trị hoặc gateway nội bộ.
-- Giữ sanitization của `env` và `configprops`.
-- Không log plaintext secret hoặc toàn bộ Environment.
-- Ghi audit người gọi refresh, thời điểm, service và release ID.
-- Dùng HTTPS giữa Config Client và Config Server.
-- Nếu dùng Bus, bảo vệ broker credential và quyền publish/consume.
+- Expose only necessary endpoints in `management.endpoints.web.exposure.include`.
+- Protect `POST` refresh with authentication and authorization.
+- Restrict Actuator access to management networks or internal gateways.
+- Keep sanitization enabled on `env` and `configprops`.
+- Never log plaintext secrets or the full Environment.
+- Audit who triggered refresh, timestamp, service, and release ID.
+- Use HTTPS between Config Client and Config Server.
+- If using Bus, protect broker credentials and publish/consume permissions.
 
-Ví dụ chỉ expose endpoint cần cho môi trường kiểm thử:
+Example exposing endpoints needed only for a test environment:
 
 ~~~yaml
 management:
@@ -527,60 +527,59 @@ management:
         include: health,info,env,configprops,refresh
 ~~~
 
-Không dùng danh sách expose này mặc định cho production. Chỉ mở `env` và `configprops` khi có yêu cầu chẩn đoán, với quyền truy cập chặt và sanitization được xác minh.
+Do not use this exposure list by default in production. Enable `env` and `configprops` only when required for diagnostics, with strict access controls and verified sanitization.
 
-## 19. Playbook chẩn đoán theo thứ tự
+## 19. Ordered Diagnostic Playbook
 
-Khi `POST /actuator/refresh` trả thành công nhưng bean vẫn giữ giá trị cũ, thực hiện:
+When `POST /actuator/refresh` returns success yet a bean still holds the old value, follow these steps:
 
-1. **Kiểm tra nguồn**: gọi Config Server bằng đúng application/profile/label; xác nhận revision và key không nhạy cảm.
-2. **Kiểm tra client fetch**: xem log và response refresh; xác nhận client đã lấy đúng Environment.
-3. **Kiểm tra Environment**: đọc `/actuator/env/{key}`; xác định property source thắng.
-4. **Kiểm tra binding**: đọc `configprops` hoặc kiểm tra bean trong test.
-5. **Kiểm tra bean lifecycle**: bean có phải singleton capture `@Value`, mutable properties hay RefreshScope target?
-6. **Kiểm tra proxy**: caller có inject bean qua Spring proxy hay đang giữ object tạo thủ công?
-7. **Kiểm tra dependency chain**: client, pool, cache hoặc executor nào đã capture giá trị cũ?
-8. **Kiểm tra phạm vi**: endpoint refresh được gọi trên một instance hay Bus đã gửi đến tất cả instance?
-9. **Kiểm tra runtime**: request mới hoặc connection mới có dùng giá trị đích không?
-10. **Chọn cách phục hồi**: sửa binding, thêm refresh scope, thay resource có kiểm soát hoặc rolling restart.
-11. **Xác minh hội tụ**: kiểm tra từng instance và ghi nhận release ID sau khi áp dụng.
+1. **Check the source**: call Config Server with the exact application/profile/label; verify revision and non-sensitive keys.
+2. **Check client fetch**: inspect logs and refresh response; confirm the client retrieved the right Environment.
+3. **Check Environment**: read `/actuator/env/{key}`; identify which property source wins.
+4. **Check binding**: read `configprops` or inspect the bean in a test.
+5. **Check bean lifecycle**: is the bean a singleton capturing `@Value`, mutable properties, or a `RefreshScope` target?
+6. **Check proxy**: did the caller inject the bean through a Spring proxy or hold a manually created object?
+7. **Check dependency chain**: which client, pool, cache, or executor captured the old value?
+8. **Check scope**: was refresh called on a single instance or broadcast via Bus to all instances?
+9. **Check runtime**: do new requests or new connections use the target value?
+10. **Choose remediation**: fix binding, add refresh scope, replace resources in a controlled way, or perform a rolling restart.
+11. **Verify convergence**: inspect every instance and record the release ID after applying.
 
-Nếu phát hiện cấu hình mới không hợp lệ, không ép refresh bean bằng cách xóa cache liên tục. Khôi phục cấu hình hợp lệ hoặc giữ target hiện tại theo policy, sửa nguồn rồi thử lại.
+If the new configuration turns out to be invalid, do not force bean refreshes by repeatedly clearing caches. Restore valid configuration or keep the current target per policy, fix the source, and retry.
 
-## 20. Bảng lỗi thường gặp
+## 20. Common Issues Table
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Refresh trả 200, danh sách key rỗng | Client không nhận giá trị khác hoặc không fetch đúng nguồn | Kiểm tra Config Server, label và profile |
-| Environment mới nhưng `@Value` vẫn cũ | Singleton đã capture giá trị trong constructor/field | Đưa cấu hình vào bean rebind/RefreshScope hoặc restart |
-| `configprops` cũ | Bean không được đăng ký/bind lại hoặc kiểu binding không hỗ trợ | Kiểm tra annotation, registration và constructor binding |
-| Properties bean mới nhưng service cũ | Service đã copy giá trị vào field | Đọc properties động hoặc tạo lại service |
-| Bean refresh nhưng HTTP client cũ | Client được giữ trong singleton khác | Refresh-aware client factory hoặc thay resource |
-| DataSource không đổi credential | Pool giữ credential khi được tạo | Tạo pool mới, kiểm tra kết nối, drain pool cũ |
-| Một pod đổi, pod khác không đổi | Chỉ gọi refresh local hoặc Bus event không tới | Gọi Bus có chọn lọc và kiểm tra từng pod |
-| Giá trị remote vẫn bị local ghi đè | Environment variable/CLI/file local có ưu tiên cao | Kiểm tra origin và remote override flags |
-| Target cũ vẫn chạy sau refresh | Request đang thực thi hoặc caller giữ target reference | Chờ request hoàn tất, kiểm tra proxy và reference |
-| Restart lại có giá trị cũ | Label/deployment vẫn trỏ revision cũ | Kiểm tra Config Client label và Config Server revision |
+| Refresh returns 200, key list is empty | Client did not receive different values or did not fetch the right source | Check Config Server, label, and profile |
+| Environment updated but `@Value` stays old | Singleton captured value in constructor/field | Move config into a rebindable/`RefreshScope` bean or restart |
+| `configprops` is stale | Bean not registered/rebound or binding style unsupported | Check annotations, registration, and constructor binding |
+| Properties bean updated but service is old | Service copied value into a field | Read properties dynamically or recreate service |
+| Bean refreshed but HTTP client is old | Client is held inside another singleton | Use refresh-aware client factory or replace resource |
+| `DataSource` does not switch credentials | Pool retains credentials from creation | Create new pool, verify connections, drain old pool |
+| One pod updates, other pods stay old | Only local refresh was called or Bus event did not arrive | Call Bus selectively and verify each pod |
+| Remote value still overridden by local value | Environment variable/CLI/local file has higher precedence | Check origin and remote override flags |
+| Old target still runs after refresh | In-flight requests or caller holds direct target reference | Wait for requests to finish; check proxy and references |
+| Restart reverts to old value | Label/deployment still points to old revision | Check Config Client label and Config Server revision |
 
-## 21. Nguyên tắc thiết kế
+## 21. Design Principles
 
-- Coi HTTP 200 là kết quả của endpoint, không phải bằng chứng bean đã cập nhật.
-- Xác nhận Config Server trước, rồi Environment, bean và runtime resource.
-- Dùng `@ConfigurationProperties` cho nhóm thuộc tính có cấu trúc; xác minh rebinding thực tế.
-- Dùng `@RefreshScope` cho bean có thể tạo lại an toàn và được gọi qua proxy.
-- Tránh copy cấu hình vào static field hoặc singleton không có lifecycle refresh.
-- Thiết kế dependency chain để client/pool được tạo lại hoặc cập nhật đúng cách.
-- Với DataSource, executor và resource dài hạn, dùng handover/drain hoặc rolling restart.
-- Kiểm tra property source precedence trước khi lặp lại refresh.
-- Phân biệt refresh local và Bus refresh nhiều instance.
-- Kiểm tra từng client instance bằng release ID và hành vi không nhạy cảm.
-- Bảo vệ Actuator, log và mọi dữ liệu chẩn đoán có thể chứa secret.
+- Treat HTTP 200 as the endpoint result, not proof that beans have updated.
+- Verify Config Server first, then Environment, beans, and runtime resources.
+- Use `@ConfigurationProperties` for structured property groups; verify actual rebinding.
+- Use `@RefreshScope` for beans that can be recreated safely and are called through proxies.
+- Avoid copying configuration into static fields or singletons without refresh lifecycles.
+- Design dependency chains so clients/pools are recreated or updated cleanly.
+- For `DataSource`, executors, and long-lived resources, use handover/draining or rolling restarts.
+- Check property source precedence before repeating refreshes.
+- Distinguish local refresh from multi-instance Bus refresh.
+- Verify each client instance using release IDs and non-sensitive behavior.
+- Protect Actuator, logs, and any diagnostic data that may contain secrets.
 
-Một lần refresh chỉ thực sự hữu ích khi giá trị đi từ backend đến Environment, được bean nhận và được tài nguyên runtime sử dụng. Nếu bean vẫn giữ giá trị cũ, hãy xác định nó đã capture cấu hình ở đâu, có hỗ trợ rebind hoặc được tạo lại không, và caller có đang đi qua proxy hay không. Kiểm tra theo từng lớp giúp xử lý đúng nguyên nhân, tránh refresh lặp vô ích và bảo đảm các Config Client trong hệ thống Spring Boot dùng cùng cấu hình mong muốn.
+A refresh is truly effective only when the value travels from the backend to the Environment, is picked up by the bean, and is used by runtime resources. If a bean still holds the old value, pinpoint where it captured configuration, whether it supports rebinding or recreation, and whether callers go through the proxy. Layer-by-layer inspection fixes the real cause, avoids futile repeated refreshes, and keeps Config Clients across the Spring Boot system aligned on the intended configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Context – Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 - [Spring Cloud Config – Client Configuration](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Boot – Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
-

@@ -1,86 +1,86 @@
-# Khám phá nhiều namespace và điều kiện cấp quyền
+# Multi-Namespace Discovery and Permission Conditions
 
-## 1. Khi nào một ứng dụng cần nhìn nhiều namespace?
+## 1. When does an application need to see multiple namespaces?
 
-Namespace tạo ranh giới logic cho tài nguyên Kubernetes. Hai Service có thể cùng tên nhưng thuộc hai namespace khác nhau; ConfigMap, Secret, Pod, EndpointSlice và ServiceAccount cũng có phạm vi namespaced.
+Namespaces establish logical boundaries for Kubernetes resources. Two Services can share the same name while belonging to two different namespaces; ConfigMaps, Secrets, Pods, EndpointSlices, and ServiceAccounts are also namespaced.
 
-Một ứng dụng Spring thường bắt đầu với phạm vi hẹp:
+A Spring application typically starts with a narrow scope:
 
 ~~~text
-order-service ở namespace shop
-    -> discovery inventory-service trong namespace shop
-    -> gọi qua Service/DNS
+order-service in namespace shop
+    -> discovers inventory-service in namespace shop
+    -> calls via Service/DNS
 ~~~
 
-Nhưng yêu cầu có thể mở rộng:
+However, requirements can expand:
 
-- Một gateway cần khám phá Service ở nhiều namespace.
-- Một nền tảng nội bộ dùng các Service cùng nhãn trong các namespace tenant.
-- Một watcher theo dõi ConfigMap của nhiều team.
-- Một controller quản lý tài nguyên trên toàn cluster.
-- Một ứng dụng cần gọi Service cùng tên ở namespace khác theo cấu hình.
+- A gateway needs to discover Services across multiple namespaces.
+- An internal platform uses Services with matching labels across tenant namespaces.
+- A watcher monitors ConfigMaps belonging to multiple teams.
+- A controller manages resources across the entire cluster.
+- An application needs to call Services of the same name in different namespaces based on configuration.
 
-Khi đó phải trả lời hai câu hỏi riêng:
+At that point, two separate questions must be answered:
 
-1. Client có thật sự cần đọc Kubernetes API ở nhiều namespace không?
-2. Nếu cần, danh tính của workload được cấp đúng quyền ở từng namespace như thế nào?
+1. Does the client truly need to read the Kubernetes API across multiple namespaces?
+2. If so, how is the workload's identity granted the proper permissions in each namespace?
 
-Mở phạm vi discovery làm tăng cả dữ liệu nhìn thấy, số request list/watch, độ phức tạp cache và tác động nếu credential bị lộ. Không chọn multi-namespace chỉ vì tên Service ở namespace hiện tại bị trùng.
+Expanding discovery scope increases visible data, list/watch request volume, cache complexity, and the impact if credentials are leaked. Do not choose multi-namespace simply because a Service name collides in the current namespace.
 
-Bài học thuộc phần **Namespace và phạm vi** của module **Spring Cloud Kubernetes**. Mục tiêu là thiết kế discovery nhiều namespace cho DiscoveryClient, ConfigMap, Secret hoặc Configuration Watcher với RBAC tối thiểu và hành vi vận hành có thể kiểm soát.
+This lesson belongs to the **Namespaces and Scopes** section of the **Spring Cloud Kubernetes** module. The goal is to design multi-namespace discovery for DiscoveryClient, ConfigMap, Secret, or Configuration Watcher with minimal RBAC and controllable operational behavior.
 
-## 2. Namespace ảnh hưởng tới tên và dữ liệu
+## 2. How namespaces affect names and data
 
-Service DNS thường chứa tên Service và namespace:
+Service DNS typically includes the Service name and namespace:
 
 ~~~text
 inventory-service.shop.svc.cluster.local
 ~~~
 
-Nếu client và Service ở cùng namespace, tên ngắn có thể đủ:
+If the client and Service are in the same namespace, the short name may suffice:
 
 ~~~text
 inventory-service
 ~~~
 
-Nếu client cần gọi Service cùng tên ở namespace khác, phải dùng tên đầy đủ hoặc nguồn discovery có namespace rõ ràng. Kubernetes không coi hai Service cùng tên ở hai namespace là một đối tượng.
+If the client needs to call a Service of the same name in another namespace, it must use the fully qualified name or a discovery source with an explicit namespace. Kubernetes does not treat two identically named Services in two namespaces as the same object.
 
-Namespace cũng là một phần của đường dẫn API. Ví dụ khái quát:
+The namespace is also part of the API path. General examples:
 
 ~~~text
 /api/v1/namespaces/shop/services/inventory-service
 /apis/discovery.k8s.io/v1/namespaces/shop/endpointslices
 ~~~
 
-Đổi namespace trong property không đổi quyền. Client vẫn phải có Role hoặc binding phù hợp ở namespace đích.
+Changing the namespace in a property does not change permissions. The client must still have an appropriate Role or binding in the target namespace.
 
-Phân biệt ba cách chọn đích:
+Distinguish three ways of selecting a target:
 
-| Cách | Client cần biết gì | Có cần discovery API không? |
+| Approach | What the client needs to know | Is the discovery API required? |
 |---|---|---|
-| Gọi Service cùng namespace | Tên Service và port | Không nhất thiết |
-| Gọi Service namespace khác bằng DNS đầy đủ | Tên Service, namespace, DNS suffix | Không nhất thiết |
-| Lấy danh sách instance động | Service/EndpointSlice và filter | Thường có |
-| Theo dõi ConfigMap/Secret nhiều namespace | Tài nguyên, namespace, watch | Có |
+| Call a Service in the same namespace | Service name and port | Not necessarily |
+| Call a Service in another namespace via full DNS | Service name, namespace, DNS suffix | Not necessarily |
+| Retrieve a dynamic instance list | Service/EndpointSlice and filters | Usually yes |
+| Watch ConfigMaps/Secrets across multiple namespaces | Resources, namespaces, watch | Yes |
 
-Nếu DNS đầy đủ đáp ứng nhu cầu, không thêm DiscoveryClient chỉ để thay thế một chuỗi hostname.
+If full DNS meets the need, do not add DiscoveryClient merely to replace a hostname string.
 
-## 3. Phạm vi discovery của client
+## 3. Client discovery scope
 
-Một integration discovery có thể hỗ trợ một hoặc nhiều chế độ:
+A discovery integration may support one or more modes:
 
-- Chỉ namespace hiện tại.
-- Một namespace được cấu hình rõ.
-- Danh sách namespace.
-- Tất cả namespace mà ServiceAccount được phép đọc.
-- Một controller trung gian tổng hợp dữ liệu.
+- Current namespace only.
+- A single explicitly configured namespace.
+- A list of namespaces.
+- All namespaces that the ServiceAccount is permitted to read.
+- An intermediate controller that aggregates data.
 
-Tên property và hành vi cụ thể phụ thuộc release train của Spring Cloud Kubernetes. Không giả định property “all namespaces” luôn có cùng tên hoặc cùng semantics. Hãy kiểm tra metadata của dependency, Condition Evaluation Report và log startup.
+Exact property names and behaviors depend on the Spring Cloud Kubernetes release train. Do not assume an "all namespaces" property always has the same name or semantics. Inspect dependency metadata, the Condition Evaluation Report, and startup logs.
 
-Luồng logic:
+Logical flow:
 
 ~~~text
-Cấu hình namespace
+Namespace configuration
     |
     +-- current namespace
     +-- one explicit namespace
@@ -88,19 +88,19 @@ Cấu hình namespace
     '-- cluster-wide
          |
          v
-Kubernetes client list/watch resource
+Kubernetes client lists/watches resources
          |
          v
-lọc Service/EndpointSlice -> ServiceInstance
+filter Service/EndpointSlice -> ServiceInstance
 ~~~
 
-Nếu cấu hình danh sách namespace nhưng RBAC chỉ cho một namespace, client có thể khởi động rồi trả dữ liệu không đầy đủ, hoặc log lỗi khi đọc namespace còn lại. Cần xác định integration fail-fast hay bỏ qua lỗi từng namespace.
+If a list of namespaces is configured but RBAC only allows one namespace, the client might start up and return incomplete data, or log errors when reading the remaining namespaces. You must determine whether the integration fails fast or ignores per-namespace errors.
 
-Không coi “không thấy Service” là bằng chứng Service không tồn tại. Có thể namespace filter, RBAC, label selector hoặc cache đang loại dữ liệu.
+Do not treat "Service not seen" as proof that the Service does not exist. A namespace filter, RBAC, label selector, or cache might be excluding the data.
 
-## 4. RBAC: Role và RoleBinding theo namespace
+## 4. RBAC: Roles and RoleBindings per namespace
 
-Role giới hạn rule trong một namespace:
+A Role restricts rules to a single namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -117,7 +117,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-RoleBinding gắn Role với ServiceAccount:
+A RoleBinding binds the Role to a ServiceAccount:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -135,23 +135,23 @@ roleRef:
   name: gateway-discovery-reader
 ~~~
 
-Điểm quan trọng: ServiceAccount nằm ở namespace platform, còn RoleBinding được tạo ở namespace shop. Binding này cho phép ServiceAccount platform dùng quyền của Role trong shop. Pod chạy ở platform vẫn có thể được cấp quyền đọc tài nguyên namespaced ở shop nếu binding đúng.
+Key point: the ServiceAccount is in the platform namespace, while the RoleBinding is created in the shop namespace. This binding allows the platform ServiceAccount to use the Role's permissions inside shop. A Pod running in platform can still be granted permission to read namespaced resources in shop if bound properly.
 
-Nếu cần ba namespace, thường có thể tạo một Role và một RoleBinding tương ứng ở mỗi namespace:
+If three namespaces are needed, you can typically create a corresponding Role and RoleBinding in each namespace:
 
 ~~~text
 ServiceAccount platform/gateway-runtime
-    + RoleBinding trong shop
-    + RoleBinding trong billing
-    + RoleBinding trong shipping
-    -> quyền được giới hạn riêng ở từng namespace
+    + RoleBinding in shop
+    + RoleBinding in billing
+    + RoleBinding in shipping
+    -> permissions are scoped individually per namespace
 ~~~
 
-Cách này dài hơn một binding toàn cluster nhưng dễ kiểm soát phạm vi. Khi tenant mới được thêm, tạo binding theo quy trình cấp quyền; không tự động cho mọi namespace nếu không có yêu cầu.
+This approach is more verbose than a single cluster-wide binding, but easier to control in scope. When a new tenant is added, create bindings through the authorization workflow; do not automatically grant all namespaces without a requirement.
 
-## 5. ClusterRole và RoleBinding
+## 5. ClusterRole and RoleBinding
 
-ClusterRole có thể mô tả rule dùng ở phạm vi rộng hơn, nhưng RoleBinding vẫn có thể gắn ClusterRole trong một namespace:
+A ClusterRole can describe rules usable at a broader scope, yet a RoleBinding can still bind a ClusterRole within a single namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -181,9 +181,9 @@ roleRef:
   name: discovery-reader
 ~~~
 
-Dù rule nằm trong ClusterRole, RoleBinding trên chỉ gắn quyền trong namespace shop. Muốn cùng ServiceAccount đọc billing, cần binding tương ứng ở billing.
+Even though the rules live in a ClusterRole, the RoleBinding above only grants permissions in the shop namespace. For the same ServiceAccount to read billing, a corresponding binding is needed in billing.
 
-ClusterRoleBinding có phạm vi rộng hơn:
+A ClusterRoleBinding has a broader scope:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -200,21 +200,21 @@ roleRef:
   name: discovery-reader
 ~~~
 
-Binding này có thể cho phép đọc resource trên toàn cluster theo rule. Chỉ dùng khi yêu cầu thực sự là cluster-wide. Một gateway chỉ gọi ba namespace không nên mặc định nhận ClusterRoleBinding toàn cluster.
+This binding can grant permission to read resources across the entire cluster according to its rules. Use it only when the requirement is truly cluster-wide. A gateway calling only three namespaces should not receive a cluster-wide ClusterRoleBinding by default.
 
-Bảng so sánh:
+Comparison table:
 
-| Mô hình | Phạm vi quyền | Khi nên dùng |
+| Model | Permission scope | When to use |
 |---|---|---|
-| Nhiều Role + RoleBinding | Từng namespace | Danh sách namespace hữu hạn, ranh giới rõ |
-| ClusterRole + nhiều RoleBinding | Rule dùng lại, phạm vi binding vẫn hẹp | Nhiều namespace cần cùng rule |
-| ClusterRole + ClusterRoleBinding | Toàn cluster theo rule | Controller hoặc nền tảng thật sự cluster-wide |
+| Multiple Roles + RoleBindings | Per namespace | Finite list of namespaces, clear boundaries |
+| ClusterRole + multiple RoleBindings | Reusable rules, binding scope remains narrow | Multiple namespaces need the same rules |
+| ClusterRole + ClusterRoleBinding | Cluster-wide per rules | Controllers or platforms that are truly cluster-wide |
 
-## 6. ServiceAccount và danh tính xuyên namespace
+## 6. ServiceAccount and cross-namespace identity
 
-Pod chỉ có một namespace. ServiceAccount của Pod cũng thuộc namespace đó. Nhưng RoleBinding ở namespace khác có thể gắn quyền cho ServiceAccount đã biết từ namespace của Pod.
+A Pod has only one namespace. The Pod's ServiceAccount also belongs to that namespace. However, a RoleBinding in another namespace can bind permissions to that known ServiceAccount from the Pod's namespace.
 
-Ví dụ:
+Example:
 
 ~~~text
 Pod gateway:
@@ -225,56 +225,56 @@ Binding:
   RoleBinding namespace = shop
   subject = platform/gateway-runtime
 
-Kết quả:
-  gateway-runtime đọc được resource được Role cho phép trong shop
+Result:
+  gateway-runtime can read resources allowed by the Role in shop
 ~~~
 
-Không tạo ServiceAccount trùng tên trong từng namespace rồi tưởng đó là cùng một danh tính. platform/gateway-runtime và shop/gateway-runtime là hai subject khác nhau.
+Do not create ServiceAccounts with the same name in every namespace and assume they are the same identity. platform/gateway-runtime and shop/gateway-runtime are two distinct subjects.
 
-Khi kiểm tra \`403 Forbidden\`, hãy ghi đầy đủ subject:
+When checking \`403 Forbidden\`, write out the full subject:
 
 ~~~text
 system:serviceaccount:platform:gateway-runtime
 ~~~
 
-Sau đó kiểm tra RoleBinding ở namespace resource, không chỉ kiểm tra namespace của Pod. Đây là lỗi điều tra phổ biến trong hệ thống multi-namespace.
+Then inspect the RoleBinding in the resource's namespace, not only the Pod's namespace. This is a common troubleshooting mistake in multi-namespace systems.
 
-## 7. Cấp quyền đúng resource và API group
+## 7. Granting permissions for the right resources and API groups
 
-Discovery nhiều namespace thường liên quan tới Service và EndpointSlice. Config và Secret là resource khác:
+Multi-namespace discovery typically involves Services and EndpointSlices. ConfigMaps and Secrets are separate resources:
 
-| Capability | API group | Resource thường gặp |
+| Capability | API group | Common resources |
 |---|---|---|
 | Service discovery | core API group | services |
-| Endpoint discovery | discovery.k8s.io | endpointslices hoặc endpoints |
+| Endpoint discovery | discovery.k8s.io | endpointslices or endpoints |
 | ConfigMap | core API group | configmaps |
 | Secret | core API group | secrets |
 | Pod metadata | core API group | pods |
 
-Không cấp quyền đọc Pod, ConfigMap và Secret chỉ vì discovery cần Service. Không cấp quyền list Secret toàn cluster cho một gateway chỉ để tìm ServiceInstance.
+Do not grant permissions to read Pods, ConfigMaps, and Secrets just because discovery needs Services. Do not grant cluster-wide list on Secrets to a gateway just to find ServiceInstances.
 
-Verb cũng cần khớp:
+Verbs must also match:
 
-- get cho một tài nguyên đã biết tên.
-- list để lấy tập tài nguyên.
-- watch để nhận thay đổi.
-- create/update/patch/delete chỉ khi workload thật sự quản lý resource.
+- get for a single resource with a known name.
+- list to retrieve a collection of resources.
+- watch to receive changes.
+- create/update/patch/delete only when the workload genuinely manages resources.
 
-Một client dùng list/watch nhiều namespace có thể tạo tải đáng kể lên API server. Nếu chỉ cần gọi Service cố định, DNS tránh được phần quyền và tải đó.
+A client using list/watch across multiple namespaces can generate significant load on the API server. If you only need to call fixed Services, DNS avoids both those permissions and that load.
 
-## 8. Discovery nhiều namespace và Spring Cloud Kubernetes
+## 8. Multi-namespace discovery and Spring Cloud Kubernetes
 
-DiscoveryClient tạo abstraction cho ứng dụng Spring hỏi ServiceInstance. Khi mở rộng nhiều namespace, cần xác định:
+DiscoveryClient provides an abstraction for Spring applications to query ServiceInstances. When scaling to multiple namespaces, determine:
 
-1. Service ID có bao gồm namespace hay chỉ là tên Service?
-2. Nếu hai namespace có cùng Service name, client phân biệt bằng metadata nào?
-3. Port và scheme được lấy từ Service hay EndpointSlice?
-4. Endpoint chưa ready được lọc như thế nào?
-5. Dữ liệu namespace nào được cache cùng nhau?
-6. Một namespace bị 403 có làm toàn bộ discovery fail không?
-7. Thay đổi namespace list có cần restart hay refresh động không?
+1. Does the Service ID include the namespace or only the Service name?
+2. If two namespaces share the same Service name, which metadata does the client use to distinguish them?
+3. Are port and scheme taken from the Service or from the EndpointSlice?
+4. How are non-ready endpoints filtered?
+5. Which namespaces' data are cached together?
+6. Does a 403 on one namespace fail discovery entirely?
+7. Does changing the namespace list require a restart or support dynamic refresh?
 
-Ví dụ dữ liệu mong đợi:
+Example of expected data:
 
 ~~~text
 shop/inventory-service
@@ -282,120 +282,120 @@ billing/inventory-service
 shipping/inventory-service
 ~~~
 
-Nếu ứng dụng chỉ gọi inventory-service nhưng có ba namespace cùng tên, một tên ServiceInstance không đủ để biểu diễn đích. Cần namespace-qualified service ID, property riêng hoặc Service tên khác để tránh định tuyến nhầm.
+If an application simply calls inventory-service while three namespaces share that name, a single ServiceInstance name is not enough to represent the target. You need a namespace-qualified service ID, a dedicated property, or distinct Service names to avoid misrouting.
 
-Không giả định Spring Cloud LoadBalancer tự hiểu namespace. LoadBalancer chỉ chọn từ danh sách instance mà supplier cung cấp. Namespace phải được giữ trong ServiceInstance metadata hoặc đã được chuyển thành host/DNS rõ ràng.
+Do not assume Spring Cloud LoadBalancer understands namespaces automatically. LoadBalancer only selects from the instance list supplied by its supplier. The namespace must be preserved in ServiceInstance metadata or already resolved into an explicit host/DNS name.
 
-## 9. Cache, watch và chi phí mở rộng
+## 9. Caching, watching, and scaling costs
 
-Giả sử gateway theo dõi 20 namespace, mỗi namespace có một hoặc nhiều list/watch. Chi phí không chỉ là số Service:
+Suppose a gateway watches 20 namespaces, each with one or more list/watch streams. The cost is not merely the number of Services:
 
 ~~~text
-số namespace
-  x số loại resource
-  x số replica của client
-  x số kết nối/watch
-  -> tải lên API server, network và cache
+number of namespaces
+  x number of resource types
+  x number of client replicas
+  x number of connections/watches
+  -> load on API server, network, and cache
 ~~~
 
-Cần xem xét:
+Consider:
 
-- Một client có dùng watch chung hay watch riêng từng namespace?
-- Có list lại khi reconnect không?
-- Cache có tách theo namespace không?
-- Namespace bị mất quyền xử lý thế nào?
-- Thời gian hội tụ sau khi Service/endpoint thay đổi là bao lâu?
-- Nhiều replica có tạo watch trùng lặp không?
+- Does a client use a shared watch or a separate watch per namespace?
+- Does it re-list on reconnect?
+- Is the cache partitioned by namespace?
+- How is a namespace handled if permissions are lost?
+- What is the convergence time after a Service/endpoint changes?
+- Do multiple replicas create duplicate watches?
 
-Watch không phải hàng đợi sự kiện với cam kết exactly-once. Client phải chịu được event mất kết nối, resync và trạng thái tạm thời cũ. Không dùng discovery cache để quyết định giao dịch không thể chịu lỗi mà không có timeout và fallback.
+Watch is not an event queue with exactly-once guarantees. Clients must tolerate lost connections, resyncs, and temporarily stale state. Do not rely on the discovery cache to make irreversible transactional decisions without timeouts and fallbacks.
 
-Nếu namespace nhiều nhưng Service ít, có thể dùng một gateway/controller tổng hợp dữ liệu thay vì để mọi ứng dụng tự watch toàn cluster. Thành phần trung gian vẫn cần vận hành và quyền, nhưng có thể giảm số client trực tiếp truy cập API.
+If there are many namespaces with few Services, a gateway/controller that aggregates data can be used instead of having every application watch the entire cluster. The intermediary component still requires operations and permissions, but can reduce the number of clients accessing the API directly.
 
-## 10. ConfigMap và Secret trong nhiều namespace
+## 10. ConfigMaps and Secrets across multiple namespaces
 
-Cấu hình nhiều namespace cần ràng buộc phạm vi chặt hơn discovery. Ví dụ gateway có thể cần đọc ConfigMap của từng tenant nhưng không được đọc Secret.
+Multi-namespace configuration needs tighter scope constraints than discovery. For instance, a gateway might need to read each tenant's ConfigMap while being barred from reading Secrets.
 
-Thiết kế tách quyền:
+Separated permission design:
 
 ~~~text
 gateway-runtime
-  -> RoleBinding shop: đọc services/endpointslices
-  -> RoleBinding billing: đọc services/endpointslices
-  -> không có quyền secrets
+  -> RoleBinding shop: read services/endpointslices
+  -> RoleBinding billing: read services/endpointslices
+  -> no permissions on secrets
 ~~~
 
-Nếu một watcher trung tâm đọc ConfigMap hoặc Secret, dùng ServiceAccount riêng cho watcher. Không dùng ServiceAccount của gateway với quyền cao hơn chỉ để chia sẻ manifest.
+If a central watcher reads ConfigMaps or Secrets, use a dedicated ServiceAccount for the watcher. Do not reuse the gateway's ServiceAccount with elevated permissions just to share manifests.
 
-Khi đọc Secret nhiều namespace:
+When reading Secrets across multiple namespaces:
 
-- Liệt kê chính xác Secret nào và vì sao cần đọc.
-- Cân nhắc resourceNames nếu client dùng get theo tên.
-- Không cấp list secrets toàn cluster nếu không cần.
-- Không log giá trị Secret trong lỗi hoặc metrics.
-- Xem xét secret manager hoặc mount file thay cho API access.
+- List the exact Secrets and why they need to be read.
+- Consider resourceNames if the client uses get by name.
+- Do not grant cluster-wide list on secrets unless required.
+- Do not log Secret values in errors or metrics.
+- Consider a secret manager or mounted files instead of API access.
 
-ConfigMap/Secret trong namespace A không tự có hiệu lực trong Pod namespace B. Client phải đọc đúng resource hoặc cơ chế đồng bộ phải sao chép dữ liệu theo policy rõ ràng.
+A ConfigMap/Secret in namespace A does not automatically take effect in a Pod in namespace B. The client must read the right resource, or a synchronization mechanism must copy the data under a clear policy.
 
-## 11. DNS và discovery API không thay thế nhau
+## 11. DNS and discovery API do not replace each other
 
-DNS có thể gọi Service ở namespace khác:
+DNS can reach a Service in another namespace:
 
 ~~~text
 http://inventory-service.shop.svc.cluster.local:8080
 ~~~
 
-Cách này không yêu cầu ứng dụng list Service hoặc EndpointSlice chỉ để tìm địa chỉ. Kubernetes Service và cơ chế mạng chịu trách nhiệm backend.
+This approach does not require the application to list Services or EndpointSlices just to find an address. Kubernetes Services and the network layer handle backend routing.
 
-Discovery API hữu ích khi ứng dụng cần:
+The Discovery API is useful when the application needs:
 
-- Danh sách instance cụ thể.
-- Metadata để chọn instance.
-- Service ID động.
-- Tích hợp với Spring Cloud LoadBalancer.
-- Theo dõi nhiều Service theo label hoặc namespace.
-- Logic phân phối phía client.
+- A concrete list of instances.
+- Metadata for instance selection.
+- Dynamic Service IDs.
+- Integration with Spring Cloud LoadBalancer.
+- Tracking multiple Services by label or namespace.
+- Client-side distribution logic.
 
-Bảng chọn:
+Selection table:
 
-| Yêu cầu | Cách nên xem xét trước |
+| Requirement | Approach to consider first |
 |---|---|
-| Gọi một Service ở namespace đã biết | DNS đầy đủ |
-| Gọi nhiều namespace nhưng danh sách cố định | Cấu hình nhiều URL/DNS |
-| Tìm Service theo metadata | Discovery API với RBAC giới hạn |
-| Theo dõi tenant động | Controller/watcher hoặc discovery có scope |
-| Cấu hình từ namespace khác | Config integration với binding riêng |
-| Kubelet kiểm tra health | Probe, không cần discovery API |
+| Call a Service in a known namespace | Full DNS |
+| Call multiple namespaces with a fixed list | Configure multiple URLs/DNS names |
+| Find Services by metadata | Discovery API with restricted RBAC |
+| Track dynamic tenants | Controller/watcher or scoped discovery |
+| Config from another namespace | Config integration with dedicated binding |
+| Kubelet health checks | Probes, no discovery API needed |
 
-Không thêm cluster-wide discovery chỉ vì DNS name dài hơn.
+Do not add cluster-wide discovery simply because a DNS name is longer.
 
-## 12. Điều tra lỗi multi-namespace
+## 12. Troubleshooting multi-namespace issues
 
-Khi Service xuất hiện ở namespace này nhưng không xuất hiện ở namespace khác:
+When a Service appears in one namespace but not another:
 
-1. Xác nhận client thực sự cấu hình danh sách namespace nào.
-2. Xác nhận Service có tồn tại trong namespace đích.
-3. Kiểm tra RoleBinding ở namespace chứa Service.
-4. Kiểm tra ServiceAccount của Pod.
-5. Kiểm tra API group/resource/verb.
-6. Kiểm tra label selector và filter.
-7. Kiểm tra EndpointSlice và readiness.
-8. Xem log lỗi từng namespace hay lỗi toàn bộ client.
-9. Kiểm tra cache và thời điểm refresh.
-10. Kiểm tra service ID có bị trùng tên không.
+1. Confirm which namespace list the client is actually configured with.
+2. Confirm the Service exists in the target namespace.
+3. Check the RoleBinding in the namespace containing the Service.
+4. Check the Pod's ServiceAccount.
+5. Check the API group/resource/verb.
+6. Check label selectors and filters.
+7. Check EndpointSlices and readiness.
+8. Check logs for per-namespace errors vs. whole-client failure.
+9. Check the cache and refresh timing.
+10. Check whether service IDs collide in name.
 
-Bảng suy luận:
+Inference table:
 
-| Biểu hiện | Nguyên nhân có thể |
+| Symptom | Possible cause |
 |---|---|
-| Namespace hiện tại hoạt động, namespace khác 403 | Thiếu RoleBinding ở namespace kia |
-| Cả hai namespace đều rỗng | Sai property, client, API endpoint hoặc token |
-| Service thấy nhưng instance rỗng | Không có endpoint ready, thiếu EndpointSlice quyền hoặc filter sai |
-| Một namespace làm startup fail toàn bộ | Integration fail-fast hoặc retry không có isolation |
-| Cùng Service ID nhưng gọi nhầm tenant | Thiếu namespace trong identity/service ID |
-| Chỉ local hoạt động | Local kubeconfig có quyền rộng hơn Pod |
-| Watch ngắt theo chu kỳ | Proxy, idle timeout hoặc reconnect/resync |
+| Current namespace works, other namespace returns 403 | Missing RoleBinding in the other namespace |
+| Both namespaces are empty | Wrong property, client, API endpoint, or token |
+| Service is visible but instances are empty | No ready endpoints, missing EndpointSlice permission, or wrong filter |
+| One namespace causes entire startup to fail | Fail-fast integration or retries without isolation |
+| Same Service ID calls the wrong tenant | Missing namespace in identity/service ID |
+| Only works locally | Local kubeconfig has broader permissions than the Pod |
+| Watch disconnects periodically | Proxy, idle timeout, or reconnect/resync |
 
-Một lệnh kiểm tra quyền cần dùng đúng subject và namespace resource:
+A permission check command must use the exact subject and resource namespace:
 
 ~~~text
 kubectl auth can-i list services \
@@ -407,69 +407,69 @@ kubectl auth can-i list services \
   -n billing
 ~~~
 
-Kết quả một namespace không đại diện cho namespace khác.
+The result in one namespace does not represent another namespace.
 
-## 13. Thiết kế cô lập lỗi
+## 13. Designing fault isolation
 
-Trong discovery nhiều namespace, một namespace lỗi không nhất thiết phải làm mọi Service mất khỏi ứng dụng. Cần biết integration có hỗ trợ:
+In multi-namespace discovery, an error in one namespace should not necessarily remove all Services from the application. Know whether the integration supports:
 
-- Cache dữ liệu cũ theo namespace.
-- Bỏ qua lỗi một namespace và cảnh báo.
-- Retry độc lập theo namespace.
-- Giới hạn timeout cho từng namespace.
-- Health indicator riêng cho discovery.
-- Fallback sang DNS hoặc cấu hình tĩnh.
+- Caching stale data per namespace.
+- Ignoring single-namespace errors with a warning.
+- Independent per-namespace retries.
+- Per-namespace timeout bounds.
+- A separate health indicator for discovery.
+- Falling back to DNS or static configuration.
 
-Nếu mọi namespace dùng một request/stream chung, một lỗi có thể ảnh hưởng toàn bộ cache. Nếu mỗi namespace có watcher riêng, số connection tăng nhưng isolation tốt hơn. Đây là trade-off cần đo bằng workload và API server capacity.
+If all namespaces share one request/stream, a single error can affect the entire cache. If each namespace has its own watcher, connection count increases but isolation improves. This is a trade-off that must be measured against workload and API server capacity.
 
-Không dùng liveness để khởi động lại Pod chỉ vì một namespace tenant tạm thời không truy cập được. Readiness nên phản ánh khả năng phục vụ yêu cầu quan trọng, không phải mọi dependency optional.
+Do not use liveness to restart a Pod just because one tenant namespace is temporarily unreachable. Readiness should reflect the ability to serve critical requests, not every optional dependency.
 
-## 14. Các nhầm lẫn thường gặp
+## 14. Common mistakes
 
-### “ClusterRole luôn cần cho nhiều namespace”
+### "A ClusterRole is always needed for multiple namespaces"
 
-Không nhất thiết. Nhiều RoleBinding dùng chung ClusterRole vẫn có thể giới hạn phạm vi theo từng namespace.
+Not necessarily. Multiple RoleBindings sharing a ClusterRole can still constrain scope per namespace.
 
-### “Role trong namespace của Pod áp dụng cho mọi namespace”
+### "A Role in the Pod's namespace applies to all namespaces"
 
-Role chỉ namespaced. Muốn đọc namespace khác cần binding tương ứng ở namespace chứa resource.
+A Role is strictly namespaced. Reading another namespace requires a corresponding binding in the namespace containing the resource.
 
-### “ServiceAccount cùng tên là cùng danh tính”
+### "ServiceAccounts with the same name are the same identity"
 
-Danh tính gồm cả namespace. platform/gateway-runtime khác shop/gateway-runtime.
+Identity includes the namespace. platform/gateway-runtime is different from shop/gateway-runtime.
 
-### “Discovery thấy Service là chắc chắn gọi được”
+### "If discovery sees the Service, calls will definitely succeed"
 
-Cần EndpointSlice, port, readiness, mạng và connection behavior. Service metadata chưa chứng minh backend hoạt động.
+EndpointSlices, ports, readiness, networking, and connection behavior are also required. Service metadata alone does not prove the backend is working.
 
-### “Một Service ID không cần namespace”
+### "A Service ID does not need a namespace"
 
-Nếu nhiều namespace có cùng tên, Service ID phải có cách phân biệt, nếu không client có thể chọn sai instance.
+If multiple namespaces use the same name, the Service ID must have a way to distinguish them; otherwise the client may pick the wrong instance.
 
-### “Cấp cluster-wide read chỉ là quyền đọc”
+### "Granting cluster-wide read is just read access"
 
-Quyền đọc toàn cluster vẫn làm lộ metadata, endpoint và cấu hình; đồng thời tăng blast radius khi credential bị lộ.
+Cluster-wide read still exposes metadata, endpoints, and configurations, while increasing the blast radius if credentials are leaked.
 
-### “DNS không cần namespace vì tên Service đủ”
+### "DNS does not need a namespace because the Service name is enough"
 
-Tên ngắn chỉ phù hợp khi search domain và namespace context đúng. Cross-namespace nên dùng tên đầy đủ hoặc cấu hình rõ.
+Short names only work when the search domain and namespace context match. Cross-namespace calls should use full names or explicit configuration.
 
-## 15. Checklist thiết kế multi-namespace
+## 15. Multi-namespace design checklist
 
-- Ứng dụng có thật sự cần API discovery hay DNS đã đủ?
-- Danh sách namespace được cấu hình ở đâu và có thay đổi động không?
-- Service ID có phân biệt namespace khi tên bị trùng không?
-- ServiceAccount của Pod thuộc namespace nào?
-- Mỗi namespace resource có RoleBinding đúng subject chưa?
-- Role có đúng Service/EndpointSlice và verb get/list/watch chưa?
-- Có vô tình cấp quyền ConfigMap/Secret/Pod không?
-- ClusterRoleBinding có thực sự cần thiết không?
-- Cache, watch, reconnect và list lại mở rộng theo bao nhiêu namespace?
-- Một namespace lỗi có làm toàn bộ ứng dụng fail không?
-- Timeout và retry có độc lập theo namespace không?
-- Endpoint ready và port có được kiểm tra không?
-- Local test có dùng credential rộng hơn production không?
-- Metrics có cho biết namespace nào lỗi mà không lộ Secret không?
-- Khi tenant bị xóa hoặc mất quyền, cache cũ được loại bỏ thế nào?
+- Does the application truly need API discovery, or is DNS sufficient?
+- Where is the namespace list configured, and does it change dynamically?
+- Does the Service ID distinguish namespaces when names collide?
+- Which namespace does the Pod's ServiceAccount belong to?
+- Does each resource namespace have a RoleBinding for the right subject?
+- Does the Role specify the exact Service/EndpointSlice resources and get/list/watch verbs?
+- Were ConfigMap/Secret/Pod permissions accidentally granted?
+- Is a ClusterRoleBinding genuinely necessary?
+- How do caches, watches, reconnects, and re-lists scale with the number of namespaces?
+- Does an error in one namespace cause the entire application to fail?
+- Are timeouts and retries independent per namespace?
+- Are endpoint readiness and ports verified?
+- Do local tests use broader credentials than production?
+- Do metrics show which namespace failed without exposing Secrets?
+- When a tenant is deleted or loses permissions, how is stale cache data evicted?
 
-Khám phá nhiều namespace là quyết định về phạm vi dữ liệu, quyền RBAC và chi phí vận hành cùng lúc. Khi namespace được đưa vào identity, binding và cache một cách rõ ràng, Spring Cloud Kubernetes có thể hỗ trợ discovery và cấu hình nhiều tenant mà vẫn giữ được ranh giới truy cập, khả năng điều tra và hành vi khi một namespace gặp sự cố.
+Multi-namespace discovery is simultaneously a decision about data scope, RBAC permissions, and operational cost. When the namespace is explicitly built into identity, bindings, and caches, Spring Cloud Kubernetes can support multi-tenant discovery and configuration while preserving access boundaries, debuggability, and predictable behavior when a namespace experiences an outage.

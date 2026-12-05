@@ -1,90 +1,90 @@
 # PromptTemplate
 
-## Phát hiện biến thiếu, dữ liệu rỗng và đầu vào không hợp lệ
+## Detecting Missing Variables, Empty Data, and Invalid Inputs
 
-Prompt template giúp tách cấu trúc chỉ dẫn khỏi dữ liệu thay đổi theo từng request. Tuy nhiên, template chỉ hoạt động đúng khi ứng dụng cung cấp đủ biến và các giá trị đó hợp lệ. Một biến không được truyền, một giá trị `null`, chuỗi rỗng, chuỗi chỉ chứa khoảng trắng và dữ liệu sai định dạng là những tình huống khác nhau; nếu không phân biệt, prompt có thể thiếu ngữ cảnh, chứa nội dung vô nghĩa hoặc khiến mô hình đưa ra câu trả lời sai.
+Prompt templates help separate instruction structure from data that changes with each request. However, a template only works properly when the application supplies all variables and those values are valid. An omitted variable, a `null` value, an empty string, a whitespace-only string, and malformed data are distinct situations; if they are not distinguished, the prompt may lack context, contain meaningless text, or cause the model to produce wrong answers.
 
-Trong Spring AI, có thể tạo prompt bằng `PromptTemplate` hoặc dùng template trực tiếp trong `ChatClient`. Việc render template nên diễn ra sau bước kiểm tra request và chuẩn hóa dữ liệu. Không nên dựa vào việc template engine có tự báo lỗi khi thiếu biến hay không, vì hành vi cụ thể phụ thuộc renderer và phiên bản. Ứng dụng cần chủ động kiểm tra các biến bắt buộc trước khi render.
+In Spring AI, you can build prompts with `PromptTemplate` or use templates directly in `ChatClient`. Template rendering should occur after request validation and data normalization. Do not rely on whether the template engine automatically throws an error on missing variables, because exact behavior depends on the renderer and version. The application must proactively validate required variables before rendering.
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Bind DTO]
-    B --> C[Kiểm tra cú pháp và kiểu dữ liệu]
-    C --> D{Đầu vào hợp lệ?}
-    D -->|Không| E[Trả lỗi 400 có thông tin trường]
-    D -->|Có| F[Chuẩn hóa giá trị]
-    F --> G[Phân loại biến bắt buộc và tùy chọn]
-    G --> H[Kiểm tra đủ biến template]
-    H --> I{Có biến thiếu hoặc null?}
-    I -->|Có| J[Dừng và báo lỗi cấu hình/ứng dụng]
-    I -->|Không| K[Render PromptTemplate]
-    K --> L[Kiểm tra kích thước và nội dung prompt]
+    B --> C[Validate syntax and data types]
+    C --> D{Valid input?}
+    D -->|No| E[Return 400 error with field details]
+    D -->|Yes| F[Normalize values]
+    F --> G[Classify required and optional variables]
+    G --> H[Check all template variables are present]
+    H --> I{Any variable missing or null?}
+    I -->|Yes| J[Stop and report config/application error]
+    I -->|No| K[Render PromptTemplate]
+    K --> L[Verify prompt size and content]
     L --> M[ChatClient / ChatModel]
-    M --> N[Validate kết quả]
+    M --> N[Validate output]
 ```
 
-### 1. Phân biệt các trạng thái của biến
+### 1. Distinguishing Variable States
 
-Giả sử template cần biến `customerName`, `question` và `orderContext`. Các trạng thái sau không tương đương:
+Suppose a template requires `customerName`, `question`, and `orderContext`. The following states are not equivalent:
 
-| Trạng thái | Ví dụ | Ý nghĩa và cách xử lý |
+| State | Example | Meaning and Handling |
 | --- | --- | --- |
-| Thiếu biến (missing) | Map không có key `question` | Lỗi ghép dữ liệu hoặc thiếu nguồn; phải dừng nếu biến bắt buộc |
-| Giá trị null | `question` có key nhưng value là `null` | Chưa có giá trị; xử lý như thiếu với biến bắt buộc |
-| Chuỗi rỗng | `question = ""` | Có key nhưng không có nội dung; từ chối nếu bắt buộc |
-| Chỉ có khoảng trắng | `question = "   "` | Không có nội dung hữu ích; dùng `isBlank()` sau đó chuẩn hóa bằng `strip()` |
-| Giá trị hợp lệ | `question = "Kiểm tra đơn hàng của tôi"` | Có thể đưa vào prompt sau khi kiểm tra độ dài và quy tắc nghiệp vụ |
-| Sai định dạng | `orderId = "123-ABC"` trong khi cần `ORD-123456` | Từ chối hoặc yêu cầu người dùng sửa; không tự sửa theo phỏng đoán |
-| Sai ngữ nghĩa | Ngày kết thúc sớm hơn ngày bắt đầu | Cần kiểm tra quy tắc nghiệp vụ, dù định dạng từng trường đều hợp lệ |
+| Missing variable | Map lacks key `question` | Data assembly bug or missing source; must stop if required |
+| Null value | `question` key exists with value `null` | Value absent; treat as missing for required variables |
+| Empty string | `question = ""` | Key exists with no content; reject if required |
+| Whitespace only | `question = "   "` | No meaningful content; check `isBlank()` then normalize with `strip()` |
+| Valid value | `question = "Check my order"` | Can be placed in prompt after length and business rule checks |
+| Invalid format | `orderId = "123-ABC"` when `ORD-123456` is expected | Reject or ask user to fix; never guess-fix |
+| Semantically invalid | End date earlier than start date | Needs business rule checks even when each field format is valid |
 
-Một renderer có thể thay biến thiếu bằng chuỗi rỗng hoặc báo lỗi khi render; không nên xem hành vi đó là validation. Nếu `question` bị thiếu mà template vẫn được render, mô hình có thể nhận một prompt có câu “Câu hỏi:” nhưng không có nội dung, sau đó tự đoán ý định.
+A renderer might replace a missing variable with an empty string or throw an error during rendering; never treat that behavior as validation. If `question` is missing and the template still renders, the model may receive a prompt saying "Question:" with nothing after it and then guess the intent.
 
-### 2. Xác định biến bắt buộc và biến tùy chọn
+### 2. Defining Required vs. Optional Variables
 
-Trước khi viết template, lập danh sách biến và quy tắc cho từng biến. Ví dụ:
+Before writing a template, list all variables and the rules for each one. For example:
 
-| Biến | Bắt buộc? | Quy tắc |
+| Variable | Required? | Rules |
 | --- | --- | --- |
-| `customerName` | Có | Không null/rỗng; tối đa 120 ký tự; chuẩn hóa khoảng trắng đầu/cuối |
-| `question` | Có | Không blank; tối đa 2.000 ký tự; kiểm tra nội dung theo nghiệp vụ |
-| `orderContext` | Không | Nếu thiếu hoặc blank thì bỏ phần ngữ cảnh hoặc thay bằng câu mặc định đã định nghĩa |
-| `locale` | Không | Nếu không cung cấp thì dùng locale mặc định của ứng dụng |
-| `sourceIds` | Không | Danh sách rỗng nếu không có nguồn; không tự sinh ID |
+| `customerName` | Yes | Non-null/non-blank; max 120 characters; strip leading/trailing whitespace |
+| `question` | Yes | Not blank; max 2,000 characters; check content against business rules |
+| `orderContext` | No | If missing or blank, omit the context section or substitute a defined default sentence |
+| `locale` | No | If omitted, use the application's default locale |
+| `sourceIds` | No | Empty list if no sources exist; do not invent IDs |
 
-Biến bắt buộc phải có giá trị trước khi render. Biến tùy chọn cần có chính sách rõ ràng: dùng giá trị mặc định, bỏ hẳn một phần template hoặc biểu diễn rõ là không có dữ liệu. Không nên để renderer tự quyết định cách biểu diễn một giá trị thiếu.
+Required variables must have values before rendering. Optional variables need an explicit policy: use a default value, omit a template section entirely, or explicitly state that data is absent. Never let the renderer decide on its own how to represent an absent value.
 
-Ví dụ, nếu `orderContext` không có thì ứng dụng có thể chọn một trong hai cách:
+For example, if `orderContext` is unavailable, the application can choose one of two options:
 
-- Không thêm phần “Thông tin đơn hàng” vào prompt.
-- Thêm câu rõ ràng như “Không có dữ liệu đơn hàng được cung cấp.”
+- Omit the "Order information" section from the prompt.
+- Include an explicit sentence such as "No order data was provided."
 
-Không nên truyền chuỗi rỗng vào một template có chỉ dẫn “Dựa trên thông tin đơn hàng sau đây” vì mô hình có thể hiểu rằng dữ liệu bị lược bỏ hoặc tự bổ sung thông tin.
+Do not pass an empty string into a template that instructs "Based on the following order information", as the model might interpret it as omitted data or hallucinate details.
 
-### 3. Kiểm tra request bằng Bean Validation
+### 3. Validating Requests with Bean Validation
 
-Với API Spring Boot, kiểm tra đầu vào ngay tại ranh giới HTTP bằng Bean Validation. Ví dụ:
+For Spring Boot APIs, validate input right at the HTTP boundary using Bean Validation. For example:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record SupportRequest(
-    @NotBlank(message = "question không được để trống")
-    @Size(max = 2000, message = "question tối đa 2000 ký tự")
+    @NotBlank(message = "question must not be blank")
+    @Size(max = 2000, message = "question must be at most 2000 characters")
     String question,
 
-    @NotBlank(message = "customerName không được để trống")
-    @Size(max = 120, message = "customerName tối đa 120 ký tự")
+    @NotBlank(message = "customerName must not be blank")
+    @Size(max = 120, message = "customerName must be at most 120 characters")
     String customerName,
 
-    @Size(max = 4000, message = "orderContext tối đa 4000 ký tự")
+    @Size(max = 4000, message = "orderContext must be at most 4000 characters")
     String orderContext
 ) {}
 ```
 
-`@NotBlank` từ chối `null`, chuỗi rỗng và chuỗi chỉ có whitespace. `@Size` kiểm tra giới hạn độ dài khi giá trị không null; với trường tùy chọn, cần quyết định riêng xem chuỗi blank được chấp nhận, chuẩn hóa thành không có giá trị hay bị từ chối.
+`@NotBlank` rejects `null`, empty strings, and whitespace-only strings. `@Size` checks length limits when the value is non-null; for optional fields, decide explicitly whether blank strings are accepted, normalized to absent, or rejected.
 
-Controller kích hoạt validation bằng `@Valid`:
+The controller triggers validation via `@Valid`:
 
 ```java
 @RestController
@@ -104,24 +104,24 @@ public class SupportController {
 }
 ```
 
-Để Bean Validation hoạt động, dự án cần có dependency validation phù hợp với Spring Boot đang dùng, thường là `spring-boot-starter-validation`. Lỗi validation nên được ánh xạ thành HTTP 400 với tên trường và thông báo có ích. Không trả stack trace hoặc chi tiết nội bộ của template engine cho client.
+For Bean Validation to work, the project needs the validation dependency matching your Spring Boot version, typically `spring-boot-starter-validation`. Validation errors should be mapped to HTTP 400 with helpful field names and messages. Never return stack traces or internal template engine details to the client.
 
-### 4. Chuẩn hóa dữ liệu trước khi tạo biến template
+### 4. Normalizing Data Before Creating Template Variables
 
-Validation kiểm tra dữ liệu có chấp nhận được không; normalization đưa dữ liệu về dạng nhất quán. Hai bước này nên được phân biệt:
+Validation checks whether data is acceptable; normalization converts data into a consistent form. Keep these two steps distinct:
 
-- `strip()` loại khoảng trắng ở đầu và cuối chuỗi.
-- `isBlank()` không thể gọi trên giá trị `null`; cần kiểm tra null trước. Với chuỗi không null, method này nhận diện chuỗi rỗng hoặc chỉ có whitespace.
-- Chuyển mã định danh sang chữ hoa chỉ khi quy tắc nghiệp vụ quy định không phân biệt hoa thường.
-- Parse ngày, số hoặc enum thành kiểu dữ liệu phù hợp thay vì giữ chuỗi chưa kiểm tra.
-- Không tự cắt ngắn hoặc sửa nội dung câu hỏi theo cách làm thay đổi ý nghĩa.
+- `strip()` removes leading and trailing whitespace from a string.
+- `isBlank()` cannot be called on `null`; check for null first. For non-null strings, it detects empty or whitespace-only strings.
+- Uppercase identifiers only when business rules specify case-insensitivity.
+- Parse dates, numbers, or enums into appropriate data types rather than keeping unvalidated strings.
+- Do not truncate or rewrite question text in ways that alter its meaning.
 
-Ví dụ helper cho trường bắt buộc và tùy chọn:
+Example helpers for required and optional fields:
 
 ```java
 private static String requireText(String field, String value) {
     if (value == null || value.isBlank()) {
-        throw new IllegalArgumentException(field + " không được để trống");
+        throw new IllegalArgumentException(field + " must not be blank");
     }
     return value.strip();
 }
@@ -134,18 +134,18 @@ private static String optionalText(String value, String fallback) {
 }
 ```
 
-`requireText` phù hợp cho dữ liệu bắt buộc ở tầng service. `optionalText` chỉ nên dùng khi sản phẩm đã định nghĩa giá trị mặc định cụ thể. Nếu cần phân biệt “không được gửi” với “được gửi nhưng để rỗng”, hãy giữ thêm thông tin trạng thái trong DTO hoặc dùng kiểu dữ liệu biểu diễn presence thay vì gộp cả hai thành một chuỗi.
+`requireText` works well for required fields at the service layer. `optionalText` should only be used when the product defines a concrete default value. If you need to distinguish "not sent" from "sent as blank", keep explicit presence metadata in the DTO or use a presence-aware type instead of collapsing both into one string.
 
-### 5. Kiểm tra đủ biến trước khi render PromptTemplate
+### 5. Checking All Variables Before Rendering PromptTemplate
 
-Một cách đơn giản là tạo map sau khi đã kiểm tra từng trường:
+A simple approach is to construct the map after validating each field:
 
 ```java
 String customerName = requireText("customerName", request.customerName());
 String question = requireText("question", request.question());
 String orderContext = optionalText(
     request.orderContext(),
-    "Không có dữ liệu đơn hàng được cung cấp."
+    "No order data was provided."
 );
 
 Map<String, Object> variables = Map.of(
@@ -155,20 +155,20 @@ Map<String, Object> variables = Map.of(
 );
 
 PromptTemplate template = new PromptTemplate("""
-    Bạn là trợ lý hỗ trợ khách hàng.
-    Khách hàng: {customerName}
-    Câu hỏi: {question}
-    Thông tin đơn hàng: {orderContext}
+    You are a customer support assistant.
+    Customer: {customerName}
+    Question: {question}
+    Order information: {orderContext}
 
-    Nếu dữ liệu không đủ, hãy nói rõ giới hạn.
+    If data is insufficient, clearly state the limitations.
     """);
 
 Prompt prompt = template.create(variables);
 ```
 
-`Map.of(...)` không chấp nhận key hoặc value là `null`, nên ví dụ chỉ tạo map sau khi đã chuẩn hóa và kiểm tra. Đây là một lớp bảo vệ bổ sung, nhưng không thay thế việc kiểm tra biến nào bắt buộc theo hợp đồng template.
+`Map.of(...)` does not accept `null` keys or values, so the example builds the map only after normalizing and validating. This acts as an extra safeguard, though it does not replace checking which variables are required by the template contract.
 
-Nếu cần kiểm tra hợp đồng biến một cách tường minh, có thể khai báo tập biến bắt buộc:
+If you want to validate the variable contract explicitly, you can declare the set of required variables:
 
 ```java
 private static final Set<String> REQUIRED_VARIABLES =
@@ -180,54 +180,54 @@ private static void requireTemplateVariables(Map<String, ?> variables) {
 
     if (!missing.isEmpty()) {
         throw new IllegalStateException(
-            "Thiếu biến prompt template: " + String.join(", ", missing)
+            "Missing prompt template variables: " + String.join(", ", missing)
         );
     }
 
     for (String name : REQUIRED_VARIABLES) {
         if (variables.get(name) == null) {
-            throw new IllegalStateException("Biến prompt bị null: " + name);
+            throw new IllegalStateException("Null prompt variable: " + name);
         }
     }
 }
 ```
 
-Tập biến cần được quản lý cùng template để tránh cập nhật template mà quên cập nhật validation. Với template phức tạp hoặc được tái sử dụng nhiều nơi, nên đóng gói template và danh sách biến thành một component/factory duy nhất thay vì để mỗi controller tự tạo map.
+The variable set should be maintained alongside the template to avoid updating a template while forgetting to update its validation. For complex or widely reused templates, encapsulate the template and its variable list inside a single component/factory instead of letting each controller build maps on its own.
 
-### 6. Xử lý biến tùy chọn và phần template có điều kiện
+### 6. Handling Optional Variables and Conditional Template Sections
 
-Không phải mọi biến tùy chọn đều phù hợp với một giá trị fallback. Ví dụ, nếu `orderContext` không tồn tại thì đoạn “Thông tin đơn hàng” có thể nên được bỏ khỏi prompt. Có thể tạo các phần nội dung có điều kiện trước khi render:
+Not every optional variable suits a fallback string. For instance, if `orderContext` does not exist, the "Order information" section might be better omitted from the prompt. You can build conditional sections before rendering:
 
 ```java
 String orderSection = request.orderContext() == null
         || request.orderContext().isBlank()
     ? ""
-    : "Thông tin đơn hàng:\n" + request.orderContext().strip();
+    : "Order information:\n" + request.orderContext().strip();
 
 Map<String, Object> variables = Map.of(
     "customerName", requireText("customerName", request.customerName()),
     "question", requireText("question", request.question()),
     "orderSection", orderSection.isEmpty()
-        ? "Không có ngữ cảnh đơn hàng."
+        ? "No order context provided."
         : orderSection
 );
 ```
 
-Nếu renderer hỗ trợ điều kiện hoặc template fragment, có thể dùng tính năng đó; nhưng không nên giả định mọi template renderer đều hỗ trợ cùng cú pháp. Cách dễ kiểm soát là quyết định phần nào được đưa vào prompt trong Java rồi truyền biến đã hoàn chỉnh.
+If the renderer supports conditionals or template fragments, you can use that feature; however, do not assume every template renderer supports the same syntax. A more controllable approach is deciding in Java which sections enter the prompt and passing a completed variable.
 
-Tránh dùng giá trị mặc định có thể tạo ra dữ kiện giả. Ví dụ, không mặc định `orderStatus` thành `DELIVERED` chỉ vì API không trả trạng thái. Giá trị mặc định nên mô tả sự thiếu dữ liệu, hoặc ứng dụng nên bỏ trường đó và yêu cầu mô hình không suy luận trạng thái.
+Avoid defaults that fabricate facts. For example, never default `orderStatus` to `DELIVERED` simply because an API omitted the status. A default value should describe missing data, or the application should omit the field and instruct the model not to infer status.
 
-### 7. Sử dụng biến trong ChatClient
+### 7. Using Variables in ChatClient
 
-`ChatClient` hỗ trợ khai báo template và truyền tham số qua `.param(...)`. Ví dụ:
+`ChatClient` supports declaring templates and passing parameters via `.param(...)`. For example:
 
 ```java
 String answer = chatClient.prompt()
-    .system("Bạn là trợ lý hỗ trợ khách hàng. Không tự suy đoán dữ liệu đơn hàng.")
+    .system("You are a customer support assistant. Do not guess order data.")
     .user(user -> user.text("""
-        Khách hàng: {customerName}
-        Câu hỏi: {question}
-        Thông tin đơn hàng: {orderContext}
+        Customer: {customerName}
+        Question: {question}
+        Order information: {orderContext}
         """)
         .param("customerName", customerName)
         .param("question", question)
@@ -236,75 +236,75 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Trước khi gọi đoạn mã này, cần bảo đảm cả ba biến đã được kiểm tra. Không truyền trực tiếp DTO chưa validate vào template và không giả định `.param(...)` tự kiểm tra `@NotBlank`, độ dài hoặc quy tắc nghiệp vụ.
+Before executing this snippet, ensure all three variables have been validated. Never pass an unvalidated DTO straight into a template, and never assume `.param(...)` automatically checks `@NotBlank`, length, or business rules.
 
-Khi dùng `PromptTemplate` riêng, có thể render prompt trước rồi gửi prompt đã tạo qua `ChatModel.call(prompt)`. Khi dùng `ChatClient`, template thường nằm trong user message. Chọn cách nào tùy nhu cầu kiểm soát prompt; quy tắc kiểm tra dữ liệu nên được dùng chung ở tầng application service.
+When using a separate `PromptTemplate`, you can render the prompt first and then send the constructed prompt via `ChatModel.call(prompt)`. When using `ChatClient`, templates typically live inside the user message. Choose whichever fits your prompt-control needs; validation rules should be shared in the application service layer.
 
-### 8. Phát hiện dữ liệu sai định dạng và sai ngữ nghĩa
+### 8. Detecting Malformed and Semantically Invalid Data
 
-Một giá trị không blank vẫn có thể không hợp lệ. Ví dụ `orderId = "hello"` có nội dung nhưng không đúng định dạng mã đơn hàng. Một ngày có dạng `2026-13-40` không phải ngày hợp lệ. Một số lượng `-5` có định dạng số nhưng không có ý nghĩa với nghiệp vụ đặt hàng.
+A non-blank value can still be invalid. For instance, `orderId = "hello"` has text but does not match an order ID format. A date like `2026-13-40` is not a valid date. A quantity of `-5` is formatted as a number but makes no sense in order workflows.
 
-Kiểm tra theo từng loại:
+Check by data type:
 
-| Loại dữ liệu | Kiểm tra cú pháp | Kiểm tra ngữ nghĩa |
+| Data Type | Syntax Validation | Semantic Validation |
 | --- | --- | --- |
-| Mã định danh | Regex hoặc parser đúng định dạng | Bản ghi có tồn tại và người dùng có quyền xem không? |
-| Ngày giờ | Parse thành `LocalDate`, `Instant` hoặc `OffsetDateTime` | Thời điểm có nằm trong khoảng được phép không? Múi giờ nào áp dụng? |
-| Số lượng/giá trị | Parse số, giới hạn precision | Có âm không? Có vượt giới hạn nghiệp vụ không? |
-| Enum/trạng thái | Chỉ nhận giá trị trong danh sách cho phép | Trạng thái có chuyển hợp lệ từ trạng thái hiện tại không? |
-| URL | Parse URI và kiểm tra scheme/host | Có được phép truy cập host đó không? Có nguy cơ SSRF không? |
-| Nội dung văn bản | Không blank, giới hạn độ dài và encoding | Có chứa dữ liệu nhạy cảm hoặc nội dung ngoài phạm vi không? |
+| Identifier | Regex or parser matching format | Does the record exist and does the user have permission to view it? |
+| Date/Time | Parse into `LocalDate`, `Instant`, or `OffsetDateTime` | Is the timestamp within the allowed range? Which timezone applies? |
+| Quantity/Value | Parse number, bound precision | Is it negative? Does it exceed business limits? |
+| Enum/Status | Accept only values in an allowed list | Is the transition valid from the current status? |
+| URL | Parse URI and validate scheme/host | Is accessing that host permitted? Is there an SSRF risk? |
+| Text content | Not blank, length and encoding limits | Does it contain sensitive data or out-of-scope content? |
 
-Validation cú pháp có thể thực hiện bằng Bean Validation như `@Pattern`, `@Min`, `@Max`, `@Past` hoặc validator tùy chỉnh. Validation ngữ nghĩa thường cần application service truy vấn dữ liệu và kiểm tra quyền. Chỉ sau khi các bước đó thành công, dữ liệu mới được đưa vào template.
+Syntax validation can use Bean Validation annotations such as `@Pattern`, `@Min`, `@Max`, `@Past`, or custom validators. Semantic validation usually requires the application service to query data and check permissions. Only after those checks succeed should data enter the template.
 
-### 9. Không nhầm lỗi đầu vào với lỗi template hoặc lỗi provider
+### 9. Do Not Confuse Input Errors with Template Errors or Provider Errors
 
-Phân loại lỗi giúp API phản hồi đúng và giúp vận hành tìm đúng lớp:
+Categorizing errors helps the API respond properly and helps operations pinpoint the right layer:
 
-| Nhóm lỗi | Ví dụ | Phản hồi/xử lý phù hợp |
+| Error Category | Example | Appropriate Response/Handling |
 | --- | --- | --- |
-| Request không hợp lệ | Thiếu `question`, quá dài, mã đơn sai format | HTTP 400; nêu trường cần sửa |
-| Dữ liệu nghiệp vụ không tồn tại | Mã đơn không tồn tại hoặc người dùng không được xem | HTTP 404 hoặc 403 theo chính sách API |
-| Thiếu biến do lỗi lập trình | Template yêu cầu `customerName` nhưng factory không cung cấp | Lỗi nội bộ; log template ID và tên biến, không gửi prompt thiếu tới model |
-| Renderer/template lỗi | Cú pháp template không hợp lệ hoặc lỗi parse | Lỗi cấu hình nội bộ; kiểm tra template và renderer version |
-| Provider lỗi | Timeout, quota, credential hoặc model không khả dụng | Ánh xạ lỗi dịch vụ phù hợp, có correlation ID và retry có giới hạn khi thích hợp |
-| Đầu ra không hợp lệ | JSON sai schema hoặc thiếu trường | Xử lý parse/validation; có thể yêu cầu sửa lại có giới hạn hoặc chuyển review |
+| Invalid request | Missing `question`, too long, malformed order ID | HTTP 400; specify which field needs correction |
+| Missing business data | Order ID does not exist or user lacks view rights | HTTP 404 or 403 per API policy |
+| Missing variable due to code bug | Template requires `customerName` but factory omitted it | Internal error; log template ID and variable name, do not send incomplete prompt to model |
+| Renderer/template error | Invalid template syntax or parse error | Internal config error; inspect template and renderer version |
+| Provider error | Timeout, quota, credentials, or model unavailable | Map to appropriate service error, include correlation ID and bounded retries when suitable |
+| Invalid output | JSON violates schema or misses fields | Handle parsing/validation; optionally run a bounded repair or route for review |
 
-Không trả lỗi nội bộ như tên class, template source hoặc stack trace cho người dùng. Log có thể ghi template ID, danh sách tên biến thiếu và correlation ID; tránh ghi giá trị biến nếu chúng chứa dữ liệu cá nhân hoặc thông tin nghiệp vụ nhạy cảm.
+Never return internal errors such as class names, template source, or stack traces to users. Logs can record template ID, missing variable names, and correlation ID; avoid logging variable values if they contain personal data or sensitive business information.
 
-### 10. Kiểm soát kích thước và nội dung trước khi gọi model
+### 10. Controlling Size and Content Before Calling the Model
 
-Ngay cả khi tất cả biến đều có giá trị, tổng prompt vẫn có thể quá lớn. Độ dài từng trường và tổng context cần được giới hạn:
+Even when every variable has a value, the total prompt can still be too large. Both individual field lengths and total context must be bounded:
 
-- Giới hạn số ký tự của câu hỏi và từng trường văn bản.
-- Giới hạn số đoạn retrieval và kích thước tổng của ngữ cảnh.
-- Loại bỏ trường không liên quan đến tác vụ.
-- Chuẩn hóa dữ liệu có cấu trúc trước khi serialize.
-- Không nối toàn bộ lịch sử hội thoại vào mọi prompt nếu không cần.
-- Kiểm tra giới hạn context window và token đầu vào của model được chọn.
+- Limit character counts of the question and each text field.
+- Limit the number of retrieved passages and total context size.
+- Exclude fields irrelevant to the task.
+- Normalize structured data before serializing.
+- Avoid appending the full conversation history to every prompt unless needed.
+- Verify the selected model's context window and input token limits.
 
-Giới hạn ký tự không tương đương giới hạn token; văn bản ở các ngôn ngữ khác nhau có thể tạo số token khác nhau. Với tác vụ quan trọng, có thể dùng tokenizer phù hợp với model/provider hoặc giới hạn bảo thủ ở tầng ứng dụng. Nếu vượt giới hạn, trả lỗi đầu vào hoặc rút gọn dữ liệu theo chính sách có thể giải thích; không cắt tùy tiện giữa một đoạn dữ liệu quan trọng.
+Character limits do not equal token limits; text in different languages can produce different token counts. For critical tasks, use a tokenizer matching the model/provider or conservative limits in the application layer. If limits are exceeded, return an input error or trim data under an explainable policy; never truncate arbitrarily in the middle of critical data.
 
-Nội dung biến cũng có thể chứa prompt injection. Đưa giá trị vào placeholder thay vì ghép nó thành một phần của template giúp giữ cấu trúc cố định, nhưng không loại bỏ nguy cơ nội dung đó ảnh hưởng đến mô hình. Hãy đánh dấu dữ liệu là nội dung tham chiếu, phân quyền nguồn và kiểm tra kết quả trước khi dùng.
+Variable content can also contain prompt injection. Putting values into placeholders instead of concatenating them into template instructions preserves fixed structure, but does not eliminate the risk of injected content influencing the model. Label data as reference material, enforce source permissions, and validate outputs before use.
 
-### 11. Kiểm thử các tình huống thiếu và không hợp lệ
+### 11. Testing Missing and Invalid Scenarios
 
-Nên kiểm thử riêng các trạng thái của biến, không chỉ một trường hợp request thành công:
+Test each variable state independently, not only a happy-path request:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Không gửi biến bắt buộc | Validation từ chối request trước khi render |
-| Biến bắt buộc là `null` | Từ chối với lỗi trường tương ứng |
-| Biến bắt buộc là `""` | Từ chối |
-| Biến bắt buộc chỉ có whitespace | Từ chối sau kiểm tra `isBlank()` |
-| Biến hợp lệ có khoảng trắng hai đầu | Chuẩn hóa theo quy tắc đã định rồi render |
-| Biến tùy chọn không có | Dùng fallback hoặc bỏ section theo chính sách |
-| Biến tùy chọn sai định dạng | Từ chối nếu giá trị được cung cấp nhưng không hợp lệ |
-| Template có placeholder chưa được factory cung cấp | Test phát hiện hợp đồng biến bị thiếu trước khi gọi model |
-| Tổng prompt vượt giới hạn | Từ chối hoặc xử lý rút gọn theo chính sách |
-| Model trả kết quả sai schema | Parse/validation phát hiện và xử lý có kiểm soát |
+| Required variable omitted | Validation rejects the request before rendering |
+| Required variable is `null` | Rejected with the corresponding field error |
+| Required variable is `""` | Rejected |
+| Required variable is whitespace only | Rejected after `isBlank()` check |
+| Valid variable with leading/trailing spaces | Normalized per defined rules before rendering |
+| Optional variable absent | Uses fallback or omits section according to policy |
+| Optional variable malformed | Rejected if supplied with an invalid value |
+| Template has placeholder omitted by factory | Test detects missing variable contract before calling model |
+| Total prompt exceeds limit | Rejected or trimmed according to policy |
+| Model returns invalid schema | Parsing/validation catches and handles it cleanly |
 
-Ví dụ kiểm thử helper:
+Example helper test:
 
 ```java
 class PromptInputValidationTests {
@@ -316,32 +316,32 @@ class PromptInputValidationTests {
             () -> requireText("question", "   ")
         );
 
-        assertEquals("question không được để trống", error.getMessage());
+        assertEquals("question must not be blank", error.getMessage());
     }
 
     @Test
     void trimsValidRequiredText() {
-        assertEquals("Xin kiểm tra đơn hàng",
-            requireText("question", "  Xin kiểm tra đơn hàng  "));
+        assertEquals("Please check my order",
+            requireText("question", "  Please check my order  "));
     }
 }
 ```
 
-Các bài test application service nên mock `ChatModel` hoặc `ChatClient` để xác nhận khi request không hợp lệ thì model không bị gọi. Với trường hợp hợp lệ, có thể kiểm tra prompt được tạo chứa đúng biến đã chuẩn hóa. Không cần gọi provider thật để kiểm tra `null`, blank hoặc lỗi template.
+Application service tests should mock `ChatModel` or `ChatClient` to verify that when a request is invalid, the model is never called. For valid cases, inspect the constructed prompt to ensure it contains the normalized variables. There is no need to call a real provider to test `null`, blank values, or template errors.
 
-### 12. Checklist trước khi render prompt
+### 12. Pre-Render Prompt Checklist
 
-- [ ] Đã xác định danh sách biến của template và biến nào bắt buộc.
-- [ ] DTO được validate trước khi gọi application service.
-- [ ] Biến bắt buộc không null, không blank và nằm trong giới hạn.
-- [ ] Biến tùy chọn có fallback hoặc quy tắc bỏ section rõ ràng.
-- [ ] Dữ liệu được chuẩn hóa mà không làm thay đổi ý nghĩa.
-- [ ] Dữ liệu có cấu trúc được parse và kiểm tra ngữ nghĩa.
-- [ ] Tất cả placeholder cần thiết có mặt trong map tham số.
-- [ ] Không có secret hoặc dữ liệu ngoài quyền trong prompt.
-- [ ] Tổng kích thước prompt phù hợp context window của model.
-- [ ] Có test chứng minh lỗi đầu vào không gọi provider.
+- [ ] Listed all template variables and identified which ones are required.
+- [ ] Validated the DTO before invoking the application service.
+- [ ] Verified required variables are non-null, non-blank, and within limits.
+- [ ] Defined explicit fallback or section-omission rules for optional variables.
+- [ ] Normalized data without altering its meaning.
+- [ ] Parsed and semantically validated structured data.
+- [ ] Verified every required placeholder is present in the parameter map.
+- [ ] Confirmed no secrets or unauthorized data appear in the prompt.
+- [ ] Checked total prompt size fits the model's context window.
+- [ ] Added tests proving invalid inputs do not invoke the provider.
 
-### Tóm tắt
+### Summary
 
-Template không thay thế validation. Trước khi render, ứng dụng cần phân biệt biến thiếu, `null`, chuỗi rỗng, whitespace và dữ liệu sai cú pháp hoặc ngữ nghĩa. Dùng Bean Validation ở ranh giới HTTP, chuẩn hóa trong application service, kiểm tra hợp đồng biến và quyết định rõ cách xử lý trường tùy chọn. Chỉ tạo `Prompt` và gọi `ChatClient` hoặc `ChatModel` khi dữ liệu đã hợp lệ; nhờ vậy lỗi đầu vào được trả sớm, prompt có đủ ngữ cảnh và chi phí gọi mô hình được kiểm soát.
+Templates do not replace validation. Before rendering, an application must distinguish missing variables, `null`, empty strings, whitespace, and syntactically or semantically invalid data. Use Bean Validation at the HTTP boundary, normalize in the application service, verify the variable contract, and define clear handling for optional fields. Only build a `Prompt` and call `ChatClient` or `ChatModel` once data is valid; this returns input errors early, keeps prompt context intact, and keeps model invocation costs under control.

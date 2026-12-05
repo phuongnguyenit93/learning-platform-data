@@ -1,66 +1,66 @@
-# Giao dịch, kết nối và tranh chấp khi cập nhật cùng hội thoại
+# Transactions, Connections, and Contention When Updating the Same Conversation
 
-## 1. Vấn đề: lưu được hội thoại chưa đồng nghĩa cập nhật đúng
+## 1. The Problem: Persisting Conversations Does Not Automatically Mean Updating Correctly
 
-Giả sử một ứng dụng Spring AI sử dụng `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory` và `JdbcChatMemoryRepository` để ghi nhớ hội thoại. Hai yêu cầu HTTP đến gần như đồng thời, đều sử dụng `conversationId = "c-101"`:
+Suppose a Spring AI application uses `ChatClient`, `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, and `JdbcChatMemoryRepository` to remember conversations. Two HTTP requests arrive almost simultaneously, both targeting `conversationId = "c-101"`:
 
-- Lượt A: “Tôi thích các ví dụ bằng Java.”
-- Lượt B: “Từ nay hãy trả lời bằng tiếng Việt.”
+- Turn A: "I prefer Java examples."
+- Turn B: "From now on, answer in Vietnamese."
 
-Cả hai có thể đọc cùng trạng thái bộ nhớ cũ, gọi Chat Model độc lập, sau đó ghi trạng thái mới. Nếu lần ghi của B thay thế danh sách mà A vừa lưu, lượt tiếp theo có thể không còn thấy sở thích “ví dụ Java”. Cơ sở dữ liệu vẫn chạy bình thường, các câu lệnh SQL đều thành công, nhưng **một cập nhật hợp lệ đã bị mất**.
+Both may read the same stale memory state, call the Chat Model independently, and then write back new states. If B's write replaces the list A just saved, the next turn may lose the "Java examples" preference. The database keeps running normally and every SQL statement succeeds, yet **a valid update was lost**.
 
-Chủ đề này nằm ở giao điểm của ba vấn đề:
+This topic sits at the intersection of three concerns:
 
-1. **Giao dịch (transaction):** các thay đổi SQL cần nhất quán khi có lỗi giữa chừng.
-2. **Kết nối (connection):** ứng dụng cần sử dụng `DataSource`, connection pool và timeout hợp lý để không nghẽn hoặc cạn kết nối.
-3. **Tranh chấp cập nhật (concurrency):** nhiều lượt dùng chung `conversationId` cần được điều phối để không đọc ngữ cảnh lỗi thời hoặc ghi đè dữ liệu của nhau.
+1. **Transactions:** SQL changes must remain consistent if a failure occurs mid-way.
+2. **Connections:** the application must configure `DataSource`, connection pools, and timeouts sensibly so connections do not stall or exhaust.
+3. **Update contention (concurrency):** concurrent turns sharing a `conversationId` must be coordinated so they neither read stale context nor overwrite each other.
 
-Bài học thuộc chương **Lưu trữ JDBC** của module **SPRING_AI_MEMORY_ADVISORS**. Mục tiêu của module là quản lý ngữ cảnh bằng `ChatMemory`, `ChatMemoryRepository` và Advisor gắn với `ChatClient`, giới hạn cửa sổ thông điệp, kết hợp Vector Store khi cần bộ nhớ ngữ nghĩa, đồng thời kiểm soát tính nhất quán, chi phí và quyền riêng tư.
+This lesson belongs to the **JDBC Storage** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module aims to manage context using `ChatMemory`, `ChatMemoryRepository`, and Advisors wired into `ChatClient`, bound message windows, integrate a Vector Store when semantic memory is needed, and govern consistency, cost, and privacy.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Cấu hình và kiểm tra kết nối JDBC cho Spring AI Chat Memory.
-- Phân biệt **atomicity** của một lần ghi với **isolation** giữa nhiều lượt hội thoại.
-- Giải thích lỗi *lost update*, thứ tự lượt, *delete–write race* và các trường hợp retry ghi trùng.
-- Chọn chiến lược tuần tự hóa theo hội thoại, kiểm soát phiên bản hoặc khóa phù hợp.
-- Xác định ranh giới dùng `@Transactional` để không giữ kết nối database xuyên suốt lời gọi LLM.
-- Kiểm tra tính đúng bằng thử nghiệm đồng thời, quan sát SQL/pool và trạng thái memory thực.
+- Configure and verify JDBC connectivity for Spring AI Chat Memory.
+- Distinguish **atomicity** of a single write from **isolation** across multiple conversation turns.
+- Explain *lost updates*, turn ordering, *delete–write races*, and duplicate-write retry scenarios.
+- Choose appropriate per-conversation serialization, versioning, or locking strategies.
+- Define `@Transactional` boundaries so database connections are never held open across LLM calls.
+- Verify correctness through concurrency tests while observing SQL, pool usage, and actual memory state.
 
-## 2. Luồng JDBC trong Spring AI Chat Memory
+## 2. JDBC Flow in Spring AI Chat Memory
 
-Trong nhánh API `ChatMemory` truyền thống, luồng cơ bản là:
+In the legacy `ChatMemory` API line, the basic flow is:
 
 ```mermaid
 flowchart TD
-    A["HTTP request: principal + conversationId"] --> B["Backend kiểm tra quyền"]
+    A["HTTP request: principal + conversationId"] --> B["Backend verifies authorization"]
     B --> C["ChatClient"]
     C --> D["MessageChatMemoryAdvisor"]
     D --> E["MessageWindowChatMemory"]
     E --> F["JdbcChatMemoryRepository"]
     F <--> G[("DataSource / connection pool")]
     G <--> H[("Database: SPRING_AI_CHAT_MEMORY")]
-    D --> I["Chat Model (lời gọi qua mạng)"]
+    D --> I["Chat Model (network call)"]
     I --> D
     D --> C
     C --> J["HTTP response"]
 ```
 
-Các tầng có trách nhiệm khác nhau:
+Different layers carry distinct responsibilities:
 
-| Thành phần | Công việc chính | Điều nó **không tự đảm bảo** |
+| Component | Primary job | What it **does not guarantee on its own** |
 | --- | --- | --- |
-| `ChatClient` | Tổ chức prompt và gọi mô hình | Không phân quyền `conversationId` thay ứng dụng |
-| `MessageChatMemoryAdvisor` | Nạp và cập nhật ngữ cảnh hội thoại | Không bảo đảm hai HTTP request cùng conversation được tuần tự hóa |
-| `MessageWindowChatMemory` | Giữ một cửa sổ thông điệp hữu hạn | Không giữ transcript đầy đủ sau khi thông điệp bị loại |
-| `JdbcChatMemoryRepository` | Đọc, ghi thay thế hoặc xóa message trong database | Không bảo đảm toàn bộ vòng model/tool/HTTP là một transaction |
-| `DataSource` / HikariCP | Cấp phát và tái sử dụng kết nối JDBC | Không giải quyết lost update của logic nghiệp vụ |
-| Database | Duy trì ràng buộc, transaction và isolation SQL | Không tự biết lượt nào trong hội thoại phải chạy trước |
+| `ChatClient` | Builds prompts and invokes the model | Does not authorize `conversationId` on the app's behalf |
+| `MessageChatMemoryAdvisor` | Loads and updates conversation context | Does not serialize two HTTP requests sharing a conversation |
+| `MessageWindowChatMemory` | Maintains a bounded window of messages | Does not retain full transcripts once messages are evicted |
+| `JdbcChatMemoryRepository` | Reads, replaces, or deletes messages in the database | Does not wrap the entire model/tool/HTTP flow in one transaction |
+| `DataSource` / HikariCP | Allocates and reuses JDBC connections | Does not prevent business-level lost updates |
+| Database | Enforces constraints, SQL transactions, and isolation | Does not know which conversational turn logically goes first |
 
-### 2.1. Hợp đồng đặc biệt quan trọng của `saveAll`
+### 2.1. The crucial contract of `saveAll`
 
-`ChatMemoryRepository` có các phương thức chính:
+`ChatMemoryRepository` exposes these primary methods:
 
 ```java
 List<String> findConversationIds();
@@ -69,39 +69,39 @@ void saveAll(String conversationId, List<Message> messages);
 void deleteByConversationId(String conversationId);
 ```
 
-**`saveAll` có nghĩa là “thay thế toàn bộ thông điệp của hội thoại bằng danh sách mới”**, không phải “thêm các thông điệp mới vào cuối bảng”. `MessageWindowChatMemory` sử dụng đặc điểm này để duy trì cửa sổ: những message đã bị loại khỏi danh sách mới cũng không còn trong trạng thái repository được lưu.
+**`saveAll` means "replace the conversation's entire message list with the new list,"** not "append new messages to the end of the table." `MessageWindowChatMemory` relies on this behavior to maintain its window: messages dropped from the new list also disappear from persisted repository state.
 
-Ví dụ biểu diễn mục đích:
+Illustrative example:
 
 ```text
-Trước saveAll("c-101", [M3, M4, M5]):
+Before saveAll("c-101", [M3, M4, M5]):
     DB: [M1, M2, M3, M4]
 
-Sau saveAll thành công:
+After successful saveAll:
     DB: [M3, M4, M5]
 ```
 
-Hành vi ghi thay thế là lý do cần giao dịch ở repository và cũng là nguồn phát sinh *lost update* nếu nhiều luồng tự xây danh sách mới từ cùng một bản đọc cũ.
+This replace-style write is why the repository needs transactions—and why *lost updates* happen whenever multiple threads construct new lists from the same stale read.
 
-### 2.2. Thứ tự thông điệp và khả năng lưu tool call
+### 2.2. Message ordering and tool-call storage capability
 
-Trong Spring AI 2.1, `JdbcChatMemoryRepository` đọc thông điệp theo thứ tự cũ đến mới, sử dụng cột `sequence_id`; thời điểm tạo có thể đọc từ metadata với khóa `JdbcChatMemoryRepository.CONVERSATION_TS`. Từ nhánh 2.0, schema đã bổ sung `sequence_id` nên cần migration khi nâng cấp bảng cũ.
+In Spring AI 2.1, `JdbcChatMemoryRepository` reads messages from oldest to newest using `sequence_id`; creation time can be read from metadata via `JdbcChatMemoryRepository.CONVERSATION_TS`. Since 2.0, the schema includes `sequence_id`, so upgrading legacy tables requires a migration.
 
-Repository JDBC của dòng Chat Memory này **không lưu đầy đủ thông điệp tool call**: `AssistantMessage` chứa tool calls và `ToolResponseMessage` được lọc khi lưu. Vì vậy không nên coi bảng JDBC là nguồn transcript/audit đầy đủ của một agent có công cụ. Nếu cần lưu toàn bộ sự kiện, dùng kho lịch sử riêng hoặc xem Session Memory ở phần sau.
+The JDBC repository in this Chat Memory line **does not fully store tool-call messages**: `AssistantMessage` instances carrying tool calls and `ToolResponseMessage` instances are filtered out on save. Therefore, never treat this JDBC table as a complete transcript or audit log for tool-using agents. If you need every event stored, use a separate history store or see Session Memory later in this lesson.
 
-## 3. Cấu hình kết nối: starter, `DataSource` và schema
+## 3. Connection Setup: Starter, `DataSource`, and Schema
 
-Để dùng JDBC repository, thêm starter tương ứng. Phiên bản Spring AI cần do BOM quản lý:
+To use the JDBC repository, add the matching starter. Manage Spring AI versions via the BOM:
 
 ```xml
-<!-- Thêm trong phần <dependencies> của pom.xml;
-     giả định dự án đã import spring-ai-bom. -->
+<!-- Add inside <dependencies> of pom.xml;
+     assumes the project already imports spring-ai-bom. -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
 </dependency>
 
-<!-- Driver PostgreSQL, phiên bản có thể do Spring Boot BOM quản lý. -->
+<!-- PostgreSQL driver; version can be managed by Spring Boot BOM. -->
 <dependency>
     <groupId>org.postgresql</groupId>
     <artifactId>postgresql</artifactId>
@@ -109,14 +109,14 @@ Repository JDBC của dòng Chat Memory này **không lưu đầy đủ thông �
 </dependency>
 ```
 
-Với Gradle Kotlin DSL, khai báo tương đương:
+Equivalent Gradle Kotlin DSL declaration:
 
 ```kotlin
 implementation("org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc")
 runtimeOnly("org.postgresql:postgresql")
 ```
 
-Ví dụ `application.yml` cho PostgreSQL và HikariCP:
+Example `application.yml` for PostgreSQL and HikariCP:
 
 ```yaml
 spring:
@@ -135,39 +135,39 @@ spring:
             initialize-schema: never
 ```
 
-Các biến `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` được cung cấp từ môi trường hoặc hệ thống secrets. Ví dụ `DB_URL` có dạng `jdbc:postgresql://localhost:5432/chatdb` trong môi trường phát triển. Không commit mật khẩu thật vào repository.
+`DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` are supplied from environment variables or a secret store. For example, `DB_URL` looks like `jdbc:postgresql://localhost:5432/chatdb` in development. Never commit real passwords to the repository.
 
-**Giải thích các giá trị:** `maximum-pool-size: 10` là giới hạn tối đa 10 kết nối hoạt động trong pool ở ví dụ, **không phải** con số tối ưu cho mọi hệ thống. `connection-timeout: 30000` quy định tối đa khoảng 30 giây chờ lấy connection từ pool, **không phải** thời gian chờ phản hồi của LLM hay timeout của toàn transaction. Cần chọn pool theo năng lực database và số SQL request đồng thời, đo bằng số liệu thực tế.
+**Value explanations:** `maximum-pool-size: 10` caps active pooled connections at 10 in this example—it is **not** a universal optimum for every system. `connection-timeout: 30000` sets roughly 30 seconds as the maximum wait to borrow a connection from the pool, **not** the LLM response timeout or total transaction timeout. Size the pool based on database capacity and concurrent SQL demand, guided by real metrics.
 
-### 3.1. Ai tạo kết nối?
+### 3.1. Who creates connections?
 
-Trong ứng dụng Spring Boot, `DataSource` thường được quản lý bởi Spring Boot và pool HikariCP. `JdbcTemplate`/`JdbcChatMemoryRepository` nhận connection thông qua `DataSource`, sử dụng cho SQL rồi trả lại pool khi xong; application không cần mở một connection riêng cho mỗi hội thoại.
+In a Spring Boot application, `DataSource` is typically managed by Spring Boot and HikariCP. `JdbcTemplate`/`JdbcChatMemoryRepository` borrows a connection via `DataSource`, runs SQL, and returns it to the pool immediately afterward; the application should never open a dedicated connection per conversation.
 
-**Không giữ `Connection` trong biến instance hoặc map `conversationId -> Connection`.** Một conversation có thể tồn tại hàng tháng, trong khi JDBC connection là tài nguyên ngắn hạn, có thể bị mạng hoặc DB đóng và không nên gắn với vòng đời hội thoại.
+**Never store a `Connection` in an instance field or a `conversationId -> Connection` map.** A conversation can span months, whereas a JDBC connection is a short-lived resource that networks or databases can close and must never be tied to conversation lifecycles.
 
-Phân biệt ba khóa:
+Distinguish three concepts:
 
-- `conversationId`: định danh **ngữ cảnh hội thoại**.
-- `Connection`: tài nguyên database ngắn hạn lấy từ pool để thực hiện SQL.
-- Transaction: nhóm câu lệnh có cùng ranh giới commit/rollback và yêu cầu isolation.
+- `conversationId`: identifier of **conversation context**.
+- `Connection`: short-lived database resource borrowed from the pool to execute SQL.
+- Transaction: group of statements sharing a commit/rollback boundary and isolation guarantees.
 
-Một hội thoại có thể đọc/ghi bằng nhiều connection ở các thời điểm khác nhau. Một connection cũng lần lượt phục vụ nhiều hội thoại, miễn là không bị dùng đồng thời trái hợp đồng.
+One conversation can read/write across many connections over time. Likewise, one connection serves many conversations sequentially, provided it is never used concurrently in violation of its contract.
 
-### 3.2. Khởi tạo schema và migration
+### 3.2. Schema initialization and migration
 
-`JdbcChatMemoryRepository` mặc định sử dụng bảng `SPRING_AI_CHAT_MEMORY`. Thuộc tính `spring.ai.chat.memory.repository.jdbc.initialize-schema` chấp nhận:
+`JdbcChatMemoryRepository` defaults to using the `SPRING_AI_CHAT_MEMORY` table. `spring.ai.chat.memory.repository.jdbc.initialize-schema` accepts:
 
-| Giá trị | Ý nghĩa | Khi nào dùng |
+| Value | Meaning | When to use |
 | --- | --- | --- |
-| `embedded` | Mặc định, khởi tạo schema cho DB nhúng đủ điều kiện | Demo với H2/HSQLDB |
-| `always` | Yêu cầu khởi tạo schema khi ứng dụng khởi động | Môi trường thử nghiệm được phép thay đổi schema |
-| `never` | Không tự khởi tạo | Production có Flyway/Liquibase/migration riêng |
+| `embedded` | Default; initializes schema only for eligible embedded DBs | Demos with H2/HSQLDB |
+| `always` | Runs schema initialization on application startup | Test environments where schema changes are permitted |
+| `never` | Disables automatic initialization | Production with Flyway/Liquibase or dedicated migrations |
 
-Không tự viết một bảng tùy ý thiếu `sequence_id` rồi giả định Spring AI 2.1 sẽ chạy đúng. Khi nâng cấp từ schema cũ, áp dụng migration tương ứng với version trước khi nhận traffic. Thông tin về cách sắp xếp cột và các dialect hỗ trợ cần lấy từ tài liệu của đúng bản Spring AI đang dùng; lỗi schema thường biểu hiện thành lỗi SQL ngay lúc đọc/ghi chứ không phải lỗi của model.
+Do not hand-craft an arbitrary table missing `sequence_id` and expect Spring AI 2.1 to run properly. When upgrading from an older schema, apply the version-matched migration before serving traffic. Check the exact documentation for your Spring AI version regarding column ordering and supported dialects; schema errors typically surface as SQL failures on read/write rather than model errors.
 
-### 3.3. Đảm bảo đúng bean đang được dùng
+### 3.3. Ensuring the right bean is wired
 
-Để tạo memory một cách minh bạch với repository đã được Spring auto-configure:
+To declare memory transparently using the Spring auto-configured repository:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -188,54 +188,54 @@ class MemoryConfiguration {
 }
 ```
 
-Ví dụ giả định ứng dụng chỉ có **một** `ChatMemoryRepository` phù hợp. Nếu có nhiều repository, dùng `@Qualifier` hoặc cấu hình rõ để tránh trường hợp service xóa/ghi vào DB A trong khi Advisor đọc DB B. Khi Spring AI đã auto-configure `ChatMemory` bean theo ứng dụng, không tạo bean trùng nếu không cần.
+This example assumes only **one** matching `ChatMemoryRepository` exists. If multiple repositories exist, use `@Qualifier` or explicit configuration to avoid a service deleting/writing to DB A while the Advisor reads DB B. If Spring AI already auto-configures the `ChatMemory` bean you need, avoid creating duplicate beans unnecessarily.
 
-## 4. Giao dịch SQL giải quyết điều gì?
+## 4. What Do SQL Transactions Solve?
 
-Một transaction trong database có các thuộc tính thường được mô tả bằng ACID:
+A database transaction provides properties commonly summarized as ACID:
 
-| Thuộc tính | Ý nghĩa với JDBC memory |
+| Property | Meaning for JDBC memory |
 | --- | --- |
-| Atomicity | Nếu thao tác thay thế message gồm nhiều SQL statement, tránh lưu trạng thái dang dở khi một bước thất bại |
-| Consistency | Dữ liệu sau commit tuân thủ các ràng buộc DB đã định nghĩa |
-| Isolation | Kiểm soát những gì các transaction đồng thời nhìn thấy và tác động lẫn nhau |
-| Durability | Thay đổi đã commit tồn tại theo cam kết của DB/cấu hình lưu trữ |
+| Atomicity | When replacing messages involves multiple SQL statements, prevents half-written state if one step fails |
+| Consistency | Committed data satisfies all defined database constraints |
+| Isolation | Controls what concurrent transactions observe and how they affect one another |
+| Durability | Committed changes survive according to DB and storage guarantees |
 
-Trong các bản đầu của JDBC Chat Memory, `saveAll` sử dụng xóa + chèn lại các message; Spring AI đã bổ sung transaction support cho thao tác này từ năm 2025. Vì thế, khi học bản **Spring AI 2.1**, không nên mặc định khẳng định `saveAll` hoàn toàn không có transaction. Dù thao tác thay thế bản ghi đã được bảo vệ như một đơn vị, **vẫn cần xử lý tranh chấp giữa nhiều lượt hội thoại**.
+In early releases of JDBC Chat Memory, `saveAll` performed delete + re-insert; Spring AI added transaction support around this operation in 2025. Therefore, when working with **Spring AI 2.1**, do not blindly assert that `saveAll` lacks any transaction. Even though replacing rows is protected as one unit, **contention across multiple conversation turns still needs handling**.
 
-### 4.1. Atomicity khác với lost update
+### 4.1. Atomicity is different from lost updates
 
-Xét bộ nhớ ban đầu có `[M0]`. Hai request cùng lấy một bản đọc:
+Suppose memory initially contains `[M0]`. Two requests read the same snapshot:
 
-| Thời điểm | Request A | Request B | Dữ liệu sau bước |
+| Time | Request A | Request B | Data after step |
 | --- | --- | --- | --- |
-| T0 | Đọc `[M0]` | | `[M0]` |
-| T1 | | Đọc `[M0]` | `[M0]` |
-| T2 | Xây `[M0, A]` và gọi `saveAll` | | `[M0, A]` |
-| T3 | | Xây `[M0, B]` và gọi `saveAll` | **`[M0, B]`** |
+| T0 | Reads `[M0]` | | `[M0]` |
+| T1 | | Reads `[M0]` | `[M0]` |
+| T2 | Builds `[M0, A]` and calls `saveAll` | | `[M0, A]` |
+| T3 | | Builds `[M0, B]` and calls `saveAll` | **`[M0, B]`** |
 
-Mỗi lần `saveAll` có thể commit thành công với tính nguyên tử. Nhưng request B đã ghi danh sách dựa trên **trạng thái T1**, nên không chứa A. Kết quả là **lost update**: A bị mất khỏi ngữ cảnh sau T3. Một transaction chỉ bao quanh riêng lần `saveAll` không tự biết rằng B đã tính toán từ bản đọc cũ.
+Each `saveAll` commits cleanly and atomically. Yet request B computed its list from **the T1 snapshot**, omitting A. The result is a **lost update**: A disappears from context after T3. A transaction wrapping only `saveAll` cannot know that B computed from stale data.
 
-Nếu cả hai request còn gọi mô hình trước khi save, vấn đề nghiêm trọng hơn: phản hồi A và B đều có thể được tạo từ cùng history, tức **tính nhất quán hội thoại bị sai ngay từ bước dựng prompt**, trước khi database tranh chấp.
+If both requests also called the model before saving, the problem worsens: both replies A and B were generated from the exact same prior history, meaning **conversational coherence broke during prompt assembly**, before database contention even occurred.
 
-### 4.2. Các kiểu tranh chấp khác
+### 4.2. Other contention patterns
 
-| Hiện tượng | Diễn giải | Hệ quả |
+| Phenomenon | Explanation | Consequence |
 | --- | --- | --- |
-| *Lost update* | Hai luồng đọc một trạng thái rồi lần lượt ghi đè | Mất tin nhắn hợp lệ |
-| *Stale read* | Lượt B lấy history trước khi A ghi phản hồi | B trả lời thiếu ngữ cảnh mới nhất |
-| *Delete–write race* | A xóa conversation, B kết thúc sau và ghi message | Hội thoại “đã xóa” xuất hiện lại |
-| *Duplicate request* | HTTP retry chạy lại lượt A | Trùng message, tốn token, có thể gọi tool hai lần |
-| *Out-of-order completion* | Lượt B trả lời xong trước A | Lịch sử và ý nghĩa đối thoại lệch thứ tự |
-| *Deadlock / lock wait* | Nhiều transaction giữ khóa đối nghịch hoặc chờ nhau | Timeout/rollback, cần retry có giới hạn |
+| *Lost update* | Two threads read one state and overwrite in turn | Valid messages disappear |
+| *Stale read* | Turn B fetches history before A writes its reply | B answers without latest context |
+| *Delete–write race* | A deletes conversation while B finishes late and saves messages | A "deleted" conversation resurfaces |
+| *Duplicate request* | HTTP retry re-executes turn A | Duplicate messages, wasted tokens, possible double tool calls |
+| *Out-of-order completion* | Turn B finishes answering before A | History and conversational meaning fall out of order |
+| *Deadlock / lock wait* | Transactions hold conflicting locks or wait on each other | Timeouts/rollbacks; requires bounded retries |
 
-**Không kết luận “JDBC đã có transaction nên mọi lượt song song đều an toàn”.** Transaction database bảo vệ phạm vi SQL, còn thứ tự các lượt model là quyết định orchestration của ứng dụng.
+**Never conclude "JDBC has transactions so parallel turns are automatically safe."** Database transactions protect SQL scope; turn ordering across model calls is an application orchestration responsibility.
 
-## 5. `@Transactional` trong Spring: đặt đúng ranh giới
+## 5. `@Transactional` in Spring: Drawing the Right Boundaries
 
-Spring hỗ trợ transaction khai báo bằng `@Transactional` khi có transaction manager và lời gọi đi qua Spring proxy tương ứng.
+Spring supports declarative transactions via `@Transactional` when a transaction manager exists and calls pass through the Spring proxy.
 
-Ví dụ cho một operation chỉ làm việc với JDBC:
+Example for a purely JDBC operation:
 
 ```java
 import java.util.List;
@@ -263,8 +263,8 @@ public class ConversationMemoryWriter {
             String verifiedConversationId,
             String content) {
 
-        // Bảng do ỨNG DỤNG thiết kế; phải có sẵn một hàng
-        // cho mỗi conversation trước khi hàm này chạy.
+        // Application-designed table; a row must already exist
+        // for each conversation before this method runs.
         String state = jdbcTemplate.queryForObject(
             """
             SELECT state FROM conversation_guard
@@ -278,7 +278,7 @@ public class ConversationMemoryWriter {
             throw new IllegalStateException("Conversation is not active");
         }
 
-        // Đọc - cập nhật - ghi trong phạm vi transaction/row lock.
+        // Read - update - write within transaction/row lock scope.
         chatMemory.add(
             verifiedConversationId,
             List.of(new UserMessage(content))
@@ -287,22 +287,22 @@ public class ConversationMemoryWriter {
 }
 ```
 
-Đây là ví dụ **giải thích cách khóa bảo vệ một đoạn đọc–ghi JDBC**. `conversation_guard` là bảng ứng dụng tự tạo, không có sẵn trong Spring AI; ví dụ này giả định quyền truy cập đã được kiểm tra trước, bảng guard đã có row tương ứng và `JdbcTemplate`/`ChatMemory` sử dụng **cùng DataSource và transaction manager**.
+This example illustrates **how a lock protects a short JDBC read–write section**. `conversation_guard` is an application-created table not built into Spring AI; the example assumes authorization was already checked, the guard row exists, and `JdbcTemplate`/`ChatMemory` share **the same DataSource and transaction manager**.
 
-Mục đích của `SELECT ... FOR UPDATE` là giữ khóa một hàng đại diện cho conversation **đến khi transaction commit**. Nếu mọi writer của conversation đều tuân thủ cùng quy tắc, hai lần đọc–ghi không chen vào nhau theo cách trên. Một số lưu ý:
+`SELECT ... FOR UPDATE` holds a lock on the conversation's guard row **until the transaction commits**. If every writer for that conversation obeys the same protocol, two read–write sequences will not interleave that way. Important caveats:
 
-- Với conversation chưa có hàng `conversation_guard`, `SELECT ... FOR UPDATE` **không khóa được hàng không tồn tại**; cần tạo guard row bằng quy trình có ràng buộc duy nhất và xử lý tranh chấp khi tạo.
-- Việc giữ lock chỉ an toàn nếu **tất cả** luồng cập nhật cùng conversation dùng cùng giao thức khóa. Một `MessageChatMemoryAdvisor` mặc định ghi trực tiếp từ request khác có thể bỏ qua service này.
-- Cú pháp và hành vi khóa khác nhau theo dialect/DB; ví dụ trên phù hợp hướng PostgreSQL và phải điều chỉnh nếu dùng DB khác.
-- `@Transactional` phải chạy qua Spring proxy từ bean khác. Tự gọi một phương thức `@Transactional` từ phương thức cùng object có thể bỏ qua transaction interceptor trong chế độ proxy.
-- Nếu phương thức này chạy trong một transaction bên ngoài, transaction propagation/isolation của nó phụ thuộc cấu hình. Không giả định nó tự commit riêng sau mỗi SQL statement.
+- For a conversation lacking a `conversation_guard` row, `SELECT ... FOR UPDATE` **cannot lock a nonexistent row**; create the guard row first using a unique constraint and handle creation races.
+- Holding a lock is only safe if **all** code paths mutating the conversation follow the same locking protocol. A default `MessageChatMemoryAdvisor` writing directly from another endpoint would bypass this service.
+- Locking syntax and behavior vary by dialect/DBMS; the snippet fits PostgreSQL style and must be adapted for other databases.
+- `@Transactional` must be invoked through a Spring proxy from another bean. Self-invocation within the same object bypasses the proxy-mode transaction interceptor.
+- If this method runs inside an outer transaction, its propagation and isolation depend on configuration. Do not assume it commits independently after each SQL statement.
 
-### 5.1. Không mở transaction rồi giữ xuyên suốt lời gọi mô hình
+### 5.1. Never hold a transaction open across a model call
 
-**Phản ví dụ:**
+**Anti-pattern:**
 
 ```java
-@Transactional // Không nên bao cả lời gọi LLM có thể chậm.
+@Transactional // Do not wrap a potentially slow LLM call.
 public String ask(String conversationId, String question) {
     conversationRepository.markInProgress(conversationId);
 
@@ -311,64 +311,64 @@ public String ask(String conversationId, String question) {
         .advisors(a -> a.param(
             ChatMemory.CONVERSATION_ID, conversationId))
         .call()
-        .content(); // Có thể mất nhiều giây hoặc hàng chục giây.
+        .content(); // May take several seconds or tens of seconds.
 
     conversationRepository.markCompleted(conversationId);
     return answer;
 }
 ```
 
-Mẫu trên có thể giữ transaction đang mở, database lock và tài nguyên liên quan trong thời gian mô hình xử lý qua mạng; sau một thao tác JDBC, connection thường vẫn được buộc với transaction. Khi nhiều request chạy đồng thời, pool sẽ cạn, làm các request khác chờ `connection-timeout`.
+This pattern keeps an open transaction, database locks, and associated resources held while the model runs over the network; once a JDBC operation runs, the connection stays pinned to the transaction. Under concurrent traffic, the pool drains and other requests stall waiting for `connection-timeout`.
 
-Thay vào đó, tổ chức thành **những bước database ngắn** và một pha gọi model bên ngoài DB transaction:
+Instead, structure work as **short database steps** with model invocation outside any DB transaction:
 
 ```text
-1. Transaction ngắn:
-   - xác thực conversation thuộc principal;
-   - đăng ký requestId và trạng thái PROCESSING;
-   - áp dụng cơ chế chỉ cho phép một lượt xử lý/conversation;
+1. Short transaction:
+   - verify conversation belongs to principal;
+   - register requestId and PROCESSING status;
+   - enforce single active turn per conversation;
    COMMIT.
 
-2. Ngoài transaction:
-   - nạp ngữ cảnh được phép;
-   - gọi Chat Model/Advisor;
-   - ghi nhận kết quả trung gian theo hợp đồng ứng dụng.
+2. Outside transaction:
+   - load authorized context;
+   - call Chat Model/Advisor;
+   - record intermediate outputs per application contract.
 
-3. Transaction ngắn:
-   - kiểm tra requestId/quyền ghi còn hiệu lực;
-   - đánh dấu COMPLETED và lưu kết quả;
+3. Short transaction:
+   - verify requestId/write permission still valid;
+   - mark COMPLETED and store result;
    COMMIT.
 ```
 
-Với cấu hình `ChatClient` đã gắn `MessageChatMemoryAdvisor`, Advisor thường tự thực hiện read/write memory trong vòng đời lượt model. Do đó bước 2 **vẫn cần cơ chế tuần tự hóa lượt theo conversation** (phần 6) để không xảy ra lost update. Giao dịch ngắn chỉ giải quyết atomicity của các bước database, không thay thế orchestration.
+With `ChatClient` wired to `MessageChatMemoryAdvisor`, the Advisor handles reading/writing memory during the model turn lifecycle. Therefore, step 2 **still needs per-conversation turn serialization** (section 6) to avoid lost updates. Short transactions solve atomicity of database steps, not turn orchestration.
 
-### 5.2. Khi nào cần `TransactionTemplate`?
+### 5.2. When is `TransactionTemplate` useful?
 
-`TransactionTemplate` phù hợp khi muốn xác định rõ một đoạn JDBC ngắn có transaction, nhất là trong quy trình có các bước I/O khác:
+`TransactionTemplate` fits cleanly when scoping a short transactional JDBC block inside a workflow containing other I/O steps:
 
 ```java
 import org.springframework.transaction.support.TransactionTemplate;
 
-// transactionTemplate do Spring cấu hình từ transaction manager.
+// transactionTemplate configured by Spring from the transaction manager.
 transactionTemplate.executeWithoutResult(status -> {
-    // Chỉ làm các thao tác JDBC ngắn, chẳng hạn:
-    // 1) xác minh/tranh chấp quyền xử lý requestId trong DB;
-    // 2) ghi trạng thái PROCESSING;
-    // Không gọi chatClient.call() trong callback này.
+    // Perform only short JDBC operations, such as:
+    // 1) verify/claim requestId processing ownership in DB;
+    // 2) write PROCESSING status;
+    // Do not call chatClient.call() inside this callback.
 });
 
-// Gọi mô hình sau khi callback đã kết thúc/commit.
+// Call the model after the callback completes/commits.
 ```
 
-Trong trường hợp sử dụng nhiều transaction manager, cần chọn manager đúng với `DataSource` của repository; transaction ở database A không tự bao phủ các ghi ở database B hoặc Vector Store từ xa.
+When multiple transaction managers exist, pick the one matching the repository's `DataSource`; a transaction on database A does not cover writes to database B or a remote Vector Store.
 
-## 6. Chiến lược xử lý đồng thời cho cùng `conversationId`
+## 6. Concurrency Strategies for the Same `conversationId`
 
-Không có một phương án duy nhất phù hợp mọi hệ thống. Lựa chọn phụ thuộc việc ứng dụng có một hay nhiều instance, có cần chạy song song các lượt cùng conversation không và có yêu cầu giữ đúng thứ tự hỏi–đáp hay không.
+No single strategy fits every system. Choice depends on whether the app runs one or many instances, whether parallel turns in one conversation are allowed, and whether strict Q&A ordering is required.
 
-### 6.1. Khuyến nghị cơ bản: một lượt đang xử lý trên mỗi conversation
+### 6.1. Baseline recommendation: one active turn per conversation
 
-Đối với trợ lý hội thoại tuần tự, người dùng thường mong lượt B **thấy phản hồi của A**. Vì thế, cách rõ ràng nhất là để một conversation chỉ có **một turn active tại một thời điểm**:
+For sequential conversational assistants, users normally expect turn B **to see turn A's answer**. Thus, the cleanest design allows only **one active turn at a time** per conversation:
 
 ```mermaid
 sequenceDiagram
@@ -377,26 +377,26 @@ sequenceDiagram
     participant M as ChatClient + Memory Advisor
     participant B as Request B
     A->>Q: start(c-101, request-A)
-    Q->>M: Đọc memory, gọi model, ghi kết quả A
+    Q->>M: Read memory, call model, write result A
     B->>Q: start(c-101, request-B)
-    Q-->>B: Xếp hàng / 409 tùy chính sách
-    M-->>Q: Hoàn tất A
-    Q->>M: Đọc memory mới, gọi model, ghi kết quả B
-    M-->>B: Hoàn tất B
+    Q-->>B: Queue / 409 per policy
+    M-->>Q: Complete A
+    Q->>M: Read updated memory, call model, write result B
+    M-->>B: Complete B
 ```
 
-Hai lựa chọn UX phổ biến: **xếp hàng** lượt mới đến khi lượt trước kết thúc, hoặc **trả `409 Conflict`** để client gửi lại sau. Tùy sản phẩm cũng có thể cho phép người dùng hủy lượt đang chạy rồi gửi yêu cầu mới, nhưng phải xử lý kết quả tool/memory của lượt bị hủy.
+Two common UX options: **queue** the new turn until the current one finishes, or **return `409 Conflict`** so the client retries later. Some products also let users cancel an in-flight turn before sending a new one, provided tool/memory side effects of the canceled turn are handled cleanly.
 
-Nếu chỉ có **một JVM**, một hàng đợi hoặc khóa theo conversation tại ứng dụng có thể là đủ cho demo. `synchronized` hoặc `ReentrantLock` trong bộ nhớ **không hoạt động xuyên nhiều instance/pod**. Với ứng dụng phân tán, cần cơ chế điều phối chung, ví dụ một hàng đợi phân vùng theo conversation, trạng thái turn trong database, hoặc distributed lease có timeout và fencing token.
+With a **single JVM**, an in-process per-conversation queue or lock may suffice for demos. In-memory `synchronized` or `ReentrantLock` **does not coordinate across multiple instances/pods**. Distributed apps require shared coordination—such as a queue partitioned by conversation, a database turn-state record, or a distributed lease with timeouts and fencing tokens.
 
-**Không giữ database row lock suốt thời gian chờ LLM** để giả lập queue: cách đó làm tăng lock wait, sử dụng connection lâu và dễ nghẽn khi service scale.
+**Never hold a database row lock across the entire LLM wait** to simulate a queue: that spikes lock waits, pins connections, and creates bottlenecks under scale.
 
-### 6.2. Mẫu trạng thái turn trong database
+### 6.2. Database turn-state pattern
 
-Một bảng **do ứng dụng sở hữu** có thể điều phối quyền bắt đầu lượt:
+An **application-owned table** can coordinate turn ownership:
 
 ```sql
--- PostgreSQL minh họa; không phải schema Spring AI.
+-- Illustrative PostgreSQL; not a Spring AI schema.
 CREATE TABLE conversation_turn_state (
     conversation_id VARCHAR(128) PRIMARY KEY,
     tenant_id VARCHAR(128) NOT NULL,
@@ -408,7 +408,7 @@ CREATE TABLE conversation_turn_state (
         CHECK (state IN ('IDLE', 'PROCESSING', 'DELETING'))
 );
 
--- Chỉ một request giành được quyền từ IDLE sang PROCESSING.
+-- Only one request wins the transition from IDLE to PROCESSING.
 UPDATE conversation_turn_state
 SET state = 'PROCESSING',
     active_request_id = :requestId,
@@ -420,146 +420,146 @@ WHERE conversation_id = :conversationId
   AND version = :expectedVersion;
 ```
 
-Nếu lệnh `UPDATE` trả **1 hàng**, request đã nhận quyền xử lý theo phiên bản được kiểm tra. Nếu trả **0 hàng**, có người khác đang xử lý, state thay đổi hoặc version đã cũ. Application phải đọc lại trạng thái và quyết định xếp hàng/từ chối/retry có giới hạn; không tự tiếp tục gọi model như thể đã nhận quyền.
+If the `UPDATE` modifies **1 row**, that request won processing ownership for the checked version. If it modifies **0 rows**, someone else is processing, the state changed, or the version went stale. The application must re-read state and queue, reject, or perform bounded retries—never proceed to call the model as if it acquired ownership.
 
-Sau khi hoàn tất lượt, một transaction ngắn cập nhật state trở lại `IDLE` **chỉ khi `active_request_id` khớp** request đang xử lý. Đồng thời lưu kết quả theo `requestId` để retry trả lại kết quả đã hoàn tất. Nếu worker chết giữa chừng, cần quy trình khôi phục/stale lease và cơ chế chống writer cũ ghi lại (*fencing*). Cột `version` và phép CAS trong mẫu là **thiết kế của ứng dụng**, không phải tính năng mặc định của `JdbcChatMemoryRepository`.
+Once the turn finishes, a short transaction transitions state back to `IDLE` **only if `active_request_id` matches** the active request. Also persist results keyed by `requestId` so retries return the completed output. If a worker crashes mid-flight, implement stale-lease recovery and *fencing* against zombie writers. The `version` column and CAS update shown here are **application design**, not built-in features of `JdbcChatMemoryRepository`.
 
 ### 6.3. Optimistic concurrency control
 
-Với dữ liệu do ứng dụng tự quản lý, một chiến lược khác là:
+For application-managed state, another strategy is:
 
-1. Đọc dữ liệu và `version = 7`.
-2. Xây thay đổi.
-3. Thực hiện `UPDATE ... WHERE version = 7` và tăng `version` lên 8.
-4. Nếu số hàng cập nhật bằng 0, đã có người thay đổi; đọc lại và tính toán lại, hoặc từ chối lượt.
+1. Read the record and `version = 7`.
+2. Compute the update.
+3. Run `UPDATE ... WHERE version = 7`, incrementing `version` to 8.
+4. If 0 rows changed, someone else modified it; re-read and recompute, or reject the turn.
 
-Kiểm soát phiên bản kiểu này tránh lost update ở phần dữ liệu **được bảo vệ bởi cùng phép CAS**. Nhưng nếu model đã sinh phản hồi từ prompt cũ, việc chỉ retry SQL không làm phản hồi đó trở nên đúng với lịch sử mới. Với hội thoại tuần tự, xếp hàng trước khi gọi model thường đơn giản hơn. Không tự động chạy lại tool có side effect chỉ để xử lý CAS thất bại.
+Version checks prevent lost updates on data **protected by that same CAS check**. However, if the model already generated an answer from an older prompt, retrying SQL alone will not make that answer consistent with newer history. For sequential chat, queuing before calling the model is usually simpler. Never blindly re-run tools with side effects just to recover from a CAS failure.
 
 ### 6.4. Pessimistic locking
 
-`SELECT ... FOR UPDATE` khóa một row đại diện cho conversation trong một DB transaction. Chiến lược này có ích cho **đoạn read–modify–write ngắn**. Nó đòi hỏi:
+`SELECT ... FOR UPDATE` locks a row representing the conversation inside a DB transaction. This works well for **short read–modify–write blocks**. It requires:
 
-- Row guard tồn tại từ trước, được bảo vệ bởi unique constraint.
-- Mọi code path ghi vào cùng dữ liệu đều tuân thủ quy ước khóa.
-- Timeout rõ ràng và xử lý deadlock khi database từ chối một transaction.
-- Không giữ lock suốt lời gọi LLM hoặc các tác vụ mạng lâu.
+- A pre-existing guard row protected by a unique constraint.
+- Every code path mutating that data obeying the same locking convention.
+- Clear timeouts and deadlock handling when the database aborts a transaction.
+- Never holding the lock across LLM calls or slow network I/O.
 
-Khi dùng nhiều instance, row lock có thể hoạt động xuyên instance **nếu mọi instance truy cập cùng DB** và tuân thủ giao thức; nhưng nó vẫn chỉ bảo vệ phạm vi transaction, không tự điều phối toàn bộ hội thoại đang diễn ra bên ngoài transaction.
+Across multiple instances, row locks work across pods **if all instances hit the same DB** and follow the protocol; yet they still only guard the transaction window, not the conversational flow outside the transaction.
 
-### 6.5. Isolation level không phải phép màu
+### 6.5. Isolation levels are no silver bullet
 
-`READ_COMMITTED`, `REPEATABLE_READ` và `SERIALIZABLE` có hành vi khác nhau tùy database. Isolation cao hơn có thể làm tăng chờ khóa hoặc yêu cầu retry transaction bị hủy; nó không tự đảm bảo một request B **đợi cho lượt A sinh câu trả lời** khi hai request đều gọi LLM ngoài DB transaction.
+`READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` behave differently across databases. Higher isolation can increase lock contention or force serialization-failure retries; it does not magically make request B **wait for turn A to generate an LLM reply** when both call the LLM outside DB transactions.
 
-Không tự đổi toàn hệ thống sang `SERIALIZABLE` rồi coi như đã giải quyết mọi vấn đề. Trước tiên xác định invariant cụ thể: “mỗi conversation có tối đa một active turn”, “mỗi requestId chỉ ghi kết quả một lần”, hoặc “không cho ghi vào session đã xóa”. Chọn locking/CAS/queue và test đúng invariant đó.
+Do not flip the entire database to `SERIALIZABLE` and assume every race is solved. First define exact invariants: "at most one active turn per conversation," "each `requestId` records its output once," or "disallow writes to deleted sessions." Pick locking/CAS/queuing accordingly and test those exact invariants.
 
-## 7. Connection pool, timeout và hiệu năng
+## 7. Connection Pools, Timeouts, and Performance
 
-Một lỗi vận hành thường bị nhầm với lỗi Memory Advisor: request treo khi nạp bộ nhớ, không phải vì mô hình chậm mà vì không lấy được JDBC connection.
+An operational failure frequently mistaken for a Memory Advisor bug: requests hang loading memory not because the model is slow, but because they cannot acquire a JDBC connection.
 
-### 7.1. Những timeout cần phân biệt
+### 7.1. Timeouts to distinguish
 
-| Timeout | Bảo vệ bước nào? | Ví dụ |
+| Timeout | Which step does it guard? | Example |
 | --- | --- | --- |
-| Pool acquisition timeout | Đợi lấy connection từ HikariCP | `spring.datasource.hikari.connection-timeout` |
-| Database statement/query timeout | Đợi SQL hoàn thành | JDBC/database driver hoặc `JdbcTemplate`/cấu hình khác |
-| Transaction timeout | Giới hạn một transaction | `@Transactional(timeout = ...)` hoặc transaction manager |
-| LLM HTTP timeout | Đợi phản hồi từ model provider | Client/model provider configuration |
-| End-to-end request timeout | Toàn bộ HTTP request/gateway | Server, gateway, caller |
+| Pool acquisition timeout | Waiting for a connection from HikariCP | `spring.datasource.hikari.connection-timeout` |
+| Database statement/query timeout | Waiting for SQL execution to complete | JDBC/driver setting or `JdbcTemplate`/other config |
+| Transaction timeout | Bounding one transaction's duration | `@Transactional(timeout = ...)` or transaction manager |
+| LLM HTTP timeout | Waiting for model provider response | Client/model provider configuration |
+| End-to-end request timeout | Entire HTTP request/gateway lifecycle | Server, gateway, caller |
 
-Các timeout này là **những giới hạn khác nhau**. Ví dụ `connection-timeout: 30000` không hề đảm bảo model trả lời trong 30 giây.
+These timeouts are **separate bounds**. For instance, `connection-timeout: 30000` says nothing about whether the model responds within 30 seconds.
 
-### 7.2. Vì sao không nên giữ connection khi đợi mô hình?
+### 7.2. Why not hold connections while waiting on the model?
 
-Giả sử pool có 10 connection và có 30 request đang gọi mô hình trong 15 giây. Nếu mỗi request giữ một DB transaction/connection trong toàn bộ 15 giây, chỉ tối đa khoảng 10 request có thể giữ connection cùng lúc; các request khác phải đợi dù database thực sự chỉ cần vài mili giây để đọc/ghi message.
+Suppose a pool has 10 connections and 30 requests call the model for 15 seconds each. If every request holds a DB transaction/connection for all 15 seconds, only about 10 requests can proceed concurrently; the remaining 20 stall waiting for a connection even though the DB only needs a few milliseconds to read/write messages.
 
-Với transaction ngắn, connection được trả về pool giữa các SQL operation; số connection cần thiết lúc đó phụ thuộc SQL concurrency, không tỷ lệ trực tiếp với số request đang đợi LLM.
+With short transactions, connections return to the pool between SQL steps; required pool size then depends on SQL concurrency rather than the count of requests waiting on LLMs.
 
-Sơ đồ:
+Diagram:
 
 ```text
-KHÔNG NÊN:
+DO NOT:
   acquire DB connection
   BEGIN
-  đọc memory
-  đợi LLM qua mạng ................ (giữ transaction/connection)
-  ghi kết quả
+  read memory
+  wait for LLM over network ................ (holding transaction/connection)
+  write result
   COMMIT
 
-NÊN:
-  BEGIN -> ghi state/kiểm tra quyền -> COMMIT  (trả connection)
-  gọi LLM và chạy Advisor cần thiết
-  BEGIN -> ghi state/kết quả -> COMMIT        (trả connection)
+DO:
+  BEGIN -> write state/verify auth -> COMMIT  (release connection)
+  call LLM and run required Advisor
+  BEGIN -> write state/result -> COMMIT        (release connection)
 ```
 
-`JdbcChatMemoryRepository` có thể tự mượn connection trong các thao tác lưu/truy xuất; điều quan trọng là **không đặt một transaction ứng dụng bao bọc toàn bộ lời gọi `ChatClient.call()`** nếu chưa có lý do và biện pháp kiểm soát tài nguyên.
+`JdbcChatMemoryRepository` borrows connections around its own read/save operations; the key rule is **never wrap an entire `ChatClient.call()` inside an application transaction** without clear justification and resource controls.
 
-### 7.3. Các tín hiệu cần theo dõi
+### 7.3. Signals to monitor
 
-- Số connection đang sử dụng, nhàn rỗi, chờ và tổng số connection của HikariCP.
-- Thời gian chờ lấy connection, số timeout và lỗi kết nối.
-- Độ trễ và số lỗi của `findByConversationId`/`saveAll`.
-- Số retry do conflict/deadlock/optimistic lock.
-- Số lượt đang xếp hàng trên mỗi conversation, tuổi của request ở trạng thái `PROCESSING`.
-- Thời gian phản hồi LLM, tổng token của prompt và số message được nạp.
+- HikariCP active, idle, pending-thread, and total connection counts.
+- Connection acquisition wait times, timeout counts, and connection errors.
+- Latency and failure rates of `findByConversationId`/`saveAll`.
+- Retry counts from conflicts, deadlocks, or optimistic lock failures.
+- Queued turn depth per conversation and age of requests stuck in `PROCESSING`.
+- LLM latency, total prompt tokens, and loaded message counts.
 
-Không bật log toàn bộ SQL parameters/chat content trong production vì các thông điệp có thể chứa dữ liệu cá nhân. Metrics nên có nhãn hữu ích nhưng tránh đưa `conversationId` tự do vào tag nếu gây cardinality quá cao hoặc lộ thông tin.
+Never log full SQL parameters or chat content in production, since messages may contain personal data. Metrics should include useful labels while avoiding unbounded `conversationId` tags that explode cardinality or leak information.
 
-## 8. Lỗi kết nối và xử lý kết quả thành công một phần
+## 8. Connection Failures and Handling Partial Success
 
-Lời gọi model là I/O qua mạng còn persistence JDBC là I/O tới database. **Không tồn tại một transaction ACID tự nhiên bao trùm cả hai**, kể cả khi code đặt trong cùng một hàm Java.
+Model calls are network I/O and JDBC persistence is database I/O. **No natural ACID transaction spans both**, even if both sit inside one Java method.
 
-Ví dụ các điểm lỗi:
+Example failure points:
 
-| Điểm lỗi | Điều có thể đã xảy ra | Cách xử lý |
+| Failure point | What may have happened | How to handle |
 | --- | --- | --- |
-| Không lấy được JDBC connection trước khi dựng prompt | Không tải được memory | Trả lỗi rõ ràng, thử lại có giới hạn hoặc thực hiện chính sách suy giảm chức năng đã được phép |
-| Đọc memory thành công nhưng model timeout | Chưa có câu trả lời hoàn tất, có thể model/provider vẫn xử lý | Lưu trạng thái request, không tự cho rằng chưa có side effect |
-| Model trả lời nhưng ghi memory lỗi | Người dùng có câu trả lời nhưng lượt sau không thấy ngữ cảnh | Đánh dấu chưa đồng bộ, đối soát/retry ghi có idempotency |
-| Memory ghi thành công nhưng lưu transcript riêng lỗi | Prompt memory mới hơn lịch sử giao diện | Retry/đối soát archive, tránh gọi model lại chỉ để lưu kết quả |
-| Deadlock/serialization failure | DB đã rollback một transaction | Retry có backoff nếu operation an toàn và không lặp tool side effect |
-| Sau khi xóa, request cũ ghi lại | Xóa và ghi đã chạy đua nhau | Chặn lượt mới bằng state/tombstone, đối soát request đang chạy |
+| Failed to acquire JDBC connection before building prompt | Memory failed to load | Return a clear error, do bounded retry, or apply an approved degraded mode |
+| Memory read succeeds, model times out | Answer incomplete; provider may still finish processing | Persist request state; never assume zero side effects occurred |
+| Model replies, memory write fails | User gets reply, yet next turn lacks context | Mark out-of-sync; reconcile/retry write idempotently |
+| Memory write succeeds, separate transcript write fails | Prompt memory is ahead of UI history | Retry/reconcile archive; avoid re-calling the model just to store output |
+| Deadlock/serialization failure | DB rolled back a transaction | Retry with backoff if operation is safe and avoids repeating tool side effects |
+| Stale request writes after deletion | Delete and write raced each other | Block stale turns via state/tombstone; reconcile in-flight requests |
 
-Một số lỗi kết nối mang tính tạm thời; có thể retry phần **SQL ngắn, idempotent**. Tuy nhiên không nên retry toàn bộ lời gọi `ChatClient` chỉ vì cập nhật DB sau đó thất bại: lần gọi lại có thể phát sinh thêm token, câu trả lời khác hoặc hành động nghiệp vụ trùng. Nếu cần retry end-to-end, triển khai trạng thái lượt và **idempotency key** cho cả tool side effects.
+Some connection glitches are transient; short, idempotent **SQL operations** can be retried. However, never retry an entire `ChatClient` call just because a post-call DB write failed: re-calling the model burns extra tokens, may produce a different answer, and risks repeating business actions. When end-to-end retries are needed, track turn state and enforce **idempotency keys** across tool side effects.
 
-### 8.1. Chọn “fail closed” hay “fail soft” khi DB memory không sẵn sàng?
+### 8.1. Choosing "fail closed" vs. "fail soft" when memory DB is unavailable
 
-Với yêu cầu bắt buộc phải có lịch sử để quyết định quyền hoặc thực hiện hành động, ứng dụng nên **từ chối hành động khi không thể xác minh trạng thái**. Đối với câu hỏi thông thường, sản phẩm có thể cho phép người dùng tiếp tục trong chế độ không nhớ ngữ cảnh, nhưng phải có chính sách rõ ràng và thông báo rằng lời gọi này không có memory.
+For workflows where history is mandatory to verify permissions or execute actions, the application should **refuse the action when state cannot be verified**. For general informational queries, a product may allow continuing without memory, provided policy permits it and the user is informed that memory is unavailable.
 
-Đừng âm thầm dùng history cache của conversation khác hoặc dùng ID mặc định chung để “chữa cháy” khi JDBC lỗi. Các chính sách quyền và dữ liệu nghiệp vụ phải nằm ở hệ thống có thẩm quyền, không phụ thuộc vào văn bản do mô hình suy đoán.
+Never silently fall back to another conversation's cached history or a shared default ID as a workaround during a JDBC outage. Authorization rules and authoritative business data must live in authoritative systems, never in guessed model text.
 
-## 9. JDBC memory, quyền riêng tư và giới hạn prompt
+## 9. JDBC Memory, Privacy, and Prompt Limits
 
-Kết nối thành công chưa chứng minh dữ liệu an toàn. `conversationId` thường là ranh giới nhóm memory; ứng dụng phải kiểm tra người dùng/tenant có quyền trước khi đưa ID vào Advisor và trước khi đọc/xóa repository.
+A working database connection does not prove data security. `conversationId` usually partitions memory; the application must verify user/tenant permissions before passing the ID into an Advisor and before reading or deleting from the repository.
 
-Những yêu cầu cần xét cùng transaction/concurrency:
+Requirements to consider alongside transactions and concurrency:
 
-1. **Cách ly dữ liệu:** principal đã xác thực → kiểm tra quyền sở hữu → đúng conversation ID. Không tin ID gửi từ client như bằng chứng được phép đọc.
-2. **Retention và xóa:** `ChatMemoryRepository.deleteByConversationId(id)` chỉ xóa nội dung đang lưu trong repository đó. Nếu có transcript, summary, Vector Store, cache, backup, phải xử lý theo từng nguồn và chính sách.
-3. **Không biến memory thành audit log:** `MessageWindowChatMemory` loại bỏ message cũ; JDBC Chat Memory không giữ đầy đủ tool messages. Cần kho sự kiện nghiệp vụ riêng khi muốn truy vết.
-4. **Chặn ghi sau xóa:** điều phối lượt `PROCESSING/DELETING` để không tái tạo memory ngoài ý muốn sau khi người dùng yêu cầu xóa.
-5. **Bảo mật DB:** quyền SQL tối thiểu, TLS khi phù hợp, secrets bên ngoài mã nguồn, giới hạn log chứa dữ liệu nhạy cảm.
-6. **Chi phí:** giữ cửa sổ message hợp lý, kết hợp summary/Vector Store khi cần; `maxMessages` giới hạn **số message**, không phải số token.
-7. **Chỉ dẫn vs dữ liệu:** lời nói cũ hoặc đoạn truy xuất không được nâng thành system instruction hay quyền gọi công cụ. Kiểm tra quyền tại backend.
+1. **Data isolation:** authenticated principal → verify ownership → matching conversation ID. Never trust a client-supplied ID as proof of read permission.
+2. **Retention and deletion:** `ChatMemoryRepository.deleteByConversationId(id)` only removes data inside that repository. Transcripts, summaries, Vector Stores, caches, and backups must be handled per store and policy.
+3. **Do not treat memory as an audit log:** `MessageWindowChatMemory` evicts older messages; JDBC Chat Memory does not preserve full tool messages. Use a separate business event store for traceability.
+4. **Prevent writes after deletion:** coordinate `PROCESSING/DELETING` turn states so deleted memory cannot be resurrected after a user requests deletion.
+5. **DB security:** least-privilege SQL grants, TLS where appropriate, secrets kept out of source code, and logs scrubbed of sensitive payloads.
+6. **Cost:** keep message windows reasonable, pairing summaries/Vector Stores as needed; `maxMessages` caps **message count**, not token count.
+7. **Instructions vs. data:** prior utterances or retrieved snippets must never be elevated into system instructions or tool permissions. Enforce authorization in the backend.
 
-### 9.1. Đồng bộ với Vector Store
+### 9.1. Syncing with a Vector Store
 
-Nếu kiến trúc có `VectorStoreChatMemoryAdvisor` hoặc bước lưu embedding riêng, việc ghi/xóa JDBC và ghi/xóa Vector Store không nằm trong cùng transaction JDBC. Phải chuẩn bị retry/đối soát, ánh xạ document ID với conversation và lọc theo tenant trước khi truy xuất.
+If the architecture uses `VectorStoreChatMemoryAdvisor` or a separate embedding step, JDBC writes/deletes and Vector Store writes/deletes do not share one JDBC transaction. Prepare retry/reconciliation flows, map document IDs to conversations, and filter by tenant before retrieval.
 
-Không đặt một transaction JDBC quanh lời gọi embedding/Vector Store qua mạng rồi giả định tất cả cùng rollback. Với yêu cầu đồng bộ bền vững, có thể dùng transactional outbox tại database cho các event cần đồng bộ và worker xử lý idempotent ở phía Vector Store.
+Never wrap a network embedding/Vector Store call inside a JDBC transaction expecting both to roll back together. When durable sync is required, use a transactional outbox table in the database for sync events and an idempotent worker updating the Vector Store.
 
-## 10. Hướng chuyển sang Session Memory trong Spring AI 2.1
+## 10. Transitioning Toward Session Memory in Spring AI 2.1
 
-**Lưu ý phiên bản:** Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor` và các repository/auto-configuration tương ứng được đánh dấu **deprecated**, dự kiến loại bỏ ở Spring AI 3.0. Chúng vẫn hữu ích khi bảo trì hoặc học kiến trúc cũ. Với ứng dụng mới trên 2.1, nên xem **Session Memory**.
+**Version note:** Starting in **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor`, and their repositories/auto-configurations are marked **deprecated**, scheduled for removal in Spring AI 3.0. They remain useful for maintaining or learning legacy architectures. For new applications on 2.1, evaluate **Session Memory**.
 
-Session Memory thay đổi mô hình persistence:
+Session Memory changes the persistence model:
 
-- `SessionRepository` lưu **event log append-only**, thay vì mỗi lần save thay toàn bộ danh sách message.
-- `JdbcSessionRepository` sử dụng các bảng `AI_SESSION`, `AI_SESSION_INDEX` và `AI_SESSION_EVENT`.
-- Thứ tự event được đảm bảo bằng `seq`; compaction chỉ thêm event ranh giới và thay đổi *active view*, không xóa event cũ.
-- `AI_SESSION.event_version` hỗ trợ optimistic concurrency khi append event/compaction. `appendEvents` có kiểm tra expected version để tránh ghi boundary trùng hoặc dựa trên view đã cũ.
-- **Điều đó không tự tuần tự hóa toàn bộ hai lượt Chat Model chạy đồng thời trên một session.** Ứng dụng vẫn nên tổ chức một active turn/session nếu muốn lượt tiếp theo thấy kết quả của lượt trước.
+- `SessionRepository` persists an **append-only event log**, rather than overwriting the entire message list on every save.
+- `JdbcSessionRepository` uses the `AI_SESSION`, `AI_SESSION_INDEX`, and `AI_SESSION_EVENT` tables.
+- Event ordering is guaranteed by `seq`; compaction appends boundary events to reshape the *active view* without deleting older events.
+- `AI_SESSION.event_version` supports optimistic concurrency when appending events/compactions. `appendEvents` checks the expected version to prevent duplicate boundaries or writes based on a stale view.
+- **That still does not serialize two concurrent Chat Model turns on the same session.** Applications should still enforce one active turn per session if subsequent turns must see prior results.
 
-Starter dùng cho Session Memory JDBC:
+Starter for Session Memory JDBC:
 
 ```xml
 <dependency>
@@ -568,7 +568,7 @@ Starter dùng cho Session Memory JDBC:
 </dependency>
 ```
 
-Ví dụ `ChatClient` tích hợp Session Advisors:
+Example `ChatClient` integrated with Session Advisors:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -584,39 +584,39 @@ ChatClient sessionChatClient(ChatModel chatModel, SessionService sessionService)
         .build();
 }
 
-// Sau khi backend xác thực session ID:
+// After backend authenticates session ID:
 String answer = chatClient.prompt()
-    .user("Giải thích transaction bằng một ví dụ.")
+    .user("Explain transactions with an example.")
     .advisors(SessionAdvisors.session(verifiedSessionId))
     .call()
     .content();
 ```
 
-Ví dụ này dựa trên Session API của Spring AI 2.1; cần cấu hình `DataSource`/starter tương ứng và các bean trên trong một lớp `@Configuration` hoặc service thích hợp. Session Advisors dùng **session ID trên mỗi lượt**, không có ID mặc định toàn hệ thống. Để dọn session và event đã lưu, dùng `SessionService.delete(sessionId)` và vẫn xem xét các kho dữ liệu dẫn xuất.
+This example uses Spring AI 2.1's Session API; configure matching `DataSource`/starters and place these beans inside a suitable `@Configuration` or service class. Session Advisors require a **session ID per turn**, with no global default ID. To purge sessions and recorded events, call `SessionService.delete(sessionId)` and handle any derived data stores as well.
 
-**Chọn công nghệ theo bài toán:** với hệ thống cũ, giữ `JdbcChatMemoryRepository` và bổ sung điều phối đồng thời. Với hệ thống mới, Session Memory thuận lợi hơn cho event log, tool flow và compaction, nhưng vẫn phải giải quyết quyền truy cập, idempotency của lời gọi model/tool, kết nối DB và trạng thái của các lượt.
+**Choose technology per problem:** for existing systems, retain `JdbcChatMemoryRepository` and add concurrency coordination. For new systems, Session Memory simplifies event logs, tool flows, and compaction, while still requiring authorization, model/tool idempotency, connection management, and turn-state governance.
 
-## 11. Kiểm thử tính nhất quán và sự cố JDBC
+## 11. Testing JDBC Consistency and Failure Modes
 
-Không nên chỉ chạy “chat hai câu rồi restart thấy memory còn”. Kiểm thử cần tạo được tranh chấp thực tế và quan sát **database state** sau khi các lượt kết thúc.
+Do not stop at "send two messages, restart, and see memory still exists." Tests must induce real contention and inspect **database state** after turns finish.
 
-| Tình huống | Cách dựng thử | Kết quả mong đợi |
+| Scenario | How to reproduce | Expected outcome |
 | --- | --- | --- |
-| Hai writer ghi thay thế | Hai luồng đọc cùng phiên bản history, cùng gọi `saveAll` | Reproduce lost update ở thiết kế chưa có điều phối; xử lý được khi có locking/CAS/queue |
-| Hai lượt cùng conversation | Dùng `CountDownLatch` cho cả hai lượt bắt đầu gần nhau | Ứng dụng xếp hàng/từ chối/giữ invariant một active turn |
-| Hai hội thoại độc lập | A dùng `c-101`, B dùng `c-102` | Không khóa chung ngoài ý muốn; dữ liệu tách biệt |
-| Ghi thay thế thất bại giữa SQL | Injection failure trước bước insert cuối | Transaction rollback, không còn danh sách chỉ bị xóa một nửa |
-| Kiểm tra pool | Nhiều request gọi model chậm | Connection được trả giữa các bước; không rò rỉ connection |
-| PostgreSQL restart | Đang ghi memory hoặc ngay sau commit | Recovery theo hợp đồng DB, không dùng trạng thái RAM làm nguồn sự thật |
-| Connection timeout | Pool giới hạn nhỏ, tạo tải có kiểm soát | Timeout được quan sát và phản hồi rõ ràng |
-| Retry cùng request ID | Gửi lại request sau khi có kết quả | Không sinh thêm câu trả lời/tool side effect không mong muốn |
-| Delete–write race | Xóa khi một turn đang chờ LLM | Không hồi sinh conversation đã bị đánh dấu `DELETING/DELETED` |
-| Nâng cấp schema | Chạy app trên schema thiếu `sequence_id` trong môi trường test | Báo lỗi/migrate trước khi nhận traffic |
-| Quyền truy cập | User B gửi ID của user A | Bị từ chối trước khi đọc memory |
+| Two writers performing replace writes | Two threads read the same history version and both call `saveAll` | Reproduces lost update without coordination; resolved once locking/CAS/queuing is added |
+| Two turns on the same conversation | Use `CountDownLatch` so both turns start together | App queues, rejects, or preserves single-active-turn invariant |
+| Two independent conversations | A uses `c-101`, B uses `c-102` | No unintended cross-conversation locking; data stays isolated |
+| Replace write fails mid-SQL | Inject failure before final insert step | Transaction rolls back; no half-deleted list remains |
+| Pool sizing check | Many requests hitting slow model calls | Connections return between steps; no connection leaks |
+| PostgreSQL restart | During memory writes or right after commit | Recovers per DB durability contract; RAM is never treated as source of truth |
+| Connection timeout | Small pool size under controlled load | Timeouts surface cleanly with clear error responses |
+| Retry with same request ID | Resend request after completion | No duplicate replies or repeated tool side effects |
+| Delete–write race | Delete while a turn is waiting on the LLM | Conversation marked `DELETING/DELETED` is never resurrected |
+| Schema upgrade | Run app against schema missing `sequence_id` in test | Fails clearly or migrates before taking traffic |
+| Access authorization | User B submits user A's ID | Rejected before reading memory |
 
-### 11.1. Ví dụ kiểm thử lost update bằng repository
+### 11.1. Example testing lost updates with the repository
 
-Sau đây là **mã minh họa rủi ro**, không phải test cần cố tình chạy trên production. Các bước mô phỏng hai luồng đã đọc cùng dữ liệu cũ:
+Below is **code demonstrating the risk**, not a test meant to run against production. The steps simulate two threads that both read the same stale snapshot:
 
 ```java
 import java.util.ArrayList;
@@ -630,7 +630,7 @@ void demonstrateLostUpdate(ChatMemoryRepository repository) {
     String id = "race-demo";
     repository.saveAll(id, List.of(new UserMessage("M0")));
 
-    // Hai request đều đọc trước khi một trong hai ghi.
+    // Both requests read before either writes.
     List<Message> snapshotA = repository.findByConversationId(id);
     List<Message> snapshotB = repository.findByConversationId(id);
 
@@ -643,77 +643,77 @@ void demonstrateLostUpdate(ChatMemoryRepository repository) {
     repository.saveAll(id, nextA);
     repository.saveAll(id, nextB);
 
-    // Lần lưu sau dùng snapshot cũ, nên không giữ message A.
-    // Transaction cho mỗi saveAll vẫn có thể hoàn toàn thành công.
+    // Later save uses the stale snapshot, dropping message A.
+    // Each saveAll transaction can still succeed completely.
 }
 ```
 
-Đây là một lịch thực thi theo thứ tự, minh họa kết quả có thể xảy ra khi hai request thực sự chạy song song; không cần đòi hỏi hệ điều hành tạo race ngẫu nhiên. Với integration test thực tế, dùng barrier/latch để điều khiển điểm đọc–ghi, và kiểm tra kết quả với cả một và nhiều instance.
+This is a deterministic execution schedule demonstrating what happens when two requests run concurrently, without relying on the OS scheduler to hit a random race. In real integration tests, use barriers/latches to coordinate read–write timing and verify behavior across both single and multiple instances.
 
-Đối với phép ghi thông qua `ChatMemory.add(...)`, test thêm đường đi thực của `MessageWindowChatMemory`/Advisor; đừng suy luận rằng test trực tiếp repository đã bao trùm mọi vấn đề của lời gọi `ChatClient`.
+For writes flowing through `ChatMemory.add(...)`, also test the real `MessageWindowChatMemory`/Advisor path; never assume direct repository tests cover every detail of `ChatClient` execution.
 
-### 11.2. Cách quan sát thông điệp trong database
+### 11.2. Inspecting messages in the database
 
-Khi kiểm tra thủ công với schema JDBC phù hợp, ví dụ PostgreSQL:
+When manually inspecting a matching JDBC schema, e.g., PostgreSQL:
 
 ```sql
--- Chỉ dùng trong môi trường thử nghiệm, với dữ liệu giả.
+-- For test environments only, using synthetic data.
 SELECT conversation_id, sequence_id, type, "timestamp"
 FROM SPRING_AI_CHAT_MEMORY
 WHERE conversation_id = 'race-demo'
 ORDER BY sequence_id;
 ```
 
-Không bật SQL logging chứa nội dung thật của người dùng trong production. `sequence_id` có ý nghĩa thứ tự trong trạng thái hiện tại; không suy đoán đó là số thứ tự liên tục, bất biến của **toàn bộ lịch sử** sau nhiều lần `saveAll`.
+Never enable SQL logging containing real user content in production. `sequence_id` defines ordering within the current state; do not assume it represents an immutable, gapless counter across **all historical turns** after repeated `saveAll` calls.
 
-## 12. Bài thực hành và câu hỏi tự đánh giá
+## 12. Hands-on Exercises and Self-Assessment
 
-### Bài tập A — Cấu hình connection pool
+### Exercise A — Configure the connection pool
 
-Tạo một ứng dụng Spring Boot có `spring-ai-starter-model-chat-memory-repository-jdbc`, PostgreSQL và `MessageWindowChatMemory` giới hạn 12 message. Cấu hình HikariCP và migration schema đúng phiên bản Spring AI. Gửi nhiều lượt, restart ứng dụng và xác nhận memory còn trong phạm vi cửa sổ.
+Build a Spring Boot app with `spring-ai-starter-model-chat-memory-repository-jdbc`, PostgreSQL, and `MessageWindowChatMemory` capped at 12 messages. Configure HikariCP and the version-matched schema migration. Send multiple turns, restart the app, and verify memory remains within the window.
 
-Sau đó giảm pool size ở môi trường **thử nghiệm** và tạo một số request song song. Đo active/pending connection và phân biệt timeout lấy connection với timeout của mô hình. Giải thích vì sao bọc cả `ChatClient.call()` bằng transaction có thể gây cạn pool.
+Then reduce the pool size in a **test** environment and generate concurrent requests. Measure active/pending connections and distinguish pool acquisition timeouts from model timeouts. Explain why wrapping `ChatClient.call()` in a transaction can exhaust the pool.
 
-### Bài tập B — Reproduce và khắc phục lost update
+### Exercise B — Reproduce and fix a lost update
 
-1. Viết test mô phỏng hai luồng đọc cùng history và gọi `saveAll` lần lượt.
-2. Quan sát mất message của writer ghi trước.
-3. Triển khai một cơ chế phối hợp theo `conversationId`: queue một lượt, hoặc transaction ngắn với guard row bảo vệ những đoạn read–modify–write phù hợp.
-4. Chạy lại dưới tải đồng thời và đối chiếu số thông điệp/trật tự.
-5. Thử với hai conversation ID khác nhau để xác nhận không khóa toàn bộ ứng dụng.
+1. Write a test simulating two threads reading the same history and calling `saveAll` sequentially.
+2. Observe the first writer's message disappearing.
+3. Implement per-`conversationId` coordination: either a single-turn queue or short transactions with a guard row protecting the read–modify–write steps.
+4. Re-run under concurrent load and verify message counts and order.
+5. Test with two different conversation IDs to confirm you are not locking the entire application.
 
-### Bài tập C — Thất bại một phần và retry
+### Exercise C — Partial failure and retry
 
-Thiết kế trạng thái `PROCESSING/COMPLETED/FAILED` cho lượt, gắn `requestId` ổn định. Mô phỏng mô hình đã trả lời nhưng ghi memory thất bại. Mô tả cách lưu lại kết quả đã sinh, retry ghi theo nguyên tắc idempotent và không gọi lại một công cụ thanh toán/đặt hàng có side effect.
+Design `PROCESSING/COMPLETED/FAILED` turn states tied to a stable `requestId`. Simulate the model replying while memory persistence fails. Describe how to save the generated output, retry writes idempotently, and avoid re-invoking a payment/order tool with side effects.
 
-### Bài tập D — So sánh Session Memory
+### Exercise D — Compare Session Memory
 
-Thử cùng kịch bản với `spring-ai-starter-model-session-jdbc` và Session Advisors. Quan sát `AI_SESSION_EVENT`, `AI_SESSION.event_version` và cách compaction thay active view. Trả lời: optimistic concurrency ở repository bảo vệ sự kiện nào, và còn phải làm gì để đảm bảo hai lượt Chat Model của cùng session không chạy sai thứ tự?
+Test the same scenario using `spring-ai-starter-model-session-jdbc` and Session Advisors. Inspect `AI_SESSION_EVENT`, `AI_SESSION.event_version`, and how compaction alters the active view. Answer: what events does optimistic concurrency in the repository protect, and what else is still needed so two Chat Model turns on the same session do not run out of order?
 
-### Câu hỏi nhanh
+### Quick Questions
 
-**1. `saveAll(id, list)` là append hay replace?** Replace toàn bộ danh sách message của ID.
+**1. Is `saveAll(id, list)` an append or a replace?** Replaces the entire message list for that ID.
 
-**2. Ghi thay thế có transaction rồi thì hai request đồng thời chắc chắn không bị lost update?** Không. Hai request vẫn có thể tính từ cùng snapshot cũ.
+**2. If replace writes use a transaction, are two concurrent requests guaranteed free of lost updates?** No. Both requests can still compute from the same stale snapshot.
 
-**3. `@Transactional` quanh lời gọi LLM có lợi cho connection pool không?** Thường bất lợi nếu giữ transaction/connection/lock khi chờ I/O mạng.
+**3. Is `@Transactional` around an LLM call good for the connection pool?** Usually harmful if it holds transactions, connections, and locks during slow network I/O.
 
-**4. `SELECT ... FOR UPDATE` có khóa được conversation chưa có row đại diện không?** Không; phải tạo/đảm bảo row và ràng buộc phù hợp.
+**4. Can `SELECT ... FOR UPDATE` lock a conversation that has no representative row yet?** No; you must create and enforce the guard row with appropriate constraints first.
 
-**5. `ReentrantLock` trong một JVM có đủ cho hai pod không?** Không; cần cơ chế phối hợp chung giữa các instance.
+**5. Is an in-JVM `ReentrantLock` sufficient for two pods?** No; shared coordination across instances is required.
 
-**6. `maxMessages(12)` có đảm bảo prompt nhỏ hơn 12.000 token không?** Không. Đây là số message, mỗi message có thể dài khác nhau.
+**6. Does `maxMessages(12)` guarantee prompts stay under 12,000 tokens?** No. It counts messages, and each message can vary wildly in length.
 
-**7. Session Memory 2.1 có thể dùng để lưu event log thay danh sách được ghi đè không?** Có; nhưng vẫn cần điều phối các active turn theo ngữ nghĩa của ứng dụng.
+**7. Can Session Memory 2.1 store an append-only event log instead of overwriting lists?** Yes; however, active turns still require coordination according to application semantics.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI 2.1 — Chat Memory, JDBC Repository và schema](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
-- [Spring AI — Session Memory và Session Advisors](https://docs.spring.io/spring-ai/reference/api/session.html)
-- [Spring AI — Session JDBC Repository và optimistic concurrency](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html)
-- [Spring AI — Session Concepts, event version và compaction](https://docs.spring.io/spring-ai/reference/api/session/concepts.html)
+- [Spring AI 2.1 — Chat Memory, JDBC Repository, and Schema](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — Session Memory and Session Advisors](https://docs.spring.io/spring-ai/reference/api/session.html)
+- [Spring AI — Session JDBC Repository and Optimistic Concurrency](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html)
+- [Spring AI — Session Concepts, Event Version, and Compaction](https://docs.spring.io/spring-ai/reference/api/session/concepts.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
-- [Spring AI — Thảo luận và bản sửa transaction cho JDBC `saveAll`](https://github.com/spring-projects/spring-ai/issues/3153)
+- [Spring AI — Discussion and transaction fix for JDBC `saveAll`](https://github.com/spring-projects/spring-ai/issues/3153)
 - [HikariCP — Connection Pool Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby)
 
-> **Ghi nhớ:** JDBC giúp `ChatMemoryRepository` tồn tại bền vững, còn transaction bảo vệ **một nhóm thao tác SQL**. Tranh chấp giữa các lượt cùng `conversationId` phải được xử lý ở cấp **điều phối hội thoại**, thường bằng một active turn/conversation, kết hợp idempotency và transaction ngắn. Giữ connection pool khỏe, giới hạn prompt đúng mục tiêu và bảo vệ quyền riêng tư ở mọi tầng.
+> **Key takeaway:** JDBC makes `ChatMemoryRepository` durable, and transactions protect **a group of SQL operations**. Contention across turns sharing a `conversationId` must be resolved at the **conversation orchestration layer**—typically via one active turn per conversation, paired with idempotency and short transactions. Keep connection pools healthy, bound prompts intentionally, and enforce privacy at every layer.

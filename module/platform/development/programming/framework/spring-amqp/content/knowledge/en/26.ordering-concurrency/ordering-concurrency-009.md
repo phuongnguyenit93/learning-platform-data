@@ -1,114 +1,114 @@
-# Giới hạn đồng thời theo tài nguyên cơ sở dữ liệu hoặc API phía sau
+# Bounding Concurrency by Downstream Database or API Resources
 
-## 1. Bài toán: consumer nhanh hơn tài nguyên downstream
+## 1. The Problem: Consumers Faster Than Downstream Resources
 
-Trong chương **Thứ tự và đồng thời** của module **SPRING_AMQP**, chúng ta dùng RabbitMQ và Spring AMQP (`RabbitTemplate`, `@RabbitListener`, exchange, queue và binding) để xử lý công việc bất đồng bộ. Khi backlog tăng, phản xạ phổ biến là tăng `concurrency` từ 2 lên 20 consumer để queue được xử lý nhanh hơn.
+In the **Ordering and Concurrency** chapter of the **SPRING_AMQP** module, we use RabbitMQ and Spring AMQP (`RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings) to process asynchronous work. When backlog grows, the common reflex is to crank `concurrency` from 2 up to 20 consumers to drain the queue faster.
 
-Cách tăng này chỉ hiệu quả nếu **cơ sở dữ liệu (DB), dịch vụ HTTP phía sau và các tài nguyên liên quan còn đủ công suất**. Nếu không, thêm consumer sẽ biến hàng chờ RabbitMQ thành hàng chờ bên trong ứng dụng, dẫn tới:
+This only helps if **the database (DB), downstream HTTP services, and related resources have headroom**. Otherwise, adding consumers turns a RabbitMQ queue into an in-application queue, causing:
 
-- Thread consumer chờ connection từ pool DB, làm thời gian ack tăng.
-- API downstream trả `429 Too Many Requests`, `503` hoặc timeout vì quá nhiều request đồng thời.
-- HikariCP connection pool hết chỗ, request đợi tới `connectionTimeout` rồi lỗi.
-- Nhiều delivery được prefetch nhưng chưa xử lý, chiếm RAM và tăng độ trễ đuôi (p95/p99).
-- Retry liên tục gây tải bổ sung, làm downstream càng quá tải.
-- Nhiều consumer xử lý cùng entity đồng thời khiến thứ tự hoàn tất và kết quả nghiệp vụ khó kiểm soát.
+- Consumer threads waiting for connections from the DB pool, inflating ack latency.
+- Downstream APIs returning `429 Too Many Requests`, `503`, or timing out under excessive concurrent requests.
+- HikariCP connection pool exhaustion, with requests waiting up to `connectionTimeout` before failing.
+- Many prefetched but unprocessed deliveries consuming RAM and inflating tail latency (p95/p99).
+- Continuous retries generating extra load and pushing downstream further into overload.
+- Multiple consumers mutating the same entity concurrently, making completion order and business outcomes hard to control.
 
-Ví dụ: một dịch vụ nhận `RiskCheckRequested` để gọi API kiểm tra rủi ro rồi lưu kết quả vào PostgreSQL. API chỉ chịu được tối đa **12 request đang thực thi đồng thời** cho toàn bộ ứng dụng. Nếu chạy **3 replica**, mỗi replica mở **8 consumer**, tổng tối đa **24 listener đồng bộ** có thể cùng gọi API. Đây là quá nhiều dù queue còn hàng nghìn message.
+For example: a service receives `RiskCheckRequested` to call a risk-scoring API and save the result to PostgreSQL. The API tolerates at most **12 concurrent in-flight requests** across the entire application. If **3 replicas** run, each opening **8 consumers**, up to **24 synchronous listeners** can hit the API simultaneously. That is far too many even when thousands of messages wait in the queue.
 
-**Mục tiêu bài học:** thiết kế giới hạn đồng thời dựa trên **ngân sách kết nối DB, số request API đang thực thi, rate limit và số replica**; cấu hình Spring AMQP để RabbitMQ giữ backlog thay vì đẩy toàn bộ vào downstream; quan sát và thử tải để xác định giới hạn thực tế.
+**Lesson objective:** design concurrency limits based on **DB connection budgets, in-flight API requests, rate limits, and replica count**; configure Spring AMQP so RabbitMQ holds the backlog instead of pushing everything downstream; observe and load-test to determine real limits.
 
-## 2. Phân biệt những khái niệm dễ bị nhầm
+## 2. Distinguish Frequently Confused Concepts
 
-| Khái niệm | Giới hạn điều gì? | Không bảo đảm điều gì? |
+| Concept | What Does It Limit? | What Does It Not Guarantee? |
 | --- | --- | --- |
-| `concurrentConsumers` | Số consumer đồng thời của `SimpleMessageListenerContainer`; với listener **đồng bộ**, gần bằng số lần gọi listener đang chạy trên một instance | Không trực tiếp giới hạn QPS của API nếu mỗi listener gọi nhiều API, tạo thread khác hoặc trả async result |
-| `maxConcurrentConsumers` | Số consumer tối đa khi container tăng/giảm động theo tải | Không biết giới hạn DB/API; có thể tự tăng tới mức gây nghẽn nếu cấu hình quá cao |
-| `consumersPerQueue` | Số consumer trên **mỗi queue** với `DirectMessageListenerContainer` | Không phải số consumer tổng của container nếu listener có nhiều queue |
-| `prefetchCount` | Số delivery chưa được ack tối đa mà broker cho mỗi consumer giữ, theo RabbitMQ QoS thường dùng | Không tương đương số request API thực sự đang chạy; delivery có thể đang nằm trong buffer |
-| `AcknowledgeMode.AUTO` | Spring container ack khi listener đồng bộ thành công; xử lý reject/nack khi lỗi | Không tự cung cấp transaction phân tán giữa DB/API và RabbitMQ |
-| DB connection pool | Số connection vật lý ứng dụng giữ tới DB, ví dụ HikariCP `maximumPoolSize` | Không tự chặn request API hay đảm bảo DB có đủ CPU, IOPS và lock capacity |
-| HTTP connection pool | Số connection/socket được client HTTP tái sử dụng hoặc mở đồng thời tùy cấu hình | Không nhất thiết giới hạn request đang chạy hoặc QPS, nhất là HTTP/2 multiplexing |
-| Bulkhead / semaphore | Số tác vụ được phép đồng thời vào một downstream | Không bảo đảm số request mỗi giây nằm dưới rate limit |
-| Rate limiter | Số yêu cầu trong mỗi khoảng thời gian, như 100 request/s | Không tự hạn chế in-flight nếu một request trở nên rất chậm |
+| `concurrentConsumers` | Concurrent consumers in `SimpleMessageListenerContainer`; with **synchronous** listeners, roughly the number of concurrent listener calls per instance | Does not directly cap API QPS if each listener makes multiple API calls, spawns threads, or returns async results |
+| `maxConcurrentConsumers` | Maximum consumers when the container dynamically scales up/down with load | Knows nothing about DB/API limits; can scale up into a bottleneck if set too high |
+| `consumersPerQueue` | Consumers **per queue** in `DirectMessageListenerContainer` | Not total container consumers if the listener subscribes to multiple queues |
+| `prefetchCount` | Maximum unacked deliveries the broker lets each consumer hold, under standard RabbitMQ QoS | Not equal to active API calls; deliveries may sit buffered |
+| `AcknowledgeMode.AUTO` | Spring container acks when a synchronous listener succeeds; handles reject/nack on failure | Does not provide distributed transactions spanning DB/API and RabbitMQ |
+| DB connection pool | Physical connections kept to the DB, e.g., HikariCP `maximumPoolSize` | Does not throttle API requests or guarantee DB has enough CPU, IOPS, or lock capacity |
+| HTTP connection pool | Connections/sockets reused or opened concurrently by the HTTP client per config | Does not necessarily cap in-flight requests or QPS, especially with HTTP/2 multiplexing |
+| Bulkhead / semaphore | Concurrent operations allowed into a downstream dependency | Does not guarantee requests per second stay below a rate limit |
+| Rate limiter | Requests per time window, such as 100 requests/s | Does not automatically bound in-flight requests if individual requests become very slow |
 
-**Ba đơn vị đo khác nhau:** consumer/thread, in-flight request và request/giây. Cần theo dõi cả ba. `prefetch=1` hạn chế mỗi consumer nhận trước quá nhiều delivery, nhưng nếu có 30 consumer hoặc listener tự khởi chạy 100 tác vụ async, downstream vẫn có thể bị quá tải.
+**Three distinct metrics:** consumers/threads, in-flight requests, and requests/second. Track all three. `prefetch=1` stops each consumer from buffering too many deliveries, yet with 30 consumers or a listener spawning 100 async tasks, downstream can still be overwhelmed.
 
-### 2.1. Sơ đồ vị trí áp dụng giới hạn
+### 2.1. Diagram of Where Limits Apply
 
 ```mermaid
 flowchart LR
     P["Producer<br/>RabbitTemplate"] --> X["Exchange<br/>routing"]
     X --> Q["RabbitMQ queue<br/>backlog"]
-    Q --> F["Prefetch mỗi consumer<br/>cửa sổ unacked"]
-    F --> C["SMLC: giới hạn<br/>concurrentConsumers"]
+    Q --> F["Prefetch per consumer<br/>unacked window"]
+    F --> C["SMLC: bounded<br/>concurrentConsumers"]
     C --> A["API bulkhead +<br/>rate limiter"]
-    A --> H["API phía sau"]
-    C --> D["Pool HikariCP<br/>max connections"]
-    D --> DB[("Cơ sở dữ liệu")]
+    A --> H["Downstream API"]
+    C --> D["HikariCP pool<br/>max connections"]
+    D --> DB[("Database")]
     H --> C
     DB --> C
     C -->|Ack/Nack| Q
 ```
 
-Trong pipeline listener **đồng bộ**, giảm consumer concurrency khiến số thao tác nghiệp vụ có thể thực thi đồng thời giảm, và phần dư tiếp tục chờ ở queue. Trong pipeline **bất đồng bộ**, method có thể trả về sớm trong khi các tác vụ vẫn chạy; cần bổ sung giới hạn ở executor/bulkhead và kiểm soát số delivery unacked.
+In a **synchronous** listener pipeline, lowering consumer concurrency directly reduces concurrent business executions while the excess waits safely in the queue. In an **asynchronous** pipeline, methods can return early while tasks keep running; additional executor/bulkhead bounds and unacked delivery controls are required.
 
-## 3. Tính ngân sách tài nguyên trước khi đặt concurrency
+## 3. Compute Resource Budgets Before Setting Concurrency
 
-### 3.1. Ngân sách DB
+### 3.1. DB Budget
 
-Giả sử PostgreSQL cho tối đa 100 connection, trong đó application khác, quản trị, transaction nền và công việc không thuộc RabbitMQ cần giữ 40. Ngân sách còn lại là **60 connection**, nhưng không nên dùng hết 60 cho consumer; cần để dự phòng cho spike và kiểm soát tổng connection thực tế của **mọi replica**.
+Suppose PostgreSQL allows at most 100 connections, of which other apps, admin tools, background transactions, and non-RabbitMQ work need 40. Remaining budget is **60 connections**, yet you should never allocate all 60 to consumers; leave spike headroom and track actual total connections across **all replicas**.
 
-Đặt:
+Let:
 
-- `R`: số replica ứng dụng.
-- `C`: số consumer đồng bộ tối đa mỗi replica của listener đang xét.
-- `K_db`: số connection DB mà một message có thể giữ **đồng thời**, thường khoảng 1 nếu xử lý tuần tự trên một transaction.
-- `B_db_global`: số connection DB có thể cấp cho **nhóm công việc này** trên toàn cụm sau khi đã trừ ngân sách dịch vụ khác.
-- `B_db_pod`: số connection dành được từ HikariCP của **mỗi replica**, sau khi để chỗ cho HTTP endpoint, job nền và các tác vụ khác.
+- `R`: number of application replicas.
+- `C`: max synchronous consumers per replica for the listener in question.
+- `K_db`: DB connections one message can hold **concurrently**, typically ~1 when executing sequentially in one transaction.
+- `B_db_global`: DB connections allocatable to **this workload** cluster-wide after reserving other services' budgets.
+- `B_db_pod`: connections available from HikariCP on **each replica**, after reserving room for HTTP endpoints, background jobs, and other tasks.
 
-Điều kiện ngân sách bảo thủ:
+Conservative budget conditions:
 
 \[
 R \times C \times K_{db} \le B_{db\_global}
 \]
 
-và đồng thời:
+and simultaneously:
 
 \[
 C \times K_{db} \le B_{db\_pod}
 \]
 
-Giới hạn này **chỉ là một ràng buộc connection**, chưa chứng minh DB đủ CPU, disk IOPS hoặc khóa row để chạy đúng số thao tác đó.
+This bound is **only a connection constraint**; it does not prove the DB has enough CPU, disk IOPS, or row-lock capacity for that many operations.
 
-**Đặc điểm HikariCP:** `maximumPoolSize` thường là giới hạn **trên một DataSource của một process**, không phải giới hạn trên toàn cluster. Nếu 3 replica, mỗi replica đặt `maximumPoolSize=20`, về lý thuyết cả cụm có thể mở tới 60 connection cho pool đó, chưa kể các ứng dụng khác. Khi pool hết connection rảnh, thread sẽ **chờ tối đa `connectionTimeout`** rồi nhận lỗi; nâng pool quá lớn có thể làm DB chậm hơn.
+**HikariCP detail:** `maximumPoolSize` is generally a limit **per DataSource in one process**, not a cluster-wide limit. With 3 replicas each setting `maximumPoolSize=20`, the cluster can theoretically open up to 60 connections for that pool alone, excluding other services. When the pool runs out of idle connections, threads **wait up to `connectionTimeout`** and then fail; inflating the pool too far can actually slow down the DB.
 
-### 3.2. Ngân sách API: concurrency và rate limit là hai ràng buộc riêng
+### 3.2. API Budget: Concurrency and Rate Limit Are Two Separate Constraints
 
-Đặt:
+Let:
 
-- `B_api_global`: số HTTP request **đang chạy đồng thời** mà API cho phép trên toàn hệ thống.
-- `K_api`: số request HTTP mà một job phát sinh **đồng thời**, không phải tổng số lần gọi tuần tự.
-- `Q_api_global`: số request/giây API cho phép.
-- `A_api`: số lần gọi API trung bình trên mỗi job.
-- `T_jobs`: tốc độ xử lý job thành công mỗi giây của toàn cụm.
+- `B_api_global`: **concurrently running** HTTP requests allowed by the API system-wide.
+- `K_api`: HTTP requests one job issues **concurrently**, not sequential call count.
+- `Q_api_global`: requests/second permitted by the API.
+- `A_api`: average API calls per job.
+- `T_jobs`: cluster-wide successful job throughput per second.
 
-Cần xét ít nhất:
+Consider at least:
 
 \[
 R \times C \times K_{api} \le B_{api\_global}
 \]
 
-và:
+and:
 
 \[
 T_{jobs} \times A_{api} \le Q_{api\_global}
 \]
 
-**Giới hạn concurrency không tự tạo rate limiting.** Ví dụ chỉ 4 request cùng lúc nhưng mỗi request mất 20 ms, tốc độ lý thuyết đã có thể lên tới khoảng 200 request/s khi tải liên tục. API có quota 100 request/s vẫn có thể trả 429 dù in-flight luôn nhỏ hơn 4. Khi đó cần thêm **token bucket hoặc rate limiter theo quota thực tế**, và cân nhắc quota có được chia sẻ giữa các replica/ứng dụng hay không.
+**Concurrency limits do not automatically create rate limiting.** For instance, just 4 concurrent requests taking 20 ms each already reach roughly 200 requests/s theoretically under steady load. An API with a 100 requests/s quota will still return 429 even though in-flight stays below 4. Add a **token bucket or rate limiter matched to real quotas**, and consider whether quotas are shared across replicas/applications.
 
-### 3.3. Công thức lựa chọn ban đầu
+### 3.3. Initial Sizing Formula
 
-Nếu một message dùng tối đa một DB connection và một API call tại một thời điểm, một ước lượng khởi đầu là:
+If one message uses at most one DB connection and one API call at a time, an initial estimate is:
 
 \[
 C_{pod} \le \min\left(
@@ -118,43 +118,43 @@ B_{worker\_threads}
 \right)
 \]
 
-Ở đây `B_worker_threads` là ngân sách thread thực thi đã dành cho listener. Công thức cần điều chỉnh nếu consumer chỉ dùng DB ở một phần nhỏ thời gian, API có nhiều endpoint quota khác nhau, hoặc các job tạo công việc song song. **Luôn chạy thử tải và dành headroom**, thay vì lấy kết quả toán học làm giá trị tối ưu tuyệt đối.
+Here `B_worker_threads` is the execution thread budget reserved for the listener. Adjust this formula if consumers hold DB connections only briefly, if the API has endpoints with separate quotas, or if jobs spawn parallel sub-tasks. **Always load-test and leave headroom** rather than treating pure math as an absolute optimum.
 
-### 3.4. Ví dụ chọn số consumer cho 3 replica
+### 3.4. Example Sizing Consumers for 3 Replicas
 
-Giả sử đã phân bổ các ngân sách **riêng cho luồng RiskCheckRequested** như sau:
+Suppose budgets **dedicated to the RiskCheckRequested stream** are allocated as follows:
 
-| Tài nguyên | Ngân sách cho nhóm công việc | Tính trên mỗi replica |
+| Resource | Budget for This Workload | Per-Replica Calculation |
 | --- | --- | --- |
-| PostgreSQL | 24 connection trên toàn cụm | 8 connection/replica nếu phân đều |
-| Pool HikariCP | `maximumPoolSize=10`, dành 6 cho các việc khác | Còn khoảng 4 connection/replica |
-| API kiểm tra rủi ro | 12 request đồng thời toàn cụm, dành 3 cho dịch vụ khác | Còn 9 request, khoảng 3/replica |
-| Số replica | 3 | Không đổi trong lượt thiết kế |
-| Một job | Tối đa 1 connection DB và 1 HTTP request cùng lúc | `K_db=K_api=1` |
+| PostgreSQL | 24 connections cluster-wide | 8 connections/replica if split evenly |
+| HikariCP Pool | `maximumPoolSize=10`, reserve 6 for other work | ~4 connections/replica remaining |
+| Risk Check API | 12 concurrent requests cluster-wide, reserve 3 for another service | 9 requests left, ~3/replica |
+| Replica count | 3 | Fixed for this design pass |
+| Single job | Max 1 DB connection and 1 HTTP request at once | `K_db=K_api=1` |
 
-Ràng buộc mạnh nhất là API: `9/3 = 3` consumer/replica. Có thể bắt đầu với **2 consumer/replica**, giữ tổng tối đa **6 job đồng bộ** đang xử lý, còn dự phòng khi API chậm. Nếu thử tải cho thấy dư tài nguyên, cân nhắc tăng lên 3.
+The tightest constraint is the API: `9/3 = 3` consumers/replica. You can start with **2 consumers/replica**, keeping at most **6 synchronous jobs** running concurrently and leaving slack when the API slows down. If load tests show spare capacity, consider raising to 3.
 
-Các con số trên là **ví dụ tính toán**, không phải cấu hình khuyến nghị chung. Nếu autoscaling từ 3 lên 6 replica nhưng vẫn để 2 consumer/replica, tổng concurrency lên **12**, vượt mức 9 dành cho nhóm job: cần tính lại hoặc bổ sung **giới hạn toàn cụm**.
+These numbers are **a worked example**, not a universal recommendation. If autoscaling scales replicas from 3 to 6 while keeping 2 consumers/replica, total concurrency hits **12**, exceeding the 9 allocated to this job group: recalculate or enforce a **cluster-wide cap**.
 
-### 3.5. Little's Law để ước lượng throughput có thể đạt
+### 3.5. Little's Law to Estimate Achievable Throughput
 
-Trong trạng thái ổn định, với `N` tác vụ đang thực thi đồng thời và thời gian xử lý trung bình `W`:
+In steady state, with `N` concurrent active tasks and average processing time `W`:
 
 \[
 N \approx \lambda W \quad \Rightarrow \quad \lambda \approx \frac{N}{W}
 \]
 
-Ví dụ có 6 slot xử lý, mỗi job mất trung bình 250 ms, năng lực lý thuyết khi luôn bận là khoảng `6/0.25=24` job/s. Con số này **không bảo đảm throughput**, vì database lock, độ trễ phân bố không đều, retry và quota API có thể hạ thấp tốc độ thật.
+For example, 6 processing slots averaging 250 ms per job yield a theoretical saturated capacity of roughly `6/0.25=24` jobs/s. This number **does not guarantee throughput**, because database locks, skewed latency distributions, retries, and API quotas can lower real speed.
 
-Nếu publisher tạo 100 job/s nhưng downstream chỉ xử lý bền vững 24 job/s, queue sẽ tích thêm khoảng **76 job/s** trong giai đoạn đó. Cần lập kế hoạch về backlog, SLA chờ và tăng công suất downstream. Tăng consumer lên 40 không làm API bỗng xử lý nhanh hơn.
+If publishers produce 100 jobs/s while downstream sustains only 24 jobs/s, the queue grows by about **76 jobs/s** during that burst. Plan for backlog retention, wait SLAs, and scaling downstream capacity. Raising consumers to 40 will not magically make the API respond faster.
 
-## 4. Cấu hình Spring AMQP: giới hạn listener đồng bộ
+## 4. Spring AMQP Configuration: Bounding Synchronous Listeners
 
-Ví dụ sử dụng **Spring Boot 3.2+**, Java 17+, RabbitMQ, JDBC/HikariCP và một HTTP API. Tác vụ xử lý: nhận mã `jobId`, gọi một API `GET` tra cứu kết quả rồi ghi kết quả bằng khóa idempotency vào PostgreSQL.
+This example uses **Spring Boot 3.2+**, Java 17+, RabbitMQ, JDBC/HikariCP, and an HTTP API. The task: receive a `jobId`, perform a `GET` API lookup, and persist the outcome idempotently to PostgreSQL.
 
-> Các đoạn code minh họa các lớp riêng trong cùng ứng dụng. Cần cấu hình địa chỉ API, kết nối RabbitMQ/DB và tạo bảng dữ liệu trước khi chạy.
+> Code snippets illustrate separate classes within one application. Configure the API URL, RabbitMQ/DB connections, and create the database table before running.
 
-### 4.1. Queue, exchange và binding
+### 4.1. Queue, Exchange, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -186,7 +186,7 @@ class RiskTopology {
 }
 ```
 
-Producer có thể gửi từng job:
+The producer can submit jobs one by one:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -206,9 +206,9 @@ class RiskJobPublisher {
 }
 ```
 
-**Lưu ý:** queue durable, message persistent, publisher confirms và xử lý unroutable returns là những cơ chế khác nhau. Trong môi trường production cần thiết kế đồng bộ với hợp đồng phát lại message.
+**Note:** durable queues, persistent messages, publisher confirms, and handling unroutable returns are distinct mechanisms. In production, align them with your message redelivery contract.
 
-### 4.2. Cố định số consumer và hạ prefetch
+### 4.2. Fixing Consumer Count and Lowering Prefetch
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -227,31 +227,31 @@ class LimitedRiskListenerConfig {
         var factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
 
-        // Giữ cố định 2 consumer/replica.
+        // Keep fixed at 2 consumers/replica.
         factory.setConcurrentConsumers(2);
         factory.setMaxConcurrentConsumers(2);
 
-        // Giới hạn số delivery chưa ACK mà mỗi consumer giữ.
+        // Cap unacked deliveries held by each consumer.
         factory.setPrefetchCount(2);
 
-        // Method đồng bộ: Spring ACK sau khi hoàn tất thành công.
+        // Synchronous method: Spring ACKs after successful completion.
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
         return factory;
     }
 }
 ```
 
-Với `concurrentConsumers=2` và `prefetch=2`, một replica có khoảng tối đa **4 delivery chưa ack** trên hai consumer khi không có cấu hình QoS/consumer bổ sung làm thay đổi phạm vi. **Chỉ khoảng 2 invocation đồng bộ** của listener này thực thi cùng lúc; hai delivery còn lại có thể đang chờ. Không nên lấy `2×2=4` làm số request API đang chạy.
+With `concurrentConsumers=2` and `prefetch=2`, one replica holds at most ~**4 unacked deliveries** across two consumers when no additional QoS/consumer config alters the scope. **Only ~2 synchronous invocations** of this listener run simultaneously; the other two deliveries wait buffered. Do not treat `2×2=4` as the number of concurrent API calls.
 
-Khi đặt `maxConcurrentConsumers` cao hơn, `SimpleMessageListenerContainer` có thể tăng consumer theo tải; để bảo vệ downstream bằng giới hạn **cứng**, đặt min=max hoặc cài thêm bulkhead. Với `DirectMessageListenerContainer`, cơ chế tương ứng là `consumersPerQueue`; tổng consumer phụ thuộc số queue và replica, nên đừng sao chép các thuộc tính SMLC vào DMLC mà không điều chỉnh.
+When `maxConcurrentConsumers` is set higher, `SimpleMessageListenerContainer` can scale consumers under load; to protect downstream with a **hard** cap, set min=max or add a bulkhead. For `DirectMessageListenerContainer`, the analogous setting is `consumersPerQueue`; total consumers depend on queue count and replicas, so never copy SMLC properties blindly onto DMLC.
 
-Có thể cấu hình toàn cục bằng Spring Boot properties `spring.rabbitmq.listener.simple.concurrency`, `max-concurrency` và `prefetch` **nếu dùng factory mặc định được Boot cấu hình**. Trong ví dụ này đã tạo **factory riêng** nên các thuộc tính cần được thiết lập trực tiếp như trên. Annotation `@RabbitListener(concurrency = "...")` nếu được đặt có thể ghi đè cấu hình concurrency của factory.
+You can configure globally via Spring Boot properties `spring.rabbitmq.listener.simple.concurrency`, `max-concurrency`, and `prefetch` **if using the default Boot-configured factory**. Since this example defines a **custom factory**, configure those properties directly as shown. If `@RabbitListener(concurrency = "...")` is set, it overrides the factory's concurrency setting.
 
-**Vì sao không để prefetch mặc định?** Spring AMQP đã có mặc định prefetch khá cao ở các phiên bản phổ biến. Với job chứa payload lớn, downstream chậm hoặc cần phân phối tương đối đều giữa các replica, prefetch nhỏ (thử 1–4) thường dễ dự báo hơn. Tuy vậy, prefetch=1 có thể giới hạn throughput nếu round-trip ack dài; hãy đo thay vì coi mọi prefetch cao là sai.
+**Why not leave prefetch at default?** Spring AMQP sets a fairly high default prefetch in common versions. For large payloads, slow downstream dependencies, or fairer distribution across replicas, a small prefetch (try 1–4) is usually more predictable. Still, `prefetch=1` can throttle throughput when ack round-trips are long; measure instead of assuming every higher prefetch is bad.
 
-### 4.3. DataSource và thời gian chờ connection
+### 4.3. DataSource and Connection Timeout
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -264,11 +264,11 @@ spring:
       connection-timeout: 2000
 ```
 
-Đây chỉ là thông tin giả định cho môi trường thực hành; production phải quản lý bí mật theo cơ chế bảo mật thích hợp. `maximum-pool-size=10` giới hạn **connection trên mỗi pool/replica**, và các request web hoặc background jobs khác dùng cùng pool cũng tiêu thụ slot. `connection-timeout=2000` khiến thread báo lỗi sau khoảng 2 giây đợi connection, không tự “mở thêm connection vượt ngưỡng”.
+These are sample credentials for practice only; in production manage secrets securely. `maximum-pool-size=10` limits **connections per pool/replica**, and web requests or other background jobs sharing the pool also consume slots. `connection-timeout=2000` causes threads to fail after waiting ~2 seconds for a connection rather than "opening extra connections past the limit."
 
-Cấu hình pool DB và listener concurrency phải tính chung. Nếu mỗi job giữ connection suốt một HTTP call chậm, pool có thể hết nhanh dù số consumer không lớn. Vì vậy nên **không mở transaction DB kéo dài qua thao tác HTTP**.
+Size the DB pool and listener concurrency together. If each job holds a DB connection across a slow HTTP call, the pool can exhaust quickly even with few consumers. Therefore, **never hold a DB transaction open across an HTTP call**.
 
-### 4.4. Listener gọi API rồi mới ghi kết quả
+### 4.4. Listener Calls the API Before Writing the Result
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -293,16 +293,16 @@ class RiskJobListener {
             throw new AmqpRejectAndDontRequeueException("Missing job ID");
         }
 
-        // Không mở DB transaction quanh lệnh HTTP này.
+        // Do not wrap this HTTP call inside a DB transaction.
         RiskAssessment assessment = apiClient.fetch(jobId);
 
-        // Ghi DB nguyên tử, kết thúc trước khi listener return.
+        // Atomic DB write, completing before listener returns.
         repository.saveOnce(jobId, assessment.verdict());
     }
 }
 ```
 
-Client HTTP có thể dùng `RestClient` (Spring Framework 6.1+, có trong Spring Boot 3.2+):
+The HTTP client can use `RestClient` (Spring Framework 6.1+, included in Spring Boot 3.2+):
 
 ```java
 import java.util.Objects;
@@ -331,11 +331,11 @@ class RiskApiClient {
 }
 ```
 
-Trong ứng dụng thực, cấu hình **connection timeout, response/read timeout, connection pool HTTP và số connection/request đồng thời** theo client được chọn. Nếu API có nhiều endpoint với quota khác nhau, không dùng một giới hạn chung thiếu căn cứ.
+In real applications, configure **connection timeouts, response/read timeouts, HTTP connection pools, and concurrent connection/request limits** appropriate for the chosen HTTP client. If the API has endpoints with distinct quotas, avoid an arbitrary blanket limit.
 
-### 4.5. Lưu kết quả có idempotency
+### 4.5. Idempotently Persisting the Result
 
-Tạo bảng PostgreSQL:
+Create the PostgreSQL table:
 
 ```sql
 CREATE TABLE risk_results (
@@ -345,7 +345,7 @@ CREATE TABLE risk_results (
 );
 ```
 
-Service ghi DB:
+DB repository service:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -371,17 +371,17 @@ class RiskResultRepository {
 }
 ```
 
-Đây là ví dụ xử lý **một yêu cầu GET không gây tác dụng phía API** và một bản ghi DB với khóa `jobId`. Unique key ngăn ghi lặp nếu message bị redeliver sau khi commit nhưng trước ack. Nếu cùng `jobId` có verdict mới hợp lệ, không được dùng `ON CONFLICT DO NOTHING` vô điều kiện; hãy định nghĩa event/version và quy tắc update nghiệp vụ riêng.
+This example handles **a side-effect-free API GET** and one DB record keyed by `jobId`. The unique key prevents duplicate inserts if the message redelivers after commit but before ack. If the same `jobId` can legitimately receive a newer verdict, never use `ON CONFLICT DO NOTHING` unconditionally; define events/versions and explicit update rules.
 
-**Lưu ý về chi phí:** GET có thể bị gọi lại trước khi phát hiện trùng ở DB. Có thể tối ưu bằng cách kiểm tra trạng thái trước khi gọi API, nhưng **unique constraint và transaction** vẫn là hàng rào cuối cùng để ngăn race giữa nhiều replica. Với API tạo side effect (`POST` thu tiền, tạo đơn), phải truyền **idempotency key ổn định** và để phía API hỗ trợ dedup; DB transaction cục bộ không bao gồm side effect của HTTP.
+**Cost note:** the GET may be called again before the DB detects a duplicate. You can optimize by checking existing state before calling the API, while **unique constraints and transactions** remain the final barrier against races across replicas. For side-effecting APIs (`POST` charging payment, creating orders), pass a **stable idempotency key** so the target API deduplicates; a local DB transaction does not cover HTTP side effects.
 
-## 5. Xử lý khi downstream quá tải
+## 5. Handling Downstream Overload
 
-Giới hạn listener concurrency là bước đầu, nhưng API có thể vẫn quá tải khi công việc nền khác dùng cùng API, hoặc autoscaling làm số replica tăng.
+Limiting listener concurrency is a start, yet the API can still saturate when other background jobs share it or autoscaling raises replica counts.
 
-### 5.1. Bulkhead, semaphore và phạm vi giới hạn
+### 5.1. Bulkheads, Semaphores, and Limit Scope
 
-Mẫu **bulkhead** giới hạn số lời gọi đồng thời tới một tài nguyên. Ví dụ mã thuần Java dưới đây dùng 3 permit trên mỗi instance:
+A **bulkhead** pattern caps concurrent calls to a resource. The pure-Java snippet below enforces 3 permits per instance:
 
 ```java
 import java.util.concurrent.Callable;
@@ -408,61 +408,61 @@ class DownstreamBusyException extends RuntimeException {
 }
 ```
 
-Trong listener đồng bộ, có thể gọi `bulkhead.call(() -> apiClient.fetch(jobId))` và trả permit khi HTTP call kết thúc, kể cả khi lỗi. Nhưng đây là **semaphore trong một JVM**:
+In a synchronous listener, you can invoke `bulkhead.call(() -> apiClient.fetch(jobId))` and release the permit when the HTTP call ends, even on error. Remember this is a **single-JVM semaphore**:
 
-- Ba replica, mỗi replica có 3 permit → có thể có tới 9 request đồng thời.
-- Nếu nhiều service khác dùng cùng API, local semaphore **không biết** các request của chúng.
-- Khi số replica tăng hoặc công việc async fan-out, giới hạn tổng thay đổi.
-- Với ngưỡng toàn hệ thống nghiêm ngặt, dùng cơ chế **quota/rate limit/bulkhead tập trung hoặc điều phối qua gateway**, kèm xử lý lỗi và độ tin cậy phù hợp. Distributed semaphore cần xử lý lease, crash và thời gian hết hạn cẩn thận.
+- Three replicas with 3 permits each → up to 9 concurrent requests.
+- If other services share the same API, a local semaphore **has no visibility** into their requests.
+- When replicas scale or async jobs fan out, the aggregate limit shifts.
+- For strict system-wide thresholds, use a **centralized quota/rate limiter/bulkhead or gateway enforcement**, paired with appropriate error handling and reliability. Distributed semaphores must handle leases, crashes, and expirations carefully.
 
-**Không xử lý khi thiếu permit bằng vòng lặp nóng.** Nếu ném exception ngay và container mặc định requeue liên tục, một API quá tải sẽ nhận thêm retry tạo bão request. Cần **retry có giới hạn với backoff hoặc hàng đợi retry có trì hoãn**, có DLQ cho lỗi không thể khôi phục.
+**Never handle permit exhaustion with a hot loop.** Throwing immediately into a container that defaults to requeue floods an already overloaded API with retry storms. Use **bounded retries with backoff or delayed retry queues**, plus a DLQ for unrecoverable errors.
 
-### 5.2. Phân loại lỗi
+### 5.2. Classifying Errors
 
-| Tình huống | Cách phản ứng phù hợp |
+| Scenario | Appropriate Response |
 | --- | --- |
-| Payload sai, không có `jobId` | Reject không requeue; gửi DLQ để điều tra |
-| API trả 429 kèm `Retry-After` | Tôn trọng thời điểm có thể gọi lại; dùng limiter/backoff/delayed retry |
-| API trả 503 hoặc timeout ngắn hạn | Retry giới hạn, jitter và circuit breaker; không giữ quá nhiều consumer ngủ lâu |
-| HikariCP hết connection | Giảm concurrency, đo pending pool, tối ưu thời gian giữ transaction; retry có backoff nếu tạm thời |
-| Cùng job đã ghi DB thành công | Nhận diện idempotent và ack bản sao; không tạo tác dụng lần hai |
-| API có lỗi kéo dài hoặc payload luôn lỗi | Đưa tới DLQ hoặc workflow điều tra; không requeue vô hạn |
+| Malformed payload, missing `jobId` | Reject without requeue; send to DLQ for investigation |
+| API returns 429 with `Retry-After` | Respect retry timing; use limiter/backoff/delayed retry |
+| API returns 503 or brief timeout | Bounded retry, jitter, and circuit breaker; avoid parking too many consumers sleeping long |
+| HikariCP out of connections | Lower concurrency, inspect pending pool, shorten transaction hold times; backoff retry if transient |
+| Same job already committed to DB | Detect idempotently and ack duplicate; skip side effects |
+| Sustained API outage or permanently bad payload | Route to DLQ or investigation workflow; never requeue infinitely |
 
-Với `AcknowledgeMode.AUTO`, khi listener đồng bộ return thành công, container sẽ ack. Khi listener ném exception, container xử lý reject/nack theo chính sách; mặc định requeue cho nhiều lỗi. Có thể dùng Spring Retry interceptor với `RejectAndDontRequeueRecoverer` để giới hạn lần thử rồi dead-letter, nhưng số lần và backoff phải dựa trên **loại lỗi** và SLA. Retry tại listener thường giữ consumer đang bận trong khoảng chờ; nếu delay dài, thiết kế **delayed retry queue** phù hợp hơn.
+With `AcknowledgeMode.AUTO`, returning normally from a synchronous listener triggers an ack. Throwing an exception invokes the container's reject/nack policy; many errors default to requeue. You can attach a Spring Retry interceptor with `RejectAndDontRequeueRecoverer` to cap attempts before dead-lettering, tailoring counts and backoff to **error class** and SLA. In-listener retries occupy the busy consumer while waiting; for long delays, a **delayed retry queue** is usually more suitable.
 
-### 5.3. Cẩn thận với transaction và ack
+### 5.3. Be Careful With Transactions and ACKs
 
-Một workflow DB + API + RabbitMQ **không phải transaction phân tán** tự động. Ví dụ ở trên giữ DB transaction ngắn, commit trước khi listener return; nếu ack thất lạc, broker có thể giao lại message, vì vậy cần idempotency. Nếu tác vụ thay đổi nhiều tài nguyên độc lập, cân nhắc transactional outbox, idempotency key ở service đích và reconciliation.
+A DB + API + RabbitMQ workflow **is not automatically a distributed transaction**. The example above keeps the DB transaction short and commits before the listener returns; if the ack is lost, the broker can redeliver, requiring idempotency. If an operation mutates multiple independent resources, consider a transactional outbox, idempotency keys at target services, and reconciliation.
 
-Ngữ nghĩa:
+Semantics:
 
-- **Publisher confirm:** broker xác nhận publisher đã gửi vào broker theo cơ chế confirm, không chứng minh nghiệp vụ thành công.
-- **Consumer ack:** broker được báo delivery đã xử lý, không thay thế database commit.
-- **Prefetch:** số delivery chưa ack đang được phép giữ, không phải cơ chế retry hoặc rate limit.
-- **Dead-letter:** tuyến xử lý message bị từ chối/quá hạn theo cấu hình, không có sẵn chỉ vì bật `MANUAL` hay `AUTO`.
+- **Publisher confirm:** broker confirms the publisher delivered into the broker under confirm semantics; does not prove business success.
+- **Consumer ack:** broker is told the delivery was handled; does not replace a database commit.
+- **Prefetch:** unacked deliveries permitted in flight; not a retry or rate-limiting mechanism.
+- **Dead-letter:** configured path for rejected/expired messages; does not appear automatically just by enabling `MANUAL` or `AUTO`.
 
-## 6. Listener bất đồng bộ: concurrency của consumer có thể không còn là giới hạn công việc
+## 6. Async Listeners: Consumer Concurrency May No Longer Bound Work
 
-Cần đặc biệt chú ý trường hợp:
+Pay close attention to this pattern:
 
 ```java
 @RabbitListener(queues = "risk.jobs")
 public void handle(String jobId) {
     executor.submit(() -> callDownstream(jobId));
-    // Method return ngay; container đồng bộ có thể ack quá sớm.
+    // Method returns immediately; synchronous container may ack too early.
 }
 ```
 
-**Đây là mẫu không an toàn** nếu công việc downstream cần hoàn tất trước ack: listener return trong khi API vẫn chạy, nên không có thông tin về thất bại async. Số task trong executor cũng có thể lớn hơn nhiều so với số consumer.
+**This pattern is unsafe** when downstream work must finish before acking: the listener returns while the API call is still running, losing visibility into async failures. Active tasks in the executor can also vastly exceed consumer count.
 
-Trên phiên bản Spring AMQP hỗ trợ kiểu trả về async, nên trả trực tiếp `CompletableFuture<?>` hoặc `Mono<?>` để Spring ack/nack khi kết quả hoàn tất. Với các phiên bản hỗ trợ auto-detection, mode ack được đặt `MANUAL` cho method async tương ứng. Tuy nhiên:
+On Spring AMQP versions supporting async return types, return `CompletableFuture<?>` or `Mono<?>` directly so Spring acks/nacks upon completion. Where auto-detection applies, ack mode is switched to `MANUAL` for that async method. Even so:
 
-- **Container concurrency chỉ giới hạn luồng nhận**, không nhất thiết giới hạn số async task đang thực thi, vì listener có thể trả future rất nhanh.
-- Khi async result chưa hoàn tất, delivery thường tiếp tục **unacked**. Prefetch tạo giới hạn số delivery chưa ack, nhưng đặt prefetch quá lớn có thể làm nhiều task API chạy cùng lúc.
-- Phải cấu hình **bounded executor**, bulkhead/permit được giữ **đến khi future hoàn tất**, timeout, cancellation và cơ chế phản hồi với rejected task.
-- Không tự ack từ thread khác nếu Spring đang quản lý ack/nack theo kết quả async; tránh double ack và dùng sai channel.
+- **Container concurrency only limits receiving threads**, not necessarily running async tasks, since the listener can return a future very quickly.
+- While an async result is incomplete, the delivery typically stays **unacked**. Prefetch caps unacked deliveries, yet a large prefetch still permits many concurrent API tasks.
+- You must configure a **bounded executor**, hold bulkhead permits **until the future completes**, and handle timeouts, cancellation, and rejected tasks.
+- Never ack manually from another thread if Spring is managing async ack/nack; avoid double acks and wrong-channel errors.
 
-Ví dụ **ý tưởng** về cách giữ permit:
+Conceptual pattern for holding a permit:
 
 ```text
 acquire permit
@@ -474,11 +474,11 @@ acquire permit
                                 +-- Spring manages ACK/NACK for async result
 ```
 
-Một semaphore chỉ bao quanh lệnh `executor.submit()` rồi thả permit ngay là **sai**, vì nó giới hạn tốc độ submit trong vài microsecond chứ không giới hạn request đang chạy. Khi executor bão hòa, lỗi `RejectedExecutionException` cần chuyển thành một async result thất bại theo contract Spring AMQP, kết hợp retry có delay; không được bỏ message hoặc nuốt lỗi.
+A semaphore wrapped only around `executor.submit()` and released right away is **wrong**, because it throttles submission microseconds rather than running requests. When the executor saturates, `RejectedExecutionException` must become a failed async result under Spring AMQP's contract, paired with delayed retry—never drop messages or swallow exceptions.
 
-## 7. Đánh đổi với thứ tự xử lý
+## 7. Trade-offs With Processing Order
 
-Tăng consumer từ 1 lên 2 giúp xử lý song song các job độc lập, nhưng **không còn bảo đảm hoàn tất theo thứ tự của queue**. Message A có thể vào consumer 1 trước; message B vào consumer 2 sau, nhưng B xử lý xong trước A vì API hoặc DB chậm.
+Raising consumers from 1 to 2 parallelizes independent jobs, yet **no longer guarantees completion in queue order**. Message A may enter consumer 1 first; message B enters consumer 2 later, yet B finishes before A due to API or DB latency.
 
 ```mermaid
 sequenceDiagram
@@ -488,115 +488,115 @@ sequenceDiagram
     participant DB as Database
     Q->>C1: Account-7 version 10
     Q->>C2: Account-7 version 11
-    C2->>DB: Update version 11 (nhanh)
-    C1->>DB: Update version 10 (muộn)
-    Note over DB: Có nguy cơ ghi đè dữ liệu mới bằng version cũ
+    C2->>DB: Update version 11 (fast)
+    C1->>DB: Update version 10 (late)
+    Note over DB: Risk of overwriting newer data with older version
 ```
 
-Với dữ liệu có yêu cầu thứ tự theo `accountId`/`orderId`, các phương án phổ biến:
+When data requires ordering by `accountId`/`orderId`, common approaches are:
 
-1. **Thiết kế update có version/CAS hoặc optimistic locking**, chỉ áp dụng event nếu thỏa quy tắc version; xử lý trường hợp thiếu version bằng reconcile.
-2. **Partition theo business key** qua một tập queue/shard có routing ổn định, rồi xử lý tuần tự mỗi shard khi cần. Cùng key về cùng shard; các key khác nhau vẫn chạy song song.
-3. **Giới hạn một active consumer cho một queue** khi cần tuần tự ở mức queue. RabbitMQ hỗ trợ tùy chọn single active consumer cho cấu hình phù hợp, nhưng cần xét retry, requeue, priority và nhiều producer: “một consumer” không tự giải quyết mọi tình huống out-of-order nghiệp vụ.
-4. **Idempotency và khóa nghiệp vụ** để redelivery không tạo tác dụng lặp, kể cả khi có concurrency cao.
+1. **Design updates with version/CAS or optimistic locking**, applying events only when version rules pass; handle missing versions via reconciliation.
+2. **Partition by business key** across a stable set of shard queues, processing each shard sequentially when needed. Same key goes to the same shard; different keys run concurrently.
+3. **Restrict a queue to one active consumer** when queue-level serialization is required. RabbitMQ supports Single Active Consumer for compatible setups, though retries, requeues, priority, and multiple producers still apply: "one consumer" does not solve every business ordering case on its own.
+4. **Idempotency and business locking** so redeliveries never duplicate effects, even under high concurrency.
 
-Nếu chỉ sử dụng `prefetch=1` nhưng có nhiều consumer trên cùng queue, các consumer vẫn có thể xử lý các message kế tiếp **song song**. Prefetch nhỏ giúp giới hạn số delivery đang chờ, **không buộc xử lý theo thứ tự toàn queue**.
+Using `prefetch=1` alone while multiple consumers read the same queue still allows consumers to process adjacent messages **concurrently**. Low prefetch bounds queued unacked deliveries; **it does not serialize the entire queue**.
 
-## 8. Quan sát áp lực tài nguyên và xác định điểm nghẽn
+## 8. Observing Resource Pressure and Identifying Bottlenecks
 
-### 8.1. Bộ chỉ số tối thiểu
+### 8.1. Minimum Metric Set
 
-| Thành phần | Metric / dấu hiệu | Cách diễn giải |
+| Component | Metric / Signal | Interpretation |
 | --- | --- | --- |
-| RabbitMQ | `messages_ready`, `messages_unacknowledged` | Ready tăng: backlog; unacked cao: delivery đang được giữ, chưa ack |
-| RabbitMQ | Deliver/ack/redelivery rate, consumer capacity | Có nhận/ack bền vững không, có vòng redelivery không? |
-| Spring AMQP | Active consumers, processing duration p50/p95/p99, failures | Giới hạn listener có được giữ không; downstream kéo dài thời gian xử lý? |
-| HikariCP | Active, idle, pending, max, connection timeout | Pending cao hoặc active sát max: pool là điểm nghẽn |
-| PostgreSQL | Active sessions, lock wait, slow queries, CPU/IOPS | Ngay cả khi còn connection, DB có thể đã bão hòa |
-| HTTP API | In-flight request, p95/p99, 429/503, timeout, QPS | Tách giới hạn đồng thời, rate limit và lỗi do dịch vụ |
-| JVM | Threads, heap, allocation, GC pause, executor queue depth | Prefetch/task queue lớn có đẩy nghẽn vào RAM không? |
-| Nghiệp vụ | Unique completed jobs/s, queue age p95/p99, DLQ | Throughput nghiệp vụ thực và SLA chờ; không chỉ đếm attempts |
+| RabbitMQ | `messages_ready`, `messages_unacknowledged` | Growing ready: backlog; high unacked: deliveries held unacked |
+| RabbitMQ | Deliver/ack/redelivery rate, consumer capacity | Steady ack progress or redelivery loops? |
+| Spring AMQP | Active consumers, processing duration p50/p95/p99, failures | Are listener limits respected; is downstream stretching duration? |
+| HikariCP | Active, idle, pending, max, connection timeout | High pending or active pinned at max: pool is the bottleneck |
+| PostgreSQL | Active sessions, lock waits, slow queries, CPU/IOPS | Even with free connections, DB can be saturated |
+| HTTP API | In-flight requests, p95/p99, 429/503, timeouts, QPS | Separate concurrency limits, rate limits, and service errors |
+| JVM | Threads, heap, allocation, GC pauses, executor queue depth | Is high prefetch/task queueing pushing contention into RAM? |
+| Business | Unique completed jobs/s, queue age p95/p99, DLQ | Real business throughput and wait SLA, not raw attempt counts |
 
-Khi dùng Spring Boot Actuator/Micrometer, nhiều pool cung cấp metric như `hikaricp.connections.active`, `hikaricp.connections.pending`, `hikaricp.connections.max`, tùy phiên bản và registry. Hãy xác minh tên metric xuất ra thực tế trước khi viết alert.
+With Spring Boot Actuator/Micrometer, pools often expose metrics like `hikaricp.connections.active`, `hikaricp.connections.pending`, and `hikaricp.connections.max`, depending on version and registry. Verify exact emitted metric names before authoring alerts.
 
-**Triệu chứng điển hình của tăng concurrency quá mức:** completed jobs/s không tăng hoặc giảm, HTTP 429/503 tăng, Hikari pending và p99 tăng, retry nhiều, còn DB/API có dấu hiệu bão hòa. Khi đó nên **giảm concurrency** và tối ưu downstream, thay vì tăng tiếp.
+**Classic symptom of over-configured concurrency:** completed jobs/s flatlines or drops, HTTP 429/503 spikes, Hikari pending and p99 surge, retries climb, and DB/API saturate. When this happens, **reduce concurrency** and optimize downstream rather than raising it further.
 
-### 8.2. Ma trận thử tải
+### 8.2. Load-Test Matrix
 
-Nên giữ cùng payload, thời gian đo và mức tải đầu vào, sau đó thay **một biến mỗi lượt**:
+Keep payload, test window, and input load constant, changing **one variable per run**:
 
-| Run | Replica | Consumers/replica | Prefetch | Trường hợp muốn kiểm tra |
+| Run | Replicas | Consumers/Replica | Prefetch | What to Test |
 | --- | ---: | ---: | ---: | --- |
-| A | 3 | 1 | 1 | Baseline an toàn, ít in-flight |
-| B | 3 | 2 | 1 | Tăng concurrency trong ngân sách |
-| C | 3 | 2 | 2 | Thử lợi ích prefetch |
-| D | 3 | 3 | 2 | Tiến gần ngân sách API |
-| E | 3 | 4 | 2 | Thử quá tải có kiểm soát trong môi trường test |
-| F | 6 | 2 | 2 | Thấy tác động autoscaling tới giới hạn toàn cụm |
+| A | 3 | 1 | 1 | Safe baseline, minimal in-flight |
+| B | 3 | 2 | 1 | Raise concurrency within budget |
+| C | 3 | 2 | 2 | Test prefetch benefit |
+| D | 3 | 3 | 2 | Approach API budget |
+| E | 3 | 4 | 2 | Controlled overload test in staging |
+| F | 6 | 2 | 2 | Observe autoscaling impact on cluster-wide limit |
 
-Lấy ít nhất:
+Capture at least:
 
-- **Throughput nghiệp vụ hoàn tất** (unique success/s), không chỉ publisher sends hoặc delivery attempts.
-- **Độ trễ đầu-cuối** từ khi publish đến khi commit xong việc xử lý, p95/p99; thời gian chờ trong queue.
-- **Connection/API utilization**: Hikari active/pending, API in-flight/QPS/429 và database load.
-- **Số message retry/redeliver/DLQ**, queue depth, heap/GC và thời gian drain backlog.
-- **Cùng một tải cố định** và bài test tìm capacity cực đại trong giới hạn SLO. Một lần chạy đạt throughput cao nhất nhưng không giữ được p99 và tỉ lệ lỗi là cấu hình không đạt.
+- **Completed business throughput** (unique successes/s), not merely publisher sends or delivery attempts.
+- **End-to-end latency** from publish to DB commit completion, p95/p99; queue wait duration.
+- **Connection/API utilization**: Hikari active/pending, API in-flight/QPS/429, and database load.
+- **Retry/redeliver/DLQ counts**, queue depth, heap/GC, and backlog drain time.
+- **Fixed-load runs** and capacity-finding runs within SLO bounds. A run achieving peak throughput while violating p99 or error budgets is a failed configuration.
 
-### 8.3. Điều khiển khi số replica thay đổi
+### 8.3. Controlling Limits When Replica Count Changes
 
-Autoscaling consumer theo queue length rất hữu ích, nhưng nếu mỗi replica có 4 consumer, tăng từ 3 lên 8 replica cũng tăng lý thuyết từ 12 lên 32 tác vụ đồng bộ. Nếu quota API toàn hệ thống chỉ cho 12 in-flight request, **HPA có thể khuếch đại quá tải**.
+Queue-length consumer autoscaling is helpful, yet if each replica runs 4 consumers, scaling from 3 to 8 replicas jumps theoretical synchronous work from 12 to 32. If system-wide API quota allows only 12 in-flight requests, **HPA can amplify overload**.
 
-Một số cách kiểm soát:
+Control mechanisms:
 
-- Ràng buộc `maxReplicas × consumersPerReplica` theo ngân sách thấp nhất khi downstream không có cơ chế giới hạn trung tâm.
-- Khi cần tăng số replica vì HA/CPU, **giảm số consumer mỗi replica** hoặc dùng distributed/global quota để tránh vượt ngân sách.
-- Với nhiều loại job, dùng queue/listener container riêng và giới hạn riêng, tránh job nặng chiếm hết tài nguyên của job quan trọng.
-- Đặt cảnh báo khi Hikari pending, HTTP 429, API in-flight hoặc queue age vượt ngưỡng trước khi chỉ nhìn queue depth.
-- Nếu backlog kéo dài dù downstream đã đầy tải, cần tăng công suất downstream, giảm chi phí/job hoặc điều chỉnh cam kết SLA; chỉ mở thêm consumer không giải quyết được giới hạn thật.
+- Constrain `maxReplicas × consumersPerReplica` to the tightest budget when downstream lacks centralized throttling.
+- When scaling replicas for HA/CPU, **reduce consumers per replica** or enforce distributed/global quotas to stay in budget.
+- For mixed job types, use separate queues/listener containers with separate bounds so heavy jobs do not starve critical ones.
+- Alert when Hikari pending, HTTP 429, API in-flight, or queue age cross thresholds instead of watching queue depth alone.
+- If backlog persists while downstream is saturated, scale downstream capacity, reduce per-job cost, or adjust SLAs; adding more consumers cannot bypass physical limits.
 
-## 9. Các lỗi cấu hình phổ biến
+## 9. Common Configuration Mistakes
 
-**Nhầm `prefetch` với concurrency.** `prefetch=50` không có nghĩa 50 listener chạy cùng lúc, nhưng có thể giữ thêm nhiều delivery unacked trong bộ nhớ. Ngược lại `prefetch=1` không chặn 30 consumer chạy song song.
+**Confusing `prefetch` with concurrency.** `prefetch=50` does not run 50 listeners concurrently, though it can buffer many unacked deliveries in RAM. Conversely, `prefetch=1` does not prevent 30 consumers from running in parallel.
 
-**Chỉ nhìn số connection DB trong một pod.** Hikari pool là giới hạn cục bộ; replica khác và dịch vụ khác vẫn tạo connection tới cùng DB.
+**Looking only at one pod's DB connection count.** Hikari pools are per-process; other replicas and services open connections to the same DB.
 
-**Coi giới hạn in-flight bằng quota request/s.** API có thể xử lý rất nhanh và bị vượt rate limit dù số request đang chạy đồng thời nhỏ.
+**Equating in-flight limit with requests/s quota.** A fast API can exceed its rate limit even with very low concurrent in-flight requests.
 
-**Giữ DB transaction trong lúc chờ HTTP.** Điều này làm connection và lock bị giữ lâu. Đưa HTTP ra ngoài transaction khi nghiệp vụ cho phép; dùng idempotency, outbox/saga nếu cần phối hợp side effect.
+**Holding DB transactions open while waiting on HTTP.** This pins connections and locks unnecessarily. Move HTTP outside transactions when domain rules allow; use idempotency, outboxes, or sagas to coordinate side effects.
 
-**Tạo executor không giới hạn.** `@Async` hoặc `CompletableFuture` có thể khiến listener trả sớm; số thread/task thực tế vượt giới hạn consumer và ack sai thời điểm nếu method trả `void`.
+**Unbounded executors.** `@Async` or `CompletableFuture` can make listeners return early; real thread/task counts exceed consumer bounds and `void` methods ack prematurely.
 
-**Requeue nóng khi API 429/503.** RabbitMQ redeliver nhanh, làm downstream quá tải thêm. Dùng backoff/jitter, delayed retry và DLQ.
+**Hot requeues on API 429/503.** RabbitMQ redelivers immediately, hammering downstream harder. Use backoff/jitter, delayed retries, and DLQs.
 
-**Không tính số replica sau autoscaling.** `concurrency=4` trên 1 pod không tương đương `concurrency=4` trên 10 pod.
+**Ignoring replica multiplication under autoscaling.** `concurrency=4` on 1 pod is not `concurrency=4` on 10 pods.
 
-**Tăng concurrency khi nghiệp vụ cần thứ tự.** Nhiều consumer xử lý cùng business key có thể hoàn tất đảo thứ tự; cần partition/version/locking phù hợp.
+**Raising concurrency when ordering is required.** Multiple consumers handling the same business key can finish out of order; use partitioning/versioning/locking instead.
 
-**Đo số message received thay vì công việc hoàn tất.** Hệ thống có thể nhận hàng nghìn message/s nhưng phần lớn đang chờ DB hoặc bị retry. Chỉ số chính là thành công nghiệp vụ và SLA.
+**Measuring received messages instead of completed work.** A system may pull thousands of messages/s while most stall on DB locks or retries. The real metric is business success and SLA.
 
-## 10. Checklist chọn giới hạn an toàn
+## 10. Checklist for Choosing Safe Limits
 
-Trước khi đưa consumer Spring AMQP vào production:
+Before deploying Spring AMQP consumers to production:
 
-1. **Xác định bottleneck:** DB connection, lock/CPU/IOPS, API in-flight, API QPS, HTTP connection, worker thread hay memory?
-2. **Đo ngân sách thực tế** và trừ tải từ các dịch vụ, job và người dùng khác. Tính tổng qua **mọi replica**.
-3. Với listener **đồng bộ**, bắt đầu bằng `concurrentConsumers=maxConcurrentConsumers` nhỏ; dùng `prefetch` vừa đủ và đo queue/unacked.
-4. Với listener **async**, giới hạn bằng bounded executor + bulkhead và quản lý ack/nack theo async completion; kiểm tra fan-out và rejected tasks.
-5. Thiết kế **timeout, rate limiter, bounded retry/backoff, DLQ và idempotency**; không để lỗi tạm thời tạo requeue vô hạn.
-6. Giữ DB transaction ngắn; không giữ DB connection xuyên qua API call nếu có thể tránh.
-7. Kiểm chứng thứ tự theo business key: nếu cần, dùng partition/version/CAS và xử lý redelivery.
-8. Theo dõi throughput hoàn tất, queue age, Hikari pending, API 429/503, p99, heap/GC và DLQ dưới cả tải bình thường lẫn burst.
-9. Ràng buộc autoscaling với ngân sách downstream hoặc áp dụng giới hạn toàn cụm đã kiểm thử.
-10. Đo lại khi đổi số replica, cấu hình pool, API quota, phiên bản client, thời gian xử lý hoặc đặc điểm message.
+1. **Identify the bottleneck:** DB connections, locks/CPU/IOPS, API in-flight, API QPS, HTTP connections, worker threads, or memory?
+2. **Measure real budgets** and subtract load from other services, jobs, and users. Sum across **all replicas**.
+3. For **synchronous** listeners, start with small `concurrentConsumers=maxConcurrentConsumers`, moderate `prefetch`, and monitor queue/unacked counts.
+4. For **async** listeners, bound with a finite executor + bulkhead, tie ack/nack to async completion, and handle fan-out and rejected tasks.
+5. Design **timeouts, rate limiters, bounded retry/backoff, DLQ, and idempotency**; prevent transient errors from creating infinite requeues.
+6. Keep DB transactions short; avoid holding DB connections across API calls wherever possible.
+7. Verify per-business-key ordering: if required, use partitioning/versioning/CAS and handle redeliveries.
+8. Monitor completion throughput, queue age, Hikari pending, API 429/503, p99, heap/GC, and DLQ under both steady and burst traffic.
+9. Bound autoscaling to downstream budgets or enforce tested cluster-wide quotas.
+10. Re-measure whenever replica counts, pool sizes, API quotas, client versions, processing times, or message profiles change.
 
-**Kết luận:** RabbitMQ hấp thụ backlog; Spring AMQP kiểm soát nhịp tiêu thụ. **Consumer concurrency được chọn từ công suất thực của DB/API phía sau**, còn prefetch điều chỉnh số delivery đang chờ ack. Kết hợp ngân sách theo replica, bulkhead/rate limiting, acknowledgment, retry có kiểm soát, idempotency và monitoring sẽ tạo luồng xử lý bất đồng bộ ổn định dù lưu lượng tăng đột biến.
+**Conclusion:** RabbitMQ absorbs backlog; Spring AMQP paces consumption. **Consumer concurrency is derived from real downstream DB/API capacity**, while prefetch tunes unacked deliveries in flight. Combining per-replica budgeting, bulkheads/rate limiters, proper acknowledgements, bounded retries, idempotency, and observability produces a stable async pipeline even during traffic spikes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, scale động, `consumersPerQueue` với DMLC.
-- [Spring AMQP Reference — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, `acknowledgeMode`, `batchSize` và giới hạn của các container.
-- [Spring AMQP Reference — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): giới hạn prefetch và trường hợp nên giảm prefetch cho message lớn, chậm hoặc cần thứ tự.
-- [Spring AMQP Reference — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ack/nack theo completion của `CompletableFuture` hoặc `Mono`.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): phạm vi QoS/prefetch theo consumer và cửa sổ unacked.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/nack, xác nhận publisher và redelivery.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): `maximumPoolSize`, `connectionTimeout` và nguyên tắc sizing connection pool.
+- [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): `concurrentConsumers`, `maxConcurrentConsumers`, dynamic scaling, DMLC `consumersPerQueue`.
+- [Spring AMQP Reference — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, `acknowledgeMode`, `batchSize`, and container limits.
+- [Spring AMQP Reference — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch limits and when to reduce prefetch for large, slow, or ordered messages.
+- [Spring AMQP Reference — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ack/nack tied to `CompletableFuture` or `Mono` completion.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer QoS/prefetch scope and unacked windows.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack/nack, publisher confirmations, and redelivery.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): `maximumPoolSize`, `connectionTimeout`, and connection pool sizing principles.

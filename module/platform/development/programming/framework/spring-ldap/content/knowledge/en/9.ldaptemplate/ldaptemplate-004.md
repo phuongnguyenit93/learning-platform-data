@@ -1,29 +1,29 @@
-# Bind, rebind và unbind với LdapTemplate
+# Bind, Rebind, and Unbind with LdapTemplate
 
-Trong Spring LDAP, `bind(...)`, `rebind(...)` và `unbind(...)` là ba thao tác cơ bản đối với **entry trong cây thư mục LDAP**: tạo mới, thay thế binding và xóa entry theo Distinguished Name (DN). Chúng bắt nguồn từ cách đặt tên trong JNDI, nên tên `bind` dễ bị nhầm với thao tác **LDAP Bind** dùng để xác thực kết nối.
+In Spring LDAP, `bind(...)`, `rebind(...)`, and `unbind(...)` are three fundamental operations for **entries in an LDAP directory tree**: creating new entries, replacing bindings, and deleting entries by Distinguished Name (DN). They originate from JNDI naming conventions, which is why the name `bind` is easily confused with the **LDAP Bind** operation used to authenticate a connection.
 
-Bài học thuộc chương **LdapTemplate** của SPRING_LDAP. Người học sẽ chuẩn bị DN và thuộc tính, thêm nhân viên vào thư mục, thay thế và xóa entry, phân biệt cập nhật từng thuộc tính với thay thế binding, xử lý lỗi schema/ACL và kiểm thử ghi trên LDAP server an toàn. Những nguyên tắc về DN, schema và quyền cũng áp dụng nếu ứng dụng chọn `LdapClient` hoặc ODM thay cho `LdapTemplate`.
+This lesson belongs to the **LdapTemplate** chapter of SPRING_LDAP. Learners will prepare DNs and attributes, add employees to the directory, replace and delete entries, distinguish selective attribute updates from binding replacement, handle schema/ACL errors, and safely test write operations on an LDAP server. These DN, schema, and permission principles also apply if an application chooses `LdapClient` or ODM instead of `LdapTemplate`.
 
-## 1. Đừng nhầm hai loại “bind”
+## 1. Do Not Confuse the Two Types of "Bind"
 
-**LDAP protocol Bind** là thao tác xác thực một danh tính trên kết nối LDAP, thường bằng bind DN và password. Trong khi đó, **`LdapTemplate.bind(...)`** là phương thức Java dùng để thêm một entry vào thư mục.
+An **LDAP protocol Bind** is an operation that authenticates an identity on an LDAP connection, typically using a bind DN and password. Meanwhile, **`LdapTemplate.bind(...)`** is a Java method used to add an entry to the directory.
 
-| API hoặc thao tác | Chức năng | Khi nào dùng? |
+| API or Operation | Function | When to Use? |
 | --- | --- | --- |
-| LDAP protocol Bind | Xác thực danh tính trên kết nối | Khi ứng dụng kết nối bằng tài khoản dịch vụ hoặc thử xác thực người dùng |
-| `LdapTemplate.bind(...)` | Tạo entry tại DN xác định | Tạo nhân viên, nhóm hoặc OU mới |
-| `LdapTemplate.rebind(...)` | Thay binding/entry tại tên bằng dữ liệu cung cấp | Chỉ khi muốn và kiểm soát được việc thay thế |
-| `LdapTemplate.unbind(...)` | Xóa entry khỏi DIT | Xóa entry được phép, thông thường là leaf entry |
-| `LdapTemplate.modifyAttributes(...)` | Sửa attribute có chọn lọc | Đổi email, số điện thoại, thuộc tính trạng thái |
-| `LdapTemplate.rename(...)` | Đổi RDN hoặc di chuyển entry theo khả năng server | Đổi tên định danh hoặc OU |
+| LDAP protocol Bind | Authenticates an identity on a connection | When the application connects using a service account or attempts user authentication |
+| `LdapTemplate.bind(...)` | Creates an entry at a specified DN | Creating a new employee, group, or OU |
+| `LdapTemplate.rebind(...)` | Replaces the binding/entry at a name with provided data | Only when replacement is intentional and controlled |
+| `LdapTemplate.unbind(...)` | Removes an entry from the DIT | Deleting an authorized entry, typically a leaf entry |
+| `LdapTemplate.modifyAttributes(...)` | Selectively edits attributes | Changing email, phone number, or status attributes |
+| `LdapTemplate.rename(...)` | Changes RDN or moves an entry per server capabilities | Changing an identifying name or OU |
 
-Ví dụ `LdapContextSource` dùng credential của tài khoản `cn=app-writer,ou=services,dc=example,dc=org` để **xác thực kết nối**. Sau đó service gọi `ldapTemplate.bind(newPerson)` để **thêm entry** `uid=binh`; đây là một thao tác nghiệp vụ khác.
+For example, `LdapContextSource` uses the credentials of `cn=app-writer,ou=services,dc=example,dc=org` to **authenticate the connection**. Then the service calls `ldapTemplate.bind(newPerson)` to **add the entry** `uid=binh`; that is a separate business operation.
 
-Đặc biệt, **không gọi `ldapTemplate.bind(...)` để đăng nhập người dùng**. Muốn xác thực password của người dùng cuối, sử dụng `authenticate(...)`, bind xác thực phù hợp hoặc tích hợp Spring Security LDAP với kết nối TLS.
+In particular, **do not call `ldapTemplate.bind(...)` to log in a user**. To verify an end user's password, use `authenticate(...)`, a proper authentication bind, or integrate Spring Security LDAP over a TLS connection.
 
-## 2. Cấu trúc DIT cho các ví dụ
+## 2. DIT Structure for the Examples
 
-Giả sử server LDAP có cây:
+Suppose the LDAP server has the tree:
 
 ~~~text
 dc=example,dc=org
@@ -35,7 +35,7 @@ dc=example,dc=org
     └── cn=app-writer
 ~~~
 
-Entry nhân viên An có dạng:
+Employee An's entry looks like:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -49,55 +49,55 @@ sn: Nguyen
 mail: an@example.org
 ~~~
 
-| Khái niệm | Trong ví dụ | Ý nghĩa |
+| Concept | In the Example | Meaning |
 | --- | --- | --- |
-| DN | `uid=an,ou=people,dc=example,dc=org` | Tên đầy đủ định vị entry |
-| RDN | `uid=an` | Thành phần tên phân biệt entry với các entry cùng cha |
-| Parent | `ou=people,dc=example,dc=org` | Entry cha cần tồn tại trước khi tạo entry con |
-| Attributes | `uid`, `cn`, `sn`, `mail` | Dữ liệu của entry |
-| Object classes | `person`, `inetOrgPerson`, v.v. | Quy định những thuộc tính bắt buộc/được phép |
+| DN | `uid=an,ou=people,dc=example,dc=org` | Full name locating the entry |
+| RDN | `uid=an` | Name component distinguishing the entry among siblings |
+| Parent | `ou=people,dc=example,dc=org` | Parent entry that must exist before creating a child entry |
+| Attributes | `uid`, `cn`, `sn`, `mail` | Data of the entry |
+| Object classes | `person`, `inetOrgPerson`, etc. | Define which attributes are mandatory or allowed |
 
-Schema LDAP chuẩn thông dụng yêu cầu `cn` và `sn` cho `person`, nên chúng cũng là bắt buộc với `inetOrgPerson` qua chuỗi kế thừa. `mail` thường là tùy chọn. Thuộc tính `uid` ở ví dụ cần có để phản ánh RDN `uid=an`, dù nó không phải MUST theo class `inetOrgPerson` thông thường.
+Common standard LDAP schemas require `cn` and `sn` for `person`, making them mandatory for `inetOrgPerson` through inheritance as well. `mail` is typically optional. The `uid` attribute in this example is needed to reflect the `uid=an` RDN, even though it is not `MUST` in the standard `inetOrgPerson` class.
 
-Ta giả sử `LdapContextSource` có base DN `dc=example,dc=org`. Khi gọi `LdapTemplate`, các DN bên dưới được viết **tương đối với base**:
+We assume `LdapContextSource` has base DN `dc=example,dc=org`. When calling `LdapTemplate`, the DNs below are written **relative to the base**:
 
-| DN truyền trong Java | DN đầy đủ trên server |
+| DN Passed in Java | Full DN on the Server |
 | --- | --- |
 | `ou=people` | `ou=people,dc=example,dc=org` |
 | `uid=an,ou=people` | `uid=an,ou=people,dc=example,dc=org` |
 | `uid=binh,ou=people` | `uid=binh,ou=people,dc=example,dc=org` |
 
-Nếu đã đặt base `dc=example,dc=org`, không nên lặp lại hậu tố này trong DN của thao tác thông thường; nếu không có thể tạo ra một DN sai và gặp `noSuchObject`.
+Once the base `dc=example,dc=org` is set, do not repeat this suffix in DNs for standard operations; otherwise an invalid DN may be constructed and trigger `noSuchObject`.
 
-## 3. Vị trí của các phương thức trong Spring LDAP
+## 3. Where These Methods Sit in Spring LDAP
 
 ~~~mermaid
 flowchart TD
-    A["Service nghiệp vụ"] --> B["LdapTemplate"]
+    A["Business Service"] --> B["LdapTemplate"]
     B --> C["ContextSource / LdapContextSource"]
     C --> D["JNDI DirContext"]
     D --> E[("LDAP server")]
-    E --> F{"DN, schema, quyền và chính sách hợp lệ?"}
-    F -->|Có| G["Tạo, thay hoặc xóa entry"]
-    F -->|Không| H["LDAP result code / exception"]
+    E --> F{"Valid DN, schema, permissions, and policy?"}
+    F -->|Yes| G["Create, replace, or delete entry"]
+    F -->|No| H["LDAP result code / exception"]
 ~~~
 
-`ContextSource` chịu trách nhiệm cấp ngữ cảnh kết nối với URL, base DN và danh tính bind. `LdapTemplate` gọi thao tác JNDI phù hợp, quản lý lấy/trả context và chuyển đổi nhiều loại exception. **LDAP server** vẫn quyết định thao tác có được thực hiện hay không dựa trên ACL, schema, cấu trúc DIT và quy tắc riêng.
+`ContextSource` is responsible for providing a connection context with the URL, base DN, and bind identity. `LdapTemplate` invokes the corresponding JNDI operation, manages acquiring/releasing the context, and translates many exception types. The **LDAP server** still decides whether the operation is permitted based on ACLs, schema, DIT structure, and its own rules.
 
-Một tài khoản bind chỉ có quyền đọc có thể thực hiện `search` thành công nhưng bị từ chối khi gọi `bind`, `rebind` hoặc `unbind`. Tên gọi `getReadWriteContext()` cũng không tự cấp quyền ghi nếu ACL không cho phép.
+A read-only bind account can run `search` successfully yet be rejected when calling `bind`, `rebind`, or `unbind`. Calling `getReadWriteContext()` does not automatically grant write permissions if ACLs forbid it.
 
-## 4. `bind(...)`: tạo entry mới
+## 4. `bind(...)`: Creating a New Entry
 
-Khi thêm nhân viên Bình, yêu cầu chuẩn bị:
+When adding employee Binh, you need to prepare:
 
-1. DN mới: `uid=binh,ou=people` tương đối với `ContextSource.base`.
-2. Entry cha `ou=people` đã có trên server.
-3. `objectClass` phù hợp với schema, chẳng hạn chuỗi `inetOrgPerson`.
-4. Có `cn` và `sn` vì chúng là thuộc tính MUST được kế thừa.
-5. Có `uid: binh` phù hợp RDN `uid=binh`.
-6. Tài khoản dịch vụ có quyền thêm entry tại nhánh đó.
+1. New DN: `uid=binh,ou=people` relative to `ContextSource.base`.
+2. Parent entry `ou=people` already existing on the server.
+3. Appropriate `objectClass` values matching the schema, such as the `inetOrgPerson` chain.
+4. `cn` and `sn` because they are inherited `MUST` attributes.
+5. `uid: binh` matching the RDN `uid=binh`.
+6. Service account permissions to add entries under that branch.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import javax.naming.Name;
@@ -150,15 +150,15 @@ public class DirectoryPersonWriter {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `LdapNameBuilder` tạo DN và escape ký tự đặc biệt của **giá trị RDN**; tránh nối trực tiếp `"uid=" + uid + ",ou=people"`.
-- `DirContextAdapter` lưu DN và tập thuộc tính sẽ được gửi khi tạo entry.
-- `ldapTemplate.bind(entry)` thể hiện yêu cầu thêm một entry tại DN đó.
-- `mail` chỉ được thêm nếu có dữ liệu; schema và chính sách nghiệp vụ có thể bổ sung ràng buộc.
-- Validation phía Java giúp báo lỗi sớm; server mới là nơi cuối cùng kiểm tra schema, ACL và naming.
+- `LdapNameBuilder` constructs the DN and escapes special characters in **RDN values**; avoid raw concatenation like `"uid=" + uid + ",ou=people"`.
+- `DirContextAdapter` holds the DN and the set of attributes to send when creating the entry.
+- `ldapTemplate.bind(entry)` expresses the request to add an entry at that DN.
+- `mail` is added only if non-empty; schemas and business policies may impose additional constraints.
+- Java-side validation fails fast; the server remains the final authority checking schema, ACLs, and naming.
 
-Sau khi tạo thành công, entry có thể có nội dung:
+After creation succeeds, the entry may contain:
 
 ~~~ldif
 dn: uid=binh,ou=people,dc=example,dc=org
@@ -172,19 +172,19 @@ sn: Tran
 mail: binh@example.org
 ~~~
 
-### Nếu DN đã tồn tại thì sao?
+### What If the DN Already Exists?
 
-Tạo lại một entry có cùng DN thường khiến server trả về `entryAlreadyExists (68)`. `bind(...)` **không mặc nhiên là upsert**. Nếu API nghiệp vụ muốn tạo trùng trả về “đã tồn tại”, hãy xử lý lỗi đó riêng; không tự đổi lỗi tạo trùng thành `rebind(...)` vì việc thay thế có thể ghi đè thuộc tính hợp lệ của entry đã tồn tại.
+Creating another entry with the same DN typically causes the server to return `entryAlreadyExists (68)`. `bind(...)` is **not an implicit upsert**. If a business API expects duplicate creation to report "already exists", handle that error explicitly; do not automatically convert duplicate-creation errors into `rebind(...)`, because replacement can overwrite valid attributes on the existing entry.
 
-### Nếu parent chưa tồn tại?
+### What If the Parent Does Not Exist Yet?
 
-LDAP không tự sinh mọi OU cha. Nếu `ou=people` không tồn tại, việc tạo `uid=binh,ou=people` thường thất bại với mã `noSuchObject (32)`. Cần quản lý cây DIT, tạo parent hợp lệ trước, đồng thời kiểm tra quyền add theo ACL.
+LDAP does not auto-create every parent OU. If `ou=people` does not exist, creating `uid=binh,ou=people` usually fails with `noSuchObject (32)`. Manage the DIT structure, create valid parent entries beforehand, and verify add permissions per ACLs.
 
-## 5. `rebind(...)`: thay thế binding có chủ đích
+## 5. `rebind(...)`: Intentional Binding Replacement
 
-Khác với `bind` tạo mới, `rebind` là thao tác từ mô hình JNDI nhằm **thay binding tại một tên bằng đối tượng/dữ liệu mới**. Không nên hiểu nó như “sửa đúng một thuộc tính” hoặc “thêm field mà không ảnh hưởng field cũ”.
+Unlike `bind`, which creates a new entry, `rebind` comes from the JNDI model to **replace the binding at a name with a new object/data**. Do not treat it as "edit just one attribute" or "add a field without touching old fields".
 
-Ví dụ thay thế dữ liệu nhân viên Bình đã được ứng dụng quản lý đầy đủ (đặt phương thức sau trong lớp đã có `ldapTemplate` và `personDn(...)` từ mục 4):
+Example replacing employee Binh's data when fully managed by the application (place this method inside the class that already has `ldapTemplate` and `personDn(...)` from Section 4):
 
 ~~~java
 public void replacePerson(
@@ -212,19 +212,19 @@ public void replacePerson(
 }
 ~~~
 
-Với bài toán thay thế, cần kiểm tra kỹ:
+With replacement operations, carefully verify:
 
-- **Tập thuộc tính gửi lên**: nếu entry còn `telephoneNumber`, `description` hoặc thuộc tính mà dịch vụ khác quản lý, việc chỉ gửi `cn`, `sn`, `mail` có thể làm mất hoặc thay đổi dữ liệu đó tùy ngữ nghĩa rebind của provider/server.
-- **Dữ liệu bắt buộc**: schema vẫn yêu cầu các thuộc tính MUST và RDN hợp lệ.
-- **Quyền thao tác**: ACL có thể cho sửa một attribute nhưng không cho phép thay thế nội dung entry.
-- **Trạng thái entry ban đầu**: ngữ nghĩa JNDI của rebind khác một phép cập nhật có điều kiện “chỉ khi entry tồn tại”; cần kiểm tra hành vi khi DN chưa có với provider và phiên bản cụ thể.
-- **Cạnh tranh đồng thời**: giữa lúc ứng dụng đọc và gửi dữ liệu thay thế, một tác vụ khác có thể đã cập nhật entry.
+- **Attribute set sent**: if the entry also holds `telephoneNumber`, `description`, or attributes managed by another service, sending only `cn`, `sn`, and `mail` can lose or alter that data depending on provider/server rebind semantics.
+- **Mandatory data**: the schema still requires `MUST` attributes and a valid RDN.
+- **Operation permissions**: ACLs may permit modifying an attribute while forbidding replacing an entry's contents.
+- **Initial entry state**: JNDI `rebind` semantics differ from a conditional "update only if entry exists" operation; verify behavior when the DN does not exist with your specific provider and version.
+- **Concurrency**: between reading and sending replacement data, another task may have updated the entry.
 
-Không có một *LDAP rebind operation* độc lập tương đương chính xác về tên với giao thức LDAP Bind xác thực: `rebind` thuộc cách trừu tượng hóa naming của JNDI/Spring LDAP. Provider có thể thực hiện những thao tác LDAP phù hợp để đạt ngữ nghĩa đó; không tự suy ra tính nguyên tử hoặc tác động phụ của nó trên mọi server.
+There is no standalone *LDAP rebind operation* corresponding directly in name to the LDAP Bind authentication protocol operation: `rebind` comes from JNDI/Spring LDAP naming abstractions. The provider executes appropriate LDAP operations to achieve that semantics; do not assume atomicity or uniform side effects across all servers.
 
-### Ví dụ nguy cơ ghi đè dữ liệu
+### Example Risk of Overwriting Data
 
-Entry hiện có:
+Existing entry:
 
 ~~~text
 uid: binh
@@ -235,17 +235,17 @@ telephoneNumber: +84-28-123456
 description: Managed by HR
 ~~~
 
-Request HTTP chỉ muốn đổi email thành `binh.new@example.org`. Nếu ứng dụng tạo đối tượng replacement chỉ chứa `uid`, `cn`, `sn` và `mail` rồi gọi `rebind(...)`, thì `telephoneNumber` và `description` **có nguy cơ không được bảo toàn**. Với yêu cầu chỉ sửa email, chọn API sửa thuộc tính có phạm vi rõ ràng.
+An HTTP request only wants to change the email to `binh.new@example.org`. If the application builds a replacement object containing only `uid`, `cn`, `sn`, and `mail` and calls `rebind(...)`, then `telephoneNumber` and `description` **risk not being preserved**. When only editing email, choose an attribute modification API with a clearly scoped update.
 
-## 6. Sửa thuộc tính bằng `modifyAttributes(...)`
+## 6. Editing Attributes with `modifyAttributes(...)`
 
-Spring LDAP hỗ trợ đọc entry rồi cập nhật các thuộc tính được thay đổi. Khi chỉ cần sửa một trường, cách này thường phù hợp hơn rebind:
+Spring LDAP supports reading an entry and updating only the modified attributes. When you only need to change a single field, this is usually more appropriate than `rebind`:
 
 ~~~java
 import javax.naming.Name;
 import org.springframework.ldap.core.DirContextOperations;
 
-// Trong lớp có ldapTemplate và personDn(...) như mục 4:
+// Inside a class with ldapTemplate and personDn(...) as in Section 4:
 public void updateEmail(String uid, String newEmail) {
     if (newEmail == null || newEmail.isBlank()) {
         throw new IllegalArgumentException("Email is required");
@@ -258,21 +258,21 @@ public void updateEmail(String uid, String newEmail) {
 }
 ~~~
 
-Ý nghĩa từng bước:
+Step-by-step meaning:
 
-1. `lookupContext(dn)` lấy đối tượng context của entry hiện có.
-2. `setAttributeValue("mail", ...)` ghi nhận thay đổi trong context.
-3. `modifyAttributes(entry)` gửi thay đổi phù hợp đến LDAP server.
-4. Các thuộc tính không được thay đổi không phải là mục tiêu của lần cập nhật này.
-5. Server vẫn kiểm tra ACL, attribute syntax, tính đơn trị và các ràng buộc khác.
+1. `lookupContext(dn)` fetches the context object of the existing entry.
+2. `setAttributeValue("mail", ...)` records the change in the context.
+3. `modifyAttributes(entry)` sends the appropriate modification to the LDAP server.
+4. Unchanged attributes are not targeted by this update.
+5. The server still enforces ACLs, attribute syntax, single-value rules, and other constraints.
 
-**Lưu ý về đồng thời:** cách đọc rồi sửa không tự động chống tình huống hai request cùng cập nhật. Nếu nghiệp vụ đòi hỏi phát hiện xung đột, cần cơ chế kiểm soát phiên bản/điều kiện theo khả năng LDAP server và hợp đồng cập nhật của ứng dụng.
+**Concurrency note:** read-then-modify does not automatically protect against two concurrent requests updating the same entry. If business logic requires conflict detection, use version/condition controls supported by the LDAP server and your application's update contract.
 
-Không nên nhầm `modifyAttributes` với `rename`. Khi đổi `uid=binh` thành `uid=binh2` hoặc chuyển sang OU khác, DN thay đổi và có thể ảnh hưởng các tham chiếu; hãy sử dụng cơ chế Modify DN hoặc `rename(...)` thích hợp.
+Do not confuse `modifyAttributes` with `rename`. When changing `uid=binh` to `uid=binh2` or moving to a different OU, the DN changes and can affect references; use Modify DN or `rename(...)` appropriately.
 
-## 7. `unbind(...)`: xóa entry
+## 7. `unbind(...)`: Deleting an Entry
 
-`LdapTemplate.unbind(...)` loại bỏ entry tại DN được chỉ định. Với người dùng Bình:
+`LdapTemplate.unbind(...)` removes the entry at the specified DN. For user Binh:
 
 ~~~java
 public void deletePerson(String uid) {
@@ -281,22 +281,22 @@ public void deletePerson(String uid) {
 }
 ~~~
 
-Giả sử `ContextSource.base` là `dc=example,dc=org`, thao tác xóa nhắm tới:
+Assuming `ContextSource.base` is `dc=example,dc=org`, the delete operation targets:
 
 ~~~text
 uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Điều kiện thường gặp:
+Common preconditions:
 
-- Entry tồn tại tại DN đó.
-- Tài khoản dịch vụ có quyền xóa entry.
-- Entry đang là **leaf** (không có con).
-- Server không đặt thêm chính sách hoặc ràng buộc ngăn xóa.
+- The entry exists at that DN.
+- The service account has delete permissions on the entry.
+- The entry is a **leaf** (has no children).
+- The server has no additional policies or constraints preventing deletion.
 
-### Không xóa trực tiếp container còn con
+### Do Not Directly Delete a Container That Still Has Children
 
-Nếu cây như sau:
+If the tree is:
 
 ~~~text
 dc=example,dc=org
@@ -305,13 +305,13 @@ dc=example,dc=org
     └── uid=binh
 ~~~
 
-thì `ldapTemplate.unbind("ou=people")` thông thường bị từ chối vì entry `ou=people` còn có con. LDAP result code thường gặp là `notAllowedOnNonLeaf (66)`.
+then `ldapTemplate.unbind("ou=people")` is normally rejected because `ou=people` still has child entries. The typical LDAP result code is `notAllowedOnNonLeaf (66)`.
 
-Không coi xóa OU là một phép xóa đệ quy mặc định. Nếu ứng dụng cần xóa cả nhánh, phải có nghiệp vụ riêng để xác nhận phạm vi, xử lý entry con và bảo vệ dữ liệu. Một số server hỗ trợ cơ chế subtree delete riêng, nhưng không nên mặc định server nào cũng hỗ trợ hoặc cho phép.
+Do not treat deleting an OU as a recursive delete by default. If the application needs to remove an entire branch, implement a dedicated workflow to confirm scope, handle child entries, and protect data. Some servers support a subtree delete control, but do not assume every server supports or permits it.
 
-### Xóa entry không tự bảo đảm xóa tham chiếu nhóm
+### Deleting an Entry Does Not Automatically Clean Up Group References
 
-Giả sử nhóm:
+Suppose there is a group:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -320,25 +320,25 @@ cn: developers
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Việc xóa `uid=binh` không tự đồng nghĩa thuộc tính `member` ở nhóm được làm sạch. Điều đó phụ thuộc cơ chế duy trì tính toàn vẹn tham chiếu mà server được cấu hình. Cần xem ảnh hưởng tới nhóm, policy cấp quyền, audit và các hệ thống lưu DN.
+Deleting `uid=binh` does not automatically mean the `member` attribute on the group is cleaned up. That depends on referential integrity mechanisms configured on the server. Evaluate the impact on groups, authorization policies, audits, and systems storing DNs.
 
-## 8. Chọn API theo yêu cầu nghiệp vụ
+## 8. Choosing an API Based on Business Requirements
 
-| Yêu cầu | Phương thức nên dùng | Vì sao |
+| Requirement | Recommended Method | Why |
 | --- | --- | --- |
-| Tạo mới một người dùng chưa tồn tại | `bind(...)` | Thêm entry tại DN |
-| Chỉ sửa email hoặc số điện thoại | `modifyAttributes(...)` | Cập nhật thuộc tính có chọn lọc |
-| Thay toàn bộ binding khi có bộ dữ liệu thay thế được kiểm soát | `rebind(...)` | Diễn đạt ý định thay thế; cần kiểm tra provider |
-| Xóa một leaf entry được phép | `unbind(...)` | Xóa theo DN |
-| Đổi RDN hoặc chuyển OU | `rename(...)` / Modify DN | Thay tên/vị trí entry |
-| Kiểm tra mật khẩu người dùng | `authenticate(...)` hoặc cơ chế LDAP Bind | Xác thực, không phải CRUD entry |
+| Create a new user that does not yet exist | `bind(...)` | Adds an entry at a DN |
+| Edit only email or phone number | `modifyAttributes(...)` | Selectively updates attributes |
+| Replace an entire binding with controlled replacement data | `rebind(...)` | Expresses replacement intent; verify provider behavior |
+| Delete an authorized leaf entry | `unbind(...)` | Deletes by DN |
+| Rename an RDN or move to another OU | `rename(...)` / Modify DN | Changes entry name/location |
+| Verify a user's password | `authenticate(...)` or LDAP Bind mechanism | Authentication, not entry CRUD |
 
-Không có một API “tốt nhất cho mọi trường hợp”. Việc chọn phương thức phải phản ánh **ngữ nghĩa nghiệp vụ** và quyền cụ thể của tài khoản LDAP; đừng sử dụng `rebind` chỉ vì muốn tránh xử lý lỗi entry đã tồn tại.
-## 9. Đưa thao tác vào service: kiểm soát DN và dữ liệu
+There is no single "best API for every case". Choosing a method must reflect **business semantics** and the LDAP account's specific permissions; never use `rebind` just to avoid handling entry-already-exists errors.
+## 9. Placing Operations in a Service: Controlling DNs and Data
 
-Trong ứng dụng thật, controller không nên tự nhận DN bất kỳ từ request rồi đưa thẳng vào `unbind(...)` hoặc `rebind(...)`. Một tầng service rõ ràng giúp giới hạn thao tác trong nhánh `ou=people` và chuyển đổi tham số nghiệp vụ thành DN hợp lệ.
+In a real application, a controller should not accept an arbitrary DN from a request and pass it straight into `unbind(...)` or `rebind(...)`. A clear service layer restricts operations to the `ou=people` branch and converts business parameters into valid DNs.
 
-Ví dụ service kiểm soát ba thao tác chính:
+Example service controlling the three main operations:
 
 ~~~java
 import javax.naming.Name;
@@ -361,7 +361,7 @@ public class EmployeeDirectoryService {
         ldapTemplate.bind(makeEntry(uid, cn, sn));
     }
 
-    // Chỉ dùng nếu ứng dụng thực sự muốn thay thế binding.
+    // Use only if the application genuinely intends to replace the binding.
     public void replace(String uid, String cn, String sn) {
         validatePerson(uid, cn, sn);
         ldapTemplate.rebind(makeEntry(uid, cn, sn));
@@ -403,97 +403,97 @@ public class EmployeeDirectoryService {
 }
 ~~~
 
-Code này dùng chung một quy tắc xây DN cho tạo, thay và xóa; một giá trị UID chứa ký tự đặc biệt được xử lý bằng builder hiểu cú pháp DN. Tuy nhiên đây vẫn là **ví dụ giáo dục**: chưa có phân quyền người gọi, chính sách duyệt xóa, quy tắc duy nhất ngoài DN, giới hạn dữ liệu đầy đủ, xử lý lỗi hoặc audit.
+This code shares one DN-building rule for creation, replacement, and deletion; a UID value containing special characters is handled by a builder that understands DN syntax. However, this remains an **educational example**: it lacks caller authorization, deletion approval policies, uniqueness rules beyond DN, complete data constraints, error handling, and auditing.
 
-Đặc biệt, phương thức `replace(...)` ở đây cố ý tái tạo entry chỉ từ vài trường; **không dùng trực tiếp trên entry production nếu có thêm attributes phải bảo toàn**. Khi chỉ cập nhật `mail` hoặc `telephoneNumber`, dùng `modifyAttributes(...)` như mục 6.
+In particular, the `replace(...)` method here intentionally recreates an entry from only a few fields; **do not use it directly on production entries that have additional attributes to preserve**. When updating only `mail` or `telephoneNumber`, use `modifyAttributes(...)` as in Section 6.
 
-### Bảo vệ dữ liệu khi API nhận input từ người dùng
+### Protecting Data When APIs Accept User Input
 
-Một endpoint như `DELETE /directory/people/{uid}` chỉ nên ánh xạ `uid` thành DN nằm trong một OU đã định. Không để client gửi trực tiếp một DN như `cn=app-writer,ou=services,...` để xóa. Ngoài định dạng DN, cần:
+An endpoint like `DELETE /directory/people/{uid}` should only map `uid` to a DN inside a fixed OU. Do not let clients submit a raw DN like `cn=app-writer,ou=services,...` for deletion. Beyond DN formatting, you also need:
 
-- Kiểm tra người gọi có quyền nghiệp vụ xóa người dùng đó hay không.
-- Chỉ cho phép thao tác trên đúng nhánh dữ liệu, theo ACL server và quy tắc service.
-- Xác định quan hệ với các nhóm LDAP, tài khoản ứng dụng và quy trình nghỉ việc.
-- Có audit phù hợp, nhưng không log mật khẩu, secret hoặc các thuộc tính nhạy cảm.
-- Với thao tác có tác động lớn, dùng quy trình xác nhận hay phê duyệt của hệ thống.
+- To verify the caller has business authorization to delete that user.
+- To permit operations only on the intended data branch, aligned with server ACLs and service rules.
+- To determine relationships with LDAP groups, application accounts, and offboarding workflows.
+- Proper auditing, without logging passwords, secrets, or sensitive attributes.
+- Confirmation or approval workflows for high-impact operations.
 
-**Escape DN** khác **escape LDAP filter**: `LdapNameBuilder` dành cho DN/RDN; `LdapQueryBuilder` và filter builder dành cho filter assertion. Một hàm escape không thay thế cho loại còn lại.
+**DN escaping** differs from **LDAP filter escaping**: `LdapNameBuilder` is for DNs/RDNs; `LdapQueryBuilder` and filter builders are for filter assertions. One escaping function cannot substitute for the other.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Thao tác | Tình huống | LDAP result code điển hình | Cách điều tra |
+| Operation | Scenario | Typical LDAP Result Code | How to Investigate |
 | --- | --- | --- | --- |
-| `bind` | DN đã tồn tại | `entryAlreadyExists (68)` | Kiểm tra quy tắc tạo trùng và DN |
-| `bind` | Parent DN không tồn tại | `noSuchObject (32)` | Kiểm tra cấu trúc DIT và base tương đối |
-| `bind/rebind` | Thiếu `cn`, `sn` hoặc sai object class | `objectClassViolation (65)` | Kiểm tra `MUST`, `MAY` và kế thừa class |
-| `bind/rebind` | Thuộc tính có cú pháp hoặc số giá trị không hợp lệ | `invalidAttributeSyntax (21)` hoặc `constraintViolation (19)` | Xem attribute type/schema server |
-| `bind/rebind/unbind` | Bind account không đủ quyền | `insufficientAccessRights (50)` | Kiểm tra ACL và danh tính kết nối |
-| `unbind` | Entry còn con | `notAllowedOnNonLeaf (66)` | Xác định các entry con trong nhánh |
-| `unbind` | DN không tồn tại | `noSuchObject (32)` | Kiểm tra DN; chọn chính sách 404/idempotent |
-| Bất kỳ | Mất kết nối hoặc lỗi TLS | Exception kết nối, timeout, handshake | Kiểm tra server, hostname, TLS, pool |
+| `bind` | DN already exists | `entryAlreadyExists (68)` | Check duplicate creation rules and DN |
+| `bind` | Parent DN does not exist | `noSuchObject (32)` | Check DIT structure and relative base |
+| `bind/rebind` | Missing `cn`, `sn`, or invalid object class | `objectClassViolation (65)` | Check `MUST`, `MAY`, and class inheritance |
+| `bind/rebind` | Attribute syntax or value count is invalid | `invalidAttributeSyntax (21)` or `constraintViolation (19)` | Inspect attribute type/server schema |
+| `bind/rebind/unbind` | Bind account lacks permissions | `insufficientAccessRights (50)` | Check ACLs and connection identity |
+| `unbind` | Entry still has children | `notAllowedOnNonLeaf (66)` | Identify child entries under the branch |
+| `unbind` | DN does not exist | `noSuchObject (32)` | Check DN; choose 404/idempotent policy |
+| Any | Connection loss or TLS error | Connection, timeout, or handshake exception | Check server, hostname, TLS, pool |
 
-Đây là các mã lỗi **thường gặp**, không phải cam kết duy nhất: server có thể trả về một lỗi khác khi nhiều ràng buộc đồng thời bị vi phạm hoặc khi ACL cố ý che thông tin tồn tại của entry.
+These are **common** error codes, not the only possible ones: a server may return a different code when multiple constraints are violated simultaneously or when ACLs intentionally conceal an entry's existence.
 
-Spring LDAP chuyển nhiều exception từ JNDI sang hệ thống exception của thư viện. Trong xử lý lỗi, ưu tiên loại exception hoặc mã phản hồi đã được xác định, không phụ thuộc vào toàn bộ chuỗi thông báo riêng của một LDAP server.
+Spring LDAP translates many JNDI exceptions into its library exception hierarchy. In error handling, rely on the exception type or defined result codes rather than depending on the exact message string of one LDAP server.
 
-### Tạo mới và xóa có “idempotent” không?
+### Are Creation and Deletion "Idempotent"?
 
-- Gọi `bind` tạo cùng DN lần đầu có thể thành công; gọi lần hai thường lỗi trùng DN. Vì vậy không mặc định `bind` là thao tác có thể retry vô điều kiện.
-- Gọi `unbind` lần đầu có thể xóa thành công; gọi lại có thể lỗi không tồn tại. API nghiệp vụ có thể quy định một yêu cầu xóa lặp trả trạng thái “đã xóa”, nhưng đó là **quyết định của service**, không phải bảo đảm mặc định của LDAP.
-- `rebind` có thể ghi lại dữ liệu cũ lên một entry đã được người khác cập nhật; retry không được thiết kế kỹ có nguy cơ mất cập nhật.
+- Calling `bind` to create the same DN may succeed the first time; calling it a second time typically fails with duplicate DN. Thus, do not assume `bind` can be retried unconditionally.
+- Calling `unbind` the first time may delete the entry; calling it again may fail with not-found. A business API may specify that repeated deletion returns an "already deleted" status, but that is a **service decision**, not a default LDAP guarantee.
+- `rebind` can overwrite an entry that someone else updated with stale data; poorly designed retries risk lost updates.
 
-Nếu mạng đứt giữa lúc server thực hiện thao tác và client nhận phản hồi, ứng dụng có thể **không biết chắc thao tác đã thành công hay chưa**. Để phục hồi, đọc lại entry bằng quyền phù hợp trước khi quyết định retry. Không giả định chuỗi nhiều thao tác LDAP là giao dịch cơ sở dữ liệu có rollback tự động.
+If the network drops between the server executing the operation and the client receiving the response, the application may **not know for sure whether the operation succeeded**. To recover, re-read the entry with appropriate permissions before deciding to retry. Do not assume a sequence of LDAP operations forms a database transaction with automatic rollback.
 
-### Khác biệt giữa lỗi bind xác thực và lỗi thêm entry
+### Difference Between Authentication Bind Errors and Entry-Creation Errors
 
-Một thông báo `invalidCredentials (49)` thường liên quan tới giai đoạn xác thực LDAP khi lấy context; còn `entryAlreadyExists (68)` thường liên quan đến thao tác thêm entry. Cả hai có thể xuất hiện khi service gọi `ldapTemplate.bind(entry)`, nhưng tại **những lớp khác nhau của luồng thực thi**. Hãy phân biệt lỗi kết nối/xác thực trước khi xét schema, DN và quyền của thao tác ghi.
+An `invalidCredentials (49)` error usually relates to the LDAP authentication phase when acquiring a context, whereas `entryAlreadyExists (68)` relates to adding an entry. Both can surface when a service calls `ldapTemplate.bind(entry)`, but at **different layers of the execution flow**. Separate connection/authentication errors before examining schema, DN, and write permissions.
 
-## 11. TLS, pooling và kiểm soát thao tác ghi
+## 11. TLS, Pooling, and Write Operation Controls
 
-Khi `LdapTemplate` chạy `bind/rebind/unbind`, nó lấy context từ `ContextSource`. Tài khoản bind mặc định và mật khẩu phải được quản lý đúng; với simple bind, ứng dụng cần **LDAPS hoặc StartTLS với kiểm tra chứng chỉ** để bảo vệ credential và dữ liệu trao đổi.
+When `LdapTemplate` executes `bind/rebind/unbind`, it acquires a context from `ContextSource`. The default bind account and password must be managed properly; with simple bind, applications need **LDAPS or StartTLS with certificate verification** to protect credentials and exchanged data.
 
-Các điểm vận hành:
+Operational checkpoints:
 
-1. **Credential:** dùng tài khoản ứng dụng riêng có quyền giới hạn. Không hardcode password; lấy từ nguồn bí mật phù hợp.
-2. **TLS:** xác minh certificate chain và hostname; không tắt kiểm tra chứng chỉ khi gặp lỗi handshake.
-3. **Pooling:** kiểm tra tương thích giữa kiểu bind, TLS/StartTLS và pooling; không trộn context của các danh tính khác nhau.
-4. **Rotation:** khi password dịch vụ thay đổi, cần làm mới `ContextSource`/runtime và các kết nối đang dùng credential cũ theo chiến lược hệ thống.
-5. **Timeout:** phân biệt timeout kết nối với timeout thao tác; giới hạn retry và giám sát lỗi mạng.
-6. **Quyền:** cấp quyền thêm/sửa/xóa cụ thể trên OU cần thiết, thay vì toàn bộ naming context.
+1. **Credentials:** use a dedicated application account with restricted permissions. Do not hardcode passwords; retrieve them from an appropriate secret store.
+2. **TLS:** verify the certificate chain and hostname; do not disable certificate checks when encountering handshake errors.
+3. **Pooling:** verify compatibility among bind type, TLS/StartTLS, and pooling; do not mix contexts of different identities.
+4. **Rotation:** when the service password changes, refresh `ContextSource`/runtime and active connections using the old credential according to your system strategy.
+5. **Timeouts:** distinguish connection timeouts from operation timeouts; bound retries and monitor network errors.
+6. **Permissions:** grant specific add/modify/delete permissions on the required OU rather than the entire naming context.
 
-Cấu hình `ContextSource.base` giúp biểu diễn DN ngắn gọn, nhưng **không phải hàng rào phân quyền**. LDAP ACL ở server mới là cơ chế quyết định entry nào và attribute nào ứng dụng có thể thay đổi.
+Configuring `ContextSource.base` keeps DNs concise, but it is **not an authorization boundary**. LDAP ACLs on the server are what enforce which entries and attributes an application may modify.
 
-## 12. Kiểm thử trên LDAP server dành riêng cho lab
+## 12. Testing on a Dedicated Lab LDAP Server
 
-Để kiểm thử thực tế, hãy chuẩn bị một server thử nghiệm có schema và DIT phù hợp, `ou=people` tồn tại và tài khoản thử nghiệm được quyền tạo/xóa entry trong một nhánh giới hạn. Không chạy thử tạo hoặc xóa vào dữ liệu nhân viên thật.
+For realistic testing, prepare a test server with an appropriate schema and DIT where `ou=people` exists and the test account can create/delete entries in a restricted branch. Never test creating or deleting against real employee data.
 
-Giả sử `uid=binh,ou=people,dc=example,dc=org` chưa tồn tại:
+Suppose `uid=binh,ou=people,dc=example,dc=org` does not yet exist:
 
-| Bước | Thao tác | Kết quả kỳ vọng |
+| Step | Operation | Expected Result |
 | --- | --- | --- |
-| 1 | `bind` tạo Bình với `uid`, `cn`, `sn` | Entry xuất hiện |
-| 2 | `lookup` hoặc `search` xác nhận attributes | Đọc được entry đã tạo |
-| 3 | `bind` lại cùng DN | Bị từ chối trùng DN |
-| 4 | `modifyAttributes` thêm hoặc đổi `mail` | Chỉ thay thuộc tính theo ý định |
-| 5 | `rebind` với bộ dữ liệu thay thế có kiểm soát | Quan sát chính xác tác động lên attributes hiện hữu |
-| 6 | `unbind` entry Bình | Xóa thành công nếu entry là leaf và được phép |
-| 7 | `unbind` thêm lần nữa | Xử lý lỗi không tồn tại theo chính sách |
-| 8 | Thử xóa một OU đang có entry con, trong môi trường lab | Server thường từ chối bằng non-leaf |
+| 1 | `bind` to create Binh with `uid`, `cn`, `sn` | Entry appears |
+| 2 | `lookup` or `search` to confirm attributes | Newly created entry can be read |
+| 3 | `bind` the same DN again | Rejected as duplicate DN |
+| 4 | `modifyAttributes` to add or update `mail` | Only the intended attribute changes |
+| 5 | `rebind` with a controlled replacement dataset | Observe exact impact on existing attributes |
+| 6 | `unbind` Binh's entry | Deletes successfully if leaf and permitted |
+| 7 | `unbind` a second time | Handles not-found error per policy |
+| 8 | Attempt deleting an OU with child entries, in a lab environment | Server typically rejects with non-leaf error |
 
-Một test có giá trị cần xác minh thêm:
+A thorough test should also verify:
 
-- **DN đúng:** entry nằm dưới `ou=people`; không lặp suffix của `ContextSource.base`.
-- **Schema đúng:** `objectClass`, các attribute MUST và RDN có giá trị hợp lệ.
-- **ACL đúng:** tài khoản không thể thao tác ngoài nhánh được phép, kể cả khi DN đầu vào hợp cú pháp.
-- **Semantics provider:** `rebind` giữ, thay hoặc loại bỏ attributes nào; kiểm tra trên server thật hoặc server kiểm thử tương thích.
-- **Xử lý lỗi:** tạo trùng, thiếu parent, sai schema, non-leaf, thiếu quyền và lỗi kết nối được phân biệt rõ.
-- **Dọn dữ liệu:** chỉ xóa entry do bài test tạo ra; không dùng xóa subtree rộng để dọn thử nghiệm.
+- **Correct DN:** entry sits under `ou=people`; no duplicated `ContextSource.base` suffix.
+- **Valid schema:** `objectClass`, `MUST` attributes, and RDN have valid values.
+- **Proper ACLs:** the account cannot operate outside permitted branches even when input DNs are syntactically valid.
+- **Provider semantics:** which attributes `rebind` keeps, replaces, or removes; verify on a real server or compatible test server.
+- **Error handling:** duplicate creation, missing parent, schema violation, non-leaf, insufficient permissions, and connection errors are clearly distinguished.
+- **Data cleanup:** delete only entries created by the test; do not use broad subtree deletes to clean up test runs.
 
-Test mock `LdapTemplate` có thể kiểm tra việc service chọn đúng phương thức, nhưng không xác minh ngữ nghĩa JNDI provider, schema LDAP, ACL và quy tắc server. Với chức năng ghi, nên có integration test trên thư mục thử nghiệm phù hợp để phát hiện những khác biệt đó.
+Unit tests mocking `LdapTemplate` can check whether the service calls the right method, but they do not verify JNDI provider semantics, LDAP schemas, ACLs, or server rules. For write operations, run integration tests against an appropriate test directory to catch those differences.
 
-## 13. Bài tập chọn thao tác đúng
+## 13. Exercise: Choosing the Right Operation
 
-Giả sử hệ thống quản lý `uid=an,ou=people,dc=example,dc=org` và nhóm:
+Suppose the system manages `uid=an,ou=people,dc=example,dc=org` and a group:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -502,60 +502,60 @@ cn: developers
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Hãy chọn phương thức phù hợp với yêu cầu:
+Choose the method that matches each requirement:
 
-| Yêu cầu | Lựa chọn |
+| Requirement | Choice |
 | --- | --- |
-| 1. Thêm entry `uid=lan` chưa tồn tại | ? |
-| 2. Chỉ thay `mail` của An, giữ các attributes khác | ? |
-| 3. Thay toàn bộ binding bằng dữ liệu đã kiểm soát | ? |
-| 4. Xóa `uid=an` khi entry là leaf và được phép | ? |
-| 5. Đổi RDN từ `uid=an` sang `uid=an2` | ? |
-| 6. Xác thực password của An | ? |
-| 7. Xóa `ou=people` dù vẫn còn nhiều con | ? |
+| 1. Add a non-existent entry `uid=lan` | ? |
+| 2. Change only An's `mail`, keeping all other attributes | ? |
+| 3. Replace the entire binding with controlled data | ? |
+| 4. Delete `uid=an` when it is a leaf entry and permitted | ? |
+| 5. Change the RDN from `uid=an` to `uid=an2` | ? |
+| 6. Verify An's password | ? |
+| 7. Delete `ou=people` while it still has many children | ? |
 
-**Đáp án có giải thích:**
+**Answers with Explanations:**
 
-1. **`bind(...)`** để tạo entry mới, chuẩn bị DN, object class, các MUST và quyền add.
-2. **`modifyAttributes(...)`** vì chỉ cần thay một attribute.
-3. **`rebind(...)`** khi chủ đích thay thế và đã hiểu dữ liệu đầy đủ/ngữ nghĩa provider.
-4. **`unbind(...)`** để xóa theo DN sau khi đánh giá ACL và tham chiếu nhóm.
-5. **`rename(...)` / Modify DN**, vì đây là thay đổi tên/vị trí chứ không phải rebind thông thường.
-6. **`authenticate(...)` hoặc LDAP Bind xác thực; không dùng `LdapTemplate.bind(...)`.**
-7. Không dùng unbind thông thường để xóa non-leaf; phải xử lý nhánh và dùng quy trình xóa được kiểm soát khi thực sự cần.
+1. **`bind(...)`** to create a new entry, preparing the DN, object classes, `MUST` attributes, and add permissions.
+2. **`modifyAttributes(...)`** because only one attribute needs to change.
+3. **`rebind(...)`** when replacement is intentional and full data/provider semantics are understood.
+4. **`unbind(...)`** to delete by DN after evaluating ACLs and group references.
+5. **`rename(...)` / Modify DN**, since this changes the entry's name/location rather than performing a standard rebind.
+6. **`authenticate(...)` or an authentication LDAP Bind; do not use `LdapTemplate.bind(...)`.**
+7. Do not use standard `unbind` to delete a non-leaf entry; process the branch and use a controlled deletion workflow if truly required.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Vì sao `ldapTemplate.bind(entry)` bị từ chối dù ứng dụng đã xác thực bằng tài khoản dịch vụ?
+**Question 1.** Why can `ldapTemplate.bind(entry)` be rejected even though the application already authenticated with its service account?
 
-*Đáp án:* Xác thực danh tính là điều kiện riêng; thao tác add còn phụ thuộc ACL, DN, parent và schema.
+*Answer:* Identity authentication is a separate step; adding an entry also depends on ACLs, DN, parent existence, and schema.
 
-**Câu 2.** Vì sao `rebind` không phải lựa chọn mặc định để thay email?
+**Question 2.** Why is `rebind` not the default choice for changing an email address?
 
-*Đáp án:* Nó mang ý định thay binding, có thể tác động đến attributes khác nếu dữ liệu thay thế không đầy đủ. `modifyAttributes` diễn đạt tốt hơn phạm vi sửa.
+*Answer:* It expresses binding-replacement intent and can affect other attributes if replacement data is incomplete. `modifyAttributes` better expresses the modification scope.
 
-**Câu 3.** Xóa `uid=an` có bảo đảm xóa DN của An khỏi `member` trong nhóm không?
+**Question 3.** Does deleting `uid=an` guarantee An's DN is removed from `member` in groups?
 
-*Đáp án:* Không thể mặc định. Cần kiểm tra tính năng quản lý tham chiếu và chính sách LDAP server.
+*Answer:* You cannot assume so. Check the LDAP server's referential integrity features and policies.
 
-**Câu 4.** Lỗi timeout sau khi gửi unbind có chứng minh entry vẫn còn không?
+**Question 4.** Does a timeout error after sending `unbind` prove the entry still exists?
 
-*Đáp án:* Không. Phản hồi có thể bị mất sau khi server đã xóa; phải kiểm tra trạng thái trước khi lặp lại.
+*Answer:* No. The response may have been lost after the server deleted the entry; check state before retrying.
 
-**Câu 5.** Vì sao không thể thay `LdapNameBuilder` bằng `LdapQueryBuilder` để tạo DN?
+**Question 5.** Why can't `LdapNameBuilder` be replaced with `LdapQueryBuilder` to construct a DN?
 
-*Đáp án:* DN/RDN và search filter là hai cú pháp khác nhau; mỗi builder xử lý dạng escape và cấu trúc riêng.
+*Answer:* DNs/RDNs and search filters use two different syntaxes; each builder handles distinct escaping rules and structures.
 
-## 14. Ghi nhớ
+## 14. Summary
 
-- **`LdapTemplate.bind(...)` tạo entry**, khác với thao tác **LDAP Bind** dùng để xác thực. **`rebind(...)` thay binding**, **`unbind(...)` xóa entry**.
-- Khi chỉ cập nhật một vài thuộc tính, **ưu tiên `modifyAttributes(...)`**. Chỉ sử dụng `rebind(...)` khi có ý định thay thế rõ ràng và biết tác động tới attributes.
-- DN đưa vào các thao tác thường **tương đối với base của `ContextSource`**. Dùng `LdapNameBuilder` cho RDN động; không lặp suffix hoặc đưa raw DN không được kiểm soát vào API ghi.
-- Tạo entry cần parent tồn tại, DN chưa trùng, schema hợp lệ và quyền add. Xóa thường chỉ áp dụng trực tiếp cho **leaf entry** có quyền delete.
-- Xác thực và phân quyền là hai lớp khác nhau. Spring LDAP quản lý kết nối/JNDI và exception, còn server kiểm tra schema, ACL và chính sách.
-- Dùng kết nối TLS đã xác minh chứng chỉ, quản lý secret và quyền tối thiểu, kiểm thử chức năng ghi trên thư mục lab trước khi vận hành; tránh retry mù khi mất phản hồi.
+- **`LdapTemplate.bind(...)` creates an entry**, unlike the **LDAP Bind** protocol operation used for authentication. **`rebind(...)` replaces a binding**, and **`unbind(...)` deletes an entry**.
+- When updating only a few attributes, **prefer `modifyAttributes(...)`**. Use `rebind(...)` only when replacement is clearly intended and its effect on attributes is known.
+- DNs passed to operations are usually **relative to the `ContextSource` base**. Use `LdapNameBuilder` for dynamic RDNs; do not duplicate suffixes or pass uncontrolled raw DNs into write APIs.
+- Creating an entry requires an existing parent, non-duplicate DN, valid schema, and add permissions. Deletion typically applies directly only to **leaf entries** with delete permissions.
+- Authentication and authorization are two separate layers. Spring LDAP manages connections/JNDI and exceptions, while the server enforces schemas, ACLs, and policies.
+- Use TLS connections with verified certificates, manage secrets and least-privilege permissions, test write operations on a lab directory before production, and avoid blind retries when responses are lost.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)
 - [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511)

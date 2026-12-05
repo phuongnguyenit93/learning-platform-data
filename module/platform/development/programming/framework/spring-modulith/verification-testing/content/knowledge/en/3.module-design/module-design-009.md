@@ -1,154 +1,154 @@
-# Định danh dependency hợp lệ giữa các module
+# Identifying Valid Dependencies Between Modules
 
-Một ứng dụng Spring Modulith có thể có các module `ordering`, `inventory`, `billing` và `notification` với package rõ ràng, nhưng kiến trúc vẫn khó bảo trì nếu chưa biết **module nào được phép phụ thuộc vào module nào, để làm gì và qua bề mặt nào**. Việc một class Java `public` có thể được `import` không chứng minh tham chiếu đó hợp lệ về nghiệp vụ. Ngược lại, một luồng có sự kiện đi từ `ordering` tới `billing` không có nghĩa mã nguồn `ordering` phải phụ thuộc vào lớp xử lý của `billing`.
+A Spring Modulith application may have `ordering`, `inventory`, `billing`, and `notification` modules with tidy packages, yet its architecture remains hard to maintain if you do not know **which module is permitted to depend on which module, for what purpose, and through which surface**. Just because a Java `public` class can be imported does not prove that reference is valid for the business. Conversely, an event flowing from `ordering` to `billing` does not mean `ordering`'s source code should depend on `billing`'s handler classes.
 
-Bài học **“Định danh dependency hợp lệ giữa các module”** thuộc chương **Thiết kế module** trong **SPRING_MODULITH_VERIFICATION_TESTING**. Ta sẽ xác định và ghi lại quan hệ phụ thuộc được phép dưới dạng **module nguồn → module đích → giao diện được công bố → lý do nghiệp vụ**, rồi kiểm chứng bằng `ApplicationModules.verify()`. Quy tắc kiến trúc này được kết hợp với `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, cùng quality gate CI để ngăn phụ thuộc sai tái xuất hiện.
+The lesson **"Identifying Valid Dependencies Between Modules"** belongs to the **Module Design** chapter in **SPRING_MODULITH_VERIFICATION_TESTING**. We will identify and document permitted dependency relationships in the form **source module → target module → published interface → business reason**, then verify them with `ApplicationModules.verify()`. These architectural rules combine with `@ApplicationModuleTest`, event, database, and integration tests, plus CI quality gates to stop invalid dependencies from reappearing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **phụ thuộc mã nguồn**, **luồng gọi lúc chạy**, **luồng sự kiện** và **phụ thuộc qua dữ liệu/hạ tầng**.
-2. Xác định **bên phụ thuộc (source)**, **bên được phụ thuộc (target)** và **đường truy cập cụ thể** của một quan hệ.
-3. Phân loại quan hệ hợp lệ theo **trách nhiệm nghiệp vụ**, **bề mặt API**, **chiều phụ thuộc**, **chu trình** và **mức kết dính**.
-4. Khai báo `@NamedInterface` và `@ApplicationModule(allowedDependencies = ...)` cho các quan hệ được phép.
-5. Dùng `ApplicationModules.verify()` làm bài kiểm thử kiến trúc và nhận biết loại vấn đề mà công cụ không tự phát hiện.
-6. Xây dựng ma trận phụ thuộc, kịch bản kiểm thử module/sự kiện/database/tích hợp và quality gate trong CI.
+1. Distinguish **source-code dependencies**, **runtime call flows**, **event flows**, and **data/infrastructure dependencies**.
+2. Identify the **source (caller)**, **target (callee)**, and **exact access path** of a relationship.
+3. Classify valid relationships by **business ownership**, **API surface**, **dependency direction**, **cycles**, and **coupling**.
+4. Declare `@NamedInterface` and `@ApplicationModule(allowedDependencies = ...)` for permitted relationships.
+5. Use `ApplicationModules.verify()` as an architecture test and recognize issues the tool cannot detect on its own.
+6. Build a dependency matrix, module/event/database/integration test scenarios, and CI quality gates.
 
-## 2. Dependency là gì trong một modular monolith?
+## 2. What Is a Dependency in a Modular Monolith?
 
-Trong ứng dụng nhiều module, một **dependency** (quan hệ phụ thuộc) có nghĩa một phần của module nguồn cần biết, sử dụng hoặc trông đợi điều gì đó do module đích cung cấp. Cần tách các kiểu quan hệ thay vì gộp tất cả thành một mũi tên trên sơ đồ.
+In a multi-module application, a **dependency** means one part of a source module needs to know about, use, or rely on something provided by a target module. Separate the kinds of relationships instead of collapsing them all into one arrow on a diagram.
 
-| Loại quan hệ | Ví dụ | Hệ quả thiết kế |
+| Relationship type | Example | Design implication |
 | --- | --- | --- |
-| **Phụ thuộc kiểu/mã nguồn** | `ordering` import `inventory.api.InventoryReservations` | Trình biên dịch và kiểm chứng kiến trúc nhận thấy sự phụ thuộc giữa các module |
-| **Gọi phương thức đồng bộ** | `ordering` gọi `inventory.reserve(...)` | Module nguồn cần kết quả ngay; phải định nghĩa lỗi, transaction và thời gian chờ |
-| **Sự kiện** | `ordering` phát `OrderPlaced`; `billing` lắng nghe | Dòng sự kiện lúc chạy đi theo một chiều; kiểu sự kiện công khai tạo phụ thuộc mã nguồn của listener |
-| **Dữ liệu dùng chung** | `billing` đọc trực tiếp bảng `orders` của `ordering` | Có thể tạo phụ thuộc ngầm dù không import bất kỳ class nào |
-| **Hạ tầng/khai báo cấu hình** | Consumer dùng topic, tên bảng, REST endpoint hoặc JSON schema của producer | Hợp đồng có thể nằm ngoài mô hình kiểu Java mà `verify()` phân tích |
-| **Phụ thuộc gián tiếp** | `ordering → inventory → supplier` | Caller có thể bị ảnh hưởng bởi lỗi hoặc độ trễ ở các thành phần bắc cầu, nhưng không nên tự import nội bộ của chúng |
+| **Type / source-code dependency** | `ordering` imports `inventory.api.InventoryReservations` | Compiler and architectural verification observe a dependency between modules |
+| **Synchronous method call** | `ordering` calls `inventory.reserve(...)` | Source needs an immediate result; must define errors, transactions, and timeouts |
+| **Event** | `ordering` publishes `OrderPlaced`; `billing` listens | Runtime event flow runs one way; public event type creates a source dependency from listener |
+| **Shared data** | `billing` queries `ordering`'s `orders` table directly | Can create hidden coupling without importing a single Java class |
+| **Infrastructure / config declaration** | Consumer relies on producer's topic, table name, REST endpoint, or JSON schema | Contract may sit outside the Java type model analyzed by `verify()` |
+| **Transitive dependency** | `ordering → inventory → supplier` | Caller can be affected by failures or latency in transitive components, yet must never import their internals directly |
 
-Trong Spring Modulith, trọng tâm của `ApplicationModules` là **cấu trúc và quan hệ giữa application module** ở mức mã nguồn/kiểu và các quy tắc kiến trúc đã khai báo. Phụ thuộc qua database, event broker, HTTP hoặc reflection có thể cần thêm công cụ và kiểm thử tích hợp; không nên khẳng định mọi phụ thuộc runtime đều được `verify()` phát hiện.
+In Spring Modulith, `ApplicationModules` focuses on **structure and relationships among application modules** at the source/type level and declared architectural rules. Dependencies over databases, event brokers, HTTP, or reflection may require additional tooling and integration tests; never claim every runtime dependency is caught by `verify()`.
 
-### 2.1. Hướng phụ thuộc mã nguồn khác hướng truyền thông điệp
+### 2.1. Source-Code Dependency Direction Differs from Message Flow
 
-Xem một sự kiện đơn hàng:
+Look at an order event:
 
 ```mermaid
 flowchart LR
-    O["ordering<br/>OrderPlaced"] -->|"phát sự kiện lúc chạy"| B["billing<br/>OrderPlacedListener"]
+    O["ordering<br/>OrderPlaced"] -->|"emits event at runtime"| B["billing<br/>OrderPlacedListener"]
 ```
 
-Trong mã nguồn, listener của `billing` tham chiếu đến kiểu `ordering.events.OrderPlaced`. Vì vậy **cạnh phụ thuộc kiểu** là:
+In source code, `billing`'s listener references `ordering.events.OrderPlaced`. Therefore, the **type dependency edge** is:
 
 ```text
-billing ──(import OrderPlaced)──> ordering::events
+billing ──(imports OrderPlaced)──> ordering::events
 ```
 
-**Không có lý do** để `ordering` import `billing.internal.OrderPlacedListener` chỉ vì nó là bên phát sự kiện. Đặt sai hướng mũi tên có thể làm người thiết kế vô tình tạo chu trình `ordering → billing → ordering`.
+**There is no reason** for `ordering` to import `billing.internal.OrderPlacedListener` merely because it publishes the event. Drawing arrows carelessly can trick designers into introducing a cycle `ordering → billing → ordering`.
 
-### 2.2. Có dependency không đồng nghĩa sai
+### 2.2. Having Dependencies Does Not Mean Broken Design
 
-Một modular monolith không yêu cầu các module hoàn toàn cô lập. `ordering` phải làm việc với tồn kho và danh mục sản phẩm để tạo đơn. Vấn đề là:
+A modular monolith does not require modules to be completely isolated. `ordering` must work with inventory and product catalogs to create orders. The real questions are:
 
-- Nó phụ thuộc vào **hợp đồng nghiệp vụ công khai** hay **chi tiết triển khai**?
-- Module đích có **sở hữu quyết định** được yêu cầu không?
-- Caller có cần kết quả **đồng bộ** không?
-- Quan hệ có tạo **chu trình** hoặc trao quyền đọc/ghi dữ liệu sai chỗ không?
-- Hợp đồng có đủ rõ để **kiểm thử** và **thay thế triển khai** không?
+- Does it depend on a **public business contract** or **implementation details**?
+- Does the target module **own the requested decision**?
+- Does the caller require a **synchronous** outcome?
+- Does the relationship form a **cycle** or grant write/read access to the wrong place?
+- Is the contract explicit enough to **test** and **swap implementations**?
 
-Một quan hệ hợp lệ có thể là `ordering → inventory::reservations`, nhưng `ordering → inventory.internal.StockRepository` là sai về đóng gói và quyền sở hữu.
+A relationship like `ordering → inventory::reservations` can be valid, whereas `ordering → inventory.internal.StockRepository` violates encapsulation and ownership.
 
-## 3. Xác định danh tính một cạnh phụ thuộc
+## 3. Identifying a Dependency Edge Precisely
 
-Trước khi khai báo `allowedDependencies`, nên mô tả mỗi cạnh dưới dạng một bản ghi có ý nghĩa:
+Before declaring `allowedDependencies`, describe each edge as a meaningful record:
 
-| Thuộc tính | Câu hỏi phải trả lời | Ví dụ |
+| Attribute | Question to answer | Example |
 | --- | --- | --- |
-| **Source** | Mã thuộc module nào cần dùng chức năng? | `ordering` |
-| **Target** | Module nào sở hữu chức năng? | `inventory` |
-| **Published interface** | Bề mặt được công bố nào chứa hợp đồng? | `inventory::reservations` |
-| **Reason** | Use case nào cần phụ thuộc? | Giữ hàng trước khi xác nhận đơn |
-| **Interaction** | Đồng bộ, sự kiện hay truy vấn? | Gọi đồng bộ `reserve(...)` |
-| **Contract** | Kiểu đầu vào/đầu ra và lỗi nghiệp vụ nào? | `ReserveStock`, `ReservationReceipt`, `InsufficientStock` |
-| **Data ownership** | Ai cập nhật và bảo vệ dữ liệu? | Chỉ `inventory` cập nhật tồn/phiếu giữ |
-| **Failure semantics** | Khi target lỗi, source làm gì? | Từ chối hoặc chuyển đơn sang trạng thái chờ theo chính sách |
-| **Verification** | Bài kiểm thử nào bảo vệ cạnh? | `verify()`, module test, database/concurrency test |
+| **Source** | Which module's code needs the capability? | `ordering` |
+| **Target** | Which module owns the capability? | `inventory` |
+| **Published interface** | Which exposed surface holds the contract? | `inventory::reservations` |
+| **Reason** | Which use case requires this dependency? | Reserve stock before confirming an order |
+| **Interaction** | Synchronous call, event, or query? | Synchronous call `reserve(...)` |
+| **Contract** | Which input/output types and business errors? | `ReserveStock`, `ReservationReceipt`, `InsufficientStock` |
+| **Data ownership** | Who updates and protects the data? | Only `inventory` updates stock/reservations |
+| **Failure semantics** | When target fails, what does source do? | Reject or move order to pending per policy |
+| **Verification** | Which tests guard this edge? | `verify()`, module tests, database/concurrency tests |
 
-Không chỉ ghi “`ordering` gọi `inventory`” vì mô tả đó không phân biệt được **gọi interface có chủ đích** với **đọc repository nội bộ**.
+Never write merely "`ordering` calls `inventory`", as that fails to distinguish **calling an intentional interface** from **reading an internal repository**.
 
-### 3.1. Ma trận “ai dùng gì” trước khi đặt package
+### 3.1. "Who Uses What" Matrix Before Creating Packages
 
-Giả sử ứng dụng bán hàng có các trách nhiệm:
+Suppose the e-commerce application assigns these responsibilities:
 
-- `catalog` sở hữu trạng thái sản phẩm và dữ liệu tra cứu sản phẩm;
-- `inventory` sở hữu khả năng giữ, nhả và nhập hàng;
-- `ordering` sở hữu tạo/hủy đơn cùng trạng thái đơn;
-- `billing` sở hữu thu tiền và hoàn tiền;
-- `notification` sở hữu nội dung và kênh thông báo.
+- `catalog` owns product status and product lookup data;
+- `inventory` owns reserving, releasing, and receiving stock;
+- `ordering` owns creating/canceling orders and order state;
+- `billing` owns payment collection and refunds;
+- `notification` owns notification content and delivery channels.
 
-Bảng đề xuất:
+Proposed table:
 
-| Source | Target/interface | Lý do hợp lệ | Không được phụ thuộc vào |
+| Source | Target / interface | Valid rationale | Must not depend on |
 | --- | --- | --- | --- |
-| `ordering` | `catalog::queries` | Lấy ảnh chụp thông tin sản phẩm cần chốt trên đơn | `catalog.internal.ProductEntity` |
-| `ordering` | `inventory::reservations` | Yêu cầu giữ hàng và nhận kết quả | `inventory.internal.StockRepository` |
-| `billing` | `ordering::events` | Biết đơn đã được chấp nhận để bắt đầu xử lý thanh toán | `ordering.internal.OrderService` |
-| `notification` | `ordering::events` | Gửi thông báo khi đơn được xác nhận | `ordering.internal.OrderRepository` |
-| `ordering` | `billing.internal.PaymentService` | **Không hợp lệ theo thiết kế này** | Phụ thuộc nội bộ/khả năng tạo vòng |
-| `inventory` | `ordering.internal.OrderEntity` | **Không hợp lệ theo thiết kế này** | Tồn kho không sở hữu dữ liệu đơn |
+| `ordering` | `catalog::queries` | Fetch product snapshot needed to lock in order lines | `catalog.internal.ProductEntity` |
+| `ordering` | `inventory::reservations` | Request stock reservation and receive outcome | `inventory.internal.StockRepository` |
+| `billing` | `ordering::events` | Learn an order was accepted to initiate billing | `ordering.internal.OrderService` |
+| `notification` | `ordering::events` | Send notification when an order is confirmed | `ordering.internal.OrderRepository` |
+| `ordering` | `billing.internal.PaymentService` | **Invalid under this design** | Internal dependency / cycle risk |
+| `inventory` | `ordering.internal.OrderEntity` | **Invalid under this design** | Inventory does not own order data |
 
-Ma trận là **chính sách mục tiêu** phải được thống nhất với nghiệp vụ, không phải điều tự suy ra từ package hiện tại. Có hệ thống cần phối hợp thanh toán đồng bộ trước khi xác nhận đơn; khi đó có thể thiết kế hợp đồng `billing::payments` và cập nhật chính sách, thay vì gắn nhãn “cấm mọi phụ thuộc” cho `ordering → billing` trong mọi trường hợp.
+The matrix is a **target policy** agreed with the business, not something inferred blindly from current packages. Some systems require synchronous payment coordination before confirming an order; in that case, design a `billing::payments` contract and update the policy instead of blindly labeling `ordering → billing` "forbidden in every system".
 
-## 4. Tiêu chí quyết định một dependency có hợp lệ hay không
+## 4. Criteria for Deciding Whether a Dependency Is Valid
 
-Đánh giá theo các câu hỏi có thứ tự; nếu một điều kiện không đạt, đừng chỉ mở quyền truy cập để mã biên dịch.
+Evaluate against ordered criteria; if one condition fails, do not simply open access so the code compiles.
 
-### 4.1. Có lý do nghiệp vụ cụ thể không?
+### 4.1. Is There a Concrete Business Reason?
 
-`ordering` cần `inventory.reserve(...)` vì giữ hàng là điều kiện xác nhận đơn. Ngược lại, `ordering` import `inventory.StockUtil` chỉ để tiện gọi một helper chung chưa đủ chứng minh một quan hệ kiến trúc hợp lý. Cần xét helper thuộc sở hữu của ai, vì sao phải công khai và liệu nó có ràng buộc nội bộ kho không.
+`ordering` needs `inventory.reserve(...)` because reserving stock is a precondition for confirming an order. By contrast, `ordering` importing `inventory.StockUtil` simply to reuse a helper is not enough to justify an architectural dependency. Check who owns the helper, why it would be exposed, and whether it binds to inventory internals.
 
-Một dependency chỉ dựa trên câu “class đó ở sẵn đó” thường là dấu hiệu coupling ngẫu nhiên.
+A dependency justified only by "that class was already there" usually signals accidental coupling.
 
-### 4.2. Module đích có sở hữu quyết định và dữ liệu không?
+### 4.2. Does the Target Module Own the Decision and Data?
 
-`inventory` cần tự bảo vệ invariant **không giữ vượt tồn**. `ordering` không nên đọc `StockEntity`, tự trừ `available`, rồi gọi `StockRepository.save(...)`: như vậy caller chiếm quyền quyết định của module đích.
+`inventory` must protect the invariant **never reserve over available stock** itself. `ordering` must not read `StockEntity`, subtract `available`, and call `StockRepository.save(...)`: doing so seizes decision authority from the target module.
 
-Đối với truy vấn, caller có thể nhận một DTO công khai; đối với lệnh thay đổi, caller nên gửi **ý định** và nhận **kết quả nghiệp vụ**.
+For queries, callers may receive a public DTO; for state-changing commands, callers should send **intent** and receive a **business outcome**.
 
-### 4.3. Kiểu đích có được công bố qua API không?
+### 4.3. Is the Target Type Exposed Through an API?
 
-Với application module kiểu `CLOSED` (mặc định):
+For default `CLOSED` application modules:
 
-- Các kiểu Java có thể truy cập được trong **package gốc** của module thuộc bề mặt API mặc định.
-- Một package con chỉ được xem là phần giao diện công khai khi được công bố phù hợp, ví dụ bằng `@NamedInterface`.
-- Các kiểu dưới `internal` không tự trở thành API chỉ vì khai báo Java `public`.
+- Accessible Java types in the module's **root package** belong to the default API surface.
+- A sub-package is part of the public interface only when explicitly published, e.g., via `@NamedInterface`.
+- Types under `internal` do not become APIs simply by carrying Java `public`.
 
-**`public` trong Java là quyền truy cập ngôn ngữ; API module là chính sách kiến trúc.** Nếu caller import class nội bộ mà Java vẫn biên dịch, `ApplicationModules.verify()` có thể phát hiện phụ thuộc sai khi kiểm tra closed module.
+**`public` in Java is language visibility; a module API is an architectural policy.** When a caller imports an internal class and Java compiles it, `ApplicationModules.verify()` can catch the invalid dependency while checking closed modules.
 
-### 4.4. Caller có được phép phụ thuộc vào target đó không?
+### 4.4. Is the Caller Permitted to Depend on That Target?
 
-Một module nguồn có thể khai báo `allowedDependencies` để giới hạn danh sách module hoặc named interface mà nó được tham chiếu. Một API đã công bố **không tự đồng nghĩa** mọi caller đều được sử dụng nếu caller có chính sách phụ thuộc hẹp.
+A source module can declare `allowedDependencies` to restrict the list of modules or named interfaces it may reference. A published API **does not mean** every caller may use it if the caller has a narrow dependency policy.
 
-Đánh giá phải đủ hai phía: **đích công bố đúng** và **nguồn được phép dùng đúng giao diện đó**.
+Both sides must check out: **the target publishes properly** and **the source is permitted to use that interface**.
 
-### 4.5. Cạnh mới có tạo chu trình không?
+### 4.5. Does the New Edge Introduce a Cycle?
 
-Ví dụ:
+For example:
 
 ```text
 ordering → inventory → catalog → ordering
 ```
 
-Ngay cả nếu mỗi cạnh đều tham chiếu một interface công khai, chu trình vẫn khiến thay đổi lan truyền và gây khó xác định chiều điều phối. Trong mô hình được Spring Modulith kiểm chứng, phụ thuộc vòng giữa các application module là một vi phạm điển hình. Khi xuất hiện vòng, hãy xem lại quyền quyết định, hướng sự kiện và khả năng tách hợp đồng ở module sở hữu.
+Even when every edge references a public interface, a cycle still causes cascading changes and obscures orchestration direction. In the model verified by Spring Modulith, cyclic dependencies between application modules are a classic violation. When a cycle appears, revisit decision ownership, event directions, and whether contracts can be separated in the owning module.
 
-### 4.6. Contract có che được cách triển khai không?
+### 4.6. Does the Contract Hide Implementation Mechanics?
 
-Quan hệ `ordering → inventory::reservations` có thể vẫn không tốt nếu interface trả `StockJpaEntity` hoặc `EntityManager`. Mặc dù một số phép kiểm chứng cấu trúc có thể thấy quan hệ hợp lệ với API đã công bố, **review hợp đồng** vẫn cần kiểm tra rò rỉ persistence, lỗi hạ tầng, transaction và độ ổn định dữ liệu.
+Even `ordering → inventory::reservations` can be poor if the interface returns `StockJpaEntity` or `EntityManager`. While structural checks might treat it as targeting a published API, **contract review** must still guard against persistence leaks, infrastructure exceptions, transactions, and data stability issues.
 
-## 5. Đặt tên dependency trong Spring Modulith
+## 5. Naming Dependencies in Spring Modulith
 
-Trong các ví dụ dưới đây, mỗi application module là một package con trực tiếp của `com.example.shop`:
+In the examples below, each application module is a direct sub-package of `com.example.shop`:
 
 ```text
 com.example.shop/
@@ -179,51 +179,51 @@ com.example.shop/
     └── internal/OrderPlacedListener.java
 ```
 
-Những tên `catalog`, `inventory`, `ordering`, `billing`, `notification` là **định danh module** trong mô hình minh họa. Định danh thực tế phụ thuộc cách Spring Modulith phát hiện và cấu hình module; nếu dự án có quy tắc đặt ID khác, phải lấy đúng ID trong mô hình, không tự suy từ tên một Java class.
+Names like `catalog`, `inventory`, `ordering`, `billing`, and `notification` are **module identifiers** in this illustrative model. Actual identifiers depend on how Spring Modulith detects and configures modules; if your project overrides module IDs, use the exact ID from the model rather than guessing from a Java class name.
 
-### 5.1. `module::namedInterface` có ý nghĩa gì?
+### 5.1. What Does `module::namedInterface` Mean?
 
-Ký hiệu:
+Notation:
 
 ```text
 inventory::reservations
        |         |
-       |         +-- tên named interface được inventory công bố
-       +------------ định danh application module đích
+       |         +-- named interface published by inventory
+       +------------ target application module identifier
 ```
 
-Đây **không phải** FQCN `com.example.shop.inventory.reservations`, cũng không phải cú pháp import Java. Nó là **định danh logic** dùng trong chính sách phụ thuộc của Spring Modulith.
+This is **not** the FQCN `com.example.shop.inventory.reservations`, nor Java import syntax. It is a **logical identifier** used in Spring Modulith's dependency policy.
 
-Một tham chiếu chỉ có tên module, ví dụ `"ordering"`, biểu diễn phụ thuộc vào API mặc định ở package gốc của module đó trong những trường hợp cần cho phép bề mặt API gốc. Muốn giới hạn vào một package con đã công bố, dùng `"ordering::events"` sau khi có named interface `events`.
+A bare module name such as `"ordering"` denotes a dependency on that module's default root-package API when allowing the root API surface is intended. To restrict access to one published sub-package, use `"ordering::events"` once the `events` named interface exists.
 
-### 5.2. Công bố interface cho module đích
+### 5.2. Publishing Interfaces on Target Modules
 
-Trong `inventory/reservations/package-info.java`:
+In `inventory/reservations/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("reservations")
 package com.example.shop.inventory.reservations;
 ```
 
-Trong `catalog/queries/package-info.java`:
+In `catalog/queries/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("queries")
 package com.example.shop.catalog.queries;
 ```
 
-Trong `ordering/events/package-info.java`:
+In `ordering/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.ordering.events;
 ```
 
-Một module có thể công bố nhiều named interface khi có **nhóm consumer và mục đích khác nhau**. Tránh công bố cả package `internal` chỉ để một import sai được chấp nhận. Nếu một kiểu thực sự cần thiết cho module khác, hãy chuyển nó thành **hợp đồng có chủ đích**, có người sở hữu và test bảo vệ.
+A module can expose multiple named interfaces for **different consumer groups and purposes**. Avoid exposing the whole `internal` package just to let a broken import pass. If a type truly belongs across modules, turn it into an **intentional contract** with an owner and protecting tests.
 
-### 5.3. Giới hạn module nguồn bằng `allowedDependencies`
+### 5.3. Bounding Source Modules with `allowedDependencies`
 
-Trong `ordering/package-info.java`:
+In `ordering/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -235,7 +235,7 @@ Trong `ordering/package-info.java`:
 package com.example.shop.ordering;
 ```
 
-Trong `billing/package-info.java`:
+In `billing/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -244,7 +244,7 @@ Trong `billing/package-info.java`:
 package com.example.shop.billing;
 ```
 
-Trong `notification/package-info.java`:
+In `notification/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -253,15 +253,15 @@ Trong `notification/package-info.java`:
 package com.example.shop.notification;
 ```
 
-Danh sách này chỉ là **chính sách đề xuất cho ứng dụng ví dụ**. Nếu `billing` còn dùng API thanh toán ở module khác thì phải khai báo những quan hệ cần thiết và hợp lệ đó; không che giấu import để đạt test xanh.
+This list is solely a **proposed policy for the example application**. If `billing` also uses a payment API in another module, declare those valid, necessary relationships rather than hiding imports to turn tests green.
 
-**Chú ý:** Nếu một module không khai báo `allowedDependencies` hẹp, nó không tự do truy cập phần nội bộ của closed module khác. Quy tắc công bố API của module đích là một giới hạn độc lập.
+**Note:** If a module omits a narrow `allowedDependencies`, it still does not gain free access to internals of closed modules. The target module's API exposure rule acts as an independent boundary.
 
-## 6. Đưa sự phụ thuộc vào hợp đồng nghiệp vụ
+## 6. Anchoring Dependencies in Business Contracts
 
-Giả sử `ordering` cần kiểm tra catalog và giữ hàng trước khi tạo đơn.
+Suppose `ordering` must check the catalog and reserve stock before creating an order.
 
-### 6.1. API truy vấn sản phẩm thuộc module `catalog`
+### 6.1. Product Query API Owned by `catalog`
 
 ```java
 // catalog/queries/ProductSnapshot.java
@@ -288,9 +288,9 @@ public interface ProductQueries {
 }
 ```
 
-`catalog` sở hữu cách tra cứu và diễn giải trạng thái sản phẩm. Trả `ProductSnapshot` giúp `ordering` không cần biết `ProductEntity` hoặc `JpaRepository` nội bộ. Đây là **API đọc**; trong một hệ thống đặt hàng thực tế cần quyết định riêng cách chốt giá và xử lý thay đổi giá đồng thời.
+`catalog` owns how products are queried and their status interpreted. Returning `ProductSnapshot` keeps `ordering` unaware of `ProductEntity` or internal `JpaRepository` types. This is a **read API**; a real ordering system must separately decide how prices are locked and how concurrent price updates are handled.
 
-### 6.2. API giữ hàng thuộc module `inventory`
+### 6.2. Reservation API Owned by `inventory`
 
 ```java
 // inventory/reservations/ReserveStock.java
@@ -299,7 +299,7 @@ package com.example.shop.inventory.reservations;
 public record ReserveStock(String sku, int quantity) {
     public ReserveStock {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Yêu cầu giữ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid stock reservation request");
         }
     }
 }
@@ -323,9 +323,9 @@ public interface InventoryReservations {
 }
 ```
 
-Module `inventory` cần định nghĩa lỗi hết hàng, thời hạn phiếu giữ, idempotency key nếu xử lý lặp và điều kiện transaction. Không nên để caller tự `load → subtract → save` vì điều đó tạo phụ thuộc hành vi và đẩy invariant sang sai chủ sở hữu.
+The `inventory` module must define out-of-stock errors, reservation expiration, idempotency keys for retries, and transaction rules. Never let callers execute `load → subtract → save` themselves, as that creates behavioral coupling and shifts invariants to the wrong owner.
 
-### 6.3. Bên gọi dùng đúng API được cấp phép
+### 6.3. Callers Use Only Permitted APIs
 
 ```java
 // ordering/internal/PlaceOrderService.java
@@ -351,24 +351,24 @@ class PlaceOrderService {
 
     void placeOrder(String sku, int quantity) {
         var product = catalog.findBySku(sku)
-            .orElseThrow(() -> new IllegalArgumentException("SKU không tồn tại"));
+            .orElseThrow(() -> new IllegalArgumentException("SKU does not exist"));
         if (!product.sellable()) {
-            throw new IllegalStateException("Sản phẩm không được bán");
+            throw new IllegalStateException("Product is not for sale");
         }
 
         var reservation = inventory.reserve(new ReserveStock(sku, quantity));
 
-        // Lưu đơn với giá đã chốt và reservation.id() trong ordering.
-        // Phát OrderPlaced khi đơn thật sự đạt trạng thái đã cam kết.
+        // Save order with locked-in price and reservation.id() inside ordering.
+        // Publish OrderPlaced when the order truly reaches the committed state.
     }
 }
 ```
 
-Đây là **đoạn minh họa cạnh phụ thuộc**, chưa phải use case chạy độc lập: triển khai thật cần repository, ngữ nghĩa giá, giao dịch, xử lý lỗi, chống yêu cầu lặp và phát sự kiện đúng thời điểm. Điểm kiến trúc đáng chú ý là class trong `ordering` chỉ import các kiểu thuộc hai named interface đã được công bố.
+This is a **dependency-edge illustration**, not a standalone runnable use case: a real implementation needs repositories, pricing semantics, transactions, error handling, duplicate-request protection, and timed event publishing. The architectural point is that the class inside `ordering` imports only types from the two published named interfaces.
 
-## 7. Lập đồ thị dependency hợp lệ và phát hiện vòng
+## 7. Drawing a Valid Dependency Graph and Detecting Cycles
 
-Từ ma trận và code minh họa, ta có đồ thị phụ thuộc mã nguồn:
+From the matrix and illustrative code, we obtain the source-code dependency graph:
 
 ```mermaid
 flowchart LR
@@ -378,37 +378,37 @@ flowchart LR
     N["notification"] -->|"events"| O
 ```
 
-Đây là một đồ thị **có hướng**. Trong ví dụ, không có đường từ `inventory` quay lại `ordering`, cũng không có đường từ `ordering` sang `billing` hoặc `notification`; vì vậy đồ thị không tạo chu trình theo các cạnh đã nêu.
+This is a **directed graph**. In the example, there is no edge from `inventory` back to `ordering`, nor from `ordering` to `billing` or `notification`; hence the graph has no cycles across these edges.
 
-### 7.1. Một chu trình xuất hiện như thế nào?
+### 7.1. How Does a Cycle Appear?
 
-Giả sử một lập trình viên muốn `inventory` kiểm tra trạng thái đơn nên thêm:
+Suppose a developer wants `inventory` to check order status and adds:
 
 ```text
 ordering  → inventory
 inventory → ordering
 ```
 
-Dù `inventory` dùng một interface công khai của `ordering`, chu trình hai chiều vẫn tồn tại. Trước khi vội mở quyền, cần xác định lý do nghiệp vụ: **tồn kho có thật sự cần biết trạng thái đơn để bảo vệ luật giữ hàng**, hay chính `ordering` nên gửi lệnh `releaseReservation(...)` khi hủy đơn?
+Even if `inventory` uses a public interface of `ordering`, a bidirectional cycle still exists. Before rushing to allow it, determine the business reason: **does inventory genuinely need order status to protect reservation rules**, or should `ordering` call `releaseReservation(...)` when canceling an order?
 
-Các cách sửa có thể gồm:
+Possible fixes include:
 
-- Chuyển quyết định về **module sở hữu**: `ordering` quyết định hủy, `inventory` quyết định nhả phiếu giữ theo lệnh.
-- Giao tiếp bằng **sự kiện công khai** khi kết quả không cần ngay; tránh producer import listener.
-- Đặt một hợp đồng tại module có trách nhiệm phù hợp nếu hai bên đang chia sẻ cùng một ý nghĩa nghiệp vụ.
-- Xem lại ranh giới module khi hai phần liên tục cần truy cập trạng thái nội bộ của nhau.
+- Moving the decision to the **owning module**: `ordering` decides cancellation; `inventory` decides releasing reservations upon command.
+- Communicating via **public events** when results are not needed immediately; avoid having the producer import listeners.
+- Placing a contract in the right responsible module if two sides share one business concept.
+- Reviewing module boundaries when two parts continuously need each other's internal state.
 
-**Không nên** tạo một module `common` mới chỉ để giấu vòng mà không rõ ai sở hữu luật; vòng có thể biến thành coupling ngầm.
+**Never** create a new `common` module solely to hide a cycle without clear rule ownership; the cycle merely turns into hidden coupling.
 
-### 7.2. Phụ thuộc trực tiếp và phụ thuộc bắc cầu
+### 7.2. Direct vs. Transitive Dependencies
 
-Nếu `ordering → inventory` và `inventory → supplier`, việc `ordering` bị ảnh hưởng bởi lỗi bên `supplier` lúc chạy **không có nghĩa** `ordering` nên import trực tiếp `supplier.internal.*`. Interface `InventoryReservations` cần định nghĩa cách ứng xử khi nguồn hàng không thể đáp ứng, còn chi tiết supplier nằm phía sau module `inventory`.
+If `ordering → inventory` and `inventory → supplier`, the fact that `ordering` feels runtime failures from `supplier` **does not mean** `ordering` should import `supplier.internal.*` directly. `InventoryReservations` must define how it behaves when supply cannot be met, while `supplier` details stay behind `inventory`.
 
-Khi kiểm thử tích hợp, có thể cần khởi động cả phụ thuộc bắc cầu; điều này khác với việc cấp quyền cho caller truy cập API của mọi module bắc cầu.
+During integration tests, you may need to start transitive dependencies; that differs from granting callers source-code access to every transitive module's API.
 
-## 8. Kiểm chứng tự động bằng `ApplicationModules.verify()`
+## 8. Automated Verification with `ApplicationModules.verify()`
 
-Đưa chính sách dependency thành một bài JUnit 5:
+Encode the dependency policy as a JUnit 5 test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -426,33 +426,33 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` dựng mô hình module dựa trên ứng dụng. `verify()` áp dụng các quy tắc kiến trúc do Spring Modulith hỗ trợ, điển hình:
+`ApplicationModules.of(ShopApplication.class)` constructs the module model from the application. `verify()` enforces the architectural rules supported by Spring Modulith, typically:
 
-1. **Không có phụ thuộc vòng** giữa application module.
-2. **Không tham chiếu vào phần nội bộ** của closed module khác.
-3. **Không vượt quá giới hạn `allowedDependencies`** do module nguồn khai báo.
+1. **No cyclic dependencies** between application modules.
+2. **No references into internals** of other closed modules.
+3. **No dependencies outside `allowedDependencies`** declared by the source module.
 
-Phạm vi kiểm chứng thực tế còn phụ thuộc phiên bản, cấu hình và những quy tắc bổ sung trong classpath. Không nên diễn giải một lần `verify()` xanh là chứng minh toàn bộ quá trình nghiệp vụ, bảo mật hoặc dữ liệu đã đúng.
+Exact verification scope also depends on library version, configuration, and additional classpath rules. Never interpret a green `verify()` as proof that the entire business flow, security, or data integrity is correct.
 
-### 8.1. Bảng tình huống có thể thực hành
+### 8.1. Practice Scenario Table
 
-Với quy tắc `ordering` chỉ được `"catalog::queries"` và `"inventory::reservations"`:
+Given `ordering` is restricted to `"catalog::queries"` and `"inventory::reservations"`:
 
-| Tham chiếu thực tế | Kết quả kiến trúc mong muốn | Nguyên nhân |
+| Actual reference | Expected architectural result | Cause |
 | --- | --- | --- |
-| `ordering` dùng `catalog.queries.ProductQueries` | **Hợp lệ** | Interface công bố, đúng danh sách phụ thuộc |
-| `ordering` dùng `inventory.reservations.InventoryReservations` | **Hợp lệ** | Giao diện giữ hàng được cho phép |
-| `ordering` dùng `inventory.internal.StockRepository` | **Vi phạm** | Đích là phần nội bộ, không thuộc named interface |
-| `ordering` dùng `catalog.events.PriceChanged` | **Vi phạm trong cấu hình này** | Module nguồn chỉ được `catalog::queries`, không được `catalog::events` |
-| `billing` dùng `ordering.events.OrderPlaced` | **Hợp lệ** | `billing` cho phép `ordering::events` |
-| `billing` dùng `ordering.internal.OrderRepository` | **Vi phạm** | Tham chiếu vào nội bộ |
-| `inventory` import một kiểu công khai của `ordering` tạo chu trình với `ordering → inventory` | **Vi phạm chu trình** | API công khai không làm phụ thuộc vòng trở nên hợp lệ |
+| `ordering` uses `catalog.queries.ProductQueries` | **Valid** | Published interface, within allowed dependencies |
+| `ordering` uses `inventory.reservations.InventoryReservations` | **Valid** | Reservation interface is permitted |
+| `ordering` uses `inventory.internal.StockRepository` | **Violation** | Target is internal, not part of a named interface |
+| `ordering` uses `catalog.events.PriceChanged` | **Violation in this configuration** | Source only allows `catalog::queries`, not `catalog::events` |
+| `billing` uses `ordering.events.OrderPlaced` | **Valid** | `billing` permits `ordering::events` |
+| `billing` uses `ordering.internal.OrderRepository` | **Violation** | Reference to internals |
+| `inventory` imports a public type of `ordering` creating a cycle with `ordering → inventory` | **Cycle violation** | Public APIs do not make cyclic dependencies valid |
 
-Lưu ý: kết quả là **kỳ vọng về ranh giới** cho mô hình mô tả; để ví dụ Java biên dịch và ứng dụng chạy còn cần lớp, bean và dependency build phù hợp.
+Note: these outcomes are **boundary expectations** for the described model; compiling and running Java examples also require proper classes, beans, and build dependencies.
 
-### 8.2. Tạo một vi phạm để kiểm thử kiến trúc
+### 8.2. Introducing a Violation to Test Architecture Verification
 
-Không chỉ thêm dòng `import` không dùng đến vì nó có thể không tạo phụ thuộc bytecode đáng tin cậy. Hãy tạo một field/constructor thật:
+Do not add merely an unused `import` statement, as it may not emit a reliable bytecode dependency. Add a real field or constructor reference:
 
 ```java
 // ordering/internal/BadOrderingDependency.java
@@ -469,19 +469,19 @@ class BadOrderingDependency {
 }
 ```
 
-Giả sử `StockRepository` là kiểu Java truy cập được, bài test kiến trúc cần phát hiện quan hệ `ordering → inventory.internal`. Cách sửa **không phải** chuyển `inventory` sang `OPEN` hay thêm `inventory.internal` vào named interface. Hãy thay trường phụ thuộc thành `InventoryReservations`, đồng thời chuyển yêu cầu nghiệp vụ thành method của hợp đồng đó.
+Assuming `StockRepository` is Java-accessible, the architecture test must flag the `ordering → inventory.internal` edge. The fix is **not** switching `inventory` to `OPEN` or adding `inventory.internal` as a named interface. Replace the dependency field with `InventoryReservations` and move the business operation into a method on that contract.
 
-### 8.3. `verify()` không thay thế review lý do nghiệp vụ
+### 8.3. `verify()` Does Not Replace Business-Reason Reviews
 
-Giả sử `catalog` công bố một `JpaRepository` ở package gốc và `ordering` được phép dùng API gốc. Một số phép kiểm chứng cấu trúc có thể không từ chối vì kiểu đã ở bề mặt công khai, trong khi thiết kế vẫn rò rỉ persistence và trao quyền cập nhật sai chỗ. Cần review hợp đồng để tránh những API `getEntityManager()`, `saveEntity(...)` hoặc DTO chứa entity nội bộ.
+Suppose `catalog` exposes a `JpaRepository` in its root package and `ordering` is allowed to use the root API. Some structural checks may not reject it because the type sits on the public surface, yet the design still leaks persistence and grants misplaced write power. Contract reviews are still needed to avoid APIs like `getEntityManager()`, `saveEntity(...)`, or DTOs containing internal entities.
 
-Ngoài ra, `verify()` không tự phát hiện việc một service truy cập trực tiếp bảng thuộc module khác bằng SQL string hoặc một HTTP client gọi sai endpoint nếu không có quan hệ kiểu rõ ràng. Những ranh giới này cần quy ước, kiểm thử tích hợp và kiểm soát quyền dữ liệu/hạ tầng bổ sung.
+Additionally, `verify()` does not automatically detect a service querying another module's table via raw SQL strings or an HTTP client calling the wrong endpoint without an explicit type dependency. Such boundaries need conventions, integration tests, and data/infrastructure access controls.
 
-## 9. Kiểm thử module để chứng minh dependency có thể dùng được
+## 9. Module Tests to Prove Dependencies Work at Runtime
 
-Một cạnh hợp lệ ở mức cấu trúc vẫn có thể thất bại do Spring không tìm thấy bean, lỗi transaction hoặc ngữ nghĩa hợp đồng không đúng. `@ApplicationModuleTest` giúp kiểm tra hành vi trong phạm vi module và các phụ thuộc phù hợp.
+A structurally valid edge can still fail if Spring cannot wire a bean, transactions fail, or contract semantics are wrong. `@ApplicationModuleTest` tests behavior within module scope and appropriate dependencies.
 
-### 9.1. Kiểm thử `ordering` với phụ thuộc trực tiếp
+### 9.1. Testing `ordering` with Direct Dependencies
 
 ```java
 // src/test/java/com/example/shop/ordering/OrderingModuleTests.java
@@ -496,44 +496,44 @@ class OrderingModuleTests {
 
     @Test
     void orderUsesCatalogAndInventoryContracts() {
-        // Arrange: fixture cho catalog, inventory và ordering.
-        // Act: gọi use case đặt hàng qua API công khai của ordering.
-        // Assert: giá, phiếu giữ hàng, trạng thái đơn và lỗi đúng hợp đồng.
+        // Arrange: fixtures for catalog, inventory, and ordering.
+        // Act: invoke the order-placement use case via ordering's public API.
+        // Assert: price, reservation, order status, and errors match the contract.
     }
 }
 ```
 
-`DIRECT_DEPENDENCIES` dùng khi cần khởi động module đang kiểm thử cùng các module phụ thuộc trực tiếp. Đây là **khung cấu hình**, chưa phải test hành vi hoàn chỉnh vì cần triển khai fixture và assertion. Với `STANDALONE`, dùng test double cho những collaborator bên ngoài khi cần cô lập. Với `ALL_DEPENDENCIES`, phạm vi có thể bao gồm phụ thuộc bắc cầu; chọn mode theo mục tiêu kiểm thử, không dùng mode để hợp thức hóa một dependency production sai.
+`DIRECT_DEPENDENCIES` is used when the tested module must start alongside its direct dependency modules. This is a **configuration skeleton**, not yet a complete behavioral test since fixtures and assertions are needed. With `STANDALONE`, supply test doubles for external collaborators when isolating. With `ALL_DEPENDENCIES`, scope can include transitive dependencies; pick the mode to fit test goals, never to legitimize a bad production dependency.
 
-### 9.2. Kiểm thử contract ở cả hai đầu
+### 9.2. Testing Contracts at Both Ends
 
-Với cạnh `ordering → inventory::reservations`, hai phía cần quan tâm khác nhau:
+For the `ordering → inventory::reservations` edge, each side has distinct concerns:
 
-- **Producer (`inventory`)**: khi tồn đủ, `reserve` tạo phiếu hợp lệ; khi thiếu hàng, API từ chối theo lỗi đã tài liệu hóa; dữ liệu không bị ghi sai.
-- **Consumer (`ordering`)**: kết quả giữ hàng được sử dụng để chấp nhận đơn; lỗi hết hàng không tạo đơn “đã đặt”; timeout hoặc request lặp được xử lý theo chính sách.
+- **Producer (`inventory`)**: when stock is sufficient, `reserve` produces a valid receipt; when insufficient, the API rejects with the documented error; data is never corrupted.
+- **Consumer (`ordering`)**: reservation outcome governs order acceptance; out-of-stock errors do not create "placed" orders; timeouts or retries follow policy.
 
-Khi API thay đổi tên method, payload hoặc semantics của lỗi, kiểm thử consumer giúp phát hiện ảnh hưởng xuyên module. Với những hợp đồng quan trọng, có thể bổ sung test tích hợp dùng cả hai module thay vì chỉ mock toàn bộ.
+When an API changes method names, payloads, or error semantics, consumer tests catch cross-module breakage. For critical contracts, add integration tests running both modules together rather than mocking everything.
 
-## 10. Kiểm thử dữ liệu và sự kiện để bảo vệ dependency ẩn
+## 10. Data and Event Tests to Guard Hidden Dependencies
 
-### 10.1. Phụ thuộc qua database
+### 10.1. Database Dependencies
 
-Một module có thể không import `inventory.StockRepository` nhưng vẫn chạy SQL trực tiếp trên bảng `stock`:
+A module might avoid importing `inventory.StockRepository` yet still execute raw SQL directly against the `stock` table:
 
 ```sql
--- Ví dụ phản mẫu: ordering can thiệp dữ liệu do inventory sở hữu.
+-- Anti-pattern example: ordering directly alters data owned by inventory.
 UPDATE stock
 SET available = available - :qty
 WHERE sku = :sku;
 ```
 
-`ApplicationModules.verify()` không nhất thiết phát hiện phụ thuộc ẩn này vì quan hệ nằm trong SQL string hoặc truy cập hạ tầng. Cần bảo vệ bằng quy ước sở hữu schema/bảng, review query và kiểm thử tích hợp; trong hệ thống cần kiểm soát mạnh có thể dùng phân quyền database.
+`ApplicationModules.verify()` will not necessarily catch this hidden dependency because the link lives inside a SQL string or infrastructure access. Guard against it through schema/table ownership conventions, query reviews, and integration tests; in high-control environments, enforce database permissions.
 
-Hãy test tình huống tồn `1`, hai yêu cầu giữ `1` chạy đồng thời: tối đa một yêu cầu thành công và tồn kho không âm. Với giao dịch nhiều bước, kiểm tra rollback nhất quán. Việc có một interface công khai không tự bảo đảm bất biến dữ liệu.
+Test stock `1` against two concurrent `reserve(1)` requests: at most one succeeds and stock never turns negative. For multi-step transactions, verify consistent rollbacks. Having a public interface does not automatically protect data invariants.
 
-### 10.2. Phụ thuộc qua sự kiện
+### 10.2. Event Dependencies
 
-Kiểu sự kiện là một hợp đồng cần xác định rõ:
+Event types are contracts that must be clearly specified:
 
 ```java
 // ordering/events/OrderPlaced.java
@@ -544,48 +544,48 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Module `billing` có thể đăng ký listener dùng `OrderPlaced`. Trong mô hình Spring Modulith, `billing` phụ thuộc vào `ordering::events` về mặt kiểu; **không cần** `ordering` import listener của `billing`.
+The `billing` module can register a listener using `OrderPlaced`. In the Spring Modulith model, `billing` depends on `ordering::events` at the type level; **there is no need** for `ordering` to import `billing`'s listener.
 
-Kiểm thử cần xác nhận sự kiện chỉ được xem là phản ánh một đơn đã được chấp nhận theo semantics giao dịch; listener xử lý đúng payload, không thu tiền trùng khi xử lý lại; lỗi handler có cơ chế retry/phục hồi phù hợp. `@NamedInterface` chỉ xác định bề mặt tham chiếu, không bảo đảm phát hoặc nhận sự kiện đúng một lần.
+Tests must confirm events reflect truly accepted orders under transaction semantics, listeners process payloads properly without charging twice upon replay, and handler failures have suitable retry/recovery mechanisms. `@NamedInterface` only controls type-reference surface; it does not guarantee exactly-once publication or delivery.
 
-### 10.3. Phụ thuộc qua HTTP, message broker và schema
+### 10.3. Dependencies via HTTP, Message Brokers, and Schemas
 
-Nếu hai thành phần trao đổi qua HTTP hoặc một broker, hợp đồng có thể là URI, event type, schema JSON, phiên bản thông điệp hoặc ngữ nghĩa retry. Các quan hệ này phải được ghi trong ma trận dependency **dù** `verify()` không trực tiếp thấy một import Java xuyên module.
+When two components communicate over HTTP or a broker, contracts may take the form of URIs, event types, JSON schemas, message versions, or retry semantics. Document these relationships in the dependency matrix **even though** `verify()` does not directly see a cross-module Java import.
 
-Cần test contract serialization, lỗi mạng, tương thích payload, authorization và tình huống thông điệp lặp. Đặc biệt, việc đặt HTTP client trong package `internal` không xóa mối phụ thuộc runtime vào API bên ngoài.
+Test serialization contracts, network errors, payload compatibility, authorization, and duplicate messages. Notably, putting an HTTP client inside an `internal` package does not eliminate the runtime dependency on an external API.
 
-## 11. Đọc lỗi kiểm chứng để sửa đúng nguyên nhân
+## 11. Reading Verification Errors to Fix Root Causes
 
-Khi `verify()` thất bại, không nên bắt đầu bằng việc mở thêm `allowedDependencies`. Hãy chẩn đoán:
+When `verify()` fails, do not start by expanding `allowedDependencies`. Diagnose first:
 
-| Dạng lỗi | Câu hỏi cần đặt | Cách sửa ưu tiên |
+| Error category | Question to ask | Preferred fix |
 | --- | --- | --- |
-| **Truy cập nội bộ** | Caller có thực sự cần kiểu triển khai đó không? | Công bố interface/DTO đúng nghiệp vụ; caller bỏ import `internal` |
-| **Không nằm trong `allowedDependencies`** | Đây là yêu cầu nghiệp vụ mới hợp lệ hay phụ thuộc phát sinh tùy tiện? | Nếu hợp lệ, cập nhật chính sách có review; nếu không, loại phụ thuộc |
-| **Chu trình module** | Module nào thật sự sở hữu quyết định? Có đang đảo hướng event? | Chỉnh hướng cộng tác, tách hợp đồng/luồng hoặc xem lại ranh giới |
-| **Context test không khởi động** | Có thiếu bean/test infrastructure hay sai scope bootstrap? | Cấu hình test đúng phạm vi; không mở API production vô cớ |
-| **Contract test thất bại** | API có đổi semantics mà consumer chưa thích ứng? | Sửa contract/migration hoặc triển khai, bổ sung test tương thích |
-| **Integration/event test thất bại** | Transaction, retry, dữ liệu hoặc idempotency sai? | Sửa hành vi tại module sở hữu và policy tương tác |
+| **Internal access** | Does the caller genuinely need that implementation type? | Expose a business-meaningful interface/DTO; caller removes `internal` import |
+| **Outside `allowedDependencies`** | Is this a valid new business requirement or an ad-hoc dependency? | If valid, update policy with review; otherwise remove dependency |
+| **Module cycle** | Which module truly owns the decision? Is event direction inverted? | Fix collaboration direction, split contracts/flows, or revisit boundaries |
+| **Test context fails to start** | Missing beans/test infrastructure or wrong bootstrap scope? | Configure test at the right scope; never widen production APIs arbitrarily |
+| **Contract test fails** | Did the API change semantics without updating consumers? | Fix contract/migration or implementation; add compatibility tests |
+| **Integration / event test fails** | Broken transactions, retries, data, or idempotency? | Fix behavior in owning module and interaction policy |
 
-### 11.1. Khi nào được sửa `allowedDependencies`?
+### 11.1. When Is Editing `allowedDependencies` Warranted?
 
-Ví dụ có một use case mới yêu cầu `ordering` tham chiếu `billing::paymentRequests`. Hãy kiểm tra:
+Suppose a new use case requires `ordering` to reference `billing::paymentRequests`. Check:
 
-1. `billing` có thật sự sở hữu lệnh thanh toán này?
-2. Có cần kết quả đồng bộ ngay để quyết định trạng thái đơn?
-3. `billing::paymentRequests` đã được công bố với kiểu và lỗi ổn định?
-4. Thêm cạnh này có tạo vòng với `billing → ordering::events` hiện tại không?
-5. Có phương án điều phối/sự kiện khác tránh được vòng hay không?
+1. Does `billing` truly own this payment command?
+2. Is an immediate synchronous outcome needed to decide order state?
+3. Is `billing::paymentRequests` published with stable types and errors?
+4. Does adding this edge create a cycle with the existing `billing → ordering::events` edge?
+5. Is there an alternative orchestration or event design that avoids a cycle?
 
-Nếu thêm `ordering → billing` trong khi `billing → ordering` đã tồn tại, **chu trình không được sửa bằng cách chỉ mở danh sách phụ thuộc**. Cần giải quyết thiết kế. `allowedDependencies` thể hiện quyền tham chiếu được chấp thuận, không làm phụ thuộc vòng trở thành hợp lệ.
+If you add `ordering → billing` while `billing → ordering` already exists, **the cycle is not fixed by merely editing the dependency list**. Fix the design. `allowedDependencies` expresses approved reference permissions; it does not legitimize cyclic dependencies.
 
-### 11.2. Tránh “ngoại lệ vĩnh viễn”
+### 11.2. Avoiding "Permanent Exceptions"
 
-Chuyển module thành `OPEN` có thể hữu ích khi di trú ứng dụng cũ còn nhiều import chéo, nhưng cần thống kê quan hệ sai hiện có và tiêu chí đưa về `CLOSED`. Việc mở `internal` thành named interface để tránh test đỏ thường biến chi tiết triển khai thành API ngoài ý muốn. Không nên cho phép mọi module dùng mọi interface chỉ để giải quyết một lỗi cục bộ.
+Marking a module `OPEN` can help when migrating a legacy codebase full of cross-imports, provided you inventory existing violations and set criteria to return to `CLOSED`. Turning `internal` into a named interface to silence red tests usually promotes implementation details into unintended APIs. Never let every module access every interface just to resolve one local error.
 
-## 12. Quality gate CI cho chính sách phụ thuộc
+## 12. CI Quality Gates for Dependency Policies
 
-Chính sách chỉ thực sự được bảo vệ nếu thay đổi mã phải vượt qua kiểm thử tự động:
+Policies are truly protected only when code changes must pass automated verification:
 
 ```text
 Pull request
@@ -593,39 +593,39 @@ Pull request
    +-- Compile / JUnit
    |       |
    |       +-- ApplicationModules.verify()
-   |               ├── Không phụ thuộc vòng
-   |               ├── Không import package nội bộ
-   |               └── Không vượt allowedDependencies
+   |               ├── No cyclic dependencies
+   |               ├── No internal package imports
+   |               └── No exceeding allowedDependencies
    |
    +-- @ApplicationModuleTest / contract tests
-   |       └── API và tương tác giữa các module hoạt động đúng
+   |       └── APIs and inter-module interactions work properly
    |
    +-- Database / transaction / concurrency tests
-   |       └── Invariant của module sở hữu dữ liệu được giữ
+   |       └── Data-owning modules preserve invariants
    |
    +-- Event / integration tests
-           └── Payload, retry, idempotency và lỗi tương tác đúng
+           └── Payloads, retries, idempotency, and error handling are sound
    |
-   +-- Các gate bắt buộc đạt -> được xem xét merge
+   +-- Mandatory gates pass -> eligible for review/merge
 ```
 
-Với Maven, `./mvnw -B test` có thể chạy JUnit và bài kiểm thử kiến trúc nếu test đã được cấu hình đúng; dự án Gradle dùng lệnh test tương ứng. Kiểm tra `ModularityTests` thực sự được test runner phát hiện, không bị skip và lỗi verify làm job thất bại. Các test cần môi trường database/broker có thể chia stage nhưng phải có chính sách rõ ràng khi nào bắt buộc trước merge.
+With Maven, `./mvnw -B test` can run JUnit and architecture tests when properly configured; Gradle projects use their matching test task. Ensure `ModularityTests` is genuinely discovered by the test runner, never skipped, and fails the job on verify violations. Tests needing databases or brokers may sit in separate stages, provided clear merge rules define when they are mandatory.
 
-### 12.1. Thước đo cải thiện thực tế
+### 12.1. Practical Metrics of Improvement
 
-Không chỉ theo dõi “test xanh”; có thể đánh giá theo từng vòng phát triển:
+Do not track only "green tests"; evaluate across development cycles:
 
-- Một thay đổi nội bộ của `inventory` có kéo `ordering` sửa theo không?
-- Có tăng số lượng module phụ thuộc trực tiếp vào một module trung tâm mà không rõ lý do không?
-- Có import mới vào `internal`, SQL vượt quyền sở hữu, hoặc sự kiện chứa entity nội bộ không?
-- Các hợp đồng công khai có dễ hiểu và có consumer test cho trường hợp lỗi không?
-- Khi xảy ra sự cố, có xác định được module sở hữu invariant và bài test cần bổ sung không?
+- Does an internal change inside `inventory` force edits in `ordering`?
+- Are more modules accumulating direct dependencies on one central module without clear justification?
+- Are new `internal` imports, ownership-crossing SQL queries, or events carrying internal entities appearing?
+- Are public contracts easy to understand with consumer tests covering failure paths?
+- When an incident occurs, can you pinpoint the invariant owner and missing test?
 
-Đồ thị ít cạnh không tự động là thiết kế tốt. Một cạnh có lý do nghiệp vụ rõ và hợp đồng được bảo vệ đáng giá hơn nhiều cạnh ẩn qua database hoặc helper chung.
+A graph with fewer edges is not automatically better. One edge with a clear business rationale and a well-guarded contract is worth far more than hidden coupling through databases or shared helpers.
 
-## 13. Bài thực hành: phê duyệt hay bác bỏ dependency mới
+## 13. Practice Exercise: Approving or Rejecting Proposed Dependencies
 
-Ứng dụng quản lý vé gồm `booking`, `seating`, `payment` và `notification`. Ban đầu:
+A ticket management app consists of `booking`, `seating`, `payment`, and `notification`. Initially:
 
 ```text
 booking      → seating::reservations
@@ -633,54 +633,54 @@ payment      → booking::events
 notification → booking::events
 ```
 
-Nhóm phát triển đưa ra các đề xuất:
+The team proposes:
 
-1. `booking` gọi `seating.internal.SeatRepository` để tự giữ ghế vì cần tốc độ cao.
-2. `booking` dùng `seating::reservations.reserve(...)` và nhận mã phiếu giữ ghế.
-3. `payment` import `booking.events.BookingConfirmed` để bắt đầu thu tiền.
-4. `booking` import `payment.internal.PaymentService` để xem tiền đã thu hay chưa.
-5. `notification` cần thêm thông tin địa điểm trong sự kiện `BookingConfirmed`.
-6. `seating` chạy trực tiếp SQL cập nhật bảng `booking` để xác nhận đã có ghế.
+1. `booking` calls `seating.internal.SeatRepository` directly to reserve seats for high speed.
+2. `booking` uses `seating::reservations.reserve(...)` and receives a seat-reservation receipt ID.
+3. `payment` imports `booking.events.BookingConfirmed` to initiate collection.
+4. `booking` imports `payment.internal.PaymentService` to check whether funds were captured.
+5. `notification` asks for venue information inside the `BookingConfirmed` event.
+6. `seating` runs direct SQL updating the `booking` table to mark seats confirmed.
 
-### 13.1. Phân tích từng đề xuất
+### 13.1. Analyzing Each Proposal
 
-| Đề xuất | Đánh giá | Lý do hoặc hướng sửa |
+| Proposal | Assessment | Rationale or correction |
 | --- | --- | --- |
-| (1) Gọi repository nội bộ | **Bác bỏ** | Vi phạm closed module; `seating` phải bảo vệ invariant không bán ghế trùng |
-| (2) Gọi named interface | **Chấp thuận nếu contract đúng** | Phù hợp chủ sở hữu, cần test đồng thời và lỗi |
-| (3) Listener import event | **Chấp thuận nếu được khai báo** | Phụ thuộc mã nguồn `payment → booking::events` hợp lệ |
-| (4) Gọi `payment.internal` | **Bác bỏ thiết kế hiện tại** | Rò rỉ nội bộ, thêm cạnh `booking → payment` có nguy cơ tạo chu trình |
-| (5) Thêm trường event | **Cần đánh giá hợp đồng** | Xác định nhu cầu thật, versioning và consumer test; không truyền entity nội bộ |
-| (6) SQL vượt chủ sở hữu | **Bác bỏ** | `seating` không tự ghi bảng/trạng thái do `booking` sở hữu |
+| (1) Call internal repository | **Reject** | Violates closed module; `seating` must protect the no-double-selling invariant |
+| (2) Call named interface | **Approve if contract is sound** | Matches owner; requires concurrency and error tests |
+| (3) Listener imports event | **Approve if declared** | Source dependency `payment → booking::events` is valid |
+| (4) Call `payment.internal` | **Reject current design** | Leaks internals; adding `booking → payment` risks forming a cycle |
+| (5) Add event field | **Evaluate contract** | Verify real need, versioning, and consumer tests; never pass internal entities |
+| (6) SQL bypassing owner | **Reject** | `seating` must not write tables/states owned by `booking` |
 
-Khi thiết kế để `booking` biết trạng thái thanh toán, cân nhắc một read model có trách nhiệm rõ, sự kiện từ `payment`, hoặc một API truy vấn thanh toán công khai **mà không tạo chu trình mã nguồn**. Việc dùng sự kiện ngược chiều cần phân tích phụ thuộc kiểu và trạng thái workflow cẩn thận.
+When designing how `booking` learns payment status, consider a clearly owned read model, events from `payment`, or a public payment-query API **without introducing a source-code cycle**. Using reverse events requires careful analysis of type dependencies and workflow states.
 
-### 13.2. Bài tập tự triển khai
+### 13.2. Self-Implementation Exercise
 
-1. Vẽ đồ thị **phụ thuộc mã nguồn** từ ba cạnh ban đầu, phân biệt rõ với chiều sự kiện lúc chạy.
-2. Viết `@NamedInterface("reservations")` của `seating` và `@NamedInterface("events")` của `booking`.
-3. Khai báo `allowedDependencies` ở `booking`, `payment`, `notification` đúng các cạnh được duyệt.
-4. Viết `ApplicationModules.of(TicketsApplication.class).verify()` trong JUnit.
-5. Cố ý tạo field kiểu `seating.internal.SeatRepository` từ `booking` và quan sát kiểm thử kiến trúc; sửa thành interface công khai.
-6. Đề xuất bài `@ApplicationModuleTest` cho giữ ghế, test cạnh tranh hai yêu cầu một ghế, test phát/nhận `BookingConfirmed`, và một integration test cho xử lý thanh toán lặp.
+1. Draw the **source-code dependency** graph from the initial three edges, clearly distinguishing it from runtime event direction.
+2. Write `@NamedInterface("reservations")` for `seating` and `@NamedInterface("events")` for `booking`.
+3. Declare `allowedDependencies` on `booking`, `payment`, and `notification` matching approved edges.
+4. Write `ApplicationModules.of(TicketsApplication.class).verify()` in JUnit.
+5. Intentionally add a field of type `seating.internal.SeatRepository` inside `booking` and observe the architecture test fail; fix it using the public interface.
+6. Propose an `@ApplicationModuleTest` for seat reservation, a concurrency test with two requests for one seat, a publish/consume test for `BookingConfirmed`, and an integration test for duplicate payment handling.
 
-**Đối chiếu:** Một đồ thị đúng nên cho `booking` phụ thuộc `seating::reservations` và các consumer `payment`, `notification` phụ thuộc `booking::events`; `booking` không import listener thanh toán, còn `seating` không ghi dữ liệu booking. Chỉ dùng sự kiện khi semantics cho phép; giữ ghế thường cần phản hồi đủ rõ trước khi xác nhận vé.
+**Reference check:** A sound graph has `booking` depending on `seating::reservations`, and consumers `payment` and `notification` depending on `booking::events`; `booking` does not import payment listeners, and `seating` does not write booking data. Use events only when semantics allow; holding a seat typically requires an explicit response before confirming a ticket.
 
-## 14. Checklist trước khi thêm hoặc chấp thuận một dependency
+## 14. Checklist Before Adding or Approving a Dependency
 
-- [ ] Xác định chính xác **source → target → named interface**.
-- [ ] Có use case và lý do nghiệp vụ rõ ràng cho quan hệ.
-- [ ] Target sở hữu luật, dữ liệu và quyết định được yêu cầu.
-- [ ] Kiểu được tham chiếu nằm ở API package gốc hoặc named interface đã công bố.
-- [ ] Caller chỉ được phép dùng phần target tương ứng trong `allowedDependencies`.
-- [ ] Không import trực tiếp entity, repository hoặc service `internal` của module khác.
-- [ ] Không phát sinh phụ thuộc vòng; phân biệt hướng event runtime với hướng import kiểu.
-- [ ] Contract có định nghĩa dữ liệu, lỗi, transaction, retry và idempotency cần thiết.
-- [ ] Không có phụ thuộc ẩn qua SQL, broker, HTTP hoặc schema ngoài phạm vi kiểm tra.
-- [ ] `ApplicationModules.verify()` được chạy trong CI và thất bại khi vi phạm kiến trúc.
-- [ ] `@ApplicationModuleTest`/contract tests bảo vệ hành vi cả producer và consumer.
-- [ ] Kiểm thử database, concurrency, event và tích hợp bao phủ invariant và tác dụng phụ quan trọng.
-- [ ] Mọi ngoại lệ `OPEN` hoặc quan hệ tạm được ghi lý do cùng điều kiện chấm dứt.
-- [ ] Khi thêm một cạnh mới, nhóm đã đánh giá rủi ro thay đổi lan truyền và chu trình.
+- [ ] **source → target → named interface** is precisely identified.
+- [ ] A clear use case and business rationale exist for the relationship.
+- [ ] Target owns the requested rules, data, and decision.
+- [ ] Referenced types live in the root-package API or a published named interface.
+- [ ] Caller is restricted to that corresponding target slice in `allowedDependencies`.
+- [ ] No direct imports of another module's entities, repositories, or `internal` services.
+- [ ] No cyclic dependencies are introduced; runtime event direction is distinguished from type imports.
+- [ ] Contract defines necessary data, errors, transactions, retries, and idempotency.
+- [ ] No hidden dependencies exist via SQL, brokers, HTTP, or schemas outside verification scope.
+- [ ] `ApplicationModules.verify()` runs in CI and fails on architectural violations.
+- [ ] `@ApplicationModuleTest`/contract tests guard both producer and consumer behavior.
+- [ ] Database, concurrency, event, and integration tests cover critical invariants and side effects.
+- [ ] Any `OPEN` exceptions or temporary edges document rationale and exit criteria.
+- [ ] When adding a new edge, the team evaluated cascading-change risks and cycle risks.
 
-**Ghi nhớ:** Dependency hợp lệ giữa các module không phải là “mã nào import được mã nào”, mà là **một quyền sử dụng hợp đồng nghiệp vụ được module sở hữu công bố có chủ đích**. Định danh từng cạnh bằng source, target, interface và lý do; biểu diễn nó qua `@NamedInterface` và `allowedDependencies`; dùng `ApplicationModules.verify()` để chặn vi phạm cấu trúc, rồi dùng kiểm thử hành vi, dữ liệu và sự kiện để bảo vệ ý nghĩa thực tế của quan hệ đó.
+**Remember:** A valid dependency between modules is not "what code can import what code", but **permission to use a business contract intentionally published by its owning module**. Identify each edge by source, target, interface, and rationale; express it via `@NamedInterface` and `allowedDependencies`; use `ApplicationModules.verify()` to block structural violations; and use behavioral, data, and event tests to protect the real meaning of that relationship.

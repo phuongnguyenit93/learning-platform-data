@@ -1,32 +1,32 @@
-# Display name và identifier khác nhau ra sao?
+# How Do Display Name and Identifier Differ?
 
-Trong Spring Modulith, mỗi application module có một định danh để các module khác tham chiếu đến nó. Module cũng có thể có một tên hiển thị thân thiện với người đọc trong tài liệu kiến trúc. Hai giá trị này phục vụ hai mục đích khác nhau: **identifier** dùng để nhận diện module trong mô hình và các khai báo dependency; **display name** dùng để trình bày module cho con người.
+In Spring Modulith, each application module has an identifier so other modules can reference it. A module can also have a reader-friendly display name in architectural documentation. These two values serve two different purposes: the **identifier** is used to identify the module in the model and dependency declarations; the **display name** is used to present the module to human readers.
 
-Ví dụ, module có package **com.acme.shop.inventory** có thể dùng identifier **inventory** và display name **Inventory Management**. Khi đổi display name thành **Stock Management**, dependency của module **order** vẫn tham chiếu **inventory**. Ngược lại, nếu đổi identifier thành **stock**, các khai báo dependency dùng identifier cũ cần được xem xét và cập nhật.
+For example, a module with the package **com.acme.shop.inventory** can use the identifier **inventory** and the display name **Inventory Management**. When the display name is changed to **Stock Management**, the dependency of the **order** module still references **inventory**. Conversely, if the identifier is changed to **stock**, dependency declarations using the old identifier must be reviewed and updated.
 
-Trong SPRING_MODULITH_MODULE_MODEL, phân biệt rõ hai giá trị giúp giữ ổn định dependency graph khi nhóm đổi cách gọi nghiệp vụ, cải thiện tài liệu hoặc tái tổ chức package. Bài học này giải thích cách Spring Modulith nhận diện module, cách cấu hình id và displayName, cách chúng liên quan đến Named Interface và allowedDependencies, cùng quy trình đổi tên an toàn.
+In SPRING_MODULITH_MODULE_MODEL, clearly distinguishing these two values helps keep the dependency graph stable when the team updates business terminology, improves documentation, or reorganizes packages. This lesson explains how Spring Modulith identifies modules, how to configure id and displayName, how they relate to Named Interfaces and allowedDependencies, and a safe renaming workflow.
 
-## 1. Hai khái niệm, hai trách nhiệm
+## 1. Two Concepts, Two Responsibilities
 
-| Thuộc tính | Module identifier | Display name |
+| Attribute | Module identifier | Display name |
 |---|---|---|
-| Mục đích | Nhận diện module trong mô hình kiến trúc | Tên thân thiện để người đọc hiểu module |
-| Người dùng chính | Spring Modulith, dependency declarations, tooling | Người đọc tài liệu và sơ đồ |
-| Ví dụ | inventory | Inventory Management |
-| Dạng khuyến nghị | Token ngắn, ổn định, không phụ thuộc cách trình bày | Từ hoặc cụm từ tự nhiên, có thể chứa dấu cách |
-| Khi đổi | Có thể ảnh hưởng reference tới module | Thường chỉ ảnh hưởng cách hiển thị |
-| Có đổi Java package không? | Không tự đổi package | Không |
-| Có thay đổi behavior nghiệp vụ không? | Không tự thay đổi behavior | Không |
+| Purpose | Identify the module in the architectural model | Friendly name for readers to understand the module |
+| Primary audience | Spring Modulith, dependency declarations, tooling | Documentation and diagram readers |
+| Example | inventory | Inventory Management |
+| Recommended format | Short, stable token, independent of presentation | Natural word or phrase, may contain spaces |
+| When changed | May affect references to the module | Usually only affects presentation |
+| Does it change the Java package? | Does not automatically change the package | No |
+| Does it change business behavior? | Does not automatically change behavior | No |
 
-Identifier trả lời câu hỏi: “Dependency này trỏ tới module nào?”. Display name trả lời câu hỏi: “Nên gọi module này thế nào để người đọc hiểu?”.
+The identifier answers the question: “Which module does this dependency point to?”. The display name answers the question: “What should we call this module so readers understand it?”.
 
-Không dùng display name làm khóa kỹ thuật. Tên hiển thị có thể được chỉnh để phù hợp ngôn ngữ tài liệu, thuật ngữ nghiệp vụ hoặc cách tổ chức nhóm mà không cần đổi các tham chiếu dependency.
+Do not use the display name as a technical key. The display name can be adjusted to match documentation language, business terminology, or team organization without changing dependency references.
 
-## 2. Spring Modulith nhận diện application module như thế nào?
+## 2. How Does Spring Modulith Identify Application Modules?
 
-Spring Modulith phát hiện application module từ cấu trúc package bên dưới package gốc của ứng dụng. Theo cấu trúc mặc định, package con trực tiếp của package ứng dụng thường trở thành module riêng.
+Spring Modulith discovers application modules from the package structure beneath the application's root package. By default structure, direct sub-packages of the application package typically become separate modules.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop
@@ -43,13 +43,13 @@ com.acme.shop
     └── ProductCatalog.java
 ~~~
 
-Trong ví dụ này, **inventory**, **order** và **catalog** là các module được phát hiện theo package. Nếu không cấu hình identifier tường minh, tên module thường được suy ra từ tên package gốc của module. Vì vậy, **com.acme.shop.inventory** có identifier mặc định tương ứng với **inventory**.
+In this example, **inventory**, **order**, and **catalog** are modules discovered by package. If no explicit identifier is configured, the module name is usually derived from the module's root package name. Thus, **com.acme.shop.inventory** has a default identifier corresponding to **inventory**.
 
-Tên package và identifier có quan hệ theo quy ước mặc định, nhưng chúng không phải cùng một khái niệm. Khi cần giữ một định danh ổn định qua thay đổi package, có thể khai báo **id** tường minh bằng **@ApplicationModule** nếu phiên bản Spring Modulith của dự án hỗ trợ thuộc tính đó.
+The package name and identifier are related by default convention, but they are not the same concept. When you need to maintain a stable identifier across package changes, you can declare an explicit **id** using **@ApplicationModule** if your project's Spring Modulith version supports that attribute.
 
-## 3. Cấu hình id và displayName bằng @ApplicationModule
+## 3. Configuring id and displayName with @ApplicationModule
 
-Annotation **@ApplicationModule** được đặt trên package, thường trong **package-info.java**.
+The **@ApplicationModule** annotation is placed on a package, typically in **package-info.java**.
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -59,16 +59,16 @@ Annotation **@ApplicationModule** được đặt trên package, thường trong
 package com.acme.shop.inventory;
 ~~~
 
-Ở đây:
+Here:
 
-- **id = "inventory"** đặt module identifier dùng trong các tham chiếu kiến trúc.
-- **displayName = "Inventory Management"** đặt tên trình bày cho người đọc.
-- Package Java vẫn là **com.acme.shop.inventory**.
-- Tên class và behavior của module không tự thay đổi.
+- **id = "inventory"** sets the module identifier used in architectural references.
+- **displayName = "Inventory Management"** sets the presentation name for readers.
+- The Java package remains **com.acme.shop.inventory**.
+- Class names and module behavior do not automatically change.
 
-Có thể thêm các thuộc tính khác của **@ApplicationModule**, chẳng hạn **allowedDependencies**, trong cùng khai báo package. Hãy giữ metadata của module tại một vị trí dễ tìm để reviewer có thể hiểu identity và dependency policy cùng nhau.
+You can add other **@ApplicationModule** attributes, such as **allowedDependencies**, in the same package declaration. Keep the module's metadata in one easy-to-find location so reviewers can understand identity and dependency policy together.
 
-Ví dụ:
+Example:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -79,13 +79,13 @@ Ví dụ:
 package com.acme.shop.inventory;
 ~~~
 
-Ví dụ trên minh họa việc một module khai báo dependency được cho phép. Identifier của module được tham chiếu phải khớp với identity của provider theo mô hình Spring Modulith.
+The example above illustrates a module declaring allowed dependencies. The referenced module's identifier must match the provider's identity in the Spring Modulith model.
 
-## 4. Identifier được dùng ở đâu?
+## 4. Where Is the Identifier Used?
 
-Identifier là tên kỹ thuật để tham chiếu module trong metadata kiến trúc. Một nơi dễ thấy nhất là **allowedDependencies**.
+The identifier is the technical name used to reference a module in architectural metadata. One of the most visible places is **allowedDependencies**.
 
-Giả sử module **order** được phép gọi API của **inventory**:
+Suppose the **order** module is allowed to call the API of **inventory**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -94,9 +94,9 @@ Giả sử module **order** được phép gọi API của **inventory**:
 package com.acme.shop.order;
 ~~~
 
-Ở đây, **inventory** là module identifier. Nó không phải display name **Inventory Management**, cũng không phải tên đầy đủ **com.acme.shop.inventory**.
+Here, **inventory** is the module identifier. It is not the display name **Inventory Management**, nor is it the full name **com.acme.shop.inventory**.
 
-Nếu provider khai báo:
+If the provider declares:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -106,7 +106,7 @@ Nếu provider khai báo:
 package com.acme.shop.inventory;
 ~~~
 
-thì consumer cần tham chiếu identifier **stock**:
+then the consumer needs to reference the **stock** identifier:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -115,13 +115,13 @@ thì consumer cần tham chiếu identifier **stock**:
 package com.acme.shop.order;
 ~~~
 
-Nếu vẫn dùng **inventory** trong dependency declaration, metadata đã tham chiếu một identifier khác với identifier provider công bố. Verification có thể báo dependency không hợp lệ hoặc không được khai báo như dự kiến.
+If **inventory** is still used in the dependency declaration, the metadata references an identifier different from the one the provider exposes. Verification may report an invalid or undeclared dependency as expected.
 
-## 5. Display name phục vụ tài liệu và khả năng đọc
+## 5. Display Names Serve Documentation and Readability
 
-Display name là nhãn diễn đạt ý nghĩa nghiệp vụ. Tên này có thể hữu ích khi tạo tài liệu module, sơ đồ hoặc báo cáo kiến trúc để người đọc không phải diễn giải package token.
+The display name is a label that expresses business meaning. This name is useful when generating module documentation, diagrams, or architectural reports so readers do not have to interpret package tokens.
 
-Ví dụ:
+Example:
 
 | Package | Identifier | Display name |
 |---|---|---|
@@ -130,21 +130,21 @@ Ví dụ:
 | com.acme.shop.catalog | catalog | Product Catalog |
 | com.acme.shop.customer | customer | Customer Accounts |
 
-Một display name tốt:
+A good display name:
 
-- Mô tả capability hoặc trách nhiệm nghiệp vụ.
-- Dễ hiểu với developer, architect và người review.
-- Không chứa chi tiết implementation như tên repository hoặc framework.
-- Có thể đổi khi thuật ngữ nghiệp vụ thay đổi.
-- Không được dùng thay identifier trong dependency declaration.
+- Describes the business capability or responsibility.
+- Is easy for developers, architects, and reviewers to understand.
+- Does not contain implementation details such as repository or framework names.
+- Can be changed when business terminology changes.
+- Must not be used in place of the identifier in dependency declarations.
 
-Ví dụ, **Inventory Management** rõ nghĩa hơn **InvMod**, nhưng cả hai không nên trở thành giá trị trong **allowedDependencies**. Ở đó nên dùng identifier ổn định như **inventory**.
+For example, **Inventory Management** is clearer than **InvMod**, but neither should become a value in **allowedDependencies**. There, a stable identifier such as **inventory** should be used.
 
-## 6. Đổi display name có ảnh hưởng dependency không?
+## 6. Does Changing the Display Name Affect Dependencies?
 
-Thông thường, thay đổi riêng **displayName** không làm đổi module identity và không yêu cầu cập nhật **allowedDependencies** hoặc Named Interface references.
+Typically, changing **displayName** alone does not change the module identity and does not require updating **allowedDependencies** or Named Interface references.
 
-Trước:
+Before:
 
 ~~~java
 @ApplicationModule(
@@ -154,7 +154,7 @@ Trước:
 package com.acme.shop.inventory;
 ~~~
 
-Sau:
+After:
 
 ~~~java
 @ApplicationModule(
@@ -164,22 +164,22 @@ Sau:
 package com.acme.shop.inventory;
 ~~~
 
-Consumer vẫn tham chiếu:
+The consumer still references:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "inventory")
 package com.acme.shop.order;
 ~~~
 
-Đây là thay đổi trình bày. Tuy nhiên, nếu display name được một hệ thống tài liệu, dashboard hoặc công cụ nội bộ dùng làm key thay vì label, hệ thống đó có thể bị ảnh hưởng. Thiết kế tích hợp nên dùng identifier làm khóa và display name làm nội dung hiển thị.
+This is a presentation change. However, if the display name is used by a documentation system, dashboard, or internal tool as a key instead of a label, that system could be affected. Integration design should use the identifier as the key and the display name as the display content.
 
-## 7. Đổi identifier có ảnh hưởng gì?
+## 7. What Is the Impact of Changing an Identifier?
 
-Đổi identifier là thay đổi metadata kỹ thuật. Tất cả consumer hoặc công cụ tham chiếu identifier cũ cần được xem xét.
+Changing an identifier is a technical metadata change. All consumers or tools referencing the old identifier must be reviewed.
 
-Ví dụ đổi **inventory** thành **stock**:
+Example of changing **inventory** to **stock**:
 
-Trước:
+Before:
 
 ~~~java
 @ApplicationModule(
@@ -196,7 +196,7 @@ Consumer:
 package com.acme.shop.order;
 ~~~
 
-Sau:
+After:
 
 ~~~java
 @ApplicationModule(
@@ -206,39 +206,39 @@ Sau:
 package com.acme.shop.inventory;
 ~~~
 
-Consumer phải cập nhật:
+The consumer must update:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "stock")
 package com.acme.shop.order;
 ~~~
 
-Ngoài **allowedDependencies**, hãy tìm mọi tham chiếu tới identifier cũ trong:
+In addition to **allowedDependencies**, search for all references to the old identifier in:
 
-- Named Interface dependency, ví dụ **inventory::events**.
-- Architecture tests và fixture.
-- Công cụ sinh tài liệu hoặc phân tích module.
-- Script hoặc báo cáo nội bộ dùng module identifier.
-- Tài liệu thiết kế và ví dụ code.
+- Named Interface dependencies, such as **inventory::events**.
+- Architecture tests and fixtures.
+- Documentation generation or module analysis tools.
+- Internal scripts or reports that use the module identifier.
+- Design documentation and code examples.
 
-Đổi identifier không tự đổi package Java. Nếu muốn đổi cả package từ **inventory** sang **stock**, đó là một thay đổi riêng có thể ảnh hưởng imports, component scanning, persistence mapping, module detection và consumer source code.
+Changing the identifier does not automatically rename Java packages. If you also want to change the package from **inventory** to **stock**, that is a separate change that can affect imports, component scanning, persistence mapping, module detection, and consumer source code.
 
-## 8. Identifier và Named Interface
+## 8. Identifier and Named Interface
 
-Named Interface công bố một package con như một phần API có tên của module. Khi consumer tham chiếu Named Interface, dependency identifier thường có dạng:
+A Named Interface exposes a sub-package as a named part of a module's API. When a consumer references a Named Interface, the dependency identifier typically takes the form:
 
 ~~~text
 <module-identifier>::<named-interface>
 ~~~
 
-Ví dụ provider:
+Provider example:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.inventory.events;
 ~~~
 
-Module provider có identifier **inventory**. Consumer muốn phụ thuộc vào event API:
+The provider module has the identifier **inventory**. A consumer that wants to depend on the event API declares:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -247,28 +247,28 @@ Module provider có identifier **inventory**. Consumer muốn phụ thuộc vào
 package com.acme.shop.order;
 ~~~
 
-Ở đây có hai phần độc lập:
+There are two independent parts here:
 
-- **inventory** là module identifier.
-- **events** là tên Named Interface.
+- **inventory** is the module identifier.
+- **events** is the Named Interface name.
 
-Display name **Inventory Management** không xuất hiện trong dependency string.
+The display name **Inventory Management** does not appear in the dependency string.
 
-Nếu đổi display name, **inventory::events** vẫn giữ nguyên. Nếu đổi identifier thành **stock**, dependency reference cần đổi thành **stock::events**. Nếu đổi tên Named Interface từ **events** sang **domain-events**, consumer cần tham chiếu **inventory::domain-events** hoặc identifier mới tương ứng.
+If the display name changes, **inventory::events** remains unchanged. If the identifier is changed to **stock**, the dependency reference must change to **stock::events**. If the Named Interface name is changed from **events** to **domain-events**, the consumer must reference **inventory::domain-events** or the corresponding new identifier.
 
-## 9. Identifier không phải tên hiển thị của Named Interface
+## 9. The Identifier Is Not the Display Name of a Named Interface
 
-Không nên nhầm ba khái niệm sau:
+Do not confuse these three concepts:
 
-| Giá trị | Ví dụ | Vai trò |
+| Value | Example | Role |
 |---|---|---|
-| Module identifier | inventory | Nhận diện module |
-| Module display name | Inventory Management | Tên module cho người đọc |
-| Named Interface name | events | Nhận diện một nhóm API công bố trong module |
+| Module identifier | inventory | Identifies the module |
+| Module display name | Inventory Management | Module name for readers |
+| Named Interface name | events | Identifies a group of exposed APIs in the module |
 
-Dependency **inventory::events** kết hợp module identifier và Named Interface name. Nó không phải chuỗi ghép từ display name.
+The dependency **inventory::events** combines the module identifier and the Named Interface name. It is not a string concatenated from the display name.
 
-Ví dụ sai về mặt ý nghĩa:
+Semantically incorrect example:
 
 ~~~java
 @ApplicationModule(
@@ -277,7 +277,7 @@ Ví dụ sai về mặt ý nghĩa:
 package com.acme.shop.order;
 ~~~
 
-Ví dụ đúng khi identifier của provider là **inventory**:
+Correct example when the provider's identifier is **inventory**:
 
 ~~~java
 @ApplicationModule(
@@ -286,25 +286,25 @@ Ví dụ đúng khi identifier của provider là **inventory**:
 package com.acme.shop.order;
 ~~~
 
-## 10. Khi nào nên khai báo id tường minh?
+## 10. When Should You Declare an Explicit id?
 
-Nếu tên package ổn định và đã phản ánh tốt capability, identifier mặc định thường đủ dùng. Không cần thêm metadata chỉ để lặp lại một giá trị không tạo thêm ý nghĩa.
+If the package name is stable and already reflects the capability well, the default identifier is usually sufficient. There is no need to add metadata just to repeat a value that adds no extra meaning.
 
-Nên cân nhắc **id** tường minh khi:
+Consider an explicit **id** when:
 
-- Package có thể đổi tên nhưng muốn giữ identity logic của module.
-- Tên package kỹ thuật không phù hợp với tên module muốn dùng trong dependency graph.
-- Có lịch sử migration từ một module/package cũ.
-- Nhiều công cụ hoặc tài liệu phụ thuộc vào một token ổn định.
-- Muốn tách cấu trúc package khỏi tên kỹ thuật của module.
+- The package may be renamed, but you want to preserve the module's logical identity.
+- The technical package name does not match the module name you want to use in the dependency graph.
+- There is migration history from an older module/package.
+- Multiple tools or documents depend on a stable token.
+- You want to decouple the package structure from the module's technical name.
 
-Ví dụ package mới:
+Example new package:
 
 ~~~text
 com.acme.shop.stock
 ~~~
 
-Nhưng vẫn giữ identifier **inventory**:
+While keeping the identifier **inventory**:
 
 ~~~java
 @ApplicationModule(
@@ -314,61 +314,61 @@ Nhưng vẫn giữ identifier **inventory**:
 package com.acme.shop.stock;
 ~~~
 
-Consumer tiếp tục khai báo:
+The consumer continues to declare:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "inventory")
 package com.acme.shop.order;
 ~~~
 
-Điều này tách logical module identity khỏi package name. Tuy vậy, package rename vẫn cần được xử lý trong source code và các cơ chế framework khác; **id** không tự sửa imports hay cấu hình component scanning.
+This decouples logical module identity from the package name. However, a package rename still needs to be handled in source code and other framework mechanisms; **id** does not automatically fix imports or component scanning configuration.
 
-## 11. Khi nào không cần id tường minh?
+## 11. When Is an Explicit id Not Needed?
 
-Không cần khai báo **id** nếu:
+You do not need to declare **id** if:
 
-- Tên package module đã ổn định.
-- Identifier mặc định dễ hiểu và phù hợp.
-- Không có nhu cầu giữ logical identity khi đổi package.
-- Việc khai báo tường minh chỉ tạo thêm metadata phải bảo trì.
+- The module package name is already stable.
+- The default identifier is easy to understand and appropriate.
+- There is no need to preserve logical identity when renaming packages.
+- An explicit declaration only creates extra metadata to maintain.
 
-Ví dụ package **com.acme.shop.order** có thể dùng identifier mặc định **order**. Nếu không có lý do đặc biệt, không nhất thiết phải thêm **id = "order"** chỉ để lặp lại quy ước.
+For example, the package **com.acme.shop.order** can use the default identifier **order**. Without a special reason, you do not necessarily need to add **id = "order"** just to repeat the convention.
 
-Nguyên tắc là chỉ tùy chỉnh identity khi có nhu cầu kiến trúc thực tế. Đừng dùng id tường minh như một cách làm mọi package-info.java dài hơn mà không tăng giá trị.
+The rule of thumb is to customize identity only when there is a real architectural need. Do not use an explicit id simply to make every package-info.java longer without adding value.
 
-## 12. Chọn identifier ổn định
+## 12. Choosing a Stable Identifier
 
-Identifier nên biểu diễn capability/module identity thay vì implementation detail.
+The identifier should represent the capability/module identity rather than implementation details.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng một token ngắn, dễ đọc và nhất quán.
-- Ưu tiên tên nghiệp vụ ổn định như **inventory**, **orders**, **catalog**.
-- Tránh tên gắn với framework như **jpa**, **spring-data**, **hibernate**.
-- Tránh tên gắn với đội hoặc cá nhân như **team-a-stock**.
-- Không dùng display name có dấu cách làm dependency key.
-- Tránh đổi identifier chỉ vì muốn thay cách viết tiêu đề tài liệu.
-- Nếu module có nhiều consumer, xem identifier là một phần của kiến trúc cần review khi đổi.
+- Use a short, readable, and consistent token.
+- Prefer stable business names such as **inventory**, **orders**, **catalog**.
+- Avoid framework-coupled names such as **jpa**, **spring-data**, **hibernate**.
+- Avoid team- or person-coupled names such as **team-a-stock**.
+- Do not use display names with spaces as dependency keys.
+- Avoid changing the identifier just to reword a documentation heading.
+- If a module has many consumers, treat the identifier as part of the architecture requiring review when changed.
 
-Identifier không nhất thiết phải trùng tên class chính hoặc tên database schema. Nó định danh application module trong mô hình modular monolith.
+The identifier does not have to match the main class name or the database schema name. It identifies the application module in the modular monolith model.
 
-## 13. Display name nên diễn đạt capability
+## 13. Display Names Should Express Capability
 
-Display name nên trả lời module chịu trách nhiệm về điều gì. Tránh dùng tên quá chung hoặc chỉ lặp lại tên kỹ thuật.
+The display name should answer what the module is responsible for. Avoid overly generic names or names that merely repeat technical names.
 
-| Display name yếu | Display name rõ hơn |
+| Weak display name | Clearer display name |
 |---|---|
-| Common | Shared Reference Data nếu đúng trách nhiệm |
+| Common | Shared Reference Data if that matches the responsibility |
 | Module 1 | Order Processing |
 | InventoryModule | Inventory Management |
-| Data | Product Catalog hoặc capability thực tế |
-| Utils | Tên capability mà các thành phần thực sự cung cấp |
+| Data | Product Catalog or the actual capability |
+| Utils | The name of the capability the components actually provide |
 
-Không dùng display name để che giấu module có trách nhiệm quá rộng. Nếu một module chứa nhiều capability độc lập, vấn đề có thể nằm ở ranh giới module chứ không phải cách đặt tên.
+Do not use a display name to mask a module with overly broad responsibilities. If a module contains multiple independent capabilities, the issue may lie in the module boundaries rather than the naming.
 
-## 14. Ví dụ tổng hợp ba module
+## 14. Combined Three-Module Example
 
-Giả sử ứng dụng có ba module:
+Suppose the application has three modules:
 
 ~~~text
 com.acme.shop
@@ -377,7 +377,7 @@ com.acme.shop
 └── catalog
 ~~~
 
-Metadata của inventory:
+Metadata for inventory:
 
 ~~~java
 @ApplicationModule(
@@ -387,7 +387,7 @@ Metadata của inventory:
 package com.acme.shop.inventory;
 ~~~
 
-Metadata của order:
+Metadata for order:
 
 ~~~java
 @ApplicationModule(
@@ -398,7 +398,7 @@ Metadata của order:
 package com.acme.shop.order;
 ~~~
 
-Metadata của catalog:
+Metadata for catalog:
 
 ~~~java
 @ApplicationModule(
@@ -416,17 +416,17 @@ flowchart LR
     O --> C["catalog<br/>Product Catalog"]
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- Phần trước hoặc token kỹ thuật là identifier.
-- Phần mô tả là display name.
-- Mũi tên biểu diễn dependency được khai báo từ consumer **order** tới provider **inventory** và **catalog**.
+- The leading part or technical token is the identifier.
+- The descriptive part is the display name.
+- Arrows represent declared dependencies from consumer **order** to providers **inventory** and **catalog**.
 
-Đổi display name của inventory không làm thay đổi các mũi tên. Đổi identifier thì các dependency declaration liên quan phải được cập nhật.
+Changing the display name of inventory does not change the arrows. Changing an identifier requires updating the related dependency declarations.
 
-## 15. Xác minh identifier bằng module verification
+## 15. Verifying Identifiers with Module Verification
 
-Sau khi cấu hình metadata hoặc đổi identifier, hãy chạy architecture verification trong test:
+After configuring metadata or changing an identifier, run architecture verification in a test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -441,99 +441,99 @@ class ModularityTests {
 }
 ~~~
 
-Verification giúp phát hiện dependency không được khai báo, dependency cycle và truy cập package không được expose theo quy tắc module. Nó cũng giúp phát hiện metadata tham chiếu module identifier hoặc Named Interface không phù hợp.
+Verification helps detect undeclared dependencies, dependency cycles, and access to packages not exposed according to module rules. It also helps catch metadata referencing mismatched module identifiers or Named Interfaces.
 
-Khi test fail sau khi đổi id:
+When a test fails after changing an id:
 
-1. Kiểm tra identifier thực tế của provider.
-2. Kiểm tra **allowedDependencies** của consumer.
-3. Kiểm tra dependency có dùng cú pháp **module::interface** không.
-4. Kiểm tra Named Interface có được khai báo ở package đúng không.
-5. Kiểm tra có consumer nào còn dùng identifier cũ không.
+1. Check the provider's actual identifier.
+2. Check the consumer's **allowedDependencies**.
+3. Check whether the dependency uses the **module::interface** syntax.
+4. Check whether the Named Interface is declared on the right package.
+5. Check whether any consumer still uses the old identifier.
 
-Đừng sửa bằng cách mở toàn bộ module nếu nguyên nhân chỉ là dependency declaration còn dùng tên cũ.
+Do not fix it by opening up the entire module if the root cause is simply a dependency declaration still using the old name.
 
-## 16. Quy trình đổi display name an toàn
+## 16. Safe Workflow for Changing a Display Name
 
-Nếu chỉ muốn đổi tên trình bày:
+If you only want to change the presentation name:
 
-1. Xác định package và module identifier hiện tại.
-2. Thay đổi duy nhất **displayName** trong **package-info.java**.
-3. Giữ nguyên **id**, package và Named Interface names.
-4. Kiểm tra tài liệu hoặc sơ đồ được sinh ra hiển thị tên mới.
-5. Chạy module verification để bảo đảm metadata vẫn hợp lệ.
-6. Review các dashboard hoặc tài liệu ngoài hệ thống nếu chúng lưu display name.
+1. Identify the current package and module identifier.
+2. Change only **displayName** in **package-info.java**.
+3. Keep **id**, the package, and Named Interface names unchanged.
+4. Verify that generated documentation or diagrams display the new name.
+5. Run module verification to ensure metadata remains valid.
+6. Review external dashboards or documentation if they store the display name.
 
-Không cần sửa **allowedDependencies** chỉ vì display name đổi. Nếu phải sửa dependency key, hãy kiểm tra xem nhóm có vô tình đổi **id** hoặc tên Named Interface cùng lúc hay không.
+You do not need to edit **allowedDependencies** just because the display name changed. If a dependency key had to be modified, check whether the team accidentally changed **id** or a Named Interface name at the same time.
 
-## 17. Quy trình đổi identifier an toàn
+## 17. Safe Workflow for Changing an Identifier
 
-Đổi identifier có phạm vi ảnh hưởng rộng hơn. Thực hiện theo các bước:
+Changing an identifier has a broader scope of impact. Follow these steps:
 
-1. **Lập danh sách tham chiếu:** tìm mọi **allowedDependencies**, Named Interface dependency, test và tooling dùng identifier cũ.
-2. **Xác nhận identity mới:** bảo đảm token mới duy nhất, ổn định và phản ánh đúng module.
-3. **Cập nhật provider:** khai báo **id** mới hoặc điều chỉnh package nếu chủ đích là đổi cả package.
-4. **Cập nhật consumer:** thay các dependency reference sang identifier mới.
-5. **Cập nhật Named Interface references:** ví dụ **inventory::events** thành **stock::events** nếu module id đổi.
-6. **Cập nhật tài liệu:** sửa sơ đồ, báo cáo và hướng dẫn dùng identifier cũ.
-7. **Chạy verification:** xác nhận dependency graph và encapsulation hợp lệ.
-8. **Review rollout:** nếu metadata được dùng bởi nhiều artifact hoặc công cụ độc lập, xác định cách đồng bộ chúng.
+1. **List all references:** find all **allowedDependencies**, Named Interface dependencies, tests, and tooling using the old identifier.
+2. **Confirm the new identity:** ensure the new token is unique, stable, and accurately reflects the module.
+3. **Update the provider:** declare the new **id** or adjust the package if the intent is also to rename the package.
+4. **Update consumers:** replace dependency references with the new identifier.
+5. **Update Named Interface references:** for example, change **inventory::events** to **stock::events** if the module id changed.
+6. **Update documentation:** fix diagrams, reports, and guides using the old identifier.
+7. **Run verification:** confirm the dependency graph and encapsulation are valid.
+8. **Review rollout:** if metadata is consumed by multiple independent artifacts or tools, determine how to synchronize them.
 
-Trong một ứng dụng được build và triển khai đồng bộ, cập nhật provider và consumer trong cùng thay đổi thường đơn giản. Nếu consumer hoặc tooling được phát hành độc lập, identifier có thể là một phần contract cần migration.
+In an application built and deployed together, updating providers and consumers in the same change is usually straightforward. If consumers or tooling are released independently, the identifier can be part of a contract requiring migration.
 
-## 18. Phân biệt đổi identifier với đổi package
+## 18. Distinguishing Identifier Changes from Package Changes
 
-Hai thao tác này có thể đi cùng nhau nhưng không tương đương.
+These two operations can go together, but they are not equivalent.
 
-| Thao tác | Tác động chính |
+| Operation | Primary impact |
 |---|---|
-| Đổi display name | Cách tên module được trình bày |
-| Đổi identifier tường minh | Metadata và các dependency reference dùng identifier |
-| Đổi base package | Java package, imports, module detection và framework scanning |
-| Đổi Named Interface name | Các dependency reference dạng **module::interface** |
+| Change display name | How the module name is presented |
+| Change explicit identifier | Metadata and dependency references using the identifier |
+| Change base package | Java packages, imports, module detection, and framework scanning |
+| Change Named Interface name | Dependency references of the form **module::interface** |
 
-Ví dụ:
+Example:
 
-- Giữ package **com.acme.shop.inventory**, đổi id từ **inventory** sang **stock**: package Java không đổi nhưng dependency references đổi.
-- Đổi package thành **com.acme.shop.stock**, giữ id **inventory**: package Java đổi nhưng dependency references theo id có thể giữ nguyên.
-- Đổi display name thành **Stock Management**: không đổi package, id hoặc Named Interface.
+- Keep package **com.acme.shop.inventory**, change id from **inventory** to **stock**: Java packages do not change, but dependency references do.
+- Change package to **com.acme.shop.stock**, keep id **inventory**: Java packages change, while id-based dependency references can stay unchanged.
+- Change display name to **Stock Management**: does not change package, id, or Named Interface.
 
-Trước khi review một PR đổi tên, hãy yêu cầu tác giả nêu rõ họ đang đổi giá trị nào trong bốn giá trị này.
+Before reviewing a renaming PR, ask the author to clearly state which of these four values they are changing.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng display name trong **allowedDependencies** | Dependency reference không khớp identifier | Dùng module id |
-| Nghĩ đổi display name sẽ đổi module identity | Nhầm lẫn giữa label và key | Giữ id riêng và ổn định |
-| Đổi id nhưng quên consumer | Dependency metadata tham chiếu tên cũ | Tìm và cập nhật mọi reference |
-| Đổi package và nghĩ id tường minh tự sửa imports | Code hoặc framework scanning vẫn lỗi | Xử lý package migration riêng |
-| Dùng display name làm key trong tooling | Đổi cách trình bày có thể làm đứt liên kết | Dùng id làm key, display name làm label |
-| Đặt id theo tên framework | Identity gắn với implementation detail | Chọn tên capability nghiệp vụ |
-| Nhầm Named Interface name với display name | Dependency string sai | Dùng **module-id::interface-name** |
-| Mở module để né lỗi identifier | Làm suy yếu encapsulation | Sửa dependency metadata |
+| Using display name in **allowedDependencies** | Dependency reference does not match identifier | Use module id |
+| Thinking changing display name changes module identity | Confusion between label and key | Keep id separate and stable |
+| Changing id but forgetting consumers | Dependency metadata references the old name | Search and update all references |
+| Changing package and assuming explicit id fixes imports | Code or framework scanning still fails | Handle package migration separately |
+| Using display name as a key in tooling | Presentation changes can break links | Use id as key, display name as label |
+| Setting id to a framework name | Identity tied to implementation detail | Choose a business capability name |
+| Confusing Named Interface name with display name | Incorrect dependency string | Use **module-id::interface-name** |
+| Opening a module to bypass an identifier error | Weakens encapsulation | Fix the dependency metadata |
 
-## 20. Checklist review metadata module
+## 20. Module Metadata Review Checklist
 
-- [ ] Package gốc của module được xác định đúng.
-- [ ] Identifier mặc định hoặc **id** tường minh đã được hiểu rõ.
-- [ ] Identifier ngắn, ổn định và không phụ thuộc display name.
-- [ ] Display name diễn đạt đúng capability nghiệp vụ.
-- [ ] **allowedDependencies** dùng identifier, không dùng display name.
-- [ ] Named Interface reference dùng đúng dạng **module-id::interface-name**.
-- [ ] Đổi display name không kéo theo thay đổi dependency không cần thiết.
-- [ ] Đổi identifier đã cập nhật mọi consumer và tooling liên quan.
-- [ ] Package rename được đánh giá như một thay đổi riêng.
-- [ ] Application module verification pass sau thay đổi.
-- [ ] Tài liệu kiến trúc hiển thị tên mới và giữ liên kết kỹ thuật đúng.
+- [ ] The module's root package is correctly identified.
+- [ ] The default identifier or explicit **id** is clearly understood.
+- [ ] The identifier is short, stable, and independent of display name.
+- [ ] The display name accurately expresses the business capability.
+- [ ] **allowedDependencies** uses the identifier, not the display name.
+- [ ] Named Interface references use the correct **module-id::interface-name** format.
+- [ ] Display name changes do not trigger unnecessary dependency changes.
+- [ ] Identifier changes update all related consumers and tooling.
+- [ ] Package renames are evaluated as a separate change.
+- [ ] Application module verification passes after the change.
+- [ ] Architectural documentation shows the new name and keeps technical links accurate.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Module identifier và display name khác nhau về mục đích. Identifier là tên kỹ thuật để Spring Modulith và các consumer tham chiếu application module trong dependency metadata. Display name là nhãn thân thiện giúp người đọc hiểu module chịu trách nhiệm về capability nào. **@ApplicationModule** cho phép cấu hình **id** và **displayName**; nếu không đặt id tường minh, identity thường được suy ra từ tên package của module theo quy ước mặc định.
+The module identifier and display name differ in purpose. The identifier is the technical name for Spring Modulith and consumers to reference an application module in dependency metadata. The display name is a friendly label helping readers understand which capability the module is responsible for. **@ApplicationModule** lets you configure **id** and **displayName**; if an explicit id is not set, identity is typically derived from the module's package name by default convention.
 
-Hãy dùng identifier ổn định trong **allowedDependencies** và Named Interface references, còn display name dành cho tài liệu và sơ đồ. Đổi display name thường không làm thay đổi dependency graph; đổi identifier đòi hỏi cập nhật các tham chiếu kỹ thuật. Đổi package là một việc khác, ảnh hưởng tới source code và module detection. Phân biệt rõ bốn giá trị này giúp nhóm thay đổi cách trình bày hoặc tổ chức package mà vẫn kiểm soát được module identity và dependency giữa các application module.
+Use stable identifiers in **allowedDependencies** and Named Interface references, while reserving display names for documentation and diagrams. Changing a display name generally does not alter the dependency graph; changing an identifier requires updating technical references. Changing a package is a separate task that affects source code and module detection. Clearly distinguishing these four values helps the team adjust presentation or package organization while maintaining control over module identity and dependencies between application modules.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

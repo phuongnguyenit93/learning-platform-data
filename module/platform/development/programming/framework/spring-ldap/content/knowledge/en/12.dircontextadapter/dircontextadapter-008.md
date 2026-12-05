@@ -1,25 +1,25 @@
-# Phân biệt adapter mapping với DTO mapping
+# Distinguishing Adapter Mapping from DTO Mapping
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_LDAP**, khi gọi `LdapTemplate.search()` hoặc `lookup()`, một entry lấy từ LDAP thường được Spring biểu diễn bằng `DirContextAdapter`. Sau đó ứng dụng có thể chuyển entry ấy thành `PersonDto`, `GroupDto` hoặc một đối tượng nghiệp vụ khác. Hai việc này thường bị gọi chung là “mapping”, nhưng **không cùng tầng trách nhiệm**.
+In **SPRING_LDAP**, when calling `LdapTemplate.search()` or `lookup()`, an entry fetched from LDAP is typically represented by Spring using `DirContextAdapter`. The application can then convert that entry into a `PersonDto`, `GroupDto`, or another business object. Both steps are often loosely called "mapping," yet they do **not share the same layer of responsibility**.
 
-**Adapter mapping** trong bài là cách dữ liệu LDAP (**DN + attributes**) được trình bày qua `DirContextAdapter`/`DirContextOperations` để Java đọc, sửa và tính thay đổi; đây là **cách gọi mô tả vai trò**, không phải tên một interface `AdapterMapper` chính thức của Spring LDAP. **DTO mapping** là quá trình **chuyển dữ liệu đã đọc từ LDAP thành kiểu Java do ứng dụng định nghĩa**, thường thông qua `AttributesMapper<T>`, `ContextMapper<T>` hoặc `AbstractContextMapper<T>`.
+In this lesson, **adapter mapping** refers to how LDAP data (**DN + attributes**) is presented via `DirContextAdapter`/`DirContextOperations` for Java to read, edit, and track changes; this is a **role-descriptive term**, not the name of an official `AdapterMapper` interface in Spring LDAP. **DTO mapping** is the process of **converting data read from LDAP into application-defined Java types**, typically through `AttributesMapper<T>`, `ContextMapper<T>`, or `AbstractContextMapper<T>`.
 
-Bài thuộc chương **DirContextAdapter** của module SPRING_LDAP. Người học sẽ liên hệ việc mapping với DN, schema, LDAP filter, `LdapTemplate`, `LdapClient`/ODM, `ContextSource`, kết nối TLS, pooling, xử lý lỗi và kiểm thử truy cập thư mục an toàn.
+This lesson belongs to the **DirContextAdapter** chapter of the SPRING_LDAP module. Learners will connect mapping with DNs, schemas, LDAP filters, `LdapTemplate`, `LdapClient`/ODM, `ContextSource`, TLS connections, pooling, error handling, and secure directory access testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác hai tầng **LDAP entry → adapter** và **adapter/attributes → DTO**.
-2. Phân biệt `DirContextAdapter`, `DirContextOperations`, `AttributesMapper<T>`, `ContextMapper<T>` và `AbstractContextMapper<T>`.
-3. Viết hai cách mapping cho cùng một yêu cầu đọc, rồi chọn cách phù hợp khi DTO **có hoặc không cần DN**.
-4. Xử lý thuộc tính thiếu, đa trị, binary, DN tương đối và attribute projection.
-5. Hiểu vì sao **DTO không tự cập nhật LDAP** và vì sao giữ adapter như DTO ở tầng HTTP/API thường là thiết kế không phù hợp.
-6. Kiểm thử mapper độc lập với server và kiểm thử kết quả bằng LDAP server có schema, ACL và TLS thực tế.
+1. Accurately explain the two layers: **LDAP entry → adapter** and **adapter/attributes → DTO**.
+2. Distinguish `DirContextAdapter`, `DirContextOperations`, `AttributesMapper<T>`, `ContextMapper<T>`, and `AbstractContextMapper<T>`.
+3. Implement both mapping approaches for the same read requirement, choosing the right one depending on whether the DTO **does or does not need the DN**.
+4. Handle missing attributes, multi-valued attributes, binary data, relative DNs, and attribute projections.
+5. Understand why **DTOs do not automatically update LDAP** and why returning an adapter as an HTTP/API DTO is usually poor design.
+6. Test mappers independently of a server and verify results against an LDAP server with real schema, ACLs, and TLS.
 
-## 1. Cùng một entry, hai tầng biểu diễn
+## 1. Same Entry, Two Representation Layers
 
-Giả sử directory dùng base `dc=example,dc=org` và có entry:
+Suppose the directory uses base `dc=example,dc=org` and contains the entry:
 
 ```ldif
 dn: uid=lan,ou=People,dc=example,dc=org
@@ -35,7 +35,7 @@ telephoneNumber: +84 28 5555 0101
 telephoneNumber: +84 28 5555 0199
 ```
 
-LDAP coi đây là **một entry trong Directory Information Tree (DIT)**. Nó có tên `dn`, tập attribute tuân theo schema và có thể được tìm bằng filter, ví dụ `(uid=lan)`. Trên Java, ta có thể muốn hiển thị:
+LDAP treats this as **an entry in the Directory Information Tree (DIT)**. It has a `dn`, a set of attributes obeying a schema, and can be found via a filter such as `(uid=lan)`. In Java, we might want to expose:
 
 ```java
 import java.util.List;
@@ -48,9 +48,9 @@ record PersonView(
 ) {}
 ```
 
-`PersonView` chỉ chứa dữ liệu cần cho giao diện; nó **không phải một LDAP entry**. Nó không biết schema, object class, cách bind LDAP, thay DN hay cách gửi Modify.
+`PersonView` contains only the data needed for the UI; it is **not an LDAP entry**. It knows nothing about schema, object classes, how to bind LDAP, change DNs, or send Modify requests.
 
-### Luồng dữ liệu
+### Data Flow
 
 ```mermaid
 flowchart LR
@@ -65,57 +65,57 @@ flowchart LR
     H --> I["Service / REST response"]
 ```
 
-Theo cấu hình Spring LDAP mặc định, `DefaultDirObjectFactory` giúp tạo `DirContextAdapter` từ entry tìm được ở những phép `search`/`lookup` phù hợp. Sau đó, **mapper do ứng dụng chọn** quyết định dữ liệu nào được chuyển thành `PersonView`. `AttributesMapper` có thể nhận trực tiếp `Attributes` mà không cần ứng dụng truy cập một adapter.
+In Spring LDAP's default configuration, `DefaultDirObjectFactory` constructs a `DirContextAdapter` from entries found in compatible `search`/`lookup` calls. Then, **the application-selected mapper** decides which data gets converted into `PersonView`. `AttributesMapper` can receive `Attributes` directly without the application accessing an adapter.
 
-### Hai lớp trách nhiệm
+### Two Layers of Responsibility
 
-| Tiêu chí | Adapter của LDAP | DTO của ứng dụng |
+| Criterion | LDAP Adapter | Application DTO |
 | --- | --- | --- |
-| Đại diện cho | Entry LDAP với DN/attributes | Dữ liệu theo hợp đồng nghiệp vụ/API |
-| Kiểu thường gặp | `DirContextAdapter`, `DirContextOperations` | `record PersonView`, POJO, immutable value object |
-| Biết DN? | Có `getDn()` | Chỉ khi ứng dụng **chọn** đưa DN vào DTO |
-| Biết cách lấy attribute? | `getStringAttribute()`, `getStringAttributes()`, `getObjectAttribute()` | Getter/field Java thông thường |
-| Có cơ chế sửa LDAP? | Có thể tính `ModificationItem[]` khi update mode | Không tự tạo LDAP Modify; cần service/repository ghi riêng |
-| Gắn với schema/ACL? | Phản ánh **những gì LDAP trả** theo schema, ACL và projection | Theo mô hình nghiệp vụ; có thể chỉ là một tập con |
-| Phù hợp trả trực tiếp ra REST? | Thường **không** | Có, sau khi áp authorization và chính sách bảo vệ dữ liệu |
-| Tái sử dụng | Tầng truy cập directory | Tầng service, API, hiển thị hoặc trao đổi dữ liệu |
+| Represents | An LDAP entry with DN/attributes | Data per a business/API contract |
+| Common types | `DirContextAdapter`, `DirContextOperations` | `record PersonView`, POJO, immutable value object |
+| Knows DN? | Has `getDn()` | Only when the app **chooses** to include DN in the DTO |
+| Knows how to read attributes? | `getStringAttribute()`, `getStringAttributes()`, `getObjectAttribute()` | Standard Java getters/fields |
+| Has LDAP update mechanism? | Can compute `ModificationItem[]` in update mode | Does not generate LDAP Modify; requires separate write service/repository |
+| Coupled to schema/ACL? | Reflects **what LDAP returned** per schema, ACL, and projection | Follows business model; may be a narrow subset |
+| Suitable for direct REST output? | Usually **no** | Yes, after applying authorization and data-protection policies |
+| Reuse scope | Directory access layer | Service, API, UI, or data-exchange layers |
 
-**Ghi nhớ:** Một adapter có thể giúp bạn đọc thuộc tính và theo dõi thay đổi, nhưng không tự biết field nào cần được công bố cho client. Một DTO có thể an toàn hơn để vận chuyển dữ liệu, nhưng chỉ an toàn khi API thực sự áp dụng **quyền truy cập và giới hạn trường dữ liệu** phù hợp.
+**Takeaway:** An adapter helps you read attributes and track changes, but it does not know which fields may be exposed to clients. A DTO is safer for transporting data, but only when the API enforces appropriate **access permissions and field restrictions**.
 
-## 2. DirContextAdapter có phải một “DTO đặc biệt” không?
+## 2. Is DirContextAdapter a "Special DTO"?
 
-Không. `DirContextAdapter` là một triển khai của `DirContextOperations` và `AttributeModificationsAware`, cung cấp tiện ích thao tác với attributes của LDAP.
+No. `DirContextAdapter` is an implementation of `DirContextOperations` and `AttributeModificationsAware`, providing convenience methods to manipulate LDAP attributes.
 
-Các phương thức tiêu biểu:
+Typical methods:
 
-| API | Nhiệm vụ |
+| API | Responsibility |
 | --- | --- |
-| `getDn()` | Trả DN tương đối với base path của context |
-| `getStringAttribute("cn")` | Lấy một giá trị chuỗi |
-| `getStringAttributes("telephoneNumber")` | Lấy nhiều giá trị chuỗi |
-| `getObjectAttribute("jpegPhoto")` | Lấy một giá trị object/binary nếu được trả |
-| `setAttributeValue("mail", value)` | Đặt giá trị dự định trên adapter |
-| `setAttributeValues(...)` | Đặt tập giá trị đa trị |
-| `getModificationItems()` | Lấy các thay đổi để có thể dùng trong LDAP Modify |
-| `isUpdateMode()` | Cho biết adapter có ở chế độ theo dõi cập nhật không |
+| `getDn()` | Returns the DN relative to the context's base path |
+| `getStringAttribute("cn")` | Gets a single string value |
+| `getStringAttributes("telephoneNumber")` | Gets multiple string values |
+| `getObjectAttribute("jpegPhoto")` | Gets an object/binary value if returned |
+| `setAttributeValue("mail", value)` | Sets an intended value on the adapter |
+| `setAttributeValues(...)` | Sets a multi-valued value set |
+| `getModificationItems()` | Retrieves changes usable for LDAP Modify |
+| `isUpdateMode()` | Indicates whether the adapter is in update-tracking mode |
 
-Khi đang ở **update mode** với snapshot thích hợp, adapter có thể tính chênh lệch giữa giá trị đã đọc và giá trị ứng dụng thay đổi. Tính năng đó hữu ích cho `LdapTemplate.modifyAttributes(ctx)`, **không phải cơ chế serialization JSON**.
+When in **update mode** with a proper snapshot, the adapter can compute diffs between read values and application-modified values. That feature serves `LdapTemplate.modifyAttributes(ctx)`, **not JSON serialization**.
 
-`DirContextAdapter` cũng không phải một đối tượng `DirContext` đầy đủ để tùy tiện dùng như kết nối LDAP sống: tài liệu Spring LDAP lưu ý rằng nhiều method ngoài phạm vi tiện ích của adapter không được triển khai cho mục đích sử dụng thông thường.
+`DirContextAdapter` is also not a full `DirContext` object to be used arbitrarily as a live LDAP connection: Spring LDAP documentation notes that many methods outside the adapter's utility scope are not implemented for general use.
 
-### 2.1. Tạo adapter trực tiếp và adapter trả về từ search có khác nhau?
+### 2.1. Do Directly Created Adapters Differ from Search-Returned Adapters?
 
-Có khác về **ngữ cảnh nghiệp vụ**:
+Yes, in **business context**:
 
-- `new DirContextAdapter(dn)` thường dùng khi **xây entry mới** để gọi `bind` (thêm entry).
-- Một adapter từ kết quả `lookupContext(dn)` thường dùng khi **đọc entry hiện có** và sau đó sửa/ghi qua `modifyAttributes`.
-- Trong luồng `search(query, mapper)`, adapter là **đối tượng dữ liệu trung gian của một kết quả**; mapper nên chuyển nó thành DTO nếu caller chỉ cần dữ liệu đọc.
+- `new DirContextAdapter(dn)` is typically used when **building a new entry** to pass to `bind` (adding an entry).
+- An adapter from `lookupContext(dn)` is typically used when **reading an existing entry** and subsequently modifying/writing via `modifyAttributes`.
+- In a `search(query, mapper)` flow, the adapter is an **intermediate data object for one result**; the mapper should convert it to a DTO if the caller only needs read data.
 
-Nếu yêu cầu là “hiển thị tên và email”, **không cần tạo một adapter mới** từ DTO sau khi đã search rồi mới trả response. Chỉ cần mapping sang DTO ngay ở callback.
+If the requirement is "display name and email," **do not build a new adapter** from a DTO after searching just to return a response. Simply map directly to the DTO inside the callback.
 
-## 3. Adapter mapping: lớp thích nghi giữa JNDI và cách truy cập LDAP
+## 3. Adapter Mapping: An Adaptation Layer Between JNDI and LDAP Access
 
-JNDI có các kiểu tổng quát `Attributes`, `Attribute`, `NamingEnumeration`, `SearchResult`. Chúng diễn đạt chính xác dữ liệu directory nhưng có thể dài dòng khi làm việc với nhiều giá trị:
+JNDI provides general types: `Attributes`, `Attribute`, `NamingEnumeration`, and `SearchResult`. They accurately model directory data but can be verbose when handling multiple values:
 
 ```java
 import java.util.ArrayList;
@@ -147,7 +147,7 @@ static List<String> phonesFromAttributes(Attributes attrs)
 }
 ```
 
-Với `DirContextOperations`, cùng yêu cầu đọc đa trị được viết gọn hơn:
+With `DirContextOperations`, the same multi-valued read requirement is much more concise:
 
 ```java
 import java.util.Arrays;
@@ -161,34 +161,34 @@ static List<String> phonesFromContext(DirContextOperations ctx) {
 }
 ```
 
-Đó là lợi ích của **adapter**: che bớt sự phức tạp của tầng `Attributes`/`NamingEnumeration`, đồng thời cho phép xử lý DN và trạng thái update. Nhưng kết quả của `phonesFromContext` mới là **dữ liệu Java**; bản thân adapter vẫn là abstraction liên quan LDAP.
+That is the benefit of the **adapter**: hiding the verbosity of `Attributes`/`NamingEnumeration` while supporting DN handling and update state. Still, only the output of `phonesFromContext` is pure **Java data**; the adapter itself remains an LDAP-coupled abstraction.
 
-### 3.1. Adapter chỉ nhìn thấy dữ liệu server thực sự trả
+### 3.1. The Adapter Only Sees Data the Server Actually Returned
 
-Nếu LDAP search chỉ yêu cầu `uid`, `cn`, `mail`, adapter không được tự phát sinh `telephoneNumber` từ hư không. Nếu không có dữ liệu trong kết quả:
+If an LDAP search requests only `uid`, `cn`, and `mail`, the adapter cannot conjure `telephoneNumber` out of thin air. When data is missing from the result:
 
-- Entry có thể không có thuộc tính đó.
-- Attribute có thể không được yêu cầu trong projection.
-- Account bind có thể bị ACL che giá trị.
-- Một số operational attributes cần được yêu cầu riêng.
+- The entry may lack that attribute.
+- The attribute may not have been requested in the projection.
+- An ACL may hide the value from the bind account.
+- Certain operational attributes must be explicitly requested.
 
-Vì vậy **`null` khi đọc adapter chưa chứng minh attribute không tồn tại trên server**. Để kết luận cần kiểm tra query, schema, ACL và identity của kết nối, không chỉ sửa mapper.
+Therefore, **`null` when reading the adapter does not prove the attribute is absent on the server**. To conclude anything, inspect the query, schema, ACLs, and connection identity—not just the mapper.
 
-## 4. DTO mapping: chuyển LDAP entry thành hợp đồng dữ liệu Java
+## 4. DTO Mapping: Converting an LDAP Entry into a Java Data Contract
 
-Tầng DTO mapping trả lời câu hỏi **“với dữ liệu entry đang được phép đọc, ứng dụng muốn trao đổi những trường nào và quy tắc của chúng là gì?”**. Lớp DTO có thể:
+The DTO mapping layer answers **"given the entry data we are permitted to read, which fields does the application want to exchange and what are their rules?"** A DTO layer can:
 
-- Đổi tên `cn` thành `displayName` theo ngôn ngữ nghiệp vụ.
-- Chọn `uid` làm định danh hiển thị thay vì lộ cấu trúc DN.
-- Chuyển `telephoneNumber` đa trị thành `List<String>` không cho sửa.
-- Kiểm tra trường bắt buộc và cho phép thiếu trường tùy chọn.
-- Không đưa `objectClass`, `userPassword`, ảnh nhị phân hoặc thuộc tính quản trị vào payload.
+- Rename `cn` to `displayName` to match business terminology.
+- Pick `uid` as the public identifier instead of exposing DN structure.
+- Convert multi-valued `telephoneNumber` into an unmodifiable `List<String>`.
+- Enforce required fields and allow optional fields to be absent.
+- Exclude `objectClass`, `userPassword`, binary photos, or administrative attributes from the payload.
 
-**Mapping không phải xác thực hoặc phân quyền.** DTO chỉ chọn dữ liệu trong memory, còn quyền cho phép đọc entry/attribute phải được enforce ở application service và LDAP ACL. Một DTO gọn không chứng minh server đã truyền ít dữ liệu: cần thiết lập **attribute projection** ở `LdapQuery` hoặc `SearchControls`.
+**Mapping is not authentication or authorization.** A DTO only selects in-memory data; permission to read entries/attributes must be enforced by the application service and LDAP ACLs. A slim DTO does not prove the server transmitted less data: you must configure **attribute projection** on `LdapQuery` or `SearchControls`.
 
-### 4.1. Dùng AttributesMapper khi không cần DN
+### 4.1. Using AttributesMapper When DN Is Not Needed
 
-`AttributesMapper<T>` của Spring LDAP nhận `Attributes` của **một entry**. Nó phù hợp với `PersonView` vì DTO ví dụ không cần DN và không cần dirty tracking.
+Spring LDAP's `AttributesMapper<T>` receives the `Attributes` of **a single entry**. It fits `PersonView` well because the example DTO needs neither the DN nor dirty tracking.
 
 ```java
 import java.util.ArrayList;
@@ -256,19 +256,19 @@ final class PersonAttributesMapper
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `mapFromAttributes` nhận một entry dưới dạng tập thuộc tính.
-2. `required()` bảo vệ hợp đồng: DTO bắt buộc có UID và tên. Nếu server không trả, mapper báo lỗi thay vì tạo đối tượng có ID rỗng.
-3. `optional()` cho phép `mail` thiếu; chính sách này là lựa chọn **nghiệp vụ**, không phải kết luận của schema.
-4. `allStrings()` lấy toàn bộ các giá trị chuỗi đã được trả, đóng `NamingEnumeration` và tạo danh sách độc lập, không mutable.
-5. Không có phương thức `getDn()` vì đầu vào chỉ là `Attributes`. Đó là giới hạn có chủ đích, không phải lỗi của mapper.
+1. `mapFromAttributes` receives one entry as an attribute collection.
+2. `required()` protects the contract: the DTO must have a UID and name. If the server did not return them, the mapper fails rather than creating an object with an empty ID.
+3. `optional()` allows `mail` to be missing; this policy is a **business choice**, not a schema conclusion.
+4. `allStrings()` retrieves all returned string values, closes `NamingEnumeration`, and builds an independent, unmodifiable list.
+5. There is no `getDn()` method because the input is only `Attributes`. That is an intentional boundary, not a limitation bug in the mapper.
 
-**Lưu ý:** Ví dụ dùng Java 17 cho `record` và cú pháp pattern matching `instanceof String text`. Dự án Java cũ hơn có thể dùng POJO và ép kiểu thông thường. Nếu schema trả binary attribute, không tự ép giá trị thành `String`; hãy chọn mapper phù hợp.
+**Note:** This example uses Java 17 for `record` and pattern matching `instanceof String text`. Older Java projects can use POJOs and standard casts. If the schema returns binary attributes, do not coerce values to `String`; pick an appropriate mapper.
 
-### 4.2. Dùng ContextMapper khi DTO cần dữ liệu từ adapter
+### 4.2. Using ContextMapper When the DTO Needs Data from the Adapter
 
-`ContextMapper<T>` nhận đối tượng context do `DirObjectFactory` tạo từ kết quả LDAP. Với factory mặc định, có thể chuyển sang `DirContextOperations` và đọc DN:
+`ContextMapper<T>` receives the context object created by `DirObjectFactory` from an LDAP result. With the default factory, you can cast to `DirContextOperations` and read the DN:
 
 ```java
 import org.springframework.ldap.core.ContextMapper;
@@ -290,21 +290,21 @@ ContextMapper<PersonInternal> mapper = raw -> {
 };
 ```
 
-`PersonInternal` là model dùng bên trong hệ thống, nơi lưu DN thực sự có lý do nghiệp vụ (ví dụ thao tác với entry đã tìm được). Không nhất thiết trả `relativeDn` cho browser/mobile client. Trong thực tế, các trường bắt buộc cũng cần được kiểm tra như ví dụ `PersonAttributesMapper`.
+`PersonInternal` is an internal model where storing the DN has a genuine business reason (for example, operating on the discovered entry). You should not unnecessarily return `relativeDn` to browser/mobile clients. In real code, required fields should also be validated as in `PersonAttributesMapper`.
 
-Theo Spring LDAP Javadoc, `DirContextAdapter.getDn()` trả **DN tương đối so với base path**, không mặc định là DN tuyệt đối. Nếu `ContextSource` được cấu hình base `dc=example,dc=org`, giá trị của Lan thường là:
+Per the Spring LDAP Javadoc, `DirContextAdapter.getDn()` returns a **DN relative to the base path**, not an absolute DN by default. If `ContextSource` is configured with base `dc=example,dc=org`, Lan's values are typically:
 
 ```text
-DN tuyệt đối trên directory: uid=lan,ou=People,dc=example,dc=org
-ContextSource.base:         dc=example,dc=org
-entry.getDn():             uid=lan,ou=People
+Absolute DN in directory: uid=lan,ou=People,dc=example,dc=org
+ContextSource.base:       dc=example,dc=org
+entry.getDn():            uid=lan,ou=People
 ```
 
-Khi dùng DN này trong thao tác `LdapTemplate.lookup()` hoặc `modifyAttributes()`, phải thống nhất cách xử lý tên **tương đối** với base của `ContextSource`. Không nối hậu tố DN một cách thủ công khi chưa xác định tên đang ở hệ tọa độ nào.
+When passing this DN into `LdapTemplate.lookup()` or `modifyAttributes()`, keep consistent handling of names **relative** to `ContextSource.base`. Do not manually append DN suffixes without knowing which coordinate system a name is in.
 
-### 4.3. AbstractContextMapper: bớt phép cast lặp lại
+### 4.3. AbstractContextMapper: Reducing Repetitive Casts
 
-Nếu nhiều repository đều cần dữ liệu từ `DirContextOperations`, Spring LDAP có `AbstractContextMapper<T>`. Lớp cơ sở triển khai `final mapFromContext(Object)`, chuyển `Object` sang `DirContextOperations`, rồi gọi hook lớp con:
+When multiple repositories need data from `DirContextOperations`, Spring LDAP provides `AbstractContextMapper<T>`. The base class implements `final mapFromContext(Object)`, casts `Object` to `DirContextOperations`, and delegates to a subclass hook:
 
 ```java
 import java.util.Arrays;
@@ -344,32 +344,32 @@ final class PersonContextMapper
 }
 ```
 
-Đây là mẫu **Template Method** ở tầng mapper: Spring cố định cách dispatch và cast, còn bạn chỉ viết `doMapFromContext()`. Không override `mapFromContext(Object)` vì method này là `final`.
+This is the **Template Method** pattern at the mapper layer: Spring fixes dispatch and casting, while you implement `doMapFromContext()`. You cannot override `mapFromContext(Object)` because it is `final`.
 
-Lớp mapper không mở kết nối, không đăng nhập, không tự lưu cập nhật và không phân trang. Nó chỉ biến **một** entry context thành **một** `PersonView`.
+A mapper class does not open connections, authenticate, auto-save updates, or paginate. It only transforms **one** entry context into **one** `PersonView`.
 
-### 4.4. Cẩn thận với DirObjectFactory tùy chỉnh
+### 4.4. Beware of Custom DirObjectFactory Implementations
 
-`AbstractContextMapper` giả định object đầu vào là `DirContextOperations`, thường do `DefaultDirObjectFactory` tạo. Nếu dự án thay `DirObjectFactory` để trả một kiểu object khác, `mapFromContext(Object)` có thể ném `ClassCastException`.
+`AbstractContextMapper` assumes the incoming object is `DirContextOperations`, usually created by `DefaultDirObjectFactory`. If a project replaces `DirObjectFactory` to return a different object type, `mapFromContext(Object)` may throw `ClassCastException`.
 
-Khi dùng factory tùy chỉnh, cần kiểm tra loại object thực nhận và cân nhắc `ContextMapper<T>` trực tiếp với kiểu mà factory trả. Đừng giải quyết lỗi cast bằng cách bắt ngoại lệ rồi bỏ qua entry một cách âm thầm; điều đó che một lỗi cấu hình hoặc hợp đồng mapping.
+When using a custom factory, check the actual received object type and consider using `ContextMapper<T>` directly with the type returned by the factory. Never resolve cast errors by catching exceptions and silently skipping entries; that hides a configuration or mapping-contract bug.
 
-## 5. Cùng nghiệp vụ đọc, chọn mapper nào?
+## 5. Same Read Requirement: Which Mapper Should You Choose?
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Situation | Usually appropriate choice |
 | --- | --- |
-| Chỉ cần `uid`, `cn`, `mail` | `AttributesMapper<PersonView>` |
-| Cần DN thật đã tìm được qua filter | `ContextMapper<PersonInternal>` hoặc `AbstractContextMapper` |
-| Muốn tái sử dụng quy tắc map nhiều entry trong nhiều repository | Một class mapper stateless, có unit test riêng |
-| Entry được truy cập để **sửa** một attribute | `lookupContext()`/`DirContextOperations` và phương thức ghi riêng |
-| Mô hình domain LDAP ổn định với nhiều field và annotation | Xem xét LDAP ODM |
-| Sử dụng API truy vấn fluent | `LdapClient` với mapping tương thích phiên bản |
+| Need only `uid`, `cn`, `mail` | `AttributesMapper<PersonView>` |
+| Need the real DN found via filter | `ContextMapper<PersonInternal>` or `AbstractContextMapper` |
+| Want to reuse mapping rules across repositories | A stateless mapper class with dedicated unit tests |
+| Entry is accessed to **edit** an attribute | `lookupContext()`/`DirContextOperations` and a dedicated write method |
+| Stable LDAP domain model with many annotated fields | Consider LDAP ODM |
+| Using the fluent query API | `LdapClient` with version-compatible mapping |
 
-**Đừng chọn ContextMapper chỉ vì nó “mạnh hơn”.** Nếu DTO không cần DN hoặc các tiện ích của adapter, `AttributesMapper` có thể đơn giản, rõ hơn và ít giả định hơn về object factory.
+**Do not pick ContextMapper merely because it seems "more powerful."** If the DTO needs neither the DN nor adapter utilities, `AttributesMapper` can be simpler, clearer, and make fewer assumptions about the object factory.
 
-## 6. Tích hợp mapper với LdapTemplate.search và lookup
+## 6. Integrating Mappers with LdapTemplate.search and lookup
 
-Giả sử ứng dụng đã cấu hình `ContextSource` tới directory server thử nghiệm qua TLS. Cấu hình Spring Boot minh họa:
+Suppose the application has configured `ContextSource` to a test directory server over TLS. Illustrative Spring Boot configuration:
 
 ```properties
 spring.ldap.urls=ldaps://ldap.example.org:636
@@ -378,9 +378,9 @@ spring.ldap.username=cn=svc-reader,ou=Services,dc=example,dc=org
 spring.ldap.password=${LDAP_BIND_PASSWORD}
 ```
 
-Trong môi trường thật, cấp credential qua secret manager hoặc biến môi trường được bảo vệ; cấu hình JVM truststore đúng để xác minh chứng chỉ và hostname. Đừng sao chép mật khẩu thật vào mã nguồn, log hoặc tài liệu.
+In real environments, inject credentials via a secret manager or protected environment variables; configure the JVM truststore properly to verify certificates and hostnames. Never copy real passwords into source code, logs, or documentation.
 
-### 6.1. Search trả DTO, không trả adapter cho caller
+### 6.1. Search Returns DTOs, Never Exposing Adapters to Callers
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -415,7 +415,7 @@ final class PersonDirectoryRepository {
 }
 ```
 
-Đường dữ liệu ở đây:
+Data path here:
 
 ```mermaid
 sequenceDiagram
@@ -425,20 +425,20 @@ sequenceDiagram
     participant Mapper as PersonContextMapper
     Repo->>Template: search(LdapQuery, mapper)
     Template->>LDAP: SearchRequest(base, scope, filter, attrs)
-    LDAP-->>Template: Kết quả entry/attributes
+    LDAP-->>Template: Entry/attributes result
     Template->>Mapper: mapFromContext(Object)
     Mapper->>Mapper: doMapFromContext(DirContextOperations)
     Mapper-->>Template: PersonView
     Template-->>Repo: List<PersonView>
 ```
 
-Hàm `findByUid` trả `List<PersonView>`, không trả `List<DirContextAdapter>`. Điều đó tách tầng service khỏi cấu trúc LDAP và các method sửa thuộc tính. Không có việc caller nhận được context rồi âm thầm gọi setter lên entry.
+`findByUid` returns `List<PersonView>`, not `List<DirContextAdapter>`. That decouples the service layer from LDAP structure and attribute-mutating methods. Callers cannot receive a context and accidentally invoke setters on the entry.
 
-**Tập entry có thể gồm 0, 1 hoặc nhiều phần tử**. Nếu UID phải duy nhất theo nghiệp vụ, service phải xử lý riêng ba trường hợp; không mặc định lấy phần tử đầu. Cũng không lấy “search không ra entry” làm bằng chứng rằng người dùng đăng nhập sai mật khẩu.
+**The entry set may contain 0, 1, or many elements.** If UID must be unique per business rules, the service must handle all three cases explicitly; do not default to taking the first element. Nor should "search returned no entry" be treated as proof that a user entered a wrong password.
 
-### 6.2. Cùng query, đổi sang AttributesMapper
+### 6.2. Same Query, Switched to AttributesMapper
 
-Nếu không cần DN, thay đổi chỉ ở mapper:
+If DN is not needed, only the mapper changes:
 
 ```java
 LdapQuery request = query()
@@ -450,11 +450,11 @@ List<PersonView> persons = ldapTemplate.search(
         request, new PersonAttributesMapper());
 ```
 
-Hai cách có thể cho cùng tập DTO nếu cùng base, filter, scope, projection, dữ liệu và quyền. `AttributesMapper` thường ít giả định hơn khi không cần DN; `ContextMapper` giúp làm việc với DN và các tiện ích khác của adapter.
+Both approaches produce the same DTO set given the same base, filter, scope, projection, data, and permissions. `AttributesMapper` usually makes fewer assumptions when DN is unnecessary; `ContextMapper` helps when you need the DN and adapter utilities.
 
-### 6.3. Lookup khi đã biết DN chính xác
+### 6.3. Lookup When the Exact DN Is Already Known
 
-Khi đã biết tên một entry, dùng `lookup` thay vì search rộng:
+When an entry's exact name is known, use `lookup` instead of a broad search:
 
 ```java
 PersonView view = ldapTemplate.lookup(
@@ -464,33 +464,33 @@ PersonView view = ldapTemplate.lookup(
 );
 ```
 
-`"uid=lan,ou=People"` là DN **tương đối với base** của `ContextSource`. Nếu DN được dựng từ dữ liệu động, dùng `LdapNameBuilder` để tránh sai escaping theo RFC 4514.
+`"uid=lan,ou=People"` is a DN **relative to `ContextSource`'s base**. If the DN is constructed from dynamic input, use `LdapNameBuilder` to avoid escaping errors under RFC 4514.
 
-Đây vẫn là **DTO mapping**: `lookup` tìm đúng entry, còn `PersonContextMapper` chọn dữ liệu và chuyển sang Java. Khi cần entry ở dạng adapter để cập nhật, API `lookupContext(dn)` có mục đích khác.
+This is still **DTO mapping**: `lookup` fetches the exact entry, while `PersonContextMapper` selects fields and converts them to Java. When you need the entry as an adapter for updating, `lookupContext(dn)` serves that separate purpose.
 
-### 6.4. Attribute projection phải khớp nhu cầu DTO
+### 6.4. Attribute Projection Must Match DTO Needs
 
-Một lỗi dễ bỏ qua:
+An easily overlooked bug:
 
 ```java
 LdapQuery q = query()
         .base("ou=People")
-        .attributes("uid", "cn") // Bỏ quên mail và telephoneNumber.
+        .attributes("uid", "cn") // Omitted mail and telephoneNumber.
         .where("uid").is("lan");
 
 List<PersonView> views = ldapTemplate.search(
         q, new PersonContextMapper());
 ```
 
-Mapper vẫn chạy, nhưng `email` có thể là `null` và `phoneNumbers` rỗng. Không thể từ đó kết luận entry trên server không có email/điện thoại. Chỉ có thể nói **kết quả truy vấn đang dùng không có những attribute ấy**.
+The mapper still runs, but `email` will be `null` and `phoneNumbers` empty. You cannot conclude from this that the server entry lacks email or phone numbers—only that **the query result used here did not include those attributes**.
 
-Ngược lại, nếu một màn hình chỉ cần UID và tên, không nên dùng mapper chung cố lấy thêm email/điện thoại. Hãy tạo một DTO hẹp hơn như `PersonListItem(uid, displayName)` cùng projection `uid, cn` để giảm dữ liệu truyền.
+Conversely, if a UI screen only needs UID and name, do not reuse a broad mapper that pulls email and phone numbers. Create a narrower DTO like `PersonListItem(uid, displayName)` with projection `uid, cn` to minimize transferred data.
 
-**Không lấy mọi thuộc tính rồi lọc sau mapper như biện pháp tối ưu mạng.** Việc map sang DTO nhỏ chỉ giảm những gì tầng sau nhìn thấy; để giảm payload từ server phải giới hạn attributes ở SearchRequest.
+**Do not fetch every attribute and drop fields in the mapper as a network optimization.** Mapping to a smaller DTO only reduces what downstream layers see; to shrink the server payload, restrict attributes in the `SearchRequest`.
 
-## 7. DTO không có dirty tracking và không tự ghi ngược lên LDAP
+## 7. DTOs Have No Dirty Tracking and Do Not Auto-Write Back to LDAP
 
-Khác biệt quan trọng nhất trong thiết kế đường ghi: `PersonView` **không chứa snapshot có khả năng phát sinh LDAP Modify**. Việc tạo một `PersonView` mới với email khác chỉ thay đổi đối tượng Java.
+The most crucial distinction for the write path: `PersonView` **holds no snapshot capable of generating LDAP Modify operations**. Creating a new `PersonView` with a different email only changes a Java object.
 
 ```java
 PersonView original = ldapTemplate.lookup(
@@ -506,10 +506,10 @@ PersonView edited = new PersonView(
         original.phoneNumbers()
 );
 
-// edited là dữ liệu Java. LDAP server CHƯA nhận lệnh Modify.
+// edited is Java data. LDAP server has NOT received a Modify command.
 ```
 
-Để sửa entry thật, tầng ghi phải có **authorization**, DN chính xác, ý định thay đổi cụ thể và lời gọi LDAP:
+To modify the real entry, the write layer needs **authorization**, the exact DN, specific change intent, and an LDAP call:
 
 ```java
 import javax.naming.Name;
@@ -536,14 +536,14 @@ final class PersonDirectoryUpdater {
 }
 ```
 
-Trong ví dụ ghi này, `lookupContext` cung cấp adapter cho **entry hiện có**; setter tính thay đổi trên snapshot, còn `modifyAttributes` gửi thao tác tới server. `PersonView` chỉ là dữ liệu đọc, không tham gia cơ chế dirty tracking.
+In this write example, `lookupContext` supplies an adapter for an **existing entry**; the setter computes changes against the snapshot, and `modifyAttributes` sends the operation to the server. `PersonView` is strictly read data and does not participate in dirty tracking.
 
-### 7.1. Không dùng “map mọi field DTO vào context” khi chỉ sửa một field
+### 7.1. Do Not "Map Every DTO Field into Context" When Updating One Field
 
-Một yêu cầu PATCH chỉ thay email không nên:
+A PATCH request changing only email should never do:
 
 ```java
-// KHÔNG NÊN: các trường DTO thiếu có thể thành null và bị sửa/xóa.
+// AVOID: missing DTO fields may become null and be edited/deleted.
 ctx.setAttributeValue("cn", dto.displayName());
 ctx.setAttributeValue("mail", dto.email());
 ctx.setAttributeValues(
@@ -551,31 +551,31 @@ ctx.setAttributeValues(
         dto.phoneNumbers().toArray(String[]::new));
 ```
 
-Nếu DTO không chứa đủ mọi attribute hoặc client chỉ gửi một phần dữ liệu, “ghi lại tất cả” có thể làm mất giá trị không liên quan. Đối với patch, phân biệt **field vắng mặt**, **field có giá trị mới** và **yêu cầu xóa tường minh**; chỉ sửa attribute được phép và được yêu cầu.
+If the DTO lacks some attributes or the client sent only partial data, "rewriting everything" can wipe unrelated values. For patches, distinguish **absent field**, **field with new value**, and **explicit deletion request**; modify only permitted and requested attributes.
 
-### 7.2. Adapter không phải optimistic locking
+### 7.2. The Adapter Is Not Optimistic Locking
 
-`DirContextAdapter` có thể theo dõi khác biệt để tránh gửi sửa những attribute không đổi, nhưng không tự từ chối cập nhật đồng thời khi hai client sửa **cùng** field từ hai snapshot cũ. Nếu nghiệp vụ đòi tránh *lost update*, cần kiểm soát cạnh tranh theo khả năng directory server (ví dụ assertion control hoặc cơ chế conditional update phù hợp).
+`DirContextAdapter` tracks diffs to avoid sending unchanged attributes, but it does not reject concurrent updates when two clients edit the **same** field from two stale snapshots. If business logic must prevent *lost updates*, implement concurrency controls supported by the directory server (such as assertion controls or an appropriate conditional update mechanism).
 
-Khi mất kết nối sau khi gửi Modify, không mặc định thao tác chưa thực hiện. Có thể phải đọc lại trạng thái và đối soát trước khi thử lại.
+When a connection drops after sending Modify, do not assume the operation did not execute. You may need to re-read state and reconcile before retrying.
 
-## 8. Thuộc tính đa trị, binary và ranh giới dữ liệu cần lưu ý
+## 8. Multi-Valued, Binary Attributes, and Data Boundaries to Watch
 
-Việc chọn adapter hay DTO mapper ảnh hưởng cách viết code, nhưng không làm thay đổi bản chất LDAP:
+Choosing an adapter or DTO mapper changes how code is written, not LDAP's underlying nature:
 
-| Dữ liệu LDAP | Rủi ro mapping | Cách xử lý |
+| LDAP data | Mapping risk | How to handle |
 | --- | --- | --- |
-| `mail` thiếu | Ném lỗi không cần thiết hoặc vô tình tạo email rỗng | Quy định field tùy chọn hay bắt buộc |
-| `telephoneNumber` đa trị | Chỉ lấy phần tử đầu, mất số còn lại | `getStringAttributes()` hoặc duyệt toàn bộ `Attribute.getAll()` |
-| `member` của nhóm | Xem một DN là toàn bộ thành viên | Model hóa tập DN và kiểm tra giới hạn server |
-| `jpegPhoto` | Cast binary thành `String`, hoặc trả dữ liệu quá lớn | Dùng `getObjectAttribute()` và chỉ đọc khi nghiệp vụ cần |
-| Operational attributes | Mặc định không nằm trong response | Yêu cầu rõ nếu server hỗ trợ và ACL cho phép |
-| DN tương đối | Nối base sai, tạo DN trùng hậu tố | Xác định base path, dùng `Name`/`LdapNameBuilder` |
-| ACL che attribute | Giải thích sai rằng server không lưu trường | Tách visibility khỏi sự tồn tại của dữ liệu |
+| Missing `mail` | Throwing unnecessary errors or accidentally creating empty emails | Define whether field is optional or required |
+| Multi-valued `telephoneNumber` | Reading only first element, losing remaining numbers | Use `getStringAttributes()` or iterate all `Attribute.getAll()` |
+| Group `member` | Treating a single DN as all members | Model a set of DNs and check server limits |
+| `jpegPhoto` | Casting binary to `String`, or returning oversized payloads | Use `getObjectAttribute()` and read only when needed |
+| Operational attributes | Absent from default responses | Request explicitly if server supports and ACL permits |
+| Relative DN | Wrong base concatenation, duplicate suffixes | Clarify base path; use `Name`/`LdapNameBuilder` |
+| Attribute hidden by ACL | Misinterpreting as server not storing the field | Separate visibility from data existence |
 
-### 8.1. Khi DTO muốn chứa DN của thành viên nhóm
+### 8.1. When a DTO Must Hold Group Member DNs
 
-Nhóm `groupOfNames` thường có `member` là **thuộc tính đa trị chứa DN**:
+`groupOfNames` groups typically have `member` as a **multi-valued DN attribute**:
 
 ```ldif
 dn: cn=Developers,ou=Groups,dc=example,dc=org
@@ -586,86 +586,86 @@ member: uid=lan,ou=People,dc=example,dc=org
 member: uid=mai,ou=People,dc=example,dc=org
 ```
 
-DTO nội bộ có thể sử dụng `List<String> memberDns` hoặc `List<Name>` tùy yêu cầu. Nếu trả danh sách ra API công khai, cân nhắc chuyển DN thành định danh không lộ DIT. Đối với các thao tác **thêm/bớt thành viên**, `DirContextAdapter` có API `addAttributeValue`/`removeAttributeValue` và có thể dùng `Name` để so sánh DN theo ngữ nghĩa tên; nhưng đây là đường ghi riêng, không phải thao tác xảy ra tự động khi sửa collection trong DTO.
+An internal DTO can use `List<String> memberDns` or `List<Name>` depending on requirements. If returning lists to a public API, consider converting DNs into identifiers that do not expose DIT structure. For **adding/removing members**, `DirContextAdapter` offers `addAttributeValue`/`removeAttributeValue` and can use `Name` to compare DNs by naming semantics; yet that is a separate write path, not something triggered automatically by mutating a collection on a DTO.
 
-### 8.2. Đừng gán các thuộc tính nhạy cảm vào DTO công khai
+### 8.2. Do Not Put Sensitive Attributes into Public DTOs
 
-Ngay cả khi LDAP ACL cho phép service account xem nhiều thông tin, API có thể chỉ được công bố `cn` và `mail`. Thiết kế một DTO công khai với field `userPassword`, `employeeNumber`, dữ liệu ảnh hoặc tên nhóm đặc quyền là không phù hợp nếu không có yêu cầu và authorization tương ứng.
+Even when LDAP ACLs let a service account view extensive data, the API may only be permitted to expose `cn` and `mail`. Designing a public DTO with `userPassword`, `employeeNumber`, photo data, or privileged group names is improper without explicit requirements and authorization.
 
-**Nguyên tắc giảm dữ liệu:** Đưa điều kiện lọc vào LDAP server, chỉ yêu cầu attribute cần thiết trong SearchRequest, rồi map vào DTO hẹp. Tránh “đọc mọi thứ vào adapter rồi bỏ bớt khi serialize”; việc loại bỏ sau khi nhận không giảm dữ liệu trên mạng.
+**Data minimization principle:** Push filtering criteria to the LDAP server, request only required attributes in the `SearchRequest`, and map into a narrow DTO. Avoid "reading everything into the adapter and trimming at serialization"; post-read trimming does not reduce network traffic.
 
-## 9. Vòng đời, thread safety và quản lý tài nguyên
+## 9. Lifecycle, Thread Safety, and Resource Management
 
-### 9.1. Không lưu adapter lâu dài như một DTO
+### 9.1. Do Not Keep an Adapter Long-Term as a DTO
 
-Không nên viết repository trả trực tiếp:
+Do not write a repository that returns it directly:
 
 ```java
-// KHÔNG NÊN cho API nghiệp vụ đọc đơn giản:
+// AVOID for a simple read business API:
 DirContextOperations findPersonContext(String uid) {
-    // Lấy adapter từ LDAP rồi để controller/serializer dùng tùy ý.
-    return ...; // Pseudocode: không nên expose abstraction LDAP.
+    // Fetch adapter from LDAP and let controller/serializer use it freely.
+    return ...; // Pseudocode: do not expose LDAP abstraction.
 }
 ```
 
-Việc trả một `DirContextOperations` ra tầng controller khiến caller biết cấu trúc LDAP, có thể sử dụng setter một cách sai lệch, và khó kiểm soát serialization các attribute không được phép công bố. Đây còn là một **đối tượng có trạng thái**; không nên giữ nó như một cache hồ sơ dùng chung cho mọi request.
+Returning `DirContextOperations` to the controller leaks LDAP structure to callers, invites misuse of setters, and complicates preventing accidental serialization of restricted attributes. It is also a **stateful object**; do not retain it as a shared profile cache across requests.
 
-Tốt hơn, repository trả `PersonView` hoặc một model nội bộ đã xác định hợp đồng. Mapper tạo **đối tượng Java độc lập** trong callback. `LdapTemplate` xử lý phần hạ tầng truy cập, còn service quyết định cách trả dữ liệu.
+Instead, the repository should return `PersonView` or an internal model with a clear contract. The mapper constructs **independent Java objects** inside the callback. `LdapTemplate` handles access infrastructure, and the service decides how to return data.
 
-### 9.2. Mapper nên không giữ mutable state
+### 9.2. Mappers Should Hold No Mutable State
 
-Một `PersonContextMapper` tốt chỉ nhận một entry, xây một DTO và trả về. Tránh đặt `List<PersonView> result` trong field mutable của mapper rồi cộng dồn qua các lời gọi: nó có thể trộn dữ liệu giữa request và gây lỗi khi nhiều luồng dùng chung bean.
+A clean `PersonContextMapper` takes one entry, builds one DTO, and returns it. Avoid storing a `List<PersonView> result` in a mutable mapper field and accumulating across calls: that mixes data across requests and breaks when multiple threads share the bean.
 
-DTO trả về cũng nên giữ các collection độc lập như `List.copyOf(...)`, thay vì đưa nguyên array/collection mutable từ callback cho caller sửa. Với dữ liệu binary, cân nhắc tạo bản sao mảng nếu dữ liệu cần bất biến thực sự.
+Returned DTOs should also hold independent collections like `List.copyOf(...)` rather than handing callers mutable arrays/collections from the callback. For binary data, consider defensive array copies if true immutability is required.
 
-### 9.3. Đừng gọi LDAP search mới cho từng entry trong mapper
+### 9.3. Do Not Issue a New LDAP Search per Entry Inside a Mapper
 
-Đoạn code sau minh họa nguy cơ **N+1 queries**:
+The code below illustrates an **N+1 queries** hazard:
 
 ```java
-// KHÔNG NÊN trong doMapFromContext() cho mỗi user:
+// AVOID inside doMapFromContext() for each user:
 String uid = entry.getStringAttribute("uid");
 List<String> groups = groupRepository.searchGroupsByUid(uid);
 ```
 
-Nếu kết quả danh bạ có 500 người, mapper có thể làm thêm 500 lần tìm nhóm ngoài truy vấn chính. Lời gọi mạng lồng nhau còn gây khó khăn cho timeout/pooling. Nếu DTO cần nhóm, hãy thiết kế truy vấn hoặc bước lấy dữ liệu bổ sung ở tầng service, với giới hạn và chiến lược tải phù hợp.
+If directory results contain 500 people, the mapper could execute 500 extra group searches beyond the main query. Nested network calls also interfere with timeouts and pooling. If a DTO needs group info, design the query or supplementary fetch at the service layer with proper limits and loading strategies.
 
-### 9.4. Mapper không thay thế timeout và pooling
+### 9.4. Mappers Do Not Replace Timeouts and Pooling
 
-`ContextSource` quản lý danh tính và cấu hình kết nối; `LdapTemplate`/`LdapClient` thực hiện thao tác; mapper chỉ làm việc với kết quả. Muốn tối ưu, cần xét **base/scope/filter/index**, projection, paging, time/size limits, connect/read timeout và pooling tương thích TLS. Không mặc định một kiểu mapper nhanh hơn trong mọi trường hợp nếu các yếu tố truy vấn và kết nối khác nhau.
+`ContextSource` manages identity and connection settings; `LdapTemplate`/`LdapClient` executes operations; the mapper only transforms results. For performance, examine **base/scope/filter/index**, projections, paging, time/size limits, connect/read timeouts, and TLS-compatible pooling. Never assume one mapper type is universally faster when query and connection factors differ.
 
-## 10. Những lỗi dễ gặp và cách chẩn đoán
+## 10. Common Pitfalls and Diagnostics
 
-| Triệu chứng | Phân biệt đúng nguyên nhân | Cách xử lý |
+| Symptom | Root cause distinction | Resolution |
 | --- | --- | --- |
-| `ClassCastException` trong `ContextMapper` | Factory trả object không tương thích `DirContextOperations` | Xem `DefaultDirObjectFactory`/factory tùy chỉnh; chọn mapper phù hợp |
-| DTO có `email=null` dù LDAP có email | Projection thiếu hoặc ACL không cho đọc | So sánh query, schema, ACL và danh tính bind |
-| DTO chỉ có một số điện thoại | Đã dùng getter một giá trị với field đa trị | Chuyển sang getter/mapper đọc toàn bộ giá trị |
-| `getDn()` thiếu hậu tố domain | Trả DN tương đối so với base path | Dùng cùng quy ước DN và `ContextSource` |
-| DTO sửa email nhưng LDAP không đổi | DTO không tự gửi Modify | Dùng service ghi riêng và `modifyAttributes` |
-| Sau khi tạo DTO, dữ liệu nhạy cảm vẫn được tải về | Query vẫn yêu cầu mọi attribute | Đặt projection tại LDAP search |
-| Mapper bị lỗi field bắt buộc | Entry thiếu, dữ liệu bị ẩn hoặc projection sai | Phân loại lỗi mapping, không giả “entry không tồn tại” |
-| Kết quả rỗng được xem là lỗi mapper | Search có thể thành công mà không có entry khớp | Xử lý 0/1/nhiều entry ở service |
-| Đọc nhóm làm truy vấn rất chậm | N+1 hoặc attribute lớn, filter thiếu giới hạn | Tách điều phối và kiểm soát query |
-| Lỗi TLS bị trả thành danh sách rỗng | Exception bị che | Giữ lỗi kết nối khác với không tìm thấy |
+| `ClassCastException` in `ContextMapper` | Factory returns object incompatible with `DirContextOperations` | Check `DefaultDirObjectFactory`/custom factory; pick compatible mapper |
+| DTO has `email=null` even though LDAP has email | Missing from projection or ACL forbids reading | Compare query, schema, ACLs, and bind identity |
+| DTO shows only one phone number | Used single-value getter on multi-valued field | Switch to getter/mapper reading all values |
+| `getDn()` lacks domain suffix | Returns DN relative to base path | Follow consistent DN and `ContextSource` conventions |
+| Modified email on DTO, LDAP unchanged | DTO does not send Modify automatically | Use dedicated write service and `modifyAttributes` |
+| Sensitive data still fetched despite slim DTO | Query still requests all attributes | Set attribute projection on LDAP search |
+| Mapper fails on required field | Entry missing data, hidden by ACL, or wrong projection | Classify as mapping error; do not pretend "entry not found" |
+| Empty result treated as mapper failure | Search succeeded with zero matching entries | Handle 0/1/many entries in service |
+| Group reads make queries very slow | N+1 queries or huge attributes, unbounded filters | Separate orchestration and constrain queries |
+| TLS error returned as empty list | Exception swallowed | Keep connection errors distinct from not-found |
 
-**Không nên**:
+**Avoid**:
 
 ```java
 try {
     return repository.findByUid(uid);
 } catch (Exception ignored) {
-    return List.of();  // Sai: làm lỗi schema, ACL hoặc TLS giống "không có".
+    return List.of();  // Wrong: makes schema, ACL, or TLS errors look like "not found".
 }
 ```
 
-Một search **thành công** có 0 entry thì trả danh sách rỗng hợp lệ; nếu quá trình search/mapping thất bại, cần để tầng service xử lý một trạng thái lỗi khác. Khi log, ghi loại operation và loại lỗi theo chính sách; không log password hay toàn bộ tập `Attributes`.
+A **successful** search returning 0 entries validly returns an empty list; if search/mapping fails, let the service layer handle a distinct error state. When logging, record operation type and error category per policy; never log passwords or full `Attributes` sets.
 
-## 11. Unit test: cùng một entry, hai mapper
+## 11. Unit Test: Same Entry, Two Mappers
 
-Có thể kiểm thử DTO mapping mà **không cần LDAP server**. Với `BasicAttributes`, unit test mô phỏng các thuộc tính đã được trả về; với `DirContextAdapter(attrs, dn)`, có thể kiểm tra adapter và `ContextMapper`.
+DTO mapping can be tested **without an LDAP server**. Using `BasicAttributes`, unit tests simulate returned attributes; using `DirContextAdapter(attrs, dn)`, they test the adapter and `ContextMapper`.
 
-Ví dụ đặt `PersonView`, `PersonAttributesMapper` và `PersonContextMapper` trong cùng package với lớp test:
+Example placing `PersonView`, `PersonAttributesMapper`, and `PersonContextMapper` in the same package as the test class:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -725,7 +725,7 @@ class MappingLayersTest {
         PersonView dto =
                 new PersonContextMapper().mapFromContext(adapter);
         assertEquals("lan", dto.uid());
-        // PersonView chủ động không có field DN.
+        // PersonView intentionally has no DN field.
     }
 
     @Test
@@ -766,49 +766,49 @@ class MappingLayersTest {
 }
 ```
 
-**Điểm đáng kiểm tra:** Test so các số điện thoại dưới dạng `Set`, bởi tập giá trị LDAP đa trị thường không có thứ tự được bảo đảm. Kết quả so bằng list theo thứ tự có thể thất bại không cần thiết dù tập dữ liệu đúng.
+**Notable test detail:** Phone numbers are compared as a `Set`, because multi-valued LDAP attribute sets usually have no guaranteed order. Ordered list comparisons can fail spuriously even when the dataset is correct.
 
-Test cũng cho thấy **DN có trong adapter không có nghĩa phải lộ DN ở DTO**. Việc chọn field là một quyết định của hợp đồng dữ liệu. Nếu DTO nội bộ cần DN, tạo một kiểu khác như `PersonInternal` để không trộn mô hình API công khai với định danh LDAP.
+The test also demonstrates that **having the DN in the adapter does not require exposing the DN in the DTO**. Field selection is a data-contract decision. If an internal DTO needs the DN, define a separate type such as `PersonInternal` so the public API model stays decoupled from LDAP identifiers.
 
-### 11.1. Unit test không thể chứng minh điều gì?
+### 11.1. What Cannot Be Proven by Unit Tests?
 
-Các test trên **không xác minh**:
+The tests above **do not verify**:
 
-- LDAP server đã chạy, chứng chỉ TLS có hợp lệ hay không.
-- Account có quyền đọc `mail` hoặc `telephoneNumber` không.
-- Filter, scope, base DN và attribute projection của `LdapTemplate` đã đúng hay chưa.
-- Schema/matching rules và ràng buộc riêng của sản phẩm LDAP.
-- Danh sách điện thoại có bị cắt bởi cơ chế giới hạn server không.
-- Các exception vận hành do referral, size limit, timeout, kết nối chết.
+- Whether the LDAP server is running or its TLS certificate is valid.
+- Whether the account has read permission for `mail` or `telephoneNumber`.
+- Whether `LdapTemplate`'s filter, scope, base DN, and attribute projection are correct.
+- Product-specific schemas, matching rules, and constraints.
+- Whether phone lists are truncated by server size/range limits.
+- Operational exceptions caused by referrals, size limits, timeouts, or dead connections.
 
-Những yếu tố này phải được kiểm tra bằng **integration test** trên một directory server phù hợp, không chỉ mock hoặc xây adapter thủ công.
+These factors must be verified via **integration tests** against a suitable directory server, not just mocks or manually constructed adapters.
 
-## 12. Ma trận kiểm thử tích hợp
+## 12. Integration Testing Matrix
 
-Chuẩn bị một LDAP server thử nghiệm, fixture LDIF và service account chỉ đọc. Mỗi phép thử cần ghi nhận base DN, scope, filter, danh sách thuộc tính được yêu cầu và danh tính LDAP đã sử dụng.
+Prepare a test LDAP server, LDIF fixtures, and a read-only service account. Each test should record base DN, scope, filter, requested attribute list, and the LDAP identity used.
 
-| Mã ca | Tình huống | Kết quả cần xác minh |
+| Case ID | Scenario | Expected outcome to verify |
 | --- | --- | --- |
-| **MAP-01** | Query tìm `uid=lan` | DTO có tên, email đúng |
-| **MAP-02** | Cùng query với `AttributesMapper` và `ContextMapper` | Dữ liệu nghiệp vụ tương đương |
-| **MAP-03** | ContextMapper cần `getDn()` | DN được diễn giải đúng theo base path |
-| **MAP-04** | Entry thiếu `mail` | Field tùy chọn được biểu diễn đúng |
-| **MAP-05** | Entry có hai `telephoneNumber` | DTO có đầy đủ hai giá trị được phép đọc |
-| **MAP-06** | Query chỉ yêu cầu `uid, cn` | Không suy `mail` không tồn tại chỉ vì mapper nhận null |
-| **MAP-07** | Account không có quyền đọc một attribute | Không để lộ giá trị; xử lý hợp đồng mapping rõ ràng |
-| **MAP-08** | Custom `DirObjectFactory` trả kiểu khác | Phát hiện khả năng không tương thích `AbstractContextMapper` |
-| **MAP-09** | Search không có entry | Service xử lý kết quả rỗng hợp lệ |
-| **MAP-10** | Nhiều entry có cùng UID ở các nhánh khác | Service không mặc định lấy phần tử đầu |
-| **MAP-11** | Search gặp size/time limit | Không xem kết quả chưa đầy đủ là dữ liệu đầy đủ |
-| **MAP-12** | TLS handshake thất bại | Báo lỗi kết nối, không hạ cấp TLS |
-| **MAP-13** | LDAP server không sẵn sàng | Không chuyển lỗi hạ tầng thành “không tìm thấy” |
-| **MAP-14** | Chức năng đọc bằng account không có quyền ghi | LDAP ACL thực sự chặn sửa entry |
-| **MAP-15** | DTO công khai chỉ dùng hai trường | Query không yêu cầu các attribute nhạy cảm/không liên quan |
-| **MAP-16** | Với dữ liệu nhóm đa trị lớn | Kiểm tra giới hạn/range retrieval đặc thù của server nếu có |
+| **MAP-01** | Query finding `uid=lan` | DTO has accurate name and email |
+| **MAP-02** | Same query with `AttributesMapper` and `ContextMapper` | Equivalent business data |
+| **MAP-03** | ContextMapper needing `getDn()` | DN interpreted correctly relative to base path |
+| **MAP-04** | Entry missing `mail` | Optional field represented properly |
+| **MAP-05** | Entry with two `telephoneNumber` values | DTO contains both readable values |
+| **MAP-06** | Query requesting only `uid, cn` | Do not infer `mail` is absent just because mapper sees null |
+| **MAP-07** | Account lacks permission to read an attribute | Value not leaked; mapping contract handled cleanly |
+| **MAP-08** | Custom `DirObjectFactory` returns different type | Detects `AbstractContextMapper` incompatibility |
+| **MAP-09** | Search matches no entries | Service handles empty result validly |
+| **MAP-10** | Multiple entries share UID in different branches | Service does not silently pick first element |
+| **MAP-11** | Search hits size/time limit | Do not treat incomplete results as complete data |
+| **MAP-12** | TLS handshake fails | Reports connection error; does not downgrade TLS |
+| **MAP-13** | LDAP server unavailable | Does not turn infrastructure errors into "not found" |
+| **MAP-14** | Read feature uses account without write permission | LDAP ACL genuinely blocks entry edits |
+| **MAP-15** | Public DTO uses only two fields | Query does not request sensitive/unrelated attributes |
+| **MAP-16** | Large multi-valued group data | Checks server-specific limits/range retrieval if applicable |
 
-### Đối chiếu bằng ldapsearch
+### Verifying with ldapsearch
 
-Trên directory thử nghiệm có certificate hợp lệ và account chỉ đọc:
+On a test directory with a valid certificate and a read-only account:
 
 ```bash
 ldapsearch -LLL -x \
@@ -819,19 +819,19 @@ ldapsearch -LLL -x \
   uid cn mail telephoneNumber
 ```
 
-So sánh các attribute và số lượng giá trị trả về với `PersonView` mà ứng dụng tạo. `-W` cho phép nhập mật khẩu qua prompt thay vì đưa secret lên command line. Không sử dụng credentials thật trong báo cáo hoặc in dữ liệu cá nhân nhạy cảm không cần thiết.
+Compare the returned attributes and value counts with the `PersonView` produced by the application. `-W` prompts for the password instead of putting secrets on the command line. Never include real credentials in reports or print unnecessary sensitive personal data.
 
-**Giới hạn kết luận:** Nếu ldapsearch thấy email nhưng repository DTO không thấy, hãy kiểm tra có dùng **cùng identity, cùng server, base, filter và projection** hay không. Không vội kết luận mapper sai khi hai phép thử thực tế chạy trong hai ngữ cảnh quyền khác nhau.
+**Scope of conclusions:** If `ldapsearch` sees email while the repository DTO does not, check whether **the exact same identity, server, base, filter, and projection** were used. Do not blame the mapper when two checks actually ran under different permission contexts.
 
-## 13. DTO mapping chiều đọc khác với assembler chiều ghi và ODM
+## 13. Read-Side DTO Mapping vs. Write-Side Assemblers and ODM
 
-Một mapper như `PersonContextMapper` chỉ triển khai **chiều đọc**:
+A mapper like `PersonContextMapper` implements only the **read side**:
 
 ```text
 LDAP entry -> DirContextAdapter -> PersonView
 ```
 
-Nếu ứng dụng cần **chiều ghi** từ một domain object xuống context, có thể tổ chức một assembler hoặc service cập nhật riêng:
+If the application needs a **write side** from a domain object down to a context, you can organize a dedicated assembler or update service:
 
 ```text
 Validated command
@@ -841,104 +841,104 @@ Validated command
   -> LdapTemplate.modifyAttributes(context)
 ```
 
-Spring LDAP có abstraction `ContextAssembler` với phương thức `mapToContext(Object obj, Object ctx)` ngoài chiều `mapFromContext`. Tuy nhiên, **có phương thức mapToContext không có nghĩa dữ liệu đã được ghi**. Việc gửi `bind` để tạo entry hoặc `modifyAttributes` để sửa entry vẫn thuộc đường truy cập directory.
+Spring LDAP offers the `ContextAssembler` abstraction with `mapToContext(Object obj, Object ctx)` in addition to `mapFromContext`. However, **having `mapToContext` does not mean data has been written**. Issuing `bind` to create an entry or `modifyAttributes` to edit an entry still belongs to the directory access path.
 
-**LDAP ODM** có thể dùng metadata/annotation để biểu diễn entry dưới dạng domain object ở tầng cao hơn. Nó phù hợp khi ứng dụng có mô hình LDAP ổn định, nhưng không nên nhầm với DTO công khai của API: object ODM có thể chứa nhiều trường nội bộ hoặc metadata không được phép đưa ra bên ngoài.
+**LDAP ODM** can use metadata/annotations to represent entries as higher-level domain objects. It fits well when an application has a stable LDAP model, but should not be confused with public API DTOs: ODM objects may contain internal fields or metadata that must not be exposed externally.
 
-Khi sử dụng `LdapClient` (API fluent), có thể thay cú pháp truy vấn/ghi và sử dụng mapper hoặc projection phù hợp với phiên bản. **Sự phân chia trách nhiệm vẫn giữ nguyên**: kết nối và thao tác LDAP, biểu diễn entry, chuyển thành mô hình nghiệp vụ, cuối cùng là quyền được trả dữ liệu hay thực hiện cập nhật.
+When using `LdapClient` (the fluent API), query/write syntax changes and you use version-compatible mappers or projections. **The separation of responsibilities stays the same**: LDAP connection and operations, entry representation, conversion into a business model, and finally authorization for returning data or performing updates.
 
-## 14. Bài tập tổng hợp: thiết kế repository không rò rỉ adapter
+## 14. Comprehensive Exercise: Designing a Repository Without Leaking Adapters
 
-**Bối cảnh:** Ứng dụng Spring LDAP dùng base `dc=example,dc=org` và nhánh `ou=People`. Người dùng tra cứu danh bạ nhưng không được biết cấu trúc DN nội bộ hoặc đọc những attribute không liên quan. Một chức năng quản trị riêng có thể cập nhật email khi đã được phân quyền.
+**Context:** A Spring LDAP application uses base `dc=example,dc=org` and branch `ou=People`. Users browse the directory but must not see internal DN structures or read unrelated attributes. A separate admin feature can update emails when authorized.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo fixture `inetOrgPerson` có `uid`, `cn`, `mail` và hai `telephoneNumber`.
-2. Thiết kế `PersonView` chỉ gồm UID, tên hiển thị, email và danh sách điện thoại, **không có DN**.
-3. Viết `PersonAttributesMapper` từ `Attributes` sang DTO; xử lý `mail` thiếu và nhiều số điện thoại.
-4. Viết `PersonContextMapper extends AbstractContextMapper<PersonView>` có cùng hợp đồng DTO và không giữ state mutable.
-5. Dùng `LdapTemplate.search(LdapQuery, mapper)` với filter có giá trị được builder escape, base/scope đúng và attribute projection rõ ràng.
-6. Thử `LdapTemplate.lookup(dn, attributes, mapper)` khi biết DN của một entry, rồi so sánh kết quả với search.
-7. Viết unit test cho cả hai mapper bằng `BasicAttributes` và `DirContextAdapter`; kiểm tra trường thiếu, đa trị và `getDn()`.
-8. Chứng minh `PersonView` không có cơ chế dirty tracking và việc dựng một DTO mới **không cập nhật LDAP**.
-9. Viết một `PersonDirectoryUpdater` riêng dùng `lookupContext` và `modifyAttributes` để cập nhật **chỉ email**, có kiểm tra quyền.
-10. Integration test trên server thử nghiệm với LDAPS có certificate verification và service account read-only/write hạn chế phù hợp.
-11. Xác minh rằng API công khai không trả DN, mật khẩu hoặc attribute không được duyệt; query cũng không yêu cầu chúng.
-12. Ghi nhận sự khác biệt giữa lỗi mapper, lỗi quyền, kết quả rỗng, timeout mạng và lỗi chứng chỉ.
+1. Create an `inetOrgPerson` fixture with `uid`, `cn`, `mail`, and two `telephoneNumber` values.
+2. Design `PersonView` containing only UID, display name, email, and phone list, **without DN**.
+3. Write `PersonAttributesMapper` mapping `Attributes` to the DTO; handle missing `mail` and multiple phone numbers.
+4. Write `PersonContextMapper extends AbstractContextMapper<PersonView>` following the same DTO contract with no mutable state.
+5. Use `LdapTemplate.search(LdapQuery, mapper)` with builder-escaped filter values, accurate base/scope, and explicit attribute projection.
+6. Try `LdapTemplate.lookup(dn, attributes, mapper)` when an entry's DN is known, and compare results with search.
+7. Write unit tests for both mappers using `BasicAttributes` and `DirContextAdapter`; verify missing fields, multi-valued fields, and `getDn()`.
+8. Prove that `PersonView` has no dirty tracking and constructing a new DTO **does not update LDAP**.
+9. Write a separate `PersonDirectoryUpdater` using `lookupContext` and `modifyAttributes` to update **only email**, with permission checks.
+10. Integration test against a test server with certificate-verified LDAPS and appropriately scoped read-only/write service accounts.
+11. Verify that the public API returns no DNs, passwords, or unapproved attributes, and that queries do not request them either.
+12. Document the differences between mapper errors, permission errors, empty results, network timeouts, and certificate errors.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| **Phân tầng đúng** | Repository đọc trả `PersonView`, không lộ `DirContextOperations` cho controller |
-| **Mapping đúng** | Cùng dữ liệu nghiệp vụ qua `AttributesMapper` và `ContextMapper` |
-| **DN rõ ràng** | Phân biệt DN tương đối của adapter với DN tuyệt đối trên server |
-| **Đa trị** | Đọc đủ các số điện thoại và không phụ thuộc thứ tự |
-| **Projection** | Chỉ yêu cầu attribute DTO thực sự sử dụng |
-| **Ghi tách biệt** | Sửa DTO không tạo LDAP Modify, update có service và quyền riêng |
-| **Bảo mật** | ACL, TLS, authorization và không log secret |
-| **Kiểm thử** | Có unit test mapper và integration test LDAP thực tế |
+| **Proper layering** | Read repository returns `PersonView`, never exposing `DirContextOperations` to controllers |
+| **Accurate mapping** | Equivalent business data via `AttributesMapper` and `ContextMapper` |
+| **Clear DNs** | Distinguishes the adapter's relative DN from the server's absolute DN |
+| **Multi-valued** | Reads all phone numbers without relying on order |
+| **Projection** | Requests only attributes actually used by the DTO |
+| **Separated writes** | Mutating DTO triggers no LDAP Modify; updates use dedicated service and permissions |
+| **Security** | ACLs, TLS, authorization, and no secret logging |
+| **Testing** | Includes mapper unit tests and real LDAP integration tests |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. `DirContextAdapter` có phải một DTO của REST API không?**
+**1. Is `DirContextAdapter` a REST API DTO?**
 
-Không. Nó là abstraction đại diện LDAP context/entry, có DN, attributes và khả năng theo dõi sửa đổi. DTO nên được thiết kế riêng theo hợp đồng công bố dữ liệu.
+No. It is an abstraction representing an LDAP context/entry with DN, attributes, and modification tracking. DTOs should be designed separately according to the public data contract.
 
-**2. `AttributesMapper` và `ContextMapper` khác nhau ở đầu vào nào?**
+**2. How do `AttributesMapper` and `ContextMapper` differ in their inputs?**
 
-`AttributesMapper` nhận `Attributes`, còn `ContextMapper` nhận object từ `DirObjectFactory`; với mặc định Spring LDAP, thường là `DirContextAdapter` tương thích `DirContextOperations`.
+`AttributesMapper` receives `Attributes`, whereas `ContextMapper` receives the object from `DirObjectFactory`—with Spring LDAP defaults, typically a `DirContextAdapter` implementing `DirContextOperations`.
 
-**3. Vì sao `ContextMapper` hữu ích khi cần DN?**
+**3. Why is `ContextMapper` useful when you need the DN?**
 
-Vì `DirContextOperations.getDn()` cung cấp DN của entry theo base context. DN không phải một attribute phổ quát trong `Attributes`.
+Because `DirContextOperations.getDn()` supplies the entry's DN relative to the context base. The DN is not a universal attribute inside `Attributes`.
 
-**4. `AbstractContextMapper` có map DTO ngược về LDAP không?**
+**4. Does `AbstractContextMapper` map a DTO back to LDAP?**
 
-Không. Nó giúp triển khai chiều đọc `mapFromContext()`. Cơ chế ghi cần assembler/service và operation `bind` hoặc `modifyAttributes` thích hợp.
+No. It helps implement the read side `mapFromContext()`. Writing requires an assembler/service and appropriate `bind` or `modifyAttributes` operations.
 
-**5. Vì sao một DTO chỉ có hai field không chứng minh truy vấn tiết kiệm dữ liệu?**
+**5. Why doesn't a two-field DTO prove the query saves network bandwidth?**
 
-Vì LDAP có thể đã trả nhiều attribute trước khi mapper bỏ bớt. Chỉ SearchRequest có projection phù hợp mới hạn chế dữ liệu trả về từ server.
+Because LDAP may have returned many attributes before the mapper discarded them. Only a `SearchRequest` with an explicit projection limits what the server sends back.
 
-**6. `getStringAttribute("telephoneNumber")` có đủ để dựng danh sách mọi số điện thoại không?**
+**6. Is `getStringAttribute("telephoneNumber")` enough to build a list of all phone numbers?**
 
-Không. Attribute LDAP có thể đa trị. Dùng `getStringAttributes()` hoặc duyệt đầy đủ các giá trị từ `Attributes`.
+No. LDAP attributes can be multi-valued. Use `getStringAttributes()` or iterate all values from `Attributes`.
 
-**7. Nếu mapper nhận `mail=null`, entry chắc chắn không có email?**
+**7. If the mapper receives `mail=null`, does the entry definitely lack an email?**
 
-Không. Có thể field không được yêu cầu, bị ACL ẩn hoặc entry thực sự thiếu nó. Phải xem query, identity và schema.
+No. The field might not have been requested, may be hidden by ACLs, or may genuinely be absent. Check the query, identity, and schema.
 
-**8. Vì sao một `AbstractContextMapper` có thể gặp `ClassCastException` sau khi thay `DirObjectFactory`?**
+**8. Why can `AbstractContextMapper` throw `ClassCastException` after replacing `DirObjectFactory`?**
 
-Vì lớp cha cast object nhận được sang `DirContextOperations`. Một custom factory có thể trả kiểu không tương thích.
+Because the base class casts the received object to `DirContextOperations`. A custom factory might return an incompatible type.
 
-**9. Cập nhật field `email` trong một `record PersonView` có làm LDAP server đổi dữ liệu không?**
+**9. Does updating the `email` field in a `record PersonView` change data on the LDAP server?**
 
-Không. Record là giá trị Java; phải thực hiện operation ghi qua repository được phân quyền nếu muốn cập nhật LDAP.
+No. A record is a Java value; you must run a write operation through an authorized repository to update LDAP.
 
-**10. Mapper nên thực hiện search nhóm mới cho từng người trong `doMapFromContext()` không?**
+**10. Should a mapper perform a new group search for each person inside `doMapFromContext()`?**
 
-Không nên vì có thể gây N+1 queries, tải server lớn và khó kiểm soát lỗi. Service nên điều phối việc lấy thêm dữ liệu với kế hoạch truy vấn phù hợp.
+No, because that can cause N+1 queries, heavy server load, and hard-to-handle errors. The service should orchestrate fetching additional data with an appropriate query plan.
 
-## Tổng kết
+## Summary
 
-**Phân biệt adapter mapping với DTO mapping** là phân biệt hai tầng của SPRING_LDAP:
+**Distinguishing adapter mapping from DTO mapping** means separating two layers of SPRING_LDAP:
 
 ```text
 LDAP server / JNDI
     -> DirContextAdapter / DirContextOperations
-       (DN, attributes, tiện ích thao tác và dirty tracking)
+       (DN, attributes, manipulation utilities, and dirty tracking)
     -> ContextMapper / AttributesMapper / AbstractContextMapper
-    -> DTO Java theo hợp đồng nghiệp vụ
-       (ít trường cần thiết, dữ liệu độc lập, không tự ghi LDAP)
+    -> Java DTO per business contract
+       (minimal required fields, independent data, does not auto-write to LDAP)
 ```
 
-Chọn `AttributesMapper` khi chỉ cần attribute; chọn `ContextMapper` hoặc `AbstractContextMapper` khi cần DN hoặc tiện ích của adapter. Khi sửa entry, dùng đường ghi riêng và API `modifyAttributes`, không coi DTO mapping là một cơ chế persistence.
+Choose `AttributesMapper` when you only need attributes; choose `ContextMapper` or `AbstractContextMapper` when you need the DN or adapter utilities. When modifying entries, use a separate write path and the `modifyAttributes` API—do not treat DTO mapping as a persistence mechanism.
 
-Để hệ thống an toàn và đúng dữ liệu, luôn xem xét **base DN, schema, filter escaping, attribute projection, ACL, TLS, timeout, pooling, dữ liệu đa trị và xử lý lỗi**. Kiểm thử mapper bằng fixture trong Java, rồi xác minh các giả định đó trên directory server được cấp quyền kiểm thử.
+To keep the system secure and data-accurate, always account for **base DN, schema, filter escaping, attribute projections, ACLs, TLS, timeouts, pooling, multi-valued data, and error handling**. Test mappers with Java fixtures, then verify those assumptions against a properly authorized directory server.
 
-### Tài liệu tham khảo
+### References
 
 - **Spring LDAP Reference — Simplifying Attribute Access and Manipulation with DirContextAdapter**: https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html.
 - **Spring LDAP Javadoc — DirContextAdapter**: https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html.
@@ -949,5 +949,5 @@ Chọn `AttributesMapper` khi chỉ cần attribute; chọn `ContextMapper` ho�
 - **Spring LDAP Javadoc — ContextAssembler**: https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextAssembler.html.
 - **Spring LDAP Javadoc — LdapTemplate**: https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html.
 - **Java SE JNDI**: `javax.naming.directory.Attributes`, `Attribute`, `BasicAttributes`, `NamingEnumeration`.
-- **RFC 4511 / 4512**: LDAP protocol, Directory Information Models, schema và attributes.
-- **RFC 4514 / 4515**: biểu diễn DN/RDN và LDAP search filter.
+- **RFC 4511 / 4512**: LDAP protocol, Directory Information Models, schema, and attributes.
+- **RFC 4514 / 4515**: DN/RDN representation and LDAP search filters.

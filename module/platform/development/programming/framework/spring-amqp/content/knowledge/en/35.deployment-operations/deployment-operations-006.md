@@ -1,33 +1,33 @@
-# Tự động mở rộng theo queue backlog và thời gian xử lý
+# Autoscaling Based on Queue Backlog and Processing Time
 
-## 1. Tại sao RabbitMQ consumer cần autoscaling theo công việc thật?
+## 1. Why Do RabbitMQ Consumers Need Workload-Aware Autoscaling?
 
-Trong hệ thống **Spring AMQP**, producer phát message bằng `RabbitTemplate` vào exchange, RabbitMQ định tuyến qua binding tới queue, rồi `@RabbitListener` nhận và thực thi nghiệp vụ. Khi lưu lượng tăng, một cách phổ biến để giữ thời gian xử lý là tăng số **consumer pod**. Tuy nhiên, autoscaling theo CPU đơn thuần hoặc theo số message chờ trong queue đơn thuần thường không cho kết quả như mong đợi.
+In a **Spring AMQP** system, producers publish messages with `RabbitTemplate` to an exchange, RabbitMQ routes them via bindings to a queue, and `@RabbitListener` receives and executes business logic. When traffic rises, a common way to preserve latency is adding **consumer pods**. However, autoscaling purely on CPU or purely on queued message counts often yields disappointing results.
 
-Ví dụ dịch vụ xử lý đơn hàng có các đặc điểm:
+Consider an order-processing service with these characteristics:
 
-- Ban ngày mỗi giây có 60 lệnh mới; giờ cao điểm có thể lên tới 180 lệnh/s.
-- Mỗi lệnh cần validation, cập nhật PostgreSQL và gọi một dịch vụ phụ trợ, trung bình mất 200 ms.
-- Một pod Spring Boot chạy 4 consumer threads nhưng hiệu suất thực tế chỉ đạt khoảng 60% lý thuyết vì I/O và cạnh tranh tài nguyên.
-- SLO yêu cầu các lệnh đã vào queue phải được xử lý trong một khoảng trễ hợp lý; backlog tăng lâu sẽ gây quá hạn.
-- Kubernetes phải tăng/giảm pod mà không làm mất message, nhân đôi side effect hoặc phá thứ tự theo aggregate.
+- Daytime arrival rate is 60 new orders/second; peak hours reach 180 orders/second.
+- Each order validates inputs, updates PostgreSQL, and calls an auxiliary service, taking 200 ms on average.
+- One Spring Boot pod runs 4 consumer threads, yet effective efficiency is only about 60% of theoretical capacity due to I/O and contention.
+- The SLO requires queued orders to finish within a bounded delay; prolonged backlog growth breaches SLAs.
+- Kubernetes must scale pods up and down without losing messages, duplicating side effects, or breaking per-aggregate ordering.
 
-Chính vì vậy, quyết định tăng số replica nên dựa vào cả **nhu cầu còn chờ** và **năng lực xử lý đo được**. Queue depth là tín hiệu về số lượng công việc; thời gian xử lý giúp ước lượng mỗi pod phục vụ được bao nhiêu công việc/giây. Từ hai dữ liệu đó, ta có thể tính số replica cần thiết, giới hạn theo tài nguyên database và chọn chính sách scale-in an toàn.
+Therefore, replica scaling decisions should combine **pending demand** and **measured processing capacity**. Queue depth signals work volume; processing time estimates how much work each pod completes per second. From those two numbers, you can size target replicas, bound them by database capacity, and choose safe scale-in policies.
 
-Bài học thuộc chương **Triển khai và vận hành** của module **SPRING_AMQP**, kết nối kiến thức RabbitTemplate, @RabbitListener, exchange/queue/binding với publisher confirms, consumer ACK, retry, dead-letter, transaction và quan sát để vận hành hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Deployment and Operations** chapter of the **SPRING_AMQP** module, connecting `RabbitTemplate`, `@RabbitListener`, exchanges/queues/bindings with publisher confirms, consumer ACKs, retries, dead-lettering, transactions, and observability to run reliable asynchronous systems.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt `messages_ready`, `messages_unacknowledged`, publish/deliver/ack rate và **business completion rate**.
-2. Đo **processing time** ở Spring AMQP listener, tránh nhầm publisher confirm latency với thời gian hoàn tất nghiệp vụ.
-3. Ước tính số consumer pod từ backlog, tốc độ đến, thời gian xử lý và mục tiêu drain time.
-4. Dùng **KEDA RabbitMQ scaler** để mở rộng Deployment theo backlog hoặc arrival rate, với authentication và giới hạn an toàn.
-5. Hiểu giới hạn của KEDA `QueueLength` và `ExpectedQueueConsumptionTime` khi cần SLO dựa trên DB commit thật.
-6. Cấu hình prefetch, concurrency, resource limits, shutdown và ACK để scale-in không làm mất xử lý.
-7. Chẩn đoán tình huống autoscaling không giúp tăng throughput vì DB, broker, hot key hoặc điều kiện ordering.
-8. Thiết kế thử tải, dashboard, cảnh báo và quy trình rollout/rollback autoscaling.
+1. Distinguish `messages_ready`, `messages_unacknowledged`, publish/deliver/ack rates, and **business completion rate**.
+2. Measure **processing time** in a Spring AMQP listener without confusing publisher confirm latency with business completion time.
+3. Estimate consumer pod counts from backlog, arrival rate, processing time, and target drain time.
+4. Use the **KEDA RabbitMQ scaler** to scale a Deployment by backlog or arrival rate, with proper authentication and safety caps.
+5. Understand the limitations of KEDA `QueueLength` and `ExpectedQueueConsumptionTime` when SLOs depend on real DB commits.
+6. Configure prefetch, concurrency, resource limits, shutdown, and ACKs so scale-in never drops work.
+7. Diagnose scenarios where autoscaling fails to raise throughput due to DB, broker, hot keys, or ordering constraints.
+8. Design load tests, dashboards, alerts, and autoscaling rollout/rollback procedures.
 
-## 2. Kiến trúc autoscaling: thay đổi consumer pod, không tự động mở rộng broker
+## 2. Autoscaling Architecture: Scaling Consumer Pods, Not the Broker
 
 ```mermaid
 flowchart LR
@@ -56,77 +56,77 @@ flowchart LR
     CN -. telemetry .-> MM
 ```
 
-Một **consumer Deployment** là nhóm pod cùng dùng Spring AMQP connection factory và đăng ký consumer trên một queue. RabbitMQ phân phối delivery cho các consumer có credit/prefetch và quyền nhận tương ứng.
+A **consumer Deployment** is a group of pods sharing a Spring AMQP connection factory and subscribing to a queue. RabbitMQ dispatches deliveries to consumers that have prefetch credits and permissions.
 
-Cần phân biệt ba chiều mở rộng:
+Distinguish three scaling dimensions:
 
-| Chiều | Thay đổi cái gì? | Khi phù hợp | Giới hạn |
+| Dimension | What Changes? | When Appropriate | Limits |
 |---|---|---|---|
-| **Tăng consumer trong một pod** | `concurrency` của Spring listener container | CPU/memory pod còn dư, DB chịu được | Một pod vẫn là failure domain; tăng thread không luôn tăng throughput |
-| **Tăng pod** | `replicas` của Kubernetes Deployment qua KEDA/HPA | Muốn phân tán xử lý trên nhiều node, queue có thể chia việc | Nhiều connection/channel, DB/API có thể bão hòa |
-| **Mở rộng RabbitMQ cluster/broker** | Thêm node, cân bằng queue leader/replica, thay storage | Bottleneck nằm tại broker, disk hoặc network | Tăng consumer pod không sửa được broker thiếu quorum hay IOPS |
+| **Scale consumers within a pod** | Spring listener container `concurrency` | Pod CPU/memory headroom exists and DB tolerates it | Single pod remains one failure domain; adding threads doesn't always boost throughput |
+| **Scale pods** | Kubernetes Deployment `replicas` via KEDA/HPA | Need distributed execution across nodes and parallelizable queue work | Extra connections/channels; DB/APIs can saturate |
+| **Scale RabbitMQ cluster/broker** | Add nodes, balance queue leaders/replicas, upgrade storage | Bottleneck sits in broker, disk, or network | Adding consumer pods cannot fix missing quorum or broker IOPS |
 
-**KEDA scale Deployment, không tự sinh thêm RabbitMQ broker node.** Khi consumer/DB nhanh hơn nhờ thêm pod, queue backlog có thể giảm. Nhưng nếu giới hạn thực nằm ở database, broker memory alarm hoặc API đối tác, thêm pod đôi khi chỉ làm hệ thống lỗi nhiều hơn.
+**KEDA scales the Deployment; it does not provision RabbitMQ broker nodes.** When extra pods help consumers/DB keep up, queue backlogs shrink. When the true bottleneck is the database, a broker memory alarm, or a partner API, adding pods can simply increase error rates.
 
-## 3. Đọc đúng số liệu RabbitMQ
+## 3. Reading RabbitMQ Metrics Accurately
 
-### 3.1. Ready, unacknowledged và tổng message
+### 3.1. Ready, Unacknowledged, and Total Messages
 
-Với một queue AMQP 0-9-1:
+For an AMQP 0-9-1 queue:
 
-- **`messages_ready`:** message đang chờ broker giao cho consumer.
-- **`messages_unacknowledged`:** message đã được giao nhưng chưa được broker ghi nhận ACK/NACK kết thúc theo semantics hiện tại.
-- **`messages` (total):** thường là tổng hai nhóm trên theo metric RabbitMQ tương ứng.
+- **`messages_ready`:** messages waiting for the broker to dispatch to a consumer.
+- **`messages_unacknowledged`:** messages dispatched to consumers but not yet settled by a terminal ACK/NACK under current semantics.
+- **`messages` (total):** typically the sum of both groups per the corresponding RabbitMQ metric.
 
-Ví dụ:
+Examples:
 
-| Trạng thái | Ready | Unacked | Tổng | Diễn giải |
+| State | Ready | Unacked | Total | Interpretation |
 |---|---:|---:|---:|---|
-| A | 1.800 | 100 | 1.900 | Backlog chờ lớn; có thể cần thêm năng lực |
-| B | 0 | 800 | 800 | Nhiều delivery đã được phát, có thể đang chờ DB/ACK |
-| C | 0 | 0 | 0 | Queue hiện rỗng; chưa chứng minh outbox/DLQ hoặc downstream đều xong |
-| D | 20 | 0 | 20 | Ít message chờ, có thể là trạng thái bình thường |
+| A | 1,800 | 100 | 1,900 | Large waiting backlog; extra capacity likely needed |
+| B | 0 | 800 | 800 | Many deliveries dispatched, possibly waiting on DB/ACK |
+| C | 0 | 0 | 0 | Queue currently empty; does not prove outbox/DLQ or downstream finished |
+| D | 20 | 0 | 20 | Small waiting count; likely normal steady state |
 
-**Không chỉ nhìn tổng `messages`:** trạng thái B có thể là một consumer giữ prefetch lớn và xử lý chậm. Nếu scale theo total mà phần lớn là unacked, thêm pod chưa chắc được giao đủ việc để cải thiện throughput, cho đến khi những delivery cũ được ACK hoặc requeue.
+**Do not inspect total `messages` alone:** State B could be a consumer holding a large prefetch while running slowly. Scaling on total when most messages are unacked may starve new pods of work until old deliveries are ACKed or requeued.
 
-### 3.2. Tốc độ gửi, giao và xử lý
+### 3.2. Publish, Delivery, and Processing Rates
 
-| Chỉ số | Ý nghĩa | Rủi ro diễn giải sai |
+| Metric | Meaning | Misinterpretation Risk |
 |---|---|---|
-| `publish rate` vào queue | Message được route vào queue theo thời gian | Một event fanout sang nhiều queue có thể được đếm nhiều lần |
-| `deliver/get rate` | Broker giao delivery hoặc có `basic.get` | Bao gồm redelivery; **không phải số business commit** |
-| `ack rate` | Broker ghi nhận consumer ACK | Consumer có thể ACK duplicate; không luôn bằng số event unique |
-| `redelivery rate` | Số delivery bị giao lại | Có thể tăng do crash, retry, shutdown hoặc mất connection |
-| `business commit rate` | Số transaction xử lý event mới thành công | Cần instrument ở ứng dụng/DB, không suy từ deliver rate |
-| `dead-letter / retry rate` | Lưu lượng bị tách vào đường lỗi | Queue nguồn giảm không đồng nghĩa nghiệp vụ hoàn thành |
+| Queue `publish rate` | Messages routed into the queue over time | Fanout events reaching multiple queues are counted once per queue |
+| `deliver/get rate` | Broker dispatching deliveries or `basic.get` | Includes redeliveries; **is not business commit count** |
+| `ack rate` | Broker recording consumer ACKs | Consumers may ACK duplicates; does not always equal unique events |
+| `redelivery rate` | Deliveries re-dispatched | Rises on crashes, retries, shutdowns, or connection drops |
+| `business commit rate` | Transactions successfully applying new events | Must be instrumented in app/DB, never inferred from deliver rate |
+| `dead-letter / retry rate` | Traffic diverted to error paths | Source queue dropping does not mean business work succeeded |
 
-Một lần `RabbitTemplate.convertAndSend(...)` thành công ở phía Java **không** chứng minh consumer đã xử lý xong. Ngay cả publisher confirm ACK cũng xác nhận một ranh giới publish, không phải database commit.
+A successful `RabbitTemplate.convertAndSend(...)` call in Java **does not** prove a consumer finished processing. Even a publisher confirm ACK only proves a publish boundary, not a database commit.
 
-### 3.3. Queue backlog và “tuổi” message
+### 3.3. Queue Backlog and Message "Age"
 
-Số lượng message chờ là một đại lượng **không có đơn vị thời gian**. Queue có 1.000 message chờ:
+Queued message count is a **dimensionless quantity**. A queue holding 1,000 messages:
 
-- Nếu hệ thống xử lý 1.000 message/s, backlog có thể hết rất nhanh.
-- Nếu chỉ xử lý 5 message/s, việc chờ có thể kéo dài nhiều phút.
-- Nếu message chứa payload lớn hoặc workload phụ thuộc API chậm, cùng số lượng vẫn có chi phí khác nhau.
+- At 1,000 messages/s, clears almost immediately.
+- At 5 messages/s, represents several minutes of wait time.
+- With oversized payloads or slow downstream APIs, identical counts carry vastly different costs.
 
-Vì vậy nên đo thêm **oldest ready message age** hoặc **event-to-commit latency** theo hợp đồng. Không phải RabbitMQ queue/Prometheus exporter nào cũng cung cấp trực tiếp tuổi message cũ nhất; ứng dụng có thể theo dõi timestamp trên event, trace hoặc một telemetry service, đồng thời chú ý clock skew. Không suy tuổi message từ queue length mà không biết service rate.
+Therefore, also track **oldest ready message age** or **event-to-commit latency** per your contract. Not every RabbitMQ queue/Prometheus exporter natively reports oldest-message age; apps can track event timestamps, traces, or a telemetry service while accounting for clock skew. Never infer message age from queue length without knowing service rate.
 
-## 4. Công thức ước lượng replica từ năng lực xử lý
+## 4. Estimating Replicas from Processing Capacity
 
-### 4.1. Các đại lượng cần định nghĩa
+### 4.1. Variables to Define
 
-Gọi:
+Let:
 
-- `Q`: số message **ready** cần xử lý tại thời điểm đo.
-- `λ` (lambda): số message **mới tới queue mỗi giây** trong giai đoạn dự đoán.
-- `s`: **thời gian xử lý trung bình** của một delivery đã hoàn thành tại consumer, đơn vị giây/message.
-- `c`: số consumer có thể hoạt động đồng thời trong **một pod**.
-- `η` (eta): hệ số hiệu quả từ 0 đến 1, phản ánh I/O, DB lock, overhead, GC và các giới hạn thực tế.
-- `T`: thời gian mong muốn để **xử lý hết backlog hiện có** trong khi các message mới vẫn tới, đơn vị giây.
-- `r`: năng lực xử lý **event/s trên một pod**, phải đo từ trạng thái thực tế chứ không chỉ lấy lý thuyết.
+- `Q`: **ready** messages waiting at measurement time.
+- `λ` (lambda): **newly arriving messages per second** expected during the window.
+- `s`: **mean processing time** of one completed delivery at the consumer, in seconds/message.
+- `c`: concurrent consumers running in **one pod**.
+- `η` (eta): efficiency factor between 0 and 1 capturing I/O, DB locks, overhead, GC, and real-world limits.
+- `T`: desired **drain duration** to clear existing backlog while new messages arrive, in seconds.
+- `r`: **events/s capacity per pod**, measured from real runs rather than purely theoretical math.
 
-Ước lượng đầu tiên:
+First approximation:
 
 \[
 r_{\mathrm{theory}} = \frac{c}{s},
@@ -134,9 +134,9 @@ r_{\mathrm{theory}} = \frac{c}{s},
 r_{\mathrm{effective}} = \eta \frac{c}{s}
 \]
 
-Năng lực hiệu quả này chỉ đáng tin nếu thời gian xử lý, tỉ lệ duplicate, workload mix và giới hạn downstream còn tương tự lúc đo. Với handler chờ một API hoặc DB, hiệu quả có thể thay đổi mạnh theo mức tải.
+This effective capacity holds only while processing time, duplicate rates, workload mix, and downstream limits resemble measurement conditions. Handlers awaiting an API or DB can see efficiency shift sharply under load.
 
-Nếu muốn backlog `Q` giảm về 0 trong `T` giây, cần:
+To drain backlog `Q` to 0 within `T` seconds:
 
 \[
 N_{\mathrm{target}}
@@ -146,54 +146,54 @@ N_{\mathrm{target}}
 \right\rceil
 \]
 
-Trong đó `N` là **tổng số pod mong muốn**, không phải số pod cần tăng thêm. Phải giới hạn bằng `minReplicas`, `maxReplicas`, capacity DB, quota cluster và chính sách SLO.
+Here `N` is **total desired pods**, not additional pods to add. Bound it by `minReplicas`, `maxReplicas`, DB capacity, cluster quotas, and SLO policies.
 
-### 4.2. Ví dụ tính chi tiết
+### 4.2. Worked Calculation Example
 
-Giả sử từ monitoring:
+Assume monitoring shows:
 
-| Biến | Giá trị |
+| Variable | Value |
 |---|---:|
-| Ready backlog `Q` | 1.800 message |
-| Arrival rate `λ` | 60 message/s |
-| Mean business processing `s` | 0,20 giây/message |
-| Consumer/pod `c` | 4 |
-| Hiệu quả thực nghiệm `η` | 0,60 |
-| Mục tiêu drain `T` | 120 giây |
+| Ready backlog `Q` | 1,800 messages |
+| Arrival rate `λ` | 60 messages/s |
+| Mean business processing `s` | 0.20 seconds/message |
+| Consumers/pod `c` | 4 |
+| Empirical efficiency `η` | 0.60 |
+| Drain target `T` | 120 seconds |
 
-Ta có:
+Then:
 
 \[
 r_{\mathrm{effective}}
 = 0.60 \times \frac{4}{0.20}
-= 12\ \text{message/s/pod}
+= 12\ \text{messages/s/pod}
 \]
 
-Cần xử lý message mới và giảm backlog:
+Required rate to absorb arrivals and drain backlog:
 
 \[
 \lambda + \frac{Q}{T}
 = 60 + \frac{1800}{120}
-= 75\ \text{message/s}
+= 75\ \text{messages/s}
 \]
 
-Số pod:
+Pod count:
 
 \[
 N_{\mathrm{target}}
 = \left\lceil \frac{75}{12} \right\rceil
-= 7\ \text{pod}
+= 7\ \text{pods}
 \]
 
-Ở **7 pod**, năng lực ước tính `84/s`, lớn hơn arrival rate `60/s` khoảng `24/s`, nên backlog hiện có có thể drain trong khoảng `1800/24 = 75s` **sau khi đủ 7 pod đã sẵn sàng**. Sai số đến từ thời gian scale-up, workload mix và throughput không tuyến tính. Ở **6 pod**, năng lực khoảng `72/s`, chênh `12/s`, drain mất khoảng `150s` — vượt mục tiêu 120s.
+At **7 pods**, estimated capacity is `84/s`, exceeding the `60/s` arrival rate by `24/s`, draining the backlog in roughly `1800/24 = 75s` **once all 7 pods are ready**. Variance comes from scale-up time, workload mix, and nonlinear throughput. At **6 pods**, capacity is roughly `72/s`, leaving `12/s` surplus and roughly `150s` to drain—breaching the 120s target.
 
-**Điểm quan trọng:** công thức cho kết quả sizing tham khảo, không phải một thuật toán autoscaler có thể áp dụng thẳng mà không kiểm thử. Cần dùng **processing time trung bình** hoặc năng lực đã đo cho ước lượng throughput; `p95/p99 processing time` giúp kiểm tra SLO/tail behavior, không nên thế trực tiếp vào công thức năng lực nếu không nêu rõ mức bảo thủ mong muốn.
+**Key point:** this formula gives a reference sizing estimate, not an autoscaler algorithm to deploy untested. Use **mean processing time** or measured capacity for throughput estimates; `p95/p99 processing time` informs SLOs and tail behavior rather than plugging directly into the throughput formula without explicitly stating conservatism.
 
-### 4.3. Giới hạn do DB quyết định trần
+### 4.3. Database-Imposed Ceiling
 
-Nếu database chỉ xử lý ổn định **100 commit/s**, thì `N=10` theo công thức pod sẽ gợi ý `120/s`, nhưng downstream vẫn có trần khoảng `100/s`. Các pod thêm vào chỉ làm DB pool wait, lock contention và retry tăng.
+If the database sustains at most **100 commits/s**, then `N=10` might suggest `120/s` on paper, yet downstream still caps around `100/s`. Extra pods merely amplify DB pool waits, lock contention, and retries.
 
-Tối đa đáng cân nhắc theo năng lực DB là khoảng:
+A practical DB-bounded ceiling is around:
 
 \[
 N_{\mathrm{DB}} \lesssim \left\lfloor
@@ -201,90 +201,90 @@ N_{\mathrm{DB}} \lesssim \left\lfloor
 \right\rfloor
 \]
 
-Ví dụ năng lực commit an toàn `96/s` và pod `12/s` cho khoảng `8` pod. Đây không phải quy tắc phải luôn floor: có overhead và độ biến thiên, nên cần đo thực nghiệm.
+For instance, `96/s` safe commit capacity divided by `12/s` per pod yields around `8` pods. This is not a rigid floor rule: overhead and variance exist, so validate empirically.
 
-**Không dùng `maxReplicaCount` bằng mức CPU cluster cho phép nếu DB/API không chịu được tải tương ứng.**
+**Never set `maxReplicaCount` to whatever cluster CPU allows if the DB/API cannot sustain that load.**
 
-### 4.4. Dự đoán backlog khi chưa đủ capacity
+### 4.4. Predicting Backlog When Capacity Is Insufficient
 
-Trong điều kiện đơn giản, chưa có lỗi/retry/drop đáng kể:
+Under simplified conditions without significant errors/retries/drops:
 
 \[
 \frac{\Delta Q}{\Delta t}
 \approx \lambda - N r_{\mathrm{effective}}
 \]
 
-Nếu `λ > N × r`, backlog tăng và **scale-to-zero hoặc scale-down không thể giải quyết**. Khi `λ < N × r`, backlog có khả năng giảm. Công thức này giả định rate tương đối ổn định; khi nhiều queue, TTL, retry, DLX, redelivery hoặc prefetch lớn, cần giải thích thêm thay đổi trong `ready` và `unacked`.
+When `λ > N × r`, backlog grows and **scale-to-zero or scale-down cannot help**. When `λ < N × r`, backlog tends to drain. This assumes steady rates; with multiple queues, TTLs, retries, DLXs, redeliveries, or high prefetch, track changes across both `ready` and `unacked`.
 
-### 4.5. Little’s Law không phải bộ điều khiển autoscaling
+### 4.5. Little's Law Is Not an Autoscaler Controller
 
-Trong hệ thống ổn định:
+In a steady-state system:
 
 \[
 L = \lambda W
 \]
 
-`L` là số công việc trung bình trong phạm vi đo, `λ` là throughput trung bình và `W` là thời gian trung bình ở trong phạm vi đó. Nó giúp kiểm tra tính hợp lý của số liệu (chẳng hạn event-to-commit latency và số in-flight), **không trực tiếp xác định replica** trong lúc backlog đang tăng mạnh. Với tail latency hoặc traffic burst, cần đo thêm percentile và thời gian phục hồi.
+`L` is average work in the system, `λ` is average throughput, and `W` is average residence time. It helps sanity-check metrics (such as event-to-commit latency vs. in-flight count), **not directly compute replicas** during sharp backlog surges. For tail latency or traffic bursts, measure percentiles and recovery times as well.
 
-## 5. Mở rộng theo backlog đơn thuần: dễ triển khai nhưng có giới hạn
+## 5. Pure Backlog Scaling: Easy to Deploy, Limited in Scope
 
-Cách đơn giản là chọn số message `ready` mục tiêu **trên mỗi pod**. Nếu một pod có thể xử lý khoảng 80 message đang chờ trong một cửa sổ chấp nhận được, đặt mục tiêu `80` message/pod.
+A simple heuristic picks a target `ready` message count **per pod**. If one pod clears roughly 80 queued messages within an acceptable window, set the target to `80` messages/pod.
 
-Ví dụ:
+Examples:
 
-| Ready messages | Target/pod | Replica theo heuristic |
+| Ready messages | Target/pod | Heuristic replicas |
 |---:|---:|---:|
-| 0 | 80 | Phụ thuộc min/activation |
+| 0 | 80 | Depends on min/activation |
 | 70 | 80 | 1 |
 | 240 | 80 | 3 |
 | 740 | 80 | 10 |
-| 1.800 | 80 | 23, trước khi cap `maxReplicaCount` |
+| 1,800 | 80 | 23, before `maxReplicaCount` cap |
 
-Đây là **cách giải thích gần đúng** scaling theo metric AverageValue của HPA/KEDA, **không** phải công thức luôn trùng với kết quả thực khi HPA có tolerance, stabilization window, activation threshold, missing metrics hay replica readiness.
+This is an **intuitive approximation** of HPA/KEDA `AverageValue` scaling, **not** an exact formula matching live behavior when HPA tolerances, stabilization windows, activation thresholds, missing metrics, or pod readiness delays apply.
 
-### 5.1. “80 message/pod” lấy từ đâu?
+### 5.1. Where Does "80 Messages/Pod" Come From?
 
-Nếu mỗi pod xử lý bền vững khoảng `r=12/s` và mong muốn một lượng việc tương đương `W=6s` trên mỗi pod, phép ước lượng là:
+If each pod sustains `r=12/s` and you target `W=6s` of queued work per pod:
 
 \[
 \text{backlog target per pod} \approx r \times W
 = 12 \times 6 = 72
 \]
 
-Có thể bắt đầu thử `value: "70"` hoặc `"80"`, sau đó quan sát time-to-drain, tail latency, DB pool và mức dao động replica. Mục tiêu backlog/pod không được chọn tuỳ tiện từ tài liệu ví dụ.
+You might start testing `value: "70"` or `"80"`, then observe time-to-drain, tail latency, DB pools, and replica oscillation. Backlog-per-pod targets must never be copied blindly from sample docs.
 
-Nếu queue có **nhiều loại message rất khác thời gian xử lý**, một count-based scaler có thể scale quá ít cho message nặng và quá nhiều cho message nhẹ. Khi đó cân nhắc tách queue theo workload hoặc dùng **weighted work units**/custom metrics.
+If a queue mixes **message types with wildly varying processing costs**, a count-based scaler under-scales for heavy messages and over-scales for light ones. Split queues by workload or use **weighted work units**/custom metrics instead.
 
-### 5.2. Vì sao chỉ đếm ready đôi khi scale thiếu?
+### 5.2. Why Counting Ready Alone Sometimes Under-Scales
 
-Giả sử broker `ready=0`, `unacked=600`, nhưng 600 delivery đang mắc ở những consumer cực chậm. KEDA đếm **ready only** có thể không scale thêm pod vì không còn message chờ broker giao; đó không hẳn là lỗi vì thêm pod **không lấy được** delivery đang giữ ở consumer khác. Giải pháp đúng có thể là:
+Suppose the broker shows `ready=0`, `unacked=600`, because 600 deliveries sit stuck on very slow consumers. KEDA counting **ready only** will not scale up because zero messages remain waiting in the queue—nor is that necessarily wrong, because new pods **cannot steal** deliveries already held by other consumers. Proper remedies include:
 
-- Giảm prefetch và số in-flight trên mỗi pod.
-- Kiểm tra DB/API bottleneck và consumer liveness.
-- Thêm timeout cho handler và xử lý stuck delivery theo chính sách.
-- Tăng capacity downstream nếu nó mới là giới hạn.
+- Lowering prefetch and per-pod in-flight limits.
+- Investigating DB/API bottlenecks and consumer liveness.
+- Adding handler timeouts and handling stuck deliveries per policy.
+- Increasing downstream capacity if that is the true limit.
 
-Nếu dùng `total=ready+unacked` làm scale trigger, có thể tạo **scale-out không hiệu quả** khi message đã bị các consumer cũ giữ hết. Cần hiểu semantics metric KEDA theo protocol và cấu hình.
+Using `total=ready+unacked` as a scale trigger can trigger **ineffective scale-outs** when old consumers already hold every message. Understand KEDA metric semantics for your protocol and configuration.
 
-## 6. KEDA RabbitMQ Scaler: cách triển khai thực tế
+## 6. KEDA RabbitMQ Scaler: Practical Deployment
 
-**KEDA (Kubernetes Event-driven Autoscaling)** có RabbitMQ scaler, cung cấp external metrics cho Kubernetes HPA và quản lý scale dựa trên tín hiệu queue. Những ví dụ dưới đây tham chiếu KEDA **2.21** và Kubernetes hỗ trợ `autoscaling/v2`. Hãy kiểm tra schema khi dùng phiên bản khác.
+**KEDA (Kubernetes Event-driven Autoscaling)** provides a RabbitMQ scaler feeding external metrics into Kubernetes HPA to scale on queue signals. Examples below reference KEDA **2.21** and Kubernetes `autoscaling/v2`. Verify schemas when using other versions.
 
-KEDA RabbitMQ scaler có các mode được tài liệu hiện hành liệt kê:
+Current KEDA RabbitMQ scaler modes include:
 
-| Mode | Tín hiệu | Trường hợp |
+| Mode | Signal | Use Case |
 |---|---|---|
-| `QueueLength` | Số message trên queue, theo protocol/config | Scale theo backlog |
-| `MessageRate` | Publish rate của queue | Chủ động scale theo arrival rate, cần HTTP |
-| `DeliverGetRate` | Delivery/get rate của broker | Phân tích consumer rate, không phải business commits |
-| `PublishedToDeliveredRatio` | Tỷ số publish/deliver | Nhận biết producer tăng nhanh so với broker giao |
-| `ExpectedQueueConsumptionTime` | **Ước lượng** thời gian để đọc hết queue từ queue length và broker rates | Gợi ý khi muốn theo drain time, nhưng không thay bằng business completion SLA |
+| `QueueLength` | Message count on the queue per protocol/config | Backlog-driven scaling |
+| `MessageRate` | Queue publish rate | Proactive scaling on arrival rate; requires HTTP |
+| `DeliverGetRate` | Broker deliver/get rate | Analyzing consumer rate, not business commits |
+| `PublishedToDeliveredRatio` | Publish/deliver ratio | Spotting producers outpacing broker dispatch |
+| `ExpectedQueueConsumptionTime` | **Estimated** time to drain queue from queue length and broker rates | Helpful hint for drain time, not a substitute for business completion SLAs |
 
-**Đừng đánh đồng `ExpectedQueueConsumptionTime` với p95 thời gian xử lý trong `@RabbitListener`.** Mode này dựa trên số liệu broker và việc deliver/get; nó không hiểu một transaction DB đã commit hay chưa. Việc tính từ rate và backlog còn nhạy với polling window, mất metrics và tình trạng không có consumer.
+**Never equate `ExpectedQueueConsumptionTime` with `@RabbitListener` p95 processing time.** This mode relies on broker delivery/get stats and knows nothing about DB transaction commits. Rate/backlog estimates are also sensitive to polling windows, metric gaps, and zero-consumer states.
 
-### 6.1. Triển khai worker Deployment
+### 6.1. Deploying the Worker Deployment
 
-Ví dụ một worker riêng, không expose HTTP nghiệp vụ. Dùng Actuator health probes để Kubernetes theo dõi startup/readiness, và đặt resource requests/limits để autoscaler có ngân sách rõ:
+Example dedicated worker with no public business HTTP endpoints, using Actuator health probes for Kubernetes startup/readiness and resource requests/limits so the autoscaler works within clear bounds:
 
 ```yaml
 apiVersion: apps/v1
@@ -343,11 +343,11 @@ spec:
             failureThreshold: 3
 ```
 
-Đây là **manifest học tập**, yêu cầu cluster đã có namespace, RabbitMQ, Secret ứng dụng và Actuator endpoint. Để các probe trên hoạt động, cần Spring Boot Actuator và các health probes đã được enable đúng phiên bản; không giả định `/actuator/health/readiness` kiểm tra RabbitMQ subscription hay DB dependencies theo ý bạn.
+This is a **learning manifest**, assuming the cluster already has the namespace, RabbitMQ, application Secret, and Actuator endpoints. For probes to work, Spring Boot Actuator and health probes must be enabled for your version; never assume `/actuator/health/readiness` automatically verifies RabbitMQ subscriptions or DB dependencies the way you expect.
 
-**Lưu ý với worker không nhận HTTP traffic:** readinessProbe ảnh hưởng trạng thái Pod Ready nhưng **không tự dừng @RabbitListener** khi readiness=false. Nếu app chưa sẵn sàng nhận message, hãy điều khiển listener lifecycle (`autoStartup`/`RabbitListenerEndpointRegistry`) và logic dependency readiness một cách riêng biệt. Tránh biến DB/ broker outage thoáng qua thành liveness failure gây restart hàng loạt.
+**Note for non-HTTP workers:** `readinessProbe` updates Pod Ready status but **does not stop `@RabbitListener`** when readiness=false. If the app is not ready to process messages, manage listener lifecycles (`autoStartup`/`RabbitListenerEndpointRegistry`) and dependency readiness explicitly. Avoid turning brief DB/broker blips into liveness failures that cause mass restarts.
 
-### 6.2. Cấu hình Spring AMQP cho một pod
+### 6.2. Spring AMQP Per-Pod Configuration
 
 ```yaml
 spring:
@@ -369,19 +369,19 @@ management:
         include: health,info,prometheus
 ```
 
-Mỗi pod có **4 consumer threads** theo mô hình `SimpleMessageListenerContainer`, tổng số consumer tăng khi KEDA tăng pod. Prefetch 10 cho mỗi consumer tạo cửa sổ khoảng `4 × 10 = 40` delivery chưa ACK/pod (phụ thuộc QoS/container thực tế).
+Each pod runs **4 consumer threads** under `SimpleMessageListenerContainer`, so total consumers scale as KEDA adds pods. Prefetch 10 per consumer creates a window of roughly `4 × 10 = 40` unacked deliveries/pod (depending on QoS/container behavior).
 
-- Cố định `concurrency=max-concurrency` trong ví dụ để dễ đo **pod capacity**. Nếu bật **dynamic concurrency trong từng pod** và đồng thời scale số pod, tổng năng lực biến động theo hai vòng điều khiển, khó suy ra r/pod.
-- `AcknowledgeMode.AUTO` ở Spring nghĩa là container ACK sau khi listener hoàn thành thành công; **không phải** RabbitMQ auto-ack (`NONE`).
-- Prefetch cao có thể khiến một pod giữ quá nhiều message; scale-out thêm pod không thể lấy message đã `unacked` khỏi pod cũ cho tới khi ACK/requeue.
-- Nếu message lớn, handler chậm hoặc cần strict ordering, hãy thử prefetch thấp hơn và đo hiệu quả.
+- Fix `concurrency=max-concurrency` here to measure **per-pod capacity** cleanly. Enabling **dynamic in-pod concurrency** alongside pod autoscaling introduces two competing control loops, making `r/pod` hard to reason about.
+- Spring's `AcknowledgeMode.AUTO` ACKs after the listener finishes successfully; it is **not** RabbitMQ auto-ack (`NONE`).
+- High prefetch lets one pod hoard messages; scaling out new pods cannot pull `unacked` deliveries away from old pods until they ACK or requeue.
+- For large payloads, slow handlers, or strict ordering, test lower prefetch values and measure impact.
 
-### 6.3. Secret và TriggerAuthentication
+### 6.3. Secret and TriggerAuthentication
 
-Không đặt password trực tiếp trong `ScaledObject` hoặc commit AMQP URI có username/password vào Git. Giả sử secret `orders-keda-rabbitmq` đã được External Secrets/Sealed Secrets hoặc cơ chế quản trị bí mật tạo trong namespace `orders` với ba key:
+Never embed passwords directly in `ScaledObject` or commit AMQP URIs with credentials to Git. Suppose Secret `orders-keda-rabbitmq` is provisioned in namespace `orders` via External Secrets/Sealed Secrets with three keys:
 
 ```yaml
-# Hình dạng dữ liệu yêu cầu; KHÔNG dùng literal secret production trong Git.
+# Required data shape; NEVER commit literal production secrets to Git.
 # Namespace: orders
 # Secret name: orders-keda-rabbitmq
 # Keys:
@@ -390,7 +390,7 @@ Không đặt password trực tiếp trong `ScaledObject` hoặc commit AMQP URI
 #   password: <secret manager value>
 ```
 
-Với KEDA RabbitMQ HTTP scaler, URI `host` dùng HTTP Management API. User dùng bởi KEDA chỉ cần quyền **đọc metric queue và vhost phù hợp**, không nên dùng superuser hoặc guest. Tùy RabbitMQ permission/tag/model auth, cần bảo đảm Management API cho phép truy cập queue cần quan sát.
+For KEDA's RabbitMQ HTTP scaler, `host` targets the HTTP Management API. The KEDA user needs only **read-only queue metric access on the target vhost**—never use a superuser or `guest`. Depending on RabbitMQ permissions/tags/auth backends, confirm Management API access to the observed queue.
 
 ```yaml
 apiVersion: keda.sh/v1alpha1
@@ -411,9 +411,9 @@ spec:
       key: password
 ```
 
-Đây là **credential của autoscaler**, tách khỏi Secret mà Spring application dùng publish/consume. Không cấp quyền publish hoặc consume cho KEDA chỉ vì nó cần đọc metric. Với TLS, dùng HTTPS và CA trust đúng; không chọn `unsafeSsl: "true"` để bỏ xác minh certificate trong production.
+This is the **autoscaler's credential**, separate from the Secret used by the Spring application to publish/consume. Do not grant KEDA publish or consume permissions just to read metrics. Over TLS, use HTTPS with valid CA trust; never set `unsafeSsl: "true"` to skip certificate verification in production.
 
-### 6.4. ScaledObject với QueueLength
+### 6.4. ScaledObject with QueueLength
 
 ```yaml
 apiVersion: keda.sh/v1alpha1
@@ -460,29 +460,29 @@ spec:
         name: orders-rabbitmq-auth
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-- `minReplicaCount: 2` giữ ít nhất hai pod; tránh cold start/scale-to-zero với workload cần latency ổn định. KEDA có thể hỗ trợ `minReplicaCount: 0`, nhưng cần chấp nhận thời gian wake-up và điều kiện scale-up đáng tin cậy.
-- `maxReplicaCount: 12` giới hạn số consumer pod. Giá trị phải được chứng minh bằng capacity của DB, broker, API, cluster quota.
-- `pollingInterval: 15` là khoảng KEDA kiểm tra scaler khi áp dụng trong cơ chế của nó; khi HPA điều hành số replica trên 0, **HPA metrics polling cadence cũng có vai trò riêng**. Đừng coi 15 giây là thời gian phản ứng cố định từ message đến Pod Ready.
-- `cooldownPeriod: 300` ảnh hưởng giai đoạn KEDA giảm về số replica tối thiểu; không đồng nghĩa tất cả quyết định scale-down của HPA đều đợi 300 giây. `advanced.horizontalPodAutoscalerConfig.behavior` quản lý hành vi HPA ở các mức replica tương ứng.
-- `QueueLength` với `value: "80"` đặt mục tiêu backlog bình quân mỗi pod ở mức xấp xỉ 80 theo cơ chế external metric/HPA.
-- `activationValue: "5"` là ngưỡng kích hoạt; với minReplicaCount=2, nó không thể tự đưa replica xuống dưới 2.
-- `excludeUnacknowledged: "true"` khi dùng **HTTP mode** khiến QueueLength dựa trên **ready** thay vì total ready+unacked. Mặc định HTTP QueueLength có thể bao gồm unacked; AMQP mode có cách lấy số liệu khác và không hỗ trợ tham số này như HTTP.
+- `minReplicaCount: 2` keeps at least two pods running, avoiding cold starts/scale-to-zero when low latency matters. KEDA supports `minReplicaCount: 0` if wake-up latency and reliable scale-up triggers are acceptable.
+- `maxReplicaCount: 12` caps consumer pods; validate against DB, broker, API, and cluster quotas.
+- `pollingInterval: 15` is KEDA's scaler check interval where applicable; once HPA manages replicas above 0, **HPA's own metrics polling cadence also applies**. Never treat 15s as a fixed message-to-Pod-Ready reaction time.
+- `cooldownPeriod: 300` governs KEDA's transition back to minimum/zero replicas; it does not make every HPA scale-down decision wait 300s. `advanced.horizontalPodAutoscalerConfig.behavior` controls HPA scaling across active replica counts.
+- `QueueLength` with `value: "80"` targets an average backlog of ~80 per pod via external metrics/HPA.
+- `activationValue: "5"` sets the activation threshold; with `minReplicaCount=2`, it cannot push replicas below 2.
+- `excludeUnacknowledged: "true"` in **HTTP mode** bases `QueueLength` on **ready** messages rather than total ready+unacked. Default HTTP `QueueLength` can include unacked; AMQP mode fetches metrics differently and does not support this parameter the same way.
 
-**Quan trọng:** `excludeUnacknowledged` chỉ là lựa chọn metric, **không làm broker requeue các delivery đã unacked** và không tự sửa consumer bị stuck. Hãy kiểm tra queue state và việc phân bố message thực tế khi scale.
+**Important:** `excludeUnacknowledged` is purely a metric filter; it **does not tell the broker to requeue unacked deliveries** and cannot unstick hung consumers. Inspect live queue state and message distribution during scaling.
 
-### 6.5. HPA là một phần vòng điều khiển
+### 6.5. HPA Is Part of the Control Loop
 
-KEDA tạo và quản lý đối tượng HPA tương ứng với ScaledObject (trừ các cấu hình nâng cao đặc biệt). **Không tạo thêm một HPA độc lập cùng điều khiển `orders-worker`** mà không có thiết kế rõ; hai autoscaler tranh cập nhật `replicas` có thể khiến số pod dao động.
+KEDA creates and manages an HPA object for the `ScaledObject` (outside specialized advanced setups). **Never create a second standalone HPA targeting `orders-worker`** without explicit architecture; two autoscalers fighting over `replicas` will thrash pod counts.
 
-Ví dụ `value=80`, `ready≈740`, KEDA/HPA có thể đề xuất tăng gần **10 replica**, nhưng kết quả thực còn bị ảnh hưởng bởi `maxReplicaCount`, HPA scale behavior, sample polling, pending pod, startup time, metric state và resource quota.
+For example, with `value=80` and `ready≈740`, KEDA/HPA may propose scaling toward **10 replicas**, though actual behavior depends on `maxReplicaCount`, HPA scaling policies, metric sampling, pending pods, startup duration, metric freshness, and resource quotas.
 
-## 7. Kết hợp backlog với arrival rate
+## 7. Combining Backlog with Arrival Rate
 
-Một scaler `QueueLength` phản ứng khi **backlog đã hình thành**. Nếu business cần phản ứng sớm hơn với traffic spike, có thể kết hợp tín hiệu publish rate.
+A `QueueLength` scaler reacts only **after backlog forms**. If the business needs faster reaction to traffic spikes, combine it with publish-rate signals.
 
-KEDA RabbitMQ scaler hỗ trợ `MessageRate` bằng **HTTP protocol**. Ví dụ bổ sung trigger vào chính ScaledObject ở mục 6:
+KEDA's RabbitMQ scaler supports `MessageRate` over the **HTTP protocol**. Example replacing the `triggers` block in Section 6's `ScaledObject`:
 
 ```yaml
   triggers:
@@ -506,48 +506,48 @@ KEDA RabbitMQ scaler hỗ trợ `MessageRate` bằng **HTTP protocol**. Ví dụ
         name: orders-rabbitmq-auth
 ```
 
-`MessageRate` giá trị 35 ở đây là **mục tiêu minh họa theo publish rate trên mỗi instance**, không phải target mặc định của KEDA. HPA có thể tính mong muốn số replica cho từng metric và thường chọn đề xuất cao hơn, theo logic autoscaling nhiều metric; vì thế hai trigger là một cách xử lý cả **spike mới** và **backlog đã tích tụ**.
+`MessageRate` value `35` is an **illustrative per-instance publish-rate target**, not a KEDA default. HPA computes desired replicas for each metric and typically picks the highest recommendation per multi-metric HPA rules—allowing two triggers to cover both **incoming spikes** and **accumulated backlog**.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- Hai trigger cùng Deployment có thể làm scale mạnh hơn dự kiến; đo ảnh hưởng lên DB và broker trước khi áp dụng production.
-- `MessageRate` dựa trên **broker publish rate**, không phải số DB commits/s. Với retry/redelivery hoặc fanout, rate có thể không phản ánh lượng business event duy nhất.
-- Broker rate metrics có độ trễ và smoothing; load spike dưới khoảng polling có thể không được quan sát đầy đủ.
-- Nếu queue không có ready backlog nhưng arrival rate đã gần cap, rate trigger giúp scale dự phòng; nhưng không có gì bảo đảm đủ nhanh cho một spike diễn ra rất ngắn.
+- Two triggers on one Deployment can scale more aggressively than expected; measure DB and broker impact before enabling in production.
+- `MessageRate` reflects **broker publish rate**, not DB commits/s. Retries/redeliveries or fanout can diverge from unique business event rates.
+- Broker rate metrics exhibit smoothing and lag; spikes shorter than polling intervals may go partially unobserved.
+- When the queue has zero ready backlog yet arrival rates approach capacity, a rate trigger helps scale proactively—though nothing guarantees instant reaction to ultra-short spikes.
 
-Đây là **một cấu hình thay thế cho `triggers` của ScaledObject ban đầu**, không phải một ScaledObject thứ hai cùng điều khiển một Deployment.
+This replaces **`triggers` on the original `ScaledObject`**, rather than adding a second `ScaledObject` targeting the same Deployment.
 
-## 8. Thêm thời gian xử lý vào autoscaling bằng cách nào?
+## 8. How Do You Factor Processing Time into Autoscaling?
 
-Câu hỏi quan trọng: **KEDA QueueLength không tự đọc timer `@RabbitListener`.** Nếu cùng backlog nhưng mỗi event mất 50 ms hoặc 2 giây, target count/pod cố định sẽ sai lệch về thời gian hoàn tất.
+Key fact: **KEDA `QueueLength` does not read `@RabbitListener` timers.** With the same backlog, events taking 50 ms vs. 2 seconds yield completely different drain times under a fixed count/pod target.
 
-Có ba mức triển khai tăng dần.
+There are three progressive implementation tiers.
 
-### 8.1. Mức 1 — Chọn QueueLength target từ processing time đo được
+### 8.1. Tier 1 — Derive QueueLength Targets from Measured Processing Time
 
-Dùng dữ liệu Micrometer:
+Use Micrometer data:
 
-- Mean `processing_seconds`, p95/p99 theo loại event.
-- Business commit rate `events/s` thật sự trên mỗi pod.
-- Tỉ lệ lỗi, retry và duplicate.
-- Số consumer active, DB wait, prefetch và memory.
+- Mean `processing_seconds`, plus p95/p99 by event type.
+- True business commit rate (`events/s`) per pod.
+- Error, retry, and duplicate rates.
+- Active consumer counts, DB waits, prefetch, and memory.
 
-Từ đó tính `r_effective` và chọn target `B_target ≈ r_effective × W_target`. Ví dụ pod xử lý bền vững 12/s, muốn backlog tương đương 6 giây làm việc/pod, chọn khoảng 72 message/pod.
+Compute `r_effective` and pick target `B_target ≈ r_effective × W_target`. For example, if a pod sustains 12/s and you want 6 seconds of queued work per pod, target ~72 messages/pod.
 
-Cách này **không tự điều chỉnh target theo processing time thay đổi từng phút**. Nhưng nó đơn giản, dễ kiểm chứng và thường đủ nếu payload/workload tương đối ổn định.
+This approach **does not dynamically adjust the target minute-by-minute** as processing times shift, yet it is simple, verifiable, and sufficient when payload/workload profiles stay reasonably steady.
 
-### 8.2. Mức 2 — Dùng mode ExpectedQueueConsumptionTime khi phù hợp
+### 8.2. Tier 2 — Use `ExpectedQueueConsumptionTime` Where Appropriate
 
-KEDA 2.21 có `ExpectedQueueConsumptionTime`, sử dụng queue length, publish rate và deliver/get rate để **ước lượng thời gian cạn queue**. Với các mode dựa trên broker rates như `DeliverGetRate`, `PublishedToDeliveredRatio` và `ExpectedQueueConsumptionTime`, tài liệu KEDA khuyên dùng `metricType: Value` ở những trường hợp phù hợp để so metric absolute thay vì bình quân theo số replica.
+KEDA 2.21 offers `ExpectedQueueConsumptionTime`, combining queue length, publish rate, and deliver/get rate to **estimate time to drain the queue**. For broker-rate modes (`DeliverGetRate`, `PublishedToDeliveredRatio`, `ExpectedQueueConsumptionTime`), KEDA docs recommend `metricType: Value` where appropriate to evaluate an absolute metric rather than per-replica averages.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- `DeliverGetRate` là tốc độ **broker giao message**, không phải tốc độ business transaction commit.
-- Với prefetch lớn, broker có thể giao nhanh nhiều message vào `unacked` trong khi consumer xử lý chậm; ETA dựa trên deliver rate có thể lạc quan.
-- `ExpectedQueueConsumptionTime` nhạy với `pollingInterval`; KEDA 2.21 nêu cần **polling 1 giây** cho mô hình dự đoán trực tiếp, nên phải đánh giá chi phí Management API.
-- Không dùng ETA KEDA làm SLO end-to-end nếu chưa đối chiếu với event-to-DB-commit latency của ứng dụng.
+- `DeliverGetRate` measures **broker dispatch speed**, not business transaction commit speed.
+- With high prefetch, the broker rapidly moves messages into `unacked` while slow consumers lag; delivery-based ETAs look overly optimistic.
+- `ExpectedQueueConsumptionTime` is sensitive to `pollingInterval`; KEDA 2.21 notes needing **1-second polling** for direct predictive modeling, so evaluate Management API load carefully.
+- Never treat KEDA's ETA as an end-to-end SLO without correlating it against application event-to-DB-commit latency.
 
-Một `ScaledObject` thử nghiệm (không chạy đồng thời với manifest mục 6 trên cùng Deployment):
+An experimental `ScaledObject` (do not run alongside Section 6's manifest on the same Deployment):
 
 ```yaml
 apiVersion: keda.sh/v1alpha1
@@ -573,18 +573,18 @@ spec:
         name: orders-rabbitmq-auth
 ```
 
-**Đây là một thí nghiệm, không phải lựa chọn mặc định khuyến nghị**. Cần kiểm tra cách tính metric và ý nghĩa HPA `Value` trên phiên bản KEDA đang dùng, tài nguyên API và khả năng phù hợp SLO; nếu không phù hợp, ưu tiên QueueLength kết hợp custom metric business.
+**This is an experiment, not a default recommendation.** Verify how metrics and HPA `Value` behave on your KEDA version, Management API cost, and SLO fit; if unsuitable, prefer `QueueLength` paired with custom business metrics.
 
-### 8.3. Mức 3 — Custom metric dựa trên thời gian xử lý thực
+### 8.3. Tier 3 — Custom Metric Driven by Actual Processing Time
 
-Nếu SLA quan trọng và workload biến động mạnh, hãy đo:
+When SLAs are strict and workloads fluctuate heavily, measure:
 
-1. `Q_ready` thực tế tại queue.
-2. `λ_in`: arrival rate vào queue, đã làm mượt trong cửa sổ phù hợp.
-3. `μ_pod`: unique business completion rate/pod hoặc processing time thực tế đã hiệu chỉnh.
-4. `T_budget`: thời gian còn lại để xử lý backlog, trừ startup delay nếu cần.
+1. Live `Q_ready` on the queue.
+2. `λ_in`: smoothed queue arrival rate over an appropriate window.
+3. `μ_pod`: calibrated unique business completions/pod or effective processing time.
+4. `T_budget`: remaining backlog drain budget, subtracting startup delay if needed.
 
-Controller/custom scaler có thể tính:
+A controller/custom scaler can compute:
 
 ```text
 effectivePodRate = clamp(
@@ -600,26 +600,26 @@ desired = clamp(desired, minReplicas,
                 min(maxReplicas, downstreamCapacityReplicaLimit))
 ```
 
-**Đây là pseudocode thuật toán**, không phải manifest native của KEDA RabbitMQ scaler. Khi triển khai thực, cần đưa kết quả thành **external metric** cho HPA/KEDA hoặc xây controller có rate limit/hysteresis và cơ chế fail-safe. Không được ghi đè `Deployment.spec.replicas` bằng một cron script cạnh tranh với KEDA/HPA.
+**This is algorithmic pseudocode**, not a native KEDA RabbitMQ scaler manifest. In production, expose the result as an **external metric** for HPA/KEDA or build a controller with rate limits, hysteresis, and fail-safes. Never overwrite `Deployment.spec.replicas` from a cron script fighting KEDA/HPA.
 
-### 8.4. Nếu muốn dùng Prometheus KEDA scaler
+### 8.4. Using the KEDA Prometheus Scaler
 
-KEDA có Prometheus scaler và HPA có thể nhận external metric phát sinh từ PromQL. Một biểu thức doanh nghiệp kiểu `backlog × meanProcessingSeconds / effectiveConcurrency` có thể ước lượng **work seconds đang chờ**, nhưng:
+KEDA includes a Prometheus scaler and HPA can consume PromQL-backed external metrics. An expression like `backlog × meanProcessingSeconds / effectiveConcurrency` estimates **pending work-seconds**, though watch out for:
 
-- Công việc không đồng đều, sample ít hoặc không có consumer sẽ làm mean không đáng tin.
-- Counter reset, scrape gap, mất target hoặc stale metrics phải được xử lý.
-- Khi replica=0, không có processing timer; cần fallback dựa trên baseline/last known service time hoặc giữ minReplicaCount lớn hơn 0.
-- Metric là **duration/estimated demand**, không mặc nhiên cùng ý nghĩa với AverageValue của HPA. Phải chỉ rõ `metricType`, normalization và thresholds.
+- Heterogeneous jobs, sparse samples, or zero consumers skewing the mean.
+- Counter resets, scrape gaps, missing targets, and stale metrics.
+- When `replicas=0`, no processing timer exists; fall back to a baseline/last-known service time or keep `minReplicaCount > 0`.
+- The metric represents **duration/estimated demand**, not automatically matching HPA `AverageValue` semantics—explicitly specify `metricType`, normalization, and thresholds.
 
-Hướng ổn định hơn thường là **công bố custom metric đã chuẩn hóa** (ví dụ work-units backlog hoặc số replica mong muốn theo ranh giới hợp đồng) thay vì đưa một PromQL phức tạp chưa kiểm thử trực tiếp vào production.
+A more robust pattern is **publishing a normalized custom metric** (e.g., backlog work-units or contract-bounded desired replicas) instead of deploying complex untested PromQL straight to production.
 
-## 9. Đo processing time trong Spring AMQP
+## 9. Measuring Processing Time in Spring AMQP
 
-### 9.1. Vì sao phải đo sau xử lý nghiệp vụ?
+### 9.1. Why Measure Through Business Completion?
 
-`@RabbitListener` được gọi không chứng minh message đã xử lý thành công. Thời gian cần đo gồm phần việc thực sự tiêu tốn capacity: parse/validate, DB transaction, API call và thao tác idempotency.
+Invoking `@RabbitListener` does not prove a message succeeded. Measure the full capacity-consuming work: parsing/validation, DB transactions, API calls, and idempotency checks.
 
-Ví dụ:
+Example:
 
 ```java
 public record OrderCommand(
@@ -629,7 +629,7 @@ public record OrderCommand(
 }
 ```
 
-Business service xử lý **một event ID đúng một lần ở mức side effect**:
+Business service applying **each event ID once at the side-effect level**:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -653,7 +653,7 @@ public class OrderCommandService {
             """, command.eventId());
 
         if (inserted == 0) {
-            return false; // Delivery trùng: không áp dụng side effect lần 2.
+            return false; // Duplicate delivery: do not apply side effect twice.
         }
 
         jdbc.update("""
@@ -668,7 +668,7 @@ public class OrderCommandService {
 }
 ```
 
-Schema PostgreSQL tối giản cho ví dụ:
+Minimal PostgreSQL schema for the example:
 
 ```sql
 CREATE TABLE applied_order_commands (
@@ -681,9 +681,9 @@ CREATE TABLE order_projection (
 );
 ```
 
-Bảng và service là **minh họa**, chưa giải quyết aggregate version, authorization, payment side effects hoặc thứ tự event. Dùng transaction DB đảm bảo row idempotency và business update atomic với nhau. Khi cần ordering theo version, thêm checkpoint/version và optimistic/serializable controls phù hợp.
+These tables and service are **illustrative**—they do not address aggregate versioning, authorization, payment side effects, or event ordering. The DB transaction keeps the idempotency marker and business update atomic. When version-based ordering is required, add checkpoints/versions and optimistic/serializable concurrency controls.
 
-### 9.2. Listener với Micrometer Timer
+### 9.2. Listener with Micrometer Timer
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -734,100 +734,100 @@ public class MeasuredOrderWorker {
 }
 ```
 
-Đoạn code có các đặc điểm:
+Key characteristics:
 
-- Timer ghi cả đường xử lý thành công, trùng và thất bại; `outcome` là nhãn **cardinality thấp**.
-- Counter `applied` chỉ tăng sau khi `applyOnceAndCommit` trả về thành công (Spring transaction proxy đã commit).
-- Nếu parsing/DB lỗi, callback throw và Spring container thực hiện retry/reject theo cấu hình; **không tự ACK** khi listener thất bại.
-- Không gắn `eventId` hoặc `orderId` làm metric labels; số series có thể tăng không giới hạn.
-- Timer ở đây đo **độ dài từ vào listener đến khi service trả về**, chưa gồm queue waiting, thời gian nhận delivery ở network hoặc consumer ACK thực sự được broker ghi nhận.
+- The Timer records success, duplicate, and failure paths; `outcome` is a **low-cardinality** tag.
+- The `applied` counter increments only after `applyOnceAndCommit` returns normally (Spring's transaction proxy has committed).
+- On parsing/DB errors, the callback throws and the Spring container applies retry/reject policies; it **never ACKs** when the listener fails.
+- Neither `eventId` nor `orderId` is placed in metric tags, preventing unbounded series explosion.
+- This Timer measures **time from entering the listener until the service returns**, excluding queue wait, network delivery transit, or broker-side ACK recording.
 
-Để đo throughput chính xác khi process crash **sau DB commit nhưng trước khi counter increment**, phải đối soát với DB hoặc event inbox. Metric application là tín hiệu vận hành, không tự là nguồn sự thật tuyệt đối.
+To measure exact throughput when a process crashes **after DB commit but before counter increment**, reconcile against the DB or event inbox. Application metrics are operational signals, not the ultimate source of truth.
 
-### 9.3. Đo queue waiting và end-to-end latency
+### 9.3. Measuring Queue Wait and End-to-End Latency
 
-Producer có thể lưu `createdAtEpochMs` cùng event để consumer tính:
+Producers can attach `createdAtEpochMs` to events so consumers compute:
 
 ```text
 event-to-receive = consumerReceiveEpochMs - eventCreatedEpochMs
 event-to-commit  = consumerCommitEpochMs  - eventCreatedEpochMs
 ```
 
-Đây là **ước lượng giữa hai JVM**, cần đồng bộ NTP và xử lý clock skew; timestamp từ producer không nhất thiết đáng tin nếu nguồn gửi từ bên ngoài.
+This is an **estimate across two JVMs** requiring NTP sync and clock-skew awareness; producer timestamps are untrustworthy from external senders.
 
-Ngoài ra, `event creation` có thể trước `RabbitTemplate` nhiều giây nếu dùng outbox relay; việc đo e2e phải xác định rõ có tính thời gian nằm trong outbox hay không. Nếu muốn queue-only age, ghi timestamp lúc broker-queue ingress theo cơ chế có thể kiểm chứng, không gọi timestamp business là chính xác thời điểm vào queue.
+Also, `event creation` can precede `RabbitTemplate` by seconds when using an outbox relay; define clearly whether e2e latency includes outbox dwell time. For pure queue age, capture broker-queue ingress timestamps verifiably instead of treating business creation timestamps as queue entry times.
 
-### 9.4. Nên dùng mean hay p95?
+### 9.4. Mean or p95?
 
-- **Mean processing time** và **unique commits/s** giúp sizing trung bình/năng lực throughput.
-- **p95/p99 processing time** cho biết phân bố đuôi, có thể cảnh báo DB/API bị chậm.
-- **p95/p99 event-to-commit** liên quan trực tiếp tới SLA.
-- Nếu có 5% event rất nặng, một mean chung có thể sai lệch capacity cho queue chứa toàn event nặng. Cân nhắc phân luồng theo loại event hoặc đo **weighted work units**.
+- **Mean processing time** and **unique commits/s** guide average throughput sizing.
+- **p95/p99 processing time** exposes tail distributions and early DB/API slowdowns.
+- **p95/p99 event-to-commit** maps directly to SLAs.
+- If 5% of events are heavy, a single blended mean mis-sizes queues dominated by heavy items. Route by event class or track **weighted work units**.
 
-Không lấy `p99=2s` rồi khẳng định tất cả message mất 2s, cũng không lấy mean=0,2s mà bỏ qua trường hợp hầu hết message nhanh nhưng 1% bị treo 30s.
+Never take `p99=2s` and assume every message takes 2s, nor take `mean=0.2s` while ignoring that 1% of messages stall for 30s.
 
-## 10. Prefetch, concurrency và giới hạn in-flight
+## 10. Prefetch, Concurrency, and In-Flight Limits
 
-Spring AMQP có hai cơ chế chính điều khiển capacity của listener:
+Spring AMQP offers two primary capacity knobs on listeners:
 
-- **Concurrency:** số consumer cùng chạy; trong `SimpleMessageListenerContainer` có `concurrentConsumers`, `maxConcurrentConsumers` hoặc thuộc tính `concurrency`.
-- **Prefetch:** giới hạn số delivery chưa ACK có thể được broker đẩy tới consumer tương ứng. Prefetch được áp dụng theo semantics của consumer/channel và cấu hình RabbitMQ.
+- **Concurrency:** number of running consumers; in `SimpleMessageListenerContainer`, configured via `concurrentConsumers`, `maxConcurrentConsumers`, or `concurrency`.
+- **Prefetch:** cap on unacked deliveries pushed to each consumer per consumer/channel QoS and RabbitMQ settings.
 
-Giả sử `N=7` pod, mỗi pod `c=4` consumer, prefetch `p=10`:
+Suppose `N=7` pods, `c=4` consumers/pod, and prefetch `p=10`:
 
 \[
 \text{approx max in-flight} = N c p = 7 \times 4 \times 10 = 280
 \]
 
-Đây là **giới hạn cửa sổ gần đúng**, không phải 280 thread chạy song song. Nếu handler DB chỉ có 28 transaction slots trên toàn hệ thống, đẩy 280 message vào `unacked` chưa chắc giúp tăng throughput.
+This is an **approximate window cap**, not 280 concurrent threads. If the DB only supports 28 concurrent transactions cluster-wide, buffering 280 messages in `unacked` will not raise throughput.
 
-### 10.1. Prefetch quá cao khiến scale-out phản ứng chậm
+### 10.1. Excessive Prefetch Makes Scale-Out Sluggish
 
-Tình huống:
+Scenario:
 
 ```text
 1 pod, 4 consumers, prefetch=250
 Broker ready=0, unacked=1000
-CPU pod thấp, DB chậm
-KEDA ready-only: 0 -> không đòi tăng replica
+Pod CPU low, DB slow
+KEDA ready-only: 0 -> does not request extra replicas
 ```
 
-Thêm 5 pod không khiến broker tự lấy 1.000 unacked delivery về để phân phối lại. Các delivery ấy đang thuộc consumer cũ cho đến khi được ACK/requeue hoặc link/channel đóng. Hãy giảm prefetch theo năng lực xử lý thực và xác định bottleneck DB.
+Adding 5 pods will not make the broker reclaim those 1,000 unacked deliveries for redistribution. They belong to the old consumers until ACKed, requeued, or channels close. Size prefetch to real processing speed and identify the DB bottleneck.
 
-### 10.2. Chọn initial settings cho autoscaling
+### 10.2. Choosing Initial Settings for Autoscaling
 
-| Loại message | Gợi ý điểm thử ban đầu | Vì sao |
+| Message Profile | Starting Point to Test | Why |
 |---|---|---|
-| Message nhỏ, xử lý nhanh | Prefetch 10–100, concurrency theo CPU | Giảm round trip, tăng throughput |
-| Message lớn | Prefetch thấp hơn | Giảm memory do nhiều payload in-flight |
-| Xử lý DB/API chậm | Prefetch 1–10 và concurrency có giới hạn | Tránh giữ hàng trăm delivery trong khi downstream bão hòa |
-| Yêu cầu strict ordering | Thường một consumer/partition, prefetch 1 để dễ suy luận | Nhiều consumer có thể đảo thứ tự hoàn tất |
-| Quorum queue quan trọng | Thử với durability/replication thật | Cost broker khác classic queue |
+| Small messages, fast work | Prefetch 10–100, concurrency per CPU | Cuts round trips, boosts throughput |
+| Large payloads | Lower prefetch | Limits RAM used by buffered in-flight payloads |
+| Slow DB/API calls | Prefetch 1–10 and bounded concurrency | Prevents hoarding hundreds of deliveries while downstream saturates |
+| Strict ordering | Often 1 consumer/partition, prefetch 1 for predictability | Multiple consumers can reorder completions |
+| Critical quorum queues | Test with real durability/replication | Broker cost differs from classic queues |
 
-Bảng chỉ gợi ý **test sweep**, không có một giá trị tối ưu áp dụng cho mọi workload. Nếu dùng `AcknowledgeMode.NONE` (RabbitMQ auto-ack), prefetch không còn ý nghĩa chờ ACK giống chế độ AUTO/MANUAL và mô hình reliability cũng khác; không chọn NONE để tăng throughput khi ứng dụng yêu cầu xử lý đáng tin cậy.
+This table suggests a **test sweep**, not universal optima. With `AcknowledgeMode.NONE` (RabbitMQ auto-ack), prefetch loses its ACK-gating meaning and reliability drops sharply; never choose `NONE` just for throughput when reliability matters.
 
-### 10.3. Không tạo hai vòng autoscaling cạnh tranh
+### 10.3. Avoid Two Competing Autoscaling Loops
 
-Nếu KEDA tăng pod theo QueueLength, còn Spring `SimpleMessageListenerContainer` đồng thời tăng `maxConcurrentConsumers` từ 1 lên 16 theo hoạt động, một pod có capacity thay đổi theo thời gian. Hậu quả:
+If KEDA scales pods on `QueueLength` while Spring `SimpleMessageListenerContainer` simultaneously scales `maxConcurrentConsumers` from 1 to 16 on activity, per-pod capacity shifts unpredictably over time:
 
-- KEDA dựa trên capacity/pod cũ có thể scale quá nhiều hoặc quá ít.
-- Số DB connections và RabbitMQ channels có thể tăng rất nhanh.
-- Khó giải thích “mỗi pod xử lý được bao nhiêu message/s”.
+- KEDA scaling based on stale per-pod capacity over- or under-provisions.
+- DB connections and RabbitMQ channels can spike abruptly.
+- Explaining "how many messages/s one pod handles" becomes nearly impossible.
 
-Giai đoạn đầu nên dùng **concurrency cố định/pod** để calibrate. Sau khi hiểu rõ, có thể phối hợp hai vòng với giới hạn chặt, metrics đủ tốt và kiểm chứng load test.
+Start with **fixed per-pod concurrency** to calibrate. Only combine both loops later with tight bounds, solid metrics, and load-test validation.
 
-## 11. Scale-in an toàn: shutdown và xử lý delivery đang dở
+## 11. Safe Scale-In: Shutdown and In-Flight Deliveries
 
-Khi KEDA/HPA giảm replicas, Kubernetes gửi tín hiệu chấm dứt tới các pod bị chọn. Một pod có thể đang có:
+When KEDA/HPA shrinks replicas, Kubernetes sends termination signals to selected pods. A pod may simultaneously hold:
 
-- Message trong handler đã bắt đầu transaction.
-- Message đã được prefetch nhưng chưa gọi callback.
-- Message vừa commit DB nhưng ACK chưa đến RabbitMQ.
-- Publisher/outbox relay bất đồng bộ ở cùng tiến trình.
+- Messages mid-transaction inside handlers.
+- Prefetched messages awaiting callback invocation.
+- Messages just committed to DB whose ACKs have not yet reached RabbitMQ.
+- Async publishers/outbox relays sharing the same process.
 
-**Scale-in không đồng nghĩa “đợi tự động cho tất cả message hoàn tất”.** Cần đặt termination grace period, lifecycle và idempotency đúng.
+**Scale-in does not mean "automatically wait for everything to finish."** Configure termination grace periods, lifecycles, and idempotency properly.
 
-### 11.1. Một shutdown timeline đúng
+### 11.1. A Proper Shutdown Timeline
 
 ```mermaid
 sequenceDiagram
@@ -846,11 +846,11 @@ sequenceDiagram
     P-->>K: Process exits gracefully
 ```
 
-**Điểm kiểm chứng:** nếu JVM kết thúc trước khi ACK tới broker, delivery chưa ACK có thể được giao lại cho pod khác. Đây là lý do **idempotency là bắt buộc** khi scale-in, ngay cả khi bạn cấu hình shutdown timeout lớn.
+**Verification point:** if the JVM exits before ACKs reach the broker, unacked deliveries get redelivered to another pod. This makes **idempotency mandatory** during scale-in, even with generous shutdown timeouts.
 
-### 11.2. Cấu hình factory để giới hạn thời gian dừng
+### 11.2. Factory Configuration to Bound Shutdown Duration
 
-Với Spring AMQP `SimpleMessageListenerContainer`, ví dụ tạo factory riêng cho worker:
+For Spring AMQP `SimpleMessageListenerContainer`, an example dedicated worker factory:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -875,8 +875,8 @@ public class OrdersWorkerListenerConfig {
         factory.setPrefetchCount(10);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // shutdownTimeout thuộc listener container, không phải setter
-        // trực tiếp của SimpleRabbitListenerContainerFactory.
+        // shutdownTimeout belongs on the listener container, not directly
+        // as a setter on SimpleRabbitListenerContainerFactory.
         factory.setContainerCustomizer(container ->
                 container.setShutdownTimeout(90_000L));
         factory.setForceStop(true);
@@ -886,7 +886,7 @@ public class OrdersWorkerListenerConfig {
 }
 ```
 
-Khi sử dụng factory này, listener cần ghi rõ:
+When using this factory, reference it explicitly on the listener:
 
 ```java
 @RabbitListener(
@@ -894,128 +894,128 @@ Khi sử dụng factory này, listener cần ghi rõ:
         queues = "orders.work",
         containerFactory = "ordersWorkerListenerFactory")
 public void onOrder(Message raw) throws Exception {
-    // Parse, validate, commit business state trước khi callback kết thúc.
+    // Parse, validate, commit business state before callback returns.
 }
 ```
 
-Trong **cách cấu hình factory riêng này**, các property `spring.rabbitmq.listener.simple.*` ở mục 6 không tự động áp dụng lên custom factory nếu không dùng Spring Boot `SimpleRabbitListenerContainerFactoryConfigurer`; đừng giả định cả hai được trộn tự động. Chọn một cách cấu hình rõ ràng để tránh drift.
+In this **custom-factory setup**, `spring.rabbitmq.listener.simple.*` properties from Section 6 do not auto-apply unless you use Boot's `SimpleRabbitListenerContainerFactoryConfigurer`; never assume they merge automatically. Pick one explicit configuration style to prevent drift.
 
-- `setShutdownTimeout(90_000L)`: chờ container dừng tối đa khoảng 90 giây theo semantics của container. Kubernetes `terminationGracePeriodSeconds=120` để có dư cho stop và các bước dừng khác.
-- `setForceStop(true)`: sau khi message đang xử lý hiện tại hoàn tất, container cố dừng nhanh hơn; **các message đã prefetch nhưng chưa xử lý có thể được requeue** để pod còn sống xử lý tiếp. Tính năng này hữu ích khi scale pod, nhưng cần test theo phiên bản Spring AMQP.
-- Không đặt **business handler timeout** chỉ dựa vào shutdown timeout. Nếu một API call treo vô hạn, JVM vẫn có thể bị kill sau grace period; dùng timeout/cancellation ở HTTP/DB client.
+- `setShutdownTimeout(90_000L)`: waits up to ~90s for container stop per container semantics. Set Kubernetes `terminationGracePeriodSeconds=120` to leave margin for stop and remaining shutdown hooks.
+- `setForceStop(true)`: after the active message finishes, the container exits faster; **prefetched-but-unprocessed messages can be requeued** for surviving pods. Helpful when scaling pods; test on your exact Spring AMQP version.
+- Never use shutdown timeout as a **business handler timeout**. If an API call hangs forever, Kubernetes still kills the JVM after grace; enforce timeouts/cancellation on HTTP and DB clients.
 
-**Lưu ý:** `setForceStop(true)` không bảo đảm mọi message được xử lý đúng một lần hoặc ACK chắc chắn đến broker. Nó thay cách dừng consumer/prefetch, không thay idempotency.
+**Note:** `setForceStop(true)` does not guarantee every message executes once or that ACKs always reach the broker. It alters consumer/prefetch stopping, not idempotency.
 
-### 11.3. preStop, readiness và consumer lifecycle
+### 11.3. `preStop`, Readiness, and Consumer Lifecycle
 
-`readinessProbe` chỉ quyết định Kubernetes có coi pod là Ready để nhận traffic qua Service hay không; nó **không tự gỡ một RabbitMQ consumer**. Worker cần tự tạm ngừng nhận message thông qua listener container khi shutdown hoặc draining.
+`readinessProbe` only tells Kubernetes whether a pod is Ready for Service traffic; it **never removes a RabbitMQ consumer**. Workers must stop listening through the listener container on shutdown or draining.
 
-Một số dự án dùng lifecycle hook `preStop` để báo ứng dụng chuyển trạng thái draining, rồi chờ hoàn thành một bước. Nhưng:
+Some teams use a `preStop` lifecycle hook to transition the app to draining and wait for a step to finish. Keep in mind:
 
-- `preStop` tính **trong cùng termination grace period**.
-- Một lệnh `sleep 30` chỉ trì hoãn, không bảo đảm transaction đã hoàn tất.
-- Nếu app vẫn tiếp tục consume trong lúc preStop sleep, nó có thể nhận thêm việc thay vì drain.
-- Nên dựa vào Spring container lifecycle và shutdown timeout được kiểm thử, không chỉ một lệnh sleep.
+- `preStop` runs **inside the same termination grace period**.
+- A `sleep 30` only delays exit—it does not guarantee transactions finished.
+- If the app keeps consuming during a `preStop` sleep, it pulls new work instead of draining.
+- Rely on tested Spring container lifecycles and shutdown timeouts rather than sleep alone.
 
-### 11.4. Manual ACK và async handler
+### 11.4. Manual ACK and Async Handlers
 
-Với `AcknowledgeMode.MANUAL`, application có trách nhiệm ACK/NACK đúng delivery/channel. Nếu handler chuyển việc sang `CompletableFuture` nhưng listener trả về sớm, phải kiểm tra API async consumption và hợp đồng ACK của Spring AMQP phiên bản dùng; không giữ deliveryTag qua connection khác.
+With `AcknowledgeMode.MANUAL`, the app must ACK/NACK on the matching delivery/channel. If a handler hands off to `CompletableFuture` and returns early, verify your Spring AMQP version's async consumption and ACK contracts; never carry a `deliveryTag` across connections.
 
-Trong cả AUTO và MANUAL:
+Under both AUTO and MANUAL:
 
-- Không ACK trước DB commit khi nghiệp vụ quan trọng.
-- Không coi việc callback được gọi là xử lý thành công.
-- Trong khoảng crash giữa DB commit và ACK, consumer mới phải chịu duplicate.
-- Dùng message ID / business event ID ổn định và unique constraint/inbox.
-- Retry phải có giới hạn, DLQ/error store cần được kiểm tra khi recover.
+- Never ACK before DB commit on critical business flows.
+- Never equate callback invocation with completed work.
+- During crashes between DB commit and ACK, new consumers must absorb duplicates safely.
+- Use stable message/business event IDs with unique constraints/inboxes.
+- Bound retries and monitor DLQs/error stores during recovery.
 
-## 12. Autoscaling và yêu cầu thứ tự message
+## 12. Autoscaling and Message Ordering Requirements
 
-Không phải queue nào cũng phù hợp scale lên nhiều consumer một cách tự do.
+Not every queue can scale freely across many consumers.
 
-### 12.1. Một queue, nhiều consumer không giữ global processing order
+### 12.1. One Queue, Multiple Consumers Does Not Preserve Global Processing Order
 
-RabbitMQ có thể giao message theo thứ tự queue nhất định, nhưng nếu hai consumer cùng xử lý, message thứ 2 có thể hoàn thành trước message thứ 1 do DB/API latency khác nhau.
+RabbitMQ may dispatch messages in queue order, yet two concurrent consumers can finish message #2 before message #1 due to varying DB/API latencies.
 
-Ví dụ:
+Example:
 
 ```text
-order O-7 v1 -> Consumer A (gọi API 3 giây)
-order O-7 v2 -> Consumer B (commit sau 50 ms)
+order O-7 v1 -> Consumer A (calls 3s API)
+order O-7 v2 -> Consumer B (commits in 50 ms)
 ```
 
-Nếu cả hai cùng cập nhật projection mà không kiểm tra version, kết quả cuối có thể sai. Tăng KEDA replicas làm xác suất **xử lý song song** tăng, cần đảm bảo ordering theo hợp đồng.
+If both update a projection without version checks, the final state corrupts. Raising KEDA replicas raises **concurrent execution** probability, requiring explicit contract-level ordering protection.
 
-### 12.2. Các lựa chọn an toàn
+### 12.2. Safe Alternatives
 
-| Nhu cầu | Hướng thiết kế | Giới hạn scale |
+| Requirement | Design Approach | Scaling Limit |
 |---|---|---|
-| Message độc lập | Nhiều competing consumers | Có thể scale tới khi DB/broker bottleneck |
-| Per-order/per-customer ordering | Route consistent key sang shard queue; một consumer active/shard hoặc version checks | Scale theo **số shard/key** có thể xử lý độc lập |
-| Strict global ordering | Một consumer active cho luồng cần thứ tự | Thêm pod không làm luồng đó nhanh hơn |
-| Quorum queue có Single Active Consumer | Một active consumer, standby consumers dự phòng | KEDA tăng pod không tăng tốc một queue có một active consumer |
-| Hot customer/aggregate | Cô lập key nóng, version và rebalancing có kế hoạch | Một key không thể song song vô hạn mà vẫn giữ thứ tự |
+| Independent messages | Multiple competing consumers | Scales until DB/broker bottlenecks |
+| Per-order / per-customer ordering | Route consistent key to shard queues; one active consumer/shard or version checks | Scales up to **the number of independent shards/keys** |
+| Strict global ordering | Single active consumer for ordered stream | Adding pods does not accelerate that stream |
+| Quorum queue with Single Active Consumer | One active consumer, standby replicas ready | KEDA adding pods does not speed up a single-active-consumer queue |
+| Hot customer/aggregate | Isolate hot keys, versioning, planned rebalancing | One key cannot parallelize infinitely while staying ordered |
 
-Nếu queue được cấu hình `x-single-active-consumer=true` và chỉ có **một active consumer**, scale từ 2 lên 20 pod có thể tạo thêm standby connection mà throughput vẫn không tăng. Autoscaler cần cap theo **parallelism thật** và queue topology, không theo backlog count đơn thuần.
+If a queue uses `x-single-active-consumer=true` with **one active consumer**, scaling from 2 to 20 pods only opens idle standby connections without boosting throughput. Cap autoscalers to **real parallelism** and topology, not raw backlog alone.
 
-## 13. Khi nào không nên scale thêm pod?
+## 13. When Should You Not Scale Out More Pods?
 
-### 13.1. DB/API downstream đã chạm trần
+### 13.1. Downstream DB/API Has Hit Its Ceiling
 
-Dấu hiệu:
+Symptoms:
 
-- RabbitMQ ready tăng.
-- HPA/KEDA tăng replica.
-- Business commits/s không tăng đáng kể.
-- DB connection pool wait, query latency, lock contention hoặc HTTP 429 tăng.
-- Redelivery/DLQ tăng.
+- RabbitMQ `ready` climbs.
+- HPA/KEDA scales up replicas.
+- Business `commits/s` stays flat.
+- DB connection pool waits, query latency, lock contention, or HTTP 429s climb.
+- Redeliveries/DLQ climb.
 
-Thay vì tiếp tục tăng maxReplicaCount, cần:
+Instead of raising `maxReplicaCount`, do this:
 
-1. Giảm concurrency/prefetch hoặc giới hạn tối đa replica để bảo vệ DB.
-2. Kiểm tra index/transaction duration, API rate limit và connection pool.
-3. Tách queue theo loại workload có thời gian xử lý khác nhau.
-4. Thêm circuit breaker/backoff cho downstream.
-5. Chỉ tăng replica sau khi xác nhận throughput/pod tăng được trong budget tài nguyên.
+1. Lower concurrency/prefetch or cap max replicas to protect the DB.
+2. Inspect indexes, transaction duration, API rate limits, and connection pools.
+3. Split queues across workloads with different processing latencies.
+4. Add downstream circuit breakers/backoff.
+5. Scale replicas only after confirming per-pod throughput grows within resource budgets.
 
-### 13.2. Message quá lớn hoặc heap gần giới hạn
+### 13.2. Oversized Messages or Heap Near Limits
 
-Nhiều pod và prefetch cao có thể nhân tổng số payload giữ trong memory. Với message 256 KiB, 40 in-flight/pod có thể cần ít nhất 10 MiB **chỉ cho raw body bytes**, chưa tính converter, String, DTO, trace/log và TCP buffers. Thực tế có thể lớn hơn nhiều.
+Many pods with high prefetch multiply buffered payload memory. With 256 KiB messages, 40 in-flight/pod takes at least 10 MiB **for raw body bytes alone**, excluding converters, Strings, DTOs, traces/logs, and TCP buffers—real usage is much larger.
 
-Chọn prefetch và container memory request/limit dựa trên **payload size p95/p99**, không chỉ average.
+Size prefetch and container memory requests/limits from **p95/p99 payload sizes**, not averages.
 
-### 13.3. Quorum queue thiếu quorum hoặc broker alarm
+### 13.3. Quorum Queue Missing Quorum or Broker Alarms
 
-KEDA có thể tăng consumer pod nhưng broker không thể phục vụ queue nếu quorum queue thiếu majority, bị memory/disk alarm hoặc network partition. Khi đó cần runbook phục hồi broker, không phải scale application. Theo dõi:
+KEDA can add consumer pods, yet the broker cannot serve a queue lacking quorum majority, hitting memory/disk alarms, or suffering network partitions. Follow a broker recovery runbook rather than scaling the app. Watch:
 
 - Quorum leader/member availability.
 - RabbitMQ connections, channels, memory/disk alarms.
 - Queue publish/deliver/ACK rates.
-- Error logs của Spring connection factory và listener.
+- Spring connection factory and listener error logs.
 
-### 13.4. Retry/poison message tạo backlog ảo
+### 13.4. Retries/Poison Messages Creating Phantom Backlogs
 
-Một message lỗi cố định bị requeue vô hạn có thể chiếm phần lớn deliveries. Autoscaler nhìn thấy queue backlog hoặc message rate lớn rồi tăng pod, nhưng unique business commits vẫn thấp. Cần **bounded retry**, backoff, dead-letter/quarantine và alert theo poison key thay vì thêm consumer mãi.
+A deterministic failing message requeued endlessly can dominate deliveries. Autoscalers see high queue depth or message rates and scale pods up, while unique business commits stay low. Enforce **bounded retries**, backoff, dead-lettering/quarantine, and alerts on poison keys rather than throwing consumers at it.
 
-## 14. Theo dõi HPA, KEDA và Spring AMQP
+## 14. Monitoring HPA, KEDA, and Spring AMQP
 
-### 14.1. Dashboard tối thiểu
+### 14.1. Minimum Dashboard
 
-| Lớp | Metric nên hiển thị |
+| Layer | Metrics to Display |
 |---|---|
-| RabbitMQ queue | Ready, unacked, total, publish rate, deliver/get rate, ACK rate, redeliver |
-| RabbitMQ broker | CPU, memory/disk alarm, quorum state, channels/connections |
+| RabbitMQ queue | Ready, unacked, total, publish rate, deliver/get rate, ACK rate, redelivers |
+| RabbitMQ broker | CPU, memory/disk alarms, quorum state, channels/connections |
 | Spring listener | Handler processing time mean/p95/p99, attempts, applied/duplicate/failed |
-| Business DB | Commit rate, transaction latency, pool wait, deadlocks, lock contention |
+| Business DB | Commit rate, transaction latency, pool waits, deadlocks, lock contention |
 | Autoscaler | Current/desired replicas, scaling events, trigger metric, KEDA ScaledObject conditions |
 | Kubernetes | Pod Pending/Ready/Terminating, startup seconds, restarts, CPU throttling, OOMKilled |
-| SLO | Oldest pending age, event-to-commit p95/p99, backlog drain time, retry/DLQ |
+| SLO | Oldest pending age, event-to-commit p95/p99, backlog drain time, retries/DLQ |
 
-Metrics theo queue phải **gắn đúng virtual host**, đặc biệt khi nhiều queue trùng tên ở các vhost hoặc broker khác nhau.
+Per-queue metrics must **scope by virtual host**, especially when queues share names across vhosts or brokers.
 
-### 14.2. Prometheus và Micrometer
+### 14.2. Prometheus and Micrometer
 
-RabbitMQ hỗ trợ plugin `rabbitmq_prometheus`. Spring Boot Actuator/Micrometer có thể xuất các bộ đếm và timer của ứng dụng. Ví dụ metric names dạng Prometheus cho ứng dụng ở mục 9 thường là:
+RabbitMQ supports the `rabbitmq_prometheus` plugin. Spring Boot Actuator/Micrometer exports app counters and timers. For the Section 9 app, Prometheus metric names typically look like:
 
 ```text
 app_consumer_processing_seconds_count
@@ -1023,9 +1023,9 @@ app_consumer_processing_seconds_sum
 app_consumer_business_events_total{outcome="applied"}
 ```
 
-Tên/labels chính xác phụ thuộc `MeterRegistry`, naming convention và cấu hình, nên **kiểm tra endpoint `/actuator/prometheus` đang chạy** trước khi viết PromQL dashboard.
+Exact names/labels depend on `MeterRegistry`, naming conventions, and config—**inspect the live `/actuator/prometheus` endpoint** before authoring PromQL dashboards.
 
-Ví dụ PromQL minh họa xử lý:
+Illustrative PromQL for throughput:
 
 ```promql
 sum(rate(app_consumer_business_events_total{
@@ -1033,7 +1033,7 @@ sum(rate(app_consumer_business_events_total{
 }[2m]))
 ```
 
-Mean processing time trên chuỗi timer:
+Mean processing time from timer series:
 
 ```promql
 sum(rate(app_consumer_processing_seconds_sum[2m]))
@@ -1041,11 +1041,11 @@ sum(rate(app_consumer_processing_seconds_sum[2m]))
 clamp_min(sum(rate(app_consumer_processing_seconds_count[2m])), 0.001)
 ```
 
-Những biểu thức trên phải lọc theo `service`, `queue`, `namespace`, `outcome` nếu cần; đừng cộng thời gian xử lý từ một workload khác vào mục tiêu scale. Để đo business service capacity/pod, chia kết quả theo label `pod` rồi xem percentile/trung bình qua các pod, không lấy rate của toàn Deployment để suy rate **của một pod** mà không normalization.
+Filter these expressions by `service`, `queue`, `namespace`, and `outcome` as needed; never mix another workload's timings into your scaling target. To measure per-pod business capacity, group by `pod` and inspect percentiles/averages across pods rather than dividing Deployment totals without normalization.
 
-### 14.3. Queue metrics theo Prometheus
+### 14.3. Queue Metrics in Prometheus
 
-RabbitMQ Prometheus có thể cung cấp nhiều mức metrics, từ tổng quan node đến per-object/per-queue tùy endpoint, phiên bản và cấu hình. Ví dụ minh họa:
+RabbitMQ Prometheus exposes metrics at varying detail—from node-wide aggregates to per-object/per-queue—depending on endpoint, version, and settings. Illustrative query:
 
 ```promql
 rabbitmq_queue_messages_ready{
@@ -1054,292 +1054,292 @@ rabbitmq_queue_messages_ready{
 }
 ```
 
-Để sử dụng, cần **xác nhận metric này thực sự tồn tại ở endpoint đang scrape và labels đúng**. Một số cấu hình chỉ scrape aggregated metrics; để quan sát từng queue có thể phải chọn endpoint hoặc cấu hình per-object phù hợp. Không dùng PromQL trả về empty vector để mặc định “queue có 0 message”.
+Confirm **the metric actually exists on the scraped endpoint with matching labels**. Some setups scrape only aggregated metrics; per-queue tracking may require enabling per-object endpoints/configs. Never treat an empty-vector PromQL result as "queue has 0 messages."
 
-### 14.4. Cảnh báo không chỉ dựa vào replica
+### 14.4. Alerts Beyond Replica Counts
 
-Một tập alert thực tiễn:
+Practical alert set:
 
-- `ready` tăng liên tục trên 5–10 phút, trong khi `business applied/s` thấp.
-- `event-to-commit p99` vượt SLO nhiều cửa sổ liên tiếp.
-- `oldest pending age` cao hoặc backlog drain estimate tăng.
-- `desiredReplicas=maxReplicaCount` trong thời gian kéo dài, nhưng backlog không giảm.
-- HPA/KEDA không lấy được external metric hoặc ScaledObject không Active/Ready như kỳ vọng.
-- Pod Pending/NotReady kéo dài, startup chậm hơn ngân sách scale.
-- `unacked` cao, redelivery/retry/DLQ tăng bất thường.
-- Database pool saturation hoặc RabbitMQ quorum/disk alarm.
+- `ready` rises steadily for 5–10 minutes while `business applied/s` stays low.
+- `event-to-commit p99` breaches SLO across consecutive windows.
+- `oldest pending age` or estimated backlog drain time exceeds thresholds.
+- `desiredReplicas=maxReplicaCount` sustained while backlog does not drop.
+- HPA/KEDA fails to fetch external metrics or `ScaledObject` is not Active/Ready as expected.
+- Prolonged Pod Pending/NotReady states or startup exceeding scale budgets.
+- High `unacked` or anomalous jumps in redeliveries/retries/DLQ.
+- Database pool saturation or RabbitMQ quorum/disk alarms.
 
-**Không mặc định scale “thành công” chỉ vì replicas tăng.** Kiểm tra business SLO và khả năng xử lý thêm công việc mới.
+**Never equate "replicas scaled up" with "scaling succeeded."** Verify business SLOs and real throughput gains.
 
-## 15. Bảo mật cho autoscaler và đường điều khiển
+## 15. Securing the Autoscaler and Control Plane
 
-KEDA cần quyền đọc queue metrics nhưng không cần thực hiện side effect nghiệp vụ.
+KEDA needs read access to queue metrics, never permission to cause business side effects.
 
-- Dùng **TriggerAuthentication** tham chiếu Kubernetes Secret được quản lý bởi secret manager; hạn chế quyền đọc Secret qua RBAC.
-- Tách credential quản trị metrics khỏi credential consumer; RabbitMQ Management API chỉ cấp quyền cần thiết.
-- Sử dụng TLS và certificate validation; không bỏ xác thực TLS vì dễ kết nối hơn.
-- NetworkPolicy giới hạn pod và KEDA operator truy cập đúng RabbitMQ/Management API; không mở cổng 15672 ra Internet.
-- Không gắn host URI chứa password trong log hoặc ConfigMap; tránh ghi nó vào câu lệnh shell history.
-- Bảo đảm KEDA operator có quyền thao tác HPA/ScaledObject đúng namespace và chỉ các nhóm được phép có quyền thay đổi `maxReplicaCount`.
-- Ghi audit thay đổi ScaledObject, config listener và DB pool vì đó là thay đổi **năng lực thực thi nghiệp vụ**.
-- Kiểm thử khi RabbitMQ Management API lỗi: metric scaler không sẵn, HPA có thể giữ replica hiện tại hoặc áp dụng logic failure cụ thể; cần runbook và fallback theo version KEDA/HPA.
+- Use **`TriggerAuthentication`** referencing a Secret managed by a secret manager; restrict Secret reads with RBAC.
+- Separate metric-reading credentials from consumer credentials; grant RabbitMQ Management API only required read scopes.
+- Enforce TLS and certificate validation; never disable TLS verification for convenience.
+- Use `NetworkPolicy` to restrict pod and KEDA operator access to RabbitMQ/Management API; never expose port 15672 to the Internet.
+- Never put host URIs containing passwords in logs, ConfigMaps, or shell history.
+- Scope KEDA operator permissions to HPA/`ScaledObject` in target namespaces and restrict who can raise `maxReplicaCount`.
+- Audit edits to `ScaledObject`, listener concurrency, and DB pools—they govern **business execution capacity**.
+- Test RabbitMQ Management API outages: when scaler metrics vanish, HPA may hold current replicas or follow version-specific failure rules; document runbooks and fallbacks for your KEDA/HPA versions.
 
-**Không coi quyền publish RabbitMQ của một ứng dụng là quyền thay đổi autoscaling.** Đây là hai trust boundary tách biệt.
+**Never conflate an app's RabbitMQ publish permission with autoscaling control.** These are two separate trust boundaries.
 
-## 16. Chọn minReplicas, maxReplicas, cooldown và scale-up rate
+## 16. Tuning `minReplicas`, `maxReplicas`, Cooldown, and Scale-Up Rate
 
-| Tham số | Chọn theo | Nếu sai dễ xảy ra |
+| Parameter | Base On | Failure Mode When Wrong |
 |---|---|---|
-| `minReplicaCount` | SLO latency, cần warm pool, availability | Đặt 0 gây cold start hoặc mất khả năng phản ứng nhanh |
-| `maxReplicaCount` | DB/API quota, RabbitMQ connection budget, cost | Quá cao gây connection storm và DB saturation |
-| `pollingInterval` | Độ trễ metric, API load, burst duration | Quá ngắn gây tải metrics; quá dài bỏ lỡ spike |
-| `cooldownPeriod` | Hành vi giảm về min/zero theo KEDA | Nhầm lẫn với HPA scale-down stabilization |
-| HPA `scaleUp.policies` | Pod startup time và tốc độ cần thiết | Quá mạnh gây DB connection storm, quá chậm gây backlog |
-| HPA `scaleDown.policies` | Thời gian xử lý, drain, duplicate risk | Quá nhanh làm nhiều pod bị terminate cùng lúc |
-| HPA stabilization | Chống dao động replica do metric nhiễu | Dễ thrashing hoặc giảm quá chậm |
-| `value` của QueueLength | Pod effective throughput × target work time | Đặt quá cao làm lag lớn, quá thấp over-provision |
-| Consumer `concurrency` | Thread count, DB/API capacity per pod | Tăng in-flight mà không tăng commits |
-| Consumer `prefetch` | Payload size, handler time, ordering | Prefetch cao giữ nhiều unacked, scale-out kém hiệu quả |
+| `minReplicaCount` | Latency SLO, warm-pool need, availability | Setting 0 adds cold starts and slows initial response |
+| `maxReplicaCount` | DB/API quotas, RabbitMQ connection budget, cost | Too high causes connection storms and DB saturation |
+| `pollingInterval` | Metric latency, API load, burst duration | Too short overloads metrics; too long misses bursts |
+| `cooldownPeriod` | KEDA scale-back-to-min/zero delay | Confusing with HPA scale-down stabilization |
+| HPA `scaleUp.policies` | Pod startup time and needed ramp speed | Too aggressive triggers DB connection storms; too slow builds backlog |
+| HPA `scaleDown.policies` | Handler duration, drain time, duplicate risk | Too fast terminates many pods simultaneously |
+| HPA stabilization | Dampening replica oscillation from noisy metrics | Causes thrashing or sluggish scale-down |
+| `QueueLength` `value` | Pod effective throughput × target work time | Too high adds lag; too low over-provisions |
+| Consumer `concurrency` | Thread count, per-pod DB/API budget | Raises in-flight without raising commits |
+| Consumer `prefetch` | Payload size, handler time, ordering | High prefetch traps unacked messages, blunting scale-out |
 
-### 16.1. Scale-to-zero: khi nào dùng?
+### 16.1. Scale-to-Zero: When Does It Fit?
 
-Scale-to-zero phù hợp workload ít và chấp nhận warm-up delay. Nhưng cần:
+Scale-to-zero suits low-volume workloads tolerant of warm-up delays, provided:
 
-- Queue vẫn bền vững/khả dụng khi không có consumer.
-- KEDA có metric và credential hợp lệ để thấy backlog.
-- Pod có thể startup, connect, declare topology và chạy listener trước deadline.
-- Không có state chỉ nằm trong RAM của consumer.
-- Retry/delayed message không bị bỏ quên do activation hoặc scaler đọc sai queue.
-- Đánh giá cold-start p99, image pull và cluster autoscaler node provisioning.
+- Queues remain durable and available with zero consumers.
+- KEDA retains valid metrics and credentials to observe new backlog.
+- Pods boot, connect, declare topology, and start listeners within deadlines.
+- Zero consumer state lives exclusively in RAM.
+- Retries/delayed messages are not stranded by activation thresholds or wrong queue metrics.
+- Cold-start p99, image pulls, and cluster-autoscaler node provisioning fit budgets.
 
-Với hệ thống giao dịch cần phản hồi trong vài giây, **minReplicaCount≥1–2** thường thực tế hơn. Không có một giá trị tối ưu chung; thử tải cold-start trước khi quyết định.
+For transactional systems needing sub-few-second responses, **`minReplicaCount >= 1–2`** is usually far more practical. Load-test cold starts before choosing.
 
-## 17. Quy trình rollout và thay đổi cấu hình an toàn
+## 17. Safe Rollout and Config Change Process
 
-Một lần đổi `value=80` sang `value=10` có thể khiến desiredReplicas tăng gấp nhiều lần. Cần triển khai như một thay đổi capacity có kiểm soát.
+Lowering `value=80` to `value=10` can multiply `desiredReplicas` overnight. Treat it as a controlled capacity change.
 
-### 17.1. Pre-deployment checklist
+### 17.1. Pre-Deployment Checklist
 
-1. Xác minh queue, vhost và RabbitMQ Management endpoint/credentials của KEDA.
-2. Kiểm chứng metric ready/unacked và publish/ACK với dashboard.
-3. Đo `r_effective`, mean/p95 processing time, DB/API capacity và pod startup time.
-4. Chọn `minReplicaCount`/`maxReplicaCount` và scale rate theo ngân sách tài nguyên.
-5. Cố định/hiểu cấu hình concurrency, prefetch, ACK, retry, DLQ và shutdown timeout của consumer.
-6. Kiểm tra transaction idempotency, xử lý redelivery và outbox nếu có.
-7. Kiểm thử termination grace period và forceStop theo đúng Spring AMQP version.
-8. Xác nhận không có **HPA thứ hai** cùng điều khiển Deployment.
-9. Chạy thử ở staging với workload đại diện, có lệnh rollback rõ.
-10. Bảo đảm cảnh báo cho KEDA metric unavailable, HPA maxed out, backlog age và DB saturation.
+1. Verify queue, vhost, and RabbitMQ Management endpoint/credentials for KEDA.
+2. Verify ready/unacked and publish/ACK metrics on dashboards.
+3. Measure `r_effective`, mean/p95 processing time, DB/API capacity, and pod startup time.
+4. Set `minReplicaCount`/`maxReplicaCount` and scale rates within resource budgets.
+5. Lock in and document consumer concurrency, prefetch, ACK, retry, DLQ, and shutdown timeouts.
+6. Verify transaction idempotency, redelivery handling, and outbox if used.
+7. Test `terminationGracePeriodSeconds` and `forceStop` on your exact Spring AMQP version.
+8. Confirm no **second HPA** targets the same Deployment.
+9. Test in staging with representative workloads and a clear rollback command.
+10. Verify alerts for unavailable KEDA metrics, maxed-out HPA, backlog age, and DB saturation.
 
-### 17.2. Cách rollout
+### 17.2. Rollout Progression
 
 ```text
 Baseline
-  -> KEDA với min=max=replicas hiện tại (quan sát trước)
-  -> Bật autoscale range nhỏ (ví dụ 2-4)
-  -> Load test burst và đo time-to-drain
-  -> Mở range 2-8 nếu DB chịu được
-  -> Mở tối đa theo capacity plan và SLO
-  -> Theo dõi nhiều chu kỳ cao/thấp điểm trước khi xem hoàn tất
+  -> KEDA with min=max=current replicas (observe first)
+  -> Enable narrow autoscale range (e.g., 2-4)
+  -> Burst load test and measure time-to-drain
+  -> Expand range to 2-8 if DB tolerates it
+  -> Open to full capacity plan and SLO cap
+  -> Observe across multiple peak/off-peak cycles before signing off
 ```
 
-Khi dùng `min=max` để quan sát, hãy cân nhắc HPA/KEDA semantics trên phiên bản thực; phương pháp chính là **giới hạn biến động replica** ban đầu và xác thực metrics/conditions, không ép một manifest chỉ vì ví dụ.
+When using `min=max` to observe, check exact HPA/KEDA behavior on your version; the key principle is **constraining initial replica swings** while validating metrics and conditions, not blindly copying a sample manifest.
 
 ### 17.3. Rollback
 
-Nếu việc scale gây lỗi/DB quá tải:
+If scaling causes errors or DB overload:
 
-- **Không xóa ScaledObject bừa bãi** khi workload có thể đang còn Pod/queue backlog; chuẩn bị kế hoạch chuyển quyền điều khiển replicas.
-- Giảm `maxReplicaCount` hoặc cấu hình tạm theo runbook có kiểm tra state.
-- Đặt một chủ sở hữu HPA/Deployment rõ ràng, tránh race giữa `kubectl scale` và autoscaler.
-- Theo dõi unacked/requeued khi pod terminate, kiểm tra idempotency.
-- Ghi lại giá trị cấu hình cũ, thời điểm thay đổi, số replica và ảnh hưởng SLO.
+- **Do not delete `ScaledObject` recklessly** while pods/backlog remain active; plan cleanly how replica control transfers.
+- Lower `maxReplicaCount` or apply temporary limits per a state-checked runbook.
+- Keep one clear owner of HPA/Deployment replicas—avoid `kubectl scale` racing the autoscaler.
+- Watch unacked/requeued counts as pods terminate and verify idempotency.
+- Record old settings, timestamps, replica counts, and SLO impact.
 
-Không coi việc rollback manifest là hoàn tất nếu queue vẫn còn backlog hoặc consumer/DLQ còn message cần đối soát.
+Never treat rolling back a manifest as "done" while backlog sits in the queue or DLQ/consumer state remains unreconciled.
 
-## 18. Kiểm thử tải và failure injection
+## 18. Load Testing and Failure Injection
 
-Một autoscaler chưa được chứng minh nếu chỉ tạo ScaledObject rồi thấy Pod tăng khi queue có message. Cần thử **cả đường tăng, giữ, giảm và phục hồi lỗi**.
+An autoscaler is not validated merely by creating a `ScaledObject` and watching pods increase on a backlog. Test **scale-up, steady state, scale-down, and fault recovery**.
 
-### 18.1. Ma trận test
+### 18.1. Test Matrix
 
-| Kịch bản | Producer / queue | Consumer/downstream | Kỳ vọng |
+| Scenario | Producer / Queue | Consumer / Downstream | Expectation |
 |---|---|---|---|
-| Idle | Ready≈0 | DB khỏe | Duy trì min replicas theo policy |
-| Load ổn định | Arrival ≈ commits | DB khỏe | Replicas ổn định, backlog nhỏ |
-| Traffic burst | Arrival tăng gấp 3 | DB còn capacity | Scale-out kịp, backlog drain trong budget |
-| Chậm DB | Arrival giữ nguyên | Processing time tăng 5 lần | Phát hiện bottleneck; không scale vô hạn |
-| Prefetch quá cao | Ready thấp, unacked cao | Một số handler chậm | Cảnh báo, giảm prefetch, không suy ready-only là hết việc |
-| Poison message | Retry liên tục | Payload lỗi vĩnh viễn | Bounded retry → DLQ, tránh scale vô ích |
-| Scale-in lúc đang xử lý | Backlog giảm | Pod SIGTERM | ACK sau commit, unacked có thể redeliver, không double side effect |
-| Broker node failover | Quorum queue đủ member | Connection phục hồi | Consumer reconnect, backlog hồi phục |
-| KEDA Management API mất | Queue có tải | Scaler lỗi metric | Alert; biết failure mode/fallback của version |
-| Cold start | min=0, queue có 1 event | Image pull/startup | Đo event-to-commit p99 và thời gian wake |
-| Strict-order queue | Ready lớn | Single Active Consumer | Không mong scale pods làm throughput tăng vô hạn |
-| DB pool cap | Arrival tăng | DB đạt trần | Chặn maxReplicas phù hợp, giảm retry/error rate |
+| Idle | Ready≈0 | Healthy DB | Holds min replicas per policy |
+| Steady load | Arrival ≈ commits | Healthy DB | Stable replicas, tiny backlog |
+| Traffic burst | Arrival triples | DB headroom available | Timely scale-out, backlog drains within budget |
+| Slow DB | Arrival steady | Processing time 5× slower | Detects bottleneck; refuses unbounded scale |
+| Excessive prefetch | Low ready, high unacked | A few slow handlers | Alerts, lower prefetch; never infer idle from ready-only |
+| Poison message | Continuous retries | Permanently invalid payload | Bounded retries → DLQ; avoids futile scaling |
+| Scale-in mid-work | Backlog shrinking | Pod SIGTERM | ACK after commit, unacked may redeliver, zero double effects |
+| Broker node failover | Quorum queue keeps majority | Connection recovers | Consumers reconnect, backlog recovers |
+| KEDA Management API down | Queue has load | Scaler fails metrics | Alerts fire; known version failure mode/fallback |
+| Cold start | min=0, 1 event queued | Image pull/startup | Measure event-to-commit p99 and wake-up time |
+| Strict-order queue | Large ready count | Single Active Consumer | Scaling pods will not lift throughput endlessly |
+| DB pool cap | Arrival rises | DB hits ceiling | `maxReplicas` caps cleanly, limiting retries/errors |
 
-### 18.2. Open-loop load generator
+### 18.2. Open-Loop Load Generator
 
-Khi đo autoscaling, producer nên phát theo lịch **không tự giảm tốc chỉ vì consumer chậm**. Nếu dùng một vòng “gửi rồi đợi hoàn tất mới gửi”, tải tự giảm khi queue chậm, autoscaler có thể trông đẹp hơn thực tế (**coordinated omission**).
+When testing autoscaling, producers must emit on schedule **without slowing down just because consumers lag**. A closed-loop "send and wait for completion" test throttles itself under slowness, making autoscalers look better than reality (**coordinated omission**).
 
-Mỗi run phải ghi:
+Record per run:
 
-- Intended arrival rate và actual publish rate.
-- Message ID/timestamp, body size distribution, routing topology.
-- Ready/unacked, unique commits/s, processing mean/p95/p99.
-- Current/desired replicas và Pod Ready thời gian khởi động.
+- Intended arrival rate and actual publish rate.
+- Message IDs/timestamps, body size distribution, routing topology.
+- Ready/unacked counts, unique commits/s, processing mean/p95/p99.
+- Current/desired replicas and Pod Ready startup times.
 - Event-to-commit p95/p99, oldest pending age, drain time.
-- Redelivery, duplicate, retry, DLQ và resource alarms.
+- Redeliveries, duplicates, retries, DLQ depth, and resource alarms.
 
-### 18.3. Timeline quan sát có ý nghĩa
+### 18.3. Meaningful Observation Timeline
 
 ```text
-T+0s    Bắt đầu burst 180 msg/s; r hiện có 2 pods × 12/s
-T+15s   KEDA có thể quan sát QueueLength tăng (tùy polling)
-T+20s   HPA desired replicas tăng
-T+35s   Pod mới đang pull image / start Spring
-T+50s   Pod mới Ready và RabbitMQ consumer đăng ký
-T+70s   Business commit rate bắt đầu tăng rõ rệt
-T+180s  Dừng burst; backlog vẫn cần drain
-T+480s  HPA/KEDA có thể giảm replica theo stabilization/cooldown
+T+0s    Burst starts at 180 msg/s; current capacity 2 pods × 12/s
+T+15s   KEDA observes rising QueueLength (depending on polling)
+T+20s   HPA desired replicas increases
+T+35s   New pod pulling image / starting Spring
+T+50s   New pod Ready and RabbitMQ consumer registered
+T+70s   Business commit rate visibly climbs
+T+180s  Burst ends; backlog still draining
+T+480s  HPA/KEDA may scale down per stabilization/cooldown
 ```
 
-Timeline này **chỉ là ví dụ giả định**, không phải SLA hoặc thời điểm được Kubernetes/KEDA bảo đảm. Một Pod Ready có thể chưa có listener kết nối/subscribe, nên phải đo thời điểm **consumer thực sự bắt đầu xử lý**.
+This timeline is **strictly hypothetical**, not an SLA or guaranteed Kubernetes/KEDA timing. A Ready pod might not yet have active consumer subscriptions, so measure when **consumers actually start committing work**.
 
-## 19. Chẩn đoán sự cố thường gặp
+## 19. Troubleshooting Common Issues
 
-| Triệu chứng | Giả thuyết | Hành động kiểm tra |
+| Symptom | Hypothesis | Diagnostic Action |
 |---|---|---|
-| Queue tăng mà replicas không tăng | Scaler sai queue/vhost, auth lỗi, trigger inactive, HPA lỗi metric | `ScaledObject` condition, HPA events, KEDA logs |
-| HPA desired tăng nhưng pods không Ready | Thiếu node/quota, image pull, readiness hoặc crash | Kubernetes events, resources, startup |
-| Pods tăng nhưng commits/s không tăng | DB/API/quorum/lock bottleneck hoặc Single Active Consumer | DB pool, RabbitMQ consumer capacity, topology |
-| Ready=0 nhưng unacked lớn | Prefetch cao, handler stuck, ACK chưa hoàn tất | `messages_unacknowledged`, handler time, prefetch |
-| Scale-in tạo nhiều redeliveries | Pod terminate khi còn in-flight | Grace period, shutdownTimeout, forceStop, idempotency |
-| CPU thấp nhưng queue ready tăng | Worker chờ API/DB I/O | Processing time breakdown, thread dump, DB pool |
-| CPU cao nhưng queue không giảm | JSON/deserialization, GC, retry loops | JVM/GC, poison messages, DLQ |
-| Replicas lên xuống liên tục | Trigger threshold quá nhạy, thiếu stabilization | HPA behavior, cooldown, activationValue |
-| KEDA không kết nối được Management API | Host, vhost, Secret, TLS, NetworkPolicy hoặc quyền | Logs KEDA, endpoint port 15672 |
-| Scale-to-zero nhưng không wake | KEDA không thấy queue, secret hết hạn, queue sai | Trigger, ScaledObject conditions, metric |
-| p99 event-to-commit cao dù ready thấp | Outbox delay, unacked, downstream processing chậm | E2E tracing, handler p99, outbox queue |
-| Message bị xử lý trùng sau rollout | Crash sau commit trước ACK hoặc retry | Event ID, DB unique constraint, ACK flow |
-| Quorum queue unavailable | Không đủ member/leader hoặc broker alarm | RabbitMQ quorum/replica/health |
-| Một key nóng làm tăng lag | Partition/shard key không đều | Per-shard backlog, routing, key distribution |
+| Queue grows, replicas stay flat | Wrong queue/vhost, auth error, inactive trigger, HPA metric error | `ScaledObject` conditions, HPA events, KEDA logs |
+| HPA desired rises, pods stay unready | Missing node/quota, image pull, readiness or crash | Kubernetes events, resources, startup logs |
+| Pods increase, commits/s stay flat | DB/API/quorum/lock bottleneck or Single Active Consumer | DB pools, RabbitMQ consumer capacity, topology |
+| Ready=0 yet unacked is huge | High prefetch, stuck handlers, incomplete ACKs | `messages_unacknowledged`, handler timings, prefetch |
+| Scale-in triggers redelivery spikes | Pods killed with in-flight work | Grace period, `shutdownTimeout`, `forceStop`, idempotency |
+| Low CPU while ready queue climbs | Workers blocked on API/DB I/O | Processing breakdown, thread dumps, DB pools |
+| High CPU while queue stays flat | JSON/deserialization, GC, retry loops | JVM/GC, poison messages, DLQ |
+| Replicas thrash up and down | Overly sensitive thresholds, missing stabilization | HPA behavior, cooldown, `activationValue` |
+| KEDA cannot reach Management API | Host, vhost, Secret, TLS, `NetworkPolicy`, or permissions | KEDA logs, port 15672 reachability |
+| Scale-to-zero fails to wake | KEDA missing queue, expired secret, wrong queue | Trigger, `ScaledObject` conditions, metrics |
+| High p99 event-to-commit with low ready | Outbox lag, unacked, slow downstream | E2E tracing, handler p99, outbox queue |
+| Duplicate processing after rollout | Crash after commit before ACK or retry | Event IDs, DB unique constraints, ACK path |
+| Quorum queue unavailable | Missing members/leader or broker alarm | RabbitMQ quorum/replica/health |
+| One hot key drives high lag | Skewed partition/shard key | Per-shard backlog, routing, key distribution |
 
-**Không chỉ nhìn số replica để kết luận autoscaler tốt.** Mục tiêu là backlog age và **business processing SLO** được đáp ứng mà không đánh đổi an toàn dữ liệu.
+**Never judge an autoscaler by replica count alone.** Success means meeting backlog age and **business processing SLOs** without sacrificing data integrity.
 
-## 20. Bài thực hành
+## 20. Hands-On Labs
 
-### Bài 1 — Đo backlog đúng
+### Lab 1 — Measuring Backlog Accurately
 
-Tạo queue `orders.work` riêng trong môi trường thử nghiệm. Gửi message để có các trạng thái:
+Create a dedicated `orders.work` queue in a test environment. Produce messages to create these states:
 
 - `ready=200, unacked=0`;
-- `ready=0, unacked=200` với prefetch lớn/handler chậm;
+- `ready=0, unacked=200` using high prefetch and a slow handler;
 - `ready=50, unacked=30`.
 
-Ghi sự khác biệt khi KEDA HTTP QueueLength bật/tắt `excludeUnacknowledged`. **Kết quả:** giải thích vì sao hai trạng thái có tổng 200 có thể yêu cầu hành động khác nhau.
+Record the difference in KEDA HTTP `QueueLength` with `excludeUnacknowledged` toggled on/off. **Outcome:** explain why two states totaling 200 demand completely different actions.
 
-### Bài 2 — Tính số pod từ mean processing
+### Lab 2 — Computing Pod Count from Mean Processing
 
-Dùng các tham số `Q=1.800`, `λ=60/s`, `s=0,20s`, `c=4`, `η=0,60`, `T=120s`. Tính `r_effective`, số pod mục tiêu và drain time với `N=6` và `N=7`.
+Use `Q=1,800`, `λ=60/s`, `s=0.20s`, `c=4`, `η=0.60`, `T=120s`. Compute `r_effective`, target pod count, and drain times for `N=6` and `N=7`.
 
-**Kết quả:** ước lượng dựa trên capacity và trình bày lý do `p95` không trực tiếp thay mean trong công thức throughput.
+**Outcome:** capacity-based sizing and explaining why `p95` cannot directly replace the mean in throughput formulas.
 
-### Bài 3 — Instrument Spring listener
+### Lab 3 — Instrumenting the Spring Listener
 
-Thêm `Timer` và counter vào `@RabbitListener`, đo applied/duplicate/failure. Gây một lỗi DB tạm thời và redelivery. **Kết quả:** deliveries/s khác unique business commits/s; metric có nhãn low-cardinality.
+Add a `Timer` and counters to `@RabbitListener` tracking applied/duplicate/failure. Inject a transient DB fault and observe redelivery. **Outcome:** deliveries/s diverges from unique business commits/s; metrics keep low-cardinality tags.
 
-### Bài 4 — Triển khai KEDA cơ bản
+### Lab 4 — Basic KEDA Deployment
 
-Tạo Secret, TriggerAuthentication và ScaledObject trong namespace thử nghiệm. Dùng `QueueLength`, `value=80`, min=2, max=12. Ghi lại current/desired replicas và queue depth qua thời gian khi phát burst.
+Create the Secret, `TriggerAuthentication`, and `ScaledObject` in a test namespace using `QueueLength`, `value=80`, min=2, max=12. Record current/desired replicas and queue depth over time during a burst.
 
-**Kết quả:** minh họa quá trình KEDA → HPA → Deployment → consumer, không nhầm KEDA tự scale RabbitMQ cluster.
+**Outcome:** observe KEDA → HPA → Deployment → consumers, without confusing KEDA with RabbitMQ cluster scaling.
 
-### Bài 5 — So sánh QueueLength và MessageRate
+### Lab 5 — Comparing QueueLength and MessageRate
 
-Giữ cùng workload, lần lượt dùng QueueLength-only và hai trigger QueueLength+MessageRate. Đo thời điểm bắt đầu scale-out, số pod lớn nhất, DB pool và lag.
+Keep the same workload and run `QueueLength`-only vs. dual `QueueLength+MessageRate` triggers. Measure scale-out onset time, peak pods, DB pools, and lag.
 
-**Kết quả:** nhận diện trade-off scale sớm với nguy cơ over-provision, không coi two triggers đồng nghĩa hai HPA.
+**Outcome:** understand early-scaling vs. over-provisioning trade-offs, without mistaking two triggers for two HPAs.
 
-### Bài 6 — Xem tác động prefetch
+### Lab 6 — Observing Prefetch Impact
 
-Đặt prefetch 1, 10, 100 và concurrency=4. Dùng handler có delay 500ms. So sánh `ready`, `unacked`, throughput và hiệu quả tăng pod.
+Test prefetch 1, 10, and 100 with `concurrency=4` and a 500ms handler delay. Compare `ready`, `unacked`, throughput, and pod scale-out effectiveness.
 
-**Kết quả:** nhận diện message bị giữ trong consumer cũ làm scale-out ít hiệu quả khi prefetch cao.
+**Outcome:** observe how messages trapped in existing consumers blunt scale-out when prefetch is high.
 
-### Bài 7 — Scale-in khi đang xử lý
+### Lab 7 — Scale-In Mid-Processing
 
-Đặt handler tốn 5–10 giây, forceStop=true, shutdownTimeout phù hợp, termination grace 120s. Khi backlog giảm, chủ động thực hiện scale-in trong môi trường lab. **Kết quả:** không mất event và không double side effect sau redelivery.
+Use a 5–10s handler, `forceStop=true`, matching `shutdownTimeout`, and 120s termination grace. Trigger scale-in while draining in a lab. **Outcome:** zero lost events and zero duplicate side effects after redelivery.
 
-### Bài 8 — DB là bottleneck
+### Lab 8 — DB as the Bottleneck
 
-Đặt DB connection pool thấp hoặc giới hạn transaction throughput. Tăng arrival rate và quan sát replica, commits/s, p99 và lỗi. **Kết quả:** chứng minh vì sao tăng maxReplicaCount không sửa DB saturation.
+Cap the DB connection pool or transaction throughput. Raise arrival rates and watch replicas, commits/s, p99, and errors. **Outcome:** prove why raising `maxReplicaCount` cannot cure DB saturation.
 
-### Bài 9 — Single Active Consumer
+### Lab 9 — Single Active Consumer
 
-Dùng queue có Single Active Consumer, tạo nhiều pod. Quan sát số consumer active, throughput và backlog. **Kết quả:** giải thích vì sao thêm standby pod không tăng parallelism của một queue cần strict ordering.
+Create a queue with Single Active Consumer and multiple pods. Observe active consumers, throughput, and backlog. **Outcome:** explain why standby pods do not increase parallelism on a strictly ordered queue.
 
-### Bài 10 — So sánh ETA KEDA với E2E latency thật
+### Lab 10 — Comparing KEDA ETA Against Real E2E Latency
 
-Trong môi trường thử nghiệm cho phép KEDA HTTP Management API load, thử `ExpectedQueueConsumptionTime` và ghi lại broker publish/deliver rates, queue depth. Đồng thời đo event-to-DB-commit p95/p99.
+In a lab tolerant of KEDA HTTP Management API load, test `ExpectedQueueConsumptionTime` while recording broker publish/deliver rates, queue depth, and event-to-DB-commit p95/p99.
 
-**Kết quả:** đánh giá ETA dựa trên broker delivery có tương quan ra sao với business completion, đặc biệt khi DB chậm.
+**Outcome:** evaluate how broker-delivery ETAs correlate—or diverge—from business completion, especially under DB slowness.
 
-### Bài 11 — KEDA metrics unavailable
+### Lab 11 — KEDA Metrics Unavailable
 
-Tạm chặn Management API hoặc giả lập secret sai trong lab. Quan sát ScaledObject conditions/HPA events và replica thực. **Kết quả:** viết runbook khi scaler không lấy được số liệu và kiểm tra alert.
+Block Management API access or simulate a bad secret in the lab. Watch `ScaledObject` conditions, HPA events, and live replicas. **Outcome:** write a missing-metrics runbook and verify alerting.
 
-### Bài 12 — Tối ưu threshold không dao động
+### Lab 12 — Tuning Thresholds Against Thrashing
 
-Cho traffic lên xuống liên tục quanh activation/backlog threshold. Đo tần suất scale, thời gian Pod Pending và overhead DB connections. Thử thay `activationValue`, cooldown và HPA stabilization.
+Oscillate traffic around activation/backlog thresholds. Measure scaling frequency, Pod Pending time, and DB connection churn while tuning `activationValue`, cooldown, and HPA stabilization.
 
-**Kết quả:** chọn chính sách tránh thrashing mà vẫn đáp ứng SLO.
+**Outcome:** pick policies that avoid thrashing while honoring SLOs.
 
-### Bài 13 — Kế hoạch tối đa replica theo downstream
+### Lab 13 — Planning Max Replicas Against Downstream Limits
 
-Giả sử mỗi pod xử lý `12/s` và DB an toàn tối đa `96 commits/s`. Lập bảng số pod 2, 4, 6, 8, 10 và 12, tính lý thuyết throughput, nhận xét điểm throughput không nên tăng thêm.
+Assume `12/s` per pod and `96 commits/s` safe DB capacity. Build a table for 2, 4, 6, 8, 10, and 12 pods computing theoretical throughput and identifying where scaling stops helping.
 
-**Kết quả:** lựa chọn `maxReplicaCount` có cơ sở, không dựa riêng vào CPU cluster.
+**Outcome:** justify `maxReplicaCount` rigorously rather than guessing from cluster CPU.
 
-### Bài 14 — E2E test tổng hợp
+### Lab 14 — Comprehensive E2E Test
 
-Dựng workload mixed, traffic burst, retry 1%, và một lần crash sau DB commit trước ACK. Thu thập dashboard, đo drain time và event-to-commit p99. **Kết quả:** trình bày autoscaler đã đáp ứng SLO và giữ idempotency chưa, cùng bằng chứng cụ thể.
+Run a mixed workload, traffic burst, 1% retry rate, and a crash between DB commit and ACK. Capture dashboards, drain duration, and event-to-commit p99. **Outcome:** demonstrate with concrete evidence whether the autoscaler met SLOs and preserved idempotency.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. `messages_ready` khác `messages_unacknowledged` như thế nào?
-2. Tại sao `deliver/get rate` không chắc bằng số business transaction commit?
-3. Một queue có ready=0 và unacked=1.000 có thể khiến autoscaling dựa trên ready ra quyết định nào? Có phải quyết định đó luôn sai?
-4. Vì sao cần đo mean processing time và unique commits/s trước khi đặt KEDA `value`?
-5. Nêu công thức ước tính `r_effective` từ concurrency, mean service time và hiệu quả.
-6. Nêu công thức tính số pod cần thiết để drain backlog trong thời gian `T` khi arrival rate `λ` vẫn tiếp tục.
-7. Nếu DB giới hạn 100 commits/s, tại sao 20 pod có năng lực lý thuyết 12/s mỗi pod chưa chắc giúp hệ thống nhanh hơn?
-8. KEDA RabbitMQ `QueueLength` có tự đọc Micrometer timer `app.consumer.processing` không?
-9. Tham số `excludeUnacknowledged` của KEDA áp dụng cho protocol nào và có tác dụng gì?
-10. `MessageRate` có chứng minh unique business completion rate không?
-11. `ExpectedQueueConsumptionTime` có đồng nghĩa thời gian DB commit p99 không?
-12. `cooldownPeriod` khác HPA scale-down stabilization window ra sao?
-13. Tại sao không tạo hai HPA độc lập cùng điều khiển một Deployment?
-14. Một pod Ready có đồng nghĩa Spring `@RabbitListener` đã subscribe queue thành công không?
-15. Concurrency và prefetch tăng cùng replicas tác động thế nào tới tổng số in-flight?
-16. Vì sao scale-in phải được kiểm thử với message đã commit DB nhưng chưa ACK broker?
-17. `forceStop=true` thay đổi điều gì trong quá trình dừng listener container?
-18. Khi queue dùng Single Active Consumer, tăng số pod có làm throughput tăng tuyến tính không?
-19. Vì sao scale-to-zero có thể phá latency SLO dù message vẫn nằm an toàn trong durable queue?
-20. Các metric nào giúp chứng minh bottleneck nằm ở DB, chứ không phải consumer replicas?
-21. Vì sao retry vô hạn làm KEDA scale sai hướng?
-22. Khi KEDA không truy cập được RabbitMQ Management API, bạn cần quan sát và xử lý những gì?
+1. How does `messages_ready` differ from `messages_unacknowledged`?
+2. Why might `deliver/get rate` differ from unique business transaction commits?
+3. What scaling decision will a ready-only autoscaler make when `ready=0` and `unacked=1,000`? Is that decision always wrong?
+4. Why measure mean processing time and unique commits/s before picking a KEDA `value`?
+5. State the formula estimating `r_effective` from concurrency, mean service time, and efficiency.
+6. State the formula computing target pods to drain backlog within `T` while arrivals continue at `λ`.
+7. If the DB caps at 100 commits/s, why won't 20 pods rated at 12/s each make the system faster?
+8. Does KEDA RabbitMQ `QueueLength` automatically read the Micrometer `app.consumer.processing` timer?
+9. Which protocol does KEDA's `excludeUnacknowledged` apply to, and what does it do?
+10. Does `MessageRate` prove unique business completion rate?
+11. Is `ExpectedQueueConsumptionTime` equivalent to p99 DB commit time?
+12. How does `cooldownPeriod` differ from HPA's scale-down stabilization window?
+13. Why should you never attach two independent HPAs to the same Deployment?
+14. Does a Ready pod guarantee Spring `@RabbitListener` successfully subscribed to the queue?
+15. How do concurrency and prefetch interact with replica counts to shape total in-flight messages?
+16. Why must scale-in be tested with messages committed to DB but not yet ACKed to the broker?
+17. What does `forceStop=true` change during listener container shutdown?
+18. On a Single Active Consumer queue, does adding pods scale throughput linearly?
+19. Why can scale-to-zero violate latency SLOs even when messages sit safely in a durable queue?
+20. Which metrics prove the bottleneck is the DB rather than consumer replicas?
+21. Why do infinite retries steer KEDA in the wrong scaling direction?
+22. When KEDA cannot reach the RabbitMQ Management API, what should you monitor and do?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Autoscaling RabbitMQ consumer phải dựa trên năng lực xử lý**, không chỉ CPU hay số message trong queue: cân nhắc `ready`, `unacked`, arrival rate, mean processing time, unique commit rate và SLO về thời gian.
-- Công thức tham khảo: `r ≈ η × concurrency / meanProcessingSeconds` và `desiredPods ≈ ceil((arrivalRate + readyBacklog / drainTimeBudget) / r)`. **Giới hạn** kết quả theo DB, broker, quota và độ song song nghiệp vụ.
-- **KEDA RabbitMQ scaler** có `QueueLength` và `MessageRate`; dùng `TriggerAuthentication`, `ScaledObject`, HPA behavior và cấu hình bảo mật để điều khiển Kubernetes Deployment. Nó không tự scale broker.
-- **`ExpectedQueueConsumptionTime` là ước lượng từ broker delivery metrics**, không thay thế event-to-DB-commit latency. Muốn tính theo thời gian xử lý thật, đo Micrometer và dùng calibrated threshold hoặc custom metric/controller.
-- **Scale-in phải an toàn**: listener ngừng nhận, message đang xử lý hoàn tất hoặc redeliver, ACK sau transaction, idempotency bảo vệ duplicate; cân đối `terminationGracePeriodSeconds`, `shutdownTimeout` và `forceStop`.
-- **Không scale vô hạn khi downstream bão hòa**, queue Single Active Consumer giới hạn parallelism hoặc retry/DLQ gây backlog giả. Quyết định tốt được chứng minh bằng backlog drain, p95/p99 SLO và business completion rate.
+- **RabbitMQ consumer autoscaling must reflect processing capacity**, not just CPU or raw queue depth: weigh `ready`, `unacked`, arrival rate, mean processing time, unique commit rate, and time SLOs.
+- Reference sizing: `r ≈ η × concurrency / meanProcessingSeconds` and `desiredPods ≈ ceil((arrivalRate + readyBacklog / drainTimeBudget) / r)`. **Cap** the result by DB, broker, quotas, and business parallelism.
+- **KEDA RabbitMQ scaler** provides `QueueLength` and `MessageRate`; combine `TriggerAuthentication`, `ScaledObject`, HPA behavior, and security controls to drive Kubernetes Deployments—not to scale the broker itself.
+- **`ExpectedQueueConsumptionTime` estimates from broker delivery metrics**, not event-to-DB-commit latency. To scale on real processing times, instrument Micrometer and use calibrated thresholds or custom metrics/controllers.
+- **Scale-in must be safe**: listeners stop accepting work, active deliveries finish or redeliver, ACKs follow commits, idempotency guards against duplicates, and `terminationGracePeriodSeconds`, `shutdownTimeout`, and `forceStop` align.
+- **Never scale blindly** when downstream saturates, Single Active Consumer caps parallelism, or retries/DLQs create phantom backlogs. Validate decisions with backlog drain times, p95/p99 SLOs, and business completion rates.
 
-## Tài liệu tham khảo
+## References
 
 - [KEDA 2.21 — RabbitMQ Queue Scaler](https://keda.sh/docs/2.21/scalers/rabbitmq-queue/)
 - [KEDA — ScaledObject Specification](https://keda.sh/docs/2.21/reference/scaledobject-spec/)

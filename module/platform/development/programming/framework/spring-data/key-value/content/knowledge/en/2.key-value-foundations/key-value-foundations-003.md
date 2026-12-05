@@ -1,15 +1,15 @@
-# Tra cứu trực tiếp theo khóa và tìm kiếm theo thuộc tính
+# Direct Key-Based Lookup vs. Property-Based Search
 
-Trong Spring Data KeyValue, một đối tượng được lưu trong một **keyspace** và được nhận diện bằng một **khóa**. Khi đọc dữ liệu, ta thường cần giải quyết hai câu hỏi khác nhau:
+In Spring Data KeyValue, an object is stored in a **keyspace** and identified by a **key**. When reading data, we usually need to solve two distinct questions:
 
-- Đã biết khóa của đối tượng: lấy đúng đối tượng đó.
-- Chỉ biết một vài đặc điểm của đối tượng: tìm những đối tượng có thuộc tính phù hợp.
+- The object's key is already known: retrieve that exact object.
+- Only certain characteristics of the object are known: find objects whose properties match.
 
-Hai thao tác này có mục đích và chi phí khác nhau. Tra cứu theo khóa dùng định danh của entity để truy cập một bản ghi. Tìm kiếm theo thuộc tính dùng điều kiện trên các property đã ánh xạ và có thể trả về nhiều kết quả. Hiểu rõ ranh giới này giúp chọn API phù hợp và tránh thiết kế một key-value store như thể nó là cơ sở dữ liệu quan hệ có đầy đủ chỉ mục.
+These two operations differ in purpose and cost. Key-based lookup uses an entity's identifier to access a single record. Property-based search evaluates conditions against mapped properties and may return multiple results. Understanding this boundary helps you choose the right API and avoid designing a key-value store as if it were a fully indexed relational database.
 
-## 1. Khóa, keyspace và thuộc tính
+## 1. Keys, Keyspaces, and Properties
 
-Giả sử ứng dụng quản lý sản phẩm. Một entity có thể được mô tả như sau:
+Suppose an application manages products. An entity can be defined as follows:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -51,22 +51,22 @@ public class Product {
 }
 ```
 
-`@Id` đánh dấu property làm định danh của entity. Giá trị `id` là khóa dùng khi gọi `findById`. `name`, `category` và `status` là các thuộc tính dữ liệu; chúng chỉ trở thành điều kiện tìm kiếm khi ta đưa chúng vào một query hoặc khai báo phương thức truy vấn tương ứng trong repository.
+`@Id` marks the property used as the entity's identifier. The `id` value is the key used when calling `findById`. `name`, `category`, and `status` are data properties; they only become search conditions when placed into a query or declared in a corresponding repository query method.
 
-**Keyspace** là vùng logic chứa các giá trị cùng một loại entity. Keyspace được xác định từ metadata ánh xạ và cơ chế phân giải keyspace của adapter. Khi gọi API với `Product.class`, Spring Data KeyValue có đủ thông tin kiểu để xác định vùng dữ liệu cần thao tác. Vì vậy, cùng một chuỗi ID ở hai keyspace khác nhau không nhất thiết đại diện cho cùng một đối tượng.
+A **keyspace** is the logical region containing values of the same entity type. The keyspace is determined by mapping metadata and the adapter's keyspace resolution mechanism. When calling an API with `Product.class`, Spring Data KeyValue has enough type information to determine which data region to operate on. Consequently, the same ID string in two different keyspaces does not necessarily represent the same object.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Keyspace | Nhóm dữ liệu của một loại entity | Các sản phẩm |
-| Key | Định danh một entity trong keyspace | `product-100` |
-| Property | Dữ liệu mô tả entity | `category = "BOOKS"` |
-| Query | Điều kiện lọc các entity | `category = "BOOKS"` |
+| Keyspace | Data group for an entity type | Products |
+| Key | Identifier of an entity within the keyspace | `product-100` |
+| Property | Descriptive data of the entity | `category = "BOOKS"` |
+| Query | Filtering condition over entities | `category = "BOOKS"` |
 
-Một thuộc tính như `category` không tự động là khóa. Nếu nhiều sản phẩm có cùng category, truy vấn theo category có thể trả về nhiều sản phẩm. Chỉ nên dùng một thuộc tính làm ID khi ứng dụng thực sự bảo đảm giá trị đó duy nhất, ổn định và phù hợp với vòng đời của entity.
+A property such as `category` is not automatically a key. If multiple products share the same category, querying by category can return multiple products. You should only use a property as the ID when the application truly guarantees that the value is unique, stable, and aligned with the entity's lifecycle.
 
-## 2. Tra cứu trực tiếp bằng khóa
+## 2. Direct Lookup by Key
 
-`KeyValueTemplate` cung cấp API thao tác trên dữ liệu key-value. Khi đã biết ID và kiểu entity, dùng `findById`:
+`KeyValueTemplate` provides the API for key-value data operations. When the ID and entity type are known, use `findById`:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueTemplate;
@@ -85,9 +85,9 @@ public class ProductLookupService {
 }
 ```
 
-Tham số thứ nhất là giá trị khóa; tham số thứ hai là kiểu entity cần đọc. Kiểu entity giúp Spring Data KeyValue xác định metadata và keyspace tương ứng. Nếu không có entity mang khóa đó, kết quả tra cứu là `null`; tầng dịch vụ nên xử lý trường hợp này rõ ràng thay vì mặc định rằng dữ liệu luôn tồn tại.
+The first parameter is the key value; the second parameter is the entity type to read. The entity type allows Spring Data KeyValue to resolve the corresponding metadata and keyspace. If no entity has that key, the lookup returns `null`; the service layer should handle this case explicitly rather than assuming the data always exists.
 
-Ví dụ kiểm tra sự tồn tại trước khi thực hiện một thao tác tiếp theo:
+Example of checking existence before performing a subsequent operation:
 
 ```java
 public boolean productExists(String id) {
@@ -95,9 +95,9 @@ public boolean productExists(String id) {
 }
 ```
 
-Việc kiểm tra tồn tại và việc đọc dữ liệu là hai thao tác riêng. Nếu dữ liệu có thể thay đổi đồng thời, kết quả của `contains` không bảo đảm rằng lần đọc ngay sau đó chắc chắn thành công. Trong luồng xử lý thông thường, có thể gọi thẳng `findById` rồi xử lý kết quả `null` để tránh tạo thêm một lượt truy cập.
+Checking existence and reading data are two separate operations. If data can change concurrently, the result of `contains` does not guarantee that an immediate subsequent read will succeed. In typical flows, you can call `findById` directly and handle a `null` result to avoid an extra access round-trip.
 
-Tra cứu trực tiếp phù hợp khi ID đã có từ URL, thông điệp, quan hệ tham chiếu hoặc kết quả của một thao tác trước đó. Ví dụ, API `GET /products/{id}` thường chuyển `{id}` vào `findById`.
+Direct lookup is appropriate when the ID is already available from a URL, a message, a reference relationship, or the result of an earlier operation. For example, a `GET /products/{id}` API typically passes `{id}` into `findById`.
 
 ```java
 @GetMapping("/products/{id}")
@@ -109,13 +109,13 @@ public ResponseEntity<Product> getProduct(@PathVariable String id) {
 }
 ```
 
-Đoạn controller chỉ minh họa cách xử lý kết quả. Trong ứng dụng thực tế, có thể chuyển việc ánh xạ `null` sang lỗi nghiệp vụ hoặc `404` vào exception handler chung.
+This controller snippet only illustrates how to handle the result. In a real application, mapping `null` to a business error or a `404` response can be moved into a shared exception handler.
 
-## 3. Tìm kiếm theo thuộc tính bằng Criteria và Query
+## 3. Property-Based Search with Criteria and Query
 
-Khi người dùng chỉ cung cấp điều kiện như trạng thái hoặc danh mục, ta chưa biết ID của các entity phù hợp. Khi đó, dùng query trên property đã ánh xạ.
+When the user only supplies conditions such as status or category, the IDs of matching entities are not yet known. In that case, use a query on mapped properties.
 
-Spring Data KeyValue cung cấp `Criteria`, `Query` và `KeyValueQuery` để biểu diễn điều kiện tìm kiếm. Ví dụ tìm mọi sản phẩm đang hoạt động:
+Spring Data KeyValue provides `Criteria`, `Query`, and `KeyValueQuery` to express search conditions. Example of finding all active products:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueTemplate;
@@ -133,15 +133,15 @@ public Iterable<Product> findActiveProducts(KeyValueTemplate template) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `Criteria.where("status")` chỉ định property cần kiểm tra.
-2. `.is("ACTIVE")` đặt điều kiện so khớp giá trị.
-3. `Query` đóng gói biểu thức điều kiện.
-4. `KeyValueQuery` chuyển query sang dạng mà KeyValue operations sử dụng.
-5. `find(query, Product.class)` thực hiện tìm kiếm trong keyspace của `Product` và trả về các entity phù hợp.
+1. `Criteria.where("status")` specifies the property to inspect.
+2. `.is("ACTIVE")` sets the value-matching condition.
+3. `Query` wraps the condition expression.
+4. `KeyValueQuery` adapts the query to the form used by KeyValue operations.
+5. `find(query, Product.class)` executes the search within `Product`'s keyspace and returns matching entities.
 
-Có thể kết hợp nhiều điều kiện khi cần lọc chặt hơn. Chẳng hạn, chỉ lấy sản phẩm vừa có trạng thái `ACTIVE`, vừa thuộc danh mục `BOOKS`:
+Multiple conditions can be combined when tighter filtering is needed. For instance, retrieving only products that have status `ACTIVE` and belong to category `BOOKS`:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE")
@@ -153,21 +153,21 @@ Iterable<Product> products = template.find(
 );
 ```
 
-Tên trong `Criteria.where(...)` là tên property của entity theo metadata ánh xạ, không mặc nhiên là tên cột trong một bảng SQL. Khi đổi tên property hoặc thay đổi mapping, cần rà soát cả những query tham chiếu đến property đó.
+The name passed to `Criteria.where(...)` is the entity property name according to mapping metadata, not automatically a SQL table column name. When renaming a property or changing mapping, review all queries that reference that property.
 
-### Khi nào dùng truy vấn thuộc tính?
+### When to Use Property Queries?
 
-Truy vấn thuộc tính phù hợp với màn hình lọc, tìm kiếm quản trị hoặc tác vụ cần lấy tập entity thỏa một số điều kiện. Ví dụ:
+Property queries suit filtering screens, admin searches, or tasks that need a set of entities matching certain conditions. For example:
 
-- Lấy tất cả sản phẩm có `status` bằng `ACTIVE`.
-- Lấy sản phẩm thuộc một `category` cụ thể.
-- Kết hợp trạng thái và danh mục để thu hẹp kết quả.
+- Retrieve all products with `status` equal to `ACTIVE`.
+- Retrieve products belonging to a specific `category`.
+- Combine status and category to narrow results.
 
-Không nên giả định rằng mọi adapter đều hỗ trợ cùng một tập toán tử, cách so sánh hoặc cách xử lý property lồng nhau. Cú pháp query có thể giống nhau ở tầng Spring Data, trong khi khả năng thực thi và tối ưu phụ thuộc adapter và query engine được cấu hình.
+Do not assume that every adapter supports the same set of operators, comparison semantics, or nested property handling. The query syntax may look identical at the Spring Data layer, while execution capabilities and optimization depend on the configured adapter and query engine.
 
-## 4. Dùng repository để diễn đạt truy vấn theo nghiệp vụ
+## 4. Using Repositories to Express Domain Queries
 
-Nếu ứng dụng đã dùng Spring Data repository, có thể đặt các truy vấn thường gặp thành phương thức có tên theo quy ước. Với repository key-value, ví dụ:
+If the application already uses Spring Data repositories, common queries can be declared as methods following naming conventions. For a key-value repository, for example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -184,9 +184,9 @@ public interface ProductRepository
 }
 ```
 
-`KeyValueRepository<Product, String>` khai báo kiểu entity và kiểu ID. Tên `findByStatus` biểu đạt truy vấn theo property `status`; `findByCategoryAndStatus` kết hợp hai điều kiện. Cách khai báo này giúp tầng dịch vụ gọi một phương thức mang ý nghĩa nghiệp vụ thay vì tự lắp ghép query ở mọi nơi.
+`KeyValueRepository<Product, String>` declares the entity type and ID type. The name `findByStatus` expresses a query on the `status` property; `findByCategoryAndStatus` combines two conditions. This declaration style lets the service layer call a domain-meaningful method rather than assembling queries everywhere.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 public Iterable<Product> listActiveBooks(ProductRepository repository) {
@@ -194,56 +194,56 @@ public Iterable<Product> listActiveBooks(ProductRepository repository) {
 }
 ```
 
-Các repository cần được kích hoạt và gắn với cấu hình adapter phù hợp trong ứng dụng. Khả năng phân tích tên phương thức, các toán tử được hỗ trợ và cách thực thi vẫn phụ thuộc vào cấu hình Spring Data KeyValue đang dùng. Với một truy vấn phức tạp hoặc cần kiểm soát biểu thức rõ ràng, có thể chọn API `KeyValueTemplate` và `Criteria`.
+Repositories must be enabled and wired with the appropriate adapter configuration in the application. Method-name parsing, supported operators, and execution semantics still depend on the Spring Data KeyValue configuration in use. For a complex query or when explicit control over the expression is required, you can choose the `KeyValueTemplate` and `Criteria` API.
 
-## 5. So sánh hai cách truy cập
+## 5. Comparing the Two Access Approaches
 
-| Tiêu chí | Tra cứu theo khóa | Tìm kiếm theo thuộc tính |
+| Criterion | Key-based lookup | Property-based search |
 |---|---|---|
-| Đầu vào | ID và kiểu entity | Property cùng điều kiện |
-| Kết quả thường gặp | Một entity hoặc không có | Không, một hoặc nhiều entity |
-| API tiêu biểu | `findById`, `contains` | `find` với `KeyValueQuery`; repository query method |
-| Mục đích | Lấy một đối tượng đã biết định danh | Tìm đối tượng theo dữ liệu mô tả |
-| Cấu trúc dữ liệu cần thiết | Ánh xạ khóa tới giá trị | Cơ chế đánh giá điều kiện trên property |
-| Điểm cần kiểm tra | Kiểu ID, keyspace, trường hợp không tồn tại | Property hợp lệ, toán tử được hỗ trợ, chi phí lọc |
+| Input | ID and entity type | Properties and conditions |
+| Typical result | One entity or none | Zero, one, or many entities |
+| Representative API | `findById`, `contains` | `find` with `KeyValueQuery`; repository query methods |
+| Purpose | Retrieve an object with a known identifier | Find objects by descriptive data |
+| Required data structure | Key-to-value mapping | Mechanism for evaluating conditions on properties |
+| Points to verify | ID type, keyspace, missing-record case | Valid property, supported operators, filtering cost |
 
-Với một Map-backed adapter, truy cập theo khóa thường tận dụng cấu trúc map để tìm phần tử theo key. Ngược lại, tìm kiếm theo thuộc tính thường phải kiểm tra các giá trị trong keyspace để xác định phần tử phù hợp, trừ khi adapter có cơ chế chỉ mục hoặc tối ưu riêng. Vì vậy, không nên gán cho mọi truy vấn thuộc tính chi phí tương đương một lần tra cứu ID.
+With a Map-backed adapter, key-based access generally leverages the map structure to locate an element by key. By contrast, property-based search typically inspects values in the keyspace to identify matching elements unless the adapter has a dedicated indexing or optimization mechanism. Therefore, do not assume every property query costs the same as an ID lookup.
 
-## 6. Thiết kế khi một thuộc tính được tra cứu thường xuyên
+## 6. Designing When a Property Is Queried Frequently
 
-Giả sử hệ thống thường xuyên tìm sản phẩm theo `category`. Có ba hướng thiết kế chính:
+Suppose the system frequently searches for products by `category`. There are three main design approaches:
 
-1. **Chấp nhận truy vấn lọc:** phù hợp khi số lượng entity nhỏ, tần suất tìm kiếm thấp hoặc adapter thực hiện truy vấn đủ nhanh.
-2. **Dùng thuộc tính đó làm khóa:** chỉ phù hợp nếu mỗi giá trị là duy nhất và ổn định. Nếu có nhiều sản phẩm cùng category, category không thể thay thế ID của từng sản phẩm.
-3. **Tạo chỉ mục phụ hoặc chọn adapter có hỗ trợ chỉ mục:** phù hợp khi truy vấn theo thuộc tính là đường đi thường xuyên và dữ liệu đủ lớn để chi phí quét trở thành vấn đề.
+1. **Accept filtering queries:** suitable when the number of entities is small, search frequency is low, or the adapter executes queries fast enough.
+2. **Use that property as the key:** suitable only if every value is unique and stable. If multiple products share a category, category cannot replace each product's ID.
+3. **Create a secondary index or choose an adapter with index support:** suitable when property queries are a frequent path and data volume is large enough for scan cost to matter.
 
-Nếu tự duy trì chỉ mục phụ, ứng dụng phải cập nhật chỉ mục đồng bộ với dữ liệu chính khi thêm, sửa hoặc xóa entity. Ví dụ, khi `category` của sản phẩm thay đổi, ID phải được gỡ khỏi nhóm category cũ và thêm vào nhóm mới. Nếu chỉ cập nhật một phía, kết quả tìm kiếm có thể chứa ID cũ hoặc bỏ sót sản phẩm. Cần xác định rõ cách xử lý lỗi giữa hai thao tác cập nhật, chiến lược phục hồi và khả năng tái tạo chỉ mục.
+If maintaining a secondary index manually, the application must update the index in sync with primary data whenever entities are added, modified, or deleted. For example, when a product's `category` changes, its ID must be removed from the old category group and added to the new group. If only one side is updated, search results may include stale IDs or miss products. Clearly define error handling between the two updates, a recovery strategy, and the ability to rebuild the index.
 
-Trong một ứng dụng dùng Map adapter để học hoặc thử nghiệm, truy vấn thuộc tính giúp hiểu cách lọc dữ liệu. Tuy nhiên, không nên suy ra rằng mô hình Map trong bộ nhớ sẽ có hiệu năng, độ bền hoặc khả năng truy vấn giống một hệ thống key-value chuyên dụng khi triển khai thật.
+In an application using the Map adapter for learning or experimentation, property queries help illustrate data filtering. However, do not extrapolate that an in-memory Map model will have the same performance, durability, or query capabilities as a dedicated key-value system in production.
 
-## 7. Những lỗi thường gặp
+## 7. Common Pitfalls
 
-**Dùng property thường như thể đó là ID.** `findById("BOOKS", Product.class)` chỉ tìm entity có ID là `BOOKS`; nó không tìm tất cả sản phẩm có `category = "BOOKS"`. Muốn lọc theo category, hãy dùng query hoặc repository method.
+**Using a regular property as if it were the ID.** `findById("BOOKS", Product.class)` only looks for an entity whose ID is `BOOKS`; it does not find all products with `category = "BOOKS"`. To filter by category, use a query or repository method.
 
-**Truyền sai kiểu ID.** Kiểu ID khai báo trong repository và kiểu giá trị dùng để tra cứu phải nhất quán. Nếu entity dùng ID dạng `String`, hãy chuẩn hóa đầu vào trước khi gọi API.
+**Passing the wrong ID type.** The ID type declared in the repository and the value type passed for lookup must match. If the entity uses a `String` ID, normalize the input before calling the API.
 
-**Cho rằng query thuộc tính luôn trả về một kết quả.** Một điều kiện như `status = ACTIVE` thường khớp với nhiều entity. Nếu nghiệp vụ yêu cầu duy nhất, cần thể hiện và bảo vệ quy tắc duy nhất ở tầng mô hình hoặc cơ chế lưu trữ phù hợp.
+**Assuming a property query always returns one result.** A condition such as `status = ACTIVE` often matches multiple entities. If business rules require uniqueness, express and enforce that uniqueness rule in the model or an appropriate storage mechanism.
 
-**Cho rằng có chỉ mục tự động cho mọi property.** Khả năng tìm kiếm không đồng nghĩa với việc adapter đã tạo chỉ mục. Hãy đánh giá chi phí trên loại adapter, số lượng phần tử và tần suất truy vấn thực tế.
+**Assuming automatic indexes exist for every property.** Being searchable does not mean the adapter has built an index. Evaluate cost based on the actual adapter type, item count, and query frequency.
 
-**Bỏ qua trường hợp không tìm thấy.** `findById` có thể không trả về entity. Tầng gọi cần quyết định rõ đó là kết quả bình thường, lỗi nghiệp vụ hay phản hồi HTTP `404`.
+**Ignoring the not-found case.** `findById` may return no entity. The caller must decide explicitly whether that is a normal outcome, a business error, or an HTTP `404` response.
 
-**Dùng query không tương thích với adapter.** Một biểu thức có thể hợp lệ ở tầng API nhưng adapter cụ thể có giới hạn về toán tử, kiểu dữ liệu hoặc cách xử lý property. Hãy xác nhận hành vi bằng tài liệu của adapter và kiểm thử tích hợp với đúng cấu hình đang triển khai.
+**Using a query incompatible with the adapter.** An expression may be valid at the API level while a specific adapter has limits on operators, data types, or property handling. Verify behavior against the adapter's documentation and integration tests using the exact deployed configuration.
 
-## 8. Quy trình chọn API
+## 8. Workflow for Choosing an API
 
-Khi triển khai một yêu cầu đọc dữ liệu, có thể đi theo trình tự sau:
+When implementing a data-read requirement, you can follow this sequence:
 
-1. Xác định đã có ID của entity hay chưa.
-2. Nếu đã có ID, dùng `findById(id, Entity.class)` và xử lý trường hợp không tồn tại.
-3. Nếu chỉ có điều kiện trên property, dùng `Criteria`/`KeyValueQuery` hoặc repository query method.
-4. Xác định kết quả có thể có bao nhiêu phần tử; không giả định điều kiện lọc là duy nhất.
-5. Kiểm tra chi phí truy vấn với adapter thực tế. Nếu một property được tra cứu thường xuyên, cân nhắc chỉ mục phụ hoặc adapter có hỗ trợ chỉ mục.
-6. Kiểm thử cả trường hợp có kết quả, không có kết quả, nhiều kết quả và dữ liệu thay đổi trong lúc truy vấn.
+1. Determine whether the entity's ID is already known.
+2. If the ID is known, use `findById(id, Entity.class)` and handle the missing case.
+3. If only property conditions are known, use `Criteria`/`KeyValueQuery` or a repository query method.
+4. Determine how many items the result may contain; do not assume a filter condition is unique.
+5. Check query cost with the actual adapter. If a property is queried frequently, consider a secondary index or an adapter with index support.
+6. Test cases with results, no results, multiple results, and data changing during querying.
 
-Tra cứu theo khóa là lựa chọn tự nhiên khi định danh đã biết. Tìm kiếm theo thuộc tính là lựa chọn khi yêu cầu được diễn đạt bằng dữ liệu mô tả. Việc chọn đúng cơ chế giúp code thể hiện rõ ý định và giữ cho mô hình key-value phù hợp với đặc tính của adapter đang sử dụng.
+Key-based lookup is the natural choice when the identifier is known. Property-based search is the choice when the requirement is expressed through descriptive data. Selecting the right mechanism keeps code expressive of intent and aligns the key-value model with the characteristics of the adapter in use.

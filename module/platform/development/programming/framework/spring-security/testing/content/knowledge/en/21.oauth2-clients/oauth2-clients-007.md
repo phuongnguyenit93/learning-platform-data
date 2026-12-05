@@ -1,47 +1,47 @@
-# Kiểm thử lớp gọi dịch vụ ngoài sử dụng authorized client
+# Testing an External Service Client Layer Using an Authorized Client
 
-Trong chương **Ứng dụng khách OAuth2** của module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên cả Servlet và Reactive. Các công cụ như `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập giúp kiểm tra yêu cầu được phép hoặc bị từ chối. Một tình huống thực tế khác rất dễ bị bỏ sót là **ứng dụng của chúng ta đóng vai trò OAuth2 Client khi gọi một API bên ngoài**.
+In the **OAuth2 Clients** chapter of the **SPRING_SECURITY_TESTING** module, we verify authentication, authorization, and HTTP protection using `spring-security-test` on both Servlet and Reactive stacks. Tools such as `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC data help verify whether requests are permitted or denied. Another real-world scenario that is easy to overlook is **our application acting as an OAuth2 Client when calling an external API**.
 
-Ví dụ: ứng dụng quản lý hóa đơn nhận yêu cầu từ nhân viên, sau đó gọi `GET https://partner.example.test/invoices/{id}`. API đối tác đòi hỏi access token trong header `Authorization: Bearer ...`. Token phải thuộc đúng client registration, đúng principal/ngữ cảnh được phép, có scope phù hợp và còn hiệu lực. Nếu test chỉ giả lập người dùng đã đăng nhập vào ứng dụng, chúng ta chưa chứng minh token được gắn đúng vào **request đi ra**.
+For example: an invoice management application receives a request from an employee, then calls `GET https://partner.example.test/invoices/{id}`. The partner API requires an access token in the `Authorization: Bearer ...` header. The token must belong to the right client registration, the right allowed principal/context, carry appropriate scopes, and be valid. If tests only mock a user logged into our application, we have not yet proved that the token is properly attached to the **outgoing request**.
 
-Bài này tập trung vào cách kiểm thử lớp gọi dịch vụ ngoài dùng **`OAuth2AuthorizedClient`**: tạo dữ liệu authorized client có kiểm soát, giả lập `OAuth2AuthorizedClientManager`, bắt và xác minh outbound HTTP, kiểm tra nhánh không có client/token và xử lý lỗi. Đồng thời phân biệt các kiểm thử này với `oauth2Login()`, `oauth2Client()` trong MockMvc và với luồng Reactive.
+This lesson focuses on how to test an external service client layer that uses **`OAuth2AuthorizedClient`**: creating controlled authorized client fixtures, mocking `OAuth2AuthorizedClientManager`, capturing and verifying outbound HTTP, testing missing client/token branches, and handling errors. It also distinguishes these tests from `oauth2Login()`, `oauth2Client()` in MockMvc, and Reactive flows.
 
-## 1. Hai hướng HTTP và hai vai trò OAuth2 khác nhau
+## 1. Two HTTP Directions and Two Different OAuth2 Roles
 
-Giả sử có ba hệ thống:
+Suppose there are three systems:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / hệ thống gọi
-    participant A as Ứng dụng của chúng ta
+    participant U as User / caller
+    participant A as Our application
     participant M as OAuth2AuthorizedClientManager
-    participant P as API đối tác
+    participant P as Partner API
     U->>A: GET /api/invoices/inv-42
     A->>M: authorize(registrationId, principal)
     M-->>A: OAuth2AuthorizedClient (access token)
     A->>P: GET /invoices/inv-42 + Bearer token
     P-->>A: 200 / 401 / 403 / 5xx
-    A-->>U: Phản hồi theo hợp đồng ứng dụng
+    A-->>U: Response per application contract
 ```
 
-Có hai chiều bảo mật cần phân biệt:
+There are two security directions to distinguish:
 
-| Bước | Ứng dụng đóng vai trò | Cần kiểm tra |
+| Step | Application's Role | What Must Be Checked |
 | --- | --- | --- |
-| Client gọi endpoint của chúng ta | OAuth2 Resource Server hoặc ứng dụng có login | Người gọi inbound đã xác thực, có quyền gọi API của ta hay chưa? |
-| Ứng dụng gọi dịch vụ đối tác | OAuth2 Client | Đã chọn đúng client registration, lấy được authorized client và gửi **access token** đúng cho đối tác chưa? |
-| Đối tác kiểm tra Bearer token | Resource Server của đối tác | Token đúng scope/audience và còn hiệu lực theo quy tắc phía đối tác hay không? |
+| Caller invokes our endpoint | OAuth2 Resource Server or login-protected app | Is the inbound caller authenticated and authorized to call our API? |
+| Application calls partner service | OAuth2 Client | Was the right client registration selected, an authorized client obtained, and the right **access token** sent to the partner? |
+| Partner verifies Bearer token | Partner's Resource Server | Does the token have the right scope/audience and validity under the partner's rules? |
 
-Kết quả `200` ở endpoint inbound không đủ để khẳng định header gửi đi đúng. Ngược lại, một test HTTP outbound thành công không chứng minh request inbound đã được phân quyền chặt chẽ. Hai chiều cần được kiểm tra riêng hoặc kết hợp ở một integration test có chủ đích.
+A `200` result on the inbound endpoint is not enough to prove the outgoing header is right. Conversely, a passing outbound HTTP test does not prove inbound requests are strictly authorized. The two directions must be tested separately or combined in a deliberate integration test.
 
-## 2. `OAuth2AuthorizedClient` là gì và nên giả lập phần nào?
+## 2. What Is `OAuth2AuthorizedClient` and Which Part Should Be Mocked?
 
-Trong Spring Security OAuth2 Client:
+In Spring Security OAuth2 Client:
 
-- **`ClientRegistration`** mô tả một client được đăng ký, ví dụ `partner-api`, với client ID, grant type, token endpoint, scopes và các thiết lập cần thiết.
-- **`OAuth2AuthorizedClient`** gắn `ClientRegistration` với tên principal và access token đã cấp; với một số grant còn có refresh token.
-- **`OAuth2AuthorizedClientManager`** xử lý yêu cầu authorize, có thể lấy authorized client đang lưu, cấp token mới hoặc refresh tùy provider/grant được cấu hình. Phương thức `authorize(...)` có thể trả `null` khi không thể authorize theo hợp đồng của manager/provider, hoặc ném lỗi khi authorization thất bại.
-- **`OAuth2AuthorizedClientRepository` / `OAuth2AuthorizedClientService`** lưu và tải authorized client theo ngữ cảnh request/principal tương ứng. Chúng không phải là một JWT decoder.
+- **`ClientRegistration`** describes a registered client, such as `partner-api`, with client ID, grant type, token endpoint, scopes, and required settings.
+- **`OAuth2AuthorizedClient`** associates a `ClientRegistration` with a principal name and an issued access token; for some grants, it also includes a refresh token.
+- **`OAuth2AuthorizedClientManager`** processes an authorization request, retrieving a stored authorized client, issuing a new token, or refreshing depending on the configured providers/grants. Its `authorize(...)` method may return `null` when authorization cannot proceed under the manager/provider contract, or throw an exception when authorization fails.
+- **`OAuth2AuthorizedClientRepository` / `OAuth2AuthorizedClientService`** store and load authorized clients according to the request/principal context. They are not JWT decoders.
 
 ```java
 OAuth2AuthorizeRequest request = OAuth2AuthorizeRequest
@@ -52,26 +52,26 @@ OAuth2AuthorizeRequest request = OAuth2AuthorizeRequest
 OAuth2AuthorizedClient client = authorizedClientManager.authorize(request);
 ```
 
-Kết quả của `authorize(...)` phụ thuộc vào cả registration ID, principal, grant type, nơi lưu token và cấu hình manager. Với **authorization code**, authorized client thường thuộc về một người dùng đã đăng nhập; với **client credentials**, token đại diện cho ứng dụng và manager thường được dùng trong tác vụ service/background. Không nên tự lấy token của người dùng A để gọi request thay cho người dùng B, hoặc dùng nhầm token của client registration khác.
+The result of `authorize(...)` depends on the registration ID, principal, grant type, token storage, and manager configuration. With **authorization code**, the authorized client typically belongs to a logged-in user; with **client credentials**, the token represents the application and the manager is commonly used in a service or background task. You should not grab user A's token to call a request on behalf of user B, or mistakenly use a token from a different client registration.
 
-Ở lớp gọi API, một test ổn định thường giả lập **manager** và giữ nguyên logic HTTP thật của lớp đang kiểm thử. Một nhóm test riêng có thể kiểm tra manager/provider thật, kho lưu token, refresh và quá trình gọi token endpoint khi những hành vi đó thuộc phạm vi cần bảo đảm.
+At the API-calling layer, a stable test typically mocks the **manager** and keeps the real HTTP logic of the class under test intact. A separate suite of tests can verify the real manager/provider, token store, refresh, and token endpoint calls when those behaviors are in scope to verify.
 
-## 3. Xác định hợp đồng kiểm thử trước khi viết code
+## 3. Defining the Test Contract Before Writing Code
 
-Giả sử lớp `PartnerInvoiceClient` có trách nhiệm:
+Suppose `PartnerInvoiceClient` is responsible for:
 
-1. Yêu cầu authorized client với `clientRegistrationId = "partner-api"` và principal được cung cấp.
-2. Nếu manager không cấp authorized client, dừng trước khi phát HTTP tới đối tác.
-3. Lấy **access token** từ authorized client và đặt đúng header `Authorization: Bearer <token>`.
-4. Gọi đúng phương thức, URL và tham số đối tác; đọc phản hồi JSON thành kiểu dữ liệu của ứng dụng.
-5. Không in token vào log hoặc đưa token vào body, URL hay exception message.
-6. Trả lỗi có kiểm soát khi đối tác báo 401/403/5xx; không giả định lỗi outbound đồng nghĩa với trạng thái HTTP phải trả cho người gọi inbound.
+1. Requesting an authorized client with `clientRegistrationId = "partner-api"` and the supplied principal.
+2. If the manager does not supply an authorized client, stopping before sending HTTP to the partner.
+3. Extracting the **access token** from the authorized client and setting the exact header `Authorization: Bearer <token>`.
+4. Calling the expected HTTP method, URL, and partner parameters; deserializing the JSON response into the application's data type.
+5. Never printing tokens into logs or placing tokens into bodies, URLs, or exception messages.
+6. Returning a controlled error when the partner responds with 401/403/5xx; do not assume an outbound error translates directly into the HTTP status returned to the inbound caller.
 
-Với một lớp nhỏ, các test quan trọng nhất là **đường thành công**, **không có authorized client**, **đối tác từ chối Bearer token** và **đúng registration/principal**. Khi lớp dùng HTTP client tự động gắn token, cần kiểm thử thêm cấu hình token propagation và cách chọn authorized client.
+For a small client class, the most important tests are the **happy path**, **missing authorized client**, **partner rejects Bearer token**, and **correct registration/principal**. When the class uses an HTTP client that attaches tokens automatically, also test token propagation configuration and authorized client selection.
 
-## 4. Ví dụ Servlet: dùng manager để gọi REST API đối tác
+## 4. Servlet Example: Using the Manager to Call a Partner REST API
 
-Ví dụ sau dùng `RestClient` của Spring Framework 6.1+ (thường xuất hiện trong ứng dụng Spring Boot 3.2+). Nếu dự án dùng phiên bản cũ, có thể dùng `WebClient` hoặc `RestTemplate`; nguyên tắc kiểm thử và yêu cầu xác minh header không thay đổi.
+The following example uses Spring Framework 6.1+ `RestClient` (common in Spring Boot 3.2+ apps). If your project uses an older version, `WebClient` or `RestTemplate` can be used; the testing principles and header verification requirements remain unchanged.
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -124,15 +124,15 @@ final class PartnerInvoiceClient {
 }
 ```
 
-Lớp này **chủ động** lấy authorized client rồi gắn Bearer token bằng `HttpHeaders.setBearerAuth(...)`. Nó thuận tiện để kiểm tra chính xác giá trị gửi đi. Trong ứng dụng thật, có thể dùng một OAuth2 interceptor/filter của HTTP client để tự động cấp và gắn token; phần sau sẽ xét cách kiểm tra cơ chế đó.
+This class **explicitly** obtains the authorized client and attaches the Bearer token with `HttpHeaders.setBearerAuth(...)`. It is straightforward to verify the exact value sent. In real applications, an OAuth2 HTTP client interceptor/filter may acquire and attach tokens automatically; a later section examines how to test that mechanism.
 
-Ví dụ giả định bean `RestClient` đã được tạo với base URL `https://partner.example.test`, và `OAuth2AuthorizedClientManager` đã được cấu hình để xử lý `partner-api`. Vì đây là ứng dụng Servlet gọi API ngoài, không cần tạo JWT giả lập bằng `jwt()` hoặc dùng `@WithMockUser` để biến token đối tác thành một access token thực.
+This example assumes a `RestClient` bean has been configured with base URL `https://partner.example.test`, and `OAuth2AuthorizedClientManager` is configured to handle `partner-api`. Because this is a Servlet application calling an external API, you do not need to create mock JWTs with `jwt()` or use `@WithMockUser` to turn a partner token into a real access token.
 
-## 5. Kiểm thử manager giả và HTTP outbound thật bằng `MockRestServiceServer`
+## 5. Testing a Mock Manager and Real Outbound HTTP with `MockRestServiceServer`
 
-Mục tiêu là **không gọi network**, nhưng vẫn chạy đầy đủ logic lớp `PartnerInvoiceClient` và để `RestClient` tạo HTTP request. `MockRestServiceServer` của `spring-test` chặn request rồi cho phép assert method, URL, header và body đáp ứng.
+The goal is **no network calls**, while still running the full logic of `PartnerInvoiceClient` and letting `RestClient` construct the HTTP request. `MockRestServiceServer` from `spring-test` intercepts the request and lets you assert method, URL, headers, and response body.
 
-Ví dụ JUnit 5 + Mockito dưới đây là một bộ test độc lập. `manager` là test double; `RestClient` và code gửi header là thật.
+The JUnit 5 + Mockito example below is a self-contained test suite. `manager` is a test double; `RestClient` and the header-attaching code are real.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -213,7 +213,7 @@ class PartnerInvoiceClientTest {
     }
 
     @Test
-    void guiBearerTokenCuaAuthorizedClient() {
+    void sendsAuthorizedClientBearerToken() {
         when(manager.authorize(any(OAuth2AuthorizeRequest.class)))
                 .thenReturn(sampleAuthorizedClient());
 
@@ -243,7 +243,7 @@ class PartnerInvoiceClientTest {
     }
 
     @Test
-    void khongCoAuthorizedClient_dungTruocKhiGoiHttp() {
+    void noAuthorizedClient_stopsBeforeCallingHttp() {
         when(manager.authorize(any(OAuth2AuthorizeRequest.class)))
                 .thenReturn(null);
 
@@ -251,12 +251,12 @@ class PartnerInvoiceClientTest {
                 IllegalStateException.class,
                 () -> client.fetchInvoice("inv-42", caller));
 
-        // Không khai báo HTTP expectation: lớp không được phát request.
+        // No HTTP expectation declared: the class must not send any request.
         server.verify();
     }
 
     @Test
-    void saiClientRegistration_khongGuiToken() {
+    void wrongClientRegistration_doesNotSendToken() {
         when(manager.authorize(any(OAuth2AuthorizeRequest.class)))
                 .thenReturn(sampleAuthorizedClient("other-api"));
 
@@ -267,7 +267,7 @@ class PartnerInvoiceClientTest {
     }
 
     @Test
-    void doiTacTra401_khongDuocCoiLaThanhCong() {
+    void partnerReturns401_mustNotBeTreatedAsSuccess() {
         when(manager.authorize(any(OAuth2AuthorizeRequest.class)))
                 .thenReturn(sampleAuthorizedClient());
 
@@ -290,15 +290,15 @@ class PartnerInvoiceClientTest {
 }
 ```
 
-Các thông tin kiểm thử được dựng hoàn toàn trong bộ test. `clientSecret` và token string là dữ liệu giả, không được sử dụng lại trong production. Các mốc thời gian cố định khiến test không phụ thuộc giờ chạy. `MockRestServiceServer` tạo phản hồi HTTP giả, không yêu cầu khởi động đối tác thật và không gọi token endpoint của issuer.
+All test data is constructed entirely inside the test suite. `clientSecret` and token strings are synthetic data, never reused in production. Fixed timestamps keep tests independent of wall-clock time. `MockRestServiceServer` produces simulated HTTP responses without starting a real partner service or calling the issuer's token endpoint.
 
-Test đầu có hai bằng chứng **độc lập**: manager được gọi với đúng `registrationId`/principal; request gửi ra đúng URL và Bearer token mà manager đã cấp. Test `saiClientRegistration_khongGuiToken` còn chứng minh client của registration khác bị từ chối trước khi phát request. Nếu chỉ assert `Invoice` trả về, test có thể bỏ qua lỗi không gửi token hoặc gửi nhầm token của registration khác.
+The first test provides two **independent** pieces of proof: the manager was called with the right `registrationId`/principal, and the outgoing request went to the right URL with the Bearer token the manager issued. The `wrongClientRegistration_doesNotSendToken` test also proves that a client from another registration is rejected before any request is sent. Asserting only the returned `Invoice` could miss bugs where the token is omitted or another registration's token is sent.
 
-## 6. Kiểm tra nhánh lỗi và phạm vi trách nhiệm của test
+## 6. Testing Error Branches and Test Scope of Responsibility
 
-Khi `manager.authorize(...)` trả `null`, lớp ví dụ phải dừng trước khi gọi đối tác. Test cần chứng minh **không có outbound request**; việc chỉ assert exception mà không quan sát HTTP có thể bỏ sót side effect.
+When `manager.authorize(...)` returns `null`, the example class must stop before calling the partner. Tests must prove **no outbound request** occurs; asserting only the exception without observing HTTP can miss side effects.
 
-Khi manager ném `OAuth2AuthorizationException`, đó là lỗi trong quá trình lấy/cấp phép token, khác với việc đối tác trả `401` sau khi request được gửi. Có thể đặt kỳ vọng riêng:
+When the manager throws `OAuth2AuthorizationException`, that is a failure during token acquisition/authorization, distinct from the partner returning `401` after the request is sent. You can set a separate expectation:
 
 ```java
 when(manager.authorize(any(OAuth2AuthorizeRequest.class)))
@@ -313,24 +313,24 @@ assertThrows(
         () -> client.fetchInvoice("inv-42", caller));
 ```
 
-Các import cần thiết cho ví dụ này là `org.springframework.security.oauth2.core.OAuth2AuthorizationException` và `org.springframework.security.oauth2.core.OAuth2Error`. Trong hệ thống thực tế, service có thể chuyển exception sang một lỗi miền nghiệp vụ thích hợp; test cần theo đúng hợp đồng đã thiết kế. Không trả nguyên access token, client secret hoặc nội dung nhạy cảm vào thông báo lỗi.
+The required imports for this snippet are `org.springframework.security.oauth2.core.OAuth2AuthorizationException` and `org.springframework.security.oauth2.core.OAuth2Error`. In real systems, the service may translate this exception into an appropriate domain error; tests should match the designed contract. Never include raw access tokens, client secrets, or sensitive details in error messages.
 
-**Phân biệt lỗi:**
+**Distinguishing errors:**
 
-| Trường hợp | Điểm thất bại | Điều nên xác minh |
+| Case | Point of Failure | What to Verify |
 | --- | --- | --- |
-| Không có authorized client | Trước request HTTP | Không có request tới đối tác, thông báo/exception đúng |
-| Client authorization thất bại | Khi manager cấp/làm mới token | Không phát HTTP khi chưa có token hợp lệ |
-| Đối tác trả `401` | Request outbound đã gửi | Token được gắn đúng; lỗi xác thực từ đối tác không bị nuốt |
-| Đối tác trả `403` | Resource server đối tác từ chối quyền | Không tự đổi sang token quyền cao hơn hoặc retry tùy tiện |
-| Đối tác trả `500`/timeout | Lỗi hệ thống từ đối tác | Quy tắc timeout/retry/circuit breaker nếu ứng dụng có |
-| Dịch vụ trả JSON lỗi hoặc rỗng | Chuyển đổi response | Hành vi giải mã/ánh xạ lỗi theo hợp đồng service |
+| Missing authorized client | Before HTTP request | No request sent to partner, expected message/exception |
+| Client authorization failed | While manager issues/refreshes token | No HTTP sent without a valid token |
+| Partner returns `401` | Outbound request was sent | Token was attached properly; partner auth error is not swallowed |
+| Partner returns `403` | Partner resource server denies permission | Do not switch to a higher-privilege token or retry blindly |
+| Partner returns `500`/timeout | Partner system error | Timeout/retry/circuit breaker rules if configured |
+| Service returns invalid or empty JSON | Response deserialization | Decoding/error-mapping behavior per service contract |
 
-**Không khẳng định refresh token hoạt động từ một test mock manager.** Trong bộ test này, `manager.authorize(...)` đã được stub để trả một client sẵn có; nó không kiểm tra token đã hết hạn hay việc refresh. Nếu cần chứng minh tự động cấp lại token, hãy kiểm thử một `OAuth2AuthorizedClientManager` thật với `OAuth2AuthorizedClientProvider`, repository/service test và token endpoint giả, hoặc tạo test riêng quan sát hai lần authorize trước/sau thời hạn.
+**Do not claim refresh tokens work based on a mocked-manager test.** In this suite, `manager.authorize(...)` is stubbed to return a pre-built client; it never checks token expiration or performs refresh. To prove automatic token renewal, test a real `OAuth2AuthorizedClientManager` with `OAuth2AuthorizedClientProvider`, a test repository/service, and a mock token endpoint, or write a separate test observing two authorize calls before and after expiration.
 
-## 7. Khi dùng `WebClient` và OAuth2 filter tự gắn token
+## 7. Using `WebClient` and an Auto-Attaching OAuth2 Filter
 
-Trong ứng dụng Servlet dùng `WebClient`, Spring Security hỗ trợ `ServletOAuth2AuthorizedClientExchangeFilterFunction` để lựa chọn authorized client và thêm access token vào request. Ví dụ cấu hình ý tưởng:
+In Servlet applications using `WebClient`, Spring Security provides `ServletOAuth2AuthorizedClientExchangeFilterFunction` to select an authorized client and attach the access token to requests. Conceptual configuration example:
 
 ```java
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
@@ -345,7 +345,7 @@ WebClient partnerClient = WebClient.builder()
         .apply(oauth.oauth2Configuration())
         .build();
 
-// Một lời gọi cụ thể chỉ định registration dùng cho đối tác này.
+// A specific call specifies the registration used for this partner.
 partnerClient.get()
         .uri("https://partner.example.test/invoices/inv-42")
         .attributes(
@@ -355,20 +355,20 @@ partnerClient.get()
         .bodyToMono(String.class);
 ```
 
-Khi test code sử dụng filter tự gắn token, **không nên thay toàn bộ `WebClient` bằng một mock trả sẵn DTO**, vì cách đó không chạy filter và không thể phát hiện Bearer header sai. Nên gắn một `ExchangeFunction` thử nghiệm hoặc HTTP mock server vào WebClient, giả lập manager trả authorized client rồi assert request outbound có:
+When testing code that uses an auto-attaching filter, **do not replace the entire `WebClient` with a mock returning a canned DTO**, because that skips the filter and cannot catch wrong Bearer headers. Attach a test `ExchangeFunction` or mock HTTP server to `WebClient`, mock the manager to return an authorized client, and assert the outbound request has:
 
-- Header `Authorization: Bearer <access-token>` đúng và không bị lặp.
-- Registration ID `partner-api` được chọn cho yêu cầu tới đúng đối tác.
-- Principal/authorized client tương ứng với ngữ cảnh đang dùng.
-- Không có token nào bị đính kèm vào request hướng tới host hoặc client registration không được phép.
+- An accurate, non-duplicated `Authorization: Bearer <access-token>` header.
+- Registration ID `partner-api` selected for requests to the right partner.
+- The principal/authorized client matching the active context.
+- No token attached to requests targeting unpermitted hosts or client registrations.
 
-Tránh bật tùy chọn tự dùng authorized client mặc định cho **mọi** request mà không đánh giá phạm vi của WebClient. Nếu một HTTP client dùng chung cho nhiều host, việc tự động phát tán token có thể khiến token của đối tác A bị gửi tới đối tác B. Chọn registration ID hoặc authorized client một cách tường minh theo từng lời gọi và viết test phân tách các đích.
+Avoid enabling default-client auto-attachment for **every** request without evaluating the scope of that `WebClient`. If an HTTP client is shared across multiple hosts, automatic token propagation can leak partner A's token to partner B. Select the registration ID or authorized client explicitly per call and write tests isolating destinations.
 
-Với background job không có HTTP servlet request, cần chọn loại manager phù hợp. `DefaultOAuth2AuthorizedClientManager` thường dùng với `OAuth2AuthorizedClientRepository` trong ngữ cảnh servlet request; `AuthorizedClientServiceOAuth2AuthorizedClientManager` phù hợp hơn cho tác vụ ngoài request và `OAuth2AuthorizedClientService`. Test phải tái hiện đúng ngữ cảnh của đường code đang chạy.
+For background jobs lacking an HTTP servlet request, choose the right manager type. `DefaultOAuth2AuthorizedClientManager` is typically used with `OAuth2AuthorizedClientRepository` inside a servlet request context; `AuthorizedClientServiceOAuth2AuthorizedClientManager` fits out-of-request tasks and `OAuth2AuthorizedClientService`. Tests must reproduce the actual context of the code path under execution.
 
-## 8. `oauth2Login()`, `oauth2Client()` và `@WithMockUser` trong MockMvc
+## 8. `oauth2Login()`, `oauth2Client()`, and `@WithMockUser` in MockMvc
 
-Spring Security Test có các post-processor hỗ trợ OAuth2 Client:
+Spring Security Test includes post-processors supporting OAuth2 Client:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -384,9 +384,9 @@ mockMvc.perform(get("/api/proxy/invoices/inv-42")
     .andExpect(status().isOk());
 ```
 
-Trong một context MVC đã cấu hình OAuth2 Client, `oauth2Login()` giả lập principal đăng nhập bằng OAuth2; `oauth2Client("partner-api")` cung cấp authorized client giả cho repository/ngữ cảnh request. Cách này hữu ích nếu controller nhận `@RegisteredOAuth2AuthorizedClient` hoặc đọc authorized client từ request. Các post-processor không mặc nhiên thực hiện authorization code flow, không gọi token endpoint và không chứng minh request outbound đã gửi đúng Bearer header.
+In an MVC context configured with OAuth2 Client, `oauth2Login()` mocks an OAuth2-authenticated principal; `oauth2Client("partner-api")` supplies a mock authorized client to the repository/request context. This is useful if a controller takes `@RegisteredOAuth2AuthorizedClient` or reads the authorized client from the request. These post-processors do not execute the authorization code flow, call a token endpoint, or prove the outbound request sent the right Bearer header.
 
-Có thể gắn access token cụ thể cho authorized client giả lập:
+You can attach a specific access token to the mock authorized client:
 
 ```java
 OAuth2AccessToken accessToken = new OAuth2AccessToken(
@@ -402,13 +402,13 @@ mockMvc.perform(get("/api/proxy/invoices/inv-42")
     .andExpect(status().isOk());
 ```
 
-Đoạn này minh họa request fixture; để kiểm chứng logic outbound, vẫn phải quan sát `RestClient`/`WebClient` hoặc HTTP mock server. Ví dụ chỉ chạy thành công khi endpoint MVC, cấu hình security, authorized-client repository và các dependency test cần thiết đã có mặt. Nếu code production **chủ động gọi `OAuth2AuthorizedClientManager`** như mục 4, hãy kiểm tra manager bằng mock/spy hoặc test tích hợp manager; đừng suy ra `oauth2Client()` đã thay thế mọi cơ chế authorize.
+This snippet illustrates a request fixture; to verify outbound logic, you must still observe `RestClient`/`WebClient` or a mock HTTP server. The example only succeeds when the MVC endpoint, security config, authorized-client repository, and required test dependencies are present. If production code **explicitly calls `OAuth2AuthorizedClientManager`** as in section 4, test the manager with a mock/spy or manager integration test; do not assume `oauth2Client()` replaced every authorization mechanism.
 
-`@WithMockUser` chỉ cung cấp một principal/`Authentication` giả cho SecurityContext. Nó **không tạo `OAuth2AuthorizedClient`** hay access token cho API ngoài. Tương tự, `jwt()` và `opaqueToken()` mô phỏng Resource Server nhận Bearer token, phục vụ bài toán khác so với OAuth2 Client đang lấy token để gọi đối tác.
+`@WithMockUser` only supplies a mock principal/`Authentication` to SecurityContext. It **does not create an `OAuth2AuthorizedClient`** or an access token for an external API. Likewise, `jwt()` and `opaqueToken()` simulate a Resource Server receiving a Bearer token, solving a different problem from an OAuth2 Client obtaining a token to call a partner.
 
-## 9. Reactive: kiểm thử outbound không chặn luồng
+## 9. Reactive: Testing Non-Blocking Outbound Calls
 
-Với WebFlux, dùng `ReactiveOAuth2AuthorizedClientManager` và `WebClient`. Phương thức `authorize(...)` trả `Mono<OAuth2AuthorizedClient>`; không gọi `block()` trên event loop. Ví dụ thiết kế lớp service:
+With WebFlux, use `ReactiveOAuth2AuthorizedClientManager` and `WebClient`. `authorize(...)` returns `Mono<OAuth2AuthorizedClient>`; never call `block()` on the event loop. Service class design example:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -449,64 +449,64 @@ final class ReactivePartnerInvoiceClient {
 }
 ```
 
-Test đơn vị có thể giả lập manager trả `Mono.just(authorizedClient)` hoặc `Mono.empty()`, rồi cấp một `ExchangeFunction`/mock HTTP server cho WebClient và dùng `StepVerifier` để kiểm tra giá trị hoặc lỗi. Nếu muốn kiểm tra request inbound của một ứng dụng WebFlux, dùng `WebTestClient` cùng `SecurityWebFilterChain`, sau đó vẫn xác minh outbound request riêng.
+Unit tests can stub the manager to return `Mono.just(authorizedClient)` or `Mono.empty()`, supply an `ExchangeFunction`/mock HTTP server to `WebClient`, and use `StepVerifier` to verify emitted values or errors. To test inbound requests of a WebFlux application, use `WebTestClient` with `SecurityWebFilterChain`, while still verifying outbound requests separately.
 
-Spring Security cũng có `ServerOAuth2AuthorizedClientExchangeFilterFunction` cho WebFlux để tự lấy authorized client và gắn token vào WebClient. Test cho filter này phải dùng **`ReactiveOAuth2AuthorizedClientManager`** và đúng Reactor/Security context, tránh dùng bean Servlet `OAuth2AuthorizedClientManager` như thể chúng có thể thay thế nhau.
+Spring Security also provides `ServerOAuth2AuthorizedClientExchangeFilterFunction` for WebFlux to automatically acquire authorized clients and attach tokens to `WebClient`. Tests for this filter must use **`ReactiveOAuth2AuthorizedClientManager`** and the proper Reactor/Security context, avoiding treating the Servlet `OAuth2AuthorizedClientManager` bean as interchangeable.
 
-## 10. Ma trận kiểm thử thực tế
+## 10. Practical Test Matrix
 
-Giả sử service gọi `partner-api` bằng token `invoices.read` và yêu cầu đầu ra đúng `/invoices/inv-42`:
+Suppose the service calls `partner-api` with an `invoices.read` token and expects output for `/invoices/inv-42`:
 
-| Tình huống | Giả lập ở đâu? | Assertion quan trọng |
+| Scenario | Where to Mock? | Key Assertions |
 | --- | --- | --- |
-| Authorized client đúng registration, token hợp lệ | Manager trả client giả; HTTP đối tác giả trả 200 | Đúng principal/registration; header Bearer, URL, phương thức và response |
-| Manager trả `null` | Manager | Không phát HTTP; lỗi đúng |
-| Manager ném lỗi authorization | Manager | Không phát HTTP; không lộ token/secret |
-| Trả token của registration khác | Manager/kiểm tra lớp service | Phát hiện sai registration hoặc chặn dùng nhầm token |
-| Đối tác trả `401` | HTTP mock server | Lỗi outbound 401 được xử lý theo hợp đồng |
-| Đối tác trả `403` | HTTP mock server | Không coi response là thành công, không tự nâng quyền |
-| Đối tác trả `5xx` hoặc timeout | HTTP mock server | Timeout/retry nếu có, không gửi lặp ngoài chính sách |
-| Token hết hạn hoặc cần refresh | Manager/provider thật với endpoint token giả | Client được lấy mới/refresh đúng chính sách |
-| Người dùng A và B có authorized client riêng | Repository/service + manager | Không lấy nhầm token giữa principals |
-| Client đăng ký A và B cùng tồn tại | Manager/HTTP client | Token chỉ gửi tới đúng host và đúng client registration |
-| Servlet dùng `oauth2Client()` trong MockMvc | Inbound MVC request fixture | Controller đọc đúng authorized client trong request |
-| WebFlux dùng Reactive manager | Reactive manager + WebClient mock | Không block, gửi đúng header, Mono lỗi đúng |
+| Authorized client has right registration and valid token | Manager returns mock client; mock partner HTTP returns 200 | Right principal/registration; Bearer header, URL, method, and response |
+| Manager returns `null` | Manager | No HTTP sent; expected error |
+| Manager throws authorization exception | Manager | No HTTP sent; no token/secret exposed |
+| Token from wrong registration returned | Manager/service check | Detects wrong registration or blocks mismatched token |
+| Partner returns `401` | HTTP mock server | Outbound 401 handled per contract |
+| Partner returns `403` | HTTP mock server | Not treated as success, no automatic privilege escalation |
+| Partner returns `5xx` or timeout | HTTP mock server | Timeout/retry if configured, no out-of-policy repeat sends |
+| Expired token or refresh needed | Real manager/provider with mock token endpoint | Client re-issued/refreshed per policy |
+| Users A and B have separate authorized clients | Repository/service + manager | Tokens never mixed across principals |
+| Client registrations A and B coexist | Manager/HTTP client | Token sent only to matching host and client registration |
+| Servlet uses `oauth2Client()` in MockMvc | Inbound MVC request fixture | Controller reads expected authorized client from request |
+| WebFlux uses Reactive manager | Reactive manager + WebClient mock | Non-blocking, right header sent, Mono errors properly |
 
-Khi test token hết hạn, dùng `Instant`/`Clock` cố định hoặc một provider test có kiểm soát; đừng đặt thời gian sống vài giây rồi `Thread.sleep(...)`. Tách bài kiểm tra refresh riêng khỏi test mapping HTTP để dễ xác định lỗi do manager hay do HTTP client.
+When testing expired tokens, use a fixed `Instant`/`Clock` or a controlled test provider; never set a multi-second lifetime and call `Thread.sleep(...)`. Keep refresh tests separate from HTTP mapping tests so you can tell whether a failure comes from the manager or the HTTP client.
 
-## 11. Các lỗi hay gặp
+## 11. Common Mistakes
 
-**Nhầm OAuth2 Client với Resource Server.** `jwt()` hoặc `opaqueToken()` đưa principal giả vào request inbound; chúng không tự tạo access token cho outbound API. Dùng OAuth2 Client manager hoặc OAuth2 authorized-client request fixture đúng mục tiêu.
+**Confusing OAuth2 Client with Resource Server.** `jwt()` or `opaqueToken()` injects a mock principal into an inbound request; they do not generate access tokens for outbound APIs. Use an OAuth2 Client manager or OAuth2 authorized-client request fixture suited to the goal.
 
-**Giả lập luôn phương thức gọi HTTP.** Nếu test mock `PartnerInvoiceClient.fetchInvoice(...)` để trả `Invoice`, token, header và URL đều không được kiểm tra. Nên mock HTTP ở ranh giới ngoài cùng, giữ code cần kiểm thử hoạt động thật.
+**Mocking the HTTP-calling method itself.** If a test mocks `PartnerInvoiceClient.fetchInvoice(...)` to return an `Invoice`, the token, header, and URL are never tested. Mock HTTP at the outermost boundary while running the real code under test.
 
-**Chỉ assert dữ liệu JSON trả về.** Một HTTP mock server có thể trả body hợp lệ ngay cả khi request thiếu Authorization, nếu test không đặt expectation cho header. Hãy assert `Authorization` và phương thức/URI.
+**Asserting only the returned JSON payload.** A mock HTTP server can return a valid body even if the request omitted `Authorization`, unless the test sets a header expectation. Always assert `Authorization`, HTTP method, and URI.
 
-**Dùng nhầm client registration.** Token của `partner-api` và `analytics-api` có thể cùng là Bearer token nhưng khác audience/scope. Đừng chỉ kiểm tra "có Bearer"; phải kiểm tra ID đăng ký và đúng token thuộc authorized client dự kiến.
+**Using the wrong client registration.** Tokens for `partner-api` and `analytics-api` may both be Bearer tokens yet differ in audience or scope. Do not check merely "Bearer is present"; verify the registration ID and that the token belongs to the intended authorized client.
 
-**Dùng sai principal.** Với authorization code, lưu client theo người dùng đăng nhập; dùng nhầm principal có thể trả token người khác hoặc không tìm thấy client. Với client credentials, chọn principal ổn định đại diện tác vụ/service theo chính sách ứng dụng.
+**Using the wrong principal.** With authorization code, clients are stored per logged-in user; using the wrong principal can return another user's token or fail to find a client. With client credentials, choose a stable principal representing the task/service per application policy.
 
-**Đánh đồng token hết hạn với lỗi API 401.** Manager có thể tự refresh khi authorize; nếu đối tác vẫn trả `401`, nguyên nhân có thể là revoked token, scope/audience sai, sai host hoặc cấu hình đối tác. Không giả định cứ retry là giải quyết được.
+**Equating an expired token with a 401 API error.** The manager may refresh automatically during `authorize`; if the partner still returns `401`, causes may include a revoked token, wrong scope/audience, wrong host, or partner configuration. Do not assume retrying will fix it.
 
-**Tự động gắn token lên mọi WebClient request.** Một HTTP client dùng chung nhiều host có thể làm rò token. Chọn authorized client rõ ràng cho từng đối tác và kiểm tra request tới host khác không nhận token đó.
+**Auto-attaching tokens to every WebClient request.** An HTTP client shared across multiple hosts can leak tokens. Choose the authorized client explicitly per partner and verify requests to other hosts do not receive that token.
 
-**Dùng test fixture OAuth2 để khẳng định flow authorization thật.** `oauth2Login()` và `oauth2Client()` giúp dựng trạng thái request test, không xác minh redirect, token endpoint, refresh hay consent. Những luồng đó cần test riêng với provider/endpoint giả phù hợp.
+**Using OAuth2 test fixtures to claim real authorization flows work.** `oauth2Login()` and `oauth2Client()` set up test request state; they do not verify redirects, token endpoints, refresh, or consent. Those flows need dedicated tests with an appropriate provider/mock endpoint.
 
-**Đưa client secret/access token vào log hoặc exception.** Token đối tác là credential, test chỉ cần so sánh giá trị đã biết trong môi trường giả lập; production phải tránh hiển thị token trong log, response, tracing và URL.
+**Putting client secrets/access tokens in logs or exceptions.** Partner tokens are credentials; tests only compare known dummy values in a mock environment, while production must keep tokens out of logs, responses, tracing, and URLs.
 
-**Không kiểm tra nhánh thiếu client.** `authorize(...)` có thể không trả client; không nên tiếp tục gọi HTTP với header trống hoặc token mặc định.
+**Skipping the missing-client branch.** `authorize(...)` may fail to return a client; never proceed to make HTTP calls with an empty header or fallback default token.
 
-## 12. Checklist trước khi hoàn tất
+## 12. Checklist Before Completion
 
-- Đã xác định rõ ứng dụng đang **gọi ra** bằng OAuth2 Client, và endpoint inbound có kiểm tra bảo mật riêng.
-- Biết `clientRegistrationId`, grant type, principal và nơi lưu/tải authorized client của ứng dụng.
-- Test lớp service xác minh request authorize chứa đúng registration ID và principal.
-- Test outbound kiểm tra **header Authorization Bearer**, URL, phương thức và response thực tế được lớp HTTP client tạo ra.
-- Có ca không có authorized client, lỗi manager, đối tác trả 401/403 và lỗi hệ thống theo hợp đồng.
-- Token, secret, issuer URL sử dụng trong test là dữ liệu giả; không cần gọi máy chủ OAuth2 thật.
-- Test refresh/expiry nếu yêu cầu, được thực hiện tại lớp manager/provider với đồng hồ và endpoint token giả.
-- Nếu dùng `oauth2Login()`/`oauth2Client()` trong MockMvc, đã hiểu đó là request fixture và vẫn kiểm tra outbound HTTP.
-- Nếu dùng Servlet `WebClient` filter, đã xác minh registration được chọn đúng và token không phát tán sang host khác.
-- Nếu dùng Reactive, đã kiểm thử với `ReactiveOAuth2AuthorizedClientManager`, `WebClient` và publisher không bị block.
+- Clearly identified that the application is making **outbound** calls as an OAuth2 Client, with inbound endpoints having separate security checks.
+- Know the application's `clientRegistrationId`, grant type, principal, and where authorized clients are stored/loaded.
+- Service tests verify the authorize request contains the expected registration ID and principal.
+- Outbound tests verify the **Authorization Bearer header**, URL, method, and response actually produced by the HTTP client layer.
+- Include cases for missing authorized client, manager failure, partner 401/403, and system errors per contract.
+- Tokens, secrets, and issuer URLs used in tests are synthetic data; no real OAuth2 server is called.
+- Refresh/expiry tests, if required, are executed at the manager/provider layer with a controlled clock and mock token endpoint.
+- If using `oauth2Login()`/`oauth2Client()` in MockMvc, treat them as request fixtures and still test outbound HTTP.
+- If using a Servlet `WebClient` filter, verify the right registration is selected and tokens do not leak to other hosts.
+- If using Reactive, test with `ReactiveOAuth2AuthorizedClientManager`, `WebClient`, and non-blocking publishers.
 
-**Kết quả mong đợi:** khi có authorized client phù hợp, lớp gọi dịch vụ ngoài gửi chính xác access token được cấp cho đúng đối tác; khi không thể authorize hoặc khi đối tác từ chối token, hệ thống phản ứng theo hợp đồng mà không để lộ credential. Kết hợp manager giả với HTTP mock server giúp test nhanh và ổn định, đồng thời vẫn kiểm tra được hành vi bảo mật quyết định của request đi ra.
+**Expected outcome:** when a suitable authorized client exists, the external service client layer sends the exact issued access token to the right partner; when authorization fails or the partner rejects the token, the system responds per contract without leaking credentials. Combining a mocked manager with a mock HTTP server keeps tests fast and deterministic while still verifying the critical security behavior of outgoing requests.

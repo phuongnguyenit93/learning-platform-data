@@ -1,23 +1,23 @@
-# Tùy chỉnh subject, header và claims trong Jwt giả lập
+# Customizing Subject, Header, and Claims in a Mock Jwt
 
-> **Chương:** JWT với MockMvc  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này hướng dẫn tạo JWT giả lập có subject, JOSE header và claims theo từng tình huống để kiểm thử resource server bằng `MockMvc`.
+> **Chapter:** JWT with MockMvc  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications. This lesson guides you through building mock JWTs with per-scenario subjects, JOSE headers, and claims to test a resource server with `MockMvc`.
 
-## 1. Vì sao cần tùy chỉnh Jwt trong test?
+## 1. Why Customize Jwt in Tests?
 
-Một request đến resource server thường được xác thực từ Bearer token. Sau khi decoder chấp nhận token, ứng dụng có thể đọc nhiều thuộc tính:
+A request to a resource server is typically authenticated from a Bearer token. After the decoder accepts the token, the application may read several attributes:
 
-- `sub` xác định subject, thường là người dùng hoặc service account.
-- `iss` cho biết issuer phát hành token.
-- `aud` xác định API hoặc nhóm API mà token hướng đến.
-- `exp` và `iat` biểu diễn thời điểm hết hạn và thời điểm phát hành.
-- `scope` hoặc `scp` mô tả quyền theo OAuth2 scope.
-- `tenant_id`, `roles`, `groups` hoặc claim riêng mang dữ liệu nghiệp vụ do issuer tin cậy cung cấp.
-- JOSE header như `kid`, `typ` và `alg` mô tả metadata của token ở phần header.
+- `sub` identifies the subject, usually a user or service account.
+- `iss` indicates the issuer that minted the token.
+- `aud` identifies the API or group of APIs the token is intended for.
+- `exp` and `iat` represent the expiration time and issued-at time.
+- `scope` or `scp` describes OAuth2 scope permissions.
+- `tenant_id`, `roles`, `groups`, or custom claims carry business data provided by a trusted issuer.
+- JOSE headers such as `kid`, `typ`, and `alg` describe token metadata in the header section.
 
-Trong kiểm thử authorization, ta thường muốn thay đổi từng thuộc tính mà không phải tạo token ký thật cho mọi trường hợp. Helper `jwt()` trong `spring-security-test` cho phép dựng `Jwt` giả lập và gắn một `JwtAuthenticationToken` vào request MockMvc.
+In authorization testing, we often want to vary individual attributes without creating a genuinely signed token for every case. The `jwt()` helper in `spring-security-test` lets you construct a mock `Jwt` and attach a `JwtAuthenticationToken` to the `MockMvc` request.
 
-Ví dụ:
+Example:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -28,20 +28,20 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Test này có thể kiểm tra policy sử dụng subject, tenant hoặc scope của principal. Nó không cần gửi một compact JWT đã ký qua HTTP header.
+This test can verify policies that use the principal's subject, tenant, or scope. It does not need to send a signed compact JWT in an HTTP header.
 
-Điều cần phân biệt:
+Key distinctions to keep in mind:
 
-- **JWT giả lập:** object `Jwt` được tạo trong test; test kiểm soát header và claims.
-- **JWT thật:** chuỗi token được gửi trong `Authorization: Bearer ...` và được `JwtDecoder` xác minh.
-- **Authentication giả lập:** `jwt()` cung cấp authentication cho request để test phần sau authentication.
-- **Authentication thực:** Bearer filter đọc token, decoder/validators kiểm tra token, converter ánh xạ authorities.
+- **Mock JWT:** a `Jwt` object created in the test; the test controls headers and claims.
+- **Real JWT:** a token string sent in `Authorization: Bearer ...` and verified by `JwtDecoder`.
+- **Mock authentication:** `jwt()` supplies authentication to the request to test post-authentication logic.
+- **Real authentication:** the Bearer filter reads the token, the decoder/validators verify the token, and the converter maps authorities.
 
-Bài này tập trung vào cách dựng JWT object có dữ liệu đúng với kịch bản test và cách hiểu giới hạn của bằng chứng đó.
+This lesson focuses on building `Jwt` objects with the right data for each test scenario and understanding the boundaries of that evidence.
 
-## 2. Phân biệt JOSE header với claims
+## 2. Distinguishing JOSE Headers from Claims
 
-JWT dạng JWS compact thường gồm ba phần: header, payload và signature. JWE có cấu trúc compact khác. Header và payload của JWS đều chứa dữ liệu JSON nhưng có mục đích khác nhau.
+A JWS compact JWT typically consists of three parts: header, payload, and signature. JWE has a different compact structure. Both the header and payload of a JWS contain JSON data, but serve different purposes.
 
 ```text
 BASE64URL(header) . BASE64URL(payload) . signature
@@ -53,32 +53,32 @@ Claims / payload:
   iss, sub, aud, exp, iat, jti, scope, tenant_id, ...
 ```
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| JOSE header `alg` | `RS256` | Thuật toán ký được khai báo trong token |
-| JOSE header `kid` | `rsa-test-01` | Gợi ý định danh khóa trong JWKS/key set |
-| JOSE header `typ` | `JWT` | Loại nội dung token |
+| JOSE header `alg` | `RS256` | Signing algorithm declared in the token |
+| JOSE header `kid` | `rsa-test-01` | Key identifier hint in a JWKS/key set |
+| JOSE header `typ` | `JWT` | Token media/content type |
 | Claim `iss` | `https://idp.example.test` | Issuer |
 | Claim `sub` | `partner-42` | Subject |
 | Claim `aud` | `["reports-api"]` | Audience |
-| Claim `exp` | Thời điểm tương lai/quá khứ | Thời điểm hết hạn |
+| Claim `exp` | Future/past timestamp | Expiration timestamp |
 | Claim `scope` | `reports.read reports.export` | Scope |
-| Claim `tenant_id` | `acme` | Tenant theo hợp đồng của issuer |
+| Claim `tenant_id` | `acme` | Tenant per the issuer's contract |
 
-Trong `Jwt` của Spring Security:
+In Spring Security's `Jwt`:
 
-- Header được đọc qua `jwt.getHeaders()` hoặc `jwt.getHeaders().get("kid")`.
-- Claims được đọc qua `jwt.getClaims()`, `jwt.getClaim("tenant_id")` hoặc các accessor như `getSubject()`, `getIssuer()`, `getAudience()`, `getExpiresAt()`.
-- `sub` không phải header; `kid` không phải claim.
-- Việc đặt header `alg` hoặc claim `iss` trong object giả lập không chứng minh chữ ký hay issuer đã được xác minh.
+- Headers are read via `jwt.getHeaders()` or `jwt.getHeaders().get("kid")`.
+- Claims are read via `jwt.getClaims()`, `jwt.getClaim("tenant_id")`, or accessors such as `getSubject()`, `getIssuer()`, `getAudience()`, and `getExpiresAt()`.
+- `sub` is not a header; `kid` is not a claim.
+- Setting the `alg` header or `iss` claim on a mock object does not prove that the signature or issuer was verified.
 
-Một lỗi test dễ gặp là đặt `kid` trong payload rồi kiểm tra code đọc header, hoặc đặt `tenant_id` trong header rồi kỳ vọng controller đọc nó như claim. Hãy đặt dữ liệu đúng phần mà ứng dụng thực sự sử dụng.
+A common test mistake is putting `kid` in the payload when testing header-reading code, or putting `tenant_id` in the header and expecting the controller to read it as a claim. Put data in the section the application actually uses.
 
-## 3. Cấu trúc Jwt.Builder và hai cách truyền vào jwt()
+## 3. Jwt.Builder Structure and Two Ways to Pass It to jwt()
 
-`SecurityMockMvcRequestPostProcessors.jwt()` hỗ trợ tạo authentication với một JWT mặc định hoặc nhận JWT đã dựng.
+`SecurityMockMvcRequestPostProcessors.jwt()` supports creating an authentication with a default JWT or accepting a custom-built JWT.
 
-Cách thứ nhất: cấu hình builder qua consumer:
+First approach: configure the builder via a consumer:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -89,7 +89,7 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách thứ hai: tạo object `Jwt` trước rồi truyền vào:
+Second approach: construct the `Jwt` object beforehand and pass it in:
 
 ```java
 Jwt mockToken = Jwt.withTokenValue("mock-token")
@@ -106,30 +106,30 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Các fluent method thường dùng trên `Jwt.Builder`:
+Common fluent methods on `Jwt.Builder`:
 
-| Method | Dữ liệu được thiết lập |
+| Method | Data set |
 |---|---|
-| `header(name, value)` | Một JOSE header |
-| `headers(consumer)` hoặc thao tác header tương ứng của builder | Nhiều header |
-| `claim(name, value)` | Một claim |
-| `claims(consumer)` | Cập nhật nhiều claims |
-| `subject(value)` | Claim `sub` |
-| `issuer(uri)` | Claim `iss` |
-| `audience(list)` | Claim `aud` |
-| `issuedAt(instant)` | Claim `iat` |
-| `expiresAt(instant)` | Claim `exp` |
-| `id(value)` | Claim `jti` |
+| `header(name, value)` | A single JOSE header |
+| `headers(consumer)` or equivalent builder header operation | Multiple headers |
+| `claim(name, value)` | A single claim |
+| `claims(consumer)` | Update multiple claims |
+| `subject(value)` | `sub` claim |
+| `issuer(uri)` | `iss` claim |
+| `audience(list)` | `aud` claim |
+| `issuedAt(instant)` | `iat` claim |
+| `expiresAt(instant)` | `exp` claim |
+| `id(value)` | `jti` claim |
 
-Tên API và overload cần khớp phiên bản Spring Security mà dự án đang dùng. Ví dụ trên sử dụng các fluent method phổ biến của `Jwt.Builder`.
+API names and overloads must match the Spring Security version used by your project. The examples above use common fluent methods on `Jwt.Builder`.
 
-`tokenValue("mock-token")` chỉ đặt giá trị token trong object. Nó không ký chuỗi, không tạo compact JWT hợp lệ và không khiến decoder xác minh chữ ký.
+`tokenValue("mock-token")` only sets the token string stored on the object. It does not sign anything, does not produce a valid compact JWT, and does not cause a decoder to verify any signature.
 
-## 4. Tùy chỉnh subject và ý nghĩa của principal name
+## 4. Customizing Subject and the Meaning of Principal Name
 
-`sub` là subject của JWT. Với `JwtAuthenticationToken` mặc định, tên authentication thường được lấy từ subject claim. Vì vậy, thay subject có thể thay đổi kết quả của `Authentication.getName()`.
+`sub` is the JWT's subject. With the default `JwtAuthenticationToken`, the authentication name is typically taken from the subject claim. Therefore, changing the subject can change the result of `Authentication.getName()`.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -158,7 +158,7 @@ Map<String, String> me(Authentication authentication) {
 }
 ```
 
-Có thể kiểm tra authentication state qua matcher:
+You can verify the authentication state using a matcher:
 
 ```java
 mvc.perform(get("/api/me")
@@ -166,16 +166,16 @@ mvc.perform(get("/api/me")
     .andExpect(authenticated().withUsername("partner-42"));
 ```
 
-Lưu ý:
+Notes:
 
-- `@AuthenticationPrincipal Jwt jwt` nhận object JWT làm principal trong resource server flow.
-- `Authentication.getName()` thường dựa trên `sub` mặc định của `JwtAuthenticationToken`.
-- Ứng dụng có thể cấu hình claim khác làm principal name thông qua converter. Khi đó không được giả định username luôn bằng `sub`.
-- Nếu code dùng custom principal thay vì `Jwt`, hãy test đúng kiểu principal mà ứng dụng thực sự tạo.
+- `@AuthenticationPrincipal Jwt jwt` receives the `Jwt` object as the principal in the resource server flow.
+- `Authentication.getName()` typically defaults to the `sub` claim of `JwtAuthenticationToken`.
+- An application may configure a different claim as the principal name via a converter. In that case, do not assume the username is always `sub`.
+- If the code uses a custom principal instead of `Jwt`, test the exact principal type the application actually produces.
 
-## 5. Tùy chỉnh JOSE header
+## 5. Customizing JOSE Headers
 
-Header có thể được thêm bằng `header(name, value)` khi dựng JWT:
+Headers can be added via `header(name, value)` when building the JWT:
 
 ```java
 mvc.perform(get("/api/me")
@@ -187,11 +187,11 @@ mvc.perform(get("/api/me")
     .andExpect(status().isOk());
 ```
 
-Controller hoặc service có thể đọc header qua `Jwt.getHeaders()` nếu ứng dụng có use case hợp lệ. Thông thường `kid` phục vụ việc chọn khóa khi decoder xử lý token đã ký; code nghiệp vụ không nên dùng header tùy ý như nguồn cấp quyền.
+A controller or service can read headers via `Jwt.getHeaders()` if the application has a legitimate use case. Normally `kid` is used for key selection when the decoder processes a signed token; business code should not use arbitrary headers as a source of permissions.
 
-### Header alg trong JWT giả lập
+### The alg Header in a Mock JWT
 
-Một object test có thể có header:
+A test object might have headers like:
 
 ```java
 Jwt token = Jwt.withTokenValue("mock-token")
@@ -202,13 +202,13 @@ Jwt token = Jwt.withTokenValue("mock-token")
     .build();
 ```
 
-Điều đó **không có nghĩa token đã được ký bằng RS256**. Header chỉ là dữ liệu trong object. Không thể dùng ví dụ này để kiểm tra thuật toán ký, key selection, signature verification hoặc algorithm allow-list của decoder.
+This **does not mean the token was signed with RS256**. The header is merely data in the object. You cannot use this example to test signing algorithms, key selection, signature verification, or the decoder's algorithm allow-list.
 
-Nếu muốn kiểm tra `kid` thực sự chọn đúng public key, hãy tạo token compact được ký bằng private key test, cấu hình JWKS/key source phù hợp và gửi Bearer header qua decoder thật.
+If you want to verify that `kid` actually selects the right public key, generate a compact token signed with a test private key, configure an appropriate JWKS/key source, and send a Bearer header through a real decoder.
 
-## 6. Tùy chỉnh standard claims
+## 6. Customizing Standard Claims
 
-Các standard claims thường được cung cấp bằng fluent method để giữ đúng kiểu dữ liệu:
+Standard claims are typically supplied via fluent methods to preserve their expected data types:
 
 ```java
 Jwt token = Jwt.withTokenValue("mock-token")
@@ -223,27 +223,27 @@ Jwt token = Jwt.withTokenValue("mock-token")
     .build();
 ```
 
-| Claim | Accessor thường dùng | Ý nghĩa |
+| Claim | Common Accessor | Meaning |
 |---|---|---|
 | `iss` | `getIssuer()` | Issuer URI |
 | `sub` | `getSubject()` | Subject |
-| `aud` | `getAudience()` | Danh sách audience |
+| `aud` | `getAudience()` | Audience list |
 | `exp` | `getExpiresAt()` | Expiration instant |
 | `iat` | `getIssuedAt()` | Issued-at instant |
 | `jti` | `getId()` | JWT identifier |
-| Custom | `getClaim(name)` | Claim theo tên |
+| Custom | `getClaim(name)` | Claim by name |
 
-Có thể dùng `claim("custom_name", value)` cho dữ liệu riêng. Với standard claims, fluent method giúp biểu đạt rõ mục đích và kiểu dữ liệu mong đợi.
+You can use `claim("custom_name", value)` for custom data. For standard claims, fluent methods clearly express intent and expected data types.
 
-### Thời gian nên cố định trong test
+### Pinning Timestamps in Tests
 
-Tránh dùng `Instant.now()` tùy tiện trong test kiểm tra policy không liên quan thời gian. Thời gian động làm test khó tái hiện và có thể gây flaky ở ranh giới hết hạn.
+Avoid using `Instant.now()` arbitrarily in tests for time-independent policies. Dynamic timestamps make tests harder to reproduce and can introduce flakiness around expiration boundaries.
 
-Dùng thời điểm cố định hoặc một `Clock` được kiểm soát nếu code nghiệp vụ thực sự đọc thời gian. Tuy nhiên, nhớ rằng JWT giả lập qua `jwt()` không tự chạy expiration validator; test expiration phải qua decoder thật.
+Use fixed instants or a controlled `Clock` if business code actually reads the current time. However, remember that a mock JWT via `jwt()` does not run an expiration validator automatically; expiration tests must go through a real decoder.
 
-## 7. Tùy chỉnh custom claims
+## 7. Customizing Custom Claims
 
-Custom claims thường mô tả tenant, tổ chức, nhóm, vùng dữ liệu hoặc thuộc tính nghiệp vụ:
+Custom claims typically describe tenant, organization, groups, data region, or business attributes:
 
 ```java
 mvc.perform(get("/api/partner/profile")
@@ -256,22 +256,22 @@ mvc.perform(get("/api/partner/profile")
     .andExpect(status().isOk());
 ```
 
-Một số kiểu dữ liệu phổ biến:
+Some common data types:
 
-| Kiểu | Ví dụ | Dùng khi |
+| Type | Example | Used when |
 |---|---|---|
-| String | `"acme"` | ID, code, trạng thái |
-| Number | `3` hoặc `125000` | Hạn mức, cấp độ |
-| Boolean | `true` | Cờ theo contract |
-| List | `List.of("REPORT_READ", "EXPORT")` | Nhóm hoặc scope dạng collection |
-| Map | `Map.of("region", "south")` | Claim lồng nhau theo schema |
-| Instant | Dùng fluent `issuedAt`/`expiresAt` cho thời gian chuẩn | `iat`/`exp` |
+| String | `"acme"` | ID, code, status |
+| Number | `3` or `125000` | Quota, tier |
+| Boolean | `true` | Contract flags |
+| List | `List.of("REPORT_READ", "EXPORT")` | Collection-style groups or scopes |
+| Map | `Map.of("region", "south")` | Schema-nested claims |
+| Instant | Use fluent `issuedAt`/`expiresAt` for standard timestamps | `iat`/`exp` |
 
-Claims cuối cùng cần có kiểu dữ liệu mà converter/controller/policy mong đợi. Một claim `tenant_id` là chuỗi nhưng test lại cung cấp số có thể dẫn đến hành vi khác; đừng chỉ kiểm tra response status mà bỏ qua kiểu dữ liệu.
+The final claims must match the data types expected by the converter, controller, and policy. A `tenant_id` claim expected to be a string but supplied as a number in a test can lead to different behavior; do not check only response status while ignoring data types.
 
-### Claim lồng nhau
+### Nested Claims
 
-Ví dụ issuer gửi:
+For example, if the issuer sends:
 
 ```json
 {
@@ -283,7 +283,7 @@ Ví dụ issuer gửi:
 }
 ```
 
-Có thể dựng:
+You can build:
 
 ```java
 mvc.perform(get("/api/partner/profile")
@@ -295,11 +295,11 @@ mvc.perform(get("/api/partner/profile")
     .andExpect(status().isOk());
 ```
 
-Nếu policy đọc claim lồng nhau, kiểm tra cả trường hợp map thiếu key hoặc có giá trị sai kiểu. Không giả định claim luôn đầy đủ chỉ vì issuer bình thường gửi đủ; test biên giúp phát hiện null dereference hoặc fail-open.
+If a policy reads nested claims, also test cases where keys are missing or values have the wrong type. Do not assume claims are always complete just because the issuer normally sends them; boundary tests help catch null dereferences or fail-open bugs.
 
-## 8. Sử dụng claims(consumer) để dựng nhiều claim
+## 8. Using claims(consumer) to Build Multiple Claims
 
-Khi có nhiều claim, có thể nhóm chúng trong consumer thay vì nối nhiều lời gọi `claim`:
+When there are many claims, you can group them inside a consumer instead of chaining many `claim` calls:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -313,9 +313,9 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách này hữu ích khi fixture được dựng từ dữ liệu test hoặc cần xóa/thay đổi claim trong một block. Hãy giữ mỗi fixture ngắn và chỉ chứa claim liên quan đến tình huống.
+This is useful when fixtures are built from test data or when claims need to be removed or modified in one block. Keep each fixture concise and include only claims relevant to the scenario.
 
-Ví dụ helper:
+Helper example:
 
 ```java
 private static RequestPostProcessor partnerJwt(
@@ -330,7 +330,7 @@ private static RequestPostProcessor partnerJwt(
 }
 ```
 
-Dùng helper:
+Using the helper:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -338,22 +338,22 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Helper nên đặt tên theo vai trò nghiệp vụ như `partnerReaderJwt` hoặc `tenantAdminJwt`, tránh tên chung như `defaultJwt` khi nhiều policy cần claim khác nhau.
+Helpers should be named after business roles such as `partnerReaderJwt` or `tenantAdminJwt`, avoiding generic names like `defaultJwt` when different policies require different claims.
 
-## 9. Phân biệt claim vắng mặt, null, rỗng và sai kiểu
+## 9. Distinguishing Absent, Null, Empty, and Wrong-Type Claims
 
-Đây là các trường hợp khác nhau và có thể làm thay đổi quyết định:
+These are distinct cases that can change authorization decisions:
 
-| Trạng thái | Ví dụ | Điều cần kiểm tra |
+| State | Example | What to verify |
 |---|---|---|
-| Không có claim | Không thêm `tenant_id` | Policy xử lý thiếu tenant như thế nào? |
-| Claim có giá trị null | `tenant_id = null` nếu fixture/API cho phép | Có fail closed không? |
-| Chuỗi rỗng | `tenant_id = ""` | Có bị coi là tenant hợp lệ không? |
-| Chuỗi khoảng trắng | `tenant_id = " "` | Có normalize/validate không? |
-| Sai kiểu | `tenant_id = 123` | Converter/policy có xử lý an toàn không? |
-| Giá trị không tồn tại | `tenant_id = "unknown"` | Có truy cập nhầm dữ liệu mặc định không? |
+| Absent claim | `tenant_id` omitted | How does the policy handle a missing tenant? |
+| Null claim value | `tenant_id = null` if fixture/API permits | Does it fail closed? |
+| Empty string | `tenant_id = ""` | Is it treated as a valid tenant? |
+| Whitespace string | `tenant_id = " "` | Is it normalized/validated? |
+| Wrong type | `tenant_id = 123` | Do the converter/policy handle it safely? |
+| Non-existent value | `tenant_id = "unknown"` | Does it accidentally access default data? |
 
-Để tạo claim null, không dùng `Map.of` vì Java không cho phép null value; dùng consumer:
+To create a null claim, do not use `Map.of` because Java disallows null values; use the consumer:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -363,13 +363,13 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isForbidden());
 ```
 
-Kỳ vọng `403` chỉ phù hợp nếu policy của endpoint quy định thiếu/null tenant bị từ chối. Nếu API cố tình trả `404` để che giấu tài nguyên, dùng status đó theo contract.
+Expecting `403` is only appropriate if the endpoint's policy specifies that missing/null tenants are forbidden. If the API intentionally returns `404` to hide resource existence, assert that status per contract.
 
-Trong code ứng dụng, phân biệt `containsClaim("tenant_id")` với `getClaimAsString("tenant_id")` trả null. Đừng chuyển claim thiếu thành tenant mặc định như `public` hoặc tenant của hệ thống nếu không có policy rõ ràng.
+In application code, distinguish `containsClaim("tenant_id")` from `getClaimAsString("tenant_id")` returning null. Never fall back a missing claim to a default tenant such as `public` or a system tenant without an explicit policy.
 
-## 10. Scope claim: string, scp collection và authority
+## 10. Scope Claims: String, scp Collection, and Authorities
 
-Với cấu hình mặc định thường gặp, scope trong claim `scope` dạng chuỗi được phân tách bằng khoảng trắng và chuyển thành authority có prefix `SCOPE_`:
+With the common default configuration, scopes in a string `scope` claim are whitespace-delimited and converted to authorities prefixed with `SCOPE_`:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -379,9 +379,9 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Kết quả authority dự kiến gồm `SCOPE_reports.read` và `SCOPE_reports.export` khi dùng converter mặc định tương ứng.
+Expected authorities include `SCOPE_reports.read` and `SCOPE_reports.export` when using the corresponding default converter.
 
-Một issuer khác có thể phát claim `scp` dạng collection:
+Another issuer might emit a collection-style `scp` claim:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -391,11 +391,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Cách ánh xạ thực tế phụ thuộc `JwtGrantedAuthoritiesConverter`/custom converter và cách `jwt()` dựng authentication. Nếu test cần kiểm tra custom mapping production, đừng chỉ gán authority cuối cùng bằng `authorities(...)`. Viết unit test converter và integration test với Bearer token thật qua decoder/converter được cấu hình.
+The actual mapping depends on `JwtGrantedAuthoritiesConverter`/custom converters and how `jwt()` constructs the authentication. If a test needs to verify custom production mapping, do not just assign final authorities via `authorities(...)`. Write converter unit tests and integration tests with real Bearer tokens passing through the configured decoder/converter.
 
-### Đặt authorities trực tiếp
+### Setting Authorities Directly
 
-`jwt().authorities(...)` cho phép cấp authority cụ thể:
+`jwt().authorities(...)` lets you grant specific authorities directly:
 
 ```java
 mvc.perform(get("/api/admin/reports")
@@ -404,11 +404,11 @@ mvc.perform(get("/api/admin/reports")
     .andExpect(status().isOk());
 ```
 
-Đây là cách cô lập policy authorization. Nó không chứng minh claim `roles`, `groups` hoặc `scope` được chuyển thành `REPORT_ADMIN` đúng cách.
+This isolates authorization policy testing. It does not prove that `roles`, `groups`, or `scope` claims are properly converted into `REPORT_ADMIN`.
 
-## 11. Header và claims có thể được đọc trong controller như thế nào?
+## 11. How Headers and Claims Can Be Read in Controllers
 
-Nếu controller nhận `Jwt` qua `@AuthenticationPrincipal`, có thể đọc header và claims:
+If a controller receives `Jwt` via `@AuthenticationPrincipal`, it can read headers and claims:
 
 ```java
 @GetMapping("/api/token-info")
@@ -435,15 +435,15 @@ mvc.perform(get("/api/token-info")
     .andExpect(jsonPath("$.keyId").value("test-key-01"));
 ```
 
-Ví dụ chỉ để minh họa cách object JWT cung cấp header/claims. Trong API production, không nên trả thông tin nội bộ của token chỉ để test. Nếu `kid` không phải dữ liệu công khai cần thiết, kiểm tra nó ở tầng converter/decoder hoặc trong test component, không đưa ra response người dùng.
+This example only illustrates how the `Jwt` object exposes headers and claims. In production APIs, do not return internal token metadata solely for testing. If `kid` is not necessary public data, verify it at the converter/decoder layer or in component tests rather than exposing it in user responses.
 
-**Không dùng JOSE header làm quyền nghiệp vụ.** `kid` chỉ định danh khóa, `alg` mô tả thuật toán, `typ` mô tả loại token. Không nên cho phép thao tác admin chỉ vì header chứa `typ = "admin"` hoặc `kid` có tên đặc biệt.
+**Never use JOSE headers for business authorization.** `kid` only identifies a key, `alg` describes the algorithm, and `typ` describes the token type. Never allow admin operations just because a header contains `typ = "admin"` or a special `kid`.
 
-## 12. Dùng Jwt giả lập trong @WebMvcTest
+## 12. Using Mock Jwt in @WebMvcTest
 
-`@WebMvcTest` nạp MVC slice. Khi test resource server authorization, cần đưa security configuration cần kiểm tra vào context và bảo đảm filters được áp dụng.
+`@WebMvcTest` loads an MVC slice. When testing resource server authorization, include the security configuration under test in the context and ensure filters are applied.
 
-Ví dụ:
+Example:
 
 ```java
 @WebMvcTest(ReportController.class)
@@ -478,13 +478,13 @@ class ReportClaimsMvcTest {
 }
 ```
 
-Trong một số web slice, bean `JwtDecoder` có thể cần hiện diện để resource server configuration khởi tạo; có thể cung cấp mock bean nếu test chỉ dùng `jwt()` và không kiểm tra decoder. Request post-processor `jwt()` dựng authentication trực tiếp nên không gọi decoder mock.
+In some web slices, a `JwtDecoder` bean may need to be present for resource server configuration to initialize; you can provide a mock bean if the tests only use `jwt()` and do not test the decoder. The `jwt()` request post-processor constructs authentication directly and does not call the mock decoder.
 
-Với Spring Framework phiên bản hỗ trợ `@MockitoBean`, dùng annotation đó; dự án cũ có thể dùng mock-bean annotation tương ứng. Không dùng `addFilters = false` và không thay security configuration bằng `permitAll()`.
+In Spring Framework versions supporting `@MockitoBean`, use that annotation; older projects can use the corresponding mock-bean annotation. Do not use `addFilters = false` and do not replace the security configuration with `permitAll()`.
 
-## 13. Dùng Jwt fixture trong @SpringBootTest
+## 13. Using Jwt Fixtures in @SpringBootTest
 
-Khi cần application context rộng hơn, dùng `@SpringBootTest` và `@AutoConfigureMockMvc`:
+When you need a broader application context, use `@SpringBootTest` and `@AutoConfigureMockMvc`:
 
 ```java
 @SpringBootTest
@@ -517,13 +517,13 @@ class ReportTenantJwtIntegrationTest {
 }
 ```
 
-Ví dụ giả định policy tenant thực sự dùng claim `tenant_id` và dữ liệu `R-100` thuộc `acme`. Nếu service kiểm tra tenant, service và policy phải là thành phần thật trong test; mock repository chỉ phù hợp khi mục tiêu là unit test policy. Nếu muốn chứng minh query DB có tenant filter, dùng integration test với database test.
+This example assumes the tenant policy actually uses the `tenant_id` claim and report `R-100` belongs to `acme`. If a service checks the tenant, that service and policy must be real components in the test; mocking the repository is only appropriate when unit-testing the policy. If you want to prove database queries include a tenant filter, run an integration test against a test database.
 
-`@SpringBootTest` không biến JWT giả lập thành token thật. Nó chỉ mở rộng phạm vi application context.
+`@SpringBootTest` does not turn a mock JWT into a real token. It only widens the application context scope.
 
-## 14. Kiểm tra custom claim với method security
+## 14. Testing Custom Claims with Method Security
 
-Method security có thể dùng authority, hoặc gọi bean policy để kiểm tra claim/tenant. Ví dụ service được bảo vệ bằng authority:
+Method security can use authorities or invoke a policy bean to inspect claims/tenants. Example service protected by an authority:
 
 ```java
 @Service
@@ -552,9 +552,9 @@ mvc.perform(get("/partner/reports")
     .andExpect(status().isForbidden());
 ```
 
-Để kiểm chứng `@PreAuthorize`, service phải là Spring-managed bean thật, method security phải được bật và controller phải gọi qua proxy. Nếu mock service, annotation trên implementation không chạy.
+To verify `@PreAuthorize`, the service must be a real Spring-managed bean, method security must be enabled, and the controller must call it through its proxy. If the service is mocked, annotations on the implementation do not run.
 
-Với policy tenant phức tạp, có thể dùng bean policy:
+For complex tenant policies, you can use a policy bean:
 
 ```java
 @PreAuthorize("@tenantPolicy.canRead(authentication, #tenantId)")
@@ -563,31 +563,31 @@ public Report read(String tenantId) {
 }
 ```
 
-Test cần dựng claim tenant đúng/sai, gọi service thật qua proxy và kiểm tra dependency. Nếu expression đọc `JwtAuthenticationToken.getToken()` hoặc custom principal, fixture phải có đúng loại authentication và claim.
+The test must construct valid/invalid tenant claims, invoke the real service through its proxy, and verify dependencies. If the expression reads `JwtAuthenticationToken.getToken()` or a custom principal, the fixture must supply the exact authentication type and claims.
 
-## 15. Những gì việc tùy chỉnh Jwt không chứng minh
+## 15. What Customizing Jwt Does Not Prove
 
-Dù có thể tùy chỉnh `alg`, `kid`, `iss`, `aud`, `exp` và `iat`, helper vẫn dựng object JWT trong request test. Nó không thay thế decoder.
+Even though you can customize `alg`, `kid`, `iss`, `aud`, `exp`, and `iat`, the helper still builds a `Jwt` object inside the test request. It does not replace the decoder.
 
-| Điều muốn chứng minh | Tùy chỉnh Jwt với `jwt()` có đủ không? | Bằng chứng cần thêm |
+| What you want to prove | Is customizing Jwt with `jwt()` enough? | Additional evidence needed |
 |---|---|---|
-| Controller đọc đúng `sub` | Có | Assertion body/principal |
-| Policy dùng `tenant_id` đúng | Có thể, nếu policy thật chạy | Fixture tenant khác nhau và integration test |
-| Matcher yêu cầu scope đúng | Có | Ca scope đủ và scope thiếu |
-| Custom converter ánh xạ `roles` | Không nếu helper gán authority trực tiếp; cần kiểm tra converter | Unit test converter + integration wiring |
-| `kid` chọn đúng public key | Không | Token ký thật, JWKS/key source và decoder thật |
-| `alg` được allow-list đúng | Không | Signed token qua decoder thật với thuật toán được cấu hình |
-| `exp` bị kiểm tra | Không | Token ký thật hết hạn qua decoder/validators |
-| `iss` được xác minh | Không | Decoder thật và issuer validator |
-| `aud` được xác minh | Không | Audience validator được cấu hình và token thật |
-| Bearer header được parse | Không | Request Authorization header qua filter chain |
-| Token bị revoke/introspect | Không | Introspection/revocation mechanism thật |
+| Controller reads `sub` correctly | Yes | Body/principal assertions |
+| Policy uses `tenant_id` correctly | Possibly, if the real policy executes | Different tenant fixtures and integration tests |
+| Matcher requires the right scope | Yes | Sufficient and insufficient scope cases |
+| Custom converter maps `roles` | No if the helper sets authorities directly; the converter must be tested | Converter unit test + integration wiring |
+| `kid` selects the right public key | No | Real signed token, JWKS/key source, and real decoder |
+| `alg` is allow-listed properly | No | Signed token through real decoder with configured algorithm |
+| `exp` is validated | No | Real expired signed token through decoder/validators |
+| `iss` is verified | No | Real decoder and issuer validator |
+| `aud` is verified | No | Configured audience validator and real token |
+| Bearer header is parsed | No | Request `Authorization` header through the filter chain |
+| Token revocation/introspection | No | Real introspection/revocation mechanism |
 
-Một claim có giá trị “đúng” trong object giả lập không có nghĩa issuer đã ký hoặc xác thực claim đó. Hãy dùng thuật ngữ chính xác trong báo cáo: **authorization test với JWT principal giả lập**, không gọi đó là kiểm thử xác thực token.
+A claim having a "valid" value in a mock object does not mean an issuer signed or validated that claim. Use precise terminology in reports: **authorization test with a mock JWT principal**, rather than calling it token authentication testing.
 
-## 16. Kiểm tra JWT thật bằng MockMvc khi mục tiêu là decoder
+## 16. Testing Real JWTs with MockMvc When the Decoder Is the Target
 
-Khi cần kiểm tra chữ ký, issuer, audience hoặc expiration, tạo compact JWT có chữ ký bằng private key test và gửi Bearer header:
+When you need to verify signatures, issuer, audience, or expiration, create a compact JWT signed with a test private key and send a Bearer header:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -596,20 +596,20 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Thiết kế test tối thiểu:
+Minimal test design:
 
-- Token hợp lệ: đúng chữ ký, issuer, audience, còn hạn và scope đủ.
-- Token thiếu scope: authentication thành công nhưng authorization bị từ chối.
-- Token hết hạn: chữ ký đúng nhưng `exp` trong quá khứ.
-- Token sai issuer: chữ ký đúng nhưng `iss` không được tin cậy.
-- Token sai audience: chữ ký đúng, issuer đúng nhưng `aud` không chứa API audience.
-- Token sai chữ ký hoặc `kid` không tìm thấy: decoder từ chối.
+- Valid token: valid signature, issuer, audience, unexpired, and sufficient scope.
+- Insufficient-scope token: authentication succeeds, but authorization is denied.
+- Expired token: valid signature, but `exp` is in the past.
+- Wrong-issuer token: valid signature, but `iss` is untrusted.
+- Wrong-audience token: valid signature and issuer, but `aud` does not include the API audience.
+- Bad signature or unknown `kid`: rejected by the decoder.
 
-Nếu muốn kiểm tra riêng audience, phải có audience validator trong ứng dụng. Các validator mặc định không nên được giả định tự kiểm tra mọi claim tùy chỉnh. Mỗi test nên có positive control để tránh tình huống decoder từ chối tất cả token.
+If you want to specifically test audience validation, the application must configure an audience validator. Default validators should not be assumed to validate every custom claim automatically. Every test suite should include a positive control to avoid false confidence when the decoder rejects all tokens.
 
-## 17. Parameterized tests cho subject, tenant và claim variants
+## 17. Parameterized Tests for Subject, Tenant, and Claim Variants
 
-Có thể dùng `@MethodSource` để kiểm tra nhiều tenant/subject:
+You can use `@MethodSource` to test multiple tenants/subjects:
 
 ```java
 static Stream<Arguments> tenantCases() {
@@ -636,50 +636,50 @@ void reportAccessUsesTenantClaim(
 }
 ```
 
-Ví dụ giả định report `R-100` thuộc tenant `acme` và policy trả `403` cho tenant rỗng/khác. Nếu API che giấu tài nguyên, có thể dùng `404` theo contract.
+This example assumes report `R-100` belongs to tenant `acme` and the policy returns `403` for empty or mismatched tenants. If the API hides resources, `404` may be used per contract.
 
-Khi test nhiều claim variants, tránh thay đồng thời subject, tenant, scope và state nếu mục tiêu là xác định một điều kiện. Dùng cặp test chỉ khác một claim giúp xác định policy đang hoạt động vì lý do nào.
+When testing multiple claim variants, avoid changing subject, tenant, scope, and state simultaneously if the goal is isolating a single condition. Paired tests that differ by only one claim help confirm why a policy made its decision.
 
-## 18. Những lỗi thường gặp khi tùy chỉnh subject, header và claims
+## 18. Common Mistakes When Customizing Subject, Headers, and Claims
 
-| Lỗi | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Nhầm `kid` là claim | Code đọc header không thấy giá trị | Dùng `header("kid", ...)` |
-| Nhầm `sub` là header | Principal name không được thiết lập như mong đợi | Dùng `subject(...)` hoặc claim `sub` |
-| Đặt `alg = RS256` rồi kết luận token đã ký | Không có chữ ký nào được xác minh | Gửi compact token ký thật qua decoder |
-| Dùng `jwt()` để kiểm tra `exp` | Không chạy expiration validator | Token thật qua decoder |
-| Đặt `authorities(...)` rồi kết luận scope mapping đúng | Converter không được chứng minh | Test converter và integration token thật |
-| Chỉ test claim hợp lệ | Policy có thể fail open khi claim thiếu | Test absent/null/empty/wrong type |
-| Dùng claim tenant do client gửi trong body | Không chứng minh tenant từ issuer/principal | Lấy tenant từ JWT principal đã được xác minh |
-| Dùng `Instant.now()` khiến test phụ thuộc thời gian | Test dễ flaky | Dùng Instant cố định hoặc Clock kiểm soát |
-| Dùng principal mặc định khi controller cần Jwt | Sai kiểu principal hoặc thiếu claims | Dựng Jwt đúng subject/claims |
-| Gộp nhiều thay đổi trong một test | Không biết claim nào làm quyết định đổi | Mỗi ca thay một yếu tố |
-| Chỉ assert status | Không phát hiện sai subject/body/tenant | Assert principal, response và dữ liệu |
-| Gọi toàn bộ claims ra response | Có thể lộ dữ liệu token | Chỉ expose field được phép |
+| Treating `kid` as a claim | Code reading headers does not find the value | Use `header("kid", ...)` |
+| Treating `sub` as a header | Principal name is not set as expected | Use `subject(...)` or the `sub` claim |
+| Setting `alg = RS256` and concluding the token is signed | No signature is actually verified | Send a genuinely signed compact token through a decoder |
+| Using `jwt()` to test `exp` | Expiration validator does not run | Send a real token through a decoder |
+| Setting `authorities(...)` and concluding scope mapping works | Converter is not proven | Unit-test the converter and run a real-token integration test |
+| Testing only valid claims | Policy may fail open when claims are missing | Test absent/null/empty/wrong-type claims |
+| Using a tenant claim sent by the client in the request body | Does not prove tenant identity from issuer/principal | Read tenant from the verified JWT principal |
+| Using `Instant.now()` making tests time-dependent | Tests become flaky | Use fixed instants or a controlled `Clock` |
+| Using the default principal when the controller needs `Jwt` | Wrong principal type or missing claims | Build a `Jwt` with the required subject/claims |
+| Bundling multiple changes in one test | Unclear which claim changed the decision | Vary one factor per case |
+| Asserting only HTTP status | Misses wrong subject/body/tenant bugs | Assert principal, response, and data |
+| Returning all claims in responses | May leak token data | Expose only permitted fields |
 
-## 19. Bài tập thực hành: JWT đối tác nhiều tenant
+## 19. Practice Exercise: Multi-Tenant Partner JWT
 
-Một resource server cung cấp:
+A resource server provides:
 
-- `GET /partner/reports/{id}` yêu cầu scope `reports.read`.
-- Report có tenant sở hữu.
-- JWT chứa `sub`, `iss`, `aud`, `exp`, `scope` và `tenant_id`.
-- Một số đối tác có claim `partner_type` và `region` để áp dụng policy riêng.
-- Custom converter ánh xạ claim `roles` thành authority quản trị.
+- `GET /partner/reports/{id}` requires the `reports.read` scope.
+- Reports belong to an owning tenant.
+- JWTs contain `sub`, `iss`, `aud`, `exp`, `scope`, and `tenant_id`.
+- Some partners have `partner_type` and `region` claims for custom policies.
+- A custom converter maps the `roles` claim to admin authorities.
 
-Hãy viết các test:
+Write tests for:
 
-1. **Subject:** thay `sub` và kiểm tra `Authentication.getName()`/principal theo contract.
-2. **Header:** đặt `kid`/`typ` và kiểm tra code đọc header nếu có use case; giải thích vì sao không dùng header để cấp quyền.
-3. **Standard claims:** dựng issuer, audience, issuedAt, expiresAt và id với kiểu dữ liệu đúng.
-4. **Custom claims:** dựng tenant, partner type, region và kiểm tra policy.
-5. **Claim biên:** thiếu tenant, null, rỗng, sai kiểu và tenant không tồn tại đều fail closed.
-6. **Scope:** scope đủ được phép; scope thiếu bị từ chối.
-7. **Converter:** unit test claim `roles` thành authority và integration test xác nhận converter được gắn vào resource server.
-8. **Decoder:** token thật sai chữ ký, hết hạn, sai issuer/audience bị từ chối; token hợp lệ đối chứng được chấp nhận.
-9. **Tenant isolation:** cùng scope nhưng tenant khác không đọc report của tenant khác.
-10. **Side effect:** token thiếu quyền hoặc sai tenant không gọi export/gateway và không tạo file.
+1. **Subject:** change `sub` and verify `Authentication.getName()`/principal per contract.
+2. **Header:** set `kid`/`typ` and verify header-reading code if applicable; explain why headers must not be used for authorization.
+3. **Standard claims:** set issuer, audience, issuedAt, expiresAt, and id with proper data types.
+4. **Custom claims:** set tenant, partner type, and region, and test the policy.
+5. **Boundary claims:** missing tenant, null, empty, wrong type, and non-existent tenant all fail closed.
+6. **Scope:** sufficient scope is allowed; missing scope is rejected.
+7. **Converter:** unit-test `roles` claim to authority mapping, and integration-test that the converter is wired into the resource server.
+8. **Decoder:** real tokens with bad signature, expired timestamp, or wrong issuer/audience are rejected; a positive-control valid token is accepted.
+9. **Tenant isolation:** same scope with a different tenant cannot read another tenant's report.
+10. **Side effects:** a token lacking permissions or with the wrong tenant does not invoke export/gateway calls and does not create files.
 
-Với từng test, ghi rõ phần nào dùng `jwt()`, phần nào phải gửi Bearer token thật, thành phần nào chạy thật và điều gì test không chứng minh.
+For each test, note which part uses `jwt()`, which part must send a real Bearer token, which components execute for real, and what the test does not prove.
 
-**Tiêu chí hoàn thành:** Bạn có thể tạo JWT giả lập với subject, JOSE header, standard claims và custom claims đúng kiểu; phân biệt rõ claim được controller/policy đọc với authority được converter tạo; đồng thời không nhầm object JWT giả lập với token đã ký. Khi đó `jwt()` trở thành công cụ chính xác để kiểm thử authorization trên MockMvc, còn decoder integration tests chịu trách nhiệm xác minh credentials JWT thật.
+**Completion criteria:** You can build mock JWTs with properly typed subject, JOSE headers, standard claims, and custom claims; clearly distinguish claims read by controllers/policies from authorities generated by converters; and avoid confusing mock `Jwt` objects with signed tokens. That makes `jwt()` a precise tool for MockMvc authorization tests while decoder integration tests handle real JWT credential verification.

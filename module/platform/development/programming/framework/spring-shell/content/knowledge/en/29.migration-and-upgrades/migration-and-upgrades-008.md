@@ -1,42 +1,42 @@
-# Đối chiếu tùy chọn, đối số, arity và quy tắc Boolean sau khi đổi parser
+# Reconciling Options, Arguments, Arity, and Boolean Rules After Changing Parsers
 
-Khi nâng cấp Spring Shell 3.x lên 4.x, cách khai báo tham số command và cách parser phân loại token thay đổi đáng kể. Trong mô hình cũ, tham số của `@ShellMethod` thường được ánh xạ thành option có tên theo tham số; option có thể có nhiều alias và có thể nhận nhiều token thông qua `arity`. Trong mô hình 4.x, option là giá trị có tên, argument là giá trị theo vị trí, và dữ liệu nhiều giá trị được khai báo bằng `@Arguments`.
+When upgrading Spring Shell 3.x to 4.x, how command parameters are declared and how the parser classifies tokens change significantly. In the old model, `@ShellMethod` parameters were usually mapped to named options based on the parameter name; options could have multiple aliases and accept multiple tokens via `arity`. In the 4.x model, an option is a named value, an argument is a positional value, and multi-valued data is declared using `@Arguments`.
 
-Nếu chỉ đổi `@ShellOption` thành `@Option` mà giữ nguyên cách gọi cũ, script và người dùng có thể gặp lỗi: option alias không còn được nhận diện, danh sách file không được bind như trước hoặc Boolean flag làm thay đổi cách parser phân loại token tiếp theo. Vì vậy, cần đối chiếu cả annotation, cú pháp dòng lệnh và kết quả binding.
+If you merely swap `@ShellOption` for `@Option` while keeping the old invocation style, scripts and users may run into errors: option aliases are no longer recognized, file lists are not bound as before, or Boolean flags change how the parser classifies subsequent tokens. Therefore, you need to reconcile annotations, command-line syntax, and binding results together.
 
-Bài học thuộc chương **Di chuyển và nâng cấp**. Nội dung tập trung vào chuyển đổi option/argument, arity của option và collection, Boolean flag, cú pháp parser mới và các mốc sửa lỗi trong Spring Shell 4.0.x.
+This lesson belongs to the **Migration and Upgrades** chapter. The content focuses on option/argument migration, option and collection arity, Boolean flags, new parser syntax, and bug-fix milestones in Spring Shell 4.0.x.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt option có tên với argument theo vị trí.
-- Chuyển tham số `@ShellMethod` sang `@Option`, `@Argument` hoặc `@Arguments`.
-- Đối chiếu `OptionArity` của 3.x với cách nhận nhiều argument trong 4.x.
-- Nhận biết giới hạn alias của `@Option` mới.
-- Dự đoán giá trị Boolean khi option vắng mặt, xuất hiện dạng flag hoặc có giá trị tường minh.
-- Hiểu cách parser quyết định token `true`/`false` có thuộc Boolean option hay argument.
-- Kiểm thử các cú pháp quan trọng trước khi thay parser trong script và CI.
+- Distinguish named options from positional arguments.
+- Migrate `@ShellMethod` parameters to `@Option`, `@Argument`, or `@Arguments`.
+- Reconcile 3.x `OptionArity` with how multiple arguments are accepted in 4.x.
+- Recognize the alias limitations of the new `@Option`.
+- Predict Boolean values when an option is omitted, passed as a flag, or given an explicit value.
+- Understand how the parser decides whether a `true`/`false` token belongs to a Boolean option or an argument.
+- Test critical syntax patterns before switching parsers in scripts and CI.
 
-## Thay đổi mô hình: option và argument là hai loại dữ liệu khác nhau
+## Model Change: Options and Arguments Are Two Different Kinds of Data
 
-Option là dữ liệu có tên, thường dùng cho cấu hình hoặc cờ điều khiển. Argument là dữ liệu theo vị trí, thường dùng cho đối tượng mà command thao tác, chẳng hạn tên file, mã dự án hoặc tên người dùng.
+Options are named data, typically used for configuration or control flags. Arguments are positional data, typically used for the target the command operates on, such as a file name, project ID, or user name.
 
-| Thành phần | Spring Shell 3.3.x, legacy annotation | Spring Shell 4.x |
+| Component | Spring Shell 3.3.x, legacy annotations | Spring Shell 4.x |
 | --- | --- | --- |
-| Command class | `@ShellComponent` | Bean Spring, thường là `@Component`. |
-| Method command | `@ShellMethod` | `@Command`. |
-| Tham số có tên | `@ShellOption`; tham số thường được suy ra thành option theo tên tham số | `@Option`. |
-| Argument vị trí | Legacy model không có cách khai báo positional argument rõ như mô hình mới | `@Argument(index = ...)`. |
-| Nhiều argument còn lại | Thường dùng option kiểu mảng với arity | `@Arguments` trên array hoặc collection. |
-| Alias option | Có thể khai báo nhiều tên trong mảng `value` | Một `shortName` và một `longName` cho mỗi option. |
-| Arity option | Có thể điều khiển số token option nhận | `@Option` không còn thuộc tính arity. |
+| Command class | `@ShellComponent` | Spring bean, typically `@Component`. |
+| Command method | `@ShellMethod` | `@Command`. |
+| Named parameter | `@ShellOption`; parameters often inferred as options by parameter name | `@Option`. |
+| Positional argument | Legacy model lacks an explicit positional argument annotation like the new model | `@Argument(index = ...)`. |
+| Remaining multiple arguments | Often used an array-typed option with arity | `@Arguments` on an array or collection. |
+| Option aliases | Multiple names could be declared in the `value` array | One `shortName` and one `longName` per option. |
+| Option arity | Could control how many tokens an option accepts | `@Option` no longer has an arity attribute. |
 
-Spring Shell 4.x đã loại bỏ các legacy annotation `@ShellComponent`, `@ShellMethod`, `@ShellOption` và các annotation liên quan. Mô hình mới dùng `@Command`, `@Option`, `@Argument` và `@Arguments` trong package `org.springframework.shell.core.command.annotation`.
+Spring Shell 4.x removed the legacy annotations `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and related annotations. The new model uses `@Command`, `@Option`, `@Argument`, and `@Arguments` in package `org.springframework.shell.core.command.annotation`.
 
-Một điểm cần phân biệt: Spring Shell 3.x có `position(int)` trong programmatic `CommandRegistration` để ánh xạ token positional chưa được nhận diện vào một option. Đây là quy tắc binding của option theo vị trí, không phải annotation `@Argument` trên tham số method. Trong 4.x, `@Argument(index = ...)` biểu diễn positional argument trực tiếp và dễ đọc hơn.
+One distinction to note: Spring Shell 3.x had `position(int)` in programmatic `CommandRegistration` to map unrecognized positional tokens onto an option. That was a positional binding rule for an option, not an `@Argument` annotation on a method parameter. In 4.x, `@Argument(index = ...)` expresses positional arguments directly and more clearly.
 
-### Ví dụ khác biệt giữa tham số có tên và tham số theo vị trí
+### Example Difference Between Named Parameters and Positional Parameters
 
-Trong legacy model 3.3.x, tham số phương thức thường được dùng như một option có tên theo tên tham số:
+In the 3.3.x legacy model, method parameters were commonly used as named options matching the parameter name:
 
 ```java
 @ShellComponent
@@ -49,13 +49,13 @@ class GreetingCommands {
 }
 ```
 
-Lệnh được gọi với tên tham số:
+The command is invoked with the parameter name:
 
 ```text
 greet --name Alice
 ```
 
-Trong Spring Shell 4.x, khai báo rõ dữ liệu nào là argument và dữ liệu nào là option:
+In Spring Shell 4.x, explicitly declare which data is an argument and which is an option:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -76,7 +76,7 @@ class GreetingCommands {
 }
 ```
 
-Các cách gọi tương ứng:
+Corresponding invocations:
 
 ```text
 greet Alice
@@ -84,21 +84,21 @@ greet --uppercase Alice
 greet Alice --uppercase
 ```
 
-Trong 4.x, `@Argument(index = 0)` xác định argument vị trí đầu tiên; `@Option` xác định option có tên. Không nên chuyển một tham số legacy sang `@Argument` chỉ vì tên Java của nó giống một danh từ. Trước tiên cần xem người dùng đang truyền dữ liệu theo dạng `--name value` hay `command value`.
+In 4.x, `@Argument(index = 0)` specifies the first positional argument; `@Option` specifies a named option. Do not convert a legacy parameter to `@Argument` just because its Java name looks like a noun. First check whether users currently pass the data as `--name value` or `command value`.
 
-## Cú pháp option và argument trong parser 4.x
+## Option and Argument Syntax in the 4.x Parser
 
-Parser mặc định của Spring Shell 4.x hỗ trợ:
+The default Spring Shell 4.x parser supports:
 
-| Dạng | Ví dụ |
+| Form | Example |
 | --- | --- |
-| Option dài dùng dấu cách | `--format csv` |
-| Option dài dùng dấu bằng | `--format=csv` |
-| Option ngắn dùng dấu cách | `-f csv` |
-| Option ngắn dùng dấu bằng | `-f=csv` |
-| Argument vị trí | `report.csv` |
+| Long option with space | `--format csv` |
+| Long option with equals sign | `--format=csv` |
+| Short option with space | `-f csv` |
+| Short option with equals sign | `-f=csv` |
+| Positional argument | `report.csv` |
 
-Option và argument có thể xuất hiện theo nhiều thứ tự. Argument được đánh chỉ số từ `0` trong nhóm argument. Ví dụ:
+Options and arguments can appear in various orders. Arguments are indexed from `0` within the argument group. Example:
 
 ```text
 deploy release staging --version 2.4.0 --dry-run
@@ -106,54 +106,54 @@ deploy release --dry-run staging --version=2.4.0
 deploy release --version=2.4.0 staging --dry-run
 ```
 
-Các dạng trên có thể được phân tích theo cùng một tập dữ liệu: argument môi trường `staging`, option `version` và Boolean option `dry-run`.
+All forms above parse into the same dataset: environment argument `staging`, option `version`, and Boolean option `dry-run`.
 
-Một số quy tắc cần nhớ:
+Rules to remember:
 
-- Short option chỉ gồm một ký tự.
-- Không hỗ trợ gộp nhiều short option như `-abc`.
-- Option thông thường cần một giá trị.
-- Boolean option có thể dùng dạng flag không có giá trị hoặc nhận `true`/`false` tường minh.
-- Ưu tiên option có tên khi có nhiều argument hoặc subcommand để tránh mơ hồ.
+- A short option consists of a single character.
+- Clustering multiple short options like `-abc` is not supported.
+- Regular options require a value.
+- Boolean options can be used as flags without a value or take an explicit `true`/`false`.
+- Prefer named options when there are many arguments or subcommands to avoid ambiguity.
 
-### Quoting và escaping
+### Quoting and Escaping
 
-Token có khoảng trắng phải được đặt trong dấu nháy đơn hoặc nháy kép:
+Tokens with whitespace must be wrapped in single or double quotes:
 
 ```text
 report create --name "Monthly sales report"
 report create --name='Monthly sales report'
 ```
 
-Parser bỏ dấu nháy bao ngoài, nên giá trị nhận được là `Monthly sales report`. Có thể dùng loại dấu nháy còn lại bên trong giá trị:
+The parser strips the outer quotes, so the received value is `Monthly sales report`. The other quote style can be used inside a value:
 
 ```text
 message send --text "I'm ready"
 message send --text 'He said "Ready"'
 ```
 
-Nếu cần dùng chính dấu nháy bao ngoài bên trong giá trị, escape bằng backslash. Backslash literal bên trong quoted value cũng cần escape:
+If you need to include the outer quote character inside a value, escape it with a backslash. Literal backslashes inside quoted values also need escaping:
 
 ```text
 message send --text "He said \"Ready\""
 path show --value "C:\\work\\reports"
 ```
 
-Quote không cân bằng bị parser từ chối. Khi nâng cấp, nên kiểm tra script có chứa đường dẫn Windows, dấu nháy lồng nhau hoặc nội dung có khoảng trắng.
+Unbalanced quotes are rejected by the parser. When upgrading, test scripts containing Windows paths, nested quotes, or content with whitespace.
 
-## Arity của option trong Spring Shell 3.3.x
+## Option Arity in Spring Shell 3.3.x
 
-Arity mô tả số token mà một option nhận. Trong 3.3.x, `CommandRegistration` và annotation model mới hỗ trợ các mức sau:
+Arity describes how many tokens an option consumes. In 3.3.x, `CommandRegistration` and the new annotation model supported these levels:
 
-| `OptionArity` | Số token tối thiểu | Số token tối đa |
+| `OptionArity` | Minimum tokens | Maximum tokens |
 | --- | ---: | ---: |
 | `ZERO` | 0 | 0 |
 | `ZERO_OR_ONE` | 0 | 1 |
 | `EXACTLY_ONE` | 1 | 1 |
-| `ZERO_OR_MORE` | 0 | Không giới hạn thực tế |
-| `ONE_OR_MORE` | 1 | Không giới hạn thực tế |
+| `ZERO_OR_MORE` | 0 | Effectively unlimited |
+| `ONE_OR_MORE` | 1 | Effectively unlimited |
 
-Ví dụ trong annotation model 3.3.x:
+Example in the 3.3.x annotation model:
 
 ```java
 import org.springframework.shell.command.CommandRegistration.OptionArity;
@@ -168,7 +168,7 @@ String export(
 }
 ```
 
-Với programmatic registration, có thể đặt min/max trực tiếp:
+With programmatic registration, min/max could be set directly:
 
 ```java
 import org.springframework.shell.command.CommandRegistration;
@@ -183,57 +183,57 @@ CommandRegistration.builder()
     .build();
 ```
 
-Legacy annotation `@ShellOption` chỉ cho phép khai báo arity tối đa qua `arity`; nó không hỗ trợ đặt min riêng. Annotation model mới của 3.3.x có `arityMin` và `arityMax`, còn programmatic API có thể dùng `arity(min, max)` hoặc `OptionArity`.
+Legacy annotation `@ShellOption` only allowed setting maximum arity via `arity`; it did not support setting a separate min. The new 3.3.x annotation model has `arityMin` and `arityMax`, while the programmatic API can use `arity(min, max)` or `OptionArity`.
 
-Khi arity không khớp, parser có thể báo thiếu hoặc thừa giá trị. Ví dụ option yêu cầu tối thiểu một và tối đa hai giá trị:
+When arity does not match, the parser can report missing or excess values. For example, an option requiring at least one and at most two values:
 
 ```text
 files --items
 ```
 
-Không đủ giá trị. Hai dạng sau hợp lệ:
+Not enough values. The following two forms are valid:
 
 ```text
 files --items one
 files --items one two
 ```
 
-Ba giá trị vượt giới hạn:
+Three values exceed the limit:
 
 ```text
 files --items one two three
 ```
 
-## Arity sau khi chuyển sang Spring Shell 4.x
+## Arity After Migrating to Spring Shell 4.x
 
-Trong mô hình 4.x, `@Option` không còn thuộc tính `arity`, `arityMin` hoặc `arityMax`. Option có tên được dùng cho một giá trị; dữ liệu nhiều giá trị nên chuyển thành positional arguments.
+In the 4.x model, `@Option` no longer has `arity`, `arityMin`, or `arityMax` attributes. Named options are used for single values; multi-valued data should be converted to positional arguments.
 
-Spring Shell 4.x cung cấp hai annotation:
+Spring Shell 4.x provides two annotations:
 
-| Annotation | Dùng cho | Kiểu tham số |
+| Annotation | Used for | Parameter type |
 | --- | --- | --- |
-| `@Argument(index = n)` | Một argument ở vị trí xác định | Một kiểu dữ liệu đơn. |
-| `@Arguments` | Một tập hợp argument còn lại | Array hoặc collection như `List`/`Set`. |
+| `@Argument(index = n)` | One argument at a fixed position | A single data type. |
+| `@Arguments` | A collection of remaining arguments | Array or collection such as `List`/`Set`. |
 
-`@Arguments` mặc định thu thập tất cả argument còn lại. Từ Spring Shell 4.0.2, thuộc tính `arity` cho phép đặt số lượng tối đa được thu thập. Thuộc tính này không biểu diễn min/max như `OptionArity`; nếu cần ít nhất hoặc chính xác một số phần tử, ứng dụng phải tự kiểm tra kích thước collection.
+`@Arguments` collects all remaining arguments by default. Starting in Spring Shell 4.0.2, the `arity` attribute sets the maximum number of elements collected. This attribute does not express min/max like `OptionArity`; if at least or exactly some number of elements is needed, the application must validate collection size itself.
 
-Ví dụ:
+Example:
 
 ```java
 @Command(name = "files inspect")
 String inspect(@Arguments(arity = 3) List<String> paths) {
     if (paths.isEmpty()) {
-        throw new IllegalArgumentException("Cần ít nhất một đường dẫn");
+        throw new IllegalArgumentException("At least one path is required");
     }
     return String.join(", ", paths);
 }
 ```
 
-Ở đây `arity = 3` đặt giới hạn tối đa ba argument; nó không tự yêu cầu đúng ba phần tử. Kiểm tra tối thiểu hoặc chính xác phải nằm trong validation của command/service.
+Here `arity = 3` sets a maximum limit of three arguments; it does not automatically require three elements. Minimum or exact count checks must reside in command/service validation.
 
-## Chuyển option nhiều giá trị thành @Arguments
+## Migrating Multi-Valued Options to @Arguments
 
-Một trường hợp thường gặp là command xóa nhiều file. Trong 3.3.x, danh sách file có thể được khai báo như option nhận nhiều token:
+A common case is a command deleting multiple files. In 3.3.x, the file list could be declared as an option accepting multiple tokens:
 
 ```java
 import java.util.Arrays;
@@ -250,20 +250,20 @@ class FileCommands {
             @ShellOption(value = {"-f", "--force"}) boolean force,
             @ShellOption(value = "--files", arity = 2) String[] files) {
         if (files.length != 2) {
-            throw new IllegalArgumentException("Cần truyền đúng hai file");
+            throw new IllegalArgumentException("Exactly two files are required");
         }
         return "force=" + force + ", files=" + Arrays.toString(files);
     }
 }
 ```
 
-Cách gọi 3.3.x:
+3.3.x invocation:
 
 ```text
 rm --files report.csv archive.zip --force
 ```
 
-Trong 4.x, chuyển danh sách file thành positional arguments:
+In 4.x, convert the file list to positional arguments:
 
 ```java
 import java.util.List;
@@ -281,86 +281,86 @@ class FileCommands {
             @Option(shortName = 'f', longName = "force") boolean force,
             @Arguments(arity = 2) List<String> files) {
         if (files.size() != 2) {
-            throw new IllegalArgumentException("Cần truyền đúng hai file");
+            throw new IllegalArgumentException("Exactly two files are required");
         }
         return "force=" + force + ", files=" + files;
     }
 }
 ```
 
-Cách gọi 4.x:
+4.x invocation:
 
 ```text
 rm --force report.csv archive.zip
 rm report.csv archive.zip --force
 ```
 
-Lệnh mới thể hiện hai loại dữ liệu rõ hơn: `--force` là option điều khiển, còn các file là đối tượng được thao tác nên là argument. Nếu cần giới hạn tối đa hai file, `@Arguments(arity = 2)` thực hiện giới hạn đó; phần kiểm tra đúng hai file vẫn do command hoặc service đảm nhiệm.
+The new command separates the two data kinds more clearly: `--force` is a control option, while the files are the operated targets and thus arguments. If you need to cap at two files, `@Arguments(arity = 2)` enforces that limit; verifying exactly two files remains the responsibility of the command or service.
 
-Nếu nghiệp vụ bắt buộc danh sách phải gắn với một option có tên vì tương thích giao diện bên ngoài, hãy cân nhắc thiết kế command khác hoặc custom parser. Không cố chuyển `arity` của option cũ sang một thuộc tính không còn tồn tại trên `@Option`.
+If business requirements dictate that the list must stay attached to a named option for external interface compatibility, consider an alternative command design or a custom parser. Do not try to move the old option `arity` onto an attribute that no longer exists on `@Option`.
 
-## Alias option thay đổi trong 4.x
+## Option Alias Changes in 4.x
 
-Trong 3.3.x, option có thể khai báo nhiều tên. Ví dụ legacy annotation:
+In 3.3.x, an option could declare multiple names. Legacy annotation example:
 
 ```java
 @ShellOption(value = {"-f", "--force", "--yes"}) boolean force
 ```
 
-Hoặc annotation model mới 3.3.x có thể khai báo nhiều short/long names trong các mảng tương ứng.
+Or the new 3.3.x annotation model could declare multiple short/long names in their respective arrays.
 
-Trong 4.x, `@Option` chỉ có một `shortName` và một `longName`:
+In 4.x, `@Option` has only one `shortName` and one `longName`:
 
 ```java
 @Option(shortName = 'f', longName = "force") boolean force
 ```
 
-Do đó, `-f` và `--force` vẫn cùng trỏ đến một option, nhưng alias thứ ba như `--yes` không còn khai báo trực tiếp trong annotation. Migration cần:
+Thus, `-f` and `--force` still point to the same option, but a third alias such as `--yes` can no longer be declared directly in the annotation. Migration requires:
 
-1. Chọn một tên ngắn và một tên dài làm tên chuẩn.
-2. Cập nhật script, tài liệu và automation dùng alias cũ.
-3. Nếu phải giữ nhiều alias tương thích, cân nhắc cung cấp `CommandParser` tùy chỉnh để chuẩn hóa alias cũ sang tên chuẩn trước khi binding.
+1. Selecting one short name and one long name as the canonical names.
+2. Updating scripts, documentation, and automation that use the old alias.
+3. If multiple aliases must remain compatible, consider providing a custom `CommandParser` to normalize old aliases to the canonical name before binding.
 
-Thuộc tính `label` của option cũng đã bị loại bỏ. Trong 3.x, label chỉ được dùng cho chuỗi help; khi chuyển sang 4.x, chuyển nội dung cần hiển thị sang `description`.
+The option's `label` attribute has also been removed. In 3.x, label was only used in help text; when moving to 4.x, move display details into `description`.
 
-## Quy tắc Boolean trong 3.3.x
+## Boolean Rules in 3.3.x
 
-Boolean thường được dùng làm flag. Spring Shell 3.3.x phân biệt primitive `boolean` và wrapper `Boolean`:
+Booleans are commonly used as flags. Spring Shell 3.3.x distinguishes primitive `boolean` from wrapper `Boolean`:
 
-| Khai báo | Khi không truyền option và không có default | Khi có flag | Khi truyền giá trị |
+| Declaration | When option omitted and no default | When flag present | When value passed |
 | --- | --- | --- | --- |
-| `boolean` | `false` | `true` | Có thể truyền `true`/`false` theo cấu hình arity phù hợp. |
-| `Boolean` | `null` | `true` | `true` hoặc `false`. |
-| Có `defaultValue` | Giá trị default khi vắng mặt | Phụ thuộc cách khai báo arity/flag | Dùng test để xác nhận cú pháp flag và giá trị tường minh của command. |
+| `boolean` | `false` | `true` | Can pass `true`/`false` depending on appropriate arity config. |
+| `Boolean` | `null` | `true` | `true` or `false`. |
+| With `defaultValue` | Default value when absent | Depends on arity/flag configuration | Write tests to confirm the command's flag and explicit-value syntax. |
 
-Tài liệu Types của 3.3.x minh họa `Boolean` không có default nhận `null` khi vắng mặt, `--arg4` nhận `true`, còn `--arg4 false` nhận `false`. Với primitive `boolean`, giá trị mặc định của Java là `false`.
+The 3.3.x Types documentation illustrates that `Boolean` without a default receives `null` when absent, `--arg4` receives `true`, and `--arg4 false` receives `false`. For primitive `boolean`, Java's default value is `false`.
 
-Trong legacy `@ShellOption`, `arity` mặc định dùng heuristic: tham số Boolean có arity `0`, kiểu khác thường là `1`. Tài liệu Types 3.3.x cũng minh họa `Boolean` có thể nhận cả flag `--arg4` lẫn giá trị tường minh `--arg4 false`. Nếu command phụ thuộc vào cách kết hợp default, flag và giá trị tường minh, hãy giữ các trường hợp đó trong test khi nâng cấp; có thể đặt `arity = 1` khi muốn buộc option nhận một token theo cấu hình legacy.
+In legacy `@ShellOption`, default `arity` uses a heuristic: Boolean parameters have arity `0`, while other types usually have `1`. The 3.3.x Types documentation also shows `Boolean` can accept both flag `--arg4` and explicit value `--arg4 false`. If a command relies on combining defaults, flags, and explicit values, preserve those cases in tests when upgrading; you can set `arity = 1` if you want to force the option to accept one token in legacy config.
 
-## Quy tắc Boolean trong parser 4.x
+## Boolean Rules in the 4.x Parser
 
-Trong Spring Shell 4.x, option kiểu `boolean` hoặc `Boolean` có thể dùng không kèm giá trị:
+In Spring Shell 4.x, options of type `boolean` or `Boolean` can be used without a value:
 
 ```text
 deploy release staging --dry-run
 ```
 
-`--dry-run` được hiểu là `true`. Giá trị tường minh cũng được hỗ trợ:
+`--dry-run` is interpreted as `true`. Explicit values are also supported:
 
 ```text
 deploy release staging --dry-run=false
 deploy release --dry-run false staging
 ```
 
-Trong dạng có dấu cách, parser chỉ tiêu thụ token kế tiếp làm giá trị Boolean nếu token đó là `true` hoặc `false`, không phân biệt hoa thường. Nếu token kế tiếp không phải hai giá trị này, nó vẫn là argument:
+In the space-separated form, the parser only consumes the next token as the Boolean value if that token is `true` or `false`, case-insensitively. If the next token is neither of those values, it remains an argument:
 
 ```text
 deploy release --dry-run staging
 ```
 
-Ở đây `--dry-run` là `true`; `staging` vẫn là argument môi trường. Quy tắc này giúp phân biệt Boolean flag với argument theo vị trí.
+Here `--dry-run` is `true`; `staging` remains the environment argument. This rule distinguishes Boolean flags from positional arguments.
 
-Ví dụ command:
+Example command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -380,9 +380,9 @@ String release(
 }
 ```
 
-Với khai báo trên:
+With the declaration above:
 
-| Lệnh | `environment` | `dryRun` |
+| Command | `environment` | `dryRun` |
 | --- | --- | --- |
 | `deploy release staging` | `staging` | `false` |
 | `deploy release staging --dry-run` | `staging` | `true` |
@@ -390,119 +390,119 @@ Với khai báo trên:
 | `deploy release --dry-run=false staging` | `staging` | `false` |
 | `deploy release --dry-run false staging` | `staging` | `false` |
 
-Nếu cần trạng thái ba giá trị (không truyền, true, false), dùng `Boolean` thay vì primitive và không đặt default nếu `null` có ý nghĩa nghiệp vụ. Nếu chỉ cần flag bật/tắt, primitive `boolean` với default rõ ràng thường dễ hiểu hơn.
+If you need a three-state value (omitted, true, false), use `Boolean` instead of the primitive and do not set a default if `null` carries business meaning. If you only need an on/off flag, primitive `boolean` with an explicit default is usually clearer.
 
-### Chú ý phiên bản vá 4.0.x
+### Patch Version Notes for 4.0.x
 
-Quy tắc Boolean đã có một số lỗi trong các bản đầu của 4.0.x:
+Boolean rules had several bugs in early 4.0.x releases:
 
-| Phiên bản | Ghi nhận | Khuyến nghị |
+| Version | Notes | Recommendation |
 | --- | --- | --- |
-| 4.0.0 | Một số primitive option không nhận được khi thiếu giá trị tường minh. | Không dùng hành vi của bản đầu làm chuẩn cho parser hiện tại. |
-| 4.0.1 | Cải thiện parser để chấp nhận Boolean option không có giá trị; vẫn có lỗi trong trường hợp Boolean đi cùng argument hoặc subcommand. | Kiểm tra kỹ lệnh có cả flag và positional argument. |
-| 4.0.2 | Sửa Boolean flag không có value trong subcommand và Boolean option không value khi có argument. | Đây là mốc sửa các lỗi parser Boolean quan trọng. |
-| 4.0.4 | Sửa xử lý escaped quote trong `DefaultCommandParser`. | Vẫn nên kiểm thử script có quote lồng nhau sau khi nâng cấp. |
+| 4.0.0 | Some primitive options failed to resolve when missing an explicit value. | Do not treat early release behavior as representative of the current parser. |
+| 4.0.1 | Improved parser to accept Boolean options without values; bugs remained when Booleans appeared alongside arguments or subcommands. | Thoroughly test commands combining flags and positional arguments. |
+| 4.0.2 | Fixed valueless Boolean flags in subcommands and valueless Boolean options when arguments are present. | This is the milestone fixing critical Boolean parser bugs. |
+| 4.0.4 | Fixed escaped quote handling in `DefaultCommandParser`. | Still test scripts with nested quotes after upgrading. |
 
-Khi ứng dụng cần bare Boolean flag cùng subcommand hoặc argument, nên dùng patch release đã có các bản sửa này và chạy test trên đúng phiên bản dependency thực tế. Không kết luận parser hoạt động chỉ từ một test đơn giản không có argument.
+When an application needs bare Boolean flags alongside subcommands or arguments, use a patch release containing these fixes and run tests against the exact actual dependency version. Do not conclude the parser works from a simple test without arguments.
 
-## Khác biệt về parser và khả năng tùy chỉnh
+## Parser Differences and Customizability
 
-Spring Shell 4.x cung cấp API `CommandParser` mới. Parser mặc định hỗ trợ cú pháp option/argument được mô tả ở trên. Nếu hệ thống cần giữ một cú pháp riêng hoặc cần chuẩn hóa alias cũ, có thể triển khai `CommandParser` và đăng ký implementation thành bean trong application context.
+Spring Shell 4.x provides a new `CommandParser` API. The default parser supports the option/argument syntax described above. If a system must preserve a custom syntax or normalize old aliases, you can implement `CommandParser` and register the implementation as a bean in the application context.
 
-Chỉ nên thay parser khi có yêu cầu tương thích cụ thể. Parser tùy chỉnh phải giữ nhất quán các quy tắc:
+Only replace the parser when there is a concrete compatibility requirement. A custom parser must consistently preserve these rules:
 
-- Nhận diện tên command và subcommand.
-- Phân biệt option có tên với argument vị trí.
-- Xử lý token giá trị option, bao gồm Boolean.
-- Xử lý quoting và escaping.
-- Báo lỗi khi thiếu giá trị, thừa giá trị hoặc cú pháp không hợp lệ.
-- Không làm thay đổi ý nghĩa của script đã phát hành mà không có kế hoạch migration.
+- Recognizing command and subcommand names.
+- Distinguishing named options from positional arguments.
+- Handling option value tokens, including Booleans.
+- Handling quoting and escaping.
+- Reporting errors for missing values, extra values, or invalid syntax.
+- Not altering the semantics of published scripts without a migration plan.
 
-Nếu chỉ cần thêm một alias hoặc chuyển option nhiều giá trị sang argument, hãy cân nhắc cập nhật command và script trước khi tự viết parser mới. Parser tùy chỉnh làm tăng trách nhiệm kiểm thử và bảo trì cú pháp.
+If you only need to add an alias or convert a multi-valued option to arguments, consider updating commands and scripts before writing a new parser. A custom parser increases syntax testing and maintenance responsibility.
 
-## Quy trình migration đề xuất
+## Recommended Migration Workflow
 
-1. **Liệt kê command hiện có:** ghi lại tên command, option, alias, kiểu dữ liệu, default và script đang sử dụng.
-2. **Phân loại từng tham số:** đánh dấu dữ liệu là option có tên, một argument vị trí hay danh sách argument.
-3. **Ghi lại arity:** xác định option cũ nhận 0, 1 hoặc nhiều token; kiểm tra min/max có được dùng không.
-4. **Chuyển annotation:** thay legacy annotation bằng `@Command`, `@Option`, `@Argument` hoặc `@Arguments`.
-5. **Chuẩn hóa alias:** giữ một short name và một long name; cập nhật alias bổ sung trong script hoặc custom parser nếu cần.
-6. **Xử lý Boolean:** quyết định primitive/wrapper, default và cú pháp flag/giá trị tường minh.
-7. **Cập nhật script:** chuyển multi-value option thành positional arguments và cập nhật các lệnh dùng alias cũ.
-8. **Chạy test ma trận:** kiểm tra parser, binding, Boolean, arity, quoting và command output.
-9. **Nâng cấp theo baseline:** migration guide khuyến nghị nâng ứng dụng lên Spring Shell 3.4.x mới nhất trước khi chuyển sang 4.x; Spring Shell 4.x yêu cầu nền Spring Framework 7 và Spring Boot 4 khi dùng Boot.
+1. **Inventory existing commands:** record command names, options, aliases, data types, defaults, and scripts in use.
+2. **Classify every parameter:** mark data as a named option, a single positional argument, or an argument list.
+3. **Document arity:** identify whether old options accepted 0, 1, or multiple tokens; check if min/max were used.
+4. **Migrate annotations:** replace legacy annotations with `@Command`, `@Option`, `@Argument`, or `@Arguments`.
+5. **Standardize aliases:** keep one short name and one long name; update extra aliases in scripts or use a custom parser if required.
+6. **Handle Booleans:** decide primitive vs. wrapper, defaults, and flag/explicit-value syntax.
+7. **Update scripts:** convert multi-value options to positional arguments and update invocations using old aliases.
+8. **Run test matrix:** test parser, binding, Booleans, arity, quoting, and command output.
+9. **Upgrade along baseline:** the migration guide recommends upgrading to the latest Spring Shell 3.4.x before moving to 4.x; Spring Shell 4.x requires Spring Framework 7 and Spring Boot 4 when using Boot.
 
-## Ma trận kiểm thử sau migration
+## Post-Migration Test Matrix
 
-Ít nhất nên kiểm thử các trường hợp sau trên đúng phiên bản Spring Shell 4.x mà ứng dụng sẽ phát hành:
+At a minimum, test the following cases on the exact Spring Shell 4.x version the application will ship:
 
-| Nhóm | Input cần kiểm tra | Kết quả mong đợi |
+| Category | Input to test | Expected result |
 | --- | --- | --- |
-| Named option | `--format csv` | Giá trị option là `csv`. |
-| Option bằng dấu `=` | `--format=csv` | Kết quả giống dạng dấu cách. |
-| Short option | `-f csv` | Binding đúng short name. |
-| Positional argument | `deploy release staging` | Argument index 0 là `staging`. |
-| Option sau argument | `deploy release staging --dry-run` | Argument và Boolean đều đúng. |
-| Boolean bare flag | `--dry-run` | Boolean là `true`. |
-| Boolean false tường minh | `--dry-run=false` | Boolean là `false`. |
-| Boolean dạng dấu cách | `--dry-run false staging` | `false` được tiêu thụ làm Boolean; `staging` vẫn là argument. |
-| Boolean theo sau bởi token khác | `--dry-run staging` | `staging` không bị tiêu thụ làm Boolean. |
-| Nhiều argument | `rm file1 file2 --force` | Collection chứa hai file. |
-| Vượt arity tối đa | Truyền quá số phần tử `@Arguments(arity = n)` | Parser không thu thập vượt giới hạn đã đặt; phần token dư phải được xử lý hoặc báo lỗi theo khai báo command. |
-| Quoting | `--name "Monthly sales report"` | Giá trị giữ nguyên khoảng trắng. |
-| Escaped quote | `--message "He said \"Hi\""` | Giá trị nhận được chứa dấu nháy literal. |
-| Alias cũ | Dùng alias bổ sung từng tồn tại trong 3.x | Được cập nhật hoặc chuẩn hóa theo chính sách tương thích. |
+| Named option | `--format csv` | Option value is `csv`. |
+| Equals-sign option | `--format=csv` | Same result as space-separated form. |
+| Short option | `-f csv` | Binds accurately to short name. |
+| Positional argument | `deploy release staging` | Argument index 0 is `staging`. |
+| Option after argument | `deploy release staging --dry-run` | Both argument and Boolean are accurate. |
+| Boolean bare flag | `--dry-run` | Boolean is `true`. |
+| Explicit Boolean false | `--dry-run=false` | Boolean is `false`. |
+| Space-separated Boolean | `--dry-run false staging` | `false` is consumed as Boolean; `staging` remains an argument. |
+| Boolean followed by another token | `--dry-run staging` | `staging` is not consumed as Boolean. |
+| Multiple arguments | `rm file1 file2 --force` | Collection contains two files. |
+| Exceeding max arity | Pass more elements than `@Arguments(arity = n)` | Parser does not collect past the set limit; remaining tokens must be handled or rejected per command declaration. |
+| Quoting | `--name "Monthly sales report"` | Value preserves spaces. |
+| Escaped quote | `--message "He said \"Hi\""` | Received value contains literal quotes. |
+| Old alias | Use extra alias that existed in 3.x | Updated or normalized according to compatibility policy. |
 
-Test nên chạy qua `ShellTestClient` hoặc test API tương ứng của phiên bản 4.x để xác nhận parser, command registry và argument binding cùng hoạt động. Gọi trực tiếp method Java không kiểm tra được cách parser tách token.
+Tests should run through `ShellTestClient` or the corresponding 4.x test API to verify that the parser, command registry, and argument binding work together. Calling Java methods directly does not test how the parser tokenizes input.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `@ShellOption` không biên dịch trong 4.x | Legacy annotations đã bị loại bỏ. | Chuyển sang `@Option`, `@Argument` hoặc `@Arguments`. |
-| Tham số không còn nhận bằng `--name value` | Tham số đã chuyển thành positional `@Argument`. | Nếu cần giữ cú pháp có tên, dùng `@Option`; nếu muốn positional, cập nhật script. |
-| Option cũ có nhiều alias nhưng chỉ một alias còn hoạt động | `@Option` 4.x chỉ có một short name và một long name. | Chọn tên chuẩn, cập nhật script hoặc dùng custom parser cho alias cần giữ. |
-| `arity` không còn tồn tại trên `@Option` | Option arity đã bị loại bỏ trong 4.x. | Chuyển danh sách nhiều giá trị sang `@Arguments`. |
-| `@Arguments(arity = 2)` vẫn chấp nhận ít hơn hai phần tử | `arity` của `@Arguments` là giới hạn tối đa, không phải min/max. | Kiểm tra kích thước collection trong validation. |
-| Boolean flag không hoạt động cùng subcommand/argument ở 4.0.0/4.0.1 | Lỗi parser ở các bản đầu 4.x. | Dùng patch có bản sửa và kiểm thử trên phiên bản thực tế. |
-| Token `staging` bị hiểu thành Boolean | Dùng cú pháp hoặc custom parser khác với quy tắc mặc định. | Kiểm tra Boolean token; chỉ `true`/`false` mới được tiêu thụ làm giá trị Boolean. |
-| `--verbose` không bật cờ | Giá trị mặc định hoặc kiểu tham số không phải Boolean. | Dùng `boolean`/`Boolean`, đặt default rõ ràng và kiểm tra annotation. |
-| Không phân biệt được vắng mặt với false | Dùng primitive `boolean` khi cần trạng thái ba giá trị. | Dùng `Boolean` và xử lý `null` như trạng thái không truyền. |
-| `-abc` không được nhận | Parser không hỗ trợ gộp short option. | Viết `-a -b -c` hoặc dùng long option. |
-| Script có quote không đóng bị lỗi | Parser mới kiểm tra quote/escape nghiêm ngặt. | Sửa quoting và thêm test cho script có dấu nháy lồng nhau. |
+| `@ShellOption` does not compile in 4.x | Legacy annotations were removed. | Migrate to `@Option`, `@Argument`, or `@Arguments`. |
+| Parameter no longer accepted via `--name value` | Parameter was converted to positional `@Argument`. | Use `@Option` to preserve named syntax; update scripts if positional is desired. |
+| Old option had multiple aliases but only one works | `@Option` 4.x has only one short name and one long name. | Choose canonical names, update scripts, or use a custom parser for aliases to retain. |
+| `arity` no longer exists on `@Option` | Option arity was removed in 4.x. | Convert multi-value lists to `@Arguments`. |
+| `@Arguments(arity = 2)` still accepts fewer than two elements | `arity` on `@Arguments` is a maximum limit, not min/max. | Validate collection size in command validation. |
+| Boolean flag fails with subcommand/argument in 4.0.0/4.0.1 | Parser bug in early 4.x releases. | Use a patch containing the fix and test on the real version. |
+| Token `staging` interpreted as Boolean | Using custom syntax or parser differing from default rules. | Check Boolean tokens; only `true`/`false` should be consumed as Boolean values. |
+| `--verbose` does not enable flag | Default value or parameter type is not Boolean. | Use `boolean`/`Boolean`, set clear defaults, and check annotations. |
+| Cannot distinguish omitted from false | Using primitive `boolean` when a three-state value is needed. | Use `Boolean` and treat `null` as omitted. |
+| `-abc` is not recognized | Parser does not support clustered short options. | Write `-a -b -c` or use long options. |
+| Script with unclosed quote fails | New parser checks quotes/escapes strictly. | Fix quoting and add tests for scripts with nested quotes. |
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Đã phân loại mọi tham số thành option, argument đơn hoặc collection argument.
-- [ ] Đã chuyển `@ShellComponent`, `@ShellMethod`, `@ShellOption` sang annotation 4.x.
-- [ ] Đã thay tham số legacy mặc định theo tên thành `@Option` hoặc `@Argument` phù hợp.
-- [ ] Đã thay multi-value option bằng `@Arguments` khi phù hợp.
-- [ ] Đã kiểm tra lại arity: giới hạn tối đa và số lượng tối thiểu.
-- [ ] Đã kiểm tra tất cả alias short/long và script cũ.
-- [ ] Mỗi `@Option` có tối đa một short name và một long name.
-- [ ] Đã kiểm tra Boolean primitive, wrapper, default và explicit false.
-- [ ] Đã kiểm tra Boolean flag cùng argument và subcommand trên patch 4.x mục tiêu.
-- [ ] Đã kiểm tra option có dấu `=` và dấu cách.
-- [ ] Đã kiểm tra quoting, escaping và token có khoảng trắng.
-- [ ] Đã chạy command test qua shell parser, không chỉ gọi method trực tiếp.
-- [ ] Đã cập nhật help, tài liệu và script theo cú pháp mới.
+- [ ] Classified every parameter as option, single argument, or collection argument.
+- [ ] Migrated `@ShellComponent`, `@ShellMethod`, and `@ShellOption` to 4.x annotations.
+- [ ] Replaced legacy name-inferred parameters with `@Option` or `@Argument` as appropriate.
+- [ ] Replaced multi-value options with `@Arguments` where appropriate.
+- [ ] Re-verified arity: maximum cap and minimum count.
+- [ ] Checked all short/long aliases and old scripts.
+- [ ] Each `@Option` has at most one short name and one long name.
+- [ ] Verified primitive Boolean, wrapper, defaults, and explicit false.
+- [ ] Tested Boolean flags alongside arguments and subcommands on target 4.x patch.
+- [ ] Tested options with `=` and with spaces.
+- [ ] Tested quoting, escaping, and tokens with spaces.
+- [ ] Ran command tests through the shell parser, not just direct method calls.
+- [ ] Updated help, documentation, and scripts for the new syntax.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong Spring Shell 3.3.x, option có thể có nhiều alias và arity điều khiển số token mà option nhận. Legacy `@ShellOption` chỉ đặt được arity tối đa; annotation model mới có min/max. Trong 4.x, `@Option` chỉ khai báo một short name và một long name, không còn option arity. Dữ liệu nhiều giá trị nên chuyển thành `@Arguments` trên array/collection; `@Arguments.arity` từ 4.0.2 là giới hạn tối đa, nên min/exact count cần validation riêng. Dùng `@Argument(index = ...)` cho dữ liệu theo vị trí. Boolean flag có thể không kèm giá trị; nếu token tiếp theo là `true` hoặc `false`, parser tiêu thụ nó làm giá trị, còn token khác vẫn là argument. Kiểm thử cả hai dạng Boolean cùng subcommand/argument và kiểm tra patch version vì các lỗi parser quan trọng được sửa trong 4.0.2.
+In Spring Shell 3.3.x, an option could have multiple aliases and arity controlling how many tokens it consumed. Legacy `@ShellOption` could only specify maximum arity; the new annotation model had min/max. In 4.x, `@Option` declares only one short name and one long name, and option arity is gone. Multi-valued data should move to `@Arguments` on an array/collection; `@Arguments.arity` since 4.0.2 is a maximum limit, so minimum or exact counts require separate validation. Use `@Argument(index = ...)` for positional data. Boolean flags can omit a value; if the next token is `true` or `false`, the parser consumes it as the value, while any other token stays an argument. Test both Boolean forms with subcommands/arguments and check the patch version since key parser fixes landed in 4.0.2.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Arity](https://docs.spring.io/spring-shell/reference/3.3/options/arity.html): OptionArity, min/max và giới hạn của legacy annotation.
-- [Spring Shell 3.3.4 — Types](https://docs.spring.io/spring-shell/reference/3.3/options/types.html): primitive/wrapper Boolean, default value và ví dụ flag.
-- [Spring Shell 3.3.0 API — `ShellOption`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellOption.html): alias, default value và heuristic arity của Boolean.
-- [Spring Shell 3.3.0 API — `Option`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/annotation/Option.html): nhiều short/long aliases, arity và min/max trong annotation model mới.
-- [Spring Shell 3.3.4 — Legacy Option Annotation](https://docs.spring.io/spring-shell/reference/3.3/options/basics/legacyannotation.html): tham số legacy và tên option.
-- [Spring Shell 3.3.4 — Legacy Command Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): `@ShellComponent`, `@ShellMethod` và cách đăng ký command.
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): `@Option`, `@Argument`, `@Arguments`, parsing, Boolean, quoting và escaping.
-- [Spring Shell 4.0.4 API — `Option`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): thuộc tính shortName, longName, required và defaultValue.
-- [Spring Shell 4.0.4 API — `Argument`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html): argument index và default value.
-- [Spring Shell 4.0.4 API — `Arguments`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html): collection argument và giới hạn arity tối đa từ 4.0.2.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): loại bỏ legacy annotations, giới hạn alias option và baseline nâng cấp.
-- [Spring Shell Releases](https://github.com/spring-projects/spring-shell/releases): các bản sửa Boolean parser, `@Arguments.arity` và quoting trong 4.0.1, 4.0.2 và 4.0.4.
-- [Spring Shell Issue #1263](https://github.com/spring-projects/spring-shell/issues/1263): lý do chuyển multi-valued option sang arguments và bổ sung arity cho `@Arguments`.
+- [Spring Shell 3.3.4 — Arity](https://docs.spring.io/spring-shell/reference/3.3/options/arity.html): OptionArity, min/max, and legacy annotation limits.
+- [Spring Shell 3.3.4 — Types](https://docs.spring.io/spring-shell/reference/3.3/options/types.html): primitive/wrapper Boolean, default values, and flag examples.
+- [Spring Shell 3.3.0 API — `ShellOption`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellOption.html): aliases, default values, and Boolean arity heuristic.
+- [Spring Shell 3.3.0 API — `Option`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/annotation/Option.html): multiple short/long aliases, arity, and min/max in the new annotation model.
+- [Spring Shell 3.3.4 — Legacy Option Annotation](https://docs.spring.io/spring-shell/reference/3.3/options/basics/legacyannotation.html): legacy parameters and option names.
+- [Spring Shell 3.3.4 — Legacy Command Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): `@ShellComponent`, `@ShellMethod`, and command registration.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): `@Option`, `@Argument`, `@Arguments`, parsing, Booleans, quoting, and escaping.
+- [Spring Shell 4.0.4 API — `Option`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): shortName, longName, required, and defaultValue attributes.
+- [Spring Shell 4.0.4 API — `Argument`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html): argument index and default value.
+- [Spring Shell 4.0.4 API — `Arguments`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html): collection argument and maximum arity limit since 4.0.2.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): removal of legacy annotations, option alias limits, and upgrade baseline.
+- [Spring Shell Releases](https://github.com/spring-projects/spring-shell/releases): Boolean parser, `@Arguments.arity`, and quoting fixes in 4.0.1, 4.0.2, and 4.0.4.
+- [Spring Shell Issue #1263](https://github.com/spring-projects/spring-shell/issues/1263): rationale for moving multi-valued options to arguments and adding arity to `@Arguments`.

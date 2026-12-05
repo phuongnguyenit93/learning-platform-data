@@ -1,61 +1,61 @@
-# PageImpl, SliceImpl và trường hợp tự tạo kết quả
+# PageImpl, SliceImpl, and Constructing Results Manually
 
-Repository có thể trả về `Page<T>` hoặc `Slice<T>` khi module store hỗ trợ. Trong nhiều trường hợp khác, ứng dụng tự thực hiện truy vấn, gọi dịch vụ tìm kiếm hoặc xử lý một tập dữ liệu đã có. Khi đó, `PageImpl` và `SliceImpl` là những lớp triển khai của Spring Data Commons có thể dùng để đóng gói kết quả.
+Repositories can return `Page<T>` or `Slice<T>` when the store module supports it. In many other cases, the application executes queries itself, calls a search service, or processes an existing dataset. In those situations, `PageImpl` and `SliceImpl` are implementation classes in Spring Data Commons that can be used to wrap the results.
 
-Điểm quan trọng nhất: **hai lớp này nhận nội dung đã được chuẩn bị; chúng không tự truy vấn, lọc, sắp xếp hay cắt trang cho danh sách được truyền vào**.
+The most important point: **these two classes take already-prepared content; they do not query, filter, sort, or slice pages from the passed list themselves**.
 
-Muốn tự tạo kết quả đúng, cần tách hai việc:
+To construct results properly yourself, separate two tasks:
 
-1. Lấy đúng phần dữ liệu theo hợp đồng phân trang.
-2. Tạo metadata đúng với nguồn dữ liệu đó.
+1. Fetch the right slice of data according to the pagination contract.
+2. Construct metadata that matches that data source.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Chọn `PageImpl` khi có tổng số phần tử đáng tin cậy và `SliceImpl` khi chỉ cần khả năng đi tiếp.
-- Dùng đúng constructor và phân biệt kích thước yêu cầu với số phần tử thực tế.
-- Tạo page từ một snapshot trong bộ nhớ mà không cắt sai offset.
-- Tạo slice bằng kỹ thuật lấy dư một phần tử.
-- Giữ bộ lọc, thứ tự, tổng số và phạm vi truy cập nhất quán.
-- Nhận ra giới hạn của việc tự tạo metadata và cách xử lý những trường hợp biên.
+- Choose `PageImpl` when a reliable total element count is available and `SliceImpl` when only continuation capability is needed.
+- Use the right constructor and distinguish requested size from actual element count.
+- Create a page from an in-memory snapshot without slicing at the wrong offset.
+- Create a slice using the read-one-extra-element technique.
+- Keep filters, ordering, total count, and access scope consistent.
+- Recognize the limits of manually constructing metadata and how to handle edge cases.
 
-## 1. Page và Slice khác nhau về thông tin phải biết
+## 1. Page and Slice Differ in What Information Must Be Known
 
-| Kiểu | Thông tin chính | Ứng dụng cần cung cấp khi tự tạo |
+| Type | Core information | What the application must supply when constructing manually |
 |---|---|---|
-| `Slice<T>` | Nội dung hiện tại, mô tả yêu cầu, có phần tiếp theo hay không | `content`, `Pageable`, `hasNext` |
-| `Page<T>` | Những thông tin của slice cùng tổng số phần tử/số trang | `content`, `Pageable`, `total` |
+| `Slice<T>` | Current content, request description, whether there is a next slice | `content`, `Pageable`, `hasNext` |
+| `Page<T>` | Slice information plus total element count / page count | `content`, `Pageable`, `total` |
 
-`Page` mở rộng hợp đồng `Slice`. Vì vậy page cũng có các phương thức như `hasNext()`, nhưng nó có thêm metadata tổng.
+`Page` extends the `Slice` contract. Therefore a page also has methods like `hasNext()`, while adding total metadata.
 
-`PageImpl` triển khai `Page`. `SliceImpl` triển khai `Slice` và không tự có `getTotalElements()` hoặc `getTotalPages()`.
+`PageImpl` implements `Page`. `SliceImpl` implements `Slice` and does not have `getTotalElements()` or `getTotalPages()`.
 
-### 1.1. Không cần tổng thì đừng tự bịa tổng
+### 1.1. If You Do Not Need the Total, Do Not Fabricate One
 
-Nếu nguồn chỉ cho biết “còn dữ liệu phía sau”, điều đó đủ để tạo một slice phù hợp. Nó không đủ để tạo một page có tổng chính xác.
+If the source only indicates "there is more data following", that is sufficient to construct a proper slice. It is not sufficient to construct a page with an accurate total.
 
-Các cách như lấy `content.size()` làm tổng, hoặc gán một số rất lớn để `hasNext()` luôn đúng, làm hợp đồng page sai nghĩa.
+Approaches like using `content.size()` as the total, or assigning a huge number so `hasNext()` is always true, distort the semantics of the page contract.
 
-Ngược lại, nếu giao diện cần tổng số trang để nhảy trực tiếp tới trang cuối, slice không cung cấp thông tin đó. Cần một nguồn tổng số thích hợp hoặc thay đổi yêu cầu giao diện.
+Conversely, if the UI needs the total number of pages to jump directly to the last page, slice does not provide that information. Either an appropriate total source is needed, or the UI requirement must change.
 
-### 1.2. Pageable là mô tả yêu cầu
+### 1.2. Pageable Is a Request Description
 
-Với:
+With:
 
 ```java
 Pageable request = PageRequest.of(2, 10);
 ```
 
-ý nghĩa là:
+the meaning is:
 
-- Chỉ số trang bằng 2, tính từ 0.
-- Kích thước yêu cầu bằng 10.
-- Offset bằng 20.
+- Page index equals 2, starting from 0.
+- Requested size equals 10.
+- Offset equals 20.
 
-Khi tự truy vấn, ứng dụng phải áp dụng offset và giới hạn đó lên đúng tập dữ liệu. Truyền `request` vào constructor không thay thế bước lấy dữ liệu.
+When querying manually, the application must apply that offset and limit to the right dataset. Passing `request` to a constructor does not replace the data-fetching step.
 
-## 2. Các constructor và trách nhiệm của chúng
+## 2. Constructors and Their Responsibilities
 
-Những import dùng chung:
+Common imports used:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -67,29 +67,29 @@ import org.springframework.data.domain.SliceImpl;
 import org.springframework.data.domain.Sort;
 ```
 
-### 2.1. PageImpl với metadata đầy đủ
+### 2.1. PageImpl with Full Metadata
 
 ```java
 Page<OrderRow> page =
     new PageImpl<>(content, request, totalElements);
 ```
 
-Trong đó:
+Where:
 
-- `content` là nội dung của trang hiện tại.
-- `request` mô tả trang và thứ tự đã dùng để lấy nội dung.
-- `totalElements` là tổng số phần tử của toàn bộ tập thỏa điều kiện, không phải số phần tử của trang.
+- `content` is the content of the current page.
+- `request` describes the page and ordering used to fetch the content.
+- `totalElements` is the total number of elements in the entire matching set, not the number of elements on the page.
 
-### 2.2. SliceImpl với cờ đi tiếp
+### 2.2. SliceImpl with Continuation Flag
 
 ```java
 Slice<OrderRow> slice =
     new SliceImpl<>(content, request, hasNext);
 ```
 
-Constructor nhận cờ `hasNext` từ caller. Nó không tự hỏi store xem còn phần tử hay không.
+The constructor receives the `hasNext` flag from the caller. It does not ask the store whether more elements remain.
 
-### 2.3. Constructor chỉ có content
+### 2.3. Content-Only Constructors
 
 ```java
 Page<OrderRow> wholePage = new PageImpl<>(allRows);
@@ -97,96 +97,96 @@ Page<OrderRow> wholePage = new PageImpl<>(allRows);
 Slice<OrderRow> wholeSlice = new SliceImpl<>(allRows);
 ```
 
-Các dạng này dùng mô tả unpaged. Với page, danh sách được xem là toàn bộ kết quả, tổng dựa trên số phần tử của danh sách. Với slice chỉ có content, không khai báo phần tiếp theo.
+These forms use an unpaged description. For a page, the list is treated as the entire result, with the total based on the list's element count. For a content-only slice, no next slice is declared.
 
-Không dùng constructor một tham số để biểu diễn một phần kết quả từ xa rồi mong nó nhớ offset hoặc tổng số mà chưa được cung cấp.
+Do not use a single-argument constructor to represent a slice of remote results and expect it to remember an offset or total that was never supplied.
 
-### 2.4. Constructor không tự cắt danh sách
+### 2.4. Constructors Do Not Automatically Slice Lists
 
-Ví dụ sai về ý định:
+Misguided example:
 
 ```java
-// allRows chứa 500 phần tử.
-// Constructor không tự chọn 20 phần tử đầu.
+// allRows holds 500 elements.
+// The constructor does not automatically pick the first 20 elements.
 Page<OrderRow> wrong =
     new PageImpl<>(allRows, PageRequest.of(0, 20), 500);
 ```
 
-Đối tượng có thể mang metadata kích thước yêu cầu là 20 nhưng nội dung thực tế vẫn có 500 phần tử.
+The object may carry requested size metadata of 20 while its actual content still contains 500 elements.
 
-Cần cắt đúng nội dung trước, hoặc tốt hơn là lấy đúng trang từ nguồn khi dữ liệu lớn.
+You must slice the proper content beforehand, or better yet, fetch only the exact page from the source when data is large.
 
-Hai lớp cần content và `Pageable` hợp lệ, không phải null. Tuy nhiên, việc constructor nhận các giá trị không chứng minh chúng đã thống nhất về ngữ nghĩa.
+Both classes require non-null, valid `content` and `Pageable`. However, the constructor accepting those values does not prove they are semantically consistent.
 
-## 3. Đọc metadata của một kết quả tự tạo
+## 3. Reading Metadata of a Manually Constructed Result
 
-Giả sử:
+Suppose:
 
 ```text
 request: page = 2, size = 10
-content: 5 phần tử
+content: 5 elements
 total:   25
 ```
 
-Khi tạo page phù hợp:
+When constructing an appropriate page:
 
-| Phương thức | Giá trị/ý nghĩa |
+| Method | Value / meaning |
 |---|---|
 | `getNumber()` | 2 |
-| `getSize()` | 10, kích thước yêu cầu |
-| `getNumberOfElements()` | 5, số phần tử thực tế |
-| `getTotalElements()` | 25 trong ví dụ nhất quán này |
+| `getSize()` | 10, requested size |
+| `getNumberOfElements()` | 5, actual element count |
+| `getTotalElements()` | 25 in this consistent example |
 | `getTotalPages()` | 3 |
-| `hasPrevious()` | Có trang trước theo chỉ số hiện tại |
-| `hasNext()` | Không còn trang theo metadata tổng |
+| `hasPrevious()` | There is a previous page based on current index |
+| `hasNext()` | No more pages per total metadata |
 
-Không đồng nhất `getSize()` với `getNumberOfElements()`. Một trang cuối có ít phần tử hơn kích thước yêu cầu là bình thường.
+Do not equate `getSize()` with `getNumberOfElements()`. A last page having fewer elements than the requested size is normal.
 
-Với slice, `hasNext()` phản ánh cờ được truyền khi tạo. Với page, khả năng đi tiếp được suy ra từ số trang và vị trí theo metadata tổng.
+With slice, `hasNext()` reflects the flag passed at construction. With page, continuation is derived from page number and position against total metadata.
 
-### 3.1. Metadata không tự tạo truy vấn tiếp theo
+### 3.1. Metadata Does Not Automatically Run the Next Query
 
-`nextPageable()` trả về mô tả yêu cầu tiếp theo theo hợp đồng kết quả. Nó không tự tải dữ liệu.
+`nextPageable()` returns the description of the next request per the result contract. It does not fetch data itself.
 
-Luồng sử dụng thường là:
-
-```text
-nhận slice/page
-    → kiểm tra hasNext()
-    → lấy mô tả trang tiếp
-    → gọi nguồn dữ liệu lần nữa
-```
-
-Không dùng `nextPageable()` mà bỏ qua trạng thái có phần tiếp theo; ở cuối kết quả, nó không còn biểu diễn một trang tiếp theo bình thường để tiếp tục vô hạn.
-
-## 4. Trước khi cắt trang phải xác định tập dữ liệu logic
-
-Một quy trình đúng về ý nghĩa:
+The typical flow is:
 
 ```text
-Phạm vi truy cập và bộ lọc
-       ↓
-Khử trùng lặp/nhóm nếu use case cần
-       ↓
-Thứ tự xác định
-       ↓
-Offset và giới hạn
-       ↓
-Đóng gói PageImpl hoặc SliceImpl
+receive slice/page
+    → check hasNext()
+    → get next page description
+    → call data source again
 ```
 
-Tổng số cần nói về tập phần tử cùng cấp với `content`.
+Do not use `nextPageable()` while ignoring whether a next slice exists; at the end of results, it no longer represents a normal next page for continuing indefinitely.
 
-Ví dụ:
+## 4. Before Slicing a Page, Define the Logical Dataset
 
-- Content là đơn hàng duy nhất thì count cần đếm đơn hàng, không phải số dòng join bị nhân lên.
-- Content là nhóm theo trạng thái thì total phải nói về số nhóm nếu API phân trang các nhóm.
-- Content chỉ thuộc một tenant thì count không được tính cả tenant khác.
-- Bộ lọc tìm kiếm được áp dụng ở query dữ liệu cũng phải có trong nguồn tổng.
+A semantically sound flow:
 
-### 4.1. Thứ tự phải ổn định
+```text
+Access scope and filters
+       ↓
+Deduplicate/group if the use case requires
+       ↓
+Deterministic ordering
+       ↓
+Offset and limit
+       ↓
+Wrap in PageImpl or SliceImpl
+```
 
-Ví dụ thứ tự cho đơn hàng:
+The total count must refer to the element set at the same level as `content`.
+
+For example:
+
+- If content is distinct orders, count must count orders, not multiplied join rows.
+- If content is grouped by status, total must refer to the number of groups if the API paginates groups.
+- If content belongs to one tenant, count must not include other tenants.
+- Search filters applied in the data query must also be present in the total source.
+
+### 4.1. Ordering Must Be Stable
+
+Example ordering for orders:
 
 ```java
 Sort order = Sort.by(
@@ -197,17 +197,17 @@ Sort order = Sort.by(
 Pageable request = PageRequest.of(0, 20, order);
 ```
 
-Giả sử id duy nhất và không null, id là tiêu chí phân xử khi thời điểm tạo bằng nhau.
+Assuming `id` is unique and non-null, `id` serves as the tie-breaker when creation timestamps are equal.
 
-`Sort` trong metadata phải mô tả thứ tự đã thực hiện. Việc chỉ gắn nó vào `PageImpl` không sắp lại nội dung.
+`Sort` in metadata must describe the ordering actually executed. Merely attaching it to `PageImpl` does not re-sort the content.
 
-Thứ tự xác định vẫn không tạo snapshot bất biến. Nếu dữ liệu đổi giữa hai lần gọi, offset pagination có thể bị ảnh hưởng dù từng lần đều có sort rõ ràng.
+Deterministic ordering still does not create an immutable snapshot. If data changes between two calls, offset pagination can be affected even when each call has an explicit sort.
 
-## 5. Tạo PageImpl từ một snapshot trong bộ nhớ
+## 5. Creating PageImpl from an In-Memory Snapshot
 
-Trường hợp phù hợp là danh sách nhỏ đã có sẵn, kết quả tổng hợp hữu hạn hoặc dữ liệu được cache theo một snapshot rõ ràng.
+Suitable scenarios are small existing lists, bounded aggregated results, or data cached under an explicit snapshot.
 
-Hàm dưới nhận danh sách **đã lọc và đã có thứ tự mong muốn**. Nó không tự diễn giải `Sort` thành một comparator.
+The function below receives a list that is **already filtered and in the desired order**. It does not interpret `Sort` into a comparator itself.
 
 ```java
 import java.util.ArrayList;
@@ -258,17 +258,17 @@ public final class InMemoryPages {
 }
 ```
 
-### 5.1. Vì sao giữ offset ở kiểu long?
+### 5.1. Why Keep Offset as Type long?
 
-`Pageable.getOffset()` trả về `long`, trong khi index của list dùng `int`.
+`Pageable.getOffset()` returns `long`, whereas list indices use `int`.
 
-Không ép kiểu offset ngay từ đầu. Hàm kiểm tra `offset >= total` trước; khi còn nằm trong list Java hữu hạn, offset mới được chuyển thành index.
+Do not cast offset upfront. The function checks `offset >= total` first; only when it falls within the finite Java list is offset converted to an index.
 
-Phép cộng giới hạn cũng dùng `long` để tránh thực hiện phép cộng `int` rồi mới chuyển kiểu.
+The upper-bound addition also uses `long` to avoid performing `int` addition before converting types.
 
-Ví dụ dùng `PageRequest` hợp lệ bảo đảm page number không âm và page size dương. Nếu tự triển khai `Pageable`, caller cũng phải giữ những bất biến tương ứng.
+Examples using a valid `PageRequest` guarantee a non-negative page number and positive page size. If implementing `Pageable` manually, callers must maintain the corresponding invariants.
 
-### 5.2. Ví dụ một trang cuối chưa đầy
+### 5.2. Example of a Partial Last Page
 
 ```java
 List<Integer> orderedSnapshot = List.of(
@@ -281,7 +281,7 @@ Page<Integer> page = InMemoryPages.fromOrderedSnapshot(
 );
 ```
 
-Kết quả:
+Result:
 
 ```text
 content              = [70, 80]
@@ -293,11 +293,11 @@ totalPages           = 3
 hasNext              = false
 ```
 
-Danh sách đã có thứ tự trước khi gọi hàm. Hàm không tự sắp các số dựa trên metadata.
+The list was already ordered before calling the function. The function does not sort numbers based on metadata.
 
-### 5.3. Trang vượt phạm vi vẫn giữ tổng thực
+### 5.3. Out-of-Range Page Still Preserves Real Total
 
-Với cùng snapshot:
+With the same snapshot:
 
 ```java
 Page<Integer> page = InMemoryPages.fromOrderedSnapshot(
@@ -306,75 +306,75 @@ Page<Integer> page = InMemoryPages.fromOrderedSnapshot(
 );
 ```
 
-Nội dung rỗng nhưng tổng vẫn là 8. Page number vẫn phản ánh yêu cầu trang 4, không tự đổi thành trang cuối.
+Content is empty while total remains 8. Page number still reflects the request for page 4, without automatically changing into the last page.
 
-Ứng dụng cần quyết định chính sách API: trả trang rỗng hay báo yêu cầu ngoài phạm vi. Đừng âm thầm thay page number trong metadata mà không thay hợp đồng.
+The application must decide the API policy: return an empty page or report an out-of-range request. Do not silently replace the page number in metadata without changing the contract.
 
-### 5.4. Copy container không phải snapshot transaction của nguồn
+### 5.4. Copying the Container Is Not a Source Transaction Snapshot
 
-`new ArrayList<>(orderedItems)` tạo bản sao container để xử lý ổn định hơn trong hàm. Nó không tạo transaction cho nguồn dữ liệu, không khóa nguồn và không deep-copy từng phần tử.
+`new ArrayList<>(orderedItems)` creates a container copy for more stable processing within the function. It does not start a transaction on the data source, does not lock the source, and does not deep-copy individual elements.
 
-Caller cần cung cấp danh sách có thể được sao chép an toàn. Nếu phần tử mutable bị thay đổi đồng thời, một bản sao list không làm toàn bộ object graph bất biến.
+The caller must supply a list that can be copied safely. If mutable elements are modified concurrently, a list copy does not make the entire object graph immutable.
 
-Các implementation kết quả không nên được dùng như danh sách mutable để thêm/xóa/sắp lại qua `getContent()`. Hãy chuẩn bị nội dung trước khi đóng gói.
+Result implementations should not be used as mutable lists for adding/removing/reordering via `getContent()`. Prepare the content before wrapping.
 
-### 5.5. Không dùng như cách phân trang database mặc định
+### 5.5. Do Not Use as Default Database Pagination
 
-Tải hàng triệu bản ghi rồi mới cắt bằng `subList` có thể cho một lát dữ liệu đúng về vị trí, nhưng chi phí đọc, bộ nhớ và độ trễ rất lớn.
+Loading millions of records and then slicing with `subList` may yield a correctly positioned data slice, but the read cost, memory, and latency are huge.
 
-Khi nguồn có khả năng phân trang, hãy đẩy giới hạn dữ liệu xuống nguồn. Helper trong bộ nhớ phù hợp khi toàn bộ tập hữu hạn đã có sẵn theo thiết kế.
+When the source supports pagination, push the data limit down to the source. In-memory helpers fit when the entire bounded set is already in memory by design.
 
-## 6. PageImpl có thể thích nghi total
+## 6. PageImpl Can Adapt Total
 
-`PageImpl` không luôn coi `total` đầu vào là giá trị bất biến tuyệt đối. Constructor có cơ chế thích nghi tổng trong một số tình huống nội dung cho thấy đang ở vùng trang cuối, nhằm giảm bất nhất giữa nội dung và tổng.
+`PageImpl` does not always treat the input `total` as an absolutely immutable value. The constructor has a mechanism to adapt the total in certain situations where content indicates we are in the final page region, in order to reduce inconsistencies between content and total.
 
-Ví dụ điển hình:
+Typical example:
 
 ```text
 request: page = 2, size = 10, offset = 20
-content: 5 phần tử
-total được truyền: 23
+content: 5 elements
+passed total: 23
 ```
 
-Trong cơ chế constructor này, tổng có thể được điều chỉnh thành:
+Under this constructor mechanism, the total may be adjusted to:
 
 ```text
-offset + số phần tử thực tế = 20 + 5 = 25
+offset + actual element count = 20 + 5 = 25
 ```
 
-Vì vậy, đừng thiết kế mã dựa trên giả định `getTotalElements()` luôn bằng nguyên đối số thứ ba trong mọi trường hợp.
+Therefore, do not design code assuming `getTotalElements()` always equals the exact third argument in every case.
 
-### 6.1. Thích nghi không phải đếm lại nguồn
+### 6.1. Adaptation Is Not Recounting the Source
 
-Constructor không mở query đếm và không biết trạng thái thật của database. Nó chỉ dùng thông tin được truyền vào theo quy tắc của implementation.
+The constructor does not open a count query and does not know the real database state. It only uses the passed-in information according to the implementation's rules.
 
-Nó không thể sửa mọi lỗi, chẳng hạn:
+It cannot fix every error, such as:
 
-- Total được đếm từ tenant khác.
-- Content bị lọc bớt sau khi đã lấy một cửa sổ dữ liệu.
-- Query join trả nhiều dòng cho một đơn hàng.
-- Total là số ước lượng nhưng API lại cam kết chính xác.
-- Thứ tự hoặc offset của nội dung không khớp `Pageable`.
+- Total counted from a different tenant.
+- Content filtered down after fetching a window of data.
+- Join query returning multiple rows for one order.
+- Total is an estimate while the API promises an exact count.
+- Content ordering or offset not matching `Pageable`.
 
-Nếu caller phụ thuộc chi tiết thích nghi, cần đối chiếu implementation/version của dự án. Về thiết kế, nên cung cấp metadata nhất quán ngay từ nguồn.
+If callers depend on adaptation details, check the project's implementation/version. By design, provide consistent metadata directly from the source.
 
-### 6.2. Nội dung rỗng không chứng minh tổng bằng 0
+### 6.2. Empty Content Does Not Prove Total Equals 0
 
-Một trang nằm sau trang cuối có thể rỗng trong khi toàn bộ tập có nhiều phần tử. Cơ chế thích nghi không phải quy tắc luôn thay total bằng offset khi content rỗng.
+A page past the last page can be empty while the entire set has many elements. The adaptation mechanism is not a rule that always replaces total with offset when content is empty.
 
-Ví dụ, với tổng 25 và yêu cầu trang quá xa, có thể tạo page rỗng giữ tổng 25.
+For example, with total 25 and a page request far beyond the end, an empty page can be created preserving total 25.
 
-`Page.empty(pageable)` phù hợp khi cần một page rỗng với tổng 0. Không dùng nó thay cho mọi trang rỗng ngoài phạm vi nếu API cần bảo toàn tổng đã biết khác 0.
+`Page.empty(pageable)` is suitable when an empty page with total 0 is needed. Do not use it for every out-of-range empty page if the API needs to preserve a known non-zero total.
 
-### 6.3. Tổng không nhất quán làm điều hướng sai nghĩa
+### 6.3. Inconsistent Total Makes Navigation Misleading
 
-Nếu truyền total lớn nhưng content ít vì truy vấn sai, page có thể tiếp tục báo còn trang theo tổng. Nếu truyền total quá nhỏ để che việc chưa đếm, metadata cũng không còn đại diện cho toàn bộ tập.
+If a large total is passed while content is sparse due to a buggy query, the page may keep reporting remaining pages according to the total. If too small a total is passed to hide an uncounted state, metadata also stops representing the full set.
 
-`PageImpl` là một implementation kết quả, không phải lớp xác minh nghiệp vụ của tất cả đầu vào.
+`PageImpl` is a result implementation, not a business-validation layer for all inputs.
 
-## 7. Chuẩn bị hợp đồng nguồn cho truy vấn tùy chỉnh
+## 7. Preparing a Source Contract for Custom Queries
 
-Để tập trung vào Commons thay vì cú pháp SQL/JSON riêng của store, giả sử ứng dụng có một port tự triển khai:
+To focus on Commons rather than store-specific SQL/JSON syntax, suppose the application has a custom-implemented port:
 
 ```java
 import java.math.BigDecimal;
@@ -404,24 +404,24 @@ interface OrderReadPort {
 }
 ```
 
-Các ví dụ record giả định Java 17 trở lên. Package, implementation và cấu hình kết nối được lược bỏ.
+The record examples assume Java 17 or higher. Packages, implementations, and connection configuration are omitted.
 
-Port này không kế thừa `Repository` và không được kỳ vọng tự sinh query từ tên. Implementation có thể dùng template/client phù hợp hoặc gọi một nguồn bên ngoài.
+This port does not extend `Repository` and is not expected to derive queries from method names. The implementation may use an appropriate template/client or call an external source.
 
-Hợp đồng cần bảo đảm:
+The contract must ensure:
 
-- `fetch` trả tối đa `limit` phần tử, không trả null container.
-- Offset áp dụng sau các điều kiện tenant/status và logic tập dữ liệu cần thiết.
-- Nội dung có đúng thứ tự mà `sort` mô tả.
-- `count` đếm cùng tập logic, không tính riêng cửa sổ hiện tại.
-- Kiểu dữ liệu, mapping và cơ chế giới hạn phù hợp store.
-- Không lọc bớt tùy tiện ở service sau khi nguồn đã chọn cửa sổ.
+- `fetch` returns at most `limit` elements, never a null container.
+- Offset applies after tenant/status conditions and necessary dataset logic.
+- Content has the exact order described by `sort`.
+- `count` counts the same logical set, not just the current window.
+- Data types, mapping, and limiting mechanisms match the store.
+- No arbitrary filtering in the service after the source has selected the window.
 
-Trong ứng dụng thật, điều kiện có thể còn gồm quyền truy cập, thời gian, từ khóa hoặc trạng thái xóa mềm. Chúng phải được áp dụng nhất quán cho dữ liệu và tổng.
+In a real application, conditions may also include access permissions, time ranges, keywords, or soft-delete status. They must be applied consistently to both data and total.
 
-## 8. Tự tạo Page và Slice từ một nguồn có giới hạn dữ liệu
+## 8. Manually Creating Page and Slice from a Bounded Data Source
 
-Service minh họa sử dụng `OrderReadPort` ở trên. Ví dụ chỉ nhận yêu cầu paged; nó từ chối unpaged để không vô tình tải toàn bộ dữ liệu từ một nguồn lớn.
+Illustrative service using `OrderReadPort` above. The example only accepts paged requests; it rejects unpaged requests to avoid accidentally loading all data from a large source.
 
 ```java
 import java.util.ArrayList;
@@ -527,84 +527,84 @@ public class CustomOrderPaging {
 }
 ```
 
-Kích thước trang cần được giới hạn theo chính sách API trước khi gọi service. `Math.addExact` phát hiện tràn số nếu phép lấy dư không còn biểu diễn được bằng `int`.
+Page size should be capped by API policy before calling the service. `Math.addExact` detects overflow if the read-ahead count can no longer be represented as an `int`.
 
-Ví dụ không ngầm mở transaction. Nếu cần ranh giới đọc nhất quán, implementation ứng dụng phải thiết kế nó theo store đang dùng.
+The example does not implicitly open a transaction. If a consistent read boundary is needed, the application implementation must design it according to the store in use.
 
-### 8.1. Nhánh Page cần tổng của cùng tập dữ liệu
+### 8.1. The Page Branch Needs the Total of the Same Dataset
 
-`readPage` lấy một cửa sổ rồi lấy tổng. Metadata chỉ đúng khi hai phép đọc nói về cùng tập logic và kết quả phù hợp yêu cầu nhất quán.
+`readPage` fetches a window and then fetches the total. Metadata is only accurate when both reads refer to the same logical set and the result satisfies consistency requirements.
 
-Nếu count bỏ điều kiện tenant, trạng thái hoặc quyền truy cập, total sai ngay cả khi content đúng.
+If count omits tenant, status, or access permission conditions, total is wrong even when content is right.
 
-Nếu content là kết quả khử trùng lặp hay nhóm, count phải có cùng đơn vị phần tử. Không lấy số dòng vật lý làm tổng cho một page chứa đối tượng gốc duy nhất.
+If content is the result of deduplication or grouping, count must have the same element unit. Do not use physical row count as the total for a page containing distinct root objects.
 
-### 8.2. Nhánh Slice dùng phần tử nhìn trước
+### 8.2. The Slice Branch Uses a Lookahead Element
 
-Giả sử size bằng 3 và nguồn trả:
+Suppose size equals 3 and the source returns:
 
 ```text
 [7, 6, 5, 4]
 ```
 
-Thuật toán tạo:
+The algorithm produces:
 
 ```text
 content = [7, 6, 5]
 hasNext = true
 ```
 
-Phần tử 4 là bằng chứng còn ít nhất một phần tử phía sau, không thuộc nội dung slice hiện tại.
+Element 4 is evidence that at least one element follows; it does not belong to the current slice content.
 
-Yêu cầu tiếp theo vẫn tăng offset theo size là 3, không tăng theo số lấy dư là 4. Nếu tăng theo `size + 1`, phần tử nhìn trước có thể bị bỏ qua.
+The next request still increments offset by size 3, not by the lookahead count 4. If incremented by `size + 1`, the lookahead element would be skipped.
 
-Nếu nguồn trả đúng 3 phần tử khi đã được yêu cầu tối đa 4 và nguồn hoàn tất cửa sổ đúng hợp đồng, không có phần tử nhìn trước; `hasNext` là false.
+If the source returns only 3 elements when requested at most 4 and the source completed the window per contract, there is no lookahead element; `hasNext` is false.
 
-### 8.3. Vì sao không chỉ kiểm tra content.size() == size?
+### 8.3. Why Not Just Check content.size() == size?
 
-Một trang có đúng 20 phần tử có thể là:
+A page with exactly 20 elements can be:
 
-- 20 phần tử cuối của toàn bộ tập.
-- 20 phần tử đầu và vẫn còn dữ liệu.
+- The final 20 elements of the entire set.
+- The first 20 elements with more data still remaining.
 
-Chỉ số lượng 20 không phân biệt được hai tình huống. Lấy dư một phần tử hoặc sử dụng metadata tiếp tục đáng tin cậy từ nguồn mới giải quyết được điều đó.
+The count 20 alone does not distinguish the two situations. Reading one extra element or using reliable continuation metadata from the source resolves that.
 
-### 8.4. Nguồn phải hoàn tất cửa sổ được yêu cầu
+### 8.4. The Source Must Complete the Requested Window
 
-Thuật toán lấy dư giả định nguồn trả đủ số phần tử có sẵn trong giới hạn và không tự dừng sớm mà giấu việc còn dữ liệu.
+The read-ahead algorithm assumes the source returns all available elements up to the limit and does not stop early while hiding remaining data.
 
-Nếu nguồn trả ít hơn limit do timeout, transport bị cắt hoặc một giới hạn nội bộ khác, không được coi đó là một kết quả hoàn tất bình thường để kết luận đã hết.
+If the source returns fewer than `limit` due to timeout, truncated transport, or another internal limit, do not treat that as a normally completed result to conclude there is no more data.
 
-Với API từ xa có continuation token hoặc cờ riêng, phải hiểu hợp đồng nguồn. “Ít phần tử hơn size” không phải quy tắc hết dữ liệu áp dụng cho mọi giao thức.
+For remote APIs with a continuation token or dedicated flag, understand the source contract. "Fewer elements than size" is not a universal end-of-data rule across every protocol.
 
-## 9. Tổng và nội dung có thể lệch do hai lần đọc
+## 9. Total and Content Can Drift Due to Two Reads
 
-Ngay cả khi query dữ liệu và count dùng cùng bộ lọc, dữ liệu có thể thay đổi giữa hai lần đọc:
+Even when the data query and count use the same filters, data can change between the two reads:
 
 ```text
-1. Lấy content.
-2. Một tiến trình khác thêm/xóa dữ liệu.
-3. Đếm total.
-4. Tạo PageImpl.
+1. Fetch content.
+2. Another process inserts/deletes data.
+3. Count total.
+4. Construct PageImpl.
 ```
 
-Khi đó, hai giá trị không nhất thiết phản ánh cùng thời điểm.
+In that case, the two values do not necessarily reflect the same point in time.
 
-Một transaction read-only không tự bảo đảm mọi lần đọc có cùng snapshot trên mọi store và mọi isolation level. Nếu API cần tính nhất quán mạnh hơn, phải chọn cơ chế phù hợp của nguồn dữ liệu.
+A read-only transaction does not automatically guarantee all reads share the same snapshot on every store and every isolation level. If the API needs stronger consistency, choose an appropriate mechanism from the data source.
 
-Cơ chế thích nghi total của `PageImpl` không thay thế transaction/snapshot và không chứng minh kết quả đã nhất quán tuyệt đối.
+`PageImpl`'s total adaptation mechanism does not replace transactions/snapshots and does not prove the result is strictly consistent.
 
-### 9.1. Khi total chỉ là ước lượng
+### 9.1. When Total Is Only an Estimate
 
-Một search engine hoặc dịch vụ bên ngoài có thể trả tổng ước lượng, tổng có ngưỡng hoặc tổng từ cache. Không nên đưa con số đó vào API như một tổng chính xác nếu chưa làm rõ nghĩa.
+A search engine or external service may return an estimated total, a capped total, or a cached total. Do not expose that number in the API as an exact total without clarifying its semantics.
 
-`Page` không có sẵn một cờ chung diễn đạt mọi dạng độ chính xác của nguồn. Có thể cần response DTO riêng với thông tin “ước lượng”, “tối thiểu” hoặc chính sách tổng theo hệ thống.
+`Page` does not have a built-in generic flag expressing every kind of source precision. A dedicated response DTO with "estimated", "atLeast", or system-specific total policies may be needed.
 
-Nếu chỉ cần tải tiếp, slice có thể phù hợp hơn việc cố tạo một page với tổng chưa biết.
+If only loading more items is required, slice may fit better than trying to build a page with an unknown total.
 
-## 10. Có thể dùng PageableExecutionUtils khi điều kiện phù hợp
+## 10. PageableExecutionUtils Can Be Used When Conditions Fit
 
-Spring Data Commons cung cấp utility hỗ trợ dựng page với một supplier lấy tổng:
+Spring Data Commons provides a utility to help build a page with a total supplier:
 
 ```java
 import org.springframework.data.support.PageableExecutionUtils;
@@ -616,36 +616,36 @@ Page<OrderRow> page = PageableExecutionUtils.getPage(
 );
 ```
 
-Ví dụ giả định content đã được lấy đúng cửa sổ, không vượt kích thước yêu cầu và cùng bộ lọc với count.
+The example assumes content was fetched for the exact window, does not exceed the requested size, and shares the same filters as count.
 
-Utility có thể tránh gọi supplier khi số phần tử và vị trí cho phép suy ra tổng theo các điều kiện của implementation. Nó không nhất thiết gọi count trong mọi trường hợp.
+The utility can avoid invoking the supplier when element count and position allow deducing the total under the implementation's conditions. It does not necessarily call count in every case.
 
-### 10.1. Điều kiện trước khi suy ra tổng
+### 10.1. Conditions Before Deducing the Total
 
-Không áp dụng cách suy này cho dữ liệu đã bị cắt bớt tùy tiện sau truy vấn.
+Do not apply this deduction to data that was arbitrarily trimmed after the query.
 
-Ví dụ, nguồn trả đủ 20 đơn nhưng service loại 8 đơn bằng một điều kiện chưa được đưa xuống query. Content còn 12 không có nghĩa đây là trang cuối của tập logic mong muốn.
+For example, the source returns 20 orders, then the service removes 8 orders using a condition not pushed down to the query. Content having 12 left does not mean this is the last page of the desired logical set.
 
-Tương tự, nếu một cơ chế join/deduplicate khiến số đối tượng trả về không phản ánh cửa sổ logic như giả định, phải kiểm tra kỹ trước khi dựa vào suy luận từ độ dài content.
+Similarly, if a join/deduplicate mechanism causes the returned object count not to reflect the logical window as assumed, check carefully before relying on content-length deduction.
 
-Trang rỗng ở một offset lớn cũng không chứng minh tổng bằng offset. Muốn giữ tổng chính xác trong trường hợp đó có thể vẫn cần count.
+An empty page at a large offset also does not prove the total equals the offset. To preserve an accurate total in that case, counting may still be necessary.
 
-### 10.2. Utility không thay thế việc lấy dữ liệu
+### 10.2. The Utility Does Not Replace Fetching Data
 
-`PageableExecutionUtils` không tự thực thi truy vấn nội dung, không áp dụng filter và không tạo snapshot. Supplier cũng cần trả tổng hợp lệ theo đúng hợp đồng.
+`PageableExecutionUtils` does not execute the content query itself, does not apply filters, and does not create a snapshot. The supplier must also return a valid total per the contract.
 
-Đừng truyền danh sách có cả phần tử nhìn trước của slice vào utility rồi coi đó là content page bình thường. Content page phải được chuẩn bị đúng kích thước và ý nghĩa trước.
+Do not pass a list containing the slice's lookahead element into the utility and treat it as normal page content. Page content must be prepared with the right size and semantics beforehand.
 
-## 11. Chuyển sang DTO: dùng map khi số phần tử không đổi
+## 11. Converting to DTOs: Use map When Element Count Is Unchanged
 
-Giả sử có DTO:
+Suppose there is a DTO:
 
 ```java
 public record OrderView(long id, BigDecimal total) {
 }
 ```
 
-Có thể chuyển đổi:
+You can convert:
 
 ```java
 Page<OrderView> viewPage = page.map(
@@ -657,63 +657,63 @@ Slice<OrderView> viewSlice = slice.map(
 );
 ```
 
-`map` giữ ý nghĩa phân trang và metadata của kết quả trong phép chuyển đổi một-một. Không cần tự dựng lại mọi field chỉ để đổi kiểu phần tử.
+`map` preserves pagination semantics and result metadata in a one-to-one transformation. There is no need to rebuild every field manually just to change the element type.
 
-### 11.1. Filter không phải map
+### 11.1. Filtering Is Not Mapping
 
-Nếu xóa một số phần tử trong content rồi dùng lại total/hasNext cũ, cần xem lại hợp đồng:
+If you remove some elements from content and reuse the old total/`hasNext`, review the contract:
 
-- Content còn đại diện cho đúng cửa sổ của tập đã lọc không?
-- Total có còn nói về những phần tử caller được nhận không?
-- Có làm trang ngắn dù dữ liệu hợp lệ còn ở phía sau không?
-- Cờ hasNext có được tính theo cùng logic không?
+- Does content still represent the right window of the filtered set?
+- Does total still refer to the elements the caller is allowed to receive?
+- Does it make the page short even though valid data remains ahead?
+- Is the `hasNext` flag computed under the same logic?
 
-Nếu bộ lọc là một phần của tập kết quả, nên áp dụng nó trước offset/limit và trước count.
+If the filter is part of the result set definition, it should be applied before offset/limit and before count.
 
-`map` cũng không tự sửa metadata đã sai từ nguồn. Nó bảo toàn hợp đồng hiện có của kết quả, không xác minh lại nguồn dữ liệu.
+`map` also does not automatically fix metadata that was already wrong from the source. It preserves the result's existing contract without re-verifying the data source.
 
-## 12. Khi nào tự tạo kết quả là phù hợp?
+## 12. When Is Constructing Results Manually Appropriate?
 
-### 12.1. Repository fragment hoặc template/client riêng
+### 12.1. Repository Fragment or Custom Template/Client
 
-Một truy vấn phức tạp có thể được viết trong phần triển khai riêng. Ứng dụng lấy content và count, hoặc content có nhìn trước, rồi trả hợp đồng `Page`/`Slice` cho tầng trên.
+A complex query can be written in a custom implementation. The application fetches content and count, or content with lookahead, then returns a `Page`/`Slice` contract to the upper layer.
 
-Việc tự đóng gói không làm module có thêm khả năng truy vấn. SQL, CQL, Cypher, JSON hoặc cơ chế tìm kiếm thực tế vẫn phải được nguồn hỗ trợ.
+Manual wrapping does not grant the module extra query capabilities. SQL, CQL, Cypher, JSON, or actual search mechanisms must still be supported by the source.
 
-### 12.2. Bọc phản hồi từ dịch vụ từ xa
+### 12.2. Wrapping Responses from a Remote Service
 
-Một dịch vụ trả items cùng tổng chính xác có thể được chuyển thành page nếu các khái niệm tương thích:
+A service returning items alongside an exact total can be converted into a page if concepts are compatible:
 
-- Chỉ số trang bắt đầu từ 0 hay 1.
-- Offset và kích thước trang được hiểu thế nào.
-- Items có thực sự là cửa sổ mà metadata mô tả không.
-- Thứ tự nào đã được áp dụng.
-- Tổng là chính xác, ước lượng hay có ngưỡng.
-- Dịch vụ có tự đổi trang/size hoặc giới hạn kết quả không.
+- Whether page index starts at 0 or 1.
+- How offset and page size are interpreted.
+- Whether items actually represent the window described by metadata.
+- What ordering was applied.
+- Whether total is exact, estimated, or capped.
+- Whether the service alters page/size or caps results on its own.
 
-Ví dụ, nguồn dùng trang bắt đầu từ 1 trả trang 3, size 10. Khi tương thích đầy đủ, mô tả Commons tương ứng có page number bằng 2.
+For example, a 1-based source returns page 3, size 10. When fully compatible, the corresponding Commons description has page number 2.
 
-Không chỉ thay đổi con số trong response mà bỏ qua việc nguồn đã lấy dữ liệu theo một hợp đồng khác.
+Do not just change the number in the response while ignoring that the source fetched data under a different contract.
 
-### 12.3. Nguồn dùng continuation token
+### 12.3. Sources Using Continuation Tokens
 
-Một continuation token không mặc nhiên là offset hoặc page number. Nếu client cần token để đi tiếp, `Pageable.next()` theo số trang không tự tạo được token đó.
+A continuation token is not automatically an offset or page number. If the client needs a token to proceed, `Pageable.next()` by page number cannot generate that token itself.
 
-Có thể cần response DTO giữ token hoặc một hợp đồng scroll mà module hỗ trợ. Chỉ dùng `SliceImpl` khi cách lấy tiếp của ứng dụng đã được mô tả đầy đủ; cờ `hasNext` không mang toàn bộ trạng thái continuation của một giao thức bất kỳ.
+A response DTO holding the token or a scroll contract supported by the module may be needed. Only use `SliceImpl` when the application's continuation mechanism is fully captured; the `hasNext` flag does not carry the full continuation state of an arbitrary protocol.
 
-### 12.4. Tổng hợp nhiều nguồn
+### 12.4. Aggregating Multiple Sources
 
-Nếu hai nguồn đều phân trang riêng, lấy “trang 2” của mỗi nguồn rồi ghép và sort không tự cho “trang 2” của tập hợp chung.
+If two sources paginate independently, fetching "page 2" from each source, merging, and sorting does not automatically yield "page 2" of the combined set.
 
-Cần xác định thứ tự toàn cục, cách merge, khử trùng lặp và vị trí cửa sổ trên tập chung. Tổng cũng chỉ cộng được theo nghĩa đơn giản khi các tập thực sự đáp ứng điều kiện phù hợp, chẳng hạn không trùng và cùng đơn vị phần tử.
+Global ordering, merge strategy, deduplication, and window position over the combined set must be determined. Totals can also only be summed straightforwardly when the sets meet appropriate conditions, such as being disjoint and sharing the same element unit.
 
-`PageImpl` không giải bài toán phân trang phân tán này. Nó chỉ đóng gói một kết quả sau khi ứng dụng đã giải quyết đúng.
+`PageImpl` does not solve this distributed pagination problem. It only wraps a result after the application has solved it properly.
 
-## 13. Tách mô hình phân trang nội bộ khỏi hợp đồng JSON
+## 13. Separating the Internal Pagination Model from the JSON Contract
 
-`PageImpl` và `SliceImpl` hữu ích trong Java, nhưng không nên coi toàn bộ cấu trúc serialization nội bộ của chúng là schema API công khai mà ứng dụng kiểm soát.
+`PageImpl` and `SliceImpl` are useful in Java, but their entire internal serialization structure should not be treated as a public API schema controlled by the application.
 
-Có thể tạo DTO response với những field đã lựa chọn. Ví dụ:
+You can create a response DTO with chosen fields. For example:
 
 ```java
 import java.util.List;
@@ -741,119 +741,119 @@ public record PageResponse<T>(
 }
 ```
 
-API cần nói rõ field `page` bắt đầu từ 0 trong ví dụ. Nếu giao diện công khai dùng cách đánh số khác, chuyển đổi ở ranh giới một cách nhất quán.
+The API should state clearly that the `page` field starts at 0 in this example. If the public interface uses a different numbering scheme, convert consistently at the boundary.
 
-Với slice response, chỉ nên công bố metadata thực sự biết được, chẳng hạn items, size và hasNext. Không thêm `totalElements` giả để làm schema giống page.
+With a slice response, only expose metadata that is genuinely known, such as `items`, `size`, and `hasNext`. Do not add a fake `totalElements` to make the schema look like a page.
 
-DTO không sửa nội dung hoặc metadata sai ở phía dưới. Nó chỉ giúp hợp đồng truyền dữ liệu rõ ràng và do ứng dụng lựa chọn.
+DTOs do not fix wrong content or metadata underneath. They simply make the data transfer contract explicit and chosen by the application.
 
-## 14. Chẩn đoán kết quả tự tạo
+## 14. Diagnosing Manually Constructed Results
 
-| Hiện tượng | Nguyên nhân có thể có | Điều cần kiểm tra |
+| Symptom | Possible Cause | What to check |
 |---|---|---|
-| Page size là 20 nhưng có 500 phần tử | Truyền toàn bộ danh sách vào constructor | Content đã được cắt trước chưa |
-| Trang cuối luôn báo còn dữ liệu | Dùng `content.size() == size` làm bằng chứng duy nhất | Có phần tử nhìn trước hoặc metadata nguồn không |
-| Slice có size + 1 phần tử | Quên bỏ phần tử nhìn trước | Trim trước khi tạo `SliceImpl` |
-| Mỗi lần đi tiếp bị mất một phần tử | Tăng offset theo size + 1 | Bước di chuyển phải theo size logic |
-| Total bằng số phần tử trang | Nhầm tổng với độ dài content | Tổng của toàn bộ tập đã lọc |
-| Total khác đối số truyền vào | Constructor thích nghi tổng ở tình huống tương ứng | Offset, số phần tử và quy tắc `PageImpl` |
-| Trang rỗng làm total thành 0 dù tập có dữ liệu | Dùng `Page.empty` sai nghĩa | Đây là tập rỗng hay trang ngoài phạm vi |
-| Metadata ghi sort nhưng content không đúng thứ tự | Chỉ gắn Sort vào wrapper | Nguồn hoặc xử lý trước đó đã sort thật chưa |
-| Nội dung đúng nhưng tổng lộ dữ liệu khác tenant | Count thiếu điều kiện phạm vi | Bộ lọc và quyền cho cả hai truy vấn |
-| Trang ngắn bất thường dù còn nhiều dữ liệu | Lọc/deduplicate sau khi lấy cửa sổ | Thứ tự các bước xử lý |
-| Các lần đọc lệch nhau khi dữ liệu thay đổi | Content và count không cùng snapshot | Mức nhất quán và transaction của nguồn |
+| Page size is 20 but has 500 elements | Passed the entire list into the constructor | Was content sliced beforehand |
+| Last page always reports more data | Used `content.size() == size` as sole evidence | Is there a lookahead element or source metadata |
+| Slice has size + 1 elements | Forgot to drop the lookahead element | Trim before creating `SliceImpl` |
+| Every step forward drops one element | Incremented offset by size + 1 | Step size must follow logical size |
+| Total equals page element count | Confused total with content length | Total of the entire filtered set |
+| Total differs from passed argument | Constructor adapted total in matching scenario | Offset, element count, and `PageImpl` rules |
+| Empty page makes total 0 despite data in set | Misused `Page.empty` | Is this an empty set or an out-of-range page |
+| Metadata shows sort yet content is out of order | Only attached Sort to the wrapper | Did the source or prior step actually sort |
+| Content is right yet total leaks other tenants | Count missing scope conditions | Filters and permissions for both queries |
+| Unusually short page despite plenty of data | Filtered/deduplicated after fetching window | Order of processing steps |
+| Reads diverge when data changes | Content and count not from same snapshot | Source consistency level and transactions |
 
-### 14.1. Bất biến cần giữ trong trường hợp paged thông thường
+### 14.1. Invariants to Maintain in Normal Paged Cases
 
-- Content không null.
-- Page number không âm, page size dương theo yêu cầu hợp lệ.
-- Content không vượt quá kích thước logic của page/slice.
-- Total không âm và đếm đúng loại phần tử.
-- `Pageable` mô tả cửa sổ và thứ tự thực sự được dùng.
-- Cờ đi tiếp có bằng chứng từ nguồn hoặc từ thuật toán hợp lệ.
-- Bộ lọc và phạm vi truy cập thống nhất trước giới hạn dữ liệu.
+- Content is non-null.
+- Page number is non-negative, page size is positive for valid requests.
+- Content does not exceed the logical page/slice size.
+- Total is non-negative and counts the right element type.
+- `Pageable` describes the window and ordering actually used.
+- Continuation flag has evidence from the source or a valid algorithm.
+- Filters and access scope are consistent before data limiting.
 
-Không coi việc khởi tạo object thành công là xác nhận tất cả bất biến đã đúng.
+Do not treat successful object construction as confirmation that all invariants hold.
 
-### 14.2. Dữ liệu kỳ vọng để kiểm chứng
+### 14.2. Expected Data for Verification
 
-Với snapshot `[10, 20, 30, 40, 50, 60, 70, 80]`:
+With snapshot `[10, 20, 30, 40, 50, 60, 70, 80]`:
 
-| Yêu cầu | Content mong đợi | Total | Has next |
+| Request | Expected Content | Total | Has next |
 |---|---|---:|---|
 | Page 0, size 3 | `[10, 20, 30]` | 8 | true |
 | Page 2, size 3 | `[70, 80]` | 8 | false |
 | Page 4, size 3 | `[]` | 8 | false |
-| Unpaged | Toàn bộ snapshot | 8 | false |
+| Unpaged | Entire snapshot | 8 | false |
 
-Với slice có size 3, nguồn hoàn tất cửa sổ lấy tối đa 4:
+With slice of size 3, source completes window fetching up to 4:
 
-| Số phần tử nguồn trả | Số phần tử content | Has next |
+| Elements returned by source | Content elements | Has next |
 |---:|---:|---|
 | 0 | 0 | false |
 | 2 | 2 | false |
 | 3 | 3 | false |
 | 4 | 3 | true |
 
-Đây là các kỳ vọng để kiểm chứng trong dự án thực tế. Cần bổ sung trường hợp bộ lọc, sort, tenant, thay đổi dữ liệu và cơ chế nguồn đang sử dụng.
+These are expectations to verify in real projects. Add cases for filters, sort, tenant, data changes, and the source mechanism in use.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập 1: Constructor có phân trang không?
+### Exercise 1: Does the Constructor Paginate?
 
-Một danh sách có 100 phần tử được truyền vào:
+A list with 100 elements is passed in:
 
 ```java
 new PageImpl<>(allRows, PageRequest.of(1, 10), 100);
 ```
 
-Có tự nhận được phần tử thứ 11 đến 20 không?
+Does it automatically extract elements 11 through 20?
 
-**Gợi ý lời giải:** Không. Content vẫn là danh sách được truyền vào. Cần lấy cửa sổ đúng từ nguồn hoặc tự cắt snapshot trước khi đóng gói.
+**Solution Hint:** No. Content remains the list passed in. Fetch the right window from the source or slice the snapshot yourself before wrapping.
 
-### Bài tập 2: Có đúng size thì còn trang sau?
+### Exercise 2: If Length Equals Size, Is There a Next Page?
 
-Nguồn trả đúng 20 phần tử khi chỉ được yêu cầu 20. Có thể khẳng định `hasNext = true` không?
+The source returns exactly 20 elements when only 20 were requested. Can we claim `hasNext = true`?
 
-**Gợi ý lời giải:** Không. Có thể đây chính là 20 phần tử cuối. Cần lấy dư một phần tử hoặc dùng thông tin đi tiếp đáng tin cậy của nguồn.
+**Solution Hint:** No. Those might be the very last 20 elements. Read one extra element or use reliable continuation information from the source.
 
-### Bài tập 3: Sửa lỗi bỏ qua phần tử nhìn trước
+### Exercise 3: Fixing the Skipped Lookahead Element Bug
 
-Ứng dụng lấy 21 phần tử cho slice size 20, trả 20 phần tử đầu rồi tăng offset thêm 21.
+An application fetches 21 elements for a slice of size 20, returns the first 20 elements, and then increments offset by 21.
 
-**Gợi ý lời giải:** Offset tiếp theo cần tăng theo 20 phần tử logic đã trả. Phần tử thứ 21 là phần tử nhìn trước và phải còn cơ hội xuất hiện ở lần lấy tiếp theo.
+**Solution Hint:** The next offset must increment by the 20 logical elements returned. The 21st element was the lookahead element and must still have a chance to appear in the next fetch.
 
-### Bài tập 4: Total bị điều chỉnh
+### Exercise 4: Adjusted Total
 
-Request có offset 20, size 10; content có 5 phần tử; total đầu vào là 23. Vì sao `getTotalElements()` có thể là 25?
+A request has offset 20, size 10; content has 5 elements; input total is 23. Why might `getTotalElements()` be 25?
 
-**Gợi ý lời giải:** `PageImpl` có cơ chế thích nghi tổng theo nội dung trong tình huống cuối trang tương ứng. Nó không đếm lại database, nên vẫn cần kiểm tra vì sao content và tổng ban đầu lệch nhau.
+**Solution Hint:** `PageImpl` has a mechanism that adapts the total based on content in corresponding end-of-page scenarios. It does not recount the database, so still investigate why content and initial total diverged.
 
-### Bài tập 5: Trang rỗng và tổng khác 0
+### Exercise 5: Empty Page and Non-Zero Total
 
-Toàn bộ tập có 8 phần tử, caller yêu cầu page 4 với size 3. Nên luôn dùng `Page.empty(request)` không?
+The entire set has 8 elements, and the caller requests page 4 with size 3. Should `Page.empty(request)` always be used?
 
-**Gợi ý lời giải:** Không nếu API cần giữ tổng 8. Có thể tạo `PageImpl` với content rỗng, request hiện tại và tổng đã biết. Trang ngoài phạm vi khác với toàn bộ tập rỗng.
+**Solution Hint:** Not if the API needs to preserve total 8. You can construct `PageImpl` with empty content, the current request, and the known total. An out-of-range page differs from an entirely empty set.
 
-### Bài tập 6: Filter sau khi lấy trang
+### Exercise 6: Filtering After Fetching a Page
 
-Nguồn trả 20 đơn rồi service loại 7 đơn chưa đủ quyền. Count vẫn đếm tất cả đơn. Có thể giữ metadata cũ không?
+The source returns 20 orders and the service removes 7 orders lacking permissions. Count still counts all orders. Can the old metadata be kept?
 
-**Gợi ý lời giải:** Không đáp ứng hợp đồng tập kết quả theo quyền. Điều kiện quyền cần được áp dụng trước cửa sổ và trong nguồn tổng, hoặc cần thiết kế một cách lấy dữ liệu khác bảo đảm cùng ý nghĩa.
+**Solution Hint:** It fails the permission-scoped result set contract. Permission conditions must be applied before the window and in the total source, or another data retrieval design must ensure consistent semantics.
 
-### Bài tập 7: Đổi sang DTO
+### Exercise 7: Converting to DTO
 
-Muốn đổi mỗi `OrderRow` thành một `OrderView`, giữ nguyên số phần tử, request và metadata. Có cần tự dựng lại `PageImpl` không?
+You want to transform each `OrderRow` into an `OrderView`, preserving element count, request, and metadata. Do you need to rebuild `PageImpl` manually?
 
-**Gợi ý lời giải:** Thường có thể dùng `page.map(...)` hoặc `slice.map(...)`. Việc lọc bớt phần tử lại là tình huống khác, cần xem lại tập dữ liệu và metadata.
+**Solution Hint:** Usually you can use `page.map(...)` or `slice.map(...)`. Filtering out elements is a different situation that requires reviewing the dataset and metadata.
 
-## 16. Những điều cần ghi nhớ
+## 16. Things to Remember
 
-- `PageImpl` và `SliceImpl` đóng gói nội dung đã chuẩn bị, không tự truy vấn hay cắt trang.
-- Page cần tổng cùng tập logic; slice cần bằng chứng có phần tiếp theo.
-- `getSize()` là kích thước yêu cầu, `getNumberOfElements()` là số phần tử thực tế.
-- Với snapshot trong bộ nhớ, kiểm tra offset ở kiểu long trước khi chuyển sang index list.
-- Với slice lấy dư, trả tối đa size phần tử và giữ bước di chuyển theo size.
-- `PageImpl` có thể thích nghi total, nhưng không sửa mọi bất nhất hoặc tạo snapshot cho nguồn.
-- Giữ filter, sort, đơn vị đếm và phạm vi truy cập nhất quán trước offset/limit.
-- Dùng `map` cho chuyển đổi một-một; chọn DTO API riêng khi cần công bố hợp đồng metadata rõ ràng.
+- `PageImpl` and `SliceImpl` wrap already-prepared content; they do not query or slice pages themselves.
+- Page needs a total over the same logical set; slice needs evidence of a following slice.
+- `getSize()` is the requested size, `getNumberOfElements()` is the actual element count.
+- With in-memory snapshots, check offset as `long` before converting to a list index.
+- With lookahead slices, return at most `size` elements and advance the step by `size`.
+- `PageImpl` may adapt total, but does not fix every inconsistency or create a source snapshot.
+- Keep filters, sort, count unit, and access scope consistent before offset/limit.
+- Use `map` for one-to-one conversions; choose a dedicated API DTO when exposing an explicit metadata contract.

@@ -1,55 +1,55 @@
-# withIncludeNullValues, withIgnoreNullValues và trường cần bỏ qua
+# withIncludeNullValues, withIgnoreNullValues, and Fields to Ignore
 
-Trong Query by Example (QBE), một đối tượng mẫu (*probe*) không chỉ cung cấp giá trị để so khớp. Các thuộc tính đang có giá trị `null`, giá trị mặc định của kiểu nguyên thủy và danh sách đường dẫn bị bỏ qua cũng quyết định truy vấn thực sự tìm những bản ghi nào.
+In Query by Example (QBE), a probe object (*probe*) does more than supply values to match. Properties currently holding `null`, default values of primitive types, and the list of ignored paths also determine which records the query actually returns.
 
-Bài học này trình bày cách phối hợp `ExampleMatcher.withIgnoreNullValues()`, `withIncludeNullValues()` và `withIgnorePaths(...)` trong Spring Data Commons. Mục tiêu là tạo một `Example` thể hiện đúng yêu cầu tìm kiếm, đồng thời nhận biết giới hạn khi chuyển yêu cầu đó cho từng Spring Data store module.
+This lesson explains how to combine `ExampleMatcher.withIgnoreNullValues()`, `withIncludeNullValues()`, and `withIgnorePaths(...)` in Spring Data Commons. The goal is to construct an `Example` that accurately expresses the search requirement while recognizing the limits when handing that request to each Spring Data store module.
 
-## 1. Ba thành phần quyết định điều kiện QBE
+## 1. Three Components That Determine QBE Conditions
 
-Một truy vấn QBE dựa trên ba thành phần chính:
+A QBE query relies on three main components:
 
-- **Probe:** đối tượng miền chứa các giá trị mẫu.
-- **ExampleMatcher:** quy tắc chọn thuộc tính và cách so khớp.
-- **Store module:** thành phần chuyển `Example` thành truy vấn cụ thể, chẳng hạn module dành cho cơ sở dữ liệu quan hệ hoặc tài liệu.
+- **Probe:** the domain object holding the example values.
+- **ExampleMatcher:** the rules for selecting properties and how they are matched.
+- **Store module:** the component that translates `Example` into a concrete query, such as a module for relational or document databases.
 
 ```java
 Example<Customer> example = Example.of(probe, matcher);
 Iterable<Customer> customers = repository.findAll(example);
 ```
 
-`Example`, `ExampleMatcher` và `QueryByExampleExecutor` là các abstraction dùng chung trong Spring Data Commons. Commons không tự truy cập cơ sở dữ liệu và không bảo đảm mọi kho dữ liệu triển khai giống nhau.
+`Example`, `ExampleMatcher`, and `QueryByExampleExecutor` are shared abstractions in Spring Data Commons. Commons does not access databases itself and does not guarantee that every data store implements them identically.
 
-Với một thuộc tính mà store module hỗ trợ truy vấn bằng QBE, có thể hình dung quá trình chọn điều kiện như sau:
+For a property that the store module supports querying via QBE, you can visualize the condition-selection flow as follows:
 
 ```text
-Thuộc tính nằm trong ignoredPaths?
-    Có    -> bỏ qua thuộc tính.
-    Không -> kiểm tra giá trị của thuộc tính.
+Is property in ignoredPaths?
+    Yes -> ignore the property.
+    No  -> check the property's value.
 
-Giá trị là null?
-    Có    -> IGNORE: không tạo điều kiện cho thuộc tính.
-             INCLUDE: đưa yêu cầu khớp null vào Example.
-    Không -> dùng giá trị và quy tắc so khớp tương ứng.
+Is the value null?
+    Yes -> IGNORE: create no condition for the property.
+           INCLUDE: include null-matching requirement in Example.
+    No  -> use the value and corresponding matching rule.
 ```
 
-Bỏ qua thuộc tính khác với yêu cầu thuộc tính phải có giá trị `null`. Nếu `phone` bị bỏ qua, một khách hàng có số điện thoại vẫn có thể khớp. Nếu `phone` tham gia với giá trị `null`, kết quả phải thỏa cách store module diễn giải yêu cầu khớp `null` đó.
+Ignoring a property is different from requiring the property to have a `null` value. If `phone` is ignored, a customer who has a phone number can still match. If `phone` participates with a `null` value, the result must satisfy how the store module interprets that `null`-matching requirement.
 
-## 2. Mô hình dùng trong các ví dụ
+## 2. Model Used in the Examples
 
-Xét một mô hình khách hàng với các thuộc tính sau. Tên trong bảng là tên thuộc tính Java, dùng khi gọi `withIgnorePaths`.
+Consider a customer model with the following properties. Names in the table are Java property names used when calling `withIgnorePaths`.
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh do kho dữ liệu quản lý |
-| `email` | `String` | Email khách hàng |
-| `phone` | `String` | Số điện thoại, có thể chưa có |
-| `city` | `String` | Thành phố |
-| `active` | `Boolean` | Trạng thái hoạt động |
-| `loyaltyPoints` | `Integer` | Điểm tích lũy |
+| `id` | `Long` | Identifier managed by the data store |
+| `email` | `String` | Customer email |
+| `phone` | `String` | Phone number, possibly absent |
+| `city` | `String` | City |
+| `active` | `Boolean` | Active status |
+| `loyaltyPoints` | `Integer` | Loyalty points |
 
-Các đoạn mã tiếp theo giả định `Customer` có constructor không tham số, getter và setter tương ứng. Khi triển khai, cần bổ sung mapping theo store đang dùng, ví dụ mapping thực thể cho JPA hoặc tài liệu cho MongoDB. Bài học tập trung vào cấu hình QBE, không quy định một mapping dùng chung cho mọi store.
+The code snippets below assume `Customer` has a no-arg constructor and corresponding getters and setters. In implementation, add mapping for the store in use, such as entity mapping for JPA or document mapping for MongoDB. This lesson focuses on QBE configuration and does not prescribe a single mapping across all stores.
 
-Repository có thể công bố khả năng QBE qua interface dùng chung:
+The repository can expose QBE capability via the shared interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -61,25 +61,25 @@ public interface CustomerRepository
 }
 ```
 
-Interface này chỉ sử dụng được khi repository factory và store module tương ứng hỗ trợ QBE cho mô hình đó. Việc thêm một interface Commons không tự tạo ra khả năng truy vấn mà store chưa triển khai.
+This interface can only be used when the corresponding repository factory and store module support QBE for that model. Adding a Commons interface does not automatically create query capabilities that the store has not implemented.
 
-Các ví dụ dưới đây sử dụng:
+The examples below use:
 
 ```java
 import org.springframework.data.domain.Example;
 import org.springframework.data.domain.ExampleMatcher;
 ```
 
-Để dễ quan sát hai thuộc tính `phone` và `city`, một số ví dụ chủ động bỏ qua `id`, `active` và `loyaltyPoints`. Việc bỏ qua này là lựa chọn của từng truy vấn minh họa, không phải quy tắc luôn bỏ qua các thuộc tính ấy trong mọi ứng dụng.
+To make it easier to observe the two properties `phone` and `city`, several examples intentionally ignore `id`, `active`, and `loyaltyPoints`. This omission is a choice for each illustrative query, not a rule to always ignore those properties in every application.
 
-## 3. withIgnoreNullValues: null nghĩa là không thêm bộ lọc
+## 3. withIgnoreNullValues: Null Means Add No Filter
 
-Mặc định, `ExampleMatcher` bỏ qua các giá trị `null`. Gọi `withIgnoreNullValues()` làm ý định này rõ ràng hơn khi đọc mã.
+By default, `ExampleMatcher` ignores `null` values. Calling `withIgnoreNullValues()` makes this intent explicit when reading code.
 
 ```java
 Customer probe = new Customer();
 probe.setEmail("lan@example.com");
-// phone, city và các thuộc tính tham chiếu khác vẫn là null.
+// phone, city, and other reference properties remain null.
 
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withIgnoreNullValues()
@@ -89,25 +89,25 @@ Example<Customer> example = Example.of(probe, matcher);
 Iterable<Customer> result = repository.findAll(example);
 ```
 
-Trong mô hình trên, `phone` và `city` không sinh điều kiện. Điều kiện về mặt ý nghĩa chỉ còn:
+In the model above, `phone` and `city` generate no conditions. Semantically, the only remaining condition is:
 
 ```text
-email khớp "lan@example.com"
+email matches "lan@example.com"
 ```
 
-Ví dụ này không yêu cầu khách hàng phải có `phone` hoặc `city` rỗng. Nó cũng không yêu cầu hai thuộc tính đó phải khác `null`.
+This example does not require the customer to have an empty `phone` or `city`. Nor does it require those two properties to be non-`null`.
 
-Đây là cấu hình phù hợp cho biểu mẫu tìm kiếm có nhiều bộ lọc tùy chọn: người dùng không nhập thành phố thì hệ thống không lọc theo thành phố. Tuy nhiên, cần xử lý riêng trường hợp biểu mẫu chuyển dữ liệu không nhập thành chuỗi rỗng thay vì `null`.
+This configuration suits a search form with many optional filters: if the user does not enter a city, the system does not filter by city. However, handle separately the case where the form submits an empty string instead of `null` for an unentered field.
 
-### null, chuỗi rỗng và khoảng trắng là ba giá trị khác nhau
+### null, Empty String, and Whitespace Are Three Different Values
 
 ```java
-probe.setPhone(null);   // Bị bỏ qua khi IGNORE null.
-probe.setPhone("");     // Giá trị không null, có thể tạo điều kiện.
-probe.setPhone("   ");  // Vẫn là giá trị không null.
+probe.setPhone(null);   // Ignored when IGNORE null.
+probe.setPhone("");     // Non-null value; may produce a condition.
+probe.setPhone("   ");  // Still a non-null value.
 ```
 
-`withIgnoreNullValues()` không tự trim chuỗi và không tự đổi chuỗi rỗng thành `null`. Nếu giao diện quy ước chuỗi chỉ chứa khoảng trắng là không có bộ lọc, cần chuẩn hóa ở bước ánh xạ đầu vào:
+`withIgnoreNullValues()` does not trim strings and does not convert empty strings into `null`. If the UI treats a whitespace-only string as no filter, normalize it at the input mapping step:
 
 ```java
 static String optionalText(String value) {
@@ -119,11 +119,11 @@ static String optionalText(String value) {
 }
 ```
 
-Chỉ áp dụng phép chuẩn hóa này khi đúng với nghiệp vụ. Nếu người dùng cần tìm chính xác chuỗi rỗng, chuyển chuỗi rỗng thành `null` sẽ làm mất ý định đó.
+Apply this normalization only when it matches business rules. If the user needs to search specifically for an empty string, converting an empty string to `null` will lose that intent.
 
-## 4. withIncludeNullValues: mọi null còn được xét đều có ý nghĩa
+## 4. withIncludeNullValues: Every Remaining Evaluated Null Matters
 
-`withIncludeNullValues()` thay đổi cách xử lý `null` của matcher sang `INCLUDE`.
+`withIncludeNullValues()` switches the matcher's `null` handling to `INCLUDE`.
 
 ```java
 Customer probe = new Customer();
@@ -137,17 +137,17 @@ Example<Customer> example = Example.of(probe, matcher);
 Iterable<Customer> result = repository.findAll(example);
 ```
 
-Trong mô hình ví dụ, ý nghĩa dự kiến là:
+In the example model, the expected meaning is:
 
 ```text
-email khớp "lan@example.com"
-AND phone khớp null
-AND city khớp null
+email matches "lan@example.com"
+AND phone matches null
+AND city matches null
 ```
 
-Đây là điểm dễ nhầm: `withIncludeNullValues()` không chỉ chọn một thuộc tính `null` mà lập trình viên đang quan tâm. Nó áp dụng chính sách `INCLUDE` cho các giá trị `null` còn được matcher và store module xét tới.
+Here is a common misconception: `withIncludeNullValues()` does not target only the single `null` property the developer happens to care about. It applies the `INCLUDE` policy to all `null` values still evaluated by the matcher and store module.
 
-Với JPA và các thuộc tính cơ bản được hỗ trợ, điều kiện khớp `null` thường được biểu diễn bằng `IS NULL`, không phải phép so sánh SQL `= NULL`. Có thể dùng biểu thức sau để giải thích ý nghĩa của ví dụ, nhưng không coi đó là câu SQL chính xác được sinh ra:
+With JPA and supported basic properties, the `null`-matching condition is typically expressed using `IS NULL`, not the SQL comparison `= NULL`. You can use the following expression to explain the example's intent, though do not treat it as the exact SQL generated:
 
 ```sql
 WHERE email = :email
@@ -155,9 +155,9 @@ WHERE email = :email
   AND city IS NULL
 ```
 
-### Chỉ tìm phone null nhưng không lọc theo city
+### Searching Only for Null phone Without Filtering by city
 
-Nếu yêu cầu là “tìm email này, số điện thoại chưa có, không quan tâm thành phố”, cần bỏ qua `city`:
+If the requirement is "find this email, phone number not yet recorded, regardless of city," you must ignore `city`:
 
 ```java
 Customer probe = new Customer();
@@ -171,11 +171,11 @@ Example<Customer> example = Example.of(probe, matcher);
 Iterable<Customer> result = repository.findAll(example);
 ```
 
-Khi đó `phone` vẫn tham gia với `null`, còn `city` không tham gia. Một bản ghi có `city = "Huế"` vẫn có thể khớp nếu thỏa hai điều kiện còn lại.
+Then `phone` still participates as `null`, while `city` does not participate. A record with `city = "Huế"` can still match if it satisfies the other two conditions.
 
-## 5. withIgnorePaths: loại thuộc tính khỏi Example
+## 5. withIgnorePaths: Excluding Properties from Example
 
-`withIgnorePaths(...)` nhận các đường dẫn thuộc tính của đối tượng miền:
+`withIgnorePaths(...)` accepts property paths on the domain object:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -183,7 +183,7 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withIgnorePaths("id", "phone");
 ```
 
-Khi một đường dẫn bị bỏ qua, giá trị của nó không trở thành điều kiện, kể cả khi giá trị đó khác `null`:
+When a path is ignored, its value does not become a condition, even when that value is non-`null`:
 
 ```java
 Customer probe = new Customer();
@@ -195,67 +195,67 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withIgnorePaths("id", "phone");
 
 Example<Customer> example = Example.of(probe, matcher);
-// phone không được dùng để lọc dù probe.phone đang có giá trị.
+// phone is not used to filter even though probe.phone has a value.
 ```
 
-### Tên thuộc tính Java, không phải tên cột
+### Java Property Names, Not Column Names
 
-Nếu mapping khai báo thuộc tính Java `phoneNumber` tương ứng với cột `phone_number`, đường dẫn bỏ qua phải là:
+If the mapping declares Java property `phoneNumber` corresponding to column `phone_number`, the ignored path must be:
 
 ```java
 .withIgnorePaths("phoneNumber")
 ```
 
-Không lấy tên cột SQL hoặc tên field đã đổi qua mapping thay cho tên thuộc tính miền. Nếu tên thuộc tính đổi khi refactor, các chuỗi đường dẫn cũng cần được cập nhật. Không dựa vào việc một đường dẫn sai sẽ luôn gây lỗi rõ ràng; cách xử lý có thể phụ thuộc module và đường đi thực thi.
+Do not use the SQL column name or a mapped field name in place of the domain property name. If the property name changes during refactoring, the path strings must also be updated. Do not rely on an invalid path always failing loudly; how it is handled can depend on the module and execution path.
 
-Với thuộc tính lồng nhau, có thể dùng đường dẫn như `address.city` khi store module hỗ trợ cấu trúc đó. Khả năng duyệt quan hệ, truy vấn collection và cách xử lý một đối tượng cha đang `null` không được suy ra chỉ từ cú pháp dấu chấm. Cần kiểm tra theo mapping và store cụ thể.
+For nested properties, you can use paths such as `address.city` when the store module supports that structure. Support for traversing relationships, querying collections, and handling a `null` parent object cannot be inferred from dot syntax alone. Check against the specific mapping and store.
 
-### Các thuộc tính thường cần cân nhắc bỏ qua
+### Properties That Commonly Need Review for Ignoring
 
-| Nhóm thuộc tính | Rủi ro khi đi vào probe | Cách cân nhắc |
+| Property Group | Risk When Entering the Probe | How to Handle |
 | --- | --- | --- |
-| `id` | Thu hẹp tìm kiếm vào một định danh; với INCLUDE có thể yêu cầu id null | Bỏ qua nếu tìm theo tiêu chí nghiệp vụ |
-| `version` | Giá trị mặc định hoặc giá trị cũ làm sai phạm vi tìm kiếm | Bỏ qua nếu version không phải bộ lọc |
-| Metadata auditing như `createdAt`, `updatedBy` | Sao chép entity làm kéo theo thời gian hoặc người sửa | Chỉ đưa vào khi người dùng thực sự lọc theo chúng |
-| Thuộc tính kỹ thuật dạng primitive | `false` hoặc `0` trở thành điều kiện ngoài ý muốn | Bỏ qua hoặc thiết kế probe phù hợp |
-| Quan hệ và collection | Khả năng QBE không đồng đều giữa các store | Xác định hỗ trợ và nhu cầu truy vấn trước |
-| `tenantId`, quyền truy cập | Bỏ qua có thể mở rộng dữ liệu sang phạm vi khác | Giữ hoặc áp đặt ràng buộc trong cơ chế phù hợp |
+| `id` | Narrows the search to one identifier; with INCLUDE may require id to be null | Ignore when searching by business criteria |
+| `version` | Default or stale value skews the search scope | Ignore if version is not a filter |
+| Auditing metadata such as `createdAt`, `updatedBy` | Copying an entity drags along timestamps or modifiers | Include only when users actually filter on them |
+| Primitive technical properties | `false` or `0` becomes an unintended condition | Ignore or design a suitable probe |
+| Relationships and collections | Uneven QBE support across stores | Verify support and query needs beforehand |
+| `tenantId`, access permissions | Ignoring them may widen data into another scope | Keep or enforce constraints in an appropriate mechanism |
 
-Auditing chỉ cung cấp hoặc cập nhật metadata theo cấu hình ứng dụng. Nó không tự biến các thuộc tính đó thành đường dẫn bị bỏ qua trong QBE. Tương tự, QBE không thay thế cơ chế phân quyền hoặc cô lập tenant.
+Auditing only populates or updates metadata according to application configuration. It does not automatically mark those properties as ignored paths in QBE. Likewise, QBE does not replace authorization or tenant isolation mechanisms.
 
-## 6. Bảng đối chiếu ba cấu hình
+## 6. Comparison Table of the Three Settings
 
-Với từng thuộc tính được hỗ trợ, có thể đọc cấu hình như sau:
+For each supported property, you can read the configuration as follows:
 
-| Giá trị trong probe | Xử lý null | Có trong ignoredPaths? | Ý nghĩa |
+| Value in Probe | Null Handling | In ignoredPaths? | Meaning |
 | --- | --- | --- | --- |
-| `null` | IGNORE | Không | Không tạo điều kiện từ thuộc tính |
-| `null` | INCLUDE | Không | Yêu cầu khớp null theo store module |
-| `"Huế"` | IGNORE hoặc INCLUDE | Không | So khớp giá trị theo quy tắc tương ứng |
-| `null` | IGNORE hoặc INCLUDE | Có | Bỏ qua thuộc tính |
-| `"Huế"` | IGNORE hoặc INCLUDE | Có | Bỏ qua thuộc tính |
-| `false` kiểu `boolean` | IGNORE hoặc INCLUDE | Không | Giá trị không null, có thể tạo điều kiện false |
-| `0` kiểu `int` | IGNORE hoặc INCLUDE | Không | Giá trị không null, có thể tạo điều kiện bằng 0 |
+| `null` | IGNORE | No | No condition created from the property |
+| `null` | INCLUDE | No | Requires matching null per store module |
+| `"Huế"` | IGNORE or INCLUDE | No | Matches the value according to the corresponding rule |
+| `null` | IGNORE or INCLUDE | Yes | Property is ignored |
+| `"Huế"` | IGNORE or INCLUDE | Yes | Property is ignored |
+| `false` of type `boolean` | IGNORE or INCLUDE | No | Non-null value; can produce a condition for false |
+| `0` of type `int` | IGNORE or INCLUDE | No | Non-null value; can produce an equals-0 condition |
 
-`ignoredPaths` là quyết định loại thuộc tính ra khỏi phép so khớp. Còn xử lý `null` quyết định ý nghĩa của giá trị `null` trong những thuộc tính vẫn được xét.
+`ignoredPaths` decides whether to exclude a property from matching altogether. Meanwhile, `null` handling decides the meaning of `null` values among properties that are still evaluated.
 
-## 7. Giá trị mặc định của primitive không được coi là null
+## 7. Primitive Default Values Are Not Treated as Null
 
-Một nguồn lỗi phổ biến là dùng các trường primitive trong đối tượng tìm kiếm:
+A common source of bugs is using primitive fields in a search object:
 
 ```java
 class CustomerProbe {
-    private boolean active; // Mặc định false.
-    private int loyaltyPoints; // Mặc định 0.
-    // Getter/setter lược bỏ.
+    private boolean active; // Defaults to false.
+    private int loyaltyPoints; // Defaults to 0.
+    // Getters/setters omitted.
 }
 ```
 
-Dù không gọi setter, hai giá trị này vẫn tồn tại. `withIgnoreNullValues()` không loại chúng vì chúng không phải `null`.
+Even without calling setters, these two values exist. `withIgnoreNullValues()` does not filter them out because they are not `null`.
 
-Ví dụ trên chỉ minh họa hành vi kiểu dữ liệu. `Example` phải dùng kiểu miền mà repository hỗ trợ; không thể mặc nhiên đưa một DTO `CustomerProbe` độc lập vào `CustomerRepository` dành cho `Customer`.
+The snippet above only illustrates data-type behavior. `Example` must use the domain type supported by the repository; you cannot simply pass an unrelated `CustomerProbe` DTO into a `CustomerRepository` typed for `Customer`.
 
-Trong mô hình `Customer` của bài, dùng `Boolean` và `Integer` cho phép biểu diễn “không cung cấp bộ lọc” bằng `null`. Nếu mô hình thực tế dùng primitive và không thể thay đổi, cần bỏ qua đường dẫn khi bộ lọc tương ứng không được yêu cầu:
+In the `Customer` model of this lesson, using `Boolean` and `Integer` allows representing "no filter provided" with `null`. If the actual model uses primitives and cannot be changed, ignore the paths whenever the corresponding filters are not requested:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -263,23 +263,23 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withIgnorePaths("id", "active", "loyaltyPoints");
 ```
 
-Chỉ bỏ qua các trường này trong truy vấn không cần lọc chúng. Khi yêu cầu là “khách hàng chưa hoạt động”, `active = false` là điều kiện hợp lệ và phải được giữ lại.
+Ignore these fields only in queries that do not need to filter on them. When the requirement is "inactive customers," `active = false` is a valid condition and must be kept.
 
-Ngoài primitive, giá trị khởi tạo trong constructor cũng có thể gây điều kiện ngoài ý muốn, chẳng hạn `active = true` hoặc `city = "Hà Nội"`. Probe mới không đồng nghĩa với probe không có giá trị lọc.
+Beyond primitives, values initialized in a constructor can also create unintended conditions, such as `active = true` or `city = "Hà Nội"`. A newly constructed probe is not synonymous with a probe containing no filter values.
 
-## 8. Đầu vào tìm kiếm cần phân biệt ba trạng thái
+## 8. Search Inputs Must Distinguish Three States
 
-Một yêu cầu tìm kiếm thường cần biểu diễn ba ý định khác nhau:
+A search requirement often needs to express three distinct intents:
 
-| Ý định | Ví dụ với phone | Cách thể hiện |
+| Intent | Example with phone | How to Express |
 | --- | --- | --- |
-| Không lọc | Lấy cả người có và chưa có số điện thoại | Bỏ qua đường dẫn hoặc dùng null với IGNORE |
-| Lọc theo giá trị | Tìm số `0900000000` | Gán giá trị và giữ đường dẫn |
-| Tìm giá trị null | Tìm người chưa có số điện thoại | INCLUDE null và giữ đường dẫn |
+| No filter | Include both customers with and without a phone number | Ignore the path or use null with IGNORE |
+| Filter by value | Find number `0900000000` | Assign the value and keep the path |
+| Find null values | Find customers without a phone number | INCLUDE null and keep the path |
 
-Một field `String phone` trong DTO, với `null` được dùng đồng thời cho “không truyền” và “tìm null”, không đủ để phân biệt ba ý định. Cần thêm trạng thái ở tầng API hoặc service.
+A single `String phone` field in a DTO, where `null` means both "not provided" and "find null," is insufficient to distinguish all three intents. Additional state is needed at the API or service layer.
 
-Ví dụ dưới đây mô hình hóa yêu cầu lọc `phone`, đồng thời cho phép lọc `city` khi có giá trị. `null` của `city` trong hàm này được quy ước rõ ràng là không lọc theo thành phố.
+The example below models filtering `phone` while also allowing filtering `city` when provided. In this method, `null` for `city` explicitly means do not filter by city.
 
 ```java
 enum PhoneMode {
@@ -296,7 +296,7 @@ static Example<Customer> customerExample(
         String city) {
 
     if (phoneMode == null) {
-        throw new IllegalArgumentException("phoneMode là bắt buộc");
+        throw new IllegalArgumentException("phoneMode is required");
     }
 
     Customer probe = new Customer();
@@ -317,71 +317,71 @@ static Example<Customer> customerExample(
         case EQUALS:
             if (phone == null) {
                 throw new IllegalArgumentException(
-                        "phone phải có giá trị khi dùng EQUALS");
+                        "phone must be provided when using EQUALS");
             }
             probe.setPhone(phone);
             matcher = matcher.withIgnoreNullValues();
             break;
         case IS_NULL:
-            // phone của probe vẫn là null.
+            // probe.phone remains null.
             matcher = matcher.withIncludeNullValues();
             break;
         default:
-            throw new IllegalArgumentException("PhoneMode không hợp lệ");
+            throw new IllegalArgumentException("Invalid PhoneMode");
     }
 
     return Example.of(probe, matcher);
 }
 ```
 
-Các lần gọi minh họa:
+Illustrative calls:
 
 ```java
-// Lọc thành phố, không lọc số điện thoại.
+// Filter by city, do not filter by phone number.
 Example<Customer> first = customerExample(PhoneMode.ANY, null, "Huế");
 
-// Lọc số điện thoại, không lọc thành phố.
+// Filter by phone number, do not filter by city.
 Example<Customer> second = customerExample(
         PhoneMode.EQUALS, "0900000000", null);
 
-// Lọc thành phố và yêu cầu phone null.
+// Filter by city and require phone to be null.
 Example<Customer> third = customerExample(PhoneMode.IS_NULL, null, "Huế");
 ```
 
-Ở nhánh `IS_NULL`, các thuộc tính không phục vụ truy vấn được bỏ qua tường minh để tránh `INCLUDE` biến chúng thành điều kiện khớp `null`. Nếu sau này thêm thuộc tính mới vào `Customer`, cần xem lại bộ dựng Example này: danh sách bỏ qua không tự cập nhật theo thay đổi mô hình.
+In the `IS_NULL` branch, properties not serving the query are explicitly ignored to prevent `INCLUDE` from turning them into `null`-matching conditions. If a new property is later added to `Customer`, review this Example builder: the ignore list does not update automatically when the model changes.
 
-Khi số lượng trường có ba trạng thái tăng lên, cách ghép danh sách bỏ qua có thể trở nên khó bảo trì. Khi đó nên đánh giá cơ chế truy vấn khác mà store hỗ trợ, thay vì cố biểu diễn mọi yêu cầu bằng QBE.
+When the number of three-state fields grows, assembling ignore lists can become hard to maintain. At that point, evaluate another query mechanism supported by the store instead of forcing every requirement into QBE.
 
-## 9. Matcher trả về cấu hình mới; probe cần được quản lý riêng
+## 9. Matcher Returns a New Configuration; Probe Must Be Managed Separately
 
-Các phương thức cấu hình của `ExampleMatcher` trả về matcher mới. Cần dùng giá trị trả về:
+Configuration methods on `ExampleMatcher` return a new matcher. You must use the return value:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll();
 
-matcher.withIncludeNullValues(); // Không cập nhật biến matcher.
+matcher.withIncludeNullValues(); // Does not update the matcher variable.
 
-matcher = matcher.withIncludeNullValues(); // Cập nhật đúng.
+matcher = matcher.withIncludeNullValues(); // Properly updated.
 ```
 
-Hai phương thức xử lý `null` thay thế cùng một cấu hình. Lời gọi sau cùng quyết định chính sách của matcher kết quả:
+Both `null`-handling methods replace the same configuration setting. The last call determines the policy of the resulting matcher:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withIncludeNullValues()
         .withIgnoreNullValues();
-// Matcher kết quả dùng IGNORE null.
+// Resulting matcher uses IGNORE null.
 ```
 
-Không thể diễn giải chuỗi trên là “include null cho phone, ignore null cho city”. `withIgnoreNullValues()` và `withIncludeNullValues()` là cấu hình xử lý `null` ở mức matcher. Để giữ yêu cầu khớp `null` cho một đường dẫn mà không xét đường dẫn khác, cần dùng danh sách bỏ qua thích hợp hoặc một cơ chế truy vấn khác.
+You cannot interpret the chain above as "include null for phone, ignore null for city." `withIgnoreNullValues()` and `withIncludeNullValues()` are matcher-level null-handling settings. To keep a `null`-matching requirement for one path while excluding another path, use an appropriate ignore list or a different query mechanism.
 
-Có thể tái sử dụng matcher làm cấu hình nền, nhưng nên tạo probe riêng cho mỗi yêu cầu. Không coi `Example.of(probe, matcher)` là thao tác sao chép sâu probe: nếu tiếp tục sửa đối tượng probe, ý nghĩa truy vấn sử dụng nó có thể thay đổi. Việc dùng chung probe có thể sửa đổi giữa nhiều yêu cầu cũng dễ gây lỗi dữ liệu và lỗi đồng thời.
+You can reuse a matcher as a base configuration, but create a separate probe per request. Do not treat `Example.of(probe, matcher)` as deep-copying the probe: if you keep mutating the probe object, the meaning of queries using it can change. Sharing a mutable probe across multiple requests also invites data and concurrency bugs.
 
-## 10. matchingAll, matchingAny và ràng buộc phạm vi
+## 10. matchingAll, matchingAny, and Scope Constraints
 
-Các ví dụ trước dùng `matchingAll()`: các điều kiện tham gia được kết hợp theo ý nghĩa đồng thời thỏa mãn.
+Earlier examples used `matchingAll()`: participating conditions are combined so all must hold simultaneously.
 
-Với `matchingAny()`, việc tham gia của một giá trị `null` có thể mở rộng kết quả:
+With `matchingAny()`, including a `null` value can broaden results:
 
 ```java
 Customer probe = new Customer();
@@ -394,44 +394,44 @@ ExampleMatcher matcher = ExampleMatcher.matchingAny()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Trong mô hình minh họa, hai điều kiện còn lại có ý nghĩa:
+In the illustrative model, the remaining two conditions mean:
 
 ```text
-city khớp "Huế" OR phone khớp null
+city matches "Huế" OR phone matches null
 ```
 
-Khách hàng ở thành phố khác vẫn có thể khớp vì `phone` đang `null`. Thay đổi `matchingAll()` thành `matchingAny()` không phải thao tác làm các bộ lọc trở nên tùy chọn; nó thay đổi cách kết hợp điều kiện.
+Customers in other cities can still match because `phone` is `null`. Switching `matchingAll()` to `matchingAny()` does not turn filters into optional filters; it changes how conditions are combined.
 
-Nếu ứng dụng cần điều kiện dạng:
+If the application needs a condition like:
 
 ```text
- tenantId = tenant hiện tại
- AND (city = "Huế" OR phone khớp null)
+ tenantId = current tenant
+ AND (city = "Huế" OR phone matches null)
 ```
 
-thì không thể chỉ đưa cả ba giá trị vào `matchingAny()`. Cấu trúc đó có nhóm AND/OR lồng nhau, vượt quá phép kết hợp phẳng của matcher. Cần cơ chế phù hợp với store, chẳng hạn Specification trong bối cảnh JPA hoặc truy vấn được khai báo rõ, đồng thời thực thi ràng buộc quyền truy cập ở tầng thích hợp.
+you cannot simply put all three values into `matchingAny()`. That structure has nested AND/OR groups, which exceeds the flat combination of a matcher. You need a store-appropriate mechanism, such as Specification in a JPA context or an explicit query, while enforcing access constraints at the appropriate layer.
 
-Một trường hợp khác cần kiểm soát là đầu vào không tạo ra điều kiện nào: probe có toàn `null` dưới IGNORE, hoặc mọi đường dẫn đều bị bỏ qua. Không nên mặc định trường hợp này sẽ trả danh sách rỗng. Tùy store và cách triển khai, truy vấn có thể rất rộng. Tầng service nên quy định rõ có cho phép tìm không bộ lọc hay phải từ chối đầu vào đó.
+Another case to control is input that yields no conditions: a probe with all `null` values under IGNORE, or all paths ignored. Do not assume this case returns an empty list. Depending on the store and implementation, the query can be very broad. The service layer should define clearly whether unfiltered searches are allowed or whether such input must be rejected.
 
-## 11. Hiểu null theo khả năng của từng kho dữ liệu
+## 11. Understanding Null According to Each Data Store's Capabilities
 
-Cấu hình Commons diễn đạt ý định ở mức abstraction; ý nghĩa lưu trữ cần được kiểm tra theo store.
+Commons configuration expresses intent at the abstraction level; storage semantics must be checked per store.
 
-| Bối cảnh | Điểm cần hiểu |
+| Context | What to Understand |
 | --- | --- |
-| Store quan hệ, ví dụ Spring Data JPA | Với thuộc tính cơ bản được hỗ trợ, khớp null thường thành điều kiện `IS NULL`; quan hệ và kiểu dữ liệu đặc biệt cần xem riêng |
-| Store tài liệu, ví dụ Spring Data MongoDB | Field không tồn tại và field lưu giá trị null là hai trạng thái lưu trữ khác nhau; cần kiểm tra truy vấn QBE được sinh ra và ngữ nghĩa của phép so khớp |
-| Đối tượng lồng nhau | Không suy luận rằng cha null sẽ luôn được chuyển thành mọi thuộc tính con null |
-| Collection, map hoặc điều kiện trên phần tử | Không giả định QBE hỗ trợ chỉ vì đối tượng miền biểu diễn được cấu trúc đó |
-| Store module khác | Xác nhận hỗ trợ QBE và cách xử lý mapping trước khi dựa vào các ví dụ |
+| Relational store, e.g., Spring Data JPA | For supported basic properties, null matching usually becomes an `IS NULL` condition; relationships and special types need separate review |
+| Document store, e.g., Spring Data MongoDB | A missing field and a field storing null are two different storage states; inspect the generated QBE query and matching semantics |
+| Nested objects | Do not infer that a null parent will always translate to all child properties being null |
+| Collections, maps, or element conditions | Do not assume QBE supports them just because the domain object represents that structure |
+| Other store modules | Confirm QBE support and mapping behavior before relying on the examples |
 
-Đặc biệt, với dữ liệu tài liệu, không nên tuyên bố `withIncludeNullValues()` luôn phân biệt được “field tồn tại và bằng null” với “field không tồn tại”. Nếu nghiệp vụ cần phân biệt hai trạng thái, có thể phải dùng toán tử hoặc API truy vấn riêng của store.
+In particular, for document data, do not claim that `withIncludeNullValues()` always distinguishes "field exists and equals null" from "field does not exist." If business logic must distinguish those two states, you may need a store-specific operator or query API.
 
-Tương tự, `withIgnoreNullValues()` không có nghĩa là “chỉ lấy bản ghi mà thuộc tính khác null”. Muốn truy vấn `IS NOT NULL`, kiểm tra field tồn tại, so sánh khoảng hoặc biểu thức phức tạp, cần chọn API đáp ứng đúng yêu cầu. Không gán các ý nghĩa đó cho chính sách bỏ qua `null`.
+Similarly, `withIgnoreNullValues()` does not mean "only fetch records where the property is non-null." To query `IS NOT NULL`, check field existence, compare ranges, or build complex expressions, choose an API that meets those exact needs. Do not ascribe those meanings to the `null`-ignoring policy.
 
-## 12. Dữ liệu minh họa để tự kiểm tra kết quả
+## 12. Illustrative Dataset for Self-Checking Results
 
-Giả sử các bản ghi sau đã tồn tại và các trường khác đều được bỏ qua trong Example:
+Suppose the following records exist and all other fields are ignored in the Example:
 
 | id | email | phone | city |
 | --- | --- | --- | --- |
@@ -440,31 +440,31 @@ Giả sử các bản ghi sau đã tồn tại và các trường khác đều �
 | 3 | `lan@example.com` | `0900000000` | `Huế` |
 | 4 | `minh@example.com` | `null` | `Huế` |
 
-Với ngữ nghĩa null thông thường của các thuộc tính cơ bản trong store quan hệ, các cấu hình cho kết quả kỳ vọng như sau:
+Under typical null semantics for basic properties in a relational store, the configurations yield the following expected results:
 
-| Probe và matcher | id kỳ vọng | Giải thích |
+| Probe and Matcher | Expected id | Explanation |
 | --- | --- | --- |
-| email = Lan; IGNORE null; matchingAll | 1, 2, 3 | Chỉ email tham gia |
-| email = Lan; INCLUDE null; matchingAll | 2 | Cả phone và city phải null |
-| email = Lan; INCLUDE null; bỏ qua city; matchingAll | 1, 2 | Phone phải null, city không tham gia |
-| city = Huế; INCLUDE null; bỏ qua email; matchingAll | 1, 4 | City khớp và phone null |
-| city = Huế; INCLUDE null; bỏ qua email; matchingAny | 1, 2, 3, 4 | City khớp hoặc phone null |
+| email = Lan; IGNORE null; matchingAll | 1, 2, 3 | Only email participates |
+| email = Lan; INCLUDE null; matchingAll | 2 | Both phone and city must be null |
+| email = Lan; INCLUDE null; ignore city; matchingAll | 1, 2 | Phone must be null, city does not participate |
+| city = Huế; INCLUDE null; ignore email; matchingAll | 1, 4 | City matches and phone is null |
+| city = Huế; INCLUDE null; ignore email; matchingAny | 1, 2, 3, 4 | City matches or phone is null |
 
-Trong bảng, “email = Lan” là cách viết gọn cho `email = "lan@example.com"`. Tập id là kỳ vọng về thành viên kết quả, không hàm ý thứ tự trả về. Nếu cần thứ tự ổn định hoặc phân trang, phải yêu cầu sắp xếp và phân trang bằng API repository mà store hỗ trợ; cấu hình null của matcher không cung cấp các khả năng đó.
+In the table, "email = Lan" is shorthand for `email = "lan@example.com"`. The id sets reflect expected membership, not return order. If deterministic ordering or pagination is needed, request sorting and pagination via the repository API supported by the store; matcher null configuration does not provide those capabilities.
 
-Khi đưa ví dụ vào ứng dụng, nên quan sát truy vấn thực tế và kết quả trên chính store đang dùng. Đặc biệt kiểm tra dữ liệu có giá trị null, chuỗi rỗng, field bị thiếu và giá trị mặc định primitive để xác nhận yêu cầu nghiệp vụ được giữ nguyên sau mapping.
+When adopting these examples in an application, observe the actual generated queries and results on the store in use. In particular, test data with null values, empty strings, missing fields, and primitive default values to confirm business rules hold after mapping.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Issues and Fixes
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Bật INCLUDE rồi không có kết quả | Nhiều thuộc tính chưa gán cùng trở thành yêu cầu khớp null, kể cả id | Giữ lại các đường dẫn cần lọc, bỏ qua phần còn lại |
-| Không nhập số điện thoại nhưng kết quả bị lọc | Đầu vào là chuỗi rỗng hoặc có khoảng trắng | Chuẩn hóa theo quy ước API trước khi tạo probe |
-| IGNORE null nhưng vẫn chỉ thấy active = false | Mô hình dùng primitive boolean hoặc giá trị khởi tạo | Bỏ qua trường khi không có bộ lọc hoặc thiết kế biểu diễn phù hợp |
-| Gọi withIncludeNullValues nhưng hành vi không đổi | Không dùng matcher mới được trả về | Gán lại biến hoặc xây dựng chuỗi cấu hình |
-| Có bản ghi từ thành phố khác | matchingAny cho phép một điều kiện khác, như phone null, khớp | Dùng matchingAll nếu mọi điều kiện đều bắt buộc |
-| Tên đường dẫn bỏ qua không có tác dụng như dự kiến | Dùng tên cột hoặc tên field sau mapping | Dùng tên thuộc tính Java và xác minh đường dẫn |
-| Không phân biệt được thiếu field và null | Yêu cầu vượt quá cách QBE của store diễn đạt | Dùng API truy vấn riêng có điều kiện tồn tại field |
-| Sau khi thêm thuộc tính, truy vấn INCLUDE trả ít kết quả hơn | Thuộc tính mới có null và chưa bị bỏ qua | Rà lại bộ dựng Example khi thay đổi mô hình |
+| Turning on INCLUDE returns no results | Multiple unset properties become null-matching requirements together, including id | Keep only paths meant for filtering; ignore the rest |
+| Did not enter phone number, yet results were filtered | Input is an empty string or contains whitespace | Normalize per API convention before building the probe |
+| IGNORE null, yet only active = false appears | Model uses primitive boolean or an initializer value | Ignore the field when unfiltered or design a suitable representation |
+| Called withIncludeNullValues, behavior unchanged | Discarded the returned new matcher | Reassign the variable or chain the builder calls |
+| Records from other cities appear | matchingAny allows another condition, such as phone null, to match | Use matchingAll if all conditions are mandatory |
+| Ignored path name has no expected effect | Used column name or post-mapping field name | Use the Java property name and verify the path |
+| Cannot distinguish missing field from null | Requirement exceeds what the store's QBE expresses | Use a dedicated query API with field-existence conditions |
+| After adding a property, INCLUDE query returns fewer results | New property is null and not yet ignored | Review the Example builder whenever the model changes |
 
-Khi xây dựng một Example, hãy bắt đầu từ danh sách điều kiện nghiệp vụ cần có: thuộc tính nào không lọc, thuộc tính nào so khớp giá trị và thuộc tính nào phải khớp `null`. Sau đó chọn chính sách null và các đường dẫn bỏ qua để thể hiện danh sách ấy. Cách làm này giúp việc mở rộng repository, sử dụng metadata và chuyển giữa các store không làm thay đổi âm thầm ý nghĩa tìm kiếm.
+When building an Example, start from the list of required business conditions: which properties are unfiltered, which match values, and which must match `null`. Then choose the null policy and ignored paths to reflect that list. This discipline ensures that extending the repository, adding metadata, or switching stores does not silently alter search semantics.

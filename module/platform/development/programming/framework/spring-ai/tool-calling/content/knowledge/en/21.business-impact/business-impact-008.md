@@ -1,67 +1,67 @@
-# Quản lý trạng thái chờ xác nhận hoặc tác vụ kéo dài
+# Managing Pending Confirmation and Long-Running Task States
 
-Khi mô hình yêu cầu thực hiện một hành động nghiệp vụ, kết quả không phải lúc nào cũng có ngay trong một lần gọi tool. Gửi một lệnh chuyển tiền, hủy đơn hàng hoặc xóa tài liệu có thể cần người có thẩm quyền xác nhận trước. Xuất báo cáo lớn, đồng bộ dữ liệu hoặc chạy một quy trình nhiều bước có thể mất vài phút đến vài giờ. Nếu ứng dụng coi mọi tool call như một hàm đồng bộ trả kết quả cuối cùng, nó dễ gây timeout, tạo thao tác trùng khi retry và khiến người dùng không biết yêu cầu đang ở trạng thái nào.
+When a model requests a business action, the outcome is not always available immediately within a single tool call. Submitting a wire transfer, canceling an order, or deleting a document may require prior confirmation from an authorized person. Exporting a large report, synchronizing data, or running a multi-step workflow can take minutes to hours. If an application treats every tool call like a synchronous function returning a final outcome, it risks timeouts, duplicate operations on retry, and leaving users unsure of request status.
 
-Trong mô-đun Spring AI Tool Calling, mô hình chỉ đề xuất hành động thông qua `@Tool`/`ToolCallback`. **Ứng dụng chịu trách nhiệm giữ trạng thái, kiểm tra quyền, xác nhận, thực thi và thông báo kết quả.** Bài này trình bày hai luồng có liên quan nhưng khác nhau: *chờ xác nhận trước khi tool chạy* và *tool chấp nhận một công việc dài rồi trả về mã công việc*. Cả hai cần dữ liệu bền vững để có thể tiếp tục sau khi HTTP request kết thúc, người dùng đóng giao diện hoặc một instance ứng dụng khởi động lại.
+In the Spring AI Tool Calling module, the model only proposes actions via `@Tool`/`ToolCallback`. **The application is responsible for holding state, checking permissions, handling confirmation, executing, and reporting outcomes.** This lesson covers two related yet distinct flows: *waiting for confirmation before a tool executes* and *a tool accepting a long-running job and returning a job ID*. Both require durable state so processing can resume after HTTP requests end, users close the UI, or an application instance restarts.
 
-## 1. Phân biệt chờ xác nhận và chờ tác vụ hoàn tất
+## 1. Distinguishing Pending Confirmation from Pending Task Completion
 
-| Tình huống | Tool đã thực hiện side effect chưa? | Trạng thái nên hiển thị | Bước tiếp theo |
+| Scenario | Has the Tool Executed Side Effects Yet? | Status to Display | Next Step |
 | --- | --- | --- | --- |
-| Mô hình đề xuất xóa tệp nhưng chưa được đồng ý | Chưa | `WAITING_APPROVAL` | Người có quyền cho phép hoặc từ chối |
-| Người dùng từ chối lệnh xóa | Không được chạy | `REJECTED` | Trả kết quả từ chối cho mô hình/caller |
-| Người dùng đồng ý, hệ thống đã ghi yêu cầu vào hàng đợi | Đã nhận lệnh, chưa chắc hoàn tất | `QUEUED` | Worker nhận và thực thi |
-| Worker đang xuất báo cáo | Đang chạy | `RUNNING` | Theo dõi tiến độ, đợi kết quả |
-| Báo cáo đã được tạo | Hoàn tất | `SUCCEEDED` | Cung cấp file/result đã kiểm tra quyền |
-| Worker lỗi sau khi thử lại có giới hạn | Có thể đã thực hiện một phần | `FAILED` | Đối soát và xử lý lỗi an toàn |
-| Người dùng yêu cầu hủy | Chưa chắc đã dừng được ngay | `CANCEL_REQUESTED` | Worker kiểm tra và xác nhận trạng thái thực tế |
+| Model proposes deleting a file, not yet approved | No | `WAITING_APPROVAL` | Authorized person allows or denies |
+| User denies the delete command | Must not run | `REJECTED` | Return denial result to model/caller |
+| User agrees; system enqueued the request | Command accepted, not yet completed | `QUEUED` | Worker picks up and executes |
+| Worker is generating the report | Running | `RUNNING` | Track progress, await result |
+| Report has been generated | Completed | `SUCCEEDED` | Provide authorized file/result |
+| Worker fails after bounded retries | May have partially executed | `FAILED` | Reconcile and handle errors safely |
+| User requests cancellation | May not stop immediately | `CANCEL_REQUESTED` | Worker checks and confirms actual state |
 
-Một lần gọi tool trả về `ACCEPTED` hoặc `QUEUED` không đồng nghĩa nghiệp vụ đã thành công. Phải tách **kết quả nhận yêu cầu** khỏi **kết quả thực thi**. Tương tự, người dùng bấm “Xác nhận” chỉ có nghĩa đã cho phép thực thi một thao tác cụ thể; nó chưa bảo đảm thao tác đã chạy hoặc đã commit.
+A tool call returning `ACCEPTED` or `QUEUED` does not mean the business operation succeeded. Separate **request acceptance outcome** from **execution outcome**. Similarly, clicking "Confirm" only grants permission to run a specific operation; it does not guarantee the operation already ran or committed.
 
-Ví dụ: “Hãy đặt 200 vé cho sự kiện” cần duyệt trước khi gọi API đặt vé. Còn “Tạo báo cáo bán hàng 12 tháng” có thể được đưa vào queue và trả `jobId` ngay. Với yêu cầu “Duyệt rồi xuất báo cáo”, hai giai đoạn có thể nối tiếp: `WAITING_APPROVAL → QUEUED → RUNNING → SUCCEEDED`.
+For example: "Book 200 tickets for the event" needs approval before calling the ticketing API. Meanwhile, "Generate a 12-month sales report" can be enqueued and return `jobId` immediately. For "Approve and export the report," both phases chain together: `WAITING_APPROVAL → QUEUED → RUNNING → SUCCEEDED`.
 
-## 2. Kiến trúc trạng thái nằm ở ứng dụng
+## 2. State Architecture Lives in the Application
 
-`ChatResponse` của mô hình là dữ liệu của một lượt tương tác. `ToolContext` mang danh tính và tham số ứng dụng tới callback trong lượt thực thi. Cả hai **không thay thế cơ sở dữ liệu trạng thái nghiệp vụ**. Đặc biệt, một `ToolCallingAdvisor` đang chờ người xác nhận không giữ một Java thread chờ vô hạn.
+The model's `ChatResponse` is data from a single interaction turn. `ToolContext` carries application identity and parameters to callbacks during that execution turn. Neither **replaces a durable business state store**. In particular, a `ToolCallingAdvisor` awaiting human confirmation does not hold a Java thread blocked indefinitely.
 
-Một kiến trúc thực tế gồm:
+A practical architecture includes:
 
-- **Chat controller/orchestrator**: gọi mô hình, kiểm tra có tool cần xác nhận, trả trạng thái về giao diện.
-- **Approval store**: ghi yêu cầu duyệt, tool call gốc, caller, thời hạn, trạng thái và quyết định; không cho client sửa tool call.
-- **Policy/authorization service**: xác thực người duyệt và kiểm tra lại quyền tại thời điểm thực thi.
-- **Job store + queue/outbox**: quản lý công việc dài và chuyển giao đáng tin cậy cho worker.
-- **Worker/service nghiệp vụ**: xử lý side effect có idempotency, cập nhật tiến độ và kết quả.
-- **Status API/notification**: cho người dùng xem trạng thái, hủy yêu cầu hoặc nhận kết quả cuối.
+- **Chat controller/orchestrator**: invokes the model, detects tools needing confirmation, returns status to the UI.
+- **Approval store**: persists approval requests, original tool calls, caller, deadline, status, and decision; disallows client tampering with tool calls.
+- **Policy/authorization service**: authenticates approvers and re-checks permissions at execution time.
+- **Job store + queue/outbox**: manages long-running jobs and reliably hands off work to workers.
+- **Worker/business service**: executes side effects idempotently, updating progress and outcomes.
+- **Status API/notification**: lets users inspect progress, request cancellation, or retrieve final results.
 
 ```mermaid
 flowchart TD
-    U["Người dùng yêu cầu hành động"] --> M["ChatClient + ToolCallingAdvisor"]
-    M --> Q{"Tool cần xác nhận?"}
-    Q -->|Có| A["Lưu approval record và paused reply"]
+    U["User requests action"] --> M["ChatClient + ToolCallingAdvisor"]
+    M --> Q{"Tool requires confirmation?"}
+    Q -->|Yes| A["Save approval record and paused reply"]
     A --> W["WAITING_APPROVAL"]
-    W --> D{"Người có quyền quyết định"}
-    D -->|Từ chối| X["REJECTED + tool response an toàn"]
-    D -->|Đồng ý| R["Resume đúng paused reply qua ToolCallingManager"]
-    Q -->|Không| R2["Tool callback"]
+    W --> D{"Authorized person decides"}
+    D -->|Deny| X["REJECTED + safe tool response"]
+    D -->|Allow| R["Resume exact paused reply via ToolCallingManager"]
+    Q -->|No| R2["Tool callback"]
     R --> R2
-    R2 --> J{"Công việc dài?"}
-    J -->|Không| F["Kết quả nghiệp vụ"]
-    J -->|Có| P["Ghi job + outbox, trả jobId"]
+    R2 --> J{"Long-running task?"}
+    J -->|No| F["Business outcome"]
+    J -->|Yes| P["Write job + outbox, return jobId"]
     P --> B["Worker: QUEUED → RUNNING"]
-    B --> C{"Kết quả"}
-    C -->|Thành công| S["SUCCEEDED"]
-    C -->|Lỗi| E["FAILED / retry có giới hạn"]
+    B --> C{"Outcome"}
+    C -->|Success| S["SUCCEEDED"]
+    C -->|Error| E["FAILED / bounded retry"]
     S --> N["Status API / notification"]
     E --> N
     F --> N
     X --> N
 ```
 
-Với tool gọi các dịch vụ thanh toán hoặc đơn vị vận chuyển, luôn có khả năng kết quả ngoài hệ thống đã commit trước khi caller nhận được phản hồi. Vì vậy, không dựa vào một boolean trong memory để khẳng định thao tác đã hoặc chưa chạy.
+For tools calling payment services or shipping carriers, there is always a chance an external outcome committed before the caller received a response. Therefore, never rely on an in-memory boolean to assert whether an operation has or has not executed.
 
-## 3. Thiết kế state machine rõ ràng
+## 3. Designing a Clear State Machine
 
-Trạng thái nên là enum/code ổn định, có luật chuyển trạng thái. Không dùng chuỗi tùy ý từ mô hình làm trạng thái thực thi.
+Statuses should be stable enums/codes governed by transition rules. Never use arbitrary strings emitted by the model as execution states.
 
 ```java
 public enum WorkflowStatus {
@@ -78,18 +78,18 @@ public enum WorkflowStatus {
 }
 ```
 
-| Trạng thái hiện tại | Chuyển trạng thái hợp lệ | Điều kiện |
+| Current Status | Valid Transitions | Condition |
 | --- | --- | --- |
-| `WAITING_APPROVAL` | `APPROVED`, `REJECTED`, `EXPIRED` | Quyết định hợp lệ, trong thời hạn |
-| `APPROVED` | `QUEUED` | Đã kiểm tra lại quyền và ghi lệnh thực thi bền vững |
-| `QUEUED` | `RUNNING`, `CANCEL_REQUESTED` | Worker nhận việc hoặc có yêu cầu hủy |
-| `RUNNING` | `SUCCEEDED`, `FAILED`, `CANCEL_REQUESTED` | Dựa trên kết quả thực tế của worker |
-| `CANCEL_REQUESTED` | `CANCELLED`, `SUCCEEDED`, `FAILED` | Hủy có thể đến quá muộn sau khi side effect xảy ra |
-| `REJECTED`, `EXPIRED`, `SUCCEEDED`, `FAILED`, `CANCELLED` | Kết thúc | Không tự chạy lại; retry nghiệp vụ tạo attempt/job phù hợp |
+| `WAITING_APPROVAL` | `APPROVED`, `REJECTED`, `EXPIRED` | Valid decision within deadline |
+| `APPROVED` | `QUEUED` | Permissions re-verified and execution command durably persisted |
+| `QUEUED` | `RUNNING`, `CANCEL_REQUESTED` | Worker claims job or cancellation requested |
+| `RUNNING` | `SUCCEEDED`, `FAILED`, `CANCEL_REQUESTED` | Based on actual worker execution outcome |
+| `CANCEL_REQUESTED` | `CANCELLED`, `SUCCEEDED`, `FAILED` | Cancellation may arrive too late after side effect occurred |
+| `REJECTED`, `EXPIRED`, `SUCCEEDED`, `FAILED`, `CANCELLED` | Terminal | Do not auto-rerun; business retry creates a new attempt/job appropriately |
 
-Có thể thêm `FAILED_RETRYABLE` hoặc `TIMED_OUT` nếu vận hành cần phân biệt. Điều quan trọng là xác định **trạng thái nào có thể thay đổi, trạng thái nào terminal, ai có quyền chuyển và sự kiện nào chứng minh chuyển trạng thái**. Một request bị timeout ở HTTP không nhất thiết là tác vụ nền đã thất bại.
+You can add `FAILED_RETRYABLE` or `TIMED_OUT` if operations need finer distinction. What matters is defining **which states are mutable, which are terminal, who is allowed to transition them, and what evidence justifies a transition**. An HTTP request timing out does not necessarily mean the background task failed.
 
-Dữ liệu bền vững tối thiểu cho một công việc:
+Minimum durable fields for a job:
 
 ```java
 public record WorkflowView(
@@ -106,11 +106,11 @@ public record WorkflowView(
 }
 ```
 
-`operationId` là ID của quy trình nghiệp vụ. Nó khác với `conversationId`, `requestId` và ID của một lần gọi tool. Có thể lưu các ID này để liên kết audit, nhưng không dùng ID tool call làm khóa chống trùng nghiệp vụ xuyên nhiều lần yêu cầu.
+`operationId` identifies the business workflow. It differs from `conversationId`, `requestId`, and an individual tool-call ID. You can store those IDs for audit correlation, but never use a tool-call ID as a business deduplication key across requests.
 
-## 4. Spring AI 2.1: yêu cầu xác nhận ngay trên tool
+## 4. Spring AI 2.1: Requiring Confirmation Directly on Tools
 
-Từ Spring AI **2.1.0**, Tool Call Confirmation có cơ chế chính thức. Tool có side effect được đánh dấu `requiresConfirmation = true`. Khi mô hình đề xuất gọi nó, `ToolCallingManager` kiểm tra `ToolCallConfirmationPolicy` **trước khi thực thi**.
+Starting in Spring AI **2.1.0**, Tool Call Confirmation is a built-in mechanism. Side-effecting tools are annotated with `requiresConfirmation = true`. When the model proposes calling one, `ToolCallingManager` checks `ToolCallConfirmationPolicy` **before execution**.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -125,12 +125,12 @@ public class ReportTools {
     }
 
     @Tool(
-        description = "Bắt đầu tạo báo cáo doanh thu sau khi người dùng xác nhận.",
+        description = "Start generating a revenue report after user confirmation.",
         requiresConfirmation = true,
         returnDirect = true
     )
     public JobAccepted requestRevenueReport(
-            @ToolParam(description = "Mã kỳ báo cáo, dạng yyyy-MM") String period,
+            @ToolParam(description = "Reporting period code, format yyyy-MM") String period,
             ToolContext context) {
 
         CallerContext caller = requireCaller(context);
@@ -139,9 +139,9 @@ public class ReportTools {
 }
 ```
 
-Ví dụ trên giả định `JobAccepted`, `ReportJobService`, `CallerContext` và `requireCaller` là kiểu/hàm do ứng dụng định nghĩa. Tool **chỉ được gọi sau quyết định cho phép**; khi chạy, nó ghi job bền vững rồi trả ngay trạng thái chấp nhận. `returnDirect = true` có thể trả kết quả `JobAccepted` trực tiếp cho caller mà không có thêm một lượt model. Nếu cùng một model reply chứa nhiều tool call, `returnDirect` chỉ có tác dụng khi **tất cả** tool được gọi trong lượt đó đều cấu hình return-direct.
+This example assumes `JobAccepted`, `ReportJobService`, `CallerContext`, and `requireCaller` are application-defined types/methods. The tool is **invoked only after an allow decision**; when executed, it persists the job durably and immediately returns the acceptance receipt. `returnDirect = true` can return the `JobAccepted` result directly to the caller without an extra model round-trip. If a single model reply contains multiple tool calls, `returnDirect` takes effect only when **all** tools invoked in that turn are configured for return-direct.
 
-Tool không có `requiresConfirmation` vẫn có thể bị bắt buộc duyệt bởi policy:
+Tools without `requiresConfirmation` can still require approval via policy:
 
 ```java
 ToolCallConfirmationPolicy policy =
@@ -161,7 +161,7 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Với Spring Boot auto-configuration, manager mặc định đã tôn trọng flag `requiresConfirmation`. Có thể bổ sung tên tool bằng property `spring.ai.tools.confirmation.tools`; các chính sách custom cũng được hợp nhất. Ví dụ:
+With Spring Boot auto-configuration, the default manager already honors `requiresConfirmation`. You can add tool names via `spring.ai.tools.confirmation.tools`; custom policy beans are merged as well. Example:
 
 ```yaml
 spring:
@@ -172,23 +172,23 @@ spring:
         tools: deleteFile,transferMoney
 ```
 
-Các API trong phần này là API **Spring AI 2.1.0**. Khi ứng dụng dùng Spring AI 1.x hoặc 2.0.x, hãy dùng cổng approval do ứng dụng tự điều phối, không sao chép `requiresConfirmation` hay `ToolCallDecisions` như thể chúng có trên mọi phiên bản.
+The APIs in this section belong to **Spring AI 2.1.0**. When using Spring AI 1.x or 2.0.x, build an application-managed approval gate instead of copying `requiresConfirmation` or `ToolCallDecisions` as if they existed in every version.
 
-## 5. Khi cần xác nhận, framework dừng ở đâu?
+## 5. Where Does the Framework Pause When Confirmation Is Needed?
 
-Với Spring AI 2.1, khi bất kỳ tool call nào trong **cùng một model reply** cần xác nhận:
+In Spring AI 2.1, when any tool call in **the same model reply** requires confirmation:
 
-1. `ToolCallingManager` kiểm tra policy trước khi chạy bất cứ tool nào của reply đó.
-2. Nếu cần xác nhận, nó ném `ToolCallConfirmationRequiredException`; **không tool nào của reply đó được chạy**.
-3. `ToolCallingAdvisor` dừng loop và trả một `ChatResponse` chứa các tool call đang chờ.
-4. Metadata chứa khóa các call cần người quyết định.
-5. Ứng dụng lưu paused reply và hiển thị hành động dự kiến.
+1. `ToolCallingManager` evaluates the policy before executing any tool in that reply.
+2. If confirmation is required, it throws `ToolCallConfirmationRequiredException`; **no tool in that reply executes**.
+3. `ToolCallingAdvisor` stops the loop and returns a `ChatResponse` containing the pending tool calls.
+4. Metadata holds the keys of the calls awaiting a human decision.
+5. The application persists the paused reply and displays the intended action.
 
-Không dùng `.content()` để xác định pause: văn bản của reply thường rỗng. Phải đọc `.chatResponse()` hoặc `.chatClientResponse()`, rồi kiểm tra bằng `ToolCallDecisions.awaitingDecision(reply)`.
+Do not use `.content()` to detect a pause: the reply's text is usually empty. Inspect `.chatResponse()` or `.chatClientResponse()`, and check `ToolCallDecisions.awaitingDecision(reply)`.
 
 ```java
 ChatResponse reply = chatClient.prompt()
-        .user("Tạo báo cáo doanh thu tháng 11/2026.")
+        .user("Generate the revenue report for November 2026.")
         .call()
         .chatResponse();
 
@@ -198,20 +198,20 @@ if (!awaiting.isEmpty()) {
     AssistantMessage assistant = reply.getResult().getOutput();
     List<String> keys = ToolCallDecisions.toolCallKeys(assistant);
 
-    // Ứng dụng: lưu nguyên reply vào store tin cậy và tạo approvalId.
-    // Dùng keys để ghép đúng từng tool call với quyết định của người duyệt.
+    // Application: persist original reply in a trusted store and generate approvalId.
+    // Use keys to map each tool call accurately to the approver's decision.
     approvalService.persistPause(
             conversationId, callerContext, reply, keys, awaiting);
 }
 ```
 
-Ví dụ minh họa giả định bean `approvalService` của ứng dụng. Khi stream, metadata chờ quyết định nằm ở **chunk cuối** mang tool calls; kết quả aggregate thông thường có thể không giữ lại metadata này. UI streaming phải kiểm tra final chunk thay vì chỉ hiển thị các đoạn text.
+This illustration assumes an application-defined `approvalService` bean. When streaming, pending-decision metadata appears on the **final chunk** carrying tool calls; standard aggregated text may drop this metadata. Streaming UIs must inspect the final chunk rather than only rendering text tokens.
 
-Khóa quyết định thường là tool call ID, nhưng nếu model không trả ID hoặc trả trùng, Spring AI dùng vị trí như `#0`, `#1`. Không tự tái tạo khóa bằng tên tool: cùng một tool có thể xuất hiện nhiều lần với arguments khác nhau.
+Decision keys are normally the tool call IDs, though if the model omits IDs or emits duplicates, Spring AI falls back to positional keys like `#0`, `#1`. Never reconstruct keys solely from tool names: the same tool can appear multiple times with different arguments.
 
-## 6. Lưu một approval request có thể tiếp tục sau restart
+## 6. Persisting an Approval Request That Survives Restarts
 
-Để duyệt bất đồng bộ, cần lưu trạng thái trong database/transactional store của ứng dụng. Có thể biểu diễn:
+For asynchronous approval, store state in the application's database/transactional store. It can be modeled as:
 
 ```java
 public record PendingApproval(
@@ -229,23 +229,23 @@ public record PendingApproval(
 }
 ```
 
-Bên cạnh các trường trên, lưu **paused ChatResponse gốc**, prompt/conversation và danh sách tool callback cần cho việc resume trong một kho dữ liệu có kiểm soát truy cập. Khi serializer không thể lưu trực tiếp Java object, dùng định dạng ứng dụng xác định và kiểm thử khôi phục đúng tool-call ID, tên, arguments, thứ tự call và message metadata. Không lưu credentials trong arguments.
+Alongside these fields, persist the **original paused `ChatResponse`**, prompt/conversation, and tool callbacks needed to resume in an access-controlled store. When serializers cannot store Java objects directly, define an application serialization format and test exact round-tripping of tool-call IDs, names, arguments, call ordering, and message metadata. Never store credentials inside arguments.
 
-Lưu song song bản hiển thị đã chuẩn hóa:
+Store a canonical display summary alongside it:
 
-- Tên hành động nghiệp vụ: “Xóa tài liệu”, “Gửi thanh toán”, “Xuất báo cáo”.
-- Resource được tác động: mã đơn, số lượng bản ghi hoặc khoảng thời gian.
-- Tác động dự kiến và khả năng hoàn tác.
-- Caller, tenant, thời điểm tạo và hạn chót xác nhận.
-- Phiên bản resource hoặc hash của hành động nếu thông tin có thể thay đổi.
+- Business action name: "Delete documents", "Send payment", "Export report".
+- Affected resource: order ID, record count, or date range.
+- Expected impact and reversibility.
+- Caller, tenant, creation timestamp, and confirmation deadline.
+- Resource version or action hash if details might change.
 
-Khi người duyệt nhìn thấy “Xóa 3 tài liệu”, ứng dụng phải ràng buộc quyết định với chính ba tài liệu đã hiển thị. Không cho phép frontend gửi arguments mới hoặc đổi ID tài nguyên ở lúc xác nhận. Nếu action/arguments thay đổi, phải tạo approval request mới.
+When an approver sees "Delete 3 documents", the application must bind the decision to those exact three documents. Never allow the frontend to submit modified arguments or swap resource IDs at confirmation time. If action/arguments change, create a new approval request.
 
-**Một approval ID không phải quyền truy cập.** Dù ID không đoán được, backend vẫn phải xác thực người duyệt, kiểm tra tenant, vai trò và policy trên resource ở thời điểm chấp thuận.
+**An approval ID is not an access credential.** Even if the ID is unguessable, the backend must still authenticate the approver and check tenant, role, and resource policy at approval time.
 
-## 7. Tiếp nhận quyết định một cách an toàn
+## 7. Receiving Decisions Safely
 
-Một API có thể nhận payload nhỏ như:
+An API can accept a compact payload like:
 
 ```json
 {
@@ -255,30 +255,30 @@ Một API có thể nhận payload nhỏ như:
 }
 ```
 
-Frontend không gửi lại original tool call, JSON arguments hoặc conversation history để backend thực thi. Backend tải paused reply **từ store tin cậy**, kiểm tra thời hạn, quyền và trạng thái hiện tại, rồi tạo quyết định tương ứng với từng call.
+The frontend never submits the original tool call, JSON arguments, or conversation history for the backend to execute. The backend loads the paused reply **from its trusted store**, checks expiration, permissions, and current status, and builds decisions corresponding to each call.
 
-Với một reply có nhiều call, Spring AI yêu cầu **mỗi call đều có một quyết định**, kể cả call mà policy ban đầu không đánh dấu cần xác nhận. Ví dụ:
+For a reply with multiple calls, Spring AI requires **every call to have a decision**, including calls the policy did not initially flag for confirmation. For example:
 
 ```java
 ToolCallDecisions decisions = ToolCallDecisions.of(
         ToolCallDecision.allow("call_1"),
         ToolCallDecision.deny("call_2"),
-        ToolCallDecision.deny("call_3", "Người dùng không đồng ý.")
+        ToolCallDecision.deny("call_3", "User declined.")
 );
 ```
 
-`allow(key)` cho phép call chạy; `deny(key)` tạo tool result từ chối mà không gọi callback. Thông điệp deny được gửi cho mô hình như tool result: phải chuẩn hóa, không đưa lý do nội bộ hoặc bí mật vào đó. Nếu hệ thống chỉ cho phép “duyệt toàn bộ hoặc từ chối toàn bộ”, hãy tạo decision tương ứng cho **tất cả** call, không bỏ sót call mà framework chưa đánh dấu.
+`allow(key)` permits the call to run; `deny(key)` generates a denial tool result without invoking the callback. The deny message is sent to the model as a tool result: sanitize it and never leak internal reasons or secrets. If your system supports only "approve all or deny all," supply matching decisions for **every** call without skipping unflagged calls.
 
-Sau xác nhận, kiểm tra lại policy nghiệp vụ như quyền trên tài nguyên, hạn mức và trạng thái giao dịch. Approval không vượt qua authorization và cũng không thay thế bước confirmation tiếp theo nếu thao tác phát sinh side effect mới.
+After confirmation, re-check business policies such as resource permissions, limits, and transaction state. Approval neither bypasses authorization nor waives subsequent confirmation if an operation triggers new side effects.
 
-## 8. Resume đúng tool call và lịch sử hội thoại
+## 8. Resuming the Exact Tool Calls and Conversation History
 
-Spring AI 2.1 cung cấp overload `ToolCallingManager.executeToolCalls(prompt, reply, decisions)`. Prompt phải mang tool definitions/callbacks mà reply ban đầu được phép gọi; `reply` là bản đã lưu và không bị client sửa.
+Spring AI 2.1 provides the `ToolCallingManager.executeToolCalls(prompt, reply, decisions)` overload. The prompt must carry the tool definitions/callbacks the original reply was permitted to call; `reply` is the stored copy untouched by the client.
 
-Ví dụ khi **ứng dụng tự sở hữu toàn bộ conversation**:
+Example when **the application owns full conversation history**:
 
 ```java
-// Thực thi phía backend sau khi quyết định đã được xác thực và ghi bền vững.
+// Execute on the backend after the decision is verified and durably persisted.
 ToolCallingChatOptions options = ToolCallingChatOptions.builder()
         .toolCallbacks(ToolCallbacks.from(reportTools))
         .toolContext(Map.of("caller", callerContext))
@@ -291,8 +291,8 @@ ToolExecutionResult executed = toolCallingManager.executeToolCalls(
         originalPrompt, storedReply, decisions);
 
 if (executed.returnDirect()) {
-    // Ứng dụng chuyển tool result thành response trực tiếp cho caller.
-    // Spring AI cũng cung cấp ToolExecutionResult.buildGenerations(executed).
+    // Application converts tool results directly into a caller response.
+    // Spring AI also provides ToolExecutionResult.buildGenerations(executed).
     return respondWithDirectResult(executed);
 }
 
@@ -304,13 +304,13 @@ ChatResponse continued = chatClient.prompt()
 return respondWithChatResponse(continued);
 ```
 
-`storedConversation`, `approvalStore` và các hàm `respondWith...` ở đây do ứng dụng triển khai. Khi dùng memory/session advisor thay vì tự giữ history, cách đưa tool response vào prompt phải phù hợp với advisor, tránh gửi lại toàn bộ history dẫn tới trùng message. Spring AI hướng dẫn với `MessageChatMemoryAdvisor`: sau `executeToolCalls`, gửi **ToolResponseMessage cuối cùng** và đúng `conversationId` để memory bổ sung phần trước.
+`storedConversation`, `approvalStore`, and `respondWith...` are application-implemented here. When using a memory/session advisor instead of managing history manually, pass tool responses in a way compatible with the advisor to avoid duplicating history messages. Spring AI documents for `MessageChatMemoryAdvisor`: after `executeToolCalls`, send only the **latest `ToolResponseMessage`** with the right `conversationId` so memory supplies the prior turns.
 
-**Không gọi `executeToolCalls(prompt, reply)` không có decisions để “resume tạm” một pause cần xác nhận.** Cần một decision cho mọi call. Đồng thời đảm bảo việc resume chỉ được thực hiện một lần ở tầng ứng dụng: framework không tự chống replay. Nếu cùng quyết định được gửi hai lần, tool side effect có thể chạy hai lần nếu ứng dụng không bảo vệ.
+**Never call `executeToolCalls(prompt, reply)` without decisions to "bypass" a confirmation pause.** Every call requires a decision. Also ensure resumption executes at most once at the application layer: the framework does not automatically prevent replays. Submitting the same decision twice will run side effects twice unless the application guards against it.
 
-## 9. Chặn double approval, replay và race condition
+## 9. Blocking Double Approvals, Replays, and Race Conditions
 
-Hai người duyệt cùng bấm “Cho phép” hoặc frontend retry POST khi mất mạng là tình huống bình thường. Dùng chuyển trạng thái nguyên tử, chẳng hạn optimistic locking/compare-and-swap:
+Two approvers clicking "Approve" simultaneously or a frontend retrying a POST on network drop are normal events. Use atomic state transitions such as optimistic locking/compare-and-swap:
 
 ```sql
 UPDATE approval_request
@@ -322,18 +322,18 @@ WHERE approval_id = :approvalId
   AND expires_at > :now;
 ```
 
-Kiểm tra số row cập nhật:
+Check the updated row count:
 
-- `1`: request chuyển trạng thái thành công; tạo execution command/outbox **trong cùng transaction**.
-- `0`: request đã được xử lý, hết hạn hoặc version khác; trả trạng thái hiện tại, không chạy lại tool.
+- `1`: transition succeeded; create the execution command/outbox **in the same transaction**.
+- `0`: already processed, expired, or version mismatched; return current state without re-running the tool.
 
-Không xem việc đổi `APPROVED` trong database là bằng chứng tool đã thực thi. Sau commit, worker/dispatcher sẽ nhận execution command. Cần ràng buộc command với `operationId`/idempotency key ổn định và lưu kết quả của mỗi attempt. Nếu tiến trình chết giữa lúc commit approval và enqueue trực tiếp sang broker, transactional outbox giúp không mất lệnh.
+Do not treat changing `APPROVED` in the database as proof the tool already executed. After commit, a worker/dispatcher picks up the execution command. Bind the command to a stable `operationId`/idempotency key and persist each attempt's result. Using a transactional outbox prevents losing commands if the process crashes between committing approval and enqueuing to a broker.
 
-Để chống retry từ những request giống nhau (ví dụ người dùng gửi lại “Tạo báo cáo tháng 11”), nghiệp vụ có thể đặt unique constraint trên `(tenantId, actorId, action, businessKey)` trong khoảng hợp lệ. Việc có cùng tool call ID chỉ giúp liên kết tool response của một lượt, không bảo đảm exactly-once cho giao dịch.
+To stop retries from identical user submissions (e.g., repeating "Generate November report"), enforce a unique constraint on `(tenantId, actorId, action, businessKey)` within an active window. Sharing a tool call ID only correlates tool responses in one turn; it does not ensure exactly-once transactions.
 
-## 10. Thiết kế tool trả ngay khi chấp nhận công việc dài
+## 10. Designing Tools That Return Immediately Upon Accepting Long Jobs
 
-Một tool không nên giữ kết nối LLM/HTTP mở đến khi hoàn tất công việc có thời gian chạy lớn. Callback có thể xác thực, tạo job bền vững và trả **biên nhận chấp nhận**:
+A tool should not keep an LLM/HTTP connection open until a long-running job finishes. The callback can validate, create a durable job, and return an **acceptance receipt**:
 
 ```java
 public enum JobStatus {
@@ -358,21 +358,21 @@ public record JobProgress(
 }
 ```
 
-Tool khởi chạy (các service là thành phần của ứng dụng):
+Launcher tools (services are application components):
 
 ```java
-@Tool(description = "Khởi chạy xuất báo cáo. Trả jobId để theo dõi, không chờ file hoàn tất.")
+@Tool(description = "Start report export. Returns a jobId for tracking without waiting for the file.")
 public JobAccepted startExport(
-        @ToolParam(description = "Tháng cần báo cáo theo yyyy-MM") String month,
+        @ToolParam(description = "Report month in yyyy-MM format") String month,
         ToolContext context) {
 
     CallerContext caller = requireCaller(context);
     return exportService.validateAndEnqueue(caller, month);
 }
 
-@Tool(description = "Xem trạng thái công việc xuất báo cáo theo jobId.")
+@Tool(description = "Check report export job status by jobId.")
 public JobProgress getExportStatus(
-        @ToolParam(description = "Mã công việc được trả khi tạo") String jobId,
+        @ToolParam(description = "Job ID returned upon creation") String jobId,
         ToolContext context) {
 
     CallerContext caller = requireCaller(context);
@@ -380,31 +380,31 @@ public JobProgress getExportStatus(
 }
 ```
 
-Ví dụ tool result nhận yêu cầu:
+Example acceptance tool result:
 
 ```json
 {
   "jobId": "job_e528",
   "status": "QUEUED",
   "acceptedAt": "2026-11-27T09:00:00Z",
-  "statusHint": "Dùng getExportStatus với jobId để kiểm tra tiến độ."
+  "statusHint": "Use getExportStatus with jobId to check progress."
 }
 ```
 
-Phản hồi nên nói rõ “Đã tiếp nhận yêu cầu” thay vì “Đã tạo báo cáo”. Không đưa file URL công khai, credential hoặc path nội bộ vào result; khi file hoàn tất, trả một mã tham chiếu và để download endpoint xác thực quyền.
+The response should state "Request accepted" rather than "Report created." Never expose public file URLs, credentials, or internal paths in the result; once finished, return an opaque reference and enforce permissions at the download endpoint.
 
-Tool `startExport` là entry point ngắn; tính bền vững nằm ở `exportService`, job store và worker. Việc chạy async bằng `CompletableFuture.runAsync(...)` trong request process mà không có persistence chỉ phù hợp demo vì restart có thể làm mất việc và không có cơ chế retry/đối soát.
+`startExport` is a brief entry point; durability lives in `exportService`, the job store, and the worker. Using `CompletableFuture.runAsync(...)` inside the request process without persistence is suitable only for demos because restarts drop jobs and lack retry/reconciliation mechanisms.
 
-## 11. Worker, outbox và khả năng khôi phục
+## 11. Workers, Outbox, and Recoverability
 
-Quy trình job dài thường có các bước:
+A long-running job pipeline typically follows these steps:
 
-1. **Validate** input/permission và kiểm tra business idempotency key.
-2. **Persist** job `QUEUED` cùng outbox event trong một transaction.
-3. **Dispatch** outbox sang broker; nếu gửi thất bại thì retry có giới hạn.
-4. **Claim** job bằng lease hoặc chuyển trạng thái nguyên tử để chỉ một worker sở hữu attempt đang chạy.
-5. **Execute** các bước nghiệp vụ, cập nhật progress/checkpoint bền vững.
-6. **Finish** với kết quả cuối hoặc mã lỗi đã chuẩn hóa, ghi audit và phát notification.
+1. **Validate** inputs/permissions and check business idempotency keys.
+2. **Persist** a `QUEUED` job alongside an outbox event in one transaction.
+3. **Dispatch** the outbox to the broker; apply bounded retries on publish failure.
+4. **Claim** the job via a lease or atomic state transition so only one worker owns the active attempt.
+5. **Execute** business steps, persisting progress/checkpoints durably.
+6. **Finish** with the final outcome or normalized error code, record audits, and emit notifications.
 
 ```mermaid
 sequenceDiagram
@@ -413,50 +413,50 @@ sequenceDiagram
     participant DB as Job Store + Outbox
     participant Q as Broker
     participant W as Worker
-    U->>API: Bắt đầu export
-    API->>DB: Lưu job QUEUED + event trong transaction
+    U->>API: Start export
+    API->>DB: Save QUEUED job + event in transaction
     DB-->>API: jobId
     API-->>U: 202 Accepted / JobAccepted
-    DB->>Q: Outbox dispatcher publish
-    Q->>W: Nhận job
+    DB->>Q: Outbox dispatcher publishes
+    Q->>W: Deliver job
     W->>DB: Claim attempt + RUNNING
-    W->>W: Xử lý + checkpoint
+    W->>W: Process + checkpoint
     W->>DB: SUCCEEDED / FAILED
-    W-->>U: Thông báo hoặc UI nhận update
+    W-->>U: Notification or UI update
 ```
 
-Broker thường có delivery **ít nhất một lần (at-least-once)**; worker có thể nhận trùng cùng job. Muốn chống thực thi trùng cần idempotency key, unique constraint, lease/claim logic và phương án đối soát nếu bước ngoài hệ thống đã commit nhưng chưa ghi trạng thái local.
+Brokers generally provide **at-least-once** delivery; workers can receive the same job multiple times. Preventing duplicate execution requires idempotency keys, unique constraints, lease/claim logic, and reconciliation when an external step commits before local state updates.
 
-Với thao tác nhiều bước không thể rollback nguyên tử, dùng workflow/saga và các bước bù trừ (compensation) nếu nghiệp vụ hỗ trợ. Không khẳng định “exactly once” chỉ vì consumer xử lý một lần ở memory.
+For multi-step operations that cannot roll back atomically, use workflows/sagas and compensation steps when supported by the domain. Never claim "exactly once" simply because an in-memory consumer processed a message once.
 
-## 12. Retry, timeout, progress và cancellation
+## 12. Retries, Timeouts, Progress, and Cancellation
 
-Thiết kế retry theo loại lỗi:
+Design retries by error category:
 
-| Lỗi | Hành động phù hợp |
+| Error | Appropriate Action |
 | --- | --- |
-| HTTP 503 hoặc timeout tạm thời khi đọc dữ liệu | Retry giới hạn với exponential backoff + jitter |
-| Validation sai hoặc thiếu approval | Không retry tự động; yêu cầu sửa/xác nhận |
-| Không đủ quyền | Dừng, trả lỗi chung; không cho mô hình đổi ID để dò |
-| API thanh toán timeout sau khi gửi lệnh | Tra cứu trạng thái bằng idempotency key; không tự gửi lệnh khác |
-| Hết hạn toàn quy trình | Đánh dấu `FAILED`/`TIMED_OUT` theo hợp đồng và đối soát trạng thái ngoài hệ thống |
+| HTTP 503 or transient timeout reading data | Bounded retry with exponential backoff + jitter |
+| Validation error or missing approval | No automatic retry; require correction/confirmation |
+| Insufficient permissions | Stop, return generic error; do not let model probe IDs |
+| Payment API times out after sending command | Query status by idempotency key; do not blindly send another command |
+| Overall workflow deadline exceeded | Mark `FAILED`/`TIMED_OUT` per contract and reconcile external state |
 
-Có thể lưu `attemptCount`, `nextRetryAt`, `deadlineAt`, `lastHeartbeatAt` và `errorCode` trong job. Dùng heartbeat/lease timeout để phát hiện worker mất kết nối, rồi chỉ giao lại công việc nếu chiến lược idempotency cho phép.
+Persist `attemptCount`, `nextRetryAt`, `deadlineAt`, `lastHeartbeatAt`, and `errorCode` on the job. Use heartbeat/lease timeouts to detect disconnected workers, and reassign work only when idempotency allows.
 
-Tiến độ nên là thước đo có ý nghĩa nghiệp vụ: `completedUnits/totalUnits`, số trang đã xuất hoặc giai đoạn “đang tổng hợp dữ liệu”. Không bịa tỷ lệ phần trăm chỉ để UI trông có chuyển động.
+Progress should reflect meaningful business units: `completedUnits/totalUnits`, pages exported, or stage "aggregating data." Never fabricate percentages merely to make the UI look active.
 
-Hủy công việc là một yêu cầu **cooperative**:
+Job cancellation is **cooperative**:
 
-- `CANCEL_REQUESTED` nghĩa là hệ thống đã nhận yêu cầu hủy; worker phải kiểm tra ở checkpoint.
-- `CANCELLED` chỉ được ghi khi đã xác minh không còn công việc chạy hoặc đã dừng an toàn.
-- Nếu thao tác ngoài hệ thống đã hoàn tất, trạng thái có thể là `SUCCEEDED` dù người dùng yêu cầu hủy trễ. Khi đó hiển thị kết quả thật và phương án bù trừ nếu có.
-- Với lệnh ghi nhiều bước, không “kill” thread tùy ý khi transaction đang commit.
+- `CANCEL_REQUESTED` means the system accepted the request; workers must check it at checkpoints.
+- `CANCELLED` is recorded only after confirming no work remains active or execution stopped safely.
+- If an external operation already completed, final status can still be `SUCCEEDED` despite a late cancellation request. Display the true outcome and any available compensation options.
+- For multi-step writes, never arbitrarily kill a thread while a transaction is committing.
 
-Giới hạn deadline của toàn workflow, timeout từng dependency và số lần retry. Một lệnh đã đưa vào queue phải tiếp tục được quản lý dù người dùng đóng tab hoặc ngắt kết nối SSE.
+Bound the overall workflow deadline, per-dependency timeouts, and retry counts. An enqueued command must remain managed even if the user closes the tab or disconnects SSE.
 
-## 13. Theo dõi trạng thái: REST polling, SSE, WebSocket và webhook
+## 13. Status Tracking: REST Polling, SSE, WebSocket, and Webhooks
 
-Đối với API, có thể dùng:
+For APIs, you can use:
 
 ```http
 POST /api/report-jobs
@@ -468,7 +468,7 @@ GET /api/report-jobs/job_e528
 Content-Type: application/json
 ```
 
-Payload trạng thái:
+Status payload:
 
 ```json
 {
@@ -483,90 +483,90 @@ Payload trạng thái:
 }
 ```
 
-- **REST polling**: đơn giản, dùng interval có backoff, dừng khi terminal hoặc quá deadline.
-- **SSE**: gửi progress one-way theo event ID tăng dần, hỗ trợ reconnect và tải lại trạng thái từ store.
-- **WebSocket**: phù hợp UI cần gửi/nhận nhiều loại event; vẫn cần authz theo channel và job.
-- **Webhook**: phù hợp service-to-service; ký HMAC/signature, kiểm tra timestamp, chống replay và retry delivery có idempotency.
+- **REST polling**: simple; use backoff intervals and stop on terminal states or deadline expiry.
+- **SSE**: streams one-way progress with monotonically increasing event IDs, supporting reconnect and state reload from the store.
+- **WebSocket**: suited for UIs sending/receiving multiple event types; still enforce per-channel and per-job authorization.
+- **Webhook**: suited for service-to-service; sign with HMAC/signatures, verify timestamps, prevent replays, and use idempotent delivery retries.
 
-Ưu tiên UI/status API theo dõi job trực tiếp thay vì để mô hình tự gọi `getExportStatus` mỗi vài giây, vì như vậy tốn token và có thể tạo vòng tool call vô hạn. Nếu cần mô hình tóm tắt tiến độ, chỉ gọi tool khi người dùng yêu cầu hoặc có một mốc đáng kể, kèm giới hạn polling/rounds.
+Prefer letting the UI/status API track jobs directly instead of having the model call `getExportStatus` every few seconds, which wastes tokens and risks infinite tool-call loops. If the model must summarize progress, invoke the tool only when the user asks or on major milestones, with polling/round caps.
 
-Khi job hoàn thành, notification không được chứa dữ liệu nhạy cảm hoặc link có quyền quá rộng. Result endpoint phải kiểm tra quyền lại lúc tải, không chỉ dựa vào việc ai biết `jobId`.
+When a job finishes, notifications must not expose sensitive data or overly permissive links. The result download endpoint must re-verify permissions at download time rather than relying on possession of `jobId`.
 
-## 14. Thời hạn xác nhận và pause bị bỏ dở
+## 14. Confirmation Deadlines and Abandoned Pauses
 
-Một yêu cầu xác nhận phải có `expiresAt` rõ ràng. Khi hết hạn, chuyển `WAITING_APPROVAL → EXPIRED` bằng cập nhật nguyên tử; không thực thi tool. Các tình huống cần xử lý gồm:
+Every confirmation request needs an explicit `expiresAt`. On expiration, transition `WAITING_APPROVAL → EXPIRED` via an atomic update; never execute the tool. Cases to handle include:
 
-- Người dùng từ chối: tạo tool result từ chối, lưu audit và thông báo kết quả.
-- Người dùng không phản hồi: hết hạn, đóng pause theo chính sách.
-- Người dùng gửi yêu cầu mới trong cùng hội thoại: giải quyết/cancel pause trước khi nhận turn mới.
-- Người duyệt chấp thuận nhưng quyền đã bị thu hồi: từ chối ở bước thực thi.
-- Client gửi decision lần thứ hai: trả trạng thái đã xử lý; không chạy lại.
+- User denies: generate a denial tool result, record audit, and report outcome.
+- User never responds: expire and close the pause per policy.
+- User sends a new message in the same conversation: resolve/cancel the pending pause before accepting a new turn.
+- Approver approves after permissions were revoked: reject at execution time.
+- Client submits a decision a second time: return the already-processed state without re-running.
 
-Trong Spring AI 2.1, paused reply có thể chứa assistant tool calls **chưa có ToolResponseMessage**. Nhiều provider từ chối một lịch sử có tool call mà không có kết quả tương ứng. Nếu dùng Chat Memory cũ, ứng dụng phải đóng các call bị bỏ dở bằng quyết định từ chối trước khi chấp nhận input mới. Với Session Memory, `SessionTurnAdvisor` có thể ghi kết quả trung tính cho các call bị bỏ dở khi turn mới bắt đầu để giữ lịch sử hợp lệ. Khi input mới đã được nhận, **không resume** pause cũ nữa.
+In Spring AI 2.1, a paused reply may contain assistant tool calls **without a corresponding `ToolResponseMessage`**. Many providers reject conversation histories containing unanswered tool calls. With legacy Chat Memory, the application must close abandoned calls with denial decisions before accepting new input. With Session Memory, `SessionTurnAdvisor` can record neutral results for abandoned calls when a new turn begins to keep history valid. Once new input is accepted, **never resume** the old pause.
 
-Không để một approval request tồn tại mãi. Đặt TTL, cơ chế hết hạn định kỳ, retention cho audit và quyền xóa dữ liệu theo chính sách nghiệp vụ.
+Never let an approval request stay open indefinitely. Enforce TTLs, periodic expiration sweeps, audit retention, and deletion policies per business requirements.
 
-## 15. Chat memory, session và trạng thái công việc là hai kho khác nhau
+## 15. Chat Memory, Sessions, and Job State Are Two Separate Stores
 
-Spring AI 2.1 khuyến nghị Session Memory cho lịch sử hội thoại nhiều bước. `SessionAdvisors` duy trì tool-call/tool-response transcript theo turn, còn **job store** vẫn chịu trách nhiệm về trạng thái công việc đang chạy.
+Spring AI 2.1 recommends Session Memory for multi-step conversation history. `SessionAdvisors` maintain tool-call/tool-response transcripts per turn, while the **job store** remains responsible for active job state.
 
-| Dữ liệu | Nơi nên lưu | Vì sao |
+| Data | Where to Store | Why |
 | --- | --- | --- |
-| User/assistant/tool messages | Session Memory hoặc conversation store | Cung cấp ngữ cảnh đúng cho model |
-| Paused reply đang chờ duyệt | Trusted approval store/session event | Resume đúng call, ID và arguments |
-| Quyết định ai đã duyệt khi nào | Approval/audit database | Tính trách nhiệm và chống replay |
-| `QUEUED/RUNNING/SUCCEEDED`, progress, result | Job database | Đọc được từ nhiều instance, phục hồi sau restart |
-| Retry attempts, lease, outbox | Worker/queue infrastructure | Đảm bảo tiến trình và đối soát |
-| Tài liệu đầu ra | Object storage có authorization | Tách file lớn khỏi context mô hình |
+| User/assistant/tool messages | Session Memory or conversation store | Gives the model accurate conversational context |
+| Paused reply awaiting approval | Trusted approval store/session event | Resumes exact calls, IDs, and arguments |
+| Decision of who approved and when | Approval/audit database | Accountability and replay prevention |
+| `QUEUED/RUNNING/SUCCEEDED`, progress, result | Job database | Readable across instances; survives restarts |
+| Retry attempts, leases, outbox | Worker/queue infrastructure | Ensures progress and reconciliation |
+| Output documents | Authorized object storage | Keeps large files out of model context |
 
-Khi một turn có tool đọc dữ liệu trước rồi mới tạm dừng ở tool cần xác nhận, memory đặt ngoài tool loop có thể không lưu đủ các vòng trước pause. Nếu cần resume đúng ngữ cảnh, dùng memory trong loop hoặc Session Memory để giữ tool transcript. Không chỉ giữ last assistant reply rồi giả định mọi thông tin trước đó vẫn còn.
+When a turn invokes read tools first and only pauses on a tool needing confirmation, memory outside the tool loop may miss intermediate turns before the pause. To resume with complete context, use in-loop memory or Session Memory to preserve the tool transcript. Never store only the last assistant reply and assume earlier context remains intact.
 
-Phiên bản 1.x và 2.0.x không có API Tool Call Confirmation của 2.1. Với các phiên bản này, tạo approval gate ở application orchestration layer: nhận raw tool calls qua user-controlled execution, lưu pending request và chỉ gọi callback sau khi policy quyết định. Cơ sở dữ liệu trạng thái, outbox và nguyên tắc authorization vẫn giống nhau.
+Versions 1.x and 2.0.x lack 2.1's Tool Call Confirmation API. On those versions, build the approval gate in the application orchestration layer: intercept raw tool calls via user-controlled execution, persist pending requests, and invoke callbacks only when policy allows. State databases, outboxes, and authorization principles remain identical.
 
-## 16. Quy tắc bảo mật cho approval và job
+## 16. Security Rules for Approvals and Jobs
 
-Yêu cầu xác nhận có thể bị lợi dụng nếu ứng dụng tin arguments từ mô hình hoặc thông điệp hiển thị thay vì kiểm tra bản thực thi:
+Approval requests can be abused if the application trusts model arguments or display text instead of inspecting the canonical execution record:
 
-- **Danh tính tin cậy:** `subjectId`, `tenantId` và vai trò đến từ authentication/`ToolContext` do ứng dụng tạo, không đến từ model arguments.
-- **Giới hạn quyền:** xác nhận đúng action và resource; kiểm tra quyền cả khi tạo yêu cầu lẫn lúc thực thi sau khi duyệt.
-- **Bản yêu cầu bất biến:** backend giữ paused reply gốc trong store không cho client sửa; checksum/hash phục vụ kiểm tra tính toàn vẹn.
-- **Không replay:** một approval chỉ được giải quyết một lần; command có idempotency key ổn định.
-- **Đúng phạm vi:** `jobId` không cấp quyền xem status/result; mọi request phải kiểm tra tenant, owner và ACL.
-- **Không lộ dữ liệu:** message từ chối, status API và thông báo không chứa raw arguments nhạy cảm, exception message, credential hay stack trace.
-- **Prompt injection:** nội dung do công cụ trả về hoặc người dùng cung cấp không thể tự phê duyệt tool. Approval là quyết định của người có quyền qua giao diện tin cậy.
-- **Dữ liệu nhạy cảm trong audit:** lưu tối thiểu, mã hóa nếu cần, áp dụng retention và phân quyền đọc.
+- **Trusted identity:** `subjectId`, `tenantId`, and roles come from authentication/application-created `ToolContext`, never from model arguments.
+- **Scoped permissions:** confirm the specific action and resource; verify permissions both when creating the request and when executing after approval.
+- **Immutable request:** backend keeps the original paused reply in a store clients cannot modify; checksums/hashes guard integrity.
+- **No replay:** each approval resolves at most once; commands carry stable idempotency keys.
+- **Proper scoping:** knowing `jobId` grants no right to view status/results; every request checks tenant, owner, and ACLs.
+- **No data leakage:** denial messages, status APIs, and notifications never include sensitive raw arguments, exception messages, credentials, or stack traces.
+- **Prompt injection:** tool outputs or user inputs can never self-approve a tool. Approval requires an authorized human decision through a trusted interface.
+- **Sensitive data in audits:** minimize stored fields, encrypt if needed, and enforce retention and read ACLs.
 
-Nếu người dùng duyệt một lệnh có side effect rủi ro cao, giao diện nên hiển thị số tiền, đơn vị, người nhận, tài nguyên và hệ quả dự kiến bằng dữ liệu chuẩn hóa từ backend. Không dùng lời mô hình tự diễn giải làm bằng chứng duy nhất về tác động.
+When a user approves a high-risk side effect, the UI should display amounts, units, recipients, resources, and expected impacts from backend-normalized data. Never use model-generated prose as the sole representation of impact.
 
-## 17. Kiểm thử state machine và resume
+## 17. Testing the State Machine and Resumption
 
-Các test nên chứng minh cả trạng thái lẫn số lần side effect thật sự xảy ra.
+Tests should verify both state transitions and the actual count of executed side effects.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Tool yêu cầu confirmation | `ToolCallingAdvisor` pause; callback chưa chạy |
-| Reply chứa hai tool, một tool cần confirmation | Không call nào của reply được chạy trước decision |
-| Người dùng từ chối | Tool bị từ chối không thực thi; mô hình nhận result từ chối an toàn |
-| Không có decision cho một call | Manager từ chối resumption trước khi chạy |
-| Paused reply do client tự dựng | Backend không chấp nhận; chỉ tải bản đã lưu |
-| Hai approver cùng gửi quyết định | Chỉ một CAS thành công; không có execution trùng |
-| Approval hết hạn | Không dispatch; `EXPIRED` được lưu bền vững |
-| App restart khi đang chờ | Approval vẫn xuất hiện, có thể xử lý hợp lệ |
-| Job được enqueue rồi mất kết nối HTTP | `jobId` truy xuất được, worker vẫn chạy |
-| Broker gửi trùng | Chỉ một tác động nghiệp vụ nhờ idempotency/claim |
-| Worker crash giữa tác vụ | Lease/reconciliation xử lý, không nhân đôi side effect |
-| Người dùng yêu cầu hủy sau khi commit | Hiển thị trạng thái thực tế, không tuyên bố đã rollback |
-| Status API với job tenant khác | Từ chối và không lộ dữ liệu |
-| Lỗi dependency | Retry có giới hạn; không để model tự lặp tool call |
-| Pause bỏ dở rồi user gửi turn mới | Đóng pause; history không còn tool call chưa có result |
+| Tool requires confirmation | `ToolCallingAdvisor` pauses; callback has not run |
+| Reply has two tools, one requires confirmation | No call in the reply runs before a decision |
+| User denies | Denied tool does not run; model receives a safe denial result |
+| Missing decision for one call | Manager rejects resumption before execution |
+| Client constructs its own paused reply | Backend rejects; loads only server-stored copy |
+| Two approvers submit decisions simultaneously | Only one CAS succeeds; zero duplicate executions |
+| Approval expires | Not dispatched; `EXPIRED` persisted durably |
+| App restarts while awaiting approval | Approval remains visible and processable |
+| Job enqueued then HTTP connection drops | `jobId` remains queryable; worker keeps running |
+| Broker delivers duplicate | Only one business effect via idempotency/claim |
+| Worker crashes mid-task | Lease/reconciliation recovers without duplicating side effects |
+| User requests cancel after commit | Shows actual status; never falsely claims rollback |
+| Status API called for another tenant's job | Rejects without leaking data |
+| Dependency failure | Bounded retries; never lets model loop infinitely on tool calls |
+| Pause abandoned then user sends new turn | Closes pause; history has no dangling unanswered tool calls |
 
-Ví dụ test không thực thi khi chờ xác nhận:
+Example test verifying no execution before confirmation:
 
 ```java
 @Test
 void shouldNotExecuteToolBeforeConfirmation() {
     ChatResponse paused = chatClient.prompt()
-            .user("Xóa tệp report-42")
+            .user("Delete file report-42")
             .call()
             .chatResponse();
 
@@ -575,41 +575,41 @@ void shouldNotExecuteToolBeforeConfirmation() {
 }
 ```
 
-Test này giả định model stub trả về một tool call `deleteFile` đã được cấu hình `requiresConfirmation`. Test concurrency nên gọi decision endpoint song song để xác minh một transition thành công, rồi mock downstream và kiểm tra số lần thực thi thực tế. Dùng integration test với database/broker nếu idempotency, outbox hoặc transaction boundaries là thành phần quan trọng.
+This test assumes a stub model returning a `deleteFile` tool call configured with `requiresConfirmation`. Concurrency tests should hit the decision endpoint in parallel to confirm only one transition succeeds, while mocking downstream to verify actual execution counts. Use integration tests with real databases/brokers when idempotency, outboxes, or transaction boundaries are critical.
 
-## 18. Quan sát và tiêu chí vận hành
+## 18. Observability and Operational Criteria
 
-Để người dùng và đội vận hành biết tác vụ còn sống hay đã mắc kẹt, theo dõi:
+So users and operators know whether tasks are healthy or stuck, monitor:
 
-- Tỷ lệ yêu cầu bị treo ở `WAITING_APPROVAL`, thời gian chờ duyệt p50/p95 và tỷ lệ hết hạn.
-- Thời gian từ `APPROVED` đến `QUEUED`, từ `QUEUED` đến `RUNNING` và từ `RUNNING` đến terminal.
-- Số lần retry, timeout, dead-letter, mất heartbeat và job cần đối soát.
-- Tỷ lệ hủy thành công và tỷ lệ hủy quá muộn khi side effect đã xảy ra.
-- Số quyết định trùng/replay bị chặn, số yêu cầu bị từ chối vì thiếu quyền.
-- Tỷ lệ duplicate job được deduplicate bằng idempotency key.
+- Rate of requests stuck in `WAITING_APPROVAL`, p50/p95 approval wait times, and expiration rates.
+- Latency from `APPROVED` to `QUEUED`, `QUEUED` to `RUNNING`, and `RUNNING` to terminal states.
+- Counts of retries, timeouts, dead letters, lost heartbeats, and jobs needing reconciliation.
+- Successful cancellation rate vs. too-late cancellation rate after side effects occurred.
+- Blocked duplicate/replay decisions and authorization-denied requests.
+- Duplicate jobs deduplicated via idempotency keys.
 
-Dùng `approvalId`, `operationId`, `jobId`, `conversationId` và trace ID để correlate mà không đưa raw arguments vào metric labels. Đặt cảnh báo khi job `RUNNING` không heartbeat hoặc `WAITING_APPROVAL` vượt SLA. Một lỗi timeout trong API không đủ để kết luận công việc đã thất bại; cần đối chiếu job store và hệ thống bên ngoài.
+Correlate using `approvalId`, `operationId`, `jobId`, `conversationId`, and trace IDs without putting raw arguments into metric labels. Alert when `RUNNING` jobs miss heartbeats or `WAITING_APPROVAL` exceeds SLAs. An API timeout alone never proves a job failed; cross-check the job store and external systems.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Phân biệt trạng thái chờ xác nhận với trạng thái job dài.
-- [ ] Có state machine và luật chuyển trạng thái rõ, bao gồm expiry/cancellation.
-- [ ] Tool có side effect cần duyệt được đánh dấu `requiresConfirmation` trên Spring AI 2.1 hoặc có approval gate riêng ở phiên bản cũ.
-- [ ] Đọc `ChatResponse` và `ToolCallDecisions.awaitingDecision`; không dựa vào `content()` để phát hiện pause.
-- [ ] Lưu paused reply và prompt/tool definitions trong kho tin cậy; không nhận chúng từ client ở bước resume.
-- [ ] Mỗi tool call có một decision; bảo toàn tool call ID/thứ tự.
-- [ ] Xác thực approver, tenant, quyền, resource version, thời hạn và action digest trước khi cho chạy.
-- [ ] Dùng CAS/optimistic lock và transactional outbox để chống double approval/mất command.
-- [ ] Side effect và retry dùng business idempotency key, không dựa vào tool call ID.
-- [ ] Tool dài trả `jobId` với `QUEUED/ACCEPTED` sớm; không giữ LLM call mở đến cuối tác vụ.
-- [ ] Worker có claim/lease, deadline, retry có giới hạn, checkpoint và đối soát kết quả.
-- [ ] Status API, SSE hoặc webhook có xác thực và quyền truy cập từng job.
-- [ ] Hủy job theo quy trình cooperative; không hứa hoàn tác khi external side effect đã commit.
-- [ ] Resolve pause bị bỏ dở trước turn mới để lịch sử tool-call/tool-result hợp lệ.
-- [ ] Tách Session Memory/conversation store khỏi business job store.
-- [ ] Kiểm thử pause/resume, quyết định trùng, restart, broker duplicate, cross-tenant và hủy muộn.
+- [ ] Distinguish pending-confirmation state from long-running job state.
+- [ ] Define a clear state machine and transition rules, including expiration and cancellation.
+- [ ] Annotate side-effecting tools needing approval with `requiresConfirmation` on Spring AI 2.1, or build an explicit approval gate on older versions.
+- [ ] Inspect `ChatResponse` and `ToolCallDecisions.awaitingDecision`; never rely on `content()` to detect pauses.
+- [ ] Persist paused replies and prompt/tool definitions in a trusted store; never accept them from clients on resume.
+- [ ] Provide one decision per tool call; preserve tool call IDs and ordering.
+- [ ] Authenticate approver, tenant, permissions, resource version, deadline, and action digest before running.
+- [ ] Use CAS/optimistic locking and a transactional outbox to prevent double approvals or lost commands.
+- [ ] Side effects and retries use business idempotency keys, not tool call IDs.
+- [ ] Long-running tools return `jobId` with `QUEUED/ACCEPTED` quickly; never keep LLM calls open until completion.
+- [ ] Workers enforce claims/leases, deadlines, bounded retries, checkpoints, and outcome reconciliation.
+- [ ] Status APIs, SSE, and webhooks enforce authentication and per-job authorization.
+- [ ] Job cancellation is cooperative; never promise rollback once external side effects commit.
+- [ ] Resolve abandoned pauses before new turns so tool-call/tool-result history stays valid.
+- [ ] Separate Session Memory/conversation stores from the business job store.
+- [ ] Test pause/resume, duplicate decisions, restarts, broker duplicates, cross-tenant access, and late cancellations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
@@ -618,4 +618,4 @@ Dùng `approvalId`, `operationId`, `jobId`, `conversationId` và trace ID để 
 - [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)
 - [Spring AI 2.1 — ChatClient Session Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
 
-Một hệ thống tool calling an toàn không cần mô hình giữ kết nối để chờ người duyệt hoặc chờ một công việc dài. Mô hình đề xuất hành động; ứng dụng dừng, lưu trạng thái và xin quyết định có thẩm quyền; sau đó dispatcher/worker thực thi có idempotency, còn status API phản ánh tiến độ thực tế. Sự tách biệt giữa **quyết định**, **chấp nhận xử lý** và **hoàn tất nghiệp vụ** giúp người dùng luôn biết điều gì đã xảy ra và giúp hệ thống phục hồi đúng sau lỗi hoặc restart.
+A safe tool-calling system does not hold model connections open waiting for human approval or long-running background jobs. The model proposes actions; the application pauses, persists state, and requests authorized decisions; then dispatchers/workers execute idempotently while status APIs report real progress. Separating **decision**, **work acceptance**, and **business completion** ensures users always know what happened and lets the system recover cleanly from errors or restarts.

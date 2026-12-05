@@ -1,57 +1,57 @@
-# Cô lập database và transaction trong kiểm thử Spring Modulith
+# Isolating Databases and Transactions in Spring Modulith Testing
 
-## 1. Vì sao database isolation quyết định độ tin cậy của module test?
+## 1. Why Does Database Isolation Determine Module Test Reliability?
 
-Trong ứng dụng Spring Modulith, một bài test có thể khởi động đúng module bằng `@ApplicationModuleTest` nhưng vẫn cho kết quả sai vì **database và transaction không được cô lập đúng**. Chẳng hạn, test A ghi đơn hàng `PAID` bằng một listener bất đồng bộ; test B dùng lại mã đơn và kiểm tra trạng thái `PAID`. Test B có thể pass ngay cả khi listener của chính B bị tắt, bởi dữ liệu của A vẫn còn trong cơ sở dữ liệu.
+In a Spring Modulith application, a test can start the right module using `@ApplicationModuleTest` and still produce wrong results because **databases and transactions are not properly isolated**. For instance, test A writes a `PAID` order via an asynchronous listener; test B reuses the same order ID and checks for the `PAID` status. Test B can pass even if B's own listener is disabled, because A's data is still sitting in the database.
 
-Ngược lại, test cũng có thể timeout dù logic listener đúng: fixture chỉ `saveAndFlush(...)` trong transaction chưa commit nên listener ở thread khác không thấy bản ghi, hoặc `@TransactionalEventListener(AFTER_COMMIT)` không được kích hoạt vì transaction phát event của test bị rollback.
+Conversely, a test can time out even when listener logic is correct: the fixture only called `saveAndFlush(...)` inside an uncommitted transaction so a listener on another thread cannot see the record, or `@TransactionalEventListener(AFTER_COMMIT)` is not triggered because the test's event-publishing transaction was rolled back.
 
-**Cô lập database và transaction** là thiết kế để mỗi kịch bản:
+**Database and transaction isolation** means designing each scenario so that it:
 
-1. Bắt đầu từ **trạng thái dữ liệu do chính nó tạo ra**, xác định được và không bị kịch bản khác làm nhiễu.
-2. Dùng **ranh giới commit/rollback rõ ràng** để thread/transaction đọc nhìn thấy dữ liệu ở thời điểm cần thiết.
-3. Không để dữ liệu, lock hoặc tác vụ nền của kịch bản này phá kịch bản khác.
-4. Kết thúc với cách **dọn dẹp hoặc cô lập có kiểm soát**, kể cả khi có lỗi/timeout.
-5. Vẫn quan sát kết quả qua **API hợp lệ của module**, thay vì truy cập repository nội bộ của module khác.
+1. Starts from **a data state created by itself**, deterministic and free from interference by other scenarios.
+2. Uses **clear commit/rollback boundaries** so reading threads/transactions see data when needed.
+3. Prevents its data, locks, or background tasks from breaking other scenarios.
+4. Finishes with **controlled cleanup or isolation**, even when errors or timeouts occur.
+5. Still observes outcomes through **valid module APIs**, instead of accessing internal repositories of other modules.
 
-Chủ đề thuộc chương *Test isolation* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng tới kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc giữa các module; thực hành `@ApplicationModuleTest`, kiểm thử event, database, tích hợp, và quality gate CI để ngăn phụ thuộc sai cũng như hồi quy.
+This topic belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit aims at verifying architectural boundaries with `ApplicationModules` and cross-module dependency rules; practicing `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent invalid dependencies as well as regressions.
 
-Sau bài học, bạn có thể giải thích sự khác nhau giữa test-managed transaction và transaction trong ứng dụng; lựa chọn rollback, commit, cleanup hay database cô lập; xây dựng fixture cho event listener sau commit; phát hiện stale read và race condition; và thiết kế một suite module test có thể chạy riêng, trong full suite hoặc trên CI.
+After this lesson, you will be able to explain the difference between a test-managed transaction and an application transaction; choose among rollback, commit, cleanup, or isolated databases; build fixtures for after-commit event listeners; detect stale reads and race conditions; and design a module test suite that runs reliably standalone, in the full suite, or in CI.
 
-## 2. Bốn phạm vi thường bị nhầm với nhau
+## 2. Four Scopes Commonly Confused with Each Other
 
-| Phạm vi | Nó kiểm soát điều gì? | Điều nó **không** tự bảo đảm |
+| Scope | What does it control? | What it does **not** automatically guarantee |
 | --- | --- | --- |
-| `@ApplicationModuleTest` | Module/bean được bootstrap trong Spring context. | Database sạch, transaction mới cho mỗi listener. |
-| Spring TestContext cache | Có tái sử dụng một `ApplicationContext` không. | Xóa row đã commit, xoá message hoặc reset broker. |
-| `@Transactional` trên test | Test-managed transaction và hành vi rollback/commit theo Spring Test. | Rollback các transaction khác do async listener hoặc `REQUIRES_NEW` đã commit. |
-| Testcontainers hoặc database riêng | Cung cấp hạ tầng DB/test environment với phạm vi phù hợp. | Reset dữ liệu từng method nếu container được tái sử dụng. |
+| `@ApplicationModuleTest` | Which modules/beans are bootstrapped in the Spring context. | A clean database, or a fresh transaction per listener. |
+| Spring TestContext cache | Whether an `ApplicationContext` is reused. | Deleting committed rows, clearing messages, or resetting a broker. |
+| `@Transactional` on a test | Test-managed transaction and Spring Test rollback/commit behavior. | Rolling back other transactions committed by async listeners or `REQUIRES_NEW`. |
+| Testcontainers or a dedicated database | Provides DB/test environment infrastructure with an appropriate scope. | Resetting data per method if the container is reused. |
 
-Một context mới vẫn có thể kết nối **cùng PostgreSQL test database**. Một test method được rollback cũng có thể để lại **side effect đã commit** ở transaction khác. Tương tự, một Postgres container mới cho mỗi class giúp giảm nhiễm chéo *giữa class* nhưng không tự làm sạch trạng thái *giữa các method* trong class.
+A fresh context can still connect to **the same PostgreSQL test database**. A rolled-back test method can still leave **committed side effects** in another transaction. Similarly, a fresh Postgres container per class reduces cross-contamination *between classes* but does not automatically clean state *between methods* in that class.
 
 ```mermaid
 flowchart TD
-    A["Một module test"] --> B["Spring ApplicationContext"]
+    A["A module test"] --> B["Spring ApplicationContext"]
     A --> C["Test-managed transaction"]
     A --> D["Database / broker / cache"]
-    B --> E["Bean và listener scope"]
-    C --> F["Rollback hay commit của test thread"]
-    D --> G["Dữ liệu vật lý và side effect"]
+    B --> E["Bean and listener scope"]
+    C --> F["Rollback or commit of the test thread"]
+    D --> G["Physical data and side effects"]
     E --> H["Test isolation"]
     F --> H
     G --> H
 ```
 
-**Nguyên tắc:** chọn kỹ thuật isolation theo **nguồn state thực sự gây nhiễu**, không chỉ theo annotation nhìn thấy trên test class.
+**Principle:** choose an isolation technique based on the **actual source of state causing interference**, not just the annotations visible on the test class.
 
-## 3. Một tình huống xuyên module để theo dõi
+## 3. A Cross-Module Scenario to Follow
 
-Giả sử có hai module:
+Suppose there are two modules:
 
-- `payments` công bố event công khai `PaymentCaptured(orderId, transactionId, amount)` sau khi ghi nhận thanh toán.
-- `orders` có listener xử lý event đó và chuyển đơn hàng từ `AWAITING_PAYMENT` sang `PAID`.
+- `payments` publishes the public event `PaymentCaptured(orderId, transactionId, amount)` after recording a payment.
+- `orders` has a listener that handles that event and transitions the order from `AWAITING_PAYMENT` to `PAID`.
 
-Module `orders` sở hữu repository, aggregate và trạng thái đơn hàng; test theo hợp đồng của module đọc kết quả qua `OrderQueries`.
+The `orders` module owns its repository, aggregate, and order status; contract tests for the module read outcomes via `OrderQueries`.
 
 ```mermaid
 sequenceDiagram
@@ -62,39 +62,39 @@ sequenceDiagram
     participant Listener as Orders listener
     participant Query as OrderQueries
 
-    Test->>Fixture: Tạo order ID mới, AWAITING_PAYMENT
-    Fixture->>DB: INSERT và COMMIT fixture
-    Test->>Query: Kiểm tra baseline
-    Query->>DB: SELECT theo orderId
+    Test->>Fixture: Create new order ID, AWAITING_PAYMENT
+    Fixture->>DB: INSERT and COMMIT fixture
+    Test->>Query: Check baseline
+    Query->>DB: SELECT by orderId
     DB-->>Test: AWAITING_PAYMENT
     Test->>Event: publish PaymentCaptured
-    Event-->>Listener: Dispatch sau pha giao dịch thích hợp
+    Event-->>Listener: Dispatch after appropriate tx phase
     Listener->>DB: UPDATE order = PAID
     Listener->>DB: COMMIT writer
-    Test->>Query: Poll trạng thái mới
-    Query->>DB: SELECT theo orderId
+    Test->>Query: Poll new status
+    Query->>DB: SELECT by orderId
     DB-->>Test: PAID
 ```
 
-Thứ tự này là *một execution path mong muốn*, không bảo đảm mọi listener đều xử lý sau commit hoặc bất đồng bộ. Tùy annotation và cấu hình, listener có thể chạy đồng bộ trong transaction hiện tại, chạy trên thread khác, hoặc chỉ chạy ở một transaction phase cụ thể.
+This sequence is *one desired execution path*; it does not guarantee that every listener runs after commit or asynchronously. Depending on annotations and configuration, a listener may run synchronously in the current transaction, on another thread, or only in a specific transaction phase.
 
-## 4. Test-managed transaction và transaction của ứng dụng khác nhau thế nào?
+## 4. How Do Test-Managed Transactions Differ from Application Transactions?
 
-Khi Spring TestContext nhận thấy test method dùng `@Transactional`, nó thường mở một **test-managed transaction** trước test và mặc định **rollback** khi test kết thúc, trừ khi được cấu hình commit theo chủ đích. Các thao tác ứng dụng với propagation phù hợp chạy cùng thread có thể tham gia transaction đó.
+When Spring TestContext sees `@Transactional` on a test method, it typically starts a **test-managed transaction** before the test and **rolls it back** by default when the test ends, unless intentionally configured to commit. Application operations with matching propagation running on the same thread can participate in that transaction.
 
-Tuy nhiên, Spring transaction thông thường gắn với thread/context thực thi. Một listener chạy ở executor khác hoặc một service sử dụng `Propagation.REQUIRES_NEW` có thể tham gia **transaction khác** với transaction của test.
+However, a standard Spring transaction is bound to an execution thread/context. A listener running on another executor or a service using `Propagation.REQUIRES_NEW` can participate in a **different transaction** from the test's transaction.
 
-| Loại giao dịch | Ai bắt đầu? | Lúc nào kết thúc? | Rollback của test có bao phủ? |
+| Transaction Type | Who starts it? | When does it end? | Covered by test rollback? |
 | --- | --- | --- | --- |
-| **T-test** | Spring Test qua `@Transactional` trên test. | Kết thúc test hoặc khi điều khiển test transaction rõ ràng. | Có, với thay đổi vẫn thuộc T-test. |
-| **T-fixture** | Service/`TransactionTemplate` tạo dữ liệu. | Khi phương thức/proxy/template hoàn thành. | Chỉ nếu thực sự tham gia T-test; nếu commit độc lập thì không. |
-| **T-publisher** | Use case phát event. | Theo transaction của use case hoặc transaction nó tham gia. | Phụ thuộc quan hệ với T-test. |
-| **T-listener** | Handler/application service của listener. | Khi transaction ghi của handler commit/rollback. | Không nếu là transaction độc lập đã commit. |
-| **T-reader** | API đọc state. | Theo transaction đọc được cấu hình. | Không nhất thiết; có thể nhìn snapshot khác với writer. |
+| **T-test** | Spring Test via `@Transactional` on the test. | At the end of the test or via explicit test transaction control. | Yes, for changes remaining in T-test. |
+| **T-fixture** | Service/`TransactionTemplate` creating data. | When the method/proxy/template completes. | Only if it actually joins T-test; no if committed independently. |
+| **T-publisher** | Use case publishing the event. | Follows the use case's transaction or the one it joins. | Depends on its relationship to T-test. |
+| **T-listener** | Handler/application service of the listener. | When the handler's write transaction commits/rolls back. | No if it is an independent committed transaction. |
+| **T-reader** | API reading state. | Follows the configured read transaction. | Not necessarily; it may see a different snapshot than the writer. |
 
-### 4.1. Mẫu test đồng bộ có rollback hiệu quả
+### 4.1. Synchronous Test Pattern Where Rollback Works Well
 
-Với phép kiểm chứng repository đồng bộ trong **cùng transaction**, rollback thường là lựa chọn hợp lý:
+For synchronous repository verification within the **same transaction**, rollback is usually a sensible choice:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -113,16 +113,16 @@ class OrderRepositoryMappingTests {
         repository.save(order);
 
         assertThat(repository.findById(order.getId())).isPresent();
-        // Các thay đổi ở T-test thường rollback sau test.
+        // Changes in T-test typically roll back after the test.
     }
 }
 ```
 
-`Order`, `repository` và cách định danh là ví dụ giả định của ứng dụng; code cần đặt trong test thuộc module sở hữu repository. Với hạ tầng JPA, test này chủ yếu kiểm tra hành vi trong transaction hiện tại; để kiểm chứng **commit thật và reader độc lập**, cần test tích hợp với transaction boundaries riêng.
+`Order`, `repository`, and the identifier style are hypothetical application examples; the code must live in a test belonging to the module that owns the repository. With JPA infrastructure, this test primarily verifies behavior within the current transaction; to verify **real commits and independent readers**, integration tests with separate transaction boundaries are needed.
 
-### 4.2. Mẫu test không nên bọc cả method trong một transaction dài
+### 4.2. Pattern to Avoid: Wrapping the Whole Method in One Long Transaction
 
-Một test như dưới đây có thể sai khi listener yêu cầu `AFTER_COMMIT`:
+A test like the one below can fail when the listener requires `AFTER_COMMIT`:
 
 ```java
 @ApplicationModuleTest
@@ -141,48 +141,48 @@ class AfterCommitMistakeTests {
 }
 ```
 
-Đoạn này là **anti-pattern minh họa**, không khẳng định chính xác mọi phiên bản `Scenario.publish(...)` sử dụng chung T-test như thế nào. Vấn đề cần kiểm tra là transaction chứa event có **thực sự commit** để listener `AFTER_COMMIT` chạy hay không. Nếu event được publish vào transaction test rollback ở cuối method, handler có thể không có cơ hội chạy. Cũng không thể giả định listener async đọc được order chưa commit.
+This snippet is an **illustrative anti-pattern**, without asserting exactly how every version of `Scenario.publish(...)` shares T-test. The question to verify is whether the transaction publishing the event **actually commits** so that the `AFTER_COMMIT` listener runs. If the event is published into a test transaction that rolls back at the end of the method, the handler may never get a chance to execute. Nor can you assume an async listener can read an uncommitted order.
 
-### 4.3. `@Commit` và `@Rollback(false)` không phải giải pháp “miễn phí”
+### 4.3. `@Commit` and `@Rollback(false)` Are Not "Free" Solutions
 
-Spring Test cho phép cấu hình một test-managed transaction **commit** thay vì rollback, ví dụ dùng `@Commit` hoặc `@Rollback(false)`. Điều này đôi khi cần cho một tình huống transaction đặc biệt, nhưng tạo dữ liệu thật trong database dùng chung.
+Spring Test allows configuring a test-managed transaction to **commit** instead of rolling back, e.g., using `@Commit` or `@Rollback(false)`. This is occasionally needed for a special transaction scenario, but it creates real data in a shared database.
 
-**Hệ quả:** nếu test commit để kích hoạt `AFTER_COMMIT`, phải có chiến lược dọn dữ liệu và publication sau đó. Không nên đặt `@Commit` hàng loạt trên mọi test chỉ để listener chạy, bởi nó có thể làm suite phụ thuộc thứ tự và tạo constraint conflict.
+**Consequence:** if a test commits to trigger `AFTER_COMMIT`, you must have a strategy to clean up data and publications afterward. Do not put `@Commit` broadly on every test just to make listeners run, because it can make the suite order-dependent and cause constraint conflicts.
 
-## 5. Phân biệt `save`, `flush` và `commit`
+## 5. Distinguishing `save`, `flush`, and `commit`
 
-Ba thao tác không đồng nghĩa:
+These three operations are not synonymous:
 
-- `save(...)` trong JPA/Spring Data có thể đưa entity vào trạng thái managed hoặc yêu cầu ghi theo cơ chế persistence.
-- `flush()` ép đồng bộ các thay đổi đang được quản lý xuống cơ sở dữ liệu trong phạm vi transaction hiện tại.
-- `commit` kết thúc transaction thành công, làm thay đổi được công bố theo ngữ nghĩa isolation của database.
+- `save(...)` in JPA/Spring Data may put an entity into the managed state or schedule writes according to the persistence mechanism.
+- `flush()` forces pending managed changes to be synchronized to the database within the current transaction.
+- `commit` ends the transaction successfully, making changes visible according to the database's isolation semantics.
 
 ```java
 repository.save(order);
-repository.flush(); // SQL có thể được thực thi, transaction vẫn đang mở.
-// Không suy luận rằng thread khác đã thấy bản ghi mới.
+repository.flush(); // SQL may execute, while the transaction remains open.
+// Do not infer that another thread can already see the new record.
 ```
 
-Với isolation thông dụng như `READ_COMMITTED`, transaction khác thường không nhìn thấy những thay đổi chưa commit. Vì thế, fixture đã `saveAndFlush(...)` nhưng không commit có thể khiến listener query không thấy order, dẫn đến timeout hoặc exception.
+Under common isolation levels such as `READ_COMMITTED`, other transactions generally do not see uncommitted changes. Therefore, a fixture that called `saveAndFlush(...)` without committing can cause the listener's query to miss the order, leading to timeouts or exceptions.
 
-**Không dùng sleep để “đợi flush thành commit”.** Chỉ khi transaction boundary kết thúc đúng cách, công việc ghi mới thực sự commit.
+**Do not use sleep to "wait for flush to become commit."** Only when the transaction boundary finishes properly is the write work actually committed.
 
-## 6. Fixture của mỗi scenario nên commit rõ ràng
+## 6. Each Scenario's Fixture Should Commit Explicitly
 
-Một fixture phù hợp cho event-driven test cần **tạo order riêng** rồi hoàn thành transaction trước khi stimulus được phát. Ví dụ API test fixture:
+A suitable fixture for an event-driven test should **create a dedicated order** and finish its transaction before the stimulus is published. Example test fixture API:
 
 ```java
 import java.math.BigDecimal;
 import java.util.UUID;
 
-// Interface do dự án định nghĩa, không thuộc Spring Modulith.
+// Project-defined interface, not part of Spring Modulith.
 public interface OrderFixture {
     UUID createAwaitingPaymentAndCommit(
             BigDecimal expectedAmount, String currency);
 }
 ```
 
-Có thể triển khai bằng `TransactionTemplate`, đặt trong test-support code của **chính module sở hữu dữ liệu**:
+It can be implemented with `TransactionTemplate`, placed in the test-support code of **the module that owns the data**:
 
 ```java
 import java.math.BigDecimal;
@@ -222,19 +222,19 @@ final class JpaOrderFixture implements OrderFixture {
 }
 ```
 
-Các class `OrderRepository`, `OrderEntity` và factory `awaitingPayment(...)` là **định nghĩa minh họa của ứng dụng**, chưa phải mã tự chạy nếu không có domain model và test configuration thích hợp. Đặt fixture ở module `orders` hoặc trong test support hợp lệ; **không** khiến test của module khác import trực tiếp `orders.internal.OrderRepository`.
+The classes `OrderRepository`, `OrderEntity`, and factory `awaitingPayment(...)` are **illustrative application definitions**, not runnable code without a proper domain model and test configuration. Place the fixture in the `orders` module or valid test support; **do not** let tests in another module import `orders.internal.OrderRepository` directly.
 
-`PROPAGATION_REQUIRES_NEW` tạo một transaction riêng, tạm đình chỉ transaction ngoài nếu có và được transaction manager hỗ trợ. Sau khi callback thành công, transaction mới commit trước khi template trả về. Nếu callback ném exception, transaction mới rollback. Điều này giải quyết vấn đề fixture cần **dữ liệu đã commit** nhưng đổi lại là dữ liệu đó **không bị undo tự động** bởi rollback của test method bên ngoài.
+`PROPAGATION_REQUIRES_NEW` creates an independent transaction, suspending any outer transaction if present and supported by the transaction manager. After the callback succeeds, the new transaction commits before the template returns. If the callback throws an exception, the new transaction rolls back. This solves the need for **committed fixture data**, at the cost that the data **will not be automatically undone** by an outer test method's rollback.
 
-### 6.1. Khi nào không cần `REQUIRES_NEW`?
+### 6.1. When Is `REQUIRES_NEW` Not Needed?
 
-Nếu test method không giữ transaction và gọi một bean fixture có `@Transactional` qua proxy Spring, propagation mặc định `REQUIRED` thường tạo transaction, commit khi phương thức hoàn tất. Đó có thể là phương án đơn giản và rẻ hơn.
+If the test method does not hold a transaction and calls a fixture bean annotated with `@Transactional` through a Spring proxy, the default `REQUIRED` propagation typically starts a transaction and commits when the method finishes. That can be a simpler and cheaper option.
 
-Chỉ dùng `REQUIRES_NEW` khi có nhu cầu giao dịch độc lập đã được hiểu rõ: nó có thể giữ thêm connection khi phải tạm đình chỉ transaction ngoài, làm tăng rủi ro thiếu connection pool dưới tải đồng thời. Nếu dùng nhiều transaction manager, phải chọn đúng manager của database cần seed.
+Only use `REQUIRES_NEW` when there is a well-understood need for an independent transaction: it may hold an extra connection while suspending an outer transaction, increasing the risk of connection pool exhaustion under concurrent load. If multiple transaction managers exist, select the right manager for the database being seeded.
 
-### 6.2. Đăng ký fixture trong `@ApplicationModuleTest`
+### 6.2. Registering a Fixture in `@ApplicationModuleTest`
 
-Một class test fixture ở `src/test/java` không phải lúc nào cũng được component scan. Có thể tạo cấu hình rõ ràng:
+A test fixture class in `src/test/java` is not always component-scanned. You can define an explicit configuration:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -253,11 +253,11 @@ class OrdersFixtureConfiguration {
 }
 ```
 
-Lớp cấu hình phải có **quyền truy cập hợp lệ** tới repository của chính module `orders`. Import vào test qua `@Import(OrdersFixtureConfiguration.class)` khi cần. Không đưa một test-only fixture vào public API production chỉ để đơn giản hóa injection.
+The configuration class must have **valid access** to the `orders` module's own repository. Import it into the test via `@Import(OrdersFixtureConfiguration.class)` when needed. Do not expose a test-only fixture in the production public API just to simplify injection.
 
-## 7. Viết test `Scenario` với baseline và commit rõ ràng
+## 7. Writing a `Scenario` Test with Explicit Baseline and Commit
 
-Giả định module `payments` công bố event công khai, còn listener trong `orders` cập nhật order. Các kiểu sau thuộc **domain ví dụ** do dự án cung cấp, đặt trong file Java riêng:
+Assume the `payments` module publishes a public event while a listener in `orders` updates the order. The following types belong to the **example domain** provided by the project, placed in separate Java files:
 
 ```java
 // com/example/shop/payments/events/PaymentCaptured.java
@@ -316,7 +316,7 @@ public interface OrderQueries {
 }
 ```
 
-Bài test trong module `orders`:
+Test in the `orders` module:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -346,13 +346,13 @@ class OrdersDatabaseIsolationTests {
         UUID orderId = fixture.createAwaitingPaymentAndCommit(
                 amount, "VND");
 
-        // Kiểm tra baseline ở một truy vấn độc lập với bước seed.
+        // Verify the baseline in a query independent of the seed step.
         assertThat(orderQueries.paymentOf(orderId))
                 .get()
                 .extracting(OrderPaymentView::status)
                 .isEqualTo(OrderStatus.AWAITING_PAYMENT);
 
-        // Không bọc toàn bộ test trong transaction rollback kéo dài.
+        // Do not wrap the entire test in a long-lived rolled-back transaction.
         scenario.publish(new PaymentCaptured(
                         orderId, "TX-802", amount, "VND"))
                 .andWaitAtMost(Duration.ofSeconds(8))
@@ -375,27 +375,27 @@ class OrdersDatabaseIsolationTests {
 }
 ```
 
-Test này chỉ là *khung minh họa*: cần cung cấp listener, transaction service, query adapter và database trong test context. Kiểu event, DTO và fixture phải được import theo package dự án; `Duration.ofSeconds(8)` không phải giá trị mặc định hay khuyến nghị cố định.
+This test is only an *illustrative skeleton*: you must provide the listener, transaction service, query adapter, and database in the test context. Event types, DTOs, and fixtures must be imported from your project's packages; `Duration.ofSeconds(8)` is neither a fixed default nor a universal recommendation.
 
-Điểm đáng chú ý:
+Key points to note:
 
-1. **Mỗi scenario sinh một `orderId` mới.** Không dùng ID chung của test class.
-2. **Fixture commit trước khi event được kích hoạt.** Thread listener có thể query order thực sự đã tồn tại.
-3. **Test kiểm tra baseline.** Nếu state đã `PAID` trước event, đó là lỗi thiết lập, không phải một kịch bản thành công.
-4. **`Scenario` chờ state qua API đọc.** Query mới được thực hiện theo mỗi lần supplier được gọi.
-5. **Predicate kiểm tra ý nghĩa nghiệp vụ.** `Optional.of(AWAITING_PAYMENT)` chưa đạt.
-6. **Assertion xác minh tương quan.** Đúng order ID, mã giao dịch, amount và currency của scenario.
-7. **Side effect cần được dọn/cô lập sau khi listener hoàn tất**, không dựa mù quáng vào rollback của test.
+1. **Each scenario generates a fresh `orderId`.** Do not share a single ID across the test class.
+2. **The fixture commits before the event is triggered.** The listener thread can query an order that actually exists.
+3. **The test checks the baseline.** If the state is already `PAID` before the event, that is a setup defect, not a passing scenario.
+4. **`Scenario` waits for state via a read API.** A fresh query is executed on each supplier invocation.
+5. **The predicate verifies business meaning.** `Optional.of(AWAITING_PAYMENT)` is not sufficient.
+6. **Assertions verify correlation.** Exact matching of the scenario's order ID, transaction ID, amount, and currency.
+7. **Side effects must be cleaned/isolated after the listener completes**, rather than blindly relying on test rollback.
 
-### 7.1. Tại sao test không trực tiếp gọi repository của module khác?
+### 7.1. Why Shouldn't Tests Call Another Module's Repository Directly?
 
-Một test consumer không nên import `orders.internal.OrderRepository` chỉ để quan sát state. Public query API cho biết điều mà consumer hợp lệ có thể đọc, đồng thời không làm test phụ thuộc JPA entity, schema và các implementation detail của module sở hữu.
+A consumer test should not import `orders.internal.OrderRepository` merely to observe state. A public query API defines what valid consumers are allowed to read, without coupling the test to the owning module's JPA entities, schema, and implementation details.
 
-Trong chính module `orders`, test repository/mapping nội bộ là hợp lệ khi mục tiêu là persistence; nhưng một test hợp đồng xuyên module nên kiểm tra state qua bề mặt API được phép. Đây cũng là lý do isolation DB và kiến trúc Modulith phải được kiểm chứng **song song**.
+Inside the `orders` module itself, testing internal repositories/mappings is valid when the goal is persistence verification; however, a cross-module contract test should inspect state through the allowed API surface. This is also why DB isolation and Modulith architecture must be verified **in parallel**.
 
-## 8. Listener sau commit và transaction ghi riêng
+## 8. After-Commit Listeners and Dedicated Write Transactions
 
-Khi listener được thiết kế xử lý sau commit:
+When a listener is designed to run after commit:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -420,9 +420,9 @@ class PaymentCapturedListener {
 }
 ```
 
-Listener chỉ chạy sau pha commit của transaction chứa event theo ngữ nghĩa Spring, nếu có transaction phù hợp; không có transaction thì mặc định không gọi listener (trừ `fallbackExecution` được bật có chủ đích). Annotation `@Async` cần cơ chế async đã được kích hoạt và handler chạy qua Spring.
+Under Spring semantics, the listener runs only after the commit phase of the transaction that published the event, if an eligible transaction exists; without a transaction, the listener is not invoked by default (unless `fallbackExecution` is intentionally enabled). `@Async` requires async support to be enabled and the handler to be invoked through Spring.
 
-Một service quản lý giao dịch ghi:
+A service managing the write transaction:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -447,35 +447,35 @@ class OrderPaymentService {
                 event.transactionId(),
                 event.amount(),
                 event.currency());
-        // Managed JPA entity được ghi/commit khi transaction kết thúc.
+        // Managed JPA entity is flushed/committed when the transaction ends.
     }
 }
 ```
 
-Ví dụ này giả định repository, entity và domain method do ứng dụng triển khai. `REQUIRES_NEW` diễn đạt ý định **một transaction ghi độc lập**. Đối với listener async không có transaction đang tồn tại, propagation `REQUIRED` cũng có thể tạo transaction mới; `REQUIRES_NEW` đặc biệt làm rõ trách nhiệm của một handler chạy sau commit trong cùng thread với transaction resource còn gắn với thread.
+This example assumes the repository, entity, and domain methods are implemented by the application. `REQUIRES_NEW` expresses the intent of **an independent write transaction**. For an async listener with no active transaction, `REQUIRED` propagation can also start a new transaction; `REQUIRES_NEW` specifically clarifies the responsibility of an after-commit handler executing on the same thread while transaction resources may still be bound to that thread.
 
-Hãy gọi service qua một bean Spring được proxy để transaction interceptor hoạt động. Một method `@Transactional` được gọi bằng self-invocation trong cùng object thường không được proxy mode áp dụng transaction theo ý định.
+Call the service through a Spring-proxied bean so the transaction interceptor applies. A `@Transactional` method called via self-invocation inside the same object generally does not receive proxy-mode transaction management as intended.
 
-### 8.1. Nếu listener rollback thì chuyện gì xảy ra?
+### 8.1. What Happens If the Listener Rolls Back?
 
-Giả sử `order.markPaid(...)` ném exception hoặc DB constraint fail. Transaction T-listener rollback; event có thể đã được publish hoặc publication đã được ghi nhận, nhưng state `PAID` **không được commit**. Khi scenario chờ `PAID`, nó có thể timeout. Đây là lý do log và quan sát phải phân biệt **event published**, **handler invoked**, **writer committed** và **reader saw state**.
+Suppose `order.markPaid(...)` throws an exception or hits a DB constraint failure. Transaction T-listener rolls back; the event may have been published or its publication recorded, yet the `PAID` state **is not committed**. When the scenario waits for `PAID`, it may time out. That is why logs and observability must distinguish **event published**, **handler invoked**, **writer committed**, and **reader saw state**.
 
-Nếu dự án bật Spring Modulith Event Publication Registry, trạng thái publication chưa hoàn tất có thể giúp điều tra việc xử lý lại theo cơ chế đã cấu hình; registry không tự làm rollback transaction của module khác hay bảo đảm business side effect được xử lý chính xác một lần.
+If the project enables the Spring Modulith Event Publication Registry, incomplete publication statuses can help investigate reprocessing under the configured mechanism; the registry does not automatically roll back another module's transactions or guarantee exactly-once business side effects.
 
-## 9. Dữ liệu cô lập nhưng vẫn “không nhìn thấy”: transaction visibility
+## 9. Isolated Data Yet Still "Invisible": Transaction Visibility
 
-Test isolation không chỉ là dọn dữ liệu cũ. Test còn cần thấy **đúng dữ liệu đã commit**. Các nguyên nhân phổ biến:
+Test isolation is not just about cleaning up old data. A test must also observe **newly committed data**. Common causes of visibility issues:
 
-| Triệu chứng | Có thể do | Cần xác minh |
+| Symptom | Possible Cause | What to Verify |
 | --- | --- | --- |
-| Listener không thấy order mới tạo. | Fixture chưa commit, transaction đọc riêng không thấy row. | T-fixture đã kết thúc chưa? |
-| Database primary đã `PAID` nhưng supplier vẫn thấy cũ. | JPA first-level cache, snapshot isolation, query cache. | Reader có mở lần đọc mới không? |
-| API read model còn `AWAITING_PAYMENT`. | Projection/replica cập nhật bất đồng bộ. | Hợp đồng consistency của API là gì? |
-| Test query sai đơn hàng. | Dùng shared ID hoặc correlation ID sai. | Event và query có cùng `orderId`? |
-| State `PAID` đã có trước event. | Fixture/test cũ làm nhiễm dữ liệu. | Baseline đã được assert? |
-| Thread async ghi xong nhưng test vẫn timeout. | Predicate sai, object cũ, transaction snapshot. | Giá trị supplier thực sự trả là gì? |
+| Listener does not see newly created order. | Fixture not committed; separate read transaction cannot see the row. | Has T-fixture finished? |
+| Primary DB already shows `PAID`, yet supplier still sees old state. | JPA first-level cache, snapshot isolation, query cache. | Does the reader start a fresh read? |
+| Read model API still shows `AWAITING_PAYMENT`. | Projection/replica updates asynchronously. | What is the API's consistency contract? |
+| Test queries the wrong order. | Shared ID or mismatched correlation ID. | Do the event and query share the same `orderId`? |
+| State is already `PAID` before the event. | Previous fixture/test polluted the data. | Was the baseline asserted? |
+| Async thread finished writing yet test still times out. | Wrong predicate, stale object, transaction snapshot. | What value is the supplier actually returning? |
 
-### 9.1. JPA first-level cache có thể làm supplier stale
+### 9.1. JPA First-Level Cache Can Make the Supplier Stale
 
 Anti-pattern:
 
@@ -489,9 +489,9 @@ scenario.publish(event)
                 paid -> paid);
 ```
 
-Dù listener đã commit ở transaction khác, `cached` là cùng object Java. Supplier được gọi bao nhiêu lần cũng không buộc nó tự refresh.
+Even after the listener commits in another transaction, `cached` is the same Java object. No matter how many times the supplier is invoked, it will not automatically refresh.
 
-Phương án tốt hơn là một **query service** trả DTO/snapshot mới theo đúng ID:
+A better approach is a **query service** returning a fresh DTO/snapshot for that ID:
 
 ```java
 scenario.publish(event)
@@ -502,25 +502,25 @@ scenario.publish(event)
                         .isPresent());
 ```
 
-Tuy nhiên, một API query mới **không tự bảo đảm** nó mở transaction mới hoặc tránh mọi cache. Nếu query adapter chạy trong cùng persistence context kéo dài, hoặc đọc replica trễ, vẫn có thể nhận state cũ.
+However, a fresh query API **does not automatically guarantee** a fresh transaction or immunity from all caches. If the query adapter runs inside the same long-lived persistence context or reads from a lagging replica, it can still receive stale state.
 
-### 9.2. Isolation level và MVCC
+### 9.2. Isolation Levels and MVCC
 
-Ở nhiều DB hỗ trợ MVCC, các transaction có thể nhìn các snapshot khác nhau. Cách diễn đạt sau là **mô hình phổ biến**, cần đối chiếu với DB cụ thể:
+In many MVCC-capable databases, transactions can see different snapshots. The following summary reflects a **common model** that should be verified against your specific DB:
 
-| Cách đọc | Có thể thấy commit mới của listener? | Lưu ý |
+| Read Pattern | Can It See the Listener's New Commit? | Notes |
 | --- | --- | --- |
-| Transaction mới trên primary với `READ_COMMITTED`. | Thường có, sau khi writer commit. | Phù hợp cho nhiều state polling tests. |
-| Nhiều query trong một transaction `READ_COMMITTED`. | Tùy DB nhưng mỗi statement thường thấy commit trước statement đó. | JPA managed entity cũ có thể vẫn stale. |
-| Transaction `REPEATABLE_READ` giữ snapshot kéo dài. | Có thể không thấy commit mới. | Poll trên cùng snapshot có thể vô ích. |
-| Đọc read replica async. | Có thể thấy sau primary. | Ngân sách timeout cần phản ánh replication. |
-| Ứng dụng dùng cache/projection. | Tùy invalidation và update pipeline. | Test hợp đồng consumer cần quan sát đúng API. |
+| Fresh transaction on primary with `READ_COMMITTED`. | Usually yes, after the writer commits. | Suitable for many state polling tests. |
+| Multiple queries inside one `READ_COMMITTED` transaction. | DB-dependent, though each statement typically sees commits made before that statement. | Old JPA managed entities may still be stale. |
+| `REPEATABLE_READ` transaction holding a long-lived snapshot. | May not see new commits. | Polling on the same snapshot may be futile. |
+| Reading an async read replica. | May see it after the primary. | Timeout budget must reflect replication lag. |
+| Application uses caches/projections. | Depends on invalidation and update pipeline. | Consumer contract tests must observe the right API. |
 
-Một anti-pattern khác là khởi tạo một transaction đọc bao trùm toàn bộ quá trình `Scenario` poll. Nếu muốn đọc commit mới của writer, hãy tổ chức transaction đọc ở phạm vi phù hợp (ví dụ reader service trả projection qua lời gọi ngắn), không mặc định giữ một snapshot từ lúc baseline.
+Another anti-pattern is starting a read transaction that spans the entire `Scenario` polling loop. To read the writer's fresh commits, scope the read transaction appropriately (e.g., a reader service returning a projection per short call) instead of holding a single snapshot from baseline.
 
-### 9.3. Đọc trong transaction mới chỉ khi có lý do
+### 9.3. Reading in a New Transaction Only When Warranted
 
-Một adapter có thể yêu cầu transaction đọc độc lập:
+An adapter can request an independent read transaction:
 
 ```java
 @Transactional(
@@ -532,44 +532,44 @@ public Optional<OrderPaymentView> paymentOf(UUID orderId) {
 }
 ```
 
-Đây là **method ví dụ** trong một bean query adapter, chưa gồm khai báo class, import và mapping. `REQUIRES_NEW` có chi phí tạo transaction/connection và không phải mặc định cần cho tất cả query; lựa chọn này phù hợp khi bắt buộc thoát transaction/snapshot cũ. Method phải được gọi qua Spring proxy. Với datasource khác hoặc cache khác, vẫn cần kiểm tra tính nhất quán thực tế.
+This is an **example method** inside a query adapter bean, omitting the class declaration, imports, and mapping. `REQUIRES_NEW` incurs transaction/connection overhead and is not needed by default for every query; this choice fits when you must escape an old transaction/snapshot. The method must be called through a Spring proxy. With multiple datasources or caches, you still need to verify actual consistency.
 
-## 10. Rollback, commit và cleanup: chọn chiến lược theo loại test
+## 10. Rollback, Commit, and Cleanup: Choosing a Strategy by Test Type
 
-Không có một kỹ thuật phù hợp cho mọi trường hợp.
+No single technique fits every situation.
 
-| Kiểu test | Chiến lược dữ liệu thường hợp lý | Cần chú ý |
+| Test Type | Typically Sensible Data Strategy | Watch Out For |
 | --- | --- | --- |
-| Unit test domain thuần Java | Tạo object mới trong mỗi method. | Không cần DB hoặc Spring transaction. |
-| Repository/JPA test đồng bộ | Test transaction rollback khi mọi ghi ở cùng transaction. | Có thể chưa kiểm tra commit/visibility ngoài transaction. |
-| Module test với listener `AFTER_COMMIT` | Fixture commit rõ, handler ghi trong transaction thật, cleanup theo ID. | T-test rollback không bao phủ T-listener. |
-| Module test có `@Async` | Dữ liệu riêng, điểm chờ hoàn tất, cleanup sau xử lý. | Không dọn khi worker đang chạy. |
-| Integration test có outbox/registry | DB và dữ liệu publication được cô lập có chủ đích. | Retry có thể xử lý event cũ sau test. |
-| Integration test có broker/DB thật | Container, schema hoặc namespace phù hợp; reset khi cần. | Testcontainers không tự reset mọi dữ liệu theo method. |
+| Pure Java domain unit test | Instantiate fresh objects in each method. | No DB or Spring transaction needed. |
+| Synchronous repository/JPA test | Test-transaction rollback when all writes stay in the same transaction. | May not test real commits or cross-transaction visibility. |
+| Module test with `AFTER_COMMIT` listener | Explicitly committed fixture, handler writes in real transaction, ID-based cleanup. | T-test rollback does not cover T-listener. |
+| Module test with `@Async` | Dedicated data, completion checkpoint, cleanup after processing. | Do not clean up while workers are still running. |
+| Integration test with outbox/registry | Intentionally isolate DB and publication records. | Retries may reprocess old events after the test. |
+| Integration test with real broker/DB | Appropriately scoped container, schema, or namespace; reset as needed. | Testcontainers does not automatically reset all data per method. |
 
-### 10.1. Rollback chỉ bao phủ phần nằm trong transaction được quản lý
+### 10.1. Rollback Covers Only What Lives in the Managed Transaction
 
-Giả sử test method có T-test, một listener dùng T-listener độc lập và đã commit. Khi T-test rollback ở cuối method, phần dữ liệu thuộc T-listener **vẫn còn**. Điều này tạo rò rỉ test-to-test nếu fixture/query dùng ID chung.
+Suppose a test method has T-test, while a listener uses an independent T-listener and commits. When T-test rolls back at the end of the method, the data written by T-listener **remains**. This causes test-to-test leaks if fixtures/queries reuse IDs.
 
-Tương tự, một `TransactionTemplate` với `REQUIRES_NEW` dùng seed dữ liệu tạo ra row đã commit; tên `createAndCommit()` cần đi cùng chính sách dọn dữ liệu. Vì vậy, transaction isolation và data cleanup là hai trách nhiệm song song.
+Similarly, a `TransactionTemplate` with `REQUIRES_NEW` used for seeding creates committed rows; naming it `createAndCommit()` should come with a data cleanup policy. Therefore, transaction isolation and data cleanup are parallel responsibilities.
 
-### 10.2. Cleanup sau khi công việc bất đồng bộ đã kết thúc
+### 10.2. Cleanup After Asynchronous Work Completes
 
-Một test có thể pass khi nhìn thấy `PAID` nhưng listener còn side effect khác: ghi receipt, publish event downstream hoặc cập nhật projection. Xóa ngay order trong `@AfterEach` có thể phá phần việc đang tiếp diễn.
+A test may pass upon observing `PAID` while the listener still has further side effects: writing a receipt, publishing downstream events, or updating a projection. Deleting the order immediately in `@AfterEach` can break work still in progress.
 
-Một quy trình hợp lý:
+A sensible workflow:
 
-1. Gắn mọi bản ghi và event bằng `orderId`/`transactionId` riêng.
-2. Đợi một **dấu hiệu hoàn tất đủ mạnh** cho các tác vụ liên quan đến phạm vi cleanup.
-3. Xóa data theo quan hệ khóa ngoại trong transaction cleanup riêng, hoặc hủy môi trường test cô lập.
-4. Reset fake/cache và xử lý publication/queue theo cơ chế hạ tầng test hỗ trợ.
-5. Nếu scenario timeout khi tác vụ còn chạy, **không giả định** việc gọi `deleteById` ngay là an toàn; có thể cô lập môi trường và để điều tra sau.
+1. Tag all records and events with unique `orderId`/`transactionId` values.
+2. Wait for a **sufficiently strong completion signal** for tasks within the cleanup scope.
+3. Delete data respecting foreign-key order in a dedicated cleanup transaction, or tear down the isolated test environment.
+4. Reset fakes/caches and handle publications/queues using mechanisms supported by the test infrastructure.
+5. If a scenario times out while tasks are still running, **do not assume** calling `deleteById` immediately is safe; you may isolate the environment and leave it for investigation.
 
-Một rollback test thông thường không thay thế những bước trên trong hệ thống event-driven.
+A standard rollback test does not replace these steps in an event-driven system.
 
-## 11. `@Sql` và reset dữ liệu: tiện lợi nhưng có giới hạn
+## 11. `@Sql` and Data Resetting: Convenient but Limited
 
-Spring Test hỗ trợ chạy script SQL trước/sau test bằng `@Sql`. Đây là công cụ hữu ích khi cần tạo dữ liệu baseline hoặc dọn trạng thái phức tạp.
+Spring Test supports running SQL scripts before/after tests via `@Sql`. This is useful when creating baseline data or cleaning up complex state.
 
 ```java
 import org.springframework.test.context.jdbc.Sql;
@@ -579,25 +579,25 @@ import org.springframework.test.context.jdbc.Sql;
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_METHOD)
 @ApplicationModuleTest
 class OrderSqlFixtureTests {
-    // Script được lưu trong test resources của dự án thật.
+    // Script is stored in the real project's test resources.
 }
 ```
 
-Đoạn này là **ví dụ API**, không có script nào được tạo trong bài học. Cần đặt file SQL thật trong classpath, chọn database/schema phù hợp và biết script chạy trong transaction nào.
+This snippet is an **API example**; no script is created in this lesson. You must place a real SQL file on the classpath, target the appropriate database/schema, and know which transaction the script runs in.
 
-Tùy cấu hình `@SqlConfig`, script có thể tham gia transaction hiện có hoặc được chạy theo transaction mode được chỉ định. Nếu mục tiêu là dữ liệu fixture **đã commit**, phải xác nhận execution/transaction mode thực tế, không suy rằng `@Sql` luôn commit. Trường hợp cần transaction riêng có thể cấu hình `SqlConfig.TransactionMode.ISOLATED` khi thích hợp và có transaction manager.
+Depending on `@SqlConfig`, the script may join an existing transaction or run under a specified transaction mode. If the goal is **committed** fixture data, verify the actual execution/transaction mode rather than assuming `@Sql` always commits. Where a separate transaction is required, `SqlConfig.TransactionMode.ISOLATED` can be configured when appropriate and a transaction manager is available.
 
-**Tránh lạm dụng `TRUNCATE` trước/sau mỗi test** khi nhiều scenario cùng dùng database hoặc chạy song song: một bài test có thể xóa dữ liệu khi bài khác đang xử lý. Dọn theo ID/namespace riêng hoặc cô lập schema/DB/container theo phạm vi thay vì reset toàn cục tùy tiện.
+**Avoid overusing `TRUNCATE` before/after every test** when multiple scenarios share a database or run in parallel: one test can wipe data while another test is processing. Clean up by unique ID/namespace or isolate schemas/DBs/containers by scope instead of arbitrary global resets.
 
-### 11.1. Cleanup SQL phải có ranh giới
+### 11.1. SQL Cleanup Must Respect Boundaries
 
-Nếu ứng dụng có order, receipt và publication registry, dọn chỉ bảng order có thể để lại khóa ngoại hoặc event pending. Test cleanup phải tôn trọng mô hình dữ liệu và event lifecycle. Không tự xóa bảng registry trong môi trường dùng chung khi có worker khác đang theo dõi publication.
+If an application has orders, receipts, and the publication registry, cleaning only the order table can leave foreign-key violations or pending events. Test cleanup must respect the data model and event lifecycle. Do not wipe the registry table in a shared environment while other workers are tracking publications.
 
-## 12. Testcontainers: hạ tầng thật không đồng nghĩa test độc lập
+## 12. Testcontainers: Real Infrastructure Does Not Mean Independent Tests
 
-Testcontainers hỗ trợ khởi chạy database như PostgreSQL cho integration tests, giúp kiểm tra constraint, lock, isolation và transaction behavior gần với môi trường thật.
+Testcontainers helps spin up databases such as PostgreSQL for integration tests, allowing verification of constraints, locks, isolation, and transaction behavior close to production.
 
-Một cấu hình minh họa với JUnit 5 và Spring Boot có hỗ trợ `@ServiceConnection`:
+An illustrative configuration with JUnit 5 and Spring Boot supporting `@ServiceConnection`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -618,48 +618,48 @@ class OrdersPostgresIntegrationTests {
 
     @Test
     void verifiesDatabaseIntegration() {
-        // Fixture và assertion thật cần được viết theo domain.
+        // Real fixtures and assertions must be written per domain.
     }
 }
 ```
 
-Đây là **mẫu cho dự án có dependency/phiên bản Spring Boot và Testcontainers tương thích**, không phải điều kiện bắt buộc của Spring Modulith. `@ServiceConnection` cần hỗ trợ Spring Boot Testcontainers; nếu phiên bản dự án không có, có thể cấu hình DataSource bằng `@DynamicPropertySource` theo cách thích hợp.
+This is a **pattern for projects with compatible Spring Boot and Testcontainers dependencies/versions**, not a mandatory requirement of Spring Modulith. `@ServiceConnection` requires Spring Boot Testcontainers support; if your project version lacks it, you can configure the DataSource via `@DynamicPropertySource` as appropriate.
 
-Một static container tồn tại theo lifecycle test class và **có thể dùng chung data giữa các method trong class**. Cần fixture/cleanup riêng. Nếu Spring TestContext cache giữ context/DataSource trỏ tới container đã bị dừng giữa hai class, có thể sinh lỗi kết nối. Do đó, phải phối hợp scope container và scope context thay vì tạo container tùy tiện rồi mong cache luôn theo kịp.
+A static container lives for the test class lifecycle and **can share data across methods in that class**. Dedicated fixtures/cleanup are still required. If the Spring TestContext cache retains a context/DataSource pointing to a container stopped between two classes, connection errors can occur. Therefore, align container scope with context scope instead of creating containers arbitrarily and expecting the cache to keep up.
 
-### 12.1. Các mức isolation bằng container/schema
+### 12.1. Isolation Levels Using Containers/Schemas
 
-| Chiến lược | Ưu điểm | Nhược điểm |
+| Strategy | Pros | Cons |
 | --- | --- | --- |
-| Một DB/container cho toàn suite, ID riêng | Khởi động nhanh, tái sử dụng tài nguyên. | Cần cleanup và tránh shared global state. |
-| Một schema riêng cho nhóm test | Tách bảng/constraint giữa nhóm, có thể chạy song song. | Cần cấu hình schema/search path/migrations cẩn thận. |
-| Một DB/container cho mỗi class | Cô lập giữa class tốt hơn. | Khởi động nhiều, chi phí CI cao hơn. |
-| Một DB/container cho mỗi method | Mức cách ly mạnh. | Chậm, không phải mặc định tốt. |
-| Snapshot/restore DB được quản lý | Baseline giống nhau, test có thể tái lập. | Cần công cụ tương thích và đồng bộ với tasks nền. |
+| Single DB/container for the whole suite, unique IDs | Fast startup, resource reuse. | Requires cleanup and avoiding shared global state. |
+| Dedicated schema per test group | Separates tables/constraints across groups, allows parallel runs. | Requires careful schema/search-path/migration setup. |
+| Dedicated DB/container per class | Better isolation between classes. | More startups, higher CI cost. |
+| Dedicated DB/container per method | Strong isolation level. | Slow, not a good default. |
+| Managed DB snapshot/restore | Identical baseline, reproducible tests. | Requires compatible tooling and coordination with background tasks. |
 
-Không có đáp án tuyệt đối. Hãy chọn theo số lượng test, độ phức tạp của side effect, yêu cầu parallel, chi phí khởi động và ngân sách CI.
+There is no one-size-fits-all answer. Choose based on test count, side-effect complexity, parallelism requirements, startup overhead, and CI budget.
 
-## 13. Database constraint, khóa và chạy song song
+## 13. Database Constraints, Locks, and Parallel Execution
 
-Cô lập test không chỉ nhằm tránh false positive; nó còn giúp tránh lỗi lock/constraint giả khi CI chạy concurrent.
+Test isolation is not only for preventing false positives; it also avoids spurious lock/constraint failures when CI runs concurrently.
 
-Một số nguồn nhiễm chéo:
+Common sources of cross-contamination:
 
-- Hai test dùng cùng `transactionId` và gặp unique constraint.
-- Hai test tạo order ID riêng nhưng cùng thao tác trên một **SKU có tồn kho hạn chế**.
-- Một test thực hiện `TRUNCATE` trong khi test khác đang query.
-- Một test giữ transaction mở và lock row khiến listener của test khác timeout.
-- Hai test cùng dùng sequence/state counter làm điều kiện assertion.
-- Một listener đang retry event của test A khi test B bắt đầu.
+- Two tests use the same `transactionId` and hit a unique constraint.
+- Two tests create distinct order IDs but operate on the same **SKU with limited inventory**.
+- One test runs `TRUNCATE` while another test is querying.
+- One test holds an open transaction and locks a row, causing another test's listener to time out.
+- Two tests rely on the same sequence/state counter in assertions.
+- A listener retries test A's event after test B has started.
 
-Giải pháp tương ứng:
+Corresponding solutions:
 
-1. Sinh `orderId`, `transactionId` và test namespace riêng.
-2. Cô lập tài nguyên *nghiệp vụ dùng chung*, không chỉ primary key.
-3. Không reset toàn bộ database giữa các test chạy song song.
-4. Giữ transaction ngắn, tránh chờ event async **khi đang giữ lock**.
-5. Theo dõi và giải phóng task/lock đúng cách.
-6. Nếu một tài nguyên bắt buộc dùng chung, chạy tuần tự hoặc cấp môi trường riêng.
+1. Generate unique `orderId`, `transactionId`, and test namespaces.
+2. Isolate *shared business resources*, not just primary keys.
+3. Do not reset the entire database between tests running in parallel.
+4. Keep transactions short; avoid waiting for async events **while holding locks**.
+5. Track and release tasks/locks properly.
+6. If a resource must be shared, run sequentially or provision an isolated environment.
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -667,61 +667,61 @@ String transactionId = "TX-" + orderId;
 String sku = "SKU-TEST-" + orderId;
 ```
 
-UUID giúp tránh đụng ID nhưng **không thay thế unique constraint, optimistic locking hoặc transaction design** của ứng dụng. Nếu application business logic yêu cầu dùng cùng tài nguyên để kiểm tra concurrency, hãy tạo bài test riêng có đồng bộ chính xác để chủ động kiểm tra race.
+UUIDs help avoid ID collisions but **do not replace unique constraints, optimistic locking, or transaction design** in the application. If application business logic requires contending for the same resource to test concurrency, write a dedicated test with explicit synchronization to test the race intentionally.
 
-### 13.1. Pool connection và `REQUIRES_NEW`
+### 13.1. Connection Pools and `REQUIRES_NEW`
 
-Nếu một test giữ T-test mở và gọi service `REQUIRES_NEW` nhiều lần, Spring cần giao dịch độc lập, có thể phải mượn connection khác trong khi connection ngoài vẫn bị giữ. Khi chạy song song và connection pool quá nhỏ, test có thể kẹt/timeout.
+If a test holds T-test open and calls a `REQUIRES_NEW` service repeatedly, Spring needs an independent transaction and may have to borrow another connection while the outer connection remains held. Under parallel execution and a small connection pool, tests can stall/time out.
 
-Đây không phải lý do bỏ `REQUIRES_NEW` trong mọi nơi, mà là lý do **không giữ transaction ngoài không cần thiết** trong test async và cấu hình connection pool theo tải đồng thời thực tế.
+This is not a reason to avoid `REQUIRES_NEW` everywhere, but a reason **not to hold unnecessary outer transactions** in async tests and to size the connection pool according to actual concurrent load.
 
-## 14. Sự kiện được xử lý lại cũng là state cần cô lập
+## 14. Reprocessed Events Are Also State That Needs Isolation
 
-Spring Modulith có Event Publication Registry để theo dõi publication chưa hoàn tất và hỗ trợ các cơ chế replay/resubmission theo cấu hình. Nếu test trước để lại publication incomplete, một lần xử lý lại có thể ghi dữ liệu vào database khi test sau đã bắt đầu.
+Spring Modulith includes the Event Publication Registry to track incomplete publications and support configured replay/resubmission mechanisms. If an earlier test leaves an incomplete publication behind, a replay pass can write data to the database after a later test has started.
 
-Một scenario cần biết:
+A scenario should know:
 
-- Có publication cũ từ run/test khác không?
-- Event có khóa `eventId` hoặc business key phù hợp không?
-- Listener có idempotent để không tạo tác động phụ trùng không?
-- Cơ chế replay/cleanup có được chạy trong môi trường cô lập không?
-- Khi test xác nhận “không có side effect thứ hai”, nó đã biết **lần replay hoàn tất** hay chưa?
+- Are there leftover publications from another run/test?
+- Does the event carry an appropriate `eventId` or business key?
+- Is the listener idempotent so it does not produce duplicate side effects?
+- Are replay/cleanup mechanisms running inside an isolated environment?
+- When a test asserts "no second side effect," does it know **the replay attempt has completed**?
 
-Đối với test idempotency, **trong cùng scenario** có thể cố ý publish lại cùng event. Nhưng **giữa hai scenario độc lập**, nên dùng các aggregate/transaction key khác nhau. Dữ liệu publication ở database cũng cần cleanup hợp lệ hoặc môi trường riêng; việc khởi động context mới không tự làm registry persistence trống.
+For idempotency tests, **within the same scenario** you can intentionally republish the same event. However, **across two independent scenarios**, use distinct aggregate/transaction keys. Persisted publication data in the database also needs proper cleanup or an isolated environment; starting a fresh context does not automatically empty persisted registry tables.
 
-## 15. Định nghĩa một “database isolation contract” cho mỗi test
+## 15. Defining a "Database Isolation Contract" for Each Test
 
-Trước khi viết test, trả lời sáu câu hỏi:
+Before writing a test, answer six questions:
 
-1. **Baseline ở đâu?** Test tự tạo những row nào, có gì trong cache/queue trước stimulus?
-2. **Ai sở hữu dữ liệu?** Module nào được phép ghi/read, có public API cho consumer không?
-3. **Ai commit?** Fixture, producer, listener và reader dùng những transaction nào?
-4. **Ai quan sát?** Query nào, transaction isolation và cache/replica có phù hợp không?
-5. **Ai dọn?** Sau khi listener/async/retry hoàn tất, cleanup ở phạm vi nào?
-6. **Ai chịu trách nhiệm khi fail?** Log nào cho thấy baseline, event ID, commit và state cuối?
+1. **Where is the baseline?** Which rows does the test create, and what exists in caches/queues before the stimulus?
+2. **Who owns the data?** Which module is allowed to write/read it, and is there a public API for consumers?
+3. **Who commits?** Which transactions do the fixture, producer, listener, and reader use?
+4. **Who observes?** Which query is used, and are transaction isolation and caches/replicas appropriate?
+5. **Who cleans up?** After listeners/async/retries complete, at what scope does cleanup happen?
+6. **Who reports on failure?** Which logs show the baseline, event ID, commit, and final state?
 
-Ví dụ tài liệu hóa kịch bản:
+Example scenario specification:
 
-| Điều kiện | Thiết kế cụ thể |
+| Condition | Concrete Design |
 | --- | --- |
-| Dữ liệu xuất phát | Một order mới `AWAITING_PAYMENT`, amount = 125000 VND. |
-| Định danh | `orderId` mới mỗi test; `TX-<orderId>` dành riêng cho scenario. |
-| Fixture transaction | Ghi và commit trước stimulus. |
-| Stimulus | `PaymentCaptured` theo cùng ID/amount. |
-| Listener transaction | Ghi `PAID` trong transaction riêng, commit. |
-| Reader | `OrderQueries.paymentOf(orderId)` từ snapshot hợp lệ. |
-| Predicate | `PAID` và dữ liệu capture đầy đủ. |
-| Assertion | Đúng order/transaction/amount/currency. |
-| Cleanup | Sau khi công việc liên quan đã hoàn tất, xóa theo ID hoặc bỏ môi trường cô lập. |
-| CI | Test chạy riêng, cả suite và parallel theo chính sách. |
+| Starting data | One new order in `AWAITING_PAYMENT`, amount = 125000 VND. |
+| Identifiers | Fresh `orderId` per test; `TX-<orderId>` dedicated to the scenario. |
+| Fixture transaction | Written and committed before stimulus. |
+| Stimulus | `PaymentCaptured` with matching ID/amount. |
+| Listener transaction | Writes `PAID` in a separate transaction, commits. |
+| Reader | `OrderQueries.paymentOf(orderId)` from a valid snapshot. |
+| Predicate | `PAID` and complete capture data. |
+| Assertion | Matches order/transaction/amount/currency. |
+| Cleanup | After related work completes, delete by ID or discard isolated environment. |
+| CI | Test runs standalone, in full suite, and in parallel per policy. |
 
-Việc ghi rõ hợp đồng isolation giúp dễ phân tích vì sao một test PASS trên máy nhưng FAIL trên CI, thay vì tăng timeout hoặc thêm `@DirtiesContext` một cách ngẫu nhiên.
+Documenting the isolation contract makes it easy to analyze why a test PASSES locally yet FAILS in CI, rather than randomly bumping timeouts or adding `@DirtiesContext`.
 
-## 16. Kiểm chứng kiến trúc và quyền sở hữu dữ liệu
+## 16. Verifying Architecture and Data Ownership
 
-Cô lập transaction tốt không hợp thức hóa việc module `payments` truy cập `orders.internal.OrderRepository`. Theo tinh thần Spring Modulith, module chỉ dùng những API được module khác công bố theo dependency được phép.
+Good transaction isolation does not legitimize having `payments` access `orders.internal.OrderRepository`. In the spirit of Spring Modulith, a module only uses APIs exposed by other modules under allowed dependencies.
 
-Có thể công bố contract event dưới named interface:
+You can expose the event contract under a named interface:
 
 ```java
 // com/example/shop/payments/events/package-info.java
@@ -729,7 +729,7 @@ Có thể công bố contract event dưới named interface:
 package com.example.shop.payments.events;
 ```
 
-Module `orders` được phép phụ thuộc contract đó:
+The `orders` module is allowed to depend on that contract:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -738,9 +738,9 @@ Module `orders` được phép phụ thuộc contract đó:
 package com.example.shop.orders;
 ```
 
-Tùy hệ thống, các module có thể thêm dependency khác theo thiết kế. Không mở rộng `allowedDependencies` chỉ vì fixture hoặc test không khởi tạo được.
+Depending on the system, modules may add other dependencies by design. Do not widen `allowedDependencies` just because a fixture or test failed to initialize.
 
-Kiểm tra riêng cấu trúc:
+Separate structural verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -755,104 +755,104 @@ class ModulithArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là application class ví dụ. `verify()` giúp bắt dependency trái module boundary, còn test DB/transaction bắt lỗi rollback, visibility và side effect. **Một nhóm không thay thế nhóm còn lại.**
+`ShopApplication` is an example application class. `verify()` catches dependencies violating module boundaries, whereas DB/transaction tests catch rollback, visibility, and side-effect bugs. **One group does not replace the other.**
 
-## 17. Chẩn đoán test flaky: lần lượt loại trừ từng tầng
+## 17. Diagnosing Flaky Tests: Eliminating One Layer at a Time
 
-| Hiện tượng | Giả thuyết | Cách kiểm tra |
+| Symptom | Hypothesis | How to Check |
 | --- | --- | --- |
-| Test pass một mình, fail trong suite. | Dữ liệu dùng chung, event cũ, cleanup không đủ. | Đối chiếu ID, baseline, registry, queue. |
-| Test pass ngay khi event chưa được xử lý. | State đích còn từ test trước hoặc predicate quá dễ. | Assert baseline và correlation ID. |
-| Listener báo “không tìm thấy order”. | Fixture chưa commit, sai ID hoặc DB/schema khác. | Kiểm tra T-fixture commit, datasource và ID. |
-| `@TransactionalEventListener` không chạy. | T-publisher không commit/rollback, context thiếu listener. | Xem transaction phase và bootstrap mode. |
-| DB primary đã `PAID`, API vẫn thấy cũ. | JPA managed entity, snapshot, cache/replica. | Query mới từ đúng nguồn/transaction. |
-| Có dữ liệu còn sót sau khi test rollback. | T-listener hoặc fixture `REQUIRES_NEW` đã commit. | Liệt kê transaction độc lập và cleanup. |
-| CI treo khi nhiều test parallel. | Row locks, pool thiếu connection, global reset. | Kiểm tra lock wait, thread và pool capacity. |
-| Test khác fail khi test trước timeout. | Worker async còn chạy hoặc cleanup xóa quá sớm. | Kiểm tra completion signal và event correlation. |
-| Testcontainers test fail khi sang class khác. | Context cache giữ DataSource trỏ container đã dừng. | Khớp lifecycle container và Spring context. |
-| Unique constraint fail ngẫu nhiên. | ID/transaction key/SKU dùng chung. | Sinh dữ liệu riêng, tránh fixture toàn cục. |
+| Test passes alone, fails in suite. | Shared data, leftover events, insufficient cleanup. | Compare IDs, baseline, registry, queues. |
+| Test passes before the event is processed. | Target state left over from prior test or overly permissive predicate. | Assert baseline and correlation ID. |
+| Listener reports "order not found." | Uncommitted fixture, wrong ID, or different DB/schema. | Check T-fixture commit, datasource, and ID. |
+| `@TransactionalEventListener` does not run. | T-publisher did not commit/roll back, or context lacks listener. | Inspect transaction phase and bootstrap mode. |
+| Primary DB shows `PAID`, API still sees old state. | JPA managed entity, snapshot, cache/replica. | Issue a fresh query from the right source/transaction. |
+| Leftover rows remain after test rollback. | T-listener or `REQUIRES_NEW` fixture committed. | List independent transactions and cleanup. |
+| CI hangs when many tests run in parallel. | Row locks, pool exhaustion, global resets. | Check lock waits, threads, and pool capacity. |
+| Another test fails when an earlier test times out. | Async worker still running or cleanup deleted too early. | Check completion signals and event correlation. |
+| Testcontainers test fails when moving to another class. | Context cache holds DataSource pointing to stopped container. | Align container and Spring context lifecycles. |
+| Random unique constraint failures. | Shared IDs/transaction keys/SKUs. | Generate distinct data, avoid global fixtures. |
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Chạy test **đơn lẻ** và xác nhận baseline.
-2. Chạy **toàn class/suite**, so sánh ID và dữ liệu trước test.
-3. Chạy theo chính sách **parallel** của CI, xác định tài nguyên dùng chung.
-4. Thu thập điểm commit của fixture, publisher và listener.
-5. Đối chiếu database primary với giá trị public query API trả về.
-6. Tìm registry/queue/cache/worker còn từ scenario trước.
-7. Chỉ điều chỉnh timeout sau khi có số liệu latency hợp lệ.
-8. Không che lỗi bằng sleep/retry hoặc `@DirtiesContext` hàng loạt.
+1. Run the test **in isolation** and confirm the baseline.
+2. Run the **whole class/suite**, comparing IDs and pre-test data.
+3. Run under CI's **parallel** policy to identify shared resources.
+4. Trace commit points of the fixture, publisher, and listener.
+5. Compare the primary database with the value returned by the public query API.
+6. Look for registries/queues/caches/workers left over from earlier scenarios.
+7. Adjust timeouts only after gathering valid latency measurements.
+8. Do not mask failures with sleep/retries or blanket `@DirtiesContext`.
 
-Log nên bao gồm test name, `orderId`, `transactionId`, trạng thái baseline, state cuối, thời điểm commit, timeout và các publication liên quan. Tránh log dữ liệu thanh toán thực hoặc thông tin nhạy cảm của người dùng.
+Logs should include test name, `orderId`, `transactionId`, baseline status, final state, commit timestamps, timeouts, and related publications. Avoid logging real payment data or sensitive user information.
 
-## 18. CI quality gate cho database và transaction
+## 18. CI Quality Gate for Databases and Transactions
 
-Một pipeline tốt cần kiểm tra không chỉ “logic pass” mà còn “test phản ánh đúng transaction thật”.
+A good pipeline should verify not only that "logic passes," but also that "tests reflect real transaction behavior."
 
-1. **Architecture gate:** `ApplicationModules.of(...).verify()` để bảo vệ dependency module.
-2. **Unit/domain tests:** quy tắc chuyển state không hợp lệ phải bị từ chối.
-3. **Module tests:** `@ApplicationModuleTest` kiểm chứng listener và state với fixture riêng đã commit.
-4. **Persistence tests:** test constraint, transaction rollback, optimistic locking hoặc isolation theo DB thực.
-5. **Integration tests:** có DB/container/registry/broker thực khi cần, xác minh end-to-end.
-6. **Isolation checks:** chạy test riêng và trong suite, có thể bật parallel ở nhóm hỗ trợ.
-7. **Failure evidence:** timeout/assertion/constraint/vi phạm kiến trúc làm CI fail, kèm correlation ID và state cuối.
+1. **Architecture gate:** `ApplicationModules.of(...).verify()` to protect module dependencies.
+2. **Unit/domain tests:** invalid state transition rules must be rejected.
+3. **Module tests:** `@ApplicationModuleTest` verifying listeners and state with dedicated committed fixtures.
+4. **Persistence tests:** test constraints, transaction rollbacks, optimistic locking, or isolation against a real DB.
+5. **Integration tests:** include real DB/container/registry/broker when needed to verify end-to-end behavior.
+6. **Isolation checks:** run tests standalone and in the suite, enabling parallelism where supported.
+7. **Failure evidence:** timeouts/assertions/constraints/architecture violations fail CI, along with correlation IDs and final state.
 
-Với Gradle đã cấu hình JUnit test trong task `test`:
+With Gradle configured to run JUnit tests in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration tests nằm ở task riêng, CI cần chạy thêm task đó. Không mặc định lệnh `test` bao phủ mọi test tích hợp của dự án. Nếu sử dụng database khác trong production, cân nhắc chạy ít nhất một tầng test với đúng hệ DB để bắt khác biệt về isolation và locking.
+If integration tests live in a separate task, CI must run that task too. Do not assume `test` covers all integration tests in the project. If production uses a different database engine, consider running at least one test tier against that database to catch isolation and locking differences.
 
-### 18.1. Checklist review
+### 18.1. Review Checklist
 
-- [ ] Test có tạo mới ID và fixture theo từng scenario không?
-- [ ] Baseline đã được kiểm tra trước khi publish event không?
-- [ ] Transaction của fixture đã commit khi listener khác thread cần đọc chưa?
-- [ ] Có test-managed transaction bao quá lâu gây chặn after-commit không?
-- [ ] T-listener có commit riêng; rollback test có thể để lại row nào?
-- [ ] Supplier có cơ hội đọc state đã commit mới sau mỗi lần poll không?
-- [ ] Predicate kiểm tra đúng state/invariant/correlation ID không?
-- [ ] Cleanup có chờ async/retry hoàn tất và không xóa dữ liệu của test khác không?
-- [ ] Container/schema/DB scope có phù hợp với parallel CI không?
-- [ ] Test kiến trúc vẫn bảo vệ package/API và dependency giữa module không?
+- [ ] Does the test generate fresh IDs and fixtures per scenario?
+- [ ] Was the baseline verified before publishing the event?
+- [ ] Has the fixture's transaction committed by the time a listener on another thread reads it?
+- [ ] Is there an overly long test-managed transaction blocking after-commit listeners?
+- [ ] Does T-listener commit separately; could test rollback leave rows behind?
+- [ ] Does the supplier get a chance to read newly committed state on each poll?
+- [ ] Does the predicate verify the right state/invariant/correlation ID?
+- [ ] Does cleanup wait for async/retries to finish without deleting another test's data?
+- [ ] Does the container/schema/DB scope fit parallel CI execution?
+- [ ] Do architecture tests still protect packages/APIs and cross-module dependencies?
 
-## 19. Bài tập thực hành
+## 19. Hands-on Exercises
 
-**Bài A — chứng minh giới hạn của rollback:** viết repository test `@Transactional` và xác minh row bị rollback sau test. Sau đó tạo fixture dùng `REQUIRES_NEW`, đối chiếu row còn tồn tại khi T-test rollback. Rút ra khi nào cần cleanup riêng.
+**Exercise A — Proving the limits of rollback:** Write a `@Transactional` repository test and verify that the row rolls back after the test. Then create a fixture using `REQUIRES_NEW` and observe that the row persists when T-test rolls back. Conclude when dedicated cleanup is needed.
 
-**Bài B — `flush` khác commit:** trong test DB có hai transaction, writer tạo order và `flush()` nhưng chưa commit; reader khác transaction thử query. Commit writer rồi mở reader mới và so sánh. Ghi lại isolation của DB.
+**Exercise B — `flush` vs. commit:** In a DB test with two transactions, the writer creates an order and calls `flush()` without committing; a reader in another transaction tries to query it. Commit the writer, open a new reader, and compare. Document your DB's isolation behavior.
 
-**Bài C — after-commit listener:** phát event trong test transaction bị rollback để thấy `@TransactionalEventListener(AFTER_COMMIT)` có thể không chạy; sau đó tổ chức stimulus có commit phù hợp, test lại state.
+**Exercise C — After-commit listener:** Publish an event inside a rolled-back test transaction to observe that `@TransactionalEventListener(AFTER_COMMIT)` may not run; then structure the stimulus with an appropriate commit and retest state.
 
-**Bài D — fixture độc lập:** viết `OrderFixture.createAwaitingPaymentAndCommit(...)` bằng `TransactionTemplate`; dùng UUID mới, kiểm tra baseline qua API rồi chạy scenario chờ `PAID`. Đừng cho test dùng một biến ID toàn cục.
+**Exercise D — Independent fixture:** Implement `OrderFixture.createAwaitingPaymentAndCommit(...)` using `TransactionTemplate`; use a fresh UUID, verify the baseline via API, and run a scenario waiting for `PAID`. Do not let tests share a global ID variable.
 
-**Bài E — stale read:** giữ một `OrderEntity` từ trước event trong JPA context; so sánh supplier `cached::isPaid` với public query API tạo snapshot mới. Giải thích vì sao timeout không nhất thiết là listener thất bại.
+**Exercise E — Stale read:** Hold an `OrderEntity` from before the event in a JPA context; compare the `cached::isPaid` supplier against a public query API returning a fresh snapshot. Explain why a timeout does not necessarily mean the listener failed.
 
-**Bài F — concurrent database tests:** hai scenario dùng ID riêng nhưng cùng SKU tồn kho. Chạy song song để quan sát nhiễm tài nguyên, rồi tách SKU/stock fixture hoặc database/schema.
+**Exercise F — Concurrent database tests:** Have two scenarios use distinct order IDs but the same inventory SKU. Run them in parallel to observe resource contention, then isolate SKU/stock fixtures or databases/schemas.
 
-**Bài G — Testcontainers:** chạy module integration test với PostgreSQL container, thêm constraint trùng transaction ID và thử gửi duplicate event. Kiểm tra locking/idempotency và lifecycle container/context cache.
+**Exercise G — Testcontainers:** Run a module integration test with a PostgreSQL container, add a unique constraint on transaction ID, and send a duplicate event. Verify locking/idempotency and container/context cache lifecycles.
 
-**Bài H — cleanup với async:** mô phỏng listener xử lý chậm rồi cho test timeout; kiểm tra hậu quả nếu cleanup xóa row khi listener còn chạy. Thiết kế completion signal hoặc môi trường cô lập trước khi dọn.
+**Exercise H — Cleanup with async:** Simulate a slow listener and let the test time out; examine the consequence if cleanup deletes the row while the listener is still running. Design a completion signal or isolated environment before cleaning up.
 
-**Bài I — kiến trúc và CI:** cùng một pipeline chạy module tests và `ApplicationModules.verify()`. Thử phụ thuộc `payments` → `orders.internal` trái quy tắc trên nhánh học tập và xác minh quality gate chặn rồi hoàn nguyên.
+**Exercise I — Architecture and CI:** Run module tests and `ApplicationModules.verify()` in the same pipeline. Try an invalid `payments` → `orders.internal` dependency on a learning branch, confirm the quality gate blocks it, then revert.
 
-**Tiêu chí đạt:** người học giải thích được T-test/T-fixture/T-listener/T-reader, biết khi nào rollback an toàn và khi nào phải commit/cleanup, dựng scenario độc lập, đọc state mới qua API phù hợp và bảo vệ module boundary bằng kiểm thử cấu trúc.
+**Completion criteria:** Learners can explain T-test/T-fixture/T-listener/T-reader, know when rollback is safe vs. when commit/cleanup is required, build independent scenarios, read fresh state through appropriate APIs, and guard module boundaries with structural verification.
 
-## 20. Ghi nhớ và tài liệu tham khảo
+## 20. Key Takeaways and References
 
-**Cô lập database và transaction không đơn thuần là thêm `@Transactional` hoặc dùng Testcontainers.** Nó đòi hỏi hiểu rõ state xuất phát, các transaction độc lập, điểm commit, visibility của reader, side effect từ listener và chính sách cleanup trong full suite/CI.
+**Database and transaction isolation is not simply adding `@Transactional` or using Testcontainers.** It requires understanding starting state, independent transactions, commit points, reader visibility, listener side effects, and cleanup policies across the full suite and CI.
 
-Với test module Spring Modulith, cách tiếp cận thường hiệu quả là: **fixture mỗi scenario có ID riêng và đã commit; phát event bằng `Scenario`; chờ state qua query API hợp lệ; assertion theo business ID; dọn hoặc cô lập side effect sau khi kết thúc; và chạy `ApplicationModules.verify()` để kiểm tra kiến trúc**. Test đồng bộ đơn giản vẫn có thể dùng rollback; test async/after-commit cần thiết kế chặt hơn.
+For Spring Modulith module tests, an effective approach is typically: **each scenario creates a committed fixture with its own ID; publish events via `Scenario`; wait for state via a valid query API; assert by business ID; clean up or isolate side effects after completion; and run `ApplicationModules.verify()` to check architecture**. Simple synchronous tests can still use rollback; async/after-commit tests require tighter transaction design.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và state change.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener, event publication và retry/registry.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundaries.
-- [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test-managed transaction, rollback, commit và `TestTransaction`.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRED`/`REQUIRES_NEW` và kết nối vật lý.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listener theo commit và `fallbackExecution`.
-- [Spring Framework — Executing SQL Scripts in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html): `@Sql` và transaction mode cho fixture.
-- [Testcontainers for Java](https://java.testcontainers.org/): tích hợp database/broker với test.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and state changes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, event publications, and retries/registry.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
+- [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test-managed transactions, rollback, commit, and `TestTransaction`.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRED`/`REQUIRES_NEW` and physical connections.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): commit-bound listeners and `fallbackExecution`.
+- [Spring Framework — Executing SQL Scripts in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html): `@Sql` and transaction modes for fixtures.
+- [Testcontainers for Java](https://java.testcontainers.org/): integrating real databases/brokers in tests.

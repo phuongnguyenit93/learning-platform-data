@@ -1,97 +1,97 @@
-# Bảo vệ các endpoint refresh và thay đổi trạng thái
+# Securing Refresh and State-Changing Endpoints
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Actuator và sức khỏe** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn kiểm soát những thao tác quản trị có thể thay đổi ứng dụng đang chạy: refresh cấu hình, thay đổi log level, cập nhật Environment, khởi động lại hoặc dừng ứng dụng.
+In the **Actuator and Health** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through controlling administrative operations that can mutate a running application: refreshing configuration, changing log levels, updating the Environment, restarting, or shutting down the application.
 
-Bối cảnh thực hành là `order-service` chạy nhiều Pod trên Kubernetes. Configuration Watcher cần gửi thông báo refresh khi ConfigMap hoặc Secret thay đổi. Kubelet cần đọc probe, Prometheus cần đọc metric, còn người gọi nghiệp vụ không được tự kích hoạt thao tác quản trị.
+The practice context is `order-service` running multiple Pods on Kubernetes. Configuration Watcher needs to send refresh notifications when a ConfigMap or Secret changes. Kubelet needs to read probes, Prometheus needs to scrape metrics, while business callers must not be able to trigger administrative actions.
 
-Kết quả cần đạt:
+Expected outcomes:
 
-- Chỉ bật và expose endpoint thực sự cần.
-- Phân quyền theo danh tính, thao tác và HTTP method.
-- Thiết kế đường gọi an toàn cho Configuration Watcher.
-- Hiểu RBAC Kubernetes, NetworkPolicy và Spring Security bảo vệ những lớp khác nhau.
-- Giữ probe hoạt động mà không mở toàn bộ Actuator.
-- Xác minh cả trường hợp được phép và bị từ chối.
+- Enable and expose only the endpoints actually needed.
+- Enforce authorization by identity, operation, and HTTP method.
+- Design a secure call path for Configuration Watcher.
+- Understand that Kubernetes RBAC, NetworkPolicy, and Spring Security protect different layers.
+- Keep probes working without opening all of Actuator.
+- Verify both permitted and denied scenarios.
 
-Ví dụ dùng ứng dụng Servlet/Spring MVC trên JVM với Spring Boot 3.5, Spring Security 6.5, Spring Cloud Commons 4.3 và Spring Cloud Kubernetes 3.3; các dependency Spring Cloud được quản lý bằng BOM tương thích. WebFlux dùng API security khác, không chép nguyên `SecurityFilterChain` của Servlet sang đó.
+The examples use a Servlet/Spring MVC application on the JVM with Spring Boot 3.5, Spring Security 6.5, Spring Cloud Commons 4.3, and Spring Cloud Kubernetes 3.3; Spring Cloud dependencies are managed via a compatible BOM. WebFlux uses a different security API; do not copy Servlet's `SecurityFilterChain` directly to WebFlux.
 
-## 1. Endpoint thay đổi trạng thái là một quyền vận hành
+## 1. State-Changing Endpoints Are an Operational Privilege
 
-### 1.1 Refresh không phải phép kiểm tra sức khỏe
+### 1.1 Refresh Is Not a Health Check
 
-`POST /actuator/refresh` có thể nạp lại cấu hình và làm mới bean trong refresh scope. Dù request không có body, nó vẫn gây thay đổi trong tiến trình. Không dùng nó làm readiness probe hoặc lịch kiểm tra định kỳ chỉ để xem ứng dụng có sống không.
+`POST /actuator/refresh` can reload configuration and refresh beans in refresh scope. Even without a request body, it causes state changes inside the process. Do not use it as a readiness probe or a periodic poll just to see if the application is alive.
 
-Những tác động cần cân nhắc gồm tạo lại bean, đổi chính sách nghiệp vụ, thay credential hoặc làm phát sinh các yêu cầu kết nối mới. Refresh thành công ở cấp phương thức cũng chưa chứng minh mọi target lazy đã khởi tạo và mọi replica đã áp dụng cấu hình.
+Effects to consider include bean recreation, business policy shifts, credential rotation, or triggering new outbound connection attempts. A method-level successful refresh also does not prove every lazy target has re-initialized or every replica has applied the configuration.
 
-Spring Cloud Context còn cung cấp những khả năng quản trị khác như cập nhật Environment, restart và các thao tác lifecycle tùy endpoint được bật. Xem [Spring Cloud Context: Endpoints](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#_endpoints).
+Spring Cloud Context also offers other administrative capabilities such as Environment updates, restarts, and lifecycle operations depending on enabled endpoints. See [Spring Cloud Context: Endpoints](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#_endpoints).
 
-| Khả năng | Loại quyền nên xét | Chính sách khởi đầu |
+| Capability | Permission Category to Consider | Baseline Policy |
 | --- | --- | --- |
-| GET liveness/readiness | Đọc trạng thái tối thiểu | Cho kubelet đọc đúng đường probe |
-| GET metric | Đọc thông tin vận hành | Danh tính giám sát riêng |
-| POST refresh | Thay đổi cấu hình trong tiến trình | Caller có quyền refresh riêng |
-| POST Environment | Ghi trực tiếp vào cấu hình chạy | Giữ tắt nếu không có nhu cầu rõ ràng |
-| Thay log level | Thay đổi trạng thái và lượng dữ liệu log | Quyền vận hành riêng, có audit |
-| Restart, shutdown, pause/resume | Tác động vòng đời ứng dụng | Mặc định không cấp cho caller refresh |
-| Đọc heap dump, env, configprops | Đọc dữ liệu có thể nhạy cảm | Không coi là quyền đọc giám sát thông thường |
+| GET liveness/readiness | Minimal status read | Allow kubelet on exact probe paths |
+| GET metrics | Operational telemetry read | Dedicated monitoring identity |
+| POST refresh | In-process configuration mutation | Dedicated refresh-authorized caller |
+| POST Environment | Direct mutation of runtime configuration | Keep disabled unless explicitly needed |
+| Log level changes | State and log volume mutation | Separate operational role, audited |
+| Restart, shutdown, pause/resume | Application lifecycle control | Do not grant to refresh callers by default |
+| Reading heap dump, env, configprops | Reading potentially sensitive data | Do not treat as ordinary monitoring read |
 
-Đây là phân loại quyền đề xuất. Endpoint cụ thể chỉ tồn tại nếu dependency, auto-configuration và cấu hình phiên bản tương ứng tạo nó.
+This is a recommended privilege classification. Any specific endpoint exists only if the corresponding dependency, auto-configuration, and version configuration create it.
 
-### 1.2 Quyền refresh và quyền sửa nguồn là hai việc
+### 1.2 Refresh Permission and Source-Edit Permission Are Distinct
 
-Caller có quyền refresh thường không gửi bộ giá trị mới trong body để chỉ định các key sẽ được nạp. Nó yêu cầu ứng dụng đọc lại các nguồn đã cấu hình. Vì vậy, bảo vệ endpoint chưa đủ nếu một danh tính khác có thể sửa ConfigMap, Secret hoặc nguồn cấu hình mà ứng dụng tin cậy.
+A caller authorized to refresh typically does not send new key-value pairs in the body to dictate which keys get loaded. It tells the application to re-read its configured sources. Consequently, securing the endpoint is insufficient if another identity can tamper with a ConfigMap, Secret, or config source the application trusts.
 
-Ngược lại, một người có quyền sửa nguồn có thể gián tiếp gây refresh thông qua Watcher. Cần quản lý cả hai đường:
+Conversely, someone permitted to edit a source can indirectly trigger a refresh via Watcher. Both paths must be governed:
 
 ~~~text
-Quyền sửa nguồn -> nguồn thay đổi -> Watcher -> refresh
-Quyền gọi endpoint -> refresh các nguồn ứng dụng đang tin cậy
+Permission to edit source -> source changes -> Watcher -> refresh
+Permission to call endpoint -> refreshes the sources the application currently trusts
 ~~~
 
-Nếu chỉ cho phép thay đổi một tập key nghiệp vụ, áp dụng giới hạn ở mô hình nguồn, validation và quy trình cập nhật tương ứng. Danh sách khóa trả về từ endpoint refresh không phải allowlist quyền ghi.
+If only a subset of business keys should ever change, enforce restrictions in the source model, validation, and update workflow. The key list returned by the refresh endpoint is not a write-permission allowlist.
 
-## 2. Phân biệt các lớp bảo vệ
+## 2. Distinguish the Protection Layers
 
-| Lớp | Câu hỏi được trả lời | Không thay thế được |
+| Layer | Question Answered | What It Does Not Replace |
 | --- | --- | --- |
-| Endpoint access | Thao tác của endpoint có được ứng dụng cho tồn tại không? | Xác thực người gọi HTTP |
-| HTTP/JMX exposure | Endpoint được đưa ra qua công nghệ nào? | Phân quyền từng caller |
-| Spring Security | Caller là ai, có authority nào, được làm thao tác nào? | Cô lập mạng hoặc quyền sửa ConfigMap |
-| TLS/mTLS | Kênh truyền và danh tính ở lớp TLS được bảo vệ thế nào? | Quyền nghiệp vụ nếu chưa ánh xạ rõ |
-| NetworkPolicy | Pod/namespace/IP nào có thể kết nối tới cổng? | Quy tắc theo URL, HTTP method, JWT scope |
-| RBAC Kubernetes | Danh tính nào được thao tác resource trên API server? | Quy tắc HTTP bên trong ứng dụng Spring |
-| Audit và kiểm soát tần suất | Ai đã yêu cầu thao tác, có lặp bất thường không? | Các lớp ngăn truy cập trái phép |
+| Endpoint access | Does the application allow the endpoint operation to exist? | Authenticating HTTP callers |
+| HTTP/JMX exposure | Which transport exposes the endpoint? | Per-caller authorization |
+| Spring Security | Who is the caller, what authorities do they hold, what may they invoke? | Network isolation or ConfigMap edit rights |
+| TLS/mTLS | How are transport confidentiality and TLS-layer identity protected? | Business authorization unless explicitly mapped |
+| NetworkPolicy | Which Pods/namespaces/IPs can connect to the port? | Rules by URL, HTTP method, or JWT scope |
+| Kubernetes RBAC | Which identity can act on resources in the API server? | HTTP rules inside the Spring application |
+| Audit and rate controls | Who requested the operation, and is repetition abnormal? | Layers that prevent unauthorized access |
 
-Spring Boot 3.5 phân biệt access của endpoint với việc expose endpoint. Giá trị `access: unrestricted` cho phép thao tác endpoint, không có nghĩa bỏ xác thực hay cho anonymous gọi HTTP. Xem [Spring Boot: Controlling Access và Exposing Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+Spring Boot 3.5 separates endpoint access from endpoint exposure. Setting `access: unrestricted` permits the endpoint operation to run; it does not disable authentication or allow anonymous HTTP calls. See [Spring Boot: Controlling Access and Exposing Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Ví dụ, Role cho phép một service account `list configmaps` không tự cấp quyền `POST /actuator/refresh`. Hai request đi tới hai server và chịu hai chính sách khác nhau.
+For instance, a Role allowing a service account to `list configmaps` does not grant permission to invoke `POST /actuator/refresh`. The two requests go to two different servers and are governed by two different policies.
 
-## 3. Thiết kế ma trận quyền trước khi cấu hình
+## 3. Design an Authorization Matrix Before Configuring
 
-Giả sử hệ thống dùng OAuth 2.0 JWT với audience `order-service` và các scope sau:
+Suppose the system uses OAuth 2.0 JWTs with audience `order-service` and the following scopes:
 
-| Caller | Authority sau xác thực | Quyền dự kiến |
+| Caller | Authority After Authentication | Expected Permission |
 | --- | --- | --- |
-| Kubelet | Không gửi credential ứng dụng trong mẫu này | GET đúng hai URL probe |
-| Prometheus | `SCOPE_observe.read` | GET health/metric được expose |
+| Kubelet | Sends no application credentials in this sample | GET exact two probe URLs |
+| Prometheus | `SCOPE_observe.read` | GET exposed health/metrics |
 | Refresh controller | `SCOPE_config.refresh` | POST refresh |
-| Người gọi API đọc đơn hàng | `SCOPE_orders.read` | GET API nghiệp vụ đã chỉ định |
-| Token sai audience, hết hạn hoặc chữ ký không hợp lệ | Không có Authentication hợp lệ | Bị từ chối |
-| Người có token hợp lệ nhưng thiếu scope | Không đủ authority cho thao tác | Bị từ chối |
+| Order-reading API caller | `SCOPE_orders.read` | GET designated business APIs |
+| Token with wrong audience, expired, or bad signature | No valid Authentication | Rejected |
+| Valid token lacking required scope | Insufficient authority for operation | Rejected |
 
-Tên scope trong bảng là lựa chọn của ứng dụng. Authorization Server phải thực sự cấp chúng cho đúng client. Spring Security mặc định ánh xạ scope JWT sang authority có tiền tố `SCOPE_`; cấu hình issuer và audience phải phù hợp với token được phát hành. Xem [OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html).
+Scope names in this table are application design choices. Your Authorization Server must actually issue them to the right clients. Spring Security maps JWT scopes to authorities prefixed with `SCOPE_` by default; issuer and audience settings must match the issued tokens. See [OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html).
 
-Tách scope giúp một token chỉ đọc metric không có quyền refresh. Không dùng quy tắc “có token hợp lệ là làm được mọi thao tác Actuator”.
+Separating scopes keeps a metrics-only token from triggering refresh. Avoid any rule shaped like "any valid token can run every Actuator operation".
 
-Nếu cùng một credential được chia sẻ cho tất cả Watcher, công cụ giám sát và người vận hành, việc thu hồi quyền và truy vết sẽ khó hơn. Hãy dùng danh tính riêng theo vai trò và thời hạn credential phù hợp.
+If one credential is shared across all Watchers, monitoring tools, and operators, revoking access and tracing actions become much harder. Use separate role-scoped identities and appropriate credential lifetimes.
 
-## 4. Chỉ mở các endpoint cần thiết
+## 4. Open Only the Necessary Endpoints
 
-### 4.1 Dependency tối thiểu cho ví dụ
+### 4.1 Minimal Dependencies for the Example
 
-Giả định dự án đã có web starter và cơ chế nạp cấu hình Kubernetes. Ví dụ security cần:
+Assume the project already has the web starter and Kubernetes config loading. The security example requires:
 
 ~~~xml
 <dependency>
@@ -104,11 +104,11 @@ Giả định dự án đã có web starter và cơ chế nạp cấu hình Kube
 </dependency>
 ~~~
 
-Endpoint refresh cần Spring Cloud Context, thường được kéo vào bởi các starter liên quan; nếu khai báo trực tiếp, dùng `org.springframework.cloud:spring-cloud-context` theo BOM. Endpoint Prometheus cần `io.micrometer:micrometer-registry-prometheus`; bỏ nó khỏi exposure nếu không sử dụng.
+The refresh endpoint requires Spring Cloud Context, usually pulled in by related starters; if declared directly, use `org.springframework.cloud:spring-cloud-context` managed by the BOM. The Prometheus endpoint requires `io.micrometer:micrometer-registry-prometheus`; drop it from exposure if unused.
 
-### 4.2 Cấu hình theo hướng chỉ mở những gì đã chọn
+### 4.2 Configuration Opening Only What Was Chosen
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 server:
@@ -156,24 +156,24 @@ management:
       access: none
 ~~~
 
-Điểm đáng chú ý:
+Key highlights:
 
-- Mặc định access là `none`; các endpoint cần dùng được mở rõ ràng.
-- Không dùng `web.exposure.include: "*"` cho một nhu cầu chỉ cần refresh.
-- Health và Prometheus chỉ cần thao tác đọc.
-- Refresh cần thao tác ghi nên không thể chỉ có `access: read-only`.
-- HTTP security và JMX là các đường truy cập khác nhau; mẫu không expose endpoint qua JMX.
-- `show-details: never` và `show-components: never` giúp probe chỉ trả thông tin tối thiểu.
+- Default access is `none`; needed endpoints are enabled explicitly.
+- Do not use `web.exposure.include: "*"` when only refresh is needed.
+- Health and Prometheus only require read operations.
+- Refresh performs a write/mutating operation, so it cannot be `access: read-only`.
+- HTTP security and JMX are separate access paths; the sample exposes no endpoints over JMX.
+- `show-details: never` and `show-components: never` keep probes returning minimal info.
 
-Nếu môi trường đặt `management.endpoints.access.max-permitted=read-only`, giới hạn toàn cục đó có thể ngăn thao tác refresh dù cấu hình riêng của refresh là `unrestricted`. Xem lại cấu hình hiệu lực khi endpoint không xuất hiện.
+If an environment sets `management.endpoints.access.max-permitted=read-only`, that global ceiling can block refresh even when refresh itself is `unrestricted`. Inspect effective configuration if an endpoint fails to appear.
 
-Cấu hình trên giả định management port `9090` riêng, base path `/actuator` và không có management context path bổ sung. Nó chưa cấu hình TLS; phần HTTPS bên dưới phải được bổ sung trước khi gửi credential qua đường quản trị không được bảo vệ bằng một lớp truyền tải tương đương.
+The configuration above assumes a dedicated management port `9090`, base path `/actuator`, and no extra management context path. It does not configure TLS yet; the HTTPS section below must be added before sending credentials over an administrative path not already protected by an equivalent transport layer.
 
-## 5. Phân quyền theo endpoint và HTTP method
+## 5. Authorize by Endpoint and HTTP Method
 
-### 5.1 Hai filter chain có phạm vi rõ ràng
+### 5.1 Two Scoped Filter Chains
 
-Ví dụ sau chỉ dùng Bearer JWT cho các request có xác thực, không dùng form login, HTTP Basic hoặc cookie phiên để cấp quyền vận hành:
+The example below uses only Bearer JWTs for authenticated requests, without form login, HTTP Basic, or session cookies for operational privileges:
 
 ~~~java
 package com.example.orders.security;
@@ -252,46 +252,46 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Mẫu chỉ minh họa API nghiệp vụ đọc đơn hàng; các URL khác bị từ chối. Khi ghép vào dự án có API khác, bổ sung quy tắc nghiệp vụ có chủ đích vào chain thứ hai.
+The sample illustrates only an order-reading business API; other URLs are denied. When integrating into a project with other APIs, add intentional business rules to the second chain.
 
-Giải thích các quyết định:
+Rationale for these decisions:
 
-1. `EndpointRequest` xác định Actuator theo endpoint được đăng ký, thay vì chỉ dựa vào tiền tố URL.
-2. Chỉ `POST` đến refresh được cấp cho `SCOPE_config.refresh`; quyền này không mở mọi method hay endpoint.
-3. Hai URL probe được permit riêng; không dùng `permitAll` cho toàn bộ `/actuator/**`.
-4. Nhánh giám sát chỉ cho GET đối với các endpoint đọc đã chọn.
-5. `anyRequest().denyAll()` trong chain Actuator giữ nguyên trạng thái từ chối khi có endpoint mới.
-6. Chain thứ hai không có `securityMatcher` nên nhận các request còn lại; không để một nhóm URL rơi ngoài mọi filter chain.
-7. Một token chỉ có `orders.read` không đủ để refresh dù nó hợp lệ với ứng dụng.
+1. `EndpointRequest` matches Actuator by registered endpoint rather than relying solely on URL prefixes.
+2. Only `POST` to refresh is granted to `SCOPE_config.refresh`; this permission does not open arbitrary methods or endpoints.
+3. The two probe URLs are permitted individually; `permitAll` is not applied to `/actuator/**`.
+4. The monitoring rule allows GET only on the chosen read endpoints.
+5. `anyRequest().denyAll()` in the Actuator chain keeps new endpoints denied by default.
+6. The second chain has no `securityMatcher`, so it handles remaining requests; never leave a group of URLs outside all filter chains.
+7. A token holding only `orders.read` cannot trigger refresh even though it is valid for the application.
 
-Khi bạn tự khai báo `SecurityFilterChain`, Spring Boot giao quyền kiểm soát HTTP security cho cấu hình của bạn; đừng mặc định rằng mọi quy tắc Actuator cũ vẫn được tự áp dụng. Quy tắc chọn chain và hậu quả khi không có chain phù hợp được mô tả trong [Spring Security: Java Configuration](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html).
+When you declare your own `SecurityFilterChain`, Spring Boot hands HTTP security control over to your configuration; do not assume all prior default Actuator rules continue applying automatically. Filter chain selection rules and the consequences of unmatched chains are described in [Spring Security: Java Configuration](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html).
 
-### 5.2 Vì sao tắt CSRF trong chain quản trị này?
+### 5.2 Why Is CSRF Disabled in This Management Chain?
 
-Mẫu tắt CSRF **trong chain Actuator dành cho máy gọi bằng Bearer token**, với những giả định cụ thể:
+The sample disables CSRF **inside an Actuator chain dedicated to machine callers using Bearer tokens**, under specific assumptions:
 
-- Credential được gửi chủ động trong header `Authorization: Bearer …`.
-- Không dùng session cookie, form login hay HTTP Basic để xác thực các thao tác quản trị.
-- Browser không tự mang một credential được ứng dụng chấp nhận tới endpoint này theo cơ chế cookie phiên.
-- Network và kênh truyền vẫn được bảo vệ; token không bị lộ.
+- Credentials are explicitly sent in the `Authorization: Bearer …` header.
+- No session cookies, form logins, or HTTP Basic are used to authenticate administrative operations.
+- Browsers do not automatically attach an application-accepted credential to this endpoint via session cookies.
+- Network and transport layers remain protected so tokens are not leaked.
 
-Đây không phải lý do để tắt CSRF trên mọi chain của ứng dụng. Chỉ đặt `STATELESS` chưa đủ để kết luận không cần CSRF: một cơ chế xác thực được browser tự gửi vẫn phải được đánh giá riêng. Nếu quản trị qua trình duyệt với session/cookie, giữ bảo vệ CSRF và gửi token CSRF đúng cách. Xem [Spring Security: CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
+This is not a reason to disable CSRF across every chain in the application. Setting `STATELESS` alone is insufficient to conclude CSRF is unneeded: any authentication mechanism automatically attached by browsers still needs separate assessment. If managing via a browser with sessions/cookies, keep CSRF protection enabled and send CSRF tokens properly. See [Spring Security: CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
 
-CORS không thay thế xác thực, phân quyền hoặc CSRF. Một policy CORS chặt không ngăn máy trong cluster gửi HTTP trực tiếp tới endpoint.
+CORS does not replace authentication, authorization, or CSRF. A strict CORS policy does not stop machines inside the cluster from sending HTTP requests directly to the endpoint.
 
-### 5.3 Đường probe và context path phải khớp
+### 5.3 Probe Paths and Context Path Must Align
 
-`EndpointRequest` hỗ trợ xác định endpoint, nhưng hai đường probe permit trong mẫu vẫn là chuỗi URL cụ thể. Khi đổi base path hoặc thêm các đường `/livez`, `/readyz`, cập nhật security tương ứng và kiểm tra trên từng cổng.
+`EndpointRequest` helps match endpoints, yet the two permitted probe paths in the sample remain literal URL strings. When changing the base path or adding `/livez`, `/readyz`, update security matchers accordingly and verify on every port.
 
-Cho anonymous đọc đúng probe không có nghĩa anonymous được xem toàn bộ cây health. Không để group override `show-details` thành `always` rồi vô tình xuất metadata, địa chỉ nội bộ hoặc thông tin dependency qua probe.
+Allowing anonymous reads on exact probes does not mean anonymous callers should see the whole health tree. Never let a group override `show-details` to `always` and accidentally leak metadata, internal addresses, or dependency details via probes.
 
-Nếu kubelet vô tình gửi một Bearer token sai/hết hạn, authentication filter vẫn có thể từ chối trước khi tới quy tắc permit. Probe trong mẫu không cần mang token ứng dụng.
+If kubelet accidentally sends a malformed or expired Bearer token, the authentication filter can still reject it before reaching the permit rule. Probes in this sample do not need an application token.
 
-## 6. Bảo vệ kênh truyền và tách cổng quản trị
+## 6. Protect the Transport Channel and Separate the Management Port
 
-Bearer token cấp quyền cho bên nắm giữ nó. Tách management port giúp tổ chức đường mạng, nhưng tự nó không mã hóa lưu lượng hay xác thực caller.
+A Bearer token grants authority to whoever possesses it. Separating the management port helps organize network paths, yet by itself it neither encrypts traffic nor authenticates callers.
 
-Có thể cấu hình HTTPS trực tiếp cho management server bằng cách bổ sung các thuộc tính sau vào `management.server` đã có:
+You can configure HTTPS directly on the management server by adding these properties under the existing `management.server` section:
 
 ~~~yaml
 ssl:
@@ -301,11 +301,11 @@ ssl:
   key-store-password: ${OPS_TLS_KEYSTORE_PASSWORD}
 ~~~
 
-Keystore và mật khẩu được cung cấp qua cơ chế Secret/secret store phù hợp, không ghi giá trị thật vào repository hoặc log. Certificate phải có SAN phù hợp hostname caller sử dụng; client cần tin cậy CA tương ứng.
+Keystores and passwords are supplied via a Secret/secret store mechanism; never commit real values to repositories or logs. Certificates must have SANs matching the hostname callers use, and clients must trust the corresponding CA.
 
-Một phương án khác là TLS/mTLS qua proxy hoặc service mesh. Khi đó, phải bảo đảm không tồn tại đường gọi trực tiếp bỏ qua lớp xác thực được tin cậy. Nếu proxy xác thực workload nhưng ứng dụng vẫn yêu cầu Bearer JWT như mẫu, caller/proxy vẫn cần cung cấp JWT hợp lệ; chứng chỉ mTLS không tự tạo authority `SCOPE_config.refresh` trong Spring.
+Another option is TLS/mTLS via a proxy or service mesh. When using one, ensure no direct path bypasses the trusted authentication layer. If a proxy authenticates the workload while the application still requires a Bearer JWT as in this sample, the caller/proxy still needs to supply a valid JWT; an mTLS certificate does not synthesize `SCOPE_config.refresh` inside Spring.
 
-Với probe tới cổng HTTPS `9090`, fragment cấu hình có thể là:
+For probes targeting HTTPS port `9090`, a configuration fragment can look like:
 
 ~~~yaml
 readinessProbe:
@@ -324,15 +324,17 @@ livenessProbe:
   timeoutSeconds: 2
 ~~~
 
-Kubelet HTTP probe dùng HTTPS không phải cơ chế xác thực caller bằng JWT hay mTLS. Việc kiểm tra probe ở cổng quản trị riêng cũng không chứng minh hạ tầng phục vụ HTTP trên cổng nghiệp vụ đang nhận được kết nối; lựa chọn cổng probe cần được kiểm tra cùng thiết kế availability.
+Kubelet HTTP probes using HTTPS skip server certificate verification per Kubernetes probe behavior. Therefore, HTTPS probes do not replace CA/hostname verification by real administrative clients. See [Kubernetes: HTTP probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-## 7. Cho Configuration Watcher gọi đúng danh tính
+Checking probes only on a separate management port also does not prove the business HTTP server is accepting connections; probe port selection must be verified alongside your availability design.
 
-### 7.1 Đường gọi thực tế
+## 7. Letting Configuration Watcher Call with the Right Identity
 
-Với HTTP implementation, Watcher tìm các instance bằng DiscoveryClient rồi gửi request đến endpoint refresh. Nếu ứng dụng dùng management port/path khác, đích mặc định có thể không còn đúng. Cấu hình annotation `boot.spring.io/actuator` trên Service hoặc thiết lập actuator port/path của Watcher cần khớp bản triển khai. Xem [Configuration Watcher: HTTP Implementation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html#_http_implementation).
+### 7.1 The Real Call Path
 
-Ví dụ annotation khi ứng dụng đã bật HTTPS ở cổng `9090`:
+With the HTTP implementation, Watcher locates instances via DiscoveryClient and sends a request to the refresh endpoint. If the application uses a non-default management port/path, the default target is no longer valid. Configure the `boot.spring.io/actuator` annotation on the Service or set Watcher's actuator port/path to match the deployment. See [Configuration Watcher: HTTP Implementation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html#_http_implementation).
+
+Example annotation when the application enables HTTPS on port `9090`:
 
 ~~~yaml
 metadata:
@@ -340,70 +342,70 @@ metadata:
     boot.spring.io/actuator: https://:9090/actuator
 ~~~
 
-Đây chỉ là fragment metadata của Service. Annotation mô tả đường gọi; nó không chứa credential và không tự thiết lập trust CA, client certificate hay Bearer token.
+This is only a Service metadata fragment. The annotation describes the call target; it carries no credentials and does not configure CA trust, client certificates, or Bearer tokens.
 
-Một đường gọi đầy đủ có các bước:
+A complete call path involves these steps:
 
 ~~~mermaid
 flowchart LR
-    C[ConfigMap hoặc Secret thay đổi] --> W[Configuration Watcher]
-    W --> D[DiscoveryClient tìm instance]
-    D --> N[Đích và cổng quản trị đã kiểm soát]
-    N --> T[TLS và kiểm tra trust]
-    T --> A[Xác thực caller]
-    A --> Z[Kiểm tra quyền config.refresh]
-    Z --> R[Thực hiện refresh]
-    R --> V[Xác minh cấu hình từng Pod]
+    C[ConfigMap or Secret changes] --> W[Configuration Watcher]
+    W --> D[DiscoveryClient locates instances]
+    D --> N[Controlled management target and port]
+    N --> T[TLS and trust verification]
+    T --> A[Authenticate caller]
+    A --> Z[Authorize config.refresh permission]
+    Z --> R[Execute refresh]
+    R --> V[Verify configuration per Pod]
 ~~~
 
-### 7.2 Service account không tự trở thành scope ứng dụng
+### 7.2 A Service Account Does Not Automatically Become an Application Scope
 
-Service account xác định danh tính workload trong Kubernetes; token được phát hành còn có audience và thời hạn. Xem [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+A service account identifies a workload in Kubernetes; issued tokens also carry an audience and lifetime. See [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Không mặc định lấy token dùng với API Kubernetes rồi gửi sang ứng dụng:
+Do not simply take the token used for the Kubernetes API and forward it to the application:
 
-- Ứng dụng phải tin cậy issuer, khóa ký và audience tương ứng.
-- Danh tính phải được ánh xạ rõ thành authority mà ứng dụng chấp nhận.
-- Token service account không tự có scope OAuth `config.refresh`.
-- Quyền `get/list/watch` trong Role không biến thành `SCOPE_config.refresh`.
+- The application must trust the corresponding issuer, signing keys, and audience.
+- The identity must be explicitly mapped to an authority accepted by the application.
+- A service account token does not automatically carry the OAuth scope `config.refresh`.
+- `get/list/watch` permissions in a Role do not turn into `SCOPE_config.refresh`.
 
-Nếu tổ chức muốn dùng token service account làm credential cho ứng dụng, phải thiết kế việc phát token đúng audience, xác minh và ánh xạ danh tính riêng. Đó là một mô hình xác thực cần triển khai, không phải tính năng tự có của RBAC.
+If an organization wants to use service account tokens as application credentials, it must deliberately design audience-scoped token issuance, verification, and identity mapping. That is an authentication architecture to build, not a built-in feature of RBAC.
 
-### 7.3 Chọn cơ chế mà transport thực sự hỗ trợ
+### 7.3 Choose a Mechanism the Transport Actually Supports
 
-| Cách tích hợp | Điều phải triển khai |
+| Integration Approach | What Must Be Implemented |
 | --- | --- |
-| OAuth 2.0 machine client | Client lấy token đúng audience/scope, làm mới token và gửi header Bearer |
-| mTLS/workload identity | Trust chain, nhận diện đúng workload và policy cho phép thao tác quản trị |
-| Proxy kiểm soát vận hành | Xác thực caller, giới hạn đích và ngăn đường gọi bỏ qua proxy |
-| Spring Cloud Bus | Xác thực broker, quyền publish/consume và phạm vi phân phối event |
+| OAuth 2.0 machine client | Client obtains tokens with proper audience/scope, renews them, and sends the Bearer header |
+| mTLS/workload identity | Trust chain, exact workload identification, and policy authorizing admin actions |
+| Operations-controlled proxy | Caller authentication, target restriction, and preventing proxy bypass |
+| Spring Cloud Bus | Broker authentication, publish/consume rights, and event distribution scope |
 
-Ví dụ Spring Security trong bài yêu cầu JWT. Để Watcher dùng được, HTTP client của Watcher hoặc thành phần trung gian phải thực sự gửi JWT hợp lệ trên mỗi request cần xác thực. Đừng chỉ đặt một biến môi trường tên “token” rồi giả định thư viện tự sử dụng nó.
+The Spring Security example in this lesson requires a JWT. For Watcher to work, Watcher's HTTP client or an intermediary must actually attach a valid JWT on every authenticated request. Do not just define an environment variable named "token" and assume the library uses it automatically.
 
-Kiểm tra khả năng cấu hình/customize HTTP client của **đúng phiên bản Watcher** đang dùng. Nếu transport chưa hỗ trợ cơ chế nhận token và xoay token cần thiết, phải mở rộng transport hoặc dùng một kiến trúc vận chuyển đã được kiểm soát. Không giải quyết khoảng trống đó bằng cách `permitAll` cho refresh.
+Check the HTTP client configuration/customization capabilities of the **exact Watcher version** in use. If the transport does not yet support obtaining and rotating required tokens, extend the transport or use a controlled delivery architecture. Never close that gap by setting `permitAll` on refresh.
 
-Với một watcher/client tự mở rộng, cần có các đặc tính:
+For a custom-extended watcher/client, ensure these properties:
 
-- Credential được lấy từ nguồn có kiểm soát, không từ ConfigMap công khai.
-- Token ngắn hạn được làm mới trước khi hết hạn; file Secret thay đổi chỉ có tác dụng nếu client có cơ chế đọc lại tương ứng.
-- Request xác minh chứng chỉ và hostname đích.
-- Không chuyển tiếp credential sang một host tùy ý qua redirect hoặc metadata không tin cậy.
-- Phạm vi đích nằm trong các namespace/ứng dụng đã cho phép.
-- Lỗi `401`, `403`, TLS và lỗi xử lý refresh được phân loại riêng.
+- Credentials come from a controlled secret source, not a public ConfigMap.
+- Short-lived tokens are refreshed before expiration; updating a Secret file only helps if the client re-reads it.
+- Requests verify server certificates and target hostnames.
+- Credentials are never forwarded to arbitrary hosts via redirects or untrusted metadata.
+- Target scope stays within permitted namespaces/applications.
+- `401`, `403`, TLS errors, and refresh execution failures are classified separately.
 
-Danh sách này mô tả yêu cầu cho transport, không phải các property built-in của Spring Cloud Kubernetes.
+This checklist describes transport requirements, not built-in Spring Cloud Kubernetes properties.
 
-### 7.4 Bảo vệ cả quyền thay đổi metadata và nguồn
+### 7.4 Protect Permissions to Modify Both Metadata and Sources
 
-Người sửa được Service annotation, endpoint hoặc dữ liệu dùng để chọn ứng dụng đích có thể ảnh hưởng nơi controller gửi request. Hạn chế quyền sửa những resource đó, đặc biệt khi controller mang credential có quyền ở nhiều ứng dụng.
+Anyone able to edit Service annotations, endpoints, or target-selection metadata can influence where the controller sends requests. Restrict write access to those resources, especially when the controller holds credentials privileged across multiple applications.
 
-Quyền đọc Secret của Watcher cũng phải phù hợp tính năng thực sự dùng. Không cấp quyền Secret chỉ vì đang dùng ConfigMap hoặc discovery. Phân tách danh tính vận hành, tránh dùng một credential có quyền quản trị toàn cluster để gọi endpoint ứng dụng.
+Watcher's Secret read permissions must also match features actually used. Do not grant Secret read access merely because ConfigMaps or discovery are enabled. Separate operational identities and avoid using a cluster-wide admin credential to call application endpoints.
 
-## 8. NetworkPolicy giảm bề mặt truy cập
+## 8. NetworkPolicy Reduces the Attack Surface
 
-### 8.1 Tách đường metric, refresh và nghiệp vụ
+### 8.1 Separate Metric, Refresh, and Business Paths
 
-Ví dụ dưới đây áp dụng cho các Pod `order-service` trong namespace `apps`. Nó cho Watcher trong `platform-ops` và Prometheus trong `monitoring` kết nối đến cổng quản trị `9090`; cho một caller nghiệp vụ mẫu kết nối `8080`:
+The example below applies to `order-service` Pods in namespace `apps`. It allows Watcher in `platform-ops` and Prometheus in `monitoring` to reach management port `9090`, and lets a sample business caller reach `8080`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -446,71 +448,71 @@ spec:
           port: 8080
 ~~~
 
-Tên namespace và label là ví dụ; thay bằng inventory của cluster. Policy này không tự mở đường cho ingress controller hoặc các caller nghiệp vụ khác. Khi áp dụng, phải mô tả đầy đủ các nguồn hợp lệ để không cắt nhầm lưu lượng.
+Namespace names and labels are illustrative; replace them with your cluster inventory. This policy does not automatically open paths for an ingress controller or other business callers. When applying it, enumerate all legitimate sources so valid traffic is not dropped.
 
-Trong mỗi phần tử `from`, `namespaceSelector` và `podSelector` kết hợp để chọn Pod có label đúng **trong** namespace đúng. Các phần tử `from` riêng là những nguồn được phép khác nhau.
+Within each `from` entry, `namespaceSelector` and `podSelector` combine to select Pods with matching labels **inside** the matching namespace. Separate `from` entries define distinct allowed sources.
 
-NetworkPolicy cần CNI thực thi. Các policy cho cùng Pod có tính cộng dồn: một policy khác mở rộng ingress có thể làm phạm vi thực tế rộng hơn ví dụ này. Xem [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy requires CNI enforcement. Policies targeting the same Pod are additive: another policy allowing broader ingress can widen the effective reach beyond this example. See [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-### 8.2 Những điều policy này chưa làm
+### 8.2 What This Policy Does Not Do
 
-- Prometheus được tới cổng `9090` nhưng vẫn không có quyền POST refresh vì thiếu scope.
-- NetworkPolicy không phân biệt `/actuator/prometheus` với `/actuator/refresh`.
-- Ingress policy không thiết lập egress cho Watcher, issuer, DNS hoặc API Kubernetes.
-- Label không phải một danh tính mật mã. Quyền tạo Pod hoặc sửa label trong namespace phải được kiểm soát.
-- Traffic liên quan node/kubelet, host network, mesh và port-forward có đặc điểm phụ thuộc mô hình mạng. Không suy từ một phép thử Pod-to-Pod rằng mọi đường vào đã bị chặn.
+- Prometheus can reach port `9090` yet still cannot POST refresh because it lacks the scope.
+- NetworkPolicy does not distinguish `/actuator/prometheus` from `/actuator/refresh`.
+- An Ingress policy does not configure egress for Watcher, the token issuer, DNS, or the Kubernetes API.
+- Labels are not cryptographic identities. Permissions to create Pods or edit labels in namespaces must be controlled.
+- Traffic involving node/kubelet, host network, service mesh, and port-forward has network-model-specific behavior. Do not infer from one Pod-to-Pod test that every inbound path is blocked.
 
-Không đưa management port vào public Ingress, NodePort hay LoadBalancer nếu không có nhu cầu quản trị rõ ràng. Chỉ bỏ cổng khỏi Service chưa đủ để ngăn Pod khác gọi trực tiếp Pod IP khi mạng vẫn cho phép.
+Do not expose the management port through public Ingress, NodePort, or LoadBalancer without an explicit operational requirement. Merely omitting the port from a Service is not enough to stop another Pod from calling the Pod IP directly when the network permits it.
 
-Port-forward là một đường quản trị qua API Kubernetes; cần kiểm soát quyền trên subresource `pods/portforward` và vẫn giữ xác thực tại ứng dụng. Nó không tự biến người dùng `kubectl` thành caller có scope refresh.
+Port-forward is an administrative path through the Kubernetes API; control permissions on the `pods/portforward` subresource and retain application-level authentication. It does not turn a `kubectl` user into a caller holding the refresh scope.
 
-Kubelet probe dùng HTTPS bỏ qua việc xác minh certificate của server theo cơ chế HTTP probe. Vì thế, HTTPS probe không thay thế việc các client quản trị thật phải xác minh CA/hostname. Xem [Kubernetes: HTTP probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Kubelet probes using HTTPS skip server certificate validation per HTTP probe semantics. Thus, HTTPS probes do not replace CA/hostname validation by real administrative clients. See [Kubernetes: HTTP probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-## 9. Kiểm soát các thao tác thay đổi trạng thái khác
+## 9. Controlling Other State-Changing Operations
 
-### 9.1 Không cấp quyền dây chuyền từ refresh
+### 9.1 Do Not Cascade Permissions from Refresh
 
-Ngay cả khi cùng phục vụ vận hành, những thao tác sau có tác động khác nhau:
+Even when serving operations, these operations carry different impacts:
 
-| Thao tác | Cách kiểm soát phù hợp |
+| Operation | Appropriate Control |
 | --- | --- |
-| Thay log level | Scope riêng; giới hạn logger có thể chỉnh; audit và thời hạn khi cần |
-| Cập nhật Environment | Giữ tắt nếu không dùng; nếu cần thì giới hạn key và caller |
-| Restart/shutdown | Quyền vòng đời riêng; xét ảnh hưởng replica, rollout và phục hồi |
-| Pause/resume | Chính sách riêng theo lifecycle thực tế; không mặc định tương đương readiness |
-| Custom endpoint làm Pod từ chối traffic | Quyền drain riêng, trạng thái rõ ràng và đường khôi phục |
-| Thao tác qua Bus | Quyền phát lệnh và phạm vi nhận độc lập với quyền endpoint local |
+| Changing log levels | Separate scope; limit modifiable loggers; audit and time-bound when needed |
+| Updating Environment | Keep disabled if unused; if needed, restrict keys and callers |
+| Restart/shutdown | Dedicated lifecycle permission; weigh replica, rollout, and recovery impact |
+| Pause/resume | Dedicated policy matching real lifecycle; do not treat as equivalent to readiness |
+| Custom endpoint putting Pod out of traffic | Dedicated drain permission, clear state, and recovery path |
+| Operations via Bus | Publish rights and target scope independent from local endpoint permissions |
 
-Mẫu access mặc định `none` và security `denyAll` giúp các thao tác này không tự mở chỉ vì caller có quyền refresh. Nếu bổ sung endpoint mới, phải cập nhật cả access, exposure, method và authority tương ứng.
+Default access `none` and security `denyAll` ensure these operations do not open up simply because a caller has refresh rights. When adding a new endpoint, update access, exposure, method, and authority rules together.
 
-Một JWT hợp lệ không ngăn việc caller lặp lại nhiều lần một thao tác được cấp quyền. Đặt giới hạn tần suất, giới hạn đồng thời hoặc điều phối tuần tự ở nơi các request thực sự đi qua. Một gateway chỉ giới hạn public traffic không bảo vệ được đường gọi nội bộ bỏ qua gateway.
+A valid JWT does not prevent a caller from repeatedly invoking an authorized operation. Enforce rate limits, concurrency limits, or serialization where requests actually pass. A gateway limiting only public traffic does not protect internal paths bypassing the gateway.
 
-### 9.2 Readiness không phải trạng thái đăng ký dịch vụ
+### 9.2 Readiness Is Not Service Registry Status
 
-Health endpoint là đường đọc; không mặc định tồn tại API POST health để đổi readiness.
+The health endpoint is a read path; no POST health API exists by default to flip readiness.
 
-Nếu tự viết endpoint “drain”, hãy định nghĩa rõ:
+If you build a custom "drain" endpoint, explicitly define:
 
-- Caller nào được chuyển trạng thái và lý do được ghi nhận ra sao.
-- Trạng thái ảnh hưởng tới Pod nào và trong bao lâu.
-- Khác biệt giữa từ chối request mới và xử lý request đang chạy.
-- Ai có quyền khôi phục, và điều gì xảy ra khi JVM restart.
+- Which callers may transition state and how reasons are recorded.
+- Which Pods the state affects and for how long.
+- The difference between rejecting new requests and finishing in-flight requests.
+- Who may restore traffic, and what happens when the JVM restarts.
 
-Spring Cloud Commons có endpoint `serviceregistry` trong những cấu hình có `Registration` phù hợp, nhưng trạng thái đó phụ thuộc implementation. Không chép mô hình trạng thái của Eureka rồi suy rằng nó trực tiếp thay Kubernetes Pod readiness hoặc EndpointSlice. Xem [Service Registry Actuator Endpoint](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/common-abstractions.html#_service_registry_actuator_endpoint).
+Spring Cloud Commons includes a `serviceregistry` endpoint in setups with an appropriate `Registration`, though its state depends on the implementation. Do not copy Eureka's status model assuming it directly replaces Kubernetes Pod readiness or EndpointSlices. See [Service Registry Actuator Endpoint](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/common-abstractions.html#_service_registry_actuator_endpoint).
 
-Với Kubernetes, readiness của Pod và cách nền tảng cập nhật endpoint phải được kiểm chứng theo cơ chế triển khai thực tế.
+On Kubernetes, Pod readiness and how the platform updates endpoints must be verified against the actual deployment mechanism.
 
-### 9.3 Bus mở một đường điều khiển khác
+### 9.3 Bus Opens Another Control Plane
 
-Nếu dùng Bus, việc khóa HTTP refresh local không tự chặn một refresh event đến từ broker. Cần kiểm soát quyền publish, consume, định danh service/instance và phạm vi event.
+If using Spring Cloud Bus, locking down local HTTP refresh does not block refresh events arriving from the message broker. Control publish rights, consume rights, service/instance targeting, and event scope.
 
-Các endpoint như `busrefresh` và `busenv` cũng phải được đánh giá riêng; `busenv` có khả năng truyền cập nhật Environment tới nhiều instance. Xem [Spring Cloud Bus: Bus Endpoints](https://docs.spring.io/spring-cloud-bus/docs/4.0.x/reference/html/#bus-endpoints).
+Endpoints such as `busrefresh` and `busenv` must also be evaluated individually; `busenv` can broadcast Environment updates across multiple instances. See [Spring Cloud Bus: Bus Endpoints](https://docs.spring.io/spring-cloud-bus/docs/4.0.x/reference/html/#bus-endpoints).
 
-Không mở endpoint Bus chỉ vì đang dùng broker cho nghiệp vụ. Nếu không có nhu cầu refresh động, có thể giữ các endpoint quản trị này đóng và đưa thay đổi cấu hình qua rollout có kiểm soát.
+Do not expose Bus endpoints just because a broker is already used for business messaging. Without a dynamic refresh requirement, keep these administrative endpoints closed and roll out configuration changes via controlled rollouts.
 
-## 10. Audit thao tác mà không lộ credential
+## 10. Auditing Operations Without Leaking Credentials
 
-Một bản ghi audit cho thao tác quản trị có thể chứa:
+An audit record for an administrative operation can contain:
 
 ~~~json
 {
@@ -526,45 +528,45 @@ Một bản ghi audit cho thao tác quản trị có thể chứa:
 }
 ~~~
 
-Đây là schema đề xuất, không phải log tự có từ cấu hình Java trong bài.
+This is a suggested schema, not a built-in log emitted automatically by the Java configuration in this lesson.
 
-Nên tách các mốc:
+Separate key milestones:
 
-- Authentication thất bại: chưa có danh tính đã xác minh.
-- Authorization bị từ chối: danh tính đã xác minh nhưng thiếu quyền.
-- Thao tác được chấp nhận: request đi vào xử lý.
-- Refresh hoàn tất hoặc lỗi: kết quả xử lý trong ứng dụng.
-- Cấu hình được xác minh: bean/replica đã dùng dữ liệu mong muốn.
+- Authentication failed: no verified identity.
+- Authorization denied: verified identity lacking required privilege.
+- Operation accepted: request entered execution.
+- Refresh completed or failed: execution outcome inside the application.
+- Configuration verified: beans/replicas are using the intended data.
 
-Không ghi token, Authorization header, client secret, mật khẩu keystore hoặc giá trị Secret. Danh tính `caller` phải lấy từ Authentication đã xác minh; không tin một header tự khai báo như `X-User` nếu chưa có hợp đồng với proxy tin cậy.
+Never log tokens, `Authorization` headers, client secrets, keystore passwords, or Secret values. Derive `caller` from the verified `Authentication`; never trust a self-asserted header like `X-User` without a trusted proxy contract.
 
-Nguồn IP cũng có thể bị ảnh hưởng bởi proxy. Chỉ sử dụng forwarded header trong cấu hình trust phù hợp; không dựa vào một header IP do caller tự gửi để cấp quyền refresh.
+Client IP can also be affected by proxies. Use forwarded headers only under trusted proxy configuration; never rely on a caller-supplied IP header to grant refresh rights.
 
-Phản hồi refresh có thể chứa tên key thay đổi. Xem nó như dữ liệu quản trị; tránh công bố rộng hoặc đưa toàn bộ vào metric label.
+Refresh responses can list changed key names. Treat that as operational data; avoid broadcasting it widely or stuffing all keys into metric labels.
 
-Cảnh báo có ích gồm tăng `401/403`, caller giám sát cố gọi thao tác ghi, refresh lặp bất thường và lỗi xác minh cấu hình sau thao tác đã được phép. Khi dùng metric, giữ nhãn hữu hạn theo operation/outcome; request ID, subject và revision nên nằm ở log/audit với chính sách lưu trữ phù hợp.
+Useful alerts include spikes in `401/403`, monitoring callers attempting write operations, abnormal refresh frequency, and config verification failures after an authorized refresh. In metrics, keep labels bounded by operation/outcome; request IDs, subjects, and revisions belong in audit logs with appropriate retention policies.
 
-## 11. Thực hành xác minh các ranh giới
+## 11. Practice: Verifying the Boundaries
 
-### 11.1 Chuẩn bị môi trường kiểm tra
+### 11.1 Prepare the Test Environment
 
-Trong lab, chuẩn bị:
+In your lab, prepare:
 
-- Một Pod ứng dụng có endpoint refresh thật và cấu hình nạp nguồn đúng.
-- Issuer phát token cho audience `order-service`.
-- Token ngắn hạn riêng cho `config.refresh`, `observe.read` và `orders.read`.
-- Certificate management server và CA phù hợp, nếu dùng cấu hình HTTPS.
-- Cơ chế xác minh một revision cấu hình không nhạy cảm tại đúng Pod.
+- An application Pod with a real refresh endpoint and working config source loading.
+- An issuer minting tokens for audience `order-service`.
+- Separate short-lived tokens for `config.refresh`, `observe.read`, and `orders.read`.
+- Management server certificate and matching CA, if testing the HTTPS config.
+- A mechanism to verify a non-sensitive configuration revision on the exact Pod.
 
-Đừng dùng credential sản xuất để thử các trường hợp bị từ chối. Các biến môi trường chứa token trong lệnh mẫu được cung cấp bởi cơ chế credential của lab; không in giá trị token ra màn hình hay lưu vào nội dung tài liệu.
+Never use production credentials to test denied cases. Environment variables holding tokens in the sample commands are supplied by your lab's credential mechanism; never print token values to the screen or store them in documentation.
 
-Port-forward tới management port trong một terminal:
+Port-forward to the management port in one terminal:
 
 ~~~powershell
-kubectl -n apps port-forward pod/<ten-pod-order> 19090:9090
+kubectl -n apps port-forward pod/<order-pod-name> 19090:9090
 ~~~
 
-Thay placeholder bằng tên Pod thật. Ở terminal khác, chuẩn bị tùy chọn curl cho hostname trùng SAN của certificate:
+Replace the placeholder with the real Pod name. In another terminal, prepare curl options for a hostname matching the certificate SAN:
 
 ~~~powershell
 $opsBase = "https://orders-ops.example.internal:19090"
@@ -577,45 +579,45 @@ $opsCurl = @(
 )
 ~~~
 
-Hostname và đường CA là ví dụ, cần thay theo lab. `--resolve` giữ hostname kiểm tra certificate trong khi kết nối tới cổng local của port-forward. Không dùng `--insecure` để che lỗi TLS trong phép xác minh.
+Hostname and CA path are examples; adjust for your lab. `--resolve` preserves the hostname for certificate verification while connecting to the local port-forward socket. Never use `--insecure` to mask TLS errors during verification.
 
-### 11.2 Probe được đọc, refresh anonymous bị chặn
+### 11.2 Probes Readable, Anonymous Refresh Blocked
 
 ~~~powershell
 curl.exe @opsCurl "$opsBase/actuator/health/liveness"
 curl.exe @opsCurl -X POST "$opsBase/actuator/refresh"
 ~~~
 
-Probe trả kết quả sức khỏe tương ứng, thường HTTP 200 hoặc 503 theo trạng thái. Request refresh không credential phải bị chặn trước khi thực hiện; với Resource Server như mẫu, thông thường là 401.
+Probes return their corresponding health status, typically HTTP 200 or 503 depending on state. An unauthenticated refresh request must be blocked before execution; with a Resource Server like this sample, typically 401.
 
-Kiểm tra cả bằng chứng không có lần refresh tương ứng trong log/metric và cấu hình consumer không thay đổi do request bị từ chối. Chỉ nhìn một status code chưa đủ nếu đường xử lý có proxy hoặc handler tùy chỉnh.
+Verify both that logs/metrics show no refresh occurred and that consumer configuration stayed unchanged after the rejected request. Checking a single status code is insufficient if a proxy or custom handler sits in the path.
 
-### 11.3 Token hợp lệ nhưng sai quyền
+### 11.3 Valid Token with Wrong Privileges
 
 ~~~powershell
 curl.exe @opsCurl -X POST -H "Authorization: Bearer $env:LAB_OBSERVER_TOKEN" "$opsBase/actuator/refresh"
 curl.exe @opsCurl -X POST -H "Authorization: Bearer $env:LAB_ORDERS_TOKEN" "$opsBase/actuator/refresh"
 ~~~
 
-Với JWT hợp lệ nhưng chỉ có scope đọc tương ứng, dự kiến 403. Không có side effect refresh.
+With a valid JWT carrying only read scopes, expect 403 and zero refresh side effects.
 
-Sau đó xác minh observer vẫn đọc được metric:
+Then verify the observer can still read metrics:
 
 ~~~powershell
 curl.exe @opsCurl -H "Authorization: Bearer $env:LAB_OBSERVER_TOKEN" "$opsBase/actuator/prometheus"
 ~~~
 
-Không dùng một token có đồng thời mọi scope để chứng minh sự phân tách quyền; nó làm mất ý nghĩa của phép thử.
+Do not use one token holding all scopes simultaneously to "prove" privilege separation; that invalidates the test.
 
-### 11.4 Token có quyền refresh chỉ gọi đúng thao tác
+### 11.4 Refresh Token Can Invoke Only the Permitted Operation
 
 ~~~powershell
 curl.exe @opsCurl -X POST -H "Authorization: Bearer $env:LAB_REFRESH_TOKEN" "$opsBase/actuator/refresh"
 ~~~
 
-Nếu authentication, authorization và cơ chế refresh đều đúng, endpoint có thể trả 200 với tập key thay đổi, kể cả `[]` khi không có chênh lệch được phát hiện. Nếu xử lý nguồn hoặc bean lỗi, một kết quả lỗi xử lý không có nghĩa security đã từ chối caller.
+If authentication, authorization, and refresh are wired correctly, the endpoint may return 200 with changed keys, including `[]` when no diff is detected. If source loading or bean rebinding fails, a processing error does not mean security rejected the caller.
 
-Tiếp tục thử cùng token ở thao tác không được cấp:
+Next, test the same token against unpermitted operations:
 
 ~~~powershell
 curl.exe @opsCurl -H "Authorization: Bearer $env:LAB_REFRESH_TOKEN" "$opsBase/actuator/refresh"
@@ -623,41 +625,41 @@ curl.exe @opsCurl -X POST -H "Authorization: Bearer $env:LAB_REFRESH_TOKEN" "$op
 curl.exe @opsCurl -X POST -H "Authorization: Bearer $env:LAB_REFRESH_TOKEN" "$opsBase/actuator/env"
 ~~~
 
-GET refresh không được cấp bởi rule POST trong mẫu. Endpoint shutdown/env đã đóng; request không được thực hiện thao tác. Status quan sát có thể là 401, 403 hoặc 404 tùy endpoint có tồn tại và chain/error handling thực tế. Tiêu chí bắt buộc là không có thao tác trái phép, không chỉ một mã HTTP cố định.
+GET refresh is not permitted by the sample's POST rule. `shutdown` and `env` are closed; requests must not execute those operations. Observed status may be 401, 403, or 404 depending on endpoint existence and actual chain/error handling. The mandatory criterion is zero unauthorized side effects, not just one fixed HTTP code.
 
-### 11.5 Token sai và đường mạng bị chặn
+### 11.5 Invalid Tokens and Blocked Network Paths
 
-| Phép thử | Kết quả cần xác minh |
+| Test | Outcome to Verify |
 | --- | --- |
-| Token hết hạn | Authentication bị từ chối |
-| Token sai issuer/audience | Authentication bị từ chối |
-| Token chữ ký sai | Authentication bị từ chối |
-| Observer gửi POST refresh | Authorization bị từ chối |
-| Caller ngoài nguồn NetworkPolicy cho phép | Kết nối tới management port không thành công theo CNI/policy thực tế |
-| Caller mạng được phép nhưng không có token | Không vượt qua authentication |
-| JMX không được expose | Không có đường quản trị JMX ngoài thiết kế |
-| Public Ingress | Không cung cấp đường đi tới endpoint quản trị |
-| Probe kubelet sau triển khai security | Vẫn hoạt động trên đúng path/port/scheme |
+| Expired token | Authentication rejected |
+| Token with wrong issuer/audience | Authentication rejected |
+| Token with invalid signature | Authentication rejected |
+| Observer sends POST refresh | Authorization denied |
+| Caller outside permitted NetworkPolicy sources | Connection to management port fails per CNI/actual policy |
+| Caller on permitted network without token | Fails authentication |
+| JMX unexposed | No unintended JMX management path |
+| Public Ingress | Exposes no route to administrative endpoints |
+| Kubelet probes after enabling security | Continue succeeding on right path/port/scheme |
 
-Test security dùng token giả lập trong MockMvc có thể hữu ích cho rule authority, nhưng thường không kiểm tra chữ ký, issuer, audience và thời hạn JWT như request thật. Cần một phép thử tích hợp với decoder và token của issuer lab cho các ranh giới đó.
+Security tests using mocked tokens in MockMvc can help validate authority rules, yet typically skip JWT signature, issuer, audience, and expiration checks performed on real requests. Run an integration check using the real decoder and lab issuer tokens for those boundaries.
 
-Không chạy shutdown/restart thật trên môi trường dùng chung chỉ để kiểm tra rule. Những endpoint cần thử side effect phải được kiểm tra ở lab riêng và có kế hoạch phục hồi.
+Do not run real `shutdown`/`restart` against shared environments just to test rules. Side-effect endpoints must be tested in an isolated lab with a recovery plan.
 
-## 12. Triển khai chính sách mà vẫn giữ được khả năng cập nhật
+## 12. Rolling Out Policy While Keeping Updates Working
 
-Một trình tự triển khai thực tế:
+A practical rollout sequence:
 
-1. Chốt danh tính và quyền của Watcher, hệ thống metric, caller nghiệp vụ và người vận hành.
-2. Chuẩn bị token/trust của transport; thử gọi trên một replica lab hoặc canary.
-3. Thiết lập access/exposure và HTTP authorization, kiểm tra cả probe.
-4. Cấu hình đúng cổng/path/scheme trong discovery và Watcher.
-5. Áp dụng chính sách mạng theo danh sách nguồn hợp lệ.
-6. Kích hoạt một thay đổi cấu hình không nhạy cảm, xác minh refresh và revision ở từng replica.
-7. Thử thu hồi hoặc xoay credential của caller để chắc cơ chế cập nhật hoạt động.
-8. Theo dõi lỗi gửi thông báo, lỗi authentication/authorization và kết quả áp dụng cấu hình.
+1. Finalize identities and permissions for Watcher, metrics scrapers, business callers, and operators.
+2. Provision transport tokens/trust; test calls against a lab or canary replica.
+3. Configure access/exposure and HTTP authorization, verifying probes as well.
+4. Set exact port/path/scheme in discovery metadata and Watcher.
+5. Apply network policies matching the valid source allowlist.
+6. Trigger a non-sensitive config change; verify refresh and revision on every replica.
+7. Test revoking or rotating caller credentials to confirm enforcement works.
+8. Monitor notification delivery failures, authn/authz denials, and config application outcomes.
 
-Nếu Watcher bắt đầu nhận 401 sau khi bật security, điều cần sửa là cơ chế danh tính hoặc transport của Watcher. Nếu nhận 403 với token hợp lệ, kiểm tra scope/mapping và rule method. Nếu TLS thất bại, sửa trust/hostname trước; nếu không kết nối được, kiểm tra discovery, port và mạng.
+If Watcher starts receiving 401 after enabling security, fix Watcher's identity or transport credentials. If it receives 403 with a valid token, inspect scopes/mappings and method rules. If TLS fails, fix trust/hostnames first; if connections fail to establish, check discovery, ports, and networking.
 
-Không nới quyền toàn bộ Actuator để giải quyết một lỗi tích hợp chưa được khoanh vùng. Cũng không coi việc đóng endpoint là nguyên nhân duy nhất khi nguồn không được nạp hoặc refresh hoàn tất nhưng consumer vẫn giữ giá trị cũ.
+Never loosen permissions across all of Actuator to work around an unisolated integration bug. Nor should you treat a closed endpoint as the sole root cause when sources fail to load or refresh finishes while consumers retain stale values.
 
-Đối với module Spring Cloud Kubernetes, lựa chọn tối thiểu thường rõ ràng: chỉ dùng HTTP refresh khi có nhu cầu cập nhật động và một transport được bảo vệ; chỉ dùng Bus khi đã có thiết kế phân phối và quyền broker phù hợp; giữ các thao tác vòng đời đóng khi chúng không phục vụ quy trình vận hành của ứng dụng.
+For the Spring Cloud Kubernetes module, the minimal choice is usually clear: use HTTP refresh only when dynamic updates and a secured transport are needed; use Bus only with proper distribution design and broker permissions; keep lifecycle operations closed when they do not serve the application's operational workflow.

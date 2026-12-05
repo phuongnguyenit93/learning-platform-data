@@ -1,33 +1,33 @@
-# MutationState và nhất quán theo thay đổi tại lớp Java SDK
+# MutationState and Mutation-Based Consistency at the Java SDK Layer
 
-## 1. Vấn đề: đã ghi document nhưng query theo field chưa nhìn thấy
+## 1. The Problem: Document Written, Yet Field Query Does Not See It
 
-Trong ứng dụng **Spring Data Couchbase**, một luồng nghiệp vụ rất phổ biến là:
+In a **Spring Data Couchbase** application, a very common business flow is:
 
-1. Ghi một Order document qua Key–Value (KV).
-2. Ngay sau đó truy vấn SQL++ để tìm Order theo `customerId`.
-3. Trả về danh sách mới nhất cho người dùng.
+1. Write an Order document via Key–Value (KV).
+2. Immediately afterward, run a SQL++ query to find Orders by `customerId`.
+3. Return the latest list to the user.
 
-Lệnh KV có thể được xác nhận thành công trong khi **Global Secondary Index (GSI)** phục vụ SQL++ vẫn đang xử lý thay đổi. Nếu query chạy với scan consistency mặc định không buộc index bắt kịp, danh sách có thể tạm thời thiếu Order vừa tạo.
+The KV command can be acknowledged as successful while the **Global Secondary Index (GSI)** serving SQL++ is still processing the change. If the query runs with default scan consistency that does not force the index to catch up, the list may temporarily miss the newly created Order.
 
-Couchbase Java SDK cung cấp **`MutationState`** để diễn đạt yêu cầu cụ thể hơn: *“Trước khi quét index, hãy bảo đảm index đã xử lý ít nhất các mutation mà tôi cung cấp dấu mốc.”* Thay vì yêu cầu đợi toàn bộ những thay đổi có trước query như `REQUEST_PLUS`, ứng dụng có thể yêu cầu query nhất quán với **các kết quả ghi đã biết**.
+The Couchbase Java SDK provides **`MutationState`** to express a more specific requirement: *"Before scanning the index, ensure the index has processed at least the mutations whose watermarks I supply."* Instead of forcing the query to wait for every change prior to the query like `REQUEST_PLUS` does, the application can require the query to be consistent with **known write results**.
 
-Bài học thuộc chương **Tính nhất quán** trong module **SPRING_DATA_COUCHBASE**. Sau bài, bạn cần:
+This lesson belongs to the **Consistency** chapter in the **SPRING_DATA_COUCHBASE** module. After this lesson, you should be able to:
 
-- Phân biệt một **mutation**, **mutation token**, **MutationState** và **scan consistency**.
-- Hiểu ý nghĩa cơ chế `AT_PLUS`/`consistentWith` khi truy vấn SQL++ qua index.
-- Viết luồng SDK KV mutation → `MutationResult` → `MutationState` → query `consistentWith(state)`.
-- Ghép dấu mốc của nhiều thao tác ghi theo đúng phạm vi và xử lý trường hợp không có token.
-- So sánh `NOT_BOUNDED`, `REQUEST_PLUS` và consistency theo mutation với các trường hợp thực tế.
-- Phối hợp Java SDK cùng Repository, `CouchbaseTemplate` và API reactive mà không nhầm các hợp đồng mapping.
-- Thiết kế kiểm thử tích hợp, quan sát độ trễ, timeout và cơ chế fallback.
-- Phân biệt vấn đề độ mới index với CAS, durability, TTL, transaction, Search consistency và idempotency.
+- Distinguish a **mutation**, **mutation token**, **MutationState**, and **scan consistency**.
+- Understand the meaning of the `AT_PLUS`/`consistentWith` mechanism when querying SQL++ via an index.
+- Write the SDK flow: KV mutation → `MutationResult` → `MutationState` → query `consistentWith(state)`.
+- Combine watermarks from multiple write operations within the proper scope and handle cases where no token is present.
+- Compare `NOT_BOUNDED`, `REQUEST_PLUS`, and mutation-based consistency across practical cases.
+- Coordinate the Java SDK alongside Repository, `CouchbaseTemplate`, and reactive APIs without mixing up mapping contracts.
+- Design integration tests, observe latency, timeouts, and fallback mechanisms.
+- Distinguish index freshness issues from CAS, durability, TTL, transactions, Search consistency, and idempotency.
 
-**Ý chính:** `MutationState` là tập dấu mốc *độ tiến của những mutation được quan sát*, không phải snapshot lịch sử, không phải một transaction và cũng không phải cơ chế khóa document.
+**Key point:** `MutationState` is a set of watermarks for *progress of observed mutations*, not a historical snapshot, not a transaction, and not a document-locking mechanism.
 
-## 2. Khung ví dụ xuyên suốt: tạo hai đơn rồi mở lịch sử
+## 2. Running Example Frame: Creating Two Orders Then Opening History
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ~~~text
 Bucket: shop
@@ -45,7 +45,7 @@ Order B:
   status      = CREATED
 ~~~
 
-Body JSON của mỗi Order:
+JSON body of each Order:
 
 ~~~json
 {
@@ -56,7 +56,7 @@ Body JSON của mỗi Order:
 }
 ~~~
 
-Màn hình lịch sử truy vấn theo `customerId`:
+The history screen queries by `customerId`:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -67,33 +67,33 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Vì không biết toàn bộ Order ID từ trước, query cần tìm theo field và thường phụ thuộc secondary index. Một index khởi đầu:
+Because not all Order IDs are known beforehand, the query must search by field and typically depends on a secondary index. A starter index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Nếu ứng dụng vừa ghi **A và B**, nó không nhất thiết cần index bắt kịp mọi mutation của các request khác trên cluster. Nó cần biết index đã đi qua **đúng các mutation của A và B** trước khi query, miễn hai document vẫn phù hợp `WHERE` và `LIMIT`.
+If the application just wrote **A and B**, it does not necessarily need the index to catch up with mutations from every other request across the cluster. It needs to know the index has passed **specifically the mutations for A and B** before querying, provided both documents still match `WHERE` and `LIMIT`.
 
 ~~~mermaid
 flowchart TD
     A["SDK KV insert Order A"] --> TA["MutationResult A"]
     B["SDK KV insert Order B"] --> TB["MutationResult B"]
-    TA --> MS["MutationState chứa mốc A và B"]
+    TA --> MS["MutationState containing bounds A and B"]
     TB --> MS
-    MS --> QUERY["SQL++ query với consistentWith(state)"]
-    QUERY --> INDEX[("Index Service bắt kịp các mốc yêu cầu")]
-    INDEX --> ROWS["Kết quả lịch sử theo dữ liệu đủ mới"]
+    MS --> QUERY["SQL++ query with consistentWith(state)"]
+    QUERY --> INDEX[("Index Service catches up to requested bounds")]
+    INDEX --> ROWS["History results from sufficiently fresh data"]
 ~~~
 
-Sơ đồ biểu diễn **mục tiêu nhất quán theo mutation**, không cam kết thứ tự row hay việc kết quả phải chứa mọi document: query vẫn có điều kiện lọc, giới hạn, quyền và các mutation đồng thời khác.
+The diagram depicts the **mutation-based consistency goal**, not a guarantee of row order or that results must contain every document: the query still applies filters, limits, permissions, and reflects any concurrent mutations.
 
-## 3. Phân biệt dữ liệu nguồn, index và dấu mốc mutation
+## 3. Distinguishing Source Data, Indexes, and Mutation Watermarks
 
-### 3.1. Dữ liệu nguồn trong Data Service
+### 3.1. Source data in the Data Service
 
-Document nằm ở bucket/scope/collection với một metadata key. Ví dụ:
+A document lives in a bucket/scope/collection with a metadata key. Example:
 
 ~~~text
 shop.sales.orders
@@ -103,47 +103,47 @@ shop.sales.orders
     status: CREATED
 ~~~
 
-Thao tác `collection.insert`, `upsert`, `replace` hoặc `remove` thay đổi dữ liệu nguồn theo các semantics tương ứng. Sau khi SDK nhận xác nhận mutation, việc KV đọc theo ID trên active path của cùng keyspace không cần secondary index để định vị document.
+Operations `collection.insert`, `upsert`, `replace`, or `remove` alter source data under their respective semantics. After the SDK receives mutation acknowledgment, KV reads by ID on the active path of the same keyspace do not need a secondary index to locate the document.
 
-### 3.2. Secondary index trong Index Service
+### 3.2. Secondary index in the Index Service
 
-Một index theo `customerId` duy trì cấu trúc tra cứu những document phù hợp. Dịch vụ index xử lý thay đổi được truyền từ dữ liệu nguồn; tại một thời điểm, index có thể **chưa theo kịp mutation mới nhất**.
+An index on `customerId` maintains a lookup structure for matching documents. The Index Service processes changes streamed from source data; at any instant, the index may **lag behind the latest mutation**.
 
-### 3.3. Mutation token là dấu mốc
+### 3.3. A mutation token is a watermark
 
-Couchbase có cơ chế chia dữ liệu thành các partition/vBucket. Một mutation token do SDK nhận được mô tả vị trí tiến của thay đổi đối với partition liên quan, với thông tin như bucket, partition/vBucket ID, định danh thế hệ partition và sequence number.
+Couchbase partitions data into partitions/vBuckets. A mutation token received by the SDK describes the progress position of a change for the relevant partition, containing information such as bucket, partition/vBucket ID, partition generation identifier, and sequence number.
 
-Nó **không** biểu diễn một bản sao JSON, không mang đầy đủ nội dung document, không phải timestamp của laptop và không phải CAS dùng để kiểm tra optimistic locking.
+It does **not** represent a JSON copy, carry full document contents, act as a laptop timestamp, or serve as CAS for optimistic locking checks.
 
-### 3.4. MutationState gom dấu mốc cần đợi
+### 3.4. MutationState collects watermarks to wait for
 
-`MutationState` là cấu trúc SDK dùng để mang các token tương ứng những mutation mà query cần xem là đã được index phản ánh. Query `consistentWith(state)` chuyển ý định này thành yêu cầu scan consistency theo mutation (thường được mô tả là `AT_PLUS`).
+`MutationState` is an SDK structure used to carry tokens corresponding to the mutations a query requires to be reflected in the index. A `consistentWith(state)` query translates this intent into a mutation-based scan consistency requirement (commonly described as `AT_PLUS`).
 
-**Quan trọng:** không hiểu việc mang nhiều token là “đợi index quét tất cả partition tới cùng một số thứ tự toàn cục”. Mốc mutation phụ thuộc partition; mỗi token cần được hiểu trong ngữ cảnh partition/đời vBucket và keyspace mà SDK/Server hỗ trợ.
+**Important:** do not interpret carrying multiple tokens as "waiting for the index to scan all partitions up to one global sequence number". Mutation watermarks are partition-dependent; each token must be understood in the context of its partition/vBucket lineage and keyspace as supported by the SDK/Server.
 
-## 4. Ba sự kiện xảy ra tại những thời điểm khác nhau
+## 4. Three Events Occurring at Different Times
 
-Một timeline minh họa:
+An illustrative timeline:
 
 ~~~text
-T0: Client gửi upsert Order A
-T1: Data Service xác nhận mutation A
-T2: SDK nhận MutationResult A (+ token nếu được cung cấp)
-T3: Client KV get Order A -> thấy document
-T4: Index Service vẫn đang xử lý mutation trước A
-T5: SQL++ với NOT_BOUNDED -> có thể chưa thấy A
-T6: Client SQL++ consistentWith(MutationState(A))
-T7: Query Service đợi index đạt ít nhất mốc A
-T8: SQL++ scan và trả kết quả theo trạng thái/query plan hiện hành
+T0: Client sends upsert Order A
+T1: Data Service acknowledges mutation A
+T2: SDK receives MutationResult A (+ token if supplied)
+T3: Client KV gets Order A -> sees document
+T4: Index Service is still processing mutations prior to A
+T5: SQL++ with NOT_BOUNDED -> may miss A
+T6: Client runs SQL++ consistentWith(MutationState(A))
+T7: Query Service waits for index to reach at least bound A
+T8: SQL++ scans and returns results per current state/query plan
 ~~~
 
-Không coi T4–T8 là các khoảng thời gian cố định. Trên môi trường ít tải, index có thể đã theo kịp A ngay tại T2. Khi Index Service backlog, `consistentWith` có thể làm query **chờ lâu hoặc timeout**.
+Do not treat T4–T8 as fixed intervals. In a low-load environment, the index may already have caught up with A by T2. When the Index Service has a backlog, `consistentWith` can cause the query to **wait a long time or time out**.
 
-Một query không có Order A có thể do nhiều nguyên nhân ngoài index lag: document đã bị xóa, `WHERE` không khớp, `LIMIT` loại A, scope/collection sai, quyền tenant loại A hoặc query thực tế chọn index khác. Chờ index đủ mới **không sửa lỗi nghiệp vụ hay query plan**.
+A query missing Order A can have many causes besides index lag: the document was deleted, `WHERE` did not match, `LIMIT` excluded A, wrong scope/collection, tenant permissions excluded A, or the query actually chose another index. Waiting for a fresher index **does not fix business logic or query plan bugs**.
 
-## 5. MutationResult và mutationToken() trong Couchbase Java SDK
+## 5. MutationResult and mutationToken() in the Couchbase Java SDK
 
-Với Java SDK 3.x, nhiều KV mutation trả về một `MutationResult`. Kết quả có thể cung cấp một **optional mutation token**; vì optional nên ứng dụng không nên mặc định token luôn tồn tại trong mọi hoàn cảnh.
+In Java SDK 3.x, many KV mutations return a `MutationResult`. The result can provide an **optional mutation token**; because it is optional, applications must not assume a token always exists under every circumstance.
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -169,7 +169,7 @@ public class OrderWriteGateway {
 }
 ~~~
 
-Khi dùng SDK trực tiếp, cần chuẩn bị Collection chính xác:
+When using the SDK directly, obtain the exact `Collection`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -180,29 +180,29 @@ Collection orders = cluster.bucket("shop")
         .collection("orders");
 ~~~
 
-**Dùng lại `Cluster`/`Bucket`/`Collection` do ứng dụng quản lý**, không tạo kết nối mới cho từng request. Tài khoản phải có quyền KV mutation và SQL++ Query phù hợp.
+**Reuse application-managed `Cluster`/`Bucket`/`Collection` instances**; do not create a new connection per request. The account must hold appropriate KV mutation and SQL++ Query permissions.
 
-### 5.1. Kiểm tra token có được cấp hay không
+### 5.1. Checking whether a token was issued
 
 ~~~java
 MutationResult mutation = orders.insert(id, body);
 
 if (mutation.mutationToken().isPresent()) {
-    // SDK đã nhận metadata token; có thể dùng cho MutationState.
+    // SDK received token metadata; can be used for MutationState.
 } else {
-    // Không có token: chọn fallback có chủ đích.
+    // No token: choose an intentional fallback.
 }
 ~~~
 
-Những nguyên nhân/token availability phụ thuộc SDK, Server, tùy chọn và dạng thao tác. Nếu không có token, **không tự chế** token từ ID, CAS, thời gian máy hay sequence do ứng dụng tự tăng.
+Reasons for token availability depend on SDK, Server, options, and operation type. If no token is present, **do not fabricate** a token from ID, CAS, machine time, or an application-incremented sequence.
 
-### 5.2. Kết quả mutation không đồng nghĩa kết quả Query
+### 5.2. Mutation result is not synonymous with Query result
 
-`MutationResult` là kết quả của KV mutation. `QueryResult` là kết quả SQL++ query. Tách hai loại giúp tránh thiết kế method `save` vừa ghi, vừa lén query toàn bộ lịch sử chỉ để có dữ liệu trả về.
+`MutationResult` is the outcome of a KV mutation. `QueryResult` is the outcome of a SQL++ query. Keeping the two types distinct avoids designing a `save` method that secretly queries all history just to produce a return value.
 
-## 6. Luồng chuẩn: từ MutationResult đến MutationState rồi consistentWith
+## 6. Standard Flow: From MutationResult to MutationState to consistentWith
 
-Cách sử dụng cốt lõi của Java SDK là tạo một `MutationState` từ mutation result và truyền state vào query options.
+The core Java SDK usage builds a `MutationState` from a mutation result and passes the state into query options.
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -232,13 +232,13 @@ public class OrderReadYourWritesGateway {
                 .put("customerId", customerId)
                 .put("status", "CREATED");
 
-        // Bước 1: mutation KV được xác nhận.
+        // Step 1: KV mutation is acknowledged.
         MutationResult write = orders.insert(documentId, payload);
 
-        // Bước 2: state mô tả mutation vừa ghi.
+        // Step 2: state describes the mutation just written.
         MutationState state = MutationState.from(write);
 
-        // Bước 3: SQL++ chỉ bắt đầu scan khi index đã đủ mới.
+        // Step 3: SQL++ begins scanning only when the index is fresh enough.
         String sql = """
             SELECT META(o).id AS documentId, o.customerId, o.status
             FROM `shop`.`sales`.`orders` AS o
@@ -255,9 +255,9 @@ public class OrderReadYourWritesGateway {
 }
 ~~~
 
-Đoạn mã minh họa **API Java SDK 3.x**, phải xác minh chữ ký `MutationState.from(MutationResult)`, cấu hình token availability, và phiên bản client/server đang dùng trước khi triển khai. Nếu token không sẵn có, một luồng production cần xử lý fallback rõ thay vì coi query đã có consistency theo mutation.
+This snippet illustrates **Java SDK 3.x APIs**; verify the `MutationState.from(MutationResult)` signature, token availability configuration, and client/server versions in use before deploying. If a token is unavailable, a production flow must execute an explicit fallback rather than treating the query as having mutation consistency.
 
-Để gọi với ID ví dụ:
+To call with an example ID:
 
 ~~~java
 QueryResult result = gateway.createAndFind(
@@ -265,25 +265,25 @@ QueryResult result = gateway.createAndFind(
         "c-1001");
 ~~~
 
-**Điểm quan trọng về semantics:**
+**Important semantics points:**
 
-- `insert` tạo document mới; nếu key đã tồn tại, cần xử lý conflict, không chuyển tự động sang `upsert` để “tránh lỗi” mà không xét idempotency.
-- `MutationState.from(write)` diễn đạt dấu mốc của write đã biết.
-- `consistentWith(state)` yêu cầu Query Service/Index Service đáp ứng mốc đó trước khi scan, không ép query trả trạng thái JSON y hệt lúc insert.
-- Query parameter được binding qua `JsonObject`, không nối input trực tiếp thành chuỗi SQL++.
-- Muốn kiểm tra Order cụ thể vừa tạo, **đọc theo ID hoặc trả saved result** có thể đơn giản hơn nhiều so với query qua index.
+- `insert` creates a new document; if the key already exists, handle the conflict rather than automatically switching to `upsert` to "avoid errors" without considering idempotency.
+- `MutationState.from(write)` expresses the watermark of the known write.
+- `consistentWith(state)` requires the Query Service/Index Service to meet that watermark before scanning, without forcing the query to return the JSON state identical to insert time.
+- Query parameters are bound via `JsonObject`, never concatenated directly into SQL++ strings.
+- To verify one specific newly created Order, **reading by ID or returning the saved result** can be much simpler than querying via an index.
 
-## 7. Phân biệt AT_PLUS, REQUEST_PLUS và NOT_BOUNDED
+## 7. Distinguishing AT_PLUS, REQUEST_PLUS, and NOT_BOUNDED
 
-Ba cách đọc có mục tiêu khác nhau:
+The three read options serve different goals:
 
-| Chính sách | Query cần chờ gì? | Cần token từ ứng dụng? | Đánh đổi |
+| Policy | What must the query wait for? | Needs token from app? | Trade-off |
 | --- | --- | --- | --- |
-| `NOT_BOUNDED` | Không đòi index bắt kịp mutation mới trước scan | Không | Thường giảm thời gian chờ, có thể đọc chưa mới |
-| `REQUEST_PLUS` | Đợi index liên quan bắt kịp mốc của query/request theo semantics server | Không | Có thể chờ mutation từ nhiều nguồn, tăng latency |
-| `AT_PLUS` / `consistentWith(state)` | Đợi index đạt mốc của **những mutation token đã biết** | Có | Kiểm soát read-your-writes tinh hơn, cần giữ state |
+| `NOT_BOUNDED` | Does not require index to catch up to new mutations before scanning | No | Usually lowers wait time; may read unrefreshed data |
+| `REQUEST_PLUS` | Waits for relevant indexes to catch up to query/request bound per server semantics | No | May wait on mutations from many sources, raising latency |
+| `AT_PLUS` / `consistentWith(state)` | Waits for index to reach the bound of **known mutation tokens** | Yes | Finer control of read-your-writes; must retain state |
 
-### 7.1. Đặt NOT_BOUNDED trong SDK
+### 7.1. Setting NOT_BOUNDED in the SDK
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -296,7 +296,7 @@ cluster.query(sql,
                         QueryScanConsistency.NOT_BOUNDED));
 ~~~
 
-### 7.2. Đặt REQUEST_PLUS trong SDK
+### 7.2. Setting REQUEST_PLUS in the SDK
 
 ~~~java
 cluster.query(sql,
@@ -306,7 +306,7 @@ cluster.query(sql,
                         QueryScanConsistency.REQUEST_PLUS));
 ~~~
 
-### 7.3. Đặt AT_PLUS theo mutation state
+### 7.3. Setting AT_PLUS by mutation state
 
 ~~~java
 cluster.query(sql,
@@ -315,23 +315,23 @@ cluster.query(sql,
                 .consistentWith(state));
 ~~~
 
-Biến `sql`, `params`, `state` trong các snippet trên là đầu vào đã được tạo từ ngữ cảnh thích hợp.
+Variables `sql`, `params`, and `state` in the snippets above are inputs constructed from the appropriate context.
 
-**Không kết hợp** `scanConsistency(REQUEST_PLUS)` và `consistentWith(state)` trên cùng query options rồi suy đoán cách ưu tiên. Hãy chọn **một policy minh bạch** ở ranh giới truy vấn. Nếu ứng dụng có code path fallback, chọn nhánh riêng, mỗi nhánh xây `QueryOptions` tương ứng.
+**Do not combine** `scanConsistency(REQUEST_PLUS)` and `consistentWith(state)` on the same query options and guess precedence. Choose **one transparent policy** at the query boundary. If an application has fallback code paths, branch separately, with each branch building its corresponding `QueryOptions`.
 
-### 7.4. Vì sao AT_PLUS có thể ít tốn chờ hơn REQUEST_PLUS?
+### 7.4. Why can AT_PLUS require less waiting than REQUEST_PLUS?
 
-Nếu cluster có nhiều luồng ghi không liên quan đến request hiện tại, `REQUEST_PLUS` yêu cầu index đạt mốc request rộng hơn. `consistentWith(state)` tập trung vào những partition/mutation đã được nêu trong state. Trong một số workload, nó **có thể** chờ ít hơn. Tuy nhiên, không cam kết AT_PLUS luôn nhanh hơn: nó còn phụ thuộc partition, index lag, trạng thái cluster, query plan và số token.
+If the cluster has many write streams unrelated to the current request, `REQUEST_PLUS` requires the index to reach a broader request bound. `consistentWith(state)` focuses on the partitions/mutations listed in the state. In some workloads, it **may** wait less. However, there is no guarantee `AT_PLUS` is always faster: it still depends on partitions, index lag, cluster status, query plan, and token count.
 
-### 7.5. Không dùng các tên policy lẫn nhau
+### 7.5. Do not mix policy names interchangeably
 
-`AT_PLUS` là tên khái niệm/cấp query protocol cho tính nhất quán theo mutation vector. Java SDK thường phơi bày cách dễ dùng hơn là **`QueryOptions.consistentWith(MutationState)`**, không phải việc tự truyền một chuỗi `"AT_PLUS"` kèm token tự chế.
+`AT_PLUS` is the conceptual/query-protocol name for mutation-vector consistency. The Java SDK usually exposes the more ergonomic **`QueryOptions.consistentWith(MutationState)`**, rather than manually passing a string `"AT_PLUS"` with a custom-built token.
 
-## 8. Gom nhiều mutation: hai Order trong cùng một luồng
+## 8. Aggregating Multiple Mutations: Two Orders in One Flow
 
-Giả sử một request tạo Order A và Order B rồi query danh sách cả hai. Một token chỉ mô tả mutation A **không mặc nhiên** bảo đảm query đã thấy mutation B.
+Suppose a request creates Order A and Order B and then queries a list containing both. A token describing only mutation A **does not automatically** guarantee the query sees mutation B.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -343,21 +343,21 @@ sequenceDiagram
     KV-->>S: MutationResult A
     S->>KV: insert Order B
     KV-->>S: MutationResult B
-    Note over S: Gộp state từ A và B
+    Note over S: Merge state from A and B
     S->>Q: SQL++ consistentWith(state)
-    Q->>IDX: Chờ các partition/mốc được chỉ định
-    IDX-->>Q: Đã đạt mốc
+    Q->>IDX: Wait for specified partitions/bounds
+    IDX-->>Q: Bound reached
     Q-->>S: Query result
 ~~~
 
-Một ví dụ gộp state ở mức ý tưởng:
+A conceptual state-merging example:
 
 ~~~java
-// Minh họa logic; kiểm tra overload/API chính xác theo SDK version.
+// Illustrates logic; verify exact overload/API for your SDK version.
 MutationResult a = orders.insert(idA, bodyA);
 MutationResult b = orders.insert(idB, bodyB);
 
-// State phải bao gồm CẢ HAI mutation.
+// State must include BOTH mutations.
 MutationState state = MutationState.from(a, b);
 
 QueryResult result = cluster.query(
@@ -367,134 +367,134 @@ QueryResult result = cluster.query(
                 .consistentWith(state));
 ~~~
 
-Dấu mốc của những mutation xảy ra trên **cùng partition** có thể được biểu diễn bằng tiến độ cao nhất liên quan partition đó trong mutation state. Ở các partition khác nhau, cần các mốc tương ứng. SDK chịu trách nhiệm cấu trúc, còn người dùng phải chắc chắn **đã đưa mọi mutation cần thiết vào state**.
+Watermarks for mutations occurring on the **same partition** can be represented by the highest progress associated with that partition in the mutation state. Across different partitions, corresponding watermarks are needed. The SDK handles the structure, while the developer must ensure **all required mutations are included in the state**.
 
-### 8.1. Không cần gom token của mọi mutation trên cluster
+### 8.1. No need to collect tokens from every mutation on the cluster
 
-Nếu bạn đang tạo hai Order, không có lý do mặc định để thu thập token của hàng nghìn request khác. Việc gom token phải theo đúng **tính nhất quán mong muốn của nghiệp vụ**. Đối với yêu cầu dữ liệu “mới nhất trên phạm vi rộng” mà không có state, `REQUEST_PLUS` có thể đơn giản hơn.
+If you are creating two Orders, there is no default reason to collect tokens from thousands of unrelated requests. Collecting tokens must align with the **desired business consistency**. For broad "latest across everything" needs without holding state, `REQUEST_PLUS` may be simpler.
 
-### 8.2. Query theo nhiều keyspace
+### 8.2. Querying across multiple keyspaces
 
-Một SQL++ query có thể truy cập nhiều collection hoặc JOIN nhiều loại document. Nếu yêu cầu của business là “đọc sau các mutation trên nhiều collection”, cần xác nhận tính tương thích **MutationState, bucket/collection, query context và giới hạn SDK/Server**. Không giả định token của một bucket bất kỳ đủ để thiết lập consistency cho mọi index ở bucket khác.
+A SQL++ query can access multiple collections or JOIN multiple document types. If the business requirement is "read after mutations across multiple collections", verify compatibility among **MutationState, bucket/collection, query context, and SDK/Server limits**. Do not assume a token from an arbitrary bucket suffices to establish consistency for every index in another bucket.
 
-Một cách an toàn là diễn đạt chính xác tập mutation nào cần quan sát, xây state qua các kết quả ghi được hỗ trợ, và kiểm thử query thực tế trên đúng keyspace.
+A safe approach is explicitly defining which set of mutations must be observed, building state from supported write results, and testing the actual query against the right keyspace.
 
-## 9. Khi token không có: cần fallback rõ ràng
+## 9. When No Token Is Present: An Explicit Fallback Is Needed
 
-Một chương trình chạy tốt trên happy path chưa đủ để vận hành. Nếu `MutationResult.mutationToken()` trống hoặc SDK không tạo được state hợp lệ, có những lựa chọn:
+Code that runs well only on the happy path is not ready for operations. If `MutationResult.mutationToken()` is empty or the SDK cannot build a valid state, consider these options:
 
-| Mục tiêu | Fallback hợp lý | Điều cần tránh |
+| Goal | Reasonable fallback | What to avoid |
 | --- | --- | --- |
-| Xem đúng document vừa ghi | Trả giá trị đã ghi hoặc đọc KV theo ID | Query theo field rồi kết luận không có |
-| SQL++ cần index mới đến mốc request | `REQUEST_PLUS` nếu API/Server hỗ trợ | Âm thầm hạ xuống NOT_BOUNDED |
-| Danh sách chỉ cần gần đúng | `NOT_BOUNDED` với SLO chấp nhận lag | Giả vờ đã bảo đảm read-your-writes |
-| Đòi hỏi nhất quán đặc thù không thể đáp ứng | Trả lỗi rõ hoặc đổi luồng nghiệp vụ | Tạo token giả từ thời gian máy |
-| Ghi bị timeout, trạng thái chưa rõ | Kiểm tra trạng thái theo key/idempotency | Tạo ID mới rồi retry không kiểm soát |
+| View the exact document just written | Return written value or KV read by ID | Query by field and conclude it does not exist |
+| SQL++ needs index fresh up to request bound | `REQUEST_PLUS` if API/Server supports | Silently downgrading to NOT_BOUNDED |
+| List only needs approximate freshness | `NOT_BOUNDED` under lag-tolerant SLA | Pretending read-your-writes was guaranteed |
+| Specialized consistency requirement cannot be met | Return explicit error or redesign business flow | Fabricating fake token from machine clock |
+| Write timed out, state ambiguous | Check status by key/idempotency | Generating new ID and retrying unchecked |
 
-Mẫu điều khiển chính sách có thể viết như sau:
+A policy control pattern can look like this:
 
 ~~~java
 import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.query.QueryScanConsistency;
 
-// Pseudocode logic: mutationResult, state và các biến được khởi tạo
-// theo API đang sử dụng.
+// Logic pseudocode: mutationResult, state, and variables are initialized
+// according to the API in use.
 
 QueryOptions options;
 if (mutationResult.mutationToken().isPresent()) {
     options = QueryOptions.queryOptions()
             .consistentWith(state);
 } else {
-    // Nếu SLO bắt buộc index đủ mới, dùng REQUEST_PLUS rõ ràng.
+    // If SLA requires a sufficiently fresh index, use REQUEST_PLUS explicitly.
     options = QueryOptions.queryOptions()
             .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 }
 ~~~
 
-Trên luồng thực, hãy xây `state` **chỉ khi kết quả có token theo điều kiện API**, không gọi factory rồi mới kiểm tra token. Mỗi nhánh cũng cần `parameters(...)`, timeout và các options khác giống nhau khi áp dụng vào cùng câu SQL++.
+In production flows, construct `state` **only when the result has a token per the API check**, rather than calling the factory first and checking afterward. Each branch must also carry the same `parameters(...)`, timeout, and other options when applied to the same SQL++ statement.
 
-### 9.1. Đừng thay fallback thành sleep cố định
+### 9.1. Do not replace fallback with a fixed sleep
 
 ~~~java
-Thread.sleep(200); // Không chứng minh index đã bắt kịp mutation.
+Thread.sleep(200); // Does not prove the index caught up with the mutation.
 ~~~
 
-Đợi 200 ms hoặc 1 giây có thể hoạt động ở dev nhưng thất bại khi tải tăng. Nếu nghiệp vụ cần bảo đảm mốc, hãy dùng consistency option của Couchbase thay vì đoán số mili giây cần sleep.
+Waiting 200 ms or 1 second might appear to work in dev yet fail under load. If business requires a watermark guarantee, use Couchbase's consistency options instead of guessing how many milliseconds to sleep.
 
-### 9.2. Không lấy CAS làm mutation token
+### 9.2. Do not treat CAS as a mutation token
 
-`MutationResult.cas()` là giá trị dùng cho optimistic concurrency. Nó không thay thế `mutationToken()`; truyền CAS vào công cụ tự xây “token” sẽ không có semantics mà Index Service hiểu.
+`MutationResult.cas()` is a value for optimistic concurrency. It does not replace `mutationToken()`; passing CAS into a homegrown "token" tool will lack semantics understood by the Index Service.
 
-## 10. Metadata token: giới hạn vòng đời và hiểu lầm thường gặp
+## 10. Token Metadata: Lifecycle Limits and Common Misunderstandings
 
-Thông thường một mutation token mang **định danh bucket, vBucket/partition, partition UUID và sequence number**. Những thành phần này giúp hệ thống phân biệt tiến độ của một partition với partition khác, bao gồm thế hệ khác nhau sau sự kiện topology.
+Typically a mutation token carries **bucket identifier, vBucket/partition, partition UUID, and sequence number**. These components let the system distinguish one partition's progress from another's, including different lineages after topology events.
 
-Không nên:
+Do not:
 
-- Chuyển một token thành số nguyên toàn cục rồi so sánh token của mọi partition.
-- Dùng timestamp client để “tính lại” sequence.
-- Coi token là khóa chính của document.
-- Giả định token có thể lưu hàng năm rồi áp vào mọi topology/failover mà không kiểm chứng.
-- Thay thế log nghiệp vụ/audit bằng token.
-- Gắn một token của Order A vào mọi query khác mà không xác định mốc consistency thực sự cần.
+- Convert a token into a global integer and compare tokens across different partitions.
+- Use client timestamps to "recompute" sequences.
+- Treat a token as a document's primary key.
+- Assume tokens can be persisted for years and applied across arbitrary topology/failover events without verification.
+- Replace business/audit logs with tokens.
+- Attach Order A's token to unrelated queries without identifying the actual consistency bound needed.
 
-### 10.1. Token thuộc ngữ cảnh mutation đã ghi
+### 10.1. Tokens belong to the context of the written mutation
 
-Một token phản ánh một mutation được SDK xác nhận; nó không chứa mã Java của service, request HTTP hoặc đối tượng domain. Nếu muốn gắn orderId/customerId để truy vết, ứng dụng phải lưu/correlate chúng ở tầng riêng với chính sách log an toàn.
+A token reflects a mutation acknowledged by the SDK; it contains no service Java code, HTTP request, or domain object. If you want to attach orderId/customerId for tracing, the application must store/correlate them in a separate layer under safe logging policies.
 
-### 10.2. State là ràng buộc độ tiến, không phải snapshot
+### 10.2. State is a progress constraint, not a snapshot
 
-Giả sử:
+Suppose:
 
 ~~~text
-T0: SDK upsert Order A với status=CREATED
-T1: Nhận token A
-T2: Một worker khác cập nhật Order A thành CONFIRMED
+T0: SDK upserts Order A with status=CREATED
+T1: Obtain token A
+T2: Another worker updates Order A to CONFIRMED
 T3: Query consistentWith(token A)
 ~~~
 
-Query ở T3 có thể thấy `CONFIRMED` nếu index đã xử lý mutation T2. `consistentWith` **không có nghĩa “đọc lại đúng JSON tại T0”**.
+The query at T3 may see `CONFIRMED` if the index already processed mutation T2. `consistentWith` does **not mean "re-read the exact JSON from T0"**.
 
-Tương tự, nếu Order A đã bị xóa trước query và index phản ánh xóa, query không phải trả Order A chỉ vì token của lần insert đã được cung cấp.
+Similarly, if Order A was deleted before the query and the index reflected the deletion, the query does not have to return Order A merely because the insert's token was supplied.
 
-## 11. Khác biệt với CAS và @Version của Spring Data
+## 11. Differences from CAS and Spring Data's @Version
 
-Cả CAS và mutation token đều gắn với một hoạt động ghi, nhưng dùng cho hai mục tiêu hoàn toàn khác.
+Both CAS and mutation tokens are tied to a write operation, yet serve completely different goals.
 
-| Thuộc tính | CAS / `@Version` | Mutation token / `MutationState` |
+| Property | CAS / `@Version` | Mutation token / `MutationState` |
 | --- | --- | --- |
-| Mục đích | Kiểm tra document đã thay đổi trước khi ghi không | Đợi index xử lý tới mốc mutation đã biết |
-| Nơi dùng | KV replace/remove/conditional update | SQL++ query scan consistency |
-| Quy mô | Điều kiện concurrency của document | Mốc tiến theo partition/mutation |
-| Giúp ngăn lost update | Có, khi dùng đúng | Không |
-| Giúp query theo field nhìn thấy mutation mới | Không trực tiếp | Có, trong phạm vi query/SDK hỗ trợ |
-| Có phải transaction? | Không | Không |
-| Tái tạo snapshot lịch sử | Không | Không |
+| Purpose | Check whether the document changed before writing | Wait for index to process up to known mutation bounds |
+| Where used | KV replace/remove/conditional update | SQL++ query scan consistency |
+| Scope | Document concurrency condition | Progress watermark by partition/mutation |
+| Helps prevent lost updates | Yes, when used properly | No |
+| Helps field queries see recent mutations | Not directly | Yes, within query/SDK support |
+| Is it a transaction? | No | No |
+| Reconstructs historical snapshot | No | No |
 
-Ví dụ cạnh tranh ghi:
+Write contention example:
 
 ~~~text
-A KV get Order, CAS=C1
-B KV get Order, CAS=C1
-A replace với CAS=C1 -> thành công, CAS mới=C2
-B replace với CAS=C1 -> conflict
+A KV gets Order, CAS=C1
+B KV gets Order, CAS=C1
+A replaces with CAS=C1 -> succeeds, new CAS=C2
+B replaces with CAS=C1 -> conflict
 ~~~
 
-Nếu B trước đó đã chạy một SQL++ query `consistentWith(state)`, điều đó **không tự bảo vệ** lệnh replace của B. Muốn an toàn khi nhiều request sửa một document, dùng CAS hoặc cơ chế ghi có điều kiện của database.
+If B had previously run a SQL++ query `consistentWith(state)`, that **does not automatically protect** B's replace call. To stay safe when multiple requests edit one document, use CAS or database conditional writes.
 
-Với Spring Data Couchbase, `@Version` được ánh xạ vào CAS để hỗ trợ optimistic locking trên entity. Không cố dùng field `version` tự tăng trong JSON như bản sao của mutation sequence.
+In Spring Data Couchbase, `@Version` maps to CAS to support optimistic locking on entities. Do not try to use an auto-incrementing `version` field in JSON as a substitute for a mutation sequence.
 
-## 12. Durability và MutationState cũng khác nhau
+## 12. Durability and MutationState Also Differ
 
-**Durability** trả lời: mutation đã đạt yêu cầu về ghi bền/nhân bản như thế nào trước khi client nhận xác nhận?
+**Durability** answers: what persistence/replication requirement did the mutation meet before the client received acknowledgment?
 
-**MutationState** trả lời: trước khi query quét secondary index, index đã theo kịp những mutation đã biết chưa?
+**MutationState** answers: before a query scans a secondary index, has the index caught up with the known mutations?
 
-Một write với durability cao hơn vẫn có thể được xác nhận khi secondary index chưa xử lý xong. Một query `consistentWith(state)` có thể chờ index đủ mới nhưng không tăng mức durability của write quá khứ.
+A write with higher durability can still be acknowledged before the secondary index finishes processing it. A `consistentWith(state)` query can wait for a fresh index without raising the durability of the past write.
 
 ~~~text
 KV mutation
-  |-- durability option: điều kiện xác nhận ghi
+  |-- durability option: write acknowledgment condition
   |
   +--> MutationResult (+ optional mutation token)
          |
@@ -503,37 +503,37 @@ KV mutation
          |
          v
   SQL++ query consistentWith
-  |-- scan consistency: index đã đủ mới chưa?
+  |-- scan consistency: is the index fresh enough yet?
 ~~~
 
-Vì hai mục tiêu khác nhau, hệ thống quan trọng có thể cần **cả durability và scan consistency**. Không xem việc bật một thứ là đã giải quyết toàn bộ bảo đảm dữ liệu.
+Because the two address different goals, critical systems may require **both durability and scan consistency**. Do not treat enabling one as solving all data guarantees.
 
-## 13. Transaction, nhiều document và tính nhất quán
+## 13. Transactions, Multiple Documents, and Consistency
 
-Một nghiệp vụ đặt hàng có thể cần:
+An ordering flow may need to:
 
 ~~~text
-1. Tạo Order document
-2. Trừ Inventory document
-3. Ghi PaymentIntent document
-4. Query danh sách đơn của khách
+1. Create Order document
+2. Deduct Inventory document
+3. Write PaymentIntent document
+4. Query customer's order list
 ~~~
 
-Nếu 1–3 phải cùng thành công/thất bại, không thể chỉ gom ba token thành `MutationState` rồi cho rằng các thao tác ghi đã trở thành một transaction. State chỉ là thông tin **phục vụ độ mới của query**.
+If steps 1–3 must succeed or fail together, you cannot merely combine three tokens into `MutationState` and assume the writes became a transaction. State is purely information **for query freshness**.
 
-Couchbase có transaction đa document trong những phiên bản hỗ trợ. Khi dùng transaction:
+Couchbase supports multi-document transactions in supported versions. When using transactions:
 
-- Phải dùng transaction context/API phù hợp cho mọi mutation có liên quan.
-- Tìm hiểu read-your-writes **bên trong transaction** và visibility **sau commit** theo semantics riêng.
-- Không giả định transaction trả mutation token cùng cách với các KV mutation thông thường.
-- Bên ngoài transaction, query qua index vẫn phải áp dụng policy consistency phù hợp.
-- External payment API nằm ngoài transaction database; cần idempotency/saga/outbox tùy nghiệp vụ.
+- Use the appropriate transaction context/API for all involved mutations.
+- Understand read-your-writes **inside a transaction** and visibility **after commit** according to their own semantics.
+- Do not assume transactions return mutation tokens in the same way as ordinary KV mutations.
+- Outside transactions, index queries still must apply appropriate consistency policies.
+- External payment APIs sit outside database transactions; require idempotency/sagas/outbox per business logic.
 
-**Quan trọng:** Một truy vấn `consistentWith` sau các mutation độc lập đã ghi thành công không làm “rollback” một mutation nếu mutation khác thất bại.
+**Important:** Running a `consistentWith` query after independent writes succeeded does not "roll back" one mutation if another mutation failed.
 
-## 14. Spring Data Repository và CouchbaseTemplate: vì sao cần lớp Java SDK?
+## 14. Spring Data Repository and CouchbaseTemplate: Why Drop to the Java SDK Layer?
 
-Spring Data Couchbase tiện cho mapping entity và CRUD:
+Spring Data Couchbase is convenient for entity mapping and CRUD:
 
 ~~~java
 import java.util.List;
@@ -546,7 +546,7 @@ public interface OrderRepository
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 OrderDocument saved = repository.save(order);
@@ -554,11 +554,11 @@ List<OrderDocument> history =
         repository.findByCustomerId(saved.getCustomerId());
 ~~~
 
-Đường query thứ hai có thể đi SQL++/index, nhưng **Repository.save** thường trả entity được mapping, **không nhất thiết cung cấp MutationResult/token trực tiếp** cho caller. Vì vậy, để điều khiển nhất quán theo token một cách rõ ràng, có thể xây **SDK gateway** chuyên biệt cho luồng cần đặc tính này.
+The second query path may use SQL++/index, yet **`Repository.save`** typically returns a mapped entity and **does not necessarily supply `MutationResult`/tokens directly** to the caller. Therefore, to explicitly control token-based consistency, you can build a dedicated **SDK gateway** for flows requiring this feature.
 
-### 14.1. Lựa chọn tại tầng Spring Data
+### 14.1. Options at the Spring Data layer
 
-Nếu không có token, một derived query có thể dùng annotation scan consistency khi phiên bản hỗ trợ:
+Without tokens, a derived query can use the scan consistency annotation when supported by your version:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ScanConsistency;
@@ -568,40 +568,40 @@ import com.couchbase.client.java.query.QueryScanConsistency;
 List<OrderDocument> findByCustomerId(String customerId);
 ~~~
 
-Với `CouchbaseTemplate`, có thể dùng mức consistency phù hợp cho một SQL++ query:
+With `CouchbaseTemplate`, you can specify the consistency level for a SQL++ query:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
 
-// Query object đã được tạo theo criteria thực tế.
+// Query object created per actual criteria.
 template.findByQuery(OrderDocument.class)
         .withConsistency(QueryScanConsistency.REQUEST_PLUS)
         .matching(query)
         .all();
 ~~~
 
-Hai cách trên thường dùng **REQUEST_PLUS**, không tương đương việc truyền `MutationState`. Không tự gán một annotation tĩnh rồi khẳng định nó nắm được token động của request.
+Both approaches above typically use **`REQUEST_PLUS`**, which is not equivalent to passing a `MutationState`. Do not attach a static annotation and claim it captures dynamic per-request tokens.
 
-### 14.2. SDK gateway và mapping không tự đồng bộ
+### 14.2. SDK gateway and mapping do not sync automatically
 
-Nếu SDK `orders.upsert(id, json)` ghi một JSON body thô, nó **không tự thực thi** mọi annotation/converter của Spring Data. Ví dụ Spring Data có thể ghi type discriminator hoặc field naming convention khác. Nếu code path SDK và Repository trỏ cùng collection nhưng lưu JSON khác format, một derived query có thể loại document vì type filter.
+If the SDK's `orders.upsert(id, json)` writes a raw JSON body, it **does not automatically run** all Spring Data annotations/converters. For example, Spring Data may write a type discriminator or different field naming conventions. If an SDK path and a Repository path target the same collection yet save different JSON shapes, derived queries may exclude documents due to type filters.
 
-Cần thống nhất:
+Align:
 
-- Bucket, scope, collection và tiền tố document ID.
-- Tên/kiểu dữ liệu field JSON và type discriminator nếu có.
-- TTL/expiry khi ghi lại document.
-- CAS/version handling khi cập nhật từ hai API.
-- Durability, timeout, quyền, tenant filter và error mapping.
-- Cách áp dụng schema evolution/custom converter.
+- Bucket, scope, collection, and document ID prefixes.
+- JSON field names/types and type discriminators if present.
+- TTL/expiry when rewriting documents.
+- CAS/version handling when updating from both APIs.
+- Durability, timeouts, permissions, tenant filters, and error mapping.
+- Schema evolution/custom converter application.
 
-**Đừng dùng SDK raw upsert trên entity có `@Version`** mà không xem xét làm mất dữ liệu hoặc vô hiệu hóa optimistic locking của code path Repository.
+**Do not use SDK raw upserts on entities carrying `@Version`** without considering data loss or bypassing the Repository code path's optimistic locking.
 
-## 15. Reactive Java SDK: nối mutation và query đúng thứ tự
+## 15. Reactive Java SDK: Chaining Mutation and Query in Proper Order
 
-Couchbase Java SDK có reactive API. Trong hệ thống Spring WebFlux, nên giữ pipeline non-blocking nếu workload đòi hỏi.
+The Couchbase Java SDK has a reactive API. In Spring WebFlux systems, keep pipelines non-blocking when workloads demand it.
 
-Ý tưởng cơ bản:
+Basic idea:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -651,90 +651,90 @@ public class ReactiveOrderGateway {
 }
 ~~~
 
-Đây là ví dụ mô hình SDK reactive cần đối chiếu API/phiên bản và token availability trước khi dùng production. `flatMap` bảo đảm query được tạo/chạy sau khi Publisher insert đã phát kết quả ghi; `flatMapMany` mở dòng rows.
+This reactive SDK pattern must be checked against your API/version and token availability before production use. `flatMap` ensures the query is built/executed after the insert Publisher emits the write result; `flatMapMany` unpacks the row stream.
 
-### 15.1. Những lỗi dễ gặp
+### 15.1. Common pitfalls
 
 ~~~java
-// Sai: gọi blocking SDK trước rồi mới bọc kết quả.
+// Wrong: calls blocking SDK first and wraps the result afterward.
 Mono.just(orders.insert(id, body));
 
-// Sai: chặn event loop khi đã dùng SDK reactive.
+// Wrong: blocks the event loop while already using the reactive SDK.
 orders.reactive().get(id).block();
 
-// Không nên fire-and-forget trong service rồi trả HTTP thành công ngay.
+// Avoid fire-and-forget inside a service and immediately returning HTTP success.
 orders.reactive().insert(id, body).subscribe();
 ~~~
 
-Với WebFlux, hãy **trả Publisher** cho tầng framework hoặc compose tiếp, không tự subscribe rồi bỏ qua lifecycle/error. Nếu token không có, phải quyết định fallback/cách phản hồi thay vì làm rơi consistency requirement.
+With WebFlux, **return the Publisher** to the framework layer or compose further, rather than calling `subscribe` yourself and dropping lifecycle/errors. If a token is missing, decide the fallback/response behavior instead of silently dropping consistency requirements.
 
-### 15.2. Reactive không thay đổi tính đúng đắn index
+### 15.2. Reactive does not change index correctness
 
-Reactive `Mono`/`Flux` giúp điều phối I/O và concurrency, nhưng không khiến secondary index được cập nhật ngay. `consistentWith(state)` vẫn có thể phải chờ Index Service. Quản lý timeout, cancellation và backpressure riêng với yêu cầu scan consistency.
+Reactive `Mono`/`Flux` orchestrate I/O and concurrency, yet do not make secondary indexes update instantaneously. `consistentWith(state)` may still need to wait on the Index Service. Manage timeouts, cancellation, and backpressure separately from scan consistency requirements.
 
-## 16. Đọc sau ghi trong hai HTTP request độc lập
+## 16. Read-After-Write Across Two Independent HTTP Requests
 
-Giả sử:
+Suppose:
 
 ~~~text
 POST /orders
-  -> SDK insert Order
-  -> trả 201 + Order ID
+  -> SDK inserts Order
+  -> returns 201 + Order ID
 
 GET /customers/c-1001/orders
-  -> SQL++ query lịch sử
+  -> SQL++ queries history
 ~~~
 
-`GET` là một request HTTP mới. Nó không tự biết mutation token của `POST`, trừ khi ứng dụng có cách truyền hoặc lưu giữ dấu mốc đúng.
+`GET` is a new HTTP request. It does not automatically know the `POST` request's mutation token unless the application has a proper way to pass or retain the watermark.
 
-Có vài thiết kế:
+Several designs exist:
 
-1. **Hiển thị kết quả vừa tạo từ POST:** trang xác nhận nhận Order ID và biểu diễn đã lưu; không cần query index.
-2. **GET detail theo ID:** dùng KV để đọc chính Order vừa ghi.
-3. **GET history yêu cầu index đủ mới:** có thể dùng `REQUEST_PLUS` tại query, không cần token từ POST.
-4. **Truyền mutation state qua ranh giới request:** chỉ cân nhắc nếu có thiết kế truyền/ủy quyền/bảo vệ token và compatibility rõ; không tự serialize nội bộ state thành một query parameter không xác thực.
+1. **Display the newly created result from POST:** the confirmation page receives the Order ID and saved representation; no index query needed.
+2. **GET detail by ID:** use KV to read the exact Order just written.
+3. **GET history requiring a fresh index:** use `REQUEST_PLUS` on the query without needing a token from `POST`.
+4. **Passing mutation state across request boundaries:** consider only with a clear design for transport/authorization/token protection and compatibility; do not serialize internal state verbatim into an unauthenticated query parameter.
 
-### 16.1. Vì sao không nên gửi mutation token tùy tiện lên frontend?
+### 16.1. Why shouldn't you send mutation tokens arbitrarily to the frontend?
 
-Token/state là metadata nội bộ về tiến độ mutation. Dù không phải mật khẩu, việc công khai token có thể làm tăng coupling với SDK/cluster topology và tạo nguy cơ client yêu cầu các mốc không phù hợp, gây timeout/tải. Nếu cần thiết kế “session read-your-writes” qua nhiều request, nên dùng **opaque consistency handle** do server kiểm soát, TTL, validation, authorization và giới hạn tài nguyên. Không coi việc giữ state trong web browser là yêu cầu mặc định.
+Tokens/state are internal metadata about mutation progress. Although not passwords, exposing tokens can increase coupling to SDK/cluster topology and risk clients requesting inappropriate watermarks, causing timeouts/load. If you must design cross-request "session read-your-writes", use a server-controlled **opaque consistency handle** with TTL, validation, authorization, and resource limits. Do not treat storing state in the web browser as a default requirement.
 
-### 16.2. Yêu cầu phía UI đôi khi giải quyết được mà không cần token
+### 16.2. UI needs can sometimes be solved without tokens
 
-Một UI có thể cập nhật danh sách cục bộ từ response POST và đồng thời refresh query nền. Khi làm vậy, cần tránh hiển thị status cuối cùng sai nếu thanh toán chưa được xác nhận; trả về trạng thái domain đã commit, không bịa kết quả từ client.
+A UI can update its local list from the POST response while refreshing the background query. When doing so, avoid displaying an incorrect final status if payment is not yet confirmed; return committed domain state rather than inventing outcomes on the client.
 
-## 17. Hiệu năng: chi phí đợi index và lựa chọn policy
+## 17. Performance: Index Wait Cost and Policy Selection
 
-Dù `AT_PLUS`/`consistentWith` có thể hạn chế phạm vi mutation cần đợi, nó vẫn có thể tăng độ trễ so với query `NOT_BOUNDED`.
+Although `AT_PLUS`/`consistentWith` can narrow the scope of mutations to wait for, it can still increase latency compared to `NOT_BOUNDED` queries.
 
 ~~~text
 SQL++ query total latency
   = SDK/network
   + Query Service planning
-  + chờ index đạt consistency yêu cầu
+  + wait for index to reach required consistency
   + index scan/fetch/filter/sort/project
-  + truyền và decode rows
+  + row transfer and decoding
 ~~~
 
-Nếu Index Service đang backlog hoặc index đang phục hồi/rebalance, phần chờ có thể lớn và chạm timeout. Một token mới trên partition có lag nhiều có thể khiến query phải đợi lâu, ngay cả khi những partition khác đã bắt kịp.
+If the Index Service has a backlog or an index is recovering/rebalancing, the wait portion can grow large and hit timeouts. A new token on a heavily lagging partition can make a query wait even when other partitions have caught up.
 
-### 17.1. Ma trận lựa chọn dựa trên SLA
+### 17.1. SLA-based selection matrix
 
-| Nhu cầu | Cách thường phù hợp | Rủi ro phải đo |
+| Need | Usually suitable approach | Risk to measure |
 | --- | --- | --- |
-| Một document vừa lưu, đã biết key | Trả saved entity/KV get | KV latency, read path |
-| Báo cáo cho phép độ trễ nhỏ | SQL++ NOT_BOUNDED | Freshness lag |
-| Danh sách ngay sau ghi, không giữ token | SQL++ REQUEST_PLUS | Wait latency, timeout |
-| Query phải thấy các mutation mà application đã ghi | MutationState/consistentWith | Token availability, index lag |
-| Dữ liệu nhiều cluster hoặc Search/FTS | Consistency riêng từng hệ thống | Replication/Search index delay |
-| Ghi cạnh tranh có bất biến nghiêm ngặt | CAS/transaction/idempotency | Conflict, retry, correctness |
+| Single document just saved, key known | Return saved entity / KV get | KV latency, read path |
+| Report tolerating small delay | SQL++ NOT_BOUNDED | Freshness lag |
+| List right after write without holding tokens | SQL++ REQUEST_PLUS | Wait latency, timeouts |
+| Query must see mutations written by the app | MutationState/consistentWith | Token availability, index lag |
+| Cross-cluster data or Search/FTS | System-specific consistency | Replication/Search index delay |
+| Contended writes with strict invariants | CAS/transactions/idempotency | Conflicts, retries, correctness |
 
-### 17.2. Đừng bỏ qua query plan
+### 17.2. Do not ignore the query plan
 
-`consistentWith` không chữa được một index thiếu, một `WHERE` sai hay sorting tốn kém. Hãy kiểm tra `EXPLAIN` và đo query plan trước khi thay policy. Một query với `LIMIT 20` vẫn có thể có chi phí cao nếu cần sort/scan nhiều document.
+`consistentWith` cannot cure a missing index, a bad `WHERE`, or expensive sorting. Inspect `EXPLAIN` and measure query plans before changing policies. Even a query with `LIMIT 20` can be costly if it must sort/scan many documents.
 
-### 17.3. Mỗi lần query nên chọn một cơ chế có chủ đích
+### 17.3. Each query call should choose one deliberate mechanism
 
-Nếu code có một boolean tên `fresh` mà lúc thì bật `REQUEST_PLUS`, lúc thì truyền mutation token, rất khó phân biệt semantics. Nên đặt policy có ý nghĩa:
+If code has a boolean named `fresh` that sometimes enables `REQUEST_PLUS` and other times passes a mutation token, semantics become hard to distinguish. Define a meaningful policy:
 
 ~~~java
 public enum ReadFreshness {
@@ -744,78 +744,78 @@ public enum ReadFreshness {
 }
 ~~~
 
-Tại persistence boundary, định nghĩa rõ nhánh nào cần `MutationState`, nhánh nào dùng `REQUEST_PLUS` và nhánh nào không đợi index. Khi không có token, fallback phải được quyết định bởi **SLO/contract**, không âm thầm hạ cấp.
+At the persistence boundary, define clearly which branch needs `MutationState`, which uses `REQUEST_PLUS`, and which skips waiting on the index. When tokens are absent, fallbacks must be governed by **SLOs/contracts**, never silent downgrades.
 
-## 18. Timeout, retry và kết quả ghi chưa rõ
+## 18. Timeouts, Retries, and Ambiguous Write Results
 
-Một lỗi quan trọng nằm ở lệnh **ghi**, không phải ở query.
+A critical failure lives in the **write**, not in the query.
 
 ~~~text
-T0: SDK insert Order A gửi tới Couchbase
-T1: Server có thể đã ghi thành công
-T2: Network timeout trước khi client nhận MutationResult
-T3: Application không biết mutation đã commit hay chưa
-T4: Nếu retry với ID mới -> có thể tạo trùng Order
+T0: SDK insert Order A sent to Couchbase
+T1: Server may have written successfully
+T2: Network timeout before client receives MutationResult
+T3: Application does not know whether the mutation committed
+T4: If retrying with a new ID -> risk of creating duplicate Orders
 ~~~
 
-Không có `MutationResult` có nghĩa application cũng không có mutation token tin cậy từ lần ghi ấy. Nhưng **không được suy luận rằng document chưa tồn tại**.
+Having no `MutationResult` means the application also lacks a reliable mutation token from that write. Still, **never infer that the document does not exist**.
 
-Các phương án:
+Mitigations:
 
-- Dùng **idempotency key** ổn định cho một yêu cầu đặt hàng.
-- Tra cứu trạng thái theo key có thẩm quyền trước khi retry.
-- Nếu create có thể chạy lại an toàn, sử dụng conditional insert và xử lý duplicate key theo domain.
-- Không tự nhân đôi payment API/email/side effect khi retry.
-- Với một query consistent-with bị timeout, phân biệt query chưa hoàn tất với KV mutation đã hoàn tất; đừng gửi lại mutation chỉ vì query không trả kết quả kịp.
+- Use a stable **idempotency key** for each order-placement request.
+- Look up status by the authoritative key before retrying.
+- If create can be safely retried, use conditional insert and handle duplicate keys per domain rules.
+- Never duplicate payment APIs/emails/side effects on retries.
+- On a timed-out `consistentWith` query, distinguish an incomplete query from an already-completed KV mutation; never re-send the mutation merely because a list query timed out.
 
-### 18.1. Retry ở query không phải thay thế một consistency option
+### 18.1. Retrying a query does not replace a consistency option
 
-Lặp một query `NOT_BOUNDED` cho đến khi thấy row là **polling**. Nếu có giới hạn timeout và chấp nhận eventual consistency, polling có thể là một phương án UI hợp lệ; nhưng nó không mang cùng bảo đảm/semantics như một query `consistentWith(state)`. Không dùng polling không giới hạn trên đường nghiệp vụ quan trọng.
+Looping a `NOT_BOUNDED` query until a row appears is **polling**. With a timeout cap and acceptance of eventual consistency, polling can be a valid UI pattern; however, it does not carry the same guarantees/semantics as a `consistentWith(state)` query. Do not use unbounded polling on critical business paths.
 
-### 18.2. Không bịa thời gian chờ bằng sleep
+### 18.2. Do not invent wait durations with sleep
 
 ~~~java
-Thread.sleep(500); // Không có chứng cứ index đã xử lý mutation.
+Thread.sleep(500); // No evidence the index has processed the mutation.
 ~~~
 
-Độ trễ index biến thiên theo tải và trạng thái cluster. Một hằng số được chọn ở môi trường dev không phải hợp đồng consistency.
+Index lag varies with load and cluster health. A constant chosen in dev is not a consistency contract.
 
-## 19. TTL, delete và Search: các trường hợp dễ nhầm
+## 19. TTL, Deletions, and Search: Easy-to-Confuse Cases
 
-### 19.1. Delete có thể tạo token phục vụ đọc sau xóa
+### 19.1. Deletions can produce tokens for read-after-delete
 
-Một KV remove có thể trả mutation result/token theo API. Về mặt khái niệm, query consistent-with token xóa có thể đợi index phản ánh removal, từ đó giảm nguy cơ quét một entry stale. Nhưng kết quả SQL++ thực tế còn phụ thuộc query plan, việc fetch document nguồn và các mutation sau đó.
+A KV remove can return a mutation result/token per the API. Conceptually, a query consistent-with a deletion token can wait for the index to reflect the removal, reducing the risk of scanning a stale entry. Yet actual SQL++ results still depend on the query plan, source-document fetches, and subsequent mutations.
 
-Không coi một query SQL++ không có row là bằng chứng duy nhất của việc xóa đã thành công khi `remove` bị timeout; phải xác minh ở đường ghi/KV.
+Do not treat an empty SQL++ query as sole proof that deletion succeeded when `remove` timed out; verify on the write/KV path.
 
-### 19.2. TTL không tương đương mutation state
+### 19.2. TTL is not equivalent to mutation state
 
-Session document có expiry. Việc đến hạn không phải một timestamp do application tự ghi vào JSON để `MutationState` tự tính. TTL là metadata/database behavior; query index có thể có độ trễ phản ánh expiry theo cơ chế riêng. Khi xác thực session, dùng key/expiry/revocation thay vì query Search hoặc index liệt kê session.
+Session documents have expiry. Expiration is not a timestamp written by the application into JSON for `MutationState` to compute automatically. TTL is metadata/database behavior; query indexes may lag in reflecting expiry under their own mechanics. When validating sessions, use key/expiry/revocation rather than Search or index queries listing sessions.
 
-### 19.3. Search/FTS có consistency khác SQL++
+### 19.3. Search/FTS has different consistency from SQL++
 
-Search index có pipeline cập nhật riêng và query semantics riêng. `QueryOptions.consistentWith(state)` trong bài này là **cho SQL++**; không bê nguyên option đó sang Search API rồi cho rằng Search Service sẽ xử lý giống hệt. Nếu sử dụng Search, xác minh API consistency của Search phiên bản đang chạy.
+Search indexes have their own update pipeline and query semantics. `QueryOptions.consistentWith(state)` in this lesson is **for SQL++**; do not copy that option directly to the Search API assuming the Search Service treats it identically. If using Search, verify your running version's Search consistency API.
 
-### 19.4. Replica và cross-region
+### 19.4. Replicas and cross-region
 
-MutationState để điều phối một SQL++ query/index ở cluster phù hợp **không** tự bảo đảm dữ liệu ở một cluster/region khác đã được đồng bộ qua XDCR hay cơ chế replication riêng. Cần thiết kế freshness và failover semantics theo topology thực tế.
+`MutationState` coordinating a SQL++ query/index on the target cluster **does not** automatically guarantee data in another cluster/region has synced via XDCR or separate replication mechanisms. Design freshness and failover semantics according to your actual topology.
 
-## 20. Integration test: chứng minh read-your-writes theo token
+## 20. Integration Tests: Proving Token-Based Read-Your-Writes
 
-Test này cần Couchbase Server hoặc môi trường tương đương, đúng bucket/scope/collection, index đã online và phiên bản SDK hỗ trợ mutation token. Mock Repository không thể chứng minh index bắt kịp.
+This test requires Couchbase Server or an equivalent environment, the exact bucket/scope/collection, online indexes, and an SDK version supporting mutation tokens. Mocking the Repository cannot prove the index caught up.
 
-### 20.1. Ý tưởng test
+### 20.1. Test concept
 
-1. Tạo một `customerId` duy nhất và một Order ID ngẫu nhiên.
-2. Ghi Order qua SDK KV và nhận `MutationResult`.
-3. Xác minh có mutation token hoặc áp dụng nhánh fallback minh bạch.
-4. Tạo `MutationState` từ kết quả ghi.
-5. Query theo `customerId` với `consistentWith(state)`.
-6. Nếu query thành công, không có mutation cạnh tranh và query không giới hạn loại row, phải tìm thấy Order ID đã ghi.
-7. Cleanup fixture; đo độ trễ query và ghi lại consistency mode.
-8. Không buộc query `NOT_BOUNDED` phải stale: index có thể cập nhật rất nhanh.
+1. Generate a unique `customerId` and a random Order ID.
+2. Write the Order via SDK KV and obtain `MutationResult`.
+3. Verify a mutation token is present or run an explicit fallback branch.
+4. Build `MutationState` from the write result.
+5. Query by `customerId` with `consistentWith(state)`.
+6. If the query succeeds, there are no competing mutations, and the query limit does not exclude the row, it must find the written Order ID.
+7. Clean up fixtures; measure query latency and record the consistency mode.
+8. Do not force `NOT_BOUNDED` queries to be stale: the index may update very rapidly.
 
-### 20.2. Ví dụ JUnit/Spring Boot với Couchbase Java SDK
+### 20.2. JUnit/Spring Boot example with the Couchbase Java SDK
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -889,168 +889,168 @@ class MutationStateConsistencyIT {
 }
 ~~~
 
-Đây là **test phụ thuộc môi trường**:
+This is an **environment-dependent test**:
 
-- Cần bean `Cluster`, bucket `shop`, scope `sales`, collection `orders`, quyền phù hợp và secondary index online.
-- `result.mutationToken()` được kiểm tra trước khi tạo state để không che lỗi hỗ trợ token.
-- Nếu insert đã thực hiện nhưng client không nhận ACK, cờ `acknowledged` có thể chưa bật. Suite production-grade cần cleanup fixture độc lập để loại bỏ tài liệu test bị bỏ lại.
-- Query không có `LIMIT` để tránh loại document thử nghiệm, còn `customerId` ngẫu nhiên giảm va chạm.
-- Một truy vấn `NOT_BOUNDED` cũng **có thể** thấy document ngay; không thể dùng sự có mặt của row một lần để chứng minh đã chọn đúng policy nếu không kiểm tra options/log/tracing.
-- Không chạy thử nghiệm tạo/xóa dữ liệu trên cluster production.
+- Requires a `Cluster` bean, bucket `shop`, scope `sales`, collection `orders`, appropriate permissions, and an online secondary index.
+- `result.mutationToken()` is checked before constructing state so missing token support is not masked.
+- If the insert executed yet the client missed the ACK, `acknowledged` may remain false. Production-grade suites need independent fixture cleanup to remove leftover test documents.
+- The query omits `LIMIT` to avoid excluding the test document, while random `customerId` minimizes collisions.
+- A `NOT_BOUNDED` query **can** also see the document right away; a single test seeing a row does not prove the right policy was chosen unless you also check options/logs/tracing.
+- Never run create/delete tests on a production cluster.
 
-### 20.3. Test nhiều mutation
+### 20.3. Testing multiple mutations
 
-Tạo A và B, gom state bao gồm cả hai kết quả, query theo customerId và assert tập ID chứa A và B. Khi viết test, bảo đảm dữ liệu không bị transaction/worker khác đổi hoặc xóa giữa các bước. Nếu hai token cùng partition, vẫn phải dùng API state phù hợp; đừng tự so sánh sequence số học giữa partition không liên quan.
+Create A and B, build state containing both results, query by customerId, and assert the returned IDs include A and B. When writing tests, ensure other workers/transactions do not alter or delete the data between steps. Even if two tokens share a partition, use the proper state API rather than manually comparing numeric sequences across unrelated partitions.
 
-### 20.4. Không viết test “index phải luôn trễ”
+### 20.4. Do not write tests saying "index must always lag"
 
 ~~~text
 upsert(Order)
-query NOT_BOUNDED ngay
-assert result KHÔNG chứa Order  // Sai: timing phụ thuộc hệ thống.
+query NOT_BOUNDED immediately
+assert result DOES NOT contain Order  // Wrong: timing depends on the system.
 ~~~
 
-Một index có thể bắt kịp ngay trên môi trường ít tải. `NOT_BOUNDED` không ép query trả stale data.
+An index can catch up immediately in a low-load environment. `NOT_BOUNDED` does not force queries to return stale data.
 
-## 21. Chẩn đoán khi consistentWith không đem lại kết quả mong đợi
+## 21. Diagnosing When consistentWith Does Not Yield Expected Results
 
 ~~~mermaid
 flowchart TD
-    A["Query consistentWith không có Order"] --> B{"Write đã ACK thành công?"}
-    B -->|Không hoặc ambiguous| C["Kiểm tra state/idempotency theo key"]
-    B -->|Có| D{"Có mutation token hợp lệ?"}
-    D -->|Không| E["Fallback REQUEST_PLUS hoặc KV theo SLO"]
-    D -->|Có| F{"Query đúng keyspace / filter / index?"}
-    F -->|Không| G["Sửa mapping, SQL++, EXPLAIN, permission"]
-    F -->|Có| H{"Query lỗi hoặc timeout?"}
-    H -->|Có| I["Đo index lag, timeout và Index Service"]
-    H -->|Không| J["Xem LIMIT, sort, mutation sau ghi và tenant filter"]
+    A["Query consistentWith misses Order"] --> B{"Did write ACK succeed?"}
+    B -->|No or ambiguous| C["Check state/idempotency by key"]
+    B -->|Yes| D{"Valid mutation token present?"}
+    D -->|No| E["Fallback to REQUEST_PLUS or KV per SLO"]
+    D -->|Yes| F{"Query right keyspace / filter / index?"}
+    F -->|No| G["Fix mapping, SQL++, EXPLAIN, permissions"]
+    F -->|Yes| H{"Query error or timeout?"}
+    H -->|Yes| I["Measure index lag, timeout, and Index Service"]
+    H -->|No| J["Check LIMIT, sort, post-write mutations, and tenant filter"]
 ~~~
 
-Một số triệu chứng:
+Common symptoms:
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| `mutationToken()` rỗng | SDK/Server/operation không cung cấp token | Kiểm tra khả năng, fallback rõ |
-| `consistentWith` query timeout | Index chưa đạt token hoặc query chậm | Đo Index Service, query plan, timeout |
-| KV thấy Order nhưng SQL++ không thấy | Index lag, filter/collection sai | Kiểm tra keyspace, query consistency |
-| Query thành công nhưng thiếu Order | `WHERE`/`LIMIT`/type filter/concurrent delete | Xem dữ liệu nguồn và generated SQL++ |
-| Token từ mutation ở keyspace khác | State/query không tương thích ngữ cảnh | Xác minh bucket/index và SDK restrictions |
-| SDK raw document không match Repository query | Type discriminator/schema mapping khác | Chuẩn hóa JSON/converter |
-| Lỗi CAS khi ghi | Concurrent update, không phải index lag | Xử lý optimistic locking |
-| Tạo Order trùng sau timeout | Retry không idempotent | Key ổn định và conditional insert |
-| Request WebFlux block | SDK blocking được gọi trong event loop | Dùng SDK reactive end-to-end |
+| `mutationToken()` is empty | SDK/Server/operation did not supply token | Check capabilities, use explicit fallback |
+| `consistentWith` query times out | Index has not reached token or slow query | Measure Index Service, query plan, timeout |
+| KV sees Order yet SQL++ does not | Index lag, wrong filter/collection | Verify keyspace, query consistency |
+| Query succeeds yet misses Order | `WHERE`/`LIMIT`/type filter/concurrent delete | Inspect source data and generated SQL++ |
+| Token from mutation in another keyspace | State/query context mismatch | Verify bucket/index and SDK restrictions |
+| SDK raw document misses Repository query | Different type discriminator/schema mapping | Align JSON/converters |
+| CAS error on write | Concurrent update, not index lag | Handle optimistic locking |
+| Duplicate Order created after timeout | Non-idempotent retry | Stable key and conditional insert |
+| WebFlux request blocks | Blocking SDK called on event loop | Use reactive SDK end-to-end |
 
-### 21.1. Dùng trace và metric thay vì chỉ xem kết quả row
+### 21.1. Use traces and metrics instead of checking rows alone
 
-Việc query trả đúng row **không tự chứng minh** SDK đã truyền mutation state, vì index có thể cập nhật kịp cả khi query NOT_BOUNDED. Nếu muốn test phần cấu hình, cần quan sát request options/tracing hoặc kiểm tra có tạo đúng state và truyền vào đúng `QueryOptions`.
+A query returning the expected row **does not by itself prove** the SDK passed mutation state, since the index can catch up quickly even for `NOT_BOUNDED`. To verify configuration, inspect request options/tracing or check that state is properly constructed and passed into `QueryOptions`.
 
-Metric cần có: KV write latency, SQL++ p50/p95/p99, query timeout rate, Index Service mutation backlog, query plan/index usage, CAS conflict, retry count và tỷ lệ request chọn từng policy.
+Metrics to collect: KV write latency, SQL++ p50/p95/p99, query timeout rate, Index Service mutation backlog, query plan/index usage, CAS conflicts, retry count, and ratio of requests choosing each policy.
 
-## 22. Thiết kế API có SLO về độ mới
+## 22. Designing APIs with Freshness SLAs
 
-Đối với một hệ thống nghiệp vụ, nên mô tả yêu cầu dữ liệu bằng ngôn ngữ rõ ràng.
+For a business system, describe data requirements in unambiguous terms.
 
-| API | Độ mới mong muốn | Cách triển khai đề xuất |
+| API | Desired freshness | Recommended implementation |
 | --- | --- | --- |
-| `POST /orders` trả ID và trạng thái vừa lưu | Dữ liệu từ mutation đã xác nhận | Trả saved representation, không query danh sách |
-| `GET /orders/{id}` | Document hiện tại theo key | KV read trên active path |
-| `GET /customers/{id}/orders` sau POST trong cùng service | Nhìn thấy các Order vừa tạo | `consistentWith(state)` nếu có token; `REQUEST_PLUS` nếu không |
-| `GET /customers/{id}/orders` xem lịch sử thông thường | Có thể chấp nhận trễ index | NOT_BOUNDED, pagination, refresh |
-| `PATCH /orders/{id}/status` | Không lost update | CAS/`@Version`/conditional write |
-| Đặt hàng đồng thời trừ tồn kho | Nhiều mutation phải cùng thành công | Transaction/compensation và idempotency |
-| Kiểm tra session hợp lệ | Không chấp nhận session hết hạn | KV key + TTL/revocation, không dùng index lag |
-| Tìm mô tả sản phẩm | Search theo từ khóa | Search index và consistency riêng |
+| `POST /orders` returns ID and just-saved status | Data from acknowledged mutation | Return saved representation, do not query list |
+| `GET /orders/{id}` | Current document by key | KV read on active path |
+| `GET /customers/{id}/orders` after POST in same service | See newly created Orders | `consistentWith(state)` if tokens exist; `REQUEST_PLUS` otherwise |
+| `GET /customers/{id}/orders` normal history browsing | Tolerates index lag | NOT_BOUNDED, pagination, refresh |
+| `PATCH /orders/{id}/status` | No lost updates | CAS/`@Version`/conditional write |
+| Place order while deducting inventory | Multiple mutations must succeed together | Transaction/compensation and idempotency |
+| Validate active session | Must reject expired sessions | KV key + TTL/revocation, never lagging index |
+| Search product descriptions | Keyword search | Search index and dedicated consistency |
 
-**Không để client tự ý chọn tùy tiện mọi option consistency** ở API công khai. Application service nên quyết định policy theo SLO và resource budget, có giới hạn timeout/concurrency.
+**Do not let clients arbitrarily choose every consistency option** on public APIs. The application service should choose policies per SLO and resource budget, with timeout/concurrency limits.
 
-## 23. Bài tập tự luyện
+## 23. Practice Exercises
 
-### Bài A — Chọn đường đọc
+### Exercise A — Choosing the read path
 
-Service vừa ghi Order, có `orderId`. Nó chỉ cần trả đúng Order đó.
+A service just wrote an Order and has `orderId`. It only needs to return that exact Order.
 
-**Hỏi:** Có cần `MutationState` rồi query `WHERE customerId = ...`?
+**Question:** Do you need `MutationState` and a query `WHERE customerId = ...`?
 
-**Hướng giải:** Thường không. Dùng saved entity hoặc KV `get(orderId)`. Token hữu ích khi thật sự cần **truy vấn qua index**.
+**Suggested solution:** Usually no. Use the saved entity or KV `get(orderId)`. Tokens are useful when you genuinely need to **query via an index**.
 
-### Bài B — Nhiều mutation
+### Exercise B — Multiple mutations
 
-Service ghi hai Order A và B ở các key khác nhau, sau đó query lịch sử với state chỉ chứa token A.
+A service writes two Orders A and B under different keys, then queries history with a state containing only token A.
 
-**Hỏi:** Có bảo đảm thấy B chưa?
+**Question:** Is seeing B guaranteed?
 
-**Hướng giải:** Không. Phải đưa dấu mốc phù hợp của B vào state nếu yêu cầu nhìn thấy cả hai. Không tự suy diễn token A đại diện cho mọi mutation.
+**Suggested solution:** No. You must include B's corresponding watermark in the state if seeing both is required. Do not assume token A represents every mutation.
 
-### Bài C — So sánh REQUEST_PLUS và consistentWith
+### Exercise C — Comparing REQUEST_PLUS and consistentWith
 
-Cluster có nhiều request ghi không liên quan. Service chỉ cần query thấy hai mutation mới của chính nó.
+The cluster handles many unrelated write requests. A service only needs its query to see two of its own recent mutations.
 
-**Hỏi:** Cơ chế nào có thể giảm lượng chờ?
+**Question:** Which mechanism can reduce waiting?
 
-**Hướng giải:** `consistentWith(MutationState)` có thể tập trung vào những token cần thiết, nhưng cần token availability và phải đo thực tế; không cam kết luôn nhanh hơn REQUEST_PLUS.
+**Suggested solution:** `consistentWith(MutationState)` can focus on the required tokens, though it requires token availability and real measurement; there is no guarantee it is always faster than `REQUEST_PLUS`.
 
-### Bài D — CAS không phải token
+### Exercise D — CAS is not a token
 
-Một lập trình viên dùng `MutationResult.cas()` làm “mutation state” để chống query thiếu dữ liệu.
+A developer uses `MutationResult.cas()` as a "mutation state" to prevent queries from missing data.
 
-**Hỏi:** Sai ở đâu?
+**Question:** What is wrong?
 
-**Hướng giải:** CAS là điều kiện concurrency của document, không phải token tiến độ index. Cần token/state do SDK hỗ trợ.
+**Suggested solution:** CAS is a document concurrency condition, not an index progress watermark. You need SDK-supported tokens/state.
 
-### Bài E — Token không có
+### Exercise E — Missing token
 
-KV insert được ACK nhưng `mutationToken()` trả empty. Query lịch sử vẫn bắt buộc mới ở mốc request.
+A KV insert is ACKed, yet `mutationToken()` returns empty. The history query still requires freshness at the request bound.
 
-**Hỏi:** Làm gì?
+**Question:** What should you do?
 
-**Hướng giải:** Dùng `REQUEST_PLUS` nếu API hỗ trợ và SLO cho phép, hoặc đổi workflow đọc theo ID; không âm thầm dùng NOT_BOUNDED hoặc sleep tùy ý.
+**Suggested solution:** Use `REQUEST_PLUS` if supported by API and allowed by SLA, or redesign the flow to read by ID; do not silently fall back to `NOT_BOUNDED` or arbitrary sleeps.
 
-### Bài F — Timeout khi tạo Order
+### Exercise F — Timeout while creating Order
 
-Client timeout ở KV insert rồi tạo ID mới và retry. Hai document xuất hiện.
+A client times out on KV insert, generates a new ID, and retries. Two documents appear.
 
-**Hỏi:** `consistentWith` có sửa được lỗi này không?
+**Question:** Can `consistentWith` fix this bug?
 
-**Hướng giải:** Không. Cần idempotency key/conditional insert và kiểm tra trạng thái ghi; scan consistency không thay bảo vệ tạo trùng.
+**Suggested solution:** No. You need an idempotency key/conditional insert and write-status checks; scan consistency does not replace duplicate prevention.
 
-### Bài G — Transaction
+### Exercise G — Transactions
 
-Service tạo Order và trừ Inventory; sau mỗi write, gom token vào MutationState rồi query.
+A service creates an Order and deducts Inventory; after each write, it collects tokens into `MutationState` and queries.
 
-**Hỏi:** Có bảo đảm Order và Inventory cùng commit không?
+**Question:** Does this guarantee Order and Inventory commit together?
 
-**Hướng giải:** Không. MutationState không tạo atomicity. Cần transaction hoặc workflow bù trừ và xử lý external side effects.
+**Suggested solution:** No. `MutationState` does not create atomicity. You need a transaction or compensating workflow plus handling for external side effects.
 
-### Bài H — Test thiếu row
+### Exercise H — Test missing rows
 
-Một integration test query consistentWith(state) thành công nhưng không trả Order. Index đã đạt state.
+An integration test runs a `consistentWith(state)` query that succeeds yet returns no Order. The index already reached the state.
 
-**Hỏi:** Có thể do đâu?
+**Question:** What could cause this?
 
-**Hướng giải:** Kiểm tra `WHERE`, scope/collection, type discriminator, tenant filter, `LIMIT`, concurrent update/delete và query projection; không quy mọi thiếu row thành index lag.
+**Suggested solution:** Check `WHERE`, scope/collection, type discriminator, tenant filters, `LIMIT`, concurrent updates/deletes, and query projections; do not blame every missing row on index lag.
 
-## 24. Checklist trước khi đưa vào production
+## 24. Pre-Production Checklist
 
-- [ ] Luồng query có thật sự cần **SQL++ theo index**, hay đã có ID để đọc KV?
-- [ ] Mutation được xác nhận và SDK có cung cấp token phù hợp không?
-- [ ] State bao gồm **mọi mutation cần quan sát** và đúng keyspace/partition?
-- [ ] Không trộn `consistentWith` với scan consistency option khác trên cùng query?
-- [ ] Nếu token thiếu, fallback đã được chọn theo SLO và được test?
-- [ ] SQL++ dùng parameter binding, query plan và secondary index được kiểm tra?
-- [ ] `WHERE`, `ORDER BY`, `LIMIT`, projection, type discriminator và authorization đúng?
-- [ ] SDK raw JSON đồng nhất với mapping của Spring Data Repository/Template?
-- [ ] CAS, TTL, durability, transaction và idempotency được xử lý riêng?
-- [ ] Query timeout có tính phần chờ Index Service? Có giới hạn concurrency/retry?
-- [ ] Reactive pipeline nối write rồi query theo thứ tự subscription, không `block()` trên event loop?
-- [ ] Không dùng MutationState làm snapshot lịch sử hoặc token chứng minh quyền?
-- [ ] Có integration test với cluster/index thật, không ép NOT_BOUNDED phải stale?
-- [ ] Có cleanup fixture ngay cả khi write ambiguous, test không đụng production?
-- [ ] Có p95/p99 SQL++ latency, index lag, timeout metrics và tracing phù hợp?
-- [ ] Các ranh giới cross-request, cross-region và Search consistency đã được thiết kế riêng?
+- [ ] Does the query flow genuinely require **SQL++ via an index**, or is the ID already available for a KV read?
+- [ ] Are mutations acknowledged and does the SDK provide suitable tokens?
+- [ ] Does the state include **all mutations that must be observed** in the right keyspace/partitions?
+- [ ] Avoided mixing `consistentWith` with other scan consistency options on the same query?
+- [ ] When tokens are absent, are fallbacks chosen per SLO and tested?
+- [ ] Does SQL++ use parameter binding, with query plans and secondary indexes verified?
+- [ ] Are `WHERE`, `ORDER BY`, `LIMIT`, projections, type discriminators, and authorization correct?
+- [ ] Is raw SDK JSON aligned with Spring Data Repository/Template mappings?
+- [ ] Are CAS, TTL, durability, transactions, and idempotency handled separately?
+- [ ] Do query timeouts account for waiting on the Index Service? Are concurrency/retries bounded?
+- [ ] Do reactive pipelines sequence write then query by subscription order without calling `block()` on the event loop?
+- [ ] Avoided using `MutationState` as a historical snapshot or authorization proof?
+- [ ] Are integration tests run against real clusters/indexes without forcing `NOT_BOUNDED` to stay stale?
+- [ ] Is fixture cleanup present even on ambiguous writes, without touching production?
+- [ ] Are p95/p99 SQL++ latency, index lag, timeout metrics, and tracing in place?
+- [ ] Are cross-request, cross-region, and Search consistency boundaries designed independently?
 
-## 25. Kết luận
+## 25. Conclusion
 
-**`MutationState` của Couchbase Java SDK là công cụ diễn đạt read-your-writes cho truy vấn SQL++ dựa trên secondary index.** Khi SDK trả mutation metadata từ một thao tác KV, ứng dụng có thể gom các mốc cần quan sát rồi gọi `QueryOptions.consistentWith(state)` để yêu cầu Index Service bắt kịp các mutation ấy trước khi scan.
+**`MutationState` in the Couchbase Java SDK is a tool for expressing read-your-writes on secondary-index SQL++ queries.** When the SDK returns mutation metadata from a KV operation, the application can collect the watermarks it needs to observe and call `QueryOptions.consistentWith(state)` to require the Index Service to catch up to those mutations before scanning.
 
-Cách này khác `NOT_BOUNDED` (không yêu cầu đợi index mới) và `REQUEST_PLUS` (đợi mốc phù hợp của request), đồng thời **không thay CAS, durability, TTL hoặc transaction**. Trong tầng truy cập Spring Data Couchbase, hãy dùng Repository/Template cho những thao tác thông thường và Java SDK gateway khi cần giữ mutation token một cách có chủ đích, bảo đảm mapping/keyspace thống nhất. Việc đo index lag, timeout và xây integration test không flaky là điều kiện để biến consistency policy thành một bảo đảm có thể vận hành trong hệ thống thực tế.
+This differs from `NOT_BOUNDED` (no wait for a fresher index) and `REQUEST_PLUS` (waiting for the request's appropriate bound), while **never replacing CAS, durability, TTL, or transactions**. In a Spring Data Couchbase access layer, use Repository/Template for standard operations and a Java SDK gateway when mutation tokens must be retained intentionally, keeping mappings/keyspaces unified. Measuring index lag, timeouts, and building non-flaky integration tests turns a consistency policy into an operable real-world guarantee.

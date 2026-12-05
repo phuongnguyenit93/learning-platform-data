@@ -1,46 +1,46 @@
-# Chuyển đổi phần tử của mảng hoặc Collection
+# Converting Elements of Arrays or Collections
 
-Một command có thể nhận nhiều giá trị cùng loại, chẳng hạn danh sách nhãn triển khai, mã người dùng hoặc đường dẫn file. Người dùng nhập các giá trị dưới dạng văn bản, nhưng phần xử lý thường cần một mảng hoặc `Collection` chứa các đối tượng Java đã được chuyển đổi. Spring Shell phối hợp với hệ thống chuyển đổi kiểu của Spring để thực hiện công việc này.
+A command can accept multiple values of the same kind, such as a list of deployment tags, user IDs, or file paths. Users enter these values as text, while the handler typically needs an array or `Collection` containing converted Java objects. Spring Shell works with Spring's type conversion system to handle this.
 
-Điểm quan trọng là converter cho một phần tử có thể được tái sử dụng khi Spring chuyển đổi cả mảng hoặc collection. Ví dụ, nếu ứng dụng có `Converter<String, Tag>`, Spring `DefaultConversionService` có thể dùng converter đó cho từng phần tử khi chuyển `String[]` thành `Tag[]` hoặc `List<String>` thành `List<Tag>`. Bài học này đi từ command nhận mảng trong Spring Shell 3.4 đến cách chuyển đổi collection có kiểu phần tử rõ ràng bằng `TypeDescriptor`.
+The key point is that an element converter can be reused when Spring converts an entire array or collection. For example, if the application has a `Converter<String, Tag>`, Spring's `DefaultConversionService` can apply that converter to each element when converting `String[]` to `Tag[]` or `List<String>` to `List<Tag>`. This lesson moves from array-accepting commands in Spring Shell 3.4 to converting collections with explicit element types using `TypeDescriptor`.
 
-## 1. Tách việc phân tích dòng lệnh khỏi chuyển đổi kiểu
+## 1. Separating Command-Line Parsing from Type Conversion
 
-Khi người dùng chạy command:
+When a user runs the command:
 
 ```text
 deploy --tag stable candidate release-2026
 ```
 
-có hai công việc khác nhau:
+two distinct tasks occur:
 
-1. **Phân tích cú pháp:** nhận diện command, option `--tag` và ba token `stable`, `candidate`, `release-2026`.
-2. **Chuyển đổi kiểu:** chuyển từng token văn bản thành kiểu Java mà tham số command yêu cầu.
+1. **Parsing:** identifying the command, the `--tag` option, and the three tokens `stable`, `candidate`, and `release-2026`.
+2. **Type conversion:** converting each text token into the Java type required by the command parameter.
 
-Nếu command nhận `String[]`, các giá trị vẫn là chuỗi. Nếu command nhận `Tag[]`, hệ thống cần chuyển mỗi chuỗi thành một đối tượng `Tag`. Arity hoặc cách parser thu thập token quyết định có bao nhiêu phần tử; `ConversionService` quyết định cách biến từng phần tử thành kiểu đích.
+If the command accepts `String[]`, the values remain strings. If the command accepts `Tag[]`, the system must convert each string into a `Tag` object. Arity or how the parser collects tokens decides how many elements exist; `ConversionService` decides how to turn each element into the target type.
 
-Luồng chuyển đổi khái quát:
+Overview of the conversion flow:
 
 ```mermaid
 flowchart TD
-    A[Token văn bản từ command line] --> B[Parser tạo danh sách giá trị]
-    B --> C[ConversionService nhận kiểu nguồn và kiểu đích]
-    C --> D[Converter chuyển từng phần tử]
-    D --> E[Mảng hoặc Collection có kiểu phần tử Java]
-    E --> F[Command xử lý dữ liệu đã chuyển đổi]
+    A[Text tokens from command line] --> B[Parser builds value list]
+    B --> C[ConversionService receives source and target types]
+    C --> D[Converter converts each element]
+    D --> E[Array or Collection with Java element type]
+    E --> F[Command processes converted data]
 ```
 
-Không nên gộp hai trách nhiệm này vào một hàm xử lý chuỗi trong command. Khi tách riêng, converter có thể được tái sử dụng trong command khác và được kiểm thử độc lập.
+Do not merge these two responsibilities into a string-handling function inside the command. When kept separate, the converter can be reused across other commands and tested independently.
 
-## 2. Spring Shell nhận mảng như thế nào?
+## 2. How Does Spring Shell Accept Arrays?
 
-Trong tài liệu Spring Shell 3.4, kiểu mảng được hỗ trợ cho option. Ví dụ đơn giản nhất là `String[]`:
+In the Spring Shell 3.4 documentation, array types are supported for options. The simplest example is `String[]`:
 
 ```java
 @ShellComponent
 public class FileCommands {
 
-    @ShellMethod(key = "inspect-files", value = "Hiển thị các file được truyền vào")
+    @ShellMethod(key = "inspect-files", value = "Display passed-in files")
     public String inspectFiles(
             @ShellOption(value = "--file", arity = 3) String[] files) {
         return Arrays.toString(files);
@@ -48,17 +48,17 @@ public class FileCommands {
 }
 ```
 
-Với cấu hình này, người dùng có thể truyền tối đa ba giá trị theo arity đã khai báo. Spring Shell cũng hỗ trợ khai báo kiểu mảng trong `CommandRegistration` bằng `.type(String[].class)`. Với các kiểu phần tử nguyên thủy, tài liệu Spring Shell mô tả cách dùng tương tự, ví dụ `int[]` hoặc `boolean[]`.
+With this configuration, the user can pass up to three values according to the declared arity. Spring Shell also supports declaring an array type in `CommandRegistration` via `.type(String[].class)`. For primitive element types, the Spring Shell documentation describes similar usage, such as `int[]` or `boolean[]`.
 
-Ví dụ trên dùng legacy `@ShellOption` để minh họa cách khai báo array trong model 3.x. Nếu dự án dùng annotation model mới của Spring Shell 3.x, có thể khai báo option bằng `@Option` và đặt arity phù hợp. Cú pháp annotation phụ thuộc model đang dùng; không trộn `@ShellOption` với `@Option` trong cùng một ví dụ.
+The example above uses the legacy `@ShellOption` to illustrate array declaration in the 3.x model. If the project uses the new annotation model of Spring Shell 3.x, options can be declared with `@Option` and an appropriate arity. Annotation syntax depends on the model in use; do not mix `@ShellOption` and `@Option` in the same example.
 
-Lưu ý: tài liệu Spring Shell 3.4 mô tả rõ kiểu mảng cho option. Khả năng bind trực tiếp tham số `Collection<T>` trong một command cần được xác minh với đúng API và phiên bản dự án. Phần tiếp theo trình bày cách Spring Framework chuyển đổi collection khi `ConversionService` có đủ thông tin về kiểu phần tử.
+Note: the Spring Shell 3.4 documentation explicitly describes array types for options. Support for binding a `Collection<T>` parameter directly in a command should be verified against your project's exact API and version. The next section explains how Spring Framework converts collections when `ConversionService` has sufficient element type information.
 
-## 3. Tạo converter cho một phần tử
+## 3. Creating a Single-Element Converter
 
-Giả sử ứng dụng quản lý nhãn triển khai. Mỗi nhãn cần được chuẩn hóa thành chữ thường và chỉ chứa chữ cái, chữ số, dấu chấm, gạch dưới hoặc gạch ngang.
+Suppose an application manages deployment tags. Each tag must be normalized to lowercase and contain only letters, digits, dots, underscores, or hyphens.
 
-Tạo kiểu miền:
+Create the domain type:
 
 ```java
 public record Tag(String value) {
@@ -70,7 +70,7 @@ public record Tag(String value) {
 }
 ```
 
-Tạo converter chuyển một chuỗi thành một `Tag`:
+Create a converter from one string to one `Tag`:
 
 ```java
 import java.util.Locale;
@@ -86,7 +86,7 @@ public class TagConverter implements Converter<String, Tag> {
 
         if (!value.matches("[a-z0-9][a-z0-9._-]{0,39}")) {
             throw new IllegalArgumentException(
-                    "Nhãn chỉ được chứa chữ thường, chữ số, dấu chấm, gạch dưới hoặc gạch ngang");
+                    "Tag may only contain lowercase letters, digits, dots, underscores, or hyphens");
         }
 
         return new Tag(value);
@@ -94,15 +94,15 @@ public class TagConverter implements Converter<String, Tag> {
 }
 ```
 
-`Converter<S, T>` mô tả phép chuyển từ kiểu nguồn `S` sang kiểu đích `T`. Ở đây, `S` là `String` và `T` là `Tag`. Converter nên có hành vi xác định, an toàn khi được dùng đồng thời và ném `IllegalArgumentException` khi dữ liệu nguồn không hợp lệ.
+`Converter<S, T>` defines a conversion from source type `S` to target type `T`. Here, `S` is `String` and `T` is `Tag`. A converter should have deterministic behavior, be safe under concurrent calls, and throw `IllegalArgumentException` when the source data is invalid.
 
-Việc chuẩn hóa và kiểm tra cú pháp nhãn nằm trong converter vì đây là quy tắc chuyển đổi một giá trị văn bản thành một đối tượng `Tag`. Các quy tắc phụ thuộc ngữ cảnh, chẳng hạn nhãn đã tồn tại trong hệ thống hay người dùng có quyền sử dụng nhãn đó, vẫn thuộc về service hoặc validation nghiệp vụ.
+Normalizing and checking tag syntax belongs in the converter because it is the rule for converting a text value into a `Tag` object. Context-dependent rules—such as whether the tag already exists in the system or whether the user is authorized to use that tag—still belong to the service or business validation.
 
-## 4. Dùng converter cho từng phần tử của mảng
+## 4. Applying the Converter to Each Array Element
 
-Khi `DefaultConversionService` chuyển một mảng từ kiểu phần tử này sang mảng có kiểu phần tử khác, converter mảng sẽ ủy quyền việc chuyển đổi từng phần tử cho converter tương ứng. Vì vậy, không cần viết một converter riêng cho `String[]` sang `Tag[]` nếu `Converter<String, Tag>` đã được đăng ký và cơ chế chuyển đổi mảng mặc định đang hoạt động.
+When `DefaultConversionService` converts an array of one element type to an array of another element type, the array converter delegates converting each individual element to the corresponding converter. Thus, you do not need a separate converter from `String[]` to `Tag[]` once `Converter<String, Tag>` is registered and the default array conversion mechanism is active.
 
-Ví dụ dùng `DefaultConversionService` trực tiếp:
+Example using `DefaultConversionService` directly:
 
 ```java
 import org.springframework.core.convert.support.DefaultConversionService;
@@ -114,7 +114,7 @@ String[] source = {" Stable ", "Candidate", "release-2026"};
 Tag[] tags = conversionService.convert(source, Tag[].class);
 ```
 
-Kết quả là mảng `Tag` có ba phần tử:
+The result is a `Tag` array with three elements:
 
 ```text
 Tag("stable")
@@ -122,9 +122,9 @@ Tag("candidate")
 Tag("release-2026")
 ```
 
-Mỗi phần tử được chuyển đổi riêng bằng `TagConverter`. Thứ tự phần tử trong mảng được giữ nguyên. Nếu một phần tử không hợp lệ, phép chuyển đổi thất bại và `ConversionService` ném exception thay vì trả về mảng có kiểu đích nhưng chứa phần tử sai.
+Each element is converted individually by `TagConverter`. Element order in the array is preserved. If one element is invalid, conversion fails and `ConversionService` throws an exception rather than returning a target-typed array containing bad elements.
 
-Trong ứng dụng Spring Shell 3.x, có thể khai báo converter tùy chỉnh thành bean để hệ thống chuyển đổi của shell sử dụng. Ví dụ command nhận mảng `Tag[]`:
+In a Spring Shell 3.x application, a custom converter can be declared as a bean so Shell's conversion system uses it. Example command accepting a `Tag[]` array:
 
 ```java
 import java.util.Arrays;
@@ -144,26 +144,26 @@ public class DeployCommands {
                     arityMax = 3)
             Tag[] tags) {
 
-        return "Các nhãn: " + Arrays.stream(tags)
+        return "Tags: " + Arrays.stream(tags)
                 .map(Tag::value)
                 .toList();
     }
 }
 ```
 
-Người dùng nhập:
+User input:
 
 ```text
 deploy --tag Stable Candidate release-2026
 ```
 
-Command nhận `Tag[]` thay vì `String[]`. Converter cho phần tử được Spring Shell sử dụng thông qua cơ chế chuyển đổi của Spring; với cấu hình cụ thể của ứng dụng, hãy kiểm thử tích hợp để xác nhận converter bean được nhận diện và từng token được chuyển đổi đúng.
+The command receives `Tag[]` instead of `String[]`. Spring Shell uses the element converter through Spring's conversion mechanism; for your application's specific configuration, write integration tests to verify that the converter bean is discovered and each token is converted properly.
 
-## 5. Chuyển đổi từng phần tử của Collection
+## 5. Converting Each Element of a Collection
 
-Với collection có generic type, chẳng hạn `List<String>` sang `List<Tag>`, Java type erasure khiến `List.class` không chứa thông tin `Tag` ở runtime. `ConversionService` cần `TypeDescriptor` để biết kiểu phần tử của collection nguồn và đích.
+For generic collections, such as `List<String>` to `List<Tag>`, Java type erasure means `List.class` carries no `Tag` information at runtime. `ConversionService` needs `TypeDescriptor` to know the element types of both source and target collections.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -185,22 +185,22 @@ List<Tag> tags = (List<Tag>) conversionService.convert(
         source, sourceType, targetType);
 ```
 
-`sourceType` mô tả `List<String>`; `targetType` mô tả `List<Tag>`. Spring dùng converter phần tử `String -> Tag` để chuyển từng giá trị trong collection. `TypeDescriptor.collection(...)` giúp giữ thông tin generic mà `List.class` đơn lẻ không thể biểu diễn.
+`sourceType` describes `List<String>`; `targetType` describes `List<Tag>`. Spring uses the `String -> Tag` element converter to convert each value in the collection. `TypeDescriptor.collection(...)` preserves the generic type metadata that a bare `List.class` cannot express.
 
-Khi cần chuyển đổi collection trong code ứng dụng, hãy truyền `TypeDescriptor` nguồn và đích thay vì gọi `convert(source, List.class)`. Dạng gọi chỉ truyền `List.class` không nói được phần tử đích phải là `Tag`, `Integer` hay một kiểu khác.
+When converting collections in application code, pass both source and target `TypeDescriptor` instances instead of calling `convert(source, List.class)`. A call passing only `List.class` cannot tell whether target elements should be `Tag`, `Integer`, or another type.
 
-## 6. Một converter phần tử có thể dùng cho nhiều container
+## 6. One Element Converter Works Across Multiple Containers
 
-Nếu quy tắc chuyển đổi của phần tử giống nhau, converter không cần biết phần tử đang nằm trong array hay collection. Cùng `TagConverter` có thể được dùng cho:
+If the element conversion rule is the same, the converter does not need to know whether the element resides in an array or a collection. The same `TagConverter` can be used for:
 
-| Kiểu nguồn | Kiểu đích | Cách dùng |
+| Source Type | Target Type | How to Use |
 | --- | --- | --- |
 | `String[]` | `Tag[]` | `conversionService.convert(source, Tag[].class)` |
-| `List<String>` | `List<Tag>` | Dùng `TypeDescriptor.collection` cho hai phía |
-| `Set<String>` | `Set<Tag>` | Dùng `TypeDescriptor.collection(Set.class, ...)` |
-| Collection phần tử chuỗi | Array phần tử `Tag` | Mô tả đúng source và target bằng `TypeDescriptor` |
+| `List<String>` | `List<Tag>` | Use `TypeDescriptor.collection` on both sides |
+| `Set<String>` | `Set<Tag>` | Use `TypeDescriptor.collection(Set.class, ...)` |
+| String-element collection | `Tag`-element array | Describe source and target accurately with `TypeDescriptor` |
 
-Ví dụ với `Set`:
+Example with `Set`:
 
 ```java
 import java.util.LinkedHashSet;
@@ -225,43 +225,43 @@ Set<Tag> tags = (Set<Tag>) conversionService.convert(
         source, sourceType, targetType);
 ```
 
-Chọn container theo yêu cầu nghiệp vụ. `List` giữ thứ tự và cho phép phần tử trùng; `Set` loại phần tử trùng theo `equals`/`hashCode` của kiểu phần tử. Nếu thứ tự nhập là quan trọng, dùng `List` hoặc mảng. Nếu cần loại trùng, bảo đảm kiểu miền định nghĩa equality đúng với ý nghĩa nghiệp vụ.
+Choose the container based on business requirements. `List` preserves order and allows duplicates; `Set` deduplicates elements using the element type's `equals`/`hashCode`. If input order matters, use `List` or an array. If deduplication is required, ensure the domain type defines equality according to business semantics.
 
-## 7. Khi nào dùng `Converter`, `ConverterFactory` hoặc `GenericConverter`?
+## 7. When to Use `Converter`, `ConverterFactory`, or `GenericConverter`?
 
-Spring cung cấp một số SPI để mở rộng chuyển đổi:
+Spring provides several SPIs for extending conversion:
 
-| SPI | Dùng khi | Ví dụ |
+| SPI | Use When | Example |
 | --- | --- | --- |
-| `Converter<S, T>` | Một kiểu nguồn và một kiểu đích cụ thể | `String -> Tag` |
-| `ConverterFactory<S, R>` | Một kiểu nguồn có thể chuyển sang nhiều kiểu đích thuộc cùng hệ phân cấp | `String -> các kiểu Enum` |
-| `GenericConverter` | Cần xử lý nhiều cặp kiểu hoặc cần thông tin `TypeDescriptor` của nguồn/đích | Chuyển đổi phụ thuộc generic type hoặc metadata |
-| `ConditionalGenericConverter` | Converter chỉ áp dụng khi điều kiện kiểu hoặc metadata thỏa mãn | Chỉ chuyển một kiểu ID sang entity khi target hỗ trợ finder |
+| `Converter<S, T>` | One specific source type and one specific target type | `String -> Tag` |
+| `ConverterFactory<S, R>` | One source type can convert to multiple target types in the same hierarchy | `String -> Enum types` |
+| `GenericConverter` | Need to handle multiple type pairs or need source/target `TypeDescriptor` metadata | Conversion depending on generic type or metadata |
+| `ConditionalGenericConverter` | Converter only applies when a type or metadata condition is met | Only convert an ID type to an entity when target supports a finder |
 
-Ưu tiên `Converter` cho quy tắc phần tử đơn giản. Nếu có một họ kiểu đích dùng chung cách phân tích, `ConverterFactory` tránh phải viết nhiều converter tương tự. Chỉ dùng `GenericConverter` khi cần đọc `TypeDescriptor`, xử lý nhiều cặp kiểu hoặc phụ thuộc metadata của tham số.
+Prefer `Converter` for simple element rules. If a family of target types shares the same parsing strategy, `ConverterFactory` avoids writing many similar converters. Only use `GenericConverter` when you need to inspect `TypeDescriptor`, support multiple type pairs, or depend on parameter metadata.
 
-Không nên viết `GenericConverter` chỉ để chuyển từng phần tử của `List<String>` sang `List<Tag>` nếu converter phần tử và converter container mặc định đã giải quyết được. Cách đơn giản ít mã hơn và tận dụng được các converter chuẩn của Spring.
+Do not write a `GenericConverter` just to convert elements of `List<String>` to `List<Tag>` if an element converter and default container converters already solve it. The simpler approach takes less code and leverages Spring's standard converters.
 
-## 8. Đăng ký converter trong ứng dụng Spring Shell
+## 8. Registering Converters in a Spring Shell Application
 
-Trong Spring Shell 3.x, chuyển đổi đối số dựa trên cơ chế chuyển đổi kiểu của Spring. Hướng dẫn tùy biến conversion của Spring Shell mô tả việc đăng ký các bean `Converter`, `ConverterFactory` và `GenericConverter` trong application context để shell sử dụng.
+In Spring Shell 3.x, argument conversion builds on Spring's type conversion mechanism. Spring Shell's conversion customization guide describes registering `Converter`, `ConverterFactory`, and `GenericConverter` beans in the application context for Shell to use.
 
-Đặt `@Component` trên `TagConverter` đã tạo ở mục 3 để Spring quản lý và đưa converter vào application context. Converter có thể được tái sử dụng cho nhiều lần gọi command. Nó không nên giữ trạng thái thay đổi theo từng command. Nếu chuyển đổi cần tra cứu dữ liệu, hãy cân nhắc tách phần phân tích cú pháp thuần khỏi service nghiệp vụ; tránh để converter gọi mạng hoặc thực hiện giao dịch dài trong lúc parser đang bind tham số.
+Annotate the `TagConverter` from section 3 with `@Component` so Spring manages it and registers it in the application context. A converter can be reused across many command invocations. It must not hold mutable state per command call. If conversion requires looking up data, consider keeping pure syntax parsing separate from business services; avoid making network calls or running long transactions in a converter while the parser is binding parameters.
 
-Nếu ứng dụng thay thế hoàn toàn `ConversionService`, cần bảo đảm đã đăng ký các converter mặc định mà ứng dụng vẫn cần, cùng converter tùy chỉnh. Một conversion service tự tạo nhưng thiếu converter chuẩn có thể làm mất chuyển đổi số, enum hoặc mảng đang hoạt động trước đó. Với hầu hết trường hợp, đăng ký thêm converter vào cấu hình hiện có là lựa chọn phù hợp hơn.
+If an application completely replaces `ConversionService`, ensure all default converters the application still relies on are registered alongside custom converters. A custom conversion service missing standard converters can break previously working numeric, enum, or array conversions. In most cases, adding converters to the existing configuration is the better choice.
 
-## 9. Chuyển đổi collection từ một token có dấu phân cách
+## 9. Converting a Collection from a Single Delimited Token
 
-Có hai kiểu đầu vào khác nhau:
+There are two different input styles:
 
 ```text
 deploy --tag stable candidate release-2026
 deploy --tags=stable,candidate,release-2026
 ```
 
-Ở cách thứ nhất, parser thu thập nhiều token cho một option có arity phù hợp; converter phần tử nhận từng chuỗi riêng. Ở cách thứ hai, parser nhận một token duy nhất là `stable,candidate,release-2026`. Nếu muốn hỗ trợ cú pháp dấu phẩy, ứng dụng phải định nghĩa thêm quy tắc tách chuỗi.
+In the first style, the parser collects multiple tokens for an option with appropriate arity; the element converter receives each string individually. In the second style, the parser receives a single token `stable,candidate,release-2026`. If you want to support comma-delimited syntax, the application must define an additional string-splitting rule.
 
-Không dùng `Converter<String, Tag>` để tự hiểu chuỗi có dấu phẩy nếu `Tag` vốn chỉ đại diện một nhãn. Có thể tạo một converter riêng từ chuỗi phân tách sang collection, nhưng cần mô tả rõ dấu phân cách, cách escape dấu phẩy, xử lý khoảng trắng và phần tử rỗng. Ví dụ:
+Do not make `Converter<String, Tag>` interpret comma-separated strings if `Tag` is meant to represent a single tag. You can create a dedicated converter from a delimited string to a collection, provided you clearly define the delimiter, comma escaping, whitespace trimming, and empty elements. Example:
 
 ```java
 import java.util.Arrays;
@@ -277,26 +277,26 @@ public List<Tag> parseTagList(String input, ConversionService conversionService)
 }
 ```
 
-Ví dụ này cố ý giữ phần tử rỗng nhờ `split(",", -1)` để có thể phát hiện và báo lỗi, thay vì âm thầm bỏ qua. Trong code thực tế, cần xử lý `null` và thông báo lỗi có vị trí phần tử để người dùng biết giá trị nào sai.
+This example intentionally preserves empty elements using `split(",", -1)` so they can be detected and reported as errors rather than silently ignored. In production code, handle `null` and include the element index in error messages so users know which value is invalid.
 
-## 10. Lỗi chuyển đổi và validation
+## 10. Conversion Errors and Validation
 
-Khi một phần tử không thể chuyển đổi, toàn bộ phép chuyển đổi container có thể thất bại. Ví dụ `release?` không hợp lệ theo quy tắc của `TagConverter`; Spring không thể tạo `Tag` tương ứng cho phần tử đó.
+When one element fails to convert, the entire container conversion can fail. For example, `release?` is invalid under `TagConverter`'s rules; Spring cannot build a `Tag` for that element.
 
-Phân biệt hai loại kiểm tra:
+Distinguish two kinds of checks:
 
-- **Conversion:** văn bản có thể biểu diễn thành đối tượng đích hay không? Ví dụ `release-2026` có tạo được `Tag` hợp lệ không?
-- **Validation nghiệp vụ:** đối tượng đã chuyển đổi có được phép dùng trong tình huống hiện tại không? Ví dụ tag đã tồn tại, không được phép triển khai ở môi trường production hoặc vượt giới hạn số lượng.
+- **Conversion:** can the text be represented as the target object? For example, can `release-2026` produce a valid `Tag`?
+- **Business validation:** is the converted object permitted in the current context? For example, does the tag already exist, is deployment to production disallowed, or does it exceed a count limit?
 
-Một converter nên ném `IllegalArgumentException` khi đầu vào không thể chuyển đổi. Spring có thể bọc lỗi này trong exception chuyển đổi như `ConversionFailedException`. Ở ranh giới command, chuyển lỗi thành thông báo dễ hiểu và không in stack trace cho lỗi nhập liệu thông thường.
+A converter should throw `IllegalArgumentException` when input cannot be converted. Spring may wrap this error in a conversion exception such as `ConversionFailedException`. At the command boundary, translate the error into a user-friendly message and avoid printing stack traces for routine input mistakes.
 
-Với mảng hoặc collection, thông báo lỗi nên nêu được phần tử gây lỗi nếu có thể. Nếu tự duyệt danh sách để chuyển đổi, có thể thêm chỉ số phần tử vào thông báo, ví dụ `--tag phần tử thứ 2 không hợp lệ`. Không nên bỏ qua phần tử lỗi rồi tiếp tục với phần còn lại nếu điều đó làm thay đổi ý nghĩa thao tác.
+For arrays or collections, the error message should identify the offending element if possible. When iterating through a list manually to convert it, you can include the element position in the message, such as `--tag element 2 is invalid`. Do not skip an invalid element and proceed with the rest if doing so changes the meaning of the operation.
 
-## 11. Kiểm thử chuyển đổi phần tử
+## 11. Testing Element Conversion
 
-Kiểm thử converter đơn lẻ trước, sau đó kiểm thử cơ chế chuyển đổi container và cuối cùng kiểm thử command qua Spring Shell.
+Test the individual converter first, then test container conversion, and finally test the command through Spring Shell.
 
-**Unit test cho converter** kiểm tra chuẩn hóa, giá trị hợp lệ và giá trị bị từ chối:
+**Converter unit tests** verify normalization, valid values, and rejected values:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -321,64 +321,64 @@ class TagConverterTest {
 }
 ```
 
-**Unit test cho `ConversionService`** xác nhận converter phần tử được áp dụng cho mọi phần tử của mảng và collection. Kiểm tra thêm thứ tự, phần tử trùng và trường hợp một phần tử lỗi.
+**`ConversionService` unit tests** confirm that the element converter is applied to every element of arrays and collections. Also check ordering, duplicates, and cases where one element fails.
 
-**Integration test cho Spring Shell** khởi động application context, gọi command nhận `Tag[]` với nhiều token và xác nhận phương thức nhận đúng đối tượng. Gọi lại với một token không hợp lệ để kiểm tra lỗi binding được báo trước khi nghiệp vụ thực hiện.
+**Spring Shell integration tests** boot the application context, invoke the command taking `Tag[]` with multiple tokens, and verify the method receives the expected objects. Invoke it again with one invalid token to verify that a binding error is reported before business logic runs.
 
-Ma trận kiểm thử đề xuất:
+Suggested test matrix:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Mảng rỗng | Hành vi phù hợp với arity và required |
-| Một phần tử | Chuyển đổi thành một đối tượng đúng |
-| Nhiều phần tử | Mỗi phần tử được chuyển đổi và giữ thứ tự |
-| Phần tử có khoảng trắng | Converter chuẩn hóa đúng theo hợp đồng |
-| Một phần tử sai định dạng | Toàn bộ binding thất bại với thông báo có ích |
-| Collection có generic type | `TypeDescriptor` chỉ đúng kiểu phần tử đích |
-| Set có phần tử trùng | Equality của kiểu phần tử quyết định kết quả |
-| Converter được gọi đồng thời | Không có trạng thái chia sẻ gây lỗi |
+| Empty array | Behavior matches arity and `required` settings |
+| Single element | Converts into one valid object |
+| Multiple elements | Each element is converted and order is preserved |
+| Element with whitespace | Converter normalizes per contract |
+| One malformed element | Whole binding fails with a helpful message |
+| Generic collection | `TypeDescriptor` specifies the right target element type |
+| Set with duplicate elements | Element type's equality determines the result |
+| Concurrent converter calls | No shared state causes errors |
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Mảng nhận chuỗi thô thay vì object | Chưa có converter cho kiểu phần tử hoặc converter chưa được đăng ký | Đăng ký `Converter<String, T>` và kiểm thử conversion service |
-| Chuyển được phần tử đơn nhưng mảng lỗi | Không có converter container phù hợp hoặc target type khai báo sai | Dùng `DefaultConversionService` với converter mảng/collection mặc định; kiểm tra kiểu đích |
-| `List<Tag>` không chuyển đúng kiểu phần tử | Chỉ truyền `List.class`, làm mất generic element type | Dùng `TypeDescriptor.collection(...)` cho nguồn và đích |
-| Converter không được Spring Shell gọi | Bean chưa nằm trong application context hoặc conversion service của shell đã bị thay thế | Kiểm tra component scan và cấu hình conversion service của phiên bản đang dùng |
-| Một giá trị sai làm hỏng toàn bộ danh sách | Một phần tử không thể chuyển đổi | Báo lỗi rõ phần tử; quyết định rõ thao tác có được phép tiếp tục hay không |
-| Phần tử trùng biến mất | Dùng `Set` thay cho `List` hoặc kiểu miền có equality trùng nhau | Chọn container theo yêu cầu và định nghĩa `equals`/`hashCode` phù hợp |
-| Danh sách dấu phẩy không được tách | Parser nhận toàn bộ chuỗi là một token | Viết quy tắc tách riêng hoặc dùng nhiều token với arity |
+| Array receives raw strings instead of objects | Missing element converter or converter not registered | Register `Converter<String, T>` and test the conversion service |
+| Single element converts, but array fails | Missing matching container converter or wrong target type declared | Use `DefaultConversionService` with default array/collection converters; verify target type |
+| `List<Tag>` does not convert elements to the right type | Passing only `List.class`, losing generic element type | Use `TypeDescriptor.collection(...)` for source and target |
+| Converter is not called by Spring Shell | Bean is not in application context or Shell's conversion service was replaced | Check component scan and conversion service setup for your version |
+| One bad value breaks the whole list | One element cannot be converted | Report the offending element clearly; decide explicitly whether the operation may proceed |
+| Duplicate elements disappear | Using `Set` instead of `List`, or domain type has colliding equality | Choose container per requirements and define appropriate `equals`/`hashCode` |
+| Comma-separated list is not split | Parser receives the whole string as a single token | Write an explicit splitting rule or use multiple tokens with arity |
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-Xây dựng command `deploy` nhận nhiều nhãn và chuyển từng nhãn thành đối tượng miền:
+Build a `deploy` command that accepts multiple tags and converts each tag into a domain object:
 
-1. Tạo `Tag` bất biến với thuộc tính `value`.
-2. Viết `TagConverter implements Converter<String, Tag>` để chuẩn hóa và kiểm tra định dạng nhãn.
-3. Đăng ký converter thành bean trong application context.
-4. Tạo command Spring Shell 3.4 nhận `Tag[]` qua option `--tag` với arity từ một đến ba.
-5. Chạy command với một, hai và ba nhãn; xác nhận từng phần tử đã được chuyển đổi.
-6. Tạo một `List<String>` và dùng `ConversionService` cùng `TypeDescriptor` để chuyển thành `List<Tag>`.
-7. Thử một nhãn sai định dạng ở giữa danh sách và kiểm tra thông báo lỗi.
-8. Viết unit test cho converter, test chuyển đổi array/collection và integration test cho command.
+1. Create an immutable `Tag` with a `value` property.
+2. Write `TagConverter implements Converter<String, Tag>` to normalize and validate tag format.
+3. Register the converter as a bean in the application context.
+4. Create a Spring Shell 3.4 command accepting `Tag[]` via the `--tag` option with arity from one to three.
+5. Run the command with one, two, and three tags; verify every element is converted.
+6. Create a `List<String>` and use `ConversionService` with `TypeDescriptor` to convert it to `List<Tag>`.
+7. Try an invalid tag in the middle of the list and inspect the error message.
+8. Write unit tests for the converter, array/collection conversion tests, and command integration tests.
 
-Khi hoàn thành, bạn cần giải thích được vì sao converter phần tử có thể tái sử dụng cho mảng và collection, vì sao collection generic cần `TypeDescriptor`, và vì sao chuyển đổi kiểu không thay thế validation nghiệp vụ.
+Once finished, you should be able to explain why an element converter is reusable for arrays and collections, why generic collections require `TypeDescriptor`, and why type conversion does not replace business validation.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Phân biệt luồng | Phân biệt parser thu thập token với ConversionService chuyển đổi kiểu |
-| Converter | Viết được `Converter<String, T>` cho một phần tử |
-| Mảng | Chuyển được `String[]` thành mảng đối tượng miền |
-| Collection | Chuyển được collection có generic element type bằng `TypeDescriptor` |
-| Converter nâng cao | Biết khi nào cần `ConverterFactory` hoặc `GenericConverter` |
-| Đăng ký | Đưa converter vào application context và xác nhận Spring Shell nhận diện |
-| Lỗi | Xử lý phần tử sai định dạng và thông báo rõ ràng |
-| Kiểm thử | Có unit test converter, test container và integration test command |
+| Flow distinction | Distinguish parser token collection from `ConversionService` type conversion |
+| Converter | Able to write `Converter<String, T>` for a single element |
+| Arrays | Able to convert `String[]` into an array of domain objects |
+| Collections | Able to convert collections with generic element types using `TypeDescriptor` |
+| Advanced converters | Know when `ConverterFactory` or `GenericConverter` is needed |
+| Registration | Place converter in the application context and verify Spring Shell recognizes it |
+| Errors | Handle malformed elements and report clear messages |
+| Testing | Include converter unit tests, container tests, and command integration tests |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Types](https://docs.spring.io/spring-shell/reference/3.4/options/types.html)
 - [Spring Shell 3.x — Customizing Arguments Conversion](https://docs.spring.io/spring-shell/docs/3.0.0-M1/site/reference/htmlsingle/)

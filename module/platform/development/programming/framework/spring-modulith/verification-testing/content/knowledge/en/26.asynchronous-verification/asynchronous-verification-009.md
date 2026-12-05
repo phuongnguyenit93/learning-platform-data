@@ -1,12 +1,12 @@
-# Kiểm tra race giữa event và transaction commit
+# Testing Races Between Events and Transaction Commit
 
-> **Chương:** Async verification  
+> **Chapter:** Async verification  
 > **Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Trọng tâm:** Tái hiện và kiểm chứng **cửa sổ thời gian từ lúc publish event đến lúc transaction producer commit/rollback**. Bằng chứng cần thu không chỉ là “event được phát” hoặc “test cuối cùng xanh”, mà là **consumer không đọc dữ liệu chưa commit, không tạo side effect cho giao dịch rollback và vẫn xử lý được event sau commit**.
+> **Focus:** Reproducing and verifying the **time window between publishing an event and the producer transaction committing/rolling back**. The evidence required is not merely “event was emitted” or “test eventually passed”, but that **consumers never read uncommitted data, never create side effects for rolled-back transactions, and still process events after commit**.
 
-## 1. Câu hỏi kiểm chứng chính xác
+## 1. Exact Verification Questions
 
-Giả sử module `orders` lưu order và phát `OrderPlaced`; module `fulfillment` đọc dữ liệu order hoặc tạo projection theo event. Code trông hợp lý:
+Suppose the `orders` module saves an order and publishes `OrderPlaced`; the `fulfillment` module reads order data or builds a projection from the event. Reasonable-looking code:
 
 ~~~java
 @Transactional
@@ -16,19 +16,19 @@ public void placeOrder(UUID id) {
 }
 ~~~
 
-Nếu handler dùng `@Async @EventListener`, thread consumer **có thể chạy ngay khi `publishEvent(...)` được gọi**, trong lúc transaction T1 của producer chưa commit. Consumer ở transaction/kết nối khác sẽ không nhìn thấy row của T1 theo isolation `READ_COMMITTED`. Một lần chạy có thể thành công vì T1 commit trước khi worker kịp đọc; lần khác thất bại vì worker chạy nhanh hơn commit.
+If the handler uses `@Async @EventListener`, the consumer thread **can run right when `publishEvent(...)` is called**, while producer transaction T1 has not committed yet. A consumer on another transaction/connection will not see T1's row under `READ_COMMITTED` isolation. One run may succeed because T1 commits before the worker reads; another run fails because the worker beats the commit.
 
-Bài này tập trung chứng minh các mệnh đề:
+This lesson focuses on proving these claims:
 
-1. **P1 — Chưa commit thì chưa có dữ liệu committed visible:** Sau `saveAndFlush` và `publishEvent` nhưng trước T1 commit, một transaction đọc độc lập ở `READ_COMMITTED` không được thấy order.
-2. **P2 — Consumer cần dữ liệu đã commit không được xử lý nghiệp vụ trước commit:** Listener transactional hậu commit không khởi phát side effect cho T1 đang mở.
-3. **P3 — Khi commit thành công:** Event liên quan được nhận và side effect consumer cuối cùng có thể đọc được.
-4. **P4 — Khi rollback:** Listener `AFTER_COMMIT` không được kích hoạt cho transaction bị hủy.
-5. **P5 — Không có xanh giả:** Test không đồng nhất `PublishedEvents`, `listener invoked` hoặc `Thread.sleep` với commit và không dừng trước khi consumer outcome được kiểm tra.
+1. **P1 — Uncommitted data is not committed-visible:** After `saveAndFlush` and `publishEvent` yet before T1 commits, an independent `READ_COMMITTED` read transaction must not see the order.
+2. **P2 — Consumers requiring committed data must not process business work before commit:** An after-commit transactional listener must not initiate side effects while T1 is still open.
+3. **P3 — On successful commit:** The relevant event is received and consumer side effects eventually become readable.
+4. **P4 — On rollback:** `AFTER_COMMIT` listeners must not trigger for the aborted transaction.
+5. **P5 — No false positives:** Tests do not equate `PublishedEvents`, `listener invoked`, or `Thread.sleep` with commit, and never stop before consumer outcomes are verified.
 
-**Điểm học thuật quan trọng:** Một assertion âm tức thời như `assertThat(taskExists(id)).isFalse()` khi T1 đang mở chỉ là **một snapshot**. Nó không chứng minh mọi lịch scheduling đều đúng; cần kết hợp **controlled commit gate**, event phase probe, test rollback và điều kiện sau commit.
+**Crucial academic point:** An immediate negative assertion like `assertThat(taskExists(id)).isFalse()` while T1 is open is only **a single snapshot**. It does not prove every scheduling order is safe; you need a **controlled commit gate**, event phase probes, rollback tests, and post-commit conditions.
 
-## 2. Race nằm ở đâu trên timeline?
+## 2. Where Does the Race Sit on the Timeline?
 
 ~~~mermaid
 sequenceDiagram
@@ -41,43 +41,43 @@ sequenceDiagram
     C->>T1: place(id)
     T1->>DB: INSERT + FLUSH (uncommitted)
     T1->>EV: publish OrderPlaced(id)
-    Note over T1,EV: Cửa sổ nguy hiểm: event đã phát, T1 chưa commit
-    opt @Async @EventListener không gắn commit phase
-        EV-->>T2: Có thể schedule ngay
-        T2->>DB: SELECT order(id) trên connection khác
-        DB-->>T2: Empty ở READ_COMMITTED
+    Note over T1,EV: Danger window: event emitted, T1 uncommitted
+    opt @Async @EventListener without commit phase
+        EV-->>T2: May schedule immediately
+        T2->>DB: SELECT order(id) on another connection
+        DB-->>T2: Empty under READ_COMMITTED
     end
     T1->>DB: COMMIT
-    opt @ApplicationModuleListener hậu commit
-        EV-->>T2: Dispatch sau COMMIT
+    opt After-commit @ApplicationModuleListener
+        EV-->>T2: Dispatch after COMMIT
         T2->>DB: INSERT fulfillment_task
         T2->>DB: COMMIT T2
     end
-    T1-->>C: place hoàn tất
-    C->>DB: Query fulfillment(id) tới READY
+    T1-->>C: place completes
+    C->>DB: Query fulfillment(id) until READY
 ~~~
 
-Có ít nhất **hai quyết định timing khác nhau**:
+There are at least **two distinct timing decisions**:
 
-- **Event publication timing:** Khi producer gọi `publishEvent` trong T1.
-- **Listener execution timing:** Khi handler được phép chạy theo transaction phase và async executor.
+- **Event publication timing:** When the producer invokes `publishEvent` inside T1.
+- **Listener execution timing:** When the handler is allowed to run based on transaction phase and async executor.
 
-`@ApplicationModuleListener` của Spring Modulith, trong các phiên bản hỗ trợ, là dạng kết hợp cho **transactional listener pha `AFTER_COMMIT`, asynchronous dispatch và transaction mới**. Điều đó khác `@Async @EventListener` thông thường. Cần kiểm tra dependency/configuration/version dự án; không dùng tên annotation như bằng chứng duy nhất mà bỏ qua integration test.
+Spring Modulith's `@ApplicationModuleListener`, in supporting versions, composes an **`AFTER_COMMIT` transactional listener, asynchronous dispatch, and a new transaction**. That differs from plain `@Async @EventListener`. Always inspect project dependencies, configuration, and versions; never treat an annotation name as sole proof while skipping integration tests.
 
-### Bảng trạng thái có thể quan sát
+### Observable State Table
 
-| Thời điểm | Order trong T1 | Order đọc từ T2 độc lập | Fulfillment task | Điều hợp lệ |
+| Moment | Order in T1 | Order read from independent T2 | Fulfillment task | Valid behavior |
 | --- | --- | --- | --- | --- |
-| Trước khi save | Chưa có | Chưa có | Chưa có | Bình thường |
-| Sau `saveAndFlush`, trước commit | Đã flush nhưng chưa commit | Chưa thấy với `READ_COMMITTED` | Chưa có với listener hậu commit | Bình thường |
-| Sau `publishEvent`, T1 còn mở | Vẫn chưa commit | Chưa thấy | **Chưa được tạo bởi handler AFTER_COMMIT** | Cửa sổ cần thử |
-| Sau T1 commit, trước T2 | Đã commit | Thấy | Có thể chưa có | Eventual lag hợp lệ |
-| Sau T2 commit | Đã commit | Thấy | Đúng ID, trạng thái | Success |
-| T1 rollback | Không có row commit | Không có | Không được tạo bởi AFTER_COMMIT event của T1 | Phải bảo vệ |
+| Before save | Not present | Not present | Not present | Normal |
+| After `saveAndFlush`, before commit | Flushed, uncommitted | Invisible under `READ_COMMITTED` | Absent for after-commit listener | Normal |
+| After `publishEvent`, T1 still open | Still uncommitted | Invisible | **Not yet created by AFTER_COMMIT handler** | Window to test |
+| After T1 commits, before T2 | Committed | Visible | May not exist yet | Valid eventual lag |
+| After T2 commits | Committed | Visible | Matching ID, state | Success |
+| T1 rolls back | No committed row | Absent | Not created by T1's AFTER_COMMIT event | Must guard |
 
-**`flush ≠ commit`.** `saveAndFlush` buộc JPA gửi SQL, nhờ đó bài test thực sự khảo sát row đã được ghi vào transaction nhưng chưa visible cho giao dịch khác. Chỉ gọi `save` có thể trì hoãn SQL đến commit và làm phép thử quá yếu.
+**`flush ≠ commit`.** `saveAndFlush` forces JPA to send SQL, ensuring the test genuinely probes a row written inside the transaction yet invisible to other transactions. Calling `save` alone can defer SQL until commit and weaken the experiment.
 
-## 3. Phản mẫu dễ tạo race: @Async @EventListener
+## 3. A Race-Prone Anti-Pattern: @Async @EventListener
 
 ~~~java
 @Component
@@ -92,7 +92,7 @@ class UnsafeOrderListener {
     @Async
     @EventListener
     void on(OrderPlaced event) {
-        // Thread khác không thừa kế transaction T1.
+        // Another thread does not inherit transaction T1.
         if (!orders.exists(event.orderId())) {
             throw new IllegalStateException(
                     "Order not visible yet: " + event.orderId());
@@ -101,76 +101,76 @@ class UnsafeOrderListener {
 }
 ~~~
 
-Khi producer phát event trong T1:
+When the producer publishes inside T1:
 
-- `@EventListener` thường được kích hoạt tại thời điểm publish.
-- `@Async` đưa xử lý sang executor; **thread mới không tự được gắn vào transaction T1**.
-- Nếu consumer query trước commit, nguồn authoritative có thể trả empty.
-- Nếu executor bận và chạy muộn sau commit, test “tình cờ” xanh.
+- `@EventListener` is normally invoked at publication time.
+- `@Async` hands execution to an executor; **the new thread does not automatically join transaction T1**.
+- If the consumer queries before commit, the authoritative source can return empty.
+- If the executor is busy and runs after commit, tests pass “by luck”.
 
-### Phản mẫu không cần async cũng có thể sai
+### A Non-Async Anti-Pattern Can Fail Too
 
 ~~~java
 @EventListener
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 void on(OrderPlaced event) {
-    // T1 tạm bị suspend; T2 dùng transaction riêng.
-    // T2 có thể không thấy insert chưa commit ở T1.
+    // T1 is suspended; T2 uses a separate transaction.
+    // T2 may not see uncommitted inserts from T1.
     assertOrderCommitted(event.orderId());
 }
 ~~~
 
-Với `REQUIRES_NEW` trước T1 commit, read query độc lập có thể không thấy row; trên PostgreSQL `READ_COMMITTED`, đây là hành vi dự kiến. Ngược lại, synchronous `@EventListener` chạy ngay trong T1 có thể đọc chính write chưa commit của T1 và tạo **xanh giả** về commit.
+With `REQUIRES_NEW` before T1 commits, independent read queries miss the row; on PostgreSQL `READ_COMMITTED`, this is expected behavior. Conversely, a synchronous `@EventListener` running directly inside T1 can read T1's own uncommitted write and create a **false positive** regarding commit.
 
-**Không sửa bằng `Thread.sleep(500)` trong handler.** Delay chỉ thay đổi xác suất race; cần chọn semantics xử lý **sau commit** và test đúng cửa sổ thời gian.
+**Never fix this with `Thread.sleep(500)` inside the handler.** Delays only shift race probabilities; choose **after-commit** semantics and test the actual time window.
 
-## 4. Hợp đồng cần bảo vệ bằng test
+## 4. Contract to Protect with Tests
 
-Trước khi viết Java, định nghĩa rõ contract:
+Before writing Java code, define the contract clearly:
 
 ~~~text
 Given:
-  - orderId duy nhất do test tạo
-  - orders lưu row trong T1
-  - publish OrderPlaced trong T1
+  - unique orderId generated by the test
+  - orders saves row inside T1
+  - publish OrderPlaced inside T1
 
 When:
-  - T1 bị giữ mở sau publish
+  - T1 is held open after publish
 Then:
-  - independent READ_COMMITTED reader không thấy order
-  - after-commit phase probe chưa được gọi
-  - fulfillment side effect chưa được thấy
+  - independent READ_COMMITTED reader does not see the order
+  - after-commit phase probe has not been called
+  - fulfillment side effect is not visible yet
 
 When:
-  - Cho T1 commit
+  - T1 is allowed to commit
 Then:
-  - orders row visible
-  - AFTER_COMMIT probe đã được gọi
-  - fulfillment task cuối cùng visible qua public API
+  - orders row is visible
+  - AFTER_COMMIT probe has been called
+  - fulfillment task eventually becomes visible via public API
 
 When:
-  - Một T1 khác rollback sau publish
+  - Another T1 rolls back after publish
 Then:
-  - orders row không visible
-  - AFTER_COMMIT probe không được gọi
-  - AFTER_ROLLBACK probe ghi nhận rollback
-  - không có fulfillment task của rollback ID
+  - orders row is not visible
+  - AFTER_COMMIT probe is not called
+  - AFTER_ROLLBACK probe records rollback
+  - no fulfillment task exists for the rolled-back ID
 ~~~
 
-Không biến “consumer invocation không xảy ra trong 200 ms” thành bằng chứng tuyệt đối. Sự vắng mặt được quan sát có giới hạn; **transaction phase và test-controlled timeline** mới là nền tảng chính.
+Do not treat “consumer invocation did not occur within 200 ms” as absolute proof. Observed absence is bounded; **transaction phases and a test-controlled timeline** are the real foundation.
 
-### Chọn ID và điểm quan sát
+### Choosing IDs and Observation Points
 
-Để test độc lập và dễ correlation, ví dụ dùng `UUID` do caller cấp như **idempotency/order request ID**:
+To keep tests isolated and correlation easy, the example uses a caller-supplied `UUID` as an **idempotency / order request ID**:
 
 ~~~java
 UUID id = UUID.randomUUID();
 orders.place(id, "CUS-" + id);
 ~~~
 
-Production có thể generate ID bên trong service; khi đó dùng một test hook an toàn để lấy ID trước commit. Việc caller cấp UUID ở đây chỉ nhằm giúp test biết rõ entity nào đang nằm trong T1 khi bị chặn.
+Production may generate IDs inside the service; in that case use a safe test hook to capture the ID prior to commit. Caller-supplied UUIDs here simply ensure the test knows exactly which entity sits inside T1 while paused.
 
-## 5. Cấu trúc module cho bài thử race
+## 5. Module Structure for Race Testing
 
 ~~~text
 com.example.shop
@@ -187,7 +187,7 @@ com.example.shop
 │           ├── OrderEntity.java
 │           └── OrderRepository.java
 └── fulfillment/
-    ├── FulfillmentQueries.java        # Public API cho oracle
+    ├── FulfillmentQueries.java        # Public API for oracle
     └── internal/
         ├── OrderPlacedListener.java
         ├── FulfillmentQueryService.java
@@ -196,15 +196,15 @@ com.example.shop
             └── FulfillmentTaskRepository.java
 ~~~
 
-**Ranh giới:** `fulfillment` chỉ import public `orders.OrderPlaced`; không chọc vào `orders.internal.persistence.OrderRepository`. Test race nằm trong `com.example.shop.orders.internal` để có thể tiêm **test-only gate** ở internal seam của producer, trong khi assert kết quả qua API `orders.OrderQueries` và `fulfillment.FulfillmentQueries`.
+**Boundary:** `fulfillment` imports only public `orders.OrderPlaced`; it never touches `orders.internal.persistence.OrderRepository`. The race test resides in `com.example.shop.orders.internal` so it can inject a **test-only gate** at the producer's internal seam, while asserting outcomes through `orders.OrderQueries` and `fulfillment.FulfillmentQueries`.
 
-### Test seam không phải production delay
+### A Test Seam Is Not a Production Delay
 
-`CommitWindow.afterEventPublished(id)` là một port nội bộ có implementation production **no-op**. Trong integration test, override bằng gate có latch để giữ T1 mở ngay sau publish. Cách này deterministic hơn thay source production bằng `Thread.sleep` hoặc sửa delay global.
+`CommitWindow.afterEventPublished(id)` is an internal port whose production implementation is a **no-op**. In integration tests, override it with a latched gate to hold T1 open right after publishing. This is far more deterministic than putting `Thread.sleep` in production code or altering global delays.
 
-**Không bật gate trong production.** Không dùng nó để thay đổi contract event; nó chỉ cho phép test điều khiển lịch tại đúng ranh giới cần kiểm chứng.
+**Never enable the gate in production.** Never use it to alter event contracts; it exists strictly so tests can control scheduling right at the boundary under verification.
 
-## 6. Mã nguồn: public API và entity producer
+## 6. Source Code: Producer Public APIs and Entities
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -303,11 +303,11 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-### Vì sao tự cấp ID?
+### Why Caller-Supplied IDs?
 
-ID do caller cấp giúp test biết chính xác `orderId` **trước** khi T1 commit và không phải đọc thông qua JPA entity chưa visible. Cần unique constraint/primary key chống tạo trùng. Nếu ứng dụng đã có server-generated ID, giữ design đó và điều chỉnh test gate để capture ID; không ép đổi business API chỉ vì thử race.
+Caller-supplied IDs let tests know the exact `orderId` **before** T1 commits without reading through an invisible JPA entity. Primary/unique keys prevent duplicate creation. If the application already uses server-generated IDs, preserve that design and adapt the test gate to capture the ID; never change business APIs merely to run race tests.
 
-## 7. Đặt test gate chính xác trong T1
+## 7. Placing the Test Gate Precisely Inside T1
 
 **`src/main/java/com/example/shop/orders/internal/CommitWindow.java`**
 
@@ -376,18 +376,18 @@ class OrderApplicationService implements OrderCommands {
         repository.saveAndFlush(new OrderEntity(id, customerId));
         publisher.publishEvent(new OrderPlaced(id));
 
-        // Quan trọng: còn đang ở trong @Transactional method.
-        // Transaction T1 chưa commit tại đây.
+        // Important: still inside the @Transactional method.
+        // Transaction T1 has not committed here yet.
         window.afterEventPublished(id);
     }
 }
 ~~~
 
-**Điểm cần giữ đúng:** Spring transaction interceptor chỉ có thể hoàn tất commit sau khi body `place(...)` trả về thành công. Trong lúc `window.afterEventPublished(id)` đang chặn, T1 còn mở; `saveAndFlush` đã gửi SQL nhưng chưa commit.
+**Key detail to preserve:** The Spring transaction interceptor can only complete commit after the `place(...)` body returns normally. While `window.afterEventPublished(id)` blocks, T1 stays open; `saveAndFlush` sent SQL without committing.
 
-Nếu di chuyển gate **ra ngoài method `@Transactional`** hoặc chặn sau khi proxy trả về, bài test không còn kiểm tra cửa sổ trước commit. Nếu test có outer `@Transactional`, proxy có thể không tự commit T1 khi return: tránh outer test transaction trong bài này.
+If you move the gate **outside the `@Transactional` method** or pause after the proxy returns, the test no longer examines the pre-commit window. If the test carries an outer `@Transactional`, the proxy will not commit T1 on return: avoid outer test transactions here.
 
-### Public query tạo transaction đọc riêng
+### Public Query Opening Its Own Read Transaction
 
 **`src/main/java/com/example/shop/orders/internal/OrderQueryService.java`**
 
@@ -419,9 +419,9 @@ class OrderQueryService implements OrderQueries {
 }
 ~~~
 
-Khi test thread gọi `OrderQueries.exists(id)`, nó dùng transaction/kết nối **khác** thread producer. Với PostgreSQL `READ_COMMITTED`, nó không đọc row đã flush nhưng chưa commit ở T1. Đây là một assertion có ngữ nghĩa khác với query chạy ngay trong T1.
+When the test thread calls `OrderQueries.exists(id)`, it uses a **different** transaction/connection from the producer thread. Under PostgreSQL `READ_COMMITTED`, it does not see the flushed-yet-uncommitted row in T1. This assertion carries a completely different meaning from a query running inside T1.
 
-## 8. Consumer minh họa: chỉ cần public outcome
+## 8. Illustrative Consumer: Public Outcome Only
 
 **`src/main/java/com/example/shop/fulfillment/FulfillmentQueries.java`**
 
@@ -534,74 +534,74 @@ class FulfillmentQueryService implements FulfillmentQueries {
 }
 ~~~
 
-`@ApplicationModuleListener` là listener hậu commit nên không cần workaround bằng `Thread.sleep`. `FulfillmentQueries.taskExists` là oracle sau T2 commit. Một event duplicate đồng thời có thể làm check-then-insert race; đó là **reliability issue riêng**, cần unique constraint/idempotent insert và test concurrency.
+`@ApplicationModuleListener` is an after-commit listener, so no `Thread.sleep` workaround is needed. `FulfillmentQueries.taskExists` serves as the oracle after T2 commits. Concurrent duplicate events can race on check-then-insert; that is a **separate reliability issue** requiring unique constraints/idempotent inserts and concurrency tests.
 
-### Phạm vi của phép kiểm
+### Scope of This Check
 
-Consumer này chỉ ghi projection, không đọc authoritative order; nhờ vậy test kiểm tra rõ **side effect sau commit**. Nếu consumer phải đọc order từ `OrderQueries`, lỗi trước commit càng dễ thấy vì T2 không nhìn thấy row T1. Bài sẽ chỉ ra cách cố tình tái hiện lỗi này ở mục phản ví dụ.
+This consumer only writes a projection rather than reading the authoritative order; this cleanly verifies **post-commit side effects**. If the consumer must read orders via `OrderQueries`, pre-commit bugs surface even more visibly because T2 misses T1's row. The counter-example section shows how to reproduce that bug deliberately.
 
-## 9. Ma trận kịch bản cần thực thi
+## 9. Scenario Matrix to Execute
 
-| Case | Điều khiển timeline | Oracle chính | Bug sẽ bắt |
+| Case | Timeline control | Primary oracle | Bug caught |
 | --- | --- | --- | --- |
-| **R1 — Commit đang bị giữ** | Publish + flush; gate trước return | Source invisible ở reader độc lập; probe AFTER_COMMIT chưa chạy | Hiểu nhầm flush=commit / callback phase sai |
-| **R2 — Release để commit** | Mở gate | Source visible; AFTER_COMMIT probe, consumer task cuối cùng visible | Listener không đăng ký, task rollback/mất |
-| **R3 — Rollback sau publish** | T1 rollback có chủ đích | Source absent; AFTER_ROLLBACK probe; AFTER_COMMIT probe absent | Event tiêu thụ dù transaction rollback |
-| **R4 — Sai @Async @EventListener** | Ép worker đọc trong cửa sổ T1 mở | Consumer thấy source absent, test phải phát hiện | Early dispatch race |
-| **R5 — Failure commit/constraint** | Gây rollback/commit failure | Không tạo task từ event T1 chưa commit | Ghost side effect |
-| **R6 — Retry sau T1 commit** | Consumer fail rồi recover | Task xuất hiện đúng ID, idempotent | Lost event/duplicate effect |
-| **R7 — Test có outer @Transactional** | Test rollback mặc định | Chỉ là negative control của test setup | False timeout do không có commit |
+| **R1 — Commit held open** | Publish + flush; gate before return | Source invisible to independent reader; `AFTER_COMMIT` probe uncalled | Confusing flush=commit / wrong callback phase |
+| **R2 — Release to commit** | Open gate | Source visible; `AFTER_COMMIT` probe, consumer task eventually visible | Unregistered listener, rolled-back/lost task |
+| **R3 — Rollback after publish** | Intentional T1 rollback | Source absent; `AFTER_ROLLBACK` probe; `AFTER_COMMIT` probe absent | Event consumed despite rolled-back transaction |
+| **R4 — Faulty @Async @EventListener** | Force worker read while T1 open | Consumer sees source absent; test detects | Early dispatch race |
+| **R5 — Commit/constraint failure** | Induce rollback/commit failure | No task created from uncommitted T1 event | Ghost side effect |
+| **R6 — Retry after T1 commit** | Consumer fails then recovers | Task appears with right ID, idempotent | Lost event / duplicate effect |
+| **R7 — Test with outer @Transactional** | Default test rollback | Negative control of test setup only | False timeout from missing commit |
 
-**Không gộp toàn bộ case vào một phép AssertJ `isPresent()` sau lệnh place.** Mỗi case thử một quyết định timing có thể hỏng độc lập.
+**Do not collapse every case into one AssertJ `isPresent()` after `place`.** Each case probes an independent timing decision that can break separately.
 
-## 10. Phân biệt mức độ bằng chứng trong cửa sổ trước commit
+## 10. Distinguishing Evidence Levels Inside the Pre-Commit Window
 
-Một phép thử đáng tin cần biết **đang chặn ở mốc nào**:
+A trustworthy test must know **exactly where execution is paused**:
 
 ~~~text
 T1 [saveAndFlush] -- [publishEvent] -- [gate waits] -- [method return] -- [commit]
                                            ^
                                       test thread
-                                  query nguồn/consumer
+                                 queries source/consumer
 ~~~
 
-- `CountDownLatch.entered` của gate chứng minh producer đã **đi qua `publishEvent` và chưa return khỏi method transactional**.
-- `OrderQueries.exists(id) == false` chứng minh **giao dịch đọc độc lập chưa thấy row** tại mốc đó.
-- `FulfillmentQueries.taskExists(id) == false` là bằng chứng **chưa thấy side effect tại thời điểm đọc**.
-- `AFTER_COMMIT probe chưa chạy` là bằng chứng Spring transaction phase callback chưa xảy ra tới mốc đó; probe được gọi đồng bộ theo transaction synchronization khi commit.
-- Sau release, `Future.get` chứng minh call producer đã return/transaction proxy hoàn tất; Awaitility cuối chứng minh consumer T2 commit/visible.
+- The gate's `CountDownLatch.entered` proves the producer **passed `publishEvent` and has not yet returned from the transactional method**.
+- `OrderQueries.exists(id) == false` proves **an independent read transaction does not see the row** at that checkpoint.
+- `FulfillmentQueries.taskExists(id) == false` is evidence **no side effect was seen at read time**.
+- `AFTER_COMMIT probe uncalled` proves Spring's transaction phase callback has not executed yet; that probe runs synchronously via transaction synchronization upon commit.
+- After release, `Future.get` proves the producer call returned / transaction proxy finished; Awaitility afterward proves consumer T2 committed and became visible.
 
-**Lưu ý giới hạn:** Một consumer sai dùng `@Async @EventListener` có thể chưa được scheduler chạy tại đúng khoảnh khắc test check absence, nên absence tức thời **không đủ chứng minh race đã được loại bỏ**. Muốn bắt consumer sai một cách chắc chắn, cần test-controlled scheduling/latch ở chính faulty listener (mục sau).
+**Scope note:** A buggy `@Async @EventListener` consumer might not yet have been picked up by the scheduler at the exact instant the test checks absence, so immediate absence **does not prove the race is eliminated**. To catch a faulty consumer deterministically, place test-controlled scheduling/latches inside the faulty listener itself (later section).
 
-## 11. Test gate và transaction-phase probe
+## 11. Test Gate and Transaction-Phase Probe
 
-Ta dùng **hai quan sát độc lập** để hạn chế xanh giả:
+We use **two independent observations** to avoid false positives:
 
-1. **Producer gate** giữ transaction T1 mở sau `publishEvent` nhưng trước return/commit.
-2. **PhaseRecorder** dùng `@TransactionalEventListener(AFTER_COMMIT/AFTER_ROLLBACK)`, lưu event ID vào set thread-safe.
+1. **Producer gate** holds transaction T1 open after `publishEvent` yet before return/commit.
+2. **PhaseRecorder** uses `@TransactionalEventListener(AFTER_COMMIT/AFTER_ROLLBACK)` to record event IDs in thread-safe sets.
 
-Probe chỉ chứng minh **pha của callback**. Consumer thật vẫn phải được kiểm tra bằng read API của `fulfillment` sau transaction T2.
+The probe only verifies **callback phase**. The real consumer must still be verified through `fulfillment`'s read API after transaction T2.
 
 ~~~mermaid
 flowchart TD
     A["T1 saveAndFlush(id)"] --> B["publish OrderPlaced(id)"]
-    B --> G["CommitWindow giữ T1"]
-    G --> Q["Test query nguồn từ transaction độc lập"]
-    Q --> R["Test kiểm tra AFTER_COMMIT chưa được ghi"]
-    R --> UNLOCK["Thả gate"]
-    UNLOCK --> OUT{"Kết cục T1"}
+    B --> G["CommitWindow holds T1"]
+    G --> Q["Test queries source from independent tx"]
+    Q --> R["Test checks AFTER_COMMIT not yet recorded"]
+    R --> UNLOCK["Release gate"]
+    UNLOCK --> OUT{"T1 outcome"}
     OUT -- "COMMIT" --> C["AFTER_COMMIT phase probe"]
-    C --> L["@ApplicationModuleListener sau commit"]
-    L --> V["Task visible sau T2 COMMIT"]
+    C --> L["After-commit @ApplicationModuleListener"]
+    L --> V["Task visible after T2 COMMIT"]
     OUT -- "ROLLBACK" --> X["AFTER_ROLLBACK phase probe"]
-    X --> N["Không dispatch AFTER_COMMIT"]
+    X --> N["No AFTER_COMMIT dispatch"]
 ~~~
 
-**Cấm tự tạo deadlock:** Không chờ consumer hậu commit chạy khi gate còn giữ T1. Trong một setup đúng, listener không thể bắt đầu theo pha `AFTER_COMMIT` cho đến khi thả gate.
+**Self-deadlock prohibition:** Never wait for an after-commit consumer to run while the gate still holds T1. In a proper setup, the listener cannot enter the `AFTER_COMMIT` phase until the gate is released.
 
-## 12. Integration test PostgreSQL kiểm chứng thứ tự commit/rollback
+## 12. PostgreSQL Integration Test Verifying Commit / Rollback Ordering
 
-Đây là bài test trung tâm, đặt trong `com.example.shop.orders.internal` để có thể implement `CommitWindow` là internal test seam. Các source ở mục 6–8 là dependencies thực.
+This is the centerpiece test, placed in `com.example.shop.orders.internal` so it can implement `CommitWindow` as an internal test seam. The sources in sections 6–8 are real dependencies.
 
 **`src/test/java/com/example/shop/orders/internal/CommitRaceIntegrationTest.java`**
 
@@ -683,32 +683,32 @@ class CommitRaceIntegrationTest {
             Future<?> command = producerThread.submit(
                     () -> commands.place(id, "CUS-" + id));
 
-            // Body @Transactional đã publish, nhưng T1 còn mở.
+            // @Transactional body published event, yet T1 remains open.
             assertThat(gate.published.await(
                     5, TimeUnit.SECONDS)).isTrue();
 
-            // Từ test thread, đây là transaction/kết nối khác.
+            // From test thread, this is a separate transaction/connection.
             assertThat(orders.exists(id)).isFalse();
 
-            // Snapshot consumer trong cửa sổ trước commit.
+            // Consumer snapshot inside pre-commit window.
             assertThat(fulfillment.taskExists(id)).isFalse();
 
-            // Probe AFTER_COMMIT chưa chạy.
+            // AFTER_COMMIT probe has not run yet.
             assertThat(phases.committed.contains(id)).isFalse();
 
-            // Transaction proxy chưa thể return xong.
+            // Transaction proxy cannot have returned yet.
             assertThat(command.isDone()).isFalse();
 
-            // Cho method return và Spring commit T1.
+            // Allow method return and Spring T1 commit.
             gate.release.countDown();
             command.get(8, TimeUnit.SECONDS);
 
             assertThat(orders.exists(id)).isTrue();
 
-            // Phase probe đồng bộ chạy khi commit hoàn tất.
+            // Synchronous phase probe ran when commit completed.
             assertThat(phases.committed.contains(id)).isTrue();
 
-            // Listener Spring Modulith chạy async trong T2.
+            // Spring Modulith listener runs async in T2.
             await()
                     .atMost(Duration.ofSeconds(10))
                     .pollInterval(Duration.ofMillis(100))
@@ -717,10 +717,10 @@ class CommitRaceIntegrationTest {
                                     .isTrue());
 
         } finally {
-            // Bất kể assertion fail, không để T1 kẹt mãi.
+            // Even on assertion failure, never leave T1 stuck forever.
             gate.release.countDown();
 
-            // Chỉ đóng executor do test tự tạo để gọi producer.
+            // Shut down only the test-created executor calling producer.
             producerThread.shutdown();
             if (!producerThread.awaitTermination(
                     10, TimeUnit.SECONDS)) {
@@ -741,18 +741,18 @@ class CommitRaceIntegrationTest {
 
             events.publishEvent(new OrderPlaced(id));
 
-            // Rollback T1 sau publish nhưng trước commit.
+            // Roll back T1 after publish yet before commit.
             status.setRollbackOnly();
         });
 
         assertThat(orders.exists(id)).isFalse();
 
-        // PhaseRecorder chạy đồng bộ theo transaction sync.
+        // PhaseRecorder runs synchronously with transaction sync.
         assertThat(phases.rolledBack.contains(id)).isTrue();
         assertThat(phases.committed.contains(id)).isFalse();
 
-        // Kiểm tra âm trong CỬA SỔ quan sát, không phải
-        // khẳng định "không bao giờ" dựa trên một snapshot.
+        // Negative check over an observation WINDOW, rather than
+        // claiming "never" from a single snapshot.
         await()
                 .during(Duration.ofMillis(300))
                 .atMost(Duration.ofSeconds(2))
@@ -822,68 +822,68 @@ class CommitRaceIntegrationTest {
 }
 ~~~
 
-### Tiền điều kiện để test này có ý nghĩa
+### Preconditions for This Test to Be Meaningful
 
-- Java 17+, JUnit 5, Spring Boot 3.1+ cho `@ServiceConnection`, Spring Modulith tương thích, JPA và Testcontainers PostgreSQL.
-- PostgreSQL dùng isolation mặc định `READ_COMMITTED`. Nếu dự án tùy chỉnh isolation, phải khai báo rõ điều kiện mong đợi.
-- `hibernate.ddl-auto=create-drop` chỉ làm bài học tự chứa; production dùng Flyway/Liquibase thì test quan trọng nên chạy migration thật.
-- Hikari pool size đủ cho producer **giữ một connection** và test thread **đọc bằng connection khác**.
-- `@Primary PausingCommitWindow` thay bean no-op cùng interface, nhưng chỉ trong context test.
-- Có **một test** gọi `commands.place(...)` qua gate. Nếu muốn nhiều test gọi đồng thời, phải thiết kế gate theo `orderId`, không dùng một latch singleton toàn context.
-- Không đặt `@Transactional` lên test method; producer bắt đầu T1 trong worker thread qua Spring proxy.
+- Java 17+, JUnit 5, Spring Boot 3.1+ for `@ServiceConnection`, compatible Spring Modulith, JPA, and Testcontainers PostgreSQL.
+- PostgreSQL defaults to `READ_COMMITTED` isolation. If a project customizes isolation, state expected semantics explicitly.
+- `hibernate.ddl-auto=create-drop` is only for self-contained lessons; if production uses Flyway/Liquibase, key tests should run real migrations.
+- Hikari pool size is large enough for the producer to **hold one connection** while the test thread **reads on another connection**.
+- `@Primary PausingCommitWindow` replaces the no-op bean of the same interface, only within the test context.
+- Only **one test** calls `commands.place(...)` through the gate. If multiple tests run concurrently, key gates by `orderId` rather than sharing a single context-wide latch.
+- Do not annotate the test method with `@Transactional`; the producer starts T1 on the worker thread via the Spring proxy.
 
-### Vì sao không chỉ dùng H2?
+### Why Not Use H2 Alone?
 
-`saveAndFlush` trước commit cần kiểm tra visibility đúng với database production. H2 có thể khác PostgreSQL về isolation, locks và transaction behavior. Sử dụng database engine phù hợp là một phần của **oracle**, không phải trang trí test.
+`saveAndFlush` before commit needs visibility checks matching the production database. H2 can differ from PostgreSQL in isolation, locking, and transaction behavior. Using an appropriate database engine is part of the **oracle**, not test ornamentation.
 
-### Vì sao PhaseRecorder không @Async?
+### Why Is PhaseRecorder Not @Async?
 
-`@TransactionalEventListener(AFTER_COMMIT)` không async chạy trong synchronization callback của transaction producer. `command.get(...)` đợi producer method/transaction proxy hoàn tất nên test có thể kiểm tra `phases.committed` mà không phải đoán lịch worker.
+A non-async `@TransactionalEventListener(AFTER_COMMIT)` executes inside the producer transaction's synchronization callback. `command.get(...)` waits for the producer method/transaction proxy to complete, letting the test inspect `phases.committed` without guessing worker scheduling.
 
-Nhưng recorder **chỉ xác minh callback phase của recorder**, không tự chứng minh listener fulfillment đã commit. Awaitility trên `FulfillmentQueries` vẫn bắt buộc.
+However, the recorder **only verifies the recorder's callback phase**, not that the fulfillment listener committed. Awaitility against `FulfillmentQueries` remains mandatory.
 
-## 13. Cách đọc bằng chứng theo từng mốc
+## 13. Reading Evidence Milestone by Milestone
 
 ~~~text
-A — Commit gate đang chặn:
-  T1: SQL INSERT đã flush
-  T1: publishEvent đã gọi
-  T1: chưa commit
-  orders.exists(id) từ test thread    = false
+A — Commit gate blocking:
+  T1: SQL INSERT flushed
+  T1: publishEvent called
+  T1: uncommitted
+  orders.exists(id) from test thread   = false
   fulfillment.taskExists(id)           = false (snapshot)
   phases.committed.contains(id)        = false
   producer Future.isDone()             = false
 
 B — Release gate:
-  T1: method return
-  Transaction interceptor commit
-  AFTER_COMMIT probe ghi nhận id
-  producer Future.get() thành công
+  T1: method returns
+  Transaction interceptor commits
+  AFTER_COMMIT probe records id
+  producer Future.get() succeeds
   orders.exists(id)                    = true
 
 C — Consumer:
-  @ApplicationModuleListener được schedule sau commit
-  Transaction T2 ghi fulfillment_task và commit
-  Awaitility thấy taskExists(id)       = true
+  @ApplicationModuleListener scheduled after commit
+  Transaction T2 writes fulfillment_task and commits
+  Awaitility observes taskExists(id)   = true
 
 Rollback:
-  T1 publish rồi rollback
-  AFTER_ROLLBACK probe ghi nhận id
-  AFTER_COMMIT probe không ghi nhận id
-  orders row không commit
+  T1 publishes then rolls back
+  AFTER_ROLLBACK probe records id
+  AFTER_COMMIT probe does not record id
+  orders row does not commit
 ~~~
 
-### Đừng buộc consumer phải “chậm” sau commit
+### Do Not Force the Consumer to Be “Slow” After Commit
 
-Listener async có thể hoàn tất **trước khi test thread tiếp tục sau `Future.get`**. Hoàn toàn hợp lệ. Test chỉ cần sự kiện **không được dispatch nghiệp vụ trước commit** và **cuối cùng đạt outcome**; không yêu cầu có một khoảng task absent sau commit.
+The async listener may finish **before the test thread resumes past `Future.get`**. That is completely valid. The test only requires that the event **is not dispatched for business processing before commit** and **eventually reaches its outcome**; it does not require a window of missing tasks after commit.
 
-### Vì sao snapshot âm chưa đủ?
+### Why Is a Negative Snapshot Insufficient?
 
-Một listener lỗi sử dụng `@Async @EventListener` có thể chưa được executor chạy **ở đúng lúc test query task**. Vì thế việc không thấy task là bằng chứng tại thời điểm đó, không phải chứng minh vĩnh viễn. Cần transaction-phase semantics cùng negative control điều khiển lịch xử lý, không thay bằng sleep.
+A buggy listener using `@Async @EventListener` might simply not have been run by the executor **at the exact moment the test queried the task**. Hence not seeing a task is point-in-time evidence, not permanent proof. You need transaction-phase semantics paired with negative controls governing execution order rather than sleep.
 
-## 14. PublishedEvents chứng minh điều gì trước transaction commit?
+## 14. What Does PublishedEvents Prove Before Transaction Commit?
 
-Producer module test có thể dùng:
+A producer module test can use:
 
 ~~~java
 @ApplicationModuleTest
@@ -903,31 +903,31 @@ class OrderPublisherTest {
 }
 ~~~
 
-Cần imports Spring Modulith `@ApplicationModuleTest`, `PublishedEvents`, JUnit `@Test`, `@Autowired`, `UUID` và AssertJ. Producer module test có thể cần datasource test tùy JPA setup.
+Requires Spring Modulith `@ApplicationModuleTest`, `PublishedEvents`, JUnit `@Test`, `@Autowired`, `UUID`, and AssertJ imports. Producer module tests may need a test datasource depending on JPA setup.
 
-**Đã chứng minh:** Event type/payload ID được publish bởi service.
+**Proven:** Event type/payload ID was published by the service.
 
-**Chưa chứng minh:** T2 của consumer commit, registry durable, exactly-once event delivery hay callback AFTER_COMMIT chạy ngay lúc capture. Khi producer publish rồi rollback, publication đã được phát trong phạm vi process, nhưng transactional listener `AFTER_COMMIT` **không xử lý**. Hai kết quả không mâu thuẫn.
+**Not proven:** That consumer T2 committed, registry is durable, delivery is exactly-once, or `AFTER_COMMIT` callbacks ran at capture time. When a producer publishes and rolls back, the publication was emitted in-process, yet `AFTER_COMMIT` transactional listeners **do not process it**. There is no contradiction between those two observations.
 
-Không dùng producer-only `@ApplicationModuleTest` để kết luận consumer đúng nếu `fulfillment` không được bootstrap. Case race liên module ở mục 12 dùng context có producer, consumer, JPA và database thật.
+Never use a producer-only `@ApplicationModuleTest` to conclude the consumer works if `fulfillment` is not bootstrapped. The cross-module race test in section 12 uses a context with producer, consumer, JPA, and a real database.
 
-### Rollback cần được kiểm tra có chủ đích
+### Rollback Must Be Tested Deliberately
 
-- Transaction T1 thực sự rollback, không chỉ có exception ở test thread.
-- Assert row authoritative không visible.
-- Kiểm chứng `AFTER_ROLLBACK`/`AFTER_COMMIT` đúng pha.
-- Bổ sung quan sát negative side effect nếu hợp đồng yêu cầu.
-- Nếu có external broker hoặc durable registry, phải kiểm tra rollback effect ở chính adapter ấy.
+- Transaction T1 actually rolls back, not just throwing an exception on the test thread.
+- Assert authoritative row is invisible.
+- Verify `AFTER_ROLLBACK`/`AFTER_COMMIT` phases behave properly.
+- Add negative side-effect observation when required by contract.
+- When external brokers or durable registries exist, verify rollback behavior against that exact adapter.
 
-Một lần gọi `taskExists(id) == false` ngay sau rollback **chưa** chứng minh một listener cấu hình sai sẽ không chạy muộn. Bằng chứng chính đến từ transaction phase và integration test có scheduling điều khiển.
+A single `taskExists(id) == false` check right after rollback **does not** prove a misconfigured listener will not run late. Real proof comes from transaction phases and scheduling-controlled integration tests.
 
-## 15. Negative control: ép listener sai đọc trước commit
+## 15. Negative Control: Forcing a Faulty Listener to Read Before Commit
 
-Để chắc rằng test có khả năng **phơi bày** race, tạo riêng một biến thể `@Async @EventListener` không gắn pha commit. **Không đưa nó vào production hoặc cùng context test bình thường.**
+To ensure tests can actually **expose** the race, build a separate `@Async @EventListener` variant unbound to commit phase. **Never put it into production or normal test contexts.**
 
 ~~~java
-// Test-only faulty listener được @Import trong
-// một context/nhánh thí nghiệm riêng.
+// Test-only faulty listener @Imported in
+// a dedicated experimental context/branch.
 @Component
 class UnsafeEarlyReadListener {
 
@@ -963,61 +963,61 @@ final class EarlyReadProbe {
 }
 ~~~
 
-Đây là **code khung**; khi chạy thực tế phải inject `EarlyReadProbe` và imports `Component`, `Async`, `EventListener`, `AtomicBoolean`, `CountDownLatch`. Consumer faulty sử dụng public `OrderQueries` để có transaction đọc độc lập.
+This is **skeleton code**; running it requires injecting `EarlyReadProbe` and importing `Component`, `Async`, `EventListener`, `AtomicBoolean`, and `CountDownLatch`. The faulty consumer calls public `OrderQueries` to get an independent read transaction.
 
-### Lịch thử trên biến thể sai
+### Test Schedule on the Faulty Variant
 
-1. Producer `saveAndFlush`, publish rồi đứng tại `CommitWindow`.
-2. Test đợi `gate.published`, bảo đảm T1 vẫn chưa commit.
-3. Vì `@Async @EventListener` được schedule lúc publish, test chờ `probe.observed.await(timeout)` **trong lúc gate còn giữ T1**.
-4. `probe.visible == false` chứng minh consumer sai có thể đọc source quá sớm.
-5. Release gate trong `finally`; không để producer kẹt.
-6. Thay handler bằng hậu commit; khi đó **không được chờ probe được gọi trước release**, vì đúng semantics là nó chưa chạy.
+1. Producer calls `saveAndFlush`, publishes, and pauses at `CommitWindow`.
+2. Test awaits `gate.published`, confirming T1 is still uncommitted.
+3. Because `@Async @EventListener` schedules at publish time, test awaits `probe.observed.await(timeout)` **while the gate still holds T1**.
+4. `probe.visible == false` proves the faulty consumer can read the source too early.
+5. Release the gate in `finally`; never leave the producer deadlocked.
+6. Replace the handler with an after-commit listener; then **do not await the probe before release**, since correct semantics mean it has not run yet.
 
-**Nếu worker không start do executor đang nghẽn**, `probe.observed` sẽ timeout — đây là vấn đề setup, không phải bằng chứng listener đúng. Dùng executor đủ capacity và báo rõ phần nào timeout.
+**If the worker fails to start because the executor is saturated**, `probe.observed` will time out — that is a setup issue, not proof the listener is safe. Ensure sufficient executor capacity and report precisely which stage timed out.
 
-### Tại sao thí nghiệm này mạnh hơn sleep?
+### Why Is This Experiment Stronger Than Sleep?
 
-Không đoán “worker sẽ chạy trong 200 ms”; nó **đợi tín hiệu worker đã hoàn thành phép đọc** trước khi cho T1 commit. Kết quả query empty vì thời điểm được khóa bằng latch, không phụ thuộc may rủi CPU/CI.
+It does not guess “the worker will run within 200 ms”; it **waits for the worker's signal that it completed its read** before letting T1 commit. The empty query result occurs because timing is pinned by latches rather than CPU/CI luck.
 
-### Một anti-pattern đồng bộ khác
+### Another Synchronous Anti-Pattern
 
 ~~~java
 @EventListener
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 void on(OrderPlaced event) {
-    // T1 bị suspend, T2 riêng sẽ không thấy uncommitted row.
+    // T1 is suspended; fresh T2 will not see uncommitted rows.
     if (!orders.exists(event.orderId())) {
         throw new IllegalStateException("Missing order");
     }
 }
 ~~~
 
-Code này không nhất thiết có thread race, nhưng vẫn **sai phase**: gọi ngay trong `publishEvent` trước T1 commit; transaction mới không thấy source. Đừng sửa bằng cách bỏ `REQUIRES_NEW` để handler đọc chính dirty state của T1 rồi tưởng đã kiểm chứng commit.
+This code may not have a thread race, yet it still uses the **wrong phase**: invoked right during `publishEvent` before T1 commits; the new transaction misses the source row. Do not “fix” it by dropping `REQUIRES_NEW` so the handler reads T1's dirty state and then falsely assume commit was verified.
 
-## 16. Phân biệt annotation theo thời điểm dispatch
+## 16. Distinguishing Annotations by Dispatch Timing
 
-| Cơ chế | Thời điểm gọi/schedule | Context transaction | Race trước commit? |
+| Mechanism | Call / schedule timing | Transaction context | Pre-commit race? |
 | --- | --- | --- | --- |
-| `@EventListener` | Tại `publishEvent` theo multicaster đồng bộ thông thường | Có thể cùng T1 | Có nếu side effect phụ thuộc commit/external |
-| `@Async @EventListener` | Schedule lúc publish, execute tùy executor | Thread khác không tự kế thừa T1 | **Có** |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Callback theo phase sau T1 commit | Sau commit; ghi DB mới cần transaction mới đúng | Tránh early dispatch |
-| `@Async @TransactionalEventListener(AFTER_COMMIT)` | Schedule sau commit | Thread async, transaction riêng cần cấu hình | Tránh early dispatch; vẫn eventual |
-| `@ApplicationModuleListener` | Spring Modulith composed transactional listener | Thường async hậu commit và T2 độc lập | Tránh early dispatch theo contract |
-| Gửi broker trực tiếp trong T1 | Broker nhận ngay nếu không có outbox/coordination | DB và broker không atomic | Ghost event khi rollback |
+| `@EventListener` | At `publishEvent` under typical synchronous multicaster | May share T1 | Yes, if side effects depend on commit/external systems |
+| `@Async @EventListener` | Scheduled at publish, executed per executor | Different thread does not inherit T1 | **Yes** |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Phase callback after T1 commits | After commit; new DB writes need proper new tx | Avoids early dispatch |
+| `@Async @TransactionalEventListener(AFTER_COMMIT)` | Scheduled after commit | Async thread; separate tx must be configured | Avoids early dispatch; still eventual |
+| `@ApplicationModuleListener` | Spring Modulith composed transactional listener | Typically async after-commit and independent T2 | Avoids early dispatch per contract |
+| Direct broker send inside T1 | Broker receives immediately without outbox/coordination | DB and broker not atomic | Ghost event on rollback |
 
-### Chi tiết AFTER_COMMIT ghi database
+### Details of Writing to Database in AFTER_COMMIT
 
-Một callback `AFTER_COMMIT` đồng bộ có thể còn thấy transaction resources bind với thread tại pha completion. Không nên gắn `@Transactional(REQUIRED)` rồi giả định nó sẽ có một commit thứ hai cho công việc mới. Dùng transaction mới có chủ đích (ví dụ `REQUIRES_NEW`) hoặc cơ chế listener của Spring Modulith phù hợp.
+A synchronous `AFTER_COMMIT` callback can still see transaction resources bound to the thread at the completion phase. Never add `@Transactional(REQUIRED)` assuming it gets a second commit for new work. Use an explicit new transaction (such as `REQUIRES_NEW`) or Spring Modulith's appropriate listener mechanism.
 
-### Publish ngoài transaction
+### Publishing Outside a Transaction
 
-`@TransactionalEventListener` mặc định không chạy khi **không có transaction active** và `fallbackExecution=false`. Self-invocation qua method `@Transactional` không đi qua proxy, hoặc một publisher được gọi từ nontransactional path, có thể tạo **event không có callback như dự đoán**. Bài test phải chứng minh T1 thực sự active, thay vì chỉ nhìn thấy annotation.
-## 17. Kiểm tra T1 thực sự active tại điểm publish
+By default, `@TransactionalEventListener` does not run when **there is no active transaction** and `fallbackExecution=false`. Self-invocation bypassing a `@Transactional` proxy, or publishing from a non-transactional path, can produce **events whose callbacks never fire as expected**. Tests must prove T1 is genuinely active rather than merely spotting the annotation.
+## 17. Verifying T1 Is Truly Active at Publication Time
 
-`@Transactional` trên source code không bảo đảm transaction active: proxy có thể bị bypass hoặc transaction đang do outer caller sở hữu.
+`@Transactional` in source code does not guarantee an active transaction: the proxy might be bypassed, or an outer caller might own the transaction.
 
-Trong implementation **test-only** của `CommitWindow.afterEventPublished`, có thể bổ sung:
+In the **test-only** implementation of `CommitWindow.afterEventPublished`, you can add:
 
 ~~~java
 @Override
@@ -1033,16 +1033,16 @@ public void afterEventPublished(UUID id) {
 }
 ~~~
 
-Cần import `org.springframework.transaction.support.TransactionSynchronizationManager`; `awaitReleaseWithDeadline()` là helper test-only dùng latch như mục 12. Assertion này buộc test **thực sự chạy transaction** tại đúng thời điểm event được phát.
+Requires importing `org.springframework.transaction.support.TransactionSynchronizationManager`; `awaitReleaseWithDeadline()` is a test-only latched helper as in section 12. This assertion forces tests to **actually run a transaction** at the exact moment events are emitted.
 
-### Self-invocation và proxy
+### Self-Invocation and Proxies
 
 ~~~java
 @Service
 class UnsafeOrderService {
 
     void outer(UUID id) {
-        this.place(id); // Bypass transaction proxy.
+        this.place(id); // Bypasses transaction proxy.
     }
 
     @Transactional
@@ -1052,120 +1052,120 @@ class UnsafeOrderService {
 }
 ~~~
 
-Nếu `outer` không có outer transaction, lời gọi `this.place` không kích hoạt interceptor `@Transactional` trong mô hình Spring proxy thông thường. `@TransactionalEventListener` với `fallbackExecution=false` có thể không nhận callback. Một module test chỉ assert event được publish có thể vẫn xanh.
+If `outer` has no outer transaction, calling `this.place` bypasses the `@Transactional` interceptor under standard Spring proxy rules. A `@TransactionalEventListener` with `fallbackExecution=false` may receive no callback. A module test asserting only event publication can still pass.
 
-Nếu caller đã mở T0 và `orders.place` tham gia T0 theo `REQUIRED`, **method place return không phải commit point**. Listener sẽ đợi commit của T0. Hãy xác định transaction owner trước khi thiết kế gate.
+If the caller already opened T0 and `orders.place` joins T0 via `REQUIRED`, **`place` returning is not the commit point**. The listener waits for T0's commit. Identify the transaction owner before designing gates.
 
-## 18. Chọn primitive đồng bộ theo đúng mệnh đề
+## 18. Choosing Synchronization Primitives for the Right Claim
 
-| Cơ chế | Chứng minh/điều khiển | Rủi ro |
+| Mechanism | Proves / controls | Risk |
 | --- | --- | --- |
-| `CountDownLatch` tại producer sau publish | T1 còn mở trong một cửa sổ | Quên release gây deadlock |
-| `Phaser` / barrier | Các thread đã gặp mốc test | Sai participants |
-| Controlled `TaskExecutor` | Task đã schedule/started | Chạm global executor |
-| `TransactionTemplate` | Commit/rollback chủ động | Đặt transaction sai thread |
-| `TransactionalEventListener` phase probe | Phase callback Spring | Không phải business completion |
-| Awaitility | Consumer cuối cùng visible | Chờ khi producer còn khóa T1 |
-| `Thread.sleep` | Chỉ tăng delay | Không đảm bảo event ordering |
+| `CountDownLatch` in producer after publish | T1 stays open during a window | Forgetting release causes deadlock |
+| `Phaser` / barrier | Threads met at a test checkpoint | Wrong participants |
+| Controlled `TaskExecutor` | Task scheduled/started | Touching global executor |
+| `TransactionTemplate` | Explicit commit/rollback | Placing transaction on wrong thread |
+| `TransactionalEventListener` phase probe | Spring callback phase | Not business completion |
+| Awaitility | Consumer eventually visible | Awaiting while producer holds T1 locked |
+| `Thread.sleep` | Adds delay only | Does not enforce event ordering |
 
-**Self-deadlock điển hình:** Test giữ T1 tại gate, rồi Awaitility chờ listener `AFTER_COMMIT` trước khi release. Listener đúng thiết kế **không thể chạy**; test sẽ timeout do chính mình gây ra.
+**Classic self-deadlock:** Test holds T1 at the gate, then runs Awaitility waiting for the `AFTER_COMMIT` listener before releasing. A properly designed listener **cannot run**; the test causes its own timeout.
 
-Đúng thứ tự: *đợi gate → kiểm tra uncommitted visibility → release gate → đợi T1 commit → đợi T2 visible*.
+Right sequence: *await gate → check uncommitted visibility → release gate → await T1 commit → await T2 visibility*.
 
-Chỉ với **negative-control listener sai `@Async @EventListener`**, test mới cố ý đợi worker đọc **trước** release để chứng minh early read.
+Only with the **negative-control faulty `@Async @EventListener`** does the test deliberately wait for the worker to read **before** release to prove early reads.
 
-## 19. Rollback sau publish khác lỗi xảy ra trước publish
+## 19. Rollback After Publish Differs from Failures Before Publish
 
 ~~~text
 A: saveAndFlush -> publish -> setRollbackOnly -> ROLLBACK
 B: saveAndFlush -> publish -> COMMIT attempt -> DB failure
 ~~~
 
-Hai trường hợp đều có event phát ra trước khi T1 hoàn tất. Nếu listener/broker xử lý sớm, có thể sinh side effect cho order không bao giờ được commit.
+Both cases emit an event before T1 completes. If a listener or broker acts early, it can produce side effects for an order that never commits.
 
-### Failure injection đúng mốc
+### Failure Injection at the Right Point
 
-- `TransactionTemplate` publish rồi `setRollbackOnly`: rõ ràng và deterministic cho rollback.
-- Constraint **deferred tới commit** trên database hỗ trợ: tạo lỗi tại mốc commit sau publication.
-- Ném exception **sau publish** trong transactional method để rollback.
-- **Không đủ:** Cho `saveAndFlush` lỗi trước publish và kết luận đã thử race event–commit.
+- `TransactionTemplate` publish then `setRollbackOnly`: clear and deterministic for rollback.
+- Constraints **deferred until commit** on supporting databases: trigger commit-time failures after publication.
+- Throwing an exception **after publish** inside a transactional method to trigger rollback.
+- **Insufficient:** Failing `saveAndFlush` before publish and claiming you tested the event–commit race.
 
-| Oracle | Kỳ vọng khi T1 fail |
+| Oracle | Expectation when T1 fails |
 | --- | --- |
-| Committed authoritative row | Không có |
-| AFTER_COMMIT phase probe | Không ghi ID |
-| AFTER_ROLLBACK phase probe | Ghi ID khi phase tương ứng chạy |
-| Fulfillment task của event T1 | Không được tạo bởi listener AFTER_COMMIT |
-| Broker/registry/outbox state | Theo adapter và transactional coupling |
-| Caller | Nhận error hoặc rollback, không giả success |
+| Committed authoritative row | Absent |
+| `AFTER_COMMIT` phase probe | ID not recorded |
+| `AFTER_ROLLBACK` phase probe | ID recorded when corresponding phase runs |
+| Fulfillment task for T1 event | Not created by `AFTER_COMMIT` listener |
+| Broker / registry / outbox state | Per adapter and transactional coupling |
+| Caller | Receives error or rollback, never false success |
 
-Phải xác định T1 đã commit hay rollback **trước** khi coi lỗi ở consumer là nguyên nhân.
+Verify whether T1 committed or rolled back **before** blaming consumer bugs.
 
-## 20. Dual-write race khi publish ra broker bên ngoài
+## 20. Dual-Write Races When Publishing to External Brokers
 
-### Publish broker trước T1 commit
+### Broker Publish Before T1 Commits
 
 ~~~text
-T1 INSERT order (chưa commit)
-Broker nhận OrderPlaced
-External consumer xử lý
+T1 INSERT order (uncommitted)
+Broker receives OrderPlaced
+External consumer processes
 T1 ROLLBACK
 => Ghost event
 ~~~
 
-### Publish broker sau commit không có outbox
+### Broker Publish After Commit Without an Outbox
 
 ~~~text
 T1 COMMIT order
-Process crash trước broker publish
-=> Order tồn tại nhưng event có thể mất
+Process crashes before broker publish
+=> Order exists yet event may be lost
 ~~~
 
-Một transactional outbox có thể ghi **event intent cùng T1**, sau đó dispatcher giao lại theo chính sách. Spring Modulith Event Publication Registry và các persistence adapters có thể tham gia tracking khi cấu hình đúng; **atomicity/recovery/delivery semantics phụ thuộc adapter/version**. Không mặc định exactly-once.
+A transactional outbox can persist **event intent inside T1**, and a dispatcher then delivers per policy. Spring Modulith's Event Publication Registry and persistence adapters can participate in tracking when properly configured; **atomicity/recovery/delivery semantics depend on adapter and version**. Never assume exactly-once by default.
 
-| Điều cần chứng minh | Test |
+| Claim to prove | Test |
 | --- | --- |
-| Rollback không để durable publication | Rollback rồi đọc outbox/registry storage |
-| Commit tạo publication durable | Commit rồi query storage |
-| Dispatcher fail không mất event | Failure injection + resubmit/restart |
-| Không có ghost broker event | Broker integration test |
-| Replay không nhân đôi side effect | Idempotency/concurrency test |
-| Crash window được xử lý | Recovery test thật |
+| Rollback leaves no durable publication | Roll back then read outbox/registry storage |
+| Commit creates durable publication | Commit then query storage |
+| Dispatcher failure does not lose events | Failure injection + resubmit/restart |
+| No ghost broker events | Broker integration test |
+| Replays do not duplicate side effects | Idempotency/concurrency test |
+| Crash window handled | Real recovery test |
 
-`@ApplicationModuleListener` giải quyết early dispatch **trong process**, nhưng không tự bảo đảm atomic cross-system delivery.
+`@ApplicationModuleListener` solves early **in-process** dispatch, not atomic cross-system delivery on its own.
 
-## 21. Isolation, flush và snapshot
+## 21. Isolation, Flush, and Snapshots
 
-Trong integration test:
+In the integration test:
 
-1. T1 được mở ở producer thread.
-2. `saveAndFlush` đã gửi SQL nhưng chưa commit.
-3. Test thread gọi public `OrderQueries.exists(id)` bằng transaction/kết nối độc lập.
-4. PostgreSQL `READ_COMMITTED` không cho thấy row uncommitted.
-5. Sau release và commit, test query lại bằng transaction mới.
+1. T1 opens on the producer thread.
+2. `saveAndFlush` sends SQL without committing.
+3. The test thread calls public `OrderQueries.exists(id)` on an independent transaction/connection.
+4. PostgreSQL `READ_COMMITTED` hides uncommitted rows.
+5. After release and commit, the test queries again in a fresh transaction.
 
-### Các nguồn gây kết luận sai
+### Sources of False Conclusions
 
-| Setup | Vấn đề |
+| Setup | Issue |
 | --- | --- |
-| Mock repository | Không mô phỏng DB visibility |
-| H2 thay engine production | Có thể khác locking/isolation |
-| Connection pool size 1 | Reader chờ connection do T1 giữ |
-| Outer test `@Transactional` | Commit boundary khác với giả định |
-| Reader transaction `REPEATABLE_READ` dài | Giữ snapshot cũ sau commit |
-| JPA persistence context cached | Entity/snapshot không refresh |
-| Read replica/cache | Lag sau commit, khác race trước commit |
+| Mock repository | Does not simulate DB visibility |
+| H2 instead of production engine | Locking/isolation may differ |
+| Connection pool size 1 | Reader blocks waiting for T1's connection |
+| Outer test `@Transactional` | Commit boundary differs from assumptions |
+| Long `REPEATABLE_READ` reader tx | Pins old snapshot across commit |
+| Cached JPA persistence context | Entities/snapshots do not refresh |
+| Read replica / cache | Post-commit lag, distinct from pre-commit race |
 
-**Không tăng timeout để che sai isolation hoặc stale snapshot.**
+**Never raise timeouts to mask wrong isolation or stale snapshots.**
 
-Sai:
+Wrong:
 
 ~~~java
 boolean snapshot = fulfillment.taskExists(id);
 await().until(() -> snapshot);
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 await()
@@ -1173,39 +1173,39 @@ await()
         .until(() -> fulfillment.taskExists(id));
 ~~~
 
-Mỗi lần poll phải thực sự đọc trạng thái hiện tại qua API.
+Each poll must actually read fresh state through the API.
 
-## 22. Commit T1 và commit T2 có oracle riêng
+## 22. T1 Commit and T2 Commit Have Separate Oracles
 
 ~~~text
 T1 COMMIT orders
   -> AFTER_COMMIT handoff
-  -> async executor schedule
+  -> async executor schedules
   -> T2 BEGIN, INSERT fulfillment_task
   -> T2 COMMIT
 ~~~
 
-| Phép kiểm | Bằng chứng |
+| Check | Evidence |
 | --- | --- |
-| `Future.get` của producer thành công | Service/transaction proxy hoàn tất |
-| `PhaseRecorder.committed` có ID | Test probe của AFTER_COMMIT đã chạy |
-| `PublishedEvents` có event | Producer publish |
+| Producer `Future.get` succeeds | Service/transaction proxy completed |
+| `PhaseRecorder.committed` has ID | `AFTER_COMMIT` test probe ran |
+| `PublishedEvents` has event | Producer published |
 | `FulfillmentQueries.taskExists(id)` true | Consumer side effect visible |
-| Registry completed | Xử lý theo registry semantics |
-| External receipt terminal | External job xong theo hợp đồng |
+| Registry completed | Handled per registry semantics |
+| External terminal receipt | External job finished per contract |
 
-Không assert task tức thời sau `Future.get`; consumer có thể vẫn đang chạy. Cũng không kết luận callback AFTER_COMMIT là toàn bộ workflow completion.
+Never assert the task immediately after `Future.get`; the consumer may still be running. Likewise, never treat an `AFTER_COMMIT` callback as full workflow completion.
 
-## 23. Ordering race sau commit là rủi ro kế tiếp
+## 23. Post-Commit Ordering Races Are the Next Risk
 
 ~~~text
 T1: OrderPlaced(id, version=1) -> COMMIT
 T3: OrderPaid(id, version=2) -> COMMIT
 ~~~
 
-Async scheduler/retry có thể hoàn thành version 2 trước version 1. Đây là **race ordering sau commit**, tách khỏi bài thử T1 commit.
+Async scheduling or retries can finish version 2 before version 1. This is a **post-commit ordering race**, distinct from testing T1's commit window.
 
-Nếu event là snapshot đầy đủ, có thể dùng PostgreSQL conditional upsert:
+If events carry full snapshots, PostgreSQL conditional upsert can help:
 
 ~~~sql
 INSERT INTO order_views
@@ -1219,10 +1219,10 @@ DO UPDATE SET
 WHERE order_views.source_version < EXCLUDED.source_version;
 ~~~
 
-Với delta events, cần ordering/continuity hoặc rebuild thay vì chỉ bỏ qua version cũ. Kiểm thử duplicate, concurrency và out-of-order riêng để commit gate test vẫn deterministic và dễ chẩn đoán.
-## 24. Quản lý timeout và tài nguyên khi test giữ T1
+For delta events, you need ordering/continuity or rebuilds rather than merely ignoring older versions. Test duplicates, concurrency, and out-of-order delivery separately so commit-gate tests stay deterministic and easy to diagnose.
+## 24. Managing Timeouts and Resources When Tests Hold T1 Open
 
-Test có gate mở một transaction rồi giữ nó chờ. Nếu assertion sai hoặc test thread bị ngắt, transaction producer có thể kẹt và giữ connection. Do đó **cleanup là một phần của độ tin cậy bài thử race**, không phải công việc phụ.
+Gate-based tests open a transaction and hold it waiting. If an assertion fails or the test thread is interrupted, the producer transaction can get stuck holding a DB connection. Therefore, **cleanup is part of race test reliability**, not an afterthought.
 
 ~~~java
 ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -1234,12 +1234,12 @@ try {
     assertThat(gate.published.await(
             5, TimeUnit.SECONDS)).isTrue();
 
-    // Probe khi producer còn bị chặn...
+    // Probe while producer is still blocked...
     assertThat(reads.exists(id)).isFalse();
 
     gate.release.countDown();
 
-    // Bây giờ mới chờ T1 hoàn tất.
+    // Only now wait for T1 to finish.
     call.get(8, TimeUnit.SECONDS);
 } finally {
     gate.release.countDown();
@@ -1254,38 +1254,38 @@ try {
 }
 ~~~
 
-Đây là **khung nhắc lại barrier order**, bản integration test đầy đủ nằm ở mục 12.
+This is a **barrier-order reminder skeleton**; the complete integration test is in section 12.
 
-### Các deadline khác nhau
+### Distinct Deadlines
 
-| Deadline | Mục tiêu |
+| Deadline | Purpose |
 | --- | --- |
-| Gate `await(12s)` | Không giữ T1 mãi khi test quên release |
-| `gate.published.await(5s)` | Producer phải đi tới điểm publish |
-| Producer `Future.get(8s)` | Transaction proxy/commit hoàn tất |
+| Gate `await(12s)` | Avoid holding T1 forever if test forgets release |
+| `gate.published.await(5s)` | Producer must reach publish checkpoint |
+| Producer `Future.get(8s)` | Transaction proxy/commit finishes |
 | Awaitility `atMost(10s)` | Consumer T2 eventually visible |
-| JUnit `@Timeout(30s)` | Guard toàn method |
-| JDBC query timeout/connection timeout | Mỗi call DB blocking |
-| Container readiness timeout | DB sẵn sàng trước test |
+| JUnit `@Timeout(30s)` | Whole-method guard |
+| JDBC query/connection timeout | Each blocking DB call |
+| Container readiness timeout | DB ready before tests |
 
-Các con số là ví dụ; điều chỉnh theo môi trường và đảm bảo tổng time budget nhất quán. Không giải quyết quên release gate bằng cách tăng Awaitility vô hạn.
+Numbers are illustrative; tune per environment and keep overall time budgets consistent. Never compensate for forgetting to release a gate by raising Awaitility infinitely.
 
-### Test timeout không cancel consumer
+### Test Timeout Does Not Cancel Consumers
 
-Nếu Awaitility hết hạn, `@ApplicationModuleListener` vẫn có thể đang chạy trên executor Spring. **Không shutdown shared Spring executor từ `@AfterEach`**. Dùng correlation ID riêng, lưu diagnostics, giữ DB/test fixture đủ lâu hoặc cô lập môi trường test để không làm nhiễm test khác.
+When Awaitility expires, `@ApplicationModuleListener` may still run on Spring's executor. **Never shut down the shared Spring executor from `@AfterEach`.** Use unique correlation IDs, save diagnostics, keep DB/test fixtures alive long enough, or isolate environments to avoid polluting other tests.
 
-### Báo lỗi đúng nơi
+### Report Errors at the Exact Layer
 
-- Timeout trước `gate.published`: producer chưa tới mốc publish, bean/test gate chưa wire hoặc T1 đang tắc.
-- Query source trước commit bị block: pool exhaustion/locking/connection issue.
-- Producer `Future.get` lỗi: T1 rollback/commit failure hoặc gate error.
-- Phase probe không có ID sau commit: transaction/probe registration/synchronization.
-- Awaitility consumer timeout: listener/T2/registry/executor.
-- Cleanup `awaitTermination` fail: worker producer do test tạo chưa dừng.
+- Timeout before `gate.published`: producer never reached publish, test gate bean not wired, or T1 blocked.
+- Pre-commit source query blocks: pool exhaustion, locking, or connection issue.
+- Producer `Future.get` fails: T1 rollback/commit failure or gate error.
+- Phase probe lacks ID after commit: transaction, probe registration, or synchronization issue.
+- Consumer Awaitility timeout: listener, T2, registry, or executor issue.
+- Cleanup `awaitTermination` fails: test-created producer worker did not stop.
 
-Không gộp cả sáu thành một thông báo “async test flaky”.
+Never lump all six into a generic “async test flaky” message.
 
-## 25. Thiết kế quality gate CI chống hồi quy race
+## 25. Designing CI Quality Gates Against Race Regressions
 
 ~~~mermaid
 flowchart LR
@@ -1295,62 +1295,62 @@ flowchart LR
     GATE --> RB["Rollback phase IT"]
     RB --> CON["After-commit consumer IT"]
     CON --> REL["Registry/outbox recovery"]
-    REL --> GO{"Gates bắt buộc đạt?"}
-    GO -- "Có" --> MERGE["Merge/release"]
-    GO -- "Không" --> FIX["Sửa timing, transaction, delivery"]
+    REL --> GO{"Required gates pass?"}
+    GO -- "Yes" --> MERGE["Merge/release"]
+    GO -- "No" --> FIX["Fix timing, transaction, delivery"]
 ~~~
 
-| Gate | Rủi ro được bảo vệ | Bằng chứng |
+| Gate | Risk guarded | Evidence |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Dependency cycle, import `internal` sai | Architecture pass |
-| `@ApplicationModuleTest` + `PublishedEvents` | Producer không phát event/ID sai | Event type/payload |
-| **Commit gate IT** | Consumer đọc trước T1 commit; hiểu nhầm flush | Source invisible + after-commit probe |
-| **Rollback IT** | Ghost event cho T1 rollback | AFTER_ROLLBACK vs AFTER_COMMIT |
-| Cross-module consumer IT | Sau commit listener không chạy/T2 rollback | Public task state |
-| Postgres Testcontainers | Isolation/locking/constraint khác H2 | DB behavior production-like |
-| Event publication registry/outbox | Durable recovery/dual-write loss | Pending/completed/restart |
-| Reliability/concurrency | Duplicate, ordering, retry | Idempotent business effect |
+| `ApplicationModules.verify()` | Dependency cycles, illegal `internal` imports | Architecture passes |
+| `@ApplicationModuleTest` + `PublishedEvents` | Producer drops event or sends wrong ID | Event type/payload |
+| **Commit gate IT** | Consumer reads before T1 commit; flush confused with commit | Source invisible + after-commit probe |
+| **Rollback IT** | Ghost events for rolled-back T1 | `AFTER_ROLLBACK` vs `AFTER_COMMIT` |
+| Cross-module consumer IT | Listener absent after commit / T2 rollback | Public task state |
+| Postgres Testcontainers | Isolation/locking/constraints differ from H2 | Production-like DB behavior |
+| Event publication registry/outbox | Durable recovery / dual-write loss | Pending/completed/restart |
+| Reliability/concurrency | Duplicates, ordering, retries | Idempotent business effects |
 
-### Negative controls nên khiến test đỏ
+### Negative Controls That Should Fail Tests
 
-Trong nhánh kiểm thử có chủ đích:
+In a deliberate test branch:
 
-1. Thay `@ApplicationModuleListener` bằng `@Async @EventListener` và dùng faulty listener probe để phát hiện early read.
-2. Bỏ `@Transactional` ở producer: test seam assertion active transaction phải fail.
-3. Di chuyển `publishEvent` ra ngoài T1: rollback/phase tests phải cho thấy semantics khác.
-4. Bỏ `publishEvent`: producer event-contract test phải fail.
-5. Bỏ listener: producer test vẫn có thể xanh, consumer IT phải fail.
-6. Thêm import `orders.internal.persistence` từ `fulfillment`: architecture test phải fail.
-7. Giữ reader trong snapshot cũ: consumer oracle phải cho thấy cần transaction đọc mới.
+1. Replace `@ApplicationModuleListener` with `@Async @EventListener` and use the faulty listener probe to catch early reads.
+2. Remove `@Transactional` from the producer: test seam active-transaction assertion must fail.
+3. Move `publishEvent` outside T1: rollback/phase tests must expose changed semantics.
+4. Remove `publishEvent`: producer event-contract test must fail.
+5. Remove the listener: producer test may still pass, consumer IT must fail.
+6. Import `orders.internal.persistence` from `fulfillment`: architecture test must fail.
+7. Keep the reader in an old snapshot: consumer oracle must show a fresh read transaction is needed.
 
-Không lưu cố ý các lỗi negative control vào branch merge. Mục tiêu là chứng minh **gate bắt đúng loại lỗi**, sau đó hoàn nguyên.
+Never leave deliberate negative-control faults on the merge branch. The goal is proving **gates catch the intended bug classes**, then reverting.
 
-### Giữ test deterministic trong CI
+### Keeping Tests Deterministic in CI
 
-- Sử dụng latch/barrier, không phụ thuộc CPU speed hoặc `Thread.sleep`.
-- Ghi correlation `orderId` và T1 phase vào failure report.
-- Không dùng fixed ID trùng giữa jobs.
-- Kiểm soát parallelism nếu gate bean hoặc DB fixture có mutable state.
-- Không dùng Testcontainers class-scoped DB với cached Spring context trỏ container đã stop.
-- Tách container startup, T1 phase wait và T2 eventual wait trong metrics.
-- Không tắt race test chỉ vì đôi khi timeout; xác định deadlock/setup hay product bug.
+- Use latches/barriers rather than CPU speed or `Thread.sleep`.
+- Log correlation `orderId` and T1 phase in failure reports.
+- Avoid shared fixed IDs across jobs.
+- Limit parallelism if gate beans or DB fixtures hold mutable state.
+- Never pair class-scoped Testcontainers DBs with cached Spring contexts pointing at stopped containers.
+- Separate container startup, T1 phase waits, and T2 eventual waits in metrics.
+- Never disable race tests just because they occasionally time out; distinguish deadlocks/setup from product bugs.
 
-## 26. Kiểm chứng kiến trúc song song với transaction timing
+## 26. Architectural Verification Alongside Transaction Timing
 
-`fulfillment` có thể phụ thuộc event public API của `orders`:
+`fulfillment` may depend on `orders`'s public event API:
 
 ~~~java
 import com.example.shop.orders.OrderPlaced;
 ~~~
 
-Nhưng không nên truy cập JPA implementation nội bộ:
+Yet must not access internal JPA implementations:
 
 ~~~java
-// Vi phạm public API module mặc định:
+// Violates default module public API:
 import com.example.shop.orders.internal.persistence.OrderRepository;
 ~~~
 
-Bài test kiến trúc:
+Architecture test:
 
 ~~~java
 package com.example.shop;
@@ -1367,9 +1367,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`verify()` kiểm tra những ràng buộc Spring Modulith như phụ thuộc vòng, truy cập ngoài public module API và allowed dependencies nếu cấu hình. Nó **không** kiểm tra isolation hay thứ tự event commit, nên phải chạy song song với integration test của bài này.
+`verify()` checks Spring Modulith constraints such as dependency cycles, access outside public module APIs, and configured allowed dependencies. It does **not** check isolation or event commit ordering, so run it alongside the integration tests in this lesson.
 
-Khi `fulfillment` chỉ được phụ thuộc `orders`:
+When `fulfillment` may only depend on `orders`:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -1378,134 +1378,133 @@ package com.example.shop.fulfillment;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Public `OrderQueries` có thể được dùng nếu consumer thật cần authoritative data, nhưng **public API không thay đổi visibility trước commit**. Một query đúng ranh giới module vẫn đọc empty nếu consumer chạy sai phase.
+Public `OrderQueries` can be used if a real consumer needs authoritative data, yet **public APIs do not change pre-commit visibility**. A query respecting module boundaries still reads empty if the consumer runs in the wrong phase.
 
-## 27. Troubleshooting các race event/commit
+## 27. Troubleshooting Event / Commit Races
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm chứng ưu tiên |
+| Symptom | Possible cause | Priority check |
 | --- | --- | --- |
-| Consumer thỉnh thoảng không thấy order | `@Async @EventListener` chạy sớm | Controlled gate + early-read probe |
-| Debug bằng sleep thì pass | Delay che race | Bỏ sleep, kiểm tra transaction phase |
-| `PublishedEvents` xanh, task thiếu | Publication không phải consumer completion | Await T2 qua public API |
-| AFTER_COMMIT probe không chạy | Không active transaction, rollback, thiếu listener bean | Test active T1/proxy registration |
-| Gate chưa nhận published | Service không vào test hook hoặc tắc T1 | Wiring `@Primary`, thread stack |
-| Query trước commit block lâu | DB connection pool nhỏ/lock contention | Pool size, SQL, isolation |
-| Test chờ READY khi gate chưa release | Self-deadlock | Release trước Awaitility |
-| T1 rollback nhưng consumer tạo task | Early dispatch hoặc external ghost event | AFTER_COMMIT phase, broker/outbox |
-| T1 commit nhưng T2 không thấy row | Async executor/transaction consumer lỗi | Listener exception, retry/registry |
-| T2 commit rồi test vẫn empty | Stale JPA context/cache/replica | Fresh transaction, routing |
-| Source query trong same T1 trả row | Đọc được own uncommitted write | Test transaction **độc lập** |
-| Snapshot âm rồi task xuất hiện muộn | Assertion absence quá yếu | Phase test và controlled scheduler |
-| Task xuất hiện trùng | Duplicate/replay thiếu idempotency | Reliability test |
-| Test chỉ fail trên CI | Timing hoặc shared fixture | Latch, ID isolation, parallelism |
-| Spring architecture test đỏ | Consumer import `orders.internal` | Sửa module API |
+| Consumer occasionally misses order | `@Async @EventListener` runs early | Controlled gate + early-read probe |
+| Adding sleep makes it pass | Delay masks the race | Remove sleep, check transaction phase |
+| `PublishedEvents` green, task missing | Publication is not consumer completion | Await T2 via public API |
+| `AFTER_COMMIT` probe never fires | No active tx, rollback, missing listener bean | Verify active T1 / proxy registration |
+| Gate never receives published signal | Service skips test hook or T1 blocked | `@Primary` wiring, thread stacks |
+| Pre-commit query blocks long | Small DB connection pool / lock contention | Pool size, SQL, isolation |
+| Test awaits READY while gate unreleased | Self-deadlock | Release before Awaitility |
+| T1 rolls back yet consumer creates task | Early dispatch or external ghost event | `AFTER_COMMIT` phase, broker/outbox |
+| T1 commits yet T2 misses row | Async executor/consumer tx error | Listener exceptions, retry/registry |
+| T2 commits yet test still reads empty | Stale JPA context/cache/replica | Fresh transaction, routing |
+| Source query inside same T1 returns row | Reads own uncommitted write | Use an **independent** test transaction |
+| Negative snapshot passes then task appears late | Weak absence assertion | Phase test and controlled scheduler |
+| Duplicate tasks created | Duplicate/replay lacks idempotency | Reliability tests |
+| Fails only on CI | Timing or shared fixtures | Latches, ID isolation, parallelism |
+| Spring architecture test fails | Consumer imports `orders.internal` | Fix module API |
 
-### Quy trình 10 câu hỏi
+### 10-Question Diagnostic Checklist
 
-1. `publishEvent` có thật nằm trong transaction T1 đang active?
-2. Dữ liệu đã `flush` hay `commit`?
-3. Transaction nào thực sự sở hữu commit — method hiện tại hay outer T0?
-4. Listener là `@EventListener`, `@Async @EventListener` hay hậu commit?
-5. Handler chạy thread nào, transaction nào?
-6. Reader có dùng independent connection/isolation thích hợp?
-7. Producer gate có nằm **trong** transactional method?
-8. Test có release gate trước khi chờ outcome hậu commit?
-9. Rollback có làm mất durable publication theo adapter được sử dụng?
-10. T2 side effect và architecture verification có được assert riêng?
+1. Is `publishEvent` truly inside an active transaction T1?
+2. Was data merely `flush`ed or `commit`ted?
+3. Which transaction actually owns commit — the current method or outer T0?
+4. Is the listener `@EventListener`, `@Async @EventListener`, or after-commit?
+5. Which thread and transaction does the handler run on?
+6. Does the reader use an independent connection and proper isolation?
+7. Is the producer gate **inside** the transactional method?
+8. Does the test release the gate before awaiting after-commit outcomes?
+9. Does rollback avoid leaving durable publications per the adapter used?
+10. Are T2 side effects and architectural verification asserted separately?
 
-## 28. Bài thực hành theo bằng chứng
+## 28. Evidence-Based Practice Exercises
 
-### Bài A — Chứng minh flush khác commit
+### Exercise A — Prove Flush Differs from Commit
 
-Tạo T1, `saveAndFlush` rồi giữ gate. Test gọi `OrderQueries.exists(id)` từ thread/transaction khác trên PostgreSQL, kỳ vọng false. Cho T1 commit, query lại kỳ vọng true. Giải thích vì sao dùng repository mock không có giá trị cho oracle này.
+Start T1, call `saveAndFlush`, and pause at the gate. Have the test call `OrderQueries.exists(id)` from another thread/transaction on PostgreSQL, expecting false. Let T1 commit, re-query expecting true. Explain why repository mocks have no value for this oracle.
 
-### Bài B — Phân biệt phase callbacks
+### Exercise B — Distinguish Phase Callbacks
 
-Dùng `PhaseRecorder` của mục 12. Sau publish + commit, assert `AFTER_COMMIT` ghi ID. Sau publish + rollback, assert `AFTER_ROLLBACK` ghi ID còn `AFTER_COMMIT` không. Không nhầm probe với listener đã xử lý T2.
+Use `PhaseRecorder` from section 12. After publish + commit, assert `AFTER_COMMIT` recorded the ID. After publish + rollback, assert `AFTER_ROLLBACK` recorded the ID while `AFTER_COMMIT` did not. Do not confuse the probe with the fulfillment listener having processed T2.
 
-### Bài C — Negative control @Async @EventListener
+### Exercise C — Negative Control for @Async @EventListener
 
-Tạo test-only faulty listener đọc `OrderQueries` bằng transaction độc lập. Giữ T1, chờ `probe.observed` trước commit và chứng minh nguồn không visible. Sửa thành hậu commit, thay test điều khiển để release trước khi chờ callback.
+Create a test-only faulty listener reading `OrderQueries` in an independent transaction. Hold T1, await `probe.observed` before commit, and prove the source is invisible. Fix it to after-commit and update the test control to release before awaiting the callback.
 
-### Bài D — Bỏ @Transactional làm mất transaction
+### Exercise D — Missing Transaction via Dropped @Transactional
 
-Tạo một path self-invocation và đo `TransactionSynchronizationManager.isActualTransactionActive()` tại test seam. Sửa qua Spring proxy và bảo đảm callback phase hoạt động.
+Create a self-invocation path and check `TransactionSynchronizationManager.isActualTransactionActive()` at the test seam. Fix via the Spring proxy and verify phase callbacks work.
 
-### Bài E — Rollback sau publish
+### Exercise E — Rollback After Publish
 
-Trong `TransactionTemplate`, insert/flush, publish event, rồi `setRollbackOnly`. Kiểm tra source rollback và phase probe. Nêu giới hạn của assertion `taskExists == false` tức thời.
+Inside `TransactionTemplate`, insert/flush, publish the event, then call `setRollbackOnly`. Check source rollback and phase probes. Explain the limits of an immediate `taskExists == false` assertion.
 
-### Bài F — T1 đã commit nhưng T2 chưa commit
+### Exercise F — T1 Committed While T2 Has Not Committed
 
-Chèn test-controlled gate trong consumer trước `tasks.save`, khác gate producer. Cho producer commit, chờ consumer entered rồi assert task chưa visible; release consumer gate, Awaitility chờ task. Không giữ cả hai gates theo thứ tự gây deadlock.
+Insert a test-controlled gate inside the consumer before `tasks.save`, separate from the producer gate. Let the producer commit, wait for consumer entry, and assert the task is not yet visible; release the consumer gate and await the task with Awaitility. Never hold both gates in an order that deadlocks.
 
-### Bài G — External broker ghost event
+### Exercise G — External Broker Ghost Event
 
-Dùng fake broker không tham gia T1, publish message trước commit rồi rollback. Kiểm tra fake broker có event “ma”. Thiết kế outbox lưu trong T1 và kiểm tra rollback không để committed intent.
+Use a fake broker not enlisted in T1, publish a message before commit, and then roll back. Verify the fake broker received a “ghost” event. Design an outbox saved inside T1 and verify rollback leaves no committed intent.
 
-### Bài H — DB pool starvation
+### Exercise H — DB Pool Starvation
 
-Giảm Hikari pool size xuống 1 trong một test isolated, giữ T1 và query từ thread khác. Quan sát connection wait timeout, phân biệt với việc row chưa visible. Trả pool size phù hợp cho suite.
+Reduce Hikari pool size to 1 in an isolated test, hold T1, and query from another thread. Observe the connection wait timeout and distinguish it from an invisible row. Restore an appropriate pool size for the suite.
 
-### Bài I — Consumer idempotency sau commit
+### Exercise I — Consumer Idempotency After Commit
 
-Phát lại event hoặc chạy nhiều consumer cho cùng ID. Assert chỉ một business effect và registry/retry state phù hợp. Đây là test riêng, không đổi phase của producer.
+Replay the event or run concurrent consumers for the same ID. Assert a single business effect and proper registry/retry state. Keep this a separate test without changing producer phase.
 
-### Bài J — Ranh giới module và CI
+### Exercise J — Module Boundaries and CI
 
-Cố tình import `orders.internal.persistence.OrderRepository` từ `fulfillment` và chạy `ApplicationModules.verify()`; xác nhận đỏ. Thiết lập CI chạy architecture, producer, commit gate, rollback và consumer IT.
+Intentionally import `orders.internal.persistence.OrderRepository` from `fulfillment` and run `ApplicationModules.verify()`; verify it fails. Configure CI to run architecture, producer, commit-gate, rollback, and consumer ITs.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `publishEvent` trong T1 có nghĩa T1 đã commit không?
-2. `saveAndFlush` khác `commit` về visibility như thế nào?
-3. Vì sao `@Async @EventListener` tạo race trước commit?
-4. Vì sao synchronous listener đọc được own write cũng chưa chứng minh commit?
-5. Khi nào `@ApplicationModuleListener` được dispatch?
-6. Vì sao gate phải nằm trong body method `@Transactional`?
-7. Vì sao không await listener hậu commit khi gate còn khóa?
-8. Probe AFTER_COMMIT chứng minh gì, chưa chứng minh gì?
-9. `PublishedEvents` có thể quan sát event của T1 rollback không?
-10. Vì sao snapshot âm không chứng minh không có race?
-11. Khi nào phải dùng faulty-listener probe với latch?
-12. Self-invocation làm callback `@TransactionalEventListener` sai thế nào?
-13. Broker publish trước commit và sau commit có những rủi ro gì?
-14. Vì sao pool size 1 có thể làm test fail sai nguyên nhân?
-15. Vì sao `ApplicationModules.verify()` không thay integration test?
+1. Does `publishEvent` inside T1 mean T1 has committed?
+2. How does `saveAndFlush` differ from `commit` regarding visibility?
+3. Why does `@Async @EventListener` create a pre-commit race?
+4. Why does a synchronous listener reading its own write not prove commit?
+5. When is `@ApplicationModuleListener` dispatched?
+6. Why must the gate sit inside the `@Transactional` method body?
+7. Why must you not await an after-commit listener while the gate is still locked?
+8. What does an `AFTER_COMMIT` probe prove, and what does it leave unproven?
+9. Can `PublishedEvents` observe an event from a rolled-back T1?
+10. Why does a negative snapshot not prove there is no race?
+11. When must you use a faulty-listener probe with a latch?
+12. How does self-invocation break `@TransactionalEventListener` callbacks?
+13. What risks arise when publishing to a broker before vs. after commit?
+14. Why can a pool size of 1 cause a test to fail for the wrong reason?
+15. Why does `ApplicationModules.verify()` not replace integration tests?
 
-## 29. Checklist trước khi merge kiểm chứng commit race
+## 29. Checklist Before Merging Commit-Race Verification
 
-- [ ] Event được publish trong một transaction active, không chỉ có annotation.
-- [ ] Correlation ID duy nhất cho từng test.
-- [ ] Gate nằm sau `saveAndFlush`/publish nhưng trước commit.
-- [ ] Gate có deadline và luôn được release trong `finally`.
-- [ ] Test không có outer `@Transactional` phá timing T1.
-- [ ] Source query đọc bằng transaction/kết nối độc lập.
-- [ ] DB isolation đã được xác định; production-like engine khi cần.
-- [ ] Connection pool đủ cho T1 giữ connection và reader độc lập.
-- [ ] Không coi flush là commit.
-- [ ] Phân biệt publish event và dispatch hậu commit.
-- [ ] Có phase probe hoặc transaction synchronization evidence.
-- [ ] Không suy diễn “không bao giờ” từ snapshot âm.
-- [ ] Negative control kiểm tra listener sai pha nếu thuộc rủi ro.
-- [ ] Sau release gate, chờ T1 hoàn tất và T2 outcome riêng.
-- [ ] Consumer được assert qua public API với đúng order ID.
-- [ ] Rollback **sau publish** được test rõ ràng.
-- [ ] Không dùng sleep đoán scheduling order.
-- [ ] Phân biệt producer commit failure và consumer T2 failure.
-- [ ] Broker/outbox/registry được kiểm chứng riêng khi có external delivery.
-- [ ] Không tự tuyên bố exactly-once từ happy path.
-- [ ] Owned worker/gate trong test được cleanup bounded.
-- [ ] Không shutdown executor của Spring từ per-method test cleanup.
-- [ ] `ApplicationModules.verify()` được đưa vào CI.
-- [ ] CI lưu correlation, phase, last observed state để chẩn đoán.
+- [ ] Event is published inside a genuinely active transaction, not merely annotated.
+- [ ] Unique correlation ID per test.
+- [ ] Gate sits after `saveAndFlush`/publish yet before commit.
+- [ ] Gate has a deadline and always releases in `finally`.
+- [ ] Test has no outer `@Transactional` disrupting T1 timing.
+- [ ] Source queries read on an independent transaction/connection.
+- [ ] DB isolation is defined; production-like engine used when needed.
+- [ ] Connection pool accommodates T1 holding a connection plus an independent reader.
+- [ ] Flush is never equated with commit.
+- [ ] Event publication is distinguished from post-commit dispatch.
+- [ ] Phase probes or transaction synchronization evidence exist.
+- [ ] “Never” is never inferred from a single negative snapshot.
+- [ ] Negative controls verify wrong-phase listeners when at risk.
+- [ ] After releasing the gate, await T1 completion and T2 outcome separately.
+- [ ] Consumer is asserted via public API using the exact order ID.
+- [ ] Rollback **after publish** is explicitly tested.
+- [ ] No sleep guessing scheduling order.
+- [ ] Producer commit failures are distinguished from consumer T2 failures.
+- [ ] Brokers/outboxes/registries are tested separately when external delivery exists.
+- [ ] Exactly-once is never claimed from happy-path runs.
+- [ ] Test-owned workers/gates clean up within bounds.
+- [ ] Spring's executor is never shut down in per-method test cleanup.
+- [ ] `ApplicationModules.verify()` is wired into CI.
+- [ ] CI records correlation, phase, and last observed state for diagnostics.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Race giữa event và transaction commit** là lỗi **thứ tự xử lý**: producer có thể phát event khi row mới chỉ `flush`, chưa `commit`; consumer trong transaction khác có thể đọc quá sớm. `@Async @EventListener` không ràng buộc execution với commit, trong khi `@TransactionalEventListener(AFTER_COMMIT)` hoặc `@ApplicationModuleListener` giải quyết thời điểm dispatch phù hợp với luồng cần nguồn đã commit.
+**A race between an event and transaction commit** is an **ordering bug**: the producer can emit an event while the row is only `flush`ed and not `commit`ted, and a consumer on another transaction can read too early. `@Async @EventListener` does not bind execution to commit, whereas `@TransactionalEventListener(AFTER_COMMIT)` or `@ApplicationModuleListener` aligns dispatch timing for flows requiring committed sources.
 
-Một bài test đáng tin phải **giữ T1 mở có chủ đích sau publish**, đọc authoritative data bằng transaction độc lập, quan sát callback phase, release gate rồi chờ **T1 commit và T2 side effect** bằng hai oracle riêng. Kiểm chứng rollback sau publish, faulty-listener negative control, DB isolation và registry/outbox giúp tránh xanh giả. Kết hợp commit race integration với `@ApplicationModuleTest`, `ApplicationModules.verify()` và quality gate CI để ngăn **early dispatch, ghost event, mất publication và phụ thuộc module sai**.
-
+A trustworthy test must **deliberately hold T1 open after publish**, read authoritative data on an independent transaction, observe callback phases, release the gate, and then await **T1 commit and T2 side effects** using two distinct oracles. Verifying post-publish rollback, faulty-listener negative controls, DB isolation, and registries/outboxes prevents false positives. Combine commit-race integration tests with `@ApplicationModuleTest`, `ApplicationModules.verify()`, and CI quality gates to prevent **early dispatch, ghost events, lost publications, and illegal module dependencies**.
 
 
 

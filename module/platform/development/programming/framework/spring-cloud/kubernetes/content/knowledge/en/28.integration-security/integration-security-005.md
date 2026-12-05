@@ -1,98 +1,98 @@
-# Bảo vệ refresh endpoint khỏi yêu cầu trái phép
+# Protecting the Refresh Endpoint from Unauthorized Requests
 
-Refresh endpoint là một đường điều khiển của ứng dụng. Người được gọi nó có thể khiến ứng dụng đọc lại cấu hình, vô hiệu hóa các đối tượng trong refresh scope và phát sinh công việc tái tạo tài nguyên. Vì vậy, quyền gọi refresh cần được quản lý như một quyền vận hành có tác động tới hệ thống.
+The refresh endpoint is a control plane path of the application. Anyone allowed to invoke it can cause the application to reload configuration, invalidate objects in refresh scope, and trigger resource recreation work. Therefore, permission to call refresh must be managed as an operational privilege with system impact.
 
-Trong chương **Bảo mật tích hợp** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn bảo vệ đường refresh khi ứng dụng dùng ConfigMap, Secret và Configuration Watcher trên Kubernetes. DiscoveryClient giúp tìm instance, Spring Cloud LoadBalancer giúp chọn đích gọi; cả hai vẫn cần phối hợp với xác thực, phân quyền và giới hạn mạng.
+In the **Integration Security** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you on protecting the refresh path when an application uses ConfigMaps, Secrets, and Configuration Watcher on Kubernetes. DiscoveryClient helps find instances, and Spring Cloud LoadBalancer helps select call targets; both still need to work alongside authentication, authorization, and network restrictions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định ai được gọi refresh, gọi tới ứng dụng nào và qua đường mạng nào.
-- Phân biệt exposure của Actuator, xác thực HTTP, phân quyền nghiệp vụ vận hành và Kubernetes RBAC.
-- Viết cấu hình Spring Security giới hạn POST refresh cho một scope riêng.
-- Chọn cách xử lý CSRF phù hợp với client máy và client trình duyệt.
-- Giữ đường gọi hợp lệ của Watcher hoạt động sau khi siết bảo mật.
-- Kiểm chứng cả trường hợp bị từ chối lẫn việc áp dụng cấu hình thành công trên các Pod mục tiêu.
+- Identify who may invoke refresh, which applications they may call, and over which network path.
+- Distinguish Actuator exposure, HTTP authentication, operational authorization, and Kubernetes RBAC.
+- Write a Spring Security configuration restricting POST refresh to a dedicated scope.
+- Choose CSRF handling appropriate for machine clients versus browser clients.
+- Keep Watcher's valid call path working after tightening security.
+- Verify both denied requests and successful configuration application on target Pods.
 
-Ví dụ Java bên dưới dùng **Spring MVC, Spring Boot 3.5 và Spring Security 6.5** làm mốc minh họa. Dependency Spring Cloud và Spring Cloud Kubernetes phải thuộc release train tương thích. Với phiên bản khác hoặc WebFlux, kiểm tra API và cơ chế cấu hình tương ứng; không chép nguyên servlet filter chain vào ứng dụng reactive.
+The Java examples below use **Spring MVC, Spring Boot 3.5, and Spring Security 6.5** as an illustrative baseline. Spring Cloud and Spring Cloud Kubernetes dependencies must belong to a compatible release train. For other versions or WebFlux, check the corresponding APIs and configuration mechanisms; do not copy a servlet filter chain verbatim into a reactive application.
 
-## 1. Refresh tạo ra quyền lực gì?
+## 1. What Power Does Refresh Grant?
 
-Spring Cloud cung cấp `/actuator/refresh` để làm mới ngữ cảnh cấu hình và các bean thuộc refresh scope. Chức năng này khác với ghi một bộ giá trị tùy ý qua endpoint môi trường. Xem [Spring Cloud Context: Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+Spring Cloud provides `/actuator/refresh` to refresh the configuration context and refresh-scoped beans. This functionality differs from writing arbitrary values through the environment endpoint. See [Spring Cloud Context: Application Context Services](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Một lần gọi refresh không nhất thiết thay mọi bean ngay lập tức. Một số tài nguyên được dựng lại khi sử dụng lần tiếp theo. Tác động thực tế phụ thuộc thành phần được refresh và mã khởi tạo của ứng dụng.
+A refresh call does not necessarily replace every bean immediately. Some resources are rebuilt on next use. Actual impact depends on the refreshed components and the application's initialization code.
 
-Các tác động cần tính đến:
+Impacts to account for:
 
-| Tác động | Ví dụ rủi ro |
+| Impact | Example Risk |
 |---|---|
-| Thay đổi hành vi đang chạy | Luật nghiệp vụ hoặc ngưỡng xử lý đổi ngoài kế hoạch |
-| Tạo tải khởi tạo lại | Nhiều client, cache hoặc kết nối được dựng lại |
-| Kích hoạt nhiều lần liên tiếp | CPU, pool và dependency bị quá tải |
-| Đọc một nguồn cấu hình vừa bị sửa sai | Tính năng chuyển sang trạng thái không hợp lệ |
-| Trả về thông tin quản trị | Tên khóa thay đổi hoặc thông tin nội bộ xuất hiện ở nơi không phù hợp |
+| Changing live behavior | Business rules or processing thresholds change unexpectedly |
+| Triggering re-initialization load | Multiple clients, caches, or connections are rebuilt |
+| Repeated consecutive invocations | CPU, pools, and dependencies become overloaded |
+| Reading a misconfigured source just edited | Features enter an invalid state |
+| Returning administrative info | Changed key names or internal details appear in inappropriate places |
 
-Một kẻ gọi trái phép có thể không cần biết giá trị Secret để gây gián đoạn. Chỉ cần làm ứng dụng refresh liên tục cũng có thể tạo tải đáng kể.
+An unauthorized caller may not even need to know Secret values to cause disruption. Merely forcing the application to refresh repeatedly can generate substantial load.
 
-Ngược lại, bảo vệ refresh không thay thế bảo vệ nguồn cấu hình. Nếu một chủ thể được sửa ConfigMap nhạy cảm rồi hệ thống tự động áp dụng, việc khóa chặt HTTP endpoint vẫn không ngăn chủ thể đó tác động qua nguồn.
+Conversely, protecting refresh does not replace protecting configuration sources. If a subject is permitted to edit a sensitive ConfigMap and the system applies changes automatically, locking down the HTTP endpoint still does not stop that subject from impacting the system via the source.
 
-## 2. Tách các lớp quyền trước khi viết cấu hình
+## 2. Separate Permission Layers Before Writing Configuration
 
-Một thiết kế điển hình có các quan hệ sau:
+A typical design has the following relationships:
 
 ```mermaid
 flowchart LR
-    O[Người hoặc pipeline được phép sửa cấu hình] -->|Kubernetes API và RBAC| C[ConfigMap hoặc Secret]
+    O[Person or pipeline permitted to edit config] -->|Kubernetes API and RBAC| C[ConfigMap or Secret]
     C --> W[Configuration Watcher]
-    W -->|HTTPS hoặc mTLS và danh tính máy| M[Cổng management của ứng dụng]
-    M --> A[Xác thực và phân quyền refresh]
-    A --> R[Đọc lại nguồn và áp dụng cấu hình]
-    U[Client nghiệp vụ] --> G[Ingress hoặc gateway nghiệp vụ]
-    G --> B[Cổng nghiệp vụ]
+    W -->|HTTPS or mTLS and machine identity| M[Application management port]
+    M --> A[Refresh authentication and authorization]
+    A --> R[Reload source and apply configuration]
+    U[Business client] --> G[Business ingress or gateway]
+    G --> B[Business port]
 ```
 
-Mỗi lớp giải quyết một câu hỏi khác nhau:
+Each layer answers a different question:
 
-| Lớp | Câu hỏi được giải quyết | Điều nó không tự bảo đảm |
+| Layer | Question Answered | What It Does Not Guarantee by Itself |
 |---|---|---|
-| Actuator exposure | Endpoint có được cung cấp qua HTTP/JMX không? | Danh tính và quyền của người gọi |
-| NetworkPolicy/firewall | Nguồn mạng nào được kết nối tới cổng đích? | Scope HTTP của request |
-| TLS/mTLS | Kênh có được bảo vệ và có xác minh peer theo cấu hình không? | Quyền thực hiện refresh nếu chưa có policy tương ứng |
-| Spring Security | Request có danh tính hợp lệ và được phép refresh không? | Quyền sửa ConfigMap trên Kubernetes API |
-| Kubernetes RBAC | ServiceAccount/chủ thể được thao tác tài nguyên Kubernetes nào? | Quyền gọi URL HTTP thông thường của ứng dụng |
-| Bảo vệ nguồn cấu hình | Ai có thể thay đổi nội dung được áp dụng? | Ai được kích hoạt một lần refresh thủ công |
+| Actuator exposure | Is the endpoint exposed via HTTP/JMX? | Caller identity and permissions |
+| NetworkPolicy/firewall | Which network sources may connect to the target port? | HTTP scope of the request |
+| TLS/mTLS | Is the channel protected and peer verified as configured? | Permission to perform refresh without a matching policy |
+| Spring Security | Does the request carry a valid identity permitted to refresh? | Permission to edit ConfigMaps on the Kubernetes API |
+| Kubernetes RBAC | Which Kubernetes resources may the ServiceAccount/subject act on? | Permission to call normal application HTTP URLs |
+| Configuration source protection | Who can change the contents being applied? | Who can trigger a manual refresh |
 
-Không suy ra rằng Pod được đọc ConfigMap thì đương nhiên được gọi refresh. Request tới ứng dụng không tự đi qua bộ kiểm tra RBAC của Kubernetes API server.
+Do not deduce that a Pod allowed to read ConfigMaps is automatically allowed to call refresh. Requests to the application do not automatically pass through the Kubernetes API server's RBAC checks.
 
-`ClusterIP`, namespace riêng và tên endpoint khó đoán cũng không phải danh tính. Một Pod khác có thể biết địa chỉ hoặc tìm thấy nó qua discovery; khả năng kết nối vẫn phải được kiểm soát bằng các lớp phù hợp.
+`ClusterIP`, a separate namespace, and hard-to-guess endpoint names are not identities either. Another Pod may learn the address or discover it via service discovery; reachability must still be controlled by appropriate layers.
 
-## 3. Định nghĩa quyền refresh đủ hẹp
+## 3. Define a Narrow Enough Refresh Permission
 
-Trước khi cấu hình, ghi rõ hợp đồng vận hành. Ví dụ:
+Before configuring, write down the operational contract. Example:
 
 ```text
-Ứng dụng đích: order-service trong môi trường thử nghiệm
-Thao tác: POST tới refresh endpoint
-Danh tính máy hợp lệ: workload Configuration Watcher đã được đăng ký
-Issuer token: issuer được tổ chức tin cậy
+Target application: order-service in test environment
+Operation: POST to refresh endpoint
+Valid machine identity: registered Configuration Watcher workload
+Token issuer: organization-trusted issuer
 Audience: order-service-management
 Scope: config.refresh
-Client nghiệp vụ thông thường: không có quyền này
-Tần suất: hữu hạn, có audit và kiểm soát công việc trùng
+Standard business clients: do not have this permission
+Frequency: bounded, audited, and deduplicated
 ```
 
-Đây là chính sách ví dụ, không phải tên role hay scope mặc định của Spring Cloud Kubernetes.
+This is an example policy, not default role or scope names in Spring Cloud Kubernetes.
 
-Nên cấp danh tính riêng cho đường điều khiển cấu hình. Không dùng lại token của người dùng cuối hoặc một tài khoản quản trị có quyền ở mọi môi trường chỉ để gọi refresh.
+Issue a dedicated identity for the configuration control path. Do not reuse an end-user token or an admin account with access across every environment just to call refresh.
 
-Nếu một Watcher phục vụ nhiều ứng dụng, cân nhắc audience và phạm vi đích được cấp cho nó. Một token có quyền refresh mọi service trong mọi namespace làm tăng phạm vi ảnh hưởng khi credential bị lộ.
+If a single Watcher serves multiple applications, carefully consider the audiences and target scope granted to it. A token authorized to refresh every service in every namespace expands the blast radius if that credential is leaked.
 
-Scope chỉ có ý nghĩa khi authorization server kiểm soát việc cấp scope. Ví dụ Java trong bài giả định chỉ các client vận hành được phê duyệt mới nhận `config.refresh` cho audience quản trị của ứng dụng này. Nếu issuer còn cấp scope đó cho nhiều loại chủ thể, cần thêm chính sách client/workload tương ứng.
+Scopes are meaningful only when the authorization server controls scope issuance. The Java examples in this lesson assume only approved operational clients receive `config.refresh` for this application's management audience. If the issuer grants that scope to broader subject types, add corresponding client/workload policies.
 
-## 4. Giới hạn endpoint được cung cấp ra ngoài
+## 4. Restrict Exposed Endpoints
 
-Ứng dụng cần có Actuator và thành phần Spring Cloud cung cấp refresh endpoint. Với mô hình JWT bên dưới, cần thêm Spring Security và OAuth2 Resource Server, thường thông qua các starter tương ứng.
+The application needs Actuator and the Spring Cloud component providing the refresh endpoint. For the JWT model below, add Spring Security and OAuth2 Resource Server, typically via their respective starters.
 
-**Cấu hình minh họa cho ứng dụng đích:**
+**Illustrative configuration for the target application:**
 
 ```yaml
 server:
@@ -126,23 +126,23 @@ spring:
             - order-service-management
 ```
 
-Địa chỉ issuer là placeholder. Thay bằng issuer thật và cấu hình client nhận token theo hạ tầng danh tính của môi trường.
+The issuer address is a placeholder. Replace it with a real issuer and configure token-obtaining clients according to your environment's identity infrastructure.
 
-Exposure chỉ chọn những endpoint được đưa lên giao diện quản trị; nó không cấp hoặc kiểm tra quyền HTTP. Khi tự khai báo `SecurityFilterChain`, cần tự thiết lập đầy đủ các chain cần thiết. Xem [Actuator Endpoints của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+Exposure only selects which endpoints are published on the management interface; it does not grant or check HTTP permissions. When declaring a `SecurityFilterChain` yourself, configure all required chains completely. See [Spring Boot 3.5 Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Property `audiences` giúp kiểm tra claim `aud` của JWT, như mô tả trong [cấu hình Resource Server của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/web/spring-security.html#web.security.oauth2.server). Có chữ ký hợp lệ từ đúng issuer vẫn chưa đủ nếu token được phát hành cho một API khác.
+The `audiences` property validates the JWT `aud` claim, as described in [Spring Boot 3.5 Resource Server Configuration](https://docs.spring.io/spring-boot/3.5/reference/web/spring-security.html#web.security.oauth2.server). A valid signature from the right issuer is still insufficient if the token was issued for a different API.
 
-Cổng 9090 giúp tách đường quản trị khỏi cổng nghiệp vụ, nhưng chưa tự tạo kết nối mã hóa. Trước khi dùng bearer token, phải cấu hình HTTPS đúng trust/hostname hoặc một đường mesh/proxy bảo vệ kênh tương đương đã được xác minh. Không coi đoạn YAML trên là cấu hình TLS hoàn chỉnh.
+Port 9090 separates the management path from the business port, yet does not create an encrypted connection by itself. Before using bearer tokens, configure HTTPS with proper trust/hostname verification or an equivalent verified mesh/proxy channel protection mechanism. Do not treat the YAML snippet above as a complete TLS configuration.
 
-Giới hạn JMX exposure trong ví dụ chỉ áp dụng cho endpoint Actuator qua JMX. Nếu runtime còn bật các MBean hoặc cổng quản trị khác có khả năng kích hoạt thao tác tương tự, cần quản lý chúng riêng.
+The JMX exposure restriction in the example applies only to Actuator endpoints over JMX. If the runtime enables other MBeans or management ports capable of triggering similar operations, manage them separately.
 
-Không dùng `include: "*"` chỉ để chắc rằng refresh xuất hiện. Những endpoint như `env`, `configprops`, `heapdump`, `loggers` hoặc `shutdown` có mục đích và rủi ro khác nhau. Chỉ mở thêm khi có nhu cầu đã xác định và quyền truy cập phù hợp.
+Do not use `include: "*"` just to be sure refresh appears. Endpoints like `env`, `configprops`, `heapdump`, `loggers`, or `shutdown` carry distinct purposes and risks. Expose additional endpoints only when there is an identified need and proper access control.
 
-## 5. Phân quyền POST refresh bằng Spring Security
+## 5. Authorizing POST Refresh with Spring Security
 
-### 5.1. Ví dụ servlet filter chain
+### 5.1. Servlet Filter Chain Example
 
-Ví dụ dưới đây dành riêng cho API điều khiển dùng bearer token, không đăng nhập bằng form, không xác thực refresh bằng cookie/session và không dùng HTTP Basic cho đường này.
+The example below is tailored specifically for a control API using bearer tokens—without form login, without cookie/session refresh auth, and without HTTP Basic on this path.
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -198,22 +198,22 @@ public class ManagementSecurityConfiguration {
 }
 ```
 
-Chain thứ hai là fallback từ chối cho ví dụ tối thiểu chưa khai báo API nghiệp vụ. Khi tích hợp vào ứng dụng có API, thay nó bằng hoặc hợp nhất với chain nghiệp vụ đã thiết kế; mọi đường không thuộc Actuator vẫn phải có chính sách rõ ràng. Đừng chỉ thêm chain thứ nhất rồi để phần còn lại không được bảo vệ.
+The second chain is a deny-all fallback for a minimal example that declares no business APIs yet. When integrating into an application with APIs, replace or merge it with your designed business chain; all non-Actuator paths must still have explicit policies. Never add only the first chain and leave the rest unprotected.
 
-Spring Security chọn chain đầu tiên khớp request theo thứ tự. Một chain có matcher quá rộng đứng trước có thể làm chain quản trị không bao giờ được dùng. Xem [Java Configuration của Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html).
+Spring Security selects the first chain matching a request in order. An overly broad matcher placed earlier can prevent the management chain from ever being used. See [Spring Security 6.5 Java Configuration](https://docs.spring.io/spring-security/reference/6.5/servlet/configuration/java.html).
 
-### 5.2. Đọc các quyết định trong ví dụ
+### 5.2. Reading the Decisions in the Example
 
-- `EndpointRequest` khớp endpoint Actuator theo ID, giúp giảm lệ thuộc vào việc viết cứng đường dẫn `/actuator` trong matcher.
-- Chỉ GET health được cho phép không cần danh tính; health không trả chi tiết theo YAML.
-- Chỉ POST refresh đi qua quy tắc `SCOPE_config.refresh`.
-- Các request Actuator khác không được tự động cấp quyền chỉ vì token đã đăng nhập hợp lệ.
-- Chain quản trị dùng mô hình stateless; ví dụ không thiết lập form login hoặc HTTP Basic.
-- Ngoại lệ CSRF chỉ áp dụng cho matcher POST refresh trong mô hình bearer token đã nêu.
+- `EndpointRequest` matches Actuator endpoints by ID, reducing reliance on hardcoding the `/actuator` path in matchers.
+- Only GET health is permitted without an identity; health returns no details per the YAML config.
+- Only POST refresh passes through the `SCOPE_config.refresh` rule.
+- Other Actuator requests are not automatically permitted simply because a valid token was presented.
+- The management chain uses stateless mode; the example configures neither form login nor HTTP Basic.
+- The CSRF exemption applies strictly to the POST refresh matcher under the stated bearer-token model.
 
-Resource Server xác minh JWT và mặc định ánh xạ scope thành authority có tiền tố `SCOPE_`. Do đó scope `config.refresh` tương ứng `SCOPE_config.refresh` trong ví dụ. Xem [JWT Resource Server của Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html).
+Resource Server validates the JWT and by default maps scopes to authorities prefixed with `SCOPE_`. Thus, scope `config.refresh` corresponds to `SCOPE_config.refresh` in the example. See [Spring Security 6.5 JWT Resource Server](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html).
 
-Token có thể mang các claim minh họa sau; đây chỉ là payload mô tả, không phải token có thể sử dụng:
+A token might carry the following illustrative claims; this is only a descriptive payload, not a usable token:
 
 ```json
 {
@@ -224,94 +224,94 @@ Token có thể mang các claim minh họa sau; đây chỉ là payload mô tả
 }
 ```
 
-Token thật còn cần chữ ký hợp lệ và các giới hạn thời gian phù hợp. Không chấp nhận một chuỗi JSON chỉ vì có đủ các trường trên. `sub` ở ví dụ thể hiện danh tính minh họa; cách ánh xạ subject/client phải thống nhất với issuer của môi trường.
+A real token also requires a valid signature and appropriate time constraints. Never accept a JSON payload merely because it contains those fields. `sub` in the example represents an illustrative identity; subject/client mapping must align with your environment's issuer.
 
-Nếu tự cung cấp `JwtDecoder` hoặc converter, phải giữ các bước kiểm tra cần thiết như chữ ký, issuer, thời gian và audience. Đừng giả định mọi property auto-configuration vẫn còn hiệu lực khi bạn đã thay thế bean mặc định.
+If supplying a custom `JwtDecoder` or converter, preserve essential validation checks such as signature, issuer, timestamps, and audience. Do not assume all auto-configuration properties remain active once you replace the default bean.
 
-### 5.3. Authentication và authorization không phải cùng một kết quả
+### 5.3. Authentication and Authorization Are Not the Same Outcome
 
-Với cấu hình bearer token trong ví dụ, kỳ vọng chính là:
+With the bearer-token configuration in the example, the main expectations are:
 
-| Request | Kết quả dự kiến |
+| Request | Expected Outcome |
 |---|---|
-| POST refresh không có token | 401 |
-| Token sai chữ ký, hết hạn hoặc sai issuer/audience | 401 |
-| Token hợp lệ cho audience nhưng thiếu scope refresh | 403 |
-| Token có quyền refresh hợp lệ | Đi tới endpoint; thành công hay lỗi áp dụng phụ thuộc xử lý bên trong |
-| GET refresh | Không kích hoạt refresh; bị từ chối theo chain hoặc không có operation tương ứng |
+| POST refresh without token | 401 |
+| Token with invalid signature, expired, or wrong issuer/audience | 401 |
+| Valid token for audience but missing refresh scope | 403 |
+| Valid token with refresh permission | Reaches endpoint; success or failure of application depends on internal processing |
+| GET refresh | Does not trigger refresh; denied by chain or no matching operation |
 
-Một `401` thường chỉ ra vấn đề xác thực; một `403` có thể do phân quyền hoặc CSRF tùy mô hình. Reverse proxy, gateway hoặc chain khác có thể làm mã phản hồi khác đi, nên cần xem nơi sinh phản hồi thay vì chỉ nhìn mã.
+A `401` usually indicates an authentication issue; a `403` may indicate authorization or CSRF depending on the model. Reverse proxies, gateways, or other chains can alter status codes, so inspect which component produced the response instead of relying solely on the status code.
 
-Request được phép chưa chắc refresh thành công. Lỗi đọc cấu hình hoặc tái tạo tài nguyên có thể xảy ra sau khi qua bước authorization. Phân biệt audit “được chấp nhận” với kết quả “đã áp dụng”.
+An authorized request does not guarantee refresh succeeded. Errors reading configuration or recreating resources can happen after passing authorization. Distinguish an audit log showing "accepted" from the outcome "applied."
 
-## 6. Xử lý CSRF theo cách client xác thực
+## 6. Handling CSRF Based on Client Authentication
 
-### 6.1. Khi trình duyệt tự gửi credential
+### 6.1. When Browsers Send Credentials Automatically
 
-Nếu endpoint chấp nhận cookie/session, hoặc cơ chế credential mà trình duyệt tự gửi trong bối cảnh triển khai, một trang bên ngoài có thể lợi dụng danh tính của người đã đăng nhập để phát sinh request.
+If an endpoint accepts cookies/sessions, or credentials a browser attaches automatically in the deployment context, an external page can exploit a logged-in user's identity to trigger requests.
 
-Trong mô hình đó, giữ CSRF protection cho các thao tác thay đổi trạng thái và thiết kế client gửi CSRF token đúng cách. Không bỏ CSRF chỉ vì nhận một lỗi 403 từ POST.
+In that model, keep CSRF protection enabled for state-changing operations and design clients to send CSRF tokens properly. Do not disable CSRF merely because a POST returned 403.
 
-CORS cũng không thay thế CSRF hay phân quyền: việc trình duyệt cho phép đọc phản hồi khác với việc máy chủ có thực hiện request hay không.
+CORS also does not substitute for CSRF or authorization: whether the browser permits reading a response differs from whether the server executed the request.
 
-### 6.2. Khi client máy chủ động gửi bearer token
+### 6.2. When Machine Clients Explicitly Send Bearer Tokens
 
-Mẫu Java ở trên chỉ miễn CSRF cho POST refresh vì đường này được thiết kế cho client máy dùng bearer token trong header `Authorization`, không lấy danh tính từ cookie/session hoặc HTTP Basic.
+The Java sample above exempts only POST refresh from CSRF because this path is designed for machine clients passing bearer tokens in the `Authorization` header, not deriving identity from cookies/sessions or HTTP Basic.
 
-Ngoại lệ đó cần được xem lại nếu về sau ứng dụng thêm cơ chế xác thực khác cho cùng đường gọi. Chữ “stateless” riêng lẻ không chứng minh mọi dạng CSRF đều không còn liên quan.
+That exemption must be revisited if the application later adds another authentication mechanism to the same path. The word "stateless" alone does not prove every form of CSRF is irrelevant.
 
-Spring Security bảo vệ các unsafe method mặc định và hỗ trợ bỏ qua matcher cụ thể. Xem [CSRF của Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
+Spring Security protects unsafe methods by default and supports ignoring specific matchers. See [Spring Security 6.5 CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
 
-Không dùng `csrf.disable()` cho toàn ứng dụng chỉ để sửa một lời gọi Watcher. Tìm đúng lớp từ chối, xác định mô hình credential và chỉ điều chỉnh phạm vi cần thiết.
+Do not call `csrf.disable()` across the entire application just to fix a single Watcher call. Locate the exact rejecting layer, identify the credential model, and adjust only the necessary scope.
 
-## 7. Giữ Configuration Watcher gọi được qua đường có xác thực
+## 7. Keeping Configuration Watcher Calling Through an Authenticated Path
 
-### 7.1. Bảo vệ phía nhận chưa hoàn thành tích hợp
+### 7.1. Protecting the Receiving Side Alone Leaves Integration Incomplete
 
-Configuration Watcher có đường HTTP gửi POST tới refresh endpoint của các instance tìm được qua discovery; nó cũng hỗ trợ thông báo qua Spring Cloud Bus. Xem [tài liệu Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher has an HTTP path that sends POST requests to the refresh endpoint of instances found via discovery; it also supports notifications via Spring Cloud Bus. See [Configuration Watcher Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Khi phía ứng dụng bắt đầu đòi bearer token, một Watcher chỉ gửi POST không kèm credential sẽ bị từ chối. Cần hoàn thiện phía gọi trước khi coi tích hợp bảo mật là xong.
+Once the application starts requiring bearer tokens, a Watcher sending unauthenticated POSTs will be rejected. You must complete the caller side before considering security integration finished.
 
-Trong phiên bản đang sử dụng, kiểm tra cụ thể:
+For the version in use, check specifically:
 
-1. Client phát thông báo có hỗ trợ cơ chế auth cần dùng không?
-2. Credential được lấy, thay mới và gắn vào từng request ở đâu?
-3. Client xác minh TLS/hostname thế nào khi discovery trả địa chỉ instance?
-4. Lỗi 401/403 được ghi nhận và dừng thử lại theo chính sách nào?
-5. Cổng và đường management thực tế có khớp thông tin Watcher dùng không?
+1. Does the notification-sending client support the required authentication mechanism?
+2. Where are credentials fetched, renewed, and attached to each request?
+3. How does the client verify TLS/hostnames when discovery returns instance addresses?
+4. How are 401/403 errors logged, and under what policy do retries stop?
+5. Do the actual management port and path match what Watcher uses?
 
-Không tự đặt một property giả như “watcher refresh token” rồi coi đó là tính năng có sẵn. Khả năng tùy biến phụ thuộc phiên bản và HTTP implementation.
+Do not invent a fake property like "watcher refresh token" and assume it is a built-in feature. Customization capabilities depend on the version and HTTP implementation.
 
-### 7.2. Các phương án triển khai
+### 7.2. Implementation Options
 
-| Phương án | Phần cần triển khai hoặc xác minh |
+| Option | Part to Implement or Verify |
 |---|---|
-| Tùy biến HTTP client/image của Watcher | Lấy token ngắn hạn, cache có giới hạn, renew và gắn header đúng mỗi đích |
-| Mesh có mTLS và authorization theo workload | Xác thực workload và quyền gọi đúng phương thức/path, chống đi vòng qua proxy |
-| Adapter/proxy refresh chuyên dụng | Xác thực đầu vào, giới hạn đích và dùng danh tính được cấp quyền cho đầu ra |
-| Spring Cloud Bus thay đường HTTP | Bảo vệ broker, quyền publish/consume và phạm vi event; xem lại nhu cầu mở HTTP refresh |
+| Customize Watcher's HTTP client/image | Fetch short-lived tokens, cache boundedly, renew, and attach headers per target |
+| Mesh with mTLS and workload authorization | Authenticate workloads and authorize exact method/path, preventing proxy bypass |
+| Dedicated refresh adapter/proxy | Authenticate inbound calls, restrict targets, and use an authorized identity outbound |
+| Spring Cloud Bus instead of HTTP | Secure broker, publish/consume permissions, and event scope; review need to expose HTTP refresh |
 
-Chọn một kiến trúc nhất quán. Ví dụ, nếu ứng dụng vẫn giữ yêu cầu JWT như phần 5, chỉ bật mTLS ở mesh chưa tự làm ứng dụng nhận được JWT. Cần ánh xạ/phát credential phù hợp hoặc chuyển sang policy ứng dụng khác đã thiết kế đầy đủ.
+Choose a consistent architecture. For example, if the application retains the JWT requirement from Section 5, enabling mTLS in a mesh alone does not automatically give the application a JWT. You must map/issue appropriate credentials or switch to another fully designed application policy.
 
-Một proxy gắn token cho mọi request vô danh không tạo ra đường bảo vệ hữu ích. Nó phải xác thực/giới hạn nguồn gọi, khóa đích được phép và không cho caller chỉ định tùy ý URL quản trị. Nếu không, proxy có thể trở thành bên thực hiện thao tác đặc quyền thay cho người không có quyền.
+A proxy that attaches tokens to any anonymous request does not create meaningful protection. It must authenticate/restrict caller sources, lock down allowed targets, and prevent callers from specifying arbitrary management URLs. Otherwise, the proxy becomes a confused deputy performing privileged actions for unauthorized callers.
 
-Đối với OAuth2 client credentials, dùng danh tính máy riêng và quyền đủ hẹp. Kubernetes ServiceAccount token không mặc nhiên là access token của issuer trong ví dụ; không gửi token dùng cho Kubernetes API sang ứng dụng rồi mong nó có scope `config.refresh`.
+For OAuth2 client credentials, use a dedicated machine identity with sufficiently narrow permissions. A Kubernetes ServiceAccount token is not automatically an access token from the example's issuer; do not send a Kubernetes API token to the application expecting it to carry the `config.refresh` scope.
 
-Nếu discovery đưa ra Pod IP còn chứng thư chỉ có DNS của Service, phải giải quyết định danh TLS theo kiến trúc. Không tắt xác minh hostname để khiến lời gọi “chạy được”.
+If discovery returns Pod IPs while certificates only contain the Service DNS name, resolve TLS identity architecturally. Do not disable hostname verification just to make calls "work."
 
-### 7.3. Nhiều Pod cần kiểm chứng từng đích
+### 7.3. Multiple Pods Require Per-Target Verification
 
-Một request qua Kubernetes Service hoặc một client LoadBalancer thông thường thường được chuyển tới một instance. Nó không chứng minh mọi Pod đã áp dụng cấu hình.
+A single request through a Kubernetes Service or a typical client LoadBalancer usually reaches only one instance. It does not prove every Pod has applied the configuration.
 
-Đường thông báo hợp lệ phải đảm bảo tập instance cần refresh được xử lý theo cơ chế đã chọn. Ghi nhận instance đích và revision đã áp dụng bằng tín hiệu an toàn, thay vì chỉ kiểm tra một lần gọi qua Service trả về 200.
+A valid notification path must ensure all target instances requiring refresh are processed via the selected mechanism. Record target instances and applied revisions using safe signals rather than merely checking that a single call through a Service returned 200.
 
-Khi dùng Bus, không coi việc khóa HTTP refresh là đã khóa mọi đường làm mới. Quyền phát thông điệp refresh vào broker cũng là quyền điều khiển và cần được giới hạn tương ứng.
+When using Bus, do not assume locking down HTTP refresh locks down all refresh paths. Permission to publish refresh messages onto the broker is also a control privilege and must be restricted accordingly.
 
-## 8. Giới hạn đường mạng bằng Kubernetes NetworkPolicy
+## 8. Restricting Network Paths with Kubernetes NetworkPolicy
 
-Tách management port giúp viết quy tắc cổng rõ hơn. Ví dụ dưới đây chọn Pod ứng dụng trong namespace `apps`, cho management từ Watcher trong `platform-ops` và cổng nghiệp vụ từ gateway riêng.
+Separating the management port makes port rules clearer. The example below selects application Pods in namespace `apps`, allowing management access from Watcher in `platform-ops` and business port access from a dedicated gateway.
 
-**Manifest minh họa cần điều chỉnh theo namespace, label và cổng thực tế:**
+**Illustrative manifest that must be adapted to actual namespaces, labels, and ports:**
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -348,159 +348,159 @@ spec:
           port: 8080
 ```
 
-Hai selector cùng một phần tử `from` tạo điều kiện giao: Pod phải có label phù hợp và thuộc namespace phù hợp. Nếu tách chúng thành hai phần tử riêng, phạm vi cho phép sẽ khác.
+Two selectors inside one `from` item create an AND condition: the Pod must match both the labels and the namespace. Splitting them into two separate list items produces a different allowed scope.
 
-NetworkPolicy cần plugin mạng thực thi; các policy có tác dụng cộng gộp, nên một policy khác có thể mở thêm lưu lượng. Nó không lọc URL HTTP. Xem [Network Policies của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy requires a network plugin to enforce it; policies are additive, so another policy can open additional traffic. It does not filter HTTP URLs. See [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Vì vậy, rà soát cả policy đang áp dụng và đường vào của ứng dụng. Nếu management và nghiệp vụ cùng một cổng, NetworkPolicy không thể tự phân biệt `/orders` với `/actuator/refresh`.
+Therefore, review all active policies and application ingress paths. If management and business traffic share one port, NetworkPolicy cannot distinguish `/orders` from `/actuator/refresh`.
 
-Nếu phía gọi còn có egress policy, cần cho phép đúng đường ra và các phụ thuộc danh tính/DNS cần dùng. Kiểm chứng health probes, giám sát và đường vận hành theo CNI thực tế; không sửa bằng cách mở toàn bộ management port cho mọi namespace.
+If the caller also has an egress policy, allow the required outbound path and needed identity/DNS dependencies. Verify health probes, monitoring, and operational paths according to the actual CNI; do not fix issues by opening the management port to every namespace.
 
-Label trong policy là công cụ chọn workload. Quyền tạo Pod, đổi template/label hoặc triển khai workload vào namespace được tin cậy cũng cần được kiểm soát. Danh tính mật mã và authorization ứng dụng vẫn bảo vệ thêm khi nguồn mạng nằm trong vùng được phép.
+Labels in policies are workload selectors. Permissions to create Pods, modify templates/labels, or deploy workloads into trusted namespaces must also be controlled. Cryptographic identity and application authorization still provide defense-in-depth when network sources lie within allowed zones.
 
-Không đưa management port vào public Ingress hoặc một Service công khai ngoài ý muốn. Dù public gateway đã chặn đường Actuator, vẫn kiểm tra đường Service, Pod IP, một gateway khác và cổng quản trị riêng để tránh đi vòng.
+Do not expose the management port through a public Ingress or an unintended public Service. Even if the public gateway blocks Actuator paths, inspect direct Service paths, Pod IPs, secondary gateways, and the separate management port to prevent bypasses.
 
-## 9. Bảo vệ nguồn cấu hình và các danh tính liên quan
+## 9. Protecting Configuration Sources and Related Identities
 
-Đường refresh được bảo vệ cần đi cùng chuỗi nguồn đáng tin:
+A protected refresh path must pair with a trustworthy source chain:
 
 ```text
-Quyền sửa ConfigMap/Secret
-    → quyền gắn nhãn hoặc chọn ứng dụng nhận thông báo
-    → danh tính bộ phát thông báo
-    → quyền gọi refresh tại ứng dụng
-    → quyền ứng dụng đọc nguồn
+Permission to modify ConfigMap/Secret
+    → permission to label or select notified applications
+    → identity of notification sender
+    → permission to call refresh on the application
+    → permission for application to read the source
 ```
 
-ServiceAccount của Watcher chỉ cần quyền phù hợp với tài nguyên và namespace nó thực sự theo dõi, cùng nhu cầu discovery của implementation. Không gộp quyền sửa cấu hình vào danh tính chỉ có nhiệm vụ quan sát và thông báo nếu không có lý do cụ thể.
+Watcher's ServiceAccount needs only permissions matching the resources and namespaces it actually watches, plus discovery needs of the implementation. Do not bundle config-modification permissions into an identity tasked solely with observing and notifying without a specific reason.
 
-Tương tự, không cấp quyền đọc Secret cho mọi workload chỉ vì một Watcher có theo dõi Secret. Mỗi workload cần quyền theo đường tiêu thụ của nó.
+Similarly, do not grant Secret read access to every workload just because a Watcher watches Secrets. Each workload needs permissions aligned with its own consumption path.
 
-Đặc biệt, ai được sửa label/annotation quyết định tập đích nhận refresh có thể làm phạm vi tác động thay đổi. Cần quản lý quyền cập nhật những đối tượng đó cùng quyền cập nhật nội dung.
+In particular, anyone allowed to edit labels/annotations that determine refresh target selection can alter the blast radius. Manage update rights on those metadata fields alongside content update rights.
 
-Các giá trị bảo mật gốc như trusted issuer, audience, policy cấp scope và trust store phải nằm dưới quy trình thay đổi phù hợp. Tránh để một nguồn cấu hình ít tin cậy có thể làm ứng dụng tự nới lỏng quy tắc bảo vệ đường điều khiển.
+Root security settings such as trusted issuer, audience, scope-granting policy, and trust stores must remain under appropriate change control. Avoid allowing a lower-trust configuration source to let the application relax control-path security rules.
 
-Refresh endpoint chuẩn được dùng để kích hoạt đọc lại nguồn; không biến nó thành một API tùy ý nhận giá trị cấu hình từ body request mà bỏ qua quy trình validate, phân quyền và audit nguồn.
+The standard refresh endpoint triggers source reloading; do not turn it into an arbitrary API accepting configuration values directly from request bodies while bypassing source validation, authorization, and auditing.
 
-## 10. Hạn chế lạm dụng từ cả danh tính hợp lệ
+## 10. Limiting Abuse Even from Valid Identities
 
-Token đúng quyền vẫn có thể bị dùng quá mức do lỗi tự động hóa hoặc credential bị lộ. Thêm hạn mức ở các tầng có khả năng thực thi:
+A properly authorized token can still be overused due to automation bugs or credential leakage. Add limits at every enforceable layer:
 
-- Giới hạn tần suất request refresh theo danh tính và ứng dụng đích.
-- Gộp sự kiện trùng hoặc bỏ qua trạng thái cấu hình đã áp dụng.
-- Chỉ cho một tác vụ áp dụng cấu hình chạy trong mỗi Pod khi cần.
-- Giới hạn việc tái tạo tài nguyên nặng và thời gian chờ.
-- Đặt backoff/retry hữu hạn cho bộ phát thông báo.
+- Rate-limit refresh requests per caller identity and target application.
+- Coalesce duplicate events or skip already-applied configuration states.
+- Allow only one configuration-application task per Pod to run at a time when needed.
+- Bound heavy resource recreation and timeouts.
+- Configure finite backoff/retries on the notification sender.
 
-Những khả năng trên là thiết kế hoặc cấu hình bổ sung; không mặc định rằng chỉ thêm Spring Security đã có rate limiter và hàng đợi refresh.
+These capabilities require additional design or configuration; do not assume adding Spring Security alone includes rate limiters and refresh queues.
 
-Với lỗi 401/403, retry nhanh liên tục thường không giúp. Token hết hạn có thể dẫn đến một lần lấy token mới theo chính sách; token sai scope hoặc sai audience cần sửa cấu hình/cấp quyền, thay vì tăng số lần gọi.
+On 401/403 errors, rapid continuous retries usually do not help. Expired tokens should trigger fetching a new token per policy; wrong scope or wrong audience requires fixing configuration/grants rather than increasing call volume.
 
-Bearer token có thể bị sử dụng lại trong thời gian còn hiệu lực nếu bị lấy cắp. Token ngắn hạn giảm cửa sổ ảnh hưởng nhưng không tự chống replay; nếu yêu cầu cao hơn, cân nhắc credential ràng buộc với client hoặc workload identity phù hợp và khả năng thực thi của hạ tầng.
+Bearer tokens can be replayed while still valid if stolen. Short-lived tokens shrink the exposure window but do not inherently stop replay; if stronger guarantees are needed, consider client-bound credentials or appropriate workload identities supported by your infrastructure.
 
-Khi thu hồi credential, tính đến việc JWT được xác minh cục bộ có thể còn hợp lệ đến khi hết hạn. Quy trình xử lý sự cố cần chỉ rõ cách dừng nguồn gọi, thu hồi quyền, thay credential và xác minh hệ thống đã ngừng chấp nhận đường gọi bị ảnh hưởng.
+When revoking credentials, account for locally verified JWTs remaining valid until expiration. Incident response procedures must specify how to halt callers, revoke permissions, rotate credentials, and verify the system stops accepting affected calls.
 
-## 11. Audit đủ để truy vết mà không làm lộ dữ liệu
+## 11. Auditing Enough to Trace Without Leaking Data
 
-Một bản ghi audit nên giúp trả lời:
+An audit record should help answer:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Thời điểm và request/correlation ID | Liên kết các bước gọi |
-| Danh tính đã xác thực | Ai được nhận diện là caller |
-| Ứng dụng và instance đích | Phạm vi bị tác động |
-| Kết quả xác thực/phân quyền | Không có danh tính, thiếu quyền hoặc được chấp nhận |
-| Kết quả xử lý refresh | Áp dụng thành công, không đổi hoặc thất bại |
-| Revision cấu hình an toàn | Trạng thái được áp dụng nếu có thể xác định |
-| Thời lượng và loại lỗi | Phân tích tải và lỗi tích hợp |
+| Timestamp and request/correlation ID | Correlates call steps |
+| Authenticated identity | Who was identified as the caller |
+| Target application and instance | Affected scope |
+| Authentication/authorization outcome | Unauthenticated, unauthorized, or accepted |
+| Refresh processing outcome | Applied successfully, unchanged, or failed |
+| Safe configuration revision | Applied state if determinable |
+| Duration and error category | Analyzes load and integration errors |
 
-Không log toàn bộ JWT, header `Authorization`, cookie, credential của client hoặc payload Secret. Nội dung phản hồi refresh cũng có thể chứa thông tin về khóa cấu hình; tránh sao chép nguyên phản hồi vào log dùng chung nếu không cần.
+Do not log full JWTs, `Authorization` headers, cookies, client credentials, or Secret payloads. Refresh response bodies can also reveal configuration key info; avoid copying raw responses into shared logs unnecessarily.
 
-Thông tin caller chỉ đáng tin sau khi đã xác thực. Không tin một header `X-User` hoặc `X-Config-Revision` do caller tự gửi nếu chưa có cơ chế xác minh và ràng buộc phù hợp.
+Caller details are trustworthy only after authentication. Do not trust caller-supplied headers like `X-User` or `X-Config-Revision` without proper verification and binding mechanisms.
 
-Không mặc định framework đã tự audit đầy đủ cả lần bị từ chối và kết quả áp dụng. Có thể cần cấu hình event listener, filter hoặc instrumentation riêng. Một filter chỉ nhìn mã HTTP không luôn biết mọi tài nguyên đã hội tụ về revision nào.
+Do not assume the framework automatically audits all denials and application outcomes sufficiently. You may need custom event listeners, filters, or instrumentation. A filter seeing only HTTP status codes does not always know which revision all resources converged onto.
 
-Metric nên dùng nhãn có tập giá trị hữu hạn như ứng dụng, loại kết quả và loại lỗi. Đặt request ID hoặc revision chi tiết trong log/traces có kiểm soát, tránh tăng số chuỗi thời gian không giới hạn.
+Metrics should use bounded-cardinality labels such as application, outcome category, and error type. Keep detailed request IDs or revisions in controlled logs/traces to avoid unbounded time-series growth.
 
-## 12. Thực hành kiểm chứng cả chặn và cho phép
+## 12. Practice Verifying Both Blocks and Permits
 
-Thực hiện trong namespace thử nghiệm với cấu hình không nhạy cảm. Chuẩn bị:
+Conduct this in a test namespace using non-sensitive configuration. Prepare:
 
-- Ứng dụng có ít nhất hai Pod và một giá trị cấu hình đơn giản có thể quan sát an toàn.
-- Issuer kiểm thử cùng các token hợp lệ, thiếu scope, sai audience và hết hạn.
-- Một nguồn gọi nằm trong vùng mạng được phép và một nguồn ngoài vùng đó.
-- Watcher hoặc phương án phát thông báo đã hoàn thiện đường xác thực.
-- Audit/metric hoặc log an toàn để xác định có xảy ra áp dụng cấu hình hay không.
+- An application with at least two Pods and a simple, safely observable configuration value.
+- A test issuer along with valid, missing-scope, wrong-audience, and expired tokens.
+- One caller source within the permitted network zone and one outside it.
+- A Watcher or notification mechanism with its authentication path completed.
+- Audit/metrics or safe logs to confirm whether configuration application occurred.
 
-Các lệnh dưới đây là ví dụ Bash cho người thực hành. `ADMIN_URL` là URL management nội bộ dùng HTTPS với chứng thư hợp lệ; `CA_CERT` là đường dẫn CA tin cậy. Các tệp header được công cụ credential chuẩn bị, chỉ chứa header bearer tương ứng và có quyền đọc phù hợp; không đưa token thật vào tài liệu.
+The commands below are Bash examples for practitioners. `ADMIN_URL` is the internal management URL using HTTPS with a valid certificate; `CA_CERT` is the trusted CA path. Header files are prepared by a credential helper, contain only the corresponding bearer header with proper read permissions; do not embed real tokens in documentation.
 
-### 12.1. Không có credential phải bị từ chối
+### 12.1. Requests Without Credentials Must Be Rejected
 
-Từ nguồn mạng được phép:
+From an allowed network source:
 
 ```bash
 curl --silent --show-error --include   --cacert "$CA_CERT"   --request POST   "$ADMIN_URL/actuator/refresh"
 ```
 
-Với mô hình mẫu, kỳ vọng 401. Đồng thời xác nhận không có tác vụ áp dụng cấu hình được kích hoạt. Nếu request không tới ứng dụng do policy mạng, đó là bằng chứng của lớp mạng, chưa kiểm chứng quy tắc HTTP.
+With the sample model, expect 401. Also confirm no configuration-application task was triggered. If the request never reaches the application due to network policy, that proves the network layer, not the HTTP rules yet.
 
-### 12.2. Token hợp lệ nhưng thiếu quyền phải bị từ chối
+### 12.2. Valid Tokens Missing Permissions Must Be Rejected
 
-Dùng token đúng issuer, audience và thời hạn nhưng không có scope refresh:
+Use a token with the right issuer, audience, and validity period, but lacking the refresh scope:
 
 ```bash
 curl --silent --show-error --include   --cacert "$CA_CERT"   --header "@$NO_SCOPE_HEADER_FILE"   --request POST   "$ADMIN_URL/actuator/refresh"
 ```
 
-Kỳ vọng 403 ở cấu hình mẫu và không có refresh thực sự. Lượt thử này chứng minh bước phân quyền, khác lượt thử dùng token đã hỏng hoặc hết hạn.
+Expect 403 in the sample configuration and no actual refresh. This test proves the authorization step, distinct from testing a malformed or expired token.
 
-Thử riêng token sai audience, sai issuer hoặc hết hạn. Chúng phải không được xác thực thành danh tính có quyền. Ghi nhận nơi sinh lỗi nếu proxy trả mã khác.
+Test wrong-audience, wrong-issuer, and expired tokens separately. They must not authenticate into an authorized identity. Record which layer generated the error if a proxy returns a different status code.
 
-### 12.3. Credential đúng nhưng nguồn mạng sai
+### 12.3. Valid Credentials from Wrong Network Source
 
-Từ Pod ngoài vùng được phép, thử kết nối tới management port theo quy trình kiểm thử. Nếu NetworkPolicy đang chặn, có thể thấy timeout hoặc từ chối kết nối tùy môi trường; không mong một mã 403 HTTP từ lớp chưa nhận request.
+From a Pod outside the permitted zone, attempt connecting to the management port per test procedure. If NetworkPolicy is blocking traffic, expect a timeout or connection refusal depending on environment; do not expect an HTTP 403 from a layer that never received the request.
 
-Không dùng `kubectl port-forward` làm bằng chứng duy nhất cho NetworkPolicy giữa hai Pod. Đường truy cập đó có đặc điểm khác đường lưu lượng mà policy cần kiểm soát.
+Do not use `kubectl port-forward` as sole proof of NetworkPolicy between two Pods. That access path has different characteristics than the traffic flow the policy is meant to control.
 
-### 12.4. Đường hợp lệ phải áp dụng được cấu hình
+### 12.4. Valid Path Must Apply Configuration
 
-Thay một giá trị không nhạy cảm trong nguồn được phép, rồi gọi bằng danh tính refresh:
+Change a non-sensitive value in an allowed source, then invoke with the refresh identity:
 
 ```bash
 curl --silent --show-error --include   --cacert "$CA_CERT"   --header "@$REFRESH_HEADER_FILE"   --request POST   "$ADMIN_URL/actuator/refresh"
 ```
 
-Kỳ vọng request được chấp nhận và ứng dụng áp dụng đúng giá trị qua cơ chế refresh đã triển khai. Không chỉ kiểm tra status 200: quan sát revision hoặc hành vi thực tế của instance đích.
+Expect the request to be accepted and the application to apply the new value via the deployed refresh mechanism. Do not check only status 200: observe the target instance's actual revision or behavior.
 
-Tiếp theo kích hoạt đường Watcher thật, kiểm tra nó dùng đúng credential, gọi tới đúng cổng/path và tập Pod cần hội tụ đã áp dụng cấu hình. Nếu thao tác thủ công hoạt động nhưng Watcher gặp 401, phần phía gọi vẫn chưa hoàn thành.
+Next, trigger the real Watcher path, verify it uses the right credential, calls the right port/path, and all Pods requiring convergence apply the configuration. If manual calls work while Watcher gets 401, the caller side is still incomplete.
 
-Khi không có thay đổi hiệu dụng, phản hồi thành công hoặc danh sách khóa trống không chứng minh có lỗi; cần đối chiếu trạng thái đích và audit.
+When there is no effective change, a success response or empty key list does not prove an error; verify target state and audit records.
 
-### 12.5. Kiểm tra đường đi vòng và tác động tới sức khỏe Pod
+### 12.5. Checking Bypass Paths and Impact on Pod Health
 
-| Lượt kiểm tra | Điều cần chứng minh |
+| Check | What to Prove |
 |---|---|
-| Public Ingress/gateway | Không mở thêm một đường refresh ngoài chủ ý |
-| Địa chỉ Service và Pod IP | Không bỏ qua policy khi đi thẳng tới instance |
-| Management base path hoặc cổng tùy biến | Quy tắc bảo vệ vẫn áp dụng đúng |
-| GET refresh và các method không được cấp | Không kích hoạt thao tác làm mới |
-| Endpoint quản trị khác | Không vô tình được mở bởi matcher quá rộng |
-| Token bị thay mới/rotation | Đường hợp lệ tiếp tục hoạt động và credential cũ được xử lý theo chính sách |
-| Health/readiness/liveness | Probes cần thiết vẫn truy cập được, không làm Pod restart do lỗi auth |
-| Bus hoặc JMX nếu có | Không còn đường điều khiển khác chưa được quản lý |
+| Public Ingress/gateway | Does not inadvertently expose a refresh path |
+| Service address and Pod IP | Policy is not bypassed when calling an instance directly |
+| Custom management base path or port | Protection rules still apply properly |
+| GET refresh and unpermitted methods | Do not trigger refresh operations |
+| Other management endpoints | Not accidentally opened by an overly broad matcher |
+| Token replacement/rotation | Valid path keeps working and old credentials are handled per policy |
+| Health/readiness/liveness | Required probes remain reachable without causing Pod restarts due to auth errors |
+| Bus or JMX if present | No unmanaged control paths remain |
 
-Những bước này dành cho bài thực hành; chúng không khẳng định bộ môi trường, token hoặc policy đã được tạo sẵn.
+These steps are for hands-on practice; they do not imply the environment, tokens, or policies are pre-created.
 
-## 13. Chẩn đoán lỗi tích hợp mà không nới quyền tùy tiện
+## 13. Diagnosing Integration Errors Without Arbitrarily Relaxing Permissions
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Direction to Fix |
 |---|---|---|
-| Watcher nhận 401 | Không gửi token, token hết hạn, sai issuer/audience hoặc xác minh khóa lỗi | Sửa phía lấy/gắn credential và trust |
-| Token hợp lệ nhận 403 | Thiếu authority, chain khớp sai hoặc CSRF theo mô hình | Xác định thành phần từ chối trước khi đổi policy |
-| Kết nối management timeout | NetworkPolicy, sai cổng, route hoặc TLS/proxy | Kiểm tra từng chặng từ nguồn hợp lệ |
-| TLS hostname không hợp lệ | Discovery trả địa chỉ không khớp định danh chứng thư | Sửa đường định danh/chứng thư, giữ kiểm tra TLS |
-| POST trả thành công nhưng cấu hình không đổi | Nguồn chưa cập nhật, bean không refresh như kỳ vọng hoặc chỉ một Pod được gọi | Kiểm tra đường nạp và trạng thái từng instance |
-| Bảo mật refresh xong nhưng Pod mất Ready | Probe dùng cổng/path bị chặn hoặc chain health không đúng | Điều chỉnh đúng đường probe, không mở toàn Actuator |
-| Endpoint không tồn tại | Thiếu thành phần cung cấp endpoint, exposure/access hoặc path sai | Xác minh khả năng cung cấp endpoint và cấu hình phiên bản |
+| Watcher gets 401 | Token missing, expired, wrong issuer/audience, or key verification error | Fix caller credential retrieval/attachment and trust |
+| Valid token gets 403 | Missing authority, wrong chain match, or CSRF per model | Identify the rejecting component before changing policy |
+| Management connection times out | NetworkPolicy, wrong port, routing, or TLS/proxy | Inspect each hop from a valid source |
+| Invalid TLS hostname | Discovery returns an address not matching certificate identity | Fix identity/certificate path; keep TLS verification enabled |
+| POST succeeds but config unchanged | Source not updated, bean not refreshing as expected, or only one Pod hit | Check loading path and per-instance state |
+| Pod loses Ready after securing refresh | Probe uses blocked port/path or broken health chain | Fix probe path specifically; do not open all of Actuator |
+| Endpoint does not exist | Missing endpoint provider component, exposure/access, or wrong path | Verify endpoint availability and version configuration |
 
-Nếu không cần cập nhật cấu hình tại chỗ, có thể chọn triển khai cấu hình theo phiên bản và rolling update, rồi không cung cấp HTTP refresh. Khi cần refresh, thiết kế phải giữ được hai điều cùng lúc: yêu cầu không có quyền không tạo ra tác động, và danh tính được cấp quyền vẫn cập nhật được đúng cấu hình trên đúng các Pod mục tiêu.
+If in-place configuration updates are unnecessary, you can choose versioned configuration deployments with rolling updates and avoid exposing HTTP refresh altogether. When refresh is needed, the design must uphold both guarantees simultaneously: unauthorized requests produce no effect, and authorized identities reliably update the right configuration on the exact target Pods.

@@ -1,135 +1,135 @@
-# Kiểm tra khả năng tương thích với phiên bản Kubernetes API
+# Checking Compatibility With the Kubernetes API Version
 
-## Mục tiêu và tình huống thực tế
+## Objective and Real-World Scenario
 
-Một ứng dụng Spring Boot vẫn khởi động sau khi cluster Kubernetes được nâng cấp, nhưng `DiscoveryClient` trả danh sách rỗng, Configuration Watcher không còn nhận thay đổi hoặc client liên tục mở lại watch. Để kết luận có vấn đề tương thích, cần biết **ứng dụng gọi API nào, bằng client nào, với danh tính nào và hành vi mong đợi là gì**.
+A Spring Boot application still starts after a Kubernetes cluster upgrade, yet `DiscoveryClient` returns an empty list, Configuration Watcher stops receiving changes, or the client continuously reopens its watch. To conclude whether there is a compatibility issue, you must know **which API the application calls, with which client, under which identity, and what the expected behavior is**.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, phạm vi kiểm tra gồm discovery, đọc ConfigMap/Secret, Spring Cloud LoadBalancer, Configuration Watcher và các thao tác quan sát Pod mà ứng dụng thực sự bật. Không cần cấp quyền hoặc kiểm thử mọi resource Kubernetes cho một ứng dụng chỉ sử dụng một phần các tính năng này.
+In the **SPRING_CLOUD_KUBERNETES** module, the verification scope covers discovery, reading ConfigMaps/Secrets, Spring Cloud LoadBalancer, Configuration Watcher, and Pod observation operations that the application actually enables. There is no need to grant permissions for or test every Kubernetes resource for an application that uses only a subset of these features.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản cluster, phiên bản API resource và phiên bản Java client.
-- Kiểm kê API mà cấu hình Spring Cloud Kubernetes đang sử dụng.
-- Kiểm tra discovery của API server, quyền ServiceAccount và request thực tế.
-- Phân biệt API bị loại bỏ với lỗi xác thực, RBAC, schema hoặc watch.
-- Thiết lập bằng chứng đủ để quyết định triển khai lên cluster mục tiêu.
+- Distinguish between cluster version, API resource version, and Java client version.
+- Inventory the APIs used by the active Spring Cloud Kubernetes configuration.
+- Verify API server discovery, ServiceAccount permissions, and actual requests.
+- Distinguish removed APIs from authentication, RBAC, schema, or watch errors.
+- Establish sufficient evidence to decide whether to deploy to the target cluster.
 
-Các ví dụ lệnh dùng PowerShell và kubectl. Namespace `compat-lab`, ứng dụng gọi `catalog-client` và Service đích `catalog-api` là tên minh họa; thay chúng theo môi trường kiểm thử của bạn.
+The command examples use PowerShell and `kubectl`. The namespace `compat-lab`, the calling application `catalog-client`, and the target Service `catalog-api` are illustrative names; replace them according to your test environment.
 
-## 1. Phân biệt các lớp phiên bản
+## 1. Distinguishing Version Layers
 
-### 1.1. Phiên bản cluster không phải apiVersion của resource
+### 1.1. Cluster Version Is Not the Resource apiVersion
 
-`Kubernetes 1.x.y` là phiên bản phát hành của cluster. Trong khi đó, `v1`, `apps/v1` hoặc `discovery.k8s.io/v1` xác định phiên bản API của từng nhóm tài nguyên.
+`Kubernetes 1.x.y` is the cluster release version. Meanwhile, `v1`, `apps/v1`, or `discovery.k8s.io/v1` identifies the API version of each resource group.
 
-Ví dụ:
+For example:
 
-| Đối tượng | Giá trị cần hiểu |
+| Object | Value to understand |
 | --- | --- |
-| Cluster Kubernetes | Một bản phát hành có major/minor/patch cụ thể |
+| Kubernetes cluster | A release with a specific major/minor/patch |
 | `Service` | Core API group, version `v1` |
 | `EndpointSlice` | Group `discovery.k8s.io`, version `v1` |
 | `Deployment` | Group `apps`, version `v1` |
 | `Role` | Group `rbac.authorization.k8s.io`, version `v1` |
 
-Hai resource cùng có phần version là `v1` chưa chắc cùng API group. Với core group, trường `apiVersion` chỉ ghi `v1`; URL thường bắt đầu bằng `/api/v1`. Với named group, URL bắt đầu bằng `/apis/<group>/<version>`. Xem [tổng quan Kubernetes API](https://kubernetes.io/docs/reference/using-api/).
+Two resources with the same `v1` version part do not necessarily belong to the same API group. For the core group, the `apiVersion` field simply reads `v1`; the URL typically begins with `/api/v1`. For a named group, the URL begins with `/apis/<group>/<version>`. See [Kubernetes API Overview](https://kubernetes.io/docs/reference/using-api/).
 
-Do đó, đổi một thuộc tính cấu hình client thành `v1` không thể tự chuyển mọi lời gọi nội bộ sang API phù hợp. Cần kiểm tra group, version, resource và thao tác thật.
+Therefore, changing a client configuration property to `v1` cannot automatically switch every internal call to the right API. You must inspect the actual group, version, resource, and operation.
 
-### 1.2. Phiên bản Java client là một lớp độc lập
+### 1.2. The Java Client Version Is an Independent Layer
 
-Ứng dụng còn có các lớp:
+An application also involves these layers:
 
 ~~~text
 JDK + Spring Boot
         ↓
 Spring Cloud release train / BOM
         ↓
-Spring Cloud Kubernetes và các starter được chọn
+Spring Cloud Kubernetes and selected starters
         ↓
-Fabric8 client hoặc Kubernetes Java Client
+Fabric8 client or Kubernetes Java Client
         ↓
-HTTP request đến API group/version/resource cụ thể
+HTTP request to a specific API group/version/resource
         ↓
-Kubernetes API server và chính sách của cluster
+Kubernetes API server and cluster policies
 ~~~
 
-Build thành công chứng minh được một phần tương thích thư viện trong JVM. Nó chưa chứng minh API server còn phục vụ đường dẫn mà client sử dụng.
+A successful build proves partial library compatibility within the JVM. It does not prove that the API server still serves the path used by the client.
 
-Ngược lại, `kubectl get services` thành công chưa chứng minh Java client đọc được EndpointSlice, giải mã response được và duy trì watch được.
+Conversely, `kubectl get services` succeeding does not prove that the Java client can read EndpointSlices, deserialize the response, and sustain a watch.
 
-### 1.3. Không áp dụng quy tắc version skew của kubectl cho mọi Java client
+### 1.3. Do Not Apply kubectl Version Skew Rules to All Java Clients
 
-Kubernetes hỗ trợ kubectl trong phạm vi một minor version trước hoặc sau kube-apiserver, với giới hạn bổ sung khi các API server trong cluster HA khác phiên bản. Đây là quy tắc dành cho kubectl, không phải ma trận hỗ trợ chung cho thư viện Java. Xem [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/#kubectl).
+Kubernetes supports `kubectl` within one minor version before or after `kube-apiserver`, with additional constraints when API servers in an HA cluster are at different versions. This rule applies specifically to `kubectl`, not as a general support matrix for Java libraries. See [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/#kubectl).
 
-Kubernetes Java Client có [ma trận Versioning and Compatibility riêng](https://github.com/kubernetes-client/java/wiki/2.-Versioning-and-Compatibility). Ma trận phân biệt tập API trùng khớp, phần API chỉ một phía có và tổ hợp không được bảo đảm. Khi nâng major client, cần đọc cả thay đổi API Java được sinh ra.
+The Kubernetes Java Client has its own [Versioning and Compatibility matrix](https://github.com/kubernetes-client/java/wiki/2.-Versioning-and-Compatibility). That matrix distinguishes overlapping API sets, APIs present on only one side, and unsupported combinations. When upgrading the client major version, you must also check changes in the generated Java API.
 
-Fabric8 công bố chính sách tương thích trong [tài liệu của Kubernetes Client](https://github.com/fabric8io/kubernetes-client#compatibility). Đọc tài liệu phù hợp với phiên bản artifact đang dùng; tuyên bố của nhánh hiện tại không thay thế bằng chứng cho một artifact cũ.
+Fabric8 publishes its compatibility policy in the [Kubernetes Client documentation](https://github.com/fabric8io/kubernetes-client#compatibility). Read the documentation matching the exact artifact version in use; statements on the current branch do not substitute for evidence on an older artifact.
 
-## 2. Lập danh mục API theo tính năng thực sự bật
+## 2. Inventorying APIs Based on Actually Enabled Features
 
-Trước tiên, ghi rõ implementation là Fabric8, Kubernetes Java Client hay HTTP DiscoveryClient đi qua DiscoveryServer. Nếu có DiscoveryServer hoặc Configuration Watcher triển khai riêng, chúng là những client Kubernetes cần kiểm tra độc lập.
+First, clearly record whether the implementation is Fabric8, Kubernetes Java Client, or HTTP DiscoveryClient going through DiscoveryServer. If DiscoveryServer or Configuration Watcher is deployed separately, they are Kubernetes clients that must be verified independently.
 
-Danh mục ban đầu có thể như sau:
+An initial inventory may look like this:
 
-| Tính năng | API/resource cần đối chiếu | Thao tác thường phải kiểm tra | Điều kiện phạm vi |
+| Feature | API/resource to cross-check | Operations typically checked | Scope conditions |
 | --- | --- | --- | --- |
-| Đọc ConfigMap qua API | Core `v1` / `configmaps` | get; có thể list tùy cách chọn nguồn | Tên nguồn, label, namespace |
-| Đọc Secret qua API | Core `v1` / `secrets` | get; có thể list tùy cách chọn nguồn | Chỉ khi cơ chế đọc API được bật |
-| Discovery dùng Endpoints | Core `v1` / `services`, `endpoints` | get/list/watch tùy implementation | Kiểm tra cấu hình hiệu lực |
-| Discovery dùng EndpointSlice | `discovery.k8s.io/v1` / `endpointslices` và Service | get/list/watch tùy implementation | Cluster và client cùng hỗ trợ |
-| Metadata hoặc sức khỏe Pod | Core `v1` / `pods` | get/list/watch theo tính năng | Không mặc định mọi ứng dụng đều cần |
-| Configuration Watcher | ConfigMap/Secret và các resource phục vụ tìm ứng dụng đích | list/watch và đọc resource liên quan | Danh tính của watcher riêng |
-| Leader election nếu có | ConfigMap hoặc Lease theo implementation | Đọc/cập nhật, có thể tạo hoặc watch | Không suy từ tên starter khác |
-| Triển khai workload/RBAC | `apps/v1`, `rbac.authorization.k8s.io/v1`... | Thao tác của công cụ triển khai | Tách khỏi quyền runtime của ứng dụng |
+| Reading ConfigMaps via API | Core `v1` / `configmaps` | `get`; possibly `list` depending on source selection | Source name, labels, namespace |
+| Reading Secrets via API | Core `v1` / `secrets` | `get`; possibly `list` depending on source selection | Only when the API reading mechanism is enabled |
+| Discovery using Endpoints | Core `v1` / `services`, `endpoints` | `get`/`list`/`watch` depending on implementation | Check effective configuration |
+| Discovery using EndpointSlices | `discovery.k8s.io/v1` / `endpointslices` and Service | `get`/`list`/`watch` depending on implementation | Supported by both cluster and client |
+| Pod metadata or health | Core `v1` / `pods` | `get`/`list`/`watch` per feature | Do not assume every application needs it |
+| Configuration Watcher | ConfigMap/Secret and resources used to locate target apps | `list`/`watch` and reading related resources | Separate identity of the watcher |
+| Leader election if enabled | ConfigMap or Lease per implementation | Read/update, possibly create or watch | Do not infer from another starter's name |
+| Deploying workloads/RBAC | `apps/v1`, `rbac.authorization.k8s.io/v1`... | Operations of the deployment tool | Separate from the application's runtime permissions |
 
-Bảng là điểm bắt đầu để đối chiếu request, không phải manifest RBAC dùng chung. Ghi rõ scope namespace và selector bên cạnh từng hàng.
+This table is a starting point for cross-checking requests, not a shared RBAC manifest. Record the namespace scope and selectors next to each row.
 
-Các trường hợp cần tách biệt:
+Cases that must be separated:
 
-- **Mount ConfigMap/Secret vào volume:** ứng dụng có thể chỉ đọc file; khi đó request API để đồng bộ volume thuộc thành phần Kubernetes, không tự động thuộc Java process.
-- **Đọc ConfigMap/Secret bằng Spring Cloud Kubernetes client:** chính danh tính của Pod cần quyền đọc API tương ứng.
-- **Configuration Watcher:** nhận được sự kiện Kubernetes và gửi được yêu cầu refresh đến ứng dụng là hai chặng khác nhau.
-- **LoadBalancer:** đường gọi phụ thuộc mode. Tài liệu nhánh 3.3 mô tả mode `POD` dựa vào DiscoveryClient và mode `SERVICE` dựa vào Service. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+- **Mounting ConfigMap/Secret as a volume:** the application may only read files; in that case, the API requests to sync the volume belong to Kubernetes components, not automatically to the Java process.
+- **Reading ConfigMap/Secret via the Spring Cloud Kubernetes client:** the Pod's own identity needs the corresponding API read permissions.
+- **Configuration Watcher:** receiving Kubernetes events and sending a refresh request to the application are two distinct hops.
+- **LoadBalancer:** the call path depends on the mode. The 3.3 branch documentation describes `POD` mode relying on DiscoveryClient and `SERVICE` mode relying on Service. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-Nếu ứng dụng dùng HTTP DiscoveryClient, lỗi API Kubernetes có thể nằm ở DiscoveryServer trong khi log phía ứng dụng chỉ ghi lỗi HTTP đến server đó.
+If the application uses HTTP DiscoveryClient, a Kubernetes API error may occur inside DiscoveryServer while the application's logs only show an HTTP error talking to that server.
 
-## 3. Chụp cấu hình runtime trước khi đánh giá tương thích
+## 3. Capturing Runtime Configuration Before Assessing Compatibility
 
-Lập một hồ sơ kiểm tra thay vì ghi nhận chung chung “dùng Spring Cloud Kubernetes”:
+Create a verification profile instead of noting generically "uses Spring Cloud Kubernetes":
 
-| Thông tin | Nội dung cần ghi |
+| Information | Details to record |
 | --- | --- |
-| Artifact triển khai | Image tag và digest thực tế |
-| Nền tảng JVM | JDK, Spring Boot, Spring Cloud BOM |
-| Tích hợp Kubernetes | Phiên bản Spring Cloud Kubernetes và starter |
-| Client | Fabric8 hoặc Kubernetes Java Client, phiên bản đã resolve |
-| API server | Phiên bản và bản phân phối/nhà cung cấp cluster |
-| Tính năng | Discovery, nguồn config, watcher, load-balancer mode |
-| Danh tính | Namespace và ServiceAccount từng component |
-| Nhóm API | Group/version/resource/verb đang sử dụng |
-| Mốc kiểm thử | Cluster hiện tại, cluster mục tiêu, thời điểm |
+| Deployment artifact | Actual image tag and digest |
+| JVM platform | JDK, Spring Boot, Spring Cloud BOM |
+| Kubernetes integration | Spring Cloud Kubernetes version and starters |
+| Client | Fabric8 or Kubernetes Java Client, resolved version |
+| API server | Version and cluster distribution/provider |
+| Features | Discovery, config sources, watcher, load-balancer mode |
+| Identity | Namespace and ServiceAccount of each component |
+| API groups | Group/version/resource/verb in use |
+| Test milestone | Current cluster, target cluster, timestamp |
 
-Trong dự án Maven cần kiểm tra, có thể xem dependency tree:
+In the Maven project under inspection, you can view the dependency tree:
 
 ~~~powershell
 mvn dependency:tree "-Dincludes=org.springframework.cloud:*,io.fabric8:*,io.kubernetes:*"
 ~~~
 
-Đây là lệnh thực hiện trong dự án ứng dụng cần đánh giá. Kết quả cần đọc là phiên bản **được chọn cuối cùng**, gồm dependency bắc cầu. Đối chiếu thêm artifact đã đóng gói hoặc SBOM của đúng image; POM trên một nhánh khác không phải bằng chứng của runtime.
+This command is executed inside the application project being evaluated. The output to read is the **finally resolved** versions, including transitive dependencies. Cross-check against the packaged artifact or SBOM of the exact image; a POM on another branch is not runtime evidence.
 
-Không tự override một Java client mới vào ứng dụng cũ chỉ vì client đó có model của Kubernetes mới. Spring Cloud Kubernetes có thể đang gọi method hoặc dùng kiểu dữ liệu chỉ phù hợp với client do bộ dependency hiện tại quản lý.
+Do not manually override a new Java client into an old application just because that client includes models for a newer Kubernetes version. Spring Cloud Kubernetes may be calling methods or using data types compatible only with the client managed by the current dependency set.
 
-Khi có nhiều replica, kiểm tra image và cấu hình hiệu lực trên từng nhóm phiên bản. Một rollout chưa hoàn tất có thể khiến chỉ một phần request sử dụng API cũ.
+When running multiple replicas, verify the image and effective configuration across each version group. An incomplete rollout may cause only part of the traffic to use the old API.
 
-## 4. Kiểm tra API server thực sự phục vụ gì
+## 4. Checking What the API Server Actually Serves
 
-### 4.1. Chọn rõ context và đọc phiên bản
+### 4.1. Explicitly Select the Context and Read Versions
 
-Các lệnh sau dùng context được chỉ định, không đổi context hiện tại của kubectl:
+The following commands use the specified context without changing `kubectl`'s current context:
 
 ~~~powershell
-$contextName = "TEN_CONTEXT_CAN_KIEM_TRA"
+$contextName = "CONTEXT_NAME_TO_CHECK"
 $ns = "compat-lab"
 $serviceName = "catalog-api"
 
@@ -137,11 +137,11 @@ kubectl --context=$contextName version -o json
 kubectl --context=$contextName get --raw /version
 ~~~
 
-Đọc riêng `clientVersion` và `serverVersion`. Trong cluster HA đang nâng cấp, một response qua load balancer không mô tả đầy đủ mọi API server; cần thông tin rollout từ bên vận hành cluster.
+Read `clientVersion` and `serverVersion` separately. In an HA cluster undergoing an upgrade, a single response through a load balancer does not describe every API server; obtain rollout details from cluster operations.
 
-Nếu kubectl không kết nối hoặc không được phép đọc discovery, giữ nguyên kết luận là **chưa có bằng chứng**, không ghi rằng cluster không hỗ trợ resource.
+If `kubectl` cannot connect or is not permitted to read discovery, keep the conclusion as **unverified**, rather than stating that the cluster does not support the resource.
 
-### 4.2. Liệt kê group/version và resource
+### 4.2. List Group/Versions and Resources
 
 ~~~powershell
 kubectl --context=$contextName api-versions
@@ -149,18 +149,18 @@ kubectl --context=$contextName api-resources --cached=false -o wide
 kubectl --context=$contextName api-resources --api-group=discovery.k8s.io --cached=false -o wide
 ~~~
 
-Trong kết quả, kiểm tra `APIVERSION`, `NAME`, `KIND`, `NAMESPACED` và `VERBS`. `VERBS` ở đây là những thao tác resource hỗ trợ theo discovery, không phải quyền của ServiceAccount.
+In the output, inspect `APIVERSION`, `NAME`, `KIND`, `NAMESPACED`, and `VERBS`. `VERBS` here are the operations supported by the resource according to discovery, not the ServiceAccount's permissions.
 
-`--cached=false` giúp tránh chủ động dùng danh sách resource đã cache. Các lỗi discovery phải được xử lý trước khi kết luận từ phần output còn lại. Xem [tham chiếu kubectl api-resources](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_api-resources/).
+`--cached=false` avoids intentionally using a cached resource list. Discovery errors must be resolved before drawing conclusions from the rest of the output. See [kubectl api-resources reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_api-resources/).
 
-Danh sách API ưu tiên không nhất thiết trình bày tất cả phiên bản được phục vụ của cùng resource. Khi cần xác minh một version cụ thể, truy vấn đúng đường dẫn discovery.
+The preferred API list does not necessarily show every served version of the same resource. When you need to verify a specific version, query the exact discovery path.
 
-### 4.3. Kiểm tra đúng group/version
+### 4.3. Check the Exact Group/Version
 
 ~~~powershell
 $rawDiscovery = kubectl --context=$contextName get --raw /apis/discovery.k8s.io/v1 --request-timeout=10s
 if ($LASTEXITCODE -ne 0) {
-    throw "Chua xac minh duoc discovery.k8s.io/v1"
+    throw "Could not verify discovery.k8s.io/v1"
 }
 
 $discovery = $rawDiscovery | ConvertFrom-Json
@@ -169,39 +169,39 @@ $discovery.resources |
     Select-Object name, kind, namespaced, verbs
 ~~~
 
-Resource `endpointslices` phải có mặt trong tài liệu trả về nếu đó là API mà ứng dụng cần. Với core API, thực hiện tương tự trên `/api/v1` rồi tìm `services`, `configmaps` hoặc resource liên quan.
+The `endpointslices` resource must appear in the returned document if that is the API the application needs. For core APIs, do the same on `/api/v1` and search for `services`, `configmaps`, or relevant resources.
 
-Nếu group có nhiều version, có thể đọc:
+If a group has multiple versions, you can read:
 
 ~~~powershell
 kubectl --context=$contextName get --raw /apis/discovery.k8s.io
 ~~~
 
-Phân biệt `versions` với `preferredVersion`. Client cũ có thể gọi một version khác phiên bản ưu tiên mà kubectl đang chọn. API discovery cho biết bề mặt API server công bố; xem [Discovery API của Kubernetes](https://kubernetes.io/docs/concepts/overview/kubernetes-api/#discovery-api).
+Distinguish `versions` from `preferredVersion`. An older client may call a version different from the preferred version chosen by `kubectl`. The discovery API exposes the surface published by the API server; see [Kubernetes Discovery API](https://kubernetes.io/docs/concepts/overview/kubernetes-api/#discovery-api).
 
-Không dùng việc đổi `apiVersion` trong Deployment của ứng dụng để sửa đường HTTP do Java client sinh ra. Hai vị trí này thuộc hai luồng gọi API khác nhau.
+Do not change `apiVersion` in the application's Deployment manifest to fix HTTP paths generated by the Java client. Those two places belong to two different API call flows.
 
-## 5. Ví dụ quan trọng: Endpoints và EndpointSlice
+## 5. Key Example: Endpoints and EndpointSlice
 
-### 5.1. Phân biệt deprecated với removed
+### 5.1. Distinguishing Deprecated From Removed
 
-Kubernetes đã deprecated Endpoints API từ **1.33**. Điều này không có nghĩa `/api/v1/endpoints` đã ngừng được phục vụ từ phiên bản đó. Cảnh báo deprecated cần được ghi nhận và có kế hoạch chuyển đổi. Xem [thông báo chuyển từ Endpoints sang EndpointSlices](https://kubernetes.io/blog/2025/04/24/endpoints-deprecation/).
+Kubernetes deprecated the Endpoints API starting in **1.33**. This does not mean `/api/v1/endpoints` stopped being served in that version. Deprecation warnings should be recorded and a migration plan prepared. See [Endpoints Deprecation Announcement](https://kubernetes.io/blog/2025/04/24/endpoints-deprecation/).
 
-Một ví dụ khác có kết quả rõ hơn: `discovery.k8s.io/v1beta1` của EndpointSlice **không còn được phục vụ từ Kubernetes 1.25**; phiên bản `discovery.k8s.io/v1` có từ 1.21. Khi chuyển API còn có thay đổi biểu diễn trường topology, nên không chỉ sửa chuỗi version rồi bỏ qua cách đọc dữ liệu. Xem [Deprecated API Migration Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/#endpointslice).
+Another example with a sharper outcome: `discovery.k8s.io/v1beta1` for EndpointSlice **is no longer served starting in Kubernetes 1.25**; the `discovery.k8s.io/v1` version has existed since 1.21. Switching APIs also involves representation changes in topology fields, so do not just edit the version string and ignore how the data is read. See [Deprecated API Migration Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/#endpointslice).
 
-| Trạng thái | Ý nghĩa vận hành |
+| Status | Operational meaning |
 | --- | --- |
-| API được phục vụ và chưa có vấn đề đã biết | Tiếp tục kiểm tra quyền, client và hành vi |
-| API vẫn được phục vụ nhưng deprecated | Có thể chạy, cần kế hoạch xử lý và kiểm tra mục tiêu nâng cấp |
-| API không còn được phục vụ | Client gọi đường đó phải được thay đổi |
-| API tồn tại nhưng không có quyền | Sửa quyền/phạm vi theo request, không kết luận API bị loại |
-| API gọi được nhưng không có backend | Kiểm tra dữ liệu, selector và readiness |
+| API is served with no known issues | Proceed to verify permissions, client, and behavior |
+| API is still served but deprecated | Can run; needs a remediation plan and upgrade target check |
+| API is no longer served | The client calling that path must be changed |
+| API exists but lacks permission | Fix permissions/scope per request; do not conclude the API was removed |
+| API is callable but has no backends | Check data, selectors, and readiness |
 
-Kubernetes có thể trả Warning header, thông tin audit và metric liên quan request tới API deprecated. Tận dụng dữ liệu này để tìm workload còn dùng API cũ; không chỉ tìm chuỗi `apiVersion` trong manifest. Xem [Kubernetes Deprecation Policy](https://kubernetes.io/docs/reference/deprecation-policy/).
+Kubernetes can return `Warning` headers, audit info, and metrics related to requests against deprecated APIs. Use this data to find workloads still calling old APIs; do not rely solely on searching for `apiVersion` strings in manifests. See [Kubernetes Deprecation Policy](https://kubernetes.io/docs/reference/deprecation-policy/).
 
-### 5.2. Bật EndpointSlice khi nhánh Spring Cloud Kubernetes hỗ trợ
+### 5.2. Enabling EndpointSlice When Supported by the Spring Cloud Kubernetes Branch
 
-Ví dụ sau đối chiếu với tài liệu **Spring Cloud Kubernetes 3.3**; đây là mốc tham chiếu cho thuộc tính, không phải chỉ định phiên bản triển khai:
+The following example references the **Spring Cloud Kubernetes 3.3** documentation; this is a reference milestone for the property, not a deployment version directive:
 
 ~~~yaml
 spring:
@@ -215,13 +215,13 @@ spring:
         use-endpoint-slices: true
 ~~~
 
-Nhánh tài liệu này mô tả thuộc tính `spring.cloud.kubernetes.discovery.use-endpoint-slices`; cluster cũng phải hỗ trợ API tương ứng và có RBAC cho EndpointSlice. Với phiên bản khác, đối chiếu tài liệu và cấu hình hiệu lực trước khi áp dụng. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+This documentation branch describes the property `spring.cloud.kubernetes.discovery.use-endpoint-slices`; the cluster must also support the corresponding API and have RBAC for EndpointSlice. For other versions, cross-check the documentation and effective configuration before applying. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Không suy luận rằng thuộc tính đã có tác dụng chỉ vì ứng dụng chấp nhận file YAML. Cần thấy request hoặc log của implementation đang chạy, rồi xác minh backend mà DiscoveryClient trả về.
+Do not infer that the property took effect simply because the application accepted the YAML file. You need to observe the request or logs of the running implementation, and then verify the backends returned by `DiscoveryClient`.
 
-### 5.3. Cấp quyền ở đúng API group
+### 5.3. Granting Permissions on the Right API Group
 
-Ví dụ Role/RoleBinding dưới đây dành cho namespace lab đã tồn tại, với ServiceAccount `catalog-client` đã được tạo và gắn vào Pod:
+The Role/RoleBinding example below is for an existing lab namespace, with ServiceAccount `catalog-client` already created and attached to the Pod:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -252,26 +252,26 @@ roleRef:
   name: catalog-client-discovery
 ~~~
 
-Đây là bộ quyền minh họa cho discovery có đọc Pod trong lab. Điều chỉnh theo request thật của implementation, không xem mọi rule đều là yêu cầu tối thiểu bắt buộc cho mọi ứng dụng.
+This is an illustrative permission set for discovery that also reads Pods in the lab. Adjust according to the actual requests made by the implementation; do not treat every rule as a mandatory minimum for every application.
 
-Điểm cần nhớ là `apiGroups: ["discovery.k8s.io"]`, không phải `apiGroups: ["discovery.k8s.io/v1"]`. RBAC rule chỉ rõ group; version thuộc URL API. Quyền đọc `endpoints` trong core group không tự bao gồm `endpointslices` trong group khác. Xem [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+The key detail is `apiGroups: ["discovery.k8s.io"]`, not `apiGroups: ["discovery.k8s.io/v1"]`. RBAC rules specify the group; the version belongs to the API URL. Permission to read `endpoints` in the core group does not automatically include `endpointslices` in a different group. See [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Bộ quyền trên không cấp đọc ConfigMap/Secret. Nếu ứng dụng cần các tính năng đó, bổ sung theo nguồn và phạm vi thực sự sử dụng. Cũng không cấp quyền toàn cluster chỉ để tránh xác định namespace.
+The permission set above does not grant reading ConfigMaps/Secrets. If the application needs those features, add rules matching the actual sources and scope used. Likewise, do not grant cluster-wide permissions just to avoid specifying a namespace.
 
-## 6. Kiểm tra bằng danh tính của ứng dụng
+## 6. Testing With the Application's Identity
 
-### 6.1. Xác định đúng ServiceAccount
+### 6.1. Identify the Exact ServiceAccount
 
-Lấy Pod thật đang chạy và đọc danh tính đã gắn vào Pod:
+Fetch the actual running Pod and read the identity attached to it:
 
 ~~~powershell
-$podName = "TEN_POD_CATALOG_CLIENT"
+$podName = "CATALOG_CLIENT_POD_NAME"
 kubectl --context=$contextName get pod $podName -n $ns -o jsonpath='{.spec.serviceAccountName}'
 ~~~
 
-Nếu ứng dụng, DiscoveryServer và Configuration Watcher dùng ba ServiceAccount khác nhau, cần kiểm tra cả ba theo phần việc của chúng.
+If the application, DiscoveryServer, and Configuration Watcher use three different ServiceAccounts, verify all three according to their respective tasks.
 
-### 6.2. Kiểm tra quyền tách biệt với sự tồn tại API
+### 6.2. Check Permissions Separately From API Existence
 
 ~~~powershell
 $saName = "catalog-client"
@@ -283,13 +283,13 @@ kubectl --context=$contextName auth can-i list endpointslices.discovery.k8s.io -
 kubectl --context=$contextName auth can-i watch endpointslices.discovery.k8s.io -n $ns --as=$saSubject
 ~~~
 
-Operator cần có quyền impersonate để dùng `--as`. Nếu bị từ chối impersonation, đó chưa phải kết quả kiểm quyền của ServiceAccount. Với quyền được gán qua group, cần mô phỏng cả group phù hợp hoặc kiểm thử bằng danh tính thật trong Pod.
+The operator needs impersonation permissions to use `--as`. If impersonation is denied, that is not a permission test result for the ServiceAccount. For permissions assigned via groups, impersonate the relevant groups as well or test using the real identity inside a Pod.
 
-`auth can-i` trả lời câu hỏi phân quyền; nó không thay thế request đọc resource, giải mã response hoặc duy trì watch. Xem [tham chiếu kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`auth can-i` answers the authorization question; it does not replace making a request to read resources, deserializing the response, or maintaining a watch. See [kubectl auth can-i reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-### 6.3. Gọi đúng URL collection
+### 6.3. Call the Exact Collection URL
 
-Ví dụ đọc EndpointSlice của Service `catalog-api` bằng API version chính xác:
+Example of reading EndpointSlices for Service `catalog-api` using the exact API version:
 
 ~~~powershell
 $selector = [uri]::EscapeDataString("kubernetes.io/service-name=$serviceName")
@@ -298,7 +298,7 @@ $listUrl = "$($collectionPath)?labelSelector=$selector"
 
 $rawList = kubectl --context=$contextName --as=$saSubject get --raw $listUrl --request-timeout=10s
 if ($LASTEXITCODE -ne 0) {
-    throw "Request list EndpointSlice chua thanh cong"
+    throw "EndpointSlice list request did not succeed"
 }
 
 $sliceList = $rawList | ConvertFrom-Json
@@ -309,19 +309,19 @@ $sliceList = $rawList | ConvertFrom-Json
 }
 ~~~
 
-Một response thành công với `items: []` chứng minh request được xử lý, nhưng chưa chứng minh discovery trả được backend cần thiết.
+A successful response with `items: []` proves the request was processed, but does not yet prove that discovery returns the required backends.
 
-Nếu danh sách rỗng, kiểm tra:
+If the list is empty, check:
 
-- Namespace có đúng với Service đích không?
-- Label `kubernetes.io/service-name` có khớp không?
-- Service có selector và backend đúng thiết kế không?
-- Backend Pod đã Ready chưa?
-- Workload có dùng Service không selector hoặc resource do controller khác quản lý không?
+- Does the namespace match the target Service?
+- Does the `kubernetes.io/service-name` label match?
+- Does the Service have a selector and backends as designed?
+- Are the backend Pods Ready?
+- Does the workload use a selectorless Service or resources managed by another controller?
 
-Một Service có thể có nhiều EndpointSlice. Không chỉ đọc Slice đầu tiên rồi kết luận tập instance đầy đủ. Xem [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+A Service can have multiple EndpointSlices. Do not read only the first Slice and assume it represents the complete set of instances. See [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-### 6.4. Kiểm tra watch bằng đúng version
+### 6.4. Test Watch With the Exact Version
 
 ~~~powershell
 $watchUrl = "$($collectionPath)?watch=true&timeoutSeconds=20&labelSelector=$selector"
@@ -329,19 +329,19 @@ $watchUrl = "$($collectionPath)?watch=true&timeoutSeconds=20&labelSelector=$sele
 kubectl --context=$contextName --as=$saSubject get --raw $watchUrl --request-timeout=25s
 ~~~
 
-Mở terminal khác và tạo thay đổi có kiểm soát trên backend lab, chẳng hạn thêm một replica đã được phép chạy. Ghi nhận sự kiện và đối chiếu thay đổi mà ứng dụng nhìn thấy.
+Open another terminal and make a controlled change to the lab backend, such as adding a replica that is allowed to run. Record the events and compare them against the changes observed by the application.
 
-Đoạn raw watch này phục vụ kiểm tra endpoint và luồng sự kiện; nó không hiện thực đầy đủ quy trình list-then-watch, quản lý resourceVersion và reconnect của Java client. Watch kết thúc sau `timeoutSeconds` là hành vi cần phân biệt với lỗi không tương thích.
+This raw watch snippet tests the endpoint and event stream; it does not implement the full list-then-watch flow, `resourceVersion` management, and reconnect logic of the Java client. A watch ending after `timeoutSeconds` is expected behavior to distinguish from incompatibility errors.
 
-Không thấy sự kiện khi không có thay đổi không đủ để kết luận watch lỗi. Cũng không coi một lần mở watch thành công là bằng chứng informer sẽ phục hồi sau gián đoạn.
+Seeing no events when no changes occurred is not enough to conclude the watch is broken. Nor should a single successful watch opening be taken as proof that the informer will recover after a disruption.
 
-## 7. Kiểm tra chính Java client trong Pod
+## 7. Testing the Java Client Itself Inside the Pod
 
-kubectl impersonation vẫn dùng network path, TLS stack và cơ chế nhận credential của kubectl. Vì vậy bước tiếp theo phải dùng đúng image ứng dụng, client runtime và ServiceAccount ở cluster mục tiêu.
+`kubectl` impersonation still uses `kubectl`'s network path, TLS stack, and credential retrieval mechanism. Therefore, the next step must use the actual application image, client runtime, and ServiceAccount on the target cluster.
 
-### 7.1. Phép thử đọc bằng Fabric8 client do Spring quản lý
+### 7.1. Read Test Using the Spring-Managed Fabric8 Client
 
-Mẫu sau dành cho ứng dụng đang sử dụng Fabric8 và đã có bean `KubernetesClient`. Nó chỉ chạy khi profile `k8s-api-smoke` được bật và chỉ đọc Service/EndpointSlice:
+The following sample is for an application using Fabric8 that already has a `KubernetesClient` bean. It runs only when the `k8s-api-smoke` profile is active and only reads Services/EndpointSlices:
 
 ~~~java
 package example.compatibility;
@@ -396,42 +396,42 @@ public class KubernetesApiSmokeConfiguration {
 }
 ~~~
 
-Chuẩn bị Service `catalog-api` và backend lab trước khi chạy. Mẫu cố ý coi thiếu fixture là thất bại để tránh ghi nhận PASS từ một collection rỗng.
+Prepare the `catalog-api` Service and lab backend before running. The sample intentionally treats missing fixtures as a failure to avoid recording a PASS from an empty collection.
 
-Mẫu tái sử dụng client bean hiện có, không tự tạo client mới có thể lấy kubeconfig hoặc credential khác. Tên DSL phải được đối chiếu với phiên bản Fabric8 đã resolve. Với Kubernetes Java Client, viết phép thử tương đương bằng API của client đó; không thêm Fabric8 chỉ để chạy ví dụ.
+The sample reuses the existing client bean rather than creating a new client that could pick up a different kubeconfig or credentials. DSL method names must be checked against the resolved Fabric8 version. For Kubernetes Java Client, write an equivalent test using that client's API; do not add Fabric8 just to run the example.
 
-Thêm profile kiểm thử vào tập profile lab cần dùng, giữ các profile nghiệp vụ cần thiết. Vì lỗi trong ApplicationRunner có thể làm lần khởi động kiểm thử thất bại, chỉ bật profile này cho lượt xác minh được chuẩn bị.
+Add the test profile to the lab's active profile set while keeping required business profiles. Because an error in `ApplicationRunner` can cause the test startup to fail, enable this profile only for prepared verification runs.
 
-Phép thử xác nhận được kết nối, quyền đọc và khả năng giải mã các model được gọi. Nó chưa kiểm tra:
+This test confirms connectivity, read permissions, and the ability to deserialize the called models. It does not yet verify:
 
-- Watch/informer và phục hồi sau ngắt kết nối.
-- Cách Spring Cloud DiscoveryClient lọc hoặc chuyển EndpointSlice thành instance.
-- Việc chọn port và xử lý trạng thái backend.
-- Spring Cloud LoadBalancer thực sự gọi được service đích.
-- ConfigMap/Secret được nạp vào Environment hoặc được refresh.
+- Watch/informer behavior and recovery after disconnection.
+- How Spring Cloud `DiscoveryClient` filters or converts EndpointSlices into instances.
+- Port selection and handling of backend status.
+- Spring Cloud LoadBalancer actually calling the target service.
+- ConfigMap/Secret loading into the `Environment` or being refreshed.
 
-### 7.2. Kiểm tra hành vi của tính năng Spring
+### 7.2. Testing Spring Feature Behavior
 
-Dùng ứng dụng kiểm thử hoặc endpoint quản trị nội bộ để gọi `DiscoveryClient.getInstances("catalog-api")` và quan sát các instance đủ điều kiện. Không mở endpoint chẩn đoán ra công khai.
+Use a test application or an internal diagnostic endpoint to call `DiscoveryClient.getInstances("catalog-api")` and observe the eligible instances. Do not expose diagnostic endpoints publicly.
 
-Thực hiện hai lượt quan sát:
+Perform two observation passes:
 
-1. **Trạng thái ban đầu:** instance có host/port phù hợp, lời gọi tới backend thành công.
-2. **Sau thay đổi backend:** thêm/bớt replica hoặc làm một backend không còn sẵn sàng trong lab, rồi đo thời gian tập instance cập nhật.
+1. **Initial state:** instances have matching host/port, and calls to the backend succeed.
+2. **After backend changes:** add/remove a replica or make a backend unready in the lab, then measure how long it takes for the instance set to update.
 
-Nếu ứng dụng dùng LoadBalancer mode `POD`, kiểm tra nhánh dựa trên DiscoveryClient. Nếu dùng mode `SERVICE`, xác minh lựa chọn Service/port và đường gọi tương ứng. Chỉ kiểm tra DNS hoặc curl Service không đủ để bao phủ cả hai mode.
+If the application uses LoadBalancer `POD` mode, test the branch based on `DiscoveryClient`. If it uses `SERVICE` mode, verify the corresponding Service/port selection and call path. Simply testing DNS or curling the Service is insufficient to cover both modes.
 
-Quan sát tình huống khởi động lạnh và khi Pod đã chạy ổn định. Một client chỉ lỗi trong bước tạo informer hoặc đồng bộ cache ban đầu có thể không lộ ra qua request nghiệp vụ được phục vụ từ cache cũ.
+Observe both cold startup and steady-state Pod execution. A client that only fails during informer creation or initial cache sync may not surface through business requests served from stale cache.
 
-## 8. Kiểm tra ConfigMap, Secret và Configuration Watcher
+## 8. Testing ConfigMap, Secret, and Configuration Watcher
 
-### 8.1. Tách API đọc cấu hình khỏi hiệu lực cấu hình
+### 8.1. Separating Config-Reading API From Effective Configuration
 
-Với ConfigMap đọc qua API, cần kiểm tra cả request đọc nguồn và thuộc tính đã vào ứng dụng. Việc API trả ConfigMap không tự chứng minh Spring đã chọn đúng tên nguồn, profile hoặc thứ tự ưu tiên.
+For ConfigMaps read via the API, verify both the source read request and the properties that entered the application. The API returning the ConfigMap does not prove Spring picked the right source name, profile, or precedence order.
 
-Spring Cloud Kubernetes cho phép chọn ConfigMap theo tên và namespace cấu hình; xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes allows selecting ConfigMaps by configured name and namespace; see [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Trong lab, dùng một thuộc tính không nhạy cảm, chẳng hạn:
+In the lab, use a non-sensitive property, for example:
 
 ~~~yaml
 apiVersion: v1
@@ -443,69 +443,69 @@ data:
   demo.message: before-upgrade
 ~~~
 
-Nếu ứng dụng được cấu hình đọc đúng nguồn này, xác minh giá trị hiệu lực là `before-upgrade` qua một cơ chế quan sát nội bộ đã chuẩn bị.
+If the application is configured to read this exact source, verify that the effective value is `before-upgrade` through a prepared internal inspection mechanism.
 
-Đối với Secret, kiểm tra bằng một Secret lab chuyên dụng và chỉ ghi nhận có đọc/nạp thành công hay không. Không in token, mật khẩu hoặc toàn bộ response Secret để làm bằng chứng.
+For Secrets, test using a dedicated lab Secret and record only whether reading/loading succeeded. Do not print tokens, passwords, or entire Secret responses as evidence.
 
-### 8.2. Kiểm tra watcher như một workload độc lập
+### 8.2. Testing the Watcher as an Independent Workload
 
-Với Configuration Watcher, xác minh lần lượt:
+With Configuration Watcher, verify step by step:
 
-| Chặng | Bằng chứng cần có |
+| Stage | Evidence needed |
 | --- | --- |
-| Đọc/list nguồn ban đầu | Watcher truy cập được ConfigMap/Secret trong namespace cấu hình |
-| Nhận sự kiện thay đổi | Có log/sự kiện tương ứng với lần cập nhật nguồn lab |
-| Chọn nguồn hợp lệ | Label và điều kiện lọc khớp cấu hình watcher |
-| Xác định ứng dụng đích | Namespace, Service và metadata đúng thiết kế |
-| Gửi refresh hoặc sự kiện Bus | Kênh truyền thành công |
-| Ứng dụng áp dụng thay đổi | Giá trị hiệu lực hoặc bean liên quan đổi như kỳ vọng |
+| Initial source read/list | Watcher can access ConfigMaps/Secrets in the configured namespace |
+| Receiving change events | Logs/events correspond to the lab source update |
+| Selecting valid sources | Labels and filter conditions match watcher configuration |
+| Identifying target applications | Namespace, Service, and metadata match design |
+| Sending refresh or Bus event | Delivery channel succeeds |
+| Application applies the change | Effective value or related beans update as expected |
 
-Tài liệu watcher mô tả yêu cầu label của nguồn và cơ chế gửi yêu cầu refresh; việc chỉ sửa nội dung ConfigMap chưa đủ để mọi ứng dụng tự cập nhật. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+The watcher documentation describes source label requirements and the refresh request mechanism; merely editing ConfigMap content is not enough for every application to auto-update. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Trong lab, đổi `demo.message` thành `after-upgrade` bằng quy trình cập nhật đang dùng. Đo từ lúc resource thay đổi đến khi ứng dụng nhìn thấy giá trị mới. Nếu API watch vẫn chạy nhưng refresh trả HTTP 403, hãy kiểm tra security của ứng dụng đích; đó không phải bằng chứng API Kubernetes đã đổi phiên bản.
+In the lab, change `demo.message` to `after-upgrade` using your active update workflow. Measure from the moment the resource changes until the application sees the new value. If the watch API still works but the refresh request returns HTTP 403, check the target application's security settings; that is not evidence that the Kubernetes API changed versions.
 
-Nếu ứng dụng chỉ đọc file mount lúc khởi động và không có cơ chế refresh, kết quả “file đổi nhưng bean chưa đổi” cần được đánh giá theo thiết kế đó.
+If the application only reads mounted files at startup with no refresh mechanism, the result "file changed but bean did not" must be evaluated against that design.
 
-## 9. Đọc lỗi theo đúng lớp
+## 9. Reading Errors by Layer
 
-| Triệu chứng | Nhóm nguyên nhân cần kiểm tra | Bằng chứng tiếp theo |
+| Symptom | Cause category to check | Next evidence |
 | --- | --- | --- |
-| `404` ở collection của một group/version | API version không được phục vụ hoặc URL sai | Discovery đúng group/version và URL client gọi |
-| `404` khi đọc một object | Sai tên/namespace hoặc object chưa có | List collection bằng cùng danh tính |
-| `403 Forbidden` | RBAC, scope hoặc danh tính | Resource/verb/namespace/user trong lỗi |
-| `401 Unauthorized` | Credential không hợp lệ hoặc không được gửi đúng | Cơ chế xác thực của Pod/client |
-| `410 Gone` trên watch | ResourceVersion quá cũ theo lịch sử server giữ | Khả năng relist/reconnect của informer |
-| `400/422` | Query, schema, trường hoặc giá trị không phù hợp | Response Status và schema của đúng version |
-| Lỗi deserialize JSON/model | Client không xử lý được response hoặc dependency model lệch | Body đã loại dữ liệu nhạy cảm và phiên bản runtime |
-| `NoSuchMethodError` / `ClassNotFoundException` | Xung đột thư viện trong JVM | Dependency tree và artifact đã đóng gói |
-| Lỗi CA, TLS, DNS hoặc timeout | Đường kết nối, trust store, proxy hoặc tải | Network path và cấu hình client |
-| List thành công nhưng không có instance | Dữ liệu, selector, readiness, port hoặc cách map instance | API response và kết quả DiscoveryClient |
+| `404` on a group/version collection | API version not served or wrong URL | Discovery for exact group/version and URL called by client |
+| `404` when reading a single object | Wrong name/namespace or object missing | List collection using the same identity |
+| `403 Forbidden` | RBAC, scope, or identity | Resource/verb/namespace/user in the error |
+| `401 Unauthorized` | Invalid credentials or not sent properly | Pod/client authentication mechanism |
+| `410 Gone` on watch | `resourceVersion` too old for server history | Informer relist/reconnect capability |
+| `400/422` | Query, schema, field, or invalid value | Status response and schema for that exact version |
+| JSON/model deserialization error | Client cannot handle response or model dependency mismatch | Sanitized body and runtime versions |
+| `NoSuchMethodError` / `ClassNotFoundException` | Library conflict in the JVM | Dependency tree and packaged artifact |
+| CA, TLS, DNS, or timeout error | Connection path, trust store, proxy, or load | Network path and client configuration |
+| List succeeds but no instances found | Data, selector, readiness, port, or instance mapping | API response and `DiscoveryClient` result |
 
-HTTP 410 trên watch không có cùng ý nghĩa với API đã bị loại bỏ. Kubernetes cho phép server không giữ vô hạn lịch sử resourceVersion; client phải xử lý việc đồng bộ lại phù hợp. Xem [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+HTTP 410 on watch does not have the same meaning as a removed API. Kubernetes allows the server not to retain infinite `resourceVersion` history; the client must handle resynchronization appropriately. See [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Khi thu thập HTTP trace, chỉ lưu phương thức, đường dẫn, status, thời gian và trường cần thiết. Tránh bật log request/response body toàn cục cho Secret hoặc Authorization header.
+When collecting HTTP traces, record only the method, path, status, timing, and required fields. Avoid enabling global request/response body logging for Secrets or `Authorization` headers.
 
-Có thể sử dụng cây quyết định sau:
+You can use the following decision tree:
 
 ~~~mermaid
 flowchart TD
-    A[Tính năng không hoạt động trên cluster mục tiêu] --> B{Đúng group/version/resource có được phục vụ?}
-    B -->|Chưa xác minh| C[Đọc discovery và request thật]
-    B -->|Không| D[Chọn API/client/implementation phù hợp]
-    B -->|Có| E{Danh tính runtime có quyền và kết nối được?}
-    E -->|Không| F[Sửa credential, RBAC hoặc đường kết nối]
-    E -->|Có| G{Java client giải mã và theo dõi thay đổi được?}
-    G -->|Không| H[Đối chiếu dependency và hành vi client]
-    G -->|Có| I[Kiểm tra cấu hình Spring và hành vi nghiệp vụ]
+    A[Feature does not work on target cluster] --> B{Is the right group/version/resource served?}
+    B -->|Not verified| C[Inspect discovery and actual request]
+    B -->|No| D[Choose compatible API/client/implementation]
+    B -->|Yes| E{Does runtime identity have permission and connectivity?}
+    E -->|No| F[Fix credentials, RBAC, or network path]
+    E -->|Yes| G{Can the Java client deserialize and watch changes?}
+    G -->|No| H[Check dependencies and client behavior]
+    G -->|Yes| I[Check Spring configuration and business behavior]
 ~~~
 
-Không dùng một log chung như “failed to load cache” làm kết luận cuối cùng. Tìm lỗi gốc và request gây ra lỗi trước khi thay phiên bản.
+Do not treat a generic log line like "failed to load cache" as a final conclusion. Find the root error and the request that caused it before changing versions.
 
-## 10. Kiểm tra manifest và chuẩn bị nâng cấp
+## 10. Checking Manifests and Preparing Upgrades
 
-### 10.1. Server-side dry-run có phạm vi riêng
+### 10.1. Server-Side Dry-Run Has Its Own Scope
 
-Manifest triển khai cũng có thể dùng API cũ. Ví dụ kiểm tra một Service lab trên API server mục tiêu mà không lưu resource:
+Deployment manifests can also use old APIs. Example of checking a lab Service against the target API server without saving the resource:
 
 ~~~powershell
 @'
@@ -524,65 +524,65 @@ spec:
 '@ | kubectl --context=$contextName apply --dry-run=server -f -
 ~~~
 
-Namespace cần tồn tại và tài khoản triển khai cần quyền phù hợp. Server-side dry-run giúp kiểm tra request, validation và admission của manifest; xem [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/#dry-run).
+The namespace must exist and the deploying account needs appropriate permissions. Server-side dry-run helps validate requests, schema validation, and admission for manifests; see [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/#dry-run).
 
-Dry-run của Service không kiểm tra được Java client list/watch EndpointSlice. Tương tự, manifest qua kiểm tra schema không chứng minh backend Ready hoặc refresh hoạt động.
+A Service dry-run cannot test the Java client listing/watching EndpointSlices. Similarly, a manifest passing schema checks does not prove backends are Ready or that refresh works.
 
-Với manifest thực tế, kiểm tra cả bản đã render từ Helm/Kustomize, RBAC và các controller phụ trợ. Chỉ tìm API cũ trong mã nguồn ứng dụng có thể bỏ sót artifact triển khai.
+For real manifests, check the rendered output from Helm/Kustomize, RBAC, and auxiliary controllers as well. Searching only application source code for old APIs can miss deployment artifacts.
 
-### 10.2. Dùng ma trận hai phía khi thay ứng dụng và cluster
+### 10.2. Use a Two-Way Matrix When Changing Both Application and Cluster
 
-Gọi `A0` là image hiện tại, `A1` là image dự kiến, `K0` là cluster hiện tại và `K1` là cluster mục tiêu:
+Let `A0` be the current image, `A1` the planned image, `K0` the current cluster, and `K1` the target cluster:
 
-| Tổ hợp | Mục đích kiểm thử |
+| Combination | Test purpose |
 | --- | --- |
-| `A0 × K0` | Lấy đường cơ sở của hành vi hiện tại |
-| `A1 × K0` | Xác minh image mới chạy được trước khi đổi cluster |
-| `A1 × K1` | Xác minh trạng thái đích |
-| `A0 × K1` | Xác minh khả năng quay lại image cũ nếu kế hoạch phụ thuộc nó |
+| `A0 × K0` | Establish a baseline of current behavior |
+| `A1 × K0` | Verify the new image runs before changing the cluster |
+| `A1 × K1` | Verify the target state |
+| `A0 × K1` | Verify ability to roll back to the old image if the plan depends on it |
 
-Không tự ghi PASS cho ô chưa chạy. Nếu `A0 × K1` không phù hợp vì image cũ dùng API đã bị loại, kế hoạch rollback phải có phương án khác đã kiểm chứng. `kubectl rollout undo` chỉ quay lại workload revision, không khôi phục API server hoặc API đã ngừng phục vụ.
+Do not mark an untested cell as PASS. If `A0 × K1` is incompatible because the old image uses a removed API, the rollback plan must have a different verified option. `kubectl rollout undo` only reverts the workload revision; it does not restore the API server or discontinued APIs.
 
-Một trình tự thường dễ kiểm soát là chuẩn bị image hỗ trợ API chung của cả hai cluster, xác minh trên `K0` rồi xác minh trên staging `K1`. Lựa chọn cuối cùng còn phụ thuộc ràng buộc nhà cung cấp và chính sách nâng cấp cluster.
+A controllable sequence is often preparing an image supporting APIs common to both clusters, verifying on `K0`, and then verifying on staging `K1`. The final choice also depends on provider constraints and cluster upgrade policies.
 
-### 10.3. Kiểm tra hành vi sau gián đoạn
+### 10.3. Testing Behavior After Disruptions
 
-Ngoài lần khởi động đầu, thử trong lab:
+Beyond initial startup, test in the lab:
 
-- Restart Pod ứng dụng với cùng ServiceAccount.
-- Thêm/bớt backend và quan sát cập nhật discovery.
-- Làm gián đoạn kết nối client có kiểm soát rồi quan sát informer phục hồi.
-- Cập nhật nguồn cấu hình đã được chọn và đo hiệu lực refresh.
-- Quan sát trong thời gian có credential rotation và qua các chu kỳ reconnect cần thiết.
-- Kiểm tra readiness cùng kết quả nghiệp vụ, không chỉ HTTP liveness.
+- Restarting the application Pod with the same ServiceAccount.
+- Adding/removing backends and observing discovery updates.
+- Performing a controlled client connection disruption and observing informer recovery.
+- Updating the selected config source and measuring refresh effectiveness.
+- Observing across credential rotation and necessary reconnect cycles.
+- Checking readiness alongside business outcomes, not just HTTP liveness.
 
-Liveness thành công chỉ cho biết điều kiện probe hiện tại đạt. Không gộp mọi kiểm tra tương thích vào liveness, vì lỗi dependency hoặc API ngoài có thể gây vòng restart thay vì cung cấp bằng chứng hữu ích.
+A passing liveness probe only indicates the current probe condition is met. Do not bundle all compatibility checks into liveness, as dependency or external API failures can trigger restart loops instead of providing useful evidence.
 
-## 11. Hồ sơ kết quả và tiêu chí ra quyết định
+## 11. Result Record and Decision Criteria
 
-Dùng một bảng kết quả gắn với **đúng image, cluster, danh tính và cấu hình**:
+Use a results table tied to the **exact image, cluster, identity, and configuration**:
 
-| Hạng mục | Kết quả | Bằng chứng nên giữ |
+| Item | Result | Evidence to keep |
 | --- | --- | --- |
-| Inventory dependency | PASS/FAIL/CHƯA KIỂM TRA | Phiên bản client đã resolve và digest image |
-| API discovery | PASS/FAIL/CHƯA KIỂM TRA | Group/version/resource trên cluster mục tiêu |
-| RBAC/runtime identity | PASS/FAIL/CHƯA KIỂM TRA | ServiceAccount, scope, verb đã kiểm tra |
-| Request của Java client | PASS/FAIL/CHƯA KIỂM TRA | URL/status, đọc và giải mã thành công |
-| Discovery/LoadBalancer | PASS/FAIL/CHƯA KIỂM TRA | Instance và lời gọi backend trước/sau thay đổi |
-| ConfigMap/Secret | PASS/FAIL/CHƯA KIỂM TRA/KHÔNG ÁP DỤNG | Nguồn được chọn và thuộc tính có hiệu lực |
-| Configuration Watcher | PASS/FAIL/CHƯA KIỂM TRA/KHÔNG ÁP DỤNG | Chặng nhận sự kiện đến refresh ứng dụng |
-| Reconnect/khởi động lại | PASS/FAIL/CHƯA KIỂM TRA | Hành vi phục hồi và độ trễ |
-| API deprecated | Có/Không/CHƯA XÁC MINH | Workload còn gọi, API thay thế và kế hoạch |
-| Phương án quay lại | ĐÃ KIỂM CHỨNG/CHƯA KIỂM CHỨNG | Tổ hợp image/cluster đã chạy thực tế |
+| Dependency inventory | PASS/FAIL/NOT TESTED | Resolved client versions and image digest |
+| API discovery | PASS/FAIL/NOT TESTED | Group/version/resource on target cluster |
+| RBAC/runtime identity | PASS/FAIL/NOT TESTED | ServiceAccount, scope, verbs verified |
+| Java client requests | PASS/FAIL/NOT TESTED | URL/status, successful read and deserialization |
+| Discovery/LoadBalancer | PASS/FAIL/NOT TESTED | Instances and backend calls before/after changes |
+| ConfigMap/Secret | PASS/FAIL/NOT TESTED/N/A | Selected sources and effective properties |
+| Configuration Watcher | PASS/FAIL/NOT TESTED/N/A | Event reception through application refresh |
+| Reconnect/restart | PASS/FAIL/NOT TESTED | Recovery behavior and latency |
+| Deprecated APIs | Yes/No/UNVERIFIED | Remaining workload calls, replacement API, and plan |
+| Rollback plan | VERIFIED/UNVERIFIED | Image/cluster combination tested in practice |
 
-Chỉ dùng `KHÔNG ÁP DỤNG` khi tính năng không được sử dụng và cấu hình/dependency không vô tình kích hoạt request liên quan. Điều này giúp giới hạn quyền và phạm vi kiểm tra theo nhu cầu triển khai.
+Use `N/A` only when the feature is unused and no configuration or dependency accidentally triggers related requests. This helps scope permissions and testing to deployment needs.
 
-Có thể xác nhận đạt cho phạm vi đã kiểm thử khi:
+You can confirm readiness for the tested scope when:
 
-1. Mọi API cần dùng đều được cluster mục tiêu phục vụ, hoặc đã có thay thế được kiểm chứng.
-2. Runtime dùng đúng client/dependency và đúng ServiceAccount.
-3. Các thao tác cần thiết thành công, bao gồm list/watch hoặc cập nhật nếu tính năng yêu cầu.
-4. Hành vi Spring tương ứng đúng sau khởi động, thay đổi dữ liệu và reconnect.
-5. Cảnh báo deprecated, giới hạn còn lại và phương án nâng cấp/quay lại đã được ghi rõ.
+1. All required APIs are served by the target cluster, or a verified replacement exists.
+2. Runtime uses the right client/dependencies and the right ServiceAccount.
+3. Required operations succeed, including list/watch or updates if the feature requires them.
+4. Corresponding Spring behavior works properly after startup, data changes, and reconnects.
+5. Deprecation warnings, remaining limitations, and the upgrade/rollback plan are clearly documented.
 
-Một kết luận có giá trị là: “Image này, với cấu hình và danh tính đã ghi nhận, đã vượt qua các phép thử discovery bằng EndpointSlice và cập nhật ConfigMap trên cluster mục tiêu.” Tránh mở rộng thành bảo đảm cho mọi tính năng Spring Cloud Kubernetes hoặc mọi phiên bản Kubernetes khi chưa có bằng chứng tương ứng.
+A valid conclusion is: "This image, with the recorded configuration and identity, passed EndpointSlice discovery and ConfigMap update tests on the target cluster." Avoid overgeneralizing into a guarantee for all Spring Cloud Kubernetes features or all Kubernetes versions without corresponding evidence.

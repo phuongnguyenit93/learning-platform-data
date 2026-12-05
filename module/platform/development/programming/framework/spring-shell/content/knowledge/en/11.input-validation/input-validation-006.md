@@ -1,41 +1,41 @@
-# Điều kiện loại trừ nhau hoặc phải đi cùng nhau do ứng dụng thiết kế
+# Application-Designed Mutually Exclusive or Co-Required Conditions
 
-Một command Spring Shell có thể nhận nhiều option riêng lẻ nhưng ý nghĩa của chúng thường phụ thuộc lẫn nhau. Ví dụ, người dùng có thể chọn xác thực bằng mật khẩu hoặc token, nhưng không được truyền cả hai; khoảng thời gian báo cáo cần có cả ngày bắt đầu và ngày kết thúc; hoặc khi chọn định dạng CSV thì mới được chỉ định dấu phân cách. Đây là các quy tắc kiểm tra trên **tổ hợp tham số**.
+A Spring Shell command can accept several individual options whose meanings depend on one another. For example, a user may choose to authenticate with a password or a token, but must not pass both; a report date range needs both a start date and an end date; or a delimiter option may only be specified when the format is CSV. These are validation rules over **parameter combinations**.
 
-Các annotation như `@NotBlank`, `@Min` hoặc `@Pattern` kiểm tra từng giá trị. Chúng không tự mô tả đầy đủ quan hệ giữa nhiều option. Để bảo đảm command nhận được một bộ tham số nhất quán, ứng dụng cần xác định rõ quy tắc kết hợp và kiểm tra chúng trước khi thực hiện nghiệp vụ.
+Annotations such as `@NotBlank`, `@Min`, or `@Pattern` validate single values. They do not fully express relationships among multiple options. To ensure a command receives a consistent set of parameters, the application must define combination rules clearly and validate them before executing business logic.
 
-## 1. Nhận diện các dạng quan hệ giữa tham số
+## 1. Recognizing Types of Relationships Between Parameters
 
-Có một số dạng quy tắc thường gặp:
+Several common rule patterns occur frequently:
 
-| Dạng quy tắc | Ý nghĩa | Ví dụ |
+| Rule Pattern | Meaning | Example |
 |---|---|---|
-| Loại trừ nhau (at most one) | Không được truyền đồng thời hai hay nhiều giá trị trong một nhóm | Chọn `--username` hoặc `--token`, nhưng có thể không chọn cả hai |
-| Chính xác một (exactly one) | Phải truyền đúng một trong các lựa chọn | Bắt buộc dùng một trong `--username` và `--token` |
-| Đi cùng nhau (both or neither) | Hoặc truyền đủ cả cặp, hoặc bỏ qua cả cặp | `--from` và `--to` |
-| Phụ thuộc một chiều | Có A thì bắt buộc phải có B; có B không nhất thiết cần A | Có `--proxy` thì phải có `--proxy-port` |
-| Nhóm đầy đủ (all or none) | Một nhóm nhiều tham số phải được truyền đầy đủ hoặc bỏ qua toàn bộ | `--client-id`, `--client-secret`, `--tenant` |
-| Điều kiện theo giá trị | Sự hợp lệ của một option phụ thuộc giá trị option khác | `--delimiter` chỉ có ý nghĩa khi `--format csv` |
+| Mutually exclusive (at most one) | Two or more values in a group must not be passed simultaneously | Choose `--username` or `--token`, or omit both |
+| Exactly one | Exactly one of the choices must be passed | Require either `--username` or `--token` |
+| Co-required (both or neither) | Either pass the entire pair or omit the entire pair | `--from` and `--to` |
+| One-way dependency | Having A requires B; having B does not necessarily require A | Passing `--proxy` requires `--proxy-port` |
+| Complete group (all or none) | A group of parameters must all be passed or all be omitted | `--client-id`, `--client-secret`, `--tenant` |
+| Value-dependent condition | Validity of one option depends on another option's value | `--delimiter` only applies when `--format csv` |
 
-Trước khi viết validator, hãy xác định chính xác quy tắc. “Loại trừ nhau” có thể chỉ có nghĩa không được chọn đồng thời, hoặc có nghĩa phải chọn đúng một. Hai yêu cầu này khác nhau khi người dùng không truyền option nào.
+Before writing a validator, define the rule precisely. “Mutually exclusive” might mean merely not choosing both at once, or it might mean exactly one must be chosen. Those two requirements differ when the user supplies neither option.
 
-## 2. Biểu diễn quy tắc bằng logic đơn giản
+## 2. Expressing Rules with Simple Logic
 
-Đặt `A` và `B` là trạng thái một option có giá trị hợp lệ hay không. Có thể biểu diễn các quy tắc phổ biến như sau:
+Let `A` and `B` represent whether each option has a valid value. Common rules can be expressed as follows:
 
-| Quy tắc | Biểu thức | Kết quả được chấp nhận |
+| Rule | Expression | Accepted Outcomes |
 |---|---|---|
-| Không được có cả hai | `!(A && B)` | Không có option nào hoặc chỉ có một option |
-| Phải có đúng một | `A ^ B` | Chỉ A hoặc chỉ B |
-| Cả hai hoặc không có | `A == B` | Cả A và B, hoặc không có cả hai |
-| A yêu cầu B | `!A || B` | Không có A, hoặc có cả A và B |
-| Cả ba hoặc không có | `count(A, B, C) == 0 || count(A, B, C) == 3` | Không có giá trị nào hoặc có đủ ba |
+| Cannot have both | `!(A && B)` | Neither option or at most one option |
+| Must have exactly one | `A ^ B` | Only A or only B |
+| Both or neither | `A == B` | Both A and B, or neither |
+| A requires B | `!A || B` | No A, or both A and B |
+| All three or none | `count(A, B, C) == 0 || count(A, B, C) == 3` | Zero values or all three values |
 
-Trong Java, `^` trên hai biểu thức boolean là phép XOR: kết quả `true` khi hai giá trị khác nhau. Với nhiều lựa chọn, hãy đếm số giá trị đã được cung cấp thay vì viết chuỗi điều kiện khó đọc.
+In Java, `^` on two boolean expressions is XOR: it evaluates to `true` when the two values differ. With three or more choices, count how many values were supplied rather than writing hard-to-read chains of conditionals.
 
-### Ví dụ: chọn đúng một phương thức xác thực
+### Example: Choosing Exactly One Authentication Method
 
-Giả sử command chấp nhận `--username` hoặc `--token`, và yêu cầu phải có đúng một:
+Suppose a command accepts `--username` or `--token`, and requires exactly one:
 
 ```java
 boolean hasUsername = username != null && !username.isBlank();
@@ -43,24 +43,24 @@ boolean hasToken = token != null && !token.isBlank();
 
 if (hasUsername == hasToken) {
     throw new IllegalArgumentException(
-            "Hãy truyền đúng một trong --username hoặc --token");
+            "Pass exactly one of --username or --token");
 }
 ```
 
-Hai trường hợp không hợp lệ là không truyền cả hai và truyền cả hai. Nếu yêu cầu chỉ là “không được dùng đồng thời”, điều kiện phải đổi thành:
+The two invalid cases are passing neither and passing both. If the requirement is merely “cannot be used together”, the condition must change to:
 
 ```java
 if (hasUsername && hasToken) {
     throw new IllegalArgumentException(
-            "Không được truyền đồng thời --username và --token");
+            "Do not pass both --username and --token together");
 }
 ```
 
-Tránh dùng từ “loại trừ nhau” trong thông báo hoặc tài liệu thiết kế nếu chưa xác định người dùng có được phép bỏ qua toàn bộ lựa chọn hay không.
+Avoid using the phrase “mutually exclusive” alone in messages or design docs unless it is clear whether the user is allowed to omit all options.
 
-## 3. Kiểm tra một cặp option phải đi cùng nhau
+## 3. Validating a Co-Required Pair of Options
 
-Một bộ lọc thời gian thường cần cả ngày bắt đầu và ngày kết thúc. Người dùng có thể không lọc theo thời gian, nhưng nếu đã truyền một đầu thì phải truyền đầu còn lại.
+A time-range filter typically needs both a start date and an end date. A user may choose not to filter by time, but if one endpoint is provided, the other must be provided too.
 
 ```java
 boolean hasFrom = from != null && !from.isBlank();
@@ -68,23 +68,23 @@ boolean hasTo = to != null && !to.isBlank();
 
 if (hasFrom != hasTo) {
     throw new IllegalArgumentException(
-            "--from và --to phải được truyền cùng nhau");
+            "--from and --to must be passed together");
 }
 ```
 
-Điều kiện `hasFrom != hasTo` chỉ sai khi một bên có và bên còn lại không có. Nếu cả hai cùng vắng mặt hoặc cùng có mặt, điều kiện đi qua. Sau bước kiểm tra cặp, ứng dụng vẫn cần xác nhận ngày bắt đầu không sau ngày kết thúc.
+The condition `hasFrom != hasTo` fails only when one side is present and the other is missing. If both are absent or both are present, it passes. After the pair check, the application still needs to verify that the start date is not after the end date.
 
 ```java
 if (hasFrom && LocalDate.parse(from).isAfter(LocalDate.parse(to))) {
-    throw new IllegalArgumentException("--from phải trước hoặc bằng --to");
+    throw new IllegalArgumentException("--from must be on or before --to");
 }
 ```
 
-Trong ứng dụng thực tế, có thể nhận `LocalDate` trực tiếp nếu shell ConversionService hỗ trợ kiểu đó, hoặc parse chuỗi theo định dạng đã công bố. Dù dùng cách nào, hãy tách kiểm tra “có đủ cặp hay không” khỏi kiểm tra “giá trị của cặp có hợp lệ hay không”.
+In a real application, you can accept `LocalDate` directly if the shell `ConversionService` supports it, or parse strings according to the documented format. Either way, separate checking “is the pair complete?” from checking “are the pair's values valid?”.
 
-## 4. Kiểm tra nhóm nhiều tham số
+## 4. Validating a Multi-Parameter Group
 
-Một cấu hình kết nối có thể yêu cầu đủ ba option `--client-id`, `--client-secret` và `--tenant`. Có thể đếm số giá trị có nội dung:
+A connection configuration may require all three options `--client-id`, `--client-secret`, and `--tenant`. You can count how many values have content:
 
 ```java
 int provided = 0;
@@ -94,11 +94,11 @@ provided += hasText(tenant) ? 1 : 0;
 
 if (provided != 0 && provided != 3) {
     throw new IllegalArgumentException(
-            "--client-id, --client-secret và --tenant phải được truyền cùng nhau");
+            "--client-id, --client-secret, and --tenant must be passed together");
 }
 ```
 
-Hàm `hasText` có thể dùng chung:
+The `hasText` helper can be shared:
 
 ```java
 private static boolean hasText(String value) {
@@ -106,11 +106,11 @@ private static boolean hasText(String value) {
 }
 ```
 
-Đếm số trường có giá trị giúp quy tắc dễ mở rộng khi nhóm có nhiều hơn hai option. Nếu nhóm có nhiều trường nhưng có những tổ hợp hợp lệ riêng, hãy mô tả các tổ hợp đó rõ ràng hoặc dùng validator chuyên biệt thay vì cố nhồi mọi quy tắc vào một biểu thức số học.
+Counting populated fields scales cleanly when a group has more than two options. If a multi-field group has specific valid subsets, describe those combinations explicitly or use a dedicated validator instead of cramming every rule into an arithmetic expression.
 
-## 5. Kiểm tra điều kiện phụ thuộc một chiều
+## 5. Checking One-Way Dependencies
 
-Không phải mọi quan hệ đều đối xứng. Ví dụ, `--proxy` yêu cầu `--proxy-port`, nhưng người dùng có thể truyền một port mặc định hoặc port cấu hình ở nơi khác mà không dùng proxy.
+Not every relationship is symmetric. For instance, `--proxy` requires `--proxy-port`, yet a user might pass a default port or a port configured elsewhere without using a proxy.
 
 ```java
 boolean hasProxy = hasText(proxy);
@@ -118,41 +118,41 @@ boolean hasProxyPort = proxyPort != null;
 
 if (hasProxy && !hasProxyPort) {
     throw new IllegalArgumentException(
-            "Khi dùng --proxy, cần truyền thêm --proxy-port");
+            "When using --proxy, you must also pass --proxy-port");
 }
 ```
 
-Nếu port chỉ có ý nghĩa khi có proxy, có thể kiểm tra chiều ngược lại:
+If the port only makes sense when a proxy is present, check the reverse direction as well:
 
 ```java
 if (!hasProxy && hasProxyPort) {
     throw new IllegalArgumentException(
-            "Không dùng --proxy-port khi chưa truyền --proxy");
+            "Do not pass --proxy-port without passing --proxy");
 }
 ```
 
-Chỉ thêm điều kiện thứ hai khi nghiệp vụ thật sự yêu cầu hai tham số phải đi cùng nhau. Nếu port có thể cấu hình độc lập, không nên từ chối trường hợp đó.
+Add the second check only when business logic genuinely requires the two parameters to go together. If the port can be configured independently, do not reject that case.
 
-## 6. Điều kiện phụ thuộc vào giá trị của option
+## 6. Conditions Dependent on Option Values
 
-Một số quy tắc không chỉ phụ thuộc vào sự hiện diện của tham số mà còn phụ thuộc giá trị của chúng. Ví dụ, `--delimiter` chỉ có ý nghĩa với định dạng `csv`; với `json`, option này phải bị từ chối.
+Some rules depend not only on whether parameters are present, but also on their values. For example, `--delimiter` only applies to the `csv` format; with `json`, it must be rejected.
 
 ```java
 boolean hasDelimiter = hasText(delimiter);
 
 if (hasDelimiter && !"csv".equalsIgnoreCase(format)) {
     throw new IllegalArgumentException(
-            "--delimiter chỉ dùng được khi --format là csv");
+            "--delimiter can only be used when --format is csv");
 }
 ```
 
-Nếu delimiter là tùy chọn trong CSV, hãy kiểm tra giá trị delimiter có đúng một ký tự hoặc nằm trong tập được hỗ trợ. Nếu format là enum, so sánh enum trực tiếp sẽ an toàn hơn so sánh chuỗi tự do.
+If a delimiter is optional for CSV, validate that the delimiter value is a single character or belongs to the supported set. If `format` is an enum, comparing enum values directly is safer than free-form string comparison.
 
-Các quy tắc có điều kiện thường nên được đặt gần nơi ứng dụng quyết định hành vi theo cấu hình. Đừng biến một option thành vô nghĩa bằng cách âm thầm bỏ qua nó; hãy từ chối hoặc ghi rõ rằng giá trị đó không được áp dụng.
+Conditional rules generally belong near the place where the application decides behavior from configuration. Do not turn an option into a no-op by silently ignoring it; either reject it or state clearly that the value is not applied.
 
-## 7. Kiểm tra trực tiếp trong command
+## 7. Validating Directly Inside the Command
 
-Với command nhỏ, có ít quy tắc, kiểm tra trực tiếp trong method là cách dễ hiểu. Ví dụ:
+For small commands with few rules, validating directly in the method is straightforward. Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -162,7 +162,7 @@ import org.springframework.stereotype.Component;
 @Component
 class ReportCommands {
 
-    @Command(name = "report export", description = "Xuất báo cáo")
+    @Command(name = "report export", description = "Export report")
     public String export(
             @Option(longName = "from") String from,
             @Option(longName = "to") String to,
@@ -173,15 +173,15 @@ class ReportCommands {
         boolean hasTo = hasText(to);
         if (hasFrom != hasTo) {
             throw new IllegalArgumentException(
-                    "--from và --to phải được truyền cùng nhau");
+                    "--from and --to must be passed together");
         }
 
         if (hasText(delimiter) && !"csv".equalsIgnoreCase(format)) {
             throw new IllegalArgumentException(
-                    "--delimiter chỉ dùng được khi --format là csv");
+                    "--delimiter can only be used when --format is csv");
         }
 
-        return "Đang xuất báo cáo";
+        return "Exporting report";
     }
 
     private static boolean hasText(String value) {
@@ -190,7 +190,7 @@ class ReportCommands {
 }
 ```
 
-Các ví dụ gọi:
+Valid invocations:
 
 ```text
 report export
@@ -198,18 +198,18 @@ report export --from 2026-01-01 --to 2026-01-31
 report export --format csv --delimiter ";"
 ```
 
-Các ví dụ không hợp lệ:
+Invalid invocations:
 
 ```text
 report export --from 2026-01-01
 report export --format json --delimiter ";"
 ```
 
-Khi số lượng tham số hoặc quy tắc tăng lên, method command sẽ khó đọc. Khi đó hãy chuyển dữ liệu đã bind thành một object biểu diễn yêu cầu và tách phần validation ra khỏi command.
+As the number of parameters or rules grows, the command method becomes harder to read. At that point, map bound data into a request object and extract validation out of the command.
 
-## 8. Dùng DTO để kiểm tra quy tắc ở cấp đối tượng
+## 8. Using a DTO to Validate Object-Level Rules
 
-Một DTO gom các option có liên quan vào một cấu trúc có tên. Ví dụ:
+A DTO groups related options into a named structure. Example:
 
 ```java
 public record ExportOptions(
@@ -222,27 +222,27 @@ public record ExportOptions(
 }
 ```
 
-Command nhận các option rồi tạo DTO:
+The command receives options and constructs the DTO:
 
 ```java
 ExportOptions options = new ExportOptions(
         from, to, username, token, format, delimiter);
 ```
 
-Lúc này, ứng dụng có thể kiểm tra toàn bộ object một lần. Cách này phù hợp khi:
+Now the application can validate the entire object at once. This approach works well when:
 
-- Nhiều command dùng chung một nhóm quy tắc.
-- Quy tắc cần được kiểm thử độc lập với parser và terminal.
-- Cấu hình cần được truyền sang service hoặc lưu lại như một request.
-- Muốn dùng Jakarta Bean Validation với class-level constraint.
+- Multiple commands share the same set of rules.
+- Rules need unit testing independent of the parser and terminal.
+- Configuration needs to be passed to a service or stored as a request.
+- You want to use Jakarta Bean Validation with a class-level constraint.
 
-DTO chỉ là nơi gom dữ liệu. Việc tạo DTO không tự kích hoạt validation; ứng dụng phải gọi validator hoặc dùng một integration layer đã được cấu hình để làm việc đó.
+A DTO merely aggregates data. Creating a DTO does not automatically trigger validation; the application must invoke a validator or use an integration layer configured to do so.
 
-## 9. Dùng class-level constraint với Jakarta Bean Validation
+## 9. Using Class-Level Constraints with Jakarta Bean Validation
 
-Spring Shell tích hợp Bean Validation và tự động kiểm tra các constraint được đặt trên tham số command trước khi gọi command. Tài liệu Spring Shell 4.0.4 mô tả rõ việc áp dụng constraint trên command parameters. Với quy tắc cần nhìn nhiều trường cùng lúc, có thể dùng class-level constraint trên DTO và gọi `jakarta.validation.Validator.validate(dto)` một cách tường minh.
+Spring Shell integrates Bean Validation and automatically validates constraints placed on command parameters before calling the command. Spring Shell 4.0.4 documentation clearly describes applying constraints to command parameters. For rules spanning multiple fields at once, you can use a class-level constraint on a DTO and explicitly call `jakarta.validation.Validator.validate(dto)`.
 
-Trước hết, thêm implementation Bean Validation vào ứng dụng Spring Boot nếu dự án chưa có:
+First, add a Bean Validation implementation to the Spring Boot application if the project does not already have one:
 
 ```xml
 <dependency>
@@ -251,7 +251,7 @@ Trước hết, thêm implementation Bean Validation vào ứng dụng Spring Bo
 </dependency>
 ```
 
-Định nghĩa annotation cho DTO:
+Define the annotation for the DTO:
 
 ```java
 import jakarta.validation.Constraint;
@@ -268,13 +268,13 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Retention(RUNTIME)
 @Constraint(validatedBy = ExportOptionsValidator.class)
 public @interface ValidExportOptions {
-    String message() default "Các tùy chọn xuất báo cáo không nhất quán";
+    String message() default "Export options are inconsistent";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
 }
 ```
 
-Gắn annotation vào record:
+Attach the annotation to the record:
 
 ```java
 @ValidExportOptions
@@ -288,7 +288,7 @@ public record ExportOptions(
 }
 ```
 
-Validator kiểm tra nhiều trường trong cùng object:
+Validator inspecting multiple fields on the same object:
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -322,7 +322,7 @@ public class ExportOptionsValidator
 
         if (hasIncompletePeriod) {
             context.buildConstraintViolationWithTemplate(
-                    "--from và --to phải được truyền cùng nhau")
+                    "--from and --to must be passed together")
                     .addPropertyNode(hasFrom ? "to" : "from")
                     .addConstraintViolation();
             valid = false;
@@ -330,7 +330,7 @@ public class ExportOptionsValidator
 
         if (hasInvalidAuthentication) {
             context.buildConstraintViolationWithTemplate(
-                    "Hãy truyền đúng một trong --username hoặc --token")
+                    "Pass exactly one of --username or --token")
                     .addPropertyNode("username")
                     .addConstraintViolation();
             valid = false;
@@ -338,7 +338,7 @@ public class ExportOptionsValidator
 
         if (hasInvalidDelimiter) {
             context.buildConstraintViolationWithTemplate(
-                    "--delimiter chỉ dùng được khi --format là csv")
+                    "--delimiter can only be used when --format is csv")
                     .addPropertyNode("delimiter")
                     .addConstraintViolation();
             valid = false;
@@ -353,9 +353,9 @@ public class ExportOptionsValidator
 }
 ```
 
-Trong ví dụ này, `hasFrom != hasTo` kiểm tra cặp ngày; `hasUsername == hasToken` bảo đảm chính xác một phương thức xác thực; và điều kiện cuối kiểm tra delimiter phụ thuộc format. `addPropertyNode` giúp thông báo gắn với trường liên quan trong DTO.
+In this example, `hasFrom != hasTo` checks the date pair; `hasUsername == hasToken` ensures exactly one authentication method; and the last condition checks the format-dependent delimiter. `addPropertyNode` associates the message with the corresponding field in the DTO.
 
-Gọi validator từ command hoặc service:
+Invoke the validator from the command or service:
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -369,19 +369,19 @@ if (!violations.isEmpty()) {
     String message = violations.stream()
             .map(v -> v.getPropertyPath() + ": " + v.getMessage())
             .collect(Collectors.joining("; "));
-    throw new IllegalArgumentException("Tùy chọn không hợp lệ: " + message);
+    throw new IllegalArgumentException("Invalid options: " + message);
 }
 ```
 
-Trong ứng dụng, inject `Validator` từ Spring context vào command hoặc service. Sau validation thành công mới gọi service xuất báo cáo. Không log DTO chứa token hoặc bí mật xác thực; chỉ hiển thị tên trường và lý do từ chối.
+In the application, inject `Validator` from the Spring context into the command or service. Only invoke the report export service after validation succeeds. Do not log DTOs containing tokens or authentication secrets; display only field names and rejection reasons.
 
-## 10. Cross-parameter constraint và method validation
+## 10. Cross-Parameter Constraints and Method Validation
 
-Jakarta Bean Validation còn định nghĩa *cross-parameter constraint*: một constraint đặt trực tiếp trên method hoặc constructor để kiểm tra mảng tham số cùng lúc. Ví dụ, một method nhận `from` và `to` có thể dùng constraint để bảo đảm ngày bắt đầu không sau ngày kết thúc.
+Jakarta Bean Validation also defines *cross-parameter constraints*: constraints placed directly on a method or constructor to validate its parameter array together. For example, a method accepting `from` and `to` can use a constraint ensuring the start date is not after the end date.
 
-Đây là khả năng của Jakarta Bean Validation, nhưng cần phân biệt với tích hợp tự động của Spring Shell. Tài liệu Spring Shell 4.0.4 mô tả tự động kiểm tra constraint đặt trên command parameters. Không nên mặc định rằng mọi cross-parameter constraint đặt trên method command đều được Spring Shell gọi tự động.
+This is a capability of Jakarta Bean Validation, but it must be distinguished from Spring Shell's built-in integration. Spring Shell 4.0.4 documentation describes automatic validation of constraints placed on command parameters. Do not assume that any cross-parameter constraint placed on a command method is invoked automatically by Spring Shell.
 
-Nếu chọn cách này, ứng dụng phải kích hoạt executable validation thông qua `ExecutableValidator.validateParameters(...)` hoặc một method-validation interceptor đã được cấu hình. Ví dụ ý tưởng:
+If you choose this approach, the application must trigger executable validation via `ExecutableValidator.validateParameters(...)` or a configured method-validation interceptor. Conceptual example:
 
 ```java
 import jakarta.validation.Validator;
@@ -399,56 +399,56 @@ Set<ConstraintViolation<ReportCommands>> violations =
         executableValidator.validateParameters(this, method, values);
 ```
 
-Constraint tùy chỉnh phải khai báo validator nhắm tới `ValidationTarget.PARAMETERS` bằng `@SupportedValidationTarget`. Cách này phù hợp khi cần mô tả contract của method, nhưng phức tạp hơn DTO class-level validation. Với command CLI, DTO cộng với `Validator.validate(dto)` thường dễ kiểm thử và dễ đọc hơn.
+A custom constraint must declare a validator targeting `ValidationTarget.PARAMETERS` using `@SupportedValidationTarget`. This suits describing a method contract, but is more complex than DTO class-level validation. For CLI commands, a DTO plus `Validator.validate(dto)` is typically easier to test and read.
 
-## 11. Chọn nơi đặt quy tắc
+## 11. Choosing Where to Place Rules
 
-Không phải mọi điều kiện đều cần custom annotation. Chọn cách triển khai theo phạm vi sử dụng:
+Not every condition needs a custom annotation. Choose the implementation style based on scope of use:
 
-| Cách làm | Phù hợp khi | Ưu điểm |
+| Approach | Best When | Advantages |
 |---|---|---|
-| Kiểm tra trực tiếp trong command | Một command, một vài điều kiện ngắn | Dễ hiểu, ít cấu hình |
-| Hàm validator riêng | Nhiều command dùng chung quy tắc đơn giản | Tái sử dụng mà không cần framework constraint |
-| DTO và class-level constraint | Một nhóm tham số có nhiều quy tắc kết hợp | Có thể dùng Bean Validation, kiểm thử object độc lập |
-| Cross-parameter constraint | Quy tắc thuộc contract của một method/constructor cụ thể | Mô tả trực tiếp quan hệ giữa các tham số method |
-| Service/domain validation | Quy tắc ảnh hưởng tới nhiều giao diện hoặc phụ thuộc trạng thái nghiệp vụ | Không bị giới hạn trong CLI; có thể dùng lại từ API hoặc batch |
+| Direct check in command | Single command, a few short conditions | Easy to understand, minimal setup |
+| Dedicated validator helper | Multiple commands share simple rules | Reusable without framework constraint boilerplate |
+| DTO and class-level constraint | A group of parameters has multiple combined rules | Uses Bean Validation; object can be tested independently |
+| Cross-parameter constraint | Rule belongs to a specific method/constructor contract | Expresses relationships directly across method parameters |
+| Service/domain validation | Rule spans multiple interfaces or depends on business state | Not confined to CLI; reusable from APIs or batch jobs |
 
-Các quy tắc liên quan tới trạng thái hệ thống, quyền người dùng, tài nguyên tồn tại hoặc giới hạn theo tenant nên được kiểm tra trong service/domain. Một command có thể từ chối sớm để đưa thông báo thân thiện, nhưng service vẫn phải bảo vệ invariant khi được gọi từ nơi khác.
+Rules involving system state, user permissions, existing resources, or per-tenant quotas belong in the service/domain layer. A command may fail fast with a friendly message, yet the service must still enforce invariants when invoked from elsewhere.
 
-## 12. Thông báo lỗi và thời điểm kiểm tra
+## 12. Error Messages and Validation Timing
 
-Hãy kiểm tra tổ hợp tham số sau khi parser đã bind xong tất cả argument và option, nhưng trước khi thực hiện side effect như ghi file, gửi request hoặc cập nhật database.
+Validate parameter combinations after the parser finishes binding all arguments and options, but before executing side effects such as writing files, sending requests, or updating databases.
 
-Một thông báo hữu ích cần cho biết:
+A helpful message should state:
 
-- Các option liên quan là những option nào.
-- Người dùng cần truyền đủ, chỉ chọn một hay bỏ qua toàn bộ.
-- Có điều kiện nào phụ thuộc giá trị của option khác không.
-- Cách gọi hợp lệ tối thiểu là gì.
+- Which options are involved.
+- Whether the user must pass all of them, pick only one, or omit all of them.
+- Any conditions tied to another option's value.
+- A minimal valid invocation example.
 
-Ví dụ:
+Example:
 
 ```text
-Không hợp lệ: --from và --to phải được truyền cùng nhau.
-Ví dụ hợp lệ: report export --from 2026-01-01 --to 2026-01-31
+Invalid: --from and --to must be passed together.
+Valid example: report export --from 2026-01-01 --to 2026-01-31
 ```
 
-Với lỗi tổ hợp đầu vào, nên ánh xạ sang loại lỗi sử dụng command (`USAGE_ERROR`) nếu ứng dụng có cấu hình `ExitStatusExceptionMapper`. Điều này giúp script và CI phân biệt lỗi người dùng với lỗi thực thi hoặc lỗi hệ thống. Tránh đưa token, mật khẩu hoặc giá trị bí mật vào thông báo lỗi.
+For invalid input combinations, map the error to a command usage error (`USAGE_ERROR`) if the application configures an `ExitStatusExceptionMapper`. This helps scripts and CI distinguish user mistakes from execution or system errors. Avoid putting tokens, passwords, or secrets in error messages.
 
-## 13. Kiểm thử các tổ hợp đầu vào
+## 13. Testing Input Combinations
 
-Không chỉ kiểm thử một trường hợp hợp lệ. Với hai option A và B, tối thiểu hãy kiểm tra đủ bốn tổ hợp:
+Do not test only one valid case. For two options A and B, test at least all four combinations:
 
-| A | B | Quy tắc cả hai hoặc không có | Quy tắc chính xác một |
+| A | B | Both-or-neither rule | Exactly-one rule |
 |---|---|---|---|
-| Vắng mặt | Vắng mặt | Hợp lệ | Không hợp lệ |
-| Có | Vắng mặt | Không hợp lệ | Hợp lệ |
-| Vắng mặt | Có | Không hợp lệ | Hợp lệ |
-| Có | Có | Hợp lệ | Không hợp lệ |
+| Absent | Absent | Valid | Invalid |
+| Present | Absent | Invalid | Valid |
+| Absent | Present | Invalid | Valid |
+| Present | Present | Valid | Invalid |
 
-Với ba option, kiểm thử thêm từng trường hợp chỉ có một, chỉ có hai và có đủ cả ba. Với quy tắc phụ thuộc giá trị, kiểm tra từng nhánh giá trị, ví dụ format `csv`, `json`, giá trị không hỗ trợ và delimiter có/không.
+For three options, also test having only one, only two, and all three. For value-dependent rules, test each value branch—such as `csv`, `json`, unsupported values, and delimiter present/absent.
 
-Ví dụ kiểm thử DTO bằng Jakarta Validator:
+Example testing a DTO with Jakarta Validator:
 
 ```java
 assertThat(validator.validate(
@@ -464,45 +464,45 @@ assertThat(validator.validate(
         .isNotEmpty();
 ```
 
-Các assertion minh họa kiểm tra validator ở cấp object. Bổ sung kiểm thử tích hợp command để xác nhận option được bind đúng, lỗi được hiển thị và service nghiệp vụ không được gọi khi tổ hợp không hợp lệ.
+These assertions illustrate object-level validator testing. Supplement them with command integration tests to verify options bind properly, errors are displayed, and business services are never invoked when combinations are invalid.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Xây dựng command `connection test` nhận các option:
+Build a `connection test` command accepting the following options:
 
-- `--url`: địa chỉ máy chủ, bắt buộc.
-- `--username` và `--password`: phải đi cùng nhau.
-- `--token`: loại trừ với cặp username/password.
-- `--proxy` và `--proxy-port`: phải đi cùng nhau.
+- `--url`: server address, required.
+- `--username` and `--password`: must be passed together.
+- `--token`: mutually exclusive with the username/password pair.
+- `--proxy` and `--proxy-port`: must be passed together.
 
-Yêu cầu:
+Requirements:
 
-1. Viết bảng quy tắc cho từng cặp và nhóm tham số.
-2. Xác định `--token` và cặp username/password là quy tắc “chính xác một phương thức xác thực”.
-3. Cài đặt validator để kiểm tra cặp username/password.
-4. Kiểm tra `--token` không xuất hiện đồng thời với username hoặc password.
-5. Kiểm tra `--proxy` và `--proxy-port` cùng có hoặc cùng vắng mặt.
-6. Chỉ gọi service kiểm tra kết nối khi tất cả quy tắc đều hợp lệ.
-7. Viết test cho trường hợp thiếu cả hai, có đúng một, có đủ cặp và truyền xung đột.
-8. Bảo đảm thông báo lỗi không hiển thị password hoặc token.
+1. Write a rule table for each parameter pair and group.
+2. Define `--token` and the username/password pair as an “exactly one authentication method” rule.
+3. Implement a validator for the username/password pair.
+4. Check that `--token` does not appear simultaneously with username or password.
+5. Check that `--proxy` and `--proxy-port` are both present or both absent.
+6. Call the connection-testing service only when all rules pass.
+7. Write tests for both missing, exactly one present, complete pair, and conflicting inputs.
+8. Ensure error messages do not expose passwords or tokens.
 
-**Kết quả cần nộp:** command, DTO hoặc validator, bảng tổ hợp đầu vào, kiểm thử cho các nhánh hợp lệ/không hợp lệ và bằng chứng service không được gọi khi validation thất bại.
+**Deliverables:** the command, DTO or validator, input combination table, tests for valid/invalid branches, and proof that the service is not invoked when validation fails.
 
-## 15. Checklist thiết kế validation tổ hợp
+## 15. Combination Validation Design Checklist
 
-- [ ] Đã phân biệt “không được có cả hai” với “phải có đúng một”.
-- [ ] Đã xác định cặp nào phải đi cùng nhau và có được phép bỏ qua cả cặp không.
-- [ ] Đã phân biệt phụ thuộc một chiều với quan hệ hai chiều.
-- [ ] Đã kiểm tra điều kiện theo giá trị, không chỉ theo sự hiện diện của option.
-- [ ] Quy tắc được thực thi sau khi bind tham số và trước side effect.
-- [ ] Đã chọn đúng nơi đặt logic: command, validator, DTO hay service/domain.
-- [ ] Nếu dùng Bean Validation, đã kích hoạt validation một cách tường minh cho DTO hoặc executable method.
-- [ ] Không giả định Spring Shell tự động chạy cross-parameter constraint nếu chưa cấu hình integration.
-- [ ] Thông báo lỗi nêu rõ các option liên quan và cách sửa.
-- [ ] Không đưa mật khẩu, token hoặc dữ liệu bí mật vào log/thông báo lỗi.
-- [ ] Đã kiểm thử toàn bộ tổ hợp quan trọng và xác nhận service không chạy khi input sai.
+- [ ] Distinguished “cannot have both” from “must have exactly one”.
+- [ ] Identified which pairs must go together and whether omitting both is allowed.
+- [ ] Distinguished one-way dependencies from two-way relationships.
+- [ ] Checked value-based conditions, not merely option presence.
+- [ ] Executed rules after parameter binding and before side effects.
+- [ ] Chose the right location for logic: command, validator, DTO, or service/domain.
+- [ ] If using Bean Validation, explicitly triggered validation for the DTO or executable method.
+- [ ] Not assuming Spring Shell automatically runs cross-parameter constraints without configured integration.
+- [ ] Error messages clearly state involved options and how to fix them.
+- [ ] Excluded passwords, tokens, and secret data from logs/error messages.
+- [ ] Tested all critical combinations and verified the service does not run on bad input.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference Documentation — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html)
 - [Spring Shell Reference Documentation — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

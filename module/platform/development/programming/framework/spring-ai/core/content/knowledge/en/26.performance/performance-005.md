@@ -1,47 +1,47 @@
-# Giới hạn đồng thời và điều tiết lưu lượng
+# Concurrency Limits and Traffic Throttling
 
-Khi nhiều người dùng cùng gọi model AI, ứng dụng có thể vượt giới hạn request hoặc token của provider, làm tăng thời gian chờ, cạn connection, tăng chi phí và khiến các request mới thất bại. Chỉ giới hạn số request mỗi giây là chưa đủ: một request có thể chạy vài giây, tiêu thụ nhiều token hoặc giữ kết nối trong suốt thời gian streaming.
+When many users call an AI model simultaneously, the application can exceed the provider's request or token limits, increasing wait times, exhausting connections, driving up costs, and causing new requests to fail. Limiting only requests per second is not enough: a single request can run for several seconds, consume many tokens, or hold a connection open for the entire streaming duration.
 
-Một hệ thống Spring Boot tích hợp Spring AI cần phối hợp nhiều cơ chế: giới hạn số lời gọi đang chạy, điều tiết tốc độ gửi request, quản lý ngân sách token, giới hạn hàng đợi, phân bổ công bằng giữa tenant và phản ứng theo quota của provider.
+A Spring Boot system integrating Spring AI needs to coordinate multiple mechanisms: limiting active in-flight calls, throttling request submission rate, managing token budgets, bounding queues, allocating capacity fairly across tenants, and reacting to provider quotas.
 
-Spring AI cung cấp metadata usage/rate limit và observability để ứng dụng theo dõi hoạt động model. Việc admission control, quota nội bộ, concurrency và fairness vẫn cần được thiết kế ở tầng ứng dụng hoặc gateway. Ví dụ trong bài tham chiếu Spring AI 2.1.x.
+Spring AI provides usage/rate-limit metadata and observability so the application can monitor model activity. Admission control, internal quotas, concurrency, and fairness still need to be designed at the application or gateway layer. Examples in this lesson reference Spring AI 2.1.x.
 
-## 1. Phân biệt concurrency, rate limit và token budget
+## 1. Distinguishing Concurrency, Rate Limits, and Token Budgets
 
-Ba giới hạn này kiểm soát các khía cạnh khác nhau:
+These limits control different dimensions:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question Answered | Example |
 |---|---|---|
-| Concurrency limit | Có bao nhiêu lời gọi được chạy cùng lúc? | Tối đa 12 request đang chờ model phản hồi |
-| Request rate limit | Trong một khoảng thời gian có thể bắt đầu bao nhiêu request? | Tối đa 60 request mỗi phút |
-| Token budget | Có thể tiêu thụ bao nhiêu token trong một khoảng thời gian? | Tối đa 100.000 token mỗi phút |
-| Queue capacity | Có bao nhiêu request được chấp nhận chờ xử lý? | Tối đa 40 job đang chờ |
+| Concurrency limit | How many calls can run simultaneously? | At most 12 requests waiting for model responses |
+| Request rate limit | How many requests can start within a time window? | At most 60 requests per minute |
+| Token budget | How many tokens can be consumed within a time window? | At most 100,000 tokens per minute |
+| Queue capacity | How many requests are accepted to wait for processing? | At most 40 waiting jobs |
 
-Một semaphore giới hạn concurrency không bảo đảm RPM. Ví dụ, nếu mỗi request hoàn thành trong 50 ms, 12 permit có thể cho phép hàng trăm request mỗi giây. Ngược lại, rate limiter 60 RPM không ngăn 60 request cùng bắt đầu trong một thời điểm nếu cấu hình cho phép burst.
+A semaphore limiting concurrency does not guarantee an RPM limit. For example, if each request finishes in 50 ms, 12 permits can allow hundreds of requests per second. Conversely, a 60 RPM rate limiter does not stop 60 requests from starting at the exact same instant if bursts are allowed.
 
-Token budget cũng khác request rate: một prompt có thể dùng vài trăm token, prompt khác có thể chứa hàng chục nghìn token. Hai request được tính như nhau theo RPM nhưng có chi phí và mức tiêu thụ quota rất khác nhau.
+A token budget also differs from a request rate: one prompt may use a few hundred tokens, while another contains tens of thousands of tokens. Two requests count identically toward RPM yet have vastly different cost and quota consumption.
 
-## 2. Ước lượng concurrency ban đầu
+## 2. Estimating Initial Concurrency
 
-Định luật Little cung cấp một cách ước lượng số request đang ở trạng thái xử lý:
+Little's Law provides a way to estimate the number of in-flight requests:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số request trung bình đang xử lý.
-- `λ`: tốc độ request hoàn tất hoặc được tiếp nhận, tính theo request/giây ở trạng thái ổn định.
-- `W`: thời gian xử lý trung bình, tính bằng giây.
+- `L`: average number of requests in flight.
+- `λ`: completion or arrival rate in requests/second at steady state.
+- `W`: average processing time in seconds.
 
-Ví dụ, nếu hệ thống nhận trung bình 5 request/giây và một lời gọi AI mất trung bình 4 giây, số request đang chờ model phản hồi vào khoảng 20. Đây là điểm bắt đầu để thử nghiệm concurrency, không phải giá trị cấu hình production mặc định.
+For example, if the system receives an average of 5 requests/second and an AI call takes 4 seconds on average, the number of requests waiting on the model is about 20. This is a starting point for concurrency testing, not a default production setting.
 
-Khi chọn giới hạn, cần đo thêm p95/p99 latency, thời gian chờ trong queue, thời lượng streaming, token/request và giới hạn provider. Một số request rất dài có thể giữ permit lâu hơn nhiều so với trung bình.
+When choosing limits, also measure p95/p99 latency, queue wait time, streaming duration, tokens/request, and provider limits. A few very long requests can hold permits far longer than the average.
 
-## 3. Các tầng điều tiết lưu lượng
+## 3. Layers of Traffic Throttling
 
-Một luồng admission control có thể được tổ chức như sau:
+An admission control flow can be organized as follows:
 
 ```mermaid
 flowchart TD
@@ -58,20 +58,20 @@ flowchart TD
     K --> L[Release permit / complete job]
 ```
 
-Mỗi tầng giải quyết một vấn đề:
+Each layer solves a specific problem:
 
-1. **Per-user/tenant limit:** ngăn một người dùng chiếm hết năng lực hệ thống.
-2. **Input validation/token estimation:** từ chối prompt quá lớn trước khi gọi provider.
-3. **Bounded queue:** giới hạn số request được phép chờ.
-4. **Concurrency gate:** giới hạn số request đồng thời tới từng provider/model.
-5. **Request/token budget:** giữ tốc độ và mức tiêu thụ trong quota nội bộ.
-6. **Reconciliation:** so sánh token dự kiến với usage thực tế và cập nhật bộ đếm.
+1. **Per-user/tenant limit:** prevents one user from consuming all system capacity.
+2. **Input validation/token estimation:** rejects oversized prompts before calling the provider.
+3. **Bounded queue:** limits the number of requests allowed to wait.
+4. **Concurrency gate:** limits simultaneous requests to each provider/model.
+5. **Request/token budget:** keeps rate and consumption within internal quotas.
+6. **Reconciliation:** compares estimated tokens with actual usage and updates counters.
 
-Không nhất thiết mọi ứng dụng đều cần đủ sáu tầng. Hãy bắt đầu từ giới hạn provider và rủi ro vận hành của use case, sau đó bổ sung tầng kiểm soát cần thiết.
+Not every application needs all six layers. Start from provider limits and the operational risks of your use case, then add the necessary control layers.
 
-## 4. Giới hạn số lời gọi đang chạy bằng Semaphore
+## 4. Limiting In-Flight Calls with a Semaphore
 
-`Semaphore` của Java là cách đơn giản để giới hạn số lời gọi đồng thời trong một JVM. Mỗi request lấy một permit trước khi gọi model và trả permit trong `finally` khi lời gọi kết thúc.
+Java's `Semaphore` is a simple way to cap concurrent calls within a single JVM. Each request acquires a permit before calling the model and releases it in `finally` when the call finishes.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -95,7 +95,7 @@ public class LimitedChatService {
             acquired = permits.tryAcquire(200, TimeUnit.MILLISECONDS);
             if (!acquired) {
                 throw new AiCapacityExceededException(
-                    "Hệ thống AI đang bận, hãy thử lại sau");
+                    "The AI system is busy, please try again later");
             }
 
             return chatClient.prompt()
@@ -106,7 +106,7 @@ public class LimitedChatService {
         catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new AiCapacityExceededException(
-                "Yêu cầu bị gián đoạn khi chờ năng lực xử lý", ex);
+                "Request interrupted while waiting for processing capacity", ex);
         }
         finally {
             if (acquired) {
@@ -117,13 +117,13 @@ public class LimitedChatService {
 }
 ```
 
-`AiCapacityExceededException` là exception do ứng dụng định nghĩa. `tryAcquire` có timeout giúp request không chờ vô hạn. Semaphore công bằng (`true`) ưu tiên thread đã chờ lâu hơn khi có permit, nhưng không thay thế cơ chế phân bổ công bằng giữa tenant.
+`AiCapacityExceededException` is an application-defined exception. `tryAcquire` with a timeout prevents requests from waiting indefinitely. A fair semaphore (`true`) prioritizes longer-waiting threads when a permit becomes available, but it does not replace fair allocation across tenants.
 
-Semaphore này chỉ có hiệu lực trong một instance JVM. Nếu ứng dụng chạy 5 replica và mỗi replica có 12 permit, tổng số request đồng thời có thể lên tới 60. Giới hạn toàn hệ thống cần được đặt ở gateway hoặc dùng bộ đếm phân tán có thao tác atomic.
+This semaphore is effective only within a single JVM instance. If the application runs 5 replicas with 12 permits each, total concurrent requests can reach 60. System-wide limits should be enforced at a gateway or with distributed counters using atomic operations.
 
-### 4.1. Streaming phải giữ permit tới khi stream kết thúc
+### 4.1. Streaming Must Hold the Permit Until the Stream Ends
 
-Không được trả permit ngay sau khi tạo `Flux`. Request vẫn đang sử dụng provider trong khi dữ liệu tiếp tục được phát. Dùng `Flux.defer` để lấy permit khi có subscription và `doFinally` để giải phóng khi complete, error hoặc cancel:
+Do not release the permit immediately after creating the `Flux`. The request is still using the provider while data continues to stream. Use `Flux.defer` to acquire the permit upon subscription and `doFinally` to release it on completion, error, or cancellation:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -132,7 +132,7 @@ public Flux<String> stream(String question) {
     return Flux.defer(() -> {
         if (!permits.tryAcquire()) {
             return Flux.error(new AiCapacityExceededException(
-                "Đã đạt giới hạn stream đang hoạt động"));
+                "Active stream limit reached"));
         }
 
         return Flux.defer(() -> chatClient.prompt()
@@ -144,15 +144,15 @@ public Flux<String> stream(String question) {
 }
 ```
 
-`doFinally` chạy khi stream hoàn tất, phát lỗi hoặc bị subscriber hủy. Đặt acquisition bên trong `Flux.defer` tránh lấy permit khi tạo publisher nhưng không có ai subscribe.
+`doFinally` runs when the stream completes, emits an error, or is cancelled by the subscriber. Placing acquisition inside `Flux.defer` avoids taking a permit when constructing a publisher that nobody subscribes to.
 
-Với streaming, số kết nối đang mở và thời lượng mỗi stream có thể quan trọng hơn số request mới mỗi giây. Cần đặt giới hạn riêng cho stream dài nếu chúng có mức tiêu thụ connection hoặc thread khác request đồng bộ.
+For streaming, the number of open connections and duration of each stream can matter more than new requests per second. Set dedicated limits for long streams if their connection or thread consumption differs from synchronous requests.
 
-## 5. Dùng bounded executor và queue có giới hạn
+## 5. Using a Bounded Executor and Bounded Queue
 
-Nếu đưa lời gọi đồng bộ vào xử lý nền, không tạo thread mới không giới hạn hoặc dùng một queue không giới hạn. Queue lớn chỉ trì hoãn thời điểm hệ thống quá tải và làm tăng latency, bộ nhớ cùng thời gian chờ.
+If offloading synchronous calls to background execution, do not spawn unbounded threads or use an unbounded queue. Large queues only delay overload and inflate latency, memory usage, and wait times.
 
-Ví dụ cấu hình `ThreadPoolTaskExecutor` với số worker cố định và queue hữu hạn:
+Example configuring `ThreadPoolTaskExecutor` with fixed workers and a bounded queue:
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -179,73 +179,73 @@ public class AiExecutorConfiguration {
 }
 ```
 
-Cấu hình trên cho phép tối đa 8 tác vụ chạy và 32 tác vụ chờ trong executor. Khi queue đầy, `AbortPolicy` từ chối tác vụ mới để ứng dụng có thể chuyển thành lỗi quá tải rõ ràng. Con số 8 và 32 chỉ là ví dụ; phải hiệu chỉnh bằng tải thực tế và quota provider.
+The configuration above allows at most 8 running tasks and 32 queued tasks in the executor. When the queue is full, `AbortPolicy` rejects new tasks so the application can surface a clear overload error. The numbers 8 and 32 are only examples; tune them against real load and provider quotas.
 
-Queue capacity không phải concurrency limit của provider nếu còn nhiều executor hoặc nhiều replica. Đặt giới hạn ở đúng nơi mọi lời gọi tới provider đều đi qua.
+Queue capacity is not a provider concurrency limit if multiple executors or multiple replicas exist. Place the limit where every provider call must pass through.
 
-### 5.1. Chọn cách phản hồi khi queue đầy
+### 5.1. Choosing How to Respond When the Queue Is Full
 
-Không nên giữ HTTP connection chờ một queue dài. Tùy use case, ứng dụng có thể:
+Do not hold HTTP connections waiting in a long queue. Depending on the use case, the application can:
 
-- Trả `429 Too Many Requests` khi người dùng vượt quota riêng.
-- Trả `503 Service Unavailable` khi hệ thống tạm hết năng lực xử lý.
-- Trả `202 Accepted` cùng job ID nếu request được nhận vào hàng đợi xử lý nền.
-- Trả `Retry-After` nếu có thời điểm thử lại hợp lý.
+- Return `429 Too Many Requests` when a user exceeds their own quota.
+- Return `503 Service Unavailable` when the system temporarily lacks processing capacity.
+- Return `202 Accepted` with a job ID if the request is accepted into a background processing queue.
+- Return `Retry-After` when a reasonable retry time is known.
 
-Phân biệt quá tải nội bộ với rate limit của người dùng. Mã lỗi và thông điệp cần cho client biết nên giảm tốc độ, thử lại sau hay điều chỉnh gói sử dụng.
+Distinguish internal overload from per-user rate limits. Error codes and messages should tell the client whether to slow down, retry later, or adjust their plan.
 
-## 6. Điều tiết tốc độ request bằng token bucket
+## 6. Throttling Request Rate with a Token Bucket
 
-Token bucket là thuật toán phổ biến để kiểm soát tốc độ. Bucket có dung lượng `B`, được nạp token với tốc độ `r` token/giây. Mỗi request tiêu thụ một token trước khi được phép bắt đầu.
+Token bucket is a common algorithm for rate control. A bucket has capacity `B` and is refilled at rate `r` tokens/second. Each request consumes one token before being allowed to proceed.
 
-- Nếu bucket còn token, request được phép đi tiếp.
-- Nếu bucket hết token, request phải chờ hoặc bị từ chối.
-- Dung lượng bucket cho phép một burst ngắn.
-- Tốc độ nạp giới hạn mức trung bình dài hạn.
+- If the bucket has tokens, the request proceeds.
+- If the bucket is empty, the request waits or is rejected.
+- Bucket capacity permits short bursts.
+- Refill rate caps the long-term average rate.
 
-Ví dụ, bucket có dung lượng 10 và nạp 1 token/giây cho phép tối đa 10 request bắt đầu nhanh trong một burst, sau đó trung bình khoảng một request mỗi giây khi bucket cạn.
+For example, a bucket with capacity 10 and refill rate 1 token/second allows up to 10 requests to start quickly in a burst, then averages about one request per second once depleted.
 
-Request rate limiter cần được cấu hình theo provider, model và credential. Nếu provider có nhiều cửa sổ quota, ví dụ RPM và TPM, ứng dụng cần theo dõi từng giới hạn thay vì chỉ dùng một bucket.
+Request rate limiters should be configured per provider, model, and credential. If a provider enforces multiple quota windows, such as RPM and TPM, track each limit rather than relying on a single bucket.
 
-Có thể dùng API gateway, Redis-backed limiter hoặc thư viện như Resilience4j/Bucket4j. Nếu chạy nhiều replica, limiter dùng bộ nhớ cục bộ không thể đảm bảo quota toàn hệ thống.
+You can use an API gateway, a Redis-backed limiter, or libraries such as Resilience4j/Bucket4j. When running multiple replicas, an in-memory local limiter cannot enforce system-wide quotas.
 
-## 7. Token budget và giới hạn kích thước prompt
+## 7. Token Budgets and Prompt Size Limits
 
-Một request tiêu thụ token đầu vào và token đầu ra. Trước khi gọi model, ứng dụng có thể ước lượng:
+A request consumes both input and output tokens. Before calling the model, the application can estimate:
 
 \[
 T_{reserve} = T_{input,estimated} + T_{output,max}
 \]
 
-Trong đó `Tinput,estimated` là số token dự kiến của prompt/context và `Toutput,max` là giới hạn đầu ra cấu hình cho request. Đây là số token dự trữ để admission control, không phải usage thực tế.
+Where `Tinput,estimated` is the estimated token count of the prompt/context and `Toutput,max` is the configured output limit for the request. This is a token reservation for admission control, not actual usage.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Đếm hoặc ước lượng token đầu vào bằng tokenizer phù hợp với model.
-2. Giới hạn `maxOutputTokens` theo use case.
-3. Dự trữ token budget trước khi gọi provider.
-4. Sau response, đọc usage thực tế và quyết toán phần chênh lệch.
-5. Nếu provider không trả usage, đánh dấu số liệu là ước lượng thay vì ghi nhận như số thực.
+1. Count or estimate input tokens using a tokenizer compatible with the model.
+2. Cap `maxOutputTokens` according to the use case.
+3. Reserve the token budget before calling the provider.
+4. After the response, read actual usage and reconcile the difference.
+5. If the provider does not return usage, mark the figure as estimated rather than recording it as actual.
 
-Không dùng số ký tự làm số token chính xác. Ngôn ngữ, mã nguồn, JSON và nội dung đa phương thức có tỷ lệ token khác nhau.
+Do not treat character count as exact token count. Natural languages, source code, JSON, and multimodal content have different token ratios.
 
-### 7.1. Giới hạn token theo tenant và người dùng
+### 7.1. Token Limits by Tenant and User
 
-Có thể áp dụng ngân sách nhiều cấp:
+Multi-level budgets can be applied:
 
-| Cấp | Ví dụ giới hạn | Mục đích |
+| Level | Example Limit | Purpose |
 |---|---|---|
-| Toàn ứng dụng | Tổng token/ngày | Bảo vệ chi phí tổng |
-| Provider/model | Token/phút và token/ngày | Tuân thủ quota của credential/model |
-| Tenant | Token/ngày hoặc tháng | Phân bổ theo gói khách hàng |
-| User | Token/ngày hoặc số request/phút | Ngăn một tài khoản chiếm tài nguyên |
-| Use case | Max context và max output | Kiểm soát tác vụ dài/ngắn |
+| Application-wide | Total tokens/day | Protects total spend |
+| Provider/model | Tokens/minute and tokens/day | Complies with credential/model quotas |
+| Tenant | Tokens/day or month | Allocates by customer tier |
+| User | Tokens/day or requests/minute | Prevents one account from monopolizing resources |
+| Use case | Max context and max output | Controls long vs. short tasks |
 
-Nếu tenant đã hết ngân sách, hãy trả lỗi quota có thể giải thích được hoặc chuyển tác vụ sang hàng đợi theo chính sách. Không âm thầm cắt prompt đến mức thay đổi ý nghĩa nghiệp vụ.
+If a tenant exhausts their budget, return an explainable quota error or queue the task according to policy. Never silently truncate prompts to the point of altering business meaning.
 
-## 8. Đọc usage và rate-limit metadata từ Spring AI
+## 8. Reading Usage and Rate-Limit Metadata from Spring AI
 
-Sau lời gọi đồng bộ, `ChatResponseMetadata` cung cấp thông tin usage và rate limit mà provider trả về, nếu integration có ánh xạ chúng:
+After a synchronous call, `ChatResponseMetadata` provides usage and rate-limit details returned by the provider, if the integration maps them:
 
 ```java
 import org.springframework.ai.chat.metadata.EmptyRateLimit;
@@ -254,7 +254,7 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 
 ChatResponse response = chatClient.prompt()
-    .user("Tóm tắt nội dung này trong ba câu.")
+    .user("Summarize this content in three sentences.")
     .call()
     .chatResponse();
 
@@ -274,25 +274,25 @@ if (rateLimit != null && !(rateLimit instanceof EmptyRateLimit)) {
 }
 ```
 
-`RateLimit` có thể cung cấp request limit/remaining/reset và token limit/remaining/reset. `EmptyRateLimit` trả zero cho các accessor khi provider integration không cung cấp thông tin. Vì vậy, không được hiểu `requestsRemaining == 0` trên `EmptyRateLimit` là credential đã hết quota; cần kiểm tra kiểu trước.
+`RateLimit` can supply request limit/remaining/reset and token limit/remaining/reset. `EmptyRateLimit` returns zero for its accessors when the provider integration does not supply the information. Therefore, do not interpret `requestsRemaining == 0` on `EmptyRateLimit` as an exhausted credential quota; check the type first.
 
-Rate-limit metadata là thông tin provider phản hồi sau request, không phải bộ limiter chủ động cho ứng dụng. Dùng nó để quan sát và điều chỉnh limiter, nhưng vẫn cần admission control trước khi gửi request.
+Rate-limit metadata is post-request feedback from the provider, not a proactive limiter for the application. Use it to observe and tune limiters, while still enforcing admission control before sending requests.
 
-### 8.1. Khả năng khác nhau giữa provider và streaming
+### 8.1. Differences Across Providers and Streaming
 
-Mức hỗ trợ phụ thuộc integration. Tài liệu OpenAI Chat của Spring AI 2.1.x ghi nhận rate-limit metadata được điền trên `call(Prompt)`; đường `stream(Prompt)` trả `EmptyRateLimit` vì lấy header theo cách đó cần dùng blocking streaming response. Anthropic có thể cung cấp rate-limit metadata ở cả đường đồng bộ và streaming.
+Support depends on the integration. Spring AI 2.1.x OpenAI Chat documentation notes that rate-limit metadata is populated on `call(Prompt)`; the `stream(Prompt)` path returns `EmptyRateLimit` because extracting headers that way would require a blocking streaming response. Anthropic may supply rate-limit metadata on both synchronous and streaming paths.
 
-Vì vậy, không xây dựng thuật toán quota dựa trên giả định mọi provider đều trả cùng metadata trên mọi kiểu gọi. Khi cần số liệu streaming, kiểm tra tài liệu integration cụ thể hoặc quan sát HTTP header ở lớp client được hỗ trợ.
+Therefore, do not build quota algorithms assuming every provider returns the same metadata across all call modes. When streaming metrics are needed, check the specific integration documentation or inspect HTTP headers at a supported client layer.
 
-### 8.2. Quyết toán theo usage thực tế
+### 8.2. Reconciling Against Actual Usage
 
-Một request có thể tiêu thụ nhiều token hơn ước lượng, đặc biệt khi có conversation history, RAG hoặc tool-calling loop. `Usage` trong response của `ChatClient` có thể là tổng usage của nhiều model call trong cùng tool loop; hãy tránh cộng lại một lần nữa nếu metadata đã là cumulative.
+A request can consume more tokens than estimated, especially with conversation history, RAG, or tool-calling loops. `Usage` in a `ChatClient` response may represent cumulative usage across multiple model calls inside the same tool loop; avoid double-counting if metadata is already cumulative.
 
-Nếu provider không trả usage, đừng thay giá trị thiếu bằng zero trong báo cáo chi phí. Ghi trạng thái `UNAVAILABLE` hoặc `ESTIMATED` để phân biệt số thực và số ước lượng.
+If a provider does not return usage, do not replace missing values with zero in cost reports. Record `UNAVAILABLE` or `ESTIMATED` status to distinguish actual figures from estimates.
 
-## 9. Backpressure trong luồng Reactor
+## 9. Backpressure in Reactor Streams
 
-Với batch hoặc pipeline reactive, backpressure giúp kiểm soát tốc độ consumer yêu cầu dữ liệu. Ví dụ `flatMap` có tham số concurrency giới hạn số inner publisher đang được subscribe cùng lúc:
+In batch or reactive pipelines, backpressure controls the rate at which consumers request items. For example, `flatMap` with a concurrency parameter limits how many inner publishers are subscribed concurrently:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -307,157 +307,157 @@ Flux<AiResult> results = Flux.fromIterable(commands)
         1);
 ```
 
-Trong ví dụ, tối đa 6 lời gọi blocking được chạy đồng thời trong pipeline và mỗi inner publisher có prefetch 1. Đây là giới hạn concurrency của pipeline đó, không phải RPM limiter và không tự phối hợp với các request đến từ controller hoặc replica khác.
+In this example, at most 6 blocking calls run concurrently in the pipeline and each inner publisher has a prefetch of 1. This is the concurrency limit of that pipeline, not an RPM limiter, and it does not automatically coordinate with requests coming from controllers or other replicas.
 
-Nếu producer có thể phát nhanh hơn consumer, chọn chính sách rõ ràng:
+If a producer can emit faster than the consumer, choose an explicit policy:
 
-- Buffer hữu hạn nếu có thể chấp nhận chờ trong giới hạn bộ nhớ.
-- Từ chối khi buffer đầy nếu request không thể chờ lâu.
-- Drop dữ liệu chỉ với loại event có thể bỏ qua an toàn.
-- Pause upstream nếu nguồn dữ liệu hỗ trợ demand/backpressure.
+- Bounded buffer if waiting within memory limits is acceptable.
+- Reject when the buffer is full if requests cannot wait long.
+- Drop items only for event types that can be safely skipped.
+- Pause upstream if the source supports demand/backpressure.
 
-Không dùng queue không giới hạn để “giải quyết” backpressure. Nó chỉ chuyển quá tải thành tăng bộ nhớ và latency.
+Never use an unbounded queue to "solve" backpressure. It merely turns overload into growing memory consumption and latency.
 
-## 10. Phân bổ công bằng giữa tenant
+## 10. Fair Allocation Across Tenants
 
-Một limiter toàn cục có thể bảo vệ provider nhưng vẫn để một tenant chiếm gần hết permit. Để tránh starvation, kết hợp giới hạn toàn cục với giới hạn theo tenant:
+A global limiter can protect the provider while still allowing one tenant to consume nearly all permits. To prevent starvation, combine global limits with per-tenant limits:
 
-- Global concurrency cap cho provider/model.
+- Global concurrency cap per provider/model.
 - Per-tenant concurrent request cap.
-- Per-tenant RPM/TPM hoặc monthly token budget.
-- Queue riêng hoặc weighted fair queue cho từng tenant.
-- Giới hạn riêng cho tác vụ ưu tiên cao và batch nền.
+- Per-tenant RPM/TPM or monthly token budget.
+- Separate queues or weighted fair queues per tenant.
+- Separate limits for high-priority interactive tasks and background batches.
 
-Ví dụ: hệ thống có 20 permit toàn cục, mỗi tenant chỉ được dùng tối đa 5 permit. Khi một tenant gửi 20 request, tối đa 5 request của tenant đó được chạy; các tenant khác vẫn có thể dùng phần năng lực còn lại.
+For example: a system has 20 global permits, and each tenant can use at most 5 permits. When one tenant sends 20 requests, at most 5 of that tenant's requests run; other tenants can still use the remaining capacity.
 
-Nếu dùng queue chung, cần chính sách lấy job công bằng. FIFO đơn giản có thể khiến batch lớn đứng trước request tương tác nhỏ. Weighted fair queue hoặc round-robin theo tenant giúp giảm starvation.
+If sharing a queue, use a fair scheduling policy. Simple FIFO can let large batches block small interactive requests. Weighted fair queueing or per-tenant round-robin reduces starvation.
 
-Không nên đặt mọi tenant cùng quota nếu gói dịch vụ và SLA khác nhau. Tuy nhiên, ưu tiên cao không có nghĩa bỏ qua quota provider hoặc giới hạn an toàn.
+Do not assign every tenant the same quota if service tiers and SLAs differ. However, high priority never means bypassing provider quotas or safety limits.
 
-## 11. Điều tiết theo provider và model
+## 11. Throttling by Provider and Model
 
-Mỗi provider/model có thể có giới hạn khác nhau về request, token, context window, concurrency, thời gian streaming và số request đang chạy. Không dùng một cấu hình limiter duy nhất cho mọi model.
+Each provider/model can have distinct limits on requests, tokens, context windows, concurrency, streaming duration, and active requests. Do not use a single limiter configuration for all models.
 
-| Nguồn giới hạn | Ví dụ | Cách điều tiết |
+| Limit Source | Example | How to Throttle |
 |---|---|---|
-| Provider credential | RPM/TPM theo API key/project | Limiter theo credential và provider |
-| Model | Context window, output token cap, quota riêng | Policy theo model |
-| Endpoint/region | Capacity hoặc quota riêng | Limiter theo endpoint/region |
-| Use case | Chat ngắn, RAG dài, agent nhiều tool | Budget và concurrency riêng theo tác vụ |
-| Streaming | Kết nối dài, giữ permit lâu | Giới hạn stream đang hoạt động và thời lượng |
+| Provider credential | RPM/TPM per API key/project | Limiter per credential and provider |
+| Model | Context window, output token cap, model-specific quota | Policy per model |
+| Endpoint/region | Separate capacity or quota | Limiter per endpoint/region |
+| Use case | Short chat, long RAG, multi-tool agent | Dedicated budget and concurrency per task |
+| Streaming | Long-lived connections holding permits | Limit active streams and duration |
 
-Khi chuyển provider, phải cập nhật quota và capability. Một model mới có thể có throughput khác dù tên model hoặc API tương tự.
+When switching providers, update quotas and capabilities. A new model can have different throughput even if its name or API looks similar.
 
-## 12. Retry có thể khuếch đại lưu lượng
+## 12. Retries Can Amplify Traffic
 
-Khi provider trả 429 hoặc 5xx, retry làm tăng số request thực tế. Nếu 100 request ban đầu đều retry hai lần, provider có thể nhận tới 300 request thay vì 100.
+When a provider returns 429 or 5xx, retries increase actual request volume. If 100 initial requests each retry twice, the provider can receive up to 300 requests instead of 100.
 
-Các nguyên tắc:
+Principles:
 
-- Retry có giới hạn, exponential backoff và jitter.
-- Tôn trọng `Retry-After` khi provider cung cấp.
-- Không retry lỗi validation, authentication hoặc policy refusal.
-- Mỗi lần thử lại phải tính vào request budget.
-- Nếu biết token usage của lần trước, tính vào chi phí/budget đã tiêu thụ.
-- Không giữ concurrency permit trong lúc ngủ backoff nếu permit chỉ đại diện cho request đang hoạt động; lần retry phải lấy admission permit mới.
-- Dùng circuit breaker khi provider lỗi liên tục.
+- Bounded retries with exponential backoff and jitter.
+- Honor `Retry-After` when supplied by the provider.
+- Do not retry validation, authentication, or policy refusal errors.
+- Count each retry against the request budget.
+- If token usage from the previous attempt is known, count it toward consumed cost/budget.
+- Do not hold a concurrency permit while sleeping during backoff if the permit represents active requests; a retry should acquire a fresh admission permit.
+- Use a circuit breaker when a provider fails continuously.
 
-Một retry policy rộng có thể làm quá tải nặng hơn trong lúc provider đang phục hồi. Theo dõi tỷ lệ thành công sau retry và tổng số lần thử, không chỉ số lỗi cuối cùng.
+An overly broad retry policy can worsen overload while a provider is recovering. Monitor post-retry success rates and total attempt counts, not only final error counts.
 
-## 13. Scale ngang mà không nhân quota
+## 13. Scaling Horizontally Without Multiplying Quotas
 
-Khi tăng số replica, tổng số worker và semaphore local thường tăng theo. Nếu mỗi pod có concurrency 10, 8 pod có thể gửi tới 80 request đồng thời. Điều đó có thể vượt quota provider dù từng pod đều hoạt động đúng.
+When increasing replica counts, total workers and local semaphores scale up with them. If each pod has concurrency 10, 8 pods can send up to 80 concurrent requests. That can exceed provider quotas even when every pod behaves properly.
 
-Các cách phối hợp:
+Ways to coordinate:
 
-- Đặt rate limit toàn cục tại API gateway hoặc service admission dùng chung.
-- Dùng Redis hoặc bộ lưu trữ phân tán với cập nhật atomic cho token bucket/counter.
-- Chia quota provider thành ngân sách mỗi pod dựa trên số replica hiện tại và có cơ chế điều chỉnh khi autoscaling.
-- Dùng queue chung cho tác vụ nền nếu cần điều phối xuyên replica.
-- Giữ thêm local concurrency cap để bảo vệ CPU, memory và connection pool của từng pod.
+- Enforce global rate limits at an API gateway or shared admission service.
+- Use Redis or distributed storage with atomic updates for token buckets/counters.
+- Partition provider quota into per-pod budgets based on current replica count, adjusting during autoscaling.
+- Use a shared queue for background tasks when cross-replica coordination is needed.
+- Keep an additional local concurrency cap to protect each pod's CPU, memory, and connection pool.
 
-Nếu limiter phân tán không khả dụng, cần quyết định rõ fail-open hay fail-closed. Với quota chi phí nghiêm ngặt, fail-open có thể làm vượt ngân sách; với tác vụ ít rủi ro, có thể dùng local conservative cap trong thời gian ngắn. Không âm thầm bỏ qua limiter phân tán.
+If the distributed limiter becomes unavailable, explicitly decide between fail-open and fail-closed. For strict cost quotas, fail-open can blow budgets; for lower-risk tasks, a conservative local cap can be used briefly. Never silently bypass the distributed limiter.
 
-## 14. Observability cho concurrency và throughput
+## 14. Observability for Concurrency and Throughput
 
-Spring AI phát ra Micrometer observations cho hoạt động model. Kết hợp `spring-boot-starter-actuator` và registry phù hợp để theo dõi thời gian gọi, số hoạt động đang chạy và token usage.
+Spring AI emits Micrometer observations for model operations. Combine `spring-boot-starter-actuator` with a suitable registry to track call duration, active operations, and token usage.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Chỉ số | Câu hỏi vận hành |
+| Metric | Operational Question |
 |---|---|
-| Active model operations | Hiện có bao nhiêu lời gọi model đang chạy? |
-| Request throughput | Bao nhiêu request được bắt đầu/hoàn tất mỗi giây? |
-| Queue depth và queue wait | Có bao nhiêu request đang chờ và chờ bao lâu? |
-| Permit utilization | Tỷ lệ thời gian concurrency gate bị sử dụng hết? |
-| Rejected requests | Bao nhiêu request bị từ chối do quá tải/quota? |
-| Input/output token usage | Token tiêu thụ theo provider/model/use case? |
-| 429/5xx và retry count | Provider đang throttle hoặc suy giảm? |
-| p50/p95/p99 latency | Người dùng thực tế phải chờ bao lâu? |
-| Stream duration/cancellation | Stream dài và bị hủy ảnh hưởng capacity thế nào? |
+| Active model operations | How many model calls are currently running? |
+| Request throughput | How many requests start/complete per second? |
+| Queue depth and queue wait | How many requests are waiting and for how long? |
+| Permit utilization | What percentage of time is the concurrency gate saturated? |
+| Rejected requests | How many requests are rejected due to overload/quota? |
+| Input/output token usage | Token consumption by provider/model/use case? |
+| 429/5xx and retry count | Is the provider throttling or degrading? |
+| p50/p95/p99 latency | How long do real users wait? |
+| Stream duration/cancellation | How do long and cancelled streams affect capacity? |
 
-Spring AI có observation `gen_ai.client.operation` cho lời gọi model và metrics token usage khi provider trả số liệu. Metrics active operation giúp quan sát số call đang chạy; token usage được phân loại input/output/total. Kiểm tra tên metric theo registry và phiên bản Micrometer đang dùng.
+Spring AI provides the `gen_ai.client.operation` observation for model calls and token usage metrics when the provider supplies counts. Active operation metrics show in-flight calls; token usage is categorized into input/output/total. Verify exact metric names for your registry and Micrometer version.
 
-Không dùng prompt, user ID, tenant ID hoặc request ID làm nhãn metric vì cardinality cao và có thể chứa dữ liệu nhạy cảm. Có thể dùng nhãn có số lượng hữu hạn như provider, model family, operation và error category; thông tin định danh chi tiết để trong trace/log có kiểm soát.
+Do not use prompts, user IDs, tenant IDs, or request IDs as metric tags because of high cardinality and potential sensitive data. Use bounded labels such as provider, model family, operation, and error category; keep detailed identifiers in controlled traces/logs.
 
-### 14.1. Đọc provider quota và điều chỉnh limiter
+### 14.1. Reading Provider Quotas and Tuning Limiters
 
-Nếu provider trả `requestsRemaining`, `tokensRemaining` và reset duration, ứng dụng có thể điều chỉnh tốc độ gửi ở mức bảo thủ. Ví dụ, khi remaining thấp và reset còn xa, giảm tốc độ admission; khi quota reset, tăng dần theo chính sách.
+If a provider returns `requestsRemaining`, `tokensRemaining`, and reset duration, the application can conservatively adjust submission rates. For example, when remaining quota is low and reset is far away, reduce admission rate; when quota resets, ramp up gradually per policy.
 
-Không coi một response header là nguồn quota toàn cục hoàn hảo nếu có nhiều replica hoặc nhiều credential cùng dùng. Cần tính thời điểm, credential, model và cửa sổ quota tương ứng.
+Do not treat a single response header as a perfect global quota source when multiple replicas or credentials share capacity. Account for timestamps, credentials, models, and corresponding quota windows.
 
-## 15. Kiểm thử tải và capacity planning
+## 15. Load Testing and Capacity Planning
 
-Load test nên tiến hành trên môi trường có quota riêng hoặc mock provider. Không tạo burst lớn trên tài khoản production để tìm giới hạn.
+Load tests should run in an environment with dedicated quotas or a mock provider. Never generate large bursts against a production account just to discover limits.
 
-Một kế hoạch thử nghiệm có thể gồm:
+A test plan can include:
 
-1. **Baseline:** chạy tải thấp để đo latency, token usage và throughput bình thường.
-2. **Ramp-up:** tăng dần số người dùng đồng thời để tìm điểm queue bắt đầu tăng.
-3. **Burst:** gửi một đợt request ngắn để kiểm tra token bucket và queue capacity.
-4. **Sustained load:** duy trì tải đủ lâu để thấy quota theo phút, token budget và memory behavior.
-5. **Slow provider:** giả lập thời gian phản hồi tăng để kiểm tra concurrency cap và queue wait.
-6. **429/5xx:** giả lập provider throttle và outage để kiểm tra retry, backoff và circuit breaker.
-7. **Multi-tenant:** cho một tenant gửi tải lớn trong khi tenant khác gửi request nhỏ để kiểm tra fairness.
-8. **Streaming:** giữ nhiều stream mở, hủy client giữa chừng và xác minh permit được giải phóng.
-9. **Scale test:** tăng/giảm replica để kiểm tra limiter toàn cục không nhân quota ngoài ý muốn.
+1. **Baseline:** run low load to measure normal latency, token usage, and throughput.
+2. **Ramp-up:** gradually increase concurrent users to find where queues start growing.
+3. **Burst:** send a short burst of requests to test token buckets and queue capacity.
+4. **Sustained load:** hold load long enough to observe per-minute quotas, token budgets, and memory behavior.
+5. **Slow provider:** simulate increased response time to verify concurrency caps and queue waits.
+6. **429/5xx:** simulate provider throttling and outages to test retries, backoff, and circuit breakers.
+7. **Multi-tenant:** have one tenant send heavy load while another sends small requests to test fairness.
+8. **Streaming:** hold many streams open, cancel clients mid-stream, and verify permits are released.
+9. **Scale test:** scale replicas up and down to verify global limiters do not unintentionally multiply quotas.
 
-Đánh giá kết quả theo throughput, p95/p99 latency, queue wait, rejection rate, token/request, retry amplification, chi phí và fairness. Không chỉ nhìn số request thành công; một hệ thống có thể đạt throughput cao nhưng làm người dùng chờ quá lâu hoặc đẩy chi phí vượt ngân sách.
+Evaluate results by throughput, p95/p99 latency, queue wait, rejection rate, tokens/request, retry amplification, cost, and fairness. Do not look only at successful request counts; a system can achieve high throughput while making users wait too long or blowing past budget.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Provider trả 429 dù semaphore chưa đầy | Semaphore giới hạn concurrency, không giới hạn RPM/TPM | Bổ sung request/token rate limiter |
-| Queue tăng liên tục | Nhận request nhanh hơn khả năng xử lý | Giới hạn queue, từ chối sớm hoặc scale theo quota |
-| Một tenant chiếm hết năng lực | Chỉ có global concurrency cap | Thêm quota và queue fairness theo tenant |
-| Tăng pod làm vượt quota | Mỗi pod có local limiter riêng | Dùng global/distributed limiter hoặc chia quota động |
-| Streaming giữ permit quá lâu | Permit được cấp nhưng không giải phóng khi cancel | Dùng `doFinally` và giới hạn stream duration |
-| Metrics báo remaining bằng 0 dù provider còn quota | Integration trả `EmptyRateLimit` | Kiểm tra `instanceof EmptyRateLimit` trước khi đọc số liệu |
-| Retry làm tăng 429 | Mọi request lỗi được retry ngay | Backoff, jitter, Retry-After và retry budget |
-| Chi phí vượt dự toán | Chỉ giới hạn RPM, không kiểm soát token | Dự trữ và quyết toán token budget |
-| Queue đầy nhưng HTTP request vẫn chờ lâu | Queue không giới hạn hoặc timeout quá lớn | Bounded queue, timeout và rejection policy |
+| Provider returns 429 even though semaphore is not full | Semaphore limits concurrency, not RPM/TPM | Add a request/token rate limiter |
+| Queue grows continuously | Accepting requests faster than processing capacity | Bound queue, reject early, or scale within quota |
+| One tenant consumes all capacity | Only a global concurrency cap exists | Add per-tenant quotas and queue fairness |
+| Scaling up pods exceeds quota | Each pod only has a local limiter | Use a global/distributed limiter or dynamic quota sharing |
+| Streaming holds permits too long | Permits acquired but not released on cancellation | Use `doFinally` and limit stream duration |
+| Metrics show remaining = 0 despite available quota | Integration returns `EmptyRateLimit` | Check `instanceof EmptyRateLimit` before reading counts |
+| Retries increase 429 errors | Every failed request retries immediately | Apply backoff, jitter, `Retry-After`, and retry budgets |
+| Costs exceed forecast | Only RPM is limited, not tokens | Reserve and reconcile token budgets |
+| Queue is full yet HTTP requests wait long | Unbounded queue or excessive timeouts | Bounded queue, timeouts, and rejection policy |
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-Check Questions
 
-1. Phân biệt concurrency limit, request rate limit và token budget.
-2. Dùng định luật Little để ước lượng số request đang chạy như thế nào?
-3. Vì sao `Semaphore` trong một JVM không bảo đảm quota toàn hệ thống khi chạy nhiều replica?
-4. Vì sao queue cần có giới hạn và chính sách từ chối?
-5. Token bucket cho phép burst và giới hạn tốc độ trung bình ra sao?
-6. `RateLimit` và `Usage` trong `ChatResponseMetadata` cung cấp những dữ liệu gì?
-7. Vì sao cần kiểm tra `EmptyRateLimit` trước khi hiểu remaining bằng zero?
-8. Vì sao phải giữ concurrency permit đến khi Flux kết thúc hoặc bị cancel?
-9. Backpressure và rate limiting khác nhau thế nào?
-10. Làm thế nào để một tenant không chiếm hết năng lực của các tenant khác?
-11. Retry khuếch đại lưu lượng và chi phí như thế nào?
-12. Cần đo những chỉ số nào khi load test tích hợp AI?
+1. Distinguish concurrency limit, request rate limit, and token budget.
+2. How do you use Little's Law to estimate the number of in-flight requests?
+3. Why does a single-JVM `Semaphore` not enforce a system-wide quota across multiple replicas?
+4. Why do queues need bounds and rejection policies?
+5. How does a token bucket allow bursts while capping average rate?
+6. What data do `RateLimit` and `Usage` in `ChatResponseMetadata` provide?
+7. Why must you check `EmptyRateLimit` before interpreting remaining as zero?
+8. Why must concurrency permits be held until a `Flux` completes or is cancelled?
+9. How do backpressure and rate limiting differ?
+10. How do you prevent one tenant from consuming the capacity of other tenants?
+11. How do retries amplify traffic and cost?
+12. Which metrics should be measured when load-testing AI integrations?
 
-## Kết luận
+## Conclusion
 
-Điều tiết lưu lượng AI cần nhiều giới hạn phối hợp. Concurrency cap bảo vệ số lời gọi đang chạy; request limiter kiểm soát tốc độ; token budget bảo vệ quota và chi phí; bounded queue giới hạn thời gian chờ; per-tenant fairness ngăn một khách hàng chiếm hết năng lực. Spring AI cung cấp usage, rate-limit metadata và observations để theo dõi provider, nhưng ứng dụng vẫn phải triển khai admission control và phối hợp quota giữa các replica. Hãy giữ permit trong toàn bộ vòng đời call/stream, xử lý retry như lưu lượng mới, và dùng load test để hiệu chỉnh các giới hạn theo latency, token usage và quota thực tế.
+AI traffic throttling requires coordinated limits. Concurrency caps protect in-flight calls; request limiters control rate; token budgets protect quotas and spend; bounded queues limit wait time; per-tenant fairness prevents one customer from starving others. Spring AI provides usage, rate-limit metadata, and observations to monitor providers, while applications must still implement admission control and coordinate quotas across replicas. Hold permits across the full lifecycle of calls/streams, treat retries as fresh traffic, and use load tests to calibrate limits against real latency, token usage, and quotas.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.x – Chat Response Metadata and Rate Limits](https://docs.spring.io/spring-ai/reference/api/usage-handling.html)
 - [Spring AI 2.1.x – Observability](https://docs.spring.io/spring-ai/reference/observability/)

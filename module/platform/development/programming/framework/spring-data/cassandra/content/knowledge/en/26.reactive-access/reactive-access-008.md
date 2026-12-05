@@ -1,71 +1,71 @@
-# Truyền lỗi, phục hồi và chính sách thử lại có điều kiện
+# Error Propagation, Recovery, and Conditional Retry Policies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Với **Spring Data Cassandra**, truy cập dữ liệu theo mô hình phản ứng thường trả về `Mono<T>` hoặc `Flux<T>` của Project Reactor. Ưu điểm là ứng dụng có thể phối hợp thao tác bất đồng bộ, xử lý dòng dữ liệu và quản lý nhu cầu tiêu thụ mà không chặn thread chờ I/O theo mô hình thông thường.
+With **Spring Data Cassandra**, reactive data access typically returns Project Reactor's `Mono<T>` or `Flux<T>`. The advantage is coordinating asynchronous operations, streaming data, and managing consumption demand without blocking threads waiting on I/O in the traditional model.
 
-Nhưng **reactive không tự biến truy vấn Cassandra thành an toàn khi lỗi**. Một lỗi có thể phát sinh từ kết nối, timeout, bộ chuyển đổi dữ liệu, quy tắc nghiệp vụ hoặc việc người tiêu dùng ngừng nhận kết quả. Khi dùng `retryWhen(...)`, Reactor **đăng ký lại nguồn dữ liệu**; với Publisher thực hiện truy vấn lúc được subscribe, điều đó có thể gửi lại CQL. Đọc theo khóa thường có rủi ro khác hẳn việc tăng counter, ghi sự kiện mới hoặc thực hiện LWT mà kết quả trước đó chưa rõ.
+However, **reactive does not automatically make Cassandra queries safe on failure**. Errors can arise from connections, timeouts, data converters, business rules, or consumer cancellations. When using `retryWhen(...)`, Reactor **re-subscribes to the data source**; for a Publisher that executes a query upon subscription, that can re-send CQL. Reading by primary key carries vastly different risks from incrementing a counter, inserting a new event, or running an LWT whose prior outcome is unknown.
 
-Bài học thuộc chương **Truy cập phản ứng** của module `SPRING_DATA_CASSANDRA`: truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL, thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng phân tán. Trọng tâm bài này là **truyền lỗi đúng ngữ nghĩa, phục hồi có điều kiện và retry theo từng loại thao tác**.
+This lesson belongs to the **Reactive Access** chapter of the `SPRING_DATA_CASSANDRA` module: accessing Apache Cassandra with entity mapping, repositories, `CassandraTemplate`, and CQL, plus query-driven table design, partition keys, consistency, paging, and distributed performance. The focus here is **semantically accurate error propagation, conditional recovery, and operation-specific retries**.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu vòng đời tín hiệu `onNext`, `onComplete`, `onError` và sự khác biệt giữa lỗi với `Mono.empty()`.
-- Sử dụng `doOnError`, `onErrorMap`, `onErrorResume`, `switchIfEmpty` và `retryWhen` đúng trách nhiệm.
-- Phân loại lỗi transient, lỗi vĩnh viễn, conflict nghiệp vụ và **outcome chưa xác định**.
-- Thiết lập retry có giới hạn, filter, exponential backoff, jitter, timeout và deadline.
-- Tránh nhân đôi tác dụng phụ khi resubscribe một Publisher ghi Cassandra, nhất là counter/LWT.
-- Xây luồng phục hồi dựa trên dữ liệu mới khi LWT trả conflict xác định.
-- Tích hợp `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, gateway CQL và tầng REST/WebFlux.
-- Giám sát, kiểm thử bằng `StepVerifier`, đồng thời kiểm soát concurrency, paging, cancellation và load.
+- Understand the lifecycle of `onNext`, `onComplete`, and `onError` signals and how errors differ from `Mono.empty()`.
+- Use `doOnError`, `onErrorMap`, `onErrorResume`, `switchIfEmpty`, and `retryWhen` according to their distinct responsibilities.
+- Classify transient errors, permanent errors, business conflicts, and **indeterminate outcomes**.
+- Configure bounded retries, filters, exponential backoff, jitter, timeouts, and total deadlines.
+- Avoid duplicating side effects when re-subscribing to a Cassandra write Publisher, especially counters and LWTs.
+- Build recovery flows based on fresh reads when an LWT returns a deterministic conflict.
+- Integrate `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, CQL gateways, and WebFlux REST endpoints cleanly.
+- Monitor, test with `StepVerifier`, and manage concurrency, paging, cancellation, and load.
 
-## 1. Một truy vấn reactive trả kết quả như thế nào?
+## 1. How does a reactive query return results?
 
-Trong Reactor, `Mono<T>` biểu diễn một kết quả có thể là **0 hoặc 1 phần tử**, còn `Flux<T>` có thể phát **0 đến nhiều phần tử**.
+In Reactor, `Mono<T>` represents a result of **0 or 1 element**, while `Flux<T>` can emit **0 to many elements**.
 
 ```text
-Mono<T> thành công có giá trị:
-  onNext(value) → onComplete
+Mono<T> succeeds with a value:
+  onNext(value) -> onComplete
 
-Mono<T> không có giá trị:
+Mono<T> has no value:
   onComplete
 
-Mono<T> thất bại:
+Mono<T> fails:
   onError(exception)
 
 Flux<T>:
-  onNext(a) → onNext(b) → ... → onComplete
-                                hoặc onError
+  onNext(a) -> onNext(b) -> ... -> onComplete
+                                or onError
 ```
 
-`onError` là một **tín hiệu kết thúc** của subscription đang chạy. Khi đã phát `onError`, một Publisher tuân thủ Reactive Streams không được tiếp tục phát thêm `onNext`/`onComplete` trong chính subscription đó.
+`onError` is a **terminal signal** for the active subscription. Once `onError` is emitted, a Reactive Streams-compliant Publisher must not emit further `onNext` or `onComplete` signals on that subscription.
 
-Điểm cần phân biệt:
+Cases to distinguish:
 
-| Tình huống | Tín hiệu phù hợp | Có nhất thiết là lỗi Cassandra? |
+| Scenario | Appropriate signal | Necessarily a Cassandra failure? |
 | --- | --- | --- |
-| Tìm theo ID và thấy entity | `onNext(entity)` rồi `onComplete` | Không. |
-| Không có hàng tương ứng | `onComplete` mà không có `onNext` | Không, tùy hợp đồng truy vấn. |
-| Server timeout | `onError(timeoutException)` | Có thể liên quan hệ thống Cassandra hoặc mạng. |
-| Entity mapping không chuyển được giá trị | `onError(mappingException)` | Lỗi ứng dụng/dữ liệu, không nhất thiết transient. |
-| Hai LWT cạnh tranh, một lệnh trả `[applied]=false` | **Kết quả conditional operation**, không mặc định `onError` | Thường là conflict logic cần xử lý. |
-| Client đóng kết nối HTTP | Subscription có thể bị cancel | Cancellation không đồng nghĩa rollback Cassandra. |
+| Lookup by ID finds entity | `onNext(entity)` then `onComplete` | No. |
+| No matching row | `onComplete` without `onNext` | No, depends on query contract. |
+| Server timeout | `onError(timeoutException)` | May relate to Cassandra cluster or network. |
+| Entity mapping fails to convert value | `onError(mappingException)` | Application/data error; not necessarily transient. |
+| Two competing LWTs, one returns `[applied]=false` | **Conditional operation result**, not `onError` by default | Usually a logical conflict to handle. |
+| Client closes HTTP connection | Subscription may cancel | Cancellation does not mean Cassandra rolled back. |
 
-### Lỗi khác với “không tìm thấy”
+### Errors differ from "not found"
 
-Với repository:
+With a repository:
 
 ```java
 Mono<Device> found = repository.findById(deviceId);
 ```
 
-Thông thường, một ID không tồn tại sẽ tạo `Mono.empty()`, trong khi lỗi đọc Cassandra được gửi qua `onError`. Nếu tùy tiện chuyển mọi lỗi thành `Mono.empty()`, tầng HTTP có thể trả `404 Not Found` mặc dù cluster đang mất kết nối.
+Typically, a missing ID produces `Mono.empty()`, whereas a Cassandra read failure arrives via `onError`. If you casually convert every error into `Mono.empty()`, the HTTP layer may return `404 Not Found` even while the cluster is unreachable.
 
-**Không đánh đồng “không có dữ liệu” với “không đọc được dữ liệu”.** Hai trạng thái dẫn tới hành động rất khác nhau.
+**Never equate "no data" with "could not read data."** Those two states call for completely different actions.
 
-## 2. Ví dụ xuyên suốt: đọc trạng thái thiết bị theo khóa
+## 2. Running example: reading device state by key
 
-Giả sử dịch vụ IoT cần đọc trạng thái một thiết bị. Ở môi trường đơn tenant minh họa, bảng có thể là:
+Suppose an IoT service reads a device's state. In an illustrative single-tenant setup, the table might be:
 
 ```sql
 CREATE TABLE device_state_by_id (
@@ -76,7 +76,7 @@ CREATE TABLE device_state_by_id (
 );
 ```
 
-CQL cho đường đọc:
+CQL for the read path:
 
 ```sql
 SELECT device_id, status, last_seen, firmware_version
@@ -84,9 +84,9 @@ FROM device_state_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Đường đọc này có **partition key đầy đủ**. Đây là điều kiện tiên quyết để truy vấn Cassandra có chi phí dự đoán được. Retry một truy vấn sai mẫu, quét nhiều partition hoặc phụ thuộc `ALLOW FILTERING` **không** làm nó trở thành thiết kế tốt.
+This read path supplies the **full partition key**—a prerequisite for predictable Cassandra query costs. Retrying a flawed query, multi-partition scan, or `ALLOW FILTERING` query **does not** make it a good design.
 
-Entity cơ bản:
+Basic entity:
 
 ```java
 import java.time.Instant;
@@ -110,11 +110,11 @@ public class Device {
     @Column("firmware_version")
     private String firmwareVersion;
 
-    // Bổ sung constructor, getter/setter theo quy ước dự án.
+    // Add constructors, getters/setters per project conventions.
 }
 ```
 
-Repository phản ứng:
+Reactive repository:
 
 ```java
 import java.util.UUID;
@@ -126,15 +126,15 @@ public interface DeviceRepository
 }
 ```
 
-Các ví dụ Java trong bài dùng **Java 17+, Project Reactor và Spring Data Cassandra có hỗ trợ repository reactive**. Tên package, tùy chọn driver và behavior cụ thể cần đối chiếu với phiên bản Spring Boot/Spring Data đang triển khai.
+Java examples in this lesson use **Java 17+, Project Reactor, and Spring Data Cassandra with reactive repository support**. Verify exact package names, driver options, and behaviors against your deployed Spring Boot/Spring Data version.
 
-### Multi-tenant cần khóa phù hợp
+### Multi-tenant systems need matching keys
 
-Nếu ứng dụng phục vụ nhiều tenant, không nhất thiết nên dùng `device_id` đơn độc. Có thể thiết kế primary key kết hợp `tenant_id` và `device_id`, hoặc phương pháp định danh bảo đảm cách ly tương đương. Việc kiểm tra quyền phải diễn ra trong luồng request; retry và fallback không được thay đổi tenant/query scope hoặc trả nhầm cache của người khác.
+If an application serves multiple tenants, `device_id` alone is often insufficient. Design a composite primary key combining `tenant_id` and `device_id`, or an identification scheme enforcing equivalent isolation. Permission checks must execute in the request path; retries and fallbacks must never alter tenant/query scope or accidentally serve another tenant's cache.
 
-## 3. Reactive repository không tự retry và không tự phục hồi lỗi
+## 3. Reactive repositories do not auto-retry or self-heal errors
 
-Một phương thức thường thấy:
+A typical method:
 
 ```java
 public Mono<Device> getDevice(UUID id) {
@@ -142,39 +142,39 @@ public Mono<Device> getDevice(UUID id) {
 }
 ```
 
-Đoạn mã trên **không quy định**:
+The code above **does not define**:
 
-- Deadline của request.
-- Có thử lại khi read timeout hay không.
-- Làm gì khi Cassandra unavailable.
-- Có fallback cache khi hệ thống suy giảm hay không.
-- Có trả `404` khi không có ID, hay `503` khi đọc lỗi.
-- Có log/tracing với correlation ID hay không.
+- The request deadline.
+- Whether to retry on read timeout.
+- What to do when Cassandra is unavailable.
+- Whether a cache fallback is allowed during degradation.
+- Whether to return `404` when ID is absent or `503` on read failure.
+- Correlation ID logging/tracing.
 
-Không phải mọi vấn đề đều nên xử lý bằng một `retryWhen` dùng chung. Cần đặt policy ở tầng service/gateway biết **loại CQL và ngữ nghĩa nghiệp vụ**.
+Not every problem should be solved with a blanket `retryWhen`. Place policy at the service/gateway layer that understands **the CQL operation type and business semantics**.
 
-### Phân biệt tầng chịu trách nhiệm
+### Separating layer responsibilities
 
 ```mermaid
 flowchart TD
-    A["WebFlux controller"] --> B["Service: hợp đồng nghiệp vụ"]
+    A["WebFlux controller"] --> B["Service: business contract"]
     B --> C["ReactiveCassandraRepository / ReactiveCassandraTemplate"]
     C --> D["Java Driver async/reactive access"]
     D --> E["Apache Cassandra replicas"]
     E --> D
     D --> C
     C --> B
-    B --> F{"Có lỗi?"}
-    F -- "Không" --> G["Trả dữ liệu / kết quả"]
-    F -- "Có" --> H["Phân loại và chọn policy"]
+    B --> F{"Error occurred?"}
+    F -- "No" --> G["Return data / result"]
+    F -- "Yes" --> H["Classify and select policy"]
     H --> I["Propagate / Recover / Retry"]
 ```
 
-Trong thực tế, framework có thể **dịch exception của driver thành nhóm exception của Spring**. Vì vậy tên exception tại service có thể khác tên exception nguyên bản từ driver; phải kiểm thử đường thực thi thực tế thay vì giả định tất cả đều là một `TimeoutException` Java.
+In practice, the framework **translates driver exceptions into Spring exception hierarchies**. Therefore, the exception class seen at the service layer may differ from the raw driver exception; test the real execution path instead of assuming everything arrives as a single Java `TimeoutException`.
 
-## 4. doOnError: quan sát, không phải nuốt lỗi
+## 4. doOnError: observation, not swallowing errors
 
-Toán tử `doOnError` thực hiện side effect (ví dụ log hoặc metrics) khi phát sinh lỗi nhưng **không thay tín hiệu lỗi bằng giá trị thành công**:
+The `doOnError` operator performs a side effect (such as logging or metrics) when an error occurs, **without replacing the error signal with a success value**:
 
 ```java
 return repository.findById(id)
@@ -182,26 +182,26 @@ return repository.findById(id)
                 log.warn("Cassandra read failed for deviceId={}", id, ex));
 ```
 
-Điều này hữu ích để ghi nhận lỗi ở gần đường truy cập dữ liệu. Tuy nhiên:
+This helps record failures close to data access. However:
 
-- Không log nguyên query vector, token truy cập, mật khẩu hoặc payload nhạy cảm.
-- Tránh log trùng ở mọi tầng gây nhiều dòng cho cùng một request.
-- Với reactive, context có thể đi qua nhiều thread; tracing không nên chỉ dựa vào `ThreadLocal` tự đặt.
-- Đừng gọi một dịch vụ chặn hoặc I/O blocking trực tiếp trong callback trên event-loop.
-- `doOnError` không biến lỗi thành kết quả; subscriber bên dưới vẫn nhận lỗi.
+- Never log raw query vectors, access tokens, passwords, or sensitive payloads.
+- Avoid duplicate logging at every layer that floods logs for a single request.
+- In reactive flows, context can cross threads; tracing must not rely solely on plain `ThreadLocal`.
+- Never invoke a blocking service or blocking I/O directly inside a callback on the event loop.
+- `doOnError` does not convert errors into results; downstream subscribers still receive the error.
 
-### doOnError không nên chứa nghiệp vụ quan trọng
+### doOnError must not hold critical business logic
 
 ```java
-// Nguy hiểm:
+// Dangerous:
 source.doOnError(ex -> chargeCreditCardAgain());
 ```
 
-Callback trên chỉ phục vụ side effect quan sát; nó có thể chạy khi luồng được đăng ký lại, và không cung cấp transaction bảo vệ tác dụng phụ. Logic đối soát, thanh toán hoặc tạo record cần được mô hình hóa tường minh như những Publisher có idempotency và quản lý trạng thái phù hợp.
+This callback is meant only for observational side effects; it may run again if the stream is re-subscribed and offers no transactional protection for side effects. Reconciliation, payments, or record creation must be modeled explicitly as idempotent Publishers with proper state management.
 
-## 5. onErrorMap: chuyển lỗi kỹ thuật thành lỗi miền nghiệp vụ
+## 5. onErrorMap: translating technical errors into domain errors
 
-Một tầng service có thể muốn ẩn chi tiết driver khỏi controller và cung cấp loại lỗi có ý nghĩa:
+A service layer may want to hide driver internals from controllers and expose meaningful domain errors:
 
 ```java
 return repository.findById(id)
@@ -211,19 +211,19 @@ return repository.findById(id)
                         "Cannot read device state", error));
 ```
 
-Trong đó `DeviceStorageException` là exception **do ứng dụng tự định nghĩa**, lưu nguyên `cause` để phục vụ điều tra.
+Here `DeviceStorageException` is an **application-defined** exception retaining the original `cause` for investigation.
 
-### Vì sao cần giữ nguyên nguyên nhân?
+### Why preserve the underlying cause?
 
-Nếu chỉ ném:
+If you only throw:
 
 ```java
 throw new RuntimeException("Read failed");
 ```
 
-thì thông tin read timeout, unavailable, invalid query và nguồn stack trace có thể bị mất. Điều này khiến retry classifier và telemetry khó phân biệt nguyên nhân.
+details of read timeouts, unavailable nodes, invalid queries, and stack traces are lost. Retry classifiers and telemetry can no longer distinguish root causes.
 
-Một lớp lỗi domain đơn giản:
+A simple domain exception class:
 
 ```java
 public final class DeviceStorageException extends RuntimeException {
@@ -233,11 +233,11 @@ public final class DeviceStorageException extends RuntimeException {
 }
 ```
 
-**Thứ tự các toán tử quan trọng:** nếu bạn map mọi exception Cassandra thành cùng một loại trước khi kiểm tra retry, `retryWhen.filter(...)` có thể không còn nhìn thấy loại lỗi gốc. Hãy **phân loại đúng trước** hoặc xây classifier duyệt cause chain cẩn thận, không tìm lỗi bằng so sánh chuỗi message.
+**Operator order matters:** if you map every Cassandra exception into a single wrapper before checking retries, `retryWhen.filter(...)` may no longer see the original exception type. **Classify first** or build a classifier that carefully inspects the cause chain instead of matching error message substrings.
 
-## 6. onErrorResume: phục hồi có điều kiện
+## 6. onErrorResume: conditional recovery
 
-`onErrorResume` cho phép thay nhánh lỗi bằng **một Publisher khác**, ví dụ dữ liệu cache đã được cho phép:
+`onErrorResume` lets you replace an error branch with **another Publisher**, such as an authorized cache lookup:
 
 ```java
 return repository.findById(id)
@@ -246,37 +246,37 @@ return repository.findById(id)
                 error -> cachedDeviceReader.read(id));
 ```
 
-Ở đây `cachedDeviceReader.read(id)` là **API giả định của ứng dụng**, không phải class có sẵn trong Spring Data Cassandra. Nhánh này chỉ phù hợp nếu:
+Here `cachedDeviceReader.read(id)` is a **hypothetical application API**, not a built-in Spring Data Cassandra class. This fallback is appropriate only if:
 
-1. Đường đọc **cho phép dữ liệu cũ** (*stale data*).
-2. Cache được phân vùng theo đúng tenant và quyền truy cập.
-3. Chỉ những lỗi được phân loại là transient mới kích hoạt fallback.
-4. Response cho client cho biết mức độ tươi dữ liệu nếu nghiệp vụ cần.
-5. Cache miss không bị coi là dữ liệu Cassandra “không tồn tại” khi thực tế chỉ là lỗi hạ tầng.
+1. The read path **permits stale data**.
+2. The cache is properly partitioned by tenant and access permissions.
+3. Only errors classified as transient trigger the fallback.
+4. The client response indicates data freshness if required by the business.
+5. A cache miss is never mistaken for "row does not exist in Cassandra" during an infrastructure outage.
 
-### Không che mọi lỗi thành dữ liệu mặc định
+### Never mask all errors with default data
 
 ```java
-// Sai trong nhiều nghiệp vụ:
+// Wrong in most domains:
 return repository.findById(id)
         .onErrorReturn(new Device());
 ```
 
-Đối tượng mặc định có thể không có khóa, trạng thái hoặc metadata đúng. Controller có thể trả HTTP 200 và người dùng tin dữ liệu hợp lệ, trong khi Cassandra đang gặp sự cố.
+A default object lacks valid keys, status, and metadata. Controllers return HTTP 200 and users trust fake data while Cassandra is failing.
 
-Tương tự:
+Similarly:
 
 ```java
-// Dễ che lỗi storage thành "không tìm thấy":
+// Easily masks storage failures as "not found":
 return repository.findById(id)
         .onErrorResume(error -> Mono.empty());
 ```
 
-Nếu controller dùng `switchIfEmpty(...)` để trả `404`, đoạn trên có thể biến outage thành not-found. Fallback phải dựa vào **hợp đồng rõ ràng**, không nhằm “giữ endpoint luôn 200”.
+If the controller uses `switchIfEmpty(...)` to return `404`, the code above turns outages into not-found responses. Fallbacks must rest on **explicit contracts**, not a desire to "always return 200."
 
-## 7. switchIfEmpty: xử lý không tìm thấy mà không biến nó thành lỗi mạng
+## 7. switchIfEmpty: handling missing rows without masking network errors
 
-Đường đọc theo ID có thể được biểu diễn:
+An ID lookup can be written as:
 
 ```java
 public Mono<Device> getDevice(UUID id) {
@@ -286,106 +286,106 @@ public Mono<Device> getDevice(UUID id) {
 }
 ```
 
-Trong đó `DeviceNotFoundException` là exception do ứng dụng định nghĩa. Lệnh trên:
+Here `DeviceNotFoundException` is application-defined. This pipeline:
 
-- Nếu repository trả một `Device`: phát giá trị và hoàn tất.
-- Nếu repository trả `Mono.empty()`: phát not-found theo hợp đồng service.
-- Nếu repository phát lỗi Cassandra: **giữ nguyên lỗi**, không chuyển thành not-found.
+- If the repository emits a `Device`: forwards the value and completes.
+- If the repository emits `Mono.empty()`: emits not-found per service contract.
+- If the repository emits a Cassandra error: **preserves the error** instead of converting it to not-found.
 
-### Ví dụ xử lý ở HTTP
+### Example HTTP mapping
 
-Ở tầng WebFlux, policy có thể là:
+At the WebFlux layer, a policy might map:
 
-| Kết quả service | HTTP thường thích hợp | Lưu ý |
+| Service outcome | Typical HTTP status | Notes |
 | --- | --- | --- |
-| Có `Device` | `200 OK` | Chỉ trả thông tin được phép theo quyền. |
-| Không có ID sau khi đọc thành công | `404 Not Found` | Không phải outage. |
-| Lỗi truy vấn không hợp lệ do code/schema | `500` hoặc mã nội bộ phù hợp | Cần sửa triển khai, không retry. |
-| Cassandra tạm unavailable | `503 Service Unavailable` theo hợp đồng | Có thể có `Retry-After` nếu policy xác định. |
-| Deadline vượt quá ở server | `504` hoặc mã phù hợp kiến trúc gateway | Không tự suy luận thao tác ghi chưa xảy ra. |
-| LWT conflict sau giới hạn retry | `409 Conflict` có thể phù hợp | Cần phân biệt với timeout và lỗi mạng. |
+| `Device` returned | `200 OK` | Return only authorized fields. |
+| ID absent after successful read | `404 Not Found` | Not an outage. |
+| Invalid query due to code/schema bug | `500` or appropriate internal error | Fix implementation; do not retry. |
+| Cassandra temporarily unavailable | `503 Service Unavailable` per contract | May include `Retry-After` if defined by policy. |
+| Server-side deadline exceeded | `504` or gateway-appropriate status | Never infer a write did not occur. |
+| LWT conflict after retry limit | `409 Conflict` may fit | Keep distinct from timeouts and network errors. |
 
-Không có bảng ánh xạ HTTP duy nhất bắt buộc cho mọi hệ thống. Quan trọng là **bảo toàn ý nghĩa lỗi và khả năng client hành động đúng**.
+No single HTTP mapping table is mandatory for every system. What matters is **preserving error semantics so clients can act correctly**.
 
-## 8. retryWhen: việc đăng ký lại có thể thực thi lại CQL
+## 8. retryWhen: re-subscribing can re-execute CQL
 
-Trong Reactor, `retryWhen(...)` tạo một chiến lược **resubscribe** khi nguồn phát `onError` thỏa điều kiện. Đối với Publisher truy cập Cassandra có tính **cold/deferred execution**, một lần subscribe mới có thể chạy lại câu truy vấn.
+In Reactor, `retryWhen(...)` defines a **resubscription** strategy when the source emits a matching `onError`. For **cold/deferred** Cassandra Publishers, a new subscription can re-run the query.
 
 ```text
 subscribe #1
     |
     +-- SELECT WHERE device_id = ? --> timeout
     |
-retryWhen quyết định thử lại
+retryWhen decides to retry
     |
 subscribe #2
     |
-    +-- SELECT WHERE device_id = ? --> thành công
+    +-- SELECT WHERE device_id = ? --> success
 ```
 
-Từ góc nhìn người gọi, một `Mono<Device>` có thể chỉ phát **một Device cuối cùng**, nhưng Cassandra đã nhận **nhiều yêu cầu**.
+From the caller's perspective, `Mono<Device>` emits **one Device in the end**, yet Cassandra received **multiple requests**.
 
-### Điều khác biệt quan trọng
+### An important distinction
 
 ```java
 Mono<Device> source = repository.findById(id);
 return source.retryWhen(retryPolicy);
 ```
 
-Ý nghĩa là retry **subscription của nguồn Publisher** khi lỗi, không phải “thử render lại response” ở lớp WebFlux.
+This retries **subscribing to the source Publisher** on failure—not "re-rendering the response" in WebFlux.
 
-Để bảo đảm mỗi lần retry bắt đầu từ thao tác đọc mới và các tính toán liên quan:
+To ensure each retry rebuilds the read operation and related setup cleanly:
 
 ```java
 return Mono.defer(() -> repository.findById(id))
         .retryWhen(retryPolicy);
 ```
 
-`Mono.defer(...)` tạo lại Publisher khi được subscribe. Nhưng **defer không tự làm một thao tác ghi trở nên an toàn để retry**; nó chỉ xác định thời điểm xây dựng nguồn.
+`Mono.defer(...)` recreates the Publisher on each subscription. However, **defer alone does not make a write safe to retry**; it only controls when the source is constructed.
 
-### Cold Publisher khác cached/hot Publisher
+### Cold Publishers vs. cached/hot Publishers
 
-Nếu dùng `cache()`:
+If using `cache()`:
 
 ```java
 Mono<Device> cached = repository.findById(id).cache();
 ```
 
-Reactor có thể chia sẻ kết quả hoặc lỗi đã cache cho nhiều subscriber tùy overload/TTL của `cache()`. Khi đó **không thể đơn giản suy rằng mọi subscription đều tạo một query mới**. Cache còn có nguy cơ trả dữ liệu cũ/tenant sai nếu đặt scope không phù hợp.
+Reactor may share the cached value or error across subscribers depending on the `cache()` overload/TTL. In that case, **you cannot assume every subscription triggers a new query**. Caching also risks returning stale or cross-tenant data if scoped improperly.
 
-Trong bài này, khi nói “retry thực thi lại CQL”, ta đang nói tới **nguồn truy vấn reactive được thực thi lại khi resubscribe**. Hãy hiểu vòng đời Publisher thực tế, không áp dụng một giả định chung cho mọi operator và custom gateway.
+In this lesson, "retrying re-executes CQL" refers to **cold reactive query sources that re-run upon resubscription**. Understand your actual Publisher lifecycle rather than applying one assumption across every operator and custom gateway.
 
-## 9. Phân loại lỗi trước khi retry
+## 9. Classify errors before retrying
 
-Một classifier tốt cần xét **loại thao tác** và **ngữ nghĩa lỗi**, không chỉ tên exception.
+A sound classifier considers **operation type** and **error semantics**, not just exception class names.
 
-| Loại tình huống | Đọc theo khóa (SELECT) | Ghi giá trị/điều kiện/counter |
+| Scenario | Keyed read (`SELECT`) | Value/conditional/counter write |
 | --- | --- | --- |
-| Mất kết nối tạm thời | Có thể retry có giới hạn. | Phải xác định idempotence/outcome trước. |
-| Read timeout | Có thể retry nếu deadline cho phép. | Không áp dụng vì đây là lỗi của đọc. |
-| Write timeout/unknown outcome | Không áp dụng cho read. | **Không mặc định retry**, vì ghi trước có thể đã xảy ra. |
-| Unavailable do thiếu replica | Chỉ retry thận trọng khi khả năng phục hồi thực tế có ý nghĩa. | Không tự hạ CL hoặc lặp vô hạn. |
-| Query syntax/invalid CQL | Không retry. | Không retry. |
-| Mapping/converter exception | Không retry nếu dữ liệu/code vẫn sai. | Không retry. |
-| Permission/authentication error | Không retry theo chính sách transient. | Không retry. |
-| `[applied]=false` của LWT | Không phải read error. | Có thể **đọc lại và tính lại**, không lặp nguyên câu ghi. |
-| Hết hàng/không thỏa rule | Kết quả nghiệp vụ. | Không retry để ép thành công. |
-| Timeout ở tầng Reactor | Có thể do app tự áp deadline. | Không chứng minh server đã hủy ghi. |
+| Temporary connection drop | Can retry with bounds. | Must verify idempotence/outcome first. |
+| Read timeout | Can retry if deadline permits. | N/A (read-specific failure). |
+| Write timeout / unknown outcome | N/A for reads. | **Do not retry by default**, because prior write may have applied. |
+| Unavailable due to missing replicas | Retry cautiously only if real recovery makes sense. | Never silently downgrade CL or loop endlessly. |
+| Query syntax / invalid CQL | Do not retry. | Do not retry. |
+| Mapping / converter exception | Do not retry while data/code remains broken. | Do not retry. |
+| Permission / authentication error | Do not retry under transient policy. | Do not retry. |
+| LWT `[applied]=false` | Not a read error. | Can **re-read and recompute**, not replay the stale write verbatim. |
+| Out of stock / business rule failed | Business outcome. | Never retry to force success. |
+| Reactor-layer timeout | May reflect an app-imposed deadline. | Does not prove the server cancelled the write. |
 
-### Exception của Spring và driver
+### Spring and driver exceptions
 
-Tùy đường gọi, bạn có thể gặp:
+Depending on the call path, you may see:
 
-- Một số exception nhóm `org.springframework.dao.TransientDataAccessException` sau khi Spring dịch lỗi.
-- Exception cụ thể của Java Driver Cassandra cho read timeout, write timeout, unavailable, request timeout.
-- `java.util.concurrent.TimeoutException` khi một toán tử Reactor `timeout(...)` chủ động chấm dứt subscription.
-- Exception nghiệp vụ do service tự tạo, chẳng hạn `VersionConflictException`.
+- `org.springframework.dao.TransientDataAccessException` subclasses after Spring exception translation.
+- Specific Cassandra Java Driver exceptions for read timeout, write timeout, unavailable, and request timeout.
+- `java.util.concurrent.TimeoutException` when a Reactor `timeout(...)` operator terminates the subscription.
+- Service-defined business exceptions such as `VersionConflictException`.
 
-**Không giả định toàn bộ lỗi Cassandra đều kế thừa một lớp transient của Spring.** Hãy kiểm tra exception/cause chain và phiên bản driver thực tế, đồng thời xác định những lỗi có thể sửa được bằng retry.
+**Never assume every Cassandra error inherits from Spring's transient exception hierarchy.** Inspect real exception/cause chains on your driver version and define exactly which failures are recoverable via retry.
 
-## 10. Một chính sách retry an toàn hơn cho SELECT
+## 10. A safer retry policy for SELECT
 
-Mẫu sau áp dụng cho **truy vấn đọc theo khóa**. Nó thử tối đa **hai lần bổ sung** sau lần đầu, có exponential backoff, giới hạn khoảng chờ và chỉ retry các lỗi được chọn.
+The pattern below applies to **keyed read queries**. It allows up to **two extra attempts** after the initial call, with exponential backoff, a backoff ceiling, jitter, and selective error filtering.
 
 ```java
 import java.time.Duration;
@@ -417,23 +417,23 @@ private boolean isRetryableReadFailure(Throwable error) {
 }
 ```
 
-Trong đoạn mã:
+In this snippet:
 
-- `repository`, `metrics` và `DeviceNotFoundException` thuộc ứng dụng minh họa.
-- `Mono.defer(...)` cho phép tạo truy vấn mới cho từng lần subscribe.
-- `timeout(2s)` giới hạn **mỗi lượt** trước khi `retryWhen` quyết định retry.
-- `Retry.backoff(2, ...)` cho tối đa **2 retries**, tức nhiều nhất 3 attempts.
-- `filter(...)` giới hạn nhóm lỗi được retry.
-- `doBeforeRetry(...)` chỉ ghi nhận telemetry, không gửi CQL thủ công.
-- `switchIfEmpty(...)` phân biệt not-found sau khi đọc hoàn tất khỏi lỗi Cassandra.
+- `repository`, `metrics`, and `DeviceNotFoundException` belong to the illustrative application.
+- `Mono.defer(...)` creates a fresh query on each subscription.
+- `timeout(2s)` bounds **each attempt** before `retryWhen` decides whether to retry.
+- `Retry.backoff(2, ...)` permits at most **2 retries**, i.e., up to 3 total attempts.
+- `filter(...)` restricts which errors are retried.
+- `doBeforeRetry(...)` only records telemetry, never sending CQL manually.
+- `switchIfEmpty(...)` distinguishes post-read not-found from Cassandra errors.
 
-**Chính sách này là mẫu minh họa**, không phải khuyến nghị rằng mọi `TransientDataAccessException` đều nên retry. Production cần classifier theo subtype, driver causes, SLA và query cost thực tế.
+**This policy is an illustrative template**, not a blanket recommendation to retry every `TransientDataAccessException`. Production needs subtype classification, driver-cause checks, and alignment with SLAs and query costs.
 
-### Đừng áp dụng timeout mỗi lượt mà quên deadline tổng
+### Do not set per-attempt timeouts while forgetting the total deadline
 
-Giả sử mỗi lượt được phép 2 giây, có 2 retries và backoff. Tổng thời gian có thể vượt **6 giây cộng phần chờ**, dù HTTP request chỉ có ngân sách 3 giây.
+Suppose each attempt allows 2 seconds, with 2 retries and backoff. Total elapsed time can exceed **6 seconds plus wait time**, even though the HTTP request only has a 3-second budget.
 
-Có thể đặt deadline cho toàn pipeline:
+Cap the overall pipeline deadline as well:
 
 ```java
 return Mono.defer(() -> repository.findById(id))
@@ -442,78 +442,78 @@ return Mono.defer(() -> repository.findById(id))
         .timeout(Duration.ofSeconds(3));
 ```
 
-Timeout cuối là ranh giới của **toàn pipeline** (bao gồm retry/backoff). Nhưng nó cũng phát lỗi `TimeoutException` khi hủy subscription; **không phải bằng chứng truy vấn đang chạy ở server được rollback**.
+The outer timeout bounds the **entire pipeline** (including retries and backoff). Still, it cancels the subscription with `TimeoutException`—**it does not prove an in-flight server query was rolled back**.
 
-Để tránh các tầng HTTP, application và driver cùng tự retry ngoài dự kiến, cần thiết kế ngân sách tổng và một chủ sở hữu chính sách retry rõ ràng.
+To prevent HTTP clients, application code, and the driver from stacking unintended retries, design a unified retry budget with one clear owner.
 
-## 11. Backoff, jitter và giới hạn tải
+## 11. Backoff, jitter, and load limits
 
-Retry ngay tức thì khi cluster đang suy giảm có thể tạo **retry storm**:
+Immediate retries while a cluster is degraded can trigger a **retry storm**:
 
 ```text
-1.000 request đọc
+1,000 read requests
     ↓ timeout
-1.000 request retry ngay
+1,000 immediate retries
     ↓ timeout
-1.000 request retry tiếp
-    ↓ cluster còn quá tải hơn
+1,000 more retries
+    ↓ cluster gets even more overloaded
 ```
 
-**Exponential backoff** tăng thời gian chờ qua các lần thử, còn **jitter** phân tán thời điểm retry giữa các client. Chúng giảm nguy cơ cùng dồn tải về một thời điểm, nhưng không thể chữa:
+**Exponential backoff** increases wait time between attempts, while **jitter** spreads retry timings across clients. Together they reduce synchronized spikes, yet cannot fix:
 
-- Partition quá lớn hoặc nóng.
-- Truy vấn sai khóa, nhiều tombstone.
-- Cluster thiếu replica kéo dài.
-- Bộ chuyển đổi dữ liệu lỗi.
-- Một write không idempotent.
+- Oversized or hot partitions.
+- Bad key designs or tombstone-heavy reads.
+- Sustained loss of replicas.
+- Broken data converters.
+- Non-idempotent writes.
 
-Khi tỷ lệ lỗi cao, nên kết hợp **admission control, rate limit, circuit breaker, bulkhead và monitoring** theo kiến trúc thực tế; không chỉ tăng số lần retry.
+When error rates climb, combine **admission control, rate limits, circuit breakers, bulkheads, and monitoring**—do not simply crank up retry counts.
 
-### Cấu hình nên xét
+### Settings to review
 
-| Thông số | Câu hỏi cần trả lời |
+| Parameter | Question to answer |
 | --- | --- |
-| Max retries | Mỗi request được gửi tới Cassandra tối đa bao nhiêu lần? |
-| Backoff ban đầu | Có giảm được lượng request dồn trong lúc suy giảm không? |
-| Max backoff | Có vượt SLA hoặc thời gian chờ người dùng không? |
-| Jitter | Có phân tán các client retry cùng lúc không? |
-| Retry filter | Chỉ lỗi transient của **thao tác phù hợp** mới được thử lại? |
-| Deadline tổng | Có bao gồm toàn bộ attempts và thời gian chờ không? |
-| Per-key fairness | Tenant hoặc partition nóng có chiếm hết tài nguyên không? |
-| Observability | Có biết attempt nào, timeout loại gì, outcome ra sao? |
+| Max retries | At most how many times can one request hit Cassandra? |
+| Initial backoff | Does it ease burst pressure during degradation? |
+| Max backoff | Does it stay within SLAs and user patience? |
+| Jitter | Does it desynchronize concurrent retrying clients? |
+| Retry filter | Are only transient errors on **appropriate operations** retried? |
+| Total deadline | Does it cover all attempts plus backoff delays? |
+| Per-key fairness | Can one hot tenant or partition starve all resources? |
+| Observability | Can you see attempt count, timeout type, and final outcome? |
 
-Đừng dùng `Retry.indefinitely()` cho các truy vấn Cassandra trên request path: khi cluster có sự cố kéo dài, request có thể chiếm tài nguyên và không bao giờ đưa ra một phản hồi hữu ích.
+Never use `Retry.indefinitely()` for Cassandra queries on a request path: during prolonged cluster incidents, requests hold resources indefinitely without ever producing useful responses.
 
-## 12. Retry ghi dữ liệu: câu hỏi đầu tiên là idempotence
+## 12. Retrying writes: the first question is idempotence
 
-Một lỗi nguy hiểm là lấy policy retry dành cho SELECT gắn vào mọi phương thức repository:
+A dangerous mistake is copying a `SELECT` retry policy onto every repository method:
 
 ```java
-// Rủi ro: viết một policy dùng chung cho mọi loại write.
+// Risky: applying one generic retry policy to all writes.
 return repository.save(entity)
         .retryWhen(readRetryPolicy);
 ```
 
-**Trước khi retry write, phải biết chính xác câu CQL và tác dụng của việc lặp lại.** Một câu UPDATE gán cùng giá trị có thể có đặc tính khác một `INSERT` sinh ID mới, một câu UPDATE dùng TTL/timestamp, một increment counter hoặc một conditional write.
+**Before retrying a write, know the exact CQL and the effect of repeating it.** An `UPDATE` assigning a fixed value behaves differently from an `INSERT` generating a new ID, an `UPDATE` modifying TTL/timestamps, a counter increment, or a conditional write.
 
-| Loại thao tác | Rủi ro khi gửi lại | Hướng tiếp cận |
+| Operation type | Risk on re-submission | Approach |
 | --- | --- | --- |
-| `SELECT` theo khóa | Tải đọc tăng, kết quả có thể thay đổi giữa các lần. | Có thể retry transient có giới hạn. |
-| Ghi cùng key, cùng giá trị, timestamp/semantics được kiểm soát | Có thể lặp tương đối an toàn **nếu** không có tác dụng phụ và writer cạnh tranh làm thay đổi nghĩa. | Phân tích CQL, LWW/TTL, idempotence rồi mới cho phép retry. |
-| `INSERT` tạo UUID ngẫu nhiên trên mỗi attempt | Có thể tạo nhiều hàng khác nhau. | Tạo ID ổn định ngoài vòng retry, thiết kế dedup khi cần. |
-| Counter `SET views = views + 1` | Có thể tăng 2 lần khi request đầu đã thành công. | Không retry mù quáng; dùng operation ID và đối soát/phương án khác. |
-| LWT `IF version = ?` | Timeout không chứng minh điều kiện bị từ chối. | Phân biệt conflict xác định và outcome unknown. |
-| Thao tác thanh toán/tạo đơn qua nhiều hệ thống | Có thể lặp side effect hoặc ghi một phần. | Workflow idempotent, outbox/reconciliation theo kiến trúc. |
+| Keyed `SELECT` | Extra read load; data may shift between attempts. | Bounded transient retries are reasonable. |
+| Write with same key, values, and controlled timestamps | Relatively safe **if** free of side effects and concurrent-writer conflicts. | Analyze CQL, LWW/TTL, and idempotence before allowing retries. |
+| `INSERT` generating a random UUID per attempt | Can create multiple distinct rows. | Generate stable ID outside retry loop; design dedup if needed. |
+| Counter `SET views = views + 1` | Can double-increment if the first attempt succeeded. | Never blindly retry; use operation IDs and reconciliation/alternatives. |
+| LWT `IF version = ?` | Timeout does not prove condition failed. | Separate deterministic conflicts from unknown outcomes. |
+| Multi-system payment/order creation | Can repeat side effects or leave partial writes. | Idempotent workflows, outbox, and reconciliation. |
 
-### Tại sao cùng một key chưa chắc đủ?
+### Why having the same key isn't always enough
 
-Giả sử một client ghi trạng thái `PAID`, request timeout. Trong lúc ấy service khác chuyển sang `REFUNDED`. Nếu retry lại `PAID` bằng một timestamp ghi **mới hơn**, giá trị có thể ghi đè trạng thái hoàn tiền theo quy tắc LWW, dù input Java ban đầu giống nhau.
+Suppose a client writes `status = 'PAID'` and times out. Meanwhile, another service transitions the order to `REFUNDED`. If the first client retries `PAID` with a **newer** write timestamp, LWW overwrites the refund state even though the Java input stayed identical.
 
-Vì vậy không được suy từ “request gửi đúng cùng UUID và status” rằng retry là an toàn về **thứ tự nghiệp vụ**. Idempotence kỹ thuật phải được đánh giá với timestamp, TTL, ghi đồng thời và các hiệu ứng khác.
+Therefore, never conclude from "the request sends the exact same UUID and status" that retrying is safe for **business ordering**. Technical idempotency must be evaluated alongside timestamps, TTLs, concurrent writes, and side effects.
 
-## 13. Counter: ví dụ rõ nhất về retry không an toàn
+## 13. Counters: the clearest example of unsafe retries
 
-Một bảng theo ngày:
+A daily counter table:
 
 ```sql
 CREATE TABLE page_views_by_day (
@@ -524,7 +524,7 @@ CREATE TABLE page_views_by_day (
 );
 ```
 
-Phép tăng:
+Increment statement:
 
 ```sql
 UPDATE page_views_by_day
@@ -533,35 +533,35 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Nếu phép tăng đầu tiên thành công ở Cassandra nhưng client không nhận được response:
+If the first increment succeeds on Cassandra while the response is lost:
 
 ```text
-Ban đầu views=20
+Initial views=20
 
 Attempt #1:
-  Cassandra thực sự cộng +1 -> views=21
-  Response bị mất -> ứng dụng thấy timeout
+  Cassandra actually adds +1 -> views=21
+  Response lost -> application sees timeout
 
-retryWhen đăng ký lại source:
+retryWhen re-subscribes to source:
 Attempt #2:
-  Cassandra cộng thêm +1 -> views=22
+  Cassandra adds +1 again -> views=22
 
-Một lượt xem tạo hai lần cộng.
+One page view produced two increments.
 ```
 
-Vì counter là **non-idempotent**, không dùng:
+Because counters are **non-idempotent**, never write:
 
 ```java
-// SAI: tự động retry counter increment khi gặp lỗi.
+// WRONG: automatically retrying counter increments on error.
 return counterGateway.increment(pageId, day)
         .retryWhen(Retry.backoff(3, Duration.ofMillis(100)));
 ```
 
-Đặt statement driver `setIdempotent(false)` giúp khai báo ngữ nghĩa cho driver, nhưng **không ngăn** code application tự gọi `retryWhen` hoặc client HTTP gửi lại cùng ý định.
+Setting `setIdempotent(false)` on the driver statement informs the driver's internal retry policy, yet **does not stop** application-level `retryWhen` or HTTP clients from re-sending the request.
 
-### Một gateway counter bất đồng bộ minh họa
+### Illustrative async counter gateway
 
-Với Java Driver 4.x, có thể chuyển `CompletionStage` từ `CqlSession.executeAsync(...)` sang Reactor:
+With Java Driver 4.x, adapt `CompletionStage` from `CqlSession.executeAsync(...)` into Reactor:
 
 ```java
 import java.time.LocalDate;
@@ -601,21 +601,21 @@ public final class AsyncCounterGateway {
 }
 ```
 
-Đây là **gateway minh họa**, không phải chỉ dẫn ghi counter khi thiếu yêu cầu chính xác. `executeAsync(...)` không chặn chờ kết quả theo cách `execute(...)` đồng bộ. `Mono.defer(...)` trì hoãn việc gọi driver đến lúc subscribe. Nếu ai đó đăng ký lại `increment(...)`, câu CQL **có thể được thực thi lại**; thiết kế phải bảo đảm việc đó không xảy ra ngoài policy cho phép.
+This is an **illustrative gateway**, not guidance to use counters when strict exactness is needed. `executeAsync(...)` does not block waiting for completion like synchronous `execute(...)`. `Mono.defer(...)` defers calling the driver until subscription. If anything re-subscribes to `increment(...)`, the CQL **can execute again**; your design must prevent execution outside allowed policy.
 
-### Đừng biến lỗi thành thành công bằng onErrorComplete
+### Never turn errors into success with onErrorComplete
 
 ```java
-// Sai nếu API phải xác nhận chính xác đã ghi được lượt xem:
+// Wrong if the API must accurately confirm the view was recorded:
 return counterGateway.increment(pageId, day)
         .onErrorComplete();
 ```
 
-Luồng trên có thể làm controller trả thành công dù request thực tế timeout. Nếu analytics cho phép bỏ qua một số event, chính sách mất dữ liệu phải được công bố và đo lường rõ; không nên che lỗi chỉ để tránh response lỗi.
+This makes the controller report success even when the request timed out. If analytics tolerates dropping some events, document and measure that loss policy explicitly instead of masking errors to avoid error responses.
 
-## 14. LWT: conflict xác định khác với lỗi mạng
+## 14. LWT: deterministic conflicts vs. network errors
 
-Một use case khác là cập nhật tồn kho bằng **lightweight transaction (LWT)**:
+Another use case is updating inventory with a **lightweight transaction (LWT)**:
 
 ```sql
 CREATE TABLE stock_by_sku (
@@ -625,7 +625,7 @@ CREATE TABLE stock_by_sku (
 );
 ```
 
-Request đọc `remaining=5, version=10`, muốn giữ hai đơn vị:
+A request reads `remaining=5, version=10` and wants to reserve two units:
 
 ```sql
 UPDATE stock_by_sku
@@ -635,42 +635,42 @@ WHERE sku = 'SKU-001'
 IF version = 10;
 ```
 
-Kết quả LWT có **`[applied]`**:
+The LWT result includes **`[applied]`**:
 
-- `true`: thao tác có điều kiện được chấp nhận.
-- `false`: điều kiện không thỏa, thường do writer khác đã đổi trạng thái.
-- **Timeout**: client có thể chưa biết LWT đã được áp dụng hay chưa.
+- `true`: the conditional update succeeded.
+- `false`: the condition failed, typically because another writer changed state.
+- **Timeout**: the client does not know whether the LWT applied.
 
-Một lệnh trả `[applied]=false` về bản chất là **kết quả dữ liệu**, không mặc định phải tạo `onError`. Tầng service có thể chuyển nó thành exception nghiệp vụ **để kích hoạt riêng vòng retry khi conflict xác định**, nhưng không được map timeout thành loại exception ấy.
+Returning `[applied]=false` is fundamentally a **data outcome**, not an `onError` by default. The service layer can translate it into a domain exception **to trigger a conflict-specific retry loop**, but must never map timeouts into that same exception class.
 
-### Không thử lại SET cũ với version mới
+### Never retry the stale SET against the new version
 
 ```text
-Ban đầu:
+Initial state:
   remaining=5, version=10
 
-Request A giữ 2:
-  CAS thành công -> remaining=3, version=11
+Request A reserves 2:
+  CAS succeeds -> remaining=3, version=11
 
-Request B muốn giữ 3:
-  đã đọc (5,10), tính SET remaining=2
+Request B wants to reserve 3:
+  read (5,10), computed SET remaining=2
   IF version=10 -> applied=false
 
-Retry ĐÚNG:
-  đọc lại (3,11)
-  tính lại 3-3=0
+CORRECT retry:
+  re-read (3,11)
+  recompute 3-3=0
   SET remaining=0, version=12 IF version=11
 
-Retry SAI:
-  giữ SET remaining=2 cũ
-  chỉ sửa IF version=11
+WRONG retry:
+  keep old SET remaining=2
+  only change IF version=11
 ```
 
-Vòng xử lý cần **đọc lại, tính lại và thử lại**, không chỉ “retry cùng Publisher” khi một điều kiện nghiệp vụ đã thay đổi.
+The loop must **re-read, recompute, and retry**, not blindly "retry the same Publisher" after business state changed.
 
-## 15. Reactive CAS: chỉ retry khi xung đột rõ ràng
+## 15. Reactive CAS: retry only on deterministic conflicts
 
-Giả sử có giao diện gateway:
+Suppose we have a gateway interface:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -681,7 +681,7 @@ public interface ReactiveStockGateway {
     Mono<StockSnapshot> read(String sku);
 
     // true: LWT applied; false: IF condition did not match.
-    // Exception/timeout: để onError truyền đi, KHÔNG đổi thành false.
+    // Exception/timeout: let onError propagate; DO NOT convert to false.
     Mono<Boolean> compareAndSet(
             String sku,
             int nextRemaining,
@@ -690,7 +690,7 @@ public interface ReactiveStockGateway {
 }
 ```
 
-Với quy ước ấy, service có thể viết:
+With that contract, the service can be written as:
 
 ```java
 import java.time.Duration;
@@ -738,28 +738,28 @@ public Mono<ReservationResult> reserve(String sku, int quantity) {
 }
 ```
 
-Trong đó `gateway`, `ReservationResult`, `StockNotFoundException`, `VersionConflictException` và `ConflictBudgetExhaustedException` là các thành phần nghiệp vụ cần khai báo trong dự án. Đoạn mã tập trung vào **thuật toán service**, không phải một class Java độc lập có đủ mọi import và dependency.
+Here `gateway`, `ReservationResult`, `StockNotFoundException`, `VersionConflictException`, and `ConflictBudgetExhaustedException` are domain types to define in your project. The snippet focuses on the **service algorithm**, not a standalone Java class with full imports and dependencies.
 
-### Vì sao vòng này xử lý đúng conflict?
+### Why this loop handles conflicts cleanly
 
-1. `Mono.defer(...)` bao quanh **cả thao tác đọc và phép tính**, nên mỗi lần resubscribe sau conflict sẽ gọi `gateway.read(sku)` lại.
-2. Mỗi vòng mới kiểm tra `remaining >= quantity`.
-3. Giá trị `nextRemaining` và `nextVersion` được tính từ snapshot **của chính vòng đó**.
-4. `compareAndSet(...)` chỉ phát `false` khi nhận được kết quả LWT xác định rằng điều kiện không được áp dụng.
-5. `retryWhen.filter(...)` **chỉ** retry `VersionConflictException`, không retry timeout hoặc lỗi hạ tầng.
-6. Khi hết số lần retry, error được đổi sang kết quả conflict rõ ràng theo policy.
+1. `Mono.defer(...)` wraps **both the read and the calculation**, so every conflict retry re-invokes `gateway.read(sku)`.
+2. Each attempt re-checks `remaining >= quantity`.
+3. `nextRemaining` and `nextVersion` are computed from **that attempt's** snapshot.
+4. `compareAndSet(...)` emits `false` only when LWT explicitly reports the condition was not met.
+5. `retryWhen.filter(...)` retries **only** `VersionConflictException`, never timeouts or infrastructure errors.
+6. When retries are exhausted, the error converts into an explicit conflict outcome per policy.
 
-`Retry.backoff(2, ...)` nghĩa là **hai retries bổ sung sau lần thử đầu tiên**, không phải hai attempts tổng cộng.
+`Retry.backoff(2, ...)` means **two extra retries after the initial attempt**, not two attempts total.
 
-### Vì sao không thử lại timeout của LWT?
+### Why not retry LWT timeouts?
 
-Một LWT có thể đã áp dụng ở Cassandra, nhưng response bị mất. Nếu gateway phát `onError(timeout)`, service **không biết chắc** lệnh đã commit hay chưa. Đọc lại thấy version tăng cũng không tự chứng minh lần ghi đó thuộc request hiện tại khi có writer khác.
+An LWT may have applied in Cassandra while the response was lost. If the gateway emits `onError(timeout)`, the service **cannot know for certain** whether the command committed. Even reading back an incremented version does not prove this request performed that write when other writers exist.
 
-Nếu retry cùng ý định giữ hàng mà không có **operation ID/idempotency protocol**, application có thể trừ hàng hai lần. Vì vậy policy trên **cố ý không retry lỗi timeout**, mà đẩy nó lên tầng xử lý outcome unknown.
+Retrying the same reservation intent without an **operation ID / idempotency protocol** can deduct stock twice. Therefore, this policy **intentionally avoids retrying timeouts**, surfacing them to the unknown-outcome layer.
 
-### Một gateway chuyển AsyncResultSet.wasApplied()
+### Gateway adapting AsyncResultSet.wasApplied()
 
-Java Driver 4.x có API bất đồng bộ. Một method gateway có thể được tổ chức như sau:
+Java Driver 4.x provides an async API. A gateway method can look like:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -786,7 +786,7 @@ public Mono<Boolean> compareAndSet(
 }
 ```
 
-Đây là **method minh họa đặt trong gateway** đã có `session` và `conditionalUpdate` prepared statement tương ứng:
+This is an **illustrative method inside a gateway** holding `session` and the `conditionalUpdate` prepared statement:
 
 ```sql
 UPDATE stock_by_sku
@@ -795,11 +795,11 @@ WHERE sku = ?
 IF version = ?;
 ```
 
-Kết quả `wasApplied()` được giữ là `Boolean`; exception được truyền qua `onError`. Mức `LOCAL_QUORUM + LOCAL_SERIAL` ở đây là **cấu hình minh họa cho phạm vi local DC thích hợp**. Khi cần điều phối trên nhiều DC, phải xác nhận chính sách serial consistency/routing phù hợp, không mặc định hai local quorum tạo tính tuần tự hóa toàn cục.
+`wasApplied()` is preserved as `Boolean`; exceptions flow through `onError`. `LOCAL_QUORUM + LOCAL_SERIAL` is an **illustrative setting for local-DC scope**. When coordinating across multiple DCs, verify serial consistency and routing policy rather than assuming two local quorums yield global serializability.
 
-## 16. Idempotency không tự xuất hiện từ reactive hoặc LWT
+## 16. Idempotency does not emerge automatically from reactive or LWT
 
-Giả sử API:
+Suppose an API looks like:
 
 ```text
 POST /reservations
@@ -812,26 +812,26 @@ Body:
 }
 ```
 
-Nếu một lần giữ hàng timeout nhưng thực tế đã áp dụng, người dùng/cổng API có thể gửi lại cùng yêu cầu. Để tránh giữ hai lần, hệ thống cần quản lý **operation ID ổn định**, trạng thái/nhật ký thực hiện và cách xác minh outcome.
+If a reservation times out after applying, the client or API gateway may resend the identical request. To avoid reserving twice, the system must track a **stable operation ID**, execution state/log, and outcome verification.
 
-Không đủ nếu chỉ lưu `last_operation_id` trên stock row, vì một operation khác có thể ghi đè field đó trước khi request cũ được retry. Cũng không đủ nếu ghi operation ID vào bảng khác bằng LWT rồi cộng counter ở partition riêng: hai thao tác không tự tạo transaction ACID xuyên các partition.
+Storing only `last_operation_id` on the stock row is insufficient, because another operation can overwrite that field before the stale request retries. Writing the operation ID to another table via LWT and updating a stock counter in a separate partition is also insufficient: two operations do not create a cross-partition ACID transaction.
 
-### Các điều cần quyết định
+### Decisions to make
 
-- Operation ID được sinh ở client hay service và được giữ lại qua retry thế nào?
-- Nếu request trùng ID nhưng payload khác, nên từ chối hay trả kết quả nào?
-- Record kết quả được giữ bao lâu, có TTL không và hết hạn thì sao?
-- Có trạng thái `PENDING/APPLIED/FAILED/UNKNOWN` để đối soát không?
-- Nếu ứng dụng crash giữa hai bước ghi, worker nào hoàn tất hoặc bù trừ?
-- Ghi nhận sự kiện bên ngoài (email, thanh toán, queue) có idempotency riêng không?
+- Is the operation ID generated by the client or service, and how is it preserved across retries?
+- If a request reuses an ID with a different payload, should it be rejected or what should be returned?
+- How long are result records retained, is there a TTL, and what happens upon expiration?
+- Are `PENDING/APPLIED/FAILED/UNKNOWN` states tracked for reconciliation?
+- If the app crashes between two write steps, which worker completes or compensates?
+- Do external side effects (emails, payments, queues) have their own idempotency?
 
-**Reactive pipeline là một mô hình thực thi I/O, không phải một giao thức exactly-once.**
+**A reactive pipeline is an I/O execution model, not an exactly-once protocol.**
 
-## 17. Đặt recovery ở đâu trong chuỗi operator?
+## 17. Where does recovery belong in the operator chain?
 
-Thứ tự operator thay đổi phạm vi retry/fallback.
+Operator order changes the scope of retries and fallbacks.
 
-### Recovery trước retry
+### Recovery before retry
 
 ```java
 return repository.findById(id)
@@ -839,9 +839,9 @@ return repository.findById(id)
         .retryWhen(readRetryPolicy);
 ```
 
-Ở dạng này, lỗi Cassandra **đã được fallback xử lý** có thể không tới `retryWhen` nữa. Ngược lại, nếu fallback cache phát lỗi và phù hợp filter, toàn nhánh có thể bị retry theo các cách không mong muốn.
+Here, Cassandra errors **already handled by the fallback** never reach `retryWhen`. Conversely, if the fallback cache throws a matching error, the whole branch gets retried in unintended ways.
 
-### Retry trước recovery
+### Retry before recovery
 
 ```java
 return Mono.defer(() -> repository.findById(id))
@@ -851,90 +851,90 @@ return Mono.defer(() -> repository.findById(id))
                 error -> cachedDeviceReader.read(id));
 ```
 
-Ở dạng này, policy ưu tiên **thử lại đọc Cassandra**, rồi mới cân nhắc cache khi lỗi vẫn phù hợp điều kiện. Nhưng chú ý: khi `Retry` đã hết ngân sách, Reactor có thể phát **retry-exhausted exception bọc nguyên nhân**, nên classifier sau retry cần nhận diện wrapper/cause theo API phiên bản hiện tại.
+Here, policy tries **retrying Cassandra first**, then falls back to cache if an eligible failure persists. Note: once `Retry` exhausts its budget, Reactor may emit a **retry-exhausted wrapper exception containing the cause**, so post-retry classifiers must unwrap or inspect causes according to your Reactor version.
 
-### Đừng để onErrorReturn nằm trước phân loại
+### Never put onErrorReturn before classification
 
 ```java
-// Không phù hợp cho API yêu cầu dữ liệu chính xác:
+// Unsuitable for APIs requiring accurate data:
 return repository.findById(id)
         .onErrorReturn(defaultDevice)
         .retryWhen(readRetryPolicy);
 ```
 
-Sau khi lỗi được thay thành một value, retry không còn có tín hiệu `onError` để kích hoạt. Kết quả có thể là `defaultDevice` với HTTP 200, che toàn bộ sự cố.
+Once the error is replaced by a value, `retryWhen` sees no `onError` signal to trigger on. The caller receives `defaultDevice` with HTTP 200, hiding the entire outage.
 
-**Nguyên tắc:** xác định thứ tự **observe → classify → bounded retry (nếu an toàn) → fallback (nếu được phép) → domain/HTTP mapping**, không dùng một chain operator bất kỳ rồi hy vọng tất cả trường hợp đều hợp lý.
+**Principle:** follow the order **observe -> classify -> bounded retry (if safe) -> fallback (if permitted) -> domain/HTTP mapping**, rather than chaining operators arbitrarily and hoping all cases work out.
 
-## 18. Cancellation và timeout không đảm bảo server hủy thao tác
+## 18. Cancellation and timeouts do not guarantee server cancellation
 
-Trong WebFlux, client có thể ngừng nghe response hoặc server phát `timeout`:
+In WebFlux, a client may stop listening or the server may emit a `timeout`:
 
 ```text
-HTTP request nhận vào
+HTTP request arrives
       |
       v
-subscribe tới reactive Cassandra Publisher
+subscribe to reactive Cassandra Publisher
       |
-      +--> CQL đã được gửi tới coordinator
+      +--> CQL sent to coordinator
       |
-      +--> Client đóng kết nối / subscription bị cancel
+      +--> Client closes connection / subscription cancels
       |
-      +--> Cassandra vẫn có thể hoàn thành thao tác đã nhận
+      +--> Cassandra may still finish the received operation
 ```
 
-Việc cancel subscription có thể giúp giải phóng tài nguyên ở tầng client tùy driver/operator, nhưng **không thể coi cancellation là rollback của request CQL**.
+Cancelling the subscription can release client-side resources depending on the driver and operators, yet **cancellation cannot be treated as rolling back the CQL request**.
 
-### Một lỗi không phổ biến nhưng nghiêm trọng
+### A rare but severe bug
 
 ```java
-// Nguy hiểm nếu là thao tác trừ tồn hoặc thanh toán:
+// Dangerous if deducting stock or charging payments:
 return gateway.writeReservation(request)
         .timeout(Duration.ofSeconds(1))
         .retryWhen(Retry.max(3));
 ```
 
-Timeout ở Reactor **không nói thao tác ghi đầu chưa chạy**. Nếu resubscribe, thao tác có thể được gửi lại. Ngay cả khi method tên là `writeReservation`, cần xem CQL thực: liệu nó là ghi thường, LWT, counter increment hay một workflow qua nhiều bảng?
+A Reactor timeout **does not mean the first write never ran**. Re-subscribing can send the write again. Even if the method is named `writeReservation`, inspect the real CQL: is it a regular write, LWT, counter increment, or multi-table workflow?
 
-### Client retry ở tầng HTTP
+### Client retries at the HTTP layer
 
-Dù service không có `retryWhen`, một reverse proxy, SDK hoặc ứng dụng mobile vẫn có thể gửi HTTP POST lại. Vì vậy, **không retry ở Reactor** chỉ là một phần của an toàn; idempotency của endpoint phải bao phủ toàn đường đi nếu tác dụng phụ không được phép lặp.
+Even if the service omits `retryWhen`, a reverse proxy, SDK, or mobile app can still resend the HTTP POST. Thus, **omitting Reactor retries** is only half the safety story; endpoint idempotency must cover the entire path whenever side effects must not repeat.
 
-## 19. Dòng Flux, backpressure và paging
+## 19. Flux streams, backpressure, and paging
 
-Spring Data Cassandra reactive có thể trả `Flux<T>` khi đọc nhiều hàng:
+Reactive Spring Data Cassandra returns `Flux<T>` for multi-row reads:
 
 ```java
 Flux<Device> devices = repository.findAll();
 ```
 
-Nhưng câu lệnh trên không nói truy vấn có đủ partition key hay không, cũng không đặt một giới hạn nghiệp vụ lên toàn bộ kết quả. Nếu bảng có hàng triệu hàng, stream đó có thể kéo dài và tạo nhiều lượt fetch.
+That statement reveals neither whether a partition key is present nor any business bound on total results. On a table with millions of rows, the stream can run long and trigger many fetches.
 
-### Backpressure không phải LIMIT
+### Backpressure is not LIMIT
 
 ```java
 return repository.findAll()
         .limitRate(128);
 ```
 
-`limitRate(128)` ảnh hưởng **yêu cầu dữ liệu (demand)** giữa các toán tử Reactor; nó không phải tuyên bố CQL `LIMIT 128` và **không bảo đảm server chỉ đọc tối đa 128 hàng**.
+`limitRate(128)` shapes **item demand** between Reactor operators; it is not CQL `LIMIT 128` and **does not guarantee the server reads at most 128 rows**.
 
-Nếu muốn giới hạn kết quả:
+To bound results:
 
-- Thiết kế bảng phù hợp với **partition key và clustering order**.
-- Dùng query có `WHERE` và `LIMIT` hợp lệ cho nhu cầu.
-- Dùng paging/cursor được Spring Data Cassandra và driver hỗ trợ.
-- Đặt giới hạn concurrency, số hàng và deadline khi xử lý.
+- Design tables with proper **partition keys and clustering order**.
+- Issue queries with valid `WHERE` clauses and `LIMIT`.
+- Use paging/cursors supported by Spring Data Cassandra and the driver.
+- Cap concurrency, row counts, and processing deadlines.
 
-### Dùng take() có đủ?
+### Is take() enough?
 
 ```java
 return someQueryFlux.take(100);
 ```
 
-`take(100)` kết thúc sau 100 phần tử được phát, nhưng **không thay thế** giới hạn CQL ở phía server hoặc một query-driven schema. Nó có thể cancel upstream sau 100 kết quả; mức độ truy vấn/fetch đã khởi chạy trước đó phụ thuộc driver và operator.
+`take(100)` terminates after 100 emitted items, yet **does not replace** server-side CQL limits or a query-driven schema. It cancels upstream after 100 items, while prior fetches or buffering depend on the driver and operators.
 
-### Retry Flux giữa chừng có thể lặp dữ liệu
+### Retrying a Flux mid-stream can duplicate data
 
 ```text
 Subscription #1:
@@ -945,28 +945,28 @@ retryWhen -> Subscription #2:
   onNext(A), onNext(B), onNext(C), onNext(D), ...
 ```
 
-Người tiêu thụ có thể thấy `A, B, C` **hai lần** nếu bạn retry một Flux từ đầu mà không có chiến lược cursor/checkpoint/dedup phù hợp. Điều đó khác Mono SELECT chỉ phát một phần tử sau cùng.
+Consumers can see `A, B, C` **twice** if you retry a `Flux` from the start without cursor, checkpoint, or deduplication logic. That differs from a single-item `Mono` `SELECT`.
 
-Vì vậy, với export/ETL:
+Accordingly, for exports/ETL:
 
-1. Xác định khóa ổn định và thứ tự đọc.
-2. Lưu checkpoint/paging state khi cần, bảo đảm context query không đổi.
-3. Xây downstream idempotent theo record ID, vì dữ liệu có thể phát lại.
-4. Giới hạn số hàng trong một lần xử lý.
-5. Phân biệt lỗi trang hiện tại với lỗi query toàn bộ.
+1. Identify a stable key and read order.
+2. Persist checkpoints or paging state when needed, keeping query context fixed.
+3. Make downstream idempotent by record ID, since items may replay.
+4. Bound rows per run.
+5. Distinguish a mid-page failure from a full-query failure.
 
-`retryWhen` trên **toàn Flux** không phải giải pháp tự động để tiếp tục chính xác từ phần tử cuối đã phát.
+`retryWhen` over an **entire `Flux`** is not an automatic resume-from-last-item mechanism.
 
-## 20. flatMap concurrency và kiểm soát tải Cassandra
+## 20. flatMap concurrency and controlling Cassandra load
 
-Reactive giúp tạo nhiều thao tác bất đồng bộ đồng thời, nhưng không đồng nghĩa nên gửi vô hạn request:
+Reactive makes launching concurrent async operations easy, which does not mean sending unbounded requests:
 
 ```java
 return Flux.fromIterable(deviceIds)
         .flatMap(id -> repository.findById(id));
 ```
 
-Ở một workload lớn, `flatMap` mặc định có thể tạo mức concurrency/prefetch không phù hợp SLA hoặc tải cluster. Nên đặt giới hạn rõ:
+Under heavy load, default `flatMap` concurrency/prefetch can violate SLAs or overload the cluster. Set explicit bounds:
 
 ```java
 return Flux.fromIterable(deviceIds)
@@ -975,30 +975,30 @@ return Flux.fromIterable(deviceIds)
                 16);
 ```
 
-Giá trị `16` chỉ là **ví dụ minh họa**. Cần đo throughput, p95/p99 latency, request timeout và phân phối partition key. Nếu nhiều ID rơi vào cùng partition nóng, concurrency “16” vẫn có thể gây tải bất hợp lý.
+`16` is an **illustrative value**. Measure throughput, p95/p99 latency, timeouts, and partition key distribution. If many IDs hit the same hot partition, even concurrency `16` can overload replicas.
 
-### flatMap và thứ tự
+### flatMap and ordering
 
-- `flatMap` cho phép các request hoàn thành ngoài thứ tự input.
-- `concatMap` tuần tự hóa theo thứ tự nguồn và giảm concurrency, nhưng có thể tăng tổng thời gian.
-- `flatMapSequential` có thể giữ thứ tự đầu ra trong khi vẫn cho phép thực thi đồng thời, với đánh đổi buffering.
+- `flatMap` allows requests to finish out of input order.
+- `concatMap` serializes in source order and reduces concurrency, increasing total duration.
+- `flatMapSequential` preserves output order while executing concurrently, trading off buffering memory.
 
-Chọn operator theo **tính đúng nghiệp vụ**. Không dùng việc hoàn thành gần như đồng thời làm bằng chứng Cassandra cung cấp transaction thứ tự qua các partition.
+Pick operators for **business correctness**. Never treat near-simultaneous completion as proof that Cassandra provides ordered cross-partition transactions.
 
-### Không chặn event loop
+### Do not block the event loop
 
 ```java
-// Không dùng trên đường reactive request bình thường:
+// Never use on normal reactive request paths:
 Device device = repository.findById(id).block();
 ```
 
-Gọi `block()` có thể chặn thread xử lý và làm mất lợi ích nonblocking. Tương tự, không chuyển sang `CqlSession.execute(...)` đồng bộ bên trong `map(...)` của reactive pipeline mà không có thiết kế scheduler phù hợp.
+Calling `block()` stalls the processing thread and defeats non-blocking execution. Likewise, never switch to synchronous `CqlSession.execute(...)` inside a pipeline `map(...)` without proper scheduler isolation.
 
-Nếu phải tích hợp một API blocking, cần tách ra bounded elastic scheduler với concurrency giới hạn và hiểu chi phí; ưu tiên API reactive/async của Spring Data và driver khi có thể.
+When integrating an unavoidable blocking API, isolate it on a bounded elastic scheduler with capped concurrency and account for the cost; prefer Spring Data and driver reactive/async APIs whenever possible.
 
-## 21. Tách lỗi kỹ thuật và lỗi nghiệp vụ
+## 21. Separating technical errors from business errors
 
-Khi thiết kế service, các exception do ứng dụng định nghĩa giúp tránh “catch tất cả rồi retry”:
+When designing services, application-defined exceptions prevent "catch everything and retry":
 
 ```java
 public final class DeviceNotFoundException extends RuntimeException {
@@ -1021,44 +1021,44 @@ public final class ConflictBudgetExhaustedException
 }
 ```
 
-Các loại lỗi trên phục vụ ba quyết định khác nhau:
+These three error types drive three distinct decisions:
 
-- **Not found:** hoàn tất truy vấn nhưng không có ID; không retry để tìm một hàng không tồn tại.
-- **Version conflict:** LWT trả không áp dụng; có thể đọc lại rồi tính lại theo luật nghiệp vụ.
-- **Conflict budget exhausted:** quá nhiều tranh chấp; báo trạng thái rõ ràng, không tiếp tục vô hạn.
+- **Not found:** query succeeded with no ID; never retry searching for a non-existent row.
+- **Version conflict:** LWT returned not-applied; re-read and recompute per business rules.
+- **Conflict budget exhausted:** too much contention; return a clear status instead of spinning forever.
 
-Không đưa timeout, authentication failure hay invalid CQL vào `VersionConflictException` chỉ để tái sử dụng một `retryWhen` tiện lợi.
+Never lump timeouts, auth failures, or invalid CQL into `VersionConflictException` just to reuse a convenient conflict retry loop.
 
-### Xử lý lỗi theo tầng
+### Error handling by layer
 
-| Tầng | Nên làm | Không nên làm |
+| Layer | Should do | Should not do |
 | --- | --- | --- |
-| Gateway Cassandra | Giữ exception/cause, ánh xạ Row/CQL, kết quả LWT. | Nuốt mọi lỗi thành `Mono.empty()`. |
-| Service | Phân loại theo thao tác, retry/fallback có điều kiện, luật nghiệp vụ. | Retry mọi write chỉ vì exception là timeout. |
-| WebFlux controller/advice | Chuyển domain result/error sang HTTP rõ nghĩa. | Biến lỗi hạ tầng thành 404/200 một cách âm thầm. |
-| Monitoring | Ghi attempt, latency, outcome và correlation ID. | Log payload nhạy cảm hoặc phóng đại lỗi do log trùng. |
+| Cassandra gateway | Preserve exceptions/causes; map Row/CQL and LWT outcomes. | Swallow all errors into `Mono.empty()`. |
+| Service | Classify by operation, apply conditional retries/fallbacks, enforce business rules. | Retry every write just because the exception is a timeout. |
+| WebFlux controller/advice | Translate domain results/errors into clear HTTP statuses. | Silently turn infrastructure failures into 404 or 200. |
+| Monitoring | Record attempts, latency, outcomes, and correlation IDs. | Log sensitive payloads or inflate errors via duplicate logs. |
 
-## 22. Quan sát lỗi và retry trong production
+## 22. Production observability for errors and retries
 
-Không có metrics, một endpoint có thể “thành công” sau hai retries nhưng thực tế gây ba lần tải lên Cassandra và tăng p99 latency.
+Without metrics, an endpoint can "succeed" after two retries while generating 3x load on Cassandra and inflating p99 latency.
 
-Nên đo:
+Measure:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Attempts/operation | Tổng số lần query thật sự được gửi cho một yêu cầu. |
-| Retry attempts theo nguyên nhân | Bao nhiêu lần do timeout, unavailable, resource transient, conflict? |
-| Retry success rate | Có bao nhiêu request hồi phục sau retry? |
-| Retry-exhausted rate | Bao nhiêu request hết ngân sách trước khi phục hồi? |
-| Read/write p50, p95, p99 | Retry có làm latency đuôi tăng? |
-| Cassandra timeout/error by CL | CL nào, datacenter nào, node nào liên quan? |
-| LWT applied=false ratio | Mức tranh chấp nghiệp vụ; không gộp với lỗi hạ tầng. |
-| Unknown-outcome writes | Bao nhiêu thao tác ghi không xác minh được sau timeout? |
-| Cancelled subscriptions | Người dùng đóng request hoặc deadline chấm dứt bao nhiêu lần? |
-| Fallback/cache hit và độ cũ | Có đang trả quá nhiều dữ liệu stale để che sự cố? |
-| Active requests/concurrency | Có đang bão hòa thread, pool hoặc cluster? |
+| Attempts/operation | Total queries actually sent per logical request. |
+| Retry attempts by cause | How many came from timeouts, unavailable nodes, transient resources, or conflicts? |
+| Retry success rate | How many requests recovered after retrying? |
+| Retry-exhausted rate | How many requests exhausted their budget without recovering? |
+| Read/write p50, p95, p99 | Are retries inflating tail latency? |
+| Cassandra timeouts/errors by CL | Which CL, datacenter, and nodes are involved? |
+| LWT `applied=false` ratio | Business contention rate; keep separate from infrastructure errors. |
+| Unknown-outcome writes | How many writes ended indeterminate after timeouts? |
+| Cancelled subscriptions | How often clients closed or deadlines cancelled requests? |
+| Fallback/cache hits and staleness | Is stale data masking an underlying incident? |
+| Active requests/concurrency | Are threads, pools, or the cluster saturating? |
 
-### Trace một thao tác
+### Tracing an operation
 
 ```text
 requestId=R123
@@ -1078,19 +1078,19 @@ final=success
 retryCount=1
 ```
 
-Thông tin log là ví dụ. Nên dùng **correlation ID và key hash/identifier an toàn** thay vì ghi raw dữ liệu nhạy cảm. Một số dữ liệu như tenant ID hoặc device ID cũng có thể cần giới hạn quyền xem log.
+Log entries are illustrative. Use **correlation IDs and safe key hashes/identifiers** rather than raw sensitive payloads. Fields like tenant ID or device ID may also require restricted log access.
 
 ### Reactor Context
 
-Trong reactive pipeline, context như request ID có thể được truyền qua `Reactor Context` thay vì dựa vào `ThreadLocal` trong callback của nhiều scheduler. Cách tích hợp MDC/tracing cụ thể phụ thuộc stack observability của ứng dụng; nên kiểm tra trace xuyên qua retry, fallback, paging và các gateway.
+In reactive pipelines, context like request IDs should propagate via `Reactor Context` instead of relying on `ThreadLocal` across scheduler callbacks. Exact MDC/tracing integration depends on your observability stack; verify trace propagation across retries, fallbacks, paging, and gateways.
 
-## 23. Kiểm thử bằng StepVerifier và lỗi mô phỏng
+## 23. Testing with StepVerifier and simulated failures
 
-**StepVerifier** của `reactor-test` giúp xác minh Publisher phát các tín hiệu nào, nhưng cần phân biệt **unit test logic Reactor** với **integration test Cassandra/driver**.
+`reactor-test`'s **`StepVerifier`** verifies which signals a Publisher emits, though you must distinguish **unit tests of Reactor logic** from **integration tests against Cassandra/the driver**.
 
-### 23.1. Retry SELECT chỉ một lần khi transient
+### 23.1. Retrying a SELECT once on transient failure
 
-Ví dụ unit test với nguồn cold Publisher:
+Unit test example with a cold Publisher source:
 
 ```java
 import java.util.concurrent.TimeoutException;
@@ -1129,11 +1129,11 @@ class ReadRetryTest {
 }
 ```
 
-Test chứng minh `retryWhen` đăng ký nguồn hai lần và cuối cùng phát một giá trị. Nó **không chứng minh** mọi read timeout từ Cassandra là transient hoặc nên retry theo cùng policy production.
+This proves `retryWhen` subscribes twice and ultimately emits a value. It **does not prove** every read timeout from Cassandra is transient or safe to retry under the same production policy.
 
-### 23.2. Lỗi không được phép retry
+### 23.2. Errors that must never be retried
 
-Một test khác nên tạo lỗi dữ liệu/mapping:
+Another test should emit a data/mapping error:
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -1152,162 +1152,162 @@ StepVerifier.create(invalid.retryWhen(
 assertEquals(1, attempts.get());
 ```
 
-Nếu classifier quá rộng, test này sẽ phát hiện việc retry một lỗi vốn không thể sửa bằng gửi lại cùng query.
+If a classifier is too broad, this test catches retries of errors that cannot be fixed by re-sending the same query.
 
-### 23.3. onErrorResume không được che lỗi ngoài policy
+### 23.3. onErrorResume must not mask out-of-policy errors
 
-Kiểm thử cả hai nhánh:
+Test both branches:
 
-- Khi read timeout và hợp đồng cho phép cache, fallback trả dữ liệu đúng tenant/ID.
-- Khi gặp authentication error hoặc invalid query, lỗi được truyền tiếp, không lấy cache.
-- Khi repository phát `Mono.empty()`, không kích hoạt fallback chỉ dành cho `onError`.
-- Khi cache cũng lỗi, HTTP mapping phải phản ánh kết quả cuối thay vì giả lập `200 OK`.
+- On read timeout when contract permits cache, fallback returns data for the right tenant and ID.
+- On authentication errors or invalid queries, the error propagates without hitting cache.
+- When the repository emits `Mono.empty()`, the `onError`-only fallback does not trigger.
+- When the cache also fails, HTTP mapping reflects the real failure rather than faking `200 OK`.
 
-### 23.4. LWT conflict phải đọc lại
+### 23.4. LWT conflicts must re-read
 
-Mock một `ReactiveStockGateway` có lịch sử:
+Mock a `ReactiveStockGateway` with this sequence:
 
 ```text
-read lần 1 -> remaining=5, version=10
-CAS lần 1  -> applied=false
+read #1 -> remaining=5, version=10
+CAS #1  -> applied=false
 
-read lần 2 -> remaining=3, version=11
-CAS lần 2  -> nhận newRemaining=0, newVersion=12,
-              expectedVersion=11
-              -> applied=true
+read #2 -> remaining=3, version=11
+CAS #2  -> receives newRemaining=0, newVersion=12,
+           expectedVersion=11
+           -> applied=true
 
-Kỳ vọng:
+Expectation:
   Reserve result = RESERVED
-  Chỉ CAS lần 2 sử dụng snapshot version=11.
-  Không gửi lại remaining=2 từ snapshot cũ.
+  Only CAS #2 uses the version=11 snapshot.
+  Never re-sends remaining=2 from the stale snapshot.
 ```
 
-Hãy kiểm tra **tham số của từng lần compareAndSet**, không chỉ giá trị cuối. Trong test timeout, mock gateway phát một lỗi timeout ở CAS và xác nhận service **không resubscribe** như xử lý `VersionConflictException`.
+Assert **the arguments passed to every `compareAndSet` call**, not just the final outcome. In timeout tests, make the mock gateway emit a timeout on CAS and confirm the service **does not re-subscribe** as it would for `VersionConflictException`.
 
-### 23.5. Test retry và backoff bằng virtual time
+### 23.5. Testing retries and backoff with virtual time
 
-`StepVerifier.withVirtualTime(...)` có thể kiểm tra lịch backoff mà không chờ thực, nếu Publisher và scheduling được tạo đúng trong supplier mà virtual scheduler kiểm soát. Tuy nhiên, virtual time **không mô phỏng** cách node Cassandra timeout, replica mất kết nối, CQL được áp dụng trước khi response mất hoặc behavior của driver retry.
+`StepVerifier.withVirtualTime(...)` can verify backoff schedules without real-time waiting, provided Publishers and schedulers are created inside the supplier controlled by the virtual scheduler. Still, virtual time **does not simulate** how Cassandra nodes time out, lose replicas, apply CQL before responses drop, or how driver retries behave.
 
-Với những vấn đề đó, cần **integration test/fault injection** trên cluster thử nghiệm theo phiên bản thực.
+For those behaviors, run **integration and fault-injection tests** against a test cluster on your real versions.
 
-## 24. Bộ ca integration test cho Spring Data Cassandra
+## 24. Integration test suite for Spring Data Cassandra
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| SELECT theo partition key có dữ liệu | `Mono<Device>` phát entity rồi complete. |
-| SELECT theo khóa không tồn tại | `Mono.empty()`; chỉ `switchIfEmpty` mới chuyển sang domain not-found. |
-| Driver read timeout | Retry nếu classifier/policy cho phép; tối đa đúng số attempts. |
-| Invalid CQL/mapping | Không retry; truyền exception có nguyên nhân. |
-| Cache fallback với dữ liệu stale | Chỉ xảy ra khi contract cho phép và tenant/scope khớp. |
-| `Flux` phát một phần rồi lỗi | Retry toàn luồng có thể phát lại phần đầu; downstream cần dedup/checkpoint. |
-| Reactor timeout sau khi write đã gửi | Không coi cancellation là rollback; không retry non-idempotent. |
-| Counter increment timeout nhưng server có thể đã nhận | Không tự cộng lại; xử lý unknown outcome. |
-| LWT `[applied]=false` | Re-read/recompute có giới hạn, không lặp SET cũ. |
-| LWT timeout sau khi đã áp dụng | Không đổi timeout thành false; cần idempotency/outcome handling. |
-| Retry vượt deadline request | Pipeline kết thúc theo policy và trả lỗi phù hợp, không giữ request vô hạn. |
-| Multi-DC consistency | Kiểm tra read/write theo routing, `LOCAL_QUORUM`/serial CL thực tế. |
-| Partition nóng hoặc nhiều tombstone | Quan sát latency và retry amplification dưới tải. |
-| Cache/context qua nhiều tenants | Không dùng cursor hoặc fallback từ tenant khác. |
+| `SELECT` by partition key with existing data | `Mono<Device>` emits the entity and completes. |
+| `SELECT` by non-existent key | `Mono.empty()`; only `switchIfEmpty` turns it into domain not-found. |
+| Driver read timeout | Retries only if classifier/policy permits, up to exact attempt cap. |
+| Invalid CQL / mapping | Never retried; propagates exception with root cause. |
+| Cache fallback with stale data | Triggers only when contract permits and tenant/scope match. |
+| `Flux` emits partial items then fails | Full-stream retry may replay initial items; downstream handles dedup/checkpoints. |
+| Reactor timeout after write was sent | Cancellation is not treated as rollback; non-idempotent writes do not retry. |
+| Counter increment times out after server may have applied | Never re-incremented automatically; enters unknown-outcome handling. |
+| LWT `[applied]=false` | Bounded re-read/recompute; never repeats stale `SET`. |
+| LWT timeout after applying | Timeout is not converted to `false`; uses idempotency/outcome tracking. |
+| Retries exceed request deadline | Pipeline terminates per policy with proper error without hanging indefinitely. |
+| Multi-DC consistency | Verify reads/writes under real routing, `LOCAL_QUORUM`, and serial CL. |
+| Hot partition or heavy tombstones | Observe latency and retry amplification under load. |
+| Cache/context across tenants | Never serves cursors or fallbacks from another tenant. |
 
-### Test failure injection có kiểm soát
+### Controlled failure-injection testing
 
-Để chứng minh retry write không an toàn, có thể tạo kịch bản:
+To verify unsafe write retries are blocked, stage a scenario:
 
 ```text
-1. Gửi một counter increment.
-2. Server áp dụng increment.
-3. Chặn response ở tầng mạng/test harness.
-4. Client nhận timeout.
-5. Xác minh application không tự gửi lại increment.
-6. Kiểm tra đường nghiệp vụ xử lý outcome unknown.
+1. Send a counter increment.
+2. Server applies the increment.
+3. Drop the response in the network/test harness.
+4. Client receives a timeout.
+5. Verify the application does not resend the increment.
+6. Verify the business path handles the unknown outcome.
 ```
 
-Chỉ làm trong môi trường test, không tạo timeout hoặc timestamp bất thường trên production. Một test đơn giản chỉ mock `Mono.error(new TimeoutException())` **không chứng minh** tình huống server đã ghi nhưng response bị mất.
+Run this strictly in test environments—never inject artificial timeouts or skewed timestamps in production. A trivial test mocking `Mono.error(new TimeoutException())` **does not exercise** the case where the server already committed while the response was lost.
 
-## 25. Quy trình xử lý lỗi từng bước
+## 25. Step-by-step error handling workflow
 
-Khi một endpoint reactive Cassandra gặp lỗi:
+When a reactive Cassandra endpoint fails:
 
-1. **Xác định thao tác:** SELECT theo khóa, truy vấn nhiều hàng, regular write, counter, LWT hay workflow nhiều bảng?
-2. **Đọc exception/cause:** transient, permanent, mapping, validation, timeout hay domain conflict?
-3. **Xác định outcome:** nếu là write, có biết đã được áp dụng không? Timeout thường không đủ.
-4. **Xác định ngữ cảnh:** partition key, tenant, CL, DC, query paging, request/operation ID.
-5. **Đánh giá idempotence:** re-subscribe nguồn có thể lặp tác dụng phụ gì?
-6. **Chọn hành động:** propagate, fallback có điều kiện, retry có giới hạn hoặc reconciliation.
-7. **Giữ deadline tổng:** không để tổng attempts vượt SLA.
-8. **Bảo vệ hạ tầng:** concurrency limit, jitter/backoff, tránh retry storm.
-9. **Ghi telemetry:** attempt, latency, nguyên nhân và kết quả cuối cùng.
-10. **Kiểm thử đường lỗi:** timeout sau write, CAS conflict, cancellation và multi-DC behavior.
+1. **Identify the operation:** keyed `SELECT`, multi-row query, regular write, counter, LWT, or multi-table workflow?
+2. **Inspect exception/cause:** transient, permanent, mapping, validation, timeout, or domain conflict?
+3. **Determine outcome:** for writes, do you know whether it applied? Timeouts usually leave this unknown.
+4. **Capture context:** partition key, tenant, CL, DC, query paging, and request/operation ID.
+5. **Assess idempotence:** what side effects could re-subscribing repeat?
+6. **Pick action:** propagate, conditional fallback, bounded retry, or reconciliation.
+7. **Enforce total deadline:** never let cumulative attempts exceed SLAs.
+8. **Protect infrastructure:** concurrency caps, jitter/backoff, and retry-storm safeguards.
+9. **Emit telemetry:** attempt count, latency, cause, and final outcome.
+10. **Test failure paths:** post-write timeouts, CAS conflicts, cancellation, and multi-DC behavior.
 
-### Bảng quyết định ngắn
+### Short decision table
 
-| Nếu gặp... | Hành động ưu tiên |
+| If you observe... | Preferred action |
 | --- | --- |
-| `Mono.empty()` từ read by ID | Xử lý not-found; không xem là storage failure. |
-| Lỗi mapping/invalid CQL | Propagate và sửa triển khai; không retry. |
-| Read transient theo khóa, deadline còn | Bounded `retryWhen` theo filter/backoff/jitter. |
-| Read lỗi và có cache được phép dùng | `onErrorResume` có điều kiện, theo scope quyền. |
-| Counter write timeout | Unknown outcome; không gửi lại `+1` mù quáng. |
-| LWT `[applied]=false` | Đọc lại, kiểm tra lại, tính lại rồi CAS có giới hạn. |
-| LWT timeout | Xác minh outcome bằng operation protocol; không coi như conflict. |
-| Flux lỗi sau đã phát một số hàng | Xem lại retry toàn luồng, cursor và dedup. |
-| Cancellation của HTTP | Không coi là rollback CQL. |
-| Nhiều request đang làm cluster quá tải | Backpressure/rate limit/circuit breaker, không tăng retries vô hạn. |
+| `Mono.empty()` from keyed read | Handle as not-found; not a storage failure. |
+| Mapping error / invalid CQL | Propagate and fix code/schema; do not retry. |
+| Transient failure on keyed read within deadline | Bounded `retryWhen` with filter, backoff, and jitter. |
+| Read failure when authorized cache exists | Conditional `onErrorResume` scoped to tenant permissions. |
+| Counter write timeout | Unknown outcome; never blindly resend `+1`. |
+| LWT `[applied]=false` | Re-read, re-validate, recompute, then bounded CAS retry. |
+| LWT timeout | Verify outcome via operation protocol; do not treat as conflict. |
+| `Flux` fails after emitting some rows | Re-evaluate stream-wide retries, cursors, and deduplication. |
+| HTTP cancellation | Never treat as a CQL rollback. |
+| Requests overloading the cluster | Backpressure, rate limiting, circuit breakers—not infinite retries. |
 
-## 26. Bài tập vận dụng
+## 26. Practice exercises
 
-**Câu 1 — Không có dữ liệu.** `repository.findById(id)` hoàn tất mà không phát phần tử. Có nên để `onErrorResume` xử lý như Cassandra timeout không?
+**Question 1 — Missing data.** `repository.findById(id)` completes without emitting an item. Should `onErrorResume` handle this the same way as a Cassandra timeout?
 
-**Gợi ý:** Không. `Mono.empty()` không phải `onError`. Dùng `switchIfEmpty` cho chính sách not-found.
+**Hint:** No. `Mono.empty()` is not `onError`. Use `switchIfEmpty` for not-found policies.
 
-**Câu 2 — Lỗi bị che.** `onErrorResume(error -> Mono.empty())` áp lên mọi read, controller dùng empty để trả 404. Điều gì xảy ra khi cluster unavailable?
+**Question 2 — Masked errors.** `onErrorResume(error -> Mono.empty())` wraps every read, and the controller converts empty to 404. What happens when the cluster is unavailable?
 
-**Gợi ý:** Một outage có thể bị giả thành dữ liệu không tồn tại. Chỉ fallback theo nhóm lỗi/hợp đồng rõ ràng.
+**Hint:** An outage gets disguised as missing data. Fall back only for explicit error classes and contracts.
 
-**Câu 3 — Retry count.** `Retry.backoff(2, ...)` có tối đa bao nhiêu lần subscribe khi lần đầu lỗi và hai retries đều được cho phép?
+**Question 3 — Retry count.** How many subscriptions can `Retry.backoff(2, ...)` trigger at most when the initial call fails and both retries are eligible?
 
-**Gợi ý:** Tối đa ba attempts: một lần đầu và hai retries.
+**Hint:** Up to three attempts: one initial try plus two retries.
 
-**Câu 4 — Thứ tự operator.** Đặt `onErrorReturn(defaultValue)` trước `retryWhen` có thể ảnh hưởng gì?
+**Question 4 — Operator order.** What happens if `onErrorReturn(defaultValue)` is placed before `retryWhen`?
 
-**Gợi ý:** Lỗi đã được chuyển thành giá trị, retry không còn nhận `onError` để kích hoạt.
+**Hint:** The error is converted into a value, so `retryWhen` never sees `onError` to trigger on.
 
-**Câu 5 — Counter.** Counter increment timeout nhưng server có thể đã áp dụng. Có nên gắn `retryWhen(Retry.max(3))` không?
+**Question 5 — Counters.** A counter increment times out, though the server may have applied it. Should you attach `retryWhen(Retry.max(3))`?
 
-**Gợi ý:** Không. Increment non-idempotent; retry có thể cộng thừa.
+**Hint:** No. Increments are non-idempotent; retrying can over-count.
 
-**Câu 6 — CAS.** LWT trả `[applied]=false` do version đổi. Có thể retry với cùng `SET remaining` cũ nhưng đổi điều kiện `IF version` không?
+**Question 6 — CAS.** An LWT returns `[applied]=false` because the version changed. Can you retry with the old `SET remaining` while simply updating `IF version`?
 
-**Gợi ý:** Không. Phải đọc lại và tính lại số lượng, luật nghiệp vụ và version từ snapshot mới.
+**Hint:** No. You must re-read and recompute quantity, business rules, and version from the fresh snapshot.
 
-**Câu 7 — LWT timeout.** Nếu request CAS timeout, tại sao không map lỗi thành `VersionConflictException` để dùng lại retry conflict?
+**Question 7 — LWT timeouts.** If a CAS request times out, why shouldn't you map it to `VersionConflictException` to reuse conflict retries?
 
-**Gợi ý:** Vì CAS có thể đã thành công. Retry cùng ý định có thể tạo tác dụng phụ hai lần.
+**Hint:** Because the CAS may already have succeeded. Retrying the same intent can trigger the side effect twice.
 
-**Câu 8 — Flux.** Một Flux đã phát 100 hàng rồi lỗi, `retryWhen` chạy lại truy vấn từ đầu. Người tiêu thụ có thể thấy gì?
+**Question 8 — Flux.** A `Flux` emits 100 rows and errors; `retryWhen` restarts the query from the beginning. What can consumers receive?
 
-**Gợi ý:** Có thể nhận lại các hàng đã phát. Cần dedup/cursor/checkpoint và thiết kế downstream idempotent.
+**Hint:** Previously emitted rows may arrive again. Use deduplication, cursors/checkpoints, and idempotent consumers.
 
-**Câu 9 — Backpressure.** `limitRate(128)` có tương đương CQL `LIMIT 128` không?
+**Question 9 — Backpressure.** Is `limitRate(128)` equivalent to CQL `LIMIT 128`?
 
-**Gợi ý:** Không. Một toán tử kiểm soát demand ở Reactor; cái kia giới hạn kết quả CQL.
+**Hint:** No. One regulates Reactor item demand; the other caps CQL results.
 
-**Câu 10 — Cancellation.** Client đóng kết nối trước khi nhận response từ một write. Có thể khẳng định Cassandra đã rollback không?
+**Question 10 — Cancellation.** A client closes the connection before receiving a write response. Can you conclude Cassandra rolled back the write?
 
-**Gợi ý:** Không. CQL có thể vẫn đang chạy hoặc đã được áp dụng.
+**Hint:** No. The CQL may still execute or already have applied.
 
-**Câu 11 — Multi-tenant.** Fallback cache chỉ khóa theo `deviceId`, trong khi dữ liệu thuộc nhiều tenant. Rủi ro?
+**Question 11 — Multi-tenant.** A fallback cache is keyed only by `deviceId` even though data belongs to multiple tenants. What is the risk?
 
-**Gợi ý:** Có thể trả dữ liệu tenant khác. Cần gắn tenant/scope quyền trong thiết kế khóa, authz và cache.
+**Hint:** Serving another tenant's data. Bind tenant/permission scope into keys, authorization, and caches.
 
-**Câu 12 — Deadline.** Một lần SELECT có timeout 2 giây, được retry hai lần và mỗi lần chờ backoff. HTTP deadline chỉ 3 giây. Cần điều gì?
+**Question 12 — Deadlines.** A `SELECT` has a 2-second timeout, two retries, and backoff delays. The HTTP deadline is 3 seconds. What is missing?
 
-**Gợi ý:** Deadline của toàn pipeline để giới hạn tổng thời gian, cùng ngân sách retry phù hợp.
+**Hint:** An overall pipeline deadline bounding total elapsed time, paired with a matching retry budget.
 
-## Tổng kết
+## Summary
 
-Trong **Spring Data Cassandra reactive**, `onError` là tín hiệu kết thúc một subscription, còn `Mono.empty()` là hoàn tất **không có kết quả**. `doOnError` phục vụ quan sát, `onErrorMap` chuyển ngữ nghĩa lỗi, `onErrorResume` phục hồi có điều kiện, `switchIfEmpty` xử lý không tìm thấy, và `retryWhen` đăng ký lại Publisher khi điều kiện retry thỏa.
+In **Spring Data Cassandra reactive**, `onError` terminates a subscription, whereas `Mono.empty()` completes **with no result**. `doOnError` handles observation, `onErrorMap` translates error semantics, `onErrorResume` provides conditional recovery, `switchIfEmpty` handles missing rows, and `retryWhen` re-subscribes to the Publisher when retry criteria match.
 
-**Resubscribe một truy vấn có thể thực thi lại CQL.** Vì thế, retry an toàn cho **SELECT** có thể dùng filter/backoff/jitter/deadline có giới hạn, nhưng **counter increment, regular write có tác dụng phụ và LWT timeout** không được retry mù quáng. Với LWT `[applied]=false`, hãy **đọc lại, tính lại rồi thử lại có điều kiện**; với timeout chưa rõ kết quả, cần idempotency và đường xác minh/đối soát.
+**Re-subscribing to a query can re-execute CQL.** Consequently, safe retries for **SELECT** can use bounded filters, backoff, jitter, and deadlines, whereas **counter increments, regular writes with side effects, and LWT timeouts** must never be retried blindly. For LWT `[applied]=false`, **re-read, recompute, and retry conditionally**; for indeterminate timeouts, enforce idempotency and verification/reconciliation paths.
 
-Reactive giúp tổ chức I/O và kiểm soát demand, **không tự tạo transaction, exactly-once, snapshot pagination hay query optimization**. Thiết kế đúng vẫn bắt đầu từ partition key, consistency, paging, giới hạn concurrency và mục tiêu nghiệp vụ. Hãy đưa recovery policy về đúng tầng, giữ rõ semantics của từng lỗi, kiểm thử các kịch bản phân tán và quan sát thực tế bằng metrics/tracing trước khi mở rộng tải.
+Reactive helps organize I/O and control demand, **without automatically providing transactions, exactly-once execution, snapshot pagination, or query optimization**. Sound design still starts with partition keys, consistency, paging, concurrency limits, and business invariants. Place recovery policies in the right layer, preserve each error's semantics, test distributed failure modes, and observe live metrics and traces before scaling traffic.

@@ -1,41 +1,41 @@
-# Profile trong tên tài nguyên và nội dung cấu hình
+# Profiles in Resource Names and Configuration Content
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, profile có thể tham gia cả bước chọn tài nguyên Kubernetes lẫn bước chọn nội dung cấu hình bên trong tài nguyên. Hai bước này khác nhau, dù cùng dùng những tên như `dev` hoặc `prod`.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, profiles can participate in both selecting Kubernetes resources and selecting configuration content inside a resource. Those two steps are distinct, even though both use names like `dev` or `prod`.
 
-Bài học dùng ứng dụng `billing-service`, đọc nguồn cơ sở `billing-settings` trong namespace `learning`. Ta xây dựng ba thiết kế thay thế: ConfigMap riêng theo profile, các nội dung mang tên profile trong một ConfigMap, và YAML nhiều document có điều kiện profile. Mỗi lần thực hành chỉ dùng một thiết kế để thấy rõ cơ chế tạo ra giá trị cuối cùng.
+This lesson uses the `billing-service` application, reading the `billing-settings` base source in the `learning` namespace. We build three alternative designs: separate ConfigMaps per profile, profile-named contents inside one ConfigMap, and multi-document YAML with profile conditions. Each practice run uses only one design so the mechanism producing the final value is clear.
 
-Ví dụ lấy Spring Cloud Kubernetes 3.3.3 làm mốc hành vi, dùng Config Data qua Kubernetes API. Chọn Spring Boot và Spring Cloud release train tương thích khi triển khai. Bài chỉ cần tính năng ConfigMap; không yêu cầu DiscoveryClient, Spring Cloud LoadBalancer, đọc Secret hay Configuration Watcher để chọn cấu hình theo profile lúc khởi động.
+The examples take Spring Cloud Kubernetes 3.3.3 as the behavioral baseline, using Config Data via the Kubernetes API. Choose a compatible Spring Boot and Spring Cloud release train when deploying. This lesson only needs the ConfigMap feature; it does not require DiscoveryClient, Spring Cloud LoadBalancer, reading Secrets, or Configuration Watcher to select profile-based configuration at startup.
 
-## 1. Phân biệt profile xuất hiện ở đâu
+## 1. Distinguish where profiles appear
 
-| Vị trí | Ví dụ | Tác động |
+| Location | Example | Effect |
 | --- | --- | --- |
-| Profile của Spring Environment | `SPRING_PROFILES_ACTIVE=prod` | Xác định tập profile đang hoạt động |
-| Tên Kubernetes resource | `metadata.name: billing-settings-prod` | Có thể được tìm như nguồn bổ sung cho nguồn cơ sở |
-| Tên một khóa chứa nội dung file | `data.billing-service-prod.yaml` | Có thể được chọn khi phân tích dữ liệu trong ConfigMap |
-| Điều kiện trong một YAML document | `spring.config.activate.on-profile: prod` | Chỉ lấy document khi biểu thức profile phù hợp |
-| Namespace của Kubernetes | `metadata.namespace: learning` | Xác định phạm vi tài nguyên và quyền; không tự kích hoạt profile |
+| Spring Environment profile | `SPRING_PROFILES_ACTIVE=prod` | Determines the set of active profiles |
+| Kubernetes resource name | `metadata.name: billing-settings-prod` | May be looked up as an extra source for the base source |
+| Key holding file content | `data.billing-service-prod.yaml` | May be selected when parsing data inside a ConfigMap |
+| Condition inside a YAML document | `spring.config.activate.on-profile: prod` | Includes the document only when the profile expression matches |
+| Kubernetes namespace | `metadata.namespace: learning` | Defines resource scope and permissions; does not activate a profile |
 
-Tên `billing-settings-prod` không tự bật profile `prod`. Ngược lại, bật profile `prod` không tạo ConfigMap mới và không cấp quyền đọc cho ServiceAccount.
+The name `billing-settings-prod` does not automatically activate the `prod` profile. Conversely, activating the `prod` profile does not create a new ConfigMap or grant read permissions to the ServiceAccount.
 
-Cũng không coi `prod`, `production` và `prd` là ba cách viết tương đương. Tên profile được dùng phải thống nhất giữa cấu hình khởi động, hậu tố tài nguyên và điều kiện document.
+Also do not treat `prod`, `production`, and `prd` as three interchangeable spellings. The profile name used must stay consistent across startup configuration, resource suffixes, and document conditions.
 
 ```mermaid
 flowchart TD
-    A[Profile đã được xác định] --> B[Chọn ConfigMap theo tên nguồn và profile]
-    B --> C[Đọc dữ liệu trong ConfigMap]
-    C --> D[Chọn nội dung hoặc document phù hợp profile]
-    D --> E[Hợp nhất các thuộc tính]
-    E --> F[Bind cấu hình vào bean]
+    A[Active profiles determined] --> B[Select ConfigMaps by source name and profile]
+    B --> C[Read data inside ConfigMap]
+    C --> D[Select profile-matching content or document]
+    D --> E[Merge properties]
+    E --> F[Bind configuration to beans]
 ```
 
-Muốn chẩn đoán đúng, phải biết ứng dụng đã đọc resource nào, rồi mới xét các dòng nào trong resource đó tham gia cấu hình.
+To diagnose accurately, you must first know which resources the application read, and only then examine which lines inside those resources participated in configuration.
 
-## 2. Kích hoạt profile trước khi chọn nguồn cấu hình
+## 2. Activating profiles before selecting configuration sources
 
-Cách rõ ràng trong Deployment là truyền profile qua môi trường:
+An explicit way in a Deployment is passing the profile via environment variables:
 
 ```yaml
 env:
@@ -47,15 +47,15 @@ env:
         fieldPath: metadata.namespace
 ```
 
-Có thể truyền `--spring.profiles.active=prod` khi chạy ứng dụng. Các cách cung cấp thuộc tính vẫn tuân theo thứ tự ưu tiên của Spring Boot; cần kiểm tra giá trị thực tế thay vì chỉ nhìn một nguồn khai báo. Spring Boot cho phép dùng `spring.profiles.active` trong cấu hình không phụ thuộc profile, nhưng không cho đặt nó trong file hoặc document đã phụ thuộc profile. [Kích hoạt profile trong Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
+You can also pass `--spring.profiles.active=prod` when running the application. Ways of supplying properties still follow Spring Boot precedence order; inspect the effective value rather than looking at only one declared source. Spring Boot allows `spring.profiles.active` in profile-independent configuration, but forbids placing it inside a file or document that is already profile-specific. [Activating profiles in Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
 
-Trong ví dụ, profile được cung cấp từ Deployment để thông tin chọn nguồn có sẵn lúc import. Không đặt duy nhất `spring.profiles.active=prod` trong ConfigMap `billing-settings-prod` rồi chờ ứng dụng tự tìm ra nguồn đó.
+In this example, the profile is supplied from the Deployment so source-selection details are available during import. Do not place `spring.profiles.active=prod` solely inside the `billing-settings-prod` ConfigMap and expect the application to discover that source automatically.
 
-Điều kiện `spring.config.activate.on-profile` cũng không bật profile. Nó chỉ trả lời câu hỏi: document này có nên tham gia khi các profile hiện tại đang hoạt động hay không?
+The `spring.config.activate.on-profile` condition also does not activate a profile. It only answers the question: should this document participate when the current profiles are active?
 
-## 3. Cấu hình khởi đầu của ứng dụng
+## 3. Initial application configuration
 
-Ví dụ chọn starter Fabric8 cho cấu hình:
+This example chooses the Fabric8 config starter:
 
 ```xml
 <dependency>
@@ -64,9 +64,9 @@ Ví dụ chọn starter Fabric8 cho cấu hình:
 </dependency>
 ```
 
-Các đoạn Java và readiness bên dưới còn dùng `spring-boot-starter-web`, `spring-boot-starter-validation` và `spring-boot-starter-actuator`. Dependency cần được quản lý bằng bộ version tương thích. Nếu dùng họ Kubernetes Java Client chính thức, thay starter config bằng `spring-cloud-starter-kubernetes-client-config`; chọn một họ client cho ứng dụng. [Các starter Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
+The Java and readiness snippets below also use `spring-boot-starter-web`, `spring-boot-starter-validation`, and `spring-boot-starter-actuator`. Dependencies must be managed with a compatible version set. If using the official Kubernetes Java Client family, replace the config starter with `spring-cloud-starter-kubernetes-client-config`; pick one client family for the application. [Spring Cloud Kubernetes starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
 
-Nội dung `application.yaml` đóng gói cùng ứng dụng:
+Contents of `application.yaml` packaged with the application:
 
 ```yaml
 spring:
@@ -99,13 +99,13 @@ management:
         enabled: true
 ```
 
-Tên nguồn cơ sở là `billing-settings`, còn tên ứng dụng là `billing-service`. Hai giá trị được tách có chủ đích để thấy resource name và tên nội dung không phải một khái niệm.
+The base source name is `billing-settings`, while the application name is `billing-service`. The two values are separated intentionally to show that resource name and content name are not the same concept.
 
-`kubernetes:` kích hoạt importer của Spring Cloud Kubernetes; không đưa profile hoặc tên resource vào chuỗi import bằng một ngữ pháp tự chế. Cách Config Data này không được kết hợp với việc nạp Kubernetes PropertySource qua legacy bootstrap. [Cơ chế import Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+`kubernetes:` activates the Spring Cloud Kubernetes importer; do not put profiles or resource names into the import string with an invented syntax. This Config Data approach must not be combined with loading Kubernetes PropertySources via legacy bootstrap. [Kubernetes import mechanism](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 4. Thiết kế A: profile trong tên ConfigMap
+## 4. Design A: profiles in ConfigMap names
 
-Tạo nguồn cơ sở và hai biến thể trong namespace `learning`:
+Create the base source and two variants in the `learning` namespace:
 
 ```yaml
 apiVersion: v1
@@ -136,24 +136,24 @@ data:
   billing.retry-limit: "5"
 ```
 
-Với nguồn cơ sở và `include-profile-specific-sources: true`, profile đang hoạt động tham gia tạo tên nguồn bổ sung. Tài liệu mô tả thứ tự đọc nguồn cơ sở trước nguồn có hậu tố profile, chẳng hạn `config-map-one` rồi `config-map-one-dev`. [Nguồn ConfigMap có hậu tố profile](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+With a base source and `include-profile-specific-sources: true`, active profiles participate in forming additional source names. The documentation describes reading the base source before profile-suffixed sources, such as `config-map-one` followed by `config-map-one-dev`. [Profile-suffixed ConfigMap sources](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Trong bài, không có nguồn ưu tiên cao hơn ghi đè và mỗi lượt chỉ bật một profile:
+In this lesson, no higher-priority source overrides them and each run activates only one profile:
 
-| Profile đang hoạt động | Các nguồn của thiết kế A | `billing.variant` | `billing.retry-limit` |
+| Active profile | Sources in Design A | `billing.variant` | `billing.retry-limit` |
 | --- | --- | --- | --- |
 | `dev` | `billing-settings`, `billing-settings-dev` | `resource-dev` | `3` |
 | `prod` | `billing-settings`, `billing-settings-prod` | `resource-prod` | `5` |
 
-Việc hợp nhất diễn ra theo từng thuộc tính. Nguồn theo profile không phải yêu cầu thay toàn bộ nội dung nguồn cơ sở; một thuộc tính chỉ có ở nguồn cơ sở vẫn có thể được giữ.
+Merging happens property by property. A profile-specific source does not have to replace the entire content of the base source; a property present only in the base source can still be retained.
 
-Không đặt `config.name: billing-settings-prod` chỉ để bật production. Khi tên đã có hậu tố nhưng cơ chế tìm nguồn theo profile vẫn bật, ứng dụng còn có thể tìm thêm tên như `billing-settings-prod-prod`. Hãy cấu hình đúng tên cơ sở hoặc dùng nguồn tường minh với chủ đích rõ ràng.
+Do not set `config.name: billing-settings-prod` just to enable production. When the name already carries a suffix while profile-specific source lookup remains enabled, the application can look for names like `billing-settings-prod-prod`. Configure the proper base name or use explicit sources with clear intent.
 
-### Tắt việc tìm thêm resource theo profile
+### Disabling additional resource lookup by profile
 
-Thuộc tính `spring.cloud.kubernetes.config.include-profile-specific-sources` có giá trị mặc định `true` trong nhánh minh họa. [Danh sách thuộc tính cấu hình](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+The `spring.cloud.kubernetes.config.include-profile-specific-sources` property defaults to `true` in the illustrative branch. [Configuration properties list](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-Có thể thay phần `config` dưới `spring.cloud.kubernetes` bằng:
+You can replace the `config` section under `spring.cloud.kubernetes` with:
 
 ```yaml
 config:
@@ -167,13 +167,13 @@ config:
       include-profile-specific-sources: false
 ```
 
-Khai báo ở từng phần tử `sources` có thể ghi đè lựa chọn chung. Với ví dụ trên, bật `prod` vẫn giữ profile `prod` trong Environment, nhưng không tự thêm `billing-settings-prod` vào các resource được tìm từ nguồn cơ sở.
+Settings on an individual `sources` entry can override the global choice. With the example above, activating `prod` still keeps the `prod` profile in Environment, but does not automatically add `billing-settings-prod` to the resources looked up from the base source.
 
-Cờ này không phải bộ lọc bảo mật. Nếu chủ động liệt kê `billing-settings-prod` như một nguồn, tên resource đó không tự trở thành điều kiện chỉ đọc khi profile `prod` hoạt động.
+This flag is not a security filter. If you explicitly list `billing-settings-prod` as a source, that resource name does not automatically become a condition to read it only when the `prod` profile is active.
 
-## 5. Thiết kế B: profile trong tên nội dung nhúng
+## 5. Design B: profiles in embedded content names
 
-Đây là phương án thay thế thiết kế A. Đặt `include-profile-specific-sources: false` để ngăn các ConfigMap hậu tố từ lượt thực hành trước tham gia. Chỉ đọc một resource `billing-settings`, có dữ liệu:
+This is an alternative to Design A. Set `include-profile-specific-sources: false` to prevent suffixed ConfigMaps from the earlier exercise from participating. Read only a single `billing-settings` resource with the following data:
 
 ```yaml
 apiVersion: v1
@@ -195,28 +195,28 @@ data:
     billing.retry-limit=5
 ```
 
-Ở đây không có resource `billing-service-prod.properties`. Đó là một khóa trong `data`, mang chuỗi nội dung cấu hình. Kubernetes chỉ thấy một ConfigMap; Spring Cloud Kubernetes mới thực hiện bước chọn nội dung phù hợp.
+Here, there is no resource named `billing-service-prod.properties`. That is a key inside `data` holding a configuration content string. Kubernetes sees only one ConfigMap; Spring Cloud Kubernetes performs the step of selecting the matching content.
 
-Với `spring.application.name=billing-service`, các tên nội dung cơ sở và theo profile khớp tên ứng dụng. Bộ xử lý sắp xếp nội dung cơ sở trước nội dung theo các profile hoạt động; các thuộc tính đơn lẻ có thể được xử lý sau đó. Đây là hành vi thể hiện trong bộ xử lý dữ liệu của bản 3.3.3. [Bộ chọn các mục dữ liệu theo tên và profile](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceDataEntriesProcessor.java).
+With `spring.application.name=billing-service`, the base and profile-specific content names match the application name. The processor orders base content before content for active profiles; standalone properties can be processed afterward. This is the behavior shown in the data processor of version 3.3.3. [Data entry selector by name and profile](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceDataEntriesProcessor.java).
 
-Kết quả dự kiến, khi chỉ bật một profile và không có ghi đè bên ngoài:
+Expected results when activating only one profile and with no external overrides:
 
-| Profile | Resource đọc | Nội dung được chọn | Kết quả variant/retry-limit |
+| Profile | Resource read | Selected contents | Result variant/retry-limit |
 | --- | --- | --- | --- |
-| `dev` | `billing-settings` | `billing-service.yaml` và `billing-service-dev.yaml` | `file-dev` / `3` |
-| `prod` | `billing-settings` | `billing-service.yaml` và `billing-service-prod.properties` | `file-prod` / `5` |
+| `dev` | `billing-settings` | `billing-service.yaml` and `billing-service-dev.yaml` | `file-dev` / `3` |
+| `prod` | `billing-settings` | `billing-service.yaml` and `billing-service-prod.properties` | `file-prod` / `5` |
 
-Việc đặt `include-profile-specific-sources: false` không vô hiệu hóa việc chọn nội dung theo profile bên trong resource đã đọc. Nó tác động đến bước tìm thêm ConfigMap ở thiết kế A.
+Setting `include-profile-specific-sources: false` does not disable profile-based content selection inside a ConfigMap that has already been read. It affects the step of looking up additional ConfigMaps in Design A.
 
-### Không dùng trường hợp một khóa làm bằng chứng lọc profile
+### Do not use the single-key case as proof of profile filtering
 
-ConfigMap chỉ có một khóa mang tên file YAML/properties được xử lý theo một nhánh đặc biệt: bộ đọc có thể phân tích nội dung mà không quan tâm tên file. Vì thế, một khóa duy nhất tên `billing-service-prod.yaml` không phải cách đáng tin cậy để ngăn dữ liệu áp dụng khi profile khác hoạt động.
+A ConfigMap containing only a single key named as a YAML/properties file is handled via a special branch: the reader can parse the content regardless of the filename. Therefore, a single key named `billing-service-prod.yaml` is not a reliable way to prevent data from applying when another profile is active.
 
-Nếu ý định là chọn theo tên nội dung, dùng cấu trúc nhiều mục được nhận diện rõ như ví dụ trên. Nếu ý định là đặt điều kiện ngay trong nội dung, dùng YAML document ở thiết kế C.
+If your intent is selection by content name, use a clearly recognized multi-entry structure as in the example above. If your intent is placing conditions directly inside the content, use YAML documents in Design C.
 
-## 6. Thiết kế C: điều kiện profile trong YAML document
+## 6. Design C: profile conditions inside YAML documents
 
-Tiếp tục chỉ đọc resource `billing-settings` và tắt tìm resource hậu tố. Thay toàn bộ `data` của thiết kế B bằng một nội dung YAML:
+Continue reading only the `billing-settings` resource with suffixed resource lookup disabled. Replace all of Design B's `data` with one YAML content entry:
 
 ```yaml
 apiVersion: v1
@@ -247,21 +247,21 @@ data:
       retry-limit: 5
 ```
 
-Các dấu `---` ở đây nằm **bên trong chuỗi** `data.application.yaml`, vì vậy chúng chia các document cấu hình ứng dụng. Chúng khác dấu `---` nằm ngang cấp `apiVersion` ở thiết kế A, vốn phân tách các Kubernetes resource trong một manifest.
+The `---` markers here sit **inside the string** `data.application.yaml`, so they split application configuration documents. They differ from `---` at the same indentation level as `apiVersion` in Design A, which separates Kubernetes resources within a manifest.
 
-Document đầu không có điều kiện profile nên cung cấp cấu hình chung. Document `dev` hoặc `prod` chỉ đóng góp khi điều kiện phù hợp. Trong mã nguồn 3.3.3, bộ phân tích YAML ưu tiên `spring.config.activate.on-profile` và kiểm tra biểu thức với profile của Environment. [Bộ xử lý điều kiện trong YAML nhúng](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/PropertySourceUtils.java).
+The first document has no profile condition, so it supplies base configuration. The `dev` or `prod` document contributes only when its condition matches. In the 3.3.3 source code, the YAML parser prioritizes `spring.config.activate.on-profile` and evaluates the expression against the Environment's profiles. [Condition processor in embedded YAML](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/PropertySourceUtils.java).
 
-| Profile hoạt động | Document tham gia | Kết quả variant/retry-limit |
+| Active profile | Participating documents | Result variant/retry-limit |
 | --- | --- | --- |
-| `dev` | Chung và `dev` | `document-dev` / `3` |
-| `prod` | Chung và `prod` | `document-prod` / `5` |
-| Không bật `dev` hay `prod` | Chung | `document-base` / `2` |
+| `dev` | Base and `dev` | `document-dev` / `3` |
+| `prod` | Base and `prod` | `document-prod` / `5` |
+| Neither `dev` nor `prod` active | Base | `document-base` / `2` |
 
-Một điều kiện có thể là biểu thức, chẳng hạn `"prod & observability"`; khi đó cả hai profile phải phù hợp. Không coi việc ứng dụng chạy trong Kubernetes là bằng chứng một profile tên `kubernetes` hoặc `k8s` đã tự được bật.
+A condition can be an expression, such as `"prod & observability"`; in that case both profiles must match. Do not assume that running inside Kubernetes proves a profile named `kubernetes` or `k8s` was automatically activated.
 
-### Không đặt thuộc tính kích hoạt bên trong document có điều kiện
+### Do not put activation properties inside conditional documents
 
-Ví dụ sau không phải cách tự bật thêm profile cho một document đã phụ thuộc profile:
+The following example is not a way to automatically activate extra profiles from a document that is already profile-conditional:
 
 ```yaml
 spring:
@@ -272,21 +272,21 @@ spring:
     active: observability
 ```
 
-Đặt tập profile hoặc nhóm profile trong cấu hình khởi đầu không phụ thuộc profile, hay truyền từ môi trường triển khai. Điều này giữ quy trình chọn nguồn và chọn document có đầu vào rõ ràng.
+Place the active profile set or profile groups in profile-independent startup configuration, or pass them from the deployment environment. That keeps source selection and document selection driven by clear inputs.
 
-Các ví dụ cũ có thể dùng `spring.profiles: prod` để chọn document. Spring Boot hướng dẫn chuyển điều kiện document sang `spring.config.activate.on-profile`; không thay nhầm nó thành `spring.profiles.active` vì hai thuộc tính có mục đích khác nhau. [Hướng dẫn chuyển đổi Config Data của Spring Boot](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-Config-Data-Migration-Guide).
+Older examples may use `spring.profiles: prod` to select a document. Spring Boot recommends migrating document conditions to `spring.config.activate.on-profile`; do not mistakenly change it to `spring.profiles.active`, because those two properties serve different purposes. [Spring Boot Config Data Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-Config-Data-Migration-Guide).
 
-### Giới hạn khi dùng properties nhúng
+### Limitations when using embedded properties
 
-Không tự thay YAML nhiều document bằng một chuỗi `application.properties` có `#---` rồi cho rằng mọi loader đều tách document giống Spring Boot đọc file local. Với đường API ở bản minh họa, nội dung properties đi qua bộ đọc `Properties`; `#---` không tự trở thành cơ chế chọn document theo profile. Khi cần properties theo profile, dùng các khóa có tên riêng như thiết kế B, hoặc dùng các resource riêng như thiết kế A.
+Do not substitute multi-document YAML with an `application.properties` string containing `#---` and assume every loader splits documents the same way Spring Boot reads local files. With the API path in the illustrative version, properties content passes through the `Properties` reader; `#---` does not automatically become a profile-based document selector. When profile-specific properties are needed, use individually named keys as in Design B, or separate resources as in Design A.
 
-## 7. Khi có nhiều profile hoặc trộn nhiều cách tổ chức
+## 7. When multiple profiles are active or organizational styles are mixed
 
-Nếu cả `dev` và `prod` hoạt động, thiết kế C có cả hai document phù hợp. Với cùng một khóa, document phù hợp xuất hiện sau trong YAML có thể ghi đè document trước. Trong ví dụ đã viết, document `prod` ở cuối nên cung cấp `document-prod` và `5`.
+If both `dev` and `prod` are active, Design C has both matching documents. For the same key, a matching document appearing later in the YAML can override an earlier document. In the snippet written above, the `prod` document comes last, so it supplies `document-prod` and `5`.
 
-Không dùng kết luận này để suy ra rằng profile đứng sau dấu phẩy luôn thắng trong mọi cơ chế. Thứ tự document, thứ tự nguồn và bước hợp nhất nội dung là các lớp khác nhau. Một tổ hợp `prod,observability` thường dễ quản lý hơn `dev,prod` nếu mỗi profile phụ trách nhóm cấu hình rõ ràng và tránh xung đột ngoài chủ đích.
+Do not use this conclusion to infer that the profile listed later after a comma always wins in every mechanism. Document order, source order, and content merging are separate layers. A combination like `prod,observability` is usually easier to manage than `dev,prod` if each profile owns a distinct configuration group and avoids unintended conflicts.
 
-Cũng có thể phối hợp hậu tố resource với document bên trong, nhưng dữ liệu chỉ có hiệu lực khi vượt qua cả hai bước chọn. Ví dụ:
+It is also possible to combine resource suffixes with inner documents, but data only takes effect when it passes both selection steps. Example:
 
 ```yaml
 apiVersion: v1
@@ -305,13 +305,13 @@ data:
       retry-limit: 9
 ```
 
-Với profile `prod`, tên resource có thể được tìm thấy, nhưng document lại chỉ dành cho `dev`. Không được kết luận cứ đọc được resource `*-prod` thì mọi dữ liệu bên trong đều có hiệu lực cho production.
+With the `prod` profile, the resource name may be found, yet the document is only meant for `dev`. Do not conclude that reading a `*-prod` resource means all data inside takes effect for production.
 
-Ngoài ra, một khóa đơn lẻ như `billing.retry-limit: "8"` đặt cạnh các nội dung nhúng có thể tiếp tục thay đổi kết quả hợp nhất. Biến môi trường hoặc tham số dòng lệnh còn có thể ghi đè giá trị từ Config Data theo thứ tự ưu tiên của Spring Boot. Khi điều tra, cần xem giá trị cuối cùng và nguồn gốc, không chỉ mở một document. [Thứ tự các nguồn cấu hình Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Additionally, a standalone key like `billing.retry-limit: "8"` placed alongside embedded contents can further alter the merge outcome. Environment variables or command-line arguments can also override values from Config Data according to Spring Boot's precedence order. When investigating, examine the final value and its origin, not just one open document. [Spring Boot configuration source ordering](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-## 8. Chuẩn bị quyền và Deployment thử nghiệm
+## 8. Preparing permissions and a test Deployment
 
-Namespace `learning` cần tồn tại trước. Ví dụ dưới đây dành cho cluster học tập; thay image mẫu bằng image đã chứa ứng dụng và các dependency tương ứng:
+The `learning` namespace must exist beforehand. The example below is for a learning cluster; replace the placeholder image with an image containing the application and corresponding dependencies:
 
 ```yaml
 apiVersion: v1
@@ -379,13 +379,13 @@ spec:
               port: http
 ```
 
-Role cho phép `get` và `list` ConfigMap trong namespace học tập; `list` không giới hạn riêng một tên. Nếu chính sách dùng danh sách `resourceNames`, cần xét đủ các tên cơ sở/hậu tố và hành vi request thực tế của client. Ví dụ chưa theo dõi thay đổi nên không cấp `watch` hoặc quyền đọc Secret. [Quyền Kubernetes API cho Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
+The Role grants `get` and `list` on ConfigMaps in the learning namespace; `list` is not restricted to a single name. If policy requires a `resourceNames` list, account for all base/suffixed names and the client's actual request behavior. The example does not watch for changes yet, so neither `watch` nor Secret read permission is granted. [Kubernetes API permissions for Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
 
-Profile là cơ chế lựa chọn cấu hình, không phải ranh giới cách ly quyền. Tách namespace, ServiceAccount và chính sách truy cập là quyết định triển khai riêng khi cần cách ly các môi trường.
+Profiles are a configuration-selection mechanism, not an authorization isolation boundary. Separating namespaces, ServiceAccounts, and access policies is a separate deployment decision when environments must be isolated.
 
-## 9. Quan sát profile và cấu hình mà ứng dụng đã bind
+## 9. Observing the profiles and configuration bound by the application
 
-Ứng dụng minh họa trên Java 17 trở lên:
+Illustrative application on Java 17 or higher:
 
 ```java
 package com.example.billing;
@@ -438,7 +438,7 @@ public class BillingApplication {
 }
 ```
 
-Với thiết kế A và profile `prod`, phản hồi mong đợi khi không có ghi đè khác:
+With Design A and the `prod` profile, the expected response when no other overrides exist is:
 
 ```json
 {
@@ -448,15 +448,15 @@ Với thiết kế A và profile `prod`, phản hồi mong đợi khi không có
 }
 ```
 
-Với thiết kế B, variant cần là `file-prod`; với thiết kế C, cần là `document-prod`. Trường `variant` chỉ là giá trị không nhạy cảm để quan sát bài tập, không phải phép chứng thực rằng một nguồn cụ thể đã được đọc.
+With Design B, `variant` should be `file-prod`; with Design C, it should be `document-prod`. The `variant` field is merely a non-sensitive value for observing the exercise, not proof that a specific source was read.
 
-Validation kiểm tra cấu hình cuối cùng sau hợp nhất. Nó không bảo đảm rằng mọi resource mong đợi đều tồn tại hoặc profile thực tế khớp chính sách triển khai. Nếu nguồn cơ sở vẫn cung cấp giá trị hợp lệ, ứng dụng có thể chạy với cấu hình cơ sở khi nguồn theo profile bị thiếu; cần đối chiếu kết quả mong đợi riêng.
+Validation checks the final configuration after merging. It does not guarantee that every expected resource exists or that the actual profile matches deployment policy. If the base source still provides valid values, the application can run with base configuration when a profile-specific source is missing; compare against expected results separately.
 
-## 10. Thực hành đối chiếu trong cluster
+## 10. Practicing verification in the cluster
 
-Các lệnh sau dành cho người học sau khi đã chuẩn bị image, áp dụng một thiết kế dữ liệu và triển khai ứng dụng.
+The following commands are for learners after preparing the image, applying one data design, and deploying the application.
 
-Kiểm tra danh sách tài nguyên và log:
+Check the resource list and logs:
 
 ```powershell
 kubectl get configmap -n learning
@@ -465,71 +465,71 @@ kubectl logs deployment/billing-service -n learning
 kubectl rollout status deployment/billing-service -n learning
 ```
 
-Với thiết kế A, kiểm tra thêm resource theo profile:
+For Design A, also inspect the profile-specific resource:
 
 ```powershell
 kubectl get configmap billing-settings-prod -n learning -o yaml
 ```
 
-Với thiết kế B hoặc C, xác nhận `include-profile-specific-sources` đã tắt và không còn dữ liệu của thiết kế trước vô tình được giữ trong `billing-settings`. Việc đặt một khóa mới không có nghĩa toàn bộ các khóa cũ đã biến mất sau mọi kiểu cập nhật.
+For Design B or C, confirm `include-profile-specific-sources` is disabled and that no data from a previous design was accidentally left inside `billing-settings`. Setting a new key does not mean all old keys disappeared after every type of update.
 
-Đọc profile thực được truyền vào Deployment:
+Read the actual profile passed into the Deployment:
 
 ```powershell
 kubectl get deployment billing-service -n learning -o jsonpath='{.spec.template.spec.containers[0].env}'
 ```
 
-Mở cổng và giữ terminal chạy:
+Open port forwarding and keep that terminal running:
 
 ```powershell
 kubectl port-forward deployment/billing-service -n learning 8080:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://localhost:8080/billing-settings'
 Invoke-RestMethod -Uri 'http://localhost:8080/actuator/health/readiness'
 ```
 
-Trong môi trường học tập, đổi profile sang `dev`:
+In the learning environment, switch the profile to `dev`:
 
 ```powershell
 kubectl set env deployment/billing-service -n learning SPRING_PROFILES_ACTIVE=dev
 kubectl rollout status deployment/billing-service -n learning
 ```
 
-Thay đổi Pod template này tạo lượt triển khai mới. Sau khi Pod mới sẵn sàng, mở lại port-forward nếu cần và đối chiếu profile `dev`, variant tương ứng thiết kế và `retryLimit=3`.
+This Pod template change triggers a new rollout. Once the new Pod is ready, reopen port-forward if needed and verify the `dev` profile, design-appropriate `variant`, and `retryLimit=3`.
 
-Các kết quả cần kiểm chứng theo từng thiết kế:
+Results to verify for each design:
 
-| Thiết kế | Với `dev` | Với `prod` | Điểm phân biệt |
+| Design | With `dev` | With `prod` | Distinguishing point |
 | --- | --- | --- | --- |
-| A: resource hậu tố | `resource-dev`, `3` | `resource-prod`, `5` | Tập resource được đọc thay đổi |
-| B: nội dung mang tên profile | `file-dev`, `3` | `file-prod`, `5` | Resource giữ nguyên, mục dữ liệu được chọn thay đổi |
-| C: document có điều kiện | `document-dev`, `3` | `document-prod`, `5` | Resource và khóa giữ nguyên, document phù hợp thay đổi |
+| A: suffixed resource | `resource-dev`, `3` | `resource-prod`, `5` | Set of resources read changes |
+| B: profile-named content | `file-dev`, `3` | `file-prod`, `5` | Resource stays the same, selected data entry changes |
+| C: conditional document | `document-dev`, `3` | `document-prod`, `5` | Resource and key stay the same, matching document changes |
 
-## 11. Chẩn đoán và giới hạn cập nhật
+## 11. Troubleshooting and update limitations
 
-| Hiện tượng | Điểm kiểm tra |
+| Symptom | Checkpoints |
 | --- | --- |
-| Có ConfigMap `*-prod` nhưng ứng dụng dùng cấu hình cơ sở | Profile thực tế, cờ tìm nguồn hậu tố, tên cơ sở, namespace và quyền |
-| Tắt nguồn hậu tố nhưng giá trị theo profile vẫn xuất hiện | Nội dung mang tên profile hoặc document điều kiện trong resource cơ sở |
-| Resource được đọc nhưng thiếu thuộc tính | Document có điều kiện không khớp hoặc tên nội dung không được nhận diện |
-| Một file tên `*-prod.yaml` vẫn có tác dụng ngoài dự kiến | Kiểm tra nhánh xử lý khi ConfigMap chỉ có một khóa |
-| Bật hai profile nhưng giá trị khác dự đoán | Xác định thứ tự nguồn, mục dữ liệu và document; kiểm tra các ghi đè khác |
-| Lỗi `403 Forbidden` chỉ ở một tổ hợp cấu hình | Quyền và tên resource mà client thực sự yêu cầu |
-| Sửa ConfigMap nhưng bean giữ giá trị cũ | Bài mới nạp lúc khởi động; chưa có đường refresh phù hợp |
+| `*-prod` ConfigMap exists, yet app uses base configuration | Actual profile, suffix lookup flag, base name, namespace, and permissions |
+| Suffix lookup disabled, yet profile-specific values still appear | Profile-named content or conditional document inside base resource |
+| Resource read, yet properties missing | Conditional document did not match or content name was not recognized |
+| A file named `*-prod.yaml` still takes effect unexpectedly | Check the processing branch when a ConfigMap has only one key |
+| Two profiles active, yet values differ from prediction | Determine source order, data entry order, and document order; check other overrides |
+| `403 Forbidden` error only for one config combination | Permissions and exact resource names requested by the client |
+| ConfigMap edited, yet bean holds old values | Lesson only loads at startup; no appropriate refresh path exists yet |
 
-Để nạp lại cấu hình sau khi sửa dữ liệu mà vẫn giữ profile hiện tại, bài dùng rollout restart:
+To reload configuration after editing data while keeping the current profile, this lesson uses rollout restart:
 
 ```powershell
 kubectl rollout restart deployment/billing-service -n learning
 kubectl rollout status deployment/billing-service -n learning
 ```
 
-Việc đổi profile là thay đổi đầu vào khởi động, khác với việc cập nhật giá trị của một nguồn đang dùng. Không kỳ vọng một sự kiện refresh tự chuyển toàn bộ ứng dụng sang một tập profile mới, tái chọn mọi bean và mọi nguồn như khởi động lại.
+Changing a profile is a startup input change, distinct from updating values in an already-used source. Do not expect a refresh event to automatically switch the entire application to a new set of profiles, re-select all beans, and re-select all sources like a full restart.
 
-Nếu cần Configuration Watcher để cập nhật dữ liệu khi ứng dụng chạy, phải thiết kế quyền, nguồn được theo dõi, ánh xạ thông báo tới ứng dụng và vòng đời bean riêng. Readiness `UP` không mặc định xác nhận bean đang dùng cấu hình đúng profile hoặc phiên bản mới nhất. [Cơ chế Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+If Configuration Watcher is needed to update data while the application runs, separately design permissions, watched sources, notification routing to the application, and bean lifecycles. Readiness `UP` does not inherently confirm that beans are using the right profile configuration or latest version. [Configuration Watcher mechanism](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Khi tổ chức cấu hình theo profile, hãy ghi rõ ba thông tin cho mỗi môi trường: tập profile được bật, các resource có thể được đọc và vị trí quyết định giá trị cuối cùng. Chọn một cách tổ chức chính rồi chỉ kết hợp thêm cơ chế khi nhu cầu triển khai đòi hỏi.
+When organizing configuration by profile, record three facts for each environment: which profiles are active, which resources may be read, and where the final value is decided. Choose one primary organization pattern and combine additional mechanisms only when deployment needs demand it.

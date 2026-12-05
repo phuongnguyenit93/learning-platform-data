@@ -1,10 +1,10 @@
-# Chuyển đổi thời gian và kiểu dữ liệu theo schema khi ánh xạ kết quả LDAP
+# Converting Timestamps and Schema-Aware Data Types When Mapping LDAP Results
 
-## 1. Vì sao cùng một giá trị LDAP có thể cần nhiều kiểu Java?
+## 1. Why can a single LDAP value require different Java types?
 
-Trong **Spring Data LDAP**, repository và `LdapTemplate` giúp ứng dụng Java đọc, tìm kiếm và sửa entry của một directory. Mỗi entry có **Distinguished Name (DN)**, các `objectClass` và một tập thuộc tính được định nghĩa bởi **schema LDAP**. Khi Spring LDAP ánh xạ kết quả tìm kiếm sang object Java, ứng dụng phải hiểu **cú pháp thuộc tính (attribute syntax)** chứ không chỉ nhìn nội dung hiển thị từ `ldapsearch`.
+In **Spring Data LDAP**, repositories and `LdapTemplate` allow a Java application to read, search, and modify directory entries. Every entry has a **Distinguished Name (DN)**, `objectClass` values, and a set of attributes defined by the **LDAP schema**. When Spring LDAP maps search results to Java objects, the application must understand **attribute syntax** rather than just eyeballing text output from `ldapsearch`.
 
-Ví dụ một entry có:
+For example, suppose an entry contains:
 
 ~~~text
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -12,79 +12,79 @@ uid: alice
 cn: Alice Nguyen
 employeeNumber: 000812
 modifyTimestamp: 20261126153045Z
-jpegPhoto:: <BASE64_CUA_ANH_MAU>
+jpegPhoto:: <BASE64_OF_SAMPLE_IMAGE>
 ~~~
 
-Các trường trong Java không nhất thiết cùng kiểu:
+The Java fields do not all share the same type:
 
-| Dữ liệu LDAP | Kiểu nhận ở tầng JNDI thường gặp | Kiểu Java nghiệp vụ có thể phù hợp |
+| LDAP Data | Typical type received at JNDI layer | Suitable business Java type |
 | --- | --- | --- |
 | `uid`, `cn` | `String` | `String` |
-| `employeeNumber` | `String` | **`String`**, vì giữ số 0 đầu có ý nghĩa |
-| `modifyTimestamp` | `String` | `Instant` sau khi parse đúng cú pháp LDAP |
-| Thuộc tính integer theo schema | Thường `String` | `long`/`BigInteger` sau khi xác thực phạm vi |
-| Thuộc tính boolean theo schema | Thường `String` | `boolean`/`Boolean`, parse **TRUE/FALSE** chặt chẽ |
-| `jpegPhoto` | `byte[]` nếu provider nhận biết binary | `byte[]`, không phải text Base64 |
-| Thuộc tính kiểu DN | Thường `String` | `javax.naming.Name`/`LdapName` nếu nghiệp vụ cần |
-| Thuộc tính đa trị | `Attribute` với nhiều giá trị | `List<T>` hoặc collection tương ứng |
+| `employeeNumber` | `String` | **`String`**, because preserving leading zeros is meaningful |
+| `modifyTimestamp` | `String` | `Instant` after parsing per LDAP syntax |
+| Schema-defined integer attribute | Usually `String` | `long`/`BigInteger` after range validation |
+| Schema-defined boolean attribute | Usually `String` | `boolean`/`Boolean`, strictly parsing **TRUE/FALSE** |
+| `jpegPhoto` | `byte[]` if provider recognizes binary | `byte[]`, not Base64 text |
+| DN-typed attribute | Usually `String` | `javax.naming.Name`/`LdapName` if needed by business logic |
+| Multi-valued attribute | `Attribute` with multiple values | `List<T>` or corresponding collection |
 
-Một lỗi rất thường gặp là coi mọi giá trị giống chữ số đều là `long`, mọi ngày giờ đều là `LocalDateTime`, hoặc mọi trường được hiển thị bằng Base64 đều phải được lưu thành `String`. **Schema và ý nghĩa nghiệp vụ quyết định phép chuyển kiểu đúng.**
+A very common bug is assuming every digit-looking value is a `long`, every date/time is a `LocalDateTime`, or every Base64-displayed field should be stored as a `String`. **The schema and business semantics determine the right type conversion.**
 
-Bài này hướng dẫn người học phân biệt **raw LDAP → JNDI `Attributes` → Spring LDAP ODM/Repository → kiểu Java nghiệp vụ**; viết converter thời gian chuẩn, xử lý dữ liệu nhị phân, số, boolean và DN; đồng thời thiết kế test để phát hiện sai múi giờ, mất độ chính xác và mất giá trị đa trị.
+This lesson guides you through **raw LDAP -> JNDI `Attributes` -> Spring LDAP ODM/Repository -> business Java types**; writing a proper timestamp converter; handling binary, numeric, boolean, and DN data; and designing tests to catch timezone errors, precision loss, and dropped multi-valued data.
 
-## 2. Bản đồ các tầng ánh xạ kết quả
+## 2. Map of result mapping layers
 
 ~~~mermaid
 flowchart LR
-    A["LDAP server: DN, schema, attribute values"] --> B["Search/Lookup qua JNDI"]
+    A["LDAP server: DN, schema, attribute values"] --> B["Search/Lookup via JNDI"]
     B --> C["Attributes / Attribute"]
-    C --> D{"Cách ánh xạ?"}
-    D --> E["AttributesMapper hoặc ContextMapper"]
+    C --> D{"Mapping approach?"}
+    D --> E["AttributesMapper or ContextMapper"]
     D --> F["ODM: @Entry, @Attribute, @Id"]
-    E --> G["Value Object / DTO Java"]
+    E --> G["Java Value Object / DTO"]
     F --> G
-    G --> H["Ứng dụng: nghiệp vụ, API, kiểm thử"]
+    G --> H["Application: business logic, API, tests"]
 ~~~
 
-Mỗi tầng có trách nhiệm riêng:
+Each layer has a distinct responsibility:
 
-1. **LDAP server** lưu và trả giá trị theo attribute syntax, matching rules, ACL, schema, các `objectClass`.
-2. **JNDI LDAP provider** biểu diễn thuộc tính qua `javax.naming.directory.Attributes`; một giá trị thường là `String` hoặc `byte[]`, chưa nhất thiết là `Instant` hay `BigInteger`.
-3. **`LdapTemplate` + `AttributesMapper`** cho phép ứng dụng đọc giá trị thô rồi chuyển kiểu theo logic riêng.
-4. **Spring LDAP ODM** ánh xạ attribute vào field của entity; `ConversionService`/`Converter` có thể được cấu hình để chuyển qua kiểu Java nghiệp vụ.
-5. **Service/API** xác định dữ liệu nào được công khai, giá trị thiếu được hiểu ra sao, múi giờ hiển thị và các quy tắc đặc thù.
+1. **LDAP server** stores and returns values according to attribute syntax, matching rules, ACLs, schema, and `objectClass` definitions.
+2. **JNDI LDAP provider** exposes attributes via `javax.naming.directory.Attributes`; each value is usually `String` or `byte[]`, not automatically `Instant` or `BigInteger`.
+3. **`LdapTemplate` + `AttributesMapper`** lets the application read raw values and convert types with explicit logic.
+4. **Spring LDAP ODM** maps attributes onto entity fields; a `ConversionService`/`Converter` can be configured to convert to business Java types.
+5. **Service/API** defines which data is exposed, how missing values are interpreted, display timezones, and domain-specific rules.
 
-> **Điểm quan trọng:** `@Attribute(name="modifyTimestamp")` xác định tên LDAP attribute; bản thân annotation **không** làm mọi chuỗi ngày giờ trở thành `Instant`. Để bảo đảm đúng kiểu, cần có conversion phù hợp hoặc chuyển đổi rõ ràng trong tầng service.
+> **Important point:** `@Attribute(name="modifyTimestamp")` specifies the LDAP attribute name; the annotation itself **does not** automatically turn every date/time string into an `Instant`. To guarantee proper typing, you need an appropriate converter or explicit conversion in the service layer.
 
-## 3. LDAP schema: tên thuộc tính chưa đủ để hiểu kiểu
+## 3. LDAP schema: attribute names alone are not enough to infer types
 
-Một định nghĩa **attribute type** trong schema LDAP có thể mô tả:
+An **attribute type** definition in an LDAP schema can describe:
 
-- **OID** và tên của thuộc tính, chẳng hạn `cn`, `uid`, `modifyTimestamp`.
-- **SYNTAX OID**: quy tắc biểu diễn/giá trị hợp lệ, ví dụ Boolean, Integer, Generalized Time.
-- **EQUALITY**, **ORDERING**, **SUBSTR** matching rules: cách server so sánh các giá trị trong filter.
-- Thuộc tính **đơn trị/đa trị**, trạng thái user/operational, có thể sửa hay do server quản lý.
-- Những `objectClass` nào cho phép hoặc yêu cầu thuộc tính đó.
+- The **OID** and name of the attribute, such as `cn`, `uid`, `modifyTimestamp`.
+- **SYNTAX OID**: representation/validation rules, e.g., Boolean, Integer, Generalized Time.
+- **EQUALITY**, **ORDERING**, **SUBSTR** matching rules: how the server compares values in filters.
+- Whether the attribute is **single-valued/multi-valued**, user/operational, modifiable or server-managed.
+- Which `objectClass` definitions allow or require that attribute.
 
-Các cú pháp LDAP thông dụng theo RFC 4517:
+Common LDAP syntaxes per RFC 4517:
 
-| LDAP syntax | OID của syntax | Ví dụ thuộc tính/giá trị | Cách đọc trong Java |
+| LDAP syntax | Syntax OID | Example attribute/value | How to read in Java |
 | --- | --- | --- | --- |
 | Directory String | `1.3.6.1.4.1.1466.115.121.1.15` | `cn: Alice Nguyen` | `String` |
-| IA5 String | `1.3.6.1.4.1.1466.115.121.1.26` | Một số thuộc tính văn bản ASCII | `String`, kiểm tra schema/encoding |
-| Boolean | `1.3.6.1.4.1.1466.115.121.1.7` | `TRUE`, `FALSE` | Parse có xác thực |
-| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | `42`, `-12` | `BigInteger` hoặc số có kiểm tra overflow |
-| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | `20261126153045Z` | `Instant` sau khi parse |
+| IA5 String | `1.3.6.1.4.1.1466.115.121.1.26` | Certain ASCII text attributes | `String`, check schema/encoding |
+| Boolean | `1.3.6.1.4.1.1466.115.121.1.7` | `TRUE`, `FALSE` | Parse with strict validation |
+| Integer | `1.3.6.1.4.1.1466.115.121.1.27` | `42`, `-12` | `BigInteger` or number with overflow check |
+| Generalized Time | `1.3.6.1.4.1.1466.115.121.1.24` | `20261126153045Z` | `Instant` after parsing |
 | Distinguished Name | `1.3.6.1.4.1.1466.115.121.1.12` | `uid=alice,ou=people,...` | `Name`/`LdapName` |
-| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | Dữ liệu byte | `byte[]` |
+| Octet String | `1.3.6.1.4.1.1466.115.121.1.40` | Byte data | `byte[]` |
 
-Không được chỉ dựa vào **tên** để suy rằng một thuộc tính luôn có cùng syntax trên mọi directory. Active Directory, OpenLDAP và directory vendor khác có thể định nghĩa kiểu và thuộc tính mở rộng riêng. Đặc biệt, các thuộc tính có chữ `time`, `date`, `expire` trong tên **không nhất thiết dùng Generalized Time**.
+Never rely solely on an attribute's **name** to assume it has the exact same syntax across every directory. Active Directory, OpenLDAP, and other directory vendors may define custom types and extended attributes. In particular, attributes containing `time`, `date`, or `expire` in their names **do not necessarily use Generalized Time**.
 
-### 3.1. Kiểm tra schema và raw response
+### 3.1. Inspecting schema and raw responses
 
-Khi có quyền, có thể hỏi LDAP server về `subschemaSubentry`, rồi đọc các định nghĩa `attributeTypes` hoặc tra tài liệu schema chính thức của vendor. Khả năng đọc subschema phụ thuộc ACL/server.
+When permitted, you can query the LDAP server for `subschemaSubentry`, read `attributeTypes` definitions, or consult the vendor's official schema documentation. Subschema visibility depends on ACLs and server settings.
 
-Ví dụ để **quan sát giá trị thuộc tính** tại một DN đã biết:
+Example to **observe attribute values** at a known DN:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -94,15 +94,15 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn uid cn employeeNumber modifyTimestamp
 ~~~
 
-`-W` yêu cầu nhập mật khẩu, tránh lộ trực tiếp ở command line. LDAP server phải được xác minh TLS/CA/hostname trước khi tin cậy kết quả. Dữ liệu trả về có thể bị giới hạn bởi ACL hoặc attribute selection.
+`-W` prompts for the password interactively instead of exposing it on the command line. The LDAP server's TLS/CA/hostname must be verified before trusting results. Returned data may be filtered by ACLs or attribute selection.
 
-**`modifyTimestamp` là thuộc tính operational** thường được server quản lý và không nhất thiết xuất hiện khi client chỉ yêu cầu `*`. Với OpenLDAP client có thể xin `+` hoặc nêu rõ tên operational attribute. Nếu giá trị không được trả về, không thể kết luận ngay “entry chưa từng được sửa”.
+**`modifyTimestamp` is an operational attribute** typically maintained by the server and may not appear when a client only requests `*`. With OpenLDAP clients, you can request `+` or name the operational attribute explicitly. If the value is not returned, you cannot immediately conclude "the entry was never modified".
 
-## 4. Chuyển `GeneralizedTime` thành `Instant`
+## 4. Converting `GeneralizedTime` to `Instant`
 
-### 4.1. Phân biệt thời điểm với giờ địa phương
+### 4.1. Distinguishing an instant from local time
 
-Theo RFC 4517, cú pháp LDAP **Generalized Time** có thể chứa thành phần giờ, phút, giây, phần thập phân và timezone. Các biểu diễn thường gặp:
+According to RFC 4517, LDAP **Generalized Time** syntax can include hours, minutes, seconds, fractional parts, and a timezone. Common representations:
 
 ~~~text
 20261126153045Z           -> 2026-11-26 15:30:45 UTC
@@ -110,15 +110,15 @@ Theo RFC 4517, cú pháp LDAP **Generalized Time** có thể chứa thành phầ
 20261126223045+0700       -> 2026-11-26 22:30:45 UTC+07:00
 ~~~
 
-Cả dòng thứ nhất và thứ ba biểu diễn **cùng một thời điểm**.
+Both the first and third lines represent **the exact same instant in time**.
 
-`java.time.Instant` là lựa chọn tốt cho:
+`java.time.Instant` is a strong fit for:
 
-- Thời điểm entry được tạo hoặc sửa (`createTimestamp`, `modifyTimestamp`).
-- Thời điểm diễn ra sự kiện, khi thông số LDAP thực sự lưu **một timestamp**.
-- So sánh thời điểm tuyệt đối giữa các server ở các múi giờ khác nhau.
+- Entry creation or modification timestamps (`createTimestamp`, `modifyTimestamp`).
+- Event timestamps, when the LDAP attribute truly stores **an instant**.
+- Comparing absolute timestamps across servers in different timezones.
 
-`LocalDateTime` **không mang thông tin timezone/offset**, nên không phải lựa chọn thích hợp làm kiểu chuẩn cho một timestamp LDAP có timezone. Nếu người dùng cần xem giờ Việt Nam, chuyển **lúc hiển thị**:
+`LocalDateTime` **carries no timezone/offset information**, so it is not an appropriate canonical type for a timezone-aware LDAP timestamp. If a user needs to view Vietnam local time, convert **at display time**:
 
 ~~~java
 import java.time.Instant;
@@ -130,27 +130,27 @@ Instant modifiedAt = Instant.parse("2026-11-26T15:30:45Z");
 ZonedDateTime localDisplay =
     modifiedAt.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
 
-// Hiển thị: 2026-11-26T22:30:45+07:00[Asia/Ho_Chi_Minh]
+// Output: 2026-11-26T22:30:45+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Không dùng múi giờ mặc định của máy chủ để đoán timezone khi dữ liệu LDAP đã chứa `Z` hoặc `+0700`. Một lần triển khai ở vùng khác không được làm thay đổi **Instant** đại diện cho cùng timestamp.
+Do not use the server's default JVM timezone to guess offsets when LDAP data already includes `Z` or `+0700`. Deploying in another region must never alter the **Instant** representing the same timestamp.
 
-### 4.2. Vì sao không gọi trực tiếp `Instant.parse`?
+### 4.2. Why not call `Instant.parse` directly?
 
-`Instant.parse` xử lý các định dạng ISO-8601 như `2026-11-26T15:30:45Z`, **không** xử lý trực tiếp dạng LDAP thông dụng `20261126153045Z`.
+`Instant.parse` handles ISO-8601 strings such as `2026-11-26T15:30:45Z`; it does **not** directly parse the common LDAP format `20261126153045Z`.
 
-Sai:
+Incorrect:
 
 ~~~java
-// Không phải định dạng mà Instant.parse nhận trực tiếp.
+// Not a format that Instant.parse accepts directly.
 Instant instant = Instant.parse("20261126153045Z");
 ~~~
 
-Cách đúng là parse bằng `DateTimeFormatter` theo cú pháp nguồn, rồi đổi sang `Instant`.
+The proper way is to parse with a `DateTimeFormatter` matching the source syntax, then convert to `Instant`.
 
-### 4.3. Bộ chuyển đổi Java cho dạng Generalized Time thường gặp
+### 4.3. Java converter for common Generalized Time formats
 
-Ví dụ sau nhận các giá trị có **đủ giờ-phút-giây**, timezone `Z` hoặc offset `+HHMM`/`-HHMM`, và phần thập phân của **giây** dùng dấu chấm. Đây là một **tập con được xác định rõ** của RFC 4517, phù hợp với nhiều directory thông thường.
+The example below accepts values with **full hours-minutes-seconds**, timezone `Z` or offset `+HHMM`/`-HHMM`, and fractional **seconds** with a dot separator. This is a **well-defined subset** of RFC 4517 suitable for many standard directories.
 
 ~~~java
 import java.time.Instant;
@@ -186,7 +186,7 @@ public final class LdapGeneralizedTime {
 
     public static Instant parseCommon(String ldapValue) {
         if (ldapValue == null || ldapValue.isBlank()) {
-            throw new IllegalArgumentException("Thiếu GeneralizedTime");
+            throw new IllegalArgumentException("Missing GeneralizedTime");
         }
 
         return OffsetDateTime.parse(ldapValue, INPUT).toInstant();
@@ -194,14 +194,14 @@ public final class LdapGeneralizedTime {
 
     public static String formatUtc(Instant instant) {
         if (instant == null) {
-            throw new IllegalArgumentException("Thiếu Instant");
+            throw new IllegalArgumentException("Missing Instant");
         }
         return OUTPUT.format(instant);
     }
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant a = LdapGeneralizedTime.parseCommon("20261126153045Z");
@@ -213,25 +213,25 @@ assert "20261126153045Z".equals(
 );
 ~~~
 
-**Giới hạn cố ý của parser:**
+**Intentional parser limitations:**
 
-- RFC 4517 cho phép một số biến thể như **không có giây**, có phần thập phân áp dụng cho đơn vị thời gian cuối, dấu phẩy làm dấu thập phân, offset chỉ giờ và leap second. Parser trên **không tuyên bố hỗ trợ tất cả**.
-- Bộ kiểm thử production phải kiểm kê các giá trị thực từ directory đang dùng. Nếu server trả biến thể khác, mở rộng parser theo **đặc tả/schema**, không tự thêm `replace` mơ hồ.
-- Với thời điểm có **leap second `60`**, API `java.time` cần chính sách xử lý riêng; không silently thay `60` thành `59`.
-- Khi dữ liệu có độ chính xác lớn hơn nanosecond, phải xác định quy tắc giữ/truncate/round; ví dụ trên nhận tối đa 9 chữ số sau dấu chấm.
-- Nên dùng UTC cho **giá trị ghi ra** khi schema cho phép; thời điểm hiển thị địa phương là trách nhiệm của UI.
+- RFC 4517 allows several variants such as **omitting seconds**, fractions applied to the trailing time unit, commas as decimal separators, hour-only offsets, and leap seconds. The parser above **does not claim to support all of them**.
+- Production test suites must inventory actual values from the target directory. If the server emits another variant, extend the parser per **specification/schema** rather than adding ambiguous string `replace` hacks.
+- For timestamps with **leap second `60`**, `java.time` APIs require an explicit policy; do not silently rewrite `60` to `59`.
+- When data has sub-nanosecond precision, define clear keep/truncate/round rules; the example above accepts up to 9 fractional digits.
+- Prefer UTC for **written values** when the schema permits; local timezone formatting belongs in the UI.
 
-### 4.4. Thuộc tính operational: không được tự ghi
+### 4.4. Operational attributes: never write them manually
 
-`createTimestamp` và `modifyTimestamp` thuộc nhóm thuộc tính **do server quản lý** trong nhiều directory. Chúng thường được đọc để hiển thị/audit hoặc chẩn đoán, **không** phải trường mà ứng dụng tùy ý `save` lại.
+`createTimestamp` and `modifyTimestamp` belong to **server-managed** attributes in many directories. They are typically read for display, auditing, or diagnostics—**not** fields an application arbitrarily `save`s back.
 
-Nếu một entry không trả `modifyTimestamp`, các khả năng gồm: không yêu cầu operational attribute, ACL không cho đọc, directory không hỗ trợ, hoặc cách mô hình hóa khác. Đừng tự sinh giá trị rồi ghi vào LDAP chỉ để object Java không còn `null`.
+If an entry does not return `modifyTimestamp`, possible causes include: the operational attribute was not requested, ACLs deny read access, the directory does not support it, or a different modeling approach is used. Never invent a timestamp and write it to LDAP just to avoid a `null` Java field.
 
-## 5. Đọc dữ liệu thô bằng `LdapTemplate` trước khi ánh xạ
+## 5. Reading raw data with `LdapTemplate` before mapping
 
-Khi một thời gian hoặc kiểu số bị sai, cách nhanh nhất để khoanh vùng là dùng `AttributesMapper` lấy raw value, không đi qua ODM.
+When a timestamp or numeric field maps incorrectly, the fastest way to isolate the issue is to use `AttributesMapper` to inspect raw values, bypassing ODM.
 
-Giả sử `ContextSource.base = dc=example,dc=org`:
+Assuming `ContextSource.base = dc=example,dc=org`:
 
 ~~~java
 import javax.naming.Name;
@@ -291,7 +291,7 @@ public final class EntryTypeInspector {
         Object value = attribute.get();
         if (!(value instanceof String stringValue)) {
             throw new IllegalStateException(
-                "Thuộc tính không phải String: "
+                "Attribute is not a String: "
                 + value.getClass().getName()
             );
         }
@@ -300,7 +300,7 @@ public final class EntryTypeInspector {
 }
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 RawInfo[
@@ -310,21 +310,21 @@ RawInfo[
 ]
 ~~~
 
-Tên Java runtime `[B` nghĩa là `byte[]`. Không đọc/log bytes ảnh hay token bí mật khi chỉ muốn kiểm tra type.
+The Java runtime class name `[B` means `byte[]`. Never read or log image bytes or secret tokens when you only intend to inspect types.
 
-**Điều cần chú ý:** `attrs.get("modifyTimestamp")==null` chỉ cho biết thuộc tính **không có trong phản hồi này**; không đủ để khẳng định entry không có thời gian sửa. Nếu raw value đã đúng mà entity ODM sai, chuyển sang kiểm tra annotation và converter.
+**Point to note:** `attrs.get("modifyTimestamp")==null` only indicates the attribute **was absent from this response**; it is not enough to assert the entry has no modification timestamp. If the raw values are accurate while the ODM entity is wrong, inspect the ODM annotations and converters next.
 
-### 5.1. Khi cần ngữ cảnh DN của từng SearchResult
+### 5.1. When you need the DN context of each SearchResult
 
-`AttributesMapper` tập trung vào attribute; nếu cần **DN của entry** để chuyển đổi, đối soát hoặc hiển thị, dùng `ContextMapper` phù hợp hoặc `DirContextAdapter` do Spring LDAP cung cấp.
+`AttributesMapper` focuses on attributes; if you need the **entry's DN** for conversion, reconciliation, or display, use an appropriate `ContextMapper` or Spring LDAP's `DirContextAdapter`.
 
-DN không phải `Attribute` như `uid` hay `cn`; đừng tìm `attrs.get("dn")` rồi coi `null` là lỗi schema. Với `@Id` của ODM, DN được ánh xạ sang trường kiểu **`javax.naming.Name`**, không phải trường text bất kỳ.
+The DN is not a regular `Attribute` like `uid` or `cn`; do not look up `attrs.get("dn")` and treat `null` as a schema bug. With ODM's `@Id`, the DN maps to a **`javax.naming.Name`** field, not an arbitrary text field.
 
-## 6. ODM và `ConversionService`: map từ raw LDAP sang entity
+## 6. ODM and `ConversionService`: mapping from raw LDAP to entities
 
-### 6.1. Một entity ánh xạ kiểu thô an toàn
+### 6.1. A safe raw-typed entity mapping
 
-Trong Spring LDAP ODM, entity cần `@Entry` và `@Id` của package `org.springframework.ldap.odm.annotations`.
+In Spring LDAP ODM, an entity requires `@Entry` and `@Id` from `org.springframework.ldap.odm.annotations`.
 
 ~~~java
 import java.time.Instant;
@@ -352,11 +352,11 @@ public class PersonEntry {
     @Attribute(name = "cn")
     private String fullName;
 
-    // Có thể chứa số 0 đầu, nên giữ dạng String.
+    // May contain leading zeros, so keep as String.
     @Attribute(name = "employeeNumber")
     private String employeeNumber;
 
-    // Operational attribute thường được server quản lý.
+    // Operational attribute typically managed by the server.
     @Attribute(name = "modifyTimestamp", readonly = true)
     private String modifiedAtRaw;
 
@@ -398,26 +398,26 @@ public class PersonEntry {
 }
 ~~~
 
-Trong ví dụ, `getModifiedAtForDisplay()` tính `Instant` từ chuỗi raw khi đọc; nó không có field ODM riêng phải ghi vào directory.
+In this example, `getModifiedAtForDisplay()` computes an `Instant` from the raw string on read; it has no separate ODM field to write back to the directory.
 
-Ý nghĩa:
+Meaning of annotations:
 
-- `@Entry` ánh xạ entry theo `objectClass` và base.
-- `@Id Name dn` chứa DN (thường tương đối với base đã cấu hình).
-- `@Attribute(name="cn")` ánh xạ property Java `fullName` từ `cn` của LDAP.
-- `@Attribute(name="modifyTimestamp", readonly=true)` nêu rõ field không nên được ghi trả trong update ODM.
-- `@Attribute(type=Attribute.Type.BINARY)` cho biết `jpegPhoto` là binary, không phải `String`.
-- `@Transient` bỏ qua field `displayLabel` dành riêng cho giao diện, không ghi nó trở lại directory.
+- `@Entry` maps entries by `objectClass` and base.
+- `@Id Name dn` holds the DN (usually relative to the configured base).
+- `@Attribute(name="cn")` maps the Java `fullName` property from LDAP `cn`.
+- `@Attribute(name="modifyTimestamp", readonly=true)` marks that the field must not be written back during ODM updates.
+- `@Attribute(type=Attribute.Type.BINARY)` indicates `jpegPhoto` is binary, not `String`.
+- `@Transient` excludes UI-only `displayLabel` so it is never persisted to the directory.
 
-**Không nên thiết kế `modifiedAtForDisplay` là một field ODM được ghi** vì việc hiển thị theo múi giờ địa phương không phải thuộc tính mới trong directory.
+**Never design `modifiedAtForDisplay` as a persisted ODM field**, since local timezone presentation is not a new directory attribute.
 
-**Cảnh báo:** Các thuộc tính operational có thể không được trả về trong một số đường query ODM, ngay cả khi `@Attribute` đúng. Khi cần timestamp để đối soát, chủ động yêu cầu `modifyTimestamp` bằng `LdapTemplate.lookup` hoặc `SearchControls` và kiểm tra ACL.
+**Warning:** Operational attributes may not be returned by some ODM query paths even when `@Attribute` is properly declared. When timestamps are needed for reconciliation, explicitly request `modifyTimestamp` via `LdapTemplate.lookup` or `SearchControls` and verify ACLs.
 
-### 6.2. Converter để ánh xạ trực tiếp `String` sang `Instant`
+### 6.2. Converter to map `String` directly to `Instant`
 
-Spring LDAP ODM hỗ trợ **Spring `ConversionService`**. Trong các phiên bản Spring Boot có tích hợp `ObjectDirectoryMapper`, các bean `Converter` được công bố trong ApplicationContext có thể được sử dụng để chuyển kiểu khi mapping.
+Spring LDAP ODM supports Spring's **`ConversionService`**. In Spring Boot versions that integrate `ObjectDirectoryMapper`, `Converter` beans registered in the ApplicationContext can be applied during mapping.
 
-Ví dụ một converter cho các field mà schema thực sự dùng **GeneralizedTime dạng thường gặp**:
+Example converter for fields whose schema actually uses **common GeneralizedTime**:
 
 ~~~java
 import java.time.Instant;
@@ -436,21 +436,21 @@ public final class GeneralizedTimeToInstant
 }
 ~~~
 
-Entity có thể khai báo:
+The entity can then declare:
 
 ~~~java
 @Attribute(name = "whenCreated", readonly = true)
 private Instant createdAt;
 ~~~
 
-**Điều kiện sử dụng đúng:**
+**Conditions for safe usage:**
 
-1. Đã xác minh `whenCreated` có **GeneralizedTime** theo schema directory (hoặc tương đương vendor).
-2. `ObjectDirectoryMapper` đang sử dụng `ConversionService` có converter này; cấu hình Spring Boot/custom `LdapTemplate` phải được kiểm tra bằng integration test.
-3. Query thực sự **yêu cầu/trả về** attribute; converter không thể tạo giá trị cho một attribute bị ACL ẩn.
-4. `Converter<String, Instant>` thường tác động đến mọi mapping `String → Instant` trong cùng conversion service. Nếu cùng ứng dụng có attribute `accountExpires` của Active Directory ở dạng FILETIME, **không thể dùng chung** parser này cho cả hai.
+1. Verified that `whenCreated` uses **GeneralizedTime** per the directory schema (or vendor equivalent).
+2. `ObjectDirectoryMapper` actually uses the `ConversionService` containing this converter; verify Spring Boot / custom `LdapTemplate` wiring with an integration test.
+3. The query genuinely **requests and receives** the attribute; a converter cannot fabricate values for an attribute hidden by ACLs.
+4. `Converter<String, Instant>` typically applies to every `String -> Instant` mapping in that conversion service. If the same application reads Active Directory's `accountExpires` in FILETIME format, **you cannot share** this single parser across both.
 
-Đối với chương trình cần ghi một thuộc tính GeneralizedTime do **ứng dụng sở hữu** (không phải operational timestamp), có thể cần converter ngược:
+For applications that need to write an **application-owned** GeneralizedTime attribute (not a server-managed operational timestamp), a reverse converter may be needed:
 
 ~~~java
 import java.time.Instant;
@@ -467,31 +467,31 @@ public final class InstantToGeneralizedTime
 }
 ~~~
 
-Chỉ đăng ký chiều ghi khi nghiệp vụ và schema cho phép update thuộc tính đó. Việc vô tình đăng ký converter không có nghĩa `modifyTimestamp` trở thành thuộc tính có thể sửa.
+Register the write direction only when business rules and schema permit updating that attribute. Accidentally registering a converter does not make `modifyTimestamp` writable.
 
-### 6.3. Nếu không dùng Spring Boot auto-configuration
+### 6.3. Without Spring Boot auto-configuration
 
-Có thể cấu hình một `ObjectDirectoryMapper` được tích hợp conversion service và gắn nó vào `LdapTemplate` bằng `setObjectDirectoryMapper(...)`. Spring LDAP cung cấp cấu hình liên quan như `ObjectDirectoryMapperConfiguration`; chi tiết bean phụ thuộc phiên bản.
+You can configure an `ObjectDirectoryMapper` wired with a conversion service and attach it to `LdapTemplate` via `setObjectDirectoryMapper(...)`. Spring LDAP provides related configuration helpers such as `ObjectDirectoryMapperConfiguration`; exact bean details depend on the version.
 
-Điểm cần tránh: chỉ tạo một `ConversionService` bean **không đảm bảo** một `LdapTemplate` **tự xây dựng** bằng `new LdapTemplate(contextSource)` đã sử dụng nó. Phải kết nối đúng mapper và test bằng một entry có attribute thực.
+Pitfall to avoid: merely creating a `ConversionService` bean **does not guarantee** that a **manually constructed** `LdapTemplate` (`new LdapTemplate(contextSource)`) uses it. Explicitly wire the mapper and test with a real attribute entry.
 
-**Lựa chọn đơn giản hơn:** lưu giá trị raw thành `String` trong entity và chuyển sang `Instant` ở service. Cách này ít rủi ro khi cùng directory có **nhiều định dạng thời gian khác nhau** hoặc một phần giá trị là vendor-specific.
+**Simpler alternative:** store the raw value as a `String` on the entity and parse it to `Instant` in the service layer. This reduces risk when the same directory contains **multiple timestamp formats** or vendor-specific values.
 
-## 7. Integer, Boolean và string mang chữ số: không chuyển kiểu theo cảm tính
+## 7. Integer, Boolean, and digit strings: do not convert by guesswork
 
-### 7.1. Phân biệt số nguyên thật với mã nghiệp vụ
+### 7.1. Distinguishing true integers from business codes
 
-Giả sử:
+Suppose:
 
 ~~~text
 employeeNumber: 000812
 loginFailureCount: 12
 ~~~
 
-- `employeeNumber` có thể là **mã nhân viên**. Chuyển sang `int` sẽ làm mất các số 0 đầu và có thể phá định danh.
-- `loginFailureCount` nếu schema xác định là Integer, có thể chuyển thành kiểu số, nhưng còn phải xét giới hạn và ý nghĩa của `null`/`0`.
+- `employeeNumber` may be an **employee code**. Converting it to `int` strips leading zeros and can break identification.
+- `loginFailureCount`, if defined as Integer by the schema, can be parsed to a numeric type, while still accounting for bounds and the meaning of `null` vs. `0`.
 
-Chuyển một LDAP integer raw string:
+Parsing a raw LDAP integer string:
 
 ~~~java
 import java.math.BigInteger;
@@ -499,7 +499,7 @@ import java.math.BigInteger;
 public final class LdapNumbers {
     public static BigInteger integerValue(String raw) {
         if (raw == null || !raw.matches("-?(0|[1-9][0-9]*)")) {
-            throw new IllegalArgumentException("Không phải LDAP integer hợp lệ");
+            throw new IllegalArgumentException("Invalid LDAP integer");
         }
         return new BigInteger(raw);
     }
@@ -510,13 +510,13 @@ public final class LdapNumbers {
 }
 ~~~
 
-Dùng `longValueExact()` để ném lỗi khi giá trị vượt phạm vi `long`, không dùng `longValue()` mà không kiểm tra vì có thể **overflow/truncate**.
+Use `longValueExact()` to throw when a value exceeds `long` range; never call `longValue()` unchecked, as it silently **overflows/truncates**.
 
-**Lưu ý:** Matcher trên cố ý chấp nhận biểu diễn số nguyên thập phân có dạng canonical đơn giản. Nếu directory/vendor hỗ trợ biến thể cú pháp khác, cần kiểm tra theo schema của thuộc tính. `BigInteger` chỉ giúp chứa giá trị lớn, không chứng minh giá trị có ý nghĩa nghiệp vụ.
+**Note:** The regex above intentionally accepts canonical decimal integer representations. If a directory/vendor permits other syntax variants, validate against the attribute's schema. `BigInteger` merely prevents overflow when holding large numbers; it does not prove a value makes business sense.
 
-### 7.2. Parse boolean theo cú pháp LDAP
+### 7.2. Parsing booleans per LDAP syntax
 
-LDAP Boolean thông thường dùng biểu diễn chữ **`TRUE`** hoặc **`FALSE`** (theo schema/matching rules). Không nên dùng `Boolean.parseBoolean(raw)` khi cần phát hiện dữ liệu không hợp lệ, vì Java sẽ trả `false` cho nhiều chuỗi không nhận ra, làm mất phân biệt giữa **FALSE** và **đọc lỗi**.
+Standard LDAP Boolean uses the literal strings **`TRUE`** or **`FALSE`** (per schema/matching rules). Avoid `Boolean.parseBoolean(raw)` when invalid values must be caught, because Java returns `false` for any unrecognized string, blurring **FALSE** with **corrupted/unexpected data**.
 
 ~~~java
 public static boolean ldapBoolean(String raw) {
@@ -527,18 +527,18 @@ public static boolean ldapBoolean(String raw) {
         return false;
     }
     throw new IllegalArgumentException(
-        "Giá trị LDAP Boolean không hợp lệ: " + raw
+        "Invalid LDAP Boolean value: " + raw
     );
 }
 ~~~
 
-Nếu một vendor biểu diễn trạng thái bằng `0/1`, bitmask hoặc thuộc tính riêng, **đó không phải tự động là LDAP Boolean syntax**. Phải đọc định nghĩa thuộc tính cụ thể trước khi viết converter.
+If a vendor encodes a flag as `0/1`, a bitmask, or a custom string, **that is not automatically LDAP Boolean syntax**. Read the specific attribute definition before writing a converter.
 
-### 7.3. Giá trị thiếu không đồng nghĩa giá trị mặc định
+### 7.3. Missing values do not mean default values
 
-Khi `attrs.get("loginFailureCount") == null`, ứng dụng không nên mặc định trả `0` nếu ý nghĩa nghiệp vụ phân biệt **không được cấp quyền đọc**, **không tồn tại** và **giá trị bằng 0**.
+When `attrs.get("loginFailureCount") == null`, the application should not default to `0` if business logic distinguishes **lacking read permission**, **attribute absent**, and **value is 0**.
 
-Tùy API, có thể dùng:
+Depending on your API, you can use:
 
 ~~~java
 import java.math.BigInteger;
@@ -551,13 +551,13 @@ public static Optional<BigInteger> optionalInteger(String raw) {
 }
 ~~~
 
-Nếu giá trị không được trả về vì ACL, `Optional.empty()` chỉ mô tả **vắng mặt trong dữ liệu đã nhận**, không khẳng định thuộc tính không tồn tại ở server.
+If the value was withheld by ACLs, `Optional.empty()` only expresses **absent from received data**, not that the attribute does not exist on the server.
 
-## 8. Kiểu DN và dữ liệu đa trị
+## 8. DN types and multi-valued data
 
-### 8.1. DN là kiểu phân cấp, không phải một chuỗi bất kỳ
+### 8.1. A DN is hierarchical, not an arbitrary string
 
-Thuộc tính như `member` hoặc `uniqueMember` trong một nhóm có thể chứa DN đầy đủ:
+Attributes like `member` or `uniqueMember` in a group can hold full DNs:
 
 ~~~ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -568,7 +568,7 @@ uniqueMember: uid=alice,ou=people,dc=example,dc=org
 uniqueMember: uid=bob,ou=people,dc=example,dc=org
 ~~~
 
-Khi cần thao tác cấu trúc DN, parse bằng `LdapName`:
+When manipulating DN structure, parse with `LdapName`:
 
 ~~~java
 import javax.naming.InvalidNameException;
@@ -582,13 +582,13 @@ public static Name parseDn(String raw)
 }
 ~~~
 
-DN có nhiều ký tự đặc biệt và quy tắc escape theo RFC 4514. Không dùng `split(",")` để lấy thành phần DN hoặc so sánh hai DN như chuỗi chưa chuẩn hóa.
+DNs have special characters and escaping rules under RFC 4514. Never use `split(",")` to extract DN components or compare two DNs as unnormalized strings.
 
-**Phân biệt** DN dùng trong thuộc tính `uniqueMember` với `@Id Name dn` của entry nhóm. `@Id` xác định **entry đang đọc**, còn `uniqueMember` là một **thuộc tính chứa DN tham chiếu**.
+**Distinguish** DNs inside the `uniqueMember` attribute from `@Id Name dn` on the group entry itself. `@Id` identifies **the entry being read**, whereas `uniqueMember` is an **attribute holding referenced DNs**.
 
-### 8.2. Thuộc tính đa trị phải đọc đủ các giá trị
+### 8.2. Multi-valued attributes must read all values
 
-JNDI `Attribute.get()` thường chỉ trả **một** giá trị. Nếu attribute có nhiều giá trị, cần lặp:
+JNDI `Attribute.get()` returns only **one** value. If an attribute has multiple values, iterate over all of them:
 
 ~~~java
 import java.util.ArrayList;
@@ -608,7 +608,7 @@ public static List<Name> readMemberDns(Attribute attr)
     for (int i = 0; i < attr.size(); i++) {
         Object raw = attr.get(i);
         if (!(raw instanceof String dn)) {
-            throw new IllegalStateException("Member DN không phải String");
+            throw new IllegalStateException("Member DN is not a String");
         }
         result.add(new LdapName(dn));
     }
@@ -616,21 +616,21 @@ public static List<Name> readMemberDns(Attribute attr)
 }
 ~~~
 
-LDAP không bảo đảm thứ tự của giá trị **thuộc tính đa trị** như một danh sách có thứ tự nghiệp vụ. Nếu ứng dụng cần hiển thị theo tên, nên sắp xếp rõ trong tầng service/UI. Đừng coi `attr.get(0)` là “thành viên đầu tiên có ưu tiên cao nhất”.
+LDAP does not guarantee that the values of a **multi-valued attribute** have a meaningful business order. If the application needs alphabetical display, sort explicitly in the service/UI layer. Never treat `attr.get(0)` as "the highest-priority first member".
 
-Nếu schema định nghĩa thuộc tính **đơn trị**, không nên map nó thành một tập tùy ý rồi ghi nhiều giá trị; server có thể từ chối với lỗi schema.
+If the schema defines an attribute as **single-valued**, do not map it as an arbitrary collection and write multiple values; the server will reject it with a schema violation.
 
-## 9. Dữ liệu nhị phân và thuộc tính tùy biến
+## 9. Binary data and custom attributes
 
-Một số thuộc tính, ví dụ `jpegPhoto`, `userCertificate`, hoặc thuộc tính doanh nghiệp chứa blob, không phải text. `ldapsearch` thường hiển thị giá trị nhị phân theo LDIF Base64, ký hiệu `::`:
+Some attributes, such as `jpegPhoto`, `userCertificate`, or enterprise blob attributes, are not text. `ldapsearch` typically renders binary values in LDIF Base64 using `::`:
 
 ~~~ldif
-jpegPhoto:: <BASE64_DU_LIEU_ANH_GIA_TRONG_TEST>
+jpegPhoto:: <BASE64_OF_SYNTHETIC_TEST_IMAGE>
 ~~~
 
-Đó là **cách biểu diễn văn bản của LDIF**, không có nghĩa giá trị JNDI nên là `String` chứa Base64.
+That is **LDIF's text representation**, not an indication that JNDI should return a Base64 `String`.
 
-Trong Spring LDAP ODM có thể dùng:
+In Spring LDAP ODM, you can use:
 
 ~~~java
 @Attribute(
@@ -640,34 +640,34 @@ Trong Spring LDAP ODM có thể dùng:
 private byte[] photo;
 ~~~
 
-JNDI LDAP provider có cấu hình attribute binary riêng nếu nó không tự nhận biết một thuộc tính tùy biến:
+The JNDI LDAP provider has a dedicated binary attribute property if it does not automatically recognize a custom attribute:
 
 ~~~text
 java.naming.ldap.attributes.binary
 ~~~
 
-Tùy `ContextSource` và version JDK/Spring LDAP, cần đưa thuộc tính đó vào environment property của provider, rồi kiểm tra `attrs.get("...").get().getClass()` trả `byte[]`.
+Depending on the `ContextSource` and JDK/Spring LDAP version, register the attribute in the provider's environment properties, then verify `attrs.get("...").get().getClass()` returns `byte[]`.
 
-Một số server trả tên thuộc tính kèm **option** như `userCertificate;binary`. Nếu `attrs.get("userCertificate")` là `null`, hãy liệt kê attribute IDs thực trả về trước khi kết luận mất dữ liệu.
+Some servers return attribute names with an **option**, such as `userCertificate;binary`. If `attrs.get("userCertificate")` returns `null`, inspect the actual returned attribute IDs before concluding data is missing.
 
-**Không tự decode dữ liệu DER/certificate thành `String` với UTF-8**. Nếu nghiệp vụ cần `X509Certificate`, dùng API X.509 phù hợp sau khi lấy raw `byte[]`; việc parse được certificate **không chứng minh** certificate đáng tin cậy.
+**Never decode DER/certificate bytes into a `String` using UTF-8.** If business logic needs an `X509Certificate`, use the X.509 APIs after obtaining raw `byte[]`; successfully parsing a certificate **does not prove** the certificate is trusted.
 
-## 10. Active Directory: `accountExpires` không phải GeneralizedTime
+## 10. Active Directory: `accountExpires` is not GeneralizedTime
 
-Đây là một trong những bẫy chuyển đổi phổ biến nhất khi cùng một ứng dụng tích hợp nhiều directory.
+This is one of the most common conversion traps when one application integrates with multiple directories.
 
-Với **Microsoft Active Directory**, thuộc tính `accountExpires` thường là một giá trị số 64-bit kiểu Windows FILETIME: **số khoảng 100 nanosecond kể từ `1601-01-01T00:00:00Z`**, không phải chuỗi `yyyyMMddHHmmssZ`.
+In **Microsoft Active Directory**, `accountExpires` is typically a 64-bit Windows FILETIME integer: **the count of 100-nanosecond intervals since `1601-01-01T00:00:00Z`**, not a `yyyyMMddHHmmssZ` string.
 
-Theo Microsoft, hai giá trị **không hết hạn** của `accountExpires` có thể là:
+Per Microsoft documentation, two **never-expires** sentinel values for `accountExpires` can be:
 
 ~~~text
 0
 9223372036854775807
 ~~~
 
-Nếu gọi `LdapGeneralizedTime.parseCommon(...)` cho các giá trị này, kết quả sai định dạng. Nếu mặc định xem `0` là `Instant.EPOCH`, ứng dụng có thể nhầm tài khoản “không hết hạn” thành đã hết hạn từ 1970.
+Passing these values to `LdapGeneralizedTime.parseCommon(...)` fails with a format error. Treating `0` as `Instant.EPOCH` would mistakenly classify a "never expires" account as expired since 1970.
 
-### 10.1. Converter có xử lý sentinel
+### 10.1. Converter handling sentinels
 
 ~~~java
 import java.math.BigInteger;
@@ -692,11 +692,11 @@ public final class ActiveDirectoryTimes {
 
         if (fileTimeTicks.signum() == 0
                 || fileTimeTicks.equals(NEVER_EXPIRES)) {
-            return Optional.empty(); // Không có ngày hết hạn
+            return Optional.empty(); // No expiration date
         }
         if (fileTimeTicks.signum() < 0) {
             throw new IllegalArgumentException(
-                "accountExpires âm, cần kiểm tra directory"
+                "Negative accountExpires, inspect directory"
             );
         }
 
@@ -716,19 +716,19 @@ public final class ActiveDirectoryTimes {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- Một giây có **10.000.000** đơn vị 100 ns.
-- Khoảng cách từ epoch 1601 tới epoch Unix 1970 là **11.644.473.600 giây**.
-- `BigInteger` giữ nguyên độ chính xác của số nguyên lớn khi parse.
-- `divideAndRemainder` giữ được phần lẻ giây, tránh làm tròn bằng `double`.
-- `Optional.empty()` trong ví dụ mang ý nghĩa **không có thời điểm hết hạn** của thuộc tính này, không phải “đọc dữ liệu lỗi”.
+- One second contains **10,000,000** 100-ns ticks.
+- The offset between the 1601 epoch and the 1970 Unix epoch is **11,644,473,600 seconds**.
+- `BigInteger` preserves full precision for large 64-bit numbers during parsing.
+- `divideAndRemainder` retains sub-second precision, avoiding `double` rounding errors.
+- `Optional.empty()` here means **no expiration timestamp** for this attribute, not a "read error".
 
-**Không áp dụng máy móc hai sentinel trên cho tất cả thuộc tính thời gian AD.** Ví dụ `pwdLastSet`, `lastLogonTimestamp` hay `lockoutTime` có ý nghĩa nghiệp vụ, cơ chế replication và giá trị đặc biệt **riêng**. Chúng có thể dùng cùng đơn vị FILETIME nhưng quy tắc xử lý trạng thái không giống `accountExpires`.
+**Do not mechanically apply these two sentinels to all AD timestamp attributes.** Attributes like `pwdLastSet`, `lastLogonTimestamp`, and `lockoutTime` have **distinct** business meanings, replication behavior, and special sentinel rules. They may share the FILETIME unit, yet their state semantics differ from `accountExpires`.
 
-### 10.2. Cách trình bày trạng thái tài khoản
+### 10.2. Modeling account expiration state
 
-Với một hệ thống quản lý tài khoản, nên tách rõ:
+For an account management system, separate the concepts clearly:
 
 ~~~java
 import java.time.Instant;
@@ -740,11 +740,11 @@ public record AccountExpiry(
 ) {}
 ~~~
 
-Không dùng một giá trị `LocalDateTime.MIN` hoặc `1970-01-01` để đại diện cho “không bao giờ hết hạn” nếu API có thể biểu đạt điều này trực tiếp. Trạng thái *disabled*, *locked*, *expired* là những khái niệm khác nhau và không thể kết luận chỉ từ `accountExpires`.
+Never use a magic date like `LocalDateTime.MIN` or `1970-01-01` to represent "never expires" when your API can express it directly. *Disabled*, *locked*, and *expired* are distinct states and cannot be inferred from `accountExpires` alone.
 
-## 11. Hướng xây dựng lớp chuyển đổi dùng chung mà không nhầm schema
+## 11. Building reusable converters without mixing up schemas
 
-Một thiết kế thường dùng là tách:
+A clean design separates responsibilities:
 
 ~~~text
 Directory adapter
@@ -756,30 +756,30 @@ Directory adapter
   |     |-- DN syntax -> Name
   |     |-- Binary syntax -> byte[]
   |     +-- AD accountExpires -> Optional<Instant>
-  +-- application DTO: dữ liệu đã chuẩn hóa, có policy rõ ràng
+  +-- application DTO: normalized data with clear policies
 ~~~
 
-Bảng chọn converter:
+Converter selection table:
 
-| Tình huống | Lựa chọn khuyến nghị | Tránh |
+| Scenario | Recommended choice | Avoid |
 | --- | --- | --- |
-| `modifyTimestamp` theo LDAP GeneralizedTime | Parse rõ ràng thành `Instant` | `Instant.parse(raw)` trực tiếp; dùng timezone JVM |
-| `employeeNumber` | Giữ `String` nếu là mã | Bỏ số 0 đầu bằng `parseInt` |
-| LDAP Integer lớn | `BigInteger`, rồi ép phạm vi bằng `longValueExact` | `double` hoặc cast không kiểm tra |
-| LDAP Boolean | Parse chặt `TRUE`/`FALSE` | `Boolean.parseBoolean("INVALID")` thành false |
-| DN ở `member` | `LdapName` sau khi validate | `split(",")` hoặc tự nối DN |
-| `jpegPhoto`/certificate | `byte[]` rồi xử lý chuyên dụng | `new String(bytes)` |
-| Giá trị `accountExpires` AD | Converter FILETIME + sentinel cụ thể | Nhầm với GeneralizedTime |
-| Thuộc tính đa trị | Lặp toàn bộ `Attribute` values | Chỉ dùng `Attribute.get()` |
-| Attribute không có trong response | Ghi nhận vắng mặt/chưa được trả | Tự cho là `false`, `0` hoặc giá trị rỗng |
+| `modifyTimestamp` in LDAP GeneralizedTime | Parse explicitly to `Instant` | Direct `Instant.parse(raw)`; relying on JVM timezone |
+| `employeeNumber` | Keep as `String` when it is an ID code | Stripping leading zeros via `parseInt` |
+| Large LDAP Integer | `BigInteger`, then range-checked `longValueExact` | `double` or unchecked casts |
+| LDAP Boolean | Strictly parse `TRUE`/`FALSE` | `Boolean.parseBoolean("INVALID")` yielding false |
+| DNs in `member` | `LdapName` after validation | `split(",")` or manual DN string concatenation |
+| `jpegPhoto`/certificates | `byte[]` with specialized handling | `new String(bytes)` |
+| AD `accountExpires` value | Dedicated FILETIME + sentinel converter | Confusing with GeneralizedTime |
+| Multi-valued attributes | Iterate over all `Attribute` values | Calling only `Attribute.get()` |
+| Attribute absent from response | Record absence / not returned | Assuming `false`, `0`, or empty string |
 
-Nếu nhiều directory có cùng attribute name nhưng **khác schema**, định nghĩa các adapter theo từng loại directory, không dùng một converter toàn cục không nhận biết nguồn dữ liệu.
+If multiple directories share an attribute name with **different schemas**, define separate adapters per directory type rather than a single global converter unaware of the data source.
 
-## 12. Kiểm thử chuyển đổi trên directory và dữ liệu biên
+## 12. Testing conversions against directories and boundary inputs
 
-### 12.1. Unit test parser thời gian
+### 12.1. Unit testing the timestamp parser
 
-Ví dụ JUnit 5 và AssertJ:
+JUnit 5 and AssertJ example:
 
 ~~~java
 import java.time.Instant;
@@ -831,9 +831,9 @@ class LdapGeneralizedTimeTest {
 }
 ~~~
 
-Bộ test cần thêm trường hợp dữ liệu từ directory thực tế có các biến thể RFC 4517 ngoài tập con được hỗ trợ: timezone không đủ phút, phần thập phân không phải giây, dấu phẩy, leap second. **Parser cố ý từ chối format chưa hỗ trợ** tốt hơn là nhận sai thời điểm.
+Your test suite should add cases from the real directory covering RFC 4517 variants outside the supported subset: hour-only offsets, sub-minute fractions, commas, and leap seconds. **A parser intentionally rejecting unsupported formats** is far better than silently misinterpreting timestamps.
 
-### 12.2. Unit test cho AD FILETIME
+### 12.2. Unit testing AD FILETIME
 
 ~~~java
 import java.time.Instant;
@@ -862,81 +862,81 @@ class ActiveDirectoryTimesTest {
 }
 ~~~
 
-Test này kiểm tra **công thức chuyển epoch**, không chứng minh quyền đọc `accountExpires`, trạng thái thực tế của tài khoản hay chính sách AD production.
+This test verifies **the epoch conversion formula**; it does not prove read permissions for `accountExpires`, actual account state, or production AD policies.
 
-### 12.3. Integration test raw và mapped entity
+### 12.3. Integration testing raw and mapped entities
 
-Khi thử với LDAP embedded/container có schema phù hợp:
+When testing against an embedded/container LDAP server with the appropriate schema:
 
-1. Tạo entry `inetOrgPerson` với các thuộc tính hợp lệ.
-2. Đọc raw `uid`, `cn`, `employeeNumber`, `modifyTimestamp`, và một attribute binary nếu có.
-3. Xác nhận runtime classes của các raw value (`String`, `byte[]`).
-4. Đọc qua ODM/repository và so sánh field đã map; nếu dùng converter, kiểm tra `Instant` đúng UTC.
-5. Xác minh `employeeNumber="000812"` không mất số 0 đầu.
-6. Tạo nhiều giá trị cho một attribute cho phép đa trị rồi kiểm tra không mất phần tử.
-7. Thử account không có `mail` hoặc không trả operational attribute; mapper phải xử lý absence.
-8. Thử server có ACL hạn chế; phân biệt “không được trả” với “không tồn tại”.
-9. Kiểm tra sai định dạng/overflow được báo lỗi, không silently đưa giá trị mặc định.
-10. Kiểm tra chỉ những thuộc tính mà nghiệp vụ được quyền **ghi** mới bị thay đổi khi `save`.
+1. Create an `inetOrgPerson` entry with valid attributes.
+2. Read raw `uid`, `cn`, `employeeNumber`, `modifyTimestamp`, and a binary attribute if available.
+3. Verify the runtime classes of the raw values (`String`, `byte[]`).
+4. Read through ODM/repository and compare mapped fields; if using a converter, confirm `Instant` matches UTC.
+5. Verify `employeeNumber="000812"` preserves leading zeros.
+6. Add multiple values to a multi-valued attribute and verify none are dropped.
+7. Test an entry without `mail` or where operational attributes are not returned; the mapper must handle absence cleanly.
+8. Test against a server with restricted ACLs; distinguish "not returned" from "does not exist".
+9. Verify malformed values and overflows fail loudly rather than silently substituting defaults.
+10. Verify that only business-writable attributes are modified on `save`.
 
-Không dùng một LDIF fixture tự điền `modifyTimestamp` tùy ý để giả lập attribute operational trên server có quản lý nó; hãy để server sinh giá trị hoặc dùng thuộc tính thời gian test riêng theo schema.
+Do not seed an arbitrary `modifyTimestamp` in an LDIF fixture to fake an operational attribute on a server that manages it; let the server generate the value or use a dedicated schema-compliant test timestamp attribute.
 
-### 12.4. Ma trận lỗi thường gặp
+### 12.4. Common error matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `DateTimeParseException` với `20261126153045Z` | Dùng `Instant.parse` thay vì formatter LDAP | Parse GeneralizedTime đúng định dạng |
-| Thời gian lệch đúng 7 giờ | Diễn giải thời gian UTC như giờ local, hoặc ngược lại | Dùng `Instant`, chỉ đổi ZoneId khi hiển thị |
-| `modifyTimestamp == null` | Không yêu cầu operational attribute hoặc ACL ẩn | Xin rõ attribute, kiểm tra LDAP response |
-| Từ `000812` thành `812` | Ép mã nghiệp vụ sang số | Giữ `String` |
-| `Boolean.parseBoolean("foo")` trả false | Parser quá dễ dãi | Chỉ nhận cú pháp schema được duyệt |
-| `ClassCastException` ở ảnh/certificate | JNDI trả `String` nhưng code cast `byte[]` hoặc ngược lại | Kiểm tra raw class, `Attribute.Type.BINARY` |
-| Tràn số với LDAP integer/FILETIME | Dùng `int`/`long` không kiểm tra | Parse `BigInteger`, dùng `longValueExact` |
-| `accountExpires=0` hiển thị năm 1601 | Không xử lý sentinel AD | Kiểm tra `0`, `Long.MAX_VALUE` trước |
-| `UniqueMember` chỉ có một DN | Dùng `Attribute.get()` | Duyệt mọi giá trị |
-| DN bị tách sai khi có dấu phẩy escaped | `split(",")` | Dùng `LdapName` |
-| ODM converter chạy local nhưng không chạy test | Bean/ConversionService chưa gắn đúng mapper | Kiểm tra Spring Boot config và `LdapTemplate` thực tế |
-| Một replica trả timestamp khác | Replication/sửa đổi chưa đồng bộ | Kiểm tra node, thời gian, chính sách nhất quán |
+| `DateTimeParseException` on `20261126153045Z` | Using `Instant.parse` instead of an LDAP formatter | Parse GeneralizedTime with the right format |
+| Timestamp off by exactly 7 hours | Interpreting UTC as local time or vice versa | Store `Instant`, apply `ZoneId` only on display |
+| `modifyTimestamp == null` | Operational attribute not requested or hidden by ACL | Explicitly request attribute and inspect LDAP response |
+| `000812` turns into `812` | Casting a business code to an integer | Keep as `String` |
+| `Boolean.parseBoolean("foo")` returns false | Overly permissive parser | Accept only schema-approved syntax |
+| `ClassCastException` on photo/certificate | JNDI returns `String` while code casts `byte[]` or vice versa | Inspect raw runtime class, check `Attribute.Type.BINARY` |
+| Overflow on LDAP integer/FILETIME | Unchecked `int`/`long` conversion | Parse `BigInteger`, use `longValueExact` |
+| `accountExpires=0` displays year 1601 | Missing AD sentinel handling | Check `0` and `Long.MAX_VALUE` first |
+| `UniqueMember` contains only one DN | Called `Attribute.get()` | Iterate over all values |
+| DN split wrongly on escaped commas | Used `split(",")` | Use `LdapName` |
+| ODM converter works locally but fails in tests | Bean/ConversionService not wired into mapper | Inspect Spring Boot configuration and actual `LdapTemplate` |
+| Replicas return different timestamps | Replication lag or unsynchronized writes | Check nodes, clocks, and consistency policy |
 
-## 13. Hiệu năng, bảo mật và tính đúng đắn
+## 13. Performance, security, and correctness
 
-- **Chỉ lấy thuộc tính cần thiết.** Nếu chỉ liệt kê người dùng, không fetch `jpegPhoto`, `userCertificate` hoặc toàn bộ dữ liệu binary lớn.
-- **Giữ thời điểm ở UTC** bằng `Instant` trong business logic; UI chịu trách nhiệm hiển thị giờ địa phương.
-- **Không sửa thuộc tính server-managed** như `modifyTimestamp`. Với một entity ODM chỉ được load một phần, cân nhắc `LdapTemplate.modifyAttributes` nhắm đúng thuộc tính thay vì `save` toàn bộ.
-- **Dùng TLS** (LDAPS/StartTLS) với chứng chỉ đã xác minh, bảo vệ bind credentials và dữ liệu người dùng.
-- **Truy vấn filter an toàn** bằng `LdapQueryBuilder` hoặc encoder; giá trị kiểu thời gian/chuỗi từ người dùng không được nối thẳng vào filter LDAP.
-- **Phân biệt dữ liệu vắng mặt và dữ liệu sai.** Không biến parse error thành `Instant.EPOCH`, `0`, `false` nếu không có policy được duyệt.
-- **Giám sát lỗi chuyển đổi** theo attribute name, DN đã được xử lý phù hợp chính sách và mã lỗi; không log toàn bộ binary hoặc thông tin nhạy cảm.
-- **Không giả định thuộc tính vận hành là đồng hồ khóa giao dịch.** `modifyTimestamp` hữu ích cho audit/đối soát nhưng không tự cung cấp optimistic locking đáng tin trên mọi replica và mọi directory.
-- **Kiểm thử schema thực tế.** Embedded LDAP có thể khác Active Directory/OpenLDAP về operational attributes, INTEGER/FILETIME hoặc cách trả binary; adapter phải được test với server mục tiêu.
+- **Fetch only needed attributes.** When listing users, avoid fetching `jpegPhoto`, `userCertificate`, or large binary payloads.
+- **Keep timestamps in UTC** using `Instant` in business logic; the UI handles local timezone display.
+- **Never modify server-managed attributes** such as `modifyTimestamp`. For partially loaded ODM entities, consider targeted `LdapTemplate.modifyAttributes` instead of saving the entire entity.
+- **Use TLS** (LDAPS/StartTLS) with verified certificates, protecting bind credentials and user data.
+- **Build filter queries safely** with `LdapQueryBuilder` or encoders; user-supplied timestamp/string values must never be concatenated directly into LDAP filters.
+- **Distinguish missing data from invalid data.** Never turn parse errors into `Instant.EPOCH`, `0`, or `false` without an approved policy.
+- **Monitor conversion errors** with attribute names, policy-compliant DN redaction, and error codes; never log full binary payloads or sensitive info.
+- **Never treat operational timestamps as distributed transaction locks.** `modifyTimestamp` is useful for auditing/reconciliation, not as reliable optimistic locking across all replicas and directories.
+- **Test against the real target schema.** Embedded LDAP can differ from Active Directory or OpenLDAP in operational attributes, INTEGER/FILETIME handling, or binary encoding; test adapters against the target server.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Vì sao `employeeNumber="000812"` thường nên giữ `String` thay vì `int`?
-2. LDAP `GeneralizedTime` khác `Instant.parse` ở cú pháp nào?
-3. Vì sao hai chuỗi `20261126153045Z` và `20261126223045+0700` chỉ một thời điểm?
-4. Khi nào nên dùng `Instant`, `OffsetDateTime`, `LocalDateTime` trong luồng LDAP?
-5. `modifyTimestamp` là operational attribute: điều đó ảnh hưởng việc đọc và update như thế nào?
-6. Làm sao xác định `jpegPhoto` là `byte[]` ở JNDI trước khi sửa ODM mapping?
-7. Khi nào nên đăng ký `Converter<String, Instant>` cho Spring LDAP ODM? Rủi ro nếu có nhiều định dạng thời gian trong cùng directory?
-8. Vì sao `Boolean.parseBoolean(raw)` có thể che giấu giá trị LDAP không hợp lệ?
-9. Với LDAP Integer lớn hơn phạm vi `long`, nên dùng API nào để tránh mất giá trị?
-10. Vì sao không thể dùng `LdapGeneralizedTime` để parse trực tiếp `accountExpires` của Active Directory?
-11. Hai giá trị `accountExpires` nào được Microsoft định nghĩa là “không bao giờ hết hạn”?
-12. Khi dùng `uniqueMember`, vì sao không được chỉ lấy `attribute.get()`?
-13. DN có thành phần escape chứa dấu phẩy phải parse bằng cách nào?
-14. Nếu `attrs.get("modifyTimestamp")==null`, có thể kết luận entry chưa từng được sửa không? Vì sao?
-15. Thiết kế một test so raw JNDI với entity ODM để phát hiện sai timezone hoặc converter.
+1. Why should `employeeNumber="000812"` usually remain a `String` instead of an `int`?
+2. How does LDAP `GeneralizedTime` differ in syntax from what `Instant.parse` expects?
+3. Why do the two strings `20261126153045Z` and `20261126223045+0700` represent the exact same instant?
+4. When should you use `Instant`, `OffsetDateTime`, or `LocalDateTime` in an LDAP pipeline?
+5. `modifyTimestamp` is an operational attribute: how does that affect reading and updating?
+6. How do you verify that `jpegPhoto` arrives as `byte[]` at the JNDI layer before changing ODM mappings?
+7. When should you register a `Converter<String, Instant>` for Spring LDAP ODM? What is the risk if the same directory has multiple timestamp formats?
+8. Why can `Boolean.parseBoolean(raw)` mask invalid LDAP values?
+9. For an LDAP Integer exceeding `long` range, which API prevents silent data truncation?
+10. Why can't `LdapGeneralizedTime` directly parse Active Directory's `accountExpires`?
+11. Which two `accountExpires` values are defined by Microsoft as "never expires"?
+12. When reading `uniqueMember`, why must you not call only `attribute.get()`?
+13. How should a DN containing an escaped comma in an RDN component be parsed?
+14. If `attrs.get("modifyTimestamp")==null`, can you conclude the entry was never modified? Why or why not?
+15. Design a test comparing raw JNDI values with an ODM entity to catch timezone or converter bugs.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Ánh xạ kết quả LDAP đúng không chỉ là đặt `@Attribute` cho đúng tên.** Ứng dụng phải hiểu **schema syntax, matching rules, raw JNDI types, ngữ nghĩa thuộc tính và quy ước múi giờ**. Với timestamp LDAP phổ biến, dùng parser `GeneralizedTime → Instant`, giữ UTC và chỉ chuyển timezone khi hiển thị. Với dữ liệu số, xác định đó là *con số* hay *mã định danh*; với Boolean, DN, binary và đa trị, dùng quy tắc chuyển đổi tương ứng thay vì ép kiểu theo suy đoán.
+**Accurate LDAP result mapping requires more than setting the right name in `@Attribute`.** Applications must understand **schema syntax, matching rules, raw JNDI types, attribute semantics, and timezone conventions**. For standard LDAP timestamps, use a `GeneralizedTime -> Instant` parser, keep UTC internally, and convert timezones only for display. For numeric fields, determine whether the value is a *quantity* or an *identifier*; for Booleans, DNs, binary payloads, and multi-valued attributes, apply dedicated conversion rules instead of guessing casts.
 
-Spring LDAP hỗ trợ `AttributesMapper` cho chuyển đổi minh bạch ở mức Search/Lookup, và ODM `ConversionService` cho mapping entity khi đã kiểm thử converter. Những thuộc tính đặc thù như **Active Directory FILETIME** cần adapter và sentinel riêng, không được gom vào một parser ngày giờ chung.
+Spring LDAP provides `AttributesMapper` for transparent Search/Lookup mapping and ODM `ConversionService` for entity mapping once converters are thoroughly tested. Specialized attributes like **Active Directory FILETIME** need dedicated adapters and sentinel handling rather than sharing a generic date/time parser.
 
-Khi gặp lỗi, hãy theo thứ tự **schema/server → LDAP response → JNDI raw type → ODM converter → business DTO**, xác minh bằng test với directory thích hợp. Đây là cách bảo vệ tính toàn vẹn dữ liệu, tránh lệch thời gian và giữ hành vi repository/LdapTemplate ổn định trong ứng dụng Spring Data LDAP.
+When troubleshooting errors, trace systematically through **schema/server -> LDAP response -> JNDI raw type -> ODM converter -> business DTO**, verifying against an appropriate test directory. This safeguards data integrity, avoids timezone drift, and keeps repository/`LdapTemplate` behavior predictable in Spring Data LDAP applications.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 4517 — LDAP: Syntaxes and Matching Rules (Generalized Time, Boolean, Integer, DN)](https://www.rfc-editor.org/rfc/rfc4517).
 - [RFC 4512 — LDAP Directory Information Models (attribute types, operational attributes)](https://www.rfc-editor.org/rfc/rfc4512).

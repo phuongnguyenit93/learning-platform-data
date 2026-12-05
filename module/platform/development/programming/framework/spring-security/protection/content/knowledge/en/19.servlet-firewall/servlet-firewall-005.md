@@ -1,41 +1,41 @@
-# Semicolon, path parameters và matrix variables
+# Semicolons, Path Parameters, and Matrix Variables
 
-## 1. Vấn đề cần giải quyết: dấu chấm phẩy trong URL không chỉ là một ký tự
+## 1. Problem to solve: a semicolon in a URL is more than just a character
 
-Trong chương **Firewall trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, chúng ta tìm hiểu cách Spring Security bảo vệ HTTP request trước khi thực thi authentication, authorization, CSRF, CORS và các lớp phòng vệ khác. Các security headers, CSP, HSTS và bảo vệ session tiếp tục hoàn thiện cơ chế phòng vệ sau khi request đã được tiếp nhận đúng cách.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, we study how Spring Security protects HTTP requests before executing authentication, authorization, CSRF, CORS, and other defense layers. Security headers, CSP, HSTS, and session protection further complete the defense mechanism once a request has been properly accepted.
 
-Một URL như sau thoạt nhìn có vẻ chỉ là một biến thể của URL sản phẩm:
+A URL like the following looks at first glance like a simple product URL variant:
 
 ```http
 GET /catalog/shoes;color=red/items/42 HTTP/1.1
 Host: app.example.test
 ```
 
-Dấu `;` có thể biểu thị **path parameter** nằm trong một **path segment**; Spring MVC gọi những dữ liệu được dùng theo cách này là **matrix variables**. Đây là cú pháp có chủ đích trong một số thiết kế API, nhưng nó cũng tạo nguy cơ: Servlet container, reverse proxy, Spring Security matcher và controller có thể **không diễn giải giống nhau** phần `;color=red`.
+The `;` character can denote a **path parameter** inside a **path segment**; Spring MVC calls data used this way **matrix variables**. This is an intentional syntax in certain API designs, yet it also introduces risk: the Servlet container, reverse proxy, Spring Security matcher, and controller may **not interpret** the `;color=red` portion identically.
 
-Ví dụ, một thành phần có thể thấy `/admin;mode=edit/reports` như một chuỗi path khác `/admin/reports`, còn thành phần khác bỏ path parameter và định tuyến đến chính handler `/admin/reports`. Nếu Spring Security chọn policy dựa trên cách nhìn thứ nhất nhưng handler xử lý theo cách thứ hai, một request có thể nhận **rule bảo vệ sai**.
+For example, one component might treat `/admin;mode=edit/reports` as a different path string from `/admin/reports`, while another strips the path parameter and routes to the very same `/admin/reports` handler. If Spring Security picks a policy based on the first view while the handler executes under the second view, a request can receive the **wrong protection rule**.
 
-Để giảm rủi ro, `StrictHttpFirewall` trên Servlet **từ chối semicolon theo mặc định** trong nhiều phiên bản Spring Security hiện đại. Tuy nhiên, Spring MVC vẫn có API `@MatrixVariable` để hỗ trợ thiết kế URL có matrix parameters khi hệ thống **cố ý** cho phép. Hai điều sau không mâu thuẫn:
+To reduce this risk, Servlet `StrictHttpFirewall` **rejects semicolons by default** in many modern Spring Security versions. Nevertheless, Spring MVC still provides the `@MatrixVariable` API to support URL designs with matrix parameters when the system **deliberately** allows them. These two facts do not conflict:
 
-- **Framework có khả năng parse matrix variables** ở tầng MVC.
-- **Security firewall có quyền từ chối request mang semicolon trước khi request tới MVC**.
+- **The framework is capable of parsing matrix variables** at the MVC layer.
+- **The security firewall has the authority to reject requests carrying semicolons before they reach MVC**.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt dấu semicolon trong path, path parameters, matrix variables, query parameters và `;jsessionid`.
-2. Giải thích vì sao Spring Security mặc định từ chối semicolon và vì sao `permitAll` không giải quyết một `RequestRejectedException`.
-3. Mô tả cách Servlet container, `HttpFirewall`, matcher và Spring MVC xử lý request có semicolon.
-4. Dùng `@MatrixVariable`, `@PathVariable` và `pathVar` đúng cách khi tính năng có yêu cầu thật.
-5. Cân nhắc `StrictHttpFirewall#setAllowSemicolon(true)` cùng các rủi ro URL-based authorization, cache và proxy.
-6. Viết unit test, MockMvc test và kiểm chứng HTTP client qua Servlet container/gateway.
-7. Biết khi nào nên dùng query parameters, request body hoặc opaque ID thay cho matrix variables.
-8. Phân biệt API Servlet với cơ chế firewall tương ứng trên Reactive/WebFlux.
+1. Distinguish semicolons in paths, path parameters, matrix variables, query parameters, and `;jsessionid`.
+2. Explain why Spring Security rejects semicolons by default and why `permitAll` does not resolve a `RequestRejectedException`.
+3. Describe how the Servlet container, `HttpFirewall`, matchers, and Spring MVC process requests containing semicolons.
+4. Use `@MatrixVariable`, `@PathVariable`, and `pathVar` properly when a feature has a real requirement.
+5. Weigh `StrictHttpFirewall#setAllowSemicolon(true)` alongside URL-based authorization, caching, and proxy risks.
+6. Write unit tests, MockMvc tests, and HTTP client verifications through a Servlet container/gateway.
+7. Know when to choose query parameters, a request body, or opaque IDs instead of matrix variables.
+8. Distinguish Servlet APIs from the corresponding firewall mechanism in Reactive/WebFlux.
 
-## 2. Cú pháp: semicolon nằm trong path segment
+## 2. Syntax: semicolons inside path segments
 
-Hãy tách URL:
+Let's break down the URL:
 
 ```text
 https://app.example.test/cars;color=red;year=2026/42;view=full?lang=vi
@@ -43,9 +43,9 @@ https://app.example.test/cars;color=red;year=2026/42;view=full?lang=vi
                          parameters segment 1   segment 2   query string
 ```
 
-Một path segment được phân cách bởi dấu `/`. Trong thiết kế matrix variables, mỗi segment có thể có những cặp tên/giá trị gắn sau dấu `;`.
+A path segment is delimited by `/`. In matrix variable designs, each segment can carry name/value pairs appended after `;`.
 
-Ví dụ:
+Examples:
 
 ```text
 /cars;color=red;year=2026
@@ -54,61 +54,61 @@ Ví dụ:
 /owners/42;q=11/pets/21;q=22
 ```
 
-Spring MVC hỗ trợ một hoặc nhiều matrix variables trong path segment, bao gồm các cách biểu diễn nhiều giá trị đã được định nghĩa trong hợp đồng API.
+Spring MVC supports one or more matrix variables within a path segment, including multi-value representations defined by the API contract.
 
-### 2.1. Matrix variables khác query parameters
+### 2.1. Matrix variables vs. query parameters
 
-| Dạng URL | Vị trí dữ liệu | Cách đọc thường gặp |
+| URL form | Data location | Typical reading mechanism |
 | --- | --- | --- |
-| `/cars;color=red` | Parameter gắn vào segment `cars` | `@MatrixVariable` nếu path mapping phù hợp. |
-| `/cars/42;color=red` | Parameter gắn vào segment `42` | `@MatrixVariable`, có thể xác định `pathVar`. |
-| `/cars/42?color=red` | Query string sau `?` | `@RequestParam`. |
-| `/cars/42?color=red&color=blue` | Hai query parameters trùng tên | `@RequestParam List<String>` hoặc MultiValueMap tùy hợp đồng. |
-| `/cars/42;view=full?color=red` | Matrix trong path và query riêng | Hai cơ chế parse khác nhau. |
+| `/cars;color=red` | Parameter attached to segment `cars` | `@MatrixVariable` if path mapping fits. |
+| `/cars/42;color=red` | Parameter attached to segment `42` | `@MatrixVariable`, optionally specifying `pathVar`. |
+| `/cars/42?color=red` | Query string after `?` | `@RequestParam`. |
+| `/cars/42?color=red&color=blue` | Two query parameters sharing a name | `@RequestParam List<String>` or MultiValueMap per contract. |
+| `/cars/42;view=full?color=red` | Matrix in path and separate query | Two distinct parsing mechanisms. |
 
-**Không đồng nhất:** dấu `;` xuất hiện trong một query value **không tự biến query đó thành matrix variable**. `StrictHttpFirewall` tập trung vào những đặc điểm HTTP request mà nó kiểm tra, đặc biệt URL path; không nên suy mọi chuỗi semicolon trong mọi vị trí đều là cùng một trường hợp.
+**Do not conflate them:** a `;` appearing inside a query value **does not automatically turn that query into a matrix variable**. `StrictHttpFirewall` focuses on the HTTP request properties it inspects, particularly the URL path; do not assume every semicolon string in any position is the same case.
 
-Đồng thời, một số query-string parsers trong hệ thống cũ có thể coi `;` là dấu phân cách tham số. Tránh dựa vào hành vi không được đặc tả rõ; dùng `&` cho query parameters thông thường.
+At the same time, some legacy query-string parsers may treat `;` as a parameter separator. Avoid relying on underspecified behavior; use `&` for ordinary query parameters.
 
-### 2.2. Matrix variables gắn vào một segment cụ thể
+### 2.2. Matrix variables attached to a specific segment
 
-Xét:
+Consider:
 
 ```text
 /owners/42;q=11/pets/21;q=22
 ```
 
-Có hai giá trị cùng tên `q`:
+There are two values with the same name `q`:
 
-- `q=11` gắn với segment của `ownerId=42`.
-- `q=22` gắn với segment của `petId=21`.
+- `q=11` attached to the segment for `ownerId=42`.
+- `q=22` attached to the segment for `petId=21`.
 
-Nếu controller chỉ dùng `@MatrixVariable("q")` mà không nói rõ vị trí, framework có thể không biết muốn lấy giá trị nào hoặc lấy một cấu trúc đa giá trị. Khi cùng tên xuất hiện ở nhiều path variables, **dùng `pathVar` để định vị đúng segment**.
+If a controller only declares `@MatrixVariable("q")` without specifying the location, the framework may not know which value is wanted or may bind a multi-value structure. When the same name appears across multiple path variables, **use `pathVar` to pinpoint the exact segment**.
 
-### 2.3. Matrix parameters và path parameters
+### 2.3. Matrix parameters and path parameters
 
-Trong tài liệu URL/Servlet, các cặp tên-giá trị sau dấu semicolon có thể được gọi là **path parameters**; Spring MVC dùng tên **matrix variables** cho cơ chế binding tương ứng.
+In URL/Servlet documentation, name-value pairs after a semicolon may be called **path parameters**; Spring MVC uses the name **matrix variables** for the corresponding binding mechanism.
 
-Không nhầm `@PathVariable` với `@MatrixVariable`:
+Do not confuse `@PathVariable` with `@MatrixVariable`:
 
-- `@PathVariable` lấy giá trị của một **segment placeholder** trong pattern, ví dụ `{petId}`.
-- `@MatrixVariable` lấy giá trị gắn với segment qua `;name=value`.
-- `@RequestParam` lấy dữ liệu query hoặc request parameters theo semantics Spring MVC.
+- `@PathVariable` extracts the value of a **segment placeholder** in the pattern, such as `{petId}`.
+- `@MatrixVariable` extracts values attached to a segment via `;name=value`.
+- `@RequestParam` extracts query or request parameter data per Spring MVC semantics.
 
-Một request `/pets/42;q=11` có thể dẫn tới `petId=42` và `q=11` khi MVC mapping và firewall cho phép nó.
+A request `/pets/42;q=11` can yield `petId=42` and `q=11` when the MVC mapping and firewall permit it.
 
-## 3. Đường request thực tế: firewall nằm trước Spring MVC
+## 3. Actual request path: the firewall sits before Spring MVC
 
 ```mermaid
 flowchart TD
-    A["Client: /catalog/shoes;color=red/items/42"] --> B["Gateway/CDN: có thể rewrite, cache, từ chối"]
-    B --> C["Servlet container: parse URI, servletPath, pathInfo"]
+    A["Client: /catalog/shoes;color=red/items/42"] --> B["Gateway/CDN: may rewrite, cache, reject"]
+    B --> C["Servlet container: parses URI, servletPath, pathInfo"]
     C --> D["DelegatingFilterProxy → FilterChainProxy"]
     D --> E["HttpFirewall: StrictHttpFirewall"]
-    E --> F{"Semicolon được cho phép?"}
-    F -->|Không| G["RequestRejectedException"]
-    F -->|Có| H["FirewalledRequest"]
-    H --> I["Chọn SecurityFilterChain bằng RequestMatcher"]
+    E --> F{"Semicolon allowed?"}
+    F -->|No| G["RequestRejectedException"]
+    F -->|Yes| H["FirewalledRequest"]
+    H --> I["Select SecurityFilterChain via RequestMatcher"]
     I --> J["CSRF/auth/authorization/security headers"]
     J --> K["Spring MVC DispatcherServlet"]
     K --> L["@GetMapping + @PathVariable + @MatrixVariable"]
@@ -117,86 +117,86 @@ flowchart TD
     M --> N
 ```
 
-**Vị trí có ý nghĩa bảo mật:** `FilterChainProxy` gọi `HttpFirewall` để kiểm tra/bọc request **trước khi** chọn `SecurityFilterChain`. Nếu `StrictHttpFirewall` từ chối semicolon, request có thể chưa qua authentication, authorization, CSRF hoặc `HeaderWriterFilter`.
+**Security-relevant positioning:** `FilterChainProxy` calls `HttpFirewall` to inspect/wrap the request **before** selecting `SecurityFilterChain`. If `StrictHttpFirewall` rejects semicolons, the request may not have passed through authentication, authorization, CSRF, or `HeaderWriterFilter`.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- Bổ sung `requestMatchers("/catalog/**").permitAll()` không làm semicolon tự nhiên được chấp nhận.
-- Một endpoint MVC hỗ trợ `@MatrixVariable` vẫn có thể nhận lỗi trước khi controller chạy.
-- Một response từ chối sớm có thể thiếu CSP/HSTS/XFO mà response `200` bình thường có.
-- `RequestRejectedException` không đồng nghĩa một `403` do thiếu CSRF token hay quyền truy cập.
+- Adding `requestMatchers("/catalog/**").permitAll()` does not automatically make semicolons accepted.
+- An MVC endpoint supporting `@MatrixVariable` can still error out before the controller runs.
+- An early rejection response may lack CSP/HSTS/XFO that normal `200` responses have.
+- `RequestRejectedException` is not equivalent to a `403` from a missing CSRF token or access permission.
 
-### 3.1. Những lớp có thể hiểu semicolon khác nhau
+### 3.1. Layers that can interpret semicolons differently
 
-| Lớp | Điều có thể tác động | Điều phải kiểm chứng |
+| Layer | What can be affected | What must be verified |
 | --- | --- | --- |
-| Client HTTP | Encoding/normalization trước khi gửi | Request-target thực được gửi. |
-| Reverse proxy/ingress | Path rewrite, percent decoding, routing/cache key | Upstream path có giữ `;...` không? |
-| Servlet container | `requestURI`, `servletPath`, `pathInfo`, connector compliance | Request có đến Spring Security không? |
-| `StrictHttpFirewall` | Chấp nhận/từ chối semicolon; validate path | `setAllowSemicolon` đang là gì? |
-| `RequestMatcher` | Chain nào được chọn với path đã được kiểm tra? | Có bao gồm hay bỏ path parameters khi matching? |
-| Spring MVC | `@GetMapping`, `PathPatternParser`/legacy matcher, `@MatrixVariable` | Path placeholder và matrix values được parse đúng không? |
-| Service/authorization | Resource thực sự được chọn và quyền truy cập | Có kiểm tra resource ID/tenant phía server không? |
+| HTTP client | Encoding/normalization before sending | Actual request-target sent. |
+| Reverse proxy/ingress | Path rewrite, percent decoding, routing/cache key | Does the upstream path retain `;...`? |
+| Servlet container | `requestURI`, `servletPath`, `pathInfo`, connector compliance | Does the request reach Spring Security? |
+| `StrictHttpFirewall` | Accept/reject semicolons; path validation | What is `setAllowSemicolon` set to? |
+| `RequestMatcher` | Which chain is selected for the inspected path? | Are path parameters included or stripped during matching? |
+| Spring MVC | `@GetMapping`, `PathPatternParser`/legacy matcher, `@MatrixVariable` | Are path placeholders and matrix values parsed properly? |
+| Service/authorization | Actual resource selected and access rights | Is server-side resource ID/tenant checked? |
 
-Một hành vi quan sát ở localhost **không thể mặc nhiên suy ra** cho môi trường có gateway hoặc Servlet container khác.
+Behavior observed on localhost **cannot automatically be inferred** for environments with a gateway or a different Servlet container.
 
-## 4. Vì sao `StrictHttpFirewall` từ chối semicolon theo mặc định?
+## 4. Why does `StrictHttpFirewall` reject semicolons by default?
 
-Theo tài liệu Spring Security, semicolon là một nguồn **mơ hồ về path parameters** giữa các Servlet containers. Trong lịch sử, nhiều lỗi bảo mật liên quan tới việc URL security rules và server-side routing không diễn giải cùng một chuỗi. API `StrictHttpFirewall#setAllowSemicolon` còn cảnh báo rủi ro từ các tình huống **bypass ràng buộc bảo mật dựa trên URL** và **Reflected File Download**.
+According to Spring Security documentation, semicolons are a source of **path parameter ambiguity** across Servlet containers. Historically, many security vulnerabilities stemmed from URL security rules and server-side routing not interpreting the exact same string. The `StrictHttpFirewall#setAllowSemicolon` API also warns of risks from **URL-based security constraint bypasses** and **Reflected File Download**.
 
-### 4.1. Sai khác trong URL-based security matching
+### 4.1. Discrepancies in URL-based security matching
 
-Giả sử:
+Suppose:
 
 ```text
 /admin/**    -> ROLE_ADMIN
 /public/**   -> permitAll
 ```
 
-Nếu một tầng thấy `/admin;test=1/reports` không khớp `/admin/**`, nhưng tầng khác lại coi nó như `/admin/reports`, việc chọn chain/authorization có thể không bảo vệ tài nguyên dự kiến.
+If one layer sees `/admin;test=1/reports` as not matching `/admin/**`, while another layer treats it as `/admin/reports`, chain selection/authorization may fail to protect the intended resource.
 
-Cần phân biệt **mô hình rủi ro** với **khẳng định một exploit cụ thể đang tồn tại**. Việc cho phép semicolon không tự động tạo bypass trên mọi hệ thống. Rủi ro tăng khi nhiều tầng có cách hiểu khác nhau và ứng dụng phụ thuộc vào một matcher/prefix sai để phân quyền.
+Distinguish a **risk model** from **claiming a specific exploit exists**. Allowing semicolons does not automatically create a bypass on every system. Risk rises when multiple layers interpret differently and the application depends on an imprecise matcher/prefix for authorization.
 
-### 4.2. `Reflected File Download` và path parameter
+### 4.2. `Reflected File Download` and path parameters
 
-Một số lỗi lịch sử liên quan việc dữ liệu không đáng tin được phản chiếu trong phản hồi tải xuống, kết hợp URL/filename và cách browser hoặc hệ thống xử lý. Dấu semicolon từng có vai trò trong một số kỹ thuật tấn công. Nhưng không nên gộp mọi vấn đề thành một kết luận kiểu “semicolon luôn là RFD”.
+Some historical vulnerabilities involved untrusted data reflected in download responses, combining URL/filename handling across browsers and servers. Semicolons played a role in certain attack techniques. Yet you should not lump every issue into a conclusion like "semicolon always equals RFD".
 
-Bảo vệ đầy đủ còn cần:
+Complete protection also requires:
 
-- Định nghĩa filename và `Content-Disposition` an toàn.
-- Không phản chiếu giá trị người dùng chưa được validate vào tên file/response.
-- Trả `Content-Type` đúng; giữ `X-Content-Type-Options: nosniff` khi phù hợp.
-- Không cho query/matrix parameter tự ý quyết định đường dẫn file hoặc tài nguyên nhạy cảm.
-- Kiểm tra quyền đối với resource được chọn ở tầng service.
+- Defining safe filenames and `Content-Disposition`.
+- Never reflecting unvalidated user values into filenames/responses.
+- Returning the right `Content-Type`; keeping `X-Content-Type-Options: nosniff` when appropriate.
+- Never letting query/matrix parameters arbitrarily choose file paths or sensitive resources.
+- Enforcing permissions on the selected resource at the service layer.
 
-### 4.3. Nguyên tắc reject-by-default
+### 4.3. Reject-by-default principle
 
-Trong nhiều phiên bản Spring Security 6.x/7.x:
+In many Spring Security 6.x/7.x versions:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Mặc định: không cho phép semicolon trong URL path.
-// Không cần gọi setter nếu đang dùng cấu hình strict chuẩn.
+// Default: semicolons are not allowed in the URL path.
+// No need to call the setter if using standard strict configuration.
 ```
 
-Một test dùng request path có dấu `;` thường nhận `RequestRejectedException` ở tầng firewall, hoặc HTTP `400` nếu rejection handler chuyển exception thành status đó. Nhưng proxy/container có thể từ chối **trước** firewall, nên không được khẳng định mọi phép thử public đều tạo cùng exception/status.
+A test sending a request path containing `;` typically triggers `RequestRejectedException` at the firewall layer, or HTTP `400` if the rejection handler converts the exception to that status. However, a proxy/container may reject **before** the firewall, so do not claim every public test yields the same exception/status.
 
-## 5. Dữ liệu path nào được dùng để chọn security chain?
+## 5. Which path data is used to select the security chain?
 
-Servlet API cung cấp các thành phần như:
+The Servlet API provides components such as:
 
-- `getRequestURI()` — URI path do container nhìn thấy, không gồm query.
-- `getContextPath()` — context root mà ứng dụng được mount.
-- `getServletPath()` — phần liên quan servlet mapping.
-- `getPathInfo()` — phần path còn lại theo servlet mapping, có thể `null`.
-- `getQueryString()` — phần query riêng.
+- `getRequestURI()` — URI path seen by the container, excluding query.
+- `getContextPath()` — context root where the application is mounted.
+- `getServletPath()` — portion related to servlet mapping.
+- `getPathInfo()` — remaining path portion per servlet mapping, may be `null`.
+- `getQueryString()` — separate query portion.
 
-Một request `/portal/catalog/shoes;color=red/items/42` có thể được container biểu diễn theo nhiều cách tùy servlet mapping và normalization.
+A request `/portal/catalog/shoes;color=red/items/42` can be represented by the container in multiple ways depending on servlet mapping and normalization.
 
-### 5.1. Ví dụ với DispatcherServlet mapping `/`
+### 5.1. Example with DispatcherServlet mapped to `/`
 
-Giả sử:
+Suppose:
 
 ```text
 requestURI  = /portal/catalog/shoes;color=red/items/42
@@ -205,11 +205,11 @@ servletPath = /catalog/shoes;color=red/items/42
 pathInfo    = null
 ```
 
-Đây là **ví dụ minh họa**, không phải dữ liệu bắt buộc ở mọi Servlet container. Nếu container tách hoặc loại path parameters khi tạo `servletPath`, trường đó có thể khác. Spring Security quan tâm tới đường dẫn bên trong ứng dụng khi matching, nên nhiều path matchers **không thêm context path** vào pattern.
+This is an **illustrative example**, not mandatory data across every Servlet container. If a container strips or separates path parameters when computing `servletPath`, that field can differ. Spring Security focuses on the in-application path when matching, so many path matchers **do not prepend context path** to patterns.
 
-### 5.2. Ví dụ prefix mapping `/api/*`
+### 5.2. Prefix mapping example `/api/*`
 
-Giả sử servlet mapping `/api/*`:
+Suppose servlet mapping `/api/*`:
 
 ```text
 requestURI  = /portal/api/products/42;color=red
@@ -218,30 +218,30 @@ servletPath = /api
 pathInfo    = /products/42;color=red
 ```
 
-Trong tình huống này, một matcher chỉ so `servletPath` có thể bỏ sót phần `/products/42`. Với những matcher lịch sử, `AntPathRequestMatcher` thường dùng `servletPath + pathInfo` để xây path cần khớp.
+In this situation, a matcher comparing only `servletPath` misses the `/products/42` part. With historical matchers, `AntPathRequestMatcher` typically uses `servletPath + pathInfo` to build the path to match.
 
-**Chú ý:** không phải mọi matcher phiên bản mới có hợp đồng giống Ant. `PathPatternRequestMatcher`/`MvcRequestMatcher` có cách xử lý riêng. Hãy test theo matcher runtime thực sự thay vì tự giả định quy tắc nối chuỗi.
+**Note:** not every newer-version matcher shares the Ant contract. `PathPatternRequestMatcher`/`MvcRequestMatcher` have their own handling. Test against the actual runtime matcher rather than assuming string concatenation rules.
 
-### 5.3. Path parameters và matching bảo mật
+### 5.3. Path parameters and security matching
 
-Trong các cơ chế firewall được tài liệu Spring Security mô tả, path parameters có thể bị loại khỏi góc nhìn dùng cho matching để hạn chế mơ hồ. Nhưng `StrictHttpFirewall` mặc định thường **từ chối semicolon trước khi tới bước đó**.
+In firewall mechanisms described in Spring Security documentation, path parameters can be stripped from the view used for matching to limit ambiguity. However, default `StrictHttpFirewall` typically **rejects semicolons before reaching that step**.
 
-Khi chủ động bật `setAllowSemicolon(true)`, không nên suy:
+When intentionally enabling `setAllowSemicolon(true)`, do not assume:
 
-- Mọi `RequestMatcher` tự động thấy chính xác chuỗi mà `@MatrixVariable` thấy.
-- Việc bỏ semicolon content cho matching đồng nghĩa dữ liệu matrix đã được validate.
-- Một policy `/admin/**` chắc chắn bảo vệ đúng resource nếu controller decode/route theo cách khác.
-- Cấu hình firewall có thể giới hạn theo từng `SecurityFilterChain` chỉ bằng một setter.
+- Every `RequestMatcher` automatically sees the exact same string `@MatrixVariable` sees.
+- Stripping semicolon content for matching means matrix data has been validated.
+- A `/admin/**` policy surely protects the right resource if the controller decodes/routes differently.
+- Firewall configuration can be scoped per `SecurityFilterChain` with a single setter.
 
-Cần chứng minh **chuỗi request path → firewall → chain matcher → MVC handler → authorization** ở môi trường mục tiêu.
+You must verify **the chain: request path → firewall → chain matcher → MVC handler → authorization** in the target environment.
 
-## 6. Spring MVC xử lý `@MatrixVariable` thế nào?
+## 6. How does Spring MVC process `@MatrixVariable`?
 
-Spring MVC hỗ trợ `@MatrixVariable` trên Servlet stack. Khi thiết kế controller có matrix variables, route pattern nên dùng **URI template placeholder** cho segment chứa matrix data, thay vì hardcode một phần semicolon ngay trong pattern.
+Spring MVC supports `@MatrixVariable` on the Servlet stack. When designing a controller with matrix variables, the route pattern should use a **URI template placeholder** for the segment carrying matrix data, instead of hardcoding a semicolon portion directly in the pattern.
 
-### 6.1. Một matrix variable trên segment ID
+### 6.1. One matrix variable on an ID segment
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -262,20 +262,20 @@ class PetController {
 }
 ```
 
-Yêu cầu:
+Request:
 
 ```http
 GET /pets/42;q=11;r=22 HTTP/1.1
 Host: app.example.test
 ```
 
-Kỳ vọng **khi firewall cho phép và MVC path parser được cấu hình hỗ trợ**: `petId=42`, `q=11`. Trường `r` không được controller đọc trong ví dụ, nhưng không có nghĩa nó đã được kiểm tra theo policy nghiệp vụ.
+Expectation **when the firewall permits and the MVC path parser is configured to support it**: `petId=42`, `q=11`. Field `r` is not read by the controller in the example, which does not mean it has been validated against business policy.
 
-Nếu GET `/pets/42` không có `q`, method sử dụng `defaultValue="1"`.
+If GET `/pets/42` omits `q`, the method uses `defaultValue="1"`.
 
-### 6.2. Matrix variables cùng tên ở nhiều segments
+### 6.2. Matrix variables with the same name in multiple segments
 
-Ví dụ:
+Example:
 
 ```http
 GET /owners/42;q=11/pets/21;q=22 HTTP/1.1
@@ -305,22 +305,22 @@ class OwnerPetController {
 }
 ```
 
-Ở đây `pathVar="ownerId"` và `pathVar="petId"` là cách tránh lấy nhầm hai giá trị `q`. Kết quả mong muốn: `42:11 / 21:22`.
+Here `pathVar="ownerId"` and `pathVar="petId"` avoid mixing up the two `q` values. Expected output: `42:11 / 21:22`.
 
-### 6.3. Nhiều giá trị và giá trị lặp
+### 6.3. Multiple values and repeated values
 
-Một số URL hợp lệ theo contract matrix có thể có:
+Valid URLs under a matrix contract can include:
 
 ```text
 /cars;color=red,green;year=2026
 /cars;color=red;color=green
 ```
 
-Spring MVC hỗ trợ những dạng đa giá trị này, nhưng cần định nghĩa cách ứng dụng dùng nó. Nếu bộ lọc sản phẩm cần nhiều màu, `List<String>` hoặc `MultiValueMap<String,String>` có thể phù hợp. Không tự lấy `getFirst("color")` rồi nghĩ đã giải quyết trường hợp có nhiều giá trị.
+Spring MVC supports these multi-value forms, yet you must define how the application consumes them. If a product filter needs multiple colors, `List<String>` or `MultiValueMap<String,String>` can fit. Never just call `getFirst("color")` and assume multi-value cases are handled.
 
-Đặc biệt, **không dùng matrix value để nâng cấp role hoặc tenant** chỉ vì người dùng đã đặt `;role=ADMIN` hoặc `;tenant=other` trong URL. Các giá trị đó chỉ là **input do client kiểm soát**, phải validate và được đối chiếu với principal/resource.
+In particular, **never use a matrix value to elevate roles or switch tenants** merely because the user put `;role=ADMIN` or `;tenant=other` in the URL. Those values are purely **client-controlled input**, which must be validated and checked against the principal/resource.
 
-### 6.4. Cấu trúc route nên bảo vệ ý nghĩa segment
+### 6.4. Route structure should preserve segment semantics
 
 Pattern:
 
@@ -328,37 +328,37 @@ Pattern:
 @GetMapping("/catalog/{category}/items/{itemId}")
 ```
 
-thường phù hợp hơn việc cố hardcode:
+is usually far better than hardcoding:
 
 ```java
-// Không dùng pattern cứng này như một API matrix tổng quát.
+// Do not use this rigid pattern as a general matrix API.
 @GetMapping("/catalog/shoes;color=red/items/42")
 ```
 
-URI variables giúp Spring MVC xác định phần segment có thể chứa matrix data và tách chúng ra theo cơ chế mapping. Nhưng cho dù route mapping đã đúng, request vẫn có thể bị `StrictHttpFirewall` từ chối trước đó.
+URI variables let Spring MVC identify segments that may contain matrix data and extract them via the mapping mechanism. Yet even with a valid route mapping, the request can still be rejected earlier by `StrictHttpFirewall`.
 
-## 7. `PathPatternParser`, legacy Ant matching và bật matrix parsing
+## 7. `PathPatternParser`, legacy Ant matching, and enabling matrix parsing
 
-**Đây là hai quyết định cấu hình độc lập:**
+**These are two independent configuration decisions:**
 
-1. Spring Security có cho phép semicolon **đi qua firewall** không?
-2. Spring MVC có parse/giữ matrix parameters cho controller theo **path matching strategy** thực tế không?
+1. Does Spring Security allow semicolons **past the firewall**?
+2. Does Spring MVC parse/retain matrix parameters for controllers under the actual **path matching strategy**?
 
-Một ứng dụng có thể mở firewall nhưng `@MatrixVariable` vẫn không nhận được dữ liệu do MVC path parser/config không phù hợp.
+An application may open the firewall yet `@MatrixVariable` still receives nothing due to an incompatible MVC path parser/config.
 
-### 7.1. Spring MVC hiện đại dùng parsed path patterns
+### 7.1. Modern Spring MVC uses parsed path patterns
 
-Với Spring Framework 6.x, Spring MVC thường dùng `PathPatternParser` theo mặc định. Cơ chế parsed patterns **bỏ semicolon content khi so khớp path segment**, nhưng vẫn có thể giữ path parameters để `@MatrixVariable` truy cập.
+In Spring Framework 6.x, Spring MVC typically uses `PathPatternParser` by default. Parsed patterns **ignore semicolon content when matching path segments**, while still retaining path parameters for `@MatrixVariable` access.
 
-Ví dụ, route `/pets/{petId}` có thể match `/pets/42;q=11`, trong khi controller nhận `petId=42` và matrix variable `q=11`.
+For example, route `/pets/{petId}` can match `/pets/42;q=11`, while the controller receives `petId=42` and matrix variable `q=11`.
 
-**Không được coi đây là quy tắc mọi thư viện đều hỗ trợ**, vì Servlet container và Spring Security firewall vẫn phải cho request đến MVC.
+**Do not treat this as a rule supported by every library**, because the Servlet container and Spring Security firewall still must let the request reach MVC.
 
-### 7.2. Ứng dụng legacy dùng string-based `AntPathMatcher`
+### 7.2. Legacy applications using string-based `AntPathMatcher`
 
-Trong một số dự án cũ dùng path matching dạng chuỗi, `UrlPathHelper` có cấu hình `removeSemicolonContent`. Nếu cấu hình đang loại semicolon content **trước khi MVC xử lý matrix data**, controller có thể không lấy được matrix variables như mong muốn.
+In some older projects using string-based path matching, `UrlPathHelper` has a `removeSemicolonContent` setting. If the configuration strips semicolon content **before MVC processes matrix data**, controllers may fail to receive matrix variables as intended.
 
-Ví dụ minh họa cấu hình Java **chỉ cho legacy string matching**:
+Illustrative Java configuration **only for legacy string matching**:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -371,7 +371,7 @@ class LegacyMvcMatrixPathConfig implements WebMvcConfigurer {
 
     @Override
     public void configurePathMatch(PathMatchConfigurer configurer) {
-        // Chỉ cân nhắc nếu dự án đang thực sự dùng legacy string path matching.
+        // Consider only if the project genuinely uses legacy string path matching.
         UrlPathHelper helper = new UrlPathHelper();
         helper.setRemoveSemicolonContent(false);
         configurer.setUrlPathHelper(helper);
@@ -379,22 +379,22 @@ class LegacyMvcMatrixPathConfig implements WebMvcConfigurer {
 }
 ```
 
-Đoạn này **không tự chuyển PathPatternParser sang AntPathMatcher** và không phải cấu hình cần thêm cho ứng dụng MVC 6.x đang dùng parsed patterns. Một số cấu hình `UrlPathHelper` không có tác dụng khi parsed patterns đã bật. Hãy kiểm tra chiến lược đang chạy và Spring Framework version.
+This snippet **does not switch PathPatternParser to AntPathMatcher** and is not configuration to add to an MVC 6.x application using parsed patterns. Some `UrlPathHelper` settings have no effect once parsed patterns are enabled. Verify the active strategy and Spring Framework version.
 
-### 7.3. Không copy cấu hình cũ vào MVC mới không kiểm tra
+### 7.3. Do not copy old configurations into modern MVC without verification
 
-| Môi trường | Cần xác minh | Tránh |
+| Environment | What to verify | Avoid |
 | --- | --- | --- |
-| Spring MVC dùng parsed patterns | `@MatrixVariable` nhận giá trị khi request đi qua firewall; mapper phù hợp. | Thêm legacy `UrlPathHelper` rồi tin nó đổi behavior parsed path. |
-| Spring MVC dùng string/Ant matching | Có loại semicolon content trước controller không? | Tự tắt remove semicolon mà không kiểm tra security matcher. |
-| Servlet map `/api/*` thay vì `/` | `servletPath`/`pathInfo`, MVC registration và chain matcher. | Tưởng mọi route nằm trong `servletPath` đầy đủ. |
-| Proxy rewrite public prefix | Request-target thực tới backend và cache-key. | Test mỗi URL localhost rồi kết luận public giống nhau. |
+| Spring MVC using parsed patterns | `@MatrixVariable` receives values when requests pass firewall; proper mapping. | Adding legacy `UrlPathHelper` believing it changes parsed path behavior. |
+| Spring MVC using string/Ant matching | Is semicolon content stripped before controller? | Disabling remove-semicolon without checking security matchers. |
+| Servlet mapped `/api/*` instead of `/` | `servletPath`/`pathInfo`, MVC registration, and chain matcher. | Assuming every route lives inside full `servletPath`. |
+| Proxy rewrites public prefix | Actual request-target reaching backend and cache key. | Testing only localhost URLs and concluding public behaves identically. |
 
-## 8. Khi thực sự phải cho phép matrix variables: cấu hình `StrictHttpFirewall`
+## 8. When matrix variables are truly required: configuring `StrictHttpFirewall`
 
-Spring Security hỗ trợ cấu hình một firewall cho phép semicolon. **Đây là một ngoại lệ bảo mật có tác động rộng**, không phải mẹo sửa 400 mặc định nên áp ở mọi dự án.
+Spring Security supports configuring a firewall that allows semicolons. **This is a broad-impact security exception**, not a default trick to fix 400 errors across every project.
 
-Ví dụ phù hợp các bản Spring Security Servlet 6.x/7.x dùng cấu hình Java:
+Example suitable for Spring Security Servlet 6.x/7.x using Java configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -408,31 +408,31 @@ class MatrixFirewallConfig {
     StrictHttpFirewall httpFirewall() {
         StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-        // Quyết định có chủ đích: cho phép URL có dấu semicolon.
+        // Intentional decision: allow URLs containing semicolons.
         firewall.setAllowSemicolon(true);
 
-        // Giữ nguyên các quy tắc strict khác.
+        // Preserve other strict rules.
         return firewall;
     }
 }
 ```
 
-Spring Security Reference mô tả cách export `StrictHttpFirewall` như bean để cấu hình này có hiệu lực. Tùy kiến trúc ứng dụng, một `WebSecurityCustomizer` cũng có thể thiết lập firewall cho `WebSecurity`; đừng tạo hai định nghĩa cạnh tranh. Hãy xác nhận bean được nạp trong runtime và `FilterChainProxy` thực sự đang dùng policy đó.
+Spring Security Reference describes exporting `StrictHttpFirewall` as a bean for this configuration to take effect. Depending on application architecture, a `WebSecurityCustomizer` can also set the firewall on `WebSecurity`; do not create two competing definitions. Confirm the bean is loaded at runtime and `FilterChainProxy` actually uses that policy.
 
-### 8.1. Vì sao phải cân nhắc thật kỹ?
+### 8.1. Why must this be weighed very carefully?
 
-`setAllowSemicolon(true)` không phải thuộc tính riêng một controller. Vì firewall tham gia **trước bước chọn security chain**, ngoại lệ có thể ảnh hưởng các URL khác trong cùng phạm vi quản lý bởi `FilterChainProxy`.
+`setAllowSemicolon(true)` is not a per-controller property. Because the firewall runs **before security chain selection**, the exception can affect other URLs within the same `FilterChainProxy` scope.
 
-Chẳng hạn, bạn chỉ muốn dùng matrix variables trên `/catalog/**` nhưng mở semicolon ở firewall sẽ khiến nhiều route khác cũng có thể được xem xét với semicolon. Khi đó, đường đi của `/admin/**`, `/api/**` và các servlet legacy cũng cần test.
+For instance, you may only want matrix variables on `/catalog/**`, yet opening semicolons at the firewall allows many other routes to be evaluated with semicolons too. Consequently, paths for `/admin/**`, `/api/**`, and legacy servlets must also be tested.
 
-Nếu chỉ một API cần matrix data, giải pháp ưu tiên là **chuyển dữ liệu sang query hoặc body** thay vì nới quy tắc toàn ứng dụng. Nếu bắt buộc, có thể cân nhắc tách deployment/ứng dụng hoặc thiết kế hạ tầng để giới hạn bề mặt ảnh hưởng, nhưng không tự tạo một firewall rule quá phức tạp khi chưa có threat model.
+If only one API needs matrix data, the preferred solution is **moving data to query parameters or request body** instead of relaxing application-wide rules. If unavoidable, consider isolating deployments/applications or designing infrastructure boundaries to limit exposure, without inventing overly complex firewall rules lacking a threat model.
 
-### 8.2. Không mở đồng thời nhiều quy tắc nguy hiểm
+### 8.2. Do not open multiple dangerous rules simultaneously
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// KHÔNG bật đồng loạt chỉ để URL bất thường trả 200.
+// DO NOT enable in bulk just to make abnormal URLs return 200.
 // firewall.setAllowSemicolon(true);
 // firewall.setAllowUrlEncodedSlash(true);
 // firewall.setAllowBackSlash(true);
@@ -440,21 +440,21 @@ StrictHttpFirewall firewall = new StrictHttpFirewall();
 // firewall.setUnsafeAllowAnyHttpMethod(true);
 ```
 
-Một tính năng matrix variables không tự yêu cầu cho phép encoded slash, backslash, double encoding hoặc mọi HTTP methods. Mỗi setter thêm một ranh giới trust khác và phải được đánh giá độc lập.
+A matrix variables feature does not require allowing encoded slashes, backslashes, double encoding, or all HTTP methods. Each setter introduces a separate trust boundary and must be evaluated independently.
 
-### 8.3. Đừng lạm dụng `permitAll` để chữa lỗi firewall
+### 8.3. Do not abuse `permitAll` to fix firewall errors
 
 ```java
-// Không sửa được RequestRejectedException do semicolon:
+// Cannot fix RequestRejectedException caused by semicolons:
 http.authorizeHttpRequests(auth ->
     auth.requestMatchers("/catalog/**").permitAll());
 ```
 
-`permitAll` chạy ở bước **authorization sau khi request đã được firewall chấp nhận và chain được chọn**. Nếu firewall chưa cho semicolon đi qua, rule trên không thể làm thay đổi quyết định đó.
+`permitAll` runs at the **authorization step after the request has been accepted by the firewall and a chain selected**. If the firewall has not allowed semicolons through, the rule above cannot change that decision.
 
-## 9. Ví dụ Servlet hoàn chỉnh cho một API catalog dùng matrix variables
+## 9. Complete Servlet example for a catalog API using matrix variables
 
-Ví dụ này dành cho **môi trường học tập/staging** có yêu cầu matrix variables thật. Không lấy nó làm khuyến nghị cho mọi ứng dụng.
+This example is for a **learning/staging environment** with a genuine matrix variables requirement. Do not treat it as a recommendation for all applications.
 
 ### 9.1. Controller
 
@@ -488,14 +488,14 @@ class CatalogMatrixController {
 }
 ```
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /catalog/shoes;color=red/items/42;rev=v2 HTTP/1.1
 Host: app.example.test
 ```
 
-Response JSON mong muốn khi MVC parser, firewall và security chain đều phù hợp:
+Expected JSON response when the MVC parser, firewall, and security chain all align:
 
 ```json
 {
@@ -506,9 +506,9 @@ Response JSON mong muốn khi MVC parser, firewall và security chain đều ph�
 }
 ```
 
-Nếu gọi `GET /catalog/shoes/items/42`, controller sử dụng các giá trị mặc định `color="all"` và `rev="latest"`. Đây là ví dụ trả dữ liệu để học cách binding, **không mô phỏng toàn bộ kiểm tra quyền với sản phẩm thật**.
+If calling `GET /catalog/shoes/items/42`, the controller uses default values `color="all"` and `rev="latest"`. This example returns data to study binding, **not to model complete permission checks for real products**.
 
-### 9.2. Security chain giữ nguyên lớp bảo vệ khác
+### 9.2. Security chain keeping other defense layers intact
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -530,45 +530,45 @@ class CatalogSecurityConfig {
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults());
 
-        // CSRF, security headers và các cấu hình khác vẫn giữ theo policy.
+        // CSRF, security headers, and other settings remain per policy.
         return http.build();
     }
 }
 ```
 
-Mục tiêu là minh họa **fallback bảo thủ**. Trong ứng dụng có login, POST, API token, CORS, CSRF hoặc session, cần tích hợp rule trên vào chain hiện hữu và không thay thế toàn bộ cấu hình production.
+The goal is illustrating a **conservative fallback**. In an application with login, POSTs, API tokens, CORS, CSRF, or sessions, integrate these rules into the existing chain rather than replacing the full production configuration.
 
-### 9.3. Vì sao không cho `;role=ADMIN` tự quyết định quyền?
+### 9.3. Why not let `;role=ADMIN` decide permissions?
 
-Giả sử client yêu cầu:
+Suppose a client requests:
 
 ```text
 /catalog/shoes;role=ADMIN/items/42
 ```
 
-`role=ADMIN` chỉ là chuỗi do client kiểm soát. Không được dùng nó để chuyển quyền truy cập hoặc thay thế principal được xác thực. Tương tự `;tenant=acme`, `;owner=other` hay `;internal=true` không phải bằng chứng tài khoản được phép truy cập tài nguyên tương ứng.
+`role=ADMIN` is simply a client-controlled string. Never use it to grant access privileges or replace the authenticated principal. Similarly, `;tenant=acme`, `;owner=other`, or `;internal=true` is not proof that the account may access the corresponding resource.
 
-Nếu matrix variables ảnh hưởng tới resource ID, service phải xác định resource thật, kiểm tra tenant/owner và quyết định quyền trên dữ liệu server-side.
+If matrix variables influence a resource ID, the service must resolve the real resource, verify tenant/owner, and decide authorization on server-side data.
 
-## 10. Lựa chọn khác: query parameters hoặc request body
+## 10. Alternatives: query parameters or request body
 
-Spring Security Javadoc khuyên cân nhắc **HTTP parameters** thay vì matrix variables trong nhiều trường hợp, do semicolon là nguồn rủi ro security matching.
+Spring Security Javadoc recommends considering **HTTP parameters** instead of matrix variables in many cases, because semicolons are a source of security matching risk.
 
-### 10.1. Filter sản phẩm bằng query parameters
+### 10.1. Filtering products with query parameters
 
-Thay vì:
+Instead of:
 
 ```http
 GET /catalog/shoes;color=red/items/42;rev=v2 HTTP/1.1
 ```
 
-có thể dùng:
+you can use:
 
 ```http
 GET /catalog/shoes/items/42?color=red&rev=v2 HTTP/1.1
 ```
 
-Controller thay thế — **không đăng ký đồng thời với cùng route của ví dụ trước**:
+Alternative controller — **do not register simultaneously on the exact same route as the previous example**:
 
 ```java
 import java.util.Map;
@@ -594,13 +594,13 @@ class CatalogQueryController {
 }
 ```
 
-**Ưu điểm:** không cần mở `setAllowSemicolon(true)` chỉ để truyền một bộ lọc. Query parameters được framework xử lý bằng API quen thuộc, và client/CDN thường có cách quản lý query cache key rõ ràng hơn.
+**Advantages:** no need to enable `setAllowSemicolon(true)` just to pass filters. Query parameters are handled with familiar framework APIs, and clients/CDNs usually have clearer query cache-key management.
 
-**Nhưng query không tự động an toàn.** Nó vẫn là dữ liệu client, có thể ảnh hưởng định danh resource/caching và phải validate/authorize. Nếu là thông tin nhạy cảm, query URL cũng không phải nơi thích hợp vì có thể xuất hiện trong logs, browser history và `Referer`.
+**Yet queries are not automatically safe.** They remain client input, can affect resource identity/caching, and must be validated/authorized. For sensitive information, query URLs are also unsuitable because they can appear in logs, browser history, and `Referer` headers.
 
-### 10.2. Request body cho thao tác phức tạp
+### 10.2. Request body for complex operations
 
-Một thao tác tìm kiếm có cấu trúc phức tạp, nhiều điều kiện filter, hoặc cập nhật dữ liệu có thể dùng body JSON với schema validation rõ ràng trên HTTP method thích hợp.
+A search with complex structure, multiple filter conditions, or data updates can use a JSON body with explicit schema validation on an appropriate HTTP method.
 
 ```json
 {
@@ -612,42 +612,42 @@ Một thao tác tìm kiếm có cấu trúc phức tạp, nhiều điều kiện
 }
 ```
 
-Đừng chuyển một request GET thành POST chỉ để né URL syntax mà không cân nhắc caching, idempotence, CSRF và ngữ nghĩa HTTP. Chọn protocol phù hợp với nghiệp vụ; ưu tiên một hợp đồng dễ validate và không phụ thuộc URL decoding mơ hồ.
+Do not turn a GET request into POST merely to dodge URL syntax without weighing caching, idempotence, CSRF, and HTTP semantics. Choose the protocol aligned with business semantics; prefer a contract that is easy to validate and independent of ambiguous URL decoding.
 
-### 10.3. Bảng lựa chọn
+### 10.3. Comparison table
 
-| Nhu cầu | Matrix variables | Query parameters | Body |
+| Need | Matrix variables | Query parameters | Body |
 | --- | --- | --- | --- |
-| Gắn thuộc tính cho một path segment cụ thể | Có thể diễn đạt trực tiếp | Cần truyền thêm định danh segment nếu cần | Có thể mô hình hóa tường minh |
-| Hỗ trợ mặc định không nới Servlet firewall | Thường không với `StrictHttpFirewall` mặc định | Có | Có |
-| Dễ kiểm soát CDN cache-key | Phải kiểm tra URI normalization theo edge | Thường có cấu hình query-key rõ ràng | Caching dựa body cần thiết kế riêng |
-| Dữ liệu phức tạp/nhiều field | Dễ trở nên khó đọc | Phù hợp mức vừa phải | Phù hợp hơn |
-| Dữ liệu nhạy cảm | Không nên đặt trong URL | Không nên đặt trong URL | Body giảm lộ qua URL, vẫn cần HTTPS/logging an toàn |
-| Rủi ro lệch servletPath/pathInfo | Cần đánh giá rất kỹ | Ít liên quan đến path segment | Không dùng path matrix syntax |
+| Attach attributes to a specific path segment | Expressible directly | Must pass segment identifier if needed | Can model explicitly |
+| Supported by default without relaxing Servlet firewall | Typically no with default `StrictHttpFirewall` | Yes | Yes |
+| Easy CDN cache-key control | Must check URI normalization at edge | Usually has explicit query-key settings | Body-based caching requires custom design |
+| Complex data/many fields | Quickly becomes hard to read | Suitable for moderate complexity | Better suited |
+| Sensitive data | Should not be placed in URL | Should not be placed in URL | Body avoids URL exposure; still needs HTTPS/safe logging |
+| Risk of `servletPath`/`pathInfo` divergence | Requires thorough evaluation | Minimally tied to path segments | Does not use path matrix syntax |
 
-## 11. `;jsessionid=...` và URL rewriting của Servlet session
+## 11. `;jsessionid=...` and Servlet session URL rewriting
 
-Một trường hợp semicolon lịch sử rất quan trọng:
+A very important historical semicolon case:
 
 ```text
 /cart;jsessionid=EXAMPLE_SESSION_ID
 ```
 
-Servlet URL rewriting có thể đưa session identifier vào URL khi cookie session không hoạt động và ứng dụng sử dụng `response.encodeURL(...)` hoặc các cơ chế tương đương.
+Servlet URL rewriting can embed a session identifier into the URL when session cookies do not work and the application uses `response.encodeURL(...)` or equivalent mechanisms.
 
-Đây **không phải matrix variable nghiệp vụ**. `jsessionid` liên quan session tracking. Cho phép nó cũng mở ra rủi ro lộ session ID qua:
+This is **not a business matrix variable**. `jsessionid` relates to session tracking. Allowing it also opens risks of exposing session IDs via:
 
-- Browser history, bookmark hoặc URL được copy.
-- Access logs của proxy/HTTP server.
-- Analytics hoặc monitoring ghi raw URL.
-- Một số tình huống referrer và chia sẻ liên kết.
-- Link được người dùng gửi cho người khác.
+- Browser history, bookmarks, or copied URLs.
+- Proxy/HTTP server access logs.
+- Analytics or monitoring recording raw URLs.
+- Certain referrer and link-sharing scenarios.
+- Links sent by a user to someone else.
 
-### 11.1. Ưu tiên session ID trong cookie
+### 11.1. Prefer session IDs in cookies
 
-Một ứng dụng hiện đại thường nên dùng session cookie với `Secure`, `HttpOnly` và `SameSite` theo nhu cầu, kết hợp HTTPS, session fixation protection, logout và giới hạn thời gian phiên.
+A modern application should normally use session cookies with `Secure`, `HttpOnly`, and `SameSite` as needed, combined with HTTPS, session fixation protection, logout, and session timeouts.
 
-Nếu không có nhu cầu URL rewriting, có thể yêu cầu chỉ dùng cookie session trong Servlet application. Ví dụ Spring Boot Servlet 3.x+:
+Without a need for URL rewriting, you can mandate cookie-only session tracking in a Servlet application. Spring Boot Servlet 3.x+ example:
 
 ```java
 import java.util.EnumSet;
@@ -668,17 +668,17 @@ class CookieOnlySessionConfig {
 }
 ```
 
-Ví dụ này dành cho Servlet stack; kiểm tra SessionTrackingMode với container/framework và các yêu cầu tương thích của hệ thống. Cookie-only session tracking **không thay** chính sách `Secure`, `HttpOnly`, `SameSite`, CSRF hoặc quản lý session fixation.
+This example is for the Servlet stack; verify `SessionTrackingMode` with your container/framework and system compatibility requirements. Cookie-only session tracking **does not replace** `Secure`, `HttpOnly`, `SameSite`, CSRF policies, or session fixation management.
 
-### 11.2. Không bật semicolon chỉ để `;jsessionid` sống lại
+### 11.2. Do not enable semicolons just to revive `;jsessionid`
 
-Nếu một ứng dụng cũ không đăng nhập được khi browser tắt cookie và team định mở `setAllowSemicolon(true)` để chấp nhận `;jsessionid`, hãy xem xét lại yêu cầu. **Cho phép session ID xuất hiện trong URL thường là một sự đánh đổi bảo mật không đáng có** với ứng dụng web hiện đại.
+If a legacy application fails to log in when a browser disables cookies and the team considers enabling `setAllowSemicolon(true)` to accept `;jsessionid`, revisit the requirement. **Allowing session IDs to appear in URLs is generally an unwarranted security trade-off** for modern web applications.
 
-Spring Security Javadoc cũng khuyên tránh đưa session ID hoặc dữ liệu nhạy cảm vào URL; thay vào đó, dùng cookie phù hợp và làm rõ browser support policy.
+Spring Security Javadoc also advises against placing session IDs or sensitive data in URLs; instead, use proper cookies and clarify browser support policies.
 
-## 12. Phân quyền: semicolon không được làm thay tài nguyên được bảo vệ
+## 12. Authorization: semicolons must not alter protected resources
 
-Xét các rule:
+Consider these rules:
 
 ```text
 /admin/**     → ROLE_ADMIN
@@ -687,51 +687,51 @@ Xét các rule:
 fallback      → denyAll
 ```
 
-Một URL có matrix parameters đặt ra hai câu hỏi độc lập:
+A URL with matrix parameters raises two independent questions:
 
-1. **Rule nào áp dụng cho đường dẫn được firewall/matcher hiểu?**
-2. **Handler cuối cùng chọn resource nào, và principal có quyền thao tác trên resource ấy không?**
+1. **Which rule applies to the path understood by the firewall/matcher?**
+2. **Which resource does the final handler select, and is the principal permitted to operate on that resource?**
 
-Thất bại ở câu 1 có thể dẫn tới sai security chain. Thất bại ở câu 2 có thể tạo lỗi object-level authorization ngay cả khi chain đúng.
+Failing question 1 can lead to the wrong security chain. Failing question 2 can create an object-level authorization flaw even when the chain is right.
 
-### 12.1. Một trường hợp dễ nhầm
+### 12.1. An easily mistaken case
 
 ```text
 /admin;view=summary/reports
 ```
 
-Không giả định `/admin;view=summary/reports` chắc chắn được một matcher cụ thể hiểu là `/admin/reports`. Cách xử lý phụ thuộc firewall, servlet mapping và implementation/version của matcher.
+Do not assume `/admin;view=summary/reports` is guaranteed to be understood by a specific matcher as `/admin/reports`. Handling depends on the firewall, servlet mapping, and matcher implementation/version.
 
-Khi bật semicolon, **viết integration tests** cho các route bảo mật như `/admin/**`, kể cả:
+When enabling semicolons, **write integration tests** for protected routes like `/admin/**`, including:
 
-- Người chưa đăng nhập.
-- Người đã đăng nhập nhưng không có role ADMIN.
-- Người có role ADMIN.
-- Những semicolon parameters ở segment đầu, cuối hoặc nhiều segment.
-- URL có prefix từ gateway hoặc context path.
-- Những dạng encoded semicolon nếu chính sách/system có thể gặp.
+- Unauthenticated users.
+- Authenticated users without the ADMIN role.
+- Users with the ADMIN role.
+- Semicolon parameters on the first segment, last segment, or multiple segments.
+- URLs with a gateway prefix or context path.
+- Encoded semicolon forms if the policy/system may encounter them.
 
-Không coi kết quả `200` với user ADMIN là đủ; phải có **negative tests** để chứng minh USER/anonymous không lọt qua.
+Do not treat a `200` for an ADMIN user as enough; include **negative tests** proving USER/anonymous cannot slip through.
 
-### 12.2. Có nhiều security chains càng cần cẩn thận
+### 12.2. Even more care is needed with multiple security chains
 
 ```mermaid
 flowchart TD
-    A[Request sau HttpFirewall] --> B{securityMatcher /admin/** khớp?}
-    B -->|Có| C[Chain ADMIN: role ADMIN]
-    B -->|Không| D{securityMatcher /catalog/** khớp?}
-    D -->|Có| E[Chain CATALOG: policy public]
-    D -->|Không| F[Fallback chain: denyAll]
+    A[Request after HttpFirewall] --> B{securityMatcher /admin/** matches?}
+    B -->|Yes| C[ADMIN chain: ADMIN role]
+    B -->|No| D{securityMatcher /catalog/** matches?}
+    D -->|Yes| E[CATALOG chain: public policy]
+    D -->|No| F[Fallback chain: denyAll]
 ```
 
-Nếu một application có nhiều chains, phải kiểm tra thứ tự, matcher của từng chain và fallback policy. Đừng để request sai đường dẫn được đưa vào một chain fallback `permitAll` chỉ vì pattern admin bỏ qua dấu semicolon.
+If an application has multiple chains, verify ordering, each chain's matcher, and the fallback policy. Never let a malformed-path request enter a `permitAll` fallback chain just because an admin pattern missed semicolons.
 
-### 12.3. Method-level và resource-level authorization
+### 12.3. Method-level and resource-level authorization
 
-Các rule URL là một lớp bảo vệ, không phải tất cả. Ví dụ một service đọc report theo ID vẫn nên kiểm tra ownership và role thực:
+URL rules are one defense layer, not everything. For example, a service reading a report by ID must still check ownership and actual roles:
 
 ```java
-// Pseudocode nghiệp vụ, không phải API Spring Security hoàn chỉnh.
+// Business pseudocode, not a complete Spring Security API.
 Report report = repository.findById(reportId)
     .orElseThrow(NotFoundException::new);
 
@@ -742,11 +742,11 @@ if (!reportAccessPolicy.canRead(authentication, report)) {
 return report;
 ```
 
-Dù matrix parameter `;tenant=acme` được parse chính xác, quyền vẫn phải dựa vào principal và tài nguyên thật của server. Với Spring Security có thể kết hợp method security, policy service hoặc authorization manager phù hợp.
+Even if a matrix parameter `;tenant=acme` is parsed accurately, permissions must still derive from the authenticated principal and real server-side resource. With Spring Security you can combine method security, policy services, or an appropriate authorization manager.
 
-## 13. Proxy/CDN và cache-key: matrix parameters ảnh hưởng tính nhất quán
+## 13. Proxy/CDN and cache keys: matrix parameters affect consistency
 
-Không phải request nào cũng đi trực tiếp từ browser đến Spring Security. Thực tế thường là:
+Not every request goes directly from the browser to Spring Security. In practice it is usually:
 
 ```text
 Browser -- HTTPS --> CDN / WAF / Ingress -- HTTP(S) --> Servlet container
@@ -755,55 +755,55 @@ Browser -- HTTPS --> CDN / WAF / Ingress -- HTTP(S) --> Servlet container
                                      Spring Security + MVC
 ```
 
-Các tầng có thể:
+Layers can:
 
-- Strip/giữ `;name=value` theo chính sách URL.
-- Normalize path, decode percent encoding hoặc thay public prefix.
-- Xây cache key với hoặc không có matrix parameter.
-- Thực hiện redirect canonical URL.
-- Trả `404`/`400` hoặc cache-hit **không gọi backend**.
+- Strip/preserve `;name=value` per URL policy.
+- Normalize paths, decode percent encoding, or change public prefixes.
+- Construct cache keys with or without matrix parameters.
+- Perform canonical URL redirects.
+- Return `404`/`400` or cache-hits **without calling the backend**.
 
 ### 13.1. Cache-key collision
 
-Nếu:
+If:
 
 ```text
 /catalog/shoes;color=red/items
 /catalog/shoes;color=blue/items
 ```
 
-thực sự trả nội dung khác nhau, nhưng CDN loại `;color=...` khi tạo cache key, hai URL có thể **bị coi là cùng một cache entry**. Điều này có thể làm người dùng nhận sai dữ liệu; nếu matrix parameter ảnh hưởng tenant hoặc thông tin cá nhân, hậu quả nghiêm trọng hơn.
+actually return different content, yet the CDN strips `;color=...` when building the cache key, both URLs may **collapse into the same cache entry**. That can serve users the wrong data; if matrix parameters influence tenant or personal data, consequences are severe.
 
-Đừng chỉ sửa Spring MVC parser rồi bỏ qua CDN cache key. Đặc tả rõ URL variants, caching policy, `Cache-Control` và phạm vi tài nguyên. `Vary` liên quan request header dimensions, **không tự bảo đảm CDN phân biệt hai URI path bị nó normalize về cùng cache key**.
+Do not fix only the Spring MVC parser while ignoring CDN cache keys. Explicitly specify URL variants, caching policy, `Cache-Control`, and resource scope. `Vary` governs request header dimensions and **does not automatically ensure a CDN separates two URI paths it normalizes to the same cache key**.
 
-### 13.2. Gateway rewrite và path parameters
+### 13.2. Gateway rewrites and path parameters
 
-Ví dụ:
+Example:
 
 ```text
 Public URL:  /portal/catalog/shoes;color=red/items/42
 Upstream:    /catalog/shoes;color=red/items/42
 ```
 
-Hoặc gateway có thể chuyển sai thành:
+Or the gateway might wrongly rewrite to:
 
 ```text
 Upstream:    /catalog/shoes/items/42
 ```
 
-Trong trường hợp thứ hai, backend không thể parse `color=red` dù `StrictHttpFirewall` đã cho phép semicolon. Khi gặp lỗi, cần phân biệt **URL không tới backend nguyên vẹn** với **MVC không parse được matrix variable**.
+In the second case, the backend cannot parse `color=red` even though `StrictHttpFirewall` allowed semicolons. When troubleshooting errors, distinguish **URL did not reach backend intact** from **MVC failed to parse matrix variable**.
 
-### 13.3. Không khẳng định mọi proxy giống nhau
+### 13.3. Do not claim all proxies behave identically
 
-Tomcat, Jetty, Undertow, NGINX, các ingress controller và CDN có version/setting khác nhau. Ngay cùng một loại container, các deployment khác nhau có thể xử lý semicolon khác do config hoặc connector.
+Tomcat, Jetty, Undertow, NGINX, ingress controllers, and CDNs vary by version and settings. Even within the same container type, different deployments may handle semicolons differently due to config or connectors.
 
-Đừng dựa vào câu “Tomcat luôn strip matrix” hoặc “CDN luôn giữ semicolon”. Bằng chứng phải đến từ **đúng request và đường truyền** trong môi trường được phép kiểm thử.
+Do not rely on claims like "Tomcat always strips matrix params" or "CDNs always preserve semicolons". Evidence must come from the **exact request and network path** in an authorized test environment.
 
-## 14. Unit test: chứng minh mặc định từ chối và ngoại lệ semicolon
+## 14. Unit testing: proving default rejection and the semicolon exception
 
-Unit test Spring Security `StrictHttpFirewall` giúp trả lời: **policy firewall có chấp nhận request object chứa semicolon này không?**. Nó không chứng minh Servlet container public cũng xử lý URL đó giống hệt.
+Spring Security `StrictHttpFirewall` unit tests help answer: **does the firewall policy accept this semicolon-containing request object?**. They do not prove the public Servlet container processes that URL identically.
 
-### 14.1. Test mặc định và cấu hình cho phép
+### 14.1. Testing default and permissive configuration
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -846,9 +846,9 @@ class SemicolonFirewallUnitTest {
 }
 ```
 
-Các test kỳ vọng behavior `StrictHttpFirewall` trong những version có `setAllowSemicolon`. Dùng `MockHttpServletRequest("GET", uri)` để tránh HTTP method trống bị từ chối trước khi test path. `reset()` được gọi theo hợp đồng `FirewalledRequest` khi dùng wrapper trực tiếp.
+These tests assume `StrictHttpFirewall` behavior in versions supporting `setAllowSemicolon`. Use `MockHttpServletRequest("GET", uri)` to prevent an empty HTTP method from being rejected before testing the path. `reset()` is called per the `FirewalledRequest` contract when using the wrapper directly.
 
-### 14.2. Cho phép semicolon không cho phép mọi URI khác
+### 14.2. Allowing semicolons does not permit every other URI
 
 ```java
 @Test
@@ -862,9 +862,9 @@ void allowingSemicolonDoesNotPermitEncodedSlash() {
 }
 ```
 
-Test này kiểm tra việc nới **một điều kiện** không mở toàn bộ encoded separators trong policy mặc định thông dụng. Với một container thật, request encoded slash có thể bị HTTP parser từ chối trước khi tới firewall; unit test chỉ đánh giá object mock đã dựng.
+This test verifies that relaxing **one condition** does not open all encoded separators under common default policies. With a real container, an encoded-slash request may be rejected by the HTTP parser before reaching the firewall; unit tests only evaluate the constructed mock object.
 
-### 14.3. Test path parameter gắn ở nhiều segment
+### 14.3. Testing path parameters on multiple segments
 
 ```java
 @Test
@@ -879,21 +879,21 @@ void semicolonInMoreThanOneSegmentCanBeAcceptedWhenEnabled() {
 }
 ```
 
-Test trên **không khẳng định MVC binding đúng**. Nó chỉ cho thấy tầng firewall đang không từ chối semicolon với input minh họa. Bước kế tiếp là MockMvc và HTTP server integration tests.
+The test above **does not confirm MVC binding works**. It only shows the firewall layer does not reject semicolons for the illustrative input. The next steps are MockMvc and real HTTP server integration tests.
 
-### 14.4. Không hardcode mọi rejection thành HTTP 400 trong unit test
+### 14.4. Do not hardcode every rejection as HTTP 400 in unit tests
 
-`RequestRejectedException` là một Java exception. Khi request đi qua `FilterChainProxy`, một `RequestRejectedHandler` có thể chuyển nó thành status lỗi như `400`; một cấu hình khác có thể xử lý khác. Servlet container hoặc reverse proxy còn có thể tự từ chối trước Spring Security.
+`RequestRejectedException` is a Java exception. When a request passes through `FilterChainProxy`, a `RequestRejectedHandler` may turn it into an error status like `400`; another configuration may handle it differently. The Servlet container or reverse proxy can also reject before Spring Security.
 
-Vì thế:
+Therefore:
 
-- `assertThrows(RequestRejectedException.class, ...)` kiểm tra **contract firewall**.
-- MockMvc kiểm tra **security chain + MVC trong test context**.
-- HTTP client kiểm tra **response thực mà client nhận**.
+- `assertThrows(RequestRejectedException.class, ...)` tests the **firewall contract**.
+- MockMvc tests **security chain + MVC in the test context**.
+- An HTTP client tests the **actual response the client receives**.
 
-## 15. MockMvc: kiểm tra matrix binding sau khi firewall đã được cấu hình
+## 15. MockMvc: verifying matrix binding after firewall configuration
 
-Giả sử `MatrixFirewallConfig`, `CatalogSecurityConfig` và `CatalogMatrixController` ở các mục trước được nạp vào **một ứng dụng mẫu Servlet** dùng MVC parsed patterns phù hợp.
+Suppose `MatrixFirewallConfig`, `CatalogSecurityConfig`, and `CatalogMatrixController` from earlier sections are loaded into **a sample Servlet application** using compatible MVC parsed patterns.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -936,157 +936,157 @@ class MatrixVariablesMvcIntegrationTest {
 }
 ```
 
-Test này kiểm tra nhiều điều hơn unit test firewall:
+This test checks more than a firewall unit test:
 
-1. Cấu hình semicolon đã được nạp và request qua security chain.
-2. Controller mapping cho `/catalog/{category}/items/{itemId}` khớp.
-3. `@PathVariable` và `@MatrixVariable` phân tách đúng.
-4. Security header mặc định `nosniff` vẫn có trong response theo chain hiện hành.
+1. Semicolon configuration is loaded and the request traverses the security chain.
+2. Controller mapping for `/catalog/{category}/items/{itemId}` matches.
+3. `@PathVariable` and `@MatrixVariable` separate cleanly.
+4. Default security header `nosniff` remains present in the response under the active chain.
 
-**Giới hạn:** MockMvc không mô phỏng HTTP parser của Tomcat/Jetty, gateway path rewrite hoặc CDN cache. Test chỉ pass với configuration/dependency tương ứng trong test context. Nếu dùng Spring Boot 4.x hoặc version test khác, package auto-config test có thể đã thay đổi; điều chỉnh imports theo dependency.
+**Limitation:** MockMvc does not simulate Tomcat/Jetty's HTTP parser, gateway path rewrites, or CDN caching. The test only passes with matching configurations/dependencies in the test context. If using Spring Boot 4.x or another test version, auto-config test packages may have changed; adjust imports according to your dependencies.
 
-### 15.1. Test với firewall mặc định nên để riêng
+### 15.1. Keep default-firewall tests separate
 
-Không đặt hai bean `StrictHttpFirewall` đối lập trong cùng Spring context rồi dự đoán bean nào được dùng. Tạo test context riêng cho cấu hình strict mặc định, hoặc unit test trực tiếp firewall như mục 14 để kiểm tra nhánh bị từ chối.
+Do not put two conflicting `StrictHttpFirewall` beans in the same Spring context and guess which one wins. Create a separate test context for the default strict configuration, or unit test the firewall directly as in section 14 to verify the rejection branch.
 
-Nếu test default security chain nhận `RequestRejectedException` thay vì một HTTP status, đừng thay firewall để làm `status().isBadRequest()` pass. Trước hết xác định handler xử lý rejection của version đang dùng.
+If a default security chain test throws `RequestRejectedException` instead of an HTTP status, do not change the firewall to make `status().isBadRequest()` pass. First identify the rejection handler used by your version.
 
-### 15.2. Một test 200 chưa chứng minh an toàn
+### 15.2. One 200 test does not prove safety
 
-Sau khi `/catalog/shoes;color=red/items/42` trả `200`, vẫn cần test:
+After `/catalog/shoes;color=red/items/42` returns `200`, still test:
 
-- Path mang semicolon ở route `/admin/**` **không bỏ qua role ADMIN**.
-- Các matrix variables không tự cấp role/tenant hoặc thay tài nguyên không được phép.
-- Query parameters và matrix parameters trùng tên có thứ tự ưu tiên rõ ràng theo nghiệp vụ.
-- POST/PUT/DELETE giữ CSRF và authorization đúng theo kiểu xác thực.
-- Cache/redirect behavior nhất quán sau gateway.
-- Không có CSP/CORS hoặc header security khác bị tắt để làm endpoint hoạt động.
+- Semicolon paths on `/admin/**` routes **do not bypass the ADMIN role**.
+- Matrix variables do not self-grant roles/tenants or swap unauthorized resources.
+- Query parameters and matrix parameters sharing names have clear business precedence.
+- POST/PUT/DELETE preserve CSRF and authorization matching the authentication type.
+- Cache/redirect behavior remains consistent behind the gateway.
+- No CSP/CORS or other security header was disabled to make the endpoint work.
 
-## 16. Kiểm thử phân quyền và nhiều security chains
+## 16. Testing authorization and multiple security chains
 
-Một hệ thống có thể dùng chain API và chain WEB với các matcher khác nhau. Khi semicolon được cho phép tại firewall, cần chứng minh **không có route nào rơi vào chain lỏng hơn** do khác biệt cách parse path.
+A system may use an API chain and a WEB chain with different matchers. Once semicolons are allowed at the firewall, prove **no route falls into a looser chain** due to path parsing differences.
 
-### 16.1. Ma trận kiểm thử bắt buộc nếu mở semicolon
+### 16.1. Mandatory test matrix if semicolons are opened
 
-| Request | Principal | Kỳ vọng bảo vệ |
+| Request | Principal | Protection expectation |
 | --- | --- | --- |
-| `GET /catalog/shoes;color=red/items/42` | Anonymous nếu catalog public | `200` và matrix binding đúng. |
-| `GET /catalog/shoes/items/42` | Anonymous | `200` với default values. |
-| `GET /admin/reports` | USER không có ADMIN | `403` hoặc response từ auth policy tương ứng. |
-| `GET /admin;mode=summary/reports` | USER không có ADMIN | Không được lộ report; status tùy matching/firewall nhưng không `200` trái quyền. |
-| `GET /admin/reports;format=pdf` | ADMIN | Có thể hoạt động nếu route được hỗ trợ; vẫn cần resource authorization. |
-| `GET /api/orders;tenant=other` | USER tenant hiện tại | Không được truy cập resource tenant khác chỉ vì matrix data. |
-| `OPTIONS /api/orders` | Browser CORS preflight | Không bị nhầm với vấn đề semicolon; kiểm tra CORS policy. |
-| `POST /cart;channel=web` | Session-cookie user | CSRF token vẫn phải hợp lệ. |
-| `GET /catalog/shoes%2Fmen/items/42` | Bất kỳ | Theo encoded slash policy; không nới thêm vì semicolon. |
-| `GET /catalog/shoes;color=red;role=ADMIN/items/42` | Anonymous | Không có đặc quyền nào từ `role=ADMIN`. |
+| `GET /catalog/shoes;color=red/items/42` | Anonymous if catalog is public | `200` with proper matrix binding. |
+| `GET /catalog/shoes/items/42` | Anonymous | `200` with default values. |
+| `GET /admin/reports` | USER without ADMIN | `403` or corresponding auth policy response. |
+| `GET /admin;mode=summary/reports` | USER without ADMIN | Must not leak report; status per matching/firewall, never unauthorized `200`. |
+| `GET /admin/reports;format=pdf` | ADMIN | May work if route supported; still needs resource authorization. |
+| `GET /api/orders;tenant=other` | USER of current tenant | Must not access another tenant's resource via matrix data. |
+| `OPTIONS /api/orders` | Browser CORS preflight | Must not be confused with semicolon issues; check CORS policy. |
+| `POST /cart;channel=web` | Session-cookie user | CSRF token must still be valid. |
+| `GET /catalog/shoes%2Fmen/items/42` | Any | Follows encoded slash policy; do not relax further for semicolons. |
+| `GET /catalog/shoes;color=red;role=ADMIN/items/42` | Anonymous | No privilege gained from `role=ADMIN`. |
 
-Đây là **ma trận mục tiêu**, không phải khẳng định mọi URL với semicolon đều được controller hỗ trợ. Nếu route không được thiết kế, trả `404` hoặc từ chối an toàn là bình thường.
+This is a **target matrix**, not a claim that every semicolon URL is supported by controllers. If a route is not designed, returning `404` or rejecting safely is normal.
 
-### 16.2. Khi matcher dùng path khác MVC router
+### 16.2. When matchers use a different path than the MVC router
 
-Trong một số phiên bản, security matcher dựa trên `PathPattern`; một ứng dụng cũ có thể còn dùng `AntPathRequestMatcher` hoặc `MvcRequestMatcher`. Các implementation không có hợp đồng chung cho mọi dạng URL kỳ lạ.
+In some versions, security matchers rely on `PathPattern`; an older app might still use `AntPathRequestMatcher` or `MvcRequestMatcher`. Implementations do not share one universal contract across all odd URL forms.
 
-Một phương pháp an toàn:
+A safe approach:
 
-1. Xác định matcher thực ở runtime.
-2. Dùng chính HTTP request qua container để thử.
-3. Kiểm tra chain/matcher nào khớp, không chỉ status.
-4. Kiểm tra controller nào nhận request.
-5. Kiểm tra principal có quyền với **resource thực sự**.
-6. Đặt fallback authorization bảo thủ, tránh `anyRequest().permitAll()`.
-7. Duy trì tests khi nâng Spring Security hoặc đổi MVC matching strategy.
+1. Identify the actual matcher at runtime.
+2. Test with real HTTP requests through the container.
+3. Verify which chain/matcher matched, not only the status.
+4. Verify which controller received the request.
+5. Verify the principal has permission on the **actual resource**.
+6. Configure a conservative authorization fallback, avoiding `anyRequest().permitAll()`.
+7. Maintain tests when upgrading Spring Security or changing MVC matching strategies.
 
-### 16.3. Tránh pattern check tự viết theo string prefix
+### 16.3. Avoid hand-written string-prefix pattern checks
 
 ```java
-// Không dùng để cấp quyền cho tài nguyên nhạy cảm.
+// Do not use to grant access to sensitive resources.
 boolean apparentlyPublic =
     request.getRequestURI().startsWith("/public/");
 ```
 
-Code này không tính contextPath, semicolon, pathInfo, proxy prefix, encoded segments hoặc khác biệt normalization. Hãy dùng framework matcher theo semantics chính xác, và thêm method/resource-level authorization.
+This code ignores `contextPath`, semicolons, `pathInfo`, proxy prefixes, encoded segments, and normalization differences. Use framework matchers with exact semantics, and add method/resource-level authorization.
 
-## 17. Trường hợp bị nhầm với CORS, CSRF và response security headers
+## 17. Cases confused with CORS, CSRF, and response security headers
 
 ### 17.1. CORS preflight
 
-Browser có thể gửi `OPTIONS` cho API cross-origin. Một lỗi CORS có thể xuất phát từ `Origin` không nằm trong allowlist, credentials, method, request headers, hoặc preflight bị authentication xử lý sai.
+Browsers can send `OPTIONS` for cross-origin APIs. A CORS failure can stem from an `Origin` outside the allowlist, credentials, method, request headers, or preflight mishandled by authentication.
 
-Một request có semicolon bị `StrictHttpFirewall` từ chối **trước** CORS processor là vấn đề khác. Đừng thêm `Access-Control-Allow-Origin: *` để vượt firewall, nhất là khi request dùng credentials.
+A semicolon request rejected by `StrictHttpFirewall` **before** the CORS processor is a separate issue. Never add `Access-Control-Allow-Origin: *` to bypass a firewall, especially when requests carry credentials.
 
-### 17.2. CSRF trên request dùng cookie session
+### 17.2. CSRF on requests using cookie sessions
 
-Nếu POST `/cart;channel=web` được firewall cho qua nhưng thiếu CSRF token, Spring Security có thể trả `403`. Đây có thể là hành vi **đúng** của `CsrfFilter`.
+If POST `/cart;channel=web` passes the firewall yet lacks a CSRF token, Spring Security may return `403`. This may be the **correct** behavior of `CsrfFilter`.
 
-Không tắt CSRF chỉ để chứng minh matrix variable được binding. Hãy thử với token hợp lệ, ví dụ trong MockMvc dùng `csrf()` từ `spring-security-test`, và kiểm tra cả ca thiếu token.
+Do not disable CSRF just to prove matrix variables bind. Test with a valid token, for instance using `csrf()` from `spring-security-test` in MockMvc, and also test the missing-token case.
 
-### 17.3. CSP/HSTS/XFO không thay URL authorization
+### 17.3. CSP/HSTS/XFO do not replace URL authorization
 
-CSP, `X-Frame-Options`, HSTS và `X-Content-Type-Options` là **response-side defenses**. Chúng không ngăn việc một URL mơ hồ chọn nhầm chain hay đọc nhầm resource. Một response có đầy đủ security headers vẫn có thể bị lộ dữ liệu nếu authorization sai.
+CSP, `X-Frame-Options`, HSTS, and `X-Content-Type-Options` are **response-side defenses**. They do not prevent an ambiguous URL from selecting the wrong chain or reading the wrong resource. A response with complete security headers can still leak data if authorization is wrong.
 
-Ngược lại, request bị firewall từ chối rất sớm có thể không đi qua `HeaderWriterFilter` nên response `400` có thể thiếu một số header mặc định. Để đánh giá bảo vệ trình duyệt trên error pages public, xác định **tầng tạo response** và policy của proxy/container.
+Conversely, a request rejected very early by the firewall may not pass through `HeaderWriterFilter`, so a `400` response may lack certain default headers. To evaluate browser protection on public error pages, identify the **response-emitting layer** and the proxy/container policy.
 
-## 18. Quan sát request thật qua Servlet container và proxy
+## 18. Observing real requests through a Servlet container and proxy
 
-### 18.1. Một phép thử HTTP đơn giản
+### 18.1. A simple HTTP check
 
-Với staging thuộc quyền thử nghiệm:
+On staging you are authorized to test:
 
 ```bash
-# URL canonical, không có matrix data:
+# Canonical URL, without matrix data:
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/catalog/shoes/items/42'
 
-# URL có matrix variables, chỉ khi đã phê duyệt thử:
+# URL with matrix variables, only when authorized to test:
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/catalog/shoes;color=red/items/42;rev=v2'
 ```
 
-Trên PowerShell, dùng `curl.exe` và `-o NUL` thay cho `/dev/null`. Không gửi tài khoản/cookie/token production vào command dùng để chia sẻ kết quả.
+On PowerShell, use `curl.exe` and `-o NUL` instead of `/dev/null`. Never put production accounts/cookies/tokens into commands used to share results.
 
-Các phép thử phải được thực hiện **có kiểm soát**, không gửi tập lớn URL bất thường tới hệ thống bên thứ ba hoặc production nếu chưa được phép.
+Tests must be run **in a controlled manner**, without sending large batches of abnormal URLs to third-party systems or production without authorization.
 
-### 18.2. So public và backend direct
+### 18.2. Comparing public vs. direct backend
 
 ```bash
-# Public HTTPS qua gateway/CDN:
+# Public HTTPS through gateway/CDN:
 curl -sS -D - -o /dev/null \
   'https://staging.example.test/catalog/shoes;color=red/items/42'
 
-# Backend direct nếu được phép và route tương ứng:
+# Direct backend if permitted and route matches:
 curl -sS -D - -o /dev/null \
   'http://127.0.0.1:8080/catalog/shoes;color=red/items/42'
 ```
 
-Khi so, cần giữ cùng method/path, hostname/context path, thời điểm deploy và authentication. Nếu gateway strip prefix, backend path khác public path có thể **đúng theo thiết kế**; phải so theo mapping thực.
+When comparing, keep the same method/path, hostname/context path, deploy version, and authentication. If the gateway strips a prefix, a backend path differing from the public path may be **by design**; compare against actual mappings.
 
-Nếu backend direct trả JSON có `color=red` nhưng public trả mặc định `all`, tập trung vào gateway rewrite hoặc cache behavior trước khi thay `@MatrixVariable`.
+If direct backend returns JSON with `color=red` while public returns default `all`, focus on gateway rewrites or cache behavior before modifying `@MatrixVariable`.
 
-### 18.3. Khác biệt giữa 400, 403 và 404
+### 18.3. Distinguishing 400, 403, and 404
 
-| Status/triệu chứng | Nguyên nhân cần phân biệt |
+| Status/symptom | Cause to distinguish |
 | --- | --- |
-| `RequestRejectedException` trong backend log | Spring Security firewall từ chối; semicolon có thể bị cấm. |
-| Public `400` nhưng không có backend log | Gateway/Servlet connector có thể từ chối trước firewall. |
-| `404` | Handler mapping không khớp, path parameter bị strip hoặc route rewrite sai. |
-| `401` | Authentication entry point; không mặc định là firewall. |
-| `403` | Authorization hoặc CSRF, có thể là policy đúng. |
-| `200` nhưng matrix value mất | MVC path parser, proxy rewrite hoặc controller mapping không như dự kiến. |
-| `200` với dữ liệu sai tài khoản | Resource authorization hoặc cache key; cần xử lý ngay như lỗi bảo mật. |
-| `502/503` | Edge/upstream lỗi, không liên quan trực tiếp tới matrix parsing. |
+| `RequestRejectedException` in backend log | Spring Security firewall rejected; semicolons may be disallowed. |
+| Public `400` without backend log | Gateway/Servlet connector may have rejected before the firewall. |
+| `404` | Handler mapping mismatch, stripped path parameter, or wrong route rewrite. |
+| `401` | Authentication entry point; not firewall by default. |
+| `403` | Authorization or CSRF, possibly correct policy enforcement. |
+| `200` yet matrix value lost | MVC path parser, proxy rewrite, or controller mapping behaved unexpectedly. |
+| `200` with another account's data | Resource authorization or cache key; treat immediately as a security bug. |
+| `502/503` | Edge/upstream error, not directly tied to matrix parsing. |
 
-### 18.4. Logging và dấu vết
+### 18.4. Logging and traces
 
-Nếu cần debug, ghi nhận request ID, path được escape ở các hop, servlet container version, selected security chain, parser strategy và HTTP status. Tránh log raw session ID, `Authorization`, Cookie hoặc query nhạy cảm.
+When debugging, record request ID, escaped path across hops, servlet container version, selected security chain, parser strategy, and HTTP status. Avoid logging raw session IDs, `Authorization`, Cookies, or sensitive queries.
 
-Một endpoint test hiển thị `getRequestURI()`, `getServletPath()`, `getPathInfo()` có thể hữu ích trên staging, nhưng không mở công khai nếu URI có thể chứa thông tin nhạy cảm.
+A test endpoint displaying `getRequestURI()`, `getServletPath()`, and `getPathInfo()` can help on staging, yet never expose it publicly if URIs may carry sensitive data.
 
-## 19. Reactive/WebFlux: có firewall tương ứng nhưng không phải Servlet `HttpFirewall`
+## 19. Reactive/WebFlux: has an equivalent firewall, yet is not Servlet `HttpFirewall`
 
-Module **SPRING_SECURITY_HTTP_PROTECTION** dạy cả Servlet lẫn Reactive. Tuy bài tập trung vào Servlet, cần biết WebFlux **có cơ chế firewall riêng** trong Spring Security hiện đại.
+The **SPRING_SECURITY_HTTP_PROTECTION** module teaches both Servlet and Reactive. Although this lesson focuses on Servlet, note that WebFlux **has its own firewall mechanism** in modern Spring Security.
 
-| Thành phần | Servlet | Reactive/WebFlux |
+| Component | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
 | Chain manager | `FilterChainProxy` | `WebFilterChainProxy` |
@@ -1095,11 +1095,11 @@ Module **SPRING_SECURITY_HTTP_PROTECTION** dạy cả Servlet lẫn Reactive. Tu
 | Rejection exception | `RequestRejectedException` | `ServerExchangeRejectedException` |
 | Chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Header writer | `HeaderWriter` | `ServerHttpHeadersWriter` |
-| Test | MockMvc, Servlet container | WebTestClient, Reactive HTTP server |
+| Testing | MockMvc, Servlet container | WebTestClient, Reactive HTTP server |
 
-Không đăng ký `StrictHttpFirewall` Servlet rồi kỳ vọng nó bảo vệ Reactive `ServerWebExchangeMatcher`. Đối với WebFlux, Spring Security Reference mô tả `StrictServerWebExchangeFirewall#setAllowSemicolon(true)` như ngoại lệ tương ứng **nếu thật sự cần matrix variables**. Tuy vậy, cấu hình Reactive và kiểm thử WebFlux phải được thực hiện riêng, với cùng nguyên tắc threat model và không nới rules bừa bãi.
+Do not register Servlet `StrictHttpFirewall` expecting it to protect Reactive `ServerWebExchangeMatcher`. For WebFlux, the Spring Security Reference documents `StrictServerWebExchangeFirewall#setAllowSemicolon(true)` as the corresponding exception **if matrix variables are genuinely needed**. However, Reactive configuration and WebFlux testing must be done separately, following the same threat modeling principles and avoiding indiscriminate rule relaxation.
 
-Ví dụ khái niệm Reactive:
+Reactive conceptual example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1112,129 +1112,129 @@ class ReactiveMatrixFirewallConfig {
     @Bean
     StrictServerWebExchangeFirewall reactiveFirewall() {
         var firewall = new StrictServerWebExchangeFirewall();
-        // Chỉ cân nhắc sau đánh giá bảo mật của Reactive service.
+        // Consider only after a security review of the Reactive service.
         firewall.setAllowSemicolon(true);
         return firewall;
     }
 }
 ```
 
-Không dùng đồng thời config Servlet và Reactive trong một application context để “phòng vệ gấp đôi”. Với WebFlux, cần kiểm thử route matching trên WebTestClient và Reactive server thật.
+Never place both Servlet and Reactive configs in one application context for "double protection". For WebFlux, test route matching on WebTestClient and a real Reactive server.
 
-## 20. Bảng chẩn đoán nhanh
+## 20. Quick diagnostic table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước xử lý |
+| Symptom | Possible cause | Next step |
 | --- | --- | --- |
-| `@MatrixVariable` có trong controller nhưng request `;` lỗi | `StrictHttpFirewall` mặc định từ chối | Cân nhắc thay API sang query/body; chỉ mở semicolon khi có review. |
-| Thêm `permitAll` vẫn lỗi `RequestRejectedException` | Firewall trước security chain | Không sửa authorization để chữa rejection. |
-| MockMvc pass, staging `400` | Container/gateway từ chối path | So HTTP parser, proxy URI và firewall logs. |
-| Firewall đã allow, controller trả `404` | MVC parser/mapping không hỗ trợ URL đó | Kiểm tra `PathPatternParser` và route URI template. |
-| Controller trả `200` nhưng `@MatrixVariable` null/default | Semicolon bị strip hoặc mapping không bind đúng | So raw URI, servlet path, MVC strategy và pathVar. |
-| Hai segment cùng `q` cho giá trị lẫn nhau | Thiếu `pathVar` disambiguation | Chỉ rõ segment chứa matrix variable. |
-| Sau bật semicolon, route admin bị truy cập sai | Path interpretation mismatch hoặc fallback auth quá rộng | Kiểm tra chain/matcher, authorization và resource-level security. |
-| `;jsessionid` xuất hiện trong URL | URL-based session tracking | Chuyển sang cookie-only nếu không có yêu cầu hợp lệ. |
-| CDN trả dữ liệu theo màu sai | CDN cache key bỏ/normalize matrix param | Thiết kế cache key, invalidation và public/private caching. |
-| URL có `%3B` vẫn bị từ chối | Encoded semicolon được xử lý khác hoặc strict policy khác | Xem connector/proxy và version; không mở thêm encoding vô tội vạ. |
-| JSON có `color=red` nhưng app mở sai sản phẩm | Resource selection/authorization không dựa canonical ID | Validate resource ID, tenant và quyền tại service. |
-| POST có matrix parameter trả `403` | CSRF token hoặc authorization | Test csrf/auth; không tắt CSRF. |
-| Browser báo CORS error với URL semicolon | Preflight hoặc rejected request | Đọc OPTIONS và actual response; xác định đúng lớp chặn. |
-| HSTS/CSP thiếu chỉ ở `400` gateway | Error do edge tạo trước backend | Bảo đảm policy response lỗi ở tầng có thể tạo lỗi. |
-| Legacy MVC dùng `UrlPathHelper` không thấy effect | Parsed patterns đã bật | Xác định MVC matching strategy và phiên bản. |
-| WebFlux bean `StrictHttpFirewall` không có tác dụng | Sai stack | Dùng `StrictServerWebExchangeFirewall`/Reactive config phù hợp. |
+| `@MatrixVariable` is on controller yet `;` request errors | Default `StrictHttpFirewall` rejects | Consider changing API to query/body; open semicolons only after review. |
+| Adding `permitAll` still causes `RequestRejectedException` | Firewall runs before security chain | Do not edit authorization to fix rejections. |
+| MockMvc passes, staging returns `400` | Container/gateway rejects path | Compare HTTP parser, proxy URI, and firewall logs. |
+| Firewall allows, controller returns `404` | MVC parser/mapping does not support that URL | Check `PathPatternParser` and route URI template. |
+| Controller returns `200` yet `@MatrixVariable` is null/default | Semicolon stripped or mapping did not bind | Compare raw URI, servlet path, MVC strategy, and pathVar. |
+| Two segments with `q` mix up values | Missing `pathVar` disambiguation | Specify which segment holds each matrix variable. |
+| After enabling semicolons, admin route accessed wrongly | Path interpretation mismatch or overly broad auth fallback | Inspect chain/matcher, authorization, and resource-level security. |
+| `;jsessionid` appears in URLs | URL-based session tracking | Switch to cookie-only unless there is a valid requirement. |
+| CDN serves wrong color's data | CDN cache key strips/normalizes matrix params | Design cache keys, invalidation, and public/private caching. |
+| URL with `%3B` is still rejected | Encoded semicolon handled differently or strict policy differs | Check connector/proxy and version; do not blindly open more encodings. |
+| JSON has `color=red` yet app opens wrong product | Resource selection/authorization not based on canonical ID | Validate resource ID, tenant, and permissions in service. |
+| POST with matrix parameter returns `403` | CSRF token or authorization | Test csrf/auth; do not disable CSRF. |
+| Browser reports CORS error on semicolon URL | Preflight or rejected request | Inspect OPTIONS and actual response; identify the blocking layer. |
+| HSTS/CSP missing only on gateway `400` | Edge emitted error before backend | Ensure error response policy at the layer capable of generating errors. |
+| Legacy MVC `UrlPathHelper` shows no effect | Parsed patterns are enabled | Identify MVC matching strategy and version. |
+| WebFlux `StrictHttpFirewall` bean has no effect | Wrong stack | Use `StrictServerWebExchangeFirewall`/appropriate Reactive config. |
 
-### Quy trình xử lý bảy bước
+### Seven-step resolution process
 
-1. **Mô tả URL và nghiệp vụ:** semicolon có thực sự cần để biểu diễn dữ liệu không?
-2. **Xác định layer từ chối:** gateway, Servlet connector, `StrictHttpFirewall` hay MVC handler.
-3. **Xác định URI thực:** public URL, upstream path, `requestURI`, `servletPath` và `pathInfo` trong môi trường test.
-4. **Xác định MVC parser và binding:** `PathPatternParser`, legacy matcher, URI template, `@MatrixVariable(pathVar=...)`.
-5. **Xác định security matcher/chain:** selected chain, fallback, CSRF/auth/authorization và resource identity.
-6. **Chọn giải pháp ít rủi ro nhất:** query/body/opaque ID trước, ngoại lệ firewall sau khi review.
-7. **Chạy regression từ unit → MockMvc/WebTestClient → HTTP server → public edge**, gồm test âm tính và caching.
+1. **Describe the URL and business case:** are semicolons truly needed to represent data?
+2. **Identify the rejecting layer:** gateway, Servlet connector, `StrictHttpFirewall`, or MVC handler.
+3. **Identify the actual URIs:** public URL, upstream path, `requestURI`, `servletPath`, and `pathInfo` in test environment.
+4. **Identify MVC parser and binding:** `PathPatternParser`, legacy matcher, URI template, `@MatrixVariable(pathVar=...)`.
+5. **Identify security matcher/chain:** selected chain, fallback, CSRF/auth/authorization, and resource identity.
+6. **Pick the lowest-risk solution:** query/body/opaque ID first, firewall exception only after review.
+7. **Run regressions from unit → MockMvc/WebTestClient → HTTP server → public edge**, including negative tests and caching.
 
-## 21. Bài tập tình huống
+## 21. Practice exercises
 
-### Bài A — Matrix variables bị từ chối ở firewall
+### Exercise A — Matrix variables rejected at the firewall
 
-Ứng dụng có `@GetMapping("/pets/{petId}")` và `@MatrixVariable("q")`, client gửi `/pets/42;q=11`, log xuất hiện `RequestRejectedException`.
+The application has `@GetMapping("/pets/{petId}")` and `@MatrixVariable("q")`; client sends `/pets/42;q=11`; logs show `RequestRejectedException`.
 
-**Đáp án định hướng:** controller có khả năng đọc matrix variable không có nghĩa firewall cho phép request tới controller. Giữ strict nếu có thể chuyển `q` sang query; nếu bắt buộc matrix, cần review và cấu hình `setAllowSemicolon(true)`, test end-to-end.
+**Guided answer:** a controller being able to read matrix variables does not mean the firewall allows requests through to the controller. Keep strict if `q` can move to query; if matrix is mandatory, run a review, configure `setAllowSemicolon(true)`, and test end-to-end.
 
-### Bài B — Hai giá trị cùng tên
+### Exercise B — Two values with the same name
 
-`GET /owners/42;q=11/pets/21;q=22`, controller chỉ khai báo `@MatrixVariable int q`.
+`GET /owners/42;q=11/pets/21;q=22`, controller only declares `@MatrixVariable int q`.
 
-**Đáp án:** khi tên xuất hiện ở nhiều segments, dùng `@MatrixVariable(name="q", pathVar="ownerId")` và `pathVar="petId"` để chọn đúng nguồn.
+**Answer:** when a name appears in multiple segments, use `@MatrixVariable(name="q", pathVar="ownerId")` and `pathVar="petId"` to select the right source.
 
-### Bài C — Semicolon nằm trong query
+### Exercise C — Semicolon inside the query
 
-Client gửi `GET /cars/42?sort=name;desc`. Team muốn bật firewall `setAllowSemicolon(true)`.
+Client sends `GET /cars/42?sort=name;desc`. Team wants to enable firewall `setAllowSemicolon(true)`.
 
-**Đáp án:** xác định vị trí `;` và query parser; đây không phải matrix parameter trong path segment. Ưu tiên query syntax rõ ràng thay vì nới policy path không liên quan.
+**Answer:** inspect the `;` position and query parser; this is not a matrix parameter in a path segment. Prefer clean query syntax instead of relaxing unrelated path policies.
 
-### Bài D — Session ID trong URL
+### Exercise D — Session ID in the URL
 
-Một ứng dụng cũ dùng `/cart;jsessionid=...` và không hỗ trợ cookie session.
+A legacy app uses `/cart;jsessionid=...` and does not support cookie sessions.
 
-**Đáp án:** tránh để session ID trong URL vì có thể lộ qua log/history/chia sẻ. Cân nhắc cookie-only session tracking với thuộc tính bảo mật phù hợp; không mặc định nới semicolon chỉ để duy trì URL rewriting.
+**Answer:** avoid putting session IDs in URLs because they leak via logs/history/sharing. Consider cookie-only session tracking with appropriate security attributes; do not relax semicolons by default just to keep URL rewriting alive.
 
-### Bài E — Cache-key không phân biệt màu
+### Exercise E — Cache key fails to distinguish colors
 
-Hai request `/catalog/shoes;color=red` và `/catalog/shoes;color=blue` trả kết quả khác nhưng CDN tạo cùng cache key.
+Two requests `/catalog/shoes;color=red` and `/catalog/shoes;color=blue` return different results yet the CDN generates the same cache key.
 
-**Đáp án:** lỗi ở tầng cache normalization; phải thiết kế cache key/headers, không chỉ sửa controller. Nếu dữ liệu phụ thuộc user/tenant, ngăn shared caching sai.
+**Answer:** the bug is at the cache normalization layer; fix cache keys/headers, not just the controller. If data is user/tenant-specific, prevent wrong shared caching.
 
-### Bài F — Bật semicolon làm chain admin thay đổi
+### Exercise F — Enabling semicolons changes the admin chain
 
-Sau khi nới firewall, request `/admin;v=1/reports` không còn bị reject nhưng vào chain fallback cho phép rộng.
+After relaxing the firewall, `/admin;v=1/reports` is no longer rejected yet enters a broadly permissive fallback chain.
 
-**Đáp án:** đây là rủi ro nghiêm trọng. Cần xác định matcher runtime và các giá trị path thực, thiết kế deny-by-default và test USER/anonymous trên mọi biến thể; không coi `200` là thành công.
+**Answer:** this is a severe risk. Identify the runtime matcher and actual path values, design deny-by-default, and test USER/anonymous across all variants; never treat `200` as success.
 
-### Bài G — MVC dùng legacy string matching
+### Exercise G — MVC uses legacy string matching
 
-Firewall đã cho phép semicolon, nhưng `@MatrixVariable` không có giá trị trên một ứng dụng cũ dùng Ant-based path mapping.
+The firewall already permits semicolons, yet `@MatrixVariable` has no value in an older app using Ant-based path mapping.
 
-**Đáp án:** xác định MVC parser; với legacy matching có thể cần điều chỉnh `UrlPathHelper.removeSemicolonContent` theo tài liệu đúng version. Không áp cấu hình đó mù quáng lên PathPattern parsed matching.
+**Answer:** check the MVC parser; with legacy matching you may need to adjust `UrlPathHelper.removeSemicolonContent` per the exact version's docs. Do not apply that config blindly to PathPattern parsed matching.
 
-### Bài H — `%2F` và `;` xuất hiện chung
+### Exercise H — `%2F` and `;` appear together
 
-Một URL `/files/a%2Fb;color=red` vẫn bị từ chối khi `setAllowSemicolon(true)` đã bật.
+A URL `/files/a%2Fb;color=red` is still rejected when `setAllowSemicolon(true)` is enabled.
 
-**Đáp án:** encoded slash là rule khác; một ngoại lệ semicolon không làm encoded slash tự hợp lệ. Ưu tiên thiết kế lại resource ID, không mở nhiều setter theo kiểu thử-sai.
+**Answer:** encoded slash is a separate rule; a semicolon exception does not make encoded slashes valid. Prefer redesigning the resource ID rather than enabling multiple setters via trial-and-error.
 
-### Bài I — CSRF và matrix variable
+### Exercise I — CSRF and matrix variable
 
-`POST /cart;channel=web` được firewall chấp nhận nhưng trả `403` khi dùng cookie session.
+`POST /cart;channel=web` is accepted by the firewall yet returns `403` when using a cookie session.
 
-**Đáp án:** request đã qua firewall nhưng còn cần CSRF token/authorization. Dùng test với token đúng, không tắt CSRF để “chữa” lỗi matrix.
+**Answer:** the request passed the firewall yet still needs a CSRF token/authorization. Test with a valid token rather than disabling CSRF to "fix" matrix errors.
 
-### Bài J — WebFlux cần matrix variable
+### Exercise J — WebFlux needs matrix variables
 
-Một ứng dụng WebFlux đăng ký bean `StrictHttpFirewall` Servlet nhưng request vẫn bị Reactive firewall từ chối.
+A WebFlux app registers a Servlet `StrictHttpFirewall` bean yet requests are still rejected by the Reactive firewall.
 
-**Đáp án:** WebFlux có `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall`, cấu hình đúng stack và chỉ bật semicolon sau security review.
+**Answer:** WebFlux uses `ServerWebExchangeFirewall`/`StrictServerWebExchangeFirewall`; configure the right stack and enable semicolons only after a security review.
 
-## 22. Checklist production
+## 22. Production checklist
 
-1. **Biết semicolon nằm ở path segment hay query.** Không nhầm `@MatrixVariable` với `@RequestParam`.
-2. **Giữ `StrictHttpFirewall` mặc định khi không thật sự cần matrix variables.**
-3. **Ưu tiên query/body hoặc ID không chứa path syntax đặc biệt** thay vì nới toàn bộ firewall.
-4. **Nếu cần matrix, thiết kế URL grammar rõ ràng** và chọn `@GetMapping` với URI placeholders.
-5. **Dùng `pathVar` khi tên matrix variable xuất hiện ở nhiều segments.**
-6. **Kiểm tra MVC parsing strategy**: `PathPatternParser` khác legacy string/`UrlPathHelper`.
-7. **Hiểu `setAllowSemicolon(true)` có thể ảnh hưởng nhiều routes/chains**, không chỉ một controller.
-8. **Không bật thêm encoded slash/backslash/percent hoặc unsafe methods** chỉ để làm URL hoạt động.
-9. **Viết test âm tính cho admin/API/tenant boundaries** với semicolon ở nhiều segment.
-10. **Giữ fallback authorization bảo thủ**, không dùng `anyRequest().permitAll()` để che matcher sai.
-11. **Thực hiện resource-level authorization**: matrix values không phải bằng chứng role, tenant hoặc ownership.
-12. **Kiểm thử session tracking** và tránh `;jsessionid` trong URL; dùng cookie session phù hợp khi có thể.
-13. **Kiểm thử qua gateway/container/CDN**, đặc biệt path rewrite và cache key.
-14. **Không nhầm rejection trước chain với CSRF/CORS/authorization**; xem nguồn tạo `400`/`403`.
-15. **Bảo toàn security headers/CSP/HSTS/session**, không tắt chúng khi tinh chỉnh path parsing.
-16. **Dùng API đúng stack**: Servlet `StrictHttpFirewall`, Reactive `StrictServerWebExchangeFirewall`.
-17. **Ghi nhận version, owner, threat model, rollback plan và regression tests** cho mọi ngoại lệ semicolon.
+1. **Know whether semicolons are in a path segment or query.** Do not confuse `@MatrixVariable` with `@RequestParam`.
+2. **Keep `StrictHttpFirewall` at defaults when matrix variables are not truly needed.**
+3. **Prefer query/body or IDs free of special path syntax** instead of relaxing the entire firewall.
+4. **If matrix is needed, design an explicit URL grammar** and choose `@GetMapping` with URI placeholders.
+5. **Use `pathVar` when a matrix variable name appears in multiple segments.**
+6. **Check the MVC parsing strategy**: `PathPatternParser` differs from legacy string/`UrlPathHelper`.
+7. **Understand `setAllowSemicolon(true)` can affect multiple routes/chains**, not just one controller.
+8. **Do not also enable encoded slash/backslash/percent or unsafe methods** just to make a URL work.
+9. **Write negative tests for admin/API/tenant boundaries** with semicolons across segments.
+10. **Keep fallback authorization conservative**, never using `anyRequest().permitAll()` to mask mismatched matchers.
+11. **Enforce resource-level authorization**: matrix values are not proof of role, tenant, or ownership.
+12. **Audit session tracking** and avoid `;jsessionid` in URLs; use proper cookie sessions whenever possible.
+13. **Test through gateway/container/CDN**, especially path rewrites and cache keys.
+14. **Do not confuse pre-chain rejections with CSRF/CORS/authorization**; inspect the source of `400`/`403`.
+15. **Preserve security headers/CSP/HSTS/sessions**, never disabling them while tuning path parsing.
+16. **Use stack-appropriate APIs**: Servlet `StrictHttpFirewall`, Reactive `StrictServerWebExchangeFirewall`.
+17. **Document version, owner, threat model, rollback plan, and regression tests** for every semicolon exception.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HttpFirewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security Javadoc — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
@@ -1248,4 +1248,3 @@ Một ứng dụng WebFlux đăng ký bean `StrictHttpFirewall` Servlet nhưng r
 - [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/)
 - [RFC 3986 — Uniform Resource Identifier Syntax](https://www.rfc-editor.org/rfc/rfc3986)
 - [Spring Framework Reference — MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html)
-

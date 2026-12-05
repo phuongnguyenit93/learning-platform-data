@@ -1,11 +1,11 @@
-# Nhận diện ví dụ dùng RequestResponseAdvisor và API Advisor cũ
+# Recognizing Examples Using RequestResponseAdvisor and Legacy Advisor APIs
 
-## 1. Tình huống: sao chép ví dụ nhưng không còn biên dịch được?
+## 1. Scenario: Copied Example No Longer Compiles?
 
-Bạn đang xây một trợ lý học Spring AI, dùng `ChatClient`, `ChatMemory`, `ChatMemoryRepository` và các Advisor để duy trì ngữ cảnh hội thoại. Một bài blog hoặc câu trả lời trên diễn đàn hướng dẫn:
+You are building a Spring AI learning assistant using `ChatClient`, `ChatMemory`, `ChatMemoryRepository`, and Advisors to preserve conversation context. A blog post or forum answer shows:
 
 ~~~java
-// DẤU HIỆU MÃ CŨ: không dùng trực tiếp trong Spring AI 1.0 GA/2.x.
+// LEGACY CODE SIGN: do not use directly in Spring AI 1.0 GA/2.x.
 import org.springframework.ai.chat.client.RequestResponseAdvisor;
 
 public class MyMemoryAdvisor implements RequestResponseAdvisor {
@@ -13,86 +13,86 @@ public class MyMemoryAdvisor implements RequestResponseAdvisor {
 }
 ~~~
 
-Khi đưa vào dự án, IDE báo `Cannot resolve symbol RequestResponseAdvisor`. Bạn đổi tên thành `CallAdvisor` nhưng code tiếp tục báo lỗi vì `adviseRequest(...)`, `aroundCall(...)` và `AdvisedRequest` cũng không còn là chữ ký hiện hành.
+When you add it to your project, the IDE reports `Cannot resolve symbol RequestResponseAdvisor`. You rename it to `CallAdvisor`, yet the code still fails to compile because `adviseRequest(...)`, `aroundCall(...)`, and `AdvisedRequest` are no longer the current signatures either.
 
-Đây là vấn đề **tương thích phiên bản Spring AI Advisors**, không nhất thiết do Maven, Gradle hoặc ChatModel sai. Spring AI có nhiều thay đổi ở giai đoạn **1.0 milestones**, đặc biệt mô hình interceptor trước/sau, around chain, đối tượng request/response và context.
+This is a **Spring AI Advisors version compatibility** issue, not necessarily a Maven, Gradle, or ChatModel mistake. Spring AI went through major changes during the **1.0 milestones**, especially in the before/after interceptor model, around chain, request/response objects, and context.
 
-Bài thuộc chương **Tương thích phiên bản** trong module **SPRING_AI_MEMORY_ADVISORS**. Mục tiêu là **nhận diện ví dụ dùng `RequestResponseAdvisor` và API Advisor cũ**, sau đó chọn cách chuyển đổi phù hợp để tích hợp bộ nhớ hội thoại, truy xuất bằng Vector Store, kiểm soát quyền riêng tư, chi phí và trạng thái nhất quán.
+This lesson belongs to the **Version Compatibility** chapter in the **SPRING_AI_MEMORY_ADVISORS** module. Its goal is to **recognize examples using `RequestResponseAdvisor` and legacy Advisor APIs**, then pick the right migration path to integrate conversation memory, Vector Store retrieval, privacy controls, cost management, and consistent state.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện `RequestResponseAdvisor`, `RequestAdvisor`, `ResponseAdvisor` và các tên `*AroundAdvisor` trong source code cũ.
-2. Phân biệt các mốc **1.0 M2 → M3/M4/M5 → 1.0.0 GA → 1.1/2.1** mà không trộn code của hai phiên bản.
-3. Đối chiếu chính xác `AdvisedRequest`/`AdvisedResponse` với `ChatClientRequest`/`ChatClientResponse`.
-4. Chuyển `aroundCall`/`aroundStream` sang `adviseCall`/`adviseStream` và `nextAroundCall`/`nextAroundStream` sang `nextCall`/`nextStream`.
-5. Dùng `BaseAdvisor` khi logic chủ yếu là `before`/`after`.
-6. Giữ nguyên semantics của streaming, thứ tự Advisor, context và retry, thay vì chỉ đổi tên class.
-7. Kiểm tra vì sao Memory Advisor không được gọi hoặc conversation ID không còn đúng sau migration.
-8. Viết kiểm thử không cần LLM thật để xác minh chain, role, context và số lần gọi.
-9. Tách việc di chuyển **Advisor API** khỏi việc chuyển **ChatMemory sang Session Memory** ở Spring AI 2.1.
+1. Recognize `RequestResponseAdvisor`, `RequestAdvisor`, `ResponseAdvisor`, and `*AroundAdvisor` names in legacy source code.
+2. Distinguish the **1.0 M2 → M3/M4/M5 → 1.0.0 GA → 1.1/2.1** stages without mixing code from two versions.
+3. Map `AdvisedRequest`/`AdvisedResponse` accurately to `ChatClientRequest`/`ChatClientResponse`.
+4. Migrate `aroundCall`/`aroundStream` to `adviseCall`/`adviseStream`, and `nextAroundCall`/`nextAroundStream` to `nextCall`/`nextStream`.
+5. Use `BaseAdvisor` when logic is mainly `before`/`after`.
+6. Preserve streaming semantics, Advisor ordering, context, and retry behavior instead of merely renaming classes.
+7. Diagnose why a Memory Advisor is not invoked or why conversation IDs break after migration.
+8. Write tests without a real LLM to verify chain execution, roles, context, and invocation counts.
+9. Separate **Advisor API** migration from **ChatMemory-to-Session Memory** migration in Spring AI 2.1.
 
-> **Phạm vi:** Spring AI phát triển nhanh; đây là cách nhận diện và chuyển mã **theo phiên bản cụ thể**, không phải khẳng định mọi đoạn code cũ đều tự nâng cấp được. Ví dụ Java hiện hành dựa vào giao diện trong tài liệu **Spring AI 2.1.0** (cũng là hướng API được giới thiệu từ 1.0.0 GA). Để sử dụng trong dự án thật, đối chiếu Javadoc/BOM **đúng bản đang cài**.
+> **Scope:** Spring AI evolves rapidly; this is a guide for identifying and migrating code **for specific versions**, not a claim that every legacy snippet upgrades automatically. Current Java examples follow interfaces documented in **Spring AI 2.1.0** (the API direction introduced in 1.0.0 GA). For production use, verify against the Javadoc/BOM of the **exact version installed**.
 
-## 2. Nhìn vào import và tên method trước khi sửa
+## 2. Check Imports and Method Names Before Editing
 
-Một đoạn code có thể tiết lộ “tuổi” của API qua vài dòng:
+A short snippet can reveal the "age" of an API in just a few lines:
 
-| Dấu hiệu trong code | Ý nghĩa | Hướng kiểm tra |
+| Clue in Code | Meaning | Verification Direction |
 |---|---|---|
-| `org.springframework.ai.chat.client.RequestResponseAdvisor` | Interface compatibility trong Javadoc 1.0.0-M4/M5, đã deprecated | Không dùng cho GA/2.x; xem ví dụ dùng `CallAdvisor`/`StreamAdvisor` |
-| `RequestAdvisor` và `ResponseAdvisor` | Kiểu tách trước/sau của giai đoạn 1.0 M2 | Chuyển sang around API hoặc API GA tùy mục tiêu |
-| `StreamResponseMode` | Thiết kế `ResponseAdvisor` cũ | Không cố nhập lại lớp đã bị loại bỏ |
-| `CallAroundAdvisor`/`StreamAroundAdvisor` | API around thời milestone | Chuyển sang `CallAdvisor`/`StreamAdvisor` |
-| `CallAroundAdvisorChain`/`StreamAroundAdvisorChain` | Chain kiểu milestone | Chuyển sang `CallAdvisorChain`/`StreamAdvisorChain` |
-| `aroundCall(...)`/`aroundStream(...)` | Chữ ký quanh model của API cũ | Chuyển sang `adviseCall(...)`/`adviseStream(...)` |
-| `nextAroundCall(...)`/`nextAroundStream(...)` | Tiếp tục chain kiểu cũ | Chuyển sang `nextCall(...)`/`nextStream(...)` |
-| `AdvisedRequest`/`AdvisedResponse` | DTO kiểu milestone | Chuyển sang `ChatClientRequest`/`ChatClientResponse` |
-| `adviseRequest(..., Map<String,Object>)` | Callback compatibility của `RequestResponseAdvisor` | Chuyển sang `BaseAdvisor.before(...)` hoặc code quanh chain |
-| `adviseResponse(ChatResponse, Map)` | Callback response cũ | Dùng `BaseAdvisor.after(...)` hoặc xử lý `ChatClientResponse` |
-| `.context("app.key", value)` trên request builder | Kiểu cập nhật context hiện hành | Kiểm tra không thay prompt template variables |
-| `.defaultAdvisors(...)` | Cách đăng ký vẫn dùng trong API mới | **Không tự suy** Advisor bên trong đã được migrate |
+| `org.springframework.ai.chat.client.RequestResponseAdvisor` | Compatibility interface in Javadoc 1.0.0-M4/M5, deprecated | Do not use on GA/2.x; refer to `CallAdvisor`/`StreamAdvisor` examples |
+| `RequestAdvisor` and `ResponseAdvisor` | Separate before/after types from 1.0 M2 | Migrate to around API or GA API depending on goal |
+| `StreamResponseMode` | Legacy `ResponseAdvisor` design | Do not try to re-import a removed class |
+| `CallAroundAdvisor`/`StreamAroundAdvisor` | Milestone-era around API | Migrate to `CallAdvisor`/`StreamAdvisor` |
+| `CallAroundAdvisorChain`/`StreamAroundAdvisorChain` | Milestone-era chain | Migrate to `CallAdvisorChain`/`StreamAdvisorChain` |
+| `aroundCall(...)`/`aroundStream(...)` | Legacy model-wrapping signatures | Migrate to `adviseCall(...)`/`adviseStream(...)` |
+| `nextAroundCall(...)`/`nextAroundStream(...)` | Legacy chain continuation | Migrate to `nextCall(...)`/`nextStream(...)` |
+| `AdvisedRequest`/`AdvisedResponse` | Milestone-era DTOs | Migrate to `ChatClientRequest`/`ChatClientResponse` |
+| `adviseRequest(..., Map<String,Object>)` | `RequestResponseAdvisor` compatibility callback | Migrate to `BaseAdvisor.before(...)` or around-chain code |
+| `adviseResponse(ChatResponse, Map)` | Legacy response callback | Use `BaseAdvisor.after(...)` or handle `ChatClientResponse` |
+| `.context("app.key", value)` on request builder | Current context update style | Verify it does not overwrite prompt template variables |
+| `.defaultAdvisors(...)` | Registration method still used in the new API | **Do not assume** the Advisor inside is already migrated |
 
-**Không dựa vào một từ duy nhất** như `before` hoặc `Advisor`. Cùng một thuật ngữ có thể xuất hiện qua nhiều thời kỳ nhưng import, kiểu tham số, return type và đường gọi tiếp theo khác nhau.
+**Do not rely on a single keyword** like `before` or `Advisor`. The same term can appear across multiple eras with different imports, parameter types, return types, and chain continuation calls.
 
-## 3. Dòng thời gian của Advisors API
+## 3. Timeline of the Advisors API
 
-| Giai đoạn | Thiết kế nổi bật | Cách đọc ví dụ |
+| Era | Notable Design | How to Read Examples |
 |---|---|---|
-| **1.0 M2** | `RequestAdvisor` và `ResponseAdvisor` tách riêng, context `Map` truyền riêng; `StreamResponseMode` | Tài liệu rất cũ, không sao chép chữ ký trực tiếp sang GA |
-| **1.0 M3** | `CallAroundAdvisor` và `StreamAroundAdvisor` thay thế API trước; context chuyển vào `AdvisedRequest`/`AdvisedResponse` | Nhận diện chain `around*` và DTO `Advised*` |
-| **1.0 M4/M5** | `RequestResponseAdvisor` vẫn xuất hiện ở Javadoc với `@Deprecated`, kế thừa hai around advisor | Đây là **compatibility interface**, không phải API được khuyến nghị |
-| **1.0.0 GA** | `CallAdvisor`, `StreamAdvisor`; `CallAdvisorChain`, `StreamAdvisorChain`; `ChatClientRequest`, `ChatClientResponse` | Đây là hướng API mới cho custom Advisors |
-| **1.1.x** | Hệ sinh thái built-in Advisors tiếp tục sử dụng API GA | Chọn Javadoc khớp patch version, chú ý memory và builder |
-| **2.0–2.1** | API advisor chính vẫn là `CallAdvisor`/`StreamAdvisor`; thay đổi riêng ở tool calling, memory/session và model message | Không suy rằng nâng cấp Advisor tự nâng cấp storage |
-| **2.1.0** | `ChatMemory` và `MessageChatMemoryAdvisor` truyền thống được đánh dấu deprecated, hướng **Session Memory** | Đây là **chặng migration riêng**, không phải `RequestResponseAdvisor` đổi tên thành Session Advisor |
+| **1.0 M2** | Separate `RequestAdvisor` and `ResponseAdvisor`, separate `Map` context; `StreamResponseMode` | Very old docs; do not copy signatures directly to GA |
+| **1.0 M3** | `CallAroundAdvisor` and `StreamAroundAdvisor` replace the earlier API; context moves into `AdvisedRequest`/`AdvisedResponse` | Identify `around*` chains and `Advised*` DTOs |
+| **1.0 M4/M5** | `RequestResponseAdvisor` still appears in Javadoc with `@Deprecated`, extending both around advisors | This is a **compatibility interface**, not the recommended API |
+| **1.0.0 GA** | `CallAdvisor`, `StreamAdvisor`; `CallAdvisorChain`, `StreamAdvisorChain`; `ChatClientRequest`, `ChatClientResponse` | The modern API direction for custom Advisors |
+| **1.1.x** | Built-in Advisors ecosystem continues using the GA API | Pick Javadoc matching patch version; watch memory and builders |
+| **2.0–2.1** | Core advisor API remains `CallAdvisor`/`StreamAdvisor`; separate changes in tool calling, memory/session, and model messages | Do not assume upgrading Advisors automatically upgrades storage |
+| **2.1.0** | Traditional `ChatMemory` and `MessageChatMemoryAdvisor` marked deprecated in favor of **Session Memory** | This is a **separate migration track**, not `RequestResponseAdvisor` renamed to Session Advisor |
 
-**Chi tiết lịch sử cần nhớ:** tài liệu Spring AI mô tả `RequestAdvisor`/`ResponseAdvisor` được thay từ M3, nhưng Javadoc M4/M5 **vẫn còn** `RequestResponseAdvisor` với chú thích deprecated. Hai nhận xét không mâu thuẫn: lớp compatibility còn hiện diện trong artifact milestone, trong khi **API nên viết mới** đã thay đổi. Việc một ví dụ M5 còn biên dịch trên chính M5 **không có nghĩa** nó biên dịch trên 1.0 GA.
+**Historical detail to remember:** Spring AI docs state that `RequestAdvisor`/`ResponseAdvisor` were replaced starting in M3, yet M4/M5 Javadoc **still contains** `RequestResponseAdvisor` marked deprecated. There is no contradiction: the compatibility interface remained in milestone artifacts while the **recommended API for new code** had already changed. Compiling an M5 example on M5 **does not mean** it compiles on 1.0 GA.
 
-### 3.1. Không tự đoán phiên bản từ năm đăng bài
+### 3.1. Do Not Guess Version from Publication Year
 
-Một blog xuất bản năm 2025 có thể dùng dependency `1.0.0-M5` hoặc một snapshot cũ. Thay vì xem ngày, kiểm tra:
+A blog post published in 2025 might still use `1.0.0-M5` or an old snapshot. Instead of checking the date, inspect:
 
-- Đường import hoàn chỉnh.
-- Version cụ thể của BOM/dependency.
-- Chữ ký method và type của callback.
-- Javadoc thuộc milestone/release nào.
-- Source code mẫu có những annotation `@Deprecated` hay không.
-- Phương thức Chain được gọi là `nextCall` hay `nextAroundCall`.
+- Full import paths.
+- Exact BOM/dependency versions.
+- Method signatures and callback parameter types.
+- Which milestone/release the Javadoc belongs to.
+- Whether sample code carries `@Deprecated` annotations.
+- Whether the chain method is `nextCall` or `nextAroundCall`.
 
-## 4. Giải phẫu RequestResponseAdvisor trong Javadoc M4/M5
+## 4. Anatomy of RequestResponseAdvisor in M4/M5 Javadoc
 
-Javadoc chính thức của **Spring AI 1.0.0-M4/M5** ghi:
+Official Javadoc of **Spring AI 1.0.0-M4/M5** shows:
 
 ~~~java
-// Mô tả chữ ký lịch sử để nhận diện mã cũ,
-// KHÔNG phải mã Java dùng cho Spring AI 2.1.
+// Historical signature illustration for recognizing legacy code,
+// NOT Java code for Spring AI 2.1.
 package org.springframework.ai.chat.client;
 
 @Deprecated
 public interface RequestResponseAdvisor
         extends CallAroundAdvisor, StreamAroundAdvisor {
 
-    // Những callback deprecated:
+    // Deprecated callbacks:
     AdvisedRequest adviseRequest(
         AdvisedRequest request, Map<String, Object> adviseContext);
 
@@ -102,7 +102,7 @@ public interface RequestResponseAdvisor
     Flux<ChatResponse> adviseResponse(
         Flux<ChatResponse> response, Map<String, Object> adviseContext);
 
-    // Kế thừa/cung cấp hành vi around cũ:
+    // Inherits/provides legacy around behavior:
     AdvisedResponse aroundCall(
         AdvisedRequest request, CallAroundAdvisorChain chain);
 
@@ -111,45 +111,45 @@ public interface RequestResponseAdvisor
 }
 ~~~
 
-Đây là **bảng mô phỏng các chữ ký đọc từ Javadoc**, lược bớt `default`, imports và định nghĩa triển khai, nhằm giúp **nhận diện** chứ không phải copy để biên dịch. Từ khóa cần tìm là `adviseRequest`/`adviseResponse` với `Map` context, `AdvisedRequest`, `AdvisedResponse` và `around*`.
+This is an **illustrative signature summary from Javadoc**, omitting `default` modifiers, imports, and implementation bodies to aid **recognition** rather than compilation. Key markers to look for are `adviseRequest`/`adviseResponse` with a `Map` context, `AdvisedRequest`, `AdvisedResponse`, and `around*`.
 
-Nhiều bài cũ triển khai `adviseRequest` để thay chuỗi prompt, rồi `adviseResponse` để log hoặc thêm metadata. Trong API hiện hành, ứng dụng chọn:
+Many old articles implemented `adviseRequest` to mutate the prompt string and `adviseResponse` to log or attach metadata. In the current API, applications choose:
 
-- **`BaseAdvisor`:** logic `before(ChatClientRequest, AdvisorChain)` và `after(ChatClientResponse, AdvisorChain)` tương đối đơn giản.
-- **`CallAdvisor`:** chủ động bao quanh `nextCall`, kiểm soát đầy đủ đường không streaming.
-- **`StreamAdvisor`:** chủ động chuyển tiếp `Flux<ChatClientResponse>`, quan sát error/cancel và từng chunk.
-- **Cả `CallAdvisor` lẫn `StreamAdvisor`:** nếu endpoint có cả `.call()` và `.stream()`.
+- **`BaseAdvisor`:** relatively straightforward `before(ChatClientRequest, AdvisorChain)` and `after(ChatClientResponse, AdvisorChain)` logic.
+- **`CallAdvisor`:** actively wraps `nextCall`, giving full control over the non-streaming path.
+- **`StreamAdvisor`:** actively forwards `Flux<ChatClientResponse>`, observing errors/cancellations and individual chunks.
+- **Both `CallAdvisor` and `StreamAdvisor`:** if endpoints use both `.call()` and `.stream()`.
 
-Không được chuyển một callback cũ xử lý `ChatResponse` thành một callback mới chỉ xử lý `String`; như vậy dễ đánh mất metadata, tool messages hoặc finish reason.
+Do not convert a legacy callback handling `ChatResponse` into one handling only `String`; doing so easily drops metadata, tool messages, or finish reasons.
 
-## 5. Đối chiếu API cũ và API hiện hành
+## 5. Comparing Legacy and Current APIs
 
-| Thành phần legacy | Spring AI 1.0 GA/2.1 | Ghi chú migration |
+| Legacy Component | Spring AI 1.0 GA/2.1 | Migration Notes |
 |---|---|---|
-| `RequestResponseAdvisor` | `CallAdvisor` và/hoặc `StreamAdvisor` | Không có thay thế một-một cùng tên |
-| `RequestAdvisor` + `ResponseAdvisor` | `BaseAdvisor` hoặc Advisor với chain | Tách rõ synchronous/streaming |
-| `CallAroundAdvisor` | `CallAdvisor` | Method đổi tên và DTO đổi kiểu |
-| `StreamAroundAdvisor` | `StreamAdvisor` | Giữ `Flux` thay vì gom response |
-| `CallAroundAdvisorChain` | `CallAdvisorChain` | Tiếp tục bằng `nextCall(request)` |
-| `StreamAroundAdvisorChain` | `StreamAdvisorChain` | Tiếp tục bằng `nextStream(request)` |
-| `aroundCall(AdvisedRequest, ...)` | `adviseCall(ChatClientRequest, ...)` | Trả `ChatClientResponse` |
-| `aroundStream(AdvisedRequest, ...)` | `adviseStream(ChatClientRequest, ...)` | Trả `Flux<ChatClientResponse>` |
-| `AdvisedRequest` | `ChatClientRequest` | Chứa `Prompt` đã tạo và `context` |
-| `AdvisedResponse` | `ChatClientResponse` | Chứa `ChatResponse` và `context` |
-| `adviseRequest(..., Map)` | `BaseAdvisor.before(...)` hoặc trước `next*` | Không còn đối số Map rời |
-| `adviseResponse(...)` | `BaseAdvisor.after(...)` hoặc sau `next*` | Với stream cần hiểu finish/error/cancel |
-| `StreamResponseMode` | Không có tương đương một-một | Thiết kế lại đường streaming |
-| `AdvisedRequest.updateContext(...)` kiểu milestone | `ChatClientRequest.mutate().context(...).build()` | Dùng API builder đúng phiên bản |
-| `ChatResponse` ở advisor boundary | `ChatClientResponse` | Truy cập `chatResponse()` khi cần, có thể null |
+| `RequestResponseAdvisor` | `CallAdvisor` and/or `StreamAdvisor` | No one-to-one replacement of the same name |
+| `RequestAdvisor` + `ResponseAdvisor` | `BaseAdvisor` or Advisor with chain | Clean separation of synchronous/streaming |
+| `CallAroundAdvisor` | `CallAdvisor` | Renamed methods and changed DTO types |
+| `StreamAroundAdvisor` | `StreamAdvisor` | Preserves `Flux` instead of buffering responses |
+| `CallAroundAdvisorChain` | `CallAdvisorChain` | Continues via `nextCall(request)` |
+| `StreamAroundAdvisorChain` | `StreamAdvisorChain` | Continues via `nextStream(request)` |
+| `aroundCall(AdvisedRequest, ...)` | `adviseCall(ChatClientRequest, ...)` | Returns `ChatClientResponse` |
+| `aroundStream(AdvisedRequest, ...)` | `adviseStream(ChatClientRequest, ...)` | Returns `Flux<ChatClientResponse>` |
+| `AdvisedRequest` | `ChatClientRequest` | Holds built `Prompt` and `context` |
+| `AdvisedResponse` | `ChatClientResponse` | Holds `ChatResponse` and `context` |
+| `adviseRequest(..., Map)` | `BaseAdvisor.before(...)` or before `next*` | No separate Map parameter |
+| `adviseResponse(...)` | `BaseAdvisor.after(...)` or after `next*` | For streams, account for finish/error/cancel |
+| `StreamResponseMode` | No one-to-one equivalent | Redesign the streaming pipeline |
+| Milestone `AdvisedRequest.updateContext(...)` | `ChatClientRequest.mutate().context(...).build()` | Use the version-appropriate builder API |
+| `ChatResponse` at advisor boundary | `ChatClientResponse` | Access `chatResponse()` when needed; may be null |
 
-**Cảnh báo tên gần giống:** `ChatClientResponse` **không đồng nghĩa** `ChatResponse`. `ChatResponse` là đối tượng model response, còn `ChatClientResponse` mang thêm Advisor context. Nếu tự tạo `ChatClientResponse` nhưng bỏ `chatResponse`, streaming/chaining có thể bị hỏng.
+**Look-alike warning:** `ChatClientResponse` is **not synonymous** with `ChatResponse`. `ChatResponse` is the model response object, whereas `ChatClientResponse` also carries the Advisor context. Constructing a `ChatClientResponse` while dropping `chatResponse` can break streaming or chaining.
 
-## 6. API hiện hành: CallAdvisor và StreamAdvisor
+## 6. Current API: CallAdvisor and StreamAdvisor
 
-Hai interface chính trong package `org.springframework.ai.chat.client.advisor.api`:
+Two core interfaces in package `org.springframework.ai.chat.client.advisor.api`:
 
 ~~~java
-// API contract rút gọn theo Spring AI 2.1.
+// Abbreviated API contract per Spring AI 2.1.
 public interface CallAdvisor extends Advisor {
     ChatClientResponse adviseCall(
         ChatClientRequest request,
@@ -162,19 +162,19 @@ public interface StreamAdvisor extends Advisor {
         StreamAdvisorChain chain);
 }
 
-// Khi muốn đi tiếp tới Advisor tiếp theo:
+// To proceed to the next Advisor:
 ChatClientResponse next = callChain.nextCall(request);
 Flux<ChatClientResponse> chunks = streamChain.nextStream(request);
 ~~~
 
-Một custom Advisor mới phải thực hiện **đúng một lượt nối chain** theo mục tiêu (trừ khi nghiệp vụ chủ động short-circuit/retry có kiểm soát):
+A new custom Advisor must execute **exactly one chain continuation** along its target path (unless business logic intentionally short-circuits or performs controlled retries):
 
-- Với `.call()`: `adviseCall` xử lý nguyên response.
-- Với `.stream()`: `adviseStream` xử lý một publisher, phải giữ thứ tự, tín hiệu terminal và backpressure.
-- `getName()` phục vụ nhận diện và observability.
-- `getOrder()` quyết định thứ tự chuỗi; số **nhỏ hơn chạy trước trong request**, nhưng sau trong chiều response.
+- For `.call()`: `adviseCall` processes the full response.
+- For `.stream()`: `adviseStream` processes a publisher, preserving order, terminal signals, and backpressure.
+- `getName()` is used for identification and observability.
+- `getOrder()` determines chain ordering; **lower values run earlier on the request** and later on the response path.
 
-### 6.1. Một mẫu pass-through nhỏ, an toàn
+### 6.1. A Small, Safe Pass-Through Template
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -213,11 +213,11 @@ public final class TransparentAdvisor implements CallAdvisor, StreamAdvisor {
 }
 ~~~
 
-Ở đây không ghi raw prompt, không cắt message, không đụng repository, không gom Flux. Nó là điểm bắt đầu tốt khi chuyển code legacy: **chứng minh chain hoạt động trước, rồi mới đưa từng phần logic cũ vào**.
+Nothing here logs raw prompts, truncates messages, touches repositories, or buffers Flux. It is a clean starting point when migrating legacy code: **prove the chain works first, then port pieces of legacy logic one by one**.
 
-### 6.2. Tại sao không nên chỉ đổi tên implements?
+### 6.2. Why You Cannot Just Rename `implements`
 
-Nếu bạn thay:
+If you change:
 
 ~~~text
 implements RequestResponseAdvisor
@@ -225,11 +225,11 @@ implements RequestResponseAdvisor
 implements CallAdvisor
 ~~~
 
-nhưng giữ `adviseRequest(...)` hoặc `aroundCall(...)`, compiler không thấy implementation của `adviseCall(ChatClientRequest, CallAdvisorChain)`. Cần sửa **method signatures**, **kiểu DTO**, **chỗ gọi next chain**, **logic context**, **xử lý streaming** và **tests**.
+while keeping `adviseRequest(...)` or `aroundCall(...)`, the compiler finds no implementation of `adviseCall(ChatClientRequest, CallAdvisorChain)`. You must update **method signatures**, **DTO types**, **chain continuation calls**, **context handling**, **streaming behavior**, and **tests**.
 
-## 7. Chuyển logic trước/sau bằng BaseAdvisor
+## 7. Migrating Before/After Logic with BaseAdvisor
 
-Khi Advisor cũ chủ yếu “đọc/sửa request trước model và đọc response sau model”, `BaseAdvisor` trong Spring AI hiện hành giảm boilerplate cho cả `call()` và `stream()`.
+When a legacy Advisor mainly "reads/modifies the request before the model and reads the response after the model," `BaseAdvisor` in current Spring AI reduces boilerplate for both `call()` and `stream()`.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -253,7 +253,7 @@ public final class AuditTagAdvisor implements BaseAdvisor {
     public ChatClientRequest before(
             ChatClientRequest request, AdvisorChain chain) {
 
-        // Thêm metadata vào Advisor context, KHÔNG thêm vào prompt.
+        // Add metadata to Advisor context, NOT to the prompt.
         return request.mutate()
             .context("app.audit.tag", "memory-lesson")
             .build();
@@ -263,33 +263,33 @@ public final class AuditTagAdvisor implements BaseAdvisor {
     public ChatClientResponse after(
             ChatClientResponse response, AdvisorChain chain) {
 
-        // Trong ví dụ chỉ chuyển tiếp, không log nội dung.
+        // Pass-through only in this example; do not log content.
         return response;
     }
 }
 ~~~
 
-**Đây là ví dụ sử dụng `BaseAdvisor` hiện hành, không phải `RequestResponseAdvisor` cũ.** Phần `before(...)` thay request bằng cách dùng `mutate()`, giữ Prompt và các key context sẵn có. Khi cần sửa Prompt, dùng builder của `ChatClientRequest` và thay `Prompt` có chủ đích; không tái tạo từ mỗi `user text` rồi quên history/system/tool messages.
+**This example uses the current `BaseAdvisor`, not the legacy `RequestResponseAdvisor`.** `before(...)` updates the request via `mutate()`, keeping the existing `Prompt` and context keys intact. When you need to edit the Prompt, use `ChatClientRequest`'s builder and replace `Prompt` intentionally; never rebuild it solely from `user text` and accidentally drop history/system/tool messages.
 
-### 7.1. BaseAdvisor.after trong streaming không giống callback cũ trên từng chunk
+### 7.1. BaseAdvisor.after in Streaming Differs from Legacy Per-Chunk Callbacks
 
-Theo Spring AI 2.1, `BaseAdvisor` xử lý logic `before` trên scheduler phù hợp và `after` cho phản hồi có finish reason (thường là chunk cuối). Nếu stream lỗi hoặc bị cancel trước khi finish reason, **không bảo đảm `after` chạy**.
+Per Spring AI 2.1, `BaseAdvisor` runs `before` logic on an appropriate scheduler and runs `after` for responses that have a finish reason (typically the final chunk). If a stream errors or is cancelled before a finish reason arrives, **`after` is not guaranteed to run**.
 
-Nếu code cũ `adviseResponse(Flux<ChatResponse>, ...)`:
+If legacy `adviseResponse(Flux<ChatResponse>, ...)` code:
 
-- Ghi log/tính toán **trên từng chunk** → dùng `StreamAdvisor` với Reactor `doOnNext`.
-- Ghi metric lỗi/cancel → dùng `doOnError`/`doOnCancel`/`doFinally`.
-- Quan sát phản hồi hoàn chỉnh → cân nhắc `ChatClientMessageAggregator` với callback, nhưng kiểm tra chi phí RAM và đường lỗi.
-- Đòi “cuối stream luôn ghi memory” → cần chính sách riêng về `complete/error/cancel`, không chuyển thẳng sang `BaseAdvisor.after` mà giả định mọi đường đều chạy.
+- Logs or computes **per chunk** → use `StreamAdvisor` with Reactor `doOnNext`.
+- Records error/cancel metrics → use `doOnError`/`doOnCancel`/`doFinally`.
+- Observes the complete response → consider `ChatClientMessageAggregator` with a callback, checking RAM cost and error paths.
+- Requires "always write memory at end of stream" → define an explicit policy for `complete/error/cancel`, rather than porting straight to `BaseAdvisor.after` assuming all paths execute it.
 
-`BaseAdvisor` hữu ích, nhưng **không phải sự thay thế tự động cho mọi ngữ nghĩa của RequestResponseAdvisor**.
+`BaseAdvisor` is convenient, but **it is not a drop-in automatic replacement for every semantic of RequestResponseAdvisor**.
 
-## 8. Chuyển aroundCall và aroundStream trực tiếp
+## 8. Migrating aroundCall and aroundStream Directly
 
-Ở API milestone, một Advisor kiểu quanh lời gọi có thể chứa:
+In the milestone API, an around-style Advisor might contain:
 
 ~~~java
-// PSEUDOCODE THEO TÊN CŨ M3/M4/M5, KHÔNG BIÊN DỊCH TRÊN GA.
+// PSEUDOCODE USING OLD M3/M4/M5 NAMES; DOES NOT COMPILE ON GA.
 AdvisedResponse aroundCall(
     AdvisedRequest request, CallAroundAdvisorChain chain) {
     return chain.nextAroundCall(request);
@@ -301,7 +301,7 @@ Flux<AdvisedResponse> aroundStream(
 }
 ~~~
 
-Trong API GA/2.1, thay thành:
+In GA/2.1 API, replace with:
 
 ~~~java
 @Override
@@ -317,19 +317,19 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-Không chỉ copy phần thân: trong kiểu mới, `ChatClientRequest.prompt()` là cách truy cập `Prompt` đã được tạo; `ChatClientRequest.context()` mang dữ liệu Advisor; `ChatClientResponse.chatResponse()` có thể null; còn method mới có tên khác hoàn toàn.
+Do not just copy the method bodies: in the new model, `ChatClientRequest.prompt()` accesses the constructed `Prompt`; `ChatClientRequest.context()` carries Advisor data; `ChatClientResponse.chatResponse()` may be null; and the new methods have completely different names.
 
-**Đặc biệt quan trọng:** nếu legacy code gọi next chain rồi trả `Flux<ChatResponse>` từ `adviseStream` mới, sẽ sai kiểu và có thể làm mất context/metadata. Luôn chuyển tiếp `Flux<ChatClientResponse>`.
+**Crucial:** if migrated code calls the next chain and returns `Flux<ChatResponse>` from the new `adviseStream`, the return type will mismatch and context/metadata may be lost. Always forward `Flux<ChatClientResponse>`.
 
-## 9. Di chuyển Advisor context, không ghi đè conversation ID
+## 9. Migrating Advisor Context Without Overwriting Conversation ID
 
-Trong các API cũ:
+Across older APIs:
 
-- 1.0 M2: context `Map<String,Object>` được truyền riêng, từng được dùng như mutable map.
-- Từ M3: context nằm trong `AdvisedRequest`/`AdvisedResponse`, với cách cập nhật tạo map mới.
-- GA/2.1: `ChatClientRequest.context()` và `ChatClientResponse.context()`; cập nhật request qua `request.mutate().context(key,value).build()`.
+- 1.0 M2: a `Map<String,Object>` context was passed separately, sometimes treated as a mutable map.
+- From M3 onward: context lived inside `AdvisedRequest`/`AdvisedResponse`, with update helpers creating a new map.
+- GA/2.1: `ChatClientRequest.context()` and `ChatClientResponse.context()`; update requests via `request.mutate().context(key,value).build()`.
 
-Ví dụ hiện hành khi cần gắn một nhãn không nhạy cảm:
+Current example when attaching a non-sensitive tag:
 
 ~~~java
 ChatClientRequest enriched = request.mutate()
@@ -339,13 +339,13 @@ ChatClientRequest enriched = request.mutate()
 return chain.nextCall(enriched);
 ~~~
 
-**Cẩn trọng:** `request.context()` không phải một map dùng chung toàn hệ thống và không phải nơi lưu memory lâu dài. Dữ liệu theo conversation phải ở repository/session store, không ở một field mutable của singleton Advisor.
+**Caution:** `request.context()` is not a global shared map and not a place for long-term memory storage. Per-conversation data belongs in a repository/session store, not in a mutable field on a singleton Advisor.
 
-### 9.1. Prompt template variables là namespace khác
+### 9.1. Prompt Template Variables Are a Different Namespace
 
 ~~~java
 String result = chatClient.prompt()
-    .user(u -> u.text("Giải thích {topic}")
+    .user(u -> u.text("Explain {topic}")
         .param("topic", "ChatMemory"))
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
@@ -353,22 +353,22 @@ String result = chatClient.prompt()
     .content();
 ~~~
 
-`.user(...param("topic"...))` điền biến mẫu văn bản. `.advisors(a -> a.param(...))` truyền **Advisor context** mà Memory Advisor dùng để định danh hội thoại. Di chuyển code không được tráo hai cơ chế.
+`.user(...param("topic"...))` populates text template placeholders. `.advisors(a -> a.param(...))` passes **Advisor context** used by the Memory Advisor to identify the conversation. Migration must never mix up these two mechanisms.
 
-### 9.2. Không đổi map bằng cách làm rơi các key sẵn có
+### 9.2. Do Not Replace the Map and Drop Existing Keys
 
-Nếu tạo một `ChatClientRequest` mới chỉ chứa `Map.of("app.audit.tag", value)`, bạn có thể xóa `ChatMemory.CONVERSATION_ID`, security marker, RAG filter hoặc state mà Advisor khác đã truyền.
+If you construct a brand-new `ChatClientRequest` containing only `Map.of("app.audit.tag", value)`, you can wipe out `ChatMemory.CONVERSATION_ID`, security markers, RAG filters, or state passed by other Advisors.
 
-Tốt hơn dùng `request.mutate()` rồi thay một key. Đối với data nhạy cảm, không lưu raw user prompts/authorization tokens trong Advisor context chỉ để debug.
+Prefer `request.mutate()` to update a single key. For sensitive data, never store raw user prompts or authorization tokens in Advisor context just for debugging.
 
-## 10. Vì sao thứ tự Advisor vẫn quan trọng sau migration?
+## 10. Why Advisor Order Still Matters After Migration
 
 ~~~mermaid
 sequenceDiagram
     participant C as ChatClient
-    participant A as Advisor A (order thấp)
+    participant A as Advisor A (low order)
     participant M as Memory Advisor
-    participant B as Advisor B (order cao)
+    participant B as Advisor B (high order)
     participant L as ChatModel
     C->>A: ChatClientRequest
     A->>M: nextCall(request)
@@ -380,24 +380,24 @@ sequenceDiagram
     A-->>C: Response
 ~~~
 
-Spring AI sắp chain theo `getOrder()`: **giá trị thấp hơn xử lý request sớm hơn**, nhưng xử lý response muộn hơn. Nếu hai Advisor cùng order, thứ tự tương đối không được đảm bảo.
+Spring AI sorts the chain by `getOrder()`: **lower values process the request earlier**, and process the response later. If two Advisors share the same order, their relative ordering is not guaranteed.
 
-Ví dụ một legacy logging Advisor từng chạy “sau Memory Advisor” nhưng khi migrate được gán order mới `0`, nó có thể chuyển sang chạy **trước khi memory được nạp**; log/chính sách dựa trên message count sẽ cho kết quả khác.
+For example, if a legacy logging Advisor previously ran "after Memory Advisor" but receives a new order of `0` during migration, it may end up running **before memory is loaded**; logs or policies based on message count will produce different results.
 
-Hãy viết rõ “Advisor A cần chạy trước hoặc sau ai” và kiểm thử bằng fake chain. Không chỉ dựa vào thứ tự các tham số trong `defaultAdvisors(...)` để giải quyết trường hợp cùng `getOrder()`.
+Explicitly document "Advisor A must run before or after Advisor B" and test with a fake chain. Do not rely solely on argument order inside `defaultAdvisors(...)` to break ties when `getOrder()` is identical.
 
-### 10.1. ToolCallingAdvisor có vòng lặp nội bộ
+### 10.1. ToolCallingAdvisor Has an Internal Loop
 
-Trên Spring AI 2.1, `ToolCallingAdvisor` được tự đăng ký với thứ tự mặc định gần `HIGHEST_PRECEDENCE + 300` khi bật tool calling. `MessageChatMemoryAdvisor` mặc định ở `HIGHEST_PRECEDENCE + 200`, tức **ngoài tool loop**.
+In Spring AI 2.1, `ToolCallingAdvisor` is auto-registered with a default order near `HIGHEST_PRECEDENCE + 300` when tool calling is enabled. `MessageChatMemoryAdvisor` defaults to `HIGHEST_PRECEDENCE + 200`, meaning **outside the tool loop**.
 
-Một custom Advisor đặt bên trong tool loop có thể chạy nhiều vòng cho cùng một user turn. Khi migrate, thay đổi order có thể làm **số lần ghi metrics, truy xuất Vector Store hoặc lưu memory** khác đi. Không tự sửa order của Memory Advisor để “giữ mọi tool result” nếu chưa kiểm tra repository hỗ trợ các message type đó.
+A custom Advisor placed inside the tool loop may run multiple rounds for a single user turn. During migration, changing `order` can alter **metrics counts, Vector Store queries, or memory writes**. Do not arbitrarily shift the Memory Advisor's order to "keep every tool result" without checking whether the repository supports those message types.
 
-## 11. Streaming: nâng cấp interface không được phá luồng
+## 11. Streaming: Upgrading Interfaces Without Breaking the Stream
 
-Một mẫu anti-pattern sau thường xuất hiện khi lập trình viên “chuyển logic response cũ sang API mới” bằng cách gom toàn bộ flux:
+A common anti-pattern appears when developers "port legacy response logic to the new API" by collecting the entire flux:
 
 ~~~java
-// SAI: downstream phải chờ model hoàn tất mới nhận chunk đầu.
+// WRONG: downstream must wait for the model to finish before receiving the first chunk.
 @Override
 public Flux<ChatClientResponse> adviseStream(
         ChatClientRequest request, StreamAdvisorChain chain) {
@@ -408,9 +408,9 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-Nó **vẫn trả Flux** nhưng làm mất trải nghiệm streaming.
+It **still returns a Flux**, yet destroys the streaming experience.
 
-Mẫu quan sát không thay đổi response:
+Observation pattern without altering the response:
 
 ~~~java
 @Override
@@ -425,33 +425,33 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-`incrementChunkCounter`, `recordErrorCategory`, `recordCancelled`, `recordTerminalSignal` là các callback đo lường **do ứng dụng định nghĩa**, không phải Spring AI API. Chúng phải nhẹ, không blocking và không ghi nội dung chat.
+`incrementChunkCounter`, `recordErrorCategory`, `recordCancelled`, and `recordTerminalSignal` are **application-defined** telemetry callbacks, not Spring AI APIs. They must be lightweight, non-blocking, and avoid logging chat content.
 
-### 11.1. Tại sao không tự subscribe?
+### 11.1. Why Not Subscribe Manually?
 
 ~~~java
-// SAI: chạy publisher một lần để log rồi trả cho WebFlux subscribe nữa.
+// WRONG: runs the publisher once to log and returns it for WebFlux to subscribe again.
 Flux<ChatClientResponse> flux = chain.nextStream(request);
 flux.subscribe(response -> logRawResponse(response));
 return flux;
 ~~~
 
-Hai subscription có thể tạo **hai lượt gọi model**, hai lần tool execution hoặc hai lần ghi memory. Đúng hơn là **trả publisher** và dùng `doOnNext` hoặc callback Reactor để quan sát trong cùng subscription.
+Two subscriptions can trigger **two model calls**, two tool executions, or two memory writes. Instead, **return the publisher** and use `doOnNext` or Reactor hooks to observe within the single subscription.
 
-### 11.2. Lỗi, complete và cancel khác nhau
+### 11.2. Error, Complete, and Cancel Differ
 
-| Tín hiệu | Ý nghĩa | Điều cần giữ khi migrate |
+| Signal | Meaning | What to Preserve When Migrating |
 |---|---|---|
-| `onNext` | Có thêm một phần phản hồi | Không đảo thứ tự hoặc bỏ chunk |
-| `onComplete` | Publisher hoàn tất bình thường | Không nhầm với sau một thao tác `take(n)` tự cancel upstream |
-| `onError` | Provider/Advisor lỗi | Không “nuốt lỗi” thành completion giả |
-| `cancel` | Downstream không muốn nhận thêm | Không xem như lỗi model hoặc rollback các side effects |
+| `onNext` | Another chunk of the response arrived | Do not reorder or drop chunks |
+| `onComplete` | Publisher completed normally | Do not confuse with upstream cancellation caused by `take(n)` |
+| `onError` | Provider/Advisor failed | Do not swallow errors into a fake completion |
+| `cancel` | Downstream no longer wants more items | Do not treat as a model error or roll back unrelated side effects |
 
-Một `onErrorResume(ex -> Flux.empty())` có thể khiến downstream tưởng trả lời đã hoàn tất dù model lỗi giữa chừng. Một `retry` bao toàn bộ `ChatClient.stream()` có thể gọi lại model/tool và ghi memory lặp. Khi chuyển code cũ, **giữ nguyên hợp đồng nghiệp vụ**, không chỉ làm cho Java compiler hết đỏ.
+An `onErrorResume(ex -> Flux.empty())` can trick downstream into thinking the reply finished cleanly even though the model failed mid-stream. A `retry` wrapping all of `ChatClient.stream()` can re-invoke models/tools and write duplicate memory. When porting legacy code, **preserve the business contract**, not just make the Java compiler green.
 
-## 12. Tích hợp Advisor mới với ChatMemory truyền thống
+## 12. Integrating New Advisors with Traditional ChatMemory
 
-Di chuyển giao diện Advisor không có nghĩa phải tự viết lại toàn bộ phần lưu lịch sử. Ví dụ cấu hình `MessageChatMemoryAdvisor` và một custom Advisor hiện hành:
+Migrating the Advisor interface does not mean rewriting history persistence from scratch. Example configuration combining `MessageChatMemoryAdvisor` with a modern custom Advisor:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -486,17 +486,17 @@ class MemoryClientConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa API **ChatMemory truyền thống**, phù hợp khi dự án đang dùng phiên bản còn hỗ trợ. Trong Spring AI **2.1.0**, `ChatMemory`, repository và `MessageChatMemoryAdvisor` được đánh dấu deprecated; dự án mới nên đánh giá Session Memory.
+This configuration illustrates the **traditional ChatMemory** API, appropriate for projects on versions that still support it. In Spring AI **2.1.0**, `ChatMemory`, its repositories, and `MessageChatMemoryAdvisor` are deprecated; new projects should evaluate Session Memory.
 
-Lưu ý:
+Notes:
 
-- `TransparentAdvisor` trong mục 6 chỉ chuyển tiếp, không tự thêm/chỉnh/xóa memory.
-- `MessageWindowChatMemory.maxMessages(12)` giới hạn **12 message**, không phải 12 lượt hoặc 12.000 token.
-- `ChatMemoryRepository` phải là backend thực sự được dùng trong ChatClient này. Một bean repository được khai báo nhưng không inject đúng cũng không có tác dụng.
-- Gọi thẳng `ChatModel.call(Prompt)` bỏ qua các Advisor của ChatClient đã cấu hình.
-- Với nhiều `ChatClient`, dùng qualifier/wiring rõ ràng để không vô tình gọi client không có memory.
+- `TransparentAdvisor` in Section 6 only forwards calls; it does not add, modify, or delete memory.
+- `MessageWindowChatMemory.maxMessages(12)` caps at **12 messages**, not 12 turns or 12,000 tokens.
+- `ChatMemoryRepository` must be the backend actually wired into this `ChatClient`. A declared repository bean that is not injected properly has no effect.
+- Calling `ChatModel.call(Prompt)` directly bypasses Advisors configured on `ChatClient`.
+- With multiple `ChatClient` beans, use explicit qualifiers/wiring so you do not accidentally invoke a client without memory.
 
-### 12.1. Truyền conversation ID ở Advisor context
+### 12.1. Passing Conversation ID in Advisor Context
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -504,40 +504,40 @@ import org.springframework.ai.chat.memory.ChatMemory;
 String conversationId = "course:chat-017";
 
 String answer = memoryClient.prompt()
-    .user("Mã bài học giả của tôi là LESSON_MARKER_42.")
+    .user("My fake lesson marker is LESSON_MARKER_42.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-`ChatMemory.CONVERSATION_ID` và `MemoryAdvisor.CONVERSATION_ID` dùng chung giá trị key trong các bản 2.1. `.advisors(a -> a.param(...))` không phải biến mẫu prompt. Hãy dùng ID ổn định qua các lượt và xác minh quyền sở hữu/tenant **trước** khi Memory Advisor đọc lịch sử.
+`ChatMemory.CONVERSATION_ID` and `MemoryAdvisor.CONVERSATION_ID` share the same key value in 2.1 releases. `.advisors(a -> a.param(...))` is not a prompt template variable. Use an ID stable across turns and verify ownership/tenant permissions **before** the Memory Advisor reads history.
 
-## 13. Đừng nhầm migration Advisor API với migration memory storage
+## 13. Do Not Confuse Advisor API Migration with Memory Storage Migration
 
 ~~~mermaid
 flowchart LR
     A["Milestone API:<br/>RequestResponseAdvisor + AdvisedRequest"]
     A --> B["GA/2.x Advisors:<br/>CallAdvisor + StreamAdvisor"]
     C["ChatMemory + MessageChatMemoryAdvisor"] --> D["2.1 Session Memory:<br/>SessionAdvisors + SessionRepository"]
-    B --> APP["ChatClient ứng dụng"]
+    B --> APP["Application ChatClient"]
     D --> APP
 ~~~
 
-Có **hai công việc độc lập**:
+These are **two independent tasks**:
 
-1. **Đổi Advisor API**: interface, method, DTO, cách nối chain, context và Reactor.
-2. **Đổi cơ chế memory**: từ `ChatMemoryRepository` lưu message truyền thống sang `SessionRepository` có event log và context view, kèm migration dữ liệu.
+1. **Changing the Advisor API**: interfaces, methods, DTOs, chain calls, context, and Reactor behavior.
+2. **Changing the memory mechanism**: moving from traditional message-storing `ChatMemoryRepository` to `SessionRepository` with event logs and context views, plus data migration.
 
-Một dự án dùng Spring AI 1.1 có thể sửa custom Advisor theo API GA nhưng tiếp tục dùng `MessageChatMemoryAdvisor`. Ngược lại, một dự án Spring AI 2.1 chuyển sang Session Memory vẫn không biên dịch nếu custom source còn gọi `RequestResponseAdvisor` của M5.
+A Spring AI 1.1 project can update custom Advisors to the GA API while continuing to use `MessageChatMemoryAdvisor`. Conversely, a Spring AI 2.1 project adopting Session Memory still fails to compile if custom code calls M5's `RequestResponseAdvisor`.
 
-### 13.1. Ví dụ Session Memory trên Spring AI 2.1
+### 13.1. Session Memory Example on Spring AI 2.1
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 
-// chatModel và sessionService được ứng dụng cấu hình trước.
+// chatModel and sessionService are preconfigured by the application.
 ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(
         SessionAdvisors.builder(sessionService).build()
@@ -545,68 +545,68 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 
 String answer = client.prompt()
-    .user("Giải thích Session Memory.")
+    .user("Explain Session Memory.")
     .advisors(SessionAdvisors.session(sessionId))
     .call()
     .content();
 ~~~
 
-`SessionAdvisors` trong 2.1 xây `SessionMemoryAdvisor` và `SessionTurnAdvisor` với trách nhiệm khác nhau trong/ngoài tool loop. Cấu hình này yêu cầu module `spring-ai-session-advisor` và backend `SessionRepository` tương thích; **không** copy sang project 1.0-M5.
+`SessionAdvisors` in 2.1 builds `SessionMemoryAdvisor` and `SessionTurnAdvisor` with distinct responsibilities inside/outside the tool loop. This configuration requires the `spring-ai-session-advisor` module and a compatible `SessionRepository` backend; **do not** copy it into a 1.0-M5 project.
 
-**Quan trọng:** ChatMemory truyền thống và Session Memory dùng cơ chế lưu khác nhau. Chỉ thay bean hoặc class Advisor **không** tự chuyển bản ghi hội thoại cũ sang session event log; cần kế hoạch migration, phân quyền, retention, validation và rollback.
+**Important:** Traditional ChatMemory and Session Memory use different storage models. Swapping beans or Advisor classes alone **does not** convert old conversation records into session event logs; you need a migration plan, authorization checks, retention, validation, and rollback.
 
-## 14. Những thay đổi built-in Memory Advisor thường xuất hiện cùng code cũ
+## 14. Built-in Memory Advisor Changes Often Seen Alongside Legacy Code
 
-Một ví dụ có thể hỏng **ngay cả khi không dùng RequestResponseAdvisor**, vì nó dùng built-in API đã thay đổi.
+An example can break **even without using RequestResponseAdvisor** because it relies on built-in APIs that changed.
 
-| Dấu hiệu | Tác động | Hướng chuyển |
+| Clue | Impact | Migration Direction |
 |---|---|---|
-| `PromptChatMemoryAdvisor` | Bị loại bỏ trong đường nâng cấp Spring AI | Dùng `MessageChatMemoryAdvisor` trong API còn hỗ trợ hoặc Session Memory trên 2.1 |
-| `MessageChatMemoryAdvisor` | Deprecated từ 2.1, dự kiến bỏ ở 3.0 | Với dự án mới 2.1+, ưu tiên Session Memory |
-| `ChatMemory.DEFAULT_CONVERSATION_ID` | Hằng mặc định đã bị loại bỏ | Truyền explicit conversation ID mỗi request |
-| `BaseChatMemoryAdvisor.getConversationId(context, defaultId)` | Chữ ký cũ đã thay đổi | Dùng `getConversationId(context)` theo version |
-| `MessageWindowChatMemory` | Window và eviction theo message/turn | Kiểm thử dữ liệu còn trong view |
-| `ChatMemoryRepository.saveAll(...)` | Ghi thay thế danh sách message theo ID | Đừng coi như append nguyên tử an toàn đa request |
-| `VectorStoreChatMemoryAdvisor` | Semantic memory qua similarity, **không** phải sequence history | Kiểm tra `topK`, filter tenant, embedding/index |
-| `SessionAdvisors` | Tính năng thuộc Session Memory 2.1+ | Dùng đúng module và cấu hình session |
+| `PromptChatMemoryAdvisor` | Removed along the Spring AI upgrade path | Use `MessageChatMemoryAdvisor` where supported or Session Memory on 2.1 |
+| `MessageChatMemoryAdvisor` | Deprecated in 2.1, slated for removal in 3.0 | For new 2.1+ projects, prefer Session Memory |
+| `ChatMemory.DEFAULT_CONVERSATION_ID` | Default constant removed | Pass explicit conversation ID on each request |
+| `BaseChatMemoryAdvisor.getConversationId(context, defaultId)` | Old signature changed | Use version-specific `getConversationId(context)` |
+| `MessageWindowChatMemory` | Windowing and eviction by message/turn | Test what remains in the view |
+| `ChatMemoryRepository.saveAll(...)` | Overwrites the message list per ID | Do not treat as safe multi-request atomic append |
+| `VectorStoreChatMemoryAdvisor` | Semantic memory via similarity, **not** sequential history | Verify `topK`, tenant filter, and embedding/index |
+| `SessionAdvisors` | Feature of Session Memory 2.1+ | Use the right module and session configuration |
 
-### 14.1. PromptChatMemoryAdvisor không chỉ đổi tên
+### 14.1. PromptChatMemoryAdvisor Was Not Merely Renamed
 
-Ví dụ cũ:
+Legacy example:
 
 ~~~java
-// Legacy: không còn là built-in Advisor hiện hành.
+// Legacy: no longer a current built-in Advisor.
 PromptChatMemoryAdvisor.builder(chatMemory).build();
 ~~~
 
-Một hướng thay trong dòng ChatMemory:
+A replacement within the ChatMemory family:
 
 ~~~java
 MessageChatMemoryAdvisor.builder(chatMemory).build();
 ~~~
 
-Hai cách **không nhất thiết tạo prompt giống nhau**. Advisor dạng prompt từng đưa lịch sử vào văn bản system prompt; `MessageChatMemoryAdvisor` dùng các message có role. Model/provider không hỗ trợ một số role hoặc tool message có thể có hành vi khác. Cần test prompt được gửi và phản hồi thực tế sau migration.
+The two approaches **do not necessarily produce identical prompts**. Prompt-style advisors injected history into system prompt text; `MessageChatMemoryAdvisor` uses role-typed messages. Models/providers lacking support for certain roles or tool messages may behave differently. Test the emitted prompt and actual responses after migrating.
 
-## 15. BOM và version alignment: sửa một vấn đề khác với sửa API
+## 15. BOM and Version Alignment: Solving a Different Problem from API Fixes
 
-Ngay cả khi custom Advisor đã viết đúng, dependency lẫn version vẫn có thể tạo:
+Even after custom Advisors are rewritten correctly, mixed dependency versions can still cause:
 
-- `ClassNotFoundException` hoặc `NoSuchMethodError` ở runtime.
-- Symbol tồn tại trong Javadoc nhưng JAR được resolve không có.
-- Spring Boot starter và Spring AI API module không tương thích.
-- Một extension RAG/vector/session được kéo từ release khác.
-- Một class đã bị xóa nhưng được lấy lại bằng cách ép artifact milestone cũ vào classpath mới, gây xung đột API.
+- `ClassNotFoundException` or `NoSuchMethodError` at runtime.
+- A symbol existing in Javadoc yet missing from the resolved JAR.
+- Incompatible Spring Boot starter and Spring AI API modules.
+- A RAG/vector/session extension pulled from a different release.
+- A removed class brought back by forcing an old milestone artifact onto the new classpath, triggering API conflicts.
 
-Quy trình xác định:
+Systematic steps:
 
-1. Chọn **version Spring AI mục tiêu** theo chính sách dự án.
-2. Xác nhận **resolved dependencies**, không chỉ version ghi trên file build.
-3. Đối chiếu Javadoc cùng version và đúng package.
-4. Đồng bộ các artifact Spring AI qua BOM.
-5. Đảm bảo Spring Boot/Java baseline tương thích với version đó.
-6. Không thêm tùy tiện một JAR M5 vào ứng dụng GA/2.1 chỉ để có `RequestResponseAdvisor`.
+1. Pick the **target Spring AI version** per project policy.
+2. Verify **resolved dependencies**, not just versions typed in build files.
+3. Cross-check Javadoc for the exact version and package.
+4. Align Spring AI artifacts via the BOM.
+5. Ensure the Spring Boot/Java baseline is compatible with that version.
+6. Do not arbitrarily force an M5 JAR into a GA/2.1 app just to keep `RequestResponseAdvisor`.
 
-Ví dụ Maven dependency management (placeholder có chủ đích):
+Maven dependency management example (intentional placeholder):
 
 ~~~xml
 <dependencyManagement>
@@ -622,30 +622,30 @@ Ví dụ Maven dependency management (placeholder có chủ đích):
 </dependencyManagement>
 ~~~
 
-**BOM không tự dịch code source**. Với API đã đổi chữ ký, vẫn phải sửa class/method và kiểm thử.
+**The BOM does not rewrite source code.** For APIs with changed signatures, you must still update classes/methods and test.
 
-### 15.1. Chọn extension module đúng
+### 15.1. Choosing the Right Extension Module
 
-Một số thành phần không nhất thiết được kéo bởi core tự động:
+Some components are not automatically pulled in by core:
 
-- `QuestionAnswerAdvisor` dùng vector store advisor module.
-- `RetrievalAugmentationAdvisor` dùng RAG module.
-- `SessionAdvisors` thuộc session advisor module ở 2.1.
-- `Reactor Test` và `Mockito` là dependency phạm vi test khi cần.
+- `QuestionAnswerAdvisor` uses the vector store advisor module.
+- `RetrievalAugmentationAdvisor` uses the RAG module.
+- `SessionAdvisors` belongs to the session advisor module in 2.1.
+- `Reactor Test` and `Mockito` are test-scoped dependencies when needed.
 
-Dấu hiệu “không tìm thấy `QuestionAnswerAdvisor`” khác với “không tìm thấy `RequestResponseAdvisor`”: cái trước có thể thiếu module; cái sau là **API milestone đã bị thay** ở target GA/2.x.
+"Cannot find `QuestionAnswerAdvisor`" differs from "cannot find `RequestResponseAdvisor`": the former may be a missing module; the latter is a **milestone API replaced** in GA/2.x targets.
 
-## 16. Chuyển sửa Prompt mà không làm mất ChatMemory history
+## 16. Modifying Prompts Without Losing ChatMemory History
 
-Trong mã cũ, `AdvisedRequest` có cách biểu diễn prompt riêng. Với API hiện hành, `ChatClientRequest.prompt()` chứa `Prompt` đã được tạo. Khi sửa Prompt, cần giữ:
+In legacy code, `AdvisedRequest` represented prompts differently. In the current API, `ChatClientRequest.prompt()` holds the constructed `Prompt`. When modifying the Prompt, preserve:
 
-- Các SystemMessage/UserMessage/AssistantMessage đã có.
-- History do Memory Advisor vừa nạp.
-- Tool message, media và metadata theo phiên bản.
-- `ChatOptions` và Advisor context.
-- Các key tenant/conversation để Advisor sau không đọc nhầm.
+- Existing `SystemMessage`/`UserMessage`/`AssistantMessage` entries.
+- History just loaded by the Memory Advisor.
+- Tool messages, media, and version-specific metadata.
+- `ChatOptions` and Advisor context.
+- Tenant/conversation keys so downstream Advisors do not misread them.
 
-Ví dụ `BaseAdvisor` bổ sung chỉ dẫn vào user message mà **không dựng lại Prompt từ đầu**:
+Example `BaseAdvisor` that appends instructions to the user message **without rebuilding the Prompt from scratch**:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -670,7 +670,7 @@ public final class LearningHintAdvisor implements BaseAdvisor {
             ChatClientRequest request, AdvisorChain chain) {
 
         var augmented = request.prompt().augmentUserMessage(
-            "Trả lời bằng tiếng Việt, giải thích ví dụ Java."
+            "Answer clearly, explaining the Java example."
         );
 
         return request.mutate()
@@ -686,26 +686,26 @@ public final class LearningHintAdvisor implements BaseAdvisor {
 }
 ~~~
 
-Đây là ví dụ cấu trúc. Nội dung từ RAG/tool không được tự coi là system instructions. Nếu mục tiêu chỉ thêm metadata nội bộ, hãy thêm **advisor context** như mục 7 thay vì sửa text gửi model.
+This is a structural example. Content from RAG/tools must not be blindly treated as system instructions. If your goal is only to attach internal metadata, add it to **advisor context** as in Section 7 instead of altering text sent to the model.
 
-**Anti-pattern làm model quên:**
+**Memory-wiping anti-pattern:**
 
 ~~~java
-// SAI: thay toàn bộ Prompt bằng text của câu hỏi hiện tại.
+// WRONG: replaces the entire Prompt with only the current question's text.
 Prompt replacement = new Prompt(
     request.prompt().getUserMessage().getText()
 );
 return request.mutate().prompt(replacement).build();
 ~~~
 
-Nếu memory đã được chèn trước custom Advisor, đoạn này làm mất messages lịch sử. Kết quả trông như lỗi lưu memory mặc dù repository vẫn chứa dữ liệu.
+If memory was injected before this custom Advisor, this snippet strips out all history messages. The result looks like a memory persistence bug even though the repository still holds the data.
 
-## 17. ChatClientResponse không phải ChatResponse
+## 17. ChatClientResponse Is Not ChatResponse
 
-Một cách “chuyển nhanh” sai:
+An incorrect "quick port":
 
 ~~~java
-// SAI: CallAdvisor phải trả ChatClientResponse.
+// WRONG: CallAdvisor must return ChatClientResponse.
 @Override
 public ChatResponse adviseCall(
         ChatClientRequest request, CallAdvisorChain chain) {
@@ -713,7 +713,7 @@ public ChatResponse adviseCall(
 }
 ~~~
 
-Đúng:
+Correct:
 
 ~~~java
 @Override
@@ -725,17 +725,17 @@ public ChatClientResponse adviseCall(
 }
 ~~~
 
-`ChatClientResponse` có model response và Advisor context. `chatResponse()` có thể null trên một số đường xử lý đặc biệt. Không làm rơi context/metadata, finish reason hoặc tool-call messages khi biến đổi response.
+`ChatClientResponse` holds both the model response and Advisor context. `chatResponse()` can be null on certain special execution paths. Do not drop context/metadata, finish reasons, or tool-call messages when transforming responses.
 
-### 17.1. Muốn quan sát toàn bộ phản hồi streaming?
+### 17.1. Need to Observe the Complete Streaming Response?
 
-Spring AI cung cấp `ChatClientMessageAggregator` để **chuyển tiếp chunk** và gọi callback với bản tổng hợp khi hoàn tất phù hợp:
+Spring AI provides `ChatClientMessageAggregator` to **forward chunks** and invoke a callback with the aggregated result upon appropriate completion:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientMessageAggregator;
 import reactor.core.publisher.Flux;
 
-// Trong StreamAdvisor.adviseStream(...):
+// Inside StreamAdvisor.adviseStream(...):
 Flux<ChatClientResponse> upstream = chain.nextStream(request);
 
 return new ChatClientMessageAggregator()
@@ -745,11 +745,11 @@ return new ChatClientMessageAggregator()
     );
 ~~~
 
-`recordSafeAggregateMetrics` do ứng dụng cung cấp, chỉ nên ghi số liệu; không log raw completion. Aggregator cần RAM tỷ lệ với dữ liệu được gom và không bảo đảm callback chạy khi nguồn lỗi/cancel trước khi hoàn tất.
+`recordSafeAggregateMetrics` is application-supplied and should only record numeric telemetry; do not log raw completions. The aggregator uses RAM proportional to the collected stream and does not guarantee the callback runs if the upstream errors or cancels before completion.
 
-## 18. Kiểm thử CallAdvisor bằng Mockito
+## 18. Testing CallAdvisor with Mockito
 
-Trước khi nối LLM thật, chứng minh custom Advisor mới **đi qua chain đúng một lần** và giữ nguyên response:
+Before wiring a real LLM, prove that the new custom Advisor **passes through the chain exactly once** and preserves the response:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -786,23 +786,23 @@ class TransparentAdvisorCallTest {
 }
 ~~~
 
-Đây là kiểm thử **giao diện Advisor**, không phải test ChatMemory hay nhà cung cấp LLM. Nó giúp phát hiện lỗi migration kiểu gọi `nextCall` hai lần, không gọi chain, hoặc làm rơi response object.
+This tests the **Advisor interface contract**, not `ChatMemory` or an LLM provider. It catches migration bugs such as calling `nextCall` twice, skipping the chain, or dropping the response object.
 
-### 18.1. Kiểm thử context trước và sau BaseAdvisor
+### 18.1. Testing Context Before and After BaseAdvisor
 
-Với `AuditTagAdvisor` ở mục 7:
+For `AuditTagAdvisor` from Section 7:
 
-1. Tạo `ChatClientRequest` có Prompt và conversation ID giả trong context.
-2. Gọi `before(...)` với mock `AdvisorChain`.
-3. Assert key `app.audit.tag` có giá trị đúng.
-4. Assert key conversation ID và Prompt cũ **vẫn còn**.
-5. Gọi `after(...)` với `ChatClientResponse` giả và assert pass-through.
+1. Create a `ChatClientRequest` with a Prompt and a fake conversation ID in context.
+2. Call `before(...)` with a mocked `AdvisorChain`.
+3. Assert that `app.audit.tag` has the expected value.
+4. Assert that the conversation ID key and original Prompt **remain intact**.
+5. Call `after(...)` with a fake `ChatClientResponse` and assert pass-through.
 
-Không chỉ kiểm tra `getName()` hay `getOrder()`: lỗi migration thực tế hay nằm ở **mất context khi mutate**.
+Do not assert only `getName()` or `getOrder()`: real migration bugs frequently hide in **lost context during mutation**.
 
-## 19. Kiểm thử StreamAdvisor bằng StepVerifier
+## 19. Testing StreamAdvisor with StepVerifier
 
-Một `StreamAdvisor` mới phải giữ chuỗi chunk và các tín hiệu terminal. Ví dụ dùng `Mockito` với `reactor-test`:
+A migrated `StreamAdvisor` must preserve chunk sequence and terminal signals. Example using `Mockito` with `reactor-test`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -865,185 +865,182 @@ class TransparentAdvisorStreamTest {
 }
 ~~~
 
-Bổ sung kiểm thử cancel bằng `Flux.never()` và `StepVerifier.thenCancel()` khi Advisor có state/cleanup. Với streaming thực, kiểm tra thêm `chatResponse() == null`, finish reason, tool message, metadata, số subscription và backpressure.
+Add cancellation tests using `Flux.never()` and `StepVerifier.thenCancel()` when the Advisor holds state or cleanup logic. For real streaming, also verify `chatResponse() == null`, finish reasons, tool messages, metadata, subscription count, and backpressure.
 
-**Lưu ý:** Unit tests pass chỉ chứng minh contract local. Chúng không xác minh provider hỗ trợ role/stream hoặc bộ nhớ thực tế đã được ghi. Test tích hợp vẫn cần thiết.
+**Note:** Passing unit tests only prove the local contract. They do not verify that a provider supports certain roles/streaming or that memory was actually persisted. Integration tests remain necessary.
 
-## 20. Kiểm thử tích hợp với ChatMemory và RAG
+## 20. Integration Testing with ChatMemory and RAG
 
-Một bài test không cần model trả phí có thể dùng fake `ChatModel` và repository RAM:
+A test without paid LLM calls can use a fake `ChatModel` and an in-memory repository:
 
-1. Xây `ChatClient` với `MessageChatMemoryAdvisor` cùng custom Advisor vừa migrate.
-2. Gửi lượt A có marker giả `LESSON_MARKER_42` và conversation ID cố định.
-3. Đọc `chatMemory.get(id)` để xác minh user message đã được ghi.
-4. Gửi lượt B **cùng ID**.
-5. Fake model lưu role/message text **chỉ trong môi trường test** để assert rằng prompt lượt B chứa dữ kiện A.
-6. Gửi lượt C bằng ID khác và assert không rò marker từ A.
-7. Thêm `LearningHintAdvisor` với order khác nhau và kiểm tra nó không làm mất history.
-8. Thử `.stream()` với complete/error/cancel, đọc repository và đối chiếu trạng thái thực.
-9. Khi dùng tool calling, đối chiếu việc memory mặc định ngoài tool loop chỉ lưu user + assistant final theo chính sách Spring AI 2.1.
-10. Khi có `QuestionAnswerAdvisor`, kiểm tra RAG filter theo tenant và tránh chèn lặp tài liệu vào message history.
+1. Build a `ChatClient` with `MessageChatMemoryAdvisor` alongside the migrated custom Advisor.
+2. Send turn A containing a fake marker `LESSON_MARKER_42` and a fixed conversation ID.
+3. Read `chatMemory.get(id)` to verify the user message was saved.
+4. Send turn B with the **same ID**.
+5. Have the fake model record roles/message text **in the test environment only** to assert that turn B's prompt contains the fact from A.
+6. Send turn C with a different ID and assert no marker from A leaks.
+7. Add `LearningHintAdvisor` with varying orders and confirm it does not wipe history.
+8. Test `.stream()` under complete/error/cancel, reading back from the repository to compare actual state.
+9. When tool calling is active, confirm that default memory outside the tool loop stores only user + final assistant per Spring AI 2.1 policy.
+10. When `QuestionAnswerAdvisor` is present, verify tenant RAG filters and prevent duplicate document injection into message history.
 
-### 20.1. Đánh giá cả chi phí và tính nhất quán
+### 20.1. Evaluating Both Cost and Consistency
 
-Nếu migration làm Advisor chạy trong tool loop nhiều lần, lượng truy vấn Vector Store và token có thể tăng. Một custom Advisor `retry` đặt sai vị trí có thể gọi lại model/tool và gây side effects. Đồng thời, `ChatMemoryRepository.saveAll(...)` trong API truyền thống ghi thay thế danh sách message; **hai request cùng ID có thể lost update** nếu không điều phối.
+If migration causes an Advisor to execute multiple times inside the tool loop, Vector Store queries and token usage can climb. A custom `retry` Advisor placed in the wrong position can re-call models/tools and trigger side effects. Also, `ChatMemoryRepository.saveAll(...)` in the traditional API overwrites the message list per ID; **two concurrent requests with the same ID can suffer lost updates** without coordination.
 
-Vì vậy trong regression tests phải có **cùng ID đồng thời**, timeout ở bước ghi, stream cancel, và trường hợp DELETE xảy ra khi assistant chưa hoàn tất.
+Therefore, regression tests must include **concurrent same-ID requests**, write-step timeouts, stream cancellations, and DELETE happening while an assistant response is still in progress.
 
-## 21. Bảng chẩn đoán khi code cũ không hoạt động
+## 21. Diagnostic Table When Legacy Code Fails
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| `Cannot resolve symbol RequestResponseAdvisor` | Mã milestone trên GA/2.x | Dùng `CallAdvisor`/`StreamAdvisor` hoặc `BaseAdvisor` |
-| `Cannot resolve symbol AdvisedRequest` | DTO cũ đã thay | `ChatClientRequest` và `prompt()` |
-| `Cannot resolve symbol AdvisedResponse` | DTO cũ đã thay | `ChatClientResponse` |
-| `adviseRequest(...) does not override` | Chữ ký thuộc compatibility API | `BaseAdvisor.before(...)` hoặc `adviseCall(...)` |
-| `nextAroundCall` không tồn tại | Chain API mới | `nextCall` |
-| `nextAroundStream` không tồn tại | Chain API mới | `nextStream` |
-| `Flux<ChatResponse>` không khớp return | Stream yêu cầu wrapper response | Dùng `Flux<ChatClientResponse>` |
-| `.call()` có logic nhưng `.stream()` không có | Chỉ implements CallAdvisor | Thêm StreamAdvisor hoặc BaseAdvisor |
-| Stream chỉ phát khi hoàn tất | `collectList`/`reduce` | Giữ pass-through Flux |
-| Một request gọi model hai lần | Tự `subscribe` hoặc retry cả chain | Một subscription, retry có idempotency |
-| Model “quên” sau migration | Tạo Prompt chỉ từ user text | Bảo toàn history, role, context |
-| Lỗi missing conversation ID | API memory yêu cầu explicit ID | Dùng `MemoryAdvisor.CONVERSATION_ID` |
-| `PromptChatMemoryAdvisor` không resolve | Built-in class đã bị loại | Dùng Message Memory/Session Memory đúng version |
-| Session code không tìm thấy | Project 1.x hoặc thiếu module | Nâng version/module tương ứng |
-| Dependency compile nhưng runtime `NoSuchMethodError` | Spring AI artifacts lệch version | Đồng bộ BOM và kiểm tra resolved tree |
-| Tool details không có trong memory JDBC | Default tool loop/memory hoặc repository giới hạn loại message | Lưu summary có chọn lọc hoặc Session Memory |
-| Context key bị mất | Tự tạo request/map mới | Dùng `request.mutate()` và test giữ key |
-| Log lộ nội dung người dùng | Copy ví dụ SimpleLoggerAdvisor log raw request | Log metrics và redaction, không ghi prompt |
+| `Cannot resolve symbol RequestResponseAdvisor` | Milestone code on GA/2.x | Use `CallAdvisor`/`StreamAdvisor` or `BaseAdvisor` |
+| `Cannot resolve symbol AdvisedRequest` | Old DTO replaced | `ChatClientRequest` and `prompt()` |
+| `Cannot resolve symbol AdvisedResponse` | Old DTO replaced | `ChatClientResponse` |
+| `adviseRequest(...) does not override` | Compatibility API signature | `BaseAdvisor.before(...)` or `adviseCall(...)` |
+| `nextAroundCall` does not exist | New chain API | `nextCall` |
+| `nextAroundStream` does not exist | New chain API | `nextStream` |
+| `Flux<ChatResponse>` return type mismatch | Stream expects response wrapper | Use `Flux<ChatClientResponse>` |
+| `.call()` runs logic but `.stream()` does not | Implements `CallAdvisor` only | Add `StreamAdvisor` or use `BaseAdvisor` |
+| Stream emits only when finished | `collectList`/`reduce` | Keep pass-through `Flux` |
+| Single request calls model twice | Manual `subscribe` or full-chain retry | Single subscription; idempotent retry |
+| Model "forgets" after migration | Rebuilt Prompt from user text only | Preserve history, roles, and context |
+| Missing conversation ID error | Memory API requires explicit ID | Pass `MemoryAdvisor.CONVERSATION_ID` |
+| `PromptChatMemoryAdvisor` unresolved | Built-in class removed | Use version-appropriate Message Memory / Session Memory |
+| Session code not found | Project on 1.x or missing module | Upgrade version / add matching module |
+| Compiles but runtime throws `NoSuchMethodError` | Spring AI artifacts mismatched | Align BOM and inspect resolved dependency tree |
+| Tool details missing from JDBC memory | Default tool loop / memory or repository message-type limits | Store selective summary or use Session Memory |
+| Context key disappears | Reconstructed request/map from scratch | Use `request.mutate()` and test key retention |
+| Logs expose user content | Copied `SimpleLoggerAdvisor` raw request logging | Log metrics with redaction; never log prompts |
 
-**Không sửa lỗi chỉ bằng “thêm import”:** nếu class bị xóa ở version mục tiêu, phải đổi API. Nếu code biên dịch nhưng runtime memory không đúng, truy vết **Advisor → Prompt → Repository** để phân biệt lỗi.
+**Do not fix by merely "adding an import":** if a class was removed in the target version, you must change the API. If the code compiles yet runtime memory is wrong, trace **Advisor → Prompt → Repository** to isolate the fault.
 
-## 22. Quy trình migration theo từng lớp
+## 22. Layered Migration Workflow
 
-### 22.1. Chốt baseline
+### 22.1. Lock Down the Baseline
 
-Ghi nhận **phiên bản được resolve** của Spring AI/BOM, Spring Boot, Java, ChatClient beans, custom Advisors, `getOrder()`, nơi lưu ChatMemory và các luồng `call/stream`. Thêm test hai lượt để biết behavior trước khi thay.
+Record the **resolved versions** of Spring AI/BOM, Spring Boot, Java, `ChatClient` beans, custom Advisors, `getOrder()`, ChatMemory storage, and `call/stream` flows. Add a two-turn test to establish baseline behavior before editing.
 
-### 22.2. Chuyển từng custom Advisor
+### 22.2. Migrate Each Custom Advisor
 
-1. Chọn `CallAdvisor`, `StreamAdvisor` hoặc `BaseAdvisor` theo nghiệp vụ.
-2. Đổi method signatures và chain continuation.
-3. Thay DTO legacy bằng `ChatClientRequest` và `ChatClientResponse`.
-4. Giữ nguyên context keys, Prompt role, options và metadata.
-5. Không âm thầm thay `getOrder()` hoặc đổi thứ tự trong vòng tool.
-6. Không biến stream thành batch, nuốt lỗi hay nhân đôi subscription.
-7. Thay log raw nội dung bằng telemetry giảm dữ liệu.
-8. Viết Mockito/StepVerifier tests cho call, stream, error và cancel.
-9. Chạy test tích hợp ChatClient với fake model và memory.
-10. Thêm regression tests cho concurrency, DELETE, multi-tenant và cost.
+1. Choose `CallAdvisor`, `StreamAdvisor`, or `BaseAdvisor` based on business needs.
+2. Update method signatures and chain continuation calls.
+3. Replace legacy DTOs with `ChatClientRequest` and `ChatClientResponse`.
+4. Preserve context keys, Prompt roles, options, and metadata.
+5. Do not silently change `getOrder()` or shift position relative to the tool loop.
+6. Do not turn streams into batches, swallow errors, or duplicate subscriptions.
+7. Replace raw content logging with redacted telemetry.
+8. Write Mockito/StepVerifier tests for call, stream, error, and cancel.
+9. Run `ChatClient` integration tests with a fake model and memory.
+10. Add regression tests for concurrency, DELETE, multi-tenancy, and cost.
 
-### 22.3. Chuyển built-in Memory khi version yêu cầu
+### 22.3. Migrate Built-in Memory When the Version Requires It
 
-Nếu dự án lên Spring AI 2.1+, lập kế hoạch riêng cho `ChatMemory` → `Session Memory`. Kiểm tra session ID, event log, active view, compaction, repository schema và migration dữ liệu. Không xem việc compile của custom Advisor là xác nhận dữ liệu cũ đã chuyển thành công.
+If moving to Spring AI 2.1+, plan `ChatMemory` → `Session Memory` separately. Review session IDs, event logs, active views, compaction, repository schemas, and data migration. Do not treat compiling custom Advisors as confirmation that legacy data migrated cleanly.
 
-### 22.4. Triển khai có khả năng quay lui
+### 22.4. Rollback-Capable Deployment
 
-Dùng staging/canary, đo lỗi repository, số lần model call, token, latency, index queries và tỷ lệ sai history. Khi rollback, kiểm tra **schema dữ liệu/event** đã ghi bởi bản mới có tương thích với binary cũ không; rollback code không tự hoàn nguyên storage.
+Use staging/canary deployments and track repository errors, model call counts, tokens, latency, index queries, and history mismatch rates. Before rolling back, verify whether **data/event schemas** written by the new release are compatible with the older binary; rolling back code does not automatically revert storage.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-### Bài A — Nhận diện từng thế hệ API
+### Exercise A — Identify Each API Generation
 
-Phân loại ba đoạn code:
+Classify these three snippets:
 
 ~~~java
-// A: milestone compatibility, đã deprecated
+// A: milestone compatibility, deprecated
 class A implements RequestResponseAdvisor {
     // adviseRequest(...) / adviseResponse(...)
 }
 
-// B: quanh call theo milestone
+// B: milestone around-call
 class B implements CallAroundAdvisor {
     // aroundCall(AdvisedRequest, CallAroundAdvisorChain)
 }
 
-// C: API GA/2.x
+// C: GA/2.x API
 class C implements CallAdvisor {
     // adviseCall(ChatClientRequest, CallAdvisorChain)
 }
 ~~~
 
-**Tiêu chí đạt:** nêu đúng thế hệ, import và chữ ký khác nhau; giải thích vì sao A/B không nên copy sang ứng dụng Spring AI 2.1.
+**Passing criteria:** state the generation, import, and signature differences accurately; explain why A and B must not be copied into a Spring AI 2.1 application.
 
-### Bài B — Viết lại TransparentAdvisor
+### Exercise B — Rewrite TransparentAdvisor
 
-Triển khai hai interface hiện hành, test bằng Mockito và StepVerifier. Trước tiên chỉ pass-through, sau đó thêm metrics không chạm raw content.
+Implement both current interfaces, testing with Mockito and StepVerifier. Start as pure pass-through, then add metrics without touching raw content.
 
-**Tiêu chí đạt:** chain chạy đúng số lần, dữ liệu/chunk giữ nguyên, lỗi/cancel không bị che.
+**Passing criteria:** chain runs the exact expected number of times, items/chunks stay intact, and errors/cancellations are not masked.
 
-### Bài C — Migrate callback trước/sau
+### Exercise C — Migrate Before/After Callbacks
 
-Lấy ví dụ `adviseRequest/adviseResponse` cũ chỉ gắn audit tag, chuyển sang `BaseAdvisor.before/after`. Kiểm tra `Prompt` và conversation ID không bị mất.
+Take a legacy `adviseRequest/adviseResponse` snippet that only attaches an audit tag and migrate it to `BaseAdvisor.before/after`. Verify `Prompt` and conversation ID are preserved.
 
-**Tiêu chí đạt:** request context có tag mới nhưng lịch sử và system message không biến mất.
+**Passing criteria:** request context gains the new tag while history and system messages remain intact.
 
-### Bài D — Tìm lỗi “quên” do dựng Prompt
+### Exercise D — Find the "Forgetting" Bug from Prompt Reconstruction
 
-Viết một Advisor cố ý dùng `new Prompt(request.prompt().getUserMessage().getText())`. Test hai lượt với marker giả rồi sửa bằng `request.prompt().augmentUserMessage(...)`.
+Write an Advisor that intentionally uses `new Prompt(request.prompt().getUserMessage().getText())`. Run a two-turn test with a fake marker, then fix it using `request.prompt().augmentUserMessage(...)`.
 
-**Tiêu chí đạt:** chứng minh đúng điểm làm mất memory; không đổ lỗi cho repository khi dữ liệu còn đủ.
+**Passing criteria:** pinpoint the exact line causing memory loss; do not blame the repository when data is still stored.
 
-### Bài E — Streaming migration
+### Exercise E — Streaming Migration
 
-Sửa `collectList()` và `subscribe()` thủ công thành pass-through với các Reactor hooks. Kiểm tra chunk đầu đến sớm, thứ tự và tín hiệu error/cancel.
+Replace `collectList()` and manual `subscribe()` with pass-through Reactor hooks. Verify early first-chunk delivery, ordering, and error/cancel propagation.
 
-**Tiêu chí đạt:** không còn hai subscription, không có completion giả hoặc nhiều tool calls bất ngờ.
+**Passing criteria:** no double subscriptions, no fake completions, and no unexpected duplicate tool calls.
 
-### Bài F — Chọn memory API theo phiên bản
+### Exercise F — Choose Memory APIs by Version
 
-So sánh ba dự án dùng `1.0.0-M5`, `1.1.x` và `2.1.x`. Đề xuất cách dùng `MessageChatMemoryAdvisor`, `PromptChatMemoryAdvisor`, `ChatMemory.DEFAULT_CONVERSATION_ID` và `SessionAdvisors` mà không trộn artifact hoặc chữ ký.
+Compare three projects running `1.0.0-M5`, `1.1.x`, and `2.1.x`. Propose how to use `MessageChatMemoryAdvisor`, `PromptChatMemoryAdvisor`, `ChatMemory.DEFAULT_CONVERSATION_ID`, and `SessionAdvisors` without mixing artifacts or signatures.
 
-**Tiêu chí đạt:** tách migration interface Advisor và storage; có kiểm thử conversation ID, dữ liệu cũ và plan rollback.
+**Passing criteria:** separate Advisor interface migration from storage migration; include conversation ID tests, legacy data handling, and a rollback plan.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `RequestResponseAdvisor` nằm ở package nào của M4/M5?
-2. Vì sao Javadoc M5 vẫn có `RequestResponseAdvisor` dù nó deprecated?
-3. Spring AI 1.0 GA dùng interface nào cho call và stream?
-4. `CallAroundAdvisorChain.nextAroundCall` đổi thành method nào?
-5. `AdvisedRequest` và `AdvisedResponse` được thay bằng gì?
-6. Vì sao `ChatResponse` và `ChatClientResponse` không hoán đổi được?
-7. Khi nào nên dùng `BaseAdvisor` thay vì viết StreamAdvisor trực tiếp?
-8. Vì sao `collectList()` làm hỏng trải nghiệm streaming?
-9. Nếu tự `subscribe()` lần hai, Memory Advisor có thể gặp gì?
-10. `getOrder()` thay đổi request/response order ra sao?
-11. Vì sao không tự dựng Prompt chỉ từ user text sau Memory Advisor?
-12. `.user().param(...)` có thay thế `MemoryAdvisor.CONVERSATION_ID` không?
-13. Built-in Chat Memory API nào deprecated từ Spring AI 2.1?
-14. `SessionRepository` có dùng chung storage model với ChatMemoryRepository không?
-15. Vì sao BOM đồng version không làm code M5 tự biên dịch trên GA?
-16. Kiểm thử Advisor mới mà không gọi LLM trả phí như thế nào?
-17. Vì sao việc đặt Advisor trong tool loop có thể tăng chi phí?
-18. Khi rollback, cần xem xét điều gì ngoài Java binary?
+1. Which package did `RequestResponseAdvisor` belong to in M4/M5?
+2. Why did M5 Javadoc still contain `RequestResponseAdvisor` despite it being deprecated?
+3. Which interfaces does Spring AI 1.0 GA use for call and stream?
+4. What method did `CallAroundAdvisorChain.nextAroundCall` change to?
+5. What replaced `AdvisedRequest` and `AdvisedResponse`?
+6. Why are `ChatResponse` and `ChatClientResponse` not interchangeable?
+7. When should you use `BaseAdvisor` instead of implementing `StreamAdvisor` directly?
+8. Why does `collectList()` break the streaming experience?
+9. What can happen to a Memory Advisor if you manually `subscribe()` a second time?
+10. How does `getOrder()` affect request vs. response ordering?
+11. Why must you not rebuild a `Prompt` from user text alone after a Memory Advisor?
+12. Does `.user().param(...)` replace `MemoryAdvisor.CONVERSATION_ID`?
+13. Which built-in Chat Memory APIs were deprecated starting in Spring AI 2.1?
+14. Does `SessionRepository` share the same storage model as `ChatMemoryRepository`?
+15. Why does aligning the BOM version not make M5 code automatically compile on GA?
+16. How can you test a new Advisor without calling a paid LLM?
+17. Why can placing an Advisor inside the tool loop increase cost?
+18. When rolling back, what must be checked besides the Java binary?
 
-## 24. Tổng kết
+## 24. Summary
 
-Nhận diện ví dụ dùng **`RequestResponseAdvisor` và API Advisor cũ** bằng tổ hợp **import, chữ ký, DTO, chain method và phiên bản dependency**. Không chỉ nhìn ngày đăng bài hay tên `Advisor`.
+Recognize examples using **`RequestResponseAdvisor` and legacy Advisor APIs** through the combination of **imports, signatures, DTOs, chain methods, and dependency versions** — never rely solely on blog dates or the word `Advisor`.
 
-- 1.0 M2: `RequestAdvisor` và `ResponseAdvisor`.
-- Các milestone tiếp theo: `CallAroundAdvisor`/`StreamAroundAdvisor` và `AdvisedRequest`/`AdvisedResponse`; `RequestResponseAdvisor` còn như interface compatibility đã deprecated ở M4/M5.
-- Từ **1.0.0 GA**: `CallAdvisor`, `StreamAdvisor`, `ChatClientRequest`, `ChatClientResponse`, `nextCall` và `nextStream`.
-- `BaseAdvisor` phù hợp cho callback trước/sau đơn giản; streaming cần giữ semantics của `Flux`, error/cancel và subscription.
-- Từ **2.1.0**, chuyển ChatMemory truyền thống sang Session Memory là **một công việc riêng**, có ảnh hưởng tới lưu trữ, lịch sử và context view.
+- 1.0 M2: `RequestAdvisor` and `ResponseAdvisor`.
+- Subsequent milestones: `CallAroundAdvisor`/`StreamAroundAdvisor` and `AdvisedRequest`/`AdvisedResponse`; `RequestResponseAdvisor` remained as a deprecated compatibility interface in M4/M5.
+- From **1.0.0 GA**: `CallAdvisor`, `StreamAdvisor`, `ChatClientRequest`, `ChatClientResponse`, `nextCall`, and `nextStream`.
+- `BaseAdvisor` suits simple before/after callbacks; streaming must preserve `Flux` semantics, error/cancel signals, and single subscriptions.
+- From **2.1.0**, moving from traditional `ChatMemory` to Session Memory is **a separate effort**, affecting storage, history, and context views.
 
-Trong **SPRING_AI_MEMORY_ADVISORS**, migration thành công không chỉ là hết lỗi compile: phải bảo toàn **conversation ID, quyền user/tenant, dữ liệu history, thứ tự Advisor, lifecycle streaming, tính nhất quán repository, ngân sách token và an toàn logging**.
+In **SPRING_AI_MEMORY_ADVISORS**, a successful migration means more than zero compile errors: it must preserve **conversation IDs, user/tenant authorization, history data, Advisor ordering, streaming lifecycle, repository consistency, token budgets, and logging safety**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`/`StreamAdvisor`, `BaseAdvisor`, thứ tự thực thi và lịch sử breaking changes.
-- [Spring AI 1.0.0-M4 — RequestResponseAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/1.0.0-M4/api/org/springframework/ai/chat/client/RequestResponseAdvisor.html): interface deprecated và các callback legacy.
-- [Spring AI 1.0.0-M5 — RequestResponseAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/1.0.0-M5/api/org/springframework/ai/chat/client/RequestResponseAdvisor.html): bằng chứng interface compatibility còn ở milestone.
+- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`/`StreamAdvisor`, `BaseAdvisor`, execution order, and breaking change history.
+- [Spring AI 1.0.0-M4 — RequestResponseAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/1.0.0-M4/api/org/springframework/ai/chat/client/RequestResponseAdvisor.html): deprecated interface and legacy callbacks.
+- [Spring AI 1.0.0-M5 — RequestResponseAdvisor Javadoc](https://docs.spring.io/spring-ai/docs/1.0.0-M5/api/org/springframework/ai/chat/client/RequestResponseAdvisor.html): evidence that the compatibility interface remained in milestones.
 - [Spring AI 1.0.0-M5 — CallAroundAdvisorChain](https://docs.spring.io/spring-ai/docs/1.0.0-M5/api/org/springframework/ai/chat/client/advisor/api/CallAroundAdvisorChain.html): `nextAroundCall(AdvisedRequest)`.
-- [Spring AI 2.1 — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): API `call`/`stream`, Advisor context và prompt.
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, window, conversation ID và deprecation.
-- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view và migration.
-- [Spring AI 2.1 — Session + ChatClient](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors` và Session lifecycle.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): các breaking changes cho memory và tool calling.
-- [Spring AI — Custom Advisors](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): triển khai `BaseAdvisor` và streaming aggregator.
-- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): error, cancellation và subscriber semantics.
-- [Spring Framework — Ordered](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/Ordered.html): quy tắc `getOrder()`.
-
-
-
+- [Spring AI 2.1 — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call`/`stream` API, Advisor context, and prompts.
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, windowing, conversation ID, and deprecation.
+- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, and migration.
+- [Spring AI 2.1 — Session + ChatClient](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors` and Session lifecycle.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): breaking changes for memory and tool calling.
+- [Spring AI — Custom Advisors](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): implementing `BaseAdvisor` and streaming aggregators.
+- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): error, cancellation, and subscriber semantics.
+- [Spring Framework — Ordered](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/Ordered.html): `getOrder()` rules.

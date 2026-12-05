@@ -1,35 +1,35 @@
-# Kế thừa entity, lớp trừu tượng và ánh xạ đa hình bằng label
+# Entity Inheritance, Abstract Classes, and Polymorphic Mapping with Labels
 
-Trong một ứng dụng quản lý nội dung, sách, video và podcast có thể có những thuộc tính riêng nhưng cùng chia sẻ các thông tin như mã định danh, tiêu đề và ngày phát hành. Nếu mỗi loại nội dung được mô hình hóa hoàn toàn độc lập, các thuộc tính và quy tắc chung sẽ bị lặp. Nếu ép tất cả vào một lớp duy nhất, entity lại chứa nhiều field chỉ có ý nghĩa với một vài loại dữ liệu.
+In a content management application, books, videos, and podcasts may have distinct attributes while sharing information such as identifier, title, and publication date. If each content type is modeled completely independently, shared attributes and rules get duplicated. If everything is forced into a single class, the entity ends up carrying many fields that only make sense for a few data types.
 
-Java giải quyết bài toán này bằng kế thừa và lớp trừu tượng. Spring Data Neo4j (SDN) ánh xạ mô hình đó vào đồ thị bằng nhiều label trên cùng một node. Label của lớp cơ sở giúp truy vấn chung; label của lớp cụ thể giúp SDN nhận diện subtype cần khởi tạo khi đọc dữ liệu. Nhờ vậy, một repository hoặc một relationship khai báo kiểu lớp cơ sở vẫn có thể trả về các object có kiểu thực tế như `Book` hoặc `Video`.
+Java solves this problem with inheritance and abstract classes. Spring Data Neo4j (SDN) maps that model to the graph using multiple labels on the same node. The base class label enables common querying; the concrete class label lets SDN identify which subtype to instantiate when reading data. As a result, a repository or relationship declared with the base class type can still return objects of concrete types such as `Book` or `Video`.
 
-## 1. Từ mô hình Java tới label của Neo4j
+## 1. From Java Model to Neo4j Labels
 
-Giả sử miền dữ liệu có các loại nội dung:
+Suppose the domain has these content types:
 
-- `Content`: lớp cơ sở trừu tượng, chứa `id`, `title` và `publishedYear`.
-- `Book`: nội dung dạng sách, có thêm `isbn` và `pageCount`.
-- `Video`: nội dung dạng video, có thêm `durationMinutes` và `resolution`.
+- `Content`: abstract base class containing `id`, `title`, and `publishedYear`.
+- `Book`: book content adding `isbn` and `pageCount`.
+- `Video`: video content adding `durationMinutes` and `resolution`.
 
-Trong Java, `Book` và `Video` kế thừa `Content`. Trong Neo4j, mỗi instance được lưu thành một node. Một node `Book` có các label `Content` và `Book`; một node `Video` có các label `Content` và `Video`:
+In Java, `Book` and `Video` extend `Content`. In Neo4j, each instance is stored as a single node. A `Book` node carries labels `Content` and `Book`; a `Video` node carries labels `Content` and `Video`:
 
 ```text
 (:Content:Book {title, isbn, pageCount})
 (:Content:Video {title, durationMinutes, resolution})
 ```
 
-Đây là một node mang nhiều label, không phải hai node riêng được nối với nhau. Các thuộc tính chung nằm trên cùng node với thuộc tính riêng của subtype. Cách biểu diễn này cho phép truy vấn tất cả nội dung qua label `Content`, hoặc chỉ truy vấn sách qua label `Book`.
+This is a single node bearing multiple labels, not two separate connected nodes. Shared properties live on the same node alongside subtype-specific properties. This representation lets you query all content via the `Content` label, or query only books via the `Book` label.
 
-| Kiểu Java | Label của node | Dữ liệu đặc trưng |
+| Java Type | Node Labels | Specific Data |
 |---|---|---|
-| `Content` (abstract) | Label chung `Content` | `title`, `publishedYear` |
+| `Content` (abstract) | Shared label `Content` | `title`, `publishedYear` |
 | `Book extends Content` | `Content`, `Book` | `isbn`, `pageCount` |
 | `Video extends Content` | `Content`, `Video` | `durationMinutes`, `resolution` |
 
-## 2. Khai báo lớp cơ sở trừu tượng
+## 2. Declaring the Abstract Base Class
 
-SDN yêu cầu khai báo `@Node` riêng ở từng cấp của hierarchy được ánh xạ. Annotation `@Node` không tự kế thừa từ lớp cha hoặc interface. Để hỗ trợ polymorphic mapping qua một lớp cơ sở, lớp cơ sở đó phải là abstract và được đánh dấu `@Node`.
+SDN requires declaring `@Node` separately at each level of the mapped hierarchy. The `@Node` annotation is not automatically inherited from a superclass or interface. To support polymorphic mapping through a base class, that base class must be abstract and annotated with `@Node`.
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -67,13 +67,13 @@ public abstract class Content {
 }
 ```
 
-`Content` là abstract nên ứng dụng không tạo trực tiếp `new Content(...)`. Lớp này vẫn là một phần của metadata mapping: `@Node("Content")` định nghĩa label chung, còn các field kế thừa được dùng khi đọc và ghi các subtype.
+`Content` is abstract, so the application cannot instantiate `new Content(...)` directly. The class is still part of the mapping metadata: `@Node("Content")` defines the common label, while inherited fields are used when reading and writing subtypes.
 
-ID được khai báo ở lớp cơ sở nên các lớp con dùng chung cơ chế định danh. Ví dụ sử dụng `Long` với `@GeneratedValue` để minh họa ID do Neo4j quản lý. Nếu ứng dụng sử dụng khóa nghiệp vụ, hãy áp dụng quy tắc ID và optimistic locking phù hợp với SDN.
+The ID is declared on the base class so subclasses share the identifier mechanism. The example uses `Long` with `@GeneratedValue` to illustrate a Neo4j-managed ID. If your application uses a business key, apply ID and optimistic locking rules appropriate for SDN.
 
-## 3. Khai báo các lớp cụ thể
+## 3. Declaring Concrete Subclasses
 
-Mỗi lớp cụ thể được đánh dấu `@Node` với label riêng. Label của lớp cơ sở sẽ được SDN sử dụng như label bổ sung cùng label của lớp cụ thể.
+Each concrete class is annotated with `@Node` using its own label. The base class label is used by SDN as an additional label alongside the concrete class label.
 
 ```java
 import org.springframework.data.neo4j.core.schema.Node;
@@ -133,15 +133,15 @@ public class Video extends Content {
 }
 ```
 
-Các lớp trên minh họa ba phần của một entity: field dùng chung ở `Content`, field riêng ở subtype và constructor gọi `super(...)` để khởi tạo thuộc tính được kế thừa. Constructor không tham số có phạm vi `protected` giúp SDN khởi tạo object khi cần; các constructor công khai là API tạo dữ liệu của ứng dụng.
+The classes above illustrate the three parts of an entity: shared fields in `Content`, specific fields in the subtype, and constructors calling `super(...)` to initialize inherited attributes. A `protected` no-arg constructor allows SDN to instantiate objects when needed; public constructors form the application's data creation API.
 
-Khi SDN lưu một `Book`, node được gắn label cụ thể `Book` cùng label `Content` của abstract base. Khi lưu `Video`, node có label `Video` cùng label `Content`. Label cụ thể phải phân biệt được các kiểu thực tế để SDN biết cần tạo lớp Java nào khi đọc qua `Content`.
+When SDN saves a `Book`, the node receives the concrete label `Book` together with the `Content` label from the abstract base. When saving a `Video`, the node receives the `Video` label together with `Content`. Concrete labels must distinguish actual types so SDN knows which Java class to instantiate when reading via `Content`.
 
-Trong cấu hình này, `Book` hoặc `Video` là primary label vì đó là kiểu cụ thể nhất; `Content` là label bổ sung dùng để nhóm các subtype. Đây cũng là lý do nên chọn label cụ thể theo miền nghiệp vụ thay vì phụ thuộc vào tên lớp Java mặc định.
+In this setup, `Book` or `Video` is the primary label because it is the most specific type; `Content` is an additional label used to group subtypes. This is also why you should choose explicit domain-meaningful labels instead of relying on default Java class names.
 
-## 4. Truy vấn đa hình qua repository của lớp cơ sở
+## 4. Polymorphic Querying via the Base Class Repository
 
-Có thể khai báo repository với kiểu domain là lớp cơ sở trừu tượng:
+You can declare a repository whose domain type is the abstract base class:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -151,7 +151,7 @@ public interface ContentRepository
 }
 ```
 
-Repository này thao tác trên miền `Content`. Khi lưu subtype, phương thức `save` vẫn nhận object cụ thể:
+This repository operates on the `Content` domain. When saving subtypes, the `save` method still accepts concrete instances:
 
 ```java
 Book book = contentRepository.save(
@@ -163,7 +163,7 @@ Video video = contentRepository.save(
 );
 ```
 
-Khi đọc qua repository của lớp cơ sở:
+When reading through the base class repository:
 
 ```java
 List<Content> contents = contentRepository.findAll();
@@ -179,9 +179,9 @@ for (Content content : contents) {
 }
 ```
 
-SDN dùng các label trên node để xác định concrete class và khởi tạo object tương ứng. Biến có kiểu khai báo `Content`, nhưng object bên trong danh sách có thể là `Book` hoặc `Video`. Đây là polymorphism ở tầng object mapping.
+SDN uses the labels on each node to determine the concrete class and instantiate the corresponding object. The declared variable type is `Content`, yet the objects inside the list can be `Book` or `Video`. This is polymorphism at the object-mapping layer.
 
-Có thể khai báo repository riêng cho một subtype khi use case chỉ làm việc với loại đó:
+You can also declare a separate repository for a subtype when a use case works exclusively with that type:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -193,11 +193,11 @@ public interface VideoRepository extends Neo4jRepository<Video, Long> {
 }
 ```
 
-Repository `BookRepository` truy vấn theo label cụ thể `Book`; repository `ContentRepository` dùng lớp cơ sở để làm việc với các loại nội dung đã được ánh xạ trong hierarchy.
+`BookRepository` queries by the concrete `Book` label; `ContentRepository` uses the base class to work across all mapped content types in the hierarchy.
 
-## 5. Relationship có kiểu lớp cơ sở
+## 5. Relationships Typed with the Base Class
 
-Một lợi ích quan trọng của polymorphic mapping là entity khác có thể tham chiếu tới lớp cơ sở mà không cần biết subtype cụ thể. Ví dụ, một `Shelf` chứa nhiều loại nội dung:
+A major benefit of polymorphic mapping is that another entity can reference the base class without knowing the concrete subtype. For example, a `Shelf` holds multiple types of content:
 
 ```java
 import java.util.ArrayList;
@@ -232,9 +232,9 @@ public class Shelf {
 }
 ```
 
-Collection `items` có kiểu `Content`, vì vậy nó có thể chứa `Book` và `Video`. Khi SDN đọc `Shelf`, label của từng node đích giúp ánh xạ đúng subtype. Ứng dụng có thể duyệt `items` và xử lý theo kiểu thực tế mà không phải khai báo hai relationship collection riêng cho từng loại nội dung.
+The `items` collection has type `Content`, so it can contain both `Book` and `Video`. When SDN reads `Shelf`, the labels on each target node map it to the right subtype. The application can iterate over `items` and handle each item by its runtime type without declaring two separate relationship collections for each content type.
 
-Repository tương ứng:
+Corresponding repository:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -243,7 +243,7 @@ public interface ShelfRepository extends Neo4jRepository<Shelf, Long> {
 }
 ```
 
-Ví dụ tạo shelf và thêm nhiều subtype:
+Example creating a shelf and adding multiple subtypes:
 
 ```java
 Shelf shelf = new Shelf("Recommended");
@@ -257,11 +257,11 @@ shelf.getItems().add(
 shelfRepository.save(shelf);
 ```
 
-Đây là ví dụ minh họa việc lưu một aggregate chứa các loại node khác nhau. Trong ứng dụng thực tế, hãy quyết định rõ `Shelf` có sở hữu vòng đời của các nội dung hay chỉ tham chiếu tới những node đã tồn tại. Nếu `Book` hoặc `Video` được chia sẻ bởi nhiều shelf, có thể tải node hiện có theo ID rồi gắn relationship thay vì tạo instance mới cho mỗi shelf.
+This example illustrates saving an aggregate containing different node types. In real applications, clearly decide whether `Shelf` owns the lifecycle of its content items or merely references existing nodes. If `Book` or `Video` is shared across multiple shelves, load the existing node by ID and attach the relationship instead of creating a new instance per shelf.
 
-## 6. Kiểm tra label và dữ liệu bằng Cypher
+## 6. Inspecting Labels and Data with Cypher
 
-Sau khi lưu các subtype qua SDN, dùng Neo4j Browser hoặc Cypher Shell để xác minh label:
+After saving subtypes through SDN, use Neo4j Browser or Cypher Shell to verify labels:
 
 ```cypher
 MATCH (c:Content)
@@ -271,30 +271,30 @@ RETURN c.title AS title,
 ORDER BY title;
 ```
 
-Truy vấn trên lấy tất cả node mang label `Content`, gồm cả `Book` và `Video`. Kết quả label dự kiến:
+The query above retrieves all nodes carrying the `Content` label, including both `Book` and `Video`. Expected label results:
 
 ```text
-Graph Databases  -> có label Content và Book
-Cypher Basics    -> có label Content và Video
+Graph Databases  -> has labels Content and Book
+Cypher Basics    -> has labels Content and Video
 ```
 
-Thứ tự hiển thị của danh sách label có thể khác nhau; điều cần xác minh là node có đủ label chung và label cụ thể.
+The display order of the label list may vary; what matters is verifying that each node has both the common label and its concrete label.
 
-Chỉ tìm sách:
+Find books only:
 
 ```cypher
 MATCH (b:Book)
 RETURN b.title, b.isbn, b.pageCount;
 ```
 
-Chỉ tìm video:
+Find videos only:
 
 ```cypher
 MATCH (v:Video)
 RETURN v.title, v.durationMinutes, v.resolution;
 ```
 
-Kiểm tra relationship từ shelf tới nhiều loại content:
+Inspect relationships from a shelf to multiple content types:
 
 ```cypher
 MATCH (s:Shelf)-[:CONTAINS]->(c:Content)
@@ -304,7 +304,7 @@ RETURN s.name AS shelf,
 ORDER BY shelf, content;
 ```
 
-Khi dùng truy vấn Cypher thủ công để tạo dữ liệu mà SDN sẽ đọc, phải gắn đủ label theo hierarchy. Ví dụ:
+When using manual Cypher queries to create data that SDN will read, you must attach all labels required by the hierarchy. For example:
 
 ```cypher
 CREATE (:Content:Book {
@@ -315,7 +315,7 @@ CREATE (:Content:Book {
 });
 ```
 
-Node chỉ có label `Book` có thể không được tìm thấy qua truy vấn của lớp cơ sở `Content`, bởi nó thiếu label chung. Nếu đang chuyển đổi dữ liệu cũ sang hierarchy mới, có thể bổ sung label cơ sở một cách idempotent:
+A node with only the `Book` label may not be found by queries on the `Content` base class because it lacks the common label. If migrating legacy data to a new hierarchy, you can add the base label idempotently:
 
 ```cypher
 MATCH (b:Book)
@@ -325,79 +325,79 @@ MATCH (v:Video)
 SET v:Content;
 ```
 
-Hãy kiểm tra dữ liệu hiện có và mapping trước khi chạy migration trên môi trường thật. Đảm bảo label subtype đang đại diện đúng một concrete class được SDN quản lý.
+Verify existing data and mappings before running a migration in a live environment. Ensure each subtype label maps to an exact concrete class managed by SDN.
 
-## 7. Kế thừa nhiều cấp
+## 7. Multi-Level Inheritance
 
-Hierarchy có thể có nhiều hơn một lớp abstract. Ví dụ, video và podcast đều là nội dung số, trong khi sách giấy là nội dung vật lý:
+A hierarchy can have more than one abstract class. For example, videos and podcasts are both digital content, whereas print books are physical content:
 
 ```java
 @Node("Content")
 public abstract class Content {
-    // ID và các thuộc tính dùng chung nhất.
+    // ID and most commonly shared properties.
 }
 
 @Node("DigitalContent")
 public abstract class DigitalContent extends Content {
-    // Thuộc tính chung cho nội dung số.
+    // Common properties for digital content.
 }
 
 @Node("Video")
 public class Video extends DigitalContent {
-    // Thuộc tính riêng của video.
+    // Video-specific properties.
 }
 ```
 
-Với một node `Video`, các label của hierarchy có thể là `Content`, `DigitalContent` và `Video`. Query theo `Content` lấy mọi loại nội dung; query theo `DigitalContent` lấy các loại nội dung số; query theo `Video` chỉ lấy video.
+For a `Video` node, the hierarchy labels can be `Content`, `DigitalContent`, and `Video`. Querying by `Content` returns all content types; querying by `DigitalContent` returns digital content types; querying by `Video` returns only videos.
 
-Mỗi cấp trong hierarchy cần được đánh dấu `@Node` nếu tham gia mapping. Hãy đặt label sao cho thể hiện đúng nhóm nghiệp vụ và tránh dùng cùng một label cụ thể cho hai lớp Java khác nhau trong cùng mapping context.
+Every level in the hierarchy must be annotated with `@Node` if it participates in mapping. Choose labels that accurately reflect business groupings and avoid assigning the same concrete label to two different Java classes in the same mapping context.
 
-## 8. Quy tắc thiết kế label và subtype
+## 8. Label and Subtype Design Rules
 
-| Quy tắc | Lý do |
+| Rule | Reason |
 |---|---|
-| Đánh dấu abstract base bằng `@Node` | SDN dùng label của base như label chung để hỗ trợ truy vấn đa hình |
-| Đánh dấu từng concrete class bằng `@Node` riêng | `@Node` không tự kế thừa; subtype cần label để nhận diện kiểu thực tế |
-| Dùng label cụ thể ổn định | Label là một phần schema của graph; đổi tên lớp Java không nên vô tình làm đổi schema |
-| Giữ một label subtype rõ ràng cho mỗi node | SDN cần xác định concrete class khi khởi tạo object |
-| Đặt thuộc tính chung ở base, thuộc tính riêng ở subtype | Tránh lặp field và tránh các field không liên quan trên mọi loại entity |
-| Chỉ dùng relationship base type khi các subtype thực sự cùng vai trò nghiệp vụ | Giữ mô hình quan hệ rõ ràng và tránh ép kiểu không cần thiết |
+| Annotate the abstract base with `@Node` | SDN uses the base label as the common label to support polymorphic queries |
+| Annotate each concrete class with its own `@Node` | `@Node` is not inherited automatically; subtypes need labels to identify runtime types |
+| Use stable concrete labels | Labels are part of the graph schema; renaming a Java class should not accidentally alter the schema |
+| Keep a clear subtype label per node | SDN needs to identify the concrete class when instantiating objects |
+| Put shared properties on base, specific ones on subtype | Avoids duplicating fields and avoids irrelevant fields across all entity types |
+| Use base-typed relationships only when subtypes share the same business role | Keeps relationship models clear and avoids unnecessary type casting |
 
-Một số lưu ý:
+Important notes:
 
-- `@Node` không được kế thừa tự động. Nếu có abstract intermediate class, hãy đánh dấu class đó bằng `@Node` và chọn label phù hợp.
-- Polymorphic mapping qua abstract base cần base được đánh dấu `@Node`; không giả định một lớp cha concrete bất kỳ sẽ tự động cho kết quả đa hình.
-- Khi truy vấn qua label của abstract base, node cần có label chung đó và label concrete đã được ánh xạ để SDN nhận diện subtype. Dữ liệu tạo ngoài SDN cần tuân theo cùng quy ước label.
-- Label không thay thế validation nghiệp vụ. Nếu một node có label `Book`, ứng dụng vẫn cần kiểm tra `isbn` hoặc `pageCount` theo yêu cầu miền dữ liệu.
-- Đừng tạo một lớp con chỉ để thêm một label tùy tiện. Nếu label là metadata có thể thay đổi độc lập với kiểu Java, hãy cân nhắc cơ chế label động như `@DynamicLabels` và hiểu rõ hành vi ghi của nó.
+- `@Node` is not inherited automatically. If you have an intermediate abstract class, annotate it with `@Node` and pick an appropriate label.
+- Polymorphic mapping via an abstract base requires the base to be annotated with `@Node`; do not assume an arbitrary concrete superclass will automatically yield polymorphic results.
+- When querying by the abstract base's label, a node needs both that common label and a mapped concrete label for SDN to recognize the subtype. Data created outside SDN must follow the same label convention.
+- Labels do not replace business validation. If a node has the `Book` label, the application still needs to validate `isbn` or `pageCount` according to domain requirements.
+- Do not create a subclass solely to attach an arbitrary label. If a label is metadata that changes independently of the Java type, consider dynamic label mechanisms such as `@DynamicLabels` and understand its write behavior.
 
-## 9. Interface và polymorphism
+## 9. Interfaces and Polymorphism
 
-SDN còn hỗ trợ một số kịch bản polymorphism qua interface. Tuy nhiên, interface không thể khai báo field định danh và do đó không phải kiểu domain hợp lệ để làm generic type của repository. Một mô hình interface cần quy ước label chung cho interface và label riêng cho từng implementation nếu có nhiều implementation khác nhau.
+SDN also supports certain polymorphism scenarios through interfaces. However, an interface cannot declare an identifier field and therefore is not a valid domain type to serve as a repository's generic type. An interface-based model requires a common label convention for the interface and distinct labels for each implementation if there are multiple implementations.
 
-Với hierarchy entity cần repository, ID kế thừa, field chung và các subtype rõ ràng, abstract base class thường dễ biểu đạt hơn. Chọn interface khi mục tiêu chính là mô tả hợp đồng hành vi hoặc khi mô hình cần các implementation độc lập; khi đó phải thiết kế label theo hướng dẫn của SDN cho interface mapping.
+For an entity hierarchy requiring a repository, an inherited ID, shared fields, and clear subtypes, an abstract base class is usually easier to express. Choose an interface when the primary goal is defining a behavioral contract or when the model needs independent implementations; in that case, design labels according to SDN's guidelines for interface mapping.
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `ContentRepository.findAll()` không trả về một subtype | Node thiếu label `Content` hoặc label subtype không khớp mapping | Kiểm tra `labels(node)` và migration label |
-| SDN không nhận diện concrete class | Subclass thiếu `@Node` hoặc các subtype dùng label không phân biệt | Gắn `@Node` cho từng cấp và dùng label cụ thể duy nhất |
-| Lỗi khi ánh xạ abstract base | Base không được đánh dấu `@Node` hoặc dữ liệu không có label concrete phù hợp | Đánh dấu abstract base và bảo đảm mỗi node có subtype đã đăng ký |
-| Field chung bị lặp trong nhiều lớp | Thuộc tính dùng chung chưa được đưa lên base class | Chuyển field và logic chung lên abstract base |
-| Relationship chỉ chứa được một loại nội dung | Field relationship khai báo bằng concrete class | Dùng kiểu abstract base nếu nghiệp vụ cho phép nhiều subtype |
-| Query theo subtype trả về dữ liệu ngoài dự kiến | Label cụ thể bị dùng chung hoặc được gán thủ công không đúng | Chuẩn hóa label và xác minh dữ liệu tạo từ các nguồn khác |
+| `ContentRepository.findAll()` does not return a subtype | Node lacks the `Content` label or subtype label does not match mapping | Inspect `labels(node)` and migrate labels |
+| SDN fails to recognize the concrete class | Subclass is missing `@Node` or subtypes share indistinguishable labels | Add `@Node` to each level and use unique concrete labels |
+| Error mapping the abstract base | Base is not annotated with `@Node` or data lacks a matching concrete label | Annotate the abstract base and ensure every node has a registered subtype |
+| Shared fields duplicated across multiple classes | Common properties have not been moved to the base class | Move shared fields and logic up to the abstract base |
+| Relationship can hold only one content type | Relationship field is declared with a concrete class | Use the abstract base type if business rules permit multiple subtypes |
+| Query by subtype returns unexpected data | Concrete label is shared or manually misassigned | Standardize labels and verify data created by external sources |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao một node `Book` cần cả label `Content` và `Book` trong hierarchy này?
-2. Vì sao `@Node` phải được khai báo riêng ở abstract base và các lớp cụ thể?
-3. Polymorphic mapping cho phép `ContentRepository.findAll()` trả về những kiểu object nào?
-4. Vì sao một relationship có thể khai báo target type là `Content` dù node đích thực tế là `Book` hoặc `Video`?
-5. Nếu dữ liệu được tạo bằng Cypher chỉ có label `Book`, điều gì có thể xảy ra khi truy vấn qua lớp cơ sở `Content`?
-6. Khi hierarchy có abstract intermediate class `DigitalContent`, node `Video` nên có những label nào?
-7. Khi nào interface phù hợp hơn abstract base class trong mô hình domain của SDN?
+1. Why does a `Book` node need both the `Content` and `Book` labels in this hierarchy?
+2. Why must `@Node` be declared separately on the abstract base and concrete classes?
+3. What object types does polymorphic mapping allow `ContentRepository.findAll()` to return?
+4. Why can a relationship declare its target type as `Content` even though the actual target node is `Book` or `Video`?
+5. If data created via Cypher has only the `Book` label, what can happen when querying via the `Content` base class?
+6. When a hierarchy has an intermediate abstract class `DigitalContent`, what labels should a `Video` node have?
+7. When is an interface more suitable than an abstract base class in an SDN domain model?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — Metadata-based Mapping, mục “A note on class hierarchies”](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
+- [Spring Data Neo4j — Metadata-based Mapping, section “A note on class hierarchies”](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

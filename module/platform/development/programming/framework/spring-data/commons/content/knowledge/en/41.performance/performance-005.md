@@ -1,45 +1,45 @@
-# Tránh findAll hoặc chuyển toàn bộ stream thành collection ngoài nhu cầu
+# Avoiding findAll or Materializing Streams into Collections Unnecessarily
 
-## 1. Giới hạn phải xuất phát từ nhu cầu của use case
+## 1. Limits Must Come from Use-Case Needs
 
-Trong chương **Hiệu năng** của **SPRING_DATA_COMMONS**, một lỗi thường gặp là lấy toàn bộ dữ liệu qua repository rồi mới lọc, sắp xếp hoặc giới hạn ở Java. Lỗi tương tự xuất hiện khi một nguồn stream được chuyển thành collection chỉ để thuận tiện cho bước xử lý tiếp theo.
+In the **Performance** chapter of **SPRING_DATA_COMMONS**, a common mistake is fetching all data through a repository and only then filtering, sorting, or limiting in Java. A similar mistake occurs when a stream source is converted into a collection merely for convenience in the next processing step.
 
-Các abstraction Repository, CRUD, phân trang và scrolling cung cấp nhiều cách diễn đạt nhu cầu. Tuy nhiên, kiểu trả về Iterable, Stream hoặc Flux không tự chứng minh truy vấn đã có giới hạn hoặc bộ nhớ được giữ ở mức nhỏ.
+Repository, CRUD, pagination, and scrolling abstractions provide many ways to express requirements. However, return types like `Iterable`, `Stream`, or `Flux` do not by themselves prove that the query is bounded or that memory stays small.
 
-Trước khi chọn API, hãy hỏi:
+Before choosing an API, ask:
 
-- Cần một giá trị, một phần tử, một trang hay toàn bộ tập dữ liệu?
-- Điều kiện nào có thể được thực hiện ngay tại store?
-- Có thật sự cần giữ tất cả phần tử cùng lúc không?
-- Nếu phải duyệt toàn bộ, có thể xử lý và giải phóng từng phần không?
-- Giới hạn kết quả có phải một phần hợp đồng sản phẩm hay chỉ là biện pháp cắt dữ liệu tùy ý?
+- Do you need a single value, a single element, a page, or the entire dataset?
+- Which predicates can be executed directly at the store?
+- Is it truly necessary to hold all elements in memory at once?
+- If the whole set must be traversed, can items be processed and released incrementally?
+- Is the result limit part of the product contract or just an arbitrary truncation?
 
-Mục tiêu là đọc lượng dữ liệu cần thiết và chọn cách tiêu thụ phù hợp, không phải cấm findAll hoặc mọi thao tác collect trong mọi trường hợp.
+The goal is to read only the required amount of data and choose an appropriate consumption model, not to ban `findAll` or every `collect` operation in all situations.
 
-## 2. Phân biệt bốn quyết định độc lập
+## 2. Separate Four Independent Decisions
 
 ~~~text
-Phạm vi dữ liệu:       Những bản ghi nào cần đọc?
-Giới hạn kết quả:      Cần tối đa bao nhiêu bản ghi?
-Biểu diễn dữ liệu:     Cần những field nào?
-Cách tiêu thụ:         Giữ toàn bộ hay xử lý dần?
+Data scope:            Which records need to be read?
+Result limit:          At most how many records are needed?
+Data representation:   Which fields are needed?
+Consumption style:     Hold everything or process incrementally?
 ~~~
 
-Một giải pháp chỉ thay đổi một quyết định có thể chưa đủ.
+A solution that changes only one decision may not be enough.
 
-| Thay đổi | Điều có thể cải thiện | Điều chưa được bảo đảm |
+| Change | What It May Improve | What Is Not Yet Guaranteed |
 | --- | --- | --- |
-| List sang Stream | Có thể xử lý dần | Store không còn trả toàn bộ dữ liệu |
-| Entity sang projection | Có thể giảm field và object graph | Số bản ghi được giới hạn |
-| findAll sang query có filter | Thu hẹp tập dữ liệu | Tập phù hợp đủ nhỏ để đưa vào RAM |
-| Thêm paging/limit ở query | Giới hạn phần kết quả | Query không phải xét nhiều dữ liệu ở store |
-| Bỏ collectList/toList | Giảm giữ dữ liệu ở consumer | Driver, ORM hoặc sink không buffer |
+| `List` to `Stream` | Can process incrementally | Store stops returning all data |
+| Entity to projection | Can reduce fields and object graph | Number of records is bounded |
+| `findAll` to filtered query | Narrows the dataset | Matching set is small enough to fit in RAM |
+| Adding query paging/limit | Bounds the result portion | Query avoids inspecting too much data at the store |
+| Removing `collectList`/`toList` | Reduces retention in the consumer | Driver, ORM, or sink does not buffer |
 
-Để có hiệu quả, cần xem toàn bộ đường đi từ query đến đầu ra cuối cùng.
+To be effective, examine the entire path from query to final output.
 
-## 3. Vì sao stream sau findAll thường đã quá muộn?
+## 3. Why Streaming After `findAll` Is Often Already Too Late
 
-Với CrudRepository, findAll trả về Iterable. Đoạn mã sau tạo Java Stream từ Iterable:
+With `CrudRepository`, `findAll` returns `Iterable`. The following code creates a Java `Stream` from an `Iterable`:
 
 ~~~java
 import java.util.List;
@@ -52,9 +52,9 @@ List<Invoice> selected = StreamSupport
         .toList();
 ~~~
 
-Java Stream đánh giá pipeline theo cơ chế riêng, nhưng findAll đã được gọi để tạo nguồn. Nếu module đã tải toàn bộ kết quả khi thực hiện findAll, filter và limit phía Java không quay lại sửa query của store.
+Java `Stream` evaluates its pipeline lazily in its own way, yet `findAll` has already been invoked to produce the source. If the module already loaded the entire result set when executing `findAll`, Java-side `filter` and `limit` do not go back to rewrite the store query.
 
-Tương tự, với một API trả List:
+Similarly, with an API returning a `List`:
 
 ~~~java
 List<Invoice> selected = allInvoices.stream()
@@ -63,41 +63,41 @@ List<Invoice> selected = allInvoices.stream()
         .toList();
 ~~~
 
-Pipeline này có thể chỉ duyệt một phần List, nhưng toàn bộ List đã tồn tại. Nó không giải quyết chi phí đọc và materialize đã xảy ra.
+This pipeline may iterate over only part of the `List`, yet the entire `List` already exists. It does not undo the reading and materialization cost that already happened.
 
-Không nên suy ra rằng mọi Iterable đều tải sẵn hoặc mọi Iterable đều lazy. Hành vi thực tế phụ thuộc implementation. Điểm quan trọng là **Java limit không phải hợp đồng giới hạn query ở store**.
+You should not infer that every `Iterable` eagerly preloads everything or that every `Iterable` is lazy. Actual behavior depends on the implementation. The crucial point is that **Java `limit` is not a store query-limit contract**.
 
-### Lọc tại Java có thể làm sai cả hành vi
+### Filtering in Java Can Also Break Behavior
 
-Giả sử API cần 50 hóa đơn đã thanh toán mới nhất. Lấy 50 hóa đơn bất kỳ rồi lọc PAID ở Java có thể chỉ còn vài phần tử, đồng thời bỏ qua những hóa đơn PAID nằm ngoài 50 hàng ban đầu.
+Suppose an API needs the 50 newest paid invoices. Fetching 50 arbitrary invoices and then filtering for `PAID` in Java may leave only a few items while missing paid invoices outside the initial 50 rows.
 
-Thứ tự thao tác đúng cần được diễn đạt ở query:
-
-~~~text
-Lọc đúng tập → Sắp xếp đúng → Giới hạn kết quả.
-~~~
-
-Không thay bằng:
+The correct operation order must be expressed at the query level:
 
 ~~~text
-Lấy một tập tùy ý → Cắt bớt → Lọc và sắp xếp sau.
+Filter the right set → Sort properly → Limit results.
 ~~~
 
-## 4. Chọn repository method theo câu hỏi cần trả lời
+Do not replace it with:
 
-| Nhu cầu | Hợp đồng phù hợp để cân nhắc |
+~~~text
+Fetch an arbitrary set → Truncate → Filter and sort afterward.
+~~~
+
+## 4. Choose Repository Methods by the Question to Answer
+
+| Need | Suitable Contract to Consider |
 | --- | --- |
-| Có tồn tại dữ liệu phù hợp không? | existsBy... |
-| Có bao nhiêu dữ liệu phù hợp? | countBy... hoặc cơ chế đếm phù hợp |
-| Tìm theo ID | findById |
-| Lấy một tập nhỏ có giới hạn rõ | First/Top hoặc query có limit được module hỗ trợ |
-| Giao diện có trang và tổng số | Page |
-| Giao diện chỉ cần biết còn phần tiếp theo | Slice |
-| Duyệt tuần tự theo window | Window và scrolling nếu module hỗ trợ |
-| Đọc dữ liệu lớn theo dòng | Stream, reactive publisher hoặc cursor phù hợp |
-| Tính tổng hoặc nhóm dữ liệu | Aggregation tại store nếu phù hợp |
+| Does matching data exist? | `existsBy...` |
+| How many matching items exist? | `countBy...` or appropriate counting mechanism |
+| Look up by ID | `findById` |
+| Fetch a small, clearly bounded set | `First`/`Top` or a module-supported limited query |
+| UI with page numbers and total count | `Page` |
+| UI needing only to know if more remains | `Slice` |
+| Sequential traversal by window | `Window` and scrolling if supported by the module |
+| Streaming large datasets | `Stream`, reactive publisher, or suitable cursor |
+| Summing or grouping data | Store-side aggregation where appropriate |
 
-Ví dụ, không cần tạo một collection chỉ để hỏi có dữ liệu hay không:
+For example, there is no need to build a collection just to ask whether data exists:
 
 ~~~java
 boolean hasPaidInvoices =
@@ -105,19 +105,19 @@ boolean hasPaidInvoices =
                 tenantId, InvoiceStatus.PAID);
 ~~~
 
-Hợp đồng này cho phép implementation thực hiện một phép kiểm tra tồn tại phù hợp. Không mặc định mọi store đều tạo cùng một dạng query hoặc có cùng chi phí.
+This contract allows the implementation to execute an appropriate existence check. Do not assume every store generates the same query shape or has the same cost.
 
-Tương tự, count không cần ứng dụng materialize mọi entity, nhưng phép đếm vẫn có thể tốn công ở store. Khi tổng số chính xác không phải yêu cầu, đừng thêm nó chỉ vì có sẵn API.
+Similarly, `count` avoids materializing every entity in the application, though counting can still do substantial work at the store. When an exact total is not a requirement, do not add it just because an API is available.
 
-### Không cắt dữ liệu âm thầm
+### Do Not Silently Truncate Data
 
-Nếu sản phẩm cần tất cả kết quả, thay findAll bằng findFirst100 không tự hoàn thành yêu cầu. Cần thiết kế phân trang, scrolling hoặc export để lấy đủ dữ liệu.
+If the product needs all results, replacing `findAll` with `findFirst100` does not fulfill the requirement. Design pagination, scrolling, or export to retrieve all data.
 
-Nếu sản phẩm chỉ cần 100 kết quả đầu, phải có thứ tự và mô tả rõ giới hạn đó. “100 kết quả đầu” không đồng nghĩa “tất cả kết quả”.
+If the product only needs the first 100 results, there must be a defined order and explicit documentation of that limit. "First 100 results" does not mean "all results."
 
-## 5. Ví dụ query có filter, sort và giới hạn
+## 5. Example Query with Filter, Sort, and Limit
 
-Giả sử Invoice có các property tenantId, status, createdAt, id, invoiceNumber và total. Một projection phục vụ danh sách:
+Assume `Invoice` has properties `tenantId`, `status`, `createdAt`, `id`, `invoiceNumber`, and `total`. A projection serving the list:
 
 ~~~java
 import java.math.BigDecimal;
@@ -131,7 +131,7 @@ public interface InvoiceRow {
 }
 ~~~
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 import java.util.List;
@@ -160,15 +160,15 @@ public interface InvoiceRepository extends Repository<Invoice, Long> {
 }
 ~~~
 
-Đây là khai báo minh họa cho module hỗ trợ những dạng truy vấn tương ứng, không phải cam kết mọi store hỗ trợ toàn bộ từ khóa hoặc kiểu trả về.
+This is an illustrative declaration for a module supporting the corresponding query forms, not a guarantee that every store supports all keywords or return types.
 
-Phương thức First100 diễn đạt giới hạn ngay trong hợp đồng repository. Projection diễn đạt các field cần đọc. Hai việc này giải quyết những loại chi phí khác nhau.
+The `First100` method expresses the bound directly in the repository contract. The projection expresses the fields to read. These two address different types of cost.
 
-Sort có thêm id để phân định các hóa đơn cùng createdAt. Không dựa vào thứ tự chèn hoặc thứ tự trả về ngẫu nhiên.
+The sort includes `id` to break ties between invoices sharing the same `createdAt`. Do not rely on insertion order or arbitrary return order.
 
-### Kiểm soát page size
+### Controlling Page Size
 
-Khi nhận kích thước trang từ client, service cần xác định miền hợp lệ:
+When accepting page size from a client, the service must validate the allowed range:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -176,11 +176,11 @@ import org.springframework.data.domain.Sort;
 
 if (requestedSize < 1 || requestedSize > 200) {
     throw new IllegalArgumentException(
-            "Kích thước trang phải nằm trong khoảng 1..200");
+            "Page size must be between 1 and 200");
 }
 
 if (pageNumber < 0) {
-    throw new IllegalArgumentException("Số trang không được âm");
+    throw new IllegalArgumentException("Page number must not be negative");
 }
 
 PageRequest request = PageRequest.of(
@@ -195,32 +195,32 @@ Slice<InvoiceRow> result =
                 tenantId, InvoiceStatus.PAID, request);
 ~~~
 
-Giới hạn 200 là lựa chọn minh họa của ứng dụng, không phải mặc định của Spring Data.
+The 200 limit is an illustrative application choice, not a Spring Data default.
 
-Không để một đường gọi vô tình chuyển thành unpaged nếu hợp đồng chỉ cho phép truy vấn có giới hạn. Đồng thời, giới hạn page size không giải quyết mọi chi phí của offset rất sâu; cần đánh giá scrolling khi use case phù hợp.
+Do not let a call path accidentally turn into an unpaged query if the contract allows only bounded queries. At the same time, capping page size does not solve all deep-offset costs; evaluate scrolling when the use case fits.
 
-## 6. Khi chuyển kết quả thành collection là hợp lý
+## 6. When Converting Results into a Collection Makes Sense
 
-Collection hữu ích khi thuật toán thực sự cần tập dữ liệu trong bộ nhớ, hoặc khi hợp đồng trả về một danh sách nhỏ đã được giới hạn.
+A collection is useful when the algorithm genuinely needs the dataset in memory, or when the contract returns a small, already-bounded list.
 
-Ví dụ:
+Examples:
 
 ~~~text
-Một trang tối đa 50 dòng → chuyển thành DTO List để trả API.
-Một window tối đa 500 dòng → tạo batch gửi sang hệ thống khác.
-Một bảng cấu hình có giới hạn được quản lý → nạp làm snapshot.
+A page of at most 50 rows → convert to a DTO List to return from an API.
+A window of at most 500 rows → form a batch to send to another system.
+A lookup table with a managed size bound → load as a snapshot.
 ~~~
 
-Các điều kiện cần có:
+Conditions required:
 
-1. Giới hạn được xác định và thực thi.
-2. Kích thước mỗi phần tử được đánh giá.
-3. Các object liên quan không làm tập nhỏ trở thành object graph rất lớn.
-4. Các tầng tiếp theo không cộng dồn nhiều batch vào một collection toàn cục.
+1. The bound is defined and enforced.
+2. The size of each element is evaluated.
+3. Related objects do not turn a small set into a huge object graph.
+4. Downstream layers do not accumulate multiple batches into a global collection.
 
-Tên phương thức hoặc kiểu List không chứng minh tập dữ liệu nhỏ. Giới hạn phải xuất phát từ query, dữ liệu có ràng buộc thực tế hoặc hợp đồng được kiểm soát.
+A method name or `List` type does not prove the dataset is small. Bounds must come from the query, real data constraints, or a controlled contract.
 
-### Collection hữu hạn khác với toàn bộ dữ liệu không giới hạn
+### A Bounded Collection Differs from Unbounded Full Data
 
 ~~~java
 List<InvoiceDto> rows = slice.getContent().stream()
@@ -228,13 +228,13 @@ List<InvoiceDto> rows = slice.getContent().stream()
         .toList();
 ~~~
 
-Nếu slice đã có kích thước hợp lệ, thao tác này khác bản chất với việc collect toàn bộ một query không giới hạn.
+If `slice` already has a validated size, this operation differs fundamentally from collecting an entire unbounded query.
 
-Tuy nhiên, toDto vẫn có thể tải quan hệ hoặc tạo dữ liệu lớn. Cần kiểm tra cả mapping sang DTO, không chỉ số phần tử đầu vào.
+However, `toDto` can still load relationships or produce large data. Inspect the DTO mapping step as well, not just the input element count.
 
-## 7. Stream.toList không làm mất dữ liệu nhưng có thể làm mất lợi ích bộ nhớ
+## 7. `Stream.toList` Does Not Lose Data, but Can Lose Memory Benefits
 
-Stream là mô hình xử lý, không phải cam kết rằng dữ liệu sẽ không bao giờ được giữ lại.
+`Stream` is a processing model, not a guarantee that data will never be retained.
 
 ~~~java
 try (Stream<Invoice> invoices = repository.openInvoiceStream(tenantId)) {
@@ -243,38 +243,38 @@ try (Stream<Invoice> invoices = repository.openInvoiceStream(tenantId)) {
 }
 ~~~
 
-openInvoiceStream là tên API ứng dụng minh họa; cách khai báo query streaming phụ thuộc module.
+`openInvoiceStream` is an illustrative application API name; how streaming queries are declared depends on the module.
 
-Ở đây, mọi phần tử vẫn được thu vào List trước khi processAll bắt đầu. Nếu mục tiêu ban đầu là xử lý dữ liệu lớn mà không giữ tất cả, lợi ích đó đã bị mất ở terminal operation.
+Here, every element is still collected into a `List` before `processAll` begins. If the original goal was processing large data without holding everything, that benefit was lost at the terminal operation.
 
-Các thao tác tương tự cần xem xét:
+Similar operations to watch:
 
-- collect(toList()) hoặc collect(toSet()).
-- toArray().
-- collect(toMap()) trên toàn bộ dữ liệu.
-- groupingBy với các nhóm chứa toàn bộ phần tử.
-- Tự thêm từng phần tử vào một List bên ngoài.
+- `collect(toList())` or `collect(toSet())`.
+- `toArray()`.
+- `collect(toMap())` across the entire dataset.
+- `groupingBy` with groups retaining all elements.
+- Manually appending every element to an external `List`.
 
-Không phải mọi collect đều giữ toàn bộ dữ liệu. Một phép đếm, tổng hợp nhỏ hoặc grouping với trạng thái hữu hạn có đặc điểm bộ nhớ khác. Cần phân tích trạng thái được giữ, không chỉ nhìn tên API.
+Not every `collect` holds all data. A count, small aggregation, or grouping with bounded state has different memory characteristics. Analyze the state retained rather than looking only at API names.
 
-### Thao tác trung gian cũng có thể giữ nhiều dữ liệu
+### Intermediate Operations Can Also Retain Large Amounts of Data
 
-| Thao tác | Đặc điểm cần xem xét |
+| Operation | Characteristic to Watch |
 | --- | --- |
-| sorted | Thường cần giữ dữ liệu trước khi phát kết quả đã sắp |
-| distinct | Cần nhớ các giá trị đã gặp; bộ nhớ phụ thuộc số giá trị khác nhau |
-| groupingBy với danh sách | Có thể giữ gần toàn bộ phần tử trong các nhóm |
-| groupingBy với counting | Giữ trạng thái theo số nhóm, không nhất thiết theo số phần tử |
-| map/filter | Có thể xử lý dần, nhưng hàm bên trong vẫn có thể buffer hoặc truy cập dữ liệu |
-| limit | Có thể dừng tiêu thụ sớm, nhưng không bảo đảm store chưa đọc/prefetch thêm |
+| `sorted` | Usually must buffer data before emitting sorted results |
+| `distinct` | Must remember seen values; memory depends on distinct count |
+| `groupingBy` with list | Can retain nearly all elements across groups |
+| `groupingBy` with counting | Retains state proportional to group count, not necessarily element count |
+| `map`/`filter` | Can process incrementally, though inner functions may still buffer or access data |
+| `limit` | Can stop consumption early, without guaranteeing the store did not read/prefetch more |
 
-Một pipeline stream không có toList vẫn có thể tốn nhiều bộ nhớ nếu có sorted, distinct hoặc một sink tích lũy dữ liệu.
+A stream pipeline without `toList` can still consume substantial memory if it contains `sorted`, `distinct`, or a data-accumulating sink.
 
-## 8. Tiêu thụ stream trong phạm vi tài nguyên hợp lệ
+## 8. Consuming Streams Within a Valid Resource Scope
 
-Với module hỗ trợ query trả Stream, cần biết stream có giữ cursor, connection hoặc session hay không. Stream nên được đóng theo hợp đồng của module, thường bằng try-with-resources.
+For modules supporting `Stream`-returning queries, know whether the stream holds a cursor, connection, or session. The stream should be closed per the module's contract, typically using try-with-resources.
 
-Ví dụ service imperative:
+Imperative service example:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -289,52 +289,52 @@ public void exportInvoices(
 }
 ~~~
 
-streamForExport là phương thức cần được triển khai hoặc khai báo bằng query streaming mà module cụ thể hỗ trợ. Các kiểu Consumer và Stream thuộc java.util.function và java.util.stream; annotation transaction cần cấu hình Spring transaction tương ứng.
+`streamForExport` is a method that must be implemented or declared using the streaming query mechanism supported by the specific module. `Consumer` and `Stream` belong to `java.util.function` and `java.util.stream`; the transaction annotation requires the corresponding Spring transaction configuration.
 
-Đoạn mã diễn đạt ý định:
+The snippet expresses this intent:
 
-- Mở nguồn dữ liệu.
-- Tiêu thụ trong phạm vi phù hợp.
-- Đóng stream dù xử lý thành công hay có exception.
+- Open the data source.
+- Consume within an appropriate scope.
+- Close the stream whether processing succeeds or throws an exception.
 
-Không trả một stream từ một phương thức rồi kết thúc phạm vi transaction trước khi bên gọi tiêu thụ, nếu stream cần tài nguyên của transaction đó.
+Do not return a stream from a method and end the transaction scope before the caller consumes it if the stream relies on that transaction's resources.
 
-Terminal operation không thay thế việc đóng stream. Việc toList hoặc findFirst kết thúc không tự chứng minh cursor đã được đóng.
+A terminal operation does not replace closing the stream. That `toList` or `findFirst` finished does not automatically prove the cursor was closed.
 
-### Transaction dài và sink chậm
+### Long Transactions and Slow Sinks
 
-Nếu sink ghi qua mạng hoặc xử lý chậm, stream có thể giữ tài nguyên trong thời gian dài. Một transaction bao quanh toàn bộ export không phải lựa chọn mặc định cho mọi hệ thống.
+If the sink writes over the network or processes slowly, the stream can hold resources for a long time. Wrapping an entire export in a single transaction is not the default choice for every system.
 
-Cần đánh giá:
+Evaluate:
 
-- Thời gian giữ connection hoặc cursor.
-- Timeout.
-- Mức nhất quán cần thiết.
-- Ảnh hưởng của client ngắt kết nối.
-- Khả năng phục hồi sau khi đã xử lý một phần.
+- Connection or cursor hold duration.
+- Timeouts.
+- Required consistency level.
+- Impact of client disconnection.
+- Recovery capability after partial processing.
 
-Không gọi parallel tùy ý trên stream gắn với tài nguyên của một session/transaction. Việc đổi thread không tự làm driver hoặc persistence context an toàn cho truy cập đồng thời.
+Do not arbitrarily call `parallel` on a stream tied to resources of a single session/transaction. Switching threads does not automatically make drivers or persistence contexts safe for concurrent access.
 
-## 9. Đặc biệt với ORM: không collect vẫn có thể giữ entity
+## 9. Special ORM Note: Not Collecting Can Still Retain Entities
 
-Với JPA, persistence context có thể giữ tham chiếu đến các entity đã được quản lý. Vì vậy, duyệt nhiều entity bằng Stream mà không thêm chúng vào List vẫn có thể làm bộ nhớ tăng.
+With JPA, the persistence context can retain references to managed entities. Therefore, iterating over many entities with a `Stream` without adding them to a `List` can still cause memory to grow.
 
-readOnly có thể ảnh hưởng cách provider tối ưu, nhưng không phải cam kết phổ quát rằng mọi đối tượng được giải phóng ngay sau mỗi bước.
+`readOnly` can influence how the provider optimizes, yet it is not a universal guarantee that every object is released immediately after each step.
 
-Những lựa chọn cần cân nhắc:
+Options to consider:
 
-- Dùng projection hoặc DTO phù hợp cho tác vụ chỉ đọc.
-- Xử lý theo window/chunk.
-- Chọn ranh giới persistence context phù hợp.
-- Cấu hình fetch và driver dựa trên phép đo.
+- Use projections or DTOs appropriate for read-only tasks.
+- Process by window/chunk.
+- Choose appropriate persistence context boundaries.
+- Tune fetch and driver settings based on measurements.
 
-Nếu dùng clear hoặc detach, phải hiểu tác động đến entity đang sửa, quan hệ lazy và dữ liệu chưa đồng bộ. Không thêm clear vào vòng lặp như một cách sửa bộ nhớ mà bỏ qua ngữ nghĩa persistence.
+If using `clear` or `detach`, understand the impact on modified entities, lazy relationships, and unsynchronized data. Do not drop `clear` into a loop as a memory fix while ignoring persistence semantics.
 
-Projection cũng cần được xác minh trên query thật. Một implementation tải entity đầy đủ rồi mới tạo projection có đặc điểm khác với query thực sự chọn ít field.
+Projections must also be verified against the actual query. An implementation that loads full entities and constructs projections afterward behaves differently from a query that truly selects fewer fields.
 
-## 10. Duyệt toàn bộ bằng window nhưng không tích lũy toàn bộ
+## 10. Traversing Everything with Windows Without Accumulating Everything
 
-Nếu yêu cầu thật sự là export mọi hóa đơn phù hợp, có thể chia thành window. Với module hỗ trợ scrolling:
+If the requirement genuinely is exporting every matching invoice, it can be split into windows. With a module supporting scrolling:
 
 ~~~java
 Window<InvoiceRow>
@@ -344,9 +344,9 @@ findFirst500ByTenantIdAndStatusOrderByCreatedAtAscIdAsc(
         ScrollPosition position);
 ~~~
 
-Projection ở ví dụ đã có createdAt và id, là những khóa dùng để sort. Keyset còn yêu cầu các giá trị khóa và khả năng hỗ trợ phù hợp, bao gồm việc xử lý null.
+The projection in the example already includes `createdAt` and `id`, which are the keys used for sorting. Keyset also requires suitable key values and module support, including null handling.
 
-Vòng lặp điều phối minh họa:
+Illustrative orchestration loop:
 
 ~~~java
 public void exportByWindow(
@@ -364,7 +364,7 @@ public void exportByWindow(
         if (window.isEmpty()) {
             if (window.hasNext()) {
                 throw new IllegalStateException(
-                        "Window rỗng nhưng vẫn báo có phần tiếp theo");
+                        "Window is empty yet still reports having a next part");
             }
             return;
         }
@@ -382,35 +382,35 @@ public void exportByWindow(
 }
 ~~~
 
-ExportSink là abstraction ứng dụng, cần có hợp đồng về việc hoàn tất ghi, buffer và xử lý lỗi. Nó không phải API của Spring Data Commons.
+`ExportSink` is an application abstraction and needs a contract covering write completion, buffering, and error handling. It is not a Spring Data Commons API.
 
-Vòng lặp không thêm các window vào một List tổng. Ranh giới transaction cho mỗi lần lấy dữ liệu hoặc toàn bộ phiên duyệt phải được thiết kế theo store và yêu cầu nhất quán.
+The loop does not append windows into a global `List`. Transaction boundaries for each fetch or for the entire traversal session must be designed around the store and consistency requirements.
 
-### Đầu ra cũng phải xử lý dần
+### Output Must Also Be Processed Incrementally
 
-Thiết kế sau vẫn giữ toàn bộ đầu ra:
+The following design still holds the entire output:
 
 ~~~text
-Lấy từng window
-  → thêm mọi dòng vào StringBuilder hoặc List tổng
-    → cuối cùng mới ghi ra client.
+Fetch each window
+  → append every row into a StringBuilder or global List
+    → finally write out to the client.
 ~~~
 
-Nếu mục tiêu là bộ nhớ có giới hạn, sink cũng cần buffer có giới hạn hoặc ghi dần theo định dạng phù hợp.
+If the goal is bounded memory, the sink must also have a bounded buffer or stream incrementally in an appropriate format.
 
-Một window có 500 phần tử không bảo đảm tổng bộ nhớ nhỏ khi sink tích lũy hàng triệu dòng.
+A 500-element window does not guarantee low total memory when the sink accumulates millions of rows.
 
-### Checkpoint và chạy lại
+### Checkpoints and Retries
 
-Nếu tác vụ kéo dài, có thể lưu tiến độ sau khi sink xác nhận phần dữ liệu đã được xử lý theo hợp đồng.
+If the task runs long, progress can be saved after the sink confirms a portion of data has been processed per contract.
 
-Cần xử lý khoảng hở giữa “đã ghi đầu ra” và “đã lưu checkpoint”. Có thể có phần tử được xử lý lại khi retry; sink có thể cần tính idempotent.
+Handle the gap between "output written" and "checkpoint saved." Items may be reprocessed on retry; the sink may need idempotency.
 
-Không tự coi cursor là một snapshot cố định. Dữ liệu chèn, xóa hoặc đổi sort key giữa các lần gọi có thể ảnh hưởng kết quả. Nếu cần export một ảnh chụp nhất quán, phải thiết kế cơ chế tương ứng với store.
+Do not assume a cursor is a fixed snapshot. Inserts, deletes, or sort-key updates between calls can affect results. If a consistent snapshot export is needed, design a mechanism supported by the store.
 
-## 11. Reactive: collectList khác với tiêu thụ có kiểm soát
+## 11. Reactive: `collectList` Differs from Controlled Consumption
 
-Một nguồn Flux không tự bảo đảm kết quả sẽ không bị gom lại:
+A `Flux` source does not automatically guarantee results will not be collected together:
 
 ~~~java
 return repository.findAll()
@@ -418,23 +418,23 @@ return repository.findAll()
         .collectList();
 ~~~
 
-Ở đây:
+Here:
 
-- Filter thực hiện phía ứng dụng, không tự được đẩy vào query.
-- collectList giữ toàn bộ kết quả đi qua filter.
-- Query nguồn vẫn có thể không có giới hạn.
+- Filtering runs in the application, not automatically pushed down into the query.
+- `collectList` holds all results that pass the filter.
+- The source query may still be unbounded.
 
-Nếu repository và module hỗ trợ, nên diễn đạt filter, sort và giới hạn bằng query phù hợp.
+If the repository and module support it, express filters, sorting, and limits via an appropriate query.
 
-### take và limitRate giải quyết những việc khác nhau
+### `take` and `limitRate` Solve Different Problems
 
-- take có thể giới hạn số phần tử consumer nhận và hủy phần còn lại.
-- Điều đó không tự bảo đảm store chưa xét nhiều dữ liệu hoặc driver chưa prefetch.
-- limitRate điều chỉnh nhịp request trong pipeline, không phải giới hạn tổng số phần tử nghiệp vụ.
+- `take` can cap how many elements the consumer receives and cancel the rest.
+- That does not guarantee the store did not inspect a lot of data or the driver did not prefetch.
+- `limitRate` regulates request pacing in the pipeline, not the total business element count.
 
-Khi cần tối đa 100 kết quả, hãy kiểm soát giới hạn ở hợp đồng query nếu module cho phép, thay vì chỉ thêm take(100) sau một findAll không giới hạn rồi coi mọi chi phí đã được loại bỏ.
+When you need at most 100 results, control the limit in the query contract if the module permits, rather than merely appending `take(100)` after an unbounded `findAll` and assuming all cost has been eliminated.
 
-### Tiêu thụ theo pipeline
+### Pipeline Consumption
 
 ~~~java
 return repository.findRowsForExport(tenantId)
@@ -442,122 +442,122 @@ return repository.findRowsForExport(tenantId)
         .then();
 ~~~
 
-Đoạn mã giả định findRowsForExport trả Flux và sink.write trả Mono thể hiện hoàn tất thao tác ghi. Cả hai là hợp đồng ứng dụng cần triển khai theo module.
+This snippet assumes `findRowsForExport` returns a `Flux` and `sink.write` returns a `Mono` representing write completion. Both are application contracts to implement per module.
 
-concatMap giúp xử lý tuần tự, nhưng vẫn phải đánh giá prefetch và buffer của toàn pipeline. Nếu dùng xử lý đồng thời, cần giới hạn concurrency và xác định việc thay đổi thứ tự có được chấp nhận không.
+`concatMap` preserves sequential processing, though prefetch and buffering across the entire pipeline must still be evaluated. If concurrent processing is used, bound concurrency and determine whether reordering is acceptable.
 
-collectList vẫn phù hợp khi đầu vào đã có giới hạn đủ nhỏ và API thực sự cần một List. Vấn đề là tập không có giới hạn hoặc vượt nhu cầu, không phải bản thân tên operator.
+`collectList` remains appropriate when the input already has a small enough bound and the API genuinely needs a `List`. The problem is an unbounded or oversized dataset, not the operator name itself.
 
-## 12. Ước lượng bộ nhớ theo trạng thái được giữ
+## 12. Estimating Memory by Retained State
 
-Một mô hình đơn giản:
-
-~~~text
-Giữ toàn bộ:
-M_peak ≈ N × W + bộ đệm + trạng thái mapping + đầu ra.
-
-Xử lý theo chunk:
-M_peak ≈ K × W + bộ đệm + trạng thái mapping còn giữ + đầu ra.
-~~~
-
-Trong đó:
-
-- N là tổng số phần tử.
-- K là kích thước chunk/window đang giữ.
-- W là bộ nhớ trung bình của một phần tử trong biểu diễn đang xét.
-
-W không phải mặc định bằng số byte trong database hoặc JSON. Object graph, chuỗi và metadata Java có chi phí riêng.
-
-Ví dụ giả định W bằng 2 KiB:
+A simple model:
 
 ~~~text
-1.000.000 phần tử × 2 KiB ≈ 1,91 GiB.
-500 phần tử × 2 KiB ≈ 0,98 MiB.
+Retain everything:
+M_peak ≈ N × W + buffers + mapping state + output.
+
+Process by chunk:
+M_peak ≈ K × W + buffers + retained mapping state + output.
 ~~~
 
-Đây chỉ là phần dữ liệu đang giữ theo mô hình, chưa cộng driver, ORM, sink và object trung gian.
+Where:
 
-Nếu persistence context hoặc sink vẫn giữ N phần tử, đổi vòng lặp thành window không làm tổng bộ nhớ trở thành K × W.
+- `N` is the total number of elements.
+- `K` is the size of the chunk/window currently retained.
+- `W` is the average memory of one element in the representation under consideration.
 
-### Nhiều request cùng lúc
+`W` does not equal database bytes or JSON bytes by default. Object graphs, strings, and Java metadata have their own overhead.
 
-Giới hạn phải được đánh giá cả ở mức đồng thời. Một request giữ lượng dữ liệu chấp nhận được nhưng hàng chục request cùng làm vậy có thể tạo áp lực lớn.
+Example assuming `W` equals 2 KiB:
 
-Chọn page size, window size và concurrency dựa trên tổng tải cùng latency, không chỉ trên một lần chạy đơn lẻ.
+~~~text
+1,000,000 elements × 2 KiB ≈ 1.91 GiB.
+500 elements × 2 KiB ≈ 0.98 MiB.
+~~~
 
-## 13. Những trường hợp findAll có thể phù hợp
+This is only the data retained in the model, before adding driver, ORM, sink, and intermediate objects.
 
-findAll có thể là lựa chọn hợp lý khi tập dữ liệu thực sự nhỏ, được quản lý và cần được sử dụng toàn bộ.
+If the persistence context or sink still retains `N` elements, switching the loop to windows does not reduce total memory to `K × W`.
 
-Ví dụ:
+### Concurrent Requests
 
-- Một bảng mã có ràng buộc vận hành về kích thước.
-- Dữ liệu cấu hình cần nạp thành snapshot có giới hạn.
-- Fixture kiểm thử cô lập.
-- Công cụ nội bộ có phạm vi dữ liệu được xác định rõ.
+Bounds must also be evaluated under concurrency. One request holding an acceptable amount of data can still create heavy pressure when dozens of requests do so simultaneously.
 
-Cần phân biệt “hiện tại đang ít dữ liệu” với “hợp đồng bảo đảm tập này có giới hạn”. Dữ liệu nghiệp vụ tăng theo thời gian không nên được xem là bảng mã chỉ vì môi trường phát triển đang có vài chục hàng.
+Choose page size, window size, and concurrency based on aggregate load and latency, not a single isolated run.
 
-Nếu nạp toàn bộ để cache, còn phải xét kích thước snapshot, chu kỳ refresh và việc giữ đồng thời bản cũ/bản mới khi cập nhật.
+## 13. Cases Where `findAll` Can Be Appropriate
 
-## 14. Cách xác minh thay đổi có hiệu quả
+`findAll` can be a reasonable choice when the dataset is genuinely small, controlled, and needed in full.
 
-Một phép đo hữu ích cần đi đến lúc dữ liệu thực sự được tiêu thụ, không chỉ lúc repository trả một đối tượng lazy.
+Examples:
 
-Nên quan sát:
+- A lookup/code table with operational size bounds.
+- Configuration data loaded as a bounded snapshot.
+- Isolated test fixtures.
+- Internal tools with a well-defined data scope.
 
-| Chỉ tiêu | Câu hỏi |
+Distinguish "currently small data" from "a contract guaranteeing this set is bounded." Business data that grows over time should not be treated as a lookup table merely because development currently has a few dozen rows.
+
+If loading everything to cache, also evaluate snapshot size, refresh cadence, and holding both old and new copies simultaneously during refresh.
+
+## 14. How to Verify a Change Is Effective
+
+A useful measurement must run until data is actually consumed, not merely when the repository returns a lazy object.
+
+Observe:
+
+| Metric | Question |
 | --- | --- |
-| Số phần tử trả về | Có đúng giới hạn và đúng điều kiện nghiệp vụ không? |
-| Query hoặc command thực tế | Filter, sort, limit có được thực hiện ở store không? |
-| Dữ liệu engine phải xử lý | Có scan hoặc offset quá lớn không? |
-| Dung lượng truyền | Có tải field lớn không cần thiết không? |
-| Allocation và heap theo thời gian | Bộ nhớ tăng theo N hay ổn định theo chunk? |
-| Tài nguyên đang giữ | Cursor, connection và transaction tồn tại bao lâu? |
-| Buffer ở sink | Đầu ra có đang tích lũy toàn bộ không? |
-| Tính đầy đủ khi export | Có thiếu, lặp hoặc dừng sớm không? |
+| Returned element count | Does it match the bound and business criteria? |
+| Actual query or command | Are filter, sort, and limit executed at the store? |
+| Data engine must process | Is there an excessive scan or offset? |
+| Transfer volume | Are unnecessary large fields loaded? |
+| Allocation and heap over time | Does memory grow with N or stay flat per chunk? |
+| Held resources | How long do cursors, connections, and transactions remain open? |
+| Sink buffer | Is output accumulating everything in memory? |
+| Export completeness | Are any items missing, duplicated, or cut off early? |
 
-Test chỉ assert kết quả có 50 phần tử chưa chứng minh store chỉ xét 50 hàng. Ngược lại, store xét nhiều hàng không tự đồng nghĩa phải tăng heap ở ứng dụng theo số hàng đã xét.
+A test that only asserts 50 elements were returned does not prove the store inspected only 50 rows. Conversely, the store inspecting many rows does not automatically mean application heap must grow with the rows inspected.
 
-### Dữ liệu thử nghiệm phải đủ làm lộ vấn đề
+### Test Data Must Be Sufficient to Expose Issues
 
-Có thể dùng:
+You can use:
 
-- Nhiều bản ghi không khớp điều kiện.
-- Bản ghi có field lớn.
-- Quan hệ có nhiều phần tử.
-- Kết quả vượt nhiều window.
-- Các giá trị sort trùng và trường hợp null theo chính sách.
-- Sink xử lý chậm hoặc phát sinh lỗi giữa chừng.
+- Many records that do not match predicates.
+- Records with large fields.
+- Relationships with many elements.
+- Results spanning multiple windows.
+- Duplicate sort values and nulls according to policy.
+- Slow sinks or failures mid-stream.
 
-Mock repository không đo được việc tải dữ liệu thật, cursor hoặc buffer của driver. Nó có thể kiểm tra logic điều phối, nhưng các kết luận về truy vấn và bộ nhớ cần bằng chứng tích hợp phù hợp.
+A mock repository cannot measure real data loading, cursors, or driver buffers. It can test orchestration logic, while conclusions about queries and memory require appropriate integration evidence.
 
-## 15. Những lỗi cần tìm khi rà soát code
+## 15. Mistakes to Look For During Code Review
 
-| Mẫu code hoặc thiết kế | Vấn đề cần kiểm tra | Hướng thay đổi |
+| Code or Design Pattern | Issue to Check | Direction to Fix |
 | --- | --- | --- |
-| findAll rồi filter | Tải dữ liệu ngoài phạm vi | Đưa điều kiện vào query |
-| findAll rồi sorted/limit | Sort và giới hạn ở Java sau khi đã tải | Sort/limit tại store nếu phù hợp |
-| stream rồi toList để xử lý từng dòng | Giữ toàn bộ dù thuật toán không cần | Tiêu thụ từng phần trong phạm vi tài nguyên |
-| groupingBy chứa mọi phần tử | Dữ liệu vẫn nằm trong các nhóm | Aggregation hoặc trạng thái tổng hợp nhỏ hơn |
-| findAll để isEmpty | Materialize dữ liệu chỉ để hỏi tồn tại | existsBy hoặc truy vấn tồn tại phù hợp |
-| findAll để size | Tải entity chỉ để đếm | countBy khi cần tổng số |
-| window rồi addAll vào List tổng | Giới hạn query nhưng không giới hạn bộ nhớ | Xử lý và giải phóng từng window |
-| Flux rồi collectList không giới hạn | Gom toàn bộ kết quả | Query có giới hạn hoặc tiêu thụ dần |
-| Stream entity dài hạn | ORM có thể giữ entity, connection bị giữ lâu | Projection/chunk và ranh giới phù hợp |
-| Sinh toàn bộ chuỗi export trong RAM | Sink phá vỡ mục tiêu xử lý dần | Đầu ra có buffer được kiểm soát |
+| `findAll` then `filter` | Loads out-of-scope data | Push predicates into the query |
+| `findAll` then `sorted`/`limit` | Sorts and limits in Java after loading | Sort/limit at the store if appropriate |
+| `stream` then `toList` to process row by row | Holds everything even though algorithm does not need it | Consume incrementally within resource scope |
+| `groupingBy` retaining all elements | Data remains inside the groups | Store aggregation or smaller summary state |
+| `findAll` to call `isEmpty` | Materializes data just to check existence | `existsBy` or an appropriate existence query |
+| `findAll` to call `size` | Loads entities just to count | `countBy` when a total is needed |
+| `window` then `addAll` into a global `List` | Bounds query but not memory | Process and release each window |
+| `Flux` then unbounded `collectList` | Collects all results | Bounded query or incremental consumption |
+| Long-lived entity `Stream` | ORM may retain entities; connection held long | Projection/chunks and appropriate boundaries |
+| Building entire export string in RAM | Sink breaks incremental processing goal | Output with bounded buffering |
 
-Không thay API hàng loạt chỉ vì trùng một mẫu. Trước hết cần xác định nhu cầu, giới hạn và trạng thái được giữ trong từng đường chạy.
+Do not swap APIs en masse merely for matching a pattern. First identify requirements, bounds, and retained state in each execution path.
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercise
 
-1. Chọn một đoạn findAll rồi filter/limit và mô tả tập dữ liệu thực sự cần.
-2. Viết lại hợp đồng repository để thể hiện filter, sort và giới hạn.
-3. Phân biệt trường hợp cần Page, Slice và duyệt toàn bộ.
-4. Tìm terminal operation hoặc collection bên ngoài đang giữ toàn bộ stream.
-5. Chuyển một tác vụ export sang xử lý theo window hoặc stream có đóng tài nguyên.
-6. Kiểm tra cả bộ nhớ của ORM và sink, không chỉ List trong service.
-7. Mô phỏng lỗi giữa chừng và xác định phần dữ liệu có thể được xử lý lại.
-8. Đo tính đúng đắn, bộ nhớ và thời gian giữ tài nguyên với dữ liệu đủ lớn.
+1. Pick a `findAll` followed by `filter`/`limit` and describe the dataset actually required.
+2. Rewrite the repository contract to express filtering, sorting, and limits.
+3. Distinguish cases needing `Page`, `Slice`, and full traversal.
+4. Locate a terminal operation or external collection retaining an entire stream.
+5. Convert an export task to window-based processing or a resource-closed stream.
+6. Inspect memory in both the ORM and sink, not just `List` objects in the service.
+7. Simulate a mid-run failure and identify which data portion could be reprocessed.
+8. Measure correctness, memory, and resource hold duration with sufficiently large data.
 
-Một thiết kế đọc dữ liệu hiệu quả phải giới hạn những gì không cần đọc và không giữ những gì không cần giữ. Khi toàn bộ dữ liệu thực sự là yêu cầu, cần một đường tiêu thụ có kiểm soát từ repository đến đầu ra cuối cùng.
+An effective read design bounds what need not be read and avoids retaining what need not be retained. When the full dataset is genuinely required, a controlled consumption pipeline from repository to final output is essential.

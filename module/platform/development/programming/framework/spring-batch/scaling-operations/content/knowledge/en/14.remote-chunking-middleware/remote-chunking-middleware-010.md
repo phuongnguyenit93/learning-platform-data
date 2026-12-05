@@ -1,141 +1,141 @@
-# Dead-letter chunk message
+# Dead-Letter Chunk Messages
 
-## 1. Dead-letter là gì trong remote chunking?
+## 1. What Is a Dead Letter in Remote Chunking?
 
-Trong **Spring Batch remote chunking**, manager thường đảm nhiệm việc đọc item và gom thành chunk, sau đó gửi yêu cầu xử lý qua message middleware. Worker nhận chunk, chạy logic xử lý/ghi, rồi gửi phản hồi theo giao thức remote chunking để manager biết kết quả. Middleware có thể là RabbitMQ, Kafka hoặc công nghệ khác được tích hợp qua Spring Integration.
+In **Spring Batch remote chunking**, the manager typically reads items and packages them into chunks, then dispatches processing requests through messaging middleware. Workers receive chunks, execute processing/writing logic, and send replies back per the remote chunking protocol so the manager knows the outcome. The middleware may be RabbitMQ, Kafka, or another technology integrated via Spring Integration.
 
-Khi message không thể được xử lý an toàn, hệ thống có thể chuyển nó sang một **dead-letter queue (DLQ)** hoặc **dead-letter topic (DLT)** để cách ly, điều tra và quyết định xử lý tiếp. Tuy nhiên:
+When a message cannot be processed safely, the system can route it to a **dead-letter queue (DLQ)** or **dead-letter topic (DLT)** for isolation, investigation, and remediation. However:
 
-> **Dead-letter message là cơ chế xử lý sự cố ở tầng truyền thông điệp, không phải cơ chế restart tự động của Spring Batch.** Một chunk bị đưa vào DLQ có thể khiến manager chờ phản hồi đến timeout; bản thân DLQ không xác nhận với manager rằng chunk đã được commit, rollback hay thất bại.
+> **A dead-letter message is a messaging-layer failure-handling mechanism, not an automatic Spring Batch restart mechanism.** Sending a chunk to a DLQ can leave the manager waiting for a reply until timeout; the DLQ itself does not inform the manager whether the chunk committed, rolled back, or failed.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, khi mở rộng workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và mô hình phân tán, thiết kế DLQ phải bảo vệ **tính đúng dữ liệu** cùng lúc với throughput, thread safety, retry/restart và vận hành hệ thống.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module—when scaling large-data workloads across multi-threaded steps, parallel steps, partitioning, and distributed models—DLQ design must protect **data correctness** alongside throughput, thread safety, retry/restart, and system operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt request/reply chunk message, lỗi worker, lỗi broker và các nguyên nhân dead-letter.
-2. Thiết kế request DLQ và reply DLQ với correlation, retention và quyền truy cập phù hợp.
-3. Chọn thứ tự retry → backoff → DLQ mà không tạo vòng lặp vô hạn.
-4. Cấu hình một ví dụ RabbitMQ DLX/DLQ, và hiểu cách Kafka sử dụng DLT thay vì DLQ native.
-5. Xây dựng runbook điều tra và re-drive message mà không ghi trùng hoặc làm sai trạng thái `JobRepository`.
-6. Theo dõi backlog, tuổi message, lỗi xử lý và tiến độ job khi tăng số worker.
+1. Distinguish request/reply chunk messages, worker failures, broker failures, and dead-letter causes.
+2. Design request DLQs and reply DLQs with appropriate correlation, retention, and access control.
+3. Choose a retry → backoff → DLQ progression without creating infinite loops.
+4. Configure an example RabbitMQ DLX/DLQ, and understand how Kafka uses a DLT instead of a native DLQ.
+5. Build a runbook to investigate and re-drive messages without duplicate writes or corrupting `JobRepository` state.
+6. Monitor backlog, message age, processing errors, and job progress while scaling workers.
 
-## 2. DLQ nằm ở đâu trong kiến trúc?
+## 2. Where Does the DLQ Sit in the Architecture?
 
 ```mermaid
 flowchart LR
     M["Manager: ItemReader + Chunk requests"] -->|Publish request| E["Request exchange/topic"]
     E --> Q[("Request queue/topic")]
     Q -->|Deliver| W["Worker: process + write"]
-    W -->|Reply kết quả| R[("Reply queue/topic")]
+    W -->|Reply result| R[("Reply queue/topic")]
     R -->|Consume reply| M
     Q -.->|"Reject / retry exhausted / TTL..."| D[("Request DLQ/DLT")]
-    R -.->|"Reply không thể xử lý, nếu có policy"| RD[("Reply DLQ/DLT")]
+    R -.->|"Unprocessable reply, if policy exists"| RD[("Reply DLQ/DLT")]
     D --> O["Operator + runbook"]
     RD --> O
-    O -.->|"Kiểm tra trạng thái và re-drive có điều kiện"| E
+    O -.->|"Verify state and conditional re-drive"| E
 ```
 
-**Chú ý:** Đây là sơ đồ kiến trúc minh họa. Cách message được ack/nack, retry hoặc đưa vào DLQ phụ thuộc **broker, listener container, Spring Integration adapters và exception flow thực tế**. Spring Batch không tự tạo request DLQ và reply DLQ cho mọi middleware.
+**Note:** This is an illustrative architecture diagram. Exactly how messages are acked/nacked, retried, or dead-lettered depends on **the actual broker, listener container, Spring Integration adapters, and exception flows**. Spring Batch does not automatically create request DLQs and reply DLQs for every middleware.
 
-### 2.1. Request và reply khác vai trò
+### 2.1. Requests and Replies Have Different Roles
 
-| Loại message | Ai phát? | Ai tiêu thụ? | Rủi ro nếu mất hoặc dead-letter |
+| Message type | Who sends? | Who consumes? | Risk if lost or dead-lettered |
 | --- | --- | --- | --- |
-| **Chunk request** | Manager | Worker | Chunk có thể không được xử lý; manager thiếu reply, chờ hoặc timeout |
-| **Chunk reply** | Worker hoặc hạ tầng worker tích hợp | Manager | Worker có thể đã ghi xong nhưng manager không nhận được kết quả; trạng thái điều phối không chắc chắn |
-| **Control/error event tùy kiến trúc** | Adapter/worker/monitoring | Manager hoặc hệ giám sát | Nếu không có hợp đồng rõ, có thể không ảnh hưởng đúng tới `JobExecution` |
+| **Chunk request** | Manager | Worker | Chunk may go unprocessed; manager misses reply, hangs, or times out |
+| **Chunk reply** | Worker or worker integration layer | Manager | Worker may have finished writing while manager never receives the result; coordination state becomes uncertain |
+| **Architecture-specific control/error events** | Adapter/worker/monitoring | Manager or monitoring system | Without an explicit contract, may not drive `JobExecution` state properly |
 
-Trong remote chunking, việc **chunk đã được broker nhận** khác hoàn toàn việc **writer ở worker đã commit thành công**; việc **worker đã gửi reply** cũng khác việc **manager đã tiêu thụ và ghi nhận reply**.
+In remote chunking, **a chunk accepted by the broker** is completely different from **the worker's writer committing successfully**; similarly, **the worker sending a reply** differs from **the manager consuming and recording that reply**.
 
-Do đó, thiết kế DLQ cần trả lời cả bốn câu hỏi: request có được giao không, worker có side effect không, reply có đến manager không và Spring Batch đã lưu trạng thái gì.
+Therefore, DLQ design must answer all four questions: was the request delivered, did the worker produce side effects, did the reply reach the manager, and what state did Spring Batch persist.
 
-## 3. Những nguyên nhân khiến message thành dead letter
+## 3. Reasons a Message Becomes a Dead Letter
 
-Một message có thể lỗi ở những tầng khác nhau:
+A message can fail at different layers:
 
-| Loại lỗi | Ví dụ | Hành động ban đầu |
+| Error category | Examples | Initial action |
 | --- | --- | --- |
-| Không giải mã được payload | Serializer schema thay đổi, version không tương thích, message sai định dạng | Cách ly message; sửa contract, không retry liên tục |
-| Lỗi nghiệp vụ vĩnh viễn | Dữ liệu không hợp lệ và policy không cho phép skip | Làm step/job thể hiện lỗi đúng; không replay vô hạn |
-| Lỗi hạ tầng tạm thời | HTTP 503, database failover, network timeout | Retry giới hạn với backoff nếu an toàn |
-| Thiếu quyền/truy cập | Broker ACL, DB credential sai | Sửa cấu hình/quyền trước khi xử lý lại |
-| Resource quá tải | Pool DB cạn, consumer quá nhiều, API 429 | Backpressure, giảm concurrency, retry có giới hạn |
-| Reply không còn người nhận | Manager đã dừng, route sai hoặc reply consumer lỗi | Xác định trạng thái job và đường reply; không tự tạo giả reply |
-| Poison message | Cứ nhận lại là worker crash hoặc không deserialize được | Cách ly, điều tra version/schema trước khi re-drive |
+| Payload undecodable | Serializer schema drift, incompatible version, malformed message | Quarantine message; fix contract—never retry continuously |
+| Permanent business error | Invalid data where policy forbids skipping | Surface failure cleanly in step/job; never replay infinitely |
+| Transient infrastructure error | HTTP 503, database failover, network timeout | Bounded retries with backoff if safe |
+| Permission/access error | Broker ACL or wrong DB credentials | Fix config/permissions before reprocessing |
+| Resource saturation | Exhausted DB pool, too many consumers, API 429 | Apply backpressure, lower concurrency, cap retries |
+| Undeliverable reply | Manager stopped, wrong route, or reply consumer broken | Check job state and reply path; never forge a fake reply |
+| Poison message | Crashes worker or fails deserialization on every attempt | Quarantine, investigate version/schema before re-driving |
 
-Một **poison message** thường xuyên bị giao lại mà không thể xử lý là rủi ro với throughput: nó có thể chiếm consumer, gây bão log, tăng số reconnect và làm trễ hàng nghìn chunk hợp lệ.
+A **poison message** repeatedly redelivered without succeeding threatens throughput: it occupies consumers, floods logs, drives reconnects, and delays thousands of healthy chunks.
 
-### 3.1. Dead-letter không tự đồng nghĩa với “lỗi dữ liệu”
+### 3.1. Dead-Letter Does Not Automatically Mean "Bad Data"
 
-Ví dụ worker nhận một chunk hợp lệ, ghi DB xong, nhưng kết nối broker mất trước khi gửi reply. Message bị redeliver hoặc chuyển DLQ sau một số lần nhận. Nếu operator nhìn DLQ rồi kết luận “chunk chưa xử lý” và replay ngay, hệ thống có thể **ghi trùng**.
+Suppose a worker receives a valid chunk, finishes writing to the DB, and loses its broker connection before sending the reply. The message redelivers or lands in the DLQ after hitting max attempts. If an operator sees the DLQ and assumes "chunk was never processed" and replays immediately, the system can **double-write**.
 
-Vì thế phải phân biệt:
+Therefore distinguish:
 
-- **Chưa xử lý:** không có bằng chứng worker bắt đầu hoặc side effect.
-- **Đã rollback:** transaction tương ứng được xác nhận rollback, không có side effect ngoài transaction.
-- **Đã commit nhưng mất ack/reply:** nguy cơ xử lý trùng khi replay.
-- **Không xác định:** cần điều tra database, log, correlation và metadata trước khi quyết định.
+- **Unprocessed:** no evidence the worker started or caused side effects.
+- **Rolled back:** corresponding transaction confirmed rolled back, with no external side effects.
+- **Committed, lost ack/reply:** risk of duplicate processing on replay.
+- **Unknown:** inspect database, logs, correlation, and metadata before deciding.
 
-**Mặc định an toàn:** coi trạng thái là *không xác định* nếu chưa đủ bằng chứng.
+**Safe default:** treat state as *unknown* until sufficient evidence proves otherwise.
 
-## 4. Ack, nack, redelivery và retry: tránh vòng lặp
+## 4. Ack, Nack, Redelivery, and Retry: Avoiding Loops
 
-Ở RabbitMQ/AMQP, một worker consumer nhận message rồi cuối cùng có thể:
+In RabbitMQ/AMQP, a worker consumer receives a message and ultimately can:
 
-- **Ack**: broker xem delivery này đã được xử lý theo logic ack của consumer và không cần giao lại.
-- **Nack/reject với requeue=true**: yêu cầu broker đưa message về hàng chờ để giao lại; có thể redelivery nhanh và liên tục.
-- **Nack/reject với requeue=false**: broker không giao lại vào queue nguồn; nếu queue có dead-letter exchange phù hợp, message có thể chuyển sang DLQ, nếu không có nơi nhận có thể bị mất.
-- **Connection/channel bị ngắt khi còn unacked**: broker có thể giao lại delivery; không nên suy ra worker chưa thực hiện side effect.
+- **Ack**: the broker considers this delivery handled per consumer ack logic and will not redeliver it.
+- **Nack/reject with `requeue=true`**: asks the broker to place the message back on the queue for redelivery; can trigger rapid continuous redelivery.
+- **Nack/reject with `requeue=false`**: the broker does not return it to the source queue; if the queue has a dead-letter exchange configured, the message routes to the DLQ—otherwise it may be dropped.
+- **Connection/channel drops while unacked**: the broker may redeliver the delivery; never infer the worker produced no side effects.
 
-**Lưu ý:** Spring Integration có thể xử lý exception theo error channel, listener container hoặc interceptor. Nếu một adapter **bắt và nuốt exception** rồi ack, broker có thể không dead-letter dù nghiệp vụ đã lỗi. Muốn kiểm thử DLQ thật phải xem **đường lỗi cuối cùng** của consumer đang xử lý remote chunking, không chỉ ném một exception trong processor rồi kỳ vọng DLQ xuất hiện.
+**Note:** Spring Integration may route exceptions through an error channel, listener container, or interceptor. If an adapter **catches and swallows an exception** and acks, the broker may never dead-letter despite business failure. To truly test a DLQ, inspect the **final error path** of the consumer running remote chunking, rather than just throwing an exception in a processor and expecting a DLQ item to appear.
 
-### 4.1. Trình tự xử lý lỗi khuyến nghị
+### 4.1. Recommended Error-Handling Sequence
 
 ```mermaid
 flowchart TD
-    A["Worker nhận chunk request"] --> B{"Giải mã và kiểm tra contract hợp lệ?"}
-    B -->|Không| D["Quarantine / dead-letter, không retry vô hạn"]
-    B -->|Có| C["Xử lý chunk theo transaction + idempotency"]
-    C -->|Thành công| R["Gửi reply theo giao thức, xử lý ack an toàn"]
-    C -->|Lỗi| T{"Transient và có thể retry an toàn?"}
-    T -->|Có| U{"Còn retry budget?"}
-    U -->|Có| V["Backoff + retry bounded"]
+    A["Worker receives chunk request"] --> B{"Decodes and passes contract checks?"}
+    B -->|No| D["Quarantine / dead-letter, no infinite retry"]
+    B -->|Yes| C["Process chunk with transaction + idempotency"]
+    C -->|Success| R["Send reply per protocol, handle ack safely"]
+    C -->|Error| T{"Transient and safe to retry?"}
+    T -->|Yes| U{"Retry budget remaining?"}
+    U -->|Yes| V["Backoff + bounded retry"]
     V --> C
-    U -->|Không| D
-    T -->|Không| D
-    D --> O["Ghi nhận lỗi và điều tra trạng thái Job"]
+    U -->|No| D
+    T -->|No| D
+    D --> O["Record error and inspect Job state"]
 ```
 
-Đây là **chính sách vận hành đề xuất**, không phải Spring Batch mặc định. Một số lỗi xử lý item phải được trả về theo cơ chế error reply và đánh dấu step/job lỗi ở manager, thay vì đơn giản dead-letter request. Đường đi chính xác cần thiết kế với adapter và giao thức reply cụ thể.
+This is a **recommended operational policy**, not Spring Batch's built-in default. Certain item-processing errors should return via an error reply and mark the step/job failed on the manager rather than merely dead-lettering the request. Design the exact path alongside your adapters and reply protocol.
 
-**Hai tầng retry dễ nhân lẫn nhau:** nếu `ItemProcessor` retry 3 lần, listener retry thêm 4 lần rồi broker redelivery 5 lần, một side effect có thể bị gọi rất nhiều lần. Tính **tổng số lần tác động phụ**, không chỉ `retryLimit` ở một tầng.
+**Stacked retry layers multiply:** if `ItemProcessor` retries 3 times, the listener retries 4 more times, and the broker redelivers 5 times, one side effect can execute many times over. Calculate **total side-effect invocations**, not just `retryLimit` at one layer.
 
-### 4.2. Backoff quan trọng hơn requeue ngay lập tức
+### 4.2. Backoff Matters More Than Immediate Requeue
 
-Với lỗi DB/network tạm thời, requeue ngay có thể tạo vòng:
+For transient DB/network outages, immediate requeue creates a tight spin:
 
 ```text
 Receive -> fail -> requeue -> receive -> fail -> requeue -> ...
 ```
 
-Giải pháp có thể là retry tại consumer với backoff, delay/retry queue được thiết kế có giới hạn, hoặc tạm dừng consumer đến khi downstream hồi phục. Nếu dùng TTL queue để delay rồi route quay lại request queue, phải có **bộ đếm và ngưỡng retry đáng tin**; khi vượt ngưỡng thì chuyển sang DLQ cuối, không cho tạo vòng lặp vô tận.
+Mitigations include consumer-side retries with backoff, bounded delay/retry queues, or pausing consumers until downstream recovers. If using TTL delay queues that route back to the request queue, enforce a **reliable attempt counter and ceiling**; once exceeded, route to the final DLQ so no infinite loop forms.
 
-## 5. RabbitMQ: DLX, DLQ và routing
+## 5. RabbitMQ: DLX, DLQ, and Routing
 
-RabbitMQ sử dụng **dead-letter exchange (DLX)**: message được dead-letter từ queue nguồn và được publish lại vào một exchange đã cấu hình; exchange có routing thích hợp mới đưa nó tới DLQ đích.
+RabbitMQ uses a **dead-letter exchange (DLX)**: a message dead-lettered from a source queue is republished to a configured exchange, whose bindings route it to the target DLQ.
 
-Các nguyên nhân RabbitMQ thường hỗ trợ dead-letter:
+Common dead-letter triggers in RabbitMQ:
 
-1. Consumer reject/nack với `requeue=false`.
-2. Message hết TTL.
-3. Queue vượt giới hạn độ dài và message bị loại.
-4. Quorum queue đạt ngưỡng delivery-limit được cấu hình.
+1. Consumer rejects/nacks with `requeue=false`.
+2. Message TTL expires.
+3. Queue exceeds its max length and drops messages.
+4. Quorum queue reaches its configured delivery limit.
 
-**Không đồng nhất với unroutable publish:** nếu manager publish vào exchange mà **không route tới queue nào**, request không tự động đi vào DLQ của một queue chưa từng nhận message. Cần publisher confirms, mandatory returns hoặc alternate exchange tùy broker, cộng với giám sát riêng.
+**Do not confuse with unroutable publishes:** if the manager publishes to an exchange that **routes to no queue**, the request will not enter the DLQ of a queue that never received it. You need publisher confirms, mandatory returns, or an alternate exchange depending on broker capabilities, plus dedicated monitoring.
 
-### 5.1. Topology minh họa
+### 5.1. Illustrative Topology
 
 ```text
 manager --[publish request key=chunk.request]-->
@@ -146,7 +146,7 @@ manager --[publish request key=chunk.request]-->
         |
         +--- worker consume / process / reply
         |
-        +--- reject, requeue=false (hoặc nguyên nhân DLX khác)
+        +--- reject, requeue=false (or other DLX trigger)
                 |
                 v
     dead-letter exchange: batch.chunk.dlx
@@ -157,11 +157,11 @@ manager --[publish request key=chunk.request]-->
     queue: batch.chunk.requests.dlq
 ```
 
-Reply channel, reply queue và DLQ cho replies (nếu thực sự cần) phải được thiết kế **riêng**; không gửi lẫn mọi request/reply vào cùng một DLQ rồi suy ra chúng có cùng cách khôi phục.
+Reply channels, reply queues, and reply DLQs (if truly needed) must be designed **separately**; never dump all requests and replies into a single DLQ and assume they recover the same way.
 
-### 5.2. Cấu hình Spring AMQP minh họa
+### 5.2. Illustrative Spring AMQP Configuration
 
-Ví dụ Java tạo topology với những tên cố định, theo Spring AMQP. Nó **không tự cấu hình Spring Batch remote chunking**; request publisher, worker inbound adapter và reply adapter vẫn phải được nối theo Spring Integration.
+The Java example creates a fixed-name topology using Spring AMQP. It **does not automatically wire Spring Batch remote chunking**; request publishers, worker inbound adapters, and reply adapters must still be wired with Spring Integration.
 
 ```java
 @Configuration
@@ -206,17 +206,17 @@ class ChunkDlqTopology {
 }
 ```
 
-**Giới hạn ví dụ:**
+**Example limitations:**
 
-- Các resource phải được provision đúng vhost và quyền. Cấp `configure`/`write`/`read` theo vai trò thực; manager/worker runtime không nên có toàn quyền quản trị.
-- RabbitMQ thường **khuyến nghị cấu hình DLX bằng policy của broker** để dễ thay đổi mà không redeclare queue. Các `x-dead-letter-*` arguments ở đây chỉ minh họa cơ chế; thay đổi trên queue đã tồn tại có thể gây `PRECONDITION_FAILED` nếu properties không khớp.
-- DLX phải tồn tại và binding đúng; không phải hễ queue khai báo `x-dead-letter-exchange` thì message chắc chắn được lưu thành công ở DLQ trong mọi lỗi hạ tầng.
-- Cơ chế dead-lettering có các mức bảo đảm khác nhau theo loại queue và cấu hình. Nếu cần **at-least-once dead-lettering**, xem hướng dẫn về quorum queues và broker version; kiểm thử khi DLX/DLQ không khả dụng.
-- Khi tính capacity, DLQ **không phải storage vô hạn**; cần retention, disk monitoring, access policy và quy trình xử lý backlog.
+- Resources must be provisioned in the right vhost with proper permissions. Grant `configure`/`write`/`read` by actual role; manager/worker runtimes should not hold full admin privileges.
+- RabbitMQ generally **recommends configuring DLX via broker policies** so changes do not require redeclaring queues. The `x-dead-letter-*` arguments here illustrate the mechanism; altering properties on an existing queue causes `PRECONDITION_FAILED` if arguments mismatch.
+- The DLX must exist and bind properly; declaring `x-dead-letter-exchange` on a queue does not guarantee DLQ delivery across every infrastructure failure.
+- Dead-lettering guarantees vary by queue type and config. If you need **at-least-once dead-lettering**, consult documentation for quorum queues and your broker version, and test what happens when DLX/DLQ is unavailable.
+- In capacity planning, a DLQ is **not infinite storage**; configure retention, disk monitoring, access controls, and a backlog remediation process.
 
-### 5.3. Listener error policy phải khớp topology
+### 5.3. Listener Error Policy Must Match Topology
 
-Một ví dụ **listener container riêng** trong Spring AMQP:
+Example of a **standalone listener container** in Spring AMQP:
 
 ```java
 @Bean
@@ -230,44 +230,44 @@ SimpleRabbitListenerContainerFactory chunkRequestListenerFactory(
     factory.setConcurrentConsumers(2);
     factory.setMaxConcurrentConsumers(4);
 
-    // Khi listener báo lỗi chưa được xử lý, không requeue vô hạn.
+    // When the listener throws an unhandled error, do not requeue infinitely.
     factory.setDefaultRequeueRejected(false);
 
     return factory;
 }
 ```
 
-Ví dụ này **chưa phải cấu hình remote chunking worker hoàn chỉnh**: nếu inbound endpoint thực dùng Spring Integration message-driven adapter và listener container riêng, cần cấu hình **chính container đó**. `defaultRequeueRejected(false)` có thể khiến lỗi không được xử lý đi thẳng DLQ; muốn retry transient trước khi dead-letter cần kết hợp retry interceptor/error handling hợp lý.
+This snippet **is not a complete remote chunking worker configuration**: if the inbound endpoint uses a Spring Integration message-driven adapter with its own listener container, configure **that exact container**. `defaultRequeueRejected(false)` can send unhandled errors straight to the DLQ; to retry transient failures before dead-lettering, add an appropriate retry interceptor or error handler.
 
-Không dùng `basicAck` thủ công trước khi writer commit hoặc trước khi ranh giới trách nhiệm theo giao thức được xác nhận. Nhưng cũng không thể mặc định “gửi reply thành công” và “ack request” là một transaction nguyên tử nếu broker/DB không được phối hợp. Phải thử tình huống crash ở mọi điểm giữa các thao tác.
+Never issue manual `basicAck` before the writer commits or before protocol handoff is secured. Likewise, never assume "reply published" and "request acked" form an atomic transaction unless broker/DB are coordinated. Test crashes at every point between steps.
 
-### 5.4. Header của message đã dead-letter
+### 5.4. Headers on Dead-Lettered Messages
 
-RabbitMQ có thể ghi các thông tin nguồn gốc dead-letter qua `x-death` và các header liên quan, gồm nguồn queue, reason và số lần dead-letter. Dùng chúng để chẩn đoán:
+RabbitMQ records dead-letter provenance in `x-death` and related headers, including source queue, reason, and death count. Use them to diagnose:
 
-- Message đến từ request queue nào?
-- Dead-letter vì `rejected`, `expired` hay nguyên nhân khác?
-- Có dấu hiệu đi vòng qua retry queues nhiều lần không?
-- Header correlation/job context ban đầu có còn nguyên và đáng tin không?
+- Which request queue did the message come from?
+- Was it dead-lettered because it was `rejected`, `expired`, or something else?
+- Are there signs it cycled through retry queues multiple times?
+- Are the original correlation/job context headers still intact and trustworthy?
 
-Đừng dựa duy nhất vào `redelivered` flag hoặc một header tự do để quyết định chắc chắn chunk đã commit. Khi re-publish/re-drive, broker và client có thể thay đổi message properties/header; các dấu vết này **không thay** giao dịch nghiệp vụ và metadata của Spring Batch.
+Never rely solely on the `redelivered` flag or an ad-hoc header to conclude whether a chunk committed. Republishing/re-driving can alter broker and client properties/headers; those traces **do not replace** business transactions and Spring Batch metadata.
 
-## 6. Kafka: dead-letter topic là cơ chế ứng dụng
+## 6. Kafka: Dead-Letter Topics Are an Application Mechanism
 
-Kafka **không có DLQ/DLX queue native theo cách RabbitMQ**. Một Kafka consumer hoặc framework như Spring Kafka có thể publish record lỗi tới **dead-letter topic (DLT)**, ví dụ `batch.chunk.requests.DLT`. Record cũ không bị xóa ngay; retention, offset commit và cách consumer tiếp tục tùy chính sách của ứng dụng.
+Kafka **has no native DLQ/DLX queue like RabbitMQ**. A Kafka consumer or framework such as Spring Kafka can publish failed records to a **dead-letter topic (DLT)**, e.g., `batch.chunk.requests.DLT`. The original record is not deleted immediately; retention, offset commits, and how the consumer moves on depend on application policy.
 
-| Khía cạnh | RabbitMQ | Kafka |
+| Aspect | RabbitMQ | Kafka |
 | --- | --- | --- |
-| Nơi giữ message lỗi | DLQ được định tuyến qua DLX | DLT topic do producer/error handler publish |
-| Đánh dấu message đã tiêu thụ | Ack/nack delivery | Commit offset/transaction consumer |
-| Delay/retry | Retry interceptor, TTL/delay queue hoặc cơ chế khác | Retry/backoff và retry topics/seek strategy theo listener |
-| Dấu vết nguồn | `x-death`, original routing metadata | Topic/partition/offset, exception headers do DLT recoverer thêm |
-| Re-drive | Publish lại request có điều kiện | Consumer từ DLT publish lại topic nguồn khi hợp lệ |
-| Nguy cơ ghi trùng | Redelivery trước/sau ack | Replay offset, rebalance, lỗi trước khi offset commit |
+| Where failed messages go | DLQ routed via DLX | DLT topic published by producer/error handler |
+| Marking message consumed | Delivery ack/nack | Offset commit / consumer transaction |
+| Delay/retry | Retry interceptor, TTL/delay queue, or custom flow | Retry/backoff and retry topics/seek strategies in listener |
+| Origin trail | `x-death`, original routing metadata | Topic/partition/offset, exception headers added by DLT recoverer |
+| Re-drive | Conditionally republish request | DLT consumer republishes to source topic when valid |
+| Duplication risk | Redelivery before/after ack | Offset replay, rebalances, crash before offset commit |
 
-### 6.1. Ví dụ cấu hình DLT cho Spring Kafka
+### 6.1. Example DLT Configuration for Spring Kafka
 
-Ví dụ dưới đây là **mẫu consumer Kafka thông thường**, không phải tự động gắn vào Spring Batch remote chunking. Để dùng trong pipeline thật, phải đưa error handler vào **đúng listener container** của Spring Integration/Spring Kafka và bảo toàn serialization, headers, correlation:
+The snippet below is a **standard Kafka consumer pattern**, not automatically wired into Spring Batch remote chunking. To use it in a live pipeline, attach the error handler to the **exact listener container** used by Spring Integration/Spring Kafka while preserving serialization, headers, and correlation:
 
 ```java
 @Bean
@@ -281,336 +281,336 @@ DefaultErrorHandler kafkaErrorHandler(
                     record.topic() + ".DLT",
                     record.partition()));
 
-    // Thử lại với backoff 1 giây, tối đa hai lần retry
-    // sau lần xử lý ban đầu theo semantics DefaultErrorHandler.
+    // Retry with 1-second backoff, up to two retries
+    // after the initial attempt per DefaultErrorHandler semantics.
     return new DefaultErrorHandler(
             recoverer,
             new FixedBackOff(1_000L, 2L));
 }
 ```
 
-**Các điều kiện bắt buộc trước khi sử dụng:**
+**Mandatory prerequisites before use:**
 
-- DLT tương ứng phải tồn tại và có đủ partitions để nhận partition nguồn nếu dùng `record.partition()` như ví dụ.
-- Serializer của DLT producer phải xử lý được payload lỗi. Với lỗi deserialize, việc recover raw bytes/`DeserializationException` cần cấu hình serializer, deserializer và error handling riêng.
-- Cần Kafka ACL `WRITE` topic DLT cho ứng dụng publish; consumer/operator đọc DLT có `READ` topic/group.
-- Không suy ra publish DLT và commit offset sẽ **luôn nguyên tử**. Tính nhất quán phụ thuộc container transaction, producer và cách ack/offset được cấu hình.
-- Không được tự động replay mọi DLT record vào topic nguồn khi JobExecution cũ đã FAILED hoặc manager đã dừng.
+- The target DLT must exist with enough partitions to receive the source partition if mapping `record.partition()` as shown.
+- The DLT producer's serializer must handle failed payloads. For deserialization failures, recovering raw bytes/`DeserializationException` requires dedicated serializer, deserializer, and error-handling configuration.
+- The publishing app needs Kafka `WRITE` ACL on the DLT topic; operators/consumers reading the DLT need `READ` on topic/group.
+- Never assume DLT publish and offset commit are **always atomic**. Consistency depends on container transactions, producers, and ack/offset configuration.
+- Never automatically replay every DLT record into the source topic when the old JobExecution is already `FAILED` or the manager has stopped.
 
-Nếu consumer Kafka sử dụng Spring Integration adapter thay vì `@KafkaListener`, một `DefaultErrorHandler` tự khai báo chưa chắc có hiệu lực: phải kết nối vào listener container thực tế.
+If the Kafka consumer uses a Spring Integration adapter rather than `@KafkaListener`, a standalone `DefaultErrorHandler` bean may have no effect: wire it directly onto the actual listener container.
 
-## 7. DLQ và trạng thái JobRepository: một hợp đồng bắt buộc
+## 7. DLQs and JobRepository State: A Mandatory Contract
 
-### 7.1. Dead-letter request không phải StepExecution.FAILED
+### 7.1. A Dead-Lettered Request Is Not StepExecution.FAILED
 
-Giả sử manager gửi một chunk request, broker nhận nó, nhưng worker liên tục không deserialize được và request được chuyển sang DLQ.
+Suppose the manager sends a chunk request, the broker accepts it, workers repeatedly fail to deserialize it, and the request routes to the DLQ.
 
-- Broker biết **message không còn ở request queue thường**.
-- Worker có thể chưa từng chạy `ItemProcessor`/`ItemWriter`.
-- Manager có thể chỉ biết **chưa nhận được reply**, chờ tới timeout hoặc cơ chế lỗi của manager.
-- `JobRepository` phản ánh trạng thái được Spring Batch thực sự cập nhật, không tự nhận sự kiện DLQ như một quyết định job failure.
+- The broker knows **the message left the primary request queue**.
+- Workers may never have invoked `ItemProcessor`/`ItemWriter`.
+- The manager may only know **no reply arrived**, waiting until timeout or manager error handling.
+- `JobRepository` reflects only state actually updated by Spring Batch; it does not treat a DLQ event as an automatic job failure decision.
 
-Nếu không có cơ chế propagate lỗi/timeout và cảnh báo, hệ thống có thể **bị treo điều phối** dù DLQ đang tăng. Vì vậy cần kết nối các tín hiệu middleware với runbook vận hành và cơ chế dừng/restart job được hỗ trợ.
+Without error propagation/timeouts and alerts, orchestration can **hang indefinitely** even as the DLQ climbs. Connect middleware signals to operational runbooks and supported job stop/restart procedures.
 
-### 7.2. Dead-letter reply còn nguy hiểm hơn
+### 7.2. A Dead-Lettered Reply Is Even More Dangerous
 
-Một worker có thể đã commit writer, publish reply nhưng manager không consume được do định tuyến sai, credential hết hạn hoặc lỗi deserialize. Nếu reply được dead-letter:
+A worker may have committed its writer and published a reply, yet the manager fails to consume it due to misrouting, expired credentials, or deserialization errors. If that reply hits a DLQ:
 
-- Có thể **không cần xử lý lại chunk**; side effect đã hoàn thành.
-- Manager vẫn thiếu xác nhận, dẫn đến trạng thái **không đồng bộ**.
-- Replaying chunk request có thể nhân đôi kết quả.
+- The chunk may **not need reprocessing**; side effects already completed.
+- The manager still lacks confirmation, creating **divergent state**.
+- Replaying the chunk request can double-apply results.
 
-Một reply DLQ cần thông tin về job/chunk correlation và các bằng chứng phía worker. **Không tự synthesize reply `SUCCESS` hoặc sửa `BATCH_*` tables để bỏ qua chờ**; phải làm theo giao thức batch tích hợp, restart/reconciliation được hỗ trợ.
+A reply DLQ requires job/chunk correlation metadata plus worker-side evidence. **Never synthesize a `SUCCESS` reply or edit `BATCH_*` tables to bypass waiting**; use supported batch integration protocols, restarts, and reconciliation.
 
-### 7.3. Correlation không được làm mất hoặc tự bịa
+### 7.3. Correlation Must Never Be Lost or Fabricated
 
-Các trường hữu ích để điều tra (tên cụ thể tùy giao thức và adapter):
+Useful fields for investigation (exact names depend on protocol and adapter):
 
-| Thông tin | Dùng để làm gì? | Lưu ý |
+| Information | Purpose | Note |
 | --- | --- | --- |
-| `jobName` và `JobExecutionId` nếu được giao thức cung cấp | Xác định job/lần chạy kỹ thuật | Không tự đưa secret vào header |
-| `StepExecutionId` / step name | Liên hệ metadata tại manager/worker | Không phải middleware nào cũng gửi đầy đủ |
-| Chunk request/message sequence hoặc correlation ID | Nối request với reply và log | Giữ nguyên cấu trúc của framework; không tự sinh ID thay thế |
-| Business batch ID, source record keys | Đối soát dữ liệu đã commit | Ổn định qua restart nếu nghiệp vụ yêu cầu |
-| Origin queue/topic, routing key, attempt count | Điều tra nguyên nhân DLQ | Phải xét broker header có thể thay đổi khi republish |
-| Payload schema/version | Chẩn đoán deserialize | Hạn chế log raw payload có dữ liệu nhạy cảm |
+| `jobName` and `JobExecutionId` if provided by protocol | Identify technical job/run | Never place secrets in headers |
+| `StepExecutionId` / step name | Link to manager/worker metadata | Not all middleware forwards everything automatically |
+| Chunk request/message sequence or correlation ID | Tie requests, replies, and logs | Preserve framework structure; never invent replacement IDs |
+| Business batch ID, source record keys | Reconcile committed data | Keep stable across restarts when business requires |
+| Origin queue/topic, routing key, attempt count | Diagnose why DLQ fired | Remember broker headers may change on republish |
+| Payload schema/version | Diagnose deserialization | Avoid logging raw payloads containing sensitive data |
 
-Đối với remote chunking, `ChunkRequest` và `ChunkResponse` mang thông tin do Spring Batch Integration sử dụng để theo dõi xử lý. **Không tùy tiện chỉnh message body, sequence number, job/step execution IDs hoặc reply channel headers** khi re-drive. Nếu phải biến đổi schema, cần một quy trình migration và test tích hợp riêng.
+In remote chunking, `ChunkRequest` and `ChunkResponse` carry data used by Spring Batch Integration to track execution. **Never arbitrarily alter message bodies, sequence numbers, job/step execution IDs, or reply channel headers** during re-drive. If schema migration is unavoidable, build a dedicated migration flow and integration tests.
 
-### 7.4. Idempotency là trách nhiệm của ứng dụng
+### 7.4. Idempotency Is the Application's Responsibility
 
-Giả sử worker ghi 100 dòng vào DB rồi kết nối tới broker đứt ngay trước khi ack/reply. Broker có thể giao request lại. **Exactly-once end-to-end không được tạo ra chỉ bằng queue durable, DLX hay `JobRepository`.**
+Suppose a worker writes 100 rows to the DB and loses its broker connection right before ack/reply. The broker may redeliver the request. **End-to-end exactly-once is never created solely by durable queues, DLXs, or `JobRepository`.**
 
-Các biện pháp:
+Safeguards:
 
-1. Dùng unique constraint hoặc upsert theo **khóa nghiệp vụ** như `invoiceId` và version phù hợp.
-2. Với API ngoài DB, gửi **idempotency key** đã thống nhất với hệ thống đích; kiểm tra kết quả trước retry khi timeout.
-3. Tách thao tác không thể rollback khỏi processor nếu có thể; quản lý chúng qua writer/transaction/outbox phù hợp.
-4. Đối soát số record **duy nhất** ở sink, không chỉ `readCount`/`writeCount` hoặc số delivery trên broker.
-5. Khi replay, xem xét các chunk đã được xử lý một phần và các side effect nằm ngoài transaction.
+1. Enforce unique constraints or upserts by **business key**, such as `invoiceId` plus an appropriate version.
+2. For external APIs outside the DB, send an agreed **idempotency key**; query outcome before retrying after timeouts.
+3. Keep non-rollbackable operations out of processors when possible; manage them via appropriate writers/transactions/outboxes.
+4. Reconcile **distinct** records at the sink—not just `readCount`/`writeCount` or broker delivery totals.
+5. On replay, account for partially processed chunks and out-of-transaction side effects.
 
-## 8. Chính sách retry và DLQ theo loại lỗi
+## 8. Retry and DLQ Policies by Error Category
 
-Chọn chính sách có thể dự đoán, tránh để nhiều tầng cùng retry không có giới hạn:
+Choose predictable policies and prevent multiple layers from retrying unboundedly together:
 
-| Điều kiện | Retry? | DLQ/quarantine? | Hành động liên quan Job |
+| Condition | Retry? | DLQ/quarantine? | Job-related action |
 | --- | --- | --- | --- |
-| Lỗi schema không giải mã được | Không lặp liên tục | Có, sau khi giữ đủ metadata | Đánh dấu/giám sát lỗi và quyết định restart theo protocol |
-| HTTP 503/DB failover | Có, bounded/backoff | Sau khi hết ngân sách nếu vẫn lỗi | Không gửi success reply sai |
-| API 429 | Retry theo rate limit/backoff | Có thể sau khi hết ngân sách | Giảm concurrency/điều phối lại workload |
-| Dữ liệu nghiệp vụ sai nhưng được phép skip | Spring Batch skip policy xử lý | Không nhất thiết đưa request vào DLQ | Thống kê skip, bảo đảm ngưỡng chất lượng |
-| Dữ liệu nghiệp vụ buộc phải fail | Không retry vô nghĩa | Có thể quarantine để điều tra | Bảo đảm step/job thể hiện thất bại |
-| Broker ACL hoặc DB password sai | Không retry vô hạn | Quarantine có kiểm soát nếu cần | Sửa quyền/secret rồi restart phù hợp |
-| Reply hết hạn/hỏng | Chẩn đoán trước khi replay | Reply DLQ nếu topology có | Kiểm tra worker commit, manager state, tránh replay request |
+| Undecodable schema error | No tight loop | Yes, preserving full metadata | Flag/monitor failure and decide restart per protocol |
+| HTTP 503 / DB failover | Yes, bounded with backoff | After budget exhaustion if still failing | Do not emit a false success reply |
+| API 429 | Retry per rate limit / backoff | Possibly after budget exhaustion | Lower concurrency / throttle workload |
+| Invalid business data allowed to skip | Handled by Spring Batch skip policy | Not necessarily dead-lettered as a request | Track skip counts; enforce quality thresholds |
+| Fatal business data error | No pointless retries | Optionally quarantine for investigation | Ensure step/job reports failure |
+| Wrong broker ACL or DB password | No infinite retries | Controlled quarantine if needed | Fix permissions/secrets then restart cleanly |
+| Expired/corrupt reply | Diagnose before any replay | Reply DLQ if topology has one | Check worker commits and manager state; avoid replaying request |
 
-**Cần tách hai lớp chính sách:**
+**Keep two policy layers separate:**
 
-- **Spring Batch fault tolerance:** `retry(...)`, `skip(...)` trong chunk step, với ngữ nghĩa transaction và metadata.
-- **Middleware retry/dead-letter:** xử lý lỗi delivery, deserialize, consumer listener hoặc message transport.
+- **Spring Batch fault tolerance:** `retry(...)` and `skip(...)` inside the chunk step, with transaction and metadata semantics.
+- **Middleware retry/dead-letter:** handles delivery, deserialization, consumer listener, or message transport failures.
 
-Một processor exception có thể đã được Spring Batch xử lý và chuyển thành reply lỗi theo hợp đồng. Không nên mặc định mọi lỗi nghiệp vụ phải làm broker nack request; ngược lại, lỗi deserialize **trước khi vào Spring Batch** không được xử lý bởi `skipLimit` của processor.
+A processor exception may already be caught by Spring Batch and returned as an error reply per contract. Never assume every business exception should make the broker nack the request; conversely, deserialization errors **before entering Spring Batch** are not caught by the processor's `skipLimit`.
 
-### 8.1. Tính retry budget toàn hệ thống
+### 8.1. Calculating System-Wide Retry Budget
 
-Giả sử:
+Suppose:
 
 ```text
-Batch xử lý một item: 3 lần retry
-Listener: 2 lần retry thêm
-Broker: 4 lần redelivery
+Batch item processing: 3 retries
+Listener: 2 additional retries
+Broker: 4 redeliveries
 
-Số lần gọi downstream có thể bị nhân lên đáng kể nếu mỗi tầng
-thực sự phát lại công việc; không coi đây là "chỉ 4 lần thử".
+Downstream invocations can multiply sharply if each layer
+re-executes the work; do not treat this as "only 4 attempts."
 ```
 
-Không áp công thức nhân đơn giản cho mọi implementation vì thứ tự lỗi/rollback có thể khác, nhưng cần **lập bảng theo từng tầng** và kiểm thử trong hệ thống thật để biết tối đa side effect. Khi đạt ngưỡng, quyết định rõ trạng thái `FAILED`, DLQ và cảnh báo.
+Do not apply a naive multiplication formula to every implementation because error/rollback paths vary, but **tabulate every layer** and test on a real system to find worst-case side effects. Once thresholds hit, clearly trigger `FAILED`, DLQ, and alerts.
 
-## 9. Quy trình xử lý dead-letter an toàn (re-drive runbook)
+## 9. Safe Dead-Letter Handling Procedure (Re-Drive Runbook)
 
-**Không làm:** chọn tất cả message DLQ rồi publish lại vào request queue bằng một script tổng quát. Việc này có thể gửi chunk của một JobExecution đã kết thúc đến worker đang chạy version mới, hoặc xử lý lại side effect đã commit.
+**Do not do this:** grab every message in the DLQ and republish it to the request queue with a blanket script. That can send chunks from a finished JobExecution to workers running a newer code version, or re-execute already-committed side effects.
 
-### Bước 1 — Khoanh vùng sự cố
+### Step 1 — Scope the Incident
 
-- Xác định broker/vhost/topic, queue nguồn, DLQ và thời điểm message được đưa vào.
-- Kiểm tra số lượng, tuổi, lý do (`x-death` hoặc DLT exception headers), schema version.
-- Xác định request hay reply, worker version, nguồn dữ liệu và correlation.
-- Giới hạn quyền đọc DLQ; không trích xuất raw payload nhạy cảm ra ticket/log.
+- Identify broker/vhost/topic, source queue, DLQ, and when messages entered.
+- Inspect counts, ages, reasons (`x-death` or DLT exception headers), and schema versions.
+- Determine request vs. reply, worker version, data source, and correlation.
+- Restrict DLQ read access; never paste sensitive raw payloads into tickets or logs.
 
-### Bước 2 — Đối chiếu JobRepository và sink
+### Step 2 — Reconcile JobRepository and Sink
 
-- Tìm JobInstance/JobExecution/StepExecution liên quan theo correlation đã có.
-- Xem job `STARTED`, `FAILED`, `STOPPED` hay `COMPLETED`; kiểm tra exception và thời điểm commit.
-- Kiểm tra bản ghi đích theo business key, outbox/HTTP response nếu có.
-- Phân loại message: **chưa xử lý**, **đã commit**, **đã rollback** hay **không xác định**.
-- Nếu không xác định, **dừng re-drive** để điều tra thêm.
+- Locate the matching JobInstance/JobExecution/StepExecution using recorded correlation.
+- Check whether the job is `STARTED`, `FAILED`, `STOPPED`, or `COMPLETED`; inspect exceptions and commit timestamps.
+- Query target records by business key, plus outbox/HTTP logs if applicable.
+- Classify each message: **unprocessed**, **committed**, **rolled back**, or **unknown**.
+- If unknown, **halt re-drive** and investigate further.
 
-### Bước 3 — Khắc phục nguyên nhân gốc
+### Step 3 — Fix the Root Cause
 
-- Sửa schema/serializer và bảo đảm backward compatibility.
-- Sửa broker routing, quyền `read/write` hoặc chứng chỉ/credential.
-- Khôi phục database/API; giảm concurrency và retry storm khi cần.
-- Test ở staging bằng message đã **khử dữ liệu nhạy cảm** với version đúng.
+- Fix schema/serializers and preserve backward compatibility.
+- Fix broker routing, `read/write` permissions, or certificates/credentials.
+- Restore database/API health; lower concurrency and stop retry storms if needed.
+- Test in staging using **sanitized** messages on the exact target version.
 
-### Bước 4 — Chọn cách khôi phục phù hợp
+### Step 4 — Choose the Right Recovery Path
 
-| Trạng thái | Lựa chọn ưu tiên |
+| State | Preferred option |
 | --- | --- |
-| Job đã `FAILED`, reader và checkpoint có thể restart | **Restart JobInstance** bằng Spring Batch thay vì replay DLQ mù |
-| Job còn active và hợp đồng cho phép xử lý lại đúng request | Re-drive có chọn lọc sau khi xác nhận side effect và correlation |
-| Worker đã commit nhưng reply bị lỗi | Đối soát/protocol recovery; không tự replay request |
-| Message schema hỏng do version cũ | Migration có kiểm thử trước khi re-drive |
-| Message thuộc JobExecution `COMPLETED` | Không mặc định re-drive; cần business correction workflow riêng |
-| Không thể xác định commit | Cách ly đến khi có đủ bằng chứng, không tạo reply success giả |
+| Job is `FAILED`; reader and checkpoints support restart | **Restart JobInstance** via Spring Batch instead of blindly replaying DLQ |
+| Job is still active and contract allows reprocessing that exact request | Selective re-drive after verifying side effects and correlation |
+| Worker committed, yet reply failed | Protocol reconciliation/recovery; do not blindly replay request |
+| Payload schema broken from older version | Tested migration before re-driving |
+| Message belongs to a `COMPLETED` JobExecution | Do not re-drive by default; use a dedicated business correction workflow |
+| Commit state cannot be determined | Quarantine until proven; never forge a success reply |
 
-### Bước 5 — Re-drive có kiểm soát nếu thực sự được phép
+### Step 5 — Controlled Re-Drive When Truly Permitted
 
-1. Duyệt **danh sách message cụ thể**, không phát lại toàn DLQ.
-2. Xác định nguồn và đích re-drive phù hợp, đúng schema và routing.
-3. Giữ metadata correlation/sequence theo yêu cầu giao thức; không tạo message trùng hoặc sửa body tuỳ tiện.
-4. Tốc độ thấp, có giới hạn concurrency; bật audit, publisher confirms và theo dõi lỗi/reply.
-5. Chỉ đánh dấu/quản lý trạng thái message DLQ sau khi biết kết quả publish và có kế hoạch cho khoảng “publish thành công nhưng xóa DLQ thất bại”.
-6. Đối soát unique business IDs, StepExecution, read/write/skip counts và kết quả nghiệp vụ.
-7. Dừng ngay nếu phát hiện mismatch, redelivery storm hoặc tăng số bản ghi trùng.
+1. Approve a **specific message list**—never replay the entire DLQ blindly.
+2. Verify source and target re-drive destinations, matching schema and routing.
+3. Preserve correlation/sequence metadata required by the protocol; never create duplicate messages or mutate bodies arbitrarily.
+4. Run at low rate with bounded concurrency; enable auditing, publisher confirms, and error/reply monitoring.
+5. Update/delete DLQ message state only after publish confirms, and plan for the window "publish succeeded yet DLQ delete failed."
+6. Reconcile unique business IDs, StepExecution, read/write/skip counts, and business outputs.
+7. Abort immediately on mismatches, redelivery storms, or rising duplicate counts.
 
-**Lưu ý đặc biệt:** Việc re-publish và ack/xóa bản gốc ở DLQ hiếm khi tạo thành một transaction end-to-end với database. Cần idempotency ngay cả trong công cụ re-drive.
+**Special note:** Republishing and acking/deleting the original DLQ entry rarely form an end-to-end transaction with the database. Even the re-drive tool itself requires idempotency.
 
-## 10. Monitoring và cảnh báo DLQ
+## 10. Monitoring and Alerting on DLQs
 
-Với batch dữ liệu lớn, DLQ không nên được kiểm tra thủ công sau mỗi job; phải có metric và ngưỡng cảnh báo theo chu kỳ vận hành.
+In high-volume batch systems, DLQs must not wait for manual checks after every job; track metrics and alert thresholds continuously during operations.
 
-| Metric | Ý nghĩa | Dấu hiệu cảnh báo |
+| Metric | Meaning | Alert signal |
 | --- | --- | --- |
-| `request_dlq_depth` | Số chunk requests bị cách ly | Tăng liên tục hoặc khác 0 ngoài cửa sổ bảo trì đã biết |
-| `request_dlq_oldest_age_seconds` | Tuổi message lâu nhất | Vượt SLA điều tra trước giờ job deadline |
-| `reply_dlq_depth` | Số reply không đến được manager | Nguy cơ manager chờ kết quả trong khi worker đã ghi xong |
-| Worker delivery/redelivery rate | Số lần nhận lại request | Tăng đột biến có thể là poison message/retry storm |
-| Retry attempts và exhaustion | Hiệu quả chính sách retry | Nhiều retry nhưng không tiến triển |
-| Job/Step duration & status | Tiến độ Spring Batch | `STARTED` quá lâu, `FAILED`, `STOPPED` bất thường |
-| `readCount/writeCount` và unique sink rows | Kết quả nghiệp vụ | Chênh lệch bất thường dù queue đã rỗng |
-| Broker connections, channels, memory/disk | Năng lực middleware | Broker gần giới hạn, có nguy cơ không ghi được DLQ |
+| `request_dlq_depth` | Quarantined chunk requests | Growing steadily or non-zero outside known maintenance windows |
+| `request_dlq_oldest_age_seconds` | Age of oldest dead-lettered message | Exceeds investigation SLA before job deadline |
+| `reply_dlq_depth` | Replies that failed to reach the manager | Manager risks hanging while workers already committed |
+| Worker delivery/redelivery rate | Request redelivery frequency | Sudden spikes suggest poison messages or retry storms |
+| Retry attempts and exhaustion | Effectiveness of retry policy | High retries with zero forward progress |
+| Job/Step duration & status | Spring Batch progress | Unexpected `STARTED` stalls, `FAILED`, or `STOPPED` |
+| `readCount/writeCount` and unique sink rows | Business outcome | Unexplained gaps even when queues are empty |
+| Broker connections, channels, memory/disk | Middleware health | Broker nearing limits, risking inability to write DLQ |
 
-Tên metric là **gợi ý cho hệ thống monitoring**, không phải mặc định Spring Batch hoặc RabbitMQ sẽ xuất đúng các tên đó.
+Metric names are **monitoring suggestions**, not guaranteed verbatim exports from Spring Batch or RabbitMQ.
 
-### Alert nên kết hợp DLQ và JobRepository
+### Alerts Should Combine DLQ and JobRepository
 
-Ví dụ cảnh báo có ý nghĩa hơn chỉ “DLQ > 0”:
+Examples of alerts far more actionable than just "DLQ > 0":
 
-- `request_dlq_depth > 0` trong job critical **và** một `JobExecution` đã chờ reply lâu hơn ngưỡng.
-- Reply DLQ tăng **và** số worker commit tăng nhưng manager progress không tăng.
-- Retry exhaustion tăng đồng thời DB timeout/HTTP 429 tăng.
-- DLQ không được xử lý quá thời hạn runbook, hoặc dead-letter exchange/routing không hoạt động.
+- `request_dlq_depth > 0` on a critical job **and** a `JobExecution` has awaited replies beyond threshold.
+- Reply DLQ climbs **while** worker commits rise yet manager progress stalls.
+- Retry exhaustion spikes alongside DB timeouts or HTTP 429s.
+- DLQ ages past the runbook SLA, or dead-letter exchange/routing stops delivering.
 
-Đặt cảnh báo theo severity và thời gian: một message lỗi schema của một thử nghiệm không cần cùng mức cảnh báo với hàng nghìn chunk request của payroll batch production.
+Tune alerts by severity and urgency: one schema error in a sandbox test should not page at the same severity as thousands of failed chunks in production payroll batch.
 
-## 11. Capacity, durability và bảo mật của DLQ
+## 11. DLQ Capacity, Durability, and Security
 
-### 11.1. DLQ không thể thay thế lưu trữ lâu dài
+### 11.1. A DLQ Is Not Long-Term Storage
 
-Message chunk có thể lớn và chứa nhiều item. Nếu request DLQ tích lũy, dung lượng disk/memory của broker sẽ tăng; một broker đầy disk có thể gây lỗi cho **toàn hệ thống** chứ không chỉ job thất bại.
+Chunk messages can be large and carry many items. If request DLQs pile up, broker disk/memory grows; a full broker disk can take down **the entire platform**, not just one failed job.
 
-Nên xác định:
+Define:
 
-- TTL/retention đủ cho thời gian điều tra, nhưng không vô hạn.
-- Chính sách max-length/bytes và hành vi khi vượt ngưỡng, tránh vòng dead-letter từ DLQ sang nguồn.
-- Loại queue (classic/quorum), durability, publisher confirms và các bảo đảm dead-letter phù hợp phiên bản broker.
-- Cách backup/audit, địa điểm lưu an toàn khi cần forensic dài hạn.
-- Cảnh báo trước khi chạm giới hạn disk, memory và consumer lag.
+- TTL/retention long enough for investigation, never infinite.
+- Max-length/bytes limits and overflow actions, avoiding dead-letter loops back from DLQ to source.
+- Queue type (classic/quorum), durability, publisher confirms, and dead-letter guarantees matching your broker version.
+- Backup/audit procedures and secure storage if long-term forensic retention is required.
+- Alerts well before hitting disk, memory, or consumer-lag limits.
 
-**Durable queue** và persistent message giúp tăng độ bền, nhưng **không bảo đảm exactly-once** hoặc rằng mọi dead-letter sẽ đến DLQ trong mọi sự cố cấu hình/broker. Test broker restart, DLX unavailable và route sai.
+**Durable queues** and persistent messages improve durability, yet **do not guarantee exactly-once** or that every dead letter reaches the DLQ under every config/broker outage. Test broker restarts, missing DLX, and broken routes.
 
-### 11.2. Bảo vệ dữ liệu nhạy cảm
+### 11.2. Protecting Sensitive Data
 
-Không đưa vào log/ticket/metrics:
+Never place into logs, tickets, or metrics:
 
-- Raw chunk chứa PII hoặc dữ liệu tài chính không được ẩn.
-- Password, bearer token hoặc DB credentials trong message header/payload.
-- Full stack trace có dữ liệu đầu vào từ `toString()`.
-- URL chứa secret hoặc user-defined error metadata không được làm sạch.
+- Raw chunks containing unmasked PII or financial records.
+- Passwords, bearer tokens, or DB credentials in message headers/payloads.
+- Full stack traces exposing input data via `toString()`.
+- URLs embedding secrets or unsanitized user-defined error metadata.
 
-Tách service account runtime và tài khoản điều tra DLQ, áp ACL tối thiểu để nhân sự vận hành chỉ có quyền cần thiết. TLS bảo vệ đường truyền; broker vẫn có thể lưu payload ở trạng thái đọc được nên phải xem cả encryption at rest, quyền truy cập, lưu giữ và xóa dữ liệu.
+Separate runtime service accounts from DLQ investigation accounts, applying least-privilege ACLs so operators hold only necessary access. TLS protects transit; brokers may still persist readable payloads, so review encryption at rest, access permissions, retention, and deletion policies.
 
-## 12. Kiểm thử DLQ trước khi tăng số worker
+## 12. Testing DLQs Before Scaling Workers
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Worker nhận request đúng và xử lý thành công | Reply về manager, không có request DLQ |
-| Payload sai schema, listener không deserialize được | Message bị cách ly theo error strategy thực; không lặp vô hạn |
-| Processor có lỗi transient và retry phục hồi | Không DLQ, số lần retry có giới hạn |
-| Processor có lỗi permanent | Job phản ánh lỗi đúng; nếu DLQ thì còn đủ metadata để điều tra |
-| Listener `defaultRequeueRejected(false)` nhưng thiếu DLX/binding | Phát hiện nguy cơ mất message; không coi failure là được lưu thành công |
-| RabbitMQ request bị reject `requeue=false` | Được route tới request DLQ theo topology đã kiểm thử |
-| Manager publish vào exchange sai routing | Publisher return/confirm hoặc alert bắt lỗi; không kỳ vọng queue DLQ cứu được |
-| Worker commit DB rồi crash trước reply | Re-delivery/restart không tạo bản ghi nghiệp vụ trùng |
-| Reply bị dead-letter | Không tự replay request; phát hiện manager đang chờ và đối soát worker state |
-| Broker và DLX/DLQ mất kết nối | Cảnh báo, không silently mất backlog theo kỳ vọng đã định |
-| Worker tăng 4 → 32, DB hết connection | Backoff và giới hạn concurrency; không tạo retry storm |
-| Re-drive một message của job `COMPLETED` | Bị quy trình kiểm soát chặn nếu không có business correction approval |
-| DLT Kafka không đủ partitions/serializer không phù hợp | Ghi nhận lỗi recoverer và xử lý; không giả định đã quarantine thành công |
+| Worker receives valid request and succeeds | Reply reaches manager; zero request DLQ entries |
+| Schema-invalid payload fails listener deserialization | Message quarantined per actual error strategy; no infinite loop |
+| Processor hits transient error and recovers on retry | No DLQ; retries stay bounded |
+| Processor hits permanent error | Job reflects failure accurately; if DLQ used, metadata suffices for investigation |
+| Listener uses `defaultRequeueRejected(false)` without DLX/binding | Message loss risk detected; failure is not falsely treated as safely stored |
+| RabbitMQ request rejected with `requeue=false` | Routes to request DLQ per verified topology |
+| Manager publishes to exchange with no matching route | Caught by publisher return/confirm or alerts; do not expect queue DLQ to catch it |
+| Worker commits DB then crashes before reply | Redelivery/restart produces zero duplicate business records |
+| Reply is dead-lettered | Request is not blindly replayed; stalled manager detected and worker state reconciled |
+| Broker and DLX/DLQ lose connectivity | Alerts fire; backlog is not silently dropped outside policy |
+| Workers scale 4 → 32, DB runs out of connections | Backoff and concurrency limits hold; no retry storm |
+| Re-drive a message from a `COMPLETED` job | Blocked by governance unless explicit business correction approval exists |
+| Kafka DLT lacks partitions or compatible serializer | Recoverer failure logged and handled; never assumed quarantined |
 
-### Test tích hợp gợi ý
+### Recommended Integration Test
 
-1. Chuẩn bị một manager/worker sandbox, RabbitMQ hoặc Kafka test broker, `JobRepository` test riêng và database sink có unique constraint.
-2. Chạy happy path, ghi request ID/correlation, `JobExecutionId` và số bản ghi đích.
-3. Inject một lỗi **trước deserialize**, một lỗi **trong processor**, một lỗi **sau writer commit** và một lỗi **trên reply path**.
-4. Quan sát ack/nack/offset, DLQ/DLT, trạng thái Batch, retry count, redelivery và dữ liệu đích.
-5. Khôi phục broker/worker, thử restart hợp lệ; xác minh dữ liệu chỉ có một phiên bản nghiệp vụ đúng.
-6. Thử thao tác re-drive có chọn lọc từ sandbox DLQ và kiểm tra đầu ra, thời gian xử lý và audit.
+1. Prepare a sandbox manager/worker, a RabbitMQ or Kafka test broker, a dedicated test `JobRepository`, and a sink database with unique constraints.
+2. Run the happy path, recording request IDs/correlation, `JobExecutionId`, and target row counts.
+3. Inject one failure **before deserialization**, one **inside the processor**, one **after writer commit**, and one **on the reply path**.
+4. Observe ack/nack/offsets, DLQ/DLT, Batch metadata, retry counts, redeliveries, and target data.
+5. Restore broker/workers and run a supported restart; verify data holds exactly one valid business version.
+6. Exercise a selective re-drive from the sandbox DLQ and verify outputs, runtime, and audit logs.
 
-Đừng chỉ assert “DLQ có một message”; test phải khẳng định **Spring Batch job không bị treo vô hạn** và dữ liệu không sai sau restart.
+Never assert merely "DLQ has one message"; assert that **the Spring Batch job does not hang indefinitely** and target data stays accurate after restart.
 
-## 13. Tình huống thực tế: 5 triệu hóa đơn, một chunk vào DLQ
+## 13. Real-World Scenario: 5 Million Invoices, One Chunk in the DLQ
 
-Một job đêm nhập **5 triệu hóa đơn** theo remote chunking. Manager gửi chunk qua RabbitMQ tới 12 worker. Sau khi triển khai worker mới, một số instance không deserialize được payload từ phiên bản manager cũ.
+A nightly job imports **5 million invoices** via remote chunking. The manager sends chunks over RabbitMQ to 12 workers. After deploying a new worker release, some instances fail to deserialize payloads emitted by an older manager version.
 
-Dấu hiệu:
+Symptoms:
 
-- Request queue có redelivery tăng, worker log lỗi serializer.
-- Một số chunk bị đẩy vào `batch.chunk.requests.dlq` sau khi listener reject.
-- Manager chờ reply của những chunk không được xử lý; job không thể kết thúc đúng hạn.
-- Các chunk khác vẫn được worker tương thích ghi thành công.
+- Request queue redeliveries spike and worker logs show serializer errors.
+- Several chunks land in `batch.chunk.requests.dlq` after listener rejections.
+- The manager waits for replies to those unprocessed chunks; the job misses its completion window.
+- Other chunks continue committing cleanly on compatible workers.
 
-Quy trình xử lý:
+Response workflow:
 
-1. **Giảm/khóa rollout lỗi**, không tăng số worker để “xử lý cho nhanh”.
-2. Kiểm tra payload schema và phiên bản serializer giữa manager/worker; kiểm tra lỗi `x-death`, DLQ depth, tuổi message.
-3. Đối chiếu `JobExecution`/`StepExecution` và DB theo các business keys để xác nhận chunk nào chưa xử lý, chunk nào đã commit.
-4. Rollback hoặc triển khai bản worker tương thích đã kiểm thử; xử lý request DLQ theo giao thức phù hợp.
-5. Nếu job đã `FAILED`, **ưu tiên cơ chế restart Spring Batch** với metadata và idempotent sink thay vì publish lại tất cả chunk.
-6. Nếu worker đã commit nhưng mất reply, không replay request trước khi reconciliation; giải quyết bất đồng trạng thái theo runbook.
-7. Đối chiếu **5 triệu ID nguồn** với dữ liệu đích (có xét skip/filter hợp lệ), tổng giá trị hóa đơn và số record duy nhất.
-8. Bổ sung contract test về serialization giữa các phiên bản trước rollout tiếp theo.
+1. **Halt/roll back the faulty rollout**—do not add more workers to "burn through faster."
+2. Inspect payload schemas and serializer versions between manager and workers; check `x-death` reasons, DLQ depth, and message age.
+3. Reconcile `JobExecution`/`StepExecution` and the target DB by business keys to confirm which chunks are unprocessed vs. committed.
+4. Roll back or deploy a tested compatible worker build; handle request DLQ items per protocol.
+5. If the job is `FAILED`, **prefer Spring Batch's restart mechanism** with metadata and an idempotent sink rather than republishing every chunk.
+6. If workers already committed while replies were lost, do not replay requests before reconciliation; resolve divergent state per runbook.
+7. Reconcile **all 5 million source IDs** against target data (accounting for valid skips/filters), invoice totals, and distinct record counts.
+8. Add cross-version serialization contract tests before the next rollout.
 
-**Bài học:** DLQ làm lộ một sự cố dễ điều tra, nhưng không tự sửa việc manager thiếu reply. Tốc độ cao chỉ có giá trị khi request, reply, transaction và restart có cùng một hợp đồng xử lý lỗi.
+**Lesson:** A DLQ exposes an incident clearly for investigation, yet does not fix missing replies on the manager by itself. High throughput only has value when requests, replies, transactions, and restarts share a single coherent error-handling contract.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Nhận định | Vì sao sai |
+| Claim | Why it is wrong |
 | --- | --- |
-| “Chunk vào DLQ nghĩa là nó chưa được ghi.” | Worker có thể đã commit trước khi mất ack/reply. |
-| “DLQ tự đánh dấu StepExecution.FAILED.” | Broker và JobRepository là hai hệ thống khác; cần tích hợp/error propagation. |
-| “Chỉ cần requeue=true khi lỗi, RabbitMQ sẽ tự ổn.” | Có thể redelivery storm và poison message vô hạn. |
-| “Đã khai báo DLX thì không bao giờ mất dead-letter.” | Phụ thuộc routing, durability, quyền và các bảo đảm broker/queue. |
-| “Publish không route được sẽ tự vào request DLQ.” | Nếu message chưa vào request queue, DLX của queue không áp dụng. |
-| “Reply DLQ có thể chữa bằng replay request.” | Replay có thể ghi trùng vì worker đã commit. |
-| “Spring Batch skip và broker DLQ là một cơ chế.” | Skip theo item/chunk fault tolerance; DLQ theo message transport/consumer. |
-| “Kafka có DLX giống RabbitMQ.” | Kafka thường cần DLT/error handler ở tầng ứng dụng. |
-| “Thêm TTL retry queue là xong.” | Cần giới hạn attempt, backoff, chính sách thoát và tránh vòng lặp. |
-| “Re-drive message DLQ là thao tác idempotent.” | Có thể replay side effect; cần business key/transaction/idempotency. |
-| “Durable DLQ bảo đảm exactly-once.” | Durability không đồng nghĩa với end-to-end exactly-once. |
-| “DLQ không chứa dữ liệu nhạy cảm.” | Request chunk có thể mang payload nghiệp vụ/PII, phải kiểm soát ACL và retention. |
+| "A chunk in the DLQ means it was never written." | The worker may have committed before losing ack/reply. |
+| "DLQ automatically marks StepExecution.FAILED." | The broker and JobRepository are separate systems; error propagation/integration is required. |
+| "Just set requeue=true on error and RabbitMQ sorts it out." | Causes redelivery storms and infinite poison-message loops. |
+| "Declaring a DLX means dead letters can never be lost." | Depends on routing, durability, permissions, and broker/queue guarantees. |
+| "Unroutable publishes automatically go to the request DLQ." | If a message never enters the request queue, that queue's DLX does not apply. |
+| "Reply DLQ items can be fixed by replaying the request." | Replaying may double-write because the worker already committed. |
+| "Spring Batch skip and broker DLQ are the same mechanism." | Skip operates on item/chunk fault tolerance; DLQ operates on transport/consumer messages. |
+| "Kafka has a built-in DLX like RabbitMQ." | Kafka generally requires an application-level DLT/error handler. |
+| "Adding a TTL retry queue is all you need." | You also need attempt limits, backoff, exit policies, and loop prevention. |
+| "Re-driving a DLQ message is idempotent." | It can replay side effects; business keys/transactions/idempotency are mandatory. |
+| "A durable DLQ guarantees exactly-once." | Durability does not equal end-to-end exactly-once. |
+| "DLQs contain no sensitive data." | Chunk requests can carry business payloads/PII and require ACLs and retention limits. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Worker đã ghi 100 record vào DB nhưng bị mất kết nối trước khi manager nhận reply. Request sau đó xuất hiện ở DLQ. Có được replay ngay không?
+**Question 1.** A worker writes 100 records to the DB, then loses connectivity before the manager receives the reply. The request later appears in the DLQ. Can you replay it immediately?
 
-*Trả lời gợi ý:* Không. Trước tiên đối chiếu trạng thái commit, business keys và manager/JobRepository; dùng idempotency/protocol recovery phù hợp.
+*Suggested answer:* No. First reconcile commit status, business keys, and manager/JobRepository state; then use idempotency and proper recovery protocols.
 
-**Câu 2.** Vì sao `basicNack(requeue=true)` liên tục là rủi ro với poison message?
+**Question 2.** Why is continuous `basicNack(requeue=true)` dangerous for poison messages?
 
-*Trả lời gợi ý:* Broker có thể giao lại ngay, tạo vòng nhận–lỗi–requeue, chiếm consumer và làm giảm throughput của các chunk hợp lệ.
+*Suggested answer:* The broker can redeliver immediately, creating a receive–fail–requeue loop that ties up consumers and starves valid chunks.
 
-**Câu 3.** Manager publish request vào exchange nhưng không có queue binding. Có chắc request xuất hiện trong request DLQ không?
+**Question 3.** The manager publishes a request to an exchange with no bound queue. Will the request definitely appear in the request DLQ?
 
-*Trả lời gợi ý:* Không. Dead-letter queue hoạt động cho message đã vào queue nguồn rồi bị dead-letter; cần publisher confirms/returns hoặc alternate exchange cho unroutable publish.
+*Suggested answer:* No. A queue's dead-letter routing applies to messages that entered the source queue and were then dead-lettered; unroutable publishes require publisher confirms/returns or an alternate exchange.
 
-**Câu 4.** Trong Kafka, DLT có cần cùng số partition với topic nguồn không?
+**Question 4.** In Kafka, must a DLT always have the exact same partition count as the source topic?
 
-*Trả lời gợi ý:* Nếu recoverer cố gửi vào cùng partition index của topic nguồn thì DLT **phải có partition đó**. Có thể dùng chiến lược phân vùng khác theo thiết kế, không bắt buộc mọi DLT luôn cùng partition count.
+*Suggested answer:* If the recoverer routes to the same partition index as the source topic, the DLT **must have that partition**. Other partitioning strategies are possible by design; matching partition counts is not universally mandatory.
 
-**Câu 5.** Một consumer nhận lỗi deserialize trước khi processor của Spring Batch chạy. `skipLimit` của step có giúp message được xử lý đúng không?
+**Question 5.** A consumer hits a deserialization error before the Spring Batch processor runs. Will the step's `skipLimit` ensure the message is handled properly?
 
-*Trả lời gợi ý:* Không tự động. Lỗi ở tầng serializer/listener xảy ra trước cơ chế fault tolerance của step; cần error handler/DLQ theo đúng adapter đang dùng.
+*Suggested answer:* Not automatically. Errors at the serializer/listener layer happen before step fault tolerance; configure an error handler/DLQ tailored to your adapter.
 
-**Câu 6.** Vì sao không nên xóa `BATCH_*` metadata hoặc tạo fake success reply sau khi thấy DLQ?
+**Question 6.** Why should you never delete `BATCH_*` metadata or inject fake success replies after spotting DLQ messages?
 
-*Trả lời gợi ý:* Có thể phá trạng thái restart/correlation, che giấu chunk chưa commit và tạo dữ liệu không nhất quán. Cần khôi phục qua cơ chế Spring Batch được hỗ trợ và đối soát nghiệp vụ.
+*Suggested answer:* It corrupts restart/correlation state, hides uncommitted chunks, and leaves inconsistent data. Recover via supported Spring Batch mechanisms and business reconciliation.
 
-## 16. Checklist triển khai production
+## 16. Pre-Production Deployment Checklist
 
-- [ ] Đã vẽ request/reply channels, worker, manager, DLQ/DLT, nguồn/sink dữ liệu và JobRepository.
-- [ ] Phân biệt lỗi business, lỗi transport, lỗi deserialize và lỗi sau commit.
-- [ ] DLQ có topology/routing/ACL/durability được kiểm thử, không chỉ khai báo trên giấy.
-- [ ] Có retry giới hạn, backoff, tránh requeue loop và retry nhân tầng.
-- [ ] Listener/error channel/adapter thực tế đã được kiểm thử để lỗi đi vào nơi mong muốn.
-- [ ] Có correlation đủ để liên hệ message, job/step và business records mà không lộ secret/PII.
-- [ ] Không tự replay request chỉ vì thấy reply DLQ hoặc message đã dead-letter.
-- [ ] Writer/idempotency và transaction boundary chịu được redelivery/restart.
-- [ ] Có runbook re-drive có chọn lọc và kiểm tra trạng thái JobInstance/JobExecution.
-- [ ] Có alert depth/age DLQ, error rate, missing replies, job stalled và broker disk.
-- [ ] DLT Kafka xử lý được lỗi serializer, partition mapping, ACL và offset/transaction phù hợp.
-- [ ] Đã test crash trước/sau commit, broker outage, poison message và worker version mismatch.
-- [ ] Có retention, quyền truy cập và quy trình xóa dữ liệu nhạy cảm trong DLQ.
-- [ ] Benchmark concurrency của worker dưới lỗi thật, không chỉ happy path throughput.
+- [ ] Mapped request/reply channels, workers, manager, DLQ/DLT, source/sink stores, and JobRepository.
+- [ ] Separated business errors, transport errors, deserialization errors, and post-commit failures.
+- [ ] Verified DLQ topology/routing/ACLs/durability in tests, not just on paper.
+- [ ] Bounded retries with backoff; prevented requeue loops and stacked retry multiplication.
+- [ ] Verified live listener/error-channel/adapter error routing reaches the intended destination.
+- [ ] Preserved enough correlation to tie messages, jobs/steps, and business records without exposing secrets/PII.
+- [ ] Prohibited blind request replays triggered solely by seeing a reply DLQ or dead-lettered message.
+- [ ] Verified writer/idempotency and transaction boundaries withstand redelivery and restart.
+- [ ] Documented a selective re-drive runbook checking JobInstance/JobExecution state.
+- [ ] Configured alerts on DLQ depth/age, error rates, missing replies, stalled jobs, and broker disk.
+- [ ] Verified Kafka DLT handling for serializer errors, partition mapping, ACLs, and offset/transaction semantics.
+- [ ] Tested crashes before/after commit, broker outages, poison messages, and worker version mismatches.
+- [ ] Defined retention, access controls, and purge procedures for sensitive data in DLQs.
+- [ ] Benchmarked worker concurrency under real fault conditions, not only happy-path throughput.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): ngữ cảnh remote chunking/remote partitioning và scaling.
-- [Spring Batch Integration — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): cơ chế manager/worker, request và reply.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): lý do dead-letter, queue arguments/policies, routing và hạn chế vận hành.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack, nack, redelivery và publisher confirms.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits và các khả năng dead-lettering theo cấu hình.
-- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `defaultRequeueRejected`, error handling và requeue.
-- [Spring Kafka — Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html): `DefaultErrorHandler`, `DeadLetterPublishingRecoverer` và retry/recovery.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): trạng thái step và restart.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote chunking/remote partitioning context and scaling.
+- [Spring Batch Integration — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): manager/worker mechanics, requests, and replies.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter triggers, queue arguments/policies, routing, and operational limits.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack, nack, redelivery, and publisher confirms.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits and configuration-dependent dead-lettering capabilities.
+- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `defaultRequeueRejected`, error handling, and requeuing.
+- [Spring Kafka — Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html): `DefaultErrorHandler`, `DeadLetterPublishingRecoverer`, and retry/recovery.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): step state and restart behavior.
 
-**Điểm cần nhớ:** một dead-letter chunk message là **bằng chứng tầng messaging gặp vấn đề**, không phải bằng chứng chắc chắn chunk chưa được thực thi. Thiết kế tốt phải kết nối **retry bounded, DLQ/DLT, correlation, JobRepository, idempotent writer và runbook re-drive**. Khi các phần này được kiểm thử qua lỗi, remote chunking mới có thể tăng throughput mà vẫn bảo toàn dữ liệu.
+**Key takeaway:** a dead-lettered chunk message is **evidence of a messaging-layer failure**, not proof that the chunk never executed. A sound design links **bounded retries, DLQ/DLT, correlation, JobRepository, idempotent writers, and a re-drive runbook**. Only when these pieces are tested under failure can remote chunking increase throughput while protecting data integrity.

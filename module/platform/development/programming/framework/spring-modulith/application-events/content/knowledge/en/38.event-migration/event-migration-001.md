@@ -1,113 +1,113 @@
-# Di trú schema
+# Schema Migration
 
-Application event là hợp đồng dữ liệu giữa module phát và các listener hoặc hệ thống nhận. Theo thời gian, nghiệp vụ thay đổi: thêm thuộc tính, đổi kiểu dữ liệu, tách trường, thay enum hoặc đổi cách biểu diễn ngày giờ. Nếu producer triển khai schema mới trước khi consumer có thể đọc, luồng event có thể lỗi deserialize hoặc hiểu sai ý nghĩa dữ liệu. **Di trú schema** là quá trình thay đổi hợp đồng event theo từng bước để producer, consumer và dữ liệu lịch sử có thể cùng hoạt động trong giai đoạn chuyển tiếp.
+Application events are the data contract between the publishing module and the listening modules or receiving systems. Over time, business requirements change: adding attributes, changing data types, splitting fields, updating enums, or changing how dates and times are represented. If a producer deploys a new schema before consumers can read it, the event stream may fail deserialization or misinterpret the data's meaning. **Schema migration** is the process of evolving an event contract in stages so that producers, consumers, and historical data can operate together during the transition period.
 
-Di trú an toàn cần quản lý cả schema của event mới lẫn những event cũ còn nằm trong publication store, Kafka topic hoặc archive. Cần biết consumer nào đang đọc, dữ liệu nào sẽ được replay, thay đổi có tương thích không và có thể rollback tới phiên bản nào. Việc đổi class Java rồi triển khai đồng loạt không đủ để bảo đảm các hệ thống phân tán cùng chuyển đổi đúng lúc.
+Safe migration requires managing both the schema of new events and old events that remain in the publication store, Kafka topics, or archives. You need to know which consumers are reading, what data will be replayed, whether a change is compatible, and which version can be rolled back to. Simply changing a Java class and deploying everything at once is not enough to ensure distributed systems transition cleanly together.
 
-## 1. Vì sao schema event phải tiến hóa có kiểm soát?
+## 1. Why must event schemas evolve under control?
 
-Producer và consumer thường được triển khai độc lập. Producer có thể phát event theo schema mới trong khi một consumer vẫn chạy phiên bản cũ. Ngược lại, consumer mới có thể phải đọc lại record cũ được tạo từ nhiều tháng trước.
+Producers and consumers are often deployed independently. A producer may emit events using a new schema while a consumer is still running an older version. Conversely, a new consumer may need to read old records created months earlier.
 
-Một thay đổi schema có thể ảnh hưởng tới:
+A schema change can affect:
 
-- Deserialization: consumer không thể chuyển byte thành object.
-- Validation: payload thiếu trường bắt buộc hoặc có giá trị ngoài miền cho phép.
-- Mapping: cùng một trường nhưng được diễn giải theo đơn vị hoặc ý nghĩa khác.
-- Ordering và replay: consumer mới phải đọc cả event lịch sử.
-- Downstream contract: một hệ thống khác dùng trường bị đổi hoặc bị xóa.
-- Data retention: event cũ còn tồn tại lâu hơn vòng đời một phiên bản ứng dụng.
+- Deserialization: the consumer cannot convert bytes into an object.
+- Validation: the payload is missing required fields or contains out-of-range values.
+- Mapping: the same field is interpreted with a different unit or meaning.
+- Ordering and replay: a new consumer must read historical events as well.
+- Downstream contracts: another system uses a field that was renamed or removed.
+- Data retention: old events remain in storage longer than the lifecycle of a single application version.
 
-Ví dụ, event v1 chứa trường amount là số nguyên theo đơn vị nhỏ nhất của tiền tệ. Phiên bản mới muốn dùng decimal amount và currency. Nếu chỉ đổi kiểu amount mà không có quy tắc chuyển đổi, consumer cũ có thể đọc sai giá trị hoặc thất bại.
+For example, event v1 contains an `amount` field as an integer in the smallest currency unit. The new version wants to use a decimal amount and a currency. Simply changing the type of `amount` without conversion rules can cause older consumers to misread the value or fail.
 
-Di trú schema phải giữ nguyên ý nghĩa nghiệp vụ. Tương thích cú pháp không đồng nghĩa tương thích semantics: trường vẫn deserialize được nhưng đổi từ milliseconds sang seconds cũng có thể gây lỗi nghiêm trọng.
+Schema migration must preserve business meaning. Syntactic compatibility does not guarantee semantic compatibility: a field that still deserializes but changes from milliseconds to seconds can still cause severe bugs.
 
-## 2. Phân biệt event schema, event contract và schema registry
+## 2. Distinguishing event schema, event contract, and schema registry
 
-Ba khái niệm liên quan nhưng khác nhau:
+Three related but distinct concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Event schema | Cấu trúc kỹ thuật của payload: tên trường, kiểu, required/optional và quy tắc dữ liệu |
-| Event contract | Ý nghĩa nghiệp vụ, điều kiện phát, semantics, owner, ordering và cách consumer sử dụng event |
-| Schema Registry | Dịch vụ quản lý schema version, identifier và quy tắc compatibility cho format được hỗ trợ |
+| Event schema | Technical structure of the payload: field names, types, required/optional, and data rules |
+| Event contract | Business meaning, emission conditions, semantics, owner, ordering, and how consumers use the event |
+| Schema Registry | A service that manages schema versions, identifiers, and compatibility rules for supported formats |
 
-Schema Registry không tự định nghĩa ý nghĩa nghiệp vụ. Hai schema có thể tương thích về cấu trúc nhưng thay đổi ý nghĩa của trường. Ngược lại, một thay đổi contract có thể cần migration dù cấu trúc JSON không đổi.
+A Schema Registry does not define business meaning on its own. Two schemas can be structurally compatible while changing a field's meaning. Conversely, a contract change may require migration even when the JSON structure does not change.
 
-Spring Modulith Event Publication Registry cũng là một thành phần khác. Nó theo dõi publication của application event tới listener và trạng thái hoàn tất/incomplete. Nó không phải Schema Registry và không quản lý compatibility giữa các phiên bản payload.
+The Spring Modulith Event Publication Registry is also a different component. It tracks the publication of application events to listeners and their completed/incomplete status. It is not a Schema Registry and does not manage compatibility across payload versions.
 
-Với event nội bộ chỉ được dùng trong một ứng dụng, schema có thể được quản lý cùng source code và test contract. Khi externalize event qua Kafka hoặc chia sẻ giữa nhiều ứng dụng, cần có quy trình công bố schema và kiểm soát consumer compatibility rõ ràng.
+For internal events used only within a single application, the schema can be managed alongside source code and contract tests. When externalizing events via Kafka or sharing them across multiple applications, you need a clear process for publishing schemas and enforcing consumer compatibility.
 
-## 3. Xác định compatibility trước khi đổi schema
+## 3. Determining compatibility before changing a schema
 
-Compatibility mô tả khả năng writer và reader ở các phiên bản khác nhau trao đổi dữ liệu. Các tên gọi phổ biến trong schema registry gồm:
+Compatibility describes the ability of writers and readers on different versions to exchange data. Common names in schema registries include:
 
-| Chế độ | Câu hỏi cần trả lời |
+| Mode | Question to answer |
 |---|---|
-| Backward | Reader mới có đọc được dữ liệu được ghi bằng schema cũ không? |
-| Forward | Reader cũ có đọc được dữ liệu được ghi bằng schema mới không? |
-| Full | Cả reader mới với dữ liệu cũ và reader cũ với dữ liệu mới có hoạt động không? |
-| Transitive | Quy tắc compatibility được kiểm tra với phiên bản liền trước hay với toàn bộ lịch sử schema? |
+| Backward | Can a new reader read data written with an old schema? |
+| Forward | Can an old reader read data written with a new schema? |
+| Full | Do both new readers with old data and old readers with new data work? |
+| Transitive | Are compatibility rules checked only against the immediately preceding version or against the entire schema history? |
 
-Cách kiểm tra cụ thể phụ thuộc format và Schema Registry. Avro, Protobuf và JSON Schema có quy tắc compatibility riêng; không suy ra rằng thêm một trường hay đổi tên trường có cùng hành vi ở cả ba format.
+Specific checks depend on the format and Schema Registry. Avro, Protobuf, and JSON Schema have different compatibility rules; do not assume that adding a field or renaming a field behaves identically across all three formats.
 
-Khi producer và consumer được triển khai độc lập, cần kiểm tra hai hướng:
+When producers and consumers are deployed independently, check both directions:
 
-- Consumer mới phải đọc được event cũ còn tồn tại.
-- Consumer cũ có thể gặp event mới trong giai đoạn rollout hay không.
+- New consumers must be able to read existing old events.
+- Whether old consumers might encounter new events during the rollout window.
 
-Nếu cần rollout consumer trước producer, thường ưu tiên thay đổi backward-compatible. Nếu cần producer mới chạy trong khi consumer cũ vẫn tồn tại, cần bảo đảm forward compatibility hoặc triển khai chiến lược dual-write/dual-read.
+If consumers need to be rolled out before producers, backward-compatible changes are usually preferred. If a new producer must run while old consumers still exist, ensure forward compatibility or apply a dual-write/dual-read strategy.
 
-Compatibility kỹ thuật không thay thế contract test. Test cần xác minh cả giá trị mặc định, đơn vị, nullability và ý nghĩa nghiệp vụ.
+Technical compatibility does not replace contract tests. Tests must verify default values, units, nullability, and business semantics.
 
-## 4. Phân loại thay đổi schema
+## 4. Classifying schema changes
 
-Trước khi chọn cách di trú, phân loại thay đổi:
+Before choosing a migration approach, classify the change:
 
-| Thay đổi | Rủi ro | Cách tiếp cận thường dùng |
+| Change | Risk | Common approach |
 |---|---|---|
-| Thêm trường optional | Thấp nếu consumer cũ bỏ qua trường không biết | Thêm trường với default/optional semantics rõ |
-| Thêm trường required | Cao với dữ liệu cũ và producer cũ | Thêm optional trước, backfill/dual-write rồi mới bắt buộc |
-| Xóa trường | Cao nếu consumer cũ còn sử dụng | Ngừng đọc trước, ngừng ghi sau, xóa ở phiên bản sau |
-| Đổi tên trường | Thường không tương thích | Thêm trường mới, dual-read/dual-write trong giai đoạn chuyển tiếp |
-| Đổi kiểu dữ liệu | Thường không tương thích | Thêm trường mới hoặc version contract |
-| Thêm enum value | Có thể làm consumer cũ thất bại | Consumer cần xử lý unknown value hoặc dùng version mới |
-| Đổi đơn vị/ý nghĩa | Rất cao dù kiểu dữ liệu không đổi | Trường mới với tên/contract rõ và migration có kiểm soát |
-| Đổi cấu trúc lồng nhau | Tùy format và reader | Compatibility test, upcaster hoặc version mới |
+| Add optional field | Low if old consumers ignore unknown fields | Add field with clear default/optional semantics |
+| Add required field | High for old data and old producers | Add as optional first, backfill/dual-write, then enforce required |
+| Remove field | High if old consumers still use it | Stop reading first, stop writing later, remove in a later version |
+| Rename field | Usually incompatible | Add new field, dual-read/dual-write during transition |
+| Change data type | Usually incompatible | Add new field or version the contract |
+| Add enum value | Can break old consumers | Consumers handle unknown values or use a new version |
+| Change unit/meaning | Very high even when data type is unchanged | New field with clear name/contract and controlled migration |
+| Change nested structure | Depends on format and reader | Compatibility tests, upcaster, or new version |
 
-Không coi việc đổi tên trường là thao tác refactor nội bộ nếu payload đã được lưu hoặc consumer ngoài ứng dụng đã phụ thuộc. Một event đã phát là dữ liệu lịch sử; thay đổi class Java không thay đổi các record cũ trong broker hoặc archive.
+Do not treat renaming a field as an internal refactoring if payloads have already been stored or external consumers depend on it. An emitted event is historical data; changing a Java class does not change old records in the broker or archive.
 
-## 5. Dùng chiến lược expand-migrate-contract
+## 5. Using the expand-migrate-contract strategy
 
-Một cách triển khai an toàn là chia migration thành ba giai đoạn:
+A safe rollout splits migration into three phases:
 
-1. **Expand:** mở rộng schema để hệ thống cũ và mới cùng tồn tại.
-2. **Migrate:** chuyển producer, consumer và dữ liệu theo từng bước.
-3. **Contract:** loại bỏ trường hoặc đường tương thích cũ sau khi không còn consumer phụ thuộc.
+1. **Expand:** extend the schema so old and new systems can coexist.
+2. **Migrate:** move producers, consumers, and data step by step.
+3. **Contract:** remove legacy fields or compatibility paths once no consumer depends on them.
 
-Ví dụ đổi trường customerName thành customerDisplayName:
+Example of renaming `customerName` to `customerDisplayName`:
 
 ~~~text
-Giai đoạn 1 — Expand
-Producer ghi cả customerName và customerDisplayName
-Consumer mới ưu tiên customerDisplayName, fallback customerName
+Phase 1 — Expand
+Producer writes both customerName and customerDisplayName
+New consumer prefers customerDisplayName, falls back to customerName
 
-Giai đoạn 2 — Migrate
-Triển khai consumer mới cho tất cả nhóm nhận
-Theo dõi consumer version và dữ liệu mới
+Phase 2 — Migrate
+Deploy new consumer to all receiving groups
+Monitor consumer versions and new data
 
-Giai đoạn 3 — Contract
-Producer ngừng ghi customerName
-Consumer ngừng fallback
-Schema version sau mới loại bỏ customerName
+Phase 3 — Contract
+Producer stops writing customerName
+Consumer stops falling back
+A later schema version removes customerName
 ~~~
 
-Trong giai đoạn chuyển tiếp, cần xác định trường nào là nguồn chuẩn nếu cả hai trường cùng xuất hiện nhưng khác giá trị. Không để producer và consumer tự chọn quy tắc khác nhau.
+During the transition phase, specify which field is the authoritative source if both fields appear with different values. Do not let producers and consumers pick different rules independently.
 
-Không xóa trường cũ ngay khi producer đã ngừng ghi. Consumer cũ có thể vẫn đang đọc dữ liệu được lưu trước đó. Chỉ contract sau khi xác minh mọi consumer đã chuyển và thời gian lưu giữ/replay của event cũ đã được tính đến.
+Do not delete the old field immediately after the producer stops writing it. Old consumers may still be reading previously stored data. Only contract after verifying all consumers have migrated and accounting for the retention/replay window of old events.
 
-## 6. Ví dụ thêm trường optional
+## 6. Example: adding an optional field
 
-Giả sử v1 có payload:
+Suppose v1 has the payload:
 
 ~~~json
 {
@@ -117,7 +117,7 @@ Giả sử v1 có payload:
 }
 ~~~
 
-Phiên bản mới thêm currency:
+The new version adds `currency`:
 
 ~~~json
 {
@@ -128,13 +128,13 @@ Phiên bản mới thêm currency:
 }
 ~~~
 
-Consumer mới phải có cách xử lý event cũ không có currency. Có thể dùng default chỉ khi default đó đúng với semantics dữ liệu lịch sử. Nếu không thể suy ra currency an toàn, trường không nên được giả định là VND; cần giữ trạng thái unknown hoặc lấy từ nguồn có thẩm quyền.
+New consumers must handle old events that lack `currency`. A default can be used only if that default matches the semantics of historical data. If `currency` cannot be safely inferred, the field should not be assumed to be `VND`; keep an unknown state or retrieve it from an authoritative source.
 
-Với JSON, consumer thường bỏ qua trường không biết nếu deserializer được cấu hình phù hợp, nhưng producer thêm trường không bảo đảm mọi reader đều bỏ qua. Cần test serializer/deserializer và validation thực tế. Với Avro, default của field mới có vai trò trong schema resolution và cần tuân thủ quy tắc format.
+With JSON, consumers typically ignore unknown fields if the deserializer is configured appropriately, but a producer adding a field does not guarantee every reader ignores it. Test actual serializers/deserializers and validation. With Avro, defaults on new fields play a role in schema resolution and must follow format rules.
 
-## 7. Đổi tên hoặc đổi kiểu trường bằng dual-read/dual-write
+## 7. Renaming or changing field types with dual-read/dual-write
 
-Đổi tên trường thường nên được thực hiện như thêm một trường mới. Ví dụ đổi totalAmount từ integer minor units sang decimal:
+Renaming a field should usually be done as adding a new field. For example, changing `totalAmount` from integer minor units to decimal:
 
 ~~~json
 {
@@ -145,44 +145,44 @@ Với JSON, consumer thường bỏ qua trường không biết nếu deserializ
 }
 ~~~
 
-Trong giai đoạn chuyển tiếp:
+During the transition period:
 
-- Producer ghi trường mới và có thể tiếp tục ghi trường cũ.
-- Consumer mới ưu tiên trường mới; nếu thiếu thì chuyển đổi từ trường cũ theo quy tắc đã công bố.
-- Consumer cũ vẫn đọc trường cũ.
-- Metric ghi nhận số event còn cần fallback.
-- Sau khi mọi consumer đã nâng cấp và dữ liệu cũ hết thời hạn cần đọc, producer ngừng ghi trường cũ.
-- Một schema version tiếp theo mới loại bỏ trường cũ.
+- Producers write the new field and may continue writing the old field.
+- New consumers prefer the new field; if missing, they convert from the old field according to published rules.
+- Old consumers continue reading the old field.
+- Metrics record how many events still require fallback.
+- Once all consumers have upgraded and old data passes the window needing reading, producers stop writing the old field.
+- A subsequent schema version removes the old field.
 
-Với tiền tệ, decimal phải có quy tắc scale và rounding rõ. Không chuyển integer minor units sang decimal bằng cách đoán số chữ số thập phân từ currency nếu contract chưa định nghĩa. Cũng không dùng floating-point để biểu diễn số tiền.
+For monetary amounts, decimals must have clear scale and rounding rules. Do not convert integer minor units to decimal by guessing decimal places from the currency if the contract has not defined it. Also avoid floating-point numbers for money.
 
-Dual-write có thể làm tăng kích thước payload và tạo hai nguồn dữ liệu cạnh tranh. Cần quy định trường nào authoritative trong giai đoạn migration và kiểm thử hai trường luôn biểu diễn cùng một giá trị.
+Dual-write increases payload size and creates two competing data sources. Define which field is authoritative during migration and test that both fields always represent the same value.
 
-## 8. Quản lý enum và giá trị chưa biết
+## 8. Managing enums and unknown values
 
-Enum thường gây lỗi khi producer thêm giá trị mới mà consumer cũ không nhận diện. Ví dụ consumer chỉ biết CREATED, PAID và CANCELLED nhưng producer phát thêm REFUNDED.
+Enums often break consumers when a producer adds a new value that old consumers do not recognize. For example, a consumer only knows `CREATED`, `PAID`, and `CANCELLED`, while the producer begins emitting `REFUNDED`.
 
-Consumer có thể:
+Consumers can:
 
-- Dùng kiểu dữ liệu cho phép unknown value và xử lý fallback.
-- Ánh xạ giá trị không biết sang trạng thái UNKNOWN nếu nghiệp vụ cho phép.
-- Quarantine event nếu giá trị mới ảnh hưởng đến quyết định quan trọng.
-- Chỉ phát giá trị mới sau khi consumer đã được triển khai tương thích.
+- Use a data type that allows unknown values and handle fallback.
+- Map unrecognized values to an `UNKNOWN` state if business logic permits.
+- Quarantine the event if the new value affects critical decisions.
+- Emit the new value only after compatible consumers have been deployed.
 
-Không ánh xạ mọi enum không biết sang một trạng thái hợp lệ như CANCELLED hoặc PAID; điều đó làm sai nghiệp vụ. Nếu trạng thái mới có semantics quan trọng, consumer cũ cần dừng hoặc quarantine thay vì tiếp tục với giả định sai.
+Do not map every unknown enum value to an existing valid state such as `CANCELLED` or `PAID`; doing so corrupts business logic. If the new state carries important semantics, old consumers should halt or quarantine instead of proceeding on wrong assumptions.
 
-Contract nên quy định rõ hành vi của consumer khi gặp enum value chưa hỗ trợ và có test cho giá trị unknown.
+Contracts should explicitly specify consumer behavior when encountering unsupported enum values and include tests for unknown values.
 
-## 9. Version hóa event contract
+## 9. Versioning event contracts
 
-Có thể version hóa schema theo một trong các cách:
+Schemas can be versioned in one of the following ways:
 
-- Trường schemaVersion trong envelope.
-- Version trong event type hoặc logical target.
-- Version trong topic name.
-- Schema identifier được lưu trong message header hoặc Schema Registry.
+- A `schemaVersion` field in the envelope.
+- Version in the event type or logical target.
+- Version in the topic name.
+- Schema identifier stored in message headers or Schema Registry.
 
-Ví dụ envelope:
+Envelope example:
 
 ~~~json
 {
@@ -198,15 +198,15 @@ Ví dụ envelope:
 }
 ~~~
 
-Version trong payload hữu ích khi cùng topic chứa nhiều schema hoặc consumer cần chọn mapper. Schema Registry ID có thể xác định chính xác schema dùng để ghi record. Hai cơ chế có thể cùng tồn tại nhưng không nên coi chúng là một.
+A version in the payload is helpful when the same topic contains multiple schemas or consumers need to choose a mapper. A Schema Registry ID pinpoints the exact schema used to write the record. Both mechanisms can coexist, though they should not be treated as identical.
 
-Không tăng version cho mọi thay đổi nội bộ không ảnh hưởng contract. Ngược lại, thay đổi semantics hoặc kiểu dữ liệu có ảnh hưởng consumer phải được ghi nhận rõ. Version phải có chính sách hỗ trợ và thời hạn ngừng phiên bản cũ.
+Do not bump the version for internal changes that do not affect the contract. Conversely, semantic or type changes affecting consumers must be clearly documented. Versions must have a support policy and deprecation timeline for older versions.
 
-## 10. Upcasting event lịch sử
+## 10. Upcasting historical events
 
-Khi consumer mới đọc event cũ, có thể cần chuyển payload cũ sang model nội bộ mới. Quá trình chuyển đổi này thường gọi là upcasting.
+When a new consumer reads old events, it may need to convert old payloads to the new internal model. This conversion process is commonly called upcasting.
 
-Ví dụ v1 dùng amountMinor và v2 dùng amount decimal:
+Example where v1 uses `amountMinor` and v2 uses decimal `amount`:
 
 ~~~java
 OrderPaidV2 upcast(OrderPaidV1 oldEvent) {
@@ -222,60 +222,60 @@ OrderPaidV2 upcast(OrderPaidV1 oldEvent) {
 }
 ~~~
 
-Ví dụ chỉ đúng nếu contract v1 quy định amountMinor có hai chữ số thập phân. Nếu currency có scale khác hoặc dữ liệu cũ không lưu currency, phép chuyển đổi cần dùng metadata hoặc nguồn có thẩm quyền. Không áp dụng một phép chia cố định khi semantics lịch sử không bảo đảm.
+This example is only valid if the v1 contract specifies that `amountMinor` has two decimal places. If currencies have different scales or old data does not store currency, conversion needs metadata or an authoritative source. Do not apply a fixed division when historical semantics do not guarantee it.
 
-Upcaster nên:
+An upcaster should:
 
-- Có tính xác định: cùng payload cũ luôn tạo cùng model mới.
-- Không gọi API ngoài hoặc phụ thuộc trạng thái thay đổi.
-- Có unit test cho từng schema version còn được hỗ trợ.
-- Giữ nguyên event ID, occurredAt và causation metadata.
-- Ghi rõ dữ liệu nào được suy ra và dữ liệu nào không thể khôi phục.
+- Be deterministic: the same old payload always produces the same new model.
+- Not call external APIs or depend on mutable state.
+- Have unit tests for every supported schema version.
+- Preserve event ID, `occurredAt`, and causation metadata.
+- Document which fields are derived and which cannot be recovered.
 
-Không sửa payload lịch sử tại chỗ trong Kafka hoặc archive chỉ để phù hợp schema mới. Consumer có thể upcast khi đọc hoặc chạy migration sang kho dữ liệu mới có audit, tùy kiến trúc.
+Do not mutate historical payloads in place in Kafka or archives just to fit a new schema. Consumers can upcast on read or run an audited migration to a new data store, depending on the architecture.
 
-## 11. Di trú topic khi contract không tương thích
+## 11. Migrating topics for incompatible contracts
 
-Nếu thay đổi không thể tương thích trong cùng topic, có thể tạo topic version mới, ví dụ:
+If a change cannot be made compatible within the same topic, create a new versioned topic, for example:
 
 ~~~text
 orders.order-paid.v1
 orders.order-paid.v2
 ~~~
 
-Một kế hoạch chuyển đổi có thể:
+A transition plan may include:
 
-1. Triển khai consumer v2 và xác minh có thể đọc topic v2.
-2. Triển khai producer phát v2; nếu cần, tiếp tục phát v1 trong giai đoạn chuyển tiếp.
-3. So sánh số record, event ID và kết quả xử lý giữa hai luồng.
-4. Chuyển consumer downstream sang v2.
-5. Theo dõi consumer lag và lỗi của v1/v2.
-6. Dừng phát v1 sau khi tất cả consumer đã chuyển.
-7. Giữ topic v1 đủ lâu cho replay và audit theo retention policy.
+1. Deploy v2 consumers and verify they can read the v2 topic.
+2. Deploy producers emitting v2; if needed, continue emitting v1 during the transition period.
+3. Compare record counts, event IDs, and processing results between both streams.
+4. Switch downstream consumers to v2.
+5. Monitor consumer lag and errors on v1/v2.
+6. Stop emitting v1 once all consumers have moved.
+7. Retain the v1 topic long enough for replay and audit per retention policy.
 
-Dual-publish có thể tạo hai record đại diện cùng một event. Consumer không được xử lý cả hai như hai sự kiện nghiệp vụ độc lập. Giữ cùng event ID hoặc một migration identity ổn định để downstream deduplicate; mỗi consumer cần quy tắc chọn topic authoritative.
+Dual-publishing can produce two records representing the same event. Consumers must not process both as two independent business events. Keep the same event ID or a stable migration identity so downstream can deduplicate; each consumer needs a rule for selecting the authoritative topic.
 
-Không đổi nghĩa của một topic đang được nhiều consumer sử dụng mà không có rollout plan. Tên topic version mới giúp cô lập contract nhưng cũng tạo thêm chi phí vận hành, ACL, retention, dashboard và quy trình decommission.
+Do not change the meaning of a topic already used by multiple consumers without a rollout plan. Versioned topic names isolate contracts, though they also add operational overhead for ACLs, retention, dashboards, and decommissioning procedures.
 
-## 12. Triển khai consumer trước hay producer trước?
+## 12. Deploy consumers first or producers first?
 
-Thứ tự rollout phụ thuộc loại thay đổi:
+Rollout order depends on the type of change:
 
-| Thay đổi | Thứ tự thường phù hợp |
+| Change | Typical suitable order |
 |---|---|
-| Thêm trường optional, consumer mới hiểu trường | Consumer tolerant trước, producer phát trường sau |
-| Consumer bắt đầu fallback trường mới/cũ | Consumer dual-read trước, producer dual-write sau |
-| Ngừng trường cũ | Xác minh consumer không còn đọc trường cũ, rồi producer ngừng ghi, cuối cùng mới xóa schema |
-| Thay đổi không tương thích | Tạo contract/topic version mới, triển khai consumer mới trước khi chuyển producer |
-| Thêm enum value | Consumer hỗ trợ unknown/new value trước, producer phát giá trị mới sau |
+| Add optional field, new consumer understands it | Tolerant consumers first, producer emits field later |
+| Consumers start falling back between new/old fields | Dual-read consumers first, dual-write producers later |
+| Retire old field | Verify consumers no longer read old field, then producer stops writing, finally remove from schema |
+| Incompatible change | Create new contract/topic version, deploy new consumers before switching producers |
+| Add enum value | Consumers support unknown/new values first, producer emits new value later |
 
-Trước khi rollout, liệt kê mọi consumer: listener nội bộ, externalized consumer, data pipeline, analytics, replay job và hệ thống đối tác. Một consumer không hoạt động thường xuyên vẫn có thể đọc lại dữ liệu cũ khi được khởi động lại.
+Before rollout, inventory every consumer: internal listeners, externalized consumers, data pipelines, analytics, replay jobs, and partner systems. An infrequently active consumer may still read old data when restarted.
 
-Không dựa vào việc tất cả service đã deploy để kết luận migration hoàn tất. Cần quan sát phiên bản consumer thực tế, fallback rate, schema ID và backlog của topic.
+Do not rely solely on all services having been deployed to conclude a migration is complete. Observe actual consumer versions, fallback rates, schema IDs, and topic backlogs.
 
-## 13. Liên hệ với Spring Modulith application events
+## 13. Relation to Spring Modulith application events
 
-Trong Spring Modulith, application event có thể được dùng giữa các module nội bộ và có thể được externalize ra hệ thống ngoài. Ví dụ:
+In Spring Modulith, application events can be used between internal modules and externalized to external systems. For example:
 
 ~~~java
 @Externalized("orders.order-paid.v1")
@@ -287,123 +287,122 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Logical target trong annotation định danh đích externalization theo integration đang dùng. Nó không tự tạo Schema Registry subject, Kafka topic hoặc serializer. Mapping target tới topic vật lý và format payload cần được cấu hình ở integration/adapter.
+The logical target in the annotation identifies the externalization destination according to the integration in use. It does not automatically create a Schema Registry subject, Kafka topic, or serializer. Mapping the target to a physical topic and payload format must be configured in the integration/adapter.
 
-Khi thay schema event:
+When changing an event schema:
 
-- Xác định listener nội bộ nào dùng class event hiện tại.
-- Xác định externalized consumer nào nhận payload.
-- Kiểm tra publication còn incomplete và có thể được resubmit sau rollout.
-- Giữ compatibility của listener trong thời gian event cũ còn được giao.
-- Nếu thay class Java, có thể cần adapter hoặc mapper để giữ contract external ổn định.
-- Kiểm thử publication lifecycle riêng với schema compatibility và consumer behavior.
+- Identify which internal listeners use the current event class.
+- Identify which externalized consumers receive the payload.
+- Check publications that are still incomplete and could be resubmitted after rollout.
+- Maintain listener compatibility while old events are still being delivered.
+- If changing the Java class, an adapter or mapper may be needed to keep the external contract stable.
+- Test the publication lifecycle separately from schema compatibility and consumer behavior.
 
-Event Publication Registry theo dõi việc giao event tới listener, không tự chuyển đổi schema. Schema Registry (nếu dùng) quản lý schema payload, không thay thế publication tracking.
+The Event Publication Registry tracks event delivery to listeners; it does not transform schemas automatically. Schema Registry (if used) manages payload schemas and does not replace publication tracking.
 
-## 14. Quản lý dữ liệu lịch sử và replay
+## 14. Managing historical data and replay
 
-Event cũ có thể còn tồn tại ở nhiều nơi: Kafka topic, event store, archive, database audit hoặc publication store. Trước khi bỏ hỗ trợ schema cũ, xác định thời gian dữ liệu còn có thể được replay.
+Old events may reside in many places: Kafka topics, event stores, archives, audit databases, or publication stores. Before dropping support for an old schema, determine how far back data may still be replayed.
 
-Cần có:
+You need:
 
-- Danh sách schema version còn được hỗ trợ.
-- Upcaster/reader cho từng version cần replay.
-- Retention và archive policy.
-- Consumer group riêng cho replay nếu đọc Kafka.
-- Cơ chế deduplication giữ event ID ổn định.
-- Checkpoint và audit cho quá trình migration.
-- Kế hoạch xử lý payload không thể chuyển đổi.
+- A list of supported schema versions.
+- Upcasters/readers for every version requiring replay.
+- Retention and archive policies.
+- A dedicated consumer group for replay if reading from Kafka.
+- Deduplication mechanisms preserving stable event IDs.
+- Checkpoints and audit trails for the migration process.
+- A plan for handling unconvertible payloads.
 
-Nếu retention của Kafka ngắn hơn thời gian replay nghiệp vụ, cần archive hoặc event store riêng. Không giả định Event Publication Registry giữ toàn bộ event lịch sử đã hoàn tất.
+If Kafka retention is shorter than the business replay window, maintain a separate archive or event store. Do not assume the Event Publication Registry retains all completed historical events.
 
-Replay có thể chạy trên dữ liệu lớn và tạo tải cao. Dùng batch, checkpoint, giới hạn tốc độ và projection generation riêng nếu replay phục vụ rebuild read model. Không thay offset của consumer production đang hoạt động để chạy migration nếu điều đó có thể làm mất hoặc lặp công việc của group hiện tại.
+Replay can run over large datasets and generate heavy load. Use batching, checkpoints, rate limits, and separate projection generations if replay rebuilds read models. Do not alter offsets of active production consumers to run a migration if doing so could lose or duplicate work for the existing group.
 
-## 15. Rollback và tương thích ngược trong thời gian chuyển đổi
+## 15. Rollback and backward compatibility during transition
 
-Rollback schema khác rollback một bản deploy thông thường. Sau khi producer đã phát payload mới, rollback binary producer không xóa được record mới đã nằm trong broker.
+Schema rollback differs from rolling back a typical deployment. Once a producer has emitted new payloads, rolling back the producer binary does not remove new records already in the broker.
 
-Trước khi triển khai, xác định:
+Before deployment, verify:
 
-- Consumer cũ có đọc được payload mới không?
-- Producer cũ có đọc được dữ liệu mới từ database hoặc nguồn event không?
-- Topic v1 còn nhận record trong giai đoạn rollback không?
-- Có thể dừng phát schema mới mà không mất event không?
-- Nếu dual-publish, làm sao tránh consumer xử lý trùng?
-- Khi rollback consumer, nó có đọc được record đã phát trong thời gian chạy version mới không?
+- Can old consumers read new payloads?
+- Can old producers read new data from the database or event source?
+- Does the v1 topic still receive records during rollback?
+- Can emission of the new schema be stopped without losing events?
+- If dual-publishing, how do you prevent duplicate consumer processing?
+- When rolling back a consumer, can it read records emitted while the new version was running?
 
-Một migration tốt duy trì khoảng tương thích đủ dài để rollback. Nếu không thể giữ tương thích, cần một kế hoạch forward-fix hoặc chuyển đổi dữ liệu có kiểm soát thay vì giả định redeploy version cũ sẽ khôi phục trạng thái trước đó.
+A good migration maintains a compatibility window long enough for rollback. If compatibility cannot be preserved, establish a forward-fix or controlled data conversion plan rather than assuming redeploying an old version restores the prior state.
 
-## 16. Kiểm thử schema migration
+## 16. Testing schema migration
 
-Một bộ test nên xác minh cả schema mới và dữ liệu cũ:
+A test suite should verify both new schemas and old data:
 
-1. Deserialize fixture của mọi schema version còn hỗ trợ.
-2. Serialize event mới và kiểm tra schema ID/version cùng payload.
-3. Kiểm tra backward/forward/full compatibility theo policy của registry.
-4. Kiểm tra trường optional thiếu, null và default.
-5. Kiểm tra enum value không biết.
-6. Kiểm tra upcaster cho event lịch sử và tính xác định của kết quả.
-7. Kiểm tra producer dual-write không tạo hai giá trị mâu thuẫn.
-8. Kiểm tra consumer dual-read ưu tiên trường mới và fallback đúng.
-9. Kiểm tra topic v1/v2 và deduplication khi dual-publish.
-10. Replay dữ liệu cũ bằng consumer mới và xác minh kết quả nghiệp vụ.
-11. Mô phỏng consumer cũ đọc payload mới trong giai đoạn rollout nếu compatibility yêu cầu.
-12. Kiểm tra rollback và event đã phát trước thời điểm rollback.
+1. Deserialize fixtures for all supported schema versions.
+2. Serialize new events and verify schema ID/version and payload.
+3. Check backward/forward/full compatibility per registry policy.
+4. Test missing optional fields, nulls, and defaults.
+5. Test unknown enum values.
+6. Test upcasters for historical events and determinism of output.
+7. Test dual-write producers do not emit conflicting values.
+8. Test dual-read consumers prefer the new field and fall back correctly.
+9. Test v1/v2 topics and deduplication during dual-publish.
+10. Replay old data through new consumers and verify business outcomes.
+11. Simulate old consumers reading new payloads during rollout if compatibility requires it.
+12. Test rollback and events emitted prior to rollback.
 
-Giữ fixture payload thực tế cho từng version trong repository test hoặc contract test suite. Không chỉ tạo fixture từ class hiện tại vì cách đó không đại diện schema cũ. Với Schema Registry, kiểm tra cả đăng ký schema và compatibility mode trong môi trường test cô lập.
+Keep realistic payload fixtures for each version in the test repository or contract test suite. Do not generate fixtures solely from current classes, as that does not represent historical schemas. With Schema Registry, test schema registration and compatibility modes in an isolated test environment.
 
-## 17. Quan sát tiến trình migration
+## 17. Observing migration progress
 
-Migration cần metric và log để biết consumer nào đã chuyển và dữ liệu nào còn dùng schema cũ:
+Migration requires metrics and logs to know which consumers have transitioned and which data still uses old schemas:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Event count by schema version | Biết producer còn phát version cũ hay không |
-| Consumer version | Theo dõi phiên bản consumer đang chạy |
-| Deserialization failure | Phát hiện schema không tương thích |
-| Upcast count | Đo lượng event lịch sử cần chuyển đổi |
-| Legacy field fallback count | Biết consumer còn phụ thuộc trường cũ |
-| Topic v1/v2 throughput | Theo dõi luồng dual-publish |
-| Consumer lag by topic/group | Xác định consumer đã bắt kịp chưa |
-| Quarantine count | Phát hiện event không thể chuyển đổi |
-| Replay progress | Theo dõi checkpoint và số event đã xử lý |
+| Event count by schema version | Know whether producers are still emitting old versions |
+| Consumer version | Track running consumer versions |
+| Deserialization failure | Detect incompatible schemas |
+| Upcast count | Measure the volume of historical events requiring conversion |
+| Legacy field fallback count | Know if consumers still depend on old fields |
+| Topic v1/v2 throughput | Monitor dual-publish streams |
+| Consumer lag by topic/group | Determine if consumers have caught up |
+| Quarantine count | Detect unconvertible events |
+| Replay progress | Track checkpoints and processed event counts |
 
-Log nên có event ID, schema version, event type, topic, consumer group, migration run ID và kết quả upcast khi cần. Không dùng event ID hoặc order ID làm metric tag vì cardinality cao.
+Logs should include event ID, schema version, event type, topic, consumer group, migration run ID, and upcast outcome when relevant. Do not use event ID or order ID as metric tags due to high cardinality.
 
-Chỉ contract schema cũ khi fallback count bằng 0 trong khoảng thời gian đủ dài, consumer cũ đã được loại bỏ và replay window không còn yêu cầu đọc schema đó. Một lần quan sát không thấy event cũ không đủ chứng minh có thể xóa hỗ trợ.
+Only contract an old schema when fallback counts remain at 0 for a sufficient period, old consumers have been decommissioned, and the replay window no longer requires reading that schema. Observing no old events on a single occasion does not prove it is safe to drop support.
 
-## 18. Quy trình di trú schema
+## 18. Schema migration workflow
 
-Một quy trình có thể áp dụng:
+An actionable workflow:
 
-1. **Inventory:** liệt kê producer, consumer, topic, schema version và dữ liệu lịch sử.
-2. **Classify:** phân loại thay đổi tương thích hay phá vỡ contract.
-3. **Design:** xác định default, mapping, version, upcaster và rollout order.
-4. **Validate:** kiểm tra schema compatibility và contract test.
-5. **Expand:** triển khai consumer tolerant và hỗ trợ schema cũ/mới.
-6. **Migrate:** cập nhật producer, dual-write hoặc dual-publish nếu cần.
-7. **Observe:** theo dõi fallback, error, lag, schema version và replay.
-8. **Contract:** ngừng trường/topic cũ sau khi đủ bằng chứng.
-9. **Retain:** giữ fixture/upcaster/archive theo thời hạn hỗ trợ đã công bố.
+1. **Inventory:** list producers, consumers, topics, schema versions, and historical data.
+2. **Classify:** categorize the change as compatible or contract-breaking.
+3. **Design:** define defaults, mappings, versions, upcasters, and rollout order.
+4. **Validate:** verify schema compatibility and run contract tests.
+5. **Expand:** deploy tolerant consumers supporting both old and new schemas.
+6. **Migrate:** update producers, dual-write, or dual-publish as needed.
+7. **Observe:** monitor fallbacks, errors, lag, schema versions, and replay.
+8. **Contract:** retire old fields/topics once sufficient evidence exists.
+9. **Retain:** keep fixtures/upcasters/archives according to the published support window.
 
-Mỗi bước cần có owner và điều kiện hoàn tất. Không chuyển sang contract chỉ vì code mới đã được merge hoặc deploy.
+Each step needs an owner and completion criteria. Do not proceed to contract merely because new code has been merged or deployed.
 
-## 19. Checklist trước khi phát schema mới
+## 19. Checklist before releasing a new schema
 
-Trước khi đưa schema mới vào production, xác nhận:
+Before releasing a new schema to production, confirm:
 
-- Event contract có owner và tài liệu semantics rõ.
-- Đã liệt kê mọi consumer nội bộ và bên ngoài.
-- Đã phân loại thay đổi và xác định compatibility direction.
-- Default, nullability, enum, decimal, timestamp và unit đã rõ.
-- Consumer mới đọc được event cũ còn trong retention.
-- Consumer cũ xử lý được event mới hoặc rollout đã loại bỏ chúng trước đó.
-- Upcaster có test và không phụ thuộc dữ liệu thay đổi.
-- Dual-read/dual-write có quy tắc authoritative và deduplication.
-- Topic versioning, Schema Registry và ACL đã được chuẩn bị nếu cần.
-- Publication registry và retry vẫn hoạt động trong giai đoạn chuyển đổi.
-- Replay, rollback, archive và retention có kế hoạch.
-- Metrics/cảnh báo xác định được thời điểm có thể contract schema cũ.
+- The event contract has a clear owner and documented semantics.
+- All internal and external consumers have been inventoried.
+- The change has been classified and compatibility direction determined.
+- Defaults, nullability, enums, decimals, timestamps, and units are unambiguous.
+- New consumers can read old events still within retention.
+- Old consumers can handle new events or rollout has already retired them.
+- Upcasters are tested and do not depend on mutable data.
+- Dual-read/dual-write has authoritative rules and deduplication.
+- Topic versioning, Schema Registry, and ACLs are prepared if needed.
+- Publication registry and retries continue working during transition.
+- Replay, rollback, archival, and retention plans are in place.
+- Metrics/alerts define when the old schema can be contracted.
 
-Di trú schema là một quá trình chuyển đổi hợp đồng qua nhiều phiên bản producer, consumer và dữ liệu lịch sử. Khi phân loại compatibility, triển khai expand-migrate-contract, giữ reader cho event cũ, kiểm thử upcaster và quan sát consumer thực tế, các module Spring Modulith có thể tiến hóa event contract mà không làm gián đoạn giao tiếp giữa các module và hệ thống tích hợp.
-
+Schema migration is the process of transitioning a contract across multiple producer versions, consumer versions, and historical data. By classifying compatibility, executing expand-migrate-contract, maintaining readers for old events, testing upcasters, and observing live consumers, Spring Modulith modules can evolve event contracts without disrupting communication between modules and integrated systems.

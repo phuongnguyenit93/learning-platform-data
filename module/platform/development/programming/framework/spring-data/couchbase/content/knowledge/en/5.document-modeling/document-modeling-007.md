@@ -1,27 +1,27 @@
-# Phân biệt khóa tài liệu với một trường id trong nội dung JSON của Spring Data Couchbase
+# Distinguishing Document Keys from a JSON Body `id` Field in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **document key** do Couchbase quản lý với trường **`id`** nằm trong phần nội dung JSON.
-2. Giải thích cách `@Id` của Spring Data Couchbase ánh xạ document key và khi nào cần thêm một thuộc tính nghiệp vụ có tên JSON là `id`.
-3. Đọc document bằng Key-Value, repository hoặc `CouchbaseTemplate`; viết SQL++ sử dụng đúng `META().id` và `document.id`.
-4. Thiết kế khóa ổn định, tránh trùng key, nhầm collection và đồng bộ sai giữa khóa với mã nghiệp vụ.
-5. Hiểu hệ quả đối với chỉ mục, tham chiếu, CAS, TTL, giao dịch, migration, API reactive và kiểm thử.
+1. Distinguish a **document key** managed by Couchbase from an **`id`** field inside the JSON body.
+2. Explain how Spring Data Couchbase's `@Id` maps the document key and when to add a separate business property whose JSON name is `id`.
+3. Read documents via Key-Value, repositories, or `CouchbaseTemplate`; write SQL++ using `META().id` and `document.id` accurately.
+4. Design stable keys and avoid key collisions, wrong collections, and broken synchronization between keys and business codes.
+5. Understand implications for indexes, references, CAS, TTL, transactions, migrations, reactive APIs, and testing.
 
-Chủ đề thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**. Spring Data Couchbase cung cấp document mapping, repository, `CouchbaseTemplate` và SQL++; tất cả các công cụ đó đều cần biết **định danh lưu trữ thực sự** của document. Trong Couchbase, từ *ID* có thể xuất hiện ở nhiều nơi, nhưng chúng không mang cùng một ý nghĩa.
+This topic belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module. Spring Data Couchbase provides document mapping, repositories, `CouchbaseTemplate`, and SQL++; all of these tools need to know the **actual storage identifier** of a document. In Couchbase, the word *ID* can appear in several places, yet they do not share the same meaning.
 
-## 1. Mô hình đúng: document key và JSON body là hai lớp khác nhau
+## 1. The Right Mental Model: Document Key and JSON Body Are Two Separate Layers
 
-Couchbase lưu mỗi mục dưới dạng một **cặp key–value** trong một collection:
+Couchbase stores each item as a **key–value pair** inside a collection:
 
-- **Document key** là chuỗi khóa định danh một mục trong collection. Couchbase dùng khóa này cho các lệnh Key-Value (KV) như `get`, `insert`, `replace` và `remove`.
-- **Value (JSON body)** là nội dung ứng dụng tự định nghĩa. Một field bất kỳ trong JSON có thể tên là `id`, `productId`, `sku`, `externalCode` hoặc hoàn toàn không có field liên quan đến định danh.
-- **Metadata** bao gồm key, CAS và thông tin expiry. SQL++ cung cấp hàm `META()` để xem metadata.
-- Một số field do **Spring Data thêm vào JSON body**, chẳng hạn `_class` trong cấu hình mapping thông thường, vẫn là dữ liệu trong body; đừng nhầm với metadata key/CAS do Couchbase quản lý.
+- **Document key** is the key string identifying an item within a collection. Couchbase uses this key for Key-Value (KV) commands like `get`, `insert`, `replace`, and `remove`.
+- **Value (JSON body)** is application-defined content. Any field in JSON can be named `id`, `productId`, `sku`, `externalCode`, or there may be no identifier field at all.
+- **Metadata** includes the key, CAS, and expiry information. SQL++ provides the `META()` function to inspect metadata.
+- Some fields added to the JSON body by **Spring Data**, such as `_class` under standard mapping configuration, are still body data; do not confuse them with Couchbase-managed key/CAS metadata.
 
-Giả sử document nằm trong:
+Suppose a document lives in:
 
 ~~~text
 Bucket:       shop
@@ -30,98 +30,98 @@ Collection:   products
 Document key: product::coffee250
 ~~~
 
-Nhưng body lại có dạng:
+While the body looks like:
 
 ~~~json
 {
   "id": "SKU-ARABICA-250",
-  "display_name": "Cà phê Arabica 250 g",
+  "display_name": "Arabica Coffee 250 g",
   "price_vnd": 175000
 }
 ~~~
 
-**Hai giá trị `product::coffee250` và `SKU-ARABICA-250` độc lập.** Giá trị trước xác định document khi gọi KV, còn giá trị sau là dữ liệu trong JSON, có thể đại diện mã hàng của hệ thống đối tác.
+**The two values `product::coffee250` and `SKU-ARABICA-250` are independent.** The former identifies the document during KV calls, whereas the latter is JSON data, potentially representing a partner system's product code.
 
 ~~~mermaid
 flowchart TB
-    D["Một document trong shop.catalog.products"]
-    D --> M["Metadata do Couchbase quản lý"]
+    D["A document in shop.catalog.products"]
+    D --> M["Metadata managed by Couchbase"]
     D --> B["JSON body"]
     M --> K["Document key = product::coffee250"]
-    M --> C["CAS và expiry"]
+    M --> C["CAS and expiry"]
     B --> I["Field id = SKU-ARABICA-250"]
     B --> N["display_name, price_vnd, ..."]
 ~~~
 
-Nếu chỉ xem phần body bằng một công cụ xuất JSON, bạn có thể không thấy document key. Nếu chỉ xem document key trong giao diện quản trị, bạn có thể tưởng nó là trường `id` trong body. Cả hai kết luận đều có thể sai.
+If you inspect only the body with a JSON export tool, you might not see the document key. If you inspect only the document key in an admin UI, you might mistake it for a body `id` field. Both conclusions can be wrong.
 
-## 2. Ba trường hợp phổ biến: thiếu, trùng hoặc khác giá trị
+## 2. Three Common Cases: Absent, Matching, or Differing Values
 
-Couchbase **không yêu cầu** JSON body phải có field `id`.
+Couchbase **does not require** the JSON body to have an `id` field.
 
-| Trường hợp | Document key | JSON body | Ý nghĩa |
+| Case | Document Key | JSON Body | Meaning |
 | --- | --- | --- | --- |
-| Không có `id` trong body | `product::a1` | `{"name":"Cà phê"}` | Hoàn toàn hợp lệ; chỉ dùng metadata key để định danh |
-| `id` trong body giống key | `product::a1` | `{"id":"product::a1","name":"Cà phê"}` | Có bản sao khóa trong JSON, do ứng dụng chủ động lưu |
-| `id` trong body khác key | `product::a1` | `{"id":"SKU-250","name":"Cà phê"}` | `id` là mã nghiệp vụ hoặc dữ liệu bên ngoài, độc lập với key |
+| No `id` in body | `product::a1` | `{"name":"Coffee"}` | Completely valid; uses metadata key only for identity |
+| `id` in body matches key | `product::a1` | `{"id":"product::a1","name":"Coffee"}` | Copy of key stored in JSON by explicit app decision |
+| `id` in body differs from key | `product::a1` | `{"id":"SKU-250","name":"Coffee"}` | `id` is a business code or external data, independent of the key |
 
-Ví dụ nếu hai document cùng lưu:
-
-~~~json
-{"id": "SKU-250", "name": "Sản phẩm A"}
-~~~
-
-và:
+For instance, if two documents store:
 
 ~~~json
-{"id": "SKU-250", "name": "Sản phẩm B"}
+{"id": "SKU-250", "name": "Product A"}
 ~~~
 
-thì Couchbase vẫn có thể lưu cả hai **nếu document key khác nhau**. Tính duy nhất của **key** không tự biến field `id` trong body thành một trường unique.
+and:
 
-Một hệ thống có thể quy định `body.id` luôn bằng key, nhưng đó là **quy ước ứng dụng**, không phải điều Couchbase tự cưỡng chế. Nếu cần chống trùng một mã nghiệp vụ khác key, bạn phải thiết kế cơ chế riêng (ví dụ dùng chính mã đó làm key, có document đặt chỗ duy nhất, hoặc một quy trình ghi có điều kiện); secondary index thông thường không tự bảo đảm tính duy nhất của giá trị.
+~~~json
+{"id": "SKU-250", "name": "Product B"}
+~~~
 
-## 3. Phạm vi, độ dài và tính bất biến của document key
+Couchbase can still store both **if their document keys differ**. The uniqueness of the **key** does not automatically make a body `id` field unique.
 
-### 3.1. Key là duy nhất trong một collection
+A system may stipulate that `body.id` always equals the key, but that is an **application convention**, not something Couchbase enforces automatically. If you must prevent duplicates of a business code distinct from the key, design a dedicated mechanism (such as using that code itself as the key, maintaining a unique reservation document, or a conditional write flow); standard secondary indexes do not enforce value uniqueness.
 
-Danh tính đầy đủ của một document bao gồm **keyspace + document key**, chẳng hạn:
+## 3. Scope, Length, and Immutability of Document Keys
+
+### 3.1. Keys Are Unique Within One Collection
+
+A document's full identity comprises **keyspace + document key**, for example:
 
 ~~~text
 shop.catalog.products + product::coffee250
 ~~~
 
-Cùng chuỗi `product::coffee250` có thể tồn tại trong collection khác, ví dụ `shop.archive.products`, mà không phải cùng một document. Khi cấu hình Spring Data Couchbase sai scope hoặc collection, `findById` có thể trả rỗng dù bạn nhìn thấy chuỗi key đó ở nơi khác.
+The same string `product::coffee250` can exist in another collection, such as `shop.archive.products`, without referring to the same document. When Spring Data Couchbase is configured with the wrong scope or collection, `findById` may return empty even though you see that key string elsewhere.
 
-**Không gọi một chuỗi key là định danh toàn cluster** nếu không kèm rõ bucket/scope/collection của nó.
+**Never call a key string a cluster-wide identifier** without specifying its bucket/scope/collection.
 
-### 3.2. Key không đổi tại chỗ
+### 3.2. Keys Cannot Be Changed In-Place
 
-Couchbase không hỗ trợ đổi key hiện tại bằng cách sửa một field trong JSON. Khi sản phẩm đổi tên hoặc mã hàng, cập nhật `display_name` hay `body.id` **không thay đổi document key**.
+Couchbase does not support renaming an existing key by editing a JSON field. When a product changes its name or item code, updating `display_name` or `body.id` **does not change the document key**.
 
-Nếu thật sự cần chuyển document từ `product::old` sang `product::new`, ứng dụng phải tạo một document dưới key mới, cập nhật các tham chiếu có liên quan và chỉ xóa key cũ khi bảo đảm chuyển đổi thành công. Quy trình này có thể cần transaction hoặc workflow idempotent tùy ràng buộc hệ thống.
+If you truly must move a document from `product::old` to `product::new`, the application must create a document under the new key, update relevant references, and delete the old key only once the transition is verified. This workflow may require transactions or idempotent steps depending on system constraints.
 
-### 3.3. Key có giới hạn byte và phải được chuẩn hóa
+### 3.3. Keys Have Byte Limits and Must Be Normalized
 
-Tài liệu Couchbase Server hiện hành mô tả giới hạn **246 byte** cho key thông thường, với trường hợp truy cập collection mặc định theo chế độ tương thích cũ có thể **250 byte**. Một số tài liệu SDK/Spring Data phiên bản khác vẫn ghi mốc 250 byte nói chung. Vì vậy, kiểm tra quy định của **phiên bản Server và cách truy cập collection** đang sử dụng; nên thiết kế key ngắn hơn giới hạn đáng kể.
+Current Couchbase Server documentation specifies a **246-byte** limit for standard keys, with up to **250 bytes** when accessing the default collection in legacy compatibility mode. Some other SDK/Spring Data documentation still quotes 250 bytes in general. Therefore, verify the rules for your **Server version and collection access mode**, and keep keys well below the limit.
 
-Độ dài tính theo **byte**, không theo số ký tự Unicode: một chuỗi có dấu tiếng Việt có thể cần nhiều byte UTF-8 hơn số ký tự hiển thị. Tránh tạo key từ tên người dùng, email, token, số điện thoại hoặc dữ liệu nhạy cảm; dùng ID ổn định và chuẩn hóa tại biên hệ thống.
+Length is measured in **bytes**, not Unicode characters: a string with Vietnamese diacritics can take more UTF-8 bytes than visible characters. Avoid building keys from usernames, emails, tokens, phone numbers, or sensitive data; use stable IDs normalized at system boundaries.
 
-### 3.4. Mẫu khóa có chủ đích
+### 3.4. Intentional Key Patterns
 
-| Đối tượng | Key ví dụ | Đánh giá |
+| Object | Example Key | Assessment |
 | --- | --- | --- |
-| Product | `product::coffee250` | Tốt nếu mã `coffee250` ổn định, duy nhất |
-| Order | `order::5f7d...` | ID phát sinh ổn định, không gắn với trạng thái đơn |
-| Customer | `customer::u100` | Không phụ thuộc email/số điện thoại có thể đổi |
-| Cart tạm | `cart::session-a18` | Cần chính sách TTL và xử lý phiên |
-| Product lấy tên làm key | `product::ca-phe-ngon-nhat` | Rủi ro nếu tên có thể đổi |
+| Product | `product::coffee250` | Good if code `coffee250` is stable and unique |
+| Order | `order::5f7d...` | Stable generated ID, independent of order status |
+| Customer | `customer::u100` | Independent of mutable email/phone number |
+| Temporary Cart | `cart::session-a18` | Needs TTL policy and session handling |
+| Product using name as key | `product::best-coffee-ever` | Risky if product name can change |
 
-Tiền tố `product::`, `order::` chỉ là quy ước dễ quan sát; Couchbase không tự suy ra kiểu entity, collection hoặc quyền truy cập từ tiền tố.
+Prefixes like `product::` and `order::` are merely human-readable conventions; Couchbase does not infer entity type, collection, or permissions from prefixes.
 
-## 4. Spring Data Couchbase: @Id là document key
+## 4. Spring Data Couchbase: @Id Is the Document Key
 
-Để Spring Data biết key, khai báo `@Id` từ đúng package:
+To let Spring Data know the key, declare `@Id` from the right package:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -138,13 +138,13 @@ public class Product {
 }
 ~~~
 
-`@Id` ánh xạ `documentKey` sang **document key** của Couchbase. Java property không nhất thiết phải mang tên `id`, dù tài liệu Spring Data khuyên dùng tên `id` vì dễ hiểu. Tên trường Java là lựa chọn thiết kế; **vai trò key do annotation quyết định**.
+`@Id` maps `documentKey` to Couchbase's **document key**. The Java property does not have to be named `id`, though Spring Data docs recommend `id` for clarity. The Java field name is a design choice; **key semantics come from the annotation**.
 
-Quan trọng: property `@Id` **không mặc nhiên tạo field `id` trong JSON body**. Khi Spring Data ghi document, nó dùng giá trị `@Id` làm key của thao tác KV. Một số phiên bản/cấu hình còn hỗ trợ chủ động ghi giá trị ID vào body bằng annotation mapping bổ sung; đừng coi điều đó là hành vi mặc định. Nếu muốn body có trường `id` khác nghĩa, nên biểu diễn bằng property nghiệp vụ riêng.
+Important: an `@Id` property **does not automatically create an `id` field in the JSON body**. When Spring Data writes the document, it passes the `@Id` value as the key of the KV operation. Some versions/configurations support explicitly writing the ID value into the body via additional mapping configuration; do not treat that as default behavior. If you want the body to contain an `id` field with a distinct meaning, represent it with a separate domain property.
 
-### 4.1. Ví dụ có cả @Id và JSON id
+### 4.1. Example with Both @Id and JSON id
 
-Ví dụ sau minh họa cách giữ **documentKey** làm khóa lưu trữ và `externalSku` làm field JSON có tên `id`:
+The example below illustrates keeping **documentKey** as the storage key and `externalSku` as a JSON field named `id`:
 
 ~~~java
 package com.example.shop.catalog;
@@ -177,7 +177,7 @@ public class Product {
     private Long version;
 
     protected Product() {
-        // Constructor cho Spring Data materialize entity.
+        // Constructor for Spring Data to materialize the entity.
     }
 
     public Product(
@@ -187,7 +187,7 @@ public class Product {
                 || externalSku == null || externalSku.isBlank()
                 || displayName == null || displayName.isBlank()
                 || priceVnd < 0) {
-            throw new IllegalArgumentException("Product không hợp lệ");
+            throw new IllegalArgumentException("Invalid Product");
         }
         this.documentKey = documentKey;
         this.externalSku = externalSku;
@@ -202,53 +202,53 @@ public class Product {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.displayName = newName;
     }
 
     public void changeExternalSku(String newSku) {
         if (newSku == null || newSku.isBlank()) {
-            throw new IllegalArgumentException("Mã ngoài không hợp lệ");
+            throw new IllegalArgumentException("Invalid external code");
         }
         this.externalSku = newSku;
     }
 }
 ~~~
 
-Ứng dụng sử dụng bucket `shop` do cấu hình kết nối cung cấp; `@Scope` và `@Collection` chỉ định nơi lưu mặc định của entity.
+The application uses bucket `shop` supplied by connection configuration; `@Scope` and `@Collection` specify the entity's default storage location.
 
-Lệnh khởi tạo:
+Instantiation:
 
 ~~~java
 Product product = new Product(
     "product::coffee250",
     "SKU-ARABICA-250",
-    "Cà phê Arabica 250 g",
+    "Arabica Coffee 250 g",
     175000
 );
 ~~~
 
-Khi `ProductRepository.save(product)` thành công, một JSON body minh họa là:
+When `ProductRepository.save(product)` succeeds, an illustrative JSON body is:
 
 ~~~json
 {
   "_class": "com.example.shop.catalog.Product",
   "id": "SKU-ARABICA-250",
-  "display_name": "Cà phê Arabica 250 g",
+  "display_name": "Arabica Coffee 250 g",
   "price_vnd": 175000
 }
 ~~~
 
-Phía ngoài JSON, document key là `product::coffee250`. `_class` có thể xuất hiện trong body do Spring Data type mapper mặc định; nó không phải Couchbase document key. `version` được `@Version` ánh xạ từ **CAS metadata**, không phải `schema_version` hay một field JSON trong ví dụ.
+Outside the JSON, the document key is `product::coffee250`. `_class` may appear in the body from Spring Data's default type mapper; it is not the Couchbase document key. `version` is mapped by `@Version` from **CAS metadata**, not `schema_version` or a JSON field in the example.
 
-Nếu gọi `product.changeExternalSku("SKU-NEW")` rồi lưu lại **cùng entity**, document key vẫn là `product::coffee250`. Trường JSON `id` có thể đổi thành `SKU-NEW`; vì vậy không dựa vào `body.id` để xác định đường đọc KV trừ khi đó là quy ước đã được ứng dụng xác thực.
+If you call `product.changeExternalSku("SKU-NEW")` and save the **same entity**, the document key remains `product::coffee250`. The JSON `id` field changes to `SKU-NEW`; hence, never rely on `body.id` to determine the KV lookup path unless that is a verified application convention.
 
-### 4.2. Khi nào nên đặt hai giá trị bằng nhau?
+### 4.2. When Should Both Values Match?
 
-Một số hệ thống dùng API công khai yêu cầu JSON response có `id` bằng document key. Điều đó **không có nghĩa** bạn bắt buộc lưu thêm `id` vào Couchbase.
+Some systems expose public APIs requiring the JSON response's `id` to equal the document key. That **does not mean** you are forced to persist an extra `id` inside Couchbase.
 
-Có thể dựng response DTO từ hai nguồn:
+You can assemble a response DTO from both sources:
 
 ~~~java
 public record ProductResponse(
@@ -268,13 +268,13 @@ public ProductResponse toResponse(Product product) {
 }
 ~~~
 
-Nhờ vậy, API có `id = product::coffee250` nhưng Couchbase body vẫn có `id = SKU-ARABICA-250`; hoặc nếu không cần field `id` trong body, bạn bỏ `externalSku` và chỉ xuất `getDocumentKey()` trong DTO. **HTTP JSON do Jackson serialize không phải bản sao bắt buộc của JSON body trong Couchbase.**
+This way, the API returns `id = product::coffee250` while the Couchbase body keeps `id = SKU-ARABICA-250`; or if no `id` field is needed in the body, omit `externalSku` and expose only `getDocumentKey()` in the DTO. **HTTP JSON serialized by Jackson does not have to mirror the Couchbase JSON body.**
 
-Nếu có yêu cầu tương thích cũ buộc lưu lặp key trong body, đặt quy tắc đối chiếu, kiểm thử round-trip và chính sách migration rõ ràng. Dữ liệu trùng lặp là trách nhiệm bảo trì của ứng dụng.
+If legacy compatibility forces duplicating the key inside the body, define reconciliation rules, round-trip tests, and explicit migration policies. Duplicated data is the application's maintenance responsibility.
 
-## 5. Repository: findById dùng @Id, không dùng body.id
+## 5. Repositories: findById Uses @Id, Not body.id
 
-Khai báo repository:
+Repository declaration:
 
 ~~~java
 package com.example.shop.catalog;
@@ -287,30 +287,30 @@ public interface ProductRepository extends CouchbaseRepository<Product, String> 
 }
 ~~~
 
-Hai lời gọi này có ý nghĩa khác nhau:
+These two calls have different meanings:
 
 ~~~java
-// Đúng: đối số là Couchbase document key.
+// Correct: argument is the Couchbase document key.
 Product fromKey = products.findById("product::coffee250")
     .orElseThrow();
 
-// Đây là derived query theo externalSku (field JSON tên "id").
+// This is a derived query by externalSku (JSON field named "id").
 List<Product> fromBodyField =
     products.findByExternalSku("SKU-ARABICA-250");
 ~~~
 
-| Lời gọi | Giá trị dùng để tìm | Cơ chế thường dùng | Cần secondary index? |
+| Call | Value Searched | Typical Mechanism | Secondary Index Needed? |
 | --- | --- | --- | --- |
-| `findById("product::coffee250")` | Document key | KV | Không |
-| `findByExternalSku("SKU-ARABICA-250")` | Field JSON `id` | SQL++ | Có, thiết kế theo truy vấn |
-| `deleteById("product::coffee250")` | Document key | KV | Không |
-| `existsById("product::coffee250")` | Document key | KV | Không |
+| `findById("product::coffee250")` | Document key | KV | No |
+| `findByExternalSku("SKU-ARABICA-250")` | JSON field `id` | SQL++ | Yes, tailored to query |
+| `deleteById("product::coffee250")` | Document key | KV | No |
+| `existsById("product::coffee250")` | Document key | KV | No |
 
-**Dễ sai ở method `findById`:** đây là phương thức dành riêng của Spring Data repository, luôn truy cập thuộc tính ID được gắn `@Id`, ngay cả khi thuộc tính Java đó có tên `documentKey` hay `pk`. Nó không tự chuyển sang truy vấn field JSON `id`.
+**Common mistake with `findById`:** this is a reserved Spring Data repository method that always queries the ID property annotated with `@Id`, even if that Java property is named `documentKey` or `pk`. It does not automatically switch to querying a JSON `id` field.
 
-Nếu entity thực sự có property Java tên `id` nhưng **không** gắn `@Id`, việc tự viết method tên `findById` rất dễ đụng tên dành riêng. Khi cần truy vấn property nghiệp vụ, đặt tên rõ như `findByExternalSku` hoặc một derived method khác không trùng với API ID có sẵn.
+If an entity actually has a Java property named `id` that is **not** annotated with `@Id`, declaring a custom method named `findById` easily collides with the reserved name. When querying a business property, choose a clear name like `findByExternalSku` or another derived method name that avoids reserved ID APIs.
 
-### 5.1. CouchbaseTemplate cũng dùng key
+### 5.1. CouchbaseTemplate Also Uses Keys
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -321,20 +321,20 @@ public Product loadByDocumentKey(
 }
 ~~~
 
-`CouchbaseTemplate` dựa trên metadata entity để biết scope, collection và `@Id`. Đối số ở `one(key)` là **document key**, không phải field JSON `id`.
+`CouchbaseTemplate` relies on entity metadata to resolve scope, collection, and `@Id`. The argument to `one(key)` is the **document key**, not a JSON `id` field.
 
-Dùng template hoặc repository **không làm tự đồng bộ** `documentKey` và `externalSku`; đó là hai property được ánh xạ tới hai vị trí khác nhau. Khi áp dụng API reactive, cách materialize và ý nghĩa ID vẫn như vậy; reactive chỉ thay đổi cách điều phối I/O không chặn.
+Using a template or repository **does not automatically synchronize** `documentKey` and `externalSku`; they are two properties mapped to two distinct locations. Under reactive APIs, materialization and ID semantics remain identical; reactive only changes non-blocking I/O orchestration.
 
-### 5.2. Nếu đọc qua Couchbase Java SDK thuần
+### 5.2. Reading via the Raw Couchbase Java SDK
 
-SDK cho phép thấy rõ ranh giới metadata và body:
+The SDK makes the boundary between metadata and body clear:
 
 ~~~java
 import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.kv.GetResult;
 import com.couchbase.client.java.json.JsonObject;
 
-// cluster được tạo và quản lý tại tầng kết nối.
+// cluster is created and managed at the connection layer.
 Collection collection = cluster.bucket("shop")
     .scope("catalog").collection("products");
 
@@ -347,16 +347,16 @@ long cas = result.cas();
 
 System.out.println(documentKey); // "product::coffee250"
 System.out.println(bodyId);      // "SKU-ARABICA-250"
-System.out.println(cas);         // CAS hiện tại
+System.out.println(cas);         // Current CAS
 ~~~
 
-SDK không cần field `id` trong body để tìm document. `collection.get(key)` biết nơi lưu và key từ lời gọi; `contentAsObject()` chỉ giải mã phần JSON. Ví dụ trên bỏ qua quản lý lifecycle/đóng kết nối để tập trung vào phân biệt ID.
+The SDK does not need an `id` field inside the body to locate a document. `collection.get(key)` gets both location and key from the call; `contentAsObject()` decodes only the JSON body. This snippet omits lifecycle/shutdown management to focus on distinguishing IDs.
 
-## 6. SQL++: META(p).id và p.id là hai biểu thức khác nhau
+## 6. SQL++: META(p).id and p.id Are Two Different Expressions
 
-Trong SQL++, `META(p).id` trả về **document key** của nguồn `p`, còn `p.id` truy cập **field `id` trong JSON body**.
+In SQL++, `META(p).id` returns the **document key** of source `p`, while `p.id` accesses the **`id` field inside the JSON body**.
 
-Ví dụ truy vấn một document đã biết key trong `shop.catalog.products`:
+Example querying a document with a known key in `shop.catalog.products`:
 
 ~~~sql
 SELECT META(p).id AS documentKey,
@@ -366,32 +366,32 @@ FROM `shop`.`catalog`.`products` AS p
 USE KEYS "product::coffee250";
 ~~~
 
-Kết quả dự kiến khi body có `"id": "SKU-ARABICA-250"`:
+Expected result when the body has `"id": "SKU-ARABICA-250"`:
 
 ~~~json
 [
   {
     "documentKey": "product::coffee250",
     "bodyId": "SKU-ARABICA-250",
-    "displayName": "Cà phê Arabica 250 g"
+    "displayName": "Arabica Coffee 250 g"
   }
 ]
 ~~~
 
-`USE KEYS` chọn các document theo Couchbase key. Trong cú pháp `META(p).id`, `p` là **alias của keyspace**, không phải tên biến Java.
+`USE KEYS` selects documents by Couchbase key. In `META(p).id`, `p` is the **keyspace alias**, not a Java variable name.
 
-### 6.1. Nếu JSON body không chứa id?
+### 6.1. What If the JSON Body Does Not Contain `id`?
 
-Ví dụ một document khác có key `product::tea100` và body:
+For example, another document has key `product::tea100` and body:
 
 ~~~json
 {
-  "display_name": "Trà xanh 100 g",
+  "display_name": "Green Tea 100 g",
   "price_vnd": 99000
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~sql
 SELECT META(p).id AS documentKey,
@@ -400,11 +400,11 @@ FROM `shop`.`catalog`.`products` AS p
 USE KEYS "product::tea100";
 ~~~
 
-`documentKey` vẫn là `product::tea100`. Biểu thức `p.id` là **MISSING**; trong một projection SQL++ thông thường, thuộc tính `bodyId` có thể **không xuất hiện** trong dòng kết quả, thay vì bắt buộc có `null`. `MISSING` khác `NULL` và khác chuỗi rỗng.
+`documentKey` is still `product::tea100`. The expression `p.id` evaluates to **MISSING**; in a standard SQL++ projection, the `bodyId` property may **be omitted** from the result row rather than appearing as `null`. `MISSING` differs from both `NULL` and an empty string.
 
-### 6.2. Hai cách lọc khác nhau
+### 6.2. Two Different Ways to Filter
 
-Theo key lưu trữ:
+By storage key:
 
 ~~~sql
 SELECT META(p).id AS documentKey, p.display_name
@@ -412,7 +412,7 @@ FROM `shop`.`catalog`.`products` AS p
 USE KEYS $documentKey;
 ~~~
 
-Theo mã nghiệp vụ trong JSON:
+By business code inside JSON:
 
 ~~~sql
 SELECT META(p).id AS documentKey,
@@ -422,20 +422,20 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE p.`id` = $externalSku;
 ~~~
 
-Truy vấn thứ hai là **query theo thuộc tính**, nên cần index phù hợp nếu thực thi thường xuyên trên dữ liệu lớn:
+The second query is an **attribute query**, so it needs an appropriate index when executed frequently over large datasets:
 
 ~~~sql
 CREATE INDEX ix_products_external_sku
 ON `shop`.`catalog`.`products`(`id`);
 ~~~
 
-Đây là ví dụ index đơn giản; nếu còn bộ lọc theo trạng thái, phạm vi tenant hay sắp xếp, cần thiết kế lại theo workload và dùng `EXPLAIN`.
+This is a simple index example; if additional status filters, tenant scopes, or sorting apply, design it around the workload and check `EXPLAIN`.
 
-**Index không biến field JSON thành document key.** Sau khi tạo index, `collection.get("SKU-ARABICA-250")` vẫn tìm theo key bằng chuỗi đó và sẽ không tự tìm ra `product::coffee250`. Tương tự, index thông thường không bảo vệ tính duy nhất của `p.id`.
+**An index does not turn a JSON field into a document key.** Even after creating the index, `collection.get("SKU-ARABICA-250")` still looks up by key using that exact string and will not locate `product::coffee250`. Likewise, a regular index does not enforce uniqueness on `p.id`.
 
-### 6.3. Lấy ID khi viết projection
+### 6.3. Selecting IDs in Projections
 
-Khi xuất dữ liệu để tạo file, API response hoặc đọc qua SQL++, hãy quyết định bạn muốn ID nào:
+When exporting data for files, API responses, or SQL++ reads, decide which ID you want:
 
 ~~~sql
 SELECT META(p).id AS storageKey,
@@ -446,11 +446,11 @@ WHERE p.price_vnd > 0
 LIMIT 20;
 ~~~
 
-Nếu dùng `SELECT p.*` chỉ để xuất các field trong body, có thể bỏ lỡ key lưu trữ. Nếu chỉ lấy `p.id`, một hệ thống nhập dữ liệu có thể nhầm mã ngoài thành Couchbase key. Khi materialize lại **entity Spring Data** bằng query tùy chỉnh, SELECT còn phải trả đủ các field và metadata ID/type theo cơ chế mapper; projection ở trên là dữ liệu để đọc, không mặc nhiên là `Product` đầy đủ.
+Using `SELECT p.*` to export body fields alone can omit the storage key. Selecting only `p.id` can cause an importer to mistake an external code for the Couchbase key. When materializing a **Spring Data entity** via custom query, the SELECT must also include all fields and ID/type metadata required by the mapper; the projection above is read-only data, not automatically a complete `Product`.
 
-### 6.4. Không dùng update body.id để đổi key
+### 6.4. Do Not Update `body.id` Expecting to Rename the Key
 
-Ví dụ phép sửa field JSON:
+Example JSON field mutation:
 
 ~~~sql
 UPDATE `shop`.`catalog`.`products` AS p
@@ -459,13 +459,13 @@ SET p.`id` = "SKU-ARABICA-NEW"
 RETURNING META(p).id AS documentKey, p.`id` AS bodyId;
 ~~~
 
-Nếu thao tác thành công, `documentKey` **vẫn là** `product::coffee250`. Đây chỉ là mutation JSON body. Nếu entity được load sẵn với `@Version`, một mutation bên ngoài Spring Data sẽ làm CAS của document thay đổi; lần `save` tiếp theo với phiên bản cũ có thể bị từ chối.
+If this succeeds, `documentKey` **is still** `product::coffee250`. This is purely a JSON body mutation. If an entity is already loaded with `@Version`, mutating outside Spring Data changes the document's CAS; a subsequent `save` with the stale version will be rejected.
 
-Trong dự án thật, sửa mã nghiệp vụ cần kiểm tra ràng buộc duy nhất, quyền cập nhật và các hệ thống phụ thuộc trước khi gọi query UPDATE; câu lệnh trên chỉ minh họa sự phân biệt giữa hai ID.
+In real projects, changing a business code requires checking uniqueness constraints, update permissions, and dependent systems before issuing an UPDATE query; the statement above only illustrates the distinction between the two IDs.
 
-## 7. Tham chiếu giữa các document phải dùng đúng key
+## 7. Cross-Document References Must Use the Actual Key
 
-Giả sử Order có:
+Suppose an `Order` has:
 
 ~~~json
 {
@@ -481,13 +481,13 @@ Giả sử Order có:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `productId` là **document key của Product** theo quy ước của ứng dụng.
-- `externalSkuAtPurchase` là **mã hiển thị/historical snapshot** lưu cùng Order.
-- Hai giá trị có thể giống nhau hoặc khác nhau; ứng dụng phải định nghĩa rõ.
+- `productId` is the **Product document key** per application convention.
+- `externalSkuAtPurchase` is a **display code/historical snapshot** stored with the Order.
+- The two values may match or differ; the application must define them clearly.
 
-Một phép lookup join qua key:
+A lookup join by key:
 
 ~~~sql
 SELECT META(o).id AS orderKey,
@@ -499,111 +499,111 @@ LEFT JOIN `shop`.`catalog`.`products` AS p
 ON KEYS o.lines[0].productId;
 ~~~
 
-Ví dụ này chỉ tra **dòng đầu tiên** để minh họa cú pháp `JOIN ON KEYS`. Khi Order có nhiều dòng, phải thiết kế truy vấn cho mảng hoặc đọc KV nhiều key một cách có giới hạn; không giả định join một biểu thức đơn trả đủ tất cả Product.
+This example inspects only the **first line** to illustrate `JOIN ON KEYS` syntax. When an `Order` has multiple lines, design array queries or bounded multi-key KV reads; do not assume a single-element join expression returns every `Product`.
 
-Nếu lưu `productId = "SKU-ARABICA-250"` nhưng key thật là `product::coffee250`, lookup theo key **không tìm được document**. Nếu muốn lưu mã ngoài làm reference, phải có bước ánh xạ mã ngoài sang key qua index/bảng tra, hoặc đổi thiết kế dùng chính mã ngoài ổn định làm key từ đầu.
+If you save `productId = "SKU-ARABICA-250"` while the real key is `product::coffee250`, a key lookup **cannot find the document**. If you must store an external code as a reference, add a mapping step from external code to key via an index or lookup table, or redesign to use the stable external code itself as the key from the start.
 
-Couchbase không tự tạo khóa ngoại từ các trường có tên `productId` hay `customerId`; ứng dụng quản lý tính hợp lệ, mục tiêu nhất quán, cách xóa và xử lý reference bị mất.
+Couchbase does not create foreign keys from fields named `productId` or `customerId`; the application manages validity, consistency goals, deletions, and missing references.
 
-## 8. Khi nào nên sao chép key vào JSON body?
+## 8. When Should You Copy the Key into the JSON Body?
 
-Thông thường, nếu toàn bộ ứng dụng làm việc bằng Spring Data/Couchbase SDK và biết key thông qua metadata, **không cần ghi trùng** document key vào body. Tuy nhiên, có trường hợp sao chép có mục đích:
+Normally, if the entire application works through Spring Data/Couchbase SDK and obtains keys via metadata, **there is no need to duplicate** the document key into the body. However, intentional duplication makes sense in specific cases:
 
-| Tình huống | Có nên lưu trong body? | Lý do |
+| Scenario | Store in Body? | Rationale |
 | --- | --- | --- |
-| CRUD bằng `@Id` và `findById` | Thường không cần | Key đã có ở metadata |
-| Xuất JSON cho hệ thống chỉ nhận payload, không nhận metadata key | Có thể cần | Hệ thống ngoài cần biết danh tính; DTO/export có thể bổ sung key lúc xuất |
-| Lưu mã nghiệp vụ khác key | Có | Là dữ liệu miền, ví dụ `externalSku` hoặc `order_code` |
-| SQL++ lọc theo mã nghiệp vụ | Có | Cần field để query/index, trừ khi mã đó chính là key và truy cập theo key |
-| Hiển thị ID trong HTTP response | Không nhất thiết | Có thể dựng DTO từ `@Id` |
-| Dùng chung nhiều dịch vụ với schema độc lập | Tùy hợp đồng | Chọn tên field rõ nghĩa và quy tắc đồng bộ |
+| CRUD using `@Id` and `findById` | Usually unnecessary | Key already lives in metadata |
+| Exporting JSON to systems accepting payloads without key metadata | Possibly needed | External consumers need identity; DTO/exporter can inject key at export time |
+| Storing a business code distinct from the key | Yes | Domain data such as `externalSku` or `order_code` |
+| SQL++ filtering by business code | Yes | Field needed for query/index unless that code is the key and queried by key |
+| Returning ID in HTTP responses | Not required | Can build DTO from `@Id` |
+| Shared across services with independent schemas | Depends on contract | Pick clear field names and synchronization rules |
 
-Nếu bắt buộc lưu `body.id` bằng key, hãy quy định **một nguồn sự thật**, kiểm tra đồng nhất khi ghi và chuẩn bị migration cho dữ liệu không khớp. Không để hai trường được sửa độc lập rồi tin rằng framework tự sửa trường còn lại.
+If you are forced to keep `body.id` equal to the key, designate **one source of truth**, validate consistency on writes, and prepare migrations for mismatched records. Never allow two fields to be edited independently assuming the framework keeps them aligned.
 
-**Một cách giảm nhầm lẫn:** nếu JSON body chứa mã nghiệp vụ, đặt tên đúng như `externalSku`, `businessId`, `orderCode` hoặc `legacyId` thay vì `id` chung chung. Trong bài, field JSON `id` được giữ cố ý để thấy rõ ranh giới và hỗ trợ những schema bên ngoài đã có sẵn.
+**One way to reduce confusion:** when the JSON body holds a business code, name it explicitly like `externalSku`, `businessId`, `orderCode`, or `legacyId` instead of a generic `id`. In this lesson, a JSON `id` field was kept deliberately to highlight the boundary and support pre-existing external schemas.
 
-## 9. Đổi document key và di trú dữ liệu cũ
+## 9. Changing Document Keys and Migrating Legacy Data
 
-Giả sử phiên bản cũ lưu Product với:
+Suppose an older version stored `Product` with:
 
 ~~~text
 Key:   coffee250
-Body:  {"id":"SKU-ARABICA-250", "display_name":"Cà phê"}
+Body:  {"id":"SKU-ARABICA-250", "display_name":"Coffee"}
 ~~~
 
-Phiên bản mới yêu cầu quy ước:
+The new version requires the convention:
 
 ~~~text
 Key:   product::coffee250
-Body:  {"id":"SKU-ARABICA-250", "display_name":"Cà phê"}
+Body:  {"id":"SKU-ARABICA-250", "display_name":"Coffee"}
 ~~~
 
-Đây là **thay đổi key**, không phải sửa JSON field `id`. Lộ trình cần cân nhắc:
+This is a **key change**, not editing the JSON `id` field. Plan the rollout carefully:
 
-1. **Khảo sát:** đếm document theo key cũ/mới, kiểm tra reference, index, TTL, mapping class và writer đang hoạt động.
-2. **Chọn chiến lược tương thích:** reader tạm thời biết thử key mới rồi fallback key cũ; writer mới phải có quy tắc duy nhất để tránh hai bản nguồn sự thật.
-3. **Sao chép có điều kiện:** tạo document dưới key mới bằng ngữ nghĩa không ghi đè, xử lý xung đột/ghi đồng thời và quy định cách giữ expiry; không giả định CAS của document cũ trở thành CAS của document mới.
-4. **Chuyển reference:** cập nhật các trường `productId` đang trỏ tới key cũ, hoặc duy trì alias/lookup có thời hạn.
-5. **Đối chiếu:** kiểm tra số lượng, giá trị nghiệp vụ, link tham chiếu, quyền truy cập và log lỗi.
-6. **Dừng đọc key cũ và xóa có kiểm soát:** chỉ sau khi mọi caller đã chuyển và cơ chế rollback được chuẩn bị.
+1. **Audit:** count documents under old/new keys, inspect references, indexes, TTLs, mapped classes, and active writers.
+2. **Compatibility strategy:** readers temporarily check the new key and fall back to the old key; new writers follow a single rule to avoid split sources of truth.
+3. **Conditional copy:** create documents under the new key using non-overwriting insert semantics, handle conflicts/concurrent writes, and decide how to preserve expiry; never assume the old document's CAS becomes the new document's CAS.
+4. **Repoint references:** update `productId` fields pointing to old keys, or maintain a time-bounded alias/lookup.
+5. **Reconcile:** verify counts, business values, reference links, permissions, and error logs.
+6. **Retire old keys and clean up:** only after all callers have migrated and rollback plans are ready.
 
-Nếu quá trình copy–update–delete phải nguyên tử theo yêu cầu nghiệp vụ và số document tham gia cho phép, có thể dùng transaction đa document được cấu hình đúng. Nếu quy mô hoặc độ trễ không phù hợp, dùng workflow có idempotency, retry, ghi nhận trạng thái chuyển đổi và bước bù.
+If the copy–update–delete flow must be atomic per business rules and document counts permit, a properly configured multi-document transaction can be used. If scale or latency makes that unsuitable, use an idempotent workflow with retries, transition tracking, and compensating steps.
 
-**Không nên coi việc sửa trường `id` qua SQL++ là migration key.** SQL++ chỉ sửa nội dung trường JSON khi dùng `SET p.id = ...`; document vẫn nằm dưới key cũ.
+**Do not treat updating the `id` field via SQL++ as a key migration.** Using `SET p.id = ...` in SQL++ only edits JSON content; the document stays under the old key.
 
-### Trường hợp ngược lại: di trú từ JSON id sang document key
+### The Reverse Case: Migrating from a JSON `id` to a Document Key
 
-Khi import JSON từ hệ thống khác:
+When importing JSON from another system:
 
 ~~~json
-{"id":"SKU-ARABICA-250", "display_name":"Cà phê"}
+{"id":"SKU-ARABICA-250", "display_name":"Coffee"}
 ~~~
 
-bạn phải quyết định document key ở **lúc ghi**. Có thể chọn `product::coffee250` do ứng dụng tạo và giữ `id` làm mã ngoài, hoặc chọn `product::SKU-ARABICA-250` nếu mã ngoài thật sự ổn định. Đừng tin rằng Couchbase sẽ tự lấy field `id` làm key khi bạn chỉ gửi body JSON mà không cung cấp key/chiến lược tạo key.
+you must decide the document key **at write time**. You can use an application-generated `product::coffee250` while keeping `id` as an external code, or choose `product::SKU-ARABICA-250` if the external code is genuinely stable. Never assume Couchbase automatically extracts an `id` field as the key when you send a JSON body without specifying a key or key-generation strategy.
 
-Cơ chế `@GeneratedValue` của Spring Data Couchbase có thể tạo key từ thuộc tính hoặc chiến lược khác, nhưng nó là **cấu hình tường minh**; không đồng nghĩa với việc JSON tự sinh khóa từ một trường tên `id`.
+Spring Data Couchbase's `@GeneratedValue` can build keys from properties or other strategies, but it is an **explicit configuration**; it does not mean JSON automatically generates keys from any field named `id`.
 
-## 10. CAS, TTL, index, transaction và reactive API liên hệ thế nào?
+## 10. How Do CAS, TTL, Indexes, Transactions, and Reactive APIs Relate?
 
-| Cơ chế | Thuộc phần nào? | Hệ quả thực hành |
+| Mechanism | Belongs To | Practical Consequence |
 | --- | --- | --- |
-| **Document key** | Metadata, duy nhất trong collection | Dùng cho KV/Repository `findById`; bất biến đối với một document hiện có |
-| **CAS** | Metadata cho trạng thái document | `@Version` giúp optimistic locking; không phải field body `id` |
-| **TTL / expiry** | Thuộc document | Hết hạn xóa document theo key, bất kể body có `id` hay không |
-| **Type hint `_class`** | Thông tin mapper thường lưu trong JSON body | Hỗ trợ chọn loại entity, không phải Couchbase key |
-| **SQL++ secondary index** | Index dựa trên trường/biểu thức truy vấn | Lọc theo body `id` cần index phù hợp; KV theo key không cần |
-| **Transaction** | Phối hợp mutation nhiều document | Không sửa quy tắc identity; cần khi nghiệp vụ yêu cầu commit đồng bộ |
-| **Reactive API** | Cách thực hiện I/O | Không tự chuyển `body.id` thành key hay giải quyết reference sai |
-| **Bucket/scope/collection** | Không gian lưu trữ và phân quyền | Cùng chuỗi key ở collection khác là document khác |
+| **Document key** | Metadata, unique in collection | Used by KV/Repository `findById`; immutable for an existing document |
+| **CAS** | Metadata for document state | `@Version` enables optimistic locking; not a body `id` field |
+| **TTL / expiry** | Document | Expiration deletes the document by key regardless of body `id` |
+| **Type hint `_class`** | Mapper metadata in JSON body | Helps select entity class; not a Couchbase key |
+| **SQL++ secondary index** | Index over query fields/expressions | Filtering on body `id` needs an index; KV by key does not |
+| **Transactions** | Multi-document mutation coordination | Does not alter identity rules; needed when atomic multi-doc commit is required |
+| **Reactive API** | I/O execution model | Does not turn `body.id` into a key or fix broken references |
+| **Bucket/scope/collection** | Storage namespace and permissions | Same key string in another collection is a different document |
 
-Nếu vừa sửa body `id` vừa sửa các field khác của **cùng một document**, một mutation document có thể ghi chúng nguyên tử. Nhưng nếu muốn đồng thời cập nhật Product và các Order trỏ tới key, đó là nhiều document và phải có thiết kế nhất quán riêng.
+If updating both `body.id` and other fields on the **same document**, a single document mutation writes them atomically. However, updating `Product` and all `Order`s pointing to its key spans multiple documents and requires a dedicated consistency design.
 
-Với SQL++ qua secondary index, dữ liệu truy vấn có thể được quan sát trễ hơn thao tác KV theo key do cơ chế cập nhật index. Nếu vừa ghi document rồi cần nhìn thấy ngay theo `body.id`, đánh giá scan consistency; cách trực tiếp nhất khi đã biết key vẫn là KV theo key.
+With SQL++ via secondary indexes, queried data may lag behind KV writes due to asynchronous index updates. If you write a document and must immediately observe it via `body.id`, evaluate scan consistency; the most direct read when the key is known remains KV by key.
 
-## 11. Những lỗi phổ biến và cách chẩn đoán
+## 11. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Khả năng xảy ra | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| `findById("SKU-ARABICA-250")` trả rỗng | Truyền body `id` thay vì document key | Xem key thực tế trên UI/SDK hoặc `META(p).id` |
-| `p.id` trong SQL++ là MISSING | Body không có trường `id` | Truy vấn `META(p).id`; kiểm tra JSON body |
-| Hai document có `body.id` giống nhau | Body `id` không được cưỡng chế unique | Thiết kế key/uniqueness nghiệp vụ, không chỉ tạo index |
-| Đổi `body.id` nhưng key không đổi | UPDATE chỉ sửa JSON | Đổi key phải tạo document mới và xử lý reference |
-| API trả ID dù body không có `id` | DTO/Jackson lấy ID từ entity metadata | Kiểm tra lớp response, không suy ra từ payload HTTP |
-| `findById` đọc sai dữ liệu hoặc không tìm thấy | Sai collection, scope hoặc bucket | Đối chiếu keyspace và key của lệnh |
-| SQL++ `SELECT p.*` thiếu key | Query chỉ chọn body | Thêm `META(p).id AS documentKey` |
-| Reference Product bị gãy sau migration | Order lưu key cũ nhưng Product đổi key | Kiểm kê và chuyển reference hoặc duy trì alias |
-| Ghi đồng thời bị `OptimisticLockingFailureException` | CAS thay đổi sau khi đọc | Đọc lại, kiểm tra nghiệp vụ và retry có giới hạn |
-| Sự khác biệt giữa độ dài key cho phép | Khác phiên bản/collection và tính theo byte | Kiểm tra tài liệu Server thực tế; chuẩn hóa key ngắn |
-| Truy vấn body `id` chậm | Thiếu index hoặc lựa chọn query không phù hợp | Tạo index đúng workload, dùng `EXPLAIN` |
-| Sau khi thay `@Id` dữ liệu cũ không tìm thấy | Đã đổi cách ứng dụng tính key, chưa migrate | Lập lộ trình tương thích/copy/reference |
+| `findById("SKU-ARABICA-250")` returns empty | Passed body `id` instead of document key | Inspect actual key in UI/SDK or `META(p).id` |
+| `p.id` in SQL++ is MISSING | Body has no `id` field | Query `META(p).id`; inspect JSON body |
+| Two documents have identical `body.id` | Body `id` uniqueness is not enforced | Design key/domain uniqueness, not just an index |
+| Updated `body.id` yet key stayed the same | `UPDATE` only edits JSON | Key changes require creating a new doc and updating references |
+| API returns ID even though body lacks `id` | DTO/Jackson reads ID from entity metadata | Inspect response mapper rather than guessing from HTTP payload |
+| `findById` reads wrong data or misses | Wrong collection, scope, or bucket | Verify keyspace and exact call key |
+| SQL++ `SELECT p.*` omits key | Query only selects body fields | Add `META(p).id AS documentKey` |
+| Product reference breaks after migration | Order holds old key while Product moved keys | Audit and update references or keep aliases |
+| Concurrent writes throw `OptimisticLockingFailureException` | CAS changed after read | Re-read, re-check business rules, bounded retry |
+| Confusion over key length limits | Varies by Server version/collection and measured in bytes | Check target Server docs; keep normalized keys short |
+| Queries on body `id` are slow | Missing index or suboptimal query | Create workload-aligned index, check `EXPLAIN` |
+| Legacy data missing after changing `@Id` logic | Changed app key derivation without migrating | Plan compatibility, copy, and reference updates |
 
-## 12. Thực hành: phân biệt ba định danh của đơn hàng
+## 12. Practice: Distinguishing Three Order Identifiers
 
-**Đề bài:** một hệ thống thương mại điện tử có Order lưu tại `shop.sales.orders`. Người dùng nhìn thấy **mã đơn** `SO-2026-125`, hệ thống thanh toán có **mã giao dịch** `PAY-8821`, còn Couchbase lưu document theo key `order::125`.
+**Prompt:** an e-commerce system stores `Order` in `shop.sales.orders`. Users see the **order code** `SO-2026-125`, the payment gateway has a **transaction reference** `PAY-8821`, while Couchbase stores the document under key `order::125`.
 
-Hãy thiết kế Java entity, JSON, cách đọc theo key, cách tìm theo mã đơn và query phân biệt hai giá trị.
+Design the Java entity, JSON, key-based read, order-code lookup, and a SQL++ query distinguishing the identifiers.
 
-### 12.1. Entity đề xuất
+### 12.1. Proposed Entity
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -640,7 +640,7 @@ public class Order {
             String paymentReference) {
         if (documentKey == null || documentKey.isBlank()
                 || orderCode == null || orderCode.isBlank()) {
-            throw new IllegalArgumentException("Định danh không hợp lệ");
+            throw new IllegalArgumentException("Invalid identifier");
         }
         this.documentKey = documentKey;
         this.orderCode = orderCode;
@@ -654,7 +654,7 @@ public class Order {
 }
 ~~~
 
-Một JSON body minh họa:
+An illustrative JSON body:
 
 ~~~json
 {
@@ -665,9 +665,9 @@ Một JSON body minh họa:
 }
 ~~~
 
-**Document key `order::125` nằm ở metadata và không có trong body ví dụ.** Mã đơn và mã giao dịch là hai trường nghiệp vụ riêng, có thể thay đổi theo chính sách mà không tự đổi document key. Nếu trong thực tế `Order` được khai báo ở package khác ví dụ, `_class` có thể mang tên class khác hoặc được tùy biến.
+**The document key `order::125` lives in metadata and is absent from the sample body.** Order code and payment reference are separate business fields that can change per business policy without altering the document key. If `Order` lives in a different package in practice, `_class` may hold that class name or be customized.
 
-### 12.2. Hai đường đọc
+### 12.2. Two Read Paths
 
 ~~~java
 import java.util.List;
@@ -680,14 +680,14 @@ public interface OrderRepository extends CouchbaseRepository<Order, String> {
 
 ~~~java
 Order order = orderRepository.findById("order::125")
-    .orElseThrow();  // KV theo document key
+    .orElseThrow();  // KV by document key
 
 List<Order> byBusinessCode =
     orderRepository.findByOrderCode("SO-2026-125");
-// Query theo field JSON order_code, cần index phù hợp.
+// Query by JSON field order_code; requires an appropriate index.
 ~~~
 
-### 12.3. SQL++ phân biệt key và mã đơn
+### 12.3. SQL++ Distinguishing Key and Order Code
 
 ~~~sql
 SELECT META(o).id AS documentKey,
@@ -697,48 +697,48 @@ FROM `shop`.`sales`.`orders` AS o
 USE KEYS "order::125";
 ~~~
 
-Index cho nhu cầu tìm theo mã đơn:
+Index for lookups by order code:
 
 ~~~sql
 CREATE INDEX ix_orders_code
 ON `shop`.`sales`.`orders`(order_code);
 ~~~
 
-Chỉ mục này hỗ trợ truy vấn theo `order_code` khi phù hợp với optimizer; nó không tự bảo đảm một mã đơn là duy nhất. Nếu mã đơn bắt buộc duy nhất, hệ thống phải thiết kế ràng buộc ở tầng phát sinh định danh/quy trình ghi.
+This index supports `order_code` queries when chosen by the optimizer; it does not enforce uniqueness of an order code. If order codes must be unique, enforce constraints in the identifier generator or write workflow.
 
-### 12.4. Câu hỏi tự kiểm tra
+### 12.4. Self-Check Questions
 
-1. **Nếu JSON body không có field `id`, document có hợp lệ không?** Có. Key tồn tại độc lập ở metadata.
-2. **`@Id private String documentKey` có bắt buộc tạo field `documentKey` trong JSON?** Không; nó gắn với document key.
-3. **`findById("SO-2026-125")` có tự tìm theo `order_code` không?** Không; đối số là Couchbase key.
-4. **`META(o).id` và `o.id` có giống nhau không?** Không mặc định. Một cái lấy key, một cái lấy field JSON nếu có.
-5. **Khi sửa `o.id` bằng SQL++, key của document có đổi không?** Không.
-6. **Hai document có cùng `body.id` có tự bị Couchbase từ chối không?** Không, miễn chúng dùng key khác trong cùng collection.
-7. **`@Version` liên hệ với body `id` thế nào?** `@Version` ánh xạ CAS metadata và phục vụ chống ghi đè đồng thời; không xác định danh tính.
-8. **Làm sao lấy key để xuất dữ liệu từ SQL++?** Chọn `META(alias).id AS documentKey`.
-9. **Tại sao khi đọc không thấy key trong JSON?** Vì API có thể chỉ trả body; key thuộc metadata/lời gọi KV.
-10. **Dùng reactive repository có làm thay đổi ID storage không?** Không; nó thay giao diện I/O, không thay quy tắc ánh xạ key.
+1. **If a JSON body has no `id` field, is the document valid?** Yes. The key exists independently in metadata.
+2. **Does `@Id private String documentKey` force creating a `documentKey` field in JSON?** No; it binds to the document key.
+3. **Does `findById("SO-2026-125")` automatically search `order_code`?** No; the argument is the Couchbase key.
+4. **Are `META(o).id` and `o.id` the same?** Not by default. One reads the key; the other reads a JSON field if present.
+5. **When updating `o.id` with SQL++, does the document's key change?** No.
+6. **Will Couchbase automatically reject two documents with the same `body.id`?** No, as long as they have different keys in the same collection.
+7. **How does `@Version` relate to `body.id`?** `@Version` maps CAS metadata for optimistic concurrency control; it does not define identity.
+8. **How do you include keys when exporting data from SQL++?** Select `META(alias).id AS documentKey`.
+9. **Why might a JSON payload not show the key when read?** Because the API may return only the body; the key belongs to metadata/KV calls.
+10. **Does using a reactive repository change ID storage?** No; it changes the I/O interface, not key-mapping rules.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-- [ ] Phân biệt document key, thuộc tính Java `@Id`, field JSON `id`, mã nghiệp vụ và CAS.
-- [ ] Kiểm tra bucket/scope/collection trước khi kết luận một key có tồn tại hay không.
-- [ ] Chọn khóa ngắn, ổn định, không nhúng dữ liệu nhạy cảm; xác nhận giới hạn byte theo phiên bản Server.
-- [ ] Dùng `@Id` đúng package Spring Data và quy định rõ quy tắc sinh key.
-- [ ] Chỉ lưu field JSON `id` khi có mục đích; tránh sao chép key không cần thiết.
-- [ ] Dùng `findById`/KV theo key; dùng SQL++/index khi truy vấn một field trong body.
-- [ ] Trong SQL++, phân biệt `META(p).id` với `p.id`; kiểm tra `MISSING` và `NULL`.
-- [ ] Xử lý tham chiếu và lookup theo đúng key, không nhầm mã bên ngoài.
-- [ ] Khi đổi key, có kế hoạch tạo document mới, chuyển reference, idempotency và cleanup.
-- [ ] Đo p95/latency và index consistency ở đường query body ID.
-- [ ] Kiểm thử round-trip từ entity sang document thực, đọc bằng SDK, repository và SQL++.
+- [ ] Distinguish document key, Java `@Id` property, JSON `id` field, business codes, and CAS.
+- [ ] Verify bucket/scope/collection before concluding whether a key exists.
+- [ ] Choose short, stable keys free of sensitive data; confirm byte limits for your Server version.
+- [ ] Import `@Id` from the right Spring Data package and specify explicit key generation rules.
+- [ ] Store a JSON `id` field only intentionally; avoid unnecessary key duplication.
+- [ ] Use `findById`/KV by key; use SQL++/indexes when querying a body field.
+- [ ] In SQL++, distinguish `META(p).id` from `p.id`; handle `MISSING` and `NULL`.
+- [ ] Store and resolve references using actual keys, not external codes by mistake.
+- [ ] When changing keys, plan new document creation, reference updates, idempotency, and cleanup.
+- [ ] Measure p95 latency and index consistency on body-ID query paths.
+- [ ] Run round-trip tests from entity to real document, reading via SDK, repository, and SQL++.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase Server — Data: Items, Keys, and Values](https://docs.couchbase.com/server/current/learn/data/data.html): định danh key–value, phạm vi collection, giới hạn key theo phiên bản và metadata.
-- [Couchbase Server — SQL++ META()](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/metafun.html): `META().id`, CAS và các thuộc tính metadata.
-- [Couchbase Server — SQL++ USE KEYS](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/hints.html): chọn document theo key đã biết.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Document`, mapping giữa Java và JSON.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV theo ID và SQL++ khi truy vấn bằng thuộc tính.
-- [Spring Data Couchbase — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): tạo document key tường minh.
-- [Spring Data Couchbase — Query Methods and Reserved Names](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): ý nghĩa dành riêng của `findById` và các phương thức theo ID.
+- [Couchbase Server — Data: Items, Keys, and Values](https://docs.couchbase.com/server/current/learn/data/data.html): key–value identity, collection scope, key limits by version, and metadata.
+- [Couchbase Server — SQL++ META()](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/metafun.html): `META().id`, CAS, and metadata properties.
+- [Couchbase Server — SQL++ USE KEYS](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/hints.html): selecting documents by known keys.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Document`, and mapping between Java and JSON.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV by ID and SQL++ for property queries.
+- [Spring Data Couchbase — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): explicit document key generation.
+- [Spring Data Couchbase — Query Methods and Reserved Names](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html): reserved semantics of `findById` and ID-based methods.

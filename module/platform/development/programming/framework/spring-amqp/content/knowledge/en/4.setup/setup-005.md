@@ -1,20 +1,20 @@
-# Tạo exchange, queue và binding tối thiểu bằng Spring bean
+# Creating a Minimal Exchange, Queue, and Binding Using Spring Beans
 
-Trong Spring AMQP, trước khi gửi message bằng `RabbitTemplate` hay nhận message bằng `@RabbitListener`, ứng dụng cần một **topology** trên RabbitMQ: exchange để nhận message từ publisher, queue để giữ message chờ consumer và binding để nối exchange với queue. Spring cho phép mô tả cả ba thành phần bằng các phương thức `@Bean`, giúp cấu hình định tuyến nằm cùng mã nguồn ứng dụng và có thể được khai báo lên broker lúc kết nối.
+In Spring AMQP, before sending messages with `RabbitTemplate` or receiving messages with `@RabbitListener`, the application needs a **topology** on RabbitMQ: an exchange to receive messages from publishers, a queue to hold messages waiting for consumers, and a binding to connect the exchange to the queue. Spring lets you describe all three components using `@Bean` methods, keeping routing configuration alongside application source code so it can be declared on the broker upon connection.
 
-Bài này thuộc phần **Khởi tạo** của `SPRING_AMQP`. Chúng ta sẽ cấu hình một `DirectExchange`, một `Queue` và một `Binding` đủ để gửi sự kiện `order.created` từ publisher đến consumer. Từ cấu hình nền tảng này có thể mở rộng sang publisher confirm, consumer acknowledgement, retry, dead-letter, giao dịch và giám sát hệ thống.
+This lesson belongs to the **Setup** section of `SPRING_AMQP`. We will configure a `DirectExchange`, a `Queue`, and a `Binding` sufficient to send an `order.created` event from publisher to consumer. From this foundational configuration, you can expand to publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions, and system monitoring.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích đúng vai trò của **exchange**, **queue**, **binding** và **routing key**.
-- Khai báo một topology RabbitMQ tối thiểu bằng ba Spring bean `DirectExchange`, `Queue`, `Binding`.
-- Hiểu khi nào Spring AMQP thực sự tạo các đối tượng tương ứng trên RabbitMQ.
-- Dùng `RabbitTemplate` và `@RabbitListener` để kiểm tra message đi qua binding vừa tạo.
-- Nhận biết các lỗi cấu hình ban đầu như sai routing key, broker chưa chạy và khai báo trùng tên nhưng khác thuộc tính.
+- Explain the exact roles of **exchange**, **queue**, **binding**, and **routing key**.
+- Declare a minimal RabbitMQ topology using three Spring beans: `DirectExchange`, `Queue`, and `Binding`.
+- Understand when Spring AMQP actually creates the corresponding objects on RabbitMQ.
+- Use `RabbitTemplate` and `@RabbitListener` to verify a message flowing through the newly created binding.
+- Recognize initial configuration errors such as wrong routing key, broker not running, and re-declaring the same name with different properties.
 
-Điều kiện: một ứng dụng Spring Boot đã kết nối được RabbitMQ, Java và dependency `spring-boot-starter-amqp` tương thích với phiên bản Spring Boot của dự án. Ví dụ khai báo Maven:
+Prerequisites: a Spring Boot application already connected to RabbitMQ, Java, and the `spring-boot-starter-amqp` dependency compatible with your project's Spring Boot version. Maven declaration example:
 
 ```xml
 <dependency>
@@ -23,7 +23,7 @@ Sau bài học, bạn có thể:
 </dependency>
 ```
 
-Nếu Spring Boot project sử dụng dependency management/BOM, thông thường không cần ghi riêng phiên bản của starter. RabbitMQ cần có service đang chạy và cho phép ứng dụng kết nối. Ví dụ cấu hình kết nối cho RabbitMQ chạy trên cùng máy phát triển:
+If the Spring Boot project uses dependency management/BOM, you normally do not need to specify a separate version for the starter. RabbitMQ must have its service running and allow the application to connect. Example connection configuration for RabbitMQ running on the same development machine:
 
 ```yaml
 # src/main/resources/application.yml
@@ -35,19 +35,19 @@ spring:
     password: guest
 ```
 
-Tài khoản `guest` mặc định của RabbitMQ thường chỉ được phép kết nối qua loopback; ví dụ này dành cho môi trường phát triển cục bộ. Khi ứng dụng và RabbitMQ chạy trong các container khác nhau, địa chỉ broker cần là tên host/service có thể truy cập được từ container ứng dụng, không mặc định là `localhost`.
+RabbitMQ's default `guest` account is typically only permitted to connect over loopback; this example is for a local development environment. When the application and RabbitMQ run in different containers, the broker address must be a host/service name reachable from the application container, not `localhost` by default.
 
-## 2. Exchange, queue và binding kết hợp như thế nào?
+## 2. How Do Exchange, Queue, and Binding Work Together?
 
-Giả sử dịch vụ phát sự kiện đặt hàng cần gửi message vào queue dành cho bộ xử lý đơn hàng:
+Suppose an order-event publishing service needs to send a message into a queue for the order processor:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 |---|---|---|
-| Exchange | `orders.events` | Nhận message do publisher gửi; quyết định định tuyến đến queue nào. |
-| Loại exchange | `direct` | Đối chiếu routing key của message với binding key theo nguyên tắc khớp chính xác. |
-| Queue | `orders.created.q` | Lưu các message được định tuyến đến để consumer lấy và xử lý. |
-| Binding key | `order.created` | Điều kiện nối `orders.events` với `orders.created.q`. |
-| Routing key của lần publish | `order.created` | Nhãn publisher gửi kèm message để direct exchange đối chiếu với binding key. |
+| Exchange | `orders.events` | Receives messages sent by publishers; decides which queues to route to. |
+| Exchange type | `direct` | Matches a message's routing key against binding keys using exact matching. |
+| Queue | `orders.created.q` | Stores routed messages for consumers to fetch and process. |
+| Binding key | `order.created` | Condition connecting `orders.events` with `orders.created.q`. |
+| Publish routing key | `order.created` | Label attached by the publisher for the direct exchange to match against binding keys. |
 
 ```mermaid
 flowchart LR
@@ -56,13 +56,13 @@ flowchart LR
     Q --> C["Consumer<br/>@RabbitListener"]
 ```
 
-**Điểm cốt lõi:** publisher gửi đến **exchange** với **routing key**, không gửi tên queue vào hàm gửi trong ví dụ này. Exchange căn cứ vào các binding đang tồn tại để xác định queue nhận. Với `DirectExchange`, routing key `order.created` khớp binding key `order.created`; nếu gửi `order.cancelled` nhưng chưa có binding phù hợp, message sẽ không đi vào queue trên.
+**Core point:** the publisher sends to an **exchange** with a **routing key**, not by passing a queue name into the send call in this example. The exchange relies on existing bindings to determine destination queues. With `DirectExchange`, routing key `order.created` matches binding key `order.created`; if you send `order.cancelled` without a matching binding, the message will not enter the queue above.
 
-Một exchange có thể có nhiều binding và nhiều queue. Một queue cũng có thể nhận message từ nhiều exchange/binding khác nhau. Ví dụ này chủ ý bắt đầu bằng mô hình **một exchange – một binding – một queue** để dễ quan sát.
+One exchange can have multiple bindings and multiple queues. One queue can also receive messages from multiple exchanges/bindings. This example intentionally starts with a **one exchange – one binding – one queue** model for clarity.
 
-## 3. Khai báo topology bằng ba Spring bean
+## 3. Declaring Topology with Three Spring Beans
 
-Đặt lớp cấu hình dưới package được Spring Boot quét, ví dụ `com.example.orders.messaging.RabbitTopologyConfig`:
+Place the configuration class under a package scanned by Spring Boot, for example `com.example.orders.messaging.RabbitTopologyConfig`:
 
 ```java
 package com.example.orders.messaging;
@@ -81,19 +81,19 @@ public class RabbitTopologyConfig {
     public static final String QUEUE = "orders.created.q";
     public static final String ROUTING_KEY = "order.created";
 
-    // 1. Exchange nhận message do publisher phát.
+    // 1. Exchange that receives messages published by publishers.
     @Bean
     public DirectExchange ordersExchange() {
         return new DirectExchange(EXCHANGE, true, false);
     }
 
-    // 2. Queue giữ message chờ consumer xử lý.
+    // 2. Queue that holds messages waiting for consumers to process.
     @Bean
     public Queue ordersQueue() {
         return new Queue(QUEUE, true);
     }
 
-    // 3. Binding nối queue với exchange theo routing key.
+    // 3. Binding that connects the queue to the exchange by routing key.
     @Bean
     public Binding ordersCreatedBinding(
             Queue ordersQueue,
@@ -106,19 +106,19 @@ public class RabbitTopologyConfig {
 }
 ```
 
-**Đọc lần lượt từng bean:**
+**Reading each bean in turn:**
 
-1. `new DirectExchange(EXCHANGE, true, false)` tạo định nghĩa direct exchange tên `orders.events`. `true` là **durable** và `false` là **autoDelete**. Exchange durable được lưu trong cấu hình broker qua lần khởi động lại (trong điều kiện broker có dữ liệu cấu hình được duy trì).
-2. `new Queue(QUEUE, true)` tạo định nghĩa queue `orders.created.q` với `durable=true`. Constructor hai tham số dùng các giá trị mặc định tương ứng `exclusive=false` và `autoDelete=false`.
-3. Phương thức `ordersCreatedBinding(...)` nhận hai bean ở trên thông qua dependency injection. `BindingBuilder.bind(queue).to(exchange).with(ROUTING_KEY)` định nghĩa quan hệ định tuyến với binding key `order.created`.
+1. `new DirectExchange(EXCHANGE, true, false)` creates a direct exchange definition named `orders.events`. `true` is **durable** and `false` is **autoDelete**. A durable exchange is saved in broker configuration across restarts (assuming broker configuration data is persisted).
+2. `new Queue(QUEUE, true)` creates a queue definition `orders.created.q` with `durable=true`. The two-argument constructor uses the corresponding defaults `exclusive=false` and `autoDelete=false`.
+3. The `ordersCreatedBinding(...)` method receives the two beans above via dependency injection. `BindingBuilder.bind(queue).to(exchange).with(ROUTING_KEY)` defines the routing relationship with binding key `order.created`.
 
-Vì có ba `@Bean`, Spring quản lý ba **đối tượng mô tả topology** trong `ApplicationContext`. Các phương thức này không phải là lệnh gửi message. Bean `Binding` cũng không chứa message; nó chỉ nói với broker cách đưa message từ exchange tới queue.
+Because there are three `@Bean` methods, Spring manages three **topology-describing objects** in the `ApplicationContext`. These methods are not message-sending commands. The `Binding` bean does not hold messages either; it only tells the broker how to route messages from the exchange to the queue.
 
-Các tên `EXCHANGE`, `QUEUE`, `ROUTING_KEY` là các hằng dùng chung, giúp tránh sai chính tả giữa nơi khai báo, nơi publish và nơi consume. Khi ứng dụng có nhiều bean cùng kiểu `Queue` hoặc `DirectExchange`, hãy dùng `@Qualifier("ordersQueue")`/`@Qualifier("ordersExchange")` trên tham số method để tiêm đúng bean, tránh tình trạng lựa chọn không rõ ràng.
+The constants `EXCHANGE`, `QUEUE`, and `ROUTING_KEY` are shared across declaration, publishing, and consumption to prevent typos. When an application has multiple beans of type `Queue` or `DirectExchange`, use `@Qualifier("ordersQueue")`/`@Qualifier("ordersExchange")` on method parameters to inject the exact bean and avoid ambiguity.
 
-### Cùng một topology bằng builder
+### Same topology using builders
 
-Bạn cũng có thể viết hai bean đầu bằng API builder:
+You can also write the first two beans using the builder API:
 
 ```java
 @Bean
@@ -134,34 +134,34 @@ public Queue ordersQueue() {
 }
 ```
 
-Đoạn builder là **cách viết thay thế**, không được đặt thêm song song với hai `@Bean` cùng tên trong cùng lớp cấu hình. Nếu dùng builder, import `org.springframework.amqp.core.ExchangeBuilder` và `org.springframework.amqp.core.QueueBuilder`. Cả hai cách đều mô tả cùng cấu trúc tối thiểu; builder tiện khi cần mở rộng các thuộc tính hoặc arguments của queue.
+The builder snippet is an **alternative syntax**, and must not be placed alongside two `@Bean` methods with the same names in the same configuration class. If using builders, import `org.springframework.amqp.core.ExchangeBuilder` and `org.springframework.amqp.core.QueueBuilder`. Both approaches describe the same minimal structure; builders are convenient when you need to extend queue properties or arguments.
 
-## 4. Ai khai báo các bean này lên RabbitMQ?
+## 4. Who Declares These Beans on RabbitMQ?
 
-Điểm thường gây nhầm lẫn là **Spring bean trong bộ nhớ ứng dụng chưa tự động đồng nghĩa với queue/exchange đã tồn tại trên broker**. Spring AMQP có thành phần `RabbitAdmin` (`AmqpAdmin`) dùng kết nối RabbitMQ để thực hiện các lệnh khai báo topology.
+A common point of confusion is that **Spring beans in application memory do not automatically mean the queue/exchange already exists on the broker**. Spring AMQP provides `RabbitAdmin` (`AmqpAdmin`), which uses the RabbitMQ connection to issue topology declaration commands.
 
-Trong ứng dụng Spring Boot sử dụng starter AMQP và auto-configuration mặc định, Boot thường tạo `RabbitAdmin` tự động (khi chức năng dynamic declaration được bật). `RabbitAdmin` tìm các bean kiểu `Queue`, `Exchange` và `Binding` trong context rồi khai báo chúng với broker khi kết nối được thiết lập. Khi kết nối được khôi phục, cơ chế khai báo tự động có thể giúp xác lập lại topology nếu cần.
+In a Spring Boot application using the AMQP starter and default auto-configuration, Boot usually creates `RabbitAdmin` automatically (when dynamic declaration is enabled). `RabbitAdmin` looks for `Queue`, `Exchange`, and `Binding` beans in the context and declares them on the broker when a connection is established. When the connection recovers, the automatic declaration mechanism can help re-establish topology if needed.
 
 ```mermaid
 sequenceDiagram
     participant App as Spring ApplicationContext
     participant Admin as RabbitAdmin
     participant Broker as RabbitMQ
-    App->>App: Tạo Queue, DirectExchange, Binding beans
-    App->>Admin: Các bean topology có trong context
+    App->>App: Create Queue, DirectExchange, Binding beans
+    App->>Admin: Topology beans available in context
     Admin->>Broker: exchange.declare(orders.events)
     Admin->>Broker: queue.declare(orders.created.q)
     Admin->>Broker: queue.bind(order.created)
-    Broker-->>Admin: Khai báo thành công
+    Broker-->>Admin: Declaration succeeded
 ```
 
-Trong môi trường không dùng Spring Boot auto-configuration, bạn có thể cần cấu hình `RabbitAdmin` và `ConnectionFactory` thủ công. Khi dùng Spring Boot nhưng tắt `spring.rabbitmq.dynamic`, không nên kỳ vọng các bean topology được tự khai báo bằng cơ chế mặc định. Cũng lưu ý việc khởi tạo kết nối có thể diễn ra khi listener bắt đầu, khi `RabbitTemplate` gửi message hoặc qua tác vụ AMQP khác; **việc khai báo trên broker phụ thuộc vào kết nối và thành phần quản trị**, không đơn thuần vào thời điểm tạo bean Java.
+In environments without Spring Boot auto-configuration, you may need to configure `RabbitAdmin` and `ConnectionFactory` manually. When using Spring Boot with `spring.rabbitmq.dynamic` disabled, do not expect topology beans to be auto-declared by the default mechanism. Also note that connection initialization may occur when a listener starts, when `RabbitTemplate` sends a message, or via another AMQP operation; **broker declaration depends on the connection and admin component**, not simply when Java beans are instantiated.
 
-Lệnh `declare` có tính chất thích hợp cho khởi tạo lặp lại nếu broker đã tồn tại đối tượng **cùng tên và cùng thuộc tính**. Ngược lại, nếu queue `orders.created.q` đã tồn tại với `durable=false` nhưng ứng dụng khai báo `durable=true`, RabbitMQ có thể từ chối bằng lỗi `PRECONDITION_FAILED` vì khai báo không tương đương. Thay đổi thuộc tính của queue đang tồn tại không phải thao tác chỉnh sửa tùy ý bằng cách sửa constructor Java; cần quản lý migration/topology một cách có chủ đích.
+The `declare` command is idempotent for repeated initialization if the broker already has an object with the **same name and same properties**. Conversely, if queue `orders.created.q` already exists with `durable=false` while the application declares `durable=true`, RabbitMQ may reject it with a `PRECONDITION_FAILED` error because the declaration is inequivalent. Changing properties of an existing queue is not something you do arbitrarily by editing a Java constructor; migrations/topology changes must be managed intentionally.
 
-## 5. Kiểm tra tuyến gửi/nhận bằng RabbitTemplate và @RabbitListener
+## 5. Testing the Send/Receive Route with RabbitTemplate and @RabbitListener
 
-Sau khi topology tồn tại trên broker, publisher gửi message đến `orders.events` với routing key `order.created`. Ví dụ sau dùng API Spring AMQP hiện có trong starter:
+Once the topology exists on the broker, the publisher sends a message to `orders.events` with routing key `order.created`. The following example uses Spring AMQP APIs included in the starter:
 
 ```java
 package com.example.orders.messaging;
@@ -190,9 +190,9 @@ public class DemoOrderPublisher implements ApplicationRunner {
 }
 ```
 
-Vì sử dụng `ApplicationRunner`, đoạn minh họa gửi một message **mỗi lần khởi động ứng dụng**. Trong ứng dụng thật, hãy thay hành vi này bằng phương thức phát sự kiện khi nghiệp vụ thực sự xảy ra, tránh phát lại sự kiện mẫu mỗi lần deploy.
+Because it uses `ApplicationRunner`, this demo sends one message **every time the application starts**. In real applications, replace this behavior with a method that publishes events when business actions actually occur, avoiding re-emitting sample events on every deploy.
 
-Consumer chỉ cần biết tên **queue** để lắng nghe:
+The consumer only needs to know the **queue** name to listen to:
 
 ```java
 package com.example.orders.messaging;
@@ -210,30 +210,30 @@ public class DemoOrderConsumer {
 }
 ```
 
-`@RabbitListener` đăng ký một listener container để nhận message từ `orders.created.q`. Với ứng dụng Spring Boot có hỗ trợ listener AMQP tự động, ví dụ trên có thể dùng trực tiếp; khi cấu hình Spring Framework thủ công, cần bật xử lý listener bằng `@EnableRabbit` cùng listener container factory phù hợp. Mặc định Spring AMQP thường sử dụng cơ chế tự ACK qua listener container sau khi phương thức xử lý thành công; đây là một chủ đề riêng với `AcknowledgeMode.AUTO`, `MANUAL` và `NONE`.
+`@RabbitListener` registers a listener container to receive messages from `orders.created.q`. In a Spring Boot application with automatic AMQP listener support, this example can be used directly; in manual Spring Framework setups, enable listener processing with `@EnableRabbit` and an appropriate listener container factory. By default, Spring AMQP typically auto-ACKs through the listener container after the handler method succeeds; this is a separate topic covering `AcknowledgeMode.AUTO`, `MANUAL`, and `NONE`.
 
-**Đường đi trong lần chạy mẫu:**
+**Flow during a sample run:**
 
-1. Spring tạo ba bean topology, sau đó `RabbitAdmin` khai báo chúng trên RabbitMQ khi có kết nối.
-2. `DemoOrderPublisher` dùng `RabbitTemplate.convertAndSend(...)` phát payload đến exchange `orders.events` với routing key `order.created`.
-3. Direct exchange thấy binding key trùng routing key, chuyển message đến `orders.created.q`.
-4. `DemoOrderConsumer` nhận payload từ queue và in dòng `Received order event: ...`.
+1. Spring creates the three topology beans, and `RabbitAdmin` declares them on RabbitMQ once connected.
+2. `DemoOrderPublisher` uses `RabbitTemplate.convertAndSend(...)` to publish the payload to exchange `orders.events` with routing key `order.created`.
+3. The direct exchange matches the routing key against the binding key and forwards the message to `orders.created.q`.
+4. `DemoOrderConsumer` receives the payload from the queue and prints `Received order event: ...`.
 
-Nếu consumer chưa chạy nhưng queue vẫn tồn tại, message có thể ở trạng thái **ready** để một consumer khác nhận sau đó. Điều đó khác với trường hợp **không có binding phù hợp**: khi ấy message chưa hề được đưa vào queue cần nhận.
+If no consumer is running while the queue exists, the message can remain in the **ready** state for another consumer to pick up later. That differs from **having no matching binding**: in that case, the message never enters the target queue at all.
 
-## 6. Tự xác minh topology trong RabbitMQ
+## 6. Verifying Topology Yourself in RabbitMQ
 
-Sau khi chạy ứng dụng, mở RabbitMQ Management UI (thông thường tại `http://localhost:15672` nếu đã bật management plugin và mở cổng), rồi kiểm tra:
+After running the application, open the RabbitMQ Management UI (typically at `http://localhost:15672` if the management plugin is enabled and the port is exposed), and verify:
 
-| Nơi quan sát | Kỳ vọng |
+| Where to check | Expected |
 |---|---|
-| **Exchanges** | Có `orders.events`, type `direct`, durable. |
-| **Queues and Streams** | Có `orders.created.q`, durable. |
-| **Bindings** của `orders.events` | Có binding đến `orders.created.q` với routing key `order.created`. |
-| **Queue metrics** | `Ready` có thể tăng khi chưa có consumer; `Deliver/Get`/ack thay đổi khi consumer hoạt động. |
-| **Log consumer** | Xuất hiện payload có `eventId` và `orderId` từ message mẫu. |
+| **Exchanges** | `orders.events` exists, type `direct`, durable. |
+| **Queues and Streams** | `orders.created.q` exists, durable. |
+| **Bindings** of `orders.events` | Binding to `orders.created.q` with routing key `order.created`. |
+| **Queue metrics** | `Ready` may rise when no consumer is active; `Deliver/Get`/ack change when a consumer runs. |
+| **Consumer logs** | Payload containing `eventId` and `orderId` from the sample message appears. |
 
-Nếu có công cụ `rabbitmqctl` trên môi trường broker, bạn cũng có thể quan sát danh sách bằng các lệnh tương ứng (cần đúng virtual host và quyền truy cập):
+If the `rabbitmqctl` tool is available in the broker environment, you can also inspect the lists with these commands (using the right virtual host and permissions):
 
 ```bash
 rabbitmqctl list_exchanges name type durable
@@ -241,11 +241,11 @@ rabbitmqctl list_queues name durable messages_ready messages_unacknowledged
 rabbitmqctl list_bindings source_name destination_name routing_key
 ```
 
-Không thấy dữ liệu trong queue sau khi chạy **chưa chắc là lỗi**: consumer có thể đã nhận và ACK message rất nhanh. Dựa đồng thời vào exchange, binding, log consumer và các chỉ số giao nhận để xác minh kết quả.
+Seeing no messages in the queue after running **is not necessarily an error**: the consumer may have received and ACKed the message very quickly. Rely on exchanges, bindings, consumer logs, and delivery/ack metrics together to verify the outcome.
 
-### Một phép thử định tuyến quan trọng
+### An important routing test
 
-Thay giá trị routing key ở **lần publish** bằng `order.cancelled` nhưng giữ nguyên binding `order.created`:
+Change the routing key on the **publish call** to `order.cancelled` while keeping the binding as `order.created`:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -254,35 +254,35 @@ rabbitTemplate.convertAndSend(
         "test-unmatched-routing-key");
 ```
 
-Với direct exchange hiện tại, message không khớp binding và không đi tới `orders.created.q`. Nếu không bật `mandatory`/publisher returns và exchange không có alternate exchange thích hợp, một message không định tuyến được có thể bị broker loại bỏ. Trong hệ thống thực, nên theo dõi trường hợp unroutable bằng publisher returns và kết hợp publisher confirm để biết broker đã tiếp nhận lần publish; hai tín hiệu này độc lập với consumer acknowledgement.
+With the current direct exchange, the message does not match the binding and will not reach `orders.created.q`. Without `mandatory`/publisher returns enabled and without an appropriate alternate exchange on the exchange, an unroutable message may be dropped by the broker. In production systems, track unroutable cases via publisher returns and combine with publisher confirms to know the broker accepted the publish; these two signals are independent of consumer acknowledgements.
 
-## 7. Lỗi thường gặp khi tạo topology
+## 7. Common Errors When Creating Topology
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra hoặc khắc phục |
+| Symptom | Possible cause | How to check or fix |
 |---|---|---|
-| Không thấy exchange/queue trên Management UI | Ứng dụng chưa kết nối, `RabbitAdmin` không được tạo, tự khai báo bị tắt hoặc xem sai virtual host | Kiểm tra kết nối, cấu hình auto-configuration, `spring.rabbitmq.dynamic` và vhost đang xem. |
-| Publish thành công ở phía ứng dụng nhưng consumer không nhận | Routing key sai; binding không tồn tại; message bị đưa sang queue khác; consumer trỏ sai queue | Kiểm tra chính xác exchange, binding key, routing key và `@RabbitListener(queues = ...)`. |
-| `PRECONDITION_FAILED` khi startup | Đối tượng cùng tên đã tồn tại với thuộc tính khác (durable, auto-delete, arguments...) | Đối chiếu thuộc tính hiện có trên broker; điều chỉnh topology/migration có kiểm soát. |
-| `NOT_FOUND - no exchange` | Publisher gửi vào exchange chưa được khai báo hoặc sai tên/vhost | Kiểm tra `RabbitAdmin`, thứ tự khởi tạo/kết nối và tên exchange. |
-| Lỗi kết nối hoặc `ACCESS_REFUSED` | Sai host, port, tài khoản, vhost hoặc quyền declare/write/read | Kiểm tra thông số RabbitMQ và quyền tài khoản dùng cho ứng dụng. |
-| Không tiêm được bean vào phương thức tạo binding | Có nhiều bean `Queue`/`DirectExchange` cùng kiểu gây ambiguity | Dùng `@Qualifier` với đúng tên bean cần liên kết. |
-| Sau khi consumer nhận, queue luôn có `Ready=0` | Consumer xử lý rất nhanh | Xem log consumer và các chỉ số delivery/ack, thử tạm dừng consumer để kiểm tra ready. |
+| Exchange/queue not visible in Management UI | App has not connected yet, `RabbitAdmin` was not created, auto-declare is disabled, or viewing wrong virtual host | Check connection, auto-configuration settings, `spring.rabbitmq.dynamic`, and active vhost. |
+| Publish succeeds on app side but consumer does not receive | Wrong routing key; missing binding; message routed to another queue; consumer points to wrong queue | Check exact exchange, binding key, routing key, and `@RabbitListener(queues = ...)`. |
+| `PRECONDITION_FAILED` on startup | An object with the same name already exists with different properties (durable, auto-delete, arguments...) | Compare with existing broker properties; manage topology changes/migrations carefully. |
+| `NOT_FOUND - no exchange` | Publisher sent to an undeclared exchange or wrong name/vhost | Check `RabbitAdmin`, initialization/connection order, and exchange name. |
+| Connection error or `ACCESS_REFUSED` | Wrong host, port, credentials, vhost, or missing declare/write/read permissions | Check RabbitMQ connection parameters and application user permissions. |
+| Cannot inject beans into binding method | Multiple `Queue`/`DirectExchange` beans of the same type cause ambiguity | Use `@Qualifier` with the exact bean names to bind. |
+| After consumer receives, queue always shows `Ready=0` | Consumer processes very fast | Check consumer logs and delivery/ack rates, or temporarily stop the consumer to observe ready count. |
 
-Đừng xử lý lỗi khai báo bằng cách xóa queue dữ liệu thật tùy tiện: xóa queue cũng xóa những message còn lưu trong queue. Với môi trường dùng chung hoặc production, thay đổi topology cần quy trình triển khai và chuyển đổi dữ liệu an toàn.
+Do not fix declaration errors by arbitrarily deleting real queues: deleting a queue also deletes messages still stored in it. In shared or production environments, topology changes require controlled deployment and safe data-migration procedures.
 
-## 8. Bài tập mở rộng và tự kiểm tra
+## 8. Extension Exercises and Self-Check
 
-**Bài tập 1 — thay đổi routing key.** Tạo một message có routing key `order.cancelled`. Giải thích vì sao queue `orders.created.q` không nhận message đó khi chỉ có binding key `order.created`. Sau đó thêm một binding `order.cancelled` đến cùng queue (giữ nguyên exchange/queue) và kiểm tra hành vi mới.
+**Exercise 1 — changing the routing key.** Send a message with routing key `order.cancelled`. Explain why queue `orders.created.q` does not receive that message when only binding key `order.created` exists. Then add an `order.cancelled` binding to the same queue (keeping the exchange/queue) and verify the new behavior.
 
-**Bài tập 2 — nhiều queue.** Tạo queue `orders.audit.q`, thêm binding với cùng exchange và binding key `order.created`. Dự đoán số queue nhận message khi publisher gửi một message `order.created`: **hai queue** có binding khớp đều nhận một bản sao message từ exchange; nếu sau đó nhiều consumer cùng đọc **một queue**, các consumer đó cùng chia sẻ các delivery của queue ấy, không phải mỗi consumer đều nhận bản sao riêng.
+**Exercise 2 — multiple queues.** Create queue `orders.audit.q` and add a binding to the same exchange with binding key `order.created`. Predict how many queues receive a message when the publisher sends one `order.created` message: **both queues** with matching bindings receive a copy of the message from the exchange; if multiple consumers then read from **a single queue**, those consumers share deliveries from that queue rather than each consumer receiving its own copy.
 
-**Bài tập 3 — bền vững.** Kiểm tra `durable=true` của exchange/queue. Giải thích vì sao chỉ bật durable vẫn chưa đủ để bảo đảm một message sống qua mọi lần broker restart: còn phụ thuộc vào delivery mode/persistence của message, loại queue và cơ chế lưu trữ của broker.
+**Exercise 3 — durability.** Inspect `durable=true` on the exchange/queue. Explain why enabling durable alone is not enough to guarantee a message survives every broker restart: it also depends on the message's delivery mode/persistence, queue type, and the broker's storage mechanism.
 
-**Câu hỏi ôn tập:**
+**Review questions:**
 
-1. **`@Bean Queue` có phải nơi lưu message trong JVM không?** Không. Bean `Queue` là đối tượng cấu hình; RabbitMQ broker mới giữ message của queue thực tế.
-2. **`RabbitTemplate.convertAndSend(exchange, routingKey, payload)` gửi đến đâu?** Gửi đến exchange có tên được chỉ định, kèm routing key để broker áp dụng các binding.
-3. **Tạo `Queue` và `DirectExchange` đã đủ để message được định tuyến chưa?** Chưa. Cần `Binding` nối chúng với điều kiện routing phù hợp; đồng thời topology phải thực sự được khai báo trên broker.
-4. **Nếu Spring tạo bean thành công nhưng broker chưa kết nối thì queue đã tồn tại trên RabbitMQ chưa?** Chưa thể kết luận. Việc tạo bean Java khác với bước `RabbitAdmin` gửi lệnh khai báo qua kết nối AMQP.
+1. **Is a `@Bean Queue` where messages are stored inside the JVM?** No. A `Queue` bean is a configuration object; the RabbitMQ broker stores messages for the actual queue.
+2. **Where does `RabbitTemplate.convertAndSend(exchange, routingKey, payload)` send?** It sends to the specified exchange along with the routing key so the broker applies its bindings.
+3. **Is creating a `Queue` and a `DirectExchange` enough for messages to be routed?** No. A `Binding` is required to connect them with an appropriate routing condition; additionally, the topology must actually be declared on the broker.
+4. **If Spring creates the beans successfully before the broker is connected, does the queue already exist on RabbitMQ?** Not necessarily. Creating Java beans is separate from `RabbitAdmin` sending declaration commands over an AMQP connection.
 
-**Ghi nhớ:** Bài học tối thiểu cần **ba Spring bean: `DirectExchange` + `Queue` + `Binding`**. Sau khi `RabbitAdmin` khai báo lên broker, `RabbitTemplate` phát vào exchange theo routing key và `@RabbitListener` nhận từ queue. Đây là nền móng để triển khai các cơ chế xác nhận, xử lý lỗi và độ tin cậy ở những bài tiếp theo.
+**Key takeaway:** This minimal setup requires **three Spring beans: `DirectExchange` + `Queue` + `Binding`**. After `RabbitAdmin` declares them on the broker, `RabbitTemplate` publishes to the exchange with a routing key and `@RabbitListener` consumes from the queue. This forms the foundation for implementing confirmations, error handling, and reliability in subsequent lessons.

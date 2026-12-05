@@ -1,50 +1,50 @@
-# Kiểm thử observation predicate
+# Testing Observation Predicates
 
-Trong ứng dụng Spring Boot, một observation có thể tạo ra metrics và traces thông qua Micrometer. Spring Modulith bổ sung module entry observations để ghi nhận tương tác khi một module gọi bean API của module khác hoặc khi một event listener được gọi. Khi hệ thống có nhiều loại operation, ta thường cần loại bỏ một số observation khỏi pipeline: ví dụ health check nội bộ, một nhóm operation quá ồn hoặc một module không cần tracing ở môi trường nhất định.
+In a Spring Boot application, an observation can produce metrics and traces through Micrometer. Spring Modulith adds module entry observations to record interactions when one module calls another module's bean API or when an event listener is invoked. When a system has many kinds of operations, we often need to exclude certain observations from the pipeline: for example, internal health checks, a noisy group of operations, or a module that does not need tracing in a specific environment.
 
-**ObservationPredicate** là điểm quyết định observation có được tạo thành observation thực hay trở thành **no-op observation**. Vì predicate ảnh hưởng tới những gì metrics và tracing handlers nhận được, cần kiểm thử cả điều kiện cho phép/từ chối lẫn cách predicate được đăng ký vào **ObservationRegistry**.
+**ObservationPredicate** is the decision point for whether an observation is created as a real observation or becomes a **no-op observation**. Because predicates affect what metrics and tracing handlers receive, you should test both the allow/deny condition and how the predicate is registered with **ObservationRegistry**.
 
-Bài thuộc chương **Kiểm thử** của mô-đun **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mô-đun hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Bài này tập trung vào cách kiểm thử ObservationPredicate với Micrometer, Spring Boot và ModulithContext.
+This lesson belongs to the **Testing** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module guides using Spring Modulith to document application module boundaries and observe interactions between parts of Spring Boot through the module graph, Actuator, event metrics, tracing, and context propagation. This lesson focuses on testing ObservationPredicate with Micrometer, Spring Boot, and ModulithContext.
 
-> Ví dụ sử dụng Spring Boot 4.2, Spring Modulith 2.2 và Micrometer tương thích do BOM của Spring Boot quản lý. Nếu dự án dùng Spring Boot 3.x, tên một số test annotation và API auto-configuration khác; hãy theo tài liệu đúng phiên bản của dự án.
+> Examples use Spring Boot 4.2, Spring Modulith 2.2, and compatible Micrometer managed by the Spring Boot BOM. If your project uses Spring Boot 3.x, some test annotation names and auto-configuration APIs differ; follow the documentation for your project's exact version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `ObservationPredicate` trong vòng đời observation.
-2. Phân biệt predicate, filter, convention và handler.
-3. Hiểu ý nghĩa của observation thực và no-op observation.
-4. Viết unit test cho predicate bằng `TestObservationRegistry`.
-5. Xác minh observation bị từ chối không được ghi nhận, trong khi business logic vẫn chạy.
-6. Kiểm thử nhiều predicate cùng hoạt động theo nguyên tắc AND.
-7. Kiểm thử predicate dựa trên `ModulithContext` và module identifier.
-8. Xác minh Spring Boot tự đăng ký bean `ObservationPredicate` vào `ObservationRegistry`.
-9. Chọn giữa cấu hình property và predicate tùy theo độ phức tạp của điều kiện.
-10. Chẩn đoán các test pass giả do dùng sai registry hoặc chỉ kiểm tra method `test()`.
+1. Explain the role of `ObservationPredicate` in the observation lifecycle.
+2. Distinguish predicates, filters, conventions, and handlers.
+3. Understand the meaning of real observations and no-op observations.
+4. Write unit tests for predicates using `TestObservationRegistry`.
+5. Verify that denied observations are not recorded while business logic still executes.
+6. Test multiple predicates working together under AND semantics.
+7. Test predicates based on `ModulithContext` and module identifiers.
+8. Verify that Spring Boot automatically registers `ObservationPredicate` beans into `ObservationRegistry`.
+9. Choose between property configuration and predicates depending on condition complexity.
+10. Diagnose false-passing tests caused by using the wrong registry or only testing the `test()` method.
 
-## 2. ObservationPredicate hoạt động ở đâu?
+## 2. Where Does ObservationPredicate Operate?
 
-Micrometer Observation dùng `ObservationRegistry` để tạo và quản lý observation. Khi code tạo một observation, registry đánh giá các predicate đã đăng ký. Nếu tất cả predicate trả về `true`, observation được tạo bình thường. Nếu bất kỳ predicate nào trả về `false`, Micrometer tạo một no-op observation.
+Micrometer Observation uses `ObservationRegistry` to create and manage observations. When code creates an observation, the registry evaluates registered predicates. If all predicates return `true`, the observation is created normally. If any predicate returns `false`, Micrometer creates a no-op observation.
 
 ~~~mermaid
 flowchart TD
-    A["Code yêu cầu tạo Observation"] --> B["ObservationRegistry"]
-    B --> C{"Chạy các ObservationPredicate"}
-    C -->|"Tất cả trả về true"| D["Observation thực"]
-    C -->|"Có ít nhất một false"| E["No-op Observation"]
+    A["Code requests Observation creation"] --> B["ObservationRegistry"]
+    B --> C{"Evaluate ObservationPredicates"}
+    C -->|"All return true"| D["Real Observation"]
+    C -->|"At least one false"| E["No-op Observation"]
     D --> F["ObservationHandler"]
-    F --> G["Metrics / Tracing / Handler khác"]
-    E --> H["Không gửi lifecycle tới handlers"]
-    D --> I["Business operation tiếp tục"]
+    F --> G["Metrics / Tracing / Other Handlers"]
+    E --> H["No lifecycle events sent to handlers"]
+    D --> I["Business operation continues"]
     E --> I
 ~~~
 
-Predicate quyết định **có ghi nhận observation hay không**. Nó không quyết định business operation có được thực thi hay không. Ví dụ, nếu một method được bọc trong `Observation.observe(...)` nhưng predicate từ chối observation, callback của method vẫn chạy; chỉ phần quan sát bị bỏ qua.
+Predicates decide **whether to record the observation**. They do not decide whether the business operation executes. For example, if a method is wrapped in `Observation.observe(...)` and a predicate rejects the observation, the method callback still runs; only the observation telemetry is skipped.
 
-### 2.1. Chữ ký của predicate
+### 2.1. Predicate Signature
 
-Interface Micrometer:
+Micrometer interface:
 
 ~~~java
 package io.micrometer.observation;
@@ -55,60 +55,60 @@ public interface ObservationPredicate {
 }
 ~~~
 
-Hai đầu vào có ý nghĩa:
+Two meaningful inputs:
 
-- `name`: tên kỹ thuật của observation.
-- `context`: context mang metadata của observation; có thể là `Observation.Context` cơ bản hoặc một subtype chuyên biệt.
+- `name`: the technical name of the observation.
+- `context`: the context carrying observation metadata; may be a base `Observation.Context` or a specialized subtype.
 
-Predicate nên trả lời một câu hỏi nhỏ, xác định và nhanh: observation này có nên được ghi nhận không?
+A predicate should answer a small, deterministic, and fast question: should this observation be recorded?
 
-### 2.2. Nhiều predicate có quan hệ AND
+### 2.2. Multiple Predicates Combine with AND
 
-Một registry có thể đăng ký nhiều predicate. Observation chỉ được tạo nếu **tất cả** predicate đều cho phép.
+A registry can register multiple predicates. An observation is created only if **all** predicates allow it.
 
-| Predicate A | Predicate B | Kết quả |
+| Predicate A | Predicate B | Result |
 | --- | --- | --- |
-| `true` | `true` | Observation thực |
+| `true` | `true` | Real observation |
 | `true` | `false` | No-op |
 | `false` | `true` | No-op |
 | `false` | `false` | No-op |
 
-Micrometer duyệt danh sách predicate và dừng khi gặp predicate đầu tiên trả về `false`. Vì thế, không nên viết predicate có side effect hoặc phụ thuộc vào việc một predicate khác đã chạy.
+Micrometer iterates through the predicates and stops at the first predicate returning `false`. Therefore, do not write predicates with side effects or dependencies on another predicate having run.
 
-## 3. Phân biệt Predicate, Filter, Convention và Handler
+## 3. Distinguishing Predicate, Filter, Convention, and Handler
 
-Các thành phần này đều tham gia Observation nhưng giải quyết những vấn đề khác nhau.
+These components all participate in Observation but solve different problems.
 
-| Thành phần | Trách nhiệm | Thời điểm / tác động |
+| Component | Responsibility | Timing / effect |
 | --- | --- | --- |
-| `ObservationPredicate` | Cho phép hoặc từ chối observation | Khi tạo observation; `false` tạo no-op |
-| `ObservationFilter` | Thay đổi `Observation.Context` | Khi observation dừng, trước các handler `onStop` |
-| `ObservationConvention` | Định nghĩa tên và key-values mặc định | Khi xây dựng observation theo convention |
-| `ObservationHandler` | Ghi nhận lifecycle để tạo metrics, spans hoặc hành vi khác | Khi observation start/error/event/stop |
+| `ObservationPredicate` | Allow or deny an observation | At observation creation; `false` creates a no-op |
+| `ObservationFilter` | Modify `Observation.Context` | When the observation stops, before `onStop` handlers |
+| `ObservationConvention` | Define default name and key-values | When constructing an observation by convention |
+| `ObservationHandler` | React to lifecycle to create metrics, spans, or other behavior | On observation start/error/event/stop |
 
-Ví dụ:
+Examples:
 
-- Không muốn ghi nhận observation có tên bắt đầu bằng `internal.`: dùng predicate.
-- Muốn bổ sung tag `region` vào observation: dùng filter hoặc convention tùy mục tiêu.
-- Muốn đổi tên observation và định nghĩa low/high cardinality keys: dùng convention.
-- Muốn tạo timer hoặc span: dùng handler.
+- Do not want to record observations whose names start with `internal.`: use a predicate.
+- Want to add a `region` tag to observations: use a filter or convention depending on your goal.
+- Want to change observation names and define low/high cardinality keys: use a convention.
+- Want to create timers or spans: use a handler.
 
-**Không dùng `ObservationFilter` để thay thế predicate.** Filter thay đổi context của observation đã được tạo; predicate ngăn observation được ghi nhận ngay từ đầu.
+**Do not use `ObservationFilter` in place of a predicate.** Filters modify the context of an already created observation; predicates prevent the observation from being recorded in the first place.
 
-## 4. Cấu hình predicate trong Spring Boot
+## 4. Configuring Predicates in Spring Boot
 
-Spring Boot tự động đăng ký các bean thuộc những kiểu sau vào `ObservationRegistry`:
+Spring Boot automatically registers beans of the following types with `ObservationRegistry`:
 
 - `ObservationPredicate`
 - `GlobalObservationConvention`
 - `ObservationFilter`
 - `ObservationHandler`
 
-Vì vậy, khi ứng dụng chạy bằng Spring Boot, ta thường khai báo predicate dưới dạng bean.
+Therefore, in Spring Boot applications, predicates are typically declared as beans.
 
-### 4.1. Predicate loại observation theo tên
+### 4.1. Predicate Rejecting Observations by Name
 
-Ví dụ không ghi nhận các observation có prefix `internal.`:
+Example rejecting observations with the `internal.` prefix:
 
 ~~~java
 package com.example.shop.observability;
@@ -127,16 +127,16 @@ class IgnoreInternalObservations implements ObservationPredicate {
 }
 ~~~
 
-Điều kiện được viết null-safe để tránh lỗi khi tên observation không có giá trị. Với predicate này:
+The condition is written null-safely to avoid errors when an observation name has no value. With this predicate:
 
-- `internal.health` bị từ chối.
-- `internal.cache.lookup` bị từ chối.
-- `orders.create` được cho phép.
-- `payments.authorize` được cho phép.
+- `internal.health` is denied.
+- `internal.cache.lookup` is denied.
+- `orders.create` is allowed.
+- `payments.authorize` is allowed.
 
-### 4.2. Dùng property khi chỉ cần loại theo prefix
+### 4.2. Using Properties When Only Prefix Filtering Is Needed
 
-Spring Boot có property `management.observations.enable` để ngăn các observation theo prefix:
+Spring Boot provides the `management.observations.enable` property to suppress observations by prefix:
 
 ~~~yaml
 management:
@@ -149,19 +149,19 @@ management:
           prefix: false
 ~~~
 
-Cấu hình trên ngăn các observation có tên bắt đầu bằng `denied.prefix` hoặc `another.denied.prefix`.
+The configuration above suppresses observations whose names start with `denied.prefix` or `another.denied.prefix`.
 
-Nếu chỉ cần bật/tắt theo prefix, property giúp cấu hình đơn giản. Nếu cần kiểm tra `Observation.Context`, module identifier hoặc điều kiện kết hợp, dùng bean `ObservationPredicate`.
+If you only need to enable/disable by prefix, properties keep configuration simple. If you need to inspect `Observation.Context`, module identifiers, or combined conditions, use an `ObservationPredicate` bean.
 
-### 4.3. Predicate không phải security policy
+### 4.3. Predicates Are Not a Security Policy
 
-Không dùng predicate để thay thế authorization hoặc bảo vệ dữ liệu nhạy cảm. Predicate chỉ quyết định telemetry observation có được ghi nhận hay không. Nó không ngăn người dùng gọi API, không chặn method chạy và không xóa dữ liệu đã được log ở một pipeline khác.
+Do not use predicates to replace authorization or protect sensitive data. A predicate only decides whether a telemetry observation is recorded. It does not prevent users from calling an API, does not block a method from running, and does not erase data logged in another pipeline.
 
-## 5. Chuẩn bị test dependencies
+## 5. Preparing Test Dependencies
 
-Để kiểm thử observation mà không cần kết nối Prometheus, Zipkin hoặc backend tracing, dùng `TestObservationRegistry` từ `micrometer-observation-test`.
+To test observations without connecting to Prometheus, Zipkin, or a tracing backend, use `TestObservationRegistry` from `micrometer-observation-test`.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~gradle
 dependencies {
@@ -173,20 +173,20 @@ dependencies {
 }
 ~~~
 
-Vai trò dependency:
+Dependency roles:
 
-- `spring-modulith-starter-insight`: bật Actuator và observability support của Spring Modulith ở runtime.
-- `spring-modulith-observability-api`: cần ở compile scope nếu code predicate truy cập `ModulithContext` hoặc các API observability của Modulith.
-- `spring-boot-starter-test`: JUnit Jupiter, AssertJ, Mockito và Spring Test.
-- `micrometer-observation-test`: cung cấp `TestObservationRegistry` và các assertion cho observation.
+- `spring-modulith-starter-insight`: enables Actuator and Spring Modulith observability support at runtime.
+- `spring-modulith-observability-api`: needed at compile scope if predicate code accesses `ModulithContext` or Modulith observability APIs.
+- `spring-boot-starter-test`: JUnit Jupiter, AssertJ, Mockito, and Spring Test.
+- `micrometer-observation-test`: provides `TestObservationRegistry` and observation assertions.
 
-Các version nên được quản lý bởi Spring Boot và Spring Modulith BOM tương thích. Không tự gán version Micrometer khác với version được BOM quản lý nếu chưa xác minh compatibility.
+Versions should be managed by compatible Spring Boot and Spring Modulith BOMs. Do not manually assign a Micrometer version different from the BOM-managed version without verifying compatibility.
 
-## 6. Unit test bằng TestObservationRegistry
+## 6. Unit Testing with TestObservationRegistry
 
-`TestObservationRegistry` là registry dành cho test. Nó lưu các observation đã được tạo và đăng ký một validator để kiểm tra lifecycle, ví dụ không được gọi `stop()` trước `start()` hoặc gọi lifecycle sai thứ tự.
+`TestObservationRegistry` is a registry built for testing. It records created observations and registers a validator that checks lifecycle usage, such as preventing `stop()` before `start()` or out-of-order lifecycle calls.
 
-### 6.1. Viết predicate cần kiểm thử
+### 6.1. Writing the Predicate Under Test
 
 ~~~java
 package com.example.shop.observability;
@@ -203,7 +203,7 @@ class IgnoreInternalObservations implements ObservationPredicate {
 }
 ~~~
 
-### 6.2. Kiểm tra observation bị từ chối trở thành no-op
+### 6.2. Verifying That Denied Observations Become No-Ops
 
 ~~~java
 package com.example.shop.observability;
@@ -229,9 +229,9 @@ class IgnoreInternalObservationsTests {
 }
 ~~~
 
-Assertion `isNoop()` xác nhận predicate đã tham gia vào quá trình tạo observation. Chỉ gọi `predicate.test(...)` rồi assert kết quả boolean là chưa đủ để chứng minh registry thực sự sử dụng predicate.
+The `isNoop()` assertion confirms that the predicate participated in observation creation. Merely calling `predicate.test(...)` and asserting the boolean result is insufficient to prove the registry actually uses the predicate.
 
-### 6.3. Kiểm tra observation hợp lệ vẫn được ghi nhận
+### 6.3. Verifying That Allowed Observations Are Recorded
 
 ~~~java
 @Test
@@ -254,14 +254,14 @@ void shouldRecordObservationWhenNameIsAllowed() {
 }
 ~~~
 
-Test này xác nhận cả hai phía của rule:
+This test verifies both sides of the rule:
 
-1. Observation được phép không trở thành no-op.
-2. Lifecycle start/stop được `TestObservationRegistry` ghi lại.
+1. Allowed observations do not become no-ops.
+2. The start/stop lifecycle is recorded by `TestObservationRegistry`.
 
-### 6.4. Kiểm tra business logic vẫn chạy khi observation bị bỏ qua
+### 6.4. Verifying That Business Logic Still Runs When an Observation Is Skipped
 
-Đây là test quan trọng để tránh hiểu sai semantics của predicate:
+This is an important test to avoid misunderstanding predicate semantics:
 
 ~~~java
 @Test
@@ -279,13 +279,13 @@ void shouldStillExecuteBusinessCodeWhenObservationIsNoop() {
 }
 ~~~
 
-Predicate bỏ telemetry của `internal.health`; callback vẫn được thực thi. Nếu cần chặn một operation nghiệp vụ, hãy dùng validation, authorization hoặc business rule phù hợp.
+The predicate suppresses telemetry for `internal.health`; the callback still executes. If you need to block a business operation, use appropriate validation, authorization, or business rules.
 
-## 7. Kiểm thử predicate dựa trên Observation.Context
+## 7. Testing Predicates Based on Observation.Context
 
-Không phải lúc nào tên observation cũng đủ để quyết định. Một số operation có cùng tên nhưng context khác nhau. Ta có thể viết predicate dựa trên subtype hoặc dữ liệu trong context.
+The observation name alone is not always enough to decide. Some operations share a name while having different contexts. You can write predicates based on a context subtype or data inside the context.
 
-Ví dụ context nghiệp vụ riêng:
+Example custom business context:
 
 ~~~java
 class PaymentObservationContext extends Observation.Context {
@@ -302,7 +302,7 @@ class PaymentObservationContext extends Observation.Context {
 }
 ~~~
 
-Predicate loại observation cho kênh thử nghiệm:
+Predicate rejecting observations for the test channel:
 
 ~~~java
 class IgnoreTestPaymentObservations implements ObservationPredicate {
@@ -318,7 +318,7 @@ class IgnoreTestPaymentObservations implements ObservationPredicate {
 }
 ~~~
 
-Test theo hai trường hợp:
+Testing both cases:
 
 ~~~java
 @Test
@@ -353,22 +353,22 @@ void shouldKeepProductionPaymentChannel() {
 }
 ~~~
 
-Dùng `Supplier<Observation.Context>` cho phép observation nhận context chuyên biệt khi được tạo. Predicate cần đọc context một cách an toàn và không giả định mọi observation đều có cùng subtype.
+Using `Supplier<Observation.Context>` lets the observation receive a specialized context when created. Predicates must inspect the context safely and must not assume every observation shares the same subtype.
 
-## 8. Kiểm thử predicate dành cho Spring Modulith
+## 8. Testing Predicates for Spring Modulith
 
-Spring Modulith sử dụng `ModulithContext`, một subtype của `Observation.Context`, để mang thông tin về module và method invocation. Observation liên quan đến việc đi vào module được định nghĩa bởi `ModulithObservations.MODULE_ENTRY`.
+Spring Modulith uses `ModulithContext`, a subtype of `Observation.Context`, to carry module and method invocation information. Observations related to entering a module are defined by `ModulithObservations.MODULE_ENTRY`.
 
-Module entry observation có thể chứa metadata như:
+Module entry observations may contain metadata such as:
 
-- `module.identifier`: technical identifier của module.
-- `module.name`: tên hiển thị của module.
-- `module.method`: method được gọi.
-- `module.invocation-type`: kiểu invocation, chẳng hạn bean hoặc event listener.
+- `module.identifier`: technical identifier of the module.
+- `module.name`: display name of the module.
+- `module.method`: method invoked.
+- `module.invocation-type`: invocation type, such as bean or event listener.
 
-Do đó, predicate có thể quyết định dựa trên module identifier.
+Therefore, predicates can make decisions based on the module identifier.
 
-### 8.1. Ví dụ predicate bỏ qua module inventory
+### 8.1. Example Predicate Ignoring the inventory Module
 
 ~~~java
 package com.example.shop.observability;
@@ -395,13 +395,13 @@ class IgnoreInventoryModuleObservations implements ObservationPredicate {
 }
 ~~~
 
-Predicate này chỉ loại observation có `ModulithContext` thuộc module `inventory`. Các observation HTTP, database hoặc custom observation có context khác vẫn được cho phép.
+This predicate only excludes observations whose `ModulithContext` belongs to the `inventory` module. HTTP, database, or custom observations with other contexts remain allowed.
 
-Đây là một ví dụ để hiểu cách lọc theo module. Trước khi dùng trong production, hãy xác nhận lý do nghiệp vụ và tác động tới khả năng điều tra; loại module entry spans có thể làm trace không còn đầy đủ đường đi qua các module.
+This is an example for understanding module-based filtering. Before using it in production, confirm the business reason and its impact on troubleshooting; dropping module entry spans can leave distributed traces with an incomplete path across modules.
 
-### 8.2. Test context của module bị loại
+### 8.2. Testing the Excluded Module Context
 
-Dùng Mockito để tạo context và module giả lập:
+Use Mockito to create a mocked context and module:
 
 ~~~java
 package com.example.shop.observability;
@@ -440,9 +440,9 @@ class IgnoreInventoryModuleObservationsTests {
 }
 ~~~
 
-Test dùng mock để tập trung kiểm tra quyết định của predicate. Nó không kiểm tra Spring Modulith có thực sự tạo `ModulithContext` trong một lần gọi module hay không; việc đó thuộc phạm vi integration test.
+The test uses mocks to focus on the predicate's decision. It does not verify whether Spring Modulith actually creates a `ModulithContext` during a module call; that belongs to integration testing.
 
-### 8.3. Test module khác vẫn được ghi nhận
+### 8.3. Testing That Other Modules Remain Recorded
 
 ~~~java
 @Test
@@ -473,20 +473,20 @@ void shouldKeepOrdersModuleEntry() {
 }
 ~~~
 
-Hai test nên kiểm tra cả module bị loại và module được giữ lại. Nếu chỉ test nhánh `false`, predicate có thể vô tình loại tất cả observation mà vẫn pass.
+Two tests should cover both the excluded module and a retained module. If you only test the `false` branch, a predicate could accidentally reject all observations and still pass.
 
-## 9. Kiểm thử Spring Boot tự đăng ký predicate bean
+## 9. Testing Spring Boot Auto-Registration of Predicate Beans
 
-Unit test ở trên đăng ký predicate trực tiếp bằng:
+The unit tests above registered the predicate directly with:
 
 ~~~java
 registry.observationConfig()
         .observationPredicate(predicate);
 ~~~
 
-Trong ứng dụng Spring Boot, ta thường đăng ký predicate như bean. Spring Boot tự động tìm bean kiểu `ObservationPredicate` và thêm chúng vào `ObservationRegistry` được auto-configure.
+In Spring Boot applications, predicates are usually registered as beans. Spring Boot automatically discovers `ObservationPredicate` beans and adds them to the auto-configured `ObservationRegistry`.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -499,7 +499,7 @@ class ObservationPredicateTestConfiguration {
 }
 ~~~
 
-Test kiểm tra wiring:
+Wiring verification test:
 
 ~~~java
 @SpringBootTest
@@ -525,34 +525,34 @@ class ObservationPredicateBeanRegistrationTests {
 }
 ~~~
 
-Test này kiểm tra nhiều thứ hơn việc gọi trực tiếp `test()`:
+This test verifies more than calling `test()` directly:
 
-1. Spring tạo bean predicate.
-2. Spring Boot tìm bean theo type.
-3. Predicate được đăng ký vào `ObservationRegistry`.
-4. Observation được tạo qua registry thực sự tuân theo predicate.
+1. Spring creates the predicate bean.
+2. Spring Boot discovers the bean by type.
+3. The predicate is registered into `ObservationRegistry`.
+4. Observations created via the registry actually obey the predicate.
 
-Nếu ứng dụng dùng nhiều `ObservationRegistry` tự tạo bằng `ObservationRegistry.create()`, bean predicate trong Spring context không tự động được đăng ký vào mọi registry đó. Registry tùy chỉnh phải được cấu hình riêng.
+If the application uses multiple `ObservationRegistry` instances created manually with `ObservationRegistry.create()`, predicate beans in the Spring context are not automatically registered into those custom registries. Custom registries must be configured separately.
 
-### 9.1. Test slice trong Spring Boot 4.2
+### 9.1. Test Slices in Spring Boot 4.2
 
-Khi dùng test slice, Spring Boot 4.2 cung cấp:
+When using test slices, Spring Boot 4.2 provides:
 
-- `@AutoConfigureMetrics` từ `spring-boot-micrometer-metrics-test`.
-- `@AutoConfigureTracing` từ `spring-boot-micrometer-tracing-test`.
+- `@AutoConfigureMetrics` from `spring-boot-micrometer-metrics-test`.
+- `@AutoConfigureTracing` from `spring-boot-micrometer-tracing-test`.
 
-Các annotation này có thể auto-configure `ObservationRegistry` trong slice test tương ứng. Với test cần xác minh bean predicate của application context, hãy bảo đảm test thực sự load configuration chứa bean đó.
+These annotations can auto-configure `ObservationRegistry` in their respective slice tests. For tests meant to verify an application context predicate bean, ensure the test actually loads the configuration containing that bean.
 
-`RestTestClient` và `WebTestClient` được auto-configure cho test không tự được instrument như một client ứng dụng thông thường. Spring Boot ghi nhận observations của application đang được test; request do test harness phát ra không trở thành client metric hoặc root trace của ứng dụng. Nếu muốn kiểm tra xử lý incoming trace context, gửi request với header `traceparent` đã biết.
+`RestTestClient` and `WebTestClient` auto-configured for tests are not automatically instrumented like regular application clients. Spring Boot records observations for the application under test; requests issued by the test harness do not become client metrics or application root traces. If you want to test incoming trace context handling, send a request with a known `traceparent` header.
 
-## 10. Kiểm thử nhiều predicate
+## 10. Testing Multiple Predicates
 
-Giả sử ứng dụng có hai policy:
+Suppose an application has two policies:
 
-- Predicate A loại observation prefix `internal.`.
-- Predicate B loại observation có tên `debug.dump`.
+- Predicate A excludes observations with prefix `internal.`.
+- Predicate B excludes observations named `debug.dump`.
 
-Cấu hình:
+Configuration:
 
 ~~~java
 @Test
@@ -577,40 +577,40 @@ void shouldRequireAllPredicatesToAllowObservation() {
 }
 ~~~
 
-Nếu nhiều predicate được đăng ký bởi các cấu hình khác nhau, hãy test kết quả tổng hợp qua registry. Đừng chỉ test từng class riêng lẻ rồi cho rằng toàn bộ cấu hình đã đúng.
+If multiple predicates are registered by different configurations, test the combined outcome through the registry. Do not test each class solely in isolation and assume the overall configuration is correct.
 
-### 10.1. Kiểm tra short-circuit và side effect
+### 10.1. Checking Short-Circuiting and Side Effects
 
-Micrometer dừng đánh giá sau predicate đầu tiên trả về `false`. Vì vậy, thứ tự đăng ký có thể ảnh hưởng predicate nào được gọi trong một lần tạo observation.
+Micrometer stops evaluating after the first predicate returns `false`. Thus, registration order can affect which predicate gets called during a given observation creation.
 
-Không nên viết predicate để:
+Never write predicates to:
 
-- Tăng business counter.
-- Gọi database hoặc remote API.
-- Thay đổi trạng thái domain.
-- Phụ thuộc vào một predicate khác đã chạy.
-- Ghi log lớn cho mọi observation.
+- Increment business counters.
+- Call a database or remote API.
+- Mutate domain state.
+- Depend on another predicate having already run.
+- Write large logs for every observation.
 
-Predicate được gọi trên đường tạo observation; giữ logic rẻ, xác định và không có side effect.
+Predicates run on the observation creation hot path; keep their logic cheap, deterministic, and side-effect-free.
 
-## 11. Những điều nên assert trong test
+## 11. What to Assert in Tests
 
-Một bộ test tốt không chỉ kiểm tra boolean trả về. Hãy chọn assertion theo hành vi cần bảo đảm.
+A solid test suite does not only check the returned boolean. Choose assertions based on the behavior you want to guarantee.
 
-| Điều cần xác minh | Assertion phù hợp |
+| What to verify | Suitable assertion |
 | --- | --- |
-| Predicate từ chối observation | `observation.isNoop()` là `true` |
-| Predicate cho phép observation | `observation.isNoop()` là `false` |
-| Observation được phép đã chạy hết lifecycle | `hasBeenStarted()` và `hasBeenStopped()` |
-| Observation bị loại không xuất hiện trong test registry | Không có recorded observation tương ứng |
-| Business callback vẫn chạy | Assert state/result của business operation |
-| Context được phân loại đúng | Kiểm tra `ModulithContext`, module identifier hoặc context subtype |
-| Bean được Spring Boot đăng ký | Tạo observation qua bean `ObservationRegistry` đã inject |
-| Nhiều predicate phối hợp đúng | Kiểm tra trường hợp từng predicate từ chối và trường hợp tất cả cho phép |
+| Predicate rejects observation | `observation.isNoop()` is `true` |
+| Predicate allows observation | `observation.isNoop()` is `false` |
+| Allowed observation completes lifecycle | `hasBeenStarted()` and `hasBeenStopped()` |
+| Excluded observation does not appear in test registry | No matching recorded observation |
+| Business callback still runs | Assert state/result of the business operation |
+| Context is classified properly | Check `ModulithContext`, module identifier, or context subtype |
+| Bean registered by Spring Boot | Create observation via injected `ObservationRegistry` bean |
+| Multiple predicates combine properly | Test cases where each predicate denies and where all allow |
 
-### 11.1. Kiểm tra không có observation bị bỏ sót
+### 11.1. Verifying No Observations Are Leaked or Left Open
 
-Nếu test một operation được phép, có thể dùng:
+When testing an allowed operation, you can use:
 
 ~~~java
 assertThat(registry)
@@ -621,11 +621,11 @@ assertThat(registry)
         .doesNotHaveError();
 ~~~
 
-Nếu operation ném exception, hãy kiểm tra error state theo API assertion của phiên bản Micrometer đang dùng. Không nên chỉ assert observation tồn tại; observation có thể đã start nhưng không stop do code quản lý lifecycle sai.
+If the operation throws an exception, check the error state using your Micrometer version's assertion API. Do not merely assert that an observation exists; an observation might have started without stopping due to broken lifecycle handling.
 
-### 11.2. Test exception không bị predicate che mất
+### 11.2. Testing That Exceptions Are Not Masked by Predicates
 
-Predicate không nên quyết định business operation thành công hay thất bại. Có thể test rằng callback vẫn ném exception dù observation bị bỏ qua:
+Predicates must not determine whether a business operation succeeds or fails. You can test that a callback still throws its exception even when the observation is skipped:
 
 ~~~java
 @Test
@@ -644,135 +644,135 @@ void shouldNotHideBusinessExceptionWhenObservationIsNoop() {
 }
 ~~~
 
-Test này xác nhận no-op observation không nuốt exception của business code.
+This test confirms that a no-op observation does not swallow business code exceptions.
 
-## 12. Kiểm thử sai lầm thường gặp
+## 12. Common Testing Mistakes
 
-| Sai lầm | Vì sao test vẫn có thể pass | Cách sửa |
+| Mistake | Why the test might still pass | How to fix |
 | --- | --- | --- |
-| Chỉ gọi `predicate.test(...)` | Chưa xác nhận registry có dùng predicate | Tạo observation qua registry và assert `isNoop()` |
-| Test predicate trên registry A nhưng code dùng registry B | Predicate không áp dụng lên registry của code thật | Inject cùng registry vào code và test |
-| Chỉ test trường hợp bị từ chối | Predicate có thể từ chối mọi observation | Test cả nhánh cho phép |
-| Chỉ test nhánh context cơ bản | Có thể bỏ sót context đặc thù của Modulith | Test `ModulithContext` và module identifier |
-| Nghĩ no-op đồng nghĩa business logic không chạy | Nhầm telemetry với business execution | Assert callback vẫn thực thi |
-| Dùng `ObservationFilter` để loại observation | Filter không có vai trò quyết định tạo no-op | Dùng `ObservationPredicate` |
-| Predicate truy vấn database | Test chậm, flaky và làm tăng tải trên đường tạo observation | Chuẩn bị dữ liệu cần thiết trong context hoặc cấu hình tĩnh |
-| Predicate sửa context | Khó đoán thứ tự và tác động tới handlers | Dùng `ObservationFilter` hoặc convention |
-| Chỉ test class predicate, bỏ qua Spring wiring | Bean có thể không được load hoặc registry tùy chỉnh không nhận bean | Thêm Spring context test |
-| Hard-code tên observation mà không xác minh | Tên có thể đổi theo convention hoặc phiên bản | Dùng hằng số/documentation của observation hoặc xác minh output |
-| Mock context nhưng không test instrumentation | Predicate đúng với mock nhưng runtime có thể tạo context khác | Bổ sung integration test qua luồng module thực |
-| Giả định mọi span bị loại đều mất mọi log | Logging có thể là pipeline riêng | Kiểm tra handlers và logging configuration độc lập |
+| Only calling `predicate.test(...)` | Does not verify that the registry uses the predicate | Create an observation through the registry and assert `isNoop()` |
+| Testing predicate on registry A while code uses registry B | Predicate does not apply to production code's registry | Inject the same registry into code and tests |
+| Testing only the rejection case | Predicate might reject all observations | Test the allow branch as well |
+| Testing only the base context branch | May miss Modulith-specific contexts | Test `ModulithContext` and module identifiers |
+| Thinking no-op means business logic does not run | Confusing telemetry with business execution | Assert that the callback still executes |
+| Using `ObservationFilter` to drop observations | Filters do not decide whether an observation becomes no-op | Use `ObservationPredicate` |
+| Predicate queries a database | Slow, flaky tests and added overhead on observation creation | Prepare needed data in context or static configuration |
+| Predicate mutates context | Unpredictable ordering and side effects on handlers | Use `ObservationFilter` or a convention |
+| Testing only predicate class, skipping Spring wiring | Bean might not be loaded or custom registry might miss it | Add a Spring context test |
+| Hard-coding observation names without checking | Names may vary by convention or version | Use constants/documentation for the observation or inspect actual output |
+| Mocking context without testing instrumentation | Predicate works with mocks but runtime may build a different context | Add an integration test through real module flow |
+| Assuming dropped spans drop all logs | Logging may be a separate pipeline | Verify handlers and logging configuration independently |
 
-## 13. Chẩn đoán khi test thất bại
+## 13. Diagnosing Failing Tests
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Check steps |
 | --- | --- | --- |
-| Observation đáng lẽ bị loại nhưng `isNoop()` là `false` | Predicate chưa được đăng ký hoặc tên/context không khớp | Kiểm tra registry, bean wiring và đầu vào predicate |
-| Observation được phép nhưng không có trong TestObservationRegistry | Observation chưa stop, test dùng registry khác hoặc tên khác | Kiểm tra lifecycle và registry truyền vào code |
-| Predicate không nhận được `ModulithContext` | Đang test observation custom khác hoặc instrumentation Modulith chưa tạo module entry observation | Kiểm tra starter insight, module API và đường gọi bean |
-| Unit test pass nhưng Spring Boot integration test fail | Predicate bean không được load hoặc registry khác được dùng | Kiểm tra `@TestConfiguration`, component scan và bean registry |
-| Tất cả observation đều bị loại | Một predicate khác luôn trả false | Kiểm tra tất cả predicate bean và cấu hình property |
-| Observation metrics biến mất nhưng business request vẫn thành công | Predicate có thể loại observation hoặc metrics handler không có mặt | Kiểm tra `isNoop()`, meter registry và handler |
-| Trace module bị thiếu một đoạn | Predicate loại module entry observation hoặc sampling/exporter bỏ trace | Kiểm tra context predicate, sampled decision và tracing pipeline |
-| Test chạy ổn định một mình nhưng fail khi chạy cùng suite | Test dùng global registry hoặc state chia sẻ | Dùng registry riêng cho test, tránh global mutable state |
+| Observation should be dropped but `isNoop()` is `false` | Predicate not registered or name/context mismatch | Check registry, bean wiring, and predicate inputs |
+| Observation is allowed but missing from TestObservationRegistry | Observation not stopped, test uses different registry, or different name | Check lifecycle and registry passed into code |
+| Predicate does not receive `ModulithContext` | Testing another custom observation or Modulith instrumentation did not create module entry observation | Check insight starter, module API, and bean call path |
+| Unit test passes but Spring Boot integration test fails | Predicate bean not loaded or different registry used | Check `@TestConfiguration`, component scanning, and registry beans |
+| All observations are dropped | Another predicate always returns false | Check all predicate beans and property configuration |
+| Observation metrics vanish while business requests succeed | Predicate may drop observations or metrics handler is absent | Check `isNoop()`, meter registry, and handlers |
+| Module trace is missing a segment | Predicate drops module entry observation or sampling/exporter drops trace | Check context predicate, sampling decision, and tracing pipeline |
+| Test passes alone but fails in full suite | Test uses global registry or shared state | Use a dedicated registry per test; avoid global mutable state |
 
-### 13.1. Quy trình điều tra
+### 13.1. Investigation Workflow
 
-1. Xác định observation name và context thật tại nơi tạo observation.
-2. Kiểm tra predicate có nhận đúng hai giá trị đó không.
-3. Tạo một `TestObservationRegistry` mới cho unit test.
-4. Đăng ký predicate vào đúng registry.
-5. Assert `isNoop()` ở cả nhánh allow và deny.
-6. Kiểm tra business callback vẫn chạy.
-7. Nếu unit test pass, xác minh Spring Boot bean wiring.
-8. Nếu predicate liên quan Modulith, kiểm tra module entry observation và `ModulithContext` trong integration test.
-9. Sau cùng mới kiểm tra metrics/tracing handlers và exporter.
+1. Identify the actual observation name and context at the creation site.
+2. Check whether the predicate receives those exact two values.
+3. Create a fresh `TestObservationRegistry` for unit tests.
+4. Register the predicate on that exact registry.
+5. Assert `isNoop()` on both allow and deny branches.
+6. Verify that the business callback still executes.
+7. Once unit tests pass, verify Spring Boot bean wiring.
+8. If the predicate involves Modulith, verify module entry observations and `ModulithContext` in an integration test.
+9. Finally, check metrics/tracing handlers and exporters.
 
-## 14. Checklist cho một bộ test production-ready
+## 14. Checklist for a Production-Ready Test Suite
 
-- [ ] Predicate có điều kiện đơn giản, dễ giải thích.
-- [ ] Predicate xử lý an toàn tên observation hoặc context có thể null nếu API cho phép.
-- [ ] Test nhánh cho phép.
-- [ ] Test nhánh từ chối.
-- [ ] Test xác nhận observation bị từ chối là no-op.
-- [ ] Test xác nhận business operation vẫn chạy.
-- [ ] Test lifecycle start/stop cho observation được phép.
-- [ ] Test các context subtype liên quan, đặc biệt `ModulithContext` nếu lọc module spans.
-- [ ] Test module identifier bị loại và module identifier được giữ.
-- [ ] Test nhiều predicate phối hợp theo AND.
-- [ ] Test Spring Boot tự đăng ký predicate bean.
-- [ ] Không dùng global registry chia sẻ state giữa các test.
-- [ ] Không thực hiện I/O hoặc business side effect trong predicate.
-- [ ] Có lý do vận hành rõ ràng trước khi loại observation khỏi tracing/metrics.
+- [ ] Predicate condition is simple and easy to explain.
+- [ ] Predicate safely handles nullable observation names or contexts if allowed by the API.
+- [ ] Allow branch is tested.
+- [ ] Deny branch is tested.
+- [ ] Tests confirm denied observations are no-ops.
+- [ ] Tests confirm business operations still run.
+- [ ] Start/stop lifecycle is tested for allowed observations.
+- [ ] Relevant context subtypes are tested, especially `ModulithContext` when filtering module spans.
+- [ ] Excluded module identifiers and retained module identifiers are both tested.
+- [ ] Multiple predicates combining via AND are tested.
+- [ ] Spring Boot auto-registration of predicate beans is tested.
+- [ ] Tests do not share global registry state across tests.
+- [ ] No I/O or business side effects occur inside predicates.
+- [ ] Clear operational justification exists before dropping observations from tracing/metrics.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercises
 
-### Bài 1 — Predicate theo tên
+### Exercise 1 — Name-Based Predicate
 
-Viết `ObservationPredicate` từ chối các observation có prefix `internal.`. Dùng `TestObservationRegistry` để assert `internal.health` là no-op và `orders.create` được ghi nhận.
+Write an `ObservationPredicate` that rejects observations with the `internal.` prefix. Use `TestObservationRegistry` to assert that `internal.health` is a no-op and `orders.create` is recorded.
 
-### Bài 2 — Business logic vẫn chạy
+### Exercise 2 — Business Logic Still Executes
 
-Bọc một callback tăng `AtomicInteger` trong observation bị từ chối. Assert counter vẫn tăng đúng một lần.
+Wrap a callback incrementing an `AtomicInteger` inside a rejected observation. Assert that the counter still increments exactly once.
 
-### Bài 3 — Predicate theo context
+### Exercise 3 — Context-Based Predicate
 
-Tạo `PaymentObservationContext` với channel `TEST` và `CARD`. Viết predicate loại `TEST`, giữ `CARD`. Test cả hai trường hợp qua `Observation.start(name, contextSupplier, registry)`.
+Create a `PaymentObservationContext` with channels `TEST` and `CARD`. Write a predicate that drops `TEST` and keeps `CARD`. Test both cases via `Observation.start(name, contextSupplier, registry)`.
 
-### Bài 4 — Lọc module entry observation
+### Exercise 4 — Filtering Module Entry Observations
 
-Viết predicate bỏ qua `ModulithContext` có module identifier `inventory`. Mock `ObservedModule` và `ModulithContext`; xác nhận `inventory` là no-op còn `orders` được ghi nhận.
+Write a predicate that ignores `ModulithContext` with module identifier `inventory`. Mock `ObservedModule` and `ModulithContext`; verify `inventory` is a no-op while `orders` is recorded.
 
-### Bài 5 — Kiểm tra nhiều predicate
+### Exercise 5 — Testing Multiple Predicates
 
-Đăng ký hai predicate độc lập: một predicate lọc prefix và một predicate lọc tên cụ thể. Kiểm tra bốn tổ hợp đầu vào để xác nhận quan hệ AND.
+Register two independent predicates: one filtering a prefix and one filtering a specific name. Test all four input combinations to confirm AND semantics.
 
-### Bài 6 — Spring Boot bean wiring
+### Exercise 6 — Spring Boot Bean Wiring
 
-Khai báo predicate bằng `@Bean` trong test configuration. Inject `ObservationRegistry` và xác nhận observation theo prefix bị từ chối khi đi qua registry do Spring Boot tạo.
+Declare a predicate with `@Bean` in a test configuration. Inject `ObservationRegistry` and verify that observations matching the prefix are rejected when created through Spring Boot's registry.
 
-### Bài 7 — So sánh property và predicate
+### Exercise 7 — Comparing Properties and Predicates
 
-Dùng `management.observations.enable` để tắt một prefix. Sau đó thay bằng predicate đọc `Observation.Context`. So sánh độ đơn giản và khả năng kiểm soát của hai cách.
+Use `management.observations.enable` to disable a prefix. Then replace it with a predicate reading `Observation.Context`. Compare simplicity and control between the two approaches.
 
-### Bài 8 — Kiểm tra tác động tới module tracing
+### Exercise 8 — Checking Impact on Module Tracing
 
-Trong một ứng dụng có hai module `orders` và `inventory`, gọi bean API từ `orders` sang `inventory`. Ghi nhận module entry observation trước và sau khi thêm predicate. Xác minh business result không đổi, sau đó đánh giá trace bị thiếu module entry ảnh hưởng thế nào tới việc điều tra.
+In an application with `orders` and `inventory` modules, invoke a bean API from `orders` to `inventory`. Record module entry observations before and after adding a predicate. Verify that business results do not change, then assess how a trace missing a module entry affects troubleshooting.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-1. `ObservationPredicate` quyết định điều gì khi tạo observation?
-2. Nếu một predicate trả về `false`, Micrometer tạo loại observation nào?
-3. Business callback có được thực thi khi observation là no-op không?
-4. Nhiều predicate trong cùng registry kết hợp theo AND hay OR?
-5. Vì sao cần kiểm thử qua `TestObservationRegistry` thay vì chỉ gọi `predicate.test()`?
-6. `ObservationFilter` khác `ObservationPredicate` ở thời điểm và tác động nào?
-7. Khi nào nên dùng property `management.observations.enable`?
-8. Vì sao predicate dựa trên context cần test cả context subtype?
-9. `ModulithContext` mang thông tin gì về module?
-10. `ModulithObservations.MODULE_ENTRY` đại diện cho loại observation nào?
-11. Vì sao cần test cả module bị loại và module được giữ?
-12. Làm thế nào xác nhận Spring Boot tự đăng ký predicate bean?
-13. Vì sao predicate không nên gọi database hoặc remote service?
-14. Vì sao no-op observation không phải là cơ chế bảo mật?
-15. Khi module spans biến mất, cần phân biệt predicate filtering với sampling và exporter failure thế nào?
+1. What does `ObservationPredicate` decide when an observation is created?
+2. If one predicate returns `false`, what kind of observation does Micrometer create?
+3. Does the business callback execute when an observation is a no-op?
+4. Do multiple predicates in the same registry combine with AND or OR?
+5. Why should you test through `TestObservationRegistry` instead of only calling `predicate.test()`?
+6. How does `ObservationFilter` differ from `ObservationPredicate` in timing and effect?
+7. When should you use the `management.observations.enable` property?
+8. Why should context-based predicates also test context subtypes?
+9. What module information does `ModulithContext` carry?
+10. What kind of observation does `ModulithObservations.MODULE_ENTRY` represent?
+11. Why test both excluded modules and retained modules?
+12. How do you verify Spring Boot auto-registers a predicate bean?
+13. Why should predicates avoid calling databases or remote services?
+14. Why is a no-op observation not a security mechanism?
+15. When module spans disappear, how do you distinguish predicate filtering from sampling and exporter failures?
 
-## 17. Ghi nhớ
+## 17. Takeaway
 
-**`ObservationPredicate` quyết định observation có được ghi nhận hay trở thành no-op; nó không quyết định business operation có được chạy hay không.** Một registry có nhiều predicate và tất cả phải trả về `true` để observation được tạo bình thường.
+**`ObservationPredicate` decides whether an observation is recorded or becomes a no-op; it does not decide whether a business operation executes.** A registry can have multiple predicates, and all must return `true` for an observation to be created normally.
 
-Dùng `TestObservationRegistry` để kiểm thử hành vi thực tế: observation bị loại phải là no-op, observation được phép phải được ghi nhận và callback nghiệp vụ vẫn phải chạy. Với Spring Boot, thêm integration test để xác nhận bean predicate được đăng ký vào `ObservationRegistry`. Với Spring Modulith, kiểm thử thêm `ModulithContext` và module identifier để bảo đảm policy chỉ ảnh hưởng đúng module entry observations dự kiến.
+Use `TestObservationRegistry` to test real behavior: rejected observations must be no-ops, allowed observations must be recorded, and business callbacks must still run. With Spring Boot, add integration tests verifying that predicate beans are registered into `ObservationRegistry`. With Spring Modulith, also test `ModulithContext` and module identifiers to ensure policies affect only the intended module entry observations.
 
-Giữ predicate nhanh, thuần và có thể dự đoán. Dùng property cho quy tắc prefix đơn giản; dùng predicate cho điều kiện dựa trên context. Trước khi loại module spans, cân nhắc ảnh hưởng tới tính đầy đủ của distributed trace và khả năng điều tra hệ thống.
+Keep predicates fast, pure, and predictable. Use properties for simple prefix rules; use predicates for context-based conditions. Before dropping module spans, weigh the impact on distributed trace completeness and system debuggability.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Boot 4.2 — Observability: ObservationPredicate và ngăn observation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
-- [Spring Boot 4.2 — Testing Spring Boot Applications: kiểm thử observations, metrics và tracing](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html).
+- [Spring Boot 4.2 — Observability: ObservationPredicate and preventing observations](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
+- [Spring Boot 4.2 — Testing Spring Boot Applications: testing observations, metrics, and tracing](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html).
 - [Spring Modulith 2.2 — Production-ready Features: Observing Application Modules](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html).
 - [Spring Modulith 2.2 API — ModulithContext](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithContext.html).
 - [Spring Modulith 2.2 API — ModulithObservations](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithObservations.html).
 - [Spring Modulith 2.2 API — ObservedModule](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ObservedModule.html).
-- [Micrometer 1.18 — Observation Components: Predicates, Filters và Handlers](https://docs.micrometer.io/micrometer/reference/observation/components.html).
-- [Micrometer 1.18 — Testing Observations với TestObservationRegistry](https://docs.micrometer.io/micrometer/reference/observation/testing.html).
+- [Micrometer 1.18 — Observation Components: Predicates, Filters, and Handlers](https://docs.micrometer.io/micrometer/reference/observation/components.html).
+- [Micrometer 1.18 — Testing Observations with TestObservationRegistry](https://docs.micrometer.io/micrometer/reference/observation/testing.html).
 - [Micrometer — TestObservationRegistry API](https://javadoc.io/doc/io.micrometer/micrometer-observation-test/latest/io/micrometer/observation/tck/TestObservationRegistry.html).

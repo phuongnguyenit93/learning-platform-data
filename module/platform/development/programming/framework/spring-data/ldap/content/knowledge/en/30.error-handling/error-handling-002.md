@@ -1,50 +1,50 @@
-# Phân biệt CommunicationException với AuthenticationException trong Spring Data LDAP
+# Distinguishing CommunicationException from AuthenticationException in Spring Data LDAP
 
-Trong ứng dụng tra cứu danh bạ bằng **Spring Data LDAP**, một lời gọi `personRepository.findByUid("lan")` có thể thất bại khi đường truyền tới directory bị ngắt, TLS handshake không thành công hoặc tài khoản bind bị từ chối. Mặc dù người gọi đều thấy ứng dụng không trả được thông tin, **nguyên nhân và cách xử lý của các lỗi này rất khác nhau**.
+In a directory lookup application built with **Spring Data LDAP**, a call to `personRepository.findByUid("lan")` can fail when the network connection to the directory is interrupted, the TLS handshake fails, or the bind account is rejected. Even though callers simply see that the application cannot return information, **the root causes and handling strategies for these errors are very different**.
 
-Hai loại exception cần phân biệt là **`CommunicationException`** (không giao tiếp được với dịch vụ thư mục) và **`AuthenticationException`** (không xác thực được danh tính dùng để bind). Spring LDAP có các class runtime riêng mang hai tên này, phản ánh các ngoại lệ JNDI. Nhận biết đúng loại lỗi giúp lựa chọn cách chẩn đoán, retry, giám sát và phản hồi API an toàn.
+The two exception types to distinguish are **`CommunicationException`** (unable to communicate with the directory service) and **`AuthenticationException`** (unable to authenticate the identity used to bind). Spring LDAP provides its own runtime classes with these same two names, mirroring the JNDI exceptions. Correctly identifying the error type helps you choose safe diagnostics, retries, monitoring, and API responses.
 
-Bài thuộc chương **Xử lý lỗi** của module `SPRING_DATA_LDAP`, trong đó ứng dụng Java dùng repository hoặc `LdapTemplate` để truy cập LDAP, ánh xạ DN, `objectClass`, schema và entry phân cấp thành Java object. Mục tiêu ở đây là phân loại lỗi hạ tầng và xác thực đúng cách, nhất là khi hệ thống dùng LDAP qua kết nối TLS.
+This lesson belongs to the **Error Handling** chapter of the `SPRING_DATA_LDAP` module, where a Java application uses repositories or `LdapTemplate` to access LDAP and map DNs, `objectClass`, schemas, and hierarchical entries to Java objects. The goal here is to classify infrastructure and authentication errors accurately, especially when the system uses LDAP over TLS.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi đọc bài, bạn có thể:
+After reading this lesson, you will be able to:
 
-- Nêu được tình huống làm phát sinh `CommunicationException` và `AuthenticationException`, đồng thời giải thích vì sao hai loại lỗi đòi hỏi phản ứng khác nhau.
-- Phân biệt ngoại lệ **JNDI `javax.naming.*`** với ngoại lệ **Spring LDAP `org.springframework.ldap.*`**.
-- Hiểu LDAP result code **49 (invalidCredentials)**, lỗi giao thức, lỗi thiếu quyền và các trường hợp dễ bị phân loại nhầm.
-- Viết xử lý lỗi tại service dùng `LdapRepository` hoặc `LdapTemplate` mà không chuyển ngoại lệ thành kết quả tìm kiếm rỗng.
-- Chọn retry, timeout và thông báo API hợp lý, chú ý tính an toàn khi thao tác CRUD.
-- Thiết kế unit test bằng Mockito và integration test với directory thật để xác minh các trường hợp lỗi.
+- Describe the situations that trigger `CommunicationException` and `AuthenticationException`, and explain why the two error types require different responses.
+- Distinguish **JNDI `javax.naming.*`** exceptions from **Spring LDAP `org.springframework.ldap.*`** exceptions.
+- Understand LDAP result code **49 (invalidCredentials)**, protocol errors, insufficient-permission errors, and cases that are easily misclassified.
+- Write error handling in a service using `LdapRepository` or `LdapTemplate` without turning exceptions into empty search results.
+- Choose sensible retry policies, timeouts, and API messages, keeping safety during CRUD operations in mind.
+- Design unit tests with Mockito and integration tests against a real directory to verify error scenarios.
 
-## 2. Lỗi xảy ra ở bước nào trong luồng LDAP?
+## 2. Where in the LDAP Flow Does the Error Occur?
 
-Một truy vấn từ ứng dụng Spring Data LDAP thường phải đi qua các bước:
+A query from a Spring Data LDAP application typically passes through these steps:
 
 ```mermaid
 flowchart LR
-    A["Repository / LdapTemplate"] --> B["DNS và TCP"]
-    B --> C["TLS: LDAPS hoặc StartTLS"]
+    A["Repository / LdapTemplate"] --> B["DNS and TCP"]
+    B --> C["TLS: LDAPS or StartTLS"]
     C --> D["LDAP bind"]
     D --> E["LDAP search / modify"]
-    E --> F["Ánh xạ entry vào Java"]
+    E --> F["Map entry to Java"]
 ```
 
-| Bước | Điều có thể sai | Loại vấn đề |
+| Step | What Can Go Wrong | Issue Category |
 |---|---|---|
-| DNS/TCP | Sai host, cổng không mở, kết nối bị reset, timeout | Giao tiếp |
-| TLS | Certificate chain không được tin cậy, hostname/SAN sai, handshake bị đóng | Bảo mật kết nối, thường lộ ra qua ngoại lệ giao tiếp hoặc wrapper khác |
-| Bind | Bind DN, mật khẩu hoặc trạng thái account không được chấp nhận | Xác thực |
-| Search/modify | Base DN không tồn tại, không đủ quyền, vi phạm schema | Lỗi dữ liệu/ủy quyền |
-| Java mapping | Thuộc tính LDAP thiếu, kiểu dữ liệu không phù hợp | Lỗi ánh xạ/ứng dụng |
+| DNS/TCP | Wrong host, closed port, connection reset, timeout | Communication |
+| TLS | Untrusted certificate chain, wrong hostname/SAN, handshake closed | Connection security, often surfaced via communication exceptions or other wrappers |
+| Bind | Bind DN, password, or account status not accepted | Authentication |
+| Search/modify | Base DN does not exist, insufficient permissions, schema violation | Data/authorization error |
+| Java mapping | Missing LDAP attribute, incompatible data type | Mapping/application error |
 
-**Điểm cốt lõi:** lỗi xảy ra trong giai đoạn gọi `bind` chưa chắc là lỗi credential. Ví dụ `simple bind failed` có thể có root cause `ConnectException` hoặc `SSLHandshakeException`, tức là chưa có phiên kết nối đủ điều kiện để xác thực. Trái lại, khi server thực sự phản hồi LDAP result code 49, đó là dấu hiệu bind bị từ chối.
+**Key point:** an error occurring during the `bind` call is not necessarily a credential error. For example, `simple bind failed` may have a root cause of `ConnectException` or `SSLHandshakeException`, meaning there was not yet a valid connection session on which to authenticate. Conversely, when the server actually responds with LDAP result code 49, that indicates the bind was rejected.
 
-## 3. Hai bộ exception cùng tên: JNDI và Spring LDAP
+## 3. Two Exception Sets with the Same Names: JNDI and Spring LDAP
 
-### 3.1. Bộ exception của JNDI
+### 3.1. The JNDI Exception Hierarchy
 
-Java hỗ trợ LDAP qua JNDI. Các lớp của nó là **checked exception**:
+Java supports LDAP through JNDI. Its exception classes are **checked exceptions**:
 
 ```text
 javax.naming.NamingException
@@ -53,11 +53,11 @@ javax.naming.NamingException
     └── javax.naming.AuthenticationException
 ```
 
-- `javax.naming.CommunicationException`: JNDI client không thể giao tiếp với naming/directory service vì mạng, endpoint hoặc các vấn đề liên quan.
-- `javax.naming.AuthenticationException`: quá trình xác thực với directory không thành công; có thể do thông tin đăng nhập không hợp lệ.
-- Chúng không phải class cha–con trực tiếp của nhau; cùng xuất phát từ `javax.naming.NamingException`.
+- `javax.naming.CommunicationException`: the JNDI client cannot communicate with the naming/directory service due to network, endpoint, or related issues.
+- `javax.naming.AuthenticationException`: authentication against the directory did not succeed; this may be due to invalid credentials.
+- They are not direct parent–child classes of each other; both descend from `javax.naming.NamingException`.
 
-Đoạn mã sử dụng JNDI trực tiếp có thể bắt checked exception:
+Code using JNDI directly can catch checked exceptions:
 
 ```java
 import javax.naming.AuthenticationException;
@@ -69,18 +69,18 @@ void readEntry(DirContext context) {
     try {
         context.getAttributes("uid=lan,ou=people");
     } catch (AuthenticationException ex) {
-        // Directory từ chối xác thực.
+        // Directory rejected authentication.
     } catch (CommunicationException ex) {
-        // Không giao tiếp được với directory.
+        // Unable to communicate with the directory.
     } catch (NamingException ex) {
-        // Những lỗi naming/directory khác.
+        // Other naming/directory errors.
     }
 }
 ```
 
-### 3.2. Bộ exception của Spring LDAP
+### 3.2. The Spring LDAP Exception Hierarchy
 
-Trong Spring Data LDAP, repository được xây trên Spring LDAP. Framework chuyển checked exception của JNDI thành **runtime exception** tương ứng, nhờ các tiện ích như `LdapUtils.convertLdapException(...)`.
+In Spring Data LDAP, repositories are built on top of Spring LDAP. The framework translates JNDI checked exceptions into corresponding **runtime exceptions** via utilities such as `LdapUtils.convertLdapException(...)`.
 
 ```text
 org.springframework.ldap.NamingException       (runtime)
@@ -89,7 +89,7 @@ org.springframework.ldap.NamingException       (runtime)
     └── org.springframework.ldap.AuthenticationException
 ```
 
-Với service gọi `LdapRepository` hoặc `LdapTemplate`, thông thường bạn cần bắt class trong **`org.springframework.ldap`**:
+In a service calling `LdapRepository` or `LdapTemplate`, you normally need to catch classes in **`org.springframework.ldap`**:
 
 ```java
 import org.springframework.ldap.AuthenticationException;
@@ -98,29 +98,29 @@ import org.springframework.ldap.CommunicationException;
 try {
     repository.findByUid("lan");
 } catch (AuthenticationException ex) {
-    // Lỗi xác thực LDAP, chẳng hạn bind credential bị từ chối.
+    // LDAP authentication error, such as rejected bind credentials.
 } catch (CommunicationException ex) {
-    // Lỗi giao tiếp hoặc thiết lập kết nối với directory.
+    // Error communicating with or establishing a connection to the directory.
 }
 ```
 
-Lưu ý thêm: `org.springframework.security.core.AuthenticationException` là một exception **khác**, thuộc Spring Security. Trong luồng đăng nhập tích hợp Spring Security LDAP, lỗi có thể được chuyển sang `BadCredentialsException` hoặc class bảo mật khác. Đừng nhầm Spring Security, Spring LDAP và JNDI chỉ vì tên class giống nhau.
+Note also that `org.springframework.security.core.AuthenticationException` is a **different** exception belonging to Spring Security. In a login flow integrated with Spring Security LDAP, errors may be translated into `BadCredentialsException` or another security class. Do not confuse Spring Security, Spring LDAP, and JNDI just because the class names match.
 
-### 3.3. So sánh trọng tâm
+### 3.3. Core Comparison
 
-| Khía cạnh | `CommunicationException` | `AuthenticationException` |
+| Aspect | `CommunicationException` | `AuthenticationException` |
 |---|---|---|
-| Ý nghĩa | Không giao tiếp được với LDAP server như mong đợi | Xác thực tới LDAP server bị từ chối |
-| Điển hình | Connection refused, timeout, reset, lỗi giao thức; lỗi TLS có thể bị bọc | Bind DN/mật khẩu sai, account không được phép xác thực |
-| Server đã phản hồi LDAP bind? | Không bắt buộc | Với result code 49, server đã phản hồi bind không hợp lệ |
-| Điều tra đầu tiên | DNS, TCP, port, TLS, timeout, trạng thái server | Account, bind DN, secret, chính sách mật khẩu, khóa/vô hiệu hóa |
-| Retry | Có thể cân nhắc nếu lỗi tạm thời và thao tác an toàn | Không retry cùng credential chưa thay đổi |
-| Có phải “không tìm thấy entry”? | Không | Không |
-| Hệ quả của phân loại sai | Che mất sự cố hạ tầng | Có thể khóa account do retry và báo 401 sai ngữ cảnh |
+| Meaning | Unable to communicate with the LDAP server as expected | Authentication to the LDAP server was rejected |
+| Typical cases | Connection refused, timeout, reset, protocol error; TLS errors may be wrapped | Wrong bind DN/password, account not permitted to authenticate |
+| Did the server respond to the LDAP bind? | Not necessarily | With result code 49, the server responded that the bind is invalid |
+| First checks | DNS, TCP, port, TLS, timeout, server health | Account, bind DN, secret, password policy, locked/disabled status |
+| Retry | Can be considered if transient and the operation is safe | Do not retry with unchanged credentials |
+| Does it mean "entry not found"? | No | No |
+| Consequence of misclassification | Masks infrastructure outages | Can lock accounts due to retries and return 401 in the wrong context |
 
-## 4. Khi nào xuất hiện CommunicationException?
+## 4. When Does CommunicationException Occur?
 
-Giả sử một ứng dụng kết nối tới `ldaps://ldap.example.org:636`. Khi server đang ngừng hoạt động hoặc firewall từ chối socket, lỗi có thể có dạng:
+Suppose an application connects to `ldaps://ldap.example.org:636`. When the server is down or a firewall rejects the socket, the error might look like:
 
 ```text
 org.springframework.ldap.CommunicationException:
@@ -131,37 +131,37 @@ Caused by: java.net.ConnectException:
   Connection refused
 ```
 
-Một tình huống khác là lỗi xác minh certificate khi bắt đầu LDAPS:
+Another case is a certificate verification failure when initiating LDAPS:
 
 ```text
 javax.net.ssl.SSLHandshakeException:
   PKIX path building failed
 ```
 
-Tùy JDK, cấu hình JNDI và Spring LDAP, lỗi TLS có thể nằm trong `cause` của `CommunicationException` hoặc wrapper liên quan. Các đoạn stack trace trên là **minh họa**, không phải định dạng cố định. Phải kiểm tra exception chain và giai đoạn kết nối trước khi kết luận.
+Depending on the JDK, JNDI settings, and Spring LDAP configuration, TLS errors may appear inside the `cause` of `CommunicationException` or a related wrapper. The stack trace snippets above are **illustrative**, not a fixed format. You must inspect the exception chain and connection stage before drawing conclusions.
 
-### Nguyên nhân thường gặp
+### Common Causes
 
-- Directory server bị tắt, đang restart hoặc không lắng nghe cổng dự kiến.
-- Sai DNS/IP, chặn firewall, lỗi phân vùng mạng hoặc proxy.
-- Connect/read timeout không hợp lý, server quá tải.
-- Pooled connection đã bị server đóng nhưng client tiếp tục sử dụng.
-- TLS handshake lỗi do CA chưa tin cậy, intermediate thiếu, SAN/hostname sai hoặc policy TLS không tương thích.
-- Một số lỗi giao thức, như LDAP result code **2 – protocolError**, được JNDI ánh xạ thành `CommunicationException`.
+- The directory server is stopped, restarting, or not listening on the expected port.
+- Incorrect DNS/IP, firewall blocks, network partitions, or proxy issues.
+- Misconfigured connect/read timeouts or an overloaded server.
+- A pooled connection was closed by the server while the client kept using it.
+- TLS handshake failures due to an untrusted CA, missing intermediate certificate, wrong SAN/hostname, or incompatible TLS policy.
+- Certain protocol errors, such as LDAP result code **2 – protocolError**, are mapped by JNDI to `CommunicationException`.
 
-**Không phải mọi sự cố hạ tầng đều là `CommunicationException`.** JNDI có thể ánh xạ LDAP result code **51 (busy)** và **52 (unavailable)** thành `ServiceUnavailableException`; Spring LDAP có class runtime tương ứng. Việc bắt đúng `CommunicationException` vẫn chưa thay thế toàn bộ chính sách xử lý lỗi hạ tầng.
+**Not every infrastructure failure is a `CommunicationException`.** JNDI can map LDAP result codes **51 (busy)** and **52 (unavailable)** to `ServiceUnavailableException`; Spring LDAP has a corresponding runtime class. Catching `CommunicationException` alone does not cover the entire infrastructure error-handling policy.
 
-### Bước chẩn đoán hữu ích
+### Useful Diagnostic Steps
 
-1. Kiểm tra URL LDAP, DNS, cổng và khả năng TCP kết nối.
-2. Phân biệt `ldap://`, `ldaps://` và StartTLS; `ldap://` không tự động có TLS.
-3. Nếu có `SSLHandshakeException`, kiểm tra truststore, chuỗi CA, SAN và thời hạn chứng chỉ. Không tắt certificate/hostname verification để né lỗi.
-4. Kiểm tra timeout, sức khỏe LDAP server, pool và giới hạn số connection.
-5. Khi sửa xong, thử một truy vấn chỉ đọc với account thử nghiệm để xác nhận kết nối, bind và tìm kiếm thực sự hoạt động.
+1. Verify the LDAP URL, DNS resolution, port, and TCP reachability.
+2. Distinguish `ldap://`, `ldaps://`, and StartTLS; `ldap://` does not automatically enable TLS.
+3. If `SSLHandshakeException` occurs, inspect the truststore, CA chain, SAN, and certificate expiration. Do not disable certificate or hostname verification to bypass the error.
+4. Check timeouts, LDAP server health, connection pool settings, and connection limits.
+5. Once fixed, run a read-only query with a test account to confirm that connecting, binding, and searching actually work.
 
-## 5. Khi nào xuất hiện AuthenticationException?
+## 5. When Does AuthenticationException Occur?
 
-Với simple bind, server có thể trả LDAP result code **49 – invalidCredentials** khi thông tin dùng để xác thực không được chấp nhận. Lỗi JNDI có thể được Spring LDAP chuyển thành `org.springframework.ldap.AuthenticationException`:
+During a simple bind, the server may return LDAP result code **49 – invalidCredentials** when the supplied authentication information is not accepted. Spring LDAP can translate the JNDI error into `org.springframework.ldap.AuthenticationException`:
 
 ```text
 org.springframework.ldap.AuthenticationException:
@@ -170,18 +170,18 @@ Caused by: javax.naming.AuthenticationException:
   [LDAP: error code 49 - Invalid Credentials]
 ```
 
-Đừng hiểu `invalidCredentials` đơn giản luôn là “người dùng gõ sai mật khẩu”. Những nguyên nhân có thể gồm:
+Do not assume `invalidCredentials` always simply means "the user typed the wrong password." Possible causes include:
 
-- Bind DN hoặc định danh account không đúng.
-- Secret của service account đã xoay vòng nhưng ứng dụng vẫn giữ bản cũ.
-- Account bị vô hiệu hóa, khóa hoặc hết hạn theo chính sách directory.
-- Account không được phép bind theo phương thức và chính sách đang sử dụng.
+- Incorrect bind DN or account identifier.
+- The service account secret was rotated, but the application still holds the old one.
+- The account is disabled, locked, or expired according to directory policy.
+- The account is not allowed to bind using the current method and policy.
 
-Cần xem chẩn đoán ở phía directory bằng quyền phù hợp; không hiển thị nguyên văn LDAP diagnostic có thể chứa thông tin account nhạy cảm ra client.
+You should inspect server-side directory diagnostics with appropriate privileges; do not expose verbatim LDAP diagnostic strings that may contain sensitive account information to clients.
 
-### 5.1. Service account và tài khoản người dùng khác nhau
+### 5.1. Service Accounts and User Accounts Are Different
 
-**Tình huống A – API danh bạ dùng service account.**
+**Scenario A – A directory API uses a service account.**
 
 ```text
 GET /employees/lan
@@ -190,46 +190,46 @@ GET /employees/lan
         -> AuthenticationException
 ```
 
-Lỗi này thuộc **tài khoản dịch vụ của ứng dụng**. Người dùng gọi `GET /employees/lan` có thể đã đăng nhập hợp lệ vào ứng dụng. Do đó, trả **HTTP 401** cho họ vì bind của service account bị từ chối là sai ngữ cảnh. API nên trả mã lỗi máy chủ phù hợp (thường `503 Service Unavailable` hoặc một `5xx` theo hợp đồng), ghi sự kiện vận hành và yêu cầu sửa secret/account.
+This error belongs to the **application's service account**. The user calling `GET /employees/lan` may already be validly authenticated into the application. Therefore, returning **HTTP 401** to them because the service account bind was rejected is the wrong context. The API should return an appropriate server error status (typically `503 Service Unavailable` or another `5xx` per contract), log an operational event, and trigger a secret/account fix.
 
-**Tình huống B – hệ thống thực hiện LDAP authentication cho người đang đăng nhập.**
+**Scenario B – The system performs LDAP authentication for a user logging in.**
 
-Nếu username/password do người dùng nhập được đem đi kiểm tra qua một luồng bảo mật riêng, bind bị từ chối thường dẫn tới **đăng nhập thất bại**. API login có thể trả `401` với thông điệp trung tính. Hãy để Spring Security LDAP hoặc tầng auth thích hợp quản lý phản hồi và giới hạn thử lại.
+If the username/password entered by a user is verified through a separate security flow, a rejected bind normally leads to a **login failure**. The login API can return `401` with a neutral message. Let Spring Security LDAP or the appropriate auth layer manage responses and retry limits.
 
-**Quan trọng:** tìm thấy entry có `uid=lan` không đồng nghĩa đã xác thực được Lan. Query LDAP và xác thực credential là hai công việc khác nhau.
+**Important:** finding an entry with `uid=lan` does not mean Lan has been authenticated. Querying LDAP and verifying credentials are two separate tasks.
 
-### 5.2. Không retry tự động cùng credential bị từ chối
+### 5.2. Do Not Automatically Retry Rejected Credentials
 
-Retry liên tục với mật khẩu sai không có tác dụng nếu secret chưa được thay đổi, còn có thể làm khóa service account. Khi gặp lỗi bind, nên:
+Repeatedly retrying with an incorrect password does nothing if the secret has not changed, and it can lock out the service account. When a bind error occurs, you should:
 
-1. Xác định chính xác principal đang bind (service account hay người dùng).
-2. Kiểm tra cấu hình nguồn secret, phiên bản secret, thời điểm rotation và account state.
-3. Dừng tự động thử lại với credential chưa được sửa.
-4. Sau khi điều chỉnh, xác minh bằng request thử nghiệm với quyền tối thiểu.
-5. Bảo vệ bind password và mọi token bí mật trong log, môi trường CI và thông báo lỗi.
+1. Identify the exact principal attempting to bind (service account or end user).
+2. Check the secret source configuration, secret version, rotation timestamp, and account state.
+3. Stop automatically retrying with unfixed credentials.
+4. After adjusting, verify with a minimal-privilege test request.
+5. Protect bind passwords and all secret tokens in logs, CI environments, and error messages.
 
-## 6. Những exception gần giống nhưng phải phân biệt
+## 6. Similar Exceptions That Must Be Distinguished
 
-Hai class được học chỉ là một phần của hệ sinh thái lỗi LDAP. Bảng dưới cho thấy một số LDAP result code và mapping JNDI thường gặp:
+The two classes covered so far are only part of the LDAP error ecosystem. The table below shows several common LDAP result codes and JNDI mappings:
 
-| Mã / tình huống | Diễn giải | JNDI exception thường gặp |
+| Code / Scenario | Interpretation | Typical JNDI Exception |
 |---|---|---|
-| `2 protocolError` | Lỗi giao thức LDAP | `CommunicationException` |
-| `7 authMethodNotSupported` | Phương thức xác thực không được hỗ trợ | `AuthenticationNotSupportedException` |
-| `8 strongerAuthRequired` | Server yêu cầu xác thực mạnh hơn | `AuthenticationNotSupportedException` |
-| `32 noSuchObject` | DN/entry được yêu cầu không tồn tại | `NameNotFoundException` |
-| `49 invalidCredentials` | Credentials không được chấp nhận | `AuthenticationException` |
-| `50 insufficientAccessRights` | Tài khoản không đủ quyền thao tác | `NoPermissionException` |
-| `51 busy`, `52 unavailable` | Server bận/không sẵn sàng | `ServiceUnavailableException` |
-| `65 objectClassViolation` | Entry vi phạm schema | `SchemaViolationException` |
+| `2 protocolError` | LDAP protocol error | `CommunicationException` |
+| `7 authMethodNotSupported` | Authentication method not supported | `AuthenticationNotSupportedException` |
+| `8 strongerAuthRequired` | Server requires stronger authentication | `AuthenticationNotSupportedException` |
+| `32 noSuchObject` | Requested DN/entry does not exist | `NameNotFoundException` |
+| `49 invalidCredentials` | Credentials rejected | `AuthenticationException` |
+| `50 insufficientAccessRights` | Account lacks permission for the operation | `NoPermissionException` |
+| `51 busy`, `52 unavailable` | Server busy/unavailable | `ServiceUnavailableException` |
+| `65 objectClassViolation` | Entry violates schema | `SchemaViolationException` |
 
-Bảng là **mapping LDAP/JNDI thường được tài liệu Oracle mô tả**. Exception bề mặt của ứng dụng còn phụ thuộc API, phiên bản framework/JDK và cách lỗi được bọc.
+This table reflects the **typical LDAP/JNDI mappings described in Oracle documentation**. The exception surfaced to the application also depends on the API, framework/JDK version, and how errors are wrapped.
 
-Ví dụ cụ thể: một bind hợp lệ nhưng không đủ quyền sửa thuộc tính `mail` của entry có thể trả lỗi **50**, không phải **49**. Entry tạo mới thiếu `sn` cần thiết theo schema có thể bị từ chối vì lỗi schema; thay credential sẽ không giải quyết được.
+Concrete example: a valid bind that lacks permission to modify an entry's `mail` attribute may return error **50**, not **49**. A newly created entry missing `sn` as required by the schema may be rejected due to a schema error; changing credentials will not fix it.
 
-## 7. Xử lý lỗi tại service dùng Spring Data LDAP
+## 7. Error Handling in a Service Using Spring Data LDAP
 
-Giả sử directory có các entry ở dưới base DN `dc=example,dc=org`:
+Suppose the directory contains entries under base DN `dc=example,dc=org`:
 
 ```text
 dc=example,dc=org
@@ -241,7 +241,7 @@ dc=example,dc=org
         mail: lan@example.org
 ```
 
-Entity Java:
+Java entity:
 
 ```java
 import javax.naming.Name;
@@ -263,7 +263,7 @@ public class PersonEntry {
     @Attribute(name = "sn") private String surname;
     @Attribute(name = "mail") private String email;
 
-    // Constructor mặc định và getter/setter được lược bớt.
+    // Default constructor and getters/setters omitted.
 }
 ```
 
@@ -278,7 +278,7 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Chọn `Optional<PersonEntry>` chỉ khi phạm vi truy vấn được thiết kế để mỗi `uid` khớp tối đa một entry. Service cần xử lý ba trường hợp riêng: **không có entry**, **không có kết nối** và **bind bị từ chối**.
+Choose `Optional<PersonEntry>` only when the query scope is designed so that each `uid` matches at most one entry. The service needs to handle three distinct cases: **no entry**, **no connection**, and **bind rejected**.
 
 ```java
 import org.springframework.ldap.AuthenticationException;
@@ -334,31 +334,31 @@ class DirectoryUnavailableException extends RuntimeException {
 }
 ```
 
-Ba exception nghiệp vụ ở cuối là **do ứng dụng tự định nghĩa**. Cách phân loại này có các ưu điểm:
+The three business exceptions at the bottom are **application-defined**. This classification has several benefits:
 
-- `Optional.empty()` có nghĩa search đã hoàn thành nhưng không có kết quả; không đánh đồng với lỗi directory.
-- Ngoại lệ `AuthenticationException` trong trường hợp này phản ánh **service bind failure**.
-- `CommunicationException`/`ServiceUnavailableException` được xem như nhóm hạ tầng.
-- Giữ `cause` để ghi nhận, phân tích lỗi sâu hơn; không cần lộ thông tin đó ra HTTP response.
-- Không bắt `Exception` rồi trả danh sách rỗng hoặc giả định “nhân viên không tồn tại”.
+- `Optional.empty()` means the search completed with no results; it is not equated with a directory error.
+- `AuthenticationException` in this case reflects a **service bind failure**.
+- `CommunicationException`/`ServiceUnavailableException` are treated as the infrastructure failure group.
+- Keeping `cause` enables deeper error logging and analysis without needing to expose those details in the HTTP response.
+- Do not catch `Exception` and return an empty list or assume "employee not found".
 
-**Về thứ tự catch:** nếu bắt lớp cha như `org.springframework.ldap.NamingException` hoặc `RuntimeException`, cần đặt các lớp con cụ thể ở trước. Không import nhầm `javax.naming.AuthenticationException` khi service đang xử lý exception của Spring LDAP.
+**About catch ordering:** if you catch a superclass such as `org.springframework.ldap.NamingException` or `RuntimeException`, place the more specific subclasses first. Do not accidentally import `javax.naming.AuthenticationException` when the service is handling Spring LDAP exceptions.
 
-### 7.1. HTTP status phụ thuộc ngữ cảnh
+### 7.1. HTTP Status Depends on Context
 
-| Trường hợp | Status API thường cân nhắc | Thông điệp công khai |
+| Scenario | Typical API Status to Consider | Public Message |
 |---|---|---|
-| Search thành công, nhân viên không tồn tại | `404` nếu resource định danh theo nhân viên | Không tìm thấy nhân viên |
-| Directory mất kết nối | `503` | Dịch vụ danh bạ chưa sẵn sàng |
-| Service account bị từ chối bind | `503` hoặc mã `5xx` khác theo hợp đồng | Không thể truy cập dịch vụ danh bạ |
-| Người dùng nhập sai credential vào API login | `401` tại tầng auth | Thông tin đăng nhập không hợp lệ |
-| Người đã xác thực nhưng thiếu quyền truy cập API | `403` theo chính sách bảo mật ứng dụng | Không có quyền truy cập |
+| Search succeeded, employee does not exist | `404` if the resource is identified by employee | Employee not found |
+| Directory disconnected | `503` | Directory service is unavailable |
+| Service account bind rejected | `503` or another `5xx` code per contract | Unable to access directory service |
+| User entered wrong credentials in login API | `401` at the auth layer | Invalid credentials |
+| Authenticated user lacks permission for API | `403` per application security policy | Access denied |
 
-Không áp dụng máy móc `AuthenticationException → 401`. Trước hết cần biết **đối tượng bị từ chối xác thực**.
+Do not mechanically map `AuthenticationException → 401`. First determine **which principal was rejected during authentication**.
 
-## 8. Với LdapTemplate, quy tắc phân biệt vẫn giữ nguyên
+## 8. With LdapTemplate, the Same Distinction Rules Apply
 
-`LdapTemplate` của Spring LDAP có thể tìm entry bằng filter tường minh:
+Spring LDAP's `LdapTemplate` can search for entries using an explicit filter:
 
 ```java
 import java.util.List;
@@ -383,43 +383,43 @@ public class DirectoryNameLookup {
 }
 ```
 
-- Nếu `ContextSource` không tạo được kết nối, request có thể lỗi trước khi filter được gửi.
-- Nếu tài khoản bind không hợp lệ, chưa thể tìm entry.
-- Nếu TLS, bind và search thành công nhưng `uid` không tồn tại, kết quả thường là danh sách rỗng.
-- Nếu entry thiếu `cn`, code mapper vô điều kiện gọi `get()` có thể gây lỗi Java; lỗi này không phải mặc nhiên là giao tiếp hay xác thực.
+- If `ContextSource` cannot establish a connection, the request may fail before the filter is sent.
+- If the bind account is invalid, entries cannot be searched yet.
+- If TLS, bind, and search succeed but `uid` does not exist, the result is normally an empty list.
+- If an entry lacks `cn`, mapper code that unconditionally calls `get()` may throw a Java error; that error is not inherently a communication or authentication failure.
 
-`LdapQueryBuilder` giúp xử lý giá trị filter một cách có cấu trúc thay vì ghép trực tiếp chuỗi LDAP từ đầu vào người dùng. Một filter sai có thể gây lỗi riêng về cú pháp hoặc kết quả, chứ không phải cứ query hỏng là `CommunicationException`.
+`LdapQueryBuilder` helps handle filter values in a structured way rather than concatenating raw LDAP strings from user input. A malformed filter may cause a syntax or result error of its own, rather than every broken query producing a `CommunicationException`.
 
-### 8.1. Lưu ý các overload của authenticate
+### 8.1. Note on authenticate Overloads
 
-Spring LDAP cung cấp nhiều phương thức `LdapTemplate.authenticate(...)` với **hợp đồng khác nhau**:
+Spring LDAP provides multiple `LdapTemplate.authenticate(...)` methods with **different contracts**:
 
-- Một số overload nhận base/filter/password và **trả boolean**, với `false` khi xác thực không thành công.
-- Một số overload nhận `LdapQuery` **ném ngoại lệ khi thất bại**, thay vì chỉ trả `false`.
-- Callback error và tầng Spring Security LDAP có thể xử lý hoặc chuyển đổi lỗi trước khi service nhìn thấy.
+- Some overloads accept base/filter/password and **return a boolean**, returning `false` when authentication fails.
+- Some overloads accept an `LdapQuery` and **throw an exception on failure**, rather than merely returning `false`.
+- Error callbacks and the Spring Security LDAP layer may process or translate errors before the service sees them.
 
-Vì vậy, không thể dựa vào giả định “mọi lần đăng nhập sai đều được ném ra thành `org.springframework.ldap.AuthenticationException`” khi chưa xác minh API. Đặc biệt, lỗi **mất kết nối** cần được phân loại tách khỏi **mật khẩu sai**.
+Therefore, you cannot rely on the assumption that "every failed login throws `org.springframework.ldap.AuthenticationException`" without checking the exact API. In particular, **connection loss** must be classified separately from **wrong password**.
 
-## 9. Retry và timeout: điểm khác biệt quan trọng
+## 9. Retries and Timeouts: Key Differences
 
-### 9.1. Lỗi giao tiếp có thể tạm thời
+### 9.1. Communication Errors Can Be Transient
 
-Nếu LDAP node bị restart, kết nối cũ chết hoặc đường mạng chập chờn, một truy vấn **chỉ đọc** có thể thử lại có giới hạn, ví dụ 1–2 lần với backoff và jitter. Đồng thời cần:
+If an LDAP node restarts, a stale connection drops, or the network blips, a **read-only** query can be retried a bounded number of times—for example 1–2 times with backoff and jitter. At the same time, you need:
 
-- Connect timeout và read timeout phù hợp với SLA.
-- Giới hạn số lần thử, tránh nhiều lớp tự retry chồng lên nhau.
-- Circuit breaker hoặc giới hạn lưu lượng khi directory đang lỗi.
-- Kiểm tra root cause: với CA thiếu hoặc hostname sai thì retry nhiều lần không cải thiện.
-- Chỉ dùng cache/fallback khi có chính sách về độ mới, nguồn dữ liệu và quyền truy cập.
+- Connect and read timeouts aligned with your SLA.
+- A cap on retry attempts, avoiding multiple layers retrying on top of one another.
+- A circuit breaker or rate limit when the directory is failing.
+- Root-cause verification: for a missing CA or wrong hostname, retrying repeatedly will not help.
+- Cache/fallback only when you have a clear policy on freshness, data source, and access control.
 
-Cấu hình timeout của JNDI LDAP provider thường sử dụng các environment property:
+JNDI LDAP provider timeout configuration commonly uses these environment properties:
 
 ```text
 com.sun.jndi.ldap.connect.timeout
 com.sun.jndi.ldap.read.timeout
 ```
 
-Đây là thời gian chờ theo mili giây khi JNDI provider áp dụng; cách đưa vào `ContextSource` tùy phiên bản Spring LDAP/Boot và cấu hình ứng dụng. Một ví dụ (khi ứng dụng tự quản bean):
+These are timeouts in milliseconds when applied by the JNDI provider; how they are passed to `ContextSource` depends on your Spring LDAP/Boot version and application configuration. Here is an example (when the application manages the bean itself):
 
 ```java
 import java.util.Map;
@@ -447,39 +447,39 @@ class LdapConnectionConfig {
 }
 ```
 
-Mốc 3/5 giây chỉ minh họa; phải chọn dựa trên thực tế vận hành. Nếu Spring Boot đang tạo `ContextSource` tự động, hãy kiểm tra tránh cấu hình bean trùng nhau. Truststore và certificate TLS vẫn cần được thiết lập riêng.
+The 3/5-second values are illustrative only; choose them based on real operational needs. If Spring Boot auto-configures `ContextSource`, make sure you do not create duplicate bean definitions. Truststores and TLS certificates still need to be configured separately.
 
-### 9.2. Lỗi xác thực không nên retry nguyên credential
+### 9.2. Authentication Errors Should Not Retry the Same Credentials
 
-Khi server phản hồi bind credential không hợp lệ, gửi lại cùng DN/mật khẩu liên tục thường chỉ tăng lỗi và có thể khóa account. Hãy xác định account/secret, sửa cấu hình và thử lại **sau khi có thay đổi hợp lệ**. Với user login, quyền thử lại thuộc người dùng và chính sách giới hạn đăng nhập của tầng bảo mật.
+When the server reports invalid bind credentials, repeatedly sending the same DN/password usually only increases errors and can lock the account. Identify the account/secret, fix the configuration, and retry **only after a valid change has been made**. For user logins, retry attempts belong to the user and the security layer's login throttling policy.
 
-### 9.3. Không retry CRUD một cách mù quáng
+### 9.3. Do Not Blindly Retry CRUD Operations
 
-Đối với `save`, `modify` hoặc `delete`, kết nối có thể đứt **sau khi server đã áp dụng thay đổi nhưng trước khi client nhận phản hồi**:
+For `save`, `modify`, or `delete`, the connection may drop **after the server has applied the change but before the client receives the response**:
 
 ```text
-Ứng dụng                 LDAP server
+Application              LDAP server
    |---- modify --------->|
-   |                       | (có thể đã ghi dữ liệu)
-   X--- mất kết nối ------X|
-   |      không nhận kết quả
+   |                       | (data may have been written)
+   X--- connection lost --X|
+   |      no response received
 ```
 
-Trong tình huống này, lặp lại yêu cầu ghi không chắc an toàn. Hãy xác minh trạng thái entry theo DN, thiết kế thao tác idempotent khi phù hợp, và chỉ thử lại theo chính sách rõ ràng. `CommunicationException` không chứng minh thao tác **chưa** được thực thi.
+In this situation, repeating the write request is not guaranteed to be safe. Verify the entry's state by DN, design operations to be idempotent where appropriate, and retry only under an explicit policy. `CommunicationException` does not prove that the operation was **not** executed.
 
-## 10. Quan sát hệ thống: log, metric, cảnh báo
+## 10. System Observability: Logs, Metrics, Alerts
 
-Hai lỗi cần được phân biệt trong giám sát, ngay cả khi API trả thông điệp trung tính:
+The two errors must be distinguished in monitoring, even when the API returns a neutral message:
 
-| Tín hiệu | Lỗi giao tiếp | Lỗi xác thực |
+| Signal | Communication Error | Authentication Error |
 |---|---|---|
-| Nhãn lỗi trong log | `ldap.communication` | `ldap.authentication` |
-| Nguyên nhân cần ghi nhận | Connect/read timeout, refused, TLS, node, request ID | Loại account đang bind, bind rejected, request ID |
-| Metric | Số lỗi kết nối, tỷ lệ timeout, latency, circuit breaker | Số lần bind thất bại và tình trạng service account |
-| Cảnh báo | Directory không truy cập được, node/port lỗi hàng loạt | Secret rotation sai, service bind bị từ chối liên tiếp |
-| Biện pháp | Kiểm tra hạ tầng và TLS | Kiểm tra tài khoản và secret |
+| Log error label | `ldap.communication` | `ldap.authentication` |
+| Details to record | Connect/read timeout, refused, TLS, node, request ID | Type of binding account, bind rejected, request ID |
+| Metrics | Connection error count, timeout rate, latency, circuit breaker | Failed bind count and service account health |
+| Alerts | Directory unreachable, widespread node/port errors | Faulty secret rotation, consecutive service bind rejections |
+| Action | Check infrastructure and TLS | Check account and secret |
 
-Ví dụ log đã lược bỏ dữ liệu nhạy cảm:
+Example log with sensitive data stripped:
 
 ```text
 level=ERROR component=DirectoryLookup
@@ -492,11 +492,11 @@ principalType=service_account
 requestId=abc124 reason=bind_rejected
 ```
 
-Không log mật khẩu, token, LDAP bind secret hoặc toàn bộ diagnostic chứa thông tin account nhạy cảm. Nếu cần bật debug TLS/JNDI/Spring LDAP để điều tra, chỉ sử dụng trong phạm vi được kiểm soát rồi tắt sau khi xử lý.
+Do not log passwords, tokens, LDAP bind secrets, or full diagnostics containing sensitive account information. If you need to enable TLS/JNDI/Spring LDAP debug logging for investigation, use it only in a controlled scope and turn it off afterward.
 
-## 11. Kiểm thử unit bằng Mockito
+## 11. Unit Testing with Mockito
 
-Unit test cho phép xác nhận service phân loại exception đúng, dù không có LDAP server. Ví dụ dùng JUnit 5 và Mockito với `DirectoryLookupService` ở mục 7:
+Unit tests let you verify that the service classifies exceptions properly, even without an LDAP server. Example using JUnit 5 and Mockito for `DirectoryLookupService` from section 7:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -547,13 +547,13 @@ class DirectoryLookupServiceTest {
 }
 ```
 
-Hai test giúp xác nhận chính sách của service. Có thể thêm trường hợp `findByUid("unknown")` trả `Optional.empty()`, kỳ vọng `PersonNotFoundException` để bảo đảm việc không tìm thấy entry không bị phân loại như lỗi hạ tầng.
+These two tests verify the service's policy. You can add a case where `findByUid("unknown")` returns `Optional.empty()`, expecting `PersonNotFoundException` to ensure that a missing entry is not classified as an infrastructure error.
 
-**Giới hạn:** mock repository không kiểm chứng lỗi thực sự mà JNDI hoặc Spring LDAP ném ra trước một directory lỗi. Đó là nhiệm vụ của kiểm thử tích hợp.
+**Limitation:** mocking the repository does not verify the actual exceptions thrown by JNDI or Spring LDAP against a failing directory. That is the job of integration tests.
 
-## 12. Kiểm thử tích hợp với LDAP server
+## 12. Integration Testing with an LDAP Server
 
-Dùng directory riêng (server nhúng hoặc container) có fixture tối thiểu:
+Use a dedicated directory (embedded server or container) with a minimal fixture:
 
 ```ldif
 dn: dc=example,dc=org
@@ -577,99 +577,99 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Các tình huống nên kiểm tra:
+Scenarios worth testing:
 
-1. **Thành công:** LDAPS hợp lệ, bind account đúng, repository trả đúng entry với `uid=lan`.
-2. **Bind sai:** giữ endpoint và TLS hợp lệ, nhưng dùng mật khẩu thử nghiệm sai; quan sát LDAP result code và lớp exception/runtime thực tế.
-3. **Server không truy cập được:** kết nối tới cổng test không lắng nghe, hoặc mô phỏng ngắt đường truyền; xem ngoại lệ hạ tầng và timeout.
-4. **Lỗi TLS:** dùng CA không được tin cậy hoặc hostname SAN sai trong môi trường kiểm thử; kiểm tra client từ chối kết nối, không fallback sang bind cleartext.
-5. **Thiếu quyền:** bind hợp lệ nhưng account không được sửa `mail`; xác minh sự khác biệt giữa lỗi ACL và lỗi credential.
-6. **Không có entry:** repository trả kết quả rỗng khi tìm `uid=unknown`, không có exception kết nối/bind.
+1. **Success:** valid LDAPS, correct bind account, repository returns the expected entry for `uid=lan`.
+2. **Wrong bind:** keep endpoint and TLS valid, but use an incorrect test password; observe the actual LDAP result code and runtime exception class.
+3. **Unreachable server:** connect to a test port that is not listening, or simulate network interruption; inspect the infrastructure exception and timeout.
+4. **TLS error:** use an untrusted CA or mismatched hostname SAN in the test environment; verify that the client rejects the connection rather than falling back to cleartext bind.
+5. **Insufficient permissions:** valid bind, but the account cannot modify `mail`; verify the difference between an ACL error and a credential error.
+6. **Missing entry:** repository returns an empty result when searching for `uid=unknown`, with no connection or bind exception.
 
-Phân loại exception thực tế có thể khác nhau theo JDK, thư viện và directory server. Khi viết assertion tích hợp, xem **root cause và mã phản hồi**; đừng cố ép mọi lỗi TLS hoặc mạng thành một class cố định nếu triển khai mục tiêu có wrapper khác.
+Actual exception classification can vary across JDKs, libraries, and directory servers. When writing integration assertions, inspect the **root cause and response code**; do not force every TLS or network error into one fixed class if the target implementation wraps them differently.
 
-Không chạy thử mật khẩu sai, khóa account hoặc thay đổi schema trên directory production. Tất cả fixture và tài khoản test cần tách biệt, và việc thao tác ghi phải dọn dữ liệu rõ ràng.
+Do not test wrong passwords, account lockouts, or schema changes against a production directory. All test fixtures and accounts must be isolated, and write operations must clean up their data explicitly.
 
-## 13. Quy trình chẩn đoán khi ứng dụng LDAP lỗi
+## 13. Diagnostic Workflow When LDAP Fails
 
 ```mermaid
 flowchart TD
-    A["Không trả được dữ liệu LDAP"] --> B{"Có ngoại lệ?"}
-    B -->|Không| C["Kiểm tra filter, base DN, dữ liệu, objectClass"]
-    B -->|Có| D{"TCP, TLS, CommunicationException?"}
-    D -->|Có| E["Kiểm tra mạng, host, port, timeout, truststore"]
-    D -->|Không| F{"AuthenticationException / LDAP 49?"}
-    F -->|Có| G["Xác định account bind, DN, secret và account state"]
-    F -->|Không| H["Kiểm tra ACL, schema, DN, LDAP code khác"]
-    E --> I["Xác minh phục hồi bằng truy vấn test"]
+    A["Unable to return LDAP data"] --> B{"Exception thrown?"}
+    B -->|No| C["Check filter, base DN, data, objectClass"]
+    B -->|Yes| D{"TCP, TLS, CommunicationException?"}
+    D -->|Yes| E["Check network, host, port, timeout, truststore"]
+    D -->|No| F{"AuthenticationException / LDAP 49?"}
+    F -->|Yes| G["Identify bind account, DN, secret, and account state"]
+    F -->|No| H["Check ACLs, schema, DN, other LDAP codes"]
+    E --> I["Verify recovery with a test query"]
     G --> I
     H --> I
 ```
 
-Một số dấu hiệu để khoanh vùng nhanh:
+Some signs for quick triage:
 
-| Log / hiện tượng | Hướng điều tra |
+| Log / Symptom | Investigation Direction |
 |---|---|
-| `Connection refused` | Host/port, firewall, directory server đang chạy |
-| `SocketTimeoutException` | Mạng, timeout, tải server, thao tác LDAP bị chậm |
+| `Connection refused` | Host/port, firewall, whether directory server is running |
+| `SocketTimeoutException` | Network, timeout, server load, slow LDAP operation |
 | `SSLHandshakeException: PKIX path building failed` | Truststore, intermediate CA, certificate chain |
 | `LDAP error code 49 - Invalid Credentials` | Bind DN, secret, account state |
-| `LDAP error code 50 - Insufficient Access Rights` | ACL và quyền thao tác sau bind |
-| `LDAP error code 32 - No Such Object` | Base/DN thật và cây directory |
-| `LDAP error code 65 - Object Class Violation` | `objectClass`, thuộc tính bắt buộc và schema |
+| `LDAP error code 50 - Insufficient Access Rights` | ACLs and post-bind operation permissions |
+| `LDAP error code 32 - No Such Object` | Actual base/DN and directory tree |
+| `LDAP error code 65 - Object Class Violation` | `objectClass`, required attributes, and schema |
 
-Thứ tự xử lý thực tế:
+Practical troubleshooting order:
 
-1. Đọc **class của exception**, **root cause** và điểm thất bại trong kết nối/bind/search.
-2. Xác định **ai đang bind**: tài khoản dịch vụ hay tài khoản người dùng.
-3. Kiểm tra lớp thích hợp: mạng/TLS, credential, quyền hay cấu trúc DN/schema.
-4. Quyết định mức ảnh hưởng và cách phản hồi API; không chuyển lỗi hạ tầng thành “không tìm thấy”.
-5. Nếu cần retry, kiểm tra tính tạm thời và tính an toàn của thao tác; giới hạn số lần thử.
-6. Giữ lại integration test tái hiện lỗi để xác minh sau khi khắc phục.
+1. Inspect the **exception class**, **root cause**, and failure point across connect/bind/search.
+2. Identify **who is binding**: a service account or a user account.
+3. Inspect the appropriate layer: network/TLS, credentials, permissions, or DN/schema structure.
+4. Determine the impact and API response; do not convert infrastructure errors into "not found".
+5. If a retry is needed, verify transience and operation safety; cap retry attempts.
+6. Keep an integration test reproducing the error to confirm after the fix.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**“Có `AuthenticationException` thì API nào cũng trả 401.”** Sai với service account trong API đọc danh bạ; người dùng API không cung cấp credential LDAP đó.
+**"If there is an `AuthenticationException`, every API should return 401."** Wrong for a service account in a directory lookup API; the API caller did not supply those LDAP credentials.
 
-**“`CommunicationException` nghĩa là LDAP server đã từ chối mật khẩu.”** Không. Có thể chưa đến bước LDAP bind; root cause thường ở TCP/TLS.
+**"`CommunicationException` means the LDAP server rejected the password."** No. Execution may not even have reached the LDAP bind step; the root cause is often in TCP/TLS.
 
-**“Không tìm thấy entry và LDAP mất kết nối là cùng trường hợp.”** Không. Search rỗng là kết quả nghiệp vụ, còn ngoại lệ giao tiếp nghĩa là chưa có kết quả tin cậy.
+**"Entry not found and LDAP disconnected are the same case."** No. An empty search is a business result, whereas a communication exception means no reliable result was obtained.
 
-**“Cứ retry là LDAP sẽ phục hồi.”** Credential sai, truststore sai và hostname sai thường không thay đổi chỉ nhờ retry. Với write request, trạng thái có thể đã được áp dụng trước khi đứt mạng.
+**"Retrying will make LDAP recover."** Wrong credentials, misconfigured truststores, and wrong hostnames usually do not change just by retrying. For write requests, the state may already have been applied before the network dropped.
 
-**“Service dùng Spring LDAP nên bắt `javax.naming.AuthenticationException`.”** Spring LDAP thường đã chuyển ngoại lệ sang runtime class ở `org.springframework.ldap`.
+**"The service uses Spring LDAP so it should catch `javax.naming.AuthenticationException`."** Spring LDAP has usually already translated the exception into a runtime class in `org.springframework.ldap`.
 
-**“Bind thành công nghĩa là có quyền sửa mọi entry.”** Không. Quyền thao tác do ACL quyết định; thiếu quyền thường được biểu diễn bằng loại exception khác.
+**"A successful bind means permission to modify every entry."** No. Operation permissions are governed by ACLs; lack of permission is usually represented by a different exception type.
 
-**“`LdapTemplate.authenticate` luôn ném exception khi xác thực thất bại.”** Các overload có hợp đồng trả boolean hoặc ném lỗi khác nhau; cần đọc API cụ thể.
+**"`LdapTemplate.authenticate` always throws an exception when authentication fails."** Different overloads have different contracts—returning a boolean or throwing an error; check the specific API.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 – Phân loại lỗi
+### Exercise 1 – Error Classification
 
-Giả sử ứng dụng tra cứu nhân viên gặp sáu tình huống: cổng 636 bị từ chối; CA nội bộ không có trong truststore; bind trả LDAP 49; tài khoản bind hợp lệ nhưng sửa entry trả LDAP 50; truy vấn hoàn tất nhưng không có `uid=lan`; entry thiếu thuộc tính bắt buộc theo schema. Hãy phân loại thành **giao tiếp/TLS**, **xác thực**, **ủy quyền**, **không có dữ liệu**, **schema** và đề xuất hành động.
+Suppose an employee lookup application encounters six situations: port 636 refused; internal CA missing from truststore; bind returns LDAP 49; valid bind account but modifying an entry returns LDAP 50; query completes with no `uid=lan`; entry missing a schema-required attribute. Classify them into **communication/TLS**, **authentication**, **authorization**, **missing data**, and **schema**, and propose an action for each.
 
-### Bài 2 – Thiết kế API
+### Exercise 2 – API Design
 
-Một API `GET /employees/lan` dùng service account nội bộ. Khi secret của tài khoản này hết hiệu lực, vì sao `401` là mã dễ gây hiểu nhầm? Nên trả status và thông điệp nào? Cần gửi cảnh báo vận hành ra sao?
+A `GET /employees/lan` API uses an internal service account. When this account's secret expires, why is `401` a misleading status code? Which status code and message should be returned? How should operational alerts be sent?
 
-### Bài 3 – Phân tích root cause
+### Exercise 3 – Root Cause Analysis
 
-Log bề mặt có `CommunicationException`, nhưng cause sâu nhất là `SSLHandshakeException`. Bạn sẽ kiểm tra DNS hay truststore trước? So sánh với trường hợp cause sâu nhất là `ConnectException`.
+The top-level log shows `CommunicationException`, while the deepest cause is `SSLHandshakeException`. Would you check DNS or the truststore first? Contrast this with a case where the deepest cause is `ConnectException`.
 
-### Bài 4 – Viết unit test
+### Exercise 4 – Writing Unit Tests
 
-Dùng Mockito giả lập `PersonRepository.findByUid("lan")` lần lượt trả `Optional.empty()`, ném Spring LDAP `CommunicationException` và ném Spring LDAP `AuthenticationException`. Hãy assert ba kết quả domain khác nhau, bảo đảm service không biến tất cả lỗi thành 404.
+Use Mockito to mock `PersonRepository.findByUid("lan")` to return `Optional.empty()`, throw Spring LDAP `CommunicationException`, and throw Spring LDAP `AuthenticationException` in turn. Assert three distinct domain outcomes, ensuring the service does not turn all errors into 404.
 
-### Bài 5 – Retry CRUD
+### Exercise 5 – CRUD Retries
 
-Ứng dụng vừa gửi `deleteById` thì mất kết nối trước khi nhận phản hồi. Vì sao không thể biết entry đã bị xóa hay chưa? Hãy đề xuất cách kiểm tra theo DN và thiết kế thao tác an toàn trước khi quyết định retry.
+The application just sent `deleteById` and lost connection before receiving a response. Why can you not tell whether the entry has already been deleted? Propose a way to check by DN and design a safe operation before deciding whether to retry.
 
-## 16. Ghi nhớ và tài liệu tham khảo
+## 16. Key Takeaways and References
 
-`CommunicationException` phản ánh **khả năng giao tiếp với LDAP server**, còn `AuthenticationException` phản ánh **khả năng xác thực danh tính bind**. Trong Spring Data LDAP, ưu tiên bắt class runtime của **Spring LDAP**, kết hợp kiểm tra chuỗi cause và LDAP result code. Phân biệt service account với tài khoản người dùng để chọn phản hồi API đúng; chỉ retry lỗi giao tiếp khi có lý do và bảo đảm an toàn thao tác; cần thử nghiệm với directory thật để xác minh.
+`CommunicationException` reflects **the ability to communicate with the LDAP server**, while `AuthenticationException` reflects **the ability to authenticate the bind identity**. In Spring Data LDAP, prefer catching **Spring LDAP** runtime classes, combined with checking the cause chain and LDAP result codes. Distinguish service accounts from user accounts to pick the right API response; only retry communication errors with good reason and when operations are safe; and test against a real directory to verify behavior.
 
-Tài liệu có thể đối chiếu khi cập nhật JDK, Spring LDAP và directory server:
+References you can consult when updating the JDK, Spring LDAP, and directory server:
 
 - [Spring LDAP – Exception package](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/package-summary.html)
 - [Spring LDAP – LdapUtils.convertLdapException](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapUtils.html)

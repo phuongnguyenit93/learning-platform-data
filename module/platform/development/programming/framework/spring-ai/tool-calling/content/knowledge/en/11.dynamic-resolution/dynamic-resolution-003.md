@@ -1,41 +1,41 @@
-# Tạo resolver tùy chỉnh cho danh mục công cụ động
+# Creating a Custom Resolver for a Dynamic Tool Catalog
 
-Trong một ứng dụng nhỏ, danh sách tool thường được khai báo cố định bằng `@Tool`, `FunctionToolCallback` hoặc các bean `ToolCallback`. Khi hệ thống có nhiều nghiệp vụ, plugin, tenant hoặc dịch vụ tích hợp thay đổi theo cấu hình, việc đăng ký từng callback từ lúc khởi động trở nên khó quản lý. Khi đó, ứng dụng có thể dùng `ToolCallbackResolver` để tìm callback theo tên tại thời điểm thực thi.
+In a small application, the tool list is usually declared statically using `@Tool`, `FunctionToolCallback`, or `ToolCallback` beans. As a system grows with multiple business domains, plugins, tenants, or configuration-driven integrations, registering every callback at startup becomes difficult to manage. In that situation, the application can use `ToolCallbackResolver` to look up callbacks by name at execution time.
 
-`ToolCallbackResolver` là một điểm mở rộng nhỏ nhưng quan trọng của Spring AI: nó nhận tên tool và trả về `ToolCallback` tương ứng hoặc `null` nếu không tìm thấy. Một resolver tùy chỉnh có thể tra cứu danh mục trong database, registry, cấu hình plugin hoặc một dịch vụ từ xa; sau đó tạo hoặc lấy callback đã được xây dựng từ mô tả của tool.
+`ToolCallbackResolver` is a small yet crucial extension point in Spring AI: it takes a tool name and returns the matching `ToolCallback`, or `null` if none is found. A custom resolver can query a catalog in a database, registry, plugin configuration, or remote service, and then build or retrieve a callback constructed from the tool's metadata.
 
-Trong module `SPRING_AI_TOOL_CALLING`, resolver chỉ giải quyết bước ánh xạ tên thành callback. Ứng dụng vẫn chịu trách nhiệm công bố đúng tool cho model, kiểm tra đầu vào, xác thực quyền, thực thi nghiệp vụ, giới hạn số lần gọi và xử lý lỗi.
+In the `SPRING_AI_TOOL_CALLING` module, the resolver only handles the step of mapping a name to a callback. The application remains responsible for exposing the right tools to the model, validating inputs, enforcing permissions, executing business logic, bounding call counts, and handling errors.
 
-## 1. ToolCallbackResolver nằm ở đâu trong vòng đời tool calling?
+## 1. Where Does ToolCallbackResolver Fit in the Tool Calling Lifecycle?
 
-Một `ToolCallback` chứa định nghĩa mà model nhìn thấy và logic thực thi phía ứng dụng. Định nghĩa gồm tên, mô tả và JSON Schema đầu vào. Khi model gửi tool call, `ToolCallingManager` cần tìm callback có tên khớp để thực thi.
+A `ToolCallback` holds both the definition visible to the model and the application-side execution logic. The definition includes the name, description, and input JSON Schema. When the model emits a tool call, `ToolCallingManager` needs to find the callback with a matching name to execute it.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng / ChatClient
-    participant M as Mô hình
+    participant U as User
+    participant A as Application / ChatClient
+    participant M as Model
     participant T as ToolCallingManager
     participant R as ToolCallbackResolver
     participant C as ToolCallback
-    participant S as Dịch vụ nghiệp vụ
+    participant S as Business Service
 
-    U->>A: Yêu cầu thực hiện nghiệp vụ
+    U->>A: Business operation request
     A->>M: Prompt + tool definitions
     M-->>A: Tool call: name + JSON arguments
-    A->>T: Điều phối tool call
+    A->>T: Orchestrate tool call
     T->>R: resolve(toolName)
-    R-->>T: ToolCallback hoặc null
+    R-->>T: ToolCallback or null
     T->>C: call(arguments, ToolContext)
-    C->>S: Kiểm tra quyền và thực thi
-    S-->>C: Kết quả
+    C->>S: Check permissions and execute
+    S-->>C: Result
     C-->>T: Tool result
-    T->>M: Gửi kết quả tool
-    M-->>A: Câu trả lời cuối
-    A-->>U: Phản hồi
+    T->>M: Send tool result
+    M-->>A: Final answer
+    A-->>U: Response
 ```
 
-Hợp đồng resolver rất gọn:
+The resolver contract is concise:
 
 ```java
 package org.springframework.ai.tool.resolution;
@@ -47,32 +47,32 @@ public interface ToolCallbackResolver {
 }
 ```
 
-Trong API Spring AI, kết quả của `resolve` có thể là `null` khi không tìm thấy tool. Vì vậy, resolver không nên tự tạo một callback giả cho tên không hợp lệ. Trả `null` cho phép `ToolCallingManager` tiếp tục cơ chế phân giải khác nếu resolver đang được ghép trong `DelegatingToolCallbackResolver`, hoặc báo lỗi không tìm thấy callback ở bước thực thi.
+In the Spring AI API, `resolve` may return `null` when a tool is not found. Therefore, a resolver should never fabricate a dummy callback for an invalid name. Returning `null` lets `ToolCallingManager` continue through other resolution strategies if the resolver is composed inside a `DelegatingToolCallbackResolver`, or report a missing-callback error at execution time.
 
-## 2. Khi nào cần resolver tùy chỉnh?
+## 2. When Do You Need a Custom Resolver?
 
-Resolver mặc định thường đủ dùng nếu ứng dụng có một tập callback cố định. Spring Boot có thể tạo `StaticToolCallbackResolver` từ các bean `ToolCallback` và callback do `ToolCallbackProvider` cung cấp; MCP providers được loại khỏi bước liệt kê tĩnh để tránh kết nối/lấy danh sách tool quá sớm. Một resolver riêng hữu ích khi danh mục tool thay đổi theo cấu hình hoặc được quản lý bên ngoài ứng dụng.
+The default resolver is usually sufficient when an application has a fixed set of callbacks. Spring Boot can build a `StaticToolCallbackResolver` from `ToolCallback` beans and callbacks supplied by `ToolCallbackProvider`; MCP providers are excluded from static enumeration to avoid connecting and listing tools prematurely. A custom resolver becomes useful when the tool catalog changes via configuration or is managed outside the application.
 
-| Nguồn danh mục | Cách resolver có thể làm việc |
+| Catalog Source | How the Resolver Can Work |
 | --- | --- |
-| Database | Tìm tool đang hoạt động theo tên, đọc mô tả/schema/phiên bản và tạo callback |
-| Plugin registry | Tra cứu plugin đã được cài đặt, kiểm tra trạng thái rồi lấy callback tương ứng |
-| Service registry | Tìm adapter hoặc endpoint đã đăng ký, sau đó tạo callback proxy |
-| Cấu hình theo tenant | Tra cứu cấu hình tích hợp theo namespace; quyền trên tenant vẫn phải được kiểm tra lúc thực thi |
-| Danh mục lớn | Dùng cache có phiên bản hoặc TTL để tránh đọc registry từ xa ở mọi lần gọi |
+| Database | Look up active tools by name, read description/schema/version, and create callbacks |
+| Plugin registry | Look up installed plugins, verify status, and obtain the corresponding callback |
+| Service registry | Find registered adapters or endpoints, then create proxy callbacks |
+| Per-tenant configuration | Look up integration settings by namespace; tenant permissions must still be verified at execution time |
+| Large catalog | Use versioned or TTL-based caching to avoid querying a remote registry on every call |
 
-Không nên dùng resolver chỉ vì có thể. Nếu danh sách tool nhỏ và ổn định, truyền callback trực tiếp bằng `.tools(...)` đơn giản hơn và thể hiện rõ quyền của request. Resolver phù hợp khi việc ánh xạ tên sang callback thực sự cần diễn ra động.
+Do not introduce a resolver just because you can. If the tool list is small and stable, passing callbacks directly via `.tools(...)` is simpler and makes request permissions explicit. A resolver makes sense when mapping a name to a callback genuinely needs to happen dynamically.
 
-## 3. Phân biệt API giữa Spring AI 1.x và 2.x
+## 3. API Differences Between Spring AI 1.x and 2.x
 
-`ToolCallbackResolver` tồn tại từ Spring AI 1.0, nhưng cách tích hợp với request đã thay đổi giữa các thế hệ.
+`ToolCallbackResolver` has existed since Spring AI 1.0, but how it integrates with requests has evolved across generations.
 
-| Phiên bản | Cách dùng resolver |
+| Version | How the Resolver Is Used |
 | --- | --- |
-| Spring AI 1.0.x | Phía client có thể cung cấp tên tool cho `ChatClient` hoặc `ChatModel`; resolver phía server ánh xạ tên đó thành callback để thực thi |
-| Spring AI 2.0.x và 2.1.x | Cách chính là đăng ký `ToolCallback` tường minh với request hoặc client. Resolver vẫn được dùng cho phân giải theo tên và cơ chế fallback khi được bật |
+| Spring AI 1.0.x | Clients could supply tool names to `ChatClient` or `ChatModel`; the server-side resolver mapped those names to callbacks for execution |
+| Spring AI 2.0.x and 2.1.x | The primary model is registering `ToolCallback` explicitly with the request or client. The resolver is still used for name-based lookup and fallback when enabled |
 
-Trong Spring AI 2.x, `spring.ai.tools.resolution.fallback.enabled` mặc định là `false`. Khi bật thuộc tính này, nếu model yêu cầu một tool không nằm trong callback list của request, `ToolCallingManager` mới thử tìm tool theo tên qua resolver. Có thể bật trong cấu hình:
+In Spring AI 2.x, `spring.ai.tools.resolution.fallback.enabled` defaults to `false`. Only when this property is enabled will `ToolCallingManager` try looking up a tool by name through the resolver if the model requests a tool not present in the request's callback list. You can enable it in configuration:
 
 ```yaml
 spring:
@@ -83,31 +83,31 @@ spring:
           enabled: true
 ```
 
-Nếu tự tạo `ToolCallingManager`, builder cũng có tùy chọn `.resolutionFallbackEnabled(true)`. Cần đối chiếu API với phiên bản dependency thực tế của dự án.
+If creating `ToolCallingManager` manually, the builder also provides `.resolutionFallbackEnabled(true)`. Always verify the exact API against your project's dependency version.
 
-Một điểm dễ nhầm: resolver không tự công bố toàn bộ danh mục tool cho mô hình. Model cần được cung cấp định nghĩa tool thông qua request hoặc cơ chế khám phá/công bố riêng. Resolver đảm nhận bước tìm callback khi ứng dụng cần thực thi tên tool. Với danh mục lớn, có thể dùng cơ chế tìm kiếm hoặc progressive disclosure để chỉ đưa các tool liên quan vào request; sau đó resolver xử lý việc phân giải callback theo tên.
+A common misconception: the resolver does not automatically publish the entire tool catalog to the model. The model must be given tool definitions through the request or a separate discovery/publication mechanism. The resolver handles finding the callback when the application needs to execute a tool name. For large catalogs, you can use search or progressive disclosure to include only relevant tools in a request; the resolver then handles resolving callbacks by name.
 
-<badge color="warning">Lưu ý bảo mật</badge>
+<badge color="warning">Security Note</badge>
 
-Khi bật resolution fallback trong Spring AI 2.x, mọi tool mà resolver có thể trả về có thể được thực thi nếu model yêu cầu đúng tên, kể cả khi request không gắn callback đó. Không bật fallback toàn cục nếu resolver chứa tool ghi dữ liệu, tool quản trị hoặc tool có tác động lớn mà chưa có chính sách giới hạn và kiểm tra quyền phù hợp.
+When resolution fallback is enabled in Spring AI 2.x, any tool the resolver can return becomes executable if the model requests the matching name, even if the request did not attach that callback. Do not enable global fallback if the resolver exposes data-writing, administrative, or high-impact tools without proper scoping and authorization checks.
 
-## 4. Thiết kế danh mục tool động
+## 4. Designing a Dynamic Tool Catalog
 
-Không nên lưu mã Java tùy ý hoặc biểu thức thực thi trong database rồi chạy trực tiếp. Danh mục nên lưu metadata và khóa thao tác; ứng dụng ánh xạ khóa đó đến adapter đã được lập trình và cho phép.
+Never store arbitrary Java code or executable expressions in a database and evaluate them directly. The catalog should store metadata and an operation key; the application maps that key to an explicitly coded and allowlisted adapter.
 
-Ví dụ một bản ghi danh mục có thể gồm:
+For example, a catalog record can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `name` | Tên tool ổn định, duy nhất, ví dụ `crm.customer.lookup` |
-| `description` | Mô tả mục đích và cách model nên dùng tool |
-| `inputSchema` | JSON Schema đầu vào |
-| `operationKey` | Khóa trỏ đến một adapter nghiệp vụ đã được allowlist |
-| `permissionKey` | Quyền nghiệp vụ cần có để gọi tool |
-| `version` | Phiên bản cấu hình để làm mới callback cache |
-| `enabled` | Trạng thái cho phép phân giải |
+| `name` | Stable, unique tool name, such as `crm.customer.lookup` |
+| `description` | Description of purpose and how the model should use the tool |
+| `inputSchema` | Input JSON Schema |
+| `operationKey` | Key pointing to an allowlisted business adapter |
+| `permissionKey` | Business permission required to invoke the tool |
+| `version` | Configuration version used to invalidate/refresh the callback cache |
+| `enabled` | Flag indicating whether resolution is allowed |
 
-DTO mô tả tool:
+Tool descriptor DTO:
 
 ```java
 public record DynamicToolSpec(
@@ -121,7 +121,7 @@ public record DynamicToolSpec(
 }
 ```
 
-Repository chỉ trả về tool đang được phép phân giải:
+The repository returns only tools currently permitted for resolution:
 
 ```java
 import java.util.Optional;
@@ -131,11 +131,11 @@ public interface DynamicToolCatalog {
 }
 ```
 
-`operationKey` không phải URL tùy ý hoặc tên class do người dùng cấu hình. Ví dụ, `crm.customer.lookup` có thể được ánh xạ đến một adapter `CustomerGateway` đã được đăng ký trong ứng dụng. Cách này cho phép cập nhật mô tả, schema hoặc trạng thái tool mà không biến database thành nơi thực thi mã tùy ý.
+`operationKey` is not an arbitrary URL or user-configured class name. For instance, `crm.customer.lookup` can map to a `CustomerGateway` adapter registered in application code. This lets you update descriptions, schemas, or tool status without turning the database into an arbitrary code execution engine.
 
-## 5. Tạo ToolCallback từ mô tả động
+## 5. Building a ToolCallback from a Dynamic Descriptor
 
-Để minh họa đầy đủ, ta tạo một callback dùng chung cho các tool được định nghĩa trong danh mục. Callback giữ `ToolDefinition` được tạo từ metadata và chuyển JSON arguments đến một executor đã được kiểm soát.
+To illustrate completely, let us build a shared callback for tools defined in the catalog. The callback holds a `ToolDefinition` constructed from metadata and forwards JSON arguments to a controlled executor.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -214,9 +214,9 @@ public final class CatalogToolCallback implements ToolCallback {
 }
 ```
 
-`JsonSchemaValidator` và `DynamicToolExecutor` là abstraction do ứng dụng định nghĩa. Validator cần kiểm tra JSON theo schema đã được kiểm duyệt. Executor ánh xạ `operationKey` đến adapter đã allowlist, xác thực quyền và thực hiện nghiệp vụ. `ObjectMapper` serialize kết quả thành JSON text để trả về cho mô hình.
+`JsonSchemaValidator` and `DynamicToolExecutor` are application-defined abstractions. The validator validates JSON against the vetted schema. The executor maps `operationKey` to an allowlisted adapter, verifies permissions, and executes business logic. `ObjectMapper` serializes the result to JSON text to return to the model.
 
-Ví dụ hai interface của ứng dụng:
+Example of the two application interfaces:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -234,11 +234,11 @@ public interface DynamicToolExecutor {
 }
 ```
 
-Callback này chỉ minh họa một cách hiện thực hóa danh mục schema động. Nếu tool có DTO Java ổn định, nên ưu tiên `FunctionToolCallback` hoặc `MethodToolCallback` để tận dụng chuyển đổi kiểu và schema generator có sẵn. Custom callback phù hợp khi cấu trúc input thực sự được cấu hình động và cần được validate bằng JSON Schema.
+This callback illustrates one way to materialize a dynamically defined schema catalog. If a tool has a stable Java DTO, prefer `FunctionToolCallback` or `MethodToolCallback` to leverage built-in type conversion and schema generation. A custom callback fits best when the input structure is truly configured dynamically and must be validated against a JSON Schema.
 
-## 6. Viết resolver tra cứu danh mục và cache theo phiên bản
+## 6. Writing a Catalog Lookup Resolver with Version-Based Caching
 
-Resolver tra cứu tool theo tên, kiểm tra trạng thái, sau đó dùng factory tạo callback. Vì `resolve` là lời gọi đồng bộ, không nên gọi một registry từ xa chậm ở mọi lần phân giải. Cache theo tên và phiên bản giúp tránh tạo lại callback cho mỗi lần gọi, đồng thời thay callback khi metadata hoặc schema thay đổi.
+The resolver looks up a tool by name, checks its status, and then uses a factory to create the callback. Because `resolve` is a synchronous call, avoid calling a slow remote registry on every lookup. Caching by name and version avoids recreating callbacks on each invocation while still replacing the callback whenever metadata or schema changes.
 
 ```java
 import java.util.Optional;
@@ -293,7 +293,7 @@ public final class CatalogToolCallbackResolver implements ToolCallbackResolver {
 }
 ```
 
-Factory tạo callback từ metadata đã được catalog trả về:
+Factory creating callbacks from metadata returned by the catalog:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -323,11 +323,11 @@ class CatalogToolCallbackFactory {
 }
 ```
 
-Trong ví dụ, `version` phải tăng khi tên, mô tả, schema, permission hoặc operation thay đổi. Cache này tránh tạo lại callback, nhưng resolver vẫn hỏi catalog mỗi lần `resolve`; nếu catalog ở xa, hãy thêm cache metadata/TTL ở tầng catalog hoặc dùng registry cục bộ được đồng bộ. Khi tool bị xóa hoặc vô hiệu hóa, resolver xóa cache và trả `null`. Với hệ thống nhiều instance, cần cơ chế đồng bộ invalidation hoặc TTL; cache cục bộ không tự biết instance khác đã cập nhật danh mục. Có thể dùng Caffeine, Redis hoặc sự kiện domain để quản lý cache theo quy mô hệ thống.
+In this example, `version` must be incremented whenever the name, description, schema, permission, or operation changes. This cache avoids rebuilding callback instances, though the resolver still queries the catalog on each `resolve`; if the catalog is remote, add metadata/TTL caching at the catalog layer or use a synchronized local registry. When a tool is deleted or disabled, the resolver removes it from the cache and returns `null`. In multi-instance deployments, you need synchronized invalidation or a TTL; a local cache does not automatically know when another instance updates the catalog. You can use Caffeine, Redis, or domain events to manage caching at your system's scale.
 
-## 7. Đăng ký resolver với Spring Boot
+## 7. Registering the Resolver with Spring Boot
 
-Khi dùng Spring Boot auto-configuration, có thể cung cấp bean `ToolCallbackResolver` để thay chiến lược phân giải mặc định. Nếu ứng dụng vẫn có callback tĩnh, hãy ghép resolver động với `StaticToolCallbackResolver` để giữ khả năng tìm callback bean.
+When using Spring Boot auto-configuration, you can provide a `ToolCallbackResolver` bean to replace the default resolution strategy. If the application still has static callbacks, combine your dynamic resolver with `StaticToolCallbackResolver` to preserve lookup for callback beans.
 
 ```java
 import java.util.List;
@@ -359,21 +359,21 @@ class ToolResolutionConfiguration {
 }
 ```
 
-`DelegatingToolCallbackResolver` thử các resolver theo thứ tự và trả callback đầu tiên tìm được. Trong ví dụ, danh mục động được ưu tiên trước callback tĩnh. Nếu tên tool có thể trùng nhau giữa hai nguồn, cần quy định namespace hoặc phát hiện trùng ngay lúc nạp danh mục; không dựa vào thứ tự resolver để che xung đột.
+`DelegatingToolCallbackResolver` tries resolvers in order and returns the first callback found. In the example, the dynamic catalog takes precedence over static callbacks. If tool names could collide between the two sources, enforce namespacing or detect duplicates while loading the catalog; do not rely on resolver order to mask conflicts.
 
-Nếu ứng dụng còn dùng `ToolCallbackProvider`, cần đưa callback do provider cung cấp vào chiến lược tĩnh tương ứng hoặc dùng cơ chế auto-configuration phù hợp với phiên bản Spring AI. Khi tự thay bean resolver mặc định, hãy kiểm tra lại tất cả nguồn callback mà ứng dụng cần giữ.
+If the application also uses `ToolCallbackProvider`, include provider-supplied callbacks in the corresponding static strategy or use auto-configuration appropriate to your Spring AI version. Whenever replacing the default resolver bean, double-check every callback source the application needs to keep.
 
-## 8. ToolContext và phân quyền khi resolver không nhận context
+## 8. ToolContext and Authorization When the Resolver Receives No Context
 
-Chữ ký `resolve(String toolName)` chỉ nhận tên tool. Resolver không nhận `ToolContext`, principal hoặc tenant. Đây là giới hạn thiết kế quan trọng:
+The `resolve(String toolName)` signature receives only the tool name. The resolver does not receive `ToolContext`, principal, or tenant. This is a critical design constraint:
 
-- Resolver có thể tìm metadata tool theo tên toàn cục, kiểm tra tool có đang hoạt động và tạo callback.
-- Callback nhận `ToolContext` ở thời điểm thực thi thông qua `call(String, ToolContext)`.
-- Executor phải lấy principal và tenant từ context do ứng dụng cung cấp, sau đó kiểm tra quyền trên tool và tài nguyên cụ thể.
+- The resolver can look up tool metadata by global name, verify the tool is active, and create the callback.
+- The callback receives `ToolContext` at execution time via `call(String, ToolContext)`.
+- The executor must extract the principal and tenant from the application-supplied context, then verify permissions for the specific tool and resource.
 
-Không dùng `ThreadLocal`, biến static theo request hoặc giả định resolver luôn chạy trên cùng thread để truyền tenant. Luồng blocking, async và reactive có thể thay đổi thread; cách đó dễ làm rò ngữ cảnh giữa request.
+Do not use `ThreadLocal`, per-request static variables, or assume the resolver always runs on the same thread to pass tenant info. Blocking, async, and reactive flows can switch threads; doing so easily leaks context across requests.
 
-Ví dụ executor kiểm tra quyền trước khi gọi adapter:
+Example of an executor verifying permissions before calling the adapter:
 
 ```java
 import org.springframework.security.access.AccessDeniedException;
@@ -399,78 +399,78 @@ public Object execute(
 }
 ```
 
-`permissionService` và `operationRegistry` là thành phần của ứng dụng. Registry chỉ ánh xạ các `operationKey` đã được đăng ký đến adapter tin cậy. Service phía sau vẫn phải kiểm tra quyền trên từng bản ghi; quyền gọi một tool không đồng nghĩa được đọc mọi tài nguyên.
+`permissionService` and `operationRegistry` are application components. The registry maps only registered `operationKey` values to trusted adapters. The underlying service must still check permissions on each record; permission to invoke a tool does not imply permission to access every resource.
 
-Việc xóa cache hoặc disable tool chỉ ngăn các lần phân giải tiếp theo. Một callback đã được gắn vào request trước thời điểm thu hồi vẫn có thể được gọi; vì vậy executor cần kiểm tra trạng thái tool và quyền một lần nữa ngay trước side effect.
+Clearing caches or disabling a tool only prevents subsequent resolutions. A callback already attached to a request prior to revocation may still be invoked; therefore, the executor must re-verify tool status and permissions immediately before performing any side effect.
 
-Nếu danh mục tool khác nhau theo từng tenant hoặc user, không nên để một resolver toàn cục tự chọn callback theo request context mà nó không nhận được. Hãy chọn một trong các cách sau:
+If the tool catalog differs per tenant or user, do not let a global resolver attempt to choose callbacks based on a request context it does not receive. Choose one of the following approaches instead:
 
-1. Tạo danh sách callback được phép cho request sau khi xác thực user, rồi truyền qua `.tools(...)`.
-2. Dùng tên tool có namespace ổn định, còn callback thực hiện kiểm tra tenant trong `ToolContext`.
-3. Nếu schema và khả năng của tool thực sự khác nhau theo tenant, tạo callback theo cấu hình đã được kiểm tra và chỉ công bố callback tương ứng trong request đó.
+1. Build the list of permitted callbacks for the request after authenticating the user, then pass it via `.tools(...)`.
+2. Use stable namespaced tool names, while the callback enforces tenant checks via `ToolContext`.
+3. If tool schemas and capabilities genuinely differ per tenant, construct callbacks from verified configuration and expose only the matching callbacks in that request.
 
-## 9. Bảo mật khi bật phân giải động
+## 9. Security When Enabling Dynamic Resolution
 
-Resolver mở rộng tập tool mà ứng dụng có thể tìm thấy. Nếu danh mục không được kiểm soát, model có thể yêu cầu những thao tác ngoài phạm vi mà người dùng hiện tại được phép thực hiện.
+A resolver expands the set of tools an application can locate. If the catalog is unconstrained, the model could request operations beyond what the current user is allowed to perform.
 
-- **Giới hạn nguồn danh mục.** Chỉ đọc từ database/registry tin cậy; kiểm tra chữ ký hoặc quyền quản trị nếu metadata được nhập từ hệ thống bên ngoài.
-- **Allowlist operation.** `operationKey` phải ánh xạ đến adapter đã được đăng ký trong code. Không cho phép cấu hình tùy ý class name, script, SQL hoặc URL rồi thực thi trực tiếp.
-- **Xác thực schema.** Kiểm tra JSON Schema trước khi lưu và trước khi dùng; giới hạn kích thước schema, độ sâu object, số trường và kích thước arguments.
-- **Phân quyền tại thời điểm gọi.** Kiểm tra principal, tenant, permission key và quyền trên tài nguyên bằng `ToolContext` cùng security service.
-- **Giới hạn danh mục có thể phân giải.** Tắt tool đã bị thu hồi, giới hạn nhóm tool và tránh bật fallback toàn cục cho tool có rủi ro cao.
-- **Chống trùng tên.** Tên tool phải duy nhất trong tập tool được cung cấp cho model. Nên đặt namespace như `crm.customer.lookup` hoặc `billing.invoice.read`.
-- **Kiểm soát cache.** Khi tool bị thu hồi quyền hoặc thay schema, vô hiệu hóa cache trên mọi instance theo cơ chế đã chọn.
-- **Không ghi dữ liệu nhạy cảm.** Log tool name, phiên bản, outcome và correlation ID; không ghi raw arguments, token hoặc toàn bộ kết quả mặc định.
-- **Giới hạn thực thi.** Đặt timeout, rate limit, giới hạn số lần gọi mỗi lượt và idempotency cho thao tác ghi.
+- **Constrain catalog sources.** Read only from a trusted database/registry; verify signatures or admin permissions if metadata is imported from external systems.
+- **Allowlist operations.** `operationKey` must map to an adapter registered in code. Never allow configuring arbitrary class names, scripts, SQL, or URLs for direct execution.
+- **Validate schemas.** Validate JSON Schemas before saving and before using them; cap schema size, object depth, field count, and argument payload size.
+- **Authorize at invocation time.** Check principal, tenant, permission key, and resource ownership using `ToolContext` and security services.
+- **Bound the resolvable catalog.** Disable revoked tools, group tools narrowly, and avoid enabling global fallback for high-risk tools.
+- **Prevent name collisions.** Tool names must be unique within the set provided to the model. Use namespaces such as `crm.customer.lookup` or `billing.invoice.read`.
+- **Control caching.** When a tool's permissions are revoked or its schema changes, invalidate caches across all instances using your chosen mechanism.
+- **Avoid logging sensitive data.** Log tool name, version, outcome, and correlation ID; do not log raw arguments, tokens, or full results by default.
+- **Bound execution.** Enforce timeouts, rate limits, per-turn invocation caps, and idempotency for write operations.
 
-Trong Spring AI 2.x, bật `spring.ai.tools.resolution.fallback.enabled=true` có nghĩa một tool trong resolver có thể được thực thi dù request hiện tại không gắn callback đó. Chỉ bật khi danh mục trả về đã được giới hạn chặt, và callback vẫn kiểm tra quyền ở runtime. Với các thao tác nhạy cảm, cách an toàn hơn là chỉ đưa callback được phép vào request cụ thể.
+In Spring AI 2.x, enabling `spring.ai.tools.resolution.fallback.enabled=true` means a tool in the resolver can execute even if the current request did not attach that callback. Only enable it when the returned catalog is strictly constrained and callbacks still enforce authorization at runtime. For sensitive operations, the safer approach is passing only permitted callbacks to the specific request.
 
-## 10. Xử lý lỗi và vòng đời danh mục
+## 10. Error Handling and Catalog Lifecycle
 
-Resolver nên phân biệt các tình huống:
+The resolver should distinguish the following scenarios:
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate Behavior |
 | --- | --- |
-| Tên rỗng hoặc sai định dạng | Trả `null`, không truy vấn nguồn dữ liệu |
-| Tool không tồn tại | Trả `null` để báo không tìm thấy callback |
-| Tool bị disable hoặc thu hồi | Xóa cache và trả `null` |
-| Metadata hoặc schema không hợp lệ | Không tạo callback; ghi log lỗi cấu hình có kiểm soát |
-| Factory không tạo được callback | Ghi nhận lỗi cấu hình và ném lỗi phù hợp; không trả callback rỗng |
-| JSON arguments sai schema | Callback từ chối trước khi gọi adapter |
-| Không đủ quyền | Executor từ chối trước side effect |
-| Dịch vụ đích lỗi | Ném `ToolExecutionException` để cơ chế `ToolExecutionExceptionProcessor` xử lý |
+| Blank or malformed name | Return `null` without querying the data source |
+| Tool does not exist | Return `null` to indicate no callback was found |
+| Tool is disabled or revoked | Evict from cache and return `null` |
+| Invalid metadata or schema | Do not create callback; log configuration error safely |
+| Factory fails to create callback | Record configuration error and throw an appropriate exception; do not return an empty callback |
+| JSON arguments violate schema | Callback rejects before invoking the adapter |
+| Insufficient permissions | Executor denies before any side effect |
+| Target service error | Throw `ToolExecutionException` so `ToolExecutionExceptionProcessor` handles it |
 
-Với custom `ToolCallback`, khi thực thi thất bại, hãy ném `ToolExecutionException` gắn với `ToolDefinition` của callback. `ToolExecutionExceptionProcessor` có thể chuyển lỗi đã được kiểm soát thành thông báo cho model hoặc ném lỗi về caller tùy cấu hình. Không đưa stack trace, SQL, secret hay thông tin nội bộ vào thông báo mà model nhận được.
+For a custom `ToolCallback`, when execution fails, throw `ToolExecutionException` bound to the callback's `ToolDefinition`. Depending on configuration, `ToolExecutionExceptionProcessor` can convert controlled errors into a message for the model or propagate them to the caller. Never include stack traces, SQL, secrets, or internal details in messages sent back to the model.
 
-Khi cập nhật catalog, nên có quy trình versioning:
+When updating the catalog, follow a versioning workflow:
 
-1. Kiểm tra name, description, schema, operation key và permission key.
-2. Lưu phiên bản mới ở trạng thái chưa kích hoạt.
-3. Chạy validation/contract test cho schema và adapter.
-4. Kích hoạt phiên bản mới và phát sự kiện invalidation cache.
-5. Thu hồi phiên bản cũ sau khi các instance đã cập nhật.
+1. Validate name, description, schema, operation key, and permission key.
+2. Save the new version in an inactive state.
+3. Run validation/contract tests against the schema and adapter.
+4. Activate the new version and emit a cache invalidation event.
+5. Retire the old version once all instances have updated.
 
-Không nên sửa schema đang được sử dụng mà không tăng version. Nếu model đã nhận schema cũ nhưng callback được thay ngay giữa lượt hội thoại, model có thể gửi arguments không còn khớp với callback mới.
+Avoid editing an active schema in place without incrementing the version. If the model has already received the old schema while the callback is swapped mid-conversation, the model could send arguments that no longer match the new callback.
 
-## 11. Kiểm thử resolver và callback động
+## 11. Testing the Resolver and Dynamic Callbacks
 
-Kiểm thử resolver riêng với catalog giả lập, sau đó kiểm thử callback với JSON fixture và ToolContext. Không cần gọi model thật cho các kiểm tra này.
+Test the resolver in isolation with a mock catalog, then test the callback with JSON fixtures and `ToolContext`. No real model calls are needed for these tests.
 
-| Phạm vi | Trường hợp cần kiểm tra |
+| Scope | Cases to Verify |
 | --- | --- |
-| Tra cứu | Tên hợp lệ trả đúng callback; tên lạ trả `null` |
-| Trạng thái | Tool disabled hoặc bị thu hồi không còn được phân giải |
-| Cache | Cùng version dùng lại callback; version mới tạo callback mới |
-| Invalidation | Xóa/disable tool làm cache bị loại bỏ |
-| Schema | Schema hợp lệ được gắn đúng vào `ToolDefinition`; arguments sai bị từ chối |
-| Executor | Operation key chỉ gọi adapter allowlist |
-| Quyền | Thiếu principal, sai tenant hoặc thiếu permission không gọi adapter |
-| Context | `ToolContext` được chuyển đến callback và executor đúng invocation |
-| Fallback | Spring AI 2.x chỉ phân giải callback ngoài request khi fallback được bật |
-| Xung đột | Tên trùng giữa danh mục động và callback tĩnh được phát hiện |
-| Lỗi | Lỗi nghiệp vụ được chuyển thành `ToolExecutionException` an toàn |
+| Lookup | Valid name returns the right callback; unknown name returns `null` |
+| Status | Disabled or revoked tools are no longer resolved |
+| Cache | Same version reuses callback; new version creates a new callback |
+| Invalidation | Deleting or disabling a tool evicts the cache entry |
+| Schema | Valid schema is attached to `ToolDefinition`; invalid arguments are rejected |
+| Executor | Operation key invokes only allowlisted adapters |
+| Permissions | Missing principal, wrong tenant, or missing permission never invokes the adapter |
+| Context | `ToolContext` reaches the callback and executor for the right invocation |
+| Fallback | Spring AI 2.x resolves callbacks outside the request only when fallback is enabled |
+| Conflicts | Duplicate names between the dynamic catalog and static callbacks are detected |
+| Errors | Business errors are translated into a safe `ToolExecutionException` |
 
-Ví dụ unit test resolver:
+Resolver unit test example:
 
 ```java
 import java.util.Optional;
@@ -497,7 +497,7 @@ void returnsNullWhenToolIsNotInCatalog() {
 void reusesCallbackForSameCatalogVersion() {
     DynamicToolSpec spec = new DynamicToolSpec(
             "crm.customer.lookup",
-            "Tra cứu khách hàng",
+            "Look up customer",
             "{\"type\":\"object\",\"properties\":{}}",
             "CRM_CUSTOMER_LOOKUP",
             "customer:read",
@@ -514,40 +514,40 @@ void reusesCallbackForSameCatalogVersion() {
 }
 ```
 
-Test trên giả định `catalog`, `callbackFactory` và `resolver` đã được khởi tạo bằng Mockito fixture. Cần bổ sung test khi version thay đổi, tool bị disable và executor từ chối quyền. Ở tầng tích hợp, kiểm tra cấu hình `ToolCallingManager` để xác nhận resolution fallback đúng với giá trị dự kiến của môi trường.
+These tests assume `catalog`, `callbackFactory`, and `resolver` are initialized via Mockito fixtures. Add tests for version bumps, disabled tools, and executor permission denials. At the integration level, verify `ToolCallingManager` configuration to confirm resolution fallback matches the environment's expected setting.
 
-## 12. Chọn cách công bố tool phù hợp với quy mô danh mục
+## 12. Choosing a Tool Publication Strategy for Catalog Scale
 
-Có hai việc cần phân biệt: **công bố tool definition** để model biết tên và schema; **phân giải callback** để ứng dụng thực thi đúng tool name. `ToolCallbackResolver` giải quyết việc thứ hai.
+Two tasks must be kept distinct: **publishing tool definitions** so the model knows names and schemas, and **resolving callbacks** so the application executes the right tool name. `ToolCallbackResolver` solves the second task.
 
-| Nhu cầu | Cách tiếp cận |
+| Requirement | Approach |
 | --- | --- |
-| Ít tool, quyền cố định | Đăng ký callback trực tiếp bằng `.tools(...)` hoặc `.defaultTools(...)` |
-| Danh mục động nhưng nhỏ theo request | Tra catalog sau xác thực, tạo callback allowlist và truyền vào `.tools(...)` |
-| Danh mục lớn, model cần tìm tool theo nhu cầu | Dùng tool discovery/progressive disclosure để công bố nhóm tool phù hợp; resolver xử lý phân giải tên khi thực thi |
-| Tích hợp tên tool từ hệ thống cũ | Dùng resolver tùy chỉnh để ánh xạ tên đã công bố sang callback tương ứng; kiểm soát fallback và quyền |
+| Few tools, fixed permissions | Register callbacks directly via `.tools(...)` or `.defaultTools(...)` |
+| Dynamic catalog, small per request | Query catalog after authentication, build an allowlisted callback list, and pass via `.tools(...)` |
+| Large catalog, model discovers tools on demand | Use tool discovery / progressive disclosure to expose relevant tool groups; resolver handles name resolution at execution |
+| Integrating tool names from a legacy system | Use a custom resolver to map published names to matching callbacks; control fallback and permissions |
 
-Khi danh mục rất lớn, không nên gửi toàn bộ schema cho model ở mọi request. Có thể cung cấp một tool tìm kiếm danh mục, sau đó đưa định nghĩa các tool được chọn vào lượt gọi tiếp theo. `ToolCallbackResolver` không thay thế cơ chế khám phá này; nó là thành phần dispatch theo tên.
+When the catalog is very large, do not send every schema to the model on every request. You can provide a catalog search tool and then supply the selected tool definitions in the next turn. `ToolCallbackResolver` does not replace this discovery mechanism; it is the name-based dispatch component.
 
-## 13. Quy trình triển khai
+## 13. Implementation Workflow
 
-1. Xác định nguồn danh mục và định dạng metadata của tool.
-2. Thiết kế tên tool duy nhất, mô tả, JSON Schema, operation key, permission key và version.
-3. Tạo repository/catalog để truy vấn tool đang hoạt động.
-4. Tạo factory sinh `ToolCallback` từ metadata đã kiểm duyệt.
-5. Cài `ToolCallbackResolver.resolve(String)` để tra cứu, cache và trả `null` khi không tìm thấy.
-6. Ghép resolver động với resolver tĩnh nếu ứng dụng vẫn có callback bean.
-7. Cấu hình cơ chế công bố tool definition cho model và quyết định có cần resolution fallback hay không.
-8. Kiểm tra quyền trong callback/executor bằng `ToolContext` do ứng dụng cấp.
-9. Thêm invalidation cache, timeout, rate limit, logging và giới hạn số lần gọi.
-10. Kiểm thử tra cứu, schema, cache, quyền, lỗi và hành vi fallback theo phiên bản Spring AI.
+1. Identify the catalog source and tool metadata format.
+2. Design unique tool names, descriptions, JSON Schemas, operation keys, permission keys, and versions.
+3. Create a repository/catalog to query active tools.
+4. Create a factory that builds `ToolCallback` from validated metadata.
+5. Implement `ToolCallbackResolver.resolve(String)` to look up, cache, and return `null` when missing.
+6. Combine the dynamic resolver with a static resolver if the application still defines callback beans.
+7. Configure how tool definitions are exposed to the model and decide whether resolution fallback is needed.
+8. Enforce permissions inside the callback/executor using application-supplied `ToolContext`.
+9. Add cache invalidation, timeouts, rate limits, logging, and invocation limits.
+10. Test lookup, schema validation, caching, authorization, errors, and fallback behavior for your Spring AI version.
 
-`ToolCallbackResolver` giúp ứng dụng tách danh mục công cụ khỏi code khởi tạo cố định. Một resolver tốt chỉ trả về callback đã được đăng ký, còn callback và service phía sau vẫn chịu trách nhiệm kiểm tra schema, quyền và tác động nghiệp vụ. Khi phân biệt rõ công bố tool với phân giải callback, đồng thời giới hạn fallback theo request và tenant, ứng dụng có thể hỗ trợ danh mục tool động mà vẫn giữ được quyền kiểm soát thực thi.
+`ToolCallbackResolver` helps decouple tool catalogs from hardcoded startup wiring. A well-designed resolver only returns registered callbacks, while callbacks and backend services remain responsible for schema validation, authorization, and business side effects. By clearly separating tool publication from callback resolution and scoping fallback by request and tenant, an application can support dynamic tool catalogs while keeping execution control intact.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling và Tool Resolution](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 1.0 — Tool Calling và name-based resolution](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
+- [Spring AI 2.1 — Tool Calling and Tool Resolution](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 1.0 — Tool Calling and name-based resolution](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [ToolCallbackResolver API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/resolution/ToolCallbackResolver.html)
 - [DelegatingToolCallbackResolver API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/resolution/DelegatingToolCallbackResolver.html)
 - [StaticToolCallbackResolver API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/resolution/StaticToolCallbackResolver.html)

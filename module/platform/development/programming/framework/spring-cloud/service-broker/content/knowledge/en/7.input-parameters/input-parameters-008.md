@@ -1,12 +1,12 @@
-# Quản lý tham số nhạy cảm và loại bỏ bí mật khỏi thông báo lỗi
+# Managing sensitive parameters and keeping secrets out of error messages
 
-Khi platform gửi yêu cầu tạo hoặc cập nhật service instance theo Open Service Broker API (OSB API), request có thể chứa object `parameters` do người dùng cung cấp. Một số giá trị chỉ là tùy chọn cấu hình như dung lượng hoặc vùng triển khai; một số khác có thể là bí mật như mật khẩu quản trị, token truy cập hệ thống bên ngoài, khóa mã hóa hoặc private key. Service broker phải nhận diện đúng dữ liệu nhạy cảm, chỉ sử dụng chúng cho mục đích được phép và bảo đảm chúng không xuất hiện trong log, trace, thông báo lỗi hay dữ liệu trạng thái không cần thiết.
+When a platform sends a request to create or update a service instance via the Open Service Broker API (OSB API), the request may include a user-supplied `parameters` object. Some values are ordinary configuration options such as storage size or deployment region; others can be secrets such as administrator passwords, external system access tokens, encryption keys, or private keys. A service broker must accurately identify sensitive data, use it only for permitted purposes, and ensure it never appears in logs, traces, error messages, or unnecessary state records.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, điều này đặc biệt quan trọng vì broker điều phối việc provision, update, binding và deprovision tài nguyên. Một lỗi từ provider đôi khi chứa nguyên request, URL có thông tin xác thực hoặc thông điệp SDK phản chiếu giá trị đầu vào. Nếu broker trả nguyên lỗi đó về platform hoặc ghi toàn bộ exception ra log, một thao tác thất bại có thể làm lộ bí mật cho người không có quyền truy cập.
+For `SPRING_CLOUD_SERVICE_BROKER`, this is especially important because the broker orchestrates provisioning, updating, binding, and deprovisioning resources. A provider error sometimes includes the full request, URLs containing credentials, or SDK messages echoing input values. If the broker forwards that raw error back to the platform or logs the entire exception, a failed operation can leak secrets to unauthorized parties.
 
-## 1. Tham số đầu vào trong OSB API
+## 1. Input parameters in the OSB API
 
-Platform gửi các tham số tùy chỉnh trong object `parameters` của request vòng đời. Ví dụ, khi provision PostgreSQL, người dùng có thể chọn dung lượng, vùng triển khai và một mật khẩu khởi tạo do họ quản lý:
+Platforms send custom parameters inside the `parameters` object of lifecycle requests. For example, when provisioning PostgreSQL, a user might specify storage capacity, deployment region, and an initial password they manage:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -27,29 +27,29 @@ Content-Type: application/json
 }
 ```
 
-Object `parameters` là dữ liệu đầu vào cho nghiệp vụ của broker. Broker phải kiểm tra chúng theo service, plan, schema và chính sách tenant trước khi gọi provider. Không được mặc định rằng platform đã validate đầy đủ hoặc người gửi luôn đáng tin cậy: request vẫn phải được xác thực, kiểm tra kiểu dữ liệu, giới hạn và quyền sử dụng.
+The `parameters` object is business input for the broker. The broker must validate it against the service, plan, schema, and tenant policies before calling the provider. Never assume the platform has performed complete validation or that the sender is always trustworthy: requests must still be authenticated and checked for data types, limits, and usage permissions.
 
-Tham số cũng có thể xuất hiện trong yêu cầu binding hoặc update nếu service và platform hỗ trợ các trường đó. Quy tắc bảo vệ bí mật phải áp dụng cho mọi request có dữ liệu nhạy cảm, không chỉ riêng provision.
+Parameters can also appear in binding or update requests if the service and platform support those fields. Secret-protection rules must apply to every request carrying sensitive data, not just provisioning.
 
-## 2. Phân loại dữ liệu trước khi xử lý
+## 2. Classifying data before processing
 
-Broker nên phân loại tham số theo mục đích và mức độ nhạy cảm. Phân loại này quyết định dữ liệu nào được log, dữ liệu nào được lưu và dữ liệu nào phải xóa ngay sau khi sử dụng.
+A broker should classify parameters by purpose and sensitivity. This classification governs which data may be logged, which data is persisted, and which data must be cleared immediately after use.
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | Handling |
 |---|---|---|
-| Cấu hình thông thường | `storage_gb`, `region`, `replica_count` | Validate, lưu nếu cần để quản lý instance; log có chọn lọc. |
-| Thông tin định danh/tổ chức | `organization_guid`, `space_guid`, `tenant_id` | Kiểm tra theo danh tính platform; hạn chế log và tránh dùng làm bằng chứng xác thực độc lập. |
-| Bí mật xác thực | `admin_password`, `external_api_token`, `client_secret` | Không log; truyền qua kênh an toàn; không lưu nếu không cần. |
-| Khóa mật mã | `encryption_key`, `private_key`, `signing_key` | Tránh nhận khóa thô nếu có thể dùng secret manager hoặc cơ chế quản lý khóa chuyên dụng. |
-| Dữ liệu cá nhân/nhạy cảm | Email, thông tin người dùng hoặc dữ liệu khách hàng | Chỉ thu thập khi cần thiết, giới hạn quyền truy cập và thời gian lưu. |
+| Standard configuration | `storage_gb`, `region`, `replica_count` | Validate, persist if needed for instance management; log selectively. |
+| Identity/organization info | `organization_guid`, `space_guid`, `tenant_id` | Verify against platform identity; limit logging and avoid using as standalone authentication proof. |
+| Authentication secrets | `admin_password`, `external_api_token`, `client_secret` | Never log; transmit over secure channels; do not persist unless required. |
+| Cryptographic keys | `encryption_key`, `private_key`, `signing_key` | Avoid accepting raw keys when a secret manager or dedicated key-management mechanism can be used. |
+| Personal/sensitive data | Email, user details, or customer data | Collect only when necessary; restrict access and retention duration. |
 
-Không nên dựa hoàn toàn vào tên trường để xác định bí mật. Một trường tên `config` vẫn có thể chứa password; một trường `url` có thể chứa user info hoặc token trong query string. Hãy xác định schema cho từng service/plan, phân loại trường theo nghiệp vụ và áp dụng nguyên tắc mặc định không ghi nội dung request vào log.
+Do not rely solely on field names to identify secrets. A field named `config` could still hold a password; a `url` field might contain userinfo or a token in the query string. Define schemas per service/plan, classify fields by business meaning, and enforce a default policy of not logging raw request contents.
 
-## 3. Khai báo schema và validate tham số
+## 3. Declaring schemas and validating parameters
 
-Schema trong catalog giúp platform biết những tham số mà broker chấp nhận và có thể hỗ trợ giao diện nhập liệu. Với OSB API, schema của tham số tạo service instance có thể được công bố qua phần `schemas.service_instance.create.parameters` nếu broker và platform hỗ trợ. Schema là hợp đồng mô tả cấu trúc; broker vẫn phải validate lại ở phía server.
+Catalog schemas tell the platform which parameters the broker accepts and can power input UIs. With the OSB API, the instance creation parameter schema can be published via `schemas.service_instance.create.parameters` when supported by the broker and platform. Schemas serve as structural contracts; the broker must still revalidate on the server side.
 
-Ví dụ schema minh họa:
+Illustrative schema example:
 
 ```json
 {
@@ -66,7 +66,7 @@ Ví dụ schema minh họa:
               "type": "integer",
               "minimum": 10,
               "maximum": 500,
-              "description": "Dung lượng database tính bằng GB"
+              "description": "Database storage capacity in GB"
             },
             "region": {
               "type": "string",
@@ -76,7 +76,7 @@ Ví dụ schema minh họa:
               "type": "string",
               "minLength": 16,
               "maxLength": 128,
-              "description": "Mật khẩu quản trị ban đầu"
+              "description": "Initial administrator password"
             }
           }
         }
@@ -86,41 +86,41 @@ Ví dụ schema minh họa:
 }
 ```
 
-Schema trên chỉ minh họa cấu trúc và ràng buộc. Không giả định rằng mọi platform sẽ tự ẩn `admin_password` trong giao diện hoặc log. Khả năng biểu diễn trường nhạy cảm và cách platform hiển thị phụ thuộc vào schema dialect và implementation của platform. Broker phải tự bảo vệ dữ liệu kể cả khi client hiển thị sai.
+The schema above only illustrates structure and constraints. Do not assume every platform will automatically mask `admin_password` in the UI or logs. How sensitive fields are represented and displayed depends on the schema dialect and platform implementation. The broker must protect data itself even if a client displays it insecurely.
 
-Ở phía server, cần kiểm tra:
+On the server side, verify:
 
-- Chỉ chấp nhận các thuộc tính được định nghĩa; từ chối hoặc xử lý có chủ đích thuộc tính không biết.
-- Kiểm tra kiểu dữ liệu, trường bắt buộc, độ dài, giới hạn số và tập giá trị cho phép.
-- Kiểm tra quan hệ giữa tham số với plan, tenant, quota và trạng thái instance.
-- Giới hạn kích thước request và độ sâu JSON để tránh tiêu thụ bộ nhớ quá mức.
-- Không đưa giá trị đầu vào vào thông báo validation nếu giá trị đó có thể là bí mật.
-- Không dùng chuỗi tham số trực tiếp để tạo câu SQL, lệnh shell hoặc URL không được kiểm soát.
+- Accept only defined properties; reject or intentionally handle unknown properties.
+- Validate data types, required fields, lengths, numeric bounds, and allowed value sets.
+- Validate relationships between parameters and plan, tenant, quota, and instance state.
+- Limit request size and JSON depth to prevent excessive memory consumption.
+- Never include input values in validation messages if those values might be secrets.
+- Never use parameter strings directly to construct SQL statements, shell commands, or uncontrolled URLs.
 
-Ví dụ, `storage_gb=5000` có thể đúng kiểu số nguyên nhưng vượt giới hạn của plan. `region=unknown-region` có thể là chuỗi hợp lệ về cú pháp nhưng không nằm trong danh sách vùng mà broker cung cấp. Validation phải kiểm tra cả cú pháp lẫn quy tắc nghiệp vụ.
+For example, `storage_gb=5000` may be a valid integer yet exceed the plan limit. `region=unknown-region` may be syntactically a valid string yet absent from the broker's offered regions. Validation must verify both syntax and business rules.
 
-## 4. Nguyên tắc xử lý bí mật
+## 4. Secret-handling principles
 
-Một secret chỉ nên được sử dụng bởi thành phần cần nó, trong khoảng thời gian cần thiết và với quyền tối thiểu.
+A secret should only be accessible to the component that needs it, only for as long as needed, and with least privilege.
 
-1. **Thu thập tối thiểu:** không yêu cầu người dùng gửi mật khẩu hoặc khóa nếu provider có thể tự sinh credential an toàn.
-2. **Không log giá trị:** không ghi request body, map parameters, header xác thực hoặc provider request/response đầy đủ.
-3. **Không phản chiếu:** không đưa secret vào exception message, validation message, HTTP response, metric label hoặc trace attribute.
-4. **Truyền an toàn:** sử dụng TLS tới provider và secret manager; tránh đặt secret trong URL hoặc query string.
-5. **Lưu có kiểm soát:** nếu bắt buộc phải lưu, dùng secret store hoặc mã hóa envelope với khóa được quản lý riêng; giới hạn quyền đọc và thời gian lưu.
-6. **Xóa đúng lúc:** xóa bản tạm trong bộ nhớ khi không còn cần, xóa secret tham chiếu khi operation kết thúc và áp dụng retention rõ ràng cho bản sao được lưu.
-7. **Thu hồi:** khi credential không còn hợp lệ hoặc instance bị thu hồi, broker phải gọi provider/secret manager để revoke hoặc xóa bí mật tương ứng.
+1. **Minimal collection:** do not ask users to submit passwords or keys if the provider can generate secure credentials itself.
+2. **Never log values:** do not log request bodies, parameter maps, authorization headers, or full provider requests/responses.
+3. **Never reflect values:** do not place secrets into exception messages, validation messages, HTTP responses, metric labels, or trace attributes.
+4. **Secure transit:** use TLS to the provider and secret manager; avoid placing secrets in URLs or query strings.
+5. **Controlled storage:** if persistence is unavoidable, use a secret store or envelope encryption with separately managed keys; restrict read access and retention.
+6. **Timely cleanup:** wipe temporary in-memory copies once no longer needed, delete secret references when the operation finishes, and enforce strict retention for stored copies.
+7. **Revocation:** when credentials become invalid or an instance is deprovisioned, the broker must call the provider/secret manager to revoke or delete the corresponding secret.
 
-Không nên lưu password dạng rõ trong database trạng thái service instance. Nếu broker chỉ cần xác minh một giá trị do người dùng cung cấp, cân nhắc cơ chế hash phù hợp. Nếu provider cần nhận lại secret để thực hiện công việc bất đồng bộ, hãy ưu tiên lưu trong secret manager và chỉ lưu một reference có quyền hạn, thời hạn và phạm vi instance cụ thể.
+Never store plaintext passwords in the service instance state database. If the broker only needs to verify a user-supplied value, consider an appropriate hashing mechanism. If the provider needs the secret later for asynchronous work, prefer storing it in a secret manager and persisting only a scoped, time-bound, instance-specific reference.
 
-## 5. Tách dữ liệu nghiệp vụ khỏi secret
+## 5. Separating business data from secrets
 
-Một cách thiết kế an toàn là chuyển request thành hai phần ngay sau validation:
+A safe design is splitting the request into two parts immediately after validation:
 
-- **Cấu hình không nhạy cảm:** dung lượng, vùng, số replica, lựa chọn tính năng; có thể lưu trong bản ghi instance nếu cần cho update/reconcile.
-- **Bí mật:** password, token, private key; chỉ truyền tới thành phần cần dùng hoặc lưu trong secret manager. Bản ghi instance chỉ lưu secret reference, không lưu giá trị.
+- **Non-sensitive configuration:** storage, region, replica count, feature flags; can be stored in the instance record if needed for updates/reconciliation.
+- **Secrets:** passwords, tokens, private keys; passed only to components that need them or stored in a secret manager. The instance record stores only a secret reference, never the secret value.
 
-Ví dụ mô hình nội bộ:
+Example internal models:
 
 ```java
 public record ProvisionSettings(
@@ -140,9 +140,9 @@ public record ValidatedProvisionInput(
 ) {}
 ```
 
-Đây là mô hình minh họa. Trong triển khai thật, cần kiểm tra cách thư viện JSON deserialize và quản lý vòng đời dữ liệu nhạy cảm. `char[]` có thể cho phép ghi đè nội dung sau khi sử dụng, nhưng không bảo đảm mọi bản sao chuỗi đã được tạo trong JVM đều bị xóa. Java `String` là immutable và có thể tồn tại trong heap cho tới khi garbage collector thu hồi; vì vậy quan trọng nhất vẫn là giảm số bản sao, giới hạn thời gian sống và không ghi chúng ra log hoặc persistent storage.
+These are illustrative models. In real implementations, verify how your JSON library deserializes and manages sensitive data lifecycles. `char[]` allows overwriting contents after use, though it does not guarantee every string copy created in the JVM has been cleared. Java `String` is immutable and can remain on the heap until garbage collection; thus, what matters most is minimizing copies, limiting lifetime, and never writing them to logs or persistent storage.
 
-Ví dụ tách tham số sau khi kiểm tra kiểu và giới hạn:
+Example of separating parameters after checking types and limits:
 
 ```java
 import java.util.Map;
@@ -154,21 +154,21 @@ public final class ProvisionInputMapper {
         if (!(storageValue instanceof Integer storageGb)
                 || storageGb < 10 || storageGb > 500) {
             throw new InvalidProvisionParametersException(
-                    "Tham số cấu hình không hợp lệ.");
+                    "Invalid configuration parameter.");
         }
 
         Object regionValue = parameters.get("region");
         if (!(regionValue instanceof String region)
                 || !Set.of("ap-southeast-1", "ap-northeast-1").contains(region)) {
             throw new InvalidProvisionParametersException(
-                    "Tham số cấu hình không hợp lệ.");
+                    "Invalid configuration parameter.");
         }
 
         Object passwordValue = parameters.get("admin_password");
         if (!(passwordValue instanceof String password)
                 || password.length() < 16 || password.length() > 128) {
             throw new InvalidProvisionParametersException(
-                    "Tham số cấu hình không hợp lệ.");
+                    "Invalid configuration parameter.");
         }
 
         ProvisionSettings settings = new ProvisionSettings(storageGb, region, 1);
@@ -183,13 +183,13 @@ public final class ProvisionInputMapper {
 }
 ```
 
-Đoạn mã minh họa cần bổ sung import, kiểm tra token tùy theo schema và xử lý trường hợp `null` trong dự án thực tế. Điểm quan trọng là lỗi trả về không chứa giá trị đầu vào. Cũng cần tránh giữ cả `Map<String,Object>` gốc trong các đối tượng operation hoặc closure chạy nền sau khi đã tách secret.
+In a real project, this illustrative snippet requires imports, schema-appropriate token validation, and `null` handling. The key point is that the thrown error contains no input values. Also avoid retaining the original `Map<String, Object>` inside operation objects or background closures after extracting secrets.
 
-## 6. Không đưa secret vào thông báo lỗi
+## 6. Keeping secrets out of error messages
 
-Lỗi có thể phát sinh ở nhiều lớp: deserialize JSON, validation, service nghiệp vụ, HTTP client, SDK của provider, database hoặc worker nền. Một số thư viện đưa request body, URL, header hoặc tham số vào exception message để hỗ trợ debug. Broker không được chuyển nguyên thông điệp đó cho platform.
+Errors can arise across many layers: JSON deserialization, validation, business services, HTTP clients, provider SDKs, databases, or background workers. Some libraries embed request bodies, URLs, headers, or parameters in exception messages for debugging. The broker must never forward those raw messages to the platform.
 
-Ví dụ lỗi nguy hiểm:
+Unsafe error examples:
 
 ```text
 Provision failed for admin_password=MyRealPassword123!
@@ -197,46 +197,46 @@ Provider returned: invalid token eyJhbGciOi...
 POST https://provider.internal/create?api_key=secret-value failed
 ```
 
-Thông báo an toàn hơn:
+Safer message:
 
 ```text
-Không thể hoàn tất yêu cầu cấp phát. Mã tham chiếu: op-7f2a91.
+Unable to complete provisioning request. Reference code: op-7f2a91.
 ```
 
-Nguyên tắc xây dựng lỗi:
+Error construction principles:
 
-- Trả mô tả tổng quát, đủ để người dùng biết thao tác thất bại và có mã tham chiếu để liên hệ hỗ trợ.
-- Không trả raw exception message, provider response body, request parameters, token, password, URL có user info hoặc query string nhạy cảm.
-- Không trả stack trace, đường dẫn file, hostname nội bộ, câu SQL hoặc chi tiết topology cho platform.
-- Phân biệt lỗi đầu vào có thể sửa với lỗi hệ thống; chỉ nêu tên trường hoặc quy tắc vi phạm nếu việc đó không làm lộ giá trị bí mật.
-- Ghi nhận correlation ID hoặc operation ID để đối chiếu với log đã được lọc.
+- Return a general description sufficient for the user to know the operation failed, with a reference code for support.
+- Never return raw exception messages, provider response bodies, request parameters, tokens, passwords, URLs with userinfo, or sensitive query strings.
+- Never return stack traces, file paths, internal hostnames, SQL statements, or topology details to the platform.
+- Distinguish fixable input errors from system failures; name an offending field or violated rule only if doing so does not reveal a secret value.
+- Record a correlation ID or operation ID to cross-reference against redacted logs.
 
-OSB API sử dụng cấu trúc lỗi theo hợp đồng của phiên bản đang triển khai; phản hồi lỗi thường mang mô tả trong trường `description`. Broker nên để lớp tích hợp Spring Cloud Open Service Broker ánh xạ exception theo cơ chế được thư viện hỗ trợ, và chỉ cung cấp nội dung mô tả đã làm sạch. Không tạo một response tùy ý làm sai status code hoặc schema mà platform mong đợi.
+The OSB API defines error structures per the deployed specification version; error responses typically carry a description in the `description` field. The broker should let Spring Cloud Open Service Broker's integration layer map exceptions via framework-supported mechanisms, supplying only sanitized descriptions. Do not craft custom responses that alter expected status codes or schemas.
 
-Ví dụ phản hồi lỗi an toàn:
+Safe error response example:
 
 ```http
 HTTP/1.1 400 Bad Request
 Content-Type: application/json
 
 {
-  "description": "Tham số cấu hình không hợp lệ. Kiểm tra schema của service và plan."
+  "description": "Invalid configuration parameter. Check the service and plan schema."
 }
 ```
 
-Với lỗi provider nội bộ, nội dung có thể chung hơn:
+For internal provider failures, the message can be even more generic:
 
 ```json
 {
-  "description": "Không thể hoàn tất thao tác cấp phát. Mã tham chiếu: op-7f2a91."
+  "description": "Unable to complete provisioning operation. Reference code: op-7f2a91."
 }
 ```
 
-Status code và loại lỗi cụ thể cần theo điều kiện của OSB API và mapping của framework. Không trả `400` cho mọi lỗi chỉ để che thông tin; giữ đúng phân loại lỗi hợp đồng, đồng thời làm sạch phần mô tả.
+Specific status codes and error types must follow OSB API conditions and framework mappings. Do not return `400` for every failure merely to hide information; preserve contract error classifications while sanitizing descriptions.
 
-## 7. Tạo exception an toàn trong tầng nghiệp vụ
+## 7. Creating safe exceptions in the business layer
 
-Nên tách thông tin dành cho người gọi khỏi chi tiết kỹ thuật nội bộ. Exception nghiệp vụ có thể chứa mã lỗi ổn định và mô tả công khai đã được duyệt; nguyên nhân gốc chỉ được xử lý bởi thành phần logging an toàn.
+Separate caller-facing information from internal technical details. Business exceptions can hold a stable error code and an approved public description; the root cause is handled strictly by a secure logging component.
 
 ```java
 public final class BrokerOperationException extends RuntimeException {
@@ -263,7 +263,7 @@ public final class BrokerOperationException extends RuntimeException {
 }
 ```
 
-Khi bắt lỗi từ provider, không nối `cause.getMessage()` vào `publicDescription`:
+When catching provider errors, never concatenate `cause.getMessage()` into `publicDescription`:
 
 ```java
 try {
@@ -271,34 +271,34 @@ try {
 } catch (ProviderException ex) {
     throw new BrokerOperationException(
             "PROVISION_PROVIDER_FAILURE",
-            "Không thể hoàn tất thao tác cấp phát.",
+            "Unable to complete provisioning operation.",
             ex
     );
 }
 ```
 
-Đoạn mã trên chỉ minh họa ranh giới giữa thông báo công khai và nguyên nhân nội bộ. Khi ghi log, cũng không được truyền exception nguyên gốc vào logger một cách máy móc vì stack trace thường in cả message của cause. Hãy dùng bộ lọc exception đã được kiểm soát hoặc ghi các trường chẩn đoán an toàn như loại lỗi, mã lỗi provider đã chuẩn hóa và operation ID.
+The snippet above illustrates the boundary between public messages and internal causes. When logging, also avoid passing the raw exception object blindly to a logger, since stack traces print cause messages. Use controlled exception filtering or log safe diagnostic fields such as error type, normalized provider error code, and operation ID.
 
-Với endpoint do ứng dụng tự xây dựng, có thể dùng `@RestControllerAdvice` để ánh xạ exception sang response đã làm sạch. Với endpoint OSB API do thư viện xử lý, hãy dùng extension point/error mapping của phiên bản thư viện thay vì thêm một handler toàn cục có thể ghi đè hợp đồng phản hồi của framework.
+For custom application-managed endpoints, `@RestControllerAdvice` can map exceptions to sanitized responses. For OSB API endpoints handled by the library, use the library version's extension points/error mappings rather than adding a global handler that could override framework response contracts.
 
-## 8. Redaction trong log, trace và metric
+## 8. Redaction in logs, traces, and metrics
 
-Ẩn secret ở HTTP response là chưa đủ. Dữ liệu có thể rò rỉ qua log ứng dụng, log HTTP client, tracing span, APM agent, metric label, audit event hoặc thông báo gửi tới hệ thống cảnh báo.
+Hiding secrets in HTTP responses is insufficient. Data can still leak via application logs, HTTP client logs, tracing spans, APM agents, metric labels, audit events, or alerting notifications.
 
-### Không log toàn bộ request
+### Never log entire requests
 
-Tránh các mẫu sau:
+Avoid patterns like these:
 
 ```java
-// Không an toàn
+// Unsafe
 log.info("Provision request: {}", request);
 log.debug("Parameters: {}", request.getParameters());
 log.error("Provider request failed: {}", providerRequest, exception);
 ```
 
-Các dòng trên có thể gọi `toString()` của DTO hoặc map và ghi tất cả trường nhạy cảm. Một số HTTP client cũng có chế độ wire logging ghi header và body; không bật chế độ đó trong production nếu chưa có redaction chắc chắn.
+These lines can invoke `toString()` on DTOs or maps and emit every sensitive field. Some HTTP clients also offer wire logging that dumps headers and bodies; never enable that mode in production without guaranteed redaction.
 
-Hãy log theo allowlist những trường cần cho vận hành:
+Log using an allowlist of fields required for operations:
 
 ```java
 log.info(
@@ -310,13 +310,13 @@ log.info(
 );
 ```
 
-Không đưa parameters vào log. Nếu cần theo dõi lựa chọn cấu hình, chỉ ghi các giá trị không nhạy cảm đã được duyệt, ví dụ `storage_gb` và `region`; vẫn phải cân nhắc dữ liệu tenant hoặc thông tin có thể nhận diện khách hàng.
+Do not log parameters. If tracking configuration choices is necessary, log only approved non-sensitive values such as `storage_gb` and `region`, while still considering tenant data or customer-identifying details.
 
-### Redact theo cấu trúc nếu bắt buộc xử lý payload
+### Structural redaction when payload handling is mandatory
 
-Tốt nhất là không ghi payload. Nếu một hệ thống kiểm toán bắt buộc ghi nhận cấu trúc request, hãy dùng allowlist hoặc bộ lọc đệ quy có hiểu biết về schema. Không dựa vào một regex đơn giản để thay chuỗi vì secret có thể nằm trong object lồng nhau, mảng, URL hoặc giá trị không có tên trường rõ ràng.
+Best practice is not logging payloads at all. If an audit system mandates recording request structures, use an allowlist or a schema-aware recursive filter. Never rely on a simple regex replacement because secrets can live inside nested objects, arrays, URLs, or fields without obvious names.
 
-Ví dụ hàm che theo tên khóa chỉ là lớp bảo vệ bổ sung, không thay thế nguyên tắc allowlist:
+A key-name redaction helper is only a supplemental defense, never a substitute for allowlisting:
 
 ```java
 import java.util.Locale;
@@ -340,34 +340,34 @@ public final class SecretRedactor {
 }
 ```
 
-Hàm này không xử lý nested object, alias, URL query, biến thể tên khóa hoặc secret nhúng trong chuỗi lỗi. Vì vậy, không dùng nó như bằng chứng rằng một payload bất kỳ đã an toàn để log. Một allowlist các trường không nhạy cảm được xác định trước thường an toàn hơn việc cố gắng phát hiện mọi bí mật.
+This helper does not handle nested objects, aliases, URL queries, key-name variations, or secrets embedded inside error strings. Therefore, never treat it as proof that an arbitrary payload is safe to log. A predefined allowlist of non-sensitive fields is far safer than attempting to detect every possible secret.
 
-### Tracing và metrics
+### Tracing and metrics
 
-- Không đưa password, token, private key, request body hoặc provider response vào span attribute hay baggage.
-- Không dùng giá trị tham số làm metric label; ngoài nguy cơ lộ dữ liệu, label động còn tạo cardinality rất lớn.
-- Có thể ghi operation type, service ID, plan ID, kết quả, loại lỗi đã chuẩn hóa và thời gian xử lý.
-- Không đưa secret vào tên span, exception event hoặc URL đầy đủ nếu URL có credential/query nhạy cảm.
-- Cấu hình agent/APM để lọc header như `Authorization`, cookie và các trường bí mật trong body.
+- Never place passwords, tokens, private keys, request bodies, or provider responses into span attributes or baggage.
+- Never use parameter values as metric labels; besides leaking data, dynamic labels create excessive cardinality.
+- You may record operation type, service ID, plan ID, outcome, normalized error category, and processing duration.
+- Never include secrets in span names, exception events, or full URLs when URLs carry credentials/sensitive queries.
+- Configure agents/APMs to scrub headers like `Authorization`, cookies, and sensitive body fields.
 
-## 9. Xử lý lỗi từ provider và hệ thống bên ngoài
+## 9. Handling errors from providers and external systems
 
-Provider có thể trả lỗi chứa chi tiết nhạy cảm. Ví dụ, SDK trả về body có token bị từ chối, database driver chứa username trong connection string hoặc HTTP client in URL kèm query key. Broker cần chuẩn hóa lỗi tại ranh giới adapter:
+Providers may return errors containing sensitive details. For instance, an SDK may echo a rejected token in its body, a database driver may include a username in a connection string, or an HTTP client may print a URL with a query key. The broker must normalize errors at the adapter boundary:
 
-1. Bắt lỗi ở adapter gọi provider.
-2. Phân loại lỗi thành nhóm đã biết: xác thực provider, quota, tài nguyên không tồn tại, timeout, xung đột hoặc lỗi không xác định.
-3. Tạo mã lỗi nội bộ ổn định và correlation ID cho operation.
-4. Chuyển lỗi sang exception nghiệp vụ có mô tả công khai đã làm sạch.
-5. Chỉ ghi log các thuộc tính đã được duyệt; loại bỏ request/response body và thông tin xác thực.
-6. Trả lỗi theo mapping OSB API tương ứng với thao tác và trạng thái hiện tại.
+1. Catch errors inside the provider-calling adapter.
+2. Classify errors into known categories: provider auth, quota, missing resource, timeout, conflict, or unknown error.
+3. Generate a stable internal error code and correlation ID for the operation.
+4. Translate into a business exception with a sanitized public description.
+5. Log only approved attributes; strip request/response bodies and credentials.
+6. Return an error mapped per the OSB API for the current operation and state.
 
-Không nên đưa nguyên nội dung lỗi provider vào trường `description`. Nếu cần hỗ trợ vận hành, lưu mã lỗi provider đã chuẩn hóa và operation ID; chi tiết chẩn đoán nhạy cảm cần nằm trong hệ thống bảo mật riêng với quyền truy cập và thời hạn lưu phù hợp.
+Never pass raw provider error text into the `description` field. To support operations, persist normalized provider error codes and operation IDs; sensitive diagnostic details belong in a separate secured system with appropriate access controls and retention limits.
 
-## 10. Bí mật trong xử lý bất đồng bộ
+## 10. Secrets in asynchronous processing
 
-Provision hoặc update có thể mất nhiều phút. Broker thường trả `202 Accepted` và để platform polling endpoint `last_operation`. Khi chuyển công việc sang worker nền, cần tránh đưa secret thô vào message queue hoặc bản ghi operation.
+Provisioning or updating can take several minutes. The broker typically returns `202 Accepted` and lets the platform poll the `last_operation` endpoint. When offloading work to background workers, avoid putting raw secrets into message queues or operation records.
 
-Một luồng an toàn có thể như sau:
+A secure workflow can look like this:
 
 ```mermaid
 sequenceDiagram
@@ -397,32 +397,32 @@ sequenceDiagram
     Broker-->>Platform: in progress / succeeded / failed
 ```
 
-Trong sơ đồ, secret store là lựa chọn khi worker thật sự cần lấy lại bí mật sau khi request HTTP kết thúc. Nếu provider có thể nhận secret ngay trong request đồng bộ và không cần lưu lại, không cần tạo bản lưu bổ sung. Nếu phải lưu, reference cần giới hạn theo instance, operation, tenant và thời gian; worker chỉ có quyền đọc reference của công việc mà nó được giao.
+In this diagram, a secret store is used when the worker genuinely needs to retrieve the secret after the HTTP request ends. If the provider can accept the secret immediately during a synchronous call and does not require retention, avoid creating an extra stored copy. When storage is required, scope the reference to the specific instance, operation, tenant, and TTL; workers should only have permission to read references for their assigned jobs.
 
-Message queue hoặc transactional outbox nên chứa operation ID, instance ID, loại thao tác, dữ liệu không nhạy cảm và secret reference. Không serialize toàn bộ request gốc vào message. Khi operation kết thúc hoặc bị hủy, xóa secret tạm theo chính sách. Endpoint `last_operation` chỉ trả trạng thái và mô tả đã làm sạch, tuyệt đối không trả parameters hoặc secret reference nội bộ.
+Message queues or transactional outboxes should carry only operation ID, instance ID, operation type, non-sensitive data, and the secret reference. Never serialize the full original request into messages. Once the operation finishes or is canceled, purge temporary secrets per policy. The `last_operation` endpoint returns only state and a sanitized description, never parameters or internal secret references.
 
-## 11. Idempotency và dấu vết request có secret
+## 11. Idempotency and fingerprints for requests with secrets
 
-Platform có thể retry request sau timeout. Broker cần bảo đảm cùng một request không tạo thêm tài nguyên hoặc credential. Tuy nhiên, khi so sánh request trùng lặp, không lưu raw secret hoặc hash thông thường của secret để làm fingerprint.
+Platforms can retry requests after timeouts. The broker must ensure the same request does not create duplicate resources or credentials. However, when comparing duplicate requests, never store raw secrets or plain hashes of secrets as fingerprints.
 
-- Dùng instance ID hoặc binding ID theo hợp đồng OSB API làm khóa vòng đời.
-- Lưu trạng thái operation và các thuộc tính không nhạy cảm cần thiết để nhận diện thao tác.
-- Nếu phải so sánh nội dung có chứa secret, dùng HMAC với khóa riêng được quản lý an toàn thay vì hash thuần; không đưa HMAC vào log công khai.
-- Kiểm tra cùng ID nhưng khác plan hoặc cấu hình có phải xung đột hay request tiếp tục hợp lệ theo trạng thái operation hiện tại.
-- Không dùng một fingerprint có thể bị dò từ điển để xác nhận password hoặc token.
-- Retry worker phải dùng secret reference còn hiệu lực và không tạo thêm credential ngoài dự kiến.
+- Use instance ID or binding ID per the OSB API contract as the lifecycle key.
+- Persist operation state and non-sensitive attributes needed to identify the operation.
+- If comparing payloads containing secrets is required, use an HMAC with a securely managed dedicated key instead of a plain hash; never write the HMAC into public logs.
+- Check whether the same ID with a different plan or configuration represents a conflict or a valid continuation under the current operation state.
+- Never use a dictionary-attackable fingerprint to verify passwords or tokens.
+- Worker retries must use still-valid secret references and avoid generating unexpected extra credentials.
 
-Một operation có thể thất bại sau khi provider đã tạo tài nguyên nhưng trước khi broker lưu kết quả. Khi reconcile, broker nên dùng external resource ID hoặc idempotency key của provider để tìm tài nguyên hiện có. Không yêu cầu người dùng gửi lại password qua một error message hoặc log để khôi phục công việc.
+An operation may fail after the provider created the resource yet before the broker saved the result. During reconciliation, the broker should use an external resource ID or provider idempotency key to locate the existing resource. Never ask users to resend a password through an error message or log to recover a job.
 
-## 12. Ví dụ trả lỗi đã làm sạch trong Spring
+## 12. Example of returning sanitized errors in Spring
 
-Với endpoint nghiệp vụ do ứng dụng tự quản lý, một response DTO chỉ chứa mô tả công khai có thể là:
+For application-managed internal endpoints, a response DTO containing only a public description could be:
 
 ```java
 public record SafeErrorResponse(String description) {}
 ```
 
-Một handler minh họa:
+An illustrative handler:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -437,7 +437,7 @@ public class InternalApiExceptionHandler {
     ResponseEntity<SafeErrorResponse> handleInvalidParameters() {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new SafeErrorResponse(
-                        "Tham số cấu hình không hợp lệ. Hãy kiểm tra schema của service và plan."
+                        "Invalid configuration parameter. Check the service and plan schema."
                 ));
     }
 
@@ -447,15 +447,15 @@ public class InternalApiExceptionHandler {
     ) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new SafeErrorResponse(
-                        "Không thể hoàn tất thao tác. Mã lỗi: " + exception.publicCode()
+                        "Unable to complete operation. Error code: " + exception.publicCode()
                 ));
     }
 }
 ```
 
-Đây là ví dụ cho API nội bộ của ứng dụng, không phải mapping status code áp dụng cho mọi endpoint OSB. Với OSB API, dùng mapping exception mà phiên bản Spring Cloud Open Service Broker hỗ trợ và bảo đảm response tuân thủ đúng status/body theo hợp đồng. Trong handler, không đưa `exception.getMessage()` hoặc `exception.getCause().getMessage()` vào response.
+This is an example for an application's internal API, not a status-code mapping for all OSB endpoints. For the OSB API, use exception mappings supported by your Spring Cloud Open Service Broker version and ensure responses conform to the contract status and body. In handlers, never put `exception.getMessage()` or `exception.getCause().getMessage()` into responses.
 
-Nếu cần ghi nhận sự kiện lỗi, có thể log mã operation, loại lỗi và mã provider đã chuẩn hóa:
+To record failure events, you can log the operation ID, error category, and normalized provider code:
 
 ```java
 log.warn(
@@ -468,24 +468,24 @@ log.warn(
 );
 ```
 
-Không truyền đối tượng exception làm tham số cuối của log nếu message/stack trace chưa được làm sạch. Với sự cố cần điều tra sâu, dùng cơ chế chẩn đoán có kiểm soát và kiểm tra quyền truy cập trước khi lưu hoặc xem chi tiết nhạy cảm.
+Do not pass the exception object as the final logger argument if its message or stack trace is unsanitized. For incidents requiring deep investigation, use controlled diagnostic mechanisms and enforce access checks before storing or viewing sensitive details.
 
-## 13. Kiểm thử việc không rò rỉ bí mật
+## 13. Testing against secret leakage
 
-Kiểm thử không chỉ xác minh request thành công hoặc thất bại. Cần chứng minh secret không xuất hiện trong các đầu ra quan sát được.
+Testing must verify more than whether requests succeed or fail. It must prove secrets never appear in observable outputs.
 
-Các trường hợp nên có:
+Recommended test cases:
 
-1. Gửi password/token hợp lệ và xác minh provider nhận đúng giá trị qua mock an toàn.
-2. Gửi tham số sai kiểu, thiếu trường bắt buộc hoặc vượt giới hạn; response chỉ chứa thông báo validation đã duyệt.
-3. Làm provider ném exception có message chứa một chuỗi sentinel giả làm secret; xác minh response không chứa sentinel.
-4. Thu log trong lúc provision thất bại và xác minh sentinel không xuất hiện trong log, stack trace, trace attribute hoặc audit event.
-5. Gửi request có secret rồi tạo operation async; xác minh bản ghi operation và message queue chỉ chứa secret reference hoặc dữ liệu không nhạy cảm.
-6. Retry cùng instance ID; xác minh không tạo tài nguyên hoặc credential trùng và không ghi lại secret vào log.
-7. Kiểm tra unbind/deprovision thu hồi secret hoặc credential theo đúng chính sách.
-8. Kiểm tra thông báo `last_operation` không chứa provider response body hoặc dữ liệu đầu vào.
+1. Submit a valid password/token and verify via a safe mock that the provider receives the exact value.
+2. Submit mismatched types, missing required fields, or out-of-range values; verify the response contains only approved validation messages.
+3. Force the provider to throw an exception whose message contains a fake secret sentinel string; verify the response does not contain the sentinel.
+4. Capture logs during a failed provision and verify the sentinel never appears in logs, stack traces, trace attributes, or audit events.
+5. Submit a request with a secret and create an async operation; verify the operation record and message queue contain only the secret reference or non-sensitive data.
+6. Retry with the same instance ID; verify no duplicate resources or credentials are created and secrets are not logged again.
+7. Test unbind/deprovision revoking secrets or credentials per policy.
+8. Verify `last_operation` messages contain neither provider response bodies nor raw input data.
 
-Ví dụ kiểm tra response với sentinel:
+Example sentinel check on a response:
 
 ```java
 String sentinel = "TEST_SECRET_DO_NOT_LEAK_91A7";
@@ -493,10 +493,10 @@ ProviderException providerFailure = new ProviderException(
         "Authentication failed for token " + sentinel
 );
 
-// Giả lập adapter chuyển lỗi provider thành lỗi nghiệp vụ đã làm sạch.
+// Simulate adapter converting provider error into a sanitized business error.
 BrokerOperationException safeFailure = new BrokerOperationException(
         "PROVISION_PROVIDER_FAILURE",
-        "Không thể hoàn tất thao tác cấp phát.",
+        "Unable to complete provisioning operation.",
         providerFailure
 );
 
@@ -504,20 +504,20 @@ assertFalse(safeFailure.publicDescription().contains(sentinel));
 assertFalse(safeFailure.publicCode().contains(sentinel));
 ```
 
-Đây chỉ là kiểm tra đơn vị cho nội dung công khai. Test tích hợp cần kiểm tra cả response HTTP và appender log/trace được cấu hình trong dự án, vì secret có thể rò rỉ ở một lớp khác dù exception nghiệp vụ đã an toàn.
+This is only a unit test for public fields. Integration tests must inspect both HTTP responses and the project's configured log/trace appenders, because a secret can leak in another layer even when the business exception itself is safe.
 
-## 14. Checklist vận hành
+## 14. Operational checklist
 
-- Chỉ thu thập các tham số cần thiết cho service và plan.
-- Schema công bố đúng các trường được hỗ trợ; server validate lại mọi request.
-- Phân loại dữ liệu nhạy cảm theo schema và nghiệp vụ.
-- Không log request body, parameters, authorization header hoặc provider response thô.
-- Không đưa raw exception message vào response OSB API.
-- Log theo allowlist và dùng operation/correlation ID để truy vết.
-- Không đưa secret vào trace, metric label, event hoặc queue payload.
-- Nếu cần lưu secret cho worker async, dùng secret manager/reference có phạm vi và TTL; không lưu trong bảng trạng thái thông thường.
-- Mã hóa và giới hạn quyền truy cập cho dữ liệu nhạy cảm buộc phải lưu.
-- Có kiểm thử sentinel để phát hiện secret trong response và log.
-- Thu hồi credential và xóa secret tạm khi binding/instance hoặc operation kết thúc theo chính sách.
+- Collect only parameters necessary for the service and plan.
+- Publish accurate schemas for supported fields; revalidate every request on the server.
+- Classify sensitive data per schema and business semantics.
+- Never log raw request bodies, parameters, authorization headers, or provider responses.
+- Never expose raw exception messages in OSB API responses.
+- Log using an allowlist and use operation/correlation IDs for tracing.
+- Never place secrets into traces, metric labels, events, or queue payloads.
+- If secrets must be retained for async workers, use a scoped, TTL-bounded secret manager/reference; never store in ordinary state tables.
+- Encrypt and restrict access to any sensitive data that must be persisted.
+- Maintain sentinel tests to detect secrets in responses and logs.
+- Revoke credentials and delete temporary secrets when bindings/instances or operations conclude per policy.
 
-Một service broker an toàn không chỉ xác thực người gọi và bảo vệ kết nối. Nó còn phải kiểm soát vòng đời của từng giá trị nhạy cảm sau khi request đã được chấp nhận. Khi broker tách cấu hình khỏi secret, chỉ lưu reference cần thiết, chuẩn hóa lỗi tại ranh giới provider và áp dụng allowlist cho log/trace, các thao tác OSB API có thể được retry, xử lý bất đồng bộ và hỗ trợ vận hành mà không biến thông báo lỗi thành kênh rò rỉ bí mật.
+A secure service broker does more than authenticate callers and protect transport connections. It also controls the lifecycle of every sensitive value after a request is accepted. When the broker separates configuration from secrets, stores only necessary references, normalizes errors at provider boundaries, and applies allowlists to logs and traces, OSB API operations can be retried, processed asynchronously, and supported operationally without turning error messages into secret-leakage channels.

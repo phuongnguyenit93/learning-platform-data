@@ -1,40 +1,40 @@
-# MockHttpSession và lý do không đủ để chứng minh phiên được lưu ngoài JVM
+# MockHttpSession and Why It Is Not Enough to Prove Out-of-JVM Session Persistence
 
-`MockHttpSession` là đối tượng mô phỏng `HttpSession` do Spring Test cung cấp. Nó rất hữu ích khi kiểm thử controller, filter hoặc service có thao tác đọc/ghi thuộc tính session. Tuy nhiên, khi test tạo một `MockHttpSession` rồi truyền lại chính đối tượng đó cho nhiều request MockMvc, dữ liệu được giữ trong bộ nhớ của test. Bài kiểm thử chứng minh mã ứng dụng dùng API Servlet đúng, nhưng không chứng minh Spring Session đã ghi dữ liệu vào Redis/JDBC, không chứng minh một JVM khác đọc được session, và cũng không chứng minh session còn tồn tại sau khi ứng dụng khởi động lại.
+`MockHttpSession` is a simulated `HttpSession` implementation provided by Spring Test. It is very useful when testing controllers, filters, or services that read or write session attributes. However, when a test creates a `MockHttpSession` and passes that same object to multiple MockMvc requests, the data stays in the test's memory. Such a test proves the application code uses the Servlet API properly, but it does not prove that Spring Session wrote data to Redis/JDBC, that another JVM can read the session, or that the session survives an application restart.
 
-Để kiểm tra persistence của Spring Session, phải đưa đúng `SessionRepositoryFilter` và repository thật vào đường request, để session được nhận diện bằng cookie/session ID và được đọc/ghi qua kho bên ngoài. Sau đó cần kiểm tra request tiếp theo, instance khác hoặc tiến trình mới có thể khôi phục cùng session. Mức độ bằng chứng phải phù hợp với tuyên bố cần chứng minh: MockMvc có thể kiểm tra wiring và repository integration; Redis/JDBC Testcontainers kiểm tra lưu trữ thật; hai process độc lập hoặc restart ứng dụng mới chứng minh session không phụ thuộc vào bộ nhớ của JVM cũ.
+To verify Spring Session persistence, you must put the real `SessionRepositoryFilter` and a real repository in the request path, so the session is identified by a cookie/session ID and read/written through an external store. Then you must verify that a subsequent request, another instance, or a new process can restore the same session. The level of evidence must match the claim being made: MockMvc can verify wiring and repository integration; Redis/JDBC Testcontainers verify real storage; and two independent processes or an application restart prove the session does not depend on the old JVM's memory.
 
-## 1. Các tầng kiểm thử session cần phân biệt
+## 1. Distinguishing session testing layers
 
-Không phải mọi test có `HttpSession` đều là test persistence. Có thể chia thành các tầng:
+Not every test involving `HttpSession` is a persistence test. You can divide them into layers:
 
-| Tầng | Công cụ thường dùng | Điều được chứng minh |
+| Layer | Common tools | What is proven |
 |---|---|---|
-| Unit test | Mock `HttpSession` hoặc service | Logic đọc/ghi thuộc tính session |
-| Servlet interaction test | `MockHttpSession` + MockMvc | Controller/filter tương tác đúng với API Servlet |
-| Spring Session filter test | MockMvc + `SessionRepositoryFilter` + repository | Cookie, filter và repository phối hợp trong request giả lập |
-| Repository integration test | Redis/JDBC thật hoặc Testcontainers | Repository lưu và khôi phục session từ kho bên ngoài |
-| Application restart test | Store bên ngoài + khởi động lại context/process | Session tồn tại sau khi instance ứng dụng cũ dừng |
-| Multi-instance/process test | Hai process hoặc container ứng dụng cùng store | Instance độc lập có thể đọc cùng session |
+| Unit test | Mock `HttpSession` or service | Logic for reading/writing session attributes |
+| Servlet interaction test | `MockHttpSession` + MockMvc | Controller/filter interacts correctly with the Servlet API |
+| Spring Session filter test | MockMvc + `SessionRepositoryFilter` + repository | Cookie, filter, and repository coordinate inside simulated requests |
+| Repository integration test | Real Redis/JDBC or Testcontainers | Repository saves and restores sessions from an external store |
+| Application restart test | External store + restarting context/process | Session survives after the old application instance stops |
+| Multi-instance/process test | Two application processes or containers sharing a store | Independent instances can read the same session |
 
-Một test ở tầng thấp vẫn có giá trị, nhưng không được dùng kết quả của nó để kết luận về tầng cao hơn. Ví dụ, test `MockHttpSession` pass không chứng minh Redis đã được cấu hình.
+A test at a lower layer is still valuable, but its result must not be used to make claims about a higher layer. For instance, a passing `MockHttpSession` test does not prove Redis is configured.
 
-## 2. MockHttpSession là gì?
+## 2. What is MockHttpSession?
 
-`MockHttpSession` là implementation mô phỏng của `HttpSession` trong Spring Test. Nó lưu các thuộc tính trong cấu trúc dữ liệu ở bộ nhớ test, cung cấp các thao tác như:
-- `getAttribute` và `setAttribute`.
+`MockHttpSession` is Spring Test's mock implementation of `HttpSession`. It stores attributes in an in-memory data structure inside the test, providing operations such as:
+- `getAttribute` and `setAttribute`.
 - `removeAttribute`.
 - `invalidate`.
-- `getId` và thời gian tạo/truy cập mô phỏng.
-- Các hành vi cần thiết để controller hoặc filter tương tác với Servlet API.
+- `getId` and simulated creation/last-accessed times.
+- Behaviors needed for controllers or filters to interact with the Servlet API.
 
-Nó không phải Redis session, JDBC session hay session do container thật quản lý. Nó không tự serialize object, không gửi dữ liệu đến datastore, không có replication, TTL của Redis, cleanup task của JDBC hoặc failover của kho dữ liệu.
+It is not a Redis session, a JDBC session, or a session managed by a real container. It does not serialize objects on its own, send data to a datastore, or provide replication, Redis TTL, JDBC cleanup tasks, or datastore failover.
 
-Mục đích của class này là tạo một đối tượng `HttpSession` có thể điều khiển được trong test mà không cần chạy Servlet container thật.
+The purpose of this class is to provide a controllable `HttpSession` object in tests without running a real Servlet container.
 
-## 3. Vì sao test truyền lại cùng MockHttpSession có thể tạo kết quả sai lệch?
+## 3. Why passing the same MockHttpSession can produce misleading results
 
-Ví dụ:
+Example:
 
 ```java
 MockHttpSession session = new MockHttpSession();
@@ -50,26 +50,26 @@ mockMvc.perform(get("/cart")
     .andExpect(jsonPath("$.items[0]").value("SKU-10"));
 ```
 
-Test này chứng minh controller có thể lưu và đọc thuộc tính qua `HttpSession`. Request thứ hai nhận lại chính object `MockHttpSession` đã được request thứ nhất sử dụng. Dữ liệu còn trong object đó nên assertion có thể pass ngay cả khi:
-- Spring Session Redis/JDBC chưa được bật.
-- `SessionRepositoryFilter` chưa được đăng ký.
-- Redis hoặc database không chạy.
-- Serializer không thể ghi principal hoặc DTO.
-- Cookie session không được phát hoặc không được đọc.
-- Ứng dụng khác không thể tìm thấy session.
+This test proves the controller can store and read attributes via `HttpSession`. The second request receives the exact same `MockHttpSession` object used by the first request. Because the data remains in that object, the assertion can pass even when:
+- Spring Session Redis/JDBC is not enabled.
+- `SessionRepositoryFilter` is not registered.
+- Redis or the database is not running.
+- The serializer cannot write the principal or DTO.
+- The session cookie is not issued or not read.
+- Another application instance cannot find the session.
 
-Đây là lý do quan trọng khiến test này không đủ để chứng minh phiên được lưu ngoài JVM. Test không tạo ranh giới lưu trữ độc lập; nó giữ nguyên object session trong cùng bộ nhớ test.
+This is the main reason this test is insufficient to prove out-of-JVM session persistence. The test does not establish an independent storage boundary; it keeps the session object in the same test memory.
 
-## 4. MockMvc và MockHttpSession phù hợp với loại kiểm tra nào?
+## 4. What kinds of checks are MockMvc and MockHttpSession suited for?
 
-Dùng `MockHttpSession` khi mục tiêu là kiểm tra hành vi Servlet:
-- Controller thêm hoặc xóa session attribute.
-- Service xử lý giỏ hàng hoặc trạng thái wizard trong session.
-- Logout gọi invalidate theo đúng luồng.
-- Filter đọc thuộc tính session để áp dụng quy tắc.
-- Mã ứng dụng xử lý session không tồn tại hoặc attribute bị thiếu.
+Use `MockHttpSession` when the goal is to test Servlet behavior:
+- A controller adds or removes a session attribute.
+- A service updates a shopping cart or wizard state in the session.
+- Logout calls `invalidate` according to the expected flow.
+- A filter reads a session attribute to apply a rule.
+- Application code handles a missing session or missing attribute.
 
-Ví dụ kiểm tra logout:
+Example logout check:
 
 ```java
 MockHttpSession session = new MockHttpSession();
@@ -81,29 +81,29 @@ mockMvc.perform(post("/logout").session(session))
 assertThat(session.isInvalid()).isTrue();
 ```
 
-Đây là kiểm tra tương tác với session mô phỏng. Nó không chứng minh bản ghi Redis/JDBC đã bị xóa hoặc session ID cũ không thể được một node khác khôi phục. Đối với logout persistence, cần gửi request bằng cookie cũ qua Spring Session filter và xác nhận repository không còn trả session hợp lệ.
+This tests interaction with a simulated session. It does not prove that the Redis/JDBC record was deleted or that the old session ID cannot be restored by another node. For logout persistence, you must send a request with the old cookie through the Spring Session filter and confirm the repository no longer returns a valid session.
 
-## 5. Phân biệt MockHttpSession với SessionRepository
+## 5. Distinguishing MockHttpSession from SessionRepository
 
-Spring Session sử dụng `SessionRepository` để lưu và tìm session. Ví dụ:
-- `RedisSessionRepository` hoặc `RedisIndexedSessionRepository` cho Redis.
-- `JdbcIndexedSessionRepository` cho JDBC.
-- `MapSessionRepository` cho một số test hoặc cấu hình bộ nhớ.
+Spring Session uses `SessionRepository` to store and look up sessions. Examples:
+- `RedisSessionRepository` or `RedisIndexedSessionRepository` for Redis.
+- `JdbcIndexedSessionRepository` for JDBC.
+- `MapSessionRepository` for certain tests or in-memory configurations.
 
-`SessionRepositoryFilter` bọc request/response Servlet để thay việc truy cập session container bằng repository Spring Session. Khi request mang cookie session ID, filter resolve session từ repository, cung cấp API `HttpSession` tương thích và lưu thay đổi theo cấu hình.
+`SessionRepositoryFilter` wraps the Servlet request/response to replace container session access with the Spring Session repository. When a request carries a session ID cookie, the filter resolves the session from the repository, exposes a compatible `HttpSession` API, and saves changes as configured.
 
-`MockHttpSession` không phải một `SessionRepository`. Nó không kiểm tra việc filter gọi `findById` hoặc `save` trên repository. Nếu mục tiêu là chứng minh persistence, test phải đi qua filter và repository thật.
+`MockHttpSession` is not a `SessionRepository`. It does not test that the filter calls `findById` or `save` on a repository. If the goal is to prove persistence, the test must go through the filter and a real repository.
 
-## 6. Kiểm thử filter và repository bằng MockMvc
+## 6. Testing the filter and repository with MockMvc
 
-MockMvc vẫn có thể kiểm tra tích hợp Spring Session ở mức filter nếu test context đăng ký đúng `SessionRepositoryFilter` và repository. Cần bảo đảm:
-- Spring Session auto-configuration hoặc cấu hình Servlet tường minh được nạp.
-- Filter thực sự nằm trong MockMvc filter chain.
-- Filter order đúng, đặc biệt trước các filter Spring Security cần `HttpSession`.
-- Repository test là implementation cần kiểm tra.
-- Request sau dùng cookie từ response trước, không truyền lại `MockHttpSession`.
+MockMvc can still test Spring Session integration at the filter level if the test context registers the proper `SessionRepositoryFilter` and repository. Ensure that:
+- Spring Session auto-configuration or explicit Servlet configuration is loaded.
+- The filter is actually in the MockMvc filter chain.
+- The filter order is correct, especially before Spring Security filters that need `HttpSession`.
+- The test repository is the implementation you intend to test.
+- The subsequent request uses the cookie from the previous response rather than passing `MockHttpSession`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 MvcResult first = mockMvc.perform(post("/test/session")
@@ -121,25 +121,25 @@ mockMvc.perform(get("/test/session")
     .andExpect(content().string("stored"));
 ```
 
-Tên cookie `SESSION` chỉ là mặc định thường gặp; nếu ứng dụng đổi `CookieSerializer` hoặc `HttpSessionIdResolver`, test phải lấy đúng cookie được cấu hình. Không tự dựng session ID hoặc giả định cookie value bằng session ID nguyên bản vì serializer có thể mã hóa hoặc biến đổi giá trị.
+The cookie name `SESSION` is only a common default; if the application customizes `CookieSerializer` or `HttpSessionIdResolver`, the test must extract the configured cookie. Do not fabricate a session ID or assume the cookie value equals the raw repository ID, because the serializer may encode or transform the value.
 
-Test này có thể chứng minh request thứ hai resolve session thông qua cookie và filter trong test context. Nhưng nếu repository là in-memory map, hoặc cả hai request vẫn dùng chung một JVM/context, nó chưa chứng minh Redis/JDBC thật hay ranh giới process.
+This test can prove that the second request resolves the session via the cookie and filter within the test context. However, if the repository is an in-memory map, or both requests still share the same JVM/context, it does not yet prove real Redis/JDBC or a process boundary.
 
-## 7. Tránh vô tình bypass Spring Session filter
+## 7. Avoiding accidentally bypassing the Spring Session filter
 
-Một số cách viết test làm cho `MockHttpSession` được gắn trực tiếp vào request:
-- `.session(mockHttpSession)` trong MockMvc.
-- `.sessionAttr(...)` để thiết lập attribute.
-- `@WithMockUser` hoặc `SecurityMockMvcRequestPostProcessors.user` để tạo Authentication cho request.
-- Tự gắn `SecurityContext` vào mock request/session.
+Several test patterns attach a `MockHttpSession` directly to the request:
+- `.session(mockHttpSession)` in MockMvc.
+- `.sessionAttr(...)` to set attributes.
+- `@WithMockUser` or `SecurityMockMvcRequestPostProcessors.user` to create an `Authentication` for the request.
+- Manually attaching a `SecurityContext` to the mock request/session.
 
-Các cách này hữu ích để kiểm tra authorization hoặc controller, nhưng không tự chứng minh quá trình login tạo session trong repository. `@WithMockUser` đặc biệt hữu ích cho kiểm tra quyền theo request; nó không chạy toàn bộ credential authentication flow và không xác nhận SecurityContext đã được serialize vào Redis/JDBC.
+These approaches are useful for testing authorization or controllers, but they do not by themselves prove that login creates a session in the repository. `@WithMockUser` is especially helpful for per-request permission checks; it does not run the full credential authentication flow and does not verify that `SecurityContext` was serialized into Redis/JDBC.
 
-Khi kiểm tra persistence, hãy khởi tạo trạng thái qua endpoint hoặc filter xác thực thực tế, nhận cookie từ response và gửi cookie đó ở request sau. Tránh truyền object session mock qua nhiều request.
+When testing persistence, initialize state through the real endpoint or authentication filter, capture the cookie from the response, and send that cookie in the next request. Avoid passing a mock session object across multiple requests.
 
-## 8. Thiết kế endpoint kiểm thử session tối thiểu
+## 8. Designing a minimal session test endpoint
 
-Trong integration test, có thể tạo endpoint chỉ dành cho profile test để ghi và đọc một giá trị xác định:
+In integration tests, you can create an endpoint active only under the test profile to write and read a deterministic value:
 
 ```java
 @RestController
@@ -160,15 +160,15 @@ class SessionProbeController {
 }
 ```
 
-Endpoint này cần được bật chỉ trong test profile hoặc module kiểm thử. Không đưa endpoint có thể đọc/ghi tùy ý session vào production.
+This endpoint must be enabled only in the test profile or test module. Never ship an endpoint that arbitrarily reads/writes the session to production.
 
-Bài test phải gọi POST không truyền `MockHttpSession`, nhận `Set-Cookie` từ response, rồi gọi GET với cookie đó. Nếu GET trả lại `stored-value`, đã chứng minh đường request qua filter/repository giữ được thuộc tính giữa hai request. Để chứng minh external persistence, repository phải là Redis/JDBC thật và test cần thêm kiểm tra qua instance/process khác hoặc sau restart.
+The test should invoke POST without passing `MockHttpSession`, extract `Set-Cookie` from the response, and then call GET with that cookie. If GET returns `stored-value`, you have proven the request path through the filter/repository preserves the attribute across two requests. To prove external persistence, the repository must be real Redis/JDBC and the test must also check across another instance/process or after a restart.
 
-## 9. Integration test với Redis Testcontainers
+## 9. Integration testing with Redis Testcontainers
 
-Testcontainers có thể khởi chạy Redis thật trong môi trường test. Ứng dụng Spring Boot kết nối tới Redis container và dùng Spring Session Redis repository giống cấu hình production.
+Testcontainers can start real Redis in the test environment. The Spring Boot application connects to the Redis container and uses the Spring Session Redis repository just like in production.
 
-Ví dụ khung JUnit 5:
+Example JUnit 5 skeleton:
 
 ```java
 @Testcontainers
@@ -187,19 +187,19 @@ class RedisSessionPersistenceIT {
                 () -> redis.getMappedPort(6379));
     }
 
-    // Test gọi endpoint thật qua HTTP và giữ cookie giữa các request.
+    // Test calls the real endpoint over HTTP and keeps the cookie across requests.
 }
 ```
 
-Property name tùy phiên bản Spring Boot: các phiên bản cũ có thể dùng prefix Redis khác. Cần xác nhận dependency thực tế và để Spring Boot cấu hình đúng connection factory.
+Property names depend on the Spring Boot version: older versions may use a different Redis prefix. Verify the actual dependencies and let Spring Boot configure the appropriate connection factory.
 
-Dùng `RANDOM_PORT` để request đi qua embedded Servlet container và filter chain thật. Redis container nằm ngoài process ứng dụng, vì vậy session được lưu ở một dịch vụ độc lập. Tuy nhiên, một test duy nhất vẫn cần kiểm tra cookie round-trip và repository để chứng minh dữ liệu thực sự được ghi.
+Use `RANDOM_PORT` so requests go through a real embedded Servlet container and filter chain. The Redis container runs outside the application process, so sessions are stored in an independent service. Still, a single test should verify both the cookie round-trip and the repository to prove data is genuinely written.
 
-## 10. Giữ cookie qua các request HTTP thật
+## 10. Preserving cookies across real HTTP requests
 
-Một cách đơn giản là dùng `java.net.http.HttpClient` với `CookieManager` để client tự nhận `Set-Cookie` và gửi cookie ở request sau.
+A straightforward approach is using `java.net.http.HttpClient` with `CookieManager` so the client automatically captures `Set-Cookie` and sends the cookie on the next request.
 
-Ví dụ khung:
+Example skeleton:
 
 ```java
 CookieManager cookieManager = new CookieManager();
@@ -230,15 +230,15 @@ HttpResponse<String> readResponse = client.send(
 assertEquals("stored-value", readResponse.body());
 ```
 
-`CookieManager` giữ cookie nhận được từ response đầu tiên và gửi cookie phù hợp ở request thứ hai. Điều này kiểm tra hành vi HTTP cookie thực tế hơn việc truyền `MockHttpSession` trực tiếp.
+`CookieManager` retains the cookie received from the first response and sends the matching cookie on the second request. This tests real HTTP cookie behavior better than passing `MockHttpSession` directly.
 
-Trong test thật, `baseUrl` lấy từ `@LocalServerPort` hoặc một URI test server. Endpoint POST/GET ở ví dụ trên phải được bật trong test profile. Nếu response không phát cookie, hãy kiểm tra filter registration, resolver, cookie serializer và việc endpoint có tạo session hay không.
+In a real test, `baseUrl` comes from `@LocalServerPort` or a test server URI. The POST/GET endpoints in the example above must be enabled in the test profile. If the response does not issue a cookie, check filter registration, the resolver, the cookie serializer, and whether the endpoint actually creates a session.
 
-## 11. Kiểm tra trực tiếp repository
+## 11. Inspecting the repository directly
 
-Ngoài HTTP round-trip, có thể kiểm tra `SessionRepository` được Spring cấu hình để xác nhận session tồn tại trong store.
+In addition to the HTTP round-trip, you can query the Spring-configured `SessionRepository` to confirm the session exists in the store.
 
-Ví dụ khái quát:
+High-level example:
 
 ```java
 Session session = sessionRepository.findById(sessionId);
@@ -248,38 +248,38 @@ assertThat(session.getAttribute("probe"))
         .isEqualTo("stored-value");
 ```
 
-Cách lấy `sessionId` phải tôn trọng `HttpSessionIdResolver` hoặc cookie serializer. Không giả định cookie value luôn chính là repository ID. Có thể lấy session ID từ một endpoint test chỉ dành cho test, hoặc giải mã cookie bằng cùng resolver/serializer đã cấu hình.
+How you obtain `sessionId` must respect `HttpSessionIdResolver` or the cookie serializer. Do not assume the cookie value is always the raw repository ID. You can obtain the session ID from a test-only endpoint or decode the cookie using the same configured resolver/serializer.
 
-Đọc lại cùng repository bean trong cùng context chứng minh repository có dữ liệu, nhưng nếu repository là in-memory implementation thì vẫn không chứng minh external storage. Hãy xác minh bean implementation là Redis/JDBC repository cần kiểm tra và kiểm tra dữ liệu ở Redis/database khi cần.
+Reading from the same repository bean in the same context proves the repository holds data, but if the repository is an in-memory implementation, it still does not prove external storage. Verify that the bean implementation is the expected Redis/JDBC repository and inspect data in Redis/the database when needed.
 
-Không dùng API nội bộ hoặc tự tạo key theo cấu trúc Redis implementation nếu test có thể xác minh qua public repository API. Cấu trúc key là chi tiết triển khai có thể thay đổi theo phiên bản.
+Do not use internal APIs or construct keys according to the Redis implementation's structure when the test can verify through the public repository API. Key structure is an implementation detail that can change across versions.
 
-## 12. Chứng minh session tồn tại sau khi application context khởi động lại
+## 12. Proving a session survives an application context restart
 
-Để chứng minh session không chỉ nằm trong heap của context cũ:
-1. Khởi chạy ứng dụng với Redis/JDBC bên ngoài.
-2. Gửi request tạo session và lưu cookie cùng session ID vào test harness.
-3. Xác nhận repository tìm được session.
-4. Dừng application context hoặc process.
-5. Khởi động instance mới với cùng repository namespace/schema và serializer.
-6. Gửi request mới với cookie cũ.
-7. Xác nhận ứng dụng mới khôi phục được thuộc tính session.
+To prove a session does not reside only in the old context's heap:
+1. Start the application with external Redis/JDBC.
+2. Send a request that creates a session and save the cookie and session ID in the test harness.
+3. Confirm the repository finds the session.
+4. Stop the application context or process.
+5. Start a new instance with the same repository namespace/schema and serializer.
+6. Send a new request with the old cookie.
+7. Confirm the new application restores the session attribute.
 
-Điều kiện quan trọng là store bên ngoài phải tiếp tục tồn tại trong lúc ứng dụng dừng. Nếu test đồng thời xóa Redis container hoặc tạo database/schema mới, nó không kiểm tra persistence qua restart.
+A critical condition is that the external store must remain running while the application stops. If the test also wipes the Redis container or creates a fresh database/schema, it is not testing persistence across restarts.
 
-Khởi động lại Spring context trong cùng JVM chứng minh session không phụ thuộc vào bean/context cũ, nhưng chưa phải bằng chứng hai JVM độc lập. Muốn tuyên bố “ngoài JVM”, nên dùng process/container ứng dụng mới hoặc hai tiến trình Java độc lập cùng kết nối một Redis/JDBC store.
+Restarting the Spring context in the same JVM proves the session does not depend on the old beans/context, but it is not yet proof across two independent JVMs. To claim "out of JVM", use a new application process/container or two independent Java processes connected to the same Redis/JDBC store.
 
-## 13. Kiểm thử hai application instance dùng chung repository
+## 13. Testing two application instances sharing a repository
 
-Một bài test multi-instance có thể chạy hai Spring Boot application context hoặc hai container riêng:
-- Instance A và B có port, bean và Servlet container riêng.
-- Cả hai kết nối cùng Redis/JDBC test store.
-- Cả hai dùng cùng cookie name, namespace/schema và serializer.
-- POST tạo session qua A.
-- GET bằng cookie nhận từ A qua B.
-- B phải đọc được thuộc tính đã ghi.
+A multi-instance test can run two Spring Boot application contexts or two separate containers:
+- Instances A and B have separate ports, beans, and Servlet containers.
+- Both connect to the same Redis/JDBC test store.
+- Both use the same cookie name, namespace/schema, and serializer.
+- POST creates a session via A.
+- GET uses the cookie received from A via B.
+- B must read the attribute that was written.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -297,184 +297,183 @@ sequenceDiagram
     B-->>T: stored-value
 ```
 
-Test này chứng minh hai instance độc lập về application context có thể dùng chung repository. Nếu hai instance vẫn nằm trong cùng JVM, hãy mô tả kết quả chính xác là multi-context/shared-store. Để xác nhận ranh giới JVM, chạy chúng trong process hoặc container riêng.
+This test proves two instances with independent application contexts can share a repository. If both instances still live in the same JVM, accurately describe the result as multi-context/shared-store. To prove the JVM boundary, run them in separate processes or containers.
 
-## 14. Redis persistence test cần kiểm tra những gì?
+## 14. What should Redis persistence tests check?
 
-Với Redis, ngoài đọc/ghi attribute, nên kiểm tra:
-- Session được ghi dưới namespace mong đợi.
-- Serializer ghi được các kiểu session attribute đang dùng.
-- Session ID được resolve qua cookie đúng cấu hình.
-- Request sau đọc được dữ liệu mới từ repository.
-- Logout/invalidate khiến session không còn được khôi phục.
-- TTL hoặc `maxInactiveInterval` có giá trị phù hợp.
-- Session hết hạn được xử lý theo semantics repository.
-- Hai instance có thể đọc cùng session.
-- Redis restart/failover được kiểm tra theo durability mong muốn nếu đó là yêu cầu vận hành.
+With Redis, beyond reading/writing attributes, you should check:
+- Sessions are written under the expected namespace.
+- The serializer handles the session attribute types in use.
+- Session IDs are resolved via the cookie as configured.
+- Subsequent requests read updated data from the repository.
+- Logout/invalidation prevents the session from being restored.
+- TTL or `maxInactiveInterval` has the expected value.
+- Expired sessions are handled according to repository semantics.
+- Two instances can read the same session.
+- Redis restart/failover is tested for desired durability if that is an operational requirement.
 
-Không chỉ dùng `MapSessionRepository` trong test rồi gọi đó là Redis integration. Hãy xác minh Spring context thực sự dùng Redis repository và kết nối đến Redis container.
+Do not merely use `MapSessionRepository` in a test and call it Redis integration. Verify that the Spring context actually uses the Redis repository and connects to the Redis container.
 
-Nếu dùng Redis Cluster/Sentinel trong production, Redis đơn lẻ trong Testcontainers chỉ chứng minh serializer và repository integration cơ bản. Cần thêm môi trường test topology gần production để kiểm tra failover, replication lag và event delivery.
+If using Redis Cluster/Sentinel in production, a single Redis instance in Testcontainers only proves basic serializer and repository integration. You need a test environment closer to production topology to verify failover, replication lag, and event delivery.
 
-## 15. JDBC persistence test cần kiểm tra những gì?
+## 15. What should JDBC persistence tests check?
 
-Với Spring Session JDBC:
-- Dùng database test thật, ví dụ PostgreSQL hoặc MySQL Testcontainers.
-- Chạy schema Spring Session đúng phiên bản.
-- Xác nhận `JdbcIndexedSessionRepository` hoặc repository JDBC dự kiến được cấu hình.
-- Ghi session qua HTTP request và kiểm tra request sau đọc được.
-- Kiểm tra session attribute serialization/conversion.
-- Kiểm tra cập nhật, invalidate và cleanup.
-- Kiểm tra transaction manager và DataSource đúng.
-- Nếu dùng custom table name/schema, xác nhận query trỏ đúng bảng.
+With Spring Session JDBC:
+- Use a real test database, such as PostgreSQL or MySQL Testcontainers.
+- Run the Spring Session schema matching the exact version.
+- Confirm `JdbcIndexedSessionRepository` or the expected JDBC repository is configured.
+- Write a session via an HTTP request and verify the next request reads it.
+- Verify session attribute serialization/conversion.
+- Verify updates, invalidation, and cleanup.
+- Verify the right transaction manager and `DataSource`.
+- If using a custom table name/schema, confirm queries target the right table.
 
-Không thay JDBC repository bằng H2 in-memory rồi kết luận đã kiểm tra external database persistence nếu production dùng PostgreSQL/MySQL với kiểu cột, SQL và transaction semantics khác nhau. H2 vẫn hữu ích cho test nhanh, nhưng cần integration test trên DBMS thật trước khi khẳng định tương thích production.
+Do not replace the JDBC repository with in-memory H2 and conclude you have tested external database persistence when production uses PostgreSQL/MySQL with different column types, SQL, and transaction semantics. H2 is still useful for fast tests, but integration tests on the real DBMS are needed before claiming production compatibility.
 
-## 16. Kiểm thử Spring Security SecurityContext persistence
+## 16. Testing Spring Security SecurityContext persistence
 
-Một session thường chứa thuộc tính `SPRING_SECURITY_CONTEXT`. Để chứng minh đăng nhập được duy trì qua repository:
-1. Gửi credential qua form login hoặc authentication flow thật.
-2. Nhận session cookie từ response.
-3. Gửi request đến endpoint bảo vệ bằng cookie đó.
-4. Xác nhận endpoint nhìn thấy principal và authorities mong đợi.
-5. Kiểm tra repository có SecurityContext được lưu.
-6. Logout và gửi lại cookie cũ.
-7. Xác nhận request tiếp theo không còn được xác thực.
+A session commonly contains the `SPRING_SECURITY_CONTEXT` attribute. To prove login is preserved through the repository:
+1. Submit credentials through form login or a real authentication flow.
+2. Capture the session cookie from the response.
+3. Send a request to a protected endpoint using that cookie.
+4. Confirm the endpoint sees the expected principal and authorities.
+5. Verify the repository holds the saved `SecurityContext`.
+6. Log out and resend the old cookie.
+7. Confirm the next request is no longer authenticated.
 
-`@WithMockUser` không đủ cho test này vì nó có thể đặt Authentication vào test security context mà không chạy login flow và session persistence thực tế.
+`@WithMockUser` is insufficient for this test because it can place an `Authentication` into the test security context without running the real login flow and session persistence.
 
-Với test nhanh về authorization, `@WithMockUser` vẫn phù hợp. Hãy tách tên test và phạm vi assertion để người đọc không nhầm authorization unit test với login/session integration test.
+For fast authorization tests, `@WithMockUser` remains appropriate. Keep test names and assertion scopes distinct so readers do not confuse an authorization unit test with a login/session integration test.
 
-## 17. Kiểm thử serialization và kiểu thuộc tính session
+## 17. Testing serialization and session attribute types
 
-Một session có thể chứa DTO, collection, principal hoặc SecurityContext. Repository thật cần serialize và deserialize các kiểu đó.
+A session may hold DTOs, collections, principals, or a `SecurityContext`. The real repository must serialize and deserialize those types.
 
-Test nên bao gồm:
-- Kiểu chuẩn như String, số và Boolean.
-- DTO tùy chỉnh.
-- Collection lồng nhau trong giới hạn thiết kế.
-- Principal và Authentication thực tế.
-- Payload do phiên bản ứng dụng trước ghi.
-- Kiểu không được allowlist hoặc payload không hợp lệ.
-- Lỗi serialization khi ghi và lỗi deserialization khi đọc.
+Tests should cover:
+- Standard types like `String`, numbers, and `Boolean`.
+- Custom DTOs.
+- Nested collections within design bounds.
+- Real `Principal` and `Authentication` objects.
+- Payloads written by an earlier application version.
+- Non-allowlisted types or invalid payloads.
+- Serialization errors on write and deserialization errors on read.
 
-Nếu test chỉ lưu chuỗi đơn giản, nó chưa kiểm tra được các vấn đề tương thích của principal hoặc SecurityContext. Ngược lại, không nên đưa entity JPA, socket, request object hoặc object graph lớn vào session chỉ để tăng coverage.
+If tests only store plain strings, they do not check compatibility issues with principals or `SecurityContext`. Conversely, do not put JPA entities, sockets, request objects, or large object graphs into the session just to increase coverage.
 
-Khi serializer thay đổi, chạy test với dữ liệu session fixture được tạo từ phiên bản cũ. Điều này giúp phát hiện lỗi rolling deployment trước khi người dùng đang đăng nhập bị buộc đăng nhập lại hoặc request phát sinh lỗi.
+When the serializer changes, run tests against session fixture data produced by the older version. This catches rolling-deployment issues before logged-in users are forced to re-authenticate or requests throw errors.
 
-## 18. Kiểm thử TTL và expiration
+## 18. Testing TTL and expiration
 
-`MockHttpSession` không thực thi TTL của Redis hoặc cleanup semantics của JDBC. Để kiểm thử expiration:
-- Cấu hình timeout ngắn trong profile integration test.
-- Tạo session qua HTTP request.
-- Chờ hoặc điều khiển thời gian theo cách repository hỗ trợ.
-- Gửi request với cookie cũ.
-- Xác nhận session không còn được khôi phục.
-- Kiểm tra session destruction event hoặc cleanup nếu ứng dụng dựa vào chúng.
+`MockHttpSession` does not enforce Redis TTL or JDBC cleanup semantics. To test expiration:
+- Configure a short timeout in the integration test profile.
+- Create a session via an HTTP request.
+- Wait or advance time in a way supported by the repository.
+- Send a request with the old cookie.
+- Confirm the session is no longer restored.
+- Check session destruction events or cleanup if the application relies on them.
 
-Tránh dùng `Thread.sleep` dài tùy tiện trong test vì làm CI chậm và dễ flaky. Có thể dùng clock abstraction cho logic do ứng dụng sở hữu; với TTL của Redis/database, cần test integration có thời gian chờ ngắn, poll có deadline hoặc công cụ test phù hợp. Không thay TTL thật bằng một mock clock rồi tuyên bố đã kiểm tra Redis expiration.
+Avoid arbitrary long `Thread.sleep` calls in tests because they slow down CI and introduce flakiness. You can use a clock abstraction for application-owned logic; for Redis/database TTL, use integration tests with short timeouts, deadline-bounded polling, or appropriate test tools. Do not replace real TTL with a mock clock and claim Redis expiration has been tested.
 
-## 19. Kiểm thử logout và thu hồi session
+## 19. Testing logout and session revocation
 
-Đối với logout, cần phân biệt:
-- Cookie bị xóa ở browser.
-- Session bị invalidate trong Servlet API.
-- Bản ghi session bị xóa/đánh dấu hết hạn trong repository.
-- SecurityContext được clear.
-- WebSocket hoặc session phụ thuộc được đóng theo event nếu ứng dụng có tích hợp.
+For logout, distinguish:
+- The cookie is cleared in the browser.
+- The session is invalidated in the Servlet API.
+- The session record is deleted/marked expired in the repository.
+- `SecurityContext` is cleared.
+- WebSockets or dependent sessions are closed via events if the application integrates them.
 
-Test mạnh hơn:
-1. Login và nhận cookie.
-2. Gửi request bảo vệ, xác nhận thành công.
-3. Gửi logout bằng cookie đó và CSRF token phù hợp.
-4. Gửi lại cookie cũ đến endpoint bảo vệ.
-5. Xác nhận request bị chuyển hướng hoặc từ chối như một người dùng chưa xác thực.
-6. Kiểm tra repository không còn session hợp lệ.
+A stronger test:
+1. Log in and capture the cookie.
+2. Send a protected request and verify success.
+3. Send a logout request with that cookie and the appropriate CSRF token.
+4. Resend the old cookie to the protected endpoint.
+5. Confirm the request is redirected or rejected as unauthenticated.
+6. Confirm the repository no longer holds a valid session.
 
-Không chỉ assert response logout có `Set-Cookie` xóa cookie. Nếu server-side session vẫn tồn tại, một client giữ cookie cũ có thể tiếp tục dùng nó.
+Do not only assert that the logout response includes a `Set-Cookie` clearing the cookie. If the server-side session still exists, a client retaining the old cookie can keep using it.
 
-## 20. Kiểm thử đồng thời và nhiều request cùng session
+## 20. Testing concurrency and multiple requests on the same session
 
-Hai request đồng thời có thể cùng đọc rồi ghi một session. `MockHttpSession` dùng chung trong test có thể không phản ánh đúng behavior của repository thật, transaction hoặc serialization.
+Two concurrent requests may read and then write the same session. A shared `MockHttpSession` in a test may not reflect real repository, transaction, or serialization behavior.
 
-Integration test nên:
-- Gửi hai request song song với cùng cookie.
-- Cập nhật các attribute khác nhau và cùng attribute.
-- Kiểm tra có lost update hay không theo SaveMode/FlushMode.
-- Xác nhận repository không bị ghi dữ liệu hỏng.
-- Thử logout đồng thời với request được bảo vệ.
-- Thử session ID rotation trong khi request khác đang chạy nếu hệ thống có yêu cầu.
+Integration tests should:
+- Send two parallel requests with the same cookie.
+- Update different attributes and the same attribute.
+- Check for lost updates depending on `SaveMode`/`FlushMode`.
+- Confirm the repository does not end up with corrupted data.
+- Exercise logout concurrently with a protected request.
+- Exercise session ID rotation while another request is in flight if the system requires it.
 
-Không giả định Spring Session biến một session thành một transaction đồng bộ giữa mọi request. Nếu ứng dụng cần cập nhật nguyên tử cho dữ liệu nghiệp vụ, hãy dùng transaction/locking ở domain store thay vì dựa vào session attribute.
+Do not assume Spring Session turns a session into a synchronized transaction across all requests. If the application needs atomic updates to business data, use transactions/locking in the domain store rather than relying on session attributes.
 
-## 21. Bảng chọn công cụ theo mục tiêu kiểm thử
+## 21. Tool selection table by testing goal
 
-| Mục tiêu | Cách kiểm thử phù hợp | Không đủ nếu chỉ dùng |
+| Goal | Appropriate testing approach | Insufficient if using only |
 |---|---|---|
-| Controller lưu attribute | MockMvc + `MockHttpSession` | Không thể kết luận về Redis/JDBC |
-| Filter chain và cookie resolver | MockMvc + SessionRepositoryFilter + cookie round-trip | Truyền cùng mock session object |
-| Redis repository serialization | Testcontainers Redis + repository thật | MapSessionRepository |
-| JDBC schema và conversion | Testcontainers DBMS + JdbcIndexedSessionRepository | Chỉ H2 nếu production DB khác |
-| Session qua restart | Store bên ngoài + restart context/process | Hai request trong cùng MockMvc test |
-| Session giữa hai instance | Hai context/container + shared store | Hai request đến cùng một context |
-| Session qua ranh giới JVM | Hai process/container độc lập | Hai bean repository trong cùng JVM |
-| SecurityContext persistence | Login flow thật + cookie + request bảo vệ | `@WithMockUser` đơn lẻ |
-| TTL/expiration | Repository/store thật và timeout test | MockHttpSession |
-| Logout server-side | Cookie cũ sau invalidate + repository check | Chỉ kiểm tra cookie response |
+| Controller stores attribute | MockMvc + `MockHttpSession` | Cannot conclude anything about Redis/JDBC |
+| Filter chain and cookie resolver | MockMvc + `SessionRepositoryFilter` + cookie round-trip | Passing the same mock session object |
+| Redis repository serialization | Redis Testcontainers + real repository | `MapSessionRepository` |
+| JDBC schema and conversion | DBMS Testcontainers + `JdbcIndexedSessionRepository` | H2 only if production DB differs |
+| Session across restart | External store + restart context/process | Two requests in the same MockMvc test |
+| Session between two instances | Two contexts/containers + shared store | Two requests to the same context |
+| Session across JVM boundary | Two independent processes/containers | Two repository beans in the same JVM |
+| `SecurityContext` persistence | Real login flow + cookie + protected request | `@WithMockUser` alone |
+| TTL/expiration | Real repository/store and timeout test | `MockHttpSession` |
+| Server-side logout | Old cookie after invalidation + repository check | Checking only the response cookie |
 
-## 22. Lỗi thường gặp khi test và cách chẩn đoán
+## 22. Common test pitfalls and how to diagnose them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Test pass dù Redis tắt | Đang dùng `MockHttpSession` hoặc in-memory repository | Kiểm tra repository bean và test profile |
-| Request thứ hai vẫn thấy attribute nhưng không có cookie | Cùng mock session object được truyền lại | Viết lại test theo cookie round-trip |
-| MockMvc không tạo session cookie | Session filter không được đăng ký, endpoint không tạo session hoặc resolver khác | Kiểm tra filter chain, response header và cookie serializer |
-| Redis có session nhưng app không đọc được | Namespace, cookie, serializer hoặc session ID resolver không khớp | So sánh cấu hình instance |
-| Login test pass nhưng request sau anonymous | SecurityContext không được save hoặc repository/filter không hoạt động | Kiểm tra login flow và `SecurityContextRepository` |
-| Test H2 pass nhưng PostgreSQL lỗi | Schema, SQL hoặc kiểu cột khác nhau | Dùng Testcontainers DBMS production |
-| Session còn sau logout | Chỉ xóa cookie, chưa invalidate repository | Gửi lại cookie cũ và kiểm tra store |
-| Test expiration chập chờn | Sleep cố định, TTL/event cleanup có độ trễ | Poll có deadline và tách logic timeout với cleanup |
+| Test passes even with Redis stopped | Using `MockHttpSession` or an in-memory repository | Inspect the repository bean and test profile |
+| Second request still sees the attribute without a cookie | Same mock session object was passed again | Rewrite the test using a cookie round-trip |
+| MockMvc does not issue a session cookie | Session filter is not registered, endpoint does not create a session, or resolver differs | Check the filter chain, response headers, and cookie serializer |
+| Redis has the session but the app cannot read it | Mismatched namespace, cookie, serializer, or session ID resolver | Compare instance configurations |
+| Login test passes but next request is anonymous | `SecurityContext` is not saved or repository/filter is inactive | Check the login flow and `SecurityContextRepository` |
+| H2 test passes but PostgreSQL fails | Different schema, SQL, or column types | Use Testcontainers with the production DBMS |
+| Session remains after logout | Only cleared the cookie without invalidating the repository | Resend the old cookie and inspect the store |
+| Expiration test is flaky | Fixed sleep; TTL/event cleanup has latency | Poll with a deadline and separate timeout logic from cleanup |
 
-## 23. Quy trình xây dựng test suite đáng tin cậy
+## 23. Process for building a reliable test suite
 
-Một test suite cân bằng có thể gồm:
+A balanced test suite may include:
 
-1. Unit test cho service thao tác session attribute.
-2. MockMvc test với `MockHttpSession` cho controller/filter semantics.
-3. MockMvc + Spring Session filter + cookie round-trip để kiểm tra wiring.
-4. Redis Testcontainers integration test.
-5. JDBC Testcontainers integration test nếu ứng dụng hỗ trợ JDBC.
-6. Security login/logout integration test.
-7. Serialization compatibility test với fixture session cũ.
-8. TTL/expiration test.
-9. Two-instance/shared-store test.
-10. Restart hoặc process-boundary test cho yêu cầu persistence ngoài JVM.
-11. Concurrency test cho cập nhật session và logout đồng thời.
+1. Unit tests for services manipulating session attributes.
+2. MockMvc tests with `MockHttpSession` for controller/filter semantics.
+3. MockMvc + Spring Session filter + cookie round-trip to verify wiring.
+4. Redis Testcontainers integration tests.
+5. JDBC Testcontainers integration tests if the application supports JDBC.
+6. Security login/logout integration tests.
+7. Serialization compatibility tests with old session fixtures.
+8. TTL/expiration tests.
+9. Two-instance/shared-store tests.
+10. Restart or process-boundary tests for out-of-JVM persistence requirements.
+11. Concurrency tests for simultaneous session updates and logout.
 
-Không cần chạy toàn bộ topology test trong mọi vòng unit test. Đặt test nhanh ở mỗi commit và test Redis/JDBC, multi-instance, restart vào integration pipeline phù hợp. Nhưng trước khi phát hành, phải có bằng chứng từ repository thật cho những tính năng mà production phụ thuộc.
+You do not need to run every topology test in every unit test loop. Run fast tests on every commit and place Redis/JDBC, multi-instance, and restart tests in the appropriate integration pipeline. Before releasing, however, you must have evidence from a real repository for the features production depends on.
 
-## 24. Checklist để tuyên bố session được lưu ngoài JVM
+## 24. Checklist to claim out-of-JVM session persistence
 
-Trước khi kết luận Spring Session persistence hoạt động:
+Before concluding that Spring Session persistence works:
 
-- Test context dùng đúng Redis/JDBC repository, không phải `MapSessionRepository`.
-- `SessionRepositoryFilter` được đăng ký trong Servlet filter chain.
-- Request tạo session đi qua filter và repository.
-- Response phát cookie session theo resolver đang cấu hình.
-- Request tiếp theo gửi lại cookie, không truyền `MockHttpSession`.
-- Repository tìm được session và attribute đã lưu.
-- Serializer đọc lại được các kiểu dữ liệu cần thiết.
-- Logout/invalidate khiến cookie cũ không khôi phục được session.
-- TTL/expiration được kiểm tra với store thật.
-- Với yêu cầu nhiều instance, một context/instance khác đọc được cùng session.
-- Với yêu cầu qua ranh giới JVM, process mới đọc được session sau khi process cũ dừng.
-- Test report mô tả đúng mức bằng chứng đã thực hiện.
+- The test context uses the real Redis/JDBC repository, not `MapSessionRepository`.
+- `SessionRepositoryFilter` is registered in the Servlet filter chain.
+- The session-creating request passes through the filter and repository.
+- The response issues a session cookie per the configured resolver.
+- The next request resends the cookie without passing `MockHttpSession`.
+- The repository finds the session and stored attributes.
+- The serializer reads back all required data types.
+- Logout/invalidation prevents the old cookie from restoring the session.
+- TTL/expiration is verified against a real store.
+- For multi-instance requirements, another context/instance reads the same session.
+- For cross-JVM requirements, a new process reads the session after the old process stops.
+- The test report accurately states the level of evidence executed.
 
-Một test MockMvc với cookie round-trip và Redis Testcontainers là bằng chứng tốt cho repository integration. Một test với hai application context là bằng chứng chia sẻ giữa context. Một test với hai process hoặc container ứng dụng độc lập mới chứng minh trực tiếp khả năng khôi phục session ngoài JVM.
+A MockMvc test with a cookie round-trip and Redis Testcontainers is solid evidence for repository integration. A test with two application contexts proves sharing across contexts. Only a test with two independent application processes or containers directly proves out-of-JVM session recovery.
 
-## 25. Kết luận
+## 25. Conclusion
 
-`MockHttpSession` là công cụ đúng cho unit test và Servlet interaction test. Nó cho phép tạo một `HttpSession` mô phỏng, kiểm soát được và không cần container thật. Nhưng khi test truyền lại cùng object mock qua nhiều request, dữ liệu vẫn được giữ trong bộ nhớ test; test không chứng minh session được serialize, ghi vào Redis/JDBC, chia sẻ giữa instance hoặc tồn tại sau khi JVM dừng.
+`MockHttpSession` is the right tool for unit tests and Servlet interaction tests. It lets you create a controllable simulated `HttpSession` without needing a real container. However, when a test passes the same mock object across multiple requests, data remains in test memory; the test does not prove that sessions are serialized, written to Redis/JDBC, shared across instances, or preserved after the JVM stops.
 
-Để kiểm chứng Spring Session, hãy đưa `SessionRepositoryFilter` và repository thật vào đường request, tạo session qua HTTP, lấy cookie từ response rồi gửi cookie ở request sau. Dùng Testcontainers cho Redis/JDBC, kiểm tra repository, logout và TTL; dùng instance hoặc process độc lập khi cần chứng minh chia sẻ ngoài JVM. Hãy ghi rõ test đang chứng minh controller behavior, repository integration, application restart hay process boundary để tránh kết luận vượt quá bằng chứng.
-
+To verify Spring Session, place `SessionRepositoryFilter` and a real repository in the request path, create a session over HTTP, capture the cookie from the response, and send it on the next request. Use Testcontainers for Redis/JDBC, verify the repository, logout, and TTL; and use independent instances or processes when you need to prove sharing outside the JVM. State clearly whether a test proves controller behavior, repository integration, application restart, or a process boundary to avoid claiming more than the evidence supports.

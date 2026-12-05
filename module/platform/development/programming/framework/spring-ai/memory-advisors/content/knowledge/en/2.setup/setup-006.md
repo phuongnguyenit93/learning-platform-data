@@ -1,81 +1,81 @@
-# Truyền mã hội thoại và thực hiện cuộc hội thoại hai lượt
+# Passing a Conversation ID and Running a Two-Turn Conversation
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objectives of This Hands-on Lesson
 
-Trong chương **Thiết lập** của module **SPRING_AI_MEMORY_ADVISORS**, chúng ta sẽ cho một ứng dụng Spring AI thực hiện **hai lần gọi `ChatClient` liên tiếp và dùng chung một mã hội thoại** (conversation ID). Mục đích là quan sát cách bộ nhớ hội thoại giữ thông tin của lượt trước để mô hình trả lời lượt sau.
+In the **Setup** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, we will have a Spring AI application execute **two consecutive `ChatClient` calls sharing a single conversation ID**. The goal is to observe how conversation memory preserves information from the first turn so the model can answer the second turn.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-- Gắn `MessageChatMemoryAdvisor` vào `ChatClient` và chuẩn bị `ChatMemory`.
-- Truyền `conversationId` qua **Advisor context** ở **cả hai** lần gọi.
-- Quan sát một câu trả lời có sử dụng thông tin từ lượt trước, mặc dù câu hỏi lượt hai không lặp lại thông tin đó.
-- Đọc các message còn trong `ChatMemory` và phân biệt việc **lưu message** với việc mô hình **trả lời đúng**.
-- Giải thích vì sao hai mã khác nhau tạo hai cuộc hội thoại tách biệt và vì sao không được dùng một mã cố định cho mọi người dùng.
-- Biết cách chuyển ví dụ sang `SessionAdvisors` của Spring AI 2.1+.
+- Attach `MessageChatMemoryAdvisor` to `ChatClient` and configure `ChatMemory`.
+- Pass `conversationId` through the **Advisor context** on **both** calls.
+- Observe a response that uses information from the previous turn, even though the second-turn question does not repeat that information.
+- Inspect the messages remaining in `ChatMemory` and distinguish **storing messages** from the model **answering correctly**.
+- Explain why two different IDs create two isolated conversations and why a single fixed ID must never be shared across all users.
+- Know how to adapt the example to `SessionAdvisors` in Spring AI 2.1+.
 
-**Kết quả mong đợi:** lượt một người học nói “Mình đang học Java 17”; lượt hai hỏi “Mình đang học phiên bản Java nào?” trong cùng mã hội thoại. Mô hình có thể nhắc lại **Java 17** nhờ Advisor cung cấp lại nội dung cũ.
+**Expected result:** in turn one the learner says “I am learning Java 17”; in turn two they ask “Which Java version am I learning?” under the same conversation ID. The model can recall **Java 17** because the Advisor re-supplies the previous content.
 
-> Phạm vi: đây là ví dụ minh họa cách truyền mã và dùng cửa sổ Chat Memory. Để chạy thực tế, ứng dụng cần một `ChatModel` đã cấu hình và có quyền gọi provider. Nội dung trả lời của LLM có thể khác nhau; bằng chứng lưu được message phải kiểm tra bằng memory/repository, không chỉ dựa vào câu trả lời sinh ra.
+> Scope: this is an example illustrating how to pass an ID and use the Chat Memory window. To run it for real, the application needs a configured `ChatModel` with provider access. LLM response phrasing can vary; proof that messages were saved must be verified against memory/the repository, not solely from generated answers.
 
-## 2. Hiểu đúng “hai lượt” trong ứng dụng
+## 2. Understanding “Two Turns” in an Application
 
-Một **lượt tương tác** (turn) trong bài này là một câu hỏi của người dùng và câu trả lời của assistant. Ta thực hiện **hai lượt**, tức thường có **bốn thông điệp**:
+An interaction **turn** in this lesson consists of one user question and one assistant reply. We perform **two turns**, which typically produces **four messages**:
 
-| Thứ tự | Vai trò | Nội dung minh họa | Mã hội thoại |
+| Order | Role | Illustrative Content | Conversation ID |
 | --- | --- | --- | --- |
-| 1 | User | “Mình đang học Java 17. Hãy chào mình bằng một câu ngắn.” | `demo-001` |
-| 2 | Assistant | “Chào bạn, chúc bạn học Java 17 tốt!” | `demo-001` |
-| 3 | User | “Mình đang học phiên bản Java nào?” | `demo-001` |
-| 4 | Assistant | “Bạn đang học Java 17.” | `demo-001` |
+| 1 | User | “I am learning Java 17. Greet me in one short sentence.” | `demo-001` |
+| 2 | Assistant | “Hello, wishing you great success learning Java 17!” | `demo-001` |
+| 3 | User | “Which Java version am I learning?” | `demo-001` |
+| 4 | Assistant | “You are learning Java 17.” | `demo-001` |
 
-Cột phản hồi của assistant chỉ là **ví dụ**. Điều quan trọng là **request thứ hai không nhắc tới “17”**. Nếu model vẫn nhắc lại được, ta có dấu hiệu rằng thông tin từ lượt một đã được đưa vào prompt của lượt hai.
+The assistant response column is only an **example**. What matters is that **the second request never mentions “17”**. If the model still recalls it, that indicates information from turn one was included in turn two's prompt.
 
-Một mô hình ngôn ngữ thông thường không tự duy trì trạng thái cho mọi lần gọi API. `ChatClient` cũng không tự nhớ câu hỏi cũ chỉ vì dùng lại cùng một biến Java. Việc đọc, chèn và ghi thông điệp phải do **Advisor + ChatMemory** đảm nhiệm, hoặc dùng **Session Memory** ở API mới.
+A standard language model does not maintain state across API calls on its own. Nor does `ChatClient` automatically remember earlier questions just because you reuse the same Java variable. Reading, injecting, and writing messages must be handled by **Advisor + ChatMemory**, or by **Session Memory** in the newer API.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người học
+    participant U as Learner
     participant C as ChatClient
     participant A as MessageChatMemoryAdvisor
     participant M as ChatMemory
     participant L as LLM
-    U->>C: Lượt 1: "Mình học Java 17"
-    C->>A: Request với conversationId=demo-001
-    A->>M: Đọc các thông điệp của demo-001
-    M-->>A: Chưa có thông điệp cũ
-    A->>L: Prompt lượt 1
-    L-->>A: Phản hồi lượt 1
-    A->>M: Ghi user + assistant
-    A-->>C: Phản hồi lượt 1
-    C-->>U: Hiển thị
-    U->>C: Lượt 2: "Mình học Java mấy?"
-    C->>A: Request với conversationId=demo-001
-    A->>M: Đọc các thông điệp của demo-001
-    M-->>A: User + assistant của lượt 1
-    A->>L: Lượt 1 + câu hỏi lượt 2
-    L-->>A: "Java 17" (kỳ vọng)
-    A->>M: Cập nhật memory của lượt 2
-    A-->>C: Phản hồi lượt 2
-    C-->>U: Hiển thị
+    U->>C: Turn 1: "I am learning Java 17"
+    C->>A: Request with conversationId=demo-001
+    A->>M: Read messages for demo-001
+    M-->>A: No prior messages yet
+    A->>L: Turn 1 prompt
+    L-->>A: Turn 1 reply
+    A->>M: Save user + assistant
+    A-->>C: Turn 1 reply
+    C-->>U: Display
+    U->>C: Turn 2: "Which Java version am I learning?"
+    C->>A: Request with conversationId=demo-001
+    A->>M: Read messages for demo-001
+    M-->>A: Turn 1 user + assistant
+    A->>L: Turn 1 + turn 2 question
+    L-->>A: "Java 17" (expected)
+    A->>M: Update memory for turn 2
+    A-->>C: Turn 2 reply
+    C-->>U: Display
 ```
 
-## 3. Mã hội thoại có vai trò gì?
+## 3. What Role Does the Conversation ID Play?
 
-`conversationId` là **khóa định danh** để Spring AI biết phải lấy và cập nhật bộ nhớ của cuộc hội thoại nào. Nó không phải nội dung câu hỏi, ID một lời gọi model, hay token bí mật. Một người dùng có thể có nhiều hội thoại; mỗi hội thoại cần một mã riêng.
+`conversationId` is the **identifier key** telling Spring AI which conversation's memory to retrieve and update. It is not part of the question content, not a single model call ID, and not a secret token. One user can have multiple conversations; each conversation needs its own ID.
 
-Quy tắc tối thiểu:
+Minimum rules:
 
-1. **Cùng một cuộc hội thoại → cùng một mã** cho các lượt cần chia sẻ ngữ cảnh.
-2. **Cuộc hội thoại khác → mã khác** để tránh lẫn message.
-3. **Mỗi lần gọi qua Memory Advisor đều truyền mã**, kể cả khi `ChatClient` là singleton.
-4. Trong ứng dụng nhiều người dùng, server cần bảo đảm ID thuộc về đúng người đang đăng nhập; không tin tùy ý một ID do client gửi tới.
+1. **Same conversation → same ID** for turns that need to share context.
+2. **Different conversation → different ID** to avoid mixing messages.
+3. **Pass the ID on every call through the Memory Advisor**, even when `ChatClient` is a singleton.
+4. In multi-user applications, the server must verify that the ID belongs to the authenticated user; never blindly trust an ID sent by the client.
 
-Trong API `ChatMemory`, tham số này được đặt trong **Advisor context**:
+In the `ChatMemory` API, this parameter is placed in the **Advisor context**:
 
 ```java
 String response = chatClient.prompt()
-        .user("Mình đang học phiên bản Java nào?")
+        .user("Which Java version am I learning?")
         .advisors(advisor -> advisor.param(
                 ChatMemory.CONVERSATION_ID, conversationId
         ))
@@ -83,37 +83,37 @@ String response = chatClient.prompt()
         .content();
 ```
 
-`ChatMemory.CONVERSATION_ID` là khóa tham số, còn `conversationId` là **giá trị** do ứng dụng chọn. Ở các phiên bản hỗ trợ, `MemoryAdvisor.CONVERSATION_ID` là khóa tương ứng được Advisor sử dụng. Trong ví dụ này, mã phải giống nhau ở hai lượt.
+`ChatMemory.CONVERSATION_ID` is the parameter key, while `conversationId` is the **value** chosen by the application. In versions that support it, `MemoryAdvisor.CONVERSATION_ID` is the corresponding key used by the Advisor. In this example, the ID must match across both turns.
 
-Điều **không tương đương**:
+What is **not equivalent**:
 
 ```java
-// SAI MỤC ĐÍCH: ghi mã vào câu hỏi; không cung cấp khóa cho Memory Advisor.
+// WRONG PURPOSE: putting the ID into the question text; does not supply the key to the Memory Advisor.
 chatClient.prompt()
-        .user("conversationId=demo-001; Mình đang học phiên bản nào?")
+        .user("conversationId=demo-001; Which version am I learning?")
         .call()
         .content();
 
-// SAI MỤC ĐÍCH: request hai không tự kế thừa Advisor context của request một.
-chatClient.prompt().user("Câu hỏi tiếp theo").call().content();
+// WRONG PURPOSE: the second request does not automatically inherit the first request's Advisor context.
+chatClient.prompt().user("Next question").call().content();
 ```
 
-Trong các bản Spring AI yêu cầu mã hội thoại tường minh, gọi `MessageChatMemoryAdvisor` mà thiếu khóa `ChatMemory.CONVERSATION_ID` sẽ ném `IllegalArgumentException`. Không có conversation ID mặc định để vô tình dùng chung giữa tất cả người dùng.
+In Spring AI versions that require an explicit conversation ID, calling `MessageChatMemoryAdvisor` without `ChatMemory.CONVERSATION_ID` throws `IllegalArgumentException`. There is no default conversation ID that could accidentally be shared across all users.
 
-## 4. Chuẩn bị một ứng dụng Spring AI
+## 4. Preparing a Spring AI Application
 
-Ví dụ chính bên dưới dùng bộ API `ChatMemory`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor`. Cấu trúc này phù hợp khi học các thành phần của module hoặc đang bảo trì dự án Spring AI 1.x/2.0.
+The main example below uses `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor`. This structure fits when studying the components of the module or maintaining a Spring AI 1.x/2.0 project.
 
-**Lưu ý phiên bản:** Spring AI **2.1.0** đánh dấu các API Chat Memory này *deprecated*, dự kiến loại bỏ ở **3.0.0**. Ứng dụng mới trên 2.1+ nên xem cách dùng `SessionService` và `SessionAdvisors` tại mục 10. Cách truyền mã vẫn giữ nguyên nguyên tắc “mỗi request có đúng một mã hội thoại”.
+**Version note:** Spring AI **2.1.0** marks these Chat Memory APIs *deprecated*, scheduled for removal in **3.0.0**. New applications on 2.1+ should see how to use `SessionService` and `SessionAdvisors` in Section 10. Passing the ID still follows the same principle: “every request has one exact conversation ID.”
 
-### 4.1. Điều kiện trước khi chạy
+### 4.1. Prerequisites Before Running
 
-- Một dự án Spring Boot tương thích với phiên bản Spring AI đã chọn, sử dụng JDK phù hợp với Spring Boot.
-- Dependency quản lý bằng Spring AI BOM **cùng một phiên bản** để tránh trộn các module khác thế hệ.
-- Một model provider đã cấu hình thành công, ví dụ OpenAI qua `spring-ai-starter-model-openai`, và API key hợp lệ của chính bạn.
-- Có kết nối mạng tới provider; hai lượt sẽ phát sinh **hai lần gọi model** và có thể bị tính phí theo token.
+- A Spring Boot project compatible with the chosen Spring AI version, running on a JDK supported by Spring Boot.
+- Dependencies managed by the **same version** of the Spring AI BOM to avoid mixing modules from different generations.
+- A successfully configured model provider, such as OpenAI via `spring-ai-starter-model-openai`, and your own valid API key.
+- Network connectivity to the provider; two turns will make **two model calls** and may incur token charges.
 
-Trong Maven, nếu ứng dụng đã import Spring AI BOM, dependency provider có dạng:
+In Maven, once the application imports the Spring AI BOM, the provider dependency looks like:
 
 ```xml
 <dependency>
@@ -122,7 +122,7 @@ Trong Maven, nếu ứng dụng đã import Spring AI BOM, dependency provider c
 </dependency>
 ```
 
-Ví dụ cấu hình trong `application.yml`:
+Example configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -131,13 +131,13 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Giá trị này đọc từ biến môi trường `OPENAI_API_KEY`. Không commit API key vào repository. Nếu dùng provider khác, chọn starter và property tương ứng. Ví dụ Java phía dưới chỉ cần một bean `ChatModel` do starter phù hợp tạo ra.
+This value reads from the `OPENAI_API_KEY` environment variable. Never commit API keys to the repository. If using another provider, select the matching starter and properties. The Java example below only needs a `ChatModel` bean created by an appropriate starter.
 
-Trong bài này, repository lưu memory trong RAM để việc chạy thử đơn giản. Dữ liệu chỉ tồn tại khi tiến trình còn hoạt động, không dùng cho yêu cầu khôi phục sau restart hoặc lưu lịch sử đầy đủ.
+In this lesson, the repository stores memory in RAM to keep testing simple. Data lives only while the process runs and is not suited for surviving restarts or storing full history.
 
-## 5. Tạo ChatMemory và gắn Advisor vào ChatClient
+## 5. Creating ChatMemory and Attaching the Advisor to ChatClient
 
-Đặt cấu hình sau trong ứng dụng Spring Boot:
+Place the following configuration in your Spring Boot application:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -169,19 +169,19 @@ public class MemoryConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `MessageWindowChatMemory` là chiến lược giới hạn các thông điệp gần đây, **không phải kho lưu lịch sử trọn đời**.
-- `maxMessages(20)` giới hạn theo **số message**, không phải số lượt hay số token. Với một cuộc hội thoại ngắn không có tool, hai lượt thường nằm gọn trong cửa sổ.
-- Khi không chỉ định repository, builder sử dụng repository trong bộ nhớ cho ví dụ đơn giản.
-- `MessageChatMemoryAdvisor` đọc và cập nhật memory dựa trên khóa conversation ID nhận trong **từng request**.
-- `ChatClient` có thể dùng chung cho nhiều cuộc hội thoại; chính giá trị `conversationId` giúp tách các nhóm message.
+- `MessageWindowChatMemory` is a strategy for limiting recent messages, **not a lifetime history archive**.
+- `maxMessages(20)` limits by **message count**, not turn count or token count. For a short conversation without tools, two turns easily fit in the window.
+- When no repository is specified, the builder uses an in-memory repository for simple examples.
+- `MessageChatMemoryAdvisor` reads and updates memory based on the conversation ID key received on **each request**.
+- `ChatClient` can be shared across many conversations; the `conversationId` value separates the message groups.
 
-**Tách vai trò:** `ChatMemory` chọn và quản lý thông điệp còn dùng làm ngữ cảnh; `ChatMemoryRepository` đảm nhận lưu/đọc phần thông điệp này. Cấu hình repository JDBC ở bước nâng cao giúp memory có thể sống qua restart, nhưng không có nghĩa thông điệp đã bị loại khỏi cửa sổ vẫn được giữ nguyên.
+**Separating roles:** `ChatMemory` selects and manages the messages kept as context; `ChatMemoryRepository` handles storing/reading those messages. Configuring a JDBC repository in a later step lets memory survive restarts, though it does not mean messages evicted from the window are retained in context.
 
-## 6. Thực hiện cuộc hội thoại hai lượt
+## 6. Running the Two-Turn Conversation
 
-Ta sử dụng một `CommandLineRunner` để tự chạy hai lượt ngay sau khi ứng dụng Spring Boot khởi động. Giữ **nguyên mã** qua cả hai lần gọi:
+We use a `CommandLineRunner` to run two turns automatically right after the Spring Boot application starts. Keep the **same ID** across both calls:
 
 ```java
 import java.util.List;
@@ -201,63 +201,63 @@ public class TwoTurnsDemo {
     CommandLineRunner runTwoTurns(ChatClient chatClient,
                                   ChatMemory chatMemory) {
         return args -> {
-            // Tạo mới một cuộc hội thoại cho lần chạy demo này.
+            // Create a new conversation for this demo run.
             String conversationId = "learning-" + UUID.randomUUID();
 
             System.out.println("conversationId = " + conversationId);
 
-            // ===== LƯỢT 1 =====
+            // ===== TURN 1 =====
             String answer1 = chatClient.prompt()
-                    .user("Mình đang học Java 17. " +
-                          "Hãy chào mình bằng một câu ngắn.")
+                    .user("I am learning Java 17. " +
+                          "Greet me in one short sentence.")
                     .advisors(a -> a.param(
                             ChatMemory.CONVERSATION_ID, conversationId))
                     .call()
                     .content();
 
-            System.out.println("Assistant lượt 1: " + answer1);
+            System.out.println("Assistant turn 1: " + answer1);
 
-            // ===== LƯỢT 2 =====
-            // Cùng conversationId, nhưng không lặp lại thông tin "Java 17".
+            // ===== TURN 2 =====
+            // Same conversationId, without repeating "Java 17".
             String answer2 = chatClient.prompt()
-                    .user("Mình đang học phiên bản Java nào? " +
-                          "Nếu biết, hãy trả lời ngắn gọn.")
+                    .user("Which Java version am I learning? " +
+                          "If you know, answer briefly.")
                     .advisors(a -> a.param(
                             ChatMemory.CONVERSATION_ID, conversationId))
                     .call()
                     .content();
 
-            System.out.println("Assistant lượt 2: " + answer2);
+            System.out.println("Assistant turn 2: " + answer2);
 
             List<Message> messages = chatMemory.get(conversationId);
-            System.out.println("Số message trong memory: " + messages.size());
+            System.out.println("Messages in memory: " + messages.size());
         };
     }
 }
 ```
 
-Hai class `MemoryConfig` và `TwoTurnsDemo` được Spring Boot quét dưới package gốc của ứng dụng. Chạy `@SpringBootApplication` như bình thường: Spring Boot sẽ tạo các bean, sau đó thực hiện `CommandLineRunner`. Không cần tạo hai instance `ChatClient`, và cũng **không** thêm lịch sử bằng tay khi đã dùng Advisor này.
+Both `MemoryConfig` and `TwoTurnsDemo` are scanned by Spring Boot under the application's root package. Run `@SpringBootApplication` normally: Spring Boot creates the beans and then executes `CommandLineRunner`. You do not need two `ChatClient` instances, and you do **not** add history manually when using this Advisor.
 
-### 6.1. Đọc kết quả
+### 6.1. Reading the Output
 
-Đầu ra có thể có dạng:
+The output might look like:
 
 ```text
-conversationId = learning-8c5e...  (UUID khác nhau mỗi lần chạy)
-Assistant lượt 1: Chào bạn, chúc bạn học Java 17 vui vẻ!
-Assistant lượt 2: Bạn đang học Java 17.
-Số message trong memory: 4
+conversationId = learning-8c5e...  (different UUID on each run)
+Assistant turn 1: Hello, enjoy learning Java 17!
+Assistant turn 2: You are learning Java 17.
+Messages in memory: 4
 ```
 
-Đây là kết quả **minh họa**, không phải transcript được đảm bảo chính xác: model có thể diễn đạt khác. Với hai câu hỏi và hai câu trả lời thành công, không có tool/system message được lưu thêm và giới hạn 20 đủ lớn, `chatMemory.get(id)` thường trả về bốn message.
+This is **illustrative** output, not a guaranteed verbatim transcript: the model may phrase answers differently. With two questions and two successful replies, no extra tool/system messages saved, and a window limit of 20, `chatMemory.get(id)` typically returns four messages.
 
-Ba điều cần quan sát:
+Three things to observe:
 
-1. **Lượt một:** Advisor tìm memory trống cho mã mới và cập nhật message khi có phản hồi.
-2. **Lượt hai:** Advisor tìm lại message lượt một do mã vẫn giống; prompt mới bao gồm cả ngữ cảnh phù hợp đã lưu.
-3. **Sau lượt hai:** `chatMemory.get(conversationId)` cho thấy các message còn trong cửa sổ. Số lượng này xác nhận trạng thái lưu trữ; nó **không** chứng minh chất lượng lập luận của LLM.
+1. **Turn one:** The Advisor finds empty memory for the new ID and updates messages when the response arrives.
+2. **Turn two:** The Advisor finds turn one's messages because the ID matches; the new prompt includes the stored relevant context.
+3. **After turn two:** `chatMemory.get(conversationId)` shows the messages currently inside the window. This count confirms storage state; it does **not** prove the LLM's reasoning quality.
 
-Muốn nhìn chi tiết các vai trò và nội dung được giữ, có thể bổ sung vào cuối `runTwoTurns`:
+To inspect the exact roles and text retained, you can add at the end of `runTwoTurns`:
 
 ```java
 for (Message message : chatMemory.get(conversationId)) {
@@ -267,45 +267,45 @@ for (Message message : chatMemory.get(conversationId)) {
 }
 ```
 
-Nếu dự án của bạn dùng model có chức năng tool calling, hãy nhớ các thông điệp trung gian của tool có thể không được lưu đủ bằng ChatMemory Advisor cũ. Với luồng tool nhiều bước, nên nghiên cứu Session Memory.
+If your project uses a model with tool calling, keep in mind that intermediate tool messages may not be fully preserved by the legacy ChatMemory Advisor. For multi-step tool workflows, explore Session Memory.
 
-## 7. Thử thay mã ở lượt hai để quan sát sự khác biệt
+## 7. Changing the ID on Turn Two to Observe the Difference
 
-Giữ nguyên lượt một, nhưng tạo mã **khác** cho lượt hai:
+Keep turn one as is, but use a **different** ID for turn two:
 
 ```java
 String firstConversationId = "user-42:lesson-a";
 String anotherConversationId = "user-42:lesson-b";
 
 String greeting = chatClient.prompt()
-        .user("Mình học Java 17. Chào mình nhé.")
+        .user("I am learning Java 17. Say hello to me.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, firstConversationId))
         .call()
         .content();
 
 String result = chatClient.prompt()
-        .user("Mình đang học Java phiên bản nào?")
+        .user("Which Java version am I learning?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, anotherConversationId))
         .call()
         .content();
 ```
 
-Lần gọi thứ hai lấy bộ nhớ của `user-42:lesson-b`, **không** lấy lượt một của `user-42:lesson-a`. Nếu không có nguồn thông tin khác, model **không đủ căn cứ** để biết phiên bản Java của người học. Câu trả lời có thể là “Mình chưa biết”, hoặc một câu đoán; vì thế không dựa vào một câu trả lời ngẫu nhiên để kết luận hệ thống có hay không có memory.
+The second call reads memory for `user-42:lesson-b`, **not** turn one of `user-42:lesson-a`. Without another source of information, the model **has no basis** to know the learner's Java version. The answer might be “I don't know yet,” or a guess; therefore, never rely on a single lucky response to conclude whether the system has memory.
 
-Kiểm tra trực tiếp:
+Check directly:
 
 ```java
 System.out.println(chatMemory.get(firstConversationId).size());
 System.out.println(chatMemory.get(anotherConversationId).size());
 ```
 
-Thông thường, sau hai request thành công, mỗi ID có một cặp user/assistant riêng. Không dùng hai ID cố định minh họa này cho tất cả người dùng trong ứng dụng thật.
+Normally, after two successful requests, each ID holds its own user/assistant pair. Do not use these two fixed illustrative IDs for all users in a production application.
 
-## 8. Tích hợp vào service thay vì viết toàn bộ trong Runner
+## 8. Moving Logic into a Service Instead of Writing Everything in a Runner
 
-Khi đã thử thành công hai lượt, hãy gom thao tác truyền mã vào một service để caller không quên Advisor context:
+Once the two-turn test succeeds, encapsulate passing the ID in a service so callers do not forget the Advisor context:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -324,10 +324,10 @@ public class LearningChatService {
     public String ask(String authorizedConversationId, String question) {
         if (authorizedConversationId == null
                 || authorizedConversationId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu conversationId");
+            throw new IllegalArgumentException("Missing conversationId");
         }
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không được rỗng");
+            throw new IllegalArgumentException("Question must not be blank");
         }
 
         return chatClient.prompt()
@@ -341,7 +341,7 @@ public class LearningChatService {
 }
 ```
 
-Tên tham số `authorizedConversationId` nhắc rằng **tầng gọi service phải xác thực quyền** trước khi gọi. Việc kiểm tra chuỗi không rỗng ở đây chỉ là kiểm tra đầu vào, **không phải xác thực**. Với Spring Security, có thể thực hiện như sau ở tầng nghiệp vụ:
+The parameter name `authorizedConversationId` reminds us that **the layer calling the service must verify authorization** first. Checking for a non-blank string here is only input validation, **not authentication or authorization**. With Spring Security, this can be handled in the business layer as follows:
 
 ```text
 authenticatedUser = securityContext.currentUser()
@@ -350,54 +350,54 @@ assert conversation.ownerId == authenticatedUser.id
 answer = learningChatService.ask(conversation.id, request.question)
 ```
 
-Đây là **pseudocode**, không phải các API Spring AI có sẵn. Một ứng dụng có thể dùng UUID sinh từ server và một bản ghi ánh xạ `conversationId` với user/tenant. Điều quan trọng là quyền truy cập được kiểm tra trước khi dùng ID để đọc/gửi dữ liệu hội thoại.
+This is **pseudocode**, not built-in Spring AI APIs. An application can use a server-generated UUID and a record mapping `conversationId` to a user/tenant. What matters is that access rights are verified before using the ID to read or send conversation data.
 
-### 8.1. Hai HTTP request nối tiếp
+### 8.1. Two Sequential HTTP Requests
 
-Ví dụ giao diện/API gọi:
-
-```http
-POST /api/conversations/9c7f.../messages
-Content-Type: application/json
-
-{"message":"Mình đang học Java 17."}
-```
-
-Sau khi nhận phản hồi:
+Example API interaction:
 
 ```http
 POST /api/conversations/9c7f.../messages
 Content-Type: application/json
 
-{"message":"Mình đang học phiên bản Java nào?"}
+{"message":"I am learning Java 17."}
 ```
 
-Đây là **minh họa giao thức**; `/api/conversations/.../messages` là endpoint do **ứng dụng của bạn tự xây dựng**, không phải endpoint dựng sẵn của Spring AI. Server lấy/kiểm tra ID từ đường dẫn, sau đó gọi `LearningChatService.ask(id, message)`. Trên web/mobile, ID cần được giữ qua hai HTTP request; phía server không thể đoán rằng hai request mới là cùng một hội thoại nếu không có định danh đáng tin cậy.
+After receiving the response:
 
-## 9. Các lỗi thường gặp và cách tìm nguyên nhân
+```http
+POST /api/conversations/9c7f.../messages
+Content-Type: application/json
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+{"message":"Which Java version am I learning?"}
+```
+
+This is a **protocol illustration**; `/api/conversations/.../messages` is an endpoint **your own application builds**, not a built-in Spring AI endpoint. The server extracts/validates the ID from the path, then calls `LearningChatService.ask(id, message)`. On web/mobile clients, the ID must be retained across the two HTTP requests; the server cannot guess that two separate requests belong to the same conversation without a trustworthy identifier.
+
+## 9. Common Errors and How to Find the Root Cause
+
+| Symptom | Possible Causes | How to Check / Fix |
 | --- | --- | --- |
-| Thiếu mã và nhận `IllegalArgumentException` | Quên `.advisors(a -> a.param(...))` ở request | Truyền conversation ID **mỗi lượt**; kiểm tra key đúng. |
-| Lượt hai “quên” Java 17 | Đổi mã, restart khi dùng RAM, cửa sổ bị đẩy, hoặc Advisor chưa gắn | In ID từng lượt, xem `chatMemory.get(id)`, kiểm tra cấu hình Advisor. |
-| Mọi người dùng nhìn thấy dữ liệu nhau | Dùng ID chung như `"default"` hoặc tin ID client không kiểm tra | Tạo ID duy nhất theo conversation và kiểm tra quyền server-side. |
-| Memory không còn sau restart | Dùng `InMemoryChatMemoryRepository` | Chuyển sang repository bền vững khi có yêu cầu giữ thông tin qua restart. |
-| Đã lưu dữ liệu nhưng LLM vẫn trả lời sai | Model có thể bỏ qua, hiểu sai hoặc bị nhiễu ngữ cảnh | Kiểm tra message trong memory, prompt được xây dựng, giới hạn token và cách đặt câu hỏi. |
-| Xảy ra lỗi khi hai request đồng thời dùng chung ID | Ghi/đọc xen kẽ, xung đột thứ tự conversation | Bảo đảm thứ tự xử lý theo conversation, đặc biệt trong chat có streaming/tool. |
-| Không thể xuất toàn bộ lịch sử từ memory | `MessageWindowChatMemory` đã loại message cũ | Dùng kho history riêng hoặc Session Memory với thiết kế lưu giữ phù hợp. |
-| Phát sinh chi phí bất ngờ | Truyền thêm các message cũ mỗi request | Giới hạn cửa sổ, theo dõi token, tránh gửi dữ liệu thừa. |
+| Missing ID and `IllegalArgumentException` thrown | Forgot `.advisors(a -> a.param(...))` on a request | Pass the conversation ID **on every turn**; verify the exact key. |
+| Turn two “forgets” Java 17 | ID changed, restarted while using RAM, evicted from window, or Advisor not attached | Print ID per turn, inspect `chatMemory.get(id)`, verify Advisor configuration. |
+| All users see each other's data | Shared ID like `"default"` or trusting client IDs unchecked | Generate unique IDs per conversation and enforce server-side authorization. |
+| Memory gone after restart | Using `InMemoryChatMemoryRepository` | Switch to a persistent repository when survival across restarts is required. |
+| Data is stored but LLM still answers wrong | Model ignored, misunderstood, or got distracted by context | Inspect messages in memory, constructed prompt, token limits, and phrasing. |
+| Errors when two concurrent requests share an ID | Interleaved reads/writes, conversation ordering conflicts | Serialize/order processing per conversation, especially with streaming/tools. |
+| Cannot export full history from memory | `MessageWindowChatMemory` evicted older messages | Use a dedicated history store or Session Memory with an appropriate retention design. |
+| Unexpected costs incurred | Old messages resent on every request | Bound the window, monitor tokens, avoid sending redundant data. |
 
-Để chẩn đoán cơ bản, ghi log **conversation ID, độ dài message và số lượng message** ở mức thông tin được phép quan sát. Tránh ghi nguyên văn prompt, API key hoặc nội dung cá nhân lên log sản xuất khi không cần thiết.
+For basic diagnostics, log **conversation ID, message length, and message count** at an observable level permitted by policy. Avoid logging verbatim prompts, API keys, or personal content in production logs unnecessarily.
 
-### 9.1. Phân biệt số message với số token
+### 9.1. Distinguishing Message Count from Token Count
 
-Một cửa sổ giữ 20 message không có nghĩa chi phí luôn nhỏ. Nếu một message chứa đoạn mã dài, tổng token prompt vẫn có thể lớn. Ngân sách đầu vào bao gồm system instructions, user message mới, memory được Advisor chèn vào, và có thể thêm nội dung RAG/tool. Khi hội thoại kéo dài, hãy theo dõi token thực tế và cân nhắc tóm tắt hoặc truy hồi có chọn lọc thay vì tăng không giới hạn `maxMessages`.
+A window holding 20 messages does not guarantee low cost. If one message contains a long code snippet, total prompt tokens can still be high. The input budget includes system instructions, the new user message, memory injected by the Advisor, and possibly RAG/tool content. As conversations grow, monitor actual token usage and consider summarization or selective retrieval instead of increasing `maxMessages` indefinitely.
 
-## 10. Cùng bài thực hành trên Session Memory (Spring AI 2.1+)
+## 10. Same Exercise on Session Memory (Spring AI 2.1+)
 
-Từ Spring AI **2.1.0**, **Session Memory** là hướng phát triển thay cho `ChatMemory`/`MessageChatMemoryAdvisor`. Session giữ các sự kiện hội thoại và tạo một **góc nhìn (view)** phù hợp để đưa vào prompt; nhờ đó có thể áp dụng cửa sổ hoặc compaction theo lượt.
+Starting in Spring AI **2.1.0**, **Session Memory** is the path forward replacing `ChatMemory`/`MessageChatMemoryAdvisor`. A session stores conversation events and builds an appropriate **view** to inject into the prompt, enabling turn-based windowing or compaction.
 
-Để dùng Session Memory trong dự án Spring Boot có JDBC `DataSource`, tài liệu chính thức cung cấp starter:
+To use Session Memory in a Spring Boot project with a JDBC `DataSource`, the official documentation provides this starter:
 
 ```xml
 <dependency>
@@ -406,9 +406,9 @@ Từ Spring AI **2.1.0**, **Session Memory** là hướng phát triển thay cho
 </dependency>
 ```
 
-Cần cấu hình JDBC DataSource phù hợp và tạo schema cho database được sử dụng. Starter cho phép Spring Boot tự cấu hình bean `SessionService`. Nếu dùng PostgreSQL/MySQL trong môi trường phát triển, có thể bật `spring.ai.session.repository.jdbc.initialize-schema=always` theo tài liệu và **không áp dụng tùy tiện trên database production**. Với thử nghiệm không cần JDBC, tài liệu cũng hướng dẫn khởi tạo `DefaultSessionService` kết hợp `InMemorySessionRepository`.
+You need to configure a suitable JDBC DataSource and create the schema for your database. The starter lets Spring Boot auto-configure a `SessionService` bean. When using PostgreSQL/MySQL in development, you can enable `spring.ai.session.repository.jdbc.initialize-schema=always` per the docs, and **never apply it indiscriminately to a production database**. For testing without JDBC, the documentation also covers instantiating `DefaultSessionService` with `InMemorySessionRepository`.
 
-Thay phần `MemoryConfig` trước đó bằng cấu hình dưới đây, trong một **phương án chạy riêng**:
+Replace the earlier `MemoryConfig` with the configuration below in a **separate runnable setup**:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -432,102 +432,102 @@ public class SessionConfig {
 }
 ```
 
-Các import `org.springframework.ai.session.advisor.SessionAdvisors` và `org.springframework.ai.session.SessionService` tương ứng với Spring AI 2.1.0. Nếu dùng phiên bản khác, hãy đối chiếu API và dependency trong tài liệu của đúng phiên bản đó.
+The imports `org.springframework.ai.session.advisor.SessionAdvisors` and `org.springframework.ai.session.SessionService` correspond to Spring AI 2.1.0. If using a different version, verify the APIs and dependencies in that exact version's documentation.
 
-Hai lần gọi:
+Two calls:
 
 ```java
 String sessionId = "session-" + UUID.randomUUID();
 
 String first = chatClient.prompt()
-        .user("Mình đang học Java 17. Chào mình bằng một câu.")
+        .user("I am learning Java 17. Greet me in one sentence.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 
 String second = chatClient.prompt()
-        .user("Mình đang học phiên bản Java nào?")
+        .user("Which Java version am I learning?")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-Trong các đoạn mã này, `UUID` là `java.util.UUID`. `SessionAdvisors.session(sessionId)` đưa ID vào Advisor context với cùng mục đích như `ChatMemory.CONVERSATION_ID` ở API cũ. Session chưa có sẽ được tạo khi dùng lần đầu trong cơ chế Advisor. **Không đăng ký đồng thời cả hai cấu hình `MemoryConfig` và `SessionConfig` như hai bean `ChatClient` cùng mục đích** trong cùng bài demo.
+In these snippets, `UUID` is `java.util.UUID`. `SessionAdvisors.session(sessionId)` passes the ID into the Advisor context with the same purpose as `ChatMemory.CONVERSATION_ID` in the legacy API. A nonexistent session is created on first use within the Advisor mechanism. **Do not register both `MemoryConfig` and `SessionConfig` as two `ChatClient` beans for the same purpose** in the same demo.
 
-So sánh nhanh:
+Quick comparison:
 
-| Chat Memory API cũ | Session Memory 2.1+ |
+| Legacy Chat Memory API | Session Memory 2.1+ |
 | --- | --- |
 | `MessageChatMemoryAdvisor.builder(memory).build()` | `SessionAdvisors.builder(sessionService).build()` |
 | `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` | `.advisors(SessionAdvisors.session(id))` |
 | `chatMemory.get(id)` | `sessionService.getActiveMessages(id)` |
-| `MessageWindowChatMemory` giới hạn số message | Session có view/window/filter và compaction theo lượt |
-| Repository lưu message memory | Repository lưu các event của session |
+| `MessageWindowChatMemory` limits message count | Session provides turn-based views/windows/filters and compaction |
+| Repository stores memory messages | Repository stores session events |
 
-Khi nâng cấp dự án đang sử dụng bảng lưu ChatMemory cũ, **không giả định dữ liệu tự chuyển sang Session Repository**. Đây là hai cơ chế và hai cấu trúc lưu trữ khác nhau.
+When upgrading a project already using legacy ChatMemory tables, **do not assume data automatically migrates to the Session Repository**. These are two different mechanisms and two different storage schemas.
 
-## 11. Kết hợp bộ nhớ ngữ nghĩa và Vector Store ở mức nào?
+## 11. Where Do Semantic Memory and Vector Store Fit In?
 
-Bài hai lượt chỉ cần **memory gần đây**; không cần Vector Store vì thông tin “Java 17” mới xuất hiện ngay ở lượt trước. Nhưng trong một hội thoại dài hàng trăm lượt, thông tin ban đầu có thể đã ra khỏi cửa sổ.
+A two-turn exercise only needs **recent memory**; no Vector Store is needed because “Java 17” appeared in the very previous turn. However, in a conversation spanning hundreds of turns, initial facts may have fallen outside the window.
 
-Khi đó, có thể lưu **những dữ kiện được phép giữ** vào Vector Store rồi truy hồi những đoạn liên quan để đưa vào prompt. Trong Spring AI, `VectorStoreChatMemoryAdvisor` là một hướng dành cho bộ nhớ ngữ nghĩa; khi xây dựng RAG từ tài liệu, các Advisor truy hồi cũng có thể giúp cung cấp dữ liệu ngoài.
+In that scenario, you can store **facts permitted for retention** in a Vector Store and retrieve relevant snippets into the prompt. In Spring AI, `VectorStoreChatMemoryAdvisor` is one option for semantic memory; when building RAG over documents, retrieval Advisors can also supply external data.
 
-Ba khác biệt cần nhớ:
+Three differences to remember:
 
-- **Conversation ID:** phân tách cuộc hội thoại, tránh tải nhầm lịch sử giữa các cuộc trò chuyện.
-- **Memory/Session:** giữ và cấp lại ngữ cảnh có liên quan theo quy tắc của ứng dụng.
-- **Vector Store:** hỗ trợ truy hồi theo ý nghĩa, **không bảo đảm** đúng mọi dữ kiện cũ và **không thay thế** bộ nhớ tuần tự hoặc bản ghi lịch sử chính xác.
+- **Conversation ID:** isolates conversations so history is not accidentally loaded across chats.
+- **Memory/Session:** retains and re-supplies relevant context according to application rules.
+- **Vector Store:** assists with meaning-based retrieval, **does not guarantee** every old fact is matched, and **does not replace** sequential memory or an exact history archive.
 
-Nếu đưa dữ liệu hội thoại vào Vector Store, phải lọc ít nhất theo user/tenant phù hợp, kiểm tra quyền truy cập trước khi nạp vào prompt, lưu thời điểm để xử lý thông tin đã thay đổi, đặt chính sách xóa và tránh nhầm kết quả tương đồng với bằng chứng chính xác.
+If storing conversation data in a Vector Store, filter at minimum by user/tenant, verify permissions before injecting into prompts, store timestamps to handle changing facts, establish deletion policies, and avoid mistaking similarity results for authoritative evidence.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Bài tập 1 — Hai lượt cùng mã
+### Exercise 1 — Two Turns with the Same ID
 
-Chạy mã `TwoTurnsDemo`. Hãy xác định mã in ra ở đầu lần chạy, câu trả lời của lượt hai, số message còn trong memory. Thay đổi “Java 17” thành “Java 21” ở lượt một và kiểm tra lượt hai có sử dụng dữ kiện mới.
+Run `TwoTurnsDemo`. Identify the ID printed at the start of the run, the turn-two reply, and the number of messages remaining in memory. Change “Java 17” to “Java 21” in turn one and check whether turn two uses the updated fact.
 
-**Tiêu chí đạt:** cả hai request có cùng ID; không cần chép dữ kiện Java vào câu hỏi thứ hai; memory sau hai lượt giữ hai cặp message khi không có yếu tố khác làm thay đổi cửa sổ.
+**Pass criteria:** both requests share the same ID; the Java version is not repeated in the second question; after two turns, memory holds two message pairs when no other factor alters the window.
 
-### Bài tập 2 — Hai mã khác nhau
+### Exercise 2 — Two Different IDs
 
-Thay mã lượt hai bằng một ID mới. So sánh dữ liệu trong `chatMemory.get(firstId)` và `chatMemory.get(secondId)`. Giải thích vì sao model không còn căn cứ để biết người dùng ở hội thoại đầu đang học Java phiên bản nào.
+Change the turn-two ID to a new ID. Compare the contents of `chatMemory.get(firstId)` and `chatMemory.get(secondId)`. Explain why the model no longer has a basis to know which Java version the user in the first conversation is learning.
 
-**Tiêu chí đạt:** hai nhóm message độc lập; không trộn dữ kiện người dùng hoặc cuộc hội thoại.
+**Pass criteria:** two independent message groups; no cross-contamination of user or conversation facts.
 
-### Bài tập 3 — Bỏ mã ở lượt hai
+### Exercise 3 — Omitting the ID on Turn Two
 
-Gỡ `.advisors(a -> a.param(...))` ở một request đang dùng Memory Advisor. Quan sát loại exception và giải thích lý do cơ chế này yêu cầu định danh tường minh.
+Remove `.advisors(a -> a.param(...))` from a request using the Memory Advisor. Observe the exception type and explain why this mechanism requires an explicit identifier.
 
-**Tiêu chí đạt:** hiểu rằng Advisor context không được tự động mang từ request trước sang request sau.
+**Pass criteria:** understand that Advisor context is not automatically carried over from the previous request to the next.
 
-### Bài tập 4 — Vượt cửa sổ
+### Exercise 4 — Exceeding the Window
 
-Giảm giới hạn xuống `maxMessages(4)`, chạy nhiều hơn hai lượt và hỏi lại dữ kiện chỉ có ở lượt đầu. Dùng `chatMemory.get(id)` để kiểm tra lượt nào đã bị loại. Chỉ kết luận về memory khi đã quan sát trạng thái lưu trữ thực tế; model có thể đoán đúng ngẫu nhiên.
+Lower the limit to `maxMessages(4)`, run more than two turns, and ask again about a fact mentioned only in turn one. Use `chatMemory.get(id)` to verify which turn was evicted. Only draw conclusions about memory after observing actual stored state; a model may occasionally guess right by chance.
 
-**Tiêu chí đạt:** phân biệt dữ liệu đã từng xuất hiện với dữ liệu còn được đưa vào prompt.
+**Pass criteria:** distinguish data that once appeared from data still supplied in the prompt.
 
-### Bài tập 5 — Nâng cấp Session
+### Exercise 5 — Upgrading to Session
 
-Đổi sang cấu hình `SessionAdvisors` ở Spring AI 2.1+, dùng cùng ID ở hai lượt, rồi thử đổi ID ở lượt hai. Hãy so sánh hành vi và giải thích sự khác nhau giữa **session lưu event** với **view được cấp cho model**.
+Switch to the `SessionAdvisors` configuration in Spring AI 2.1+, use the same ID across two turns, then try changing the ID on turn two. Compare behavior and explain the difference between **a session storing events** and **the view supplied to the model**.
 
-## 13. Kết luận và checklist
+## 13. Conclusion and Checklist
 
-Trước khi xem là hoàn thành bài học, hãy tự xác minh:
+Before considering this lesson complete, verify for yourself:
 
-- [ ] Ứng dụng có `ChatModel` hoạt động và `ChatClient` được gắn Advisor quản lý memory/session.
-- [ ] Mỗi lượt gọi đều truyền conversation ID trong Advisor context, không chỉ viết ID vào prompt.
-- [ ] Hai lượt muốn nối tiếp sử dụng đúng **cùng một ID**.
-- [ ] Hai cuộc hội thoại khác nhau sử dụng **ID khác nhau** và được server kiểm soát quyền.
-- [ ] Có thể quan sát các message/event được lưu, không chỉ nhìn câu trả lời của mô hình.
-- [ ] Hiểu giới hạn memory trong RAM, cửa sổ message và chi phí token.
-- [ ] Biết rằng Spring AI 2.1+ ưu tiên **Session Memory** cho ứng dụng mới.
+- [ ] The application has a working `ChatModel` and a `ChatClient` attached to a memory/session Advisor.
+- [ ] Every call passes the conversation ID in the Advisor context, not merely written inside the prompt text.
+- [ ] Two turns meant to continue each other use the exact **same ID**.
+- [ ] Two separate conversations use **different IDs** with server-side access control.
+- [ ] You can inspect stored messages/events directly rather than relying solely on model answers.
+- [ ] You understand the limits of in-RAM memory, message windows, and token costs.
+- [ ] You know that Spring AI 2.1+ favors **Session Memory** for new applications.
 
-**Điểm cần nhớ:** `ChatClient` thực hiện lời gọi, **Advisor** quyết định cách chèn và cập nhật ngữ cảnh, **memory/session** lưu trạng thái cuộc hội thoại, còn `conversationId` giúp chúng phối hợp chính xác giữa các request.
+**Key takeaway:** `ChatClient` executes calls, the **Advisor** governs how context is injected and updated, **memory/session** stores conversation state, and `conversationId` coordinates them accurately across requests.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): mô hình `ChatMemory`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor` và việc bắt buộc truyền conversation ID.
-- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách thiết lập `ChatClient` và tham số Advisor.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): kiến trúc Session Memory, starter và vòng đời session.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, truyền session ID và giới hạn khi xử lý đồng thời.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi API và quy tắc conversation ID khi nâng phiên bản.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): the `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` model and mandatory conversation ID passing.
+- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): setting up `ChatClient` and Advisor parameters.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): Session Memory architecture, starters, and session lifecycle.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, passing session IDs, and concurrency limits.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API changes and conversation ID rules across version upgrades.

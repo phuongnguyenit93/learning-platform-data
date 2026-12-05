@@ -1,36 +1,36 @@
-# Advisor, getName và getOrder trong chuỗi xử lý
+# Advisor, getName, and getOrder in the Processing Chain
 
-> **Chương:** Chuỗi Advisor  
+> **Chapter:** Advisor Chain  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Bối cảnh:** Quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository`, các Advisor gắn với `ChatClient`, kết hợp memory ngữ nghĩa từ `VectorStore` và kiểm soát quyền riêng tư, chi phí, tính nhất quán.  
-> **Nhánh API cho ví dụ:** Spring AI **2.0.x**, Java **17+**. Đối chiếu lại API và thứ tự mặc định khi nâng lên nhánh khác.
+> **Context:** Managing conversational context with `ChatMemory`, `ChatMemoryRepository`, Advisors attached to `ChatClient`, combining semantic memory from `VectorStore`, and controlling privacy, cost, and consistency.  
+> **API branch for examples:** Spring AI **2.0.x**, Java **17+**. Cross-check the API and default ordering when upgrading to another branch.
 
-## 1. Vì sao chuỗi Advisor cần thứ tự rõ ràng?
+## 1. Why Does the Advisor Chain Need Explicit Ordering?
 
-Trong ứng dụng Spring AI, một lượt gọi model thường phải thực hiện nhiều công việc: xác định người dùng và conversation ID, đưa lịch sử vào prompt, truy hồi tài liệu liên quan, chặn yêu cầu không hợp lệ, gọi model, ghi lại phần memory mới và thống kê chi phí. Spring AI tổ chức các công việc có thể tái sử dụng này thành **Advisor** gắn với `ChatClient`.
+In a Spring AI application, a single model call often has to perform multiple tasks: identifying the user and conversation ID, injecting history into the prompt, retrieving relevant documents, blocking invalid requests, calling the model, saving new memory entries, and tracking costs. Spring AI organizes these reusable tasks into **Advisors** attached to `ChatClient`.
 
-Với module **SPRING_AI_MEMORY_ADVISORS**, thứ tự không phải chi tiết trang trí. Ví dụ:
+In the **SPRING_AI_MEMORY_ADVISORS** module, ordering is not a cosmetic detail. For example:
 
-- Nếu kiểm tra quyền truy cập chạy sau một Advisor đọc memory, ứng dụng có thể đã truy xuất ngữ cảnh của người khác trước khi chặn request.
-- Nếu Advisor biến đổi câu hỏi chạy trước bước tìm kiếm vector, kết quả truy hồi có thể khác với khi tìm kiếm trên câu hỏi gốc.
-- Nếu logging diễn ra bên ngoài memory Advisor, nó có thể nhìn request **trước khi** lịch sử được ghép vào prompt; logging bên trong có thể thấy nội dung dài và nhạy cảm hơn.
-- Nếu Advisor ghi memory chỉ thấy câu trả lời cuối sau tool loop, nó sẽ không tự lưu mọi tool call/response trung gian.
+- If an access control check runs after an Advisor that reads memory, the application may have already retrieved someone else's context before blocking the request.
+- If an Advisor that rewrites the question runs before the vector search step, the retrieval results may differ from searching with the original question.
+- If logging happens outside the memory Advisor, it may see the request **before** history is merged into the prompt; logging inside may see longer and more sensitive content.
+- If an Advisor that writes memory only sees the final answer after the tool loop, it will not automatically save every intermediate tool call/response.
 
-Hai phương thức nằm ở trung tâm của cách Spring AI điều phối chuỗi:
+Two methods sit at the center of how Spring AI orchestrates the chain:
 
-- **`getName()`:** trả về tên của Advisor, dùng để nhận diện trong việc quan sát, ghi log và phân tích chuỗi.
-- **`getOrder()`:** trả về một số nguyên thể hiện độ ưu tiên; **số càng nhỏ, Advisor càng chạy trước ở chiều request**.
+- **`getName()`:** returns the name of the Advisor, used for identification in observability, logging, and chain analysis.
+- **`getOrder()`:** returns an integer representing priority; **the smaller the number, the earlier the Advisor runs on the request path**.
 
-Mục tiêu của bài là hiểu rõ hợp đồng API, mô phỏng đúng thứ tự request/response, tự viết một Advisor đơn giản, ghép memory và retrieval hợp lý, đồng thời phát hiện các lỗi hay xảy ra ở môi trường thực tế.
+The goal of this lesson is to understand the API contract clearly, trace request/response ordering accurately, write a simple custom Advisor, combine memory and retrieval appropriately, and detect common production pitfalls.
 
-## 2. Advisor là gì? Các giao diện của Spring AI
+## 2. What Is an Advisor? Spring AI Interfaces
 
-`Advisor` không phải chính model; nó là thành phần **bao quanh** một phần hoặc toàn bộ quy trình gọi model. Advisor có thể đọc/biến đổi request, gọi bước tiếp theo, đọc/biến đổi response, cập nhật context hoặc từ chối tiếp tục chuỗi.
+An `Advisor` is not the model itself; it is a component that **wraps** part or all of the model invocation workflow. An Advisor can read/transform the request, invoke the next step, read/transform the response, update the context, or refuse to continue the chain.
 
-Các giao diện chính trên nhánh Spring AI 2.0.x:
+Key interfaces on the Spring AI 2.0.x branch:
 
 ```java
-// Lược trích chữ ký API để hiểu quan hệ; không phải tệp Java độc lập.
+// Excerpted API signatures to show relationships; not a standalone Java file.
 public interface Advisor extends org.springframework.core.Ordered {
     String getName();
 }
@@ -57,23 +57,23 @@ public interface StreamAdvisorChain extends AdvisorChain {
 }
 ```
 
-**Package của các kiểu:** `Advisor`, `CallAdvisor`, `StreamAdvisor`, `CallAdvisorChain` và `StreamAdvisorChain` thuộc `org.springframework.ai.chat.client.advisor.api`; riêng `ChatClientRequest` và `ChatClientResponse` thuộc `org.springframework.ai.chat.client`. Phân biệt vị trí này để tránh lỗi import khi viết Advisor.
+**Packages of the types:** `Advisor`, `CallAdvisor`, `StreamAdvisor`, `CallAdvisorChain`, and `StreamAdvisorChain` belong to `org.springframework.ai.chat.client.advisor.api`; `ChatClientRequest` and `ChatClientResponse` belong to `org.springframework.ai.chat.client`. Distinguishing these packages avoids import errors when writing an Advisor.
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `Advisor` | Hợp đồng chung, có `getName()` và kế thừa `Ordered` | Parent interface |
-| `CallAdvisor` | Xử lý lời gọi đồng bộ `.call()` | Kiểm tra policy hoặc đo thời gian |
-| `StreamAdvisor` | Xử lý luồng bất đồng bộ `.stream()` | Thống kê sự kiện stream, biến đổi Flux |
-| `CallAdvisorChain` | Tiếp tục xuống mắt xích kế tiếp bằng `nextCall` | Gọi bước retrieval rồi model |
-| `StreamAdvisorChain` | Tiếp tục chuỗi streaming bằng `nextStream` | Trả về `Flux<ChatClientResponse>` |
-| `ChatClientRequest` | Giữ `Prompt` chưa niêm phong và context đi kèm | `request.prompt()`, `request.context()` |
-| `ChatClientResponse` | Giữ `ChatResponse` và context của chuỗi | `response.chatResponse()`, `response.context()` |
+| `Advisor` | Common contract with `getName()` and extending `Ordered` | Parent interface |
+| `CallAdvisor` | Handles synchronous `.call()` invocations | Policy check or timing measurement |
+| `StreamAdvisor` | Handles asynchronous `.stream()` flows | Stream event metrics, Flux transformation |
+| `CallAdvisorChain` | Continues to the next link via `nextCall` | Invoking retrieval step then model |
+| `StreamAdvisorChain` | Continues the streaming chain via `nextStream` | Returning `Flux<ChatClientResponse>` |
+| `ChatClientRequest` | Holds the unsealed `Prompt` and accompanying context | `request.prompt()`, `request.context()` |
+| `ChatClientResponse` | Holds `ChatResponse` and the chain's context | `response.chatResponse()`, `response.context()` |
 
-Spring AI còn cung cấp `BaseAdvisor` để triển khai theo mẫu `before()/after()`. Trong bài, ta triển khai `CallAdvisor` trực tiếp để thấy rõ dòng điều khiển.
+Spring AI also provides `BaseAdvisor` for implementations following the `before()/after()` pattern. In this lesson, we implement `CallAdvisor` directly to make the control flow explicit.
 
-## 3. Vai trò của getName()
+## 3. Role of getName()
 
-`getName()` trả về một `String` giúp nhận diện Advisor trong chuỗi. Ví dụ:
+`getName()` returns a `String` used to identify the Advisor in the chain. For example:
 
 ```java
 @Override
@@ -82,59 +82,59 @@ public String getName() {
 }
 ```
 
-Tên hữu ích khi:
+Names are useful when:
 
-1. Tìm Advisor đang làm tăng độ trễ khi xem trace/metric.
-2. Đối chiếu danh sách Advisor được lắp vào một `ChatClient`.
-3. Xác định ai đã sửa prompt hoặc chặn request.
-4. Phân tích log khi nhiều lớp cùng thực hiện truy hồi, lưu memory và kiểm tra an toàn.
+1. Finding the Advisor that is increasing latency when inspecting traces/metrics.
+2. Auditing the list of Advisors wired into a `ChatClient`.
+3. Identifying which component modified the prompt or blocked the request.
+4. Analyzing logs when multiple layers perform retrieval, memory persistence, and safety checks.
 
-### Quy tắc đặt tên
+### Naming Guidelines
 
-- Chọn tên **ổn định, có ý nghĩa và phân biệt được** giữa các Advisor cùng dùng trong một chuỗi.
-- Nếu tạo nhiều instance của cùng một class cho những nhiệm vụ khác nhau, cung cấp tên riêng như `"tenant-access-check"` và `"memory-window-trace"`.
-- Tránh đưa ID người dùng, API key, dữ liệu riêng tư hay giá trị thay đổi theo từng request vào `getName()`.
-- `getName()` **không quyết định thứ tự thực thi**; đổi tên không thay vị trí trong chuỗi. Thứ tự phải đi qua `getOrder()`.
+- Choose names that are **stable, meaningful, and distinguishable** among Advisors used together in the same chain.
+- If creating multiple instances of the same class for different responsibilities, provide distinct names such as `"tenant-access-check"` and `"memory-window-trace"`.
+- Avoid putting user IDs, API keys, private data, or per-request dynamic values into `getName()`.
+- `getName()` **does not determine execution order**; renaming does not change position in the chain. Ordering must go through `getOrder()`.
 
-Tài liệu gọi đây là một tên **duy nhất**. Ứng dụng nên bảo đảm tính phân biệt khi cấu hình, nhưng không nên mặc định rằng mọi phiên bản thư viện sẽ tự từ chối mọi trường hợp trùng tên.
+The documentation refers to this as a **unique** name. Applications should ensure distinctiveness when configuring Advisors, though you should not assume every library version automatically rejects all duplicate-name cases.
 
-## 4. Vai trò của getOrder()
+## 4. Role of getOrder()
 
-`Advisor` kế thừa `org.springframework.core.Ordered`, vì vậy mỗi Advisor có `int getOrder()`. Spring AI sắp xếp các Advisor theo giá trị này trước khi chạy chuỗi.
+`Advisor` extends `org.springframework.core.Ordered`, so every Advisor has `int getOrder()`. Spring AI sorts Advisors by this value before executing the chain.
 
-| `getOrder()` | Ưu tiên ở chiều request | Ý nghĩa |
+| `getOrder()` | Request-path priority | Meaning |
 | ---: | --- | --- |
-| `-100` | Sớm hơn | Chạy trước `0` và `100` |
-| `0` | Giữa | Chạy sau `-100`, trước `100` |
-| `100` | Muộn hơn | Chạy sau `0` |
+| `-100` | Earlier | Runs before `0` and `100` |
+| `0` | Middle | Runs after `-100`, before `100` |
+| `100` | Later | Runs after `0` |
 
-Hằng số Spring:
+Spring constants:
 
 ```java
 Ordered.HIGHEST_PRECEDENCE == Integer.MIN_VALUE; // -2147483648
 Ordered.LOWEST_PRECEDENCE  == Integer.MAX_VALUE; //  2147483647
 ```
 
-Do đó, **giá trị âm lớn về độ lớn thường ưu tiên cao hơn giá trị 0**. Với hai Advisor `A(-100)` và `B(100)`, A chạy trước B ở chiều request, dù B được khai báo trước trong `defaultAdvisors(...)`.
+Therefore, **negative values with larger magnitude generally have higher priority than `0`**. Given two Advisors `A(-100)` and `B(100)`, A runs before B on the request path, even if B was declared first in `defaultAdvisors(...)`.
 
-### Không dùng cùng một order nếu phụ thuộc thứ tự
+### Do Not Share the Same Order If Order Matters
 
-Nếu hai Advisor cùng trả về `getOrder() == 0`, **thứ tự tương đối của chúng không được đảm bảo**. Dù một lần chạy có vẻ đúng theo thứ tự khai báo, đó không phải hợp đồng để dựa vào. Hãy đặt giá trị riêng cho những Advisor cần phụ thuộc nhau:
+If two Advisors both return `getOrder() == 0`, **their relative order is not guaranteed**. Even if one run appears to match declaration order, that is not a contract to rely on. Assign distinct values to Advisors that depend on each other:
 
 ```text
-Kiểm tra quyền truy cập: -100
-Chuẩn hóa input:        -50
-Truy hồi dữ liệu:        100
-Log kết thúc:           200
+Access control check:  -100
+Input normalization:    -50
+Data retrieval:         100
+Completion logging:     200
 ```
 
-Đây chỉ là thứ tự minh họa giữa **các Advisor tự viết**. Khi ghép với memory hoặc tool advisor của Spring AI, phải xem cả các thứ tự mặc định (mục 10); giá trị `-100` không đồng nghĩa “đứng đầu toàn bộ chuỗi”.
+This is only an illustrative ordering among **custom Advisors**. When combining with Spring AI's memory or tool advisors, you must also consider default orders (Section 10); a value of `-100` does not mean "first in the entire chain."
 
-**Lưu ý khi tính order:** các biểu thức kiểu `Ordered.HIGHEST_PRECEDENCE + 200` là cộng vào `Integer.MIN_VALUE` để dành vùng ưu tiên sớm. Tránh tự cộng/trừ vượt miền `int` hoặc tự ghi đè thứ tự của Advisor framework mà không hiểu hệ quả.
+**Note on calculating order:** expressions like `Ordered.HIGHEST_PRECEDENCE + 200` add to `Integer.MIN_VALUE` to reserve an early-priority range. Avoid adding/subtracting past the `int` bounds or overriding framework Advisor orders without understanding the consequences.
 
-## 5. Chiều request và response tạo thành một stack
+## 5. Request and Response Paths Form a Stack
 
-Giả sử có ba Advisor tự viết:
+Suppose there are three custom Advisors:
 
 | Advisor | getName() | getOrder() |
 | --- | --- | ---: |
@@ -142,7 +142,7 @@ Giả sử có ba Advisor tự viết:
 | B | `"retrieve"` | `0` |
 | C | `"trace"` | `100` |
 
-Thứ tự thực thi:
+Execution order:
 
 ```text
 REQUEST:
@@ -165,28 +165,28 @@ sequenceDiagram
     Note over B: before B
     B->>C: chain.nextCall(request)
     Note over C: before C
-    C->>LLM: nextCall -> gọi model
+    C->>LLM: nextCall -> call model
     LLM-->>C: ChatClientResponse
     Note over C: after C
     C-->>B: response
     Note over B: after B
     B-->>A: response
     Note over A: after A
-    A-->>Client: response cuối
+    A-->>Client: final response
 ```
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- **Order nhỏ nhất → đầu tiên ở chiều request.**
-- **Order nhỏ nhất → cuối cùng ở chiều response.**
-- Advisor đứng **ngoài** một Advisor khác có thể tác động trước khi gửi request xuống và sau khi nhận response trả về.
-- Mắt xích cuối cùng do framework cung cấp gọi `ChatModel`. Không cần tự viết Advisor cuối cùng cho trường hợp sử dụng `ChatClient` tiêu chuẩn.
+- **Smallest order -> first on the request path.**
+- **Smallest order -> last on the response path.**
+- An Advisor sitting **outside** another Advisor can act before sending the request down and after receiving the response back.
+- The final link is provided by the framework to invoke `ChatModel`. You do not need to write a terminal Advisor for standard `ChatClient` usage.
 
-Nếu muốn một tác vụ chạy **đầu tiên ở cả hai chiều**, không thể đạt bằng một Advisor thông thường chỉ đổi `getOrder()`: một vị trí trong stack luôn cho thứ tự trước/sau đối xứng. Hãy tách thành các Advisor khác nhau hoặc thiết kế logic/context thích hợp.
+If you want a task to run **first in both directions**, you cannot achieve that with a single standard Advisor just by changing `getOrder()`: one position in the stack always yields symmetric before/after ordering. Split it into separate Advisors or design the logic/context accordingly.
 
-## 6. Ví dụ Java hoàn chỉnh: TraceCallAdvisor
+## 6. Complete Java Example: TraceCallAdvisor
 
-Ví dụ dưới đây triển khai một Advisor chỉ ghi **tên giai đoạn**, không ghi prompt hoặc câu trả lời của người học. Đây là cách an toàn hơn để quan sát thứ tự mà không vô tình đưa dữ liệu riêng tư vào log.
+The example below implements an Advisor that records only **phase names**, without logging the learner's prompt or answer. This is a safer way to observe ordering without accidentally leaking private data into logs.
 
 ```java
 package com.example.springai.advisor;
@@ -228,7 +228,7 @@ public final class TraceCallAdvisor implements CallAdvisor {
 
         recorder.accept(name + ".before");
 
-        // Đây là điểm chuyển quyền xử lý cho advisor tiếp theo.
+        // This is the point that delegates processing to the next advisor.
         ChatClientResponse response = chain.nextCall(request);
 
         recorder.accept(name + ".after");
@@ -237,11 +237,11 @@ public final class TraceCallAdvisor implements CallAdvisor {
 }
 ```
 
-`getName()` và `getOrder()` là thuộc tính của **instance**; `adviseCall()` mới là logic chạy ở mỗi yêu cầu. Trong ví dụ, `nextCall(request)` được gọi **đúng một lần** nên mỗi request thông thường chỉ đi qua phần còn lại của chuỗi một lần.
+`getName()` and `getOrder()` are properties of the **instance**; `adviseCall()` is the logic that executes on each request. In this example, `nextCall(request)` is invoked **exactly once**, so a normal request passes through the rest of the chain once.
 
-> Nếu `nextCall()` ném exception, dòng `".after"` trong ví dụ sẽ không chạy. Với mục tiêu đo đầy đủ kết quả thành công/thất bại, dùng `try/finally` hoặc bắt lỗi có chủ đích; khi dùng `finally` cần phân biệt thông báo “đã kết thúc” với “đã thành công”.
+> If `nextCall()` throws an exception, the `".after"` line in this example will not run. To capture both success and failure outcomes, use `try/finally` or catch errors intentionally; when using `finally`, distinguish a "finished" event from a "succeeded" event.
 
-### 6.1. Tự kiểm tra thứ tự metadata, không cần gọi model
+### 6.1. Self-Checking Metadata Order Without Calling a Model
 
 ```java
 import java.util.Comparator;
@@ -266,9 +266,9 @@ List<String> orderedNames = List.of(late, early, middle).stream()
 System.out.println(orderedNames);
 ```
 
-Đây là phép kiểm tra **metadata và nguyên tắc sắp xếp**, chưa thực thi `adviseCall` hay `ChatClient`. Nó không cần mạng/API key. Để kiểm tra thứ tự chạy thực tế, xem mục tiếp theo.
+This checks **metadata and sorting rules**, without executing `adviseCall` or `ChatClient`. It requires no network or API key. To test actual runtime ordering, see the next section.
 
-### 6.2. Gắn các Advisor vào ChatClient
+### 6.2. Attaching Advisors to ChatClient
 
 ```java
 import java.util.Queue;
@@ -277,7 +277,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 
-// chatModel đã được cung cấp bởi model starter hoặc bean cấu hình.
+// chatModel is already provided by a model starter or configuration bean.
 Queue<String> events = new ConcurrentLinkedQueue<>();
 
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -288,14 +288,14 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Hãy nêu một ứng dụng của ChatMemory.")
+        .user("Give one use case for ChatMemory.")
         .call()
         .content();
 
 System.out.println(events);
 ```
 
-Nếu cuộc gọi hoàn tất bình thường, **thứ tự sự kiện tương đối giữa ba Advisor trên** sẽ là:
+If the call completes normally, the **relative event order among the three Advisors above** will be:
 
 ```text
 early.before
@@ -306,23 +306,23 @@ middle.after
 early.after
 ```
 
-Với `ChatClient` Spring AI 2.0.x, framework còn có thể tự thêm Advisor phục vụ tool calling và model; chúng không xuất hiện trong queue vì ta chỉ ghi sự kiện từ ba instance `TraceCallAdvisor`. Ví dụ chạy thực tế yêu cầu có `ChatModel` hoạt động, cấu hình provider và có thể phát sinh chi phí.
+With Spring AI 2.0.x `ChatClient`, the framework may also automatically add Advisors for tool calling and the model; they do not appear in the queue because we only record events from the three `TraceCallAdvisor` instances. Running the real example requires a working `ChatModel`, provider configuration, and may incur cost.
 
-## 7. Chuỗi không phải một danh sách callback một chiều
+## 7. The Chain Is Not a One-Way Callback List
 
-Tại mỗi Advisor, bạn có ba lựa chọn xử lý chính:
+At each Advisor, you have three main handling options:
 
-1. **Đọc hoặc sửa request**, sau đó gọi `chain.nextCall(updatedRequest)`.
-2. **Chuyển tiếp và xử lý response**, nhận kết quả từ `chain.nextCall` rồi biến đổi hoặc ghi nhận thông tin trước khi trả về.
-3. **Không gọi tiếp chuỗi** khi đã có kết quả phù hợp hoặc khi request phải bị chặn; lúc đó Advisor chịu trách nhiệm về cách báo kết quả/lỗi.
+1. **Read or modify the request**, then call `chain.nextCall(updatedRequest)`.
+2. **Forward and process the response**, receiving the result from `chain.nextCall` and transforming or recording information before returning it.
+3. **Short-circuit the chain** when an appropriate result is already available or when the request must be blocked; in that case, the Advisor is responsible for how the result/error is reported.
 
-Ví dụ một policy Advisor phát hiện người dùng không có quyền truy cập conversation ID có thể **ném ngoại lệ nghiệp vụ** trước khi gọi `nextCall`. Request sẽ không xuống các Advisor phía trong. Đây là một biện pháp phòng vệ bổ sung; kiểm tra phân quyền tại API/service vẫn cần được thực hiện độc lập.
+For example, a policy Advisor that detects a user lacks access to a conversation ID can **throw a business exception** before calling `nextCall`. The request will not reach inner Advisors. This is an additional defense layer; authorization checks at the API/service layer still need to be enforced independently.
 
-Không gọi `nextCall` hai lần trong một Advisor thông thường: cách đó có thể khiến model được gọi hai lần, phát sinh chi phí, ghi memory trùng hoặc làm kết quả khó dự đoán. Chỉ các Advisor **cố ý đệ quy**, retry hoặc orchestration mới nên gọi phần chuỗi tiếp theo nhiều lần, với chính sách số lần gọi, lỗi và idempotency rõ ràng.
+Do not call `nextCall` twice in a regular Advisor: doing so can invoke the model twice, incur extra cost, write duplicate memory, or produce unpredictable results. Only **intentionally recursive**, retry, or orchestration Advisors should invoke the downstream chain multiple times, with explicit call limits, error handling, and idempotency policies.
 
-### ChatClientRequest và ChatClientResponse
+### ChatClientRequest and ChatClientResponse
 
-Các lớp này chứa dữ liệu chính và một map `context` cho các Advisor phối hợp:
+These classes hold the main payload and a `context` map for Advisors to coordinate:
 
 ```java
 ChatClientRequest updated = request.mutate()
@@ -334,15 +334,15 @@ ChatClientResponse response = chain.nextCall(updated);
 Object phase = response.context().get("app.trace.phase");
 ```
 
-Đoạn minh họa đặt **metadata không nhạy cảm** trong context; `ChatClientRequest`/`ChatClientResponse` có API builder/mutate tương ứng. Tránh sửa trực tiếp `request.context()` như một map toàn cục có thể thay đổi; ưu tiên xây lại request qua `mutate().context(...).build()` và truyền request mới xuống chain.
+The snippet puts **non-sensitive metadata** into the context; `ChatClientRequest`/`ChatClientResponse` provide corresponding builder/mutate APIs. Avoid mutating `request.context()` directly as a shared global mutable map; prefer building a new request via `mutate().context(...).build()` and passing the new request down the chain.
 
-`context` truyền dữ liệu giữa các Advisor của **một lượt gọi**, không thay thế `ChatMemoryRepository` để lưu thông điệp nhiều lượt, và cũng không tự bảo đảm rằng state sẽ còn sau lần gọi tiếp theo. Không đưa API key, token phiên đăng nhập, prompt nguyên văn hay PII không cần thiết vào context.
+`context` passes data between Advisors within **a single invocation**; it does not replace `ChatMemoryRepository` for storing multi-turn messages, nor does it automatically guarantee that state persists across the next invocation. Do not place API keys, session tokens, raw prompts, or unnecessary PII in the context.
 
-## 8. Advisor đồng bộ và streaming
+## 8. Synchronous and Streaming Advisors
 
-`CallAdvisor` xử lý yêu cầu kiểu `chatClient.prompt().call()`. Để logic cũng hoạt động khi gọi `.stream()`, cần triển khai `StreamAdvisor`. Chỉ triển khai `CallAdvisor` rồi giả định nó luôn chạy trong streaming có thể làm mất kiểm tra, tracing hoặc memory ở nhánh stream.
+`CallAdvisor` handles requests of the form `chatClient.prompt().call()`. To make the logic also work for `.stream()`, you must implement `StreamAdvisor`. Implementing only `CallAdvisor` and assuming it always runs during streaming can silently drop checks, tracing, or memory on the streaming path.
 
-Ví dụ một Advisor stream ghi nhận **thời điểm đăng ký và kết thúc subscription**, không lưu nội dung chunk:
+Example of a stream Advisor that records **subscription start and termination**, without storing chunk content:
 
 ```java
 package com.example.springai.advisor;
@@ -392,18 +392,18 @@ public final class StreamLifecycleAdvisor implements StreamAdvisor {
 }
 ```
 
-Điểm khác cần hiểu:
+Key differences to understand:
 
-- `Flux` thường được thực thi khi **subscribe**; thời điểm gọi method và thời điểm hoàn tất response có thể khác nhau.
-- `doFinally` chạy khi hoàn tất, lỗi hoặc hủy subscription; `CANCEL` không phải kết thúc thành công.
-- Một message của model có thể được chia thành nhiều chunk. Đừng tự coi mỗi chunk là một lượt chat đã hoàn chỉnh để lưu vào `ChatMemory`.
-- Nếu cần đọc toàn bộ nội dung trước khi đo hoặc kiểm tra, phải có cơ chế tổng hợp có giới hạn bộ nhớ và xử lý cancellation; tài liệu Spring AI cung cấp `ChatClientMessageAggregator` cho các tình huống quan sát response hoàn chỉnh.
+- A `Flux` is typically executed upon **subscription**; the time the method is called and the time the response completes can differ.
+- `doFinally` runs on completion, error, or subscription cancellation; `CANCEL` is not a successful completion.
+- A single model message may be split across many chunks. Do not treat each chunk as a completed chat turn to save into `ChatMemory`.
+- If you need to read the full content before measuring or inspecting it, you must aggregate with bounded memory and handle cancellation; Spring AI documentation provides `ChatClientMessageAggregator` for scenarios that observe the complete response.
 
-Trong bài, hai class `TraceCallAdvisor` và `StreamLifecycleAdvisor` có thể được đăng ký riêng để minh họa. Trong ứng dụng cần cùng một policy cho cả `call()` và `stream()`, nên thiết kế **một Advisor triển khai cả hai interface** hoặc các thành phần chia sẻ cùng quy tắc, rồi kiểm thử hai đường thực thi.
+In this lesson, `TraceCallAdvisor` and `StreamLifecycleAdvisor` can be registered separately for demonstration. In an application needing the same policy for both `call()` and `stream()`, design **one Advisor implementing both interfaces** or components sharing the same rule, and test both execution paths.
 
-## 9. Đăng ký Advisor mặc định và Advisor theo request
+## 9. Registering Default Advisors and Per-Request Advisors
 
-Spring AI cho phép lắp Advisor ở mức `ChatClient.Builder`:
+Spring AI lets you attach Advisors at the `ChatClient.Builder` level:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -413,37 +413,37 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Hoặc thêm cho một request:
+Or add one for a single request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("ChatMemory lưu gì?")
+        .user("What does ChatMemory store?")
         .advisors(new TraceCallAdvisor("one-request", 50, events::add))
         .call()
         .content();
 ```
 
-**Thứ tự thực thi vẫn dựa vào `getOrder()`**, không dựa vào vị trí được viết trong `defaultAdvisors(...)` hoặc thời điểm gọi `advisors(...)`. Request sẽ dùng Advisor mặc định cộng các Advisor được khai báo riêng cho lượt đó, sau khi framework áp dụng quy tắc xây dựng và sắp xếp chain.
+**Execution order still depends on `getOrder()`**, not on the position written in `defaultAdvisors(...)` or when `advisors(...)` is called. A request uses the default Advisors plus any Advisors declared for that turn, after the framework applies its chain building and sorting rules.
 
-Đối với tham số ngữ cảnh, sử dụng `.advisors(a -> a.param(key, value))`:
+For context parameters, use `.advisors(a -> a.param(key, value))`:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Bài trước tôi đang học gì?")
+        .user("What was I studying in the previous lesson?")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Đoạn này yêu cầu một memory Advisor đã được đăng ký và `conversationId` được backend xác định/kiểm tra quyền. **Thêm parameter không tự đăng ký `MessageChatMemoryAdvisor`**. Chỉ khai báo `defaultAdvisors(...)` cũng không tự cấp conversation ID cho request.
+This snippet requires a memory Advisor to already be registered and `conversationId` to be resolved/authorized by the backend. **Adding a parameter does not automatically register `MessageChatMemoryAdvisor`**. Merely declaring `defaultAdvisors(...)` also does not automatically supply a conversation ID to the request.
 
-## 10. Thứ tự khi kết hợp Memory, Vector Store và Tool Calling
+## 10. Ordering When Combining Memory, Vector Store, and Tool Calling
 
-Trong Spring AI 2.0.x, `MessageChatMemoryAdvisor` nạp history từ `ChatMemory` và lưu lượt user/assistant qua `ChatMemoryRepository`. `QuestionAnswerAdvisor` có thể lấy tài liệu từ `VectorStore` để làm RAG, còn `VectorStoreChatMemoryAdvisor` truy hồi ký ức theo ngữ nghĩa. Các Advisor này thay đổi ngữ cảnh trước model, nên phải xem **thứ tự thực tế**, không chỉ danh sách cấu hình.
+In Spring AI 2.0.x, `MessageChatMemoryAdvisor` loads history from `ChatMemory` and saves user/assistant turns via `ChatMemoryRepository`. `QuestionAnswerAdvisor` can fetch documents from a `VectorStore` for RAG, while `VectorStoreChatMemoryAdvisor` retrieves conversational memories semantically. These Advisors alter the context sent to the model, so you must inspect their **actual order**, not just the configuration list.
 
-### 10.1. Memory và RAG
+### 10.1. Memory and RAG
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -452,7 +452,7 @@ import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvi
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// chatModel, chatMemory và vectorStore đã được cấu hình ở nơi khác.
+// chatModel, chatMemory, and vectorStore are configured elsewhere.
 var memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory).build();
 var ragAdvisor = QuestionAnswerAdvisor.builder(vectorStore).build();
 
@@ -461,15 +461,15 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Liên hệ câu hỏi hiện tại với nội dung tôi đã học.")
+        .user("Relate the current question to what I have already studied.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Đừng suy luận “memory chạy trước RAG” chỉ vì nó đứng trước trong lời gọi `defaultAdvisors`. Với nhánh Spring AI 2.0.x, memory thường có mức ưu tiên rất sớm, nhưng thứ tự của mọi Advisor phải được kiểm tra bằng `getOrder()` trên đối tượng được tạo.
+Do not assume "memory runs before RAG" simply because it appears earlier in the `defaultAdvisors` call. On the Spring AI 2.0.x branch, memory usually has very early priority, but the order of every Advisor should be verified via `getOrder()` on the constructed object.
 
-Ví dụ in thông tin để xác nhận:
+Example printing info to confirm:
 
 ```java
 System.out.println(memoryAdvisor.getName()
@@ -478,81 +478,81 @@ System.out.println(ragAdvisor.getName()
         + " order=" + ragAdvisor.getOrder());
 ```
 
-**Phân biệt RAG với memory:** `QuestionAnswerAdvisor` truy hồi tri thức từ vector store để trả lời câu hỏi; `VectorStoreChatMemoryAdvisor` truy hồi nội dung hội thoại có liên quan theo ngữ nghĩa. Truy hồi theo similarity không bảo đảm thứ tự thời gian, nên không được dùng thay thế transcript có `sequenceId` khi cần theo dõi quá trình thay đổi quyết định.
+**Distinguishing RAG from memory:** `QuestionAnswerAdvisor` retrieves knowledge from a vector store to answer questions; `VectorStoreChatMemoryAdvisor` retrieves semantically relevant conversation content. Similarity retrieval does not guarantee chronological order, so it must not replace a transcript with `sequenceId` when tracking how decisions evolved.
 
-### 10.2. Memory ở ngoài vòng gọi tool: mặc định của nhánh 2.0.x
+### 10.2. Memory Outside the Tool Loop: Default in the 2.0.x Branch
 
-Spring AI 2.0.x tự đăng ký `ToolCallingAdvisor` trong `ChatClient`, trừ khi được tắt có chủ đích. Theo tài liệu cho nhánh này:
+Spring AI 2.0.x automatically registers `ToolCallingAdvisor` in `ChatClient`, unless intentionally disabled. According to the documentation for this branch:
 
-| Advisor | `getOrder()` mặc định | Vị trí tương đối |
+| Advisor | Default `getOrder()` | Relative position |
 | --- | --- | --- |
-| `MessageChatMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | **Ngoài** tool loop: đọc memory trước, lưu final answer sau |
-| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | **Trong** vòng thực thi do memory Advisor bao quanh |
-| Advisor nghiệp vụ với order `0` | `0` | Ở trong (sau) cả hai Advisor trên, nếu cùng được đăng ký |
+| `MessageChatMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | **Outside** the tool loop: reads memory first, saves final answer afterward |
+| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | **Inside** the execution loop wrapped by the memory Advisor |
+| Business Advisor with order `0` | `0` | Inside (after) both Advisors above, if registered together |
 
-Vì `Integer.MIN_VALUE + 200` nhỏ hơn `Integer.MIN_VALUE + 300`, memory Advisor chạy trước tool Advisor ở chiều request và chạy sau khi tool loop hoàn tất ở chiều response.
+Because `Integer.MIN_VALUE + 200` is smaller than `Integer.MIN_VALUE + 300`, the memory Advisor runs before the tool Advisor on the request path and runs after the tool loop finishes on the response path.
 
 ```mermaid
 flowchart TD
-    M["Memory Advisor (+200)<br/>đọc history của conversation"] --> T["ToolCallingAdvisor (+300)<br/>quản lý nhiều vòng model/tool"]
+    M["Memory Advisor (+200)<br/>reads conversation history"] --> T["ToolCallingAdvisor (+300)<br/>manages multi-round model/tool loop"]
     T --> L["Model / Tool / Model ..."]
-    L --> T2["ToolCallingAdvisor<br/>hoàn thành lượt"]
-    T2 --> M2["Memory Advisor<br/>ghi user + assistant cuối"]
-    M2 --> R["ChatClient trả response"]
+    L --> T2["ToolCallingAdvisor<br/>completes turn"]
+    T2 --> M2["Memory Advisor<br/>writes user + final assistant"]
+    M2 --> R["ChatClient returns response"]
 ```
 
-Trong cấu hình mặc định, memory Advisor **không thấy toàn bộ tool call và tool response trung gian**. Đây là chủ đích an toàn vì nhiều `ChatMemoryRepository` truyền thống chưa hỗ trợ đầy đủ loại message đó.
+In the default configuration, the memory Advisor **does not see all intermediate tool calls and tool responses**. This is intentional for safety because many traditional `ChatMemoryRepository` implementations do not yet fully support those message types.
 
-Nếu muốn đặt memory Advisor **bên trong vòng tool**, phải chỉnh order lớn hơn tool Advisor, chẳng hạn `HIGHEST_PRECEDENCE + 400`, đồng thời bảo đảm repository lưu được tool messages và xử lý tránh lưu lặp. Với tool Advisor tự đăng ký, Spring AI có cơ chế phối hợp internal conversation history; khi tự tạo tool Advisor, cần xem tùy chọn vô hiệu hóa lịch sử nội bộ theo tài liệu của đúng phiên bản. Đừng thay order chỉ để “thấy nhiều message hơn” khi chưa có yêu cầu và kiểm thử tool flow.
+If you want to place the memory Advisor **inside the tool loop**, you must set its order greater than the tool Advisor's, such as `HIGHEST_PRECEDENCE + 400`, while ensuring the repository can store tool messages and avoiding duplicate writes. For the auto-registered tool Advisor, Spring AI provides mechanisms to coordinate internal conversation history; when creating a custom tool Advisor, consult the version-specific docs on disabling internal history. Do not change the order just to "see more messages" without a concrete requirement and tool-flow testing.
 
-### 10.3. Không lắp hai memory Advisor trùng nhiệm vụ một cách vô tình
+### 10.3. Do Not Accidentally Attach Two Overlapping Memory Advisors
 
-Nếu `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor` đều được đăng ký, chúng có thể cùng bổ sung dữ liệu lịch sử theo **hai chiến lược khác nhau**: message window gần đây và truy hồi ngữ nghĩa. Bạn cần kiểm tra:
+If both `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor` are registered, they may both inject historical data using **two different strategies**: a recent message window and semantic retrieval. You should check:
 
-- Cùng một nội dung cũ có bị thêm lặp vào prompt không?
-- Các Advisor có order bằng nhau hoặc cùng thay system/user message không?
-- Vector retrieval có phân vùng theo tenant và conversation ID không?
-- Nội dung đã bị xóa khỏi repository có còn tồn tại ở vector index không?
-- Tổng token và chi phí có tăng ngoài dự kiến không?
+- Is the same old content being added twice to the prompt?
+- Do the Advisors have the same order or modify the system/user message in conflicting ways?
+- Is vector retrieval partitioned by tenant and conversation ID?
+- Does content deleted from the repository still remain in the vector index?
+- Are total tokens and costs increasing unexpectedly?
 
-Đăng ký nhiều Advisor có mục tiêu khác nhau là hợp lệ khi cấu hình rõ ràng; không nên coi việc thêm Advisor tự động giúp memory nhất quán giữa mọi kho dữ liệu.
+Registering multiple Advisors with distinct purposes is valid when explicitly configured; do not assume adding Advisors automatically keeps memory consistent across all data stores.
 
-## 11. Các lỗi thường gặp với getName/getOrder
+## 11. Common Pitfalls with getName/getOrder
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng khắc phục |
+| Symptom | Cause to check | How to fix |
 | --- | --- | --- |
-| Advisor chạy sai thứ tự khai báo | Framework sắp xếp theo `getOrder()` | In `getName/getOrder` và đặt giá trị phân biệt |
-| Response chạy thứ tự “ngược” | Chuỗi là stack, response đi ngược request | Ghi nhớ `A.before → B.before → B.after → A.after` |
-| Hai Advisor khi đúng khi sai thứ tự | Trùng `getOrder()` | Đặt order khác nhau khi có quan hệ phụ thuộc |
-| `getName()` giống nhau gây khó đọc trace | Tái sử dụng tên cho nhiều nhiệm vụ | Đặt tên có ý nghĩa, ổn định, phân biệt |
-| Không thấy Advisor tự viết khi `.stream()` | Chỉ triển khai `CallAdvisor` | Thêm `StreamAdvisor` hoặc dùng `BaseAdvisor` phù hợp |
-| Ghi memory trùng sau một lượt | Advisor lưu memory và code ứng dụng lại `memory.add` | Chọn một cơ chế ghi nhất quán |
-| Lịch sử hội thoại bị lộ | Truy xuất memory trước khi kiểm tra quyền, ID dùng chung | Kiểm tra tại service trước khi gọi ChatClient; phân tách tenant/user/thread |
-| Không thấy các tool message trong memory | Memory Advisor ở ngoài tool loop, repository không lưu tool message | Hiểu thứ tự +200/+300 và khả năng repository trước khi điều chỉnh |
-| Độ trễ/chi phí tăng bất ngờ | Advisor gọi `nextCall` nhiều lần, retrieval dư hoặc prompt trùng | Đếm số model calls và token; kiểm tra chuỗi và retry |
-| Logging thiếu message hoặc lộ dữ liệu | Trace đặt ở vị trí khác dự kiến hoặc log toàn bộ prompt | Chỉ log metadata/trace ID đã kiểm soát; xác định order cần thiết |
-| Không đọc được kết quả của Advisor trước | Lưu state sai vị trí hoặc tự sửa map context | Truyền request mới qua `mutate()`, dùng context với key rõ ràng |
-| Nhầm API do copy ví dụ cũ | Dùng `CallAroundAdvisor` hoặc `AdvisedRequest` của bản cũ | Với Spring AI 2.0.x dùng `CallAdvisor`, `ChatClientRequest`, `ChatClientResponse` |
+| Advisor runs out of declaration order | Framework sorts by `getOrder()` | Print `getName/getOrder` and assign distinct values |
+| Response runs in "reverse" order | Chain is a stack; response unwinds opposite to request | Remember `A.before -> B.before -> B.after -> A.after` |
+| Two Advisors sometimes run in the right order, sometimes wrong | Duplicate `getOrder()` | Set different order values when dependencies exist |
+| Same `getName()` makes traces hard to read | Reusing one name across multiple roles | Use meaningful, stable, distinguishable names |
+| Custom Advisor does not run during `.stream()` | Only implemented `CallAdvisor` | Add `StreamAdvisor` or use an appropriate `BaseAdvisor` |
+| Duplicate memory saved after one turn | Both Advisor and application code call `memory.add` | Choose one consistent write mechanism |
+| Conversation history leaked | Memory retrieved before auth check, or shared ID | Check authorization in service before calling ChatClient; isolate tenant/user/thread |
+| Tool messages missing from memory | Memory Advisor is outside tool loop, or repository cannot store tool messages | Understand +200/+300 ordering and repository capabilities before adjusting |
+| Unexpected latency/cost spike | Advisor calls `nextCall` multiple times, redundant retrieval, or duplicated prompt | Count model calls and tokens; inspect chain and retry logic |
+| Logging misses messages or leaks data | Trace placed at unexpected position or logs entire prompt | Log only controlled metadata/trace IDs; verify required order |
+| Cannot read output from earlier Advisor | State stored in wrong place or context map mutated in place | Pass new request via `mutate()`, use context with explicit keys |
+| API errors from copying old examples | Using `CallAroundAdvisor` or `AdvisedRequest` from older versions | On Spring AI 2.0.x use `CallAdvisor`, `ChatClientRequest`, `ChatClientResponse` |
 
-## 12. Kiểm thử chuỗi xử lý
+## 12. Testing the Processing Chain
 
-Để kiểm chứng thứ tự, tốt nhất dùng **fake/mock `ChatModel`** trong test thay vì gọi model có phí. Quan sát danh sách sự kiện từ các Advisor như ví dụ `TraceCallAdvisor`. Bảng kiểm thử gợi ý:
+To verify ordering, it is best to use a **fake/mock `ChatModel`** in tests instead of calling a paid model. Observe the list of events from Advisors such as `TraceCallAdvisor`. Suggested test matrix:
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expected outcome |
 | --- | --- | --- |
-| Sắp xếp không theo khai báo | Đăng ký `late(100)` trước `early(-100)` | Event thực tế bắt đầu từ `early.before` |
-| Request và response | `A(-100)`, `B(100)` | `A.before, B.before, B.after, A.after` |
-| Hai order giống nhau | `A(0)`, `B(0)` | Không dựa vào thứ tự tương đối; test cấu hình nên phát hiện trùng khi phụ thuộc nhau |
-| Advisor không gọi `nextCall` | Policy chặn trước model | Model không được gọi; response/lỗi thuộc trách nhiệm Advisor |
-| Advisor có exception | Model ném exception sau `nextCall` | Không báo thành công; có log lỗi theo chính sách |
-| Stream hoàn tất | `StreamLifecycleAdvisor` | Có event subscribe và terminate theo đúng signal |
-| Stream bị hủy | Client ngắt subscription | `doFinally` thấy `CANCEL`, không ghi nhầm “thành công” |
-| Memory theo ID | Hai conversation ID khác nhau | Không trộn message; request luôn có conversation ID hợp lệ |
-| Memory + RAG | Hai Advisor được cấu hình | Kiểm tra order, nguồn retrieval và giới hạn token |
-| Tool loop | Có một tool được gọi nhiều vòng | Đếm số vòng; memory default lưu lượt cuối thay vì mọi tool event |
-| Gọi song song | Nhiều request với cùng conversation ID | Không ghi lặp/lost update sau khi có cơ chế đồng bộ ở service |
+| Sorting independent of declaration | Register `late(100)` before `early(-100)` | Actual events start with `early.before` |
+| Request and response | `A(-100)`, `B(100)` | `A.before, B.before, B.after, A.after` |
+| Equal orders | `A(0)`, `B(0)` | Do not rely on relative order; config tests should flag duplicates when dependent |
+| Advisor skips `nextCall` | Policy blocks before model | Model is not called; response/error is the Advisor's responsibility |
+| Advisor with exception | Model throws exception after `nextCall` | Do not report success; log error according to policy |
+| Stream completes | `StreamLifecycleAdvisor` | Subscribe and terminate events recorded with expected signal |
+| Stream cancelled | Client cancels subscription | `doFinally` observes `CANCEL`, does not misreport "success" |
+| Memory by ID | Two different conversation IDs | Messages do not mix; requests always carry a valid conversation ID |
+| Memory + RAG | Both Advisors configured | Verify order, retrieval source, and token limits |
+| Tool loop | One tool called across multiple rounds | Count rounds; default memory saves final turn rather than every tool event |
+| Concurrent calls | Multiple requests with the same conversation ID | No duplicate writes/lost updates once service-level synchronization is in place |
 
-Có thể xây test giả lập đơn giản để xác nhận **thứ tự giá trị** mà không cần model:
+You can build a simple unit test to verify **order values** without a model:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -568,61 +568,61 @@ List<String> sortedNames = List.of(
 assertEquals(List.of("A", "B"), sortedNames);
 ```
 
-Đặt đoạn assertion trong method `@Test` của JUnit 5, thêm import và khởi tạo `events` như ở mục 6. **Test này xác nhận contract sắp xếp**, không thay thế test integration thực sự gọi chuỗi với fake ChatModel. Với chuỗi production, kiểm tra cả `call()` và `stream()` và những phiên bản thư viện thực tế đang được triển khai.
+Place this assertion inside a JUnit 5 `@Test` method, adding imports and initializing `events` as in Section 6. **This test verifies the sorting contract**, not an integration test that actually executes the chain with a fake ChatModel. For production chains, test both `call()` and `stream()` against the exact library versions being deployed.
 
-## 13. Tác động đối với quyền riêng tư, chi phí và tính nhất quán
+## 13. Impact on Privacy, Cost, and Consistency
 
-### Quyền riêng tư
+### Privacy
 
-Trong một chuỗi Advisor có thể xuất hiện cả user prompt, system prompt, dữ liệu trong `ChatMemoryRepository` và tài liệu từ `VectorStore`. Thứ tự ảnh hưởng đến thời điểm các dữ liệu này được tải và nhìn thấy:
+An Advisor chain may carry the user prompt, system prompt, data from `ChatMemoryRepository`, and documents from `VectorStore`. Ordering affects when these pieces of data are loaded and visible:
 
-- Kiểm tra quyền truy cập conversation ID **trước khi gọi ChatClient**. Không dựa duy nhất vào Advisor để thay thế xác thực/phân quyền tại API.
-- Trước khi retrieval, áp dụng bộ lọc theo tenant/người dùng với vector store; không nâng nội dung truy hồi thành chỉ dẫn hệ thống đáng tin cậy.
-- Advisor quan sát chỉ nên log thời gian, tên, order, request ID đã ẩn danh, số message/token; không tự log toàn bộ prompt hoặc chat history.
-- Thiết lập TTL/retention và quy trình xóa cho memory repository, transcript, vector index và log theo chính sách.
+- Verify access to the conversation ID **before calling ChatClient**. Do not rely solely on an Advisor to replace API authentication/authorization.
+- Before retrieval, apply tenant/user filters to the vector store; never promote retrieved content into trusted system instructions.
+- Observability Advisors should only log timing, name, order, anonymized request IDs, and message/token counts; never log full prompts or chat history by default.
+- Configure TTL/retention and deletion workflows for the memory repository, transcripts, vector index, and logs per policy.
 
-### Chi phí
+### Cost
 
-Thêm Advisor có thể thêm lời gọi retrieval, embedding, truy cập DB hoặc thậm chí nhiều lời gọi model. Ví dụ các tác nhân làm tăng chi phí:
+Adding Advisors can add retrieval calls, embeddings, database queries, or even multiple model invocations. Examples of cost drivers:
 
-- Memory Advisor thêm quá nhiều message dài vào prompt.
-- Memory và vector Advisor cùng đưa cùng một đoạn hội thoại.
-- Advisor retry/recursive gọi model nhiều lần.
-- Stream bị hủy nhưng model/tool đã thực hiện một phần công việc.
+- Memory Advisor adding too many long messages to the prompt.
+- Memory and vector Advisors injecting the same conversation segment twice.
+- Retry/recursive Advisors calling the model multiple times.
+- Cancelled streams where the model/tool already performed partial work.
 
-Theo dõi **số request, số model calls, token input/output, thời gian truy hồi, độ dài context** theo từng Advisor. `maxMessages` hạn chế số message nhưng **không phải ngân sách token**.
+Track **request count, model call count, input/output tokens, retrieval latency, and context length** per Advisor. `maxMessages` caps message count, **not token budget**.
 
-### Tính nhất quán
+### Consistency
 
-Với `MessageWindowChatMemory`, memory Advisor thường thực hiện chuỗi đọc–ghép–cắt–lưu theo conversation ID. Khi hai request cùng ID chạy song song, repository không bảo đảm toàn bộ read–modify–write là atomic. Thứ tự Advisor hợp lý cũng không giải quyết tự động **lost update**.
+With `MessageWindowChatMemory`, a memory Advisor typically runs a read–merge–trim–save cycle per conversation ID. When two requests with the same ID run concurrently, the repository does not guarantee that the entire read–modify–write sequence is atomic. Good Advisor ordering alone does not automatically prevent **lost updates**.
 
-Cần cơ chế phù hợp ở service/repository: tuần tự hóa theo conversation ID, transaction/locking, version kiểm soát ghi, idempotency với retry. Kiểm tra kỹ việc ghi memory một lần cho mỗi lượt, cả khi policy Advisor chặn request hoặc khi model/tool thất bại.
+Use appropriate mechanisms at the service/repository layer: serialization per conversation ID, transactions/locking, write-version checks, and idempotency for retries. Carefully verify single-write-per-turn semantics, including when a policy Advisor blocks a request or when a model/tool fails.
 
-## 14. Bài tập tự thực hành
+## 14. Practice Exercises
 
-**Tình huống:** Một trợ lý trong ứng dụng học Spring AI phải kiểm tra quyền truy cập, nạp memory từ repository, tìm tài liệu liên quan bằng Vector Store, gọi model và lưu câu trả lời. Nhóm muốn kiểm soát thứ tự để tránh lộ thông tin và phát sinh phí ngoài dự kiến.
+**Scenario:** An assistant in a Spring AI learning application must check access permissions, load memory from a repository, find related documents using a Vector Store, call the model, and save the answer. The team wants to control ordering to prevent data leaks and unexpected costs.
 
-1. Viết `TraceCallAdvisor` theo ví dụ, đăng ký ba instance có `getOrder()` lần lượt `100`, `-100` và `0` nhưng đảo thứ tự khai báo trong `defaultAdvisors(...)`. Ghi lại chính xác 6 event `before/after`.
-2. Đổi cả ba về `order=0`. Giải thích tại sao không thể cam kết chúng chạy theo thứ tự khai báo trong mọi môi trường.
-3. Giải thích vì sao Advisor có tên `"audit"` và `getOrder()=-100` chạy đầu tiên ở chiều request nhưng cuối cùng ở chiều response.
-4. Thêm `MessageChatMemoryAdvisor` và `QuestionAnswerAdvisor`. In tên và order thực tế của từng Advisor. Xác định nơi kiểm tra quyền truy cập để không đọc memory của người dùng khác.
-5. Giải thích sự khác nhau giữa `CallAdvisor` và `StreamAdvisor`. Viết thêm ca kiểm thử khi người dùng hủy stream trước khi model kết thúc.
-6. Giả sử `MessageChatMemoryAdvisor` có order `HIGHEST_PRECEDENCE+200`, `ToolCallingAdvisor` có `HIGHEST_PRECEDENCE+300`. Xác định ai chạy trước, ai bao quanh ai và những tool event nào memory sẽ nhìn thấy theo cấu hình mặc định.
-7. Đề xuất cách đo chi phí và ngăn ghi memory trùng khi một lượt bị retry hoặc Advisor gọi nhiều lần.
+1. Implement `TraceCallAdvisor` per the example, register three instances with `getOrder()` values `100`, `-100`, and `0` while reversing their declaration order in `defaultAdvisors(...)`. Record the exact 6 `before/after` events.
+2. Change all three to `order=0`. Explain why you cannot guarantee they will run in declaration order across all environments.
+3. Explain why an Advisor named `"audit"` with `getOrder()=-100` runs first on the request path but last on the response path.
+4. Add `MessageChatMemoryAdvisor` and `QuestionAnswerAdvisor`. Print the actual name and order of each Advisor. Identify where access control should run so another user's memory is never read.
+5. Explain the difference between `CallAdvisor` and `StreamAdvisor`. Add a test case where the user cancels the stream before the model finishes.
+6. Suppose `MessageChatMemoryAdvisor` has order `HIGHEST_PRECEDENCE+200` and `ToolCallingAdvisor` has `HIGHEST_PRECEDENCE+300`. Determine which runs first, which wraps which, and which tool events memory will observe under the default configuration.
+7. Propose a way to measure cost and prevent duplicate memory writes when a turn is retried or an Advisor invokes downstream steps multiple times.
 
-**Tiêu chí đạt:** phân biệt được **getName để nhận diện** và **getOrder để sắp xếp**; xác định đúng thứ tự hai chiều của chuỗi; viết được Advisor dùng `nextCall`; hiểu `call/stream`, vị trí memory, tool loop, Vector Store và những giới hạn về quyền riêng tư, chi phí, tính nhất quán.
+**Passing criteria:** distinguish **getName for identification** and **getOrder for ordering**; determine the bidirectional order of the chain accurately; write an Advisor using `nextCall`; understand `call/stream`, memory placement, the tool loop, Vector Store, and the constraints around privacy, cost, and consistency.
 
-## 15. Tài liệu tham khảo và lưu ý phiên bản
+## 15. References and Version Notes
 
-Các ví dụ dựa trên Spring AI **2.0.x**:
+Examples are based on Spring AI **2.0.x**:
 
-- [Spring AI 2.0 — Advisors API: getName, getOrder, CallAdvisor và StreamAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
-- [Spring AI 2.0 — ChatClient API, đăng ký Advisor](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
+- [Spring AI 2.0 — Advisors API: getName, getOrder, CallAdvisor, and StreamAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
+- [Spring AI 2.0 — ChatClient API, Advisor Registration](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
 - [Spring AI 2.0.1 Javadoc — Advisor](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/api/Advisor.html)
 - [Spring AI 2.0.1 Javadoc — ChatClientRequest](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/ChatClientRequest.html)
 - [Spring AI 2.0.1 Javadoc — CallAdvisorChain](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/api/CallAdvisorChain.html)
-- [Spring AI 2.0 — Tool Calling, thứ tự và memory ngoài tool loop](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
-- [Spring AI — ToolCallingAdvisor và cách đặt memory trong/ngoài tool loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI — Upgrade Notes, thay đổi thứ tự và Session Memory](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
+- [Spring AI 2.0 — Tool Calling, Ordering and Memory Outside the Tool Loop](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
+- [Spring AI — ToolCallingAdvisor and Placing Memory Inside/Outside the Tool Loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI — Upgrade Notes, Order Changes and Session Memory](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 
-**Lưu ý nâng cấp:** từ Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và một số API memory truyền thống được đánh dấu deprecated để chuyển sang **Session Memory**; nhưng các nguyên tắc cốt lõi của Advisor chain về `getName()`, `getOrder()`, thứ tự request/response và phân tách `call/stream` vẫn cần được nắm vững. Không nên sao chép order mặc định hoặc API memory của phiên bản này vào một nhánh khác mà không đối chiếu tài liệu và Javadoc.
+**Upgrade note:** starting in Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and several traditional memory APIs are marked deprecated in favor of **Session Memory**; however, the core Advisor chain principles regarding `getName()`, `getOrder()`, request/response ordering, and the `call/stream` split remain essential to master. Do not copy default orders or memory APIs from this version into another branch without checking the official docs and Javadoc.

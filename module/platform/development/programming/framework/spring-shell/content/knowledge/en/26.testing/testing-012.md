@@ -1,74 +1,74 @@
-# Kiểm chứng exit code ở cấp tiến trình
+# Verifying Exit Codes at the Process Level
 
-Một command Spring Shell có thể báo lỗi cho người vận hành, nhưng hệ điều hành hoặc công cụ gọi ứng dụng vẫn cần biết lần chạy đó thành công hay thất bại. Ví dụ, Bash script, PowerShell, CI pipeline, cron hoặc scheduler thường chỉ kiểm tra **exit code của tiến trình** để quyết định có tiếp tục bước sau, thử lại hay đánh dấu job thất bại.
+A Spring Shell command can report an error to a human operator, yet the operating system or calling tool still needs to know whether the run succeeded or failed. Bash scripts, PowerShell, CI pipelines, cron jobs, and schedulers typically inspect only the **process exit code** to decide whether to continue, retry, or mark a job failed.
 
-Trong Spring Shell 4, cần phân biệt hai tầng trạng thái:
+In Spring Shell 4, distinguish between two status layers:
 
-- **ExitStatus của command:** kết quả của một lần thực thi command, gồm mã số và mô tả.
-- **Process exit code:** mã số mà JVM trả về cho hệ điều hành khi ứng dụng kết thúc.
+- **Command ExitStatus:** the result of a single command execution, holding a numeric code and description.
+- **Process exit code:** the integer the JVM returns to the operating system when the application terminates.
 
-Hai giá trị này có liên quan nhưng không tự động là một. **ExitStatusExceptionMapper** của Spring Shell chuyển exception thành trạng thái command. **ExitCodeExceptionMapper** của Spring Boot chuyển exception chưa được xử lý thành mã thoát của ứng dụng. Khi chạy non-interactive, Spring Shell nối hai tầng này bằng **CommandExecutionException**.
+These two values are related, yet they are not automatically identical. Spring Shell's **ExitStatusExceptionMapper** translates exceptions into a command status. Spring Boot's **ExitCodeExceptionMapper** translates unhandled exceptions into the application's process exit code. When running non-interactively, Spring Shell bridges these two layers via **CommandExecutionException**.
 
-Bài này tập trung vào Spring Shell 4 và Spring Boot 4, cách cấu hình mã thoát ổn định, cách kiểm thử bằng tiến trình thật và các giới hạn cần biết khi chạy script.
+This lesson focuses on Spring Shell 4 and Spring Boot 4, covering how to configure reliable exit codes, how to test them with real child processes, and known version caveats when running scripts.
 
-## 1. Vì sao cần kiểm tra ở cấp tiến trình?
+## 1. Why Verify at the Process Level?
 
-Giả sử một lệnh import dữ liệu trả về thông báo:
+Suppose a data import command prints the message:
 
 ~~~text
-Không thể đọc file đầu vào.
+Unable to read input file.
 ~~~
 
-Người dùng có thể nhìn thấy thông báo và hiểu thao tác thất bại. Nhưng nếu command kết thúc với process exit code bằng **0**, CI hoặc script sẽ coi đó là thành công.
+A human reader sees the message and understands the operation failed. However, if the command finishes with a process exit code of **0**, CI or a wrapper script will treat the run as successful.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 java -jar task-cli.jar import --file=missing.csv
 echo $?
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 java -jar task-cli.jar import --file=missing.csv
 $LASTEXITCODE
 ~~~
 
-Ví dụ Windows Command Prompt:
+Windows Command Prompt example:
 
 ~~~bat
 java -jar task-cli.jar import --file=missing.csv
 echo %ERRORLEVEL%
 ~~~
 
-Nếu tiến trình trả mã **0**, shell script thường tiếp tục như thể import thành công. Vì vậy, kiểm thử output trên màn hình chưa đủ; cần xác nhận mã mà tiến trình trả về.
+If the process returns **0**, a shell script normally continues as though the import succeeded. Therefore, testing screen output alone is insufficient; you must verify the exact code returned by the process.
 
-## 2. Phân biệt ExitStatus và process exit code
+## 2. Distinguishing ExitStatus from Process Exit Codes
 
-**ExitStatus** của Spring Shell 4 là một record gồm hai thành phần:
+Spring Shell 4's **ExitStatus** is a record with two components:
 
 ~~~java
 public record ExitStatus(int code, String description) {
 }
 ~~~
 
-API có các trạng thái dựng sẵn như **OK**, **USAGE_ERROR**, **EXECUTION_ERROR** và **AVAILABILITY_ERROR**. Ứng dụng cũng có thể tạo một trạng thái riêng bằng constructor với mã và mô tả.
+The API includes built-in statuses such as **OK**, **USAGE_ERROR**, **EXECUTION_ERROR**, and **AVAILABILITY_ERROR**. Applications can also construct custom statuses with their own code and description.
 
-| Tầng | Đối tượng | Phạm vi | Ai đọc kết quả? |
+| Layer | Type | Scope | Who Reads It? |
 |---|---|---|---|
-| Command | ExitStatus | Một lần gọi command | Spring Shell và command caller |
-| Exception mapping của shell | ExitStatusExceptionMapper | Một command | Spring Shell |
-| Exception mapping của Boot | ExitCodeExceptionMapper | Lần chạy ứng dụng | Spring Boot |
-| Tiến trình | Exit code của JVM | Toàn bộ tiến trình | Hệ điều hành, shell script, CI |
+| Command | ExitStatus | A single command invocation | Spring Shell and the command caller |
+| Shell exception mapping | ExitStatusExceptionMapper | One command | Spring Shell |
+| Boot exception mapping | ExitCodeExceptionMapper | Entire application run | Spring Boot |
+| Process | JVM exit code | Entire OS process | Operating system, shell scripts, CI |
 
-Ở chế độ interactive, nhiều command có thể chạy trong cùng một JVM. Một command thất bại không nhất thiết kết thúc shell; người dùng vẫn có thể chạy command tiếp theo. Vì thế, process exit code cuối cùng không phải là mã kết quả của từng command đã chạy trong REPL.
+In interactive mode, multiple commands can run inside a single JVM. A failing command does not necessarily terminate the shell; the user can keep typing subsequent commands. Consequently, the final process exit code does not represent the status of every individual command executed in the REPL.
 
-Khi chạy một command từ script hoặc automation, hãy chọn chế độ non-interactive để một lần khởi chạy ứng dụng tương ứng với một tác vụ có thể kiểm tra kết quả ở cấp tiến trình.
+When running commands from scripts or automation, choose non-interactive mode so each application invocation corresponds to a single task whose outcome can be checked at the process level.
 
-## 3. Chạy Spring Shell ở chế độ non-interactive
+## 3. Running Spring Shell in Non-Interactive Mode
 
-Spring Shell 4 mặc định khởi chạy chế độ interactive. Để chạy command từ đối số tiến trình, đặt thuộc tính:
+Spring Shell 4 launches in interactive mode by default. To execute commands from process arguments, configure:
 
 ~~~yaml
 spring:
@@ -77,58 +77,58 @@ spring:
       enabled: false
 ~~~
 
-Khi thuộc tính này tắt interactive mode, Spring Shell dùng **NonInteractiveShellRunner**. Runner này thực thi command được truyền qua đối số tiến trình rồi kết thúc. Nó cũng hỗ trợ chạy script được chỉ định bằng tiền tố **@**:
+When this property disables interactive mode, Spring Shell uses **NonInteractiveShellRunner**. This runner executes the command supplied via process arguments and exits. It also supports executing scripts referenced with the **@** prefix:
 
 ~~~bash
 java -jar task-cli.jar task list
 java -jar task-cli.jar @nightly-tasks.txt
 ~~~
 
-Chế độ non-interactive phù hợp với:
+Non-interactive mode fits:
 
-- CI/CD pipeline.
-- Bash hoặc PowerShell script.
-- Cron và scheduler.
-- Job chạy theo lịch hoặc tác vụ tự động.
-- Container chạy một tác vụ rồi kết thúc.
+- CI/CD pipelines.
+- Bash or PowerShell scripts.
+- Cron and job schedulers.
+- Scheduled batch jobs or automated tasks.
+- Containers that run a single task and exit.
 
-Không dùng process exit code để quyết định trạng thái của một command trong REPL đang hoạt động. Trong REPL, hãy hiển thị lỗi rõ ràng, giữ shell hoạt động và để người dùng tự quyết định bước tiếp theo.
+Do not rely on the process exit code to convey the outcome of an individual command inside a long-lived REPL. Inside a REPL, print clear errors, keep the shell alive, and let the user decide what to run next.
 
-## 4. Định nghĩa một quy ước mã thoát
+## 4. Defining an Exit Code Convention
 
-Nên thống nhất mã thoát trong toàn bộ CLI để script có thể xử lý nhất quán. Ví dụ sau là quy ước riêng của ứng dụng:
+Standardize exit codes across your entire CLI so scripts can handle outcomes consistently. The following table shows an application-defined convention:
 
-| Mã | Ý nghĩa | Trường hợp sử dụng |
+| Code | Meaning | Use Case |
 |---:|---|---|
-| 0 | Thành công | Command hoàn tất đúng |
-| 2 | Sai cú pháp hoặc cách dùng | Thiếu argument, giá trị option sai định dạng |
-| 3 | Dữ liệu không hợp lệ | File có nội dung không đạt quy tắc |
-| 4 | Không tìm thấy tài nguyên | File hoặc bản ghi được yêu cầu không tồn tại |
-| 5 | Lỗi I/O hoặc phụ thuộc bên ngoài | Không đọc được file, database hoặc API |
-| 10 | Lỗi thực thi không dự kiến | Lỗi nội bộ chưa phân loại |
+| 0 | Success | Command completed successfully |
+| 2 | Syntax or usage error | Missing argument, malformed option value |
+| 3 | Invalid data | File contents violate validation rules |
+| 4 | Resource not found | Requested file or record does not exist |
+| 5 | I/O or external dependency failure | Cannot read file, database, or external API |
+| 10 | Unexpected execution error | Unclassified internal failure |
 
-Các con số này là hợp đồng của ứng dụng, không phải tất cả đều là mã mặc định bắt buộc của Spring Shell. Chọn một bộ mã ổn định, ghi tài liệu và không thay đổi ý nghĩa của mã đã được script bên ngoài sử dụng.
+These numbers form an application contract; not all of them are mandatory Spring Shell defaults. Pick a stable set of codes, document them, and never change the meaning of codes already consumed by external scripts.
 
-Giữ mã **0** dành riêng cho thành công. Không trả **0** khi gặp exception chỉ vì muốn tránh stack trace hoặc muốn command kết thúc bình thường. Nếu cần hiển thị lỗi thân thiện, hãy xử lý thông báo và ánh xạ exception sang một mã khác 0.
+Reserve **0** strictly for success. Never return **0** on an exception just to avoid stack traces or let the command exit quietly. When you want to show a user-friendly error message, render the message and still map the exception to a non-zero code.
 
-## 5. Hai lớp exception mapper
+## 5. Two Layers of Exception Mappers
 
-Spring Shell 4 và Spring Boot 4 có hai interface riêng:
+Spring Shell 4 and Spring Boot 4 provide two distinct interfaces:
 
-| Mapper | Package | Đầu vào | Kết quả |
+| Mapper | Package | Input | Output |
 |---|---|---|---|
-| **ExitStatusExceptionMapper** | org.springframework.shell.core.command.exit | Exception từ command | ExitStatus |
-| **ExitCodeExceptionMapper** | org.springframework.boot | Throwable làm ứng dụng kết thúc | Số nguyên process exit code |
+| **ExitStatusExceptionMapper** | org.springframework.shell.core.command.exit | Exception thrown by a command | ExitStatus |
+| **ExitCodeExceptionMapper** | org.springframework.boot | Throwable causing the app to terminate | Integer process exit code |
 
-**ExitStatusExceptionMapper** được cấu hình cho command. Với annotation-based command, thuộc tính **exitStatusExceptionMapper** tham chiếu tên Spring bean. Với command đăng ký bằng builder, có thể cấu hình mapper trên **Command.Builder**.
+**ExitStatusExceptionMapper** is configured per command. On annotation-based commands, the **exitStatusExceptionMapper** attribute references a Spring bean name. For builder-registered commands, configure the mapper on **Command.Builder**.
 
-**ExitCodeExceptionMapper** là cơ chế của Spring Boot. Nó nhận exception khiến ứng dụng kết thúc và ánh xạ sang mã mà ứng dụng nên trả về cho môi trường chạy.
+**ExitCodeExceptionMapper** is Spring Boot's mechanism. It inspects exceptions terminating the application and maps them to the integer exit code returned to the runtime environment.
 
-Không dùng một mapper thay cho mapper còn lại. Việc map exception thành ExitStatus của Spring Shell không tự nó bảo đảm JVM trả đúng process exit code.
+Do not use one mapper as a substitute for the other. Mapping an exception to a Spring Shell ExitStatus does not by itself guarantee the JVM returns the matching process exit code.
 
-## 6. Ánh xạ lỗi nghiệp vụ thành ExitStatus
+## 6. Mapping Business Errors to ExitStatus
 
-Ví dụ ứng dụng có hai loại lỗi: file không tồn tại và dữ liệu import không hợp lệ:
+Suppose the application defines two error types—missing input files and invalid import data:
 
 ~~~java
 public class InputFileNotFoundException extends RuntimeException {
@@ -146,7 +146,7 @@ public class InvalidImportDataException extends RuntimeException {
 }
 ~~~
 
-Đăng ký mapper của Spring Shell:
+Register Spring Shell's mapper:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -161,18 +161,18 @@ public class CommandExitStatusConfiguration {
     ExitStatusExceptionMapper commandExitStatusMapper() {
         return exception -> {
             if (exception instanceof InputFileNotFoundException) {
-                return new ExitStatus(4, "Không tìm thấy file đầu vào.");
+                return new ExitStatus(4, "Input file not found.");
             }
             if (exception instanceof InvalidImportDataException) {
-                return new ExitStatus(3, "Dữ liệu import không hợp lệ.");
+                return new ExitStatus(3, "Invalid import data.");
             }
-            return new ExitStatus(10, "Command không thể hoàn tất.");
+            return new ExitStatus(10, "Command could not complete.");
         };
     }
 }
 ~~~
 
-Gắn mapper vào command:
+Attach the mapper to the command:
 
 ~~~java
 import java.nio.file.Files;
@@ -193,7 +193,7 @@ public class ImportCommands {
 
     @Command(
             name = "import",
-            description = "Import dữ liệu từ file.",
+            description = "Import data from a file.",
             exitStatusExceptionMapper = "commandExitStatusMapper"
     )
     public String importFile(
@@ -201,25 +201,25 @@ public class ImportCommands {
 
         if (!Files.exists(file)) {
             throw new InputFileNotFoundException(
-                    "Không tìm thấy file: " + file
+                    "File not found: " + file
             );
         }
 
         importService.importFile(file);
-        return "Import thành công.";
+        return "Import succeeded.";
     }
 }
 ~~~
 
-Mapper trả **ExitStatus** với mã 4 hoặc 3 tùy loại exception. Nếu có lỗi không được phân loại, ví dụ trả mã 10 thay vì mặc định thành công.
+The mapper returns an **ExitStatus** with code 4 or 3 depending on the exception type. For unclassified errors, it falls back to code 10 instead of defaulting to success.
 
-Đối với command được đăng ký bằng builder, API **Command.Builder.exitStatusExceptionMapper(...)** cho phép truyền trực tiếp mapper thay vì tham chiếu tên bean trong annotation.
+For commands registered via builder, **Command.Builder.exitStatusExceptionMapper(...)** lets you pass the mapper directly rather than referencing a bean name in an annotation.
 
-## 7. Chuyển mã của command thành process exit code
+## 7. Translating Command Codes to Process Exit Codes
 
-Trong non-interactive mode, khi command trả một ExitStatus có mã khác 0, **NonInteractiveShellRunner** chuyển kết quả đó thành **CommandExecutionException**. Exception này mang mã của command qua phương thức **getExitCode()**.
+In non-interactive mode, when a command yields a non-zero ExitStatus, **NonInteractiveShellRunner** wraps that result in **CommandExecutionException**. This exception carries the command's exit code via **getExitCode()**.
 
-Spring Boot có thể nhận exception đó và ánh xạ sang process exit code bằng **ExitCodeExceptionMapper**:
+Spring Boot can inspect that exception and map it to a process exit code using **ExitCodeExceptionMapper**:
 
 ~~~java
 import org.springframework.boot.ExitCodeExceptionMapper;
@@ -246,31 +246,31 @@ public class ProcessExitCodeConfiguration {
 }
 ~~~
 
-Mapper duyệt cả chuỗi cause để tìm **CommandExecutionException** và lấy đúng mã mà Spring Shell đã tạo. Nếu exception không có mã command, mapper trả 1 để báo thất bại chung. Không trả 0 cho exception không nhận diện được vì như vậy có thể che giấu lỗi.
+The mapper walks the cause chain to locate **CommandExecutionException** and extract the exact code generated by Spring Shell. If no command exit code is present, it returns 1 to signal a generic failure. Never return 0 for unrecognized exceptions, as that silently masks errors.
 
-Luồng xử lý trong non-interactive mode:
+Processing flow in non-interactive mode:
 
 ~~~mermaid
 flowchart TD
-    A["Process nhận lệnh"] --> B["NonInteractiveShellRunner"]
-    B --> C["Command được thực thi"]
-    C --> D{"Có lỗi?"}
-    D -->|Không| E["ExitStatus.OK"]
-    D -->|Có| F["ExitStatusExceptionMapper"]
-    F --> G["ExitStatus với code khác 0"]
+    A["Process receives command"] --> B["NonInteractiveShellRunner"]
+    B --> C["Command executes"]
+    C --> D{"Error?"}
+    D -->|No| E["ExitStatus.OK"]
+    D -->|Yes| F["ExitStatusExceptionMapper"]
+    F --> G["Non-zero ExitStatus"]
     G --> H["CommandExecutionException"]
     H --> I["Spring Boot ExitCodeExceptionMapper"]
     I --> J["Process exit code"]
-    E --> K["Process kết thúc với code 0"]
-    J --> L["Shell script / CI kiểm tra"]
+    E --> K["Process exits with code 0"]
+    J --> L["Shell script / CI verifies"]
     K --> L
 ~~~
 
-**ExitStatusExceptionMapper** xử lý ý nghĩa lỗi ở cấp command. **ExitCodeExceptionMapper** chuyển mã đó sang trạng thái của ứng dụng. Hai lớp phối hợp để giữ nguyên mã nghiệp vụ khi command chạy trong process riêng.
+**ExitStatusExceptionMapper** captures error semantics at the command level. **ExitCodeExceptionMapper** propagates that code to the application's OS exit status. Both layers work together to preserve domain exit codes when commands execute in their own process.
 
-## 8. Ứng dụng Spring Boot không cần gọi System.exit trong command
+## 8. Spring Boot Apps Do Not Need System.exit Inside Commands
 
-Ứng dụng Spring Shell 4 có thể dùng main method thông thường:
+A Spring Shell 4 application can use a standard main method:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -285,67 +285,67 @@ public class TaskCliApplication {
 }
 ~~~
 
-Để non-interactive runner thực thi một command, cấu hình thuộc tính trong **application.yml** rồi truyền tên command và argument khi chạy JAR.
+To have the non-interactive runner execute a command, configure the property in **application.yml** and pass the command name and arguments when running the JAR.
 
-Không gọi **System.exit()** từ command method hoặc service. Việc đó dừng JVM ngay tại vị trí gọi, có thể bỏ qua các bước cleanup của Spring, transaction, logging và resource bean.
+Never call **System.exit()** from a command method or service. Doing so halts the JVM on the spot, potentially bypassing Spring context cleanup, transactions, logging flushes, and resource bean destruction.
 
-Spring Boot cũng có **ExitCodeGenerator** và phương thức **SpringApplication.exit()** để ứng dụng trả mã khi chủ động kết thúc bình thường. Cơ chế này hữu ích cho những ứng dụng runner tự quản lý vòng đời; với command thất bại trong non-interactive Spring Shell, hãy để exception đi qua cơ chế xử lý của Spring Boot và dùng ExitCodeExceptionMapper.
+Spring Boot also offers **ExitCodeGenerator** and **SpringApplication.exit()** when an application intentionally shuts down cleanly with a code. That mechanism suits runners managing their own lifecycle; for failing commands in non-interactive Spring Shell, let exceptions flow through Spring Boot's handling pipeline and use ExitCodeExceptionMapper.
 
-## 9. Chạy command và đọc process exit code
+## 9. Running Commands and Reading the Process Exit Code
 
-Với cấu hình non-interactive, có thể chạy:
+With non-interactive configuration active, you can run:
 
 ~~~bash
 java -jar task-cli.jar import --file=tasks.csv
 echo $?
 ~~~
 
-Nếu import thành công, process trả 0. Nếu file không tồn tại và mapper đã được cấu hình, process trả 4.
+If the import succeeds, the process exits with 0. If the file does not exist and the mappers are configured, the process exits with 4.
 
-Trong Bash, có thể dùng trực tiếp điều kiện:
+In Bash, you can branch directly on the exit status:
 
 ~~~bash
 if java -jar task-cli.jar import --file=tasks.csv; then
-    echo "Import thành công"
+    echo "Import succeeded"
 else
     code=$?
-    echo "Import thất bại, exit code: $code"
+    echo "Import failed, exit code: $code"
     exit "$code"
 fi
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 java -jar task-cli.jar import --file=tasks.csv
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "Import thất bại, exit code: $LASTEXITCODE"
+    Write-Error "Import failed, exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }
 ~~~
 
-Nếu chạy nhiều bước, chỉ tiếp tục khi mã thoát bằng 0 hoặc thuộc một nhóm mã được quy định rõ. Không chỉ dò chuỗi "thành công" trong output vì nội dung có thể thay đổi theo ngôn ngữ, format hoặc phiên bản.
+When orchestrating multi-step workflows, proceed only when the exit code is 0 or an explicitly documented success code. Never rely solely on grepping for words like "succeeded" in output, since wording can vary across languages, formats, or versions.
 
-## 10. Exit code của REPL không đại diện cho command cuối cùng
+## 10. A REPL's Exit Code Does Not Represent the Last Command
 
-Trong interactive mode, Spring Shell giữ tiến trình sống để người dùng nhập nhiều command. Một command lỗi có thể được hiển thị như một kết quả lỗi nhưng không kết thúc REPL. Người dùng vẫn có thể sửa input và chạy lại.
+In interactive mode, Spring Shell keeps the process alive so users can issue multiple commands. A failing command may display an error message without terminating the REPL. The user can correct the input and try again.
 
-Ví dụ:
+Example:
 
 ~~~text
 $ task-cli.jar
 shell> import --file=missing.csv
-Không tìm thấy file đầu vào.
+Input file not found.
 shell> task list
 ...
 shell> quit
 ~~~
 
-Không nên kỳ vọng process exit code cuối cùng là 4 chỉ vì một command trước đó thất bại. Process exit code biểu diễn kết quả kết thúc của toàn bộ ứng dụng. Nếu scheduler cần mã cho từng tác vụ, hãy chạy command ở chế độ non-interactive, mỗi tác vụ một process.
+Do not expect the final process exit code to be 4 simply because an earlier command failed. The process exit code reflects how the entire application exited. Whenever a scheduler needs per-task exit codes, invoke commands in non-interactive mode—one task per process.
 
-## 11. Kiểm thử mapper ở cấp unit
+## 11. Unit Testing the Mappers
 
-Kiểm thử mapper riêng giúp xác nhận các exception được phân loại đúng:
+Unit testing mappers in isolation verifies that exceptions are classified properly:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -376,7 +376,7 @@ class CommandExitStatusMapperTests {
 }
 ~~~
 
-Kiểm thử mapper của Spring Boot:
+Unit testing Spring Boot's mapper:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -407,11 +407,11 @@ class ProcessExitCodeMapperTests {
 }
 ~~~
 
-Unit test xác nhận quy tắc mapping, nhưng không chứng minh JVM thực sự kết thúc với mã đó. Cần kiểm thử thêm qua process riêng.
+Unit tests verify mapping rules, yet they do not prove the JVM actually terminates with that code. Add separate process-level tests to verify real termination.
 
-## 12. Kiểm thử command bằng ShellTestClient
+## 12. Testing Commands with ShellTestClient
 
-**@ShellTest** và **ShellTestClient** giúp gửi command như người dùng nhập và kiểm tra nội dung hiển thị:
+**@ShellTest** and **ShellTestClient** submit commands just like a user and assert on displayed output:
 
 ~~~java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -451,11 +451,11 @@ class ShellCommandTests {
 }
 ~~~
 
-Với command thất bại, kiểm thử riêng mapper để xác nhận mã được tạo ra. **ShellTestClient** kiểm tra command execution và output; nó không thay thế kiểm thử exit code của một JVM process độc lập.
+For failing commands, test the mapper separately to verify the generated code. **ShellTestClient** verifies command execution and screen output; it does not replace verifying the exit code of a standalone JVM process.
 
-## 13. Kiểm thử process bằng ProcessBuilder
+## 13. Testing the Process with ProcessBuilder
 
-Để xác nhận mã mà hệ điều hành nhìn thấy, khởi chạy JAR trong một process con rồi kiểm tra **Process.exitValue()**. Ví dụ sau giả định build đã tạo JAR và đường dẫn JAR được truyền qua system property **app.jar**:
+To verify the exit code seen by the operating system, launch the JAR in a child process and check **Process.exitValue()**. The example below assumes the build has produced the JAR and passes its path via the **app.jar** system property:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -500,94 +500,94 @@ class ProcessExitCodeIntegrationTests {
         boolean finished = process.waitFor(30, TimeUnit.SECONDS);
         if (!finished) {
             process.destroyForcibly();
-            fail("CLI không kết thúc trong thời gian cho phép.");
+            fail("CLI did not finish within the allotted time.");
         }
 
         assertThat(process.exitValue()).isEqualTo(4);
         assertThat(Files.readString(output))
-                .contains("Không tìm thấy file đầu vào.");
+                .contains("Input file not found.");
     }
 }
 ~~~
 
-Test này khởi chạy tiến trình Java thật. Việc chuyển stdout và stderr vào file giúp tránh pipe buffer đầy khi test chờ process. Timeout bảo vệ test khỏi một ứng dụng bị treo.
+This test launches a real Java process. Redirecting stdout and stderr to a file prevents pipe buffers from filling up while the test waits for the process. The timeout protects the test suite against a hanging application.
 
-Ứng dụng được đóng gói để chạy test phải đặt **spring.shell.interactive.enabled=false** trong cấu hình. Nếu runner vào REPL và chờ input, test process sẽ không tự kết thúc và bị timeout.
+The packaged application under test must have **spring.shell.interactive.enabled=false** configured. If the runner enters the REPL and waits for input, the process test will never terminate on its own and will time out.
 
-Có thể mở rộng thành các ca:
+You can expand this into cases covering:
 
-- Command thành công trả 0.
-- Dữ liệu không hợp lệ trả 3.
-- File không tồn tại trả 4.
-- Lỗi nội bộ trả 10.
-- Option hoặc argument không hợp lệ.
-- Script có nhiều command và một command thất bại.
-- Script không tồn tại hoặc không đọc được.
+- Succeeding command returns 0.
+- Invalid data returns 3.
+- Missing file returns 4.
+- Internal error returns 10.
+- Invalid option or argument.
+- Multi-command script where one command fails.
+- Missing or unreadable script file.
 
-Khi kiểm thử lỗi parse hoặc script, cần lưu ý giới hạn phiên bản ở phần tiếp theo.
+When testing parse or script errors, keep the version caveat in the next section in mind.
 
-## 14. Lỗi exit code cần biết trong Spring Shell 4.0.4
+## 14. Known Exit Code Caveat in Spring Shell 4.0.4
 
-Spring Shell 4.0.2 đã sửa một lỗi khiến **NonInteractiveShellRunner** trả process code 0 khi command trả một ExitStatus khác 0. Với command execution failure, runner tạo **CommandExecutionException** mang mã tương ứng; Spring Boot có thể dùng **ExitCodeExceptionMapper** để chuyển mã này sang process exit code.
+Spring Shell 4.0.2 fixed a bug where **NonInteractiveShellRunner** returned process exit code 0 even when a command yielded a non-zero ExitStatus. For command execution failures, the runner now creates a **CommandExecutionException** carrying that code, which Spring Boot can map to a process exit code via **ExitCodeExceptionMapper**.
 
-Tuy nhiên, tại ngày 26-11-2026, Spring Shell 4.0.4 vẫn có một lỗi đã được báo cáo trong issue **#1391**: khi parser không thể phân tích command, file script **@file** không tồn tại/không mở được hoặc dòng script không đọc được, runner có thể chỉ ghi log rồi kết thúc bình thường với process code 0.
+However, as of November 26, 2026, Spring Shell 4.0.4 still has a reported bug in issue **#1391**: when the parser fails to parse a command, when an **@file** script does not exist or cannot be opened, or when a script line fails to read, the runner can simply log the error and exit normally with process code 0.
 
-Pull request **#1393** đề xuất chuyển các lỗi này thành **CommandExecutionException**, nhưng tại thời điểm biên soạn PR vẫn đang mở và chưa được triển khai. Vì vậy:
+Pull request **#1393** proposes converting these failures into **CommandExecutionException**, though at the time of writing the PR remains open and unmerged. Therefore:
 
-- Không giả định lỗi parse trong non-interactive mode luôn tạo process code khác 0 trên 4.0.4.
-- Kiểm thử riêng command execution failure và command parsing failure.
-- Kiểm tra riêng file script không tồn tại, không có quyền đọc và lỗi khi đọc dòng.
-- Theo dõi release Spring Shell có chứa bản sửa #1393 trước khi dựa vào hành vi mới.
-- Nếu cần bảo đảm nghiêm ngặt ngay trên phiên bản đang dùng, validate cú pháp và sự tồn tại của script ở lớp launcher/wrapper trước khi gọi Spring Shell, đồng thời giữ test process-level để phát hiện thay đổi.
+- Do not assume parse errors in non-interactive mode always yield a non-zero process exit code on 4.0.4.
+- Test command execution failures separately from command parsing failures.
+- Separately test missing script files, unreadable permissions, and line read errors.
+- Watch for a Spring Shell release containing the fix for #1393 before relying on the new behavior.
+- If strict guarantees are needed immediately on the current version, validate syntax and script existence in a launcher/wrapper layer prior to invoking Spring Shell, while keeping process-level tests to detect future changes.
 
-Đây là khác biệt quan trọng giữa một command được parse thành công nhưng thất bại khi chạy và một command không thể parse ngay từ đầu. Không gộp hai ca thành một test "command lỗi".
+This is a critical distinction between a command that parses cleanly yet fails at runtime versus a command that fails to parse upfront. Do not lump both scenarios into a single generic "error command" test.
 
-## 15. Lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Output báo lỗi nhưng process code bằng 0 | Chỉ kiểm tra thông báo hoặc trả trạng thái thành công | Kiểm tra cả ExitStatus và process exit code |
-| Mapper của Spring Shell chạy nhưng process code không đổi | Nhầm ExitStatusExceptionMapper với mapper của JVM | Cấu hình ExitCodeExceptionMapper của Spring Boot |
-| Command trả mã khác 0 nhưng script không nhận được | Chạy interactive REPL hoặc runner không phù hợp | Dùng spring.shell.interactive.enabled=false |
-| Mọi exception đều thành code 0 | Boot mapper trả 0 cho exception không nhận diện | Dùng fallback khác 0 |
-| Mã lỗi bị mất | Không giữ CommandExecutionException.getExitCode() | Ánh xạ lại mã từ exception |
-| Một command lỗi nhưng REPL vẫn chạy | Interactive mode tiếp tục vòng lặp | Không dùng process code làm trạng thái của từng command |
-| Test output pass nhưng CI vẫn xanh sai | Test chỉ kiểm tra ShellScreen hoặc log | Thêm kiểm thử JVM process riêng |
-| Process test bị treo | Không đặt timeout hoặc process chờ input | Chạy non-interactive và dùng waitFor(timeout) |
-| Test bị treo khi đọc output | Chờ process trong khi pipe stdout/stderr đầy | Redirect output vào file hoặc drain stream đồng thời |
-| Lỗi parse vẫn trả 0 ở 4.0.4 | Lỗi #1391 trong NonInteractiveShellRunner | Kiểm thử riêng và theo dõi bản sửa #1393 |
-| Gọi System.exit trong command | Dừng JVM trực tiếp, bỏ qua cleanup | Để Spring Boot xử lý vòng đời và exit code |
+| Output shows an error yet process code is 0 | Only checking message text or returning success status | Verify both ExitStatus and the process exit code |
+| Spring Shell mapper runs yet process code stays unchanged | Confusing ExitStatusExceptionMapper with the JVM mapper | Configure Spring Boot's ExitCodeExceptionMapper |
+| Command returns non-zero code yet script misses it | Running interactive REPL or wrong runner | Set spring.shell.interactive.enabled=false |
+| Every exception becomes code 0 | Boot mapper returns 0 for unrecognized exceptions | Use a non-zero fallback |
+| Custom error code is lost | Ignoring CommandExecutionException.getExitCode() | Extract and return the code from the exception |
+| One command fails yet REPL keeps running | Interactive mode continues its loop | Do not treat process code as per-command REPL status |
+| Output tests pass yet CI stays erroneously green | Tests only inspect ShellScreen or logs | Add standalone JVM process tests |
+| Process test hangs | Missing timeout or process awaits input | Run non-interactively and enforce waitFor(timeout) |
+| Test deadlocks while reading output | Waiting on process while stdout/stderr pipe fills up | Redirect output to a file or drain streams concurrently |
+| Parse error still returns 0 on 4.0.4 | Issue #1391 in NonInteractiveShellRunner | Test separately and track fix #1393 |
+| Calling System.exit in command | Terminates JVM abruptly, bypassing cleanup | Let Spring Boot manage lifecycle and exit codes |
 
-## 16. Checklist trước khi phát hành CLI
+## 16. Pre-Release CLI Checklist
 
-- [ ] Đã phân biệt ExitStatus của command và process exit code.
-- [ ] Đã xác định quy ước mã thoát của ứng dụng.
-- [ ] Đã cấu hình **ExitStatusExceptionMapper** cho exception nghiệp vụ.
-- [ ] Đã cấu hình **ExitCodeExceptionMapper** của Spring Boot.
-- [ ] Mapper của Boot giữ mã từ **CommandExecutionException.getExitCode()**.
-- [ ] Exception không nhận diện được luôn tạo process code khác 0.
-- [ ] Đã bật non-interactive mode cho automation.
-- [ ] Đã kiểm thử command thành công và thất bại.
-- [ ] Đã kiểm thử bằng một JVM process riêng.
-- [ ] Đã đặt timeout cho process test.
-- [ ] Đã kiểm thử script và lỗi parser riêng biệt.
-- [ ] Đã kiểm tra giới hạn của phiên bản Spring Shell đang triển khai.
-- [ ] Không gọi **System.exit()** từ command hoặc service.
-- [ ] CI kiểm tra mã thoát thay vì chỉ dò nội dung log.
+- [ ] Distinguished command ExitStatus from process exit code.
+- [ ] Defined the application's exit code convention.
+- [ ] Configured **ExitStatusExceptionMapper** for business exceptions.
+- [ ] Configured Spring Boot's **ExitCodeExceptionMapper**.
+- [ ] Boot mapper preserves codes from **CommandExecutionException.getExitCode()**.
+- [ ] Unrecognized exceptions always produce a non-zero process code.
+- [ ] Enabled non-interactive mode for automation runs.
+- [ ] Tested both succeeding and failing commands.
+- [ ] Verified behavior using a separate JVM process.
+- [ ] Enforced timeouts on process tests.
+- [ ] Tested script and parser failures separately.
+- [ ] Checked known caveats of the deployed Spring Shell version.
+- [ ] No calls to **System.exit()** in commands or services.
+- [ ] CI inspects exit codes rather than only grepping logs.
 
-Kiểm chứng ở cấp tiến trình là bước cuối để xác nhận CLI có thể phối hợp đúng với shell script, CI và scheduler. Hãy giữ mã lỗi nhất quán từ command đến JVM, kiểm thử bằng process riêng và xác minh cả các trường hợp lỗi parser, script. Khi đó, thông báo thân thiện cho người dùng và tín hiệu máy đọc được sẽ cùng phản ánh đúng kết quả thực thi.
+Process-level verification is the final gate proving your CLI integrates reliably with shell scripts, CI pipelines, and job schedulers. Keep error codes consistent from commands down to the JVM, test using real child processes, and verify both parser and script error paths. That way, human-readable messages and machine-readable exit signals accurately reflect execution outcomes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html) — ExitStatusExceptionMapper và cấu hình mapper theo command.
-- [Spring Shell 4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html) — interactive mode, non-interactive mode và ShellRunner.
-- [Spring Shell 4 API — ExitStatus](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ExitStatus.html) — trạng thái command, code và description.
-- [Spring Shell 4 API — CommandExecutionException](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutionException.html) — exception mang mã exit code của command.
-- [Spring Shell 4 API — NonInteractiveShellRunner](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) — runner chạy command hoặc script mà không vào REPL.
-- [Spring Boot 4 API — ExitCodeExceptionMapper](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/ExitCodeExceptionMapper.html) — ánh xạ exception sang mã thoát của ứng dụng.
-- [Spring Boot 4 — SpringApplication / Application Exit](https://docs.spring.io/spring-boot/4.0/reference/features/spring-application.html) — vòng đời application context, ExitCodeGenerator và SpringApplication.exit.
-- [Spring Shell 4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html) — ShellTest, ShellTestClient và end-to-end testing.
-- [Spring Shell issue #1339](https://github.com/spring-projects/spring-shell/issues/1339) — sửa lỗi command trả ExitStatus khác 0 nhưng process luôn trả 0; fix thuộc Spring Shell 4.0.2.
-- [Spring Shell issue #1391](https://github.com/spring-projects/spring-shell/issues/1391) — lỗi process exit code 0 khi command parsing hoặc script file gặp lỗi.
-- [Spring Shell pull request #1393](https://github.com/spring-projects/spring-shell/pull/1393) — đề xuất ném CommandExecutionException cho lỗi parse và lỗi đọc script.
-- [Spring Shell releases](https://github.com/spring-projects/spring-shell/releases) — lịch sử phiên bản và các thay đổi của Spring Shell 4.x.
+- [Spring Shell 4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html) — ExitStatusExceptionMapper and per-command mapper configuration.
+- [Spring Shell 4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html) — interactive mode, non-interactive mode, and ShellRunner.
+- [Spring Shell 4 API — ExitStatus](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ExitStatus.html) — command status, code, and description.
+- [Spring Shell 4 API — CommandExecutionException](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutionException.html) — exception carrying the command's exit code.
+- [Spring Shell 4 API — NonInteractiveShellRunner](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) — runner executing commands or scripts without entering the REPL.
+- [Spring Boot 4 API — ExitCodeExceptionMapper](https://docs.spring.io/spring-boot/4.0/api/java/org/springframework/boot/ExitCodeExceptionMapper.html) — mapping exceptions to application exit codes.
+- [Spring Boot 4 — SpringApplication / Application Exit](https://docs.spring.io/spring-boot/4.0/reference/features/spring-application.html) — application context lifecycle, ExitCodeGenerator, and SpringApplication.exit.
+- [Spring Shell 4 — Testing](https://docs.spring.io/spring-shell/reference/testing.html) — ShellTest, ShellTestClient, and end-to-end testing.
+- [Spring Shell issue #1339](https://github.com/spring-projects/spring-shell/issues/1339) — fix for non-zero command ExitStatus still returning process code 0; fixed in Spring Shell 4.0.2.
+- [Spring Shell issue #1391](https://github.com/spring-projects/spring-shell/issues/1391) — process exit code 0 bug when command parsing or script files fail.
+- [Spring Shell pull request #1393](https://github.com/spring-projects/spring-shell/pull/1393) — proposal to throw CommandExecutionException for parse and script-reading errors.
+- [Spring Shell releases](https://github.com/spring-projects/spring-shell/releases) — release history and changes across Spring Shell 4.x.

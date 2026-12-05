@@ -1,17 +1,17 @@
-# Fan-out event trong Spring Modulith: một sự kiện, nhiều handler độc lập
+# Fan-out Events in Spring Modulith: One Event, Multiple Independent Handlers
 
-## 1. Fan-out event là gì?
+## 1. What is a fan-out event?
 
-**Fan-out event** là cách một sự kiện được công bố **một lần** nhưng có thể được **nhiều listener (handler/subscriber)** quan tâm tiếp nhận và xử lý. Trong Spring Modulith, đây là một hình thức giao tiếp giữa các application module: module sở hữu nghiệp vụ phát ra sự thật đã xảy ra, các module khác tự đăng ký phản ứng theo trách nhiệm của mình.
+A **fan-out event** is a pattern where an event is published **once** and can be received and processed by **multiple interested listeners (handlers/subscribers)**. In Spring Modulith, this is a form of communication between application modules: the module owning the business action emits a fact that happened, and other modules register reactions according to their own responsibilities.
 
-Ví dụ, khi `orders` tạo đơn hàng thành công, một sự kiện `OrderPlaced` có thể kích hoạt:
+For example, when `orders` successfully creates an order, a single `OrderPlaced` event can trigger:
 
-- `notifications`: gửi xác nhận đặt hàng.
-- `loyalty`: xét và cộng điểm thưởng.
-- `analytics`: cập nhật chỉ số đơn hàng.
-- `audit`: ghi nhật ký nghiệp vụ.
+- `notifications`: send order confirmation.
+- `loyalty`: evaluate and award reward points.
+- `analytics`: update order metrics.
+- `audit`: record a business audit entry.
 
-Publisher **không gọi bốn service trên**, không cần biết số lượng handler, và không phải chỉnh sửa khi thêm một consumer mới.
+The publisher **does not call those four services**, does not need to know how many handlers exist, and does not need to be modified when a new consumer is added.
 
 ~~~mermaid
 flowchart LR
@@ -22,46 +22,46 @@ flowchart LR
     E --> U["audit<br/>RecordOrder"]
 ~~~
 
-Trong chương **Điều phối handler** của `SPRING_MODULITH_APPLICATION_EVENTS`, trọng tâm là thiết kế **phân phối một sự kiện đến nhiều handler mà vẫn giữ ranh giới nghiệp vụ, xử lý được lỗi từng consumer và theo dõi được trạng thái giao sự kiện**.
+In the **Handler Coordination** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`, the focus is designing **distribution of one event to multiple handlers while preserving business boundaries, handling per-consumer errors, and tracking event delivery status**.
 
-> Fan-out là **một sự kiện → nhiều phản ứng độc lập**, không có nghĩa nhiều handler chắc chắn hoàn thành cùng lúc hoặc tất cả đều thành công.
+> Fan-out means **one event → multiple independent reactions**; it does not mean multiple handlers are guaranteed to finish simultaneously or all succeed.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể giải thích sự khác nhau giữa fan-out và cân bằng công việc, triển khai các listener ở nhiều module, chọn cơ chế xử lý sau commit, thiết kế idempotency riêng cho từng handler, nhận diện hậu quả của partial failure và kiểm thử/quan sát một sự kiện được xử lý bởi nhiều consumer.
+After this lesson, you can explain the difference between fan-out and work sharing, implement listeners across multiple modules, choose post-commit processing mechanisms, design per-handler idempotency, recognize the consequences of partial failure, and test/observe an event processed by multiple consumers.
 
-## 2. Phân biệt fan-out, gọi trực tiếp và competing consumers
+## 2. Distinguishing fan-out, direct calls, and competing consumers
 
-Ba cách phối hợp công việc nhìn bề ngoài khá giống nhưng có ý nghĩa khác nhau.
+Three ways of coordinating work look similar on the surface but have different semantics.
 
-| Cách phối hợp | Cách vận hành | Hệ quả |
+| Coordination style | How it operates | Consequence |
 | --- | --- | --- |
-| **Gọi service trực tiếp** | `orders` gọi lần lượt `notificationService`, `loyaltyService`, `analyticsService`. | Publisher biết trực tiếp các consumer và phụ thuộc vào chữ ký API, thời gian phản hồi, lỗi của chúng. |
-| **Fan-out event** | `orders` công bố `OrderPlaced`; mỗi listener quan tâm có cơ hội xử lý. | Publisher không cần biết consumer. Mỗi module tự quyết định phản ứng. |
-| **Competing consumers / work-sharing** | Nhiều worker cạnh tranh lấy các job từ cùng hàng đợi, mỗi job thường do một worker nhận theo cơ chế queue. | Mục đích chính là chia tải công việc, không phải mỗi worker đều thực hiện cùng một event. |
+| **Direct service calls** | `orders` sequentially calls `notificationService`, `loyaltyService`, `analyticsService`. | Publisher knows consumers directly and depends on their API signatures, latency, and failures. |
+| **Fan-out event** | `orders` publishes `OrderPlaced`; each interested listener has a chance to process it. | Publisher does not need to know consumers. Each module decides its own reaction. |
+| **Competing consumers / work-sharing** | Multiple workers compete to pull jobs from the same queue; each job is typically claimed by one worker per queue semantics. | Primary goal is load distribution, not having every worker execute the same event. |
 
-**Spring application events trong cùng một `ApplicationContext` không mặc nhiên là hàng đợi competing consumers**. Khi có ba listener đăng ký cho `OrderPlaced`, ý nghĩa phổ biến là **cả ba listener đều có thể nhận cùng một lần công bố**. Nếu muốn mô hình nhiều worker chỉ một worker thực hiện mỗi job, phải thiết kế cơ chế phân công công việc khác, không suy ra từ fan-out.
+**Spring application events within a single `ApplicationContext` are not a competing-consumers queue by default**. When three listeners subscribe to `OrderPlaced`, the standard meaning is that **all three listeners can receive the same publication**. If you want multiple workers where only one worker executes each job, you must design a different work-distribution mechanism rather than inferring it from fan-out.
 
-Tương tự, fan-out trong Spring Modulith **không đồng nghĩa phát sang Kafka hoặc RabbitMQ**. `ApplicationEventPublisher` vận hành trong cơ chế application event của Spring; việc truyền ra broker là một quyết định tích hợp riêng và có thể sử dụng hợp đồng integration event khác.
+Similarly, fan-out in Spring Modulith **does not mean publishing to Kafka or RabbitMQ**. `ApplicationEventPublisher` operates within Spring's application event mechanism; forwarding to a broker is a separate integration decision and may use a different integration event contract.
 
-## 3. Ví dụ xuyên suốt: một đơn hàng, bốn kết quả
+## 3. Running example: one order, four outcomes
 
-Giả sử khách hàng đặt đơn `O-100` trị giá 550.000 VND. Phần nghiệp vụ của `orders` có trách nhiệm tạo đơn và xác định sự thật `OrderPlaced`. Sau khi commit thành công, hệ thống mong muốn bốn kết quả:
+Suppose a customer places order `O-100` worth 550,000 VND. The `orders` domain is responsible for creating the order and establishing the fact `OrderPlaced`. After a successful commit, the system expects four outcomes:
 
-| Consumer | Tác vụ | Có cần kết quả ngay để chấp nhận đơn? |
+| Consumer | Task | Is an immediate result needed to accept the order? |
 | --- | --- | --- |
-| Notifications | Gửi xác nhận. | Không; có thể hoàn tất sau commit. |
-| Loyalty | Cộng điểm nếu đủ điều kiện. | Không, với chính sách minh họa này. |
-| Analytics | Ghi vào projection thống kê đơn đã đặt. | Không; chấp nhận cập nhật trễ. |
-| Audit | Ghi nhận dấu vết sự kiện. | Tùy yêu cầu tuân thủ; nếu bắt buộc nguyên tử với đặt đơn thì không thể chỉ dựa vào listener bất đồng bộ. |
+| Notifications | Send confirmation. | No; can complete after commit. |
+| Loyalty | Award points if eligible. | No, under this illustrative policy. |
+| Analytics | Write to placed-order statistics projection. | No; delayed update is acceptable. |
+| Audit | Record event trail. | Depends on compliance requirements; if required to be atomic with order placement, you cannot rely solely on async listeners. |
 
-Ví dụ minh họa sử dụng ba consumer đầu tiên dưới dạng `@ApplicationModuleListener`. Audit có thể có thiết kế khác nếu hệ thống yêu cầu dữ liệu kiểm toán bắt buộc phải commit trong cùng transaction với đơn hàng.
+The example implements the first three consumers as `@ApplicationModuleListener`. Audit may follow a different design if the system requires audit records to commit strictly within the order transaction.
 
-Không phải mọi chức năng “được kích hoạt sau đặt đơn” đều nên fan-out. Chẳng hạn xác thực hạn mức tín dụng *trước khi chấp nhận đơn* cần một kết quả nghiệp vụ rõ ràng; không nên gửi `OrderPlaced` rồi hy vọng một listener bất đồng bộ sẽ kịp từ chối đơn.
+Not every feature "triggered after placing an order" should be fanned out. For example, validating a credit limit *before accepting an order* requires an explicit business outcome; do not emit `OrderPlaced` and hope an async listener rejects the order in time.
 
-## 4. Mỗi module sở hữu một phần việc
+## 4. Each module owns a piece of work
 
-Một package layout tham khảo cho cách phát hiện module mặc định của Spring Modulith:
+A reference package layout for Spring Modulith's default module detection:
 
 ~~~text
 com/acme/shop/
@@ -91,15 +91,15 @@ com/acme/shop/
         └── OrderProjectionRepository.java
 ~~~
 
-Các quy tắc sở hữu:
+Ownership rules:
 
-1. **Orders sở hữu `OrderPlaced`.** Module này biết khi nào đơn được chấp nhận theo quy tắc nghiệp vụ.
-2. **Notifications sở hữu listener gửi xác nhận.** Nó quyết định mẫu email, kênh gửi và chính sách chống trùng.
-3. **Loyalty sở hữu listener cộng điểm.** Nó giữ quy tắc điểm và kiểm soát ghi điểm.
-4. **Analytics sở hữu listener tạo projection.** Nó quản lý dữ liệu và độ trễ báo cáo.
-5. **Không consumer nào import `orders.internal`.** Consumer chỉ thấy hợp đồng event công khai.
+1. **Orders owns `OrderPlaced`.** This module knows when an order is accepted per business rules.
+2. **Notifications owns the confirmation-sending listener.** It decides email templates, delivery channels, and deduplication policy.
+3. **Loyalty owns the points-awarding listener.** It holds point rules and controls point entries.
+4. **Analytics owns the projection listener.** It manages report data and staleness tolerances.
+5. **No consumer imports `orders.internal`.** Consumers see only the public event contract.
 
-Nếu `OrderPlaced` nằm tại package con `orders.events`, có thể công khai package bằng named interface:
+If `OrderPlaced` resides in subpackage `orders.events`, expose the package via a named interface:
 
 ~~~java
 // File: orders/events/package-info.java
@@ -107,7 +107,7 @@ Nếu `OrderPlaced` nằm tại package con `orders.events`, có thể công kha
 package com.acme.shop.orders.events;
 ~~~
 
-Ví dụ giới hạn phụ thuộc của notifications:
+Example restricting dependencies of notifications:
 
 ~~~java
 // File: notifications/package-info.java
@@ -117,13 +117,13 @@ Ví dụ giới hạn phụ thuộc của notifications:
 package com.acme.shop.notifications;
 ~~~
 
-Loyalty và analytics cũng có thể khai báo `allowedDependencies = "orders::events"` theo nhu cầu. Annotation này **không phát hoặc đăng ký event**; nó mô tả **phụ thuộc mã nguồn được phép** giữa các module. Đăng ký listener vẫn thông qua Spring bean và annotation listener.
+Loyalty and analytics can similarly declare `allowedDependencies = "orders::events"` as needed. This annotation **does not publish or register events**; it declares **allowed source-code dependencies** between modules. Listener registration still happens via Spring beans and listener annotations.
 
-Nếu event đặt trực tiếp ở package gốc `orders`, nó thuộc API mặc định của module; không bắt buộc tạo named interface riêng.
+If the event sits directly in the root `orders` package, it belongs to the module's default API; creating a separate named interface is optional.
 
-## 5. Thiết kế một hợp đồng dùng chung, không phục vụ riêng một handler
+## 5. Designing a shared contract, not tailored to one handler
 
-Event nên mô tả **sự thật nghiệp vụ** chứ không đưa chỉ thị của consumer vào payload.
+An event should describe a **business fact**, not carry consumer directives in its payload.
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -159,19 +159,19 @@ public record OrderPlaced(
 }
 ~~~
 
-Ý nghĩa của từng field:
+Meaning of each field:
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventId` | ID ổn định của **một lần xảy ra sự kiện**, giúp trace và chống xử lý trùng. |
-| `orderId` | Tham chiếu đơn hàng, không thay thế event ID. |
-| `customerId` | ID khách hàng để consumer liên hệ đối tượng phù hợp nếu có quyền truy cập. |
-| `totalAmount` và `currencyCode` | Giá trị đã chốt và đơn vị tiền tệ của đơn. |
-| `occurredAt` | Thời điểm nghiệp vụ được ghi nhận; không phải lúc handler hoàn tất. |
+| `eventId` | Stable ID of **one event occurrence**, aiding tracing and duplicate suppression. |
+| `orderId` | Order reference; does not replace the event ID. |
+| `customerId` | Customer ID so consumers can reference the appropriate entity if authorized. |
+| `totalAmount` and `currencyCode` | Finalized order amount and currency code. |
+| `occurredAt` | Timestamp when the business fact was recorded; not when a handler finishes. |
 
-Việc đưa `customerId` và số tiền vào event phải xuất phát từ nhu cầu thật của các consumer. Không nên cho toàn bộ hồ sơ khách hàng, token hay dữ liệu thẻ vào một event mà nhiều module có thể nhận.
+Including `customerId` and monetary amount in the event must stem from genuine consumer needs. Avoid placing full customer profiles, tokens, or card data inside an event received by multiple modules.
 
-**Không nên định nghĩa:**
+**Do not define:**
 
 ~~~java
 public record OrderPlaced(
@@ -182,11 +182,11 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Các cờ `sendEmail`, `awardPoints`, `updateAnalytics` khiến publisher phải biết chính sách nội bộ của consumer, làm suy yếu chính mục đích fan-out. Tên `OrderPlaced` nói rằng đơn đã được đặt; mỗi consumer tự quyết định có phản ứng hay không.
+Flags like `sendEmail`, `awardPoints`, and `updateAnalytics` force the publisher to know consumers' internal policies, undermining the very purpose of fan-out. The name `OrderPlaced` states that an order was placed; each consumer decides whether to react.
 
-## 6. Publisher chỉ cần tạo và công bố một event
+## 6. The publisher only needs to create and publish one event
 
-Module orders phát event tại nơi xử lý nghiệp vụ:
+The orders module emits the event where business logic runs:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -235,24 +235,24 @@ public class OrderService {
 }
 ~~~
 
-`OrderEntity`, `OrderRepository` và `PlaceOrderCommand` là các kiểu nghiệp vụ minh họa cần được triển khai trong dự án thật; `Clock` cũng cần được cấp bean. Ví dụ giả định repository trả về entity với ID và giá trị đã chốt.
+`OrderEntity`, `OrderRepository`, and `PlaceOrderCommand` are illustrative domain types to implement in a real project; a `Clock` bean must also be provided. The example assumes the repository returns the entity with its finalized ID and values.
 
-Một lệnh `publishEvent(event)` là đủ để Spring giao event tới **mọi listener phù hợp đã được đăng ký**. Không cần:
+A single `publishEvent(event)` call is enough for Spring to deliver the event to **every matching registered listener**. There is no need for:
 
 ~~~java
-// Không nên: orders biết trực tiếp các consumer.
+// Do not do this: orders knows consumers directly.
 notificationService.sendConfirmation(orderId);
 loyaltyService.awardPoints(orderId);
 analyticsService.projectOrder(orderId);
 ~~~
 
-Điều quan trọng là publisher **chỉ biết sự thật mà nó sở hữu**, không biết số lượng phản ứng đối với sự thật đó.
+Crucially, the publisher **knows only the fact it owns**, not how many reactions exist for that fact.
 
-**Phân biệt:** tạo event Java, gọi `publishEvent`, transaction commit, listener xử lý và trạng thái publication hoàn tất là các bước khác nhau. `publishEvent` trả về **không bảo đảm** mọi handler bất đồng bộ đã thành công.
+**Distinction:** creating the Java event object, calling `publishEvent`, committing the transaction, listener processing, and marking the publication completed are distinct steps. `publishEvent` returning **does not guarantee** all async handlers have succeeded.
 
-## 7. Đăng ký ba handler độc lập
+## 7. Registering three independent handlers
 
-### 7.1. Notifications: gửi xác nhận
+### 7.1. Notifications: sending confirmation
 
 ~~~java
 package com.acme.shop.notifications.internal;
@@ -281,9 +281,9 @@ class SendOrderConfirmation {
 }
 ~~~
 
-`sendOnce` chỉ là tên phương thức **do ứng dụng phải tự cài đặt**. Annotation listener không cung cấp sẵn hàm chống trùng hoặc cơ chế gửi email đúng một lần.
+`sendOnce` is just a method name **the application itself must implement**. The listener annotation does not automatically provide deduplication or exactly-once email delivery.
 
-### 7.2. Loyalty: cộng điểm thưởng
+### 7.2. Loyalty: awarding reward points
 
 ~~~java
 package com.acme.shop.loyalty.internal;
@@ -313,9 +313,9 @@ class AwardPointsForOrder {
 }
 ~~~
 
-Chính sách cộng điểm, điều kiện loại tiền tệ, giới hạn điểm và idempotency thuộc về **loyalty**, không nên được quyết định bằng một flag trong event.
+Point rules, currency eligibility, point caps, and idempotency belong to **loyalty**, and should not be controlled by a flag inside the event.
 
-### 7.3. Analytics: cập nhật projection
+### 7.3. Analytics: updating projection
 
 ~~~java
 package com.acme.shop.analytics.internal;
@@ -346,15 +346,15 @@ class ProjectOrderPlaced {
 }
 ~~~
 
-`OrderAnalytics` là thành phần nội bộ cần tự triển khai. Event `OrderPlaced` ở đây biểu thị **giá trị đơn đã đặt**; không tự đồng nghĩa **doanh thu đã thu tiền**. Nếu chỉ số yêu cầu thanh toán hoàn tất, nên nghe một sự kiện có ngữ nghĩa như `PaymentCaptured` thay vì dùng nhầm `OrderPlaced`.
+`OrderAnalytics` is an internal component to implement. Here `OrderPlaced` represents **placed order value**; it does not automatically equate to **captured revenue**. If a metric requires completed payment, listen to an event with semantics like `PaymentCaptured` rather than misusing `OrderPlaced`.
 
-Đăng ký listener hoạt động khi các lớp được Spring tạo thành bean (`@Component` trong vùng component scan) và loại tham số handler khớp event được publish. Tạo một object listener bằng `new` bên ngoài `ApplicationContext` **không làm Spring tự đăng ký nó**.
+Listener registration works when classes are instantiated as Spring beans (`@Component` within component scan scope) and handler parameter types match the published event. Instantiating a listener object with `new` outside the `ApplicationContext` **does not cause Spring to register it**.
 
-## 8. Cơ chế Spring thực hiện fan-out
+## 8. How Spring executes fan-out
 
-Trong Spring Framework, `ApplicationEventPublisher` giao sự kiện cho hệ thống event của `ApplicationContext`, nơi các listener được phát hiện và đăng ký. Với ba phương thức nhận `OrderPlaced`, Spring có ba nơi xử lý phù hợp.
+In Spring Framework, `ApplicationEventPublisher` hands the event to the `ApplicationContext` event subsystem, where listeners are discovered and registered. With three methods accepting `OrderPlaced`, Spring has three matching handlers.
 
-Sơ đồ logic:
+Logical flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -368,128 +368,128 @@ sequenceDiagram
     participant A as analytics
 
     API->>O: placeOrder(command)
-    O->>DB: Lưu đơn (transaction)
+    O->>DB: Save order (transaction)
     O->>S: publishEvent(OrderPlaced)
     O->>DB: Commit
-    par Listener sau commit
+    par Post-commit listeners
         S-->>N: OrderPlaced
-        N->>N: Gửi xác nhận
+        N->>N: Send confirmation
     and
         S-->>L: OrderPlaced
-        L->>L: Cộng điểm
+        L->>L: Award points
     and
         S-->>A: OrderPlaced
-        A->>A: Ghi projection
+        A->>A: Write projection
     end
     O-->>API: orderId
 ~~~
 
-Sơ đồ này mô tả ý nghĩa **fan-out sau commit**, không ấn định chính xác thời điểm các task bất đồng bộ khởi chạy so với HTTP response, cũng không cam kết ba task luôn chạy song song vật lý. Sự đồng thời phụ thuộc executor và tài nguyên hệ thống.
+This diagram illustrates **post-commit fan-out** semantics; it does not dictate the exact instant async tasks begin relative to the HTTP response, nor does it promise all three tasks always execute physically in parallel. Concurrency depends on the executor and system resources.
 
-### Một event Java có bắt buộc phải kế thừa `ApplicationEvent`?
+### Must a Java event extend `ApplicationEvent`?
 
-Không. Java record hoặc POJO có thể được công bố bằng `ApplicationEventPublisher`; Spring hỗ trợ xử lý object thông thường. Nếu cần lưu hoặc gửi event ngoài tiến trình, định dạng serialization là câu chuyện khác với việc tạo và dispatch object trong `ApplicationContext`.
+No. A Java record or POJO can be published with `ApplicationEventPublisher`; Spring supports arbitrary objects. If events must be stored or sent out-of-process, serialization formatting is a separate concern from creating and dispatching objects inside `ApplicationContext`.
 
-### Listener nào nhận event?
+### Which listeners receive the event?
 
-Các listener có method signature/annotation phù hợp với loại event được công bố. Điều kiện `@EventListener(condition = "...")` có thể lọc một số event; khi đó không phải mọi listener đăng ký cùng kiểu đều xử lý tất cả instance. Dispatch cũng có thể xét quan hệ kiểu cha/con, nên không nhất thiết chỉ khớp tên class chính xác.
+Listeners whose method signature and annotations match the published event type. `@EventListener(condition = "...")` can filter specific events, meaning not every listener registered for the same type processes every instance. Dispatch also considers supertype/subtype relationships, so matching is not limited to exact class names.
 
-**Fan-out không phải một bản hợp đồng “đúng N consumer” cố định**. Khi hệ thống thêm hoặc xóa listener, số lượng phản ứng có thể thay đổi mà publisher không phải sửa.
+**Fan-out is not a fixed "exactly N consumers" contract**. As the system adds or removes listeners, the number of reactions can change without modifying the publisher.
 
-## 9. Ba mô hình thời điểm xử lý và tác động tới fan-out
+## 9. Three execution-timing models and their impact on fan-out
 
-| Cơ chế | Thời điểm phổ biến | Điều cần chú ý khi có nhiều handler |
+| Mechanism | Typical timing | Considerations with multiple handlers |
 | --- | --- | --- |
-| `@EventListener` | Đồng bộ ngay khi publish theo cấu hình mặc định. | Một handler ném lỗi có thể khiến publisher thất bại; handler khác có thể đã chạy hoặc chưa chạy. |
-| `@TransactionalEventListener` | Gắn với transaction phase; mặc định `AFTER_COMMIT`. | Chỉ được kích hoạt khi transaction đạt phase tương ứng; mặc định không chạy nếu không có transaction. |
-| `@ApplicationModuleListener` | Spring Modulith kết hợp xử lý sau commit, bất đồng bộ và transaction riêng. | Phù hợp cho fan-out giữa module có tác vụ hậu xử lý độc lập; cần giám sát và retry an toàn. |
+| `@EventListener` | Synchronous at publish time under default config. | One handler throwing an exception can fail the publisher; other handlers may have run already or be skipped. |
+| `@TransactionalEventListener` | Bound to a transaction phase; defaults to `AFTER_COMMIT`. | Triggered only when the transaction reaches the corresponding phase; skipped by default if no transaction is active. |
+| `@ApplicationModuleListener` | Spring Modulith shortcut combining post-commit, async, and dedicated transaction. | Fits cross-module fan-out with independent post-processing tasks; needs monitoring and safe retries. |
 
-Với `@EventListener` đồng bộ, fan-out có thể tạo kết quả *một handler đã gửi email, handler tiếp theo lỗi và transaction rollback*. Đây là nguyên nhân thường gặp gây side effect sai nếu gửi email trực tiếp trước khi đơn hàng commit.
+With synchronous `@EventListener`, fan-out can produce *one handler already sent an email, the next handler failed, and the transaction rolled back*. This is a common source of invalid side effects when sending emails directly before an order commits.
 
-Với `@ApplicationModuleListener`, các handler xử lý hậu nghiệp vụ sau khi orders commit; một handler thất bại **không thể rollback ngược đơn hàng đã commit**. Tuy nhiên khả năng độc lập về lỗi của từng tác vụ không thay thế chính sách phát lại/idempotency.
+With `@ApplicationModuleListener`, handlers execute post-business logic after `orders` commits; a failing handler **cannot roll back the already-committed order**. Still, per-task failure isolation does not replace replay/idempotency policies.
 
-### Transaction của publisher có ý nghĩa gì?
+### What does the publisher's transaction mean?
 
-`@TransactionalEventListener` mặc định yêu cầu một transaction đang hoạt động ở thời điểm event được publish. Nếu `OrderService` không thực sự chạy dưới transaction, listener transactional mặc định **không được kích hoạt** trừ khi cấu hình fallback phù hợp. Với proxy transaction của Spring, self-invocation hoặc cấu hình bean có thể khiến kỳ vọng về transaction không đúng. Hãy kiểm thử hành vi commit và rollback thực tế.
+By default, `@TransactionalEventListener` requires an active transaction when the event is published. If `OrderService` does not actually run inside a transaction, transactional listeners **are not triggered** by default unless fallback execution is configured. With Spring's transaction proxies, self-invocation or bean configuration issues can invalidate transaction assumptions. Always test real commit and rollback behavior.
 
-### Có cần ép handler chạy theo thứ tự?
+### Should you force handlers to run in order?
 
-Không nên dùng `@Order` làm cơ chế điều phối nghiệp vụ khi các handler bất đồng bộ. Thứ tự kích hoạt callback không bảo đảm thứ tự hoàn thành; một handler có thể chậm hơn, retry, hoặc lỗi. Nếu một tác vụ thật sự phụ thuộc kết quả của tác vụ khác, cần mô hình hóa **sự kiện mới, bước điều phối hoặc trạng thái workflow rõ ràng**.
+Do not use `@Order` as a business coordination mechanism when handlers are asynchronous. Callback invocation order does not guarantee completion order; one handler may be slower, retry, or fail. If one task genuinely depends on another task's result, model a **new event, coordination step, or explicit workflow state**.
 
-## 10. Fan-out dẫn tới trạng thái hoàn tất riêng của từng consumer
+## 10. Fan-out leads to separate completion states per consumer
 
-Một `OrderPlaced(eventId=E-101)` được fan-out tới ba handler. Kết quả có thể là:
+One `OrderPlaced(eventId=E-101)` is fanned out to three handlers. Possible outcomes include:
 
-| Notifications | Loyalty | Analytics | Ý nghĩa |
+| Notifications | Loyalty | Analytics | Meaning |
 | --- | --- | --- | --- |
-| Thành công | Thành công | Thành công | Các tác vụ phụ đều hoàn tất. |
-| Thất bại | Thành công | Thành công | Đơn đã commit; cần khôi phục gửi thông báo, không cộng điểm và ghi projection lại một cách vô điều kiện. |
-| Thành công | Thất bại | Thành công | Cần khôi phục xử lý điểm; email không cần gửi lại nếu đã hoàn tất. |
-| Thành công | Thành công | Thất bại | Projection có thể cập nhật trễ; không được đánh đồng với đơn chưa tạo. |
-| Thất bại | Thất bại | Thất bại | Nhiều tác vụ hậu xử lý tồn đọng; cần giám sát và recovery theo từng consumer. |
+| Succeeded | Succeeded | Succeeded | All secondary tasks completed. |
+| Failed | Succeeded | Succeeded | Order committed; notification needs recovery without unconditionally re-awarding points or rewriting projection. |
+| Succeeded | Failed | Succeeded | Points processing needs recovery; email need not resend if already completed. |
+| Succeeded | Succeeded | Failed | Projection may update late; must not be conflated with an uncreated order. |
+| Failed | Failed | Failed | Multiple post-processing tasks backlogged; needs per-consumer monitoring and recovery. |
 
-**Không nên dùng một cờ `eventProcessed = true/false` chung để mô tả mọi consumer đã hoàn tất.** Một event có thể cần được phát tới nhiều listener, mỗi listener có vòng đời xử lý và lỗi khác nhau.
+**Do not use a single shared `eventProcessed = true/false` flag to represent all consumers finishing.** One event may need delivery to several listeners, each with its own execution and failure lifecycle.
 
-Điều này cũng cho thấy khác biệt giữa:
+This also highlights the difference between:
 
-- **Tính nhất quán của nghiệp vụ orders:** đơn đã được tạo thành công.
-- **Tính nhất quán cuối cùng của các module tiêu thụ:** email, điểm và báo cáo có thể cập nhật sau.
+- **Consistency of the `orders` domain:** the order was created successfully.
+- **Eventual consistency of consuming modules:** emails, points, and reports may update later.
 
-Một trải nghiệm người dùng phù hợp có thể hiển thị `ORDER_CREATED` cùng trạng thái `EMAIL_PENDING` hoặc `POINTS_PENDING` nếu các trạng thái phụ thực sự cần được lộ ra; không nên tuyên bố điểm đã cộng ngay khi `placeOrder` trả về.
+An appropriate UX might display `ORDER_CREATED` alongside `EMAIL_PENDING` or `POINTS_PENDING` if secondary states truly need exposure; never claim points were already credited the moment `placeOrder` returns.
 
-## 11. Event Publication Registry theo dõi fan-out
+## 11. The Event Publication Registry tracks fan-out
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi việc giao event tới **transactional event listener**. Khi được cấu hình với backend persistence phù hợp, registry có thể ghi nhận các **publication gắn với listener** và đánh dấu hoàn tất khi consumer xử lý thành công.
+Spring Modulith provides the **Event Publication Registry** to track event delivery to **transactional event listeners**. When configured with an appropriate persistence backend, the registry records **listener-bound publications** and marks them completed when consumers succeed.
 
-Ở mức tư duy, một event fan-out có thể dẫn đến các mục theo dõi riêng:
+Conceptually, a fanned-out event produces separate tracking entries:
 
 ~~~text
 Event: OrderPlaced(E-101)
-├── Publication cho notifications.OnOrderPlaced : COMPLETED
-├── Publication cho loyalty.OnOrderPlaced       : INCOMPLETE
-└── Publication cho analytics.OnOrderPlaced     : COMPLETED
+├── Publication for notifications.OnOrderPlaced : COMPLETED
+├── Publication for loyalty.OnOrderPlaced       : INCOMPLETE
+└── Publication for analytics.OnOrderPlaced     : COMPLETED
 ~~~
 
-Đây là **mô hình logic minh họa**, không phải tên bảng hay định dạng lưu bắt buộc của mọi storage integration. Việc registry hiện diện, cách lưu, định danh listener và thời điểm đánh dấu hoàn tất phụ thuộc cấu hình và phiên bản thực tế.
+This is an **illustrative logical model**, not mandatory table names or storage formats across every integration. Registry presence, storage format, listener identification, and completion timing depend on actual configuration and version.
 
-### Lợi ích của trạng thái theo listener
+### Benefits of per-listener status
 
-Giả sử gửi email và projection thành công nhưng loyalty lỗi. Cơ chế theo dõi publication riêng giúp ứng dụng biết **consumer nào cần xử lý tiếp**, thay vì publish lại một cách mù quáng khiến mọi tác dụng phụ có nguy cơ bị lặp.
+Suppose sending the email and updating the projection succeed while loyalty fails. Per-publication tracking lets the application know **which consumer needs further processing**, rather than blindly republishing and risking duplicate side effects across all handlers.
 
-Tuy nhiên, không suy ra rằng **mọi** ứng dụng có `@ApplicationModuleListener` đã tự có persistent recovery. Muốn có tính bền vững khi ứng dụng dừng, cần cấu hình Event Publication Registry và persistence phù hợp, xác định cách phục hồi publication chưa hoàn tất và kiểm thử đường khôi phục đó.
+However, do not infer that **every** application using `@ApplicationModuleListener` automatically has persistent recovery. For durability across shutdowns, configure the Event Publication Registry and persistence properly, define how incomplete publications are recovered, and test the recovery path.
 
-### Khôi phục khác với tự động retry ngay
+### Recovery differs from immediate automatic retries
 
-Một publication chưa hoàn tất có thể được kiểm tra hoặc xử lý lại theo cơ chế recovery/republication do ứng dụng cấu hình. Không được mặc định rằng hệ thống sẽ tự thử lại vô hạn với backoff, lịch chạy và giới hạn số lần retry như mong muốn chỉ vì một listener ném exception.
+An incomplete publication can be inspected or reprocessed via recovery/republication mechanisms configured by the application. Do not assume the system automatically retries infinitely with backoff, schedules, and attempt limits just because a listener throws an exception.
 
-Khi triển khai cần làm rõ: ai kích hoạt retry, khi nào retry, có backoff/jitter không, số lần tối đa, lỗi vĩnh viễn được báo ở đâu và cách khôi phục sau deploy.
+When implementing, clarify: who triggers retries, when retries run, whether backoff/jitter exist, maximum attempts, where permanent failures are reported, and how recovery behaves after deployments.
 
-## 12. Vì sao mỗi handler phải idempotent?
+## 12. Why must every handler be idempotent?
 
-**Fan-out không tự bảo đảm đúng một lần xử lý tác dụng phụ.** Nếu handler đã thực hiện side effect thành công nhưng tiến trình dừng trước khi publication được ghi nhận hoàn tất, cùng event có thể được giao lại.
+**Fan-out does not automatically guarantee exactly-once side-effect execution.** If a handler completes its side effect but the process stops before the publication is marked completed, the same event may be redelivered.
 
-Ví dụ:
+Example:
 
 ~~~text
-OrderPlaced(eventId=E-101) đã commit
-  notifications: đã gửi email, chưa kịp xác nhận completion
-  loyalty:       đã cộng điểm và hoàn tất
-  analytics:     đã cập nhật projection và hoàn tất
+OrderPlaced(eventId=E-101) committed
+  notifications: email sent, completion not yet recorded
+  loyalty:       points awarded and completed
+  analytics:     projection updated and completed
 
-Ứng dụng khởi động lại:
-  publication notifications còn dang dở -> có thể được replay
-  nếu thiếu idempotency -> email trùng
+Application restarts:
+  notifications publication still incomplete -> may be replayed
+  without idempotency -> duplicate email
 ~~~
 
-Mỗi consumer có thể dùng một **khóa riêng**:
+Each consumer can use a **distinct key**:
 
 - Notifications: `(eventId, "send-confirmation")`.
 - Loyalty: `(eventId, "award-loyalty-points")`.
 - Analytics: `(eventId, "record-order-projection")`.
 
-Không nên dùng một bản ghi `consumed(eventId)` chung cho cả ba consumer rồi chặn những consumer còn lại; cùng một event **phải được phép xử lý một lần cho từng tác vụ độc lập**.
+Do not share a single `consumed(eventId)` record across all three consumers and block the others; the same event **must be allowed to execute once per independent task**.
 
-Ví dụ bảng chống trùng:
+Example deduplication table:
 
 ~~~sql
 CREATE TABLE consumer_processed_events (
@@ -500,98 +500,98 @@ CREATE TABLE consumer_processed_events (
 );
 ~~~
 
-Với consumer cập nhật dữ liệu trong cùng một database, có thể dùng unique constraint và transaction phù hợp để bảo đảm thao tác ghi dấu và thay đổi nghiệp vụ là nguyên tử. Tránh mẫu kiểm tra `exists` rồi insert không khóa vì hai worker đồng thời có thể cùng qua bước kiểm tra.
+For consumers updating data in the same database, unique constraints and transactions can make marking and business mutations atomic. Avoid unlocked check-then-insert (`exists` followed by `insert`) because two concurrent workers can both pass the check.
 
-Với **email hoặc API bên ngoài**, transaction database không tự tạo atomicity với hệ thống ngoài. Nếu đánh dấu hoàn tất **trước khi gửi email**, lỗi gửi có thể khiến lần retry bị bỏ qua và email mất. Nếu đánh dấu **sau khi gửi**, tiến trình dừng ở giữa có thể tạo email trùng. Phải chọn chiến lược phù hợp: tận dụng idempotency key nếu downstream hỗ trợ, cơ chế outbox/dispatch riêng, đối soát trạng thái hoặc chấp nhận xử lý trùng có kiểm soát.
+For **emails or external APIs**, a database transaction does not make external systems atomic. If you mark completion **before sending the email**, a send failure can cause retries to skip and drop the email. If you mark **after sending**, crashing in between can cause duplicate emails. Choose a fitting strategy: use idempotency keys if downstream supports them, an outbox/dispatch pattern, status reconciliation, or controlled tolerance for duplicates.
 
-**Registry hỗ trợ biết publication nào chưa hoàn tất; idempotency bảo vệ side effect khỏi bị nhân đôi. Hai năng lực bổ sung cho nhau.**
+**The registry tells you which publication is incomplete; idempotency protects side effects from duplication. Both capabilities complement each other.**
 
-## 13. Fan-out có thể gây tăng tải và backlog
+## 13. Fan-out can amplify load and backlog
 
-Một event được ba listener xử lý có thể tạo ba tác vụ. Khi có thêm consumer hoặc lượng event tăng cao, fan-out làm tăng tổng công việc.
+One event processed by three listeners creates three work items. As consumers are added or event volume rises, fan-out multiplies total work.
 
-Giả sử trung bình một phút có \(N\) sự kiện và mỗi sự kiện được \(K\) listener tiêu thụ. Số lần kích hoạt handler lý thuyết gần bằng:
+Suppose an average of \(N\) events occur per minute and each event is consumed by \(K\) listeners. The theoretical handler invocation count is roughly:
 
 \[
 H = N \times K
 \]
 
-Ví dụ 1.000 đơn/phút với 4 handler tạo ra khoảng 4.000 lượt handler/phút **trước khi tính retry**. Đây không phải khẳng định hệ thống thực thi đồng thời 4.000 luồng; số luồng và lịch xử lý phụ thuộc executor, tài nguyên và cấu hình.
+For example, 1,000 orders/minute with 4 handlers generates about 4,000 handler invocations/minute **before counting retries**. This does not assert the system runs 4,000 threads concurrently; thread counts and scheduling depend on the executor, resources, and configuration.
 
-Những điểm cần quản lý:
+Areas to manage:
 
-| Rủi ro | Hậu quả | Biện pháp |
+| Risk | Consequence | Mitigation |
 | --- | --- | --- |
-| Executor thiếu tài nguyên | Handler bị chậm, quá tải hoặc bị từ chối thực thi. | Cấu hình executor phù hợp, quan sát queue/active tasks/rejections. |
-| Nhiều handler cùng truy cập một downstream | Gây quá tải email API, DB hoặc hệ thống báo cáo. | Rate limit, timeout, backoff và phân bổ tài nguyên. |
-| Handler lâu hoặc treo | Publication tồn đọng, giảm tốc độ cập nhật. | Timeout, giám sát độ trễ và chính sách xử lý lỗi. |
-| Retry quá nhanh | Tăng tải vào hệ thống vốn đang gặp sự cố. | Retry có giới hạn, backoff/jitter và cảnh báo. |
-| Payload event quá lớn | Tăng chi phí bộ nhớ/lưu publication. | Snapshot tối thiểu phục vụ hợp đồng, tránh dữ liệu lớn không cần thiết. |
-| Thêm consumer không kiểm soát | Tăng độ phức tạp vận hành và bề mặt dữ liệu. | Review hợp đồng, module dependency và ownership của listener. |
+| Under-provisioned executor | Handlers slow down, overload, or get rejected. | Size executors properly; monitor queue depth, active tasks, and rejections. |
+| Multiple handlers hitting one downstream | Overloads email API, DB, or reporting system. | Rate limiting, timeouts, backoff, and resource allocation. |
+| Slow or hanging handler | Publication backlog grows; update speed drops. | Timeouts, latency monitoring, and failure handling policies. |
+| Too-aggressive retries | Amplifies load on an already struggling system. | Bounded retries, backoff/jitter, and alerting. |
+| Oversized event payloads | Increases memory/storage overhead for publications. | Minimal contract snapshots; omit unnecessary large data. |
+| Uncontrolled consumer growth | Increases operational complexity and data surface. | Review contracts, module dependencies, and listener ownership. |
 
-**Spring application events không phải bộ đệm hàng đợi bền vững mặc định**. Nếu fan-out cần cân bằng tải phân tán trên nhiều tiến trình và có yêu cầu throughput/retention lớn, cân nhắc tích hợp message broker hoặc kiến trúc phù hợp. Đừng ngầm coi in-process fan-out là hệ thống distributed pub/sub.
+**Spring application events are not a durable message queue buffer by default**. If fan-out requires distributed load balancing across multiple processes and high throughput/retention, consider integrating a message broker or suitable architecture. Do not implicitly treat in-process fan-out as a distributed pub/sub system.
 
-## 14. Thứ tự, concurrency và tính đúng đắn
+## 14. Ordering, concurrency, and correctness
 
-Hai event liên tiếp của cùng một đơn:
+Two consecutive events for the same order:
 
 ~~~text
 OrderPlaced(orderId=O-100, eventId=E-1)
 OrderCancelled(orderId=O-100, eventId=E-2)
 ~~~
 
-Không nên giả định một consumer bất đồng bộ luôn hoàn tất `OrderPlaced` trước `OrderCancelled` chỉ vì publisher phát theo thứ tự đó. Thời gian xử lý, lỗi, retry và executor có thể khiến kết quả đến muộn hoặc đảo thứ tự.
+Do not assume an async consumer always finishes `OrderPlaced` before `OrderCancelled` just because the publisher emitted them in that order. Execution time, errors, retries, and executors can cause delayed or out-of-order outcomes.
 
-Một số chiến lược:
+Strategies:
 
-1. **Phân biệt ngữ nghĩa rõ:** `OrderPlaced`, `OrderCancelled` là sự thật khác nhau, không gom thành event `OrderChanged` mơ hồ.
-2. **Version theo aggregate nếu cần:** thêm `orderVersion` do orders quản lý để consumer phát hiện update cũ, nhưng version **không tự bảo đảm** hệ thống giao theo thứ tự.
-3. **Projection idempotent:** consumer so sánh phiên bản/trạng thái trước khi áp dụng thay đổi; tránh update ngược bởi event đến muộn.
-4. **Workflow có điều kiện:** nếu một bước chỉ được chạy sau bước khác hoàn tất, dùng trạng thái điều phối hoặc một event mới thể hiện bước tiền đề đã xảy ra.
-5. **Không dựa vào `@Order` để ép thứ tự hoàn thành của các listener bất đồng bộ.**
+1. **Keep semantics distinct:** `OrderPlaced` and `OrderCancelled` are separate facts; do not lump them into a vague `OrderChanged` event.
+2. **Per-aggregate versioning if needed:** add an `orderVersion` managed by `orders` so consumers detect stale updates, though versioning **does not automatically force** ordered delivery.
+3. **Idempotent projections:** consumers compare version/state before applying changes, avoiding backward overwrites from late events.
+4. **Conditional workflows:** if a step must run only after another finishes, use coordination state or a new event proving the prerequisite happened.
+5. **Do not rely on `@Order` to enforce completion order across async listeners.**
 
-### Fan-out song song hay tuần tự?
+### Parallel or sequential fan-out?
 
-`@ApplicationModuleListener` được thiết kế cho xử lý bất đồng bộ sau commit; việc nhiều handler chạy chồng lấp hay tuần tự phụ thuộc executor và cấu hình thực tế. **Fan-out chỉ nói về số consumer được giao event, không định nghĩa scheduling policy.**
+`@ApplicationModuleListener` is designed for asynchronous post-commit execution; whether handlers overlap or serialize depends on the executor and actual configuration. **Fan-out specifies how many consumers receive an event, not a scheduling policy.**
 
-Nếu một dự án muốn giới hạn sự đồng thời giữa các handler, cần thiết kế executor, transaction, lock hoặc consumer workflow riêng; không suy luận rằng mọi listener của Spring Modulith đều chạy trên thread riêng biệt cho mỗi event.
+If a project wants to cap concurrency across handlers, design executors, transactions, locks, or consumer workflows explicitly; do not assume every Spring Modulith listener executes on a dedicated thread per event.
 
-## 15. Khi fan-out không đủ: điều phối và phụ thuộc nghiệp vụ
+## 15. When fan-out is not enough: coordination and business dependencies
 
-Giả sử yêu cầu là:
+Suppose the requirement is:
 
-1. Đơn được tạo.
-2. Hệ thống phải thu thanh toán thành công.
-3. **Chỉ sau khi thanh toán thành công** mới phát lệnh giao hàng.
+1. The order is created.
+2. Payment must be captured successfully.
+3. **Only after payment succeeds** is a shipment command issued.
 
-Nếu cho `PaymentHandler` và `ShippingHandler` cùng nghe `OrderPlaced`, shipping có thể chạy trước khi payment hoàn tất. Đây là **sai mô hình nghiệp vụ** chứ không phải lỗi của Spring.
+If `PaymentHandler` and `ShippingHandler` both listen to `OrderPlaced`, shipping could execute before payment completes. That is a **flawed domain model**, not a Spring bug.
 
 ~~~mermaid
 flowchart LR
-    A["OrderPlaced"] --> P["payments<br/>Xử lý thanh toán"]
+    A["OrderPlaced"] --> P["payments<br/>Process payment"]
     P --> PC(("PaymentCaptured"))
-    PC --> S["shipping<br/>Chuẩn bị giao hàng"]
-    PC --> N["notifications<br/>Thông báo đã thanh toán"]
+    PC --> S["shipping<br/>Prepare shipment"]
+    PC --> N["notifications<br/>Notify payment received"]
 ~~~
 
-`PaymentCaptured` được phát bởi module sở hữu sự thật **đã thu tiền**. Fan-out vẫn có thể sử dụng ở bước sau: shipping và notifications cùng phản ứng khi thanh toán thành công. Nếu thanh toán thất bại, quy trình cần trạng thái hoặc sự kiện khác phù hợp.
+`PaymentCaptured` is emitted by the module owning the fact **payment has been captured**. Fan-out can still be used in the subsequent step: shipping and notifications both react when payment succeeds. If payment fails, the workflow needs other appropriate states or events.
 
-Phân biệt:
+Distinguish:
 
-- **Fan-out**: các phản ứng độc lập trước **cùng một sự thật**.
-- **Event chaining**: một handler xử lý xong nghiệp vụ, phát thêm **sự thật mới**.
-- **Orchestration/workflow**: một thành phần điều phối theo dõi trạng thái, thứ tự, lỗi, timeout và bù trừ.
-- **Distributed saga**: phối hợp quy trình phân tán qua nhiều bước với chính sách bù trừ; không tự được cung cấp chỉ bằng việc thêm listener.
+- **Fan-out**: independent reactions to **the same fact**.
+- **Event chaining**: a handler finishes its business logic and emits a **new fact**.
+- **Orchestration/workflow**: a coordinator tracks state, ordering, errors, timeouts, and compensation.
+- **Distributed saga**: coordinates a multi-step distributed process with compensation policies; not provided automatically just by adding listeners.
 
-Không dùng fan-out thay thế một workflow có điều kiện hoàn thành, cũng không lạm dụng event chaining để tạo vòng lặp sự kiện khó kiểm soát.
+Do not substitute fan-out for a workflow with completion preconditions, and do not abuse event chaining to create hard-to-control event loops.
 
-## 16. Test fan-out: publish một lần, kiểm tra từng handler
+## 16. Testing fan-out: publish once, verify each handler
 
-Kiểm thử tốt cần tách rõ các lớp xác minh.
+Good testing separates verification layers cleanly.
 
-### 16.1. Publisher có phát đúng một sự kiện không?
+### 16.1. Does the publisher emit exactly one event?
 
-Spring Modulith cung cấp `@ApplicationModuleTest` và `PublishedEvents` để quan sát những event đã công bố.
+Spring Modulith provides `@ApplicationModuleTest` and `PublishedEvents` to observe published events.
 
 ~~~java
 package com.acme.shop.orders;
@@ -614,7 +614,7 @@ class OrderEventsTest {
 
     @Test
     void publishesExactlyOneOrderPlaced(PublishedEvents published) {
-        // Fixture do dự án định nghĩa để tạo yêu cầu hợp lệ.
+        // Project-defined fixture to create a valid request.
         var request = TestOrders.validPlaceOrder();
         UUID orderId = orders.placeOrder(request);
 
@@ -625,39 +625,39 @@ class OrderEventsTest {
 }
 ~~~
 
-`TestOrders` là fixture minh họa cần được triển khai trong mã test. Kiểm thử này chỉ chứng minh **publisher đã công bố một `OrderPlaced` phù hợp**. Nó **không chứng minh** ba listener đã chạy hoặc đã hoàn tất.
+`TestOrders` is an illustrative fixture to implement in test code. This test proves only that **the publisher emitted a matching `OrderPlaced`**. It **does not prove** the three listeners ran or completed.
 
-### 16.2. Mỗi consumer xử lý đúng dữ liệu
+### 16.2. Each consumer handles data properly
 
-Ở module notifications, tạo test xác nhận `SendOrderConfirmation` gọi gateway đúng `orderId`. Tương tự, loyalty phải áp dụng đúng chính sách điểm; analytics phải ghi projection đúng thời điểm và số tiền. Có thể unit test logic nội bộ bằng mock/fixture, nhưng phải có integration test nếu muốn xác nhận annotation listener thật sự được đăng ký trong Spring context.
+In `notifications`, write tests confirming `SendOrderConfirmation` calls the gateway with the right `orderId`. Likewise, `loyalty` must apply the right point rules; `analytics` must record projections with the right timestamp and amount. Internal logic can be unit tested with mocks/fixtures, while integration tests are needed to confirm listener annotations actually register in the Spring context.
 
-Mỗi consumer nên được kiểm thử với **cùng loại event hợp đồng**, không cần biết implementation của consumer khác.
+Each consumer should be tested against the **same event contract type**, without needing to know other consumers' implementations.
 
-### 16.3. Integration test fan-out sau commit
+### 16.3. Post-commit fan-out integration testing
 
-Một kịch bản đầy đủ:
+A thorough scenario:
 
-1. Khởi chạy context có cả publisher và ba listener.
-2. Gọi `placeOrder` thực sự tạo transaction và commit.
-3. Chờ kết quả của **từng consumer** với điều kiện quan sát được, không dùng một `Thread.sleep` cố định.
-4. Xác nhận cả ba phản ứng phù hợp với một `eventId`.
-5. Tạo transaction rollback sau publish và xác nhận không có tác dụng phụ từ các listener sau commit.
+1. Boot a context containing both the publisher and all three listeners.
+2. Call `placeOrder` so a real transaction runs and commits.
+3. Await **each consumer's** outcome using observable conditions, rather than a fixed `Thread.sleep`.
+4. Verify all three reactions correspond to one `eventId`.
+5. Trigger a transaction rollback after publish and verify no side effects occur from post-commit listeners.
 
-Lưu ý test gắn `@Transactional` đôi khi bị framework tự rollback cuối test, khiến listener after-commit chưa có điều kiện chạy. Hãy điều khiển commit tường minh hoặc tổ chức test cho phép service nghiệp vụ tự quản lý transaction.
+Note that tests annotated with `@Transactional` are sometimes rolled back automatically by the framework at test end, preventing after-commit listeners from running. Control commits explicitly or structure the test so the business service manages its own transaction.
 
-### 16.4. Fault injection một nhánh
+### 16.4. Single-branch fault injection
 
-Cho listener loyalty ném exception trong khi notifications và analytics hoạt động bình thường. Kiểm tra:
+Make the `loyalty` listener throw an exception while `notifications` and `analytics` run normally. Verify:
 
-- Đơn hàng đã commit vẫn tồn tại.
-- Hai consumer còn lại hoàn tất.
-- Nếu registry/persistence đang bật, publication dành cho loyalty chưa hoàn tất được ghi nhận theo cơ chế thực tế.
-- Kích hoạt recovery cho nhánh lỗi và xác nhận sau đó hoàn tất.
-- Không nhân đôi email hoặc projection khi phát lại cùng event.
+- The committed order still exists.
+- The other two consumers complete.
+- If registry/persistence is enabled, the incomplete publication for `loyalty` is recorded per actual behavior.
+- Trigger recovery for the failing branch and verify it subsequently completes.
+- No duplicate emails or projections occur when replaying the same event.
 
-Đây là test quan trọng nhất để chứng minh fan-out đang xử lý **partial failure**, không chỉ minh họa happy path.
+This is the most important test to prove fan-out handles **partial failure**, rather than merely demonstrating the happy path.
 
-### 16.5. Kiểm tra ranh giới module
+### 16.5. Verifying module boundaries
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -672,32 +672,32 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm tra này giúp phát hiện module tiêu thụ phụ thuộc sai vào implementation của module phát hành. Nó không thay thế test transaction, recovery hoặc sự thành công của các side effect.
+This check detects consuming modules depending illegally on the publishing module's internals. It does not replace tests for transactions, recovery, or side-effect success.
 
-## 17. Observability phải chi tiết tới từng handler
+## 17. Observability must reach down to individual handlers
 
-Nếu chỉ ghi log:
+Logging only:
 
 ~~~text
 OrderPlaced published: E-101
 ~~~
 
-thì không thể biết notifications, loyalty hoặc analytics đã hoàn thành chưa. Fan-out cần **truy vết theo cặp `(eventId, consumer)`**.
+cannot tell whether notifications, loyalty, or analytics finished. Fan-out needs **tracing by `(eventId, consumer)` pair**.
 
-Một nhóm trường quan sát hữu ích:
+A useful set of observability fields:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `eventType`, `eventId` | Xác định sự kiện chung được fan-out. |
-| `orderId` | Liên kết với đối tượng nghiệp vụ. |
-| `publisherModule` | Tìm module chủ sở hữu sự thật. |
-| `consumerModule`, `listenerName` | Xác định nhánh đang chạy hoặc bị lỗi. |
-| `occurredAt`, `startedAt`, `completedAt` | Đo độ trễ từ sự kiện tới từng phản ứng. |
-| `attempt`, `errorType` | Tìm các nhánh retry liên tục. |
-| `publicationStatus` | Phân biệt completed/incomplete khi dùng registry. |
-| Executor queue/rejections | Xác định hiện tượng nghẽn ở tầng bất đồng bộ. |
+| `eventType`, `eventId` | Identifies the shared fanned-out event. |
+| `orderId` | Links to the business entity. |
+| `publisherModule` | Identifies the module owning the fact. |
+| `consumerModule`, `listenerName` | Identifies which branch is running or failing. |
+| `occurredAt`, `startedAt`, `completedAt` | Measures latency from event to each reaction. |
+| `attempt`, `errorType` | Spots persistently retrying branches. |
+| `publicationStatus` | Distinguishes completed/incomplete when using the registry. |
+| Executor queue/rejections | Identifies bottlenecks in the async layer. |
 
-Ví dụ log do **ứng dụng tự thiết kế**:
+Example **application-designed** log output:
 
 ~~~text
 event=OrderPlaced eventId=E-101 listener=notifications status=COMPLETED attempt=1
@@ -706,13 +706,13 @@ event=OrderPlaced eventId=E-101 listener=analytics     status=COMPLETED attempt=
 event=OrderPlaced eventId=E-101 listener=loyalty       status=COMPLETED attempt=2
 ~~~
 
-Đây không phải mẫu log mặc định Spring Modulith tự xuất. Cần cấu hình logging, metrics, tracing và giám sát publication theo từng consumer; tránh log toàn bộ payload có dữ liệu nhạy cảm.
+This is not a default log format automatically emitted by Spring Modulith. Configure per-consumer logging, metrics, tracing, and publication monitoring; avoid logging entire payloads containing sensitive data.
 
-Một dashboard vận hành tốt phân biệt **bao nhiêu event được phát**, **bao nhiêu publication đến từng listener**, **bao nhiêu hoàn tất**, **bao nhiêu đang retry** và **publication nào tồn đọng lâu**.
+A solid operational dashboard distinguishes **how many events were published**, **how many publications reached each listener**, **how many completed**, **how many are retrying**, and **which publications are stuck**.
 
-## 18. Sai lầm thường gặp khi thiết kế fan-out
+## 18. Common mistakes when designing fan-out
 
-### 18.1. Publisher gọi tất cả service rồi vẫn publish event
+### 18.1. Publisher calls every service and still publishes an event
 
 ~~~java
 notificationService.send(orderId);
@@ -720,9 +720,9 @@ loyaltyService.award(orderId);
 publisher.publishEvent(new OrderPlaced(...));
 ~~~
 
-Nếu đã có listener xử lý cùng các tác vụ, đoạn này có thể tạo side effect trùng và vẫn làm orders phụ thuộc trực tiếp vào consumer. Chỉ gọi trực tiếp khi có lý do nghiệp vụ cần đồng bộ rõ ràng, không kết hợp bừa với fan-out.
+If listeners already handle the same tasks, this can cause duplicate side effects while keeping `orders` directly coupled to consumers. Call directly only when there is a clear synchronous business reason, never mixing arbitrarily with fan-out.
 
-### 18.2. Một “GodListener” làm mọi thứ
+### 18.2. A single "GodListener" doing everything
 
 ~~~java
 @ApplicationModuleListener
@@ -733,95 +733,94 @@ void on(OrderPlaced event) {
 }
 ~~~
 
-Mọi lỗi và phụ thuộc bị gom vào một handler, làm mờ ownership giữa module. Nên tách handler tại module chịu trách nhiệm tác dụng phụ; nếu thật sự có chuỗi bước bắt buộc, tạo workflow có trạng thái.
+All failures and dependencies are lumped into one handler, blurring ownership across modules. Split handlers into the modules owning each side effect; if a mandatory sequence truly exists, build a stateful workflow.
 
-### 18.3. Tin rằng ba listener đều thành công vì publish thành công
+### 18.3. Assuming all three listeners succeeded because publish succeeded
 
-Với listener bất đồng bộ, publisher có thể đã trả lời khi các handler vẫn chạy hoặc lỗi. Phải quan sát kết quả ở consumer và publication registry nếu dùng.
+With asynchronous listeners, the publisher can return while handlers are still running or failing. Observe outcomes at consumers and the publication registry when used.
 
-### 18.4. Dùng một khóa dedup chung cho mọi consumer
+### 18.4. Sharing one deduplication key across all consumers
 
-Nếu notifications ghi `processed(eventId)` vào bảng chung, rồi loyalty thấy event đã xử lý và bỏ qua, fan-out không còn đúng nghĩa. Khóa phải phân biệt **consumer và sự kiện**, hoặc từng consumer có kho dấu vết xử lý riêng.
+If notifications inserts `processed(eventId)` into a shared table, and loyalty sees the event as already handled and skips it, fan-out breaks down. Keys must distinguish **consumer and event**, or each consumer should maintain its own processed-event store.
 
-### 18.5. Dựa vào thứ tự đăng ký để tạo quan hệ phụ thuộc
+### 18.5. Relying on registration order to express dependencies
 
-Không nên dùng `@Order` để yêu cầu loyalty đợi notifications hoàn tất khi các handler chạy async. Mô hình nghiệp vụ phải thể hiện sự phụ thuộc bằng trạng thái hoặc event mới.
+Do not use `@Order` to make loyalty wait for notifications to complete when handlers run asynchronously. Domain models must express dependencies through state or follow-up events.
 
-### 18.6. Không bảo vệ tác dụng phụ khỏi retry
+### 18.6. Failing to protect side effects from retries
 
-Một publication có thể được replay khi listener đã gửi email nhưng chưa được ghi nhận hoàn tất. Cần idempotency và chính sách phục hồi, không suy ra exactly-once chỉ từ annotation.
+A publication can be replayed when a listener already sent an email but did not finish recording completion. Idempotency and recovery policies are required; never infer exactly-once from annotations alone.
 
-### 18.7. Truyền entity sống giữa các handler
+### 18.7. Passing live entities between handlers
 
-Nếu `OrderPlaced` mang `OrderEntity` mutable, các handler bất đồng bộ có thể gặp lazy loading, dữ liệu thay đổi hoặc phụ thuộc sai package. Dùng record/snapshot bất biến hoặc ID cùng API truy vấn công khai khi phù hợp.
+If `OrderPlaced` carries a mutable `OrderEntity`, async handlers can encounter lazy-loading errors, mutated state, or illegal package dependencies. Use immutable records/snapshots, or IDs paired with public query APIs when appropriate.
 
-### 18.8. Nhầm application event với broker fan-out
+### 18.8. Confusing application events with broker fan-out
 
-Spring in-process event không mặc nhiên có consumer groups, durable topics, partition ordering hoặc replay từ broker. Những đặc tính đó cần tích hợp và cấu hình riêng.
+Spring in-process events do not automatically provide consumer groups, durable topics, partition ordering, or broker replay. Those capabilities require dedicated integration and configuration.
 
-## 19. Quy trình thiết kế fan-out an toàn
+## 19. Safe fan-out design workflow
 
 ~~~mermaid
 flowchart TD
-    A["Có một sự thật nghiệp vụ"] --> B["Định nghĩa event contract tại module sở hữu"]
-    B --> C["Liệt kê consumer và tác vụ độc lập"]
-    C --> D{"Các tác vụ có cần thứ tự bắt buộc?"}
-    D -->|"Có"| E["Thiết kế workflow / event tiếp theo"]
-    D -->|"Không"| F["Đăng ký listener ở từng module"]
-    F --> G{"Tác vụ chỉ hợp lệ sau commit?"}
-    G -->|"Có"| H["@ApplicationModuleListener hoặc transactional listener"]
-    G -->|"Không"| I["Cân nhắc @EventListener và tác động transaction"]
-    H --> J["Thiết kế idempotency riêng từng consumer"]
+    A["A business fact occurs"] --> B["Define event contract in owning module"]
+    B --> C["List independent consumers and tasks"]
+    C --> D{"Do tasks require mandatory ordering?"}
+    D -->|"Yes"| E["Design workflow / follow-up event"]
+    D -->|"No"| F["Register listeners in each module"]
+    F --> G{"Are tasks valid only after commit?"}
+    G -->|"Yes"| H["@ApplicationModuleListener or transactional listener"]
+    G -->|"No"| I["Consider @EventListener and transaction impact"]
+    H --> J["Design per-consumer idempotency"]
     I --> J
-    J --> K{"Cần khôi phục publication sau lỗi?"}
-    K -->|"Có"| L["Cấu hình registry, persistence, recovery"]
-    K -->|"Không"| M["Xác định giới hạn mất tác vụ có thể chấp nhận"]
-    L --> N["Test rollback, partial failure, retry và metrics"]
+    J --> K{"Need publication recovery after errors?"}
+    K -->|"Yes"| L["Configure registry, persistence, recovery"]
+    K -->|"No"| M["Define acceptable task-loss bounds"]
+    L --> N["Test rollback, partial failure, retry, and metrics"]
     M --> N
     E --> N
 ~~~
 
-Đây là cách ra quyết định, không phải quy tắc cứ có event là phải có nhiều listener. Nếu chỉ một consumer cần phản ứng thì vẫn có thể dùng event để giảm phụ thuộc; nếu nhiệm vụ cần kết quả đồng bộ tức thì, event fan-out bất đồng bộ có thể không phù hợp.
+This is a decision aid, not a rule saying every event must have multiple listeners. If only one consumer needs to react, events can still reduce coupling; if a task needs an immediate synchronous result, async event fan-out may not fit.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Acceptance criterion |
 | --- | --- |
-| Event có mô tả đúng sự thật nghiệp vụ? | `OrderPlaced` chỉ phát khi orders xác nhận thao tác tạo đơn. |
-| Ai sở hữu event? | Publisher module công khai contract qua API/named interface. |
-| Ai sở hữu từng handler? | Module tương ứng sở hữu xử lý và dữ liệu của mình. |
-| Mỗi handler có là Spring bean? | Bean được scan/`@Bean`, method annotation và kiểu tham số phù hợp. |
-| Các tác vụ có thật sự độc lập? | Không dựa vào thứ tự hoàn thành giữa listener bất đồng bộ. |
-| Transaction hợp lệ? | Listener sau commit chỉ chạy khi publisher commit, không chạy khi rollback. |
-| Event payload có bất biến và tối thiểu? | Không truyền JPA entity/secret hoặc dữ liệu không cần thiết. |
-| Có thể có partial failure? | Theo dõi trạng thái từng consumer và khôi phục riêng. |
-| Có cần persistent delivery? | Registry/storage/recovery đã được cấu hình và test phù hợp. |
-| Idempotency đúng phạm vi? | Khóa theo consumer + event hoặc theo tác vụ nghiệp vụ. |
-| Có kiểm soát tải? | Timeout, executor, backoff và observability. |
-| Test đầy đủ? | Publisher, từng consumer, commit/rollback, fault injection, replay, module boundaries. |
+| Does the event accurately describe a business fact? | `OrderPlaced` is emitted only when `orders` confirms order creation. |
+| Who owns the event? | The publishing module exposes the contract via API/named interface. |
+| Who owns each handler? | Each corresponding module owns its processing and data. |
+| Is each handler a Spring bean? | Bean is scanned/`@Bean`, with proper method annotation and parameter type. |
+| Are the tasks truly independent? | No reliance on completion order across async listeners. |
+| Are transactions valid? | Post-commit listeners run only when the publisher commits, never on rollback. |
+| Is the event payload immutable and minimal? | No JPA entities, secrets, or unnecessary data passed. |
+| Can partial failures happen? | Per-consumer status is tracked and recovered independently. |
+| Is persistent delivery required? | Registry/storage/recovery are configured and tested properly. |
+| Is idempotency properly scoped? | Keyed by consumer + event or business operation. |
+| Is load controlled? | Timeouts, executors, backoff, and observability are in place. |
+| Are tests comprehensive? | Publisher, each consumer, commit/rollback, fault injection, replay, module boundaries. |
 
-## 21. Bài thực hành: một event, ba nhánh xử lý
+## 21. Practice exercise: one event, three processing branches
 
-Xây dựng một ứng dụng Spring Modulith mô phỏng bán hàng, gồm `orders`, `notifications`, `loyalty`, `analytics`.
+Build a sample Spring Modulith e-commerce application containing `orders`, `notifications`, `loyalty`, and `analytics`.
 
-**Yêu cầu nghiệp vụ:** khi tạo đơn trị giá `550000 VND`, orders công bố một `OrderPlaced`. Notifications gửi một xác nhận, loyalty cộng điểm theo quy tắc riêng và analytics ghi giá trị đơn đã đặt.
+**Business requirement:** when creating an order worth `550000 VND`, `orders` publishes one `OrderPlaced`. Notifications sends one confirmation, loyalty awards points by its own rules, and analytics records placed order value.
 
-Thực hiện theo các bước:
+Follow these steps:
 
-1. Tạo record `OrderPlaced(eventId, orderId, customerId, totalAmount, currencyCode, occurredAt)` bất biến tại module `orders`.
-2. Dùng `@NamedInterface("events")` công khai contract; giới hạn các consumer phụ thuộc vào `orders::events`.
-3. Từ `OrderService.placeOrder`, lưu đơn trong transaction rồi gọi `publishEvent` **một lần**.
-4. Viết ba `@ApplicationModuleListener` ở ba module khác nhau, mỗi handler chỉ phụ trách tác vụ của module mình.
-5. Kiểm thử publisher tạo đúng một event; test riêng nội dung và dữ liệu mỗi consumer.
-6. Xác nhận ba handler sau commit không xử lý nếu transaction tạo đơn rollback.
-7. Giả lập loyalty bị lỗi trong khi notifications và analytics thành công; quan sát trạng thái riêng của mỗi consumer.
-8. Với Event Publication Registry có persistence/recovery phù hợp, khôi phục publication loyalty chưa hoàn tất.
-9. Phát lại cùng `eventId`; xác nhận mỗi consumer vẫn chỉ tạo một tác dụng phụ nghiệp vụ.
-10. Theo dõi `eventId`, `listenerName`, thời gian xử lý, số lượt thử và publication còn tồn.
+1. Create an immutable `OrderPlaced(eventId, orderId, customerId, totalAmount, currencyCode, occurredAt)` record in the `orders` module.
+2. Use `@NamedInterface("events")` to expose the contract; restrict consumers to depend on `orders::events`.
+3. In `OrderService.placeOrder`, save the order within a transaction and call `publishEvent` **once**.
+4. Write three `@ApplicationModuleListener` methods across the three modules, each handling only its own module's task.
+5. Test that the publisher emits exactly one event; test each consumer's logic and data independently.
+6. Verify the three post-commit handlers do not execute when the order-creation transaction rolls back.
+7. Simulate `loyalty` failing while `notifications` and `analytics` succeed; observe each consumer's separate status.
+8. With a properly configured persistent/recoverable Event Publication Registry, recover the incomplete `loyalty` publication.
+9. Replay the same `eventId`; verify each consumer still produces only one business side effect.
+10. Track `eventId`, `listenerName`, processing duration, attempt count, and remaining incomplete publications.
 
-**Bài tập mở rộng:** thay đổi yêu cầu để **chỉ cộng điểm sau khi thanh toán thành công**. Không cho loyalty và payment cùng nghe `OrderPlaced` rồi dùng `@Order`; hãy định nghĩa sự thật `PaymentCaptured` do payments công bố và để loyalty nghe event này. Giải thích vì sao đây là sự thay đổi mô hình nghiệp vụ, không chỉ thay đổi cấu hình thread.
+**Extension exercise:** change the requirement so **points are awarded only after successful payment**. Do not make loyalty and payment both listen to `OrderPlaced` and use `@Order`; instead, define a `PaymentCaptured` fact published by `payments` and have loyalty listen to it. Explain why this is a domain-model change rather than merely a thread-configuration change.
 
-**Tự kiểm tra:** Fan-out khác queue có competing consumers như thế nào? Tại sao một event cần trạng thái xử lý riêng theo listener? Vì sao `@ApplicationModuleListener` không đồng nghĩa exactly-once? Một consumer lỗi có bắt buộc kéo các consumer khác rollback không? Nếu thêm subscriber mới sau khi event đã phát, có tự nhận lịch sử event cũ không?
+**Self-check:** How does fan-out differ from a queue with competing consumers? Why does one event need separate per-listener processing state? Why does `@ApplicationModuleListener` not imply exactly-once? Must one failing consumer force other consumers to roll back? If a new subscriber is added after events were already emitted, does it automatically receive historical events?
 
-**Ghi nhớ:** Fan-out event trong Spring Modulith cho phép **một sự thật nghiệp vụ được nhiều module phản ứng độc lập**. Publisher chỉ biết hợp đồng event; mỗi consumer sở hữu handler, transaction và tác dụng phụ của mình. Khi áp dụng xử lý sau commit, hãy quản lý partial failure, Event Publication Registry khi cần lưu publication, retry có kiểm soát, idempotency riêng từng consumer, kiểm thử tình huống lỗi và observability theo từng nhánh. Fan-out giúp giảm phụ thuộc, nhưng không thay thế việc điều phối workflow khi nghiệp vụ cần thứ tự hoặc kết quả bắt buộc.
-
+**Remember:** Fan-out events in Spring Modulith allow **one business fact to trigger independent reactions across multiple modules**. The publisher knows only the event contract; each consumer owns its handler, transaction, and side effects. When applying post-commit processing, manage partial failures, use the Event Publication Registry when publication persistence is needed, enforce bounded retries, implement per-consumer idempotency, test failure scenarios, and maintain per-branch observability. Fan-out reduces coupling, yet it never replaces workflow orchestration when the domain requires ordering or mandatory outcomes.

@@ -1,33 +1,33 @@
-# Quản lý người dùng bằng ODM và LDAP Repository
+# User Management with ODM and LDAP Repository
 
-## 1. Mục tiêu và tình huống thực hành
+## 1. Objectives and Practice Scenario
 
-Trong **Spring Data LDAP**, ứng dụng Java có thể quản lý các entry trong một dịch vụ thư mục LDAP qua interface repository và **Object-Directory Mapping (ODM)**. Người học không cần viết từng thao tác JNDI để đọc/ghi thuộc tính, nhưng vẫn phải hiểu **DN**, `objectClass`, schema, query, CRUD, bảo mật và giới hạn của directory.
+In **Spring Data LDAP**, a Java application can manage entries in an LDAP directory service through repository interfaces and **Object-Directory Mapping (ODM)**. Developers do not need to write low-level JNDI operations to read and write attributes, yet they still must understand **DNs**, `objectClass`, schemas, queries, CRUD, security, and directory limitations.
 
-Bài thực hành này xây một API nội bộ để tạo, tra cứu, cập nhật email và xóa người dùng bằng **Spring Boot + Spring Data LDAP + LDAP Repository**. Dữ liệu được lưu trong nhánh `ou=people` của một directory **dành riêng cho thử nghiệm**.
+This lab builds an internal API to create, look up, update email, and delete users using **Spring Boot + Spring Data LDAP + LDAP Repository**. Data is stored under the `ou=people` branch of a **dedicated test directory**.
 
-Khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-1. Chuẩn bị LDAP server có base DN và nhánh chứa người dùng.
-2. Kích hoạt repository và thiết lập `ContextSource`/`LdapTemplate` qua cấu hình Spring Boot.
-3. Ánh xạ entry `inetOrgPerson` vào entity Java bằng `@Entry`, `@Id`, `@DnAttribute` và `@Attribute`.
-4. Viết repository method `findByUid`, `findBySurname` và dùng `save`/`delete`.
-5. Xây REST API có validate đầu vào, phân biệt lỗi not found, conflict và service unavailable.
-6. Kiểm thử CRUD trên directory thật, xác minh DN, thuộc tính LDAP và an toàn filter.
+1. Prepare an LDAP server with a base DN and a user branch.
+2. Enable repositories and configure `ContextSource`/`LdapTemplate` via Spring Boot configuration.
+3. Map an `inetOrgPerson` entry to a Java entity using `@Entry`, `@Id`, `@DnAttribute`, and `@Attribute`.
+4. Write repository methods `findByUid` and `findBySurname`, and use `save`/`delete`.
+5. Build a REST API with input validation and distinct handling for not found, conflict, and service unavailable errors.
+6. Test CRUD operations against a real directory, verifying DNs, LDAP attributes, and filter safety.
 
-### Cây LDAP mục tiêu
+### Target LDAP Tree
 
 ```text
-dc=example,dc=org                      <- base DN trong cấu hình Spring
-└── ou=people                           <- nhánh người dùng
+dc=example,dc=org                      <- base DN in Spring configuration
+└── ou=people                           <- users branch
     ├── uid=linh
     └── uid=an
 
-DN đầy đủ của Linh:
+Linh's full DN:
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-Entry minh họa:
+Illustrative entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -41,9 +41,9 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-`uid=linh` là RDN (*Relative Distinguished Name*) của entry; `ou=people` là DN nhánh. `cn` và `sn` là các thuộc tính bắt buộc của `person`. `objectClass` phải hợp lệ với schema mà directory server đang sử dụng; không thể tùy tiện thêm một attribute Java rồi kỳ vọng server chấp nhận.
+`uid=linh` is the entry's RDN (*Relative Distinguished Name*); `ou=people` is the branch DN. `cn` and `sn` are mandatory attributes of `person`. `objectClass` values must be valid for the schema used by the directory server; you cannot arbitrarily add a Java attribute and expect the server to accept it.
 
-## 2. Kiến trúc và project minh họa
+## 2. Architecture and Sample Project
 
 ```text
 HTTP client
@@ -52,7 +52,7 @@ HTTP client
 DirectoryPersonController     -- request, validation, HTTP status
     |
     v
-DirectoryPersonService        -- nghiệp vụ tạo/đọc/sửa/xóa
+DirectoryPersonService        -- create/read/update/delete business logic
     |
     v
 DirectoryPersonRepository     -- LdapRepository<DirectoryPerson>
@@ -64,7 +64,7 @@ Spring Data LDAP ODM          -- @Entry / @Id / @Attribute
 LdapTemplate -> ContextSource -> LDAP/LDAPS directory
 ```
 
-Lựa chọn cho bài lab: **Java 17**, **Maven**, **Spring Boot 3.5.0** và OpenLDAP test. Các ví dụ code đặt trong package `com.example.directory`:
+Stack choices for this lab: **Java 17**, **Maven**, **Spring Boot 3.5.0**, and a test OpenLDAP instance. Code examples reside in package `com.example.directory`:
 
 ```text
 ldap-users-lab/
@@ -86,19 +86,19 @@ ldap-users-lab/
     └── DirectoryPersonIntegrationTest.java
 ```
 
-Đây là **cấu trúc project để người học tự tạo**. Tài liệu này chỉ mô tả bài thực hành, không tự tạo các file Java hay tài nguyên khác trong module bài học.
+This is a **project structure for you to create yourself**. This document only describes the lab and does not create Java files or other resources in the lesson module.
 
-## 3. Chuẩn bị LDAP test
+## 3. Preparing the Test LDAP Server
 
-Sử dụng một OpenLDAP dành riêng cho lab; nếu có Docker, có thể khởi động container mẫu như sau (PowerShell):
+Use an OpenLDAP instance dedicated to the lab; if Docker is available, you can start a sample container as follows (PowerShell):
 
 ```powershell
 docker run -d --name ldap-practice -p 127.0.0.1:1389:389 -e LDAP_ORGANISATION="Example Org" -e LDAP_DOMAIN="example.org" -e LDAP_ADMIN_PASSWORD="lab-only-secret" osixia/openldap:1.5.0
 ```
 
-Container mẫu thiết lập base `dc=example,dc=org`, admin bind DN `cn=admin,dc=example,dc=org`. Đây là LDAP **không mã hóa trên localhost**, chỉ dùng để học. Trong sản phẩm thật, sử dụng **LDAPS hoặc StartTLS**, xác thực chứng chỉ, quản lý secret an toàn và tài khoản có quyền tối thiểu.
+The sample container configures base `dc=example,dc=org` and admin bind DN `cn=admin,dc=example,dc=org`. This is **unencrypted LDAP on localhost** for learning only. In production, use **LDAPS or StartTLS**, verify certificates, manage secrets securely, and use a least-privilege account.
 
-Tạo file `people.ldif`:
+Create `people.ldif`:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
@@ -107,24 +107,24 @@ objectClass: organizationalUnit
 ou: people
 ```
 
-Sau khi server khởi động, nạp OU:
+Once the server is up, load the OU:
 
 ```powershell
 docker cp people.ldif ldap-practice:/tmp/people.ldif
 docker exec ldap-practice ldapadd -x -H ldap://127.0.0.1:389 -D "cn=admin,dc=example,dc=org" -w lab-only-secret -f /tmp/people.ldif
 ```
 
-Nếu OU đã có, không nạp lại; lỗi trùng DN không đồng nghĩa directory hỏng. Kiểm tra nhánh:
+If the OU already exists, do not load it again; a duplicate DN error does not mean the directory is broken. Verify the branch:
 
 ```powershell
 docker exec ldap-practice ldapsearch -x -H ldap://127.0.0.1:389 -D "cn=admin,dc=example,dc=org" -w lab-only-secret -b "ou=people,dc=example,dc=org" "(objectClass=*)" dn
 ```
 
-Nếu không dùng Docker, cần cung cấp một LDAP server test có `dc=example,dc=org`, `ou=people`, tài khoản bind và quyền tạo/đọc/sửa/xóa entry thử nghiệm tương ứng.
+If you are not using Docker, provide a test LDAP server with `dc=example,dc=org`, `ou=people`, a bind account, and permissions to create, read, update, and delete test entries.
 
-## 4. Cài dependency và cấu hình Spring Boot
+## 4. Installing Dependencies and Configuring Spring Boot
 
-### 4.1. Tạo pom.xml
+### 4.1. Creating pom.xml
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -179,9 +179,9 @@ Nếu không dùng Docker, cần cung cấp một LDAP server test có `dc=examp
 </project>
 ```
 
-`spring-boot-starter-data-ldap` cung cấp repository và ODM Spring LDAP; không cần JPA để lưu người dùng trong directory. Để các phiên bản Spring Data và Spring LDAP tương thích, dùng dependency management của Spring Boot thay vì khai báo phiên bản cho từng thư viện.
+`spring-boot-starter-data-ldap` provides Spring Data LDAP repositories and Spring LDAP ODM; JPA is not needed to store users in the directory. To keep Spring Data and Spring LDAP versions compatible, rely on Spring Boot's dependency management rather than declaring individual library versions.
 
-### 4.2. Cấu hình application.yml
+### 4.2. Configuring application.yml
 
 ```yaml
 server:
@@ -195,18 +195,18 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Đặt biến môi trường trước khi chạy ứng dụng trên PowerShell:
+Set the environment variable before running the application in PowerShell:
 
 ```powershell
 $env:LDAP_BIND_PASSWORD = "lab-only-secret"
 mvn spring-boot:run
 ```
 
-Mật khẩu trên chỉ dành cho container lab. Trong ứng dụng thật, không đặt mật khẩu vào source, Git, log hoặc response HTTP. `spring.ldap.base` là DN gốc của kết nối, **khác** với Java package được quét bởi `@EnableLdapRepositories`.
+The password above is for the lab container only. In real applications, never place passwords in source code, Git, logs, or HTTP responses. `spring.ldap.base` is the connection's root DN, which is **different** from the Java package scanned by `@EnableLdapRepositories`.
 
-### 4.3. Main class và cấu hình repository
+### 4.3. Main Class and Repository Configuration
 
-Tạo `DirectoryApplication.java`:
+Create `DirectoryApplication.java`:
 
 ```java
 package com.example.directory;
@@ -222,7 +222,7 @@ public class DirectoryApplication {
 }
 ```
 
-Spring Boot có thể tự cấu hình LDAP repositories khi dependency và package phù hợp. Để thực hành rõ cơ chế quét, tạo `config/DirectoryRepositoryConfig.java`:
+Spring Boot can auto-configure LDAP repositories when the dependencies and packages match. To make the scanning mechanism explicit for this lab, create `config/DirectoryRepositoryConfig.java`:
 
 ```java
 package com.example.directory.config;
@@ -239,11 +239,11 @@ public class DirectoryRepositoryConfig {
 }
 ```
 
-`basePackageClasses` lấy package của interface được nêu làm gốc quét; Spring Data đăng ký implementation repository tại runtime. Nếu hệ thống đã có nhiều cấu hình `@EnableLdapRepositories` thì tránh phạm vi quét chồng nhau. `@EnableLdapRepositories` **không tự tạo tài khoản LDAP hoặc nhánh OU**.
+`basePackageClasses` uses the package of the specified interface as the scan root; Spring Data registers repository implementations at runtime. If your system already has multiple `@EnableLdapRepositories` configurations, avoid overlapping scan scopes. `@EnableLdapRepositories` **does not create LDAP accounts or OU branches automatically**.
 
-## 5. Tạo entity ODM
+## 5. Creating the ODM Entity
 
-Tạo `domain/DirectoryPerson.java`:
+Create `domain/DirectoryPerson.java`:
 
 ```java
 package com.example.directory.domain;
@@ -292,21 +292,21 @@ public class DirectoryPerson {
 }
 ```
 
-| Annotation | Chức năng | Ghi nhớ |
+| Annotation | Function | Notes |
 | --- | --- | --- |
-| `@Entry(base="ou=people", objectClasses=...)` | Khai báo vùng entry và các object class. | `ou=people` tương đối với base `dc=example,dc=org`. |
-| `@Id` | Đánh dấu DN của entry. | Import `org.springframework.ldap.odm.annotations.Id`; kiểu bắt buộc là `javax.naming.Name`. |
-| `@DnAttribute(value="uid", index=0)` | Dùng UID làm RDN khi tạo/tính DN. | Với một RDN và base OU, `index=0` chỉ đúng thành phần `uid`. |
-| `@Attribute(name="uid")` | Ánh xạ giá trị attribute `uid`. | `@DnAttribute` vẫn có thể đi cùng attribute mapping. |
-| `@Attribute(name="cn")` | Ánh xạ `commonName` tới `cn`. | `cn` là attribute bắt buộc theo `person`. |
-| `@Attribute(name="sn")` | Ánh xạ `surname` tới `sn`. | `sn` cũng là attribute bắt buộc. |
-| `@Attribute(name="mail")` | Ánh xạ `email` tới `mail`. | Phụ thuộc schema và chính sách máy chủ. |
+| `@Entry(base="ou=people", objectClasses=...)` | Declares the entry subtree and object classes. | `ou=people` is relative to base `dc=example,dc=org`. |
+| `@Id` | Marks the entry's DN. | Import `org.springframework.ldap.odm.annotations.Id`; the required type is `javax.naming.Name`. |
+| `@DnAttribute(value="uid", index=0)` | Uses UID as the RDN when creating/computing the DN. | With a single RDN and base OU, `index=0` points directly to the `uid` component. |
+| `@Attribute(name="uid")` | Maps the `uid` attribute value. | `@DnAttribute` can still be paired with attribute mapping. |
+| `@Attribute(name="cn")` | Maps `commonName` to `cn`. | `cn` is a required attribute per `person`. |
+| `@Attribute(name="sn")` | Maps `surname` to `sn`. | `sn` is also a required attribute. |
+| `@Attribute(name="mail")` | Maps `email` to `mail`. | Depends on server schema and policy. |
 
-Khi `uid="linh"`, ODM có thể tính DN tương đối `uid=linh,ou=people` nhờ `@DnAttribute(index=0)` và `@Entry.base`; thêm base kết nối thành `uid=linh,ou=people,dc=example,dc=org`. Việc đổi UID là thao tác **đổi RDN/rename** có tác động tới DN; bài lab chỉ cập nhật email để không vô tình đổi định danh.
+When `uid="linh"`, ODM can compute the relative DN `uid=linh,ou=people` using `@DnAttribute(index=0)` and `@Entry.base`; prepending the connection base yields `uid=linh,ou=people,dc=example,dc=org`. Changing UID is an **RDN/rename operation** that affects the DN; this lab only updates email so identities are not accidentally renamed.
 
-## 6. Khai báo LDAP Repository
+## 6. Declaring the LDAP Repository
 
-Tạo `repository/DirectoryPersonRepository.java`:
+Create `repository/DirectoryPersonRepository.java`:
 
 ```java
 package com.example.directory.repository;
@@ -325,21 +325,21 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `LdapRepository<T>` nhận **một** tham số kiểu entity vì ID LDAP đã mặc định là `javax.naming.Name`; `LdapRepository<DirectoryPerson, Long>` là sai.
-- `findByUid` dựa trên tên field `uid` trong entity.
-- `findBySurname` dựa vào field Java `surname`, được map tới attribute LDAP `sn` qua `@Attribute`.
-- `save`, `findById`, `delete`, `deleteById` được kế thừa; các query thường được Spring Data sinh implementation, không phải tự viết DAO.
-- Với LDAP, repository không hỗ trợ đầy đủ phân trang/sắp xếp kiểu JPA. Muốn lọc dữ liệu lớn, cân nhắc `LdapTemplate`, search base và giới hạn tìm kiếm.
+- `LdapRepository<T>` takes **one** entity type parameter because the LDAP ID type defaults to `javax.naming.Name`; `LdapRepository<DirectoryPerson, Long>` is invalid.
+- `findByUid` is derived from the `uid` field in the entity.
+- `findBySurname` is derived from the Java field `surname`, which maps to the LDAP `sn` attribute via `@Attribute`.
+- `save`, `findById`, `delete`, and `deleteById` are inherited; Spring Data generates query implementations automatically without writing manual DAOs.
+- For LDAP, repositories do not provide full JPA-style pagination or sorting. To filter large datasets, consider `LdapTemplate`, search bases, and search limits.
 
-Derived query mã hóa giá trị tham số theo cơ chế framework; đừng ghép filter bằng chuỗi `"(uid=" + uid + ")"` từ input không tin cậy.
+Derived queries encode parameter values via the framework; never concatenate filters like `"(uid=" + uid + ")"` from untrusted input.
 
-## 7. DTO và validate
+## 7. DTOs and Validation
 
-Tách request/response khỏi entity LDAP để tránh đưa DN hay thuộc tính nội bộ vào mọi API response.
+Separate request/response types from the LDAP entity to avoid exposing DNs or internal attributes in every API response.
 
-Tạo `api/CreatePersonRequest.java`:
+Create `api/CreatePersonRequest.java`:
 
 ```java
 package com.example.directory.api;
@@ -360,9 +360,9 @@ public record CreatePersonRequest(
 ) {}
 ```
 
-Quy tắc UID bắt đầu bằng chữ thường, dài 3–32 ký tự, chỉ cho phép chữ thường/số/dấu chấm/gạch dưới/gạch ngang là **quy tắc bài lab**, không phải quy tắc chung của LDAP. Với dữ liệu DN phức tạp hơn, dùng `LdapNameBuilder` để escape thành phần RDN đúng cách.
+The rule that UIDs start with a lowercase letter, are 3–32 characters long, and only allow lowercase letters/digits/dots/underscores/hyphens is a **lab rule**, not a general LDAP restriction. For more complex DN values, use `LdapNameBuilder` to escape RDN components properly.
 
-Tạo `api/ChangeMailRequest.java`:
+Create `api/ChangeMailRequest.java`:
 
 ```java
 package com.example.directory.api;
@@ -376,7 +376,7 @@ public record ChangeMailRequest(
 ) {}
 ```
 
-Tạo `api/PersonResponse.java`:
+Create `api/PersonResponse.java`:
 
 ```java
 package com.example.directory.api;
@@ -397,9 +397,9 @@ public record PersonResponse(
 }
 ```
 
-## 8. Service thực hiện CRUD
+## 8. Service Implementing CRUD
 
-Tạo `service/DirectoryPersonService.java`:
+Create `service/DirectoryPersonService.java`:
 
 ```java
 package com.example.directory.service;
@@ -433,10 +433,10 @@ public class DirectoryPersonService {
         person.setEmail(request.email());
 
         try {
-            // DN được ODM tính từ @DnAttribute và @Entry.base.
+            // DN is computed by ODM from @DnAttribute and @Entry.base.
             return PersonResponse.from(repository.save(person));
         } catch (NameAlreadyBoundException ex) {
-            // Hai request song song có thể cùng vượt qua bước kiểm tra.
+            // Two concurrent requests may both pass the check.
             throw new UserAlreadyExists(request.uid(), ex);
         }
     }
@@ -468,28 +468,28 @@ public class DirectoryPersonService {
 
     public static class UserNotFound extends RuntimeException {
         public UserNotFound(String uid) {
-            super("Không tìm thấy UID: " + uid);
+            super("UID not found: " + uid);
         }
     }
 
     public static class UserAlreadyExists extends RuntimeException {
         public UserAlreadyExists(String uid) {
-            super("UID đã tồn tại: " + uid);
+            super("UID already exists: " + uid);
         }
         public UserAlreadyExists(String uid, Throwable cause) {
-            super("UID đã tồn tại: " + uid, cause);
+            super("UID already exists: " + uid, cause);
         }
     }
 }
 ```
 
-Tạo mới: validate DTO → kiểm tra sơ bộ UID → tạo entity → `repository.save`. Kiểm tra `findByUid` trước không thay thế bảo đảm duy nhất DN của LDAP server; vì hai request cùng lúc có thể vượt qua bước này, cần xử lý lỗi trùng DN từ server.
+Create: validate DTO → perform preliminary UID check → build entity → `repository.save`. Checking `findByUid` beforehand does not replace DN uniqueness enforcement by the LDAP server; since two concurrent requests can pass this check, handle duplicate DN errors from the server.
 
-Cập nhật: lấy entity hiện hữu → thay đổi `mail` → `save`. Xóa: lấy entity → `delete`. Nếu không tìm thấy UID, trả lỗi nghiệp vụ. Riêng tìm theo surname trả danh sách rỗng khi không có kết quả; đây không phải lỗi kết nối.
+Update: load existing entity → modify `mail` → `save`. Delete: load entity → `delete`. If the UID is not found, raise a domain exception. Searching by surname returns an empty list when nothing matches; that is not a connection failure.
 
-## 9. Controller và xử lý HTTP status
+## 9. Controller and HTTP Status Handling
 
-Tạo `api/DirectoryPersonController.java`:
+Create `api/DirectoryPersonController.java`:
 
 ```java
 package com.example.directory.api;
@@ -544,7 +544,7 @@ public class DirectoryPersonController {
 }
 ```
 
-Tạo `api/DirectoryExceptionHandler.java`:
+Create `api/DirectoryExceptionHandler.java`:
 
 ```java
 package com.example.directory.api;
@@ -578,7 +578,7 @@ public class DirectoryExceptionHandler {
     })
     public ResponseEntity<ProblemDetail> unavailable(Exception ex) {
         return result(HttpStatus.SERVICE_UNAVAILABLE,
-            "Dịch vụ LDAP tạm thời không sẵn sàng");
+            "LDAP service is temporarily unavailable");
     }
 
     private ResponseEntity<ProblemDetail> result(
@@ -589,13 +589,13 @@ public class DirectoryExceptionHandler {
 }
 ```
 
-Spring MVC kết hợp Bean Validation thường trả `400 Bad Request` khi `@Valid` thất bại. Các handler trên chỉ xử lý các tình huống được chỉ định; hệ thống production cần phân loại thêm lỗi quyền, schema, authentication, mapping và logging phù hợp. Đặc biệt, bind thất bại của **tài khoản dịch vụ** không mặc nhiên tương đương với HTTP `401` của người dùng cuối.
+Spring MVC combined with Bean Validation typically returns `400 Bad Request` when `@Valid` fails. The handlers above cover only the specified cases; production systems should additionally categorize permission, schema, authentication, mapping, and logging errors appropriately. In particular, a bind failure on the **service account** does not automatically correspond to an HTTP `401` for the end user.
 
-## 10. Thực hiện các lời gọi CRUD
+## 10. Executing CRUD Requests
 
-Khởi động container, tạo `ou=people`, đặt `LDAP_BIND_PASSWORD` và chạy `mvn spring-boot:run`. Dùng PowerShell để thao tác HTTP.
+Start the container, create `ou=people`, set `LDAP_BIND_PASSWORD`, and run `mvn spring-boot:run`. Use PowerShell to make HTTP requests.
 
-### 10.1. Tạo người dùng
+### 10.1. Creating a User
 
 ```powershell
 $body = @{
@@ -608,45 +608,45 @@ $body = @{
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/directory/users" -ContentType "application/json" -Body $body
 ```
 
-Kỳ vọng: HTTP `201` và response DTO chứa bốn field. LDAP server có entry `uid=linh,ou=people,dc=example,dc=org`.
+Expected: HTTP `201` and a response DTO with four fields. The LDAP server holds the entry `uid=linh,ou=people,dc=example,dc=org`.
 
-### 10.2. Lấy một người dùng và tìm theo họ
+### 10.2. Getting a User and Searching by Surname
 
 ```powershell
 Invoke-RestMethod "http://localhost:8080/api/directory/users/linh"
 Invoke-RestMethod "http://localhost:8080/api/directory/users?surname=Nguyen"
 ```
 
-Kỳ vọng: GET theo UID trả một DTO; tìm surname trả danh sách, trong đó có Linh. `surname=KhongTonTai` trả danh sách rỗng. GET UID không tồn tại trả `404`.
+Expected: GET by UID returns one DTO; searching by surname returns a list including Linh. `surname=KhongTonTai` returns an empty list. GET for a nonexistent UID returns `404`.
 
-### 10.3. Thay đổi email
+### 10.3. Updating Email
 
 ```powershell
 $newMail = @{ email = "linh.new@example.org" } | ConvertTo-Json
 Invoke-RestMethod -Method Patch -Uri "http://localhost:8080/api/directory/users/linh/email" -ContentType "application/json" -Body $newMail
 ```
 
-Kỳ vọng: trường `mail` đổi thành `linh.new@example.org`; UID và DN không đổi.
+Expected: the `mail` field changes to `linh.new@example.org`; UID and DN remain unchanged.
 
-### 10.4. Xóa entry
+### 10.4. Deleting an Entry
 
 ```powershell
 Invoke-WebRequest -Method Delete -Uri "http://localhost:8080/api/directory/users/linh"
 ```
 
-Kỳ vọng: HTTP `204 No Content`. Đọc lại UID này nhận `404`. Nếu thử tạo cùng UID lần nữa sau khi xóa thành công, server có thể cho phép tạo mới.
+Expected: HTTP `204 No Content`. Reading this UID again returns `404`. If you try creating the same UID again after successful deletion, the server will allow creating a new entry.
 
-### 10.5. Kiểm tra trực tiếp dữ liệu trong directory
+### 10.5. Inspecting Data Directly in the Directory
 
 ```powershell
 docker exec ldap-practice ldapsearch -x -H ldap://127.0.0.1:389 -D "cn=admin,dc=example,dc=org" -w lab-only-secret -b "ou=people,dc=example,dc=org" "(uid=linh)" dn uid cn sn mail objectClass
 ```
 
-Chạy `ldapsearch` sau tạo, sửa và xóa để thấy dữ liệu thực tế trên server. API trả JSON thành công không đủ chứng minh entry đã được ghi đúng: cần đối chiếu DN và attributes từ directory.
+Run `ldapsearch` after creating, updating, and deleting to see the actual server state. A successful JSON API response alone is not enough to prove the entry was written properly: cross-check the DN and attributes in the directory.
 
-## 11. Integration test với directory thử nghiệm
+## 11. Integration Testing with a Test Directory
 
-Tạo `src/test/java/com/example/directory/DirectoryPersonIntegrationTest.java`:
+Create `src/test/java/com/example/directory/DirectoryPersonIntegrationTest.java`:
 
 ```java
 package com.example.directory;
@@ -709,39 +709,39 @@ class DirectoryPersonIntegrationTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```powershell
 mvn test
 ```
 
-Test **cần kết nối LDAP server thử nghiệm đang chạy và OU đã được nạp**; nếu không, nó sẽ lỗi kết nối chứ không chứng minh sai về CRUD. Việc dùng UID ngẫu nhiên giúp tránh trùng dữ liệu giữa các lần chạy; `finally` cố gắng dọn entry nếu test dừng sớm. Nếu LDAP mất kết nối khi cleanup, cần kiểm tra và dọn thủ công.
+The test **requires a running test LDAP server with the OU loaded**; otherwise it will fail with a connection error rather than proving anything wrong with CRUD. Using a random UID avoids data collisions across runs; `finally` attempts to clean up the entry if the test exits early. If LDAP disconnects during cleanup, check and clean up manually.
 
-### Các ca kiểm thử mở rộng
+### Extended Test Cases
 
-| Ca | Thao tác | Kỳ vọng |
+| Case | Action | Expected |
 | --- | --- | --- |
-| UID trùng | POST hai lần cùng UID. | Lần sau báo `409 Conflict`, không ghi đè. |
-| UID không tồn tại | GET một UID chưa tạo. | `404 Not Found`. |
-| Tìm kiếm không có kết quả | `surname=KhongCo`. | Danh sách `[]`, không phải lỗi kết nối. |
-| Dữ liệu đầu vào sai | UID chứa ký tự cấm hoặc email sai định dạng. | HTTP `400`, không ghi vào LDAP. |
-| Thiếu thuộc tính schema bắt buộc | Tạo `inetOrgPerson` không có `sn` qua client thử nghiệm. | Server báo lỗi schema; không tạo entry. |
-| ACL chỉ đọc | Dùng tài khoản LDAP chỉ được đọc. | Query thành công, ghi/xóa bị từ chối. |
-| LDAP mất kết nối | Dừng container trong môi trường test. | Lỗi dịch vụ, không trả danh sách rỗng giả. |
-| Ký tự đặc biệt trong filter | Input chứa `*`, `(`, `)` hoặc dấu gạch chéo ngược. | Filter xử lý input như giá trị dữ liệu, không tạo điều kiện query ngoài ý muốn. |
+| Duplicate UID | POST twice with the same UID. | Second call returns `409 Conflict` without overwriting. |
+| Nonexistent UID | GET a UID that has not been created. | `404 Not Found`. |
+| Search with no matches | `surname=KhongCo`. | List `[]`, not a connection error. |
+| Invalid input | UID with disallowed characters or malformed email. | HTTP `400`, nothing written to LDAP. |
+| Missing required schema attribute | Create `inetOrgPerson` without `sn` via a test client. | Server reports a schema error; entry is not created. |
+| Read-only ACL | Use a read-only LDAP account. | Queries succeed; write/delete operations are denied. |
+| LDAP disconnected | Stop the container in the test environment. | Service error, never returns a fake empty list. |
+| Special characters in filter | Input contains `*`, `(`, `)`, or backslashes. | Filter treats input as a literal value without adding unintended query conditions. |
 
-## 12. So sánh Repository và LdapTemplate
+## 12. Comparing Repository and LdapTemplate
 
-| Nhu cầu | API nên dùng | Lý do |
+| Need | Recommended API | Reason |
 | --- | --- | --- |
-| CRUD entity ODM | `LdapRepository<DirectoryPerson>` | Ít code, tích hợp tốt với service và query method. |
-| Tìm user theo field | `findByUid`, `findBySurname` | Sinh truy vấn dựa trên mapping property. |
-| Query linh hoạt với base/filter riêng | `LdapTemplate` + `LdapQueryBuilder` | Điều khiển điều kiện và phạm vi tìm kiếm. |
-| Trả DTO từ vài thuộc tính | `LdapTemplate` + `AttributesMapper` | Không bắt buộc cần nguyên entity. |
-| Thêm/bớt giá trị attribute nhiều giá trị | `LdapTemplate.modifyAttributes` | Điều khiển `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` rõ ràng. |
-| LDAP controls và truy vấn đặc thù server | Spring LDAP/JNDI với `LdapContext` | Repository mặc định không có mọi tính năng paging kiểu SQL. |
+| ODM entity CRUD | `LdapRepository<DirectoryPerson>` | Less code, integrates cleanly with services and query methods. |
+| Look up users by field | `findByUid`, `findBySurname` | Generates queries based on mapped properties. |
+| Flexible queries with custom base/filter | `LdapTemplate` + `LdapQueryBuilder` | Fine-grained control over filter criteria and search scope. |
+| Return DTO from a few attributes | `LdapTemplate` + `AttributesMapper` | No need to hydrate a full entity. |
+| Add/remove values in multi-valued attributes | `LdapTemplate.modifyAttributes` | Explicit `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` control. |
+| LDAP controls and server-specific queries | Spring LDAP/JNDI with `LdapContext` | Repositories do not support all SQL-style paging features by default. |
 
-Ví dụ tìm UID bằng `LdapTemplate` với filter builder:
+Example of looking up a UID with `LdapTemplate` and the filter builder:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -759,69 +759,69 @@ List<String> commonNames(LdapTemplate template, String input) {
 }
 ```
 
-`LdapQueryBuilder` áp dụng escaping thích hợp cho tham số filter; khi tạo DN thủ công phải dùng API tạo DN (như `LdapNameBuilder`), bởi **escaping của DN khác escaping của LDAP filter**. Không ghép raw input thành filter bằng nối chuỗi.
+`LdapQueryBuilder` applies proper escaping to filter parameters; when constructing DNs manually, use a DN builder API (such as `LdapNameBuilder`), because **DN escaping differs from LDAP filter escaping**. Never build filters from raw input via string concatenation.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy bean repository. | Chưa scan package hoặc thiếu starter LDAP. | Kiểm tra `@EnableLdapRepositories`, package và dependency. |
-| Không có `ldapTemplate`. | ContextSource/template không được cấu hình, tên bean không khớp. | Kiểm tra `spring.ldap.*` và auto-configuration. |
-| `AuthenticationException` khi query. | Bind DN, password hoặc chính sách xác thực sai. | Xác minh quyền bind và secret. |
-| `CommunicationException`, TLS failure. | URL/cổng sai, network, truststore, timeout. | Kiểm tra endpoint, chứng chỉ, kết nối. |
-| `NameNotFoundException` khi tạo. | `ou=people` thiếu hoặc base DN không đúng. | Kiểm tra LDAP tree bằng `ldapsearch`. |
-| `NameAlreadyBoundException`. | DN đã tồn tại. | Kiểm tra UID và xử lý conflict. |
-| `SchemaViolationException`. | Thiếu `cn`/`sn`, sai `objectClass`/attribute. | Đối chiếu schema server với annotation ODM. |
-| `NoPermissionException`. | Tài khoản bind không có quyền thao tác. | Kiểm tra ACL, không tự tăng quyền. |
-| `findBySurname` không ra dữ liệu. | Query property/mapping sai hoặc base DN không đúng. | Kiểm tra `@Attribute(name="sn")` và dữ liệu thực tế. |
-| Thay UID gây lỗi rename. | UID là thành phần RDN. | Tách nghiệp vụ đổi DN khỏi cập nhật email. |
+| Repository bean not found. | Package not scanned or missing LDAP starter. | Check `@EnableLdapRepositories`, packages, and dependencies. |
+| `ldapTemplate` missing. | `ContextSource`/template not configured, bean name mismatch. | Check `spring.ldap.*` and auto-configuration. |
+| `AuthenticationException` during query. | Wrong bind DN, password, or authentication policy. | Verify bind credentials and secrets. |
+| `CommunicationException`, TLS failure. | Wrong URL/port, network, truststore, or timeout. | Check endpoint, certificates, and connectivity. |
+| `NameNotFoundException` on create. | `ou=people` missing or wrong base DN. | Inspect the LDAP tree with `ldapsearch`. |
+| `NameAlreadyBoundException`. | DN already exists. | Check UID and handle conflicts. |
+| `SchemaViolationException`. | Missing `cn`/`sn`, wrong `objectClass`/attributes. | Compare server schema with ODM annotations. |
+| `NoPermissionException`. | Bind account lacks operation privileges. | Check ACLs; do not escalate privileges blindly. |
+| `findBySurname` returns no data. | Wrong query property/mapping or wrong base DN. | Check `@Attribute(name="sn")` and actual directory data. |
+| Changing UID causes rename error. | UID is an RDN component. | Separate DN rename logic from email updates. |
 
-Một ứng dụng có thể tạo bean repository thành công nhưng không kết nối được LDAP khi query đầu tiên. Vì vậy cần integration test thực sự truy cập server, không chỉ test khởi tạo Spring context.
+An application may create the repository bean successfully and only fail to connect to LDAP on the first query. That is why you need integration tests that actually talk to the server rather than only testing Spring context startup.
 
-## 14. Lưu ý bảo mật và triển khai thật
+## 14. Security and Production Deployment Notes
 
-Bài lab sử dụng admin bind, không mã hóa trên localhost và API chưa có đăng nhập để dễ học; khi triển khai production cần thay đổi:
+This lab uses an admin bind, unencrypted localhost LDAP, and an unauthenticated API for ease of learning; in production, make the following changes:
 
-- Xác thực và phân quyền cho API CRUD; ghi nhận ai đã sửa/xóa người dùng.
-- Dùng LDAPS/StartTLS có xác thực chứng chỉ, không tắt kiểm tra TLS để xử lý lỗi kết nối.
-- Thay admin bind bằng tài khoản dịch vụ chỉ có quyền cần thiết trên đúng OU.
-- Không log mật khẩu, DN chứa dữ liệu nhạy cảm, filter thô hoặc stack trace ra response API.
-- Giới hạn số kết quả tìm kiếm; cấu hình timeout và dùng query có phạm vi hẹp.
-- Kiểm soát xung đột khi nhiều tác nhân cùng sửa entry; không xem `save` nhiều lần là transaction ACID.
-- Thiết kế riêng nghiệp vụ rename UID và quản lý group membership, vì những thay đổi đó có thể ảnh hưởng entry khác.
-- Có kế hoạch sao lưu/khôi phục và vận hành với dữ liệu thực, nhất là trước khi bật xóa hàng loạt.
+- Require authentication and authorization for the CRUD API; audit who created, modified, or deleted users.
+- Use LDAPS/StartTLS with certificate verification; never disable TLS checks to work around connection errors.
+- Replace the admin bind with a service account granted only the required permissions on the exact OU.
+- Never log passwords, DNs containing sensitive data, raw filters, or stack traces in API responses.
+- Cap search result counts; configure timeouts and use narrow search scopes.
+- Handle concurrent modification conflicts; do not treat multiple `save` calls as an ACID transaction.
+- Design UID renames and group membership management separately, as those changes can affect other entries.
+- Establish backup/recovery and operational procedures for real data, especially before enabling bulk deletions.
 
-## 15. Bài tập tự luyện và tiêu chí nghiệm thu
+## 15. Practice Exercises and Acceptance Checklist
 
-### Bài tập mở rộng
+### Extension Exercises
 
-1. Thêm `telephoneNumber` vào ODM entity và DTO; thực hiện tạo, cập nhật và kiểm chứng dữ liệu trên LDAP.
-2. Thêm API tìm theo `mail`; giải thích sự khác nhau giữa query theo field Java và tên LDAP attribute.
-3. Thực hiện rename UID trong môi trường test, cập nhật các liên kết cần thiết và xử lý DN đích đã tồn tại.
-4. Tạo bind account chỉ đọc và chứng minh API đọc được nhưng thao tác sửa/xóa bị từ chối.
-5. So sánh `repository.findByUid` với `LdapTemplate.search` khi input chứa ký tự đặc biệt.
-6. Viết integration test kiểm tra trường hợp LDAP server tạm thời không sẵn sàng và xác minh API không giả vờ trả kết quả rỗng.
+1. Add `telephoneNumber` to the ODM entity and DTO; perform creation, update, and verification in LDAP.
+2. Add an API to search by `mail`; explain the difference between querying by Java field name and LDAP attribute name.
+3. Implement UID renaming in a test environment, update any necessary references, and handle target DN conflicts.
+4. Create a read-only bind account and verify that reads succeed while modify/delete operations are denied.
+5. Compare `repository.findByUid` with `LdapTemplate.search` when input contains special characters.
+6. Write an integration test simulating an unavailable LDAP server and verify that the API does not pretend to return an empty list.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] LDAP server thử nghiệm sẵn sàng, `ou=people` tồn tại.
-- [ ] Ứng dụng tạo được bean `LdapTemplate` và `DirectoryPersonRepository`.
-- [ ] POST tạo được user có `uid`, `cn`, `sn`, `mail` hợp lệ.
-- [ ] GET theo UID và tìm theo họ trả dữ liệu từ directory.
-- [ ] PATCH thay email mà giữ nguyên DN.
-- [ ] DELETE xóa entry, GET tiếp theo trả `404`.
-- [ ] UID trùng trả `409`, request sai validation trả `400`.
-- [ ] Integration test chạy PASS trên directory test và dọn dữ liệu.
-- [ ] Có thể giải thích `@Id Name`, `@DnAttribute(index=0)` và `@Entry.base`.
-- [ ] Biết giới hạn khi triển khai thực tế: TLS, ACL, schema, escaping, timeout, rename và đồng thời.
+- [ ] Test LDAP server is ready and `ou=people` exists.
+- [ ] Application creates `LdapTemplate` and `DirectoryPersonRepository` beans.
+- [ ] POST creates a user with valid `uid`, `cn`, `sn`, and `mail`.
+- [ ] GET by UID and search by surname return data from the directory.
+- [ ] PATCH updates email while keeping the DN unchanged.
+- [ ] DELETE removes the entry, and subsequent GET returns `404`.
+- [ ] Duplicate UID returns `409`, and validation failures return `400`.
+- [ ] Integration test passes against the test directory and cleans up data.
+- [ ] Can explain `@Id Name`, `@DnAttribute(index=0)`, and `@Entry.base`.
+- [ ] Understands production constraints: TLS, ACLs, schemas, escaping, timeouts, renames, and concurrency.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): repository, kiểu ID và phạm vi quét.
-- [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): cách sử dụng ODM entity và repository.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute` và `@DnAttribute`.
-- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, DN và query.
-- [Spring Boot — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): tự động cấu hình kết nối Spring LDAP.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Search, Add, Modify, Delete và result code.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, DN, attributes và schema.
-- [RFC 4515 — LDAP Filter Syntax](https://www.rfc-editor.org/rfc/rfc4515): cú pháp và escaping LDAP filter.
+- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): repositories, ID types, and scan scopes.
+- [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): using ODM entities and repositories.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, and `@DnAttribute`.
+- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, DNs, and queries.
+- [Spring Boot — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): Spring LDAP connection auto-configuration.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Search, Add, Modify, Delete, and result codes.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, DNs, attributes, and schemas.
+- [RFC 4515 — LDAP Filter Syntax](https://www.rfc-editor.org/rfc/rfc4515): LDAP filter syntax and escaping.

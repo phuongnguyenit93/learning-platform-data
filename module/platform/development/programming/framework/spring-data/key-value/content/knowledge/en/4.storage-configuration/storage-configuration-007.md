@@ -1,12 +1,12 @@
-# Cấu hình nhiều Template và tách phạm vi repository
+# Configuring Multiple Templates and Scoping Repositories
 
-Trong module **SPRING_DATA_KEY_VALUE**, `KeyValueTemplate` là lớp thao tác ở mức template trên một `KeyValueAdapter`, còn repository cung cấp API lưu và truy vấn theo mô hình Spring Data. Khi ứng dụng có nhiều nhóm dữ liệu, ta có thể cần cấu hình nhiều template hoặc giới hạn từng nhóm repository vào package riêng.
+In the **SPRING_DATA_KEY_VALUE** module, `KeyValueTemplate` is the template-level operations class over a `KeyValueAdapter`, while repositories provide the API to save and query entities according to the Spring Data model. When an application has multiple data groups, you may need to configure multiple templates or isolate each repository group into its own package.
 
-Thiết kế này giúp mỗi nhóm repository dùng đúng kho lưu trữ và cấu hình đã định. Ví dụ, ứng dụng có thể tách dữ liệu danh mục khỏi dữ liệu kiểm toán, hoặc để các repository của một module nghiệp vụ dùng adapter riêng. Cần hiểu rõ ba lớp cấu hình: **template** xác định cách thao tác, **adapter** quyết định nơi dữ liệu được lưu, còn **repository scan scope** quyết định những interface repository nào được đăng ký.
+This design ensures that each repository group uses its intended data store and configuration. For example, an application can separate catalog data from audit data, or let a business module's repositories use a dedicated adapter. Understand the three configuration layers clearly: the **template** defines how operations are performed, the **adapter** determines where data is stored, and the **repository scan scope** determines which repository interfaces are registered.
 
-## 1. Quan hệ giữa Template, Adapter, keyspace và repository
+## 1. Relationship Between Template, Adapter, Keyspace, and Repository
 
-Một `KeyValueTemplate` làm việc thông qua `KeyValueAdapter`. Adapter thực hiện các thao tác lưu trữ; template cung cấp API thao tác và chuyển đổi đối tượng theo mapping context. Repository được cấu hình sẽ sử dụng template được tham chiếu trong cấu hình repository.
+A `KeyValueTemplate` operates through a `KeyValueAdapter`. The adapter executes storage operations; the template provides the operations API and converts objects using the mapping context. Configured repositories use the template referenced in the repository configuration.
 
 ```mermaid
 flowchart TB
@@ -14,29 +14,29 @@ flowchart TB
     AR[AuditRepository] --> AT[auditKeyValueTemplate]
     PT --> PA[Product MapKeyValueAdapter]
     AT --> AA[Audit MapKeyValueAdapter]
-    PA --> PM[(Map lưu sản phẩm)]
-    AA --> AM[(Map lưu kiểm toán)]
+    PA --> PM[(Product Map store)]
+    AA --> AM[(Audit Map store)]
 ```
 
-Trong sơ đồ, hai adapter là hai instance độc lập. Nếu mỗi adapter được tạo bằng `new MapKeyValueAdapter()`, dữ liệu được giữ trong hai vùng Map riêng. Cấu hình này phù hợp để minh họa hai kho dữ liệu độc lập trong cùng một tiến trình.
+In the diagram, the two adapters are independent instances. If each adapter is created with `new MapKeyValueAdapter()`, data is kept in two separate Map regions. This configuration is useful for illustrating two independent data stores within the same process.
 
-Các khái niệm có phạm vi khác nhau:
+The concepts have different scopes:
 
-- **Template:** cung cấp API thao tác và dùng adapter được cấu hình.
-- **Adapter:** kết nối thao tác với cấu trúc lưu trữ cụ thể, chẳng hạn Map trong bộ nhớ.
-- **Keyspace:** phân nhóm dữ liệu theo tên không gian khóa trong một adapter. Entity có thể khai báo keyspace bằng `@KeySpace`.
-- **Repository scan scope:** package hoặc nhóm package được quét để tìm interface repository và đăng ký bean.
+- **Template:** provides the operations API and uses the configured adapter.
+- **Adapter:** connects operations to a specific storage structure, such as an in-memory Map.
+- **Keyspace:** groups data by keyspace name within an adapter. An entity can declare its keyspace with `@KeySpace`.
+- **Repository scan scope:** the package or group of packages scanned to discover repository interfaces and register beans.
 
-Tạo nhiều template không tự động tạo nhiều kho dữ liệu. Nếu hai template cùng tham chiếu một adapter instance, chúng vẫn thao tác trên cùng backend. Ngược lại, hai adapter Map độc lập sẽ giữ dữ liệu riêng ngay cả khi entity có cùng kiểu và cùng giá trị ID.
+Creating multiple templates does not automatically create multiple data stores. If two templates reference the same adapter instance, they still operate on the same backend. Conversely, two independent Map adapters keep data separate even when entities share the same type and ID values.
 
-## 2. Cấu hình hai Template với hai Map adapter riêng
+## 2. Configuring Two Templates with Two Separate Map Adapters
 
-Giả sử ứng dụng có hai nhóm nghiệp vụ:
+Suppose an application has two business groups:
 
-- `catalog`: quản lý sản phẩm.
-- `audit`: lưu các bản ghi sự kiện kiểm toán.
+- `catalog`: manages products.
+- `audit`: stores audit event records.
 
-Ta tổ chức package repository riêng để mỗi cấu hình chỉ quét đúng nhóm của nó:
+We organize separate repository packages so each configuration scans only its own group:
 
 ```text
 com.example.app
@@ -55,7 +55,7 @@ com.example.app
     └── AuditKeyValueConfiguration.java
 ```
 
-### Template và repository cho catalog
+### Template and Repositories for Catalog
 
 ```java
 package com.example.app.config;
@@ -80,9 +80,9 @@ public class CatalogKeyValueConfiguration {
 }
 ```
 
-`catalogKeyValueTemplate` là tên bean được tham chiếu bởi thuộc tính `keyValueTemplateRef`. Repository trong package `com.example.app.catalog.repository` sẽ được cấu hình để dùng template này.
+`catalogKeyValueTemplate` is the bean name referenced by the `keyValueTemplateRef` attribute. Repositories in the `com.example.app.catalog.repository` package will be configured to use this template.
 
-### Template và repository cho audit
+### Template and Repositories for Audit
 
 ```java
 package com.example.app.config;
@@ -107,13 +107,13 @@ public class AuditKeyValueConfiguration {
 }
 ```
 
-Hai cấu hình trên dùng hai tên bean khác nhau và hai adapter Map riêng. Khi ứng dụng khởi động, Spring đăng ký các repository tìm thấy trong từng package với template tương ứng.
+The two configurations above use two different bean names and two separate Map adapters. When the application starts, Spring registers the repositories found in each package with their respective template.
 
-Các ví dụ dùng `@EnableMapRepositories` của Spring Data Map. Tên package, thuộc tính annotation và cách cấu hình adapter cần được đối chiếu với phiên bản Spring Data mà dự án đang sử dụng. Nếu dùng một adapter khác, thay phần tạo adapter và giữ nguyên nguyên tắc tham chiếu đúng template.
+These examples use `@EnableMapRepositories` from Spring Data Map. Package names, annotation attributes, and adapter configuration details should be verified against the Spring Data version your project uses. If using a different adapter, replace the adapter instantiation while keeping the same principle of referencing the right template.
 
-## 3. Khai báo Entity và Repository theo từng phạm vi
+## 3. Declaring Entities and Repositories per Scope
 
-Entity của nhóm catalog có thể dùng keyspace riêng:
+Entities in the catalog group can use their own keyspace:
 
 ```java
 package com.example.app.catalog.domain;
@@ -130,11 +130,11 @@ public class Product {
     private String name;
     private long priceInCents;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
-Repository của nhóm catalog:
+Repository for the catalog group:
 
 ```java
 package com.example.app.catalog.repository;
@@ -147,7 +147,7 @@ public interface ProductRepository
 }
 ```
 
-Nhóm audit có entity và repository riêng:
+The audit group has its own entity and repository:
 
 ```java
 package com.example.app.audit.domain;
@@ -165,7 +165,7 @@ public class AuditRecord {
     private String action;
     private Instant occurredAt;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
@@ -180,11 +180,11 @@ public interface AuditRecordRepository
 }
 ```
 
-`@KeySpace` đặt tên nhóm dữ liệu bên trong adapter. Repository scan scope xác định interface repository nào được đăng ký. Hai cơ chế này bổ sung cho nhau: package riêng giúp quản lý cấu hình repository; keyspace riêng giúp phân biệt loại entity trong backend.
+`@KeySpace` names the data group inside the adapter. The repository scan scope determines which repository interfaces are registered. These two mechanisms complement each other: separate packages help organize repository configuration, while separate keyspaces distinguish entity types in the backend.
 
-## 4. Tách repository scope bằng package scan
+## 4. Separating Repository Scope via Package Scanning
 
-Thuộc tính `basePackages` giới hạn nơi Spring tìm interface repository. Mỗi cấu hình `@EnableMapRepositories` nên khai báo phạm vi rõ ràng:
+The `basePackages` attribute restricts where Spring looks for repository interfaces. Each `@EnableMapRepositories` configuration should declare an explicit scope:
 
 ```java
 @EnableMapRepositories(
@@ -200,9 +200,9 @@ Thuộc tính `basePackages` giới hạn nơi Spring tìm interface repository.
 )
 ```
 
-Không để hai cấu hình cùng quét một package repository nếu không có chủ đích. Khi cùng một interface được nhiều cấu hình đăng ký, ứng dụng có thể gặp lỗi bean trùng tên hoặc repository được gắn với template ngoài dự kiến.
+Do not let two configurations scan the same repository package unintentionally. When the same interface is registered by multiple configurations, the application may encounter duplicate bean name errors or bind a repository to an unintended template.
 
-Với dự án muốn tránh chuỗi package dạng text, có thể dùng `basePackageClasses` cùng một class đánh dấu nằm trong package repository:
+For projects that want to avoid text package strings, `basePackageClasses` can be used with a marker class placed inside the repository package:
 
 ```java
 @EnableMapRepositories(
@@ -211,29 +211,29 @@ Với dự án muốn tránh chuỗi package dạng text, có thể dùng `baseP
 )
 ```
 
-`CatalogRepositoryMarker` chỉ cần là một kiểu nằm trong package cần quét. Cách này giúp IDE hỗ trợ refactor package an toàn hơn. Dùng `basePackages` hoặc `basePackageClasses` tùy quy ước tổ chức mã nguồn, nhưng cần bảo đảm các phạm vi quét không vô tình chồng lấn.
+`CatalogRepositoryMarker` only needs to be a type located in the target package. This approach gives the IDE safer support when refactoring packages. Use `basePackages` or `basePackageClasses` according to your codebase conventions, but ensure scan scopes do not accidentally overlap.
 
-Nếu ứng dụng có nhiều nhóm repository dùng chung một kho dữ liệu, các cấu hình có thể tham chiếu cùng một template bean. Khi đó, package scan vẫn tách biệt nhưng dữ liệu vẫn được lưu trong cùng backend. Đây là cách tổ chức hợp lý khi muốn phân chia module mã nguồn mà không cần cô lập dữ liệu vật lý.
+If an application has multiple repository groups sharing a single data store, their configurations can reference the same template bean. In that case, package scans remain separate while data is still stored in the same backend. This is a reasonable organization when you want modular code boundaries without physical data isolation.
 
-## 5. Chọn giữa nhiều Template và một Template dùng nhiều keyspace
+## 5. Choosing Between Multiple Templates and One Template with Multiple Keyspaces
 
-Không phải cứ có nhiều nhóm entity là cần nhiều template. Hãy chọn cấu hình theo yêu cầu lưu trữ thực tế:
+Having multiple entity groups does not always require multiple templates. Choose the configuration based on actual storage requirements:
 
-| Nhu cầu | Cấu hình phù hợp | Ý nghĩa |
+| Requirement | Appropriate Configuration | Meaning |
 |---|---|---|
-| Nhiều loại entity cùng backend, cùng chính sách | Một template, nhiều keyspace | Dễ quản lý, dùng chung adapter |
-| Nhiều package repository nhưng cùng backend | Một template được nhiều repository scope tham chiếu | Tách module mã nguồn, chia sẻ dữ liệu |
-| Mỗi nhóm cần backend hoặc adapter khác nhau | Nhiều template, mỗi template tham chiếu adapter tương ứng | Tách cấu hình truy cập và nơi lưu trữ |
-| Hai kho Map độc lập cho hai nhóm dữ liệu tạm | Hai template và hai `MapKeyValueAdapter` instance | Dữ liệu nằm ở hai Map riêng trong cùng tiến trình |
-| Nhiều template cần truy cập cùng backend | Các template tham chiếu cùng adapter/backend instance | Chia sẻ dữ liệu; cần thống nhất mapping và chính sách truy cập |
+| Multiple entity types on the same backend with the same policy | One template, multiple keyspaces | Easy to manage, shares one adapter |
+| Multiple repository packages on the same backend | One template referenced by multiple repository scopes | Separates source code modules while sharing data |
+| Each group needs a different backend or adapter | Multiple templates, each referencing its corresponding adapter | Separates access configuration and storage location |
+| Two independent Map stores for two temporary data groups | Two templates and two `MapKeyValueAdapter` instances | Data resides in two separate Maps in the same process |
+| Multiple templates need access to the same backend | Templates reference the same adapter/backend instance | Shares data; mapping and access policies must be aligned |
 
-Ví dụ, `Product`, `Category` và `Brand` có thể cùng nằm trong một adapter với các keyspace khác nhau. Nếu catalog và audit có yêu cầu lưu trữ khác nhau, chẳng hạn catalog dùng backend bền vững còn audit dùng một hệ thống chuyên ghi sự kiện, mỗi nhóm có thể dùng template và adapter phù hợp với backend tương ứng.
+For example, `Product`, `Category`, and `Brand` can reside in the same adapter under different keyspaces. If catalog and audit have different storage requirements—such as catalog using a durable backend while audit uses a dedicated event-logging system—each group can use a template and adapter tailored to its backend.
 
-Keyspace là cách phân vùng logic, không phải ranh giới bảo mật. Việc tách package repository cũng không ngăn mã trong package khác gọi bean repository nếu bean đã được inject. Nếu cần phân quyền hoặc cô lập tenant, phải thực hiện kiểm soát ở tầng dịch vụ, bảo mật và backend; không dựa riêng vào tên package hoặc keyspace.
+A keyspace is a logical partitioning mechanism, not a security boundary. Separating repository packages also does not prevent code in another package from calling a repository bean once injected. If authorization or tenant isolation is needed, enforce controls at the service, security, and backend layers; do not rely solely on package names or keyspaces.
 
-## 6. Inject đúng Template khi thao tác trực tiếp
+## 6. Injecting the Right Template for Direct Operations
 
-Khi service cần dùng `KeyValueOperations` trực tiếp thay vì repository, hãy chỉ rõ bean bằng `@Qualifier` nếu ứng dụng có nhiều template:
+When a service needs to use `KeyValueOperations` directly instead of a repository, specify the bean with `@Qualifier` if the application defines multiple templates:
 
 ```java
 package com.example.app.catalog.service;
@@ -253,54 +253,54 @@ public class CatalogLookupService {
         this.catalogOperations = catalogOperations;
     }
 
-    // Dùng catalogOperations cho thao tác KeyValue của catalog
+    // Use catalogOperations for catalog KeyValue operations
 }
 ```
 
-Nếu inject theo kiểu mà có nhiều bean cùng implement `KeyValueOperations` nhưng không có `@Qualifier` hoặc bean `@Primary`, Spring có thể báo lỗi không xác định được bean phù hợp. Đặt qualifier tường minh giúp ý định phụ thuộc rõ ràng và tránh việc một service vô tình dùng template của nhóm khác.
+If injecting by type when multiple beans implement `KeyValueOperations` without `@Qualifier` or a `@Primary` bean, Spring may fail because it cannot determine which bean to inject. Providing an explicit qualifier makes the dependency intent clear and prevents a service from accidentally using another group's template.
 
-Có thể đánh dấu một template là `@Primary` để dùng làm lựa chọn mặc định khi inject theo kiểu. Tuy nhiên, với service cần truy cập một phạm vi cụ thể, vẫn nên dùng `@Qualifier` để thể hiện chính xác template cần sử dụng.
+You can mark one template as `@Primary` to serve as the default choice for type-based injection. However, for a service that needs to access a specific scope, still use `@Qualifier` to pinpoint the exact template required.
 
-## 7. Quản lý vòng đời và tính nhất quán dữ liệu
+## 7. Managing Lifecycle and Data Consistency
 
-Với Map adapter, mỗi instance thường giữ dữ liệu trong bộ nhớ của tiến trình. Hai adapter độc lập có hai vùng dữ liệu độc lập; khi ứng dụng khởi động lại, dữ liệu trong cả hai vùng có thể mất. Việc chia thành nhiều template không tạo ra persistence, backup hoặc cơ chế đồng bộ giữa các instance ứng dụng.
+With the Map adapter, each instance typically holds data in process memory. Two independent adapters have two independent data regions; when the application restarts, data in both regions may be lost. Splitting into multiple templates does not add persistence, backups, or synchronization across application instances.
 
-Khi thiết kế nhiều template, cần kiểm tra các điểm sau:
+When designing multiple templates, verify the following points:
 
-1. **Danh tính adapter:** xác định template nào dùng adapter nào; ghi rõ adapter có được chia sẻ giữa các template hay không.
-2. **Tên bean:** dùng tên ổn định, có ý nghĩa theo phạm vi như `catalogKeyValueTemplate` và `auditKeyValueTemplate`.
-3. **Repository scan:** mỗi cấu hình chỉ quét package cần quản lý; tránh đăng ký lặp interface repository.
-4. **Keyspace và ID:** chọn keyspace rõ ràng, bảo đảm định danh phù hợp với phạm vi dữ liệu.
-5. **Vòng đời:** quyết định khi nào dữ liệu được tạo, làm sạch hoặc nạp lại; kiểm soát dữ liệu tồn đọng trong test.
-6. **Độ bền:** nếu dữ liệu cần tồn tại qua restart hoặc dùng chung nhiều instance, chọn backend đáp ứng yêu cầu đó.
+1. **Adapter identity:** identify which template uses which adapter; document explicitly whether an adapter is shared across templates.
+2. **Bean naming:** use stable, scope-meaningful names such as `catalogKeyValueTemplate` and `auditKeyValueTemplate`.
+3. **Repository scan:** ensure each configuration scans only the packages it manages; avoid duplicate registration of repository interfaces.
+4. **Keyspace and ID:** choose clear keyspaces and ensure identifiers fit each data scope.
+5. **Lifecycle:** decide when data is created, cleaned up, or reloaded; control leftover data in tests.
+6. **Durability:** if data must survive restarts or be shared across multiple instances, choose a backend that satisfies those requirements.
 
-Trong kiểm thử, có thể xác minh mỗi repository thao tác trên đúng template bằng cách lưu một bản ghi vào nhóm catalog và một bản ghi vào nhóm audit, sau đó đọc lại qua repository tương ứng. Nếu hai adapter được tạo độc lập, việc tìm ID của nhóm catalog trong repository audit không nên trả về bản ghi catalog. Bài kiểm thử này giúp phát hiện cấu hình tham chiếu nhầm template hoặc vô tình dùng chung adapter.
+In tests, you can verify that each repository operates on its intended template by saving one record into the catalog group and one into the audit group, then reading them back through their respective repositories. If the two adapters were created independently, looking up the catalog group's ID in the audit repository should not return the catalog record. This test helps catch configurations that reference the wrong template or accidentally share an adapter.
 
-## 8. Lỗi thường gặp khi cấu hình nhiều Template
+## 8. Common Errors When Configuring Multiple Templates
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không tìm thấy bean template khi khởi động | `keyValueTemplateRef` trỏ đến tên bean không tồn tại hoặc sai chính tả | Đối chiếu tên tham chiếu với tên `@Bean` |
-| Repository dùng nhầm kho dữ liệu | Nhiều cấu hình cùng dùng một template ref hoặc cấu hình scan chồng lấn | Kiểm tra từng `@EnableMapRepositories` và adapter tương ứng |
-| Lỗi bean repository trùng tên | Hai cấu hình quét cùng interface repository | Tách package hoặc điều chỉnh `basePackages`/`basePackageClasses` |
-| Inject `KeyValueOperations` bị mơ hồ | Có nhiều template cùng kiểu mà không có qualifier phù hợp | Dùng `@Qualifier` hoặc xác định bean mặc định bằng `@Primary` |
-| Dữ liệu không xuất hiện trong repository khác | Hai template dùng hai adapter độc lập | Xác minh đây là chủ đích hay cần chia sẻ adapter |
-| Dữ liệu biến mất sau restart | Dữ liệu đang lưu trong Map của tiến trình | Dùng backend có độ bền nếu cần lưu lâu dài |
-| Test ảnh hưởng lẫn nhau | Adapter hoặc Spring context được dùng chung giữa các test | Tạo mới hoặc làm sạch dữ liệu theo vòng đời test |
+| Template bean not found at startup | `keyValueTemplateRef` points to a non-existent or misspelled bean name | Compare the reference name with the `@Bean` name |
+| Repository uses the wrong data store | Multiple configurations use the same template ref or scan scopes overlap | Inspect each `@EnableMapRepositories` and its corresponding adapter |
+| Duplicate repository bean name error | Two configurations scan the same repository interface | Separate packages or adjust `basePackages`/`basePackageClasses` |
+| Ambiguous `KeyValueOperations` injection | Multiple templates of the same type exist without a matching qualifier | Use `@Qualifier` or designate a default bean with `@Primary` |
+| Data does not appear in another repository | The two templates use two independent adapters | Verify whether this is intentional or whether the adapter should be shared |
+| Data disappears after restart | Data is stored in an in-process Map | Use a durable backend if long-term persistence is needed |
+| Tests interfere with each other | The adapter or Spring context is shared across tests | Create fresh data or clean up data according to the test lifecycle |
 
-Khi gặp lỗi, hãy kiểm tra thứ tự: tên bean được tham chiếu, package repository được quét, adapter thực tế của template và keyspace của entity. Bốn điểm này thường giúp xác định lỗi cấu hình mà không phải thay đổi tùy tiện cấu trúc repository.
+When troubleshooting, check in order: the referenced bean name, the scanned repository packages, the template's actual adapter, and the entity's keyspace. These four checks usually pinpoint configuration bugs without arbitrary changes to repository structure.
 
-## 9. Quy trình triển khai cấu hình
+## 9. Configuration Implementation Workflow
 
-Khi cần tách nhiều phạm vi lưu trữ trong Spring Data KeyValue, có thể thực hiện theo trình tự:
+When you need to separate multiple storage scopes in Spring Data KeyValue, follow this sequence:
 
-1. Liệt kê nhóm entity và repository theo từng module nghiệp vụ.
-2. Quyết định nhóm nào dùng chung backend và nhóm nào cần adapter riêng.
-3. Chọn keyspace cho từng loại entity; tránh dùng cùng keyspace cho những mô hình dữ liệu không tương thích.
-4. Khai báo template bean với tên rõ nghĩa và gắn adapter phù hợp.
-5. Tạo cấu hình repository riêng, chỉ rõ `basePackages` hoặc `basePackageClasses` và `keyValueTemplateRef`.
-6. Dùng `@Qualifier` khi service inject trực tiếp template hoặc `KeyValueOperations`.
-7. Kiểm thử việc lưu, tìm và xóa trong từng phạm vi; xác nhận dữ liệu được chia sẻ hoặc cô lập đúng như thiết kế.
-8. Đánh giá vòng đời, giới hạn bộ nhớ, độ bền và nhu cầu chia sẻ dữ liệu giữa các instance.
+1. List entity and repository groups by business module.
+2. Decide which groups share a backend and which groups require separate adapters.
+3. Choose keyspaces for each entity type; avoid sharing a keyspace across incompatible data models.
+4. Declare template beans with clear names and attach the appropriate adapters.
+5. Create separate repository configurations, explicitly specifying `basePackages` or `basePackageClasses` and `keyValueTemplateRef`.
+6. Use `@Qualifier` when services inject a template or `KeyValueOperations` directly.
+7. Test saving, finding, and deleting within each scope; confirm data is shared or isolated as designed.
+8. Evaluate lifecycle, memory limits, durability, and cross-instance data sharing needs.
 
-Với Spring Data KeyValue, nhiều template và repository scope là công cụ tổ chức cách truy cập dữ liệu. Chất lượng cô lập và độ bền vẫn phụ thuộc vào adapter/backend thực tế, cách cấu hình package scan và quy tắc mà ứng dụng áp dụng cho entity, keyspace cùng định danh.
+With Spring Data KeyValue, multiple templates and repository scopes are tools for organizing data access. The quality of isolation and durability still depends on the actual adapter/backend, package scan configuration, and the rules the application applies to entities, keyspaces, and identifiers.

@@ -1,12 +1,12 @@
-# Unit test logic công cụ tách khỏi mô hình
+# Unit Testing Tool Logic Decoupled from the Model
 
-Trong Spring AI, mô hình ngôn ngữ (LLM) có thể **đề nghị** gọi công cụ, nhưng ứng dụng Java mới là nơi thực thi công cụ và chịu trách nhiệm về dữ liệu, phân quyền, lỗi và tác động nghiệp vụ. Một phương thức được gắn `@Tool` không vì thế mà phải gọi OpenAI, Ollama hoặc một provider khác mới kiểm thử được. Phần logic trong phương thức, service phía dưới và phần lớn hợp đồng của `ToolCallback` đều có thể kiểm thử **cục bộ, xác định và không cần mô hình**.
+In Spring AI, a language model (LLM) can **request** a tool call, but the Java application is what executes the tool and is responsible for data, authorization, errors, and business side effects. A method annotated with `@Tool` does not need to call OpenAI, Ollama, or another provider to be tested. The logic inside the method, the underlying service, and most of the `ToolCallback` contract can all be tested **locally, deterministically, and without a model**.
 
-Bài thuộc chương **Kiểm thử** của module `SPRING_AI_TOOL_CALLING`. Mục tiêu là thiết kế và viết unit test cho tool có `@Tool`, `FunctionToolCallback` hoặc `ToolCallback`; xác minh đầu vào, đầu ra, `ToolContext`, kiểm tra quyền, quy tắc nghiệp vụ và nhánh lỗi mà **không phụ thuộc vào câu trả lời không xác định của LLM**. Những bài toán như mô hình có chọn đúng tool hay không, advisor điều phối nhiều vòng ra sao hoặc provider có trả schema đúng không sẽ được kiểm thử ở cấp tích hợp/e2e riêng.
+This lesson belongs to the **Testing** chapter of the `SPRING_AI_TOOL_CALLING` module. The goal is to design and write unit tests for tools using `@Tool`, `FunctionToolCallback`, or `ToolCallback`; verify inputs, outputs, `ToolContext`, permission checks, business rules, and error branches **without depending on non-deterministic LLM responses**. Concerns such as whether the model chooses the right tool, how an advisor orchestrates multiple rounds, or whether a provider returns a valid schema are tested separately at the integration/e2e level.
 
-## 1. Vì sao nên kiểm thử logic tool độc lập với mô hình?
+## 1. Why Test Tool Logic Independently from the Model?
 
-Giả sử người dùng hỏi: “Báo giá ba sản phẩm SKU-17 theo bảng giá của công ty tôi”. Mô hình có thể sinh yêu cầu:
+Suppose a user asks: "Quote three SKU-17 products using my company's price list." The model might generate the following request:
 
 ```json
 {
@@ -18,45 +18,45 @@ Giả sử người dùng hỏi: “Báo giá ba sản phẩm SKU-17 theo bảng
 }
 ```
 
-Phần **chọn tên tool và tạo arguments** thuộc hành vi mô hình. Còn quy tắc “số lượng từ 1 đến 50”, giá của đúng tenant, tiền tệ và phép tính tổng tiền là **logic Java do ứng dụng sở hữu**. Một unit test đúng phải cung cấp sẵn `QuoteRequest("SKU-17", 3)` rồi kiểm tra phép tính mà không chờ model tự tạo request.
+**Choosing the tool name and generating arguments** belong to model behavior. By contrast, rules like "quantity from 1 to 50", pricing for the right tenant, currency, and the total calculation are **Java logic owned by the application**. A proper unit test supplies `QuoteRequest("SKU-17", 3)` directly and verifies the calculation without waiting for a model to construct the request.
 
-| Tiêu chí | Unit test logic tool | Test dựa vào LLM thật |
+| Criterion | Unit test for tool logic | Test backed by a real LLM |
 | --- | --- | --- |
-| Đầu vào | Cố định do test tạo | Do model suy luận, có thể thay đổi |
-| Mạng/API key | Không cần | Thường cần |
-| Tốc độ | Nhanh, chạy trong CI thường xuyên | Chậm hơn, có quota/rate limit |
-| Kết quả | Có thể assert chính xác bằng Java | Thường cần kiểm tra ngữ nghĩa |
-| Nguyên nhân lỗi | Dễ khoanh vùng service/callback | Có thể do prompt, model, network, tool loop |
-| Phạm vi | Logic, validation, authorization, output contract | Lựa chọn tool, sinh arguments, multi-round, groundedness |
+| Input | Fixed, constructed by the test | Inferred by the model, can vary |
+| Network / API key | Not required | Usually required |
+| Speed | Fast, runs frequently in CI | Slower, subject to quota/rate limits |
+| Result | Can be asserted precisely in Java | Often requires semantic evaluation |
+| Root cause of failure | Easy to isolate to service/callback | Could be prompt, model, network, or tool loop |
+| Scope | Logic, validation, authorization, output contract | Tool selection, argument generation, multi-round, groundedness |
 
-**Quy tắc:** chỉ chạy unit test vào phần mình kiểm soát; dùng mock/fake cho dependency bên ngoài. Không gọi `chatClient.prompt().call()` hoặc `ChatModel.call(...)` chỉ để biết một service nhân số lượng với đơn giá có đúng không.
+**Rule:** only unit test the parts you control; use mocks/fakes for external dependencies. Do not call `chatClient.prompt().call()` or `ChatModel.call(...)` just to verify whether a service multiplies quantity by unit price correctly.
 
-## 2. Ba lớp cần tách khi viết tool
+## 2. Three Layers to Separate When Writing Tools
 
 ```mermaid
 flowchart TD
-    A[Model đề nghị tool call] --> B[ToolCallback / @Tool adapter]
-    B --> C[Đọc ToolContext và kiểm tra quyền]
-    C --> D[QuoteService: validation + nghiệp vụ]
+    A[Model proposes tool call] --> B[ToolCallback / @Tool adapter]
+    B --> C[Read ToolContext and check permissions]
+    C --> D[QuoteService: validation + business logic]
     D --> E[ProductCatalog port]
     E --> F[(DB / REST / ERP)]
-    G[Unit test QuoteService] -. gọi trực tiếp .-> D
-    H[Unit test @Tool adapter] -. gọi trực tiếp, mock service .-> B
+    G[QuoteService unit test] -. calls directly .-> D
+    H[@Tool adapter unit test] -. calls directly, mocks service .-> B
     I[Callback contract test] -. JSON + ToolContext .-> B
     J[Integration test] -. fake ChatModel + adapters .-> A
 ```
 
-Phân tách theo nguyên tắc dependency hướng vào trong:
+Separate responsibilities according to the inward-pointing dependency principle:
 
-1. **Core/service nghiệp vụ:** nhận kiểu Java rõ ràng, validate và tính kết quả; không phụ thuộc `ChatClient` hay cách model sinh JSON.
-2. **Tool adapter:** khai báo `@Tool` hoặc dựng `FunctionToolCallback`; lấy actor từ `ToolContext` đáng tin cậy; gọi service; chuẩn hóa lỗi/kết quả cho model.
-3. **Orchestration:** `ChatClient`, `ToolCallingAdvisor`, `ToolCallingManager`, memory và vòng gọi model. Để riêng khỏi unit test thuần túy.
+1. **Business core/service:** accepts explicit Java types, validates inputs, and computes results; has no dependency on `ChatClient` or how the model produces JSON.
+2. **Tool adapter:** declares `@Tool` or builds a `FunctionToolCallback`; extracts the actor from a trusted `ToolContext`; invokes the service; normalizes errors/results for the model.
+3. **Orchestration:** `ChatClient`, `ToolCallingAdvisor`, `ToolCallingManager`, memory, and the model call loop. Keep these separate from pure unit tests.
 
-Ưu điểm của cấu trúc này: cùng một `QuoteService` có thể phục vụ REST API, batch job và AI tool mà chỉ cần một bộ unit test nghiệp vụ; tool adapter có bộ test mỏng cho security context và contract.
+The advantage of this structure: the same `QuoteService` can serve REST APIs, batch jobs, and AI tools with a single business unit test suite, while the tool adapter has a thin test suite covering security context and contracts.
 
-## 3. Ví dụ miền nghiệp vụ tự chứa: tính báo giá
+## 3. Self-Contained Domain Example: Quote Calculation
 
-Dùng Java record và interface để biểu diễn yêu cầu, kết quả và cổng lấy giá:
+Use Java records and an interface to represent the request, result, and pricing lookup port:
 
 ```java
 import java.math.BigDecimal;
@@ -78,9 +78,9 @@ public interface ProductCatalog {
 }
 ```
 
-Các kiểu `public record` và `public interface` ở trên được minh họa chung cho dễ đọc; trong dự án Java, đặt mỗi top-level `public` type vào file `.java` cùng tên. Nếu gom vào một file thử nghiệm, chỉ để một top-level type `public`.
+The `public record` and `public interface` types above are shown together for readability; in a Java project, place each top-level `public` type in a `.java` file with the matching name. If you combine them into a single scratch file, keep only one top-level `public` type.
 
-Service chỉ dùng Java và interface, không gọi model:
+The service uses only Java and the interface, with no model calls:
 
 ```java
 import java.math.BigDecimal;
@@ -95,23 +95,23 @@ public final class QuoteService {
 
     public QuoteResult calculate(String tenantId, QuoteRequest request) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw new SecurityException("Thiếu tenant đã xác thực");
+            throw new SecurityException("Missing authenticated tenant");
         }
         if (request == null || request.sku() == null
                 || request.sku().isBlank()) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (request.quantity() < 1 || request.quantity() > 50) {
-            throw new IllegalArgumentException("Số lượng phải từ 1 đến 50");
+            throw new IllegalArgumentException("Quantity must be between 1 and 50");
         }
 
         Price price = catalog.findSellablePrice(tenantId, request.sku())
                 .orElseThrow(() -> new ProductUnavailableException(
-                        "Sản phẩm không thể báo giá"));
+                        "Product cannot be quoted"));
 
         if (price.unitPrice() == null || price.unitPrice().signum() < 0
                 || price.currency() == null || price.currency().isBlank()) {
-            throw new IllegalStateException("Dữ liệu giá nội bộ không hợp lệ");
+            throw new IllegalStateException("Invalid internal price data");
         }
 
         BigDecimal total = price.unitPrice()
@@ -124,7 +124,7 @@ public final class QuoteService {
 }
 ```
 
-`ProductUnavailableException` là một exception nghiệp vụ do ứng dụng định nghĩa, ví dụ:
+`ProductUnavailableException` is an application-defined business exception, for example:
 
 ```java
 public final class ProductUnavailableException extends RuntimeException {
@@ -134,14 +134,14 @@ public final class ProductUnavailableException extends RuntimeException {
 }
 ```
 
-Ví dụ đơn giản này cố ý **chưa** chứa giảm giá, thuế, làm tròn hoặc tỷ giá. Khi thêm các quy tắc đó, viết unit test độc lập cho từng quy tắc và quy ước đơn vị tiền. Dùng `BigDecimal` cho giá tiền; không chuyển qua `double` rồi so sánh bằng sai số ngẫu nhiên.
+This simple example intentionally does **not** yet include discounts, taxes, rounding, or exchange rates. When adding those rules, write independent unit tests for each rule and currency unit convention. Use `BigDecimal` for monetary values; do not convert to `double` and compare with arbitrary tolerances.
 
-## 4. Unit test happy path bằng JUnit 5 + Mockito + AssertJ
+## 4. Unit Testing the Happy Path with JUnit 5 + Mockito + AssertJ
 
-Các dependency test thường dùng:
+Common test dependencies:
 
 ```xml
-<!-- Trong ứng dụng Spring Boot -->
+<!-- In a Spring Boot application -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-test</artifactId>
@@ -149,7 +149,7 @@ Các dependency test thường dùng:
 </dependency>
 ```
 
-Starter này thông thường cung cấp JUnit Jupiter, Mockito và AssertJ qua dependency management của Spring Boot. Nếu dự án không dùng Spring Boot, thêm các test libraries tương ứng và chọn version thống nhất.
+This starter typically provides JUnit Jupiter, Mockito, and AssertJ through Spring Boot's dependency management. If the project does not use Spring Boot, add the corresponding test libraries and choose consistent versions.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -202,13 +202,13 @@ class QuoteServiceTest {
 }
 ```
 
-Trong cùng class có thể thay `MockitoAnnotations.openMocks` bằng `@ExtendWith(MockitoExtension.class)`; không cần kết hợp cả hai. Test trên không có `@SpringBootTest`, không tải Spring context, không khởi tạo `ChatClient` và không gọi provider LLM. Nó kiểm tra chính xác cả **kết quả tính toán** lẫn **tenant được truyền xuống repository**.
+In the same class, you can replace `MockitoAnnotations.openMocks` with `@ExtendWith(MockitoExtension.class)`; there is no need to combine both. The test above has no `@SpringBootTest`, loads no Spring context, initializes no `ChatClient`, and calls no LLM provider. It accurately verifies both the **calculated result** and the **tenant passed down to the repository**.
 
-## 5. Kiểm thử dữ liệu biên và đường thất bại
+## 5. Testing Boundary Values and Failure Paths
 
-Một unit test chỉ có happy path không chứng minh tool đủ an toàn. Đặc biệt, dữ liệu do model sinh là **untrusted input**; tool phải validate ngay cả khi JSON Schema đã mô tả tham số hợp lệ.
+A unit test suite with only the happy path does not prove a tool is safe enough. In particular, model-generated data is **untrusted input**; the tool must validate it even when the JSON Schema already describes valid parameters.
 
-### Parameterized test cho số lượng
+### Parameterized test for quantity
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -224,15 +224,15 @@ void rejectsQuantityOutsideAllowedRange(int quantity) {
 
     assertThatThrownBy(() -> service.calculate("tenant-a", request))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Số lượng");
+            .hasMessageContaining("Quantity");
 
     verifyNoInteractions(catalog);
 }
 ```
 
-Trong ví dụ, phương thức nằm trong class test ở mục 4 và dùng field `service`/`catalog` được setup cho mỗi test. Không để test truyền input sai mà service vẫn truy vấn DB hoặc gọi API trước khi báo validation error.
+In this example, the method resides in the test class from section 4 and uses the `service`/`catalog` fields set up for each test. Do not allow tests to pass invalid input where the service still queries the DB or calls an API before reporting a validation error.
 
-### Thiếu tenant phải bị từ chối trước I/O
+### Missing tenant must be rejected before I/O
 
 ```java
 @Test
@@ -245,7 +245,7 @@ void rejectsMissingTenantBeforeCatalogLookup() {
 }
 ```
 
-### Không tìm thấy sản phẩm và dữ liệu giá lỗi
+### Unavailable product and corrupt price data
 
 ```java
 @Test
@@ -272,11 +272,11 @@ void rejectsNegativePriceFromDependency() {
 }
 ```
 
-Các tình huống nên bổ sung: request `null`, SKU trống/chuỗi trắng, số lượng 1 và 50, dữ liệu đơn giá `null`, đơn vị tiền không hợp lệ, nhiều tenant có cùng SKU nhưng giá khác nhau. Test cần xác định rõ hợp đồng: `IllegalArgumentException` là lỗi request, `ProductUnavailableException` là tình huống nghiệp vụ, `IllegalStateException` là dữ liệu hệ thống bất thường.
+Additional scenarios to include: `null` request, empty/whitespace SKU, quantities 1 and 50, `null` unit price, invalid currency, and multiple tenants having the same SKU with different prices. Tests should establish a clear contract: `IllegalArgumentException` is a request error, `ProductUnavailableException` is a business condition, and `IllegalStateException` is abnormal system data.
 
-## 6. Tách @Tool adapter khỏi nghiệp vụ và kiểm thử trực tiếp
+## 6. Decoupling the @Tool Adapter from Business Logic and Testing It Directly
 
-Một method gắn `@Tool` vẫn là phương thức Java bình thường. Nó có thể được gọi trực tiếp trong unit test mà không đi qua ChatClient. Đặt validation và quy tắc tính toán chính trong service, để adapter chỉ làm ba việc: lấy dữ liệu model truyền, xác minh context đáng tin cậy, chuyển sang service.
+A method annotated with `@Tool` is still a regular Java method. It can be invoked directly in a unit test without going through `ChatClient`. Keep validation and core calculation rules in the service, letting the adapter do only three things: receive the data passed by the model, verify the trusted context, and delegate to the service.
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -295,21 +295,21 @@ public final class QuoteTools {
 
     @Tool(
             name = "calculateQuote",
-            description = "Tính báo giá đọc-only theo bảng giá của người dùng đã xác thực")
+            description = "Calculate a read-only quote using the authenticated user's price list")
     public QuoteResult calculateQuote(
-            @ToolParam(description = "SKU và số lượng cần báo giá")
+            @ToolParam(description = "SKU and quantity to quote")
             QuoteRequest request,
             ToolContext toolContext) {
 
         if (toolContext == null) {
-            throw new SecurityException("Thiếu tool context");
+            throw new SecurityException("Missing tool context");
         }
 
         Object value = toolContext.getContext().get("actor");
         if (!(value instanceof AuthenticatedActor actor)
                 || actor.tenantId() == null
                 || actor.tenantId().isBlank()) {
-            throw new SecurityException("Không có danh tính đã xác thực");
+            throw new SecurityException("No authenticated identity present");
         }
 
         return quoteService.calculate(actor.tenantId(), request);
@@ -317,9 +317,9 @@ public final class QuoteTools {
 }
 ```
 
-`ToolContext` được ứng dụng truyền cho tool tại thời điểm thực thi. Nó không nên lấy danh tính từ JSON arguments do mô hình tự sinh. Spring AI có constructor `new ToolContext(Map<String,Object>)`, thuận tiện để tạo một context tin cậy trong test.
+`ToolContext` is passed to the tool by the application at execution time. Identity should never be read from model-generated JSON arguments. Spring AI provides the `new ToolContext(Map<String,Object>)` constructor, which is convenient for creating a trusted context in tests.
 
-### Test adapter với mock service
+### Testing the adapter with a mocked service
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -377,17 +377,17 @@ class QuoteToolsTest {
 }
 ```
 
-Đây là **unit test adapter**, khác với test `QuoteService`: service được mock nên các phép tính không chạy. Vì thế các assertion đúng trọng tâm là actor/tenant, số lần gọi collaborator, dữ liệu chuyển tiếp và từ chối khi thiếu quyền. Ngược lại, test service phải dùng port fake/mock và kiểm tra logic thật.
+This is an **adapter unit test**, distinct from the `QuoteService` test: the service is mocked so the calculations do not run. Therefore, assertions focus on the actor/tenant, collaborator invocation count, forwarded data, and rejection when permissions are missing. Conversely, the service test must use a fake/mock port and test the real logic.
 
-### Vì sao phải test cả ranh giới quyền?
+### Why also test authorization boundaries?
 
-Một actor thuộc tenant A có thể đưa SKU hoặc order ID của tenant B vào arguments. Adapter chỉ truyền tenant A xuống service; service/repository vẫn phải lọc dữ liệu theo quyền bản ghi. Test adapter chứng minh model **không thể đổi tenant bằng cách tự thêm một field**; test service/repository và integration test tiếp theo chứng minh ranh giới tài nguyên thật sự được áp dụng.
+An actor belonging to tenant A might put tenant B's SKU or order ID in the arguments. The adapter only forwards tenant A down to the service; the service/repository must still filter data by record ownership. The adapter test proves the model **cannot switch tenants by adding an extra field**; subsequent service/repository and integration tests prove the resource boundary is actually enforced.
 
-## 7. Kiểm thử FunctionToolCallback mà không gọi ChatModel
+## 7. Testing FunctionToolCallback Without Calling ChatModel
 
-Đôi khi tool được khai báo bằng lambda hoặc method reference, chẳng hạn `FunctionToolCallback<I,O>`. Spring AI cung cấp builder nhận một `Function` hoặc `BiFunction<I,ToolContext,O>`; callback thực hiện ba bước: đọc JSON input thành kiểu `I`, gọi function và chuyển kiểu `O` thành chuỗi trả cho model.
+Sometimes a tool is declared using a lambda or method reference, such as `FunctionToolCallback<I,O>`. Spring AI provides a builder accepting a `Function` or `BiFunction<I,ToolContext,O>`; the callback performs three steps: deserializes JSON input into type `I`, invokes the function, and converts type `O` into a string returned to the model.
 
-Có thể kiểm thử **toàn bộ hợp đồng adapter này** bằng cách gọi `ToolCallback.call(json, context)` trực tiếp. Không cần model tự phát tool call.
+You can test **this entire adapter contract** by calling `ToolCallback.call(json, context)` directly. There is no need for a model to emit a tool call.
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -398,12 +398,12 @@ ToolCallback callback = FunctionToolCallback.builder(
         "calculateQuote",
         (QuoteRequest request, ToolContext context) ->
                 quoteTools.calculateQuote(request, context))
-    .description("Tính báo giá cho SKU theo tenant đã xác thực")
+    .description("Calculate quote for SKU under authenticated tenant")
     .inputType(QuoteRequest.class)
     .build();
 ```
 
-Một contract test thực sự gọi JSON:
+An actual contract test that passes JSON:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -429,7 +429,7 @@ class QuoteCallbackTest {
                     "calculateQuote",
                     (QuoteRequest input, ToolContext context) ->
                             tools.calculateQuote(input, context))
-                .description("Tính báo giá cho SKU")
+                .description("Calculate quote for SKU")
                 .inputType(QuoteRequest.class)
                 .build();
     }
@@ -457,11 +457,11 @@ class QuoteCallbackTest {
 }
 ```
 
-Test này đi qua parser và result converter thật của Spring AI nhưng chỉ dùng **mock business service**. Nó không dùng `ChatClient`, `ChatModel`, provider key hoặc mạng. Với DTO JSON phức tạp, nên assert bằng `JsonNode`/object mapping thay vì so sánh toàn bộ chuỗi JSON vì khoảng trắng, thứ tự field hoặc format số có thể khác giữa serializer versions.
+This test exercises Spring AI's real parser and result converter while using only a **mock business service**. It uses no `ChatClient`, `ChatModel`, provider keys, or network. For complex JSON DTOs, assert with `JsonNode`/object mapping rather than comparing full raw JSON strings because whitespace, field order, or number formatting can differ across serializer versions.
 
-## 8. Kiểm tra input schema, tool name và output contract
+## 8. Checking Input Schema, Tool Name, and Output Contract
 
-`ToolDefinition` là hợp đồng mà model nhìn thấy: `name()`, `description()` và `inputSchema()`. Contract test giúp phát hiện việc refactor tên record hoặc thay annotation làm model không còn biết field đúng.
+`ToolDefinition` is the contract the model sees: `name()`, `description()`, and `inputSchema()`. Contract tests help catch record renames or annotation changes that cause the model to no longer know the right fields.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -474,7 +474,7 @@ void publishesExpectedToolDefinition() throws Exception {
     assertThat(tool.getToolDefinition().name())
             .isEqualTo("calculateQuote");
     assertThat(tool.getToolDefinition().description())
-            .contains("báo giá");
+            .contains("quote");
 
     JsonNode schema = json.readTree(
             tool.getToolDefinition().inputSchema());
@@ -485,17 +485,17 @@ void publishesExpectedToolDefinition() throws Exception {
 }
 ```
 
-Ví dụ được đặt trong class `QuoteCallbackTest` ở mục 7. Với một method có hai tham số Java, schema có thể khác schema cho một DTO `QuoteRequest`, dù tên tool giống nhau; hãy kiểm thử chính **API adapter đang công bố**. Đừng assert toàn chuỗi schema theo byte nếu chỉ quan tâm tên field, required/optional và type.
+This example sits inside the `QuoteCallbackTest` class from section 7. For a method with two Java parameters, the schema can differ from a single `QuoteRequest` DTO even if the tool name is the same; always test the **actual adapter API being published**. Avoid byte-for-byte assertions on the entire schema string if you only care about field names, required/optional flags, and types.
 
-Nếu một field là tùy chọn, có thể dùng `@ToolParam(required = false)` trong method tool. Unit/contract test nên kiểm tra nó không bị đưa sai vào danh sách `required`; ngoài ra phải kiểm thử runtime với trường bị bỏ qua và giá trị `null`. JSON Schema chỉ hướng dẫn model tạo arguments, **không thay thế validation/authorization ở backend**.
+If a field is optional, you can use `@ToolParam(required = false)` in the tool method. Unit/contract tests should verify it is not mistakenly added to the `required` list; additionally, you must test runtime behavior with the field omitted and with `null` values. JSON Schema only guides the model when generating arguments—it **does not replace backend validation/authorization**.
 
-### Thay đổi schema phải có chủ đích
+### Schema changes must be intentional
 
-Ví dụ đổi `quantity` từ `int` sang `String` làm JSON Schema thay đổi và có thể khiến prompt/tool examples cũ không còn hợp lệ. Duy trì một bộ fixture JSON phiên bản hóa theo contract quan trọng (bắt buộc, optional, enum, thời gian, tiền tệ) và test chúng trước khi phát hành. Những kiểm thử tương thích schema thường thuộc nhóm **contract tests**, không phải kiểm thử hành vi chọn tool của LLM.
+For example, changing `quantity` from `int` to `String` alters the JSON Schema and can break older prompts or tool examples. Maintain a versioned set of JSON fixtures for critical contracts (required, optional, enum, date/time, currency) and test them before release. These schema compatibility checks belong to **contract tests**, not LLM tool-selection tests.
 
-## 9. MethodToolCallback cũng có thể test trực tiếp
+## 9. MethodToolCallback Can Also Be Tested Directly
 
-Khi dùng method tool theo cách lập trình, Spring AI tạo `MethodToolCallback` từ phương thức Java. Thử nghiệm callback cũng không cần `ChatClient`:
+When using method tools programmatically, Spring AI creates a `MethodToolCallback` from a Java method. Testing this callback also requires no `ChatClient`:
 
 ```java
 import java.lang.reflect.Method;
@@ -522,29 +522,29 @@ String result = callback.call(
                 "actor", new AuthenticatedActor("user-1", "tenant-a"))));
 ```
 
-Đây là mẫu **minh họa contract**: JSON cho method tool ở ví dụ có wrapper parameter tên `request`, trong khi `FunctionToolCallback` với `inputType(QuoteRequest.class)` nhận JSON `sku`/`quantity` ở cấp gốc. Để tránh nhầm, test phải kiểm tra schema thực sự của `callback.getToolDefinition().inputSchema()` rồi tạo fixture JSON phù hợp với schema đó; cách generator đặt tên tham số chịu ảnh hưởng metadata khi biên dịch/annotation.
+This pattern **illustrates the contract**: the JSON for the method tool in this example has a wrapper parameter named `request`, whereas `FunctionToolCallback` with `inputType(QuoteRequest.class)` receives `sku`/`quantity` at the root level. To avoid confusion, tests should inspect the actual schema from `callback.getToolDefinition().inputSchema()` and craft JSON fixtures matching that schema; how the generator names parameters depends on compilation metadata and annotations.
 
-Nếu một method đã có `@Tool`, cũng có thể chuyển các tool objects thành callbacks qua utility `ToolCallbacks.from(...)` (được Spring AI dùng khi đăng ký POJO vào ChatClient). Dù xây theo cách nào, hãy kiểm tra **đúng entry point mà ứng dụng sẽ công bố**; gọi Java method trực tiếp và gọi callback JSON là hai mức test khác nhau.
+If a method already has `@Tool`, you can also convert tool objects into callbacks via the `ToolCallbacks.from(...)` utility (used by Spring AI when registering POJOs with `ChatClient`). Regardless of how it is built, test the **exact entry point the application publishes**; calling a Java method directly and calling a JSON callback are two different test levels.
 
-**Giới hạn kiểm thử:** test trực tiếp callback chứng minh JSON → Java arguments → service → JSON result trong một invocation. Nó không chứng minh model sẽ chọn tool đúng hoặc `ToolCallingAdvisor` sẽ duy trì history đúng qua nhiều vòng; đó là việc của integration tests.
+**Testing limitation:** calling the callback directly proves JSON → Java arguments → service → JSON result in a single invocation. It does not prove the model will select the right tool or that `ToolCallingAdvisor` will maintain history properly across multiple rounds; that is the job of integration tests.
 
-## 10. Malformed JSON, unknown field và null cần test như đầu vào không tin cậy
+## 10. Malformed JSON, Unknown Fields, and Null Must Be Tested as Untrusted Input
 
-Model có thể sinh JSON sai, thiếu trường, sai kiểu hoặc giá trị nằm ngoài ràng buộc. Một tool an toàn cần trả lỗi có kiểm soát mà không truy vấn dữ liệu hoặc tạo side effect trước validation.
+Models can produce malformed JSON, missing fields, wrong types, or out-of-bounds values. A safe tool must return a controlled error without querying data or producing side effects before validation.
 
-| Tình huống đầu vào | Test cần làm rõ |
+| Input scenario | What the test must clarify |
 | --- | --- |
-| `{"sku":"SKU-17","quantity":2}` | DTO được parse và service nhận đúng dữ liệu |
-| `{"sku":"","quantity":2}` | Validation ở service từ chối, không gọi catalog |
-| `{"sku":"SKU-17","quantity":0}` | Quantity rule từ chối |
-| Thiếu `quantity` | Với primitive `int`, một số cách parse có thể cho giá trị mặc định 0; service vẫn phải từ chối |
-| `"quantity":"abc"` | Deserialization thất bại, business service chưa chạy |
-| JSON cắt cụt hoặc không hợp lệ | Callback báo lỗi, không để model-facing response chứa parser stack trace |
-| `null`/thiếu `sku` | Không truy vấn catalog với SKU rỗng |
-| Field như `"tenantId":"tenant-b"` | Không sử dụng tenant do model thêm để truy cập dữ liệu |
-| Extra field không biết | Xác định rõ policy reject hay ignore và test theo parser đã cấu hình |
+| `{"sku":"SKU-17","quantity":2}` | DTO is parsed and service receives the exact data |
+| `{"sku":"","quantity":2}` | Service validation rejects it, catalog is not called |
+| `{"sku":"SKU-17","quantity":0}` | Quantity rule rejects it |
+| Missing `quantity` | For primitive `int`, some parsers may default to 0; service must still reject it |
+| `"quantity":"abc"` | Deserialization fails, business service does not run |
+| Truncated or invalid JSON | Callback reports error; model-facing response does not leak parser stack traces |
+| `null`/missing `sku` | Catalog is not queried with an empty SKU |
+| Field like `"tenantId":"tenant-b"` | Model-supplied tenant is never used to access data |
+| Unknown extra field | Clarify reject vs. ignore policy and test against the configured parser |
 
-Ví dụ test malformed JSON cho callback ở mục 7:
+Example malformed JSON test for the callback from section 7:
 
 ```java
 @Test
@@ -560,15 +560,15 @@ void invalidJsonDoesNotCallBusinessService() {
 }
 ```
 
-Test này chỉ khẳng định contract tổng quát ở cấp callback: lỗi JSON bị từ chối trước khi gọi service. Loại exception chính xác có thể là wrapper `ToolExecutionException` tùy callback/phiên bản; nếu ứng dụng dựa vào error code cụ thể thì nên test thêm `ToolExecutionExceptionProcessor` đã cấu hình thay vì bắt test phải khớp mọi message của Jackson.
+This test only asserts the general callback-level contract: invalid JSON is rejected before calling the service. The exact exception type may be a `ToolExecutionException` wrapper depending on the callback/version; if the application relies on specific error codes, also test the configured `ToolExecutionExceptionProcessor` rather than coupling tests to every Jackson message string.
 
-**Không nhầm tính hợp lệ của JSON Schema với validation server-side.** Schema dùng để hướng dẫn model tạo arguments và có thể được kiểm tra trước dispatch, nhưng các rule phụ thuộc tenant, resource ownership, quotas hoặc giá trị hiện tại vẫn phải thực thi trong service.
+**Do not confuse JSON Schema validity with server-side validation.** Schema guides the model in generating arguments and can be checked before dispatch, but rules depending on tenant, resource ownership, quotas, or current values must still be enforced in the service.
 
-## 11. Test đường lỗi riêng với ToolExecutionExceptionProcessor
+## 11. Testing the Error Path Separately with ToolExecutionExceptionProcessor
 
-Trong Spring AI, khi callback thực thi thất bại, `ToolExecutionException` được đưa tới `ToolExecutionExceptionProcessor`. Processor có thể trả về một chuỗi làm tool response hoặc ném exception lên caller. Khi test logic service, nên assert exception nghiệp vụ trực tiếp; khi test policy tạo thông báo cho model, test processor **riêng**.
+In Spring AI, when callback execution fails, `ToolExecutionException` is passed to `ToolExecutionExceptionProcessor`. The processor can return a string as the tool response or rethrow the exception to the caller. When testing service logic, assert business exceptions directly; when testing the policy for generating messages back to the model, test the processor **separately**.
 
-Một processor ứng dụng minh họa:
+An illustrative application processor:
 
 ```java
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -581,15 +581,15 @@ public final class SafeToolErrorProcessor
     public String process(ToolExecutionException exception) {
         if (exception.getCause() instanceof ProductUnavailableException) {
             return "{\"code\":\"PRODUCT_UNAVAILABLE\","
-                    + "\"message\":\"Không thể báo giá sản phẩm này.\"}";
+                    + "\"message\":\"Cannot quote this product.\"}";
         }
         return "{\"code\":\"INTERNAL_ERROR\","
-                + "\"message\":\"Không thể hoàn tất yêu cầu.\"}";
+                + "\"message\":\"Unable to complete the request.\"}";
     }
 }
 ```
 
-Test không cần manager hoặc mô hình:
+Test without a manager or model:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -604,7 +604,7 @@ class SafeToolErrorProcessorTest {
 
     private final ToolDefinition definition = ToolDefinition.builder()
             .name("calculateQuote")
-            .description("Tính báo giá")
+            .description("Calculate quote")
             .inputSchema("{\"type\":\"object\"}")
             .build();
 
@@ -633,36 +633,36 @@ class SafeToolErrorProcessorTest {
 }
 ```
 
-Processor trên chỉ là ví dụ truyền thông báo an toàn. Trong hệ thống thật, một số exception như authorization, lỗi hệ thống nghiêm trọng hoặc lỗi không phù hợp gửi về model phải được **ném lại** thay vì trả string. Cấu hình mặc định của Spring AI có thể chuyển `RuntimeException.getMessage()` về model; muốn bảo vệ dữ liệu nội bộ, nên có processor an toàn và test cả hai lựa chọn **return vs throw**.
+The processor above is only an example of returning safe messages. In a real system, certain exceptions such as authorization failures, critical system errors, or errors unsuitable to send back to the model must be **rethrown** instead of returning a string. Spring AI's default configuration may forward `RuntimeException.getMessage()` to the model; to protect internal data, configure a safe processor and test both **return vs. throw** choices.
 
-Lưu ý unit test processor không chứng minh `DefaultToolCallingManager` đã thực sự gọi processor. Kiểm thử tương tác giữa callback, manager và conversation history thuộc cấp component/integration.
+Note that a processor unit test does not prove `DefaultToolCallingManager` actually invoked the processor. Testing the interaction among callback, manager, and conversation history belongs to component/integration tests.
 
-## 12. Test tool có side effect: không nhầm “được gọi” với “đã cam kết”
+## 12. Testing Tools with Side Effects: Do Not Confuse "Called" with "Committed"
 
-Một tool đọc như `calculateQuote` thường có thể unit test an toàn bằng mock catalog. Tool ghi như `cancelOrder`, `refundOrder` hoặc `sendEmail` phải được thiết kế sao cho test không gửi tiền, không xóa bản ghi và không phát email thật.
+A read-only tool like `calculateQuote` can usually be unit tested safely with a mocked catalog. Write tools such as `cancelOrder`, `refundOrder`, or `sendEmail` must be designed so tests never transfer money, delete records, or send real emails.
 
-Ví dụ luồng:
+Example flow:
 
 ```mermaid
 flowchart LR
-    A[Model đề nghị hoàn tiền] --> B[Tool adapter]
-    B --> C[Kiểm tra actor/tenant]
+    A[Model proposes refund] --> B[Tool adapter]
+    B --> C[Check actor/tenant]
     C --> D[RefundPolicy + approval state]
-    D --> E{Được phép?}
-    E -- Không --> F[Trả lỗi / chờ xác nhận]
-    E -- Có --> G[Command service]
+    D --> E{Allowed?}
+    E -- No --> F[Return error / await confirmation]
+    E -- Yes --> G[Command service]
     G --> H[Idempotency + transaction/outbox]
     H --> I[External payment gateway]
 ```
 
-Trong unit test, mock `RefundPolicy`, `ApprovalStore`, `RefundCommandPort` để kiểm tra:
+In unit tests, mock `RefundPolicy`, `ApprovalStore`, and `RefundCommandPort` to verify:
 
-- Không call `RefundCommandPort` khi thiếu quyền, hết hạn xác nhận, dữ liệu sai hoặc amount vượt hạn mức.
-- Sau một phê duyệt hợp lệ, command được gọi với đúng actor, order ID và amount đã được lưu ở server, không từ field model tự đặt.
-- Exception từ command được phân loại đúng; không báo success khi external service timeout.
-- Retry cùng action ID phải đi qua idempotency policy; unit test kiểm tra service sử dụng key đúng.
+- `RefundCommandPort` is never called when permissions are missing, approval is expired, data is invalid, or the amount exceeds limits.
+- After valid approval, the command is called with the exact server-stored actor, order ID, and amount—not from fields supplied by the model.
+- Exceptions from the command are classified properly; never report success when an external service times out.
+- Retries with the same action ID go through the idempotency policy; unit tests verify the service uses the right key.
 
-Ví dụ assertion:
+Example assertion:
 
 ```java
 @Test
@@ -677,25 +677,25 @@ void doesNotIssueRefundWhenApprovalIsMissing() {
 }
 ```
 
-`RefundActionService`, `ApprovalStore`, `RefundCommandPort`, `ApprovalRequiredException` và `authenticatedActor` là fixture/domain API minh họa, không phải lớp Spring AI cung cấp. Bài test này kiểm tra **đường từ chối**; nó không tự chứng minh atomicity của cơ chế idempotency, locking hoặc exactly-once khi hai request chạy đồng thời.
+`RefundActionService`, `ApprovalStore`, `RefundCommandPort`, `ApprovalRequiredException`, and `authenticatedActor` are illustrative fixture/domain APIs, not classes provided by Spring AI. This test verifies the **rejection path**; it does not by itself prove the atomicity of idempotency mechanisms, locking, or exactly-once behavior under concurrent requests.
 
-Những thuộc tính như unique constraint của idempotency key, optimistic locking, transaction outbox và phản hồi khi gateway đã commit nhưng response bị mất phải được kiểm chứng bằng integration/concurrency tests với cơ sở dữ liệu và fake server kiểm soát được. **Không dùng mock để chứng minh transaction của database đã thật sự rollback.**
+Properties such as idempotency key unique constraints, optimistic locking, transactional outbox, and recovery when the gateway has committed but the response is lost must be verified by integration/concurrency tests against a database and controllable fake server. **Never use mocks to prove a database transaction actually rolled back.**
 
-## 13. Làm chủ thời gian, ID và dữ liệu ngẫu nhiên
+## 13. Controlling Time, IDs, and Random Data
 
-Unit test phải tạo cùng đầu ra mỗi lần chạy. Những phần sau làm test flaky nếu truy cập trực tiếp nguồn không kiểm soát:
+Unit tests must produce the same output on every run. The following make tests flaky if accessed directly from uncontrolled sources:
 
-| Nguồn bất định | Cách tách khỏi logic |
+| Non-deterministic source | How to decouple from logic |
 | --- | --- |
 | `Instant.now()`, `LocalDate.now()` | Inject `Clock` |
-| `UUID.randomUUID()` | Inject interface `IdGenerator` |
-| Random values | Inject `RandomGenerator` hoặc fixed seed |
-| Thời gian chờ mạng | Mock/fake gateway, không gọi mạng |
-| Timezone/locale của máy chạy CI | Chỉ định `ZoneId` và `Locale` |
-| Tỷ giá hoặc giá sản phẩm hiện hành | Fake `ExchangeRatePort` / `ProductCatalog` |
-| Cache thật/DB global | Dùng in-memory fake có state reset theo mỗi test |
+| `UUID.randomUUID()` | Inject an `IdGenerator` interface |
+| Random values | Inject `RandomGenerator` or a fixed seed |
+| Network latency | Mock/fake gateway, no real network calls |
+| CI machine timezone/locale | Explicitly specify `ZoneId` and `Locale` |
+| Live exchange rates or product prices | Fake `ExchangeRatePort` / `ProductCatalog` |
+| Shared real cache/global DB | Use an in-memory fake whose state resets per test |
 
-Ví dụ policy quy định đơn hàng còn quyền đổi trong 30 ngày kể từ lúc giao:
+Example policy stating an order is eligible for return within 30 days of delivery:
 
 ```java
 import java.time.Clock;
@@ -720,7 +720,7 @@ public final class ReturnWindowPolicy {
 }
 ```
 
-Test hoàn toàn ổn định:
+Completely deterministic test:
 
 ```java
 import java.time.Clock;
@@ -742,21 +742,21 @@ void acceptsReturnExactlyAtDeadlineAndRejectsAfterIt() {
 }
 ```
 
-Ví dụ này định nghĩa **30 × 24 giờ** bằng `ChronoUnit.DAYS` trên `Instant`; nếu nghiệp vụ quy định 30 ngày lịch tại múi giờ Việt Nam, cách tính cần dùng `LocalDate`/`ZoneId.of("Asia/Ho_Chi_Minh")` và test cả ngày biên. Không thay đổi ngầm định nghĩa thời gian chỉ để test dễ viết.
+This example defines **30 × 24 hours** using `ChronoUnit.DAYS` on `Instant`; if business rules specify 30 calendar days in the Vietnam time zone, the calculation needs `LocalDate`/`ZoneId.of("Asia/Ho_Chi_Minh")` and boundary-date tests. Never silently change time semantics just to make tests easier to write.
 
-## 14. Chọn fake, stub, mock hay spy?
+## 14. Choosing a Fake, Stub, Mock, or Spy?
 
-Không phải dependency nào cũng cần Mockito. Một số trường hợp fake in-memory giúp test dễ hiểu và ít phụ thuộc chi tiết triển khai hơn.
+Not every dependency needs Mockito. In many cases, an in-memory fake makes tests easier to read and less coupled to implementation details.
 
-| Test double | Ví dụ | Khi phù hợp |
+| Test double | Example | When appropriate |
 | --- | --- | --- |
-| Stub | `catalog.findSellablePrice(...)` trả giá cố định | Cần dựng dữ liệu đầu vào cho một nhánh |
-| Mock | `verify(refundCommandPort, never()).refund(...)` | Cần chứng minh collaborator đã/không được gọi |
-| Fake | `InMemoryProductCatalog` dùng `Map` theo tenant/SKU | Nhiều case truy vấn dữ liệu, không cần DB thật |
-| Spy | Theo dõi một object thật | Chỉ khi bắt buộc; dễ khiến test phụ thuộc implementation |
-| Contract fixture | JSON tool arguments + expected schema | Kiểm tra compatibility của adapter |
+| Stub | `catalog.findSellablePrice(...)` returns a fixed price | Need to supply input data for a branch |
+| Mock | `verify(refundCommandPort, never()).refund(...)` | Need to prove a collaborator was or was not called |
+| Fake | `InMemoryProductCatalog` using a `Map` keyed by tenant/SKU | Many data lookup cases without needing a real DB |
+| Spy | Observing a real object | Only when necessary; easily couples tests to implementation |
+| Contract fixture | JSON tool arguments + expected schema | Verifying adapter compatibility |
 
-Ví dụ fake thuần Java:
+Pure Java fake example:
 
 ```java
 import java.util.HashMap;
@@ -778,7 +778,7 @@ final class InMemoryProductCatalog implements ProductCatalog {
 }
 ```
 
-Test cách ly tenant với fake:
+Testing tenant isolation with the fake:
 
 ```java
 @Test
@@ -800,101 +800,101 @@ void usesSeparatePricesForSameSkuInDifferentTenants() {
 }
 ```
 
-Fake này không thay thế kiểm thử SQL row-level security hoặc cách query thật lọc tenant. Nó chỉ chứng minh service nhận tenant và tính toán trên dữ liệu mà port cung cấp. Nếu cần chứng minh DB chặn cross-tenant ở cấp truy vấn, phải chạy repository integration test.
+This fake does not replace testing SQL row-level security or how real queries filter tenants. It only proves that the service accepts the tenant and computes over the data provided by the port. If you need to prove the DB blocks cross-tenant access at the query level, run a repository integration test.
 
-## 15. Không khởi động toàn bộ Spring context cho unit test
+## 15. Do Not Boot the Entire Spring Context for Unit Tests
 
-Một unit test logic tool thường không cần:
+A tool-logic unit test generally does not need:
 
-- `@SpringBootTest` hoặc `@WebFluxTest`.
-- Bean `ChatClient`/`ChatModel`.
-- API key, model name hoặc token quota.
-- Vector database, MCP server, JPA database hoặc Docker.
-- Prompt template thật và lời giải ngôn ngữ tự nhiên.
+- `@SpringBootTest` or `@WebFluxTest`.
+- `ChatClient`/`ChatModel` beans.
+- API keys, model names, or token quotas.
+- Vector databases, MCP servers, JPA databases, or Docker.
+- Real prompt templates and natural-language explanations.
 
-Chỉ cần tạo object Java bằng constructor và cung cấp test doubles ở các ports. Nếu method dùng `@Tool` hoặc `@ToolParam`, annotation không ngăn nó được gọi trực tiếp như Java method.
+Simply instantiate Java objects via constructors and supply test doubles at the ports. When a method uses `@Tool` or `@ToolParam`, those annotations do not prevent it from being called directly as a Java method.
 
-### Những trường hợp cần Spring test context
+### Cases that require a Spring test context
 
-Không phải mọi thứ đều nên unit test. Ví dụ khi cần chắc chắn Spring Boot đã wiring đúng `ToolCallbackProvider`, Spring Security filter chain có tác dụng, `@Transactional` thực sự hoạt động hoặc configuration properties bind đúng, hãy dùng integration/slice test có phạm vi phù hợp.
+Not everything should be unit tested. For example, when you need to ensure Spring Boot wires `ToolCallbackProvider` properly, the Spring Security filter chain takes effect, `@Transactional` actually works, or configuration properties bind accurately, use a properly scoped integration/slice test.
 
-Test dịch vụ nghiệp vụ thuần Java trả lời câu hỏi: **“Luật tính giá này đúng không?”**. Callback contract test trả lời: **“JSON tool input có được chuyển sang đúng Java method và output có đúng schema không?”**. Một integration test với fake model trả lời: **“ToolCallingManager và advisor có dispatch kết quả qua nhiều vòng đúng không?”**. Một e2e test với provider thật mới kiểm tra: **“Mô hình có chọn tool và arguments như mong đợi trong prompt cụ thể không?”**.
+Pure Java business service tests answer: **"Are these pricing rules correct?"**. Callback contract tests answer: **"Is tool input JSON mapped to the right Java method and does the output match the schema?"**. An integration test with a fake model answers: **"Do `ToolCallingManager` and the advisor dispatch results across multiple rounds properly?"**. Only an e2e test with a real provider verifies: **"Does the model select the expected tool and arguments for a specific prompt?"**.
 
-## 16. Khi nào cần fake ChatModel và khi nào không?
+## 16. When Is a Fake ChatModel Needed and When Not?
 
-Test với fake hoặc mock `ChatModel` là bước tiếp theo, **không phải điều kiện của unit test tool logic**. Một fake model có thể phát một `AssistantMessage` chứa tool call cố định, sau đó trả lời ở vòng tiếp; test xác minh `ToolCallingAdvisor` tạo `ToolResponseMessage` đúng ID, gọi callback một lần và chuyển history về model.
+Testing with a fake or mock `ChatModel` is the next step, **not a prerequisite for unit testing tool logic**. A fake model can emit an `AssistantMessage` containing a fixed tool call, then answer on the next round; the test verifies `ToolCallingAdvisor` creates a `ToolResponseMessage` with the matching ID, invokes the callback once, and sends the history back to the model.
 
 ```text
-Unit: QuoteService.calculate(...)             -> không có Spring AI model
-Unit: QuoteTools.calculateQuote(...)           -> không có ChatClient
-Contract: ToolCallback.call(json, context)     -> có Spring AI adapter, không có model
-Component: Fake ChatModel + ToolCallingAdvisor -> kiểm tra dispatch/history
-Integration: JDBC/HTTP/MCP test service        -> kiểm tra dependency thật hoặc fake server
-E2E: Provider LLM thật + ChatClient            -> kiểm tra model chọn tool/prompt
+Unit: QuoteService.calculate(...)             -> no Spring AI model
+Unit: QuoteTools.calculateQuote(...)           -> no ChatClient
+Contract: ToolCallback.call(json, context)     -> Spring AI adapter, no model
+Component: Fake ChatModel + ToolCallingAdvisor -> verifies dispatch/history
+Integration: JDBC/HTTP/MCP test service        -> verifies real dependencies or fake server
+E2E: Real LLM provider + ChatClient            -> verifies model tool selection/prompt
 ```
 
-Trong Spring AI 2.x, `ChatClient` dùng `ToolCallingAdvisor` để điều phối tool loop; `ChatModel.call(...)` trực tiếp chỉ trả raw response có tool calls và không tự chạy callback. Đừng tạo một test dùng `ChatModel` rồi kết luận callback chạy nhờ model; cần kiểm tra chính xác API entry point và người chịu trách nhiệm thực thi.
+In Spring AI 2.x, `ChatClient` uses `ToolCallingAdvisor` to orchestrate the tool loop; calling `ChatModel.call(...)` directly only returns a raw response with tool calls and does not execute callbacks automatically. Do not write a test using `ChatModel` and conclude callbacks ran via the model; verify the exact API entry point and which component owns execution.
 
-Với fake model, có thể kiểm tra mỗi bước **deterministically** bằng các câu trả lời mô phỏng, không cần model live. Tuy nhiên, đó là test cho **orchestration**, không nên dùng thay mọi unit test của nghiệp vụ.
+With a fake model, you can verify each step **deterministically** using simulated responses without needing a live model. However, that tests **orchestration**, and should not replace unit tests for business logic.
 
-## 17. Ma trận kiểm thử tối thiểu cho một tool an toàn
+## 17. Minimum Testing Matrix for a Safe Tool
 
-| Nhóm | Tình huống | Assertion chính | Cấp test |
+| Group | Scenario | Key assertion | Test level |
 | --- | --- | --- | --- |
-| Happy path | SKU hợp lệ, giá thuộc tenant, quantity 2 | Tổng đúng, currency đúng | Service unit |
-| Giá trị biên | Quantity 1, 50; 0, 51 | Biên được chấp nhận/từ chối đúng | Service unit |
-| Null/missing | SKU rỗng, request null | Dừng trước port I/O | Service unit |
-| Quyền | ToolContext thiếu actor | Từ chối, service không được gọi | Adapter unit |
-| Tenant | Actor A truy vấn SKU chung | Chỉ truy cập qua tenant A | Adapter/service unit |
-| Dữ liệu lỗi | Giá âm, sản phẩm không có | Đúng error type/code | Service unit |
-| JSON | JSON sai cấu trúc | Callback không gọi service | Callback contract |
-| Schema | Đổi tên field hoặc required flag | Schema test phát hiện drift | Callback contract |
-| Serialization | Output record | JSON result chứa giá trị chính xác | Callback contract |
-| Error processor | Exception chứa thông tin nội bộ | Response an toàn, không rò secrets | Processor unit |
-| Side effect | Chưa approved | Không gọi command port | Service unit |
-| Idempotency | Retry cùng action | Không thực hiện lại | Unit + integration |
-| Concurrency | Hai approve cùng lúc | Chỉ một transaction/command hợp lệ | Integration |
-| History | Batch nhiều tool calls | IDs và thứ tự results đúng | Fake-model component |
-| Prompt/tool choice | Model sinh đúng tool | Chất lượng qua bộ dataset | E2E/evaluation |
+| Happy path | Valid SKU, tenant price, quantity 2 | Correct total, correct currency | Service unit |
+| Boundary values | Quantity 1, 50; 0, 51 | Boundaries accepted/rejected properly | Service unit |
+| Null/missing | Empty SKU, null request | Stops before I/O port | Service unit |
+| Permissions | ToolContext missing actor | Rejected, service not called | Adapter unit |
+| Tenant | Actor A queries shared SKU | Accessed only under tenant A | Adapter/service unit |
+| Corrupt data | Negative price, missing product | Expected error type/code | Service unit |
+| JSON | Malformed JSON | Callback does not call service | Callback contract |
+| Schema | Renamed field or required flag | Schema test detects drift | Callback contract |
+| Serialization | Output record | JSON result contains exact values | Callback contract |
+| Error processor | Exception with internal details | Safe response, no leaked secrets | Processor unit |
+| Side effect | Not yet approved | Command port not called | Service unit |
+| Idempotency | Retry same action | Not executed twice | Unit + integration |
+| Concurrency | Two concurrent approvals | Only one transaction/command succeeds | Integration |
+| History | Batch of multiple tool calls | Matching IDs and result ordering | Fake-model component |
+| Prompt/tool choice | Model generates right tool | Quality across evaluation dataset | E2E/evaluation |
 
-Không cần triển khai mọi nhánh trong một class 1.000 dòng. Chia theo đơn vị chịu trách nhiệm như `QuoteServiceTest`, `QuoteToolsTest`, `QuoteCallbackTest`, `SafeToolErrorProcessorTest` và những component/integration tests riêng. Như vậy khi một test fail, có thể tìm đúng tầng cần sửa.
+You do not need to put every branch into a single 1,000-line class. Split by unit of responsibility such as `QuoteServiceTest`, `QuoteToolsTest`, `QuoteCallbackTest`, `SafeToolErrorProcessorTest`, and separate component/integration tests. That way, when a test fails, you can pinpoint the exact layer to fix.
 
-## 18. Những sai lầm thường làm unit test tool kém giá trị
+## 18. Common Mistakes That Make Tool Unit Tests Low-Value
 
-| Sai lầm | Vấn đề | Cách sửa |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| Chạy LLM thật để kiểm tra phép tính | Chậm, flaky và không khoanh vùng lỗi | Test service trực tiếp với input cố định |
-| Mock luôn chính service cần kiểm thử | Không còn logic thật nào chạy | Mock dependency port, không mock SUT |
-| Chỉ kiểm tra `assertNotNull(result)` | Không phát hiện sai tổng tiền/tenant | Assert field/giá trị/hành vi collaborator |
-| Assert cả JSON raw theo thứ tự trường | Dễ fail vô nghĩa do serialization | Parse JSON thành `JsonNode`/DTO |
-| Tin JSON Schema đã bảo vệ nghiệp vụ | Schema chỉ mô tả đầu vào, không biết quyền | Validate tại service/transaction |
-| Lấy tenant từ request của model | Có thể truy vấn sai tài khoản | Lấy từ `ToolContext` đã xác thực |
-| Gọi API live ngay trong unit test | Phụ thuộc mạng/quota/secrets | Mock/fake gateway; integration test riêng |
-| Dùng `LocalDate.now()`/random không cố định | Fail theo thời gian/múi giờ | Inject `Clock`/ID generator |
-| Assert message của Jackson/driver | Dễ thay khi nâng version | Test error code và an toàn thông báo |
-| Dùng mock để “chứng minh” transaction | Mock không tạo transaction thật | Integration test database |
-| Không test side-effect negative path | Tool có thể thực thi khi chưa có quyền | `verifyNoInteractions(commandPort)` |
-| Khởi động Spring context cho mọi case | CI nặng, khó debug | Java unit test với constructor injection |
+| Running a real LLM to verify math | Slow, flaky, hard to isolate failures | Test the service directly with fixed inputs |
+| Mocking the very service under test | No real logic runs | Mock dependency ports, never mock the SUT |
+| Only asserting `assertNotNull(result)` | Misses wrong totals or wrong tenants | Assert fields, values, and collaborator behavior |
+| Asserting raw JSON string by field order | Fails pointlessly due to serialization differences | Parse JSON into `JsonNode`/DTO |
+| Trusting JSON Schema to protect business logic | Schema only describes inputs, has no awareness of permissions | Validate inside service/transaction |
+| Taking tenant from model's request | Could query the wrong account | Read from authenticated `ToolContext` |
+| Calling live APIs directly in unit tests | Depends on network, quotas, and secrets | Mock/fake gateway; use separate integration tests |
+| Using unfixed `LocalDate.now()`/random | Fails depending on time or timezone | Inject `Clock`/ID generator |
+| Asserting Jackson/driver messages | Easily breaks on version upgrades | Test error codes and message safety |
+| Using mocks to "prove" transactions | Mocks do not create real transactions | Database integration tests |
+| Skipping side-effect negative paths | Tool could execute without authorization | `verifyNoInteractions(commandPort)` |
+| Booting Spring context for every case | Heavy CI runs, harder debugging | Plain Java unit tests with constructor injection |
 
-## 19. Quy trình thêm một tool mới vào CI
+## 19. Workflow for Adding a New Tool to CI
 
-1. Xác định DTO và quy tắc nghiệp vụ mà không phụ thuộc LLM.
-2. Tách repository, HTTP/MCP clients, clock và side-effect gateway thành interfaces/ports.
-3. Viết unit tests cho happy path, edge cases, lỗi nghiệp vụ và permission boundary.
-4. Tạo `@Tool` hoặc `FunctionToolCallback` như adapter mỏng; test trực tiếp với context thật do test tạo.
-5. Thêm contract test cho `ToolDefinition` (name, description, input schema) và `call(json, ToolContext)`.
-6. Test exception mapping để model chỉ nhận thông báo an toàn.
-7. Với tool ghi, test deny/approval/idempotency ở service và dành transaction/concurrency cho integration test.
-8. Ở bước kế tiếp, dùng fake model để xác minh dispatch và history; chỉ sau đó chạy evaluation trên LLM thật nếu cần.
-9. Duy trì fixture có version khi schema hoặc mã lỗi thay đổi.
-10. Chạy unit suite trong CI cho mọi thay đổi code; tách test phụ thuộc mạng/LLM ở pipeline phù hợp.
+1. Define DTOs and business rules without depending on an LLM.
+2. Extract repositories, HTTP/MCP clients, clocks, and side-effect gateways into interfaces/ports.
+3. Write unit tests for happy paths, edge cases, business errors, and permission boundaries.
+4. Create `@Tool` or `FunctionToolCallback` as a thin adapter; test directly with a test-constructed trusted context.
+5. Add contract tests for `ToolDefinition` (name, description, input schema) and `call(json, ToolContext)`.
+6. Test exception mapping so the model only receives safe messages.
+7. For write tools, test deny/approval/idempotency at the service level and leave transactions/concurrency to integration tests.
+8. Next, use a fake model to verify dispatch and history; only then run evaluations against a real LLM if needed.
+9. Maintain versioned fixtures whenever schemas or error codes change.
+10. Run the unit suite in CI on every code change; isolate network/LLM-dependent tests in an appropriate pipeline.
 
-**Kết luận:** mô hình chỉ đề nghị thực hiện một hành động; phần tính toán, quyền truy cập và side effect phải thuộc hệ thống Java. Vì vậy, unit test chất lượng nhất cho một tool là bài test **không cần mô hình**: đưa input rõ ràng vào service/adapter, kiểm tra output và các tương tác, xác minh đầu vào sai bị từ chối và không có thao tác ngoài ý muốn. Khi đã bảo đảm lớp này đúng, nhóm phát triển mới dùng fake model, integration test và LLM evaluation để kiểm tra chất lượng điều phối nhiều vòng của Spring AI.
+**Conclusion:** the model only proposes an action; calculations, access control, and side effects must belong to the Java system. Therefore, the highest-value unit test for a tool is one **without a model**: feed explicit inputs into the service/adapter, verify outputs and interactions, and ensure invalid inputs are rejected with no unintended operations. Once this layer is solid, the team can use fake models, integration tests, and LLM evaluations to verify Spring AI's multi-round orchestration quality.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling: định nghĩa, JSON schema, context và errors](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1 — ChatModel Tool Calling và manual tool loop](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
+- [Spring AI 2.1 — Tool Calling: definitions, JSON schema, context, and errors](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1 — ChatModel Tool Calling and manual tool loop](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI — ToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html)
 - [Spring AI — MethodToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.html)
 - [Spring AI — FunctionToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.html)

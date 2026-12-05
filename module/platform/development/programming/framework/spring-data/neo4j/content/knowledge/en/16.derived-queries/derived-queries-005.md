@@ -1,12 +1,12 @@
-# IsNull, IsNotNull, True, False, In và NotIn
+# IsNull, IsNotNull, True, False, In, and NotIn
 
-Spring Data Neo4j cho phép diễn đạt nhiều điều kiện lọc ngay trong tên phương thức repository. Các từ khóa `IsNull`, `IsNotNull`, `True`, `False`, `In` và `NotIn` giúp truy vấn dữ liệu thiếu, giá trị boolean và tập giá trị mà không phải viết Cypher cho từng trường hợp.
+Spring Data Neo4j lets you express many filter conditions directly in repository method names. The keywords `IsNull`, `IsNotNull`, `True`, `False`, `In`, and `NotIn` make it easy to query missing data, boolean values, and value sets without writing Cypher for every case.
 
-Để dùng đúng, cần hiểu cả quy tắc phân tích tên phương thức của Spring Data lẫn ngữ nghĩa của Cypher. Neo4j không lưu property có giá trị `null`; một property không tồn tại được xem là `null` khi so sánh. Vì vậy, kiểm tra null, boolean và membership trong danh sách có một số điểm khác với cách nhiều người quen viết SQL.
+To use them properly, you need to understand both Spring Data's method-name parsing rules and Cypher semantics. Neo4j does not store properties with `null` values; a missing property evaluates to `null` during comparison. Therefore, null checks, boolean checks, and list membership behave differently in some ways from what many developers are used to in SQL.
 
-## 1. Ví dụ domain và repository
+## 1. Domain and repository example
 
-Giả sử ứng dụng quản lý người dùng. Một người có thể chưa cung cấp email, tài khoản có thể bật hoặc tắt, và trạng thái thuộc một tập giá trị xác định.
+Suppose an application manages users. A person may not have provided an email yet, an account can be enabled or disabled, and status belongs to a defined set of values.
 
 ```java
 public enum AccountStatus {
@@ -37,7 +37,7 @@ public class Person {
 }
 ```
 
-`email` là property tùy chọn; `enabled` dùng `Boolean` để có thể biểu diễn cả `true`, `false` và trường hợp chưa xác định; `status` mô tả trạng thái tài khoản. Repository có thể khai báo các điều kiện sau:
+`email` is an optional property; `enabled` uses `Boolean` so it can represent `true`, `false`, and an unset state; `status` describes the account status. The repository can declare the following conditions:
 
 ```java
 import java.util.Collection;
@@ -61,17 +61,17 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Phần `findBy` xác định phương thức truy vấn. Phần tiếp theo được phân tích theo tên property (`email`, `enabled`, `status`) và từ khóa điều kiện ở cuối. Tên property phải khớp persistent property của entity Java; nếu field dùng `@Property` để ánh xạ sang tên khác trong Neo4j, tên phương thức vẫn dùng tên field Java.
+The `findBy` prefix identifies a query method. The remaining part is parsed into property names (`email`, `enabled`, `status`) and trailing condition keywords. Property names must match the persistent properties of the Java entity; if a field uses `@Property` to map to a different name in Neo4j, the method name still uses the Java field name.
 
-## 2. `IsNull`: tìm node không có property
+## 2. `IsNull`: finding nodes without a property
 
-`IsNull` dùng để tìm những entity mà property tương ứng không có giá trị:
+`IsNull` finds entities where the corresponding property has no value:
 
 ```java
 List<Person> findByEmailIsNull();
 ```
 
-Điều kiện Cypher tương ứng về mặt ngữ nghĩa:
+Semantically equivalent Cypher condition:
 
 ```cypher
 MATCH (p:Person)
@@ -79,30 +79,30 @@ WHERE p.email IS NULL
 RETURN p
 ```
 
-Trong Neo4j, property mang giá trị `null` không được lưu như một cặp key-value. Nếu property chưa từng được tạo, hoặc đã bị xóa bằng cách gán `null`, biểu thức `p.email IS NULL` sẽ đúng. Vì thế, `IsNull` thường được dùng để tìm hồ sơ chưa cung cấp email, bản ghi chưa được gán mã hoặc dữ liệu chưa hoàn thiện.
+In Neo4j, a property with a `null` value is not stored as a key-value pair. If a property was never created, or was removed by assigning `null`, the expression `p.email IS NULL` evaluates to true. Thus, `IsNull` is commonly used to find profiles without an email, records without an assigned code, or incomplete data.
 
-Ví dụ node:
+Node example:
 
 ```cypher
 CREATE (:Person {personId: "P-01", name: "An"})
 CREATE (:Person {personId: "P-02", name: "Bình", email: "binh@example.test"})
 ```
 
-`findByEmailIsNull()` sẽ tìm `P-01` vì node này không có property `email`.
+`findByEmailIsNull()` will find `P-01` because that node does not have an `email` property.
 
-Spring Data cũng hỗ trợ cách viết ngắn `findByEmailNull()`. Tuy nhiên, `IsNull` thường dễ đọc hơn và thể hiện rõ ý định kiểm tra null.
+Spring Data also supports the shorter form `findByEmailNull()`. However, `IsNull` is usually more readable and makes the null-check intent clear.
 
-Không dùng phép so sánh `= null` trong Cypher. Hãy dùng `IS NULL`; phép so sánh thông thường với `null` cho kết quả không xác định theo logic ba giá trị của Cypher.
+Do not use `= null` comparisons in Cypher. Use `IS NULL`; ordinary comparison against `null` yields unknown under Cypher's three-valued logic.
 
-## 3. `IsNotNull`: chỉ lấy node có property
+## 3. `IsNotNull`: selecting only nodes with a property
 
-`IsNotNull` là điều kiện ngược lại:
+`IsNotNull` is the opposite condition:
 
 ```java
 List<Person> findByEmailIsNotNull();
 ```
 
-Cypher tương ứng:
+Equivalent Cypher:
 
 ```cypher
 MATCH (p:Person)
@@ -110,15 +110,15 @@ WHERE p.email IS NOT NULL
 RETURN p
 ```
 
-Phương thức chỉ trả về node có property `email` và giá trị khác null. Nó phù hợp khi cần tìm tài khoản đã cung cấp email, các node có mã nghiệp vụ hoặc những dữ liệu đã được điền.
+This method only returns nodes that have an `email` property with a non-null value. It fits cases where you need accounts with an email address, nodes with a business code, or populated fields.
 
-Có thể viết ngắn `findByEmailNotNull()`. Cũng như `IsNull`, nên ưu tiên cách viết đầy đủ khi tên phương thức cần dễ hiểu trong code review.
+You can write the shorter form `findByEmailNotNull()`. Just like `IsNull`, prefer the full form when method names need to be clear during code review.
 
-Lưu ý: `IsNotNull` kiểm tra sự tồn tại của property, không kiểm tra email có đúng định dạng hay có thể nhận thư hay không. Kiểm tra định dạng, xác minh email và trạng thái xác thực vẫn là quy tắc nghiệp vụ riêng.
+Note: `IsNotNull` checks for property existence, not whether the email format is valid or deliverable. Format validation, email verification, and authentication status remain separate business rules.
 
-## 4. `True` và `False`: lọc giá trị boolean
+## 4. `True` and `False`: filtering boolean values
 
-Với property boolean, có thể đặt từ khóa ở cuối tên phương thức mà không cần truyền tham số:
+For boolean properties, you can place the keyword at the end of the method name without passing a parameter:
 
 ```java
 List<Person> findByEnabledTrue();
@@ -126,7 +126,7 @@ List<Person> findByEnabledTrue();
 List<Person> findByEnabledFalse();
 ```
 
-Về ngữ nghĩa, hai phương thức tương ứng với:
+Semantically, the two methods correspond to:
 
 ```cypher
 MATCH (p:Person)
@@ -140,21 +140,21 @@ WHERE p.enabled = false
 RETURN p
 ```
 
-Spring Data cũng cho phép cách viết `findByEnabledIsTrue()` và `findByEnabledIsFalse()`. `True`/`False` là từ khóa điều kiện, không phải một tham số boolean cần truyền vào phương thức.
+Spring Data also allows `findByEnabledIsTrue()` and `findByEnabledIsFalse()`. `True`/`False` are condition keywords, not boolean parameters passed to the method.
 
-### Phân biệt `False` với `NotTrue`
+### Distinguishing `False` from `NotTrue`
 
-Với field `Boolean`, có thể tồn tại ba trạng thái:
+With a `Boolean` field, three states can exist:
 
-| Giá trị trong graph | `findByEnabledTrue()` | `findByEnabledFalse()` |
+| Value in graph | `findByEnabledTrue()` | `findByEnabledFalse()` |
 | --- | --- | --- |
-| `true` | Có kết quả | Không có kết quả |
-| `false` | Không có kết quả | Có kết quả |
-| Property không tồn tại | Không có kết quả | Không có kết quả |
+| `true` | Returned | Not returned |
+| `false` | Not returned | Returned |
+| Property does not exist | Not returned | Not returned |
 
-`False` chỉ tìm giá trị boolean `false`; nó không có nghĩa là “không phải true” bao gồm cả dữ liệu thiếu. Trong Cypher, phép so sánh với property không tồn tại trả về `null` (unknown), và `WHERE` chỉ giữ những dòng có điều kiện đúng.
+`False` only matches the boolean value `false`; it does not mean "not true" inclusive of missing data. In Cypher, comparing against a missing property returns `null` (unknown), and `WHERE` only keeps rows where the condition evaluates to true.
 
-Nếu nghiệp vụ cần tìm cả `false` lẫn chưa xác định, hãy biểu diễn rõ điều kiện:
+If business logic needs both `false` and unset values, express the condition explicitly:
 
 ```cypher
 MATCH (p:Person)
@@ -162,19 +162,19 @@ WHERE p.enabled = false OR p.enabled IS NULL
 RETURN p
 ```
 
-Có thể dùng `@Query` cho điều kiện tổng hợp này, hoặc tách thành các phương thức repository rồi hợp nhất kết quả ở service nếu cách đó phù hợp. Không thay `False` bằng `NotTrue` theo suy đoán về ngữ nghĩa.
+You can use `@Query` for this combined condition, or split into separate repository methods and merge results in the service layer if appropriate. Do not replace `False` with `NotTrue` based on assumed semantics.
 
-Với field primitive `boolean`, Java chỉ có hai giá trị `true` và `false`; không biểu diễn được property thiếu. Dùng `Boolean` khi domain thực sự có trạng thái chưa xác định. Nếu property bắt buộc, nên xác thực khi ghi để tránh dữ liệu thiếu.
+With a primitive `boolean` field, Java only has `true` and `false`; it cannot represent a missing property. Use `Boolean` when the domain genuinely has an unset state. If the property is required, validate on write to avoid missing data.
 
-## 5. `In`: tìm giá trị thuộc một tập
+## 5. `In`: finding values within a set
 
-`In` lọc các entity có property nằm trong collection tham số:
+`In` filters entities whose property belongs to the parameter collection:
 
 ```java
 List<Person> findByStatusIn(Collection<AccountStatus> statuses);
 ```
 
-Gọi phương thức:
+Method call:
 
 ```java
 List<Person> activeOrPending = repository.findByStatusIn(
@@ -182,7 +182,7 @@ List<Person> activeOrPending = repository.findByStatusIn(
 );
 ```
 
-Điều kiện Cypher tương ứng:
+Equivalent Cypher condition:
 
 ```cypher
 MATCH (p:Person)
@@ -190,25 +190,25 @@ WHERE p.status IN $statuses
 RETURN p
 ```
 
-`$statuses` là tham số được bind từ collection; không nối trực tiếp các giá trị vào chuỗi Cypher. Cách này vừa rõ ràng vừa tránh lỗi escaping và rủi ro injection.
+`$statuses` is a parameter bound from the collection; do not concatenate values directly into the Cypher string. This is both clearer and avoids escaping bugs and injection risks.
 
-`In` phù hợp với các yêu cầu như:
+`In` fits requirements such as:
 
-- Tìm tài khoản thuộc một trong các trạng thái được phép.
-- Lấy những người có mã nằm trong danh sách được chọn.
-- Tìm sản phẩm thuộc một tập SKU do bộ lọc giao diện gửi lên.
+- Finding accounts in one of several allowed statuses.
+- Fetching people whose IDs appear in a selected list.
+- Finding products matching a set of SKUs sent by a UI filter.
 
-Tham số thường dùng là `Collection<T>`, `Iterable<T>` hoặc một kiểu collection phù hợp với phiên bản Spring Data. Kiểu phần tử nên tương thích với kiểu property trong entity để conversion không gây lỗi.
+Parameters typically use `Collection<T>`, `Iterable<T>`, or a collection type supported by your Spring Data version. Element types should be compatible with the entity property type so conversion does not fail.
 
-## 6. `NotIn`: loại trừ một tập giá trị
+## 6. `NotIn`: excluding a set of values
 
-`NotIn` trả về những entity có giá trị property không nằm trong collection:
+`NotIn` returns entities whose property value is not in the collection:
 
 ```java
 List<Person> findByStatusNotIn(Collection<AccountStatus> excludedStatuses);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Person> notClosedOrSuspended = repository.findByStatusNotIn(
@@ -216,7 +216,7 @@ List<Person> notClosedOrSuspended = repository.findByStatusNotIn(
 );
 ```
 
-Điều kiện Cypher tương ứng:
+Equivalent Cypher condition:
 
 ```cypher
 MATCH (p:Person)
@@ -224,9 +224,9 @@ WHERE p.status NOT IN $excludedStatuses
 RETURN p
 ```
 
-`NotIn` hữu ích khi cần loại một số trạng thái khỏi kết quả, chẳng hạn bỏ qua tài khoản đã đóng hoặc bị tạm ngưng. Tuy nhiên, nó không tự bao gồm node không có property `status`. Nếu `p.status` không tồn tại, kết quả `p.status NOT IN $excludedStatuses` là `null`, nên node bị loại khỏi `WHERE`.
+`NotIn` is useful when excluding certain statuses from results, such as omitting closed or suspended accounts. However, it does not automatically include nodes lacking the `status` property. If `p.status` does not exist, `p.status NOT IN $excludedStatuses` evaluates to `null`, so the node is excluded by `WHERE`.
 
-Nếu cần lấy cả node chưa có trạng thái, hãy viết rõ:
+If you also need nodes without a status, write it explicitly:
 
 ```cypher
 MATCH (p:Person)
@@ -235,42 +235,42 @@ WHERE p.status IS NULL
 RETURN p
 ```
 
-Trong repository, có thể dùng `@Query` cho trường hợp kết hợp này để thể hiện chính xác quy tắc nghiệp vụ.
+In a repository, you can use `@Query` for this combined case to express the business rule accurately.
 
-## 7. Ngữ nghĩa null trong `In` và `NotIn`
+## 7. Null semantics in `In` and `NotIn`
 
-Cypher sử dụng logic ba giá trị: một biểu thức có thể là `true`, `false` hoặc `null` (unknown). Trong mệnh đề `WHERE`, chỉ dòng có giá trị `true` được giữ lại. Vì vậy, giá trị thiếu và phần tử null trong danh sách có thể làm kết quả khác với kỳ vọng nếu chỉ nghĩ theo logic đúng/sai thông thường.
+Cypher uses three-valued logic: an expression can evaluate to `true`, `false`, or `null` (unknown). In a `WHERE` clause, only rows evaluating to `true` are kept. Therefore, missing values and null elements in lists can yield unexpected results if you think purely in binary true/false logic.
 
-Các trường hợp cần lưu ý:
+Cases to watch out for:
 
-| Tình huống | `value IN $values` | `value NOT IN $values` |
+| Scenario | `value IN $values` | `value NOT IN $values` |
 | --- | --- | --- |
-| Giá trị có trong danh sách, danh sách không có null | `true` | `false` |
-| Giá trị không có trong danh sách, danh sách không có null | `false` | `true` |
-| `value` không tồn tại hoặc là null | `null` | `null` |
-| Giá trị không khớp và danh sách có phần tử null | `null` | `null` |
+| Value in list, list has no nulls | `true` | `false` |
+| Value not in list, list has no nulls | `false` | `true` |
+| `value` missing or null | `null` | `null` |
+| Value does not match and list contains a null element | `null` | `null` |
 
-Ví dụ, danh sách `['ACTIVE', null]` không phải là cách biểu diễn “ACTIVE hoặc một giá trị bất kỳ”. Nếu giá trị node không bằng `ACTIVE`, phép `IN` có thể trả về `null` do phần tử null chưa thể so sánh. Trong `WHERE`, kết quả đó không được giữ lại.
+For example, the list `['ACTIVE', null]` does not mean "ACTIVE or any value". If the node's value is not `ACTIVE`, the `IN` check can evaluate to `null` because the null element cannot be definitively compared. In `WHERE`, that row is not kept.
 
-Vì vậy:
+Therefore:
 
-- Không truyền collection có phần tử null nếu nghiệp vụ không chủ ý xử lý logic unknown.
-- Không truyền chính collection là null để thay thế cho danh sách rỗng.
-- Kiểm tra và loại bỏ giá trị null ở tầng service trước khi gọi repository.
-- Nếu cần bao gồm node thiếu property, thêm nhánh `IS NULL` tường minh.
+- Do not pass collections containing null elements unless business logic intentionally relies on unknown semantics.
+- Do not pass a null collection itself in place of an empty list.
+- Validate and strip null values in the service layer before calling the repository.
+- If missing-property nodes must be included, add an explicit `IS NULL` branch.
 
-## 8. Collection rỗng và đầu vào tùy chọn
+## 8. Empty collections and optional inputs
 
-Collection rỗng có ý nghĩa riêng trong Cypher:
+Empty collections have specific semantics in Cypher:
 
 ```cypher
 "ACTIVE" IN []       // false
 "ACTIVE" NOT IN []   // true
 ```
 
-Vì thế, `findByStatusIn(List.of())` thường không trả về node nào có trạng thái khác null. `findByStatusNotIn(List.of())` có thể trả về mọi node có `status` khác null. Node không có `status` vẫn bị loại vì phép so sánh cho kết quả null.
+Consequently, `findByStatusIn(List.of())` typically returns no nodes with a non-null status. `findByStatusNotIn(List.of())` may return all nodes with a non-null `status`. Nodes missing `status` are still excluded because the comparison yields null.
 
-Đừng mặc định rằng danh sách rỗng có nghĩa là “bỏ qua bộ lọc”. Nếu giao diện không chọn trạng thái và nghiệp vụ muốn trả tất cả kết quả, hãy xử lý rõ ở service:
+Do not assume an empty list means "ignore this filter". If no status is selected in the UI and business logic wants all results returned, handle that explicitly in the service layer:
 
 ```java
 public List<Person> searchByStatuses(Collection<AccountStatus> statuses) {
@@ -281,11 +281,11 @@ public List<Person> searchByStatuses(Collection<AccountStatus> statuses) {
 }
 ```
 
-Nếu danh sách rỗng phải có nghĩa “không có trạng thái nào được chấp nhận”, hãy giữ ngữ nghĩa `In` và có thể trả danh sách rỗng sớm để tránh truy vấn không cần thiết. Quyết định phải theo hợp đồng API, không dựa vào cách người dùng suy đoán tên phương thức.
+If an empty list is supposed to mean "no status is allowed", preserve `In` semantics and optionally return an empty list early to avoid an unnecessary query. The decision must follow the API contract, not assumptions about the method name.
 
-## 9. Kết hợp nhiều từ khóa trong một derived query
+## 9. Combining multiple keywords in a derived query
 
-Các điều kiện có thể kết hợp bằng `And` và `Or` theo quy tắc đặt tên repository:
+Conditions can be combined with `And` and `Or` following repository naming rules:
 
 ```java
 List<Person> findByEnabledTrueAndEmailIsNotNull();
@@ -295,13 +295,13 @@ List<Person> findByStatusInAndEnabledTrue(Collection<AccountStatus> statuses);
 List<Person> findByEmailIsNullOrEnabledFalse();
 ```
 
-Ví dụ đầu tiên tìm người đang bật tài khoản và đã có email. Ví dụ thứ hai lọc theo danh sách trạng thái đồng thời yêu cầu `enabled = true`. Ví dụ thứ ba lấy người chưa có email hoặc tài khoản bị tắt.
+The first example finds enabled accounts that already have an email. The second filters by a list of statuses while requiring `enabled = true`. The third retrieves users without an email or whose accounts are disabled.
 
-Khi điều kiện trở nên dài, có nhiều nhóm `Or`/`And`, hoặc cần kết hợp null với danh sách theo logic phức tạp, hãy cân nhắc `@Query`. Một câu Cypher tường minh có thể dễ kiểm tra hơn một tên method quá dài và khó đọc.
+When conditions grow long, have multiple `Or`/`And` groups, or combine null checks with lists in complex logic, consider `@Query`. An explicit Cypher statement can be easier to verify than an overly long, hard-to-read method name.
 
-## 10. Bảng tra cứu từ khóa
+## 10. Keyword reference table
 
-| Từ khóa | Ví dụ tên phương thức | Ngữ nghĩa Cypher |
+| Keyword | Example method name | Cypher semantics |
 | --- | --- | --- |
 | `IsNull` / `Null` | `findByEmailIsNull()` | `email IS NULL` |
 | `IsNotNull` / `NotNull` | `findByEmailIsNotNull()` | `email IS NOT NULL` |
@@ -310,27 +310,27 @@ Khi điều kiện trở nên dài, có nhiều nhóm `Or`/`And`, hoặc cần k
 | `In` | `findByStatusIn(statuses)` | `status IN $statuses` |
 | `NotIn` | `findByStatusNotIn(statuses)` | `status NOT IN $statuses` |
 
-Tên property trong phương thức là tên Java property. Ví dụ, nếu entity có `@Property("account_status") private AccountStatus status;`, tên method vẫn là `findByStatusIn(...)`, không phải `findByAccount_statusIn(...)`.
+The property name in the method is the Java property name. For example, if an entity has `@Property("account_status") private AccountStatus status;`, the method name is still `findByStatusIn(...)`, not `findByAccount_statusIn(...)`.
 
-## 11. Kiểm thử các trường hợp biên
+## 11. Testing edge cases
 
-Khi kiểm thử derived query, đừng chỉ tạo một node khớp điều kiện. Hãy tạo dữ liệu cho từng trường hợp để xác nhận null semantics và collection semantics.
+When testing derived queries, do not create only a single matching node. Create test data for each case to verify null semantics and collection semantics.
 
-| Dữ liệu kiểm thử | Kỳ vọng |
+| Test data | Expectation |
 | --- | --- |
-| `email` không tồn tại | Khớp `IsNull`, không khớp `IsNotNull` |
-| `email` có chuỗi hợp lệ | Khớp `IsNotNull`, không khớp `IsNull` |
-| `enabled = true` | Khớp `True` |
-| `enabled = false` | Khớp `False` |
-| `enabled` không tồn tại | Không khớp `True` hoặc `False` |
-| `status` thuộc danh sách | Khớp `In`, không khớp `NotIn` |
-| `status` ngoài danh sách | Không khớp `In`, khớp `NotIn` |
-| `status` không tồn tại | Không khớp `In` hoặc `NotIn` |
-| Collection đầu vào rỗng | Xác minh đúng hợp đồng API với `In` và `NotIn` |
-| Collection có phần tử null | Loại bỏ hoặc kiểm thử logic unknown có chủ đích |
+| `email` does not exist | Matches `IsNull`, does not match `IsNotNull` |
+| `email` has a valid string | Matches `IsNotNull`, does not match `IsNull` |
+| `enabled = true` | Matches `True` |
+| `enabled = false` | Matches `False` |
+| `enabled` does not exist | Matches neither `True` nor `False` |
+| `status` in list | Matches `In`, does not match `NotIn` |
+| `status` outside list | Does not match `In`, matches `NotIn` |
+| `status` does not exist | Matches neither `In` nor `NotIn` |
+| Empty input collection | Verify exact API contract for `In` and `NotIn` |
+| Collection with null element | Strip nulls or intentionally test unknown semantics |
 
-Nếu một derived query trả kết quả khác mong đợi, hãy kiểm tra lần lượt tên property, kiểu tham số, dữ liệu thực tế và ngữ nghĩa Cypher. Có thể viết một câu Cypher tương đương để so sánh với kết quả repository. Với truy vấn quan trọng về hiệu năng, kiểm tra execution plan bằng `EXPLAIN` hoặc `PROFILE` và tạo index cho property lọc thường xuyên khi phù hợp.
+If a derived query returns unexpected results, check the property name, parameter type, actual stored data, and Cypher semantics in turn. You can write an equivalent Cypher query to compare against the repository output. For performance-critical queries, inspect execution plans with `EXPLAIN` or `PROFILE` and create indexes on frequently filtered properties when appropriate.
 
-## Kết luận
+## Conclusion
 
-`IsNull` và `IsNotNull` kiểm tra property thiếu hay đang tồn tại; `True` và `False` lọc đúng giá trị boolean tương ứng; `In` và `NotIn` so sánh property với collection tham số. Trong Neo4j, property không tồn tại được xem là null khi so sánh, và Cypher dùng logic ba giá trị, nên `False` không bao gồm null, `NotIn` không tự lấy node thiếu property, còn collection chứa null có thể làm điều kiện thành unknown. Hãy xác định rõ ngữ nghĩa đầu vào rỗng/null, kết hợp từ khóa đúng mục đích và kiểm thử các trường hợp biên để derived query dễ đọc và cho kết quả dự đoán được.
+`IsNull` and `IsNotNull` check whether a property is missing or present; `True` and `False` match the corresponding boolean values; `In` and `NotIn` compare a property against a parameter collection. In Neo4j, missing properties evaluate to null during comparison, and Cypher uses three-valued logic, so `False` does not include null, `NotIn` does not automatically return nodes missing the property, and collections containing null can turn a condition into unknown. Define empty/null input semantics clearly, combine keywords purposefully, and test edge cases so derived queries remain readable and predictable.

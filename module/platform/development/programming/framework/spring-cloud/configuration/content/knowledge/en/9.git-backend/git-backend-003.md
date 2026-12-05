@@ -1,73 +1,73 @@
-# JGit, known_hosts và xử lý khóa máy chủ SSH
+# JGit, known_hosts, and SSH Host Key Handling
 
-Spring Cloud Config Server thường đọc cấu hình từ một repository Git. Khi repository dùng SSH, Config Server phải thực hiện hai việc bảo mật riêng biệt: xác thực danh tính của server Git và xác thực danh tính của chính Config Server với Git server. Spring Cloud Config sử dụng JGit để làm việc với Git; vì vậy, kết nối SSH cần được cấu hình phù hợp với môi trường chạy Java và cơ chế SSH mà JGit sử dụng.
+Spring Cloud Config Server often reads configuration from a Git repository. When the repository uses SSH, Config Server must perform two distinct security steps: verifying the identity of the Git server and authenticating Config Server's own identity to the Git server. Spring Cloud Config uses JGit to interact with Git; therefore, the SSH connection must be configured appropriately for the Java runtime environment and the SSH mechanism used by JGit.
 
-Hai loại khóa thường bị nhầm lẫn là **private key của client** và **host key của server**. Private key chứng minh Config Server có quyền đăng nhập vào repository. Host key cùng tệp `known_hosts` giúp Config Server xác minh nó đang kết nối đúng Git server, tránh bị chuyển hướng đến một máy chủ giả mạo. Cả hai đều cần được quản lý và xoay vòng có kiểm soát.
+Two types of keys that are frequently confused are the **client private key** and the **server host key**. The private key proves Config Server has permission to log into the repository. The host key together with the `known_hosts` file helps Config Server verify that it is connecting to the right Git server, preventing redirection to an imposter server. Both must be managed and rotated in a controlled manner.
 
-## 1. JGit trong Spring Cloud Config Server
+## 1. JGit in Spring Cloud Config Server
 
-JGit là thư viện Git được viết bằng Java. Git backend của Spring Cloud Config Server dùng JGit để truy cập repository, lấy các nhánh hoặc tag và đọc những file cấu hình cần thiết. Nhờ đó, Config Server có thể làm việc với Git từ trong tiến trình Java mà không phải dựa vào việc gọi trực tiếp lệnh `git` của hệ điều hành cho mỗi thao tác.
+JGit is a Git library written in Java. Spring Cloud Config Server's Git backend uses JGit to access repositories, fetch branches or tags, and read the required configuration files. As a result, Config Server can work with Git inside the Java process without relying on invoking the OS `git` command directly for each operation.
 
-Một luồng đọc cấu hình điển hình:
+A typical configuration read flow:
 
-1. Client yêu cầu cấu hình theo application, profile và label.
-2. Config Server chuyển yêu cầu đến `EnvironmentRepository` dùng Git.
-3. JGit truy cập repository từ xa qua HTTPS hoặc SSH, hoặc dùng bản clone cục bộ đã có.
-4. Server đọc các tài liệu phù hợp với application/profile/label và xây dựng `Environment`.
-5. Config Server trả về danh sách `PropertySource` cho client.
+1. The client requests configuration by application, profile, and label.
+2. Config Server forwards the request to the Git-backed `EnvironmentRepository`.
+3. JGit accesses the remote repository over HTTPS or SSH, or uses an existing local clone.
+4. The server reads documents matching the application/profile/label and builds an `Environment`.
+5. Config Server returns the list of `PropertySource`s to the client.
 
-Khi backend dùng SSH, JGit cần biết địa chỉ server, cổng, danh tính người dùng, private key dùng để xác thực và cách xác minh host key. Các thiết lập này cần sẵn có trong môi trường chạy Config Server, chẳng hạn trong container hoặc pod.
+When the backend uses SSH, JGit needs to know the server address, port, user identity, private key used for authentication, and how to verify the host key. These settings must be available inside the Config Server runtime environment, such as inside a container or pod.
 
-Lệnh `ssh` hoặc `git` chạy thành công từ terminal của lập trình viên không chứng minh JGit trong Config Server đã được cấu hình đúng. Tiến trình Java có thể chạy bằng user khác, trong container khác, với thư mục home, SSH config, known_hosts và credential khác.
+An `ssh` or `git` command succeeding from a developer's terminal does not prove JGit inside Config Server is configured properly. The Java process may run under a different user, in a different container, with a different home directory, SSH config, `known_hosts`, and credentials.
 
-## 2. Phân biệt private key và host key
+## 2. Distinguishing private keys and host keys
 
-SSH dùng hai cặp khóa có mục đích khác nhau:
+SSH uses two key pairs with different purposes:
 
-| Thành phần | Thuộc về ai? | Mục đích | Nơi lưu thường gặp |
+| Component | Belongs to whom? | Purpose | Common storage location |
 |---|---|---|---|
-| Client private key | Config Server hoặc tài khoản dịch vụ | Chứng minh client có quyền truy cập repository. | Secret manager hoặc secret mount chỉ đọc. |
-| Client public key | Tài khoản dịch vụ trên Git server | Cho phép Git server xác thực client private key tương ứng. | Phần SSH public keys/deploy keys của Git server. |
-| Server host key | Git server | Chứng minh máy chủ SSH là máy chủ có danh tính đã được tin cậy. | Tệp `known_hosts` ở phía Config Server. |
+| Client private key | Config Server or service account | Proves the client has permission to access the repository. | Secret manager or read-only secret mount. |
+| Client public key | Service account on the Git server | Allows the Git server to authenticate the matching client private key. | SSH public keys / deploy keys section of the Git server. |
+| Server host key | Git server | Proves the SSH server is a server with a trusted identity. | The `known_hosts` file on the Config Server side. |
 
-Khi Config Server kết nối Git server:
+When Config Server connects to the Git server:
 
-- Git server gửi host key để Config Server kiểm tra.
-- Config Server so sánh host key nhận được với thông tin đã tin cậy trong `known_hosts` hoặc cấu hình host key được hỗ trợ.
-- Sau khi xác minh máy chủ, Config Server dùng private key để chứng minh danh tính của client.
-- Git server đối chiếu với public key đã đăng ký và quyết định có cấp quyền truy cập repository hay không.
+- The Git server sends its host key for Config Server to verify.
+- Config Server compares the received host key with trusted information in `known_hosts` or supported host key configuration.
+- After verifying the server, Config Server uses the private key to prove the client's identity.
+- The Git server matches it against the registered public key and decides whether to grant repository access.
 
-Private key của client không thay thế host key của server. Tương tự, việc có host key hợp lệ trong `known_hosts` không cấp quyền đọc repository; nó chỉ xác minh đúng máy chủ đang được kết nối.
+The client's private key does not replace the server's host key. Likewise, having a valid host key in `known_hosts` does not grant repository read permission; it only verifies that the right server is being connected to.
 
-## 3. Tệp known_hosts
+## 3. The known_hosts file
 
-`known_hosts` là tệp ở phía client SSH, ghi lại host key của các máy chủ đã được xác minh. Một dòng thường có cấu trúc:
+`known_hosts` is a file on the SSH client side that records the host keys of verified servers. A line typically has the structure:
 
 ```text
 hostname[,host-alias] key-type base64-encoded-host-public-key [comment]
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHostPublicKeyMaterial git-service
 ```
 
-Khi SSH dùng cổng không mặc định, tên host thường được ghi kèm cổng trong dấu ngoặc vuông:
+When SSH uses a non-default port, the hostname is usually written with the port inside square brackets:
 
 ```text
 [git.example.com]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleHostPublicKeyMaterial git-service
 ```
 
-Giá trị public key trong ví dụ là dữ liệu giả để minh họa định dạng, không dùng làm khóa thật. Tệp thực tế cần chứa host key do đơn vị vận hành Git cung cấp hoặc đã được xác minh qua một kênh tin cậy.
+The public key value in the example is dummy data to illustrate the format, not a real key. The actual file must contain the host key provided by the Git operations team or verified through a trusted channel.
 
-Khi Config Server kết nối đến `git.example.com:2222`, bản ghi trong `known_hosts` phải khớp host và cổng mà SSH transport sử dụng. Nếu chỉ ghi `git.example.com` trong khi kết nối đến cổng khác, việc tra cứu host key có thể không khớp.
+When Config Server connects to `git.example.com:2222`, the entry in `known_hosts` must match the host and port used by the SSH transport. If only `git.example.com` is recorded while connecting to another port, the host key lookup may fail to match.
 
-`known_hosts` có thể chứa nhiều máy chủ và nhiều thuật toán host key. Hãy chỉ lưu các host key cần thiết cho repository mà Config Server truy cập, đồng thời kiểm soát quyền ghi của tệp để tránh bị thay thế ngoài ý muốn.
+`known_hosts` can contain multiple hosts and multiple host key algorithms. Store only the host keys needed for the repositories Config Server accesses, and control write permissions on the file to prevent unintended modifications.
 
-## 4. Cấu hình Git SSH trong Config Server
+## 4. Configuring Git SSH in Config Server
 
-Ví dụ dưới đây dùng SSH URI với cổng `2222`, client private key lấy từ biến môi trường và host key được xác minh qua tệp `known_hosts`:
+The example below uses an SSH URI with port `2222`, a client private key sourced from an environment variable, and host key verification via a `known_hosts` file:
 
 ```yaml
 server:
@@ -89,37 +89,37 @@ spring:
           timeout: 10
 ```
 
-Ý nghĩa các thuộc tính chính:
+Meaning of the main properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `uri` | Địa chỉ repository SSH; username và cổng được thể hiện trong URI. |
-| `default-label` | Label mặc định khi client không gửi label riêng. |
-| `clone-on-start` | Yêu cầu clone repository khi Config Server khởi động để phát hiện sớm lỗi kết nối. |
-| `ignore-local-ssh-settings` | Bỏ qua SSH settings cục bộ và dùng các thuộc tính SSH được khai báo rõ cho Config Server. |
-| `private-key` | Nội dung private key mà Config Server dùng để xác thực với Git server. |
-| `passphrase` | Passphrase mở khóa private key nếu key được mã hóa. |
-| `known-hosts-file` | Đường dẫn tệp chứa host key đã được tin cậy. |
-| `strict-host-key-checking` | Yêu cầu xác minh host key và từ chối host chưa được tin cậy hoặc có khóa không khớp. |
-| `timeout` | Thời gian chờ thao tác Git theo cấu hình của backend. |
+| `uri` | SSH repository address; username and port are expressed in the URI. |
+| `default-label` | Default label when the client does not send a specific label. |
+| `clone-on-start` | Instructs Config Server to clone the repository at startup to detect connection errors early. |
+| `ignore-local-ssh-settings` | Ignores local SSH settings and uses the SSH properties explicitly declared for Config Server. |
+| `private-key` | Private key content used by Config Server to authenticate with the Git server. |
+| `passphrase` | Passphrase to unlock the private key if the key is encrypted. |
+| `known-hosts-file` | Path to the file containing trusted host keys. |
+| `strict-host-key-checking` | Enforces host key verification and rejects untrusted hosts or mismatched keys. |
+| `timeout` | Wait timeout for Git operations per backend configuration. |
 
-Các thuộc tính SSH của Spring Cloud Config có thể thay đổi theo phiên bản Spring Cloud. Hãy kiểm tra reference documentation tương ứng với release train mà dự án đang dùng khi nâng cấp hoặc khi một thuộc tính không được bind như mong đợi.
+Spring Cloud Config SSH properties may vary across Spring Cloud versions. Check the reference documentation matching the release train your project uses when upgrading or when a property does not bind as expected.
 
-Khi bật `ignore-local-ssh-settings`, hãy cung cấp rõ các thông tin SSH mà Config Server cần. Nếu dựa vào `~/.ssh/config` của user chạy tiến trình, cần hiểu rằng đường dẫn home và nội dung file đó phải tồn tại trong runtime. Tránh phụ thuộc ngầm vào cấu hình SSH của máy phát triển.
+When `ignore-local-ssh-settings` is enabled, explicitly provide the SSH information Config Server needs. If relying on `~/.ssh/config` of the user running the process, understand that the home path and file content must exist in the runtime. Avoid implicit dependencies on a development machine's SSH configuration.
 
-## 5. Đăng ký và cung cấp client key
+## 5. Registering and provisioning client keys
 
-Để Config Server đọc repository riêng tư, tạo một SSH key pair dành riêng cho dịch vụ. Public key được đăng ký dưới dạng deploy key hoặc SSH key của một tài khoản dịch vụ trên Git server. Cấp quyền đọc repository ở mức tối thiểu cần thiết.
+For Config Server to read a private repository, generate a dedicated SSH key pair for the service. Register the public key as a deploy key or SSH key of a service account on the Git server. Grant repository read permissions at the minimum necessary level.
 
-Private key cần được lưu trong secret manager hoặc cơ chế quản lý bí mật của nền tảng triển khai. Khi đưa vào Config Server:
+The private key should be stored in a secret manager or the deployment platform's secret management mechanism. When providing it to Config Server:
 
-- Cung cấp qua secret mount hoặc biến môi trường được bảo vệ.
-- Nếu dùng biến môi trường chứa PEM nhiều dòng, bảo toàn chính xác các dấu xuống dòng và định dạng của key.
-- Nếu private key có passphrase, cung cấp passphrase qua một secret riêng.
-- Không ghi private key vào `application.yml`, Docker image, source control hoặc log.
-- Giới hạn quyền đọc secret cho đúng service account chạy Config Server.
+- Supply it via a secret mount or protected environment variable.
+- If using an environment variable containing a multi-line PEM, preserve newlines and key formatting accurately.
+- If the private key has a passphrase, supply the passphrase via a separate secret.
+- Do not write the private key into `application.yml`, Docker images, source control, or logs.
+- Restrict secret read permissions to the exact service account running Config Server.
 
-Ví dụ cấu hình placeholder:
+Example placeholder configuration:
 
 ```yaml
 spring:
@@ -131,43 +131,43 @@ spring:
           passphrase: ${CONFIG_GIT_KEY_PASSPHRASE:}
 ```
 
-Đoạn cấu hình chỉ tham chiếu tên secret; giá trị thật phải được nền tảng cung cấp lúc chạy. Không đặt nội dung private key thật vào repository cấu hình.
+The configuration snippet only references secret names; the actual values must be supplied by the platform at runtime. Never put real private key content into the configuration repository.
 
-Một key dành riêng cho Config Server giúp việc thu hồi và xoay vòng ít ảnh hưởng đến tài khoản cá nhân. Khi người phụ trách thay đổi, tổ chức có thể thay deploy key của service mà không phải chuyển giao private key cá nhân.
+A dedicated key for Config Server minimizes the impact of revocation and rotation on personal accounts. When personnel change, the organization can rotate the service deploy key without transferring personal private keys.
 
-## 6. Xác minh host key trước khi đưa vào known_hosts
+## 6. Verifying the host key before adding it to known_hosts
 
-Host key là danh tính của SSH server. Khi tạo hoặc cập nhật `known_hosts`, cần xác minh fingerprint của host key qua kênh độc lập, chẳng hạn tài liệu bảo mật chính thức của nhà cung cấp Git hoặc xác nhận từ đội ngũ quản trị Git.
+The host key is the identity of the SSH server. When creating or updating `known_hosts`, verify the host key's fingerprint via an independent channel, such as the Git provider's official security documentation or confirmation from the Git administration team.
 
-Có thể dùng `ssh-keyscan` để thu thập host key đang được máy chủ công bố:
+You can use `ssh-keyscan` to gather the host key currently advertised by the server:
 
 ```bash
 ssh-keyscan -p 2222 -t ed25519 git.example.com > git-host-keys.candidate
 ssh-keygen -lf git-host-keys.candidate
 ```
 
-`ssh-keyscan` chỉ thu thập khóa được máy chủ trình bày tại thời điểm quét. Bản thân lệnh này không chứng minh khóa đó thuộc về Git server hợp lệ. Hãy so sánh fingerprint do `ssh-keygen -lf` hiển thị với fingerprint nhận được từ kênh tin cậy trước khi đưa bản ghi vào `known_hosts` được triển khai.
+`ssh-keyscan` only collects the key presented by the server at scan time. The command itself does not prove that the key belongs to the legitimate Git server. Compare the fingerprint displayed by `ssh-keygen -lf` against the fingerprint obtained from a trusted channel before adding the record to the deployed `known_hosts`.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Nhận fingerprint host key chính thức từ quản trị viên hoặc nhà cung cấp Git qua kênh độc lập.
-2. Thu thập host key đang được endpoint SSH công bố.
-3. Tính fingerprint của khóa đã thu thập.
-4. So sánh từng thuật toán và fingerprint với thông tin đã xác minh.
-5. Chỉ sau khi khớp mới đưa bản ghi vào tệp `known_hosts` dùng bởi Config Server.
-6. Triển khai tệp và kiểm tra kết nối từ đúng runtime của Config Server.
+1. Obtain the official host key fingerprint from the administrator or Git provider via an independent channel.
+2. Gather the host key currently advertised by the SSH endpoint.
+3. Compute the fingerprint of the collected key.
+4. Compare each algorithm and fingerprint against the verified information.
+5. Only after they match, add the record to the `known_hosts` file used by Config Server.
+6. Deploy the file and verify connectivity from the exact Config Server runtime.
 
-Không sao chép kết quả `ssh-keyscan` thẳng vào production chỉ vì lệnh chạy thành công. Nếu kẻ tấn công kiểm soát đường mạng trong lúc quét, khóa thu thập được có thể là khóa của máy chủ giả mạo.
+Do not copy `ssh-keyscan` output straight into production just because the command succeeded. If an attacker controls the network path during the scan, the collected key could belong to an imposter server.
 
 ## 7. Strict host key checking
 
-Strict host key checking buộc SSH kiểm tra host key của máy chủ với danh sách hoặc giá trị đã tin cậy. Khi bật kiểm tra nghiêm ngặt:
+Strict host key checking forces SSH to verify the server's host key against a trusted list or value. When strict checking is enabled:
 
-- Host mới chưa có trong `known_hosts` sẽ bị từ chối.
-- Host gửi khóa khác với khóa đã lưu sẽ bị từ chối.
-- Kết nối chỉ tiếp tục khi danh tính server khớp với thông tin đã tin cậy.
+- A new host not yet in `known_hosts` is rejected.
+- A host presenting a key different from the stored key is rejected.
+- The connection proceeds only when the server identity matches trusted information.
 
-Trong môi trường production, hãy bật:
+In production environments, enable:
 
 ```yaml
 spring:
@@ -179,65 +179,65 @@ spring:
           known-hosts-file: /etc/config-server/ssh/known_hosts
 ```
 
-Không tắt strict checking chỉ để vượt qua lỗi `Host key verification failed`. Tắt kiểm tra có thể khiến Config Server chấp nhận máy chủ giả mạo và gửi thông tin xác thực SSH đến sai đích.
+Do not disable strict checking merely to get past a `Host key verification failed` error. Disabling verification can cause Config Server to accept an imposter server and send SSH authentication material to the wrong destination.
 
-Nếu một môi trường thử nghiệm dùng host key tạm thời, hãy tạo một `known_hosts` riêng cho môi trường đó và quản lý vòng đời khóa như một phần của cấu hình môi trường. Không dùng một ngoại lệ kiểm tra host key không an toàn làm cấu hình mặc định cho mọi môi trường.
+If a test environment uses temporary host keys, create a separate `known_hosts` for that environment and manage the key lifecycle as part of the environment configuration. Do not use an insecure host key check exception as the default configuration across all environments.
 
-## 8. Xử lý khi host key thay đổi
+## 8. Handling host key changes
 
-Git server có thể thay host key khi thay máy chủ, thay nền tảng SSH, xoay vòng khóa định kỳ hoặc xử lý sự cố bảo mật. Nếu Config Server đang giữ host key cũ, JGit có thể từ chối kết nối với lỗi host key không khớp.
+A Git server can change its host key when replacing hardware, changing the SSH platform, performing scheduled key rotation, or responding to a security incident. If Config Server still holds the old host key, JGit may reject the connection with a host key mismatch error.
 
-Không nên xóa bản ghi cũ và chấp nhận khóa mới ngay lập tức. Hãy xác minh việc thay khóa là thay đổi hợp lệ:
+Do not immediately delete the old record and accept the new key. Verify that the key change is legitimate:
 
-1. Nhận thông báo thay host key từ đội ngũ vận hành hoặc nhà cung cấp Git.
-2. Lấy fingerprint mới qua kênh độc lập đã xác thực.
-3. Thu thập khóa mới từ endpoint và so sánh fingerprint.
-4. Chuẩn bị cập nhật `known_hosts`; trong giai đoạn chuyển đổi, chỉ giữ đồng thời khóa cũ và mới nếu đội vận hành xác nhận cả hai đang hợp lệ.
-5. Triển khai tệp mới với quyền đọc phù hợp và kiểm tra từ Config Server.
-6. Sau khi xác nhận toàn bộ client đã chuyển sang host key mới, loại bỏ khóa cũ theo lịch xoay vòng.
+1. Receive notification of the host key change from the operations team or Git provider.
+2. Obtain the new fingerprint via an authenticated independent channel.
+3. Collect the new key from the endpoint and compare fingerprints.
+4. Prepare the `known_hosts` update; during a transition period, keep both old and new keys simultaneously only if operations confirms both are valid.
+5. Deploy the updated file with proper read permissions and test from Config Server.
+6. After confirming all clients have switched to the new host key, remove the old key according to the rotation schedule.
 
-Nếu host key thay đổi bất ngờ và không có thông báo, hãy xem đây là tín hiệu cần điều tra. Có thể máy chủ đã được thay thế ngoài kế hoạch, DNS trỏ sai, kết nối đi qua proxy không mong muốn hoặc đang xảy ra tấn công trung gian.
+If a host key changes unexpectedly without prior notice, treat it as a signal requiring investigation. The server may have been replaced unexpectedly, DNS may point to the wrong target, traffic may be routed through an unintended proxy, or a man-in-the-middle attack may be underway.
 
-## 9. Phân biệt lỗi host key và lỗi xác thực người dùng
+## 9. Distinguishing host key errors from user authentication errors
 
-SSH có thể thất bại ở nhiều giai đoạn. Phân biệt giai đoạn giúp tránh thay nhầm loại khóa:
+SSH can fail at multiple stages. Distinguishing the stage helps avoid replacing the wrong type of key:
 
-| Triệu chứng | Nhóm lỗi | Việc cần kiểm tra |
+| Symptom | Error category | What to check |
 |---|---|---|
-| `UnknownHostKey` hoặc `Host key verification failed` | Xác minh server | Hostname, cổng, `known_hosts`, fingerprint và strict checking. |
-| Host key changed hoặc mismatch | Xác minh server | Xác minh thay đổi từ đội quản trị Git; cập nhật bản ghi sau khi xác nhận. |
-| `Auth fail` hoặc `Permission denied (publickey)` | Xác thực client | Private key, passphrase, public key đã đăng ký, SSH username và quyền repository. |
-| `Connection refused` | Kết nối mạng | Cổng SSH, service SSH, firewall, network policy và URI. |
-| DNS resolution failure hoặc timeout | Kết nối mạng | DNS trong container/pod, route, proxy và khả năng đi đến host/port. |
-| Repository not found hoặc access denied sau khi SSH thành công | Quyền Git | Đường dẫn repository, namespace, deploy key và quyền đọc. |
-| Không tìm thấy branch/tag | Label hoặc repository | `default-label`, label client gửi và tên branch/tag tồn tại trên remote. |
+| `UnknownHostKey` or `Host key verification failed` | Server verification | Hostname, port, `known_hosts`, fingerprint, and strict checking. |
+| Host key changed or mismatch | Server verification | Verify the change with the Git admin team; update the record after confirmation. |
+| `Auth fail` or `Permission denied (publickey)` | Client authentication | Private key, passphrase, registered public key, SSH username, and repository permissions. |
+| `Connection refused` | Network connection | SSH port, SSH service, firewall, network policy, and URI. |
+| DNS resolution failure or timeout | Network connection | DNS inside container/pod, routing, proxy, and reachability to host/port. |
+| Repository not found or access denied after SSH succeeds | Git permissions | Repository path, namespace, deploy key, and read permissions. |
+| Branch/tag not found | Label or repository | `default-label`, label sent by client, and branch/tag names existing on remote. |
 
-Lỗi host key xảy ra khi xác minh danh tính máy chủ. Lỗi `Permission denied (publickey)` thường xảy ra sau khi SSH đã tiếp cận server nhưng server không chấp nhận danh tính client. Thay `known_hosts` không sửa được private key sai; thay private key cũng không sửa được host key không tin cậy.
+Host key errors occur when verifying the server's identity. `Permission denied (publickey)` typically occurs after SSH has reached the server, but the server rejects the client's identity. Replacing `known_hosts` will not fix a wrong private key; replacing the private key will not fix an untrusted host key.
 
-## 10. Chẩn đoán JGit từ môi trường chạy Config Server
+## 10. Diagnosing JGit from the Config Server runtime environment
 
-Khi native OpenSSH hoạt động nhưng Config Server vẫn lỗi, kiểm tra các khác biệt sau:
+When native OpenSSH works but Config Server still fails, check the following differences:
 
-1. **Runtime identity:** Config Server chạy dưới user nào? User đó có đọc được private key và `known_hosts` không?
-2. **Đường dẫn:** đường dẫn trong cấu hình có tồn tại bên trong container hoặc pod không? Có bị mount nhầm hoặc mount rỗng không?
-3. **SSH settings:** `ignore-local-ssh-settings` có đang bỏ qua cấu hình mà môi trường trước đó dựa vào không?
-4. **Key format:** JGit và SSH transport của phiên bản đang dùng có hỗ trợ định dạng private key và thuật toán host key đã chọn không?
-5. **Host/port:** URI có đúng hostname, username và cổng không? Bản ghi `known_hosts` có dùng đúng cú pháp cho cổng đó không?
-6. **Network:** DNS, TLS ở các proxy trung gian, firewall và network policy có cho phép kết nối không?
-7. **Git permissions:** public key đã được đăng ký đúng repository hoặc tổ chức chưa, và có quyền đọc không?
-8. **Label:** branch, tag hoặc commit mà client yêu cầu có tồn tại trên remote không?
+1. **Runtime identity:** Under which user does Config Server run? Can that user read the private key and `known_hosts`?
+2. **Paths:** Do the configured paths exist inside the container or pod? Are they mis-mounted or mounted empty?
+3. **SSH settings:** Is `ignore-local-ssh-settings` ignoring configuration that the previous environment relied on?
+4. **Key format:** Do the JGit and SSH transport versions in use support the chosen private key format and host key algorithm?
+5. **Host/port:** Does the URI have the right hostname, username, and port? Does the `known_hosts` record use the proper syntax for that port?
+6. **Network:** Do DNS, intermediate TLS proxies, firewalls, and network policies allow the connection?
+7. **Git permissions:** Is the public key registered on the right repository or organization, and does it have read permission?
+8. **Label:** Does the branch, tag, or commit requested by the client exist on the remote?
 
-Có thể kiểm tra kết nối bằng một yêu cầu cấu hình cụ thể sau khi Config Server khởi động:
+You can verify connectivity with a specific configuration request after Config Server starts:
 
 ```bash
 curl -i http://localhost:8888/orders-service/prod/main
 ```
 
-Đọc HTTP status, response body và log cùng thời điểm. Nếu cần bật log JGit/SSH để chẩn đoán, chỉ bật trong thời gian ngắn ở môi trường phù hợp, giới hạn quyền truy cập log và bảo đảm không ghi lộ private key, passphrase hoặc token.
+Inspect the HTTP status, response body, and logs at the same timestamp. If you need to enable JGit/SSH logging for diagnostics, enable it only briefly in an appropriate environment, restrict log access permissions, and ensure private keys, passphrases, or tokens are never logged.
 
-## 11. Quyền truy cập và triển khai secret
+## 11. Access permissions and secret deployment
 
-Trong môi trường production, nên mount private key và `known_hosts` dưới dạng secret hoặc file được quản lý bởi nền tảng. Một cấu trúc minh họa:
+In production environments, mount the private key and `known_hosts` as platform-managed secrets or files. An illustrative layout:
 
 ```text
 /etc/config-server/ssh/
@@ -245,24 +245,24 @@ Trong môi trường production, nên mount private key và `known_hosts` dướ
 └── git-client-key
 ```
 
-Các file cần được cấp quyền đọc cho service account của Config Server. Private key cần quyền hạn chế nhất có thể; `known_hosts` nên được mount chỉ đọc để tiến trình ứng dụng không thể tự ý thay host key tin cậy.
+The files must grant read permissions to Config Server's service account. The private key needs the most restrictive permissions possible; `known_hosts` should be mounted read-only so the application process cannot alter trusted host keys on its own.
 
-Một số nguyên tắc quản trị:
+Governance principles:
 
-- Dùng deploy key riêng cho Config Server và chỉ cấp quyền đọc.
-- Lưu private key và passphrase trong secret manager; xoay vòng theo chính sách của tổ chức.
-- Quản lý `known_hosts` như một artifact cấu hình được review và version hóa.
-- Xác minh fingerprint mới trước mỗi lần cập nhật host key.
-- Không ghi key material vào Git, image, log hoặc biến môi trường có thể bị hiển thị rộng rãi.
-- Theo dõi thời điểm hết hạn, thay đổi quyền hoặc thu hồi key.
-- Khi thu hồi key, cập nhật secret và xác minh Config Server đã sử dụng key mới.
+- Use a dedicated deploy key for Config Server and grant read-only permissions.
+- Store the private key and passphrase in a secret manager; rotate according to organizational policy.
+- Manage `known_hosts` as a reviewed and versioned configuration artifact.
+- Verify the new fingerprint before every host key update.
+- Never write key material into Git, container images, logs, or broadly exposed environment variables.
+- Track expiration dates, permission changes, and key revocations.
+- When revoking a key, update the secret and verify Config Server is using the new key.
 
-## 12. Tổng kết
+## 12. Summary
 
-- JGit là thư viện Java mà Git backend của Spring Cloud Config Server sử dụng để truy cập repository.
-- Client private key xác thực Config Server với Git server; server host key xác minh danh tính Git server.
-- `known_hosts` lưu host key đã được tin cậy; hostname và cổng phải khớp với URI SSH.
-- `strict-host-key-checking: true` bảo vệ kết nối khỏi máy chủ giả mạo và khóa không khớp.
-- Xác minh fingerprint qua kênh độc lập trước khi thêm hoặc thay host key; `ssh-keyscan` chỉ thu thập khóa, không xác minh tính xác thực của khóa.
-- Quản lý private key, passphrase và known_hosts bằng secret/configuration management, quyền tối thiểu và quy trình xoay vòng.
-- Khi chẩn đoán, phân biệt lỗi host key, lỗi private key, lỗi quyền repository, lỗi DNS/port và lỗi label; kiểm tra từ đúng runtime của Config Server.
+- JGit is the Java library used by Spring Cloud Config Server's Git backend to access repositories.
+- The client private key authenticates Config Server to the Git server; the server host key verifies the Git server's identity.
+- `known_hosts` stores trusted host keys; the hostname and port must match the SSH URI.
+- `strict-host-key-checking: true` protects the connection from imposter servers and mismatched keys.
+- Verify fingerprints via an independent channel before adding or replacing a host key; `ssh-keyscan` only collects keys and does not verify their authenticity.
+- Manage private keys, passphrases, and `known_hosts` with secret/configuration management, least privilege, and rotation procedures.
+- When diagnosing, distinguish host key errors, private key errors, repository permission errors, DNS/port errors, and label errors; test from the exact Config Server runtime.

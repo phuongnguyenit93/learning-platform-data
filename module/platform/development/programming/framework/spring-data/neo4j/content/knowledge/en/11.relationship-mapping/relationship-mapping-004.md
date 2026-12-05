@@ -1,12 +1,12 @@
-# Ánh xạ nhiều quan hệ bằng List hoặc Set
+# Mapping multiple relationships with List or Set
 
-Bài học này thuộc chương **Ánh xạ quan hệ** của module **SPRING_DATA_NEO4J**. Trong mô hình đồ thị, một node thường liên kết với nhiều node khác: một nhóm có nhiều thành viên, một tác giả viết nhiều bài, một khách hàng đặt nhiều đơn hàng. Spring Data Neo4j ánh xạ các quan hệ này vào thuộc tính collection trong entity, phổ biến nhất là `List` và `Set`.
+This lesson belongs to the **Relationship Mapping** chapter of the **SPRING_DATA_NEO4J** module. In a graph model, a node often links to many other nodes: a team has many members, an author writes many articles, a customer places many orders. Spring Data Neo4j maps these relationships into collection properties on an entity, most commonly `List` and `Set`.
 
-Việc chọn collection ảnh hưởng đến cách ứng dụng biểu diễn và thao tác dữ liệu sau khi đọc từ Neo4j. `List` giữ các phần tử theo cấu trúc danh sách của Java; `Set` biểu diễn tập hợp phần tử không trùng theo quy tắc `equals()` và `hashCode()` của đối tượng. Cả hai đều có thể dùng để ánh xạ nhiều relationship, nhưng chúng không thay đổi hướng hay kiểu relationship trong đồ thị và cũng không tự tạo ràng buộc duy nhất ở cơ sở dữ liệu.
+Choosing the collection type affects how the application represents and manipulates data after reading from Neo4j. `List` keeps elements in a Java list structure; `Set` represents a collection of distinct elements according to the object's `equals()` and `hashCode()` rules. Both can be used to map multiple relationships, but they do not change the direction or type of relationships in the graph, nor do they automatically create uniqueness constraints in the database.
 
-## 1. Quan hệ nhiều phần tử trong đồ thị
+## 1. Multi-element relationships in the graph
 
-Trong Neo4j, một relationship nối một node nguồn với một node đích. Một node có thể có nhiều relationship cùng kiểu đi ra hoặc đi vào. Ví dụ một `Team` có nhiều thành viên:
+In Neo4j, a relationship connects a source node to a target node. A node can have multiple outgoing or incoming relationships of the same type. For example, a `Team` has many members:
 
 ```text
 (Team:Platform)
@@ -15,18 +15,18 @@ Trong Neo4j, một relationship nối một node nguồn với một node đích
    └──[:HAS_MEMBER]──> (Person:Chi)
 ```
 
-Khi ánh xạ từ `Team`, thuộc tính `members` có thể là `List<Person>` hoặc `Set<Person>`. Mỗi phần tử đại diện một node đích được nối bởi relationship `HAS_MEMBER`.
+When mapping from `Team`, the `members` property can be `List<Person>` or `Set<Person>`. Each element represents a target node connected by a `HAS_MEMBER` relationship.
 
-Spring Data Neo4j xác định quan hệ thông qua `@Relationship`. Hai thông tin quan trọng là:
+Spring Data Neo4j identifies the relationship via `@Relationship`. The two important pieces of information are:
 
-- `type`: tên kiểu relationship trong Neo4j, ví dụ `HAS_MEMBER`.
-- `direction`: chiều relationship so với node chứa thuộc tính. `OUTGOING` nghĩa là relationship đi ra khỏi node hiện tại; `INCOMING` nghĩa là relationship đi vào node hiện tại.
+- `type`: the name of the relationship type in Neo4j, for example `HAS_MEMBER`.
+- `direction`: the relationship direction relative to the node containing the property. `OUTGOING` means the relationship leaves the current node; `INCOMING` means the relationship enters the current node.
 
-Nếu bỏ qua `direction`, mặc định là `OUTGOING`. Nên khai báo tường minh khi mô hình có nhiều quan hệ hoặc chiều có ý nghĩa nghiệp vụ.
+If `direction` is omitted, the default is `OUTGOING`. Declare it explicitly when the model has multiple relationships or when direction carries business meaning.
 
-## 2. Ánh xạ nhiều node đích bằng List
+## 2. Mapping multiple target nodes with List
 
-Dùng `List<T>` khi ứng dụng cần biểu diễn một danh sách có thể lặp phần tử, cần thao tác theo chỉ số hoặc muốn giữ thứ tự xử lý trong bộ nhớ. Ví dụ:
+Use `List<T>` when the application needs an iterable list representation, needs index-based operations, or wants to maintain an in-memory processing order. For example:
 
 ```java
 import java.util.ArrayList;
@@ -52,7 +52,7 @@ public class Team {
 }
 ```
 
-Node đích có thể được ánh xạ thành entity riêng:
+The target node can be mapped as a separate entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -68,13 +68,13 @@ public class Person {
 }
 ```
 
-Với entity trên, `team.getMembers()` trả về danh sách thành viên mà `Team` hiện tại có relationship `HAS_MEMBER` đi ra. Ứng dụng có thể thêm, xóa hoặc duyệt các phần tử trong collection trước khi lưu aggregate.
+With the entity above, `team.getMembers()` returns the list of members to which the current `Team` has an outgoing `HAS_MEMBER` relationship. The application can add, remove, or iterate over elements in the collection before saving the aggregate.
 
-`List` cho phép một đối tượng Java xuất hiện nhiều lần trong danh sách. Tuy nhiên, thứ tự của các relationship trong Neo4j không được bảo đảm chỉ vì thuộc tính entity có kiểu `List`. Cơ sở dữ liệu đồ thị không lưu thứ tự tự nhiên cho các relationship cùng kiểu. Khi đọc dữ liệu, nếu thứ tự nghiệp vụ quan trọng, cần biểu diễn tiêu chí sắp xếp và truy vấn với `ORDER BY`.
+`List` allows a Java object to appear multiple times in the list. However, the order of relationships in Neo4j is not guaranteed simply because the entity property is of type `List`. A graph database does not store an inherent natural order for relationships of the same type. When reading data, if business ordering matters, represent the sorting criteria explicitly and query with `ORDER BY`.
 
-## 3. Ánh xạ nhiều node đích bằng Set
+## 3. Mapping multiple target nodes with Set
 
-Dùng `Set<T>` khi mô hình Java muốn mỗi node đích chỉ xuất hiện một lần trong collection. Ví dụ:
+Use `Set<T>` when the Java model requires each target node to appear only once in the collection. For example:
 
 ```java
 import java.util.HashSet;
@@ -100,43 +100,43 @@ public class Team {
 }
 ```
 
-`Set` loại bỏ các phần tử được xem là trùng theo `equals()` và `hashCode()` của lớp phần tử. Vì vậy, entity `Person` cần có quy tắc equality phù hợp. Nếu hai object `Person` đại diện cùng một node nhưng không có equality theo định danh, `HashSet` có thể giữ cả hai object. Ngược lại, nếu equality được định nghĩa theo ID, hai object có cùng ID được xem là một phần tử.
+`Set` eliminates elements considered duplicates according to the element class's `equals()` and `hashCode()`. Therefore, the `Person` entity must have proper equality rules. If two `Person` objects represent the same node but lack identity-based equality, `HashSet` may keep both objects. Conversely, if equality is defined by ID, two objects with the same ID are treated as one element.
 
-Không nên tự động dùng `Set` chỉ để “chặn relationship trùng” trong Neo4j. `Set` chỉ áp dụng quy tắc tập hợp ở Java. Nó không tạo unique constraint trên relationship, không ngăn một client khác tạo thêm relationship, và không bảo đảm dữ liệu trong graph không có nhiều cạnh cùng kiểu giữa cùng hai node.
+You should not automatically use `Set` solely to "prevent duplicate relationships" in Neo4j. `Set` only applies set semantics in Java. It does not create a unique constraint on relationships, does not prevent another client from creating additional relationships, and does not guarantee that the graph data does not contain multiple edges of the same type between the same two nodes.
 
-Ngoài ra, `HashSet` không bảo đảm thứ tự lặp. `LinkedHashSet` có thể giữ thứ tự chèn trong bộ nhớ, nhưng không làm cho thứ tự relationship trong cơ sở dữ liệu trở nên bền vững. Khi cần thứ tự rõ ràng, hãy lưu một thuộc tính sắp xếp và truy vấn có `ORDER BY`.
+In addition, `HashSet` does not guarantee iteration order. `LinkedHashSet` can preserve insertion order in memory, but it does not make relationship order in the database persistent. When explicit ordering is needed, store a sorting property and query with `ORDER BY`.
 
-## 4. So sánh List và Set
+## 4. Comparing List and Set
 
-| Tiêu chí | `List<T>` | `Set<T>` |
+| Criterion | `List<T>` | `Set<T>` |
 |---|---|---|
-| Phần tử lặp trong collection | Cho phép | Loại bỏ phần tử bằng nhau theo equality của Java |
-| Truy cập theo chỉ số | Có | Không |
-| Thứ tự trong bộ nhớ | Có thứ tự theo danh sách | Tùy implementation; `HashSet` không bảo đảm thứ tự |
-| Phù hợp khi | Cần danh sách, xử lý theo thứ tự hoặc cần giữ các mục lặp | Cần tập node đích duy nhất theo quy tắc equality |
-| Điều kiện cần chú ý | Thứ tự đọc từ graph cần được truy vấn xác định | `equals()` và `hashCode()` phải được thiết kế đúng |
-| Ràng buộc duy nhất trong Neo4j | Không tạo | Không tạo |
+| Duplicate elements in collection | Allowed | Removes equal elements according to Java equality |
+| Index-based access | Yes | No |
+| In-memory ordering | Ordered by list | Depends on implementation; `HashSet` does not guarantee order |
+| Suitable when | A list, positional processing, or keeping duplicate entries is needed | A unique set of target nodes based on equality rules is needed |
+| Conditions to watch | Read order from the graph must be determined by the query | `equals()` and `hashCode()` must be designed properly |
+| Uniqueness constraint in Neo4j | Not created | Not created |
 
-Việc chọn kiểu collection nên xuất phát từ ngữ nghĩa domain. Nếu một nhóm có nhiều thành viên và mỗi người chỉ cần xuất hiện một lần trong danh sách thành viên, `Set<Person>` có thể diễn tả đúng ý định. Nếu ứng dụng cần giữ từng mục tham chiếu hoặc xử lý theo vị trí, `List` thuận tiện hơn, nhưng vị trí cần được mô hình hóa rõ nếu phải duy trì qua lần lưu và lần đọc.
+Choosing the collection type should derive from domain semantics. If a team has many members and each person should only appear once in the member list, `Set<Person>` can express that intent cleanly. If the application needs to keep individual references or process by position, `List` is more convenient, though position must be explicitly modeled if it has to persist across writes and reads.
 
-## 5. Phân biệt node đích và relationship
+## 5. Distinguishing between target nodes and relationships
 
-Một collection kiểu `List<Person>` hoặc `Set<Person>` chủ yếu biểu diễn các node đích có liên hệ với node hiện tại. Nếu relationship chỉ đóng vai trò liên kết và không có dữ liệu riêng, cách ánh xạ này thường đủ.
+A collection of type `List<Person>` or `Set<Person>` primarily represents the target nodes associated with the current node. If the relationship only serves as a link and carries no data of its own, this mapping is usually sufficient.
 
-Trong nhiều nghiệp vụ, chính relationship cũng có thuộc tính: ngày tham gia, vai trò, trạng thái, điểm số hoặc vị trí. Khi đó, nên ánh xạ relationship thành một lớp riêng bằng `@RelationshipProperties`. Mỗi phần tử collection lúc này đại diện cho một relationship cụ thể, thay vì chỉ đại diện node đích.
+In many business domains, the relationship itself also has properties: join date, role, status, score, or position. In that case, map the relationship as a dedicated class using `@RelationshipProperties`. Each collection element then represents a specific relationship rather than just the target node.
 
-Ví dụ một nhóm có thể có nhiều lần ghi nhận việc một người tham gia theo các giai đoạn hoặc vai trò khác nhau:
+For example, a team may have multiple records of a person joining across different phases or roles:
 
 ```text
 (Team)-[:HAS_MEMBER {role: 'LEAD', joinedAt: 2024-01-10}]->(Person:An)
 (Team)-[:HAS_MEMBER {role: 'REVIEWER', joinedAt: 2025-03-01}]->(Person:An)
 ```
 
-Hai relationship cùng nối `Team` với `Person:An`, nhưng mang ý nghĩa và thuộc tính khác nhau. Một `Set<Person>` không thể biểu diễn đầy đủ hai lần tham gia này, vì nó chỉ giữ node đích theo equality của `Person`.
+Both relationships connect `Team` with `Person:An`, yet carry different meanings and properties. A `Set<Person>` cannot fully represent these two memberships because it only retains target nodes based on `Person` equality.
 
-## 6. Dùng List hoặc Set với RelationshipProperties
+## 6. Using List or Set with RelationshipProperties
 
-Khai báo lớp đại diện relationship:
+Declare the class representing the relationship:
 
 ```java
 import java.time.LocalDate;
@@ -160,9 +160,9 @@ public class Membership {
 }
 ```
 
-`@RelationshipProperties` đánh dấu lớp chứa thuộc tính của relationship. `@TargetNode` xác định node ở đầu còn lại của relationship. `@RelationshipId` là metadata định danh relationship do persistence quản lý; không tự gán giá trị này hoặc sử dụng nó làm ID công khai của nghiệp vụ.
+`@RelationshipProperties` marks the class holding the relationship's properties. `@TargetNode` identifies the node at the other end of the relationship. `@RelationshipId` is persistence-managed relationship identity metadata; do not assign this value manually or use it as a public business ID.
 
-Trong `Team`, ánh xạ collection các relationship:
+In `Team`, map the collection of relationships:
 
 ```java
 @Relationship(
@@ -172,27 +172,27 @@ Trong `Team`, ánh xạ collection các relationship:
 private List<Membership> memberships = new ArrayList<>();
 ```
 
-Khi đó, mỗi phần tử `Membership` chứa một `Person` đích cùng `role` và `joinedAt` của chính relationship. `List<Membership>` phù hợp nếu cần giữ từng relationship riêng, kể cả khi nhiều relationship cùng nối một cặp node.
+Then each `Membership` element holds a target `Person` along with the `role` and `joinedAt` of that specific relationship. `List<Membership>` is suitable if you need to retain each individual relationship, even when multiple relationships connect the same pair of nodes.
 
-Có thể dùng `Set<Membership>` khi domain thực sự cần tập relationship duy nhất. Nhưng equality/hashCode của `Membership` phải được định nghĩa theo một khóa nghiệp vụ ổn định. Không nên dựa vào `relationshipId` do Neo4j cấp nếu giá trị này chưa tồn tại khi tạo mới hoặc có thể thay đổi trong quá trình persist. Trong trường hợp chưa có quy tắc equality rõ ràng, `List<Membership>` thường là lựa chọn dễ hiểu hơn.
+`Set<Membership>` can be used when the domain truly requires a unique set of relationships. However, `Membership`'s `equals`/`hashCode` must be defined using a stable business key. Do not rely on the Neo4j-assigned `relationshipId` if it does not exist yet on creation or may change during persistence. When no clear equality rule exists, `List<Membership>` is usually the more straightforward choice.
 
-## 7. Khi nào nên dùng List, Set hoặc relationship entity?
+## 7. When to use List, Set, or a relationship entity?
 
-| Nhu cầu domain | Cách ánh xạ nên cân nhắc | Lý do |
+| Domain requirement | Mapping to consider | Reason |
 |---|---|---|
-| Một nhóm có các thành viên, không có thuộc tính trên cạnh | `Set<Person>` | Biểu diễn tập thành viên duy nhất theo equality của node |
-| Một bài viết có nhiều tag và cần thao tác theo danh sách | `List<Tag>` hoặc `Set<Tag>` tùy quy tắc domain | Chọn theo việc có cho phép lặp và có cần thứ tự hay không |
-| Một đơn hàng có nhiều dòng hàng, mỗi dòng có quantity và price | `List<OrderLine>` với `@RelationshipProperties` hoặc mô hình hóa dòng hàng thành node nếu có vòng đời riêng | Thuộc tính thuộc về từng liên kết/dòng hàng |
-| Cùng một cặp node có nhiều relationship khác nhau | `List<RelationshipProperties>` | Mỗi phần tử biểu diễn một relationship độc lập |
-| Cần thứ tự bền vững như vị trí trong playlist | Relationship properties có `position`, truy vấn `ORDER BY position` | Thứ tự là dữ liệu nghiệp vụ được lưu rõ ràng |
+| A team has members, no properties on the edge | `Set<Person>` | Represents a unique set of members based on node equality |
+| An article has multiple tags and needs list operations | `List<Tag>` or `Set<Tag>` depending on domain rules | Choose based on whether duplicates are allowed and ordering is needed |
+| An order has multiple line items, each with quantity and price | `List<OrderLine>` with `@RelationshipProperties`, or model line items as nodes if they have an independent lifecycle | Properties belong to each link/line item |
+| The same pair of nodes has multiple distinct relationships | `List<RelationshipProperties>` | Each element represents an independent relationship |
+| Persistent order is needed, such as playlist position | Relationship properties with `position`, queried with `ORDER BY position` | Order is business data stored explicitly |
 
-Không nên chọn `Set` chỉ vì hiệu năng được cho là tốt hơn `List`. Kích thước collection, cách định nghĩa equality, số lượng relationship và truy vấn thực tế mới là yếu tố cần xem xét. Đo hiệu năng bằng dữ liệu đại diện thay vì giả định rằng một interface collection luôn nhanh hơn.
+Do not choose `Set` solely because it is assumed to perform better than `List`. Collection size, how equality is defined, the number of relationships, and actual queries are the factors to evaluate. Measure performance with representative data instead of assuming one collection interface is always faster.
 
-## 8. Truy vấn collection với repository và Cypher
+## 8. Querying collections with repositories and Cypher
 
-Spring Data Neo4j có thể ánh xạ collection thông qua entity graph khi repository tải node gốc. Nếu cần lọc hoặc sắp xếp node liên quan theo điều kiện cụ thể, có thể dùng `@Query` với Cypher.
+Spring Data Neo4j can map collections via the entity graph when a repository loads the root node. If you need to filter or sort related nodes based on specific conditions, you can use `@Query` with Cypher.
 
-Ví dụ lấy các thành viên đang hoạt động của một nhóm, sắp xếp theo tên:
+Example fetching active members of a team, sorted by name:
 
 ```java
 import java.util.List;
@@ -215,25 +215,25 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Ở đây, `ORDER BY person.name` xác định thứ tự kết quả của truy vấn. Nếu bỏ `ORDER BY`, Neo4j không cam kết thứ tự trả về. Việc method trả `List<Person>` chỉ là kiểu collection phía Java; nó không tự sắp xếp kết quả theo tên.
+Here, `ORDER BY person.name` determines the result order of the query. If `ORDER BY` is omitted, Neo4j makes no guarantee about the returned order. Having the method return `List<Person>` is only the Java-side collection type; it does not automatically sort results by name.
 
-Nếu truy vấn trả về relationship properties, cần trả về các cột và cấu trúc mà mapping của Spring Data Neo4j có thể ánh xạ vào lớp relationship tương ứng. Với truy vấn phức tạp, hãy kiểm tra mapping bằng integration test thay vì giả định mọi hình dạng `RETURN` đều được chuyển tự động thành entity graph.
+If a query returns relationship properties, it must return the columns and structure that Spring Data Neo4j's mapping can map into the corresponding relationship class. For complex queries, verify the mapping with integration tests rather than assuming every `RETURN` shape is automatically converted into an entity graph.
 
-## 9. Cập nhật collection và ranh giới aggregate
+## 9. Updating collections and aggregate boundaries
 
-Khi lưu entity gốc qua repository hoặc template, Spring Data Neo4j xử lý các relationship được biểu diễn trong entity graph theo mapping metadata. Vì vậy, cần xác định collection đang chứa toàn bộ quan hệ cần quản lý hay chỉ là một phần kết quả được lọc.
+When saving a root entity through a repository or template, Spring Data Neo4j processes the relationships represented in the entity graph according to its mapping metadata. Therefore, determine whether the collection holds all relationships to be managed or only a filtered subset of results.
 
-Ví dụ, nếu service chỉ tải các thành viên đang hoạt động bằng một truy vấn tùy biến rồi gán danh sách đó vào `team.members`, không nên mặc định rằng danh sách này đại diện cho toàn bộ relationship `HAS_MEMBER`. Lưu aggregate sau một truy vấn lọc có thể dẫn đến thay đổi relationship ngoài ý muốn nếu collection được dùng như trạng thái đầy đủ của aggregate.
+For example, if a service only loads active members via a custom query and assigns that list to `team.members`, do not assume that list represents all `HAS_MEMBER` relationships. Saving the aggregate after a filtered query can cause unintended relationship changes if the collection is treated as the full aggregate state.
 
-Một số nguyên tắc hữu ích:
+Some helpful principles:
 
-1. Chọn node gốc (aggregate root) chịu trách nhiệm quản lý vòng đời collection relationship.
-2. Khi tải aggregate để cập nhật, lấy đủ relationship thuộc phạm vi mà thao tác sẽ thay đổi.
-3. Không dùng một collection chỉ chứa kết quả phân trang hoặc lọc làm trạng thái đầy đủ để lưu lại aggregate.
-4. Với thao tác thêm/xóa relationship riêng lẻ, cân nhắc câu Cypher chuyên biệt có tham số thay vì tải và ghi lại toàn bộ graph.
-5. Bao thao tác cập nhật nhiều bước trong transaction khi chúng phải thành công hoặc rollback cùng nhau.
+1. Choose a root node (aggregate root) responsible for managing the lifecycle of the relationship collection.
+2. When loading an aggregate for updates, fetch all relationships within the scope that the operation will modify.
+3. Do not use a collection containing only paginated or filtered results as the complete state for saving the aggregate.
+4. For adding/removing individual relationships, consider dedicated parameterized Cypher statements instead of loading and rewriting the entire graph.
+5. Wrap multi-step update operations in a transaction when they must succeed or roll back together.
 
-Ví dụ thêm một thành viên bằng Cypher:
+Example adding a member with Cypher:
 
 ```java
 neo4jClient.query("""
@@ -246,35 +246,35 @@ neo4jClient.query("""
     .run();
 ```
 
-`MERGE` trong ví dụ này đảm bảo không tạo thêm relationship cùng pattern đã chỉ định khi pattern đó đã tồn tại tại thời điểm thực thi. Nó không phải constraint duy nhất tổng quát cho mọi thao tác đồng thời; nếu tính duy nhất là quy tắc quan trọng, cần thiết kế ràng buộc dữ liệu phù hợp và kiểm soát transaction/concurrency.
+`MERGE` in this example ensures no extra relationship matching the specified pattern is created if that pattern already exists at execution time. It is not a general uniqueness constraint for all concurrent operations; if uniqueness is a critical rule, design appropriate data constraints and control transactions/concurrency.
 
-## 10. Equality, hashCode và vòng lặp object graph
+## 10. Equality, hashCode, and object graph cycles
 
-Với `Set`, hành vi loại bỏ phần tử trùng phụ thuộc trực tiếp vào `equals()` và `hashCode()`. Một entity nên có quy tắc equality ổn định trong suốt thời gian nằm trong collection. Tránh dùng các field có thể thay đổi, chẳng hạn `name`, `status` hoặc collection relationship khác, làm thành phần hash code.
+With `Set`, deduplication behavior depends directly on `equals()` and `hashCode()`. An entity should have stable equality rules for as long as it resides in a collection. Avoid using mutable fields such as `name`, `status`, or other relationship collections as part of the hash code.
 
-Không nên để `equals()` hoặc `hashCode()` duyệt toàn bộ relationship hai chiều. Ví dụ `Team` chứa `Person`, còn `Person` lại chứa `Team`; nếu equality của hai lớp đi qua nhau, có thể gây đệ quy, stack overflow hoặc hiệu năng kém. Các annotation kiểu Lombok `@Data` tạo equality/hashCode từ nhiều field có thể không phù hợp với entity graph có quan hệ hai chiều.
+Do not let `equals()` or `hashCode()` traverse full bidirectional relationships. For example, `Team` holds `Person`, and `Person` holds `Team`; if both classes' equality methods traverse each other, this can cause recursion, stack overflow, or poor performance. Annotations like Lombok's `@Data` that generate `equals`/`hashCode` from many fields may be unsuitable for entity graphs with bidirectional relationships.
 
-Một cách tiếp cận là định nghĩa equality theo ID ứng dụng bất biến. Nếu ID chỉ được sinh sau khi lưu, cần quy tắc cho entity mới chưa có ID, hoặc chọn `List` cho đến khi có một khóa nghiệp vụ ổn định. Đừng dùng ID nội bộ Neo4j như danh tính công khai chỉ để tiện triển khai equality.
+One approach is to define equality by an immutable application ID. If the ID is only generated after saving, establish rules for new entities without an ID yet, or choose `List` until a stable business key is available. Do not use Neo4j's internal ID as a public identity solely for convenience in implementing equality.
 
-## 11. Kiểm tra ánh xạ collection
+## 11. Testing collection mappings
 
-Nên kiểm tra cả cấu trúc graph và kết quả entity bằng integration test với Neo4j test harness hoặc Testcontainers. Một bộ kiểm tra cơ bản có thể gồm:
+Test both the graph structure and the entity results using integration tests with the Neo4j test harness or Testcontainers. A basic test suite may include:
 
-1. Tạo một `Team` với nhiều `Person` và lưu qua repository.
-2. Đọc lại `Team` và xác minh số lượng phần tử trong `List` hoặc `Set`.
-3. Kiểm tra hướng relationship bằng Cypher để chắc chắn relationship đi từ node gốc tới node đích như thiết kế.
-4. Với `Set`, kiểm tra equality/hashCode của các object đại diện cùng node.
-5. Tạo hai relationship cùng nối một cặp node nhưng có thuộc tính khác nhau; xác minh `List<Membership>` giữ được từng relationship.
-6. Nếu cần thứ tự, kiểm tra truy vấn có `ORDER BY` trả về đúng thứ tự mong muốn.
-7. Kiểm tra thao tác cập nhật collection trong transaction, đặc biệt khi collection trước đó được tải bằng truy vấn lọc.
+1. Create a `Team` with multiple `Person` entities and save via the repository.
+2. Read the `Team` back and verify the element count in the `List` or `Set`.
+3. Inspect the relationship direction with Cypher to ensure relationships go from the root node to the target node as designed.
+4. For `Set`, test `equals`/`hashCode` of objects representing the same node.
+5. Create two relationships connecting the same pair of nodes with different properties; verify `List<Membership>` preserves each relationship.
+6. If order is required, verify that a query with `ORDER BY` returns the expected order.
+7. Test collection update operations within a transaction, especially when the collection was previously loaded via a filtered query.
 
-## 12. Nguyên tắc lựa chọn
+## 12. Selection guidelines
 
-- Dùng `List<T>` khi cần danh sách Java, có thể chứa phần tử bằng nhau và cần thao tác theo vị trí.
-- Dùng `Set<T>` khi domain định nghĩa rõ tập node đích duy nhất và equality/hashCode được triển khai ổn định.
-- Không suy ra thứ tự lưu trữ từ `List`; dùng thuộc tính sắp xếp và `ORDER BY` khi thứ tự có ý nghĩa.
-- Dùng `@RelationshipProperties` khi mỗi relationship có thuộc tính riêng hoặc cần phân biệt nhiều relationship giữa cùng một cặp node.
-- Không xem `Set` hoặc `MERGE` là thay thế cho ràng buộc duy nhất và chiến lược concurrency ở database.
-- Chỉ lưu aggregate từ collection đầy đủ; xử lý collection lọc/phân trang như dữ liệu đọc riêng.
+- Use `List<T>` when a Java list is needed, equal elements may occur, or positional operations are required.
+- Use `Set<T>` when the domain clearly defines a unique set of target nodes and `equals`/`hashCode` are implemented stably.
+- Do not infer storage order from `List`; use a sort property and `ORDER BY` when order matters.
+- Use `@RelationshipProperties` when each relationship has its own properties or when multiple relationships between the same pair of nodes must be distinguished.
+- Do not treat `Set` or `MERGE` as a substitute for database uniqueness constraints and concurrency strategies.
+- Only save aggregates from complete collections; treat filtered/paginated collections as read-only projections.
 
-`List` và `Set` là lựa chọn ở lớp Java để biểu diễn nhiều relationship. Muốn ánh xạ đúng, hãy bắt đầu từ câu hỏi domain đang cần tập node đích hay tập relationship độc lập. Khi cạnh có thuộc tính, có thể lặp giữa cùng hai node hoặc có vòng đời riêng, hãy biểu diễn cạnh bằng lớp `@RelationshipProperties`; khi thứ tự có ý nghĩa, lưu thứ tự thành dữ liệu và truy vấn một cách tường minh.
+`List` and `Set` are Java-layer choices for representing multiple relationships. To map accurately, start by asking whether the domain needs a set of target nodes or a set of independent relationships. When an edge has properties, can repeat between the same two nodes, or has its own lifecycle, represent the edge with a `@RelationshipProperties` class; when order matters, store the order as data and query it explicitly.

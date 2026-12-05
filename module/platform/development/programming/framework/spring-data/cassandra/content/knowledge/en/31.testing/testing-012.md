@@ -1,27 +1,27 @@
-# Kiểm thử CompletableFuture và chuỗi phản ứng bằng StepVerifier trong Spring Data Cassandra
+# Testing CompletableFuture and Reactive Streams with StepVerifier in Spring Data Cassandra
 
-Trong ứng dụng sử dụng **Spring Data Cassandra**, dữ liệu có thể được truy cập qua `CassandraRepository`/`CassandraTemplate` theo kiểu đồng bộ, qua Java Driver theo kiểu bất đồng bộ hoặc qua `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` theo mô hình phản ứng. Khi kiểm thử, mỗi cách trả kết quả đòi hỏi một phương pháp quan sát riêng:
+In applications using **Spring Data Cassandra**, data can be accessed synchronously via `CassandraRepository`/`CassandraTemplate`, asynchronously via the Java Driver, or reactively via `ReactiveCassandraRepository`/`ReactiveCassandraTemplate`. During testing, each return model requires its own observation technique:
 
-- `CompletionStage`/`CompletableFuture`: xác minh **khi nào tác vụ hoàn tất**, giá trị nhận được và nguyên nhân hoàn tất bất thường.
-- Reactor `Mono`/`Flux`: dùng **`StepVerifier`** để xác minh thứ tự tín hiệu `onNext`, `onError`, `onComplete`, cũng như yêu cầu dữ liệu (`request`), hủy (`cancel`) và thời gian.
-- Với Cassandra thật: bổ sung kiểm thử tích hợp về khóa phân vùng, ánh xạ entity, CQL, consistency level và phân trang; mock đơn thuần không thể chứng minh các yếu tố này.
+- `CompletionStage`/`CompletableFuture`: verify **when the task completes**, the received value, and causes of exceptional completion.
+- Reactor `Mono`/`Flux`: use **`StepVerifier`** to verify the sequence of `onNext`, `onError`, and `onComplete` signals, as well as demand (`request`), cancellation (`cancel`), and timing.
+- With real Cassandra: add integration tests for partition keys, entity mapping, CQL, consistency levels, and paging; mocks alone cannot prove these properties.
 
-Mục tiêu là xây dựng các bài kiểm thử **có thể lặp lại**, không dựa vào `Thread.sleep()` hay thời gian mạng ngẫu nhiên, đồng thời không che giấu lỗi database bằng kết quả rỗng.
+The goal is to build **repeatable** tests that do not rely on `Thread.sleep()` or unpredictable network timing, while never masking database errors as empty results.
 
-## 1. Phân biệt API và kiểu kết quả
+## 1. Distinguishing APIs and Result Types
 
-| Điểm truy cập | Kết quả thường gặp | Cách kiểm thử phù hợp |
+| Entry Point | Typical Return Type | Appropriate Testing Approach |
 | --- | --- | --- |
-| `CassandraTemplate.selectOneById(...)` | Entity hoặc `null`, theo kiểu đồng bộ | JUnit assertions; kiểm thử tích hợp khi cần xác minh CQL/ánh xạ. |
-| Java Driver `CqlSession.executeAsync(...)` | `CompletionStage<AsyncResultSet>` | `CompletableFuture` được điều khiển thủ công trong test; chặn có giới hạn thời gian ở **mã test**. |
-| `ReactiveCassandraRepository.findById(...)` | `Mono<Entity>` | `StepVerifier` kiểm tra giá trị, hoàn tất, rỗng hoặc lỗi. |
-| Truy vấn reactive nhiều bản ghi | `Flux<Entity>` | `StepVerifier` kiểm tra thứ tự, số phần tử, `request`, hủy và sự hoàn tất. |
+| `CassandraTemplate.selectOneById(...)` | Entity or `null`, synchronous | JUnit assertions; integration test when verifying CQL/mapping. |
+| Java Driver `CqlSession.executeAsync(...)` | `CompletionStage<AsyncResultSet>` | Manually controlled `CompletableFuture` in unit tests; bounded blocking inside **test code**. |
+| `ReactiveCassandraRepository.findById(...)` | `Mono<Entity>` | `StepVerifier` verifying value, completion, emptiness, or error. |
+| Multi-row reactive query | `Flux<Entity>` | `StepVerifier` verifying order, element count, `request`, cancellation, and completion. |
 
-**`CompletionStage` không đồng nghĩa `CompletableFuture`.** Java Driver 4.x thường công bố giao diện `CompletionStage`; khi cần API chờ kết quả trong test, gọi `toCompletableFuture()`. Còn `Mono` và `Flux` là `Publisher`: thông thường truy vấn chỉ được thực thi khi có subscriber. Không dùng `block()`/`blockLast()` để kiểm thử chuỗi phản ứng nếu có thể dùng `StepVerifier`.
+**`CompletionStage` is not synonymous with `CompletableFuture`.** Java Driver 4.x generally exposes the `CompletionStage` interface; when you need blocking test helpers, call `toCompletableFuture()`. Meanwhile, `Mono` and `Flux` are `Publisher`s: queries normally execute only upon subscription. Avoid calling `block()`/`blockLast()` to test reactive chains when `StepVerifier` can be used.
 
-### Mô hình dữ liệu ví dụ
+### Sample Data Model
 
-Một API đọc trạng thái đơn hàng theo `order_id` nên có bảng phù hợp với chính truy vấn đó:
+An API reading order state by `order_id` should have a table shaped around that exact query:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS orders_by_id (
@@ -34,13 +34,13 @@ FROM orders_by_id
 WHERE order_id = ?;
 ~~~
 
-`order_id` chính là partition key, nên phép đọc theo khóa có thể nhắm tới đúng replica set thay vì lọc trên toàn bộ bảng. Ví dụ này chỉ lấy tối đa một hàng; truy vấn nhiều hàng và phân trang sẽ được kiểm thử riêng. Trong ứng dụng thật, keyspace, replication factor và consistency level phải được cấu hình phù hợp với môi trường.
+`order_id` is the partition key itself, so key lookups target the exact replica set instead of scanning the entire table. This example fetches at most one row; multi-row queries and paging are tested separately. In real applications, keyspace, replication factor, and consistency level must match the environment.
 
-## 2. Kiểm thử CompletableFuture của Java Driver
+## 2. Testing Java Driver `CompletableFuture`
 
-### 2.1. Đối tượng cần kiểm thử
+### 2.1. Unit Under Test
 
-`CqlSession.executeAsync` trả về một `CompletionStage<AsyncResultSet>`. Service dưới đây biến phản hồi thành `CompletionStage<Optional<String>>`:
+`CqlSession.executeAsync` returns a `CompletionStage<AsyncResultSet>`. The service below transforms that response into `CompletionStage<Optional<String>>`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -63,7 +63,7 @@ final class AsyncOrderGateway {
                 "SELECT state FROM orders_by_id WHERE order_id = ?")
             .addPositionalValue(orderId)
             .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
-            .setIdempotent(true) // Truy vấn chỉ đọc có thể được thử lại an toàn.
+            .setIdempotent(true) // Read-only query can be safely retried.
             .build();
 
         return session.executeAsync(query)
@@ -73,11 +73,11 @@ final class AsyncOrderGateway {
 }
 ~~~
 
-`AsyncResultSet.one()` đọc hàng đầu tiên của **trang hiện tại**; điều này hợp lý vì `order_id` là khóa chính nên truy vấn trả tối đa một hàng. Nếu đang kiểm thử API trả nhiều hàng, **không dùng `one()` làm bằng chứng đã duyệt hết dữ liệu**; cần xử lý `currentPage()` và `fetchNextPage()` hoặc luồng reactive tương ứng.
+`AsyncResultSet.one()` reads the first row of the **current page**; this is valid because `order_id` is the primary key so the query returns at most one row. When testing APIs returning multiple rows, **do not use `one()` as proof all data was read**; process `currentPage()` and `fetchNextPage()` or the corresponding reactive stream.
 
-### 2.2. Điều khiển thời điểm hoàn tất, không ngủ chờ
+### 2.2. Controlling Completion Timing Without Sleeping
 
-Trong unit test, tạo một `CompletableFuture` chưa hoàn tất, để gateway gọi `executeAsync` rồi tự quyết định thời điểm giả lập server trả kết quả. Ví dụ dùng JUnit 5 và Mockito:
+In unit tests, create an incomplete `CompletableFuture`, let the gateway invoke `executeAsync`, and control exactly when the simulated server reply arrives. Example using JUnit 5 and Mockito:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -161,33 +161,33 @@ class AsyncOrderGatewayTest {
 }
 ~~~
 
-**Điểm kiểm chứng được:** trước khi hoàn tất `driverReply`, stage đang pending; sau đó nó hoàn tất với dữ liệu đúng, hoàn tất rỗng khi không có hàng, hoặc hoàn tất bất thường với nguyên nhân ban đầu. Cách này không cần Cassandra đang chạy và không cần `Thread.sleep()`.
+**What is proven:** before completing `driverReply`, the stage is pending; afterward, it completes with the right data, completes empty when no row exists, or completes exceptionally with the original cause. This needs neither a running Cassandra instance nor `Thread.sleep()`.
 
-Đoạn `join()` trong test lỗi chỉ được gọi **sau** `completeExceptionally()` nên không treo. Với một future chưa biết lúc nào hoàn tất, trong test nên dùng `get(timeout, unit)` hoặc cơ chế giới hạn thời gian của JUnit; `get()` và `join()` không giới hạn thời gian có thể khiến bộ kiểm thử treo vô hạn.
+`join()` in the failure test is called **after** `completeExceptionally()`, so it does not hang. For futures with unknown completion times, use `get(timeout, unit)` or JUnit timeout mechanisms in tests; unbounded `get()` and `join()` calls can hang a test suite indefinitely.
 
-### 2.3. Các tình huống cần bổ sung
+### 2.3. Scenarios to Add
 
-| Tình huống | Cách kích hoạt trong test | Kỳ vọng |
+| Scenario | How to Trigger in Tests | Expectation |
 | --- | --- | --- |
-| Thành công | `complete(resultSet)` | Stage trả giá trị, không ném lỗi. |
-| Không tìm thấy | `resultSet.one() == null` | `Optional.empty()`; khác với lỗi truy cập dữ liệu. |
-| `Unavailable`/`ReadTimeout` | `completeExceptionally(cassandraError)` | Giữ đúng loại hoặc nguyên nhân lỗi; không đổi thành kết quả rỗng. |
-| Ghi bị `WriteTimeout` | Hoàn tất bất thường ở gateway ghi | Không tự khẳng định ghi thất bại hoàn toàn hoặc tự động retry thao tác không idempotent. |
-| Nhiều request đồng thời | Tạo một future riêng cho mỗi request | Kết quả không bị trộn giữa các `order_id`; số request đang chờ được giới hạn. |
-| Client hủy | Hủy future hoặc stage trả về | Xác minh hợp đồng hủy tại tầng ứng dụng; **không giả định** server Cassandra đã hủy CQL. |
+| Success | `complete(resultSet)` | Stage emits value without throwing. |
+| Not found | `resultSet.one() == null` | `Optional.empty()`; distinct from data-access failure. |
+| `Unavailable`/`ReadTimeout` | `completeExceptionally(cassandraError)` | Preserves exact error type/cause; does not turn into an empty result. |
+| Write hits `WriteTimeout` | Exceptional completion on write gateway | Do not conclude the write definitely failed or blindly retry non-idempotent operations. |
+| Concurrent requests | Create a separate future per request | Results do not mix across `order_id`s; in-flight requests are bounded. |
+| Client cancellation | Cancel returned future or stage | Verify application-level cancellation contract; **do not assume** Cassandra server cancelled the CQL. |
 
-Lưu ý khi test `CompletionStage`:
+Notes when testing `CompletionStage`:
 
-- `thenApply` chỉ biến đổi kết quả; `exceptionally`, `handle` và `whenComplete` có ý nghĩa khác nhau. Một `exceptionally(error -> Optional.empty())` có thể **che giấu lỗi Cassandra** và làm API trả “không tìm thấy”.
-- `get()` bọc lỗi trong `ExecutionException`; `join()` thường bọc trong `CompletionException`. Assertion phải kiểm tra `getCause()`.
-- Không khẳng định callback chạy trên một thread cụ thể khi chưa chủ động cung cấp `Executor`. `thenApply` có thể chạy trong thread hoàn tất future.
-- Việc gọi `cancel(true)` lên `CompletableFuture` không bảo đảm Java Driver hoặc coordinator dừng thao tác CQL đang xử lý.
+- `thenApply` only transforms results; `exceptionally`, `handle`, and `whenComplete` have different semantics. An `exceptionally(error -> Optional.empty())` can **hide Cassandra errors** and make the API report "not found."
+- `get()` wraps failures in `ExecutionException`; `join()` typically wraps them in `CompletionException`. Assertions should inspect `getCause()`.
+- Do not assert that callbacks run on a specific thread unless an explicit `Executor` is supplied. `thenApply` can execute on whichever thread completes the future.
+- Calling `cancel(true)` on a `CompletableFuture` does not guarantee the Java Driver or coordinator aborts an in-flight CQL operation.
 
-## 3. Kiểm thử chuỗi phản ứng Spring Data Cassandra bằng StepVerifier
+## 3. Testing Spring Data Cassandra Reactive Chains with `StepVerifier`
 
-### 3.1. Entity, repository và service
+### 3.1. Entity, Repository, and Service
 
-Ví dụ sau minh họa `ReactiveCassandraRepository` đọc theo khóa chính và ánh xạ thành `Mono<String>`. Truy vấn thành công nhưng không có hàng phải cho kết quả nghiệp vụ khác với một lỗi truy cập Cassandra.
+The following example illustrates `ReactiveCassandraRepository` reading by primary key and mapping to `Mono<String>`. A successful query returning no row must produce a different business outcome from a Cassandra access error.
 
 ~~~java
 import java.util.UUID;
@@ -239,11 +239,11 @@ final class ReactiveOrderService {
 }
 ~~~
 
-Khi repository phát `onError` (ví dụ server read timeout), `switchIfEmpty` **không** chạy: lỗi đi tiếp trên chuỗi. Đây là khác biệt cơ bản giữa `Mono.empty()` (đọc thành công và không có hàng) với `Mono.error(...)` (không có kết quả tin cậy).
+When the repository emits `onError` (e.g., server read timeout), `switchIfEmpty` does **not** run: the error propagates downstream. This is the fundamental difference between `Mono.empty()` (read succeeded, no row found) and `Mono.error(...)` (no trustworthy result).
 
-### 3.2. Ba phép kiểm thử StepVerifier cốt lõi
+### 3.2. Three Core `StepVerifier` Tests
 
-Thêm dependency `reactor-test` ở scope `test` cùng JUnit 5 và Mockito. `StepVerifier` cho phép nêu rõ giao thức tín hiệu mong đợi mà không gọi `block()`.
+Add the `reactor-test` dependency in `test` scope alongside JUnit 5 and Mockito. `StepVerifier` lets you declare expected signal protocols without calling `block()`.
 
 ~~~java
 import java.time.Duration;
@@ -300,17 +300,17 @@ class ReactiveOrderServiceTest {
 }
 ~~~
 
-Những gì test trên xác minh:
+What the tests above verify:
 
-1. **`onNext("PAID")` rồi `onComplete`** khi đọc được hàng và ánh xạ thành công.
-2. **`onError(OrderNotFoundException)`** khi repository phát `onComplete` mà không có `onNext`.
-3. **`onError(databaseError)`**, với nguyên nhân được giữ lại, khi Cassandra/repository thất bại.
+1. **`onNext("PAID")` then `onComplete`** when the row is read and mapped cleanly.
+2. **`onError(OrderNotFoundException)`** when the repository emits `onComplete` without `onNext`.
+3. **`onError(databaseError)`**, preserving the original cause, when Cassandra/the repository fails.
 
-`verify(Duration.ofSeconds(2))` là **giới hạn chờ của phép kiểm thử**, không phải timeout CQL hay timeout driver. Không nên dùng cùng một giá trị cố định làm quy tắc cho mọi môi trường: test thuần mock thường có thể chờ ngắn, còn test tích hợp với Cassandra thật cần một ngân sách rõ ràng và hợp lý hơn.
+`verify(Duration.ofSeconds(2))` is the **test's verification wait limit**, not a CQL timeout or driver timeout. Avoid forcing a single fixed duration across all environments: pure mock tests can wait briefly, whereas integration tests with real Cassandra need a more realistic, explicit budget.
 
-### 3.3. Flux, thứ tự phần tử và backpressure
+### 3.3. `Flux`, Element Ordering, and Backpressure
 
-`StepVerifier.create(publisher, initialRequest)` cho phép kiểm soát `request(n)`. Điều này hữu ích khi service xử lý một luồng nhiều hàng:
+`StepVerifier.create(publisher, initialRequest)` allows controlling `request(n)`. This is useful when a service processes a multi-row stream:
 
 ~~~java
 import java.time.Duration;
@@ -329,9 +329,9 @@ StepVerifier.create(states, 0)
     .verify(Duration.ofSeconds(2));
 ~~~
 
-Test xác minh **hợp đồng Reactive Streams của publisher được kiểm thử**: chỉ phát dữ liệu theo yêu cầu của subscriber, đúng thứ tự đã định, rồi kết thúc. Với `Flux` sinh từ repository mock như `Flux.just(...)`, test này **không chứng minh Cassandra thực sự tải trang theo số lượng `request`**. Driver có thể prefetch, buffer và chọn fetch size riêng; phải dùng test tích hợp và metric/quan sát driver nếu muốn xác minh hành vi thực tế.
+The test verifies the **Reactive Streams contract of the tested publisher**: emitting items only up to subscriber demand, in the specified order, and then completing. With a `Flux` returned by a mocked repository such as `Flux.just(...)`, this test **does not prove Cassandra actually fetches pages matching `request` counts**. The driver may prefetch, buffer, and choose its own fetch size; use integration tests and driver metrics/observations to verify real behavior.
 
-Đối với truy vấn đọc dữ liệu có nhiều bản ghi, nên kiểm thử thêm trường hợp subscription bị hủy:
+For queries reading multiple rows, also test subscription cancellation:
 
 ~~~java
 StepVerifier.create(Flux.just("NEW", "PAID", "SHIPPED"), 0)
@@ -341,11 +341,11 @@ StepVerifier.create(Flux.just("NEW", "PAID", "SHIPPED"), 0)
     .verify(Duration.ofSeconds(2));
 ~~~
 
-`thenCancel()` chứng minh subscriber hủy luồng theo kịch bản; không đủ để kết luận mọi truy vấn CQL đang chạy tại replica đều dừng tức thời.
+`thenCancel()` proves the subscriber cancels the stream per scenario; it is not enough to conclude that every in-flight CQL query on replicas stops instantaneously.
 
-### 3.4. Kiểm thử toán tử timeout bằng thời gian ảo
+### 3.4. Testing Timeout Operators with Virtual Time
 
-Chờ thực tế nhiều giây làm test chậm và dễ không ổn định. Với **thời gian do Reactor scheduler điều khiển**, dùng `StepVerifier.withVirtualTime`:
+Waiting several real seconds makes tests slow and flaky. For **time controlled by Reactor schedulers**, use `StepVerifier.withVirtualTime`:
 
 ~~~java
 import java.time.Duration;
@@ -363,13 +363,13 @@ StepVerifier.withVirtualTime(
     .verify(Duration.ofSeconds(2));
 ~~~
 
-Đặt việc **tạo publisher bên trong lambda** truyền cho `withVirtualTime` để Reactor thay scheduler trước khi các toán tử sử dụng nó. `thenAwait` tiến thời gian ảo; không cần `Thread.sleep`.
+Place **publisher creation inside the lambda** passed to `withVirtualTime` so Reactor swaps the scheduler before operators capture it. `thenAwait` advances virtual time without `Thread.sleep`.
 
-**Giới hạn:** `withVirtualTime` chỉ điều khiển các toán tử dùng scheduler ảo của Reactor. Nó **không giả lập hoặc tăng tốc** timeout TCP, timeout server Cassandra, timeout của Java Driver, thao tác I/O thật hay `CompletableFuture.orTimeout(...)`. Nếu yêu cầu test phải kiểm tra `driver.request.timeout`, cần môi trường tích hợp có khả năng tạo độ trễ/lỗi thực sự hoặc điều khiển một abstraction riêng của ứng dụng.
+**Limitation:** `withVirtualTime` only controls operators using Reactor's virtual scheduler. It **does not simulate or speed up** TCP timeouts, Cassandra server timeouts, Java Driver timeouts, real I/O, or `CompletableFuture.orTimeout(...)`. If a test must verify `driver.request.timeout`, you need an integration environment capable of introducing real latency/errors or controlling a dedicated application abstraction.
 
-## 4. Kết nối CompletableFuture với Mono đúng cách
+## 4. Bridging `CompletableFuture` to `Mono` Properly
 
-Ứng dụng có thể nhận `CompletionStage` từ Java Driver hoặc một SDK khác rồi chuyển thành `Mono`. Để không phát lệnh CQL trước khi có subscriber, nên truyền **supplier** cho `Mono.fromCompletionStage(...)`:
+An application may receive a `CompletionStage` from the Java Driver or another SDK and adapt it to a `Mono`. To avoid firing CQL before a subscriber attaches, pass a **supplier** to `Mono.fromCompletionStage(...)`:
 
 ~~~java
 import java.util.UUID;
@@ -389,9 +389,9 @@ final class AsyncToReactiveOrderService {
 }
 ~~~
 
-`gateway.findState(id)` trong supplier được gọi khi có subscription. `Optional.empty()` trở thành `Mono.empty()`, còn exceptional completion trở thành `onError`. Mỗi lần subscription lại có thể phát sinh một yêu cầu mới; nếu kết quả cần được chia sẻ giữa các subscriber thì phải có thiết kế cache/memoization rõ ràng.
+`gateway.findState(id)` inside the supplier runs on subscription. `Optional.empty()` becomes `Mono.empty()`, and exceptional completion becomes `onError`. Each subscription can trigger a new request; if results should be shared across subscribers, add explicit caching/memoization.
 
-Ví dụ kiểm thử sự chuyển đổi, dùng một future được điều khiển trong test:
+Example testing the conversion using a test-controlled future:
 
 ~~~java
 import java.time.Duration;
@@ -412,18 +412,18 @@ StepVerifier.create(mono)
     .verify(Duration.ofSeconds(2));
 ~~~
 
-Đoạn trên chứng minh **tín hiệu Reactor** được phát khi future hoàn tất. Khi giả lập lỗi, thay `future.complete(...)` bằng `future.completeExceptionally(cause)` và xác minh `expectErrorMatches(...)`; không viết `onErrorResume(error -> Mono.empty())` nếu việc mất dữ liệu và lỗi hạ tầng có ý nghĩa khác nhau.
+This snippet proves **Reactor signals** are emitted once the future completes. When simulating errors, replace `future.complete(...)` with `future.completeExceptionally(cause)` and verify `expectErrorMatches(...)`; avoid `onErrorResume(error -> Mono.empty())` when missing data and infrastructure failure carry distinct meanings.
 
-## 5. Kiểm thử thời điểm subscribe, fallback và tác dụng phụ
+## 5. Testing Subscription Timing, Fallbacks, and Side Effects
 
-Chuỗi reactive là mô tả việc xử lý. Một phép gọi repository có thể được xây dựng ở thời điểm tạo `Mono`, nhưng việc đọc dữ liệu thường xảy ra lúc có subscriber. Với mã có tác dụng phụ, dùng `Mono.defer` để buộc **khởi tạo thao tác** tại subscription:
+A reactive chain is a processing blueprint. Calling a repository method may occur when building the `Mono`, whereas actual data reading typically happens upon subscription. For code with side effects, use `Mono.defer` to force **operation initialization** at subscription time:
 
 ~~~java
 Mono<String> deferred = Mono.defer(
     () -> repository.findById(id).map(OrderById::getState));
 ~~~
 
-Để kiểm tra chuỗi có subscribe vào publisher phụ hay không, có thể dùng `PublisherProbe` từ `reactor-test`:
+To check whether a chain subscribes to a secondary publisher, use `PublisherProbe` from `reactor-test`:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -443,13 +443,13 @@ fallback.assertWasRequested();
 fallback.assertWasNotCancelled();
 ~~~
 
-Trong ứng dụng Cassandra, fallback cần hợp đồng nghiệp vụ rõ ràng. `switchIfEmpty` thích hợp khi truy vấn **thành công nhưng không có hàng**, còn fallback sau `onErrorResume` phải quyết định rõ liệu dữ liệu cache cũ có được chấp nhận khi database bị lỗi hay không. Các test nên đảm bảo lỗi `ReadTimeout`, `Unavailable` hoặc `Overloaded` không bị âm thầm xem như “không có dữ liệu”.
+In Cassandra applications, fallbacks need an explicit business contract. `switchIfEmpty` fits when a query **succeeds with zero rows**, whereas fallbacks behind `onErrorResume` must explicitly decide whether stale cached data is acceptable during a database error. Tests should ensure `ReadTimeout`, `Unavailable`, or `Overloaded` are never silently treated as "no data."
 
-## 6. Kiểm thử tích hợp với Cassandra thật
+## 6. Integration Testing with Real Cassandra
 
-Mock `CqlSession` hoặc `ReactiveCassandraRepository` giúp kiểm tra logic chuyển đổi và lỗi **ở tầng ứng dụng**. Chúng không chứng minh rằng bảng tồn tại, câu CQL hợp lệ, trường ánh xạ đúng, partition key phân bố hợp lý hoặc consistency level hoạt động như mong muốn.
+Mocking `CqlSession` or `ReactiveCassandraRepository` tests conversion and error logic **at the application layer**. It does not prove the table exists, CQL is valid, fields map properly, partition keys distribute well, or consistency levels behave as expected.
 
-Với kiểm thử tích hợp, chạy Cassandra thử nghiệm độc lập, chẳng hạn container do **Testcontainers Cassandra** quản lý; cấu hình connection details cho Spring Boot/Spring Data, tạo keyspace và schema trước khi chạy. Ví dụ schema tối thiểu trong môi trường **một node**:
+For integration tests, run an isolated test Cassandra instance—such as a container managed by **Testcontainers Cassandra**—configure connection details for Spring Boot/Spring Data, and create the keyspace and schema before running. Example minimal schema in a **single-node** environment:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS training
@@ -464,7 +464,7 @@ CREATE TABLE IF NOT EXISTS training.orders_by_id (
 );
 ~~~
 
-Giả sử test Spring đã có `OrderRepository` nối tới keyspace `training` và bảng đã được tạo, có thể thực hiện:
+Assuming the Spring test already wires `OrderRepository` to keyspace `training` and the table has been created, you can write:
 
 ~~~java
 import java.time.Duration;
@@ -494,54 +494,54 @@ class OrderRepositoryIntegrationTest {
 }
 ~~~
 
-Đây là **phần thân kiểm thử tích hợp**, cần kèm cấu hình container/kết nối và khởi tạo schema trong dự án thực tế; nó không tự dựng Cassandra. `then(repository.findById(id))` giữ thứ tự ghi rồi đọc trong cùng một subscription. Trong môi trường nhiều replica, cần chú ý consistency level, khả năng đọc dữ liệu cũ và ảnh hưởng của lỗi mạng; thành công trên một node RF = 1 **không chứng minh** khả năng chịu lỗi hoặc quorum của RF = 3.
+This is the **body of an integration test**, requiring container/connection configuration and schema initialization in a real project; it does not start Cassandra on its own. `then(repository.findById(id))` preserves write-then-read ordering inside a single subscription. In multi-replica environments, watch consistency levels, stale-read possibilities, and network fault impacts; passing on a single RF = 1 node **does not prove** fault tolerance or quorum at RF = 3.
 
-### Các bất biến nên kiểm tra khi có truy vấn nhiều trang
+### Invariants to Verify for Multi-Page Queries
 
-Với bảng thiết kế theo partition key, ví dụ `orders_by_customer` có partition key `customer_id`, truy vấn nhiều hàng nên giới hạn đúng partition. Khi test paging, hãy tạo nhiều bản ghi hơn fetch size và xác minh:
+With query-driven partition tables—such as `orders_by_customer` keyed by `customer_id`—multi-row queries should scope to one partition. When testing paging, insert more rows than the fetch size and verify:
 
-1. **Không thiếu và không lặp hàng** trong lần duyệt trang đã hoàn tất, với dữ liệu thử nghiệm không bị thay đổi đồng thời.
-2. **Thứ tự hợp lệ** nếu bảng có clustering columns và truy vấn yêu cầu một thứ tự cụ thể; không giả định thứ tự toàn cục giữa nhiều partition.
-3. **Phân biệt kết thúc trang với kết thúc luồng**: một page có thể có ít hàng hơn fetch size; chỉ đánh giá hết dữ liệu dựa trên thông tin paging của driver hoặc terminal signal của `Flux`.
-4. **Lỗi giữa các trang** phát `onError`; không tự coi luồng đã hoàn tất bình thường hoặc nuốt các hàng chưa tải được.
-5. **Hủy sớm** không bị biến thành các tác dụng phụ nghiệp vụ không mong muốn; chỉ khẳng định mức hỗ trợ hủy thực tế mà driver cung cấp.
+1. **No missing or duplicate rows** across a completed page traversal on test data not concurrently mutated.
+2. **Valid ordering** when the table has clustering columns and the query requires a specific order; never assume global order across partitions.
+3. **Distinguish end-of-page from end-of-stream**: a page may have fewer rows than fetch size; determine stream completion only via driver paging info or `Flux` terminal signals.
+4. **Mid-stream page errors** emit `onError`; never treat the stream as normally completed or swallow unfetched rows.
+5. **Early cancellation** does not trigger unwanted business side effects; assert only the cancellation guarantees actually provided by the driver.
 
-Nếu cần kiểm chứng `LOCAL_QUORUM` khi replica mất kết nối, bắt buộc dùng cụm đa node với RF phù hợp, fault injection có kiểm soát và đo kết quả theo CL. Một container một node chỉ phù hợp với các phép kiểm tra schema, serialization, CQL, entity mapping và đường đọc/ghi cơ bản.
+If you need to verify `LOCAL_QUORUM` when a replica disconnects, you must use a multi-node cluster with matching RF, controlled fault injection, and CL-aware assertions. A single-node container fits only schema, serialization, CQL, entity mapping, and basic read/write checks.
 
-## 7. Ma trận kiểm thử thực tế
+## 7. Practical Test Matrix
 
-| Lớp test | Kịch bản | Kết quả cần khẳng định |
+| Test Layer | Scenario | What to Assert |
 | --- | --- | --- |
-| Unit / future | Future chưa hoàn tất | Gateway chưa trả kết quả trước khi phản hồi được hoàn tất. |
-| Unit / future | `completeExceptionally(...)` | Exception được chuyển tiếp, giữ nguyên nguyên nhân để phân loại. |
-| Unit / reactive | `Mono.just(entity)` | Đúng `onNext` rồi `onComplete`. |
-| Unit / reactive | `Mono.empty()` | Nhánh not found được kích hoạt, không nhầm với lỗi. |
-| Unit / reactive | `Mono.error(cause)` | `onError` được giữ lại; không trả kết quả rỗng. |
-| Unit / Flux | `request(1)` rồi `request(2)` | Thứ tự và lượng tín hiệu hợp lệ theo demand. |
-| Unit / scheduler | `timeout` với virtual time | Phát `TimeoutException` mà không chờ đồng hồ thật. |
-| Integration | Ghi rồi đọc theo primary key | CQL, schema, mapping và truy vấn theo khóa thực sự hoạt động. |
-| Integration | Nhiều trang, lỗi ở trang sau | Không thiếu/trùng dữ liệu trong điều kiện thử nghiệm; lỗi trang sau không bị che giấu. |
-| Cluster / fault injection | Replica lỗi, timeout hoặc quá tải | Quan sát timeout/consistency/retry theo đúng cơ chế của Cassandra thật. |
+| Unit / future | Incomplete future | Gateway does not emit a result before the reply completes. |
+| Unit / future | `completeExceptionally(...)` | Exception propagates with root cause preserved for classification. |
+| Unit / reactive | `Mono.just(entity)` | Emits `onNext` followed by `onComplete`. |
+| Unit / reactive | `Mono.empty()` | Not-found branch runs, not confused with error. |
+| Unit / reactive | `Mono.error(cause)` | `onError` is preserved; never converted into empty result. |
+| Unit / Flux | `request(1)` then `request(2)` | Signal ordering and counts match demand. |
+| Unit / scheduler | `timeout` with virtual time | Emits `TimeoutException` without waiting on wall-clock time. |
+| Integration | Write then read by primary key | CQL, schema, mapping, and key query genuinely work. |
+| Integration | Multiple pages, failure on later page | No missing/duplicate data under test setup; later-page errors are not masked. |
+| Cluster / fault injection | Replica failure, timeout, or overload | Observe timeouts/consistency/retries under real Cassandra mechanics. |
 
-### Lỗi thường gặp khi viết test
+### Common Pitfalls When Writing Tests
 
-- **Dùng `Thread.sleep(...)` để “chờ đủ lâu”**: khiến test phụ thuộc tốc độ máy và dễ flaky. Hãy điều khiển `CompletableFuture` hoặc dùng virtual time cho toán tử Reactor.
-- **`StepVerifier.create(...)` rồi không gọi `verify...()`**: kịch bản chỉ mới được mô tả, chưa thực thi xác minh.
-- **Chỉ gọi `expectNext(...)` mà không kiểm tra terminal signal**: có thể bỏ qua lỗi hoặc luồng treo về sau; xác minh `expectComplete()` hoặc `expectError(...)`.
-- **Nuốt `onError` để biến thành `Mono.empty()`**: khiến timeout đọc bị diễn giải thành đơn hàng không tồn tại.
-- **Dùng mock và gọi đó là kiểm thử CQL**: mock chỉ chứng minh các tín hiệu service giả lập, không xác minh giao thức hay thao tác Cassandra.
-- **Test `Flux.just(...)` và khẳng định Cassandra paging/backpressure chính xác**: publisher giả lập không chứng minh fetch size, prefetch hay số round-trip thực.
-- **Retry ghi sau `WriteTimeout` rồi khẳng định chỉ thực hiện một lần**: Cassandra có thể đã ghi dù client bị timeout; phải thiết kế idempotency và đối soát.
-- **Truy vấn không có partition key trong test hiệu năng**: có thể tạo kết quả sai lệch so với workload thật; tránh `ALLOW FILTERING` để bù cho mô hình dữ liệu không phù hợp.
+- **Using `Thread.sleep(...)` to "wait long enough"**: makes tests depend on machine speed and go flaky. Control `CompletableFuture` explicitly or use virtual time for Reactor operators.
+- **Calling `StepVerifier.create(...)` without `verify...()`**: the scenario is only declared, never actually executed or verified.
+- **Calling only `expectNext(...)` without checking terminal signals**: can miss trailing errors or hanging streams; verify `expectComplete()` or `expectError(...)`.
+- **Swallowing `onError` into `Mono.empty()`**: causes read timeouts to be misinterpreted as nonexistent orders.
+- **Calling mock tests "CQL tests"**: mocks only verify stubbed service signals, never Cassandra protocol or execution.
+- **Testing `Flux.just(...)` and claiming Cassandra paging/backpressure works**: a fake publisher proves nothing about fetch sizes, prefetching, or real round trips.
+- **Retrying writes after `WriteTimeout` and claiming "executed once"**: Cassandra may have committed the write despite client timeout; design idempotency and reconciliation.
+- **Querying without partition keys in performance tests**: produces results unrepresentative of real workloads; avoid `ALLOW FILTERING` to compensate for broken data models.
 
-## 8. Tổng kết
+## 8. Summary
 
-Kiểm thử bất đồng bộ với Spring Data Cassandra cần hiểu đúng **hai lớp ngữ nghĩa**. `CompletableFuture` mô tả trạng thái hoàn tất của một thao tác Java Driver; `StepVerifier` mô tả giao thức tín hiệu của `Mono`/`Flux`. Unit test nên tự điều khiển future và publisher để khẳng định thứ tự, dữ liệu, lỗi, timeout và hủy mà không phụ thuộc thời gian mạng. Integration test với Cassandra thật bổ sung bằng chứng về CQL, entity mapping, khóa phân vùng và paging. Khi test liên quan consistency, replica hoặc lỗi mạng, phải dựng cụm phù hợp và kiểm soát điều kiện gây lỗi.
+Asynchronous testing with Spring Data Cassandra requires understanding **two semantic layers**. `CompletableFuture` models completion state of a Java Driver operation; `StepVerifier` models the signal protocol of `Mono`/`Flux`. Unit tests should directly drive futures and publishers to assert ordering, payloads, errors, timeouts, and cancellation without relying on network timing. Integration tests with real Cassandra add evidence for CQL, entity mapping, partition keys, and paging. When tests involve consistency, replicas, or network failures, build an appropriate cluster and control fault conditions explicitly.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Cassandra — Reference Documentation](https://docs.spring.io/spring-data/cassandra/reference/).
-- [Project Reactor — Testing với StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html).
+- [Project Reactor — Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html).
 - [Project Reactor — reactor-test Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html).
 - [Apache Cassandra Java Driver — Asynchronous API](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/async/).
 - [Testcontainers — Cassandra Module](https://java.testcontainers.org/modules/databases/cassandra/).

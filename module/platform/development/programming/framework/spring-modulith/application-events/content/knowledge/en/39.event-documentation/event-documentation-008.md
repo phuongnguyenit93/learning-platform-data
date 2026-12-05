@@ -1,26 +1,26 @@
-# Ví dụ event
+# Event Example
 
-Application event giúp các module trong cùng một ứng dụng Spring Modulith thông báo cho nhau về một sự kiện nghiệp vụ đã xảy ra. Module phát chỉ công bố dữ liệu cần thiết qua event contract; module nhận đăng ký listener và xử lý theo trách nhiệm của mình. Cách giao tiếp này giảm phụ thuộc trực tiếp giữa các module và giúp mỗi module sở hữu dữ liệu, quy tắc nghiệp vụ riêng.
+Application events allow modules within the same Spring Modulith application to notify one another about a business event that has occurred. The emitting module publishes only the required data via an event contract; receiving modules register listeners and react according to their own responsibilities. This communication style reduces direct coupling between modules and lets each module own its own data and business rules.
 
-Bài viết xây dựng một ví dụ xuyên suốt: module `orders` tạo đơn hàng và phát `OrderPlaced`; module `inventory` nhận event sau khi transaction tạo đơn commit rồi giữ hàng. Ví dụ minh họa contract, publisher, listener, transaction, idempotency, kiểm thử và các điểm cần quan sát khi vận hành.
+This article builds an end-to-end example: the `orders` module creates an order and emits `OrderPlaced`; the `inventory` module receives the event after the order-creation transaction commits and reserves stock. The example illustrates the contract, publisher, listeners, transactions, idempotency, testing, and operational observability points.
 
-## 1. Bài toán và ranh giới module
+## 1. Problem statement and module boundaries
 
-Giả sử ứng dụng bán hàng có hai module:
+Suppose an e-commerce application has two modules:
 
-- **Orders:** quản lý đơn hàng, dòng hàng, giá và trạng thái đơn.
-- **Inventory:** quản lý tồn kho, reservation và quy tắc giữ hàng.
+- **Orders:** manages orders, order lines, pricing, and order status.
+- **Inventory:** manages stock, reservations, and stock-allocation rules.
 
-Khi khách đặt hàng, Orders cần thông báo cho Inventory để giữ số lượng tương ứng. Orders không nên truy cập repository hoặc bảng dữ liệu nội bộ của Inventory. Inventory cũng không cần biết cách Orders tạo entity hay tính tổng tiền.
+When a customer places an order, Orders must notify Inventory to reserve the corresponding quantities. Orders should not access Inventory's internal repositories or database tables. Likewise, Inventory does not need to know how Orders constructs entities or calculates totals.
 
-Luồng nghiệp vụ:
+Business flow:
 
-1. Orders xác thực yêu cầu và tạo đơn hàng ở trạng thái `PENDING_INVENTORY`.
-2. Orders lưu đơn hàng trong transaction và publish `OrderPlaced`.
-3. Transaction Orders commit.
-4. Listener của Inventory nhận event và yêu cầu giữ hàng trong transaction riêng.
-5. Inventory phát `InventoryReserved` hoặc `InventoryRejected` theo kết quả nghiệp vụ.
-6. Orders nhận kết quả và chuyển trạng thái đơn hàng phù hợp.
+1. Orders validates the request and creates the order in the `PENDING_INVENTORY` status.
+2. Orders persists the order within a transaction and publishes `OrderPlaced`.
+3. The Orders transaction commits.
+4. Inventory's listener receives the event and requests stock reservation in its own transaction.
+5. Inventory emits `InventoryReserved` or `InventoryRejected` based on the business outcome.
+6. Orders receives the outcome and transitions the order status accordingly.
 
 ```mermaid
 sequenceDiagram
@@ -33,17 +33,17 @@ sequenceDiagram
     O->>DB1: Save order (PENDING_INVENTORY)
     O->>O: Publish OrderPlaced
     O->>DB1: Commit
-    Note over O,I: Listener được kích hoạt sau commit
+    Note over O,I: Listener is triggered after commit
     O-->>I: OrderPlaced
     I->>DB2: Reserve stock in local transaction
     I-->>O: InventoryReserved / InventoryRejected
 ```
 
-Đơn hàng có thể ở trạng thái chờ trong một khoảng thời gian ngắn. Đây là trạng thái nghiệp vụ được thiết kế để biểu diễn eventual consistency giữa hai module.
+The order can remain in a pending state for a brief period. This is a business state explicitly designed to represent eventual consistency between the two modules.
 
-## 2. Thiết kế event contract
+## 2. Designing the event contract
 
-Event nên mô tả điều đã xảy ra, dùng dữ liệu bất biến và chỉ chứa thông tin cần thiết cho consumer. Ví dụ:
+An event should describe what happened, use immutable data, and include only the information consumers need. Example:
 
 ```java
 package com.example.orders.events;
@@ -72,26 +72,26 @@ public record OrderLineData(
 ) {}
 ```
 
-Các trường có mục đích cụ thể:
+Each field serves a clear purpose:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `eventId` | Định danh duy nhất của lần phát event; giữ nguyên khi retry hoặc replay |
-| `orderId` | Định danh đơn hàng trong module Orders |
-| `orderNumber` | Mã đơn có thể dùng trong log hoặc hỗ trợ vận hành |
-| `occurredAt` | Thời điểm sự kiện xảy ra theo UTC |
-| `lines` | Snapshot dòng hàng mà Inventory cần để giữ tồn |
-| `productId` | Định danh sản phẩm do Inventory quản lý |
-| `quantity` | Số lượng yêu cầu giữ |
-| `unitPrice` | Giá tại thời điểm đặt hàng nếu consumer cần cho nghiệp vụ của mình |
+| `eventId` | Unique identifier of the event emission; stays the same on retry or replay |
+| `orderId` | Order identifier in the Orders module |
+| `orderNumber` | Order code usable in logs or operational support |
+| `occurredAt` | Timestamp when the event occurred in UTC |
+| `lines` | Snapshot of line items Inventory needs to reserve stock |
+| `productId` | Product identifier managed by Inventory |
+| `quantity` | Quantity requested to reserve |
+| `unitPrice` | Price at order placement time if consumers need it for their business logic |
 
-Chỉ đưa `unitPrice` vào event nếu consumer thực sự cần. Inventory thường chỉ cần product ID và quantity; giữ payload nhỏ giúp giảm coupling và tránh công bố dữ liệu không cần thiết.
+Include `unitPrice` in the event only if consumers genuinely need it. Inventory typically needs only product ID and quantity; keeping payloads small reduces coupling and avoids exposing unnecessary data.
 
-Không đưa JPA entity, Hibernate proxy, repository, `EntityManager`, HTTP request hoặc `SecurityContext` vào event. Những object này gắn với runtime hoặc persistence lifecycle và có thể kéo theo dữ liệu không thuộc contract. Event là snapshot dữ liệu tại thời điểm nghiệp vụ xảy ra, không phải một tham chiếu tới object có thể tiếp tục thay đổi.
+Never place JPA entities, Hibernate proxies, repositories, `EntityManager`, HTTP requests, or `SecurityContext` inside an event. Those objects are tied to runtime or persistence lifecycles and can leak data outside the contract. An event is a data snapshot at the moment a business fact occurred, not a reference to an object that may continue mutating.
 
-## 3. Tạo event từ domain state
+## 3. Creating an event from domain state
 
-Có thể đặt factory method trong event hoặc mapper ở application layer. Ví dụ factory:
+A factory method can live on the event itself or in an application-layer mapper. Factory example:
 
 ```java
 public static OrderPlaced from(Order order, Instant occurredAt) {
@@ -113,11 +113,11 @@ public static OrderPlaced from(Order order, Instant occurredAt) {
 }
 ```
 
-Đây là phần thân factory minh họa; trong code thực tế, đặt method ở class phù hợp và dùng `Clock` được inject nếu cần kiểm soát thời gian trong test. Nếu event được ghi vào outbox hoặc publication store, event ID phải được tạo một lần và lưu cùng event. Không sinh ID mới mỗi lần dispatcher retry.
+This is an illustrative factory body; in real code, place the method in the appropriate class and inject a `Clock` if time needs to be controlled in tests. If the event is persisted in an outbox or publication store, the event ID must be generated once and saved with the event. Never generate a new ID on every dispatcher retry.
 
-## 4. Publish event trong application service
+## 4. Publishing the event in an application service
 
-Spring cung cấp `ApplicationEventPublisher` để publish application event. Module Orders gọi publisher sau khi hoàn thành thay đổi domain trong transaction:
+Spring provides `ApplicationEventPublisher` to publish application events. The Orders module invokes the publisher after completing domain changes inside a transaction:
 
 ```java
 package com.example.orders;
@@ -154,13 +154,13 @@ class OrderManagement {
 }
 ```
 
-Các kiểu `Order`, `OrderRepository`, `PlaceOrderCommand` và `Clock` đại diện cho thành phần của ứng dụng. Ví dụ nhấn mạnh transaction boundary: event được publish trong khi transaction tạo đơn còn hoạt động. Việc listener thực sự chạy ở thời điểm nào phụ thuộc loại listener.
+Types like `Order`, `OrderRepository`, `PlaceOrderCommand`, and `Clock` represent application components. The example highlights the transaction boundary: the event is published while the order-creation transaction is active. When the listener actually executes depends on the listener type.
 
-`publishEvent()` không tự ghi event vào broker và cũng không tự tạo transaction. Nó gửi event vào application event infrastructure trong cùng application context. Nếu không có listener phù hợp, event không tự động được lưu để xử lý sau này.
+`publishEvent()` does not write the event to a broker by itself nor create a transaction. It sends the event into the application event infrastructure within the same application context. If there is no matching listener, the event is not automatically stored for later processing.
 
-## 5. Xử lý sau commit bằng `@TransactionalEventListener`
+## 5. Processing after commit with `@TransactionalEventListener`
 
-Nếu listener chỉ được chạy khi transaction nguồn commit, có thể dùng `@TransactionalEventListener`. Phase mặc định là `AFTER_COMMIT`:
+If a listener should run only when the source transaction commits, `@TransactionalEventListener` can be used. The default phase is `AFTER_COMMIT`:
 
 ```java
 @Component
@@ -183,11 +183,11 @@ class InventoryOrderListener {
 }
 ```
 
-Khi transaction Orders rollback, listener `AFTER_COMMIT` không được gọi cho transaction đó. Khi commit thành công, listener mới thực hiện phần việc của Inventory.
+When the Orders transaction rolls back, the `AFTER_COMMIT` listener is not called for that transaction. Only upon successful commit does the listener execute Inventory's work.
 
-Listener sau commit không thể rollback transaction nguồn đã commit. Nếu việc giữ hàng thất bại, đơn hàng vẫn đã được tạo; hệ thống cần ghi nhận lỗi và xử lý theo retry hoặc phát kết quả nghiệp vụ phù hợp.
+A post-commit listener cannot roll back the already committed source transaction. If stock reservation fails, the order still exists; the system must record the failure and handle it via retries or by emitting an appropriate business outcome.
 
-Nếu listener ghi dữ liệu, hãy để service đích mở transaction riêng:
+If the listener writes data, let the target service open its own transaction:
 
 ```java
 @Service
@@ -199,18 +199,18 @@ class InventoryReservationService {
         UUID orderId,
         List<OrderLineData> lines
     ) {
-        // Kiểm tra idempotency, kiểm tra tồn và tạo reservation.
+        // Check idempotency, verify stock, and create reservation.
     }
 }
 ```
 
-Không dựa vào transaction đã kết thúc của Orders để ghi dữ liệu Inventory. Service Inventory sở hữu transaction và invariant của mình.
+Do not rely on Orders' finished transaction to write Inventory data. The Inventory service owns its own transactions and invariants.
 
-## 6. Dùng `@ApplicationModuleListener` trong Spring Modulith
+## 6. Using `@ApplicationModuleListener` in Spring Modulith
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để biểu diễn listener ở ranh giới module. Annotation này được thiết kế cho xử lý bất đồng bộ và transaction riêng theo semantics của Spring Modulith/Spring Framework tương ứng. Trong các phiên bản phổ biến, nó kết hợp async execution, transactional listener sau commit và propagation `REQUIRES_NEW`.
+Spring Modulith provides `@ApplicationModuleListener` to express a module-boundary listener. This annotation is designed for asynchronous execution and a separate transaction according to the corresponding Spring Modulith/Spring Framework semantics. In common versions, it combines async execution, a post-commit transactional listener, and `REQUIRES_NEW` propagation.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -233,15 +233,15 @@ class InventoryOrderListener {
 }
 ```
 
-Chọn một cách khai báo listener phù hợp với yêu cầu. Không đặt đồng thời `@TransactionalEventListener` và `@ApplicationModuleListener` lên cùng một method nếu chưa hiểu rõ meta-annotation và semantics của phiên bản đang dùng. Cần cấu hình executor, transaction manager và persistence implementation phù hợp.
+Choose one listener declaration approach suited to your requirements. Do not place both `@TransactionalEventListener` and `@ApplicationModuleListener` on the same method without understanding the meta-annotations and semantics of the version in use. Configure the executor, transaction manager, and persistence implementation appropriately.
 
-Với listener bất đồng bộ, caller không chờ xử lý xong và không nhận exception trực tiếp như lời gọi đồng bộ. Nếu cần độ tin cậy qua restart, hãy cấu hình Event Publication Registry persistence phù hợp và thiết kế listener idempotent.
+With an async listener, the caller does not wait for completion and does not receive exceptions directly as in a synchronous call. If reliability across restarts is required, configure persistent Event Publication Registry storage and design the listener to be idempotent.
 
-## 7. Giữ idempotency cho consumer
+## 7. Keeping the consumer idempotent
 
-Event có thể được giao lại sau retry, restart hoặc lỗi acknowledgement. Inventory cần tránh tạo hai reservation cho cùng một event. Có thể lưu event ID đã xử lý trong Inbox hoặc dùng unique business key phù hợp.
+Events can be redelivered after retries, restarts, or acknowledgment failures. Inventory must avoid creating two reservations for the same event. Processed event IDs can be persisted in an Inbox or guarded with an appropriate unique business key.
 
-Một interface repository minh họa:
+Illustrative repository interface:
 
 ```java
 public interface ProcessedEventRepository {
@@ -249,22 +249,22 @@ public interface ProcessedEventRepository {
 }
 ```
 
-`insertIfAbsent` cần được triển khai bằng unique constraint và thao tác database nguyên tử. Không chỉ dùng `existsByEventId()` rồi `save()` mà không có constraint, vì hai worker đồng thời có thể cùng vượt qua bước kiểm tra.
+`insertIfAbsent` must be implemented using a unique constraint and an atomic database operation. Do not rely solely on `existsByEventId()` followed by `save()` without a constraint, because two concurrent workers can both pass the check.
 
-Trong transaction Inventory:
+Inside the Inventory transaction:
 
-1. Thử insert `(consumerName, eventId)` vào Inbox.
-2. Nếu đã tồn tại, kết thúc như một duplicate đã xử lý.
-3. Nếu insert thành công, kiểm tra tồn kho và tạo reservation.
-4. Commit Inbox cùng reservation trong một transaction.
+1. Attempt to insert `(consumerName, eventId)` into the Inbox.
+2. If it already exists, exit as an already-processed duplicate.
+3. If the insert succeeds, verify stock and create the reservation.
+4. Commit both the Inbox entry and the reservation in the same transaction.
 
-Nếu reservation thất bại và transaction rollback, Inbox cũng rollback. Event có thể được thử lại. Nếu transaction đã commit nhưng message bị giao lại, Inbox ngăn tác động nghiệp vụ lặp.
+If reservation fails and the transaction rolls back, the Inbox entry rolls back as well, allowing the event to be retried. If the transaction committed yet the message is redelivered, the Inbox prevents duplicate business effects.
 
-Đối với hai event khác nhau có payload giống nhau, Inventory vẫn phải xử lý theo quy tắc nghiệp vụ. Không dùng hash payload làm định danh duy nhất của event.
+For two distinct events with identical payloads, Inventory must still process them according to business rules. Never use a payload hash as the unique identifier of an event.
 
-## 8. Phát event kết quả từ module Inventory
+## 8. Emitting outcome events from the Inventory module
 
-Sau khi giữ hàng, Inventory có thể phát một event kết quả. Ví dụ:
+After reserving stock, Inventory can emit an outcome event. Example:
 
 ```java
 public record InventoryReserved(
@@ -284,14 +284,14 @@ public record InventoryRejected(
 ) {}
 ```
 
-`sourceEventId` liên kết kết quả với `OrderPlaced` ban đầu. `eventId` của kết quả là ID riêng vì đây là một event mới. `reasonCode` nên là mã nghiệp vụ ổn định như `INSUFFICIENT_STOCK`, không phải exception message tùy ý.
+`sourceEventId` links the outcome back to the original `OrderPlaced`. The outcome's `eventId` is its own ID because this is a new event. `reasonCode` should be a stable business code such as `INSUFFICIENT_STOCK`, not an arbitrary exception message.
 
-Service Inventory có thể publish kết quả sau khi cập nhật trạng thái:
+The Inventory service can publish the outcome after updating state:
 
 ```java
 @Transactional
 public void reserve(UUID sourceEventId, UUID orderId, List<OrderLineData> lines) {
-    // Idempotency và kiểm tra tồn kho được thực hiện trong transaction.
+    // Idempotency and stock checks are performed within the transaction.
 
     Reservation reservation = inventory.reserve(orderId, lines);
     reservations.save(reservation);
@@ -306,11 +306,11 @@ public void reserve(UUID sourceEventId, UUID orderId, List<OrderLineData> lines)
 }
 ```
 
-Nếu cần listener nhận kết quả chỉ sau khi transaction Inventory commit, listener nhận `InventoryReserved` nên dùng `@TransactionalEventListener(AFTER_COMMIT)` hoặc `@ApplicationModuleListener` phù hợp. Với hệ thống yêu cầu publication bền vững, cần cấu hình registry/outbox để không mất event giữa commit và dispatch.
+If listeners must receive the outcome only after the Inventory transaction commits, listeners handling `InventoryReserved` should use `@TransactionalEventListener(AFTER_COMMIT)` or `@ApplicationModuleListener` as appropriate. For systems requiring durable publication, configure the registry/outbox so events are not lost between commit and dispatch.
 
-## 9. Orders nhận kết quả và cập nhật trạng thái
+## 9. Orders receiving outcomes and updating state
 
-Module Orders sở hữu trạng thái đơn hàng. Nó nhận event kết quả và chuyển trạng thái theo transition hợp lệ:
+The Orders module owns the order state. It receives outcome events and performs valid state transitions:
 
 ```java
 @Component
@@ -342,11 +342,11 @@ class InventoryResultListener {
 }
 ```
 
-Service `OrderResultService` cần kiểm tra trạng thái hiện tại và idempotency. Ví dụ, một đơn đã `CANCELLED` không nên chuyển ngược sang `READY_FOR_PAYMENT` chỉ vì event `InventoryReserved` đến muộn. Nếu event bị duplicate, trạng thái không được thay đổi hoặc tạo side effect lần nữa.
+`OrderResultService` must check the current state and idempotency. For instance, an order already in `CANCELLED` should not transition back to `READY_FOR_PAYMENT` just because a late `InventoryReserved` event arrives. If an event is duplicated, state must not be mutated or trigger side effects again.
 
-## 10. Sơ đồ trạng thái của đơn hàng
+## 10. Order state diagram
 
-Event-driven workflow cần thể hiện trạng thái trung gian:
+Event-driven workflows need to model intermediate states explicitly:
 
 ```mermaid
 stateDiagram-v2
@@ -358,11 +358,11 @@ stateDiagram-v2
     PENDING_INVENTORY --> CANCELLED: OrderCancelled
 ```
 
-Không giả định mọi event đến đúng thứ tự hoặc chỉ một lần. State transition cần từ chối event không hợp lệ, xử lý event stale theo policy và ghi nhận trường hợp cần đối soát.
+Never assume all events arrive in order or only once. State transitions must reject invalid events, handle stale events per policy, and flag cases requiring reconciliation.
 
-## 11. Kiểm thử event được phát
+## 11. Testing emitted events
 
-Spring Modulith cung cấp test support để kiểm tra event giữa các module. `@ApplicationModuleTest` dựng test context theo module; `Scenario` giúp kích hoạt hành động và chờ event bất đồng bộ mà không cần `Thread.sleep()`.
+Spring Modulith provides test support for verifying cross-module events. `@ApplicationModuleTest` boots a module-scoped test context; `Scenario` triggers actions and waits for async events without `Thread.sleep()`.
 
 ```java
 @ApplicationModuleTest
@@ -387,28 +387,28 @@ class OrdersEventTests {
 }
 ```
 
-Ví dụ minh họa Scenario API của Spring Modulith; kiểu command và cách tạo đơn cần khớp ứng dụng. Có thể bổ sung assertion cho event ID, timestamp, số dòng hàng và các field contract khác. `Scenario` hữu ích khi cần chờ event do listener bất đồng bộ phát ra.
+This example illustrates Spring Modulith's Scenario API; command types and order creation details should match the application. Assertions can be added for event ID, timestamp, line item count, and other contract fields. `Scenario` is useful when waiting for events emitted by async listeners.
 
-## 12. Kiểm thử transaction commit và rollback
+## 12. Testing transaction commit and rollback
 
-Vì event được publish trong transaction nhưng listener `AFTER_COMMIT` chỉ chạy sau commit, cần kiểm thử cả hai nhánh:
+Because events are published inside a transaction while `AFTER_COMMIT` listeners run only after commit, test both branches:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Transaction Orders commit | Inventory listener được kích hoạt |
-| Transaction Orders rollback | Listener sau commit không chạy |
-| Inventory xử lý thành công | Reservation và Inbox cùng commit |
-| Inventory xử lý thất bại | Reservation và Inbox cùng rollback nếu chưa hoàn tất |
-| Event kết quả được phát | Orders nhận sau commit Inventory |
-| Listener Orders lỗi | Publication failure được quan sát và có thể phục hồi theo cấu hình |
+| Orders transaction commits | Inventory listener is triggered |
+| Orders transaction rolls back | Post-commit listener does not run |
+| Inventory succeeds | Reservation and Inbox commit together |
+| Inventory fails | Reservation and Inbox roll back if incomplete |
+| Outcome event emitted | Orders receives it after Inventory commits |
+| Orders listener fails | Publication failure is observable and recoverable per configuration |
 
-Test rollback cần chủ động rollback transaction nguồn và xác minh không có reservation. Chú ý: test method có `@Transactional` mặc định rollback khi kết thúc có thể khiến listener `AFTER_COMMIT` không chạy. Khi kiểm tra nhánh commit, hãy commit transaction test một cách chủ động hoặc gọi use case trong transaction riêng.
+Rollback tests should explicitly roll back the source transaction and verify no reservation was created. Note: a test method annotated with `@Transactional` rolls back by default when finished, which can prevent `AFTER_COMMIT` listeners from running. When testing the commit branch, commit the test transaction explicitly or invoke the use case in its own transaction.
 
-## 13. Kiểm thử module boundary
+## 13. Testing module boundaries
 
-Event contract nên nằm trong API package mà module Orders công bố. Inventory chỉ phụ thuộc vào event contract đó, không import entity hoặc repository nội bộ của Orders.
+Event contracts should reside in an API package published by the Orders module. Inventory depends only on that event contract and never imports internal entities or repositories from Orders.
 
-Spring Modulith có thể kiểm tra cấu trúc module:
+Spring Modulith can verify module structure:
 
 ```java
 class ModularityTests {
@@ -420,84 +420,84 @@ class ModularityTests {
 }
 ```
 
-Test này xác minh dependency theo module structure được Spring Modulith nhận diện. Nó không thay thế kiểm thử semantics hoặc serialization của event. Nên kết hợp architecture test với unit/integration test cho contract.
+This test verifies dependencies against the module structure recognized by Spring Modulith. It does not replace testing event semantics or serialization. Combine architecture tests with unit and integration tests for contracts.
 
-## 14. Event Publication Registry và phục hồi
+## 14. Event Publication Registry and recovery
 
-Event Publication Registry theo dõi publication của application event tới listener được quản lý. Với persistence implementation phù hợp, registry ghi lại publication và trạng thái hoàn tất để ứng dụng nhận diện publication chưa xử lý xong.
+The Event Publication Registry tracks publications of application events to managed listeners. With an appropriate persistence implementation, the registry records publications and completion status so the application can identify unfinished publications.
 
-Trong ví dụ, cần kiểm tra:
+In this example, verify that:
 
-- `OrderPlaced` được ghi nhận cho listener Inventory theo cấu hình registry.
-- Listener thành công khiến publication được đánh dấu hoàn tất.
-- Listener thất bại không bị đánh dấu hoàn tất nhầm.
-- Publication incomplete có thể được phục hồi theo API được hỗ trợ.
-- Khi listener được gọi lại, Inbox ngăn reservation lặp.
+- `OrderPlaced` is recorded for the Inventory listener according to registry configuration.
+- Successful listener execution marks the publication completed.
+- Failed listener execution does not mistakenly mark the publication completed.
+- Incomplete publications can be recovered via supported APIs.
+- When a listener is invoked again, the Inbox prevents duplicate reservations.
 
-Registry không thay thế idempotency của consumer và không tự tạo transaction phân tán giữa Orders và Inventory. Nó theo dõi publication; mỗi listener vẫn thực hiện transaction cục bộ của module nhận.
+The registry does not replace consumer idempotency and does not create a distributed transaction between Orders and Inventory. It tracks publications; each listener still executes within the local transaction of the receiving module.
 
-Không cập nhật trực tiếp bảng nội bộ của registry để xử lý publication lỗi. Dùng API recovery/resubmission phù hợp với phiên bản Spring Modulith đang sử dụng.
+Never update the registry's internal tables directly to handle failed publications. Use the recovery/resubmission API appropriate for your Spring Modulith version.
 
-## 15. Khi nào cần Outbox hoặc externalization?
+## 15. When is an Outbox or externalization needed?
 
-Ví dụ trên dùng application event trong cùng ứng dụng. Nếu cần gửi event tới broker ngoài, cần thêm externalization adapter hoặc outbox tùy yêu cầu độ tin cậy.
+The example above uses application events within a single application. If events need to be sent to an external broker, add an externalization adapter or outbox depending on reliability requirements.
 
-Transactional outbox ghi event intent cùng transaction với thay đổi Orders. Dispatcher gửi event tới broker sau commit. Nếu process dừng sau commit, outbox vẫn giữ event để gửi lại. Nếu broker đã nhận nhưng confirm bị mất, dispatcher có thể gửi lại; consumer vẫn cần idempotency.
+A transactional outbox writes the event intent in the same transaction as Orders' changes. A dispatcher sends the event to the broker after commit. If the process stops after commit, the outbox retains the event for sending. If the broker received it yet confirmation was lost, the dispatcher may resend; consumers still need idempotency.
 
-Không nhầm Event Publication Registry với outbox:
+Do not confuse the Event Publication Registry with an outbox:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Application event | Giao tiếp trong application context |
-| Event Publication Registry | Theo dõi publication tới listener Spring Modulith |
-| Outbox | Lưu intent gửi event/message bền vững cùng transaction nghiệp vụ |
-| Broker | Vận chuyển message giữa các process/service |
+| Application event | Communication within the application context |
+| Event Publication Registry | Tracks publications to Spring Modulith listeners |
+| Outbox | Persists outbound event/message intent atomically with the business transaction |
+| Broker | Transports messages between processes/services |
 
-Chọn cơ chế theo topology thực tế. Không cần thêm broker nếu các module chỉ cần giao tiếp trong cùng modular monolith và yêu cầu vận hành được đáp ứng bởi application event cùng registry.
+Choose the mechanism based on actual topology. There is no need to add a broker if modules only communicate within the same modular monolith and operational requirements are met by application events and the registry.
 
-## 16. Logging và observability
+## 16. Logging and observability
 
-Log nên mang đủ định danh để truy vết một luồng:
+Logs should carry enough identifiers to trace a flow:
 
-- `eventId` của event hiện tại.
-- `sourceEventId` hoặc `causationId` để liên kết event nguồn.
-- `orderId` và `reservationId`.
-- Tên module/listener và kết quả xử lý.
-- `correlationId` nếu có.
-- Thời điểm event xảy ra và thời điểm listener hoàn tất.
+- `eventId` of the current event.
+- `sourceEventId` or `causationId` to link back to the source event.
+- `orderId` and `reservationId`.
+- Module/listener name and processing outcome.
+- `correlationId`, if present.
+- Timestamp when the event occurred and when the listener completed.
 
-Metric hữu ích gồm số event theo type, listener processing duration, số publication incomplete, số retry, duplicate count và thời gian từ `occurredAt` tới khi trạng thái đơn được cập nhật.
+Useful metrics include event counts by type, listener processing duration, incomplete publication counts, retry counts, duplicate counts, and elapsed time from `occurredAt` until order status updates.
 
-Không log toàn bộ payload nếu có dữ liệu cá nhân hoặc dữ liệu nhạy cảm. Không dùng `orderId` hay `eventId` làm metric label có cardinality cao; dùng log/trace cho định danh cụ thể và metric label cho event type, listener hoặc outcome có tập giá trị giới hạn.
+Never log full payloads if they contain personal or sensitive data. Never use `orderId` or `eventId` as high-cardinality metric labels; use logs/traces for specific identifiers and metric labels for bounded values like event type, listener, or outcome.
 
-## 17. Các lỗi thường gặp
+## 17. Common mistakes
 
-- **Publish trước khi lưu thay đổi:** listener có thể quan sát event cho transaction sau đó rollback.
-- **Dùng entity làm payload:** kéo theo lazy loading, vòng tham chiếu và coupling persistence.
-- **Coi publish là đã xử lý:** `publishEvent()` không chứng minh listener hoàn tất.
-- **Nuốt exception trong listener:** publication có thể bị coi là hoàn tất dù nghiệp vụ chưa xong.
-- **Không có idempotency:** retry hoặc redelivery tạo reservation lặp.
-- **Dùng transaction chung xuyên module tùy tiện:** làm mờ quyền sở hữu invariant.
-- **Không biểu diễn trạng thái chờ:** API báo đơn hoàn tất trước khi tồn kho được giữ.
-- **Dựa vào event async để trả kết quả đồng bộ:** caller không thể biết listener đã xong hay chưa.
-- **Không kiểm thử rollback:** event hoặc listener chạy sai phase mà không bị phát hiện.
-- **Không quan sát publication incomplete:** lỗi listener có thể tồn tại lâu mà không ai biết.
+- **Publishing before saving changes:** listeners may observe events for a transaction that later rolls back.
+- **Using entities as payloads:** brings along lazy loading, circular references, and persistence coupling.
+- **Treating publish as processed:** `publishEvent()` does not prove listeners finished.
+- **Swallowing exceptions in listeners:** publications may be treated as completed even though business work failed.
+- **Lacking idempotency:** retries or redeliveries create duplicate reservations.
+- **Arbitrarily sharing transactions across modules:** blurs ownership of invariants.
+- **Not modeling pending states:** APIs report an order as complete before stock is reserved.
+- **Relying on async events to return synchronous results:** callers cannot tell whether listeners finished.
+- **Skipping rollback tests:** events or listeners run in the wrong phase undetected.
+- **Not monitoring incomplete publications:** listener failures can linger unnoticed.
 
-## 18. Checklist triển khai một event
+## 18. Event implementation checklist
 
-- [ ] Event mô tả một sự kiện nghiệp vụ đã xảy ra.
-- [ ] Contract bất biến, nhỏ và không chứa entity/runtime object.
-- [ ] Có event ID ổn định, timestamp và business ID cần thiết.
-- [ ] Module phát sở hữu dữ liệu và invariant nguồn.
-- [ ] Event được publish trong transaction phù hợp.
-- [ ] Listener chạy đúng phase: đồng bộ, `AFTER_COMMIT` hoặc module listener bất đồng bộ.
-- [ ] Module nhận sở hữu transaction và invariant của mình.
-- [ ] Consumer idempotent với duplicate delivery.
-- [ ] Kết quả nghiệp vụ được biểu diễn bằng event riêng.
-- [ ] State machine xử lý event stale/duplicate đúng cách.
-- [ ] Module boundary được kiểm tra bằng architecture test.
-- [ ] Commit, rollback, async listener và publication recovery được kiểm thử.
-- [ ] Có log, metric và cảnh báo cho lỗi xử lý event.
-- [ ] Outbox/externalization được bổ sung khi cần giao tiếp qua process/broker.
+- [ ] The event describes a business fact that has occurred.
+- [ ] The contract is immutable, small, and contains no entities/runtime objects.
+- [ ] Includes a stable event ID, timestamp, and required business IDs.
+- [ ] The emitting module owns the source data and invariants.
+- [ ] The event is published inside the appropriate transaction.
+- [ ] The listener runs in the proper phase: synchronous, `AFTER_COMMIT`, or asynchronous module listener.
+- [ ] The receiving module owns its own transaction and invariants.
+- [ ] The consumer is idempotent under duplicate deliveries.
+- [ ] Business outcomes are represented as distinct events.
+- [ ] The state machine handles stale/duplicate events properly.
+- [ ] Module boundaries are verified with architecture tests.
+- [ ] Commit, rollback, async listeners, and publication recovery are tested.
+- [ ] Logs, metrics, and alerts exist for event processing failures.
+- [ ] Outbox/externalization is added when cross-process/broker communication is needed.
 
-Ví dụ `OrderPlaced` cho thấy cách một module công bố thay đổi nghiệp vụ và module khác phản ứng mà không truy cập dữ liệu nội bộ của nhau. Trong Spring Modulith, event contract rõ ràng, publish trong transaction, listener sau commit, transaction cục bộ và idempotency tạo nên một luồng giao tiếp dễ kiểm thử và phục hồi. Khi cần mở rộng ra broker, có thể bổ sung externalization hoặc outbox mà vẫn giữ nguyên semantics của event nghiệp vụ.
+The `OrderPlaced` example shows how one module publishes a business change and another module reacts without accessing each other's internal data. In Spring Modulith, clear event contracts, in-transaction publishing, post-commit listeners, local transactions, and idempotency create a communication flow that is easy to test and recover. When scaling out to a broker is needed, externalization or an outbox can be added while preserving the business event's semantics.

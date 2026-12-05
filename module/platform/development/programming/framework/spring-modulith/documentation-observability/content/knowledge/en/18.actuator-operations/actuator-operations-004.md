@@ -1,23 +1,23 @@
-# Giới hạn endpoint chỉ trong mạng quản trị
+# Restricting Endpoints to the Management Network Only
 
-## 1. Vì sao Actuator cần một mạng quản trị riêng?
+## 1. Why Does Actuator Need a Separate Management Network?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, các module như **order**, **payment** và **notification** có thể được theo dõi bằng health, metrics, module metadata và tracing. Spring Boot Actuator cung cấp endpoint để hệ thống vận hành đọc những thông tin đó. Một số endpoint còn tiết lộ cấu hình, bean, thread dump, log hoặc thông tin nội bộ của ứng dụng. Nếu các URL quản trị được công bố cùng đường truy cập công khai với API nghiệp vụ, người ngoài có thể thăm dò cấu trúc và trạng thái hệ thống.
+In a Spring Boot application using **Spring Modulith**, modules such as **order**, **payment**, and **notification** can be observed through health, metrics, module metadata, and tracing. Spring Boot Actuator provides endpoints for operations systems to read that information. Some endpoints also expose configuration, beans, thread dumps, logs, or internal application details. If management URLs are published on the same public access path as business APIs, outsiders can probe system structure and status.
 
-Bài thuộc chương **Actuator và vận hành** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học này hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Chủ đề trực tiếp ở đây là **giới hạn endpoint chỉ trong mạng quản trị**: tách cổng quản trị, bind đúng địa chỉ mạng, kiểm soát exposure, đặt security policy, giới hạn route ở hạ tầng và xác minh từ cả mạng được phép lẫn mạng bị cấm.
+This lesson belongs to the **Actuator and Operations** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This learning module guides you through using Spring Modulith to document application module boundaries and observe interactions in Spring Boot via module graphs, Actuator, event metrics, tracing, and context propagation. The direct topic here is **restricting endpoints to the management network only**: separating the management port, binding the right network address, controlling exposure, setting security policies, restricting infrastructure routes, and verifying from both allowed and denied networks.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt endpoint **được đăng ký**, **được expose**, **được phép truy cập** và **có thể tới được qua mạng**.
-2. Dùng `management.server.port` và `management.server.address` để tạo listener quản trị riêng.
-3. Chỉ expose các endpoint cần thiết và đặt access level phù hợp.
-4. Bảo vệ Actuator bằng Spring Security, firewall, security group, ingress và Kubernetes NetworkPolicy.
-5. Giữ các probe cần thiết cho orchestrator mà không mở rộng toàn bộ bề mặt quản trị.
-6. Kiểm thử đường truy cập từ mạng quản trị, mạng nghiệp vụ và mạng công khai.
+1. Distinguish between an endpoint being **registered**, **exposed**, **permitted for access**, and **network-reachable**.
+2. Use `management.server.port` and `management.server.address` to create a dedicated management listener.
+3. Expose only required endpoints and set appropriate access levels.
+4. Protect Actuator using Spring Security, firewalls, security groups, ingress, and Kubernetes NetworkPolicy.
+5. Keep required orchestrator probes working without widening the entire management surface.
+6. Test access paths from the management network, business network, and public network.
 
-## 2. Bốn lớp bảo vệ cần phối hợp
+## 2. Four Defense Layers to Coordinate
 
-Một endpoint chỉ thực sự nằm trong mạng quản trị khi cấu hình ứng dụng và hạ tầng cùng giới hạn được đường truy cập. Chỉ đổi port hoặc chỉ thêm Spring Security chưa đủ nếu ingress vẫn chuyển tiếp request từ Internet.
+An endpoint is truly confined to the management network only when application configuration and infrastructure jointly restrict access paths. Changing the port alone or adding Spring Security alone is insufficient if ingress still forwards requests from the Internet.
 
 ~~~mermaid
 flowchart TD
@@ -30,18 +30,18 @@ flowchart TD
     Public["Public Internet / user network"] -.->|Denied by firewall / policy| Bind
 ~~~
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế |
+| Layer | Question to Answer | Mechanism |
 | --- | --- | --- |
-| **Network reachability** | Ai có thể mở kết nối TCP đến cổng quản trị? | Private subnet, firewall, security group, NetworkPolicy, bind address. |
-| **HTTP exposure** | Endpoint ID nào có URL HTTP? | `management.endpoints.web.exposure.include/exclude`. |
-| **Endpoint access** | Client được đọc hay thay đổi dữ liệu? | `management.endpoints.access.default`, `management.endpoint.<id>.access`. |
-| **Identity and authorization** | Ai được phép gọi endpoint? | Spring Security, OAuth2 Resource Server, mTLS hoặc cơ chế nội bộ. |
+| **Network reachability** | Who can open a TCP connection to the management port? | Private subnet, firewall, security group, NetworkPolicy, bind address. |
+| **HTTP exposure** | Which endpoint IDs have HTTP URLs? | `management.endpoints.web.exposure.include/exclude`. |
+| **Endpoint access** | Can the client read or mutate data? | `management.endpoints.access.default`, `management.endpoint.<id>.access`. |
+| **Identity and authorization** | Who is allowed to call the endpoint? | Spring Security, OAuth2 Resource Server, mTLS, or internal mechanisms. |
 
-**Nguyên tắc:** dùng nhiều lớp độc lập. Firewall giảm số client có thể tới listener; exposure giảm số endpoint có URL; access giảm thao tác được phép; authentication/authorization xác định danh tính và quyền. Nếu một lớp cấu hình sai, các lớp còn lại vẫn giúp thu hẹp rủi ro.
+**Principle:** use multiple independent layers. Firewalls reduce which clients can reach the listener; exposure reduces which endpoints have URLs; access limits permitted operations; authentication/authorization verifies identity and permissions. If one layer is misconfigured, remaining layers still limit exposure.
 
-## 3. Tách management port khỏi cổng nghiệp vụ
+## 3. Separating the Management Port from the Business Port
 
-Mặc định, Actuator HTTP thường dùng chung cổng với server ứng dụng. Đặt `management.server.port` để tạo cổng quản trị riêng:
+By default, Actuator HTTP often shares the same port as the application server. Set `management.server.port` to create a dedicated management port:
 
 ~~~yaml
 server:
@@ -57,13 +57,13 @@ management:
         include: health,info,metrics,prometheus,modulith
 ~~~
 
-Với cấu hình trên:
+With this configuration:
 
-- API nghiệp vụ lắng nghe ở cổng **8080**.
-- Actuator HTTP lắng nghe ở cổng **9090**.
-- Đường dẫn mặc định của Actuator là `/actuator/{endpointId}`, trừ khi đã đổi base path hoặc path mapping.
+- Business APIs listen on port **8080**.
+- Actuator HTTP listens on port **9090**.
+- The default Actuator path is `/actuator/{endpointId}`, unless base path or path mapping has been changed.
 
-Ví dụ địa chỉ:
+Example addresses:
 
 ~~~text
 http://application-host:8080/api/orders
@@ -72,13 +72,13 @@ http://management-host:9090/actuator/metrics
 http://management-host:9090/actuator/modulith
 ~~~
 
-**Cổng riêng không đồng nghĩa mạng riêng.** Nếu cả hai cổng đều bind trên `0.0.0.0` và firewall cho phép Internet truy cập 9090, endpoint quản trị vẫn công khai. Cần kết hợp bind address và chính sách mạng ở lớp hạ tầng.
+**A separate port does not equal a private network.** If both ports bind on `0.0.0.0` and the firewall allows Internet access to 9090, management endpoints remain public. Combine bind addresses with infrastructure-level network policies.
 
-Nếu ứng dụng không cần bất kỳ HTTP management endpoint nào, có thể tắt listener HTTP bằng `management.server.port: -1`. Đây là lựa chọn phù hợp khi chỉ dùng JMX hoặc một kênh quản trị khác; hãy xác nhận monitoring agent không còn phụ thuộc HTTP Actuator trước khi tắt.
+If the application needs no HTTP management endpoints at all, disable the HTTP listener with `management.server.port: -1`. This suits setups using only JMX or another management channel; confirm monitoring agents no longer rely on HTTP Actuator before disabling it.
 
-### 3.1. Chỉ bind trên loopback khi chỉ quản trị tại cùng máy
+### 3.1. Bind Only on Loopback for Local-Host Management
 
-Nếu ứng dụng chạy trực tiếp trên một máy và chỉ tiến trình cục bộ cần đọc Actuator:
+If the application runs directly on a machine and only local processes need to read Actuator:
 
 ~~~yaml
 management:
@@ -87,11 +87,11 @@ management:
     address: 127.0.0.1
 ~~~
 
-Lúc này management listener chỉ nhận kết nối trên loopback của máy đó. Một máy khác không thể gọi qua địa chỉ mạng LAN của host. Có thể dùng SSH tunnel hoặc một agent quản trị cục bộ để truy cập.
+The management listener now accepts connections only on that host's loopback interface. Another machine cannot call it via the host's LAN IP. You can use an SSH tunnel or a local management agent for access.
 
-### 3.2. Bind trên interface nội bộ
+### 3.2. Binding on an Internal Interface
 
-Nếu máy chủ có interface dành riêng cho quản trị, có thể bind vào địa chỉ private cụ thể:
+If the host has an interface dedicated to management, bind to that specific private address:
 
 ~~~yaml
 management:
@@ -100,13 +100,13 @@ management:
     address: 10.20.5.12
 ~~~
 
-Địa chỉ `10.20.5.12` chỉ là ví dụ; nó phải thực sự được gán cho interface của host/container tại thời điểm server khởi động. Nếu địa chỉ không tồn tại hoặc không thể bind, ứng dụng có thể không khởi động được.
+`10.20.5.12` is only an example; it must actually be assigned to the host/container interface when the server starts. If the address does not exist or cannot be bound, the application may fail to start.
 
-**Điều kiện quan trọng:** Spring Boot chỉ cho phép bind management server vào địa chỉ khác server address khi management port khác server port. Nếu dùng chung port, không thể tạo một listener độc lập chỉ trên interface nội bộ bằng `management.server.address`.
+**Important condition:** Spring Boot only allows binding the management server to a different address from the server address when the management port differs from the server port. When sharing the same port, you cannot create an independent listener solely on an internal interface using `management.server.address`.
 
-### 3.3. Cổng quản trị có SSL riêng
+### 3.3. Dedicated SSL on the Management Port
 
-Management server có thể có cấu hình SSL riêng khi dùng management port riêng:
+The management server can have its own SSL configuration when using a separate management port:
 
 ~~~yaml
 server:
@@ -120,11 +120,11 @@ management:
       enabled: true
 ~~~
 
-Đây là ví dụ minh họa hai listener có SSL. Cấu hình key store/certificate và private key bằng secret manager hoặc mounted secret; không ghi secret trực tiếp vào repository. SSL bảo vệ nội dung và danh tính đầu cuối, nhưng **không thay thế network isolation**.
+This illustrates two SSL-enabled listeners. Configure keystores/certificates and private keys via a secret manager or mounted secrets; never store secrets directly in the repository. SSL protects payload confidentiality and endpoint identity, but **does not replace network isolation**.
 
-## 4. Chỉ expose endpoint cần thiết
+## 4. Expose Only Needed Endpoints
 
-Spring Boot mặc định chỉ expose `health` qua HTTP và JMX. Khi bật thêm endpoint, cần dùng allowlist nhỏ theo nhu cầu vận hành:
+Spring Boot exposes only `health` over HTTP and JMX by default. When enabling more endpoints, use a minimal allowlist tailored to operational needs:
 
 ~~~yaml
 management:
@@ -135,25 +135,25 @@ management:
         exclude: shutdown,env,configprops,beans,heapdump,threaddump
 ~~~
 
-Trong YAML, `include` và `exclude` nhận endpoint IDs, không phải URL path. `exclude` có ưu tiên cao hơn `include`. Không dùng `include: "*"` chỉ để tiện kiểm tra; nếu cần một endpoint mới, thêm đúng ID và đánh giá dữ liệu nó công bố.
+In YAML, `include` and `exclude` accept endpoint IDs, not URL paths. `exclude` takes precedence over `include`. Do not use `include: "*"` just for quick testing; when a new endpoint is needed, add its exact ID and evaluate the data it exposes.
 
-### 4.1. Endpoint nào nên xem xét?
+### 4.1. Which Endpoints to Consider?
 
-| Endpoint | Mục đích | Gợi ý phạm vi |
+| Endpoint | Purpose | Scope Recommendation |
 | --- | --- | --- |
-| `health` | Trạng thái ứng dụng và health contributors. | Có thể cần cho orchestrator; giới hạn chi tiết và route. |
-| `info` | Thông tin ứng dụng do cấu hình cung cấp. | Chỉ expose nếu không tiết lộ dữ liệu nhạy cảm. |
-| `metrics` | Đọc meter và đo lường. | Chỉ mạng monitoring/admin. |
-| `prometheus` | Scrape metrics cho Prometheus. | Chỉ Prometheus hoặc monitoring subnet. |
-| `modulith` | Metadata application module và quan hệ phụ thuộc. | Chỉ mạng quản trị/kiến trúc. |
-| `env`, `configprops` | Thông tin cấu hình và environment. | Tránh expose từ xa nếu không có nhu cầu đã được kiểm soát. |
-| `beans`, `conditions` | Cấu trúc bean và auto-configuration. | Dùng trong chẩn đoán nội bộ, không expose công khai. |
-| `heapdump`, `threaddump` | Dữ liệu chẩn đoán runtime có thể lớn hoặc nhạy cảm. | Hạn chế đặc biệt; chỉ bật trong quy trình sự cố. |
-| `loggers`, `shutdown` | Thay đổi logging hoặc dừng ứng dụng. | Tránh mở rộng quyền; yêu cầu authorization nghiêm ngặt nếu bật. |
+| `health` | Application status and health contributors. | May be needed by orchestrators; restrict details and routes. |
+| `info` | Application metadata provided by configuration. | Expose only if it reveals no sensitive data. |
+| `metrics` | Read meters and measurements. | Monitoring/admin network only. |
+| `prometheus` | Scrape metrics for Prometheus. | Prometheus or monitoring subnet only. |
+| `modulith` | Application module metadata and dependency relationships. | Management/architecture network only. |
+| `env`, `configprops` | Configuration and environment details. | Avoid remote exposure without strictly controlled need. |
+| `beans`, `conditions` | Bean structure and auto-configuration. | For internal diagnostics; never expose publicly. |
+| `heapdump`, `threaddump` | Runtime diagnostic data that can be large or sensitive. | Strictly restricted; enable only under incident procedures. |
+| `loggers`, `shutdown` | Alter logging or stop the application. | Avoid broad permissions; require strict authorization if enabled. |
 
-### 4.2. Đặt access level tường minh
+### 4.2. Set Explicit Access Levels
 
-Ở các phiên bản Spring Boot hỗ trợ endpoint access properties, có thể mặc định từ chối và chỉ mở read-only cho endpoint cần thiết:
+On Spring Boot versions supporting endpoint access properties, you can deny by default and open read-only access only for needed endpoints:
 
 ~~~yaml
 management:
@@ -173,17 +173,17 @@ management:
       access: read-only
 ~~~
 
-Endpoint phải vừa **được expose** qua HTTP vừa **được cho phép access** thì mới khả dụng. Access level không tự tạo authentication, cũng không thay firewall. Với Spring Boot 3.x cũ hơn hoặc các bản chưa hỗ trợ property này, cần kiểm tra đúng reference của version; dùng exposure và Spring Security để kiểm soát thay vì copy cấu hình không tương thích.
+An endpoint must be both **exposed** over HTTP and **permitted access** to be usable. Access levels do not create authentication or replace a firewall. For older Spring Boot 3.x or versions lacking these properties, consult the reference for your exact version; rely on exposure and Spring Security rather than copying incompatible properties.
 
-## 5. Bảo vệ bằng Spring Security
+## 5. Protecting with Spring Security
 
-Nếu Actuator nằm trên mạng quản trị, vẫn nên yêu cầu danh tính hợp lệ. Ví dụ dưới đây dành cho ứng dụng Spring MVC/Spring Security servlet và giả định management endpoint được expose trên management listener.
+Even when Actuator resides on the management network, require a valid identity. The example below targets a Spring MVC/Spring Security servlet application and assumes management endpoints are exposed on the management listener.
 
-Ứng dụng cần dependency Spring Security phù hợp, chẳng hạn `spring-boot-starter-security`. Ví dụ dùng HTTP Basic chỉ để minh họa; trong môi trường thật, hãy cấp role cho monitoring service account và operator theo danh tính riêng.
+The application needs the appropriate Spring Security dependency, such as `spring-boot-starter-security`. The example uses HTTP Basic for illustration; in real environments, assign roles to monitoring service accounts and operators with distinct identities.
 
-### 5.1. Dùng EndpointRequest thay vì hardcode path
+### 5.1. Use `EndpointRequest` Instead of Hard-Coding Paths
 
-`EndpointRequest` tạo matcher dựa trên các endpoint Actuator và base path được cấu hình. Điều này tránh bỏ sót endpoint khi đổi `management.endpoints.web.base-path`:
+`EndpointRequest` builds matchers from Actuator endpoints and the configured base path. This avoids missing endpoints if `management.endpoints.web.base-path` changes:
 
 ~~~java
 package com.example.shop.security;
@@ -223,21 +223,21 @@ class SecurityConfiguration {
 }
 ~~~
 
-Chain đầu tiên chỉ match Actuator endpoint và yêu cầu role `OPS`; chain thứ hai xử lý phần còn lại của ứng dụng. Thứ tự chain rất quan trọng: nếu một chain tổng quát bắt request trước, matcher cho Actuator có thể không được áp dụng như dự kiến.
+The first chain matches only Actuator endpoints and requires the `OPS` role; the second chain handles the rest of the application. Chain order is critical: if a general chain catches requests first, the Actuator matcher may not take effect as expected.
 
-Rule health được cho phép không cần đăng nhập để kubelet có thể gọi readiness/liveness probe; chỉ dùng cách này khi response health đã được giới hạn chi tiết, ví dụ `management.endpoint.health.show-details: never`, và cổng quản trị không thể truy cập từ mạng công khai. Nếu chính sách yêu cầu mọi request phải xác thực, cần chọn cơ chế probe phù hợp thay vì để probe thất bại.
+The `health` rule permits unauthenticated calls so kubelet can invoke readiness/liveness probes; only use this when the health response hides details (e.g., `management.endpoint.health.show-details: never`) and the management port is unreachable from public networks. If policy requires every request to authenticate, choose an appropriate probe mechanism instead of letting probes fail.
 
-Ví dụ dùng HTTP Basic để minh họa cơ chế authorization. Cần cấu hình danh tính có role `OPS`; user mặc định do Spring Boot tạo không tự có role này. Production nên tích hợp danh tính từ hệ thống phù hợp (ví dụ OAuth2 Resource Server, SSO hoặc mTLS ở proxy), quản lý secret an toàn và dùng HTTPS. Nếu dùng WebFlux, cần cấu hình `SecurityWebFilterChain` và `ServerWebExchangeMatcher` tương ứng; không copy servlet `SecurityFilterChain` vào reactive application.
+The example uses HTTP Basic to illustrate authorization. Configure an identity with the `OPS` role; the default user generated by Spring Boot does not have this role automatically. Production should integrate identities from an appropriate system (such as OAuth2 Resource Server, SSO, or mTLS at a proxy), manage secrets safely, and use HTTPS. With WebFlux, configure `SecurityWebFilterChain` and `ServerWebExchangeMatcher` accordingly; do not copy servlet `SecurityFilterChain` into a reactive application.
 
-### 5.2. Nếu có custom SecurityFilterChain, hãy quản lý toàn bộ rule
+### 5.2. With a Custom `SecurityFilterChain`, Manage All Rules
 
-Khi Spring Security có trên classpath mà ứng dụng chưa khai báo `SecurityFilterChain`, Spring Boot có thể auto-configure quy tắc bảo vệ Actuator. Khi tự khai báo một `SecurityFilterChain`, cấu hình bảo mật mặc định của Boot sẽ nhường quyền kiểm soát; bạn phải định nghĩa đầy đủ rule cho cả Actuator và API nghiệp vụ.
+When Spring Security is on the classpath and the application has not declared a `SecurityFilterChain`, Spring Boot can auto-configure Actuator protection rules. Once you declare a `SecurityFilterChain` yourself, Boot's default security configuration yields control; you must define complete rules for both Actuator and business APIs.
 
-Không tạo chain `permitAll()` cho toàn bộ Actuator chỉ vì cổng quản trị nằm trong subnet nội bộ. Mạng nội bộ có thể bị xâm nhập, bị cấu hình sai hoặc được dùng chung bởi workload không đáng tin cậy.
+Do not create a `permitAll()` chain for all of Actuator simply because the management port is in an internal subnet. Internal networks can be compromised, misconfigured, or shared with untrusted workloads.
 
-### 5.3. Tách role theo endpoint khi cần
+### 5.3. Separate Roles per Endpoint When Needed
 
-Nếu monitoring agent chỉ cần scrape Prometheus còn operator cần đọc Modulith metadata, có thể tạo policy chi tiết hơn:
+If a monitoring agent only needs to scrape Prometheus while operators need Modulith metadata, you can create a finer-grained policy:
 
 ~~~java
 @Bean
@@ -256,39 +256,39 @@ SecurityFilterChain actuatorSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là ví dụ chính sách theo endpoint, không phải cấu hình hoàn chỉnh cho mọi hệ thống. Hãy kết hợp chain còn lại cho API nghiệp vụ như mục trước, xác định cách cấp role cho service account và kiểm thử cả request thiếu danh tính lẫn sai role.
+This is an example per-endpoint policy, not a complete configuration for every system. Combine it with the chain for business APIs as shown above, define how roles are issued to service accounts, and test both unauthenticated requests and wrong roles.
 
-Đoạn này là **phương án thay thế method `actuatorSecurity` ở mục 5.1**, không khai báo thêm một chain trùng matcher và cùng thứ tự. Nếu muốn Prometheus scrape không dùng HTTP Basic, chỉ cho phép `prometheus` từ network/service account monitoring theo chính sách đã chọn; đừng vô tình cho phép mọi endpoint.
+This snippet is an **alternative to the `actuatorSecurity` method in section 5.1**; do not declare another chain with the same matcher and order. If Prometheus scraping cannot use HTTP Basic, allow `prometheus` only from the designated monitoring network/service account per policy; never accidentally allow all endpoints.
 
-## 6. Network firewall và routing
+## 6. Network Firewalls and Routing
 
-Bind address giới hạn interface mà process lắng nghe. Firewall hoặc network policy giới hạn nguồn được phép kết nối tới interface đó. Cần cấu hình cả hai.
+The bind address restricts which interface a process listens on. Firewalls or network policies restrict which sources may connect to that interface. Both must be configured.
 
-### 6.1. Máy chủ hoặc private cloud
+### 6.1. Hosts or Private Cloud
 
-Ví dụ policy logic:
+Example logical policy:
 
-| Nguồn | Đích | Cổng | Kết quả |
+| Source | Destination | Port | Action |
 | --- | --- | ---: | --- |
 | Monitoring subnet `10.20.0.0/16` | Management IP `10.20.5.12` | TCP 9090 | Allow |
 | Bastion subnet `10.30.4.0/24` | Management IP `10.20.5.12` | TCP 9090 | Allow |
 | Public Internet | Management IP `10.20.5.12` | TCP 9090 | Deny |
 | User subnet | Management IP `10.20.5.12` | TCP 9090 | Deny |
-| User subnet | Application IP | TCP 8080/8443 | Theo chính sách API nghiệp vụ |
+| User subnet | Application IP | TCP 8080/8443 | Per business API policy |
 
-Đây là mô hình minh họa; chọn CIDR theo mạng thực tế và nguyên tắc least privilege. Không chỉ chặn inbound ở host: kiểm tra cả cloud security group, load balancer, NAT, route table và firewall ở subnet.
+This is an illustrative model; choose CIDRs according to your real network and least-privilege principles. Do not block inbound traffic only on the host: also check cloud security groups, load balancers, NAT, route tables, and subnet firewalls.
 
-### 6.2. Không đưa management port vào public load balancer
+### 6.2. Do Not Put the Management Port on a Public Load Balancer
 
-Nếu load balancer public chỉ cần chuyển API nghiệp vụ, chỉ khai báo listener/rule đến cổng ứng dụng. Không tạo rule path `/actuator/**` hoặc listener thứ hai đến management port. Kiểm tra cả ingress controller, API gateway, service mesh và reverse proxy; một route vô tình wildcard có thể làm endpoint quản trị xuất hiện trên hostname công khai.
+If a public load balancer only needs to forward business APIs, declare listeners/rules pointing exclusively to the application port. Do not add a `/actuator/**` path rule or a second listener pointing to the management port. Check ingress controllers, API gateways, service meshes, and reverse proxies; an accidental wildcard route can expose management endpoints on a public hostname.
 
-Nếu cần scrape metrics từ bên ngoài cluster, dùng monitoring gateway/private connectivity/VPN có kiểm soát, hoặc một Collector/agent trong cùng mạng quản trị. Tránh publish cổng quản trị ra Internet chỉ vì Prometheus ở một network khác.
+If metrics must be scraped from outside the cluster, use a controlled monitoring gateway, private connectivity/VPN, or a Collector/agent inside the same management network. Avoid publishing the management port to the Internet merely because Prometheus lives in another network.
 
-## 7. Docker: cổng quản trị không publish ra host công khai
+## 7. Docker: Do Not Publish the Management Port to the Public Host
 
-Ứng dụng trong container thường cần bind management listener vào interface có thể nhận request từ mạng container. Nếu bind `127.0.0.1` bên trong container, một Prometheus/agent ở container khác không thể kết nối qua container IP.
+Containerized applications typically need the management listener bound to an interface reachable from container networks. Binding `127.0.0.1` inside a container prevents Prometheus or an agent in another container from connecting via the container IP.
 
-Ví dụ cấu hình app trong Docker:
+Example app configuration in Docker:
 
 ~~~yaml
 server:
@@ -303,7 +303,7 @@ management:
         include: health,metrics,prometheus,modulith
 ~~~
 
-Chỉ bind `0.0.0.0` trong container không có nghĩa phải publish port ra host. Ví dụ Docker Compose có thể chỉ công bố cổng ứng dụng:
+Binding `0.0.0.0` inside the container does not require publishing the port to the host. For example, Docker Compose can publish only the application port:
 
 ~~~yaml
 services:
@@ -328,19 +328,19 @@ networks:
     internal: true
 ~~~
 
-Trong ví dụ này, `expose` chỉ mô tả cổng nội bộ cho network; nó không publish cổng 9090 ra host như `ports`. Network `internal` giúp giới hạn kết nối bên ngoài theo khả năng của Docker network. Với môi trường thực, cần kiểm tra các network khác mà container `shop` tham gia; một network thứ hai có route ra ngoài vẫn có thể làm management port reachable từ workload cùng network.
+In this example, `expose` only documents the internal port for the network; it does not publish port 9090 to the host like `ports`. An `internal` network helps limit external connectivity within Docker network capabilities. In real environments, inspect every network attached to the `shop` container; a second network with external routing can still make the management port reachable to workloads on that network.
 
-## 8. Kubernetes: Service riêng và NetworkPolicy
+## 8. Kubernetes: Separate Service and NetworkPolicy
 
-Trong Kubernetes, một cách triển khai rõ ràng là:
+In Kubernetes, a clean deployment pattern is:
 
-- Pod mở application port và management port.
-- Service public/internal cho API nghiệp vụ chỉ target application port.
-- Service quản trị kiểu **ClusterIP** chỉ target management port.
-- Không tạo Ingress public cho Service quản trị.
-- NetworkPolicy chỉ cho phép monitoring namespace/pod và bastion workload cần thiết truy cập management port.
+- The Pod exposes both the application port and management port.
+- The public/internal Service for business APIs targets only the application port.
+- A **ClusterIP** management Service targets only the management port.
+- No public Ingress is created for the management Service.
+- A NetworkPolicy permits only required monitoring namespaces/pods and bastion workloads to access the management port.
 
-### 8.1. Deployment và Service
+### 8.1. Deployment and Services
 
 ~~~yaml
 apiVersion: apps/v1
@@ -404,9 +404,9 @@ spec:
   type: ClusterIP
 ~~~
 
-Hai Service ở đây đều là `ClusterIP`; API nghiệp vụ có thể được expose qua Ingress/Gateway riêng theo yêu cầu. Service quản trị không được gắn với public ingress. Probe của kubelet gọi endpoint readiness/liveness trên Pod; nếu bind management vào loopback trong container, kubelet truy cập qua Pod IP có thể thất bại. Trong Pod, thường bind management vào interface phù hợp và dựa vào NetworkPolicy để giới hạn nguồn.
+Both Services here are `ClusterIP`; business APIs can be exposed via a separate Ingress/Gateway as required. The management Service is never attached to a public ingress. Kubelet probes call readiness/liveness endpoints on the Pod; binding management to loopback inside the container can cause kubelet calls via Pod IP to fail. Inside a Pod, management is typically bound to the appropriate interface and restricted by NetworkPolicy.
 
-### 8.2. NetworkPolicy chỉ cho monitoring namespace
+### 8.2. NetworkPolicy Allowing Only the Monitoring Namespace
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -433,23 +433,23 @@ spec:
           port: 9090
 ~~~
 
-NetworkPolicy cần CNI hỗ trợ enforcement. Selector namespace và pod ở cùng phần tử `from` có nghĩa pod được chọn trong namespace được chọn. Nếu cần cho phép bastion hoặc probe/agent khác, thêm rule cụ thể và review theo least privilege. NetworkPolicy không tự cấu hình HTTP authentication; giữ Spring Security nếu endpoint chứa metadata nhạy cảm.
+NetworkPolicy requires a CNI plugin that enforces policies. Putting `namespaceSelector` and `podSelector` in the same `from` item selects matching pods within the matching namespace. If bastions or other probes/agents must be permitted, add explicit rules and review under least privilege. NetworkPolicy does not configure HTTP authentication; keep Spring Security enabled if endpoints expose sensitive metadata.
 
-Kubelet thực hiện HTTP probe tới Pod IP. Cách node-originated traffic tương tác với NetworkPolicy có thể phụ thuộc CNI và nền tảng; xác minh probe thực tế không bị chặn sau khi áp policy. Nếu phải thêm ngoại lệ cho node/probe, giới hạn theo cơ chế mà CNI hỗ trợ và tiếp tục giữ management Service khỏi public ingress.
+Kubelet performs HTTP probes against the Pod IP. How node-originated traffic interacts with NetworkPolicy depends on the CNI and platform; verify that probes are not blocked after applying the policy. If an exception must be added for node/probe traffic, scope it with CNI-supported mechanisms and continue keeping the management Service off public ingress.
 
-### 8.3. Không quên đường egress và node access
+### 8.3. Don't Forget Egress Paths and Node Access
 
-Một policy ingress chặn pod nguồn không đồng nghĩa management port không thể được truy cập từ mọi đường khác. Kiểm tra:
+An ingress policy blocking source pods does not mean the management port cannot be reached through other routes. Verify:
 
-- CNI có thực thi NetworkPolicy hay không.
-- NodePort/LoadBalancer/Ingress có expose management Service hoặc Pod port không.
-- Host network, privileged DaemonSet, node-level agent hoặc port-forward có tạo đường truy cập riêng không.
-- Monitoring namespace có thật sự chỉ chứa workload đáng tin cậy không.
-- Egress rule của monitoring agent cho phép tới đúng management Service và không cần mở rộng tùy tiện.
+- Whether the CNI actually enforces NetworkPolicies.
+- Whether any NodePort/LoadBalancer/Ingress exposes the management Service or Pod port.
+- Whether hostNetwork, privileged DaemonSets, node-level agents, or port-forwarding create alternate access paths.
+- Whether the `monitoring` namespace genuinely runs only trusted workloads.
+- Whether monitoring agent egress rules allow reaching the intended management Service without overly broad rules.
 
-## 9. Health probes: mở đúng phần cần thiết
+## 9. Health Probes: Open Only What Is Needed
 
-Kubernetes thường cần health endpoints để kiểm tra readiness/liveness. Có thể bật health probes riêng:
+Kubernetes commonly needs health endpoints for readiness/liveness checks. You can enable health probes specifically:
 
 ~~~yaml
 management:
@@ -464,39 +464,39 @@ management:
         include: health,metrics,prometheus,modulith
 ~~~
 
-`/actuator/health/liveness` và `/actuator/health/readiness` giúp phân biệt process còn sống với ứng dụng sẵn sàng nhận traffic. Không nên đưa các chi tiết health contributor nội bộ ra response công khai. Nếu cần endpoint health cho load balancer public, cân nhắc một health response tối giản riêng và giới hạn đường gọi; không vì probe cần health mà expose cả `metrics`, `env`, `beans` hoặc `modulith`.
+`/actuator/health/liveness` and `/actuator/health/readiness` distinguish whether the process is alive from whether the application is ready for traffic. Never leak internal health contributor details in public responses. If a public load balancer needs a health endpoint, consider a minimal dedicated health response and restrict call paths; never expose `metrics`, `env`, `beans`, or `modulith` just because a probe needs `health`.
 
-Lưu ý về readiness: một dependency bên ngoài tạm thời không sẵn sàng không phải lúc nào cũng nên làm liveness thất bại. Nếu liveness phụ thuộc database/backend, Kubernetes có thể restart hàng loạt pod trong lúc dependency chung đang outage. Thiết kế health groups theo ý nghĩa phục hồi của hệ thống.
+Note on readiness: a temporarily unavailable external dependency should not always fail liveness. If liveness depends on a database/backend, Kubernetes may mass-restart pods during a shared dependency outage. Design health groups around system recovery semantics.
 
-## 10. Kiểm thử từ mạng được phép và mạng bị cấm
+## 10. Testing from Allowed and Denied Networks
 
-Một cấu hình mạng quản trị chỉ được xác nhận khi kiểm tra cả positive và negative path. Thực hiện từ đúng môi trường mạng, không suy luận từ việc `curl localhost` trên máy developer.
+A management network configuration is verified only when testing both positive and negative paths. Test from the actual network environments rather than inferring from `curl localhost` on a developer workstation.
 
-### 10.1. Positive test từ management network
+### 10.1. Positive Test from the Management Network
 
-Từ Prometheus/monitoring pod hoặc bastion được cấp quyền:
+From Prometheus/monitoring pod or an authorized bastion:
 
 ~~~bash
 curl -i http://shop-management.shop.svc.cluster.local:9090/actuator/health
 curl -i http://shop-management.shop.svc.cluster.local:9090/actuator/metrics
 ~~~
 
-Kỳ vọng: DNS resolve, TCP kết nối và endpoint trả response phù hợp với security policy. Nếu dùng Spring Security, client cần credentials hoặc workload identity hợp lệ.
+Expected: DNS resolves, TCP connects, and endpoints respond according to security policy. With Spring Security enabled, clients need valid credentials or workload identity.
 
-### 10.2. Negative test từ user/public network
+### 10.2. Negative Test from a User/Public Network
 
-Từ một pod thuộc namespace không được phép hoặc một máy ngoài VPN:
+From a pod in an unauthorized namespace or a machine outside the VPN:
 
 ~~~bash
 curl --connect-timeout 3 -i \
   http://shop-management.shop.svc.cluster.local:9090/actuator/metrics
 ~~~
 
-Kỳ vọng ở lớp mạng: kết nối bị timeout/refused hoặc không có route, tùy cách triển khai policy. Nếu request vẫn tới ứng dụng và nhận HTTP 401/403, Spring Security đã từ chối request nhưng network isolation chưa được chứng minh. Cần phân biệt hai lớp kết quả.
+Expected at the network layer: connection times out/refused or no route exists, depending on policy enforcement. If the request reaches the application and returns HTTP 401/403, Spring Security rejected it, but network isolation is not yet proven. Distinguish those two layers of results.
 
-### 10.3. Kiểm tra public ingress
+### 10.3. Checking Public Ingress
 
-Gọi thử các path Actuator trên hostname công khai của ứng dụng:
+Test Actuator paths on the application's public hostname:
 
 ~~~bash
 curl -i https://api.example.com/actuator/health
@@ -504,59 +504,59 @@ curl -i https://api.example.com/actuator/modulith
 curl -i https://api.example.com/actuator/env
 ~~~
 
-Kỳ vọng: các đường dẫn quản trị không được route từ public ingress; thường trả 404/403 tại gateway hoặc không có route. Không chỉ kiểm tra status code: xác nhận response được tạo bởi ingress hay ứng dụng, vì 404 từ app vẫn chứng minh request đã đi đến app.
+Expected: management paths are not routed by public ingress; typically returning 404/403 at the gateway or no route. Do not inspect status codes alone: verify whether the response came from ingress or the application, since a 404 from the app still proves the request reached the app.
 
-### 10.4. Kiểm tra listener và port thực tế
+### 10.4. Verifying Actual Listeners and Ports
 
-Trên host hoặc trong container, xác minh process đang lắng nghe đúng interface/port bằng công cụ phù hợp như `ss`, `netstat`, container inspect hoặc platform tooling. Kiểm tra không có listener ngoài dự kiến trên management port. Ghi lại bind address, service endpoints, firewall rules và network policy như bằng chứng cấu hình.
+On the host or inside the container, verify which interface and port the process listens on using tools like `ss`, `netstat`, container inspect, or platform tooling. Confirm no unexpected listener exists on the management port. Record bind addresses, service endpoints, firewall rules, and network policies as configuration evidence.
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Management port vẫn truy cập từ Internet | Port 9090 được publish hoặc public firewall/ingress cho phép. | Bỏ public mapping/rule, giới hạn private subnet và kiểm tra lại từ bên ngoài. |
-| `management.server.address` không có tác dụng | Management port trùng server port hoặc address không gán cho interface. | Dùng management port riêng và bind vào IP thực sự có trên host. |
-| App chạy trong Docker nhưng monitoring container không kết nối được | Management bind vào `127.0.0.1` trong container. | Bind vào interface container phù hợp, dùng private network và không publish port ra host. |
-| Kubernetes readiness probe thất bại | Management chỉ bind loopback, probe gọi Pod IP; sai port/path hoặc health group chưa bật. | Bind interface phù hợp trong Pod, xác minh named port và health probe path. |
-| Service quản trị bị public | Ingress/Gateway/LoadBalancer trỏ nhầm vào management Service/port. | Tách Service, bỏ public route và kiểm tra targetPort. |
-| Endpoint trả 404 | Chưa expose, sai base path, endpoint không có dependency hoặc gateway rewrite. | Kiểm tra endpoint ID, exposure, base path và app logs. |
-| Endpoint trả 401/403 | Thiếu danh tính hoặc role không đúng. | Kiểm tra auth header/identity provider và authorization rule. |
-| Custom SecurityFilterChain làm API khác bị mở | Boot security auto-config đã back off nhưng chain còn lại thiếu rule. | Khai báo chain cho Actuator và application, kiểm tra thứ tự. |
-| `metrics` mở nhưng `modulith` không có | Modulith Actuator chưa có dependency hoặc endpoint chưa expose. | Kiểm tra starter/module Actuator và include list. |
-| Prometheus scrape thất bại | NetworkPolicy không cho phép monitoring pod hoặc auth chưa cấu hình. | Cho phép đúng namespace/pod, thiết lập credentials phù hợp. |
-| Health lộ component details | Health show-details cấu hình quá rộng. | Giới hạn details theo quyền và response public tối giản. |
-| Chặn port ở host nhưng vẫn truy cập được | Có đường qua reverse proxy, service mesh, NodePort hoặc port-forward. | Kiểm tra toàn bộ đường route và policy ở từng lớp. |
+| Management port still reachable from Internet | Port 9090 published or public firewall/ingress permits it. | Remove public mapping/rule, restrict to private subnet, and re-test externally. |
+| `management.server.address` has no effect | Management port equals server port, or address is not assigned to any interface. | Use a separate management port and bind to an IP present on the host. |
+| App runs in Docker, monitoring container cannot connect | Management bound to `127.0.0.1` inside container. | Bind to container interface, use a private network, and do not publish port to host. |
+| Kubernetes readiness probe fails | Management bound only to loopback while probe calls Pod IP; wrong port/path or health group disabled. | Bind to appropriate Pod interface, verify named port and health probe path. |
+| Management Service exposed publicly | Ingress/Gateway/LoadBalancer mistakenly targets management Service/port. | Separate Services, remove public route, and verify `targetPort`. |
+| Endpoint returns 404 | Not exposed, wrong base path, missing endpoint dependency, or gateway rewrite. | Check endpoint ID, exposure, base path, and app logs. |
+| Endpoint returns 401/403 | Missing identity or insufficient role. | Check auth headers/identity provider and authorization rules. |
+| Custom `SecurityFilterChain` leaves other APIs open | Boot security auto-config backed off and remaining chain lacks rules. | Declare chains for both Actuator and application, and check ordering. |
+| `metrics` available but `modulith` missing | Missing Modulith Actuator dependency or endpoint not exposed. | Check starter/module Actuator and `include` list. |
+| Prometheus scrape fails | NetworkPolicy blocks monitoring pod or auth unconfigured. | Allow the right namespace/pod and configure appropriate credentials. |
+| Health leaks component details | Health `show-details` configured too broadly. | Restrict details by role and keep public responses minimal. |
+| Blocked port on host yet still reachable | Alternate path via reverse proxy, service mesh, NodePort, or port-forward. | Audit all routing paths and policies at every layer. |
 
-## 12. Quy trình triển khai an toàn
+## 12. Safe Deployment Process
 
 ~~~mermaid
 flowchart TD
-    A["Liệt kê endpoint và client quản trị"] --> B["Tách management port"]
+    A["List management endpoints and clients"] --> B["Separate management port"]
     B --> C["Bind private interface"]
     C --> D["Allowlist endpoint IDs"]
     D --> E["Access level + Spring Security"]
     E --> F["Firewall / SG / Service / NetworkPolicy"]
-    F --> G["Positive test từ monitoring"]
-    G --> H["Negative test từ user/public"]
-    H --> I{"Có đường truy cập ngoài dự kiến?"}
-    I -->|Có| F
-    I -->|Không| J["Ghi runbook và giám sát thay đổi"]
+    F --> G["Positive test from monitoring"]
+    G --> H["Negative test from user/public"]
+    H --> I{"Unexpected access path?"}
+    I -->|Yes| F
+    I -->|No| J["Document runbook and monitor changes"]
 ~~~
 
-1. **Lập danh sách endpoint và client:** Prometheus, orchestrator probes, operator, automation hoặc support tooling.
-2. **Tách management port:** xác định cổng nghiệp vụ và cổng quản trị riêng.
-3. **Chọn bind address:** loopback nếu chỉ truy cập cục bộ; private interface/Pod interface nếu có agent ở mạng quản trị.
-4. **Allowlist endpoint:** chỉ expose `health`, `metrics`, `prometheus`, `modulith` hoặc các ID thật sự cần.
-5. **Đặt quyền và danh tính:** read-only khi phù hợp, role riêng cho monitoring/operator, TLS và secret management.
-6. **Giới hạn route:** firewall/security group, private Service, ingress rule và NetworkPolicy.
-7. **Chạy hai nhóm test:** client được phép phải truy cập được; client không được phép phải bị chặn ở lớp mạng và lớp ứng dụng.
-8. **Lưu bằng chứng:** cấu hình bind/port, endpoint allowlist, security rules, kết quả positive/negative test và người sở hữu quyền.
+1. **List endpoints and clients:** Prometheus, orchestrator probes, operators, automation, or support tooling.
+2. **Separate the management port:** define distinct business and management ports.
+3. **Choose the bind address:** loopback for local-only access; private/Pod interface when agents live on a management network.
+4. **Allowlist endpoints:** expose only `health`, `metrics`, `prometheus`, `modulith`, or strictly needed IDs.
+5. **Set permissions and identity:** `read-only` where appropriate, dedicated roles for monitoring/operators, TLS, and secret management.
+6. **Restrict routes:** firewall/security groups, private Services, ingress rules, and NetworkPolicy.
+7. **Run both test suites:** authorized clients must succeed; unauthorized clients must be blocked at both network and application layers.
+8. **Store evidence:** bind/port settings, endpoint allowlist, security rules, positive/negative test results, and permission owners.
 
-## 13. Vận hành endpoint Module Actuator và metrics
+## 13. Operating the Module Actuator and Metrics Endpoints
 
-Trong ứng dụng Spring Modulith, endpoint `modulith` có thể cung cấp metadata về application modules và dependency; `metrics`/`prometheus` có thể chứa tên module, event counters hoặc thông tin hiệu năng. Dữ liệu này giúp kiểm chứng kiến trúc và quan sát runtime nhưng cũng có thể tiết lộ package, tên module, công nghệ hoặc quy mô hệ thống.
+In a Spring Modulith application, the `modulith` endpoint provides metadata on application modules and dependencies; `metrics`/`prometheus` can include module names, event counters, or performance figures. This data aids architecture verification and runtime observation, yet can also reveal packages, module names, technologies, or system scale.
 
-Ví dụ allowlist cho monitoring:
+Example allowlist for monitoring:
 
 ~~~yaml
 management:
@@ -572,44 +572,44 @@ management:
       show-details: never
 ~~~
 
-Nếu Prometheus chỉ cần scrape metrics, có thể tách quyền:
+If Prometheus only needs to scrape metrics, separate permissions:
 
-- Service account của Prometheus được phép đọc `prometheus`.
-- Operator có role `OPS` để đọc `health`, `metrics` và `modulith`.
-- Endpoint nhạy cảm như `env`, `configprops`, `beans`, `heapdump`, `threaddump`, `shutdown` không expose qua HTTP trừ khi có quy trình đặc biệt.
+- The Prometheus service account is permitted to read `prometheus`.
+- Operators hold the `OPS` role to read `health`, `metrics`, and `modulith`.
+- Sensitive endpoints such as `env`, `configprops`, `beans`, `heapdump`, `threaddump`, and `shutdown` are not exposed over HTTP unless governed by a special procedure.
 
-Không để metrics label chứa dữ liệu cá nhân hoặc ID có cardinality cao. Giới hạn endpoint là một phần của bảo vệ telemetry; vẫn cần kiểm soát nội dung metrics, trace attributes và logs.
+Never let metric labels contain personal data or high-cardinality IDs. Restricting endpoints is only part of telemetry protection; continue controlling metric contents, trace attributes, and logs.
 
-## 14. Checklist xác minh trước production
+## 14. Pre-Production Verification Checklist
 
-- [ ] `server.port` và `management.server.port` được tách nếu cần listener riêng.
-- [ ] `management.server.address` bind vào đúng interface và khác server address chỉ khi port khác.
-- [ ] Management port không được publish qua public load balancer/Ingress/NodePort.
-- [ ] Endpoint exposure dùng allowlist; không bật `*` nếu không có lý do và kiểm soát phù hợp.
-- [ ] Endpoint access mặc định được giới hạn theo khả năng của phiên bản Spring Boot.
-- [ ] Spring Security có rule cho Actuator và rule riêng cho API nghiệp vụ.
-- [ ] Monitoring agent/operator có danh tính và quyền tối thiểu.
-- [ ] Firewall/security group/NetworkPolicy chỉ cho nguồn cần thiết.
-- [ ] Health probe được giữ hoạt động mà không mở rộng toàn bộ Actuator.
-- [ ] Positive test từ mạng quản trị thành công.
-- [ ] Negative test từ user/public network bị chặn ở lớp mạng.
-- [ ] Public ingress không chuyển tiếp các path quản trị.
-- [ ] Response health không tiết lộ component details không cần thiết.
-- [ ] Có logs/metrics theo dõi truy cập bị từ chối và thay đổi cấu hình mạng.
-- [ ] Runbook ghi rõ owner, port, CIDR, Service, role và quy trình cấp/thu hồi quyền.
+- [ ] `server.port` and `management.server.port` are separated if a distinct listener is required.
+- [ ] `management.server.address` binds to the right interface and differs from server address only when ports differ.
+- [ ] The management port is not published via public load balancer/Ingress/NodePort.
+- [ ] Endpoint exposure uses an allowlist; `*` is not enabled without justification and controls.
+- [ ] Default endpoint access is restricted as supported by the Spring Boot version.
+- [ ] Spring Security has rules for Actuator and separate rules for business APIs.
+- [ ] Monitoring agents/operators have distinct identities and least-privilege permissions.
+- [ ] Firewalls/security groups/NetworkPolicy allow only required sources.
+- [ ] Health probes remain functional without opening all of Actuator.
+- [ ] Positive tests from the management network pass.
+- [ ] Negative tests from user/public networks are blocked at the network layer.
+- [ ] Public ingress does not forward management paths.
+- [ ] Health responses do not expose unnecessary component details.
+- [ ] Logs/metrics track denied access attempts and network configuration changes.
+- [ ] Runbook documents owners, ports, CIDRs, Services, roles, and access grant/revoke procedures.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- **Spring Boot — Monitoring and Management Over HTTP:** https://docs.spring.io/spring-boot/reference/actuator/monitoring.html — management port, address, base path, SSL và tắt HTTP endpoints.
-- **Spring Boot — Actuator Endpoints:** https://docs.spring.io/spring-boot/reference/actuator/endpoints.html — endpoint access levels, exposure allowlist và endpoint availability.
-- **Spring Boot — Spring Security:** https://docs.spring.io/spring-boot/reference/web/spring-security.html — `SecurityFilterChain`, `EndpointRequest` và hành vi auto-configuration.
-- **Spring Boot 3.5 — Actuator Endpoints:** https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html — exposure và security khi dùng Boot 3.5.
-- **Kubernetes — Network Policies:** https://kubernetes.io/docs/concepts/services-networking/network-policies/ — giới hạn ingress/egress theo pod, namespace và port.
-- **Kubernetes — Service:** https://kubernetes.io/docs/concepts/services-networking/service/ — ClusterIP và cách Service định tuyến đến Pod.
-- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — Module Actuator và metadata application module.
+- **Spring Boot — Monitoring and Management Over HTTP:** https://docs.spring.io/spring-boot/reference/actuator/monitoring.html — management port, address, base path, SSL, and disabling HTTP endpoints.
+- **Spring Boot — Actuator Endpoints:** https://docs.spring.io/spring-boot/reference/actuator/endpoints.html — endpoint access levels, exposure allowlists, and endpoint availability.
+- **Spring Boot — Spring Security:** https://docs.spring.io/spring-boot/reference/web/spring-security.html — `SecurityFilterChain`, `EndpointRequest`, and auto-configuration behavior.
+- **Spring Boot 3.5 — Actuator Endpoints:** https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html — exposure and security when using Boot 3.5.
+- **Kubernetes — Network Policies:** https://kubernetes.io/docs/concepts/services-networking/network-policies/ — restricting ingress/egress by pod, namespace, and port.
+- **Kubernetes — Service:** https://kubernetes.io/docs/concepts/services-networking/service/ — ClusterIP and how Services route to Pods.
+- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — Module Actuator and application module metadata.
 
-## 16. Tổng kết
+## 16. Summary
 
-Để **giới hạn endpoint chỉ trong mạng quản trị**, hãy phối hợp bốn lớp: **listener address/port**, **HTTP exposure**, **endpoint access và authentication/authorization**, cùng **network routing/firewall**. `management.server.port` tạo cổng riêng; `management.server.address` giới hạn interface khi port khác cổng ứng dụng; allowlist chỉ công bố endpoint cần thiết; Spring Security bảo vệ danh tính và quyền.
+To **restrict endpoints to the management network only**, coordinate four layers: **listener address/port**, **HTTP exposure**, **endpoint access and authentication/authorization**, and **network routing/firewalls**. `management.server.port` creates a dedicated port; `management.server.address` restricts the interface when the port differs from the application port; allowlists expose only needed endpoints; Spring Security enforces identity and permissions.
 
-Khi triển khai Docker/Kubernetes, giữ management port trong private network, tách Service quản trị khỏi public Ingress và cho phép đúng monitoring workload qua NetworkPolicy. Luôn kiểm tra cả đường được phép và đường bị cấm. Endpoint health cần thiết cho probe không phải lý do để expose toàn bộ Actuator; Module Actuator, metrics và metadata kiến trúc nên chỉ đến được từ các client quản trị đã được xác định.
+In Docker/Kubernetes deployments, keep the management port on private networks, isolate the management Service from public Ingress, and allow only legitimate monitoring workloads via NetworkPolicy. Always test both permitted and denied paths. Needing a health endpoint for probes is never a reason to expose all of Actuator; Module Actuator, metrics, and architectural metadata should only be reachable from designated management clients.

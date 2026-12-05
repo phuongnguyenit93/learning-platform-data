@@ -1,41 +1,41 @@
-# RelevancyEvaluator: Khởi tạo evaluator với ChatClient.Builder phù hợp
+# RelevancyEvaluator: Initializing the Evaluator with the Right ChatClient.Builder
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong một ứng dụng Spring AI có Retrieval-Augmented Generation (RAG), câu trả lời được sinh ra từ **câu hỏi người dùng** và **tài liệu truy xuất**. Để đánh giá câu trả lời có phù hợp với hai thành phần này hay không, Spring AI cung cấp `RelevancyEvaluator`, một implementation của `Evaluator`. Thành phần này sử dụng một mô hình ngôn ngữ đóng vai trò **judge** để đưa ra kết quả đạt hoặc không đạt.
+In a Spring AI application with Retrieval-Augmented Generation (RAG), an answer is generated from the **user question** and **retrieved documents**. To evaluate whether the answer is relevant to these two components, Spring AI provides `RelevancyEvaluator`, an implementation of `Evaluator`. This component uses a language model acting as a **judge** to produce a pass or fail verdict.
 
-Một câu hỏi triển khai dễ bị bỏ qua là: **nên truyền `ChatClient.Builder` nào vào `RelevancyEvaluator`?** Nếu builder trỏ đến sai mô hình, mang theo advisor RAG, chat memory, tool hoặc system prompt của trợ lý, quá trình chấm có thể tốn thêm chi phí, bị nhiễu hoặc trả kết quả không đúng định dạng.
+An implementation detail that is easy to overlook is: **which `ChatClient.Builder` should you pass to `RelevancyEvaluator`?** If the builder points to the wrong model, or carries RAG advisors, chat memory, tools, or the assistant's system prompt, the judging process can incur extra cost, suffer from interference, or return outputs in the wrong format.
 
-Trong module `SPRING_AI_EVALUATION_OBSERVABILITY`, việc chọn builder cho evaluator gắn trực tiếp với mục tiêu **đánh giá theo tập dữ liệu** và theo dõi **chất lượng, traces, metrics, chi phí, độ trễ** khi thay prompt, model và pipeline. Bài này tập trung vào kỹ thuật **khởi tạo và cấu hình evaluator**; nó cũng giải thích cách dùng evaluator đó trong một phép thử RAG.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, choosing the builder for the evaluator directly ties into **dataset-driven evaluation** and tracking **quality, traces, metrics, cost, and latency** across changes to prompts, models, and pipelines. This lesson focuses on **initializing and configuring the evaluator**; it also explains how to use that evaluator in a RAG test.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt `ChatModel`, `ChatClient` và `ChatClient.Builder` khi tạo bộ chấm.
-2. Khởi tạo `RelevancyEvaluator` theo hai cách API hỗ trợ.
-3. Chọn mô hình và cấu hình builder phù hợp với bài toán đánh giá.
-4. Tách bộ chấm khỏi các advisor, tools và mặc định của ứng dụng trả lời.
-5. Biết cách đưa evaluator vào Spring Boot, kiểm thử và quan sát kết quả.
+1. Distinguish `ChatModel`, `ChatClient`, and `ChatClient.Builder` when creating an evaluator.
+2. Initialize `RelevancyEvaluator` using the two approaches supported by the API.
+3. Choose an appropriate model and builder configuration for the evaluation task.
+4. Isolate the evaluator from the answering application's advisors, tools, and defaults.
+5. Know how to wire the evaluator into Spring Boot, test it, and observe the results.
 
-## 2. Phân biệt ChatModel, ChatClient và ChatClient.Builder
+## 2. Distinguishing ChatModel, ChatClient, and ChatClient.Builder
 
-Ba thành phần đều liên quan đến việc gọi mô hình, nhưng có trách nhiệm khác nhau:
+All three components are involved in calling a model, but they have different responsibilities:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| `ChatModel` | API của mô hình chat (OpenAI, Ollama hoặc provider khác), nơi xử lý yêu cầu sinh nội dung | Model trả lời câu hỏi hoặc model chuyên chấm |
-| `ChatClient.Builder` | Cấu hình để tạo `ChatClient`: model, options, mặc định prompt, advisors, tools và các thiết lập liên quan | `ChatClient.builder(judgeModel)` |
-| `ChatClient` | Client được build để thực hiện lời gọi chat | `builder.build().prompt().user(...).call().content()` |
-| `RelevancyEvaluator` | Xây dựng prompt đánh giá từ dữ liệu test, dùng `ChatClient.Builder` để gọi judge rồi diễn giải phán quyết | `new RelevancyEvaluator(judgeBuilder)` |
+| `ChatModel` | The chat model API (OpenAI, Ollama, or another provider) that processes content generation requests | Answering model or dedicated judge model |
+| `ChatClient.Builder` | Configuration used to create a `ChatClient`: model, options, prompt defaults, advisors, tools, and related settings | `ChatClient.builder(judgeModel)` |
+| `ChatClient` | The built client used to execute chat calls | `builder.build().prompt().user(...).call().content()` |
+| `RelevancyEvaluator` | Builds the evaluation prompt from test data, uses `ChatClient.Builder` to call the judge, and interprets the verdict | `new RelevancyEvaluator(judgeBuilder)` |
 
-Một luồng RAG thường có **hai vai trò mô hình**:
+A RAG flow typically involves **two model roles**:
 
 ~~~mermaid
 flowchart LR
-    Q["Câu hỏi"] --> RET["Retriever"]
-    RET --> DOC["Tài liệu truy xuất"]
+    Q["Question"] --> RET["Retriever"]
+    RET --> DOC["Retrieved documents"]
     Q --> GEN["Answer ChatClient"]
     DOC --> GEN
-    GEN --> ANS["Câu trả lời"]
+    GEN --> ANS["Answer"]
     Q --> REQ["EvaluationRequest"]
     DOC --> REQ
     ANS --> REQ
@@ -45,52 +45,52 @@ flowchart LR
     J --> RESULT["EvaluationResponse"]
 ~~~
 
-Mô hình sinh câu trả lời (*answer model*) và mô hình chấm (*judge model*) **có thể là cùng một model hoặc khác nhau**. Với bộ kiểm thử cần so sánh các bản prompt/model, một judge model được kiểm soát độc lập giúp phép đo nhất quán hơn. Dùng một model cho cả hai vai trò vẫn hợp lệ ở ví dụ học tập hoặc hệ thống có ngân sách nhỏ, nhưng có thể mang thiên lệch chung và khó phân tích khi model thay đổi.
+The answering model (*answer model*) and the judging model (*judge model*) **can be the same model or different ones**. For test suites that compare prompt/model versions, an independently controlled judge model makes measurements more consistent. Using one model for both roles is still valid in learning examples or budget-constrained setups, but it can introduce shared bias and make analysis harder when the model changes.
 
-Điểm kỹ thuật quan trọng: constructor nhận **`ChatClient.Builder`**, không nhận `ChatClient` đã `build()` và cũng không nhận trực tiếp `ChatModel`.
+Key technical point: the constructor takes a **`ChatClient.Builder`**, not an already-built `ChatClient` and not a `ChatModel` directly.
 
-## 3. Cách 1: khởi tạo trực tiếp bằng constructor
+## 3. Approach 1: Direct Initialization via Constructor
 
-Đây là cách ngắn gọn nhất khi đã có `ChatModel` của judge:
+This is the most concise approach when you already have the judge's `ChatModel`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.evaluation.RelevancyEvaluator;
 import org.springframework.ai.chat.model.ChatModel;
 
-// judgeModel đã được cấu hình trước đó.
+// judgeModel has been configured previously.
 ChatClient.Builder judgeBuilder = ChatClient.builder(judgeModel);
 
 RelevancyEvaluator evaluator = new RelevancyEvaluator(judgeBuilder);
 ~~~
 
-Có thể viết ngắn hơn:
+This can be written more concisely:
 
 ~~~java
 RelevancyEvaluator evaluator =
         new RelevancyEvaluator(ChatClient.builder(judgeModel));
 ~~~
 
-Cả hai đều sử dụng prompt đánh giá mặc định của `RelevancyEvaluator`. Bạn không cần tự tạo `ChatClient` bằng cách gọi `build()` trước khi truyền vào constructor.
+Both use `RelevancyEvaluator`'s default evaluation prompt. You do not need to create a `ChatClient` yourself by calling `build()` before passing it to the constructor.
 
-### Vì sao không truyền một ChatClient đã build?
+### Why Not Pass a Built ChatClient?
 
-Đoạn sau sai về kiểu tham số:
+The following snippet has the wrong parameter type:
 
 ~~~java
-// KHÔNG ĐÚNG: constructor yêu cầu ChatClient.Builder.
+// INCORRECT: the constructor requires ChatClient.Builder.
 ChatClient judgeClient = ChatClient.builder(judgeModel).build();
 RelevancyEvaluator evaluator = new RelevancyEvaluator(judgeClient);
 ~~~
 
-Cách đúng:
+The correct way:
 
 ~~~java
 ChatClient.Builder judgeBuilder = ChatClient.builder(judgeModel);
 RelevancyEvaluator evaluator = new RelevancyEvaluator(judgeBuilder);
 ~~~
 
-Trong implementation Spring AI 2.1.x, mỗi lần `evaluate(...)`, evaluator lấy thông tin từ `EvaluationRequest`, render prompt và thực hiện lời gọi tương đương:
+In the Spring AI 2.1.x implementation, on every `evaluate(...)` call, the evaluator extracts the fields from `EvaluationRequest`, renders the prompt, and makes a call equivalent to:
 
 ~~~java
 String judgeOutput = chatClientBuilder
@@ -101,11 +101,11 @@ String judgeOutput = chatClientBuilder
         .content();
 ~~~
 
-Điều này giải thích vì sao evaluator phải nhận **builder** và vì sao builder đó quyết định model cùng các thiết lập mặc định được dùng cho **lượt gọi chấm**. Đây là mô tả cơ chế của implementation hiện tại; nếu nâng phiên bản Spring AI, hãy xác nhận lại hành vi từ source/API của phiên bản đang chạy.
+This explains why the evaluator must receive a **builder** and why that builder determines the model and default settings used for **the evaluation call**. This describes the current implementation's mechanism; if you upgrade Spring AI, verify the behavior against the source/API of your running version.
 
-## 4. Cách 2: dùng RelevancyEvaluator.builder()
+## 4. Approach 2: Using RelevancyEvaluator.builder()
 
-Khi cần một cấu hình dễ mở rộng, đặc biệt để **tùy chỉnh `PromptTemplate` của bộ chấm**, hãy dùng builder riêng của `RelevancyEvaluator`:
+When you need an extensible configuration—especially to **customize the evaluator's `PromptTemplate`**—use `RelevancyEvaluator`'s own builder:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -116,9 +116,9 @@ RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
         .build();
 ~~~
 
-Cách này tương đương về mục đích với constructor trực tiếp khi không thiết lập template bổ sung.
+This is equivalent in purpose to the direct constructor when no extra template is set.
 
-Nếu cần thay tiêu chí chấm:
+If you need to change the judging criteria:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -126,16 +126,16 @@ import org.springframework.ai.chat.evaluation.RelevancyEvaluator;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 
 PromptTemplate judgePrompt = new PromptTemplate("""
-    Bạn là giám khảo kiểm tra mức độ liên quan của câu trả lời RAG.
+    You are a judge evaluating the relevancy of a RAG answer.
 
-    Câu hỏi: {query}
-    Câu trả lời: {response}
-    Ngữ cảnh hỗ trợ: {context}
+    Question: {query}
+    Answer: {response}
+    Supporting context: {context}
 
-    Trả lời YES nếu câu trả lời giải quyết đúng câu hỏi
-    và phù hợp với ngữ cảnh. Ngược lại trả lời NO.
+    Reply YES if the answer properly addresses the question
+    and aligns with the context. Otherwise reply NO.
 
-    Chỉ xuất ra chính xác một từ: YES hoặc NO.
+    Output exactly one word: YES or NO.
     """);
 
 RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
@@ -144,59 +144,59 @@ RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
         .build();
 ~~~
 
-Ba placeholder **`{query}`**, **`{response}`**, **`{context}`** cần có trong template tùy chỉnh. `RelevancyEvaluator` dùng chúng để chèn câu hỏi, phản hồi và dữ liệu hỗ trợ. Nếu thiếu placeholder, bước render có thể không cung cấp đủ dữ liệu hoặc gặp lỗi tùy template renderer và phiên bản thư viện.
+The three placeholders **`{query}`**, **`{response}`**, and **`{context}`** must be present in a custom template. `RelevancyEvaluator` uses them to insert the question, response, and supporting data. If any placeholder is missing, rendering may omit required data or fail depending on the template renderer and library version.
 
-Có **hai builder khác nhau** trong ví dụ:
+There are **two different builders** in this example:
 
-- `ChatClient.builder(judgeModel)` tạo builder của client gọi **judge model**.
-- `RelevancyEvaluator.builder()` tạo builder của **bộ đánh giá**, có các phương thức `chatClientBuilder(...)` và `promptTemplate(...)`.
+- `ChatClient.builder(judgeModel)` creates the builder for the client calling the **judge model**.
+- `RelevancyEvaluator.builder()` creates the builder for **the evaluator**, providing `chatClientBuilder(...)` and `promptTemplate(...)` methods.
 
-Đừng nhầm `ChatClient.Builder` với `RelevancyEvaluator.Builder`, và đừng dùng `ChatClient.Builder.defaultSystem(...)` để thay thế hoàn toàn `RelevancyEvaluator.Builder.promptTemplate(...)`. Hai cơ chế cấu hình tác động lên những lớp khác nhau của prompt.
+Do not confuse `ChatClient.Builder` with `RelevancyEvaluator.Builder`, and do not use `ChatClient.Builder.defaultSystem(...)` as a full replacement for `RelevancyEvaluator.Builder.promptTemplate(...)`. Those two mechanisms affect different layers of the prompt.
 
-## 5. Thế nào là một ChatClient.Builder “phù hợp”?
+## 5. What Makes a ChatClient.Builder "Appropriate"?
 
-Một builder phù hợp phải đưa ra phán quyết đáng tin cậy trên **dữ liệu đánh giá**, có chi phí và độ trễ chấp nhận được, đồng thời không vô tình mang logic xử lý câu hỏi của trợ lý vào lượt chấm.
+An appropriate builder must deliver reliable verdicts on **evaluation data** with acceptable cost and latency, while never accidentally carrying the assistant's question-answering logic into the judging call.
 
-| Tiêu chí | Mong muốn với judge | Vấn đề khi cấu hình sai |
+| Criterion | Desired for Judge | Problem When Misconfigured |
 | --- | --- | --- |
-| Mô hình | Model có khả năng đọc hiểu tài liệu/ngôn ngữ của bộ test | Judge không hiểu ngữ cảnh, tạo nhãn sai |
-| Mục tiêu prompt | Chỉ chấm câu hỏi + phản hồi + nguồn hỗ trợ | Judge tiếp tục trả lời thay vì chấm |
-| Định dạng đầu ra | Chính xác `YES` hoặc `NO` theo rubric | Judge trả câu giải thích/JSON, bị diễn giải thành fail |
-| Advisors | Chỉ giữ các advisor thật sự cần cho đánh giá | Memory/RAG làm thay đổi dữ liệu được chấm |
-| Tools | Không tự động bật tool nghiệp vụ nếu không cần | Judge tự tra cứu nguồn mới, tốn chi phí, làm lệch phép đo |
-| Mặc định user/system | Không xung đột với judge prompt | System prompt của chatbot áp đặt phong cách trả lời |
-| Sự ổn định | Cố định model, cấu hình và rubric khi so sánh lần chạy | Pass rate biến động do thay đổi hệ thống đo |
-| Vận hành | Có kiểm soát token, timeout, quota, truy vết | Test chạy lâu, lỗi rate limit hoặc vượt ngân sách |
+| Model | A model capable of reading and understanding the test set's documents/language | Judge misunderstands context and produces wrong labels |
+| Prompt intent | Only judge question + response + supporting sources | Judge continues answering the question instead of judging |
+| Output format | Strictly `YES` or `NO` per the rubric | Judge outputs explanations or JSON, interpreted as fail |
+| Advisors | Keep only advisors genuinely needed for evaluation | Memory/RAG alters the data being judged |
+| Tools | Do not auto-enable business tools unless needed | Judge fetches new sources, adds cost, and skews measurement |
+| User/system defaults | Do not conflict with the judge prompt | Chatbot's system prompt imposes an answering persona |
+| Stability | Pin model, settings, and rubric when comparing runs | Pass rate fluctuates due to changes in the measurement instrument |
+| Operations | Control tokens, timeouts, quotas, and tracing | Tests run slowly, hit rate limits, or exceed budget |
 
-### 5.1. Dùng builder riêng cho judge
+### 5.1. Use a Dedicated Builder for the Judge
 
-Giả sử ứng dụng phục vụ người dùng đang có `answerClient` tích hợp RAG và tools. Hãy tạo **một builder độc lập** để chấm:
+Suppose the user-facing application has an `answerClient` wired with RAG and tools. Create **an independent builder** for judging:
 
 ~~~java
 ChatClient answerClient = ChatClient.builder(answerModel)
-        // Có thể gắn RAG advisor hoặc tool ở client trả lời.
+        // RAG advisors or tools may be attached to the answering client.
         .build();
 
 RelevancyEvaluator relevancyEvaluator =
         new RelevancyEvaluator(ChatClient.builder(judgeModel));
 ~~~
 
-Nếu có `ChatModel` riêng cho judge, cách này làm rõ nguồn mô hình được dùng. Nó không tự động giữ lại tất cả cấu hình observability hoặc customizer mà Spring Boot cung cấp cho `ChatClient.Builder` đã auto-configure; vấn đề này được phân tích ở phần Spring Boot bên dưới.
+When you have a dedicated `ChatModel` for the judge, this makes the model source explicit. It does not automatically preserve all observability configurations or customizers that Spring Boot provides to the auto-configured `ChatClient.Builder`; that issue is addressed in the Spring Boot section below.
 
-**Tránh** kiểu cấu hình sau nếu `sharedBuilder` đã mang advisor RAG, bộ nhớ hội thoại hoặc default tools phục vụ chatbot:
+**Avoid** this pattern if `sharedBuilder` already carries RAG advisors, conversation memory, or default tools meant for the chatbot:
 
 ~~~java
-// Dễ gây nhiễu nếu sharedBuilder chứa cấu hình của trợ lý trả lời.
+// Prone to interference if sharedBuilder holds the answering assistant's configuration.
 RelevancyEvaluator evaluator = new RelevancyEvaluator(sharedBuilder);
 ~~~
 
-Một advisor RAG ở judge có thể lấy thêm tài liệu dựa trên **cả prompt chấm**; một memory advisor có thể ghép lịch sử hội thoại không thuộc case; tool mặc định có thể thực hiện thêm lời gọi ngoài thiết kế phép thử. Kết quả lúc này khó so sánh và khó truy nguyên.
+A RAG advisor on the judge can fetch extra documents based on **the entire evaluation prompt**; a memory advisor can inject conversation history that does not belong to the case; default tools can trigger extra calls outside the test design. Results then become difficult to compare and trace.
 
-### 5.2. Chọn model chấm riêng hay dùng lại model trả lời?
+### 5.2. Dedicated Judge Model or Reusing the Answer Model?
 
-**Dùng chung model** phù hợp với demo, proof of concept hoặc môi trường chỉ có một provider. Bạn có thể truyền `ChatClient.builder(chatModel)` cho cả client trả lời và evaluator. Cách này đơn giản nhưng judge và answer có thể bị ảnh hưởng đồng thời khi cấu hình model thay đổi.
+**Sharing one model** fits demos, proofs of concept, or environments with a single provider. You can pass `ChatClient.builder(chatModel)` to both the answering client and the evaluator. This is simple, but both the judge and the answer may be affected simultaneously when model configuration changes.
 
-**Dùng model riêng** thường phù hợp khi chạy regression suite, so sánh nhiều phiên bản answer model, hoặc cần một thước đo ổn định:
+**Using a separate model** is usually better when running regression suites, comparing multiple answer-model versions, or needing a stable benchmark:
 
 ~~~text
 answerModelVersion = model-A-v2
@@ -205,28 +205,28 @@ judgePromptVersion = relevancy-rubric-v3
 datasetVersion     = rag-eval-set-v5
 ~~~
 
-Muốn kết luận “thay prompt làm pass rate tăng”, nên giữ **judge model, rubric và dataset cố định**. Nếu đổi judge model cùng lúc, kết quả có thể tăng/giảm chỉ vì thước đo thay đổi. Khi thay judge, hãy đối chiếu một tập mẫu đã có nhãn con người.
+To conclude that "changing the prompt increased the pass rate," keep **the judge model, rubric, and dataset fixed**. If you swap the judge model at the same time, scores may rise or fall purely because the ruler changed. Whenever changing the judge, calibrate against a human-labeled sample set.
 
-### 5.3. Giảm tính biến động của phán quyết
+### 5.3. Reducing Verdict Variance
 
-Đối với kiểu chấm `YES`/`NO`, thường muốn mô hình ít sáng tạo và trả lời ngắn. Có thể chọn temperature thấp (nếu provider/model hỗ trợ), giới hạn output token phù hợp, ghi rõ system/rubric và yêu cầu chỉ xuất một từ.
+For `YES`/`NO` judging, you generally want the model to be less creative and keep responses short. You can choose a low temperature (if supported by the provider/model), set an appropriate output token limit, write a clear system/rubric prompt, and require a single-word output.
 
-Tuy nhiên:
+However:
 
-- Cách cấu hình temperature, giới hạn token và seed phụ thuộc phiên bản Spring AI và provider. Một số mô hình không hỗ trợ tất cả options, đặc biệt những mô hình suy luận có quy tắc riêng.
-- Temperature bằng 0 **không bảo đảm** kết quả hoàn toàn lặp lại.
-- Giới hạn token quá thấp có thể cắt mất phán quyết hoặc khiến câu trả lời rỗng.
-- Không nên thay default options trong lúc một regression suite đang chạy.
+- How temperature, token limits, and seeds are configured depends on the Spring AI version and provider. Some models do not support all options, especially reasoning models with their own constraints.
+- Temperature 0 **does not guarantee** fully deterministic results.
+- Setting the token limit too low can truncate the verdict or produce an empty response.
+- Do not change default options while a regression suite is in progress.
 
-Với `ChatClient.Builder`, options mặc định được cấu hình qua `defaultOptions(...)`. Hãy dùng `ChatOptions` hoặc options riêng của provider theo API phiên bản đang sử dụng, rồi cố định chúng cho toàn bộ lượt chấm.
+With `ChatClient.Builder`, default options are configured via `defaultOptions(...)`. Use `ChatOptions` or provider-specific options according to your Spring AI version's API, and keep them fixed across the entire evaluation run.
 
-## 6. Khởi tạo evaluator trong Spring Boot
+## 6. Initializing the Evaluator in Spring Boot
 
-Có hai cách triển khai phổ biến; lựa chọn phụ thuộc số lượng model và yêu cầu quan sát.
+There are two common implementation patterns; the choice depends on the number of models and observability requirements.
 
-### 6.1. Ứng dụng chỉ có một ChatModel
+### 6.1. Application with a Single ChatModel
 
-Spring Boot với Spring AI có thể auto-configure `ChatClient.Builder` dạng **prototype**, cho phép inject builder vào constructor hoặc `@Bean`.
+Spring Boot with Spring AI can auto-configure a **prototype**-scoped `ChatClient.Builder`, allowing you to inject the builder into a constructor or `@Bean`.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -244,7 +244,7 @@ public class SimpleEvaluationConfig {
 }
 ~~~
 
-Khi sử dụng:
+Usage:
 
 ~~~java
 import org.springframework.ai.chat.evaluation.RelevancyEvaluator;
@@ -267,11 +267,11 @@ public class AnswerQualityService {
 }
 ~~~
 
-Cách này có lợi khi `ChatClient.Builder` auto-configured đã được gắn các customizer/observability cần thiết. Nhưng bạn phải kiểm tra **các default đã được cấu hình trên builder** có phù hợp với judge hay không. Nếu dự án đăng ký advisor/tool mặc định toàn cục, cần phân tách builder cho evaluator thay vì dùng nguyên cấu hình đó.
+This approach is beneficial when the auto-configured `ChatClient.Builder` already has the needed customizers and observability wired in. However, you must verify that **the defaults configured on the builder** are suitable for a judge. If the project registers global default advisors or tools, separate out a builder for the evaluator instead of reusing that configuration as-is.
 
-### 6.2. Ứng dụng có answer model và judge model riêng
+### 6.2. Application with Separate Answer and Judge Models
 
-Nếu bạn đã cấu hình một bean `ChatModel` chuyên chấm với tên `judgeChatModel`, có thể inject tường minh:
+If you have configured a dedicated `ChatModel` bean named `judgeChatModel` for judging, you can inject it explicitly:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -294,29 +294,29 @@ public class JudgeEvaluationConfig {
 }
 ~~~
 
-Ví dụ trên **giả định bean `judgeChatModel` đã tồn tại**. Nếu chưa đăng ký, ứng dụng sẽ không khởi động. `@Qualifier` giúp làm rõ lựa chọn khi có nhiều bean cùng kiểu `ChatModel`.
+The example above **assumes the `judgeChatModel` bean already exists**. If it is not registered, the application will fail to start. `@Qualifier` disambiguates the selection when multiple `ChatModel` beans exist.
 
-Lưu ý về **observability**: theo tài liệu Spring AI dành cho cấu hình nhiều model, tạo trực tiếp `ChatClient.builder(chatModel)` có thể bỏ qua một số customizer và hạ tầng quan sát mà builder auto-configured của Spring Boot sử dụng. Khi cần bảo toàn tracing/customizer cho client của judge, hãy áp dụng cơ chế `ChatClientBuilderConfigurer` được Spring AI cung cấp cho phiên bản bạn dùng. Hãy kiểm tra cấu hình thực tế thay vì giả định việc tạo builder thủ công tự động có đầy đủ traces.
+Note on **observability**: according to Spring AI documentation for multi-model setups, calling `ChatClient.builder(chatModel)` directly may bypass some customizers and observability infrastructure used by Spring Boot's auto-configured builder. When you need to preserve tracing and customizers for the judge client, apply the `ChatClientBuilderConfigurer` mechanism provided by Spring AI for your version. Verify the actual configuration rather than assuming a manually created builder automatically emits full traces.
 
-Với nhiều `ChatModel`, Spring Boot còn có thể gặp lỗi **ambiguity** khi chọn bean mặc định. Hãy cấu hình qualifier/primary và builder tương ứng theo kiến trúc ứng dụng; không chọn ngẫu nhiên một model chỉ để giải quyết lỗi inject.
+With multiple `ChatModel` beans, Spring Boot can also encounter **ambiguity** errors when selecting a default bean. Configure qualifiers/`@Primary` and corresponding builders cleanly according to your application architecture; do not pick a model arbitrarily just to silence an injection error.
 
-### 6.3. Quản lý vòng đời builder
+### 6.3. Managing Builder Lifecycle
 
-Tạo `RelevancyEvaluator` một lần để tái sử dụng trong các lượt chấm thường hợp lý. Không cần tạo evaluator mới cho mọi case nếu model và rubric không đổi. Nhưng **đừng tiếp tục sửa một `ChatClient.Builder` đang được chia sẻ** với code khác sau khi đã truyền nó cho evaluator; vì implementation có thể gọi `build()` từ builder ở thời điểm đánh giá, thay đổi sau đó có thể tác động đến các lượt test.
+Creating `RelevancyEvaluator` once and reusing it across evaluation turns is usually sensible. There is no need to instantiate a new evaluator per case if the model and rubric do not change. However, **do not continue mutating a `ChatClient.Builder` shared** with other code after passing it to the evaluator; because the implementation may call `build()` on the builder at evaluation time, later mutations can affect test runs.
 
-Một quy ước dễ kiểm soát:
+An easy-to-control convention:
 
-- Tạo builder judge tại nơi cấu hình.
-- Gắn các tùy chọn chung, cần thiết ngay tại đó.
-- Truyền builder vào evaluator.
-- Dùng evaluator qua dependency injection.
-- Đổi judge config bằng cấu hình/phiên bản rõ ràng, thay vì đột ngột mutate builder ở runtime.
+- Create the judge builder at configuration time.
+- Attach only the shared, necessary options right there.
+- Pass the builder into the evaluator.
+- Consume the evaluator via dependency injection.
+- Change judge settings through explicit configuration/versioning rather than mutating the builder at runtime.
 
-## 7. Kiểm tra evaluator hoạt động sau khi khởi tạo
+## 7. Verifying the Evaluator Works After Initialization
 
-Khởi tạo thành công chỉ xác nhận object tồn tại. Bạn cần chạy một yêu cầu đánh giá để biết judge có được cấu hình đúng không.
+Successful initialization only confirms the object exists. You need to run an evaluation request to verify the judge is configured properly.
 
-Ví dụ ở một lớp tích hợp đã inject `RelevancyEvaluator`:
+Example in an integration class with an injected `RelevancyEvaluator`:
 
 ~~~java
 import java.util.List;
@@ -335,13 +335,13 @@ public class RelevancyExample {
     }
 
     public boolean check() {
-        String question = "Đơn hàng trực tuyến được đổi trả trong bao lâu?";
+        String question = "How long can online orders be returned or exchanged?";
 
         List<Document> context = List.of(new Document(
-                "Chính sách: đơn online có thể yêu cầu đổi trả " +
-                "trong vòng 14 ngày từ ngày nhận hàng."));
+                "Policy: online orders may request a return or exchange " +
+                "within 14 days from the delivery date."));
 
-        String answer = "Thời hạn yêu cầu đổi trả là 14 ngày kể từ khi nhận.";
+        String answer = "The return request window is 14 days from delivery.";
 
         EvaluationRequest request =
                 new EvaluationRequest(question, context, answer);
@@ -353,26 +353,26 @@ public class RelevancyExample {
 }
 ~~~
 
-Đây là trường hợp **kỳ vọng đạt**, vì câu trả lời nêu chính xác thông tin mà ngữ cảnh cung cấp. Nhưng `isPass()` là phán quyết của **mô hình chấm đang chạy**, không thể khẳng định giá trị trước khi gọi model thật.
+This case is **expected to pass**, because the answer accurately states the information supplied by the context. Still, `isPass()` is the verdict of **the live judge model**, so its exact value cannot be asserted before calling the real model.
 
-Trong Spring AI 2.1.x, `RelevancyEvaluator` diễn giải câu trả lời judge bằng cách loại khoảng trắng đầu/cuối rồi so sánh không phân biệt hoa thường với `YES`:
+In Spring AI 2.1.x, `RelevancyEvaluator` interprets the judge's answer by trimming leading/trailing whitespace and comparing case-insensitively to `YES`:
 
-| Đầu ra văn bản của judge | Kết quả dự kiến trong implementation được mô tả |
+| Judge Text Output | Expected Result in the Described Implementation |
 | --- | --- |
 | `YES` | `isPass() = true`, `getScore() = 1.0` |
 | ` yes ` | `isPass() = true`, `getScore() = 1.0` |
 | `NO` | `isPass() = false`, `getScore() = 0.0` |
-| `YES, because the answer is relevant.` | `isPass() = false` vì có thêm chữ |
-| `{"answer":"YES"}` | `isPass() = false` vì output là JSON |
-| Chuỗi rỗng / câu trả lời không hợp lệ | Không đạt theo logic so sánh trên |
+| `YES, because the answer is relevant.` | `isPass() = false` due to extra text |
+| `{"answer":"YES"}` | `isPass() = false` because output is JSON |
+| Empty string / invalid response | Fails under the comparison logic above |
 
-Điểm số này là **nhị phân**, không phải xác suất “đáp án đúng 100%”. Điều đó khiến rubric yêu cầu đầu ra đúng một từ có vai trò thiết yếu.
+This score is **binary**, not a "100% correct answer" probability. That makes a rubric requiring a single-word output essential.
 
-Trường hợp lỗi kết nối, hết quota, timeout, xác thực thất bại hoặc exception từ client **khác với một phán quyết `NO` hợp lệ**. Trong test runner, hãy lưu lỗi đó thành trạng thái **evaluation error** riêng để không làm méo tỷ lệ đạt.
+Connection errors, quota exhaustion, timeouts, authentication failures, or client exceptions are **different from a valid `NO` verdict**. In a test runner, record those failures under a separate **evaluation error** status so they do not distort the pass rate.
 
-## 8. Ví dụ integration test tối thiểu cho Spring Boot
+## 8. Minimal Spring Boot Integration Test Example
 
-Giả sử ứng dụng đã có bean `RelevancyEvaluator` từ `@Configuration` ở phần trên, cùng dependency test và quyền truy cập model judge:
+Assume the application already provides a `RelevancyEvaluator` bean from the `@Configuration` above, along with test dependencies and access to the judge model:
 
 ~~~java
 import java.util.List;
@@ -395,11 +395,11 @@ class RelevancyEvaluatorIntegrationTest {
     @Test
     void relevantAnswerShouldPass() {
         EvaluationRequest request = new EvaluationRequest(
-            "Chính sách đổi trả đơn online là bao nhiêu ngày?",
+            "How many days is the return policy for online orders?",
             List.of(new Document(
-                "Người mua có thể yêu cầu đổi trả đơn online " +
-                "trong 14 ngày kể từ lúc nhận hàng.")),
-            "Đơn online có thời hạn yêu cầu đổi trả 14 ngày."
+                "Buyers may request a return or exchange for online orders " +
+                "within 14 days from the time of delivery.")),
+            "Online orders have a 14-day return request window."
         );
 
         var evaluation = relevancyEvaluator.evaluate(request);
@@ -409,19 +409,19 @@ class RelevancyEvaluatorIntegrationTest {
 }
 ~~~
 
-Bài test phụ thuộc vào judge model bên ngoài, nên có thể **không ổn định 100%**, phát sinh phí và độ trễ. Nó cũng không chứng minh toàn bộ pipeline retrieval hoặc thế giới thực đã đúng; nó chỉ kiểm tra evaluator với bộ ba dữ liệu của một case.
+This test depends on an external judge model, so it may **not be 100% deterministic**, and incurs cost and latency. Nor does it prove the entire retrieval pipeline or real-world facts are correct; it only tests the evaluator with a single case's triple.
 
-Khi đưa evaluator vào kiểm thử RAG thực tế, thay `List.of(new Document(...))` bằng **các tài liệu thực sự được đưa cho generator** (ví dụ ngữ cảnh lấy từ metadata của `RetrievalAugmentationAdvisor`) và thay `responseContent` bằng **câu trả lời cuối của lượt RAG đó**. Không truy xuất tài liệu lần thứ hai chỉ để cấp cho judge, vì có thể làm lệch nguồn đã được sử dụng.
+When bringing the evaluator into real RAG tests, replace `List.of(new Document(...))` with **the actual documents passed to the generator** (for example, context taken from `RetrievalAugmentationAdvisor` metadata) and replace `responseContent` with **the final answer from that RAG turn**. Do not retrieve documents a second time just to feed the judge, as that can diverge from the sources actually used.
 
-## 9. Tùy biến prompt: giữ rubric trong RelevancyEvaluator
+## 9. Prompt Customization: Keeping the Rubric Inside RelevancyEvaluator
 
-Một `ChatClient.Builder` phù hợp chưa đủ nếu câu hỏi đánh giá không phản ánh mục tiêu nghiệp vụ. Spring AI hỗ trợ đặt rubric riêng thông qua `RelevancyEvaluator.Builder.promptTemplate(...)`.
+Even a well-configured `ChatClient.Builder` is not enough if the evaluation prompt does not reflect business goals. Spring AI supports setting a custom rubric via `RelevancyEvaluator.Builder.promptTemplate(...)`.
 
-Ví dụ trợ lý trả lời quy định nội bộ cần đúng câu hỏi và không mâu thuẫn với văn bản nguồn:
+For example, an internal policy assistant must directly answer the question and not contradict the source text:
 
 ~~~java
 PromptTemplate rubric = new PromptTemplate("""
-    Bạn đang đánh giá độ phù hợp của một câu trả lời RAG.
+    You are evaluating the relevancy of a RAG answer.
 
     USER QUESTION:
     {query}
@@ -432,11 +432,11 @@ PromptTemplate rubric = new PromptTemplate("""
     REFERENCE CONTEXT:
     {context}
 
-    Trả lời YES khi nội dung câu trả lời giải quyết đúng câu hỏi,
-    phù hợp thông tin tham chiếu và không mâu thuẫn nguồn.
-    Nếu không, trả lời NO.
+    Reply YES when the answer directly addresses the question,
+    matches the reference information, and does not contradict the source.
+    Otherwise, reply NO.
 
-    Bắt buộc chỉ trả lời YES hoặc NO, không thêm ký tự khác.
+    You must reply with only YES or NO, with no other characters.
     """);
 
 RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
@@ -445,25 +445,25 @@ RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
         .build();
 ~~~
 
-Phần code trên giả định đã import `PromptTemplate`, `RelevancyEvaluator` và `ChatClient`, đồng thời `judgeModel` tồn tại trong ngữ cảnh chạy.
+The snippet above assumes `PromptTemplate`, `RelevancyEvaluator`, and `ChatClient` are imported, and `judgeModel` exists in the runtime context.
 
-**Phân biệt ba loại cấu hình**:
+**Distinguishing three configuration mechanisms**:
 
-| Cấu hình | Tác động |
+| Configuration | Effect |
 | --- | --- |
-| `ChatClient.Builder.defaultSystem(...)` | Thêm chỉ dẫn system mặc định cho các lời gọi bằng client được build |
-| `ChatClient.Builder.defaultAdvisors(...)` | Áp dụng các advisor vào lời gọi của client |
-| `RelevancyEvaluator.Builder.promptTemplate(...)` | Xác định **nội dung prompt chấm** dùng ba placeholder `{query}`, `{response}`, `{context}` |
+| `ChatClient.Builder.defaultSystem(...)` | Adds default system instructions for calls made by the built client |
+| `ChatClient.Builder.defaultAdvisors(...)` | Applies advisors to the client's calls |
+| `RelevancyEvaluator.Builder.promptTemplate(...)` | Defines **the judging prompt content** using the three placeholders `{query}`, `{response}`, `{context}` |
 
-Nếu đã có rubric chuyên dụng, không nên gắn một system prompt mặc định kiểu “Bạn là trợ lý bán hàng, hãy tư vấn sản phẩm” vào judge builder. Nó có thể khiến mô hình trả lời câu hỏi thay vì chỉ đánh giá.
+If you already have a dedicated rubric, do not attach a default system prompt such as "You are a sales assistant, advise on products" to the judge builder. It can cause the model to answer the question instead of merely evaluating it.
 
-Nếu yêu cầu đánh giá mở rộng thành “chứng minh từng khẳng định được nguồn hỗ trợ”, cân nhắc dùng thêm `FactCheckingEvaluator` hoặc một rubric đánh giá grounding thích hợp. `RelevancyEvaluator` trước hết trả về tín hiệu **mức độ phù hợp**, không thay thế tất cả phép đo độ chính xác.
+If evaluation requirements expand to "prove every claim is supported by the source," consider combining with `FactCheckingEvaluator` or an appropriate groundedness rubric. `RelevancyEvaluator` primarily returns a **relevancy** signal and does not replace all correctness checks.
 
-## 10. Quan sát chi phí, độ trễ và kết quả của judge
+## 10. Observing Judge Cost, Latency, and Outcomes
 
-Khởi tạo builder của judge còn liên quan tới hạ tầng đo lường. Mỗi lượt `evaluate(...)` dùng mô hình để chấm; nó có thể tạo thêm request, token và latency ngoài chi phí sinh câu trả lời.
+Initializing the judge builder also ties into measurement infrastructure. Each `evaluate(...)` turn calls a model to judge; it can generate extra requests, tokens, and latency on top of answer-generation cost.
 
-Ví dụ một hệ thống RAG đo:
+Example of what a RAG system might record:
 
 ~~~text
 request_id = rag-eval-0127
@@ -479,76 +479,76 @@ evaluation_latency_ms = 410
 relevancy_pass = true
 ~~~
 
-Đây là một **ví dụ định dạng record quan sát**, không phải metric/tên thuộc tính được Spring AI tự động sinh đúng như vậy. Tùy cấu hình Micrometer/Observation và provider, bạn có thể thu được các span, token usage và metadata khác nhau. Cần xác minh thực tế trên ứng dụng trước khi dựa vào một trường metric cụ thể.
+This is an **illustrative observability record format**, not exact metric/attribute names automatically emitted by Spring AI. Depending on your Micrometer/Observation setup and provider, you may collect different spans, token usage, and metadata. Verify against your live application before relying on a specific metric field.
 
-Nên ghi nhận, ở nơi phù hợp với chính sách dữ liệu:
+Where permitted by data policy, record:
 
-- ID case, phiên bản dataset, prompt trả lời, model trả lời và pipeline RAG.
-- Phiên bản judge model, judge rubric và options (nếu có).
-- Trạng thái `PASS`, `FAIL` hoặc `EVALUATION_ERROR` cùng lý do lỗi nếu khả dụng.
-- Độ trễ của retrieval, generation, judge; token usage và chi phí ước tính tương ứng.
-- ID của tài liệu hỗ trợ thực sự được gửi vào evaluator, có thể kèm hash hoặc version.
+- Case ID, dataset version, answer prompt, answer model, and RAG pipeline.
+- Judge model version, judge rubric, and options (if applicable).
+- Status `PASS`, `FAIL`, or `EVALUATION_ERROR` along with the error reason if available.
+- Retrieval, generation, and judge latencies; corresponding token usage and estimated cost.
+- IDs of the supporting documents actually sent to the evaluator, optionally with hashes or versions.
 
-Nếu sau khi nâng answer model, pass rate giảm nhưng judge model và rubric giữ nguyên, các trace và document ID giúp phân biệt lỗi **retrieval**, **generation** và tình trạng judge không ổn định. Nếu **cùng lúc đổi judge**, kết quả hai lần chấm không còn dùng cùng thước đo: cần đối chiếu lại tập mẫu chuẩn.
+If upgrading the answer model causes the pass rate to drop while the judge model and rubric stay constant, traces and document IDs help distinguish **retrieval** faults, **generation** faults, and judge instability. If **you change the judge at the same time**, the two evaluation runs no longer use the same ruler: recalibrate against a benchmark sample set.
 
-Tách chi phí judge ra khỏi chi phí phục vụ người dùng giúp bạn không tính nhầm tăng latency hoặc token do kiểm thử thành vấn đề của model trả lời. Trong production, có thể chạy đánh giá theo mẫu, trong batch hoặc ngoài đường xử lý đồng bộ để kiểm soát tài nguyên.
+Separating judge cost from user-serving cost prevents mistaking test-induced latency or token overhead for an answer-model issue. In production, evaluation can be run via sampling, in batches, or off the synchronous request path to control resource usage.
 
-## 11. Các lỗi khi khởi tạo và cách xử lý
+## 11. Initialization Pitfalls and How to Handle Them
 
-| Hiện tượng | Khả năng cao | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| Java báo constructor không nhận `ChatClient` | Truyền object từ `build()` thay vì builder | Dùng `new RelevancyEvaluator(ChatClient.builder(judgeModel))` |
-| Lỗi “chatClientBuilder cannot be null” | Truyền `null` hoặc quên cấu hình evaluator builder | Cung cấp `.chatClientBuilder(...)` trước `build()` |
-| Spring Boot báo nhiều bean `ChatModel` | Không phân biệt answer model và judge model | Dùng `@Qualifier` hoặc cấu hình bean phù hợp |
-| Mọi case gần như đều fail | Judge trả giải thích/JSON thay vì `YES` | Kiểm tra rubric và đầu ra judge; chỉ nhận một từ |
-| Judge gọi retrieval/tool không mong muốn | Builder mang advisor hoặc default tools của ứng dụng | Dùng cấu hình judge riêng |
-| Chạy local có trace nhưng judge không có span | Builder được tạo thủ công bỏ qua customizer/observability | Kiểm tra `ChatClientBuilderConfigurer`, registry và cấu hình provider |
-| Test chậm hơn sau khi bật đánh giá | Mỗi case thêm một lời gọi LLM judge | Đo latency theo giai đoạn, giới hạn batch/concurrency |
-| Một case thay đổi nhãn giữa các lần chạy | Judge model, options/rubric hoặc provider thay đổi | Cố định phiên bản và ghi lại nhãn cùng dữ liệu đầu vào |
-| Judge đánh đạt dù câu trả lời chứa chi tiết bịa | Rubric relevance quá rộng hoặc thiếu phép kiểm groundedness | Kết hợp fact checking và nhãn kiểm tra con người |
+| Java reports the constructor does not accept `ChatClient` | Passed the object returned by `build()` instead of the builder | Use `new RelevancyEvaluator(ChatClient.builder(judgeModel))` |
+| Error "chatClientBuilder cannot be null" | Passed `null` or forgot to configure the evaluator builder | Supply `.chatClientBuilder(...)` before `build()` |
+| Spring Boot reports multiple `ChatModel` beans | Answer model and judge model not disambiguated | Use `@Qualifier` or configure beans appropriately |
+| Almost every case fails | Judge outputs explanations/JSON instead of `YES` | Inspect rubric and judge output; accept only a single word |
+| Judge invokes unexpected retrieval/tools | Builder carries application advisors or default tools | Use a dedicated judge configuration |
+| Local run has traces, but judge has no span | Manually created builder bypassed customizers/observability | Check `ChatClientBuilderConfigurer`, registry, and provider settings |
+| Tests become slower after enabling evaluation | Each case adds an LLM judge call | Measure latency by stage; limit batch size/concurrency |
+| A case flips labels across runs | Judge model, options/rubric, or provider changed | Pin versions and log labels alongside input data |
+| Judge passes an answer containing fabricated details | Relevancy rubric is too broad or lacks groundedness check | Combine with fact checking and human review labels |
 
-### Checklist trước khi dùng evaluator trong regression suite
+### Checklist Before Using the Evaluator in a Regression Suite
 
-1. **Đúng mô hình:** xác nhận builder gắn với judge model được chọn, không dùng nhầm model trả lời.
-2. **Đúng hành vi client:** không có default advisor, chat memory, tool hoặc system prompt có thể làm biến dạng lượt chấm.
-3. **Đúng rubric:** template có `{query}`, `{response}` và `{context}`; yêu cầu output `YES`/`NO`.
-4. **Đúng dữ liệu:** `EvaluationRequest` khớp câu hỏi, tài liệu hỗ trợ và phản hồi của **cùng lượt chạy**.
-5. **Đúng cách ghi nhận:** tách kết quả judge từ lỗi kỹ thuật và lưu phiên bản judge/rubric/dataset.
-6. **Đúng giới hạn vận hành:** theo dõi token, quota, timeout, retry, latency và chi phí judge.
-7. **Đúng chính sách dữ liệu:** loại bỏ hoặc che thông tin nhạy cảm trước khi gửi judge bên ngoài hay ghi logs/traces.
+1. **Right model:** confirm the builder is bound to the chosen judge model, not accidentally the answer model.
+2. **Right client behavior:** no default advisors, chat memory, tools, or system prompts that can distort the judging turn.
+3. **Right rubric:** template includes `{query}`, `{response}`, and `{context}`; requires `YES`/`NO` output.
+4. **Right data:** `EvaluationRequest` matches the question, supporting documents, and response from **the same execution turn**.
+5. **Right logging:** separate judge verdicts from technical errors and record judge/rubric/dataset versions.
+6. **Right operational limits:** monitor tokens, quotas, timeouts, retries, latency, and judge cost.
+7. **Right data policy:** strip or mask sensitive data before sending to an external judge or writing logs/traces.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài tập 1: so sánh hai cách khởi tạo
+### Exercise 1: Compare the Two Initialization Approaches
 
-Viết hai đoạn code tạo `RelevancyEvaluator` từ cùng `judgeModel`:
+Write two snippets that construct `RelevancyEvaluator` from the same `judgeModel`:
 
-- Constructor trực tiếp: `new RelevancyEvaluator(ChatClient.builder(judgeModel))`.
-- Builder của evaluator: `RelevancyEvaluator.builder().chatClientBuilder(...).build()`.
+- Direct constructor: `new RelevancyEvaluator(ChatClient.builder(judgeModel))`.
+- Evaluator builder: `RelevancyEvaluator.builder().chatClientBuilder(...).build()`.
 
-Dùng cùng một `EvaluationRequest`; xác định điểm giống và khác của hai cách khi không có template tùy chỉnh.
+Use the same `EvaluationRequest`; identify the similarities and differences between the two approaches when no custom template is set.
 
-### Bài tập 2: xác định builder bị nhiễu
+### Exercise 2: Identify a Noisy Builder
 
-Giả sử ứng dụng có `answerClient` đã dùng `QuestionAnswerAdvisor` và `MessageChatMemoryAdvisor`. Giải thích vì sao lấy builder từ client đó để làm judge có thể gây sai lệch. Sau đó viết `@Bean` riêng cho evaluator dùng `judgeChatModel`.
+Suppose an application has an `answerClient` configured with `QuestionAnswerAdvisor` and `MessageChatMemoryAdvisor`. Explain why reusing a builder from that client for the judge can skew evaluations. Then write a separate `@Bean` for the evaluator using `judgeChatModel`.
 
-### Bài tập 3: kiểm soát định dạng output
+### Exercise 3: Control Output Formatting
 
-Tạo một rubric tiếng Việt yêu cầu đúng một từ `YES` hoặc `NO`. Chạy thử một trường hợp khớp ngữ cảnh và một trường hợp lạc đề. Ghi rõ lần nào judge tạo output không đúng định dạng, nếu có; tách lỗi định dạng khỏi nhận định về chất lượng câu trả lời.
+Create a rubric in your target language requiring exactly one word `YES` or `NO`. Test one case that matches the context and one off-topic case. Record any run where the judge produces malformed output, if it occurs; separate formatting failures from answer quality judgments.
 
-### Bài tập 4: chấm RAG qua các phiên bản
+### Exercise 4: Evaluate RAG Across Versions
 
-Chuẩn bị một tập tối thiểu 10 case có nhãn tham chiếu. Chạy hai phiên bản answer prompt với **cùng judge model và rubric**. Lưu `caseId`, pass/fail, model version, prompt version, latency và token usage của lượt chấm. Phân tích ít nhất hai case đổi trạng thái, đối chiếu với tài liệu hỗ trợ từng lượt.
+Prepare a set of at least 10 cases with reference labels. Run two versions of the answer prompt using **the same judge model and rubric**. Record `caseId`, pass/fail, model version, prompt version, latency, and token usage for the judging turns. Analyze at least two cases whose statuses changed, cross-referencing with the supporting documents from each turn.
 
-## 13. Tổng kết
+## 13. Summary
 
-`RelevancyEvaluator` cần một **`ChatClient.Builder` cấu hình cho vai trò judge**. Cách đơn giản nhất là `new RelevancyEvaluator(ChatClient.builder(judgeModel))`; khi cần rubric riêng, dùng `RelevancyEvaluator.builder().chatClientBuilder(...).promptTemplate(...).build()`.
+`RelevancyEvaluator` requires a **`ChatClient.Builder` configured for the judge role**. The simplest form is `new RelevancyEvaluator(ChatClient.builder(judgeModel))`; when you need a custom rubric, use `RelevancyEvaluator.builder().chatClientBuilder(...).promptTemplate(...).build()`.
 
-Giữ model chấm, rubric và nguồn dữ liệu nhất quán giữa các lần chạy giúp phép đo relevance có giá trị khi so sánh các bản prompt/model/pipeline. Tách builder của judge khỏi advisor, tools và system prompt của trợ lý; đồng thời theo dõi chi phí, token và độ trễ của chính lượt đánh giá để xác định nguyên nhân suy giảm chất lượng một cách có căn cứ.
+Keeping the judge model, rubric, and data sources consistent across runs makes relevancy measurements meaningful when comparing prompt/model/pipeline versions. Isolate the judge builder from the assistant's advisors, tools, and system prompts; and track cost, tokens, and latency of the evaluation turns themselves so you can pinpoint causes of quality degradation with evidence.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `RelevancyEvaluator`, `EvaluationRequest`, prompt mặc định và custom prompt.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): tạo `ChatClient.Builder`, cấu hình mặc định và dùng nhiều model.
-- [Spring AI API — RelevancyEvaluator.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.Builder.html): `chatClientBuilder(...)`, `promptTemplate(...)` và `build()`.
-- [Spring AI source — RelevancyEvaluator.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/evaluation/RelevancyEvaluator.java): cơ chế build client, render prompt và diễn giải `YES`/`NO`.
+- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `RelevancyEvaluator`, `EvaluationRequest`, default prompt, and custom prompts.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): creating `ChatClient.Builder`, default configurations, and using multiple models.
+- [Spring AI API — RelevancyEvaluator.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.Builder.html): `chatClientBuilder(...)`, `promptTemplate(...)`, and `build()`.
+- [Spring AI source — RelevancyEvaluator.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/evaluation/RelevancyEvaluator.java): client-building mechanism, prompt rendering, and `YES`/`NO` interpretation.

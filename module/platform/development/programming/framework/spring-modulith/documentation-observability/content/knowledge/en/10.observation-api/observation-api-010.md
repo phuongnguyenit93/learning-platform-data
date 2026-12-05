@@ -1,36 +1,36 @@
-# Phân biệt dữ liệu đi vào metrics và traces
+# Distinguishing Data Flowing to Metrics and Traces
 
-> **Chương:** Observation API  
-> **Bối cảnh:** Spring Modulith Documentation & Observability — học cách dùng module graph, Spring Boot Actuator, event metrics, tracing và context propagation để kiểm chứng ứng dụng Spring Boot có ranh giới application module rõ ràng khi vận hành.
+> **Chapter:** Observation API  
+> **Context:** Spring Modulith Documentation & Observability — learning how to use the module graph, Spring Boot Actuator, event metrics, tracing, and context propagation to verify a Spring Boot application with clear application module boundaries at runtime.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vai trò của `Observation`, `ObservationRegistry`, `Observation.Context` và `ObservationHandler` trong Micrometer.
-2. Phân biệt dữ liệu được dùng cho **metrics** với dữ liệu được gửi đến **distributed tracing**, đặc biệt là `lowCardinalityKeyValue(...)` và `highCardinalityKeyValue(...)`.
-3. Giải thích vì sao một `Observation` có thể tạo timer trên metrics nhưng chưa chắc có span xuất hiện trong trace backend.
-4. Đọc kết quả qua Spring Boot Actuator `/actuator/metrics`, đối chiếu các span trong Zipkin/Tempo/Jaeger và nhận ra tác động của sampling.
-5. Liên hệ `Observation` với **module entry spans** và **event publication counters** của Spring Modulith mà không nhầm hai cơ chế.
-6. Chọn tên operation, tag, event và correlation metadata có giá trị chẩn đoán nhưng không làm metrics nổ cardinality hoặc tiết lộ dữ liệu nhạy cảm.
+1. Describe the roles of `Observation`, `ObservationRegistry`, `Observation.Context`, and `ObservationHandler` in Micrometer.
+2. Distinguish data used for **metrics** from data sent to **distributed tracing**, especially `lowCardinalityKeyValue(...)` and `highCardinalityKeyValue(...)`.
+3. Explain why an `Observation` can produce a timer on metrics without necessarily having a span appear in the trace backend.
+4. Read results via Spring Boot Actuator `/actuator/metrics`, correlate spans in Zipkin/Tempo/Jaeger, and recognize the impact of sampling.
+5. Relate `Observation` to Spring Modulith's **module entry spans** and **event publication counters** without confusing the two mechanisms.
+6. Choose operation names, tags, events, and correlation metadata with diagnostic value without exploding metric cardinality or exposing sensitive data.
 
-## 2. Một operation, hai cách quan sát
+## 2. One Operation, Two Ways to Observe
 
-Giả sử HTTP request `POST /orders` được xử lý trong module `orders`, sau đó gọi module `payments`. Ta muốn trả lời hai nhóm câu hỏi khác nhau:
+Suppose an HTTP request `POST /orders` is handled in the `orders` module, which then calls the `payments` module. We want to answer two distinct groups of questions:
 
-| Câu hỏi | Loại tín hiệu phù hợp |
+| Question | Suitable Signal Type |
 | --- | --- |
-| Trung bình mỗi giây module `orders` xử lý bao nhiêu operation? | **Metrics:** tốc độ, số lần, phân phối độ trễ |
-| Trong 5 phút, 95% operation mất không quá bao lâu? | **Metrics:** histogram/percentile nếu được cấu hình |
-| Request nào đã chờ `payments` và `inventory`, mỗi bước bao lâu? | **Traces:** chuỗi span và quan hệ cha–con |
-| Operation nào đã gặp lỗi, có mã correlation kỹ thuật nào? | **Traces** cho điều tra từng lần; **metrics** cho tỷ lệ lỗi tổng hợp |
-| Module `orders` phụ thuộc tĩnh vào những module nào? | **Module graph/Actuator modulith**, không phải metrics hay traces |
+| On average, how many operations per second does the `orders` module process? | **Metrics:** rate, count, latency distribution |
+| Over 5 minutes, what is the maximum duration of 95% of operations? | **Metrics:** histogram/percentile when configured |
+| Which request waited on `payments` and `inventory`, and how long did each step take? | **Traces:** span chain and parent-child relationships |
+| Which operation encountered an error, and what is its technical correlation ID? | **Traces** for single-execution investigation; **metrics** for aggregate error rates |
+| Which modules does `orders` statically depend on? | **Module graph/Actuator modulith**, not metrics or traces |
 
-Micrometer **Observation API** cho phép một điểm instrument diễn tả *một operation đang diễn ra*. Các `ObservationHandler` được đăng ký quyết định có biến vòng đời operation đó thành timer, span, log hoặc tín hiệu khác hay không.
+The Micrometer **Observation API** allows a single instrumentation point to describe *an ongoing operation*. Registered `ObservationHandler` instances decide whether to turn that operation's lifecycle into timers, spans, logs, or other signals.
 
 ~~~mermaid
 flowchart LR
-    Code["Code ứng dụng / Spring Modulith"] --> Obs["Micrometer Observation<br/>name + context + key-values + lifecycle"]
+    Code["Application code / Spring Modulith"] --> Obs["Micrometer Observation<br/>name + context + key-values + lifecycle"]
     Obs --> Registry["ObservationRegistry"]
     Registry --> MetricHandler["Meter ObservationHandler"]
     Registry --> TraceHandler["Tracing ObservationHandler"]
@@ -40,27 +40,27 @@ flowchart LR
     Span --> Exporter["Exporter / collector<br/>trace backend"]
 ~~~
 
-Sơ đồ cho thấy một **điểm phát tín hiệu chung**, nhưng có hai đường xuất dữ liệu độc lập. Tạo `Observation` không có nghĩa hệ thống đã tự cài Prometheus, tracer hoặc trace exporter.
+The diagram illustrates a **single signal-emission point**, yet two independent export paths. Creating an `Observation` does not mean the system automatically installed Prometheus, a tracer, or a trace exporter.
 
-## 3. Các thành phần của Observation API
+## 3. Components of the Observation API
 
-| Thành phần | Chức năng | Lưu ý khi dùng |
+| Component | Function | Usage Notes |
 | --- | --- | --- |
-| `Observation` | Đại diện một operation, có vòng đời `start → scope → stop`; cho phép thêm key-values và ghi nhận lỗi | Phải bảo đảm kết thúc observation và đóng scope |
-| `ObservationRegistry` | Điểm đăng ký và cấu hình các handler/convention/filter; được Spring Boot tạo và quản lý khi tích hợp observability | Dùng bean do Spring cung cấp, tránh tự tạo registry rời rạc |
-| `Observation.Context` | Giữ metadata phục vụ instrumentation/handlers và trạng thái observation | Dữ liệu đặt trong context **không tự động trở thành tag** |
-| `ObservationHandler` | Xử lý các sự kiện vòng đời observation | Handler cho metrics và handler cho tracing có nhiệm vụ khác nhau |
-| `ObservationConvention` | Đặt tên operation và xác định key-values nhất quán | Hữu ích với instrumentation dùng chung |
-| `ObservationPredicate` | Chấp nhận hoặc bỏ qua một observation | Có thể khiến operation không tạo tín hiệu |
-| `ObservationFilter` | Điều chỉnh context/metadata trước khi observation kết thúc | Phụ thuộc giai đoạn xử lý, cần hiểu lifecycle |
-| `MeterRegistry` | Quản lý meter như timer, counter, gauge và xuất metrics | Không phải nơi quản lý span |
-| `Tracer` và trace exporter | Quản lý span, trace context, sampling và xuất dữ liệu tracing | Không quyết định tổng số counter của ứng dụng |
+| `Observation` | Represents an operation with a `start → scope → stop` lifecycle; allows adding key-values and recording errors | Must ensure observation is stopped and scope is closed |
+| `ObservationRegistry` | Registration and configuration point for handlers/conventions/filters; created and managed by Spring Boot when observability is integrated | Use the Spring-provided bean; avoid creating isolated registries |
+| `Observation.Context` | Holds metadata for instrumentation/handlers and observation state | Data placed in context **does not automatically become a tag** |
+| `ObservationHandler` | Handles observation lifecycle events | Metrics handlers and tracing handlers have different duties |
+| `ObservationConvention` | Names operations and determines key-values consistently | Useful for shared instrumentation |
+| `ObservationPredicate` | Accepts or skips an observation | Can cause an operation to emit no signal |
+| `ObservationFilter` | Adjusts context/metadata before an observation finishes | Phase-dependent; requires understanding the lifecycle |
+| `MeterRegistry` | Manages meters such as timers, counters, gauges and exports metrics | Not where spans are managed |
+| `Tracer` and trace exporter | Manage spans, trace context, sampling, and export tracing data | Do not determine the application's total meter counts |
 
-Một handler chuẩn cho metrics là `DefaultMeterObservationHandler`. Khi handler này được gắn vào `ObservationRegistry`, nó có thể tạo **Timer theo tên observation** khi operation dừng; các tín hiệu event của Observation còn có cơ chế ghi nhận tùy handler/phiên bản. Với tracing handler, vòng đời observation có thể tạo và đóng một **span**.
+A standard handler for metrics is `DefaultMeterObservationHandler`. When attached to `ObservationRegistry`, it can create a **Timer named after the observation** when the operation stops; Observation event signals also have recording behavior depending on handler/version. With a tracing handler, the observation lifecycle can start and finish a **span**.
 
-**Không được suy luận ngược:** thấy `MeterRegistry` hoạt động chưa đủ để khẳng định tracing bridge đã được đăng ký; thấy trace trong backend cũng không chứng minh một metrics registry cụ thể đã scrape thành công.
+**Do not infer backward:** seeing `MeterRegistry` active does not prove a tracing bridge is registered; seeing traces in a backend does not prove a specific metrics registry is scraping successfully.
 
-### 3.1. Vòng đời quan trọng hơn lời gọi API lẻ
+### 3.1. Lifecycle Matters More Than Isolated API Calls
 
 ~~~mermaid
 sequenceDiagram
@@ -72,49 +72,49 @@ sequenceDiagram
     App->>Obs: start()
     Obs->>H: onStart
     App->>Obs: openScope()
-    Note over App,Obs: Business code thực thi trong scope
-    App->>Obs: error(exception) nếu có
+    Note over App,Obs: Business code executes inside scope
+    App->>Obs: error(exception) if any
     App->>Obs: close scope
     App->>Obs: stop()
     Obs->>H: onStop
-    Note over H: Metrics timer hoàn tất; span đóng
+    Note over H: Metrics timer completes; span closes
 ~~~
 
-Thay vì quản lý thủ công từng bước, có thể dùng `observation.observe(() -> work())`; Micrometer quản lý start, scope, stop và báo lỗi khi callback ném exception theo hợp đồng API. Với công việc bất đồng bộ, thời điểm callback kết thúc có thể khác thời điểm tác vụ nền thực sự hoàn tất — cần chọn phạm vi quan sát thích hợp.
+Instead of managing every step manually, you can use `observation.observe(() -> work())`; Micrometer manages start, scope, stop, and reports errors if the callback throws an exception per the API contract. For asynchronous work, when the callback returns may differ from when the background task actually finishes—choose the observation boundary appropriately.
 
-## 4. Quy tắc cốt lõi: low cardinality và high cardinality
+## 4. Core Rule: Low Cardinality and High Cardinality
 
-**Cardinality** là số giá trị khác nhau mà một tag có thể nhận. Với metrics, mỗi tổ hợp `meter name + tags` có thể tạo một time series riêng. Nếu đặt giá trị riêng từng request thành metric tag, số series tăng cực nhanh, làm tốn bộ nhớ và chi phí backend.
+**Cardinality** is the number of distinct values a tag can take. For metrics, each combination of `meter name + tags` can create a separate time series. Making per-request unique values into metric tags causes series count to skyrocket, consuming memory and backend cost.
 
-Micrometer phân metadata thành hai nhóm:
+Micrometer divides metadata into two groups:
 
-| Phân loại | Ví dụ | Đi vào metrics? | Đi vào traces? |
+| Classification | Example | Goes to Metrics? | Goes to Traces? |
 | --- | --- | --- | --- |
-| **Low cardinality** — số giá trị nhỏ, hữu hạn, được kiểm soát | `module.identifier=orders`, `operation=quote`, `channel=WEB` | **Có**, dưới dạng meter tags khi metrics handler sử dụng | **Có**, dưới dạng span attributes/tags khi tracing handler sử dụng |
-| **High cardinality** — nhiều giá trị hoặc không có giới hạn thực tế | `operation.reference=req-7f...`, đường dẫn chứa ID | **Không** được đưa vào meter tags bởi handler metrics mặc định | **Có thể có** trên span khi handler/exporter cho phép |
-| **Dữ liệu trong `Observation.Context` không được đưa ra làm key-value** | Object request/response, thông tin nội bộ của handler | Không tự xuất | Không tự xuất |
-| **Dữ liệu nghiệp vụ không được instrument** | Nội dung object trong bộ nhớ, database row | Không | Không |
+| **Low cardinality** — small, finite, controlled value set | `module.identifier=orders`, `operation=quote`, `channel=WEB` | **Yes**, as meter tags when a metrics handler consumes them | **Yes**, as span attributes/tags when a tracing handler consumes them |
+| **High cardinality** — many values or practically unbounded | `operation.reference=req-7f...`, paths containing IDs | **No**, excluded from meter tags by default metrics handlers | **May appear** on spans when handler/exporter allow |
+| **Data in `Observation.Context` not exposed as key-value** | Request/response objects, internal handler state | Not auto-exported | Not auto-exported |
+| **Uninstrumented business data** | In-memory objects, database rows | No | No |
 
-Quy tắc được Spring Boot diễn đạt rõ: **low-cardinality tags được đưa vào metrics và traces; high-cardinality tags chỉ được đưa vào traces**. “Chỉ” ở đây nói về **đường xử lý observation metadata mặc định**, không có nghĩa trace backend luôn nhận tất cả high-cardinality attributes: sampling, filter, exporter và cấu hình riêng vẫn có thể loại chúng.
+Spring Boot states the rule clearly: **low-cardinality tags go to both metrics and traces; high-cardinality tags go only to traces**. "Only" here refers to the **default observation metadata pipeline**, not a guarantee that the trace backend always receives every high-cardinality attribute: sampling, filters, exporters, and custom config may still drop them.
 
-### 4.1. Tên phương thức và ý nghĩa
+### 4.1. Method Names and Meaning
 
 ~~~java
 observation.lowCardinalityKeyValue("channel", "WEB");
 observation.highCardinalityKeyValue("operation.reference", "ref-8e2a");
 ~~~
 
-Hai lời gọi đều đưa metadata vào observation, nhưng **đánh dấu mục đích sử dụng khác nhau**. Hãy dùng `lowCardinalityKeyValue` khi có một tập giá trị ổn định và câu hỏi thống kê rõ ràng. Hãy cân nhắc `highCardinalityKeyValue` khi cần định vị một operation cụ thể trong trace, với chính sách bảo mật và lưu trữ phù hợp.
+Both calls attach metadata to the observation, yet **mark different intended uses**. Use `lowCardinalityKeyValue` when you have a stable value set and a clear statistical question. Consider `highCardinalityKeyValue` when you need to locate a specific operation in a trace, under appropriate security and retention policies.
 
-Không phải cứ gọi `highCardinalityKeyValue` là có thể đặt email, access token, dữ liệu thanh toán hoặc thông tin cá nhân vào span. Trace data có thể được gửi đến hệ thống bên ngoài và lưu trong thời gian dài; ưu tiên định danh kỹ thuật ngẫu nhiên, hạn chế quyền truy cập và áp dụng quy tắc che giấu/redaction của tổ chức.
+Calling `highCardinalityKeyValue` does not make it safe to put emails, access tokens, payment data, or personal details into spans. Trace data can be shipped to external systems and retained long-term; prefer opaque technical identifiers, restrict access, and enforce organizational masking/redaction rules.
 
-### 4.2. Một ví dụ cardinality
+### 4.2. A Cardinality Example
 
-Giả sử mỗi operation có 3 channel và 4 kết quả xử lý; metric `shop.order.quote` có tối đa **12 tổ hợp tag** từ hai chiều đó trước khi xét các common tags. Nếu thêm `orderId` và có 500.000 đơn, metric có thể tăng đến hàng triệu tổ hợp qua thời gian. Tracing có thể dùng ID kỹ thuật để điều tra từng operation, nhưng không biến ID thành low-cardinality metric tag.
+Suppose each operation has 3 channels and 4 outcomes; the `shop.order.quote` metric has at most **12 tag combinations** from those two dimensions before adding common tags. If you add `orderId` across 500,000 orders, the metric can grow to millions of combinations over time. Tracing can use a technical ID to investigate an individual operation, without turning that ID into a low-cardinality metric tag.
 
-## 5. Ví dụ Java: một observation sinh hai loại metadata
+## 5. Java Example: One Observation Emitting Two Kinds of Metadata
 
-Ví dụ sau nằm trong module `orders` của ứng dụng Spring Boot. Chúng ta có một service với hai nhãn được kiểm soát và một mã tham chiếu kỹ thuật dùng để đối chiếu trace.
+The following example lives in the `orders` module of a Spring Boot application. We have a service with two controlled labels and a technical reference code for trace lookup.
 
 ~~~java
 package com.example.shop.orders;
@@ -147,83 +147,83 @@ public class OrderQuoteService {
     }
 
     private String calculateQuote() {
-        // Chỉ mô phỏng thao tác; không phải hệ thống định giá thực.
+        // Simulates operation only; not a real pricing system.
         return "QUOTE_READY";
     }
 }
 ~~~
 
-**Phân tích theo từng dòng:**
+**Line-by-line analysis:**
 
-1. `"shop.order.quote"` là tên observation có số biến thể cố định. Với metrics handler mặc định, đây thường là **tên Timer**.
-2. `contextualName("quote order")` là tên có ý nghĩa khi quan sát trong ngữ cảnh trace; tên hiển thị span phụ thuộc tracing convention/handler.
-3. `module.identifier=orders` và `order.channel=WEB/MOBILE/API` thuộc low cardinality: chúng có thể tạo các meter time series khác nhau và xuất hiện trên span.
-4. `operation.reference` có nhiều giá trị: chỉ dành cho việc tìm span/trace, không dùng làm nhãn của Timer.
-5. `observe(...)` mở scope cho code trong callback và dừng observation khi callback kết thúc; khi có lỗi được ném ra, API xử lý việc báo lỗi theo lifecycle.
+1. `"shop.order.quote"` is an observation name with fixed variation. With the default metrics handler, this typically becomes the **Timer name**.
+2. `contextualName("quote order")` is a meaningful name when viewing traces; the displayed span name depends on the tracing convention/handler.
+3. `module.identifier=orders` and `order.channel=WEB/MOBILE/API` are low cardinality: they can create distinct meter time series and also appear on spans.
+4. `operation.reference` has many values: intended solely for finding spans/traces, not for Timer labels.
+5. `observe(...)` opens scope for code inside the callback and stops the observation when the callback ends; if an error is thrown, the API handles error reporting per the lifecycle.
 
-Trong code production, xác minh `opaqueReference` không chứa thông tin nhạy cảm; nếu không cần tra cứu theo reference thì bỏ hẳn high-cardinality attribute. Đừng truyền raw token, email, số điện thoại hay giá trị nhạy cảm chỉ để minh họa tracing.
+In production code, verify `opaqueReference` contains no sensitive data; if reference-based lookup is unneeded, omit the high-cardinality attribute altogether. Never pass raw tokens, emails, phone numbers, or sensitive values merely to demonstrate tracing.
 
-### 5.1. Cùng một operation được nhìn bằng hai góc độ
+### 5.1. Viewing the Same Operation from Two Angles
 
-Giả sử bạn đã chạy `createQuote("ref-a1", Channel.WEB)` và `createQuote("ref-b2", Channel.MOBILE)`. **Bảng dưới là dự kiến khái niệm, không phải output được đo thực tế:**
+Suppose you ran `createQuote("ref-a1", Channel.WEB)` and `createQuote("ref-b2", Channel.MOBILE)`. **The table below is a conceptual expectation, not live measured output:**
 
-| Thuộc tính | Metrics Timer `shop.order.quote` | Span tương ứng |
+| Property | Metrics Timer `shop.order.quote` | Corresponding Span |
 | --- | --- | --- |
-| Tên operation | `shop.order.quote` (tên meter) | Có thể hiển thị `quote order` theo contextual name |
+| Operation name | `shop.order.quote` (meter name) | May display `quote order` per contextual name |
 | `module.identifier` | `orders` | `orders` |
-| `order.channel` | `WEB` hoặc `MOBILE` | `WEB` hoặc `MOBILE` |
-| `operation.reference` | **Không có** trong tags mặc định | Có thể thấy `ref-a1`, `ref-b2` trên span được xuất |
-| Thời gian | COUNT, tổng thời gian, giá trị tối đa và histogram nếu cấu hình | Start/end timestamps và duration của từng span |
-| Định danh | Meter identity = name + tags | `traceId`, `spanId`, parent relationship |
+| `order.channel` | `WEB` or `MOBILE` | `WEB` or `MOBILE` |
+| `operation.reference` | **Absent** from default tags | May show `ref-a1`, `ref-b2` on exported spans |
+| Timing | COUNT, total time, max value, and histogram if configured | Start/end timestamps and duration of each span |
+| Identity | Meter identity = name + tags | `traceId`, `spanId`, parent relationship |
 
-Metrics giúp so sánh trung bình/tốc độ/percentile qua nhiều lần gọi; trace cho phép xem một lần cụ thể đi qua module nào và chờ ở đâu. Tracing thường dùng sampling, vì vậy **số span backend nhận được có thể thấp hơn số lần timer ghi nhận**.
+Metrics let you compare averages/rates/percentiles across many calls; traces let you inspect which modules a specific execution entered and where it waited. Tracing commonly uses sampling, so **the number of spans received by the backend can be lower than the count recorded by the timer**.
 
-## 6. Những gì metrics handler thực sự ghi nhận
+## 6. What Metrics Handlers Actually Record
 
-Khi `DefaultMeterObservationHandler` được đăng ký trong `ObservationRegistry`, kết quả cơ bản của một observation hoàn tất là **Timer** có tên observation.
+When `DefaultMeterObservationHandler` is registered in `ObservationRegistry`, the primary output of a completed observation is a **Timer** carrying the observation name.
 
-| Dữ liệu | Đưa vào meter thế nào? | Khi nào thấy? |
+| Data | How It Enters the Meter | When Visible |
 | --- | --- | --- |
-| Observation name | Tên meter, ví dụ `shop.order.quote` | Khi handler tạo/ghi meter |
-| Low-cardinality key-values | Tag của timer (cùng một name có thể chia thành nhiều series) | Khi timer được ghi |
-| High-cardinality key-values | **Không** làm meter tags | Không xuất hiện trong metric mặc định |
-| Khoảng thời gian start–stop | Timer thống kê duration | Sau observation hoàn tất |
-| Lỗi được báo cho observation | Handler có thể thêm tag `error` theo loại lỗi | Sau operation lỗi, tùy cơ chế báo lỗi |
-| `Observation.event(...)` | Một số phiên bản/handler có thể tạo event counter riêng theo observation/event name | Chỉ khi handler hỗ trợ và có event được signal |
-| Long task timer | Có cấu hình/hỗ trợ riêng, không mặc định có ở mọi phiên bản | Khi bật và handler theo dõi task đang chạy |
+| Observation name | Meter name, e.g., `shop.order.quote` | When the handler creates/records the meter |
+| Low-cardinality key-values | Timer tags (one name can split into multiple series) | When the timer is recorded |
+| High-cardinality key-values | **Not** used as meter tags | Absent from default metrics |
+| Start–stop interval | Timer duration statistics | After the observation completes |
+| Error reported to observation | Handler may attach an `error` tag by error type | After a failed operation, depending on error reporting |
+| `Observation.event(...)` | Some versions/handlers may create dedicated event counters by observation/event name | Only when supported by the handler and signaled |
+| Long task timer | Separately configured/supported, not default in every version | When enabled and handler tracks active tasks |
 
-Với Micrometer Observation bản hiện hành, tài liệu `DefaultMeterObservationHandler` mô tả Timer `<observation-name>`; Counter `<observation-name>.<event-name>` cho `Observation.event(...)`; LongTaskTimer `<observation-name>.active` là **tùy chọn**. Không mặc định mọi observation sẽ tự tạo nhiều meter loại khác nhau trong mọi tổ hợp phiên bản.
+In current Micrometer Observation releases, `DefaultMeterObservationHandler` docs describe Timer `<observation-name>`, Counter `<observation-name>.<event-name>` for `Observation.event(...)`, and optional LongTaskTimer `<observation-name>.active`. Do not assume every observation automatically creates all meter kinds across every version combination.
 
-**Lưu ý đếm thời gian:** duration trong Timer là một sample cho operation hoàn tất. Timer có thể cung cấp `COUNT`, `TOTAL_TIME` và `MAX`; histogram/percentile phụ thuộc cấu hình distribution. Timer không tự cho biết thao tác thuộc trace nào hay `orderId` của lần gọi cụ thể.
+**Timing note:** duration in a Timer is one sample per completed operation. A Timer can provide `COUNT`, `TOTAL_TIME`, and `MAX`; histograms/percentiles depend on distribution configuration. A Timer does not tell you which trace an operation belonged to or the `orderId` of a specific call.
 
-### 6.1. Cardinality cao làm hại metrics ra sao?
+### 6.1. How High Cardinality Harms Metrics
 
-Một meter thường được phân biệt bằng `name + tags`. Nếu tag `operation.reference` có một triệu giá trị khác nhau, registry có thể phải giữ một lượng rất lớn meter/time series. Điều này ảnh hưởng bộ nhớ ứng dụng, thời gian scrape, chi phí ingest và chi phí truy vấn. Thiết kế dùng các nhóm hữu hạn:
+A meter is typically distinguished by `name + tags`. If `operation.reference` has one million distinct values, the registry may have to maintain an enormous number of meters/time series. This affects application memory, scrape time, ingestion cost, and query cost. Design using finite groups:
 
 ~~~text
-Tốt: order.channel = WEB | MOBILE | API
-Tốt: outcome       = SUCCESS | REJECTED | ERROR
-Tránh: order.id    = ORD-00001 | ORD-00002 | ...
-Tránh: request.url = /orders/1 | /orders/2 | ...
+Good:  order.channel = WEB | MOBILE | API
+Good:  outcome       = SUCCESS | REJECTED | ERROR
+Avoid: order.id      = ORD-00001 | ORD-00002 | ...
+Avoid: request.url   = /orders/1 | /orders/2 | ...
 ~~~
 
-Nếu cần route HTTP, dùng mẫu `/orders/{id}` làm nhãn thống kê thay vì path chứa ID. Nếu cần điều tra một order, sử dụng correlation an toàn trong trace/log có quyền truy cập phù hợp.
+When an HTTP route is needed, use a template `/orders/{id}` as the statistical tag rather than a path containing IDs. When investigating an order, use safe correlation in traces/logs with proper access controls.
 
-## 7. Những gì tracing handler thực sự ghi nhận
+## 7. What Tracing Handlers Actually Record
 
-Khi tracing handler/bridge được cài đặt, một observation có thể được biểu diễn thành span. Dữ liệu thường liên quan:
+When a tracing handler/bridge is installed, an observation can be represented as a span. Typically involved data:
 
-| Dữ liệu | Trong trace/span | Giới hạn |
+| Data | In Trace/Span | Limitations |
 | --- | --- | --- |
-| Tên operation/contextual name | Tên span | Có thể được thay đổi bởi convention/handler |
-| Low-cardinality key-values | Span attributes/tags | Chỉ xuất khi handler/exporter hỗ trợ |
-| High-cardinality key-values | Span attributes/tags | Không phải giấy phép ghi dữ liệu nhạy cảm |
-| Start/end, duration | Thời điểm và thời lượng của span | Đọc theo waterfall của từng lần chạy |
-| Current trace context | `traceId`, `spanId`, parent/links | Cần propagation để không đứt khi đổi thread |
-| Lỗi/exception | Error metadata hoặc span status tùy instrumentation | Không mặc định mọi lỗi đều có stack trace |
-| Event signal | Có thể là span event khi tracing handler hỗ trợ | Không đồng nghĩa Spring application event publication |
+| Operation name / contextual name | Span name | May be overridden by convention/handler |
+| Low-cardinality key-values | Span attributes/tags | Only exported when handler/exporter support them |
+| High-cardinality key-values | Span attributes/tags | Not a license to record sensitive data |
+| Start/end, duration | Span timestamps and duration | Read along the waterfall of a single execution |
+| Current trace context | `traceId`, `spanId`, parent/links | Requires propagation not to break across thread hops |
+| Errors/exceptions | Error metadata or span status depending on instrumentation | Not guaranteed to include full stack traces for all errors |
+| Event signals | May appear as span events when supported by tracing handler | Not equivalent to Spring application event publication |
 
-Ví dụ **đơn giản hóa** của span trong một request tạo quote:
+**Simplified** example of a span in a quote-creation request:
 
 ~~~yaml
 traceId: "61ba9472a8c84eaa88555d08f7811620"
@@ -237,34 +237,34 @@ attributes:
   operation.reference: "ref-a1"
 ~~~
 
-Đây là **mô hình minh họa**, không phải payload chuẩn của Zipkin/OTLP/Jaeger. Span thực tế có thể không xuất vì sampler loại bỏ, collector không truy cập được, thiếu bridge, hoặc có cấu hình lọc/redaction. `traceId` và `spanId` là định danh trace, **không phải mặc định là low-cardinality metric tags**.
+This is an **illustrative model**, not a canonical Zipkin/OTLP/Jaeger payload. An actual span might not be exported if dropped by a sampler, collector is unreachable, bridge is missing, or filtering/redaction rules exist. `traceId` and `spanId` are trace identifiers, **not default low-cardinality metric tags**.
 
-### 7.1. Sampling không đồng nghĩa cắt giảm metrics
+### 7.1. Sampling Does Not Reduce Metrics
 
-Đặt `management.tracing.sampling.probability=0.1` có thể khiến chỉ một phần operation được ghi nhận trong tracing backend. Tuy nhiên, metrics timer vẫn có thể ghi nhận **mọi observation hoàn tất** nếu meter handler đang hoạt động. Vì thế:
+Setting `management.tracing.sampling.probability=0.1` causes only a fraction of operations to be recorded in the tracing backend. However, metrics timers can still record **every completed observation** if the meter handler is active. Therefore:
 
-- Nếu Timer có `COUNT=1,000` nhưng chỉ tìm thấy khoảng 100 span trong backend, sampling có thể là giải thích hợp lý.
-- Nếu có spans nhưng thiếu một số Operation tags, kiểm tra tracing convention, filter, collector và exporter.
-- Nếu cả Timer lẫn span đều không có, kiểm tra xem instrumentation có thật sự tạo observation và có bị `ObservationPredicate` loại bỏ hay không.
+- If a Timer shows `COUNT=1,000` while only ~100 spans appear in the backend, sampling is a reasonable explanation.
+- If spans exist but lack certain Operation tags, inspect tracing conventions, filters, collectors, and exporters.
+- If both Timer and spans are missing, check whether instrumentation actually created the observation or whether an `ObservationPredicate` dropped it.
 
-Không lấy số lượng span trong backend làm tổng số request chính xác. Traces là dữ liệu chi tiết, thường được lấy mẫu; metrics là dữ liệu tổng hợp theo thời gian.
+Never use span counts in the backend as the exact total request count. Traces are detailed, typically sampled telemetry; metrics are time-aggregated telemetry.
 
-## 8. Ứng dụng vào Spring Modulith: module entry và event metrics
+## 8. Applying to Spring Modulith: Module Entry and Event Metrics
 
-Trong Spring Modulith, phần observability instrument các **Spring component thuộc API của application module**. Khi có lời gọi đi vào một điểm được quan sát, framework tạo Micrometer Observation và, với tracing pipeline phù hợp, sinh module entry span.
+In Spring Modulith, observability instruments **Spring components belonging to an application module's API**. When a call enters an observed point, the framework creates a Micrometer Observation and, with a suitable tracing pipeline, emits a module entry span.
 
-Tài liệu Spring Modulith công bố các key của module entry:
+Spring Modulith documentation lists the module entry keys:
 
-| Key trên module span | Ý nghĩa |
+| Key on Module Span | Meaning |
 | --- | --- |
-| `module.identifier` | Định danh kỹ thuật của module |
-| `module.name` | Tên dễ đọc của module |
-| `module.method` | Method được thực thi tại module entry |
-| `module.invocation-type` | Loại lời gọi, như `bean` hoặc `event listener` |
+| `module.identifier` | Technical module identifier |
+| `module.name` | Human-readable module name |
+| `module.method` | Method executed at module entry |
+| `module.invocation-type` | Invocation kind, such as `bean` or `event listener` |
 
-Các tên key trên giúp tra cứu từng lần gọi của module trong trace. Không suy diễn rằng **cả bốn key** chắc chắn xuất hiện dưới cùng hình thức trên mọi timer: danh sách low/high cardinality của observation convention và handler quyết định chúng có trở thành **metric tags** hay không. Cần đối chiếu dữ liệu runtime và API của dòng Spring Modulith thực tế.
+These keys help locate individual module invocations in traces. Do not assume **all four keys** necessarily appear in the exact same form on every timer: the observation convention's low/high cardinality lists and handlers determine whether they become **metric tags**. Verify against runtime telemetry and the API of your actual Spring Modulith release.
 
-### 8.1. Ví dụ đồng bộ qua ranh giới module
+### 8.1. Synchronous Example Across a Module Boundary
 
 ~~~mermaid
 sequenceDiagram
@@ -277,37 +277,37 @@ sequenceDiagram
     Orders->>Payments: authorize()
     Note over Payments: Instrumented module entry observation
     Payments->>Handlers: Observation lifecycle
-    Note over Handlers: Timer/metric tags và span/trace tags
+    Note over Handlers: Timer/metric tags and span/trace tags
     Payments-->>Orders: Result
     Orders-->>HTTP: Response
 ~~~
 
-Một trace có thể cho biết lời gọi `orders.placeOrder` dẫn tới `payments.authorize`, còn metrics có thể cho biết số lần `payments` được instrument và latency của những operation đó trong một khoảng thời gian. Cùng module identifier xuất hiện trong cả hai loại tín hiệu **không có nghĩa mỗi timer series tương ứng với đúng một span trong backend**.
+A trace can show that calling `orders.placeOrder` led to `payments.authorize`, while metrics show how often `payments` was instrumented and the latency of those operations over a time window. Having the same module identifier appear in both signal types **does not mean each timer series corresponds one-to-one with a span in the backend**.
 
-### 8.2. Event publication counter không phải Timer của Observation
+### 8.2. Event Publication Counters Are Not Observation Timers
 
-Spring Modulith còn có metrics đếm các domain event đã được publish:
+Spring Modulith also provides metrics counting published domain events:
 
-- `module.events.published`, counter tổng hợp có tag `module.identifier`, `module.name`, `module.event.type`.
-- `module.events.published.$moduleIdentifier.$simpleEventTypeName`, counter riêng từng event type có thể làm giàu bằng `ModulithEventMetricsCustomizer`.
+- `module.events.published`, an aggregate counter carrying `module.identifier`, `module.name`, `module.event.type` tags.
+- `module.events.published.$moduleIdentifier.$simpleEventTypeName`, a per-event-type counter that can be enriched via `ModulithEventMetricsCustomizer`.
 
-Chúng là **event publication counters** do Spring Modulith cung cấp, có quy ước tên và key riêng. Đừng mặc định chúng được tạo bằng cách gọi `Observation.event(...)` từ ví dụ `shop.order.quote` ở trên. Cũng không được lấy counter publish làm bằng chứng listener đã xử lý thành công.
+These are **event publication counters** provided by Spring Modulith with their own naming and key conventions. Do not assume they are created by calling `Observation.event(...)` from the `shop.order.quote` example above. Nor should publish counters be taken as proof that listeners succeeded.
 
-| Tín hiệu | Đo điều gì? | Ví dụ câu hỏi |
+| Signal | What It Measures | Example Question |
 | --- | --- | --- |
-| Module entry span | Một lần đi vào API của module được instrument | Lần gọi thanh toán này nằm dưới request nào? |
-| Timer tạo từ Observation | Tần suất và thời lượng operation được quan sát | Mức latency của thao tác quote theo channel? |
-| Event publication counter | Số lần domain event được phát ra theo module/type | `orders` công bố bao nhiêu `OrderPlaced`? |
-| Event Publication Registry | Vòng đời publication đến transactional listener | Publication nào còn chưa hoàn tất? |
-| Module graph/Actuator `modulith` | Module và dependency được nhận diện | Module `notifications` phụ thuộc vào event type của ai? |
+| Module entry span | One call entering an instrumented module API | Which request triggered this payment call? |
+| Timer created from Observation | Frequency and duration of an observed operation | What is the quote operation latency by channel? |
+| Event publication counter | Number of domain event publications by module/type | How many `OrderPlaced` events did `orders` publish? |
+| Event Publication Registry | Lifecycle of publications to transactional listeners | Which publications are still incomplete? |
+| Module graph / Actuator `modulith` | Detected modules and dependencies | Whose event types does the `notifications` module depend on? |
 
-Những dữ liệu này **bổ trợ** nhau, không thay thế nhau.
+These signals **complement** each other; they do not replace one another.
 
-## 9. Cấu hình tối thiểu để kiểm tra cả hai đầu ra
+## 9. Minimal Configuration to Verify Both Outputs
 
-### 9.1. Phần metrics/Actuator
+### 9.1. Metrics/Actuator Part
 
-Với một dự án Spring Boot có dependency management tương thích, phần metrics thường dựa trên Actuator:
+In a Spring Boot project with compatible dependency management, metrics generally rely on Actuator:
 
 ~~~xml
 <dependency>
@@ -316,7 +316,7 @@ Với một dự án Spring Boot có dependency management tương thích, phầ
 </dependency>
 ~~~
 
-Khi cần Prometheus, thêm registry:
+When Prometheus is needed, add the registry:
 
 ~~~xml
 <dependency>
@@ -326,7 +326,7 @@ Khi cần Prometheus, thêm registry:
 </dependency>
 ~~~
 
-Trong môi trường học tập, expose endpoints cần thiết:
+In a learning environment, expose the needed endpoints:
 
 ~~~yaml
 # application-dev.yml
@@ -337,11 +337,11 @@ management:
         include: "health,metrics,prometheus"
 ~~~
 
-Nếu không dùng Prometheus, có thể bỏ `prometheus` khỏi `include`. Bảo vệ management endpoints ở môi trường production; `exposure` chỉ quyết định đường HTTP có được công bố, còn xác thực/phân quyền cần cấu hình riêng.
+If not using Prometheus, omit `prometheus` from `include`. Secure management endpoints in production environments; `exposure` only controls which HTTP paths are published, whereas authentication/authorization must be configured separately.
 
-### 9.2. Phần Spring Modulith và tracing
+### 9.2. Spring Modulith and Tracing Part
 
-Nếu muốn module entry spans và Actuator module metadata, có thể dùng Spring Modulith Insight starter:
+If you want module entry spans and Actuator module metadata, you can use the Spring Modulith Insight starter:
 
 ~~~xml
 <dependency>
@@ -351,9 +351,9 @@ Nếu muốn module entry spans và Actuator module metadata, có thể dùng Sp
 </dependency>
 ~~~
 
-Nó cung cấp hỗ trợ observability/Actuator của Modulith, nhưng muốn **xuất traces** còn phải cài Micrometer Tracing bridge, exporter và cấu hình collector phù hợp với **dòng Spring Boot đang dùng**. Ví dụ Spring Boot 3.x thường dùng các artifact Micrometer Tracing + exporter tương ứng; Spring Boot 4.x có hệ starter OpenTelemetry riêng. Không trộn cấu hình từ các major version khi chưa xác minh BOM.
+It provides Modulith observability/Actuator support, but **exporting traces** still requires installing a Micrometer Tracing bridge, exporter, and collector config matching the **Spring Boot generation in use**. For example, Spring Boot 3.x typically uses matching Micrometer Tracing + exporter artifacts; Spring Boot 4.x has its own OpenTelemetry starter. Never mix configurations across major versions without checking the BOM.
 
-Trong môi trường thử nghiệm, có thể tạm bật sampling toàn phần:
+In a test environment, you can temporarily enable full sampling:
 
 ~~~yaml
 management:
@@ -362,26 +362,26 @@ management:
       probability: 1.0
 ~~~
 
-Chỉ tăng sampling để dễ kiểm tra; production cần xem xét lưu lượng, chi phí, dữ liệu và khả năng lưu trữ trace. Cấu hình sampling **không thay thế** exporter và không tự mở trace UI trên `/actuator/metrics`.
+Only raise sampling for easier verification; production must account for traffic, cost, data policy, and trace storage capacity. Configuring sampling **does not replace** an exporter and does not expose a trace UI at `/actuator/metrics`.
 
-### 9.3. Một luồng kiểm tra nên làm
+### 9.3. Recommended Verification Flow
 
-1. Tạo request khiến `OrderQuoteService.createQuote(...)` chạy, đồng thời qua ít nhất một public API module được Modulith instrument.
-2. Kiểm tra `/actuator/metrics/shop.order.quote` sau khi operation kết thúc.
-3. Tìm trace tương ứng trong tracing backend, quan sát các spans có tag module và span của `quote order` nếu đã được instrument và sample.
-4. Xác nhận `order.channel` xuất hiện trên cả meter tags lẫn span attributes (nếu handler tương ứng hoạt động).
-5. Xác nhận `operation.reference` không nằm trong metric tags, nhưng có thể thấy trong span được xuất khi cấu hình cho phép.
+1. Send a request that executes `OrderQuoteService.createQuote(...)` while also passing through at least one public module API instrumented by Modulith.
+2. Check `/actuator/metrics/shop.order.quote` after the operation finishes.
+3. Locate the corresponding trace in the tracing backend, inspecting spans with module tags and the `quote order` span if instrumented and sampled.
+4. Confirm `order.channel` appears in both meter tags and span attributes (if the matching handlers are active).
+5. Confirm `operation.reference` is absent from metric tags, yet visible in exported spans when config permits.
 
-## 10. Đọc metrics ở Actuator
+## 10. Reading Metrics in Actuator
 
-Sau khi gọi ít nhất một operation `createQuote(...)`:
+After invoking `createQuote(...)` at least once:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/metrics/shop.order.quote
 ~~~
 
-Ví dụ response **minh họa** của Timer:
+**Illustrative** Timer response example:
 
 ~~~json
 {
@@ -399,147 +399,147 @@ Ví dụ response **minh họa** của Timer:
 }
 ~~~
 
-Giá trị và đơn vị thời gian ở đây **chỉ để minh họa cách đọc**; Actuator trả `baseUnit` hoặc thông số khác theo meter/version và sẽ phản ánh số đo thực tế của ứng dụng. Khi cần tính duration, xác minh đơn vị trước khi suy ra milliseconds.
+Values and time units here **only illustrate how to read the response**; Actuator returns `baseUnit` or other fields depending on meter/version and reflects your application's actual measurements. When computing durations, verify the unit before assuming milliseconds.
 
-Điểm cần thấy:
+What to look for:
 
-- `COUNT`: số sample Timer đã ghi.
-- `TOTAL_TIME`: tổng duration của các sample được chọn.
-- `MAX`: thời lượng tối đa được meter theo dõi trong cửa sổ/thời gian phù hợp với registry.
-- `availableTags`: các chiều tag có thể dùng để lọc. **Không có** `operation.reference`.
+- `COUNT`: number of samples recorded by the Timer.
+- `TOTAL_TIME`: sum of durations for the selected samples.
+- `MAX`: maximum duration tracked by the meter over the registry's window/time decay.
+- `availableTags`: tag dimensions available for filtering. **`operation.reference` is absent.**
 
-Lọc riêng channel:
+Filtering by a specific channel:
 
 ~~~bash
 curl -i "http://localhost:8080/actuator/metrics/shop.order.quote?tag=module.identifier:orders&tag=order.channel:WEB"
 ~~~
 
-Actuator dùng **tên meter Micrometer gốc** trong đường dẫn, không dùng tên đã được chuẩn hóa sang Prometheus. Nếu không thấy metric, hãy xác minh operation thực sự chạy và kết thúc, Registry có meter handler, endpoint được expose và request đang đi vào đúng instance/management port.
+Actuator uses the **original Micrometer meter name** in the URL path, not the Prometheus-normalized name. If a metric is missing, verify the operation actually executed and finished, the Registry has a meter handler, the endpoint is exposed, and requests reach the right instance/management port.
 
-### 10.1. Kiểm tra tên Prometheus thật trước khi viết truy vấn
+### 10.1. Check Real Prometheus Names Before Writing Queries
 
-Với registry Prometheus:
+With the Prometheus registry:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Timer có thể xuất dưới các series theo quy ước Prometheus như `shop_order_quote_seconds_count`, `shop_order_quote_seconds_sum`; tên thực tế phụ thuộc registry và base unit. Ví dụ giả sử exporter dùng các series này:
+Timers may export under Prometheus-convention series such as `shop_order_quote_seconds_count`, `shop_order_quote_seconds_sum`; exact names depend on the registry and base unit. Example assuming the exporter emits these series:
 
 ~~~promql
-# Tốc độ hoàn tất operation, nhóm theo module và channel.
+# Operation completion rate, grouped by module and channel.
 sum by (module_identifier, order_channel) (
   rate(shop_order_quote_seconds_count[5m])
 )
 ~~~
 
 ~~~promql
-# Thời gian trung bình trong 5 phút, đơn vị giây.
+# Average duration over 5 minutes, in seconds.
 sum(rate(shop_order_quote_seconds_sum[5m]))
 /
 sum(rate(shop_order_quote_seconds_count[5m]))
 ~~~
 
-Đây là **PromQL minh họa dựa trên tên giả định**. Luôn tra tên series/labels thực tế ở endpoint scrape hoặc giao diện Prometheus. Nếu cần p95/p99, phải cấu hình histogram/percentile phù hợp; không lấy `MAX` trong Actuator rồi gọi đó là p95.
+This is **illustrative PromQL based on assumed names**. Always inspect actual series/label names on the scrape endpoint or Prometheus UI. If p95/p99 are needed, configure appropriate histograms/percentiles; never take `MAX` in Actuator and call it p95.
 
-## 11. Đọc cùng operation trong tracing backend
+## 11. Reading the Same Operation in a Tracing Backend
 
-Trong Zipkin, Tempo, Jaeger hoặc công cụ tương đương, tìm trace của request tạo quote theo thời gian và service name. Một cây span lý tưởng có thể gồm:
+In Zipkin, Tempo, Jaeger, or an equivalent tool, search for the quote-creation request trace by time and service name. An ideal span tree might look like:
 
 ~~~text
 Trace: 61ba9472...
 └── HTTP POST /orders/quotes
     └── orders module entry
         └── quote order
-            └── payments module entry (nếu operation gọi module này)
+            └── payments module entry (if operation calls this module)
 ~~~
 
-Thực tế số span phụ thuộc instrumentation. Nếu `quote order` nằm trong một module entry span, nó có thể là child; nếu chạy bên ngoài scope hiện hành, nó có thể trở thành root span của trace mới.
+In practice, the span count depends on instrumentation. If `quote order` runs inside a module entry span, it can become a child; if it runs outside any active scope, it can become the root span of a new trace.
 
-Kiểm tra **attributes của span quote**:
+Check **attributes of the quote span**:
 
 ~~~text
 module.identifier = orders
 order.channel     = WEB
-operation.reference = ref-a1   # chỉ nếu được gửi an toàn
+operation.reference = ref-a1   # only if safely sent
 ~~~
 
-Hai thuộc tính đầu là low-cardinality, thuộc tính cuối là high-cardinality. Cả ba **có thể** hiện trên một span được xuất, trong khi Timer chỉ chia theo hai thuộc tính đầu và các tag chung khác.
+The first two attributes are low cardinality; the last is high cardinality. All three **can** appear on an exported span, whereas the Timer only splits by the first two attributes and other shared tags.
 
-**Mối quan hệ cha–con không tự đảm bảo:** dùng `@Async`, `Executor` hoặc Reactor scheduler có thể làm observation hiện hành mất khỏi thread mới. Spring Boot tích hợp Micrometer Context Propagation; cần cấu hình hoặc decorate executor và truyền Reactor Context phù hợp khi thực sự có ranh giới bất đồng bộ. Với durable event hoặc message broker, còn cần trace headers/correlation metadata theo giao thức.
+**Parent-child relationships are not guaranteed automatically:** using `@Async`, `Executor`, or a Reactor scheduler can drop the active observation from the new thread. Spring Boot integrates Micrometer Context Propagation; configure or decorate executors and propagate Reactor Context appropriately whenever an asynchronous boundary exists. For durable events or message brokers, protocol-specific trace headers/correlation metadata are also required.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Hiện tượng hoặc nhận định | Giải thích đúng |
+| Symptom or Claim | Accurate Explanation |
 | --- | --- |
-| “Mỗi `Observation` chắc chắn thành một span” | Không; phải có tracing handler/bridge, exporter, sampling và điểm instrumentation phù hợp |
-| “Span backend có 100 bản ghi thì chỉ có 100 operation” | Không chắc; sampler có thể chỉ giữ một phần |
-| “High-cardinality tags nên xuất luôn vào Prometheus cho tiện tìm kiếm” | Không; dễ tạo lượng time series khổng lồ, trái mục đích phân loại |
-| “Low-cardinality keys chỉ có trong metrics” | Với Spring Boot/Micrometer tracing, chúng cũng có thể được gắn vào span |
-| “Mọi dữ liệu trong `Observation.Context` đều tự thành span tags” | Không; handler/convention quyết định metadata nào được xuất |
-| “`module.events.published` là timer sinh từ `shop.order.quote`” | Không; đây là counter event publication của Spring Modulith |
-| “Có module graph thì chắc chắn có module spans” | Không; graph thể hiện dependency, spans cần execution và observability |
-| “Có trace nhưng log không có `traceId` nghĩa là trace sai” | Có thể chỉ thiếu log correlation/MDC hoặc context trong thread log |
-| “Một span mất parent là do module graph sai” | Thường cần kiểm tra trace context propagation và instrumentation |
-| “Mọi key có nhiều giá trị đều được phép đưa vào trace” | Trace backend vẫn có yêu cầu bảo mật, retention và chi phí lưu trữ |
+| "Every `Observation` definitely becomes a span." | No; you need a tracing handler/bridge, exporter, sampling, and proper instrumentation points |
+| "Span backend shows 100 records, so only 100 operations ran." | Not necessarily; a sampler may have kept only a fraction |
+| "High-cardinality tags should also be exported to Prometheus for easy search." | No; that easily creates huge numbers of time series and violates classification intent |
+| "Low-cardinality keys only exist in metrics." | With Spring Boot/Micrometer tracing, they can also be attached to spans |
+| "Everything in `Observation.Context` automatically becomes span tags." | No; handlers/conventions decide which metadata is exported |
+| "`module.events.published` is a timer generated from `shop.order.quote`." | No; that is Spring Modulith's event publication counter |
+| "Having a module graph guarantees module spans exist." | No; the graph shows dependencies, while spans require execution and observability |
+| "Having a trace while logs lack `traceId` means the trace is broken." | It may simply be missing log correlation/MDC or context on the logging thread |
+| "A span missing its parent means the module graph is wrong." | Usually check trace context propagation and instrumentation |
+| "Any multi-value key is allowed in traces." | Trace backends still have security, retention, and storage cost constraints |
 
-### 12.1. Kiểm tra tính an toàn của metadata
+### 12.1. Checking Metadata Safety
 
-Trước khi thêm một key, hỏi:
+Before adding a key, ask:
 
-1. Mục tiêu là tổng hợp dashboard hay điều tra từng lần chạy?
-2. Số giá trị khác nhau có bị giới hạn bởi enum/hợp đồng hay không?
-3. Giá trị có chứa thông tin cá nhân, bí mật hoặc dữ liệu cần xóa theo quy định không?
-4. Hệ thống tracing/metrics lưu dữ liệu trong bao lâu và ai được phép truy cập?
-5. Nếu không thu thập key đó thì có giải pháp an toàn hơn như correlation ID hoặc log audit phân quyền không?
+1. Is the goal dashboard aggregation or investigating individual runs?
+2. Is the number of distinct values bounded by an enum/contract?
+3. Could the value contain personal data, secrets, or data subject to deletion rules?
+4. How long does the tracing/metrics system retain data, and who can access it?
+5. If we skip collecting that key, is there a safer alternative such as a synthetic correlation ID or access-controlled audit log?
 
-Thông tin cần để thực thi nghiệp vụ phải truyền bằng tham số, command/event payload hoặc persistence chính thức. Observation context **không phải** nơi giữ trạng thái nghiệp vụ thiết yếu.
+Information needed to execute business logic must travel via parameters, command/event payloads, or official persistence. Observation context is **not** a place to store essential business state.
 
-## 13. Bài thực hành: chứng minh đường đi khác nhau của metadata
+## 13. Hands-On Exercise: Proving Separate Metadata Paths
 
-**Bài toán:** ứng dụng Spring Boot có module `orders` và `payments`; `orders` instrument operation `shop.order.quote`. Có ba channel `WEB`, `MOBILE`, `API` và mỗi request có một correlation reference giả lập an toàn.
+**Problem:** A Spring Boot application has `orders` and `payments` modules; `orders` instruments the `shop.order.quote` operation. There are three channels `WEB`, `MOBILE`, `API`, and each request carries a safe synthetic correlation reference.
 
-Thực hiện:
+Steps:
 
-1. Thêm Spring Boot Actuator và, nếu cần module entry spans, Spring Modulith Insight starter; cấu hình metrics và tracing exporter tương thích.
-2. Tạo bean `OrderQuoteService` theo phần 5. Chỉ dùng reference tổng hợp như `ref-demo-001` trong môi trường học tập.
-3. Gọi operation 5 lần: 3 WEB, 1 MOBILE, 1 API. Đợi các observation hoàn tất.
-4. Truy vấn `GET /actuator/metrics/shop.order.quote`; ghi `COUNT` và `availableTags`, sau đó lọc `order.channel:WEB`.
-5. Xác minh **không có `operation.reference` trong meter tags**.
-6. Bật tracing ở môi trường thử nghiệm với exporter và sampling phù hợp. Tìm một trace được ghi nhận, xác minh `order.channel` cùng `operation.reference` nếu backend không lọc attribute này.
-7. Giảm sampling trong môi trường test; so sánh số trace có mặt với số metric samples. Giải thích vì sao số liệu có thể khác nhau.
-8. Nếu có lời gọi qua `@Async` hoặc Reactor, chủ động kiểm tra quan hệ parent/child; áp dụng context propagation phù hợp khi cần.
+1. Add Spring Boot Actuator and, if module entry spans are desired, the Spring Modulith Insight starter; configure compatible metrics and tracing exporters.
+2. Create the `OrderQuoteService` bean per Section 5. Use only synthetic references like `ref-demo-001` in learning environments.
+3. Invoke the operation 5 times: 3 WEB, 1 MOBILE, 1 API. Wait for observations to complete.
+4. Query `GET /actuator/metrics/shop.order.quote`; record `COUNT` and `availableTags`, then filter by `order.channel:WEB`.
+5. Verify **there is no `operation.reference` in meter tags**.
+6. Enable tracing in a test environment with appropriate exporter and sampling. Find a recorded trace and verify `order.channel` alongside `operation.reference` if the backend does not filter that attribute.
+7. Lower sampling in the test environment; compare recorded trace counts against metric sample counts. Explain why the numbers can differ.
+8. If there are calls over `@Async` or Reactor, proactively test parent/child relationships; apply appropriate context propagation where needed.
 
-Mẫu bảng đối chiếu:
+Sample reconciliation table:
 
-| Quan sát | Kỳ vọng nếu hạ tầng đầy đủ | Lý do |
+| Observation | Expectation with Full Infrastructure | Reason |
 | --- | --- | --- |
-| Timer `shop.order.quote` | `COUNT=5`, nếu không có lần gọi khác/reset | Meter handler ghi một sample cho mỗi operation hoàn tất |
-| Lọc `order.channel:WEB` | `COUNT=3` | Low cardinality chia meter theo channel |
-| Tag `operation.reference` trên metrics | Không xuất hiện | High cardinality không trở thành metric tag mặc định |
-| Span `quote order` | Có thể tìm thấy khi được sample và exporter hoạt động | Tracing handler tạo span |
-| Attribute `operation.reference` trên span | Có thể hiển thị theo cấu hình | High cardinality dành cho trace |
-| Cạnh `orders → payments` trên graph | Không đổi chỉ vì thêm observation | Graph biểu diễn phụ thuộc tĩnh |
+| Timer `shop.order.quote` | `COUNT=5`, assuming no other calls/resets | Meter handler records one sample per completed operation |
+| Filter `order.channel:WEB` | `COUNT=3` | Low cardinality splits the meter by channel |
+| Tag `operation.reference` on metrics | Does not appear | High cardinality does not become a default metric tag |
+| Span `quote order` | Findable when sampled and exporter works | Tracing handler creates the span |
+| Attribute `operation.reference` on span | May display depending on configuration | High cardinality is intended for traces |
+| Edge `orders → payments` on graph | Unchanged simply by adding observations | Graph represents static dependencies |
 
-**Tiêu chí hoàn thành:** bạn chỉ ra được hai tập metadata từ cùng observation; giải thích được điều kiện xuất metric và trace; không đếm span để suy ra tổng số request; không đưa high-cardinality key vào metric tag; phân biệt custom operation với event publication metrics của Modulith.
+**Completion criteria:** you can point out the two metadata sets coming from the same observation; explain export conditions for metrics and traces; never count spans to infer total request volume; never put high-cardinality keys into metric tags; and distinguish custom operations from Modulith's event publication metrics.
 
-## 14. Câu hỏi ôn tập
+## 14. Review Questions
 
-1. Có một `ObservationRegistry` trong Spring Boot thì đã chắc chắn có tracing exporter chưa?
-2. Vì sao `module.identifier` thích hợp làm low-cardinality key còn `orderId` thường không?
-3. `highCardinalityKeyValue("operation.reference", "...")` có tạo một series Prometheus theo từng reference không?
-4. Khi `Observation.observe(...)` kết thúc, metrics handler mặc định thường ghi loại meter gì?
-5. Tại sao `COUNT` của Timer có thể cao hơn số spans tìm được trong tracing backend?
-6. Dữ liệu trong `Observation.Context` có tự được xuất ra ngoài không?
-7. Khác biệt giữa `module.events.published` và một Timer như `shop.order.quote`?
-8. Vì sao span của event listener bất đồng bộ có thể không thuộc cùng trace với request phát event?
-9. Muốn tra một request cụ thể thì dùng metrics hay traces? Muốn tính p95 latency của hàng triệu requests thì dùng nguồn nào?
+1. Does having an `ObservationRegistry` in Spring Boot guarantee a tracing exporter is present?
+2. Why is `module.identifier` suited as a low-cardinality key while `orderId` usually is not?
+3. Does `highCardinalityKeyValue("operation.reference", "...")` create a Prometheus series per reference?
+4. When `Observation.observe(...)` finishes, what meter type does the default metrics handler typically record?
+5. Why can a Timer's `COUNT` be higher than the number of spans found in the tracing backend?
+6. Is data in `Observation.Context` automatically exported externally?
+7. What is the difference between `module.events.published` and a Timer like `shop.order.quote`?
+8. Why might an asynchronous event listener's span not belong to the same trace as the event-publishing request?
+9. To inspect one specific request, do you use metrics or traces? To compute p95 latency across millions of requests, which source do you use?
 
-**Đáp án gợi ý:** (1) Không; cần handler/bridge và exporter riêng. (2) Module identifier hữu hạn còn order ID tăng theo nghiệp vụ. (3) Không với metrics handler mặc định. (4) Timer. (5) Sampling/collector/instrumentation có thể loại bớt traces. (6) Không, cần convention/handler đưa dữ liệu thành key-values phù hợp. (7) Counter đếm công bố domain event khác với Timer đo thời lượng custom operation. (8) Mất hoặc không mang trace context qua async boundary, hoặc listener xử lý lại sau thời điểm request đã kết thúc. (9) Traces để điều tra một lần chạy; metrics histogram/percentiles cho phân phối latency ở quy mô lớn.
+**Suggested answers:** (1) No; separate handlers/bridge and exporter are required. (2) Module identifiers are finite whereas order IDs grow with business volume. (3) Not with the default metrics handler. (4) Timer. (5) Sampling/collectors/instrumentation can drop traces. (6) No; a convention/handler must expose data as appropriate key-values. (7) A counter counting domain event publications differs from a Timer measuring custom operation duration. (8) Trace context was lost or not propagated across the async boundary, or the listener ran in a retry after the original request ended. (9) Traces to investigate a single run; metrics histograms/percentiles for large-scale latency distribution.
 
-## 15. Tóm tắt
+## 15. Summary
 
-**Observation API** cho phép instrument một operation duy nhất và dùng nhiều handler để tạo dữ liệu quan sát. Quy tắc quan trọng nhất khi phân biệt đường đi dữ liệu:
+The **Observation API** lets you instrument a single operation and use multiple handlers to emit observability telemetry. The single most important rule for separating data paths:
 
 ~~~text
 Observation name + duration + LOW CARDINALITY keys
@@ -548,20 +548,20 @@ Observation name + duration + LOW CARDINALITY keys
                 │
                 └── Tracing handler  → Span / attributes / trace backend
 
-HIGH CARDINALITY keys ────────────────→ Trace attributes (nếu được xuất)
-                                        Không đưa vào metric tags mặc định
+HIGH CARDINALITY keys ────────────────→ Trace attributes (if exported)
+                                        Not added to default metric tags
 ~~~
 
-Trong Spring Modulith, việc hiểu đường đi này giúp bạn lý giải **module entry spans**, đọc **event publication metrics**, truy vấn Actuator và đánh giá context propagation mà không đánh đồng module graph với hoạt động runtime. Luôn kiểm chứng output thật trong ứng dụng vì mỗi đường xuất dữ liệu còn phụ thuộc phiên bản, handlers, sampling, registry và exporter.
+In Spring Modulith, understanding these paths helps you interpret **module entry spans**, read **event publication metrics**, query Actuator, and evaluate context propagation without equating the module graph with runtime activity. Always verify real output in the running application because every export path depends on versions, handlers, sampling, registries, and exporters.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, low/high cardinality key-values, context propagation.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Context, handler, timer, span và vòng đời observation.
-- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): API quan sát, conventions và key-value semantics.
-- [Micrometer — High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): nguy cơ cardinality khi thiết kế metric tags.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): truy vấn Actuator và cách xuất dữ liệu sang monitoring system.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling và exporters.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans, module metadata và event publication counters.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `ObservationRegistry`, low/high cardinality key-values, context propagation.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Context, handlers, timers, spans, and observation lifecycle.
+- [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): observation API, conventions, and key-value semantics.
+- [Micrometer — High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html): cardinality risks when designing metric tags.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): querying Actuator and exporting data to monitoring systems.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, and exporters.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry spans, module metadata, and event publication counters.
 
-> **Lưu ý phiên bản:** ví dụ hướng đến các dòng Spring Boot/Spring Modulith/Micrometer hiện hành; một số handler, cấu hình timer, tracing bridge hoặc exporter có khác biệt giữa major versions. Khi triển khai, đối chiếu tài liệu đúng phiên bản và BOM của dự án. Bài được viết ở STEP 4; việc Content QA chuyên sâu thuộc bước riêng.
+> **Version note:** examples target current Spring Boot/Spring Modulith/Micrometer generations; certain handlers, timer configurations, tracing bridges, or exporters differ across major versions. When implementing, consult documentation matching your project's exact version and BOM. This lesson was authored at STEP 4; deep Content QA belongs to a separate step.

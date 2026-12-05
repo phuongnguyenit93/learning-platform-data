@@ -1,114 +1,114 @@
-# Actuator trả lỗi do cấu hình expose hoặc bảo mật
+# Actuator Returns Errors Due to Exposure or Security Configuration
 
-> **Chương:** Chẩn đoán lỗi  
-> **Module học:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — sử dụng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.  
-> **Bài toán:** `/actuator/health` hoạt động nhưng `/actuator/modulith`, `/actuator/metrics` hoặc `/actuator/prometheus` trả `404`, `401`, `403` hay lỗi khác. Làm thế nào xác định đúng nguyên nhân và khôi phục khả năng quan sát mà vẫn giữ bảo mật production?
+> **Chapter:** Troubleshooting  
+> **Learning module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — using Spring Modulith to document application module boundaries and observe interactions in Spring Boot via the module graph, Actuator, event metrics, tracing, and context propagation.  
+> **Problem:** `/actuator/health` works, yet `/actuator/modulith`, `/actuator/metrics`, or `/actuator/prometheus` returns `404`, `401`, `403`, or another error. How do you pinpoint the right cause and restore observability while keeping production secure?
 
-## 1. Tình huống và mục tiêu chẩn đoán
+## 1. Scenario and Diagnostic Objective
 
-Một ứng dụng bán hàng gồm các application module `ordering`, `inventory` và `billing`. Nhóm phát triển đã thêm Spring Modulith để kiểm tra ranh giới module, sinh tài liệu và quan sát các lời gọi hoặc domain event xuyên module. Ở local, `/actuator/health` trả `200 OK`; khi triển khai production, Grafana không lấy được metrics và kỹ sư truy cập `/actuator/modulith` thấy `404` hoặc `403`.
+A retail application has `ordering`, `inventory`, and `billing` application modules. The team added Spring Modulith to verify module boundaries, generate docs, and observe cross-module calls or domain events. Locally, `/actuator/health` returns `200 OK`; after deploying to production, Grafana fails to collect metrics and engineers hitting `/actuator/modulith` see `404` or `403`.
 
-Những biểu hiện đó có thể do các nguyên nhân **khác nhau**:
+Those symptoms can stem from **different** causes:
 
-- Spring Boot Actuator, Spring Modulith Actuator hoặc Prometheus registry chưa có trong runtime dependencies.
-- Endpoint có tồn tại nhưng chưa được **expose** qua HTTP, hoặc bị cấu hình **access** loại bỏ.
-- URL sai: ứng dụng chạy trên management port riêng, context path/base path thay đổi, hoặc reverse proxy rewrite khác với dự kiến.
-- Spring Security, gateway, ingress hoặc proxy yêu cầu xác thực/quyền mà client giám sát chưa có.
-- Endpoint vẫn khả dụng nhưng trả lỗi do logic vận hành: ví dụ `/actuator/health` báo `503` vì trạng thái `DOWN` hoặc `OUT_OF_SERVICE`.
-- Một collector không nhận được dữ liệu tracing dù HTTP endpoint của Actuator vẫn trả `200`; đây là sự cố telemetry pipeline, không nhất thiết là lỗi HTTP exposure.
+- Spring Boot Actuator, Spring Modulith Actuator, or the Prometheus registry is missing from runtime dependencies.
+- The endpoint exists but is not **exposed** over HTTP, or is disabled by **access** configuration.
+- Wrong URL: the app runs on a separate management port, context path/base path changed, or reverse proxy rewrites differ from expectations.
+- Spring Security, a gateway, ingress, or proxy requires authentication/permissions that the monitoring client lacks.
+- The endpoint is available yet returns an error due to operational state: e.g., `/actuator/health` returns `503` because status is `DOWN` or `OUT_OF_SERVICE`.
+- A collector receives no tracing data even though Actuator HTTP endpoints return `200`; that is a telemetry pipeline issue, not necessarily an HTTP exposure bug.
 
-**Kết quả cần đạt:** đọc đúng tín hiệu HTTP, kiểm tra từng lớp theo thứ tự, sửa bằng cấu hình giới hạn quyền cụ thể, và viết kiểm thử ngăn lỗi tái phát. Cấu hình mẫu ưu tiên Spring Boot 3.4/3.5; các nhánh khác, đặc biệt Boot 4, cần đối chiếu package và property theo phiên bản trong BOM của ứng dụng.
+**Target outcome:** interpret HTTP signals accurately, inspect each layer in sequence, remediate with least-privilege configs, and write tests preventing regressions. Example configs prioritize Spring Boot 3.4/3.5; other branches, especially Boot 4, require checking packages and properties against your application's BOM.
 
-## 2. Sơ đồ các lớp mà một yêu cầu phải đi qua
+## 2. Diagram of Layers a Request Traverses
 
 ```mermaid
 flowchart TD
     A[Client: curl / Prometheus / Monitoring] --> B{DNS, port, TLS, network?}
-    B -- Lỗi --> X[Timeout / connection refused / TLS error]
+    B -- Error --> X[Timeout / connection refused / TLS error]
     B -- OK --> C{Ingress / gateway / proxy}
-    C -- Từ chối --> Y[401 / 403 / 404 / 429 / 502 / 504]
-    C -- Chuyển tiếp --> D{Đúng management port và path?}
-    D -- Sai --> E[404 / route sai]
-    D -- Đúng --> F{Endpoint có dependency và bean?}
-    F -- Không --> E
-    F -- Có --> G{Access được cho phép?}
-    G -- Không --> E
-    G -- Có --> H{Đã expose qua web?}
-    H -- Không --> E
-    H -- Có --> I{SecurityFilterChain có cho truy cập?}
-    I -- Không xác thực --> J[401 hoặc redirect login]
-    I -- Thiếu quyền --> K[403]
-    I -- Được phép --> L{Endpoint xử lý bình thường?}
-    L -- Có --> M[200 hoặc mã HTTP hợp lệ]
-    L -- Không --> N[503 health DOWN / 500 do lỗi nội bộ]
+    C -- Reject --> Y[401 / 403 / 404 / 429 / 502 / 504]
+    C -- Forward --> D{Right management port and path?}
+    D -- Wrong --> E[404 / wrong route]
+    D -- Right --> F{Endpoint has dependency and bean?}
+    F -- No --> E
+    F -- Yes --> G{Access permitted?}
+    G -- No --> E
+    G -- Yes --> H{Exposed over web?}
+    H -- No --> E
+    H -- Yes --> I{SecurityFilterChain permits access?}
+    I -- Unauthenticated --> J[401 or login redirect]
+    I -- Insufficient role --> K[403]
+    I -- Permitted --> L{Endpoint handles normally?}
+    L -- Yes --> M[200 or valid HTTP status]
+    L -- No --> N[503 health DOWN / 500 internal error]
 ```
 
-Đây là sơ đồ **quy trình kiểm tra** chứ không phải thứ tự thực thi cứng của mọi framework. Security filter có thể chạy trước lúc Spring MVC xác định handler; vì vậy request tới một URL không tồn tại đôi khi nhận `401`/`403` do một filter hoặc gateway chặn trước. Sau khi đi qua xác thực phù hợp, mới kiểm tra sự tồn tại và exposure của endpoint một cách đáng tin cậy.
+This diagram shows an **inspection workflow**, not a rigid execution order across every framework. Security filters can execute before Spring MVC resolves handlers; thus requests to a nonexistent URL may sometimes receive `401`/`403` because a filter or gateway rejects first. Once proper authentication passes, endpoint existence and exposure can be verified reliably.
 
-Trong Spring Boot, hai điều kiện **khác nhau** quyết định endpoint Actuator có thể phục vụ qua HTTP:
+In Spring Boot, two **distinct** conditions decide whether an Actuator endpoint can serve over HTTP:
 
-1. **Access:** endpoint có được phép tồn tại và hoạt động trong application context không? Các nhánh mới hỗ trợ `management.endpoint.<id>.access`, `management.endpoints.access.default` và `management.endpoints.access.max-permitted`.
-2. **Exposure:** endpoint đó có được công bố qua HTTP hay không? Điều khiển bằng `management.endpoints.web.exposure.include` và `exclude`.
+1. **Access:** is the endpoint allowed to exist and operate in the application context? Newer releases support `management.endpoint.<id>.access`, `management.endpoints.access.default`, and `management.endpoints.access.max-permitted`.
+2. **Exposure:** is that endpoint published over HTTP? Controlled by `management.endpoints.web.exposure.include` and `exclude`.
 
-Spring Security quyết định **ai được gọi** endpoint đã tồn tại và được công bố. Phân biệt rõ ba lớp này trước khi điều tra.
+Spring Security decides **who can call** an existing, exposed endpoint. Separate these three layers clearly before investigating.
 
-## 3. Bảng đọc mã HTTP trước khi sửa cấu hình
+## 3. HTTP Status Reference Table Before Editing Config
 
-| Dấu hiệu | Cách hiểu thường gặp | Bước kiểm tra tiếp theo |
+| Symptom | Common Interpretation | Next Check |
 |---|---|---|
-| **Connection refused / timeout** | Không có listener trên port, container/pod chưa sẵn sàng, firewall hoặc network policy | Kiểm tra địa chỉ, port, binding, service và đường truyền trước khi sửa Actuator |
-| **404 Not Found** | Chưa có endpoint, chưa expose, access `none`, sai context/base path hoặc ingress rewrite | Kiểm tra dependency → access → exposure → URL theo runtime |
-| **401 Unauthorized** | Chưa được xác thực; proxy hoặc Spring Security yêu cầu credentials | Xem `WWW-Authenticate`, `Server`, log proxy và chuỗi security đang áp dụng |
-| **403 Forbidden** | Đã xác thực nhưng không có vai trò/quyền; hoặc CSRF chặn request thay đổi trạng thái | Xem role/authority, request matcher, CSRF và method |
-| **302/303 tới trang đăng nhập** | Filter chain dùng form login hoặc gateway SSO redirect | Kiểm tra `Location`, `-L` có thể che giấu redirect khi chẩn đoán |
-| **405 Method Not Allowed** | Sai HTTP verb cho operation của endpoint | Dùng `GET` cho read operation; kiểm tra `Allow` và API của endpoint |
-| **429 Too Many Requests** | Rate limit ở ứng dụng/gateway/ingress | Xem nguồn trả mã và chính sách giới hạn |
-| **500 Internal Server Error** | Endpoint có thể lỗi trong lúc tính nội dung, serialize hoặc gọi dependency | Kiểm tra log lỗi có tương quan request và stack trace ở môi trường an toàn |
-| **503 từ `/actuator/health`** | Health aggregator hoặc health group phản ánh `DOWN`/`OUT_OF_SERVICE` | Xem health contributors và readiness; đừng vội mở security |
-| **502/504 từ proxy** | Upstream unavailable hoặc timeout | Kiểm tra reverse proxy, service endpoints, readiness, timeout và port |
-| **200 nhưng dữ liệu thiếu** | Endpoint trả thành công, song metric chưa được ghi, registry thiếu hoặc exporter không gửi trace | Kiểm tra nguồn dữ liệu và telemetry pipeline |
+| **Connection refused / timeout** | No listener on port, container/pod not ready, firewall, or network policy | Check address, port, binding, service, and network path before editing Actuator |
+| **404 Not Found** | Missing endpoint, unexposed, `access: none`, wrong context/base path, or ingress rewrite | Check dependency → access → exposure → runtime URL |
+| **401 Unauthorized** | Unauthenticated; proxy or Spring Security requires credentials | Check `WWW-Authenticate`, `Server`, proxy logs, and active security chains |
+| **403 Forbidden** | Authenticated but lacks role/authority, or CSRF blocks state-changing request | Check roles/authorities, request matchers, CSRF, and HTTP method |
+| **302/303 to login page** | Filter chain uses form login or gateway SSO redirect | Inspect `Location`; `-L` can mask redirects during diagnosis |
+| **405 Method Not Allowed** | Wrong HTTP verb for the endpoint operation | Use `GET` for read operations; check `Allow` header and endpoint API |
+| **429 Too Many Requests** | Rate limit at app/gateway/ingress | Identify the source returning the code and rate-limit policy |
+| **500 Internal Server Error** | Endpoint failed while computing data, serializing, or calling dependencies | Check correlated error logs and stack trace in a safe environment |
+| **503 from `/actuator/health`** | Health aggregator or health group reflects `DOWN`/`OUT_OF_SERVICE` | Check health contributors and readiness; do not rush to open security |
+| **502/504 from proxy** | Upstream unavailable or timed out | Check reverse proxy, service endpoints, readiness, timeouts, and ports |
+| **200 but missing data** | Endpoint succeeded, yet metrics weren't recorded, registry is missing, or exporter isn't sending traces | Inspect data sources and telemetry pipeline |
 
-Mã HTTP là **điểm khởi đầu**, không phải chẩn đoán cuối cùng. Mọi lớp proxy, API gateway, auth middleware hoặc ứng dụng đều có thể quyết định mã phản hồi; phải xác định nơi **thực sự** trả mã.
+An HTTP status code is a **starting point**, not a final diagnosis. Proxies, API gateways, auth middleware, or the application itself can all return status codes; determine **which layer actually generated** the response.
 
-## 4. Kiểm tra dependency trước khi thay exposure
+## 4. Check Dependencies Before Changing Exposure
 
-Trước khi tăng quyền, xác nhận application có thành phần tạo endpoint. Ví dụ Gradle Kotlin DSL:
+Before broadening access, confirm the app contains the component providing the endpoint. Gradle Kotlin DSL example:
 
 ```kotlin
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 
-    // Bảo mật endpoint qua SecurityFilterChain (nếu ứng dụng dùng security).
+    // Secure endpoints via SecurityFilterChain (if the app uses security).
     implementation("org.springframework.boot:spring-boot-starter-security")
 
-    // Spring Modulith actuator + observability trong runtime.
+    // Spring Modulith actuator + observability at runtime.
     runtimeOnly("org.springframework.modulith:spring-modulith-starter-insight")
 
-    // Chỉ cần khi Prometheus scrape /actuator/prometheus.
+    // Only needed when Prometheus scrapes /actuator/prometheus.
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 }
 ```
 
-**Quy tắc version:** để Spring Boot BOM và Spring Modulith BOM tương thích quản lý phiên bản; đoạn trên không áp đặt một bản Spring Modulith cụ thể. Trong ứng dụng đã có Actuator hoặc Security nhờ starter khác, cần kiểm tra dependency hiện tại để tránh thêm thành phần không cần thiết.
+**Version rule:** let compatible Spring Boot and Spring Modulith BOMs manage versions; the snippet above does not pin a specific Spring Modulith release. In apps that already bring in Actuator or Security via another starter, inspect existing dependencies to avoid redundant artifacts.
 
-| Tính năng | Điều kiện nền tảng | URL thông thường |
+| Feature | Underlying Requirement | Typical URL |
 |---|---|---|
-| Health | Spring Boot Actuator và web management | `GET /actuator/health` |
-| Info / Metrics | Spring Boot Actuator; meter cần được instrument để có dữ liệu | `GET /actuator/info`, `GET /actuator/metrics` |
+| Health | Spring Boot Actuator and web management | `GET /actuator/health` |
+| Info / Metrics | Spring Boot Actuator; meters must be instrumented to hold data | `GET /actuator/info`, `GET /actuator/metrics` |
 | Prometheus | Actuator + `micrometer-registry-prometheus` | `GET /actuator/prometheus` |
-| Spring Modulith module structure | `spring-modulith-actuator` hoặc starter Insight và Actuator | `GET /actuator/modulith` |
-| Span qua application module | Thành phần Spring Modulith observability + Micrometer tracing bridge/exporter | Xem ở tracing backend, **không phải** một URL `/actuator/traces` mặc định |
-| Event publication metrics | Spring Modulith observability và event phát sinh khi runtime chạy | Qua Micrometer `/actuator/metrics`/`prometheus` nếu được cấu hình |
+| Spring Modulith module structure | `spring-modulith-actuator` or Insight starter and Actuator | `GET /actuator/modulith` |
+| Cross-module spans | Spring Modulith observability + Micrometer tracing bridge/exporter | Viewed in tracing backend, **not** a default `/actuator/traces` URL |
+| Event publication metrics | Spring Modulith observability and runtime event emission | Via Micrometer `/actuator/metrics`/`prometheus` if configured |
 
-`spring-modulith-starter-insight` hỗ trợ cả actuator module và observability trong các nhánh Spring Modulith hiện đại; có thể dùng các module chuyên biệt theo BOM thay thế nếu cần. Endpoint `modulith` phản ánh **cấu trúc application module**, còn metric `module.events.published` liên quan **domain events đã phát**. Hai nguồn dữ liệu độc lập; thiếu module graph và thiếu published-event counter không nhất thiết cùng một lỗi.
+`spring-modulith-starter-insight` includes both module actuator and observability in modern Spring Modulith releases; dedicated BOM-aligned modules can be substituted if preferred. The `modulith` endpoint reflects **application module structure**, while `module.events.published` tracks **published domain events**. They are independent data sources; missing the module graph and missing the published-event counter are not necessarily the same bug.
 
-**Phân biệt hai hiện tượng:** `/actuator/prometheus` trả `404` dù `/actuator/metrics` trả `200` có thể đơn giản là thiếu Prometheus registry; `/actuator/modulith` trả `404` dù `health` hoạt động có thể do chưa có Spring Modulith actuator hoặc chưa expose `modulith`. Bật `management.endpoints.web.exposure.include` không thể tạo endpoint của dependency chưa có.
+**Distinguish two symptoms:** `/actuator/prometheus` returning `404` while `/actuator/metrics` returns `200` may simply mean a missing Prometheus registry; `/actuator/modulith` returning `404` while `health` works may mean missing Spring Modulith actuator or unexposed `modulith`. Setting `management.endpoints.web.exposure.include` cannot conjure an endpoint whose dependency is absent.
 
-## 5. Phân biệt `access`, `exposure` và `SecurityFilterChain`
+## 5. Distinguish `access`, `exposure`, and `SecurityFilterChain`
 
-### 5.1. Access quyết định endpoint có được khởi tạo không
+### 5.1. `access` Decides Whether an Endpoint Is Instantiated
 
-Ở các nhánh Spring Boot hỗ trợ mô hình `access`, có thể sử dụng:
+In Spring Boot lines supporting the `access` model, you can configure:
 
 ```yaml
 management:
@@ -130,13 +130,13 @@ management:
       access: read-only
 ```
 
-`default: none` chỉ cho phép các endpoint được khai báo lại rõ ràng. `max-permitted: read-only` giới hạn các operation được phép đọc, giúp tránh vô tình mở operation thay đổi trạng thái. Endpoint bị `access: none` có thể bị loại khỏi application context: một request HTTP tới nó không thể được phục hồi chỉ bằng thêm role vào Spring Security.
+`default: none` allows only explicitly re-enabled endpoints. `max-permitted: read-only` caps operations to reads, preventing accidental exposure of state-mutating operations. An endpoint with `access: none` can be excluded from the application context: HTTP requests to it cannot be restored merely by adding roles in Spring Security.
 
-**Lưu ý phiên bản:** thuộc tính `management.endpoints.access.*` là cơ chế hiện đại (Spring Boot 3.4 trở lên); một số dự án Boot cũ dùng `management.endpoint.<id>.enabled` hoặc `management.endpoints.enabled-by-default`. Phải theo tài liệu của đúng phiên bản; đừng kết hợp các property của nhiều nhánh và giả định cùng tác dụng.
+**Version note:** `management.endpoints.access.*` is the modern mechanism (Spring Boot 3.4+); older Boot projects use `management.endpoint.<id>.enabled` or `management.endpoints.enabled-by-default`. Follow docs for your exact version; do not mix properties from different branches assuming identical behavior.
 
-### 5.2. Exposure chỉ là công bố qua giao thức
+### 5.2. `exposure` Only Publishes Over a Transport Protocol
 
-Cấu hình endpoint có thể hoạt động trên HTTP:
+Configure endpoints to be active over HTTP:
 
 ```yaml
 management:
@@ -146,7 +146,7 @@ management:
         include: "health,info,metrics,prometheus,modulith"
 ```
 
-Mặc định chỉ `health` được expose qua HTTP; các endpoint khác cần khai báo rõ, miễn chúng tồn tại và có access hợp lệ. `exclude` có **ưu tiên cao hơn** `include`:
+By default only `health` is exposed over HTTP; others must be explicitly included, provided they exist and have valid access. `exclude` takes **higher precedence** than `include`:
 
 ```yaml
 management:
@@ -157,21 +157,21 @@ management:
         exclude: "modulith"
 ```
 
-Trong cấu hình thứ hai, `/actuator/modulith` vẫn không được expose. Vì vậy cần kiểm tra cả `include`, `exclude` và mọi giá trị ghi đè từ `application-{profile}.yml`, biến môi trường, `SPRING_APPLICATION_JSON`, tham số dòng lệnh hoặc nguồn cấu hình tập trung.
+In this second config, `/actuator/modulith` remains unexposed. Therefore inspect `include`, `exclude`, and every override from `application-{profile}.yml`, environment variables, `SPRING_APPLICATION_JSON`, command-line arguments, or centralized config sources.
 
-Không nên dùng `include: "*"` trong production để “sửa nhanh” lỗi 404: wildcard có thể công bố `env`, `configprops`, `loggers`, `heapdump`, `beans` hoặc các endpoint nhạy cảm. Nếu dùng `*` trong YAML cho môi trường thử, phải bọc dấu sao trong chuỗi; nhưng nguyên tắc production là chọn danh sách nhỏ, có chủ đích.
+Do not use `include: "*"` in production as a "quick fix" for 404 errors: wildcards can publish `env`, `configprops`, `loggers`, `heapdump`, `beans`, or sensitive endpoints. If using `*` in YAML for test environments, quote the asterisk; in production, maintain a small, intentional allowlist.
 
-### 5.3. Security quyết định danh tính và quyền
+### 5.3. Security Decides Identity and Authorization
 
-Cấu hình access và exposure **không phải cơ chế xác thực**. Ngay cả khi `modulith` đã sẵn sàng, người gọi không có quyền có thể nhận 401/403.
+Access and exposure settings are **not authentication mechanisms**. Even when `modulith` is ready, unauthorized callers can receive 401/403.
 
-Với Spring Security trên classpath, khi ứng dụng **không khai báo** `SecurityFilterChain` riêng, Spring Boot có auto-configuration bảo vệ phần lớn Actuator endpoints, thường cho phép truy cập health. Khi ứng dụng tự khai báo bất kỳ `SecurityFilterChain` bean nào, auto-configuration security của Actuator lùi lại và ứng dụng phải chịu trách nhiệm về cả management endpoints lẫn request nghiệp vụ.
+With Spring Security on the classpath, when an app **declares no** custom `SecurityFilterChain`, Spring Boot's auto-configuration protects most Actuator endpoints while typically permitting health. Once an app declares any `SecurityFilterChain` bean, Actuator security auto-configuration backs off and the app takes responsibility for both management endpoints and business requests.
 
-Đây là một nguồn lỗi phổ biến: lập trình viên tạo chain cho API, nghĩ Spring Boot vẫn tự bảo vệ Actuator, rồi thấy một số URL trả 401/403 hoặc bị mở ngoài dự kiến. Phần tiếp theo đưa ra mẫu bảo mật rõ ràng cho cả hai nhóm request.
+This is a frequent bug source: a developer defines a chain for the API, assumes Spring Boot still secures Actuator automatically, and then sees some URLs return 401/403 or open unexpectedly. The next section provides an explicit security pattern for both request groups.
 
-## 6. Xác định đúng URL, port và đường đi qua proxy
+## 6. Determine the Exact URL, Port, and Proxy Path
 
-Các endpoint Actuator thông thường có đường dẫn `/actuator/{id}`. Nhưng URL thực có thể thay đổi theo:
+Standard Actuator endpoints live under `/actuator/{id}`. However, actual URLs change with:
 
 ```properties
 server.port=8080
@@ -179,13 +179,13 @@ server.servlet.context-path=/shop
 management.endpoints.web.base-path=/manage
 ```
 
-Nếu management cùng port và ứng dụng servlet dùng context path `/shop`, đường dẫn minh họa là:
+If management shares the port and the servlet app uses context path `/shop`, an illustrative path is:
 
 ```text
 http://localhost:8080/shop/manage/health
 ```
 
-Khi chạy management trên port riêng:
+When running management on a separate port:
 
 ```properties
 server.port=8080
@@ -194,15 +194,15 @@ management.endpoints.web.base-path=/manage
 management.server.address=127.0.0.1
 ```
 
-Đường dẫn quản trị được phục vụ trên **port 9090** với base path `/manage`, ví dụ:
+Management paths are served on **port 9090** under base path `/manage`, e.g.:
 
 ```text
 http://127.0.0.1:9090/manage/health
 ```
 
-`management.server.address=127.0.0.1` chỉ phù hợp khi tác nhân giám sát chạy trên cùng host hoặc thông qua một cơ chế truy cập nội bộ có kiểm soát. Trong Kubernetes/container, bind chỉ loopback có thể khiến Service hoặc Prometheus từ pod khác không kết nối được. Khi management dùng port khác, cần kiểm tra thêm `management.server.base-path`, address và cấu hình routing của nền tảng đang dùng; đừng suy ra management port luôn kế thừa đường dẫn servlet của cổng ứng dụng.
+`management.server.address=127.0.0.1` is only appropriate when the monitoring agent runs on the same host or via a controlled internal access path. In Kubernetes/containers, binding loopback-only prevents Services or Prometheus in other pods from connecting. When management uses a separate port, also check `management.server.base-path`, address binding, and platform routing; do not assume the management port inherits the main application's servlet context path.
 
-Ví dụ thay URL riêng cho health:
+Example remapping health's URL specifically:
 
 ```yaml
 management:
@@ -213,15 +213,15 @@ management:
         health: healthcheck
 ```
 
-Từ đây endpoint health có thể nằm ở `/manage/healthcheck`, và `/manage/health` có thể trả 404 dù health vẫn hoạt động.
+With this, health moves to `/manage/healthcheck`, and `/manage/health` returns 404 even while health works.
 
-**Kiểm tra cả từ trong pod và từ bên ngoài.** Nếu `curl` tới `127.0.0.1:9090/manage/health` trong container trả 200 nhưng từ Prometheus qua Service trả timeout/502, hãy kiểm tra port/service/ingress và policy mạng. Thay đổi `management.endpoints.web.exposure.include` không giải quyết lỗi định tuyến.
+**Check both inside the pod and from outside.** If `curl` to `127.0.0.1:9090/manage/health` inside the container returns 200 while Prometheus through the Service gets timeout/502, inspect ports/Services/Ingress and network policies. Editing `management.endpoints.web.exposure.include` will not fix routing errors.
 
-Cần phân biệt `GET /actuator` (discovery page) với `GET /actuator/health`: discovery page có thể bị vô hiệu hóa bởi `management.endpoints.web.discovery.enabled=false`, hoặc bị thay đổi path/giới hạn quyền. Việc không thấy danh sách `_links` **không đủ** để kết luận mọi endpoint đều mất.
+Distinguish `GET /actuator` (the discovery page) from `GET /actuator/health`: discovery can be disabled by `management.endpoints.web.discovery.enabled=false`, remapped, or restricted. Not seeing `_links` is **insufficient** to conclude all endpoints are missing.
 
-## 7. Mẫu Spring Security xử lý 401 và 403
+## 7. Spring Security Pattern Handling 401 and 403
 
-Ví dụ dưới đây dành cho Spring MVC, Spring Security 6, Spring Boot 3.x. Mục đích là chỉ cho phép truy cập health đơn giản; Prometheus cần vai trò `METRICS`, còn graph và metrics chi tiết cần `OPS`. API nghiệp vụ có chuỗi bảo mật riêng.
+The example below targets Spring MVC, Spring Security 6, and Spring Boot 3.x. The intent is to allow basic health unauthenticated; Prometheus requires `METRICS`, while the module graph and detailed metrics require `OPS`. Business APIs have their own security chain.
 
 ```java
 package com.example.shop.config;
@@ -268,29 +268,29 @@ public class SecurityConfig {
 }
 ```
 
-Đây là **mẫu minh họa**, không phải cấu hình bảo mật dùng nguyên xi trong mọi production. `hasRole("OPS")` đòi authority `ROLE_OPS`; nếu dùng JWT/OAuth2, phải ánh xạ claims thành đúng authority. HTTP Basic chỉ thích hợp trên kênh TLS với danh tính được cấp phát và quản trị phù hợp; hệ thống thật có thể dùng mTLS, OAuth2 hoặc chính sách gateway.
+This is an **illustrative pattern**, not a drop-in security config for every production system. `hasRole("OPS")` requires authority `ROLE_OPS`; when using JWT/OAuth2, map claims to the right authorities. HTTP Basic is only suitable over TLS with managed identities; real systems may use mTLS, OAuth2, or gateway policies.
 
-**Vì sao có hai `SecurityFilterChain`?** Khi ứng dụng tự khai báo một chain, Spring Boot không còn tự áp dụng cấu hình bảo mật Actuator mặc định. Chain có `@Order(1)` khớp các Actuator endpoints, còn chain thứ hai giữ việc bảo vệ các request ứng dụng khác. Không dùng một chain chỉ khớp `/api/**` rồi giả định phần còn lại được Spring Boot tự chặn.
+**Why two `SecurityFilterChain` beans?** Once an app declares a chain, Spring Boot stops applying default Actuator security. The `@Order(1)` chain matches Actuator endpoints, while the second chain protects remaining application requests. Do not define a single chain matching `/api/**` and assume Spring Boot automatically blocks everything else.
 
-`EndpointRequest` dựa trên registry endpoint, thích hợp hơn hardcode `/actuator/**` khi base path đổi. Mã trên dùng import `org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest` của Spring Boot 3.x; package và thành phần auto-configuration có khác ở nhánh Boot 4.x, cần lấy import đúng với version trong dự án. Với management **port riêng**, hãy kiểm tra security thực sự áp dụng ở management context/port, không kết luận từ kết quả kiểm tra API port.
+`EndpointRequest` relies on the endpoint registry, making it safer than hardcoding `/actuator/**` when base paths change. The code above imports Spring Boot 3.x's `org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest`; packages and auto-configuration classes differ in Boot 4.x, so match imports to your project version. With a **separate management port**, verify the security actually applied on the management context/port rather than inferring from the API port.
 
-### Role, CSRF và HTTP method
+### Roles, CSRF, and HTTP Methods
 
-- `401`: thông thường chưa có hoặc chưa xác thực danh tính. Kiểm tra header `WWW-Authenticate`, cơ chế Basic/Bearer/SSO, ingress có xóa header không.
-- `403` với `GET`: thường là thiếu role/authority, chính sách gateway hoặc security matcher. Hãy xác thực bằng tài khoản vận hành có quyền đúng.
-- `403` với operation `POST`, `PUT` hoặc `DELETE`: ngoài quyền, cần xét CSRF nếu Spring Security đang bật. Mặc định các operation thay đổi trạng thái có thể bị từ chối khi thiếu CSRF token.
-- `405`: endpoint không hỗ trợ method được gửi, ví dụ dùng `POST` cho operation chỉ đọc. Kiểm tra tài liệu API và response `Allow`.
-- `read-only` trong `management.endpoints.access.max-permitted` có thể chặn các operation ghi từ **tầng access** dù role hợp lệ.
+- `401`: typically missing or unverified identity. Check `WWW-Authenticate`, Basic/Bearer/SSO setup, and whether ingress strips headers.
+- `403` on `GET`: usually missing role/authority, gateway policy, or security matcher mismatch. Authenticate with an operational account holding the right role.
+- `403` on `POST`, `PUT`, or `DELETE` operations: beyond roles, check CSRF if Spring Security is active. State-changing operations may be rejected by default without a CSRF token.
+- `405`: endpoint does not support the HTTP method sent, e.g., sending `POST` to a read-only operation. Check API docs and the `Allow` response header.
+- `read-only` in `management.endpoints.access.max-permitted` blocks write operations at the **access layer** even with valid roles.
 
-Đừng tắt CSRF toàn cục hoặc cho phép anonymous trên mọi Actuator endpoint để “sửa nhanh” 403. Nên giữ các operation thay đổi trạng thái ở trạng thái không được expose/không được cấp access nếu production không cần đến.
+Never disable CSRF globally or grant anonymous access to all Actuator endpoints to "quick-fix" 403s. Keep state-changing operations unexposed or access-disabled if production does not require them.
 
-`management.endpoint.health.show-details: never` là chính sách **nội dung của health response**, không tự cấp hoặc bỏ xác thực. `show-details: when-authorized` giúp người vận hành xem thêm thông tin khi đúng role, nhưng cần bảo vệ chi tiết của database/queue/dependency.
+`management.endpoint.health.show-details: never` controls **health response content**, not authentication. `show-details: when-authorized` lets operators view extra info with the right role, while protecting database/queue/dependency details.
 
-## 8. Quy trình kiểm tra qua `curl` và logs
+## 8. Inspection Workflow with `curl` and Logs
 
-Giả sử quản trị đang chạy `http://127.0.0.1:9090/manage`, thao tác đầu tiên là thu bằng chứng trên đúng nguồn kết nối.
+Assuming management runs on `http://127.0.0.1:9090/manage`, the first step is collecting evidence directly from the connection source.
 
-### Bước 1 — Ghi phản hồi chưa đi qua redirect
+### Step 1 — Capture Raw Responses Without Following Redirects
 
 ```bash
 curl --silent --show-error --include --max-time 5 \
@@ -303,32 +303,32 @@ curl --silent --show-error --include --max-time 5 \
   http://127.0.0.1:9090/manage/prometheus
 ```
 
-Ghi **status**, `Content-Type`, `Location`, `WWW-Authenticate`, `Server` (nếu có) và một ít body không nhạy cảm. Không thêm `-L` ngay lập tức: nếu URL trả `302` tới trang login, tự theo redirect có thể làm tưởng rằng API trả `200` với HTML. Không dùng `-k` để bỏ xác minh TLS trong production; cấu hình trust/chứng chỉ đúng thay vì che lỗi.
+Record **status**, `Content-Type`, `Location`, `WWW-Authenticate`, `Server` (if present), and a non-sensitive body snippet. Do not add `-L` right away: if the URL returns `302` to a login page, auto-following redirects can mislead you into thinking the API returned `200` HTML. Never pass `-k` to bypass TLS verification in production; fix trust/certificates properly instead of masking errors.
 
-Để thử vai trò có quyền với Basic auth trong môi trường phù hợp, có thể dùng `--user ops-user` (curl sẽ hỏi mật khẩu, tránh đặt mật khẩu trong lịch sử shell):
+To test an authorized role with Basic auth in an appropriate environment, use `--user ops-user` (`curl` prompts for the password, keeping it out of shell history):
 
 ```bash
 curl --include --max-time 5 --user ops-user \
   https://management.internal.example/manage/modulith
 ```
 
-Thay hostname và username theo môi trường thử. Nếu auth thực tế dùng Bearer token hoặc mTLS, phải dùng cơ chế đó; Basic auth không thể vượt qua proxy yêu cầu dạng danh tính khác.
+Substitute hostname and username for your test environment. If actual auth uses Bearer tokens or mTLS, test with that mechanism; Basic auth cannot satisfy proxies requiring another identity form.
 
-### Bước 2 — So sánh direct với ingress
+### Step 2 — Compare Direct vs. Ingress
 
-| Trong pod / host | Qua ingress / service | Khả năng |
+| Inside Pod / Host | Via Ingress / Service | Likely Cause |
 |---|---|---|
-| `200` | `404` | Rewrite sai path hoặc ingress route không khớp |
-| `200` | `401/403` | Policy auth/gateway/WAF ngoài ứng dụng |
-| `200` | Timeout/502 | Port mapping, listener binding, service target hoặc network policy |
-| `401` | `401` | Chưa cung cấp credentials đúng, hoặc cùng chính sách nhiều lớp |
-| `404` | `404` | Xem dependency, access, exposure, URL/port và request matcher |
+| `200` | `404` | Wrong path rewrite or mismatched ingress route |
+| `200` | `401/403` | External auth/gateway/WAF policy |
+| `200` | Timeout/502 | Port mapping, listener binding, service target, or network policy |
+| `401` | `401` | Valid credentials not supplied, or shared multi-layer policy |
+| `404` | `404` | Check dependency, access, exposure, URL/port, and request matchers |
 
-Trên Kubernetes, `management.server.address=127.0.0.1` có thể làm pod/service khác không kết nối được dù thử trên localhost thành công. Nếu management dùng port khác, Service cần trỏ vào **đúng port**. Trên host truyền thống, firewall hoặc reverse proxy cần route rõ ràng tới management port. Những lỗi này không sửa được bằng `management.endpoints.web.exposure.include`.
+On Kubernetes, `management.server.address=127.0.0.1` blocks other pods/Services from connecting even when `localhost` checks succeed. If management uses a separate port, the Service must target **the exact management port**. On traditional hosts, firewalls or reverse proxies need explicit routes to the management port. None of these are fixed by `management.endpoints.web.exposure.include`.
 
-### Bước 3 — Đối chiếu cấu hình có hiệu lực
+### Step 3 — Verify Effective Configuration
 
-Kiểm tra từ deployment config và log khởi động qua kênh được phép:
+Inspect deployment configs and startup logs through authorized channels:
 
 ```text
 SPRING_PROFILES_ACTIVE
@@ -347,48 +347,48 @@ management.endpoint.modulith.access
 management.endpoint.prometheus.access
 ```
 
-Cấu hình có thể bị ghi đè bởi `application-production.yml`, biến môi trường, command line, Kubernetes ConfigMap/Secret hoặc config server. Đọc file `application.yml` trong repository chỉ cho thấy **một nguồn**, chưa chứng minh giá trị runtime. Không mở `/actuator/env`, `/actuator/configprops` hay `/actuator/conditions` công khai để chẩn đoán; chúng có thể làm lộ thông tin nội bộ dù có masking.
+Configuration can be overridden by `application-production.yml`, environment variables, command-line flags, Kubernetes ConfigMaps/Secrets, or config servers. Reading `application.yml` in the repository shows **only one source**, not runtime values. Do not expose `/actuator/env`, `/actuator/configprops`, or `/actuator/conditions` publicly to diagnose; they can reveal internal details even with masking.
 
-### Bước 4 — Kiểm tra đúng lớp theo mã lỗi
+### Step 4 — Inspect the Right Layer by Status Code
 
-**Nếu 404:** xác minh starter Actuator và dependency tạo endpoint, access/`max-permitted`, `include`/`exclude`, base path và route của ingress, sau đó mới xét filter trả về 404 có chủ đích. `/actuator/metrics` có thể sẵn sàng nhưng `/actuator/prometheus` thiếu vì không có Prometheus registry. `/actuator/modulith` cần Spring Modulith actuator hoặc Insight starter.
+**If 404:** verify the Actuator starter and endpoint-providing dependency, access/`max-permitted`, `include`/`exclude`, base path, and ingress routing, and only then consider filters returning intentional 404s. `/actuator/metrics` may work while `/actuator/prometheus` is missing due to an absent Prometheus registry. `/actuator/modulith` requires Spring Modulith actuator or the Insight starter.
 
-**Nếu 401/403:** xác định mã trả từ Spring Security hay proxy, xác minh thứ tự chain, `securityMatcher`, credential, authority, CSRF và method. Có trường hợp filter chặn một URL chưa tồn tại và trả 401 trước khi DispatcherServlet có cơ hội trả 404; thử có xác thực đúng để bóc tách.
+**If 401/403:** determine whether Spring Security or a proxy returned the code, and check filter chain order, `securityMatcher`, credentials, authorities, CSRF, and HTTP method. Sometimes a filter intercepts a nonexistent URL and returns 401 before `DispatcherServlet` can return 404; test authenticated to separate them.
 
-**Nếu 503 từ health:** đọc health group/status và dependency tương ứng; `DOWN`/`OUT_OF_SERVICE` thông thường có thể ánh xạ ra 503. Sửa database/queue/kết nối khi chính chúng bị lỗi thay vì mở quyền Actuator.
+**If 503 from health:** read health groups/statuses and corresponding dependencies; `DOWN`/`OUT_OF_SERVICE` normally maps to 503. Fix the failing database/queue/connection rather than altering Actuator exposure.
 
-**Nếu 200 nhưng không có metric:** kiểm tra instrumentation và runtime event, meter registry và scrape; bảo mật và exposure có thể đã đúng. Đừng coi “không tìm thấy tên meter” là lỗi 404 của **toàn bộ** Actuator.
+**If 200 yet metrics are missing:** check instrumentation, runtime events, meter registries, and scraping; security and exposure are likely already right. Do not treat "metric name not found" as a 404 on **all** of Actuator.
 
-### Bước 5 — Ghi thay đổi nhỏ nhất
+### Step 5 — Apply the Smallest Change
 
-Nếu thiếu exposure, thêm đúng endpoint cần thiết. Nếu thiếu role, sửa chính sách cho service account phù hợp. Nếu thiếu registry, thêm runtime dependency. Nếu sai đường đi, chỉnh mapping ở proxy hoặc management URL. Mỗi thay đổi phải gắn với một giả thuyết có thể kiểm chứng trước/sau; không nên vừa mở wildcard vừa tắt security vì khi đó không biết nguyên nhân thật.
+If exposure is missing, add only the needed endpoint. If a role is missing, update policy for the right service account. If the registry is missing, add the runtime dependency. If routing is wrong, fix the proxy mapping or management URL. Every change must map to a testable before/after hypothesis; avoid opening wildcards and disabling security together, or you will lose track of the real root cause.
 
-## 9. Khi Actuator hoạt động nhưng Spring Modulith không có dữ liệu
+## 9. When Actuator Works, but Spring Modulith Has No Data
 
-Trong module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, cần phân biệt ba nguồn quan sát:
+In `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, distinguish three observability sources:
 
-| Nguồn | Vị trí | Đọc được gì? | Khi dữ liệu thiếu |
+| Source | Location | What It Shows | When Data Is Missing |
 |---|---|---|---|
-| Module graph | `/actuator/modulith` | Các module và quan hệ phụ thuộc nhận diện được | Kiểm tra Modulith actuator/Insight starter, khả năng detect module, access và exposure |
-| Event metrics | `/actuator/metrics` hoặc `/actuator/prometheus` | Các counters event được publish, timers/counters do ứng dụng instrument | Kiểm tra observability dependency, registry và xem có event thật được phát chưa |
-| Traces | Backend tracing như Tempo/Jaeger/Zipkin | Những invocation/spans được instrument, chọn mẫu và export | Kiểm tra tracing bridge, sampler, exporter, collector và async context propagation |
+| Module graph | `/actuator/modulith` | Detected modules and dependency relationships | Check Modulith actuator/Insight starter, module detection, access, and exposure |
+| Event metrics | `/actuator/metrics` or `/actuator/prometheus` | Published-event counters, app-instrumented timers/counters | Check observability dependency, registry, and whether real events published |
+| Traces | Tracing backend (Tempo/Jaeger/Zipkin) | Instrumented, sampled, and exported invocations/spans | Check tracing bridge, sampler, exporter, collector, and async context propagation |
 
-Có thể gặp trường hợp:
+You may encounter:
 
 ```http
 GET /actuator/metrics                   -> 200
 GET /actuator/metrics/module.events.published -> 404
 ```
 
-Điều này cho thấy endpoint `metrics` đã hoạt động; metric mang tên `module.events.published` có thể chưa được tạo vì sự kiện chưa phát hoặc thành phần observability chưa instrument. Không khắc phục bằng cách tăng exposure: hãy phát event giả lập hợp lệ trong staging, kiểm tra dependency và đối chiếu meter thực tế. Spring Modulith mô tả counter này trong tài liệu production-ready, nhưng **published event** không đồng nghĩa **listener đã xử lý thành công**.
+This shows the `metrics` endpoint works; the `module.events.published` metric may not exist yet because no event has published or observability is not instrumenting. Do not fix this by broadening exposure: emit a valid test event in staging, check dependencies, and inspect actual meters. Spring Modulith documents this counter in production-ready docs, yet **published events** do not equal **successful listener processing**.
 
-Tương tự, `/actuator/modulith` trả `200` không chứng minh event listener đang chạy đúng. Graph phản ánh cấu trúc module, còn trạng thái xử lý event cần được xác minh bằng listener metrics, logs và Event Publication Registry. Nếu tracing backend không có span của listener async, kiểm tra context propagation trên executor (ví dụ `ContextPropagatingTaskDecorator` ở phiên bản hỗ trợ), cùng sampling và exporter. Retry sau restart có thể tạo trace mới; dùng `eventId` hoặc correlation ID bền vững để nối các lần xử lý.
+Similarly, `/actuator/modulith` returning `200` does not prove event listeners run properly. The graph reflects module structure, whereas event processing status must be verified via listener metrics, logs, and the Event Publication Registry. If the tracing backend lacks async listener spans, check executor context propagation (e.g., `ContextPropagatingTaskDecorator` on supported versions), sampling, and exporters. Retries after restarts may create new traces; use durable `eventId` or correlation IDs to link attempts.
 
-`management.tracing.sampling.probability` điều khiển trace sampling, **không** quyết định `/actuator/modulith` trả 404 hay `/actuator/prometheus` trả 401. Không sửa Actuator security khi sự cố thực tế là pipeline tracing hoặc thiếu metric.
+`management.tracing.sampling.probability` controls trace sampling; it **does not** cause `/actuator/modulith` to return 404 or `/actuator/prometheus` to return 401. Never edit Actuator security when the real bug is the tracing pipeline or missing metrics.
 
-## 10. Profile production mẫu với quyền tối thiểu
+## 10. Sample Least-Privilege Production Profile
 
-Ví dụ cho ứng dụng Spring Boot 3.4/3.5 **chạy Actuator cùng port với API**, kết hợp SecurityFilterChain ở mục 7:
+Example for a Spring Boot 3.4/3.5 application **serving Actuator on the same port as the API**, paired with the `SecurityFilterChain` in Section 7:
 
 ```yaml
 spring:
@@ -425,15 +425,15 @@ management:
       probability: 0.10
 ```
 
-**Giải thích:** `access.default=none` loại các endpoint chưa được cho phép rõ ràng. `max-permitted=read-only` ngăn các operation ghi. `exposure.include` công bố đúng những endpoint cần thiết; SecurityFilterChain và network policy tiếp tục quyết định người có quyền truy cập. `tracing.sampling.probability=0.10` không giảm số metrics được instrument theo mặc định và không thay đổi tính sẵn có của endpoint.
+**Explanation:** `access.default=none` excludes endpoints not explicitly permitted. `max-permitted=read-only` prevents write operations. `exposure.include` publishes only required endpoints; `SecurityFilterChain` and network policies further govern caller access. `tracing.sampling.probability=0.10` does not reduce default instrumented metrics and does not alter endpoint availability.
 
-Nếu production yêu cầu `/actuator/prometheus` nhưng dependency `micrometer-registry-prometheus` không có, cấu hình YAML này vẫn không thể tạo endpoint. Nếu API được đặt trên port quản trị riêng, điều chỉnh URL, Service/Ingress và kiểm chứng security ở port đó. Không cho rằng chỉ cần đổi `management.server.port` là endpoint tự an toàn.
+If production needs `/actuator/prometheus` while `micrometer-registry-prometheus` is absent, this YAML alone still cannot create the endpoint. If management runs on a separate port, adjust URLs, Service/Ingress, and verify security on that port. Never assume merely changing `management.server.port` makes endpoints secure automatically.
 
-Với Boot trước 3.4, cấu hình quyền access dùng các thuộc tính khác; với Boot 4.x một số package Java thay đổi. Khi áp dụng, phải đối chiếu BOM dự án với reference tương ứng, tránh sao chép hỗn hợp.
+For Boot earlier than 3.4, access controls use different properties; for Boot 4.x, some Java packages change. When applying, cross-check your project BOM with the matching reference docs instead of mixing configs.
 
-## 11. Kiểm thử tự động 200, 401, 403 và exposure
+## 11. Automated Testing for 200, 401, 403, and Exposure
 
-Tạo bài test Spring MVC bằng `spring-boot-starter-test`, `spring-security-test`, `spring-boot-starter-actuator` và các dependency cần thiết. Ví dụ giả định đã có security chain ở mục 7, `health` trả `UP` trong môi trường test và `modulith` endpoint tồn tại:
+Write a Spring MVC test using `spring-boot-starter-test`, `spring-security-test`, `spring-boot-starter-actuator`, and required dependencies. The example assumes the security chain from Section 7, `health` returning `UP` in tests, and the `modulith` endpoint present:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -491,79 +491,79 @@ class ActuatorAccessTests {
 }
 ```
 
-`MockMvc` kiểm chứng routing/filter trong application context. Nếu health indicator của dữ liệu test báo `DOWN`, cần fixture phù hợp hoặc kiểm tra status dự kiến thay vì ép `200`. Nếu endpoint `modulith` chưa được tạo trong context test, cần thêm dependency/module hợp lệ. Test này **không thay** kiểm thử trực tiếp qua management port/ingress/TLS trên staging.
+`MockMvc` verifies routing/filters inside the application context. If a health indicator in test data reports `DOWN`, fix the test fixture or assert the expected status instead of forcing `200`. If `modulith` is not created in the test context, add valid dependencies/modules. This test **does not replace** live verification through management ports/ingress/TLS in staging.
 
-Ma trận cần bổ sung:
+Additional test matrix:
 
-| Thử nghiệm | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| `modulith` bị xóa khỏi `exposure.include` | Endpoint không thể truy cập qua HTTP |
-| `management.endpoint.modulith.access=none` | Endpoint không khả dụng dù đã expose |
-| User có quyền `OPS`, gọi `metrics` | HTTP 200 |
-| User khác gọi `metrics` | HTTP 403 nếu đã xác thực, thiếu role |
-| Anonymous gọi `metrics` | HTTP 401 với cấu hình HTTP Basic minh họa |
-| Health contributor `DOWN` | HTTP 503 (theo status mapping mặc định) |
-| Management base path đổi thành `/manage` | `/manage/health` hoạt động; URL cũ không còn đúng |
-| Ingress rewrite sai | Direct HTTP thành công, proxy URL lỗi |
-| Thiếu Prometheus registry | Endpoint `/prometheus` không khả dụng |
-| Không phát event | Có thể không tìm thấy meter chuyên biệt; endpoint `/metrics` vẫn chạy |
+| `modulith` removed from `exposure.include` | Endpoint unreachable over HTTP |
+| `management.endpoint.modulith.access=none` | Endpoint unavailable even if exposed |
+| User with `OPS` calls `metrics` | HTTP 200 |
+| Different user calls `metrics` | HTTP 403 if authenticated without the role |
+| Anonymous calls `metrics` | HTTP 401 under the illustrative HTTP Basic config |
+| Health contributor `DOWN` | HTTP 503 (per default status mapping) |
+| Management base path changed to `/manage` | `/manage/health` works; old URL stops working |
+| Misconfigured ingress rewrite | Direct HTTP succeeds, proxy URL fails |
+| Missing Prometheus registry | `/prometheus` endpoint unavailable |
+| No events published | Specialized meter may not exist yet; `/metrics` endpoint still works |
 
-Với một thay đổi security, ưu tiên kiểm thử cả **đúng quyền** lẫn **sai quyền**, và bảo đảm không vô tình expose `env`, `heapdump`, `loggers` hay cấu hình nhạy cảm.
+For any security change, test both **authorized** and **unauthorized** access, and ensure you never accidentally expose `env`, `heapdump`, `loggers`, or sensitive configs.
 
-## 12. Các ca chẩn đoán theo dấu hiệu
+## 12. Symptom-Based Diagnostic Cases
 
-### Ca A — Health 200, Modulith 404
+### Case A — Health 200, Modulith 404
 
-Hệ thống có `GET /actuator/health` thành công; `GET /actuator/modulith` trả 404 cả khi đã xác thực đúng. Kiểm tra dependency `spring-modulith-actuator`/Insight, `management.endpoint.modulith.access`, `include`/`exclude` và path. Nếu chỉ thiếu `modulith` trong exposure, thêm **đúng một tên endpoint** và giữ nguyên security; sau đó kiểm tra JSON graph và role truy cập.
+`GET /actuator/health` succeeds; `GET /actuator/modulith` returns 404 even when properly authenticated. Check `spring-modulith-actuator`/Insight dependency, `management.endpoint.modulith.access`, `include`/`exclude`, and paths. If `modulith` is merely missing from exposure, add **that single endpoint ID** and keep security intact; then verify the JSON graph and role access.
 
-### Ca B — Prometheus 401, người vận hành 200
+### Case B — Prometheus 401, Operators 200
 
-Prometheus dùng service account không có credential hoặc chưa có authority đúng, trong khi tài khoản quản trị truy cập được. Kiểm tra `WWW-Authenticate`, target scrape và chain được áp dụng; cấp service account với quyền tối thiểu (`ROLE_METRICS` theo mẫu), bảo vệ transport và mạng. Không giải quyết bằng cách mở toàn bộ Actuator cho anonymous.
+Prometheus uses a service account lacking credentials or proper authority, while admin accounts succeed. Check `WWW-Authenticate`, scrape target, and active security chain; grant the service account least privilege (`ROLE_METRICS` in the pattern) and secure transport/network. Never solve this by opening all of Actuator anonymously.
 
-### Ca C — Health 503, bảo mật vẫn đúng
+### Case C — Health 503, Security Still Sound
 
-`GET /actuator/health` trả `{"status":"DOWN"}` hoặc `OUT_OF_SERVICE`. Đây có thể do database, queue, disk, hoặc health group trong lúc khởi động/tắt dịch vụ. Kiểm tra contributors qua kênh vận hành được bảo vệ, logs và dependency metrics; sửa nguyên nhân khiến health không đạt, không thay `exposure.include` hay role.
+`GET /actuator/health` returns `{"status":"DOWN"}` or `OUT_OF_SERVICE`. This may stem from a database, queue, disk, or health group during startup/shutdown. Inspect contributors via a secured operational channel, logs, and dependency metrics; fix the underlying unhealthy dependency rather than changing `exposure.include` or roles.
 
-### Ca D — Direct 200, ingress 404
+### Case D — Direct 200, Ingress 404
 
-Khi chạy `curl` trong pod tới `localhost:9090/manage/health`, service trả 200, nhưng URL qua ingress `/actuator/health` trả 404. Có thể ingress route hoặc rewrite chưa khớp `/manage`, hoặc service target port sai. Đối chiếu rule đường dẫn, service port, readiness, management base path và address binding; thay exposure sẽ không chữa nguyên nhân.
+Running `curl` inside the pod against `localhost:9090/manage/health` returns 200, while `/actuator/health` via ingress returns 404. Either ingress routes/rewrites do not match `/manage`, or the Service target port is wrong. Check path rules, service ports, readiness, management base path, and address binding; changing exposure will not fix it.
 
-### Ca E — Metrics 200 nhưng chưa thấy event metrics
+### Case E — Metrics 200, but Event Metrics Missing
 
-`GET /actuator/metrics` hiển thị JVM/HTTP meters, nhưng `/actuator/metrics/module.events.published` chưa có dữ liệu. Xem dependency Modulith observability, có event nào được publish chưa, và meter name có đúng với version không. Thử một event trong staging rồi quan sát; không vội sửa security khi `/metrics` vẫn truy cập được.
+`GET /actuator/metrics` displays JVM/HTTP meters, yet `/actuator/metrics/module.events.published` has no data. Check Modulith observability dependencies, whether any events actually published, and exact meter names for your version. Emit a test event in staging and observe; do not edit security while `/metrics` is already accessible.
 
-## 13. Runbook và bài tập tự kiểm tra
+## 13. Runbook and Self-Check Exercises
 
-Khi nhận cảnh báo, người trực vận hành thực hiện theo thứ tự:
+When receiving an alert, on-call operators follow this sequence:
 
-1. Ghi URL đầy đủ, thời điểm, HTTP method, status, headers, nơi gọi và request/correlation ID; không ghi token/mật khẩu vào ticket.
-2. So sánh direct management port với đường qua ingress/gateway; xử lý kết nối, TLS, route, base path trước.
-3. Kiểm tra dependency endpoint và cấu hình **đang có hiệu lực**: profile, access, expose include/exclude, context path và override.
-4. Xác định chain Spring Security và chính sách proxy; kiểm tra anonymous, authenticated thiếu quyền và authenticated đúng quyền.
-5. Phân biệt endpoint lỗi với **dữ liệu quan sát thiếu**: Modulith graph, event metrics, registry, tracing exporter và context propagation.
-6. Sửa đúng lớp, có test bảo vệ, xác nhận qua HTTP thật và Prometheus scrape, ghi lại cấu hình trước/sau.
+1. Record full URL, timestamp, HTTP method, status, headers, call origin, and request/correlation ID; never paste tokens or passwords into tickets.
+2. Compare direct management port against ingress/gateway paths; resolve connectivity, TLS, routing, and base paths first.
+3. Check endpoint dependencies and **effective** configuration: profiles, access, exposure include/exclude, context paths, and overrides.
+4. Identify the Spring Security chain and proxy policy; test anonymous, authenticated-without-role, and authenticated-with-role.
+5. Distinguish endpoint failures from **missing observability data**: Modulith graph, event metrics, registries, tracing exporters, and context propagation.
+6. Fix the exact offending layer, add protective tests, verify via real HTTP and Prometheus scrapes, and document before/after configs.
 
-**Bài tập 1.** `spring-modulith-starter-insight` có sẵn và user có role `OPS`, nhưng `management.endpoints.web.exposure.include=health`. Vì sao `/actuator/modulith` không chạy? Thay đổi gì là đủ?
+**Exercise 1.** `spring-modulith-starter-insight` is installed and the user holds role `OPS`, yet `management.endpoints.web.exposure.include=health`. Why does `/actuator/modulith` fail to work? What minimal change fixes it?
 
-**Bài tập 2.** Security chain yêu cầu `.hasRole("OPS")`, JWT mang authority `SCOPE_ops.read`. Vì sao user đã đăng nhập vẫn bị 403? Hãy đề xuất cập nhật rule hoặc mapping authority nhất quán.
+**Exercise 2.** The security chain requires `.hasRole("OPS")`, while the JWT carries authority `SCOPE_ops.read`. Why does an authenticated user still receive 403? Propose a consistent rule or authority-mapping update.
 
-**Bài tập 3.** Health endpoint trả 503 khi database bị mất kết nối. Tại sao đây không phải lỗi expose/permission? Cần nguồn thông tin nào để xác minh health contributor gây lỗi?
+**Exercise 3.** The health endpoint returns 503 when the database loses connectivity. Why is this not an exposure/permission bug? Which data source verifies the failing health contributor?
 
-**Bài tập 4.** Direct management URL hoạt động nhưng scrape qua ingress lỗi 404. Hãy kiểm tra port, base path, route rewrite, network policy và mô tả cách chứng minh nguyên nhân.
+**Exercise 4.** Direct management URL works, yet scraping through ingress returns 404. Check ports, base path, route rewrites, and network policies, and describe how to prove the root cause.
 
-**Bài tập 5.** `/actuator/modulith` trả 200 nhưng Grafana không có span của listener async. Phân biệt sampling, exporter, context propagation và registration của listener; tại sao event ID vẫn quan trọng khi retry qua restart?
+**Exercise 5.** `/actuator/modulith` returns 200, yet Grafana shows no async listener spans. Distinguish sampling, exporter, context propagation, and listener registration; why does `eventId` still matter during retries across restarts?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bạn có thể đọc đúng ý nghĩa 404/401/403/503, cấu hình chính xác endpoint access + exposure, bảo vệ với security chain có thứ tự và quyền tối thiểu, xác minh URL khi dùng management port/base path, kiểm thử quyền tốt/xấu, và phân biệt sự cố Actuator với thiếu dữ liệu observability của Spring Modulith. Mọi thay đổi phải có bằng chứng trước/sau và không mở rộng quyền trái nhu cầu vận hành.
+You can accurately interpret 404/401/403/503 responses, configure endpoint access and exposure properly, enforce least privilege with ordered security chains, verify URLs across management ports/base paths, test positive/negative permissions, and separate Actuator issues from missing Spring Modulith observability data. Every change must have before/after evidence and must never widen permissions beyond operational need.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): access, exposure, endpoint security, CSRF và response.
-- [Spring Boot 3.5 — Monitoring and Management over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html): base path, management port, address, custom mapping.
-- [Spring Boot — Actuator Endpoints (nhánh mới)](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): đối chiếu thay đổi theo phiên bản.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module graph, Actuator endpoint, published-event metrics và spans.
-- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): matcher, SecurityFilterChain và authority.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html): Micrometer, meters và Prometheus.
+- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): access, exposure, endpoint security, CSRF, and responses.
+- [Spring Boot 3.5 — Monitoring and Management over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html): base paths, management port, address binding, and custom mapping.
+- [Spring Boot — Actuator Endpoints (current branch)](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): compare changes across versions.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module graph, Actuator endpoint, published-event metrics, and spans.
+- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): matchers, `SecurityFilterChain`, and authorities.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, meters, and Prometheus.
 
-> **Lưu ý version:** Mã Java và property trọng tâm dựa trên Spring Boot 3.4/3.5 + Spring Security 6; Spring Boot 4 có thay đổi package auto-configuration. Hãy xác nhận các API và dependencies theo BOM thực tế của ứng dụng trước khi đưa các ví dụ lên production.
+> **Version note:** Core Java code and properties target Spring Boot 3.4/3.5 + Spring Security 6; Spring Boot 4 changes auto-configuration package layouts. Confirm APIs and dependencies against your application's actual BOM before promoting examples to production.

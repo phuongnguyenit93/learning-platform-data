@@ -1,148 +1,148 @@
-# Đo thông lượng so với độ trễ và bộ nhớ khi dùng batching
+# Measuring Throughput vs. Latency and Memory When Using Batching
 
-## 1. Vì sao batching cần được đo theo nhiều chiều?
+## 1. Why Must Batching Be Measured Across Multiple Dimensions?
 
-Trong chương **Xử lý theo lô** của module **SPRING_AMQP**, chúng ta dùng RabbitMQ cùng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để xử lý message bất đồng bộ. **Batching** giúp giảm số lần thực hiện thao tác có chi phí cố định, như gọi database, gửi frame qua mạng, nhận callback hoặc ghi log. Nhưng việc **chờ đủ một lô** và **giữ nhiều message trong bộ nhớ** có thể làm thời gian phản hồi tăng, thậm chí tạo áp lực GC, heap hoặc broker.
+In the **Batch Processing** chapter of the **SPRING_AMQP** module, we use RabbitMQ with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to process messages asynchronously. **Batching** reduces the frequency of operations with fixed overhead, such as database calls, network frames, callbacks, or log writes. However, **waiting to fill a batch** and **holding multiple messages in memory** can increase response times and even create GC, heap, or broker pressure.
 
-Ví dụ một hệ thống nhận sự kiện cập nhật điểm thưởng:
+Example: a system receives loyalty-point update events:
 
-- Mỗi message chứa một sự kiện, thường 1–4 KiB.
-- Nếu xử lý từng message, ứng dụng gọi database nhiều lần.
-- Nếu gom 50 sự kiện rồi ghi một lệnh bulk insert, số lượt đi đến database giảm.
-- Khi lượng sự kiện chỉ vài message mỗi giây, việc chờ 50 phần tử khiến sự kiện đầu tiên phải đợi lâu trước khi được xử lý.
-- Khi producer gửi rất nhanh, consumer có thể giữ hàng trăm hoặc hàng nghìn message chưa ack, tăng mức sử dụng bộ nhớ.
+- Each message contains one event, typically 1–4 KiB.
+- Processing one message at a time hits the database repeatedly.
+- Grouping 50 events into a single bulk insert cuts database round trips.
+- When event volume drops to a few messages per second, waiting for 50 elements forces the first event to wait a long time before processing.
+- When the producer sends very fast, the consumer may hold hundreds or thousands of unacked messages, driving up memory usage.
 
-Do đó **không thể chọn `batchSize` chỉ vì số message/giây tăng**. Cần đánh đổi ít nhất ba mục tiêu:
+Therefore, **you cannot pick `batchSize` simply because messages/second rises**. You must trade off at least three goals:
 
-1. **Throughput (thông lượng):** xử lý được bao nhiêu message nghiệp vụ hoàn thành mỗi giây?
-2. **Latency (độ trễ):** từng message phải chờ bao lâu từ lúc được tạo/gửi đến khi nghiệp vụ xử lý xong, đặc biệt p95 và p99?
-3. **Memory (bộ nhớ):** cần bao nhiêu heap/RSS ở producer, consumer và RAM ở broker trong điều kiện ổn định hoặc quá tải?
+1. **Throughput:** how many business messages complete processing per second?
+2. **Latency:** how long does each message wait from creation/sending until business processing finishes, especially p95 and p99?
+3. **Memory:** how much heap/RSS is needed on the producer, consumer, and RAM on the broker under steady state or overload?
 
-Bài này đưa ra cách thiết lập benchmark **có thể lặp lại**, cách cấu hình Spring AMQP và cách đọc kết quả. Các con số minh họa được ghi rõ là **giả định**, không phải benchmark đã thực thi.
+This lesson shows how to set up a **repeatable** benchmark, how to configure Spring AMQP, and how to interpret results. All illustrative numbers are explicitly **hypothetical**, not executed benchmarks.
 
-## 2. Hiểu đúng các kiểu batching trong Spring AMQP
+## 2. Understanding Batching Types in Spring AMQP Correctly
 
-Từ “batching” có thể chỉ các cơ chế rất khác nhau; trước khi benchmark phải ghi rõ đang dùng cơ chế nào.
+The word "batching" can refer to very different mechanisms; before benchmarking, specify exactly which mechanism is under test.
 
-| Cơ chế | Cách vận hành | Lợi ích tiềm năng | Chi phí / nguy cơ |
+| Mechanism | How it works | Potential benefit | Cost / risk |
 | --- | --- | --- | --- |
-| **Producer batching** | `BatchingRabbitTemplate` gom nhiều message logic thành một message AMQP vật lý trước khi publish | Giảm số lần publish, chi phí protocol | Buffer trong bộ nhớ producer; batch chưa gửi có thể mất khi process lỗi; một physical message chứa nhiều phần tử |
-| **Consumer-side batching** | `SimpleMessageListenerContainer` gom các delivery riêng lẻ thành `List<Message>` cho listener | Gọi database hoặc API downstream theo lô | Thêm thời gian gom batch; tồn tại nhiều message unacked; lỗi có thể ảnh hưởng cả lô |
-| **Batch acknowledgment** | Container có thể gom việc gửi ack, hoặc commit transaction theo `batchSize` | Ít thao tác ack/transaction hơn | Ack chậm có thể giữ message in-flight; khác với gom payload thành `List` |
-| **Business/DB batching** | Listener xử lý nhiều message bằng một thao tác bulk insert/update | Giảm overhead phía database | Transaction dài hơn, khóa DB lâu hơn, xử lý lỗi từng phần khó hơn |
+| **Producer batching** | `BatchingRabbitTemplate` packs multiple logical messages into one physical AMQP message before publishing | Cuts publish count and protocol overhead | Buffered in producer memory; unsent batches can be lost if the process crashes; one physical message holds multiple elements |
+| **Consumer-side batching** | `SimpleMessageListenerContainer` aggregates separate deliveries into `List<Message>` for the listener | Calls downstream database or API in bulk | Adds batch collection wait time; leaves multiple messages unacked; errors can affect the whole batch |
+| **Batch acknowledgment** | Container can batch sending acks or commit transactions per `batchSize` | Fewer ack/transaction operations | Delayed acks hold messages in-flight; different from passing payloads as a `List` |
+| **Business/DB batching** | Listener handles multiple messages with one bulk insert/update | Reduces database-side overhead | Longer transactions, longer DB locks, harder partial error handling |
 
-**Lưu ý:** chỉ đặt `batchSize = 50` trong container **không có nghĩa** `@RabbitListener` sẽ tự nhận `List` gồm 50 phần tử. Với consumer-side batching, cần bật `consumerBatchEnabled` và cấu hình batch listener. Khi chỉ thay `batchSize` mà không bật gom message, tham số này còn liên quan đến tần suất ack/transaction trong `SimpleMessageListenerContainer`; đây là thí nghiệm khác.
+**Note:** merely setting `batchSize = 50` on the container **does not mean** `@RabbitListener` will automatically receive a 50-element `List`. For consumer-side batching, enable `consumerBatchEnabled` and configure a batch listener. When changing only `batchSize` without enabling message aggregation, the parameter relates to ack/transaction frequency in `SimpleMessageListenerContainer`; that is a different experiment.
 
-### Luồng dữ liệu và nơi phát sinh độ trễ
+### Data Flow and Where Latency Originates
 
 ```mermaid
 flowchart LR
-    P["Producer<br/>tạo message"] --> PB["Buffer producer<br/>(nếu batching tại nguồn)"]
+    P["Producer<br/>creates message"] --> PB["Producer buffer<br/>(if batching at source)"]
     PB --> X["RabbitMQ<br/>exchange + queue"]
     X --> Q["Prefetch / unacked<br/>consumer"]
-    Q --> CB["Buffer consumer<br/>gom lô N"]
-    CB --> DB["DB / API<br/>xử lý lô"]
-    DB --> A["Ack qua<br/>listener container"]
+    Q --> CB["Consumer buffer<br/>gathers batch N"]
+    CB --> DB["DB / API<br/>batch processing"]
+    DB --> A["Ack via<br/>listener container"]
 ```
 
-Có thể phân rã độ trễ đầu-cuối thành:
+End-to-end latency can be decomposed into:
 
 \[
 L_{e2e} \approx L_{producer\_buffer} + L_{publish/routing} +
 L_{queue} + L_{consumer\_gather} + L_{business} + L_{ack}
 \]
 
-Đây là mô hình để phân tích nguyên nhân. Tổng từng thành phần chỉ chính xác khi dùng cùng ranh giới đo và tránh đo chồng nhau. Nếu chỉ ghi timestamp khi `@RabbitListener` bắt đầu, bạn đã **bỏ qua** thời gian chờ ở producer, broker và consumer batch buffer.
+This is a model for root-cause analysis. Component sums are only accurate when sharing consistent measurement boundaries without double counting. Recording timestamps only when `@RabbitListener` starts **ignores** wait times in the producer, broker, and consumer batch buffer.
 
-### Trường hợp kết hợp cả producer lẫn consumer batching
+### When Combining Both Producer and Consumer Batching
 
-`BatchingRabbitTemplate` tạo batch vật lý bằng định dạng của Spring: mỗi payload được tiền tố bằng độ dài 4 byte; metadata `springBatchFormat=lengthHeader4` cho phép phía nhận *de-batch*. Khi `consumerBatchEnabled=true`, một delivery vật lý do producer gộp có thể được tách thành nhiều phần tử logic và thêm vào consumer batch. Vì vậy **số phần tử trong `List` mà listener nhận có thể lớn hơn `batchSize`**, vì `batchSize` đếm physical deliveries từ broker trong trường hợp này.
+`BatchingRabbitTemplate` builds physical batches using Spring's format: each payload has a 4-byte length prefix; `springBatchFormat=lengthHeader4` metadata enables the receiver to *de-batch*. When `consumerBatchEnabled=true`, a producer-packed physical delivery can be unpacked into multiple logical elements and added to the consumer batch. Consequently, **the element count in the `List` passed to the listener can exceed `batchSize`**, because `batchSize` counts physical deliveries from the broker in that scenario.
 
-Để kết quả rõ nghĩa, trước tiên nên benchmark **consumer-side batching với producer publish từng message**, sau đó mới mở thêm thí nghiệm producer batching và tổ hợp hai phía.
+For clean results, benchmark **consumer-side batching with per-message producer publishes** first, and only afterward run experiments for producer batching and the two-sided combination.
 
-## 3. Định nghĩa các chỉ số đo được
+## 3. Defining Measurable Metrics
 
-### 3.1. Throughput: đếm message nghiệp vụ đã xử lý, không chỉ đếm batch
+### 3.1. Throughput: count completed business messages, not just batches
 
-Với một cửa sổ đo ổn định từ `t0` đến `t1`:
+Over a steady-state measurement window from `t0` to `t1`:
 
 \[
 T_{msg} = \frac{N_{completed\_logical\_messages}}{t_1 - t_0}
 \quad \text{(messages/s)}
 \]
 
-Trong đó `N_completed_logical_messages` là **số message logic đã hoàn thành nghiệp vụ thành công**. Nếu một batch có 50 phần tử xử lý xong, đếm **50**, không phải **1**. Cần tách thêm:
+Where `N_completed_logical_messages` is the **number of logical messages whose business work succeeded**. If a 50-element batch finishes, count **50**, not **1**. Also separate:
 
-- `T_publish`: message logic publisher gửi/hoàn tất gửi mỗi giây.
-- `T_consume_success`: message logic hoàn tất nghiệp vụ mỗi giây.
-- `T_batch`: số lần gọi batch listener hoặc thao tác DB theo lô mỗi giây.
-- `T_physical`: số message AMQP vật lý được broker nhận/phân phối mỗi giây, có thể khác `T_msg` nếu producer batching.
+- `T_publish`: logical messages the publisher emits/finishes sending per second.
+- `T_consume_success`: logical messages completing business processing per second.
+- `T_batch`: batch listener invocations or bulk DB operations per second.
+- `T_physical`: physical AMQP messages received/dispatched by the broker per second, which can differ from `T_msg` under producer batching.
 
-Một hệ thống chỉ tăng tốc độ publish nhưng queue ngày càng dài **không phải** đã tăng năng lực xử lý. Đo tốc độ xử lý thực tế tại ranh giới business completion, cùng với độ sâu queue.
+A system that only increases publish rate while the queue grows steadily **has not** increased processing capacity. Measure true processing rate at the business completion boundary alongside queue depth.
 
-**Hệ số tăng throughput** so với baseline:
+**Throughput speedup** over baseline:
 
 \[
 \mathrm{Speedup} =
 \frac{T_{\mathrm{batching}}}{T_{\mathrm{baseline}}}
 \]
 
-### 3.2. Latency: tối thiểu phải có p50, p95, p99
+### 3.2. Latency: at minimum report p50, p95, p99
 
-Đặt `sentAt` tại producer **trước khi đưa message vào pipeline** và `businessCompletedAt` sau khi cập nhật nghiệp vụ hoàn tất, rồi tính:
+Capture `sentAt` on the producer **before entering the pipeline** and `businessCompletedAt` after business mutations finish, then compute:
 
 \[
 L_i = t_{completed,i} - t_{sent,i}
 \]
 
-Từ tập các `L_i`, báo cáo ít nhất **p50, p95, p99 và max**. Average vẫn hữu ích, nhưng có thể che giấu một nhóm nhỏ message chịu độ trễ rất lớn khi phải chờ lấp đầy batch.
+From the set of `L_i`, report at least **p50, p95, p99, and max**. Averages remain useful, yet can hide a small tail of messages suffering huge delays while waiting to fill a batch.
 
-Các loại latency nên phân biệt:
+Latency types to distinguish:
 
-| Chỉ số | Điểm bắt đầu → kết thúc | Dùng để trả lời |
+| Metric | Start → End | What it answers |
 | --- | --- | --- |
-| `L_producer_buffer` | Tạo event → gọi publish thật ra broker | Producer batching có thêm bao nhiêu thời gian chờ? |
-| `L_queue_and_delivery` | Publish/confirm → lần đầu listener nhận | Broker queue và sức ép prefetch có tạo backlog? |
-| `L_consumer_gather` | Consumer nhận phần tử đầu → gọi batch listener | Mất bao lâu để đủ `batchSize` hoặc hết timeout? |
-| `L_business` | Listener bắt đầu xử lý batch → commit/hoàn tất xử lý | Bulk operation có thực sự nhanh hơn xử lý đơn lẻ? |
-| `L_e2e` | Tạo/gửi event → hoàn tất nghiệp vụ | Người dùng/downstream phải chờ bao lâu? |
+| `L_producer_buffer` | Event created → actual publish call to broker | How much wait time does producer batching add? |
+| `L_queue_and_delivery` | Publish/confirm → first receipt at listener | Do broker queue and prefetch pressure create backlog? |
+| `L_consumer_gather` | Consumer receives first element → batch listener invoked | How long does it take to hit `batchSize` or timeout? |
+| `L_business` | Listener starts processing batch → commit/completion | Is the bulk operation genuinely faster than single calls? |
+| `L_e2e` | Event created/sent → business completion | How long do users/downstream wait? |
 
-**Không gọi thời điểm method `@RabbitListener` kết thúc là “thời điểm broker xác nhận ack”**: Spring thường thực hiện ack sau khi listener return theo cấu hình. Nếu cần đo latency *đến chính xác broker ack*, cần bổ sung instrumentation phù hợp ở tầng container/channel hoặc tracing; metric business completion chỉ gần với thời điểm đó.
+**Do not call the moment `@RabbitListener` exits "broker ack confirmed time"**: Spring typically sends acks after the listener returns per configuration. To measure latency *all the way to exact broker ack*, add instrumentation at the container/channel layer or tracing; business completion metrics only approximate it.
 
-Trong phép đo qua nhiều máy, timestamp dạng `System.currentTimeMillis()` yêu cầu **đồng bộ đồng hồ** (NTP hoặc dịch vụ tương đương). Dùng `System.nanoTime()` để đo **duration trong cùng JVM**, không so sánh timestamp nanoTime giữa các host.
+Across multiple machines, wall-clock timestamps like `System.currentTimeMillis()` require **clock synchronization** (NTP or equivalent). Use `System.nanoTime()` for **durations within the same JVM**, never comparing `nanoTime` timestamps across hosts.
 
-### 3.3. Memory: phân biệt bộ nhớ đỉnh, bộ nhớ ổn định và lượng đang treo
+### 3.3. Memory: distinguish peak, steady-state, and in-flight volume
 
-Nên theo dõi đồng thời:
+Monitor simultaneously:
 
-- **Producer JVM:** heap used/committed, GC pause, số byte chờ trong buffer của `BatchingRabbitTemplate`; process RSS.
-- **Consumer JVM:** heap used, heap after GC, RSS, allocation rate, GC count/pause, kích thước batch thực tế, số delivery unacked.
-- **RabbitMQ node:** memory used, queue ready/unacked, disk activity hoặc memory alarm, flow control.
-- **Backend:** connection pool sử dụng, số transaction/giây, heap/cache của database nếu có.
+- **Producer JVM:** heap used/committed, GC pauses, bytes buffered in `BatchingRabbitTemplate`; process RSS.
+- **Consumer JVM:** heap used, heap after GC, RSS, allocation rate, GC count/pauses, actual batch sizes, unacked delivery count.
+- **RabbitMQ node:** memory used, queue ready/unacked, disk activity or memory alarms, flow control.
+- **Backend:** connection pool usage, transactions/sec, database heap/cache if applicable.
 
-Số đo `used heap` tại một thời điểm dễ phụ thuộc chu kỳ GC. Nên báo cáo **đỉnh heap/RSS và xu hướng trong khoảng steady state**, cùng GC pause. “Heap chưa dùng hết” không bảo đảm không phát sinh OOM ngoài heap (native buffers, threads, direct memory).
+Point-in-time `used heap` depends heavily on GC cycles. Report **peak heap/RSS and steady-state trends** alongside GC pauses. Having "free heap remaining" does not guarantee immunity from off-heap OOMs (native buffers, threads, direct memory).
 
-Ước tính thô bộ nhớ payload đang giữ ở consumer:
+Rough estimate of in-flight payload memory held on the consumer:
 
 \[
 M_{inflight,payload} \lesssim C \times P \times \bar{S}
 \]
 
-Ở đây `C` là số consumer, `P` là prefetch mỗi consumer, `\bar{S}` là kích thước payload bình quân; chưa tính object/header overhead, copies, batch list, decode buffers và dữ liệu đang xử lý. Công thức dùng để **ước lượng quy mô và cảnh báo rủi ro**, không phải cam kết upper bound cho tổng RAM.
+Here `C` is consumer count, `P` is prefetch per consumer, and `\bar{S}` is average payload size; excluding object/header overhead, copies, batch lists, decode buffers, and active processing state. This formula serves for **capacity sizing and risk alerts**, not a strict upper bound on total RAM.
 
-Một cách nhìn bổ sung là **Little's Law** trong trạng thái ổn định:
+A complementary lens is **Little's Law** in steady state:
 
 \[
 N_{inflight} \approx \lambda \times W
 \]
 
-Nếu tốc độ hoàn tất `\lambda=2{,}000` message/s và thời gian tồn tại trung bình trong hệ thống `W=0.2` s, số message đang ở trong hệ thống cỡ `400`. Chỉ áp dụng gần đúng khi xét đúng ranh giới hệ thống và hệ thống đạt steady state; không dùng để che giấu queue tăng vô hạn.
+If completion throughput is `\lambda=2,000` messages/s and average residence time in the system is `W=0.2` s, roughly `400` messages are in flight. Apply this approximation only within well-defined system boundaries under steady state; never use it to mask unbounded queue growth.
 
-## 4. Thiết lập benchmark công bằng và có thể lặp lại
+## 4. Setting Up a Fair and Repeatable Benchmark
 
-### 4.1. Chuẩn bị hệ thống
+### 4.1. Preparing the System
 
-Sử dụng một topology cố định:
+Use a fixed topology:
 
 ```text
 [Load Generator] -- RabbitTemplate --> [direct exchange: bench.x]
@@ -151,62 +151,62 @@ Sử dụng một topology cố định:
                                              |
                                           [bench.jobs]
                                              |
-                 [@RabbitListener single] HOẶC [@RabbitListener batch]
+                 [@RabbitListener single] OR [@RabbitListener batch]
                                              |
                                      [BenchStore / DB]
 ```
 
-Chỉ bật **một chế độ listener trong từng lượt chạy**. Nếu hai listener cùng subscribe một queue, RabbitMQ sẽ phân phối cạnh tranh giữa chúng; kết quả không còn phản ánh chính xác chế độ single hay batch.
+Enable **only one listener mode per run**. If two listeners subscribe to the same queue simultaneously, RabbitMQ distributes messages competitively between them; results no longer reflect pure single or batch mode.
 
-Giữ cố định phiên bản RabbitMQ/Spring AMQP, CPU, heap limit, GC, network, database và message payload. Với mỗi lượt đo, ghi cấu hình listener/container và số connection, consumer, executor threads.
+Hold RabbitMQ/Spring AMQP versions, CPU, heap limits, GC, network, database, and message payloads constant. For each run, record listener/container settings as well as connection, consumer, and executor thread counts.
 
-### 4.2. Bộ workload
+### 4.2. Workload Suite
 
-Nên có nhiều phân bố tốc độ phát để lộ tác dụng và nhược điểm của batching:
+Include multiple arrival-rate profiles to reveal both benefits and drawbacks of batching:
 
-| Workload | Mô tả | Điều muốn thấy |
+| Workload | Description | What to observe |
 | --- | --- | --- |
-| Tải thấp | Vài message/s, gián đoạn | Batch không đầy; timeout làm tăng latency |
-| Tải ổn định vừa | Publisher phát đều gần công suất xử lý | Sự cân bằng throughput – p95 latency |
-| Tải cao liên tục | Publisher phát nhanh hơn hoặc gần sát công suất xử lý | Batch có giúp tăng capacity và giữ queue ổn định? |
-| Burst | Nhiều message dồn trong thời gian ngắn rồi nghỉ | Heap peak, p99, tốc độ drain queue |
-| Payload lớn/không đều | P50 nhỏ nhưng một số message rất lớn | Buffer limit, allocation và GC |
+| Low load | Few messages/s, intermittent | Partial batches; timeouts increase latency |
+| Steady moderate load | Publisher emits steadily near processing capacity | Throughput vs. p95 latency balance |
+| Sustained high load | Publisher emits faster than or right at capacity | Does batching raise capacity and keep queue stable? |
+| Burst | Many messages arrive in a short spike then pause | Peak heap, p99, queue drain speed |
+| Large/skewed payloads | Small p50 but occasional huge messages | Buffer limits, allocation, and GC |
 
-Với payload chứa event thực, kiểm thử thêm tỉ lệ message lỗi, kích thước record và thao tác downstream (I/O, khóa DB, chỉ số index). Benchmark chỉ nhận message rồi tăng counter sẽ đo chủ yếu overhead container, không đại diện cho pipeline nghiệp vụ.
+With realistic event payloads, also test error rates, record sizes, and downstream work (I/O, DB locks, index maintenance). A benchmark that just receives messages and increments a counter mostly measures container overhead rather than a real business pipeline.
 
-### 4.3. Ma trận cấu hình
+### 4.3. Configuration Matrix
 
-Ví dụ một ma trận tối thiểu cho **consumer-side batching**:
+Example minimal matrix for **consumer-side batching**:
 
-| Run | batchSize | batchReceiveTimeout | concurrentConsumers | prefetch | Ghi chú |
+| Run | batchSize | batchReceiveTimeout | concurrentConsumers | prefetch | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| S1 | 1 | Không dùng | 4 | 200 | Baseline nhận từng message |
-| B10 | 10 | 50 ms | 4 | 200 | Batch nhỏ |
-| B50 | 50 | 50 ms | 4 | 200 | Batch trung bình |
-| B100 | 100 | 50 ms | 4 | 200 | Batch lớn |
-| B100-T | 100 | 200 ms | 4 | 200 | Cô lập tác động timeout |
-| B100-P | 100 | 50 ms | 4 | 400 | Cô lập tác động prefetch |
+| S1 | 1 | Unused | 4 | 200 | Single-message baseline |
+| B10 | 10 | 50 ms | 4 | 200 | Small batch |
+| B50 | 50 | 50 ms | 4 | 200 | Medium batch |
+| B100 | 100 | 50 ms | 4 | 200 | Large batch |
+| B100-T | 100 | 200 ms | 4 | 200 | Isolates timeout impact |
+| B100-P | 100 | 50 ms | 4 | 400 | Isolates prefetch impact |
 
-Các giá trị là **tham số thử nghiệm đề xuất**, không phải cấu hình mặc định hay thông số tối ưu cho mọi hệ thống. Với `batchSize` lớn hơn prefetch, container có thể điều chỉnh prefetch để phù hợp; benchmark cần ghi **prefetch thực tế**, không chỉ giá trị đã khai báo.
+Values are **suggested experimental parameters**, not defaults or universal optima. When `batchSize` exceeds prefetch, the container may adjust prefetch to accommodate it; the benchmark must record **effective prefetch**, not just the declared setting.
 
-Phải tránh thay đổi đồng thời `batchSize`, `concurrency`, `prefetch` và backend: nếu nhiều biến cùng đổi, sẽ không xác định được yếu tố nào tạo ra chênh lệch. Với benchmarking chính thức, mỗi cấu hình nên lặp lại nhiều lần và trình bày trung vị/khoảng dao động thay vì dựa vào một lượt.
+Avoid changing `batchSize`, `concurrency`, `prefetch`, and backend settings simultaneously: if multiple variables shift together, you cannot isolate what caused the difference. For formal benchmarking, repeat each configuration multiple times and report medians/spread rather than relying on one run.
 
-### 4.4. Quy trình chạy từng lượt
+### 4.4. Per-Run Procedure
 
-1. **Warm-up** JIT, connection pool, cache, database; bỏ qua metric trong giai đoạn này.
-2. Đảm bảo queue và DLQ sạch theo quy trình thử nghiệm, hoặc dùng queue riêng cho mỗi run; không đo đè backlog từ run trước.
-3. Gửi tải theo cùng kịch bản **arrival rate** và payload; ghi throughput publish.
-4. Đo steady state trong cửa sổ cố định; chụp throughput completion, p50/p95/p99, RSS/heap/GC, queue ready/unacked.
-5. Sau khi dừng phát, tiếp tục đo đến khi hệ thống **drain** hết message; ghi drain time và kết quả lỗi/requeue.
-6. Lặp lại và so sánh kết quả theo cả **tải cố định** (fixed arrival rate) và **khả năng chịu tải tối đa** (tăng tải cho tới khi backlog hoặc latency vi phạm ngưỡng).
+1. **Warm up** JIT, connection pools, caches, and database; discard metrics from this phase.
+2. Ensure queues and DLQs are clean per test protocol, or use a fresh queue per run; never measure over leftover backlog from an earlier run.
+3. Drive load with identical **arrival rate** profiles and payloads; record publish throughput.
+4. Measure steady state over a fixed window; capture completion throughput, p50/p95/p99, RSS/heap/GC, queue ready/unacked.
+5. After stopping the publisher, keep measuring until the system **drains** all messages; record drain time and error/requeue counts.
+6. Repeat and compare configurations under both **fixed load** (fixed arrival rate) and **max capacity** (ramp load until backlog or latency breaches thresholds).
 
-Nếu đo throughput bằng “thời gian để xử lý N message”, nhớ tính cả **thời gian drain**. Nếu không, cấu hình có buffer lớn có thể trông nhanh hơn vì số message chưa xử lý bị loại khỏi mẫu.
+If measuring throughput as "time to process N messages," be sure to include **drain time**. Otherwise, configurations with large buffers look artificially fast because unprocessed messages are omitted from the sample.
 
-## 5. Cấu hình Spring AMQP để đo consumer batching
+## 5. Configuring Spring AMQP to Benchmark Consumer Batching
 
-Ví dụ minh họa dùng Spring Boot + `spring-boot-starter-amqp`, Spring AMQP **3.1.2+** để có `setBatchReceiveTimeout` trên `SimpleRabbitListenerContainerFactory`. Thêm `spring-boot-starter-actuator` và registry Micrometer/Prometheus nếu thu thập metrics qua Prometheus.
+The illustrative example uses Spring Boot + `spring-boot-starter-amqp`, Spring AMQP **3.1.2+** for `setBatchReceiveTimeout` on `SimpleRabbitListenerContainerFactory`. Add `spring-boot-starter-actuator` and a Micrometer/Prometheus registry if scraping metrics via Prometheus.
 
-### 5.1. Khai báo routing
+### 5.1. Declaring Routing
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -237,9 +237,9 @@ class BenchRabbitTopology {
 }
 ```
 
-Queue durable và message persistent giúp hạn chế mất message do broker restart; không làm cho việc xử lý nghiệp vụ trở thành exactly-once. Để kiểm thử công bằng, nên cấu hình publisher confirms/returns giống nhau giữa các run.
+Durable queues and persistent messages help prevent message loss across broker restarts; they do not make business processing exactly-once. For fair comparisons, keep publisher confirms/returns identical across runs.
 
-### 5.2. Hai container factory, hai chế độ đo
+### 5.2. Two Container Factories, Two Measurement Modes
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -280,18 +280,18 @@ class BenchListenerFactories {
 }
 ```
 
-**Ý nghĩa từng tham số:**
+**Meaning of each parameter:**
 
-- `setBatchListener(true)`: truyền `List` cho listener thay vì gọi mỗi message một lần.
-- `setConsumerBatchEnabled(true)`: container chủ động gom **các delivery rời rạc** thành lô; đồng thời yêu cầu `deBatchingEnabled=true`, factory bảo đảm điều này.
-- `setBatchSize(50)`: hướng đến 50 physical deliveries trước khi gọi listener.
-- `setReceiveTimeout(100L)`: timeout chờ nhận message; khi không đủ batch, có thể phát lô chưa đầy.
-- `setBatchReceiveTimeout(50L)`: giới hạn thời gian gom lô; được thêm từ **Spring AMQP 3.1.2**, mặc định `0` là không đặt giới hạn riêng. Trên phiên bản cũ, bỏ dòng này và đo ảnh hưởng của `receiveTimeout`.
-- `setPrefetchCount(200)`: giới hạn số delivery unacked mỗi consumer (được broker điều phối); tăng prefetch thường làm nhiều message nằm trong bộ nhớ client hơn.
+- `setBatchListener(true)`: passes a `List` to the listener instead of calling once per message.
+- `setConsumerBatchEnabled(true)`: container proactively aggregates **separate deliveries** into batches; also requires `deBatchingEnabled=true`, which the factory enforces.
+- `setBatchSize(50)`: targets 50 physical deliveries before invoking the listener.
+- `setReceiveTimeout(100L)`: wait timeout for receiving a message; when a batch is incomplete, a partial batch may be emitted.
+- `setBatchReceiveTimeout(50L)`: caps total batch collection time; added in **Spring AMQP 3.1.2**, default `0` means no separate cap. On older versions, omit this line and measure the effect of `receiveTimeout`.
+- `setPrefetchCount(200)`: caps unacked deliveries per consumer (broker-enforced); raising prefetch generally keeps more messages in client memory.
 
-**Chú ý theo phiên bản:** consumer-side batching của `SimpleMessageListenerContainer` xuất hiện từ Spring AMQP **2.2**. Trên bản 3.x, `consumerBatchEnabled=true` ở factory cũng có thể tự bật batch listener; ví dụ vẫn đặt cả hai để ý đồ rõ ràng và tương thích hơn.
+**Version note:** `SimpleMessageListenerContainer` consumer-side batching appeared in Spring AMQP **2.2**. In 3.x, `consumerBatchEnabled=true` on the factory also auto-enables batch listener mode; the example still sets both for clarity and compatibility.
 
-### 5.3. Gửi từng message kèm timestamp
+### 5.3. Sending Individual Messages with Timestamps
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -321,9 +321,9 @@ class BenchPublisher {
 }
 ```
 
-Timestamp trước publish này cho phép đo gần đúng **producer → business completion** đối với **consumer-side batching**, khi đồng hồ producer/consumer được đồng bộ. Nếu muốn tính cả thời gian tạo event trước khi gọi `publish()`, timestamp phải được tạo ở thời điểm đó.
+This pre-publish timestamp gives an approximate **producer → business completion** latency for **consumer-side batching** when producer/consumer clocks are synchronized. If you want to include event creation time prior to calling `publish()`, capture the timestamp at that earlier point.
 
-### 5.4. Listener nhận lô và đo kích thước lô thực tế
+### 5.4. Listener Receiving Batches and Measuring Actual Batch Size
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -343,8 +343,8 @@ interface BenchStore {
     void saveBatch(List<String> eventIds);
 }
 
-// Kích hoạt profile "batch" trong lượt chạy batching.
-// BenchStore là adapter tới DB/API thật, được cài đặt theo workload.
+// Activate the "batch" profile during the batching run.
+// BenchStore is an adapter to a real DB/API, implemented per workload.
 @Component
 @Profile("batch")
 class BatchBenchListener {
@@ -374,10 +374,10 @@ class BatchBenchListener {
         }
 
         long start = System.nanoTime();
-        store.saveBatch(ids); // Chỉ return sau khi thao tác nghiệp vụ hoàn tất
+        store.saveBatch(ids); // Only return after business operation completes
         business.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
 
-        batchSize.record(messages.size()); // Kích thước lô thực, có thể < 50
+        batchSize.record(messages.size()); // Actual batch size, may be < 50
         long completedAtMs = System.currentTimeMillis();
         for (Message message : messages) {
             Object header = message.getMessageProperties()
@@ -392,15 +392,15 @@ class BatchBenchListener {
 }
 ```
 
-Giải thích cách đo trong ví dụ:
+How the example records metrics:
 
-- `business` ghi **thời gian xử lý batch** cho một lần gọi business, không phải độ trễ của từng message.
-- `batchSize` ghi **số phần tử thực sự** được listener nhận; có thể khác 50 khi hết timeout hoặc kết hợp producer batching.
-- `e2e` ghi **một quan sát cho mỗi message logic** sau khi `BenchStore.saveBatch` hoàn tất.
-- Khi `BenchStore.saveBatch` ném exception, listener thất bại, Spring container xử lý lỗi theo chính sách ack/requeue. Những message không thành công **không được đưa vào throughput thành công**. Phải đo lỗi/redelivery riêng, tránh chỉ đọc histogram của nhóm đã thành công rồi bỏ qua message bị kẹt.
-- Ví dụ coi một lần `saveBatch` thành công là thành công cho toàn bộ phần tử. Trong hệ thống cho phép thành công một phần, phải xác định trạng thái riêng của từng item và chiến lược retry/idempotency phù hợp.
+- `business` records **batch processing duration** for one business call, not per-message latency.
+- `batchSize` records the **actual number of elements** received by the listener; it can differ from 50 on timeout or when combined with producer batching.
+- `e2e` records **one observation per logical message** once `BenchStore.saveBatch` finishes.
+- When `BenchStore.saveBatch` throws an exception, the listener fails, and the Spring container handles the error per its ack/requeue policy. Unsuccessful messages **must not be counted in successful throughput**. Measure errors/redeliveries separately rather than reading only the success histogram and ignoring stuck messages.
+- The example treats a completed `saveBatch` call as success for every element. In systems allowing partial success, track per-item status and pair it with an appropriate retry/idempotency strategy.
 
-Để tránh sai lệch, bố trí logic tương đương cho chế độ single:
+To avoid skew, structure single mode symmetrically:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -413,7 +413,7 @@ import org.springframework.stereotype.Component;
 @Profile("single")
 class SingleBenchListener {
     private final BenchStore store;
-    private final BenchMetrics metrics; // Cùng cách đo như batch listener
+    private final BenchMetrics metrics; // Same measurement approach as batch listener
 
     SingleBenchListener(BenchStore store, BenchMetrics metrics) {
         this.store = store;
@@ -430,15 +430,15 @@ class SingleBenchListener {
 }
 ```
 
-`BenchMetrics` ở đây là **service đo lường dùng chung do dự án tự triển khai**, với phương thức `recordBusinessCompletion(Message)` tương đương logic ghi `e2e` phía trên. Không nên thay `saveOne` bằng `saveBatch(List.of(id))` nếu mục tiêu là so sánh tác dụng của bulk call tại database; nhưng phải ghi rõ sự khác biệt này trong báo cáo.
+Here `BenchMetrics` is a **shared measurement service implemented by the project**, with `recordBusinessCompletion(Message)` matching the `e2e` logic above. Do not replace `saveOne` with `saveBatch(List.of(id))` if the goal is comparing bulk vs. single database calls; if you do, state that difference explicitly in your report.
 
-> **Nguyên tắc chạy:** profile `single` và `batch` là **hai lượt benchmark riêng biệt**, cùng queue topology và cùng workload; không bật cả hai listener cạnh tranh trên `bench.jobs`. Khi chạy lại, phải đảm bảo queue không chứa message tồn từ lượt cũ.
+> **Execution rule:** `single` and `batch` profiles are **two separate benchmark runs** sharing the same queue topology and workload; never enable both competing listeners on `bench.jobs`. Between runs, ensure the queue contains no leftover messages from the prior run.
 
-## 6. Nếu muốn benchmark producer batching
+## 6. If You Want to Benchmark Producer Batching
 
-Đây là **một thí nghiệm riêng**, vì cơ chế vật lý khác với consumer-side batching.
+This is **a separate experiment**, because the physical mechanics differ from consumer-side batching.
 
-Spring AMQP cung cấp `BatchingRabbitTemplate` và `SimpleBatchingStrategy`. Ví dụ:
+Spring AMQP provides `BatchingRabbitTemplate` and `SimpleBatchingStrategy`. Example:
 
 ```java
 import org.springframework.amqp.rabbit.batch.SimpleBatchingStrategy;
@@ -465,9 +465,9 @@ class ProducerBatchConfig {
             ConnectionFactory connectionFactory,
             TaskScheduler producerBatchScheduler) {
         var strategy = new SimpleBatchingStrategy(
-                50,          // tối đa 50 message logic
-                256 * 1024,  // giới hạn buffer batch: 256 KiB
-                50L          // flush batch chưa đầy sau timeout 50 ms
+                50,          // up to 50 logical messages
+                256 * 1024,  // batch buffer limit: 256 KiB
+                50L          // flush partial batch after 50 ms timeout
         );
         return new BatchingRabbitTemplate(
                 connectionFactory, strategy, producerBatchScheduler);
@@ -475,122 +475,122 @@ class ProducerBatchConfig {
 }
 ```
 
-Dùng `producerBatchTemplate.convertAndSend("bench.x", "bench.job", payload)` sẽ đưa payload vào batch theo chiến lược; các batch chỉ được publish khi đến ngưỡng size/count/timeout. Có thể gọi `producerBatchTemplate.flush()` để yêu cầu gửi các batch đang chờ, ví dụ lúc kết thúc một lượt đo và cần drain.
+Calling `producerBatchTemplate.convertAndSend("bench.x", "bench.job", payload)` inserts the payload into a batch per strategy; batches are only published when size/count/timeout thresholds fire. You can call `producerBatchTemplate.flush()` to dispatch pending batches, e.g., at the end of a run when draining.
 
-**Hai rủi ro quan trọng:**
+**Two critical risks:**
 
-1. Batch chưa publish đang nằm **trong bộ nhớ producer**, nên có thể bị mất nếu process dừng đột ngột. Publisher confirm chỉ có ý nghĩa đối với message đã thực sự được publish; không coi `convertAndSend` vào buffer là đã được broker xác nhận.
-2. `SimpleBatchingStrategy` dùng một bộ message properties cho batch vật lý, không bảo đảm giữ nguyên mọi header riêng của từng message logic sau de-batching. Nếu muốn đo `L_e2e` của từng message trong phép thử producer batching, hãy đặt **`eventId` + `sentAt` trong chính payload của từng event** hoặc có cơ chế tracing riêng; đừng mặc định header timestamp độc lập sẽ sống nguyên qua batch.
+1. Unpublished batches reside **in producer memory**, so they can be lost if the process dies abruptly. Publisher confirms only apply to messages actually published; never treat `convertAndSend` into a buffer as broker-confirmed.
+2. `SimpleBatchingStrategy` uses one set of message properties for the physical batch, and does not guarantee preserving every individual logical message's headers after de-batching. To measure per-message `L_e2e` in a producer batching test, embed **`eventId` + `sentAt` inside each event's own payload** or use dedicated tracing; do not assume independent timestamp headers survive batch packing intact.
 
-Ở phía consumer, Spring AMQP có thể tự de-batch message producer tạo dựa trên metadata `springBatchFormat`. Một lỗi/reject đối với fragment có thể làm **cả batch producer** bị reject; vì vậy chỉ tiêu “logical messages completed” và việc xử lý trùng lặp cần được quan sát chặt.
+On the consumer side, Spring AMQP can automatically de-batch producer-created messages using `springBatchFormat` metadata. A failure/rejection on one fragment can cause the **entire producer batch** to be rejected; therefore, monitor "logical messages completed" and duplicate handling closely.
 
-## 7. Đọc kết quả: tăng throughput đến mức nào là đáng giá?
+## 7. Reading Results: How Much Throughput Gain Is Worth It?
 
-### 7.1. Bảng kết quả mẫu (số liệu **giả lập**, chỉ minh họa cách phân tích)
+### 7.1. Sample Results Table (**hypothetical** numbers, solely to illustrate analysis)
 
-Giả sử mỗi cấu hình xử lý cùng payload và tải tăng dần tới ngưỡng ổn định. Bảng dưới **không** phải kết quả chạy thực tế:
+Suppose each configuration processes the same payload while load ramps up to a steady ceiling. The table below is **not** from an actual run:
 
-| Cấu hình | Throughput thành công (msg/s) | E2E p95 | E2E p99 | Consumer RSS peak | GC pause p99 |
+| Configuration | Successful throughput (msg/s) | E2E p95 | E2E p99 | Consumer RSS peak | GC pause p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Single, `batchSize=1` | 1.800 | 45 ms | 80 ms | 420 MiB | 8 ms |
-| Batch 10, timeout 50 ms | 2.800 | 55 ms | 110 ms | 455 MiB | 9 ms |
-| Batch 50, timeout 50 ms | 3.400 | 95 ms | 210 ms | 530 MiB | 15 ms |
-| Batch 100, timeout 50 ms | 3.450 | 170 ms | 430 ms | 680 MiB | 32 ms |
+| Single, `batchSize=1` | 1,800 | 45 ms | 80 ms | 420 MiB | 8 ms |
+| Batch 10, timeout 50 ms | 2,800 | 55 ms | 110 ms | 455 MiB | 9 ms |
+| Batch 50, timeout 50 ms | 3,400 | 95 ms | 210 ms | 530 MiB | 15 ms |
+| Batch 100, timeout 50 ms | 3,450 | 170 ms | 430 ms | 680 MiB | 32 ms |
 
-Với **số giả định** ở trên:
+With the **hypothetical figures** above:
 
-- Batch 50 so với single: speedup `3400/1800 ≈ 1,89×`, nhưng p99 tăng từ 80 ms lên 210 ms.
-- Batch 100 so với batch 50: throughput chỉ tăng khoảng **1,5%**, trong khi p99 hơn gấp đôi và RSS peak tăng mạnh.
-- Nếu SLA yêu cầu **p99 ≤ 150 ms**, bảng này sẽ khiến batch 10 phù hợp hơn batch 50/100 dù không có throughput cao nhất.
-- Nếu workload chủ yếu là batch ETL không tương tác người dùng và SLA cho phép chờ lâu, batch 50 có thể hợp lý hơn; quyết định phụ thuộc budget RAM và tốc độ drain khi burst.
+- Batch 50 vs. single: speedup `3400/1800 ≈ 1.89×`, yet p99 rises from 80 ms to 210 ms.
+- Batch 100 vs. batch 50: throughput increases by only about **1.5%**, while p99 more than doubles and peak RSS jumps sharply.
+- If the SLA requires **p99 ≤ 150 ms**, this table favors batch 10 over batch 50/100 despite not having the highest throughput.
+- If the workload is non-interactive ETL batching and the SLA tolerates longer waits, batch 50 may make sense; the decision depends on RAM budgets and drain speed during bursts.
 
-**Không có một “batchSize tối ưu” độc lập với workload.** Chọn điểm **Pareto**: khó cải thiện throughput hơn mà không làm xấu latency, memory hoặc độ tin cậy.
+**There is no workload-independent "optimal batchSize."** Pick a **Pareto** point: where further throughput gains cannot be achieved without degrading latency, memory, or reliability.
 
-### 7.2. Một mô hình đơn giản về lợi ích xử lý theo lô
+### 7.2. A Simple Model of Batching Gains
 
-Giả sử mỗi lần gọi database mất chi phí cố định `a` và mỗi phần tử tốn thêm `b`, thời gian xử lý batch có thể xấp xỉ:
+Suppose each database call incurs fixed cost `a` and each element adds `b`; batch processing duration is roughly:
 
 \[
 S(N) = a + N b
 \]
 
-Thời gian trung bình trên một phần tử:
+Average processing time per item:
 
 \[
 S_{item}(N) = \frac{a}{N} + b
 \]
 
-Khi `N` tăng, thành phần `a/N` giảm, nhưng phần thời gian phải chờ để có đủ `N` phần tử **không được tính trong công thức trên**. Ở tốc độ đến trung bình `\lambda` message/s và traffic tương đối đều, thời gian gom batch cho item đầu tiên có thể cỡ `(N-1)/\lambda` nếu không flush sớm. Đó chỉ là ước lượng trực giác; thực tế còn timeout, burst, concurrency và queue backlog.
+As `N` grows, `a/N` shrinks, yet the time spent waiting to collect `N` elements **is excluded from the formula above**. At an average steady arrival rate `\lambda` messages/s, batch collection wait for the first item can be around `(N-1)/\lambda` without early flushing. That is only an intuitive estimate; real systems also have timeouts, bursts, concurrency, and queue backlogs.
 
-Vì vậy phải đo **cả thời gian gom batch và toàn bộ E2E latency**, không chỉ thời gian chạy `saveBatch`.
+Hence you must measure **both batch gather wait and full E2E latency**, not just `saveBatch` execution time.
 
-### 7.3. Khi benchmark sai, kết luận sẽ sai
+### 7.3. When Benchmarks Lie, Conclusions Lie
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm chứng |
+| Symptom | Common cause | How to verify |
 | --- | --- | --- |
-| Throughput publish tăng nhưng completed không tăng | Queue đang tích backlog | So sánh publish/completion rate, `messages_ready` |
-| p99 bất thường khi tải thấp | Đợi đủ batch hoặc timeout quá dài | Theo dõi actual batch size và batch gather wait |
-| Heap tăng khi tăng `prefetch` | Nhiều message unacked/buffered hơn | So `unacked`, heap, allocation rate |
-| Throughput batch cao bất thường | Chỉ đếm một batch là một message hoặc không đợi drain | Đếm logical completed và đợi xử lý toàn bộ |
-| p99 trông thấp bất thường | Chỉ đo thời gian DB, bỏ queue/wait | Đo từ producer timestamp |
-| Có nhiều message được chạy lại | Reject cả batch, crash trước ack, retry không idempotent | Theo dõi redelivery, retry, khóa idempotency |
-| Batch lớn hơn cấu hình `batchSize` | Producer-created batch được de-batch vào consumer batch | So physical deliveries và số logical items |
-| Memory broker tăng dù consumer heap ổn | Producer nhanh hơn consumer hoặc publisher bị flow control | Queue depth, RabbitMQ memory/disk, connection blocked |
+| Publish throughput rises while completion stays flat | Queue is accumulating backlog | Compare publish/completion rates and `messages_ready` |
+| Unusually high p99 at low traffic | Waiting to fill batch or overly long timeout | Inspect actual batch size and batch gather wait |
+| Heap grows as `prefetch` increases | More unacked/buffered messages held | Compare `unacked`, heap, allocation rate |
+| Abnormally high batch throughput | Counting one batch as one message or skipping drain wait | Count logical completions and wait for full drain |
+| Abnormally low p99 | Measuring only DB time, omitting queue/wait | Measure from producer timestamp |
+| Many messages execute repeatedly | Whole-batch rejections, pre-ack crashes, non-idempotent retries | Track redeliveries, retries, idempotency keys |
+| Batches larger than configured `batchSize` | Producer-created batches unpacked into consumer batch | Compare physical deliveries vs. logical item count |
+| Broker memory grows even with stable consumer heap | Producer outpaces consumer or publisher hits flow control | Queue depth, RabbitMQ memory/disk, connection blocked |
 
-## 8. Độ tin cậy và tác động của ack/retry đến benchmark
+## 8. Reliability and the Impact of Ack/Retry on Benchmarks
 
-Trong Spring AMQP, `AcknowledgeMode.AUTO` nghĩa là **listener container ack sau khi listener xử lý thành công**. Nó **không** phải RabbitMQ auto-ack (`NONE`). Với một listener nhận `List`, method xử lý một batch và container quyết định ack/nack theo kết quả invocation. Đây là một **ranh giới thất bại lớn hơn** so với xử lý từng message:
+In Spring AMQP, `AcknowledgeMode.AUTO` means the **listener container acks after the listener succeeds**. It is **not** RabbitMQ auto-ack (`NONE`). With a listener taking `List`, the method processes a batch and the container decides ack/nack based on invocation outcome. This is a **larger failure boundary** than per-message processing:
 
-- Nếu một phần tử làm toàn bộ batch throw exception, container có thể reject/nack các delivery liên quan; một số item đã được ghi trước đó có thể bị xử lý lại.
-- Với **producer-created batch**, reject một fragment có thể dẫn đến reject toàn bộ batch vật lý.
-- Khi `defaultRequeueRejected=true`, lỗi lặp lại có thể tạo vòng requeue liên tục, làm throughput “gửi nhận” tăng giả tạo nhưng thành công nghiệp vụ không tăng.
-- Muốn chuyển message lỗi vào DLQ, cần cấu hình dead-letter exchange/binding tương ứng và chính sách reject không requeue hoặc retry có giới hạn. Batch size không tự tạo DLQ.
-- `@Transactional` ở database không đồng nghĩa database transaction và RabbitMQ ack có cùng transaction phân tán. Sau DB commit nhưng trước ack, consumer vẫn có thể crash và nhận lại message. Cần **idempotency**.
-- Nếu dùng publisher confirms, phải thu thập confirmed/returned publishes để tránh coi message “đã vào buffer batch” là “đã vào broker”.
+- If one element causes the whole batch to throw an exception, the container may reject/nack the associated deliveries; some previously persisted items may re-execute.
+- With **producer-created batches**, rejecting one fragment can reject the entire physical batch.
+- When `defaultRequeueRejected=true`, recurring errors can create tight requeue loops, artificially inflating "send/receive" counters while business completions stall.
+- To route failed messages to a DLQ, configure a matching dead-letter exchange/binding alongside a non-requeue rejection policy or bounded retries. Batch size does not create a DLQ by itself.
+- Database `@Transactional` does not put the database transaction and RabbitMQ ack inside one distributed transaction. Between DB commit and ack, the consumer can still crash and receive the message again. **Idempotency** is required.
+- When using publisher confirms, track confirmed/returned publishes so messages "placed into a batch buffer" are not mistaken for "accepted by the broker."
 
-Trong benchmark, nên phân biệt `processed_attempts`, `successful_unique_events`, `redelivered_messages` và `dead_lettered_messages`. Chỉ số throughput chính nên phản ánh **unique business success** nếu nghiệp vụ đặt nặng tính đúng; đồng thời báo số lần xử lý lại vì chúng vẫn tiêu thụ CPU, RAM và băng thông.
+In benchmarks, separate `processed_attempts`, `successful_unique_events`, `redelivered_messages`, and `dead_lettered_messages`. Primary throughput should reflect **unique business successes** where correctness matters; also report reprocessing attempts because they still consume CPU, RAM, and bandwidth.
 
-### Pre-fetch và bộ nhớ có quan hệ trực tiếp
+### Prefetch and Memory Are Directly Coupled
 
-RabbitMQ giới hạn số delivery chưa ack mà consumer có thể giữ nhờ **prefetch**. Khi đạt ngưỡng, broker tạm ngưng phát thêm cho consumer đến khi nhận ack. Tăng prefetch thường giúp lấp đầy batch và giảm nhàn rỗi, nhưng đến một ngưỡng sẽ cho lợi ích giảm dần; tăng quá cao gây nhiều message giữ trong RAM và có thể làm p99 tệ hơn. Giá trị tốt cần đo theo **kích thước message, số consumer, thời gian xử lý và giới hạn RAM**.
+RabbitMQ limits how many unacked deliveries a consumer can hold via **prefetch**. Once hit, the broker pauses sending to that consumer until acks arrive. Raising prefetch often helps fill batches and reduces idle stalls, but yields diminishing returns past a point; setting it too high holds excessive messages in RAM and can worsen p99. Good values must be measured against **message size, consumer count, processing duration, and RAM limits**.
 
-### Chạy với tải ổn định trước khi kết luận
+### Test Under Steady Load Before Concluding
 
-Dùng hai loại thử nghiệm:
+Run two test types:
 
-- **Capacity test:** tăng tốc độ publish từng mức, tìm mức completion throughput tối đa mà queue không tăng mãi, không phát sinh memory pressure và các SLO vẫn được giữ.
-- **Fixed-load test:** giữ arrival rate cố định (ví dụ 1.000 msg/s) cho các cấu hình, so sánh p95/p99, memory và resource efficiency.
+- **Capacity test:** step up publish rate to find the maximum completion throughput where queue depth stays bounded, memory pressure does not build, and SLOs still hold.
+- **Fixed-load test:** hold a constant arrival rate (e.g., 1,000 msg/s) across configurations to compare p95/p99, memory, and resource efficiency.
 
-Nếu chỉ đo capacity, batch lớn có thể thắng về msg/s nhưng thua ở workload thực tế vốn phát chậm và có yêu cầu độ trễ.
+Measuring only max capacity can make huge batches win on msg/s while failing on real-world workloads with slower arrival rates and tight latency budgets.
 
-## 9. Checklist báo cáo và quyết định cấu hình
+## 9. Reporting Checklist and Configuration Decisions
 
-Sau mỗi lượt, nên lưu cùng một format báo cáo:
+After each run, record metrics using a consistent report template:
 
-| Nhóm | Các trường cần có |
+| Group | Required fields |
 | --- | --- |
-| Môi trường | Spring AMQP/RabbitMQ, Java, heap limit, CPU, GC, kiểu queue, node broker, network |
-| Workload | Số event, payload p50/p99, arrival rate, thời lượng warm-up/steady/drain, lỗi giả lập |
-| Batch | Producer batching bật/tắt, `batchSize`, `bufferLimit`, `timeout`, consumer batching bật/tắt, `batchReceiveTimeout`, `receiveTimeout` |
-| Consumer | `concurrentConsumers`, `prefetch` thực tế, ack mode, retry/DLX/DLQ, số worker thread |
-| Hiệu năng | Unique successful msg/s, physical deliveries/s, batch calls/s, actual batch size p50/p95 |
-| Độ trễ | E2E p50/p95/p99/max, gather time, business time, drain time |
-| Bộ nhớ | Producer/consumer heap peak, RSS peak, allocation, GC pause, broker RAM, `messages_ready`/`messages_unacknowledged` |
-| Độ tin cậy | Failed attempts, retry/redelivery, DLQ, duplicate prevented, confirmed/returned publish |
+| Environment | Spring AMQP/RabbitMQ, Java, heap limit, CPU, GC, queue type, broker nodes, network |
+| Workload | Event count, payload p50/p99, arrival rate, warm-up/steady/drain durations, injected errors |
+| Batch | Producer batching on/off, `batchSize`, `bufferLimit`, `timeout`, consumer batching on/off, `batchReceiveTimeout`, `receiveTimeout` |
+| Consumer | `concurrentConsumers`, effective `prefetch`, ack mode, retry/DLX/DLQ, worker thread count |
+| Performance | Unique successful msg/s, physical deliveries/s, batch calls/s, actual batch size p50/p95 |
+| Latency | E2E p50/p95/p99/max, gather time, business time, drain time |
+| Memory | Producer/consumer heap peak, RSS peak, allocation, GC pauses, broker RAM, `messages_ready`/`messages_unacknowledged` |
+| Reliability | Failed attempts, retries/redeliveries, DLQ, duplicates prevented, confirmed/returned publishes |
 
-Trình tự ra quyết định:
+Decision workflow:
 
-1. Đặt **ngưỡng tối thiểu** cho throughput và **ngưỡng tối đa** cho p95/p99 latency, bộ nhớ, thời gian drain và tỉ lệ lỗi.
-2. Loại những cấu hình vi phạm các ngưỡng trên, ngay cả khi throughput lớn.
-3. Trong tập còn lại, ưu tiên cấu hình đơn giản hơn hoặc có **khoảng dự phòng** tốt hơn khi burst, message lớn hay backend chậm.
-4. Ghi lại cấu hình đã chọn và lặp lại benchmark sau khi thay version Spring AMQP, RabbitMQ, DB hoặc đặc điểm workload.
+1. Set **minimum floors** for throughput and **maximum ceilings** for p95/p99 latency, memory, drain time, and error rate.
+2. Eliminate configurations violating those ceilings, even if their throughput is high.
+3. Among remaining candidates, favor simpler setups or ones with better **headroom** under bursts, large messages, or slow backends.
+4. Record the chosen configuration and re-run benchmarks after upgrading Spring AMQP, RabbitMQ, DB, or shifting workload profiles.
 
-Batching thành công khi **tăng số message nghiệp vụ hoàn tất trên cùng tài nguyên mà vẫn giữ được giới hạn độ trễ, bộ nhớ và lỗi**. Đo song song ba chiều throughput – latency – memory mới cho biết chính xác lợi ích và chi phí của một lựa chọn `batchSize`.
+Batching succeeds when it **completes more business messages on the same resources while honoring latency, memory, and error bounds**. Only measuring throughput, latency, and memory in parallel reveals the true benefits and costs of a given `batchSize`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): cách dùng `batchListener`, `consumerBatchEnabled`, nhận `List<Message>`, tương tác producer/consumer batching.
-- [Spring AMQP — Sending Messages: Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `batchSize`, `bufferLimit`, `timeout` và buffer trong bộ nhớ.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `batchSize`, `prefetchCount`, `receiveTimeout`, `batchReceiveTimeout`, acknowledgment và consumer concurrency.
-- [Spring AMQP 3.2 — SimpleRabbitListenerContainerFactory API](https://docs.spring.io/spring-amqp/docs/3.2.3/api/org/springframework/amqp/rabbit/config/SimpleRabbitListenerContainerFactory.html): `setBatchReceiveTimeout` từ 3.1.2.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): prefetch, ack, redelivery và ảnh hưởng đến throughput/bộ nhớ.
+- [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): using `batchListener`, `consumerBatchEnabled`, receiving `List<Message>`, and producer/consumer batching interactions.
+- [Spring AMQP — Sending Messages: Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, `batchSize`, `bufferLimit`, `timeout`, and in-memory buffering.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `batchSize`, `prefetchCount`, `receiveTimeout`, `batchReceiveTimeout`, acknowledgments, and consumer concurrency.
+- [Spring AMQP 3.2 — SimpleRabbitListenerContainerFactory API](https://docs.spring.io/spring-amqp/docs/3.2.3/api/org/springframework/amqp/rabbit/config/SimpleRabbitListenerContainerFactory.html): `setBatchReceiveTimeout` since 3.1.2.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): prefetch, acks, redeliveries, and effects on throughput/memory.

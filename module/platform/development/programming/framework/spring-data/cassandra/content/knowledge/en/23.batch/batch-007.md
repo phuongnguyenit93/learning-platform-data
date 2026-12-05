@@ -1,30 +1,30 @@
-# Timestamp của batch và thứ tự quan sát các thay đổi
+# Batch Timestamps and Visibility Ordering of Changes
 
-Trong **Apache Cassandra**, một câu lệnh `BATCH` gom nhiều `INSERT`, `UPDATE` hoặc `DELETE` thành một request. Nó **không phải vòng lặp thực hiện lần lượt từng câu lệnh** và cũng **không phải transaction SQL có isolation toàn cục**. Hai điểm quan trọng nhất:
+In **Apache Cassandra**, a `BATCH` statement groups multiple `INSERT`, `UPDATE`, or `DELETE` commands into one request. It is **not a loop executing statements one after another**, nor is it **a SQL transaction with global isolation**. Two essential facts stand out:
 
-- Khi không đặt write timestamp riêng cho từng mutation, **mọi mutation trong một batch mặc định dùng chung một write timestamp**.
-- Cassandra bảo đảm **isolation trong phạm vi một partition**, nhưng **logged batch qua nhiều partition không bảo đảm người đọc nhìn thấy mọi thay đổi cùng thời điểm**.
+- When individual mutations do not specify their own write timestamps, **all mutations in a batch share a single write timestamp by default**.
+- Cassandra guarantees **isolation within a single partition**, whereas **a multi-partition logged batch does not guarantee readers observe all changes at the exact same instant**.
 
-Hệ quả: hai câu `UPDATE` cùng ghi một cell trong một batch **không được ưu tiên theo vị trí của chúng trong văn bản CQL**. Cùng write timestamp sẽ dẫn tới cơ chế hòa giải *last-write-wins* (LWW) với quy tắc xử lý timestamp bằng nhau. Với nhiều partition, các thay đổi có thể được quan sát ở những thời điểm khác nhau, ngay cả khi logged batch cung cấp bảo đảm atomicity theo cơ chế batchlog.
+Consequence: two `UPDATE`s writing to the same cell inside one batch **do not take precedence based on their position in the CQL text**. Identical write timestamps trigger *last-write-wins* (LWW) conflict resolution with tie-breaking rules. Across multiple partitions, changes can become visible at different times, even though a logged batch provides batchlog-based atomicity.
 
-Bài thuộc chương **Batch** của module **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate`, `CqlTemplate` và truy vấn CQL. Chúng ta sẽ gắn chủ đề timestamp với partition key, consistency, paging, retry, idempotency và hiệu năng trong hệ dữ liệu phân tán.
+This lesson belongs to the **Batch** chapter of the **SPRING_DATA_CASSANDRA** module: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, `CqlTemplate`, and CQL queries. We tie the topic of timestamps to partition keys, consistency, paging, retries, idempotency, and performance in a distributed data store.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **write timestamp của batch** (micro giây, metadata LWW) với **cột `timestamp` CQL** (mili giây, dữ liệu nghiệp vụ).
-2. Giải thích chính xác vì sao thứ tự các statement trong `BEGIN BATCH` **không phải thứ tự thực thi/ghi đè được bảo đảm**.
-3. Phân biệt **LOGGED**, **UNLOGGED**, **COUNTER** batch và giới hạn atomicity/isolation theo partition.
-4. Sử dụng `USING TIMESTAMP`, `CassandraBatchOperations.withTimestamp(long)` và Java Driver `BatchStatement`.
-5. Đọc `WRITETIME()` để kiểm tra metadata và thiết kế integration test không dựa vào những giả định sai.
-6. Chọn mô hình lưu **lịch sử sự kiện theo clustering key** thay vì dùng batch như log có thứ tự.
+1. Distinguish the **batch write timestamp** (microseconds, LWW metadata) from a **CQL `timestamp` column** (milliseconds, business data).
+2. Accurately explain why statement order inside `BEGIN BATCH` is **not a guaranteed execution/overwrite order**.
+3. Distinguish **LOGGED**, **UNLOGGED**, and **COUNTER** batches and partition-scoped atomicity/isolation limits.
+4. Use `USING TIMESTAMP`, `CassandraBatchOperations.withTimestamp(long)`, and Java Driver `BatchStatement`.
+5. Read `WRITETIME()` to inspect metadata and design integration tests free of false assumptions.
+6. Choose a **clustering-key event history** model instead of treating batches as ordered logs.
 
-> **Quy tắc:** CQL BATCH là cơ chế nhóm mutation với những bảo đảm cụ thể, không phải một workflow tuần tự có nhiều bước.
+> **Rule:** CQL BATCH is a mutation-grouping mechanism with specific guarantees, not a multi-step sequential workflow.
 
-## 2. Thiết kế bảng trước khi viết batch
+## 2. Design Tables Before Writing Batches
 
-Xét ứng dụng bán hàng với một đơn gồm nhiều dòng. Bảng đọc theo đơn:
+Consider a sales application where an order has multiple lines. Table for reading by order:
 
 ~~~sql
 CREATE TABLE order_lines_by_order (
@@ -39,15 +39,15 @@ CREATE TABLE order_lines_by_order (
 );
 ~~~
 
-| Cột | Vai trò | Ý nghĩa |
+| Column | Role | Meaning |
 |---|---|---|
 | `tenant_id` | Partition key 1 | Tenant |
-| `order_id` | Partition key 2 | Đơn hàng |
-| `line_id` | Clustering key | Dòng trong đơn |
-| `sku`, `quantity`, `note` | Cột thường | Nội dung cần ghi |
-| `updated_at` | Cột CQL `timestamp` | Thời điểm nghiệp vụ, **không phải metadata write timestamp** |
+| `order_id` | Partition key 2 | Order |
+| `line_id` | Clustering key | Line within the order |
+| `sku`, `quantity`, `note` | Regular columns | Content to store |
+| `updated_at` | CQL `timestamp` column | Business timestamp, **not write timestamp metadata** |
 
-Hai dòng có cùng `tenant_id` và `order_id`, khác `line_id`, thuộc **một partition**. Hai `order_id` khác nhau là hai partition khác nhau dù cùng tenant.
+Two rows with the same `tenant_id` and `order_id`, and different `line_id`, belong to **one partition**. Two different `order_id`s belong to two different partitions even within the same tenant.
 
 ~~~text
 Partition P1 = (tenant A, order X)
@@ -60,7 +60,7 @@ Partition P2 = (tenant A, order Y)
     line L5
 ~~~
 
-Đường đọc hợp lệ:
+Valid read path:
 
 ~~~sql
 SELECT line_id, sku, quantity, note, updated_at
@@ -68,7 +68,7 @@ FROM order_lines_by_order
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Một bảng khác để đọc trạng thái đơn:
+Another table for reading order status:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -81,43 +81,43 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Bảng `orders_by_id` và `order_lines_by_order` có **đường lưu vật lý khác nhau**. Không vì khóa cùng chứa `tenant_id/order_id` mà suy ra một transaction nhiều bảng có isolation giống SQL.
+`orders_by_id` and `order_lines_by_order` have **separate physical storage paths**. Do not infer a multi-table transaction with SQL-like isolation merely because both keys contain `tenant_id/order_id`.
 
-## 3. Bốn khái niệm phải phân biệt
+## 3. Four Concepts That Must Be Distinguished
 
-| Khái niệm | Câu hỏi | Trả lời trong Cassandra |
+| Concept | Question | Answer in Cassandra |
 |---|---|---|
-| Batch | Những mutation nào được gửi chung? | Một nhóm DML trong một request |
-| Write timestamp | Phiên bản cell nào thắng? | So sánh metadata micro giây và quy tắc LWW |
-| Atomicity | Logged batch có bảo đảm cuối cùng hoàn tất tập mutation không? | Có theo batchlog, trong phạm vi tính năng batch |
-| Isolation | Reader có thể thấy một phần thay đổi không? | Một partition có isolation; nhiều partition **không có snapshot chung** |
+| Batch | Which mutations are sent together? | A group of DML statements in one request |
+| Write timestamp | Which cell version wins? | Compares microsecond metadata and LWW rules |
+| Atomicity | Does a logged batch ensure eventual completion of the mutation set? | Yes via the batchlog, within batch feature boundaries |
+| Isolation | Can readers observe partial changes? | Single partition is isolated; multiple partitions **have no shared snapshot** |
 
-**Atomicity và isolation không đồng nghĩa.** Logged batch nhiều partition có thể được bảo đảm hoàn tất nhờ batchlog, nhưng không có khoảnh khắc quan sát nguyên tử xuyên các partition. Trong một giai đoạn, người đọc có thể thấy partition thứ nhất đã thay đổi trong khi partition thứ hai chưa thấy thay đổi đó.
+**Atomicity and isolation are not synonymous.** A multi-partition logged batch can have guaranteed completion via the batchlog without having a cluster-wide atomic observation instant across partitions. During an interval, a reader can see the first partition updated while the second partition does not reflect that change yet.
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi LOGGED BATCH] --> B[Coordinator và batchlog]
-    B --> C[Mutation partition P1]
-    B --> D[Mutation partition P2]
-    C --> E[Reader P1 có thể thấy mới]
-    D --> F[Reader P2 có thể còn thấy cũ]
-    E --> G[Mutations được hoàn tất và hội tụ]
+    A[Client sends LOGGED BATCH] --> B[Coordinator and batchlog]
+    B --> C[Mutation to partition P1]
+    B --> D[Mutation to partition P2]
+    C --> E[Reader on P1 may see new state]
+    D --> F[Reader on P2 may still see old state]
+    E --> G[Mutations complete and converge]
     F --> G
 ~~~
 
-Sơ đồ cho thấy **một tình huống có thể xảy ra**, không phải khẳng định mọi batch đều lộ trạng thái trung gian. Consistency, topology và thời điểm read ảnh hưởng việc quan sát thực tế.
+This diagram illustrates **one possible scenario**, not a claim that every batch exposes intermediate state. Consistency, topology, and read timing affect actual observation.
 
-### 3.1. Trong một partition
+### 3.1. Within One Partition
 
-Khi các mutation thuộc **một partition**, Cassandra cung cấp atomicity và isolation ở phạm vi partition. Reader không nên nhận một ảnh chụp chỉ gồm một phần mutation của **cùng partition batch** đã được áp dụng.
+When mutations belong to **one partition**, Cassandra provides partition-scoped atomicity and isolation. Readers should not receive a snapshot showing only part of the mutations from the **same-partition batch** applied.
 
-### 3.2. Trong nhiều partition
+### 3.2. Across Multiple Partitions
 
-Với logged batch nhiều partition, cơ chế batchlog giúp bảo đảm hoàn tất mutation nhưng **không** cung cấp isolation xuyên partition. Với unlogged batch nhiều partition, nếu có lỗi giữa chừng, một phần mutation có thể đã được áp dụng trong khi phần còn lại không được áp dụng.
+With a multi-partition logged batch, the batchlog mechanism helps guarantee mutation completion, **not** cross-partition isolation. With a multi-partition unlogged batch, if a mid-flight failure occurs, some mutations may have applied while the rest did not.
 
-## 4. Timestamp mặc định của các mutation trong BATCH
+## 4. Default Timestamp of Mutations Inside a BATCH
 
-Theo tài liệu CQL của Apache Cassandra, nếu không đặt timestamp riêng trên từng operation, các operations trong một batch được áp dụng với **cùng một timestamp**. Timestamp này có thể được sinh theo chính sách driver/server hoặc được đặt tại cấp batch.
+According to Apache Cassandra CQL documentation, if no per-operation timestamp is specified, operations within a batch are applied with the **same timestamp**. This timestamp can be generated per driver/server policy or explicitly set at the batch level.
 
 ~~~sql
 BEGIN BATCH
@@ -131,11 +131,11 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Nếu hai update nhắm vào **cùng hàng, hai cột khác nhau**, không có writer cạnh tranh, chúng thường tạo các cell `quantity` và `note` có **cùng write timestamp**.
+If both updates target the **same row, two different columns**, with no competing writers, they normally create `quantity` and `note` cells with the **same write timestamp**.
 
-Cùng timestamp **không** có nghĩa `quantity` đã được áp dụng trước `note`, hoặc reader ở partition khác có thể quan sát đồng thời với chúng.
+Sharing a timestamp does **not** mean `quantity` applied before `note`, or that readers on another partition observe them simultaneously.
 
-### 4.1. Cột kiểu timestamp khác write timestamp
+### 4.1. Timestamp Column Differs From Write Timestamp
 
 ~~~sql
 BEGIN BATCH USING TIMESTAMP 1795597200123000
@@ -146,13 +146,13 @@ BEGIN BATCH USING TIMESTAMP 1795597200123000
 APPLY BATCH;
 ~~~
 
-- `1795597200123000`: **write timestamp** của mutation, micro giây từ Unix epoch.
-- `2026-11-25T09:00:00.123+00:00`: **giá trị cột `updated_at`**, mili giây khi lưu CQL `timestamp`.
-- `WRITETIME(updated_at)`: metadata micro giây của cell `updated_at`, **không phải giá trị cột**.
+- `1795597200123000`: mutation **write timestamp**, microseconds since Unix epoch.
+- `2026-11-25T09:00:00.123+00:00`: **value of column `updated_at`**, stored in milliseconds as a CQL `timestamp`.
+- `WRITETIME(updated_at)`: microsecond metadata of the `updated_at` cell, **not the column value**.
 
-Hai mốc có thể trùng nhau về instant nếu được chủ động chọn như vậy, nhưng Cassandra **không tự đọc `updated_at` để chọn write timestamp**.
+The two values can align to the same instant if intentionally chosen, yet Cassandra **never reads `updated_at` to determine the write timestamp**.
 
-### 4.2. Chuyển thời gian Java đúng đơn vị
+### 4.2. Converting Java Time with the Right Units
 
 ~~~java
 import java.time.Instant;
@@ -175,17 +175,17 @@ public final class WriteTimestamp {
 
 ~~~text
 2026-11-25T09:00:00.123Z
-= 1.795.597.200.123 mili giây
-= 1.795.597.200.123.000 micro giây
+= 1,795,597,200,123 milliseconds
+= 1,795,597,200,123,000 microseconds
 ~~~
 
-**Không truyền thẳng `Instant.toEpochMilli()` vào `USING TIMESTAMP`**. Nếu truyền `1795597200123` thay vì `1795597200123000`, Cassandra hiểu đó là timestamp **rất cũ** và một mutation có vẻ mới có thể thua các bản ghi hiện có.
+**Never pass `Instant.toEpochMilli()` directly into `USING TIMESTAMP`.** Passing `1795597200123` instead of `1795597200123000` makes Cassandra treat it as a **very old** timestamp, so an apparently new mutation can lose to existing records.
 
-Tránh cho client không tin cậy cấp timestamp trong tương lai: write timestamp quá lớn có thể che khuất mutation hợp lệ sau đó trên cùng cell.
+Do not let untrusted clients supply future timestamps: an oversized write timestamp can shadow valid subsequent mutations on the same cell.
 
-## 5. USING TIMESTAMP chung của batch
+## 5. Batch-Level Shared USING TIMESTAMP
 
-CQL cho phép chọn timestamp tại **`BEGIN BATCH`**:
+CQL allows choosing a timestamp at **`BEGIN BATCH`**:
 
 ~~~sql
 BEGIN BATCH USING TIMESTAMP 1795597200123000
@@ -199,10 +199,10 @@ BEGIN BATCH USING TIMESTAMP 1795597200123000
 APPLY BATCH;
 ~~~
 
-Hai mutation dùng timestamp chung trong ví dụ. **Không đặt thêm timestamp riêng** cho các statement bên trong khi đã dùng batch-level `USING TIMESTAMP`.
+Both mutations use the shared timestamp in this example. **Do not add per-statement timestamps** on inner statements when using batch-level `USING TIMESTAMP`.
 
 ~~~sql
--- VÍ DỤ KHÔNG ĐÚNG: không trộn hai cách cấp timestamp.
+-- INCORRECT EXAMPLE: do not mix both timestamping forms.
 BEGIN BATCH USING TIMESTAMP 1795597200123000
     UPDATE order_lines_by_order
     USING TIMESTAMP 1795597200123001
@@ -211,11 +211,11 @@ BEGIN BATCH USING TIMESTAMP 1795597200123000
 APPLY BATCH;
 ~~~
 
-Hãy chọn **một chính sách**: timestamp chung cho toàn batch, **hoặc** timestamps riêng trên những DML khi CQL/server hỗ trợ và bài toán cần đến chúng.
+Pick **one policy**: either a shared timestamp for the whole batch, **or** per-statement timestamps on individual DML statements when supported by CQL/server and needed by the problem.
 
-## 6. Hai UPDATE vào cùng cell: không có thứ tự “câu sau thắng”
+## 6. Two UPDATEs to the Same Cell: No "Later Line Wins" Ordering
 
-Xét:
+Consider:
  
 ~~~sql
 BEGIN BATCH
@@ -229,18 +229,18 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Người đọc quen SQL có thể nghĩ câu thứ hai chắc chắn ghi đè câu thứ nhất. Nhưng trong Cassandra, nếu không chỉ định timestamp riêng, **cả hai mutation cùng dùng timestamp của batch**. Cùng một cell, cùng timestamp sẽ gây **timestamp tie**; Cassandra hòa giải theo quy tắc nội bộ, không dựa vào việc câu lệnh đứng ở dòng sau.
+Readers accustomed to SQL may think the second statement definitely overwrites the first. In Cassandra, however, without explicit per-statement timestamps, **both mutations share the batch's timestamp**. Same cell, same timestamp causes a **timestamp tie**; Cassandra reconciles via internal rules, not by which statement appears lower in the file.
 
-| Mutation A | Mutation B | Kết luận |
+| Mutation A | Mutation B | Conclusion |
 |---|---|---|
-| `note='PACKED'`, t=100 | `note='SHIPPED'`, t=200 | Timestamp B lớn hơn, B có thể thắng |
-| `note='PACKED'`, t=200 | `note='SHIPPED'`, t=100 | A có thể thắng dù lệnh B chạy/đến sau |
-| `note='PACKED'`, t=200 | `note='SHIPPED'`, t=200 | Timestamp tie; **không ưu tiên theo vị trí trong batch** |
-| Live cell t=200 | Tombstone t=200 | Quy tắc tie-break có ưu tiên dấu xóa khi cùng timestamp |
+| `note='PACKED'`, t=100 | `note='SHIPPED'`, t=200 | B's timestamp is higher; B can win |
+| `note='PACKED'`, t=200 | `note='SHIPPED'`, t=100 | A can win even if B arrived/executed later |
+| `note='PACKED'`, t=200 | `note='SHIPPED'`, t=200 | Timestamp tie; **no precedence from batch position** |
+| Live cell t=200 | Tombstone t=200 | Tie-breaking rules favor deletion markers on equal timestamps |
 
-**Đừng xây business workflow dựa vào tie-break của các giá trị live**. Dù quy tắc hòa giải giúp các replica hội tụ, nó không có nghĩa “thứ tự nghiệp vụ do câu CQL mô tả”.
+**Never build business workflows on live-value tie-breaking.** While reconciliation rules ensure replicas converge, they do not mean "business order defined by CQL lines".
 
-### 6.1. Nếu chỉ cần trạng thái cuối, dùng một mutation
+### 6.1. If Only the Final State Is Needed, Use One Mutation
 
 ~~~sql
 UPDATE order_lines_by_order
@@ -248,15 +248,15 @@ SET quantity = 2, note = 'SHIPPED'
 WHERE tenant_id = ? AND order_id = ? AND line_id = ?;
 ~~~
 
-Không cần batch hai lệnh cùng khóa/hàng khi có thể đặt cả hai giá trị trong một `UPDATE`.
+No need to batch two commands on the same key/row when both values fit in one `UPDATE`.
 
-### 6.2. Nếu cần lưu cả PACKED và SHIPPED, dùng event log
+### 6.2. If Both PACKED and SHIPPED Must Be Kept, Use an Event Log
 
-Lưu thành **hai hàng sự kiện khác nhau**, mỗi hàng có một `event_id` ổn định và một cột thời gian nghiệp vụ. Phải tránh dùng một cell `note` làm lịch sử thay đổi bằng cách viết nhiều lần trong batch.
+Store **two distinct event rows**, each with a stable `event_id` and a business timestamp column. Avoid using one `note` cell as a change log by writing to it multiple times in a batch.
 
-## 7. Per-statement timestamps và ý nghĩa thực tế
+## 7. Per-Statement Timestamps and Practical Meaning
 
-Trong những phiên bản CQL hỗ trợ, có thể đặt **timestamps khác nhau trên từng mutation**, **không khai báo timestamp tại cấp batch**:
+In CQL versions that support it, you can specify **different timestamps on individual mutations** **without declaring a batch-level timestamp**:
 
 ~~~sql
 BEGIN BATCH
@@ -272,13 +272,13 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Nếu hai mutation tác động cùng cell, timestamp `...3001` lớn hơn nên mutation tương ứng được ưu tiên theo LWW (giả sử không có phiên bản mới hơn khác). Nhưng **đó vẫn không phải hai bước được thực thi theo thứ tự có kiểm tra điều kiện**: batch không tạo ra điểm `SELECT` giữa hai mutation.
+If both mutations target the same cell, timestamp `...3001` is higher so that mutation wins under LWW (assuming no newer write exists). Still, **those are not two conditionally executed sequential steps**: a batch creates no `SELECT` checkpoint between the two mutations.
 
-**Khuyến nghị:** chỉ dùng timestamp riêng khi có protocol rõ về thứ tự hòa giải. Để điều khiển state transition, dùng CAS/`IF` hoặc version nghiệp vụ, và đưa lịch sử thành các hàng append-only.
+**Recommendation:** use explicit per-statement timestamps only when there is a clear reconciliation protocol. To control state transitions, use CAS/`IF` or business versioning, and store history as append-only rows.
 
-## 8. BATCH LOGGED: bảo đảm atomicity và giới hạn quan sát
+## 8. LOGGED BATCH: Atomicity Guarantee and Visibility Limits
 
-`BEGIN BATCH` mặc định là **LOGGED**. Cassandra dùng **batchlog** để giúp những mutation thuộc batch được hoàn tất sau lỗi giữa chừng. Nó **không** là một commit log có thứ tự mà các consumer có thể đọc như queue.
+`BEGIN BATCH` defaults to **LOGGED**. Cassandra uses the **batchlog** to help complete the batch's mutations after a mid-flight failure. It is **not** an ordered commit log that consumers can tail like a queue.
 
 ~~~sql
 BEGIN BATCH
@@ -292,15 +292,15 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Hai bảng vật lý khác nhau có thể được đọc ở các thời điểm khác nhau. Reader thấy `orders_by_id.status='PAID'` không có nghĩa reader đồng thời thấy `order_lines_by_order.note='paid'`. Logged batch **không cung cấp cross-table snapshot/isolation**.
+Two different physical tables can be read at different moments. A reader seeing `orders_by_id.status='PAID'` does not mean readers simultaneously see `order_lines_by_order.note='paid'`. A logged batch **does not provide cross-table snapshots/isolation**.
 
-Một logged batch chỉ nhắm một partition có thể được Cassandra tối ưu như unlogged batch trong nội bộ vì cơ chế atomicity/isolation cùng-partition đã đủ. Đừng dùng loại LOGGED như một cách “ép thứ tự lệnh”.
+A logged batch targeting only one partition can be internally optimized by Cassandra as an unlogged batch because same-partition atomicity/isolation already suffices. Never use LOGGED as a trick to "force statement ordering".
 
-### 8.1. Không nên lạm dụng multi-partition logged batch
+### 8.1. Avoid Overusing Multi-Partition Logged Batches
 
-Multi-partition logged batch chỉ hợp lý nếu thật sự cần bảo đảm atomicity cho **một số mutation nhỏ**. Nó có thể gây thêm chi phí batchlog, coordinator và network. Đối với bulk ingest hàng chục nghìn partition, **prepared/asynchronous writes có giới hạn concurrency** thường phù hợp hơn một batch khổng lồ.
+Multi-partition logged batches only make sense when atomicity guarantees are genuinely needed for a **small number of mutations**. They incur extra batchlog, coordinator, and network costs. For bulk ingestion across tens of thousands of partitions, **bounded-concurrency prepared/asynchronous writes** usually fit far better than giant batches.
 
-## 9. BATCH UNLOGGED và partial writes
+## 9. UNLOGGED BATCH and Partial Writes
 
 ~~~sql
 BEGIN UNLOGGED BATCH
@@ -312,20 +312,20 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Nếu hai cặp `(tenant_id, order_id)` khác nhau, batch chạm **hai partition**. Khi có lỗi, một unlogged batch nhiều partition **có thể chỉ ghi được một phần**.
+If the two `(tenant_id, order_id)` pairs differ, the batch touches **two partitions**. On failure, a multi-partition unlogged batch **can apply only partially**.
 
-| Loại batch | Atomicity | Isolation |
+| Batch Type | Atomicity | Isolation |
 |---|---|---|
-| LOGGED, một partition | Có | Có trong partition |
-| UNLOGGED, một partition | Có theo cơ chế mutation cùng-partition | Có trong partition |
-| LOGGED, nhiều partition | Có theo cơ chế batchlog | **Không có isolation xuyên partition** |
-| UNLOGGED, nhiều partition | **Không bảo đảm atomicity xuyên partition** | Không có isolation xuyên partition |
+| LOGGED, single partition | Yes | Yes within the partition |
+| UNLOGGED, single partition | Yes via same-partition mutation mechanics | Yes within the partition |
+| LOGGED, multiple partitions | Yes via batchlog mechanism | **No cross-partition isolation** |
+| UNLOGGED, multiple partitions | **No cross-partition atomicity guarantee** | No cross-partition isolation |
 
-Số lượng câu CQL không đồng nghĩa số partition. Một nghìn statement vào cùng `(tenant,order)` có thể là **một partition nhưng batch quá lớn**; ba statement vào ba order khác nhau có thể là **ba partition**. Cả kích thước payload lẫn ranh giới partition đều quan trọng.
+CQL statement count does not equal partition count. One thousand statements into the same `(tenant,order)` might be **one partition yet an oversized batch**; three statements into three different orders are **three partitions**. Both payload bytes and partition boundaries matter.
 
-## 10. COUNTER batch: cần tránh retry mù
+## 10. COUNTER Batch: Avoid Blind Retries
 
-Counter có semantics riêng:
+Counters have dedicated semantics:
 
 ~~~sql
 CREATE TABLE order_metrics_by_day (
@@ -344,13 +344,13 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ~~~
 
-Counter update **không idempotent**: retry sau timeout khi request đầu đã được áp dụng có thể làm bộ đếm tăng thêm lần nữa. Không trộn counter mutation vào batch ghi dữ liệu thông thường; không dùng write timestamp tự chọn như cách CAS cho counter.
+Counter updates are **not idempotent**: retrying after a timeout when the first request already applied can increment the counter again. Never mix counter mutations into regular data batches; never use custom write timestamps as a CAS mechanism for counters.
 
-Nếu cần tổng số đơn đã thanh toán “đúng một lần”, hãy thiết kế event ID, deduplication và phép tổng hợp có thể đối soát, không suy từ `BEGIN COUNTER BATCH` rằng hệ thống có exactly-once delivery.
+If you need an "exact-once" count of paid orders, design event IDs, deduplication, and reconcilable aggregation rather than inferring exactly-once delivery from `BEGIN COUNTER BATCH`.
 
-## 11. Java Driver 4: BatchStatement và setQueryTimestamp
+## 11. Java Driver 4: BatchStatement and setQueryTimestamp
 
-Java Driver cung cấp `BatchStatement` để gom các bound statements. Ví dụ **hai dòng cùng partition**:
+Java Driver provides `BatchStatement` to group bound statements. Example of **two rows in the same partition**:
 
 ~~~java
 package example.orders;
@@ -395,15 +395,15 @@ public final class OrderLineBatchDao {
 }
 ~~~
 
-Hai `BoundStatement` được áp dụng lên **hai hàng khác nhau**, nên không xảy ra vấn đề cùng-cell/timestamp tie giữa hai statement. `setQueryTimestamp(timestampMicros)` đặt **write timestamp chung ở cấp batch**, không gán giá trị cho cột `updated_at`.
+The two `BoundStatement`s apply to **two distinct rows**, avoiding same-cell/timestamp-tie conflicts between the two statements. `setQueryTimestamp(timestampMicros)` sets a **shared batch-level write timestamp**; it does not populate the `updated_at` column.
 
-Nếu không gọi `setQueryTimestamp`, timestamp hiệu lực được chọn theo cơ chế timestamp generator/driver/server của phiên bản và cấu hình. Không mặc định “luôn là clock coordinator” hay “luôn là `Instant.now()` của ứng dụng”.
+If `setQueryTimestamp` is omitted, the effective timestamp is determined by the version/config timestamp generator of the driver/server. Never assume it is "always the coordinator's clock" or "always the app's `Instant.now()`".
 
-Một `BatchStatement` chỉ nên chứa những statements thật sự cần gửi chung; đừng sử dụng batch để che lỗi thiết kế partition hoặc biến các thao tác nhiều bước có điều kiện thành một lời gọi.
+A `BatchStatement` should only contain statements that genuinely belong together; never use batches to hide partition design flaws or collapse multi-step conditional flows into one call.
 
 ## 12. Spring Data: CassandraBatchOperations.withTimestamp()
 
-Spring Data Cassandra cung cấp `CassandraOperations.batchOps()` và `CassandraBatchOperations`. API `withTimestamp(long)` áp dụng **timestamp chung cho toàn batch**.
+Spring Data Cassandra provides `CassandraOperations.batchOps()` and `CassandraBatchOperations`. The `withTimestamp(long)` API applies a **shared timestamp to the whole batch**.
 
 ~~~java
 package example.orders;
@@ -428,26 +428,26 @@ public final class OrderLineBulkWriter {
 }
 ~~~
 
-`CassandraBatchOperations` sử dụng logged batches mặc định trong các phiên bản hiện đại; một instance **không thể execute lại sau khi đã execute**. Timestamp được đặt ở cấp batch, và statement order không phải ordering guarantee.
+`CassandraBatchOperations` uses logged batches by default in modern versions; an instance **cannot be re-executed once executed**. The timestamp applies at batch level, and statement order is not an execution-order guarantee.
 
-### 12.1. @Version không tự bảo vệ batch
+### 12.1. @Version Does Not Automatically Protect Batches
 
-Nếu entity có `@Version`, **Spring Data Cassandra hỗ trợ optimistic locking qua LWT cho thao tác một entity**, **không hỗ trợ optimistic locking tự động trong `CassandraBatchOperations`**.
+If an entity has `@Version`, **Spring Data Cassandra supports optimistic locking via LWT for single-entity operations**, **not automatic optimistic locking inside `CassandraBatchOperations`**.
 
 ~~~java
-// Thao tác đơn lẻ có thể được Spring Data bảo vệ bằng @Version.
+// Single-entity operations can be protected by Spring Data via @Version.
 repository.save(order);
 
-// KHÔNG giả định hai entity trong batch sẽ có
-// IF version = expectedVersion tự động.
+// DO NOT assume two entities in a batch automatically get
+// IF version = expectedVersion.
 operations.batchOps()
         .update(orderA, orderB)
         .execute();
 ~~~
 
-Nếu cần CAS, dùng single-entity `save` ở đường được hỗ trợ hoặc tự viết CQL `IF version = ?` và kiểm tra kết quả. Đừng dùng batch thông thường như giao dịch có optimistic lock trên nhiều entity.
+If CAS is required, use single-entity `save` along the supported path or write CQL `IF version = ?` explicitly and inspect results. Never treat regular batches as multi-entity optimistic-locked transactions.
 
-### 12.2. CqlTemplate/CqlOperations cho CQL trực tiếp
+### 12.2. CqlTemplate/CqlOperations for Direct CQL
 
 ~~~java
 import java.util.UUID;
@@ -470,11 +470,11 @@ public void updateNotes(
 }
 ~~~
 
-CQL này có **chín bind markers**: một timestamp chung và **hai nhóm bốn giá trị** (note, tenant, order, line). `CqlTemplate` không đọc annotation `@Version` để tự sửa câu CQL trực tiếp, và không cung cấp isolation xuyên partition chỉ vì được gọi từ Spring.
+This CQL has **nine bind markers**: one shared timestamp and **two groups of four values** (note, tenant, order, line). `CqlTemplate` does not inspect `@Version` annotations to rewrite raw CQL, nor does it grant cross-partition isolation just by being invoked from Spring.
 
-## 13. Entity mapping để chạy Spring Data batch
+## 13. Entity Mapping for Running Spring Data Batches
 
-Lớp khóa ghép:
+Composite key class:
 
 ~~~java
 package example.orders;
@@ -534,7 +534,7 @@ public class OrderLineKey implements Serializable {
 }
 ~~~
 
-`ordinal=0,1,2` được đánh **liên tục trên toàn bộ primary key**; `PrimaryKeyType` thuộc package `core.cql`.
+`ordinal=0,1,2` are numbered **contiguously across the full primary key**; `PrimaryKeyType` belongs to package `core.cql`.
 
 Entity:
 
@@ -587,9 +587,9 @@ public class OrderLine {
 }
 ~~~
 
-Hai class `public` cần nằm trong **hai file Java riêng**. `Instant` ánh xạ cột CQL `timestamp` (mili giây); `withTimestamp(long)` nhận write timestamp **micro giây**. Không tự điền `updatedAt` bằng timestamp của batch trừ khi đó là yêu cầu nghiệp vụ có chủ đích.
+The two `public` classes must reside in **two separate Java files**. `Instant` maps to a CQL `timestamp` column (milliseconds); `withTimestamp(long)` accepts a **microsecond** write timestamp. Never populate `updatedAt` with the batch write timestamp unless that is an intentional business requirement.
 
-Repository point read:
+Point-read repository:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -599,11 +599,11 @@ public interface OrderLineRepository
 }
 ~~~
 
-Nếu cần đọc nhiều dòng của một đơn, dùng query với đủ partition key `tenant_id` và `order_id`. `@Version`, batch và paging không thay đổi yêu cầu mô hình khóa này.
+To read multiple lines of an order, query with the full partition key `tenant_id` and `order_id`. `@Version`, batches, and paging do not alter this key-modeling requirement.
 
-## 14. WRITETIME(): kiểm tra đúng metadata đã ghi
+## 14. WRITETIME(): Verifying Exact Written Metadata
 
-Đọc những cell mới được batch cập nhật:
+Reading cells recently updated by a batch:
 
 ~~~sql
 SELECT line_id, quantity, note, updated_at,
@@ -614,31 +614,31 @@ FROM order_lines_by_order
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-| Trường | Kiểu/ý nghĩa |
+| Field | Type / Meaning |
 |---|---|
-| `quantity` | Dữ liệu `int` |
-| `quantity_us` | Metadata micro giây của cell `quantity` |
-| `note` | Dữ liệu `text` |
-| `note_us` | Metadata micro giây của cell `note` |
-| `updated_at` | Dữ liệu CQL `timestamp`, đọc bằng Java `Instant` |
-| `updated_at_us` | Metadata micro giây của cell `updated_at` |
+| `quantity` | `int` data |
+| `quantity_us` | Microsecond metadata of the `quantity` cell |
+| `note` | `text` data |
+| `note_us` | Microsecond metadata of the `note` cell |
+| `updated_at` | CQL `timestamp` data, read as Java `Instant` |
+| `updated_at_us` | Microsecond metadata of the `updated_at` cell |
 
-Sau batch có timestamp `T`, nếu `quantity` và `note` đều được ghi và chưa có ghi đè, `WRITETIME(quantity)=WRITETIME(note)=T`. Nếu một writer khác cập nhật `note` ở timestamp `T+1`, cell `note` có thể có `WRITETIME=T+1` trong khi cell `quantity` vẫn là `T`.
+After a batch with timestamp `T`, if both `quantity` and `note` were written with no overwrites, `WRITETIME(quantity)=WRITETIME(note)=T`. If another writer updates `note` at timestamp `T+1`, the `note` cell has `WRITETIME=T+1` while the `quantity` cell remains `T`.
 
-**Giới hạn:** `WRITETIME` dành cho những cell CQL được hỗ trợ, không phải cách truy vấn arbitrary metadata của primary key/counter. Nó cũng không cung cấp lịch sử của mọi mutation đã bị overwrite.
+**Limitations:** `WRITETIME` applies to supported regular CQL cells, not arbitrary queries on primary keys/counters. It also does not provide a full history of overwritten mutations.
 
-### 14.1. Thí nghiệm so sánh có kiểm soát
+### 14.1. Controlled Comparison Experiment
 
-1. Tạo một partition test hoàn toàn mới.
-2. Ghi hai **cell khác nhau** trong một batch với `USING TIMESTAMP T`.
-3. Đọc `WRITETIME()` của từng cell, so sánh với `T`.
-4. Ghi thêm một cell ở `T+1` bằng một request khác.
-5. Đọc lại: metadata của cell vừa sửa có thể đổi, cell còn lại không bị đổi chỉ vì cùng entity Java.
-6. Không viết test khẳng định statement đứng sau trong cùng batch luôn thắng khi cùng timestamp.
+1. Create a brand-new test partition.
+2. Write two **different cells** in one batch with `USING TIMESTAMP T`.
+3. Query `WRITETIME()` for each cell and compare against `T`.
+4. Write one of the cells at `T+1` in a separate request.
+5. Re-read: the updated cell's metadata changes, while the untouched cell stays unchanged rather than changing just because they share a Java entity.
+6. Never write a test asserting that the later statement in the same batch always wins on equal timestamps.
 
-## 15. Conditional batch và LWT là cơ chế khác
+## 15. Conditional Batches and LWT Are a Different Mechanism
 
-CQL có `IF` sử dụng **lightweight transaction (LWT)**. Ví dụ:
+CQL with `IF` uses a **lightweight transaction (LWT)**. Example:
 
 ~~~sql
 UPDATE orders_by_id
@@ -647,15 +647,15 @@ WHERE tenant_id = ? AND order_id = ?
 IF status = 'NEW';
 ~~~
 
-Driver trả kết quả có cột `[applied]`; `false` là điều kiện không thỏa, trong khi timeout có thể xảy ra **sau khi mutation được áp dụng nhưng response thất lạc**, nên không được coi timeout là false.
+The driver returns a result with an `[applied]` column; `false` means the condition failed, whereas a timeout can happen **after the mutation applied and the response was lost**, so a timeout must not be treated as false.
 
-Cassandra có hỗ trợ **conditional CQL batch** với các giới hạn nghiêm ngặt về table/partition và statement theo phiên bản server. Không suy từ khả năng đó rằng `CassandraBatchOperations` tự động xử lý optimistic locking `@Version`. Cũng **không kết hợp** write timestamp do client đặt tùy ý với LWT conditional statements.
+Cassandra supports **conditional CQL batches** with strict server-version constraints on tables/partitions and statements. Do not infer from that capability that `CassandraBatchOperations` automatically handles `@Version` optimistic locking. Also **never combine** arbitrary client-supplied write timestamps with LWT conditional statements.
 
-Nếu nghiệp vụ là `NEW → PAID → SHIPPED`, đừng viết hai `UPDATE status` trong cùng batch rồi mong Cassandra kiểm tra bước `PAID` trước. Cần CAS/sequence hoặc workflow với acknowledgement; ghi các sự kiện riêng để có lịch sử.
+If the business flow is `NEW → PAID → SHIPPED`, do not put two `UPDATE status` statements into one batch expecting Cassandra to verify `PAID` first. Use CAS/sequencing or an acknowledged workflow; write separate event rows to keep history.
 
-## 16. Thứ tự sự kiện phải nằm trong khóa, không trong timestamp của batch
+## 16. Event Order Belongs in the Key, Not the Batch Timestamp
 
-Nếu API cần “50 sự kiện mới nhất trong một đơn/ngày”, thiết kế bảng sự kiện:
+If an API needs "the 50 latest events for an order/day", design an event table:
 
 ~~~sql
 CREATE TABLE order_events_by_day (
@@ -682,13 +682,13 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Trong **mỗi partition**, kết quả được sắp theo **clustering `occurred_at DESC, event_id ASC`**, chứ không theo thứ tự `INSERT` của batch hay write timestamp của cell `event_type`.
+Within **each partition**, results are ordered by **clustering `occurred_at DESC, event_id ASC`**, not by batch `INSERT` order or `event_type` cell write timestamps.
 
-`event_id` làm khóa phá hòa khi hai sự kiện có cùng thời điểm. Nếu muốn thứ tự nghiệp vụ tuyệt đối xuyên nhiều partition, phải xây logic sequence/điều phối riêng, không dùng write timestamp của batch làm global sequence.
+`event_id` acts as a tie-breaker when two events share the exact same timestamp. If strict global business ordering across multiple partitions is needed, build dedicated sequencing/coordination logic rather than using batch write timestamps as a global sequence.
 
-### 16.1. Pagination không phụ thuộc thứ tự batch
+### 16.1. Pagination Does Not Depend on Batch Order
 
-Với Spring Data Cassandra, có thể đọc bằng `Slice<T>` và `CassandraPageRequest`:
+With Spring Data Cassandra, you can read using `Slice<T>` and `CassandraPageRequest`:
 
 ~~~java
 Slice<OrderEvent> first = repository.findInDay(
@@ -702,25 +702,25 @@ if (first.hasNext()) {
 }
 ~~~
 
-Đây là **đoạn sử dụng API minh họa**: `OrderEvent` và phương thức repository phải được định nghĩa tương ứng với bảng sự kiện. Paging state là vị trí tiếp tục của **cùng query và bind values**, không phải một snapshot bất biến qua nhiều HTTP requests.
+This is an **illustrative API usage snippet**: `OrderEvent` and the repository method must be defined for the event table. Paging state is a continuation cursor for the **same query and bind values**, not an immutable snapshot across multiple HTTP requests.
 
-## 17. Consistency không tạo snapshot xuyên partition
+## 17. Consistency Does Not Create Cross-Partition Snapshots
 
-`LOCAL_ONE`, `LOCAL_QUORUM` và các consistency levels yêu cầu số replica phản hồi theo replication của keyspace, **không biến logged batch nhiều partition thành một transaction có isolation toàn cục**.
+`LOCAL_ONE`, `LOCAL_QUORUM`, and other consistency levels specify replica acknowledgment counts per keyspace replication; they **do not turn a multi-partition logged batch into a globally isolated transaction**.
 
-- Reader A ở `LOCAL_ONE` và reader B ở `LOCAL_QUORUM` có thể quan sát dữ liệu vào các thời điểm khác nhau.
-- `LOCAL_SERIAL`/`SERIAL` là serial consistency liên quan **LWT**, không phải cấu hình “ép thứ tự câu lệnh” cho batch thông thường.
-- Batchlog giúp hoàn tất mutation của logged batch; nó không tạo distributed barrier khiến mọi reader nhìn thấy trạng thái mới cùng lúc.
-- Dữ liệu giữa hai bảng projection có thể chậm đồng bộ hoặc được đọc ở các thời điểm khác nhau.
+- Reader A at `LOCAL_ONE` and Reader B at `LOCAL_QUORUM` can observe data at different times.
+- `LOCAL_SERIAL`/`SERIAL` is serial consistency for **LWT**, not a setting to "enforce statement order" for regular batches.
+- The batchlog helps complete mutations of a logged batch; it does not create a distributed barrier causing every reader to see the new state simultaneously.
+- Data between two projection tables can lag or be read at different points in time.
 
-Nếu cần một nguồn sự thật đáng tin cậy, hãy bảo vệ aggregate bằng CAS/version, phát event có ID ổn định, cập nhật read models idempotent và có đối soát/projection-lag metrics.
+If a reliable source of truth is required, protect the aggregate with CAS/versioning, emit events with stable IDs, update read models idempotently, and track reconciliation/projection-lag metrics.
 
-## 18. TTL, tombstones và chi phí batch
+## 18. TTL, Tombstones, and Batch Costs
 
-Batch có thể chứa `DELETE`, hoặc `UPDATE` gán `null` lên cột thường; các thao tác này tạo **tombstone** với write timestamp metadata. Trong trường hợp cùng timestamp, tombstone được ưu tiên so với live cell theo quy tắc hòa giải tương ứng.
+A batch can include `DELETE`, or an `UPDATE` setting `null` on a regular column; these operations create **tombstones** carrying write timestamp metadata. On equal timestamps, tombstones take precedence over live cells under conflict resolution rules.
 
 ~~~sql
--- KHÔNG dùng như hai bước có thứ tự.
+-- DO NOT use as two ordered steps.
 BEGIN BATCH USING TIMESTAMP 1795597200123000
     UPDATE order_lines_by_order
     SET note = 'packed'
@@ -731,33 +731,33 @@ BEGIN BATCH USING TIMESTAMP 1795597200123000
 APPLY BATCH;
 ~~~
 
-Nếu chỉ muốn xóa `note`, viết **một câu `DELETE note`** thay vì cố “ghi rồi xóa” trong batch.
+If you simply want to delete `note`, write **one `DELETE note` statement** instead of trying to "write then delete" in a batch.
 
-TTL cho dữ liệu hết hạn, không quyết định thứ tự giữa DML. Khi TTL hết hạn, tombstones và compaction có thể khiến truy vấn sau này tốn kém. Một batch xóa hàng nghìn hàng không bảo đảm thu hồi ổ đĩa tức thì.
+TTL handles data expiration, not ordering between DML statements. When TTLs expire, tombstones and compaction can make subsequent reads costly. A batch deleting thousands of rows does not guarantee immediate disk reclamation.
 
-Cần theo dõi p95/p99, partition size, tombstones scanned, compaction, repair và batch size. Batch quá lớn trên hot partition có thể làm tăng latency dù chỉ là một request.
+Monitor p95/p99, partition sizes, tombstones scanned, compaction, repairs, and batch sizes. Oversized batches on hot partitions can spike latency even from a single request.
 
-## 19. Retry, timeout và idempotency
+## 19. Retries, Timeouts, and Idempotency
 
-Khi `execute(batch)` timeout, không thể chắc chắn batch **chưa được áp dụng**. Có thể coordinator đã gửi mutation hoặc batchlog đang hoàn tất những mutation còn thiếu.
+When `execute(batch)` times out, you cannot assume the batch **has not applied**. The coordinator may already have sent mutations, or the batchlog may be completing missing ones.
 
-| Kiểu mutation | Retry có an toàn không? |
+| Mutation Type | Is Retry Safe? |
 |---|---|
-| `INSERT` cùng key và payload ổn định | Thường có thể thiết kế idempotent, cần xem concurrent writers |
-| Mỗi retry sinh write timestamp mới | Có thể ghi đè mutation khác đã đến sau về nghiệp vụ |
-| Counter increment | **Không idempotent**, có thể tăng hai lần |
-| List append | Có thể thêm trùng |
-| Insert event với ID mới mỗi lần | Có thể tạo hàng sự kiện trùng |
-| LWT timeout | Không biết chắc điều kiện đã được áp dụng chưa |
-| Unlogged multi-partition batch lỗi | Có thể cần đối soát partial writes |
+| `INSERT` with same key and stable payload | Usually designable as idempotent; watch concurrent writers |
+| Generating a new write timestamp per retry | Can overwrite a logically newer mutation |
+| Counter increment | **Not idempotent**; can double-increment |
+| List append | Can append duplicates |
+| Inserting an event with a new ID each attempt | Can create duplicate event rows |
+| LWT timeout | Uncertain whether the condition applied |
+| Multi-partition unlogged batch failure | May require reconciling partial writes |
 
-Một chiến lược phù hợp dùng **command ID/event ID ổn định**, payload cố định, timestamp ổn định khi policy yêu cầu, retry/backoff có giới hạn và reconciliation theo khóa. Không đặt `setIdempotent(true)` cho mọi batch chỉ vì chúng gồm những `UPDATE` thông thường; cần đánh giá từng mutation.
+A sound strategy uses **stable command/event IDs**, fixed payloads, stable timestamps when policy requires, bounded retries/backoff, and key-based reconciliation. Never call `setIdempotent(true)` on every batch just because they contain normal `UPDATE`s; evaluate each mutation individually.
 
-## 20. Integration test chứng minh timestamp chung
+## 20. Integration Tests Proving Shared Timestamps
 
-Unit test mock `CassandraBatchOperations` chỉ chứng minh service gọi `withTimestamp`, không chứng minh Cassandra thực sự áp dụng cùng metadata. Dùng Cassandra test instance có schema được provision và fixture riêng.
+A unit test mocking `CassandraBatchOperations` only proves the service called `withTimestamp`; it does not prove Cassandra actually applied the same metadata. Use a provisioned Cassandra test instance with dedicated schema and fixtures.
 
-### 20.1. JUnit/Java Driver kiểm tra hai dòng cùng partition
+### 20.1. JUnit/Java Driver Verifying Two Rows in One Partition
 
 ~~~java
 package example.orders;
@@ -822,9 +822,9 @@ class BatchTimestampIntegrationTest {
 }
 ~~~
 
-Test dùng **một partition** và hai dòng khác nhau, tránh cạnh tranh cùng cell. UUID ngẫu nhiên cô lập fixture. **Chưa thực thi test trong STEP 4**; dự án cần bổ sung Cassandra test environment, keyspace, schema và cấu hình consistency phù hợp.
+This test uses **one partition** and two distinct rows, avoiding same-cell contention. Random UUIDs isolate fixtures. **This test has not been executed in STEP 4**; projects must supply a Cassandra test environment, keyspace, schema, and appropriate consistency config.
 
-### 20.2. Test write timestamp lớn hơn
+### 20.2. Testing a Higher Write Timestamp
 
 ~~~sql
 UPDATE order_lines_by_order
@@ -842,51 +842,51 @@ FROM order_lines_by_order
 WHERE tenant_id = ? AND order_id = ? AND line_id = ?;
 ~~~
 
-Với một fixture mới và không có writer cạnh tranh, kỳ vọng `quantity=2`, `WRITETIME(quantity)=1795597200123001`. Đây là **hai requests riêng**; không chứng minh thứ tự trong batch.
+With a fresh fixture and no competing writers, expected output is `quantity=2`, `WRITETIME(quantity)=1795597200123001`. These are **two separate requests**; they do not demonstrate intra-batch ordering.
 
-### 20.3. Không viết test sai về partial visibility
+### 20.3. Avoid Writing Misleading Tests About Partial Visibility
 
-Với logged batch nhiều partition, tài liệu xác nhận **không có isolation xuyên partition**, nhưng một integration test nhỏ có thể *không bao giờ* nhìn thấy trạng thái trung gian vì test chạy quá nhanh. **Không quan sát được** không đồng nghĩa **được bảo đảm không tồn tại**.
+For multi-partition logged batches, documentation confirms **there is no cross-partition isolation**, yet a small integration test may *never* catch an intermediate state because the test runs too fast. **Not observing it** does not mean **guaranteed nonexistence**.
 
-Để kiểm chứng dưới sự cố, dùng fault injection/chaos testing có kiểm soát, giám sát mutation/ACK và thử đọc concurrent; không dùng production và không kết luận về isolation chỉ từ một lần chạy.
+To verify under failure, use controlled fault injection/chaos testing, monitor mutations/ACKs, and issue concurrent reads; never test in production and never draw isolation conclusions from a single clean run.
 
-### 20.4. Danh mục test bổ sung
+### 20.4. Additional Test Matrix
 
-| Test | Điều cần xác minh |
+| Test | What to Verify |
 |---|---|
-| Cùng batch, hai cell khác nhau | Metadata timestamp được áp dụng như dự kiến |
-| Cùng cell, timestamp bằng nhau | Không suy luận “câu sau thắng” |
-| Per-statement timestamp khác nhau | Quy tắc LWW, không phải vị trí câu lệnh |
-| Batch nhiều bảng | Không giả định snapshot xuyên bảng |
-| Unlogged nhiều partition có sự cố | Có thể có partial writes |
-| Counter batch retry | Không idempotent |
-| Batch chứa DELETE/TTL | Tombstone scan/retention |
-| `@Version` trong `batchOps()` | Không tự có optimistic locking |
-| Batch rất lớn/hot partition | Batch warnings, p99, timeout |
-| Cursor paging khi có writer | Không có snapshot cố định tự động |
+| Same batch, two different cells | Timestamp metadata applied as expected |
+| Same cell, equal timestamps | Never assert "later statement wins" |
+| Different per-statement timestamps | LWW rules apply, not statement position |
+| Multi-table batch | Do not assume a cross-table snapshot |
+| Multi-partition unlogged with failure | Partial writes can occur |
+| Counter batch retry | Not idempotent |
+| Batch with DELETE/TTL | Tombstone scans/retention |
+| `@Version` inside `batchOps()` | No automatic optimistic locking |
+| Huge batch / hot partition | Batch warnings, p99, timeouts |
+| Cursor paging under concurrent writers | No automatic frozen snapshot |
 
-## 21. Các lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ statement đứng sau trong batch sẽ thắng | Sai với timestamp tie | Ghi một lần/cell hoặc CAS/event log |
-| Dùng `updated_at` làm thứ tự ghi | Nhầm dữ liệu với metadata | Dùng `WRITETIME` để quan sát, dùng version khi cần |
-| Truyền `toEpochMilli()` vào `USING TIMESTAMP` | Sai đơn vị 1.000 lần | Chuyển sang micro giây |
-| Trộn timestamp ở batch và statement | CQL không hợp lệ | Chọn một cách cấp timestamp |
-| Nghĩ logged multi-partition có snapshot | Reader có thể thấy một phần trạng thái | Aggregate/source of truth và projection |
-| Nghĩ unlogged multi-partition luôn atomic | Có thể có partial write | Không dùng nếu cần bảo đảm đó |
-| Dùng counter batch như exactly-once | Retry đếm trùng | Deduplication/đối soát |
-| Tạo batch hàng nghìn partition | Coordinator/batchlog quá tải | Ghi bất đồng bộ có giới hạn concurrency |
-| Dùng `@Version` với batch và nghĩ có CAS | Stale updates không bị tự động chặn | Single-entity LWT hoặc conditional CQL |
-| Dùng batch như log sự kiện | Mất thứ tự nghiệp vụ | Append-only rows theo clustering key |
-| Tăng consistency để ép cùng nhìn thấy | Không tạo global transaction | Hiểu replication/isolation và thiết kế read model |
-| Đọc `WRITETIME(primary key)` tùy ý | Không phải khả năng CQL phù hợp | Đọc metadata trên cột thường |
-| Retry batch với timestamp mới tùy tiện | Có thể ghi đè dữ liệu mới | Idempotency key và retry policy |
-| Đặt `LIMIT 50` rồi nghĩ chỉ quét 50 cell | Tombstones vẫn tốn chi phí | Giám sát storage và schema |
+| Thinking the later statement in a batch wins | Fails on timestamp tie | Write once/cell, or use CAS/event log |
+| Treating `updated_at` as write order | Confusing business data with metadata | Use `WRITETIME` to inspect, versioning when needed |
+| Passing `toEpochMilli()` to `USING TIMESTAMP` | Off by 1,000x in units | Convert to microseconds |
+| Mixing batch-level and statement-level timestamps | Invalid CQL | Pick one timestamping approach |
+| Thinking multi-partition logged has snapshots | Readers can observe partial state | Authoritative aggregate and projections |
+| Thinking multi-partition unlogged is always atomic | Partial writes possible | Do not use when that guarantee is needed |
+| Treating counter batch as exactly-once | Retries double-count | Deduplication/reconciliation |
+| Building batches across thousands of partitions | Overloaded coordinator/batchlog | Async writes with bounded concurrency |
+| Using `@Version` in a batch expecting CAS | Stale updates are not blocked automatically | Single-entity LWT or conditional CQL |
+| Using batches as event logs | Business ordering lost | Append-only rows keyed by clustering columns |
+| Raising consistency to force joint visibility | Does not create global transactions | Understand replication/isolation and design read models |
+| Querying `WRITETIME(primary key)` arbitrarily | Not a valid CQL capability | Query metadata on regular columns |
+| Retrying batches with arbitrary new timestamps | Can overwrite newer data | Idempotency keys and retry policies |
+| Setting `LIMIT 50` thinking only 50 cells are scanned | Tombstones still cost I/O | Monitor storage and schema |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài tập A — phân tích timestamp
+### Exercise A — Analyzing Timestamps
 
 ~~~sql
 BEGIN BATCH USING TIMESTAMP 1795597200123000
@@ -900,9 +900,9 @@ BEGIN BATCH USING TIMESTAMP 1795597200123000
 APPLY BATCH;
 ~~~
 
-Nếu hai lệnh nhắm cùng hàng nhưng hai cột khác nhau, `WRITETIME(quantity)` và `WRITETIME(note)` là bao nhiêu sau khi batch thành công, không có writer khác? Vì sao?
+If both commands target the same row yet two different columns, what are `WRITETIME(quantity)` and `WRITETIME(note)` after the batch succeeds with no other writers? Why?
 
-### Bài tập B — cùng cell, cùng timestamp
+### Exercise B — Same Cell, Same Timestamp
 
 ~~~sql
 BEGIN BATCH
@@ -914,13 +914,13 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Vì sao không được khẳng định `SHIPPED` chắc chắn thắng? Hãy đề xuất **một UPDATE cho trạng thái cuối** hoặc **hai hàng sự kiện** nếu cần lịch sử.
+Why can't we claim `SHIPPED` is guaranteed to win? Propose **one UPDATE for the final state** or **two event rows** if history is needed.
 
-### Bài tập C — ranh giới partition
+### Exercise C — Partition Boundaries
 
-Cùng tenant, ba order `O1/O2/O3`. Nếu batch ghi cả ba đơn, đó là một hay ba partition? Logged và unlogged có bảo đảm gì? Reader có thể thấy O1 mới và O2 cũ cùng thời điểm không? Nếu lỗi giữa chừng, cần xử lý theo command ID thế nào?
+Same tenant, three orders `O1/O2/O3`. If a batch writes all three orders, is that one or three partitions? What do logged and unlogged guarantee? Can a reader see new O1 and stale O2 at the same time? If an error occurs midway, how should command IDs handle it?
 
-### Bài tập D — Spring API
+### Exercise D — Spring API
 
 ~~~java
 long micros = WriteTimestamp.toEpochMicros(
@@ -932,60 +932,60 @@ operations.batchOps()
         .execute();
 ~~~
 
-Giá trị `micros` là bao nhiêu? `updatedAt` có tự bằng mốc đó không? Tại sao `CassandraBatchOperations` không thể dùng lại sau `execute()`?
+What is the value of `micros`? Is `updatedAt` automatically set to that instant? Why can't `CassandraBatchOperations` be reused after `execute()`?
 
-### Bài tập E — đúng thứ tự lịch sử
+### Exercise E — Proper Historical Ordering
 
-Thiết kế `order_events_by_day` chứa các sự kiện `PACKED`, `SHIPPED`, `DELIVERED`. Hãy sử dụng `(tenant_id,order_id,event_day)` làm partition key và `occurred_at`/`event_id` làm clustering. Viết truy vấn 50 sự kiện mới nhất và giải thích tại sao kết quả theo **clustering** chứ không theo write timestamp của batch.
+Design `order_events_by_day` holding `PACKED`, `SHIPPED`, `DELIVERED` events. Use `(tenant_id,order_id,event_day)` as the partition key and `occurred_at`/`event_id` as clustering columns. Write a query for the 50 latest events and explain why results follow **clustering order**, not batch write timestamps.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi không cấp timestamps riêng, các mutation trong cùng batch mang timestamp nào?
-2. Cột CQL `timestamp` có phải metadata của mutation không?
-3. Vì sao không được suy “UPDATE cuối trong batch thắng”?
-4. `withTimestamp(long)` yêu cầu mili giây hay micro giây?
-5. Có được đặt đồng thời batch-level và statement-level `USING TIMESTAMP` không?
-6. Logged batch nhiều partition có isolation toàn cục không?
-7. Unlogged batch nhiều partition gặp lỗi có thể xảy ra gì?
-8. Counter batch có idempotent khi retry không?
-9. `@Version` tự bảo vệ `CassandraBatchOperations.update(a,b)` không?
-10. `LOCAL_QUORUM` có tạo snapshot xuyên bảng không?
-11. Dùng `WRITETIME(note)` để đọc toàn bộ lịch sử thay đổi được không?
-12. Vì sao lịch sử nên lưu theo khóa sự kiện, không theo thứ tự batch?
+1. When individual timestamps are not specified, which timestamp do mutations in the same batch carry?
+2. Is a CQL `timestamp` column mutation metadata?
+3. Why shouldn't you assume "the last UPDATE in a batch wins"?
+4. Does `withTimestamp(long)` expect milliseconds or microseconds?
+5. Can both batch-level and statement-level `USING TIMESTAMP` be set together?
+6. Does a multi-partition logged batch have global isolation?
+7. What can happen when a multi-partition unlogged batch fails?
+8. Is a counter batch idempotent on retry?
+9. Does `@Version` automatically protect `CassandraBatchOperations.update(a,b)`?
+10. Does `LOCAL_QUORUM` create a cross-table snapshot?
+11. Can `WRITETIME(note)` read the entire change history?
+12. Why should history be stored by event key rather than batch order?
 
-**Đáp án:** (1) cùng một timestamp; (2) không; (3) timestamp tie/LWW; (4) micro giây; (5) không; (6) không; (7) partial writes; (8) không; (9) không; (10) không; (11) không; (12) batch không bảo đảm thứ tự sự kiện.
+**Answers:** (1) the same single timestamp; (2) no; (3) timestamp ties/LWW; (4) microseconds; (5) no; (6) no; (7) partial writes; (8) no; (9) no; (10) no; (11) no; (12) batches do not guarantee event ordering.
 
-## 23. Checklist trước khi release
+## 23. Pre-Release Checklist
 
-- [ ] Biết **mỗi statement chạm partition nào** và có thật sự cần batch không.
-- [ ] Phân biệt LOGGED, UNLOGGED, COUNTER và phạm vi atomicity/isolation.
-- [ ] Không dùng thứ tự câu lệnh trong batch để quyết định giá trị cuối.
-- [ ] Không viết hai payload trái ngược cho cùng cell/cùng timestamp.
-- [ ] Nếu dùng batch-level `USING TIMESTAMP`, biết mọi mutation nhận cùng metadata.
-- [ ] Không trộn batch timestamp với per-statement timestamps.
-- [ ] Xác nhận đơn vị **micro giây** cho `withTimestamp(long)` và Java Driver.
-- [ ] Tách cột `updated_at`/CQL `timestamp` khỏi write timestamp.
-- [ ] Không cho client không tin cậy chọn write timestamp tương lai tùy ý.
-- [ ] Không dùng logged multi-partition batch như SQL transaction có global isolation.
-- [ ] Không dùng unlogged multi-partition batch khi cần atomicity xuyên partition.
-- [ ] Không dùng counter batch cho exactly-once mà không có deduplication.
-- [ ] Không suy `@Version` tự tạo optimistic locking trong `CassandraBatchOperations`.
-- [ ] Dùng CAS/LWT nếu cần kiểm tra điều kiện nghiệp vụ.
-- [ ] Có command/event ID ổn định, backoff và chính sách retry rõ.
-- [ ] Không dùng batch khổng lồ cho bulk ingest hoặc cleanup.
-- [ ] Với lịch sử sự kiện, partition/clustering key phản ánh thứ tự truy vấn mong muốn.
-- [ ] Phân trang đúng `Slice`/`nextPageable` và không dùng cursor cho query khác.
-- [ ] Đã đo batch size, p95/p99, hot partition, tombstone scan và compaction.
-- [ ] Có integration test kiểm chứng `WRITETIME`, lỗi/timestamp và phạm vi partition.
-- [ ] Các ví dụ bài viết cần vòng Content QA/CI riêng trước khi dùng production.
+- [ ] Know **which partition each statement touches** and whether a batch is truly needed.
+- [ ] Distinguished LOGGED, UNLOGGED, COUNTER, and atomicity/isolation boundaries.
+- [ ] Do not rely on statement order inside a batch to decide the final value.
+- [ ] Do not write two conflicting payloads for the same cell/timestamp.
+- [ ] If using batch-level `USING TIMESTAMP`, understand every mutation gets identical metadata.
+- [ ] Do not mix batch timestamps with per-statement timestamps.
+- [ ] Confirmed **microsecond** units for `withTimestamp(long)` and Java Driver.
+- [ ] Separated `updated_at`/CQL `timestamp` columns from write timestamps.
+- [ ] Do not let untrusted clients choose arbitrary future write timestamps.
+- [ ] Do not treat multi-partition logged batches as SQL transactions with global isolation.
+- [ ] Do not use multi-partition unlogged batches when cross-partition atomicity is needed.
+- [ ] Do not use counter batches for exactly-once counting without deduplication.
+- [ ] Do not assume `@Version` automatically gives optimistic locking in `CassandraBatchOperations`.
+- [ ] Use CAS/LWT if business conditions must be checked.
+- [ ] Have stable command/event IDs, backoff, and a clear retry policy.
+- [ ] Do not use giant batches for bulk ingestion or cleanup.
+- [ ] For event history, partition/clustering keys reflect the desired query order.
+- [ ] Page properly with `Slice`/`nextPageable` and never reuse cursors across different queries.
+- [ ] Measured batch size, p95/p99, hot partitions, tombstone scans, and compaction.
+- [ ] Have integration tests verifying `WRITETIME`, error/timestamp behavior, and partition scope.
+- [ ] Article examples require a dedicated Content QA/CI pass before production use.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Timestamp của batch** phục vụ **hòa giải cell/tombstone**; **CQL `timestamp`** là dữ liệu về thời điểm. **Cùng timestamp không tạo thứ tự statement**. **Single-partition batch** có atomicity/isolation trong phạm vi partition; **logged multi-partition batch** có atomicity theo batchlog nhưng không có isolation xuyên partition. `CassandraBatchOperations.withTimestamp` không thay thế CAS, `@Version`, schema đúng, hay event log được thiết kế theo query.
+**Batch timestamps** serve **cell/tombstone conflict resolution**; **CQL `timestamp`** columns store point-in-time data. **Shared timestamps do not create statement ordering.** **Single-partition batches** have partition-scoped atomicity/isolation; **multi-partition logged batches** have batchlog-based atomicity without cross-partition isolation. `CassandraBatchOperations.withTimestamp` does not replace CAS, `@Version`, sound schemas, or query-driven event logs.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Data Manipulation và BATCH](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html).
+- [Apache Cassandra — CQL Data Manipulation and BATCH](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html).
 - [Apache Cassandra — CQL Language Specification](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/cql_singlefile.html).
 - [Spring Data Cassandra — CassandraBatchOperations API](https://docs.spring.io/spring-data/cassandra/reference/4.5/api/java/org/springframework/data/cassandra/core/CassandraBatchOperations.html).
 - [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html).

@@ -1,12 +1,12 @@
-# Khả năng quan sát adapter
+# Adapter Observability
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua sự kiện nghiệp vụ, còn broker và adapter đưa sự kiện qua ranh giới tiến trình hoặc hệ thống. Khi event không được gửi, listener xử lý chậm hoặc broker gặp sự cố, đội phát triển cần xác định chính xác vấn đề nằm ở module phát, publication registry, adapter, transport hay consumer. Khả năng quan sát adapter (adapter observability) cung cấp dữ liệu để theo dõi luồng giao sự kiện, phát hiện bất thường và điều tra sự cố.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events enable modules to communicate through business events, while brokers and adapters carry events across process or system boundaries. When an event is not sent, a listener runs slowly, or a broker experiences an incident, developers need to pinpoint whether the issue lies in the publishing module, publication registry, adapter, transport, or consumer. Adapter observability provides the data needed to track event delivery flows, detect anomalies, and investigate incidents.
 
-Một adapter có thể gửi event qua Kafka, AMQP hoặc một cơ chế messaging khác. Dù transport khác nhau, cách quan sát nên thống nhất ba tín hiệu: log cho biết điều gì đã xảy ra, metrics cho biết xu hướng và mức độ, trace cho biết một event đi qua những thành phần nào. Các tín hiệu này cần liên kết được với trạng thái publication và thông tin vận hành của broker.
+An adapter may send events over Kafka, AMQP, or another messaging mechanism. Regardless of transport, observability should unify three signals: logs tell what happened, metrics show trends and magnitude, and traces show which components an event passed through. These signals must correlate with publication state and broker operational telemetry.
 
-## 1. Quan sát toàn bộ luồng giao sự kiện
+## 1. Observing the Entire Event Delivery Flow
 
-Một event có thể đi qua nhiều bước: use case phát event, Event Publication Registry ghi nhận publication, adapter chuyển payload sang định dạng transport, broker nhận message và consumer xử lý. Mỗi bước có thể thành công hoặc thất bại độc lập.
+An event can pass through multiple steps: the use case publishes an event, the Event Publication Registry records the publication, the adapter converts the payload to transport format, the broker receives the message, and the consumer processes it. Each step can succeed or fail independently.
 
 ~~~mermaid
 flowchart LR
@@ -23,44 +23,44 @@ flowchart LR
     F -. "consume result / lag" .-> H
 ~~~
 
-Nên phân biệt các mốc trạng thái sau:
+Distinguish these status milestones:
 
-- **Event created:** ứng dụng tạo và phát event trong luồng nghiệp vụ.
-- **Publication recorded:** registry ghi nhận publication cần được xử lý theo cấu hình.
-- **Adapter send attempted:** adapter bắt đầu gửi thông điệp.
-- **Broker acknowledged:** transport xác nhận đã nhận message theo mức đảm bảo mà adapter sử dụng.
-- **Publication completed:** publication được đánh dấu hoàn tất trong registry theo cơ chế của ứng dụng.
-- **Consumer processed:** consumer hoàn thành tác vụ nghiệp vụ của nó.
+- **Event created:** the application creates and emits an event in the business flow.
+- **Publication recorded:** the registry records the publication to be handled per configuration.
+- **Adapter send attempted:** the adapter begins sending the message.
+- **Broker acknowledged:** the transport confirms receipt according to the guarantee level used by the adapter.
+- **Publication completed:** the publication is marked completed in the registry per the application's mechanism.
+- **Consumer processed:** the consumer completes its business task.
 
-Các mốc này không đồng nghĩa. Ví dụ, broker acknowledge không chứng minh consumer đã hoàn thành nghiệp vụ. Tương tự, publication completed phản ánh bước publication tương ứng đã hoàn tất theo cơ chế tích hợp; nếu cần biết consumer đã xử lý, phải quan sát phía consumer hoặc dùng acknowledgement event riêng.
+These milestones are not synonymous. For example, broker acknowledgement does not prove the consumer completed business logic. Likewise, `publication completed` reflects completion of the corresponding publication step under the integration mechanism; if you need to know the consumer processed it, observe the consumer side or use a dedicated acknowledgement event.
 
-## 2. Xây dựng định danh xuyên suốt
+## 2. Establishing End-to-End Identifiers
 
-Để liên kết log, metric, trace và trạng thái publication, event cần có metadata nhất quán. Tùy hệ thống, có thể dùng các trường:
+To link logs, metrics, traces, and publication state, events need consistent metadata. Depending on the system, you can use these fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| eventId | Định danh duy nhất của một event, giữ nguyên qua retry |
-| eventType | Tên event ổn định trong contract |
-| aggregateId | Đối tượng nghiệp vụ liên quan |
-| publicationId | Định danh bản ghi publication nếu registry cung cấp |
-| correlationId | Liên kết các event thuộc cùng một quy trình |
-| causationId | Chỉ ra event hoặc command dẫn đến event hiện tại |
-| traceId / spanId | Liên kết distributed trace |
-| destination | Tên logic của topic, queue hoặc exchange |
-| attempt | Lần gửi hoặc xử lý hiện tại, nếu ứng dụng theo dõi |
+| eventId | Unique identifier of an event, preserved across retries |
+| eventType | Stable event name in the contract |
+| aggregateId | Related business entity |
+| publicationId | Publication record identifier if provided by the registry |
+| correlationId | Links events belonging to the same business workflow |
+| causationId | Indicates the event or command that led to the current event |
+| traceId / spanId | Links distributed traces |
+| destination | Logical name of the topic, queue, or exchange |
+| attempt | Current send or processing attempt, if tracked by the application |
 
-EventId giúp tìm một message cụ thể. CorrelationId giúp tìm toàn bộ quy trình, chẳng hạn từ lúc xác nhận đơn hàng đến khi giữ hàng và gửi thông báo. TraceId và spanId kết nối các bước trong hệ thống tracing.
+`eventId` locates a specific message. `correlationId` locates an entire workflow—such as from order confirmation through stock reservation and notification. `traceId` and `spanId` connect steps in a tracing system.
 
-Không tạo eventId mới cho mỗi lần retry. Nếu lần gửi đầu thất bại và adapter gửi lại cùng event, eventId phải giữ nguyên để log, deduplication và đối soát có thể nhận diện đó là cùng một sự kiện. Có thể dùng attempt hoặc retry counter riêng để phân biệt các lần thử.
+Never generate a new `eventId` on each retry. If the initial send fails and the adapter resends the same event, `eventId` must remain unchanged so logs, deduplication, and reconciliation recognize it as the same event. Use a separate `attempt` or retry counter to distinguish attempts.
 
-Không đưa toàn bộ metadata vào mọi nơi một cách máy móc. Hãy xác định trường nào thuộc payload, trường nào thuộc message header và trường nào chỉ phục vụ telemetry. Trace context có thể được truyền trong header theo chuẩn W3C Trace Context nếu stack hỗ trợ. Adapter cần cấu hình việc inject và extract context; không giả định broker tự truyền trace context xuyên suốt.
+Do not blindly dump all metadata everywhere. Decide which fields belong in the payload, which belong in message headers, and which serve only telemetry. Trace context can be propagated in headers per the W3C Trace Context standard if your stack supports it. The adapter must configure context injection and extraction; do not assume the broker automatically propagates trace context end-to-end.
 
-## 3. Structured logging cho adapter
+## 3. Structured Logging for Adapters
 
-Log của adapter nên mô tả các chuyển trạng thái quan trọng và kết quả gửi. Dùng structured logging để mỗi bản ghi có các field có thể truy vấn thay vì ghép mọi thông tin thành một chuỗi văn bản.
+Adapter logs should describe key state transitions and send outcomes. Use structured logging so each log entry has queryable fields instead of concatenating everything into a plain text string.
 
-Một bản ghi gửi thành công có thể có các field:
+A successful send log entry might include these fields:
 
 ~~~json
 {
@@ -77,9 +77,9 @@ Một bản ghi gửi thành công có thể có các field:
 }
 ~~~
 
-Một bản ghi thất bại nên có exception class, mã lỗi transport và thông tin retry nếu có. Không ghi toàn bộ payload vào log theo mặc định; payload có thể chứa thông tin cá nhân, dữ liệu tài chính hoặc bí mật. Nếu cần lưu nội dung để điều tra, dùng kho lưu trữ được kiểm soát quyền truy cập và chính sách retention riêng.
+A failure record should include exception class, transport error code, and retry details if available. Do not log entire payloads by default; payloads may contain personal information, financial data, or secrets. If payload contents must be retained for investigation, use an access-controlled store with a separate retention policy.
 
-Ví dụ dùng SLF4J:
+Example using SLF4J:
 
 ~~~java
 @Slf4j
@@ -123,46 +123,46 @@ class ObservedEventSender {
 }
 ~~~
 
-Đây là ví dụ minh họa cho adapter. Trong ứng dụng thực tế, dùng message type và API của broker đang triển khai; không nuốt exception nếu cơ chế publication cần nhận biết lần gửi thất bại để giữ trạng thái incomplete hoặc kích hoạt retry.
+This is an illustrative adapter example. In production code, use the message types and APIs of the deployed broker; never swallow exceptions if the publication mechanism must detect failed sends to retain incomplete state or trigger retries.
 
-Có thể dùng MDC để gắn eventId, correlationId và traceId vào mọi log trong cùng một lần xử lý. Với xử lý bất đồng bộ, MDC không phải lúc nào cũng tự truyền qua executor hoặc thread pool. Cần dùng cơ chế context propagation hoặc TaskDecorator phù hợp, đồng thời xóa context sau khi xử lý để tránh metadata của event trước rò sang event tiếp theo.
+You can use MDC to attach `eventId`, `correlationId`, and `traceId` to every log within a single execution. With asynchronous processing, MDC does not always propagate automatically across executors or thread pools. Use appropriate context propagation or a `TaskDecorator`, and clear the context after processing so metadata from one event does not leak into the next.
 
-## 4. Metrics bằng Micrometer
+## 4. Metrics with Micrometer
 
-Metrics giúp trả lời những câu hỏi ở cấp hệ thống: adapter gửi được bao nhiêu event, tỷ lệ lỗi tăng hay giảm, độ trễ thay đổi ra sao và publication tồn đọng có tăng không. Trong Spring Boot, Micrometer tích hợp với Actuator và có thể xuất dữ liệu tới backend quan sát phù hợp.
+Metrics answer system-level questions: how many events the adapter sent, whether error rates are rising or falling, how latency is shifting, and whether pending publications are piling up. In Spring Boot, Micrometer integrates with Actuator and can export data to a compatible observability backend.
 
-Các metric quan trọng gồm:
+Key metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| events.adapter.send.total | Tổng số lần adapter gửi, phân theo kết quả |
-| events.adapter.send.duration | Thời gian gửi event |
-| events.adapter.send.failures | Số lần gửi thất bại |
-| events.adapter.retry.total | Số lần retry |
-| events.publication.incomplete | Số publication chưa hoàn tất |
-| events.publication.oldest.age | Tuổi của publication chưa hoàn tất lâu nhất |
-| events.listener.duration | Thời gian listener xử lý |
-| events.listener.failures | Số lần listener thất bại |
-| events.consumer.lag | Độ trễ consumer so với dữ liệu broker |
-| events.deadletter.total | Số message chuyển sang dead-letter |
+| events.adapter.send.total | Total adapter sends, broken down by outcome |
+| events.adapter.send.duration | Event send duration |
+| events.adapter.send.failures | Count of failed sends |
+| events.adapter.retry.total | Count of retries |
+| events.publication.incomplete | Count of incomplete publications |
+| events.publication.oldest.age | Age of the oldest incomplete publication |
+| events.listener.duration | Listener processing duration |
+| events.listener.failures | Count of listener failures |
+| events.consumer.lag | Consumer lag behind broker data |
+| events.deadletter.total | Count of messages moved to dead-letter |
 
-Tên metric cụ thể nên tuân theo quy ước của hệ thống. Điều quan trọng là định nghĩa đơn vị, thời điểm ghi nhận và ý nghĩa của từng metric. Ví dụ, send duration nên đo thời gian từ lúc adapter bắt đầu gửi đến khi nhận được kết quả xác nhận của client, không bao gồm thời gian consumer xử lý nếu adapter không chờ consumer.
+Exact metric names should follow system conventions. What matters is defining units, recording points, and meaning for each metric. For example, send duration should measure from when the adapter initiates the send until the client confirmation result arrives—excluding consumer processing time if the adapter does not wait for the consumer.
 
-### Chọn tag có cardinality thấp
+### Choosing Low-Cardinality Tags
 
-Tag giúp phân nhóm metric theo adapter, destination hoặc outcome. Nên dùng các giá trị có tập hữu hạn và ổn định:
+Tags group metrics by adapter, destination, or outcome. Use values from finite, stable sets:
 
-- adapter: kafka, amqp hoặc tên adapter nội bộ.
-- destination: tên logic đã cấu hình, không phải tên động theo từng event.
-- outcome: success, failure hoặc timeout.
-- event.type: loại event trong danh mục được kiểm soát.
-- consumer.group: nhóm consumer đã định nghĩa trước.
+- `adapter`: `kafka`, `amqp`, or internal adapter name.
+- `destination`: configured logical name, not dynamic per-event names.
+- `outcome`: `success`, `failure`, or `timeout`.
+- `event.type`: event type from a controlled catalog.
+- `consumer.group`: predefined consumer group.
 
-Không dùng eventId, aggregateId, customerId, correlationId, traceId hoặc message payload làm metric tag. Những giá trị này gần như duy nhất cho mỗi event, làm tăng cardinality và có thể khiến hệ thống metrics tốn bộ nhớ hoặc vượt giới hạn chuỗi thời gian. Định danh chi tiết thuộc log và trace.
+Never use `eventId`, `aggregateId`, `customerId`, `correlationId`, `traceId`, or message payloads as metric tags. Those values are nearly unique per event, driving up cardinality and potentially causing the metrics system to exhaust memory or exceed time-series limits. Granular identifiers belong in logs and traces.
 
-### Ví dụ đo thời gian gửi
+### Example Measuring Send Duration
 
-Đoạn code dưới đây minh họa cách ghi counter và timer bằng Micrometer. Các tag là tên adapter, destination logic và outcome:
+The snippet below illustrates recording a counter and timer with Micrometer. Tags are adapter name, logical destination, and outcome:
 
 ~~~java
 @Component
@@ -204,15 +204,15 @@ class AdapterMetrics {
 }
 ~~~
 
-Trong code minh họa, có thể giữ tham chiếu Timer đã đăng ký thay vì đăng ký lại mỗi lần gọi; MeterRegistry cũng quản lý meter theo tên và tag. Hãy chuẩn hóa đơn vị và tên metric trong toàn ứng dụng. Nếu cần đo phân phối độ trễ, cấu hình histogram hoặc percentile phù hợp với backend metrics.
+In the illustrative code, you can cache registered `Timer` references rather than re-registering on every call; `MeterRegistry` also manages meters by name and tags. Standardize units and metric names across the application. If you need latency distributions, configure histograms or percentiles suited to your metrics backend.
 
-Cần tránh đếm một lần gửi thất bại thành nhiều loại lỗi chồng lấn nếu dashboard dùng các metric đó để tính tỷ lệ. Hãy xác định rõ một attempt là một lần adapter thực sự gọi transport, còn một event có thể có nhiều attempt. Tỷ lệ event cuối cùng thành công khác với tỷ lệ attempt thành công.
+Avoid counting a single failed send under multiple overlapping error types if dashboards compute ratios from those metrics. Clearly define an attempt as one actual transport call by the adapter, whereas a single event may have multiple attempts. Event eventual success rate differs from per-attempt success rate.
 
-## 5. Distributed tracing và Observation
+## 5. Distributed Tracing and Observation
 
-Trace cho biết một event đi qua những thành phần nào và thời gian tiêu tốn ở mỗi bước. Với event bất đồng bộ, trace có thể kết thúc ở producer và được nối tiếp ở consumer thông qua trace context được truyền trong message header.
+Traces show which components an event passed through and how much time was spent at each step. For asynchronous events, a trace may end at the producer and continue at the consumer via trace context propagated in message headers.
 
-Micrometer Observation cung cấp API thống nhất để instrument một thao tác. Khi ứng dụng có ObservationRegistry và tracing bridge phù hợp, observation có thể tạo metrics và span theo cấu hình. Ví dụ:
+Micrometer Observation provides a unified API to instrument an operation. When the application has an `ObservationRegistry` and appropriate tracing bridge, an observation can emit both metrics and spans per configuration. Example:
 
 ~~~java
 void send(OutboundEvent event) {
@@ -227,175 +227,174 @@ void send(OutboundEvent event) {
 }
 ~~~
 
-Các low-cardinality key có thể được đưa vào metrics. Event ID là high-cardinality, phù hợp hơn với trace hoặc log và không nên được dùng làm nhãn chuỗi thời gian metrics. Cần cân nhắc chính sách lưu trace và dữ liệu nhạy cảm trước khi đưa metadata vào span.
+Low-cardinality keys can flow into metrics. Event ID is high-cardinality—better suited to traces or logs and should not be used as a metrics time-series label. Consider trace retention policies and sensitive data before attaching metadata to spans.
 
-Với xử lý bất đồng bộ, trace của consumer có thể là continuation hoặc span liên kết (link) với trace producer, tùy mô hình tracing và cách context được truyền. Không nên giả định một trace cha duy nhất luôn tồn tại trong mọi luồng event. Nếu event được phát sinh từ nhiều nguồn hoặc được batch, span link có thể diễn đạt quan hệ chính xác hơn.
+With asynchronous processing, the consumer trace may be a continuation or a linked span referencing the producer trace, depending on the tracing model and context propagation. Do not assume a single parent trace always exists across every event flow. If an event originates from multiple sources or is batched, span links can represent relationships more accurately.
 
-Một trace hữu ích có thể thể hiện các span:
+A useful trace can show these spans:
 
-1. Xử lý use case và phát event.
-2. Ghi publication trong registry.
-3. Adapter serialize và gửi message.
-4. Broker client nhận xác nhận.
-5. Consumer nhận và deserialize message.
-6. Listener thực hiện nghiệp vụ và commit transaction.
+1. Executing the use case and emitting the event.
+2. Recording the publication in the registry.
+3. Adapter serializing and sending the message.
+4. Broker client receiving confirmation.
+5. Consumer receiving and deserializing the message.
+6. Listener executing business logic and committing the transaction.
 
-Không phải mọi hệ thống đều instrument được broker nội bộ hoặc từng bước registry. Khi thiếu span ở một đoạn, dùng eventId, correlationId và timestamp để đối chiếu log giữa các thành phần.
+Not every system can instrument internal broker internals or every registry step. When a span is missing for a segment, use `eventId`, `correlationId`, and timestamps to correlate logs across components.
 
-## 6. Quan sát Event Publication Registry
+## 6. Observing the Event Publication Registry
 
-Event Publication Registry cung cấp thông tin về publication được theo dõi trong ứng dụng. Với listener transactional, trạng thái publication cho biết listener đã hoàn tất hay còn incomplete. Đây là tín hiệu quan trọng để phát hiện event bị kẹt sau khi transaction nghiệp vụ đã commit.
+The Event Publication Registry exposes information about publications tracked in the application. For transactional listeners, publication status shows whether a listener completed or remains incomplete. This is an essential signal for detecting events stuck after a business transaction has committed.
 
-Nên theo dõi:
+Monitor:
 
-- Số publication incomplete theo listener hoặc loại event.
-- Tuổi của publication incomplete lâu nhất.
-- Thời gian từ lúc publication được tạo đến lúc hoàn tất.
-- Số lần resubmit hoặc retry do ứng dụng thực hiện.
-- Số publication tồn đọng sau khi ứng dụng khởi động lại.
-- Lỗi cuối cùng hoặc nhóm nguyên nhân nếu ứng dụng có lưu thông tin đó.
+- Incomplete publication counts by listener or event type.
+- Age of the oldest incomplete publication.
+- Elapsed time from publication creation to completion.
+- Resubmit or retry counts executed by the application.
+- Outstanding publications remaining after application restarts.
+- Last error or failure category if stored by the application.
 
-Không phải mọi adapter đều cung cấp cùng một mô hình trạng thái. Hãy xác định publication nào được registry quản lý, lúc nào được đánh dấu completed và điều kiện nào khiến nó còn incomplete. Nếu phiên bản Spring Modulith đang dùng cung cấp Actuator endpoint hoặc integration cho publication, có thể bật endpoint theo cấu hình bảo mật phù hợp để hỗ trợ kiểm tra vận hành. Tên endpoint và các field được trả về phụ thuộc phiên bản; không nên dựa vào endpoint chưa được xác nhận trong ứng dụng.
+Not every adapter exposes the same state model. Identify which publications the registry manages, when they are marked completed, and which conditions leave them incomplete. If your Spring Modulith version provides an Actuator endpoint or integration for publications, enable the endpoint under appropriate security settings to support operational inspection. Exact endpoint names and returned fields depend on version; do not rely on an endpoint without verifying it in your application.
 
-Có thể dùng API quản lý incomplete publications để truy vấn hoặc resubmit theo chính sách ứng dụng. Tuy nhiên, retry là một hành động vận hành, không phải metric. Mỗi lần resubmit cần được ghi nhận để biết ai hoặc tác vụ nào kích hoạt, thời điểm nào, event nào và kết quả ra sao.
+You can use the incomplete publications management API to query or resubmit per application policy. However, a retry is an operational action, not a metric. Every resubmit should be audited to record who or what job triggered it, when, which event, and the outcome.
 
-Một publication incomplete không nhất thiết có nghĩa broker đã từ chối message. Nó có thể phản ánh listener thất bại, adapter không gửi được, lỗi serialization hoặc process dừng giữa các bước. Cần kết hợp trạng thái registry với log, trace và metric của transport để xác định nguyên nhân.
+An incomplete publication does not necessarily mean the broker rejected the message. It can reflect a listener failure, an adapter send failure, a serialization error, or a process crash mid-flight. Combine registry state with logs, traces, and transport metrics to determine the root cause.
 
-## 7. Quan sát broker và consumer
+## 7. Observing Brokers and Consumers
 
-Adapter chỉ là một phần của luồng messaging. Để tránh chẩn đoán nhầm, cần theo dõi thêm broker và consumer.
+The adapter is only one part of the messaging flow. To avoid misdiagnosis, also monitor the broker and consumers.
 
-Với broker, các tín hiệu thường hữu ích gồm:
+At the broker, useful signals typically include:
 
-- Số message được publish và số message bị từ chối.
-- Throughput theo topic, queue hoặc exchange.
-- Số connection, channel và consumer đang hoạt động.
-- Queue depth hoặc partition offset.
-- Consumer lag và tốc độ bắt kịp.
-- Số lần redelivery, retry hoặc dead-letter.
-- Thời gian broker xử lý request và tình trạng replication nếu có.
+- Count of published messages and rejected messages.
+- Throughput per topic, queue, or exchange.
+- Active connections, channels, and consumers.
+- Queue depth or partition offsets.
+- Consumer lag and catch-up rate.
+- Redelivery, retry, or dead-letter counts.
+- Broker request handling latency and replication health, if applicable.
 
-Với consumer, cần theo dõi thời gian deserialize, listener duration, số message thành công/thất bại, số duplicate bị bỏ qua và thời gian từ occurredAt hoặc publishedAt đến khi xử lý xong.
+At the consumer, monitor deserialization duration, listener duration, success/failure message counts, skipped duplicates, and elapsed time from `occurredAt` or `publishedAt` to processing completion.
 
-Các số liệu phải được hiểu theo semantics của broker. Queue depth của queue không tương đương consumer lag của log-based broker. Một publish được broker acknowledge cũng không có nghĩa message đã được consumer xử lý. Dashboard nên tách producer, broker và consumer để nhìn rõ điểm nghẽn.
+Metrics must be interpreted according to broker semantics. Queue depth in a queue broker is not equivalent to consumer lag in a log-based broker. A broker-acknowledged publish also does not mean the consumer has processed the message. Dashboards should separate producer, broker, and consumer views to clearly spot bottlenecks.
 
-## 8. Health check, readiness và cảnh báo
+## 8. Health Checks, Readiness, and Alerting
 
-Health check giúp biết ứng dụng có thể phục vụ hay không, nhưng một trạng thái UP đơn lẻ không chứng minh event pipeline đang khỏe. Ứng dụng có thể nhận HTTP request bình thường trong khi publication backlog tăng nhanh hoặc broker mất kết nối.
+Health checks indicate whether an application can serve traffic, but a single `UP` status does not prove the event pipeline is healthy. An application can serve HTTP requests normally while the publication backlog climbs rapidly or the broker loses connectivity.
 
-Nên phân biệt:
+Distinguish:
 
-- **Liveness:** process còn hoạt động và không rơi vào trạng thái cần khởi động lại.
-- **Readiness:** ứng dụng có đủ điều kiện nhận traffic theo chính sách triển khai.
-- **Dependency health:** trạng thái kết nối broker hoặc adapter.
-- **Pipeline health:** backlog, tuổi publication incomplete, consumer lag và tỷ lệ lỗi.
+- **Liveness:** the process is running and not in a state requiring restart.
+- **Readiness:** the application meets criteria to receive traffic per deployment policy.
+- **Dependency health:** connection status of brokers or adapters.
+- **Pipeline health:** backlog, incomplete publication age, consumer lag, and error rates.
 
-Không nên làm liveness fail chỉ vì broker gián đoạn tạm thời; điều đó có thể gây restart hàng loạt và làm tăng áp lực khi broker phục hồi. Readiness có thể phản ánh dependency nếu ứng dụng thực sự không thể phục vụ nghiệp vụ khi broker không khả dụng. Quyết định cần dựa trên yêu cầu của use case và cơ chế lưu publication bền vững.
+Do not fail liveness merely because a broker is temporarily disrupted; doing so can trigger mass restarts and increase pressure when the broker recovers. Readiness can reflect the dependency if the application genuinely cannot serve business requests when the broker is unavailable. Base the decision on use-case requirements and durable publication storage.
 
-Cảnh báo nên dựa vào xu hướng và SLO thay vì một lỗi đơn lẻ:
+Alerts should be based on trends and SLOs rather than single isolated errors:
 
-| Cảnh báo | Tín hiệu gợi ý | Hành động điều tra |
+| Alert | Suggested signal | Investigation action |
 |---|---|---|
-| Adapter send failure tăng | Tỷ lệ attempt lỗi vượt ngưỡng trong cửa sổ thời gian | Kiểm tra kết nối, auth, serializer và broker response |
-| Publication backlog tăng | Incomplete count tăng liên tục | Phân nhóm listener, kiểm tra lỗi và retry |
-| Publication quá cũ | Tuổi publication lớn nhất vượt thời hạn xử lý | Tìm event đầu tiên bị kẹt và lần deploy liên quan |
-| Consumer lag tăng | Lag tăng dù producer throughput ổn định | Kiểm tra consumer capacity, lỗi listener và partition |
-| Dead-letter tăng | Số message bị đưa vào DLQ tăng | Phân tích schema, poison message và dependency |
-| Latency tăng | p95/p99 send hoặc processing duration tăng | Tách thời gian serialize, network, broker và listener |
+| Rising adapter send failures | Attempt failure rate exceeds threshold over a window | Check connectivity, auth, serializer, and broker response |
+| Growing publication backlog | Incomplete count rises steadily | Group by listener, inspect errors and retries |
+| Aging publication | Oldest publication age exceeds processing deadline | Find the first stuck event and related deployments |
+| Increasing consumer lag | Lag rises despite steady producer throughput | Check consumer capacity, listener errors, and partitions |
+| Rising dead-letters | Messages routed to DLQ increase | Analyze schemas, poison messages, and dependencies |
+| Rising latency | p95/p99 send or processing duration climbs | Separate serialization, network, broker, and listener times |
 
-Ngưỡng cụ thể phụ thuộc lưu lượng, yêu cầu nghiệp vụ và SLO. Ví dụ, luồng xác nhận thanh toán có thể cần cảnh báo sớm hơn luồng gửi email thông báo. Mỗi cảnh báo nên có owner, dashboard và hướng xử lý để tránh tạo cảnh báo không có hành động.
+Concrete thresholds depend on traffic volume, business requirements, and SLOs. For example, a payment confirmation flow may require tighter alerting than an email notification flow. Every alert should have an owner, dashboard, and remediation guide to avoid unactionable alert noise.
 
-## 9. Dashboard vận hành adapter
+## 9. Adapter Operations Dashboard
 
-Một dashboard nên giúp người vận hành trả lời nhanh bốn câu hỏi: event có được tạo không, adapter có gửi được không, broker có nhận không và consumer có xử lý không.
+A dashboard should let operators quickly answer four questions: was the event created, did the adapter send it, did the broker receive it, and did the consumer process it?
 
-Có thể tổ chức dashboard thành các vùng:
+You can organize the dashboard into panels:
 
-**Tổng quan pipeline:** throughput event, tỷ lệ thành công, số publication incomplete, queue depth hoặc consumer lag và độ trễ end-to-end.
+**Pipeline overview:** event throughput, success rate, incomplete publications, queue depth or consumer lag, and end-to-end latency.
 
-**Adapter:** send attempts, success/failure, timeout, serialization error, retry count, p50/p95/p99 send duration và trạng thái connection.
+**Adapter:** send attempts, success/failure, timeouts, serialization errors, retry counts, p50/p95/p99 send duration, and connection state.
 
-**Publication registry:** incomplete count theo listener, tuổi publication lâu nhất, publication hoàn tất theo thời gian và số resubmit.
+**Publication registry:** incomplete counts by listener, oldest publication age, completed publications over time, and resubmit counts.
 
-**Consumer:** receive throughput, deserialize failure, listener duration, duplicate count, retry và dead-letter.
+**Consumer:** receive throughput, deserialization failures, listener duration, duplicate counts, retries, and dead-letters.
 
-**Phân tích sự cố:** event type, destination, adapter, exception class, correlation ID và trace link. Các bộ lọc phải có giới hạn để tránh dashboard tạo truy vấn tốn kém hoặc truy xuất payload nhạy cảm.
+**Incident breakdown:** event type, destination, adapter, exception class, correlation ID, and trace links. Filters must be constrained to avoid expensive dashboard queries or exposing sensitive payloads.
 
-Nên có liên kết từ biểu đồ tỷ lệ lỗi tới log và trace tương ứng. Một metric cho biết tỷ lệ lỗi đang tăng; log cho biết event nào gặp lỗi; trace cho biết thời gian bị tiêu tốn ở bước nào. Ba tín hiệu bổ trợ nhau.
+Link error-rate charts directly to corresponding logs and traces. Metrics show the error rate climbing; logs show which events failed; traces show which step consumed the time. The three signals complement one another.
 
-## 10. Runbook khi adapter gặp sự cố
+## 10. Runbook When an Adapter Fails
 
-Khi phát hiện event không được giao, điều tra theo thứ tự từ publisher đến consumer. Mục tiêu là xác định điểm cuối cùng đã hoàn thành và bước đầu tiên thất bại.
+When an event fails to be delivered, investigate sequentially from publisher to consumer. The goal is to locate the last completed step and the first failing step.
 
-1. Tìm event bằng eventId hoặc correlationId trong log và trace.
-2. Kiểm tra transaction nghiệp vụ đã commit và publication đã được registry ghi nhận chưa.
-3. Kiểm tra adapter có bắt đầu send không; xem lỗi serialize, timeout, authentication hoặc routing.
-4. Kiểm tra broker có nhận message và trả acknowledgement không.
-5. Kiểm tra queue depth, partition offset, consumer lag và trạng thái consumer.
-6. Kiểm tra consumer có deserialize được payload và listener có commit nghiệp vụ không.
-7. Xác định lỗi tạm thời hay lỗi dữ liệu cố định trước khi retry hoặc chuyển dead-letter.
+1. Search for the event by `eventId` or `correlationId` in logs and traces.
+2. Verify whether the business transaction committed and whether the registry recorded the publication.
+3. Check whether the adapter initiated the send; look for serialization, timeout, authentication, or routing errors.
+4. Check whether the broker received the message and returned an acknowledgement.
+5. Inspect queue depth, partition offsets, consumer lag, and consumer health.
+6. Verify whether the consumer can deserialize the payload and whether the listener commits business state.
+7. Determine whether the error is transient or a persistent data error before retrying or moving to dead-letter.
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-- **Không có log adapter:** event có thể chưa được publish, publication chưa tới adapter hoặc instrumentation chưa bao phủ đường đi đó.
-- **Có log send attempt nhưng không có acknowledgement:** kiểm tra network, timeout, broker availability và client configuration.
-- **Có acknowledgement nhưng consumer lag tăng:** kiểm tra subscription, consumer group, capacity và lỗi xử lý.
-- **Publication incomplete kéo dài:** kiểm tra listener/adapter tương ứng, exception gần nhất và trạng thái resubmit.
-- **Serialization failure:** kiểm tra event type, custom serializer, Java Time module, circular reference và schema compatibility.
-- **Duplicate delivery:** kiểm tra retry semantics và idempotency key ở consumer.
-- **Dead-letter tăng:** nhóm lỗi theo event type và schema version, sau đó quyết định sửa dữ liệu, sửa contract hay replay có kiểm soát.
+- **No adapter logs:** the event may not have been published, the publication has not reached the adapter, or instrumentation does not cover that code path.
+- **Send attempt logged but no acknowledgement:** check network, timeouts, broker availability, and client configuration.
+- **Acknowledgement logged but consumer lag rising:** check subscriptions, consumer groups, capacity, and processing errors.
+- **Persistent incomplete publications:** inspect the corresponding listener/adapter, latest exception, and resubmit state.
+- **Serialization failure:** check event type, custom serializers, Java Time module, circular references, and schema compatibility.
+- **Duplicate delivery:** check retry semantics and consumer idempotency keys.
+- **Rising dead-letters:** group errors by event type and schema version, then decide whether to fix data, fix the contract, or perform controlled replay.
 
-Không xóa publication hoặc message lỗi chỉ để giảm số liệu dashboard. Trước khi replay, cần xác nhận tác dụng phụ có idempotent, event còn hợp lệ và consumer đã sẵn sàng. Mọi thao tác thủ công nên lưu người thực hiện, lý do, phạm vi event và kết quả.
+Never delete publications or failed messages simply to lower dashboard numbers. Before replaying, confirm side effects are idempotent, the event is still valid, and consumers are ready. Every manual action should record the operator, reason, event scope, and outcome.
 
-## 11. Bảo mật và chất lượng telemetry
+## 11. Telemetry Security and Quality
 
-Observability cũng là một đường dữ liệu. Log, metric label, trace attribute và dashboard có thể làm lộ thông tin nếu đưa payload hoặc định danh nhạy cảm vào đó.
+Observability is also a data pipeline. Logs, metric labels, trace attributes, and dashboards can leak information if sensitive payloads or identifiers are placed into them.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-- Không ghi toàn bộ event payload vào log theo mặc định.
-- Không đưa token, credential, thông tin thanh toán hoặc dữ liệu cá nhân vào span.
-- Dùng logical destination thay vì địa chỉ broker chứa thông tin hạ tầng nhạy cảm.
-- Không dùng customerId, email, aggregateId hoặc eventId làm metric tag.
-- Giới hạn quyền xem log, trace, dashboard và endpoint quản trị publication.
-- Đặt retention theo nhu cầu vận hành và chính sách dữ liệu.
-- Làm sạch hoặc mask dữ liệu khi cần ghi chẩn đoán payload.
-- Ghi audit cho hành động resubmit, replay hoặc purge publication.
+- Do not log full event payloads by default.
+- Do not put tokens, credentials, payment details, or personal data into spans.
+- Use logical destinations rather than broker addresses containing sensitive infrastructure details.
+- Do not use `customerId`, `email`, `aggregateId`, or `eventId` as metric tags.
+- Restrict access to logs, traces, dashboards, and publication admin endpoints.
+- Set retention according to operational needs and data policies.
+- Sanitize or mask data whenever diagnostic payload logging is required.
+- Audit actions for resubmitting, replaying, or purging publications.
 
-Không tăng mức log toàn hệ thống lên DEBUG trong thời gian dài để điều tra một adapter. Nếu cần log chi tiết, giới hạn logger hoặc thời gian bật, rồi trả về cấu hình bình thường sau khi sự cố kết thúc.
+Do not leave system-wide log levels at `DEBUG` for long periods to investigate one adapter. If verbose logs are needed, scope them to specific loggers or time windows and revert configuration once the incident ends.
 
-## 12. Kiểm thử observability
+## 12. Testing Observability
 
-Một adapter có thể gửi message đúng nhưng không có telemetry hữu ích; ngược lại, metric có thể ghi thành công dù message chưa được broker nhận. Vì vậy, kiểm thử observability cần xác minh tín hiệu phản ánh đúng mốc nghiệp vụ.
+An adapter can send messages accurately while emitting useless telemetry; conversely, metrics can record success even though the broker never received the message. Therefore, observability tests must verify that signals reflect real business milestones.
 
-Các kịch bản nên có:
+Scenarios to test:
 
-1. **Send success:** counter success tăng, timer ghi thời gian gửi và log có eventId.
-2. **Send failure:** counter failure tăng, exception được ghi và lỗi được truyền về cơ chế publication.
-3. **Retry:** mỗi attempt được đếm đúng; eventId không đổi và attempt number tăng theo chính sách.
-4. **Publication incomplete:** registry phản ánh publication chưa hoàn tất khi listener hoặc adapter thất bại.
-5. **Publication completion:** trạng thái hoàn tất chỉ được ghi khi điều kiện hoàn tất thực tế thỏa mãn.
-6. **Trace propagation:** trace context được truyền qua message header và consumer có thể liên kết với producer.
-7. **Async context:** MDC hoặc tracing context không bị mất hay rò sang event khác khi chạy trên thread pool.
-8. **Cardinality:** metric không tạo tag mới theo eventId, aggregateId hoặc customerId.
-9. **Sensitive data:** log và trace không chứa payload hoặc credential ngoài chính sách.
-10. **Alert behavior:** cảnh báo phát khi backlog hoặc latency vượt ngưỡng và được giải quyết khi pipeline phục hồi.
+1. **Send success:** success counter increments, timer records send duration, and logs contain `eventId`.
+2. **Send failure:** failure counter increments, exception is logged, and error propagates to the publication mechanism.
+3. **Retry:** each attempt is counted accurately; `eventId` stays constant and attempt number increments per policy.
+4. **Publication incomplete:** registry reflects incomplete publication when listener or adapter fails.
+5. **Publication completion:** completion state is recorded only when actual completion criteria are satisfied.
+6. **Trace propagation:** trace context propagates via message headers and consumers link to the producer trace.
+7. **Async context:** MDC or tracing context is neither lost nor leaked to other events when running on a thread pool.
+8. **Cardinality:** metrics do not create new tag values for `eventId`, `aggregateId`, or `customerId`.
+9. **Sensitive data:** logs and traces contain no policy-violating payloads or credentials.
+10. **Alert behavior:** alerts fire when backlog or latency breaches thresholds and resolve once the pipeline recovers.
 
-Test có thể dùng MeterRegistry test, ObservationRegistry test hoặc log appender phù hợp với stack. Với broker thật hoặc container tích hợp, cần kiểm tra cả acknowledgement, redelivery và consumer lag theo đúng semantics của transport. Không chỉ mock send method rồi kết luận toàn pipeline đã được quan sát đầy đủ.
+Tests can use `MeterRegistry` test utilities, `ObservationRegistry` test utilities, or stack-appropriate log appenders. With real brokers or integration containers, also verify acknowledgements, redeliveries, and consumer lag according to real transport semantics. Do not merely mock the send method and conclude the entire pipeline is adequately observed.
 
-## 13. Lộ trình triển khai
+## 13. Implementation Roadmap
 
-Khi bổ sung khả năng quan sát cho một adapter, thực hiện theo thứ tự:
+When adding observability to an adapter, proceed in order:
 
-1. Vẽ các mốc event từ publisher đến consumer và thống nhất ý nghĩa từng trạng thái.
-2. Chuẩn hóa eventId, eventType, correlationId, trace context và logical destination.
-3. Bổ sung structured logs ở các điểm send, acknowledge, retry và failure.
-4. Đo counter, timer và backlog bằng Micrometer với tag cardinality thấp.
-5. Instrument adapter bằng Observation hoặc tracing API phù hợp.
-6. Kết nối metric với trạng thái publication registry, broker và consumer.
-7. Xây dashboard, SLO và cảnh báo có owner cùng runbook.
-8. Kiểm thử success, failure, retry, async context, trace propagation và dữ liệu nhạy cảm.
-9. Đánh giá chi phí telemetry, retention và quyền truy cập trước khi triển khai rộng.
+1. Map event milestones from publisher to consumer and align on the meaning of each state.
+2. Standardize `eventId`, `eventType`, `correlationId`, trace context, and logical destinations.
+3. Add structured logs at send, acknowledge, retry, and failure points.
+4. Measure counters, timers, and backlog using Micrometer with low-cardinality tags.
+5. Instrument the adapter with `Observation` or an appropriate tracing API.
+6. Connect metrics with publication registry, broker, and consumer states.
+7. Build dashboards, SLOs, and alerts with owners and runbooks.
+8. Test success, failure, retry, async context, trace propagation, and sensitive data handling.
+9. Review telemetry costs, retention, and access controls before broad rollout.
 
-Khả năng quan sát adapter có giá trị khi người vận hành nối được một event cụ thể với trạng thái publication, lần gửi qua broker và kết quả ở consumer. Structured logs cung cấp chi tiết, metrics cho biết xu hướng, traces thể hiện đường đi và broker/consumer signals chỉ ra điểm nghẽn. Khi các tín hiệu có định danh thống nhất, semantics rõ ràng và cardinality được kiểm soát, hệ thống application events có thể được vận hành và khôi phục với độ tin cậy cao hơn.
-
+Adapter observability delivers value when operators can connect a specific event to its publication state, broker send attempt, and consumer outcome. Structured logs provide details, metrics show trends, traces map the path, and broker/consumer signals expose bottlenecks. When signals share consistent identifiers, clear semantics, and controlled cardinality, application event systems can be operated and recovered with much higher reliability.

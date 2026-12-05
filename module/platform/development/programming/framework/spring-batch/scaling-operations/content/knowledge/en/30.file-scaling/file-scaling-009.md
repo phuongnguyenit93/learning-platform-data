@@ -1,53 +1,53 @@
-# Object storage và remote worker trong Spring Batch
+# Object Storage and Remote Workers in Spring Batch
 
-> **Chương:** File scaling
+> **Chapter:** File scaling
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed processing models; measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs, and choosing architectures based on real-world resources.
 
-Khi một job xử lý hàng terabyte dữ liệu và worker chạy ở nhiều máy hoặc container, đường dẫn `/data/import/orders.csv` trên manager **không mặc nhiên tồn tại ở worker**. Gắn network filesystem cho mọi node đôi khi giúp khởi đầu nhanh nhưng dễ tạo điểm nghẽn và ràng buộc triển khai. Object storage như Amazon S3, Google Cloud Storage hoặc Azure Blob Storage là một lựa chọn để **chia sẻ dữ liệu đầu vào/đầu ra qua API** mà không bắt buộc các worker có ổ đĩa chung.
+When a job processes terabytes of data and workers run across multiple machines or containers, `/data/import/orders.csv` on the manager **does not automatically exist on workers**. Attaching a network filesystem to every node can simplify getting started yet easily creates bottlenecks and deployment coupling. Object storage such as Amazon S3, Google Cloud Storage, or Azure Blob Storage is one option to **share input/output data via APIs** without requiring workers to share a disk.
 
-Tuy nhiên, thay `File` bằng URI `s3://...` **chưa làm batch phân tán trở nên đúng**. Worker cần truy cập **đúng phiên bản object**, đọc đúng phần dữ liệu, có checkpoint khôi phục được, không ghi đè kết quả của worker khác và xử lý an toàn khi **đã upload thành công nhưng phản hồi thất lạc**. Bài này xây dựng mô hình từ **manifest bất biến → partitioner → remote workers → staging output → đối soát/publish**.
+However, replacing `File` with an `s3://...` URI **does not automatically make distributed batch processing correct**. Workers must access **the exact object version**, read the right data slice, maintain recoverable checkpoints, avoid overwriting another worker's outputs, and recover safely when **an upload succeeds but its reply is lost**. This lesson builds the model from **immutable manifest → partitioner → remote workers → output staging → reconciliation/publish**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa **object storage**, shared filesystem và đĩa cục bộ của pod; chọn phương án đọc phù hợp với file lớn và worker phân tán.
-2. Định nghĩa **input manifest bất biến** với bucket/container, object key, version/generation, size và checksum, rồi dùng manifest để tạo partition ổn định.
-3. Tổ chức `Partitioner`, `ExecutionContext`, `@StepScope` và `FlatFileItemReader` để mỗi remote worker đọc đúng object, không phụ thuộc đường dẫn trên manager.
-4. Phân biệt **phân chia theo file/object** với **HTTP Range GET theo byte** và các rủi ro khi cắt CSV, UTF-8, gzip hoặc định dạng nhiều dòng.
-5. Thiết kế output staging theo partition/attempt, chống ghi trùng và **publish bằng manifest** thay vì coi mỗi lần PUT là commit của toàn job.
-6. Xử lý checkpoint, retry/restart, redelivery, worker crash và kết quả chưa rõ bằng version cố định, unique operation key và reconciliation.
-7. Tối ưu số worker theo băng thông, request rate, chi phí, disk, heap, connection pools, bảo mật và observability; viết kiểm thử fault injection trên môi trường gần production.
+1. Explain the differences between **object storage**, shared filesystems, and pod-local disks; choose the right read strategy for large files and distributed workers.
+2. Define an **immutable input manifest** with bucket/container, object key, version/generation, size, and checksum, then use it to build stable partitions.
+3. Structure `Partitioner`, `ExecutionContext`, `@StepScope`, and `FlatFileItemReader` so each remote worker reads the exact object without depending on manager local paths.
+4. Distinguish **per-file/object partitioning** from **byte-level HTTP Range GETs** and the risks of slicing CSV, UTF-8, gzip, or multiline formats.
+5. Design output staging per partition/attempt, prevent duplicate writes, and **publish via manifest** rather than treating each PUT as a job-wide commit.
+6. Handle checkpoints, retry/restart, redelivery, worker crashes, and ambiguous outcomes using fixed versions, unique operation keys, and reconciliation.
+7. Tune worker counts around bandwidth, request rates, cost, disk, heap, connection pools, security, and observability; write fault-injection tests in a production-like environment.
 
-## 1. Vì sao remote worker cần thay đổi cách quản lý file?
+## 1. Why Do Remote Workers Change How Files Are Managed?
 
-Trong môi trường chạy đơn máy:
+In a single-machine environment:
 
 ~~~text
 Manager JVM
   /data/orders/part-001.csv
   /data/orders/part-002.csv
           |
-          +--> worker threads cùng máy có thể đọc path này
+          +--> worker threads on the same machine can read this path
 ~~~
 
-Trong Kubernetes hoặc VM riêng biệt:
+In Kubernetes or separate VMs:
 
 ~~~text
 Manager pod       Worker pod A        Worker pod B
 /data/import      /tmp/work-A         /tmp/work-B
       |                 |                   |
-      +---------- không có filesystem chung --------+
+      +---------- no shared filesystem -------------------+
 ~~~
 
-Nếu manager đưa cho worker `/data/import/part-001.csv`, đường dẫn đó là **đường dẫn cục bộ của manager**, không phải địa chỉ dữ liệu có thể phân giải từ xa. `@StepScope` hoặc `ExecutionContext` chỉ vận chuyển **tham số**, không tự chép file giữa các máy.
+If the manager hands a worker `/data/import/part-001.csv`, that path is **local to the manager**, not a remotely resolvable data address. `@StepScope` and `ExecutionContext` only transport **parameters**—they never copy files across machines.
 
-Với object storage:
+With object storage:
 
 ~~~mermaid
 flowchart TB
-    U["Upstream: tạo input objects"] --> OS[("Object storage<br/>immutable input versions")]
+    U["Upstream: create input objects"] --> OS[("Object storage<br/>immutable input versions")]
     U --> MF["Sealed input manifest"]
     MF --> M["Spring Batch manager<br/>Partitioner + JobRepository"]
     M --> Q["Partition requests<br/>broker / remote handler"]
@@ -63,53 +63,53 @@ flowchart TB
     OUT --> V["Reconcile + publish manifest"]
 ~~~
 
-**Manager khởi chạy một job logic**; manager step phân công nhiều worker `StepExecution`. Mỗi worker phải có quyền đọc đúng dữ liệu từ object storage. Shared metadata trong `JobRepository` theo dõi tiến độ và restart; object storage giữ payload, **không thay thế repository**.
+**The manager launches one logical job**; the manager step dispatches multiple worker `StepExecution`s. Every worker must be authorized to read its exact data from object storage. Shared metadata in `JobRepository` tracks progress and restarts; object storage stores payloads—it **does not replace the repository**.
 
-## 2. Những đặc tính object storage khác filesystem
+## 2. How Object Storage Differs from a Filesystem
 
-| Khía cạnh | Filesystem cục bộ/NFS | Object storage |
+| Aspect | Local/NFS filesystem | Object storage |
 | --- | --- | --- |
-| Truy cập | `File`, POSIX streams và đường dẫn | API/SDK qua bucket + object key |
-| Định danh | Path, inode/metadata tùy hệ thống | Bucket/container + key + version/generation nếu bật |
-| Sửa một phần file | Có thể seek/append tùy filesystem | Thường thay thế object; không coi là file POSIX có thể append tại chỗ |
-| Đọc một vùng | `FileChannel.position(...)` hoặc stream | HTTP Range GET nếu provider/object hỗ trợ |
-| Đổi tên/publish | Một số filesystem có atomic rename trong cùng volume | Thường **không có atomic rename chung**; copy+delete không tương đương |
-| Danh sách nhiều file | Directory listing | Prefix listing và pagination; không phải transaction snapshot đa object |
-| Độ trễ | Thường thấp khi dữ liệu gần CPU | Network latency, request overhead và giới hạn service |
-| Khả năng chia sẻ | Cần mount/volume chung | Workers có network + credentials phù hợp |
-| Retry | Lỗi local I/O/volume | HTTP 429/5xx, timeout, auth, version conflict, throttling |
+| Access | `File`, POSIX streams, and paths | API/SDK via bucket + object key |
+| Identity | Path, inode/metadata depending on system | Bucket/container + key + version/generation if enabled |
+| Partial file edits | Seek/append possible depending on FS | Usually replaces the object; never treat as a POSIX in-place append file |
+| Reading a slice | `FileChannel.position(...)` or stream | HTTP Range GET if provider/object supports it |
+| Rename/publish | Some filesystems support atomic rename on same volume | Usually **no general atomic rename**; copy+delete is not equivalent |
+| Listing many files | Directory listing | Prefix listing and pagination; not an atomic multi-object snapshot |
+| Latency | Usually low when data is close to CPU | Network latency, request overhead, and service limits |
+| Shareability | Requires shared mount/volume | Workers with network access + proper credentials |
+| Retries | Local I/O/volume errors | HTTP 429/5xx, timeouts, auth, version conflicts, throttling |
 
-**Không gom mọi provider thành một semantics duy nhất.** Amazon S3 hiện có bảo đảm strong read-after-write cho PUT/DELETE và LIST theo tài liệu dịch vụ, nhưng điều đó **không tạo snapshot transaction atomic của nhiều keys**. Những hành vi như conditional write, generation precondition, range requests và tính nhất quán cần được kiểm chứng trên **provider, vùng và API cụ thể**.
+**Do not lump all providers into one semantic model.** Amazon S3 currently guarantees strong read-after-write consistency for PUT/DELETE and LIST per its documentation, yet that **does not create a multi-key atomic snapshot transaction**. Conditional writes, generation preconditions, range requests, and consistency guarantees must be verified against your **specific provider, region, and API**.
 
-### URI là địa chỉ, không phải snapshot
+### A URI Is an Address, Not a Snapshot
 
 ~~~text
 s3://orders-input/2026-11-25/part-0001.csv
 ~~~
 
-URI này xác định một **object key**, nhưng nếu producer có thể overwrite key thì worker A đọc phiên bản cũ, worker B đọc phiên bản mới khi restart. Cùng key **không chứng minh bytes giống nhau**.
+This URI identifies an **object key**, but if a producer can overwrite that key, Worker A may read the old version while Worker B reads a new version on restart. Identical keys **do not prove identical bytes**.
 
-An toàn hơn là:
+Safer representation:
 
 ~~~text
 provider      = S3
 bucket        = orders-input
 key           = 2026-11-25/part-0001.csv
-versionId     = <ID phiên bản object đã chốt>
+versionId     = <locked object version ID>
 sizeBytes     = 734003200
-sha256Hex     = <SHA-256 của bytes chính thức>
+sha256Hex     = <SHA-256 of official bytes>
 sourceVersion = orders-2026-11-25-v1
 ~~~
 
-`versionId` là ví dụ cho S3 bucket đã bật Versioning; GCS dùng `generation`, Azure Blob có version/snapshot hoặc điều kiện ETag tùy cấu hình. Nếu nhà cung cấp hoặc bucket chưa hỗ trợ versioning, có thể sử dụng **immutable key theo content/run** cùng policy cấm ghi đè, nhưng phải kiểm thử việc không ai thay đổi dữ liệu sau khi manifest được chốt.
+`versionId` applies to an S3 bucket with Versioning enabled; GCS uses `generation`, and Azure Blob offers versions/snapshots or ETag preconditions depending on configuration. If your provider or bucket lacks versioning, use **immutable keys scoped by content/run** with overwrite-prevention policies—and verify nothing mutates data after the manifest is sealed.
 
-## 3. Dùng manifest để đóng băng tập đầu vào
+## 3. Using a Manifest to Freeze the Input Set
 
-### Tại sao không để Partitioner gọi LIST mỗi lần?
+### Why Should `Partitioner` Not Call LIST Every Run?
 
-Giả sử manager liệt kê prefix lúc 01:00, upstream tiếp tục upload file mới lúc 01:02. Khi worker bị lỗi và job restart lúc 02:00, `Partitioner` gọi LIST lại và nhận danh sách khác. Một số logical partition có thể bị đổi nội dung, làm checkpoint không còn tương ứng với input cũ.
+Suppose the manager lists a prefix at 01:00, and upstream uploads a new file at 01:02. When a worker fails and the job restarts at 02:00, `Partitioner` calls LIST again and receives a different list. Logical partitions shift contents, invalidating saved checkpoints.
 
-**Manifest** là danh sách **đã được xác nhận hoàn chỉnh** của một batch input. Tạo manifest sau khi upstream upload/validate tất cả objects; manager load **đúng manifest version** gắn với `JobInstance`.
+A **manifest** is the **verified complete list** of one input batch. Build the manifest after upstream uploads and validates all objects; the manager loads **the exact manifest version** bound to the `JobInstance`.
 
 ~~~json
 {
@@ -138,35 +138,35 @@ Giả sử manager liệt kê prefix lúc 01:00, upstream tiếp tục upload fi
 }
 ~~~
 
-**Lưu ý:** Những giá trị `versionId`/`sha256Hex` trong JSON chỉ là **placeholder minh họa**, không phải kết quả checksum hợp lệ. Hệ thống thật phải tạo checksum từ bytes và lưu trong manifest.
+**Note:** `versionId`/`sha256Hex` values in the JSON are **illustrative placeholders**, not valid checksums. Real systems compute checksums from actual bytes and store them in the manifest.
 
-### Hợp đồng manifest tối thiểu
+### Minimum Manifest Contract
 
-| Trường | Chức năng |
+| Field | Role |
 | --- | --- |
-| `manifestId` / `sourceVersion` | Nhận diện snapshot, giữ nguyên qua restart |
-| `schemaVersion` | Reader chọn parser/mapping đúng |
-| `partitionKey` | Tên logical partition duy nhất, ổn định |
-| `bucket` + `key` | Vị trí object |
-| `versionId` / `generation` | Ràng buộc bytes ở phiên bản cụ thể |
-| `sizeBytes` | Phát hiện thay đổi, hỗ trợ ước lượng phân vùng |
-| `sha256Hex` hoặc checksum đáng tin | Kiểm tra tính toàn vẹn; không lấy ETag làm SHA-256 |
-| `recordCountExpected` | Đối soát số records nếu producer cung cấp đáng tin |
-| `tenant/sourceSystem` | Cách ly dữ liệu và phân quyền |
-| `compression` / `encoding` | Chọn reader đúng định dạng |
+| `manifestId` / `sourceVersion` | Identifies the snapshot; stays constant across restarts |
+| `schemaVersion` | Tells the reader which parser/mapping to use |
+| `partitionKey` | Unique, stable logical partition name |
+| `bucket` + `key` | Object location |
+| `versionId` / `generation` | Pins bytes to a specific immutable version |
+| `sizeBytes` | Detects alterations and supports partition sizing |
+| `sha256Hex` or reliable checksum | Verifies integrity; never treat ETag as SHA-256 |
+| `recordCountExpected` | Reconciles record counts when reliably provided by producer |
+| `tenant/sourceSystem` | Data isolation and authorization |
+| `compression` / `encoding` | Selects the right reader format |
 
-### Trình tự tạo snapshot an toàn
+### Safe Snapshot Creation Sequence
 
-1. Upstream upload từng object vào prefix/key bất biến; chờ **PUT/multipart complete** thành công.
-2. Đọc metadata, kiểm tra kích thước, checksum và quyền truy cập.
-3. Tạo manifest có danh sách **chính xác** những objects thuộc kỳ dữ liệu.
-4. Publish **một manifest version/marker** sau cùng bằng quy tắc không cho chỉnh sửa âm thầm.
-5. Gắn `manifestId` hoặc immutable manifest pointer vào **identifying JobParameters**.
-6. Manager/worker **không mở rộng danh sách bằng LIST** trong lúc job chạy/restart.
+1. Upstream uploads each object to an immutable prefix/key and waits for **PUT/multipart complete** to succeed.
+2. Read metadata; verify size, checksum, and permissions.
+3. Build a manifest listing the **exact** objects belonging to the data period.
+4. Publish **one manifest version/marker** last, under rules forbidding silent edits.
+5. Pass `manifestId` or an immutable manifest pointer in **identifying `JobParameters`**.
+6. Manager/workers **never expand the list via LIST** during execution or restarts.
 
-Việc publish một manifest cuối giúp xác định **tập dữ liệu được công nhận**, dù bản thân object storage không có multi-object transaction. Nếu một object trong manifest vẫn có thể bị xóa hoặc overwrite, manifest chưa đủ: phải thêm versioning, retention/immutability và validation.
+Publishing one final manifest defines **the recognized dataset**, even though object storage itself lacks multi-object transactions. If an object in the manifest can still be deleted or overwritten, the manifest alone is insufficient: add versioning, retention/immutability, and validation.
 
-### JobParameters dùng identity nào?
+### Which `JobParameters` Carry Identity?
 
 ~~~text
 jobName        = importOrdersJob
@@ -175,27 +175,27 @@ manifestId     = orders-2026-11-25-v1   (identifying)
 triggeredBy    = SCHEDULER   (non-identifying)
 ~~~
 
-Nếu retry một job thất bại, **giữ nguyên identifying parameters** để restart cùng `JobInstance`. Không sinh `run.id` mới hoặc tạo manifestId mới chỉ vì worker tạm thời không tải được file.
+When retrying a failed job, **keep the exact same identifying parameters** to restart the same `JobInstance`. Never generate a new `run.id` or `manifestId` simply because a worker temporarily failed to download a file.
 
-## 4. Chọn hạt phân vùng: một object hay nhiều object?
+## 4. Choosing Partition Granularity: One Object or Multiple Objects?
 
-Giả sử manifest có 120 file CSV, mỗi file khoảng 500 MB–4 GB. Một lựa chọn thực dụng là **một object cho mỗi worker StepExecution**. Nhưng nếu có hàng triệu objects nhỏ, một StepExecution cho từng object sẽ tạo quá nhiều metadata và request overhead.
+Suppose a manifest contains 120 CSV files, 500 MB–4 GB each. A practical choice is **one object per worker `StepExecution`**. With millions of tiny objects, however, one `StepExecution` per object creates excessive metadata and request overhead.
 
-| Cách phân vùng | Phù hợp | Đánh đổi |
+| Partitioning mode | Best fit | Trade-off |
 | --- | --- | --- |
-| **Một object → một partition** | Số object vừa phải, file có thể xử lý độc lập | File quá lệch size sẽ gây straggler |
-| **N objects → một partition** | Nhiều object nhỏ | Phải checkpoint object index + record index, ổn định danh sách |
-| **Byte-range → một partition** | Object rất lớn, định dạng hỗ trợ chia vùng | Phải căn ranh giới record, compression/encoding phức tạp |
-| **Một shard/row group → một partition** | Parquet/columnar có metadata chia vùng | Reader cần hiểu định dạng/row groups |
-| **Dynamic work queue** | Số object/range nhiều và workload skew | Cần atomic claim, lease/fencing, restart reconciliation |
+| **One object → one partition** | Moderate object count, independently processable files | Severe size skew creates stragglers |
+| **N objects → one partition** | Many tiny objects | Must checkpoint object index + record index and keep list fixed |
+| **Byte-range → one partition** | Huge objects in splittable formats | Must align record boundaries; tricky with compression/encoding |
+| **One shard/row group → one partition** | Parquet/columnar formats with split metadata | Reader must understand format/row groups |
+| **Dynamic work queue** | Many objects/ranges with skewed workload | Needs atomic claims, lease/fencing, and restart reconciliation |
 
-Mục tiêu không phải ép `gridSize` bằng số object; `gridSize` thường liên quan **số worker đồng thời được gợi ý cho handler**, còn `Partitioner` quyết định tạo bao nhiêu logical partitions tùy code/architecture.
+The goal is not forcing `gridSize` to equal object count; `gridSize` typically hints **concurrent worker count to the handler**, while the `Partitioner` decides how many logical partitions to emit based on your code and architecture.
 
-**Quyết định theo dữ liệu:** Nếu có 500.000 file mỗi file 1 KB, tạo 500.000 `StepExecution` thường không phù hợp. Hãy group manifest ổn định hoặc dùng một cơ chế queue/reader chuyên dụng, rồi đo overhead của `JobRepository` và object store.
+**Data-driven decision:** with 500,000 1 KB files, creating 500,000 `StepExecution` rows is usually unsuitable. Group the manifest stably or use a dedicated queue/reader pattern, then measure `JobRepository` and object-store overhead.
 
-## 5. Partitioner lấy metadata từ manifest bất biến
+## 5. `Partitioner` Reading Metadata from an Immutable Manifest
 
-Ví dụ Java 17 / Spring Batch 5.x: `Partitioner` nhận **danh sách đã sealed**, không trực tiếp gọi LIST mỗi khi được hỏi phân vùng.
+Java 17 / Spring Batch 5.x example: the `Partitioner` receives a **sealed list** instead of calling LIST whenever queried for partitions.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -239,7 +239,7 @@ public final class ObjectManifestPartitioner implements Partitioner {
                     partitions.putIfAbsent(object.partitionKey(), context);
             if (prior != null) {
                 throw new IllegalArgumentException(
-                        "Trùng partitionKey: " + object.partitionKey());
+                        "Duplicate partitionKey: " + object.partitionKey());
             }
         }
         return partitions;
@@ -247,56 +247,56 @@ public final class ObjectManifestPartitioner implements Partitioner {
 }
 ~~~
 
-`ObjectRef` và `ObjectManifestPartitioner` là **hai public types**, cần đặt ở hai file Java riêng khi triển khai. `gridSize` không được dùng trong ví dụ để thay đổi danh sách: manifest quyết định các partitions, còn handler/executor giới hạn số chạy đồng thời. Với rất nhiều objects, **group** ở bước tạo manifest/partition plan thay vì luôn trả một partition cho từng object.
+`ObjectRef` and `ObjectManifestPartitioner` are **two public types** and belong in separate Java files when implemented. `gridSize` is not used here to alter the list: the manifest determines the partitions, while the handler/executor bounds concurrency. With huge object counts, **group** them when creating the manifest/partition plan instead of emitting one partition per object.
 
-### Các bất biến khi restart
+### Invariants Across Restarts
 
 ~~~text
 JobInstance + managerStep + partitionKey
-    -> bucket/key/versionId/sha256Hex KHÔNG ĐỔI
+    -> bucket/key/versionId/sha256Hex MUST NOT CHANGE
 ~~~
 
-Nếu `partition-0007` lần đầu đọc `part-0007.csv` nhưng lần restart đọc `part-0098.csv`, `ExecutionContext`/checkpoint cũ không còn đáng tin. Không tạo partition keys dựa trên thứ tự LIST thay đổi; dùng ID ổn định đã ghi trong manifest.
+If `partition-0007` read `part-0007.csv` on the first run and `part-0098.csv` on restart, saved `ExecutionContext`/checkpoints are invalid. Never derive partition keys from mutable LIST ordering; use stable IDs recorded in the manifest.
 
-Một danh sách đối tượng được tải từ database/manifest trước khi chạy phải được **so sánh fingerprint** khi restart nếu có nguy cơ thay đổi cấu hình upstream. Không cho phép “tối ưu lại số partitions” bằng cách đổi mapping của một `JobInstance` đã có executions.
+A manifest list loaded from the database before running should also be **fingerprint-checked** on restart if upstream changes are possible. Never "re-tune partition counts" by altering the mapping of an existing `JobInstance` that already has executions.
 
-## 6. Remote worker đọc object như thế nào?
+## 6. How Do Remote Workers Read Objects?
 
-Có ba lựa chọn thông dụng:
+Three common approaches:
 
-1. **Stage về local disk** rồi dùng `FlatFileItemReader` chuẩn.
-2. **Stream trực tiếp** từ SDK vào custom reader / custom `Resource`.
-3. **Range GET / format-aware reader** cho các object lớn có khả năng chia vùng.
+1. **Stage to local disk**, then use standard `FlatFileItemReader`.
+2. **Stream directly** from the SDK into a custom reader / custom `Resource`.
+3. **Range GET / format-aware reader** for massive splittable objects.
 
-### Chọn đường nào?
+### Choosing an Approach
 
-| Tiêu chí | Stage xuống disk | Stream SDK trực tiếp | Range / format-aware |
+| Criterion | Stage to disk | Direct SDK stream | Range / format-aware |
 | --- | --- | --- | --- |
-| Tích hợp reader file truyền thống | Dễ nhất | Cần adapter/resource phù hợp | Cần reader chuyên dụng |
-| Network retry | Tách khỏi parsing, tải lại object khi cần | Phải xử lý stream bị ngắt giữa chừng | Phải retry theo range + version |
-| Checkpoint theo record | Dùng `ItemStream`/reader chuẩn trên bytes bất biến | Cần giữ/bù vị trí đọc khi mở lại | Cần ánh xạ checkpoint tới offset/record |
-| Local disk | Cần đủ dung lượng per active partition | Có thể ít hơn | Tùy buffer và format |
-| Object hàng trăm GB | Có thể tốn dung lượng và thời gian stage | Không cần chứa toàn bộ, nhưng restart khó | Có thể tốt nếu định dạng splittable |
-| Độ phức tạp | Thấp đến vừa | Vừa đến cao | Cao |
+| Integration with standard file readers | Easiest | Needs adapter/resource | Needs specialized reader |
+| Network retries | Decoupled from parsing; re-download as needed | Must handle mid-stream disconnects | Must retry by range + version |
+| Record-level checkpoints | Standard `ItemStream`/reader on immutable bytes | Must maintain/reposition read offset on reopen | Must map checkpoint to offset/record |
+| Local disk | Needs space per active partition | Minimal | Depends on buffers and format |
+| Objects hundreds of GB | Can cost space and staging time | Avoids full disk copy, but restart is tricky | Strong if format is splittable |
+| Complexity | Low to moderate | Moderate to high | High |
 
-**Không mặc định Spring Batch `FlatFileItemReader` hiểu `s3://bucket/key` như local path.** Nó dùng `Resource` được cung cấp; hỗ trợ protocol nào phụ thuộc Spring/extension thực tế. Nếu muốn tích hợp SDK S3/GCS/Azure, hãy dùng adapter tương ứng hoặc stage local, không dựa vào việc truyền chuỗi URI rồi hy vọng framework tự tải.
+**Never assume Spring Batch's `FlatFileItemReader` understands `s3://bucket/key` as a local path.** It reads whatever `Resource` it is given; supported schemes depend on Spring/extensions configured. To integrate S3/GCS/Azure SDKs, use an explicit adapter or local staging—never pass a raw URI string hoping the framework downloads it automatically.
 
-## 7. Ví dụ: stage S3 object version về local disk
+## 7. Example: Staging an S3 Object Version to Local Disk
 
-Một pattern dễ kiểm thử là: **mỗi worker** nhận bucket/key/version/checksum, tải object về thư mục tạm riêng, kiểm tra checksum, sau đó mở `FlatFileItemReader` trên file đó.
+A straightforward, testable pattern: **each worker** receives bucket/key/version/checksum, downloads the object to its own temp directory, verifies the checksum, and opens `FlatFileItemReader` on that local file.
 
 ~~~mermaid
 flowchart LR
-    E["StepExecutionContext<br/>bucket/key/version/hash"] --> S["S3 SDK GetObject<br/>đúng version"]
+    E["StepExecutionContext<br/>bucket/key/version/hash"] --> S["S3 SDK GetObject<br/>exact version"]
     S --> F["Worker local temp dir"]
     F --> C{"SHA-256 matches?"}
-    C -- "Không" --> X["Fail worker<br/>không đọc dữ liệu sai"]
-    C -- "Có" --> R["FlatFileItemReader<br/>ItemStream checkpoint"]
+    C -- "No" --> X["Fail worker<br/>never read corrupt data"]
+    C -- "Yes" --> R["FlatFileItemReader<br/>ItemStream checkpoint"]
     R --> W["Processor / Writer"]
     W --> DB[("Business output / JobRepository")]
 ~~~
 
-### 7.1. S3 SDK for Java v2: downloader có kiểm tra checksum
+### 7.1. S3 SDK for Java v2: Checksum-Verifying Downloader
 
 ~~~java
 import java.io.IOException;
@@ -337,7 +337,7 @@ public final class S3VersionedStager {
                     .versionId(versionId)
                     .build();
 
-            // Target path chưa tồn tại; SDK tải đúng object version.
+            // Target path does not exist yet; SDK downloads exact object version.
             s3.getObject(request, ResponseTransformer.toFile(file));
 
             String actualSha256Hex = sha256Hex(file);
@@ -376,21 +376,21 @@ public final class S3VersionedStager {
 }
 ~~~
 
-Đây là **ví dụ học tập**, cần thêm dependency AWS SDK v2 `s3`, tạo/inject `S3Client`, cấp credentials và xử lý retry/timeout SDK phù hợp. Vì ví dụ đặt tên `input.csv`, nó dành cho object CSV chưa nén; file gzip/Parquet cần reader tương ứng.
+This is a **learning example**; add the AWS SDK v2 `s3` dependency, configure/inject `S3Client`, supply credentials, and configure SDK retries/timeouts. Because it names the staged file `input.csv`, it targets uncompressed CSV objects; gzip or Parquet files require matching readers.
 
-**Các chi tiết cần nhớ:**
+**Details to remember:**
 
-- `Files.createTempDirectory(...)` tạo folder riêng cho từng lần stage, tránh hai workers ghi cùng local path.
-- `ResponseTransformer.toFile(file)` cần một target path **chưa tồn tại**. Code tạo work directory trước nhưng **không tạo file** trước.
-- `versionId` chỉ dùng được khi object được versioning phù hợp; không tự truyền một string đoán từ ETag.
-- Checksum lấy từ **manifest đáng tin** và tính từ **bytes chính thức**. `ETag` của S3 **không phải** SHA-256 và không luôn là MD5, nhất là multipart/encryption.
-- Nếu download thất bại trước khi reader được tạo, step phải fail/retry theo policy, **không skip tất cả item** của object.
-- Phải dọn `workDir` khi reader đã đóng/worker kết thúc; nếu process bị kill, cần cleanup job ở cấp container hoặc TTL để không đầy ephemeral disk.
-- Exception runtime từ SDK có thể phát sinh trong `stageAndVerify`; cần phân loại lỗi network retryable và lỗi auth/version/checksum permanent ở tầng chịu trách nhiệm.
+- `Files.createTempDirectory(...)` creates an isolated folder per staging attempt so two workers never collide on one local path.
+- `ResponseTransformer.toFile(file)` requires a **non-existent** target path. The code creates the work directory first without pre-creating the file.
+- `versionId` works only when bucket versioning is properly enabled; never pass a guessed string derived from an ETag.
+- Checksums come from a **trusted manifest** computed from **official bytes**. S3 `ETag` is **not** SHA-256 and is not always MD5, especially with multipart uploads or encryption.
+- If downloading fails before the reader opens, the step must fail/retry per policy—**never skip all items** in the object.
+- Clean up `workDir` once the reader closes / worker finishes; if the process is killed, use container-level cleanup or TTL jobs so ephemeral disk never fills up.
+- Runtime SDK exceptions can arise in `stageAndVerify`; distinguish retryable network errors from permanent auth/version/checksum failures at the appropriate layer.
 
-Không lưu `stagingRoot`/`file` local path như **nguồn checkpoint xuyên pod**. Khi worker chuyển node, đường dẫn cũ biến mất; worker phải tải lại **đúng object version** rồi phục hồi vị trí đọc hợp lệ.
+Never persist `stagingRoot`/`file` local paths as **cross-pod checkpoint state**. When a worker restarts on another node, the old path is gone; the new worker must re-download **the exact object version** and restore its valid read position.
 
-### 7.2. Reader @StepScope lấy metadata từ ExecutionContext
+### 7.2. `@StepScope` Reader Reading Metadata from `ExecutionContext`
 
 ~~~java
 import java.io.IOException;
@@ -434,26 +434,26 @@ FlatFileItemReader<OrderInput> ordersReader(
 }
 ~~~
 
-Đặt `OrderInput` trong file Java riêng theo quy tắc ngôn ngữ; phần `@Bean` nằm trong class cấu hình Spring phù hợp, không đặt một method top-level độc lập. Ví dụ reader sử dụng `ItemStream` của Spring Batch để lưu vị trí; **không** tự ghi checkpoint bằng offset mạng.
+Place `OrderInput` in its own Java file per language rules, and place the `@Bean` method inside a Spring `@Configuration` class rather than as a standalone top-level method. The reader uses Spring Batch's `ItemStream` to persist read position—**do not** build custom checkpoints from raw network offsets.
 
-### Vòng đời và cleanup
+### Lifecycle and Cleanup
 
-Vì đây là **step-scoped bean**, nó được tạo khi worker có `StepExecutionContext` thích hợp. Nhưng việc stage có thể được gọi lại ở **lần restart**, và một bản sao file tạm có thể nằm lại nếu worker crash cứng.
+Because this is a **step-scoped bean**, it is instantiated when a worker runs with a matching `StepExecutionContext`. Staging may be invoked again on **restart**, and temporary files may be left behind after hard crashes.
 
-Quy trình production cần:
+Production workflows need to:
 
-1. Download sang **worker-owned temporary directory** có quota.
-2. Validate object version, content hash và schema trước khi xử lý.
-3. Mở reader, xử lý chunk, lưu checkpoint vào `JobRepository`.
-4. Đóng reader khi step kết thúc; xóa file tạm bằng cleanup listener/hook sau khi reader đã đóng hoặc cơ chế quản lý workspace tương ứng.
-5. Nếu worker/pod bị kill, hệ thống dọn ephemeral storage hoặc background cleanup/TTL với đường dẫn đã xác minh.
-6. Khi restart ở pod mới, tải lại cùng object version rồi dùng `ExecutionContext` bền vững để resume.
+1. Download to a **worker-owned temporary directory** with disk quotas.
+2. Validate object version, content hash, and schema before processing.
+3. Open the reader, process chunks, and persist checkpoints to `JobRepository`.
+4. Close the reader on step exit; remove the temp file via a cleanup listener/hook after closing or via workspace management.
+5. If the worker/pod is killed, rely on ephemeral storage reclamation or background TTL cleanup scoped to validated paths.
+6. When restarting on a new pod, re-download the exact same object version and resume using the persisted `ExecutionContext`.
 
-Không xóa staged file khi writer đang đọc; không dùng một tên file tạm toàn cục cho các worker cùng pod. Nếu step có nhiều readers, `ItemStream.name` cần được đặt **ổn định và không đụng nhau trong cùng StepExecution**.
+Never delete a staged file while the reader/writer is using it, and never share one global temp filename across workers on the same pod. If a step uses multiple readers, assign each `ItemStream.name` **stably and uniquely within that `StepExecution`**.
 
-## 8. Những lưu ý đặc biệt khi dùng streaming trực tiếp
+## 8. Special Considerations for Direct Streaming
 
-Staging toàn bộ object đôi khi không phù hợp với file hàng trăm GB hoặc pod chỉ có vài GB ephemeral disk. Có thể stream trực tiếp từ object storage qua SDK/HTTP, nhưng **restartability cần được thiết kế**, không thể suy từ việc có `InputStream`.
+Staging an entire object does not fit 200 GB objects or pods with only a few GB of ephemeral disk. You can stream directly from object storage via SDK/HTTP, yet **restartability must be engineered**—it does not come for free just from having an `InputStream`.
 
 ~~~text
 Remote GET stream
@@ -464,95 +464,95 @@ Remote GET stream
   -> ExecutionContext checkpoint
 ~~~
 
-### Những câu hỏi một custom streaming reader phải trả lời
+### Questions a Custom Streaming Reader Must Answer
 
-- Nếu socket bị cắt ở byte thứ 2.000.000, reader mở lại từ đâu?
-- Checkpoint là **byte offset**, record sequence hay logical source key?
-- Có thể parse lại record đúng ranh giới **UTF-8/CSV quoting** không?
-- Nếu object nén gzip, offset trong compressed stream có tương ứng record boundary không?
-- Object version có bị thay đổi giữa hai lần HTTP GET không?
-- Nếu reader buffered quá nhiều records trước commit, restart có thể mất/đọc lặp gì?
-- Khi StepExecution fail giữa chunk, reader có thể **reposition** không?
+- If the socket drops at byte 2,000,000, where does the reader reopen from?
+- Is the checkpoint a **byte offset**, record sequence, or logical source key?
+- Can records resume cleanly on **UTF-8 / CSV quoting** boundaries?
+- If the object is gzip-compressed, do compressed stream offsets map to record boundaries?
+- Could the object version change between two HTTP GET calls?
+- If the reader buffers ahead before commit, what could be lost or duplicated on restart?
+- When a `StepExecution` fails mid-chunk, can the reader **reposition** cleanly?
 
-**Không** triển khai reader bằng một `InputStream` singleton chia sẻ giữa nhiều chunk threads; trạng thái stream và checkpoint sẽ cạnh tranh. Với một object cho một partition, một step-scoped reader mỗi worker là lựa chọn dễ kiểm soát hơn.
+**Never** implement a reader with a singleton `InputStream` shared across chunk threads; stream state and checkpoints will race. With one object per partition, one step-scoped reader per worker is far easier to control.
 
-### Staging hay streaming?
+### Staging vs. Streaming?
 
-- **Stage local** nếu file vừa với disk, cần reader chuẩn và restart đơn giản.
-- **Stream** nếu không đủ disk, dữ liệu định dạng tuần tự và có khả năng mở lại/resume có kiểm chứng.
-- **Range GET** nếu định dạng splittable và reader hiểu vị trí/ranh giới bản ghi.
-- **Chia nhỏ upstream** thành các object vừa phải thường đơn giản, bền vững hơn cố cắt giữa một file CSV khổng lồ.
+- **Stage locally** if the file fits on disk and you want standard readers and simple restarts.
+- **Stream** if disk is tight, data is sequential, and reopen/resume logic is verified.
+- **Range GET** if the format is splittable and readers understand offsets and record boundaries.
+- **Pre-split upstream** into moderately sized objects—usually simpler and more durable than slicing a massive CSV mid-flight.
 
-## 9. Range GET: không được cắt CSV tại byte tùy ý
+## 9. Range GET: Never Slice CSVs at Arbitrary Byte Offsets
 
-HTTP Range GET thường yêu cầu vùng byte:
+HTTP Range GET requests a byte interval:
 
 ~~~http
 GET /snapshots/2026-11-25/huge.csv HTTP/1.1
 Range: bytes=0-1048575
 ~~~
 
-Ví dụ header là minh họa; SDK/provider có cú pháp phù hợp riêng. Vấn đề là **record không trùng ranh giới byte**:
+The header above is illustrative; SDKs/providers use their own syntax. The problem is that **records do not align with arbitrary byte boundaries**:
 
 ~~~text
-...,"ho ten co xuong dong
-trong truong CSV",125000,...
-       ^
-       byte boundary có thể nằm giữa quoted field
+...,"full name with newline
+inside CSV field",125000,...
+        ^
+        byte boundary can land mid-quoted field
 ~~~
 
-Nếu worker 1 đọc `[0, 1MB)` và worker 2 đọc `[1MB, 2MB)`, hai workers có thể:
+If Worker 1 reads `[0, 1MB)` and Worker 2 reads `[1MB, 2MB)`, the two workers can:
 
-- Cùng parse một record hoặc bỏ sót record.
-- Bắt đầu giữa **ký tự UTF-8** đa byte.
-- Bắt đầu giữa dấu nháy CSV hoặc record nhiều dòng.
-- Đọc thiếu record cuối range.
+- Both parse the same record, or both drop it.
+- Start mid-**UTF-8 multi-byte character**.
+- Start inside CSV quotes or a multiline record.
+- Miss the final record spanning the end boundary.
 
-### Khi nào byte-range splitting an toàn?
+### When Is Byte-Range Splitting Safe?
 
-Chỉ khi **format và parser** cho phép tìm ranh giới record, ví dụ:
+Only when **both format and parser** let you locate record boundaries cleanly—for example:
 
-1. File có các record theo **dòng vật lý** thật, không cho newline trong field.
-2. Worker tìm **ranh giới newline hợp lệ** sau start offset, và cho phép đọc vượt end để hoàn tất record cuối.
-3. Mỗi record có một **owner duy nhất**, quy tắc start-inclusive/end-exclusive rõ.
-4. UTF-8/encoding được xác định; không bắt đầu parse từ giữa code point.
-5. Object version/checksum được cố định, range length và `Content-Range` được xác minh.
-6. Replay checkpoint dựa trên record key/offset hợp lệ và không đổi.
+1. Records strictly occupy **physical lines**, with no embedded newlines inside fields.
+2. Workers seek to start offset, advance to the **next valid newline boundary**, and read past end offset just far enough to finish the final record starting inside their range.
+3. Every record has a **single owner** via crisp start-inclusive/end-exclusive rules.
+4. UTF-8/encoding is respected—never begin parsing mid-code-point.
+5. Object version/checksum is pinned, and range length / `Content-Range` are verified.
+6. Replay checkpoints rely on valid, unchanging record keys or offsets.
 
-Đối với CSV có quoted newline, cần **parser aware** xác định ranh giới logical records từ đầu hoặc có index chuẩn bị trước. Không lấy `positionOfNextNewline` làm ranh giới chắc chắn.
+For CSVs with quoted newlines, you need a **format-aware parser** scanning from the start or a pre-built boundary index. Never trust `positionOfNextNewline` as a guaranteed record boundary.
 
-### Gzip và các định dạng nén
+### Gzip and Compressed Formats
 
-Một file `.csv.gz` thông thường **không splittable theo byte-range đơn giản**: offset byte của object nén không tương ứng offset record sau giải nén. Có thể:
+Standard `.csv.gz` files are **not splittable by simple byte ranges**: compressed byte offsets do not map to decompressed record offsets. Instead:
 
-- Nén từng object nhỏ độc lập ở upstream.
-- Tạo block index/splittable codec được hỗ trợ và kiểm chứng.
-- Dùng Parquet/ORC/columnar với row groups có metadata, nếu pipeline và reader phù hợp.
-- Xử lý nguyên file nén trong một partition rồi tăng số files.
+- Compress smaller independent objects upstream.
+- Use a supported, verified block-indexed/splittable codec.
+- Use Parquet/ORC/columnar formats with row-group metadata when your pipeline and readers fit.
+- Process a whole compressed file in one partition and scale by file count.
 
-Không tự dùng Range GET giữa gzip stream và hy vọng `GZIPInputStream` có thể khởi tạo từ bất kỳ offset nào.
+Never issue Range GETs into the middle of a gzip stream expecting `GZIPInputStream` to start from an arbitrary offset.
 
-## 10. Remote partitioning hay remote chunking khi nguồn là object storage?
+## 10. Remote Partitioning vs. Remote Chunking on Object Storage
 
-Hai kiến trúc thường bị nhầm vì đều có manager và remote worker.
+The two architectures are often confused because both involve a manager and remote workers.
 
-| Tiêu chí | Remote partitioning | Remote chunking |
+| Criterion | Remote partitioning | Remote chunking |
 | --- | --- | --- |
-| Ai đọc object? | **Worker** thường đọc object/range của partition | **Manager** thường đọc input/chia chunks |
-| Request gửi qua broker | Worker step execution / partition context | Chunk items |
-| Worker quản lý | Reader + processor + writer trong worker step | Processor/writer trên chunk request |
-| Dữ liệu đi qua broker | Chủ yếu **metadata công việc**, không phải toàn bộ records | Có thể chứa lượng lớn **item payload** |
-| Phù hợp object storage lớn | Thường tự nhiên với file/object độc lập | Có thể tạo manager/network bottleneck |
-| Checkpoint | Worker `StepExecution`/`ItemStream` theo partition | Manager + request/reply/chunk state theo thiết kế |
-| Scale | Bằng partition plan, worker count và capacity | Bằng chunk flow, broker throughput và worker consumers |
+| Who reads the object? | **Workers** usually read their partition's object/range | **Manager** usually reads input and splits chunks |
+| Broker request payload | Worker `StepExecution` / partition context | Chunk items |
+| Worker owns | Reader + processor + writer in worker step | Processor/writer over chunk requests |
+| Traffic through broker | Mostly **work metadata**, not raw records | Can carry heavy **item payloads** |
+| Fit for large object storage | Usually natural for independent files/objects | Can create a manager/network bottleneck |
+| Checkpoints | Worker `StepExecution`/`ItemStream` per partition | Manager + request/reply/chunk state per design |
+| Scaling | By partition plan, worker count, and capacity | By chunk flow, broker throughput, and worker consumers |
 
-**Kết luận có điều kiện:** Khi object storage giữ nhiều file lớn và worker có thể tự truy cập chúng, remote partitioning thường giảm nhu cầu chuyển **toàn bộ item payload qua broker**. Remote chunking vẫn hữu ích nếu cần **một reader tập trung** hoặc quy trình nghiệp vụ đã được thiết kế theo chunk messages.
+**Conditional conclusion:** when object storage holds many large files and workers can access them directly, remote partitioning avoids shipping **every item payload through the broker**. Remote chunking still shines when you need **a centralized reader** or your workflow is already built around chunk messaging.
 
-Không khẳng định remote chunking là “sai” với object storage; hãy tính throughput của manager reader, kích thước message, broker quotas, serialization overhead, consumer concurrency, restart semantics và chi phí egress trước khi chọn.
+Never claim remote chunking is "wrong" for object storage; evaluate manager reader throughput, message sizes, broker quotas, serialization overhead, consumer concurrency, restart semantics, and egress costs before deciding.
 
-### Manager không nên đọc bytes chỉ để phát tên object
+### The Manager Should Not Read Bytes Just to Dispatch Object Names
 
-Một partition request thường chỉ cần:
+A partition request usually needs only:
 
 ~~~text
 jobInstanceId
@@ -562,11 +562,11 @@ manifestId
 bucket / object key / versionId / checksum
 ~~~
 
-Đây là **envelope logic**, không phải một lớp message cố định của Spring Batch Integration. Remote worker lấy metadata thực từ `StepExecution`/`ExecutionContext` theo adapter đang dùng; không tự dựng một `StepExecution` mới từ string tùy ý hoặc gọi `JobLauncher` cho mỗi object.
+This is a **logical envelope**, not a fixed Spring Batch Integration message class. Remote workers pull actual metadata from `StepExecution`/`ExecutionContext` via their adapter—never manually fabricate a new `StepExecution` from raw strings or invoke `JobLauncher` per object.
 
-## 11. Từ partitioner đến worker step
+## 11. From Partitioner to Worker Step
 
-Ở Spring Batch 5.x, một cấu hình manager local để minh họa partition mechanics có thể có dạng:
+In Spring Batch 5.x, a local manager configuration illustrating partition wiring looks like:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -594,9 +594,9 @@ Step objectManagerStep(
 }
 ~~~
 
-Đây là **local partitioning sample** để minh họa `Partitioner` và `gridSize`, **không phải cấu hình remote**. Khi chuyển sang remote partitioning, manager/worker cần Spring Batch Integration, message channels, request/reply transports và `PartitionHandler` tương ứng theo phiên bản. Worker phải có bean worker step và shared JobRepository phù hợp.
+This is a **local partitioning sample** illustrating `Partitioner` and `gridSize`, **not a remote configuration**. Moving to remote partitioning requires Spring Batch Integration, message channels, request/reply transports, and a version-appropriate remote `PartitionHandler`. Workers must also define the worker step bean and connect to the shared `JobRepository`.
 
-### Worker step có reader theo StepScope
+### Worker Step with a `@StepScope` Reader
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -625,27 +625,27 @@ Step objectWorkerStep(
 }
 ~~~
 
-`OrderInput`, `OutputOrder`, `ordersReader`, processor và writer do ứng dụng định nghĩa. Khi nhiều worker JVM chạy đồng thời:
+`OrderInput`, `OutputOrder`, `ordersReader`, processor, and writer are application-defined. When multiple worker JVMs execute concurrently:
 
-- Mỗi worker `StepExecution` nhận **ExecutionContext riêng**.
-- `@StepScope` hỗ trợ late binding context và target state theo step execution.
-- Không dùng singleton `currentObjectKey` mutable để nhiều workers thay đổi.
-- Nếu còn **multi-threaded chunks trong một worker StepExecution**, `@StepScope` **không tự bảo đảm** reader stateful thread-safe.
-- Worker step không tự giữ `JobExecution` mới cho từng object; manager điều phối executions theo cơ chế partitioning.
+- Each worker `StepExecution` receives its own **isolated `ExecutionContext`**.
+- `@StepScope` enables late binding and per-step-execution state isolation.
+- Never use a mutable singleton `currentObjectKey` mutated across workers.
+- If **multi-threaded chunks run inside one worker `StepExecution`**, `@StepScope` **does not automatically make** a stateful reader thread-safe.
+- Worker steps do not launch a new `JobExecution` per object; the manager coordinates executions under partitioning.
 
-## 12. Output object storage: không coi PUT là commit của toàn job
+## 12. Object Storage Outputs: Never Treat PUT as a Job-Wide Commit
 
-Giả sử workers cần tạo 8 file kết quả rồi publish bộ dữ liệu. Một lỗi phổ biến là tất cả workers append vào `output.csv` hoặc mỗi worker overwrite cùng object key:
+Suppose workers must produce 8 output files and publish the dataset. A common bug is all workers writing to or overwriting the exact same object key:
 
 ~~~text
 Worker A -> PUT reports/orders.csv
 Worker B -> PUT reports/orders.csv
 
-Kết quả có thể là version cuối ghi đè kết quả trước;
-không phải thao tác append transaction chung.
+Result may be the last version overwriting the prior result;
+this is not a shared transactional append operation.
 ~~~
 
-### Thiết kế output theo partition
+### Per-Partition Output Layout
 
 ~~~text
 staging/
@@ -659,17 +659,17 @@ published/
   orders/2026-11-25/manifest.json
 ~~~
 
-**Attempt key** giúp các workers không ghi đè nhau. Nó **khác business operation key**: hai attempts có thể tạo hai staging objects khác nhau cho **cùng dữ liệu logic**, nhưng chỉ một kết quả **được công nhận/publish** sau khi đối soát.
+**Attempt keys** prevent workers from overwriting each other. They **differ from business operation keys**: two attempts can produce two staging objects for **the exact same logical data**, yet only one output is **accepted/published** after reconciliation.
 
-### Quy trình output an toàn
+### Safe Output Workflow
 
-1. Mỗi worker ghi vào file/object **riêng** cho partition/attempt, không đụng object của worker khác.
-2. Đóng writer, hoàn tất upload/multipart upload; kiểm tra size/checksum/record count.
-3. Lưu **partition output descriptor** gồm partition name, input manifest ID, output key/version, checksum, status và execution/attempt.
-4. Đối soát mọi logical partitions: đúng đầu vào, đúng counts, không duplicate business operation; giải quyết những worker `FAILED/UNKNOWN`.
-5. Chọn đúng một output descriptor **được chấp nhận** cho mỗi logical partition theo policy.
-6. Publish **một manifest/pointer** chỉ đến các objects đã được xác thực, kèm schema/sourceVersion.
-7. Downstream đọc theo **published manifest**, không quét mọi objects trong staging prefix.
+1. Each worker writes to its **own** partition/attempt object, never touching another worker's object.
+2. Close the writer, complete the upload/multipart upload, and verify size, checksum, and record count.
+3. Record a **partition output descriptor** holding partition name, input manifest ID, output key/version, checksum, status, and execution/attempt.
+4. Reconcile all logical partitions: matching inputs, accurate counts, zero duplicate business operations; resolve any `FAILED`/`UNKNOWN` workers.
+5. Select exactly one **accepted** output descriptor per logical partition according to policy.
+6. Publish **one manifest/pointer** referencing only verified objects along with schema/`sourceVersion`.
+7. Downstream reads via the **published manifest**, never by scanning everything under the staging prefix.
 
 ~~~mermaid
 flowchart TB
@@ -680,59 +680,59 @@ flowchart TB
     O2 --> R
     O3 --> R
     R --> G{"Input/object/outcome checks pass?"}
-    G -- "Không" --> H["Fail publish; investigate"]
-    G -- "Có" --> M["Publish immutable manifest"]
+    G -- "No" --> H["Fail publish; investigate"]
+    G -- "Yes" --> M["Publish immutable manifest"]
     M --> D["Downstream readers"]
 ~~~
 
-### Không có atomic rename đa object
+### No Multi-Object Atomic Rename
 
-Một số filesystem cho atomic rename trong cùng volume, nhưng object storage thường **không** có thao tác rename atomic của **cả một tập objects**. `copy + delete` không thay thế transaction publish.
+Some filesystems support atomic renames within one volume, whereas object storage generally **lacks** atomic renaming of **an entire set of objects**. `copy + delete` is not a transactional publish.
 
-Một manifest/pointer duy nhất được cập nhật theo **conditional write/optimistic version check** có thể là ranh giới công bố logic, tùy provider/contract. Nếu dùng database làm publish registry, có thể update một row `PUBLISHED` atomically để trỏ tới immutable output manifest; những bytes của outputs vẫn nằm ngoài transaction DB và phải được xác minh trước.
+A single manifest/pointer updated via **conditional write / optimistic version check** can serve as the logical publication boundary depending on provider guarantees. When using a database as the publish registry, you can atomically transition a `PUBLISHED` row pointing to an immutable output manifest—keeping in mind that the output bytes themselves live outside the DB transaction and must be verified beforehand.
 
-### Multipart upload, version và checksum
+### Multipart Uploads, Versions, and Checksums
 
-- Object multipart upload cần **complete** thành công trước khi downstream đọc như một artifact hoàn chỉnh.
-- Multipart ETag **không được coi mặc định là MD5 nội dung**.
-- Nếu PUT/complete thành công nhưng worker mất response, hãy **HEAD/GET và xác minh metadata/version/checksum** trước khi upload lại.
-- Cleanup các multipart uploads bị bỏ dở qua policy/điều phối thích hợp.
-- Với một publish key có thể bị race giữa hai managers, dùng **conditional create/update** khi dịch vụ hỗ trợ (ví dụ preconditions `If-None-Match`/version-generation match), không “last writer wins”.
-- Các precondition và atomicity cụ thể phải được xác minh theo API và provider/version.
+- Multipart uploads must **complete** cleanly before downstream reads them as finished artifacts.
+- **Never assume** a multipart ETag equals a content MD5.
+- If PUT/complete succeeds yet the worker loses the response, run **HEAD/GET and verify metadata/version/checksum** before re-uploading.
+- Clean up aborted multipart uploads via lifecycle policies/orchestration.
+- On a publish key where two managers could race, use **conditional create/update** where supported (such as `If-None-Match` or version/generation-match preconditions) rather than "last writer wins."
+- Exact preconditions and atomicity guarantees must be verified against your provider API and version.
 
-## 13. Writer và external side effects: cần idempotency riêng
+## 13. Writers and External Side Effects Need Separate Idempotency
 
-Object storage PUT là **external side effect** đối với transaction chunk của Spring Batch. Một writer upload file xong rồi `JobRepository` chưa lưu checkpoint có thể dẫn tới retry và upload lại.
+An object storage PUT is an **external side effect** relative to a Spring Batch chunk transaction. If a writer uploads a file and `JobRepository` fails to persist the checkpoint afterward, retries will re-upload.
 
 ~~~text
 Worker:
-  upload object O thành công
-  broker/repository reply bị mất
-  StepExecution bị retry/restart
-  upload lại cùng work unit
+  uploads object O successfully
+  broker/repository reply is lost
+  StepExecution is retried/restarted
+  re-uploads the same work unit
 ~~~
 
-Nếu object key gắn với attempt, có thể tồn tại nhiều **staging objects** — điều này **không tự là dữ liệu xuất bản trùng** khi publish manifest chọn đúng kết quả. Nếu key là output cuối cùng và overwrite không kiểm soát, kết quả có thể bị thay đổi âm thầm.
+When object keys include the attempt, multiple **staging objects** may exist—which **does not create duplicate published data** as long as manifest publication picks a single valid winner. When keys point directly to final outputs and overwrite unchecked, data can be silently corrupted.
 
-### Ba mức identity cần giữ
+### Three Identity Levels to Maintain
 
-| Identity | Ví dụ | Công dụng |
+| Identity | Example | Purpose |
 | --- | --- | --- |
-| `JobInstance` + `manifestId` | `ordersImport/2026-11-25/v1` | Một logical input run |
-| `partitionKey` | `object-0007` | Một work unit logic, ổn định xuyên restart |
-| **Business operation key** | `(tenantId, operationId)` | Một nghiệp vụ chỉ áp dụng tác dụng hợp lệ một lần |
+| `JobInstance` + `manifestId` | `ordersImport/2026-11-25/v1` | One logical input run |
+| `partitionKey` | `object-0007` | One logical work unit, stable across restarts |
+| **Business operation key** | `(tenantId, operationId)` | Ensures a business operation applies valid effects once |
 
-`StepExecutionId` và attempt ID hữu ích cho audit/staging nhưng có thể đổi sau restart. **Không** dùng nó làm business operation identity nếu retry cùng giao dịch có thể tạo side effect kép.
+`StepExecutionId` and attempt IDs help auditing and staging, yet change on restart. **Never** use them as business operation identities if retrying the same transaction could duplicate side effects.
 
-### Nếu worker ghi database
+### When Workers Write to a Database
 
-Sử dụng unique constraint theo business operation key và transaction. Khi replay cùng key:
+Enforce unique constraints on business operation keys within transactions. When replaying the same key:
 
-- Payload/semantics giống nhau → idempotent no-op hoặc trả kết quả đã có.
-- Payload khác nhau → conflict, quarantine/reconciliation.
-- Operation chưa commit → retry an toàn trong transaction mới.
+- Identical payload/semantics → idempotent no-op or return existing result.
+- Conflicting payload → conflict; route to quarantine/reconciliation.
+- Uncommitted operation → safely retry in a new transaction.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE order_result (
@@ -746,11 +746,11 @@ CREATE TABLE order_result (
 );
 ~~~
 
-Unique constraint chỉ bảo vệ **business database này**. Nếu writer còn gửi HTTP, Kafka hoặc email ngoài transaction, cần idempotency phía nhận hoặc transactional outbox/durable operation intent và reconciliation.
+A unique constraint protects only **this business database**. If the writer also emits HTTP requests, Kafka events, or emails outside the transaction, enforce downstream idempotency or use a transactional outbox / durable operation intent plus reconciliation.
 
-## 14. Checkpoint và restart khi worker chuyển pod
+## 14. Checkpoints and Restarts When Workers Move Pods
 
-`FlatFileItemReader` là `ItemStream` có khả năng ghi trạng thái đọc vào `ExecutionContext` theo lifecycle của Spring Batch khi được cấu hình phù hợp. Sau chunk commit, metadata checkpoint giúp restart tại vị trí gần đúng đã xác nhận.
+`FlatFileItemReader` implements `ItemStream` and writes read state into `ExecutionContext` per the Spring Batch lifecycle when configured properly. After chunk commits, checkpoint metadata enables restarting near the last confirmed position.
 
 ~~~text
 partitionName = object-0007
@@ -759,72 +759,72 @@ versionId     = immutable-version-123
 
 JobExecution #501 / StepExecution #701:
   chunk 1..10 COMMIT
-  chunk 11 crash trước commit
+  chunk 11 crash before commit
 
 JobExecution #502 / StepExecution #743 (restart):
-  tải lại đúng object version
-  mở reader theo saved ExecutionContext
-  tiếp tục/replay phần chưa được commit
+  re-downloads exact object version
+  opens reader from saved ExecutionContext
+  resumes/replays uncommitted work
 ~~~
 
-### Những điều phải bất biến
+### What Must Remain Immutable
 
-1. `manifestId` không đổi cho cùng JobInstance/restart.
-2. `partitionName` ánh xạ đến **cùng object/range/format**.
-3. Reader có `name`/checkpoint key ổn định, không dùng tên dựa trên pod random UUID.
-4. Source bytes và parse schema không đổi.
-5. Writer có idempotency cho những item có thể bị replay.
-6. Business output và metadata commit boundaries được hiểu rõ.
+1. `manifestId` stays identical for the same `JobInstance`/restart.
+2. `partitionName` maps to **the exact same object/range/format**.
+3. Reader `name`/checkpoint key is stable—never derived from random pod UUIDs.
+4. Source bytes and parsing schema remain unchanged.
+5. Writers are idempotent for any replayed items.
+6. Business output and metadata commit boundaries are explicitly understood.
 
-### Đừng lưu local path làm checkpoint lâu dài
+### Never Persist Local Paths as Long-Lived Checkpoints
 
 ~~~text
-JobExecution #501 ở pod A: /tmp/batch-object-123/input.csv
-JobExecution #502 ở pod B: không có file đó
+JobExecution #501 on pod A: /tmp/batch-object-123/input.csv
+JobExecution #502 on pod B: file does not exist
 ~~~
 
-Checkpoint cần gắn với **source identity + vị trí logic**; worker pod mới tải lại object và phục hồi reader. Nếu lưu path để debug, coi nó là thông tin tạm **không thể dùng làm nguồn dữ liệu khôi phục**.
+Checkpoints must bind to **source identity + logical position**; a new worker pod re-downloads the object and restores reader state. If you log local paths for debugging, treat them as ephemeral info **never used for recovery**.
 
-### Nếu object bị xóa hoặc version không còn đọc được
+### If the Object Was Deleted or the Version Is Unreadable
 
-**Fail rõ ràng**, không lặng lẽ đọc “latest version” cùng key. Có thể:
+**Fail explicitly**—never silently fall back to reading the "latest version" at that key. Options:
 
-- Khôi phục object version từ retention/backup theo policy.
-- Reconstruct **đúng bytes** và kiểm tra checksum, nếu quy trình cho phép.
-- Hủy/khóa phiên xử lý rồi tạo **snapshot/version mới và JobInstance mới có chủ đích**.
+- Restore the exact object version from retention/backups per policy.
+- Reconstruct **identical bytes** and verify checksums if allowed by procedure.
+- Cancel/lock the failed run, then intentionally create a **new snapshot/version and a new `JobInstance`**.
 
-Không đổi object key hoặc checksum trong `ExecutionContext` của một partition đã có checkpoint chỉ để làm job chạy tiếp.
+Never edit object keys or checksums inside an already-checkpointed partition's `ExecutionContext` just to force the job forward.
 
-## 15. Lỗi mạng và kết quả chưa rõ: không phải bad record
+## 15. Network Errors and Ambiguous Outcomes Are Not Bad Records
 
-Object storage qua network có nhiều lỗi hơn truy cập file local:
+Object storage over a network hits more transient errors than local disk:
 
-| Lỗi/tín hiệu | Nhóm | Hành động ưu tiên |
+| Error/signal | Category | Priority action |
 | --- | --- | --- |
-| HTTP 429 / 503 / throttling | Transient nếu provider công bố có thể retry | Backoff + jitter + bounded retries |
-| Connect timeout khi tải object | Transient có điều kiện | Retry GET cùng version; kiểm tra deadline |
-| GET bị cắt giữa stream | Transient | Tải lại/reposition từ checkpoint/range đã xác minh |
-| 403 AccessDenied | Thường cấu hình/quyền | Fail fast, kiểm tra identity/IAM; không skip |
-| Object/version missing (404 hoặc code tương ứng) | Input contract bị phá vỡ hoặc object chưa sẵn sàng | Kiểm tra manifest/publish; fail, không tự dùng latest |
-| Checksum mismatch | Dữ liệu không khớp manifest | **Fail/quarantine artifact**, không xử lý bytes khác |
-| Range 416 | Offset/range không hợp lệ | Kiểm tra plan/version/parser; không tự skip item |
-| PUT timeout sau khi gửi | Kết quả upload **không rõ** | HEAD/GET/check checksum, reconcile trước khi PUT lại |
-| DB checkpoint commit failure | Metadata không chắc chắn | Đối chiếu business output/JobRepository trước restart |
-| Worker mất reply với manager | Worker có thể đã commit | Dedupe/reconciliation, không tạo JobInstance mới mù |
+| HTTP 429 / 503 / throttling | Transient if provider documents retryability | Backoff + jitter + bounded retries |
+| Connect timeout downloading object | Conditionally transient | Retry GET on same version; respect deadlines |
+| GET dropped mid-stream | Transient | Re-download/reposition from verified checkpoint/range |
+| 403 `AccessDenied` | Usually config/permissions | Fail fast, check identity/IAM; never skip |
+| Missing object/version (404 or equivalent) | Broken input contract or unready object | Check manifest/publish; fail, never fall back to latest |
+| Checksum mismatch | Data violates manifest | **Fail/quarantine artifact**; never process altered bytes |
+| Range 416 | Invalid offset/range | Inspect plan/version/parser; never skip items |
+| PUT timeout after sending | **Ambiguous** upload outcome | HEAD/GET/verify checksum and reconcile before re-PUTting |
+| DB checkpoint commit failure | Uncertain metadata | Reconcile business outputs/`JobRepository` before restarting |
+| Worker reply lost to manager | Worker may have committed | Deduplicate/reconcile; never blindly spawn a new `JobInstance` |
 
-**Không dùng `skip(Exception.class)` để bỏ qua mọi file không đọc được.** Lỗi thiếu quyền hoặc mất mạng không chứng minh tất cả records trong object đều sai. Với lỗi mạng diện rộng, retry vô hạn trên 64 workers có thể gây request storm; cần circuit breaker/backpressure.
+**Never use `skip(Exception.class)` to skip an unreadable file.** Permission errors or network outages do not prove every record in the object is invalid. Under widespread network faults, unbounded retries across 64 workers cause request storms; enforce circuit breakers and backpressure.
 
-### Retry policy theo loại thao tác
+### Retry Policy by Operation Type
 
-- **GET đúng immutable version**: thường có thể retry với cùng key/version sau lỗi transient, nhưng phải giới hạn attempts và kiểm tra checksum/bytes.
-- **PUT vào staging key độc lập**: cần xử lý unknown outcome, conditional write hoặc verify object trước khi retry.
-- **Publish manifest cuối**: cần atomic conditional update/compare-and-swap theo provider hoặc registry, không last-writer-wins.
-- **Commit SQL business**: retry transaction chỉ khi idempotency/atomic write phù hợp.
-- **External API**: retry cùng idempotency key và query status khi timeout.
+- **GET on immutable version**: safe to retry with the exact same key/version on transient failures, with bounded attempts and checksum/byte checks.
+- **PUT to isolated staging key**: handle unknown outcomes via conditional writes or verifying object state before retrying.
+- **Final manifest publish**: use atomic conditional updates / compare-and-swap via provider or registry—never last-writer-wins.
+- **SQL business commits**: retry transactions only with proper idempotency/atomic writes.
+- **External APIs**: retry with the same idempotency key and query status on timeouts.
 
-## 16. Cửa sổ lỗi giữa object storage và JobRepository
+## 16. Failure Windows Between Object Storage and `JobRepository`
 
-Object storage không tự tham gia transaction JDBC của Spring Batch. Vì vậy:
+Object storage does not participate in Spring Batch JDBC transactions. Consequently:
 
 ~~~mermaid
 sequenceDiagram
@@ -836,84 +836,84 @@ sequenceDiagram
     S-->>W: PUT completed
     W->>R: Store checkpoint/StepExecution status
     W--xM: Reply lost / worker crash
-    Note over M: Chưa biết chắc trạng thái worker
+    Note over M: Worker status uncertain
     M->>R: Reconcile StepExecution
     M->>S: Verify object version/checksum
-    M->>M: Quyết định tiếp tục / retry / publish
+    M->>M: Decide continue / retry / publish
 ~~~
 
-Một số tình huống:
+Common failure cases:
 
-| Điểm crash | Storage | Repository | Khôi phục |
+| Crash point | Storage | Repository | Recovery |
 | --- | --- | --- | --- |
-| Trước upload | Chưa có object | Chưa xác nhận bước | Retry work unit |
-| Trong upload trước complete | Có thể có multipart upload chưa hoàn tất | Chưa hoàn tất | Cleanup/abort khi phù hợp; retry |
-| Sau upload commit, trước repository update | Object đã tồn tại | Có thể checkpoint cũ | Replay idempotent, verify và chọn output đúng |
-| Repository đánh dấu completed sai trước external write | Không có output thật | Trông như hoàn thành | **Incident**; cần kiểm tra output trước publish |
-| Manager mất reply, worker đã hoàn tất | Output có thể đã có | Worker metadata có thể completed | Reconcile, không tạo upload/operation trùng mù |
-| Publish marker đã ghi, operator nhận timeout | Downstream có thể đã thấy manifest | Manager chưa biết | Query/verify marker và contract; không tạo bản publish mới vô điều kiện |
+| Before upload | No object | Step unconfirmed | Retry work unit |
+| Mid-upload before complete | Possible incomplete multipart upload | Incomplete | Clean up/abort as appropriate; retry |
+| After upload commit, before repository update | Object already exists | Possible stale checkpoint | Idempotent replay; verify and select right output |
+| Repository wrongly marks completed before external write | No real output | Looks complete | **Incident**; inspect outputs before publishing |
+| Manager loses reply after worker completes | Output may exist | Worker metadata may say `COMPLETED` | Reconcile; do not blindly duplicate uploads/operations |
+| Publish marker written, operator gets timeout | Downstream may already see manifest | Manager unaware | Query/verify marker and contract; do not mint a second publish |
 
-**Không có transaction hai pha tự động** giữa object storage và repository chỉ vì code nằm trong một `ItemWriter` hoặc `@Transactional`. Hãy thiết kế **idempotent stage + verify + publish**, và một nguồn sự thật về **kết quả cuối**.
+**There is no automatic two-phase commit** between object storage and `JobRepository` merely because code sits inside an `ItemWriter` or `@Transactional` method. Design **idempotent staging + verification + publishing**, anchored to a single source of truth for **final outcomes**.
 
-## 17. Bảo mật, quyền truy cập và secret management
+## 17. Security, Access Control, and Secret Management
 
-Remote workers cần xác thực tới object storage. Dùng credentials tĩnh hardcode trong `ExecutionContext` hoặc log là rủi ro lớn khi mở rộng sang nhiều pods.
+Remote workers need credentials for object storage. Hardcoding static credentials or leaking them into `ExecutionContext` or logs creates severe risk when scaling out to many pods.
 
-### Nguyên tắc
+### Principles
 
-1. **Workload identity** theo nền tảng: IAM role cho workload, service account, managed identity hoặc cơ chế tương đương.
-2. Worker chỉ có quyền **read** input bucket/prefix cần thiết; quyền **write** output prefix riêng nếu nghiệp vụ yêu cầu.
-3. Manager có thể chỉ cần đọc manifest và gửi partition requests; không nhất thiết cần quyền GET mọi objects.
-4. Áp dụng least privilege theo namespace/tenant/environment.
-5. Dùng TLS, encryption at rest và khóa quản lý thích hợp (KMS/CMEK nếu quy định).
-6. Không đưa access key/secret/session token/presigned URL nhạy cảm vào `ExecutionContext` hoặc logs.
-7. Kiểm soát egress/network path, private endpoints, firewall và DNS theo cloud environment.
-8. Audit quyền truy cập, hết hạn credential, rotation và điều kiện truy cập versions.
+1. **Platform workload identity**: IAM roles for workloads, service accounts, managed identities, or equivalent.
+2. Workers receive **read-only** access to required input buckets/prefixes, and **write** access only to isolated output prefixes when needed.
+3. Managers may need only manifest reads and partition dispatch permissions—not necessarily `GET` on every data object.
+4. Apply least privilege per namespace, tenant, and environment.
+5. Enforce TLS, encryption at rest, and managed keys (KMS/CMEK where regulated).
+6. Never put access keys, secrets, session tokens, or sensitive presigned URLs into `ExecutionContext` or logs.
+7. Control network egress, private endpoints, firewalls, and DNS per cloud environment.
+8. Audit access, credential expiry, key rotation, and version-access conditions.
 
-### Presigned URL có phù hợp làm input identity?
+### Are Presigned URLs Suitable as Input Identities?
 
-Presigned URL có thể hết hạn khi job còn chạy hoặc khi worker restart. Nó là **phương thức truy cập tạm thời**, không phải identity ổn định của object. Nếu dùng presigned URL, phải thiết kế cấp lại URL cho **cùng bucket/key/version** qua một dịch vụ được ủy quyền; không lưu URL hết hạn làm nguồn checkpoint lâu dài.
+Presigned URLs can expire mid-job or before a restart. They are **temporary access mechanisms**, not stable object identities. If you use presigned URLs, mint fresh URLs on demand for **the exact same bucket/key/version** through an authorized service—never store expiring URLs as durable checkpoint state.
 
-### Không lộ dữ liệu trong log
+### Never Leak Data in Logs
 
-Object key có thể chứa tenant/customer ID hoặc thông tin nhạy cảm. Log `partitionName`, `manifestId`, mã lỗi và sanitized key/hash; chỉ lưu thông tin chi tiết hơn vào audit store có quyền truy cập phù hợp. Không log raw CSV rows, thông tin thanh toán hoặc nội dung object khi retry.
+Object keys can embed tenant/customer IDs or sensitive attributes. Log `partitionName`, `manifestId`, error codes, and sanitized keys/hashes; reserve richer detail for properly restricted audit stores. Never log raw CSV lines, payment payloads, or object contents during retries.
 
-## 18. Tối ưu throughput và chi phí
+## 18. Optimizing Throughput and Cost
 
-Object storage thường scale được nhiều requests nhưng **bandwidth, latency, request quotas, network path và worker capacity** vẫn hữu hạn.
+Object storage scales request concurrency well, yet **bandwidth, latency, request quotas, network paths, and worker resources** remain finite.
 
-### Tính sơ bộ năng lực
+### Rough Capacity Estimation
 
-Ví dụ 800 objects, mỗi object trung bình 1,5 GB:
+Example with 800 objects averaging 1.5 GB each:
 
 ~~~text
-Tổng input bytes ≈ 1.200 GB (đơn vị thập phân minh họa)
+Total input bytes ≈ 1,200 GB (illustrative decimal units)
 
-32 workers, mỗi worker download ổn định 25 MB/s:
-  tổng lý thuyết ≈ 800 MB/s
+32 workers, each downloading steadily at 25 MB/s:
+  theoretical aggregate ≈ 800 MB/s
 
-Thời gian truyền lý thuyết:
-  1.200.000 MB / 800 MB/s ≈ 1.500 s
-  ≈ 25 phút
+Theoretical transfer time:
+  1,200,000 MB / 800 MB/s ≈ 1,500 s
+  ≈ 25 minutes
 ~~~
 
-Đây **không** phải thời gian job thực tế. Nó bỏ qua CSV parsing, CPU, bandwidth chia sẻ, contention, kiểm tra checksum, disk writes, request setup, retry, DB writes, kích cỡ object lệch và throttling. Nếu 32 workers cạnh tranh một network gateway hoặc một database, tổng throughput thực có thể thấp hơn nhiều.
+This is **not** real job runtime. It omits CSV parsing, CPU, shared bandwidth, contention, checksum verification, disk writes, request setup, retries, DB writes, object size skew, and throttling. If 32 workers contend on one NAT gateway or one database, actual throughput drops dramatically.
 
-### Những bottleneck thường gặp
+### Common Bottlenecks
 
-| Bottleneck | Dấu hiệu | Cách xử lý |
+| Bottleneck | Symptoms | Remediation |
 | --- | --- | --- |
-| Bandwidth/network egress | Worker CPU thấp, download latency cao | Đặt worker gần bucket/region, tăng capacity phù hợp, đo throughput |
-| Quá nhiều objects nhỏ | Request overhead, nhiều StepExecutions | Group objects, batch manifests, giảm metadata overhead |
-| Object rất lớn không cân bằng | Một worker chạy lâu hơn các worker khác | Chia upstream objects, format-aware ranges |
-| Pod ephemeral disk thiếu | `No space left on device` | Giới hạn staging, cleanup, streaming, tăng disk khi hợp lý |
-| CPU parse/giải nén | CPU cao, network chưa bão hòa | Tối ưu parser, compression/format, thêm worker có kiểm soát |
-| Database writer nghẽn | Pool wait/lock waits/rollback tăng | Batch writes, indices, partitioning theo key, rate limit |
-| Object storage throttling | HTTP 429/503, retries tăng | Bounded exponential backoff + jitter, giảm concurrency |
-| JobRepository nóng | StepExecution updates chậm | Giảm quá nhiều tiny partitions, tuning pool/metadata |
-| Broker request/reply chậm | Remote lag, worker idle | Đo middleware capacity/correlation, tránh gửi payload quá lớn |
+| Bandwidth / network egress | Low worker CPU, high download latency | Co-locate workers in bucket's region, scale network capacity, measure throughput |
+| Too many tiny objects | Request overhead, `StepExecution` bloat | Group objects, batch manifests, trim metadata overhead |
+| Skewed giant objects | One worker runs far longer than others | Pre-shard objects upstream, or use format-aware ranges |
+| Pod ephemeral disk exhaustion | `No space left on device` | Bound staging, clean up promptly, stream, or size disks appropriately |
+| CPU parsing / decompression | High CPU while network has headroom | Optimize parser, compression/format, add controlled workers |
+| Database writer saturation | Rising pool waits, lock waits, rollbacks | Batch writes, tune indexes, key-partition writes, rate-limit |
+| Object storage throttling | Rising HTTP 429/503 and retries | Bounded exponential backoff + jitter, lower concurrency |
+| Hot `JobRepository` | Slow `StepExecution` updates | Eliminate tiny partitions, tune pools and metadata |
+| Slow broker request/reply | Remote lag, idle workers | Measure middleware capacity/correlation; keep payloads slim |
 
-### Đừng đặt mọi concurrency knobs ở mức tối đa
+### Do Not Crank Every Concurrency Knob to Maximum
 
 ~~~text
 active manager JobExecutions
@@ -922,23 +922,23 @@ active manager JobExecutions
     × concurrent GET/PUT per worker
 ~~~
 
-Đây là **nguồn khuếch đại tải**, không phải công thức đếm chính xác số connections. Cần đặt giới hạn ở launcher, partition handler, worker consumer, HTTP SDK connection pool và DB connection pool theo benchmark.
+This is a **load amplification factor**, not an exact connection counter. Cap concurrency at the launcher, partition handler, worker consumers, HTTP SDK connection pools, and DB connection pools based on benchmarks.
 
-### Đặt worker cùng vùng dữ liệu
+### Co-Locate Workers with Data
 
-Khi dữ liệu nằm ở region khác worker, latency và egress cost có thể tăng; việc truyền hàng TB qua region/cloud khác thường ảnh hưởng cả chi phí lẫn deadline. Xem xét:
+Cross-region data transfers raise latency and egress charges; moving terabytes across regions or clouds hurts both budgets and SLAs. Consider:
 
-- Đặt worker cùng region/network locality với storage.
-- Sử dụng private endpoints/peering khi hợp lý.
-- Tiền xử lý/chia shard ngay tại nơi dữ liệu được tạo.
-- Compression nếu CPU giải nén và băng thông thực sự có lợi.
-- Tối ưu số lần tải cùng object khi retry bằng cache/staging có kiểm chứng checksum và lifecycle.
+- Running workers in the same region/network locality as storage.
+- Using private endpoints/VPC peering where appropriate.
+- Pre-processing/sharding where data is generated.
+- Compression when CPU decompression cost pays off in bandwidth savings.
+- Avoiding repeated downloads on retries using checksum- and lifecycle-verified staging/caching.
 
-Không cache “latest object” theo key mà bỏ qua version/checksum; cache có thể biến thành nguồn đọc dữ liệu cũ/sai.
+Never cache the "latest object" by key alone while ignoring version/checksum; stale caches silently serve corrupt or outdated data.
 
-## 19. Observability: nhìn được từng object và partition
+## 19. Observability: Tracking Individual Objects and Partitions
 
-Log nên nối được:
+Logs should correlate:
 
 ~~~text
 jobName
@@ -953,7 +953,7 @@ objectDownloadBytes / time / retryCount
 outputObjectKey / checksum / publishStatus
 ~~~
 
-### Ví dụ structured log
+### Example Structured Log
 
 ~~~json
 {
@@ -969,42 +969,42 @@ outputObjectKey / checksum / publishStatus
 }
 ~~~
 
-Đây là **log contract minh họa**. MDC/structured logging chỉ tự có những fields ứng dụng hoặc instrumentation đã cung cấp. Remote worker phải tái tạo `partitionName` từ `StepExecutionContext`; `ThreadLocal/MDC` của manager không tự đi qua broker.
+This is an **illustrative log contract**. MDC/structured logging includes only fields populated by your application or instrumentation. Remote workers must reconstruct `partitionName` from `StepExecutionContext`; manager `ThreadLocal`/MDC state does not cross brokers automatically.
 
-### Metric nào quan trọng?
+### Key Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `object_get_requests_total`, retries | Đo tần suất network operations |
-| `object_download_bytes_total` | Throughput thực |
-| `object_download_duration_seconds` | Phát hiện stragglers/latency |
-| `object_checksum_mismatch_total` | Integrity incidents |
-| `staging_disk_bytes` | Ngăn disk exhaustion |
-| `active_partition_workers` | Concurrency thực |
-| `partition_duration_seconds` | Data skew và bottleneck |
-| `chunk_rollback_total` | Lỗi transaction/retry |
-| `output_publish_conflict_total` | Hai attempts/managers cùng publish |
-| `staged_objects_pending_cleanup` | Chi phí/rác sau crash |
-| `reconciliation_mismatch_total` | Tính đúng của dữ liệu cuối |
+| `object_get_requests_total`, retries | Track network request rate |
+| `object_download_bytes_total` | Actual read throughput |
+| `object_download_duration_seconds` | Spot stragglers and latency spikes |
+| `object_checksum_mismatch_total` | Catch integrity incidents |
+| `staging_disk_bytes` | Prevent disk exhaustion |
+| `active_partition_workers` | Actual live concurrency |
+| `partition_duration_seconds` | Surface data skew and bottlenecks |
+| `chunk_rollback_total` | Track transaction failures/retries |
+| `output_publish_conflict_total` | Detect competing attempts/managers publishing |
+| `staged_objects_pending_cleanup` | Track orphaned crash artifacts/costs |
+| `reconciliation_mismatch_total` | Guard final data correctness |
 
-Đừng gắn mọi full object key, `StepExecutionId` hay source row ID làm label time series dài hạn: cardinality có thể rất lớn. Dùng structured logs/audit để tra cứu từng object; metrics aggregate theo job, storage region, status, size bucket và error class.
+Never attach every full object key, `StepExecutionId`, or source row ID as a long-lived time-series metric label: cardinality will explode. Use structured logs/audits for per-object lookups, and aggregate metrics by job, storage region, status, size bucket, and error class.
 
-## 20. Kiểm thử object storage và remote worker
+## 20. Testing Object Storage and Remote Workers
 
-Unit test riêng parser không đủ. Cần xác minh **versioning, SDK, transaction, restart và remote deployment**.
+Unit-testing parsers alone is insufficient. Verify **versioning, SDK wiring, transactions, restarts, and remote deployment**.
 
-### 20.1. Test manifest và partitioner
+### 20.1. Testing the Manifest and Partitioner
 
-Kiểm tra:
+Verify:
 
-1. Hai objects có partition keys khác nhau tạo hai contexts đúng.
-2. Partition key trùng làm fail rõ, không ghi đè silent.
-3. Manifest cố định tạo **cùng map** qua hai lần gọi/restart.
-4. Bucket/key/version/checksum và sourceVersion được bind đúng.
-5. Manifest thay đổi trong lúc job chạy bị từ chối thay vì “cập nhật” context cũ.
-6. Số objects quá lớn có grouping/limits đã benchmark, không tạo StepExecutions vô hạn.
+1. Two objects with distinct partition keys produce two accurate contexts.
+2. Duplicate partition keys fail loudly rather than overwriting silently.
+3. A fixed manifest yields **the exact same map** across repeated calls/restarts.
+4. Bucket/key/version/checksum and `sourceVersion` bind accurately.
+5. Manifest mutation mid-job is rejected rather than updating stale contexts.
+6. Large object counts enforce tested grouping/limits rather than spawning unbounded `StepExecution`s.
 
-Test minh họa:
+Illustrative test:
 
 ~~~java
 @Test
@@ -1031,156 +1031,156 @@ void partitionerTruyenDungObjectVersion() {
 }
 ~~~
 
-Test cần JUnit 5, imports `List/Map/ExecutionContext`; checksum trong ví dụ không phải SHA-256 hợp lệ nên **chỉ test truyền metadata**, không gọi downloader xác thực checksum.
+This test needs JUnit 5 and `List`/`Map`/`ExecutionContext` imports; the sample checksum is not a valid SHA-256 hex string, so it **tests only metadata propagation**, not checksum verification by the downloader.
 
-### 20.2. Integration test với object store tương thích
+### 20.2. Integration Testing Against Compatible Object Storage
 
-Có thể dùng **LocalStack/MinIO** hoặc test bucket riêng để kiểm tra SDK wiring. Nhưng emulator **không nhất thiết mô phỏng chính xác** versioning, IAM, conditional writes, consistency và throttling của cloud production.
+Use **LocalStack/MinIO** or a dedicated test bucket to validate SDK wiring. Keep in mind emulators **do not always replicate** production cloud versioning, IAM, conditional writes, consistency, and throttling accurately.
 
-Một test có ích:
+A valuable test flow:
 
-1. Upload object CSV mẫu và chốt đúng version/generation.
-2. Tạo checksum SHA-256 từ bytes nguồn.
-3. Dùng stager stage đúng version và assert bytes/checksum.
-4. Overwrite key bằng bytes khác, assert worker vẫn đọc **version đã chốt**, hoặc fail rõ nếu version không truy cập được.
-5. Cố đưa checksum sai, assert worker fail **trước khi ghi business output**.
-6. Xóa version được reference, assert không fallback sang latest.
-7. Mô phỏng object stream bị ngắt/retry có giới hạn.
-8. Verify cleanup các temporary files khi step kết thúc; chạy một test kill pod/process để kiểm tra cleanup ngoài listener.
+1. Upload a sample CSV object and lock its exact version/generation.
+2. Compute SHA-256 from the source bytes.
+3. Have the stager download that exact version and assert bytes/checksum.
+4. Overwrite the key with different bytes; assert the worker still reads **the pinned version**, or fails clearly if that version is gone.
+5. Supply a wrong checksum; assert the worker fails **before writing business output**.
+6. Delete the referenced version; assert it never falls back to latest.
+7. Simulate dropped object streams and bounded retries.
+8. Verify temp-file cleanup on step exit; also test killing a pod/process to verify out-of-listener cleanup.
 
-### 20.3. Test không có shared filesystem
+### 20.3. Testing Without Any Shared Filesystem
 
-Chạy manager và worker ở **hai containers/nodes** khác nhau. Manager chỉ có manifest và không có local CSV. Worker vẫn tải/read được input nhờ object store credentials/SDK.
+Run manager and workers in **separate containers/nodes**. Give the manager only the manifest and zero local CSVs. Verify workers still fetch and read inputs using object-store credentials/SDK.
 
-Không coi một integration test chạy manager/worker trong **cùng JVM** là bằng chứng đủ cho remote file access. Nó có thể vô tình dùng path được mount chung trên máy dev.
+Never treat an integration test running manager and workers in **the same JVM** as proof of remote file access—it may accidentally pass via a shared local dev path.
 
-### 20.4. Test restart ở pod khác
+### 20.4. Testing Restart on a Different Pod
 
 ~~~text
 Worker pod A:
-  tải object version v1
-  commit 4 chunks
-  crash trong chunk thứ 5
+  downloads object version v1
+  commits 4 chunks
+  crashes during chunk 5
 
-Worker pod B (restart cùng JobInstance):
-  tải lại đúng version v1
-  phục hồi reader checkpoint
-  hoàn tất các items còn lại
+Worker pod B (restart same JobInstance):
+  re-downloads exact version v1
+  restores reader checkpoint
+  finishes remaining items
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Không yêu cầu `/tmp/...` từ pod A.
-- Không đọc “latest version” nếu source key bị overwrite.
-- Không bỏ sót/nhân đôi business operation sau replay.
-- StepExecution mới có ID khác nhưng cùng logical partition name.
-- `JobRepository` và output manifest xác nhận đúng thành công.
+- Zero reliance on `/tmp/...` from pod A.
+- Never reads "latest version" even if the source key was overwritten.
+- Zero dropped or duplicated business operations after replay.
+- New `StepExecution` has a new ID while keeping the same logical partition name.
+- `JobRepository` and output manifest confirm clean success.
 
-### 20.5. Ma trận fault injection
+### 20.5. Fault-Injection Matrix
 
-| Lỗi giả lập | Kỳ vọng |
+| Injected fault | Expected behavior |
 | --- | --- |
-| Object chưa có khi manager tạo manifest | Không seal manifest lỗi |
-| Object bị xóa sau manifest | Worker fail với missing version; không đổi input mù |
-| Object key bị overwrite | Đọc đúng pinned version/generation hoặc fail |
-| Checksum mismatch | Không xử lý sai bytes, có alert |
-| GET timeout, sau đó hồi phục | Retry cùng object version, đúng checkpoint |
-| GET fail giữa file | Tải lại/resume an toàn, không bỏ record |
-| Một CSV record chứa quoted newline | Partition theo byte không cắt sai logical record |
-| gzip không hỗ trợ random split | Không Range GET tùy ý rồi parse lỗi |
-| Worker pod hết ephemeral disk | Fail/backpressure, không tạo output thiếu |
-| Hai workers cùng logical partition | Claim/metadata và business idempotency chống duplicate |
-| Worker đã upload, reply mất | Reconcile staged object rồi xử lý duplicate attempt |
-| PUT timeout sau server commit | HEAD/GET verify trước retry với key mới |
-| Hai manager cùng publish manifest | Conditional publish chặn last-writer-wins |
-| Multipart upload bị bỏ dở | Cleanup policy phát hiện/giải quyết |
-| JobRepository commit fail sau output | Restart không tạo effect nghiệp vụ kép |
-| 403 AccessDenied/expired credentials | Fail/alert, không skip cả object |
-| Region egress hoặc request throttle | Metrics thể hiện bottleneck, bounded retry/backoff |
-| Manifest được sửa giữa restart | Detect mismatch, không lặng lẽ đổi partition mapping |
+| Object missing when manager builds manifest | Broken manifest is never sealed |
+| Object deleted after manifest | Worker fails on missing version; never swaps input blindly |
+| Object key overwritten | Reads pinned version/generation or fails |
+| Checksum mismatch | Corrupt bytes never processed; alert raised |
+| GET timeout, then recovery | Retries exact object version with clean checkpoint |
+| GET drops mid-file | Safely re-downloads/resumes without dropping records |
+| CSV record contains quoted newline | Partitioning never splits mid-logical record |
+| Non-splittable gzip | Never issues arbitrary Range GETs that break parsing |
+| Worker pod runs out of ephemeral disk | Fails/applies backpressure; never writes partial outputs |
+| Two workers execute same logical partition | Claim/metadata + business idempotency stop duplicates |
+| Worker uploaded output, reply lost | Reconcile staged object before resolving duplicate attempt |
+| PUT times out after server commit | HEAD/GET verify before retrying with new key |
+| Two managers publish manifest simultaneously | Conditional publish blocks last-writer-wins |
+| Aborted multipart upload | Cleanup policy detects and aborts |
+| `JobRepository` commit fails after output | Restart creates zero duplicate business effects |
+| 403 `AccessDenied` / expired credentials | Fails/alerts; never skips the entire object |
+| Cross-region egress or request throttling | Metrics surface bottleneck; bounded retry/backoff engages |
+| Manifest modified between restarts | Mismatch detected; never silently remaps partitions |
 
-### 20.6. Integration test Spring Batch
+### 20.6. Spring Batch Integration Tests
 
-Với `spring-batch-test`, có thể:
+With `spring-batch-test`, you can:
 
-1. Khởi tạo manifest fixture bất biến, object store test và business DB.
-2. Launch job với identifying `manifestId` cụ thể, xác minh manager tạo worker StepExecutions/context.
-3. Gây lỗi có chủ đích sau vài chunks commit, xác minh status/checkpoint.
-4. Khôi phục resource và restart **cùng JobInstance**, không tạo identifying run ID mới.
-5. Đọc business output theo unique operation key, so với manifest/source record keys và checksum/amount mong đợi.
-6. Nếu job tạo output objects, assert **chỉ một published manifest** trỏ tới bộ staged objects hợp lệ.
-7. Kiểm tra per-partition counters và logs, nhưng không coi `writeCount` là số row mới khi writer idempotent.
+1. Seed an immutable manifest fixture, test object store, and business DB.
+2. Launch the job with a specific identifying `manifestId`; verify the manager creates worker `StepExecution`s and contexts.
+3. Inject an intentional failure after several chunks commit; inspect status and checkpoints.
+4. Restore the resource and restart **the exact same `JobInstance`** without minting a new identifying run ID.
+5. Query business outputs by unique operation key and verify against manifest/source record keys and expected checksums/amounts.
+6. If the job writes output objects, assert **only one published manifest** references valid staged objects.
+7. Check per-partition counters and logs without mistaking `writeCount` for newly inserted rows when writers are idempotent.
 
-## 21. Runbook xử lý sự cố với remote object worker
+## 21. Incident Runbook for Remote Object Workers
 
-1. **Chốt identity:** `JobInstance`, identifying `manifestId`, partitionName, bucket/key/version/checksum, worker `StepExecutionId`.
-2. **Xem metadata:** Worker `COMPLETED/FAILED/STARTED`, checkpoint, rollback/commit counts và manager reply status.
-3. **Xác minh object:** Version/generation có tồn tại, kích thước/checksum/schema đúng và worker được quyền đọc?
-4. **Kiểm tra runtime:** Pod có đủ disk, heap, bandwidth, DNS, TLS và SDK connection pool không?
-5. **Đọc error class:** 403, 404, 429, 503, timeout, checksum mismatch, 416 range hay lỗi parse dữ liệu?
-6. **Xác định vị trí commit:** Input GET, database writer, output PUT/multipart complete, JobRepository checkpoint hay publish manifest?
-7. **Tách lỗi hạ tầng khỏi bad record:** Không skip dữ liệu hợp lệ chỉ vì object store outage.
-8. **Kiểm tra worker cũ:** Có process vẫn chạy dù manager timeout? Có object staging/HTTP side effects chưa xác nhận?
-9. **Khôi phục nguồn:** Chỉ dùng **pinned object version**; nếu không còn, thực hiện restore/new snapshot theo policy.
-10. **Restart đúng cách:** Giữ JobInstance/manifest/partition mapping; xác minh duplicate effects trước khi replay.
-11. **Đối soát:** Tập source records vs output unique operations/quarantine, record counts, checksums và staged outputs được chọn.
-12. **Publish có kiểm soát:** Chỉ ghi manifest/pointer cuối khi mọi invariants đạt và không còn `UNKNOWN` quan trọng.
-13. **Dọn dẹp sau sự cố:** Ephemeral staged files, unfinished multipart uploads, superseded attempt outputs theo retention/audit.
-14. **Cập nhật vận hành:** Benchmark concurrency, retry budgets, IAM/credentials, alert và fault-injection case vừa gây lỗi.
+1. **Pin down identity:** `JobInstance`, identifying `manifestId`, `partitionName`, bucket/key/version/checksum, and worker `StepExecutionId`.
+2. **Inspect metadata:** worker `COMPLETED`/`FAILED`/`STARTED` status, checkpoints, rollback/commit counts, and manager reply state.
+3. **Verify the object:** does the version/generation exist, do size/checksum/schema match, and does the worker have read permissions?
+4. **Inspect runtime health:** does the pod have sufficient disk, heap, bandwidth, DNS, TLS, and SDK connection pool capacity?
+5. **Classify the error:** 403, 404, 429, 503, timeout, checksum mismatch, 416 range, or data parse error?
+6. **Locate the commit boundary:** input GET, DB writer, output PUT/multipart complete, `JobRepository` checkpoint, or publish manifest?
+7. **Separate infra errors from bad records:** never skip valid data because of an object-store outage.
+8. **Check for lingering old workers:** is a process still running despite manager timeouts? Are there unconfirmed staging objects or HTTP side effects?
+9. **Restore the source:** use only the **pinned object version**; if lost, restore from backup or create an intentional new snapshot per policy.
+10. **Restart properly:** preserve `JobInstance`/manifest/partition mappings; check for prior committed effects before replaying.
+11. **Reconcile:** source record set vs. unique business operations/quarantine, record counts, checksums, and selected staged outputs.
+12. **Publish under control:** write the final manifest/pointer only when all invariants pass and no critical `UNKNOWN` states remain.
+13. **Clean up afterward:** ephemeral staged files, aborted multipart uploads, and superseded attempt outputs per retention/audit policy.
+14. **Harden operations:** update concurrency benchmarks, retry budgets, IAM/credentials, alerts, and add a fault-injection regression test.
 
-### Không nên làm
+### What Never to Do
 
-- Đổi `versionId` thành latest mà không đổi `JobInstance`/manifest.
-- Tăng `skipLimit` để bỏ qua cả một object do lỗi 403 hoặc network.
-- Gửi local path từ manager cho remote pod và coi đó là durable address.
-- Ghi nhiều partitions vào cùng output key bằng PUT overwrite.
-- Xóa staging objects của attempt cũ trước khi reconciliation hoàn tất.
-- Publish bằng cách downstream LIST tất cả objects trong staging prefix.
-- Lấy S3 ETag làm SHA-256 hoặc checksum universal cho mọi multipart object.
-- Chạy lại job bằng identifying timestamp mới chỉ vì mất reply từ remote worker.
+- Swap `versionId` to latest without creating a new `JobInstance`/manifest.
+- Raise `skipLimit` to skip a whole object on a 403 or network failure.
+- Send manager local paths to remote pods expecting a durable address.
+- Have multiple partitions overwrite the same output key with raw PUTs.
+- Delete prior attempts' staging objects before reconciliation finishes.
+- Publish by having downstream `LIST` everything in the staging prefix.
+- Treat S3 ETags as universal SHA-256 checksums across multipart objects.
+- Re-launch the job with a fresh identifying timestamp merely because a remote worker reply was lost.
 
-## 22. Bài tập tình huống: 600 file trên 24 remote workers
+## 22. Case Study Exercise: 600 Files Across 24 Remote Workers
 
-Một tổ chức nhập **600 CSV objects** mỗi đêm từ S3, mỗi file 200 MB–3 GB. Job dùng Spring Batch remote partitioning với 24 worker pods. Manager tạo `Partitioner` bằng cách gọi `ListObjects` rồi đánh số `partition-0 ... partition-599`. Các worker đọc bằng local path `/mnt/import/part-x.csv` do manager gửi. Tất cả workers upload kết quả vào cùng key `reports/daily.csv`.
+An organization ingests **600 CSV objects** nightly from S3, 200 MB–3 GB each. The job uses Spring Batch remote partitioning with 24 worker pods. The manager builds a `Partitioner` by calling `ListObjects` and numbering `partition-0 ... partition-599`. Workers read `/mnt/import/part-x.csv` sent by the manager. All workers upload outputs to the exact same key `reports/daily.csv`.
 
-Trong lần chạy đầu:
+On the first run:
 
-- 480 partitions hoàn tất.
-- Một worker bị kill sau khi upload kết quả nhưng trước khi manager nhận reply.
-- Một số objects nguồn bị producer overwrite trong lúc job chạy.
-- Lần restart manager LIST lại và thứ tự objects thay đổi; `partition-127` đọc object khác.
-- Hai workers ghi đè `reports/daily.csv`, khiến báo cáo mất nhiều dòng.
-- Operator đề xuất dùng `skip(Exception.class)` cho các file không đọc được để job `COMPLETED`.
+- 480 partitions complete.
+- One worker is killed after uploading its output but before the manager receives the reply.
+- Several source objects are overwritten by the producer mid-job.
+- On restart, the manager calls LIST again and object order shifts; `partition-127` reads a different object.
+- Two workers overwrite `reports/daily.csv`, losing large portions of the report.
+- An operator suggests adding `skip(Exception.class)` for unreadable files so the job finishes `COMPLETED`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao một local path do manager gửi không phải địa chỉ hợp lệ cho mọi remote workers?
-2. Vì sao LIST lại lúc restart có thể phá checkpoint dù `partitionName` không đổi?
-3. Phải ghi những trường gì vào sealed input manifest?
-4. Cần dùng `versionId`/`generation` và checksum như thế nào để tránh đọc input bị overwrite?
-5. Nếu CSV có quoted multiline records, có được chia byte-range tùy ý không?
-6. Sau khi worker đã upload nhưng mất reply, phải kiểm tra những gì trước khi retry?
-7. Vì sao nhiều PUT vào một `daily.csv` không tạo một báo cáo ghép đúng?
-8. Thiết kế output staging/publish nào bảo vệ 600 partitions và giúp downstream chỉ thấy kết quả đầy đủ?
-9. Khi restart, cần giữ metadata nào ổn định, metadata nào có thể đổi?
-10. Cần metrics, test và runbook gì trước khi tăng lên 48 workers?
+1. Why is a local path sent by the manager not a valid address for remote workers?
+2. Why does re-calling LIST on restart break checkpoints even when `partitionName` stays unchanged?
+3. Which fields must be recorded in the sealed input manifest?
+4. How should `versionId`/`generation` and checksums prevent reading overwritten inputs?
+5. If CSVs contain quoted multiline records, can you split by arbitrary byte ranges?
+6. After a worker uploaded output and lost its reply, what must you check before retrying?
+7. Why do multiple PUTs to one `daily.csv` fail to produce a merged report?
+8. What output staging/publish design protects all 600 partitions and guarantees downstream sees only complete results?
+9. On restart, which metadata must stay fixed and which may change?
+10. Which metrics, tests, and runbooks are needed before scaling up to 48 workers?
 
-**Định hướng trả lời:** Manager phải tạo sealed manifest gồm logical partition key, bucket/key, object version/generation, size, checksum và schema/sourceVersion. Remote worker dùng SDK truy cập object đã pin, stage hoặc stream theo reader có checkpoint; không giả định shared filesystem. Partition mapping phải bất biến khi restart. CSV quoted multiline không thể split theo newline byte tùy ý. Worker ghi từng attempt/partition vào object key riêng; reconciler xác minh checksums, số record và chọn đúng output cho mỗi partition, rồi publish **một manifest/pointer cuối**. Sau upload/reply loss phải verify object và business operations, không ghi lại mù. Lỗi object store/hạ tầng không phải item lỗi nên phải retry/fail/reconcile. Benchmark network/disk/DB/metadata và kiểm thử worker crash, overwrite, mismatch, duplicate requests.
+**Answer guidance:** The manager must construct a sealed manifest containing logical partition key, bucket/key, object version/generation, size, checksum, and schema/`sourceVersion`. Remote workers use an SDK to fetch the pinned object, staging or streaming through a checkpointed reader—never assuming a shared filesystem. Partition mappings must stay immutable across restarts. Quoted multiline CSVs cannot be split arbitrarily by newline bytes. Workers write each attempt/partition to an isolated object key; a reconciler verifies checksums and record counts, picks one winning output per partition, and publishes **one final manifest/pointer**. After an upload with a lost reply, verify existing objects and business operations rather than blindly overwriting. Object-store/infra errors are not bad items—retry, fail, or reconcile rather than skipping. Benchmark network/disk/DB/metadata and test worker crashes, overwrites, mismatches, and duplicate requests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, partitioning và các hình thức scale.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking và remote partitioning.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext` và checkpoint.
-- [Spring Batch Reference — Flat File Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader` và cách đọc record.
-- [Spring Batch Reference — JobRepository Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `StepExecution`, counters và metadata phục hồi.
-- [Spring Batch Reference — Step Scope](https://docs.spring.io/spring-batch/reference/step/late-binding.html): late binding metadata trong worker `@StepScope`.
-- [AWS SDK for Java v2 — Amazon S3 GetObject](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/examples-s3-objects.html): tải objects bằng SDK và APIs.
-- [Amazon S3 — Strong Consistency](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel): read-after-write và LIST consistency trong S3.
-- [Amazon S3 — Object Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html): `versionId` và truy cập lịch sử object.
-- [Amazon S3 — Checking Object Integrity](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html): checksum, multipart và ETag caveats.
-- [Amazon S3 — Conditional Requests](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-requests.html): điều kiện chống overwrite/race khi PUT.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and scaling patterns.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking and remote partitioning.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, and checkpoints.
+- [Spring Batch Reference — Flat File Item Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader` and record reading.
+- [Spring Batch Reference — JobRepository Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `StepExecution`, counters, and recovery metadata.
+- [Spring Batch Reference — Step Scope](https://docs.spring.io/spring-batch/reference/step/late-binding.html): late binding metadata inside `@StepScope` workers.
+- [AWS SDK for Java v2 — Amazon S3 GetObject](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/examples-s3-objects.html): downloading objects via SDK and APIs.
+- [Amazon S3 — Strong Consistency](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel): read-after-write and LIST consistency in S3.
+- [Amazon S3 — Object Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html): `versionId` and accessing object history.
+- [Amazon S3 — Checking Object Integrity](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html): checksums, multipart uploads, and ETag caveats.
+- [Amazon S3 — Conditional Requests](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-requests.html): preconditions against overwrites and races on PUT.
 - [Google Cloud Storage — Object Versioning](https://cloud.google.com/storage/docs/object-versioning): generation/version semantics.
-- [Azure Blob Storage — Versioning](https://learn.microsoft.com/en-us/azure/storage/blobs/versioning-overview): object versions và snapshot.
+- [Azure Blob Storage — Versioning](https://learn.microsoft.com/en-us/azure/storage/blobs/versioning-overview): object versions and snapshots.
 
-> **Ghi nhớ:** **Object storage chia sẻ bytes; Spring Batch chia sẻ metadata và tiến độ; business idempotency bảo vệ tác dụng cuối cùng.** Muốn remote worker chạy an toàn, hãy dùng **sealed manifest, pinned object version/checksum, partition mapping bất biến, reader có checkpoint**, giới hạn concurrency theo network/DB/disk và **output staging + publish manifest sau đối soát**. Không thay đổi input theo “latest”, không dùng đường dẫn local của manager và không coi một lần PUT hoặc một reply thành công là transaction atomic của toàn job.
+> **Key takeaway:** **object storage shares bytes; Spring Batch shares metadata and progress; business idempotency protects final side effects.** To run remote workers safely, use **sealed manifests, pinned object versions/checksums, immutable partition mappings, checkpointed readers**, concurrency bounded by network/DB/disk, and **output staging + manifest publication after reconciliation**. Never shift inputs to "latest," never send manager local paths to remote workers, and never treat a single PUT or reply as a job-wide atomic transaction.

@@ -1,49 +1,49 @@
-# Đọc migration guide và đối chiếu API đúng phiên bản Spring AI
+# Reading Migration Guides and Cross-Checking APIs for the Exact Spring AI Version
 
-Spring AI thay đổi nhanh theo các dòng phiên bản: cùng một ví dụ Tool Calling có thể sử dụng `ChatModel` tự thực thi tool trong 1.x, nhưng trên 2.x lại cần `ToolCallingAdvisor` hoặc một vòng điều phối do ứng dụng tự viết. Một đoạn mã cũ dùng `toolNames(...)`, `ToolCallAdvisor`, `internalToolExecutionEnabled(...)` hoặc `tools(Consumer<ToolSpec>)` có thể không còn biên dịch, hoặc biên dịch nhưng chạy khác trước. Vì vậy, **đọc migration guide phải đi cùng việc kiểm tra API đúng phiên bản đã khóa trong dependency graph**.
+Spring AI evolves rapidly across release lines: the same Tool Calling example might rely on `ChatModel` executing tools internally in 1.x, yet on 2.x require `ToolCallingAdvisor` or an application-managed orchestration loop. Legacy code using `toolNames(...)`, `ToolCallAdvisor`, `internalToolExecutionEnabled(...)`, or `tools(Consumer<ToolSpec>)` may no longer compile—or may compile while behaving differently than before. Therefore, **reading a migration guide must go hand in hand with verifying the API against the exact version locked in your dependency graph**.
 
-Bài này thuộc chương **Nâng cấp** của module **SPRING_AI_TOOL_CALLING**. Mục tiêu của module là giúp ứng dụng nhận yêu cầu gọi công cụ từ mô hình bằng `@Tool`, `ToolCallback`, JSON Schema và `ToolContext`, thực thi theo nhiều vòng, kiểm tra quyền, xử lý lỗi và kiểm thử an toàn. Do đó, việc nâng cấp không chỉ là sửa tên class; phải xác minh *tool nào được cung cấp, tool nào có thể thực thi, ai chịu trách nhiệm vòng lặp và kết quả nào được đưa lại cho mô hình*.
+This lesson belongs to the **Upgrades** chapter of the **SPRING_AI_TOOL_CALLING** module. The goal of the module is to help applications receive tool-call requests from the model using `@Tool`, `ToolCallback`, JSON Schema, and `ToolContext`, execute them across multiple rounds, enforce authorization, handle errors, and test safely. Consequently, upgrading is not just about renaming classes; you must verify *which tools are exposed, which tools can actually execute, who owns the loop, and what results are fed back to the model*.
 
-Các ví dụ trong bài dùng **Spring AI 2.1.0** làm phiên bản đích để giải thích. Khi dự án đang dùng 1.x, 2.0.x, milestone hoặc snapshot khác, cần đọc phần nâng cấp nối tiếp tương ứng. Không suy luận rằng một API ở tài liệu `main`, `SNAPSHOT` hoặc bài viết cũ chắc chắn có trong phiên bản bạn đã cài.
+The examples in this lesson use **Spring AI 2.1.0** as the target version for explanation. When your project is on 1.x, 2.0.x, a milestone, or another snapshot, you need to read the corresponding consecutive upgrade sections. Never assume that an API found in `main` docs, `SNAPSHOT` docs, or an older blog post is guaranteed to exist in the version you installed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác phiên bản Spring AI/Boot và các artifact có hiệu lực trong build.
-- Chọn đúng chuỗi migration guide, reference và Javadoc theo phiên bản.
-- Đối chiếu các thay đổi Tool Calling giữa 1.x → 2.0 → 2.1.
-- Sửa cách đăng ký `@Tool`, `ToolCallback`, `ToolCallingAdvisor`, `ToolContext` và cấu hình tool.
-- Nhận biết các API bị đổi tên, loại bỏ, deprecated và các thay đổi hành vi mặc định.
-- Kiểm tra tương thích với memory, streaming, tool limits, exception và provider.
-- Viết regression tests chứng minh tools vẫn được chọn, phân quyền và thực thi đúng.
-- Lập kế hoạch rollout/rollback có thể kiểm tra thay vì nâng cấp “đồng loạt rồi sửa lỗi”.
+- Identify the exact Spring AI/Boot versions and effective artifacts resolved in your build.
+- Choose the right sequence of migration guides, reference docs, and Javadocs for your version.
+- Cross-check Tool Calling changes across 1.x → 2.0 → 2.1.
+- Fix how `@Tool`, `ToolCallback`, `ToolCallingAdvisor`, `ToolContext`, and tool configurations are registered.
+- Recognize renamed, removed, and deprecated APIs as well as default behavior changes.
+- Verify compatibility with memory, streaming, tool limits, exceptions, and providers.
+- Write regression tests proving that tools are still selected, authorized, and executed properly.
+- Create a verifiable rollout/rollback plan instead of upgrading everything at once and firefighting errors afterward.
 
-## 1. Vì sao cùng một bài hướng dẫn có thể sai trên dự án của bạn?
+## 1. Why Can the Same Tutorial Fail on Your Project?
 
-Trong Spring AI, code sample có thể đúng tại thời điểm tài liệu được viết nhưng không đúng trên một phiên bản khác.
+In Spring AI, a code sample can be valid at the time the documentation was written yet fail on a different version.
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `ToolCallAdvisor` không tìm thấy | API 2.x dùng `ToolCallingAdvisor` | Đọc phần rename trong upgrade notes |
-| Tool call được model trả về nhưng callback không chạy | 2.x `ChatModel.call(...)` không tự chạy tool loop | Chuyển sang `ChatClient` hoặc tự điều phối |
-| `toolNames(...)` không còn | Mô hình đăng ký bare Function bean theo tên đã bị loại bỏ | Định nghĩa `ToolCallback` hoặc POJO `@Tool` tường minh |
-| `internalToolExecutionEnabled(...)` báo lỗi | Tùy chọn đã bị xóa trong 2.0 | Đưa trách nhiệm vòng lặp lên advisor/manager |
-| `.tools(spec -> ...)` không biên dịch | `ChatClient.ToolSpec` Consumer API bị bỏ | Dùng `.tools(...)` và `.toolContext(...)` riêng |
-| Tool bean có trong context nhưng không chạy khi gọi tên | Resolver fallback tắt mặc định từ 2.0.1 | Đính kèm callback vào request thay vì bật fallback rộng |
-| Tool-call message bị mất trong history | Memory advisor/repository không giữ tool traffic | Kiểm tra advisor order và Session Memory |
-| Tool call stream bị xem là chưa đầy đủ | 2.1 phân biệt partial `ToolCallPart` với complete call | Chỉ thực thi/chấm call hoàn chỉnh |
-| Dashboard token usage tăng sau upgrade | 2.0.3 cộng dồn usage toàn tool loop | Đối chiếu lại ngữ nghĩa của metric |
+| `ToolCallAdvisor` not found | 2.x API uses `ToolCallingAdvisor` | Read the rename section in the upgrade notes |
+| Tool call returned by model, but callback never runs | 2.x `ChatModel.call(...)` does not auto-run the tool loop | Switch to `ChatClient` or orchestrate manually |
+| `toolNames(...)` is gone | Name-based bare `Function` bean registration was removed | Define an explicit `ToolCallback` or `@Tool` POJO |
+| `internalToolExecutionEnabled(...)` fails to compile | Option was removed in 2.0 | Move loop responsibility up to an advisor/manager |
+| `.tools(spec -> ...)` does not compile | `ChatClient.ToolSpec` Consumer API was removed | Use `.tools(...)` and `.toolContext(...)` separately |
+| Tool bean exists in context but does not run when called by name | Resolver fallback disabled by default since 2.0.1 | Attach callbacks per request instead of enabling broad fallback |
+| Tool-call messages are missing from history | Memory advisor/repository does not retain tool traffic | Check advisor order and Session Memory |
+| Streamed tool call treated as incomplete | 2.1 distinguishes partial `ToolCallPart` from complete calls | Only execute/evaluate complete calls |
+| Token usage dashboard spikes after upgrade | 2.0.3 accumulates usage across the whole tool loop | Re-evaluate the metric definition |
 
-Một lỗi nâng cấp có thể là **compile-time** hoặc **behavioral**. Compile pass không chứng minh security policy và tool loop còn đúng. Đặc biệt, hành vi mặc định có thể đổi mà không bắt bạn sửa một dòng Java nào.
+An upgrade error can be either **compile-time** or **behavioral**. Passing compilation does not prove your security policy and tool loop remain intact. In particular, default behaviors can change without forcing you to edit a single line of Java.
 
-## 2. Xác định ba lớp phiên bản trước khi đọc tài liệu
+## 2. Identify the Three Version Layers Before Reading Documentation
 
-Đừng hỏi chung “Spring AI phiên bản mới làm thế nào?”. Hãy ghi chính xác:
+Do not ask generically, "How does the new version of Spring AI work?" Record the exact details:
 
-1. **Source version**: dự án đang chạy phiên bản Spring AI nào, kể cả patch/milestone/RC.
-2. **Target version**: phiên bản muốn nâng đến, chẳng hạn `2.1.0`.
-3. **Runtime/build stack**: Spring Boot, Java, Maven/Gradle, provider SDK và các module MCP/vector/session.
+1. **Source version**: which Spring AI version the project currently runs, including patch/milestone/RC.
+2. **Target version**: the version you want to upgrade to, such as `2.1.0`.
+3. **Runtime/build stack**: Spring Boot, Java, Maven/Gradle, provider SDKs, and MCP/vector/session modules.
 
-Ví dụ một migration ticket:
+Example migration ticket:
 
 ```yaml
 migration:
@@ -63,25 +63,25 @@ migration:
     - "Timeout and exception handling"
 ```
 
-`1.1.x` trong ví dụ là dòng nguồn, không phải chỉ định một artifact cụ thể. Khi triển khai, phải thay bằng phiên bản đã resolve thật.
+`1.1.x` in the example represents the source line, not a specific pinned artifact. During implementation, replace it with the actual resolved version.
 
-Về nền tảng, **hướng dẫn nâng cấp Spring AI 2.1 nêu sử dụng Spring Boot 4.2 cùng Spring AI 2.1; Spring AI 2.0 gắn với dòng Boot 4.1**. Trang Getting Started cũng ghi Spring AI 2.0.x hỗ trợ Boot 4.0.x và 4.1.x. Với sản phẩm thật, hãy kiểm tra release/compatibility notes của **target patch** và Spring Boot, không sao chép phiên bản Boot từ một bài cũ.
+Regarding the underlying platform, **the Spring AI 2.1 upgrade guide specifies using Spring Boot 4.2 with Spring AI 2.1; Spring AI 2.0 aligns with the Boot 4.1 line**. The Getting Started page also notes that Spring AI 2.0.x supports Boot 4.0.x and 4.1.x. For production systems, check the release/compatibility notes of your **target patch** and Spring Boot—do not copy a Boot version from an outdated article.
 
-## 3. Chọn đúng bộ tài liệu, đừng chỉ đọc một link
+## 3. Choose the Right Documentation Set—Don't Read Just One Link
 
-Mỗi nguồn trả lời một câu hỏi khác nhau:
+Each source answers a different question:
 
-| Tài liệu | Dùng để kiểm tra | Có thể bỏ sót |
+| Documentation | Use to Verify | May Miss |
 | --- | --- | --- |
-| **Upgrade Notes** | Breaking change, deprecated, removed, changed defaults | Chi tiết API của từng class |
-| **Upgrading to 2.0 / 2.1** | Hướng di chuyển, thứ tự xử lý và ví dụ trước–sau | Các patch changes xuất hiện sau release |
-| **Reference đúng release** | Cách sử dụng thành phần ở phiên bản đích | Ngữ nghĩa API ở phiên bản nguồn |
-| **Javadoc đúng artifact version** | Method signature, constructor, parameter, return type, deprecated marker | Hành vi hệ thống end-to-end |
-| **Release tag/changelog** | Thay đổi của đúng patch, M/RC/stable | Ví dụ hoàn chỉnh của ứng dụng |
-| **Resolved dependency tree** | JAR thực sự có trên classpath | Ý định của file pom hoặc gradle |
-| **Integration/regression tests** | Ứng dụng của bạn còn hoạt động không | Mọi trường hợp chưa được test |
+| **Upgrade Notes** | Breaking changes, deprecated, removed, changed defaults | Class-level API details |
+| **Upgrading to 2.0 / 2.1** | Migration paths, processing order, and before–after examples | Patch changes introduced after the release |
+| **Version-Matched Reference** | How components are used in the target version | API semantics in the source version |
+| **Artifact-Matched Javadoc** | Method signatures, constructors, parameters, return types, deprecated markers | End-to-end system behavior |
+| **Release tag/changelog** | Changes in the exact patch, M/RC/stable release | Complete application examples |
+| **Resolved dependency tree** | Actual JARs present on the classpath | Intent written in pom or gradle files |
+| **Integration/regression tests** | Whether your application still works | Any scenarios not covered by tests |
 
-Nguồn chính thức nên bắt đầu từ:
+Official sources to start with:
 
 - [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 - [Spring AI 2.1.0 Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
@@ -89,44 +89,44 @@ Nguồn chính thức nên bắt đầu từ:
 - [Spring AI Getting Started](https://docs.spring.io/spring-ai/reference/getting-started.html)
 - [Spring AI API/Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/)
 
-Một ví dụ quan trọng về việc kiểm tra **mã phiên bản ngay trong code block**: trang Getting Started khi được tham chiếu ở thời điểm soạn bài hiển thị tiêu đề Spring AI 2.1.0, nhưng đoạn minh họa BOM có thể vẫn đặt `2.0.0`. Vì thế, **header “2.1.0” không tự thay thế số phiên bản ghi trong dependency snippet**. Khi muốn dùng 2.1.0, hãy nhập đúng `spring-ai-bom:2.1.0` và đối chiếu artifact có trên Maven Central.
+An important example of checking the **version number directly inside code blocks**: the Getting Started page at the time of writing displayed the Spring AI 2.1.0 header, yet its BOM snippet could still show `2.0.0`. Therefore, **a "2.1.0" page header does not automatically replace the version number inside a dependency snippet**. When targeting 2.1.0, explicitly specify `spring-ai-bom:2.1.0` and verify the artifact on Maven Central.
 
-Đối với link `/2.1-SNAPSHOT/`, hiểu rằng đây là tài liệu của nhánh đang phát triển, không tự dùng để chứng minh một API đã có trong **2.1.0 stable**. Hãy ưu tiên Upgrade Notes/reference được gắn nhãn stable; nếu chỉ có hướng dẫn snapshot, đối chiếu tiếp Javadoc và thư viện thực tế.
+For `/2.1-SNAPSHOT/` links, understand that those belong to the active development branch and must not be used alone as proof that an API exists in **2.1.0 stable**. Prefer Upgrade Notes/reference docs labeled stable; if only snapshot guidance exists, cross-check Javadoc and the actual resolved library.
 
-## 4. Quy trình đọc migration guide theo từng bước
+## 4. Step-by-Step Process for Reading Migration Guides
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê source/target versions] --> B[Chọn đúng upgrade path]
-    B --> C[Đọc Upgrade Notes theo thứ tự]
-    C --> D[Phân nhóm removed/renamed/behavior]
-    D --> E[Đối chiếu Javadoc + dependency BOM]
-    E --> F[Viết before/after theo API target]
+    A[Inventory source/target versions] --> B[Select exact upgrade path]
+    B --> C[Read Upgrade Notes in order]
+    C --> D[Group removed/renamed/behavior changes]
+    D --> E[Cross-check Javadoc + dependency BOM]
+    E --> F[Write before/after using target API]
     F --> G[Compile + unit tests]
-    G --> H[Integration test fake tools/providers]
-    H --> I[Đo quality, latency, security]
-    I --> J{Gates đạt?}
-    J -->|Chưa| K[Chẩn đoán/rollback]
-    J -->|Đạt| L[Canary + quan sát]
+    G --> H[Integration tests with fake tools/providers]
+    H --> I[Measure quality, latency, security]
+    I --> J{Gates pass?}
+    J -->|No| K[Diagnose/rollback]
+    J -->|Yes| L[Canary + observe]
 ```
 
-Chi tiết các bước:
+Step details:
 
-1. Chốt một source release và target release, không dùng từ “latest” làm version selector trong bản build.
-2. Đọc **toàn bộ các đoạn upgrade** giữa chúng: từ 1.1.x phải đi qua thay đổi 2.0.0 rồi 2.0.1/2.0.3 và 2.1.0.
-3. Lập danh sách các API bị xóa/đổi tên và các hành vi mặc định đổi.
-4. Kiểm tra từng claim bằng Javadoc phiên bản đích hoặc dependency thật.
-5. Sửa các call sites nhỏ nhất trước, không refactor toàn hệ thống đồng thời.
-6. Kiểm tra tool schemas, vòng lặp, security/context, memory và failures.
-7. So sánh chất lượng và hiệu năng với baseline, rồi mới chấp nhận rollout.
+1. Lock down one source release and one target release; never use "latest" as a version selector in your build.
+2. Read **all intermediate upgrade sections** between them: moving from 1.1.x requires going through changes in 2.0.0, then 2.0.1/2.0.3, and 2.1.0.
+3. Build a list of removed/renamed APIs and changed default behaviors.
+4. Verify every claim against target-version Javadoc or actual resolved dependencies.
+5. Fix the smallest call sites first rather than refactoring the entire system at once.
+6. Verify tool schemas, loop behavior, security/context, memory, and failures.
+7. Compare quality and performance against the baseline before approving rollout.
 
-Các thay đổi công cụ nguy hiểm nhất thường là thay đổi **hành vi**: một tool có thể không chạy khi trước đây đã chạy, hoặc một memory repository có thể không giữ message cần thiết.
+The riskiest tool changes are usually **behavioral** changes: a tool might stop executing where it previously ran, or a memory repository might stop persisting required messages.
 
-## 5. Quản lý dependency bằng BOM và đúng Spring Boot line
+## 5. Managing Dependencies with the BOM and Correct Spring Boot Line
 
-Spring AI cung cấp Maven BOM để quản lý phiên bản các module Spring AI thuộc cùng release. Spring Boot parent/BOM quản lý các dependency lõi của Boot; hai tầng cần tương thích.
+Spring AI provides a Maven BOM to manage the versions of Spring AI modules belonging to the same release. The Spring Boot parent/BOM manages core Boot dependencies; the two layers must be compatible.
 
-Ví dụ Maven cho **Spring AI 2.1.0**:
+Maven example for **Spring AI 2.1.0**:
 
 ```xml
 <dependencyManagement>
@@ -149,9 +149,9 @@ Ví dụ Maven cho **Spring AI 2.1.0**:
 </dependencies>
 ```
 
-`spring-ai-starter-model-openai` là ví dụ starter cho OpenAI. Nếu dùng Anthropic/Ollama/Bedrock hoặc provider khác, thay bằng starter được liệt kê trong tài liệu phiên bản đích. Không tự thêm version riêng cho từng Spring AI module nếu BOM đã quản lý chúng, trừ khi có chủ đích và đã kiểm chứng compatibility.
+`spring-ai-starter-model-openai` is an example starter for OpenAI. If you use Anthropic/Ollama/Bedrock or another provider, substitute the starter listed in the target version's documentation. Do not pin individual versions on specific Spring AI modules when the BOM manages them, unless intentional and compatibility-tested.
 
-Ví dụ Gradle dùng native BOM:
+Gradle example using native BOM support:
 
 ```groovy
 dependencies {
@@ -160,91 +160,91 @@ dependencies {
 }
 ```
 
-Các lệnh dùng trong **dự án thử nghiệm riêng** để xác minh version (không phải thao tác của worker viết bài này):
+Commands to run in your **dedicated test project** to verify resolved versions (not actions of the author writing this article):
 
 ```bash
-# Maven: kiểm tra dependencies thực sự resolve
+# Maven: check actually resolved dependencies
 mvn dependency:tree -Dincludes=org.springframework.ai
 
-# Maven: kiểm tra effective POM sau parent/BOM và profiles
+# Maven: inspect effective POM after parent/BOM and profiles
 mvn help:effective-pom
 
-# Gradle: dependency graph của runtime
+# Gradle: runtime dependency graph
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Gradle: vì sao một module có phiên bản hiện tại
+# Gradle: why a module resolves to its current version
 ./gradlew dependencyInsight --dependency spring-ai-core \
   --configuration runtimeClasspath
 ```
 
-Không đọc dependency tree bằng cách đoán từ `pom.xml`: transitive dependencies, profiles, BOM import order và overrides có thể làm effective version khác với dự kiến. Khi gặp `NoSuchMethodError` hoặc `ClassNotFoundException` dù source biên dịch, kiểm tra runtime classpath trước khi đổi code.
+Never guess the dependency tree from `pom.xml`: transitive dependencies, profiles, BOM import order, and overrides can alter the effective version from what you expect. When hitting `NoSuchMethodError` or `ClassNotFoundException` even though sources compile, check the runtime classpath before changing code.
 
-## 6. Starter/artifact IDs đã thay đổi qua các đời
+## 6. Starter/Artifact IDs Changed Across Releases
 
-Các dự án từ thời Spring AI 0.x/1.x có thể còn các artifact names kiểu cũ:
+Projects originating from Spring AI 0.x/1.x may still carry older artifact names:
 
-| Kiểu cũ | Kiểu mới |
+| Old Pattern | New Pattern |
 | --- | --- |
 | `spring-ai-openai-spring-boot-starter` | `spring-ai-starter-model-openai` |
 | `spring-ai-{model}-spring-boot-starter` | `spring-ai-starter-model-{model}` |
 | `spring-ai-{store}-store-spring-boot-starter` | `spring-ai-starter-vector-store-{store}` |
 | `spring-ai-mcp-{type}-spring-boot-starter` | `spring-ai-starter-mcp-{type}` |
-| `spring-ai-spring-boot-autoconfigure` (monolithic) | Các artifact auto-config phân tách theo component |
+| `spring-ai-spring-boot-autoconfigure` (monolithic) | Component-split auto-configuration artifacts |
 
-Khi đổi starter, ngoài việc build thành công cần xác nhận Spring Boot thật sự tạo đúng `ChatModel`, `ToolCallingManager`, `ChatClient.Builder`, `ToolCallbackResolver` và các Bean cần thiết. Nếu cấu hình custom `@Bean` thì kiểm tra thứ tự/điều kiện `@ConditionalOnMissingBean` vì auto-configuration có thể thay đổi.
+After changing starters, beyond a successful build, confirm that Spring Boot actually creates the expected `ChatModel`, `ToolCallingManager`, `ChatClient.Builder`, `ToolCallbackResolver`, and required beans. If you configure custom `@Bean` instances, verify ordering and `@ConditionalOnMissingBean` conditions because auto-configuration may have changed.
 
-Đừng xem việc artifact tồn tại trên Maven Central là bằng chứng rằng nó tương thích với mọi dòng Boot hoặc mọi module còn lại.
+Do not treat an artifact's presence on Maven Central as proof that it is compatible with every Spring Boot line or all remaining modules.
 
-## 7. Bảng mốc quan trọng cho Tool Calling
+## 7. Key Milestone Matrix for Tool Calling
 
-| Chủ đề | Spring AI 1.x | Spring AI 2.0.x | Spring AI 2.1.0 |
+| Topic | Spring AI 1.x | Spring AI 2.0.x | Spring AI 2.1.0 |
 | --- | --- | --- | --- |
-| Vòng tool calling trong `ChatModel` | Nhiều provider có internal loop | Internal loop bị loại bỏ | Giữ kiến trúc không internal loop |
-| `ChatClient` tool loop | Cách triển khai cũ | `ToolCallingAdvisor` trong advisor chain | Tiếp tục hỗ trợ |
-| Tên advisor | `ToolCallAdvisor` xuất hiện ở code 1.x | `ToolCallingAdvisor` | `ToolCallingAdvisor` |
-| Callback API | Có giai đoạn legacy `FunctionCallback`, sau đó `ToolCallback` | Deprecated legacy FunctionCallback bị loại bỏ | `ToolCallback` |
-| Named Function bean lookup | `SpringBeanToolCallbackResolver` / `toolNames` ở code cũ | Bị loại bỏ | Đính kèm `ToolCallback` tường minh |
-| Tool context | Có những thuộc tính lịch sử hội thoại cũ | Lịch sử không tự vào `ToolContext` | Dùng context riêng của ứng dụng |
-| Resolve tool bean không gắn request | Tùy cách làm cũ | Tắt fallback mặc định từ 2.0.1 | Tắt mặc định |
-| Conversation memory | `ChatMemory` | Memory advisor có vị trí mới | `ChatMemory` deprecated; Session Memory là hướng mới |
-| Ordered message parts | Message API trước đó | Message API cũ | `MessagePart` có thứ tự và streaming parts |
-| Tool call limits | Thay đổi theo release | 2.0.3 thêm mặc định 40/150 | Giữ giới hạn trong tool manager |
-| Tool confirmation | Tùy app tự triển khai | Chưa có API confirmation tương ứng | `requiresConfirmation` và confirmation workflow |
+| Tool-calling loop in `ChatModel` | Many providers had an internal loop | Internal loop removed | Retains non-internal-loop architecture |
+| `ChatClient` tool loop | Earlier implementation | `ToolCallingAdvisor` in advisor chain | Continues to be supported |
+| Advisor name | `ToolCallAdvisor` appeared in 1.x code | `ToolCallingAdvisor` | `ToolCallingAdvisor` |
+| Callback API | Legacy `FunctionCallback` phase, later `ToolCallback` | Deprecated legacy `FunctionCallback` removed | `ToolCallback` |
+| Named Function bean lookup | `SpringBeanToolCallbackResolver` / `toolNames` in older code | Removed | Attach `ToolCallback` explicitly |
+| Tool context | Had older conversation history attributes | History no longer auto-populated in `ToolContext` | Use application-provided context |
+| Resolve unattached tool beans | Depended on older mechanism | Fallback disabled by default since 2.0.1 | Disabled by default |
+| Conversation memory | `ChatMemory` | Memory advisor repositioned | `ChatMemory` deprecated; Session Memory is the new direction |
+| Ordered message parts | Previous Message API | Older Message API | Ordered `MessagePart` and streaming parts |
+| Tool call limits | Varied across releases | 2.0.3 added defaults 40/150 | Limits retained in tool manager |
+| Tool confirmation | App-implemented ad hoc | No equivalent confirmation API yet | `requiresConfirmation` and confirmation workflow |
 
-Bảng này là **bản đồ để biết cần tra phần nào**, không thay thế kiểm tra từng patch/RC. Một số API như `ToolCallback` đã được giới thiệu từ dòng 1.x, nên không nên viết “2.0 là lần đầu Spring AI có ToolCallback”.
+This table is a **map showing what to look up**, not a replacement for inspecting individual patch/RC notes. Certain APIs such as `ToolCallback` were introduced during the 1.x line, so do not write that "2.0 was the first release with ToolCallback."
 
-## 8. Thay đổi trọng tâm: ChatModel không còn tự thực thi tool
+## 8. Core Change: ChatModel No Longer Auto-Executes Tools
 
-Trong Spring AI 1.x, một số ứng dụng gọi `ChatModel.call(prompt)` với tools và dựa vào internal tool loop của model implementation. Trong 2.0+, vòng này bị loại bỏ: `ChatModel.call(prompt)` chỉ trả phản hồi model chứa tool-call request, **không tự gọi callback**.
+In Spring AI 1.x, some applications called `ChatModel.call(prompt)` with tools and relied on the model implementation's internal tool loop. In 2.0+, this loop was removed: `ChatModel.call(prompt)` only returns the model response containing the tool-call request—**it does not automatically invoke callbacks**.
 
-Mô hình hành vi:
+Behavioral model:
 
 ```mermaid
 flowchart LR
-    A[ChatModel.call] --> B[Model trả ToolCall]
-    B --> C[Ứng dụng tự điều phối nếu dùng ChatModel]
+    A[ChatModel.call] --> B[Model returns ToolCall]
+    B --> C[App orchestrates manually if using ChatModel]
     D[ChatClient.call] --> E[ToolCallingAdvisor]
     E --> F[Model]
-    F -->|Có tool call| G[ToolCallingManager]
+    F -->|Has tool call| G[ToolCallingManager]
     G --> H[ToolCallback]
     H --> E
-    F -->|Không tool call| I[Final response]
+    F -->|No tool call| I[Final response]
 ```
 
-Đường nâng cấp thường dùng:
+Standard upgrade path:
 
 ```java
-// Kiểu 2.x khuyến nghị: ChatClient điều phối.
+// Recommended 2.x style: ChatClient orchestrates.
 ChatClient client = ChatClient.create(chatModel);
 
 String response = client.prompt()
-        .user("Kiểm tra trạng thái đơn ORD-42")
+        .user("Check status of order ORD-42")
         .tools(new OrderTools(orderService))
         .call()
         .content();
 ```
 
-Trong đó:
+Where:
 
 ```java
 public final class OrderTools {
@@ -255,45 +255,45 @@ public final class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã")
+    @Tool(description = "Look up order status by order ID")
     public OrderSummary lookupOrder(String orderId) {
         return orderService.findAuthorizedSummary(orderId);
     }
 }
 ```
 
-Mô hình chỉ tạo arguments; service phía ứng dụng vẫn kiểm tra principal/tenant/resource. Ví dụ ngắn minh họa API target, không thay thế mẫu authorization hoàn chỉnh.
+The model only generates arguments; the application service still enforces principal/tenant/resource checks. This short example illustrates the target API and does not replace a full authorization pattern.
 
-Nếu vẫn dùng `ChatModel` trực tiếp vì cần custom orchestration, phải gọi `ToolCallingManager.executeToolCalls(prompt, response)`, thêm `ToolResponseMessage` vào history và gọi model tiếp có điều kiện dừng. Không gọi một lần `chatModel.call(prompt)` rồi mong callback tự chạy.
+If you still use `ChatModel` directly because you need custom orchestration, you must invoke `ToolCallingManager.executeToolCalls(prompt, response)`, append `ToolResponseMessage` to history, and call the model again with a stop condition. Never call `chatModel.call(prompt)` once and expect callbacks to execute automatically.
 
-## 9. Bỏ internalToolExecutionEnabled và chọn đường điều phối
+## 9. Removing internalToolExecutionEnabled and Choosing an Orchestration Path
 
-Một số code Spring AI 1.x có:
+Some Spring AI 1.x code contains:
 
 ```java
-// Kiểu cũ, KHÔNG còn hợp lệ trong Spring AI 2.0+.
+// Legacy style, NO LONGER valid in Spring AI 2.0+.
 ToolCallingChatOptions options = ToolCallingChatOptions.builder()
         .internalToolExecutionEnabled(false)
         .build();
 ```
 
-`internalToolExecutionEnabled` đã bị loại bỏ cùng cơ chế internal loop. Không thay nó bằng cờ tương tự trên một provider-specific `ChatOptions`.
+`internalToolExecutionEnabled` was removed along with the internal loop mechanism. Do not replace it with a similar flag on a provider-specific `ChatOptions`.
 
-Chọn một trong hai chiến lược:
+Choose one of two strategies:
 
-| Mục đích | Chiến lược |
+| Purpose | Strategy |
 | --- | --- |
-| Tool calling thông thường, nhiều lượt | `ChatClient` + `ToolCallingAdvisor` (tự đăng ký) |
-| Cần kiểm soát toàn bộ loop | `ChatModel` trực tiếp + `ToolCallingManager` |
-| Muốn thu model tool calls mà không chạy tool | Tắt auto-registration theo request |
-| Tool cần confirmation | Dùng confirmation workflow của manager/advisor 2.1 |
-| Tự phát triển recursive advisor | Chỉ có một `ToolAdvisor` giữ quyền điều phối |
+| Standard multi-turn tool calling | `ChatClient` + `ToolCallingAdvisor` (auto-registered) |
+| Full control over the entire loop | Direct `ChatModel` + `ToolCallingManager` |
+| Collect model tool calls without executing tools | Disable auto-registration per request |
+| Tool requiring confirmation | Use 2.1 manager/advisor confirmation workflow |
+| Custom recursive advisor development | Only one `ToolAdvisor` holds orchestration authority |
 
-Ví dụ tắt auto tool execution cho một request để đọc ý định model:
+Example disabling automatic tool execution for a single request to inspect model intent:
 
 ```java
 ChatResponse rawResponse = chatClient.prompt()
-        .user("Tra cứu đơn ORD-42")
+        .user("Look up order ORD-42")
         .tools(orderTool)
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
@@ -302,29 +302,29 @@ ChatResponse rawResponse = chatClient.prompt()
 if (rawResponse != null && rawResponse.hasToolCalls()) {
     List<AssistantMessage.ToolCall> requested =
             rawResponse.getResult().getOutput().getToolCalls();
-    // Ứng dụng quyết định cách xử lý; callback chưa tự chạy.
+    // The application decides how to handle it; callbacks have not run automatically.
 }
 ```
 
-Đừng tắt advisor để “sửa lỗi” rồi quên triển khai vòng xử lý tool ở tầng khác. Nó sẽ làm ứng dụng nhận yêu cầu gọi tool mà không trả kết quả cho người dùng.
+Do not disable the advisor as a quick "fix" and then forget to implement the tool-handling loop elsewhere. Doing so causes the application to receive tool-call requests without returning results to the user.
 
-## 10. Đổi ToolCallAdvisor thành ToolCallingAdvisor
+## 10. Renaming ToolCallAdvisor to ToolCallingAdvisor
 
-Với mã 1.x có tạo advisor trực tiếp:
+For 1.x code that creates the advisor directly:
 
 ```java
-// Cũ (1.x)
+// Old (1.x)
 var advisor = ToolCallAdvisor.builder().build();
 ```
 
-Thành:
+Becomes:
 
 ```java
-// Đích (2.x)
+// Target (2.x)
 var advisor = ToolCallingAdvisor.builder().build();
 ```
 
-Tuy nhiên, trong `ChatClient` 2.x, `ToolCallingAdvisor` đã được **auto-register** theo cơ chế chuẩn. Vì vậy, ứng dụng thông thường không cần thêm advisor thủ công:
+However, in `ChatClient` 2.x, `ToolCallingAdvisor` is **auto-registered** via the standard mechanism. Therefore, typical applications do not need to add the advisor manually:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -332,35 +332,35 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Nếu đăng ký custom `ToolCallingAdvisor`, phải kiểm soát invariant chỉ có **một** `ToolAdvisor` trong advisor chain. Có thể dùng builder/bean được framework hỗ trợ hoặc tắt auto-registration rồi gắn custom advisor. Một custom advisor điều phối tool loop nên implement marker `ToolAdvisor`; một advisor chỉ quan sát không nên nhận marker này.
+If you register a custom `ToolCallingAdvisor`, you must uphold the invariant that **only one** `ToolAdvisor` exists in the advisor chain. You can use the framework-supported builder/bean or disable auto-registration and attach your custom advisor. A custom advisor orchestrating the tool loop should implement the `ToolAdvisor` marker; an observation-only advisor should not carry this marker.
 
-Giá trị mặc định `ToolCallingAdvisor.DEFAULT_ORDER` là `Ordered.HIGHEST_PRECEDENCE + 300`. Khi đổi advisor order, phải xem thành phần memory hoặc observability nằm **bên trong/bên ngoài loop**, không chỉ sửa số cho compile pass.
+The default `ToolCallingAdvisor.DEFAULT_ORDER` is `Ordered.HIGHEST_PRECEDENCE + 300`. When changing advisor order, evaluate whether memory or observability components sit **inside or outside the loop**, rather than simply adjusting numbers to make compilation pass.
 
-## 11. FunctionCallback legacy sang ToolCallback
+## 11. Legacy FunctionCallback to ToolCallback
 
-Nếu dự án có code legacy:
+If the project contains legacy code:
 
 ```java
-// Dạng FunctionCallback cũ, không dùng ở 2.x.
+// Legacy FunctionCallback form, not used in 2.x.
 FunctionCallback callback = FunctionCallback
         .builder()
         .function("lookupOrder", function)
         .build();
 ```
 
-Trong Spring AI 2.x, có thể dùng `FunctionToolCallback`:
+In Spring AI 2.x, you can use `FunctionToolCallback`:
 
 ```java
 public record LookupOrderRequest(String orderId) {}
 
 FunctionToolCallback callback =
         FunctionToolCallback.builder("lookupOrder", orderService::lookup)
-                .description("Tra cứu trạng thái đơn hàng theo mã")
+                .description("Look up order status by order ID")
                 .inputType(LookupOrderRequest.class)
                 .build();
 ```
 
-Hoặc dùng phương thức có `@Tool` nếu đang sở hữu code Java:
+Or use a `@Tool`-annotated method if you own the Java class:
 
 ```java
 public class OrderTools {
@@ -370,9 +370,9 @@ public class OrderTools {
         this.service = service;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã")
+    @Tool(description = "Look up order status by order ID")
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext toolContext) {
 
         return service.lookupAuthorized(
@@ -381,16 +381,16 @@ public class OrderTools {
 }
 ```
 
-`ToolContext` là kênh dữ liệu nội bộ, không nằm trong tool JSON Schema gửi mô hình; đừng lấy role/tenant do mô hình tự tạo làm bằng chứng xác thực. Dùng service policy đọc actor/tenant từ context đã được server tạo và validate.
+`ToolContext` is an internal data channel and is excluded from the tool JSON Schema sent to the model; never treat a role or tenant generated by the model as authentication proof. Use a service policy that reads the actor/tenant from server-created and validated context.
 
-Không gọi `FunctionToolCallback.builder(...)` bằng một tên trùng callback khác. Tool names phải duy nhất trong tập tool gửi model, và JSON Schema cần khớp đúng input DTO.
+Do not call `FunctionToolCallback.builder(...)` with a name that duplicates another callback. Tool names must be unique within the tool set sent to the model, and the JSON Schema must match the input DTO.
 
-## 12. Bỏ SpringBeanToolCallbackResolver và toolNames()
+## 12. Removal of SpringBeanToolCallbackResolver and toolNames()
 
-Ví dụ 1.x đăng ký bare `Function` bean rồi chỉ gọi tên:
+A 1.x example registering a bare `Function` bean and referencing it only by name:
 
 ```java
-// Cũ: không còn hỗ trợ theo kiểu này trong 2.x.
+// Old: no longer supported in this form in 2.x.
 @Bean
 Function<LookupOrderRequest, OrderSummary> lookupOrder() {
     return request -> orderService.lookup(request.orderId());
@@ -399,7 +399,7 @@ Function<LookupOrderRequest, OrderSummary> lookupOrder() {
 // chatClient.prompt().toolNames("lookupOrder").call();
 ```
 
-Trong 2.x, định nghĩa `ToolCallback` bean tường minh:
+In 2.x, define an explicit `ToolCallback` bean:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -411,31 +411,31 @@ class OrderToolConfiguration {
                 "lookupOrder",
                 (LookupOrderRequest request) ->
                         service.lookup(request.orderId()))
-                .description("Tra cứu trạng thái đơn hàng")
+                .description("Look up order status")
                 .inputType(LookupOrderRequest.class)
                 .build();
     }
 }
 ```
 
-Và inject/đính kèm trong request:
+And inject/attach it in the request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Kiểm tra đơn ORD-42")
+        .user("Check order ORD-42")
         .tools(lookupOrderTool)
         .call()
         .content();
 ```
 
-`ToolCallbackResolver` có thể biết các `ToolCallback` bean trong application context, nhưng **biết tool không đồng nghĩa tool được phép chạy ở mọi request**. Từ 2.0.1 fallback tắt mặc định; việc tồn tại bean không tự quảng bá hoặc cấp quyền thực thi.
+`ToolCallbackResolver` may be aware of `ToolCallback` beans in the application context, but **knowing a tool exists does not mean it is authorized to run on every request**. Since 2.0.1, fallback is disabled by default; bean existence neither auto-advertises nor grants execution permission.
 
-## 13. ChatClient.ToolSpec Consumer API đã bị loại bỏ
+## 13. Removal of the ChatClient.ToolSpec Consumer API
 
-Một kiểu code cũ:
+An older code pattern:
 
 ```java
-// Cũ: ToolSpec Consumer không còn.
+// Old: ToolSpec Consumer is gone.
 chatClient.prompt()
         .tools(spec -> spec.callbacks(myCallback)
                 .context("tenantId", "acme"))
@@ -443,7 +443,7 @@ chatClient.prompt()
         .content();
 ```
 
-Trong 2.x, tách đăng ký tool và context:
+In 2.x, separate tool registration from context:
 
 ```java
 String answer = chatClient.prompt()
@@ -456,58 +456,58 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`ChatClient.Builder.defaultTools(...)` thêm tool cho mọi request tạo từ client, còn `.tools(...)` ở request **cộng thêm**, không thay thế default tools. Nếu default set chứa tool có side effect, việc gọi `.tools(readOnlyTool)` không thu hẹp quyền. Khi nâng cấp cần kiểm thử cả hai lớp.
+`ChatClient.Builder.defaultTools(...)` adds tools to every request created from the client, whereas `.tools(...)` on a request **appends to**—rather than replaces—the default tools. If the default set includes a tool with side effects, calling `.tools(readOnlyTool)` does not narrow permissions. During an upgrade, test both layers.
 
-## 14. ChatModel options khác ChatClient tools precedence
+## 14. ChatModel Options vs. ChatClient Tools Precedence
 
-Trong Spring AI 2.x, cần phân biệt:
+In Spring AI 2.x, distinguish carefully between:
 
-- `ChatClient`: `defaultTools(...)` cộng với request `tools(...)`.
-- `ChatModel` trực tiếp: `Prompt.options` nếu được truyền thì **thay thế** model default options; ứng dụng phải hợp nhất tools/options nếu cần.
-- Resolver fallback: là một cơ chế **khác**, có thể tìm callback không nằm trong request khi được bật.
+- `ChatClient`: `defaultTools(...)` merges additively with request `tools(...)`.
+- Direct `ChatModel`: if `Prompt.options` is supplied, it **replaces** model default options; the application must merge tools/options if needed.
+- Resolver fallback: a **separate** mechanism that can look up callbacks not included in the request when enabled.
 
-Bảng:
+Summary table:
 
-| Cấu hình | Kết quả cần kiểm thử |
+| Configuration | Outcome to Verify |
 | --- | --- |
-| ChatClient default `lookupOrder` + request `shipping` | Có cả hai tool definitions |
-| ChatClient default `deleteOrder` + request `lookupOrder` | `deleteOrder` vẫn ở request, rủi ro lớn |
-| ChatModel default options có tool A, prompt có options B | Tool options từ prompt thay thế defaults |
-| Callback bean tồn tại, không đính kèm request, fallback tắt | Không được thực thi bằng resolver fallback |
-| Callback bean tồn tại, fallback bật | Có thể phân giải và thực thi ngoài request, cần allowlist/security |
+| ChatClient default `lookupOrder` + request `shipping` | Both tool definitions are present |
+| ChatClient default `deleteOrder` + request `lookupOrder` | `deleteOrder` remains on the request, high risk |
+| ChatModel default options have tool A, prompt has options B | Prompt tool options replace defaults |
+| Callback bean exists, unattached to request, fallback off | Not executed via resolver fallback |
+| Callback bean exists, fallback on | May resolve and execute outside request; needs allowlist/security |
 
-Đây là thay đổi hành vi có thể làm sai chính sách quyền ngay cả khi code biên dịch. Test phải kiểm tra tool definitions được gửi model và tool callback thực sự có thể được chạy.
+This is a behavioral difference that can break permission policies even when code compiles. Tests must verify both the tool definitions sent to the model and which tool callbacks can actually execute.
 
-## 15. Resolution fallback mặc định tắt từ 2.0.1
+## 15. Resolution Fallback Disabled by Default Since 2.0.1
 
-Trước khi mặc định bị thay đổi, `DefaultToolCallingManager` có thể tìm callback không có trong request từ `ToolCallbackResolver` toàn ứng dụng. Từ 2.0.1, callback gắn qua `.tools(...)`, `.defaultTools(...)` hoặc `ToolCallingChatOptions.toolCallbacks(...)` mới là tập được thực thi theo mặc định.
+Before the default changed, `DefaultToolCallingManager` could resolve callbacks absent from the request via the application-wide `ToolCallbackResolver`. Since 2.0.1, only callbacks attached via `.tools(...)`, `.defaultTools(...)`, or `ToolCallingChatOptions.toolCallbacks(...)` are executed by default.
 
 ```properties
-# Mặc định trong Spring AI 2.1.0
+# Default in Spring AI 2.1.0
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Có thể bật lại để tương thích hành vi cũ:
+It can be re-enabled for legacy compatibility:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=true
 ```
 
-**Không nên bật toàn cục chỉ để làm regression test pass.** Resolver mặc định có thể biết các tool được đăng ký dưới dạng bean mà request hiện tại không được phép dùng. Đường di chuyển an toàn là đính kèm callback rõ ràng ở request theo actor/tenant/resource policy.
+**Do not enable this globally just to make regression tests pass.** The default resolver may know about bean-registered tools that the current request is not permitted to invoke. The safe migration path is attaching callbacks explicitly per request according to actor/tenant/resource policy.
 
-Nếu thật sự cần fallback, phải giới hạn `ToolCallbackResolver` bằng allowlist và kiểm tra quyền lại trong callback/service. Việc model biết một tên tool không phải bằng chứng user có quyền gọi nó.
+If fallback is genuinely required, restrict `ToolCallbackResolver` with an allowlist and re-verify authorization inside the callback/service. The model knowing a tool name is not evidence that the user has permission to call it.
 
-## 16. ToolContext không còn tự mang conversation history
+## 16. ToolContext No Longer Auto-Carries Conversation History
 
-Trong các thay đổi 2.0, `ToolContext.TOOL_CALL_HISTORY` và `ToolContext.getToolCallHistory()` đã bị loại bỏ. Lịch sử hội thoại không còn được tự điền vào `ToolContext`.
+In the 2.0 changes, `ToolContext.TOOL_CALL_HISTORY` and `ToolContext.getToolCallHistory()` were removed. Conversation history is no longer auto-populated into `ToolContext`.
 
-Lý do: callback nên xử lý arguments và ngữ cảnh nghiệp vụ do ứng dụng truyền; việc giữ history thuộc trách nhiệm của advisor/session layer.
+Rationale: callbacks should process arguments and business context supplied by the application; maintaining history belongs to the advisor/session layer.
 
-Thay cách truy xuất history từ `ToolContext` bằng:
+Replace reading history from `ToolContext` with:
 
-- `ToolCallingAdvisor` hoặc Session Memory để quản lý vòng hội thoại.
-- `ToolContext` chỉ chứa actor/tenant/correlation/credential handle an toàn và được xác thực.
-- Nếu callback cần dữ kiện nghiệp vụ, hãy truyền dưới dạng tham số có schema hoặc tìm từ server-owned state sau khi kiểm tra quyền.
+- `ToolCallingAdvisor` or Session Memory to manage conversational turns.
+- `ToolContext` holding only safe, authenticated actor/tenant/correlation/credential handles.
+- If a callback needs business facts, passing them as schema-defined parameters or looking them up from server-owned state after authorization checks.
 
 ```java
 String result = chatClient.prompt()
@@ -520,21 +520,21 @@ String result = chatClient.prompt()
         .content();
 ```
 
-Không tạo một `Map` chứa toàn bộ chat history rồi đặt vào `ToolContext` để “khôi phục hành vi cũ”: dễ tăng memory không kiểm soát, rò dữ liệu và phá ranh giới trách nhiệm.
+Do not build a `Map` containing the entire chat history and stuff it into `ToolContext` to "restore the old behavior": doing so risks unbounded memory growth, data leakage, and broken responsibility boundaries.
 
-## 17. Memory advisor order thay đổi và Session Memory 2.1
+## 17. Memory Advisor Order Changes and Session Memory in 2.1
 
-Từ 2.0, `MessageChatMemoryAdvisor` mặc định order `HIGHEST_PRECEDENCE + 200`, nằm **ngoài** `ToolCallingAdvisor` order `+300`. Kết quả:
+Since 2.0, `MessageChatMemoryAdvisor` defaults to order `HIGHEST_PRECEDENCE + 200`, placing it **outside** `ToolCallingAdvisor` at order `+300`. As a result:
 
-- Memory advisor đọc history một lần trước tool loop.
-- ToolCallingAdvisor tự giữ history đầy đủ cho các model rounds bên trong loop.
-- Repository chỉ nhận user message cuối và assistant final response; không thấy các intermediate tool messages.
+- The memory advisor reads history once before the tool loop begins.
+- `ToolCallingAdvisor` maintains full history internally across model rounds inside the loop.
+- The repository only receives the final user message and assistant final response; it does not see intermediate tool messages.
 
-Nếu đặt memory advisor **bên trong** loop (order lớn hơn `+300`), repository cần hỗ trợ lưu `AssistantMessage` chứa tool calls và `ToolResponseMessage`. Không phải mọi `ChatMemoryRepository` đều hỗ trợ.
+If you place a memory advisor **inside** the loop (order greater than `+300`), the repository must support persisting `AssistantMessage` containing tool calls and `ToolResponseMessage`. Not all `ChatMemoryRepository` implementations support this.
 
-Trong **2.1.0**, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository` và các adapter liên quan được đánh dấu **deprecated**, dự kiến loại bỏ ở 3.0.0. Định hướng thay thế là **Session Memory**, dùng event log và view/compaction theo turn.
+In **2.1.0**, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, and related adapters are marked **deprecated**, scheduled for removal in 3.0.0. The replacement direction is **Session Memory**, using an event log and turn-based views/compaction.
 
-Ví dụ hướng tiếp cận mới:
+Example of the new approach:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -543,7 +543,7 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Trong request, truyền session ID do server quản lý:
+In the request, pass a server-managed session ID:
 
 ```java
 String answer = chatClient.prompt()
@@ -554,21 +554,21 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`SessionAdvisors` phối hợp `SessionMemoryAdvisor` bên trong loop và `SessionTurnAdvisor` bên ngoài, giúp lưu đúng tool messages và các trường hợp `returnDirect`. Khi di chuyển persisted history, cần kế hoạch chuyển dữ liệu, kiểm tra thứ tự tool-call/tool-response và quyền truy cập session; không chỉ thay class name.
+`SessionAdvisors` coordinates `SessionMemoryAdvisor` inside the loop and `SessionTurnAdvisor` outside, properly persisting tool messages and `returnDirect` cases. When migrating persisted history, plan data migration, verify tool-call/tool-response ordering, and enforce session access control—don't merely swap class names.
 
-## 18. MessageParts mới ở Spring AI 2.1
+## 18. New MessageParts in Spring AI 2.1
 
-`AssistantMessage` và `UserMessage` trong 2.1 giữ nội dung ở danh sách `MessagePart` có thứ tự, như `TextPart`, `ReasoningPart`, `ToolCallPart`, `ToolResultPart`, `MediaPart` và `UnknownPart`.
+`AssistantMessage` and `UserMessage` in 2.1 store content in an ordered list of `MessagePart` entries, such as `TextPart`, `ReasoningPart`, `ToolCallPart`, `ToolResultPart`, `MediaPart`, and `UnknownPart`.
 
-Những getter quen thuộc `getText()`, `getMedia()`, `getToolCalls()` vẫn tồn tại, nhưng là view trên ordered parts. Lưu ý:
+Familiar getters like `getText()`, `getMedia()`, and `getToolCalls()` still exist, but act as views over ordered parts. Note:
 
-- `getToolCalls()` và `getMedia()` trả danh sách **không thể sửa trực tiếp**; dùng builder thay vì `.add()` trên getter.
-- Equality/hash của message tính cả parts; test so sánh message có media có thể thay đổi.
-- Streaming có partial parts; `AssistantMessage.hasToolCalls()` và `getToolCalls()` bỏ qua partial `ToolCallPart`.
-- Một custom model stream tool arguments cần phát cả **complete tool-call part** ở đúng index, không chỉ các deltas.
-- Lưu message chỉ bằng text có thể làm mất reasoning/tool/media parts cần thiết để replay.
+- `getToolCalls()` and `getMedia()` return **unmodifiable lists**; use builders instead of calling `.add()` on getters.
+- Message equality/hash includes parts; tests comparing messages containing media may change behavior.
+- Streaming emits partial parts; `AssistantMessage.hasToolCalls()` and `getToolCalls()` ignore partial `ToolCallPart` entries.
+- A custom model streaming tool arguments must emit the **complete tool-call part** at the right index, not just deltas.
+- Persisting messages as plain text alone can discard reasoning/tool/media parts needed for replay.
 
-Ví dụ đọc tool calls một cách an toàn:
+Example of reading tool calls safely:
 
 ```java
 ChatResponse response = chatClient.prompt()
@@ -585,18 +585,18 @@ if (response != null && response.hasToolCalls()) {
 }
 ```
 
-Không tính một partial delta là một callback execution mới hoặc tự khôi phục call từ chuỗi JSON chưa hoàn chỉnh.
+Never treat a partial delta as a new callback execution or attempt to reconstruct a call from an incomplete JSON string.
 
-## 19. Tool call limits, usage và behavior changes trong 2.0.3/2.1
+## 19. Tool Call Limits, Usage, and Behavior Changes in 2.0.3/2.1
 
-Khi đi lên phiên bản 2.0.3, `DefaultToolCallingManager` đặt giới hạn mặc định:
+Moving into version 2.0.3, `DefaultToolCallingManager` enforces default limits:
 
-- **40 lần gọi cho mỗi tên tool trong một turn**.
-- **150 lần gọi tool tổng trong một turn**.
+- **40 calls per tool name within a single turn**.
+- **150 total tool calls within a single turn**.
 
-Các giới hạn này được giữ trong dòng 2.1.0. Có thể điều chỉnh qua `ToolCallingManager.builder().maxCallsPerTool(...)`, `maxTotalToolCalls(...)` và các property `spring.ai.tools.limits.*` nếu nghiệp vụ đã đánh giá an toàn.
+These limits remain in the 2.1.0 line. They can be tuned via `ToolCallingManager.builder().maxCallsPerTool(...)`, `maxTotalToolCalls(...)`, and `spring.ai.tools.limits.*` properties once safety has been evaluated for your business case.
 
-Ngoài ra, `ToolCallingAdvisor` tích lũy usage của **mọi model calls** trong tool loop thay vì chỉ phản ánh usage của lần gọi cuối. Khi nâng cấp, dashboard hoặc unit tests đếm tokens có thể tăng dù ứng dụng không thực hiện nhiều work hơn. Kiểm tra định nghĩa metric/usage trước khi báo cáo chi phí tăng.
+Additionally, `ToolCallingAdvisor` accumulates usage across **all model calls** in the tool loop rather than reflecting only the final call. After upgrading, token-counting dashboards or unit tests may show higher numbers even though the application performs no extra work. Review usage/metric definitions before reporting a cost increase.
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -605,11 +605,11 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-Không phải mọi `maxModelCalls` đều là tùy chọn của `ToolCallingManager`; quản lý tổng model rounds là một ngân sách riêng của orchestration. Khi đặt limits, test cả lỗi, retry, tool batch và điều kiện dừng.
+Not every `maxModelCalls` setting is a `ToolCallingManager` option; managing total model rounds is a separate orchestration budget. When setting limits, test failures, retries, tool batches, and termination conditions.
 
-## 20. Tool confirmation là tính năng mới của Spring AI 2.1
+## 20. Tool Confirmation Is New in Spring AI 2.1
 
-Spring AI 2.1 có `@Tool(requiresConfirmation = true)` và chính sách confirmation của manager. Với tool nhạy cảm:
+Spring AI 2.1 introduces `@Tool(requiresConfirmation = true)` and manager confirmation policies. For sensitive tools:
 
 ```java
 public class OrderActionTools {
@@ -621,7 +621,7 @@ public class OrderActionTools {
     }
 
     @Tool(
-        description = "Hủy đơn hàng sau khi có xác nhận",
+        description = "Cancel an order after confirmation",
         requiresConfirmation = true)
     public CancellationResult cancelOrder(String orderId) {
         return orderService.cancelAuthorized(orderId);
@@ -629,23 +629,23 @@ public class OrderActionTools {
 }
 ```
 
-Khi model yêu cầu tool cần confirmation, `ToolCallingAdvisor` tạm dừng trước khi chạy bất kỳ call nào trong batch đó. Ứng dụng đọc response (không chỉ `content()`), hiển thị yêu cầu phê duyệt, rồi xử lý decisions theo `ToolCallingManager`.
+When the model requests a tool requiring confirmation, `ToolCallingAdvisor` pauses before executing any call in that batch. The application reads the response (not just `content()`), presents the approval prompt, and processes decisions via `ToolCallingManager`.
 
-Ứng dụng vẫn phải:
+The application must still:
 
-- Xác thực người được phép duyệt và kiểm tra quyền trên tài nguyên.
-- Giữ paused reply trong server-owned store, không tin phiên bản client tự gửi lại.
-- Chặn replay/duplicate execution; dùng idempotency key.
-- Xử lý batch nếu vừa có tool nhạy cảm vừa có tool chỉ đọc.
-- Cân nhắc Session Memory để lưu đầy đủ lịch sử trước và sau pause.
+- Authenticate the approver and check permissions on the target resource.
+- Store the paused reply in a server-owned store rather than trusting a client-resubmitted version.
+- Prevent replay/duplicate execution using idempotency keys.
+- Handle mixed batches containing both sensitive tools and read-only tools.
+- Consider Session Memory to preserve complete history before and after pausing.
 
-Nếu đang ở 2.0.x, không sao chép `requiresConfirmation` và API decision của 2.1 mà không kiểm tra tồn tại trong đúng target artifact.
+If you are on 2.0.x, do not copy `requiresConfirmation` or 2.1 decision APIs without verifying they exist in your target artifact.
 
-## 21. Thay đổi OpenAI strict mode trong 2.0.3/2.1
+## 21. OpenAI Strict Mode Change in 2.0.3/2.1
 
-Theo Upgrade Notes, `OpenAiChatModel` ở nhánh 2.0.3 không còn mặc định gửi tool schema với `strict(true)`; mặc định trở thành **non-strict**. Lý do: JSON Schema generator với optional parameters không thỏa hợp đồng strict cũ nếu xử lý theo cách trước đó.
+According to the Upgrade Notes, `OpenAiChatModel` on the 2.0.3 branch no longer sends tool schemas with `strict(true)` by default; the default became **non-strict**. Reason: the JSON Schema generator with optional parameters did not satisfy the strict contract under the previous handling.
 
-Nếu muốn bật lại strict:
+To re-enable strict mode explicitly:
 
 ```java
 OpenAiChatOptions options = OpenAiChatOptions.builder()
@@ -653,98 +653,98 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
         .build();
 ```
 
-Khi bật, Spring AI có xử lý nullable/required cho optional parameters phù hợp với strict mode của OpenAI. Test toàn bộ `@ToolParam(required = false)`, `@Nullable`, enum và nested DTOs trên provider/version đích. Đừng xem việc bật strict là thay thế validation phía server hoặc authorization.
+When enabled, Spring AI handles nullable/required fields for optional parameters to match OpenAI strict mode. Test all `@ToolParam(required = false)`, `@Nullable`, enums, and nested DTOs against the target provider/version. Do not treat strict mode as a substitute for server-side validation or authorization.
 
-Nếu code cũ đang dựa vào strict mặc định mà không cấu hình, hành vi chọn arguments có thể thay đổi sau upgrade dù tên tool không đổi.
+If legacy code relied on default strict mode without configuring it explicitly, argument selection behavior may change after upgrading even when tool names remain unchanged.
 
-## 22. Các thay đổi ngoài tool API vẫn có thể ảnh hưởng tool calling
+## 22. Changes Outside the Tool API That Still Affect Tool Calling
 
-Một nâng cấp thực tế còn liên quan:
+A real-world upgrade also touches surrounding areas:
 
-| Khu vực | Ví dụ thay đổi | Cần kiểm tra |
+| Area | Example Change | What to Check |
 | --- | --- | --- |
-| Chat options | `ChatModel#getDefaultOptions()` deprecated, ưu tiên `getOptions()` | Custom model wrappers và unit tests |
-| Properties | Tiền tố `.options.` của model properties được làm phẳng ở 2.0 | `application.yml` và binding |
-| Provider SDK | Anthropic 2.1 dùng Java SDK 3.x, API/headers thay đổi | Proxy, interceptor, authentication, HTTP logs |
-| MCP SDK | Spring AI 2.0 dùng MCP Java SDK 2.x, tool input validation thay đổi | MCP tool schemas/handlers |
-| Spring Boot | Dòng Boot và dependency stack phải phù hợp target | Auto-config, HTTP client, security |
-| Media API | `Media.Builder.data(Object)` chuyển sang overload có kiểu trong 2.1 | Custom multimodal tools |
-| Observability | Tool span names/attributes khác các bản trước | Dashboards/tracing queries |
-| Streaming | Message aggregation và tool-call partial parts đổi | Streaming UI, aggregators, memory |
-| Session persistence | ChatMemory deprecated; session stores mới | Conversation replay và migrations |
+| Chat options | `ChatModel#getDefaultOptions()` deprecated in favor of `getOptions()` | Custom model wrappers and unit tests |
+| Properties | `.options.` prefix on model properties flattened in 2.0 | `application.yml` and property binding |
+| Provider SDK | Anthropic 2.1 uses Java SDK 3.x; APIs/headers changed | Proxies, interceptors, authentication, HTTP logs |
+| MCP SDK | Spring AI 2.0 uses MCP Java SDK 2.x; tool input validation changed | MCP tool schemas/handlers |
+| Spring Boot | Boot line and dependency stack must match target | Auto-config, HTTP client, security |
+| Media API | `Media.Builder.data(Object)` moved to typed overloads in 2.1 | Custom multimodal tools |
+| Observability | Tool span names/attributes differ from prior releases | Dashboards/tracing queries |
+| Streaming | Message aggregation and tool-call partial parts changed | Streaming UI, aggregators, memory |
+| Session persistence | `ChatMemory` deprecated; new session stores | Conversation replay and migrations |
 
-Một ứng dụng chỉ dùng `@Tool` cơ bản có thể không cần sửa nhiều Java code, nhưng vẫn bị lỗi nếu provider SDK đổi authentication header, schema strict, HTTP timeout hoặc MCP server-side validation.
+An application using only basic `@Tool` methods might need minimal Java edits, yet still fail if the provider SDK changes auth headers, strict schema handling, HTTP timeouts, or MCP server-side validation.
 
-## 23. Cách đối chiếu API bằng Javadoc và nguồn chính thức
+## 23. How to Verify APIs Using Javadoc and Official Sources
 
-Ví dụ khi gặp lời khuyên “hãy dùng `ToolCallAdvisor`”, hãy xác minh theo chuỗi sau:
+For example, when encountering advice to "use `ToolCallAdvisor`," verify along this sequence:
 
-1. Mở Upgrade Notes và tìm `ToolCallAdvisor` trong đoạn 1.x → 2.0.
-2. Mở Javadoc của **đúng target version** và tìm `ToolCallingAdvisor`.
-3. Kiểm tra package, builder methods, return types, deprecated markers.
-4. So với file import/code hiện tại.
-5. Xác minh JAR mà build đã resolve chứa class ấy.
-6. Viết test chạy advisor chain để chắc chắn không có duplicate `ToolAdvisor`.
+1. Open the Upgrade Notes and search for `ToolCallAdvisor` in the 1.x → 2.0 section.
+2. Open Javadoc for the **exact target version** and look up `ToolCallingAdvisor`.
+3. Check the package, builder methods, return types, and deprecated markers.
+4. Compare with your current imports and code.
+5. Confirm that the JAR resolved by your build actually contains that class.
+6. Write a test exercising the advisor chain to ensure there is no duplicate `ToolAdvisor`.
 
-Trên JVM, compile errors thường có nhiều loại:
+On the JVM, compile and runtime errors fall into distinct patterns:
 
-| Lỗi | Chẩn đoán ưu tiên |
+| Error | Priority Diagnosis |
 | --- | --- |
-| `cannot find symbol ToolCallAdvisor` | Class đã đổi tên, kiểm tra migration note |
-| `cannot find symbol internalToolExecutionEnabled` | Method đã bị bỏ |
-| `cannot find symbol toolNames` | API name-based legacy không tồn tại |
-| `NoSuchMethodError` lúc runtime | Trộn JAR versions hoặc binary incompatibility |
-| `ClassNotFoundException` | Thiếu starter/module hoặc dependency exclusion |
-| `No qualifying bean of type ChatModel` | Provider starter/properties/auto-config chưa đúng |
-| `duplicate ToolAdvisor` | Tool advisor thủ công và auto-registration xung đột |
-| Model trả tool call nhưng không có execution | Dùng `ChatModel` trực tiếp hoặc opt-out advisor |
-| Lịch sử tool không tương thích provider | Message parts bị mất hoặc memory ngoài loop |
+| `cannot find symbol ToolCallAdvisor` | Class was renamed; check migration notes |
+| `cannot find symbol internalToolExecutionEnabled` | Method was removed |
+| `cannot find symbol toolNames` | Legacy name-based API no longer exists |
+| `NoSuchMethodError` at runtime | Mixed JAR versions or binary incompatibility |
+| `ClassNotFoundException` | Missing starter/module or dependency exclusion |
+| `No qualifying bean of type ChatModel` | Provider starter/properties/auto-config misconfigured |
+| `duplicate ToolAdvisor` | Manual tool advisor conflicts with auto-registration |
+| Model returns tool call with no execution | Using `ChatModel` directly or opted out of advisor |
+| Tool history incompatible with provider | Message parts dropped or memory placed outside loop |
 
-Không giải quyết `NoSuchMethodError` bằng cách bỏ qua test hoặc disable tool calling. Kiểm tra dependency resolution và target Javadoc trước.
+Never resolve `NoSuchMethodError` by skipping tests or disabling tool calling. Inspect dependency resolution and target Javadoc first.
 
-## 24. Lập bảng API migration ngay trong công việc nâng cấp
+## 24. Build an API Migration Table During the Upgrade
 
-Một bảng thực tế có thể gồm các cột:
+A practical table can include these columns:
 
-| API/behavior cũ | Hướng ở target 2.x/2.1 | Bằng chứng cần xác minh |
+| Old API/Behavior | Direction in Target 2.x/2.1 | Evidence to Verify |
 | --- | --- | --- |
 | `ToolCallAdvisor` | `ToolCallingAdvisor` | Upgrade Notes + Javadoc |
-| `FunctionCallback` legacy | `ToolCallback` / `FunctionToolCallback` | API đúng artifact |
-| `toolNames(...)` | `.tools(callback)` | Test tool definition + dispatch |
+| Legacy `FunctionCallback` | `ToolCallback` / `FunctionToolCallback` | Exact artifact API |
+| `toolNames(...)` | `.tools(callback)` | Tool definition + dispatch test |
 | `tools(Consumer<ToolSpec>)` | `.tools(...)` + `.toolContext(...)` | Compile + context test |
-| `internalToolExecutionEnabled` | ChatClient advisor hoặc custom manager loop | Multi-round integration test |
-| `ChatModel.call` tự loop | Chỉ raw model result; app điều phối | Test callback không tự chạy |
+| `internalToolExecutionEnabled` | `ChatClient` advisor or custom manager loop | Multi-round integration test |
+| `ChatModel.call` auto-loops | Raw model result only; app orchestrates | Test callback does not auto-run |
 | Implicit resolver fallback | Request-attached tools; fallback off | Authorization/security test |
-| `ToolContext` chứa history | Advisor/Session Memory quản lý history | Conversation replay test |
-| `MessageChatMemoryAdvisor` | Session Memory (khuyến nghị ở 2.1) | Persistence round-trip |
-| Streaming partial call execution | Complete tool call mới thực thi | Streaming test |
-| Message tools với mutable getter list | Immutable view + builder parts | Serialization/equality tests |
+| `ToolContext` holds history | Advisor/Session Memory manages history | Conversation replay test |
+| `MessageChatMemoryAdvisor` | Session Memory (recommended in 2.1) | Persistence round-trip |
+| Streaming partial call execution | Execute only on complete tool call | Streaming test |
+| Message tools with mutable getter list | Immutable view + builder parts | Serialization/equality tests |
 
-Ghi thêm **source version / target version**, mức độ nghiêm trọng, owner và kết quả kiểm thử. Nếu một API chỉ deprecated chứ chưa removed, không cần sửa tất cả ngay trong cùng release, nhưng nên tránh viết code mới dựa vào API sẽ bị bỏ trong 3.0.
+Also record **source version / target version**, severity, owner, and test results. If an API is merely deprecated rather than removed, you do not have to refactor every occurrence in the same release, though you should avoid writing new code against APIs slated for removal in 3.0.
 
-## 25. Unit test bắt đúng vấn đề tool loop sau upgrade
+## 25. Unit Tests That Catch Tool Loop Issues After Upgrading
 
-Với model fake trả một `AssistantMessage` có tool call `lookup_order` và callback fake, test nên chứng minh:
+Using a fake model returning an `AssistantMessage` with a `lookup_order` tool call and a fake callback, tests should prove:
 
-- Khi dùng `ChatClient` auto tool advisor, callback được chạy đúng một lần và model nhận `ToolResponseMessage`.
-- Khi dùng `ChatModel` trực tiếp, callback **không** tự chạy.
-- Tool name/arguments đúng, không tạo dữ kiện còn thiếu.
-- Authorization từ `ToolContext` được kiểm tra trước side effect.
-- Tool callback bị từ chối không chạy dù model yêu cầu đúng tên.
+- When using `ChatClient` with auto tool advisor, the callback executes once and the model receives `ToolResponseMessage`.
+- When using `ChatModel` directly, the callback does **not** run automatically.
+- Tool name/arguments are accurate without fabricating missing facts.
+- Authorization from `ToolContext` is checked before any side effect.
+- A denied tool callback does not run even if the model requests its exact name.
 
-Ví dụ skeleton minh họa:
+Illustrative skeleton:
 
 ```java
 @Test
 void chatClientExecutesToolThroughAdvisor() {
-    // fakeModel: round 1 yêu cầu lookup_order(call-1),
-    // round 2 đọc ToolResponseMessage rồi trả kết luận.
+    // fakeModel: round 1 requests lookup_order(call-1),
+    // round 2 reads ToolResponseMessage and returns the conclusion.
     ChatClient client = ChatClient.builder(fakeModel)
             .defaultTools(fakeLookupOrderCallback)
             .build();
 
     String answer = client.prompt()
-            .user("Trạng thái đơn ORD-42")
+            .user("Status of order ORD-42")
             .call()
             .content();
 
@@ -755,9 +755,9 @@ void chatClientExecutesToolThroughAdvisor() {
 }
 ```
 
-`fakeModel`/`fakeLookupOrderCallback` là fixture test do ứng dụng xây. Có thể cần điều chỉnh mock khi tool runner dùng overload khác; mục tiêu chính là xác minh hành vi, không phải “copy paste test này vào mọi project”.
+`fakeModel` and `fakeLookupOrderCallback` are application-built test fixtures. You may need to adjust mocks if the tool runner calls a different overload; the main objective is verifying behavior, not copy-pasting this test verbatim into every project.
 
-Test complementary cho direct `ChatModel`:
+Complementary test for direct `ChatModel`:
 
 ```java
 @Test
@@ -769,50 +769,50 @@ void directChatModelDoesNotAutoExecuteTools() {
 }
 ```
 
-Đừng dùng callback production trong các test có side effect. Với fake model, luôn đặt số model rounds tối đa để test không bị lặp vô hạn nếu orchestration sai.
+Never use production callbacks in tests with side effects. With fake models, always set a maximum number of model rounds so a broken orchestration loop cannot spin indefinitely.
 
-## 26. Integration tests: kiểm tra vòng lặp, memory và lỗi
+## 26. Integration Tests: Verifying Loops, Memory, and Failures
 
-Một danh sách cases cần có sau nâng cấp:
+Checklist of post-upgrade cases:
 
 | Case | Assertion |
 | --- | --- |
-| Không cần tool | Model trả lời, callback không chạy |
-| Một tool call | Callback chạy đúng một lần và response được đưa lại model |
-| Nhiều tool calls cùng response | Số lần thực thi đúng, tool call IDs không bị trộn |
-| Nhiều vòng liên tiếp | Model nhận đầy đủ tool history trước round tiếp theo |
-| Tool không gắn request | Fallback off ngăn callback ngoài request |
-| Tool vượt quyền | Service từ chối trước khi gọi hệ thống nghiệp vụ |
-| Thiếu required arguments | Hỏi làm rõ/validation từ chối, không bịa input |
-| Tool trả lỗi/timeout | Không đánh dấu thành công giả, không lộ exception |
-| Tool `returnDirect` | Trả đúng result cho caller, bỏ round model khi điều kiện thỏa |
-| Tool confirmation | Pause trước khi chạy batch, resume chỉ khi duyệt |
-| Giới hạn tool calls | Đúng behavior khi vượt per-tool/total limits |
-| Streaming partial deltas | Không chạy callback chỉ vì nhận partial |
-| Session memory | Lưu và đọc lại tool-call request/result đúng thứ tự |
-| Token usage | Không đếm trùng khi lấy cumulative usage |
-| Restart | Session/tool history replay được trên store đích |
+| No tool needed | Model responds directly, callback does not execute |
+| Single tool call | Callback runs once and response is fed back to model |
+| Multiple tool calls in same response | Execution count matches, tool call IDs are not mixed up |
+| Multiple consecutive rounds | Model receives complete tool history before next round |
+| Unattached tool | Fallback off blocks callbacks outside the request |
+| Unauthorized tool | Service rejects before invoking business system |
+| Missing required arguments | Clarification requested or validation rejects; no fabricated input |
+| Tool error/timeout | No false success reported, no raw exception leaked |
+| `returnDirect` tool | Returns result to caller, skips extra model round when conditions hold |
+| Tool confirmation | Pauses before running batch, resumes only upon approval |
+| Tool call limits | Correct behavior when exceeding per-tool/total limits |
+| Streaming partial deltas | Does not invoke callback merely upon receiving partials |
+| Session memory | Persists and reloads tool-call requests/results in order |
+| Token usage | No double counting when reading cumulative usage |
+| Restart | Session/tool history replays cleanly on target store |
 
-Tất cả case có side effect phải chạy bằng fake tool hoặc sandbox. Khi thay đổi behavior mặc định, cần test cả trường hợp **không được** thực thi tool; chỉ test happy path là chưa đủ.
+All cases involving side effects must run against fake tools or sandboxes. When default behaviors change, test negative cases where a tool **must not** execute; testing only the happy path is insufficient.
 
-## 27. Những sai lầm thường gặp khi đọc migration guide
+## 27. Common Mistakes When Reading Migration Guides
 
-- Chỉ nhìn code trên blog không ghi phiên bản, rồi sao chép vào target 2.1.
-- Lấy ví dụ ở trang `SNAPSHOT` và mặc nhiên nghĩ stable có API đó.
-- Đọc đúng target reference nhưng bỏ qua **Upgrade Notes** về hành vi cũ.
-- Bỏ qua patch changes như fallback disabled và token usage accumulation.
-- Dựa vào tên artifact mà không kiểm tra dependency tree.
-- Vừa nâng cấp Spring AI vừa thay model/provider/SDK mà không tách biến kiểm thử.
-- Bật resolver fallback rộng để vá một tool name cũ.
-- Chuyển sang `ChatClient` nhưng giữ nguyên một custom loop bên ngoài, gây gọi tool trùng.
-- Dùng `ChatModel` trực tiếp và ngạc nhiên khi tool không chạy.
-- Nghĩ `ToolContext` là nơi lưu conversation history như trước.
-- Chuyển memory repository nhưng không test tool response round-trip.
-- Chỉ compile, không chấm tool-selection/argument correctness sau nâng cấp.
-- Tự sửa security policy hoặc tắt confirmation để làm regression pass.
-- Không lập kế hoạch rollback khi phiên bản mới có behavior khác.
+- Looking at code on an unversioned blog post and copying it onto target 2.1.
+- Taking an example from a `SNAPSHOT` page and assuming stable includes that API.
+- Reading the target reference docs while skipping **Upgrade Notes** on old behavior changes.
+- Overlooking patch changes such as fallback disabled and token usage accumulation.
+- Relying on artifact names without checking the resolved dependency tree.
+- Upgrading Spring AI alongside model/provider/SDK changes without isolating test variables.
+- Enabling resolver fallback broadly to patch over an old tool name.
+- Switching to `ChatClient` while leaving an outer custom loop in place, causing duplicate tool calls.
+- Using `ChatModel` directly and being surprised when tools fail to execute.
+- Assuming `ToolContext` still stores conversation history as before.
+- Migrating memory repositories without testing tool-response round-trips.
+- Stopping at compilation without evaluating post-upgrade tool selection and argument accuracy.
+- Weakening security policies or disabling confirmation just to make regressions pass.
+- Deploying without a rollback plan when the new version changes runtime behavior.
 
-## 28. Quy trình rollout và rollback an toàn
+## 28. Safe Rollout and Rollback Process
 
 ```mermaid
 sequenceDiagram
@@ -821,68 +821,68 @@ sequenceDiagram
     participant ST as Staging
     participant PR as Production canary
 
-    D->>D: Chốt versions + migration matrix
+    D->>D: Lock versions + migration matrix
     D->>CI: Compile + tests + dependency check
     CI-->>D: Build and regression results
     D->>ST: Deploy target version
     ST->>ST: Fake tools + provider + security tests
     ST-->>D: Quality/latency/cost comparison
-    D->>PR: Canary nhỏ nếu PASS
+    D->>PR: Small canary if PASS
     PR-->>D: Error, tool-call, cost, session metrics
-    D->>D: Roll forward hoặc rollback
+    D->>D: Roll forward or rollback
 ```
 
-Điều kiện trước rollout:
+Pre-rollout gates:
 
-1. Build đã xác nhận effective Spring AI/Boot versions.
-2. Tool definitions, args schema và callback execution đều pass.
-3. Không có tool ngoài quyền được thực thi.
-4. Không có phản hồi lỗi làm lộ dữ liệu nhạy cảm.
-5. Tool-call limits/confirmation/defaults được kiểm thử rõ.
-6. Session memory và persisted history tương thích hoặc có migration plan.
-7. Task success, p95 latency và chi phí không suy giảm vượt ngưỡng được duyệt.
-8. Rollback path tương thích dữ liệu lưu hoặc có chiến lược phục hồi.
+1. Build confirms effective Spring AI/Boot versions.
+2. Tool definitions, argument schemas, and callback execution all pass.
+3. No unauthorized tools execute.
+4. No error responses leak sensitive data.
+5. Tool-call limits, confirmation, and defaults are explicitly tested.
+6. Session memory and persisted history are compatible or backed by a migration plan.
+7. Task success, p95 latency, and cost do not regress beyond approved thresholds.
+8. Rollback path is compatible with stored data or has a documented recovery strategy.
 
-Nếu chuyển persistent chat memory sang Session Memory, **rollback binary** có thể không đọc cùng định dạng dữ liệu mới; cần thử đường rollback trên staging và cân nhắc migration có thể đảo ngược hoặc dual-read có kiểm soát. Không giả định chỉ cần đổi version trong BOM là quay lại hoàn toàn trạng thái cũ.
+When migrating persistent chat memory to Session Memory, a **binary rollback** might not read the new data format; test the rollback path in staging and consider reversible migrations or controlled dual-reads. Never assume that changing the BOM version back is enough to revert everything cleanly.
 
-## 29. Checklist đối chiếu API đúng phiên bản
+## 29. Version-Exact API Verification Checklist
 
-- [ ] Chốt source/target Spring AI release chính xác; không ghi đơn giản “mới nhất”.
-- [ ] Chốt Spring Boot và Java target phù hợp theo hướng dẫn chính thức.
-- [ ] Dùng Spring AI BOM của target; không trộn nhiều phiên bản module.
-- [ ] Kiểm tra dependency tree/effective POM hoặc Gradle dependencyInsight.
-- [ ] Đọc Upgrade Notes đầy đủ cho tất cả bước giữa hai phiên bản.
-- [ ] Đối chiếu reference/Javadoc của đúng target trước khi thay method.
-- [ ] Không lấy API chỉ có ở SNAPSHOT làm chứng cứ của stable release.
-- [ ] Đổi `ToolCallAdvisor`/`FunctionCallback`/`toolNames`/`ToolSpec` legacy khi cần.
-- [ ] Không dựa vào `ChatModel` tự chạy tool loop trên Spring AI 2.x.
-- [ ] Biết rõ `ChatClient` tự tạo `ToolCallingAdvisor` và single ToolAdvisor invariant.
-- [ ] Kiểm tra `defaultTools`, request `tools` và fallback policy.
-- [ ] Không chuyển actor/tenant/credential từ model arguments vào `ToolContext`.
-- [ ] Xem lại ChatMemory advisor order và kế hoạch Session Memory nếu target 2.1.
-- [ ] Test `MessagePart`/streaming complete call và tool response persistence.
-- [ ] Đối chiếu default tool-call limits, cumulative usage và OpenAI strict setting.
-- [ ] Test no-tool, multi-tool, multi-round, timeout, authorization, confirmation.
-- [ ] Chạy quality/latency/cost baseline trước và sau upgrade.
-- [ ] Có canary, monitoring và rollback plan; không tắt security để làm test pass.
+- [ ] Lock down exact source/target Spring AI releases; never just write "latest."
+- [ ] Align target Spring Boot and Java versions per official guidance.
+- [ ] Use the target Spring AI BOM; do not mix module versions.
+- [ ] Inspect the dependency tree / effective POM or Gradle `dependencyInsight`.
+- [ ] Read full Upgrade Notes for every step between the two versions.
+- [ ] Cross-check target-version reference docs and Javadoc before changing methods.
+- [ ] Do not treat SNAPSHOT-only APIs as proof of stable release availability.
+- [ ] Migrate legacy `ToolCallAdvisor`/`FunctionCallback`/`toolNames`/`ToolSpec` where needed.
+- [ ] Do not rely on `ChatModel` auto-running the tool loop on Spring AI 2.x.
+- [ ] Understand `ChatClient` auto-registration of `ToolCallingAdvisor` and the single-`ToolAdvisor` invariant.
+- [ ] Verify `defaultTools`, request `tools`, and fallback policy.
+- [ ] Never copy actor/tenant/credentials from model arguments into `ToolContext`.
+- [ ] Review `ChatMemory` advisor order and Session Memory plan when targeting 2.1.
+- [ ] Test `MessagePart`/streaming complete calls and tool-response persistence.
+- [ ] Verify default tool-call limits, cumulative usage, and OpenAI strict settings.
+- [ ] Test no-tool, multi-tool, multi-round, timeout, authorization, and confirmation cases.
+- [ ] Run quality/latency/cost baselines before and after upgrading.
+- [ ] Establish canary, monitoring, and rollback plans; never disable security to make tests pass.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- **Migration guide là bản đồ thay đổi, Javadoc và dependency tree là bằng chứng API tồn tại.**
-- Spring AI 2.x chuyển tool-loop responsibility ra khỏi `ChatModel`; dùng `ChatClient` với `ToolCallingAdvisor` hoặc tự điều phối qua `ToolCallingManager`.
-- `ToolCallback` là API ổn định của hệ tool 2.x; các dạng `FunctionCallback`, bare Function `toolNames` cũ bị loại bỏ.
-- `ChatClient.tools(...)` cộng thêm vào defaults, không thu hẹp default set. Resolver fallback tắt mặc định từ 2.0.1.
-- `ToolContext` chứa ngữ cảnh do ứng dụng cung cấp, không tự mang conversation history.
-- Spring AI 2.1.0 thêm ordered `MessagePart`, Session Memory và confirmation; `ChatMemory` deprecated.
-- Partial streaming tool calls không được thực thi; chỉ complete calls mới hợp lệ.
-- Kiểm tra thay đổi mặc định của limits, usage aggregation và provider-specific strict/schema.
-- Chỉ compile pass chưa đủ: cần regression tests cho tool selection, arguments, authorization, memory và error handling.
-- Nâng cấp thành công nghĩa là **hành vi nghiệp vụ và an toàn vẫn đúng** trên phiên bản mới, không phải chỉ hết lỗi import.
+- **Migration guides are change maps; Javadoc and the dependency tree are proof an API exists.**
+- Spring AI 2.x moves tool-loop responsibility out of `ChatModel`; use `ChatClient` with `ToolCallingAdvisor` or orchestrate manually via `ToolCallingManager`.
+- `ToolCallback` is the stable 2.x tool API; legacy `FunctionCallback` and bare `Function` `toolNames` are removed.
+- `ChatClient.tools(...)` appends to defaults rather than narrowing the default set. Resolver fallback is disabled by default since 2.0.1.
+- `ToolContext` holds application-provided context and no longer auto-carries conversation history.
+- Spring AI 2.1.0 introduces ordered `MessagePart`, Session Memory, and confirmation; `ChatMemory` is deprecated.
+- Partial streaming tool calls must not execute; only complete calls are valid.
+- Verify default changes in limits, usage aggregation, and provider-specific strict/schema settings.
+- Compiling is not enough: regression tests are needed for tool selection, arguments, authorization, memory, and error handling.
+- A successful upgrade means **business behavior and security remain correct** on the new version—not merely eliminating import errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Upgrade Notes (stable)](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
-- [Spring AI — Getting Started và BOM](https://docs.spring.io/spring-ai/reference/getting-started.html)
+- [Spring AI — Getting Started and BOM](https://docs.spring.io/spring-ai/reference/getting-started.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
@@ -891,4 +891,4 @@ Nếu chuyển persistent chat memory sang Session Memory, **rollback binary** c
 - [Spring AI 2.1.x — API/Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/)
 - [Spring AI — Source releases/tags](https://github.com/spring-projects/spring-ai/releases)
 
-Các thay đổi và ví dụ được trình bày theo tài liệu Spring AI 2.1.0 và Upgrade Notes chính thức tại thời điểm soạn. Những đoạn mã cũ được ghi **“Cũ”** chỉ có tác dụng nhận diện migration, không dùng trực tiếp trong dự án 2.1.0. Khi áp dụng thật, đối chiếu thêm phiên bản Spring Boot, provider SDK, dependency graph và kết quả test trên môi trường của ứng dụng; không suy đoán tính tương thích từ một ví dụ khác phiên bản.
+The changes and examples are presented according to official Spring AI 2.1.0 documentation and Upgrade Notes at the time of writing. Snippets labeled **"Old"** are solely for identifying migration patterns and must not be used directly in 2.1.0 projects. When applying in practice, verify your Spring Boot version, provider SDK, dependency graph, and test results in your application environment; do not infer compatibility from an example targeting a different version.

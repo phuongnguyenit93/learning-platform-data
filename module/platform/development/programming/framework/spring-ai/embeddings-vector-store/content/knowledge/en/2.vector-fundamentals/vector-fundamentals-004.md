@@ -1,164 +1,164 @@
-# Phân biệt khoảng cách, điểm tương đồng và xác suất đúng
+# Distinguishing Distance, Similarity Score, and Probability of Correctness
 
-Khi dùng embedding để tìm tài liệu trong Spring AI, kết quả thường được sắp xếp theo một con số gọi là *similarity score* hoặc *distance*. Con số này hữu ích để xếp hạng các vector gần với câu truy vấn, nhưng nó không tự cho biết tài liệu có chắc chắn đúng hay không.
+When using embeddings to search documents in Spring AI, results are usually ordered by a number called a *similarity score* or *distance*. This number is useful for ranking vectors close to the query, but it does not by itself tell you whether the document is definitely correct.
 
-Ba khái niệm cần tách biệt là:
+Three concepts need to be separated:
 
-- **Khoảng cách (distance):** đo mức độ tách biệt giữa hai vector. Theo quy ước phổ biến, khoảng cách càng nhỏ thì hai vector càng gần.
-- **Điểm tương đồng (similarity):** đo mức độ giống nhau giữa hai vector. Với các thước đo thường gặp, điểm càng lớn thì hai vector càng tương đồng.
-- **Xác suất đúng (probability):** biểu thị khả năng một sự kiện xảy ra, chẳng hạn tài liệu thực sự liên quan hoặc câu trả lời thực sự đúng. Muốn diễn giải một con số thành xác suất, cần có dữ liệu đánh giá và bước hiệu chỉnh phù hợp.
+- **Distance:** measures separation between two vectors. By common convention, a smaller distance means the two vectors are closer.
+- **Similarity:** measures how alike two vectors are. For common measures, a higher score means the two vectors are more similar.
+- **Probability of correctness (probability):** expresses the likelihood that an event occurs—for example, that a document is genuinely relevant or an answer is genuinely true. To interpret a number as a probability, you need evaluation data and an appropriate calibration step.
 
-Phân biệt đúng ba khái niệm này giúp chọn metric phù hợp, đặt ngưỡng truy xuất có căn cứ và tránh hiểu nhầm rằng kết quả có điểm cao đồng nghĩa với câu trả lời chắc chắn chính xác.
+Distinguishing these three concepts helps you choose the right metric, set grounded retrieval thresholds, and avoid mistakenly assuming that a high-scoring result guarantees a correct answer.
 
-## 1. Vector embedding biểu diễn nội dung như thế nào?
+## 1. How do embedding vectors represent content?
 
-Embedding model chuyển văn bản thành một vector số có số chiều cố định. Có thể ký hiệu vector của câu truy vấn là \(q\), vector của một đoạn tài liệu là \(d\), và cả hai thuộc không gian \(\mathbb{R}^n\).
+An embedding model converts text into a numeric vector of fixed dimensionality. We can denote the query vector as \(q\), a document chunk vector as \(d\), with both belonging to \(\mathbb{R}^n\).
 
 ```text
-Văn bản truy vấn ── EmbeddingModel ──> vector q
-                                           │
-                                           │ so sánh theo metric
-                                           ▼
-Văn bản tài liệu ── EmbeddingModel ──> vector d ──> distance / similarity
+Query text    ── EmbeddingModel ──> vector q
+                                        │
+                                        │ compare using metric
+                                        ▼
+Document text ── EmbeddingModel ──> vector d ──> distance / similarity
 ```
 
-Mô hình học cách đặt những nội dung có quan hệ ngữ nghĩa gần nhau vào các vùng có quan hệ hình học nhất định. Vector của hai đoạn nói về cùng một chủ đề có thể gần nhau dù cách dùng từ khác nhau. Ngược lại, hai đoạn có từ ngữ giống nhau vẫn có thể khác ý nghĩa trong ngữ cảnh.
+The model learns to place semantically related content in regions with specific geometric relationships. Vectors of two passages about the same topic can be close even if they use different wording. Conversely, two passages sharing the same words can still differ in meaning depending on context.
 
-Khoảng cách hay điểm tương đồng chỉ đo quan hệ hình học giữa các vector theo một công thức đã chọn. Chúng không đọc hiểu nội dung theo cách con người, cũng không tự kiểm chứng một phát biểu trong tài liệu.
+Distance or similarity only measures geometric relationships between vectors according to a chosen formula. They do not comprehend content the way a human does, nor do they verify a factual statement in a document.
 
-Trong một luồng Spring AI, `EmbeddingModel` tạo embedding cho văn bản và `VectorStore` lưu trữ, lập chỉ mục, rồi tìm các vector phù hợp với truy vấn. Việc tìm kiếm phụ thuộc đồng thời vào embedding model, cách chia đoạn, metric và cấu hình của vector store.
+In a Spring AI flow, `EmbeddingModel` generates embeddings for text and `VectorStore` stores, indexes, and finds vectors matching a query. Search depends simultaneously on the embedding model, chunking strategy, metric, and vector store configuration.
 
-## 2. Khoảng cách và điểm tương đồng khác nhau ở đâu?
+## 2. How do distance and similarity differ?
 
-Hai nhóm thước đo trả lời câu hỏi gần giống nhau nhưng có chiều diễn giải ngược nhau:
+The two groups of measures answer closely related questions, but with opposite interpretation directions:
 
-- Distance thường được **tối thiểu hóa**: giá trị thấp hơn nghĩa là gần hơn.
-- Similarity thường được **tối đa hóa**: giá trị cao hơn nghĩa là giống nhau hơn.
+- Distance is usually **minimized**: a lower value means closer.
+- Similarity is usually **maximized**: a higher value means more alike.
 
-Không nên nhìn một con số rồi kết luận nó tốt hay xấu trước khi biết công thức và chiều xếp hạng của metric.
+Never look at a number and conclude it is good or bad before knowing the metric's formula and ranking direction.
 
-### 2.1. Cosine similarity và cosine distance
+### 2.1. Cosine similarity and cosine distance
 
-Cosine similarity đo góc giữa hai vector, không trực tiếp đo độ dài của chúng:
+Cosine similarity measures the angle between two vectors, rather than directly measuring their lengths:
 
 \[
 \operatorname{cosine}(q,d)=
 \frac{q\cdot d}{\lVert q\rVert\,\lVert d\rVert}
 \]
 
-Trong đó \(q\cdot d\) là tích vô hướng và \(\lVert q\rVert\) là độ dài vector. Với vector khác vector không, cosine similarity nằm trong khoảng \([-1,1]\):
+Where \(q\cdot d\) is the dot product and \(\lVert q\rVert\) is the vector length. For non-zero vectors, cosine similarity lies in the range \([-1,1]\):
 
-- Gần \(1\): hai vector cùng hướng.
-- Gần \(0\): hai vector gần vuông góc.
-- Gần \(-1\): hai vector ngược hướng.
+- Near \(1\): the two vectors point in the same direction.
+- Near \(0\): the two vectors are nearly orthogonal.
+- Near \(-1\): the two vectors point in opposite directions.
 
-Embedding thực tế có thể tập trung trong một phần của không gian nên không nhất thiết xuất hiện đầy đủ mọi giá trị trong khoảng này. Phân bố điểm phụ thuộc mô hình và dữ liệu.
+Real-world embeddings may cluster in one region of the space, so they do not necessarily span the full range of values. Score distributions depend on the model and the data.
 
-Cosine distance thường được định nghĩa là:
+Cosine distance is commonly defined as:
 
 \[
 \operatorname{cosineDistance}(q,d)=1-\operatorname{cosine}(q,d)
 \]
 
-Theo định nghĩa này, cosine distance nằm trong khoảng \([0,2]\), và giá trị thấp hơn biểu thị hai vector gần hơn. Một số thư viện hoặc hệ thống có thể biến đổi distance thành score theo quy ước riêng; cần kiểm tra tài liệu của hệ thống đang dùng.
+Under this definition, cosine distance lies in the range \([0,2]\), and lower values indicate closer vectors. Some libraries or systems may transform distance into a score using their own convention; always check the documentation of the system in use.
 
-Cosine thường hữu ích khi muốn so sánh hướng của vector và giảm ảnh hưởng của độ lớn vector. Đây là lý do nó xuất hiện phổ biến trong semantic search. Tuy nhiên, không có metric nào mặc nhiên tốt nhất cho mọi embedding model và mọi tập dữ liệu.
+Cosine is often useful when you want to compare vector direction and reduce the influence of vector magnitude. This is why it appears frequently in semantic search. However, no metric is inherently best for every embedding model and every dataset.
 
-### 2.2. Dot product (tích vô hướng)
+### 2.2. Dot product (inner product)
 
-Tích vô hướng được tính bằng:
+The dot product is computed as:
 
 \[
 q\cdot d=\sum_{i=1}^{n}q_i d_i
 \]
 
-Giá trị dot product càng lớn thường được xếp hạng càng cao khi hệ thống dùng inner product làm tiêu chí. Khác cosine similarity, dot product chịu ảnh hưởng của cả hướng lẫn độ lớn vector. Hai vector cùng hướng nhưng có độ dài khác nhau có thể cho dot product khác nhau.
+Higher dot product values are typically ranked higher when a system uses inner product as its criterion. Unlike cosine similarity, dot product is affected by both vector direction and vector magnitude. Two vectors pointing in the same direction with different lengths can yield different dot products.
 
-Nếu cả hai vector đã được chuẩn hóa L2 về độ dài 1, ta có:
+If both vectors have been L2-normalized to length 1, we have:
 
 \[
 q\cdot d=\operatorname{cosine}(q,d)
 \]
 
-Khi đó, xếp hạng theo dot product và cosine similarity cho cùng thứ tự. Nếu vector không được chuẩn hóa, không được tự giả định hai cách đo này tương đương.
+In that case, ranking by dot product and cosine similarity produces the same order. If vectors are not normalized, do not assume these two measures are equivalent.
 
-### 2.3. Euclidean distance (khoảng cách Euclid, L2)
+### 2.3. Euclidean distance (L2 distance)
 
-Khoảng cách Euclid đo độ dài đoạn thẳng nối hai điểm trong không gian vector:
+Euclidean distance measures the length of the straight line connecting two points in vector space:
 
 \[
 \operatorname{L2}(q,d)=
 \sqrt{\sum_{i=1}^{n}(q_i-d_i)^2}
 \]
 
-Giá trị luôn không âm; bằng 0 khi hai vector giống hệt nhau. Giá trị càng nhỏ thì hai vector càng gần theo hình học Euclid. Metric này nhạy với độ lớn vector và thang đo của từng chiều.
+Values are always non-negative; equal to 0 when two vectors are identical. Smaller values indicate the two vectors are closer in Euclidean geometry. This metric is sensitive to vector magnitude and the scale of each dimension.
 
-### 2.4. So sánh nhanh
+### 2.4. Quick comparison
 
-| Thước đo | Đại lượng được tính | Chiều xếp hạng tốt hơn | Điểm cần chú ý |
+| Measure | Quantity computed | Better ranking direction | Key point to watch |
 |---|---|---|---|
-| Cosine similarity | Góc giữa hai vector | Cao hơn | Ít phụ thuộc độ lớn vector |
-| Cosine distance | Một trừ cosine similarity theo định nghĩa phổ biến | Thấp hơn | Phải kiểm tra hệ thống có dùng đúng phép biến đổi này không |
-| Dot product / inner product | Tổng tích các thành phần tương ứng | Cao hơn | Bị ảnh hưởng bởi độ lớn vector |
-| Euclidean / L2 distance | Độ dài đoạn thẳng giữa hai vector | Thấp hơn | Nhạy với độ lớn và thang đo |
+| Cosine similarity | Angle between two vectors | Higher | Less dependent on vector magnitude |
+| Cosine distance | One minus cosine similarity under the common definition | Lower | Must verify whether the system uses this exact transformation |
+| Dot product / inner product | Sum of products of corresponding components | Higher | Affected by vector magnitude |
+| Euclidean / L2 distance | Straight-line length between two vectors | Lower | Sensitive to magnitude and scale |
 
-Một số vector store biểu diễn inner product dưới dạng **negative inner product** để có thể sắp xếp tăng dần như các distance khác. Vì vậy, tên trường `score`, `distance` hoặc toán tử trong truy vấn chưa đủ để xác định chiều tốt hơn; phải đọc định nghĩa của metric.
+Some vector stores represent inner product as **negative inner product** so it can be sorted ascending like other distances. Therefore, field names like `score`, `distance`, or query operators are not enough to determine which direction is better; you must read the metric's definition.
 
-## 3. Ví dụ số: cùng một cặp vector, nhiều thước đo
+## 3. Numerical example: one pair of vectors, multiple measures
 
-Giả sử vector truy vấn và hai vector tài liệu là:
+Suppose a query vector and two document vectors are:
 
 \[
 q=(1,0),\quad d_1=(0.8,0.6),\quad d_2=(0,1)
 \]
 
-Các vector này chỉ dùng để minh họa phép tính, không đại diện cho embedding của một câu cụ thể.
+These vectors are purely for illustrating the calculations and do not represent embeddings of any specific sentence.
 
-| Cặp vector | Cosine similarity | Cosine distance | Euclidean distance |
+| Vector pair | Cosine similarity | Cosine distance | Euclidean distance |
 |---|---:|---:|---:|
-| \(q,d_1\) | 0.8 | 0.2 | khoảng 0.632 |
-| \(q,d_2\) | 0 | 1.0 | khoảng 1.414 |
+| \(q,d_1\) | 0.8 | 0.2 | approx. 0.632 |
+| \(q,d_2\) | 0 | 1.0 | approx. 1.414 |
 
-Với cả ba cách nhìn trong ví dụ, \(d_1\) gần \(q\) hơn \(d_2\). Nhưng giá trị 0.8, 0.2 và 0.632 không thể so sánh trực tiếp với nhau: chúng thuộc các thước đo và thang giá trị khác nhau.
+Under all three perspectives in this example, \(d_1\) is closer to \(q\) than \(d_2\). However, the values 0.8, 0.2, and 0.632 cannot be compared directly against each other: they belong to different measures and value scales.
 
-Một ví dụ khác cho thấy vì sao dot product và cosine không đồng nghĩa. Xét \(q=(1,0)\), \(a=(1,0)\) và \(b=(2,0)\):
+Another example shows why dot product and cosine are not synonymous. Consider \(q=(1,0)\), \(a=(1,0)\), and \(b=(2,0)\):
 
-- Cosine similarity của cả hai cặp \((q,a)\) và \((q,b)\) đều bằng 1 vì chúng cùng hướng.
-- Dot product lần lượt là 1 và 2.
-- Euclidean distance lần lượt là 0 và 1.
+- Cosine similarity for both pairs \((q,a)\) and \((q,b)\) is 1 because they point in the same direction.
+- Dot product is 1 and 2, respectively.
+- Euclidean distance is 0 and 1, respectively.
 
-Cosine xem hai vector cùng hướng là tương đồng tối đa, còn dot product và Euclidean vẫn phản ánh sự khác biệt về độ lớn. Do đó, kết quả xếp hạng có thể thay đổi khi đổi metric hoặc cách chuẩn hóa vector.
+Cosine treats two vectors pointing in the same direction as maximally similar, whereas dot product and Euclidean still reflect differences in magnitude. Consequently, ranking results can change when you change the metric or vector normalization.
 
-Với vector đã chuẩn hóa L2, cosine và Euclidean có quan hệ đơn điệu:
+For L2-normalized vectors, cosine and Euclidean have a monotonic relationship:
 
 \[
 \lVert q-d\rVert^2=2-2\operatorname{cosine}(q,d)
 \]
 
-Điều này giải thích vì sao hai metric có thể cho cùng thứ tự trong trường hợp vector đơn vị. Quan hệ đó không còn được bảo đảm khi vector chưa chuẩn hóa.
+This explains why the two metrics can produce the same ordering in the unit-vector case. That relationship is no longer guaranteed when vectors are unnormalized.
 
-## 4. Vì sao similarity score không phải xác suất đúng?
+## 4. Why is a similarity score not a probability of correctness?
 
-Một similarity score là kết quả của công thức hình học. Một xác suất là đại lượng có ý nghĩa thống kê: trong những trường hợp tương tự, sự kiện được dự đoán phải xảy ra với tần suất tương ứng nếu mô hình xác suất được hiệu chỉnh tốt.
+A similarity score is the output of a geometric formula. A probability is a quantity with statistical meaning: across similar cases, the predicted event must occur with matching frequency if the probability model is well calibrated.
 
-Ví dụ, hệ thống trả về một đoạn tài liệu có cosine similarity bằng `0.84`. Ta chỉ có thể nói rằng đoạn này đạt điểm tương đồng 0.84 theo metric và cách triển khai đang dùng. Không thể tự suy ra:
+For example, suppose a system returns a document chunk with a cosine similarity of `0.84`. We can only say that this chunk achieved a similarity score of 0.84 under the active metric and implementation. We cannot automatically infer that:
 
-- Tài liệu có 84% khả năng đúng.
-- Có 84% khả năng tài liệu trả lời đầy đủ câu hỏi.
-- Câu trả lời được sinh từ tài liệu có 84% khả năng chính xác.
+- The document has an 84% chance of being right.
+- There is an 84% chance the document fully answers the question.
+- An answer generated from the document has an 84% chance of being accurate.
 
-Điểm similarity không được tạo ra với cam kết xác suất. Các điểm có thể không được hiệu chỉnh, phân bố có thể thay đổi giữa các truy vấn, và điểm còn phụ thuộc mô hình embedding, dữ liệu, cách chia chunk, metric, bộ lọc metadata và vector store.
+Similarity scores are not produced with probability guarantees. Scores may be uncalibrated, distributions can vary across queries, and scores also depend on the embedding model, data, chunking strategy, metric, metadata filters, and vector store.
 
-Cũng cần tách hai câu hỏi khác nhau:
+Two distinct questions must also be separated:
 
-1. **Tài liệu có liên quan đến truy vấn không?** Đây là vấn đề relevance trong bước retrieval.
-2. **Nội dung tài liệu có đúng và câu trả lời cuối cùng có chính xác không?** Đây là vấn đề chất lượng nguồn, suy luận và sinh câu trả lời.
+1. **Is the document relevant to the query?** This is a relevance question in the retrieval step.
+2. **Is the document's content true and is the final answer accurate?** This is a question of source quality, reasoning, and answer generation.
 
-Một tài liệu có thể rất gần về mặt ngữ nghĩa nhưng đã lỗi thời, thiếu điều kiện áp dụng hoặc chứa thông tin sai. Một tài liệu có liên quan cũng có thể chỉ trả lời một phần câu hỏi. Retrieval score không thay thế việc kiểm tra nội dung và đánh giá câu trả lời.
+A document can be very close semantically yet outdated, missing applicability conditions, or containing false information. A relevant document may also answer only part of the question. Retrieval scores do not replace content inspection and answer evaluation.
 
-## 5. Đọc kết quả truy xuất trong Spring AI
+## 5. Reading retrieval results in Spring AI
 
-Spring AI cung cấp abstraction `VectorStore` để thực hiện tìm kiếm tương đồng. Ứng dụng có thể gửi truy vấn và giới hạn số kết quả trả về bằng `SearchRequest`:
+Spring AI provides the `VectorStore` abstraction to perform similarity search. An application can send a query and limit the number of returned results using `SearchRequest`:
 
 ```java
 import java.util.List;
@@ -186,13 +186,13 @@ public class KnowledgeRetriever {
 }
 ```
 
-Trong ví dụ, `topK(8)` yêu cầu lấy tối đa tám kết quả phù hợp nhất theo cách xếp hạng của vector store. Nó không có nghĩa cả tám tài liệu đều liên quan hoặc đúng. Ứng dụng vẫn cần xem nội dung, metadata và chất lượng của các đoạn được truy xuất.
+In this example, `topK(8)` requests at most the eight best-matching results according to the vector store's ranking. It does not mean all eight documents are relevant or correct. The application still needs to examine the content, metadata, and quality of the retrieved chunks.
 
-Spring AI và từng triển khai `VectorStore` có thể cung cấp thông tin distance/score theo cách khác nhau. Khi cần hiển thị hoặc ghi log điểm, hãy kiểm tra hợp đồng của phiên bản Spring AI và adapter đang dùng, cũng như tên và ý nghĩa của trường metadata được trả về. Không nên đổi tên một giá trị distance thành `confidence` nếu chưa có bước hiệu chỉnh xác suất.
+Spring AI and individual `VectorStore` implementations may expose distance/score information differently. When displaying or logging scores, check the contract of your Spring AI version and active adapter, as well as the name and meaning of any returned metadata fields. Do not rename a distance value to `confidence` without a proper probability calibration step.
 
-### 5.1. Phân biệt topK và similarity threshold
+### 5.1. Distinguishing topK and similarity threshold
 
-`topK` giới hạn số lượng kết quả tối đa. `similarityThreshold` đặt mức sàn để loại những kết quả không đạt điều kiện tương đồng mà abstraction hoặc adapter hỗ trợ. Có thể kết hợp hai tham số sau khi đã hiểu cách adapter tính và chuyển đổi điểm:
+`topK` caps the maximum number of results. `similarityThreshold` sets a floor to filter out results that fail to meet the similarity condition supported by the abstraction or adapter. Both parameters can be combined once you understand how the adapter computes and converts scores:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -204,21 +204,21 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ```
 
-Giá trị `0.72` ở đây chỉ là ví dụ cú pháp, không phải ngưỡng khuyến nghị cho mọi dự án. Trước khi cấu hình, cần xác nhận adapter diễn giải threshold theo similarity score nào và metric nào. Không áp dụng nguyên một con số cho các vector store hoặc embedding model khác nhau.
+The value `0.72` here is purely a syntax example, not a recommended threshold for every project. Before configuring it, confirm which similarity score and metric the adapter interprets the threshold against. Never apply the exact same number across different vector stores or embedding models.
 
-Nếu threshold quá thấp, kết quả yếu có thể lọt vào context và làm tăng nhiễu. Nếu threshold quá cao, hệ thống có thể bỏ sót tài liệu hữu ích hoặc không trả về kết quả nào. Cách chọn ngưỡng cần dựa trên tập truy vấn đã gắn nhãn, không dựa trên cảm giác rằng một con số trông có vẻ cao.
+If the threshold is too low, weak results can slip into the context and increase noise. If the threshold is too high, the system may miss useful documents or return no results at all. Threshold selection must be based on a labeled query set, not on a hunch that a number looks high.
 
-## 6. Lưu ý khi dùng PGvector
+## 6. Notes when using PGvector
 
-PGvector cung cấp các toán tử khác nhau cho những phép đo vector phổ biến. Với một cột embedding kiểu `vector`, các toán tử thường gặp gồm:
+PGvector provides different operators for common vector metrics. For an embedding column of type `vector`, common operators include:
 
-| Toán tử | Ý nghĩa | Sắp xếp tăng dần có nghĩa là |
+| Operator | Meaning | Ascending sort means |
 |---|---|---|
-| `<=>` | Cosine distance | Vector gần hơn theo cosine |
-| `<->` | Euclidean / L2 distance | Vector gần hơn theo L2 |
-| `<#>` | Negative inner product | Inner product lớn hơn |
+| `<=>` | Cosine distance | Closer vector by cosine |
+| `<->` | Euclidean / L2 distance | Closer vector by L2 |
+| `<#>` | Negative inner product | Larger inner product |
 
-Ví dụ truy vấn minh họa với cosine distance:
+Illustrative query example with cosine distance:
 
 ```sql
 SELECT
@@ -230,79 +230,79 @@ ORDER BY embedding <=> :query_vector ASC
 LIMIT 8;
 ```
 
-Tên bảng, tên cột và cú pháp bind vector cần điều chỉnh theo schema và driver của ứng dụng. Điểm quan trọng là `<=>` trả về **distance**: giá trị nhỏ hơn được xếp trước. Nếu ứng dụng hiển thị `1 - cosine_distance` như một cosine similarity theo định nghĩa tương ứng, cần đặt tên trường rõ ràng để tránh nhầm chiều.
+Table names, column names, and vector bind syntax should be adjusted to match your application's schema and driver. The crucial point is that `<=>` returns **distance**: smaller values come first. If the application exposes `1 - cosine_distance` as a cosine similarity per the corresponding definition, name the field clearly to avoid confusing the direction.
 
-Với truy vấn dùng `<#>`, kết quả là negative inner product. Sắp xếp tăng dần sẽ ưu tiên inner product lớn hơn vì số âm có độ lớn lớn hơn sẽ nhỏ hơn về mặt số học. Đừng diễn giải trực tiếp giá trị âm đó như cosine similarity.
+For queries using `<#>`, the result is the negative inner product. Sorting ascending prioritizes larger inner products because a negative number with a larger magnitude is arithmetically smaller. Do not interpret that negative value directly as cosine similarity.
 
-Khi tạo index HNSW hoặc IVFFlat, operator class của index phải khớp với phép đo dùng trong truy vấn. Ví dụ, cosine dùng `vector_cosine_ops`, L2 dùng `vector_l2_ops`, và inner product dùng `vector_ip_ops`. Chọn metric trong truy vấn nhưng tạo index cho metric khác có thể khiến hệ thống không dùng index như mong đợi hoặc có hành vi tìm kiếm không phù hợp với mục tiêu thiết kế.
+When creating an HNSW or IVFFlat index, the index's operator class must match the metric used in the query. For example, cosine uses `vector_cosine_ops`, L2 uses `vector_l2_ops`, and inner product uses `vector_ip_ops`. Querying with one metric while indexing for another can prevent the system from using the index as expected or cause search behavior misaligned with your design goals.
 
-## 7. Chọn metric và threshold bằng dữ liệu đánh giá
+## 7. Selecting metrics and thresholds using evaluation data
 
-Không có một threshold cố định dùng tốt cho mọi dự án. Một quy trình thực tế nên bắt đầu bằng tập truy vấn đại diện cho cách người dùng thật sự tìm kiếm.
+There is no single fixed threshold that works well for every project. A practical process should start with a set of queries representative of how users actually search.
 
-### Bước 1: Cố định điều kiện thử nghiệm
+### Step 1: Fix experimental conditions
 
-Ghi lại embedding model và phiên bản, kích thước vector, cách chuẩn hóa, chiến lược chunking, metric, cấu hình vector store và bộ lọc metadata. Đảm bảo vector của truy vấn và vector tài liệu được tạo theo cấu hình tương thích. Nếu thay model hoặc cách tiền xử lý, cần đánh giá lại.
+Record the embedding model and version, vector size, normalization method, chunking strategy, metric, vector store configuration, and metadata filters. Ensure query vectors and document vectors are generated under compatible configurations. If you change the model or preprocessing, re-evaluate.
 
-### Bước 2: Tạo tập truy vấn có nhãn
+### Step 2: Build a labeled query set
 
-Với mỗi truy vấn, xác định tài liệu nào liên quan, liên quan một phần hoặc không liên quan. Nhãn cần dựa trên tiêu chí nghiệp vụ rõ ràng. Nên có truy vấn ngắn, truy vấn dài, từ đồng nghĩa, cách diễn đạt khác nhau, truy vấn nhiều ý và trường hợp không có tài liệu phù hợp.
+For each query, identify which documents are relevant, partially relevant, or irrelevant. Labels should follow clear business criteria. Include short queries, long queries, synonyms, paraphrases, multi-intent queries, and cases where no matching document exists.
 
-### Bước 3: Đo chất lượng xếp hạng
+### Step 3: Measure ranking quality
 
-Một số chỉ số hữu ích:
+Useful metrics include:
 
-- **Precision@K:** tỷ lệ tài liệu liên quan trong K kết quả đầu tiên.
-- **Recall@K:** tỷ lệ tài liệu liên quan được tìm thấy trong K kết quả đầu tiên so với toàn bộ tài liệu liên quan đã biết.
-- **MRR (Mean Reciprocal Rank):** đánh giá vị trí xuất hiện của kết quả liên quan đầu tiên.
-- **nDCG@K:** đánh giá chất lượng thứ tự xếp hạng, có thể tính đến nhiều mức độ liên quan.
+- **Precision@K:** the proportion of relevant documents among the top K results.
+- **Recall@K:** the proportion of relevant documents found in the top K results out of all known relevant documents.
+- **MRR (Mean Reciprocal Rank):** evaluates the rank position at which the first relevant result appears.
+- **nDCG@K:** evaluates ranking order quality and can account for graded relevance levels.
 
-Các chỉ số này đánh giá retrieval và ranking. Chúng không tự chứng minh câu trả lời do mô hình sinh ra là đúng. Nếu mục tiêu là chất lượng RAG đầu cuối, cần thêm đánh giá tính đầy đủ, tính đúng đắn, khả năng dẫn chứng và mức độ bám sát nguồn.
+These metrics evaluate retrieval and ranking. They do not prove that the answer generated by the model is true. If the goal is end-to-end RAG quality, add evaluations for completeness, correctness, citation accuracy, and groundedness in source documents.
 
-### Bước 4: Chọn threshold theo chi phí sai sót
+### Step 4: Choose thresholds based on error cost
 
-Thử nhiều threshold trên tập validation và quan sát precision, recall cùng tỷ lệ truy vấn không có kết quả. Nếu hệ thống ưu tiên tránh đưa tài liệu không liên quan vào context, có thể chấp nhận recall thấp hơn để tăng precision. Nếu bỏ sót tài liệu gây hậu quả lớn, cần chú trọng recall và thiết kế bước reranking hoặc xác minh tiếp theo.
+Test multiple thresholds on a validation set and observe precision, recall, and the rate of queries returning no results. If the system prioritizes keeping irrelevant documents out of the context, you may accept lower recall to increase precision. If missing a document carries a high cost, prioritize recall and design a subsequent reranking or verification step.
 
-Giữ riêng một tập test chưa dùng để chọn threshold nhằm kiểm tra khả năng tổng quát hóa. Không chọn ngưỡng trên chính các truy vấn dùng để báo cáo kết quả cuối cùng.
+Keep a separate holdout test set untouched during threshold selection to verify generalization. Never select a threshold on the exact queries used to report final evaluation results.
 
-### Bước 5: Chỉ hiệu chỉnh xác suất khi thực sự cần
+### Step 5: Calibrate probabilities only when genuinely needed
 
-Nếu sản phẩm cần hiển thị xác suất tài liệu liên quan, cần thu thập ví dụ có nhãn và học một mô hình hiệu chỉnh từ score cùng các đặc trưng phù hợp. Có thể khảo sát logistic/Platt scaling hoặc isotonic regression, sau đó đánh giá trên dữ liệu độc lập bằng reliability diagram và Brier score.
+If the product needs to display the probability that a document is relevant, collect labeled examples and train a calibration model from the score and relevant features. You can explore logistic/Platt scaling or isotonic regression, then evaluate on independent data using reliability diagrams and Brier score.
 
-Ngay cả khi đã hiệu chỉnh xác suất tài liệu liên quan, đó vẫn là xác suất cho sự kiện đã định nghĩa và tập dữ liệu đã đánh giá. Nó không tự trở thành xác suất câu trả lời cuối cùng đúng. Khi phân bố truy vấn, kho tài liệu, embedding model hoặc pipeline thay đổi đáng kể, cần kiểm tra lại calibration.
+Even after calibrating the probability of document relevance, it remains a probability for the defined event and evaluated dataset. It does not automatically become the probability that the final answer is correct. Whenever the query distribution, document corpus, embedding model, or pipeline changes significantly, re-check calibration.
 
-## 8. Những lỗi diễn giải thường gặp
+## 8. Common misinterpretations
 
-| Cách hiểu sai | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| Score `0.9` nghĩa là đúng 90%. | Đây là điểm theo metric; muốn diễn giải thành xác suất phải hiệu chỉnh bằng dữ liệu có nhãn. |
-| Distance càng lớn càng tốt. | Với distance thông dụng như cosine distance hoặc L2, giá trị thấp hơn biểu thị gần hơn. |
-| Cosine, dot product và L2 luôn cho cùng thứ tự. | Chỉ trong một số điều kiện, chẳng hạn vector đã chuẩn hóa, thứ tự mới có thể tương đương. |
-| `topK(5)` nghĩa là có năm kết quả tốt. | Nó chỉ giới hạn tối đa năm kết quả được trả về. |
-| Tăng threshold luôn làm kết quả tốt hơn. | Threshold cao có thể tăng precision nhưng cũng làm giảm recall và khiến truy vấn không có kết quả. |
-| Tài liệu gần truy vấn nhất chắc chắn trả lời được câu hỏi. | Gần về embedding không bảo đảm tài liệu đầy đủ, mới nhất hoặc đúng sự thật. |
+| A score of `0.9` means 90% accurate. | This is a metric score; interpreting it as a probability requires calibration on labeled data. |
+| Larger distance is better. | For common distances such as cosine distance or L2, lower values indicate closer matches. |
+| Cosine, dot product, and L2 always give the same order. | Only under certain conditions, such as normalized vectors, can their rankings be equivalent. |
+| `topK(5)` means there are five good results. | It only caps the maximum number of returned results at five. |
+| Raising the threshold always improves results. | A higher threshold may raise precision, but it also lowers recall and causes queries to return no results. |
+| The document closest to the query definitely answers the question. | Embedding proximity does not guarantee a document is complete, up to date, or factually true. |
 
-Khi truy xuất kém, nên kiểm tra lần lượt tính tương thích của embedding model, chất lượng chunk, metadata filter, metric, operator/index class, `topK` và threshold. Thay đổi threshold không thể sửa được một embedding không biểu diễn tốt nội dung hoặc một kho tài liệu thiếu nguồn cần thiết.
+When retrieval is poor, inspect in order: embedding model compatibility, chunk quality, metadata filters, metric, operator/index class, `topK`, and threshold. Changing the threshold cannot fix an embedding that poorly represents content or a corpus missing the required sources.
 
-## 9. Gợi ý áp dụng trong một hệ thống Spring AI
+## 9. Example application in a Spring AI system
 
-Giả sử người dùng hỏi: “Làm thế nào thu hồi quyền truy cập khi nhân viên nghỉ việc?”. Vector store trả về ba đoạn với điểm tương đồng lần lượt là `0.86`, `0.79` và `0.74` theo cách hiển thị của adapter. Có thể dùng điểm để xếp hạng và chọn ứng viên cho bước xử lý tiếp theo, nhưng cần đọc nội dung:
+Suppose a user asks: "How do we revoke access permissions when an employee leaves?". The vector store returns three chunks with similarity scores of `0.86`, `0.79`, and `0.74` as reported by the adapter. You can use the scores to rank and select candidates for the next processing step, but you must read the content:
 
-1. Đoạn thứ nhất có thể mô tả quy trình vô hiệu hóa tài khoản và thu hồi session.
-2. Đoạn thứ hai có thể là checklist offboarding, có thông tin liên quan nhưng không nêu chi tiết kỹ thuật.
-3. Đoạn thứ ba có thể chỉ nói về chính sách mật khẩu, có từ ngữ liên quan nhưng không trả lời trực tiếp câu hỏi.
+1. The first chunk might describe the procedure for disabling accounts and revoking sessions.
+2. The second chunk might be an offboarding checklist containing related information without technical details.
+3. The third chunk might only discuss password policy, sharing related words without directly answering the question.
 
-Không thể kết luận đoạn đầu có “86% độ chính xác” hoặc cả ba đoạn đều đủ điều kiện đưa vào prompt. Ứng dụng cần xem nội dung, nguồn, thời điểm cập nhật và metadata như bộ phận, hệ thống hay phạm vi hiệu lực. Nếu cần, có thể dùng reranker hoặc bước đánh giá mức độ liên quan chi tiết hơn trước khi tạo câu trả lời.
+You cannot conclude that the first chunk has "86% accuracy" or that all three chunks qualify to enter the prompt. The application needs to inspect content, source, last-updated timestamp, and metadata such as department, system, or scope of applicability. If needed, use a reranker or a finer-grained relevance assessment step before generating an answer.
 
-Trong vận hành, nên ghi log đủ thông tin để tái hiện một lần truy xuất: model embedding và phiên bản, metric, threshold, topK, filter, định danh chunk và score/distance gốc. Tránh chỉ lưu một trường chung tên `confidence`; tên trường nên thể hiện đúng đại lượng, chẳng hạn `cosineDistance` hoặc `similarityScore`.
+In operations, log enough details to reproduce any retrieval call: embedding model and version, metric, threshold, topK, filters, chunk IDs, and raw score/distance. Avoid storing only a generic field named `confidence`; field names should reflect the actual quantity, such as `cosineDistance` or `similarityScore`.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- **Distance** đo độ tách biệt; với các distance thông dụng, thấp hơn nghĩa là gần hơn.
-- **Similarity** đo mức tương đồng; với các similarity thông dụng, cao hơn nghĩa là giống nhau hơn.
-- **Probability** mô tả khả năng của một sự kiện và cần được xây dựng, kiểm chứng, hiệu chỉnh bằng dữ liệu phù hợp.
-- Cosine, dot product và Euclidean phản ánh các khía cạnh hình học khác nhau; metric phải phù hợp với embedding model và cấu hình vector store.
-- Trong Spring AI, `topK` và `similarityThreshold` điều khiển việc chọn ứng viên. Chúng không chứng minh tài liệu hoặc câu trả lời là đúng.
-- Đánh giá retrieval bằng tập truy vấn có nhãn và các chỉ số ranking; đánh giá độ đúng của câu trả lời ở một bước riêng.
+- **Distance** measures separation; for common distances, lower means closer.
+- **Similarity** measures likeness; for common similarities, higher means more similar.
+- **Probability** describes the likelihood of an event and must be built, verified, and calibrated with appropriate data.
+- Cosine, dot product, and Euclidean reflect different geometric aspects; the metric must match the embedding model and vector store configuration.
+- In Spring AI, `topK` and `similarityThreshold` control candidate selection. They do not prove a document or answer is correct.
+- Evaluate retrieval using a labeled query set and ranking metrics; evaluate answer correctness in a separate step.
 
-Khi hiểu rõ ý nghĩa của từng con số, ta có thể dùng embedding và `VectorStore` để xếp hạng tài liệu một cách có kiểm soát, đồng thời thiết kế các bước xác minh phù hợp trước khi đưa nội dung vào câu trả lời của ứng dụng.
+When you clearly understand the meaning of each number, you can use embeddings and `VectorStore` to rank documents in a controlled manner while designing proper verification steps before bringing content into your application's responses.

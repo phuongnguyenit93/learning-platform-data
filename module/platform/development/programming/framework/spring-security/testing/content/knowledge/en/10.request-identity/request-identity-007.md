@@ -1,14 +1,14 @@
-# Kết hợp annotation người dùng và request post-processor có chủ ý
+# Intentionally Combining User Annotations and Request Post-Processors
 
-Trong kiểm thử Spring Security với `MockMvc`, có hai cách thường dùng để chuẩn bị danh tính: annotation như `@WithMockUser` thiết lập một `SecurityContext` mặc định cho test method hoặc test class; request post-processor như `.with(user(...))`, `.with(anonymous())` và `.with(authentication(...))` chuẩn bị danh tính cho một request cụ thể. Kết hợp hai cơ chế có chủ ý giúp một test method kiểm tra được nhiều tình huống: người dùng mặc định được phép, một người khác bị từ chối, quản trị viên được phép và khách chưa đăng nhập bị chặn.
+In Spring Security testing with `MockMvc`, there are two common ways to prepare an identity: annotations such as `@WithMockUser` set up a default `SecurityContext` for a test method or test class; request post-processors such as `.with(user(...))`, `.with(anonymous())`, and `.with(authentication(...))` prepare an identity for a specific request. Intentionally combining the two mechanisms lets a single test method verify multiple scenarios: the default user is allowed, another user is denied, an administrator is allowed, and an unauthenticated visitor is blocked.
 
-Bài học thuộc chương **Danh tính trên yêu cầu** của module `SPRING_SECURITY_TESTING`, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Trọng tâm ở đây là **cách phối hợp annotation người dùng với request post-processor** để điều khiển danh tính đầu vào chính xác, đọc đúng nguyên nhân của kết quả `200`/`401`/`403` và tránh nhầm lẫn về phạm vi tác động.
+This lesson belongs to the **Request Identity** chapter of the `SPRING_SECURITY_TESTING` module, where learners verify real authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. The focus here is **how to combine user annotations with request post-processors** to precisely control incoming identities, correctly interpret the causes of `200`/`401`/`403` outcomes, and avoid misconceptions about scope of impact.
 
-## 1. Hai lớp chuẩn bị danh tính trong một bài test
+## 1. Two Layers of Identity Setup in One Test
 
-### Annotation thiết lập danh tính mặc định
+### Annotation establishing a default identity
 
-`@WithMockUser` tạo một `SecurityContext` cho test method hoặc test class thông qua Spring Security Test listener. Ví dụ:
+`@WithMockUser` creates a `SecurityContext` for a test method or test class through the Spring Security Test listener. Example:
 
 ```java
 @Test
@@ -19,13 +19,13 @@ void readerCanReadReports() throws Exception {
 }
 ```
 
-Trong method trên, request không cần khai báo `.with(user(...))` vì danh tính mặc định đã được annotation chuẩn bị. Principal thường là `org.springframework.security.core.userdetails.User` do Spring Security Test tạo, username là `reader` và authority tương ứng là `ROLE_READER`.
+In this method, the request does not need `.with(user(...))` because the default identity was prepared by the annotation. The principal is typically an `org.springframework.security.core.userdetails.User` created by Spring Security Test, with username `reader` and corresponding authority `ROLE_READER`.
 
-Annotation phù hợp khi phần lớn request trong một method có chung một danh tính. Đặt annotation ở cấp class tạo mặc định cho các test method trong class; annotation ở method thể hiện rõ điều kiện riêng của method đó. Đây là **context của test**, không phải quá trình đăng nhập thật hoặc một tài khoản vừa được tạo trong database.
+Annotations are ideal when most requests in a method share a single identity. Placing an annotation at the class level establishes a default for test methods in that class; an annotation on a method states that method's specific precondition. This is **test context**, not a real login process or an account newly created in a database.
 
-### Request post-processor thay đổi danh tính cho một request
+### Request post-processor overriding identity for a single request
 
-Khi một request cần danh tính khác với mặc định, dùng `.with(...)`:
+When one request needs an identity different from the default, use `.with(...)`:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -37,40 +37,40 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isUnauthorized());
 ```
 
-Request post-processor đặt dữ liệu bảo mật cho request được xây dựng bởi lần `perform(...)` đó. Khi kết hợp với `@WithMockUser`, danh tính được khai báo tường minh tại request sẽ **ghi đè context mặc định cho request tương ứng**. Các request khác trong cùng method tiếp tục dùng context mặc định của annotation nếu không có processor ghi đè.
+A request post-processor sets security data for the request constructed by that `perform(...)` call. When combined with `@WithMockUser`, an identity declared explicitly on the request **overrides the default context for that specific request**. Other requests in the same method continue using the annotation's default context if no post-processor overrides them.
 
-Có thể hình dung:
+This can be visualized as:
 
 ```mermaid
 flowchart TD
     A["@WithMockUser: reader / ROLE_READER"] --> B["MockMvc test method"]
-    B --> C{"Request có .with(...)?"}
-    C -->|Không| D["Dùng danh tính mặc định reader"]
-    C -->|user(admin)| E["Request này dùng admin"]
-    C -->|user(writer)| F["Request này dùng writer"]
-    C -->|anonymous()| G["Request này là khách vô danh"]
+    B --> C{"Does request have .with(...)?"}
+    C -->|No| D["Uses default identity reader"]
+    C -->|user(admin)| E["This request uses admin"]
+    C -->|user(writer)| F["This request uses writer"]
+    C -->|anonymous()| G["This request is an anonymous visitor"]
     D --> H["SecurityFilterChain"]
     E --> H
     F --> H
     G --> H
 ```
 
-**Quy tắc thực hành:** annotation mô tả trạng thái mặc định của test; request post-processor mô tả ngoại lệ hoặc danh tính cần thử tại đúng request. Không cần gán annotation và processor cho mọi request nếu chúng đã có chung một mặc định rõ ràng.
+**Practical rule:** the annotation describes the test's default state; the request post-processor describes the exception or specific identity to test right on that request. There is no need to attach both an annotation and a post-processor to every request when they already share a clear default.
 
-## 2. Các API thường phối hợp
+## 2. Commonly Combined APIs
 
-| Công cụ | Phạm vi và tác động | Khi nào dùng |
+| Tool | Scope and impact | When to use |
 | --- | --- | --- |
-| `@WithMockUser` | Context mặc định cho method/class; principal chuẩn, role/authority giả lập | Nhiều request cùng một người dùng |
-| `@WithUserDetails` | Context mặc định lấy `UserDetails` từ `UserDetailsService` | Cần principal do service của ứng dụng tải |
-| `.with(user("name").roles(...))` | Danh tính `UserDetails` cho một request | Thử một role khác với annotation |
-| `.with(user(customUserDetails))` | Principal `UserDetails` tùy chỉnh cho một request | Controller cần dữ liệu principal nghiệp vụ |
-| `.with(authentication(auth))` | Đối tượng `Authentication` cụ thể cho một request | Cần kiểu token/principal/authority tùy chỉnh |
-| `.with(securityContext(context))` | `SecurityContext` dựng sẵn cho một request | Cần điều khiển trực tiếp context |
-| `.with(anonymous())` | Request vô danh | Kiểm tra khách chưa đăng nhập |
-| `.with(csrf())` | CSRF token hợp lệ cho request | Kiểm tra phân quyền của POST/PUT/PATCH/DELETE mà không bị thiếu CSRF che khuất |
+| `@WithMockUser` | Default context for method/class; standard principal, mocked roles/authorities | Multiple requests with the same user |
+| `@WithUserDetails` | Default context fetching `UserDetails` from `UserDetailsService` | Need a principal loaded by the application's service |
+| `.with(user("name").roles(...))` | `UserDetails` identity for a single request | Testing a role different from the annotation |
+| `.with(user(customUserDetails))` | Custom `UserDetails` principal for a single request | Controller needs domain principal data |
+| `.with(authentication(auth))` | Specific `Authentication` object for a single request | Need custom token/principal/authority types |
+| `.with(securityContext(context))` | Pre-built `SecurityContext` for a single request | Need direct control over the context |
+| `.with(anonymous())` | Anonymous request | Testing unauthenticated visitors |
+| `.with(csrf())` | Valid CSRF token for the request | Testing authorization of POST/PUT/PATCH/DELETE without missing CSRF masking the result |
 
-Các processor có thể kết hợp trên cùng một request khi chúng điều khiển các phần khác nhau, ví dụ danh tính và CSRF:
+Post-processors can be combined on the same request when they control orthogonal concerns, such as identity and CSRF:
 
 ```java
 mockMvc.perform(post("/api/reports")
@@ -79,16 +79,16 @@ mockMvc.perform(post("/api/reports")
     .andExpect(status().isCreated());
 ```
 
-Ở đây `user(...)` chuẩn bị authentication, còn `csrf()` chuẩn bị token CSRF. Một processor không thay thế chức năng của processor kia. Với các processor cùng thay đổi `SecurityContext`, chỉ nên chọn **một cách đặt danh tính cho mỗi request** để ý định và kết quả không phụ thuộc thứ tự ghép.
+Here `user(...)` prepares the authentication while `csrf()` prepares the CSRF token. One post-processor does not replace the other. For post-processors that both modify `SecurityContext`, choose **only one identity-setting mechanism per request** so intent and results do not depend on chaining order.
 
-## 3. Ví dụ chính sách truy cập cho báo cáo
+## 3. Sample Access Policy for Reports
 
-Giả sử API có hai thao tác:
+Suppose an API exposes two operations:
 
-- `GET /api/reports` chỉ cho phép role `READER` hoặc `ADMIN`.
-- `POST /api/reports` chỉ cho phép role `ADMIN`; CSRF vẫn bật theo mặc định.
+- `GET /api/reports` allows only roles `READER` or `ADMIN`.
+- `POST /api/reports` allows only role `ADMIN`; CSRF remains enabled by default.
 
-Cấu hình Servlet:
+Servlet configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -119,7 +119,7 @@ class ReportSecurityConfiguration {
 }
 ```
 
-Controller tối giản để quan sát response:
+Minimal controller to observe responses:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -144,7 +144,7 @@ class ReportController {
 }
 ```
 
-Trong project Maven, thêm dependency test nếu chưa có:
+In a Maven project, add the test dependency if not already present:
 
 ```xml
 <dependency>
@@ -154,7 +154,7 @@ Trong project Maven, thêm dependency test nếu chưa có:
 </dependency>
 ```
 
-Dùng Spring Boot để tạo `MockMvc` có filter chain:
+Use Spring Boot to wire `MockMvc` with the filter chain:
 
 ```java
 @SpringBootTest
@@ -166,11 +166,11 @@ class ReportAccessTests {
 }
 ```
 
-Nếu tự dựng `MockMvc` bằng `MockMvcBuilders`, hãy tích hợp Spring Security bằng `.apply(springSecurity())`. Không tắt filter bằng `@AutoConfigureMockMvc(addFilters = false)` khi mục tiêu là kiểm tra authorization HTTP.
+If constructing `MockMvc` manually with `MockMvcBuilders`, integrate Spring Security using `.apply(springSecurity())`. Do not disable filters via `@AutoConfigureMockMvc(addFilters = false)` when the goal is testing HTTP authorization.
 
-## 4. Một test method: annotation làm mặc định, processor ghi đè từng request
+## 4. One Test Method: Annotation as Default, Post-Processor Overriding per Request
 
-Đây là tình huống chính của bài. Test method bắt đầu với `reader` do `@WithMockUser` thiết lập. Sau đó từng request chủ động thử các danh tính khác nhau:
+This is the core scenario of the lesson. The test method starts with `reader` set by `@WithMockUser`. Then individual requests explicitly exercise different identities:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -200,50 +200,50 @@ class ReportAccessTests {
     void annotationProvidesDefaultAndRequestProcessorsOverrideIt()
             throws Exception {
 
-        // Không chỉ định .with(...): dùng reader từ @WithMockUser.
+        // No .with(...) specified: uses reader from @WithMockUser.
         mockMvc.perform(get("/api/reports"))
             .andExpect(status().isOk())
             .andExpect(content().string("reports"));
 
-        // Request này dùng writer; annotation không cấp quyền READER.
+        // This request uses writer; the annotation does not grant READER.
         mockMvc.perform(get("/api/reports")
                 .with(user("writer").roles("WRITER")))
             .andExpect(status().isForbidden());
 
-        // Request này dùng admin, được phép theo rule.
+        // This request uses admin, permitted by the rule.
         mockMvc.perform(get("/api/reports")
                 .with(user("admin").roles("ADMIN")))
             .andExpect(status().isOk());
 
-        // Request này được xử lý như khách chưa đăng nhập.
+        // This request is handled as an unauthenticated visitor.
         mockMvc.perform(get("/api/reports")
                 .with(anonymous()))
             .andExpect(status().isUnauthorized());
 
-        // Danh tính mặc định của annotation vẫn dùng cho request mới.
+        // The annotation's default identity still applies to subsequent requests.
         mockMvc.perform(get("/api/reports"))
             .andExpect(status().isOk());
     }
 }
 ```
 
-Kết quả cần đọc theo từng request:
+Inspect the results per request:
 
-| Thứ tự | Danh tính hiệu lực | Cách chuẩn bị | Kết quả với HTTP Basic |
+| Order | Effective identity | How prepared | Result with HTTP Basic |
 | --- | --- | --- | --- |
 | 1 | reader / `ROLE_READER` | `@WithMockUser` | `200` |
 | 2 | writer / `ROLE_WRITER` | `.with(user(...))` | `403` |
 | 3 | admin / `ROLE_ADMIN` | `.with(user(...))` | `200` |
 | 4 | anonymous | `.with(anonymous())` | `401` |
-| 5 | reader / `ROLE_READER` | Trở lại context mặc định | `200` |
+| 5 | reader / `ROLE_READER` | Falls back to default context | `200` |
 
-Ca thứ hai chứng minh request processor ghi đè danh tính mặc định ở request đó. Ca thứ năm chứng minh việc ghi đè không biến annotation thành một trạng thái writer/anonymous cho toàn bộ method. Cách viết này rất hữu ích khi muốn so sánh nhiều principal trong cùng một kịch bản nghiệp vụ.
+The second request demonstrates that the request post-processor overrides the default identity on that request. The fifth request demonstrates that overriding does not mutate the annotation into a writer/anonymous state for the rest of the method. This style is very helpful when comparing several principals within a single business scenario.
 
-**Lưu ý về response:** các mã `401` và `403` trong bảng dựa trên cấu hình HTTP Basic. Nếu ứng dụng dùng form login, request anonymous có thể nhận redirect `302`. Một người dùng đã xác thực nhưng thiếu quyền thường nhận `403`. Hãy kiểm tra `AuthenticationEntryPoint` và `AccessDeniedHandler` thực tế của ứng dụng.
+**Note on responses:** the `401` and `403` codes in the table assume the HTTP Basic configuration. If the application uses form login, anonymous requests may receive a `302` redirect. An authenticated user lacking permission typically receives `403`. Always verify against the application's actual `AuthenticationEntryPoint` and `AccessDeniedHandler`.
 
-## 5. Kết hợp annotation và processor cho request thay đổi trạng thái
+## 5. Combining Annotations and Post-Processors for State-Changing Requests
 
-Khi kiểm tra `POST`, `PUT`, `PATCH` hoặc `DELETE`, cần tách quyết định phân quyền khỏi kiểm tra CSRF. Trong cấu hình ví dụ, `POST /api/reports` yêu cầu `ADMIN` và CSRF đang bật.
+When testing `POST`, `PUT`, `PATCH`, or `DELETE`, separate authorization decisions from CSRF checks. In the sample configuration, `POST /api/reports` requires `ADMIN` and CSRF is enabled.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -257,36 +257,36 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WithMockUser(username = "reader", roles = "READER")
 void adminOverrideMustAlsoHaveValidCsrf() throws Exception {
 
-    // Đã ghi đè reader thành admin, nhưng request thiếu CSRF.
+    // Overrode reader with admin, but the request lacks CSRF.
     mockMvc.perform(post("/api/reports")
             .with(user("admin").roles("ADMIN")))
         .andExpect(status().isForbidden());
 
-    // Cùng danh tính admin, thêm CSRF token hợp lệ.
+    // Same admin identity, adding a valid CSRF token.
     mockMvc.perform(post("/api/reports")
             .with(user("admin").roles("ADMIN"))
             .with(csrf()))
         .andExpect(status().isCreated());
 
-    // Request không ghi đè vẫn dùng reader mặc định; CSRF hợp lệ
-    // nhưng reader không có quyền ADMIN.
+    // Unoverridden request still uses default reader; CSRF is valid
+    // but reader lacks the ADMIN role.
     mockMvc.perform(post("/api/reports")
             .with(csrf()))
         .andExpect(status().isForbidden());
 }
 ```
 
-Ba kết quả có ba cách giải thích:
+The three outcomes have three distinct explanations:
 
-1. Admin thiếu CSRF: `403` do CSRF filter chặn request.
-2. Admin có CSRF: `201` vì vượt qua CSRF và có `ROLE_ADMIN`.
-3. Reader có CSRF: `403` do thiếu quyền `ROLE_ADMIN`.
+1. Admin without CSRF: `403` because the CSRF filter blocks the request.
+2. Admin with CSRF: `201` because it passes CSRF and holds `ROLE_ADMIN`.
+3. Reader with CSRF: `403` because it lacks the `ROLE_ADMIN` permission.
 
-Test thứ ba rất quan trọng: nếu chỉ kiểm tra một response `403`, ta không biết request bị chặn bởi CSRF hay authorization. Thêm token hợp lệ giúp cô lập điều kiện phân quyền. Ngược lại, test thiếu token phải giữ danh tính đủ quyền để xác nhận CSRF đang bảo vệ endpoint.
+The third check is crucial: if you only assert a `403` response, you do not know whether the request was blocked by CSRF or by authorization. Adding a valid token isolates the authorization condition. Conversely, a missing-token test must keep an identity with sufficient permissions to confirm CSRF is protecting the endpoint.
 
-## 6. Kết hợp `@WithUserDetails` với request post-processor
+## 6. Combining `@WithUserDetails` with Request Post-Processors
 
-`@WithUserDetails` phù hợp khi ứng dụng có một `UserDetailsService` thực sự tạo principal tùy chỉnh và bài test muốn dùng principal được service tải làm mặc định:
+`@WithUserDetails` fits when an application has a real `UserDetailsService` that produces a custom principal and the test wants the service-loaded principal as its default:
 
 ```java
 @Test
@@ -297,16 +297,16 @@ void userDetailsServiceProvidesDefaultPrincipal() throws Exception {
 }
 ```
 
-Annotation này tải `UserDetails` từ bean `UserDetailsService` trong test context để tạo `SecurityContext`. Nó **không gửi mật khẩu của Alice qua HTTP** và không thực hiện xác thực login. Nếu cần kiểm tra một request với người dùng khác, có thể dùng `.with(user(otherUserDetails))` trên request tương ứng, miễn là principal đó triển khai `UserDetails` và phù hợp với controller.
+This annotation loads `UserDetails` from the `UserDetailsService` bean in the test context to build the `SecurityContext`. It **does not send Alice's password over HTTP** and does not perform login authentication. If a single request needs a different user, you can apply `.with(user(otherUserDetails))` on that request, provided the principal implements `UserDetails` and satisfies the controller.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Test
 @WithUserDetails("alice")
 void loadedPrincipalIsDefaultButOneRequestUsesBob() throws Exception {
 
-    // Dùng UserDetails được tải cho Alice.
+    // Uses the UserDetails loaded for Alice.
     mockMvc.perform(get("/api/profile"))
            .andExpect(status().isOk());
 
@@ -315,22 +315,22 @@ void loadedPrincipalIsDefaultButOneRequestUsesBob() throws Exception {
             .authorities("ROLE_USER")
             .build();
 
-    // Request này dùng Bob thay cho Alice.
+    // This request uses Bob instead of Alice.
     mockMvc.perform(get("/api/profile")
             .with(user(bob)))
            .andExpect(status().isOk());
 
-    // Request mới không override quay lại principal mặc định Alice.
+    // A new unoverridden request returns to default principal Alice.
     mockMvc.perform(get("/api/profile"))
            .andExpect(status().isOk());
 }
 ```
 
-Đoạn trên giả định ứng dụng có bean `UserDetailsService` trả về Alice và endpoint hồ sơ cho phép cả Alice lẫn Bob. Nếu endpoint yêu cầu principal domain tùy chỉnh, fixture Bob phải dùng đúng implementation mà controller cần.
+The snippet above assumes the application has a `UserDetailsService` bean returning Alice and a profile endpoint permitting both Alice and Bob. If the endpoint expects a custom domain principal, Bob's fixture must use the exact implementation required by the controller.
 
-## 7. Khi nào nên dùng `authentication(...)` hoặc `securityContext(...)`?
+## 7. When Should You Use `authentication(...)` or `securityContext(...)`?
 
-Annotation người dùng thường đủ cho các test role đơn giản. Nhưng có trường hợp controller hoặc service phụ thuộc loại authentication cụ thể, chẳng hạn `JwtAuthenticationToken` hoặc principal không triển khai `UserDetails`. Khi đó, request processor có thể ghi đè danh tính mặc định bằng đối tượng chính xác:
+User annotations are usually enough for straightforward role tests. However, sometimes a controller or service depends on a specific authentication type, such as `JwtAuthenticationToken` or a principal that does not implement `UserDetails`. In such cases, a request post-processor can override the default identity with the exact object:
 
 ```java
 Authentication customAuth =
@@ -345,7 +345,7 @@ mockMvc.perform(get("/api/tenant-reports")
     .andExpect(status().isOk());
 ```
 
-Nếu đã chuẩn bị sẵn cả context, dùng `.with(securityContext(context))`:
+If an entire context is already prepared, use `.with(securityContext(context))`:
 
 ```java
 SecurityContext requestContext = SecurityContextHolder.createEmptyContext();
@@ -356,58 +356,58 @@ mockMvc.perform(get("/api/tenant-reports")
     .andExpect(status().isOk());
 ```
 
-Khi request có `authentication(...)` hoặc `securityContext(...)`, đó là danh tính tường minh của request, thay cho danh tính mặc định từ annotation. Tránh ghép nhiều processor cùng ghi context trong một request; hãy chọn một cách duy nhất để kết quả dễ đọc và không phụ thuộc thứ tự.
+When a request specifies `authentication(...)` or `securityContext(...)`, that becomes the request's explicit identity, replacing the default identity from the annotation. Avoid chaining multiple context-setting post-processors on the same request; pick a single approach so results remain readable and independent of ordering.
 
-## 8. Phạm vi và vòng đời của annotation cùng request processor
+## 8. Scope and Lifecycle of Annotations and Request Post-Processors
 
-Để kết hợp chính xác, cần phân biệt các phạm vi:
+To combine them accurately, distinguish their scopes:
 
-| Thành phần | Phạm vi | Vòng đời |
+| Component | Scope | Lifecycle |
 | --- | --- | --- |
-| `@WithMockUser` ở class | Mặc định cho các test method của class | Spring Security Test thiết lập trước từng method và dọn context theo test lifecycle |
-| `@WithMockUser` ở method | Test method đó | Được chuẩn bị trước khi method chạy |
-| `@WithUserDetails` | Test method/class tương tự annotation người dùng | Tải principal qua `UserDetailsService` của test context |
-| `.with(user(...))` | Request `MockMvc.perform(...)` cụ thể | Chỉ áp dụng cho request được xây dựng |
-| `.with(anonymous())` | Request cụ thể | Tạo trạng thái khách cho request đó |
-| `.with(csrf())` | Request cụ thể | Thêm CSRF token test vào request |
+| `@WithMockUser` on class | Default for test methods in the class | Set up by Spring Security Test before each method and cleared per test lifecycle |
+| `@WithMockUser` on method | That test method | Prepared before the method runs |
+| `@WithUserDetails` | Test method/class, like `@WithMockUser` | Loads principal via the test context's `UserDetailsService` |
+| `.with(user(...))` | Specific `MockMvc.perform(...)` request | Applies only to the constructed request |
+| `.with(anonymous())` | Specific request | Establishes guest state for that request |
+| `.with(csrf())` | Specific request | Adds a test CSRF token to the request |
 
-Annotation không tạo ra session đăng nhập production. Request processor cũng không tự ghi một tài khoản vào database hay bảo đảm context sẽ tồn tại cho HTTP request kế tiếp. Nếu muốn kiểm tra lưu/khôi phục `SecurityContext` qua session, cần test luồng login/session thật và dùng cùng `MockHttpSession` theo cấu hình ứng dụng.
+Annotations do not create a production login session. Nor do request post-processors write accounts to a database or guarantee the context persists to the next HTTP request. If you want to verify saving/restoring `SecurityContext` across a session, test the real login/session flow using the same `MockHttpSession` per application configuration.
 
-Cũng không nên sửa trực tiếp `SecurityContextHolder.getContext()` để thay đổi danh tính giữa các request trong cùng test nếu mục tiêu là kiểm tra request-specific identity. Việc đó thay đổi context trên thread hiện hành, làm test khó đọc và có nguy cơ ảnh hưởng test khác nếu dọn dẹp không đúng. `.with(...)` biểu đạt rõ danh tính nào thuộc request nào.
+Also avoid mutating `SecurityContextHolder.getContext()` directly to swap identities between requests in the same test when the goal is testing request-specific identity. That mutates the current thread's context, harms readability, and risks leaking state into other tests if cleanup fails. `.with(...)` clearly expresses which identity belongs to which request.
 
-## 9. Các lỗi thường gặp khi kết hợp hai cơ chế
+## 9. Common Mistakes When Combining Both Mechanisms
 
-### Gắn annotation nhưng quên request cần override
+### Applying an annotation and forgetting the request that needs an override
 
-Nếu method có `@WithMockUser(roles = "ADMIN")` thì một request không có `.with(...)` sẽ dùng quyền ADMIN. Đừng dùng cấu hình mặc định quá mạnh cho test kiểm tra quyền hạn chế mà quên override bằng người dùng thường hoặc anonymous. Chọn một default gần với tình huống thông thường của method.
+If a method has `@WithMockUser(roles = "ADMIN")`, any request without `.with(...)` runs with ADMIN privileges. Do not pick an overly permissive default for tests checking restricted access and forget to override with an ordinary user or anonymous visitor. Choose a default matching the method's primary scenario.
 
-### Dùng `user("alice")` để mô phỏng khách vô danh
+### Using `user("anonymousUser")` to simulate an anonymous visitor
 
-`user("anonymousUser")` vẫn tạo một authentication người dùng giả lập; tên principal trùng với chuỗi mặc định của anonymous không biến nó thành `AnonymousAuthenticationToken`. Dùng `.with(anonymous())` để kiểm tra khách chưa đăng nhập.
+`user("anonymousUser")` still constructs a mocked user authentication; matching the default anonymous principal name does not turn it into an `AnonymousAuthenticationToken`. Use `.with(anonymous())` to test unauthenticated visitors.
 
-### Nghĩ request processor thay đổi annotation cho cả method
+### Assuming a request post-processor alters the annotation for the whole method
 
-`.with(user(...))` chỉ chuẩn bị danh tính cho request được gọi. Nó không thay đổi annotation hoặc `TestSecurityContextHolder` làm mặc định cho các request tiếp theo. Có thể kiểm chứng bằng cách gửi một request override rồi gửi request không override trong cùng method.
+`.with(user(...))` prepares an identity only for the request on which it is invoked. It does not alter the annotation or `TestSecurityContextHolder` default for subsequent requests. You can verify this by sending an overridden request followed by a non-overridden request in the same method.
 
-### Ghép nhiều processor cùng đặt danh tính
+### Chaining multiple identity-setting post-processors
 
-Không nên ghép `.with(user(...))` và `.with(authentication(...))` trên cùng một request rồi dựa vào thứ tự để quyết định danh tính. Chọn một processor danh tính. Có thể ghép nó với processor độc lập như `csrf()`.
+Do not chain `.with(user(...))` and `.with(authentication(...))` on the same request and rely on ordering to decide the effective identity. Pick one identity post-processor. You can combine it with orthogonal post-processors such as `csrf()`.
 
-### Đọc `403` mà không xác định bộ lọc đã từ chối
+### Reading `403` without identifying which filter rejected the request
 
-`403` có thể do thiếu role, CSRF, hoặc logic nghiệp vụ. Với request thay đổi trạng thái, thêm CSRF token hợp lệ khi kiểm tra authorization và giữ một test riêng cho CSRF bị thiếu/sai. Với tenant hoặc ownership rule, kiểm tra body hoặc tương tác controller để xác định tầng từ chối.
+A `403` can stem from a missing role, CSRF, or business logic. For state-changing requests, supply a valid CSRF token when testing authorization and keep a separate test for missing/invalid CSRF. For tenant or ownership rules, inspect the response body or controller interactions to pinpoint which layer denied access.
 
-### Dùng `@WithMockUser` với principal không đúng kiểu
+### Using `@WithMockUser` with an incompatible principal type
 
-`@WithMockUser` cung cấp principal chuẩn. Nếu controller dùng `@AuthenticationPrincipal CustomPrincipal`, annotation này có thể không đáp ứng kiểu dữ liệu. Hãy dùng `@WithUserDetails` nếu service trả về custom `UserDetails`, hoặc `.with(user(customUserDetails))`/`.with(authentication(customAuth))` để cung cấp đúng principal.
+`@WithMockUser` provides a standard principal. If a controller uses `@AuthenticationPrincipal CustomPrincipal`, this annotation may not supply the required type. Use `@WithUserDetails` if a service returns a custom `UserDetails`, or `.with(user(customUserDetails))`/`.with(authentication(customAuth))` to provide the exact principal.
 
-### Tắt filter chain khi muốn kiểm tra authorization
+### Disabling the filter chain when testing authorization
 
-`@AutoConfigureMockMvc(addFilters = false)` hoặc `standaloneSetup(...)` thiếu Spring Security filter có thể khiến request không đi qua quy tắc thật. Bảo đảm `MockMvc` tích hợp Spring Security, rồi kiểm tra cả trường hợp được phép và bị từ chối.
+`@AutoConfigureMockMvc(addFilters = false)` or `standaloneSetup(...)` without the Spring Security filter can allow requests to skip real rules. Ensure `MockMvc` integrates Spring Security, then test both allowed and denied cases.
 
-## 10. Ranh giới Servlet và Reactive
+## 10. Servlet and Reactive Boundary
 
-Các ví dụ `@WithMockUser` kết hợp `.with(...)` trong bài sử dụng Spring Security Test cho Servlet và `MockMvc`. Với WebFlux, request được gửi bằng `WebTestClient` và request-specific security configurers qua `mutateWith(...)`, chẳng hạn `mockUser()` hoặc `mockJwt()`:
+The `@WithMockUser` plus `.with(...)` examples in this lesson use Spring Security Test for Servlet and `MockMvc`. In WebFlux, requests are issued via `WebTestClient` with request-specific security configurers via `mutateWith(...)`, such as `mockUser()` or `mockJwt()`:
 
 ```java
 WebTestClient securedClient = WebTestClient
@@ -425,19 +425,19 @@ securedClient
     .expectStatus().isOk();
 ```
 
-Đoạn code trên minh họa request Reactive có người dùng ADMIN được giả lập. Nó không sử dụng `SecurityMockMvcRequestPostProcessors`. Khi cần danh tính mặc định hoặc context test trong WebFlux, sử dụng các hỗ trợ test Reactive tương ứng và kiểm tra cách chúng được truyền qua Reactor Context. Không giả định Servlet thread-local context tự động được WebFlux sử dụng.
+The snippet above illustrates a Reactive request with a mocked `ADMIN` user. It does not use `SecurityMockMvcRequestPostProcessors`. When you need a default identity or test context in WebFlux, use the corresponding Reactive test helpers and verify how they propagate through the Reactor Context. Do not assume Servlet thread-local context is automatically read by WebFlux.
 
-## 11. Bài tập: lập ma trận danh tính trong một test method
+## 11. Exercise: Building an Identity Matrix Inside One Test Method
 
-Giả sử `GET /api/invoices` cho phép `ACCOUNTANT` và `ADMIN`; `POST /api/invoices` chỉ cho phép `ADMIN` và có CSRF bật. Hãy viết một test method với `@WithMockUser(username = "accountant", roles = "ACCOUNTANT")` rồi thêm request processor để kiểm tra:
+Suppose `GET /api/invoices` permits `ACCOUNTANT` and `ADMIN`; `POST /api/invoices` permits only `ADMIN` with CSRF enabled. Write a test method annotated with `@WithMockUser(username = "accountant", roles = "ACCOUNTANT")` and add request post-processors to verify:
 
-1. Request GET không override: accountant được phép.
-2. Request GET với `user("clerk").roles("CLERK")`: bị `403`.
-3. Request GET với `user("admin").roles("ADMIN")`: được phép.
-4. Request GET với `anonymous()`: bị yêu cầu xác thực theo entry point.
-5. Request POST với `user("admin").roles("ADMIN")` nhưng thiếu CSRF: bị `403` do CSRF.
-6. Request POST với cùng danh tính admin và `csrf()` hợp lệ: được phép.
-7. Request POST có `csrf()` nhưng không override danh tính mặc định accountant: bị `403` do thiếu quyền ADMIN.
-8. Request GET cuối cùng không override: vẫn dùng accountant từ annotation.
+1. Unoverridden GET request: accountant is allowed.
+2. GET request with `user("clerk").roles("CLERK")`: receives `403`.
+3. GET request with `user("admin").roles("ADMIN")`: is allowed.
+4. GET request with `anonymous()`: is challenged for authentication per the entry point.
+5. POST request with `user("admin").roles("ADMIN")` but missing CSRF: receives `403` due to CSRF.
+6. POST request with the same admin identity and valid `csrf()`: is allowed.
+7. POST request with `csrf()` but without overriding the default accountant identity: receives `403` due to missing `ADMIN` role.
+8. Final unoverridden GET request: still uses accountant from the annotation.
 
-Khi đọc kết quả, ghi lại **danh tính mặc định**, **processor đã áp dụng**, **authority hiệu lực**, **CSRF token** và **tầng tạo response**. Annotation giúp giảm lặp lại fixture chung; request post-processor cho phép kiểm tra các ngoại lệ có chủ đích ngay trên từng request. Phối hợp hai cơ chế như vậy tạo ra test dễ đọc, xác định rõ danh tính và có thể phân biệt nguyên nhân được phép hoặc bị từ chối.
+When reviewing outcomes, record **default identity**, **applied post-processor**, **effective authority**, **CSRF token**, and **which layer produced the response**. Annotations reduce fixture repetition; request post-processors let you test intentional exceptions right on each request. Combining both mechanisms produces readable tests with unambiguous identities that clearly separate reasons for permission or denial.

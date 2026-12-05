@@ -1,37 +1,37 @@
-# Mức độ trưởng thành Richardson
+# Richardson Maturity Model
 
-Mức độ trưởng thành Richardson (Richardson Maturity Model, thường viết tắt là RMM) là mô hình dùng để đánh giá cách một API Web tận dụng các đặc tính của HTTP và hypermedia. Mô hình chia cách thiết kế API thành bốn mức, từ mức 0 đến mức 3. Mỗi mức thể hiện một bước tiến trong cách client tương tác với server: từ gọi một endpoint kiểu RPC, đến định danh tài nguyên, sử dụng ngữ nghĩa HTTP, rồi khám phá hành động thông qua liên kết hypermedia.
+The Richardson Maturity Model (often abbreviated as RMM) is a model used to evaluate how well a Web API leverages the properties of HTTP and hypermedia. The model divides API design into four levels, from level 0 to level 3. Each level represents a step forward in how clients interact with the server: from calling an RPC-style single endpoint, to identifying resources, using HTTP semantics, and then discovering actions through hypermedia links.
 
-Trong module Spring HATEOAS, RMM giúp xác định vai trò của thư viện: Spring HATEOAS hỗ trợ rõ nhất cho mức 3, nơi biểu diễn tài nguyên mang các liên kết và affordance để client khám phá bước tiếp theo. Tuy vậy, thêm dependency hoặc trả về JSON có trường `_links` chưa tự động khiến API đạt mức 3. Điều quan trọng là client có thể sử dụng các quan hệ hypermedia để điều hướng và thực hiện workflow mà không phải tự mã hóa cấu trúc URI của server.
+In the Spring HATEOAS module, RMM helps clarify the library's role: Spring HATEOAS provides its strongest support for level 3, where resource representations carry links and affordances so clients discover the next step. However, adding the dependency or returning JSON with a `_links` field does not automatically bring an API to level 3. What matters is that clients can use hypermedia relations to navigate and execute workflows without hardcoding the server's URI structure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích bốn mức 0, 1, 2 và 3 của Richardson Maturity Model.
-- Phân biệt việc phân tách URI theo tài nguyên, sử dụng HTTP method đúng ngữ nghĩa và cung cấp hypermedia controls.
-- Đánh giá một workflow API đang ở mức nào và nhận diện bước cải thiện phù hợp.
-- Dùng Spring HATEOAS để tạo biểu diễn tài nguyên có link theo trạng thái nghiệp vụ.
-- Kiểm thử link, media type và khả năng điều hướng của phản hồi HAL.
+- Explain the four levels—0, 1, 2, and 3—of the Richardson Maturity Model.
+- Distinguish separating URIs by resources, using HTTP methods with accurate semantics, and providing hypermedia controls.
+- Evaluate which level an API workflow is at and identify appropriate steps for improvement.
+- Use Spring HATEOAS to create resource representations with links driven by business state.
+- Test links, media types, and navigability of HAL responses.
 
-## 1. Richardson Maturity Model là gì?
+## 1. What is the Richardson Maturity Model?
 
-Leonard Richardson giới thiệu mô hình này như một cách diễn giải mức độ sử dụng các ý tưởng của Web trong thiết kế API. Martin Fowler phổ biến mô hình qua bài viết về Richardson Maturity Model. Mô hình có bốn mức:
+Leonard Richardson introduced this model as a way to describe how deeply an API design applies the ideas of the Web. Martin Fowler popularized the model in his article on the Richardson Maturity Model. The model has four levels:
 
-| Mức | Tên thường gọi | Đặc điểm chính |
+| Level | Common name | Key characteristics |
 |---|---|---|
-| 0 | The Swamp of POX | Một endpoint hoặc một điểm gọi tập trung; HTTP chủ yếu làm phương tiện truyền tải |
-| 1 | Resources | Nhiều URI định danh các tài nguyên khác nhau |
-| 2 | HTTP Verbs | Kết hợp URI tài nguyên với HTTP method và status code có ngữ nghĩa phù hợp |
-| 3 | Hypermedia Controls | Biểu diễn chứa link và thông tin điều khiển để client khám phá trạng thái tiếp theo |
+| 0 | The Swamp of POX | A single endpoint or centralized invocation point; HTTP mainly acts as a transport |
+| 1 | Resources | Multiple URIs identify distinct resources |
+| 2 | HTTP Verbs | Combines resource URIs with semantically appropriate HTTP methods and status codes |
+| 3 | Hypermedia Controls | Representations contain links and control metadata for clients to discover the next state |
 
-RMM là mô hình đánh giá thực hành, không phải một tiêu chuẩn chứng nhận REST chính thức. Nó tập trung vào cách API sử dụng tài nguyên, HTTP và hypermedia. Một API ở mức 3 vẫn cần xem xét các ràng buộc REST khác như client-server, stateless, cache, layered system và (tùy chọn) code-on-demand. Vì vậy, không nên dùng một con số RMM duy nhất để khẳng định toàn bộ chất lượng hoặc mức tuân thủ REST của hệ thống.
+RMM is a practical evaluation model, not an official REST certification standard. It focuses on how an API uses resources, HTTP, and hypermedia. A level 3 API still needs to consider other REST constraints such as client-server, stateless, cacheable, layered system, and (optional) code-on-demand. Therefore, you should not use a single RMM number to assert a system's overall quality or full REST compliance.
 
-Để hiểu các mức, ta sẽ dùng cùng một nghiệp vụ: khách hàng đặt một khung giờ khám với bác sĩ, xem lịch đặt và hủy lịch khi còn đủ điều kiện.
+To understand the levels, we will use the same business flow: a customer books an appointment slot with a doctor, views the booking, and cancels the booking while still eligible.
 
-## 2. Mức 0 — The Swamp of POX
+## 2. Level 0 — The Swamp of POX
 
-Ở mức 0, client gọi một endpoint tập trung và gửi thông tin về hành động cần thực hiện trong phần thân request. Server thường phân biệt các thao tác bằng trường action hoặc cấu trúc payload. HTTP được dùng chủ yếu như một đường truyền để chuyển thông điệp. Tên gọi The Swamp of POX bắt nguồn từ cụm Plain Old XML, nhưng ví dụ hiện đại có thể dùng JSON hoặc định dạng payload khác.
+At level 0, the client calls a centralized endpoint and sends information about the action to perform inside the request body. The server typically distinguishes operations via an action field or payload structure. HTTP is used mainly as a tunnel to carry messages. The name "The Swamp of POX" comes from Plain Old XML, though modern examples may use JSON or other payload formats.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /appointmentService HTTP/1.1
@@ -45,7 +45,7 @@ Content-Type: application/json
 }
 ~~~
 
-Để xem lịch đã đặt, client vẫn gửi POST đến cùng endpoint:
+To view an existing booking, the client still sends POST to the same endpoint:
 
 ~~~http
 POST /appointmentService HTTP/1.1
@@ -57,31 +57,31 @@ Content-Type: application/json
 }
 ~~~
 
-Để hủy lịch, client tiếp tục gọi cùng endpoint và đổi giá trị action thành cancel. Một endpoint có thể chứa nhiều nhánh xử lý, gần giống gọi một hàm từ xa (RPC).
+To cancel the booking, the client continues calling the same endpoint and changes the action value to cancel. One endpoint may contain many dispatch branches, closely resembling a remote procedure call (RPC).
 
-Đặc điểm của mức 0:
+Characteristics of level 0:
 
-- Một URI tập trung có thể xử lý nhiều thao tác nghiệp vụ khác nhau.
-- Ý nghĩa thao tác chủ yếu nằm trong payload.
-- Client và server phải thống nhất cấu trúc action và cách diễn giải payload.
-- HTTP method, status code và cache thường chưa được tận dụng đầy đủ theo ngữ nghĩa của chúng.
+- A single centralized URI can handle many different business operations.
+- Operation semantics live primarily inside the payload.
+- Client and server must agree on the action structure and how payloads are interpreted.
+- HTTP methods, status codes, and caching are typically underutilized relative to their semantics.
 
-Cách tiếp cận này không phải lúc nào cũng vô dụng. RPC qua HTTP có thể phù hợp với một số hệ thống nội bộ hoặc giao thức lệnh chuyên biệt. Tuy nhiên, nếu mục tiêu là thiết kế API tài nguyên theo phong cách REST, mức 0 chưa tận dụng được cách Web định danh và thao tác với tài nguyên.
+This approach is not always useless. RPC over HTTP can fit some internal systems or specialized command protocols. However, if the goal is designing a resource-oriented REST-style API, level 0 does not yet leverage how the Web identifies and manipulates resources.
 
-## 3. Mức 1 — Resources
+## 3. Level 1 — Resources
 
-Mức 1 đưa tài nguyên vào thiết kế API. Thay vì dùng một URI cho toàn bộ thao tác, server công bố các URI khác nhau để định danh những tài nguyên có ý nghĩa trong miền nghiệp vụ.
+Level 1 introduces resources into API design. Instead of using one URI for all operations, the server exposes different URIs to identify meaningful concepts in the business domain.
 
-Với hệ thống đặt lịch, có thể có các URI:
+For the appointment booking system, there may be URIs such as:
 
-- `/doctors/doctor-17` định danh bác sĩ.
-- `/slots/slot-42` định danh khung giờ.
-- `/patients/patient-8` định danh bệnh nhân.
-- `/bookings/booking-99` định danh một lịch đặt.
+- `/doctors/doctor-17` identifies a doctor.
+- `/slots/slot-42` identifies a time slot.
+- `/patients/patient-8` identifies a patient.
+- `/bookings/booking-99` identifies a booking.
 
-Client có thể tương tác với các tài nguyên qua các URI riêng. Tuy nhiên, ở mức 1, việc tách URI chưa bảo đảm HTTP method được sử dụng nhất quán. Một API có nhiều URI nhưng vẫn gửi mọi lệnh qua POST với trường action vẫn chủ yếu thể hiện đặc điểm của mức 1.
+Clients can interact with resources through separate URIs. However, at level 1, splitting URIs does not guarantee consistent use of HTTP methods. An API with many URIs that still sends every command via POST with an action field still primarily exhibits level 1 characteristics.
 
-Ví dụ, server có thể phân biệt các đích tài nguyên:
+For example, the server may distinguish resource targets:
 
 ~~~http
 POST /slots/slot-42 HTTP/1.1
@@ -102,24 +102,24 @@ Content-Type: application/json
 }
 ~~~
 
-Các URI đã mô tả đối tượng mà client muốn làm việc, nhưng ý nghĩa thao tác vẫn còn phụ thuộc vào payload. Client cũng có thể phải biết trước cấu trúc đường dẫn và cách tạo URI cho tài nguyên liên quan.
+The URIs now identify the object the client wants to work with, yet the operation's meaning still depends on the payload. Clients may also have to know the path structure and how to construct URIs for related resources upfront.
 
-Mức 1 cải thiện khả năng nhận diện và tổ chức tài nguyên. Nó tạo nền tảng để mỗi tài nguyên có biểu diễn riêng và để các thao tác ở mức tiếp theo tận dụng đúng ngữ nghĩa HTTP.
+Level 1 improves resource identification and organization. It lays the groundwork for each resource to have its own representation and for operations at the next level to leverage proper HTTP semantics.
 
-## 4. Mức 2 — HTTP Verbs
+## 4. Level 2 — HTTP Verbs
 
-Mức 2 kết hợp URI tài nguyên với các HTTP method có ngữ nghĩa phù hợp. Server dùng method để thể hiện loại thao tác, dùng status code để mô tả kết quả, và có thể dùng header để cung cấp metadata về biểu diễn, cache hoặc phiên bản tài nguyên.
+Level 2 combines resource URIs with semantically appropriate HTTP methods. The server uses methods to express the kind of operation, status codes to describe outcomes, and headers where appropriate to provide metadata about representations, caching, or resource versions.
 
-Ví dụ với workflow đặt lịch:
+Example with the booking workflow:
 
-**Đọc một khung giờ**
+**Reading a time slot**
 
 ~~~http
 GET /slots/slot-42 HTTP/1.1
 Accept: application/json
 ~~~
 
-Server trả về:
+The server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -132,7 +132,7 @@ Content-Type: application/json
 }
 ~~~
 
-**Tạo lịch đặt**
+**Creating a booking**
 
 ~~~http
 POST /bookings HTTP/1.1
@@ -144,7 +144,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu tạo thành công, server có thể trả về:
+If created successfully, the server can return:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -157,72 +157,72 @@ Content-Type: application/json
 }
 ~~~
 
-**Đọc lịch đặt**
+**Reading a booking**
 
 ~~~http
 GET /bookings/booking-99 HTTP/1.1
 Accept: application/json
 ~~~
 
-**Hủy lịch đặt**
+**Canceling a booking**
 
 ~~~http
 DELETE /bookings/booking-99 HTTP/1.1
 ~~~
 
-Trong thực tế, hủy lịch có thể được mô hình hóa bằng DELETE nếu nghiệp vụ xem lịch đặt là tài nguyên bị xóa, hoặc bằng POST đến một tài nguyên hành động như `/bookings/booking-99/cancellation` nếu việc hủy tạo ra một bản ghi nghiệp vụ cần lưu lại. Điều quan trọng là method và URI phản ánh đúng ngữ nghĩa được công bố, không phải ép mọi nghiệp vụ vào một khuôn mẫu duy nhất.
+In practice, canceling a booking can be modeled with DELETE if the domain treats the booking as a deleted resource, or with POST to an action resource such as `/bookings/booking-99/cancellation` if cancellation creates a business record that must be retained. What matters is that the method and URI accurately reflect the published semantics, rather than forcing every business operation into a single mold.
 
-### 4.1. Ý nghĩa của các HTTP method
+### 4.1. Semantics of HTTP methods
 
-| Method | Ngữ nghĩa thường dùng | Tính chất quan trọng |
+| Method | Common semantics | Key properties |
 |---|---|---|
-| GET | Lấy biểu diễn của tài nguyên | Safe và idempotent |
-| HEAD | Lấy metadata tương tự GET nhưng không có response body | Safe và idempotent |
-| POST | Gửi dữ liệu để xử lý hoặc tạo tài nguyên phụ thuộc | Không mặc định idempotent |
-| PUT | Tạo hoặc thay thế biểu diễn tại URI đích | Idempotent |
-| PATCH | Áp dụng thay đổi một phần | Không mặc định idempotent |
-| DELETE | Yêu cầu xóa tài nguyên | Idempotent theo ngữ nghĩa HTTP |
+| GET | Retrieve a representation of a resource | Safe and idempotent |
+| HEAD | Retrieve metadata like GET, but without a response body | Safe and idempotent |
+| POST | Submit data for processing or create a subordinate resource | Not idempotent by default |
+| PUT | Create or replace the representation at the target URI | Idempotent |
+| PATCH | Apply a partial modification | Not idempotent by default |
+| DELETE | Request deletion of a resource | Idempotent per HTTP semantics |
 
-Safe nghĩa là client không yêu cầu server thực hiện thay đổi trạng thái nghiệp vụ khi gọi method đó. Idempotent nghĩa là thực hiện cùng một request nhiều lần có cùng hiệu ứng dự kiến lên trạng thái server như thực hiện một lần. Ví dụ, DELETE có thể trả 204 ở lần đầu và 404 ở lần sau nhưng vẫn có tính idempotent vì tài nguyên cuối cùng vẫn ở trạng thái đã bị xóa.
+Safe means the client is not requesting any business state change on the server when invoking that method. Idempotent means executing the same request multiple times has the same intended effect on server state as executing it once. For example, DELETE may return 204 the first time and 404 on a subsequent call, yet remain idempotent because the resource ends up in the deleted state.
 
-Không nên suy ra tính idempotent chỉ từ việc request có cùng payload. Nếu client gửi POST tạo lịch đặt hai lần, server có thể tạo hai lịch. Khi cần hỗ trợ retry an toàn, API có thể thiết kế idempotency key hoặc một cơ chế định danh request riêng.
+Do not infer idempotency merely because requests share the same payload. If a client sends POST to create a booking twice, the server might create two bookings. When safe retries are needed, the API can design an idempotency key or a dedicated request identifier mechanism.
 
-### 4.2. Status code và header làm rõ hợp đồng
+### 4.2. Status codes and headers clarify the contract
 
-Mức 2 cũng tận dụng status code để client hiểu kết quả ở mức giao thức:
+Level 2 also leverages status codes so clients understand outcomes at the protocol level:
 
-- 200 OK: request thành công và có biểu diễn phản hồi.
-- 201 Created: một tài nguyên đã được tạo; Location thường trỏ đến tài nguyên mới.
-- 202 Accepted: request đã được chấp nhận để xử lý bất đồng bộ.
-- 204 No Content: request thành công nhưng không có response body.
-- 400 Bad Request: request không hợp lệ.
-- 404 Not Found: không tìm thấy tài nguyên đích.
-- 409 Conflict: request xung đột với trạng thái hiện tại của tài nguyên.
-- 412 Precondition Failed: điều kiện trong request, chẳng hạn If-Match, không được thỏa mãn.
+- 200 OK: the request succeeded and includes a response representation.
+- 201 Created: a resource was created; Location typically points to the new resource.
+- 202 Accepted: the request was accepted for asynchronous processing.
+- 204 No Content: the request succeeded with no response body.
+- 400 Bad Request: the request is invalid.
+- 404 Not Found: the target resource was not found.
+- 409 Conflict: the request conflicts with the resource's current state.
+- 412 Precondition Failed: a precondition in the request, such as If-Match, was not met.
 
-Header cũng góp phần làm thông điệp tự mô tả:
+Headers also help make messages self-descriptive:
 
-- Content-Type cho biết định dạng biểu diễn server gửi.
-- Accept cho biết các định dạng client có thể nhận.
-- Location xác định vị trí tài nguyên được tạo hoặc chuyển hướng đến.
-- ETag định danh phiên bản của biểu diễn.
-- If-Match cho phép client yêu cầu cập nhật chỉ khi phiên bản tài nguyên chưa thay đổi.
-- Cache-Control mô tả chính sách lưu cache.
+- Content-Type specifies the representation format sent by the server.
+- Accept specifies the formats the client can receive.
+- Location identifies the location of a newly created resource or redirect target.
+- ETag identifies the version of a representation.
+- If-Match lets the client request an update only if the resource version has not changed.
+- Cache-Control describes the caching policy.
 
-Mức 2 giúp API có ngữ nghĩa HTTP rõ ràng và tận dụng được khả năng cache, retry, điều kiện cập nhật cũng như công cụ HTTP phổ biến. Tuy nhiên, client vẫn có thể phải tự xây URI từ mẫu đường dẫn, ID và tài liệu API. Nó biết cách gọi từng endpoint vì đã được lập trình sẵn, chứ chưa nhất thiết khám phá được hành động tiếp theo từ phản hồi.
+Level 2 gives an API clear HTTP semantics and takes advantage of caching, retries, conditional updates, and standard HTTP tooling. However, clients may still have to build URIs themselves from path templates, IDs, and API docs. They know how to call each endpoint because it was programmed in advance, not necessarily because they discovered the next action from the response.
 
-## 5. Mức 3 — Hypermedia Controls
+## 5. Level 3 — Hypermedia Controls
 
-Mức 3 bổ sung hypermedia controls vào biểu diễn tài nguyên. Server không chỉ trả dữ liệu và địa chỉ của tài nguyên hiện tại; server còn cung cấp các liên kết có quan hệ ngữ nghĩa để client khám phá tài nguyên liên quan và các hành động khả dụng.
+Level 3 adds hypermedia controls to resource representations. The server does not just return data and the current resource's address; it also provides links with semantic relations so clients discover related resources and available actions.
 
-Ví dụ, client đọc lịch đặt:
+For example, a client reads a booking:
 
 ~~~http
 GET /bookings/booking-99 HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Server trả về HAL:
+The server returns HAL:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -249,62 +249,62 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Client tìm relation `cancel` để biết biểu diễn hiện tại có cung cấp khả năng hủy lịch. Client dùng href được cung cấp để gửi request theo hợp đồng đã công bố. Nó không cần tự nối `/bookings/` với ID rồi đoán đường dẫn hủy. Trong HAL cơ bản, link chủ yếu cung cấp relation và href; nếu client cần tự khám phá cả HTTP method hoặc cấu trúc body thì API cần thêm affordance hoặc một hợp đồng thao tác được công bố phù hợp.
+The client checks for the `cancel` relation to learn whether the current representation offers the cancellation capability. The client uses the provided href to send a request according to the published contract. It does not need to concatenate `/bookings/` with the ID and guess the cancellation path. In basic HAL, links primarily supply a relation and an href; if the client also needs to discover the HTTP method or body structure dynamically, the API needs affordances or an appropriately published operation contract.
 
-Sau khi lịch đã diễn ra, server có thể trả về cùng tài nguyên với trạng thái COMPLETED và bỏ link cancel. Có thể thay vào đó xuất hiện link `receipt` hoặc `feedback`. Biểu diễn vì thế phản ánh các chuyển trạng thái có thể thực hiện ở thời điểm client đọc tài nguyên.
+After the appointment has taken place, the server can return the same resource with status COMPLETED and omit the cancel link. Links such as `receipt` or `feedback` may appear instead. The representation thus reflects the state transitions available at the time the client reads the resource.
 
-### 5.1. Link là điều khiển, không chỉ là đường dẫn
+### 5.1. Links are controls, not just paths
 
-Một link hypermedia có ít nhất hai thành phần:
+A hypermedia link has at least two components:
 
-- `href`: URI đích để client truy cập.
-- `rel`: quan hệ mô tả ý nghĩa của link đối với tài nguyên hiện tại.
+- `href`: the target URI for the client to access.
+- `rel`: the relation describing the link's meaning relative to the current resource.
 
-Một số relation phổ biến gồm `self`, `next`, `prev`, `first`, `last` và `collection`. Các relation theo miền như `cancel`, `approve`, `submit` hoặc `receipt` cần được định nghĩa rõ để client có thể hiểu ý nghĩa ổn định.
+Common relations include `self`, `next`, `prev`, `first`, `last`, and `collection`. Domain-specific relations such as `cancel`, `approve`, `submit`, or `receipt` should be clearly defined so clients can rely on stable meanings.
 
-Client nên tìm link theo relation và sử dụng href như một giá trị opaque. Không nên phân tích href để lấy ID, phụ thuộc vào thứ tự link hoặc tự ghép thêm path segment. Nếu URI thay đổi nhưng relation giữ nguyên ý nghĩa, client có thể tiếp tục hoạt động mà không cần biết cấu trúc định tuyến mới.
+Clients should look up links by relation and treat href as an opaque value. Do not parse href to extract IDs, depend on link ordering, or manually append path segments. If the URI changes while the relation retains its meaning, clients can keep working without knowing the new routing structure.
 
-### 5.2. Link phản ánh khả năng tại thời điểm hiện tại
+### 5.2. Links reflect capabilities at the current point in time
 
-Server có thể tạo link theo trạng thái nghiệp vụ, quyền của người dùng hoặc các điều kiện khác. Ví dụ:
+The server can generate links based on business state, user permissions, or other conditions. For example:
 
-| Trạng thái lịch đặt | Link có thể xuất hiện |
+| Booking status | Links that may appear |
 |---|---|
 | PENDING | self, patient, slot, confirm, cancel |
 | CONFIRMED | self, patient, slot, cancel |
 | COMPLETED | self, patient, slot, receipt, feedback |
 | CANCELLED | self, patient, slot |
 
-Đây chỉ là ví dụ về hợp đồng của một ứng dụng. Tập link thực tế phụ thuộc vào nghiệp vụ và quyền. Nếu người dùng không có quyền hủy, server có thể không phát link cancel cho họ.
+This is only an example of one application's contract. The actual set of links depends on business rules and permissions. If a user lacks permission to cancel, the server may omit the cancel link for them.
 
-Việc link xuất hiện không thay thế xác thực và phân quyền. Client có thể gửi request thủ công, dùng một URL đã lưu hoặc có dữ liệu cũ. Server phải kiểm tra quyền và trạng thái tài nguyên ở mỗi request, rồi trả status code thích hợp nếu hành động không còn hợp lệ.
+Emitting a link does not replace authentication and authorization. Clients can craft requests manually, use a saved URL, or act on stale data. The server must check permissions and resource state on every request, returning an appropriate status code if the action is no longer valid.
 
-### 5.3. Affordance mô tả cách thực hiện hành động
+### 5.3. Affordances describe how to perform actions
 
-Một link cơ bản cho biết client có thể đi đến đâu, nhưng có thể chưa mô tả đủ cách gửi request. Affordance bổ sung metadata về thao tác được hỗ trợ, chẳng hạn HTTP method, kiểu nội dung hoặc cấu trúc dữ liệu đầu vào.
+A basic link tells the client where it can go, but may not sufficiently describe how to send the request. An affordance adds metadata about supported operations, such as the HTTP method, content type, or input payload structure.
 
-Ví dụ, một affordance cập nhật thông tin bệnh nhân có thể mô tả rằng client gửi PATCH với một biểu diễn chứa trường `phoneNumber`. Các định dạng như HAL-FORMS có thể biểu diễn thông tin form để client khám phá cách gửi dữ liệu.
+For example, an affordance to update patient details can describe that the client sends PATCH with a representation containing a `phoneNumber` field. Formats such as HAL-FORMS can serialize form metadata so clients discover how to submit data.
 
-Affordance hữu ích khi client cần khám phá cả hành động và cấu trúc request. Nó không tự định nghĩa toàn bộ quy tắc nghiệp vụ, cũng không bảo đảm request sẽ thành công: server vẫn xác thực dữ liệu và kiểm tra quyền khi nhận request.
+Affordances are useful when clients need to discover both actions and request structures. They do not define all business rules on their own, nor do they guarantee the request will succeed: the server still validates input and checks permissions upon receiving the request.
 
-## 6. Spring HATEOAS hỗ trợ mức 3
+## 6. Spring HATEOAS supports level 3
 
-Spring HATEOAS cung cấp các lớp và API để gắn link vào biểu diễn tài nguyên, tạo URI dựa trên mapping Spring MVC và xuất nội dung hypermedia như HAL. Một số kiểu thường gặp:
+Spring HATEOAS provides classes and APIs to attach links to resource representations, generate URIs from Spring MVC mappings, and render hypermedia formats such as HAL. Commonly used types:
 
-| Kiểu | Công dụng |
+| Type | Purpose |
 |---|---|
-| RepresentationModel | Lớp cơ sở cho biểu diễn có link |
-| EntityModel<T> | Bao một biểu diễn đơn lẻ cùng các link |
-| CollectionModel<T> | Bao một tập hợp biểu diễn và link của collection |
-| PagedModel<T> | Biểu diễn collection có thông tin phân trang |
-| Link | Chứa href và relation |
-| RepresentationModelAssembler<T, D> | Chuyển đối tượng miền hoặc DTO thành biểu diễn hypermedia |
+| RepresentationModel | Base class for representations with links |
+| EntityModel<T> | Wraps a single representation along with links |
+| CollectionModel<T> | Wraps a collection of representations and collection links |
+| PagedModel<T> | Represents a collection with pagination metadata |
+| Link | Holds an href and relation |
+| RepresentationModelAssembler<T, D> | Converts domain objects or DTOs into hypermedia representations |
 
-Spring HATEOAS có thể được dùng cùng Spring MVC. Trong ứng dụng Spring Boot, dependency thường dùng là `spring-boot-starter-hateoas`; phiên bản nên được quản lý bằng Spring Boot dependency management của dự án.
+Spring HATEOAS can be used together with Spring MVC. In a Spring Boot application, the commonly used dependency is `spring-boot-starter-hateoas`; its version should be managed by the project's Spring Boot dependency management.
 
-### 6.1. Tạo biểu diễn và link bằng assembler
+### 6.1. Building representations and links with an assembler
 
-Giả sử ứng dụng có lớp miền `Booking`, `BookingService` với các phương thức truy vấn và nghiệp vụ, và DTO công khai:
+Suppose the application has a domain class `Booking`, a `BookingService` with query and business methods, and a public DTO:
 
 ~~~java
 public record BookingRepresentation(
@@ -314,7 +314,7 @@ public record BookingRepresentation(
 ) {}
 ~~~
 
-Assembler chuyển Booking thành EntityModel và thêm link dựa trên trạng thái:
+The assembler converts Booking into an EntityModel and adds links based on status:
 
 ~~~java
 @Component
@@ -351,14 +351,14 @@ public class BookingModelAssembler
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `EntityModel` bao dữ liệu công khai và các link trong cùng biểu diễn.
-- `linkTo(...)` lấy URI từ mapping Spring MVC.
-- `methodOn(...)` mô tả phương thức controller và tham số để dựng URI; nó không gọi logic nghiệp vụ thực tế.
-- Relation `cancel` chỉ được thêm khi booking cho phép hủy.
+- `EntityModel` wraps public data and links in the same representation.
+- `linkTo(...)` obtains URIs from Spring MVC mappings.
+- `methodOn(...)` describes the controller method and arguments to construct the URI; it does not invoke actual business logic.
+- The `cancel` relation is added only when the booking allows cancellation.
 
-Controller có thể trả trực tiếp các mô hình hypermedia:
+The controller can return the hypermedia models directly:
 
 ~~~java
 @RestController
@@ -394,7 +394,7 @@ public class BookingController {
 }
 ~~~
 
-Các import chính cho assembler và controller:
+Main imports for the assembler and controller:
 
 ~~~java
 import java.time.OffsetDateTime;
@@ -415,26 +415,26 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Các kiểu `Booking` và `BookingService` là thành phần miền của ứng dụng minh họa. Trong dự án thực tế, thay chúng bằng kiểu dữ liệu và phương thức service tương ứng. Không nên để assembler phụ thuộc vào chi tiết persistence nếu API có thể dùng DTO để kiểm soát dữ liệu được công bố.
+The `Booking` and `BookingService` types are domain components of the illustrative application. In a real project, replace them with the corresponding data types and service methods. Avoid coupling the assembler to persistence details when the API can use DTOs to control exposed data.
 
-Phương thức `cancel` vẫn phải kiểm tra trạng thái và quyền. Link cancel giúp client khám phá khả năng hiện tại, còn service chịu trách nhiệm quyết định request có được phép thực hiện hay không.
+The `cancel` method must still validate status and permissions. The cancel link helps clients discover current capabilities, while the service remains responsible for deciding whether the request is permitted to execute.
 
-### 6.2. HAL là cách biểu diễn link phổ biến
+### 6.2. HAL is a widely used link representation format
 
-HAL (Hypertext Application Language) quy ước:
+HAL (Hypertext Application Language) specifies:
 
-- `_links` chứa các link của tài nguyên.
-- `_embedded` chứa các tài nguyên được nhúng.
-- Các key trong `_links` là relation; mỗi link thường có `href`.
+- `_links` contains the resource's links.
+- `_embedded` contains embedded resources.
+- Keys inside `_links` are relations; each link typically contains `href`.
 
-Khi client gửi:
+When the client sends:
 
 ~~~http
 GET /bookings/booking-99 HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Spring HATEOAS có thể serialize EntityModel thành HAL với media type `application/hal+json`. Ví dụ cấu trúc phản hồi:
+Spring HATEOAS can serialize EntityModel into HAL with media type `application/hal+json`. Example response structure:
 
 ~~~json
 {
@@ -455,45 +455,45 @@ Spring HATEOAS có thể serialize EntityModel thành HAL với media type `appl
 }
 ~~~
 
-Nếu booking không còn hủy được, assembler không thêm relation cancel và HAL không chứa link đó. Client cần xử lý trường hợp relation vắng mặt như một phần bình thường của hợp đồng.
+If the booking can no longer be canceled, the assembler does not add the cancel relation and HAL omits that link. Clients should handle the absence of a relation as a normal part of the contract.
 
-## 7. Phân biệt các mức khi đánh giá một API
+## 7. Distinguishing levels when evaluating an API
 
-Khi đánh giá một API, hãy chọn một workflow cụ thể và theo dõi toàn bộ tương tác của client với server. Đừng chỉ đếm số endpoint hoặc kiểm tra API có dùng Spring HATEOAS hay không.
+When evaluating an API, pick a concrete workflow and trace the full client-server interaction. Do not merely count endpoints or check whether the API uses Spring HATEOAS.
 
-| Câu hỏi đánh giá | Mức được thể hiện |
+| Evaluation question | Level indicated |
 |---|---|
-| Nhiều hành động có bị dồn vào một endpoint và phân biệt bằng payload không? | Đặc trưng mức 0 |
-| Các URI có định danh riêng bác sĩ, khung giờ, bệnh nhân và lịch đặt không? | Mức 1 |
-| GET, POST, PUT, PATCH, DELETE, status code và header có được dùng đúng ngữ nghĩa không? | Mức 2 |
-| Client có thể khám phá tài nguyên và hành động tiếp theo qua link relation trong biểu diễn không? | Mức 3 |
+| Are multiple actions funneled into a single endpoint and distinguished by payload? | Characteristic of level 0 |
+| Do separate URIs identify doctors, time slots, patients, and bookings? | Level 1 |
+| Are GET, POST, PUT, PATCH, DELETE, status codes, and headers used with accurate semantics? | Level 2 |
+| Can clients discover resources and next actions via link relations in representations? | Level 3 |
 
-Một số tình huống dễ đánh giá nhầm:
+Several situations are easy to misjudge:
 
-- API có hàng trăm URI vẫn có thể dừng ở mức 1 nếu client phải gửi mọi lệnh bằng POST với action trong payload.
-- API dùng GET, POST, DELETE đúng cách có thể ở mức 2 dù response là JSON thuần và không có hypermedia.
-- API có trường `_links.self` nhưng client vẫn tự ghép URI cho mọi thao tác chưa thể hiện đầy đủ khả năng điều khiển của mức 3.
-- Tài liệu OpenAPI mô tả endpoint và schema rất hữu ích, nhưng bản thân tài liệu tĩnh không thay thế hypermedia controls trong biểu diễn mà client nhận được khi chạy.
-- Cài Spring HATEOAS hoặc trả EntityModel không bảo đảm API đạt mức 3 nếu các relation không giúp client khám phá workflow.
+- An API with hundreds of URIs can still remain at level 1 if clients must send every command via POST with an action in the payload.
+- An API using GET, POST, and DELETE properly may sit at level 2 even if responses are plain JSON with no hypermedia.
+- An API that includes `_links.self` while clients still construct URIs manually for every action has not yet realized the full control model of level 3.
+- OpenAPI documentation describing endpoints and schemas is very useful, but static documentation itself does not replace hypermedia controls in runtime representations received by clients.
+- Installing Spring HATEOAS or returning EntityModel does not guarantee level 3 if relations do not enable clients to discover the workflow.
 
-Một API có thể có endpoint ở các mức khác nhau. Ví dụ, một luồng mới đã cung cấp link điều hướng nhưng một endpoint cũ vẫn yêu cầu client tự dựng URI. Vì vậy, hãy đánh giá theo workflow quan trọng và xác định rõ phần nào đã đạt mức nào.
+A single API can have endpoints at different levels. For instance, a new workflow might already provide navigation links while a legacy endpoint still requires clients to construct URIs themselves. Therefore, evaluate per key workflow and clearly identify which parts have reached which level.
 
-## 8. Lộ trình nâng cấp từ mức thấp lên mức cao
+## 8. Migration path from lower to higher levels
 
-Không nhất thiết phải viết lại toàn bộ API cùng lúc. Có thể cải thiện theo các bước sau:
+You do not have to rewrite an entire API all at once. Improvements can proceed through the following steps:
 
-1. **Tách tài nguyên (mức 0 lên mức 1):** xác định các thực thể và khái niệm nghiệp vụ có định danh riêng; công bố URI ổn định cho từng tài nguyên.
-2. **Chuẩn hóa HTTP (mức 1 lên mức 2):** chọn method theo ngữ nghĩa thao tác; dùng status code, Content-Type, Accept, Location, ETag và cache header phù hợp.
-3. **Định nghĩa relation:** xác định các quan hệ như self, collection, next, cancel hoặc approve; viết rõ ý nghĩa để client có thể dựa vào chúng.
-4. **Thêm link theo trạng thái:** dùng assembler để phát link phù hợp với trạng thái và quyền của người dùng.
-5. **Bổ sung affordance khi cần:** mô tả method và dữ liệu đầu vào cho các thao tác mà client cần khám phá.
-6. **Kiểm thử hợp đồng:** xác nhận link, relation, href, media type, trường hợp link vắng mặt và kết quả khi client gọi một hành động không còn hợp lệ.
+1. **Split out resources (level 0 to level 1):** identify entities and business concepts with distinct identities; publish stable URIs for each resource.
+2. **Standardize HTTP (level 1 to level 2):** choose methods matching operation semantics; use appropriate status codes, Content-Type, Accept, Location, ETag, and cache headers.
+3. **Define relations:** identify relations such as self, collection, next, cancel, or approve; clearly document their meanings so clients can rely on them.
+4. **Add state-driven links:** use assemblers to emit links appropriate to resource state and user permissions.
+5. **Add affordances when needed:** describe methods and input payloads for operations clients need to discover.
+6. **Test the contract:** verify links, relations, hrefs, media types, absent-link cases, and outcomes when clients invoke an action that is no longer valid.
 
-Nên ưu tiên những workflow có nhiều bước hoặc thay đổi theo trạng thái, chẳng hạn phê duyệt đơn, đặt lịch, xử lý thanh toán hoặc theo dõi quy trình. Các luồng đọc đơn giản, ổn định có thể chưa cần affordance phức tạp.
+Prioritize workflows with multiple steps or state-dependent transitions, such as order approvals, appointment booking, payment processing, or process tracking. Simple, stable read flows may not yet require complex affordances.
 
-## 9. Kiểm thử mức 3 bằng MockMvc
+## 9. Testing level 3 with MockMvc
 
-Ở mức 3, kiểm thử cần xác nhận nội dung hypermedia bên cạnh status code và dữ liệu. Ví dụ, với một booking đang CONFIRMED và còn được hủy, kiểm tra link cancel:
+At level 3, tests need to verify hypermedia content alongside status codes and data. For example, for a booking that is CONFIRMED and still cancellable, test the cancel link:
 
 ~~~java
 @WebMvcTest(BookingController.class)
@@ -522,13 +522,13 @@ class BookingControllerTest {
 }
 ~~~
 
-Với booking đã hoàn tất hoặc đã hủy, kiểm tra relation cancel vắng mặt:
+For a completed or canceled booking, verify that the cancel relation is absent:
 
 ~~~java
 .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Các import thường dùng trong kiểm thử:
+Common imports in tests:
 
 ~~~java
 import java.util.UUID;
@@ -549,32 +549,31 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Trong dự án cụ thể, `confirmedBooking(id)` là fixture do nhóm kiểm thử định nghĩa. Ngoài hai trường hợp trên, cần kiểm tra:
+In a real project, `confirmedBooking(id)` is a test fixture defined by the team. Beyond the two cases above, verify:
 
-- Collection có link self và các link điều hướng phù hợp.
-- Client có thể theo link được trả về mà không phải ghép URI từ ID.
-- Relation giữ nguyên ý nghĩa khi mapping nội bộ thay đổi.
-- Content negotiation trả đúng media type được yêu cầu.
-- Request hủy trực tiếp vẫn bị từ chối nếu booking không còn được hủy hoặc người dùng không có quyền, kể cả khi client giữ một href cũ.
-- Link sinh ra sau reverse proxy hoặc gateway có host, scheme và context path công khai chính xác.
+- Collections include a self link and appropriate navigation links.
+- Clients can follow returned links without assembling URIs from IDs.
+- Relations preserve their meaning when internal mappings change.
+- Content negotiation returns the exact media type requested.
+- Direct cancellation requests are still rejected if the booking can no longer be canceled or the user lacks permission, even if the client retains an old href.
+- Links generated behind a reverse proxy or gateway have the accurate public host, scheme, and context path.
 
-MockMvc xác minh controller, assembler và quá trình serialize trong ngữ cảnh ứng dụng kiểm thử. Với gateway, proxy hoặc cấu hình triển khai thực tế, nên có kiểm thử tích hợp để xác nhận URI công khai và hành vi điều hướng.
+MockMvc verifies controllers, assemblers, and serialization within the test application context. With gateways, proxies, or real deployment configurations, add integration tests to confirm public URIs and navigation behavior.
 
-## 10. Khi nào nên nhắm đến mức 3?
+## 10. When should you aim for level 3?
 
-Mức 3 có giá trị khi server cần mô tả workflow và các khả năng thay đổi theo trạng thái. Một số trường hợp phù hợp:
+Level 3 is valuable when the server needs to describe workflows and capabilities that change with state. Suitable scenarios include:
 
-- API công khai có nhiều client do các nhóm khác nhau phát triển.
-- Workflow gồm nhiều bước, có điều kiện chuyển trạng thái.
-- Server cần thay đổi cấu trúc URI mà vẫn giữ quan hệ nghiệp vụ ổn định.
-- Client cần khám phá hành động hiện có thay vì tự suy ra từ trạng thái và tài liệu tĩnh.
-- Nhiều vai trò người dùng nhìn thấy các khả năng khác nhau trên cùng tài nguyên.
+- Public APIs consumed by multiple clients developed by different teams.
+- Multi-step workflows with conditional state transitions.
+- Cases where the server needs to evolve URI structures while keeping business relations stable.
+- Clients needing to discover available actions rather than inferring them from status fields and static documentation.
+- Multiple user roles seeing different capabilities on the same resource.
 
-Mức 2 có thể là lựa chọn hợp lý cho API nội bộ có client được quản lý cùng nhau, workflow đơn giản và hợp đồng thay đổi có kiểm soát. Mức 3 bổ sung tính linh hoạt nhưng cũng yêu cầu thiết kế relation, hỗ trợ client đọc hypermedia, tài liệu hóa và kiểm thử hợp đồng cẩn thận. Mục tiêu là chọn mức phù hợp với cách API được sử dụng và tiến hóa, không phải đạt con số cao nhất bằng mọi giá.
+Level 2 can be a reasonable choice for internal APIs with co-managed clients, simple workflows, and tightly controlled contract changes. Level 3 adds flexibility but also requires relation design, client-side hypermedia support, documentation, and careful contract testing. The goal is to choose the level suited to how the API is used and evolved, not to chase the highest number at all costs.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Richardson Maturity Model mô tả bốn bước phát triển trong thiết kế API Web: mức 0 tập trung vào một điểm gọi kiểu RPC; mức 1 định danh tài nguyên bằng nhiều URI; mức 2 tận dụng HTTP method, status code và header; mức 3 đưa hypermedia controls vào biểu diễn để client khám phá tài nguyên và hành động tiếp theo.
+The Richardson Maturity Model describes four evolutionary stages in Web API design: level 0 centers on an RPC-style single invocation point; level 1 identifies resources with multiple URIs; level 2 leverages HTTP methods, status codes, and headers; level 3 embeds hypermedia controls in representations so clients discover resources and next actions.
 
-Spring HATEOAS hỗ trợ trực tiếp cho mức 3 thông qua RepresentationModel, EntityModel, CollectionModel, Link, RepresentationModelAssembler và các định dạng như HAL. Khi relation được định nghĩa ổn định, link phản ánh đúng trạng thái và client thực sự điều hướng theo link, server có thể thay đổi cách tổ chức URI mà ít ảnh hưởng đến client. Việc kiểm tra quyền và quy tắc nghiệp vụ vẫn luôn thuộc trách nhiệm của server.
-
+Spring HATEOAS directly supports level 3 via RepresentationModel, EntityModel, CollectionModel, Link, RepresentationModelAssembler, and formats such as HAL. When relations are defined stably, links accurately reflect state, and clients genuinely navigate via links, the server can change how URIs are structured with minimal impact on clients. Checking permissions and business rules always remains the server's responsibility.

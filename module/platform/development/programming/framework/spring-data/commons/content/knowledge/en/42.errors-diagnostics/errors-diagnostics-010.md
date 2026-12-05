@@ -1,82 +1,82 @@
-# Callback, auditing hoặc sự kiện không chạy ở thao tác đang dùng
+# Callback, auditing, or events not firing on the current operation
 
-## Mục tiêu và phạm vi
+## Goals and scope
 
-Một thao tác dữ liệu thành công không có nghĩa mọi callback, trường auditing và listener sự kiện đều phải chạy. Các cơ chế này được kích hoạt ở những điểm khác nhau và không bao phủ mọi đường ghi.
+A successful data operation does not mean every callback, auditing field, and event listener must run. These mechanisms trigger at different points and do not cover every write path.
 
-Ví dụ:
+For example:
 
-- Cập nhật trực tiếp bằng một query không nhất thiết đi qua vòng đời của từng entity.
-- Tạo một reactive publisher chưa có nghĩa thao tác đã được thực thi.
-- JPA dirty checking có thể ghi thay đổi mà không đi qua một lời gọi repository save.
-- Domain event được publish không đồng nghĩa transaction đã commit.
-- Listener AFTER_COMMIT không chạy nếu transaction kiểm thử bị rollback.
+- Direct updates via a query do not necessarily pass through each entity's lifecycle.
+- Creating a reactive publisher does not mean the operation has executed.
+- JPA dirty checking can write changes without going through a repository `save` call.
+- A published domain event does not mean the transaction has committed.
+- An `AFTER_COMMIT` listener will not run if the test transaction rolls back.
 
-Trong phạm vi Spring Data Commons, bài học giúp bạn nhận diện cơ chế đang kỳ vọng, xác định đường thực thi thực tế và sửa đúng nơi thiếu liên kết.
+Within the scope of Spring Data Commons, this lesson helps you identify the expected mechanism, trace the actual execution path, and fix the exact missing link.
 
-Các ví dụ JPA và MongoDB minh họa những tích hợp riêng. Không áp dụng tên callback hoặc hành vi của một module cho mọi store.
+The JPA and MongoDB examples illustrate separate integrations. Do not apply callback names or behaviors from one module to every store.
 
-## 1. Phân biệt các cơ chế trước khi chẩn đoán
+## 1. Distinguish mechanisms before diagnosing
 
-| Cơ chế | Điểm tích hợp chính | Ví dụ |
+| Mechanism | Primary integration point | Examples |
 |---|---|---|
-| Callback của entity theo store | Pipeline mapping/lưu dữ liệu do module cung cấp | BeforeConvertCallback trong MongoDB |
-| JPA entity listener | Vòng đời entity của JPA provider | PrePersist, PreUpdate |
-| Auditing | Hạ tầng gán metadata theo tích hợp store | CreatedDate, LastModifiedBy |
-| Mapping event | Sự kiện vòng đời do module phát theo đường thao tác hỗ trợ | BeforeConvertEvent của MongoDB |
-| Domain event của aggregate | Sự kiện nghiệp vụ được aggregate cung cấp qua cơ chế repository hỗ trợ | DomainEvents |
-| Application event listener | Nhận event từ Spring ApplicationEventPublisher | EventListener |
-| Transactional event listener | Nhận và xử lý event theo phase giao dịch | TransactionalEventListener |
+| Store-specific entity callback | Mapping/save pipeline provided by the module | `BeforeConvertCallback` in MongoDB |
+| JPA entity listener | JPA provider entity lifecycle | `PrePersist`, `PreUpdate` |
+| Auditing | Metadata-population infrastructure per store integration | `CreatedDate`, `LastModifiedBy` |
+| Mapping event | Lifecycle event emitted by the module on supported operation paths | `BeforeConvertEvent` in MongoDB |
+| Aggregate domain event | Business event supplied by the aggregate via supported repository mechanisms | `DomainEvents` |
+| Application event listener | Receives events from Spring `ApplicationEventPublisher` | `EventListener` |
+| Transactional event listener | Receives and handles events per transaction phase | `TransactionalEventListener` |
 
-Một method tên `onBeforeSave` tự viết không tự trở thành callback. Nó cần implement đúng interface hoặc được đăng ký theo cơ chế mà module thực sự gọi.
+A custom method named `onBeforeSave` does not automatically become a callback. It must implement the right interface or be registered through the mechanism the module actually invokes.
 
-Tương tự, một field có tên `createdAt` chưa tự có auditing, và một class event chưa tự được publish chỉ vì có listener nhận nó.
+Similarly, a field named `createdAt` does not automatically receive auditing, and an event class is not automatically published just because a listener accepts it.
 
-## 2. Bốn câu hỏi xác định đường đi thực tế
+## 2. Four questions to determine the actual execution path
 
-Trước khi thêm annotation, hãy trả lời:
+Before adding annotations, answer:
 
-1. **Ai gọi thao tác?** Repository proxy của Spring, template được cấu hình, EntityManager hay driver trực tiếp?
-2. **Thao tác gì?** Save entity, cập nhật trực tiếp theo điều kiện, bulk update, xóa theo ID hay dirty checking?
-3. **Đang kỳ vọng cơ chế nào?** EntityCallback, JPA listener, auditing hay domain event?
-4. **Đang quan sát vào lúc nào?** Trước subscription, sau save, sau flush hay sau commit?
+1. **Who invokes the operation?** A Spring repository proxy, configured template, `EntityManager`, or direct driver?
+2. **What operation is it?** Saving an entity, conditional direct update, bulk update, delete by ID, or dirty checking?
+3. **Which mechanism is expected?** `EntityCallback`, JPA listener, auditing, or domain event?
+4. **When is observation happening?** Before subscription, after `save`, after `flush`, or after `commit`?
 
-Một đường ghi khái niệm có thể là:
+A conceptual write path might be:
 
 ```text
 Repository proxy
     |
-Hạ tầng của module store
+Store module infrastructure
     |
-Mapping / callback / auditing theo thao tác hỗ trợ
+Mapping / callback / auditing per supported operation
     |
-Driver hoặc provider
+Driver or provider
     |
-Flush / hoàn tất thao tác / commit theo mô hình giao dịch
+Flush / operation completion / commit per transaction model
 ```
 
-Domain event của aggregate và application listener có đường kích hoạt riêng. Không đặt mọi cơ chế vào một chuỗi “save xong thì tất cả đều chạy”.
+Aggregate domain events and application listeners have their own trigger paths. Do not collapse every mechanism into one chain of "once `save` finishes, everything runs."
 
-## 3. Ma trận thao tác: điều gì không được tự giả định?
+## 3. Operation matrix: what must not be assumed automatically?
 
-| Thao tác | Điều cần kiểm tra |
+| Operation | What to check |
 |---|---|
-| Repository save(entity) | Module có callback nào, auditing đã bật chưa, aggregate có event nào? |
-| Template save(entity) | Callback/mapping event của template được cấu hình thế nào; không tự đồng nhất với domain event qua repository |
-| JPA sửa entity đang managed rồi flush | JPA lifecycle có thể chạy; không tự có lời gọi repository publish domain event |
-| Query update trực tiếp | Có materialize từng entity không, có bypass listener hoặc auditing per-entity không? |
-| Driver/SQL trực tiếp | Đường ghi có đi qua hạ tầng Spring Data đang kỳ vọng không? |
-| deleteById(id) | Có aggregate instance để đọc domain event không? |
-| Reactive save trả publisher | Đã có subscription thực sự và có quan sát lỗi không? |
-| Listener AFTER_COMMIT | Event có được publish trong transaction phù hợp và transaction có commit không? |
+| Repository `save(entity)` | Which callbacks does the module have, is auditing enabled, what events does the aggregate hold? |
+| Template `save(entity)` | How are template callbacks/mapping events configured; do not equate with repository domain events |
+| JPA mutating a managed entity then flushing | JPA lifecycle may run; there is no automatic repository call publishing domain events |
+| Direct query update | Does it materialize each entity, or bypass per-entity listeners or auditing? |
+| Direct driver/SQL | Does the write path pass through the expected Spring Data infrastructure? |
+| `deleteById(id)` | Is there an aggregate instance to read domain events from? |
+| Reactive `save` returning a publisher | Has an actual subscription occurred and were errors observed? |
+| `AFTER_COMMIT` listener | Was the event published inside a suitable transaction and did the transaction commit? |
 
-Bảng này dùng để đặt câu hỏi. Hành vi chi tiết của callback, bulk operation và mapping event phải theo module cùng thao tác cụ thể.
+This table is for asking the right questions. Detailed behavior of callbacks, bulk operations, and mapping events must follow the specific module and operation.
 
-Không kết luận rằng “mọi thao tác qua template đều bỏ qua callback” hoặc “mọi method repository đều publish cùng loại event”. Cả hai suy luận đều quá rộng.
+Do not conclude either that "every template operation skips callbacks" or that "every repository method publishes the same events." Both generalizations are too broad.
 
-## 4. Callback theo store phải được đăng ký đúng hạ tầng
+## 4. Store-specific callbacks must register with the right infrastructure
 
-Ví dụ MongoDB có BeforeConvertCallback. Một callback chuẩn hóa email cho document bất biến có thể là:
+For example, MongoDB has `BeforeConvertCallback`. A callback normalizing email for an immutable document might look like:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -118,43 +118,43 @@ public class NormalizeCustomerEmail
 }
 ```
 
-Ví dụ giả định ứng dụng có hạ tầng MongoDB và việc đăng ký callback bean đã nối với template thực hiện thao tác.
+This example assumes the application has MongoDB infrastructure and callback bean registration wired to the template executing the operation.
 
-Những điểm cần kiểm tra khi callback không chạy:
+Items to check when a callback does not run:
 
-- Bean có thuộc component scan không?
-- Callback có generic type phù hợp với object thực tế không?
-- Repository đang dùng template nào?
-- Template đó có nhận hệ thống EntityCallbacks phù hợp không?
-- Test có dùng context thật hay chỉ mock repository?
-- Thao tác có đi qua giai đoạn convert entity hay chỉ gửi lệnh update trực tiếp?
+- Is the bean inside component scan?
+- Does the callback's generic type match the actual object?
+- Which template is the repository using?
+- Does that template receive the appropriate `EntityCallbacks` registry?
+- Does the test use a real context or merely mock the repository?
+- Does the operation pass through entity conversion or send a direct update command?
 
-Một template được tự tạo bằng constructor trong mã tùy biến không mặc nhiên có mọi thành phần mà một bean template được hạ tầng cấu hình đầy đủ đang có.
+A template instantiated manually via its constructor in custom code does not automatically contain all components that an infrastructure-configured template bean has.
 
-### Entity bất biến cần dùng kết quả callback
+### Immutable entities must use the callback result
 
-Callback trên trả một object mới. Pipeline hỗ trợ callback phải tiếp tục bằng object đó.
+The callback above returns a new object. Pipelines supporting callbacks must continue with that returned object.
 
-Ở mã ứng dụng cũng nên sử dụng instance mà thao tác save trả về khi còn cần kết quả lưu. Không chỉ kiểm tra object đầu vào rồi kết luận callback chưa chạy vì object bất biến không bị sửa tại chỗ.
+Application code should also use the instance returned by `save` when it still needs the persisted state. Do not inspect only the input object and conclude the callback failed to run simply because an immutable object is not mutated in place.
 
-Không gọi callback thủ công ở nhiều service như cách vá mặc định. Cách đó dễ làm chạy lặp hoặc bỏ sót các đường ghi khác; cần sửa liên kết pipeline trước.
+Do not call callbacks manually across multiple services as a default patch. That easily leads to duplicate runs or missed write paths; fix the pipeline wiring first.
 
-## 5. Callback imperative và reactive là các hợp đồng khác nhau
+## 5. Imperative and reactive callbacks are different contracts
 
-Một callback imperative không tự được áp dụng như một reactive callback ở mọi đường ghi.
+An imperative callback is not automatically applied as a reactive callback on every write path.
 
-Ví dụ MongoDB có các interface reactive tương ứng như ReactiveBeforeConvertCallback. Khi dùng ReactiveMongoTemplate hoặc reactive repository, cần đăng ký đúng loại callback của pipeline đó.
+For example, MongoDB has corresponding reactive interfaces such as `ReactiveBeforeConvertCallback`. When using `ReactiveMongoTemplate` or a reactive repository, register the callback type belonging to that pipeline.
 
-Cũng cần phân biệt tạo công việc và thực thi:
+Also distinguish constructing work from executing it:
 
 ```java
 Mono<CustomerDocument> result =
         customers.save(document);
 ```
 
-Ở thời điểm chỉ tạo publisher, ứng dụng chưa thể kết luận dữ liệu đã được lưu hoặc callback đã thực hiện.
+At the moment only the publisher is created, the application cannot conclude that data was saved or callbacks executed.
 
-Trong service reactive, giữ công việc trong pipeline mà framework hoặc bên gọi sẽ subscribe:
+In a reactive service, keep the work inside the pipeline that the framework or caller will subscribe to:
 
 ```java
 public Mono<CustomerDocument> create(
@@ -166,45 +166,45 @@ public Mono<CustomerDocument> create(
 }
 ```
 
-Đoạn mã giả định repository reactive và logger đã được inject hoặc khai báo.
+The snippet assumes the reactive repository and logger are injected or declared.
 
-Không tự gọi subscribe trong service chỉ để ép callback chạy, rồi trả một publisher khác. Điều đó có thể tách công việc khỏi vòng đời request, cancellation và transaction mong muốn.
+Do not call `subscribe` manually inside the service just to force callbacks to run and then return a different publisher. Doing so can detach work from the request lifecycle, cancellation, and intended transaction.
 
-Nếu callback reactive trả một publisher chứa lỗi, phải quan sát lỗi khi subscribe. Không diễn giải lỗi bị bỏ qua là callback “không được gọi”.
+If a reactive callback returns an error publisher, observe the error upon subscription. Do not misinterpret a swallowed or unobserved error as the callback "not being invoked."
 
-Với metadata người dùng, reactive context và ThreadLocal của mô hình imperative cũng không tự tương đương. Một auditor đọc sai nguồn ngữ cảnh có thể không tìm được danh tính dù thao tác save đang chạy.
+For user metadata, reactive context and imperative `ThreadLocal` are also not automatically equivalent. An auditor reading the wrong context source may fail to find an identity even while `save` is executing.
 
-## 6. Auditing cần nhiều điều kiện cùng đúng
+## 6. Auditing requires multiple conditions to hold together
 
-Một field auditing chỉ được điền khi tích hợp auditing thực sự tham gia đường ghi.
+An auditing field is populated only when auditing integration actually participates in the write path.
 
-Các điều kiện thường cần kiểm tra:
+Conditions typically worth checking:
 
-- Annotation đúng trên property được mapping.
-- Hạ tầng auditing của module được bật.
-- Listener hoặc callback auditing được nối đúng.
-- AuditorAware hoặc ReactiveAuditorAware phù hợp.
-- DateTimeProvider và kiểu dữ liệu thời gian phù hợp.
-- Entity được nhận diện là mới hay đã tồn tại theo cơ chế của store.
-- Thao tác đang dùng có đi qua điểm gán auditing không?
+- Correct annotation on a mapped property.
+- Module auditing infrastructure enabled.
+- Auditing listener or callback wired properly.
+- Appropriate `AuditorAware` or `ReactiveAuditorAware`.
+- Appropriate `DateTimeProvider` and temporal data type.
+- Entity recognized as new vs. existing under the store's mechanism.
+- Does the active operation pass through the auditing hook?
 
-Không mặc định thiếu CreatedBy đồng nghĩa toàn bộ auditing không chạy. Có thể phần thời gian được gán nhưng AuditorAware trả Optional.empty.
+Do not assume missing `CreatedBy` means all auditing failed to run. Temporal fields may be populated while `AuditorAware` returns `Optional.empty()`.
 
-Ngược lại, object đã có createdAt từ constructor không chứng minh auditing đang hoạt động.
+Conversely, an object that already received `createdAt` from a constructor does not prove auditing is active.
 
-### Tạo mới và cập nhật không phải cùng trường hợp
+### Creation and modification are not the same case
 
-CreatedDate và CreatedBy thể hiện thông tin tạo. LastModifiedDate và LastModifiedBy thể hiện thông tin sửa theo cấu hình.
+`CreatedDate` and `CreatedBy` capture creation info. `LastModifiedDate` and `LastModifiedBy` capture modification info according to configuration.
 
-Thông tin modified có thể được gán ngay khi tạo nếu cấu hình coi lần tạo cũng là một lần sửa. Không viết assertion rằng createdAt và modifiedAt luôn phải khác nhau.
+Modification metadata may be populated upon initial creation if the configuration treats creation as a modification as well. Do not write assertions claiming `createdAt` and `modifiedAt` must always differ.
 
-Với ID do ứng dụng gán, version hoặc Persistable, cần kiểm tra cơ chế nhận diện trạng thái mới theo store. Không chỉ nhìn ID khác null rồi tự suy ra mọi module sẽ xử lý giống nhau.
+With application-assigned IDs, versions, or `Persistable`, check the store's new-state detection mechanism. Do not merely see a non-null ID and assume every module treats it identically.
 
-## 7. Ví dụ auditing JPA được nối đầy đủ
+## 7. Fully wired JPA auditing example
 
-Trong JPA, AuditingEntityListener tích hợp với vòng đời entity của JPA. Đây không phải BeforeConvertCallback của MongoDB.
+In JPA, `AuditingEntityListener` integrates with the JPA entity lifecycle. It is not MongoDB's `BeforeConvertCallback`.
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.time.Instant;
@@ -273,7 +273,7 @@ public class Customer {
 }
 ```
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 import java.time.Clock;
@@ -311,17 +311,17 @@ public class JpaAuditConfiguration {
 }
 ```
 
-Auditor cố định system chỉ để ví dụ tự giải thích được. Ứng dụng thật cần chính sách lấy người dùng hoặc danh tính tác vụ hệ thống phù hợp; không âm thầm gán system cho mọi trường hợp thiếu ngữ cảnh.
+The fixed `"system"` auditor is solely to make the example self-contained. Real applications need a policy to obtain the user or appropriate system task identity; do not silently default to `"system"` whenever user context is missing.
 
-Ví dụ còn giả định ứng dụng đã có hạ tầng JPA, các thành phần auditing cần thiết trên classpath, entity scan và schema tương ứng.
+The example also assumes the application already has JPA infrastructure, required auditing components on the classpath, entity scan, and matching schema.
 
-Nếu dùng MongoDB hoặc R2DBC, phải bật auditing và sử dụng điểm tích hợp tương ứng của module. Không sao chép EnableJpaAuditing sang một pipeline không dùng JPA.
+If using MongoDB or R2DBC, enable auditing and use that module's corresponding integration point. Do not copy `EnableJpaAuditing` to a non-JPA pipeline.
 
-## 8. Save, flush và bulk update trong JPA
+## 8. Save, flush, and bulk updates in JPA
 
-### Entity lifecycle không đồng nhất với lời gọi save
+### Entity lifecycle is not identical to a `save` call
 
-Một entity đang được JPA quản lý có thể được cập nhật bằng dirty checking:
+A JPA-managed entity can be updated via dirty checking:
 
 ```java
 @Transactional
@@ -333,15 +333,15 @@ public void rename(Long id, String name) {
 }
 ```
 
-Khi provider flush thay đổi, callback cập nhật của JPA có thể được thực hiện. Không bắt buộc phải có một câu lệnh repository save mới ở đúng chỗ đó để JPA ghi thay đổi.
+When the provider flushes changes, JPA update callbacks can execute. A repository `save` statement at that exact line is not required for JPA to persist the change.
 
-Ngược lại, gọi save với một object không có thay đổi cần ghi không bảo đảm luôn có một SQL UPDATE và một lần PreUpdate giống nhau trong mọi tình huống.
+Conversely, calling `save` with an object that has no changes to persist does not guarantee an identical SQL `UPDATE` and `PreUpdate` call in every situation.
 
-Thời điểm callback JPA còn phụ thuộc persist, merge, dirty checking và flush. Hãy quan sát sau điểm thực thi thích hợp.
+JPA callback timing also depends on persist, merge, dirty checking, and flush. Observe after the appropriate execution point.
 
-### Bulk update là một đường khác
+### Bulk updates follow a different path
 
-Ví dụ query JPA trực tiếp:
+Direct JPA query example:
 
 ```java
 import org.springframework.data.jpa.repository.Modifying;
@@ -359,56 +359,56 @@ int renameDirectly(
         @Param("name") String name);
 ```
 
-Đây là khai báo method trong một repository JPA phù hợp; lời gọi cần ranh giới giao dịch tương ứng.
+This is a method declaration inside a suitable JPA repository; calling it requires an appropriate transaction boundary.
 
-Bulk update không đi qua cùng vòng đời cập nhật từng entity như sửa managed entity rồi flush. Vì vậy không mặc định AuditingEntityListener sẽ tự gán modifiedAt cho từng bản ghi ở đường này.
+Bulk updates do not pass through the same per-entity update lifecycle as mutating a managed entity and flushing. Therefore, do not assume `AuditingEntityListener` will automatically set `modifiedAt` for each record along this path.
 
-Nếu chọn đường cập nhật trực tiếp, ứng dụng cần quyết định:
+If choosing a direct update path, the application must decide:
 
-- Gán các trường audit cần thiết trong chính câu lệnh.
-- Lấy auditor và thời gian theo chính sách nào.
-- Có chấp nhận bỏ qua callback per-entity hay không.
-- Đồng bộ hoặc làm mới persistence context như thế nào.
+- Whether to set required audit fields inside the statement itself.
+- Which policy supplies the auditor and timestamp.
+- Whether bypassing per-entity callbacks is acceptable.
+- How to synchronize or refresh the persistence context.
 
-Chỉ thêm Modifying không làm auditing tự hoạt động. Annotation này phục vụ cách thực thi query ghi của JPA.
+Adding `@Modifying` alone does not make auditing run automatically. That annotation controls JPA write-query execution.
 
-Nếu database có trigger, trigger có thể chạy theo quy tắc database. Đó là cơ chế khác với Spring Data auditing và phải được phân biệt khi quan sát kết quả.
+If the database has triggers, triggers may fire according to database rules. That is a different mechanism from Spring Data auditing and must be distinguished when inspecting results.
 
-## 9. Update trực tiếp trong document store cũng cần xét riêng
+## 9. Direct updates in document stores must also be examined separately
 
-Ví dụ một lệnh update theo điều kiện có thể chỉ mang:
+For example, a conditional update command may carry only:
 
 ```text
-Điều kiện:
+Condition:
     _id = customerId
 
-Thay đổi:
+Change:
     set name = newName
 ```
 
-Nếu thao tác không tạo và convert một CustomerDocument đầy đủ, không được mặc định callback BeforeConvertCallback<CustomerDocument> sẽ chạy như khi save document.
+If the operation does not construct and convert a full `CustomerDocument`, do not assume `BeforeConvertCallback<CustomerDocument>` will run as it does when saving a document.
 
-Tương tự, đường bulk, update theo query hoặc driver trực tiếp có thể có khả năng callback/auditing khác nhau theo module và phiên bản.
+Likewise, bulk paths, query-based updates, or direct driver calls can vary in callback/auditing support depending on module and version.
 
-Cách chẩn đoán:
+How to diagnose:
 
-1. Ghi rõ method template hoặc driver thực tế được gọi.
-2. Xác định object nào đi vào pipeline.
-3. Xem thao tác có materialize entity không.
-4. Xác định các callback mà thao tác đó hỗ trợ.
-5. Kiểm tra metadata audit được gán ở đâu.
+1. Record the exact template or driver method invoked.
+2. Identify which object enters the pipeline.
+3. Check whether the operation materializes the entity.
+4. Identify which callbacks that operation supports.
+5. Inspect where audit metadata is populated.
 
-Nếu normalizedEmail là invariant bắt buộc, việc chỉ đặt nó trong callback save không đủ khi ứng dụng còn cho phép update email bằng một đường bypass callback.
+If `normalizedEmail` is a required invariant, putting it only inside a save callback is insufficient when the application also allows updating email via a callback-bypassing path.
 
-Có thể cần gom đường ghi, cập nhật các trường liên quan cùng một thao tác nguyên tử hoặc đặt quy tắc ở một tầng bảo đảm bao phủ được mọi đường cần thiết.
+You may need to consolidate write paths, update related fields together atomically, or enforce rules at a layer guaranteed to cover all required paths.
 
-Không xử lý bằng cách thêm nhiều listener ngẫu nhiên cho tới khi một đường ghi tình cờ thay đổi đúng dữ liệu.
+Do not fix this by adding random listeners until one write path happens to update the right data.
 
-## 10. Domain event phải được aggregate cung cấp và được publish
+## 10. Domain events must be provided by the aggregate and published
 
-Spring Data Commons có DomainEvents và AfterDomainEventPublication cho việc lấy các sự kiện mà aggregate đang giữ.
+Spring Data Commons provides `DomainEvents` and `AfterDomainEventPublication` for retrieving events held by an aggregate.
 
-Ví dụ JPA minh họa một đơn hàng đã tồn tại:
+JPA example illustrating an existing order:
 
 ```java
 public record OrderConfirmed(Long orderId) {
@@ -461,21 +461,21 @@ public class PurchaseOrder {
 }
 ```
 
-Ví dụ giả định confirm được gọi trên aggregate đã có ID hợp lệ. Với aggregate mới, cần thiết kế event ID và aggregate ID theo thời điểm chúng thực sự sẵn có.
+The example assumes `confirm` is called on an aggregate that already has a valid ID. For newly created aggregates, design event IDs and aggregate IDs around when they are actually available.
 
-Điểm cần hiểu:
+Points to understand:
 
-- DomainEvents không tự tạo sự kiện nghiệp vụ.
-- Method confirm thêm event vào danh sách.
-- Cơ chế repository hỗ trợ sẽ lấy event từ aggregate.
-- AfterDomainEventPublication dùng để dọn các event sau khi được công bố theo cơ chế đó.
-- Annotation dọn event không có nghĩa transaction đã commit.
+- `DomainEvents` does not generate business events automatically.
+- The `confirm` method adds the event to the list.
+- Supported repository mechanisms retrieve events from the aggregate.
+- `AfterDomainEventPublication` cleans up events after publication under that mechanism.
+- The cleanup annotation does not mean the transaction has committed.
 
-Nếu pendingEvents rỗng, listener không có sự kiện để nhận dù cơ chế publish được cấu hình đúng.
+If `pendingEvents` is empty, listeners have no event to receive even when publishing is configured properly.
 
-## 11. Đường repository và dirty checking không giống nhau đối với domain event
+## 11. Repository calls and dirty checking differ for domain events
 
-Với repository hỗ trợ publication từ aggregate:
+With a repository supporting publication from aggregates:
 
 ```java
 @Transactional
@@ -489,34 +489,34 @@ public void confirm(Long orderId) {
 }
 ```
 
-Đoạn mã giả định orders là repository thực được tạo bởi hạ tầng phù hợp, không phải mock hoặc implementation tự viết bỏ qua cơ chế publication.
+This snippet assumes `orders` is a real repository created by appropriate infrastructure, not a mock or custom implementation bypassing publication.
 
-Trong JPA, lời gọi save có thể không cần thiết riêng cho dirty checking của một entity đang managed. Nhưng nó có ý nghĩa khác khi ứng dụng dựa vào repository invocation để công bố domain event.
+In JPA, a `save` call might not be strictly necessary for dirty checking a managed entity. However, it plays a distinct role when the application relies on a repository invocation to publish domain events.
 
-Nếu bỏ save và chỉ chờ flush, trạng thái entity có thể được lưu nhưng không có lời gọi repository tương ứng để đọc DomainEvents từ aggregate.
+If you omit `save` and only wait for flush, the entity state may be persisted, yet there is no corresponding repository invocation to read `DomainEvents` from the aggregate.
 
-Tương tự:
+Similarly:
 
-- Template save không tự đồng nghĩa publication DomainEvents qua repository proxy.
-- Native update không cung cấp aggregate instance chứa pendingEvents.
-- Driver trực tiếp không tự tham gia cơ chế này.
-- deleteById chỉ nhận ID không có cùng dữ liệu aggregate như delete(entity).
+- Template `save` does not automatically mean `DomainEvents` publication via a repository proxy.
+- Native updates do not supply an aggregate instance holding `pendingEvents`.
+- Direct driver calls do not automatically participate in this mechanism.
+- `deleteById` receiving only an ID does not carry the same aggregate data as `delete(entity)`.
 
-Trong cơ chế domain event của repository, không trông chờ deleteById tự tải aggregate rồi đọc các event của nó. Nếu nghiệp vụ cần một sự kiện xóa, hãy chọn luồng nghiệp vụ có aggregate hoặc cơ chế ghi nhận phù hợp.
+Within repository domain events, do not expect `deleteById` to automatically load the aggregate and read its events. If business logic requires a deletion event, choose a business flow with the aggregate or an explicit recording mechanism.
 
-Các biến thể saveAll và delete cần được kiểm tra theo method cùng module cụ thể. Không suy rộng rằng mọi bulk method có tên save hoặc delete đều có cùng hành vi.
+`saveAll` and `delete` variants must be checked per specific method and module. Do not generalize that every bulk method named `save` or `delete` behaves identically.
 
-### Việc dọn event không phải một hàng đợi bền vững
+### Event cleanup is not a durable queue
 
-pendingEvents trong bộ nhớ và AfterDomainEventPublication không tạo ra một message queue bền vững.
+In-memory `pendingEvents` and `AfterDomainEventPublication` do not create a durable message queue.
 
-Nếu cần gửi thông tin sang hệ thống khác sau commit với khả năng khôi phục khi tiến trình dừng, cần thiết kế cơ chế như outbox và consumer chịu được lặp.
+If you need to notify external systems after commit with crash recovery, design a mechanism such as an outbox and idempotent consumers.
 
-Một event được publish trong tiến trình không tự cung cấp bảo đảm giao nhận đúng một lần tới hệ thống ngoài.
+An event published in-process does not by itself guarantee at-least-once or exactly-once delivery to an external system.
 
-## 12. EventListener và TransactionalEventListener quan sát thời điểm khác nhau
+## 12. `EventListener` and `TransactionalEventListener` observe different moments
 
-Listener thông thường:
+Standard listener:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -527,14 +527,14 @@ public class OrderEventListener {
 
     @EventListener
     public void on(OrderConfirmed event) {
-        // Xử lý theo cơ chế application event của ứng dụng.
+        // Handle according to the application's application-event mechanism.
     }
 }
 ```
 
-Application event trong cấu hình thông thường có thể được xử lý đồng bộ, nhưng ứng dụng có thể cấu hình multicaster hoặc listener bất đồng bộ. Không mặc định mọi listener chạy cùng thread và cùng ngữ cảnh.
+Application events in standard configurations may be processed synchronously, though an application can configure an asynchronous multicaster or listener. Do not assume every listener runs on the same thread and in the same context.
 
-Listener theo commit:
+Commit-scoped listener:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -548,69 +548,69 @@ public class CommittedOrderListener {
             phase = TransactionPhase.AFTER_COMMIT,
             fallbackExecution = false)
     public void on(OrderConfirmed event) {
-        // Phản ứng khi giao dịch phù hợp đã commit.
+        // React once the matching transaction has committed.
     }
 }
 ```
 
-Điều kiện cần kiểm tra:
+Conditions to check:
 
-- Event đã được publish chưa?
-- Listener có là bean không?
-- Event type có khớp không?
-- Event được publish trong transaction phù hợp không?
-- Transaction có đi tới phase yêu cầu không?
+- Was the event published?
+- Is the listener a Spring bean?
+- Does the event type match?
+- Was the event published inside an active compatible transaction?
+- Did the transaction reach the requested phase?
 
-Với fallbackExecution bằng false, không có transaction phù hợp có thể khiến listener không được thực hiện. Đó là hành vi theo hợp đồng, không nhất thiết là đăng ký bean bị lỗi.
+With `fallbackExecution` set to `false`, having no active transaction can prevent the listener from executing. That is contract-compliant behavior, not necessarily a bean registration failure.
 
-Nếu transaction rollback, listener AFTER_COMMIT không được kỳ vọng chạy như một transaction đã thành công.
+If the transaction rolls back, an `AFTER_COMMIT` listener is not expected to run as if the transaction succeeded.
 
-### Sau commit không có nghĩa mọi ghi tiếp theo tự được commit
+### After commit does not mean subsequent writes commit automatically
 
-Không mặc định phần ghi dữ liệu mới trong listener AFTER_COMMIT tự thuộc một giao dịch mới có hiệu lực. Nếu listener cần ghi, phải thiết kế ranh giới giao dịch tương ứng, hoặc chuyển việc sang một quy trình có lưu trạng thái rõ ràng.
+Do not assume new data writes inside an `AFTER_COMMIT` listener automatically belong to a new active transaction. If the listener needs to write, design an explicit transaction boundary or hand off work to a process with durable state tracking.
 
-Tương tự, callback sau commit trong bộ nhớ không thay thế cơ chế chuyển phát bền vững khi tiến trình có thể dừng.
+Likewise, an in-memory post-commit callback does not replace durable delivery mechanisms when processes can crash.
 
-## 13. Transaction của kiểm thử có thể làm listener không chạy
+## 13. Test transactions can prevent listeners from running
 
-Một integration test thường có transaction bao ngoài và được rollback khi kết thúc.
+An integration test often wraps execution in an outer transaction that rolls back at the end.
 
-Khi đó:
+In that case:
 
 ```text
-Test bắt đầu transaction
+Test starts transaction
     |
-Service publish OrderConfirmed
+Service publishes OrderConfirmed
     |
-Listener AFTER_COMMIT chờ commit
+AFTER_COMMIT listener waits for commit
     |
-Test kết thúc bằng rollback
+Test ends with rollback
     |
-Không có AFTER_COMMIT cho một commit thành công
+No AFTER_COMMIT for a successful commit
 ```
 
-Nếu assertion đòi listener AFTER_COMMIT đã chạy ngay sau save, test đang kiểm tra sai thời điểm.
+If an assertion expects the `AFTER_COMMIT` listener to have run immediately after `save`, the test is checking the wrong point in time.
 
-Đối với kiểm thử commit thật, cần điều khiển ranh giới transaction theo cơ chế của môi trường test, chẳng hạn dùng TestTransaction khi phù hợp hoặc gọi service ngoài một transaction test bao ngoài.
+To test a real commit, control transaction boundaries using the test environment's mechanisms, such as `TestTransaction` where appropriate or invoking the service outside an outer test transaction.
 
-Điều đó cũng làm thay đổi cleanup: dữ liệu đã commit không tự được xóa bằng một rollback đã kết thúc trước đó.
+That also changes cleanup: committed data is not automatically removed by an outer rollback.
 
-Các test khác nhau nên kiểm tra:
+Separate tests should verify:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Event được đăng ký trên aggregate | pending event có nội dung đúng |
-| Repository publication | Application listener nhận event theo cấu hình |
-| Transaction commit | Listener AFTER_COMMIT được thực hiện |
-| Transaction rollback | Listener AFTER_COMMIT không thực hiện |
-| Không có transaction, fallback false | Không trông chờ listener chạy |
-| Reactive operation chưa subscribe | Không kết luận thao tác lưu và callback đã hoàn tất |
+| Event registered on aggregate | Pending events contain the right payload |
+| Repository publication | Application listener receives the event as configured |
+| Transaction commit | `AFTER_COMMIT` listener executes |
+| Transaction rollback | `AFTER_COMMIT` listener does not execute |
+| No transaction, `fallbackExecution = false` | Do not expect the listener to run |
+| Unsubscribed reactive operation | Do not conclude save and callbacks completed |
 
-Với listener bất đồng bộ, dùng cơ chế chờ theo điều kiện có thời hạn. Không dùng một khoảng ngủ cố định rồi coi mọi lần chậm là listener không chạy.
+For asynchronous listeners, use bounded condition-based waiting. Do not use a fixed sleep and treat every slow run as a non-firing listener.
 
-## 14. Kiểm tra auditing bằng dữ liệu lưu thực, không chỉ object đầu vào
+## 14. Verify auditing with real persisted data, not just the input object
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -620,7 +620,7 @@ public interface CustomerRepository
 }
 ```
 
-Test minh họa:
+Illustrative test:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -662,116 +662,116 @@ class CustomerAuditingTest {
 }
 ```
 
-Test giả định:
+Test assumptions:
 
-- Profile repository-test trỏ tới database kiểm thử riêng.
-- JpaAuditConfiguration được tải vào context.
-- Entity và repository scan đúng.
-- Auditor minh họa trả system như cấu hình đã trình bày.
+- The `repository-test` profile points to an isolated test database.
+- `JpaAuditConfiguration` is loaded into the context.
+- Entity and repository scanning are configured properly.
+- The sample auditor returns `"system"` as shown in the configuration.
 
-Flush rồi clear giúp kiểm tra dữ liệu được đọc lại, thay vì chỉ xem một object đang được quản lý.
+Flushing and then clearing verifies re-loaded data rather than inspecting only a managed in-memory object.
 
-Để kiểm tra modifiedAt thay đổi chính xác, nên dùng nguồn thời gian điều khiển được. Không dựa vào sleep hoặc giả định hai lời gọi rất gần nhau luôn có timestamp khác nhau sau khi lưu xuống database.
+To verify `modifiedAt` changes accurately, use a controllable time source. Do not rely on `sleep` or assume two closely spaced calls always yield distinct timestamps after hitting the database.
 
-Cũng cần có test cho đường update trực tiếp nếu ứng dụng sử dụng đường đó. Một test save thành công không chứng minh auditing bao phủ mọi thao tác.
+Also test direct update paths if the application uses them. A passing `save` test does not prove auditing covers every operation.
 
-## 15. Đăng ký bean, generic type và thứ tự xử lý
+## 15. Bean registration, generic types, and execution order
 
-Nếu đường thao tác phù hợp nhưng callback vẫn không chạy, kiểm tra phần đăng ký:
+If the operation path is right yet the callback still does not run, check registration:
 
-- Callback hoặc listener có được tạo thành bean trong context đang dùng không?
-- Có nằm ngoài phạm vi scan hoặc chỉ được khai báo trong profile khác không?
-- Generic type có khớp domain thực tế không?
-- Có nhiều template hoặc nhiều application context không?
-- Có object do mã ứng dụng tự new mà không nhận hạ tầng mong muốn không?
-- Test có thay bean thật bằng mock không?
+- Is the callback or listener instantiated as a bean in the active context?
+- Does it lie outside scan scope or only exist under another profile?
+- Does the generic type match the actual domain?
+- Are there multiple templates or multiple application contexts?
+- Did application code `new` an object bypassing intended infrastructure?
+- Did a test replace the real bean with a mock?
 
-Đối với các EntityCallback có hỗ trợ ordering, hãy cấu hình thứ tự theo cơ chế của module. Không mặc định mọi callback đều chạy theo thứ tự khai báo file.
+For `EntityCallback` types supporting ordering, configure order via the module's mechanism. Do not assume callbacks run in file declaration order.
 
-JPA entity listener, mapping event và EntityCallback không phải một danh sách duy nhất được sắp bởi cùng một annotation Order.
+JPA entity listeners, mapping events, and `EntityCallback` do not form one unified list sorted by a single `Order` annotation.
 
-Nếu một bước tạo object mới nhưng bước sau vẫn dùng object cũ, cần xem cách pipeline truyền kết quả. Nếu nhiều callback cùng sửa một field, cần xác định ai có quyền quyết định giá trị cuối.
+If one step returns a new object while a subsequent step keeps using the old object, trace how the pipeline passes results. If multiple callbacks edit the same field, decide which one owns the final value.
 
-Không dùng việc tăng số listener để giải quyết một hợp đồng thứ tự chưa rõ.
+Do not add more listeners to work around an unclear ordering contract.
 
-## 16. Quan sát để biết “không chạy” nghĩa là gì
+## 16. Observe to know what "did not run" actually means
 
-Một thông tin quan sát hữu ích nên cho biết:
+Useful observability should capture:
 
-- Loại thao tác đang thực hiện.
-- Repository hoặc template liên quan.
-- Domain type.
-- Tên giai đoạn callback hoặc event.
-- Event ID hoặc correlation ID khi có.
-- Có transaction hay không theo cơ chế đang dùng.
-- Kết quả hoàn tất hoặc lỗi ở pipeline.
+- The operation type executed.
+- The repository or template involved.
+- The domain type.
+- The callback or event stage name.
+- Event ID or correlation ID where available.
+- Whether a transaction is active under the active mechanism.
+- Pipeline completion outcome or error.
 
-Cần phân biệt ít nhất các tình huống:
+Distinguish at least these scenarios:
 
 ```text
-A. Callback không được đăng ký.
-B. Callback được đăng ký nhưng thao tác không đi qua điểm đó.
-C. Callback đã chạy nhưng trả một object mới.
-D. Callback đã chạy nhưng auditor không có giá trị.
-E. Callback hoặc listener đã chạy rồi phát sinh lỗi.
-F. Event đã publish nhưng transaction chưa commit.
-G. Reactive work chưa được subscribe.
-H. Dữ liệu đã ghi nhưng đang đọc lại từ một nguồn cũ.
+A. Callback is not registered.
+B. Callback is registered, but the operation bypasses that point.
+C. Callback ran, yet returned a new object.
+D. Callback ran, yet the auditor had no value.
+E. Callback or listener ran and threw an error.
+F. Event was published, yet the transaction did not commit.
+G. Reactive work was never subscribed to.
+H. Data was written, yet read back from a stale source.
 ```
 
-Một breakpoint không trúng hoặc một field chưa đổi tại thời điểm quan sát chưa đủ để phân biệt các trường hợp này.
+A missed breakpoint or an unchanged field at one observation moment is not enough to separate these cases.
 
-Nếu có lỗi trong callback reactive hoặc listener, giữ lại chuỗi cause và tín hiệu lỗi. Không bắt mọi exception rồi trả thành công, vì điều đó biến lỗi thực thi thành một triệu chứng khó chẩn đoán hơn.
+If an error occurs inside a reactive callback or listener, preserve the cause chain and error signal. Do not swallow exceptions and return success, because that turns an execution failure into a much harder symptom to diagnose.
 
-## 17. Các cách sửa sai thường gặp
+## 17. Common incorrect fixes
 
-| Cách làm | Vấn đề |
+| Approach | Issue |
 |---|---|
-| Thêm CreatedDate nhưng không bật auditing | Chưa nối hạ tầng gán metadata |
-| Dùng callback MongoDB cho JPA | Sai điểm tích hợp |
-| Dùng callback imperative cho mọi pipeline reactive | Không bảo đảm được gọi theo hợp đồng reactive |
-| Gọi subscribe thủ công trong service | Có thể tách vòng đời công việc và transaction |
-| Kỳ vọng bulk update chạy listener từng entity | Không cùng đường thực thi với lưu entity |
-| Kỳ vọng dirty checking publish DomainEvents | Có thể không có repository invocation đọc event |
-| Kỳ vọng deleteById đọc event từ aggregate | Chỉ có ID, không có aggregate instance chứa event |
-| Hiểu AfterDomainEventPublication là sau commit | Nhầm publication với transaction completion |
-| Test AFTER_COMMIT trong transaction luôn rollback | Không có commit thành công để kích hoạt phase |
-| Chỉ kiểm tra object đầu vào bất biến | Có thể bỏ qua instance mới do callback/save trả về |
-| Dùng event trong bộ nhớ làm hàng đợi bền vững | Không có bảo đảm khôi phục sau khi tiến trình dừng |
-| Gán system khi auditor rỗng mà không có chính sách | Có thể che việc mất ngữ cảnh người dùng |
+| Adding `CreatedDate` without enabling auditing | Metadata-population infrastructure is not wired |
+| Using a MongoDB callback for JPA | Wrong integration point |
+| Using imperative callbacks for all reactive pipelines | Not guaranteed to be called under reactive contracts |
+| Calling `subscribe` manually in a service | Can detach work lifecycle and transaction |
+| Expecting bulk updates to trigger per-entity listeners | Different execution path from saving entities |
+| Expecting dirty checking to publish `DomainEvents` | May lack a repository invocation reading events |
+| Expecting `deleteById` to read events from the aggregate | Only receives an ID, no aggregate instance holding events |
+| Treating `AfterDomainEventPublication` as post-commit | Confuses publication with transaction completion |
+| Testing `AFTER_COMMIT` inside an always-rolled-back transaction | No successful commit triggers the phase |
+| Inspecting only the immutable input object | May overlook the new instance returned by callback/`save` |
+| Using in-memory events as a durable queue | No recovery guarantee after process crash |
+| Returning `"system"` when auditor is empty without a policy | May mask lost user context |
 
-Cách sửa cần khớp với nguyên nhân đã xác định: đăng ký đúng bean, dùng đúng pipeline, thay đổi đường ghi hoặc thiết kế lại hợp đồng event và giao dịch.
+Fixes must match the verified cause: register the right bean, use the right pipeline, change the write path, or redesign event and transaction contracts.
 
-## 18. Quy trình chẩn đoán và bài thực hành
+## 18. Diagnostic workflow and practice exercises
 
-Có thể điều tra theo trình tự:
+You can investigate in this sequence:
 
-1. Ghi rõ thao tác thực tế và module store.
-2. Chọn đúng cơ chế đang kỳ vọng.
-3. Xác nhận hạ tầng và bean được đăng ký.
-4. Xác nhận domain/generic type phù hợp.
-5. Xác định thao tác có đi qua lifecycle đó không.
-6. Với reactive, xác nhận subscription và kết quả hoàn tất.
-7. Với JPA, xác định flush và trạng thái managed.
-8. Với domain event, kiểm tra aggregate có event và repository có publication path.
-9. Với transactional listener, kiểm tra phase và commit.
-10. Đọc lại dữ liệu từ nguồn phù hợp sau ranh giới cần quan sát.
+1. Record the actual operation and store module.
+2. Identify the exact expected mechanism.
+3. Confirm infrastructure and beans are registered.
+4. Confirm domain/generic types match.
+5. Check whether the operation passes through that lifecycle.
+6. For reactive, confirm subscription and completion outcome.
+7. For JPA, inspect flush and managed state.
+8. For domain events, verify the aggregate holds events and the repository has a publication path.
+9. For transactional listeners, verify phase and commit.
+10. Re-read data from the proper source after the relevant boundary.
 
-Bài thực hành:
+Practice exercises:
 
-- Tạo một entity JPA có auditing và kiểm tra lưu rồi đọc lại.
-- So sánh sửa managed entity với query update trực tiếp.
-- Tạo một callback MongoDB trong môi trường MongoDB riêng và so sánh save document với update theo query.
-- Tạo aggregate có DomainEvents rồi so sánh repository save với chỉ dirty checking.
-- Kiểm tra listener thường và listener AFTER_COMMIT trong các trường hợp commit, rollback và không có transaction.
-- Với repository reactive, so sánh thời điểm tạo publisher với thời điểm pipeline được thực thi.
+- Create a JPA entity with auditing and verify saving then re-reading.
+- Compare mutating a managed entity with a direct update query.
+- Create a MongoDB callback in an isolated MongoDB setup and compare saving a document with a query update.
+- Create an aggregate with `DomainEvents` and compare repository `save` against dirty checking alone.
+- Test regular listeners and `AFTER_COMMIT` listeners across commit, rollback, and no-transaction scenarios.
+- With a reactive repository, compare publisher creation time against pipeline execution time.
 
-Mỗi thí nghiệm cần ghi lại điểm kích hoạt, dữ liệu quan sát và điều kiện mà cơ chế không được kỳ vọng chạy.
+Each experiment should document the trigger point, observed data, and conditions under which the mechanism is not expected to run.
 
-## 19. Những điều cần nắm vững
+## 19. Things to master
 
-Callback, auditing và sự kiện thuộc những hợp đồng khác nhau. Chúng chỉ chạy khi bean, pipeline, thao tác và thời điểm vòng đời phù hợp cùng được đáp ứng.
+Callbacks, auditing, and events belong to distinct contracts. They execute only when the right bean, pipeline, operation, and lifecycle moment align.
 
-Một lần ghi trực tiếp, một entity được dirty checking hoặc một reactive publisher chưa subscribe không thể được diễn giải giống một lời gọi save qua repository có đầy đủ hạ tầng.
+A direct write, a dirty-checked entity, or an unsubscribed reactive publisher cannot be interpreted the same way as a `save` call through a fully configured repository.
 
-Khi chẩn đoán, hãy lần theo đường thao tác và ranh giới giao dịch. Phân biệt đã đăng ký, đã gọi, đã hoàn tất, đã publish và đã commit giúp xác định đúng nguyên nhân thay vì thêm annotation một cách thử vận may.
+When diagnosing, trace the operation path and transaction boundaries. Distinguishing registered, invoked, completed, published, and committed points directly to the root cause instead of guessing with extra annotations.

@@ -1,59 +1,59 @@
-# Kiểm thử schema, required field và chuyển đổi kiểu dữ liệu
+# Testing Schema, Required Fields, and Data Type Conversion
 
-Trong Spring AI Tool Calling, mô hình ngôn ngữ không gọi một method Java bằng kiểu dữ liệu đã được compiler kiểm tra. Model nhận tên tool và **JSON Schema của tham số**, sau đó sinh một chuỗi JSON làm input. `ToolCallback` của ứng dụng nhận chuỗi đó, chuyển các giá trị sang kiểu Java rồi thực thi nghiệp vụ.
+In Spring AI Tool Calling, a language model does not call a Java method with compiler-checked data types. The model receives the tool name and the **JSON Schema of its parameters**, then generates a JSON string as input. The application's `ToolCallback` receives that string, converts the values into Java types, and executes the business logic.
 
-Khoảng cách giữa schema mà model nhìn thấy và dữ liệu thật callback nhận được là nơi dễ phát sinh lỗi: model quên trường bắt buộc, truyền chuỗi thay vì số, dùng enum không hợp lệ, gửi `null` cho primitive hoặc tạo cấu trúc lồng nhau sai. Nếu chỉ test method Java bằng cách gọi trực tiếp, các lỗi này không được phát hiện.
+The gap between the schema the model sees and the actual data the callback receives is where bugs often arise: the model omits a required field, passes a string instead of a number, uses an invalid enum value, sends `null` for a primitive, or produces malformed nested structures. If you only test the Java method by calling it directly, these bugs go undetected.
 
-Bài học trình bày chiến lược kiểm thử **ba lớp** cho Spring AI Tool Calling: kiểm tra JSON Schema đã quảng bá; kiểm tra việc chuyển JSON thành đối số Java; và kiểm tra validation ở ranh giới nghiệp vụ trước khi tạo side effect. Các ví dụ chính nhắm Spring AI **2.1.0**, Java 21, JUnit 5, AssertJ và **Jackson 3** (`tools.jackson.*`) trên Spring Boot 4. Với Spring AI 1.x/2.0.x hoặc dự án còn dùng Jackson 2 (`com.fasterxml.jackson.*`), phải điều chỉnh import/API và đối chiếu hành vi exception thực tế.
+This lesson presents a **three-layer** testing strategy for Spring AI Tool Calling: verifying the advertised JSON Schema; verifying JSON-to-Java argument conversion; and verifying business-boundary validation before any side effect occurs. The primary examples target Spring AI **2.1.0**, Java 21, JUnit 5, AssertJ, and **Jackson 3** (`tools.jackson.*`) on Spring Boot 4. For Spring AI 1.x/2.0.x or projects still using Jackson 2 (`com.fasterxml.jackson.*`), adjust imports/APIs and check actual exception behavior accordingly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lấy `ToolDefinition.inputSchema()` từ callback thật và kiểm tra nó như một JSON document.
-- Kiểm thử danh sách `required`, tham số tùy chọn và mô tả của `@ToolParam`.
-- Phân biệt field vắng mặt, field có giá trị `null`, chuỗi rỗng và giá trị mặc định.
-- Kiểm tra chuyển kiểu `String`, `Integer`, `BigDecimal`, enum, record và danh sách lồng nhau.
-- Kiểm tra khác biệt giữa `MethodToolCallback` và `FunctionToolCallback` khi tạo input schema.
-- Xây dựng negative test độc lập với model provider và không phụ thuộc exception message dễ thay đổi.
-- Bổ sung validation ở backend để chặn dữ liệu không hợp lệ trước khi thực thi nghiệp vụ.
-- Kiểm tra `ToolContext` không bị đưa vào schema hoặc thay bằng dữ liệu do model tạo.
-- Xác minh kết quả tool được serialize đúng và exception được xử lý an toàn.
-- Lập bộ regression test khi thay đổi DTO, annotation, Jackson hoặc phiên bản Spring AI.
+- Retrieve `ToolDefinition.inputSchema()` from a real callback and inspect it as a JSON document.
+- Test the `required` list, optional parameters, and `@ToolParam` descriptions.
+- Distinguish between an absent field, a `null` field, an empty string, and a default value.
+- Test type conversion for `String`, `Integer`, `BigDecimal`, enums, records, and nested lists.
+- Verify differences between `MethodToolCallback` and `FunctionToolCallback` when generating input schemas.
+- Build negative tests independent of model providers and resilient to volatile exception messages.
+- Add backend validation to block invalid data before executing business logic.
+- Verify that `ToolContext` is never exposed in the schema or replaced with model-generated data.
+- Verify that tool results are serialized properly and exceptions are handled safely.
+- Build a regression test suite for changes to DTOs, annotations, Jackson, or Spring AI versions.
 
-## Ba lớp hợp đồng cần kiểm thử
+## Three Contract Layers to Test
 
 ~~~mermaid
 flowchart TD
     A[Java method / Function input DTO] --> B[JsonSchemaGenerator]
     B --> C[ToolDefinition.inputSchema]
-    C --> M[Model sinh JSON arguments]
-    M --> V[Kiểm tra JSON shape / schema]
-    V --> D[Chuyển JSON sang kiểu Java]
-    D --> E[Validation nghiệp vụ và quyền]
-    E --> F[Callback thực thi service]
-    F --> R[Tool result serialize thành String]
-    R --> G[Model diễn giải kết quả]
+    C --> M[Model generates JSON arguments]
+    M --> V[Check JSON shape / schema]
+    V --> D[Convert JSON to Java types]
+    D --> E[Business validation and authorization]
+    E --> F[Callback executes service]
+    F --> R[Tool result serialized to String]
+    R --> G[Model interprets result]
 
     C -. Test 1 .-> T1[Schema contract tests]
     D -. Test 2 .-> T2[Conversion tests]
-    E -. Test 3 .-> T3[Validation và security tests]
+    E -. Test 3 .-> T3[Validation and security tests]
     R -. Test 4 .-> T4[Output serialization tests]
 ~~~
 
-Ba lớp này **không thay thế nhau**:
+These three layers **do not replace one another**:
 
-| Lớp | Cần đảm bảo | Không tự đảm bảo |
+| Layer | Guarantees | Does not automatically guarantee |
 |---|---|---|
-| JSON Schema | Model được hướng dẫn về property, type, required, description | Model luôn tuân thủ; backend tự động từ chối mọi vi phạm |
-| Chuyển kiểu | JSON hợp lệ được map thành đối số Java theo adapter | Mọi phép ép kiểu đều đúng nghiệp vụ hoặc đủ nghiêm ngặt |
-| Business validation | Dữ liệu và quyền hợp lệ trước side effect | Model sẽ chọn tool đúng hay cung cấp đầy đủ thông tin |
+| JSON Schema | The model is guided on properties, types, required fields, descriptions | The model always complies; the backend automatically rejects all violations |
+| Type conversion | Valid JSON maps to Java arguments via the adapter | Every coercion is business-valid or sufficiently strict |
+| Business validation | Data and permissions are valid before side effects | The model picks the right tool or provides complete information |
 
-`required` trong JSON Schema cho biết **property phải xuất hiện** theo hợp đồng. Nó **khác** việc giá trị chắc chắn khác `null`, khác chuỗi rỗng và khác kiểm tra quyền truy cập. Đây là điểm bắt buộc phải test riêng.
+`required` in JSON Schema indicates that **the property must appear** per the contract. It is **different** from guaranteeing a non-`null` value, a non-empty string, or access authorization. These must be tested separately.
 
-## Công cụ thử nghiệm: giữ dữ liệu nhỏ nhưng đủ kiểu
+## Test Fixture Tool: Small Data Surface, Rich Types
 
-Sử dụng một tool chỉ **xem trước báo giá**, không ghi dữ liệu, để có thể gọi lặp lại trong unit test.
+Use a read-only **quote preview** tool that writes no data so it can be invoked repeatedly in unit tests.
 
 ~~~java
 import java.math.BigDecimal;
@@ -80,20 +80,20 @@ final class QuoteTools {
 
     @Tool(
         name = "previewQuote",
-        description = "Xem trước báo giá cho đơn hàng, không tạo giao dịch"
+        description = "Preview a quote for an order without creating a transaction"
     )
     public QuotePreview previewQuote(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
-            @ToolParam(description = "Số lượng nguyên dương") Integer quantity,
-            @ToolParam(description = "Đơn vị tiền tệ") CurrencyCode currency,
+            @ToolParam(description = "Order ID") String orderId,
+            @ToolParam(description = "Positive integer quantity") Integer quantity,
+            @ToolParam(description = "Currency code") CurrencyCode currency,
             @ToolParam(
-                description = "Mã giảm giá nếu có",
+                description = "Optional coupon code",
                 required = false
             )
             String coupon,
             ToolContext toolContext) {
 
-        // Validation không phụ thuộc vào việc model có tuân schema.
+        // Validation does not depend on whether the model obeys the schema.
         if (orderId == null || orderId.isBlank()) {
             throw new IllegalArgumentException("orderId is required");
         }
@@ -123,13 +123,13 @@ final class QuoteTools {
 }
 ~~~
 
-`QuoteTools` là một fixture dùng để minh họa. Trong ứng dụng thực tế, service vẫn phải kiểm tra user có quyền đọc đơn hàng trong tenant hiện tại. `coupon` được đánh dấu optional; các tham số khác mặc định required. `ToolContext` do backend cung cấp, không phải một property do model điền.
+`QuoteTools` is an illustrative fixture. In a real application, the service must still verify that the user is authorized to read the order in the current tenant. `coupon` is marked optional; the other parameters are required by default. `ToolContext` is supplied by the backend, not populated by the model.
 
-**Vì sao dùng `Integer` thay cho `int`?** Nếu model bỏ quên field, wrapper `Integer` có thể mang giá trị `null` để ứng dụng kiểm tra trước khi tính toán. Primitive `int` không biểu diễn được `null` và có thể khiến reflection fail trước khi chạy body của tool. Đây là một failure mode quan trọng khi kiểm thử thiếu tham số.
+**Why use `Integer` instead of `int`?** If the model omits the field, the `Integer` wrapper can hold `null` so the application can validate it before computing. The primitive `int` cannot represent `null` and may cause reflection to fail before the tool body runs. This is an important failure mode when testing missing parameters.
 
-## Tạo callback thật thay vì chỉ gọi method Java
+## Build a Real Callback Instead of Only Calling the Java Method
 
-`ToolCallbacks.from(...)` tạo các `ToolCallback` từ object chứa `@Tool`. Đây là cùng lớp abstraction được dùng khi ứng dụng đưa local tools cho model.
+`ToolCallbacks.from(...)` creates `ToolCallback` instances from an object containing `@Tool` methods. This is the same abstraction used when the application registers local tools for the model.
 
 ~~~java
 import org.springframework.ai.tool.ToolCallback;
@@ -147,19 +147,19 @@ assertThat(callback.getToolDefinition().name())
         .isEqualTo("previewQuote");
 ~~~
 
-Test `callback.call(...)` kiểm tra đường chuyển JSON thành đối số và chuyển kết quả về chuỗi. Test `tools.previewQuote(...)` trực tiếp **không** đi qua JSON schema, parsing hay conversion, nên không thể thay thế test callback.
+Testing `callback.call(...)` exercises the path that converts JSON into arguments and converts the return value back to a string. Calling `tools.previewQuote(...)` directly **skips** JSON schema generation, parsing, and conversion, so it cannot replace callback tests.
 
-`ToolDefinition` có ba trường cần kiểm tra:
+`ToolDefinition` has three fields to inspect:
 
-- `name()`: tên model dùng để gọi công cụ.
-- `description()`: hướng dẫn model chọn tool.
-- `inputSchema()`: JSON Schema của arguments.
+- `name()`: the name the model uses to invoke the tool.
+- `description()`: guides the model on tool selection.
+- `inputSchema()`: JSON Schema of the arguments.
 
-Không cần gọi model thật để kiểm tra các phần này; model chỉ là bên sử dụng hợp đồng.
+You do not need to call a real model to inspect these fields; the model is only the consumer of this contract.
 
-## Kiểm thử JSON Schema đã sinh
+## Testing the Generated JSON Schema
 
-### Đọc JSON Schema thành cây thay vì so sánh chuỗi
+### Parse JSON Schema as a tree rather than comparing raw strings
 
 ~~~java
 import tools.jackson.databind.JsonNode;
@@ -179,13 +179,13 @@ assertThat(schema.path("properties").has("coupon")).isTrue();
 assertThat(schema.path("properties").has("toolContext")).isFalse();
 ~~~
 
-Kiểm tra cấu trúc JSON thay vì snapshot cả chuỗi giúp tránh lỗi giả khi JSON Schema generator thay đổi thứ tự property, cách xuống dòng hoặc một số metadata không ảnh hưởng hợp đồng.
+Inspecting the JSON structure rather than snapshotting the entire string avoids false failures when the JSON Schema generator changes property ordering, line wrapping, or non-contract metadata.
 
-Lưu ý, schema của enum hoặc các record phức tạp có thể được biểu diễn qua `$defs`/`$ref` tùy phiên bản và cấu hình. Không luôn giả định `properties.currency.enum` nằm trực tiếp tại property. Hãy kiểm tra nghĩa của schema hoặc dùng schema validator có hỗ trợ `$ref`.
+Note that schemas for enums or complex records may use `$defs`/`$ref` depending on the version and configuration. Do not always assume `properties.currency.enum` sits directly on the property. Check the semantic meaning of the schema or use a schema validator that supports `$ref`.
 
-### Kiểm tra required/optional
+### Testing required vs. optional
 
-Mảng `required` là một JSON array chứa tên các thuộc tính bắt buộc. Có thể chuyển nó thành danh sách để assertion:
+The `required` array is a JSON array containing the names of required properties. You can convert it into a list for assertions:
 
 ~~~java
 List<String> required =
@@ -201,9 +201,9 @@ assertThat(required)
         .doesNotContain("coupon", "toolContext");
 ~~~
 
-Đừng so sánh thứ tự mảng nếu thứ tự không phải một phần hợp đồng API. Ở đây `coupon` optional không xuất hiện trong `required`; `toolContext` không xuất hiện trong `properties` hay `required`.
+Do not assert array ordering unless order is part of the API contract. Here, the optional `coupon` does not appear in `required`, and `toolContext` appears in neither `properties` nor `required`.
 
-Kiểm tra thêm mô tả:
+Check descriptions as well:
 
 ~~~java
 assertThat(
@@ -211,31 +211,31 @@ assertThat(
               .path("quantity")
               .path("description")
               .asString()
-).contains("Số lượng");
+).contains("quantity");
 ~~~
 
-Mô tả giúp model chọn tham số chính xác, nhưng không phải một validator của dữ liệu thật. Ví dụ mô tả “số lượng nguyên dương” **không** tự thiết lập `minimum: 1`; cần biểu diễn ràng buộc bằng schema/validation phù hợp hoặc kiểm tra trong service.
+Descriptions help the model select parameters accurately, but they are not validators for real data. For example, a description saying "positive integer quantity" does **not** automatically add `minimum: 1`; constraints must be expressed via appropriate schema/validation or enforced in the service.
 
-## Quy tắc required của Spring AI
+## Spring AI's Required Rules
 
-Spring AI 2.1.0 tạo JSON Schema bằng `JsonSchemaGenerator`. Mặc định, một tham số method được coi là required; có thể thay đổi bằng các annotation dưới đây theo thứ tự ưu tiên được tài liệu hóa:
+Spring AI 2.1.0 generates JSON Schema using `JsonSchemaGenerator`. By default, a method parameter is considered required; this can be overridden by the annotations below in documented priority order:
 
-| Annotation | Tác dụng đối với schema | Điểm cần kiểm thử |
+| Annotation | Effect on schema | What to test |
 |---|---|---|
-| `@ToolParam(required = false)` | Đánh dấu optional | Không có tên tham số trong `required` |
-| `@JsonProperty(required = false)` | Tùy chọn theo Jackson | Cần kiểm tra tương tác với annotation ưu tiên cao hơn |
-| `@Schema(required = false)` | Tùy chọn theo Swagger/OpenAPI | Chỉ áp dụng khi annotation đó được generator nhận biết |
-| `@Nullable` | Cho phép tham số optional | Không có tên tham số trong `required` nếu không có override |
-| Không có annotation | Mặc định required | Tên tham số có trong `required` |
+| `@ToolParam(required = false)` | Marks optional | Parameter name absent from `required` |
+| `@JsonProperty(required = false)` | Optional per Jackson | Test interaction with higher-priority annotations |
+| `@Schema(required = false)` | Optional per Swagger/OpenAPI | Applies only when recognized by the generator |
+| `@Nullable` | Allows optional parameter | Parameter name absent from `required` if not overridden |
+| No annotation | Required by default | Parameter name present in `required` |
 
-Chú ý giữa các phiên bản: một số tài liệu 1.0/2.0 nhắc `@Nullable` từ Spring Framework, còn tài liệu mới có hỗ trợ JSpecify. Nên dùng đúng annotation và import của phiên bản module, không dựa vào một annotation trùng tên từ library khác.
+Pay attention across versions: some 1.0/2.0 docs mention Spring Framework's `@Nullable`, whereas newer docs support JSpecify. Use the exact annotation and import expected by your module version rather than relying on a similarly named annotation from another library.
 
-### Khi annotation mâu thuẫn
+### When annotations conflict
 
-Ví dụ:
+For example:
 
 ~~~java
-@Tool(description = "Kiểm tra giá bán")
+@Tool(description = "Check selling price")
 public String check(
         @ToolParam(required = true)
         @Nullable
@@ -244,13 +244,13 @@ public String check(
 }
 ~~~
 
-`@ToolParam` có độ ưu tiên cao hơn `@Nullable` theo tài liệu. Test phải đọc schema sinh ra và xác nhận `productId` vẫn nằm trong `required`. Nếu đổi annotation nhưng test vẫn PASS theo giả định cũ, đó là dấu hiệu hợp đồng model đã thay đổi ngoài ý muốn.
+`@ToolParam` takes higher priority than `@Nullable` according to the documentation. Tests should read the generated schema and confirm `productId` remains in `required`. If changing annotations still passes a test built on old assumptions, that signals the model contract changed unintentionally.
 
-Với `@JsonProperty`/`@Schema`, hãy kiểm tra chính xác phiên bản: thuộc tính `required` hoặc `requiredMode` của thư viện có thể thay đổi theo đời Jackson/Swagger. Không dùng annotation “trông giống optional” rồi bỏ qua test schema thực tế.
+With `@JsonProperty`/`@Schema`, verify the exact version: `required` or `requiredMode` attributes can change across Jackson/Swagger releases. Never use an annotation that "looks optional" without testing the actual generated schema.
 
-### Required khác non-null và non-empty
+### Required is distinct from non-null and non-empty
 
-Xét ba lời gọi:
+Consider these three calls:
 
 ~~~json
 {}
@@ -264,40 +264,40 @@ Xét ba lời gọi:
 {"orderId": ""}
 ~~~
 
-Cả ba đều khác nhau:
+All three are different:
 
-- **Vắng field:** không có property tên `orderId`.
-- **Có `null`:** property hiện diện nhưng giá trị rỗng theo JSON.
-- **Chuỗi rỗng:** giá trị là một `String` có độ dài 0.
+- **Absent field:** no property named `orderId`.
+- **Explicit `null`:** the property is present, but its JSON value is null.
+- **Empty string:** the value is a `String` of length 0.
 
-Schema `required: ["orderId"]` chỉ yêu cầu **sự hiện diện**. Muốn cấm `null` cần schema type không cho null và/hoặc validation; muốn cấm chuỗi rỗng cần `minLength` hoặc kiểm tra nghiệp vụ. Không coi một assertion trên `required` là đã kiểm tra được cả ba tình huống.
+Schema `required: ["orderId"]` only demands **presence**. Forbidding `null` requires a non-nullable schema type and/or validation; forbidding empty strings requires `minLength` or business checks. Never treat an assertion on `required` as covering all three cases.
 
-## Bảng trường hợp cần test
+## Matrix of Cases to Test
 
-| JSON đầu vào | Kết quả hợp đồng mong muốn | Đường kiểm thử |
+| Input JSON | Expected contract outcome | Verification path |
 |---|---|---|
-| Có đủ required, đúng kiểu | Chấp nhận và chuyển đúng Java type | `callback.call(...)` |
-| Thiếu `coupon` optional | Chấp nhận, Java nhận `null`/giá trị mặc định được quy định | Callback và fixture |
-| Thiếu `orderId` required | Từ chối trước side effect | Schema validator hoặc input guard |
-| `orderId: null` | Từ chối nếu không cho phép null | Input guard và service |
-| `orderId: ""` | Từ chối chuỗi rỗng | Business validation |
-| `quantity: 2` | Map thành `Integer(2)` | Callback |
-| `quantity: "2"` | Từ chối nếu hợp đồng yêu cầu integer nghiêm ngặt | JSON type validator |
-| `quantity: 2.7` | Từ chối số lẻ cho số lượng | JSON type validator |
-| `quantity: -1` | Từ chối vì vi phạm nghiệp vụ | Service validation |
-| `currency: "VND"` | Map thành enum `CurrencyCode.VND` | Callback |
-| `currency: "GBP"` | Từ chối enum ngoài tập | Parser/validator |
-| JSON sai cú pháp | Trả lỗi đầu vào, không gọi service | Parser hoặc guard |
-| Thừa property lạ | Chấp nhận/từ chối theo chính sách đã định | Schema validator hoặc guard |
-| Không có `ToolContext` hợp lệ | Từ chối/không truy vấn tenant | Backend security |
+| All required fields, valid types | Accepted and mapped to exact Java types | `callback.call(...)` |
+| Missing optional `coupon` | Accepted, Java receives `null`/defined default | Callback and fixture |
+| Missing required `orderId` | Rejected before side effects | Schema validator or input guard |
+| `orderId: null` | Rejected if null is disallowed | Input guard and service |
+| `orderId: ""` | Empty string rejected | Business validation |
+| `quantity: 2` | Mapped to `Integer(2)` | Callback |
+| `quantity: "2"` | Rejected if contract requires strict integer | JSON type validator |
+| `quantity: 2.7` | Decimal rejected for integer quantity | JSON type validator |
+| `quantity: -1` | Rejected for violating business rule | Service validation |
+| `currency: "VND"` | Mapped to enum `CurrencyCode.VND` | Callback |
+| `currency: "GBP"` | Out-of-set enum rejected | Parser/validator |
+| Malformed JSON syntax | Input error returned, service not called | Parser or guard |
+| Extra unknown property | Accepted/rejected per defined policy | Schema validator or guard |
+| Missing valid `ToolContext` | Rejected / tenant not queried | Backend security |
 
-**Không khẳng định mọi đầu vào sai schema đều tự động bị Spring AI từ chối.** Bộ tạo schema dùng để mô hình hiểu cách tạo lời gọi; đường deserialization của callback có thể ép kiểu một số giá trị hoặc ném exception theo cách khác nhau giữa các phiên bản.
+**Do not assume Spring AI automatically rejects every schema-invalid input.** The schema generator helps the model construct calls; the callback's deserialization path may coerce certain values or wrap exceptions differently across versions.
 
-## Kiểm thử chuyển kiểu từ JSON qua MethodToolCallback
+## Testing JSON Conversion via MethodToolCallback
 
-### Trường hợp hợp lệ
+### Valid case
 
-Dùng callback thật và truyền `ToolContext`:
+Use the real callback and pass `ToolContext`:
 
 ~~~java
 ToolCallback callback = ToolCallbacks.from(tools)[0];
@@ -320,24 +320,24 @@ assertThat(quote.total())
 assertThat(tools.invocations.get()).isEqualTo(1);
 ~~~
 
-Ví dụ xác minh:
+This example verifies:
 
-1. Chuỗi JSON được parse.
-2. `quantity` được chuyển thành `Integer`.
-3. `currency` được chuyển thành enum.
-4. `coupon` được bỏ qua vẫn không cản trở lời gọi.
-5. `ToolContext` đến được method.
-6. DTO kết quả được serialize thành chuỗi và parse lại được.
-7. Tool được gọi đúng một lần.
+1. The JSON string is parsed.
+2. `quantity` is converted to `Integer`.
+3. `currency` is converted to the enum.
+4. Omitting `coupon` does not block the call.
+5. `ToolContext` reaches the method.
+6. The result DTO is serialized to a string and can be parsed back.
+7. The tool is invoked exactly once.
 
-Nếu hệ thống dùng Jackson phiên bản/cấu hình riêng, hãy chạy test này trên đúng classpath của ứng dụng. Không giả định mọi kiểu Java hoặc module Jackson đều được callback mặc định hỗ trợ.
+If your system uses a custom Jackson version or configuration, run this test on the application's actual classpath. Never assume every Java type or Jackson module is supported by the default callback out of the box.
 
-### Test giá trị tùy chọn có mặt và vắng mặt
+### Testing optional values present and absent
 
 ~~~java
 final class CouponTools {
 
-@Tool(description = "Xác nhận mã giảm giá tùy chọn")
+@Tool(description = "Validate optional coupon code")
 public String formatCoupon(
         @ToolParam(required = false) String coupon) {
     return coupon == null ? "<none>" : coupon;
@@ -346,7 +346,7 @@ public String formatCoupon(
 }
 ~~~
 
-Test hai input:
+Test both inputs:
 
 ~~~java
 ToolCallback couponTool = ToolCallbacks.from(new CouponTools())[0];
@@ -357,13 +357,13 @@ assertThat(couponTool.call("""
     """)).isEqualTo("KM-2026");
 ~~~
 
-`CouponTools` ở đây là class chứa method `formatCoupon` nêu trên; test nên giữ fixture này thật nhỏ và không phụ thuộc service bên ngoài.
+`CouponTools` here is the class containing `formatCoupon` shown above; tests should keep this fixture minimal and free of external service dependencies.
 
-Nếu ứng dụng muốn phân biệt **field vắng mặt** với **field có giá trị null**, đừng dùng riêng một tham số `String` rồi kỳ vọng Java tự phân biệt được hai trường hợp. Hãy kiểm tra raw JSON trước khi deserialize, hoặc thiết kế DTO/trạng thái ba giá trị rõ ràng.
+If your application needs to distinguish an **absent field** from an **explicitly null field**, do not use a plain `String` parameter expecting Java to tell them apart automatically. Inspect the raw JSON before deserialization, or design a DTO/three-state representation explicitly.
 
-## Kiểm thử kiểu dữ liệu với FunctionToolCallback
+## Testing Data Types with FunctionToolCallback
 
-Với function-based tool, JSON Schema thường được tạo từ **kiểu đầu vào** do `inputType(...)` cung cấp, thay vì danh sách tham số của method.
+For function-based tools, the JSON Schema is generated from the **input type** given to `inputType(...)`, rather than a method parameter list.
 
 ~~~java
 import java.math.BigDecimal;
@@ -390,12 +390,12 @@ Function<QuoteRequest, QuotePreview> function = request ->
 FunctionToolCallback<QuoteRequest, QuotePreview> functionTool =
         FunctionToolCallback
                 .builder("quoteWithFunction", function)
-                .description("Tính thử báo giá từ JSON input DTO")
+                .description("Preview quote calculation from a JSON input DTO")
                 .inputType(QuoteRequest.class)
                 .build();
 ~~~
 
-Test schema:
+Schema test:
 
 ~~~java
 JsonNode functionSchema = mapper.readTree(
@@ -407,7 +407,7 @@ assertThat(functionSchema.path("properties").has("quantity")).isTrue();
 assertThat(functionSchema.path("properties").has("currency")).isTrue();
 ~~~
 
-Test conversion:
+Conversion test:
 
 ~~~java
 String output = functionTool.call("""
@@ -425,13 +425,13 @@ assertThat(actual.quantity()).isEqualTo(3);
 assertThat(actual.currency()).isEqualTo(CurrencyCode.USD);
 ~~~
 
-Chú ý: trong `FunctionToolCallback`, record là **root object** của JSON input. Trong `MethodToolCallback` có method nhận một DTO `QuoteRequest request`, input schema có thể bọc DTO bên dưới property `request`. Đây là khác biệt quan trọng khi chuyển một method tool sang function tool: cần test schema thật và payload thật, không giả định hai kiểu callback có chung cấu trúc đầu vào.
+Note: in `FunctionToolCallback`, the record is the **root object** of the JSON input. In `MethodToolCallback` where a method accepts a `QuoteRequest request` DTO, the input schema may wrap the DTO under a `request` property. This is a critical difference when migrating a method tool to a function tool: always test the actual schema and payload rather than assuming both callback styles share the same input structure.
 
-Các kiểu reactive/async như `Mono`, `Flux`, `Future` và `CompletableFuture` không phải kiểu input/output trực tiếp được method tool hỗ trợ; hãy dùng DTO có thể serialize thay vì kỳ vọng converter tự await publisher.
+Reactive/async types such as `Mono`, `Flux`, `Future`, and `CompletableFuture` are not directly supported input/output types for method tools; use serializable DTOs instead of expecting the converter to await a publisher automatically.
 
-## Kiểm thử record, danh sách và cấu trúc lồng nhau
+## Testing Records, Lists, and Nested Structures
 
-Nhiều tool có đầu vào phức tạp, ví dụ tạo báo giá cho nhiều mặt hàng:
+Many tools take complex inputs, such as quoting multiple line items:
 
 ~~~java
 record LineItem(
@@ -447,7 +447,7 @@ record BatchQuoteRequest(
 ) {}
 ~~~
 
-Với `FunctionToolCallback<BatchQuoteRequest, BatchQuoteResult>`, JSON có dạng:
+With `FunctionToolCallback<BatchQuoteRequest, BatchQuoteResult>`, the JSON looks like:
 
 ~~~json
 {
@@ -459,23 +459,23 @@ Với `FunctionToolCallback<BatchQuoteRequest, BatchQuoteResult>`, JSON có dạ
 }
 ~~~
 
-Bộ test cần kiểm tra:
+The test suite should verify:
 
-- `items` thực sự có JSON type `array` và element có các property cần thiết.
-- `sku` là string, `quantity` là integer, `unitPrice` là number theo schema đã sinh.
-- Giá trị `BigDecimal` được chuyển với độ chính xác mong đợi; không trung gian qua `double` nếu nghiệp vụ là tiền.
-- Bỏ `items`, dùng mảng rỗng, phần tử `null` và một phần tử thiếu `sku` được xử lý theo chính sách.
-- Một `quantity` âm, bằng 0 hoặc vượt giới hạn được service từ chối, kể cả khi JSON parser chấp nhận.
+- `items` actually has JSON type `array` and elements define the required properties.
+- `sku` is a string, `quantity` is an integer, and `unitPrice` is a number according to the generated schema.
+- `BigDecimal` values convert with expected precision; never route monetary values through `double`.
+- Omitting `items`, passing an empty array, `null` elements, and an element missing `sku` are handled according to policy.
+- A negative, zero, or out-of-range `quantity` is rejected by the service even if the JSON parser accepts it.
 
-JSON Schema có thể dùng `$defs` hoặc `$ref` cho record lồng nhau. Đừng assertion ở một path cứng chỉ hoạt động với một version generator. Nếu cần kiểm tra toàn bộ tính hợp lệ, sử dụng JSON Schema validator hỗ trợ draft và `$ref` mà hệ thống đã chọn, rồi test dữ liệu hợp lệ/không hợp lệ qua validator đó.
+JSON Schema may use `$defs` or `$ref` for nested records. Do not assert against a brittle path that only works with one generator version. If full validation is required, use a JSON Schema validator supporting your chosen draft and `$ref`, and test valid/invalid payloads through that validator.
 
-**Chuyển kiểu thành công không có nghĩa dữ liệu hợp lệ.** `quantity = -5` có thể deserialize hoàn toàn đúng thành `Integer(-5)` nhưng vẫn vi phạm nghiệp vụ.
+**Successful conversion does not mean valid data.** `quantity = -5` may deserialize cleanly into `Integer(-5)` while still violating business rules.
 
-## Test enum và các phép ép kiểu không mong muốn
+## Testing Enums and Unexpected Coercions
 
-### Enum không nằm trong tập cho phép
+### Out-of-set enum values
 
-Model có thể trả:
+A model might return:
 
 ~~~json
 {
@@ -485,9 +485,9 @@ Model có thể trả:
 }
 ~~~
 
-Nhưng enum chỉ có `VND` và `USD`. Bộ test không nên khẳng định một exception message duy nhất trên tất cả bản Spring AI: hành vi parse và cách bọc exception đã thay đổi trong quá trình phát triển.
+Yet the enum only defines `VND` and `USD`. The test suite should not hardcode a single exception message across all Spring AI versions: parsing behavior and exception wrapping have evolved over time.
 
-Một negative test ở lớp chuyển đổi có thể:
+A negative test at the conversion layer can do:
 
 ~~~java
 assertThatThrownBy(() ->
@@ -503,13 +503,13 @@ assertThatThrownBy(() ->
 assertThat(tools.invocations.get()).isZero();
 ~~~
 
-Assertion này xác nhận callback không thể xử lý enum không hợp lệ thành một lần thực thi nghiệp vụ thành công. Khi dự án khóa Spring AI BOM cụ thể, có thể thêm assertion chính xác cho `ToolExecutionException` hoặc loại exception đã được xác nhận bằng test.
+This assertion confirms the callback cannot turn an invalid enum into a successful business execution. Once the project pins a specific Spring AI BOM, you can add tighter assertions for `ToolExecutionException` or the verified exception type.
 
-### Chuỗi số và số thập phân
+### Numeric strings and decimals
 
-Tùy converter/Jackson configuration, JSON `"2"` có thể bị từ chối hoặc được ép thành `Integer(2)`. Tương tự `2.7` có thể bị từ chối hoặc qua một phép chuyển kiểu ngoài mong đợi. Vì vậy, nếu nghiệp vụ cần integer nghiêm ngặt, **đừng để chính sách phụ thuộc vào default Jackson coercion**.
+Depending on the converter/Jackson configuration, JSON `"2"` might be rejected or coerced into `Integer(2)`. Likewise, `2.7` might be rejected or undergo unexpected conversion. Therefore, if business logic requires a strict integer, **do not leave the policy up to default Jackson coercion**.
 
-Test “chính sách nghiêm ngặt” ở lớp input validator:
+Test "strict policy" at the input validator layer:
 
 ~~~java
 JsonNode args = mapper.readTree("""
@@ -519,11 +519,11 @@ JsonNode args = mapper.readTree("""
 assertThat(args.path("quantity").isIntegralNumber()).isFalse();
 ~~~
 
-Assertion chỉ kiểm tra loại dữ liệu JSON gốc. Nó không chứng minh `MethodToolCallback` mặc định sẽ từ chối; việc **từ chối trước side effect** phải do validator/wrapper của ứng dụng đảm nhận.
+This assertion only checks the raw JSON value type. It does not prove the default `MethodToolCallback` will reject it; **rejecting before side effects** must be enforced by the application's validator/wrapper.
 
-## Đặt validation trước khi gọi service
+## Placing Validation Before Calling the Service
 
-Một cách bảo vệ là dùng wrapper `ToolCallback` để kiểm tra raw JSON **trước khi ủy quyền** cho callback thật. Wrapper này kiểm soát yêu cầu tối thiểu của nghiệp vụ: object JSON, required field, kiểu dữ liệu và enum.
+One defensive approach is a `ToolCallback` wrapper that inspects raw JSON **before delegating** to the real callback. This wrapper enforces minimal business requirements: JSON object shape, required fields, data types, and enums.
 
 ~~~java
 import tools.jackson.core.JacksonException;
@@ -615,11 +615,11 @@ public final class StrictQuoteToolCallback implements ToolCallback {
 }
 ~~~
 
-Ví dụ này là một **validator thủ công cho một tool**, không phải bộ triển khai đầy đủ JSON Schema Draft. Nó chỉ xử lý các trường được liệt kê; nếu cần chặn unknown properties, giới hạn độ dài chuỗi, kích thước danh sách hay schema lồng nhau, hãy thêm các quy tắc đó hoặc dùng JSON Schema validator.
+This example is a **manual validator for a single tool**, not a full JSON Schema Draft implementation. It only checks the listed fields; if you need to reject unknown properties, enforce string lengths, list sizes, or nested schemas, add those rules or use a JSON Schema validator.
 
-Wrapper cần chuyển tiếp `getToolDefinition()`, `getToolMetadata()` và `ToolContext` để không mất `returnDirect`, confirmation hoặc metadata của tool gốc. Với Spring AI, thứ tự xử lý và loại exception trả về model/caller cần được cấu hình ở tầng exception processor.
+The wrapper must forward `getToolDefinition()`, `getToolMetadata()`, and `ToolContext` so it does not drop `returnDirect`, confirmations, or original tool metadata. In Spring AI, the handling order and exception types returned to the model/caller should be configured at the exception processor layer.
 
-### Kiểm thử wrapper không tạo side effect khi input sai
+### Testing the wrapper produces no side effects on invalid input
 
 ~~~java
 QuoteTools tools = new QuoteTools();
@@ -640,16 +640,16 @@ assertThatThrownBy(() -> validated.call("""
 assertThat(tools.invocations.get()).isZero();
 ~~~
 
-Nếu muốn kiểm tra toàn bộ `required`/`type` của một JSON Schema, thay phần kiểm tra thủ công bằng validator phù hợp và bổ sung test khớp schema cho các phiên bản. Giữ validation nghiệp vụ và kiểm tra quyền ở service ngay cả khi có schema validator trước callback.
+If you want to validate all `required`/`type` constraints from a JSON Schema, replace the manual checks with a suitable validator and add schema-matching tests across versions. Keep business validation and authorization checks in the service even when a schema validator runs before the callback.
 
-## Thiếu trường required: regression cho primitive
+## Missing Required Fields: Primitive Regression
 
-Spring AI có một tình huống dễ bỏ sót: optional primitive như `boolean` hoặc `int` không thể nhận `null` khi tham số bị model bỏ qua. Một issue công khai của Spring AI (#6723, tháng 8/2026) ghi nhận trên **Spring AI 2.0.0** rằng thiếu optional primitive có thể gây `IllegalArgumentException` trực tiếp từ Java reflection, không đi qua `ToolExecutionExceptionProcessor` như một số lỗi chuyển đổi khác.
+Spring AI has an easy-to-miss edge case: an optional primitive like `boolean` or `int` cannot receive `null` when the model omits the parameter. A public Spring AI issue (#6723, August 2026) documented on **Spring AI 2.0.0** that omitting an optional primitive could trigger an `IllegalArgumentException` directly from Java reflection, bypassing `ToolExecutionExceptionProcessor` unlike some other conversion errors.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
-@Tool(description = "Tra cứu tùy chọn")
+@Tool(description = "Optional lookup")
 public String search(
         String keyword,
         @ToolParam(required = false) boolean includeArchived) {
@@ -657,10 +657,10 @@ public String search(
 }
 ~~~
 
-Nên dùng wrapper object:
+Use a boxed wrapper type instead:
 
 ~~~java
-@Tool(description = "Tra cứu tùy chọn")
+@Tool(description = "Optional lookup")
 public String search(
         String keyword,
         @ToolParam(required = false) Boolean includeArchived) {
@@ -670,59 +670,59 @@ public String search(
 }
 ~~~
 
-Bộ regression nên có ít nhất:
+The regression suite should include at least:
 
-- Không gửi `includeArchived`.
-- Gửi `includeArchived: null` nếu hợp đồng cho phép.
-- Gửi `includeArchived: true` và `false`.
-- Gửi chuỗi `"true"` và xác minh chính sách strict/coercion mong muốn.
-- Xác minh không có side effect nếu dữ liệu không hợp lệ.
+- Omitting `includeArchived`.
+- Sending `includeArchived: null` if the contract allows it.
+- Sending `includeArchived: true` and `false`.
+- Sending the string `"true"` and verifying the desired strict/coercion policy.
+- Verifying no side effects occur when data is invalid.
 
-Issue trên nêu hiện tượng ở một bản cụ thể, **không đủ căn cứ kết luận mọi bản 2.x đều giữ lỗi y hệt**. Khóa đúng Spring AI BOM rồi chạy lại regression test trước khi nâng cấp.
+That issue describes behavior in a specific release and is **not sufficient evidence that every 2.x release retains the exact same bug**. Pin your target Spring AI BOM and re-run regression tests before upgrading.
 
-## Required ở schema không thay thế Bean Validation
+## Schema Required Does Not Replace Bean Validation
 
-Annotation như `@NotBlank`, `@Min` hoặc `@Valid` có thể phù hợp để diễn đạt ràng buộc nghiệp vụ, nhưng không nên mặc định rằng chỉ cần đặt annotation trên mọi method tool là Spring AI sẽ tự kích hoạt Spring MVC/Bean Validation giống một REST controller.
+Annotations such as `@NotBlank`, `@Min`, or `@Valid` can be useful to express business constraints, but do not assume that merely placing them on any tool method makes Spring AI trigger Spring MVC/Bean Validation automatically like a REST controller.
 
-Một method `@Tool` có thể được gọi bằng reflection qua callback, ngoài pipeline validation của controller. Tùy adapter, method có thể không chạy validation interceptor. Nếu bắt buộc kiểm tra, hãy:
+A `@Tool` method may be invoked via reflection through a callback outside a controller's validation pipeline. Depending on the adapter, the method might not execute validation interceptors. When validation is mandatory:
 
-1. Gọi `Validator` trong service/wrapper, hoặc dùng service được Spring proxy có validation cấu hình đúng.
-2. Viết test gọi **`ToolCallback.call(...)`**, không chỉ test controller.
-3. Bảo đảm mọi đường gọi (REST, message consumer, scheduler, AI tool) đều đi qua cùng service validation.
-4. Ánh xạ validation error thành lỗi an toàn, không để lộ stack trace hoặc thông tin nội bộ.
+1. Invoke `Validator` inside the service/wrapper, or use a Spring-proxied service with properly configured validation.
+2. Write tests calling **`ToolCallback.call(...)`**, not just controller tests.
+3. Ensure all entry paths (REST, message consumers, schedulers, AI tools) go through the same service validation.
+4. Map validation errors to safe errors without exposing stack traces or internal details.
 
-Ví dụ các ràng buộc nghiệp vụ cần test: mã đơn được phép truy cập, số lượng nằm trong giới hạn, tổng tiền tối đa, số phần tử danh sách, chuỗi không rỗng, ngày không ở quá khứ và idempotency key hợp lệ.
+Examples of business constraints to test: accessible order IDs, quantity within bounds, maximum total amount, list size limits, non-blank strings, dates not in the past, and valid idempotency keys.
 
-## Kiểm thử ngày giờ và tiền tệ
+## Testing Dates, Times, and Currency
 
-Một số kiểu chuyển đổi phụ thuộc nhiều vào cấu hình parser:
+Several conversions depend heavily on parser configuration:
 
-| Kiểu Java | JSON đầu vào khuyến nghị | Lưu ý |
+| Java type | Recommended input JSON | Notes |
 |---|---|---|
-| `String` | `"DH-1024"` | Kiểm tra blank, length và pattern ở service |
-| `Integer` | `2` | Không nhận string/decimal nếu hợp đồng strict |
-| `Long` | `9007199254740993` | Kiểm tra biên, precision ở model/provider |
-| `BigDecimal` | `125000.50` | Không đổi sang `double` để tính tiền |
-| Enum | `"VND"` | Enum values cần khớp tên/cách mapping đã định |
-| `LocalDate` | `"2026-11-27"` | Định dạng ISO-8601; phụ thuộc mapper/module |
-| `Instant` | `"2026-11-27T13:00:00Z"` | Dùng UTC và cấu hình Jackson Java Time phù hợp |
-| `List<LineItem>` | `[{"sku":"A","quantity":2}]` | Test phần tử rỗng/null và cấu trúc lồng nhau |
+| `String` | `"DH-1024"` | Check blank, length, and pattern in the service |
+| `Integer` | `2` | Reject strings/decimals if contract is strict |
+| `Long` | `9007199254740993` | Test bounds and precision at model/provider level |
+| `BigDecimal` | `125000.50` | Do not convert to `double` for monetary calculations |
+| Enum | `"VND"` | Enum values must match configured names/mappings |
+| `LocalDate` | `"2026-11-27"` | ISO-8601 format; depends on mapper/modules |
+| `Instant` | `"2026-11-27T13:00:00Z"` | Use UTC and proper Jackson Java Time configuration |
+| `List<LineItem>` | `[{"sku":"A","quantity":2}]` | Test empty/null elements and nested structures |
 
-Nếu callback dùng Jackson parser với cấu hình nội bộ, một `ObjectMapper` tự tạo trong unit test có thể hoạt động khác với mapper Spring AI thực dùng. Hãy luôn có test chạy qua **callback thật** cho các kiểu quan trọng như `Instant` và enum. Không kết luận rằng cấu hình `ObjectMapper` của Spring Boot chắc chắn được mọi tool adapter Spring AI/MCP tái sử dụng.
+If the callback uses an internal Jackson parser configuration, a standalone `ObjectMapper` created in a unit test may behave differently from the mapper Spring AI actually uses. Always run tests through the **real callback** for critical types like `Instant` and enums. Never assume the Spring Boot application's `ObjectMapper` configuration is automatically reused by every Spring AI/MCP tool adapter.
 
-### Lưu ý Jackson 2 và Jackson 3 theo phiên bản
+### Jackson 2 vs. Jackson 3 Notes by Version
 
-Spring Boot 4 ưu tiên **Jackson 3**: import `tools.jackson.databind.ObjectMapper`, `tools.jackson.databind.JsonNode` và `tools.jackson.core.JacksonException`; ví dụ trong bài dùng `JsonNode.asString()`/`isString()`. Jackson 3 vẫn có `asText()` và `isTextual()` nhưng đã deprecated. Với dự án Spring Boot 3 hoặc còn khóa Jackson 2, các package tương ứng là `com.fasterxml.jackson.databind.*` và `com.fasterxml.jackson.core.JsonProcessingException`; `asText()`/`isTextual()` là các method quen thuộc.
+Spring Boot 4 prefers **Jackson 3**: import `tools.jackson.databind.ObjectMapper`, `tools.jackson.databind.JsonNode`, and `tools.jackson.core.JacksonException`; the examples in this lesson use `JsonNode.asString()`/`isString()`. Jackson 3 still retains `asText()` and `isTextual()`, though they are deprecated. For Spring Boot 3 projects or builds pinned to Jackson 2, the corresponding packages are `com.fasterxml.jackson.databind.*` and `com.fasterxml.jackson.core.JsonProcessingException`, where `asText()`/`isTextual()` are the standard methods.
 
-Đừng trộn `JsonNode` của Jackson 2 với `ObjectMapper` của Jackson 3 trong cùng một snippet. Trên Spring AI 2.1.0, hãy dùng cùng bộ thư viện mà ứng dụng đang chạy và kiểm tra sự tương thích khi nâng cấp.
+Do not mix Jackson 2 `JsonNode` with Jackson 3 `ObjectMapper` in the same snippet. On Spring AI 2.1.0, use the exact library family running in your application and verify compatibility when upgrading.
 
-Với tiền tệ, test `BigDecimal` bằng `isEqualByComparingTo` hoặc quy tắc scale đã thống nhất, không so sánh qua `double`. Với ngày giờ, chuẩn hóa UTC và xác minh timezone tại ranh giới API.
+For currency, test `BigDecimal` with `isEqualByComparingTo` or agreed-upon scale rules—never compare via `double`. For dates and times, normalize to UTC and verify timezones at API boundaries.
 
-## Kiểm thử kết quả tool và dữ liệu nhạy cảm
+## Testing Tool Results and Sensitive Data
 
-Đầu vào đúng chưa đủ: giá trị method trả về phải được `ToolCallResultConverter` chuyển thành chuỗi mà model/ứng dụng có thể sử dụng.
+Valid input is not enough: the method's return value must be converted by `ToolCallResultConverter` into a string that the model/application can consume.
 
-Spring AI cung cấp `DefaultToolCallResultConverter` dựa trên Jackson để serialize kết quả tool. Với DTO, nên kiểm tra JSON theo cấu trúc:
+Spring AI provides `DefaultToolCallResultConverter` backed by Jackson to serialize tool results. For DTOs, inspect the JSON structurally:
 
 ~~~java
 String output = callback.call("""
@@ -738,13 +738,13 @@ assertThat(result.path("total").decimalValue())
 assertThat(result.has("internalToken")).isFalse();
 ~~~
 
-`internalToken` chỉ là một trường cấm ví dụ; một hệ thống thực tế cần test không xuất hiện API token, secret, password hash, stack trace hay trường dữ liệu khách hàng không được phép đưa cho model.
+`internalToken` is just one example of a forbidden field; a real system must test that API tokens, secrets, password hashes, stack traces, or unauthorized customer fields never reach the model.
 
-Nếu dùng custom `ToolCallResultConverter`, cần test cả content-type và cấu trúc chuỗi sau conversion, kể cả kết quả `null`/`void`. Không nhầm schema **input** của tool với JSON **output** sau khi callback chạy.
+If you use a custom `ToolCallResultConverter`, test both content type and serialized string structure, including `null`/`void` results. Never confuse the tool's **input** schema with the **output** JSON produced after callback execution.
 
-## Lỗi và ToolExecutionExceptionProcessor
+## Errors and ToolExecutionExceptionProcessor
 
-Khi callback hoặc service thất bại, Spring AI có cơ chế xử lý `ToolExecutionException` và `ToolExecutionExceptionProcessor`. Tài liệu 2.1.0 mô tả processor có thể biến lỗi thành text gửi model hoặc ném lỗi lên caller; property liên quan là:
+When a callback or service fails, Spring AI handles `ToolExecutionException` via `ToolExecutionExceptionProcessor`. The 2.1.0 documentation explains that the processor can convert errors into text sent to the model or throw the exception to the caller; the relevant property is:
 
 ~~~yaml
 spring:
@@ -753,116 +753,115 @@ spring:
       throw-exception-on-error: true
 ~~~
 
-Chính sách cụ thể phụ thuộc ứng dụng. Với công cụ ghi, lỗi input không hợp lệ thường cần chặn trước side effect và trả mã lỗi ổn định cho caller. Với lỗi có thể giải thích cho model, chỉ gửi thông điệp đã lọc, không đưa exception stack hoặc dữ liệu nhạy cảm.
+Exact policy depends on the application. For write tools, invalid input errors should generally be blocked before side effects and return stable error codes to the caller. For errors that can be explained to the model, return only sanitized messages—never expose exception stacks or sensitive data.
 
-Cần test riêng:
+Test separately:
 
-- Exception ở deserialization/typing trước khi method được gọi.
-- Exception do validation trong method/service.
-- Exception từ network/database sau khi method đã bắt đầu.
-- Hành vi khi `throw-exception-on-error` bật/tắt.
-- Không retry hoặc gọi lại tool ghi một cách mù sau lỗi/timeout không rõ kết quả.
+- Deserialization/typing exceptions before the method is invoked.
+- Validation exceptions thrown inside the method/service.
+- Network/database exceptions after the method has started.
+- Behavior with `throw-exception-on-error` enabled vs. disabled.
+- Never retrying or blindly re-calling a write tool after an ambiguous error/timeout.
 
-Không giả định mọi exception được bọc cùng một kiểu qua tất cả phiên bản. Negative tests nên xác nhận **hành vi quan trọng**: callback không tạo side effect, error được phân loại an toàn và vòng chat không bỏ qua quy tắc bảo mật.
+Do not assume every exception is wrapped in the exact same type across all versions. Negative tests should assert **key behaviors**: the callback produces no side effects, errors are classified safely, and the chat loop does not bypass security rules.
 
-## Bộ kiểm thử tích hợp không phụ thuộc model thật
+## Integration Test Suite Without a Real Model
 
-Một quy trình test hợp lý gồm:
+A sensible test workflow includes:
 
-1. Tạo `QuoteTools` thật hoặc mock service phía sau.
-2. Lấy callback bằng `ToolCallbacks.from(...)`.
-3. Đọc JSON Schema, test required/optional/type/description.
-4. Gọi callback bằng một ma trận JSON input hợp lệ và không hợp lệ.
-5. Xác minh kiểu đối số mà service nhận, số lần gọi và output converter.
-6. Thử nhiều `ToolContext` cho hai tenant khác nhau; đảm bảo không trộn dữ liệu.
-7. Với `ChatClient`, dùng model stub/fake trả tool call để xác minh callback được gọi và kết quả được đưa lại model.
-8. Với provider thực tế, chỉ thêm smoke/integration test nhỏ cho việc provider có tuân schema mong muốn hay không.
+1. Instantiate real `QuoteTools`, optionally backed by a mocked service.
+2. Obtain callbacks via `ToolCallbacks.from(...)`.
+3. Parse JSON Schema and test required/optional/types/descriptions.
+4. Call the callback against a matrix of valid and invalid JSON inputs.
+5. Verify the argument types received by the service, invocation counts, and output conversion.
+6. Pass different `ToolContext` values for two tenants and confirm data never mixes.
+7. For `ChatClient`, use a stub/fake model returning a tool call to verify the callback runs and its result goes back to the model.
+8. With a real provider, add only small smoke/integration tests checking whether the provider complies with the expected schema.
 
-Model thật không cần thiết để kiểm tra schema generator và JSON-to-Java conversion; dùng model thật ở giai đoạn cuối để đo **tỷ lệ model tự sinh input hợp lệ** cho schema và mô tả đã thiết kế.
+A real model is not needed to verify the schema generator and JSON-to-Java conversion; reserve real models for the final stage to measure **how reliably the model generates valid inputs** for your designed schema and descriptions.
 
-### Bảng test nên tự động hóa
+### Recommended tests to automate
 
-| Test | Điều kiện PASS |
+| Test | Pass criteria |
 |---|---|
-| `requiredFieldsAreCorrect` | Required gồm ba field đúng; coupon optional |
-| `toolContextNeverAppearsInSchema` | Không có tenantId/userId/toolContext |
-| `validJsonMapsToExpectedJavaTypes` | Quantity là Integer, enum đúng, return DTO đúng |
-| `missingOptionalFieldIsAccepted` | Không có coupon vẫn gọi được |
-| `missingRequiredFieldIsRejectedByGuard` | Không gọi service khi thiếu orderId |
-| `nullAndBlankAreDistinct` | Policy xử lý rõ null/blank |
-| `stringNumberIsRejectedInStrictMode` | Không ép `"2"` thành `2` nếu policy strict |
-| `unknownEnumIsRejected` | `GBP` không thành enum hợp lệ |
-| `malformedJsonDoesNotExecuteTool` | Lỗi parsing không chạy business method |
-| `nestedListItemsAreValidated` | Danh sách có cấu trúc và giới hạn |
-| `resultSerializationExcludesSecrets` | Output không chứa trường nhạy cảm |
-| `twoTenantsStayIsolated` | ToolContext được truyền và service kiểm tra quyền |
-| `primitiveOptionalMissingRegression` | Không bỏ qua lỗi missing primitive khi nâng cấp |
-| `errorProcessorDoesNotLeakDetails` | Lỗi được làm sạch theo policy |
+| `requiredFieldsAreCorrect` | `required` contains the exact three fields; `coupon` is optional |
+| `toolContextNeverAppearsInSchema` | No `tenantId`, `userId`, or `toolContext` in schema |
+| `validJsonMapsToExpectedJavaTypes` | `quantity` is `Integer`, enum matches, return DTO matches |
+| `missingOptionalFieldIsAccepted` | Call succeeds when `coupon` is omitted |
+| `missingRequiredFieldIsRejectedByGuard` | Service is not called when `orderId` is missing |
+| `nullAndBlankAreDistinct` | Clear policy handles null vs. blank |
+| `stringNumberIsRejectedInStrictMode` | Does not coerce `"2"` to `2` in strict mode |
+| `unknownEnumIsRejected` | `"GBP"` does not resolve to a valid enum |
+| `malformedJsonDoesNotExecuteTool` | Parsing errors never execute business method |
+| `nestedListItemsAreValidated` | Lists enforce item structure and limits |
+| `resultSerializationExcludesSecrets` | Output contains no sensitive fields |
+| `twoTenantsStayIsolated` | `ToolContext` is forwarded and service enforces authorization |
+| `primitiveOptionalMissingRegression` | Missing optional primitive behavior does not regress on upgrade |
+| `errorProcessorDoesNotLeakDetails` | Errors are sanitized according to policy |
 
-Đối với tool có side effect, mọi negative test quan trọng phải xác minh số lần gọi service ghi bằng **0**. Với test concurrency, dùng idempotency key ổn định và xác minh hai request trùng không tạo hai giao dịch.
+For tools with side effects, every critical negative test must verify the write service invocation count is **0**. For concurrency tests, use a stable idempotency key and verify two duplicate requests do not create two transactions.
 
-## Golden schema snapshots và nâng cấp phiên bản
+## Golden Schema Snapshots and Version Upgrades
 
-Khi thay đổi Java record, annotation, version Jackson hoặc Spring AI BOM, JSON Schema sinh ra có thể đổi. Snapshot có thể phát hiện thay đổi bất ngờ, nhưng nên dùng có chọn lọc:
+When changing Java records, annotations, Jackson versions, or the Spring AI BOM, the generated JSON Schema can change. Snapshots can catch unintended drift, but use them selectively:
 
-- Normalize JSON để bỏ qua thứ tự property không có ý nghĩa.
-- So sánh tên, type, enum và required fields theo semantic contract.
-- Kiểm tra `additionalProperties`, `$defs` và `$ref` khi provider phụ thuộc strict schema.
-- Tránh snapshot toàn bộ description nếu thay câu chữ thường xuyên; chỉ khóa những mô tả quan trọng.
-- Test callback thực thi với input hợp lệ/không hợp lệ để tránh “schema đúng nhưng conversion sai”.
-- Chạy regression trên Spring AI BOM mục tiêu trước khi deploy.
+- Normalize JSON to ignore insignificant property ordering.
+- Compare names, types, enums, and required fields according to the semantic contract.
+- Check `additionalProperties`, `$defs`, and `$ref` when providers depend on strict schemas.
+- Avoid snapshotting full descriptions if wording changes often; lock only critical descriptions.
+- Test actual callback execution on valid/invalid inputs to prevent "valid schema, broken conversion".
+- Run regressions on the target Spring AI BOM before deploying.
 
-Các khác biệt đáng chú ý khi chuyển từ Spring AI 1.x sang 2.x: vòng tool calling chuyển sang `ToolCallingAdvisor`; cách đăng ký tool trên `ChatClient` dùng `.tools(...)`/`.defaultTools(...)` theo API 2.x. Tuy nhiên, trọng tâm bộ test schema là `ToolDefinition.inputSchema()` và `ToolCallback.call(...)`, không phụ thuộc việc model gọi tool qua advisor hay `ChatModel`.
+Notable differences when moving from Spring AI 1.x to 2.x: the tool calling loop moved to `ToolCallingAdvisor`, and registering tools on `ChatClient` uses `.tools(...)`/`.defaultTools(...)` in the 2.x API. However, the core of the schema test suite centers on `ToolDefinition.inputSchema()` and `ToolCallback.call(...)`, independent of whether the model invokes tools via an advisor or `ChatModel`.
 
-Nếu schema được cung cấp thủ công qua `ToolDefinition.builder().inputSchema(...)`, kiểm thử càng cần thiết: việc model thấy schema viết tay **không tự bảo đảm** Java function phía sau có đúng kiểu đầu vào mà schema mô tả.
+If a schema is supplied manually via `ToolDefinition.builder().inputSchema(...)`, testing is even more critical: showing a hand-written schema to the model **does not guarantee** the underlying Java function actually accepts the input types described by that schema.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-- **Chỉ unit test method Java:** bỏ qua JSON parsing, schema và callback converter.
-- **Đồng nhất required với non-null/non-empty:** mảng `required` chỉ yêu cầu property xuất hiện.
-- **Kỳ vọng `@ToolParam(required = true)` là backend validator:** nó chủ yếu điều khiển schema cho model.
-- **Dùng `int`/`boolean` cho optional field:** không có giá trị để biểu diễn “không gửi”; dễ lỗi reflection.
-- **Không test sai enum:** model có thể tạo giá trị ngoài enum; hành vi exception thay đổi theo version.
-- **Cho rằng chuỗi số luôn bị từ chối:** Jackson có thể có coercion; dùng validator strict khi cần.
-- **So sánh chuỗi schema nguyên văn:** dễ fail do khác thứ tự field dù hợp đồng không đổi.
-- **Giả định mọi DTO lồng nhau có path schema giống nhau:** generator có thể dùng `$defs`/`$ref`.
-- **Không kiểm thử `ToolContext`:** dễ đưa nhầm tenant/user vào input model tự sinh.
-- **Giả định Jackson ObjectMapper của app được mọi adapter dùng:** cần test callback thực tế.
-- **Chỉ kiểm tra exception type mà quên side effect:** tool vẫn có thể đã thực thi một phần trước lỗi.
-- **Để exception text nội bộ gửi thẳng model:** có thể lộ URL, token hoặc chi tiết hệ thống.
-- **Không test khi nâng cấp BOM:** schema, type coercion và exception wrapping có thể thay đổi.
+- **Only unit testing the Java method:** skips JSON parsing, schema, and callback converters.
+- **Equating `required` with non-null/non-empty:** the `required` array only mandates property presence.
+- **Expecting `@ToolParam(required = true)` to act as a backend validator:** it primarily drives the schema shown to the model.
+- **Using `int`/`boolean` for optional fields:** cannot represent "omitted"; prone to reflection errors.
+- **Not testing invalid enums:** models can produce out-of-range values; exception behavior varies by version.
+- **Assuming numeric strings are always rejected:** Jackson may coerce them; use a strict validator when needed.
+- **Comparing raw schema strings verbatim:** breaks easily due to field ordering differences even when the contract is unchanged.
+- **Assuming all nested DTOs share the same schema path:** the generator may emit `$defs`/`$ref`.
+- **Failing to test `ToolContext`:** easy to accidentally expose tenant/user in model-generated inputs.
+- **Assuming the app's Jackson `ObjectMapper` is used by every adapter:** test through the real callback.
+- **Checking only the exception type while ignoring side effects:** the tool may still have partially executed before failing.
+- **Sending raw internal exception text straight to the model:** can leak URLs, tokens, or system internals.
+- **Skipping tests during BOM upgrades:** schemas, type coercion, and exception wrapping can change.
 
-## Checklist trước khi hoàn thành
+## Pre-Completion Checklist
 
-- [ ] Test lấy callback thật và parse `ToolDefinition.inputSchema()` thành JSON.
-- [ ] Test tên, description, property types và required/optional.
-- [ ] Test annotation precedence theo phiên bản đang dùng.
-- [ ] Test missing, explicit null, blank và sai kiểu.
-- [ ] Test integer/decimal, enum, BigDecimal, ngày giờ và nested DTO quan trọng.
-- [ ] Test `MethodToolCallback` và `FunctionToolCallback` nếu ứng dụng dùng cả hai.
-- [ ] Test business validation chặn side effect cho input sai.
-- [ ] Test ToolContext không xuất hiện trong schema và quyền tenant được enforce.
-- [ ] Test kết quả được serialize thành text đúng và không lộ secret.
-- [ ] Test hành vi exception processor và lỗi parsing.
-- [ ] Có regression test cho optional primitive nếu module đang dùng kiểu này.
-- [ ] Test schema khi thay đổi Spring AI BOM, Jackson hoặc DTO.
-- [ ] Không cần gọi model thật cho phần lớn test; chỉ dùng provider test khi đánh giá chất lượng sinh argument.
+- [ ] Tests obtain a real callback and parse `ToolDefinition.inputSchema()` as JSON.
+- [ ] Tests verify name, description, property types, and required/optional fields.
+- [ ] Tests verify annotation precedence for the version in use.
+- [ ] Tests cover missing, explicit null, blank, and wrong-type inputs.
+- [ ] Tests cover integer/decimal, enum, `BigDecimal`, date/time, and key nested DTOs.
+- [ ] Tests cover both `MethodToolCallback` and `FunctionToolCallback` if the app uses both.
+- [ ] Tests verify business validation blocks side effects on invalid input.
+- [ ] Tests verify `ToolContext` never appears in the schema and tenant permissions are enforced.
+- [ ] Tests verify output serialization produces valid text and leaks no secrets.
+- [ ] Tests verify exception processor behavior and parsing failures.
+- [ ] Regression tests exist for optional primitives if the module uses them.
+- [ ] Schema tests run whenever updating the Spring AI BOM, Jackson, or DTOs.
+- [ ] Real models are avoided for most tests; provider tests are reserved for evaluating argument-generation quality.
 
-## Ghi nhớ
+## Key Takeaways
 
-Kiểm thử Tool Calling cần đi qua **callback thật**, không chỉ gọi method Java. Hãy đọc `ToolDefinition.inputSchema()` để xác minh model nhìn thấy đúng tên, kiểu và danh sách required/optional; sau đó dùng `ToolCallback.call(...)` với JSON hợp lệ và không hợp lệ để kiểm tra chuyển đổi sang Java type.
+Tool Calling tests must go through the **real callback**, not just direct Java method calls. Read `ToolDefinition.inputSchema()` to confirm the model sees the right names, types, and required/optional lists; then invoke `ToolCallback.call(...)` with both valid and invalid JSON to verify conversion into Java types.
 
-`required` là một phần của JSON Schema, không phải bảo đảm dữ liệu đầu vào đã được backend kiểm tra. Trường thiếu, `null`, chuỗi rỗng, enum sai và numeric coercion cần được xử lý rõ ở validator/service. Với thao tác ghi, chỉ cho phép side effect sau khi validation và authorization thành công; test bắt buộc phải xác minh không có side effect khi input sai.
+`required` is part of the JSON Schema, not a guarantee that input data has passed backend validation. Missing fields, `null`, empty strings, invalid enums, and numeric coercion must be handled explicitly in validators/services. For write operations, allow side effects only after validation and authorization succeed; tests must verify zero side effects occur on invalid input.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling, JSON Schema, ToolCallback và Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 — Tool Calling, JSON Schema, ToolCallback, and Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI API — JsonSchemaGenerator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/util/json/schema/JsonSchemaGenerator.html)
 - [Spring AI API — MethodToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.html)
 - [Spring AI issue #6723 — Missing optional primitive argument](https://github.com/spring-projects/spring-ai/issues/6723)
-- [Spring Boot 4 — JSON và Jackson 3](https://docs.spring.io/spring-boot/reference/features/json.html)
+- [Spring Boot 4 — JSON and Jackson 3](https://docs.spring.io/spring-boot/reference/features/json.html)
 - [Jackson 3 — JsonNode API](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.0.0/tools.jackson.databind/tools/jackson/databind/JsonNode.html)
 - [Jackson — Deserialization Features](https://github.com/FasterXML/jackson-databind/wiki/Deserialization-Features)
-

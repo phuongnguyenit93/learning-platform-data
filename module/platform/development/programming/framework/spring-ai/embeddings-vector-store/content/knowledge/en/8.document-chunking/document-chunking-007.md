@@ -1,31 +1,31 @@
-# Kế thừa metadata và gán định danh cho các đoạn sau khi chia
+# Inheriting Metadata and Assigning Identifiers to Chunks After Splitting
 
-Khi chia một tài liệu thành nhiều chunk để tạo embedding, mỗi chunk phải giữ đủ thông tin để biết nó đến từ tài liệu nào, phiên bản nào và nằm ở vị trí nào. Đồng thời, mỗi chunk cần một ID riêng để vector store lưu, truy xuất, cập nhật và xóa đúng bản ghi.
+When splitting a document into multiple chunks for embedding, each chunk must carry enough information to identify which document, version, and location it came from. At the same time, each chunk needs its own ID so the vector store can persist, retrieve, update, and delete the exact record.
 
-Trong Spring AI, `Document` mang nội dung văn bản, ID và metadata. `TokenTextSplitter` hoặc splitter khác có thể biến một `Document` thành nhiều `Document` nhỏ hơn. Sau bước chia, ứng dụng cần kiểm tra metadata đầu ra và chủ động bổ sung những trường nguồn, phiên bản, vị trí và quy tắc chia đoạn mà pipeline cần. Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, đây là bước quan trọng để kết quả tìm kiếm có thể truy nguyên, filter đúng phạm vi và quản lý vòng đời dữ liệu.
+In Spring AI, `Document` carries text content, an ID, and metadata. `TokenTextSplitter` or another splitter can turn a single `Document` into many smaller `Document` objects. After splitting, the application must inspect the output metadata and explicitly add the source, version, location, and chunking-rule fields required by the pipeline. For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, this step is essential so search results remain traceable, filters enforce the right scope, and the data lifecycle can be managed cleanly.
 
-## 1. Vì sao mỗi chunk cần metadata và ID riêng?
+## 1. Why Does Each Chunk Need Its Own Metadata and ID?
 
-Giả sử một tài liệu hướng dẫn có 30 trang được chia thành 120 chunk. Khi vector store tìm thấy chunk thứ 45, ứng dụng cần biết chunk đó thuộc tài liệu nào, phiên bản nào, trang hoặc mục nào, tenant nào và được tạo bằng quy tắc chunking nào. Nếu metadata chỉ tồn tại ở `Document` ban đầu mà không được truyền tới từng chunk, thông tin này sẽ mất khi lưu và truy xuất.
+Suppose a 30-page guide is split into 120 chunks. When the vector store retrieves chunk 45, the application must know which document, version, page or section, tenant, and chunking rule produced it. If metadata existed only on the initial `Document` and was not propagated to each chunk, that information is lost upon storage and retrieval.
 
-ID cũng có vai trò riêng. Vector store cần phân biệt từng chunk ngay cả khi nhiều chunk cùng thuộc một tài liệu. Dùng `sourceId` làm ID cho tất cả chunk sẽ gây trùng định danh. Dùng ID ngẫu nhiên mới mỗi lần chạy lại khiến cùng một chunk bị xem là bản ghi mới, gây khó khăn cho retry, đồng bộ và xóa dữ liệu cũ.
+IDs serve a separate role. The vector store must distinguish individual chunks even when many chunks belong to the same document. Using `sourceId` as the ID for all chunks causes ID collisions. Generating a new random ID on every run causes the same chunk to be treated as a brand-new record, complicating retries, synchronization, and deletion of stale data.
 
-Hai yêu cầu cần đáp ứng:
+Two requirements must be met:
 
-- **Metadata kế thừa:** mọi chunk mang theo thông tin nguồn và quyền truy cập cần thiết từ tài liệu cha, đồng thời có thể bổ sung metadata riêng của chunk.
-- **ID xác định:** cùng một đầu vào và cùng một phiên bản quy tắc chia tạo ra cùng ID chunk; chunk khác nhau có ID khác nhau.
+- **Inherited metadata:** every chunk carries the required source and access-control metadata from the parent document, plus chunk-specific metadata.
+- **Deterministic IDs:** the same input and the same chunking-rule version produce the same chunk ID; different chunks receive different IDs.
 
-## 2. Phân biệt source ID, parent Document ID và chunk ID
+## 2. Distinguishing sourceId, Parent Document ID, and chunkId
 
-Một pipeline có thể có ba cấp định danh:
+A pipeline can have three levels of identifiers:
 
-| Định danh | Phạm vi | Ví dụ | Dùng để |
+| Identifier | Scope | Example | Purpose |
 |---|---|---|---|
-| `sourceId` | Tài liệu nghiệp vụ hoặc file gốc trong hệ thống | `handbook-2026` | Gom tất cả phiên bản và chunk về một nguồn |
-| `sourceDocumentId` | Document trước khi chia, có thể đại diện một file, trang hoặc section | `handbook-2026-v3-page-17` | Truy nguyên đối tượng được đưa vào splitter |
-| `chunkId` / `Document.id` | Một đoạn sau khi chia | `a8f2...` | Định danh duy nhất bản ghi vector |
+| `sourceId` | Business document or original file in the system | `handbook-2026` | Groups all versions and chunks back to a single source |
+| `sourceDocumentId` | Document prior to splitting; may represent a file, page, or section | `handbook-2026-v3-page-17` | Traces back to the object passed into the splitter |
+| `chunkId` / `Document.id` | A single segment after splitting | `a8f2...` | Uniquely identifies the vector record |
 
-Một nguồn có thể có nhiều phiên bản; mỗi phiên bản có thể được đọc thành nhiều `Document`; mỗi `Document` có thể sinh nhiều chunk. Vì vậy, không nên dùng một trường ID để đại diện cho cả ba cấp.
+One source can have multiple versions; each version can be read into multiple `Document` instances; each `Document` can yield multiple chunks. Therefore, do not use a single ID field to represent all three levels.
 
 ```mermaid
 flowchart TD
@@ -38,47 +38,47 @@ flowchart TD
     D2 --> C3[Chunk ID: c-003]
 ```
 
-Nếu reader tạo một `Document` cho mỗi trang, `sourceDocumentId` có thể đại diện cho trang. Nếu reader tạo một `Document` cho toàn bộ file, trường này đại diện cho file/phiên bản trước khi chia. Hãy thống nhất ý nghĩa trong ứng dụng và đặt tên metadata rõ ràng.
+If a reader emits one `Document` per page, `sourceDocumentId` can represent the page. If a reader emits one `Document` for the entire file, this field represents the file/version prior to splitting. Standardize the meaning across your application and choose clear metadata names.
 
-## 3. Thiết kế metadata kế thừa
+## 3. Designing Inherited Metadata
 
-Metadata nên chứa thông tin cần thiết để truy nguyên, lọc, phân quyền và vận hành. Không cần sao chép toàn bộ thông tin của source catalog vào từng chunk; chỉ lưu những trường mà pipeline truy xuất cần thường xuyên.
+Metadata should hold the information required for provenance, filtering, authorization, and operations. You do not need to copy every field from a source catalog onto every chunk; store only the fields the retrieval pipeline uses regularly.
 
-| Nhóm | Trường gợi ý | Mục đích |
+| Group | Suggested Fields | Purpose |
 |---|---|---|
-| Nguồn | `sourceId`, `sourceDocumentId`, `sourceTitle`, `sourceUri` | Nhận diện và hiển thị nguồn |
-| Phiên bản | `sourceVersion`, `contentChecksum` | Phân biệt nội dung cũ/mới và phát hiện thay đổi |
-| Vị trí | `pageNumber`, `section`, `startOffset`, `endOffset` | Dẫn về đúng vị trí trong tài liệu |
-| Chunk | `chunkIndex`, `chunkCount`, `chunkingVersion` | Nhận diện thứ tự và cách chia |
-| Embedding | `embeddingModel`, `embeddingDimensions` | Theo dõi không gian vector được dùng |
-| Phân quyền | `tenantId`, `visibility`, `classification` | Giới hạn phạm vi truy xuất |
-| Vận hành | `ingestionId`, `createdAt`, `parserVersion` | Điều tra và tái xử lý |
+| Source | `sourceId`, `sourceDocumentId`, `sourceTitle`, `sourceUri` | Identify and display the source |
+| Version | `sourceVersion`, `contentChecksum` | Distinguish old vs. new content and detect changes |
+| Location | `pageNumber`, `section`, `startOffset`, `endOffset` | Point back to the exact spot in the document |
+| Chunk | `chunkIndex`, `chunkCount`, `chunkingVersion` | Identify ordering and splitting rules |
+| Embedding | `embeddingModel`, `embeddingDimensions` | Track the vector space in use |
+| Authorization | `tenantId`, `visibility`, `classification` | Restrict retrieval scope |
+| Operations | `ingestionId`, `createdAt`, `parserVersion` | Troubleshooting and reprocessing |
 
-Metadata cần nhất quán về tên khóa và kiểu dữ liệu. Ví dụ, `pageNumber` nên luôn là số nguyên bắt đầu từ 1; `sourceVersion` có thể là chuỗi version hoặc số version nhưng phải thống nhất; `tenantId` nên là chuỗi ID ổn định, không phải tên hiển thị có thể thay đổi.
+Metadata must be consistent in key names and data types. For instance, `pageNumber` should always be a 1-based integer; `sourceVersion` can be a version string or number, provided it is consistent; `tenantId` should be a stable ID string rather than a mutable display name.
 
-Với PGvector, metadata thường được lưu dưới dạng JSON/JSONB. Chỉ đưa vào các giá trị có thể serialize và được adapter hỗ trợ. Tránh nhét object Java tùy ý, dữ liệu nhị phân lớn hoặc nội dung không cần dùng để lọc vào metadata. File gốc và thông tin chi tiết có thể được quản lý trong source catalog hoặc object storage.
+With PGvector, metadata is commonly stored as JSON/JSONB. Include only serializable values supported by the adapter. Avoid stuffing arbitrary Java objects, large binary payloads, or fields not needed for filtering into metadata. Original files and detailed records can be managed in a source catalog or object storage.
 
-Không đặt thông tin bí mật như API key, mật khẩu, access token hoặc signed URL ngắn hạn trong metadata. Mọi chunk cần giữ `tenantId` và thuộc tính phân quyền cần thiết để filter được áp dụng nhất quán; tuy nhiên metadata filter không thay thế kiểm tra quyền ở tầng nghiệp vụ.
+Never place secrets such as API keys, passwords, access tokens, or short-lived signed URLs into metadata. Every chunk must retain `tenantId` and any required authorization attributes so filters apply consistently; however, metadata filters do not replace business-layer permission checks.
 
-## 4. Metadata có tự được kế thừa sau khi split không?
+## 4. Is Metadata Automatically Inherited After Splitting?
 
-Hành vi phụ thuộc splitter và phiên bản thư viện. Một số transformer giữ metadata của `Document` đầu vào, nhưng ứng dụng không nên dựa vào giả định đó mà không kiểm tra. Splitter tùy chỉnh, bước chuẩn hóa hoặc mapper trung gian có thể tạo `Document` mới và làm rơi trường metadata.
+Behavior depends on the splitter and library version. Some transformers preserve the input `Document`'s metadata, but applications should not rely on that assumption without verifying. Custom splitters, normalization steps, or intermediate mappers may construct new `Document` instances and drop metadata fields.
 
-Quy trình an toàn:
+A safe workflow:
 
-1. Đọc metadata của `Document` trước khi chia.
-2. Chạy splitter để nhận các chunk thô.
-3. Kiểm tra metadata của từng chunk.
-4. Sao chép metadata nguồn sang metadata chunk.
-5. Ghi đè hoặc bổ sung các trường dành riêng cho chunk như `chunkIndex`, `chunkCount` và `chunkingVersion`.
-6. Tạo ID chunk từ các thành phần định danh đã thống nhất.
-7. Kiểm tra kết quả trước khi gọi `VectorStore.add(...)`.
+1. Read the `Document`'s metadata before splitting.
+2. Run the splitter to obtain raw chunks.
+3. Inspect each chunk's metadata.
+4. Copy source metadata into the chunk's metadata.
+5. Overwrite or add chunk-specific fields such as `chunkIndex`, `chunkCount`, and `chunkingVersion`.
+6. Generate the chunk ID from agreed-upon identity components.
+7. Validate outputs before calling `VectorStore.add(...)`.
 
-Khi kết hợp metadata, có thể bắt đầu từ metadata của tài liệu nguồn, sau đó thêm metadata do splitter tạo ra. Cuối cùng, các khóa do ứng dụng quản lý như `sourceId`, `sourceVersion`, `tenantId` và `chunkIndex` cần được đặt lại theo giá trị đã xác thực để tránh bị ghi đè ngoài ý muốn.
+When combining metadata, start from the source document's metadata, then merge metadata produced by the splitter. Finally, reset application-managed keys such as `sourceId`, `sourceVersion`, `tenantId`, and `chunkIndex` to verified values to prevent unintended overwrites.
 
-## 5. Ví dụ kế thừa metadata sau TokenTextSplitter
+## 5. Example of Inheriting Metadata After TokenTextSplitter
 
-Ví dụ sau chia một `Document` nguồn, sao chép metadata sang từng chunk và bổ sung các trường nhận diện. Để đơn giản, mỗi lần gọi xử lý một source document; nếu tài liệu có nhiều trang, có thể truyền `pageNumber` trong metadata của từng source document.
+The following example splits a source `Document`, copies metadata onto each chunk, and adds identifying fields. For simplicity, each call processes one source document; if a document spans multiple pages, pass `pageNumber` in each source document's metadata.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -113,7 +113,7 @@ public class MetadataAwareChunker {
             Map<String, Object> metadata = new HashMap<>(source.getMetadata());
             metadata.putAll(rawChunk.getMetadata());
 
-            // Các trường nguồn do ứng dụng quản lý được đặt lại sau khi merge.
+            // Application-managed source fields are re-applied after merging.
             metadata.put("sourceId", sourceId);
             metadata.put("sourceDocumentId", sourceDocumentId);
             metadata.put("sourceVersion", sourceVersion);
@@ -161,13 +161,13 @@ public class MetadataAwareChunker {
 }
 ```
 
-Ví dụ dùng `HashMap` để tạo bản sao có thể chỉnh sửa, không thay đổi trực tiếp map metadata của tài liệu nguồn. Metadata từ chunk thô được merge vào trước; sau đó các trường nguồn và chunk do ứng dụng quản lý được đặt lại. `sourceDocumentId` được truyền vào như một định danh ổn định do source catalog hoặc ingestion job quản lý; không dùng ID ngẫu nhiên được sinh lại mỗi lần tạo `Document`. Hàm `canonicalIdentity` thêm độ dài từng thành phần trước giá trị để tránh hai tổ hợp trường khác nhau tạo cùng chuỗi do chứa ký tự phân cách. `contentHash` cũng được lưu vào metadata để hỗ trợ kiểm tra và đối chiếu.
+This example uses a `HashMap` to create a mutable copy rather than mutating the source document's metadata map directly. Metadata from the raw chunk is merged first; then application-managed source and chunk fields are set explicitly. `sourceDocumentId` is passed in as a stable identifier managed by the source catalog or ingestion job; do not use a random ID regenerated every time a `Document` is constructed. `canonicalIdentity` length-prefixes each component before its value so two different field combinations cannot produce the same concatenated string due to delimiter characters. `contentHash` is also stored in metadata to aid inspection and reconciliation.
 
-`HexFormat` có từ Java 17. Nếu dự án dùng Java thấp hơn, có thể chuyển byte array thành chuỗi hex bằng helper tương ứng. Constructor `Document(id, text, metadata)` và API splitter cần đối chiếu với phiên bản Spring AI mà dự án sử dụng.
+`HexFormat` has been available since Java 17. If your project runs on an older Java version, convert the byte array to a hex string using an equivalent helper. Verify the `Document(id, text, metadata)` constructor and splitter API against your project's Spring AI version.
 
-## 6. Thiết kế ID chunk ổn định
+## 6. Designing Stable Chunk IDs
 
-ID ổn định giúp cùng một đầu vào có thể được nhận diện qua các lần chạy lại. Một công thức định danh có thể kết hợp:
+Stable IDs allow the same input to be recognized consistently across re-runs. An identity formula might combine:
 
 ```text
 chunkId = SHA-256(
@@ -180,39 +180,39 @@ chunkId = SHA-256(
 )
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component plays a distinct role:
 
-- `sourceId`: tách dữ liệu của hai tài liệu khác nhau dù nội dung giống nhau.
-- `sourceVersion`: phân biệt các lần cập nhật nội dung nguồn.
-- `pageNumber` hoặc `section`: tránh trùng khi index chunk được đánh lại trong từng trang/mục.
-- `chunkingVersion`: phân biệt các cấu hình hoặc thuật toán chia đoạn.
-- `chunkIndex`: phân biệt hai chunk có nội dung giống nhau trong cùng phạm vi.
-- `contentHash`: làm ID thay đổi khi nội dung chunk thay đổi dù các thành phần vị trí còn lại giống nhau.
+- `sourceId`: separates data from two different documents even if their text is identical.
+- `sourceVersion`: distinguishes updates to the source content.
+- `pageNumber` or `section`: prevents collisions when chunk indexes reset per page/section.
+- `chunkingVersion`: distinguishes chunking configurations or algorithms.
+- `chunkIndex`: distinguishes two chunks with identical text within the same scope.
+- `contentHash`: ensures the ID changes when chunk content changes even if all other location fields stay the same.
 
-Đoạn code trên tạo ID xác định cho cùng source, version, vị trí, cấu hình chunking, index và nội dung. Nếu thay đổi văn bản nguồn hoặc cách chia, ID có thể thay đổi. Đây là hành vi phù hợp khi cần lập chỉ mục lại một phiên bản mới.
+The code above yields deterministic IDs for the same source, version, location, chunking configuration, index, and content. If the source text or splitting rules change, the ID changes. This is desirable behavior when re-indexing a new version.
 
-Không nên dùng `UUID.randomUUID()` nếu muốn retry có tính idempotent: mỗi lần chạy sẽ sinh ID khác nhau và có thể tạo bản ghi trùng. UUID ngẫu nhiên vẫn có thể phù hợp nếu hệ thống có một registry lưu ánh xạ ID và kiểm soát việc retry riêng.
+Avoid `UUID.randomUUID()` if you want idempotent retries: every run generates a new ID and risks creating duplicate records. Random UUIDs can still work if the system maintains an ID mapping registry and manages retries separately.
 
-### ID dựa trên index hay content?
+### Index-Based vs. Content-Based IDs?
 
-ID có `chunkIndex` dễ triển khai và phân biệt các chunk trùng nội dung. Tuy nhiên, nếu chèn một đoạn ở đầu tài liệu, index của các chunk sau có thể thay đổi, kéo theo nhiều ID mới. ID chỉ dựa trên hash nội dung có thể giữ ID khi di chuyển chunk, nhưng hai chunk giống hệt nhau trong cùng tài liệu sẽ bị trùng.
+IDs containing `chunkIndex` are simple to implement and distinguish duplicate text chunks. However, inserting a paragraph near the start of a document shifts indexes for all subsequent chunks, producing many new IDs. IDs based purely on content hashes keep IDs stable when a chunk moves, yet two identical chunks in the same document would collide.
 
-Có thể chọn theo yêu cầu:
+Choose based on your requirements:
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Advantage | Trade-off |
 |---|---|---|
-| `sourceId + version + index` | Đơn giản, xác định và phân biệt vị trí | ID thay đổi khi thứ tự chunk thay đổi |
-| `sourceId + version + contentHash` | Giữ ID khi chunk di chuyển nhưng nội dung không đổi | Chunk trùng nội dung cần thêm occurrence/position |
-| `sourceId + version + section + offset + contentHash` | Có thêm thông tin vị trí để truy nguyên | Offset có thể thay đổi khi nội dung trước đó được chỉnh sửa |
-| ID ngẫu nhiên + registry | Linh hoạt với quy trình quản lý ID riêng | Phải lưu mapping và xử lý idempotency ngoài splitter |
+| `sourceId + version + index` | Simple, deterministic, and distinguishes positions | ID changes when chunk order shifts |
+| `sourceId + version + contentHash` | Preserves ID when a chunk moves with unchanged text | Identical chunks require an occurrence/position suffix |
+| `sourceId + version + section + offset + contentHash` | Adds location details for provenance | Offsets change if preceding content is edited |
+| Random ID + registry | Flexible with custom ID management workflows | Must persist mappings and handle idempotency outside the splitter |
 
-Với tài liệu được nạp lại theo phiên bản, chiến lược `sourceId + sourceVersion + chunkingVersion + chunkIndex + contentHash` là điểm khởi đầu dễ kiểm soát. Với hệ thống cần giữ ID qua các thay đổi nhỏ, hãy cân nhắc anchor theo heading/section, offset hoặc fingerprint nội dung và kiểm tra va chạm.
+For versioned document ingestion, `sourceId + sourceVersion + chunkingVersion + chunkIndex + contentHash` is an easy-to-control starting point. For systems needing stable IDs across minor edits, consider anchoring on heading/section, offset, or content fingerprints while checking for collisions.
 
-## 7. Phiên bản chunking là một phần của định danh
+## 7. Chunking Version as Part of Identity
 
-Khi thay đổi chunk size, overlap, tokenizer, quy tắc giữ heading hoặc thuật toán chia theo cấu trúc, kết quả chunk có thể thay đổi dù file nguồn không đổi. Vì vậy, cần ghi nhận `chunkingVersion` hoặc một fingerprint cấu hình.
+Whenever you change chunk size, overlap, tokenizer, heading-preservation rules, or structural splitting algorithms, the resulting chunks may change even if the source file stays the same. Always record `chunkingVersion` or a configuration fingerprint.
 
-Ví dụ metadata:
+Example metadata:
 
 ```java
 metadata.put("chunkingVersion", "token-800-overlap-100-v2");
@@ -221,23 +221,23 @@ metadata.put("chunkOverlap", 100);
 metadata.put("splitter", "TokenTextSplitter");
 ```
 
-Các con số trên chỉ minh họa một cấu hình. Cần dùng đúng giá trị thực tế mà splitter đang chạy. Nếu thay đổi cấu hình nhưng giữ nguyên `chunkingVersion`, ID có thể không phản ánh lần chia mới và dữ liệu cũ khó phân biệt. Có thể lưu cả version dễ đọc và hash cấu hình để kiểm tra chính xác.
+These numbers illustrate one configuration. Record the exact values actually running in your splitter. If you alter the configuration while keeping `chunkingVersion` unchanged, IDs may fail to reflect the new split and stale data becomes hard to separate. You can store both a human-readable version and a configuration hash for exact checks.
 
-Tương tự, khi thay embedding model hoặc số chiều vector, nên ghi nhận `embeddingModel` và `embeddingDimensions` ở metadata hoặc source catalog. Thay đổi embedding model thường yêu cầu tái tạo vector; không trộn các vector không tương thích trong cùng một không gian tìm kiếm.
+Similarly, when changing the embedding model or vector dimensionality, record `embeddingModel` and `embeddingDimensions` in metadata or the source catalog. Changing embedding models generally requires regenerating vectors; never mix incompatible vectors in the same search space.
 
-## 8. Kiểm tra metadata trước khi lưu VectorStore
+## 8. Validating Metadata Before Writing to VectorStore
 
-Trước khi gọi `vectorStore.add(chunks)`, hãy kiểm tra các bất biến của dữ liệu:
+Before calling `vectorStore.add(chunks)`, verify key data invariants:
 
-- Mỗi chunk có `Document.id` khác rỗng và duy nhất trong batch.
-- Mọi chunk có `sourceId`, `sourceVersion` và `chunkingVersion`.
-- `chunkIndex` nằm trong khoảng hợp lệ và `chunkCount` phù hợp với batch/phạm vi chia.
-- Metadata vị trí như `pageNumber`, `section`, `startOffset` được giữ đúng khi có trong nguồn.
-- Metadata phân quyền như `tenantId` không bị mất trong bước split.
-- Nội dung chunk không rỗng và nằm trong giới hạn model embedding.
-- Metadata có thể serialize theo yêu cầu của vector store.
+- Every chunk has a non-empty `Document.id` that is unique within the batch.
+- Every chunk has `sourceId`, `sourceVersion`, and `chunkingVersion`.
+- `chunkIndex` is within valid bounds and `chunkCount` matches the batch/splitting scope.
+- Location metadata such as `pageNumber`, `section`, and `startOffset` is preserved when present in the source.
+- Authorization metadata such as `tenantId` was not dropped during splitting.
+- Chunk text is non-empty and within the embedding model's limits.
+- Metadata is serializable as required by the vector store.
 
-Ví dụ kiểm tra tối thiểu:
+Minimal validation example:
 
 ```java
 public void validateChunks(List<Document> chunks) {
@@ -267,24 +267,24 @@ public void validateChunks(List<Document> chunks) {
 }
 ```
 
-Đoạn kiểm tra cần import `Set` và `HashSet` cùng các kiểu dữ liệu được dùng. Tùy loại nguồn, có thể yêu cầu thêm `pageNumber`, `tenantId` hoặc `sourceDocumentId`. Nên định nghĩa schema metadata theo loại tài liệu để tránh áp dụng một trường bắt buộc không phù hợp cho mọi nguồn.
+This snippet requires importing `Set`, `HashSet`, and the other types used. Depending on source type, you may also require `pageNumber`, `tenantId`, or `sourceDocumentId`. Define metadata schemas per document type instead of enforcing a required field that does not fit every source.
 
-Sau khi kiểm tra đạt, mới gọi:
+Call `VectorStore.add` only after validation passes:
 
 ```java
 validateChunks(chunks);
 vectorStore.add(chunks);
 ```
 
-Không nên chỉ kiểm tra chunk đầu tiên hoặc giả định metadata của mọi chunk giống nhau. Một lỗi ở một chunk có thể làm sai filter, citation hoặc phân quyền cho một phần dữ liệu.
+Do not inspect only the first chunk or assume every chunk shares identical metadata. A defect in a single chunk can break filters, citations, or authorization for part of your dataset.
 
-## 9. Metadata kế thừa phục vụ filter và phân quyền
+## 9. Inherited Metadata for Filtering and Authorization
 
-Metadata không chỉ phục vụ hiển thị nguồn. Các trường như `tenantId`, `documentType`, `visibility` hoặc `classification` có thể được dùng trong `SearchRequest` để giới hạn tập kết quả.
+Metadata does more than display sources. Fields such as `tenantId`, `documentType`, `visibility`, or `classification` can be used in `SearchRequest` to restrict the result set.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình triển khai dịch vụ")
+    .query("Service deployment procedure")
     .topK(5)
     .filterExpression("tenantId == 'tenant-a' && documentType == 'guide'")
     .build();
@@ -292,66 +292,66 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Điều kiện filter phải được tạo từ ngữ cảnh đã xác thực ở server. Nếu `tenantId` bị mất khi split, chunk có thể không khớp filter; nếu tenant bị gán sai, dữ liệu có thể lộ sang phạm vi khác. Vì vậy, kiểm tra metadata phân quyền là một phần bắt buộc của bước chuẩn bị chunk.
+Filter expressions must be constructed from server-verified context. If `tenantId` is dropped during splitting, chunks may fail to match filters; if assigned the wrong tenant, data could leak across boundaries. Consequently, checking authorization metadata is a mandatory step when preparing chunks.
 
-Metadata filter không tự thay thế ACL. Backend vẫn cần xác minh quyền đọc tài liệu nguồn trước khi trả excerpt hoặc tạo link. Với hệ thống nhiều tenant, không để client tự gửi biểu thức filter tùy ý.
+Metadata filters do not replace ACLs on their own. The backend must still verify read permissions on the source document before returning excerpts or generating links. In multi-tenant systems, never let clients submit arbitrary filter expressions directly.
 
-## 10. Cập nhật, retry và xóa chunk theo ID
+## 10. Updating, Retrying, and Deleting Chunks by ID
 
-ID xác định giúp retry cùng một phiên bản tạo ra các ID tương tự, nhưng không tự bảo đảm thao tác `add` là upsert. Hành vi khi một ID đã tồn tại phụ thuộc vector store và adapter cụ thể. Cần đọc tài liệu adapter đang dùng và thiết kế quy trình cập nhật rõ ràng.
+Deterministic IDs ensure retries of the same version produce identical IDs, but they do not guarantee that `add` behaves as an upsert. Behavior when an ID already exists depends on the specific vector store and adapter. Read your adapter's documentation and design an explicit update flow.
 
-Một quy trình thay phiên bản có thể là:
+A version replacement workflow might look like this:
 
-1. Tạo `sourceVersion` mới và sinh lại chunk với `chunkingVersion` tương ứng.
-2. Validate metadata và ID của toàn bộ chunk.
-3. Nạp chunk mới vào vector store.
-4. Kiểm tra số lượng bản ghi và thử truy vấn một số nội dung đại diện.
-5. Chuyển source catalog sang phiên bản mới được công bố.
-6. Xóa ID chunk của phiên bản cũ theo API mà adapter hỗ trợ.
+1. Create a new `sourceVersion` and regenerate chunks with the corresponding `chunkingVersion`.
+2. Validate metadata and IDs for all chunks.
+3. Load the new chunks into the vector store.
+4. Verify record counts and test queries against representative content.
+5. Switch the source catalog to the newly published version.
+6. Delete the old version's chunk IDs using the adapter's supported delete API.
 
-Nếu cần tránh khoảng trống truy xuất, có thể nạp và xác minh phiên bản mới trước khi chuyển trạng thái công bố. Trong giai đoạn chuyển đổi, filter cần giới hạn kết quả vào phiên bản được phép dùng.
+To avoid retrieval gaps, load and verify the new version before switching the published status. During transition, filters should restrict results to the authorized published version.
 
-Khi retry, ID ổn định giúp nhận diện cùng chunk. Tuy nhiên, cần xử lý các trường hợp một batch chỉ lưu thành công một phần, một số request timeout sau khi database đã commit, hoặc adapter không hỗ trợ upsert. Hãy ghi lại danh sách ID đã xử lý và dùng thao tác xóa/thay thế phù hợp để tránh dữ liệu trùng.
+During retries, stable IDs help recognize identical chunks. Still, handle cases where a batch partially succeeds, a request times out after the database commits, or an adapter lacks upsert support. Record processed IDs and use appropriate delete/replace operations to prevent duplicate records.
 
-## 11. Kiểm thử metadata inheritance và chunk identity
+## 11. Testing Metadata Inheritance and Chunk Identity
 
-Nên kiểm thử các thuộc tính của chunk thay vì chỉ kiểm tra số lượng kết quả:
+Test chunk properties rather than checking only result counts:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Split một source document có metadata | Mọi chunk giữ `sourceId`, `sourceVersion` và `tenantId` |
-| Một source document tạo nhiều chunk | Mỗi chunk có ID khác nhau và `chunkIndex` riêng |
-| Chạy lại cùng đầu vào và cấu hình | Các chunk có cùng ID và metadata tương ứng |
-| Thay đổi nội dung chunk | `contentHash` thay đổi và ID mới được tạo |
-| Tăng source version | ID chunk thuộc phiên bản mới khác phiên bản cũ |
-| Thay đổi chunking version | ID phản ánh cấu hình chia mới |
-| Chunk có nội dung trùng | ID vẫn khác nhau nhờ index hoặc occurrence |
-| Metadata thiếu trường bắt buộc | Validation chặn trước khi gọi `VectorStore.add` |
-| Tìm kiếm có filter tenant | Chỉ trả về chunk có metadata tenant phù hợp |
+| Split a source document with metadata | Every chunk retains `sourceId`, `sourceVersion`, and `tenantId` |
+| One source document yields multiple chunks | Each chunk has a distinct ID and its own `chunkIndex` |
+| Re-run with identical input and config | Chunks have identical IDs and matching metadata |
+| Chunk content changes | `contentHash` changes and a new ID is generated |
+| Source version increments | New version chunk IDs differ from old version IDs |
+| Chunking version changes | IDs reflect the new splitting configuration |
+| Chunks with identical text | IDs remain distinct due to index or occurrence |
+| Missing required metadata field | Validation blocks before calling `VectorStore.add` |
+| Search with tenant filter | Only chunks with matching tenant metadata are returned |
 
-Với dữ liệu đã lưu, có thể chạy kiểm tra đối chiếu số chunk theo `sourceId` và `sourceVersion`, tìm ID trùng, phát hiện metadata thiếu và so sánh số lượng chunk mong đợi với số lượng thực tế. Những kiểm tra này hữu ích sau khi thay splitter hoặc chạy lại ingestion.
+For stored data, run reconciliation checks counting chunks by `sourceId` and `sourceVersion`, scanning for duplicate IDs, detecting missing metadata, and comparing expected versus actual chunk counts. These checks are especially helpful after changing splitters or re-running ingestion.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Chunk không có `sourceId` | Splitter hoặc mapper tạo `Document` mới mà không sao chép metadata | Merge metadata nguồn vào từng chunk sau split |
-| Nhiều chunk dùng chung ID | Dùng source ID làm ID chunk | Sinh ID riêng từ source/version/vị trí/nội dung |
-| Retry tạo bản ghi trùng | Dùng UUID ngẫu nhiên mỗi lần chạy | Dùng ID xác định hoặc registry ID và kiểm soát upsert |
-| ID thay đổi hàng loạt sau khi sửa một đoạn đầu tài liệu | ID phụ thuộc `chunkIndex` | Cân nhắc anchor theo section, offset hoặc fingerprint nội dung |
-| Filter trả thiếu kết quả | Metadata filter không được kế thừa hoặc sai kiểu dữ liệu | Kiểm tra metadata từng chunk và schema metadata |
-| Chunk của tenant khác xuất hiện | Metadata tenant bị gán sai hoặc filter không được áp dụng phía server | Xác thực tenant, validate metadata và kiểm tra ACL |
-| Không xóa được chunk cũ | Không lưu danh sách chunk ID hoặc hiểu nhầm `add` là upsert | Lưu mapping source-version-chunk và dùng API delete phù hợp adapter |
-| Chunk cũ và mới cùng xuất hiện | Chưa chuyển version công bố hoặc chưa lọc version | Quản lý trạng thái phiên bản và filter theo version |
+| Chunks lack `sourceId` | Splitter or mapper constructs new `Document` instances without copying metadata | Merge source metadata into every chunk after splitting |
+| Multiple chunks share the same ID | Using `sourceId` as chunk ID | Generate unique IDs from source/version/location/content |
+| Retries create duplicate records | Generating random UUIDs on every run | Use deterministic IDs or an ID registry and handle upserts explicitly |
+| Many IDs change after editing the start of a document | IDs depend on `chunkIndex` | Consider anchoring on section, offset, or content fingerprints |
+| Filters return missing results | Filter metadata was not inherited or has wrong data type | Inspect per-chunk metadata and enforce metadata schemas |
+| Another tenant's chunk appears | Tenant metadata misassigned or server-side filter not applied | Verify tenant server-side, validate metadata, and enforce ACLs |
+| Failed to delete old chunks | Chunk ID list not tracked or assuming `add` is upsert | Persist source-version-chunk mappings and use the adapter's delete API |
+| Old and new chunks appear together | Published version not switched or version filter omitted | Manage version state and filter by active version |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `sourceId`, `sourceDocumentId` và `chunkId` đại diện cho ba cấp định danh khác nhau.
-- Kiểm tra metadata thực tế sau splitter; chủ động sao chép metadata nguồn sang từng chunk.
-- Mỗi chunk cần ID riêng và ID nên xác định theo nguồn, version, vị trí, cấu hình chunking và nội dung.
-- Ghi nhận `chunkingVersion` để phân biệt các lần chia bằng cấu hình khác nhau.
-- Validate ID, metadata nguồn, metadata tenant và nội dung trước khi gọi `VectorStore.add(...)`.
-- ID ổn định hỗ trợ retry nhưng không tự bảo đảm adapter thực hiện upsert.
-- Khi cập nhật hoặc xóa, quản lý đầy đủ các chunk ID theo source và version.
+- `sourceId`, `sourceDocumentId`, and `chunkId` represent three distinct identifier levels.
+- Verify actual metadata after splitting; explicitly copy source metadata onto every chunk.
+- Every chunk needs a distinct ID derived deterministically from source, version, location, chunking configuration, and content.
+- Record `chunkingVersion` to distinguish runs produced under different splitting settings.
+- Validate IDs, source metadata, tenant metadata, and content before calling `VectorStore.add(...)`.
+- Stable IDs assist retries, but do not automatically guarantee that an adapter performs upserts.
+- When updating or deleting, track the full set of chunk IDs per source and version.
 
-Khi metadata được kế thừa đầy đủ và ID chunk được thiết kế nhất quán, Spring AI có thể lưu, tìm kiếm, trích dẫn, cập nhật và xóa từng đoạn mà vẫn giữ được quan hệ với tài liệu nguồn.
+When metadata is inherited completely and chunk IDs are designed consistently, Spring AI can store, search, cite, update, and delete individual passages while preserving full lineage back to the source document.

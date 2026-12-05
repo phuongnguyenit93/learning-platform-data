@@ -1,65 +1,65 @@
-# Phối hợp returnDirect khi một phản hồi yêu cầu nhiều công cụ
+# Coordinating returnDirect When a Response Requests Multiple Tools
 
-Trong Spring AI, `returnDirect` quyết định kết quả tool có được trả thẳng về ứng dụng hay gửi lại mô hình để tiếp tục suy luận. Thuộc tính này được cấu hình riêng cho từng tool, nhưng khi một response của mô hình yêu cầu nhiều tool trong cùng một vòng, Spring AI áp dụng quy tắc ở cấp **cả nhóm**:
+In Spring AI, `returnDirect` determines whether a tool's result is returned straight to the application or sent back to the model for further reasoning. This attribute is configured per tool, yet when a model response requests multiple tools in the same round, Spring AI applies a **group-level** rule:
 
-**Chỉ khi tất cả tool được gọi trong vòng đó đều có `returnDirect = true`, kết quả mới được trả trực tiếp cho caller. Nếu chỉ một tool có `returnDirect = false`, tất cả tool result của vòng đó được gửi lại mô hình.**
+**Only when all tools called in that round have `returnDirect = true` are the results returned directly to the caller. If even one tool has `returnDirect = false`, all tool results from that round are sent back to the model.**
 
-Điểm này ảnh hưởng trực tiếp đến cách thiết kế nhóm công cụ. Một tool được đánh dấu direct không có nghĩa kết quả của riêng nó sẽ bỏ qua mô hình trong mọi trường hợp; kết quả cuối cùng phụ thuộc vào các tool còn lại mà mô hình yêu cầu cùng lượt.
+This behavior directly affects how you design tool groups. Marking a single tool as direct does not mean its individual result will bypass the model in every case; the final routing depends on the other tools the model requested in the same turn.
 
-## 1. returnDirect có ý nghĩa gì?
+## 1. What does returnDirect mean?
 
-Mặc định, kết quả của một tool được đưa vào lịch sử hội thoại dưới dạng `ToolResponseMessage`. Mô hình nhận kết quả đó trong request tiếp theo để có thể giải thích, tổng hợp hoặc quyết định gọi thêm tool.
+By default, a tool's result is added to conversation history as a `ToolResponseMessage`. The model receives that result in the next request so it can explain, synthesize, or decide to invoke additional tools.
 
-Khi tool có `returnDirect = true`, ứng dụng muốn dùng kết quả tool làm kết quả cuối cùng. Spring AI bỏ qua lần gọi mô hình tiếp theo và trả kết quả tool về caller. Cách này hữu ích khi:
+When a tool has `returnDirect = true`, the application intends to use the tool result as the final output. Spring AI skips the next model call and returns the tool result to the caller. This is useful when:
 
-- Tool trả về một tài liệu hoặc dữ liệu đã hoàn chỉnh, không cần mô hình viết lại.
-- Kết quả là câu trả lời cuối cùng đã được service nghiệp vụ xác định.
-- Muốn tránh một lượt gọi mô hình chỉ để diễn đạt lại dữ liệu.
-- Muốn kết thúc vòng suy luận ngay sau khi một hành động hoặc truy vấn hoàn tất.
+- The tool returns a complete document or dataset that needs no rewriting by the model.
+- The result is already the final answer determined by a business service.
+- You want to avoid an extra model turn solely to rephrase data.
+- You want to terminate the reasoning loop immediately after an action or query completes.
 
-`returnDirect` là metadata điều khiển cách định tuyến kết quả sau khi tool chạy. Nó không quyết định mô hình có chọn tool đó hay không, không thay thế phân quyền và không ngăn callback thực thi.
+`returnDirect` is metadata controlling result routing after a tool runs. It does not determine whether the model selects that tool, does not replace authorization, and does not prevent the callback from executing.
 
-## 2. Quy tắc khi một response yêu cầu nhiều tool
+## 2. Rule when one response requests multiple tools
 
-Giả sử mô hình trả về một response chứa ba tool call:
+Suppose the model returns a response containing three tool calls:
 
 - `getOrderSummary`: `returnDirect = true`.
 - `getDeliveryStatus`: `returnDirect = false`.
 - `getInvoice`: `returnDirect = true`.
 
-Spring AI vẫn thực thi các tool call theo response. Sau đó, `ToolCallingManager` đánh giá kết quả tổng hợp. Vì `getDeliveryStatus` không bật direct, `ToolExecutionResult.returnDirect()` là `false`. Tất cả tool result trong vòng đó được gửi lại mô hình.
+Spring AI still executes the tool calls from the response. Afterward, `ToolCallingManager` evaluates the aggregate result. Because `getDeliveryStatus` does not enable direct return, `ToolExecutionResult.returnDirect()` is `false`. All tool results in that round are sent back to the model.
 
-| Tool call trong cùng một vòng | `returnDirect()` của kết quả tổng hợp | Hành vi |
+| Tool calls in the same round | Aggregate `returnDirect()` | Behavior |
 | --- | --- | --- |
-| Tool A: `true`; Tool B: `true` | `true` | Trả các kết quả tool trực tiếp về caller, không gọi mô hình thêm |
-| Tool A: `true`; Tool B: `false` | `false` | Gửi cả kết quả A và B lại mô hình |
-| Tool A: `false`; Tool B: `true` | `false` | Gửi cả kết quả A và B lại mô hình |
-| Tool A: `false`; Tool B: `false` | `false` | Gửi cả kết quả A và B lại mô hình |
+| Tool A: `true`; Tool B: `true` | `true` | Return tool results directly to caller without another model call |
+| Tool A: `true`; Tool B: `false` | `false` | Send both A and B results back to the model |
+| Tool A: `false`; Tool B: `true` | `false` | Send both A and B results back to the model |
+| Tool A: `false`; Tool B: `false` | `false` | Send both A and B results back to the model |
 
-Quy tắc có thể biểu diễn như phép AND:
+The rule can be expressed as a logical AND:
 
 ~~~text
-returnDirect của cả vòng = true
-    khi và chỉ khi mọi tool call trong vòng đều có returnDirect = true
+Round-level returnDirect = true
+    if and only if every tool call in the round has returnDirect = true
 ~~~
 
-Không có cơ chế trả riêng tool A trực tiếp cho caller trong khi vẫn gửi tool B cho mô hình ở cùng vòng. Đây là quyết định ở cấp `ToolExecutionResult`, không phải luồng trả kết quả riêng cho từng callback.
+There is no built-in mechanism to return Tool A directly to the caller while simultaneously sending Tool B back to the model in the same round. This is a `ToolExecutionResult`-level decision, not a per-callback return channel.
 
 ~~~mermaid
 flowchart TD
-    A[Model trả về nhiều tool call] --> B[ToolCallingManager thực thi các callback]
-    B --> C[Đọc returnDirect của từng tool]
-    C --> D{Tất cả đều true?}
-    D -->|Có| E[Trả kết quả tool trực tiếp]
-    E --> F[Không gọi model thêm]
-    D -->|Không| G[Đưa tất cả tool result vào history]
-    G --> H[Gọi model với history mới]
-    H --> I[Model tổng hợp hoặc yêu cầu vòng tiếp]
+    A[Model returns multiple tool calls] --> B[ToolCallingManager executes callbacks]
+    B --> C[Read returnDirect of each tool]
+    C --> D{All true?}
+    D -->|Yes| E[Return tool results directly]
+    E --> F[No further model call]
+    D -->|No| G[Append all tool results to history]
+    G --> H[Call model with updated history]
+    H --> I[Model synthesizes or requests next round]
 ~~~
 
-## 3. Khai báo returnDirect bằng @Tool
+## 3. Declaring returnDirect with @Tool
 
-Với cách khai báo bằng annotation, đặt `returnDirect = true` trên phương thức cần trả kết quả trực tiếp:
+With annotation-based declarations, set `returnDirect = true` on the method that should return directly:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -81,37 +81,37 @@ public class OrderTools {
 
     @Tool(
         name = "get_order_summary",
-        description = "Lấy bản tóm tắt đơn hàng đã được hệ thống xác định. Dùng khi cần trả dữ liệu đơn hàng trực tiếp.",
+        description = "Retrieve a system-confirmed order summary. Use when order data should be returned directly.",
         returnDirect = true
     )
     public OrderSummary getOrderSummary(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         return orderService.getSummary(orderId);
     }
 
     @Tool(
         name = "get_delivery_status",
-        description = "Tra cứu trạng thái giao hàng để mô hình có thể kết hợp với thông tin khác."
+        description = "Look up delivery status so the model can combine it with other information."
     )
     public DeliveryStatus getDeliveryStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         return deliveryService.getStatus(orderId);
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `get_order_summary` có `returnDirect = true`.
-- `get_delivery_status` không khai báo thuộc tính này nên mặc định là `false`.
+- `get_order_summary` has `returnDirect = true`.
+- `get_delivery_status` omits the attribute, so it defaults to `false`.
 
-Nếu mô hình chỉ gọi `get_order_summary`, kết quả được trả trực tiếp. Nếu mô hình yêu cầu cả hai phương thức trong cùng response, kết quả tổng hợp có `returnDirect = false`; cả hai kết quả được gửi lại mô hình để mô hình có thể tổng hợp thông tin đơn hàng và giao hàng.
+If the model calls only `get_order_summary`, the result is returned directly. If the model requests both methods in the same response, the aggregate result has `returnDirect = false`; both results are sent back to the model so it can combine order and delivery information.
 
-`OrderService`, `DeliveryService`, `OrderSummary` và `DeliveryStatus` là các thành phần nghiệp vụ do ứng dụng định nghĩa.
+`OrderService`, `DeliveryService`, `OrderSummary`, and `DeliveryStatus` are application-defined business components.
 
-## 4. Khai báo bằng ToolMetadata
+## 4. Declaring with ToolMetadata
 
-Khi tạo `MethodToolCallback` hoặc `FunctionToolCallback` theo cách lập trình, cấu hình `returnDirect` qua `ToolMetadata`:
+When building `MethodToolCallback` or `FunctionToolCallback` programmatically, configure `returnDirect` via `ToolMetadata`:
 
 ~~~java
 import org.springframework.ai.tool.metadata.ToolMetadata;
@@ -121,7 +121,7 @@ ToolMetadata directMetadata = ToolMetadata.builder()
     .build();
 ~~~
 
-Truyền metadata vào builder của callback:
+Pass the metadata into the callback builder:
 
 ~~~java
 MethodToolCallback callback = MethodToolCallback.builder()
@@ -132,137 +132,137 @@ MethodToolCallback callback = MethodToolCallback.builder()
     .build();
 ~~~
 
-Với callback dựa trên function, dùng metadata tương tự trong `FunctionToolCallback.Builder`. Cách này hữu ích khi tool được đăng ký động hoặc metadata thay đổi theo cấu hình ứng dụng.
+For function-based callbacks, pass the same metadata to `FunctionToolCallback.Builder`. This is helpful when tools are registered dynamically or metadata varies by application configuration.
 
-Nếu không đặt `returnDirect`, giá trị mặc định là `false`: kết quả được gửi lại mô hình.
+If `returnDirect` is not set, the default is `false`: results are sent back to the model.
 
-## 5. Phân tích tình huống hỗn hợp
+## 5. Analyzing mixed scenarios
 
-Giả sử một assistant bán hàng cung cấp ba tool:
+Suppose a sales assistant exposes three tools:
 
-| Tool | returnDirect | Vai trò |
+| Tool | returnDirect | Role |
 | --- | --- | --- |
-| `getOrderSummary` | `true` | Trả bản tóm tắt đơn hàng đã chuẩn hóa |
-| `getDeliveryStatus` | `false` | Cung cấp trạng thái giao hàng để mô hình diễn giải |
-| `getRefundPolicy` | `false` | Cung cấp chính sách để mô hình giải thích điều kiện |
+| `getOrderSummary` | `true` | Returns a standardized order summary |
+| `getDeliveryStatus` | `false` | Provides delivery status for the model to interpret |
+| `getRefundPolicy` | `false` | Provides policy details for the model to explain conditions |
 
-### Tình huống A: chỉ gọi tool direct
+### Scenario A: calling only a direct tool
 
-Mô hình chỉ yêu cầu `getOrderSummary`.
+The model requests only `getOrderSummary`.
 
-- Callback thực thi.
-- `ToolExecutionResult.returnDirect()` là `true`.
-- `ToolCallingAdvisor` dừng vòng lặp.
-- Caller nhận kết quả của `getOrderSummary`; mô hình không nhận lại tool result và không tạo thêm câu trả lời.
+- The callback executes.
+- `ToolExecutionResult.returnDirect()` is `true`.
+- `ToolCallingAdvisor` exits the loop.
+- The caller receives `getOrderSummary`'s result; the model does not receive the tool result and produces no follow-up answer.
 
-Đây là lựa chọn phù hợp nếu `OrderSummary` đã là response DTO mà giao diện có thể hiển thị.
+This works well when `OrderSummary` is already a response DTO that the UI can render.
 
-### Tình huống B: gọi direct cùng tool thông thường
+### Scenario B: calling a direct tool alongside a regular tool
 
-Mô hình yêu cầu `getOrderSummary` và `getDeliveryStatus` trong cùng response.
+The model requests `getOrderSummary` and `getDeliveryStatus` in the same response.
 
-- Cả hai callback đều được thực thi.
-- Một tool có `returnDirect = false`, nên `ToolExecutionResult.returnDirect()` là `false`.
-- Cả hai tool result được thêm vào conversation history.
-- Mô hình nhận lại cả kết quả đơn hàng và trạng thái giao hàng để tạo câu trả lời tiếp theo.
+- Both callbacks execute.
+- One tool has `returnDirect = false`, so `ToolExecutionResult.returnDirect()` is `false`.
+- Both tool results are added to conversation history.
+- The model receives both the order result and delivery status to generate its next answer.
 
-`getOrderSummary` vẫn chạy bình thường. Thuộc tính direct của nó không có hiệu lực riêng trong batch hỗn hợp.
+`getOrderSummary` still runs normally. Its direct flag simply has no isolated effect in a mixed batch.
 
-### Tình huống C: tất cả tool đều direct
+### Scenario C: all tools are direct
 
-Mô hình yêu cầu `getOrderSummary` và một tool khác cũng có `returnDirect = true`, ví dụ `getInvoiceDocument`.
+The model requests `getOrderSummary` and another tool that also has `returnDirect = true`, such as `getInvoiceDocument`.
 
-- Cả hai callback được thực thi.
-- Tất cả tool trong vòng đều direct.
-- `ToolExecutionResult.returnDirect()` là `true`.
-- Vòng gọi mô hình kết thúc và kết quả tool được trả cho caller.
+- Both callbacks execute.
+- Every tool in the round is direct.
+- `ToolExecutionResult.returnDirect()` is `true`.
+- The model loop terminates and tool results are returned to the caller.
 
-Caller chịu trách nhiệm kết hợp hoặc hiển thị hai kết quả. Không có lượt mô hình tiếp theo để tạo một đoạn văn tổng hợp.
+The caller is responsible for combining or displaying both results. There is no subsequent model turn to produce a single synthesized paragraph.
 
-## 6. ToolCallingAdvisor xử lý kết quả tổng hợp
+## 6. How ToolCallingAdvisor handles aggregate results
 
-Với `ChatClient`, `ToolCallingAdvisor` điều phối vòng tool calling:
+With `ChatClient`, `ToolCallingAdvisor` orchestrates the tool calling loop:
 
-1. Gửi prompt cùng các tool definition đến mô hình.
-2. Nhận response có một hoặc nhiều tool call.
-3. Gọi `ToolCallingManager.executeToolCalls(...)`.
-4. Kiểm tra `ToolExecutionResult.returnDirect()`.
-5. Nếu là `true`, dừng vòng và trả kết quả tool cho caller.
-6. Nếu là `false`, thêm tool result vào lịch sử và gọi mô hình tiếp.
+1. Sends the prompt and tool definitions to the model.
+2. Receives a response containing one or more tool calls.
+3. Calls `ToolCallingManager.executeToolCalls(...)`.
+4. Checks `ToolExecutionResult.returnDirect()`.
+5. If `true`, exits the loop and returns tool results to the caller.
+6. If `false`, appends tool results to history and calls the model again.
 
-Ví dụ:
+Example:
 
 ~~~java
 String response = chatClient.prompt()
-    .user("Cho tôi biết tình trạng đơn hàng ORD-100.")
+    .user("Tell me the status of order ORD-100.")
     .tools(orderTools)
     .call()
     .content();
 ~~~
 
-`ChatClient` tự xử lý quy tắc all-or-nothing. Nếu model chỉ gọi một tool direct hoặc gọi nhiều tool mà tất cả đều direct, kết quả được trả về mà không có lượt tổng hợp từ mô hình. Nếu có ít nhất một tool không direct, advisor gửi toàn bộ kết quả của vòng đó về mô hình và tiếp tục.
+`ChatClient` automatically enforces the all-or-nothing rule. If the model calls a single direct tool or multiple tools that are all direct, the results return without a model synthesis turn. If at least one tool is non-direct, the advisor sends all results from that round back to the model and continues.
 
-Nếu ứng dụng cần đọc đầy đủ nhiều kết quả direct, hãy lấy `ChatResponse` và kiểm tra danh sách `Generation` trong response thay vì giả định rằng `content()` luôn là một bản tổng hợp duy nhất. Kết quả direct đến từ tool; mô hình không viết lại hoặc hợp nhất chúng.
+If the application needs to read multiple direct results completely, retrieve the `ChatResponse` and inspect the list of `Generation` objects in the response rather than assuming `content()` is always a single merged summary. Direct results originate from the tools; the model does not rewrite or merge them.
 
-## 7. Kiểm soát thủ công với ChatModel
+## 7. Manual control with ChatModel
 
-Khi dùng `ChatModel` trực tiếp, ứng dụng tự điều phối vòng. Sau `executeToolCalls(...)`, phải kiểm tra `returnDirect()` trước khi gọi mô hình lần nữa:
+When using `ChatModel` directly, the application orchestrates the loop itself. After `executeToolCalls(...)`, it must check `returnDirect()` before calling the model again:
 
 ~~~java
 ToolExecutionResult execution =
     toolCallingManager.executeToolCalls(prompt, response);
 
 if (execution.returnDirect()) {
-    // Mọi tool trong response đều direct.
-    // Trả kết quả tool cho tầng gọi, không gọi ChatModel thêm.
+    // All tools in the response are direct.
+    // Return tool results to the calling layer without calling ChatModel again.
     return ToolExecutionResult.buildGenerations(execution);
 }
 
-// Có ít nhất một tool không direct: gửi tất cả tool result về model.
+// At least one tool is non-direct: send all tool results back to the model.
 prompt = new Prompt(execution.conversationHistory(), chatOptions);
 response = chatModel.call(prompt);
 ~~~
 
-`ToolExecutionResult.returnDirect()` đã tổng hợp metadata của các callback trong response. Ứng dụng không cần tự duyệt từng callback rồi chọn một kết quả direct riêng lẻ. Nếu giá trị là `false`, `conversationHistory()` chứa yêu cầu tool call và kết quả tương ứng để tạo prompt tiếp theo.
+`ToolExecutionResult.returnDirect()` already aggregates the metadata of callbacks in the response. The application does not need to loop over each callback manually and pick out individual direct results. When the value is `false`, `conversationHistory()` contains the tool call requests and corresponding results to build the next prompt.
 
-## 8. Chọn thiết kế theo mục tiêu trả kết quả
+## 8. Choosing a design based on result goals
 
-Quy tắc all-or-nothing nên ảnh hưởng đến cách tổ chức tool và workflow.
+The all-or-nothing rule should shape how you organize tools and workflows.
 
-| Mục tiêu | Cách thiết kế |
+| Goal | Design approach |
 | --- | --- |
-| Muốn mô hình tổng hợp nhiều nguồn dữ liệu | Để tất cả tool trong nhóm có `returnDirect = false` |
-| Một tool duy nhất đã trả câu trả lời cuối | Đặt `returnDirect = true` cho tool đó |
-| Nhiều tool cùng trả dữ liệu cuối, caller tự kết hợp | Đặt `returnDirect = true` cho tất cả tool có thể được gọi trong cùng vòng; caller xử lý mọi kết quả |
-| Cần mô hình tổng hợp một tool direct với tool thường | Không dùng mixed flags nếu muốn chắc chắn có lượt tổng hợp; đặt các tool liên quan về `false` |
-| Nhiều thao tác nội bộ nhưng muốn một kết quả direct | Tạo một aggregate tool gọi các service cần thiết rồi trả một DTO cuối |
-| Cần chạy nhiều bước theo thứ tự | Tách thành các lượt hoặc workflow stage với tool set riêng |
+| Want the model to synthesize multiple data sources | Keep `returnDirect = false` on all tools in the group |
+| A single tool already returns the final answer | Set `returnDirect = true` on that tool |
+| Multiple tools return final data and the caller combines them | Set `returnDirect = true` on all tools callable in the same round; caller handles all results |
+| Need the model to combine a direct tool with a regular tool | Avoid mixed flags if a synthesis turn is required; set the related tools to `false` |
+| Multiple internal operations but want one direct result | Create an aggregate tool that calls the needed services and returns a single final DTO |
+| Need multiple sequential steps | Split into separate turns or workflow stages with distinct tool sets |
 
-### Cách 1: để mô hình tổng hợp
+### Approach 1: let the model synthesize
 
-Nếu giao diện cần một câu trả lời tự nhiên kết hợp thông tin đơn hàng, vận chuyển và hóa đơn, hãy để các tool trả kết quả về mô hình:
+If the UI expects a natural-language response combining order, shipping, and invoice details, let the tools return results to the model:
 
 ~~~java
-@Tool(description = "Tra cứu tóm tắt đơn hàng.")
+@Tool(description = "Look up order summary.")
 public OrderSummary getOrderSummary(String orderId) { ... }
 
-@Tool(description = "Tra cứu trạng thái vận chuyển.")
+@Tool(description = "Look up delivery status.")
 public DeliveryStatus getDeliveryStatus(String orderId) { ... }
 
-@Tool(description = "Tra cứu hóa đơn.")
+@Tool(description = "Look up invoice.")
 public InvoiceSummary getInvoiceSummary(String orderId) { ... }
 ~~~
 
-Không đặt `returnDirect = true` cho các tool trong nhóm này. Mô hình sẽ nhận tất cả kết quả và tạo câu trả lời cuối.
+Do not set `returnDirect = true` on tools in this group. The model will receive all results and generate the final response.
 
-### Cách 2: tạo aggregate tool
+### Approach 2: create an aggregate tool
 
-Nếu ứng dụng đã biết phải gọi những service nào và muốn trả một DTO hoàn chỉnh mà không cần mô hình tổng hợp, hãy gom công việc vào một tool:
+If the application already knows which services must be called and wants to return one complete DTO without needing model synthesis, combine the work into a single tool:
 
 ~~~java
 @Tool(
     name = "get_order_overview",
-    description = "Lấy toàn bộ thông tin tổng quan đơn hàng, gồm đơn hàng, giao hàng và hóa đơn.",
+    description = "Get complete order overview, including order, delivery, and invoice details.",
     returnDirect = true
 )
 public OrderOverview getOrderOverview(String orderId) {
@@ -274,65 +274,65 @@ public OrderOverview getOrderOverview(String orderId) {
 }
 ~~~
 
-Mô hình chỉ thấy một tool và caller nhận một kết quả tổng hợp. Ứng dụng chủ động điều phối các service nội bộ; mô hình không cần chọn nhiều tool riêng lẻ.
+The model sees a single tool and the caller receives a single aggregated result. The application orchestrates the internal services directly; the model does not have to choose multiple individual tools.
 
-### Cách 3: tách workflow thành các giai đoạn
+### Approach 3: split the workflow into stages
 
-Nếu một giai đoạn cần mô hình phân tích dữ liệu, còn giai đoạn cuối trả một tài liệu hoặc DTO trực tiếp, hãy tách thành các request có tool set phù hợp:
+If one stage requires the model to analyze data while the final stage returns a document or DTO directly, split them into requests with appropriate tool sets:
 
-1. Request đầu cung cấp các tool tra cứu với `returnDirect = false`; mô hình tổng hợp và xác định dữ liệu cần tiếp.
-2. Ứng dụng kiểm tra kết quả, quyền và trạng thái workflow.
-3. Request sau chỉ cung cấp tool trả kết quả cuối với `returnDirect = true`.
+1. The first request provides lookup tools with `returnDirect = false`; the model synthesizes and determines what data is needed next.
+2. The application validates results, permissions, and workflow state.
+3. The subsequent request provides only the final result-producing tool with `returnDirect = true`.
 
-Không đưa cả tool direct cuối cùng vào cùng nhóm mặc định với các tool phân tích nếu bạn muốn chắc chắn mô hình có một lượt tổng hợp trước đó. Lưu ý `.tools(...)` của một request được nối với `defaultTools(...)` của client; hãy kiểm tra tập tool cuối cùng được cung cấp cho model.
+Do not include the final direct tool in the same default group as analysis tools if you want to guarantee a prior synthesis turn. Note that per-request `.tools(...)` are combined with client `defaultTools(...)`; inspect the final tool set exposed to the model.
 
-## 9. Những điều returnDirect không làm
+## 9. What returnDirect does not do
 
-`returnDirect` chỉ quyết định đường đi của kết quả sau khi callback thực thi. Nó không:
+`returnDirect` only controls the result path after a callback executes. It does not:
 
-- Buộc mô hình chỉ gọi một tool trong response.
-- Cho phép một tool direct bỏ qua các tool không direct trong cùng batch.
-- Bỏ qua việc thực thi các tool còn lại trong response.
-- Xác nhận rằng người dùng có quyền thực hiện thao tác.
-- Tự gộp nhiều kết quả thành một DTO hoặc một đoạn văn.
-- Bỏ qua xử lý exception, xác nhận thao tác hoặc giới hạn tool call.
-- Bảo đảm mô hình sẽ chọn tool direct thay vì tool khác.
+- Force the model to call only one tool in a response.
+- Allow one direct tool to bypass non-direct tools in the same batch.
+- Skip executing the remaining tools in the response.
+- Verify that the user is authorized to perform the action.
+- Automatically merge multiple results into a single DTO or paragraph.
+- Bypass exception handling, action confirmation, or tool-call limits.
+- Guarantee that the model picks the direct tool over another tool.
 
-Đặc biệt, không dùng `returnDirect = true` như một biện pháp bảo vệ cho tool có tác động phụ. Nếu tool gửi email, hoàn tiền hoặc thay đổi dữ liệu, vẫn cần authorization, idempotency và confirmation phù hợp. Việc trả kết quả thẳng chỉ xảy ra sau khi tool đã chạy.
+In particular, never use `returnDirect = true` as a safeguard for tools with side effects. If a tool sends email, issues refunds, or modifies data, proper authorization, idempotency, and confirmation are still required. Direct return only occurs after the tool has already run.
 
-## 10. Kết hợp với lỗi và confirmation
+## 10. Combining with errors and confirmation
 
-`returnDirect` không thay thế cơ chế xử lý lỗi của tool. Nếu callback phát sinh lỗi, `ToolExecutionExceptionProcessor` quyết định gửi thông báo lỗi về mô hình hay ném exception cho ứng dụng. Cần kiểm thử riêng trường hợp một tool direct thất bại trong batch nhiều tool.
+`returnDirect` does not replace the tool error-handling mechanism. If a callback throws an error, `ToolExecutionExceptionProcessor` decides whether to send an error message back to the model or throw an exception to the application. Explicitly test cases where a direct tool fails inside a multi-tool batch.
 
-Confirmation cũng là một quyết định khác:
+Confirmation is also an independent decision:
 
-- `requiresConfirmation` hoặc `ToolCallConfirmationPolicy` quyết định có phải dừng trước khi thực thi tool để chờ người duyệt hay không.
-- `returnDirect` quyết định có gọi mô hình thêm sau khi tool đã thực thi thành công hay không.
+- `requiresConfirmation` or `ToolCallConfirmationPolicy` decides whether execution must pause before running the tool to wait for human approval.
+- `returnDirect` decides whether to call the model again after the tool has executed successfully.
 
-Nếu một batch có tool cần confirmation, `ToolCallingAdvisor` có thể tạm dừng cả batch trước khi thực thi các call của response. Sau khi có quyết định, ứng dụng tiếp tục thực thi theo luồng confirmation; sau đó quy tắc `returnDirect` vẫn được áp dụng cho kết quả của batch.
+If a batch includes a tool requiring confirmation, `ToolCallingAdvisor` can pause the entire batch before executing the response's calls. Once a decision arrives, the application resumes execution per the confirmation flow; afterward, the `returnDirect` rule still applies to the batch's results.
 
-## 11. Kiểm thử phối hợp nhiều tool
+## 11. Testing multi-tool coordination
 
-Nên tạo các test có response mô hình chứa nhiều tool call trong cùng một vòng. Không chỉ test từng callback riêng lẻ.
+Write tests with model responses containing multiple tool calls in a single round. Do not test callbacks solely in isolation.
 
-| Ca kiểm thử | Metadata của các tool | Kết quả cần xác minh |
+| Test case | Tool metadata | Expected verification |
 | --- | --- | --- |
-| Một tool direct | A = `true` | `returnDirect()` là `true`; không gọi model lần nữa |
-| Hai tool direct | A = `true`, B = `true` | `returnDirect()` là `true`; cả hai kết quả được trả caller |
-| Direct rồi non-direct | A = `true`, B = `false` | `returnDirect()` là `false`; cả hai tool result được gửi lại model |
-| Non-direct rồi direct | A = `false`, B = `true` | `returnDirect()` là `false`; cả hai tool result được gửi lại model |
-| Hai tool non-direct | A = `false`, B = `false` | `returnDirect()` là `false`; model nhận cả hai kết quả |
-| Batch nhiều tool, một tool lỗi | Kết hợp direct/non-direct | Exception processor xử lý đúng; không giả định direct bỏ qua lỗi |
-| Batch có confirmation | Một tool yêu cầu duyệt | Không callback nào trong batch chạy trước khi có quyết định theo policy |
-| Aggregate tool | Một callback gọi nhiều service | Một kết quả direct duy nhất được trả về |
+| Single direct tool | A = `true` | `returnDirect()` is `true`; no further model call |
+| Two direct tools | A = `true`, B = `true` | `returnDirect()` is `true`; both results returned to caller |
+| Direct then non-direct | A = `true`, B = `false` | `returnDirect()` is `false`; both tool results sent back to model |
+| Non-direct then direct | A = `false`, B = `true` | `returnDirect()` is `false`; both tool results sent back to model |
+| Two non-direct tools | A = `false`, B = `false` | `returnDirect()` is `false`; model receives both results |
+| Multi-tool batch, one tool fails | Mixed direct/non-direct | Exception processor handles properly; do not assume direct skips errors |
+| Batch with confirmation | One tool requires approval | No callback in the batch runs before a policy decision |
+| Aggregate tool | Single callback calling multiple services | A single direct result is returned |
 
-Ví dụ kiểm thử phần quyết định aggregate có thể dùng `ToolExecutionResult` giả hoặc callback test:
+An example test checking the aggregate decision can use a mock `ToolExecutionResult` or callback test:
 
 ~~~java
 assertThat(execution.returnDirect()).isTrue();
 ~~~
 
-Với batch hỗn hợp:
+For a mixed batch:
 
 ~~~java
 assertThat(execution.returnDirect()).isFalse();
@@ -340,58 +340,58 @@ assertThat(execution.conversationHistory())
     .anyMatch(message -> message instanceof ToolResponseMessage);
 ~~~
 
-Trong integration test, mock `ChatModel` để trả response có hai tool call. Xác minh:
+In integration tests, mock `ChatModel` to return a response with two tool calls. Verify:
 
-- Hai callback đều được thực thi đúng số lần.
-- Khi tất cả direct, không có request mô hình tiếp theo.
-- Khi có một callback non-direct, mô hình nhận history chứa tất cả tool response của vòng đó.
-- Caller nhận đủ các generation hoặc response theo hợp đồng API của ứng dụng.
+- Both callbacks execute the expected number of times.
+- When all are direct, no subsequent model request occurs.
+- When one callback is non-direct, the model receives history containing all tool responses from that round.
+- The caller receives all generations or responses per the application's API contract.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Biểu hiện | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Tool direct không trả thẳng kết quả | Một tool khác trong cùng response có `returnDirect = false` | Kiểm tra toàn bộ tool có thể được gọi trong cùng vòng |
-| Chỉ một kết quả được hiển thị | Caller đọc một generation hoặc một trường content trong khi có nhiều tool result direct | Xử lý toàn bộ `ChatResponse.getResults()` theo response contract |
-| Mô hình vẫn được gọi sau tool direct | `ToolExecutionResult.returnDirect()` là `false` do batch hỗn hợp | Đưa các tool cần tổng hợp về non-direct hoặc tách giai đoạn |
-| Mô hình không tổng hợp kết quả | Tất cả tool trong batch đều direct | Đặt `returnDirect = false` cho nhóm cần mô hình phân tích |
-| Dữ liệu direct không có định dạng mong muốn | Caller kỳ vọng mô hình chuẩn hóa kết quả | Trả DTO ổn định từ service hoặc dùng tool non-direct |
-| Tool ghi vẫn chạy dù caller không nhận câu trả lời từ model | Nhầm `returnDirect` với cơ chế duyệt hoặc phân quyền | Thực hiện authorization/confirmation trước khi callback chạy |
-| Thêm tool runtime nhưng vẫn có tool direct ngoài dự kiến | `defaultTools(...)` vẫn được nối với `.tools(...)` | Kiểm tra tập tool hợp nhất hoặc tách client/request scope |
+| Direct tool does not return directly | Another tool in the same response has `returnDirect = false` | Inspect all tools callable in the same round |
+| Only one result is displayed | Caller reads a single generation or content field when multiple direct tool results exist | Process all `ChatResponse.getResults()` per the response contract |
+| Model is still called after a direct tool | `ToolExecutionResult.returnDirect()` is `false` due to a mixed batch | Set tools needing synthesis to non-direct or split stages |
+| Model does not synthesize results | All tools in the batch are direct | Set `returnDirect = false` for the group requiring model analysis |
+| Direct data lacks desired formatting | Caller expected the model to normalize the result | Return a stable DTO from the service or use a non-direct tool |
+| Write tool still runs even though caller got no model answer | Confused `returnDirect` with approval or authorization mechanisms | Enforce authorization/confirmation before the callback runs |
+| Runtime tool added and unexpected direct tool appears | `defaultTools(...)` is still combined with `.tools(...)` | Inspect the merged tool set or separate client/request scopes |
 
-## 13. Checklist trước khi bật returnDirect
+## 13. Pre-enabling checklist for returnDirect
 
-- Kết quả của tool có thực sự là câu trả lời cuối mà không cần mô hình diễn giải?
-- Mô hình có thể yêu cầu nhiều tool trong cùng response không?
-- Tất cả tool có thể được gọi cùng lượt đã có metadata phù hợp chưa?
-- Nếu một tool non-direct xuất hiện, ứng dụng có chấp nhận gửi lại tất cả kết quả cho mô hình không?
-- Nếu tất cả tool direct, caller có xử lý được nhiều kết quả mà không cần mô hình tổng hợp không?
-- Có nên thay nhiều tool bằng một aggregate tool trả DTO cuối không?
-- Tập tool mặc định và tập tool theo request có vô tình tạo batch hỗn hợp không?
-- Authorization, confirmation, idempotency và exception handling đã được xử lý độc lập chưa?
-- Integration test đã bao gồm trường hợp all-direct và mixed chưa?
+- Is the tool's result truly the final answer requiring no model interpretation?
+- Can the model request multiple tools in the same response?
+- Do all tools callable in the same round have appropriate metadata?
+- If a non-direct tool appears, is the application okay with sending all results back to the model?
+- If all tools are direct, can the caller handle multiple results without model synthesis?
+- Should multiple tools be replaced by a single aggregate tool returning a final DTO?
+- Do default tools and per-request tools accidentally form a mixed batch?
+- Are authorization, confirmation, idempotency, and exception handling addressed independently?
+- Do integration tests cover both all-direct and mixed cases?
 
-## Bài thực hành
+## Hands-on exercise
 
-Một assistant xử lý đơn hàng có ba tool:
+An order-processing assistant has three tools:
 
-- `getOrderSummary`: trả tóm tắt đơn hàng.
-- `getDeliveryStatus`: trả trạng thái vận chuyển.
-- `getInvoiceDocument`: trả tài liệu hóa đơn.
+- `getOrderSummary`: returns an order summary.
+- `getDeliveryStatus`: returns delivery status.
+- `getInvoiceDocument`: returns an invoice document.
 
-Hãy thiết kế và kiểm thử ba trường hợp:
+Design and test three scenarios:
 
-1. `getOrderSummary` và `getInvoiceDocument` đều đặt `returnDirect = true`. Xác minh cả hai kết quả được trả về caller mà không có lượt mô hình tiếp theo.
-2. `getOrderSummary` đặt `returnDirect = true`, `getDeliveryStatus` giữ mặc định `false`. Xác minh cả hai kết quả được gửi lại mô hình và mô hình có thể tổng hợp câu trả lời.
-3. Tạo `getOrderOverview` gọi ba service nội bộ và trả một DTO với `returnDirect = true`. So sánh hợp đồng response và số lần gọi mô hình với hai trường hợp trên.
+1. Set `returnDirect = true` on both `getOrderSummary` and `getInvoiceDocument`. Verify both results are returned to the caller with no follow-up model turn.
+2. Set `returnDirect = true` on `getOrderSummary` and keep `getDeliveryStatus` at default `false`. Verify both results are sent back to the model and the model can synthesize an answer.
+3. Create `getOrderOverview` calling all three internal services and returning one DTO with `returnDirect = true`. Compare the response contract and model call count with the two scenarios above.
 
-Sau khi hoàn thành, hãy giải thích vì sao một tool direct không thể tự tách kết quả khỏi batch hỗn hợp, và khi nào nên dùng aggregate tool thay vì yêu cầu mô hình gọi nhiều tool direct.
+After completing the exercise, explain why a single direct tool cannot detach its own result from a mixed batch, and when an aggregate tool is preferable to asking the model to call multiple direct tools.
 
-## Ghi nhớ
+## Key takeaways
 
-`returnDirect` được khai báo theo từng tool nhưng được áp dụng theo kết quả tổng hợp của một vòng. Nếu tất cả tool trong response đều direct, Spring AI trả các tool result trực tiếp cho caller và dừng vòng mô hình. Chỉ cần một tool non-direct, toàn bộ kết quả của vòng được gửi lại mô hình. Vì vậy, hãy chọn metadata theo mục tiêu của cả nhóm: để mô hình tổng hợp thì dùng non-direct; để caller nhận nhiều kết quả thì tất cả phải direct; nếu cần một kết quả cuối đã hợp nhất, cân nhắc aggregate tool hoặc tách workflow thành các giai đoạn.
+`returnDirect` is declared per tool but applied to the aggregate outcome of a round. If every tool in the response is direct, Spring AI returns the tool results directly to the caller and ends the model loop. If even one tool is non-direct, all results from that round are sent back to the model. Therefore, choose metadata according to the goal of the entire group: keep non-direct when the model should synthesize; mark all as direct when the caller consumes multiple raw outputs; and when a single consolidated final output is needed, consider an aggregate tool or splitting the workflow into stages.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling / Return Direct](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor / Return Direct](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)

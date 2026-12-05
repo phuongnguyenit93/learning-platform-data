@@ -1,79 +1,79 @@
-# Kiểm thử hợp đồng CRUD, ID và kiểu trả về
+# Testing CRUD Contracts, IDs, and Return Types
 
-Một repository có thể được inject thành công nhưng vẫn lưu sai ID, đọc sai bản ghi hoặc khiến tầng dịch vụ hiểu nhầm một kết quả rỗng. Kiểm thử hợp đồng giúp xác nhận rằng ứng dụng và repository thực sự thống nhất về đầu vào, kết quả và trạng thái dữ liệu sau mỗi thao tác.
+A repository can be injected successfully yet still save the wrong ID, read the wrong record, or cause the service layer to misinterpret an empty result. Contract testing confirms that the application and repository genuinely agree on inputs, results, and data state after each operation.
 
-Trong chương **Kiểm thử** của module **SPRING_DATA_COMMONS**, bài học này xây dựng cách kiểm thử CRUD, định danh và kiểu trả về của repository. Trọng tâm là các abstraction dùng chung của Spring Data; những điều phụ thuộc mapping, transaction, driver và store phải được nêu thành giả định riêng. Không lấy hành vi của một kho dữ liệu để áp thành quy tắc cho tất cả kho khác.
+In the **Testing** chapter of the **SPRING_DATA_COMMONS** module, this lesson builds an approach to testing CRUD, identity, and repository return types. The focus is on shared Spring Data abstractions; anything depending on mapping, transactions, drivers, and stores must be stated as separate assumptions. Do not take one data store's behavior and turn it into a rule for all other stores.
 
-## 1. Kiểm thử hợp đồng là kiểm tra điều gì?
+## 1. What Does Contract Testing Verify?
 
-Hợp đồng của một thao tác gồm ít nhất bốn phần:
+An operation's contract consists of at least four parts:
 
-1. Đầu vào hợp lệ và không hợp lệ.
-2. Ý nghĩa của kết quả trả về, bao gồm trường hợp không có dữ liệu.
-3. Trạng thái lưu trữ sau thao tác.
-4. Cách báo thất bại ở ranh giới API đang kiểm thử.
+1. Valid and invalid inputs.
+2. The meaning of the return value, including when data is absent.
+3. Storage state after the operation.
+4. How failure is reported at the API boundary under test.
 
-Ví dụ, kiểm thử `save` không nên chỉ xác nhận rằng đối tượng trả về khác `null`. Nếu mục tiêu là chứng minh một khách hàng được lưu đúng, cần lấy ID từ kết quả lưu rồi đọc lại dữ liệu và so sánh những thuộc tính có ý nghĩa.
+For example, testing `save` should not merely verify that the returned object is non-null. If the goal is to prove a customer was stored properly, obtain the ID from the saved result, read the data back, and compare meaningful properties.
 
 ```text
-Tạo fixture hợp lệ
+Create valid fixture
         |
         v
-Gọi repository thật
+Call real repository
         |
         v
-Quan sát kết quả API
+Observe API result
         |
         v
-Đọc lại qua ranh giới persistence phù hợp
+Read back across the appropriate persistence boundary
         |
         v
-So sánh ID, thuộc tính và trạng thái mong muốn
+Compare ID, properties, and expected state
 ```
 
-### 1.1. Mock không chứng minh hợp đồng của store
+### 1.1. Mocks Do Not Prove the Store Contract
 
-Đoạn mock sau chỉ quy định một câu trả lời do chính người viết test tạo ra:
+The following mock snippet merely prescribes an answer invented by the test author:
 
 ```java
 when(repository.findById(id)).thenReturn(Optional.of(customer));
 ```
 
-Nó có ích khi kiểm thử cách một service xử lý `Optional`, nhưng không chứng minh mapping ID, việc tạo câu truy vấn, generated ID hoặc hành vi lưu của repository thật.
+It is helpful when testing how a service handles `Optional`, but it does not prove ID mapping, query generation, generated IDs, or the save behavior of the real repository.
 
-Để kiểm thử tích hợp repository, cần dùng implementation do Spring Data tạo và một môi trường lưu trữ phù hợp. Một cơ sở dữ liệu thay thế có thể hữu ích cho một số trường hợp, nhưng không tự tái hiện mọi ràng buộc, kiểu dữ liệu hay cơ chế sinh ID của môi trường triển khai.
+To integration-test a repository, use the implementation created by Spring Data and a suitable storage environment. An alternate database can be useful in some cases, but it does not automatically replicate every constraint, data type, or ID generation mechanism of the deployment environment.
 
-## 2. Lập ma trận từ interface đang sử dụng
+## 2. Build a Matrix from the Interface in Use
 
-Đừng bắt đầu bằng câu hỏi “có bao nhiêu phương thức cần gọi?”. Hãy bắt đầu từ các trạng thái quan sát được.
+Do not start with the question “how many methods need to be called?” Start with observable states.
 
-| Nhóm | Trạng thái đầu vào | Điều cần xác nhận |
+| Group | Input state | What to confirm |
 | --- | --- | --- |
-| Create | Entity mới hợp lệ | Dùng được đối tượng trả về; ID hợp lệ theo mapping; đọc lại đúng dữ liệu |
-| Read | ID tồn tại | Trả đúng entity theo ID thực |
-| Read | ID hợp lệ nhưng không tồn tại | Biểu diễn vắng mặt đúng kiểu API |
-| Update | Entity hiện hữu được thay đổi | Giữ đúng định danh, lưu thuộc tính mới, không tạo thêm bản ghi ngoài ý muốn |
-| Delete | ID tồn tại | Sau xóa không còn tìm thấy entity đó |
-| Delete | ID không tồn tại | Đối chiếu hợp đồng của phương thức và phiên bản đang dùng |
-| Bulk | Nhiều entity hoặc ID | Đủ dữ liệu mong muốn; không giả định thứ tự khi chưa có bảo đảm |
-| Empty | Tập đầu vào hoặc kết quả rỗng | Kết quả rỗng đúng nghĩa, không nhầm với `null` |
-| Invalid | Entity, ID hoặc phần tử không hợp lệ | Báo lỗi đúng tại ranh giới API đã chọn |
+| Create | Valid new entity | Returned object is usable; ID is valid per mapping; reading back returns matching data |
+| Read | Existing ID | Returns the right entity for the real ID |
+| Read | Valid but nonexistent ID | Absence representation matches the API type |
+| Update | Modified existing entity | Preserves identity, stores new properties, does not create unintended extra records |
+| Delete | Existing ID | Entity is no longer found after deletion |
+| Delete | Nonexistent ID | Check against the contract of the method and version in use |
+| Bulk | Multiple entities or IDs | All expected data is present; do not assume order without a guarantee |
+| Empty | Empty input set or empty result | Properly empty result, not confused with `null` |
+| Invalid | Invalid entity, ID, or element | Reports error properly at the chosen API boundary |
 
-Cần đọc API của đúng abstraction. Chẳng hạn, `CrudRepository` trả `Iterable` cho một số thao tác, còn `ListCrudRepository` khai báo `List` tại các vị trí tương ứng. Sự khác biệt đó là hợp đồng kiểu dữ liệu, không phải quyền mặc định ép kiểu implementation.
+Read the API of the exact abstraction. For instance, `CrudRepository` returns `Iterable` for several operations, whereas `ListCrudRepository` declares `List` in the corresponding positions. That difference is a type contract, not an implicit license to cast the implementation.
 
-## 3. Kiểm thử `save`: dùng kết quả trả về và đọc lại
+## 3. Testing `save`: Use the Returned Result and Read Back
 
-Chữ ký cơ bản:
+Basic signature:
 
 ```java
 <S extends T> S save(S entity);
 ```
 
-Điểm quan trọng là phải sử dụng đối tượng mà `save` trả về. Implementation có thể trả một instance khác với đối tượng đầu vào; không đặt assertion bắt buộc chúng phải là cùng một reference. Xem [hợp đồng `save` của CrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html#save(S)).
+The key rule is to use the object returned by `save`. An implementation may return a different instance from the input object; do not write assertions requiring them to be the exact same reference. See the [`CrudRepository.save` contract](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html#save(S)).
 
-### 3.1. Những assertion có ý nghĩa
+### 3.1. Meaningful Assertions
 
-Với fixture dùng generated ID, có thể kiểm tra:
+With a fixture using generated IDs, you can verify:
 
 ```java
 Customer saved = repository.save(Customer.newCustomer("Lan"));
@@ -84,80 +84,80 @@ assertNotNull(saved.getId());
 Long savedId = saved.getId();
 ```
 
-Sau đó, đồng bộ và loại bỏ ảnh hưởng của persistence context khi store yêu cầu, đọc lại theo `savedId`, kiểm tra tên và ID.
+Then synchronize and clear persistence context effects when the store requires it, read back by `savedId`, and verify the name and ID.
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-- “Generated ID không được rỗng sau khi lưu thành công” là kỳ vọng của mapping đã chọn trong ví dụ.
-- “Mọi entity của Spring Data đều phải có ID kiểu `Long` do database sinh” không phải hợp đồng chung.
+- “A generated ID must be non-null after a successful save” is an expectation of the chosen mapping in the example.
+- “Every Spring Data entity must have a database-generated `Long` ID” is not a universal contract.
 
-Một store có thể sử dụng UUID, chuỗi, ID được ứng dụng gán hoặc một loại định danh khác. Fixture và assertion phải phản ánh chiến lược thực tế đó.
+A store might use a UUID, a string, an application-assigned ID, or another identifier type. Fixtures and assertions must reflect that actual strategy.
 
-### 3.2. Những assertion dễ tạo sai lệch
+### 3.2. Misleading Assertions
 
-Không nên mặc định:
+Do not assume:
 
 ```java
 assertSame(input, saved);
 assertEquals(1L, saved.getId());
 ```
 
-Assertion đầu áp một lựa chọn instance cụ thể lên abstraction. Assertion sau phụ thuộc trạng thái bộ sinh ID và môi trường; rollback hoặc cleanup dữ liệu cũng không nhất thiết đặt lại sequence.
+The first assertion imposes a specific instance choice onto the abstraction. The second depends on generator state and the environment; rollbacks or data cleanup do not necessarily reset sequences either.
 
-Nên kiểm tra ID của entity đã lưu có thể dùng để truy xuất đúng entity đó, thay vì kiểm tra giá trị khởi đầu hoặc tính liên tục của dãy ID.
+Verify that the saved entity's ID can be used to retrieve that exact entity, rather than asserting an initial value or sequence continuity.
 
-### 3.3. `save` không phải tên gọi chung cho upsert vô điều kiện
+### 3.3. `save` Is Not a Universal Name for Unconditional Upsert
 
-Cách phát hiện entity mới có thể dựa trên ID, version hoặc chiến lược của store. Một entity có ID khác `null` không luôn có cùng ý nghĩa ở mọi module.
+How a new entity is detected can rely on ID, version, or a store-specific strategy. An entity with a non-null ID does not always mean the same thing in every module.
 
-Nếu ứng dụng dùng ID do mình gán, hãy kiểm thử riêng việc lưu lần đầu và cập nhật lần sau. Không giả định rằng gọi `save` với bất kỳ ID nào cũng luôn tạo mới nếu chưa tồn tại, hoặc luôn cập nhật mà không xét version.
+If the application uses assigned IDs, test the initial save and subsequent update separately. Do not assume that calling `save` with any ID always inserts if absent or always updates without considering version.
 
-## 4. ID cần được kiểm thử theo vai trò định danh
+## 4. IDs Must Be Tested According to Their Identity Role
 
-### 4.1. ID lưu trữ khác mã nghiệp vụ
+### 4.1. Storage ID Differs from Business Code
 
-Một khách hàng có thể có:
+A customer might have:
 
 ```text
-pk = 101                 <- định danh persistence
-customerCode = KH-2026   <- mã nghiệp vụ
+pk = 101                 <- persistence identifier
+customerCode = KH-2026   <- business code
 ```
 
-`findById` là phương thức dành cho định danh repository. Nếu muốn tìm theo mã nghiệp vụ, ứng dụng phải khai báo một phương thức truy vấn phù hợp, ví dụ `findByCustomerCode`, và kiểm thử nó như một hợp đồng khác.
+`findById` is the method for the repository identifier. If the application wants to look up by business code, it must declare an appropriate query method, such as `findByCustomerCode`, and test it as a separate contract.
 
-Đây cũng là lý do nên kiểm tra entity có nhiều thuộc tính dễ bị nhầm là ID. Một test chỉ dùng fixture có các giá trị giống nhau có thể bỏ sót lỗi nhầm trường định danh.
+This is also why you should test entities that have multiple properties easily confused with the ID. A test using fixtures where those values happen to match can miss a mistake where the wrong identifier field was used.
 
-### 4.2. Có ID không đồng nghĩa bản ghi tồn tại
+### 4.2. Having an ID Does Not Mean the Record Exists
 
-Một đối tượng có thể mang ID nhưng chưa được lưu, đã bị xóa hoặc là bản sao cũ. Assertion về `getId()` không thay được assertion về `findById` và `existsById`.
+An object can carry an ID yet never have been saved, have been deleted, or be a stale copy. Assertions on `getId()` cannot replace assertions on `findById` and `existsById`.
 
-Khi cần một ID chắc chắn không tồn tại trong bài kiểm thử, có thể:
+When you need an ID guaranteed not to exist in a test, you can:
 
-1. Tạo một entity hợp lệ bằng repository.
-2. Giữ ID trả về.
-3. Xóa entity đó và đồng bộ thay đổi.
-4. Dùng ID vừa xóa để kiểm thử trường hợp vắng mặt.
+1. Create a valid entity via the repository.
+2. Keep the returned ID.
+3. Delete that entity and synchronize changes.
+4. Use the deleted ID to test the absence case.
 
-Cách này tránh đoán rằng một hằng số như `999999L` chắc chắn không có trong dữ liệu test.
+This avoids guessing that a constant like `999999L` is definitely absent from test data.
 
-### 4.3. ID phải ổn định khi cập nhật entity hiện hữu
+### 4.3. ID Must Remain Stable When Updating an Existing Entity
 
-Với entity trong ví dụ, sau khi đổi tên và lưu lại, ID phải vẫn là ID của khách hàng cũ. Đồng thời, số entity không được tăng từ một thành hai chỉ vì thao tác cập nhật.
+With the entity in the example, after renaming and saving again, the ID must still be the existing customer's ID. At the same time, the entity count must not increase from one to two simply because of an update operation.
 
-Nếu entity hoặc store có mô hình định danh đặc biệt, cần nêu rõ hợp đồng đó thay vì áp dụng máy móc fixture generated ID của ví dụ.
+If the entity or store uses a special identity model, state that contract explicitly rather than mechanically applying the example's generated-ID fixture.
 
-## 5. Một bộ kiểm thử CRUD có thể tái sử dụng
+## 5. A Reusable CRUD Contract Test Suite
 
-Ví dụ dưới đây dùng JUnit Jupiter và `CrudRepository<Customer, Long>`. Đây là mã minh họa cấu trúc kiểm thử; dự án cần cung cấp entity `Customer`, repository thật và cấu hình store.
+The example below uses JUnit Jupiter and `CrudRepository<Customer, Long>`. This is code illustrating test structure; the project must supply the `Customer` entity, the real repository, and store configuration.
 
-Fixture domain được giả định như sau:
+The domain fixture assumes:
 
-- `Customer.newCustomer(name)` tạo entity mới hợp lệ, chưa có generated ID.
-- `getId()` trả `Long` và `getName()` trả tên đã lưu.
-- `rename(name)` thay đổi tên.
-- Hai customer mới trong ví dụ được phép có các tên tương ứng, không vi phạm ràng buộc khác.
+- `Customer.newCustomer(name)` creates a valid new entity without a generated ID yet.
+- `getId()` returns `Long` and `getName()` returns the stored name.
+- `rename(name)` changes the name.
+- Two new customers in the example are allowed to have the corresponding names without violating other constraints.
 
-Bộ test chỉ chạy trên kho dữ liệu kiểm thử riêng. Hook `synchronizeAndForget` do adapter của từng store cài đặt; với JPA, nó có thể flush rồi clear persistence context. Với store không có persistence context tương tự, hook phải phản ánh cơ chế quan sát dữ liệu thực tế, không giả lập một API JPA không tồn tại.
+The suite only runs against an isolated test data store. The `synchronizeAndForget` hook is implemented by each store adapter; for JPA, it can flush and clear the persistence context. For a store without a similar persistence context, the hook must reflect the real data observation mechanism rather than faking a nonexistent JPA API.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -202,27 +202,27 @@ abstract class CustomerCrudContract {
     @Test
     void updatesSameIdentityWithoutAddingAnotherCustomer() {
         Customer created = repository().save(
-                Customer.newCustomer("Tên ban đầu"));
+                Customer.newCustomer("Initial name"));
         Long id = created.getId();
         synchronizeAndForget();
 
         Customer detached = repository().findById(id).orElseThrow();
         synchronizeAndForget();
-        detached.rename("Tên sau cập nhật");
+        detached.rename("Updated name");
 
         Customer updated = repository().save(detached);
         assertEquals(id, updated.getId());
         synchronizeAndForget();
 
         Customer reloaded = repository().findById(id).orElseThrow();
-        assertEquals("Tên sau cập nhật", reloaded.getName());
+        assertEquals("Updated name", reloaded.getName());
         assertEquals(1L, repository().count());
     }
 
     @Test
     void deletingMakesIdAbsent() {
         Customer saved = repository().save(
-                Customer.newCustomer("Khách sẽ xóa"));
+                Customer.newCustomer("Customer to delete"));
         Long id = saved.getId();
         synchronizeAndForget();
 
@@ -237,8 +237,8 @@ abstract class CustomerCrudContract {
     @Test
     void findsRequestedExistingIdsWithoutAssumingOrder() {
         List<Customer> saved = materialize(repository().saveAll(List.of(
-                Customer.newCustomer("Khách A"),
-                Customer.newCustomer("Khách B"))));
+                Customer.newCustomer("Customer A"),
+                Customer.newCustomer("Customer B"))));
         assertEquals(2, saved.size());
         Long idA = saved.get(0).getId();
         Long idB = saved.get(1).getId();
@@ -247,7 +247,7 @@ abstract class CustomerCrudContract {
         assertNotEquals(idA, idB);
 
         Customer removed = repository().save(
-                Customer.newCustomer("Khách đã xóa"));
+                Customer.newCustomer("Deleted customer"));
         Long missingId = removed.getId();
         synchronizeAndForget();
         repository().deleteById(missingId);
@@ -281,15 +281,15 @@ abstract class CustomerCrudContract {
 }
 ```
 
-### 5.1. Vì sao test cập nhật lại bỏ persistence context trước khi sửa?
+### 5.1. Why Does the Update Test Drop the Persistence Context Before Modifying?
 
-Trong JPA, thay đổi một entity đang managed có thể được lưu nhờ dirty checking dù tác giả test vô tình bỏ lời gọi `save` mà mình định kiểm tra.
+In JPA, modifying a managed entity can be persisted via dirty checking even if the test author accidentally omits the `save` call they intended to test.
 
-Ở test cập nhật, hook chạy sau khi tải entity và trước khi gọi `rename`. Với adapter JPA có `clear`, đối tượng trở thành detached trước khi được sửa. Việc đọc lại sau lần lưu tiếp theo vì vậy giảm nguy cơ chỉ nhìn thấy trạng thái còn nằm trong persistence context.
+In the update test, the hook runs after loading the entity and before calling `rename`. With a JPA adapter that clears the context, the object becomes detached before being modified. Reading back after the subsequent save therefore reduces the risk of merely observing state still sitting in the persistence context.
 
-Điều này không có nghĩa mọi store đều có managed entity hoặc cần cùng một hook. Đó là chỗ adapter theo store phải diễn đạt khác biệt thực sự.
+This does not mean every store has managed entities or needs the exact same hook. That is where store-specific adapters must express real differences.
 
-### 5.2. Một adapter JPA minh họa
+### 5.2. An Illustrative JPA Adapter
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -322,66 +322,66 @@ class JpaCustomerCrudTest extends CustomerCrudContract {
 }
 ```
 
-`CustomerRepository` ở đây kế thừa `CrudRepository<Customer, Long>`. `JpaContractTestConfiguration` là cấu hình kiểm thử do dự án cung cấp, bao gồm datasource, entity manager, transaction manager, entity và repository scanning phù hợp. Không phải chỉ có tên lớp cấu hình là đủ để ví dụ tự chạy.
+Here `CustomerRepository` extends `CrudRepository<Customer, Long>`. `JpaContractTestConfiguration` is a test configuration provided by the project, including the datasource, entity manager, transaction manager, and appropriate entity and repository scanning. Having just the configuration class name is not enough for the example to run on its own.
 
-`flush` và `clear` giúp quan sát persistence chính xác hơn, nhưng test vẫn có thể chạy trong cùng một transaction được rollback sau mỗi ca. Nó chưa chứng minh commit cuối cùng hoặc khả năng quan sát từ transaction khác. Nếu yêu cầu cần kiểm tra những điều đó, phải có ca riêng với ranh giới transaction và cleanup tương ứng.
+`flush` and `clear` make persistence observation more accurate, yet the test may still run inside a single transaction rolled back after each case. It does not yet prove final commit or visibility from another transaction. If requirements demand verifying those, create separate cases with appropriate transaction boundaries and cleanup.
 
-## 6. Kiểm thử kiểu trả về mà không khóa chặt implementation
+## 6. Test Return Types Without Locking In the Implementation
 
-### 6.1. `Optional<T>` biểu diễn vắng mặt
+### 6.1. `Optional<T>` Represents Absence
 
-Với `CrudRepository.findById`, khi ID hợp lệ nhưng không có entity, kỳ vọng là `Optional.empty()`, không phải `null`.
+For `CrudRepository.findById`, when the ID is valid but no entity exists, the expectation is `Optional.empty()`, not `null`.
 
 ```java
 assertTrue(repository.findById(missingId).isEmpty());
 ```
 
-Khi tồn tại, lấy entity rồi so sánh ID và thuộc tính cần thiết. Không so sánh toàn bộ entity chỉ để thay thế việc xác định điều gì cần đúng: `equals` có thể phụ thuộc ID, proxy, tập quan hệ hoặc cách domain định nghĩa bình đẳng.
+When present, extract the entity and compare the ID and required properties. Do not compare the entire entity just as a substitute for defining what needs to be right: `equals` may depend on ID, proxies, relationship collections, or how the domain defines equality.
 
-### 6.2. `Iterable<T>` không phải cam kết `ArrayList<T>`
+### 6.2. `Iterable<T>` Is Not a Promise of `ArrayList<T>`
 
-Đối với `CrudRepository`, dùng phép duyệt hoặc materialize sang danh sách do test tạo. Không kiểm thử bằng cách ép implementation của kết quả:
+For `CrudRepository`, iterate or materialize into a list created by the test. Do not test by casting the result's implementation:
 
 ```java
-// Không dựa vào kiểu collection cụ thể như thế này:
+// Do not rely on a concrete collection type like this:
 ArrayList<Customer> customers =
         (ArrayList<Customer>) repository.findAll();
 ```
 
-Nếu API ứng dụng cần `List`, có thể chọn `ListCrudRepository` khi stack và store hỗ trợ, hoặc chuyển đổi tại tầng thích hợp. Theo [ListCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListCrudRepository.html), các phương thức tương ứng khai báo `List`; điều đó vẫn không cam kết một lớp implementation cụ thể hay một thứ tự truy vấn mặc định.
+If the application API needs `List`, choose `ListCrudRepository` when the stack and store support it, or convert at the appropriate layer. According to the [ListCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListCrudRepository.html), the corresponding methods declare `List`; that still does not guarantee a specific implementation class or a default query ordering.
 
-### 6.3. Collection rỗng khác một collection chứa `null`
+### 6.3. An Empty Collection Differs from a Collection Containing `null`
 
-Một truy vấn không tìm thấy entity phải được phân biệt với kết quả có phần tử không hợp lệ. Đừng chỉ kiểm tra kích thước rồi bỏ qua nội dung, đặc biệt khi mapping qua projection hoặc DTO.
+A query finding no entities must be distinguished from a result containing an invalid element. Do not just assert size and ignore content, especially when mapping through projections or DTOs.
 
-Với tập kết quả không có bảo đảm thứ tự, nên so sánh ID hoặc thuộc tính theo tập hợp, đồng thời kiểm tra số phần tử để không vô tình bỏ qua dữ liệu trùng. Chỉ so sánh `Set` có thể che mất việc một kết quả xuất hiện hai lần.
+For an unordered result set, compare IDs or properties as a set while also asserting element count so duplicate records are not accidentally hidden. Comparing only a `Set` can mask a result appearing twice.
 
-### 6.4. `List` không tự có thứ tự nghiệp vụ
+### 6.4. `List` Does Not Automatically Have Business Ordering
 
-`findAllById` không bảo đảm kết quả đi theo thứ tự của danh sách ID đầu vào. Nếu đưa vào `[idB, missingId, idA]`, không được mặc định phần tử đầu phải là B hay có một vị trí trống dành cho ID thiếu.
+`findAllById` does not guarantee results follow the order of the input ID list. If you pass `[idB, missingId, idA]`, you must not assume the first element is B or that an empty slot is reserved for the missing ID.
 
-Nếu ứng dụng yêu cầu thứ tự cụ thể, hãy tạo hợp đồng sắp xếp rõ ràng bằng API được store hỗ trợ hoặc sắp xếp lại kết quả dựa trên yêu cầu. Khi kiểm thử phân trang hoặc truy vấn có sort, cần thêm khóa phụ ổn định nếu các giá trị sort chính có thể bằng nhau.
+If the application requires a specific order, establish an explicit sorting contract using an API supported by the store or reorder the results based on requirements. When testing pagination or sorted queries, add a stable tie-breaker key if primary sort values can be equal.
 
-## 7. Bulk CRUD: đủ kết quả không đồng nghĩa một câu lệnh hoặc một transaction
+## 7. Bulk CRUD: Complete Results Do Not Mean One Statement or One Transaction
 
-Với `saveAll` của `CrudRepository`, kiểm thử có thể xác nhận số entity trả về phù hợp đầu vào hợp lệ, rồi đọc lại theo các ID trả về. Với `findAllById`, ID không tồn tại không tạo entity kết quả và thứ tự không được bảo đảm; xem [hợp đồng bulk và truy xuất ID](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+For `CrudRepository.saveAll`, tests can verify that the returned entity count matches valid inputs, then read back using the returned IDs. For `findAllById`, nonexistent IDs produce no result entities and order is not guaranteed; see the [bulk and ID retrieval contract](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-Những điều không nên tự suy ra từ tên `saveAll`:
+Things you should not infer solely from the name `saveAll`:
 
-- Chắc chắn chỉ có một câu SQL.
-- Chắc chắn dùng một bulk API vật lý của store.
-- Chắc chắn mọi store commit nguyên tử toàn bộ tập đầu vào.
-- Chắc chắn callback hoặc auditing không được gọi cho từng entity.
+- That there is definitely only a single SQL statement.
+- That a physical store bulk API is definitely used.
+- That every store atomically commits the entire input set.
+- That callbacks or auditing are not invoked per entity.
 
-Nếu ứng dụng cần tính nguyên tử khi một phần tử giữa tập thất bại, đó là ca kiểm thử transaction theo store và cấu hình cụ thể. Nếu cần giới hạn số truy vấn, đó là hợp đồng hiệu năng hoặc truy vấn riêng, không phải assertion CRUD chung mặc định.
+If the application requires atomicity when one item mid-batch fails, that is a store- and configuration-specific transaction test. If a query-count limit is required, that is a separate performance or query-count contract, not a default generic CRUD assertion.
 
-Khi kiểm thử ID trùng trong đầu vào bulk, cần xác định hành vi được API và store bảo đảm. Không nhân bản kỳ vọng từ một trường hợp thử nghiệm tình cờ rồi coi nó là quy tắc phổ quát.
+When testing duplicate IDs in bulk inputs, determine the behavior guaranteed by the API and store. Do not generalize an observation from one ad-hoc trial into a universal rule.
 
-## 8. Xóa, đầu vào không hợp lệ và lỗi version
+## 8. Deletes, Invalid Inputs, and Version Errors
 
-### 8.1. Xóa một ID không tồn tại
+### 8.1. Deleting a Nonexistent ID
 
-API `CrudRepository.deleteById` được dẫn ở bài này mô tả rằng entity không được tìm thấy sẽ được bỏ qua. Nếu phiên bản triển khai của ứng dụng có hợp đồng đó, có thể bổ sung ca xóa lại ID đã xóa:
+The `CrudRepository.deleteById` API referenced in this lesson states that an entity not found is silently ignored. If the application's implementation version carries that contract, you can add a test deleting an already-deleted ID again:
 
 ```java
 assertDoesNotThrow(() -> {
@@ -390,64 +390,64 @@ assertDoesNotThrow(() -> {
 });
 ```
 
-Đoạn trên được hiểu trong ngữ cảnh lớp test có hook tương ứng. Không mở rộng assertion này thành “mọi lời gọi xóa đều không thể lỗi”. Xóa entity có version, xung đột cạnh tranh, ràng buộc tham chiếu hoặc lỗi driver là những tình huống khác.
+The snippet above is understood in the context of a test class with the corresponding hook. Do not stretch this assertion into “no delete call can ever fail.” Deleting a versioned entity, concurrent conflicts, foreign-key constraints, or driver errors are different situations.
 
-Nếu dùng release cũ hoặc API xóa riêng của module, phải đối chiếu đúng hợp đồng release đó thay vì sao chép kỳ vọng từ một phiên bản khác.
+If using an older release or a module-specific delete API, verify the exact contract of that release rather than copying expectations from another version.
 
-### 8.2. Đừng để thư viện tạo collection ném lỗi trước repository
+### 8.2. Do Not Let Collection Factories Throw Before the Repository
 
-Một sai sót khi tạo ca đầu vào chứa `null`:
+A common mistake when constructing an input case containing `null`:
 
 ```java
 List<Customer> invalid = List.of(customer, null);
 ```
 
-`List.of` đã từ chối `null`, nên test có thể thất bại trước khi gọi repository. Muốn kiểm tra hành vi của repository với một phần tử `null`, cần tạo fixture cho phép chứa giá trị đó, chẳng hạn:
+`List.of` already rejects `null`, so the test fails before calling the repository. To test how the repository behaves with a `null` element, build a fixture that allows that value, such as:
 
 ```java
 List<Customer> invalid = Arrays.asList(customer, null);
 ```
 
-Sau đó mới đặt assertion quanh lời gọi repository. Cần phân biệt các trường hợp entity là `null`, ID là `null`, collection là `null` và collection có phần tử `null`; chúng không phải cùng một đầu vào.
+Only then place assertions around the repository call. Distinguish the cases where the entity is `null`, the ID is `null`, the collection is `null`, and a collection has a `null` element; they are not the same input.
 
-Javadoc có thể khai báo `IllegalArgumentException` cho đầu vào sai, trong khi lớp proxy hoặc exception translation của module có thể làm kiểu lỗi quan sát ở ranh giới tích hợp khác đi. Hãy xác định ranh giới đang kiểm thử và assertion đúng theo hạ tầng đó. Tránh assertion quá rộng như “ném bất kỳ RuntimeException nào cũng được”, vì lỗi kết nối không chứng minh validation hoạt động.
+Javadoc may declare `IllegalArgumentException` for invalid inputs, while the module's proxy layer or exception translation can change the error type observed at the integration boundary. Identify the boundary under test and assert according to that infrastructure. Avoid overly broad assertions like “any `RuntimeException` is fine,” because a connection error does not prove validation works.
 
-### 8.3. Version là một phần của hợp đồng khi mapping sử dụng nó
+### 8.3. Version Is Part of the Contract When Mapping Uses It
 
-Với optimistic locking được hỗ trợ và đã cấu hình, một kịch bản có ý nghĩa là:
+With supported and configured optimistic locking, a meaningful scenario is:
 
-1. Tải entity để giữ một bản sao version cũ.
-2. Cập nhật entity trong một đơn vị công việc khác và hoàn tất thay đổi.
-3. Thử lưu bản sao cũ.
-4. Xác nhận lỗi cạnh tranh theo abstraction lỗi của module và ranh giới API.
-5. Đọc lại để bảo đảm thay đổi thành công trước đó không bị ghi đè.
+1. Load the entity to keep a copy at the old version.
+2. Update the entity in a separate unit of work and complete the change.
+3. Attempt to save the stale copy.
+4. Confirm the concurrency conflict error according to the module's error abstraction and API boundary.
+5. Read back to verify the earlier successful change was not overwritten.
 
-Không chỉ gán một giá trị version tùy ý rồi suy ra đã mô phỏng đầy đủ hai người dùng cạnh tranh. Đồng thời, lỗi có thể xuất hiện khi flush hoặc commit thay vì ngay tại `save`; vị trí assertion phải bao được thời điểm thực tế.
+Do not just manually assign an arbitrary version number and claim you simulated two concurrent users. Also, the error may surface on flush or commit rather than immediately at `save`; assertion placement must cover the actual moment it occurs.
 
-Sau lỗi persistence làm transaction không còn dùng được, không tiếp tục xác minh bằng cách ghi thêm trong cùng transaction rồi coi kết quả đó đáng tin cậy. Thiết kế ca kiểm thử cần có ranh giới phục hồi phù hợp.
+After a persistence error that renders the transaction unusable, do not continue verifying by issuing more writes in the same transaction and treating those results as reliable. Test design requires proper recovery boundaries.
 
-## 9. Chuyển hợp đồng sang repository reactive
+## 9. Translating the Contract to a Reactive Repository
 
-Với `ReactiveCrudRepository`, khác biệt không chỉ là thay kiểu khai báo. Kết quả được quan sát bằng tín hiệu của publisher:
+With `ReactiveCrudRepository`, the difference is not merely changing declared types. Outcomes are observed through publisher signals:
 
-| Thao tác | Kiểu cơ bản | Điều cần quan sát |
+| Operation | Base type | What to observe |
 | --- | --- | --- |
-| `save` | `Mono<T>` | Entity đã lưu được phát ra rồi hoàn tất, hoặc báo lỗi |
-| `findById` | `Mono<T>` | Có một entity, hoặc hoàn tất rỗng khi không tìm thấy |
-| `findAll`, `saveAll` | `Flux<T>` | Các entity và tín hiệu kết thúc |
-| `existsById` | `Mono<Boolean>` | Giá trị boolean được phát ra |
-| `count` | `Mono<Long>` | Số lượng được phát ra |
-| `deleteById` | `Mono<Void>` | Hoàn tất hoặc báo lỗi; không chờ một giá trị `Void` |
+| `save` | `Mono<T>` | Saved entity is emitted then completes, or errors |
+| `findById` | `Mono<T>` | Emits one entity, or completes empty when not found |
+| `findAll`, `saveAll` | `Flux<T>` | Emitted entities and terminal signal |
+| `existsById` | `Mono<Boolean>` | Boolean value is emitted |
+| `count` | `Mono<Long>` | Count value is emitted |
+| `deleteById` | `Mono<Void>` | Completes or errors; do not expect a `Void` value |
 
-Đối chiếu chữ ký và tín hiệu với [ReactiveCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
+Compare signatures and signals against the [ReactiveCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html).
 
-### 9.1. Dùng StepVerifier để quan sát cả giá trị và hoàn tất
+### 9.1. Use StepVerifier to Observe Both Values and Completion
 
-Giả sử `reactiveRepository` là repository thật của store reactive được chọn, kho test đã được cô lập và fixture `Customer` phù hợp mapping của store đó:
+Assuming `reactiveRepository` is the real repository of the chosen reactive store, the test store is isolated, and the `Customer` fixture fits that store's mapping:
 
 ```java
 Mono<String> savedName = reactiveRepository
-        .save(Customer.newCustomer("Khách reactive"))
+        .save(Customer.newCustomer("Reactive customer"))
         .flatMap(saved -> {
             assertNotNull(saved.getId());
             return reactiveRepository.findById(saved.getId());
@@ -455,21 +455,21 @@ Mono<String> savedName = reactiveRepository
         .map(Customer::getName);
 
 StepVerifier.create(savedName)
-        .expectNext("Khách reactive")
+        .expectNext("Reactive customer")
         .verifyComplete();
 ```
 
-Đoạn test dùng `reactor.core.publisher.Mono`, `reactor.test.StepVerifier` và assertion của JUnit Jupiter. `expectNext` giúp ca test thất bại nếu bước tìm theo ID chỉ hoàn tất rỗng thay vì trả entity.
+This snippet uses `reactor.core.publisher.Mono`, `reactor.test.StepVerifier`, and JUnit Jupiter assertions. `expectNext` ensures the test fails if the find-by-ID step completes empty instead of returning an entity.
 
-Không chỉ kiểm tra publisher khác `null` rồi kết luận đã kiểm thử lưu dữ liệu. Với pipeline lazy thông thường, chưa subscribe thì công việc có thể chưa thực thi.
+Do not merely check that the publisher is non-null and conclude saving has been tested. With normal lazy pipelines, work may not execute until subscribed.
 
-### 9.2. Kiểm thử xóa bằng completion và truy vấn lại
+### 9.2. Test Deletion Using Completion and Re-Querying
 
 ```java
 Mono<Customer> afterDelete = reactiveRepository
-        .save(Customer.newCustomer("Khách sẽ xóa"))
+        .save(Customer.newCustomer("Customer to delete"))
         .switchIfEmpty(Mono.error(new AssertionError(
-                "save phải phát ra entity đã lưu")))
+                "save must emit the saved entity")))
         .flatMap(saved -> {
             assertNotNull(saved.getId());
             return reactiveRepository.deleteById(saved.getId())
@@ -480,27 +480,27 @@ StepVerifier.create(afterDelete)
         .verifyComplete();
 ```
 
-Ca này mong pipeline không phát entity sau xóa và hoàn tất thành công. Nếu entity vẫn còn, StepVerifier nhận một giá trị ngoài kỳ vọng và test thất bại.
+This case expects the pipeline to emit no entity after deletion and complete successfully. If the entity still exists, `StepVerifier` receives an unexpected value and the test fails.
 
-Không dùng `.subscribe()` rồi assertion ngay ở dòng tiếp theo, vì công việc có thể chưa hoàn tất. Cũng không đặt `expectNext(null)` cho `Mono<Void>`: reactive không biểu diễn thành công bằng một phần tử `null`.
+Do not call `.subscribe()` and run assertions immediately on the next line, as the work may not have finished. Nor should you place `expectNext(null)` on a `Mono<Void>`: reactive streams do not represent success with a `null` item.
 
-Đầu vào không hợp lệ có thể gây lỗi ngay khi gọi API hoặc được quan sát khi subscribe, tùy phương thức và implementation. Khi cần kiểm tra lỗi trong một luồng tín hiệu thống nhất, có thể trì hoãn lời gọi bằng `Mono.defer`, rồi assertion loại lỗi thích hợp; tránh bỏ sót việc chưa subscribe.
+Invalid inputs may throw immediately on API invocation or be observed upon subscription, depending on the method and implementation. When you need to test errors in a unified signal stream, defer the call with `Mono.defer` and assert the appropriate error type; avoid missing the subscription step.
 
-## 10. Chọn những assertion thực sự giúp phát hiện lỗi
+## 10. Choose Assertions That Actually Catch Bugs
 
-| Assertion hoặc cách làm | Vấn đề | Cách diễn đạt tốt hơn |
+| Assertion or practice | Problem | Better expression |
 | --- | --- | --- |
-| Chỉ verify mock đã được gọi | Không quan sát store | Kiểm thử repository thật khi mục tiêu là persistence |
-| ID đầu tiên phải bằng 1 | Phụ thuộc generator và trạng thái môi trường | ID hợp lệ, đọc lại đúng entity |
-| Entity đầu vào và trả về phải cùng reference | Khóa vào implementation | Dùng entity trả về và so sánh thuộc tính cần thiết |
-| Collection phải là ArrayList | Không thuộc hợp đồng abstraction | Duyệt Iterable hoặc dùng kiểu API khai báo |
-| `findAllById` phải theo thứ tự input | Không có bảo đảm đó | So sánh nội dung không phụ thuộc thứ tự |
-| Chỉ so sánh Set ID | Có thể che dữ liệu trùng | Kiểm tra thêm số phần tử |
-| Chỉ thấy entity trong persistence context | Có thể chưa chứng minh mapping hoặc câu ghi | Đồng bộ, bỏ context khi phù hợp rồi đọc lại |
-| `saveAll` phải tạo một câu SQL | Trộn hợp đồng CRUD với hiệu năng | Tách ca hiệu năng theo store nếu có yêu cầu |
-| Publisher khác null là đủ | Chưa quan sát thực thi | Subscribe bằng công cụ test và xác nhận terminal signal |
-| Mọi lỗi đều được coi là validation đúng | Che lỗi hạ tầng hoặc mapping | Assertion đúng loại lỗi tại ranh giới đã chọn |
+| Only verify a mock was called | Does not observe the store | Test the real repository when persistence is the goal |
+| First ID must equal 1 | Depends on generator and environment state | ID is valid and reads back the right entity |
+| Input and returned entity must be the same reference | Locks into an implementation | Use the returned entity and compare required properties |
+| Collection must be `ArrayList` | Not part of the abstraction contract | Iterate `Iterable` or use the declared API type |
+| `findAllById` must match input order | No such guarantee | Compare content independent of order |
+| Only compare a `Set` of IDs | Can hide duplicate records | Also assert element count |
+| Only seeing the entity in the persistence context | May not prove mapping or write statement | Synchronize, detach/clear when appropriate, then read back |
+| `saveAll` must produce one SQL statement | Mixes CRUD contract with performance | Separate store-specific performance tests if required |
+| Non-null publisher is enough | Has not observed execution | Subscribe with a test tool and assert terminal signal |
+| Any error counts as valid validation | Masks infrastructure or mapping errors | Assert the right error type at the chosen boundary |
 
-Auditing, projection, derived queries và phân trang có thể mở rộng bộ kiểm thử theo nhu cầu ứng dụng. Tuy nhiên, nên giữ mục tiêu mỗi ca rõ ràng: CRUD kiểm tra vòng đời dữ liệu và ID; truy vấn kiểm tra điều kiện và cardinality; auditing kiểm tra metadata; transaction kiểm tra phạm vi commit hoặc rollback.
+Auditing, projections, derived queries, and pagination can expand the test suite as needed by the application. Keep each case's goal clear: CRUD tests verify data lifecycle and IDs; query tests verify conditions and cardinality; auditing tests verify metadata; transaction tests verify commit or rollback scope.
 
-Một bộ kiểm thử hợp đồng tốt giúp đổi cấu hình hoặc nâng cấp module mà vẫn phát hiện được những thay đổi tác động tới ứng dụng. Nó làm rõ điều repository hứa bảo đảm, điều mapping của dự án yêu cầu và điều phải kiểm chứng riêng trên từng store, thay vì biến các hành vi tình cờ của một lần chạy thành luật chung.
+A strong contract test suite lets you change configurations or upgrade modules while still catching changes that affect the application. It makes explicit what the repository promises to guarantee, what the project's mapping requires, and what must be verified separately per store, instead of turning incidental behaviors from a single run into universal laws.

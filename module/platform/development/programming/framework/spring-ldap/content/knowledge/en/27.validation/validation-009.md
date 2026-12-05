@@ -1,96 +1,96 @@
-# Kiểm thử dữ liệu biên và ký tự đặc biệt
+# Testing Boundary Data and Special Characters
 
-Ứng dụng sử dụng **Spring LDAP** thường nhận username, email, tên hiển thị, DN hoặc giá trị thuộc tính từ HTTP request, hàng đợi, biểu mẫu quản trị và hệ thống bên ngoài. Dữ liệu thực tế không phải lúc nào cũng giống ví dụ `uid=alice`: có thể chứa dấu sao, ngoặc, dấu phẩy, ký tự Unicode, dấu cách ở đầu/cuối, giá trị trống, chuỗi quá dài hoặc thuộc tính không tồn tại. Nếu không kiểm thử những trường hợp này, ứng dụng dễ trả sai kết quả tìm kiếm, tạo DN không hợp lệ, bỏ sót entry hoặc mở ra **LDAP filter injection**.
+Applications using **Spring LDAP** routinely receive usernames, emails, display names, DNs, or attribute values from HTTP requests, queues, admin forms, and external systems. Real-world data does not always look like `uid=alice`: it can contain asterisks, parentheses, commas, Unicode characters, leading/trailing spaces, blank values, overly long strings, or missing attributes. Without testing these cases, an application can easily return wrong search results, build invalid DNs, miss entries, or open up **LDAP filter injection**.
 
-Bài học thuộc chương **Validation** của module **SPRING_LDAP**. Trọng tâm là xây dựng bộ kiểm thử dữ liệu biên khi thao tác với LDAP thông qua `ContextSource`, `LdapTemplate`, `LdapClient` hoặc ODM; bảo đảm đúng DN, schema, filter, xác thực, TLS, xử lý lỗi và vòng đời tài nguyên. Nội dung tập trung vào hành vi ứng dụng cần kiểm chứng, không giả định mọi LDAP server hoặc matching rule cho kết quả giống nhau.
+This lesson belongs to the **Validation** chapter of the **SPRING_LDAP** module. It focuses on building boundary tests when working with LDAP through `ContextSource`, `LdapTemplate`, `LdapClient`, or ODM—ensuring correctness across DNs, schemas, filters, authentication, TLS, error handling, and resource lifecycles. It focuses on verifiable application behavior without assuming every LDAP server or matching rule behaves identically.
 
-## 1. Kiểm thử phải trả lời những câu hỏi gì?
+## 1. What Questions Must Tests Answer?
 
-Một hệ thống LDAP an toàn cần bảo đảm đồng thời:
+A secure LDAP system must simultaneously guarantee:
 
-1. **Tính đúng đắn:** giá trị có ký tự đặc biệt được hiểu là dữ liệu, không biến thành cú pháp điều khiển filter hoặc DN.
-2. **Tính đầy đủ:** ứng dụng xử lý được các giá trị hợp lệ của directory, kể cả Unicode hoặc tên chứa dấu phẩy.
-3. **Giới hạn rõ ràng:** giá trị rỗng, quá dài, sai định dạng hoặc không phù hợp quy tắc nghiệp vụ được từ chối có chủ đích.
-4. **Đúng schema:** attribute không tồn tại, không có giá trị, có nhiều giá trị hoặc là dữ liệu nhị phân được xử lý đúng kiểu.
-5. **Bảo mật:** dữ liệu từ client không mở rộng phạm vi tìm kiếm, làm thay đổi điều kiện filter, vượt quyền ACL hoặc bỏ qua kiểm tra mật khẩu.
-6. **Khả năng phục hồi:** exception do dữ liệu khác với lỗi TLS, timeout, mất kết nối hoặc LDAP server không khả dụng; sau lỗi, context và `NamingEnumeration` được giải phóng.
+1. **Correctness:** values with special characters are treated as literal data rather than becoming filter or DN control syntax.
+2. **Completeness:** the application handles valid directory values, including Unicode or names containing commas.
+3. **Clear boundaries:** empty, overly long, malformed, or policy-violating values are intentionally rejected.
+4. **Schema accuracy:** absent attributes, empty values, multi-valued attributes, and binary data are handled with the right types.
+5. **Security:** client-supplied data cannot broaden search scope, alter filter predicates, bypass ACLs, or skip password checks.
+6. **Resilience:** data-related exceptions are separated from TLS, timeout, disconnect, or LDAP server unavailability errors; after errors, contexts and `NamingEnumeration` instances are properly released.
 
-Ba lớp cần kiểm tra riêng là **đầu vào ứng dụng**, **cú pháp LDAP được tạo ra** và **kết quả thực sự từ LDAP server**:
+Three layers need separate testing: **application input**, **generated LDAP syntax**, and **actual results from the LDAP server**:
 
 ```mermaid
 flowchart LR
-    A["Input: username / DN / attribute"] --> B["Quy tắc nghiệp vụ"]
-    B --> C["Filter hoặc DN builder"]
+    A["Input: username / DN / attribute"] --> B["Business rules"]
+    B --> C["Filter or DN builder"]
     C --> D["LdapTemplate / ContextSource"]
     D --> E["LDAP server: schema + matching rules + ACL"]
-    E --> F["Ánh xạ kết quả / xử lý exception"]
-    F --> G["Kết quả kiểm thử"]
+    E --> F["Map result / handle exception"]
+    F --> G["Test result"]
 ```
 
-**Một test kiểm tra chuỗi filter được escape đúng không thay thế được integration test với LDAP server**. Ngược lại, một integration test chỉ thử `alice` chưa chứng minh builder chống được dữ liệu đặc biệt.
+**A unit test checking that a filter string is properly escaped does not replace an integration test against an LDAP server.** Conversely, an integration test trying only `alice` does not prove builders resist special characters.
 
-## 2. Phân biệt escaping cho filter và DN
+## 2. Distinguishing Escaping for Filters and DNs
 
-Đây là nguyên tắc quan trọng nhất của bài học. LDAP **search filter** và **distinguished name (DN)** có cú pháp khác nhau; vì vậy escaping đúng ở định dạng này không được dùng thay cho định dạng kia.
+This is the most important principle of this lesson. LDAP **search filters** and **Distinguished Names (DNs)** have different syntaxes; therefore, valid escaping in one format must never be substituted for the other.
 
-### 2.1. Ký tự đặc biệt trong LDAP filter
+### 2.1. Special Characters in LDAP Filters
 
-Theo RFC 4515, khi một ký tự xuất hiện như **giá trị literal** bên trong assertion value của filter, các ký tự sau phải được escape:
+Per RFC 4515, when a character appears as a **literal value** inside a filter assertion value, the following characters must be escaped:
 
-| Ký tự dữ liệu | Vai trò có thể có trong filter | Biểu diễn escape trong assertion value |
+| Data Character | Potential Role in a Filter | Escaped Representation in Assertion Value |
 |---|---|---|
-| `*` | Wildcard trong substring/presence filter | `\2a` |
-| `(` | Mở nhóm điều kiện | `\28` |
-| `)` | Đóng nhóm điều kiện | `\29` |
-| `\` | Ký tự mở đầu escape | `\5c` |
-| NUL (U+0000) | Byte không hợp lệ nếu để nguyên trong filter string | `\00` |
+| `*` | Wildcard in substring/presence filters | `\2a` |
+| `(` | Opens a filter group | `\28` |
+| `)` | Closes a filter group | `\29` |
+| `\` | Escape introducer | `\5c` |
+| NUL (U+0000) | Invalid raw byte in a filter string | `\00` |
 
-Ví dụ, giá trị `a*b` phải được tìm như chuỗi literal `a*b`, không phải mọi `uid` bắt đầu bằng `a` và kết thúc bằng `b`:
-
-```text
-Giá trị username:       a*b
-Filter được tạo an toàn: (uid=a\2ab)
-Filter nguy hiểm:       (uid=a*b)
-```
-
-Các ký tự đặc biệt được escape theo byte UTF-8 khi cần; mã hex có thể khác cách viết hoa/thường nhưng cùng nghĩa. Không tự chèn chuỗi `\2a` trước/sau dữ liệu để tạo wildcard nếu ứng dụng đang muốn **so khớp chính xác**.
-
-### 2.2. Ký tự đặc biệt trong DN
-
-DN theo RFC 4514 có cú pháp `attribute=value` và các RDN được phân tách bằng dấu phẩy. Bên trong giá trị RDN, những ký tự như dấu phẩy, dấu cộng, dấu gạch chéo ngược, dấu nháy kép, dấu chấm phẩy và dấu cách đầu/cuối cần xử lý đúng theo quy tắc DN.
-
-Ví dụ một tên có dấu phẩy:
+For example, the value `a*b` must match the literal string `a*b`, not every `uid` starting with `a` and ending with `b`:
 
 ```text
-Giá trị CN:             Doe, Jane
-DN không an toàn:       cn=Doe, Jane,ou=people,dc=example,dc=org
-DN dạng escaped:        cn=Doe\, Jane,ou=people,dc=example,dc=org
+Username value:       a*b
+Safe generated filter: (uid=a\2ab)
+Dangerous filter:      (uid=a*b)
 ```
 
-Một số trường hợp DN cần đặc biệt chú ý:
+Special characters are escaped as UTF-8 bytes when needed; hex casing may vary while carrying the same meaning. Do not prepend/append `\2a` around data manually to create wildcards when the application intends an **exact match**.
 
-| Dữ liệu RDN | Lý do cần kiểm thử |
+### 2.2. Special Characters in DNs
+
+DNs per RFC 4514 follow `attribute=value` syntax with RDNs separated by commas. Inside an RDN value, characters such as commas, plus signs, backslashes, double quotes, semicolons, and leading/trailing spaces must follow DN escaping rules.
+
+Example of a name containing a comma:
+
+```text
+CN value:        Doe, Jane
+Unsafe DN:       cn=Doe, Jane,ou=people,dc=example,dc=org
+Escaped DN:      cn=Doe\, Jane,ou=people,dc=example,dc=org
+```
+
+Specific DN cases warranting special attention:
+
+| RDN Data | Why It Must Be Tested |
 |---|---|
-| `Doe, Jane` | Dấu phẩy dễ bị hiểu là ranh giới giữa các RDN |
-| `Dev+Ops` | Dấu cộng có ý nghĩa trong RDN đa trị |
-| `A=B` | Dấu bằng có vai trò phân tách attribute và value |
-| `#sample` | Dấu `#` đầu giá trị có ý nghĩa cú pháp |
-| ` tên` hoặc `tên ` | Dấu cách đầu/cuối có quy tắc escaping riêng |
-| `A\B` | Gạch chéo ngược là ký tự escape trong DN |
-| `Lê, Hà` | Kết hợp Unicode và dấu phẩy |
+| `Doe, Jane` | Comma is easily misparsed as an RDN separator |
+| `Dev+Ops` | Plus sign has syntactic meaning in multi-valued RDNs |
+| `A=B` | Equals sign separates attribute type and value |
+| `#sample` | Leading `#` has syntactic meaning |
+| ` name` or `name ` | Leading/trailing spaces have distinct escaping rules |
+| `A\B` | Backslash is the DN escape character |
+| `Lê, Hà` | Combines Unicode and a comma |
 
-Đừng lấy `LdapEncoder.filterEncode(...)` để escape một **DN**, hoặc dùng DN escaping để tạo **filter**. Với DN, hãy dùng đối tượng `LdapName`/`LdapNameBuilder`; với filter, dùng API xây dựng query/filter của Spring LDAP.
+Do not use `LdapEncoder.filterEncode(...)` to escape a **DN**, and do not use DN escaping to build a **filter**. For DNs, use `LdapName`/`LdapNameBuilder`; for filters, use Spring LDAP's query/filter builders.
 
-## 3. Viết filter an toàn bằng Spring LDAP
+## 3. Writing Safe Filters with Spring LDAP
 
-Ví dụ ứng dụng cần tìm `cn` theo `uid` trong nhánh `ou=people`. Tránh ghép filter trực tiếp từ đầu vào:
+Suppose an application looks up `cn` by `uid` under `ou=people`. Avoid concatenating filters directly from input:
 
 ```java
-// Không an toàn: username có thể chứa *, (, ), \ hoặc ký tự điều khiển.
+// Unsafe: username may contain *, (, ), \, or control characters.
 String filter = "(uid=" + username + ")";
 ```
 
-Thay vào đó, dùng `LdapQueryBuilder`:
+Use `LdapQueryBuilder` instead:
 
 ```java
 import java.util.List;
@@ -109,7 +109,7 @@ public final class DirectoryLookupService {
 
     public List<String> findCommonNames(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be empty");
         }
 
         LdapQuery ldapQuery = query()
@@ -120,7 +120,7 @@ public final class DirectoryLookupService {
                 ldapQuery,
                 (AttributesMapper<String>) attrs -> {
                     if (attrs.get("cn") == null) {
-                        return null; // Theo chính sách API, có thể thay bằng lỗi.
+                        return null; // Depending on API policy, this may throw an error instead.
                     }
                     return (String) attrs.get("cn").get();
                 });
@@ -128,18 +128,18 @@ public final class DirectoryLookupService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `query().where("uid").is(uid)` tạo điều kiện bằng giá trị được escape theo filter, giúp dấu `*` hoặc `(` trong `uid` không trở thành toán tử LDAP.
-- `base("ou=people")` xác định phạm vi tương đối với base DN đã cấu hình trên `LdapContextSource`, ví dụ `dc=example,dc=org`. Không nhận base DN từ request một cách tùy ý.
-- `uid.isBlank()` là **quy tắc nghiệp vụ minh họa**, không phải luật rằng mọi LDAP attribute đều cấm khoảng trắng. Nếu schema ứng dụng cho phép `uid` toàn dấu cách, cần chính sách khác.
-- Mapping trả `null` khi thiếu `cn` để minh họa việc thuộc tính có thể vắng mặt; API thực tế nên quy định rõ có loại bỏ giá trị này, trả `Optional`, trả lỗi dữ liệu hay trả DTO thiếu trường.
+- `query().where("uid").is(uid)` creates an equality predicate with a filter-escaped value, ensuring `*` or `(` in `uid` cannot become LDAP operators.
+- `base("ou=people")` scopes the search relative to the base DN configured on `LdapContextSource`, e.g., `dc=example,dc=org`. Never accept arbitrary base DNs from requests.
+- `uid.isBlank()` is an **illustrative business rule**, not a rule claiming all LDAP attributes forbid whitespace. If an application schema permits whitespace-only `uid`, use a different policy.
+- The mapper returns `null` when `cn` is missing to illustrate optional attribute handling; production APIs should clearly decide whether to drop missing values, return `Optional`, throw a data error, or return a partial DTO.
 
-Một filter được escape đúng vẫn có thể gây truy vấn nặng nếu client được chọn `base` quá rộng, `scope` không giới hạn hoặc phép tìm kiếm trả hàng triệu entry. Escaping và **giới hạn truy vấn** là hai lớp phòng vệ khác nhau.
+A properly escaped filter can still trigger heavy queries if clients can pick an overly broad `base`, unrestricted `scope`, or match millions of entries. Escaping and **query limits** are two distinct layers of defense.
 
-### Bài test đơn vị cho ký tự filter
+### Unit Test for Filter Characters
 
-Spring LDAP cung cấp `EqualsFilter`, có thể dùng để kiểm tra cách biểu diễn assertion value:
+Spring LDAP provides `EqualsFilter`, which can verify how assertion values are encoded:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -161,11 +161,11 @@ class LdapFilterEscapingTest {
 }
 ```
 
-Các assertion về định dạng hex ở trên minh họa cách encoding theo RFC 4515. Khi kiểm thử trên một version cụ thể, có thể so sánh chuỗi case-insensitive đối với hex hoặc kiểm tra **ngữ nghĩa tìm đúng literal trên LDAP server**, vì khác biệt về kiểu chữ hex không làm thay đổi filter. Không thay giá trị từ user bằng một biểu thức filter được nối chuỗi rồi chỉ kiểm thử nó với input thường.
+The hex-format assertions above illustrate RFC 4515 encoding. When testing a specific library version, you can compare hex strings case-insensitively or verify **exact literal matching semantics on an LDAP server**, since hex letter case does not alter the filter. Never build a concatenated filter string from user input and test it only with ordinary inputs.
 
-## 4. Xây DN đúng để tránh sai cấu trúc
+## 4. Constructing DNs Safely to Prevent Structural Corruption
 
-Với thao tác `lookup`, `bind` hoặc `modifyAttributes`, DN là một **tên có cấu trúc**, không phải chuỗi tùy ý. Dùng `LdapNameBuilder` để một giá trị như `Doe, Jane+Ops` được hiểu là một RDN value.
+For `lookup`, `bind`, or `modifyAttributes`, a DN is a **structured name**, not an arbitrary string. Use `LdapNameBuilder` so a value like `Doe, Jane+Ops` is treated as a single RDN value.
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -174,7 +174,7 @@ import org.springframework.ldap.support.LdapNameBuilder;
 public class PersonDnFactory {
     public LdapName relativePersonDn(String uid) {
         if (uid == null || uid.isEmpty()) {
-            throw new IllegalArgumentException("uid bắt buộc");
+            throw new IllegalArgumentException("uid is required");
         }
         return LdapNameBuilder
                 .newInstance("ou=people")
@@ -184,53 +184,53 @@ public class PersonDnFactory {
 }
 ```
 
-Giả sử `uid` là `a,b+dev`. Builder tạo một `LdapName` có RDN mang nguyên giá trị, thay vì để `,` hoặc `+` từ dữ liệu trở thành dấu phân cách cấu trúc. Đừng so sánh DN bằng cách nối chuỗi, `split(",")` hoặc `replace("\\,", ",")` thủ công: những cách này dễ sai khi DN có escaping hoặc RDN đa trị.
+Suppose `uid` is `a,b+dev`. The builder produces an `LdapName` whose RDN carries the literal value instead of turning `,` or `+` into structural delimiters. Never compare or parse DNs using string concatenation, `split(",")`, or manual `replace("\\,", ",")`: those break when DNs contain escaping or multi-valued RDNs.
 
-**Lưu ý phân biệt:** tìm theo thuộc tính `uid` không đảm bảo RDN của entry thực sự là `uid=<giá trị>`. Directory có thể đặt RDN là `cn`, hoặc người dùng đã được chuyển DN. Nếu không biết chính xác cấu trúc, tìm DN thật từ directory theo thuộc tính đã được xác minh, rồi dùng DN đó cho `lookup` hoặc bind, thay vì tự dựng DN theo quy tắc giả định.
+**Important distinction:** searching by the `uid` attribute does not guarantee the entry's RDN is literally `uid=<value>`. The directory might use `cn` as the RDN, or the user may have been moved. If exact DN structure is unknown, look up the real DN from the directory via a verified attribute and use that returned DN for `lookup` or `bind` instead of guessing DN construction rules.
 
-### Các phép thử DN quan trọng
+### Key DN Tests
 
-1. Đưa vào `uid` chứa dấu phẩy, dấu cộng, dấu bằng, gạch chéo ngược và dấu cách đầu/cuối; xác minh builder giữ **một RDN value đúng**.
-2. Parse lại chuỗi DN bằng `LdapName` và kiểm tra giá trị RDN khôi phục trùng dữ liệu đầu vào.
-3. Thử một DN hợp lệ nhưng không tồn tại; cần xử lý `NameNotFoundException` hoặc kết quả tương ứng, không biến thành lỗi cú pháp.
-4. Thử đầu vào có chuỗi nhìn như thêm nhánh `,ou=admins`; nó phải nằm trong giá trị RDN nếu được xử lý như dữ liệu.
-5. Kiểm tra DN tương đối với base DN của `ContextSource` để tránh vô tình lặp `dc=example,dc=org` hai lần.
+1. Supply `uid` values containing commas, plus signs, equals signs, backslashes, and leading/trailing spaces; verify the builder preserves a **single exact RDN value**.
+2. Re-parse the DN string with `LdapName` and verify the recovered RDN value matches the input data.
+3. Test a valid but non-existent DN; handle `NameNotFoundException` or equivalent rather than turning it into a syntax error.
+4. Pass input containing a branch-like suffix `,ou=admins`; when treated as data, it must remain inside the RDN value.
+5. Verify relative DNs against the `ContextSource` base DN to avoid accidentally duplicating `dc=example,dc=org`.
 
-## 5. Ma trận đầu vào biên và kỳ vọng
+## 5. Boundary Input Matrix and Expectations
 
-Tạo ma trận cho **từng trường dữ liệu**, không chỉ một tập `username` chung. Các ký tự có thể hợp lệ với `cn` nhưng bị quy tắc ứng dụng cấm trong `uid`; quyết định của ứng dụng phải dựa trên schema và yêu cầu nghiệp vụ.
+Build a test matrix **per data field**, not just for a generic `username`. Characters valid in `cn` might be forbidden by application rules in `uid`; application decisions must reflect both schema and business requirements.
 
-| Đầu vào | Ví dụ | Điều cần xác minh |
+| Input | Example | What to Verify |
 |---|---|---|
-| `null` | Không truyền trường | Từ chối hoặc biểu diễn vắng mặt theo API; không gọi LDAP với giá trị ngoài ý muốn |
-| Rỗng | `""` | Từ chối trong luồng đăng nhập/lookup yêu cầu định danh; không dùng làm query rộng |
-| Toàn khoảng trắng | `"   "` | Chính sách `blank` rõ ràng; không âm thầm biến thành chuỗi khác |
-| Khoảng trắng đầu/cuối | `" alice "` | Có trim hay giữ literal phải được quy định theo trường và matching rule |
-| Wildcard | `"a*b"` hoặc `"*"` | Không biến thành substring/presence filter khi ý định là equality |
-| Ngoặc | `"a(b)"` | Không làm thay đổi cấu trúc filter |
-| Gạch chéo ngược | `"a\b"` | Escaping đúng ở filter và DN |
-| Dấu phẩy, cộng, bằng | `"Doe, Jane+Ops=A"` | DN builder không tạo RDN ngoài ý muốn |
-| Dấu `#` đầu giá trị | `"#alpha"` | DN serialization đúng quy tắc |
-| Unicode có dấu | `"Nguyễn Thị Hà"` | UTF-8 và matching rule hoạt động như dự kiến |
-| Ký tự bổ sung Unicode | `"a😀b"` | Không cắt hỏng cặp surrogate UTF-16 |
-| Unicode kết hợp | `"é"` so với `"e" + dấu sắc tổ hợp` | Kết quả có thể phụ thuộc normalization và matching rule |
-| NUL | U+0000 nằm giữa chuỗi | Không bị cắt chuỗi/ngầm biến thành cú pháp; có chính sách chấp nhận/từ chối |
-| Ký tự điều khiển | Tab, LF, CR, ký tự không in | Quy tắc kiểm tra và log an toàn, không làm vỡ định dạng |
-| Rất dài | 1, 128, 129, 10.000 ký tự | Giới hạn hợp lý trước truy vấn; lỗi không gây nghẽn server |
-| Trùng định danh | Hai entry cùng giá trị thuộc tính login | Không tự lấy entry đầu tiên khi cần một danh tính duy nhất |
-| Chữ hoa/chữ thường | `"ALICE"` và `"alice"` | Tuân thủ LDAP matching rule, không tự giả định so sánh case-sensitive |
-| Emoji/ký tự ngoài BMP | `"𐐷"`, `"😀"` | Mã hóa Unicode và giới hạn chiều dài bằng code point/byte được hiểu đúng |
-| Input độc hại có cấu trúc | `"*)(|(uid=*))"` | Không mở rộng điều kiện filter, không trả danh sách user hàng loạt |
+| `null` | Field omitted | Reject or represent absence per API; never call LDAP with unintended values |
+| Empty | `""` | Reject in login/lookup flows requiring an identifier; never turn into a broad query |
+| Whitespace-only | `"   "` | Explicit `blank` policy; never silently coerce into another string |
+| Leading/trailing spaces | `" alice "` | Trimming vs. literal preservation must be defined per field and matching rule |
+| Wildcards | `"a*b"` or `"*"` | Does not become a substring/presence filter when equality is intended |
+| Parentheses | `"a(b)"` | Does not alter filter structure |
+| Backslash | `"a\b"` | Properly escaped in both filters and DNs |
+| Comma, plus, equals | `"Doe, Jane+Ops=A"` | DN builder does not create unintended RDNs |
+| Leading `#` | `"#alpha"` | DN serialization obeys rules |
+| Accented Unicode | `"Nguyễn Thị Hà"` | UTF-8 and matching rules behave as expected |
+| Supplementary Unicode | `"a😀b"` | UTF-16 surrogate pairs are never split or corrupted |
+| Combining Unicode | `"é"` vs. `"e" + combining acute accent` | Outcomes may depend on normalization and matching rules |
+| NUL | Embedded U+0000 | Not truncated or turned into syntax; explicit accept/reject policy |
+| Control characters | Tab, LF, CR, non-printable chars | Validation rules and safe logging without breaking log formats |
+| Very long strings | 1, 128, 129, 10,000 characters | Bounded before querying; errors do not overload the server |
+| Duplicate identifiers | Two entries sharing a login attribute value | Never blindly pick the first entry when a unique identity is required |
+| Letter case | `"ALICE"` vs. `"alice"` | Follows LDAP matching rules; do not assume case-sensitive comparison |
+| Emoji / non-BMP chars | `"𐐷"`, `"😀"` | Unicode encoding and code-point/byte length limits are handled accurately |
+| Malicious structured input | `"*)(|(uid=*))"` | Does not broaden filter conditions or dump user lists |
 
-**Một giá trị bị ứng dụng từ chối không phải là lỗi của LDAP.** Nếu chính sách chặn `*` trong username, hãy kiểm thử đúng ngoại lệ validation và xác nhận không gửi truy vấn. Nếu sản phẩm cho phép `*` là một phần `uid`, hãy kiểm thử tìm kiếm *literal* trên server.
+**A value rejected by the application is not an LDAP bug.** If policy forbids `*` in usernames, test the validation exception and verify no query is sent. If the product allows `*` as part of `uid`, test *literal* matching against the server.
 
-## 6. Unicode, normalization và chiều dài dữ liệu
+## 6. Unicode, Normalization, and Data Length
 
-Với tiếng Việt, việc kiểm thử Unicode không thể bỏ qua. Một ký tự trông giống nhau có thể được biểu diễn bằng code point dựng sẵn hoặc một chữ cái cộng dấu tổ hợp. Ví dụ chữ `é` có thể là một ký tự U+00E9 hoặc `e` cộng U+0301.
+For Vietnamese and multilingual text, Unicode testing is essential. A visually identical character can be represented as a precomposed code point or a base letter plus a combining mark. For instance, `é` can be a single U+00E9 code point or `e` followed by U+0301.
 
-Không nên tự động giả định LDAP server sẽ so khớp hai biểu diễn như nhau. LDAP schema và **matching rules** của từng thuộc tính quyết định tính tương đương khi so sánh; một số server hoặc backend có các quy tắc chuẩn hóa khác nhau.
+Do not assume the LDAP server treats both representations as equal. The LDAP schema and each attribute's **matching rules** govern equivalence during comparison; different servers or backends can apply different normalization rules.
 
-Nếu ứng dụng cần chuẩn hóa đầu vào, phải xác định chính sách theo trường:
+If the application normalizes inputs, define the policy per field:
 
 ```java
 import java.text.Normalizer;
@@ -239,41 +239,41 @@ String normalizedDisplayName =
         Normalizer.normalize(displayName, Normalizer.Form.NFC);
 ```
 
-Đây là ví dụ **nếu nghiệp vụ quyết định áp dụng NFC** cho tên hiển thị. Không tự ý dùng normalization tương tự với **mật khẩu LDAP**, token, DN serialization hoặc các giá trị mà chuẩn hóa có thể làm đổi ý nghĩa. Không tự chuyển mọi username sang chữ thường hay `trim()` vô điều kiện nếu directory không cam kết cách so khớp tương ứng.
+This is an example **when business rules choose NFC** for display names. Do not arbitrarily apply similar normalization to **LDAP passwords**, tokens, DN serialization, or values where normalization could alter meaning. Never unconditionally lowercase or `trim()` every username unless the directory guarantees matching semantics.
 
-Một giới hạn `String.length()` trong Java đo **đơn vị UTF-16**, không phải số ký tự Unicode theo nghĩa code point hoặc số byte UTF-8. Nếu yêu cầu cho phép tối đa 128 code point:
+In Java, `String.length()` measures **UTF-16 code units**, not Unicode code points or UTF-8 bytes. If a requirement allows at most 128 code points:
 
 ```java
 int codePoints = input.codePointCount(0, input.length());
 if (codePoints > 128) {
-    throw new IllegalArgumentException("Dữ liệu quá dài");
+    throw new IllegalArgumentException("Data is too long");
 }
 ```
 
-Cũng cần xem xét giới hạn kích thước **byte UTF-8** hoặc giới hạn schema/server nếu có. Các chuỗi chứa surrogate không hợp lệ cần được xử lý theo chính sách mã hóa đầu vào; không để logic cắt chuỗi làm hỏng cặp surrogate.
+Also account for **UTF-8 byte** limits or schema/server limits where applicable. Strings containing invalid surrogates should follow input encoding policies; never let truncation logic split a surrogate pair.
 
-### Mật khẩu và Unicode
+### Passwords and Unicode
 
-Mật khẩu là trường hợp đặc biệt. Chức năng xác thực phải kiểm tra chính xác credential mà user cung cấp theo cơ chế của LDAP server. **Không trim, lowercase hoặc chuẩn hóa mật khẩu tùy ý** trước bind. Kiểm thử mật khẩu Unicode, mật khẩu có dấu cách và mật khẩu chứa ký tự đặc biệt phải thực hiện qua kết nối TLS an toàn, theo chính sách của directory.
+Passwords are a special case. Authentication must verify the exact credential supplied by the user according to the LDAP server's mechanism. **Never trim, lowercase, or arbitrarily normalize passwords** before binding. Testing Unicode passwords, passwords with spaces, and passwords with special characters must run over a secure TLS connection in line with directory policies.
 
-Mật khẩu rỗng cần được chặn trước khi thử LDAP simple bind: tùy server, bind với tên nhưng mật khẩu độ dài 0 có thể mang ngữ nghĩa unauthenticated/anonymous, không chứng minh người dùng đã xác thực thành công.
+Empty passwords must be blocked before attempting an LDAP simple bind: depending on the server, binding with a name and a zero-length password can have unauthenticated/anonymous semantics and does not prove the user authenticated.
 
-## 7. Schema, thuộc tính thiếu và nhiều giá trị
+## 7. Schema, Missing Attributes, and Multi-Valued Data
 
-Một LDAP entry không phải lúc nào cũng có đủ mọi attribute. Một số trường là optional, có thể có nhiều giá trị hoặc có kiểu dữ liệu không phải chuỗi.
+An LDAP entry does not always carry every attribute. Some fields are optional, may hold multiple values, or have non-string types.
 
-| Tình huống | Ví dụ | Kiểm thử |
+| Scenario | Example | Test Focus |
 |---|---|---|
-| Thuộc tính không tồn tại | Entry không có `mail` | Mapper không gọi `attrs.get("mail").get()` một cách mù quáng |
-| Thuộc tính có nhiều giá trị | `memberOf` hoặc `telephoneNumber` tùy schema | Xử lý từng giá trị, không chỉ phần tử đầu tiên nếu nghiệp vụ cần tất cả |
-| Thuộc tính binary | `jpegPhoto`, `objectGUID` tùy server | Không cast `byte[]` thành `String` |
-| Thuộc tính bắt buộc | `objectClass`, `sn` trong một số objectClass | Server có thể từ chối add/modify thiếu yêu cầu schema |
-| Giá trị trùng | Thêm giá trị đã có vào attribute đa trị | Xác minh cách server báo lỗi và ứng dụng xử lý |
-| Thuộc tính không được phép | Modify thuộc tính không thuộc objectClass hoặc không có ACL | Phân biệt schema violation và lỗi quyền |
-| Attribute name sai | `unknownAttribute` | Xác minh lỗi schema, không coi là kết nối hỏng |
-| Kết quả quá nhiều | Search không giới hạn | Áp dụng size limit/paging và xử lý partial results |
+| Missing attribute | Entry lacks `mail` | Mapper never blindly calls `attrs.get("mail").get()` |
+| Multi-valued attribute | `memberOf` or `telephoneNumber` per schema | Process every value, not only the first element when business logic needs all |
+| Binary attribute | `jpegPhoto`, `objectGUID` depending on server | Never cast `byte[]` to `String` |
+| Required attribute | `objectClass`, `sn` in certain object classes | Server rejects add/modify missing schema requirements |
+| Duplicate value | Adding an existing value to a multi-valued attribute | Verify server error behavior and application handling |
+| Disallowed attribute | Modifying an attribute outside objectClass or ACLs | Distinguish schema violations from permission errors |
+| Unknown attribute name | `unknownAttribute` | Verify schema error; do not treat as broken connection |
+| Too many results | Unbounded search | Enforce size limits/paging and handle partial results |
 
-Đoạn mapper đọc an toàn thuộc tính tùy chọn:
+A defensive mapper for an optional attribute:
 
 ```java
 import javax.naming.NamingException;
@@ -286,42 +286,42 @@ public final class DisplayNameMapper implements AttributesMapper<String> {
     public String mapFromAttributes(Attributes attrs) throws NamingException {
         Attribute cn = attrs.get("cn");
         if (cn == null || cn.size() == 0) {
-            return null; // Quyết định theo hợp đồng API của ứng dụng.
+            return null; // Decide per the application's API contract.
         }
         Object value = cn.get();
         if (!(value instanceof String)) {
-            throw new IllegalArgumentException("cn phải là chuỗi");
+            throw new IllegalArgumentException("cn must be a string");
         }
         return (String) value;
     }
 }
 ```
 
-Đây là ví dụ phòng vệ khi mapper gặp dữ liệu không như dự kiến. Với `cn` bắt buộc theo schema ứng dụng, bạn có thể chọn ném một exception dữ liệu có thông điệp phù hợp thay vì trả `null`. Không dùng `toString()` một cách mù quáng với thuộc tính binary vì có thể tạo chuỗi vô nghĩa và che mất lỗi mapping.
+This illustrates defensive handling when a mapper encounters unexpected data. If `cn` is required by application schema, you may throw a descriptive data exception instead of returning `null`. Never blindly call `toString()` on binary attributes, as it produces meaningless strings and masks mapping errors.
 
-## 8. Tạo integration test với LDAP server thử nghiệm
+## 8. Building Integration Tests Against a Test LDAP Server
 
-**Unit test** có thể kiểm tra input validation và builder. Nhưng các khác biệt về matching rule, schema, ACL, attribute binary và xử lý Unicode phải được kiểm tra trên **LDAP server thực tế hoặc server thử nghiệm có hành vi phù hợp**. Có thể sử dụng OpenLDAP, 389 Directory Server, AD lab hoặc embedded LDAP phục vụ kiểm thử; không giả định tất cả hỗ trợ cùng schema.
+**Unit tests** verify input validation and builders. However, differences in matching rules, schemas, ACLs, binary attributes, and Unicode handling must be tested against a **real LDAP server or a test server with matching behavior**. You can use OpenLDAP, 389 Directory Server, an AD lab, or embedded LDAP for testing; do not assume all of them support identical schemas.
 
-Chuẩn bị fixture trong nhánh riêng, ví dụ `ou=people,dc=example,dc=org`, với các tài khoản thử nghiệm:
+Prepare fixtures in a dedicated branch such as `ou=people,dc=example,dc=org` with test accounts:
 
-| Fixture | Giá trị `uid` hoặc `cn` | Mục đích |
+| Fixture | `uid` or `cn` Value | Purpose |
 |---|---|---|
-| User thông thường | `uid=alice` | Đường đi bình thường |
-| Literal wildcard | `uid=a*b` nếu schema/server cho phép | Kiểm tra filter literal |
-| Dấu ngoặc | `uid=a(b)` nếu schema/server cho phép | Kiểm tra filter escaping |
-| Backslash | `uid=a\b` nếu schema/server cho phép | Kiểm tra escape đúng |
-| Unicode | `cn=Nguyễn Thị Hà` | Đọc/ghi/so khớp ký tự có dấu |
-| Dấu phẩy trong RDN | `cn=Doe\, Jane` | DN builder và lookup |
-| Attribute thiếu | Không có `mail` | Mapper xử lý optional attribute |
-| Attribute đa trị | Hai `telephoneNumber` | Đọc đủ các giá trị |
-| Entry có quyền hạn chế | User bind không đọc được một attribute | Phân biệt lỗi ACL với dữ liệu vắng mặt |
+| Standard user | `uid=alice` | Happy path |
+| Literal wildcard | `uid=a*b` if schema/server permits | Test literal filter matching |
+| Parentheses | `uid=a(b)` if schema/server permits | Test filter escaping |
+| Backslash | `uid=a\b` if schema/server permits | Test proper escaping |
+| Unicode | `cn=Nguyễn Thị Hà` | Read/write/match accented characters |
+| Comma in RDN | `cn=Doe\, Jane` | DN builder and lookup |
+| Missing attribute | No `mail` | Mapper handles optional attribute |
+| Multi-valued attribute | Two `telephoneNumber` values | Read all values |
+| Restricted entry | Bind user lacks read access to one attribute | Distinguish ACL hiding from absent data |
 
-Nếu schema của server không cho phép lưu `uid` có dấu `*` hoặc dấu ngoặc, đừng nới lỏng schema của production để phục vụ test. Hãy kiểm tra **chuỗi filter được encode** bằng unit test, và dùng một attribute thử nghiệm/fixture hợp lệ khác khi cần kiểm tra so khớp literal end-to-end.
+If the server schema disallows storing `*` or parentheses in `uid`, do not relax production schemas for tests. Test the **encoded filter string** in unit tests, and use another valid test attribute/fixture when testing end-to-end literal matching.
 
-### Ví dụ JUnit 5 kiểm tra input nguy hiểm không mở rộng truy vấn
+### JUnit 5 Example Verifying Dangerous Input Does Not Broaden Queries
 
-Giả sử `DirectoryLookupService` ở trên được kết nối với **LDAP server test**, chứa `alice` và các entry cần thiết, và không có entry nào có literal uid như chuỗi tấn công:
+Suppose `DirectoryLookupService` above is wired to a **test LDAP server** containing `alice` and required entries, and no entry has a literal `uid` equal to the attack strings:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -331,7 +331,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DirectoryLookupIntegrationTest {
-    // Được khởi tạo bằng LdapTemplate trỏ đến LDAP server thử nghiệm.
+    // Initialized with an LdapTemplate pointing to the test LDAP server.
     private DirectoryLookupService directoryLookupService;
 
     @ParameterizedTest
@@ -343,7 +343,7 @@ class DirectoryLookupIntegrationTest {
             "*)(|(uid=*))"
     })
     void specialCharactersMustNotBroadenLookup(String uid) {
-        // Fixture bảo đảm không có entry sở hữu chính xác các uid này.
+        // Fixture guarantees no entry owns these exact uid values.
         List<String> names = directoryLookupService.findCommonNames(uid);
         assertTrue(names.isEmpty());
     }
@@ -356,11 +356,11 @@ class DirectoryLookupIntegrationTest {
 }
 ```
 
-Đây là **bộ khung integration test**, cần inject service và tạo fixture trước khi chạy. Assertion `isEmpty()` chỉ đúng khi dataset **không có UID literal tương ứng**; nếu có, hãy assert đúng entry mong đợi thay vì yêu cầu rỗng. Dùng `@ParameterizedTest` giúp thêm dữ liệu biên mà không lặp logic test. Đừng chỉ dựa vào “không ném exception”: một filter bị injection có thể vẫn chạy thành công nhưng trả **quá nhiều người dùng**.
+This is an **integration test skeleton**; inject the service and populate fixtures before running. Asserting `isEmpty()` is only valid when the dataset **contains no matching literal UIDs**; if one exists, assert the exact expected entry rather than expecting empty results. Using `@ParameterizedTest` expands boundary inputs without duplicating test logic. Do not check only "no exception thrown": an injected filter can run without error while returning **far too many users**.
 
-### Kiểm thử DN bằng round-trip
+### Round-Trip DN Testing
 
-Thay vì chỉ so chuỗi DN đã escape, có thể kiểm tra giá trị RDN sau khi build:
+Instead of only comparing escaped DN strings, check the RDN value after building and re-parsing:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -380,86 +380,86 @@ class LdapDnTest {
         assertEquals(dn, parsed);
         assertEquals(2, parsed.size());
         assertEquals(uid, parsed.getRdn(parsed.size() - 1).getValue());
-        // Cả cấu trúc lẫn RDN value đều được giữ nguyên sau round-trip.
+        // Both structure and RDN value are preserved after round-trip.
     }
 }
 ```
 
-Test này xác nhận DN tạo được có thể parse lại nhất quán, nhưng chưa tự nó chứng minh server chứa entry tương ứng. Để kiểm tra end-to-end, tạo entry lab có RDN hợp lệ rồi `lookup`/`modify` bằng chính DN được builder tạo.
+This test confirms the generated DN parses back consistently, though it does not prove the server holds the entry. For end-to-end verification, create a lab entry with a valid RDN and `lookup`/`modify` it using the builder-produced DN.
 
-## 9. Kiểm thử giới hạn, lỗi và an toàn truy cập
+## 9. Testing Limits, Errors, and Access Safety
 
-Kiểm thử dữ liệu biên còn liên quan đến hiệu năng và bảo mật. Một đầu vào được escape đúng vẫn có thể gây truy vấn rất nặng nếu quá dài, base DN quá rộng hoặc thời gian/khối lượng kết quả không bị giới hạn.
+Boundary testing also covers performance and security. A properly escaped input can still trigger heavy queries if overly long, if the search base is too broad, or if time and result counts are unbounded.
 
-| Nhóm kiểm thử | Trường hợp | Kỳ vọng |
+| Test Category | Scenario | Expectation |
 |---|---|---|
-| Giới hạn input | Username 10.000 ký tự, chuỗi NUL, input chứa ký tự điều khiển | Có chính sách chấp nhận/từ chối rõ; không tạo lệnh không kiểm soát |
-| Query scope | Client cố truyền base DN bên ngoài nhánh được phép | Không mở rộng phạm vi ngoài chính sách |
-| Search size | Filter có nhiều kết quả | Trả phân trang/giới hạn kết quả; không tải toàn directory |
-| Search timeout | Server phản hồi chậm | Nhận ngoại lệ hoặc xử lý deadline có kiểm soát |
-| DN không tồn tại | `lookup` vào DN hợp lệ nhưng thiếu entry | Phân loại khác lỗi cú pháp DN |
-| Filter sai cú pháp | Chuỗi filter do code tạo không hợp lệ | Báo lỗi lập trình, không tự retry vô hạn |
-| Không đủ quyền | User/service account đọc hoặc sửa attribute ngoài ACL | Từ chối đúng; không thử bằng tài khoản mạnh hơn |
-| TLS | Chứng chỉ sai, trust store không hợp lệ | Kết nối thất bại an toàn; không chuyển xuống cleartext |
-| Kết nối gián đoạn | LDAP server restart, network reset | Tài nguyên được đóng; phân biệt với lỗi dữ liệu |
-| Pooling | Context stale sau khoảng idle | Validator/exception xử lý phù hợp; không dùng lại context sai danh tính |
-| User authentication | Mật khẩu rỗng, sai, có Unicode, account bị khóa | Không bỏ qua bind; kết quả khớp chính sách của server |
+| Input limits | 10,000-char username, NUL strings, control chars | Explicit accept/reject policy; no uncontrolled commands |
+| Query scope | Client tries passing a base DN outside allowed branch | Scope does not expand beyond policy |
+| Search size | Filter matches many entries | Paginated/bounded results; never loads whole directory |
+| Search timeout | Server responds slowly | Controlled deadline exception or timeout handling |
+| Non-existent DN | `lookup` on valid DN with missing entry | Classified distinctly from DN syntax errors |
+| Invalid filter syntax | Code builds malformed filter string | Flagged as programming bug; no infinite retry |
+| Insufficient privileges | User/service account reads or modifies attribute outside ACLs | Cleanly rejected; never escalated to a stronger account |
+| TLS | Bad certificate, invalid truststore | Connection fails securely; never falls back to cleartext |
+| Disrupted connection | LDAP server restart, network reset | Resources closed; distinguished from data errors |
+| Pooling | Stale context after idle period | Validator/exception handles cleanly; never reuses wrong identity context |
+| User authentication | Empty/wrong password, Unicode, locked account | Never skips bind; matches server policy |
 
-### Lỗi dữ liệu khác lỗi hạ tầng
+### Data Errors Differ from Infrastructure Errors
 
-Một DN không tồn tại, một filter sai hoặc thiếu quyền không tự chứng minh LDAP context đã mất kết nối. Ngược lại, `CommunicationException` hoặc lỗi TLS có thể làm phiên không dùng tiếp được. Với pool, cần phân loại lỗi để loại context hỏng theo chính sách mà không tạo lại kết nối vô ích cho mọi lỗi nghiệp vụ.
+A non-existent DN, bad filter, or missing permission does not mean the LDAP context lost connectivity. Conversely, `CommunicationException` or TLS errors can render a session unusable. With pooling, classify errors so broken contexts are evicted per policy without needlessly recreating connections on business errors.
 
-Đối với thao tác ghi `add`, `modifyAttributes` và `delete`, kiểm thử bằng entry lab. Nếu client bị timeout sau khi gửi lệnh, server có thể đã thực hiện thay đổi dù chưa trả phản hồi. **Không retry ghi mù quáng**; xác minh trạng thái từ một context còn hợp lệ và cân nhắc tính lặp an toàn của thao tác.
+For write operations (`add`, `modifyAttributes`, `delete`), test with lab entries. If a client times out after sending a command, the server may have already applied the change before responding. **Never blindly retry writes**; check state from a healthy context and evaluate operation idempotency.
 
-Với JNDI trực tiếp, luôn đóng `NamingEnumeration` và `DirContext` trong `finally`; với `LdapTemplate`, sử dụng các API quản lý vòng đời context phù hợp. Một test cố tình gây exception nên xác nhận không làm tăng mãi số context đang active trong pool.
+With raw JNDI, always close `NamingEnumeration` and `DirContext` in `finally`; with `LdapTemplate`, use lifecycle-managed APIs. A test deliberately triggering exceptions should confirm active pool context counts do not grow indefinitely.
 
-### Kiểm thử auth và tránh lộ dữ liệu
+### Testing Auth and Preventing Data Leaks
 
-Trong luồng đăng nhập, không được pool một context đã bind user A rồi dùng nó làm bằng chứng xác thực cho user B. Kiểm thử đăng nhập xen kẽ hai user với mật khẩu đúng/sai, khóa tài khoản, đổi mật khẩu và cả trường hợp LDAP server không sẵn sàng. Không trả công khai thông tin quá chi tiết giúp dò sự tồn tại của tài khoản.
+In login flows, never pool a context bound as user A and reuse it as authentication proof for user B. Test interleaved logins for two users with valid/invalid passwords, locked accounts, password changes, and LDAP server unavailability. Never publicly return overly detailed errors that allow account enumeration.
 
-Không log mật khẩu, toàn bộ DN nhạy cảm, giá trị `userPassword`, token hoặc full directory entry. Với username chứa LF/CR, kiểm tra log escaping để không bị tạo bản ghi giả. Metric chỉ nên dùng các nhãn có tập giá trị hữu hạn như loại thao tác và nhóm lỗi; tránh dùng toàn bộ input làm label.
+Never log passwords, sensitive full DNs, `userPassword` values, tokens, or complete directory entries. For usernames containing LF/CR, verify log escaping prevents log injection. Metrics should use bounded-cardinality labels such as operation type and error category; avoid putting raw inputs into metric labels.
 
-## 10. Kế hoạch kiểm thử hoàn chỉnh và tiêu chí chấp nhận
+## 10. Complete Test Plan and Acceptance Criteria
 
-Một quy trình kiểm thử lặp lại được có thể gồm:
+A repeatable test process might include:
 
-1. **Chốt hợp đồng dữ liệu:** thuộc tính đăng nhập, schema, trường optional/multivalued, kích thước tối đa, quy tắc Unicode và phạm vi DN được phép.
-2. **Tạo unit test cho parser/builder:** input filter `*`, `(`, `)`, `\`, NUL; DN có `,`, `+`, `#` đầu và dấu cách đầu/cuối.
-3. **Tạo fixture integration:** entry ASCII, tiếng Việt, Unicode tổ hợp, attribute thiếu/đa trị, DN escaped và tài khoản thử nghiệm với quyền khác nhau.
-4. **Chạy tìm kiếm/lookup:** kiểm tra kết quả đúng theo literal, không trả dư entry, không chọn tùy tiện DN trùng và không phụ thuộc thứ tự trả kết quả.
-5. **Chạy thao tác ghi trên dữ liệu lab:** validate schema, escaping DN, quyền ACL và dọn trạng thái sau lỗi.
-6. **Thử các giới hạn vận hành:** chuỗi dài, nhiều kết quả, timeout, LDAP server restart, TLS lỗi và context stale trong pool.
-7. **Kiểm tra bảo mật đăng nhập:** mật khẩu rỗng/sai, user A/B xen kẽ, Unicode, trạng thái tài khoản; không có bypass do pooling.
-8. **Ghi kết quả rõ ràng:** input đã che dữ liệu nhạy cảm, kỳ vọng, kết quả thực tế, loại lỗi, server/version, cấu hình TLS và cách tạo fixture.
+1. **Lock down the data contract:** login attribute, schema, optional/multi-valued fields, max sizes, Unicode rules, and allowed DN scope.
+2. **Add parser/builder unit tests:** filter inputs `*`, `(`, `)`, `\`, NUL; DNs with `,`, `+`, leading `#`, and leading/trailing spaces.
+3. **Create integration fixtures:** ASCII entries, Vietnamese text, combining Unicode, missing/multi-valued attributes, escaped DNs, and test accounts with varied permissions.
+4. **Run searches/lookups:** verify literal matches, no extra entries returned, no arbitrary selection on duplicate DNs, and no reliance on result order.
+5. **Run write operations on lab data:** validate schema, DN escaping, ACL permissions, and post-error cleanup.
+6. **Exercise operational limits:** long strings, large result sets, timeouts, LDAP server restarts, TLS failures, and stale pooled contexts.
+7. **Verify login security:** empty/wrong passwords, interleaved users A/B, Unicode, account status; zero pooling bypasses.
+8. **Record clear evidence:** masked sensitive inputs, expected vs. actual results, error types, server/version, TLS config, and fixture setup.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Điều kiện | Dấu hiệu đạt |
+| Criterion | Passing Signal |
 |---|---|
-| Filter escaping | Các ký tự đặc biệt được tìm như literal khi yêu cầu equality; input không sửa được cấu trúc filter |
-| DN escaping | Dấu phẩy/cộng và khoảng trắng không làm sai ranh giới RDN |
-| Unicode | Dữ liệu tiếng Việt và Unicode được xử lý theo matching rule/schema đã xác định |
-| Validation | Giá trị thiếu, rỗng, quá dài hoặc ngoài chính sách được xử lý có chủ đích |
-| Mapping | Entry thiếu trường, multivalued và binary không gây cast/NullPointerException ngoài dự kiến |
-| Schema/ACL | Thao tác ngoài quyền hoặc sai schema thất bại đúng loại |
-| Xác thực | Mật khẩu rỗng không được chấp nhận như user bind thành công; không trộn phiên giữa user |
-| Độ tin cậy | Lỗi timeout/TLS/LDAP không làm rò rỉ context; truy vấn ghi không retry thiếu kiểm soát |
-| Quan sát | Log, tracing và metric không chứa secret hoặc dữ liệu nhạy cảm |
+| Filter escaping | Special characters match literally on equality queries; input cannot alter filter structure |
+| DN escaping | Commas/plus signs and spaces do not corrupt RDN boundaries |
+| Unicode | Vietnamese and Unicode data behave per defined matching rules and schema |
+| Validation | Missing, empty, oversized, or out-of-policy values are handled deliberately |
+| Mapping | Missing fields, multi-valued attributes, and binary data never cause unexpected cast or `NullPointerException` |
+| Schema/ACL | Out-of-permission or schema-invalid operations fail with the expected error type |
+| Authentication | Empty passwords are never accepted as successful user binds; user sessions never mix |
+| Reliability | Timeout/TLS/LDAP failures do not leak contexts; writes are not retried blindly |
+| Observability | Logs, traces, and metrics contain no secrets or sensitive data |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao ký tự `*` phải được xử lý khác nhau khi nó là wildcard hợp lệ và khi nó là dữ liệu `uid` literal?
-2. Tại sao `\2a` của LDAP filter không thay thế được `\,` trong DN?
-3. Nếu hai chuỗi Unicode trông giống nhau nhưng khác mã code point, kết quả tìm kiếm phụ thuộc vào đâu?
-4. Khi entry không có `mail`, mapper nên phản ứng thế nào?
-5. Vì sao việc parse lại DN thành công chưa chứng minh entry đó tồn tại trong LDAP server?
-6. Tại sao test “không ném exception” là chưa đủ để phát hiện LDAP injection?
-7. Một lỗi `NameNotFoundException` khác `CommunicationException` ở ý nghĩa nào với pool?
-8. Vì sao phải kiểm thử mật khẩu rỗng trước khi LDAP bind và không tự động chuẩn hóa mật khẩu?
+1. Why must `*` be handled differently when it is an intended wildcard versus literal `uid` data?
+2. Why cannot LDAP filter `\2a` replace `\,` in a DN?
+3. When two Unicode strings look identical but differ in code points, what determines search matching?
+4. When an entry lacks `mail`, how should the mapper respond?
+5. Why does successfully re-parsing a DN not prove the entry exists on the LDAP server?
+6. Why is testing "no exception thrown" insufficient to catch LDAP injection?
+7. How does `NameNotFoundException` differ from `CommunicationException` for a connection pool?
+8. Why must empty passwords be checked before LDAP bind, and why should passwords not be auto-normalized?
 
-**Kết luận:** kiểm thử dữ liệu biên trong Spring LDAP phải bao gồm **filter, DN, Unicode, schema, kết quả mapping, xác thực và xử lý lỗi**. Dùng `LdapQueryBuilder` cho giá trị filter, `LdapNameBuilder` cho DN, kết hợp unit test với integration test và fixture LDAP rõ ràng. Một hệ thống chỉ thực sự đúng khi dữ liệu đặc biệt được xử lý như dữ liệu, truy vấn không vượt phạm vi dự kiến, lỗi được phân loại rõ và tài nguyên kết nối được giải phóng an toàn.
+**Conclusion:** boundary data testing in Spring LDAP must cover **filters, DNs, Unicode, schema, result mapping, authentication, and error handling**. Use `LdapQueryBuilder` for filter values, `LdapNameBuilder` for DNs, and combine unit tests with integration tests and explicit LDAP fixtures. A system is truly correct only when special data is treated as data, queries stay within intended bounds, errors are clearly classified, and connection resources are safely released.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)
 - [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html)

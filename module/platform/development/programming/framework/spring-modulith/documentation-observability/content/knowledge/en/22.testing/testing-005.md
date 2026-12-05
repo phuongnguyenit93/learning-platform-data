@@ -1,57 +1,57 @@
-# Kiểm thử custom event metric
+# Testing Custom Event Metrics
 
-## 1. Mục tiêu: xác nhận event metric phản ánh đúng dữ liệu nghiệp vụ
+## 1. Goal: Verifying That Event Metrics Reflect Business Data Accurately
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, module `order` có thể publish event `OrderPlaced`. Spring Modulith tự ghi nhận số event được publish bằng Micrometer counter. Khi cần phân tích sâu hơn, ứng dụng có thể bổ sung tag như `sales.channel` để dashboard phân biệt event đến từ kênh `WEB`, `MOBILE` hoặc `PARTNER`.
+In a Spring Boot application using **Spring Modulith**, the `order` module might publish an `OrderPlaced` event. Spring Modulith automatically records the number of published events with Micrometer counters. When deeper analysis is needed, the application can add tags such as `sales.channel` so dashboards can distinguish events originating from `WEB`, `MOBILE`, or `PARTNER`.
 
-Một custom event metric chỉ có giá trị khi kiểm thử chứng minh được ba điều:
+A custom event metric is only valuable when tests prove three things:
 
-1. **Customizer được nạp vào ApplicationContext** và được áp dụng cho đúng event type.
-2. **Counter tăng khi event được publish**, đồng thời mang tag tùy chỉnh có giá trị mong đợi.
-3. **Tag không làm bùng nổ cardinality** hoặc đưa dữ liệu nhạy cảm vào hệ thống metrics.
+1. **The customizer is loaded into the ApplicationContext** and applied to the intended event type.
+2. **The counter increments when the event is published**, while carrying the custom tag with the expected value.
+3. **The tag does not cause cardinality explosion** or leak sensitive data into the metrics system.
 
-Bài thuộc chương **Kiểm thử** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module học này dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Chủ đề trực tiếp là **kiểm thử custom event metric**: cấu hình `ModulithEventMetricsCustomizer`, phát event trong test, đọc counter từ `MeterRegistry`, xác nhận tag và giá trị, kiểm tra các trường hợp sai cấu hình và tích hợp vào CI.
+This lesson belongs to the **Testing** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This learning module uses Spring Modulith to document application module boundaries and observe interactions across parts of Spring Boot through the module graph, Actuator, event metrics, tracing, and context propagation. The direct topic here is **testing custom event metrics**: configuring `ModulithEventMetricsCustomizer`, publishing events in tests, reading counters from `MeterRegistry`, verifying tags and values, testing misconfiguration cases, and integrating into CI.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt metric publication mặc định với tag do ứng dụng bổ sung.
-- Cấu hình `ModulithEventMetricsCustomizer` cho một event type.
-- Dùng `@SpringBootTest` và `MeterRegistry` để kiểm tra counter thực tế.
-- Kiểm tra event khác nhau tạo series đúng theo tag hữu hạn.
-- Tránh gọi nhầm event publish counter là listener handling counter.
-- Giữ test độc lập với Prometheus, OTLP hoặc monitoring backend bên ngoài.
+- Distinguish default publication metrics from application-added tags.
+- Configure `ModulithEventMetricsCustomizer` for an event type.
+- Use `@SpringBootTest` and `MeterRegistry` to check real counters.
+- Verify that different events create separate series according to bounded tags.
+- Avoid mistakenly treating an event publish counter as a listener handling counter.
+- Keep tests independent of Prometheus, OTLP, or external monitoring backends.
 
-## 2. Spring Modulith tạo những event metric nào?
+## 2. Which Event Metrics Does Spring Modulith Create?
 
-Khi bật Spring Modulith observability, framework đăng ký hai dạng counter cho domain events:
+When Spring Modulith observability is enabled, the framework registers two types of counters for domain events:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `module.events.published` | Counter tổng hợp số event được publish trong ứng dụng. |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng cho event type, có thể được bổ sung tag theo dữ liệu của event. |
+| `module.events.published` | Aggregate counter of published events across the application. |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Dedicated counter for an event type, which can be enriched with tags from event data. |
 
-Counter tổng hợp có các low-cardinality tags mặc định:
+The aggregate counter includes default low-cardinality tags:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `module.event.type` | Loại event được publish. |
-| `module.identifier` | Identifier của module nguồn. |
-| `module.name` | Tên hiển thị của module nguồn. |
+| `module.event.type` | Type of the published event. |
+| `module.identifier` | Identifier of the source module. |
+| `module.name` | Display name of the source module. |
 
-Counter riêng theo event type có `module.identifier` và `module.name`. `ModulithEventMetricsCustomizer` cho phép thêm tag vào counter riêng đó. Ví dụ, event `OrderPlaced` có thể bổ sung tag `sales.channel=WEB`.
+The per-event-type counter has `module.identifier` and `module.name`. `ModulithEventMetricsCustomizer` allows adding tags to that dedicated counter. For example, the `OrderPlaced` event can add the `sales.channel=WEB` tag.
 
-**Phân biệt:** counter này ghi nhận event đã được publish. Nó không xác nhận listener đã chạy xong, transaction listener đã commit hoặc tác vụ nghiệp vụ đã hoàn thành. Muốn kiểm thử xử lý listener, cần kiểm thử kết quả listener hoặc Event Publication Registry riêng.
+**Distinction:** this counter records that an event was published. It does not confirm that listeners finished running, transactional listeners committed, or business tasks completed. To test listener handling, test listener outcomes or the Event Publication Registry separately.
 
-## 3. Chuẩn bị dependency cho observability và test
+## 3. Preparing Dependencies for Observability and Testing
 
-Ví dụ dưới đây dùng **Spring Modulith 2.2.x** và **Spring Boot 4.2.x**. Quản lý phiên bản bằng Spring Boot plugin/dependency management và Spring Modulith BOM tương thích; không ghim các module Modulith vào những version khác nhau.
+The examples below use **Spring Modulith 2.2.x** and **Spring Boot 4.2.x**. Manage versions via the Spring Boot plugin/dependency management and a compatible Spring Modulith BOM; do not pin Modulith modules to mismatched versions.
 
 ~~~groovy
 dependencies {
     // Actuator + Spring Modulith observability support.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Compile-time API để khai báo ModulithEventMetricsCustomizer.
+    // Compile-time API to declare ModulithEventMetricsCustomizer.
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -60,15 +60,15 @@ dependencies {
 }
 ~~~
 
-`spring-modulith-starter-insight` đưa Actuator và observability core vào runtime. Vì class cấu hình của ứng dụng tham chiếu `ModulithEventMetricsCustomizer`, cần `spring-modulith-observability-api` ở compile scope. `spring-boot-micrometer-metrics-test` cung cấp test auto-configuration cho `MeterRegistry` trong Spring Boot 4.x.
+`spring-modulith-starter-insight` brings Actuator and observability core into runtime. Because the application's configuration class references `ModulithEventMetricsCustomizer`, `spring-modulith-observability-api` is needed at compile scope. `spring-boot-micrometer-metrics-test` provides test auto-configuration for `MeterRegistry` in Spring Boot 4.x.
 
-Dependency `spring-boot-resttestclient` chỉ cần nếu bạn thực hiện phần kiểm thử HTTP Actuator ở mục 10; test counter qua `MeterRegistry` không cần client này.
+The `spring-boot-resttestclient` dependency is only needed if you run the HTTP Actuator testing section in section 10; counter tests using `MeterRegistry` do not need this client.
 
-Nếu dự án không dùng Insight starter, có thể khai báo `spring-modulith-observability-core` ở runtime cùng `spring-modulith-observability-api` ở compile scope; vẫn cần cấu hình Actuator/Micrometer phù hợp với ứng dụng.
+If the project does not use the Insight starter, you can declare `spring-modulith-observability-core` at runtime alongside `spring-modulith-observability-api` at compile scope; you still need to configure Actuator/Micrometer appropriately for the application.
 
-## 4. Tạo event type có thuộc tính dùng làm metric tag
+## 4. Creating an Event Type with an Attribute Used as a Metric Tag
 
-Giả sử package arrangement của ứng dụng như sau:
+Suppose the application's package arrangement is as follows:
 
 ~~~text
 com.example.shop
@@ -80,7 +80,7 @@ com.example.shop
     └── EventMetricsConfiguration.java
 ~~~
 
-Application class nằm ở package gốc để Spring Modulith nhận diện module `order`:
+The application class sits in the root package so Spring Modulith recognizes the `order` module:
 
 ~~~java
 package com.example.shop;
@@ -92,7 +92,7 @@ public class ShopApplication {
 }
 ~~~
 
-Khai báo event và tập giá trị kênh bán hàng:
+Declare the event and the sales channel value set:
 
 ~~~java
 package com.example.shop.order;
@@ -113,11 +113,11 @@ public record OrderPlaced(
 }
 ~~~
 
-`orderId` là dữ liệu định danh từng đơn hàng, có số lượng giá trị gần như không giới hạn. `salesChannel` chỉ có ba giá trị đã định nghĩa, phù hợp hơn để làm metric tag.
+`orderId` is per-order identifying data with a nearly unbounded number of values. `salesChannel` has only three defined values, making it far more suitable as a metric tag.
 
-## 5. Đăng ký ModulithEventMetricsCustomizer
+## 5. Registering ModulithEventMetricsCustomizer
 
-`ModulithEventMetricsCustomizer` là một Spring bean. Trong callback `customize`, gọi `metrics.customize(EventType.class, BiConsumer)` để sửa `Counter.Builder` cho đúng event type:
+`ModulithEventMetricsCustomizer` is a Spring bean. Inside its `customize` callback, call `metrics.customize(EventType.class, BiConsumer)` to modify the `Counter.Builder` for the target event type:
 
 ~~~java
 package com.example.shop.observability;
@@ -145,33 +145,33 @@ class EventMetricsConfiguration {
 }
 ~~~
 
-Customizer chỉ thêm tag `sales.channel` cho counter của `OrderPlaced`. Các event type khác vẫn dùng counter riêng mặc định nếu Spring Modulith nhận diện chúng là domain events.
+The customizer only adds the `sales.channel` tag to the `OrderPlaced` counter. Other event types still use their default individual counters if Spring Modulith recognizes them as domain events.
 
-### 5.1. Chọn đúng overload
+### 5.1. Choosing the Right Overload
 
-`ModulithEventMetrics` cung cấp hai overload:
+`ModulithEventMetrics` provides two overloads:
 
-| Overload | Dùng khi |
+| Overload | When to use |
 | --- | --- |
-| `customize(Class<T>, BiConsumer<T, Counter.Builder>)` | Giữ builder mặc định, chỉ thêm tag hoặc mô tả. |
-| `customize(Class<T>, Function<T, Counter.Builder>)` | Muốn tự tạo `Counter.Builder`, ví dụ đổi metric name hoặc cấu hình builder theo event. |
+| `customize(Class<T>, BiConsumer<T, Counter.Builder>)` | Keep the default builder and only add tags or a description. |
+| `customize(Class<T>, Function<T, Counter.Builder>)` | Create your own `Counter.Builder`, e.g., changing the metric name or configuring the builder per event. |
 
-Với nhu cầu thêm tag, dùng `BiConsumer` để giữ tên counter và tags mặc định do Spring Modulith tạo. Chỉ dùng `Function` khi thực sự muốn thay đổi cách tạo builder; nếu tự tạo builder, hãy kiểm tra các tags mặc định cần giữ để dashboard không mất khả năng group theo module.
+When you just need to add tags, use `BiConsumer` to preserve the counter name and default tags created by Spring Modulith. Use `Function` only when you truly want to change how the builder is constructed; if building it yourself, check which default tags should be preserved so dashboards do not lose the ability to group by module.
 
-### 5.2. Customizer phải được component scan
+### 5.2. The Customizer Must Be Component-Scanned
 
-Đặt `EventMetricsConfiguration` bên trong package tree được `ShopApplication` scan, hoặc import cấu hình tường minh. Nếu class nằm ngoài vùng scan, ứng dụng vẫn có thể khởi động nhưng tag tùy chỉnh không xuất hiện trong registry.
+Place `EventMetricsConfiguration` inside the package tree scanned by `ShopApplication`, or import the configuration explicitly. If the class lies outside the scanned area, the application may still start, but custom tags will not appear in the registry.
 
-Không khai báo customizer trong test-only configuration nếu mục tiêu là xác minh cấu hình production. Test nên nạp bean cấu hình thật từ `src/main`.
+Do not declare the customizer in test-only configuration if your goal is verifying production configuration. Tests should load the real configuration bean from `src/main`.
 
-## 6. Viết integration test bằng Spring Boot và MeterRegistry
+## 6. Writing an Integration Test with Spring Boot and MeterRegistry
 
-Test cần chạy ApplicationContext có Modulith observability và MeterRegistry. Với Spring Boot 4.2:
+The test needs to run an ApplicationContext with Modulith observability and MeterRegistry. With Spring Boot 4.2:
 
-- `@SpringBootTest` nạp cấu hình ứng dụng thật.
-- `@AutoConfigureMetrics(export = false)` bật metrics cho test và không gửi số liệu đến hệ thống bên ngoài.
-- `ApplicationEventPublisher` phát event theo cơ chế Spring.
-- `MeterRegistry` cho phép đọc counter và tags trực tiếp trong bộ nhớ.
+- `@SpringBootTest` loads the real application configuration.
+- `@AutoConfigureMetrics(export = false)` enables metrics for tests without exporting data to external systems.
+- `ApplicationEventPublisher` publishes events using Spring's mechanism.
+- `MeterRegistry` lets you read counters and tags directly in memory.
 
 ~~~java
 package com.example.shop;
@@ -232,19 +232,19 @@ class OrderEventMetricIntegrationTests {
 }
 ~~~
 
-Theo tài liệu Spring Modulith, counter riêng được đặt tên theo module identifier và simple event type name. Helper trong test tìm meter bằng event type, tag `module.identifier` và tag tùy chỉnh trong Meter.Id để tránh phụ thuộc cứng vào quy tắc đặt tên của một phiên bản cụ thể. Nếu application module có identifier tùy chỉnh, hãy dùng identifier thực tế.
+According to Spring Modulith documentation, the dedicated counter is named from the module identifier and simple event type name. The helper in the test finds the meter using the event type, `module.identifier` tag, and custom tag in `Meter.Id` to avoid rigid coupling to one specific version's naming convention. If the application module has a custom identifier, use the actual identifier.
 
-### Vì sao lấy giá trị trước khi publish?
+### Why Read the Value Before Publishing?
 
-Spring Test có thể tái sử dụng ApplicationContext giữa các test method. Registry vì vậy có thể giữ counter từ lần test trước. Đọc `before`, publish event rồi so sánh `before + 1` giúp test không phụ thuộc counter đã được tạo trước đó hay chưa.
+Spring Test can reuse the ApplicationContext across test methods. Consequently, the registry may retain counters from a previous test. Reading `before`, publishing the event, and comparing `before + 1` keeps the test independent of whether the counter was previously created.
 
-### Vì sao không gọi Prometheus hoặc OTLP?
+### Why Not Call Prometheus or OTLP?
 
-Test này xác minh logic tạo counter và gắn tag. `MeterRegistry` là điểm kiểm tra gần nhất với instrumentation. Exporter, network, credentials và backend ingest thuộc một lớp kiểm thử khác; không cần khởi chạy chúng để xác nhận customizer.
+This test verifies counter creation and tagging logic. `MeterRegistry` is the closest checkpoint to instrumentation. Exporters, networking, credentials, and backend ingestion belong to a different test layer; you do not need to spin them up to verify a customizer.
 
-## 7. Kiểm tra nhiều tag value tạo đúng series
+## 7. Verifying Multiple Tag Values Create Separate Series
 
-Một custom tag có ích khi cùng một event type được phân nhóm theo các giá trị hữu hạn. Bổ sung test để xác nhận `WEB` và `MOBILE` tạo hai series riêng:
+A custom tag is useful when the same event type is grouped by bounded values. Add a test confirming that `WEB` and `MOBILE` create two separate series:
 
 ~~~java
 @Test
@@ -260,20 +260,20 @@ void createsSeparateSeriesForSalesChannels() {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-| Metric name | Tag `sales.channel` | Mức tăng |
+| Metric name | Tag `sales.channel` | Increment |
 | --- | --- | ---: |
 | `module.events.published.order.OrderPlaced` | `WEB` | +1 |
 | `module.events.published.order.OrderPlaced` | `MOBILE` | +1 |
 
-Counter cùng tên có thể có nhiều series khác nhau do bộ tags khác nhau. Điều đó là hành vi mong đợi của Micrometer.
+Counters with the same name can have multiple distinct series due to different tag sets. That is expected Micrometer behavior.
 
-## 8. Xác minh customizer chỉ tác động đến event type đã đăng ký
+## 8. Verifying the Customizer Affects Only the Registered Event Type
 
-`ModulithEventMetricsCustomizer` đăng ký customization theo class. Nếu chỉ đăng ký `OrderPlaced.class`, tag `sales.channel` không nên xuất hiện trên counter của event type khác.
+`ModulithEventMetricsCustomizer` registers customization per class. If only `OrderPlaced.class` is registered, the `sales.channel` tag should not appear on counters for other event types.
 
-Ví dụ thêm event khác:
+Example adding another event:
 
 ~~~java
 package com.example.shop.payment;
@@ -282,7 +282,7 @@ public record PaymentCaptured(String paymentMethod) {
 }
 ~~~
 
-Có thể kiểm tra counter mặc định của event này không mang tag `sales.channel`:
+You can verify that this event's default counter does not carry the `sales.channel` tag:
 
 ~~~java
 import com.example.shop.payment.PaymentCaptured;
@@ -303,20 +303,20 @@ void doesNotAddOrderTagToOtherEventTypes() {
 }
 ~~~
 
-Ví dụ giả định `PaymentCaptured` thuộc module `payment` và không có customizer khác gắn tag `sales.channel`. Trong dự án thật, cần tính đến các customizer khác đang được đăng ký cho cùng event type.
+The example assumes `PaymentCaptured` belongs to the `payment` module and no other customizer adds a `sales.channel` tag. In real projects, account for any other customizers registered for the same event type.
 
-Test này giúp phát hiện cấu hình quá rộng, ví dụ vô tình thêm tag cho mọi counter hoặc dùng sai event class trong `customize(...)`.
+This test helps catch overly broad configuration, such as accidentally adding a tag to every counter or passing the wrong event class to `customize(...)`.
 
-## 9. Kiểm tra metric tổng hợp và metric theo event type
+## 9. Checking Both Aggregate and Per-Event-Type Metrics
 
-Spring Modulith tạo counter tổng `module.events.published` bên cạnh counter riêng cho từng event. Customizer theo event type bổ sung tag cho counter riêng; không nên giả định tag nghiệp vụ cũng xuất hiện trong counter tổng hợp.
+Spring Modulith creates the aggregate counter `module.events.published` alongside per-event counters. A per-event-type customizer adds tags to the dedicated counter; do not assume business tags also appear on the aggregate counter.
 
-Một test có thể xác nhận hai cấp metric:
+A test can verify both metric levels:
 
-1. Counter tổng hợp tăng khi event được publish.
-2. Counter riêng theo event type tăng và có tag `sales.channel`.
+1. The aggregate counter increments when the event is published.
+2. The dedicated per-event counter increments and carries the `sales.channel` tag.
 
-Với counter tổng hợp, query theo tên metric và tags mặc định:
+For the aggregate counter, query by metric name and default tags:
 
 ~~~java
 Counter allEvents = meterRegistry.find("module.events.published")
@@ -325,11 +325,11 @@ Counter allEvents = meterRegistry.find("module.events.published")
         .counter();
 ~~~
 
-Tên/giá trị `module.event.type` phụ thuộc convention và phiên bản; hãy kiểm tra `Meter.Id` thực tế trong test trước khi cố định assertion. Không suy ra giá trị label từ tên simple class nếu chưa xác minh.
+The name/value of `module.event.type` depends on conventions and versions; inspect the actual `Meter.Id` in tests before fixing assertions. Do not assume the label value is the simple class name without verifying.
 
-## 10. Kiểm thử bằng Actuator metrics endpoint
+## 10. Testing via the Actuator Metrics Endpoint
 
-Nếu muốn xác minh metric có thể được đọc qua Actuator, expose `metrics` trong profile test:
+If you want to verify that the metric can be read through Actuator, expose `metrics` in the test profile:
 
 ~~~yaml
 management:
@@ -339,7 +339,7 @@ management:
         include: health,metrics
 ~~~
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)` và `@AutoConfigureMetrics(export = false)`, có thể gọi endpoint metrics để kiểm tra tên meter:
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)` and `@AutoConfigureMetrics(export = false)`, you can call the metrics endpoint to inspect the meter name:
 
 ~~~java
 import com.example.shop.order.OrderPlaced;
@@ -394,22 +394,22 @@ class ActuatorEventMetricTests {
 }
 ~~~
 
-Đây là test lớp HTTP bổ sung. Nếu chỉ cần kiểm tra logic customizer, đọc `MeterRegistry` trực tiếp sẽ nhanh và ít phụ thuộc cấu hình web hơn. Nếu dự án có Spring Security, cấu hình quyền cho endpoint metrics trong test hoặc dùng một security test configuration phù hợp.
+This is an additional HTTP-layer test. If you only need to verify customizer logic, reading `MeterRegistry` directly is faster and less coupled to web configuration. If the project uses Spring Security, configure permissions for the metrics endpoint in tests or use an appropriate security test configuration.
 
-## 11. Spring Boot 3.5 và Spring Boot 4.x
+## 11. Spring Boot 3.5 and Spring Boot 4.x
 
-Tên/package test annotation thay đổi giữa các dòng Spring Boot:
+Test annotation names/packages differ across Spring Boot lines:
 
-| Phiên bản | Cách bật observability metrics trong test |
+| Version | How to enable observability metrics in tests |
 | --- | --- |
-| Spring Boot 4.0–4.2 | `@AutoConfigureMetrics` từ `org.springframework.boot.micrometer.metrics.test.autoconfigure`, dependency `spring-boot-micrometer-metrics-test`. |
-| Spring Boot 3.5 | `@AutoConfigureObservability` từ `org.springframework.boot.test.autoconfigure.actuate.observability`, dependency test auto-configuration tương ứng của Boot 3.x. |
+| Spring Boot 4.0–4.2 | `@AutoConfigureMetrics` from `org.springframework.boot.micrometer.metrics.test.autoconfigure`, dependency `spring-boot-micrometer-metrics-test`. |
+| Spring Boot 3.5 | `@AutoConfigureObservability` from `org.springframework.boot.test.autoconfigure.actuate.observability`, corresponding Boot 3.x test auto-configuration dependency. |
 
-Không copy import `@AutoConfigureMetrics` của Boot 4.x vào dự án Boot 3.5. Hãy dùng annotation thuộc đúng BOM/major version của dự án. Cách đọc `MeterRegistry`, publish event và assert counter vẫn theo cùng nguyên tắc.
+Do not copy Boot 4.x's `@AutoConfigureMetrics` import into a Boot 3.5 project. Use the annotation belonging to your project's BOM/major version. The way you read `MeterRegistry`, publish events, and assert counters follows the same principles.
 
-## 12. Unit test riêng cho phần customization
+## 12. Dedicated Unit Test for Customization Logic
 
-Integration test xác nhận cả Spring context, event publication và counter. Trong trường hợp muốn kiểm tra nhanh logic chuyển thuộc tính event thành tag, có thể viết unit test cho một hàm thuần:
+Integration tests verify the Spring context, event publication, and counters together. When you want a fast check on the logic converting an event attribute into a tag, you can write a unit test for a pure function:
 
 ~~~java
 package com.example.shop.observability;
@@ -432,37 +432,37 @@ class EventMetricsConfigurationTests {
 }
 ~~~
 
-Unit test này chỉ kiểm tra mapping. Nó **không** chứng minh `ModulithEventMetricsCustomizer` đã được Spring nạp hoặc counter đã tăng. Vì vậy, giữ ít nhất một integration test dùng `MeterRegistry` cho mỗi custom metric quan trọng.
+This unit test only checks the mapping. It does **not** prove that `ModulithEventMetricsCustomizer` was loaded by Spring or that the counter incremented. Therefore, keep at least one integration test using `MeterRegistry` for each important custom metric.
 
-## 13. Khi event listener bất đồng bộ, kiểm thử điều gì riêng?
+## 13. When Event Listeners Are Asynchronous, What Should Be Tested Separately?
 
-Event publication counter được tăng ở mốc publish. Nếu event được xử lý bằng `@ApplicationModuleListener`, listener có thể chạy bất đồng bộ và hoàn tất sau đó. Hai mốc cần test riêng:
+The event publication counter is incremented at publish time. If an event is handled by `@ApplicationModuleListener`, the listener may run asynchronously and finish later. Two checkpoints must be tested separately:
 
-| Mục tiêu | Cách kiểm thử |
+| Goal | How to test |
 | --- | --- |
-| Event đã publish và metric tăng | Publish event rồi đọc `module.events.published...` từ `MeterRegistry`. |
-| Listener thực sự xử lý event | Dùng `@ApplicationModuleTest` và `Scenario`, chờ state/event đầu ra hoặc kiểm tra persistence. |
-| Publication hoàn tất hoặc thất bại | Kiểm tra Event Publication Registry nếu ứng dụng đã cấu hình registry/persistence. |
+| Event published and metric incremented | Publish the event, then read `module.events.published...` from `MeterRegistry`. |
+| Listener actually processed the event | Use `@ApplicationModuleTest` and `Scenario`, waiting for output state/events or inspecting persistence. |
+| Publication completed or failed | Check the Event Publication Registry if the application has configured a registry/persistence. |
 
-Spring Modulith `Scenario` hỗ trợ mô tả stimulus, chờ outcome và xác nhận kết quả cho các luồng event bất đồng bộ. Không dùng việc counter tăng làm bằng chứng listener đã xử lý thành công.
+Spring Modulith's `Scenario` helps express stimuli, wait for outcomes, and verify results for asynchronous event flows. Do not use counter increments as proof that listeners succeeded.
 
-## 14. Kiểm tra cardinality và dữ liệu nhạy cảm
+## 14. Checking Cardinality and Sensitive Data
 
-Metric tag tạo thêm một time series cho mỗi tổ hợp tag. Nếu customizer đưa `orderId`, `customerId`, email hoặc trace ID vào tag, số series có thể tăng nhanh, làm tăng RAM, chi phí lưu trữ và thời gian truy vấn. Dữ liệu đó còn có thể bị sao chép tới nhiều hệ thống metrics.
+A metric tag creates a new time series for every tag combination. If a customizer puts `orderId`, `customerId`, email, or trace ID into a tag, series counts can grow rapidly, increasing RAM usage, storage cost, and query latency. That data can also be replicated across multiple metrics systems.
 
-Nên dùng:
+Use:
 
-- Enum hoặc tập giá trị nhỏ như `sales.channel`.
-- Outcome hữu hạn như `accepted`, `rejected`, `retryable`.
-- Module identifier hoặc event type đã được chuẩn hóa.
+- Enums or small value sets like `sales.channel`.
+- Bounded outcomes like `accepted`, `rejected`, `retryable`.
+- Normalized module identifiers or event types.
 
-Tránh dùng:
+Avoid using:
 
 - `order.id`, `customer.id`, `payment.reference`.
-- Email, số điện thoại, token hoặc dữ liệu cá nhân.
-- `traceId`, `spanId`, request ID hoặc timestamp chính xác.
+- Email addresses, phone numbers, tokens, or personal data.
+- `traceId`, `spanId`, request IDs, or exact timestamps.
 
-Một test có thể khóa tập giá trị được phép:
+A test can lock down the allowed set of values:
 
 ~~~java
 @Test
@@ -475,40 +475,40 @@ void salesChannelHasOnlySupportedValues() {
 }
 ~~~
 
-Test enum không thay thế review cardinality của toàn bộ labels, nhưng giúp ngăn thay đổi vô tình làm tag có vô số giá trị.
+An enum test does not replace reviewing cardinality across all labels, but it prevents accidental changes from introducing unbounded values into a tag.
 
-## 15. Các lỗi thường gặp khi test custom event metric
+## 15. Common Errors When Testing Custom Event Metrics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Không tìm thấy `ModulithEventMetricsCustomizer` | Thiếu `spring-modulith-observability-api` ở compile scope. | Thêm API artifact và đồng bộ version bằng BOM. |
-| Counter không xuất hiện | Thiếu observability core/Insight starter hoặc event type không thuộc module được phát hiện. | Kiểm tra runtime dependency và package arrangement. |
-| Counter có nhưng thiếu tag custom | Bean customizer không được scan hoặc class trong `customize(...)` không trùng event type. | Kiểm tra component scan và event class chính xác. |
-| Test không inject được `MeterRegistry` | Test metrics auto-configuration chưa bật hoặc dependency test thiếu. | Dùng `@AutoConfigureMetrics` (Boot 4.x) hoặc annotation tương ứng (Boot 3.5). |
-| Counter tăng nhiều hơn mong đợi | ApplicationContext được cache và counter giữ giá trị giữa test; test khác cũng publish cùng event. | So sánh delta trước/sau publish thay vì luôn assert bằng 1. |
-| Counter name không khớp | Module identifier khác tên package dự kiến hoặc event simple name khác. | Kiểm tra module identifier và tên meter thực tế. |
-| Prometheus không thấy tên giống test | Prometheus registry chuẩn hóa dấu chấm thành dấu gạch dưới và có thể thêm hậu tố `_total`. | Dùng tên Micrometer trong test; kiểm tra exposition format ở endpoint Prometheus. |
-| Tag chứa quá nhiều giá trị | Dùng ID hoặc dữ liệu tự do làm label. | Chuyển sang enum/nhóm giá trị hữu hạn; giữ ID trong logs/traces. |
-| Test chỉ pass khi chạy riêng | Test dùng global registry hoặc trạng thái static bị chia sẻ. | Ưu tiên inject `MeterRegistry`; không phụ thuộc global registry nếu không cần. |
-| Event metric tăng nhưng listener chưa xong | Đang kiểm thử publish counter thay cho listener completion. | Kiểm tra listener outcome/Scenario hoặc Event Publication Registry riêng. |
-| Counter tổng có tag nhưng counter event-specific không có | Customizer áp dụng nhầm metric hoặc test đang truy vấn sai meter. | Đọc đúng counter theo module identifier và event type. |
+| Cannot find `ModulithEventMetricsCustomizer` | Missing `spring-modulith-observability-api` at compile scope. | Add the API artifact and align versions with the BOM. |
+| Counter does not appear | Missing observability core/Insight starter or event type is outside detected modules. | Check runtime dependencies and package arrangement. |
+| Counter exists but lacks custom tag | Customizer bean was not scanned or class in `customize(...)` does not match event type. | Check component scanning and exact event class. |
+| Test cannot inject `MeterRegistry` | Test metrics auto-configuration not enabled or test dependency missing. | Use `@AutoConfigureMetrics` (Boot 4.x) or the equivalent annotation (Boot 3.5). |
+| Counter increments more than expected | ApplicationContext is cached and counter retains values across tests; another test publishes the same event. | Compare deltas before/after publishing instead of always asserting 1. |
+| Counter name does not match | Module identifier differs from expected package name or simple event name differs. | Inspect actual module identifier and meter names. |
+| Prometheus does not show the same name as test | Prometheus registry normalizes dots to underscores and may add `_total` suffix. | Use Micrometer names in tests; inspect exposition format at the Prometheus endpoint. |
+| Tag contains too many values | Using IDs or free-form data as labels. | Switch to enums/bounded categories; keep IDs in logs/traces. |
+| Test passes only when run in isolation | Test uses global registry or shared static state. | Prefer injecting `MeterRegistry`; avoid relying on the global registry unnecessarily. |
+| Event metric increments but listener has not finished | Testing publish counter instead of listener completion. | Test listener outcome/`Scenario` or Event Publication Registry separately. |
+| Aggregate counter has tag but event-specific counter does not | Customizer applied to wrong metric or test queries wrong meter. | Read the dedicated counter matching module identifier and event type. |
 
-## 16. Test hygiene và CI
+## 16. Test Hygiene and CI
 
-Để test ổn định trong CI:
+To keep tests stable in CI:
 
-1. Dùng registry trong bộ nhớ, không gửi metric tới Prometheus/OTLP thật.
-2. Inject `MeterRegistry` thay vì truy cập `Metrics.globalRegistry`.
-3. Đọc counter trước khi publish và assert delta sau publish để tránh phụ thuộc thứ tự test.
-4. Dùng event type top-level và module package rõ ràng để metric name dễ xác định.
-5. Dùng tag value hữu hạn, không đưa dữ liệu test duy nhất như order ID vào label.
-6. Giữ customizer trong production source; test chỉ phát event và kiểm tra kết quả.
-7. Nếu test listener bất đồng bộ, chờ outcome bằng `Scenario`/Awaitility thay vì sleep cố định.
-8. Chạy test theo cùng dependency management/BOM với ứng dụng; tránh trộn Spring Boot và Spring Modulith khác major line.
+1. Use an in-memory registry; do not send metrics to real Prometheus/OTLP servers.
+2. Inject `MeterRegistry` instead of accessing `Metrics.globalRegistry`.
+3. Read the counter before publishing and assert the delta after publishing to avoid test-order dependency.
+4. Use top-level event types and clear module packages so metric names are predictable.
+5. Use bounded tag values; never put unique test data like order IDs into labels.
+6. Keep customizers in production sources; tests only publish events and inspect results.
+7. If testing asynchronous listeners, wait for outcomes using `Scenario`/Awaitility instead of fixed sleeps.
+8. Run tests using the same dependency management/BOM as the application; avoid mixing different Spring Boot and Spring Modulith major lines.
 
-Không cần khởi chạy monitoring backend để kiểm tra customizer. Một test integration với ApplicationContext và in-memory `MeterRegistry` thường đủ để xác nhận việc tạo counter và tag.
+You do not need to launch a monitoring backend to test a customizer. An integration test with an ApplicationContext and an in-memory `MeterRegistry` is usually enough to verify counter creation and tagging.
 
-## 17. Quy trình kiểm thử từ cấu hình đến metric
+## 17. Testing Flow from Configuration to Metric
 
 ~~~mermaid
 flowchart TD
@@ -524,44 +524,44 @@ flowchart TD
     H -->|Yes| J["Run test in CI"]
 ~~~
 
-Thứ tự kiểm tra khi test fail:
+Recommended check order when a test fails:
 
-1. ApplicationContext có nạp `EventMetricsConfiguration` không?
-2. Runtime có `spring-modulith-observability-core`/Insight và compile có `spring-modulith-observability-api` không?
-3. `OrderPlaced` có nằm trong application module được Spring Modulith nhận diện không?
-4. Test có publish đúng class event không?
-5. `MeterRegistry` có nhận counter mặc định không?
-6. Counter riêng có tag `sales.channel` không?
-7. Giá trị counter tăng đúng một đơn vị so với trước publish không?
+1. Did the ApplicationContext load `EventMetricsConfiguration`?
+2. Is `spring-modulith-observability-core`/Insight present at runtime and `spring-modulith-observability-api` at compile time?
+3. Is `OrderPlaced` located inside an application module detected by Spring Modulith?
+4. Did the test publish the exact event class?
+5. Did `MeterRegistry` receive the default counter?
+6. Does the dedicated counter carry the `sales.channel` tag?
+7. Did the counter value increase by exactly one compared to before publishing?
 
-## 18. Checklist hoàn thành
+## 18. Completion Checklist
 
-- [ ] Đã bật Spring Modulith observability trong runtime.
-- [ ] Đã thêm `spring-modulith-observability-api` ở compile scope.
-- [ ] `ModulithEventMetricsCustomizer` được khai báo thành Spring bean.
-- [ ] Customizer nhắm đúng event type và chỉ thêm tag cần thiết.
-- [ ] Event type nằm trong application module được nhận diện.
-- [ ] Test dùng ApplicationContext thật và in-memory `MeterRegistry`.
-- [ ] Test xác nhận counter xuất hiện và tăng sau publish.
-- [ ] Test xác nhận custom tag có giá trị mong đợi.
-- [ ] Test không phụ thuộc counter bắt đầu từ 0.
-- [ ] Tag dùng giá trị hữu hạn và không chứa ID/dữ liệu nhạy cảm.
-- [ ] Test phân biệt publish counter với listener handling outcome.
-- [ ] CI chạy test mà không cần monitoring backend bên ngoài.
+- [ ] Spring Modulith observability is enabled at runtime.
+- [ ] `spring-modulith-observability-api` is added at compile scope.
+- [ ] `ModulithEventMetricsCustomizer` is declared as a Spring bean.
+- [ ] Customizer targets the exact event type and adds only required tags.
+- [ ] Event type resides inside a detected application module.
+- [ ] Tests use a real ApplicationContext and in-memory `MeterRegistry`.
+- [ ] Tests verify that the counter appears and increments after publishing.
+- [ ] Tests verify that the custom tag has the expected value.
+- [ ] Tests do not assume counters start at 0.
+- [ ] Tags use bounded values and contain no IDs or sensitive data.
+- [ ] Tests distinguish publish counters from listener handling outcomes.
+- [ ] CI runs tests without requiring an external monitoring backend.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — observability starter, event publication counters và ví dụ `ModulithEventMetricsCustomizer`.
-- **Spring Modulith — ModulithEventMetricsCustomizer API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html — callback để đăng ký customization.
-- **Spring Modulith — ModulithEventMetrics API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html — overload `customize(Class, BiConsumer)` và `customize(Class, Function)`.
-- **Spring Boot 4.2 — Testing Spring Boot Applications:** https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html — `@AutoConfigureMetrics`, MeterRegistry trong test và global registry.
-- **Spring Boot 4.2 — AutoConfigureMetrics API:** https://docs.spring.io/spring-boot/api/java/org/springframework/boot/micrometer/metrics/test/autoconfigure/AutoConfigureMetrics.html — cấu hình metrics cho test và tắt export ngoài.
-- **Spring Boot 3.5 — Testing Spring Boot Applications:** https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html — `@AutoConfigureObservability` cho test metrics ở Boot 3.5.
-- **Micrometer — Counters:** https://docs.micrometer.io/micrometer/reference/concepts/counters.html — semantics counter và cách đọc số liệu.
-- **Spring Modulith — Integration Testing Application Modules:** https://docs.spring.io/spring-modulith/reference/testing.html — `@ApplicationModuleTest`, `Scenario` và kiểm thử event bất đồng bộ.
+- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — observability starter, event publication counters, and `ModulithEventMetricsCustomizer` examples.
+- **Spring Modulith — ModulithEventMetricsCustomizer API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html — callback to register customizations.
+- **Spring Modulith — ModulithEventMetrics API:** https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html — `customize(Class, BiConsumer)` and `customize(Class, Function)` overloads.
+- **Spring Boot 4.2 — Testing Spring Boot Applications:** https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html — `@AutoConfigureMetrics`, MeterRegistry in tests, and the global registry.
+- **Spring Boot 4.2 — AutoConfigureMetrics API:** https://docs.spring.io/spring-boot/api/java/org/springframework/boot/micrometer/metrics/test/autoconfigure/AutoConfigureMetrics.html — configuring metrics for tests and disabling external export.
+- **Spring Boot 3.5 — Testing Spring Boot Applications:** https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html — `@AutoConfigureObservability` for Boot 3.5 metrics tests.
+- **Micrometer — Counters:** https://docs.micrometer.io/micrometer/reference/concepts/counters.html — counter semantics and reading measurements.
+- **Spring Modulith — Integration Testing Application Modules:** https://docs.spring.io/spring-modulith/reference/testing.html — `@ApplicationModuleTest`, `Scenario`, and testing asynchronous events.
 
-## 20. Tổng kết
+## 20. Summary
 
-Kiểm thử custom event metric cần xác nhận **đúng event type, đúng counter, đúng tag và đúng mức tăng**. Spring Modulith cung cấp `module.events.published` và counter riêng theo module/event type; `ModulithEventMetricsCustomizer` bổ sung tag vào builder của counter riêng thông qua `ModulithEventMetrics.customize(...)`.
+Testing custom event metrics requires verifying **the right event type, the right counter, the right tags, and the right increment**. Spring Modulith provides `module.events.published` and per-module/event-type dedicated counters; `ModulithEventMetricsCustomizer` adds tags to the dedicated counter's builder via `ModulithEventMetrics.customize(...)`.
 
-Một integration test với `@SpringBootTest`, metrics test auto-configuration và `MeterRegistry` trong bộ nhớ có thể phát event rồi xác nhận counter tăng cùng tag `sales.channel` mà không cần monitoring backend. Hãy kiểm tra delta thay vì giả định counter bằng 1, dùng tag có cardinality thấp và giữ riêng test publication metric với test listener completion. Như vậy, custom event metric vừa phản ánh đúng event được phát vừa an toàn để đưa vào dashboard vận hành.
+An integration test with `@SpringBootTest`, metrics test auto-configuration, and an in-memory `MeterRegistry` can publish events and verify counter increments alongside the `sales.channel` tag without needing a monitoring backend. Check deltas instead of assuming a counter equals 1, use low-cardinality tags, and keep publication metric tests separate from listener completion tests. This ensures custom event metrics accurately reflect published events while remaining safe for operational dashboards.

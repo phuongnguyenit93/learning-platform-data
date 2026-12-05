@@ -1,12 +1,12 @@
-# Kiểm tra boundary bằng ví dụ hợp lệ và không hợp lệ
+# Verifying Boundaries with Valid and Invalid Examples
 
-Một ứng dụng có thể được chia thành nhiều package nhưng vẫn chưa có ranh giới mô-đun rõ ràng. Ranh giới chỉ có ý nghĩa khi mã nguồn tuân thủ quy tắc về API công khai, package nội bộ và chiều phụ thuộc giữa các mô-đun. Spring Modulith giúp biến những quy tắc đó thành kiểm tra tự động để lỗi kiến trúc được phát hiện ngay trong quá trình build.
+An application can be split into multiple packages and still lack clear module boundaries. Boundaries are only meaningful when the source code obeys rules regarding public APIs, internal packages, and dependency directions between modules. Spring Modulith turns those rules into automated checks so architectural errors are caught right during the build.
 
-Trong bài này, chúng ta dùng một ứng dụng bán hàng có các mô-đun `order`, `inventory` và `customer`. Mục tiêu là phân biệt một phụ thuộc hợp lệ với các trường hợp truy cập nội bộ, khai báo phụ thuộc sai và tạo chu trình giữa các mô-đun.
+In this lesson, we use an e-commerce application with the modules `order`, `inventory`, and `customer`. The goal is to distinguish a valid dependency from cases of internal access, invalid dependency declarations, and dependency cycles between modules.
 
-## 1. Những gì cần được kiểm tra
+## 1. What needs to be verified
 
-Spring Modulith xác định mô-đun ứng dụng từ cấu trúc package bên dưới package gốc của ứng dụng. Với cấu trúc:
+Spring Modulith identifies application modules from the package structure beneath the application's root package. Given the structure:
 
 ```text
 com.acme.shop
@@ -28,19 +28,19 @@ com.acme.shop
     └── Customer.java
 ```
 
-`order`, `inventory` và `customer` là ba mô-đun. Trong một mô-đun, package gốc là API được công khai mặc định. Các package con như `internal` thuộc phần triển khai nội bộ; mô-đun khác không được phụ thuộc trực tiếp vào chúng. Khi cần công khai một package con có chủ đích, mô-đun có thể đánh dấu package đó bằng `@NamedInterface`.
+`order`, `inventory`, and `customer` are three modules. Within a module, the root package is the default exposed API. Sub-packages such as `internal` belong to the internal implementation; other modules must not depend on them directly. When a module needs to intentionally expose a sub-package, it can annotate that package with `@NamedInterface`.
 
-Có ba nhóm quy tắc cần quan sát:
+There are three rule groups to observe:
 
-| Nhóm quy tắc | Câu hỏi cần trả lời | Ví dụ vi phạm |
+| Rule group | Question to answer | Violation example |
 |---|---|---|
-| Quyền truy cập | Mô-đun đang dùng API công khai hay package nội bộ của mô-đun khác? | `order` import `inventory.internal.StockRepository` |
-| Phụ thuộc được phép | Mô-đun có khai báo cho phép phụ thuộc này không? | `order` chỉ cho phép `customer` nhưng lại dùng `inventory` |
-| Đồ thị phụ thuộc | Các mô-đun có tạo thành chu trình hay không? | `order` phụ thuộc `inventory` và `inventory` lại phụ thuộc `order` |
+| Access control | Is the module using the public API or an internal package of another module? | `order` imports `inventory.internal.StockRepository` |
+| Allowed dependencies | Has the module declared that this dependency is allowed? | `order` only allows `customer` yet uses `inventory` |
+| Dependency graph | Do the modules form a cycle? | `order` depends on `inventory` and `inventory` depends back on `order` |
 
-## 2. Tạo kiểm tra boundary tự động
+## 2. Creating an automated boundary check
 
-Đặt một bài kiểm tra kiến trúc trong source set test của ứng dụng:
+Place an architectural test in the application's test source set:
 
 ```java
 package com.acme.shop;
@@ -57,13 +57,13 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` đọc cấu trúc mô-đun bắt đầu từ package của lớp ứng dụng. Lệnh `verify()` kiểm tra các quy tắc kiến trúc mà Spring Modulith nhận diện, bao gồm quyền truy cập API mô-đun, các phụ thuộc được khai báo và chu trình phụ thuộc. Nếu phát hiện vi phạm, bài kiểm tra thất bại và báo các vi phạm để nhóm phát triển truy nguyên về package hoặc lớp liên quan.
+`ApplicationModules.of(ShopApplication.class)` reads the module structure starting from the application class's package. The `verify()` call checks the architectural rules recognized by Spring Modulith, including module API access, declared dependencies, and dependency cycles. If violations are detected, the test fails and reports them so the development team can trace them back to the relevant packages or classes.
 
-Đặt kiểm tra này trong bộ test chạy ở CI. Nhờ đó, một thay đổi làm lộ package nội bộ hoặc tạo phụ thuộc vòng sẽ bị chặn trước khi được tích hợp vào nhánh chính.
+Include this check in the test suite run in CI. That way, a change that exposes an internal package or introduces a circular dependency is blocked before being merged into the main branch.
 
-## 3. Ví dụ hợp lệ: phụ thuộc qua API công khai
+## 3. Valid example: depending through a public API
 
-Giả sử `order` cần tra cứu tồn kho. Mô-đun `inventory` cung cấp lớp `Inventory` trong package gốc:
+Suppose `order` needs to look up stock. The `inventory` module provides the `Inventory` class in its root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -71,13 +71,13 @@ package com.acme.shop.inventory;
 public class Inventory {
 
     public boolean isAvailable(String productId, int quantity) {
-        // Truy vấn trạng thái tồn kho.
+        // Query inventory stock status.
         return true;
     }
 }
 ```
 
-Mô-đun `order` khai báo rõ phụ thuộc tới `inventory` trong `package-info.java`:
+The `order` module explicitly declares its dependency on `inventory` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -86,7 +86,7 @@ Mô-đun `order` khai báo rõ phụ thuộc tới `inventory` trong `package-in
 package com.acme.shop.order;
 ```
 
-`OrderService` sử dụng API công khai đó:
+`OrderService` uses that public API:
 
 ```java
 package com.acme.shop.order;
@@ -107,27 +107,27 @@ public class OrderService {
 }
 ```
 
-Phụ thuộc này hợp lệ vì `order` sử dụng package gốc được công khai của `inventory`, đồng thời khai báo `inventory` trong `allowedDependencies`. Đồ thị phụ thuộc có hướng từ `order` tới `inventory`:
+This dependency is valid because `order` uses the exposed root package of `inventory` and declares `inventory` in `allowedDependencies`. The dependency graph points from `order` to `inventory`:
 
 ```mermaid
 flowchart LR
     order[order] --> inventory[inventory]
 ```
 
-Khi chạy `ModularityTests`, Spring Modulith có thể xác nhận rằng đường phụ thuộc này tuân thủ boundary đã khai báo.
+When running `ModularityTests`, Spring Modulith can confirm that this dependency path complies with the declared boundaries.
 
-## 4. Ví dụ hợp lệ: công khai một Named Interface
+## 4. Valid example: exposing a Named Interface
 
-Đôi khi mô-đun cần cung cấp một hợp đồng nằm trong package con, chẳng hạn một SPI để mô-đun khác tích hợp. Có thể công khai đúng package đó bằng `@NamedInterface`.
+Sometimes a module needs to provide a contract located in a sub-package, such as an SPI for another module to integrate with. You can expose that exact package with `@NamedInterface`.
 
-Trong `inventory`, đánh dấu package `spi`:
+In `inventory`, annotate the `spi` package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Đặt hợp đồng cần chia sẻ trong package này:
+Place the shared contract in this package:
 
 ```java
 package com.acme.shop.inventory.spi;
@@ -138,7 +138,7 @@ public interface StockReservation {
 }
 ```
 
-Nếu `order` chỉ cần phụ thuộc vào named interface này, khai báo đúng tên interface trong `allowedDependencies`:
+If `order` only needs to depend on this named interface, declare that exact interface name in `allowedDependencies`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -147,7 +147,7 @@ Nếu `order` chỉ cần phụ thuộc vào named interface này, khai báo đ�
 package com.acme.shop.order;
 ```
 
-Sau đó `order` có thể tham chiếu `StockReservation`:
+Then `order` can reference `StockReservation`:
 
 ```java
 package com.acme.shop.order;
@@ -164,11 +164,11 @@ public class OrderService {
 }
 ```
 
-Cú pháp `inventory::spi` chỉ rõ mô-đun đích và named interface được phép sử dụng. Điều này giúp API tích hợp có chủ đích, đồng thời giữ các package triển khai khác của `inventory` ở trạng thái nội bộ. Nếu một lớp trong `order` truy cập `inventory.internal`, việc công khai `inventory::spi` không làm package `internal` trở thành API.
+The syntax `inventory::spi` specifies the target module and the permitted named interface. This keeps the integration API intentional while keeping other implementation packages of `inventory` internal. If a class in `order` accesses `inventory.internal`, exposing `inventory::spi` does not turn the `internal` package into an API.
 
-## 5. Ví dụ không hợp lệ: truy cập package nội bộ
+## 5. Invalid example: accessing an internal package
 
-Giả sử `order` bỏ qua API của `inventory` và import thẳng repository nội bộ:
+Suppose `order` bypasses `inventory`'s API and directly imports the internal repository:
 
 ```java
 package com.acme.shop.order;
@@ -185,13 +185,13 @@ public class OrderService {
 }
 ```
 
-Ngay cả khi `StockRepository` được khai báo `public`, package `inventory.internal` vẫn là phần triển khai của mô-đun `inventory`. Quyền truy cập ở mức Java không đồng nghĩa với quyền truy cập theo boundary của Spring Modulith. `verify()` sẽ phát hiện mô-đun `order` đang phụ thuộc vào một package không được công khai.
+Even though `StockRepository` is declared `public`, the `inventory.internal` package remains an implementation part of the `inventory` module. Java-level access does not equal access under Spring Modulith boundaries. `verify()` will detect that the `order` module depends on an unexposed package.
 
-Để sửa, chuyển phần trao đổi qua API trong package gốc hoặc qua một named interface được thiết kế rõ ràng. Không nên đưa repository nội bộ ra API chỉ để làm cho bài kiểm tra qua được, vì khi đó chi tiết lưu trữ sẽ trở thành hợp đồng mà mô-đun khác phụ thuộc.
+To fix this, route the interaction through an API in the root package or through a clearly designed named interface. Do not expose internal repositories as APIs just to make the test pass, because doing so turns storage details into a contract that other modules depend on.
 
-## 6. Ví dụ không hợp lệ: phụ thuộc không nằm trong allow-list
+## 6. Invalid example: dependency outside the allow-list
 
-`allowedDependencies` có thể giới hạn các mô-đun mà một mô-đun được phép phụ thuộc. Ví dụ, nếu `order` chỉ được phép dùng `customer`:
+`allowedDependencies` can restrict which modules a module is allowed to depend on. For example, if `order` is only permitted to use `customer`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -200,7 +200,7 @@ Ngay cả khi `StockRepository` được khai báo `public`, package `inventory.
 package com.acme.shop.order;
 ```
 
-Nhưng mã nguồn lại import API của `inventory`:
+Yet the source code imports `inventory`'s API:
 
 ```java
 package com.acme.shop.order;
@@ -217,44 +217,44 @@ public class OrderService {
 }
 ```
 
-Đây là phụ thuộc không được cho phép theo khai báo của mô-đun `order`. Package đích có thể là API công khai, nhưng điều đó chưa đủ: quan hệ giữa hai mô-đun vẫn phải nằm trong danh sách được phép. Kiểm tra boundary sẽ thất bại cho tới khi nhóm phát triển chọn một trong hai hướng phù hợp với thiết kế: bổ sung `inventory` vào danh sách cho phép nếu quan hệ đó là chủ đích, hoặc thay đổi luồng nghiệp vụ để `order` không phụ thuộc trực tiếp vào `inventory`.
+This is an unpermitted dependency according to the `order` module's declaration. The target package may be a public API, but that is not enough: the relationship between the two modules must still be in the allowed list. Boundary verification will fail until the team picks one of two design-aligned fixes: add `inventory` to the allowed list if that relationship is intentional, or adjust the business flow so `order` does not depend directly on `inventory`.
 
-## 7. Ví dụ không hợp lệ: chu trình phụ thuộc
+## 7. Invalid example: dependency cycle
 
-Một đồ thị mô-đun dễ hiểu thường có các phụ thuộc một chiều. Nếu `order` gọi `inventory` để kiểm tra tồn kho, nhưng `inventory` lại gọi ngược `order` để lấy thông tin đơn hàng, hai mô-đun tạo thành chu trình:
+An understandable module graph typically has unidirectional dependencies. If `order` calls `inventory` to check stock, while `inventory` calls back into `order` to fetch order info, the two modules form a cycle:
 
 ```mermaid
 flowchart LR
     order[order] <--> inventory[inventory]
 ```
 
-Chu trình khiến hai mô-đun khó thay đổi độc lập: sửa hợp đồng của mô-đun này có thể buộc phải sửa mô-đun kia. Spring Modulith kiểm tra đồ thị phụ thuộc và báo chu trình như một vi phạm kiến trúc.
+Cycles make both modules hard to evolve independently: changing one module's contract can force changes in the other. Spring Modulith checks the dependency graph and reports cycles as architectural violations.
 
-Hãy xem lại trách nhiệm nghiệp vụ để loại bỏ chiều phụ thuộc ngược. Chẳng hạn, `order` có thể phát một sự kiện nghiệp vụ sau khi đơn hàng được tạo; `inventory` lắng nghe sự kiện đó để cập nhật quy trình của mình. Khi dùng sự kiện, cần giữ hợp đồng sự kiện ở vị trí phù hợp và bảo đảm chiều phụ thuộc còn lại không tạo thành chu trình. Không nên chuyển sang sự kiện chỉ để làm cho test qua; quyết định này phải phù hợp với yêu cầu nhất quán và thời điểm xử lý của nghiệp vụ.
+Re-examine business responsibilities to eliminate the reverse dependency. For instance, `order` can publish a business event after an order is created; `inventory` listens to that event to update its workflow. When using events, place event contracts appropriately and ensure the remaining dependency direction does not form a cycle. Do not switch to events merely to make tests pass; the decision must fit business consistency and timing requirements.
 
-## 8. Đọc kết quả và xử lý vi phạm
+## 8. Reading results and resolving violations
 
-Khi bài kiểm tra thất bại, hãy đọc thông tin vi phạm theo thứ tự sau:
+When the test fails, inspect the violation report in this order:
 
-1. **Mô-đun nguồn và mô-đun đích:** xác định package nào tạo ra quan hệ phụ thuộc.
-2. **Loại vi phạm:** phân biệt truy cập package nội bộ, phụ thuộc ngoài `allowedDependencies` hay chu trình.
-3. **Lớp hoặc package gây ra vi phạm:** lần theo import, kiểu tham số, kiểu trả về hoặc lời gọi làm phát sinh phụ thuộc.
-4. **Ý định thiết kế:** xác định quan hệ đó có thực sự cần thiết và mô-đun nào nên sở hữu hợp đồng.
-5. **Sửa tại boundary:** dùng API công khai, khai báo named interface, điều chỉnh allow-list hoặc tái cấu trúc chiều phụ thuộc.
-6. **Chạy lại kiểm tra:** chạy bài test kiến trúc cùng các test liên quan để xác nhận thay đổi không tạo ra vi phạm mới.
+1. **Source module and target module:** identify which packages create the dependency relationship.
+2. **Violation type:** distinguish between internal package access, dependency outside `allowedDependencies`, or a cycle.
+3. **Class or package causing the violation:** trace imports, parameter types, return types, or calls introducing the dependency.
+4. **Design intent:** determine whether the relationship is genuinely needed and which module should own the contract.
+5. **Fix at the boundary:** use a public API, declare a named interface, adjust the allow-list, or refactor dependency direction.
+6. **Re-run verification:** run the architectural test along with related tests to confirm the change introduces no new violations.
 
-Không nên xử lý mọi lỗi bằng cách mở rộng API hoặc thêm tất cả mô-đun vào `allowedDependencies`. Một khai báo rộng có thể làm test qua nhưng khiến ranh giới mất tác dụng. Mỗi phụ thuộc được thêm vào cần có lý do nghiệp vụ và hợp đồng ổn định.
+Do not handle every failure by widening APIs or adding every module to `allowedDependencies`. An overly broad declaration might make the test pass, but it renders boundaries ineffective. Every added dependency should have a business reason and a stable contract.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-check exercise
 
-Với ứng dụng `com.acme.shop`, hãy đánh giá từng thay đổi sau và dự đoán kết quả của `ApplicationModules.of(ShopApplication.class).verify()`:
+For the `com.acme.shop` application, evaluate each of the following changes and predict the result of `ApplicationModules.of(ShopApplication.class).verify()`:
 
-| Thay đổi | Kết quả mong đợi | Lý do |
+| Change | Expected result | Reason |
 |---|---|---|
-| `order` dùng `inventory.Inventory` và khai báo `allowedDependencies = "inventory"` | Hợp lệ | Dùng API package gốc và phụ thuộc được cho phép |
-| `order` dùng `inventory.internal.StockRepository` | Không hợp lệ | Truy cập package nội bộ của mô-đun khác |
-| `order` dùng `inventory.spi.StockReservation`, package được đánh dấu `@NamedInterface("spi")`, và khai báo `inventory::spi` | Hợp lệ | Dùng named interface được công khai và cho phép |
-| `order` chỉ cho phép `customer` nhưng dùng `inventory.Inventory` | Không hợp lệ | Phụ thuộc không có trong allow-list |
-| `order` phụ thuộc `inventory` và `inventory` phụ thuộc ngược `order` | Không hợp lệ | Đồ thị mô-đun có chu trình |
+| `order` uses `inventory.Inventory` and declares `allowedDependencies = "inventory"` | Valid | Uses root package API and dependency is allowed |
+| `order` uses `inventory.internal.StockRepository` | Invalid | Accesses an internal package of another module |
+| `order` uses `inventory.spi.StockReservation`, package annotated with `@NamedInterface("spi")`, and declares `inventory::spi` | Valid | Uses an exposed and allowed named interface |
+| `order` only allows `customer` yet uses `inventory.Inventory` | Invalid | Dependency is not in the allow-list |
+| `order` depends on `inventory` and `inventory` depends back on `order` | Invalid | Module graph contains a cycle |
 
-Hãy thử lần lượt từng trường hợp trong một nhánh làm việc riêng. Với mỗi trường hợp không hợp lệ, ghi lại thông tin Spring Modulith báo và chỉ ra package hoặc quan hệ cần sửa. Khi hoàn thành, giữ bài kiểm tra `ModularityTests` trong CI để các thay đổi sau này tiếp tục được kiểm tra tự động.
+Try each case one by one on a separate working branch. For each invalid case, note the details Spring Modulith reports and identify the package or relationship that needs fixing. Once finished, keep `ModularityTests` in CI so future changes continue to be verified automatically.

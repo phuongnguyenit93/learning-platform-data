@@ -1,225 +1,225 @@
-# Lập ma trận tài nguyên, hành động, danh tính và quyền
+# Building a Matrix of Resources, Actions, Identities, and Permissions
 
-> **Chương:** Chiến lược kiểm thử  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` cho ứng dụng Servlet và Reactive. Các ví dụ dùng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và danh tính JWT/OAuth2/OIDC giả lập.
+> **Chapter:** Testing Strategies  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection using `spring-security-test` for Servlet and Reactive applications. Examples use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC identities.
 
-## 1. Ma trận bảo mật là gì và giải quyết vấn đề nào?
+## 1. What Is a Security Matrix and What Problem Does It Solve?
 
-Trong một ứng dụng, câu nói “người dùng đã đăng nhập thì được truy cập” thường không đủ để viết kiểm thử bảo mật. Người dùng **nào**, hành động **gì**, trên tài nguyên **của ai**, với **quyền nào** và trong **ngữ cảnh nào** là những câu hỏi khác nhau.
+In an application, a statement like “logged-in users can access it” is rarely enough to write security tests. **Which** user, **what** action, on **whose** resource, with **which** permission, and in **what** context are distinct questions.
 
-**Ma trận kiểm thử bảo mật** (*security test matrix*) là bảng mô tả các tổ hợp đầu vào và quyết định truy cập mong đợi. Mỗi dòng của bảng đại diện cho một ca kiểm thử có thể tái hiện được.
+A **security test matrix** is a table describing combinations of inputs and expected access decisions. Each row represents a reproducible test case.
 
 ```text
-                     DANH TÍNH / QUYỀN
-                     Ẩn danh   USER   REPORT_READ   ADMIN
-TÀI NGUYÊN  HÀNH ĐỘNG
-/public      GET         ALLOW   ALLOW     ALLOW      ALLOW
-/reports     GET         DENY    DENY      ALLOW      [theo policy]
-/orders/42   DELETE      DENY    [theo owner/status/CSRF] ...
+                     IDENTITY / PERMISSIONS
+                     Anonymous   USER   REPORT_READ   ADMIN
+RESOURCE    ACTION
+/public      GET       ALLOW    ALLOW     ALLOW       ALLOW
+/reports     GET       DENY     DENY      ALLOW       [per policy]
+/orders/42   DELETE    DENY     [per owner/status/CSRF] ...
 ```
 
-Bảng ví dụ trên chưa đủ chi tiết cho `DELETE /orders/42` vì quyết định còn phụ thuộc **chủ sở hữu**, **trạng thái đơn** và **CSRF token**. Một ma trận hữu ích phải đưa những điều kiện này thành các cột hoặc các biến thể có thể kiểm chứng, không đoán chúng từ vai trò.
+The sample table above is not detailed enough for `DELETE /orders/42` because the decision also depends on **owner**, **order status**, and **CSRF token**. A useful matrix turns these conditions into testable columns or variants rather than guessing them from a role.
 
-Mục tiêu bài học là giúp người học:
+The goal of this lesson is to help you:
 
-- Xác định đúng các trục **tài nguyên × hành động × danh tính × quyền × điều kiện**.
-- Phân biệt role, authority, OAuth2 scope và các thuộc tính như owner/tenant.
-- Chọn các tổ hợp cho phép, từ chối và trường hợp biên mà không tạo hàng nghìn test vô ích.
-- Chuyển dòng ma trận thành dữ liệu test và assertion cho Servlet/Reactive.
-- Kiểm tra các quy tắc ở cả lớp HTTP và lớp service, bao gồm việc **không lộ dữ liệu** và **không gây tác động phụ** khi bị từ chối.
+- Identify the exact axes: **resource × action × identity × permission × context**.
+- Distinguish role, authority, OAuth2 scope, and attributes like owner/tenant.
+- Select allowed, denied, and boundary combinations without generating thousands of pointless tests.
+- Translate matrix rows into test data and assertions for Servlet/Reactive.
+- Verify rules at both the HTTP layer and the service layer, including **no data leakage** and **no side effects** when denied.
 
-## 2. Năm trục cấu thành một dòng kiểm thử
+## 2. Five Axes That Form a Test Row
 
-Một dòng ma trận thường trả lời năm nhóm câu hỏi:
+A matrix row typically answers five groups of questions:
 
-| Trục | Nội dung cần xác định | Ví dụ |
+| Axis | What Must Be Specified | Example |
 |---|---|---|
-| **Tài nguyên** (*resource*) | Đường dẫn/API, loại đối tượng, ID, chủ sở hữu, tenant | `/api/orders/42`, owner = `an`, tenant = `acme` |
-| **Hành động** (*action*) | HTTP method hoặc thao tác nghiệp vụ | `GET`, `POST`, `PATCH`, `DELETE`, `approveOrder` |
-| **Danh tính** (*identity*) | Ẩn danh hay đã xác thực, principal là ai, cách xác thực | anonymous; `an` qua session; đối tác với Bearer JWT |
-| **Quyền** (*permission*) | Role, authority, scope và cách ánh xạ thật | `ROLE_ADMIN`, `ORDER_DELETE`, `SCOPE_partner.read` |
-| **Điều kiện** (*context*) | Owner, tenant, trạng thái đối tượng, CSRF, policy HTTP, thời điểm | cùng tenant, đơn `DRAFT`, CSRF hợp lệ |
+| **Resource** | Path/API, object type, ID, owner, tenant | `/api/orders/42`, owner = `an`, tenant = `acme` |
+| **Action** | HTTP method or business operation | `GET`, `POST`, `PATCH`, `DELETE`, `approveOrder` |
+| **Identity** | Anonymous or authenticated, who the principal is, how authenticated | anonymous; `an` via session; partner with Bearer JWT |
+| **Permission** | Role, authority, scope, and real mapping | `ROLE_ADMIN`, `ORDER_DELETE`, `SCOPE_partner.read` |
+| **Context** | Owner, tenant, object status, CSRF, HTTP policy, timing | same tenant, `DRAFT` order, valid CSRF |
 
-Từ đó định nghĩa **quyết định mong đợi** (*expected decision*) và **bằng chứng kiểm tra** (*assertions*):
+From there, define the **expected decision** and **assertions**:
 
 ```text
 Case = (resource, action, identity, permissions, context)
      -> (decision, HTTP response, observable side effects)
 
-Ví dụ:
+Example:
 ("/api/orders/42", DELETE, "binh",
  ["ORDER_DELETE"], owner="an"; tenant="acme"; csrf=VALID)
  -> DENY, 403, order 42 remains unchanged
 ```
 
-Tài nguyên là **đối tượng chịu tác động**, không đơn thuần là chuỗi URL. Hai request `GET /api/orders/42` và `GET /api/orders/43` có thể khớp cùng một route nhưng đụng hai tài nguyên có chủ sở hữu khác nhau. Nếu chỉ kiểm thử URL pattern, ta dễ bỏ sót lỗi truy cập đối tượng không được phép (*Broken Object Level Authorization* hay BOLA/IDOR).
+A resource is **the target object**, not merely a URL string. Two requests `GET /api/orders/42` and `GET /api/orders/43` can match the same route while hitting two resources with different owners. Testing only URL patterns easily misses unauthorized object access bugs (*Broken Object Level Authorization*, BOLA/IDOR).
 
-Hành động cũng cần ghi rõ: một tài nguyên có thể cho phép `GET` nhưng cấm `DELETE`. Có hệ thống dùng phương thức nghiệp vụ `approveOrder` hoặc `refundPayment` với quyền riêng dù cùng endpoint cập nhật.
+Actions must also be explicit: a resource might allow `GET` while forbidding `DELETE`. Some systems expose business operations like `approveOrder` or `refundPayment` with separate permissions even on similar update endpoints.
 
-### Phân biệt chính xác bốn khái niệm liên quan danh tính
+### Precisely Distinguishing Four Identity-Related Concepts
 
-**Xác thực (*authentication*)** cho biết yêu cầu có đại diện cho một principal hợp lệ không. **Phân quyền (*authorization*)** quyết định principal ấy được làm gì.
+**Authentication** tells whether a request represents a valid principal. **Authorization** decides what that principal may do.
 
-Role, authority và scope liên quan nhưng không đồng nhất:
+Role, authority, and scope are related but not identical:
 
-- `roles = "ADMIN"` trong `@WithMockUser` thường cấp authority `ROLE_ADMIN` để phù hợp với `hasRole("ADMIN")`.
-- `authorities = "REPORT_READ"` cấp chuỗi chính xác `REPORT_READ`, phù hợp với `hasAuthority("REPORT_READ")`.
-- Scope OAuth2 `partner.read` trong resource server thường được ánh xạ thành `SCOPE_partner.read`; ứng dụng có thể thay đổi converter.
-- `ownerId`, `tenantId` hay trạng thái đơn là **thuộc tính đối tượng/ngữ cảnh**, không tự động xuất hiện như một authority.
+- `roles = "ADMIN"` in `@WithMockUser` typically grants authority `ROLE_ADMIN` to match `hasRole("ADMIN")`.
+- `authorities = "REPORT_READ"` grants the exact string `REPORT_READ`, matching `hasAuthority("REPORT_READ")`.
+- OAuth2 scope `partner.read` in a resource server is typically mapped to `SCOPE_partner.read`; applications can customize the converter.
+- `ownerId`, `tenantId`, or order status are **object/context attributes**, and do not automatically appear as an authority.
 
-Ma trận cần thể hiện những khác biệt này. “Có quyền ADMIN” là mô tả chưa chặt nếu code thực thi `hasAuthority("ADMIN")` trong khi test cung cấp `ROLE_ADMIN`.
+The matrix must capture these differences. “Has ADMIN permission” is an imprecise description if the code checks `hasAuthority("ADMIN")` while the test supplies `ROLE_ADMIN`.
 
-## 3. Dựng danh mục tài nguyên và hợp đồng nghiệp vụ
+## 3. Building the Resource Catalog and Business Contract
 
-Xét ứng dụng quản lý đơn hàng có ba nhóm giao tiếp:
+Consider an order management application with three communication channels:
 
-1. **Web/API dùng session hoặc cookie:** nhân viên và khách hàng truy cập đơn hàng, báo cáo; yêu cầu thay đổi trạng thái chịu CSRF protection.
-2. **API đối tác dùng Bearer JWT:** đối tác đọc dữ liệu được phép qua OAuth2 resource server.
-3. **Tài nguyên công khai:** danh mục sản phẩm để ai cũng truy cập.
+1. **Session- or cookie-based Web/API:** staff and customers access orders and reports; state-changing requests are subject to CSRF protection.
+2. **Partner API using Bearer JWT:** partners read authorized data via an OAuth2 resource server.
+3. **Public resources:** product catalog accessible to everyone.
 
-Chọn các quy tắc minh họa:
+Illustrative rules:
 
-| Tài nguyên | Hành động | Quy tắc cho phép | Điều kiện bổ sung |
+| Resource | Action | Allow Rule | Additional Conditions |
 |---|---|---|---|
-| `/public/catalog` | `GET` | Mọi người | Không tiết lộ dữ liệu riêng |
-| `/api/me` | `GET` | Principal đã xác thực | Chỉ trả dữ liệu của principal |
-| `/api/reports` | `GET` | Có authority `REPORT_READ` | Dữ liệu báo cáo theo phạm vi đã cấp |
-| `/api/orders` | `POST` | Người dùng đã xác thực | CSRF hợp lệ với phiên/cookie; dữ liệu hợp lệ |
-| `/api/orders/{id}` | `GET` | Chủ đơn hoặc `ROLE_ADMIN` | Đơn thuộc tenant có thể truy cập |
-| `/api/orders/{id}` | `DELETE` | Chủ đơn hoặc `ROLE_ADMIN` | CSRF hợp lệ; đơn ở trạng thái `DRAFT` |
-| `/partner/data` | `GET` | JWT hợp lệ có scope `partner.read` | Dữ liệu chỉ thuộc đối tác/tenant được cấp |
-| Các route khác | Tùy hành động | Từ chối theo chính sách mặc định | Ngoại lệ chỉ khi được khai báo rõ |
+| `/public/catalog` | `GET` | Everyone | Do not disclose private data |
+| `/api/me` | `GET` | Authenticated principal | Return only the principal's data |
+| `/api/reports` | `GET` | Has `REPORT_READ` authority | Report data within granted scope |
+| `/api/orders` | `POST` | Authenticated user | Valid CSRF for session/cookie; valid payload |
+| `/api/orders/{id}` | `GET` | Order owner or `ROLE_ADMIN` | Order belongs to accessible tenant |
+| `/api/orders/{id}` | `DELETE` | Order owner or `ROLE_ADMIN` | Valid CSRF; order in `DRAFT` status |
+| `/partner/data` | `GET` | Valid JWT with scope `partner.read` | Data belongs only to granted partner/tenant |
+| Other routes | Depends on action | Deny per default policy | Exceptions only when explicitly declared |
 
-Đây là **hợp đồng ví dụ**, không phải mặc định áp dụng cho mọi dự án Spring Security. Trong một hệ thống khác, admin vẫn có thể bị ràng buộc tenant, chủ đơn có thể không được xóa, hoặc policy có thể trả `404` thay `403` để che giấu sự tồn tại của tài nguyên.
+This is an **example contract**, not a universal default for every Spring Security project. In another system, admins might still be tenant-scoped, owners might not be allowed to delete, or the policy might return `404` instead of `403` to hide resource existence.
 
-Đặt giả định HTTP rõ ràng từ đầu:
+Establish clear HTTP assumptions up front:
 
-- Nhánh API ví dụ trả **`401` khi chưa xác thực**, **`403` khi đã xác thực nhưng thiếu quyền**, `200`/`201`/`204` khi thành công.
-- Ứng dụng dùng form login thông thường có thể trả **`302`** đến trang đăng nhập cho người ẩn danh; trường hợp đó cần cập nhật kỳ vọng của ma trận.
-- Với một thao tác hợp lệ về quyền nhưng bị chặn do **trạng thái nghiệp vụ** (`SETTLED`/`CLOSED`), ví dụ chọn `409 Conflict`; đừng trộn mọi lỗi nghiệp vụ vào `403`.
-- Đối với thao tác thay đổi trạng thái qua session/cookie, CSRF là một tiền điều kiện độc lập với quyền.
-- `GET /partner/data` đi qua resource server có decoder JWT và scope mapping phù hợp; khi dùng helper JWT giả lập, ta đang thử logic phân quyền, không xác minh token thật.
+- The example API branch returns **`401` when unauthenticated**, **`403` when authenticated without permission**, and `200`/`201`/`204` on success.
+- Typical form-login apps may return **`302`** redirecting to the login page for anonymous users; in that case, update matrix expectations accordingly.
+- For an operation permitted by authorization yet blocked by **business state** (`SETTLED`/`CLOSED`), pick e.g. `409 Conflict`; do not lump every business rule failure into `403`.
+- For state-changing operations via session/cookie, CSRF is a precondition independent of permissions.
+- `GET /partner/data` goes through a resource server with an appropriate JWT decoder and scope mapping; when using mock JWT helpers, we are testing authorization logic, not real token verification.
 
-Ma trận chính xác bắt đầu từ quyết định nghiệp vụ đã thống nhất. Nếu không thống nhất “admin có vượt giới hạn tenant không?”, không có cơ sở chắc chắn để ghi kết quả `ALLOW` hay `DENY`.
+An accurate matrix starts from agreed business decisions. Without agreeing on “can an admin cross tenant boundaries?”, there is no solid basis to mark `ALLOW` or `DENY`.
 
-## 4. Xây dựng danh mục danh tính và dữ liệu mẫu
+## 4. Building the Identity Catalog and Sample Fixtures
 
-Để số test có ý nghĩa, tạo **những danh tính khác nhau ở đúng điểm policy phân biệt**:
+To keep the test count meaningful, create **identities that differ at the exact points the policy distinguishes**:
 
-| Mã | Danh tính mẫu | Authentication | Quyền/thuộc tính |
+| Code | Sample Identity | Authentication | Permissions / Attributes |
 |---|---|---|---|
-| `I0` | Khách ẩn danh | Không có | Không có authorities |
-| `I1` | `an` — khách hàng | Session | `ROLE_USER`; tenant `acme` |
-| `I2` | `binh` — khách hàng | Session | `ROLE_USER`; tenant `acme` |
-| `I3` | `chi` — khách hàng | Session | `ROLE_USER`; tenant `beta` |
-| `I4` | `lan` — nhân viên báo cáo | Session | `ROLE_USER`, `REPORT_READ`; tenant `acme` |
-| `I5` | `admin` — quản trị viên | Session | `ROLE_ADMIN`; quyền tenant theo policy đã chọn |
-| `I6` | `partner-r` — đối tác | Bearer JWT | Scope `partner.read`, tenant `acme` |
-| `I7` | `partner-w` — đối tác | Bearer JWT | Scope `partner.write`, **không có** `partner.read` |
-| `I8` | Principal hết hạn/credential không hợp lệ | Credential lỗi | Không được xác thực thành công |
+| `I0` | Anonymous guest | None | No authorities |
+| `I1` | `an` — customer | Session | `ROLE_USER`; tenant `acme` |
+| `I2` | `binh` — customer | Session | `ROLE_USER`; tenant `acme` |
+| `I3` | `chi` — customer | Session | `ROLE_USER`; tenant `beta` |
+| `I4` | `lan` — report staff | Session | `ROLE_USER`, `REPORT_READ`; tenant `acme` |
+| `I5` | `admin` — administrator | Session | `ROLE_ADMIN`; tenant scope per chosen policy |
+| `I6` | `partner-r` — partner | Bearer JWT | Scope `partner.read`, tenant `acme` |
+| `I7` | `partner-w` — partner | Bearer JWT | Scope `partner.write`, **missing** `partner.read` |
+| `I8` | Expired principal / invalid credentials | Bad credentials | Must not authenticate successfully |
 
-Tạo tài nguyên mẫu có khác biệt vừa đủ:
+Create sample resources with just enough variation:
 
-| Tài nguyên mẫu | Chủ sở hữu | Tenant | Trạng thái |
+| Sample Resource | Owner | Tenant | Status |
 |---|---|---|---|
-| Đơn `42` | `an` | `acme` | `DRAFT` |
-| Đơn `43` | `binh` | `acme` | `DRAFT` |
-| Đơn `44` | `an` | `acme` | `CLOSED` |
-| Đơn `50` | `chi` | `beta` | `DRAFT` |
+| Order `42` | `an` | `acme` | `DRAFT` |
+| Order `43` | `binh` | `acme` | `DRAFT` |
+| Order `44` | `an` | `acme` | `CLOSED` |
+| Order `50` | `chi` | `beta` | `DRAFT` |
 
-Những bản ghi này cố tình tạo ra hai ranh giới tách biệt:
+These records intentionally isolate two boundaries:
 
-- **Ownership:** `an` và `binh` cùng tenant nhưng chỉ một người là chủ đơn `42`.
-- **Tenant:** `an` và `chi` ở hai tenant khác nhau dù đều có `ROLE_USER`.
+- **Ownership:** `an` and `binh` share a tenant, yet only one owns order `42`.
+- **Tenant:** `an` and `chi` are in different tenants even though both have `ROLE_USER`.
 
-Nếu chỉ tạo hai user thuộc hai tenant, một test trả `403` không cho biết hệ thống chặn nhờ ownership hay tenant. Nên tạo những cặp dữ liệu chỉ khác **một biến quan trọng**, để lý giải kết quả được.
+If you only create two users in different tenants, a `403` test cannot tell whether the system blocked due to ownership or tenant. Create data pairs differing by **one key variable** so results are explainable.
 
-Đặc biệt, tenant/owner trong ma trận phải phản ánh **nguồn dữ liệu tin cậy**. Test cần thử tình huống người dùng chỉnh `ownerId` hoặc `tenantId` trong request; hệ thống không được tin các trường đó để vượt quyền nếu chúng không được xác minh ở máy chủ.
+In particular, tenant/owner in the matrix must reflect **a trusted data source**. Tests should probe cases where a user modifies `ownerId` or `tenantId` in the request; the system must not trust those fields to bypass permissions unless verified server-side.
 
-## 5. Ma trận kiểm thử HTTP đủ chi tiết
+## 5. A Sufficiently Detailed HTTP Test Matrix
 
-Quy ước:
+Conventions:
 
-- `ALLOW` = xử lý request; `DENY` = từ chối truy cập.
-- `C+` = CSRF token hợp lệ; `C−` = thiếu hoặc token không hợp lệ.
-- Dấu `—` = điều kiện không liên quan đến tình huống này.
-- Ký hiệu `I0`…`I8` và ID đơn lấy từ hai bảng trước.
-- Dữ liệu đầu vào khác (payload, session, claim, profile) đều được tạo hợp lệ, trừ yếu tố mà dòng test đang chủ ý thay đổi.
+- `ALLOW` = process request; `DENY` = deny access.
+- `C+` = valid CSRF token; `C−` = missing or invalid token.
+- `—` = condition irrelevant to this scenario.
+- Symbols `I0`…`I8` and order IDs refer to the two tables above.
+- All other inputs (payload, session, claims, profile) are valid, except the factor intentionally varied by that test row.
 
-### 5.1. Công khai, xác thực và quyền theo authority
+### 5.1. Public Access, Authentication, and Authority-Based Permissions
 
-| ID | Tài nguyên + action | Danh tính | Quyền / ngữ cảnh | Quyết định | HTTP mong đợi | Assertion bổ sung |
+| ID | Resource + Action | Identity | Permissions / Context | Decision | Expected HTTP | Additional Assertions |
 |---|---|---|---|---|---|---|
-| `M01` | `GET /public/catalog` | `I0` | — | ALLOW | `200` | Chỉ dữ liệu công khai |
-| `M02` | `GET /api/me` | `I0` | — | DENY | `401` | Không có dữ liệu tài khoản |
-| `M03` | `GET /api/me` | `I1` | `ROLE_USER` | ALLOW | `200` | Trả dữ liệu của `an` |
-| `M04` | `GET /api/reports` | `I0` | — | DENY | `401` | Không lộ báo cáo |
-| `M05` | `GET /api/reports` | `I1` | Thiếu `REPORT_READ` | DENY | `403` | Không lộ báo cáo |
-| `M06` | `GET /api/reports` | `I4` | Có `REPORT_READ` | ALLOW | `200` | Báo cáo trong phạm vi quyền |
-| `M07` | `POST /api/reports` | `I4` | C+ nếu API yêu cầu CSRF | DENY | `403` | Không vô tình cho phép method khác |
+| `M01` | `GET /public/catalog` | `I0` | — | ALLOW | `200` | Public data only |
+| `M02` | `GET /api/me` | `I0` | — | DENY | `401` | No account data |
+| `M03` | `GET /api/me` | `I1` | `ROLE_USER` | ALLOW | `200` | Returns `an`'s data |
+| `M04` | `GET /api/reports` | `I0` | — | DENY | `401` | No report leaked |
+| `M05` | `GET /api/reports` | `I1` | Missing `REPORT_READ` | DENY | `403` | No report leaked |
+| `M06` | `GET /api/reports` | `I4` | Has `REPORT_READ` | ALLOW | `200` | Report within allowed scope |
+| `M07` | `POST /api/reports` | `I4` | C+ if API requires CSRF | DENY | `403` | Must not accidentally allow other methods |
 
-`M07` giả định ứng dụng **từ chối method chưa công bố bằng security policy** trước khi xử lý controller. Nếu thiết kế ứng dụng để request đi qua security rồi controller trả `405 Method Not Allowed`, kỳ vọng phải được ghi là `405`; trường hợp này không thể dùng để thay thế kiểm thử phân quyền trên method thực sự được hỗ trợ.
+`M07` assumes the application **denies undeclared methods via security policy** before controller handling. If the application lets the request pass security and the controller returns `405 Method Not Allowed`, the expectation should be recorded as `405`; that case cannot substitute for testing authorization on actually supported methods.
 
-Một ca quan trọng là `M05`: nếu rule bị thay sai từ `hasAuthority("REPORT_READ")` thành `authenticated()`, `M06` vẫn có thể xanh, nhưng `M05` phải thất bại.
+A critical case is `M05`: if the rule is mistakenly changed from `hasAuthority("REPORT_READ")` to `authenticated()`, `M06` may still pass, whereas `M05` must fail.
 
-### 5.2. Quyền theo tài nguyên, tenant và trạng thái
+### 5.2. Permissions by Resource, Tenant, and Status
 
-| ID | Tài nguyên + action | Chủ thể | Tình huống | Quyết định | HTTP mong đợi | Assertion bổ sung |
+| ID | Resource + Action | Subject | Scenario | Decision | Expected HTTP | Additional Assertions |
 |---|---|---|---|---|---|---|
-| `M08` | `GET /api/orders/42` | `I1` = `an` | Chủ đơn, cùng tenant | ALLOW | `200` | Đúng thông tin đơn `42` |
-| `M09` | `GET /api/orders/42` | `I2` = `binh` | Cùng tenant, khác chủ | DENY | `403` | Không lộ dữ liệu đơn |
-| `M10` | `GET /api/orders/50` | `I1` = `an` | Khác tenant, khác chủ | DENY | `403` | Không lộ dữ liệu tenant `beta` |
-| `M11` | `GET /api/orders/42` | `I5` = `admin` | Có `ROLE_ADMIN` | ALLOW | `200` | Đúng dữ liệu và phạm vi admin |
-| `M12` | `DELETE /api/orders/42` | `I2` = `binh` | Khác chủ; C+ | DENY | `403` | Đơn `42` vẫn tồn tại |
-| `M13` | `DELETE /api/orders/42` | `I1` = `an` | Chủ đơn, `DRAFT`; C+ | ALLOW | `204` | Đơn `42` được xóa |
-| `M14` | `DELETE /api/orders/44` | `I1` = `an` | Chủ đơn nhưng `CLOSED`; C+ | BUSINESS DENY | `409` | Đơn `44` không đổi |
+| `M08` | `GET /api/orders/42` | `I1` = `an` | Order owner, same tenant | ALLOW | `200` | Exact data for order `42` |
+| `M09` | `GET /api/orders/42` | `I2` = `binh` | Same tenant, different owner | DENY | `403` | No order data leaked |
+| `M10` | `GET /api/orders/50` | `I1` = `an` | Different tenant, different owner | DENY | `403` | No data from tenant `beta` leaked |
+| `M11` | `GET /api/orders/42` | `I5` = `admin` | Has `ROLE_ADMIN` | ALLOW | `200` | Exact data and admin scope |
+| `M12` | `DELETE /api/orders/42` | `I2` = `binh` | Different owner; C+ | DENY | `403` | Order `42` still exists |
+| `M13` | `DELETE /api/orders/42` | `I1` = `an` | Order owner, `DRAFT`; C+ | ALLOW | `204` | Order `42` is deleted |
+| `M14` | `DELETE /api/orders/44` | `I1` = `an` | Order owner, but `CLOSED`; C+ | BUSINESS DENY | `409` | Order `44` unchanged |
 
-`M14` chứng minh giới hạn trạng thái nghiệp vụ; `M12` chứng minh phân quyền. Hai loại từ chối khác nhau có thể cần cơ chế và HTTP status khác nhau. Nếu dự án chủ ý định nghĩa trạng thái là một phần của authorization policy thì `M14` có thể dùng `403`, nhưng phải thống nhất và test đúng thiết kế đó.
+`M14` proves business-state boundaries; `M12` proves authorization. Two different kinds of denial may need distinct mechanisms and HTTP status codes. If the project intentionally models status as part of the authorization policy, `M14` may use `403`, provided the design is consistent and tested as such.
 
-`M11` giả định role admin được truy cập đơn thuộc tenant được cấp quyền. Để kiểm chứng admin có vượt tenant hay không, phải bổ sung một dòng với `I5` truy cập đơn `50` và kỳ vọng theo policy thực tế.
+`M11` assumes the admin role may access orders in an authorized tenant. To verify whether an admin can cross tenants, add a row with `I5` accessing order `50` with the expectation matching actual policy.
 
-### 5.3. CSRF, token, scope và xác thực thực
+### 5.3. CSRF, Tokens, Scopes, and Real Authentication
 
-| ID | Tài nguyên + action | Danh tính | Điều kiện | Quyết định | HTTP mong đợi | Assertion bổ sung |
+| ID | Resource + Action | Identity | Condition | Decision | Expected HTTP | Additional Assertions |
 |---|---|---|---|---|---|---|
-| `M15` | `POST /api/orders` | `I1` | C−; payload hợp lệ | DENY | `403` | Không tạo đơn |
-| `M16` | `POST /api/orders` | `I1` | C+; payload hợp lệ | ALLOW | `201` | Chủ đơn mới là `an` |
-| `M17` | `GET /partner/data` | `I0` | Không Bearer token | DENY | `401` | Có challenge phù hợp |
-| `M18` | `GET /partner/data` | `I7` | Chỉ `partner.write` | DENY | `403` | Không lộ dữ liệu đối tác |
-| `M19` | `GET /partner/data` | `I6` | `partner.read` và đúng tenant | ALLOW | `200` | Chỉ trả dữ liệu `acme` |
-| `M20` | `GET /partner/data` | `I8` | JWT hết hạn/sai chữ ký/issuer | DENY | `401` | Decoder từ chối token |
-| `M21` | `GET /partner/data` | `I6` | Scope đúng nhưng yêu cầu dữ liệu `beta` | DENY | `403` | Không truy xuất tenant khác |
+| `M15` | `POST /api/orders` | `I1` | C−; valid payload | DENY | `403` | No order created |
+| `M16` | `POST /api/orders` | `I1` | C+; valid payload | ALLOW | `201` | New order owner is `an` |
+| `M17` | `GET /partner/data` | `I0` | No Bearer token | DENY | `401` | Appropriate challenge present |
+| `M18` | `GET /partner/data` | `I7` | Only `partner.write` | DENY | `403` | No partner data leaked |
+| `M19` | `GET /partner/data` | `I6` | `partner.read` and right tenant | ALLOW | `200` | Returns only `acme` data |
+| `M20` | `GET /partner/data` | `I8` | Expired JWT / bad signature / wrong issuer | DENY | `401` | Decoder rejects token |
+| `M21` | `GET /partner/data` | `I6` | Right scope, but requests `beta` data | DENY | `403` | Does not access another tenant |
 
-**`M20` cần test qua decoder/validator thật.** Nếu dùng `jwt()` hoặc `mockJwt()` từ `spring-security-test`, test giả lập một `Authentication` hoặc JWT đã được chấp nhận và không kiểm chứng chữ ký, thời hạn hay issuer. Vì vậy không thể gán M20 cho một test chỉ dùng các helper ấy.
+**`M20` must be tested through a real decoder/validator.** Using `jwt()` or `mockJwt()` from `spring-security-test` simulates an already-accepted `Authentication` or JWT and does not verify signature, expiry, or issuer. Therefore, M20 cannot be satisfied by a test using only those helpers.
 
-**`M15` và `M16` áp dụng cho nhánh dùng cookie/session có CSRF protection.** Với resource server thuần Bearer token được gửi tường minh bằng Authorization header, yêu cầu CSRF tùy vào cách ứng dụng sử dụng credentials và cấu hình security; không được tự động áp dụng quy tắc của session cho mọi API.
+**`M15` and `M16` apply to the cookie/session branch with CSRF protection.** For a pure Bearer-token resource server sent explicitly via the `Authorization` header, CSRF requirements depend on how the application uses credentials and configures security; do not automatically apply session rules to every API.
 
-## 6. Từ ma trận đầy đủ sang tập ca kiểm thử gọn nhưng hiệu quả
+## 6. From a Full Matrix to a Lean, Effective Test Suite
 
-Nếu có 8 principal × 5 tài nguyên × 4 HTTP method × 3 trạng thái × 2 trạng thái CSRF, phép nhân cơ học tạo ra 960 tổ hợp. Nhiều tổ hợp vô nghĩa: `GET` công khai không cần CSRF, JWT scope không liên quan trực tiếp đến controller chỉ dùng session, hoặc một endpoint không hỗ trợ `DELETE`.
+With 8 principals × 5 resources × 4 HTTP methods × 3 statuses × 2 CSRF states, mechanical multiplication produces 960 combinations. Many are meaningless: public `GET` does not need CSRF, JWT scopes do not directly apply to a session-only controller, or an endpoint does not support `DELETE`.
 
-Lập ma trận theo ba bước:
+Build the matrix in three steps:
 
-1. **Liệt kê route và quy tắc thật:** tài nguyên, action được hỗ trợ, cơ chế xác thực, quyền cần có, dữ liệu liên quan.
-2. **Phân hoạch các giá trị tương đương:** ví dụ quyền đủ/thiếu; cùng chủ/khác chủ; cùng tenant/khác tenant; CSRF hợp lệ/thiếu. Nếu hai principal cùng kích hoạt đúng một nhánh policy, có thể chọn một đại diện.
-3. **Thêm ranh giới có rủi ro cao:** path ID khác owner, cùng role nhưng khác tenant, HTTP method không công bố, order trạng thái đóng, JWT sai issuer, claim bị giả mạo.
+1. **List real routes and rules:** resources, supported actions, authentication mechanisms, required permissions, and related data.
+2. **Partition equivalence classes:** e.g., sufficient/missing permission; same/different owner; same/different tenant; valid/missing CSRF. If two principals trigger the exact same policy branch, pick one representative.
+3. **Add high-risk boundaries:** path ID belonging to a different owner, same role in a different tenant, undeclared HTTP method, closed order state, wrong JWT issuer, spoofed claims.
 
-Để mỗi rule có bằng chứng đủ mạnh, tối thiểu nên cân nhắc:
+For every rule to have strong evidence, include at least:
 
-- Một **ca cho phép** với toàn bộ điều kiện hợp lệ.
-- Một **ca thiếu xác thực** nếu endpoint yêu cầu danh tính.
-- Một **ca đã xác thực nhưng thiếu quyền**.
-- Một **ca thay đổi thuộc tính tài nguyên** như owner hoặc tenant trong khi giữ danh tính và quyền như cũ.
-- Một **ca sai điều kiện HTTP/ngữ cảnh**, ví dụ CSRF thiếu trên thao tác ghi.
-- Một **ca đã bị từ chối nhưng không tạo side effect** nếu request thay đổi trạng thái.
+- One **allowed case** with all conditions valid.
+- One **unauthenticated case** if the endpoint requires identity.
+- One **authenticated-without-permission case**.
+- One **resource-attribute-changed case** such as owner or tenant while keeping identity and permissions unchanged.
+- One **invalid HTTP/context condition case**, such as missing CSRF on a write operation.
+- One **denied case asserting no side effects** if the request mutates state.
 
-Không cần thực hiện mọi dòng ở mọi tầng test. Với những tổ hợp lớn, dùng **pairwise/covering array** như kỹ thuật giảm số ca sau khi đã giữ lại các ca trọng yếu; không được để thuật toán giảm tổ hợp loại mất trường hợp từ chối có rủi ro cao.
+You do not need to run every row at every test layer. For large combinations, apply **pairwise/covering array** techniques to shrink test count only after keeping critical cases; never let combinatorial reduction drop high-risk denial cases.
 
-Một quy tắc bao phủ có ích hơn tỷ lệ test code là: **Nếu thay đổi matcher từ quyền hẹp sang `authenticated()`, test nào sẽ đỏ?** Nếu không có câu trả lời, vẫn thiếu ca negative cho phép quá rộng.
+A coverage rule more useful than line coverage is: **If a matcher is changed from a narrow permission to `authenticated()`, which test turns red?** If there is no answer, negative coverage for overly broad access is missing.
 
-## 7. Chuyển từng dòng thành một đặc tả test
+## 7. Turning Each Row into a Test Specification
 
-Mỗi dòng ma trận phải mô tả đủ đầu vào và bằng chứng:
+Each matrix row must fully describe inputs and evidence:
 
 ```text
 CASE M12
@@ -233,7 +233,7 @@ CASE M12
   Control assertion: no order-deleted domain event emitted
 ```
 
-Tên test có thể phản ánh trực tiếp chính sách:
+Test names can directly reflect the policy:
 
 ```text
 M12_otherOwnerCannotDeleteEvenWithValidCsrf
@@ -242,19 +242,19 @@ M14_ownerCannotDeleteClosedOrder
 M18_partnerWithoutReadScopeCannotRead
 ```
 
-Tại sao cần thêm “CSRF hợp lệ” trong `M12`? Vì nếu thiếu CSRF, filter có thể trả `403` trước khi ownership rule được gọi. Khi đó test xanh dù rule ownership đã bị gỡ. Để chứng minh phân quyền, hãy làm **tất cả điều kiện khác đều hợp lệ**, chỉ thay yếu tố quyền muốn kiểm tra.
+Why include “valid CSRF” in `M12`? Because if CSRF is missing, the filter may return `403` before the ownership rule is invoked. Then the test stays green even if the ownership rule is deleted. To prove authorization, keep **all other conditions valid** and vary only the permission factor under test.
 
-Với kiểm thử từ chối, không chỉ kiểm tra status. Chẳng hạn:
+For denial tests, assert more than just status. For instance:
 
-- `M09`: kiểm tra body không chứa địa chỉ giao hàng hoặc số điện thoại của `an`.
-- `M12`: xác nhận đơn `42` còn tồn tại, trường trạng thái không đổi, không phát sự kiện xóa.
-- `M21`: xác nhận không trả dữ liệu của tenant `beta` ngay cả khi token có scope đọc hợp lệ.
+- `M09`: check the body does not contain `an`'s shipping address or phone number.
+- `M12`: confirm order `42` still exists, status field is unchanged, and no deletion event is emitted.
+- `M21`: confirm no data from tenant `beta` is returned even when the token has a valid read scope.
 
-## 8. Dữ liệu hóa ma trận thành kiểm thử Servlet với MockMvc
+## 8. Turning the Matrix into Servlet Tests with MockMvc
 
-`MockMvc` giúp đưa các dòng ma trận thành request Servlet. Ví dụ dưới đây giả định ứng dụng có endpoint `GET /api/reports` với `SecurityFilterChain` yêu cầu `REPORT_READ`, cấu hình API trả `401` khi chưa xác thực và controller trả `200` khi được phép.
+`MockMvc` turns matrix rows into Servlet requests. The example below assumes the app exposes `GET /api/reports` with a `SecurityFilterChain` requiring `REPORT_READ`, an API config returning `401` when unauthenticated, and a controller returning `200` when allowed.
 
-Để kiểm tra filter chain thật của ứng dụng, có thể dùng `@SpringBootTest` + `@AutoConfigureMockMvc` (hoặc `@WebMvcTest` + cấu hình security được nạp đúng, nếu muốn kiểm thử theo lát cắt).
+To test the application's real filter chain, use `@SpringBootTest` + `@AutoConfigureMockMvc` (or `@WebMvcTest` + properly imported security configuration for slice testing).
 
 ```java
 @SpringBootTest
@@ -305,15 +305,15 @@ class ReportAccessMatrixTest {
 }
 ```
 
-Những `import` Java được lược bỏ: các hàm `get()`, `user()` và `status()` thuộc thư viện test tương ứng; `Arguments`, `ParameterizedTest`, `MethodSource` thuộc JUnit Jupiter; `SimpleGrantedAuthority` và `GrantedAuthority` thuộc Spring Security. `caseId` giúp kết quả báo lỗi liên kết ngược đến dòng ma trận; trong một project cụ thể nên đưa ID vào tên test/log khi runner hiển thị.
+Java `import` statements are omitted: `get()`, `user()`, and `status()` come from their respective test libraries; `Arguments`, `ParameterizedTest`, and `MethodSource` belong to JUnit Jupiter; `SimpleGrantedAuthority` and `GrantedAuthority` belong to Spring Security. `caseId` links failure reports back to the matrix row; in a real project, include the ID in the test display name or log output.
 
-Cách sinh `GrantedAuthority[]` từ danh sách chính xác tránh nhầm giữa role và authority. Nếu code dùng `hasRole("ADMIN")`, hàng tương ứng cần có `ROLE_ADMIN`, không phải `ADMIN`.
+Building `GrantedAuthority[]` from exact strings avoids confusing roles with authorities. If code checks `hasRole("ADMIN")`, the corresponding row needs `ROLE_ADMIN`, not `ADMIN`.
 
-**Kiểm tra độ tin cậy của ca test:** nếu controller thật không tồn tại hoặc trả `404`, ca `M06` phải đỏ. Nếu `MockMvc` đang được cấu hình `addFilters = false`, ca `M05` không thể chứng minh filter chain. Nếu service được mock trong `@WebMvcTest`, không suy luận rằng permission ở service thật đã chạy.
+**Sanity-checking test reliability:** if the real controller does not exist or returns `404`, `M06` must turn red. If `MockMvc` is configured with `addFilters = false`, `M05` cannot prove the filter chain. If a service is mocked in `@WebMvcTest`, do not conclude that real service permissions executed.
 
-### Hàng kiểm thử CSRF cho POST/DELETE
+### Matrix Rows Testing CSRF for POST/DELETE
 
-Đối với nhánh dùng session có CSRF, Servlet cung cấp `csrf()` trong `SecurityMockMvcRequestPostProcessors`:
+For the session branch with CSRF enabled, Servlet provides `csrf()` in `SecurityMockMvcRequestPostProcessors`:
 
 ```java
 mvc.perform(post("/api/orders")
@@ -330,11 +330,11 @@ mvc.perform(post("/api/orders")
     .andExpect(status().isCreated());
 ```
 
-Các ví dụ giả định endpoint và dữ liệu hợp lệ, người dùng có quyền tạo đơn và CSRF đang bật cho nhánh này. Để chứng minh `M15`/`M16` đầy đủ, test nên kiểm tra số đơn trước/sau, chủ sở hữu đơn mới hoặc repository nếu cần.
+These examples assume a valid endpoint and payload, user permission to create orders, and CSRF enabled for this branch. To fully prove `M15`/`M16`, tests should check order count before/after, the new order's owner, or the repository as needed.
 
-### Hàng kiểm thử owner và tenant
+### Matrix Rows Testing Owner and Tenant
 
-Test `M12` có thể thực hiện theo cấu trúc dưới đây. Bản ghi `42` với owner `an` và trạng thái `DRAFT` phải được seed trong fixture; test nhận diện đúng dữ liệu đã tạo.
+Test `M12` can follow the structure below. Record `42` with owner `an` and status `DRAFT` must be seeded in the fixture; the test inspects the created data accurately.
 
 ```java
 @Test
@@ -349,13 +349,13 @@ void m12_otherOwnerCannotDeleteEvenWithValidCsrf() throws Exception {
 }
 ```
 
-Đây là **mảnh ví dụ tích hợp**: `orderRepository` và fixture phải tồn tại trong project; ví dụ chỉ thể hiện cách dựng request và assertion. Cũng cần kiểm tra các trường quan trọng không đổi nếu request có thể thay đổi một phần dữ liệu trước khi bị từ chối. Với một test service được bọc transaction, cần lưu ý thời điểm flush/commit để assertion về DB đáng tin cậy.
+This is an **integration snippet**: `orderRepository` and the fixture must exist in the project; the snippet merely demonstrates request setup and assertions. Also verify key fields remain unchanged if the request could partially mutate data before denial. For tests wrapped in a transaction, watch flush/commit timing so DB assertions remain trustworthy.
 
-**Đừng** cho client gửi `ownerId = "an"` rồi dùng trực tiếp trường đó để giả lập “là chủ sở hữu”. Chủ thể của request phải đến từ `Authentication` tin cậy; owner thật lấy từ tài nguyên đã lưu.
+**Do not** let the client send `ownerId = "an"` and use that field directly to pretend “is owner”. The request subject must come from a trusted `Authentication`; the real owner comes from the persisted resource.
 
-## 9. Chuyển ma trận sang WebTestClient trong Reactive
+## 9. Translating the Matrix to WebTestClient in Reactive
 
-Ứng dụng WebFlux dùng `SecurityWebFilterChain` và Reactor security context. Với `WebTestClient` bind vào application context, có thể áp dụng `springSecurity()` để thêm security test support:
+WebFlux applications use `SecurityWebFilterChain` and the Reactor security context. With `WebTestClient` bound to the application context, apply `springSecurity()` to add security test support:
 
 ```java
 @SpringBootTest(properties = "spring.main.web-application-type=reactive")
@@ -393,33 +393,33 @@ class ReactiveReportMatrixTest {
 }
 ```
 
-`springSecurity()` và `mockUser()` ở đây là các API của `SecurityMockServerConfigurers` và `SecurityMockServerRequestPostProcessors`. Để kiểm tra request CSRF trong Reactive, dùng `mutateWith(csrf())`; để giả lập JWT, dùng `mutateWith(mockJwt())`.
+`springSecurity()` and `mockUser()` here are APIs from `SecurityMockServerConfigurers` and `SecurityMockServerRequestPostProcessors`. To test CSRF requests in Reactive, use `mutateWith(csrf())`; to mock JWT, use `mutateWith(mockJwt())`.
 
-Cùng một ý tưởng ma trận áp dụng cho cả Servlet và Reactive, nhưng các helper xây dựng request khác nhau. Kiểm tra rằng mã test sử dụng đúng bộ helper cho stack, và app đang nạp chain/filter tương ứng.
+The same matrix concept applies to both Servlet and Reactive, though request-building helpers differ. Verify that test code uses the right helper set for the stack and that the app loads the corresponding chain/filter.
 
-Nếu `WebTestClient` được bind **đến một server qua mạng** bằng `bindToServer()`, đừng dùng mock authentication trong client như thể nó thay cho credential HTTP thật. Khi đó cần gửi Authorization header hoặc cookie/token thực để chứng minh đường đi qua authentication mechanism.
+If `WebTestClient` is bound **to a live server over the network** via `bindToServer()`, do not use mock authentication on the client as a substitute for real HTTP credentials. Send an actual `Authorization` header or real cookie/token to prove the path through the authentication mechanism.
 
-## 10. JWT/OAuth2/OIDC: thêm claims, scope và loại danh tính vào ma trận
+## 10. JWT/OAuth2/OIDC: Adding Claims, Scopes, and Identity Types to the Matrix
 
-Với token-based security, danh tính không thể được mô tả bằng mỗi username. Có thể cần các trường:
+With token-based security, identity cannot be described by username alone. You may need fields such as:
 
-| Trường | Ví dụ | Mục đích trong policy |
+| Field | Example | Purpose in Policy |
 |---|---|---|
-| `sub` | `partner-r` | Định danh principal |
-| `iss` | `https://idp.example.test` | Token phải đến từ issuer được tin cậy |
-| `aud` | `orders-api` | Token được phát hành cho API phù hợp |
-| `exp` | Timestamp tương lai | Token còn hạn |
-| `scope`/`scp` | `partner.read` | Cấp quyền đọc |
-| `tenant_id` | `acme` | Giới hạn dữ liệu theo tenant |
-| Loại authentication | Bearer JWT, OAuth2 login, OIDC login | Xác định nhánh security áp dụng |
+| `sub` | `partner-r` | Principal identifier |
+| `iss` | `https://idp.example.test` | Token must come from a trusted issuer |
+| `aud` | `orders-api` | Token was issued for the intended API |
+| `exp` | Future timestamp | Token is not expired |
+| `scope`/`scp` | `partner.read` | Grants read permission |
+| `tenant_id` | `acme` | Restricts data by tenant |
+| Authentication type | Bearer JWT, OAuth2 login, OIDC login | Identifies which security branch applies |
 
-Có hai **nhóm ca kiểm thử phải tách rõ**:
+Two **test groups must be kept distinct**:
 
-**Nhóm A — Authorization theo identity/claims đã được chấp nhận.** Dùng JWT/OAuth2/OIDC giả lập để thay scope, principal, claim, authorities và xem policy cho phép hoặc từ chối. Trên Servlet dùng `jwt()`, `oauth2Login()`, `oidcLogin()`; trên Reactive dùng `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()`. Các helper này cung cấp authentication giả lập; chúng không chạy đầy đủ quá trình cấp token/đăng nhập thật.
+**Group A — Authorization based on already-accepted identity/claims.** Use mock JWT/OAuth2/OIDC to vary scopes, principal, claims, and authorities and verify whether policy allows or denies. On Servlet use `jwt()`, `oauth2Login()`, `oidcLogin()`; on Reactive use `mockJwt()`, `mockOAuth2Login()`, `mockOidcLogin()`. These helpers provide mock authentication; they do not run the full real token-issuance or login flow.
 
-**Nhóm B — Authentication/validation thực.** Gửi token thật, đã ký sai, hết hạn, có issuer/audience không hợp lệ hoặc không có token qua HTTP vào decoder/validator thực và kiểm tra bị từ chối. Cần fixture và cấu hình của resource server phù hợp; không thể dùng helper nhóm A để chứng minh nhóm B.
+**Group B — Real authentication/validation.** Send real, badly signed, expired, invalid-issuer/audience, or missing tokens over HTTP into a real decoder/validator and check rejection. This requires appropriate fixtures and resource server configuration; Group A helpers cannot prove Group B.
 
-Ví dụ kiểm chứng dòng `M18`/`M19` trên Servlet, giả định token scope được ánh xạ thành authority `SCOPE_partner.read`:
+Example verifying rows `M18`/`M19` on Servlet, assuming token scopes are mapped to authority `SCOPE_partner.read`:
 
 ```java
 mvc.perform(get("/partner/data")
@@ -433,7 +433,7 @@ mvc.perform(get("/partner/data")
     .andExpect(status().isOk());
 ```
 
-Reactive tương ứng:
+Reactive equivalent:
 
 ```java
 client.mutateWith(mockJwt()
@@ -444,29 +444,29 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Muốn chứng minh claim `tenant_id` được ánh xạ đúng thành nguyên tắc truy cập tài nguyên, cần dựng claim theo converter và policy thực của ứng dụng, hoặc test trực tiếp converter nếu đó là trách nhiệm của ứng dụng. Gắn mỗi authority thủ công bằng `jwt().authorities(...)` **bỏ qua bài toán mapping** từ claim sang authority.
+To prove that claim `tenant_id` maps correctly to a resource-access rule, populate the claim per the application's real converter and policy, or unit-test the converter directly if that is the application's responsibility. Supplying authorities manually with `jwt().authorities(...)` **skips the claim-to-authority mapping problem**.
 
-Đối với OAuth2 login và OIDC login, ngoài scope cần kiểm tra những claim/attribute mà app thực sự dựa vào, ví dụ mã người dùng nội bộ hoặc nhóm được cấp quyền. Nếu một rule dựa trên OIDC `preferred_username` hay `groups`, đừng mặc định principal giả chỉ có `username`/`ROLE_USER` là đủ.
+For OAuth2 login and OIDC login, beyond scopes you must test the claims/attributes the app actually relies on, such as internal user ID or granted groups. If a rule relies on OIDC `preferred_username` or `groups`, do not assume a mock principal with only `username`/`ROLE_USER` is sufficient.
 
-## 11. Kiểm tra ma trận ở nhiều lớp bảo vệ
+## 11. Checking the Matrix Across Multiple Protection Layers
 
-Một hệ thống có thể có ít nhất ba điểm quyết định:
+A system may have at least three decision points:
 
-| Lớp | Chức năng | Test nên chứng minh |
+| Layer | Responsibility | What Tests Should Prove |
 |---|---|---|
-| Request security | `SecurityFilterChain` / `SecurityWebFilterChain` | Method và route có yêu cầu xác thực/authority đúng |
-| Method security | `@PreAuthorize` / `@PostAuthorize`; Reactive tương ứng | Quy tắc tại service thực thi qua Spring-managed bean/proxy |
-| Business/data authorization | Kiểm tra owner, tenant, trạng thái bản ghi | Không đọc/ghi tài nguyên khác chủ, không vượt tenant |
+| Request security | `SecurityFilterChain` / `SecurityWebFilterChain` | Method and route require the right authentication/authority |
+| Method security | `@PreAuthorize` / `@PostAuthorize`; Reactive equivalents | Service-level rules enforce through a Spring-managed bean/proxy |
+| Business/data authorization | Check owner, tenant, record status | Cannot read/write another owner's resource or cross tenants |
 
-Ví dụ, security chain có thể cho phép mọi user đã đăng nhập gọi `DELETE /api/orders/{id}`, sau đó service mới thực thi rule ownership. Trong trường hợp ấy, một test slice chỉ mock service không chứng minh ownership. Cần integration test qua service và repository thật (hoặc unit test policy cộng kiểm tra tích hợp về wiring).
+For instance, the security chain might let any authenticated user call `DELETE /api/orders/{id}`, leaving the ownership rule to the service. In that case, a slice test mocking the service does not prove ownership. You need an integration test through the real service and repository (or a unit test of the policy plus an integration check for wiring).
 
-Một yêu cầu `DELETE` bị từ chối phải xác minh **kết quả ở tầng dữ liệu**. Trạng thái `403` có thể đúng nhưng không đủ nếu thay đổi đã được ghi trước khi xuất hiện lỗi, hoặc event đã được phát ra ngoài hệ thống.
+A denied `DELETE` request must verify **the data-layer outcome**. Status `403` may be right yet insufficient if a change was persisted before the error occurred, or an external event was emitted.
 
-Với WebFlux, bảo mật theo phương thức thường dựa trên reactive context. Khi mã dùng `Mono`/`Flux`, chú ý chủ thể được truyền trong Reactor context tương ứng; một test unit đặt `SecurityContextHolder` kiểu ThreadLocal không bảo đảm có cùng ngữ nghĩa trong pipeline Reactive.
+With WebFlux, method security typically relies on the reactive context. When code uses `Mono`/`Flux`, pay attention to the subject carried in the corresponding Reactor context; a unit test setting `ThreadLocal`-based `SecurityContextHolder` does not guarantee the same semantics inside a Reactive pipeline.
 
-## 12. Giữ ma trận đồng bộ với code và tránh trùng lặp
+## 12. Keeping the Matrix Synced with Code and Avoiding Duplication
 
-Ma trận sẽ mất giá trị nếu chỉ nằm trong một tài liệu và không được cập nhật khi thêm endpoint hoặc đổi quyền. Có thể lưu một bản hợp đồng ở dạng dữ liệu để test runner đọc và chạy; ví dụ biểu diễn rút gọn:
+A matrix loses value if it stays only in a document and is not updated when endpoints are added or permissions change. You can store a contract as data for a test runner to read and execute; illustrative compact representation:
 
 ```yaml
 cases:
@@ -492,63 +492,63 @@ cases:
     expectedStatus: 403
 ```
 
-Ví dụ chỉ là **định dạng minh họa để quản lý test cases**, không phải cấu hình Spring Security. Khi phát triển thật, viết bộ chuyển đổi từ dữ liệu sang request và cần xử lý các thuộc tính như owner, tenant, token, CSRF và side effects rõ ràng.
+This example is purely an **illustrative format for managing test cases**, not a Spring Security configuration. In real development, write a converter from data to requests and handle attributes like owner, tenant, token, CSRF, and side effects explicitly.
 
-Một số quy tắc duy trì ma trận:
+Rules for maintaining the matrix:
 
-- **Mỗi dòng có ID ổn định** để tra ngược từ test failure về policy.
-- **Không gộp bản chất lỗi khác nhau**: `401` do thiếu xác thực, `403` do thiếu quyền, `409` do trạng thái nghiệp vụ cần phân biệt.
-- **Không tạo test trùng chỉ thay tên người dùng** nếu hai người cùng nhánh điều kiện, trừ khi username/tenant là biến cần kiểm tra.
-- **Bắt buộc có ca từ chối đã xác thực** ở endpoint cần authority, để phát hiện vô tình mở rộng quyền.
-- **Cập nhật các đối tượng mẫu** khi thêm field owner/tenant mới; test cũ dùng dữ liệu thiếu field có thể phát hiện lỗi sai nguyên nhân.
-- **Kiểm tra thay đổi của matcher và order** nếu có nhiều security filter chain; một đường dẫn có thể đi nhầm chain khi matcher rộng được ưu tiên.
+- **Give every row a stable ID** to trace test failures back to policy.
+- **Do not conflate distinct error causes**: distinguish `401` for missing authentication, `403` for missing permission, and `409` for business state.
+- **Do not duplicate tests varying only usernames** if two users hit the same branch, unless username/tenant is a variable under test.
+- **Require authenticated-without-permission denial cases** on authority-protected endpoints to catch accidental privilege widening.
+- **Update sample fixtures** when adding new owner/tenant fields; stale test data missing fields can fail for the wrong reason.
+- **Review matcher and chain ordering changes** when multiple security filter chains exist; a path can route to the wrong chain if a broad matcher takes precedence.
 
-Đối với định lượng, tránh kết luận “bao phủ 100%” chỉ vì mọi endpoint có ít nhất một test. Độ bao phủ policy có ý nghĩa hơn nếu mỗi rule có **ca cho phép + ca từ chối + trường hợp biên quan trọng**.
+Regarding metrics, avoid claiming “100% coverage” merely because every endpoint has at least one test. Policy coverage is far more meaningful when each rule has **allowed case + denied case + critical boundary cases**.
 
-## 13. Một ví dụ xây ma trận từ đầu đến cuối
+## 13. End-to-End Example of Building a Matrix from Scratch
 
-Yêu cầu mới:
+New requirement:
 
-> Chỉ chủ hóa đơn có `INVOICE_READ` hoặc người hỗ trợ có `ROLE_SUPPORT` đúng tenant mới được xem hóa đơn. Chỉ nhân viên có `INVOICE_REFUND` và cùng tenant mới được hoàn tiền hóa đơn ở trạng thái `PAID`; thao tác refund từ web yêu cầu CSRF hợp lệ.
+> Only an invoice owner with `INVOICE_READ` or support staff with `ROLE_SUPPORT` in the right tenant may view an invoice. Only staff with `INVOICE_REFUND` in the same tenant may refund an invoice in `PAID` status; refund operations from the web require a valid CSRF token.
 
-**Bước 1: Chọn tài nguyên và hành động.** `GET /api/invoices/{id}` và `POST /api/invoices/{id}/refund`.
+**Step 1: Choose resources and actions.** `GET /api/invoices/{id}` and `POST /api/invoices/{id}/refund`.
 
-**Bước 2: Tạo danh tính đại diện.** Anonymous; owner cùng tenant có `INVOICE_READ`; owner thiếu authority; support cùng tenant; support khác tenant; refund staff có `INVOICE_REFUND`; refund staff thiếu quyền.
+**Step 2: Create representative identities.** Anonymous; owner in same tenant with `INVOICE_READ`; owner lacking authority; support in same tenant; support in different tenant; refund staff with `INVOICE_REFUND`; refund staff lacking permission.
 
-**Bước 3: Tạo fixture.** Invoice `101` chủ `an`, tenant `acme`, trạng thái `PAID`; invoice `102` cùng tenant nhưng chủ `binh`; invoice `201` thuộc tenant `beta`; invoice `103` thuộc `acme` nhưng `REFUNDED`.
+**Step 3: Create fixtures.** Invoice `101` owned by `an`, tenant `acme`, status `PAID`; invoice `102` same tenant but owned by `binh`; invoice `201` in tenant `beta`; invoice `103` in `acme` but `REFUNDED`.
 
-**Bước 4: Ghi các dòng bắt buộc.**
+**Step 4: Record mandatory rows.**
 
-| ID | Case | Kết quả mong đợi |
+| ID | Case | Expected Outcome |
 |---|---|---|
-| `I01` | Ẩn danh đọc `101` | `401`, không có dữ liệu |
-| `I02` | `an` + `INVOICE_READ` đọc `101` | `200`, đúng invoice |
-| `I03` | `an` thiếu `INVOICE_READ` đọc `101` | `403` |
-| `I04` | `binh` + `INVOICE_READ` đọc `101` | `403` vì khác chủ |
-| `I05` | Support cùng tenant đọc `101` | `200` theo policy |
-| `I06` | Support khác tenant đọc `101` | `403` |
-| `I07` | Refund staff đủ quyền, đúng tenant, invoice `PAID`, C+ | Được refund, dữ liệu thay đổi chính xác |
-| `I08` | Refund staff thiếu `INVOICE_REFUND`, C+ | `403`, invoice không đổi |
-| `I09` | Refund staff đủ quyền, khác tenant, C+ | `403`, invoice không đổi |
-| `I10` | Refund staff đủ quyền, cùng tenant, thiếu CSRF | `403`, invoice không đổi |
-| `I11` | Refund staff đủ quyền, cùng tenant, invoice đã `REFUNDED`, C+ | Lỗi trạng thái theo hợp đồng, không refund lần hai |
+| `I01` | Anonymous reads `101` | `401`, no data |
+| `I02` | `an` + `INVOICE_READ` reads `101` | `200`, right invoice |
+| `I03` | `an` missing `INVOICE_READ` reads `101` | `403` |
+| `I04` | `binh` + `INVOICE_READ` reads `101` | `403` due to different owner |
+| `I05` | Support in same tenant reads `101` | `200` per policy |
+| `I06` | Support in different tenant reads `101` | `403` |
+| `I07` | Refund staff with permission, right tenant, `PAID` invoice, C+ | Refunded, data updated accurately |
+| `I08` | Refund staff missing `INVOICE_REFUND`, C+ | `403`, invoice unchanged |
+| `I09` | Refund staff with permission, different tenant, C+ | `403`, invoice unchanged |
+| `I10` | Refund staff with permission, same tenant, missing CSRF | `403`, invoice unchanged |
+| `I11` | Refund staff with permission, same tenant, invoice already `REFUNDED`, C+ | Status error per contract, no second refund |
 
-**Bước 5: Phân bổ test hợp lý.** Kiểm tra rule owner/tenant và trạng thái bằng unit tests; kiểm tra HTTP matcher, authenticated/anonymous, authority và CSRF bằng `MockMvc` hoặc `WebTestClient`; kiểm tra repository và tác động refund bằng integration tests; dùng một hành trình HTTP/browser có session thật nếu sản phẩm yêu cầu xác minh cookie, CSRF token và đăng nhập end-to-end.
+**Step 5: Allocate tests sensibly.** Test owner/tenant and status rules with unit tests; test HTTP matchers, authenticated/anonymous, authorities, and CSRF with `MockMvc` or `WebTestClient`; test repository and refund effects with integration tests; use an HTTP/browser journey with a real session if the product requires verifying cookies, CSRF tokens, and login end-to-end.
 
-**Bước 6: Thử tác động của một lỗi cố ý trong suy nghĩ.** Nếu bỏ điều kiện cùng tenant, `I06`/`I09` phải thất bại. Nếu đổi `hasAuthority("INVOICE_READ")` thành `authenticated()`, `I03` phải thất bại. Nếu bỏ CSRF, `I10` phải thất bại. Nếu bỏ kiểm tra trạng thái, `I11` phải thất bại. Đó là cách đánh giá chất lượng ma trận thông qua lỗi mà test có thể phát hiện.
+**Step 6: Mentally simulate an intentional bug.** If the same-tenant condition is removed, `I06`/`I09` must fail. If `hasAuthority("INVOICE_READ")` becomes `authenticated()`, `I03` must fail. If CSRF is disabled, `I10` must fail. If the status check is dropped, `I11` must fail. That is how matrix quality is evaluated by the bugs tests can catch.
 
-## 14. Bài tập thực hành và tiêu chí hoàn thành
+## 14. Practice Exercise and Completion Criteria
 
-**Bài tập:** Ứng dụng Spring Security cung cấp:
+**Exercise:** A Spring Security application exposes:
 
-- `GET /api/documents/{id}`: chủ tài liệu có `DOCUMENT_READ` được xem; quản trị viên có `ROLE_ADMIN` và đúng tenant được xem.
-- `PATCH /api/documents/{id}`: chủ tài liệu có `DOCUMENT_EDIT` được sửa nếu tài liệu ở trạng thái `DRAFT`; request từ session cần CSRF.
-- `GET /partner/documents`: đối tác Bearer JWT cần scope `documents.read` và chỉ được xem tenant tương ứng.
+- `GET /api/documents/{id}`: document owner with `DOCUMENT_READ` may view; administrators with `ROLE_ADMIN` and matching tenant may view.
+- `PATCH /api/documents/{id}`: document owner with `DOCUMENT_EDIT` may edit if the document is in `DRAFT` status; session requests require CSRF.
+- `GET /partner/documents`: Bearer JWT partners require scope `documents.read` and may view only their corresponding tenant.
 
-Hãy xây ma trận ít nhất **12 dòng**, trong đó có: anonymous, authenticated thiếu quyền, cùng chủ/khác chủ, cùng tenant/khác tenant, đúng/sai trạng thái, CSRF thiếu/hợp lệ, JWT thiếu scope, JWT scope đúng nhưng tenant sai, token thật hết hạn. Mỗi dòng phải chỉ rõ HTTP status theo hợp đồng hệ thống, dữ liệu cần quan sát và tầng test phù hợp.
+Build a matrix of at least **12 rows**, including: anonymous, authenticated lacking permission, same/different owner, same/different tenant, valid/invalid status, missing/valid CSRF, JWT missing scope, JWT with right scope but wrong tenant, and real expired token. Each row must specify the HTTP status per the system contract, observable data, and appropriate test layer.
 
-Sau đó viết một test data-driven dùng `MockMvc` hoặc `WebTestClient` cho cặp “có/thiếu `DOCUMENT_READ`” và một integration test chứng minh yêu cầu sửa tài liệu bị từ chối không làm thay đổi database. Với ca token hết hạn, ghi rõ cách để decoder thật xử lý token thay vì chỉ tạo authentication giả.
+Then write a data-driven test using `MockMvc` or `WebTestClient` for the “has/lacks `DOCUMENT_READ`” pair and an integration test proving a denied document edit leaves the database unchanged. For the expired-token case, explain how a real decoder processes the token instead of constructing a mock authentication.
 
-**Tiêu chí tự kiểm:** Ma trận đã trả lời rõ sáu câu hỏi: tài nguyên nào, hành động gì, danh tính nào, quyền gì, điều kiện nào và kết quả quan sát nào? Nếu một rule quyền bị nới lỏng, test nào sẽ đỏ? Nếu rule ownership/tenant bị bỏ, test nào sẽ đỏ? Nếu CSRF bị tắt hoặc JWT decoder cấu hình sai, bài test nào phát hiện?
+**Self-check criteria:** Does the matrix clearly answer all six questions: which resource, which action, which identity, which permission, which condition, and which observable outcome? If a permission rule is loosened, which test turns red? If an ownership/tenant rule is dropped, which test turns red? If CSRF is disabled or the JWT decoder is misconfigured, which test catches it?
 
-Một ma trận tốt là **bản đặc tả kiểm chứng được** của chính sách bảo mật. Nó kết nối yêu cầu nghiệp vụ với các ca kiểm thử cho phép, bị từ chối và trường hợp biên, dù hệ thống chạy trên Servlet với `MockMvc` hay Reactive với `WebTestClient`.
+A good matrix is a **verifiable specification** of the security policy. It connects business requirements to allowed, denied, and boundary test cases, whether the system runs on Servlet with `MockMvc` or Reactive with `WebTestClient`.

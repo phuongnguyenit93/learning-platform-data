@@ -1,77 +1,77 @@
-# Phân biệt nhiều tool call trong một lượt với thực thi song song
+# Distinguishing Multiple Tool Calls in One Turn from Parallel Execution
 
-Một response của mô hình có thể chứa nhiều tool call. Điều đó có nghĩa mô hình đã đề nghị nhiều thao tác trong cùng một vòng phản hồi; nó chưa nói rằng ứng dụng sẽ chạy các thao tác ấy đồng thời. Trong Spring AI, `parallelToolCalls` ở một số provider điều khiển khả năng mô hình phát ra nhiều call trong một response, còn `DefaultToolCallingManager` hiện thực thi từng call theo thứ tự trong danh sách bằng vòng lặp đồng bộ.
+A model response can contain multiple tool calls. That means the model proposed multiple operations within the same response turn; it does not imply that the application will run those operations concurrently. In Spring AI, `parallelToolCalls` on some providers controls the model's ability to emit multiple calls in a single response, whereas `DefaultToolCallingManager` currently executes each call sequentially in list order via a synchronous loop.
 
-Để hiểu đúng hành vi, cần tách ba khái niệm:
+To understand the behavior accurately, separate three concepts:
 
-- **Multiple tool calls in one response:** một `AssistantMessage` có nhiều phần tử trong `getToolCalls()`.
-- **Concurrent/parallel execution:** ứng dụng bắt đầu nhiều callback trước khi các callback trước hoàn tất, thường bằng executor hoặc cơ chế reactive.
-- **Multiple tool rounds:** mô hình nhận kết quả của một batch, suy luận tiếp và gửi một response mới có tool calls khác. Đây là các vòng nối tiếp vì vòng sau cần kết quả của vòng trước.
+- **Multiple tool calls in one response:** a single `AssistantMessage` has multiple entries in `getToolCalls()`.
+- **Concurrent/parallel execution:** the application starts multiple callbacks before earlier callbacks finish, typically via an executor or reactive mechanism.
+- **Multiple tool rounds:** the model receives a batch's results, reasons further, and sends a new response with additional tool calls. These rounds are sequential because the later round needs results from the earlier round.
 
-Trong module `SPRING_AI_TOOL_CALLING`, ứng dụng chịu trách nhiệm điều phối và thực thi tool. Vì vậy, muốn giảm độ trễ cho nhiều thao tác độc lập, phải chọn rõ nơi tạo concurrency, giới hạn tài nguyên và bảo toàn kết quả cho đúng tool-call ID.
+In the `SPRING_AI_TOOL_CALLING` module, the application is responsible for orchestrating and executing tools. Therefore, to reduce latency across multiple independent operations, you must explicitly decide where to introduce concurrency, bound resources, and preserve results mapped to the right tool-call IDs.
 
-## 1. Một lượt có thể chứa nhiều tool call
+## 1. One Turn Can Contain Multiple Tool Calls
 
-Ví dụ người dùng hỏi: “Cho tôi biết thời tiết ở Hà Nội, Đà Nẵng và Cần Thơ”. Mô hình có thể trả về một `AssistantMessage` chứa ba tool calls:
+For example, the user asks: "Tell me the weather in Hanoi, Da Nang, and Can Tho." The model may return a single `AssistantMessage` containing three tool calls:
 
 ```text
 AssistantMessage
-  toolCall(id="call-1", name="getWeather", arguments={"city":"Hà Nội"})
-  toolCall(id="call-2", name="getWeather", arguments={"city":"Đà Nẵng"})
-  toolCall(id="call-3", name="getWeather", arguments={"city":"Cần Thơ"})
+  toolCall(id="call-1", name="getWeather", arguments={"city":"Hanoi"})
+  toolCall(id="call-2", name="getWeather", arguments={"city":"Da Nang"})
+  toolCall(id="call-3", name="getWeather", arguments={"city":"Can Tho"})
 ```
 
-Đây là một batch gồm ba yêu cầu. Ứng dụng cần trả một kết quả cho từng call, giữ đúng ID và ghép chúng thành `ToolResponseMessage`. Sau đó, kết quả của cả batch được gửi về mô hình trong vòng tiếp theo.
+This is a batch of three requests. The application must return one result per call, preserve each ID, and assemble them into a `ToolResponseMessage`. Then, the entire batch's results are sent back to the model in the next iteration.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant M as Mô hình
+    participant U as User
+    participant M as Model
     participant S as Spring AI / ToolCallingManager
-    participant T1 as getWeather Hà Nội
-    participant T2 as getWeather Đà Nẵng
-    participant T3 as getWeather Cần Thơ
+    participant T1 as getWeather Hanoi
+    participant T2 as getWeather Da Nang
+    participant T3 as getWeather Can Tho
 
-    U->>M: Thời tiết 3 thành phố?
-    M-->>S: AssistantMessage có 3 tool calls
+    U->>M: Weather for 3 cities?
+    M-->>S: AssistantMessage with 3 tool calls
     S->>T1: call-1
     T1-->>S: ToolResponse call-1
     S->>T2: call-2
     T2-->>S: ToolResponse call-2
     S->>T3: call-3
     T3-->>S: ToolResponse call-3
-    S->>M: Một ToolResponseMessage chứa 3 kết quả
-    M-->>U: Tổng hợp thời tiết 3 thành phố
+    S->>M: One ToolResponseMessage with 3 results
+    M-->>U: Summary of weather for 3 cities
 ```
 
-Sơ đồ trên mô tả thứ tự của `DefaultToolCallingManager` hiện tại: từng callback hoàn tất rồi mới bắt đầu callback kế tiếp. Một custom executor có thể khởi chạy các call độc lập chồng thời gian nhưng vẫn ghép kết quả thành một batch.
+The diagram above depicts the ordering of the current `DefaultToolCallingManager`: each callback finishes before the next callback starts. A custom executor can overlap independent calls while still assembling the results into a single batch.
 
-## 2. Phân biệt batch, concurrency và các vòng gọi mô hình
+## 2. Distinguishing Batches, Concurrency, and Model Rounds
 
-| Khái niệm | Điều gì xảy ra? | Ví dụ |
+| Concept | What happens? | Example |
 | --- | --- | --- |
-| Nhiều tool call trong một response | Mô hình phát ra nhiều yêu cầu trong một `AssistantMessage` | Gọi thời tiết cho ba thành phố |
-| Thực thi tuần tự | Callback thứ hai chỉ bắt đầu sau khi callback thứ nhất kết thúc | Hà Nội xong rồi mới gọi Đà Nẵng |
-| Thực thi đồng thời | Nhiều callback được đưa vào executor trước khi chờ kết quả | Ba yêu cầu thời tiết chạy chồng thời gian |
-| Nhiều vòng model | Mô hình nhận kết quả hiện tại rồi mới quyết định tool call tiếp theo | Tra cứu đơn hàng, sau đó dùng mã vận đơn để tra cứu vận chuyển |
+| Multiple tool calls in one response | The model emits multiple requests in a single `AssistantMessage` | Fetching weather for three cities |
+| Sequential execution | The second callback starts only after the first callback finishes | Hanoi completes before calling Da Nang |
+| Concurrent execution | Multiple callbacks are submitted to an executor before waiting for results | Three weather calls run with overlapping execution time |
+| Multiple model rounds | The model receives current results before deciding the next tool call | Look up order, then use the tracking number to look up shipment |
 
-Một batch có thể được thực thi tuần tự hoặc đồng thời. Ngược lại, nhiều vòng model vẫn nối tiếp ngay cả khi mỗi batch riêng lẻ có thể chạy đồng thời: mô hình cần kết quả batch trước để tạo arguments cho batch sau.
+A batch can be executed sequentially or concurrently. Conversely, multiple model rounds remain sequential even when each individual batch runs concurrently: the model needs the previous batch's results to construct arguments for the next batch.
 
-## 3. `parallelToolCalls` điều khiển phía mô hình
+## 3. `parallelToolCalls` Controls the Model Side
 
-Một số API model, chẳng hạn OpenAI Chat Completions, có tùy chọn `parallel_tool_calls` (được Spring AI OpenAI adapter biểu diễn bằng `parallelToolCalls`). Tùy chọn này cho phép model trả về nhiều tool calls trong một response khi nó thấy phù hợp.
+Some model APIs, such as OpenAI Chat Completions, provide a `parallel_tool_calls` option (represented in the Spring AI OpenAI adapter as `parallelToolCalls`). This option lets the model return multiple tool calls in a single response when it deems appropriate.
 
-Nó không cấu hình executor, không tạo thread và không làm cho `ToolCallback.call(...)` tự chạy đồng thời. Nó chỉ ảnh hưởng cách model được phép phát ra tool calls.
+It does not configure an executor, spawn threads, or make `ToolCallback.call(...)` run concurrently on its own. It only affects how the model is allowed to emit tool calls.
 
-| Giá trị ở provider | Ý nghĩa ở phía model |
+| Provider value | Meaning on the model side |
 | --- | --- |
-| `parallelToolCalls = true` | Model có thể trả nhiều tool calls trong cùng response nếu API/model hỗ trợ và thấy phù hợp |
-| `parallelToolCalls = false` | Yêu cầu model không phát nhiều tool calls song song trong response theo khả năng của provider |
-| Không thiết lập | Provider dùng mặc định của API/model |
+| `parallelToolCalls = true` | The model can return multiple tool calls in the same response if supported by the API/model and deemed appropriate |
+| `parallelToolCalls = false` | Requests the model not to emit multiple parallel tool calls in a response, subject to provider support |
+| Unset | Provider uses the API/model default |
 
-Đây là tùy chọn riêng của provider, không phải thuộc tính chung bảo đảm có mặt trên mọi `ChatOptions`. Kiểm tra adapter và model đang dùng trước khi cấu hình. Một số provider không hỗ trợ hoặc diễn giải khác nhau.
+This is a provider-specific option, not a universal property guaranteed on every `ChatOptions`. Check the adapter and model in use before configuring it. Some providers do not support it or interpret it differently.
 
-**Ví dụ về mặt request:**
+**Request-side example:**
 
 ```yaml
 spring:
@@ -81,13 +81,13 @@ spring:
         parallel-tool-calls: true
 ```
 
-Tên property trên thuộc OpenAI adapter. Đặt nó thành `true` chỉ cho phép model tạo nhiều call trong response. Nếu ứng dụng dùng `DefaultToolCallingManager`, việc thực thi vẫn theo implementation của manager.
+This property name belongs to the OpenAI adapter. Setting it to `true` only allows the model to generate multiple calls in a response. If the application uses `DefaultToolCallingManager`, execution still follows the manager's implementation.
 
-## 4. DefaultToolCallingManager thực thi batch như thế nào?
+## 4. How Does DefaultToolCallingManager Execute a Batch?
 
-`ToolCallingAdvisor` điều phối vòng lặp cho `ChatClient`. Khi response có tool calls, advisor chuyển response đến `ToolCallingManager`. Manager tìm callback theo tên, thực thi và tạo tool responses. Sau đó advisor gửi lịch sử đã cập nhật về mô hình.
+`ToolCallingAdvisor` orchestrates the loop for `ChatClient`. When a response contains tool calls, the advisor forwards the response to `ToolCallingManager`. The manager resolves callbacks by name, executes them, and builds tool responses. Then the advisor sends the updated history back to the model.
 
-Trong implementation `DefaultToolCallingManager` hiện tại, phần xử lý batch duyệt `assistantMessage.getToolCalls()` bằng vòng `for`, gọi `toolCallback.call(...)` cho từng phần tử và chỉ thêm response sau khi call đó trả về. Vì vậy, các call trong cùng batch được xử lý tuần tự.
+In the current `DefaultToolCallingManager` implementation, batch handling iterates over `assistantMessage.getToolCalls()` with a `for` loop, invokes `toolCallback.call(...)` for each item, and appends the response only after that call returns. Therefore, calls within the same batch are processed sequentially.
 
 ```java
 List<AssistantMessage.ToolCall> toolCalls = assistantMessage.getToolCalls();
@@ -103,68 +103,68 @@ for (int i = 0; i < toolCalls.size(); i++) {
 }
 ```
 
-Đoạn mã rút gọn trên mô tả cấu trúc của vòng lặp; nó không thay thế implementation thực tế của Spring AI. Điểm quan trọng là mỗi `call(...)` hoàn tất trước khi vòng lặp chuyển sang callback kế tiếp.
+The simplified snippet above illustrates the loop structure; it does not replace Spring AI's actual implementation. The key point is that each `call(...)` completes before the loop moves on to the next callback.
 
-Ví dụ ba tool mất lần lượt 2, 3 và 2 giây:
+For example, with three tools taking 2, 3, and 2 seconds respectively:
 
 ```text
-Tuần tự (2s + 3s + 2s):
+Sequential (2s + 3s + 2s):
 0s      2s          5s      7s
 | Tool 1 |  Tool 2   | Tool 3 |
 
-Đồng thời (các call độc lập):
+Concurrent (independent calls):
 0s      2s          3s
 | Tool 1 |
 | Tool 2 |-----------|
 | Tool 3 |
 ```
 
-Thời gian đồng thời lý tưởng xấp xỉ thời gian của call chậm nhất (3 giây trong ví dụ). Thời gian thực tế còn phụ thuộc pool, độ trễ mạng, giới hạn dịch vụ và tranh chấp tài nguyên.
+Ideal concurrent duration is roughly the duration of the slowest call (3 seconds in the example). Actual duration also depends on pool size, network latency, downstream service limits, and resource contention.
 
-Do đó, không nên suy ra “model trả nhiều tool calls” đồng nghĩa “Spring AI chạy chúng song song”. Muốn thay đổi cách thực thi, ứng dụng cần một chiến lược concurrency riêng hoặc gom các thao tác độc lập vào một tool tổng hợp.
+Therefore, do not assume "the model returned multiple tool calls" means "Spring AI runs them in parallel." To change execution behavior, the application needs a dedicated concurrency strategy or a composite tool aggregating independent operations.
 
-### Khác biệt giữa Spring AI 1.x và 2.x
+### Differences Between Spring AI 1.x and 2.x
 
-Trong Spring AI 1.x, vòng tool execution được tích hợp trong từng `ChatModel` implementation. Từ Spring AI 2.x, vòng lặp được chuyển thành `ToolCallingAdvisor` trong `ChatClient`; gọi `ChatModel` trực tiếp chỉ trả về response có tool calls để ứng dụng tự điều phối. Sự thay đổi này ảnh hưởng vị trí đặt custom orchestration, nhưng không làm `parallelToolCalls` trở thành cấu hình executor. Hãy kiểm tra source của đúng phiên bản dependency đã khóa trước khi dựa vào chi tiết triển khai của `DefaultToolCallingManager`.
+In Spring AI 1.x, the tool execution loop was embedded inside each `ChatModel` implementation. Starting in Spring AI 2.x, the loop moved to `ToolCallingAdvisor` in `ChatClient`; calling `ChatModel` directly simply returns responses containing tool calls for the application to orchestrate. This change affects where custom orchestration lives, but does not turn `parallelToolCalls` into an executor configuration. Inspect the source of your exact pinned dependency version before relying on `DefaultToolCallingManager` implementation details.
 
-## 5. Xác định call nào thực sự độc lập
+## 5. Identifying Which Calls Are Truly Independent
 
-Không phải mọi tool calls trong cùng response đều an toàn để chạy đồng thời. Chỉ fan-out khi các thao tác không phụ thuộc kết quả của nhau và không tranh chấp trạng thái cần được tuần tự hóa.
+Not all tool calls in the same response are safe to run concurrently. Only fan out when operations do not depend on each other's outputs and do not contend over state that must be serialized.
 
-Ví dụ có thể chạy đồng thời:
+Examples safe to run concurrently:
 
-- Đọc thời tiết ở nhiều thành phố.
-- Lấy hồ sơ khách hàng, hóa đơn và lịch sử hỗ trợ nếu ba nguồn không phụ thuộc nhau.
-- Tra cứu giá từ nhiều nhà cung cấp độc lập.
+- Reading weather across multiple cities.
+- Fetching a customer profile, invoices, and support history when the three sources are independent.
+- Querying prices from multiple independent suppliers.
 
-Ví dụ cần tuần tự hoặc có điều phối riêng:
+Examples requiring sequential execution or dedicated coordination:
 
-- Tạo đơn hàng rồi dùng `orderId` mới để tạo vận đơn.
-- Đọc số dư rồi thực hiện giao dịch dựa trên số dư đó.
-- Cập nhật trạng thái bản ghi rồi gọi tool khác cần trạng thái mới.
-- Hai thao tác ghi cùng một tài khoản, đơn hàng hoặc inventory item.
+- Creating an order and then using the new `orderId` to create a shipment.
+- Reading an account balance and then executing a transaction based on that balance.
+- Updating a record's state and then calling another tool that relies on the new state.
+- Two write operations targeting the same account, order, or inventory item.
 
 ```mermaid
 flowchart TD
-    A[Nhận danh sách tool calls] --> B[Phân tích phụ thuộc và side effect]
-    B --> C{Các call độc lập?}
-    C -- Có --> D[Đưa vào bounded executor]
-    C -- Không --> E[Tách thành các giai đoạn có thứ tự]
-    D --> F[Thu thập tất cả kết quả]
-    E --> G[Chạy giai đoạn trước]
-    G --> H[Đọc kết quả và tạo giai đoạn kế]
+    A[Receive list of tool calls] --> B[Analyze dependencies and side effects]
+    B --> C{Independent calls?}
+    C -- Yes --> D[Submit to bounded executor]
+    C -- No --> E[Split into ordered stages]
+    D --> F[Collect all results]
+    E --> G[Run earlier stage]
+    G --> H[Read results and build next stage]
     H --> F
-    F --> I[Ghép ToolResponse theo thứ tự call ban đầu]
-    I --> J[Gửi lịch sử về model]
+    F --> I[Assemble ToolResponse in original call order]
+    I --> J[Send history back to model]
 ```
 
-Mô hình có thể đề nghị nhiều call trong cùng response nhưng ứng dụng vẫn phải kiểm tra điều kiện nghiệp vụ. Không xem việc model phát ra một batch là bằng chứng các thao tác không phụ thuộc nhau.
+The model may propose multiple calls in one response, but the application must still verify business constraints. Never treat the model emitting a batch as proof that the operations are independent.
 
-## 6. Cách đơn giản: một composite tool tự chạy fan-out nội bộ
+## 6. Simple Approach: A Composite Tool Running Internal Fan-Out
 
-Nếu các thao tác luôn thuộc cùng một nghiệp vụ tổng hợp, có thể tạo một tool duy nhất. Callback của tool dùng executor để gọi nhiều service độc lập, đợi kết quả và trả một DTO tổng hợp. Cách này giữ nguyên `DefaultToolCallingManager`; manager chỉ cần thực thi một callback.
+If operations always belong to a single composite business action, you can create a single tool. The tool callback uses an executor to call multiple independent services, awaits the results, and returns an aggregated DTO. This keeps `DefaultToolCallingManager` unchanged; the manager only needs to execute one callback.
 
-Ví dụ một tool tạo phần tổng quan khách hàng từ ba nguồn đọc:
+Example of a tool building a customer overview from three read sources:
 
 ```java
 import java.util.List;
@@ -196,14 +196,14 @@ class CustomerOverviewTools {
         this.toolExecutor = toolExecutor;
     }
 
-    @Tool(description = "Tổng hợp hồ sơ, hóa đơn gần đây và ticket hỗ trợ của một khách hàng")
+    @Tool(description = "Aggregate profile, recent invoices, and support tickets for a customer")
     CustomerOverview getCustomerOverview(
             String customerId,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
         if (tenantId == null || tenantId.isBlank()) {
-            throw new AccessDeniedException("Thiếu tenant đã xác thực");
+            throw new AccessDeniedException("Missing authenticated tenant");
         }
 
         CompletableFuture<Customer> customer = CompletableFuture.supplyAsync(
@@ -221,15 +221,15 @@ class CustomerOverviewTools {
         }
         catch (CompletionException exception) {
             throw new CustomerOverviewUnavailableException(
-                    "Không thể tổng hợp thông tin khách hàng lúc này", exception.getCause());
+                    "Unable to aggregate customer overview right now", exception.getCause());
         }
     }
 }
 ```
 
-`Customer`, `Invoice`, `SupportTicket`, `CustomerOverview` và các service là kiểu nghiệp vụ do ứng dụng định nghĩa. Ví dụ giả định ba thao tác chỉ đọc và có thể chạy độc lập. `ToolContext` cung cấp tenant đã được ứng dụng xác thực; service vẫn phải kiểm tra quyền truy cập trên từng tài nguyên.
+`Customer`, `Invoice`, `SupportTicket`, `CustomerOverview`, and the services are application-defined business types. The example assumes the three operations are read-only and can run independently. `ToolContext` provides the tenant authenticated by the application; services must still enforce access control on each resource.
 
-Tạo executor có giới hạn:
+Creating a bounded executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -253,23 +253,23 @@ class ToolExecutorConfiguration {
 }
 ```
 
-Không dùng `ForkJoinPool.commonPool()` mặc định cho mọi tool I/O trong ứng dụng có tải. Một executor riêng giúp giới hạn số tác vụ, cô lập công việc tool và cấu hình queue/thread rõ ràng. Kích thước pool cần cân đối với connection pool, quota API và số request đồng thời.
+Do not use `ForkJoinPool.commonPool()` by default for all tool I/O in a loaded application. A dedicated executor caps concurrency, isolates tool work, and makes queue/thread settings explicit. Pool sizing should be balanced against connection pools, API quotas, and concurrent request volume.
 
-Composite tool phù hợp khi các dữ liệu luôn được dùng cùng nhau. Nếu model cần lựa chọn riêng từng tool, cần audit từng call hoặc cần phê duyệt riêng, hãy giữ các tool riêng và dùng chiến lược điều phối batch phù hợp.
+A composite tool fits when those pieces of data are always used together. If the model needs to choose tools individually, needs per-call auditing, or needs separate approvals, keep separate tools and use an appropriate batch orchestration strategy.
 
-## 7. Chạy nhiều tool call riêng biệt đồng thời
+## 7. Running Separate Tool Calls Concurrently
 
-Muốn chạy các callback riêng mà model đã gửi trong một `AssistantMessage`, cần thay hoặc mở rộng bước thực thi batch. Với manual orchestration, ứng dụng có thể:
+To run separate callbacks sent by the model in a single `AssistantMessage`, you need to replace or extend the batch execution step. With manual orchestration, the application can:
 
-1. Lấy danh sách `AssistantMessage.ToolCall` theo thứ tự ban đầu.
-2. Resolve toàn bộ callback, kiểm tra tên trùng/tên không tồn tại và kiểm tra quyền cho từng call.
-3. Kiểm tra confirmation, tool-call limit và điều kiện nghiệp vụ trước khi khởi chạy bất kỳ tác vụ nào.
-4. Gửi từng call độc lập vào một executor có giới hạn.
-5. Thu thập kết quả theo chiến lược all-settled hoặc chính sách lỗi đã định nghĩa.
-6. Ghép các `ToolResponse` theo thứ tự gốc, không theo thứ tự hoàn tất.
-7. Nối `AssistantMessage` và `ToolResponseMessage` vào conversation history rồi gọi mô hình tiếp.
+1. Retrieve the list of `AssistantMessage.ToolCall` items in original order.
+2. Resolve all callbacks, check for duplicate/missing names, and verify permissions for each call.
+3. Check confirmation, tool-call limits, and business preconditions before launching any task.
+4. Submit each independent call to a bounded executor.
+5. Collect results using an all-settled strategy or a defined error policy.
+6. Assemble `ToolResponse` entries in original order, not completion order.
+7. Append `AssistantMessage` and `ToolResponseMessage` to conversation history and call the model again.
 
-Mẫu fan-out/fan-in:
+Fan-out/fan-in pattern:
 
 ```java
 import java.util.ArrayList;
@@ -348,39 +348,39 @@ ToolExecutionResult executionResult = ToolExecutionResult.builder()
         .build();
 ```
 
-Đây là phần lõi fan-out/fan-in, không phải một `ToolCallingManager` hoàn chỉnh. `callbackRegistry`, `executeWithApplicationErrorPolicy`, `toolContext` và `toolExecutor` thuộc ứng dụng. Nếu triển khai custom manager, cần bảo toàn các trách nhiệm mà `DefaultToolCallingManager` đang cung cấp: tool resolution, giới hạn số call, confirmation, exception processing, `returnDirect`, metrics/observation, ToolContext và kiểm tra tool name trùng.
+This is the core fan-out/fan-in logic, not a complete `ToolCallingManager`. `callbackRegistry`, `executeWithApplicationErrorPolicy`, `toolContext`, and `toolExecutor` belong to the application. When implementing a custom manager, preserve the responsibilities provided by `DefaultToolCallingManager`: tool resolution, call limits, confirmation, exception processing, `returnDirect`, metrics/observation, ToolContext, and duplicate tool name checks.
 
-Trong triển khai thật, hãy resolve và validate toàn bộ callback trước khi gửi task đầu tiên vào executor. Dùng registry bất biến theo request để mỗi task gọi đúng callback đã được kiểm tra. Nếu thiếu callback hoặc có tên trùng, dừng trước khi bất kỳ side effect nào bắt đầu.
+In production implementations, resolve and validate all callbacks before submitting the first task to the executor. Use an immutable per-request registry so each task invokes the validated callback. If a callback is missing or names collide, fail before any side effect starts.
 
-Trong ví dụ, `handle(...)` chuyển lỗi của từng future thành một kết quả an toàn bằng `toolFailureMapper` để batch có thể thu thập theo kiểu all-settled. `toolFailureMapper` là thành phần do ứng dụng định nghĩa: nó có thể trả lỗi nghiệp vụ đã được lọc hoặc ném lại lỗi mà policy yêu cầu dừng. `Error` của JVM được ném lại ngay. Nếu mapper ném lỗi, `allOf().join()` có thể ném `CompletionException`; ứng dụng phải lưu partial outcomes và xử lý các side effect đã hoàn tất. `returnDirect` trong ví dụ chỉ đúng khi tất cả callback đều cho phép trả trực tiếp và không có call bị deny; custom executor phải tính cả quyết định của policy.
+In the example, `handle(...)` converts each future's failure into a safe result via `toolFailureMapper` so the batch can collect results in an all-settled fashion. `toolFailureMapper` is application-defined: it can return a filtered business error or rethrow an error that policy requires to halt execution. JVM `Error` is rethrown immediately. If the mapper throws, `allOf().join()` may throw `CompletionException`; the application must record partial outcomes and handle any completed side effects. `returnDirect` in the example is only true when all callbacks allow direct return and no call was denied; a custom executor must account for policy decisions as well.
 
-## 8. Giữ đúng thứ tự tool response
+## 8. Preserving Tool Response Order
 
-Các callback đồng thời có thể hoàn tất theo thứ tự bất kỳ. Model vẫn cần nhận kết quả gắn đúng tool-call ID. Không dùng thứ tự hoàn tất làm thứ tự response.
+Concurrent callbacks can complete in any order. The model still needs results bound to the exact tool-call IDs. Do not use completion order as the response order.
 
-Ví dụ model yêu cầu theo thứ tự A, B, C nhưng C xong trước, A xong sau cùng:
+For example, the model requests A, B, C in order, but C finishes first and A finishes last:
 
-| Call | Thứ tự model yêu cầu | Thứ tự hoàn tất | Vị trí trong ToolResponseMessage |
+| Call | Model request order | Completion order | Position in ToolResponseMessage |
 | --- | ---: | ---: | ---: |
 | A | 1 | 3 | 1 |
 | B | 2 | 2 | 2 |
 | C | 3 | 1 | 3 |
 
-Giữ một index cho mỗi call rồi sắp kết quả theo index trước khi tạo `ToolResponseMessage`. Đồng thời, giữ nguyên `id()` và `name()` của từng call khi tạo `ToolResponse`. Không tạo ID mới hoặc ghép kết quả của hai call cùng tên vào một response duy nhất.
+Keep an index for each call and sort results by index before building `ToolResponseMessage`. Also preserve each call's `id()` and `name()` when creating `ToolResponse`. Do not generate new IDs or merge results of two calls with the same name into a single response.
 
-## 9. Quản lý lỗi theo từng call
+## 9. Managing Errors per Call
 
-Khi chạy tuần tự, một exception không được xử lý có thể làm vòng lặp dừng trước khi các call phía sau chạy. Với concurrency, có thể có call khác đã hoàn tất trước khi một call lỗi. Ứng dụng cần chọn chiến lược phù hợp:
+When running sequentially, an unhandled exception can halt the loop before later calls run. With concurrency, other calls may have already finished before one call fails. The application must select an appropriate strategy:
 
-| Chiến lược | Hành vi | Phù hợp khi |
+| Strategy | Behavior | When suitable |
 | --- | --- | --- |
-| All-settled | Đợi mọi task kết thúc; mỗi call trả success hoặc error result | Các thao tác độc lập, model có thể xử lý kết quả từng phần |
-| Fail-fast | Khi lỗi nghiêm trọng, dừng batch và báo lỗi về caller | Các thao tác phải thành công cùng nhau hoặc lỗi làm mất an toàn |
-| Partial result | Trả kết quả đã hoàn tất và đánh dấu call còn lại thất bại/hủy | Dashboard hoặc tổng hợp dữ liệu chấp nhận dữ liệu thiếu |
+| All-settled | Wait for all tasks to finish; each call returns a success or error result | Independent operations where the model can process partial results |
+| Fail-fast | On critical errors, abort the batch and report failure to caller | Operations must succeed together or an error makes continuing unsafe |
+| Partial result | Return completed results and mark remaining calls failed/canceled | Dashboards or aggregations that tolerate missing data |
 
-Không coi việc cancel một `CompletableFuture` là bảo đảm side effect đã dừng. Một HTTP request có thể đã đến server; một giao dịch có thể đã commit trước khi thread bị interrupt. Với thao tác ghi, dùng idempotency key, trạng thái thực thi và cơ chế bù trừ nếu nghiệp vụ cần.
+Do not treat canceling a `CompletableFuture` as a guarantee that side effects stopped. An HTTP request may already have reached the server; a transaction may have committed before the thread was interrupted. For write operations, use idempotency keys, execution state tracking, and compensating actions if required by the domain.
 
-Ví dụ xử lý lỗi cho một task:
+Example error handling for a single task:
 
 ```java
 String executeWithApplicationErrorPolicy(
@@ -391,57 +391,57 @@ String executeWithApplicationErrorPolicy(
         return callback.call(arguments, toolContext);
     }
     catch (ToolExecutionException exception) {
-        // Dùng ToolExecutionExceptionProcessor đã cấu hình của ứng dụng.
+        // Use the application's configured ToolExecutionExceptionProcessor.
         return toolExecutionExceptionProcessor.process(exception);
     }
 }
 ```
 
-Nếu processor được cấu hình ném exception thay vì trả chuỗi, future sẽ hoàn tất exceptionally. Lớp batch phải quyết định dừng hoặc ánh xạ lỗi đó thành kết quả an toàn theo policy. Không bắt mọi `Throwable` rồi trả “thành công” giả; lỗi JVM như `OutOfMemoryError` cần được để hệ thống xử lý ở cấp phù hợp.
+If the processor is configured to throw exceptions rather than return strings, the future completes exceptionally. The batch layer must decide whether to halt or map that error into a safe result according to policy. Never catch every `Throwable` and return a fake "success"; JVM errors such as `OutOfMemoryError` must be handled at the appropriate system level.
 
-## 10. Các giới hạn cần giữ khi chạy đồng thời
+## 10. Limits to Enforce When Running Concurrently
 
-### Bounded concurrency và backpressure
+### Bounded Concurrency and Backpressure
 
-Không tạo thread mới không giới hạn cho mỗi tool call. Nếu 100 request cùng yêu cầu 5 tool, ứng dụng có thể tạo 500 tác vụ cùng lúc. Dùng pool có giới hạn, queue có giới hạn, timeout và rate limit theo dependency. Khi queue đầy, trả lỗi quá tải có thể khôi phục hoặc từ chối request sớm.
+Do not spawn unbounded threads per tool call. If 100 requests simultaneously ask for 5 tools each, the application could create 500 concurrent tasks. Use bounded pools, bounded queues, timeouts, and per-dependency rate limits. When the queue is full, return a recoverable overload error or reject requests early.
 
-### Thread safety của callback và service
+### Thread Safety of Callbacks and Services
 
-Tool callback thường là Spring bean singleton. Nếu nhiều task gọi cùng một callback đồng thời, các field mutable trong callback phải được đồng bộ hoặc loại bỏ. Tránh lưu arguments, user ID hoặc kết quả invocation vào field của bean.
+Tool callbacks are often singleton Spring beans. If multiple tasks invoke the same callback concurrently, mutable fields inside the callback must be synchronized or eliminated. Avoid storing arguments, user IDs, or invocation results in bean fields.
 
-### ToolContext và security context
+### ToolContext and Security Context
 
-Mỗi task phải nhận đúng context của request. Không truyền dữ liệu tenant/user qua `ThreadLocal` tự tạo rồi hy vọng executor tự kế thừa. Tạo context từ dữ liệu đã xác thực, chỉ chia sẻ các giá trị immutable/thread-safe và bảo đảm tenant của task không bị lẫn giữa request.
+Each task must receive the exact context of its request. Do not pass tenant/user data via custom `ThreadLocal` variables and hope the executor inherits them automatically. Build context from authenticated data, share only immutable/thread-safe values, and ensure a task's tenant never leaks across requests.
 
-### Transaction và persistence context
+### Transactions and Persistence Context
 
-Transaction Spring thông thường gắn với thread. Ba tác vụ chạy trên ba thread không tự động nằm trong cùng một transaction. Không chia sẻ cùng một JPA `EntityManager` hoặc transaction-scoped object giữa các task. Nếu các thao tác cần atomicity, thiết kế một transaction nghiệp vụ phù hợp hoặc dùng saga/outbox thay vì chạy song song tùy tiện.
+Standard Spring transactions are thread-bound. Three tasks running on three threads do not automatically participate in the same transaction. Never share the same JPA `EntityManager` or transaction-scoped objects across tasks. If operations require atomicity, design a single business transaction or use a saga/outbox pattern instead of arbitrary parallel execution.
 
-### Dependency quota và connection pool
+### Dependency Quotas and Connection Pools
 
-Concurrency có thể giảm thời gian chờ của một request nhưng tăng số request đến database, MCP server hoặc API bên ngoài. Giới hạn concurrency theo từng dependency, không chỉ theo tổng pool. Nếu API giới hạn 10 request/giây, mở 50 thread sẽ làm tăng lỗi 429 thay vì tăng throughput.
+Concurrency can reduce single-request latency while increasing request bursts against databases, MCP servers, or external APIs. Cap concurrency per dependency, not just across the global pool. If an API enforces 10 requests/second, opening 50 threads causes 429 errors instead of higher throughput.
 
-### Timeout và deadline
+### Timeouts and Deadlines
 
-Đặt deadline cho toàn batch và timeout cho từng call. Trừ thời gian đã dùng khỏi ngân sách còn lại trước khi gọi dependency. Timeout một call cần được biểu diễn trong đúng `ToolResponse` hoặc làm batch thất bại theo policy; không để mô hình chờ vô hạn.
+Set a deadline for the whole batch and timeouts for individual calls. Subtract elapsed time from the remaining budget before invoking dependencies. A call timeout should be reflected in the corresponding `ToolResponse` or fail the batch according to policy; never let the model wait indefinitely.
 
-## 11. ToolContext, observation và tracing
+## 11. ToolContext, Observation, and Tracing
 
-Trong Spring AI, `ToolContext` được chuyển đến callback khi manager thực thi. Khi tự tạo executor, phải truyền context vào từng invocation. Không đưa tenant ID, principal hoặc credential vào JSON arguments do model tạo.
+In Spring AI, `ToolContext` is passed to the callback when the manager executes it. When creating a custom executor, propagate context to every invocation. Do not put tenant IDs, principals, or credentials inside model-generated JSON arguments.
 
-Mỗi task nên có trace/span con gắn với tool name và tool-call ID. Spring AI mặc định tạo observation cho tool execution trong `DefaultToolCallingManager`; nếu thay manager hoặc gọi callback trực tiếp, ứng dụng cần tạo observation tương đương nếu muốn giữ dashboard và distributed tracing. Khi chạy qua executor, phải cấu hình context propagation phù hợp cho Micrometer Observation, tracing và MDC.
+Each task should have a child trace/span tagged with the tool name and tool-call ID. Spring AI creates tool execution observations by default in `DefaultToolCallingManager`; if you replace the manager or invoke callbacks directly, the application must emit equivalent observations to preserve dashboards and distributed tracing. When running via an executor, configure context propagation appropriately for Micrometer Observation, tracing, and MDC.
 
-Không ghi raw arguments hoặc kết quả nhạy cảm vào span attributes theo mặc định. Dùng tool name, outcome, duration, correlation ID và error category đã được lọc.
+Do not record raw arguments or sensitive results in span attributes by default. Use tool name, outcome, duration, correlation ID, and sanitized error categories.
 
-## 12. Confirmation và returnDirect trong batch
+## 12. Confirmation and returnDirect in Batches
 
-Với Spring AI 2.1.0, `ToolCallConfirmationPolicy` được đánh giá trước khi batch chạy. Nếu ít nhất một call yêu cầu người dùng xác nhận, `DefaultToolCallingManager` tạm dừng toàn bộ batch trước khi thực thi bất kỳ call nào. Ứng dụng phải nhận quyết định cho từng tool call rồi mới tiếp tục. Một custom concurrent executor phải giữ cùng nguyên tắc: không khởi chạy các call khác trong batch trong khi một call còn đang chờ confirmation.
+In Spring AI 2.1.0, `ToolCallConfirmationPolicy` is evaluated before the batch executes. If at least one call requires user confirmation, `DefaultToolCallingManager` pauses the entire batch before executing any call. The application must collect decisions for each tool call before resuming. A custom concurrent executor must uphold the same rule: do not launch other calls in the batch while any call is still awaiting confirmation.
 
-`returnDirect` cũng là thuộc tính của batch. Nếu model yêu cầu nhiều call trong cùng response, kết quả chỉ được trả thẳng về caller khi tất cả callback đều đặt `returnDirect = true`. Nếu có call không bật cờ này, kết quả batch sẽ quay lại mô hình để nó tổng hợp. Nếu có call bị deny, không được coi batch là kết quả direct hoàn chỉnh.
+`returnDirect` is also a batch-level property. If the model requests multiple calls in one response, results are returned directly to the caller only when all callbacks have `returnDirect = true`. If any call does not have this flag enabled, batch results go back to the model for synthesis. If any call is denied, do not treat the batch as a complete direct result.
 
-## 13. Tool-call limits không phải concurrency limits
+## 13. Tool-Call Limits Are Not Concurrency Limits
 
-Spring AI 2.1 cung cấp giới hạn số lần gọi tool trong một lượt để tránh vòng lặp tốn kém. Giá trị mặc định hiện tại của `DefaultToolCallingManager` là tối đa 40 lần cho mỗi tool và 150 lần tổng cộng trong một lượt. Có thể cấu hình bằng builder hoặc properties.
+Spring AI 2.1 provides limits on the number of tool calls per turn to prevent expensive loops. The current defaults in `DefaultToolCallingManager` are at most 40 calls per tool and 150 total calls in a turn. These can be configured via builder or properties.
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -451,55 +451,55 @@ ToolCallingManager manager = ToolCallingManager.builder()
         .build();
 ```
 
-Các giới hạn này kiểm soát tổng số lần gọi trong một lượt, không giới hạn số task đang chạy đồng thời. Nếu triển khai concurrency, vẫn cần semaphore, bounded executor hoặc bulkhead riêng để kiểm soát số invocation đang hoạt động.
+These limits control total calls within a turn, not the number of tasks running concurrently. If you implement concurrency, you still need a semaphore, bounded executor, or bulkhead to control active concurrent invocations.
 
-## 14. Streaming: chỉ thực thi tool call hoàn chỉnh
+## 14. Streaming: Execute Only Complete Tool Calls
 
-Trong streaming, một số provider gửi tên tool và arguments thành nhiều delta. Một `ToolCallPart` partial chỉ là mảnh của arguments, thường chưa phải JSON hợp lệ và không được xem là một tool call hoàn chỉnh.
+During streaming, some providers send tool names and arguments across multiple deltas. A partial `ToolCallPart` is merely an argument fragment, typically not yet valid JSON, and must not be treated as a complete tool call.
 
-Spring AI đánh dấu các phần này là partial. `AssistantMessage.getToolCalls()` và `hasToolCalls()` bỏ qua partial parts; `ToolCallingManager` chỉ nhận tool calls hoàn chỉnh trong response đã được aggregate. Vì vậy:
+Spring AI marks these parts as partial. `AssistantMessage.getToolCalls()` and `hasToolCalls()` ignore partial parts; `ToolCallingManager` receives only complete tool calls in the aggregated response. Thus:
 
-- UI có thể hiển thị tiến trình model đang tạo tool call.
-- Không gọi callback cho từng delta.
-- Đợi response hoàn chỉnh, sau đó mới tạo batch và quyết định tuần tự hay đồng thời.
-- Khi dùng manual streaming, aggregate chunk bằng cơ chế của Spring AI trước khi dispatch.
+- The UI can show progress while the model is constructing a tool call.
+- Do not invoke callbacks per delta.
+- Wait for the complete response before building the batch and deciding sequential vs. concurrent execution.
+- When using manual streaming, aggregate chunks using Spring AI's aggregator before dispatching.
 
-Đừng chạy một phần arguments rồi tiếp tục chạy lại khi phần còn lại đến. Điều đó có thể tạo side effect trùng hoặc thực thi một request bị cắt cụt.
+Do not execute partial arguments and then re-execute when the remaining fragments arrive. That can cause duplicate side effects or execute a truncated request.
 
-## 15. Khi nào nên chọn cách nào?
+## 15. When to Choose Which Approach?
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Recommended approach |
 | --- | --- |
-| Ít tool, mỗi tool nhanh, cần hành vi đơn giản | Dùng `ChatClient` và `ToolCallingAdvisor` mặc định; chấp nhận thực thi tuần tự của manager hiện tại |
-| Một nghiệp vụ cần tổng hợp nhiều nguồn đọc độc lập | Tạo một composite `@Tool` và dùng bounded executor bên trong |
-| Model cần chọn từng tool riêng, có audit/approval riêng và cần chạy batch đồng thời | Tự điều khiển loop hoặc triển khai custom `ToolCallingManager` với fan-out/fan-in |
-| Các tool phụ thuộc kết quả của nhau | Tách thành nhiều model round hoặc thực thi theo DAG/giai đoạn |
-| Tool có side effect trên cùng tài nguyên | Tuần tự hóa theo resource key hoặc dùng cơ chế khóa/idempotency |
-| Provider không hỗ trợ nhiều tool calls trong một response | Để model gọi từng tool ở các round riêng hoặc dùng composite tool |
+| Few tools, fast execution, simple behavior needed | Use `ChatClient` and default `ToolCallingAdvisor`; accept sequential execution in the current manager |
+| A business action aggregates multiple independent read sources | Create a composite `@Tool` and use a bounded executor internally |
+| Model needs to pick individual tools, per-call audit/approval, and concurrent batch execution | Drive the loop manually or implement a custom `ToolCallingManager` with fan-out/fan-in |
+| Tools depend on each other's outputs | Split into multiple model rounds or execute via DAG/stages |
+| Tools have side effects on the same resource | Serialize by resource key or use locking/idempotency mechanisms |
+| Provider does not support multiple tool calls in one response | Let the model invoke each tool across separate rounds or use a composite tool |
 
-Đừng tự viết custom manager chỉ để giảm vài mili giây nếu một composite tool giải quyết được bài toán. Custom manager phải tái hiện nhiều hành vi quan trọng của Spring AI và cần kiểm thử kỹ.
+Do not write a custom manager just to shave off a few milliseconds if a composite tool solves the problem. A custom manager must replicate many important Spring AI responsibilities and requires thorough testing.
 
-## 16. Kiểm thử concurrency và tính toàn vẹn của batch
+## 16. Testing Concurrency and Batch Integrity
 
-Kiểm thử cần xác nhận cả tốc độ tương đối lẫn hợp đồng dữ liệu. Tránh test chỉ dựa trên `Thread.sleep()` vì dễ flaky. Dùng latch/barrier hoặc fake service có thể điều khiển thời điểm hoàn tất.
+Tests must verify both relative concurrency behavior and data contracts. Avoid tests relying solely on `Thread.sleep()`, which are prone to flakiness. Use latches/barriers or fake services with controllable completion timing.
 
-| Trường hợp | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Một response có nhiều call | Có đúng một kết quả cho mỗi tool-call ID |
-| Manager mặc định | Callback được thực thi theo thứ tự trong implementation hiện tại |
-| Parallel executor | Hai tác vụ độc lập có khoảng thời gian thực thi chồng nhau |
-| Kết quả hoàn tất khác thứ tự | ToolResponse vẫn giữ thứ tự call ban đầu và đúng ID |
-| Một task lỗi nghiệp vụ | Kết quả lỗi gắn đúng call; các task khác được xử lý theo policy |
-| Một task lỗi hệ thống | Batch lưu được partial outcome hoặc dừng theo fail-fast policy |
-| Return direct hỗn hợp | Không trả direct nếu có tool không bật `returnDirect` |
-| Confirmation | Không task nào chạy trước khi batch có đủ quyết định |
-| ToolContext | Mỗi task nhận đúng principal/tenant của request |
-| Executor quá tải | Queue/pool giới hạn hoạt động; lỗi quá tải được xử lý rõ |
-| Timeout/cancel | Không giả định side effect đã rollback khi future bị cancel |
-| Gọi đồng thời nhiều request | Không rò state mutable giữa invocation hoặc tenant |
-| Streaming partial | Không callback nào chạy từ một delta chưa hoàn chỉnh |
+| One response with multiple calls | Exactly one result exists per tool-call ID |
+| Default manager | Callbacks execute in list order under the current implementation |
+| Parallel executor | Two independent tasks have overlapping execution windows |
+| Results finish out of order | ToolResponse preserves original call order and exact IDs |
+| One task raises a business error | Error result maps to the right call; other tasks follow policy |
+| One task raises a system error | Batch saves partial outcomes or aborts per fail-fast policy |
+| Mixed returnDirect | Does not return directly if any tool does not enable `returnDirect` |
+| Confirmation | No task runs before the batch has all decisions |
+| ToolContext | Each task receives the request's exact principal/tenant |
+| Executor overloaded | Bounded queue/pool engages; overload errors are handled cleanly |
+| Timeout/cancel | Does not assume side effects rolled back when futures are canceled |
+| Concurrent requests | No mutable state leaks across invocations or tenants |
+| Streaming partials | No callback runs from an incomplete delta |
 
-Ví dụ test ý tưởng cho việc giữ thứ tự:
+Example test idea for preserving order:
 
 ```java
 assertThat(orderedResponses)
@@ -507,24 +507,24 @@ assertThat(orderedResponses)
         .containsExactly("call-1", "call-2", "call-3");
 ```
 
-Ví dụ test này giả định `orderedResponses` được tạo từ batch có ba call theo thứ tự trên. Một test khác nên dùng `CountDownLatch` để chứng minh hai callback có thể cùng vào vùng thực thi trước khi một callback được thả hoàn tất.
+This test example assumes `orderedResponses` came from a batch with those three calls in order. Another test should use `CountDownLatch` to prove two callbacks can enter the execution region concurrently before either is released to finish.
 
-## 17. Quy trình triển khai an toàn
+## 17. Safe Implementation Workflow
 
-1. Xác định provider/model có hỗ trợ trả nhiều tool calls trong một response hay không.
-2. Xem xét các tool trong batch có độc lập về dữ liệu và side effect không.
-3. Giữ manager tuần tự nếu concurrency chưa đem lại lợi ích rõ ràng.
-4. Nếu chỉ tổng hợp nhiều nguồn đọc, tạo composite tool và bounded executor.
-5. Nếu cần thực thi nhiều callback riêng đồng thời, xây dựng fan-out/fan-in trong custom orchestration và giữ đầy đủ các trách nhiệm của manager.
-6. Giới hạn pool, queue, concurrency theo dependency, timeout và rate limit.
-7. Giữ tool-call ID và thứ tự response; định nghĩa rõ all-settled, fail-fast hoặc partial result.
-8. Kiểm tra confirmation, quyền và giới hạn trước khi khởi chạy task.
-9. Dùng idempotency và trạng thái thực thi cho thao tác ghi; không dựa vào future cancellation để rollback.
-10. Kiểm thử batch, lỗi, thứ tự, ToolContext, streaming và tải đồng thời.
+1. Check whether the provider/model supports returning multiple tool calls in a single response.
+2. Review whether tools in the batch are independent in terms of data and side effects.
+3. Keep the sequential manager if concurrency does not provide a clear benefit.
+4. If only aggregating multiple read sources, build a composite tool with a bounded executor.
+5. If separate callbacks must execute concurrently, implement fan-out/fan-in in custom orchestration while preserving all manager responsibilities.
+6. Bound pools, queues, per-dependency concurrency, timeouts, and rate limits.
+7. Preserve tool-call IDs and response order; explicitly define all-settled, fail-fast, or partial result semantics.
+8. Enforce confirmation, permissions, and limits before starting tasks.
+9. Use idempotency and execution state tracking for writes; do not rely on future cancellation for rollback.
+10. Test batches, errors, ordering, ToolContext, streaming, and concurrent load.
 
-Nhiều tool calls trong một response chỉ mô tả cách mô hình nhóm các yêu cầu. Thực thi song song là lựa chọn điều phối của ứng dụng. Khi phân biệt hai lớp này, đội phát triển có thể giữ cách thực thi mặc định dễ dự đoán, đồng thời thêm concurrency có giới hạn cho những batch độc lập mà không làm mất thứ tự tool responses, quyền truy cập hoặc tính nhất quán nghiệp vụ.
+Multiple tool calls in one response merely describe how the model groups requests. Parallel execution is an orchestration choice made by the application. Distinguishing these two layers lets teams keep predictable default execution while adding bounded concurrency for independent batches without losing tool response order, access controls, or business consistency.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)

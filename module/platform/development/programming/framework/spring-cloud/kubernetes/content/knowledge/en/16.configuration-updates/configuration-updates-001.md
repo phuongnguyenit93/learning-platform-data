@@ -1,122 +1,122 @@
-# Phân biệt cập nhật tài nguyên với cập nhật bean đang chạy
+# Distinguishing Resource Updates from Running Bean Updates
 
-## 1. Hai thay đổi có thể diễn ra ở hai thời điểm khác nhau
+## 1. Two changes can happen at two different times
 
-Bạn sửa một ConfigMap từ thông điệp “alpha” sang “beta”, lệnh apply thành công, nhưng ứng dụng vẫn trả về “alpha”. Điều này chưa đủ để kết luận Kubernetes hoặc Spring bị lỗi: thao tác vừa làm mới xác nhận tài nguyên đã được cập nhật. Ứng dụng có thể chưa nhận dữ liệu mới, chưa nạp lại nguồn cấu hình, hoặc vẫn sử dụng một đối tượng đã chụp giá trị lúc khởi động.
+You update a ConfigMap from the message “alpha” to “beta”, the apply command succeeds, yet the application still returns “alpha”. That alone is not enough to conclude that Kubernetes or Spring is broken: the operation you just performed only confirms that the resource has been updated. The application may not have received the new data yet, may not have reloaded its configuration source, or may still be using an object that captured the value at startup.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài thuộc chương **Cập nhật cấu hình** và tập trung vào ranh giới đó. Mục tiêu là xác định được dữ liệu đang ở đâu và thành phần nào phải làm việc tiếp theo, trước khi lựa chọn ConfigMap, Secret, Configuration Watcher hay một lần rollout.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Configuration Updates** chapter and focuses on that boundary. The goal is to identify where the data currently resides and which component must act next, before choosing between ConfigMap, Secret, Configuration Watcher, or a rollout.
 
-Sau bài học, bạn cần giải thích được ba tình huống:
+After this lesson, you should be able to explain three scenarios:
 
-- API server đã lưu ConfigMap mới nhưng bean vẫn dùng giá trị cũ.
-- Environment đã có giá trị mới nhưng client nghiệp vụ vẫn giữ cấu hình trước đó.
-- Một Pod đã áp dụng cấu hình mới nhưng những replica khác chưa áp dụng.
+- The API server has stored the new ConfigMap, but the bean still uses the old value.
+- The Environment already has the new value, but the business client still retains the previous configuration.
+- One Pod has applied the new configuration, while other replicas have not.
 
-Ví dụ thực hành dùng ứng dụng JVM, Java 17, Spring Boot 3.5.x và Spring Cloud 2025.0.x. Đây là bộ phiên bản minh họa, không phải đề nghị luôn dùng phiên bản mới nhất. Release train 2025.0 liên kết Spring Cloud Commons 4.3 và Spring Cloud Kubernetes 3.3; chọn các bản vá tương thích qua BOM của dự án. Xem [Spring Cloud 2025.0 reference](https://docs.spring.io/spring-cloud-release/reference/2025.0/index.html).
+The hands-on example uses a JVM application, Java 17, Spring Boot 3.5.x, and Spring Cloud 2025.0.x. This is an illustrative version set, not a recommendation to always use the latest version. The 2025.0 release train aligns Spring Cloud Commons 4.3 and Spring Cloud Kubernetes 3.3; select compatible patch versions via the project BOM. See [Spring Cloud 2025.0 reference](https://docs.spring.io/spring-cloud-release/reference/2025.0/index.html).
 
-Các mã nguồn, manifest và kết quả trong bài là hướng dẫn cùng kỳ vọng thực hành; không phải báo cáo đã build hoặc chạy trên cluster.
+The source code, manifests, and results in this lesson are instructions and expected hands-on outcomes; they are not reports of an actual build or run on a cluster.
 
-## 2. Theo dõi cấu hình qua sáu trạng thái
+## 2. Tracking configuration across six states
 
-Thay vì hỏi chung “cấu hình đã đổi chưa?”, hãy gọi tên trạng thái cần kiểm tra:
+Instead of asking broadly “has the configuration changed?”, name the exact state you need to verify:
 
-| Trạng thái | Ví dụ | Bằng chứng phù hợp |
+| State | Example | Appropriate evidence |
 | --- | --- | --- |
-| 1. Tài nguyên trong Kubernetes | ConfigMap có message = beta | Đọc đúng namespace, tên và data của tài nguyên |
-| 2. Dữ liệu ứng dụng có thể đọc | Tệp mount đã có beta; hoặc API client đã đọc bản mới | Đọc lại đúng tệp hoặc kiểm tra kết quả truy xuất API |
-| 3. Giá trị hiệu lực trong Spring Environment | Khóa demo.message tra cứu được beta | Đọc khóa không nhạy cảm qua endpoint chẩn đoán có kiểm soát |
-| 4. Đối tượng cấu hình/bean | Bean đã bind beta hoặc target mới được tạo | Đọc getter, phiên bản cấu hình, mã định danh target |
-| 5. Consumer thực thi | HTTP client thực sự gửi đến đích mới | Một yêu cầu nghiệp vụ có kiểm soát và telemetry tương ứng |
-| 6. Toàn bộ replica hội tụ | Mọi Pod phục vụ đều dùng phiên bản v2 | Đối chiếu kết quả theo từng Pod |
+| 1. Resource in Kubernetes | ConfigMap has message = beta | Read the exact namespace, name, and data of the resource |
+| 2. Data readable by the application | Mounted file has beta; or API client has read the new version | Re-read the exact file or check the API retrieval result |
+| 3. Effective value in Spring Environment | Key demo.message resolves to beta | Read the non-sensitive key via a controlled diagnostic endpoint |
+| 4. Configuration object / bean | Bean has bound beta or a new target was created | Read getter, configuration version, target identifier |
+| 5. Executing consumer | HTTP client actually sends requests to the new destination | A controlled business request and corresponding telemetry |
+| 6. All replicas converged | Every serving Pod uses version v2 | Compare results per individual Pod |
 
 ```mermaid
 flowchart TD
-    A[ConfigMap hoặc Secret được sửa] --> B[API server lưu tài nguyên]
-    B --> C{Đường đưa dữ liệu vào ứng dụng}
-    C -->|Volume| D[Kubelet cập nhật tệp sau một khoảng trễ]
-    C -->|API| E[Ứng dụng hoặc thành phần tích hợp đọc lại]
-    C -->|Biến môi trường| F[Giá trị của tiến trình hiện tại vẫn giữ nguyên]
-    D --> G[Nạp lại nguồn cấu hình khi được kích hoạt]
+    A[ConfigMap or Secret is modified] --> B[API server stores the resource]
+    B --> C{Path delivering data to the app}
+    C -->|Volume| D[Kubelet updates files after a delay]
+    C -->|API| E[App or integration component re-reads]
+    C -->|Environment variables| F[Current process values remain unchanged]
+    D --> G[Reload configuration source when triggered]
     E --> G
-    G --> H[Environment có giá trị hiệu lực]
-    H --> I[Rebind bean hoặc tạo lại target phù hợp]
-    I --> J[Consumer dùng cấu hình mới]
-    F --> K[Khởi động tiến trình mới để nhận env mới]
-    J --> L[Kiểm chứng từng replica]
+    G --> H[Environment holds effective value]
+    H --> I[Rebind bean or recreate appropriate target]
+    I --> J[Consumer uses new configuration]
+    F --> K[Start a new process to receive new env]
+    J --> L[Verify each replica]
     K --> L
 ```
 
-Các mũi tên là những bước cần có cơ chế thực hiện, không phải mọi đường đều được nối sẵn. Ví dụ, ứng dụng tự đọc tệp ở mỗi request có thể dùng nội dung mới mà không đi qua Environment. Ngược lại, đọc Environment mỗi request cũng không giúp gì nếu PropertySource vẫn giữ dữ liệu cũ.
+The arrows represent steps that require an execution mechanism; not every path is wired up out of the box. For example, an application that reads a file directly on every request can use the new content without going through `Environment`. Conversely, reading `Environment` on every request will not help if the `PropertySource` still holds old data.
 
-Một lần ghi tài nguyên không tạo ra giao dịch xuyên suốt API server, hệ thống tệp, ApplicationContext và các replica. Vì vậy, bằng chứng ở trạng thái trước không thay thế bằng chứng ở trạng thái sau.
+A single write to a resource does not create an end-to-end transaction across the API server, filesystem, `ApplicationContext`, and replicas. Therefore, evidence at an earlier state does not substitute for evidence at a later state.
 
-## 3. Đường cung cấp cấu hình quyết định điều gì có thể tự đổi
+## 3. The configuration delivery path determines what can change automatically
 
-### 3.1. ConfigMap qua env, volume và API
+### 3.1. ConfigMap via env, volume, and API
 
-| Cách sử dụng | Sau khi sửa ConfigMap | Việc vẫn cần giải quyết |
+| Consumption method | After modifying ConfigMap | Remaining work to address |
 | --- | --- | --- |
-| env hoặc envFrom | Biến môi trường của container đang chạy giữ giá trị đã nhận lúc khởi động | Tạo tiến trình/container mới theo quy trình triển khai |
-| Volume mount cả thư mục | Nội dung được project xuống volume sau một khoảng trễ | Ứng dụng phải đọc lại và áp dụng dữ liệu |
-| Volume mount qua subPath | Không nhận cập nhật ConfigMap tự động vào mount đó | Đổi cách mount hoặc triển khai lại |
-| Đọc bằng Kubernetes API | Phụ thuộc lần đọc tiếp theo, cache hoặc cơ chế watch của client | Nạp vào Spring và cập nhật consumer nếu cần |
-| Chỉ khai báo tên tài nguyên trong manifest/tài liệu | Không tạo ra đường đọc trong ứng dụng | Cấu hình đúng cơ chế tiêu thụ trước |
+| env or envFrom | Environment variables of the running container keep the values received at startup | Create a new process/container through the deployment workflow |
+| Full-directory volume mount | Content is projected into the volume after a delay | The application must re-read and apply the data |
+| Volume mount via subPath | Does not automatically receive ConfigMap updates in that mount | Change the mount method or redeploy |
+| Reading via Kubernetes API | Depends on the next read, cache, or client watch mechanism | Load into Spring and update consumers if needed |
+| Only declaring the resource name in manifests/docs | Does not create a read path inside the application | Configure the proper consumption mechanism first |
 
-Kubernetes mô tả volume thông thường được cập nhật theo cơ chế eventual consistency, còn env và subPath có các giới hạn nêu trên. Không chọn một thời gian chờ cố định rồi coi đó là bảo đảm cho mọi cluster. Xem [ConfigMaps: cập nhật volume và biến môi trường](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+Kubernetes documents that regular volume mounts are updated via eventual consistency, whereas `env` and `subPath` have the limitations noted above. Do not pick a fixed wait time and treat it as a guarantee across all clusters. See [ConfigMaps: volume and environment variable updates](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Ví dụ ứng dụng đọc file một lần trong constructor: dù file trên đĩa đã thay đổi, trường Java đã được gán vẫn giữ giá trị ban đầu. Muốn nó đổi, phải thiết kế việc đọc lại hoặc thay đối tượng sử dụng trường đó.
+For example, suppose the application reads a file once in a constructor: even if the file on disk has changed, the already-assigned Java field retains its initial value. To change it, you must design a re-read mechanism or replace the object using that field.
 
-### 3.2. Secret có thêm bài toán vòng đời credential
+### 3.2. Secrets add credential lifecycle concerns
 
-Secret mount thông thường cũng được cập nhật theo cơ chế eventual consistency; Secret mount bằng subPath không nhận cập nhật tự động. Xem [Secrets: sử dụng dưới dạng file](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+Regular Secret mounts are also updated via eventual consistency; Secret mounts using `subPath` do not receive automatic updates. See [Secrets: using Secrets as files](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-Nhưng “tệp token mới đã có” khác với “client đã xác thực bằng token mới”. Client có thể đã tạo authorization header, TLS context hoặc connection pool từ credential cũ. Quy trình rotation cần xác định cách tạo client mới, xử lý kết nối đang dùng và thời điểm vô hiệu credential trước đó.
+However, “the new token file is present” is different from “the client has authenticated with the new token.” A client may have already built an authorization header, TLS context, or connection pool from the old credential. A rotation workflow must define how to create new clients, handle in-flight connections, and determine when to revoke the previous credential.
 
-Bài thực hành chỉ dùng ConfigMap với dữ liệu không nhạy cảm. Không áp dụng cách trả nội dung file ở endpoint minh họa cho Secret.
+This hands-on lab uses only a ConfigMap with non-sensitive data. Do not apply the pattern of returning file contents from the demo endpoint to a Secret.
 
-### 3.3. Thứ tự ưu tiên có thể che thay đổi
+### 3.3. Precedence order can mask changes
 
-Spring lấy giá trị hiệu lực từ nhiều PropertySource. Với Config Data thông thường, biến môi trường và tham số dòng lệnh có thể ghi đè giá trị trong file. Xem [Spring Boot: thứ tự nguồn cấu hình](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config).
+Spring resolves the effective value from multiple `PropertySource`s. With standard Config Data, environment variables and command-line arguments can override values in files. See [Spring Boot: configuration source order](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config).
 
-Ví dụ file đã có demo.message = beta nhưng tiến trình được khởi động với tham số --demo.message=forced. Nạp lại file không làm khóa hiệu lực tự chuyển sang beta. Khi chẩn đoán cần biết cả **giá trị** lẫn **nguồn đang thắng**, không chỉ nhìn manifest đã sửa.
+For instance, a file may already contain `demo.message = beta`, but the process was started with the argument `--demo.message=forced`. Reloading the file will not cause the effective key to switch to `beta`. When diagnosing, you need to know both the **value** and the **winning source**, not just inspect the edited manifest.
 
-## 4. Bean đang chạy có vòng đời riêng
+## 4. Running beans have their own lifecycle
 
-### 4.1. Nạp lại nguồn, rebind và tạo lại bean là ba thao tác
+### 4.1. Source reload, rebind, and bean recreation are three distinct operations
 
-- **Nạp lại nguồn cấu hình:** đọc dữ liệu mới và cập nhật các PropertySource liên quan.
-- **Rebind:** bind dữ liệu hiệu lực vào đối tượng cấu hình được cơ chế tương ứng quản lý.
-- **Tạo lại target/bean:** chạy lại cách khởi tạo đối tượng để các tham số constructor hoặc thiết lập client được áp dụng lại.
+- **Reloading the configuration source:** reading the new data and updating the relevant `PropertySource`s.
+- **Rebinding:** binding the effective data into configuration objects managed by the corresponding mechanism.
+- **Recreating the target/bean:** re-running object initialization so constructor parameters or client settings are applied anew.
 
-Trong Spring Cloud Context, ContextRefresher cập nhật Environment, phát EnvironmentChangeEvent rồi làm mới refresh scope. Đây là chuỗi thao tác cụ thể trong ứng dụng, không phải tác dụng trực tiếp của lệnh sửa ConfigMap. Xem [ContextRefresher 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
+In Spring Cloud Context, `ContextRefresher` updates the `Environment`, publishes an `EnvironmentChangeEvent`, and then refreshes the refresh scope. This is a concrete sequence of operations inside the application, not a direct side effect of editing a ConfigMap. See [ContextRefresher 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
 
-| Cách bean sử dụng cấu hình | Khi nguồn đã được nạp lại |
+| How the bean uses configuration | Once the source has been reloaded |
 | --- | --- |
-| Đọc Environment lúc cần | Có thể đọc giá trị hiệu lực mới; không tự phát hiện file thay đổi |
-| Singleton nhận chuỗi qua @Value lúc tạo | Chuỗi đã chụp thường vẫn giữ nguyên nếu bean không được tạo lại |
-| JavaBean mutable có @ConfigurationProperties | Có thể được rebind khi Spring Cloud Context xử lý sự kiện phù hợp |
-| Bean có @RefreshScope | Target cũ bị vô hiệu; lần gọi qua proxy tiếp theo có thể tạo target mới |
-| Client giữ một bản sao của timeout/token | Phải kiểm tra đường cập nhật chính client, dù bean properties đã đổi |
+| Reads Environment on demand | Can read the new effective value; does not detect file changes on its own |
+| Singleton receiving a string via @Value at creation | The captured string usually remains unchanged if the bean is not recreated |
+| Mutable JavaBean with @ConfigurationProperties | Can be rebound when Spring Cloud Context handles the appropriate event |
+| Bean with @RefreshScope | The old target is invalidated; the next call through the proxy can create a new target |
+| Client holding a copy of timeout/token | Must check the update path of the client itself, even if properties beans changed |
 
-ConfigurationPropertiesRebinder lắng nghe EnvironmentChangeEvent và thực hiện rebind cho các bean được theo dõi. Việc thêm @ConfigurationProperties chỉ mô tả binding, không đăng ký một bộ theo dõi ConfigMap. Xem [ConfigurationPropertiesRebinder 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/properties/ConfigurationPropertiesRebinder.java).
+`ConfigurationPropertiesRebinder` listens for `EnvironmentChangeEvent` and rebinds tracked beans. Adding `@ConfigurationProperties` only describes binding; it does not register a ConfigMap watcher. See [ConfigurationPropertiesRebinder 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/properties/ConfigurationPropertiesRebinder.java).
 
-### 4.2. Giữ proxy khác với giữ một bản sao của giá trị
+### 4.2. Holding a proxy differs from holding a copy of a value
 
-Với @RefreshScope, consumer thường giữ proxy ổn định; target phía sau có thể được tạo lại. Nếu consumer gọi proxy mỗi khi xử lý, nó có cơ hội dùng target mới. Nếu consumer chép kết quả vào một trường riêng rồi chỉ dùng trường đó, bản sao không tự đổi.
+With `@RefreshScope`, consumers typically hold a stable proxy; the underlying target can be recreated. If the consumer invokes the proxy on every operation, it gets a chance to use the new target. If the consumer copies the result into its own field and only uses that field, the copy does not update on its own.
 
-RefreshScope vô hiệu các target trong scope và áp dụng lại quá trình khởi tạo ở lần truy cập tiếp theo. Không dùng identity của proxy để chứng minh target đã đổi; có thể ghi một UUID trong constructor của target để quan sát. Xem [RefreshScope 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
+`RefreshScope` invalidates targets in the scope and reapplies initialization on the next access. Do not use the proxy's identity to prove the target changed; you can record a UUID in the target's constructor to observe it. See [RefreshScope 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
 
-### 4.3. Các giới hạn cần xác định trước
+### 4.3. Limitations to identify upfront
 
-Spring Cloud Commons 4.3 ghi rõ Java record gắn @ConfigurationProperties không được refresh; HikariDataSource mặc định thuộc nhóm không refresh được; context refresh cũng không được hỗ trợ cho Spring AOT/native image. Không suy từ một JavaBean đơn giản rằng mọi bean hạ tầng đều thay đổi an toàn. Xem [Spring Cloud Context 4.3: Environment Changes và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
+Spring Cloud Commons 4.3 explicitly notes that Java records annotated with `@ConfigurationProperties` are not refreshed; `HikariDataSource` belongs by default to the group that cannot be refreshed; and context refresh is also unsupported for Spring AOT/native images. Do not extrapolate from a simple JavaBean that every infrastructure bean can be updated safely. See [Spring Cloud Context 4.3: Environment Changes and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Bài dưới đây dùng JavaBean mutable cho binding và một bean thông điệp đơn giản cho refresh scope. Nó không hứa hẹn cập nhật nóng mọi datasource, HTTP client hay tài nguyên có kết nối.
+The exercise below uses a mutable JavaBean for binding and a simple message bean for refresh scope. It does not promise hot updates for arbitrary datasources, HTTP clients, or stateful connection resources.
 
-## 5. Thực hành: cùng một ConfigMap, nhiều trạng thái trong cùng Pod
+## 5. Hands-on: same ConfigMap, multiple states within the same Pod
 
-### 5.1. Chuẩn bị ứng dụng tối thiểu
+### 5.1. Preparing a minimal application
 
-Tạo dự án Spring Boot 3.5.x, Java 17, dùng Spring Cloud BOM 2025.0.x tương thích. Thêm các dependency sau vào phần dependencies của POM; không tự gán phiên bản riêng cho từng Spring Cloud artifact:
+Create a Spring Boot 3.5.x, Java 17 project using the compatible Spring Cloud BOM 2025.0.x. Add the following dependencies to the POM's dependencies section; do not assign individual versions manually to each Spring Cloud artifact:
 
 ```xml
 <dependency>
@@ -137,9 +137,9 @@ Tạo dự án Spring Boot 3.5.x, Java 17, dùng Spring Cloud BOM 2025.0.x tươ
 </dependency>
 ```
 
-Thí nghiệm dùng kubelet để mount file, Spring Boot để nạp file và Spring Cloud Context để refresh thủ công. Vì ứng dụng không đọc Kubernetes API, bước này không cần starter DiscoveryClient, LoadBalancer hoặc Kubernetes Config. Điều đó giúp kiểm tra riêng từng ranh giới.
+The experiment uses kubelet to mount files, Spring Boot to load the file, and Spring Cloud Context for manual refresh. Because the application does not read the Kubernetes API, this step does not need the DiscoveryClient, LoadBalancer, or Kubernetes Config starters. That allows testing each boundary in isolation.
 
-Đặt application.yml trong tài nguyên của ứng dụng:
+Place `application.yml` in the application's resources:
 
 ```yaml
 spring:
@@ -157,11 +157,11 @@ management:
         enabled: true
 ```
 
-Đường dẫn file import sẽ được truyền bằng biến môi trường trong Deployment. Không đặt demo.message hoặc demo.config-version vào JAR để tránh fallback che lỗi của bài thực hành.
+The imported file path will be passed via an environment variable in the Deployment. Do not put `demo.message` or `demo.config-version` into the JAR so fallbacks cannot mask lab errors.
 
-### 5.2. Bean cấu hình mutable
+### 5.2. Mutable configuration bean
 
-Tệp DemoProperties.java:
+File `DemoProperties.java`:
 
 ```java
 package example.runtime;
@@ -197,11 +197,11 @@ public class DemoProperties {
 }
 ```
 
-Đây là hai trường độc lập để quan sát binding. Chúng chưa tạo thành một snapshot bất biến có bảo đảm nguyên tử cho luồng nghiệp vụ đồng thời.
+These are two independent fields to observe binding. They do not yet form an immutable snapshot with atomic guarantees for concurrent business threads.
 
-### 5.3. Hai bean cùng nhận cấu hình nhưng khác vòng đời
+### 5.3. Two beans receiving the same configuration with different lifecycles
 
-Tệp DemoApplication.java:
+File `DemoApplication.java`:
 
 ```java
 package example.runtime;
@@ -261,11 +261,11 @@ public class DemoApplication {
 }
 ```
 
-SnapshotMessage là DTO nhận giá trị một lần, không phải record gắn @ConfigurationProperties. RefreshableMessage là lớp có thể được proxy, và annotation được đặt trực tiếp trên phương thức tạo bean cần refresh.
+`SnapshotMessage` is a DTO that receives a value once, not a record annotated with `@ConfigurationProperties`. `RefreshableMessage` is a class that can be proxied, and the annotation is placed directly on the bean factory method that needs refreshing.
 
-### 5.4. Endpoint đối chiếu dữ liệu
+### 5.4. Data comparison endpoint
 
-Tệp StateController.java:
+File `StateController.java`:
 
 ```java
 package example.runtime;
@@ -325,15 +325,15 @@ public class StateController {
 }
 ```
 
-Mỗi request mở và đọc lại đường dẫn file, rồi hỏi các đối tượng khác nhau. Endpoint chỉ phục vụ đối chiếu dữ liệu không nhạy cảm trong lab; các trường không được chụp trong cùng một giao dịch nếu refresh diễn ra đồng thời.
+Each request opens and re-reads the file path, then queries the different objects. This endpoint only serves to compare non-sensitive data in the lab; the fields are not captured in a single transaction if a refresh occurs concurrently.
 
-Spring Cloud có ConfigDataContextRefresher để xử lý lại Config Data khi refresh, thay vì biến mọi thao tác đọc Environment thành thao tác đọc file. Xem [ConfigDataContextRefresher 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ConfigDataContextRefresher.java).
+Spring Cloud provides `ConfigDataContextRefresher` to reprocess Config Data during a refresh, instead of turning every `Environment` lookup into a file read. See [ConfigDataContextRefresher 4.3.3](https://github.com/spring-cloud/spring-cloud-commons/blob/v4.3.3/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ConfigDataContextRefresher.java).
 
-### 5.5. Deployment nhận cùng tài nguyên qua hai đường
+### 5.5. Deployment receiving the same resource through two paths
 
-Build ứng dụng thành image có cổng HTTP 8080 và đưa image lên registry cluster truy cập được. Thay YOUR_REGISTRY/runtime-demo:lab1 bằng image thực tế trước khi dùng manifest.
+Build the application into an image exposing HTTP port 8080 and push it to a registry accessible by your cluster. Replace `YOUR_REGISTRY/runtime-demo:lab1` with the actual image before using the manifest.
 
-Lưu manifest thực hành dưới tên runtime-demo.yaml:
+Save the lab manifest as `runtime-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -436,17 +436,17 @@ spec:
       targetPort: http
 ```
 
-ENV_MESSAGE cố ý không ánh xạ vào demo.message, để biến môi trường chỉ làm mẫu đối chứng mà không ghi đè khóa đang kiểm tra. Volume mount cả thư mục và không dùng subPath.
+`ENV_MESSAGE` is intentionally not mapped to `demo.message` so the environment variable serves strictly as a control reference without overriding the key under test. The volume mounts the entire directory and does not use `subPath`.
 
-Import file không có tiền tố optional để trường hợp thiếu file không âm thầm bị bỏ qua. Xem [Spring Boot: importing additional data và optional locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.importing).
+The file import omits the `optional:` prefix so a missing file is not silently ignored. See [Spring Boot: importing additional data and optional locations](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.importing).
 
-Không triển khai Configuration Watcher trong baseline. Nhờ đó, việc file tự đổi chưa bị trộn với việc có một thành phần tự gọi refresh. Lab dùng namespace riêng và truy cập thao tác quản trị qua port-forward. Khi áp dụng vào hệ thống thật, endpoint refresh cần cơ chế xác thực và giới hạn truy cập phù hợp.
+Do not deploy Configuration Watcher in the baseline. That keeps automatic file updates separate from a component automatically calling refresh. The lab uses a dedicated namespace and accesses management operations via port-forward. When applying to a real system, the refresh endpoint requires proper authentication and access restrictions.
 
-## 6. Quan sát trước và sau cập nhật
+## 6. Observing before and after the update
 
-### 6.1. Ghi baseline của một Pod cụ thể
+### 6.1. Recording the baseline of a specific Pod
 
-Áp dụng manifest bằng tài khoản thực hành đã có quyền triển khai vào cluster:
+Apply the manifest using a lab account that has permission to deploy to the cluster:
 
 ```powershell
 kubectl apply -f ./runtime-demo.yaml
@@ -454,14 +454,14 @@ kubectl -n config-update-lab rollout status deployment/runtime-demo --timeout=12
 kubectl -n config-update-lab get pods -l app=runtime-demo -o wide
 ```
 
-Chọn một tên Pod từ kết quả. Trong một cửa sổ PowerShell riêng, chạy port-forward và giữ cửa sổ đó hoạt động:
+Pick one Pod name from the output. In a separate PowerShell window, run port-forward and keep that window active:
 
 ```powershell
-$podName = 'THAY-BANG-TEN-POD-THUC'
+$podName = 'REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n config-update-lab port-forward pod/$podName 18080:8080
 ```
 
-Trong cửa sổ khác, lấy trạng thái:
+In another window, fetch the state:
 
 ```powershell
 $baseline = Invoke-RestMethod -Uri 'http://localhost:18080/demo/state'
@@ -469,17 +469,17 @@ $baseline | ConvertTo-Json -Depth 6
 kubectl -n config-update-lab get configmap runtime-demo -o yaml
 ```
 
-Kỳ vọng ban đầu là mọi nơi đều có alpha, còn configVersion là v1. Lưu podUid, processStartedAt, snapshot.instanceId và refreshable.instanceId để phân biệt đổi target với đổi tiến trình.
+The initial expectation is `alpha` everywhere and `v1` for `configVersion`. Save `podUid`, `processStartedAt`, `snapshot.instanceId`, and `refreshable.instanceId` to distinguish target replacement from process replacement.
 
-### 6.2. Chỉ cập nhật tài nguyên, chưa gọi refresh
+### 6.2. Updating only the resource without calling refresh
 
-Sửa đúng ConfigMap:
+Edit the exact ConfigMap:
 
 ```powershell
 kubectl -n config-update-lab edit configmap/runtime-demo
 ```
 
-Thay phần data, giữ nguyên các phần còn lại của tài nguyên:
+Replace the `data` section while keeping the rest of the resource intact:
 
 ```yaml
 data:
@@ -489,7 +489,7 @@ data:
     demo.config-version=v2
 ```
 
-Đọc lại tài nguyên, rồi gọi endpoint nhiều lần để quan sát quá trình truyền xuống volume:
+Read the resource back, then call the endpoint repeatedly to observe propagation to the volume:
 
 ```powershell
 kubectl -n config-update-lab get configmap runtime-demo -o yaml
@@ -497,11 +497,11 @@ $observed = Invoke-RestMethod -Uri 'http://localhost:18080/demo/state'
 $observed | ConvertTo-Json -Depth 6
 ```
 
-Chỉ chuyển sang bước tiếp khi fileContents của **chính Pod này** đã hiện beta và v2. Nếu chưa thấy, kiểm tra lại Pod, nguồn volume và cách mount; không dùng một lần sleep như bằng chứng file chắc chắn đã đổi.
+Proceed to the next step only once `fileContents` on **this exact Pod** shows `beta` and `v2`. If not yet visible, re-check the Pod, volume source, and mount method; do not use a single `sleep` as proof that the file has definitely changed.
 
-Khi file đã cập nhật nhưng chưa có refresh, kỳ vọng:
+When the file has updated but refresh has not been called yet, expect:
 
-| Quan sát trên Pod được chọn | Kết quả kỳ vọng |
+| Observation on the selected Pod | Expected result |
 | --- | --- |
 | ConfigMap data | beta / v2 |
 | fileContents | beta / v2 |
@@ -510,15 +510,15 @@ Khi file đã cập nhật nhưng chưa có refresh, kỳ vọng:
 | bound.message, bound.configVersion | alpha / v1 |
 | snapshot.message | alpha |
 | refreshable.message | alpha |
-| podUid, processStartedAt | Giữ nguyên |
+| podUid, processStartedAt | Unchanged |
 
-Đây là bằng chứng trực tiếp cho việc **cập nhật tài nguyên và tệp chưa đồng nghĩa cập nhật bean**. Nếu bảng không đúng, trước hết tìm các yếu tố ngoài baseline như watcher đang chạy, nguồn override hoặc thay đổi tiến trình.
+This is direct evidence that **updating a resource and file does not mean updating the beans**. If the table does not match, first look for factors outside the baseline such as a running watcher, an override source, or a process restart.
 
-Sửa data của ConfigMap không thay đổi Pod template của Deployment. Kubernetes chỉ kích hoạt rollout của Deployment khi Pod template thay đổi. Xem [Deployments: Updating a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+Modifying a ConfigMap's `data` does not change the Deployment's Pod template. Kubernetes triggers a Deployment rollout only when the Pod template changes. See [Deployments: Updating a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-### 6.3. Gọi refresh trên đúng một instance
+### 6.3. Calling refresh on a single instance
 
-Sau khi đã xác nhận file mới, gọi:
+After confirming the new file, invoke:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri 'http://localhost:18080/actuator/refresh' -ContentType 'application/json' -Body '{}'
@@ -526,34 +526,34 @@ $afterRefresh = Invoke-RestMethod -Uri 'http://localhost:18080/demo/state'
 $afterRefresh | ConvertTo-Json -Depth 6
 ```
 
-Với dữ liệu hợp lệ và bộ dependency đã nêu, kỳ vọng:
+With valid data and the dependencies listed above, expect:
 
-| Quan sát | Sau refresh và request kiểm chứng |
+| Observation | After refresh and verification request |
 | --- | --- |
 | environmentMessage | beta |
 | bound.message, bound.configVersion | beta / v2 |
-| snapshot.message | Vẫn alpha |
-| snapshot.instanceId | Giữ nguyên |
+| snapshot.message | Still alpha |
+| snapshot.instanceId | Unchanged |
 | refreshable.message, refreshable.configVersion | beta / v2 |
-| refreshable.instanceId | Khác baseline |
-| envMessage | Vẫn alpha |
-| podUid, processStartedAt | Giữ nguyên |
+| refreshable.instanceId | Different from baseline |
+| envMessage | Still alpha |
+| podUid, processStartedAt | Unchanged |
 
-Endpoint demo gọi phương thức view() qua proxy, nên đây cũng là lần truy cập giúp quan sát target sau refresh. Không chỉ nhìn danh sách khóa trả về từ actuator rồi kết luận mọi consumer đã cập nhật.
+The demo endpoint calls `view()` through the proxy, so this is also the access that lets you observe the post-refresh target. Do not just look at the list of keys returned by actuator and conclude that every consumer has updated.
 
-Việc snapshot vẫn giữ alpha là kết quả được thiết kế: bean đó là singleton nhận chuỗi tại lúc tạo, không được đặt trong refresh scope. Refresh cũng không viết lại biến môi trường của JVM hiện tại.
+`snapshot` staying `alpha` is by design: that bean is a singleton that received the string at creation time and is not placed in refresh scope. Refresh also does not rewrite environment variables of the current JVM.
 
-### 6.4. Kiểm tra replica còn lại
+### 6.4. Checking the remaining replica
 
-Mở port-forward đến Pod thứ hai bằng cổng local khác, chẳng hạn 18081, rồi gọi /demo/state trên cổng đó. Đọc trường pod để chắc chắn đang quan sát instance khác.
+Open a port-forward to the second Pod on a different local port, such as `18081`, then call `/demo/state` on that port. Check the `pod` field to be sure you are observing a different instance.
 
-Nếu không có thành phần tự refresh và Pod thứ hai chưa bị khởi động lại, file của nó có thể đã là beta nhưng Environment và bean vẫn là alpha. Lệnh POST gửi qua port-forward đầu tiên chỉ tác động lên instance đầu tiên.
+Without an auto-refresh component and if the second Pod has not restarted, its file may already be `beta` while its `Environment` and beans remain `alpha`. The POST sent through the first port-forward affects only the first instance.
 
-Khi khảo sát sự hội tụ, gọi qua Service hoặc LoadBalancer mà không ghi lại instance có thể làm bạn thấy alpha và beta xen kẽ nhưng không biết replica nào chưa cập nhật.
+When investigating convergence, calling through a Service or LoadBalancer without recording the instance may show alternating `alpha` and `beta` responses without telling you which replica has not updated.
 
-### 6.5. Đối chiếu với rollout
+### 6.5. Comparing with a rollout
 
-Để tạo các tiến trình mới và nạp lại cấu hình lúc khởi động:
+To create new processes and reload configuration at startup:
 
 ```powershell
 kubectl -n config-update-lab rollout restart deployment/runtime-demo
@@ -561,127 +561,126 @@ kubectl -n config-update-lab rollout status deployment/runtime-demo --timeout=12
 kubectl -n config-update-lab get pods -l app=runtime-demo -o wide
 ```
 
-Port-forward cũ có thể kết thúc khi Pod cũ bị thay thế. Chọn các Pod mới, tạo lại port-forward và kiểm tra từng Pod.
+Old port-forwards may terminate as old Pods are replaced. Select the new Pods, recreate port-forwards, and inspect each Pod.
 
-Với ConfigMap hiện tại, kỳ vọng envMessage, snapshot và các bean đều dùng beta; configVersion là v2. Pod UID và thời điểm tiến trình bắt đầu cũng thay đổi. Đây là quy trình nạp cấu hình ở startup của tiến trình mới, khác với refresh bean trong tiến trình đang chạy.
+With the current ConfigMap, expect `envMessage`, `snapshot`, and all beans to use `beta`, and `configVersion` to be `v2`. Pod UID and process start time also change. This is startup configuration loading in a new process, distinct from refreshing beans inside a running process.
 
-## 7. Đặt Spring Cloud Kubernetes vào đúng vị trí
+## 7. Putting Spring Cloud Kubernetes in its proper place
 
-### 7.1. Đọc qua API là một phương án khác với mount file
+### 7.1. Reading via API is a different option from mounting files
 
-Nếu chọn đọc ConfigMap bằng Spring Cloud Kubernetes 3.3, thêm starter Config tương ứng với một họ Kubernetes client, ví dụ spring-cloud-starter-kubernetes-fabric8-config. Cấu hình Config Data import dùng kubernetes:, với tên và namespace của nguồn cần đọc.
+If you choose to read ConfigMaps using Spring Cloud Kubernetes 3.3, add the Config starter matching a Kubernetes client family, for example `spring-cloud-starter-kubernetes-fabric8-config`. Config Data import uses `kubernetes:`, specifying the name and namespace of the source to read.
 
-Đây là **biến thể triển khai khác**: thay cách import file trong baseline và thiết lập ServiceAccount/RBAC cho API client. Không chép thêm các cấu hình này rồi vẫn coi thí nghiệm ban đầu chỉ có một nguồn. Spring Cloud Kubernetes cũng yêu cầu chọn một trong hai đường Config Data hoặc bootstrap, không trộn cả hai. Xem [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+This is a **different deployment variant**: it replaces the file import in the baseline and requires ServiceAccount/RBAC setup for the API client. Do not copy these configurations in and still assume the original experiment has only one source. Spring Cloud Kubernetes also requires choosing one of the two paths—Config Data or bootstrap—without mixing both. See [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-API import giải quyết đường **đọc cấu hình**. Nó chưa chứng minh ứng dụng đang theo dõi thay đổi, refresh đúng bean hoặc áp dụng giá trị vào client nghiệp vụ. Hãy kiểm chứng lại các trạng thái trong mục 2 khi thay cách cung cấp dữ liệu.
+API import solves the **reading configuration** step. It does not prove that the application is watching for changes, refreshing the right beans, or applying values to business clients. Re-verify the states in Section 2 whenever you change how data is supplied.
 
-### 7.2. Configuration Watcher là thành phần kích hoạt cập nhật
+### 7.2. Configuration Watcher is the component that triggers updates
 
-Configuration Watcher 3.3 là controller riêng. Nó chọn nguồn theo label spring.cloud.kubernetes.config hoặc spring.cloud.kubernetes.secret có giá trị "true". Với HTTP, watcher dùng DiscoveryClient tìm các instance và POST tới actuator refresh; cũng có phương án Spring Cloud Bus. Nguồn mount cần tính đến độ trễ cập nhật tệp qua refresh delay. Xem [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher 3.3 is a separate controller. It selects sources by the label `spring.cloud.kubernetes.config` or `spring.cloud.kubernetes.secret` set to `"true"`. Over HTTP, the watcher uses `DiscoveryClient` to find instances and POSTs to actuator refresh; there is also a Spring Cloud Bus option. Mounted sources must account for file update latency via a refresh delay. See [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Từ chuỗi trạng thái trong bài có thể suy ra: một sự kiện đến sớm hơn tệp mới có thể khiến lần refresh vẫn đọc dữ liệu cũ. Vì thế phải kiểm chứng phiên bản được áp dụng, thay vì chỉ ghi nhận watcher đã gửi sự kiện. Một giá trị delay cố định là tham số vận hành cần đo, không tạo giao dịch chung giữa kubelet và Spring.
+From the chain of states in this lesson, you can deduce: an event arriving earlier than the new file can cause the refresh pass to still read old data. Therefore, you must verify the applied version rather than merely noting that the watcher sent an event. A fixed delay value is an operational parameter to measure, not a shared transaction between kubelet and Spring.
 
-DiscoveryClient trong watcher phục vụ việc tìm instance nhận thông báo. Spring Cloud LoadBalancer phục vụ phân phối lời gọi tới instance; việc thêm nó không biến ConfigMap thành nguồn cấu hình được theo dõi và áp dụng tự động.
+`DiscoveryClient` in the watcher serves to locate instances that should receive notifications. Spring Cloud LoadBalancer serves to distribute calls across instances; adding it does not turn a ConfigMap into a watched and automatically applied configuration source.
 
-### 7.3. Không nhầm với PropertySource Reload cũ
+### 7.3. Do not confuse with the legacy PropertySource Reload
 
-Các ví dụ dùng spring.cloud.kubernetes.reload.enabled và các strategy refresh, restart_context, shutdown thuộc cơ chế PropertySource Reload cũ đã deprecated từ release 2020.0. Đó không phải công tắc chung bắt buộc cho Configuration Watcher. Xem [PropertySource Reload 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+Examples using `spring.cloud.kubernetes.reload.enabled` and strategies `refresh`, `restart_context`, and `shutdown` belong to the legacy PropertySource Reload mechanism, deprecated since the 2020.0 release. It is not a mandatory global switch for Configuration Watcher. See [PropertySource Reload 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-Khi đọc tài liệu, cần nhận diện đúng thành phần đang chạy: listener trong ứng dụng, controller watcher riêng, Spring Cloud Bus hay bộ điều phối rollout. Trùng từ “refresh” không có nghĩa cùng đường phát hiện và phân phối thay đổi.
+When reading documentation, identify which component is actually running: an in-app listener, a separate watcher controller, Spring Cloud Bus, or a rollout orchestrator. Sharing the word “refresh” does not mean the same change-detection and distribution path.
 
-### 7.4. Phân quyền theo thành phần thực sự đọc API
+### 7.4. Granting permissions based on the component that actually reads the API
 
-| Thành phần | Câu hỏi phân quyền cần trả lời |
+| Component | Permission question to answer |
 | --- | --- |
-| Ứng dụng chỉ nhận file/env trong baseline | Có thực sự cần token truy cập API trong container không? |
-| Ứng dụng đọc ConfigMap qua Kubernetes API | ServiceAccount nào đọc, trong namespace nào, cần get hay cả list/watch? |
-| Watcher quan sát cấu hình và tìm instance | Có quyền cho nguồn được theo dõi và các tài nguyên discovery mà client sử dụng không? |
-| Thành phần theo dõi Secret | Có lý do nghiệp vụ để đọc Secret và phạm vi được giới hạn chưa? |
-| Người/pipeline chạy rollout | Có quyền thao tác Deployment phù hợp với nhiệm vụ không? |
+| App receiving only files/env in the baseline | Does the container actually need an API access token? |
+| App reading ConfigMaps via the Kubernetes API | Which ServiceAccount reads, in which namespace, and does it need `get` or also `list`/`watch`? |
+| Watcher observing config and discovering instances | Does it have permissions for the watched sources and the discovery resources the client uses? |
+| Component watching Secrets | Is there a business reason to read Secrets, and is the scope tightly bounded? |
+| Operator/pipeline running rollouts | Does it have Deployment permissions appropriate to the task? |
 
-RBAC phân biệt resource, verb và phạm vi namespace; có quyền đọc không đồng nghĩa có quyền watch. Trước khi cấp quyền, đối chiếu cách client thực sự truy cập; không lấy một Role rộng của ví dụ để mặc nhiên gán cho mọi ứng dụng. Xem [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC distinguishes resources, verbs, and namespace scope; having read permission does not imply having watch permission. Before granting permissions, verify how the client actually accesses resources; do not copy a broad example Role and assign it by default to every application. See [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Một lệnh chẩn đoán cho danh tính đọc API, nếu người vận hành có quyền impersonate:
+A diagnostic command for an API-reading identity, if the operator has impersonation permissions:
 
 ```powershell
 kubectl auth can-i get configmaps -n config-update-lab --as=system:serviceaccount:config-update-lab:runtime-demo
 kubectl auth can-i watch configmaps -n config-update-lab --as=system:serviceaccount:config-update-lab:runtime-demo
 ```
 
-Baseline không tạo RoleBinding cho ServiceAccount runtime-demo và không mount token vào ứng dụng. Không cần mở rộng quyền chỉ để file mount được cập nhật.
+The baseline creates no RoleBinding for the `runtime-demo` ServiceAccount and mounts no token into the application. Expanding permissions is unnecessary merely for mounted files to update.
 
-## 8. Chọn refresh hay triển khai lại theo hợp đồng hành vi
+## 8. Choosing refresh vs. redeployment by behavioral contract
 
-| Nhu cầu | Phương án thường dễ kiểm soát | Điều kiện cần kiểm chứng |
+| Need | Typically easier-to-control approach | Condition to verify |
 | --- | --- | --- |
-| Đổi một thông điệp, ngưỡng hoặc cờ được thiết kế động | Refresh đối tượng phù hợp | Nguồn được nạp lại, kiểu hợp lệ, consumer dùng giá trị mới |
-| Đổi client có vòng đời kết nối | Cơ chế thay client được thiết kế riêng hoặc rollout | Đóng/mở tài nguyên, xử lý request đang chạy |
-| Đổi env của tiến trình | Tạo tiến trình mới qua quy trình triển khai | Container mới nhận đúng env |
-| Đổi cấu hình startup, native image hoặc bean không hỗ trợ refresh | Rollout | Startup validation, readiness và khả năng quay lại phiên bản trước |
-| Cần phát hành cấu hình cùng phiên bản ứng dụng | Tài nguyên cấu hình có phiên bản gắn với release | Kiểm soát tham chiếu và kiểm chứng trên từng Pod |
+| Changing a message, threshold, or flag designed to be dynamic | Refresh the appropriate object | Source reloaded, types valid, consumer uses new value |
+| Changing a client with a connection lifecycle | Dedicated client-replacement mechanism or rollout | Clean open/close of resources, handling in-flight requests |
+| Changing process env | Start a new process via the deployment workflow | New container receives the right env |
+| Changing startup config, native image, or non-refreshable beans | Rollout | Startup validation, readiness, and rollback capability |
+| Releasing config coupled to an application version | Versioned configuration resource tied to the release | Reference control and per-Pod verification |
 
-Đây là lựa chọn thiết kế, không phải lời hứa mọi cấu hình trong một hàng đều có thể hot reload. Một thay đổi timeout có vẻ nhỏ vẫn có thể cần tạo client mới nếu thư viện chỉ nhận timeout khi khởi tạo.
+This is a design choice, not a promise that every setting in a given row can be hot-reloaded. A seemingly small timeout change may still require creating a new client if the library accepts timeouts only at initialization.
 
-Phân biệt các sự kiện vòng đời:
+Distinguish lifecycle events:
 
-- Refresh scope thay target trong cùng ApplicationContext.
-- Restart ApplicationContext tạo lại context trong tiến trình, tùy cơ chế hỗ trợ; không đồng nghĩa tạo Pod mới.
-- Restart container tạo tiến trình mới nhưng có thể vẫn trong cùng Pod.
-- Rollout Deployment thay các Pod theo Pod template và chiến lược triển khai.
+- Refresh scope replaces targets inside the same `ApplicationContext`.
+- Restarting `ApplicationContext` recreates the context inside the process, depending on supporting mechanisms; it is not the same as creating a new Pod.
+- Container restart creates a new process, though potentially still within the same Pod.
+- Deployment rollout replaces Pods according to the Pod template and deployment strategy.
 
-Để quay lại một phát hành, cần quản lý cả ứng dụng lẫn dữ liệu cấu hình. Rollback Deployment chỉ phục hồi Pod template tương ứng, không tự khôi phục nội dung một ConfigMap mutable vẫn giữ cùng tên. Có thể thiết kế tên ConfigMap theo phiên bản và đổi tham chiếu trong Pod template để làm mối quan hệ đó rõ ràng. Xem [Deployments: Rolling Back](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+To roll back a release, you must manage both the application and the configuration data. A Deployment rollback only restores the corresponding Pod template; it does not automatically revert the contents of a mutable ConfigMap that keeps the same name. You can design versioned ConfigMap names and update the reference in the Pod template to make that relationship explicit. See [Deployments: Rolling Back](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-## 9. Giá trị hợp lệ và sức khỏe Pod là các kiểm chứng riêng
+## 9. Valid values and Pod health are separate checks
 
-### 9.1. Refresh không mặc nhiên cung cấp “giá trị tốt gần nhất”
+### 9.1. Refresh does not automatically provide a “last known good value”
 
-Trong lab, thử cung cấp message blank sẽ vi phạm @NotBlank. Với cập nhật động, không nên suy ra rằng framework tự phục hồi toàn bộ Environment, mọi bean và mọi client về trạng thái cũ khi một bước thất bại.
+In the lab, supplying a blank `message` violates `@NotBlank`. With dynamic updates, do not assume the framework automatically rolls back the entire `Environment`, every bean, and every client to their previous state when one step fails.
 
-Một chính sách ứng dụng có yêu cầu chặt chẽ có thể cần quy trình riêng:
+An application policy with strict requirements may need a custom workflow:
 
 ```text
-Đọc bộ cấu hình ứng viên
-    -> bind vào đối tượng mới
-    -> kiểm tra kiểu, ràng buộc và quan hệ
-    -> chuẩn bị tài nguyên phụ thuộc
-    -> công bố snapshot hợp lệ cho consumer
-    -> thu hồi tài nguyên cũ theo vòng đời request
+Read candidate configuration set
+    -> bind into a new object
+    -> validate types, constraints, and relationships
+    -> prepare dependent resources
+    -> publish valid snapshot to consumers
+    -> reclaim old resources according to request lifecycle
 ```
 
-Đây là thiết kế đề xuất, không phải mô tả tính nguyên tử có sẵn của actuator refresh. Nếu chưa có quy trình đó, hãy xác định rõ cách báo lỗi, phạm vi tác động và cách phục hồi bằng triển khai lại.
+This is a recommended design, not a description of built-in atomicity in actuator refresh. Without such a workflow, clearly define how errors are reported, the blast radius, and recovery via redeployment.
 
-Việc xóa một khóa cũng cần thử riêng với phiên bản framework và kiểu bean đang dùng. Không coi “xóa khỏi ConfigMap rồi refresh” là lệnh chắc chắn trả mọi trường về default. Tài liệu Commons 4.3 lưu ý giới hạn khi loại bỏ giá trị trong quá trình refresh. Xem [Refresh Scope: lưu ý về xóa thuộc tính](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
+Deleting a key also needs separate testing with your framework version and bean types. Do not treat “remove from ConfigMap and refresh” as guaranteed to reset every field to its default. Commons 4.3 documentation notes limitations when removing values during a refresh. See [Refresh Scope: notes on removing properties](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-### 9.2. Không có giao dịch cấu hình chung cho cả cụm
+### 9.2. There is no cluster-wide configuration transaction
 
-Hai replica có thể áp dụng v2 ở hai thời điểm khác nhau. Ngay trong một tiến trình, đọc hai getter mutable trong lúc cập nhật cũng không tự trở thành một phép đọc snapshot nguyên tử.
+Two replicas can apply `v2` at different times. Even within one process, reading two mutable getters during an update does not automatically become an atomic snapshot read.
 
-Với các thuộc tính liên quan như endpoint và credential, định nghĩa một bộ phiên bản và yêu cầu consumer dùng một bộ nhất quán. Lưu desiredVersion và appliedVersion nếu cần theo dõi hội tụ; không đưa token hoặc mật khẩu vào log để chứng minh rotation.
+For related properties such as endpoint and credential, define a versioned bundle and require consumers to use a consistent bundle. Store `desiredVersion` and `appliedVersion` if you need to track convergence; do not log tokens or passwords to prove rotation.
 
-Một request kiểm chứng nên ghi lại Pod, image/release, appliedVersion và hành vi quan trọng. Nếu chỉ kiểm tra qua đường cân bằng tải, cần có cách truy ra instance phục vụ request đó.
+A verification request should record the Pod, image/release, `appliedVersion`, and key behavior. If testing only through a load balancer, ensure you have a way to trace which instance served that request.
 
-### 9.3. Probe kiểm tra điều kiện do ứng dụng công bố
+### 9.3. Probes check conditions published by the application
 
-Readiness quyết định Pod có sẵn sàng nhận traffic hay không; liveness xử lý tình trạng container cần được khởi động lại; startup probe hỗ trợ giai đoạn khởi động. Các probe không tự nạp ConfigMap hoặc rebind bean. Xem [Kubernetes: liveness, readiness và startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Readiness decides whether a Pod is ready to receive traffic; liveness handles container states requiring a restart; startup probes support the startup phase. Probes do not automatically reload ConfigMaps or rebind beans. See [Kubernetes: liveness, readiness, and startup probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Nếu yêu cầu nghiệp vụ là “chỉ nhận traffic khi đã áp dụng phiên bản cấu hình được chấp nhận”, ứng dụng cần công bố điều kiện đó qua readiness hoặc cơ chế điều phối phù hợp. Probe mặc định trả UP không chứng minh credential mới hoạt động hoặc toàn bộ replica đã nhận v2.
+If the business requirement is “receive traffic only when an accepted configuration version is applied,” the application must expose that condition via readiness or an appropriate orchestration mechanism. A default probe returning UP does not prove the new credential works or that all replicas have received `v2`.
 
-Không dùng việc cấu hình sai như một lý do mặc định để liveness liên tục giết tiến trình. Quyết định dừng nhận traffic, giữ cấu hình cũ hay triển khai lại phải xuất phát từ hợp đồng vận hành.
+Do not use misconfiguration as a default reason for liveness to repeatedly kill the process. The decision to stop accepting traffic, keep the old configuration, or redeploy must come from the operational contract.
 
-## 10. Chẩn đoán theo điểm đứt của chuỗi cập nhật
+## 10. Diagnosing by break point in the update chain
 
-| Hiện tượng | Điểm cần kiểm tra tiếp |
+| Symptom | Next point to check |
 | --- | --- |
-| Apply thành công nhưng ứng dụng trả giá trị cũ | Đúng tài nguyên/namespace chưa; ứng dụng lấy bằng env, file hay API? |
-| API server có giá trị mới nhưng file chưa đổi | Tên volume, Pod đang quan sát, subPath, cơ chế truyền và độ trễ |
-| File mới nhưng Environment cũ | Đã có bước nạp lại Config Data hay mới chỉ thay file? |
-| Environment mới nhưng bean properties cũ | Kiểu binding, cơ chế rebind, sự kiện và lỗi validation |
-| Properties mới nhưng client cũ | Client có chụp giá trị khi tạo không; có đi qua proxy hoặc cơ chế thay client không? |
-| Refresh trả lỗi | Log của đúng instance, lỗi đọc nguồn/binding/khởi tạo và trạng thái sau lỗi |
-| Một replica mới, replica khác cũ | Đường phân phối sự kiện, instance đích, phiên bản đã áp dụng theo Pod |
-| Pod Running/Ready nhưng hành vi sai | Điều kiện probe có bao gồm yêu cầu nghiệp vụ đang cần chứng minh không? |
+| Apply succeeds, yet app returns old value | Right resource/namespace? Does the app consume via env, file, or API? |
+| API server has new value, yet file has not changed | Volume name, Pod being observed, subPath, propagation mechanism, and delay |
+| File is new, yet Environment is old | Has Config Data reload actually run, or was only the file replaced? |
+| Environment is new, yet properties bean is old | Binding style, rebind mechanism, events, and validation errors |
+| Properties are new, yet client is old | Did the client capture values at creation? Is it behind a proxy or client-replacement mechanism? |
+| Refresh returns an error | Logs of the exact instance; source read, binding, or initialization errors; and post-error state |
+| One replica is new, another is old | Event distribution path, target instances, applied version per Pod |
+| Pod is Running/Ready, yet behavior is wrong | Do probe conditions cover the business requirement you need to prove? |
 
-Trong bài thực hành, bằng chứng quan trọng nhất là cặp quan sát **file đã là beta nhưng bean vẫn là alpha**, rồi **Environment và refreshable target đổi sang beta trong khi singleton snapshot vẫn alpha**. Đối chiếu tiếp với rollout để thấy một tiến trình mới nhận lại cả env lẫn cấu hình startup.
+In the hands-on lab, the key evidence is the pair of observations: **the file is already `beta` while beans are still `alpha`**, and then **the `Environment` and refreshable target switch to `beta` while the singleton snapshot remains `alpha`**. Compare next with a rollout to see a new process receive both updated env and startup configuration.
 
-Khi thiết kế cho hệ thống thật, ghi rõ ai phát hiện thay đổi, ai đọc lại nguồn, đối tượng nào được cập nhật, khi nào consumer áp dụng và làm sao biết mọi replica đã hội tụ. Chỉ thêm tính năng Spring Cloud Kubernetes khi nó đảm nhiệm một bước cụ thể trong chuỗi đó.
-
+When designing for a real system, document who detects changes, who re-reads the source, which objects get updated, when consumers apply them, and how you verify that all replicas have converged. Add Spring Cloud Kubernetes features only when they fulfill a specific step in that chain.

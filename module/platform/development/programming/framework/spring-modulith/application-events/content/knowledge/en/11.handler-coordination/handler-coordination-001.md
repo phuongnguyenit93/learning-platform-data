@@ -1,43 +1,43 @@
-# Thứ tự xử lý handler trong Spring Modulith
+# Handler Processing Order in Spring Modulith
 
-## 1. Thứ tự xử lý handler là vấn đề gì?
+## 1. What is the handler processing order problem?
 
-Trong ứng dụng sử dụng **Spring Modulith application events**, một sự kiện có thể có nhiều handler (listener) cùng phản ứng. Ví dụ, khi module `orders` xác nhận đơn hàng và phát `OrderConfirmed`, các module `notifications`, `reporting`, `loyalty` có thể cùng đăng ký xử lý. Câu hỏi tự nhiên là: **handler nào chạy trước, handler nào chạy sau và điều gì bảo đảm thứ tự đó?**
+In an application using **Spring Modulith application events**, a single event can have multiple handlers (listeners) reacting to it. For example, when the `orders` module confirms an order and publishes `OrderConfirmed`, the `notifications`, `reporting`, and `loyalty` modules may all register handlers for it. A natural question arises: **which handler runs first, which runs after, and what guarantees that order?**
 
-Đây là nội dung **Thứ tự xử lý handler** thuộc chương **Điều phối handler** của module học `SPRING_MODULITH_APPLICATION_EVENTS`. Việc thiết kế giao tiếp module bằng events giúp giảm phụ thuộc và bảo vệ boundary, nhưng cũng đòi hỏi hiểu rõ publisher, listener, transaction sau commit, event publication registry, retry, kiểm thử và quan sát.
+This is the **Handler Processing Order** topic in the **Handler Coordination** chapter of the `SPRING_MODULITH_APPLICATION_EVENTS` learning module. Designing inter-module communication with events helps reduce coupling and protect boundaries, but it also requires understanding publishers, listeners, post-commit transactions, the event publication registry, retries, testing, and observability.
 
-Không nên coi “các handler được khai báo theo thứ tự trong code” là một hợp đồng thứ tự. Thứ tự có thể chịu tác động của Spring event multicaster, annotation `@Order`, loại listener, transaction phase, executor bất đồng bộ, lỗi, retry và thời điểm khôi phục publication.
+You should not treat "handlers declared in a certain order in code" as an ordering contract. Execution order can be affected by the Spring event multicaster, the `@Order` annotation, listener type, transaction phase, asynchronous executors, errors, retries, and publication recovery timing.
 
-### 1.1. Bốn loại thứ tự thường bị đánh đồng
+### 1.1. Four types of order that are often conflated
 
-| Loại thứ tự | Câu hỏi chính | Ví dụ |
+| Order type | Core question | Example |
 | --- | --- | --- |
-| **Thứ tự phát event** | Publisher gọi `publishEvent(A)` và `publishEvent(B)` theo trình tự nào? | `OrderCreated` trước `OrderConfirmed` |
-| **Thứ tự gọi handler** | Với một event, Spring bắt đầu gọi listener nào trước? | `AuditListener` trước `MetricsListener` |
-| **Thứ tự kết thúc/commit** | Handler nào thực sự ghi dữ liệu và hoàn thành trước? | Listener B trả về trước listener A vì A chạy async lâu hơn |
-| **Thứ tự nghiệp vụ** | Bước nào bắt buộc hoàn tất trước khi bước tiếp theo được phép xảy ra? | Chỉ giao hàng khi đơn đạt điều kiện `READY_FOR_SHIPMENT` |
+| **Event publication order** | In what sequence does the publisher call `publishEvent(A)` and `publishEvent(B)`? | `OrderCreated` before `OrderConfirmed` |
+| **Handler invocation order** | For a single event, which listener does Spring start calling first? | `AuditListener` before `MetricsListener` |
+| **Completion/commit order** | Which handler actually persists data and finishes first? | Listener B returns before listener A because A runs async and takes longer |
+| **Business order** | Which step must complete before the next step is allowed to occur? | Only ship when the order reaches `READY_FOR_SHIPMENT` |
 
-Các loại thứ tự này **không tương đương**. Ví dụ, Spring có thể lần lượt **giao** event cho hai handler, nhưng hai handler chạy ở thread khác nhau nên cái được giao sau hoàn tất trước.
+These types of order are **not equivalent**. For example, Spring may sequentially **dispatch** an event to two handlers, yet those two handlers run on different threads, causing the one dispatched second to finish first.
 
 ~~~mermaid
 flowchart TD
-    P[orders phát OrderConfirmed] --> D[Spring dispatch event]
+    P[orders publishes OrderConfirmed] --> D[Spring dispatches event]
     D --> A[notifications handler]
     D --> B[reporting handler]
     D --> C[loyalty handler]
-    A --> AR[Gửi thông báo]
-    B --> BR[Cập nhật projection]
-    C --> CR[Ghi điểm thưởng]
-    Note[Không có phụ thuộc nghiệp vụ trực tiếp giữa A, B và C]
+    A --> AR[Send notification]
+    B --> BR[Update projection]
+    C --> CR[Record loyalty points]
+    Note[No direct business dependency between A, B, and C]
 ~~~
 
-Nếu ba phản ứng **độc lập**, việc chúng hoàn tất theo thứ tự nào thường không quan trọng. Nếu bước B **phụ thuộc dữ liệu** do A tạo, vấn đề thực sự không phải “chỉnh số `@Order`” mà là **thiết kế luồng điều phối** và điều kiện thành công giữa các bước.
+If the three reactions are **independent**, the order in which they finish usually does not matter. If step B **depends on data** produced by A, the real issue is not "adjusting `@Order` numbers" but **designing the coordination flow** and success conditions between steps.
 
-## 2. Mô hình mặc định của Spring event dispatch
+## 2. Default Spring event dispatch model
 
-Spring Framework cung cấp `ApplicationEventPublisher` để phát sự kiện và `@EventListener` để tiếp nhận. Với cấu hình mặc định thường dùng, Spring sử dụng event multicaster đồng bộ; lời gọi listener được thực hiện trong đường gọi phát event.
+Spring Framework provides `ApplicationEventPublisher` to publish events and `@EventListener` to receive them. Under the commonly used default configuration, Spring uses a synchronous event multicaster; listener invocations happen on the call path of publishing the event.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.shop.orders.events;
@@ -52,7 +52,7 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Service phát event:
+Service that publishes the event:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -91,36 +91,36 @@ class OrderManagement {
 }
 ~~~
 
-Các kiểu `OrderRepository` và aggregate `Order` do ứng dụng tự định nghĩa; ví dụ minh họa cách phát event trong một transaction, không phải project chạy độc lập. Đối với persistence có quản lý entity, việc ghi lưu cần tuân theo cơ chế repository/JPA thực tế.
+Types such as `OrderRepository` and the `Order` aggregate are defined by the application itself; the example illustrates publishing an event inside a transaction, not a standalone runnable project. For persistence with managed entities, saving state must follow the actual repository/JPA mechanism.
 
-Trong trường hợp sử dụng multicaster mặc định **đồng bộ**:
+When using the default **synchronous** multicaster:
 
-1. Publisher gọi `publishEvent(...)`.
-2. Spring tìm các listener phù hợp với loại event.
-3. Listener được gọi theo cơ chế sắp thứ tự của multicaster.
-4. Khi các listener đồng bộ hoàn thành, lời gọi publish kết thúc.
-5. Nếu một listener ném exception và không có xử lý lỗi phù hợp, exception có thể truyền ngược về publisher.
+1. The publisher calls `publishEvent(...)`.
+2. Spring finds listeners matching the event type.
+3. Listeners are invoked according to the multicaster's ordering mechanism.
+4. Once synchronous listeners complete, the publish call finishes.
+5. If a listener throws an exception and there is no appropriate error handler, the exception may propagate back to the publisher.
 
-Điều này **không còn đúng nguyên vẹn** nếu ứng dụng thay multicaster bằng executor bất đồng bộ hoặc listener sử dụng `@Async`. Đồng thời, `@TransactionalEventListener` có ngữ nghĩa đăng ký callback theo pha transaction, không phải “làm mọi thứ ngay tại publish”.
+This **no longer holds in full** if the application replaces the multicaster with an asynchronous executor or if listeners use `@Async`. Likewise, `@TransactionalEventListener` has semantics for registering callbacks by transaction phase, rather than "doing everything immediately at publish time."
 
-### 2.1. Không cấu hình thứ tự thì có thể dựa vào đâu?
+### 2.1. Without ordering configuration, what can you rely on?
 
-Không nên phụ thuộc vào:
+You should not rely on:
 
-- Thứ tự lớp Java xuất hiện trong mã nguồn.
-- Thứ tự Spring scan package hoặc tạo bean.
-- Tên class, tên method hay thứ tự import.
-- Việc một listener “thường chạy trước” trong những lần debug thủ công.
+- The order in which Java classes appear in source code.
+- The order in which Spring scans packages or creates beans.
+- Class names, method names, or import order.
+- The fact that a listener "usually runs first" during manual debugging sessions.
 
-Nếu thứ tự **thật sự cần thiết** cho các listener đồng bộ, Spring cung cấp `@Order` hoặc giao diện ordering phù hợp. Nhưng cần hỏi trước liệu thứ tự đó có biểu đạt một **quy tắc nghiệp vụ bắt buộc** hay chỉ phục vụ một cách triển khai cụ thể.
+If order is **truly required** for synchronous listeners, Spring provides `@Order` or an appropriate ordering interface. However, you should first ask whether that order expresses a **mandatory business rule** or merely serves a particular implementation detail.
 
-## 3. Sử dụng @Order với handler đồng bộ
+## 3. Using @Order with synchronous handlers
 
-Annotation `@Order` cho phép chỉ định **độ ưu tiên tương đối** giữa các listener mà Spring sắp xếp trong cùng quá trình dispatch.
+The `@Order` annotation lets you specify **relative priority** among listeners that Spring sorts within the same dispatch process.
 
-Giá trị nhỏ hơn có **độ ưu tiên cao hơn**; ví dụ `@Order(10)` được ưu tiên trước `@Order(20)` trong cùng ngữ cảnh sắp thứ tự. Đây là thứ tự sắp xếp **lời gọi listener** khi chạy đồng bộ, không phải một hệ thống workflow phụ thuộc nghiệp vụ.
+Smaller values have **higher priority**; for example, `@Order(10)` takes precedence over `@Order(20)` in the same ordering context. This is the sorting order of **listener invocations** when running synchronously, not a business-dependency workflow system.
 
-### 3.1. Ví dụ hai handler cùng nhận OrderConfirmed
+### 3.1. Example of two handlers receiving the same OrderConfirmed
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -170,31 +170,31 @@ class OrderMetricsListener {
 }
 ~~~
 
-Với multicaster đồng bộ mặc định và khi cả hai đều thực sự được gọi cho event, `OrderAuditListener` được sắp trước `OrderMetricsListener`. Tên `AuditWriter` và `OrderMetrics` là dependency minh họa.
+With the default synchronous multicaster and when both are actually invoked for the event, `OrderAuditListener` is ordered before `OrderMetricsListener`. The names `AuditWriter` and `OrderMetrics` are illustrative dependencies.
 
-**Không nên áp dụng ví dụ này máy móc** cho mọi nghiệp vụ:
+**Do not apply this example mechanically** to every business case:
 
-- Nếu audit là điều kiện bắt buộc để transaction commit, cân nhắc **gọi trực tiếp** method ghi audit trong use case để thể hiện bất biến rõ ràng.
-- Nếu metric chỉ phản ánh **đơn đã commit**, `@EventListener` đồng bộ trước commit có nguy cơ đếm cả những transaction sau đó rollback; cân nhắc instrumentation hoặc listener sau commit.
-- Nếu listener đầu tiên ném exception, listener thứ hai có thể **không được gọi** trong luồng mặc định, tùy error handler/multicaster và cấu hình.
+- If auditing is a mandatory condition for the transaction to commit, consider **calling the audit method directly** inside the use case to express the invariant explicitly.
+- If metrics must reflect only **committed orders**, a synchronous pre-commit `@EventListener` risks counting transactions that later roll back; consider instrumentation or a post-commit listener.
+- If the first listener throws an exception, the second listener may **not be invoked** in the default flow, depending on the error handler/multicaster and configuration.
 
-### 3.2. @Order sắp thứ tự ở phạm vi nào?
+### 3.2. In what scope does @Order order execution?
 
-| Tình huống | Có nên dựa vào `@Order` để bảo đảm? |
+| Scenario | Should you rely on `@Order` as a guarantee? |
 | --- | --- |
-| Hai `@EventListener` đồng bộ trong một multicaster theo cấu hình mặc định | Có thể dùng để kiểm soát thứ tự lời gọi |
-| Hai listener có cùng giá trị `@Order` | Không dựa vào thứ tự tương đối giữa chúng |
-| Một handler đồng bộ và một handler `@Async` | Không bảo đảm thứ tự **hoàn thành** |
-| Hai `@ApplicationModuleListener` async | Không bảo đảm thứ tự **hoàn thành/commit** |
-| Hai handler ở transaction phase khác nhau | Phase chi phối thời điểm, `@Order` không đảo được mốc transaction |
-| Hai event khác nhau được xử lý qua executor | Không suy ra thứ tự hoàn thành toàn hệ thống từ thứ tự publish |
-| Hai hệ thống ngoài ứng dụng nhận message qua broker | Cần cơ chế ordering của transport và consumer, `@Order` trong Spring không áp dụng xuyên mạng |
+| Two synchronous `@EventListener`s in a multicaster with default configuration | Can be used to control invocation order |
+| Two listeners with the same `@Order` value | Do not rely on relative order between them |
+| One synchronous handler and one `@Async` handler | Does not guarantee **completion** order |
+| Two async `@ApplicationModuleListener`s | Does not guarantee **completion/commit** order |
+| Two handlers in different transaction phases | The phase governs timing; `@Order` cannot invert transaction milestones |
+| Two different events processed through an executor | Do not infer system-wide completion order from publish order |
+| Two external systems receiving messages via a broker | Requires transport and consumer ordering mechanisms; Spring's `@Order` does not apply across the network |
 
-Trong cùng một pha transaction, `@Order` có thể tham gia sắp thứ tự các transactional listener callback theo cơ chế Spring. Nhưng không nên dựa vào nó để cam kết thành công của bước trước trong trường hợp có async, retry hoặc tác dụng phụ bên ngoài.
+Within the same transaction phase, `@Order` can participate in sorting transactional listener callbacks according to Spring's mechanism. However, you should not rely on it to guarantee the success of an earlier step when async execution, retries, or external side effects are involved.
 
-### 3.3. Không dùng số thứ tự để che một phụ thuộc cứng
+### 3.3. Do not use order numbers to hide a hard dependency
 
-Ví dụ: một handler tạo hóa đơn, handler khác gửi email hóa đơn. Nếu chỉ viết:
+For example: one handler creates an invoice, and another handler emails the invoice. If you simply write:
 
 ~~~java
 @EventListener
@@ -206,31 +206,31 @@ void createInvoice(OrderConfirmed event) { /* ... */ }
 void emailInvoice(OrderConfirmed event) { /* ... */ }
 ~~~
 
-thì khi đổi sang listener bất đồng bộ hoặc khi bước tạo hóa đơn lỗi, handler gửi email không có **hợp đồng dữ liệu** bảo đảm hóa đơn đã tồn tại. `@Order` chỉ giải quyết lịch gọi trong một cấu hình cụ thể, không định nghĩa kết quả nghiệp vụ.
+then when switching to asynchronous listeners or when invoice creation fails, the email handler has no **data contract** guaranteeing that the invoice exists. `@Order` only controls the call schedule in a specific configuration; it does not define a business outcome.
 
-Một lựa chọn rõ hơn là:
+A clearer option is:
 
 ~~~text
 OrderConfirmed
-    -> invoice module xử lý tạo Invoice
-    -> khi Invoice được lưu hợp lệ: phát InvoiceIssued
-    -> email module phản ứng với InvoiceIssued
+    -> invoice module handles creating Invoice
+    -> when Invoice is validly persisted: publish InvoiceIssued
+    -> email module reacts to InvoiceIssued
 ~~~
 
-Điều này biến “đã tạo hóa đơn” thành một mốc nghiệp vụ được định danh, thay vì giả định một method đã chạy vì số thứ tự nhỏ hơn.
+This turns "invoice has been created" into a named business milestone, instead of assuming a method has already run because its order number is smaller.
 
-## 4. Transaction phase quyết định mốc xử lý
+## 4. Transaction phases determine processing milestones
 
-`@TransactionalEventListener` hỗ trợ đăng ký listener theo các pha transaction. Các pha có ý nghĩa quan trọng hơn việc thay đổi thứ tự đơn giản giữa hai method.
+`@TransactionalEventListener` supports registering listeners against transaction phases. Phases carry much greater significance than simply changing the order between two methods.
 
-| Phase | Mốc xử lý | Điểm cần hiểu |
+| Phase | Processing milestone | Key point to understand |
 | --- | --- | --- |
-| `BEFORE_COMMIT` | Trước khi transaction hoàn tất commit | Lỗi có thể ảnh hưởng commit; chỉ phù hợp công việc cần chạy tại thời điểm này |
-| `AFTER_COMMIT` | Sau khi commit thành công | Dùng cho tác vụ chỉ nên xảy ra nếu dữ liệu nguồn đã commit |
-| `AFTER_ROLLBACK` | Sau khi transaction rollback | Dùng cho cleanup/quan sát theo kết quả thất bại |
-| `AFTER_COMPLETION` | Khi transaction kết thúc dù thành công hay thất bại | Không tự phân biệt một outcome là thành công nếu không kiểm tra |
+| `BEFORE_COMMIT` | Before the transaction finishes committing | Errors can affect the commit; only suitable for work that must run at this point |
+| `AFTER_COMMIT` | After a successful commit | Used for tasks that should occur only if source data has committed |
+| `AFTER_ROLLBACK` | After the transaction rolls back | Used for cleanup/observability on a failed outcome |
+| `AFTER_COMPLETION` | When the transaction finishes, whether committed or rolled back | Does not inherently distinguish a successful outcome without checking |
 
-Giả sử hệ thống có:
+Suppose the system has:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
@@ -240,9 +240,9 @@ void validateAuditReady(OrderConfirmed event) { /* ... */ }
 void rebuildReadModel(OrderConfirmed event) { /* ... */ }
 ~~~
 
-Với event được phát trong transaction hợp lệ, callback `BEFORE_COMMIT` thuộc mốc trước khi commit, còn `AFTER_COMMIT` chỉ thuộc nhánh transaction **đã commit**. Dù đặt một `@Order` nhỏ hơn lên listener `AFTER_COMMIT`, nó cũng **không thể được dùng để buộc chạy trước một công việc BEFORE_COMMIT** theo ý nghĩa nghiệp vụ.
+When an event is published inside a valid transaction, the `BEFORE_COMMIT` callback belongs to the pre-commit milestone, while `AFTER_COMMIT` belongs only to the **committed** transaction branch. Even if you put a smaller `@Order` on the `AFTER_COMMIT` listener, it **cannot be used to force it to run before a `BEFORE_COMMIT` task** in terms of business semantics.
 
-### 4.1. Trong cùng phase, @Order có thể hữu ích
+### 4.1. Within the same phase, @Order can be useful
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -254,17 +254,17 @@ void updateCache(OrderConfirmed event) { /* ... */ }
 void writeMetric(OrderConfirmed event) { /* ... */ }
 ~~~
 
-Spring có cơ chế ordering khi kích hoạt callback cùng pha transaction. Tuy vậy, nếu các handler thực hiện tác vụ cần **giao dịch ghi mới**, phải thiết kế transaction riêng cho kết quả, và nếu có async thì thứ tự callback **không đồng nghĩa với thứ tự commit**.
+Spring has an ordering mechanism when triggering callbacks in the same transaction phase. Nevertheless, if handlers perform work that requires a **new write transaction**, you must design a separate transaction for the result, and if async is involved, callback order **does not equate to commit order**.
 
-### 4.2. Khi không có transaction nguồn
+### 4.2. When there is no source transaction
 
-`@TransactionalEventListener` mặc định chỉ xử lý event khi có transaction tương ứng; phát event **không có transaction** thường khiến callback bị bỏ qua, trừ khi cấu hình `fallbackExecution = true`.
+By default, `@TransactionalEventListener` only processes events when there is a corresponding transaction; publishing an event **without a transaction** normally causes the callback to be skipped unless `fallbackExecution = true` is configured.
 
-Nếu bật fallback, handler có thể được gọi ngoài mô hình commit/rollback mong đợi. Do đó không nên coi annotation này là một cách xếp thứ tự chung cho tất cả event ở mọi nơi, độc lập transaction.
+If fallback is enabled, the handler may be invoked outside the expected commit/rollback model. Therefore, this annotation should not be treated as a general-purpose ordering mechanism for all events everywhere regardless of transaction context.
 
-### 4.3. AFTER_COMMIT và transaction ghi dữ liệu mới
+### 4.3. AFTER_COMMIT and a transaction that writes new data
 
-Callback `AFTER_COMMIT` có thể chạy khi resource transaction gốc vẫn còn gắn với thread. Nếu handler cần **ghi DB và commit một thay đổi mới**, có thể chuyển sang một bean riêng sử dụng `REQUIRES_NEW`:
+An `AFTER_COMMIT` callback may run while the original transaction's resources are still bound to the thread. If a handler needs to **write to the DB and commit a new change**, it can delegate to a separate bean using `REQUIRES_NEW`:
 
 ~~~java
 @Service
@@ -282,13 +282,13 @@ class SalesProjectionWriter {
 }
 ~~~
 
-`SalesProjectionRepository.applyIdempotently(...)` là method ứng dụng tự xây dựng, không phải method Spring Data tự cung cấp. Listener nên gọi method trên **một Spring bean khác** để transaction interceptor hoạt động khi dự án dùng proxy thông thường; gọi nội bộ kiểu `this.apply(...)` có thể bỏ qua proxy.
+`SalesProjectionRepository.applyIdempotently(...)` is an application-defined method, not a method automatically provided by Spring Data. The listener should call the method on **a different Spring bean** so the transaction interceptor works when the project uses standard proxies; self-invocation such as `this.apply(...)` can bypass the proxy.
 
-## 5. @ApplicationModuleListener và bất đồng bộ: dispatch khác completion
+## 5. @ApplicationModuleListener and asynchrony: dispatch differs from completion
 
-Spring Modulith có annotation `@ApplicationModuleListener` giúp tổ chức listener theo transaction, bất đồng bộ và transaction xử lý riêng. Đây là cơ chế hữu ích để module nhận xử lý event hậu commit mà module phát không cần chờ kết quả trong luồng nghiệp vụ chính.
+Spring Modulith provides the `@ApplicationModuleListener` annotation to organize listeners with transactionality, asynchrony, and a separate processing transaction. This is a useful mechanism for receiving modules to process events post-commit without making the publishing module wait for results on the main business path.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.shop.reporting.internal;
@@ -334,65 +334,65 @@ class NotificationHandler {
 }
 ~~~
 
-`SalesProjectionService` và `NotificationService` thuộc module nhận và phải được ứng dụng định nghĩa. Listener cần hạ tầng Spring, async executor, transaction và registry phù hợp.
+`SalesProjectionService` and `NotificationService` belong to the receiving modules and must be defined by the application. Listeners require the appropriate Spring infrastructure, async executor, transaction setup, and registry.
 
-Giả sử lần lượt dispatch `ReportingHandler` rồi `NotificationHandler`, nhưng executor có nhiều thread:
+Suppose `ReportingHandler` and then `NotificationHandler` are dispatched in order, but the executor has multiple threads:
 
 ~~~mermaid
 sequenceDiagram
-    participant TX as Transaction nguồn
+    participant TX as Source transaction
     participant Events as Event infrastructure
     participant R as ReportingHandler
     participant N as NotificationHandler
 
     TX-->>Events: Commit OrderConfirmed
-    Events-->>R: Giao cho executor (tác vụ R)
-    Events-->>N: Giao cho executor (tác vụ N)
-    N->>N: Gửi thông báo nhanh
-    N-->>Events: N hoàn tất
-    R->>R: Truy vấn và ghi projection chậm
-    R-->>Events: R hoàn tất sau
+    Events-->>R: Submit to executor (task R)
+    Events-->>N: Submit to executor (task N)
+    N->>N: Send fast notification
+    N-->>Events: N completes
+    R->>R: Query and write slow projection
+    R-->>Events: R completes later
 ~~~
 
-**Ý nghĩa:** thứ tự **submit** vào executor không bảo đảm thứ tự bắt đầu, thực thi hay kết thúc. Ngay cả với executor một thread, retry sau lỗi hoặc khi restart ứng dụng vẫn có thể làm thay đổi thứ tự quan sát được ở cấp nghiệp vụ.
+**Implication:** the order of **submission** to an executor does not guarantee the order of start, execution, or completion. Even with a single-threaded executor, retries after errors or application restarts can still change the order observed at the business level.
 
-### 5.1. Có nên đặt @Order cho hai @ApplicationModuleListener?
+### 5.1. Should you put @Order on two @ApplicationModuleListener methods?
 
-Có thể có lý do để khai báo thứ tự dispatch/callback tương đối, nhưng **không được dùng giá trị `@Order` làm điều kiện bảo đảm** “handler A đã commit xong rồi B mới làm”. Nếu B cần kết quả của A, hãy biểu diễn phụ thuộc bằng một **event phản ánh mốc A hoàn tất**, hoặc điều phối bằng một service/workflow có trạng thái.
+There may be reasons to declare relative dispatch/callback order, but **never use an `@Order` value as a guarantee** that "handler A has finished committing before B starts." If B needs A's result, express the dependency with an **event reflecting milestone A's completion**, or coordinate using a stateful service/workflow.
 
-### 5.2. Không đặt @Async rồi mong transaction context được kế thừa
+### 5.2. Do not add @Async and expect the transaction context to be inherited
 
-`@Async` đổi nơi chạy handler. Transaction ở thread nguồn **không tự truyền nguyên vẹn** sang thread xử lý. Muốn xử lý hậu commit, dùng đúng transactional event semantics; muốn cập nhật DB đích, bảo đảm có transaction độc lập và lỗi được quan sát.
+`@Async` changes where the handler executes. The transaction on the source thread **is not automatically propagated intact** to the worker thread. For post-commit processing, use proper transactional event semantics; to update the target DB, ensure an independent transaction and observable error handling.
 
-### 5.3. Nếu multicaster được cấu hình bất đồng bộ?
+### 5.3. What if the multicaster is configured asynchronously?
 
-Spring cho phép cấu hình event multicaster và executor; việc thay đổi đó ảnh hưởng cách dispatch và các listener có thể dùng async. Transactional listeners có những ràng buộc riêng với transaction synchronization, do đó không được suy diễn rằng mọi loại listener sẽ đồng loạt chạy trên executor tùy biến.
+Spring allows configuring the event multicaster and executor; changing those affects how dispatch works and which listeners can run asynchronously. Transactional listeners have their own constraints tied to transaction synchronization, so you must not assume every kind of listener will uniformly run on a custom executor.
 
-Khi yêu cầu **thứ tự chính xác**, luôn kiểm thử dưới đúng phiên bản Spring và cấu hình multicaster/executor của dự án, không dựa trên lời mô tả tổng quát về thread.
+When **exact ordering** is required, always test under the project's actual Spring version and multicaster/executor configuration, rather than relying on general statements about threads.
 
-## 6. Handler độc lập và handler phụ thuộc nhau
+## 6. Independent handlers vs. dependent handlers
 
-Đây là bước quan trọng nhất khi điều phối: phải xác định các listener là **fan-out độc lập** hay các bước của **một quy trình có phụ thuộc**.
+This is the most important step in coordination: you must determine whether listeners are **independent fan-out** or steps of **a process with dependencies**.
 
-### 6.1. Fan-out độc lập: không cần thứ tự
+### 6.1. Independent fan-out: no ordering needed
 
 ~~~mermaid
 flowchart TD
-    E[OrderConfirmed] --> N[notifications: gửi email]
-    E --> R[reporting: cập nhật số liệu]
-    E --> L[loyalty: tính điểm]
-    N --> NA[Độc lập]
-    R --> RA[Độc lập]
-    L --> LA[Độc lập]
+    E[OrderConfirmed] --> N[notifications: send email]
+    E --> R[reporting: update metrics]
+    E --> L[loyalty: calculate points]
+    N --> NA[Independent]
+    R --> RA[Independent]
+    L --> LA[Independent]
 ~~~
 
-Nếu email gửi chậm, báo cáo vẫn có thể hoàn tất. Nếu `loyalty` lỗi, `orders` vẫn có trạng thái đơn đã được xác nhận đúng quy tắc. Các listener chỉ cần **event contract rõ ràng**, retry/idempotency và giám sát riêng.
+If email sending is slow, reporting can still complete. If `loyalty` fails, `orders` still holds the validly confirmed order state. Listeners only need a **clear event contract**, retries/idempotency, and dedicated monitoring.
 
-Trong trường hợp này, thêm `@Order(1)`, `@Order(2)`, `@Order(3)` thường không mang lợi ích nghiệp vụ; thậm chí có thể tạo hiểu nhầm rằng một công việc phụ thuộc vào công việc trước đó.
+In this case, adding `@Order(1)`, `@Order(2)`, `@Order(3)` usually brings no business value; it can even create a false impression that one task depends on the preceding one.
 
-### 6.2. Phụ thuộc chặt, bắt buộc thành công trước khi trả về
+### 6.2. Tight dependency, required to succeed before returning
 
-Ví dụ: quy tắc nghiệp vụ yêu cầu kiểm tra và giữ đủ hàng **trước khi** xác nhận đơn. Khi đó, luồng đồng bộ phải biểu diễn quyết định:
+For example: a business rule requires checking and reserving sufficient stock **before** confirming the order. In that case, the synchronous flow must express the decision:
 
 ~~~java
 @Transactional
@@ -413,13 +413,13 @@ public void confirm(UUID orderId) {
 }
 ~~~
 
-`InventoryOperations` là API công khai của module `inventory`, còn `ReservationResult`, `InsufficientStockException` và các domain methods là kiểu minh họa của ứng dụng. Việc tham gia transaction chung chỉ khả thi nếu persistence, transaction manager và ranh giới dữ liệu cho phép; với tài nguyên ngoài tiến trình cần mô hình phối hợp khác.
+`InventoryOperations` is the public API of the `inventory` module, while `ReservationResult`, `InsufficientStockException`, and the domain methods are illustrative application types. Participating in a shared transaction is only feasible if persistence, transaction manager, and data boundaries permit it; for out-of-process resources, a different coordination model is required.
 
-Điểm chính: **không giao yêu cầu giữ hàng bắt buộc qua một listener hậu commit rồi coi đơn đã xác nhận**. Nếu reservation thất bại, exception/result phải được dùng để từ chối hoặc chuyển sang trạng thái chờ theo hợp đồng nghiệp vụ.
+Key point: **do not delegate a mandatory stock-reservation requirement to a post-commit listener and consider the order already confirmed**. If reservation fails, the exception/result must be used to reject or transition to a pending state according to the business contract.
 
-### 6.3. Phụ thuộc qua nhiều transaction: orchestration hoặc state machine
+### 6.3. Dependency across multiple transactions: orchestration or state machine
 
-Khi một quy trình có thanh toán từ bên thứ ba, callback bất đồng bộ, tạo vận đơn và gửi email, không thể giữ một transaction DB cho toàn bộ các bước. Có thể dùng **process manager**, workflow hoặc state machine:
+When a process involves third-party payment, asynchronous callbacks, shipment creation, and sending email, you cannot hold one DB transaction across all steps. You can use a **process manager**, workflow, or state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -432,70 +432,70 @@ stateDiagram-v2
     Shipped --> [*]
 ~~~
 
-Trong kiến trúc này, event cung cấp **sự thật về mốc hoàn thành**, còn state machine quyết định bước tiếp theo có được phép diễn ra không. Cần định nghĩa rõ module nào **sở hữu trạng thái quy trình**, xử lý timeout/compensation, duplicate, event đến trễ và điều kiện chuyển trạng thái.
+In this architecture, events supply **facts about completion milestones**, while the state machine decides whether the next step is allowed to proceed. You must clearly define which module **owns the process state**, as well as timeout/compensation handling, duplicates, late-arriving events, and state transition conditions.
 
-Không nên dùng handler A với `@Order(10)` và handler B với `@Order(20)` để giả lập một workflow bền vững chạy qua nhiều transaction.
+You should not use handler A with `@Order(10)` and handler B with `@Order(20)` to simulate a durable workflow spanning multiple transactions.
 
-## 7. Event chaining khi thực sự có thứ tự nghiệp vụ
+## 7. Event chaining when real business ordering exists
 
-**Event chaining** là mô hình một bước nghiệp vụ thành công phát ra một event mới, làm điều kiện cho bước sau.
+**Event chaining** is a pattern in which one successful business step emits a new event that serves as the precondition for the next step.
 
-Ví dụ phát hành hóa đơn:
+Invoice issuance example:
 
 ~~~text
 OrderConfirmed
     |
     v
-Billing module: tạo hóa đơn
+Billing module: create invoice
     |
     v
 InvoiceIssued(invoiceId, orderId)
     |
     v
-Notification module: gửi email hóa đơn
+Notification module: send invoice email
 ~~~
 
-Điểm khác với `@Order`:
+How this differs from `@Order`:
 
-- `InvoiceIssued` chỉ được phát khi module `billing` xác lập hóa đơn hợp lệ.
-- Listener gửi email không cần biết method tạo hóa đơn được gọi trước nó theo thứ tự bao nhiêu.
-- Module `notifications` nhận một contract **nói rằng hóa đơn đã được phát hành**, không nhận tín hiệu mơ hồ “đơn đã xác nhận” rồi đoán hóa đơn có sẵn.
-- Mỗi bước có thể có publication, trạng thái khôi phục và idempotency riêng.
+- `InvoiceIssued` is emitted only when the `billing` module establishes a valid invoice.
+- The email listener does not need to know what order number the invoice-creation method had before it.
+- The `notifications` module receives a contract **stating that the invoice has been issued**, rather than receiving a vague "order confirmed" signal and guessing whether the invoice is ready.
+- Each step can have its own publication, recovery state, and idempotency.
 
-### 7.1. Giới hạn của event chaining
+### 7.1. Limitations of event chaining
 
-Chaining cũng không tự bảo đảm một workflow hoàn chỉnh:
+Chaining alone does not automatically guarantee a complete workflow:
 
-- Nếu bước tạo hóa đơn lỗi, cần biết ai theo dõi và retry.
-- Nếu `InvoiceIssued` được phát rồi process chết trước khi publication được ghi bền vững, cần cơ chế giao sự kiện đáng tin cậy.
-- Nếu có nhiều event hoặc nhiều consumer, cần nhận diện chuỗi bằng `correlationId`/`orderId` và kiểm soát phiên bản.
-- Nếu quy trình cần rollback bù trừ, phải định nghĩa **compensation** và điều kiện dừng.
-- Tránh event loop: A phát B, B phát A vô hạn do thiếu kiểm tra state.
+- If invoice creation fails, you need to know who monitors and retries it.
+- If `InvoiceIssued` is published and the process crashes before the publication is durably recorded, a reliable event delivery mechanism is needed.
+- If there are multiple events or multiple consumers, you need to correlate the chain via `correlationId`/`orderId` and manage versioning.
+- If the process requires compensating rollback, you must define **compensation** and termination conditions.
+- Avoid event loops: A emitting B and B emitting A endlessly due to missing state checks.
 
-Khi quy trình nhiều bước có tính chất quan trọng, việc đặt trạng thái điều phối ở một process manager có thể dễ quan sát hơn mạng lưới event chaining không có chủ sở hữu rõ.
+When a multi-step process is critical, placing coordination state in a process manager can be easier to observe than a web of event chaining with no clear owner.
 
-## 8. Thứ tự giữa hai event khác nhau
+## 8. Ordering between two different events
 
-Giả sử service phát liên tiếp:
+Suppose a service publishes consecutively:
 
 ~~~java
 publisher.publishEvent(new OrderConfirmed(event1, orderId, now));
 publisher.publishEvent(new OrderCancelled(event2, orderId, later));
 ~~~
 
-Việc gọi `publishEvent(...)` theo thứ tự trong cùng thread **không đủ** để cam kết mọi listener xử lý hai event theo cùng thứ tự, đặc biệt khi:
+Calling `publishEvent(...)` sequentially on the same thread **is not enough** to guarantee that every listener processes the two events in the same order, especially when:
 
-- Listener dùng `@Async` hoặc `@ApplicationModuleListener`.
-- Executor có nhiều worker thread.
-- Có retry/resubmit của một publication trước đó.
-- Bên nhận xử lý message broker theo nhiều partition/consumer.
-- Một transaction rollback hoặc mốc nghiệp vụ chưa thực sự xảy ra.
+- Listeners use `@Async` or `@ApplicationModuleListener`.
+- The executor has multiple worker threads.
+- There is a retry/resubmit of an earlier publication.
+- The receiving side processes a message broker across multiple partitions/consumers.
+- A transaction rolled back or a business milestone has not actually occurred.
 
-Nếu hai event phản ánh trạng thái cùng aggregate, nên có chiến lược về **thứ tự nghiệp vụ**.
+If two events reflect the state of the same aggregate, you should have a strategy for **business ordering**.
 
 ### 8.1. Aggregate version
 
-Event có thể mang:
+An event can carry:
 
 ~~~java
 public record OrderStatusChanged(
@@ -507,20 +507,20 @@ public record OrderStatusChanged(
 ) {}
 ~~~
 
-Nếu aggregate sinh `aggregateVersion` tăng nhất quán theo các lần chuyển trạng thái, consumer có thể so sánh với version cuối đã áp dụng. Tuy nhiên:
+If the aggregate generates a monotonically increasing `aggregateVersion` across state transitions, a consumer can compare it against the last applied version. However:
 
-- `aggregateVersion` phải là giá trị do nguồn **đảm bảo đúng**, không phải timestamp tùy ý.
-- Với một số quy trình, nhận version `5` trước version `4` không có nghĩa có thể bỏ qua `4`; cần quyết định **buffer/đợi/truy vấn lại** hay chỉ giữ trạng thái mới nhất.
-- Nếu các event thuộc nhiều aggregate, không có một version toàn cục để sắp thứ tự tất cả.
-- Cần optimistic locking hoặc so sánh cập nhật atomic để hai consumer đồng thời không ghi đè sai.
+- `aggregateVersion` must be a value **guaranteed accurate** by the source, not an arbitrary timestamp.
+- For some processes, receiving version `5` before version `4` does not mean `4` can be skipped; you must decide whether to **buffer/wait/re-query** or only retain the latest state.
+- If events belong to multiple aggregates, there is no single global version to order them all.
+- Optimistic locking or atomic compare-and-update is needed so two concurrent consumers do not overwrite each other incorrectly.
 
-### 8.2. Đơn giản hóa: projection từ trạng thái nguồn
+### 8.2. Simplification: projection from source state
 
-Nếu listener chỉ duy trì một read model có thể dựng lại, đôi khi an toàn hơn khi nó truy vấn **trạng thái hiện tại của aggregate qua API đọc phù hợp**, rồi cập nhật projection idempotently. Cách này giảm phụ thuộc vào thứ tự mọi event trung gian, nhưng không phù hợp khi consumer phải tính toán từ **toàn bộ lịch sử biến cố**.
+If a listener only maintains a rebuildable read model, it is sometimes safer for it to query the **current state of the aggregate via an appropriate read API**, then update the projection idempotently. This approach reduces dependence on the order of every intermediate event, though it is unsuitable when the consumer must compute from the **entire history of occurrences**.
 
-## 9. Failure, retry và publication registry phá vỡ giả định thứ tự
+## 9. Failures, retries, and the publication registry break ordering assumptions
 
-Spring Modulith hỗ trợ **event publication registry** để ghi nhận publication cho transactional listeners khi có backend lưu trữ phù hợp. Một event có nhiều listener có thể dẫn đến nhiều publication độc lập. Listener thành công có thể được ghi hoàn tất; listener lỗi có thể để lại publication chưa hoàn tất cần resubmit.
+Spring Modulith supports an **event publication registry** to record publications for transactional listeners when an appropriate storage backend is present. One event with multiple listeners can result in multiple independent publications. A successful listener can be marked completed; a failing listener can leave an incomplete publication requiring resubmission.
 
 ~~~mermaid
 sequenceDiagram
@@ -530,39 +530,39 @@ sequenceDiagram
     participant R as reporting
 
     O->>Reg: OrderConfirmed / publications
-    O-->>N: Event sau commit
-    O-->>R: Event sau commit
-    N-->>Reg: Được ghi hoàn tất
-    R-->>Reg: Lỗi / chưa hoàn tất
-    Note over O,R: Các event mới có thể tiếp tục xuất hiện
+    O-->>N: Post-commit event
+    O-->>R: Post-commit event
+    N-->>Reg: Marked completed
+    R-->>Reg: Error / incomplete
+    Note over O,R: New events may continue arriving
     O->>Reg: OrderCancelled / publications
-    Reg-->>R: Resubmit OrderConfirmed cũ sau khôi phục
+    Reg-->>R: Resubmit old OrderConfirmed after recovery
 ~~~
 
-Nếu reporting nhận `OrderCancelled` mới trước khi `OrderConfirmed` cũ được resubmit, nó cần xử lý **event đến không theo thứ tự mong đợi**. Registry theo dõi hoàn tất và phục hồi, **không mặc nhiên biến tất cả handler thành hàng đợi FIFO theo aggregate**.
+If reporting receives the newer `OrderCancelled` before the older `OrderConfirmed` is resubmitted, it must handle **events arriving out of expected order**. The registry tracks completion and recovery; **it does not by default turn all handlers into a per-aggregate FIFO queue**.
 
-### 9.1. Đừng suy ra thứ tự từ timestamp publication
+### 9.1. Do not infer order from publication timestamps
 
-Timestamp giúp quan sát thời điểm tạo publication, nhưng không đủ để bảo đảm:
+Timestamps help observe when a publication was created, but they are not enough to guarantee:
 
-- Công việc A đã commit dữ liệu trước công việc B.
-- A sẽ luôn được retry trước B.
-- Hai replica chỉ có một worker xử lý cùng loại event.
-- Consumer ngoài nhận message theo đúng thứ tự tuyệt đối.
+- Task A committed its data before task B.
+- A will always be retried before B.
+- Two replicas have only one worker processing the same event type.
+- External consumers receive messages in strict order.
 
-Nếu thứ tự là một bất biến nghiệp vụ, phải có chiến lược về sequence/state machine, cơ chế điều phối hoặc dispatch tuần tự theo khóa với mức bảo đảm đã kiểm chứng.
+If order is a business invariant, you must use a sequence/state machine strategy, a coordination mechanism, or keyed sequential dispatch with verified guarantees.
 
-### 9.2. Đánh dấu completed chỉ nói lên trách nhiệm của listener
+### 9.2. Marking completed only reflects the listener's responsibility
 
-Publication completed ở `notifications` không chứng minh `reporting` hoàn tất. Với externalization, completion ở producer có thể chỉ tương ứng việc broker chấp nhận message, **không chứng minh consumer bên ngoài đã xử lý xong**.
+A completed publication in `notifications` does not prove `reporting` has finished. With externalization, completion on the producer side may only mean the broker accepted the message, **not that external consumers have finished processing it**.
 
-Điều phối các bước dựa trên việc “event đã gửi” là lỗi thiết kế nếu bước sau thực sự đòi **kết quả nghiệp vụ** của bước trước. Khi cần kết quả đó, phải có contract riêng thông báo trạng thái thật hoặc query/command có phản hồi rõ.
+Coordinating steps based on "the event was sent" is a design flaw if the next step actually requires the **business outcome** of the previous step. When that outcome is needed, there must be a dedicated contract reporting the real status or a query/command with an explicit response.
 
-### 9.3. Retry và idempotency
+### 9.3. Retries and idempotency
 
-Một listener có thể đã cập nhật dữ liệu thành công nhưng process chết trước khi registry ghi completed. Khi resubmit, cùng event có thể được xử lý lại.
+A listener may have updated data successfully, yet the process crashed before the registry recorded completion. Upon resubmission, the same event can be processed again.
 
-Đối với listener tăng số điểm thưởng, phải tránh cập nhật hai lần:
+For a listener that increments loyalty points, double updates must be prevented:
 
 ~~~sql
 CREATE TABLE loyalty_processed_events (
@@ -574,19 +574,19 @@ CREATE TABLE loyalty_processed_events (
 ~~~text
 on OrderConfirmed(event):
     begin transaction
-        insert eventId vào bảng processed_events (unique)
-        nếu eventId đã tồn tại:
-            không cộng điểm lần nữa
-        nếu mới:
-            cộng điểm theo quy tắc loyalty
+        insert eventId into processed_events table (unique)
+        if eventId already exists:
+            do not add points again
+        if new:
+            add points according to loyalty rules
     commit
 ~~~
 
-Việc ghi dấu và cập nhật điểm cần phối hợp atomic trong transaction của module nhận, và unique constraint bảo vệ các lần xử lý đồng thời. Với nhà cung cấp ngoài, có thể cần idempotency key phía đối tác hoặc cơ chế đối soát vì tác dụng phụ ngoài DB không tự rollback.
+Marking the event and updating points must be coordinated atomically within the receiving module's transaction, and the unique constraint protects against concurrent executions. For external providers, a partner-side idempotency key or reconciliation mechanism may be needed because non-DB side effects do not automatically roll back.
 
-## 10. Những sai lầm phổ biến khi cố điều phối bằng handler order
+## 10. Common mistakes when trying to coordinate via handler order
 
-### Sai lầm 1 — Dùng @Order để bảo đảm nghiệp vụ xuyên module
+### Mistake 1 — Using @Order to enforce cross-module business guarantees
 
 ~~~java
 @Order(10)
@@ -598,13 +598,13 @@ void reserveStock(OrderConfirmed e) { /* ... */ }
 void shipOrder(OrderConfirmed e) { /* ... */ }
 ~~~
 
-Hai listener bất đồng bộ không có bảo đảm **reserveStock đã hoàn thành** khi `shipOrder` bắt đầu. Thứ tự annotation không thay thế điều kiện “chỉ giao sau khi giữ hàng thành công”.
+Two asynchronous listeners provide no guarantee that **reserveStock has completed** when `shipOrder` begins. Annotation order does not replace the condition "ship only after stock reservation succeeds."
 
-### Sai lầm 2 — Dùng @Order nhỏ hơn như một cách ưu tiên transaction phase
+### Mistake 2 — Using a smaller @Order to override a transaction phase
 
-`@Order(0)` trên listener `AFTER_COMMIT` không khiến nó chạy trước listener `BEFORE_COMMIT` của cùng transaction theo ngữ nghĩa phase. Cần phân biệt mốc transaction và thứ tự callback trong từng pha.
+`@Order(0)` on an `AFTER_COMMIT` listener does not make it run before a `BEFORE_COMMIT` listener of the same transaction under phase semantics. You must distinguish between transaction milestones and callback ordering within each phase.
 
-### Sai lầm 3 — Bỏ qua exception rồi vẫn coi bước trước đã hoàn tất
+### Mistake 3 — Swallowing exceptions and still treating the previous step as completed
 
 ~~~java
 @ApplicationModuleListener
@@ -613,14 +613,14 @@ void createInvoice(OrderConfirmed event) {
         invoiceService.issue(event.orderId());
     } catch (RuntimeException ex) {
         log.error("Issuing invoice failed", ex);
-        // Trả về bình thường: publication có thể bị đánh dấu completed.
+        // Normal return: the publication may be marked as completed.
     }
 }
 ~~~
 
-Nếu bước thất bại cần retry, việc bắt rồi nuốt exception có thể dẫn tới **false completion**. Hãy ghi nhận lỗi có ngữ cảnh và để cơ chế theo dõi biết kết quả thực, hoặc chuyển lỗi không thể tự phục hồi vào workflow xử lý có trạng thái rõ ràng.
+If a failed step needs retrying, catching and swallowing the exception can cause **false completion**. Log the error with context and let the tracking mechanism see the real outcome, or route unrecoverable failures into a workflow with explicit state handling.
 
-### Sai lầm 4 — Bắt đầu một task khác rồi return ngay
+### Mistake 4 — Spawning another task and returning immediately
 
 ~~~java
 @ApplicationModuleListener
@@ -631,40 +631,40 @@ void on(OrderConfirmed event) {
 }
 ~~~
 
-Method listener kết thúc trước task thực sự. Nếu task lỗi, publisher/registry có thể coi listener thành công trong khi hóa đơn chưa tồn tại. Nếu cần tách thêm công việc, hãy **ghi job bền vững** và định nghĩa completion ở mức enqueue, hoặc chờ công việc hoàn tất theo contract mà framework có thể quan sát.
+The listener method returns before the actual work runs. If the task fails, the publisher/registry may treat the listener as successful while no invoice exists. If you need to decouple further work, either **persist a durable job** and define completion at enqueue time, or wait for the work to finish under a contract observable by the framework.
 
-### Sai lầm 5 — Một listener viết dữ liệu nội bộ của module khác
+### Mistake 5 — A listener writing directly to another module's internal data
 
-Nếu `notifications` tự cập nhật `orders.internal.OrderRepository` để “báo đã gửi email”, ranh giới sở hữu bị phá vỡ. Notification giữ trạng thái giao của mình; nếu `orders` thật sự cần biết kết quả, `notifications` công bố một event trạng thái có contract phù hợp.
+If `notifications` updates `orders.internal.OrderRepository` directly to "report that the email was sent," ownership boundaries are violated. Notifications should hold its own delivery state; if `orders` genuinely needs to know the outcome, `notifications` should publish a status event with an appropriate contract.
 
-### Sai lầm 6 — Quá nhiều listener có thứ tự phụ thuộc ngầm
+### Mistake 6 — Too many listeners with implicit ordering dependencies
 
-Một event có hàng chục handler đánh số `@Order(1)..@Order(50)` thường là dấu hiệu luồng nghiệp vụ bị chia vụn. Cần xem lại nơi đặt logic cốt lõi, tạo các event mang mốc nghiệp vụ rõ, hoặc chuyển sang workflow/orchestrator để dễ kiểm soát hơn.
+An event with dozens of handlers numbered `@Order(1)..@Order(50)` is usually a sign that the business flow is fragmented. Re-examine where core logic belongs, introduce events representing clear business milestones, or move to a workflow/orchestrator for better control.
 
-## 11. Phương án điều phối phù hợp cho từng yêu cầu
+## 11. Appropriate coordination strategies for each requirement
 
-| Yêu cầu | Cách phù hợp | Vì sao |
+| Requirement | Appropriate approach | Why |
 | --- | --- | --- |
-| Hai tác vụ độc lập sau khi đơn đã commit | Các transactional listeners độc lập | Không cần phụ thuộc vào thứ tự |
-| Hai `@EventListener` đồng bộ chỉ cần thứ tự gọi ổn định | `@Order` rõ ràng, test trên cấu hình mặc định | Spring có cơ chế sắp xếp invocation |
-| Bước B phải dùng kết quả A trong cùng use case/transaction | Service orchestration hoặc method trực tiếp | Result/error/rollback được biểu diễn tường minh |
-| B chỉ chạy khi A đã commit trong transaction khác | A phát event hoàn tất, B lắng nghe event đó | Contract thể hiện điều kiện nghiệp vụ thực sự |
-| Quy trình đa bước kéo dài nhiều giờ | State machine/process manager | Có trạng thái, timeout, retry và compensation |
-| Consumer cần nhận các thay đổi theo thứ tự aggregate | Version/sequence, routing theo khóa, state machine | Chịu được reorder, retry và concurrency |
-| Nhiều listener phải retry độc lập | Registry, idempotency và observability | Theo dõi completion theo từng listener |
-| Phát ra broker tới hệ thống ngoài | Externalization, partition key và consumer policy | `@Order` của Spring không điều khiển delivery xuyên mạng |
+| Two independent tasks after an order commits | Independent transactional listeners | No need to depend on ordering |
+| Two synchronous `@EventListener`s needing only deterministic call order | Explicit `@Order`, tested under default configuration | Spring provides an invocation sorting mechanism |
+| Step B must use A's result within the same use case/transaction | Service orchestration or direct method call | Result/error/rollback are expressed explicitly |
+| B runs only after A commits in another transaction | A emits a completion event; B listens to that event | The contract captures the real business condition |
+| Multi-step process spanning hours | State machine/process manager | Provides state, timeouts, retries, and compensation |
+| Consumers must receive changes in aggregate order | Version/sequence, keyed routing, state machine | Tolerates reordering, retries, and concurrency |
+| Multiple listeners must retry independently | Registry, idempotency, and observability | Tracks completion per listener |
+| Publishing via a broker to external systems | Externalization, partition key, and consumer policy | Spring's `@Order` does not control delivery across the network |
 
-### 11.1. Chi phí của việc buộc tuần tự hóa
+### 11.1. The cost of forcing serialization
 
-Tuần tự hóa tất cả listener có thể giảm throughput, tăng latency và tạo điểm nghẽn nếu một listener chậm. Vì vậy chỉ bắt buộc ordering khi **nghiệp vụ cần**. Những tác vụ độc lập có thể phát triển và phục hồi riêng, đem lại đúng lợi ích giảm phụ thuộc của application events.
+Serializing all listeners can reduce throughput, increase latency, and create bottlenecks if one listener is slow. Therefore, enforce ordering only when **the business requires it**. Independent tasks can evolve and recover separately, delivering the intended decoupling benefits of application events.
 
-## 12. Kiểm thử thứ tự handler: test điều gì?
+## 12. Testing handler order: what should you test?
 
-Thứ tự cần được kiểm thử theo **mức cam kết** của thiết kế. Không nên viết test mong đợi mọi listener “chạy lần lượt” khi chúng thực chất bất đồng bộ.
+Ordering should be tested according to the **commitment level** of the design. Do not write tests expecting every listener to "run sequentially" when they are actually asynchronous.
 
-### 12.1. Test thứ tự gọi đồng bộ với @Order
+### 12.1. Testing synchronous call order with @Order
 
-Ví dụ Spring Test giới hạn ngữ cảnh vào hai listener và một `CallTrace`. Đây là ví dụ test **cấu hình synchronous**; không bật `@Async` cho các listener.
+A Spring Test example limiting the context to two listeners and a `CallTrace`. This is a **synchronous configuration** test; `@Async` is not enabled for the listeners.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -723,59 +723,59 @@ class HandlerOrderingTest {
 }
 ~~~
 
-Test này kiểm tra một tính chất hẹp: hai listener đồng bộ nhận cùng event trong một Spring context có ordering rõ ràng. Nó **không chứng minh** rằng các listener async sẽ commit theo đúng thứ tự, hay broker/consumer sẽ nhận event tương tự.
+This test verifies a narrow property: two synchronous listeners receiving the same event in one Spring context have explicit ordering. It **does not prove** that async listeners will commit in order, or that brokers/consumers will receive events in the same way.
 
-### 12.2. Test listener sau commit
+### 12.2. Testing post-commit listeners
 
-Với `@TransactionalEventListener` hoặc `@ApplicationModuleListener`:
+For `@TransactionalEventListener` or `@ApplicationModuleListener`:
 
-1. Tạo dữ liệu nghiệp vụ hợp lệ trong một transaction nguồn.
-2. Phát event và **commit thật**.
-3. Xác minh listener hậu commit xử lý theo contract.
-4. Với listener ghi DB, xác minh transaction riêng commit.
-5. Với listener async, chờ bằng điều kiện có timeout (ví dụ Awaitility), không dùng sleep cố định.
-6. Tạo kịch bản rollback và xác nhận listener hậu commit không thực hiện side effect cho kết quả chưa xảy ra.
+1. Create valid business data in a source transaction.
+2. Publish the event and **commit for real**.
+3. Verify that the post-commit listener handles the event according to contract.
+4. For listeners that write to the DB, verify that the separate transaction commits.
+5. For async listeners, wait using a timeout-bounded condition (e.g., Awaitility), not fixed sleeps.
+6. Create a rollback scenario and verify that post-commit listeners do not execute side effects for an outcome that never occurred.
 
-**Bẫy kiểm thử:** Test Spring có `@Transactional` thường rollback khi kết thúc nên `AFTER_COMMIT` có thể không chạy. Dùng transaction được kết thúc/commit có kiểm soát trong test thay vì kết luận annotation bị lỗi.
+**Testing pitfall:** Spring tests annotated with `@Transactional` typically roll back at the end, so `AFTER_COMMIT` may not run. Use controlled transaction completion/commits in tests rather than concluding the annotation is broken.
 
-### 12.3. Test phụ thuộc nghiệp vụ, không test thứ tự tình cờ
+### 12.3. Test business dependencies, not accidental order
 
-Nếu yêu cầu là “chỉ gửi email khi hóa đơn đã phát hành”, test phải khẳng định:
+If the requirement is "only send an email once the invoice is issued," the test must assert:
 
-- `InvoiceIssued` chỉ xuất hiện khi invoice đã commit hợp lệ.
-- Listener gửi email được kích hoạt từ `InvoiceIssued`, không từ `OrderConfirmed` theo phỏng đoán.
-- Khi phát hành invoice lỗi, không có email bảo “hóa đơn đã phát hành”.
-- Khi publication được retry, không gửi lặp gây tác dụng phụ sai.
+- `InvoiceIssued` appears only when the invoice has validly committed.
+- The email listener is triggered by `InvoiceIssued`, not guessed from `OrderConfirmed`.
+- When invoice issuance fails, no "invoice issued" email is sent.
+- When a publication is retried, no duplicate email causes incorrect side effects.
 
-Test chỉ đếm rằng `InvoiceHandler` được gọi trước `EmailHandler` là **không đủ**, vì kết quả nghiệp vụ có thể thất bại hoặc được commit ở thời điểm khác.
+A test that merely counts that `InvoiceHandler` was called before `EmailHandler` is **insufficient**, because the business outcome could fail or commit at a different time.
 
-### 12.4. Test reorder, retry và concurrency
+### 12.4. Testing reordering, retries, and concurrency
 
-| Tình huống | Điều nên khẳng định |
+| Scenario | What to assert |
 | --- | --- |
-| Listener A chậm, B nhanh | Không có giả định B phải chờ A nếu độc lập |
-| Listener A lỗi trong khi B thành công | B không bị xử lý lại vô ích; publication của A có thể khôi phục |
-| Event phiên bản cũ đến sau event mới | Projection/state machine không quay về trạng thái sai |
-| Cùng event được resubmit hai lần | Idempotency ngăn tác dụng phụ lặp |
-| Hai worker cùng xử lý một aggregate | Lock/version/unique constraint bảo vệ dữ liệu |
-| Application restart khi publication chưa hoàn tất | Có thể quan sát và khôi phục công việc với chính sách đã định nghĩa |
-| Broker có nhiều partition | Chỉ kết luận thứ tự trong phạm vi bảo đảm của transport và routing |
+| Listener A is slow, B is fast | No assumption that B must wait for A if independent |
+| Listener A fails while B succeeds | B is not needlessly reprocessed; A's publication can recover |
+| An older-version event arrives after a newer event | The projection/state machine does not revert to an invalid state |
+| The same event is resubmitted twice | Idempotency prevents duplicate side effects |
+| Two workers process the same aggregate concurrently | Locks/versions/unique constraints protect the data |
+| Application restarts with incomplete publications | Pending work can be observed and recovered under the defined policy |
+| Broker has multiple partitions | Infer ordering only within the guarantees of the transport and routing |
 
-Để kiểm tra phụ thuộc kiến trúc Spring Modulith, dùng `ApplicationModules.of(...).verify()`. Đó là kiểm tra **cấu trúc module**, không thay thế kiểm thử transaction, ordering, retry hoặc side effect.
+To check Spring Modulith architectural dependencies, use `ApplicationModules.of(...).verify()`. That checks **module structure**, not transactions, ordering, retries, or side effects.
 
-## 13. Quan sát thứ tự thực tế và dấu hiệu bất thường
+## 13. Observing actual ordering and anomaly signals
 
-Khi một sự cố được mô tả là “handler chạy sai thứ tự”, cần quan sát ít nhất:
+When an incident is described as "handlers ran out of order," you should observe at least:
 
-- `eventId`, `eventType`, `aggregateId` và nếu có `aggregateVersion`.
-- Thời điểm event được phát, transaction nguồn commit.
-- Listener nào được gọi và trên thread/executor nào.
-- Thời gian bắt đầu, thời gian xử lý, thời điểm kết thúc.
-- Kết quả transaction module nhận, exception, retry count.
-- Publication nào hoàn tất, publication nào còn tồn đọng.
-- Với broker, routing key, partition, offset và consumer group nếu có.
+- `eventId`, `eventType`, `aggregateId`, and `aggregateVersion` if present.
+- When the event was published and when the source transaction committed.
+- Which listener was invoked and on which thread/executor.
+- Start time, processing duration, and end time.
+- Receiving module transaction outcome, exceptions, and retry count.
+- Which publications completed and which remain incomplete.
+- For brokers, routing key, partition, offset, and consumer group if applicable.
 
-Ví dụ log do ứng dụng chủ động thiết kế:
+Example of application-designed structured logging:
 
 ~~~json
 {
@@ -790,17 +790,17 @@ Ví dụ log do ứng dụng chủ động thiết kế:
 }
 ~~~
 
-Tên trường và `status` là **schema log minh họa**, không phải log format mặc định của Spring Modulith. Không nên suy thứ tự từ timestamp của log nếu đồng hồ, thread, batching hay transaction khác nhau; dùng sequence/offset/correlation và dữ liệu nghiệp vụ đáng tin cậy khi yêu cầu tính đúng đắn.
+Field names and `status` are an **illustrative log schema**, not Spring Modulith's default log format. You should not infer ordering from log timestamps across different clocks, threads, batching, or transactions; rely on sequences/offsets/correlation and trustworthy business data when correctness is required.
 
-## 14. Bài tập thực hành: ba handler cần phối hợp
+## 14. Practice exercise: three handlers that need coordination
 
-**Bối cảnh:** Ứng dụng modular monolith có các module `orders`, `billing`, `notifications` và `reporting`. Sau khi `OrderConfirmed`, hệ thống cần:
+**Context:** A modular monolith application has the modules `orders`, `billing`, `notifications`, and `reporting`. After `OrderConfirmed`, the system needs to:
 
-1. Cập nhật báo cáo bán hàng.
-2. Tạo hóa đơn.
-3. Gửi email có đính kèm thông tin hóa đơn.
+1. Update sales reporting.
+2. Issue an invoice.
+3. Send an email with the invoice details attached.
 
-Lập trình viên ban đầu sử dụng ba handler cùng nghe `OrderConfirmed`:
+The developer initially uses three handlers all listening to `OrderConfirmed`:
 
 ~~~java
 @ApplicationModuleListener
@@ -816,68 +816,68 @@ void billing(OrderConfirmed event) { /* issue invoice */ }
 void email(OrderConfirmed event) { /* attach invoice */ }
 ~~~
 
-### 14.1. Phân tích
+### 14.1. Analysis
 
-- **Báo cáo:** độc lập với tạo hóa đơn và gửi email, nếu business rules cho phép.
-- **Tạo hóa đơn:** có thể xử lý hậu commit, có transaction riêng và cần ghi nhận thành công.
-- **Gửi email hóa đơn:** phụ thuộc vào sự thật “hóa đơn đã phát hành”, **không được suy từ thứ tự @Order**.
-- Cả ba listener đều có thể gặp lỗi/được retry. Đường gọi async không có bảo đảm tuần tự hóa hoàn thành.
+- **Reporting:** independent of invoice creation and email sending, if business rules permit.
+- **Invoice creation:** can be handled post-commit in its own transaction and needs its success recorded.
+- **Sending the invoice email:** depends on the fact "invoice has been issued," **and must not be inferred from `@Order`**.
+- All three listeners can fail/be retried. The async call path provides no sequential completion guarantee.
 
-### 14.2. Phương án cấu trúc lại
+### 14.2. Restructured approach
 
 ~~~mermaid
 flowchart TD
-    E[OrderConfirmed] --> R[reporting: cập nhật projection]
-    E --> I[billing: phát hành Invoice]
-    I -->|Commit thành công| II[InvoiceIssued]
-    II --> M[notifications: gửi email hóa đơn]
-    I -->|Thất bại| Err[Publication cần retry / điều tra]
+    E[OrderConfirmed] --> R[reporting: update projection]
+    E --> I[billing: issue Invoice]
+    I -->|Commit succeeds| II[InvoiceIssued]
+    II --> M[notifications: send invoice email]
+    I -->|Fails| Err[Publication needs retry / investigation]
 ~~~
 
-Phương án này thể hiện **phụ thuộc nghiệp vụ rõ ràng** giữa billing và email, đồng thời để reporting chạy độc lập. Nếu phát hành hóa đơn phải là bước đồng bộ để hoàn tất đơn thì cần xem lại thời điểm `OrderConfirmed` và thiết kế transaction/use case, không giữ nguyên sơ đồ chỉ vì event nghe tiện.
+This approach expresses an **explicit business dependency** between billing and email, while allowing reporting to run independently. If issuing the invoice must be a synchronous step to complete the order, revisit when `OrderConfirmed` is emitted and the transaction/use-case design rather than keeping the diagram just because an event listener seems convenient.
 
-### 14.3. Thiết kế thêm để chạy tin cậy
+### 14.3. Additional design for reliable execution
 
-1. Định nghĩa `OrderConfirmed` và `InvoiceIssued` thành event contract do module sở hữu phát.
-2. Đảm bảo `InvoiceIssued` chỉ được tạo khi billing thật sự xác lập invoice hợp lệ.
-3. Dùng listener hậu commit và transaction riêng nếu bước không bắt buộc đồng bộ trước commit nguồn.
-4. Cấu hình registry bền vững hoặc cơ chế quản lý publication phù hợp với yêu cầu khôi phục.
-5. Dùng `eventId` và khóa nghiệp vụ để tránh tạo hai hóa đơn hoặc gửi hai email khi retry.
-6. Thử tình huống billing thất bại, email provider lỗi, event gửi lặp và event đến muộn.
-7. Theo dõi thời gian từ `OrderConfirmed` tới `InvoiceIssued` và trạng thái publication ở từng module.
+1. Define `OrderConfirmed` and `InvoiceIssued` as event contracts owned by the publishing modules.
+2. Ensure `InvoiceIssued` is created only when billing actually establishes a valid invoice.
+3. Use post-commit listeners and separate transactions when the step is not required synchronously before source commit.
+4. Configure a persistent registry or publication management mechanism matching recovery requirements.
+5. Use `eventId` and business keys to avoid creating duplicate invoices or sending duplicate emails on retry.
+6. Test billing failures, email provider errors, duplicate event deliveries, and late-arriving events.
+7. Monitor latency from `OrderConfirmed` to `InvoiceIssued` and publication status in each module.
 
-### 14.4. Tình huống mở rộng
+### 14.4. Extended scenario
 
-Hệ thống giao vận bên ngoài muốn chỉ nhận đơn đã có hóa đơn. Nên externalize event phù hợp với ngữ nghĩa đó, ví dụ `InvoiceIssued` hoặc một event `OrderReadyForShipment` sau khi những điều kiện vận chuyển đã thỏa, thay vì dựa vào `@Order` trên các handler của Spring trong ứng dụng nguồn. Broker có mức bảo đảm ordering và retry riêng; consumer vẫn cần state machine/idempotency.
+An external shipping system wants to receive only orders that already have an invoice. Externalize an event matching that semantics—such as `InvoiceIssued` or an `OrderReadyForShipment` event once shipping prerequisites are satisfied—rather than relying on `@Order` across Spring handlers in the source application. The broker has its own ordering and retry guarantees; consumers still need state machines/idempotency.
 
-## 15. Checklist trước khi đặt thứ tự handler
+## 15. Checklist before setting handler order
 
-- [ ] Đã xác định thứ tự cần là **lời gọi**, **hoàn tất**, **transaction commit** hay **phụ thuộc nghiệp vụ**.
-- [ ] Listener độc lập thì không tạo ràng buộc tuần tự không cần thiết.
-- [ ] Với `@EventListener` đồng bộ, chỉ dùng `@Order` khi có lý do rõ ràng và kiểm thử phù hợp.
-- [ ] Không dùng `@Order` để hứa thứ tự hoàn tất của `@Async` hoặc `@ApplicationModuleListener`.
-- [ ] Transaction phase và thời điểm commit được mô tả rõ, không dùng `@Order` thay thế phase.
-- [ ] Tác vụ bắt buộc thành công trước khi trả kết quả được tổ chức bằng method/API hoặc quy trình có kết quả rõ.
-- [ ] Bước phụ thuộc vào kết quả bước trước có contract/mốc event thể hiện việc đó.
-- [ ] Quy trình dài có state machine/process manager, timeout và phương án khôi phục khi cần.
-- [ ] Listener hậu commit ghi dữ liệu trong transaction riêng thích hợp.
-- [ ] Registry theo dõi publication cho từng listener, không bị hiểu là FIFO workflow engine.
-- [ ] Có chiến lược idempotency cho duplicate do retry/resubmit.
-- [ ] Event của cùng aggregate có version hoặc cách kiểm soát thứ tự nếu cần.
-- [ ] Có test commit/rollback, async completion, failure/retry và event reorder.
-- [ ] Log/metric đủ quan sát từng handler và publication, không ghi dữ liệu nhạy cảm.
+- [ ] Identified whether the required order is **invocation**, **completion**, **transaction commit**, or **business dependency**.
+- [ ] Left independent listeners free of unnecessary sequential constraints.
+- [ ] For synchronous `@EventListener`, used `@Order` only with clear justification and appropriate tests.
+- [ ] Avoided using `@Order` to promise completion order for `@Async` or `@ApplicationModuleListener`.
+- [ ] Explicitly modeled transaction phases and commit timing rather than substituting `@Order` for a phase.
+- [ ] Structured tasks that must succeed before returning via methods/APIs or workflows with clear outcomes.
+- [ ] Added event contracts/milestones for steps that depend on an earlier step's outcome.
+- [ ] Equipped long-running workflows with state machines/process managers, timeouts, and recovery plans.
+- [ ] Ensured post-commit listeners write data in an appropriate separate transaction.
+- [ ] Treated the registry as per-listener publication tracking, not a FIFO workflow engine.
+- [ ] Implemented an idempotency strategy for duplicates from retries/resubmissions.
+- [ ] Added versioning or ordering controls for events belonging to the same aggregate where needed.
+- [ ] Added tests covering commit/rollback, async completion, failure/retry, and event reordering.
+- [ ] Added logs/metrics sufficient to observe each handler and publication without recording sensitive data.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. `@Order(10)` và `@Order(20)` bảo đảm điều gì trong hai `@EventListener` đồng bộ?
-2. Vì sao hai listener `@ApplicationModuleListener` không thể dùng `@Order` để bảo đảm thứ tự commit?
-3. Khác biệt giữa transaction phase `BEFORE_COMMIT` và `AFTER_COMMIT` là gì?
-4. Nếu service cần kết quả giữ hàng trước khi xác nhận đơn, vì sao event hậu commit không phù hợp?
-5. Khi nào nên dùng `InvoiceIssued` thay cho hai handler cùng nghe `OrderConfirmed` và dựa vào `@Order`?
-6. Tại sao publication registry không tự bảo đảm thứ tự FIFO giữa mọi event?
-7. Một event cũ được resubmit sau khi consumer nhận event mới có thể gây hậu quả gì?
-8. Vai trò của `eventId` và `aggregateVersion` khác nhau thế nào?
-9. Khi một handler bắt exception rồi return, thứ tự của các handler khác có giúp phục hồi bước thất bại không?
-10. Kiểm thử nào chứng minh yêu cầu “email hóa đơn chỉ được gửi sau khi invoice commit” tốt hơn việc kiểm đếm thứ tự gọi method?
+1. What do `@Order(10)` and `@Order(20)` guarantee between two synchronous `@EventListener` methods?
+2. Why can two `@ApplicationModuleListener` methods not use `@Order` to guarantee commit order?
+3. What is the difference between the `BEFORE_COMMIT` and `AFTER_COMMIT` transaction phases?
+4. If a service needs the stock reservation result before confirming an order, why is a post-commit event unsuitable?
+5. When should you use `InvoiceIssued` instead of two handlers listening to `OrderConfirmed` and relying on `@Order`?
+6. Why does the publication registry not automatically guarantee FIFO order across all events?
+7. What consequences can arise if an older event is resubmitted after a consumer has already received a newer event?
+8. How do the roles of `eventId` and `aggregateVersion` differ?
+9. When a handler catches an exception and returns normally, does the ordering of other handlers help recover the failed step?
+10. What test proves the requirement "the invoice email is sent only after the invoice commits" better than asserting method call order?
 
-**Ghi nhớ:** Thứ tự xử lý handler là vấn đề **ngữ nghĩa và ranh giới trách nhiệm**, không chỉ là giá trị của `@Order`. Spring có thể sắp thứ tự lời gọi đồng bộ; Spring Modulith giúp tổ chức listener hậu commit và theo dõi publication. Nhưng khi một bước **phụ thuộc vào việc bước khác thực sự thành công**, hãy biểu diễn phụ thuộc đó bằng API đồng bộ, event mốc nghiệp vụ hoặc workflow có trạng thái, đồng thời thiết kế retry, idempotency, ordering và kiểm thử tương ứng.
+**Remember:** Handler processing order is a question of **semantics and responsibility boundaries**, not merely `@Order` values. Spring can sort synchronous invocations; Spring Modulith helps organize post-commit listeners and track publications. But when one step **depends on another step actually succeeding**, express that dependency through a synchronous API, a business milestone event, or a stateful workflow—and design retries, idempotency, ordering, and tests to match.

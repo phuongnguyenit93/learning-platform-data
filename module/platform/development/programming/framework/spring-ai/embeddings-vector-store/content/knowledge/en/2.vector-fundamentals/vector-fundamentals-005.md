@@ -1,17 +1,17 @@
-# Tìm láng giềng gần nhất chính xác và gần đúng: k-NN và ANN
+# Exact and Approximate Nearest Neighbor Search: k-NN and ANN
 
-Khi ứng dụng cần tìm những đoạn nội dung gần với câu hỏi, vector store phải so sánh vector truy vấn với các vector đã lưu và chọn ra một số kết quả gần nhất. Công việc đó thường được gọi là tìm láng giềng gần nhất (*nearest neighbor search*). Với yêu cầu lấy `k` kết quả, ta gọi là truy vấn *k-nearest neighbors* (k-NN).
+When an application needs to find content chunks close to a question, the vector store must compare the query vector against stored vectors and select a set of closest results. That task is commonly called *nearest neighbor search*. When requesting `k` results, it is called a *k-nearest neighbors* (k-NN) query.
 
-Có hai cách thực hiện chính. Tìm kiếm chính xác (*exact nearest neighbor search*) xét đầy đủ các vector phù hợp để bảo đảm kết quả đứng đầu thực sự là `k` láng giềng gần nhất theo metric đã chọn. Tìm kiếm láng giềng gần đúng (*Approximate Nearest Neighbor - ANN*) dùng cấu trúc chỉ mục và chiến lược thăm dò để tìm nhanh một tập ứng viên nhỏ hơn; đổi lại, kết quả có thể bỏ sót một vài láng giềng gần nhất thực sự.
+There are two main approaches. *Exact nearest neighbor search* examines all qualifying vectors to guarantee that the top results are truly the `k` nearest neighbors under the chosen metric. *Approximate Nearest Neighbor (ANN)* search uses index structures and probing strategies to quickly search a smaller candidate set; in return, the results may miss a few of the true nearest neighbors.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, việc hiểu hai cách tìm kiếm này giúp bạn chọn cấu hình PGvector phù hợp với quy mô dữ liệu, độ trễ, yêu cầu chất lượng và chi phí vận hành. `EmbeddingModel` tạo vector biểu diễn nội dung và câu hỏi; `VectorStore` cung cấp thao tác lưu và tìm kiếm; PGvector thực hiện truy vấn trên PostgreSQL bằng phép toán vector và các chỉ mục tương ứng.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, understanding these two search methods helps you choose a PGvector configuration suited to your data scale, latency, quality requirements, and operating cost. `EmbeddingModel` generates vectors representing content and questions; `VectorStore` provides storage and search operations; PGvector executes queries on PostgreSQL using vector operators and corresponding indexes.
 
-## 1. k-NN là bài toán, exact và ANN là cách giải
+## 1. k-NN is the problem; exact and ANN are the solutions
 
-Giả sử kho dữ liệu có các vector `x₁, x₂, ..., xₙ`, và câu hỏi đã được chuyển thành vector truy vấn `q`. Hệ thống chọn `k` vector có khoảng cách nhỏ nhất đến `q`, theo một metric đã xác định.
+Suppose a data store holds vectors `x₁, x₂, ..., xₙ`, and a question has been converted into a query vector `q`. The system selects the `k` vectors with the smallest distance to `q` according to a defined metric.
 
 ```text
-                    vector truy vấn q
+                    query vector q
                            *
                          / | \
                         /  |  \
@@ -19,66 +19,66 @@ Giả sử kho dữ liệu có các vector `x₁, x₂, ..., xₙ`, và câu h�
                   \   /          \
                    * x4            * x5
 
-        k-NN trả về k vector có khoảng cách nhỏ nhất đến q.
+        k-NN returns the k vectors with the smallest distance to q.
 ```
 
-Ví dụ, một hệ thống có một triệu chunk tài liệu. Khi người dùng hỏi “cách cấu hình kết nối PostgreSQL”, ứng dụng tạo embedding cho câu hỏi. Truy vấn k-NN tìm `k = 5` chunk gần nhất theo metric được cấu hình, rồi trả nội dung và metadata để ứng dụng xử lý tiếp.
+For example, a system has one million document chunks. When a user asks "how to configure a PostgreSQL connection", the application generates an embedding for the question. A k-NN query finds the `k = 5` nearest chunks under the configured metric, then returns the content and metadata for downstream processing.
 
-**k-NN mô tả kết quả cần tìm:** `k` láng giềng gần nhất. Bản thân thuật ngữ này không khẳng định hệ thống đang dùng tìm kiếm chính xác hay gần đúng. Exact k-NN và ANN đều phục vụ truy vấn láng giềng gần nhất, nhưng có cam kết khác nhau về độ chính xác.
+**k-NN describes the desired result:** the `k` nearest neighbors. The term itself does not state whether the system uses exact or approximate search. Both exact k-NN and ANN serve nearest-neighbor queries, but with different accuracy guarantees.
 
-### 1.1. Tìm kiếm chính xác
+### 1.1. Exact search
 
-Với cách đơn giản nhất, hệ thống tính khoảng cách từ `q` đến từng vector trong tập dữ liệu, sau đó chọn `k` kết quả có khoảng cách nhỏ nhất. Đây thường được gọi là tìm kiếm vét cạn (*brute-force search*) hoặc tìm kiếm chính xác bằng quét tuần tự (*exact flat search*).
+In the simplest approach, the system computes the distance from `q` to every vector in the dataset, then selects the `k` results with the smallest distances. This is often called *brute-force search* or *exact flat search* via sequential scan.
 
-Quy trình khái quát:
+General workflow:
 
-1. Lấy các bản ghi thỏa điều kiện lọc.
-2. Tính `d(q, xᵢ)` cho từng vector trong tập đó.
-3. Sắp xếp hoặc duy trì một cấu trúc chọn ra `k` khoảng cách nhỏ nhất.
-4. Trả về các bản ghi tương ứng.
+1. Retrieve records satisfying any filter conditions.
+2. Compute `d(q, xᵢ)` for each vector in that set.
+3. Sort or maintain a structure selecting the `k` smallest distances.
+4. Return the corresponding records.
 
-Nếu có `N` vector, mỗi vector có `d` chiều, phần tính khoảng cách có chi phí xấp xỉ `O(N × d)`. Chi phí chọn và sắp xếp kết quả cũng phụ thuộc vào cách triển khai. Khi dữ liệu tăng lớn, việc tính khoảng cách với mọi vector cho mỗi truy vấn có thể tốn CPU, băng thông bộ nhớ và thời gian.
+If there are `N` vectors, each of dimensionality `d`, distance computation costs roughly `O(N × d)`. Selecting and sorting results also adds implementation-dependent overhead. As data grows, computing distances against every vector for every query can consume significant CPU, memory bandwidth, and time.
 
-Ưu điểm của exact search là kết quả có thể dùng làm chuẩn đối chiếu: với cùng dữ liệu, vector truy vấn, metric và bộ lọc, hệ thống có thể xác định chính xác những láng giềng gần nhất. Nó đặc biệt hữu ích khi dữ liệu còn nhỏ, khi cần độ chính xác cao, hoặc khi xây dựng bộ kết quả chuẩn để đo ANN.
+The strength of exact search is that its results can serve as a reference baseline: given the same data, query vector, metric, and filters, the system can determine the exact nearest neighbors. It is especially useful when datasets are still small, when high precision is required, or when building ground truth sets to evaluate ANN.
 
-### 1.2. Tìm kiếm gần đúng (ANN)
+### 1.2. Approximate search (ANN)
 
-ANN xây dựng một cấu trúc chỉ mục để tránh phải so sánh truy vấn với toàn bộ vector. Tùy thuật toán, hệ thống có thể đi qua một đồ thị các vector lân cận, hoặc chọn một số cụm có khả năng chứa kết quả rồi chỉ tìm trong các cụm đó.
+ANN builds an index structure to avoid comparing the query against every vector. Depending on the algorithm, the system may traverse a graph of neighboring vectors, or select a subset of clusters likely to contain matches and search only within those clusters.
 
-ANN thường giảm số vector cần kiểm tra và cải thiện thời gian truy vấn khi dữ liệu lớn. Tuy nhiên, thuật toán có thể không thăm đến vùng chứa một láng giềng gần nhất thực sự. Vì thế, tập kết quả trả về có thể khác tập exact k-NN.
+ANN typically reduces the number of vectors inspected and improves query latency at large scale. However, the algorithm might fail to visit a region containing one of the true nearest neighbors. Thus, the returned result set can differ from the exact k-NN set.
 
-ANN là một phép đánh đổi có thể điều chỉnh. Tăng số ứng viên được thăm dò thường cải thiện khả năng tìm đúng, nhưng làm tăng độ trễ và tài nguyên. Giảm lượng thăm dò thường nhanh hơn, nhưng có thể bỏ sót nhiều kết quả hơn. Không có một cấu hình tối ưu cho mọi dữ liệu và mọi loại truy vấn.
+ANN is a tunable trade-off. Increasing the number of explored candidates usually improves accuracy, at the cost of higher latency and resource usage. Reducing exploration is usually faster, but may miss more results. There is no single optimal configuration for all datasets and query patterns.
 
-## 2. So sánh exact k-NN và ANN
+## 2. Comparing exact k-NN and ANN
 
-| Tiêu chí | Exact k-NN | ANN |
+| Criterion | Exact k-NN | ANN |
 |---|---|---|
-| Kết quả | Tìm đúng `k` láng giềng gần nhất trong tập dữ liệu thỏa điều kiện. | Tìm các láng giềng gần đúng; có thể bỏ sót một số kết quả exact. |
-| Cách tìm | Thường tính khoảng cách trên toàn bộ vector ứng viên. | Dùng chỉ mục và chiến lược thăm dò để giảm số vector cần xét. |
-| Độ trễ | Có thể tăng mạnh theo số lượng vector và số chiều. | Thường thấp hơn ở quy mô lớn nếu chỉ mục và tham số được cấu hình phù hợp. |
-| Tài nguyên | Tốn công tính khoảng cách và đọc dữ liệu cho mỗi truy vấn; không cần chỉ mục ANN. | Tốn dung lượng chỉ mục, chi phí xây dựng/cập nhật và tài nguyên thăm dò. |
-| Độ đầy đủ kết quả | Có thể làm chuẩn đối chiếu cho cùng metric và filter. | Được đánh giá bằng mức độ gần với tập kết quả exact. |
-| Trường hợp phù hợp | Dữ liệu nhỏ, yêu cầu chính xác cao, kiểm thử và tạo ground truth. | Dữ liệu lớn, lưu lượng truy vấn cao, cần cân bằng recall và độ trễ. |
+| Results | Finds the exact `k` nearest neighbors in the qualifying dataset. | Finds approximate neighbors; may miss some exact results. |
+| Search method | Typically computes distances across all candidate vectors. | Uses indexes and probing strategies to reduce vectors inspected. |
+| Latency | Can grow sharply with vector count and dimensionality. | Usually lower at large scale when index and parameters are tuned appropriately. |
+| Resources | Costs distance computation and data reads per query; no ANN index needed. | Costs index storage, build/update overhead, and probing resources. |
+| Result completeness | Can serve as ground truth for the same metric and filter. | Evaluated by how closely it matches the exact result set. |
+| Suitable scenarios | Small data, strict accuracy requirements, testing, and generating ground truth. | Large data, high query traffic, needing a recall-latency balance. |
 
-Không nên quyết định chỉ dựa trên số lượng bản ghi. Số chiều embedding, tốc độ cập nhật, độ chọn lọc của filter, phần cứng, số truy vấn đồng thời và mức độ chấp nhận bỏ sót đều ảnh hưởng đến lựa chọn. Một tập dữ liệu vài chục nghìn vector có thể vẫn cần ANN nếu độ trễ rất chặt; một tập lớn hơn có thể dùng exact search nếu truy vấn ít và yêu cầu chất lượng cao.
+Do not decide solely based on record count. Embedding dimensionality, update rate, filter selectivity, hardware, concurrent queries, and tolerance for missed results all influence the choice. A dataset of tens of thousands of vectors might still need ANN under strict latency budgets; a larger dataset might use exact search if queries are infrequent and quality requirements are high.
 
-## 3. Hai cấu trúc ANN thường gặp trong PGvector
+## 3. Two common ANN structures in PGvector
 
-PGvector hỗ trợ tìm kiếm chính xác theo mặc định và cung cấp các chỉ mục ANN như HNSW và IVFFlat. Việc tạo chỉ mục ANN cho phép PostgreSQL dùng chiến lược tìm kiếm gần đúng khi truy vấn có dạng phù hợp và query planner chọn chỉ mục đó.
+PGvector supports exact search by default and provides ANN indexes such as HNSW and IVFFlat. Creating an ANN index allows PostgreSQL to use an approximate search strategy when the query matches the required pattern and the query planner selects that index.
 
-### 3.1. HNSW: tìm kiếm trên đồ thị nhiều tầng
+### 3.1. HNSW: searching on a multi-layer graph
 
-HNSW (*Hierarchical Navigable Small World*) tổ chức vector thành một đồ thị có liên kết giữa các điểm lân cận. Đồ thị có nhiều tầng: tầng trên thưa hơn để di chuyển nhanh qua các vùng lớn; các tầng dưới dày hơn để tinh chỉnh việc tìm kiếm quanh khu vực có khả năng chứa kết quả.
+HNSW (*Hierarchical Navigable Small World*) organizes vectors into a graph with links between neighboring points. The graph has multiple layers: upper layers are sparser for fast traversal across broad regions; lower layers are denser for fine-grained search around areas likely to contain matches.
 
-Khi truy vấn, thuật toán bắt đầu từ một điểm vào ở tầng cao, di chuyển đến các điểm có khoảng cách tốt hơn, rồi đi xuống các tầng thấp hơn để tìm các ứng viên gần truy vấn. Cấu trúc đồ thị giúp giảm lượng vector cần kiểm tra so với quét toàn bộ.
+When querying, the algorithm starts from an entry point on an upper layer, moves toward points with better distances, and descends to lower layers to locate candidates close to the query. The graph structure reduces the number of vectors inspected compared to a full scan.
 
-Các tham số thường gặp:
+Common parameters:
 
-- `m`: số liên kết tối đa được duy trì cho một nút ở các tầng của đồ thị. Giá trị lớn hơn có thể cải thiện khả năng kết nối và recall, nhưng tăng dung lượng chỉ mục và chi phí xây dựng.
-- `ef_construction`: độ rộng tập ứng viên được xem xét khi xây dựng chỉ mục. Giá trị lớn hơn thường tạo đồ thị chất lượng hơn nhưng làm quá trình tạo chỉ mục chậm hơn.
-- `ef_search`: độ rộng tập ứng viên được xem xét khi truy vấn. Tăng giá trị này thường cải thiện recall và làm truy vấn tốn thời gian hơn.
+- `m`: the maximum number of connections maintained per node across graph layers. Larger values can improve connectivity and recall, but increase index size and build cost.
+- `ef_construction`: the width of the candidate set considered during index construction. Larger values generally produce a higher-quality graph but slow down index creation.
+- `ef_search`: the width of the candidate set considered during a query. Increasing this value typically improves recall while making queries slower.
 
-Ví dụ tạo chỉ mục HNSW cho cosine distance:
+Example creating an HNSW index for cosine distance:
 
 ```sql
 CREATE INDEX documents_embedding_hnsw
@@ -87,7 +87,7 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 ```
 
-Điều chỉnh độ rộng tìm kiếm cho một transaction:
+Adjusting the search width for a single transaction:
 
 ```sql
 BEGIN;
@@ -103,20 +103,20 @@ LIMIT 5;
 COMMIT;
 ```
 
-Các con số trong ví dụ chỉ là điểm bắt đầu để thử nghiệm. Chọn `m`, `ef_construction` và `ef_search` dựa trên recall, độ trễ, kích thước chỉ mục và thời gian nạp dữ liệu của hệ thống thực tế.
+The numbers in these examples are merely starting points for experimentation. Choose `m`, `ef_construction`, and `ef_search` based on your production system's recall, latency, index size, and ingestion time.
 
-HNSW thường cho chất lượng truy xuất tốt và độ trễ thấp khi được điều chỉnh phù hợp, nhưng quá trình xây dựng có thể tốn thời gian và bộ nhớ. Chỉ mục cũng cần được lưu trữ, sao lưu và tính đến trong kế hoạch triển khai database.
+HNSW typically delivers strong retrieval quality and low latency when tuned properly, though index construction can consume significant time and memory. The index must also be stored, backed up, and factored into database deployment planning.
 
-### 3.2. IVFFlat: phân cụm rồi tìm trong các cụm được chọn
+### 3.2. IVFFlat: clustering then searching selected clusters
 
-IVFFlat (*Inverted File with Flat vectors*) chia tập vector thành các cụm dựa trên tâm cụm. Khi truy vấn, hệ thống tìm những tâm cụm gần vector truy vấn nhất, sau đó tính khoảng cách với vector trong một số cụm được chọn.
+IVFFlat (*Inverted File with Flat vectors*) partitions the vector set into clusters based on centroids. When querying, the system finds the centroids closest to the query vector, then computes distances against vectors inside a selected number of those clusters.
 
-Các tham số thường gặp:
+Common parameters:
 
-- `lists`: số cụm được tạo khi xây dựng chỉ mục. Quá ít cụm khiến mỗi cụm chứa nhiều vector và giảm lợi ích của việc giới hạn vùng tìm kiếm; quá nhiều cụm có thể khiến việc chọn cụm khó hiệu quả hoặc bỏ sót kết quả.
-- `probes`: số cụm được thăm dò khi truy vấn. Tăng số cụm thăm dò thường cải thiện recall nhưng làm tăng số vector phải kiểm tra.
+- `lists`: the number of clusters created during index construction. Too few clusters leave many vectors per cluster, reducing the benefit of narrowing the search region; too many clusters can make cluster selection less effective or cause missed results.
+- `probes`: the number of clusters probed during a query. Increasing probes usually improves recall, at the cost of checking more vectors.
 
-Ví dụ tạo chỉ mục IVFFlat cho cosine distance:
+Example creating an IVFFlat index for cosine distance:
 
 ```sql
 CREATE INDEX documents_embedding_ivfflat
@@ -125,7 +125,7 @@ USING ivfflat (embedding vector_cosine_ops)
 WITH (lists = 100);
 ```
 
-Điều chỉnh số cụm được thăm dò:
+Adjusting the number of probed clusters:
 
 ```sql
 BEGIN;
@@ -140,37 +140,37 @@ LIMIT 5;
 COMMIT;
 ```
 
-IVFFlat cần dữ liệu đại diện để hình thành các cụm có ý nghĩa. Vì vậy, nên nạp một lượng dữ liệu phù hợp trước khi tạo chỉ mục và kiểm tra lại chất lượng khi phân bố dữ liệu thay đổi đáng kể. Nếu dữ liệu quá ít hoặc không đại diện, cấu trúc cụm có thể không giúp ích cho truy vấn.
+IVFFlat needs representative data to form meaningful clusters. Therefore, load a suitable amount of data before creating the index and re-check quality if the data distribution shifts substantially. If there is too little or non-representative data, the cluster structure may not help queries.
 
-IVFFlat thường có chi phí bộ nhớ và xây dựng thấp hơn HNSW trong nhiều tình huống, nhưng chất lượng và tốc độ phụ thuộc đáng kể vào số cụm, số cụm thăm dò và phân bố dữ liệu. Cần đo trên workload thật trước khi chọn.
+IVFFlat generally incurs lower memory and build costs than HNSW in many situations, though quality and speed depend heavily on the number of clusters, probes, and data distribution. Benchmark on your real workload before choosing.
 
-### 3.3. HNSW và IVFFlat khác nhau thế nào?
+### 3.3. How do HNSW and IVFFlat differ?
 
-| Tiêu chí | HNSW | IVFFlat |
+| Criterion | HNSW | IVFFlat |
 |---|---|---|
-| Cấu trúc | Đồ thị lân cận nhiều tầng. | Các cụm vector và danh sách vector trong từng cụm. |
-| Cách truy vấn | Duyệt đồ thị để mở rộng tập ứng viên gần truy vấn. | Chọn một số cụm gần tâm truy vấn rồi tìm trong các cụm đó. |
-| Tham số truy vấn chính | `ef_search`. | `probes`. |
-| Tham số xây dựng chính | `m`, `ef_construction`. | `lists`. |
-| Dữ liệu khi tạo chỉ mục | Không cần bước huấn luyện cụm trước. | Cần dữ liệu phù hợp để tạo các cụm. |
-| Đánh đổi thường gặp | Tốn bộ nhớ và thời gian xây dựng hơn; có thể đạt recall cao với cấu hình phù hợp. | Có thể nhẹ hơn khi xây dựng; recall phụ thuộc mạnh vào phân cụm và số cụm thăm dò. |
+| Structure | Multi-layer neighbor graph. | Vector clusters and lists of vectors within each cluster. |
+| Query method | Traverses the graph to expand candidates near the query. | Picks clusters nearest the query centroid and searches within them. |
+| Primary query parameter | `ef_search`. | `probes`. |
+| Primary build parameters | `m`, `ef_construction`. | `lists`. |
+| Data at index creation | Does not require a prior cluster training step. | Needs suitable data to form clusters. |
+| Common trade-off | Uses more memory and build time; can achieve high recall with proper tuning. | Can be lighter to build; recall depends strongly on clustering and probes. |
 
-Đây là xu hướng thường gặp, không phải bảo đảm cho mọi workload. Benchmark trên cùng dữ liệu, cùng metric và cùng tập truy vấn mới cho thấy cấu trúc nào phù hợp.
+These are common tendencies, not guarantees for every workload. Benchmarking on the same data, same metric, and same query set reveals which structure fits best.
 
-## 4. Metric và toán tử khoảng cách phải nhất quán
+## 4. Metrics and distance operators must be consistent
 
-Chỉ mục ANN cần dùng operator class phù hợp với metric truy vấn. Với kiểu `vector` của PGvector, các toán tử thường dùng là:
+An ANN index must use an operator class matching the query metric. For PGvector's `vector` type, commonly used operators are:
 
-| Toán tử | Phép đo | Operator class tương ứng |
+| Operator | Metric | Corresponding operator class |
 |---|---|---|
-| `<->` | Khoảng cách Euclidean (L2). | `vector_l2_ops` |
+| `<->` | Euclidean distance (L2). | `vector_l2_ops` |
 | `<#>` | Negative inner product. | `vector_ip_ops` |
 | `<=>` | Cosine distance. | `vector_cosine_ops` |
-| `<+>` | Khoảng cách Manhattan (L1). | `vector_l1_ops` |
+| `<+>` | Manhattan distance (L1). | `vector_l1_ops` |
 
-Toán tử `<#>` trả về giá trị âm của inner product để có thể sắp xếp tăng dần theo thứ tự tốt nhất. Vì thế, hãy đọc đúng ý nghĩa toán tử khi diễn giải score.
+The `<#>` operator returns the negative of the inner product so it can be sorted ascending in best-first order. Accordingly, interpret the operator's meaning carefully when reading scores.
 
-Ví dụ tạo chỉ mục HNSW theo L2:
+Example creating an HNSW index for L2:
 
 ```sql
 CREATE INDEX documents_embedding_l2_hnsw
@@ -178,7 +178,7 @@ ON documents
 USING hnsw (embedding vector_l2_ops);
 ```
 
-Ví dụ truy vấn theo L2:
+Example querying by L2:
 
 ```sql
 SELECT id, content
@@ -187,11 +187,11 @@ ORDER BY embedding <-> '[0.12, 0.34, 0.56]'::vector
 LIMIT 5;
 ```
 
-Nếu embedding model và hệ thống được thiết kế để dùng cosine distance, chỉ mục và truy vấn phải cùng dùng cosine. Khi đổi metric, cần đánh giá lại chất lượng và cấu hình index tương ứng. Không so sánh trực tiếp score giữa các metric hoặc giữa các model khác nhau như thể chúng có cùng thang đo.
+If the embedding model and system are designed for cosine distance, both the index and the query must use cosine. When switching metrics, re-evaluate retrieval quality and update index configurations accordingly. Never compare scores directly across different metrics or models as though they shared the same scale.
 
-## 5. Exact search và ANN trong PGvector
+## 5. Exact search and ANN in PGvector
 
-Ví dụ bảng lưu embedding ba chiều để minh họa SQL. Trong ứng dụng thật, thay `vector(3)` bằng số chiều do embedding model đang dùng trả về.
+This example table stores three-dimensional embeddings to illustrate SQL syntax. In a real application, replace `vector(3)` with the dimensionality returned by your embedding model.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -205,14 +205,14 @@ CREATE TABLE documents (
 
 INSERT INTO documents (content, metadata, embedding)
 VALUES
-    ('Cấu hình PostgreSQL cho ứng dụng', '{"tenantId":"tenant-a"}', '[0.10, 0.20, 0.30]'),
-    ('Tìm kiếm vector bằng PGvector', '{"tenantId":"tenant-a"}', '[0.12, 0.25, 0.35]'),
-    ('Thiết kế giao diện người dùng', '{"tenantId":"tenant-b"}', '[0.80, 0.70, 0.60]');
+    ('Configuring PostgreSQL for the application', '{"tenantId":"tenant-a"}', '[0.10, 0.20, 0.30]'),
+    ('Vector search with PGvector', '{"tenantId":"tenant-a"}', '[0.12, 0.25, 0.35]'),
+    ('User interface design', '{"tenantId":"tenant-b"}', '[0.80, 0.70, 0.60]');
 ```
 
-### 5.1. Truy vấn exact làm đường chuẩn
+### 5.1. Exact queries as a baseline
 
-Khi chưa có chỉ mục ANN phù hợp, PostgreSQL có thể tính khoảng cách trên toàn bộ các vector thỏa điều kiện. Để có một đường chuẩn rõ ràng khi benchmark, có thể dùng một bản dữ liệu tham chiếu không có chỉ mục ANN. Nếu đang thử trên bảng đã có chỉ mục, có thể tắt index scan trong transaction và kiểm tra kế hoạch thực thi để xác nhận truy vấn dùng quét tuần tự.
+When no matching ANN index exists, PostgreSQL can compute distances across all qualifying vectors. To establish a clean baseline when benchmarking, you can use a reference dataset without an ANN index. If testing on a table that already has an index, you can disable index scans within a transaction and check the execution plan to confirm the query performs a sequential scan.
 
 ```sql
 BEGIN;
@@ -230,11 +230,11 @@ LIMIT 5;
 COMMIT;
 ```
 
-`EXPLAIN (ANALYZE, BUFFERS)` giúp kiểm tra PostgreSQL đã thực hiện kế hoạch nào và đọc bao nhiêu buffer. Cần xem kết quả `EXPLAIN`; đừng mặc định rằng chỉ vì đã chạy câu SQL nên chắc chắn đang đo exact search. Cách tắt index scan là kỹ thuật benchmark, không phải cấu hình mặc định để vận hành ứng dụng.
+`EXPLAIN (ANALYZE, BUFFERS)` lets you inspect which plan PostgreSQL executed and how many buffers were read. Inspect the `EXPLAIN` output; do not assume you are measuring exact search simply because you ran the SQL. Disabling index scans is a benchmarking technique, not a default runtime configuration for an application.
 
-### 5.2. Tạo chỉ mục ANN và giữ dạng truy vấn phù hợp
+### 5.2. Creating an ANN index and keeping the query form compatible
 
-Ví dụ tạo chỉ mục HNSW theo cosine:
+Example creating a cosine HNSW index:
 
 ```sql
 CREATE INDEX IF NOT EXISTS documents_embedding_hnsw
@@ -242,7 +242,7 @@ ON documents
 USING hnsw (embedding vector_cosine_ops);
 ```
 
-Truy vấn nên sắp xếp trực tiếp theo toán tử khoảng cách và giới hạn số kết quả:
+The query should sort directly by the distance operator and limit the number of results:
 
 ```sql
 SELECT id, content,
@@ -252,15 +252,15 @@ ORDER BY embedding <=> '[0.11, 0.21, 0.31]'::vector
 LIMIT 5;
 ```
 
-Phần `ORDER BY` dùng biểu thức khoảng cách tăng dần để phù hợp với chỉ mục. Nếu viết lại thành `ORDER BY 1 - (embedding <=> query_vector) DESC`, query planner có thể không nhận diện được mẫu truy vấn mà chỉ mục vector hỗ trợ. Hãy kiểm tra kế hoạch thực thi sau khi tạo index.
+The `ORDER BY` clause uses the ascending distance expression to match the index. If rewritten as `ORDER BY 1 - (embedding <=> query_vector) DESC`, the query planner might not recognize the query pattern supported by the vector index. Check the execution plan after creating the index.
 
-Sự tồn tại của chỉ mục ANN không có nghĩa mọi truy vấn đều tự động dùng chỉ mục. PostgreSQL có thể chọn kế hoạch khác tùy kích thước bảng, filter, thống kê và chi phí ước lượng. Dạng biểu thức, operator class và metric cũng phải tương thích với chỉ mục.
+The presence of an ANN index does not mean every query will automatically use it. PostgreSQL may choose a different plan depending on table size, filters, statistics, and estimated costs. The expression shape, operator class, and metric must also match the index.
 
-## 6. ANN kết hợp metadata filter
+## 6. ANN combined with metadata filters
 
-Trong ứng dụng thực tế, truy vấn thường chỉ được phép tìm trong một phạm vi dữ liệu, ví dụ tenant, loại tài liệu, ngôn ngữ hoặc phiên bản. Filter làm thay đổi tập vector hợp lệ và ảnh hưởng đến cả chất lượng lẫn tốc độ tìm kiếm.
+In production applications, queries are often allowed to search only within a scoped slice of data—such as tenant, document type, language, or version. Filters alter the set of valid vectors and affect both search quality and speed.
 
-Ví dụ:
+For example:
 
 ```sql
 SELECT id, content
@@ -270,68 +270,68 @@ ORDER BY embedding <=> '[0.11, 0.21, 0.31]'::vector
 LIMIT 5;
 ```
 
-Với một số kế hoạch ANN, hệ thống tìm một tập ứng viên gần truy vấn trước rồi mới áp dụng điều kiện lọc. Nếu chỉ một phần nhỏ ứng viên thuộc tenant được yêu cầu, kết quả cuối có thể ít hơn `LIMIT` hoặc bỏ sót một số láng giềng tốt nhất trong phạm vi tenant đó. Hiện tượng này đặc biệt đáng chú ý khi filter có độ chọn lọc cao.
+Under some ANN execution plans, the system first finds a set of candidates near the query and then applies the filter condition. If only a small fraction of candidates belong to the requested tenant, the final result count may be fewer than `LIMIT` or miss some of the best neighbors within that tenant. This effect is particularly noticeable when filters are highly selective.
 
-Các hướng xử lý cần cân nhắc:
+Approaches to consider:
 
-- Đo recall và số lượng kết quả sau filter bằng các truy vấn đại diện.
-- Tăng lượng thăm dò của ANN hoặc over-fetch ứng viên, rồi áp dụng filter và chọn lại kết quả; cách này có thể tăng chi phí và không tự bảo đảm tìm đủ.
-- Với tập dữ liệu được phân tách ổn định, cân nhắc partition hoặc partial index để giới hạn vùng tìm kiếm ngay từ đầu.
-- Kiểm tra các tính năng iterative index scan của phiên bản PGvector đang triển khai; khả năng và cấu hình phụ thuộc phiên bản.
-- Với điều kiện rất chọn lọc hoặc tập dữ liệu nhỏ sau filter, so sánh với exact scan trên tập đã lọc.
+- Measure recall and post-filter result counts using representative queries.
+- Increase ANN exploration or over-fetch candidates, then apply the filter and re-select results; this can increase cost and does not automatically guarantee completeness.
+- For stably partitioned datasets, consider table partitioning or partial indexes to narrow the search space up front.
+- Check iterative index scan capabilities in your deployed PGvector version; availability and configuration depend on the version.
+- For highly selective filters or small post-filter subsets, compare against an exact scan over the filtered set.
 
-Điều kiện tenant và quyền truy cập phải được tạo từ danh tính đã xác thực ở phía server. Không cho phép client tự quyết định tenant filter để truy xuất dữ liệu của người khác. Chất lượng ANN không thay thế kiểm soát phân quyền.
+Tenant conditions and access permissions must be constructed from authenticated server-side identity. Never let a client dictate tenant filters to access another user's data. ANN quality does not replace authorization controls.
 
-## 7. Đo chất lượng ANN bằng Recall@K
+## 7. Measuring ANN quality with Recall@K
 
-Để biết ANN có bỏ sót kết quả đáng kể hay không, cần so sánh với exact k-NN trên cùng dữ liệu và cùng truy vấn. Tập exact kết quả đóng vai trò ground truth cho phép đo độ gần của ANN.
+To know whether ANN is missing significant results, compare it against exact k-NN on the same data and same queries. The exact result set serves as ground truth for measuring ANN fidelity.
 
-Gọi:
+Let:
 
-- `E_K`: tập `K` kết quả từ exact search.
-- `A_K`: tập `K` kết quả từ ANN.
+- `E_K`: the set of `K` results from exact search.
+- `A_K`: the set of `K` results from ANN.
 
-Recall@K của ANN so với exact search được tính:
+Recall@K of ANN relative to exact search is computed as:
 
 \[
 \operatorname{Recall@K} = \frac{|A_K \cap E_K|}{K}
 \]
 
-Ví dụ, exact search trả về 10 ID: `{A, B, C, D, E, F, G, H, I, J}`. ANN trả về `{A, B, C, E, F, H, K, L, M, N}`. Có 6 ID trùng nhau, nên Recall@10 bằng `6/10 = 0.6`, tức 60% theo cách đo tập hợp này.
+For example, exact search returns 10 IDs: `{A, B, C, D, E, F, G, H, I, J}`. ANN returns `{A, B, C, E, F, H, K, L, M, N}`. There are 6 overlapping IDs, so Recall@10 equals `6/10 = 0.6`, or 60% under this set-overlap measure.
 
-Recall@K trong phép so sánh này đo mức ANN tái hiện kết quả exact; nó khác với việc đánh giá các đoạn có thực sự hữu ích cho người dùng hay không. Một hệ thống có thể đạt recall cao so với exact nhưng cả hai cùng trả về nội dung không liên quan nếu embedding, chunking hoặc dữ liệu nguồn kém chất lượng.
+Recall@K in this comparison measures how closely ANN reproduces exact search results; it differs from evaluating whether those chunks are genuinely useful to the user. A system can achieve high recall relative to exact search while both return irrelevant content if the embeddings, chunking, or source data are of poor quality.
 
-### 7.1. Quy trình benchmark có thể lặp lại
+### 7.1. A repeatable benchmarking workflow
 
-1. Chuẩn bị một tập dữ liệu cố định, đã nạp embedding và metadata.
-2. Tạo tập truy vấn đại diện, lưu nguyên vector truy vấn hoặc bảo đảm dùng cùng một `EmbeddingModel` và phiên bản cho mọi lần chạy.
-3. Chạy exact search với cùng metric, filter và K để tạo ground truth.
-4. Chạy ANN với các cấu hình index và tham số khác nhau.
-5. Tính Recall@K, đồng thời đo latency trung vị và p95, throughput, bộ nhớ chỉ mục và thời gian xây dựng.
-6. Lặp lại với các mức filter khác nhau, bao gồm cả filter chọn lọc cao.
-7. Ghi lại phiên bản PostgreSQL/PGvector, model embedding, dimension, metric, dữ liệu, cấu hình index và tham số truy vấn.
+1. Prepare a fixed dataset already populated with embeddings and metadata.
+2. Build a representative query set, saving the raw query vectors or ensuring the exact same `EmbeddingModel` and version are used across every run.
+3. Run exact search with the same metric, filters, and K to generate ground truth.
+4. Run ANN across different index configurations and parameter settings.
+5. Compute Recall@K while also measuring median and p95 latency, throughput, index memory, and build time.
+6. Repeat across different filter levels, including highly selective filters.
+7. Record the PostgreSQL/PGvector version, embedding model, dimensionality, metric, dataset, index configuration, and query parameters.
 
-Khi so sánh, cần giữ cố định các điều kiện khác. Nếu thay model embedding giữa hai lần chạy, kết quả có thể khác do vector thay đổi chứ không phải do thuật toán ANN. Nếu filter hoặc tập dữ liệu thay đổi, ground truth cũ cũng không còn phù hợp.
+When comparing, hold all other conditions constant. If you swap the embedding model between runs, results may differ because the vectors changed rather than because of the ANN algorithm. If filters or datasets change, the old ground truth is no longer valid.
 
-### 7.2. Những chỉ số nên theo dõi
+### 7.2. Metrics to monitor
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to use |
 |---|---|---|
-| Recall@K so với exact | Tỷ lệ kết quả ANN trùng với exact top K. | Đo mức bỏ sót do ANN. |
-| Latency p50 / p95 | Thời gian phản hồi ở trung vị và nhóm truy vấn chậm. | Kiểm tra trải nghiệm thực tế và các đuôi độ trễ. |
-| Throughput | Số truy vấn xử lý trong một đơn vị thời gian. | Đánh giá khả năng phục vụ tải đồng thời. |
-| Index size | Dung lượng chỉ mục. | Ước lượng bộ nhớ và chi phí lưu trữ. |
-| Build time | Thời gian tạo hoặc tái tạo chỉ mục. | Đánh giá chi phí triển khai và cập nhật dữ liệu. |
-| Ingestion/update cost | Chi phí thêm, xóa hoặc thay đổi vector. | Đánh giá mức phù hợp với dữ liệu cập nhật thường xuyên. |
-| Filtered recall | Recall trên các truy vấn có filter. | Phát hiện việc ANN bỏ sót kết quả trong phạm vi dữ liệu được phép. |
+| Recall@K vs. exact | Fraction of ANN results matching exact top K. | Measures missed results introduced by ANN. |
+| Latency p50 / p95 | Response time at the median and slow query tail. | Checks real-world UX and latency tails. |
+| Throughput | Number of queries processed per unit time. | Evaluates capacity under concurrent load. |
+| Index size | Storage size of the index. | Estimates memory and storage cost. |
+| Build time | Time to create or rebuild the index. | Assesses deployment and data refresh overhead. |
+| Ingestion/update cost | Cost to insert, delete, or modify vectors. | Assesses suitability for frequently updated data. |
+| Filtered recall | Recall on queries with filters. | Detects ANN missing results within allowed data scopes. |
 
-Nên so sánh nhiều điểm cấu hình thay vì chọn một điểm duy nhất. Ví dụ, vẽ hoặc lập bảng Recall@K theo latency p95 để nhìn thấy đường đánh đổi. Chọn điểm đáp ứng yêu cầu chất lượng và ngân sách độ trễ của sản phẩm.
+Compare multiple configuration points rather than picking just one. For instance, plot or tabulate Recall@K against p95 latency to visualize the trade-off curve. Pick a point that satisfies both your product's quality requirements and latency budget.
 
-## 8. Kết nối khái niệm với Spring AI VectorStore
+## 8. Connecting concepts to Spring AI VectorStore
 
-Trong Spring AI, ứng dụng thường gửi câu hỏi và các tham số tìm kiếm qua abstraction `VectorStore`. Backend được cấu hình sẽ thực hiện embedding truy vấn (theo cách tích hợp của nó) và truy vấn kho vector.
+In Spring AI, an application typically submits a question and search parameters through the `VectorStore` abstraction. The configured backend embeds the query (according to its integration) and queries the vector store.
 
-Ví dụ:
+For example:
 
 ```java
 import java.util.List;
@@ -361,48 +361,48 @@ public class KnowledgeSearchService {
 }
 ```
 
-Đoạn mã thể hiện yêu cầu tìm tối đa năm tài liệu tương tự qua abstraction. Nó không trực tiếp chọn exact hay ANN. Với PGvector, cách tìm thực tế còn phụ thuộc vào index đã tạo, operator class, dạng truy vấn SQL do phiên bản tích hợp sinh ra và kế hoạch mà PostgreSQL chọn. Muốn xác nhận ANN đang được dùng, hãy kiểm tra truy vấn và `EXPLAIN (ANALYZE, BUFFERS)` ở database.
+This snippet expresses a request to find up to five similar documents through the abstraction. It does not directly choose exact search or ANN. With PGvector, actual execution also depends on the indexes created, operator classes, the SQL shape generated by the integration version, and the plan chosen by PostgreSQL. To verify whether ANN is being used, inspect the query and `EXPLAIN (ANALYZE, BUFFERS)` in the database.
 
-Điều này giúp giữ trách nhiệm rõ ràng: Spring AI cung cấp giao diện tích hợp cho ứng dụng; PGvector và PostgreSQL quyết định cách thực thi tìm kiếm ở tầng lưu trữ. Khi cần benchmark hoặc điều chỉnh HNSW/IVFFlat, bạn cần hiểu cấu hình database bên dưới abstraction.
+This keeps responsibilities clear: Spring AI provides the integration interface for the application; PGvector and PostgreSQL decide how search executes at the storage layer. When you need to benchmark or tune HNSW/IVFFlat, you must understand the database configuration beneath the abstraction.
 
-## 9. Chọn exact hay ANN cho một hệ thống?
+## 9. Choosing exact or ANN for a system?
 
-Hãy bắt đầu bằng yêu cầu sản phẩm và dữ liệu thực tế:
+Start from product requirements and real data:
 
-| Tình huống | Hướng bắt đầu | Lý do |
+| Scenario | Starting direction | Reason |
 |---|---|---|
-| Dữ liệu nhỏ, truy vấn ít | Exact search | Đơn giản, có kết quả chính xác và chưa cần chi phí xây dựng ANN index. |
-| Cần bộ kết quả chuẩn để đánh giá | Exact search | Dùng làm ground truth khi đo Recall@K của ANN. |
-| Dữ liệu lớn, cần độ trễ thấp | Benchmark ANN, thử HNSW và IVFFlat | Giảm lượng vector cần xét trong mỗi truy vấn. |
-| Dữ liệu cập nhật liên tục | Benchmark cả chi phí ghi/cập nhật và tìm kiếm | Index có chi phí xây dựng, duy trì và cập nhật khác nhau. |
-| Filter rất chọn lọc | So sánh exact sau filter với ANN có filter | ANN có thể thiếu kết quả sau khi lọc ứng viên. |
-| Yêu cầu không được bỏ sót kết quả trong phạm vi truy vấn | Exact search hoặc thiết kế bảo đảm phù hợp | ANN thông thường không bảo đảm trả đủ exact top K. |
+| Small data, low query volume | Exact search | Simple, exact results, without ANN index build overhead. |
+| Need reference results for evaluation | Exact search | Serves as ground truth when measuring ANN Recall@K. |
+| Large data, low latency needed | Benchmark ANN, test HNSW and IVFFlat | Reduces the number of vectors examined per query. |
+| Continuously updated data | Benchmark both write/update cost and search | Indexes have different build, maintenance, and update costs. |
+| Highly selective filters | Compare post-filter exact scan against filtered ANN | ANN may return too few results after filtering candidates. |
+| Cannot afford to miss results within query scope | Exact search or appropriate guarantee design | Standard ANN does not guarantee returning all exact top K. |
 
-Một quy trình thực tế có thể bắt đầu bằng exact search để xác nhận embedding, dữ liệu và metric hoạt động đúng. Khi độ trễ hoặc tải trở thành vấn đề, hãy thêm ANN index, benchmark các tham số và xác định mức Recall@K tối thiểu có thể chấp nhận. Sau đó tiếp tục theo dõi recall, p95, kích thước index và chi phí cập nhật khi dữ liệu tăng.
+A practical workflow can start with exact search to confirm embeddings, data, and metrics work properly. Once latency or load becomes an issue, add an ANN index, benchmark parameters, and establish an acceptable minimum Recall@K. Then continue monitoring recall, p95 latency, index size, and update cost as data grows.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-- **Nghĩ rằng k-NN luôn là exact:** k-NN là bài toán lấy `k` láng giềng; thuật toán thực hiện có thể chính xác hoặc gần đúng. Hãy xác định cam kết của backend và index.
-- **So sánh hai cấu hình trên hai bộ dữ liệu khác nhau:** ground truth không còn tương ứng. Cố định snapshot dữ liệu và vector truy vấn khi benchmark.
-- **Dùng sai operator class:** index được tạo cho cosine nhưng truy vấn dùng L2. Chọn operator class khớp toán tử khoảng cách.
-- **Viết biểu thức ORDER BY không phù hợp:** planner không nhận ra mẫu truy vấn hỗ trợ ANN. Sắp xếp trực tiếp theo toán tử khoảng cách tăng dần và kiểm tra kế hoạch thực thi.
-- **Chọn `ef_search` hoặc `probes` quá thấp:** truy vấn nhanh nhưng recall thấp. Đo nhiều mức tham số thay vì chỉ quan sát latency.
-- **Tạo IVFFlat khi dữ liệu chưa đại diện:** các cụm được hình thành không phản ánh phân bố dữ liệu. Tạo index sau khi có dữ liệu phù hợp và đánh giá lại khi phân bố thay đổi.
-- **Bỏ qua filter:** kết quả ANN có thể thiếu sau khi áp dụng metadata filter. Đo riêng recall và số kết quả trong các trường hợp filter chọn lọc cao.
-- **Đánh đồng Recall@K với chất lượng ngữ nghĩa:** recall so với exact chỉ đo độ giống của hai thuật toán. Cần thêm bộ truy vấn có nhãn để đánh giá mức liên quan với nhu cầu người dùng.
-- **Không kiểm tra query plan:** có index không đồng nghĩa PostgreSQL đã dùng index. Kiểm tra `EXPLAIN (ANALYZE, BUFFERS)` với truy vấn thực tế.
+- **Thinking k-NN is always exact:** k-NN is the problem of retrieving `k` neighbors; the executing algorithm can be exact or approximate. Verify the guarantees of your backend and index.
+- **Comparing two configurations on two different datasets:** ground truth no longer matches. Freeze the data snapshot and query vectors during benchmarks.
+- **Using the wrong operator class:** index built for cosine while the query uses L2. Choose an operator class matching the distance operator.
+- **Writing incompatible ORDER BY expressions:** planner fails to recognize the ANN-supported query pattern. Sort directly by the distance operator ascending and verify the execution plan.
+- **Setting `ef_search` or `probes` too low:** fast queries but poor recall. Measure across multiple parameter values rather than looking only at latency.
+- **Creating IVFFlat before data is representative:** formed clusters fail to reflect the data distribution. Create the index after loading representative data and re-evaluate when distributions shift.
+- **Ignoring filters:** ANN results can come up short after applying metadata filters. Measure recall and result counts separately under highly selective filters.
+- **Equating Recall@K with semantic quality:** recall vs. exact only measures agreement between two algorithms. You also need a labeled query set to evaluate relevance to user needs.
+- **Skipping query plan checks:** having an index does not mean PostgreSQL uses it. Check `EXPLAIN (ANALYZE, BUFFERS)` on real queries.
 
-## 11. Checklist tự đánh giá
+## 11. Self-assessment checklist
 
-- [ ] Giải thích được k-NN là bài toán lấy `k` láng giềng gần nhất.
-- [ ] Phân biệt được exact search và ANN về cách tìm, cam kết kết quả và chi phí.
-- [ ] Giải thích được vì sao exact search phù hợp để tạo ground truth.
-- [ ] Mô tả được cách HNSW dùng đồ thị nhiều tầng và vai trò của `m`, `ef_construction`, `ef_search`.
-- [ ] Mô tả được cách IVFFlat dùng cụm và vai trò của `lists`, `probes`.
-- [ ] Chọn đúng operator class cho L2, inner product hoặc cosine distance trong PGvector.
-- [ ] Biết kiểm tra PostgreSQL có dùng chỉ mục ANN bằng `EXPLAIN (ANALYZE, BUFFERS)`.
-- [ ] Tính được Recall@K khi so sánh kết quả ANN với exact top K.
-- [ ] Đánh giá được ảnh hưởng của metadata filter lên số lượng và chất lượng kết quả ANN.
-- [ ] Biết chọn cấu hình dựa trên recall, latency p95, throughput, dung lượng index và chi phí cập nhật.
+- [ ] Can explain that k-NN is the problem of finding the `k` nearest neighbors.
+- [ ] Can distinguish exact search from ANN in terms of search method, result guarantees, and cost.
+- [ ] Can explain why exact search is suitable for generating ground truth.
+- [ ] Can describe how HNSW uses a multi-layer graph and the roles of `m`, `ef_construction`, and `ef_search`.
+- [ ] Can describe how IVFFlat uses clusters and the roles of `lists` and `probes`.
+- [ ] Can select the right operator class for L2, inner product, or cosine distance in PGvector.
+- [ ] Know how to verify whether PostgreSQL uses an ANN index with `EXPLAIN (ANALYZE, BUFFERS)`.
+- [ ] Can compute Recall@K when comparing ANN results against exact top K.
+- [ ] Can evaluate the impact of metadata filters on the quantity and quality of ANN results.
+- [ ] Know how to choose a configuration based on recall, p95 latency, throughput, index size, and update cost.
 
-Khi nắm được các nội dung này, bạn có thể đọc và điều chỉnh cấu hình tìm kiếm vector trong PGvector, giải thích sự khác biệt giữa kết quả exact và ANN, và đưa ra quyết định dựa trên số liệu khi tích hợp `VectorStore` trong ứng dụng Spring AI.
+Once you master these topics, you can inspect and tune vector search configurations in PGvector, explain differences between exact and ANN results, and make data-driven decisions when integrating `VectorStore` in a Spring AI application.

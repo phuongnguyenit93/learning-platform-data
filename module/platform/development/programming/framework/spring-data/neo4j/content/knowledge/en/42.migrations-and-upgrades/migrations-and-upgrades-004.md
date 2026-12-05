@@ -1,22 +1,22 @@
-# Điều chỉnh ID nội bộ, elementId và ID nghiệp vụ theo phiên bản
+# Adjusting Internal IDs, elementId, and Business IDs Across Versions
 
-Khi nâng cấp Neo4j hoặc Spring Data Neo4j (SDN), cách ứng dụng nhận diện một node có thể thay đổi theo phiên bản. Một trường `@Id` kiểu `Long` được tạo từ ID nội bộ, một trường `String` được tạo từ `elementId` và một ID nghiệp vụ lưu thành property là ba loại định danh khác nhau. Chúng không thể thay thế cho nhau chỉ bằng cách đổi kiểu Java hoặc chuyển giá trị số thành chuỗi.
+When upgrading Neo4j or Spring Data Neo4j (SDN), how the application identifies a node can change depending on the version. A `Long` `@Id` field generated from an internal ID, a `String` field generated from `elementId`, and a business ID stored as a property are three different kinds of identifiers. They cannot be substituted for one another merely by changing the Java type or converting a numeric value into a string.
 
-Vấn đề quan trọng nhất là phạm vi bảo đảm của từng ID. ID nội bộ và `elementId` do Neo4j quản lý để định vị graph element trong phạm vi transaction. Chúng không phải khóa lâu dài cho API, message queue, cache hay hệ thống bên ngoài. Nếu cần định danh ổn định qua nhiều transaction, lần restore, di chuyển database hoặc nhiều môi trường, hãy dùng khóa do ứng dụng quản lý: UUID hoặc business key thực sự bất biến.
+The most important issue is the guarantee scope of each ID. Internal IDs and `elementId` are managed by Neo4j to locate graph elements within a transaction's scope. They are not durable keys for APIs, message queues, caches, or external systems. If you need a stable identifier across transactions, restores, database moves, or multiple environments, use an application-managed key: a UUID or a genuinely immutable business key.
 
-Bài học này phân biệt `id()`, `elementId()` và business ID; giải thích cách SDN ánh xạ `@Id`/`@GeneratedValue` theo phiên bản; sau đó xây dựng quy trình chuyển dữ liệu cũ sang ID ổn định mà không làm mất liên kết với hệ thống đang sử dụng.
+This lesson distinguishes `id()`, `elementId()`, and business IDs; explains how SDN maps `@Id`/`@GeneratedValue` across versions; and then establishes a procedure for migrating legacy data to stable IDs without breaking integrations with active consumers.
 
-## Ba loại định danh cần phân biệt
+## Three Types of Identifiers to Distinguish
 
-Một graph có thể có cùng lúc ba lớp định danh:
+A graph can have three layers of identifiers at the same time:
 
-| Loại | Nơi lưu | Ví dụ | Phạm vi sử dụng |
+| Type | Where Stored | Example | Usage Scope |
 |---|---|---|---|
-| Internal numeric ID | Metadata nội bộ của Neo4j | `id(n)` trả về số | Định vị node/relationship trong database, trong transaction |
-| Element ID | Metadata nội bộ của Neo4j | `elementId(n)` trả về chuỗi | Định vị graph element trong transaction; opaque |
-| Application ID / business ID | Property trên node hoặc relationship | `appId`, `employeeCode` | Định danh ứng dụng, API và tích hợp nếu được thiết kế ổn định |
+| Internal numeric ID | Neo4j internal metadata | `id(n)` returns a number | Locating a node/relationship in the database, within a transaction |
+| Element ID | Neo4j internal metadata | `elementId(n)` returns a string | Locating a graph element within a transaction; opaque |
+| Application ID / business ID | Property on a node or relationship | `appId`, `employeeCode` | Application identification, APIs, and integrations if designed to be stable |
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (p:Person {employeeCode: $employeeCode})
@@ -26,15 +26,15 @@ RETURN id(p) AS internalId,
        p.employeeCode AS employeeCode;
 ~~~
 
-Trong kết quả, `internalId` và `elementId` được Neo4j cung cấp. `appId` và `employeeCode` là property nghiệp vụ/ứng dụng do hệ thống lưu trên node.
+In the result, `internalId` and `elementId` are supplied by Neo4j. `appId` and `employeeCode` are application/business properties stored on the node by the system.
 
-Không suy luận loại ID chỉ từ kiểu dữ liệu. Một `String` có thể là business key, UUID do ứng dụng tạo, hoặc `elementId` nội bộ được SDN ánh xạ. Cần xem annotation, generator và schema thực tế.
+Do not infer the ID type solely from its Java data type. A `String` could be a business key, an application-generated UUID, or an internal `elementId` mapped by SDN. Inspect the actual annotations, generator, and schema.
 
-## Internal ID và hàm id()
+## Internal IDs and the id() Function
 
-Neo4j cấp ID nội bộ cho node và relationship. Trong Cypher, `id(n)` trả về numeric ID. SDN có thể dùng giá trị này làm ID persistence cho entity khi trường `@Id` được khai báo kiểu `Long` cùng `@GeneratedValue`.
+Neo4j assigns internal IDs to nodes and relationships. In Cypher, `id(n)` returns the numeric ID. SDN can use this value as the persistence ID for an entity when the `@Id` field is declared as `Long` with `@GeneratedValue`.
 
-Ví dụ entity dùng internal ID:
+Example entity using an internal ID:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -67,28 +67,28 @@ public class Person {
 }
 ~~~
 
-Dùng wrapper `Long` thay vì primitive `long` để `null` thể hiện entity chưa có ID được cấp. Với entity bất biến, SDN cần setter hoặc wither/constructor phù hợp để nhận ID sau khi lưu.
+Use the wrapper `Long` rather than primitive `long` so `null` represents an entity without an assigned ID yet. For immutable entities, SDN needs an appropriate setter or wither/constructor to receive the ID after saving.
 
-### Vì sao không dùng internal ID làm public ID?
+### Why Not Use Internal IDs as Public IDs?
 
-Internal ID không được thiết kế để đại diện lâu dài cho một thực thể trong miền nghiệp vụ:
+Internal IDs were not designed to serve as long-term identifiers for domain entities:
 
-- Neo4j có thể tái sử dụng internal ID sau khi node hoặc relationship bị xóa.
-- ID chỉ có bảo đảm duy nhất theo loại graph element và database trong phạm vi transaction; một node và một relationship có thể có cùng giá trị số.
-- Internal ID không phải khóa toàn cục giữa các database hoặc giữa các loại graph element.
-- Một giá trị số cũ có thể trỏ tới graph element khác sau khi xóa/tạo dữ liệu.
-- Restore, import, export hoặc tạo database mới không bảo đảm giữ cùng ID nội bộ.
-- Client bên ngoài không nên phụ thuộc vào cách Neo4j cấp hoặc lưu trữ ID.
+- Neo4j may reuse internal IDs after a node or relationship is deleted.
+- IDs are only guaranteed unique per graph element type and database within a transaction; a node and a relationship can share the same numeric value.
+- Internal IDs are not global keys across databases or across graph element types.
+- An old numeric value may point to a different graph element after data deletion/creation.
+- Restoring, importing, exporting, or creating a new database does not guarantee preserving the same internal IDs.
+- External clients should not depend on how Neo4j allocates or stores IDs.
 
-Hàm `id()` đã bị đánh dấu deprecated trong Cypher hiện hành; tài liệu khuyến nghị `elementId()` cho việc định vị graph element. Tuy vậy, thay `id()` bằng `elementId()` không biến ID nội bộ thành khóa bền vững. Cả hai đều không phù hợp làm định danh công khai lâu dài.
+The `id()` function is deprecated in current Cypher; the documentation recommends `elementId()` for locating graph elements. However, replacing `id()` with `elementId()` does not turn an internal ID into a durable key. Neither is suitable as a long-term public identifier.
 
-Có thể dùng internal ID trong query nội bộ hoặc thao tác trong transaction khi cần. Không lưu nó vào URL, token, event, message queue, cache key, bảng tham chiếu của hệ thống khác hoặc file import/export làm khóa dài hạn.
+Internal IDs can be used in internal queries or within-transaction operations when needed. Do not store them in URLs, tokens, events, message queues, cache keys, reference tables in other systems, or import/export files as long-term keys.
 
-## Element ID và thay đổi từ Neo4j 5
+## Element IDs and Changes Starting in Neo4j 5
 
-Neo4j 5 giới thiệu `elementId()` trả về chuỗi định danh cho node hoặc relationship. Trong SDN, với Neo4j 5 trở lên, trường `@Id @GeneratedValue` kiểu `String` được ánh xạ tới `elementId`; trường kiểu `Long` vẫn đại diện internal numeric ID.
+Neo4j 5 introduced `elementId()`, which returns a string identifier for a node or relationship. In SDN, with Neo4j 5 and later, a `String` field annotated with `@Id @GeneratedValue` maps to `elementId`; a `Long` field continues to represent the internal numeric ID.
 
-Ví dụ truy vấn:
+Query example:
 
 ~~~cypher
 MATCH (p:Person)
@@ -96,23 +96,23 @@ RETURN elementId(p) AS elementId,
        p.fullName AS fullName;
 ~~~
 
-`elementId` là chuỗi opaque. Không phân tích các phần của chuỗi, không giả định độ dài hoặc thứ tự, và không dựa vào định dạng hiện tại để tạo thuật toán ứng dụng.
+`elementId` is an opaque string. Do not parse parts of the string, assume its length or ordering, or build application algorithms around its current format.
 
-Neo4j bảo đảm element ID duy nhất giữa node và relationship trong các database thuộc cùng DBMS trong phạm vi một transaction. Ngoài phạm vi transaction đó, Neo4j không bảo đảm mapping giữa element ID và graph element. Vì vậy, một element ID đọc trong transaction hôm nay không phải khóa để dùng lại tùy ý trong transaction ngày mai.
+Neo4j guarantees element IDs are unique across nodes and relationships across databases within the same DBMS for the duration of a transaction. Outside that transaction's scope, Neo4j does not guarantee the mapping between an element ID and a graph element. Therefore, an element ID read in today's transaction is not a key to be arbitrarily reused in tomorrow's transaction.
 
-### Bảng tương quan phiên bản và kiểu SDN
+### Version and SDN Type Correlation Table
 
-| Bối cảnh | `@Id @GeneratedValue Long` | `@Id @GeneratedValue String` | Khuyến nghị |
+| Context | `@Id @GeneratedValue Long` | `@Id @GeneratedValue String` | Recommendation |
 |---|---|---|---|
-| Neo4j trước 5 | Internal numeric ID | Cần kiểm tra mapping của phiên bản SDN đang chạy; không suy luận từ mã mới | Không phát hành internal ID ra ngoài |
-| Neo4j 5 và SDN hỗ trợ element ID | Internal numeric ID | `elementId` | Dùng UUID/business ID cho tham chiếu lâu dài |
-| Hệ thống đang chuyển nhiều phiên bản | Mapping có thể khác theo SDN/Driver/server | Mapping có thể khác theo SDN/Driver/server | Kiểm tra đồng bộ cả server, SDN và Java Driver trước cutover |
+| Pre-Neo4j 5 | Internal numeric ID | Check the mapping of the running SDN version; do not infer from newer code | Do not expose internal IDs externally |
+| Neo4j 5 and SDN supporting element IDs | Internal numeric ID | `elementId` | Use UUID/business ID for long-term references |
+| System migrating across multiple versions | Mapping may vary by SDN/Driver/server | Mapping may vary by SDN/Driver/server | Verify server, SDN, and Java Driver together before cutover |
 
-Không thực hiện migration bằng cách đổi một field từ `Long` sang `String` rồi kỳ vọng các giá trị cũ tự chuyển thành business ID. `String` có thể chứa element ID do Neo4j cấp, không phải chuỗi biểu diễn của numeric ID cũ.
+Do not migrate by changing a field from `Long` to `String` and expecting old values to automatically convert into business IDs. A `String` may hold a Neo4j-assigned element ID rather than a string representation of the old numeric ID.
 
-## ID do ứng dụng tạo: UUID hoặc surrogate key
+## Application-Generated IDs: UUID or Surrogate Keys
 
-Nếu cần định danh bền vững, hãy tạo property ID ở phía ứng dụng hoặc bằng generator được thiết kế để duy nhất trên toàn bộ các instance. SDN cung cấp `UUIDStringGenerator` để tạo UUID dạng chuỗi.
+If you need a durable identifier, generate an ID property on the application side or with a generator designed to be unique across all instances. SDN provides `UUIDStringGenerator` to generate string UUIDs.
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -144,9 +144,9 @@ public class Person {
 }
 ~~~
 
-Trong ví dụ này, `id` là tên field Java, còn `appId` là tên property trong Neo4j. Đây là ID do generator tạo và được lưu thành property trên node, khác với `elementId` vốn là metadata nội bộ.
+In this example, `id` is the Java field name, while `appId` is the property name in Neo4j. This is a generator-created ID stored as a property on the node, distinct from `elementId`, which is internal metadata.
 
-Cần tạo uniqueness constraint cho property ID. Annotation `@Id` không tự thay thế quy trình quản lý schema:
+You must create a uniqueness constraint for the ID property. The `@Id` annotation does not replace schema management:
 
 ~~~cypher
 CREATE CONSTRAINT person_app_id_unique
@@ -155,15 +155,15 @@ FOR (p:Person)
 REQUIRE p.appId IS UNIQUE;
 ~~~
 
-UUID có xác suất trùng rất thấp khi được tạo bằng generator phù hợp, nhưng uniqueness constraint vẫn là lớp bảo vệ ở database. Với hệ thống nhiều instance, không dùng `AtomicInteger` cục bộ hoặc bộ đếm chỉ tồn tại trong một JVM làm generator toàn cục; hai instance có thể tạo cùng giá trị.
+UUIDs have a very low collision probability when created by a proper generator, but a uniqueness constraint remains the database-level safeguard. In multi-instance systems, do not use a local `AtomicInteger` or a counter scoped to a single JVM as a global generator; two instances can generate the same value.
 
-Nếu tự viết `IdGenerator`, cần kiểm tra tính duy nhất khi chạy đồng thời, restart, scale out và retry. Một generator gọi database để lấy sequence phải có thao tác cấp số nguyên tử; không đọc số lớn nhất rồi cộng một ở phía ứng dụng.
+If implementing a custom `IdGenerator`, verify uniqueness under concurrency, restarts, scale-out, and retries. A generator that calls the database for a sequence must allocate numbers atomically; do not read the maximum value and add one on the application side.
 
-## Business ID và surrogate ID
+## Business IDs and Surrogate IDs
 
-Business ID là khóa mang ý nghĩa miền nghiệp vụ, chẳng hạn mã nhân viên, mã đơn hàng hoặc mã sản phẩm. Chỉ chọn nó làm `@Id` nếu nó thực sự duy nhất, bất biến và có vòng đời phù hợp với entity.
+A business ID is a key with domain meaning, such as an employee code, order code, or product code. Choose it as `@Id` only if it is genuinely unique, immutable, and has a lifecycle aligned with the entity.
 
-Ví dụ dùng employee code làm business ID:
+Example using an employee code as a business ID:
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -191,7 +191,7 @@ public class Person {
 }
 ~~~
 
-Tạo constraint:
+Create the constraint:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_unique
@@ -200,22 +200,22 @@ FOR (p:Person)
 REQUIRE p.employeeCode IS UNIQUE;
 ~~~
 
-Khi dùng business ID làm `@Id`, giá trị đã tồn tại ngay từ lúc tạo object. SDN không thể chỉ dựa vào việc ID có `null` hay không để phân biệt object mới với object đã lưu. Vì vậy, business ID cần đi cùng trường `@Version` để SDN nhận biết trạng thái persistence và hỗ trợ optimistic locking.
+When using a business ID as `@Id`, the value already exists as soon as the object is constructed. SDN cannot rely solely on whether the ID is `null` to distinguish a new object from an already-saved object. Therefore, a business ID should be paired with a `@Version` field so SDN can detect persistence state and support optimistic locking.
 
-`@Version` kiểu `Long` được SDN quản lý: giá trị được khởi tạo khi insert và tăng sau mỗi lần update. Không tự đặt hoặc tăng version trong service. Nếu hai transaction cùng sửa entity từ version `x`, lần ghi đầu có thể thành công và chuyển version thành `x + 1`; lần ghi sau với version cũ sẽ nhận `OptimisticLockingFailureException`. Khi retry, phải tải entity mới nhất rồi áp dụng thay đổi, không chỉ lặp lại save trên object cũ.
+A `Long` `@Version` field is managed by SDN: its value is initialized on insert and incremented after each update. Do not set or increment the version manually in services. If two transactions edit an entity starting from version `x`, the first write can succeed and advance the version to `x + 1`; the second write with the stale version will receive an `OptimisticLockingFailureException`. When retrying, reload the latest entity and reapply the change rather than merely retrying `save` on the stale object.
 
-### Khi nào không nên dùng business key làm @Id?
+### When Should a Business Key Not Be Used as @Id?
 
-Không nên dùng business key làm primary ID nếu nó có thể đổi:
+Do not use a business key as the primary ID if it can change:
 
-- Email có thể thay đổi khi người dùng cập nhật tài khoản.
-- Số điện thoại có thể được cấp lại cho người khác.
-- Mã nhân viên có thể đổi khi chuyển hệ thống hoặc thay đổi chính sách.
-- Tên sản phẩm có thể được chuẩn hóa hoặc đổi theo thị trường.
+- An email address can change when a user updates their account.
+- A phone number can be reassigned to someone else.
+- An employee code can change during system migrations or policy updates.
+- A product name can be standardized or changed per market.
 
-Trong trường hợp này, dùng UUID bất biến làm `@Id` và tạo uniqueness constraint riêng cho business key. Business key vẫn được dùng để tra cứu, nhưng thay đổi nghiệp vụ không làm thay đổi identity của node.
+In such cases, use an immutable UUID as `@Id` and create a separate uniqueness constraint for the business key. The business key can still be used for lookups, while business changes do not alter the node's identity.
 
-Ví dụ tenant và mã nhân viên chỉ duy nhất trong từng tenant:
+Example where tenant and employee code are unique only per tenant:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_employee_unique
@@ -224,11 +224,11 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.employeeCode) IS UNIQUE;
 ~~~
 
-Không giả định `employeeCode` duy nhất toàn hệ thống nếu nó chỉ duy nhất trong phạm vi tenant.
+Do not assume `employeeCode` is globally unique if it is only unique within a tenant scope.
 
-## ID của relationship
+## Relationship IDs
 
-Relationship cũng có internal identifier. Trong SDN, class dùng `@RelationshipProperties` có thể khai báo `@RelationshipId` để framework theo dõi relationship khi lưu aggregate.
+Relationships also have internal identifiers. In SDN, a class annotated with `@RelationshipProperties` can declare `@RelationshipId` so the framework tracks the relationship when saving an aggregate.
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -253,23 +253,23 @@ public class Membership {
 }
 ~~~
 
-`@RelationshipId` phục vụ cơ chế persistence của SDN, không phải mã membership công khai. Nếu một relationship cần identity nghiệp vụ riêng (ví dụ hợp đồng, tư cách thành viên hoặc lần phân công), hãy lưu property `membershipId` do ứng dụng cấp và thiết kế constraint phù hợp với phiên bản/edition Neo4j đang dùng.
+`@RelationshipId` serves SDN's persistence mechanism, not a public membership code. If a relationship requires its own business identity (such as a contract, membership, or assignment), store an application-assigned `membershipId` property and design constraints appropriate for your Neo4j version and edition.
 
-Không dùng ID nội bộ của relationship để tham chiếu từ hệ thống ngoài hoặc để quyết định nghiệp vụ. Nếu cần tìm relationship theo khóa nghiệp vụ, query theo property đó cùng các endpoint/điều kiện miền nghiệp vụ.
+Do not use a relationship's internal ID for external system references or business decisions. If you need to find a relationship by a business key, query by that property together with the endpoints/domain conditions.
 
-## Kiểm kê trước khi chuyển ID
+## Inventory Before Migrating IDs
 
-Trước khi đổi mapping, lập danh sách mọi nơi đang dùng ID cũ:
+Before changing mappings, list every place using the old ID:
 
-- Entity field có `@Id` và `@GeneratedValue`.
-- Cypher dùng `id(n)` hoặc `elementId(n)`.
-- REST/GraphQL endpoint trả internal ID.
-- Cache key, event payload, message queue, audit log và job lưu ID.
-- Database khác hoặc file CSV đang tham chiếu node bằng ID nội bộ.
-- Code Java dùng `Node.id()` hoặc `Relationship.id()` của Driver.
-- Integration test giả định numeric ID bắt đầu từ 0 hoặc tăng tuần tự.
+- Entity fields with `@Id` and `@GeneratedValue`.
+- Cypher using `id(n)` or `elementId(n)`.
+- REST/GraphQL endpoints returning internal IDs.
+- Cache keys, event payloads, message queues, audit logs, and jobs storing IDs.
+- Other databases or CSV files referencing nodes by internal ID.
+- Java code calling the Driver's `Node.id()` or `Relationship.id()`.
+- Integration tests assuming numeric IDs start at 0 or increase sequentially.
 
-Kiểm tra số lượng node có property mới, ví dụ:
+Check the count of nodes having the new property, for example:
 
 ~~~cypher
 MATCH (p:Person)
@@ -277,7 +277,7 @@ RETURN count(p) AS totalPeople,
        count(p.appId) AS peopleWithAppId;
 ~~~
 
-Tìm node còn thiếu ID:
+Find nodes still missing the ID:
 
 ~~~cypher
 MATCH (p:Person)
@@ -285,7 +285,7 @@ WHERE p.appId IS NULL
 RETURN count(p) AS missingAppId;
 ~~~
 
-Kiểm tra trùng business key trước khi tạo constraint:
+Check for duplicate business keys before creating a constraint:
 
 ~~~cypher
 MATCH (p:Person)
@@ -296,27 +296,27 @@ RETURN employeeCode, copies
 ORDER BY copies DESC;
 ~~~
 
-Nếu có node thiếu business key hoặc duplicate, xử lý theo quy tắc nghiệp vụ trước. Không tự gán một mã dựa trên `id(n)` hoặc `elementId(n)` để che lấp dữ liệu không hợp lệ.
+If there are nodes missing a business key or containing duplicates, resolve them according to business rules first. Do not assign an ID derived from `id(n)` or `elementId(n)` to mask invalid data.
 
-## Chiến lược migration từ internal ID sang application ID
+## Migration Strategy from Internal IDs to Application IDs
 
-Với hệ thống đang chạy, chuyển ID nên theo mô hình expand–migrate–contract. Mục tiêu là thêm property ID ổn định, backfill dữ liệu cũ, chuyển dần code và chỉ ngừng dùng ID cũ sau khi mọi consumer đã chuyển.
+For a running system, migrating IDs should follow an expand–migrate–contract pattern. The goal is to add a stable ID property, backfill existing data, transition code gradually, and retire the old ID only after all consumers have migrated.
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê cách dùng ID cũ"] --> B["Mở rộng schema: appId + uniqueness constraint"]
-    B --> C["Deploy code ghi appId cho node mới"]
-    C --> D["Backfill node cũ còn thiếu appId"]
-    D --> E["Xác minh đủ ID và không trùng"]
-    E --> F["Chuyển SDN @Id sang appId + @Version"]
-    F --> G["Chuyển API, cache, event và consumer"]
-    G --> H["Ngừng đọc/phát internal ID"]
-    H --> I["Xóa tương thích tạm sau thời gian quan sát"]
+    A["Inventory old ID usage"] --> B["Expand schema: appId + uniqueness constraint"]
+    B --> C["Deploy code writing appId for new nodes"]
+    C --> D["Backfill old nodes missing appId"]
+    D --> E["Verify full ID coverage and no duplicates"]
+    E --> F["Switch SDN @Id to appId + @Version"]
+    F --> G["Migrate APIs, caches, events, and consumers"]
+    G --> H["Stop reading/emitting internal IDs"]
+    H --> I["Remove temporary compatibility after observation window"]
 ~~~
 
-### Giai đoạn 1: Mở rộng schema
+### Phase 1: Expand the Schema
 
-Trước khi tạo constraint, kiểm tra các giá trị appId đã có sẵn để phát hiện duplicate:
+Before creating the constraint, check existing `appId` values to detect duplicates:
 
 ~~~cypher
 MATCH (p:Person)
@@ -326,7 +326,7 @@ WHERE copies > 1
 RETURN appId, copies;
 ~~~
 
-Xử lý mọi duplicate trước khi tạo constraint. Sau đó tạo uniqueness constraint trước khi backfill để database bảo vệ các giá trị mới:
+Resolve any duplicates before creating the constraint. Then create the uniqueness constraint before backfilling so the database protects new values:
 
 ~~~cypher
 CREATE CONSTRAINT person_app_id_unique
@@ -335,11 +335,11 @@ FOR (p:Person)
 REQUIRE p.appId IS UNIQUE;
 ~~~
 
-Unique constraint cho phép nhiều node chưa có property này; nó bảo vệ uniqueness cho các giá trị được gán. Với mỗi label/entity, tạo constraint phù hợp. Nếu ID là composite business key, khai báo đúng các property tham gia.
+A unique constraint allows multiple nodes that do not yet have the property; it enforces uniqueness for assigned values. Create the appropriate constraint for each label/entity. If the ID is a composite business key, declare all participating properties properly.
 
-### Giai đoạn 2: Deploy code ghi ID mới
+### Phase 2: Deploy Code That Writes the New ID
 
-Trong thời gian chuyển tiếp, có thể giữ internal ID làm mapping key SDN và thêm `appId` như property thường. Ứng dụng tạo ID mới cho node mới:
+During the transition, you can keep the internal ID as the SDN mapping key and add `appId` as a regular property. The application generates the new ID for new nodes:
 
 ~~~java
 import java.util.UUID;
@@ -365,11 +365,11 @@ public class Person {
 }
 ~~~
 
-Đây là mô hình chuyển tiếp. Chỉ dùng khi mọi instance tạo node mới đã được nâng cấp để ghi `appId`. Trong rolling deployment, instance cũ vẫn có thể tạo node thiếu property mới; cần drain instance cũ hoặc giữ bước backfill lặp lại cho đến khi không còn writer cũ.
+This is a transitional model. Use it only once all instances creating new nodes have been upgraded to write `appId`. During a rolling deployment, old instances can still create nodes missing the new property; drain old instances or repeat the backfill step until no old writers remain.
 
-### Giai đoạn 3: Backfill node cũ
+### Phase 3: Backfill Existing Nodes
 
-Với dữ liệu vừa phải, có thể tạo UUID cho mọi node còn thiếu:
+For moderate datasets, you can generate UUIDs for all missing nodes:
 
 ~~~cypher
 MATCH (p:Person)
@@ -378,7 +378,7 @@ SET p.appId = randomUUID()
 RETURN count(p) AS updated;
 ~~~
 
-Điều kiện `WHERE p.appId IS NULL` khiến lệnh có thể chạy lại mà không thay ID đã cấp. Với graph lớn, không nên gom toàn bộ dữ liệu vào một transaction dài. Chạy migration job theo batch có transaction riêng, lặp đến khi không còn node thiếu:
+The `WHERE p.appId IS NULL` condition makes the command idempotent so it does not overwrite already-assigned IDs. For large graphs, do not put the entire dataset into a single long transaction. Run a migration job in batches with separate transactions, repeating until no nodes are missing the ID:
 
 ~~~cypher
 MATCH (p:Person)
@@ -389,9 +389,9 @@ SET p.appId = randomUUID()
 RETURN count(p) AS updated;
 ~~~
 
-Ứng dụng migration lặp query với batch size phù hợp cho đến khi `updated` bằng 0. Theo dõi thời gian transaction, memory, tải ghi và replication lag. Không tăng batch chỉ để hoàn tất nhanh nếu làm ảnh hưởng workload trực tuyến.
+The migration application loops the query with an appropriate batch size until `updated` equals 0. Monitor transaction duration, memory, write load, and replication lag. Do not increase batch size just to finish faster if doing so impacts live workloads.
 
-Nếu entity sẽ chuyển sang business ID cùng `@Version`, cần chuẩn bị version cho các node đã tồn tại. Ví dụ, sau khi xác minh chưa có quy tắc version khác:
+If the entity will switch to a business ID with `@Version`, initialize `version` for existing nodes. For example, after verifying no other version rule exists:
 
 ~~~cypher
 MATCH (p:Person)
@@ -400,11 +400,11 @@ SET p.version = 0
 RETURN count(p) AS initializedVersions;
 ~~~
 
-`version` là property do SDN quản lý sau cutover. Không cập nhật nó thủ công trong hoạt động ứng dụng thường ngày.
+`version` is a property managed by SDN after cutover. Do not update it manually in everyday application operations.
 
-### Giai đoạn 4: Xác minh trước cutover
+### Phase 4: Verify Before Cutover
 
-Kiểm tra không còn node thiếu ID:
+Verify no nodes are still missing the ID:
 
 ~~~cypher
 MATCH (p:Person)
@@ -412,7 +412,7 @@ WHERE p.appId IS NULL
 RETURN count(p) AS missing;
 ~~~
 
-Kiểm tra uniqueness:
+Verify uniqueness:
 
 ~~~cypher
 MATCH (p:Person)
@@ -421,17 +421,17 @@ WHERE appId IS NULL OR copies > 1
 RETURN appId, copies;
 ~~~
 
-Kiểm tra constraint đã online:
+Verify the constraint is online:
 
 ~~~cypher
 SHOW CONSTRAINTS;
 ~~~
 
-Kiểm tra số lượng tổng và số lượng có ID phải bằng nhau. Thực hiện kiểm thử đọc/ghi bằng phiên bản ứng dụng mới trên bản sao dữ liệu trước khi chuyển production.
+Verify that the total node count and the count of nodes with an ID match. Run read/write tests using the new application version against a data copy before switching production.
 
-### Giai đoạn 5: Chuyển mapping SDN
+### Phase 5: Switch SDN Mapping
 
-Sau khi toàn bộ node đã có `appId` và code cũ không còn ghi node mới thiếu ID, chuyển field `@Id` sang property mới:
+Once all nodes have `appId` and legacy code no longer writes new nodes missing the ID, switch the `@Id` field to the new property:
 
 ~~~java
 @Node("Person")
@@ -455,15 +455,15 @@ public class Person {
 }
 ~~~
 
-Nếu muốn SDN tự tạo ID cho entity mới sau cutover, có thể dùng `@GeneratedValue(UUIDStringGenerator.class)` thay cho ID được gán sẵn, đồng thời giữ uniqueness constraint trên property tương ứng. Chọn một cách cấp ID nhất quán cho toàn bộ writer.
+If you want SDN to generate IDs for new entities after cutover, you can use `@GeneratedValue(UUIDStringGenerator.class)` instead of pre-assigned IDs while keeping the uniqueness constraint on the corresponding property. Choose one consistent ID provisioning strategy across all writers.
 
-Với business ID làm `@Id`, khai báo `@Version` và uniqueness constraint tương ứng. Đảm bảo mọi node hiện hữu có version hợp lệ trước khi chạy code mới.
+With a business ID as `@Id`, declare `@Version` and the corresponding uniqueness constraint. Ensure every existing node has a valid version before running the new code.
 
-### Giai đoạn 6: Chuyển consumer và ngừng dùng ID cũ
+### Phase 6: Migrate Consumers and Retire Old IDs
 
-Cập nhật API và tích hợp để gửi `appId` hoặc business ID ổn định. Trong giai đoạn tương thích, có thể nhận ID cũ để tra mapping tạm thời, nhưng không tạo mới tham chiếu internal ID.
+Update APIs and integrations to emit `appId` or the stable business ID. During a compatibility window, you may accept the old ID to look up a temporary mapping, but do not create new internal ID references.
 
-Nếu hệ thống bên ngoài đang lưu numeric ID cũ, cần xuất bảng ánh xạ từ snapshot dữ liệu nhất quán trước cutover. Ví dụ, trong một lần migration có kiểm soát:
+If external systems store legacy numeric IDs, export a mapping table from a consistent data snapshot before cutover. For example, during a controlled migration window:
 
 ~~~cypher
 MATCH (p:Person)
@@ -472,28 +472,28 @@ RETURN id(p) AS legacyInternalId,
        p.employeeCode AS employeeCode;
 ~~~
 
-`id(p)` ở đây chỉ phục vụ đối chiếu một lần với dữ liệu cũ, không phải thiết kế ID mới. Việc ánh xạ chỉ đúng nếu ID cũ vẫn xác định đúng node tại thời điểm snapshot. Nếu internal ID đã bị tái sử dụng sau các lần xóa trước đó, không thể suy ra một cách chắc chắn tham chiếu cũ của hệ thống ngoài đang chỉ tới thực thể nào; phải đối chiếu thêm dữ liệu nghiệp vụ.
+Here `id(p)` serves only for a one-time reconciliation against legacy data, not as a new ID design. The mapping is accurate only if the old ID still identifies the right node at snapshot time. If an internal ID was reused after earlier deletions, you cannot reliably deduce which entity an external system's old reference points to; you must reconcile using additional business data.
 
-Khi xuất mapping cho nhiều loại node hoặc nhiều database, lưu kèm label/loại entity và database scope. Numeric ID của node có thể trùng numeric ID của relationship hoặc một node ở database khác. Để mapping không đổi trong lúc export, dùng một lần migration có kiểm soát: tạm dừng thao tác xóa/tạo liên quan hoặc xuất từ snapshot/transaction nhất quán; tránh chia việc đọc ID cũ thành nhiều transaction độc lập rồi ghép kết quả sau.
+When exporting mappings for multiple node types or multiple databases, include the label/entity type and database scope. A node's numeric ID can collide with a relationship's numeric ID or a node in another database. To prevent the mapping from changing during export, use a controlled migration window: pause related deletes/creates or export from a consistent snapshot/transaction; avoid splitting legacy ID reads across multiple independent transactions and stitching results together later.
 
-Chuyển các tham chiếu trong database ngoài, cache, queue, webhook và URL sang ID mới. Theo dõi tỷ lệ request còn dùng ID cũ trước khi gỡ compatibility layer.
+Update references in external databases, caches, queues, webhooks, and URLs to the new ID. Monitor the rate of requests still using the old ID before removing the compatibility layer.
 
-### Giai đoạn 7: Thu hẹp schema và code
+### Phase 7: Contract Schema and Code
 
-Sau khi tất cả consumer đã chuyển:
+After all consumers have migrated:
 
-- Ngừng trả internal ID trong response và event.
-- Xóa code fallback đọc ID cũ.
-- Xóa field internal ID khỏi entity nếu không còn cần cho ứng dụng.
-- Giữ property `appId` và uniqueness constraint.
-- Xóa mapping tạm hoặc cột lưu legacy ID sau khi hết thời gian tương thích và đã kiểm tra log truy cập.
-- Cập nhật tài liệu API, data contract và runbook.
+- Stop returning internal IDs in responses and events.
+- Remove fallback code that reads old IDs.
+- Remove the internal ID field from the entity if the application no longer needs it.
+- Keep the `appId` property and uniqueness constraint.
+- Delete temporary mapping tables or legacy ID columns after the compatibility period ends and access logs are checked.
+- Update API documentation, data contracts, and runbooks.
 
-Không xóa `appId` chỉ vì đã chuyển field Java; đó là property định danh mới được lưu trên graph.
+Do not delete `appId` just because you changed the Java field; it is the new identifier property stored in the graph.
 
-## Chuyển hàm id() sang elementId() trong Cypher và Driver
+## Migrating id() to elementId() in Cypher and Driver
 
-Nếu query nội bộ hiện đang dùng `id(p)`, có thể đổi sang `elementId(p)` khi mục tiêu là lấy element ID trong phạm vi transaction:
+If an internal query currently uses `id(p)`, you can change it to `elementId(p)` when the goal is to obtain an element ID within a transaction's scope:
 
 ~~~cypher
 MATCH (p:Person)
@@ -501,48 +501,48 @@ WHERE elementId(p) = $elementId
 RETURN p;
 ~~~
 
-Đổi tham số Java sang `String` nếu query cần nhận element ID. Tuy nhiên, không thay API công khai bằng chuỗi element ID rồi coi đó là migration hoàn tất. Nếu API cần định danh ổn định, query theo property:
+Change the Java parameter to `String` if the query takes an element ID. However, do not replace public APIs with element ID strings and consider the migration complete. If an API requires a stable identifier, query by property:
 
 ~~~cypher
 MATCH (p:Person {appId: $appId})
 RETURN p;
 ~~~
 
-Trong Java Driver, các API numeric ID như `Node.id()`/`Relationship.id()` đã bị deprecated trong các phiên bản Driver hiện hành và được thay bằng `elementId()`. Việc đổi API Driver chỉ giải quyết tương thích truy cập metadata; nó không biến element ID thành public key. Nếu cần trả định danh cho client, đọc property `appId` hoặc business key từ node.
+In the Java Driver, numeric ID APIs such as `Node.id()`/`Relationship.id()` are deprecated in current Driver versions and replaced by `elementId()`. Changing the Driver API only resolves metadata-access compatibility; it does not turn element IDs into public keys. If you need to return an identifier to clients, read the `appId` or business key property from the node.
 
-## Rủi ro khi đổi ID trong hệ thống phân tán
+## Risks of Changing IDs in Distributed Systems
 
-Một ID có thể được sử dụng ngoài database ở nhiều thời điểm khác nhau. Trước cutover, kiểm tra:
+An ID may be used outside the database at different times. Before cutover, check:
 
-| Nơi dùng ID | Rủi ro | Hành động |
+| Where ID Is Used | Risk | Action |
 |---|---|---|
-| REST/GraphQL URL | Client lưu ID cũ trong bookmark hoặc link | Có endpoint tương thích tạm và chuyển sang appId |
-| Event/message queue | Message cũ đến sau khi mapping đổi | Consumer hỗ trợ schema/version event và tra mapping tạm |
-| Cache | Key cũ giữ dữ liệu sai hoặc stale | Version namespace/cache key mới và invalidate có kiểm soát |
-| Database khác | Foreign key chứa internal ID | Backfill bảng mapping và cập nhật tham chiếu |
-| Search index | Document lưu elementId/internal ID | Reindex bằng appId |
-| Audit log | Không thể truy ngược ID cũ sau cutover | Giữ bảng mapping legacy có thời hạn và scope rõ |
-| Import/export | ID nội bộ thay đổi khi nạp sang database khác | Export appId/business key cùng dữ liệu |
-| Multi-database/tenant | Numeric ID có thể trùng giữa database | Dùng UUID toàn cục hoặc key gồm tenant + business key |
+| REST/GraphQL URLs | Clients store old IDs in bookmarks or links | Provide temporary compatibility endpoints and migrate to `appId` |
+| Event/message queues | Old messages arrive after mapping changes | Consumers support event schema/version and look up temporary mapping |
+| Caches | Old keys hold wrong or stale data | Version new cache namespaces/keys and invalidate in a controlled manner |
+| Other databases | Foreign keys hold internal IDs | Backfill mapping tables and update references |
+| Search indexes | Documents store `elementId`/internal ID | Reindex using `appId` |
+| Audit logs | Unable to trace old IDs after cutover | Retain legacy mapping table with clear retention period and scope |
+| Import/export | Internal IDs change when loaded into another database | Export `appId`/business key alongside the data |
+| Multi-database/tenant | Numeric IDs can collide across databases | Use globally unique UUIDs or keys composed of tenant + business key |
 
-Không giả định một UUID tự động là đủ nếu nhiều hệ thống cùng tạo ID. Mỗi writer phải tuân theo cùng quy tắc sinh ID và database phải có uniqueness constraint. Nếu ID chỉ duy nhất trong tenant, mọi truy vấn và constraint cần bao gồm tenant scope.
+Do not assume a UUID alone is sufficient if multiple systems generate IDs concurrently. Every writer must follow the same ID generation rule and the database must have a uniqueness constraint. If an ID is unique only within a tenant, all queries and constraints must include tenant scope.
 
-## Kiểm thử migration và mapping ID
+## Testing ID Migration and Mapping
 
-Kiểm thử nên xác minh tính ổn định của identity, không chỉ xác minh field Java có giá trị.
+Tests should verify identity stability, not just that a Java field has a non-null value.
 
-### Kiểm thử entity mới và entity đã tồn tại
+### Testing New and Existing Entities
 
-Với UUID ID:
+For UUID IDs:
 
-1. Tạo entity mới và lưu bằng repository.
-2. Xác minh ID được gán.
-3. Tải lại entity bằng ID trong transaction mới.
-4. So sánh ID sau reload với ID ban đầu.
-5. Cập nhật property rồi lưu lại.
-6. Xác minh entity vẫn có cùng ID.
+1. Create a new entity and save it via the repository.
+2. Verify an ID is assigned.
+3. Reload the entity by ID in a new transaction.
+4. Compare the reloaded ID with the original ID.
+5. Update a property and save again.
+6. Verify the entity still has the same ID.
 
-Ví dụ assertion:
+Assertion example:
 
 ~~~java
 Person saved = repository.save(new Person("Lan Nguyen"));
@@ -554,68 +554,67 @@ Person reloaded = repository.findById(appId).orElseThrow();
 assertThat(reloaded.getId()).isEqualTo(appId);
 ~~~
 
-### Kiểm thử business ID và optimistic locking
+### Testing Business IDs and Optimistic Locking
 
-Tạo entity với business key và `@Version`. Sau insert, đọc version được SDN quản lý. Tải hai bản sao trong hai transaction khác nhau; lưu bản thứ nhất rồi thử lưu bản thứ hai với version cũ. Xác minh lần ghi sau thất bại với `OptimisticLockingFailureException` và luồng retry tải lại bản mới nhất.
+Create an entity with a business key and `@Version`. After insert, read the SDN-managed version. Load two copies in two separate transactions; save the first copy, then attempt to save the second copy with the stale version. Verify the second write fails with `OptimisticLockingFailureException` and the retry flow reloads the latest version.
 
-Không kiểm thử bằng cách tự tăng version trước khi save; như vậy sẽ che giấu cơ chế optimistic locking.
+Do not test by manually incrementing the version before saving; doing so masks the optimistic locking mechanism.
 
-### Kiểm thử dữ liệu đã backfill
+### Testing Backfilled Data
 
-Trên bản sao database hoặc môi trường staging:
+On a database copy or staging environment:
 
-- Tổng node theo label trước/sau phải khớp.
-- Không còn `appId IS NULL`.
-- Không có duplicate ID.
-- Relationship count và endpoint không thay đổi do migration ID.
-- Tất cả node có business ID phải đáp ứng uniqueness constraint.
-- API đọc bằng appId trả cùng thực thể trước/sau cutover.
-- Consumer cũ được xử lý theo thời gian tương thích đã định.
-- Import/export sang database khác vẫn tìm được entity bằng appId.
+- Total node counts per label before and after must match.
+- Zero nodes remain with `appId IS NULL`.
+- Zero duplicate IDs exist.
+- Relationship counts and endpoints are unchanged by the ID migration.
+- All nodes with a business ID satisfy the uniqueness constraint.
+- APIs reading by `appId` return the same entity before and after cutover.
+- Legacy consumers are handled during the defined compatibility window.
+- Import/export to another database still locates entities by `appId`.
 
-Nếu migration thay đổi `@Id` của entity, chạy kiểm thử integration với chính phiên bản Neo4j, SDN và Java Driver dự kiến triển khai. Không chỉ kiểm tra bằng mock repository.
+If the migration changes an entity's `@Id`, run integration tests with the exact Neo4j, SDN, and Java Driver versions planned for deployment. Do not test only with mock repositories.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Handle It |
 |---|---|---|
-| Đổi `Long` thành `String` rồi giữ nguyên logic | String có thể là elementId chứ không phải business ID | Chọn generator/property rõ ràng và migrate dữ liệu |
-| Dùng `elementId()` thay `id()` rồi lưu lâu dài | Tham chiếu có thể không còn trỏ cùng graph element ở transaction sau | Dùng application ID |
-| Dùng internal ID trong URL hoặc event | Xóa node và tái sử dụng ID có thể làm tham chiếu sai | Phát hành appId/business key |
-| Tạo UUID nhưng không có uniqueness constraint | Lỗi generator hoặc import có thể tạo duplicate | Tạo constraint ở Neo4j |
-| Dùng sequence cục bộ trong từng JVM | Nhiều instance có thể cấp trùng | Dùng UUID hoặc sequence tập trung, atomic |
-| Dùng business key có thể đổi làm `@Id` | Đổi khóa có thể phá identity và quan hệ tham chiếu | Dùng surrogate ID bất biến |
-| Business ID không có `@Version` | SDN khó phân biệt entity mới/đã lưu và thiếu optimistic locking | Thêm version field kiểu Long |
-| Tự gán `@Version` trong service | Bỏ qua kiểm soát version của SDN | Để framework quản lý |
-| Backfill trong một transaction rất lớn | Tăng lock, memory, transaction log và ảnh hưởng workload | Chạy batch có transaction riêng |
-| Backfill không idempotent | Retry có thể thay ID đã cấp | Chỉ cập nhật node còn thiếu property |
-| Backfill trước khi mọi writer mới được triển khai | Instance cũ tiếp tục tạo node không có appId | Drain writer cũ hoặc chạy backfill lặp lại |
-| Xóa mapping ID cũ quá sớm | Client, event hoặc job cũ không tìm được node | Duy trì compatibility theo thời hạn đo được |
-| Dùng `id(n)` để tạo business ID | ID nội bộ không ổn định và có thể tái sử dụng | Tạo UUID/business ID riêng |
-| Quên constraint khi chuyển sang property ID | Hai node có thể mang cùng appId | Tạo và xác minh uniqueness constraint |
-| Chỉ đổi code mà không backfill graph cũ | Entity cũ không tải được bằng mapping mới | Migrate dữ liệu trước cutover |
+| Changing `Long` to `String` and keeping the rest of the logic | `String` may hold `elementId` rather than a business ID | Choose an explicit generator/property and migrate data |
+| Using `elementId()` instead of `id()` and storing it long-term | Reference may no longer point to the same graph element in a later transaction | Use an application ID |
+| Using internal IDs in URLs or events | Node deletion and ID reuse can cause misdirected references | Issue `appId`/business keys |
+| Generating UUIDs without a uniqueness constraint | Generator bugs or imports can create duplicates | Create the constraint in Neo4j |
+| Using a local sequence per JVM | Multiple instances can issue duplicates | Use UUIDs or a centralized, atomic sequence |
+| Using a mutable business key as `@Id` | Key changes can break identity and referencing relationships | Use an immutable surrogate ID |
+| Business ID without `@Version` | SDN struggles to distinguish new/existing entities and lacks optimistic locking | Add a `Long` version field |
+| Manually setting `@Version` in a service | Bypasses SDN version control | Let the framework manage it |
+| Running backfill in one huge transaction | Increases locks, memory, transaction logs, and impacts workload | Run batches in separate transactions |
+| Non-idempotent backfill | Retries may overwrite already-assigned IDs | Update only nodes missing the property |
+| Running backfill before all new writers are deployed | Old instances keep creating nodes without `appId` | Drain old writers or repeat backfill |
+| Removing old ID mappings too early | Old clients, events, or jobs cannot find nodes | Maintain compatibility for a measured duration |
+| Using `id(n)` to build business IDs | Internal IDs are unstable and reusable | Generate dedicated UUIDs/business IDs |
+| Forgetting constraints when switching to property IDs | Two nodes can carry the same `appId` | Create and verify uniqueness constraints |
+| Changing only code without backfilling the old graph | Old entities cannot be loaded with the new mapping | Migrate data before cutover |
 
-## Checklist chuyển đổi ID
+## ID Migration Checklist
 
-1. Liệt kê mọi cách dùng internal ID và element ID trong Cypher, Java Driver, API và tích hợp.
-2. Xác định ID mới là UUID surrogate hay business key bất biến.
-3. Tạo uniqueness constraint cho property mới.
-4. Deploy writer có khả năng gán ID mới cho node tạo sau cutover.
-5. Backfill node cũ theo batch và transaction idempotent.
-6. Kiểm tra node thiếu ID, duplicate và version field.
-7. Chuyển mapping SDN sang property ID mới.
-8. Chuyển API, event, cache, job và database ngoài sang ID mới.
-9. Theo dõi fallback và consumer cũ trước khi gỡ compatibility.
-10. Kiểm thử restore/import trên database khác để chứng minh ID mới vẫn ổn định.
-11. Xóa phụ thuộc internal ID sau khi mọi tham chiếu đã chuyển.
-12. Lưu kế hoạch rollback, snapshot và số liệu đối chiếu trước/sau.
+1. List every usage of internal IDs and element IDs in Cypher, Java Driver, APIs, and integrations.
+2. Decide whether the new ID is a UUID surrogate or an immutable business key.
+3. Create the uniqueness constraint for the new property.
+4. Deploy writers capable of assigning the new ID to nodes created after cutover.
+5. Backfill old nodes in batches with idempotent transactions.
+6. Check for nodes missing IDs, duplicates, and version fields.
+7. Switch SDN mapping to the new ID property.
+8. Migrate APIs, events, caches, jobs, and external databases to the new ID.
+9. Monitor fallbacks and legacy consumers before removing compatibility.
+10. Test restore/import on another database to prove the new ID remains stable.
+11. Remove internal ID dependencies after all references have migrated.
+12. Retain the rollback plan, snapshots, and before/after reconciliation metrics.
 
-Khi nâng cấp Neo4j và SDN, cần xem ID nội bộ, element ID và application ID là các hợp đồng khác nhau. `id()` và `elementId()` phục vụ việc định vị graph element trong database; UUID hoặc business key được lưu thành property mới có thể làm định danh lâu dài. Chuyển đổi an toàn đòi hỏi schema mở rộng, backfill có thể chạy lại, uniqueness constraint, version handling và chuyển mọi consumer trước khi ngừng hỗ trợ ID cũ.
+When upgrading Neo4j and SDN, treat internal IDs, element IDs, and application IDs as distinct contracts. `id()` and `elementId()` locate graph elements inside the database; only a UUID or business key stored as a property can serve as a durable identifier. Safe migration requires expanding the schema, idempotent backfills, uniqueness constraints, proper version handling, and migrating all consumers before retiring legacy IDs.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Spring Data Neo4j 8.2 - Handling and provisioning of unique IDs](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)
 - [Spring Data Neo4j 8.2 - Metadata-based mapping, @Id and @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Neo4j Cypher Manual - elementId() and id()](https://neo4j.com/docs/cypher-manual/current/functions/scalar/)
 - [Neo4j Java Driver Manual - Data types and mapping](https://neo4j.com/docs/java-manual/current/data-types/)
-

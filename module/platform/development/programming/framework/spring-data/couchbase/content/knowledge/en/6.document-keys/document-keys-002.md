@@ -1,22 +1,22 @@
-# Khóa tự nhiên, khóa thay thế và khóa ghép trong Spring Data Couchbase
+# Natural Keys, Surrogate Keys, and Composite Keys in Spring Data Couchbase
 
-## 1. Ba cách định danh document giải quyết ba bài toán khác nhau
+## 1. Three Ways to Identify Documents Solve Three Different Problems
 
-Trong Couchbase, mỗi document có một **document ID (key)** duy nhất trong phạm vi **collection**. Các thao tác key-value (KV) như `get`, `insert`, `replace` và `remove` nhận ID đó để truy cập trực tiếp document. Với Spring Data Couchbase, thuộc tính gắn `@Id` là nơi ánh xạ document ID; `CouchbaseRepository<T, String>.findById(id)` cho phép đọc theo ID đã biết.
+In Couchbase, each document has a **document ID (key)** that is unique within a **collection**. Key-value (KV) operations such as `get`, `insert`, `replace`, and `remove` take that ID to access the document directly. With Spring Data Couchbase, the property annotated with `@Id` maps to the document ID; `CouchbaseRepository<T, String>.findById(id)` lets you read by a known ID.
 
-Khi thiết kế khóa, ta thường gặp ba lựa chọn:
+When designing keys, there are typically three options:
 
-1. **Khóa tự nhiên (natural key):** dùng một định danh có sẵn trong nghiệp vụ, ví dụ mã quốc gia hoặc mã sản phẩm được cam kết không đổi.
-2. **Khóa thay thế (surrogate key):** dùng định danh kỹ thuật độc lập với thông tin nghiệp vụ, ví dụ UUID được sinh một lần khi tạo khách hàng.
-3. **Khóa ghép (composite key):** kết hợp nhiều thành phần cùng xác định một document, ví dụ `tenantId + learnerId + courseId` cho tiến độ học tập.
+1. **Natural key:** uses an existing business identifier, such as a country code or a product code guaranteed never to change.
+2. **Surrogate key:** uses a technical identifier independent of business data, such as a UUID generated once when creating a customer.
+3. **Composite key:** combines multiple components that together identify a document, such as `tenantId + learnerId + courseId` for learning progress.
 
-Đây là những **chiến lược thiết kế khóa ở tầng ứng dụng**. Dù chọn loại nào, Couchbase vẫn nhận một document ID đơn lẻ (thường là chuỗi), chứ không có một khóa chính nhiều cột giống cách diễn đạt trong cơ sở dữ liệu quan hệ. Một document có thể sử dụng **khóa thay thế bên trong khóa ghép**: `order::<tenantId>::<orderUuid>` là khóa ghép theo cấu trúc chuỗi, trong đó `orderUuid` là định danh thay thế.
+These are **key design strategies at the application layer**. Regardless of which you choose, Couchbase still takes a single document ID (typically a string), rather than a multi-column primary key as phrased in relational databases. A document can use a **surrogate key inside a composite key**: `order::<tenantId>::<orderUuid>` is a string-structured composite key in which `orderUuid` is a surrogate identifier.
 
-> **Câu hỏi đầu tiên:** Khi ứng dụng gọi API đọc một document, nó có sẵn những thông tin nào để tính ra **chính xác một ID**? Sau đó mới xét tính ổn định, phạm vi duy nhất và chi phí thay đổi khóa.
+> **First question:** When the application calls an API to read a document, what information does it already have to compute **exactly one ID**? Only then should you evaluate stability, uniqueness scope, and the cost of changing keys.
 
-## 2. Khóa tự nhiên: khi định danh nghiệp vụ đủ tin cậy
+## 2. Natural Keys: When Business Identifiers Are Reliable Enough
 
-Khóa tự nhiên lấy từ thuộc tính vốn đã phân biệt thực thể trong miền nghiệp vụ. Ví dụ, collection danh mục tiền tệ có thể dùng `currency::VND`, `currency::USD`; ứng dụng đọc trực tiếp bằng mã ISO đã biết, không cần lookup qua một trường khác.
+A natural key is derived from an attribute that already distinguishes the entity in the business domain. For example, a currency catalog collection can use `currency::VND` and `currency::USD`; the application reads directly using the known ISO code without looking up another field.
 
 ```text
 currency::VND
@@ -24,135 +24,135 @@ currency::USD
 product::acme::sku-2026-001
 ```
 
-Ở ví dụ sản phẩm, `product::acme::sku-2026-001` chỉ thật sự là khóa tự nhiên tốt nếu hệ thống **cam kết SKU không đổi, không tái sử dụng và duy nhất trong tenant `acme`**. Nhiều doanh nghiệp cho phép đổi SKU, gộp sản phẩm hoặc tái sử dụng mã: nếu vậy SKU không đủ ổn định làm khóa chính.
+In the product example, `product::acme::sku-2026-001` is only truly a good natural key if the system **guarantees that the SKU never changes, is never reused, and is unique within tenant `acme`**. Many businesses allow SKUs to change, merge products, or reuse codes: in that case, an SKU is not stable enough to serve as the primary key.
 
-### Khi nào nên dùng?
+### When Should You Use One?
 
-- Thuộc tính đã có trước khi tạo document và luôn có mặt trong API đọc.
-- Định danh **bất biến hoặc có chính sách thay đổi rất hiếm, được kiểm soát**.
-- Phạm vi duy nhất được định nghĩa rõ: toàn bộ collection, theo tenant hay theo nguồn dữ liệu.
-- Giá trị ngắn, chuẩn hóa được, không chứa thông tin nhạy cảm.
+- The attribute already exists before document creation and is always present in read APIs.
+- The identifier is **immutable or subject to a very rare, tightly controlled change policy**.
+- The uniqueness scope is clearly defined: across the entire collection, per tenant, or per data source.
+- Values are short, normalizable, and contain no sensitive information.
 
-### Rủi ro cần đánh giá
+### Risks to Evaluate
 
-| Rủi ro | Hệ quả | Cách xử lý |
+| Risk | Consequence | Mitigation |
 | --- | --- | --- |
-| Mã nghiệp vụ đổi | Đổi document ID có thể làm hỏng liên kết và cache | Dùng khóa thay thế nếu mã có thể đổi |
-| Mã chỉ duy nhất trong tenant | Hai tenant tạo cùng key | Kết hợp `tenantId` hoặc tách collection theo kiến trúc |
-| Mã bị tái sử dụng | Dễ liên kết nhầm dữ liệu cũ và mới | Bổ sung định danh không tái sử dụng |
-| Chuẩn hóa không thống nhất | `SKU-1`, `sku-1` tạo hai document khác nhau | Có quy ước canonical rõ ràng cho từng loại mã |
-| Email, số điện thoại làm ID | Lộ thông tin cá nhân trong log và phải đổi ID khi dữ liệu thay đổi | Lưu thuộc tính đó trong body; dùng khóa thay thế |
+| Business code changes | Changing the document ID can break links and caches | Use a surrogate key if the code can change |
+| Code is only unique within a tenant | Two tenants produce the same key | Include `tenantId` or isolate collections by architecture |
+| Code is reused | Easy to conflate old and new data | Add a non-reusable identifier |
+| Inconsistent normalization | `SKU-1` and `sku-1` create two different documents | Define a clear canonical convention for each code type |
+| Email or phone number as ID | Exposes personal data in logs and forces ID changes when data changes | Store that attribute in the body; use a surrogate key |
 
-Khóa tự nhiên thuận tiện cho KV lookup nhưng không tự làm cho thuộc tính khác của document trở thành khóa truy cập. Ví dụ dùng SKU làm ID không giúp tìm mọi sản phẩm thuộc danh mục `electronics` bằng một KV lookup.
+Natural keys are convenient for KV lookups, but they do not make other document attributes act as access keys. For instance, using an SKU as the ID does not let you find all products in the `electronics` category via a single KV lookup.
 
-## 3. Khóa thay thế: ưu tiên định danh bền vững
+## 3. Surrogate Keys: Prioritizing Durable Identity
 
-Khóa thay thế (còn gọi là khóa nhân tạo) do hệ thống cấp và **không mang ý nghĩa nghiệp vụ trực tiếp**. Với Couchbase, một mẫu phổ biến là UUID:
+A surrogate key (also called an artificial key) is issued by the system and **carries no direct business meaning**. With Couchbase, a common pattern is a UUID:
 
 ```text
 customer::acme::c9da286b-4fce-4a73-a3b7-9e23d8ac6764
 order::acme::67f82002-d746-4f75-8a24-96727c901c97
 ```
 
-Ưu điểm:
+Advantages:
 
-- Khóa giữ nguyên khi khách đổi email, tên hiển thị, số điện thoại hoặc mã bên ngoài.
-- Có thể sinh ID từ ứng dụng mà không cần gọi cơ sở dữ liệu để cấp số tăng dần.
-- Không buộc nhiều hệ thống tích hợp đồng ý về một mã nghiệp vụ duy nhất.
-- Thuận tiện làm tham chiếu ổn định từ document khác, sự kiện và cache.
+- The key stays unchanged when the customer updates their email, display name, phone number, or external code.
+- IDs can be generated in the application without calling the database for sequential numbers.
+- Multiple integrated systems do not have to agree on a single shared business code.
+- Serves cleanly as a stable reference from other documents, events, and caches.
 
-Đánh đổi: nếu đầu vào là email hoặc mã khách hàng bên ngoài, ứng dụng **chưa biết UUID**, nên phải tra cứu bằng SQL++ với chỉ mục thích hợp, hoặc duy trì một ánh xạ khóa phụ có quy tắc nhất quán.
+Trade-off: if the input is an email or external customer code, the application **does not yet know the UUID**, so it must query via SQL++ with an appropriate index or maintain a secondary-key mapping with consistent rules.
 
 ```text
-Đầu vào API: tenantId + email
+API input: tenantId + email
            │
            ▼
-Tra cứu customer theo tenantId + normalizedEmail (SQL++ và index)
+Look up customer by tenantId + normalizedEmail (SQL++ and index)
            │
            ▼
-Nhận document ID: customer::<tenantId>::<uuid>
+Obtain document ID: customer::<tenantId>::<uuid>
            │
            ▼
-Các thao tác sau dùng KV theo ID đã biết
+Subsequent operations use KV by the known ID
 ```
 
-**Không sinh UUID mới mỗi lần retry.** Nếu yêu cầu tạo đơn gặp timeout, sinh ID mới ở lần gửi lại có thể tạo thêm đơn. Cần dùng lại ID được cấp trước đó hoặc triển khai idempotency key ổn định và cơ chế chống xử lý trùng. UUID cũng không thay thế cơ chế kiểm tra trùng email hoặc mã nghiệp vụ.
+**Do not generate a new UUID on every retry.** If an order creation request times out, generating a new ID on retry can create an extra order. You must reuse the previously issued ID or implement a stable idempotency key and deduplication mechanism. Nor does a UUID replace duplicate checks on email or business codes.
 
-### Chọn dạng định danh thay thế
+### Choosing a Surrogate Identifier Format
 
-- **UUID ngẫu nhiên:** dễ sinh phân tán, ít phụ thuộc hạ tầng; lưu ý độ dài và việc truyền ID nguyên vẹn.
-- **UUID có thứ tự thời gian hoặc ULID:** có thể hữu ích cho sắp xếp theo thời gian tạo ở tầng ứng dụng, nhưng cần thư viện/quy ước nhất quán, xử lý đồng hồ và tính duy nhất; **không nên suy ra thứ tự truy vấn SQL++ hoặc hiệu năng scan KV chỉ từ thứ tự ID**.
-- **Số tăng dần:** dễ đọc nhưng cần cơ chế cấp phát an toàn khi có nhiều instance; tránh tự đọc giá trị lớn nhất rồi cộng một vì có thể đụng độ khi ghi đồng thời.
+- **Random UUID:** easy to generate in a distributed manner with minimal infrastructure dependencies; mind its length and preserve the ID intact.
+- **Time-ordered UUID or ULID:** can be useful for sorting by creation time at the application layer, though it requires a consistent library/convention, clock handling, and uniqueness guarantees; **do not infer SQL++ query ordering or KV scan performance solely from ID ordering**.
+- **Auto-incrementing number:** human-readable, but requires a safe allocation mechanism across multiple instances; avoid reading the maximum value and adding one, which causes collisions under concurrent writes.
 
-Đối với ứng dụng Spring Data, việc tạo khóa tường minh tại service giúp giữ rõ **ai cấp ID và ID được tái sử dụng thế nào**. `@Id` không đồng nghĩa với việc Couchbase sẽ tự sinh UUID cho mọi document.
+For Spring Data applications, constructing keys explicitly in the service layer makes clear **who issues the ID and how the ID is reused**. `@Id` does not mean Couchbase will automatically generate a UUID for every document.
 
-## 4. Khóa ghép: định danh một quan hệ hoặc một trạng thái duy nhất
+## 4. Composite Keys: Identifying a Unique Relationship or State
 
-Khóa ghép kết hợp các thuộc tính tạo nên tính duy nhất. Ví dụ, mỗi học viên chỉ có **một** document tiến độ cho từng khóa học trong một tenant:
+A composite key combines attributes that establish uniqueness. For example, each learner has only **one** progress document per course within a tenant:
 
 ```text
 course-progress::acme::learner-17::course-42
 ```
 
-Một mô hình kho hàng có **một** số dư hiện tại cho mỗi cặp kho và SKU:
+An inventory model has **one** current stock balance per warehouse and SKU pair:
 
 ```text
 stock-balance::acme::warehouse-hcm::sku-07
 ```
 
-Với hai mô hình này, các API đã biết toàn bộ thành phần có thể tính ID để đọc hoặc cập nhật trực tiếp. Khóa ghép đặc biệt phù hợp khi tổ hợp các thành phần mô tả **một trạng thái hiện tại** hoặc một quan hệ một-một theo tổ hợp.
+With these two models, APIs that already know all components can compute the ID to read or update directly. Composite keys are especially suitable when the combination of components describes **a single current state** or a one-to-one relationship per combination.
 
-Tuy nhiên, cùng một học viên có thể có **nhiều lần thi** một bài kiểm tra. Nếu khóa chỉ là `examAttempt::<tenant>::<learner>::<exam>`, các lần thi sẽ dùng chung ID. Cần bổ sung một `attemptId` bất biến hoặc dùng khóa thay thế cho mỗi attempt:
+However, the same learner can have **multiple attempts** at an exam. If the key were only `examAttempt::<tenant>::<learner>::<exam>`, attempts would share the same ID. You need to add an immutable `attemptId` or use a surrogate key for each attempt:
 
 ```text
 exam-attempt::acme::74f1d1d8-d42e-44d8-ab1c-883fc670c692
 ```
 
-### Các vấn đề riêng của khóa ghép
+### Specific Pitfalls of Composite Keys
 
-1. **Thiếu thành phần:** muốn lấy tiến độ nhưng chỉ biết `learnerId` thì chưa thể xây dựng đúng khóa cho từng `courseId`; phải truy vấn/index hoặc duy trì danh sách liên kết.
-2. **Thành phần thay đổi:** đổi `courseId` hoặc `warehouseId` làm đổi document ID; cần quy trình chuyển dữ liệu và cập nhật tham chiếu.
-3. **Ghép chuỗi nhập nhằng:** `a::bc` và `ab::c` phải được biểu diễn bằng quy tắc phân cách/escape rõ ràng, không ghép trần `a + b + c`.
-4. **Ký tự phân cách bên trong dữ liệu:** nếu cho phép `::` trong ID thành phần, phải escape/encode theo cách **một-một**; hoặc giới hạn bộ ký tự từ đầu.
-5. **Khóa quá dài:** document ID Couchbase có giới hạn **250 byte**; byte UTF-8 không đồng nghĩa với số ký tự hiển thị. Không cắt cụt khóa tùy tiện vì có thể gây va chạm.
+1. **Missing components:** wanting to fetch progress while knowing only `learnerId` does not let you build the key for each `courseId`; you must use a query/index or maintain a linked list of IDs.
+2. **Mutable components:** changing `courseId` or `warehouseId` changes the document ID; this requires a data migration workflow and reference updates.
+3. **Ambiguous string concatenation:** `a::bc` and `ab::c` must be represented with clear delimiter/escaping rules, never raw `a + b + c` concatenation.
+4. **Delimiters inside data:** if `::` is allowed inside component IDs, it must be escaped/encoded in a **one-to-one** manner; otherwise restrict the character set upfront.
+5. **Overly long keys:** Couchbase document IDs have a **250-byte** limit; UTF-8 byte length is not the same as visible character count. Never truncate keys arbitrarily, as doing so can cause collisions.
 
-Đừng nhầm **khóa ghép** với **chỉ mục ghép**. `course-progress::tenant::learner::course` là một chuỗi ID. Còn index `(tenantId, learnerId, courseId)` là cấu trúc truy vấn SQL++ trên các trường bên trong document. Hai khái niệm phục vụ các đường truy cập khác nhau.
+Do not confuse a **composite key** with a **composite index**. `course-progress::tenant::learner::course` is an ID string. An index on `(tenantId, learnerId, courseId)` is a SQL++ query structure over fields inside the document. The two concepts serve different access paths.
 
-## 5. Bảng lựa chọn nhanh theo đặc tính dữ liệu
+## 5. Quick Selection Matrix by Data Characteristics
 
-| Tiêu chí | Khóa tự nhiên | Khóa thay thế | Khóa ghép |
+| Criterion | Natural Key | Surrogate Key | Composite Key |
 | --- | --- | --- | --- |
-| Nguồn định danh | Giá trị nghiệp vụ | Giá trị kỹ thuật hệ thống sinh | Tổ hợp nhiều giá trị |
-| Ví dụ | `currency::VND` | `customer::acme::<uuid>` | `progress::acme::learner-17::course-42` |
-| KV lookup | Tốt nếu API biết mã nghiệp vụ | Tốt khi API đã có ID kỹ thuật | Tốt khi API biết **đủ** các thành phần |
-| Đổi thuộc tính nghiệp vụ | Có nguy cơ phải đổi ID | Thường không ảnh hưởng ID | Nếu thay thành phần khóa thì phải đổi ID |
-| Phạm vi duy nhất | Theo quy tắc miền nghiệp vụ | Theo cơ chế cấp ID và namespace | Theo tổ hợp được chọn |
-| Phù hợp | Danh mục có mã bất biến | Khách hàng, đơn hàng, sự kiện | Giỏ hàng hiện tại, tiến độ theo cặp, số dư theo cặp |
-| Khó khăn chính | Đảm bảo mã thực sự không đổi | Cần lookup bổ sung theo mã nghiệp vụ | Chuẩn hóa, giới hạn độ dài và xử lý thay thành phần |
+| Identity source | Business value | System-generated technical value | Combination of multiple values |
+| Example | `currency::VND` | `customer::acme::<uuid>` | `progress::acme::learner-17::course-42` |
+| KV lookup | Good if the API knows the business code | Good when the API already has the technical ID | Good when the API knows **all** components |
+| Business attribute change | Risk of needing to change the ID | Usually does not affect the ID | Changing a key component forces an ID change |
+| Uniqueness scope | By business domain rules | By ID issuance mechanism and namespace | By chosen combination |
+| Best fit | Reference catalogs with immutable codes | Customers, orders, events | Current cart, per-pair progress, per-pair balance |
+| Main challenge | Ensuring codes truly never change | Requires secondary lookup by business code | Normalization, length limits, and component changes |
 
-Ba loại có thể kết hợp: `order::<tenantId>::<orderUuid>` vừa có **namespace ghép** vừa sử dụng **surrogate ID** cho thực thể đơn hàng. Nên phân biệt câu hỏi "ID nghiệp vụ hay ID kỹ thuật?" với câu hỏi "có những thành phần nào trong chuỗi document key?".
+The three types can be combined: `order::<tenantId>::<orderUuid>` has both a **composite namespace** and a **surrogate ID** for the order entity. Distinguish the question "business ID or technical ID?" from "which components belong in the document key string?".
 
 ```mermaid
 flowchart TD
-    A["Cần định danh một document"] --> B{"Có mã nghiệp vụ bất biến, duy nhất và an toàn?"}
-    B -->|Có| C{"API đọc thường biết mã này?"}
-    C -->|Có| D["Cân nhắc khóa tự nhiên"]
-    C -->|Không| E["Cân nhắc khóa thay thế + index tra cứu"]
-    B -->|Không| F{"Mỗi tổ hợp thành phần có đúng một trạng thái?"}
-    F -->|Có| G{"Các thành phần đều ổn định và có sẵn khi đọc?"}
-    G -->|Có| H["Cân nhắc khóa ghép"]
-    G -->|Không| E
-    F -->|Không| E
-    D --> I["Kiểm tra duy nhất, quyền truy cập và retry"]
+    A["Need to identify a document"] --> B{"Immutable, unique, and safe business code available?"}
+    B -->|Yes| C{"Do read APIs usually know this code?"}
+    C -->|Yes| D["Consider a natural key"]
+    C -->|No| E["Consider a surrogate key + lookup index"]
+    B -->|No| F{"Does each component combination have exactly one state?"}
+    F -->|Yes| G{"Are all components stable and available at read time?"}
+    G -->|Yes| H["Consider a composite key"]
+    G -->|No| E
+    F -->|No| E
+    D --> I["Verify uniqueness, authorization, and retry behavior"]
     E --> I
     H --> I
 ```
 
-## 6. Ví dụ Spring Data Couchbase: biểu diễn cả ba loại khóa
+## 6. Spring Data Couchbase Example: Representing All Three Key Types
 
-Giả sử ứng dụng có bucket/scope/collection được cấu hình phù hợp cho mỗi repository. Các ví dụ dưới đây dùng Java và Spring Data Couchbase với ID do service tạo, giúp nhìn thấy rõ quyết định định danh.
+Assume the application has an appropriate bucket/scope/collection configured for each repository. The examples below use Java and Spring Data Couchbase with service-generated IDs, making identity decisions explicit.
 
-### 6.1. Tập trung chuẩn hóa và tạo ID
+### 6.1. Centralizing Normalization and ID Construction
 
 ```java
 import java.util.Objects;
@@ -160,7 +160,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 public final class Keys {
-    // Quy ước minh họa: ID nội bộ đã chuẩn hóa thành chữ thường ASCII.
+    // Illustrative convention: internal IDs normalized to lowercase ASCII.
     private static final Pattern COMPONENT =
             Pattern.compile("[a-z0-9][a-z0-9_-]{0,39}");
 
@@ -169,28 +169,28 @@ public final class Keys {
     private static String checked(String value, String name) {
         Objects.requireNonNull(value, name);
         if (!COMPONENT.matcher(value).matches()) {
-            throw new IllegalArgumentException(name + " không hợp lệ");
+            throw new IllegalArgumentException(name + " is invalid");
         }
         return value;
     }
 
-    // Khóa tự nhiên: mã tiền tệ chuẩn do ứng dụng xác thực trước.
+    // Natural key: standard currency code pre-validated by the application.
     public static String currency(String isoCode) {
         Objects.requireNonNull(isoCode, "isoCode");
         if (!isoCode.matches("[A-Z]{3}")) {
-            throw new IllegalArgumentException("Mã tiền tệ không hợp lệ");
+            throw new IllegalArgumentException("Invalid currency code");
         }
         return "currency::" + isoCode;
     }
 
-    // Khóa thay thế có namespace tenant.
+    // Surrogate key with tenant namespace.
     public static String customer(String tenantId, UUID customerId) {
         Objects.requireNonNull(customerId, "customerId");
         return "customer::" + checked(tenantId, "tenantId")
                 + "::" + customerId;
     }
 
-    // Khóa ghép cho một trạng thái duy nhất trên mỗi tổ hợp.
+    // Composite key for a unique state per combination.
     public static String courseProgress(String tenantId,
                                         String learnerId,
                                         String courseId) {
@@ -201,11 +201,11 @@ public final class Keys {
 }
 ```
 
-Hàm ví dụ **từ chối** dữ liệu chưa chuẩn hóa thay vì âm thầm đổi chữ hoa/thường. Ứng dụng cần chuẩn hóa định danh tại ranh giới dữ liệu theo chính sách cụ thể, đặc biệt khi mã nghiệp vụ phân biệt chữ hoa và chữ thường. Quy ước `COMPONENT` cũng chủ động loại ký tự `:` để tránh nhập nhằng dấu phân cách. Độ dài đã giới hạn trong ví dụ; nếu dùng quy ước khác phải kiểm tra giới hạn byte của toàn bộ key.
+This example method **rejects** unnormalized input instead of silently changing case. Applications should normalize identifiers at data boundaries according to explicit policy, especially when business codes are case-sensitive. The `COMPONENT` convention also deliberately excludes `:` to prevent delimiter ambiguity. Lengths are bounded in the example; if you use another convention, check the byte limit of the entire key.
 
-### 6.2. Ánh xạ entity với `@Id`
+### 6.2. Mapping the Entity with `@Id`
 
-Với khóa ghép `courseProgress(...)`, Spring Data Couchbase vẫn chỉ cần **một** trường `@Id`:
+Even with the composite key `courseProgress(...)`, Spring Data Couchbase still needs only **one** `@Id` field:
 
 ```java
 import java.time.Instant;
@@ -290,15 +290,15 @@ public class CourseProgressService {
 }
 ```
 
-`findById` dùng document ID. `@Version` hỗ trợ cơ chế kiểm soát phiên bản dựa trên CAS khi ghi các entity được quản lý phù hợp. Đoạn `create` tập trung minh họa **cách tạo key**; `save` không nên được xem là hợp đồng "chỉ được thêm khi key chưa tồn tại" trong mọi tình huống. Nếu nghiệp vụ yêu cầu giữ chỗ duy nhất khi ghi đồng thời, cần thao tác insert có điều kiện tồn tại (xem phần 7).
+`findById` uses the document ID. `@Version` supports CAS-based version control when writing appropriately managed entities. The `create` snippet focuses on illustrating **how the key is constructed**; `save` should not be treated as an "insert only when key does not exist" contract in every situation. If business logic requires unique reservation under concurrent writes, you need an insert operation with an existence precondition (see Section 7).
 
-Với entity khách hàng dùng **khóa thay thế**, service tạo `UUID customerId = UUID.randomUUID()` **một lần** tại thời điểm chấp nhận lệnh tạo rồi gọi `Keys.customer(tenantId, customerId)`. ID đó phải được trả cho caller hoặc lưu trong trạng thái xử lý để các lần đọc, cập nhật và retry tiếp theo dùng lại. Các thuộc tính như `email` và `displayName` nằm trong body document; cập nhật chúng không cần thay ID.
+For a customer entity using a **surrogate key**, the service creates `UUID customerId = UUID.randomUUID()` **once** when accepting the creation command and then calls `Keys.customer(tenantId, customerId)`. That ID must be returned to the caller or persisted in processing state so subsequent reads, updates, and retries reuse it. Attributes such as `email` and `displayName` reside in the document body; updating them does not require changing the ID.
 
-## 7. Tính duy nhất và concurrency: khóa không thay cho quy tắc ghi
+## 7. Uniqueness and Concurrency: Keys Do Not Replace Write Semantics
 
-### 7.1. Tạo mới bằng thao tác KV `insert`
+### 7.1. Creating New Documents with the KV `insert` Operation
 
-Couchbase đảm bảo chỉ một document tồn tại với cùng ID trong một collection ở một thời điểm. Để hai lệnh tạo đồng thời không vô tình ghi đè, có thể dùng KV `insert` của Java SDK; nếu key đã tồn tại, SDK báo `DocumentExistsException`:
+Couchbase guarantees that only one document exists with a given ID within a collection at a time. To prevent two concurrent create commands from accidentally overwriting each other, you can use the Java SDK's KV `insert`; if the key already exists, the SDK throws `DocumentExistsException`:
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -317,40 +317,40 @@ public void insertProgress(Collection collection, String tenantId,
     try {
         collection.insert(key, body);
     } catch (DocumentExistsException ex) {
-        throw new IllegalStateException("Tiến độ đã tồn tại", ex);
+        throw new IllegalStateException("Progress already exists", ex);
     }
 }
 ```
 
-Đây là ví dụ độc lập ở tầng SDK để làm rõ ngữ nghĩa *insert-if-absent*. Khi kết hợp thao tác SDK trực tiếp với entity do Spring Data quản lý, cần đảm bảo định dạng JSON, thông tin kiểu entity và đường cập nhật nhất quán; không mặc định rằng body tối giản ở trên có thể đọc bằng mọi repository đã cấu hình. Ở một ứng dụng hoàn chỉnh, hãy chọn cơ chế ghi phù hợp với stack đang dùng, ánh xạ lỗi trùng key thành kết quả nghiệp vụ và kiểm tra retry/idempotency.
+This is a standalone SDK-level example to clarify *insert-if-absent* semantics. When combining direct SDK operations with Spring Data-managed entities, keep the JSON format, entity type metadata, and update path consistent; do not assume the minimal body above can be read by every configured repository. In a complete application, choose the write mechanism suited to your stack, map duplicate-key errors to business outcomes, and verify retry/idempotency behavior.
 
-### 7.2. Khóa thay thế không tự bảo đảm duy nhất theo email
+### 7.2. Surrogate Keys Do Not Automatically Enforce Email Uniqueness
 
-Ví dụ customer có ID `customer::acme::<uuid>` nhưng hệ thống yêu cầu **mỗi email chỉ thuộc một customer trong tenant**. Hai request khác nhau có thể sinh hai UUID, vì vậy `insert` customer thành công cả hai nếu không có thêm cơ chế kiểm soát email.
+For example, a customer has ID `customer::acme::<uuid>`, yet the system requires **each email to belong to only one customer per tenant**. Two separate requests can generate two UUIDs, so `insert` for the customer succeeds for both unless an additional email check is enforced.
 
-Một cách là tạo **document giữ chỗ duy nhất** theo email đã chuẩn hóa:
+One approach is to create a **unique reservation document** keyed by the normalized email:
 
 ```text
 customer::acme::<customerUuid>
 email-reservation::acme::<opaque-email-identifier>
 ```
 
-Trong đó `opaque-email-identifier` cần được tạo theo cơ chế ổn định và tránh lộ email trong ID/log; dữ liệu dễ đoán không được bảo vệ hiệu quả chỉ bằng hash thông thường. Dùng `insert` reservation để chỉ một request giữ được quyền dùng email. Nếu yêu cầu customer và reservation phải xuất hiện/cập nhật đồng thời như một hành động nguyên tử, cần thiết kế transaction được hỗ trợ hoặc quy trình bù trừ và phục hồi. Việc đặt tên key phụ **không tự tạo transaction**.
+Here, `opaque-email-identifier` should be generated deterministically while avoiding exposing the email in IDs/logs; predictable inputs are not effectively protected by a plain hash alone. Use `insert` on the reservation so only one request claims the email. If creating/updating the customer and the reservation must succeed or fail as a single atomic action, design a supported transaction or a compensation and recovery workflow. Naming a secondary key **does not create a transaction automatically**.
 
-Một truy vấn SQL++ có index trên `normalizedEmail` giúp tìm customer nhanh, nhưng **chỉ mục thứ cấp thông thường không tự thực thi ràng buộc duy nhất** giống unique constraint ở cơ sở dữ liệu quan hệ.
+A SQL++ query with an index on `normalizedEmail` speeds up finding a customer, but **a standard secondary index does not enforce uniqueness** the way a relational unique constraint does.
 
-### 7.3. CAS, TTL và đổi khóa
+### 7.3. CAS, TTL, and Key Changes
 
-- **CAS / `@Version`:** xử lý xung đột cập nhật cùng document. Dù document key là tự nhiên, thay thế hay ghép, key duy nhất vẫn không loại bỏ lost update.
-- **TTL:** quyết định vòng đời document; sau khi hết hạn hoặc xóa, một ID có thể được dùng lại. Phải phân biệt "đã từng sử dụng ID" và "ID hiện đang tồn tại".
-- **Đổi key:** Couchbase không tự chuyển mọi tham chiếu khi ứng dụng thay quy tắc document ID. Thường cần tạo document mới theo key mới, điều chỉnh các tham chiếu/luồng đọc, xác minh rồi mới dọn key cũ.
+- **CAS / `@Version`:** handles concurrent update conflicts on the same document. Whether the document key is natural, surrogate, or composite, a unique key alone does not prevent lost updates.
+- **TTL:** governs document lifecycle; after expiration or deletion, an ID can be reused. You must distinguish between "ID has been used before" and "ID currently exists."
+- **Key changes:** Couchbase does not automatically migrate references when the application changes its document ID convention. Typically you must create new documents under the new keys, update references and read paths, verify, and only then clean up old keys.
 
-## 8. Truy vấn SQL++ khi không biết document key
+## 8. SQL++ Queries When the Document Key Is Unknown
 
-Giả sử khóa thay thế của customer là `customer::acme::<uuid>`, trong khi API chỉ nhận `externalCustomerCode`. Giữ `tenantId` và `externalCustomerCode` thành trường riêng trong body rồi tạo index phù hợp:
+Suppose the customer's surrogate key is `customer::acme::<uuid>`, while the API only receives `externalCustomerCode`. Keep `tenantId` and `externalCustomerCode` as separate fields in the body and create an appropriate index:
 
 ```sql
--- Tên bucket/scope/collection chỉ là ví dụ.
+-- Bucket/scope/collection names are illustrative.
 CREATE INDEX ix_customer_tenant_external_code
 ON `commerce`.`sales`.`customers`(tenantId, externalCustomerCode);
 ```
@@ -362,42 +362,42 @@ WHERE c.tenantId = $tenantId
   AND c.externalCustomerCode = $externalCustomerCode;
 ```
 
-Ứng dụng bind giá trị tham số qua API SQL++ thay vì nối trực tiếp chuỗi truy vấn. Với khóa ghép cho tiến độ, nếu trang quản trị cần liệt kê tất cả tiến độ của một học viên, dùng index theo `tenantId`, `learnerId` và thuộc tính sắp xếp thay vì giả định KV có thể liệt kê document theo tiền tố ID.
+The application binds parameter values via the SQL++ API rather than concatenating query strings directly. With the composite key for progress, if the admin screen needs to list all progress records for a learner, use an index on `tenantId`, `learnerId`, and the sort attribute instead of assuming KV can list documents by ID prefix.
 
-Các truy vấn qua index có đặc tính nhất quán khác với thao tác KV trực tiếp. Nếu luồng nghiệp vụ yêu cầu đọc ngay dữ liệu vừa ghi bằng SQL++, cần lựa chọn mức nhất quán query thích hợp và kiểm tra chi phí; khi đã biết key thì KV `findById` thường là đường đọc đơn giản hơn. Dù dùng repository, `CouchbaseTemplate` hay API reactive, **chiến lược key và phạm vi duy nhất vẫn giữ nguyên**; khác biệt chính nằm ở cách gọi và xử lý kết quả bất đồng bộ.
+Indexed queries have different consistency characteristics from direct KV operations. If a business flow needs to read just-written data immediately via SQL++, choose an appropriate query consistency level and check the cost; when the key is already known, KV `findById` is usually the simpler read path. Whether using repositories, `CouchbaseTemplate`, or reactive APIs, **the key strategy and uniqueness scope remain the same**; the main difference lies in how calls are invoked and asynchronous results are handled.
 
-## 9. Tình huống thiết kế thực tế
+## 9. Practical Design Scenarios
 
-Một nền tảng thương mại điện tử đa tenant dùng Couchbase có các thực thể:
+A multi-tenant e-commerce platform using Couchbase has the following entities:
 
-| Thực thể | Yêu cầu nghiệp vụ | Phương án đề xuất | Lý do |
+| Entity | Business requirement | Recommended approach | Reason |
 | --- | --- | --- | --- |
-| `Currency` | Tra cứu bằng mã tiền tệ chuẩn, hiếm thay đổi | `currency::<isoCode>` | Mã nghiệp vụ ổn định và có sẵn khi đọc |
-| `Customer` | Khách có thể đổi email/số điện thoại | `customer::<tenant>::<uuid>` | ID độc lập thuộc tính thay đổi |
-| `ShoppingCart` hiện tại | Mỗi khách có một giỏ hiện tại trong tenant | `cart::<tenant>::<customerUuid>` | Tổ hợp xác định đúng một document |
-| `Order` | Mỗi lần đặt hàng là thực thể mới; cần retry an toàn | `order::<tenant>::<orderUuid>` | UUID cấp một lần, giữ lại qua retry |
-| `StockBalance` | Một số dư hiện tại cho mỗi kho và mặt hàng | `balance::<tenant>::<warehouseId>::<productId>` | Tổ hợp bất biến xác định một trạng thái |
-| `OrderEvent` | Một đơn có nhiều sự kiện | `order-event::<tenant>::<eventUuid>` | Không bị đụng key giữa các sự kiện |
+| `Currency` | Look up by standard currency code, rarely changes | `currency::<isoCode>` | Business code is stable and known at read time |
+| `Customer` | Customer can change email/phone number | `customer::<tenant>::<uuid>` | ID is independent of mutable attributes |
+| Current `ShoppingCart` | Each customer has one current cart per tenant | `cart::<tenant>::<customerUuid>` | Combination identifies exactly one document |
+| `Order` | Each order placement is a new entity; needs safe retries | `order::<tenant>::<orderUuid>` | UUID issued once, retained across retries |
+| `StockBalance` | One current balance per warehouse and item | `balance::<tenant>::<warehouseId>::<productId>` | Immutable combination identifies one state |
+| `OrderEvent` | One order has multiple events | `order-event::<tenant>::<eventUuid>` | Avoids key collisions across events |
 
-Chú ý rằng `cart::<tenant>::<customerUuid>` là một khóa ghép **chứa surrogate ID**. `StockBalance` có thể gặp vấn đề nếu `warehouseId` hoặc `productId` không ổn định; phải quyết định đổi key hay chuyển sang ID kỹ thuật trước khi thiết kế API.
+Note that `cart::<tenant>::<customerUuid>` is a composite key **containing a surrogate ID**. `StockBalance` can run into issues if `warehouseId` or `productId` is unstable; you must decide whether to migrate keys or switch to technical IDs before designing the API.
 
-### Bài tập vận dụng
+### Practice Exercise
 
-Thiết kế lưu thông tin `UserSubscription` cho ứng dụng SaaS với ba điều kiện: một người dùng có nhiều gói trong lịch sử, **tại một thời điểm có nhiều nhất một gói đang hoạt động**, và API cần tìm nhanh theo `(tenantId, userId)`.
+Design storage for `UserSubscription` in a SaaS application under three conditions: a user has multiple subscriptions over their history, **at most one subscription is active at any point in time**, and the API needs fast lookup by `(tenantId, userId)`.
 
-**Phân tích:** dùng `subscription::<tenant>::<subscriptionUuid>` cho từng bản ghi lịch sử vì một người dùng có thể có nhiều gói. Có thể duy trì `active-subscription::<tenant>::<userId>` làm document con trỏ/trạng thái hiện tại nếu cần KV lookup trực tiếp. Không nên chỉ sử dụng `subscription::<tenant>::<userId>` cho lịch sử vì các gói sẽ dùng chung key. Bảo đảm "nhiều nhất một gói hoạt động" cần quy tắc ghi có điều kiện và phối hợp transaction hoặc cơ chế xử lý đồng thời thích hợp; chỉ dùng query kiểm tra trước khi insert có thể bị race condition.
+**Analysis:** use `subscription::<tenant>::<subscriptionUuid>` for each historical record because a user can have multiple plans. You can maintain `active-subscription::<tenant>::<userId>` as a pointer/current-state document if direct KV lookup is needed. Do not use only `subscription::<tenant>::<userId>` for history because plans would share the same key. Enforcing "at most one active subscription" requires conditional write rules and transaction coordination or appropriate concurrency control; merely running a check query before inserting is vulnerable to race conditions.
 
-## 10. Checklist trước khi chốt document key
+## 10. Checklist Before Finalizing a Document Key
 
-1. **Phạm vi:** ID phải duy nhất trong collection nào? Tenant có nằm trong khóa không? Collection đã tách tenant thì có cần tiền tố nữa không?
-2. **Ổn định:** mọi thành phần có thể thay đổi, được tái sử dụng hoặc do bên ngoài cấp lại không?
-3. **Đường truy cập:** API đọc đã biết đủ thành phần để tính key hay cần SQL++/index?
-4. **Quy ước:** có quy tắc bộ ký tự, canonicalization, dấu phân cách, kiểm tra giới hạn 250 byte và xử lý ký tự không hợp lệ không?
-5. **Bảo mật:** key có làm lộ email, số điện thoại, bí mật nghiệp vụ hay dữ liệu cần ẩn khỏi log không? Tenant có được xác thực trước khi truy cập không?
-6. **Ghi đồng thời:** create dùng ngữ nghĩa insert-if-absent ở đâu; cập nhật dùng CAS khi cần; retry có tái sử dụng ID/idempotency key không?
-7. **Mô hình truy vấn:** các trường cần lọc/sắp xếp có trong body và chỉ mục SQL++ thích hợp chưa?
-8. **Vận hành:** thay key, xóa, TTL, sự kiện và tham chiếu liên-document sẽ được quản lý thế nào?
+1. **Scope:** In which collection must the ID be unique? Is tenant included in the key? If collections already isolate tenants, are prefixes still needed?
+2. **Stability:** Can any component change, be reused, or be reissued externally?
+3. **Access path:** Do read APIs already know all components to compute the key, or are SQL++/indexes needed?
+4. **Conventions:** Are there rules for character sets, canonicalization, delimiters, 250-byte limit checks, and invalid character handling?
+5. **Security:** Does the key expose emails, phone numbers, business secrets, or data that must stay out of logs? Is the tenant authorized before access?
+6. **Concurrent writes:** Where do creates use insert-if-absent semantics; do updates use CAS where needed; do retries reuse IDs/idempotency keys?
+7. **Query model:** Are filter/sort fields stored in the body with appropriate SQL++ indexes?
+8. **Operations:** How will key changes, deletions, TTL, events, and cross-document references be managed?
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, **khóa tự nhiên** phù hợp khi mã nghiệp vụ bền vững và có sẵn lúc đọc; **khóa thay thế** giúp thực thể giữ định danh khi thông tin nghiệp vụ đổi; **khóa ghép** diễn tả một tổ hợp xác định duy nhất một trạng thái hoặc quan hệ. Ba lựa chọn không loại trừ nhau: có thể dùng surrogate ID bên trong một chuỗi key ghép có namespace tenant. Dù chọn cách nào, hãy đặt `@Id` ổn định, chuẩn hóa key tại một nơi, phân biệt KV lookup với truy vấn SQL++ qua index và thiết kế riêng ngữ nghĩa ghi đồng thời, CAS, TTL và idempotency. Đây là nền tảng để tầng truy cập Couchbase giữ tính nhất quán khi ứng dụng và dữ liệu mở rộng.
+In Spring Data Couchbase, **natural keys** fit when business codes are durable and known at read time; **surrogate keys** let entities preserve identity when business details change; **composite keys** express a combination that uniquely identifies a state or relationship. These three choices are not mutually exclusive: you can use a surrogate ID inside a tenant-namespaced composite key string. Whichever approach you choose, keep `@Id` stable, centralize key normalization, distinguish KV lookups from indexed SQL++ queries, and explicitly design concurrent write semantics, CAS, TTL, and idempotency. This provides the foundation for the Couchbase access layer to stay consistent as the application and data scale.

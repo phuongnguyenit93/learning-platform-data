@@ -1,21 +1,21 @@
-# Kết hợp Git với kho bí mật và kiểm thử phân quyền
+# Combining Git with a Secret Store and Testing Authorization
 
-Trong một hệ thống Spring Cloud Config, Git phù hợp để quản lý các thuộc tính vận hành có thể review cùng mã nguồn, còn Vault phù hợp để lưu password, API token và credential cần kiểm soát truy cập. Config Server có thể ghép hai nguồn thành một Environment theo application và profile. Tuy nhiên, khi server giữ quyền đọc nhiều secret, nó cũng trở thành ranh giới bảo mật: mỗi Config Client phải chỉ đọc được cấu hình thuộc ứng dụng của chính nó.
+In a Spring Cloud Config system, Git is well suited for managing operational properties that can be reviewed alongside source code, while Vault is well suited for storing passwords, API tokens, and credentials requiring access control. Config Server can combine both sources into a single Environment by application and profile. However, when the server holds permission to read many secrets, it also becomes a security boundary: every Config Client must be able to read only the configuration belonging to itself.
 
-Bài thực hành xây dựng một Config Server dùng Git cho cấu hình thông thường và HashiCorp Vault KV v2 cho secret. Hai client là orders-service và payment-service. Người học sẽ tạo Git repository, bật Vault, cấp policy đọc cho Config Server, cấu hình thứ tự ưu tiên, triển khai xác thực HTTP Basic có kiểm soát theo application name và kiểm thử cả truy cập hợp lệ lẫn truy cập chéo ứng dụng.
+This lab builds a Config Server using Git for regular configuration and HashiCorp Vault KV v2 for secrets. The two clients are `orders-service` and `payment-service`. Learners will create the Git repository, start Vault, grant read policies to Config Server, configure precedence order, implement HTTP Basic authentication with per-application access control, and test both valid and cross-application access.
 
-Kết quả cần đạt là:
+Expected outcomes:
 
-- Config Server đọc được cấu hình từ Git và secret từ Vault.
-- Client nhận được Environment hợp nhất theo application/profile.
-- Secret không nằm trong Git và client không cần giữ Vault token.
-- orders-service đọc được cấu hình của orders-service nhưng bị từ chối khi yêu cầu payment-service.
-- payment-service chỉ đọc được cấu hình của payment-service.
-- Có thể chứng minh nguồn nào thắng khi hai backend cùng khai báo một key.
+- Config Server reads configuration from Git and secrets from Vault.
+- Clients receive a merged Environment by application/profile.
+- Secrets stay out of Git and clients do not need to hold a Vault token.
+- `orders-service` can read `orders-service` configuration but is denied when requesting `payment-service`.
+- `payment-service` can read only `payment-service` configuration.
+- You can prove which source wins when both backends declare the same key.
 
-## 1. Kiến trúc của bài thực hành
+## 1. Lab Architecture
 
-Mô hình gồm một Git repository, một Vault server, một Config Server và hai Config Client:
+The setup consists of a Git repository, a Vault server, a Config Server, and two Config Clients:
 
 ~~~mermaid
 flowchart TD
@@ -29,26 +29,26 @@ flowchart TD
     CS -->|Read-only deploy token| G
 ~~~
 
-Config Server dùng hai backend:
+Config Server uses two backends:
 
-- **Git** lưu timeout, feature flag, tên queue, endpoint không bí mật và cấu hình mặc định.
-- **Vault KV v2** lưu database username/password, API token và các giá trị nhạy cảm.
-- **Config Server** xác thực client, kiểm tra application path, đọc hai backend và trả Environment đã hợp nhất.
-- **Config Client** chỉ cần credential để gọi Config Server. Client không cần Git token hoặc Vault token trong mô hình server-side Vault authentication.
+- **Git** stores timeouts, feature flags, queue names, non-secret endpoints, and default settings.
+- **Vault KV v2** stores database usernames/passwords, API tokens, and sensitive values.
+- **Config Server** authenticates clients, checks the application path, reads both backends, and returns the merged Environment.
+- **Config Client** only needs credentials to call Config Server. Clients do not need a Git token or Vault token in the server-side Vault authentication model.
 
-Phạm vi quyền cần nhớ: Config Server có thể đọc nhiều path trong Vault, nhưng mỗi client chỉ được phép yêu cầu application mà danh tính của nó đại diện. Nếu bỏ qua kiểm tra phân quyền theo application, một client đã xác thực có thể thử đổi URL từ orders-service sang payment-service để lấy secret của service khác.
+Permission scope to remember: Config Server may be able to read many paths in Vault, but each client must only be allowed to request the application its identity represents. Without per-application authorization checks, an authenticated client could simply change the URL from `orders-service` to `payment-service` to retrieve another service's secrets.
 
-## 2. Chuẩn bị công cụ và cấu trúc workspace
+## 2. Prepare Tools and Workspace Structure
 
-Cần có:
+Prerequisites:
 
-- JDK và Maven tương thích với phiên bản Spring Boot/Spring Cloud của dự án.
+- JDK and Maven compatible with your project's Spring Boot/Spring Cloud versions.
 - Git CLI.
-- Vault CLI và một Vault server cho môi trường lab.
-- curl; jq hữu ích để kiểm tra JSON mà không in secret.
-- Một IDE để chạy Config Server và hai client.
+- Vault CLI and a Vault server for the lab environment.
+- `curl`; `jq` is useful for checking JSON without printing secrets.
+- An IDE to run Config Server and both clients.
 
-Tạo workspace:
+Create the workspace:
 
 ~~~text
 config-security-lab/
@@ -71,13 +71,13 @@ config-security-lab/
     └── src/main/resources/application.yml
 ~~~
 
-Tách repository cấu hình khỏi source code của các client giúp review và phát hành cấu hình độc lập. Trong lab, config-repo có thể là Git local. Trong production, dùng remote Git server với deploy token hoặc project token chỉ có quyền đọc.
+Separating the configuration repository from client source code lets you review and release configuration independently. In the lab, `config-repo` can be a local Git repository. In production, use a remote Git server with a read-only deploy token or project token.
 
-Không tạo file chứa password thật trong workspace hoặc commit chúng vào Git. Các giá trị secret trong bài được cấp trực tiếp cho Vault bằng biến môi trường hoặc secret manager.
+Do not create files containing real passwords in the workspace or commit them to Git. Secrets in this lab are supplied directly to Vault via environment variables or a secret manager.
 
-## 3. Tạo Git repository cho cấu hình không bí mật
+## 3. Create the Git Repository for Non-Secret Configuration
 
-Tạo file chung application.yml:
+Create the shared `application.yml` file:
 
 ~~~yaml
 platform:
@@ -92,9 +92,9 @@ observability:
   metrics-enabled: true
 ~~~
 
-File này chứa các thuộc tính dùng chung và một key kiểm tra thứ tự ưu tiên. Key precedence-probe sẽ được khai báo lại trong Vault để chứng minh backend có độ ưu tiên cao hơn thắng khi trùng tên.
+This file holds shared properties and a precedence-testing key. The `precedence-probe` key will also be declared in Vault to demonstrate that the higher-priority backend wins on conflict.
 
-Tạo orders-service-prod.yml:
+Create `orders-service-prod.yml`:
 
 ~~~yaml
 orders:
@@ -111,7 +111,7 @@ spring:
       maximum-pool-size: 12
 ~~~
 
-Tạo payment-service-prod.yml:
+Create `payment-service-prod.yml`:
 
 ~~~yaml
 payment:
@@ -123,7 +123,7 @@ payment:
     max-attempts: 2
 ~~~
 
-Khởi tạo Git:
+Initialize Git:
 
 ~~~bash
 cd config-repo
@@ -133,9 +133,9 @@ git commit -m "Add non-secret application configuration"
 git branch -M main
 ~~~
 
-Config Server sẽ dùng label main cho Git backend. Trong production, nên phát hành bằng tag bất biến hoặc commit SHA để có thể tái lập và rollback. Các file Git không được chứa password, token, private key hoặc credential đã giải mã.
+Config Server will use the `main` label for the Git backend. In production, release via immutable tags or commit SHAs for reproducibility and rollback. Git files must never contain passwords, tokens, private keys, or decrypted credentials.
 
-Nếu dùng remote repository, Config Server có thể nhận credential đọc Git từ secret manager:
+If using a remote repository, Config Server can receive Git read credentials from a secret manager:
 
 ~~~yaml
 spring:
@@ -149,17 +149,17 @@ spring:
           default-label: main
 ~~~
 
-Git token phải chỉ có quyền đọc repository cần thiết. Không nhúng token trong URI hoặc Docker image.
+The Git token must have read-only access strictly to the required repository. Never embed tokens in the URI or Docker image.
 
-## 4. Khởi chạy Vault cho môi trường lab
+## 4. Start Vault for the Lab Environment
 
-Có thể dùng Vault dev server trên máy cá nhân để thực hành. Ví dụ:
+You can use a Vault dev server on a local machine for practice. For example:
 
 ~~~bash
 vault server -dev -dev-listen-address=127.0.0.1:8200
 ~~~
 
-Mở terminal khác và cấu hình địa chỉ:
+Open another terminal and set the address:
 
 ~~~bash
 export VAULT_ADDR=http://127.0.0.1:8200
@@ -168,35 +168,35 @@ printf '\n'
 export VAULT_TOKEN
 ~~~
 
-Vault dev server dùng token quản trị cho lab và dữ liệu không có độ bền production. Chỉ chạy trên loopback hoặc môi trường local cô lập; không mở cổng dev server ra mạng dùng chung, không dùng root token trong production và không tái sử dụng token lab ở hệ thống thật.
+The Vault dev server uses an administrative token for lab convenience and lacks production durability. Run it only on loopback or in an isolated local environment; never expose the dev server port on shared networks, never use a root token in production, and never reuse lab tokens in real systems.
 
-Tạo mount KV v2 riêng:
+Create a dedicated KV v2 mount:
 
 ~~~bash
 vault secrets enable -path=config-kv kv-v2
 vault secrets list
 ~~~
 
-Xác nhận mount config-kv có version 2. KV v2 lưu metadata/version cho mỗi secret. Khi dùng Spring Cloud Config Vault backend, đặt kv-version bằng 2 để server gọi đúng API có phần data/ trong đường dẫn nội bộ.
+Verify that the `config-kv` mount is version 2. KV v2 tracks metadata/versions per secret. When using the Spring Cloud Config Vault backend, set `kv-version` to 2 so the server calls the internal API paths containing `data/`.
 
-## 5. Tạo secret theo application và profile
+## 5. Create Secrets by Application and Profile
 
-Spring Cloud Config Vault backend mặc định sử dụng tên backend secret, key mặc định application và profile separator là dấu phẩy. Bài lab dùng mount config-kv, nên các path được tổ chức như sau:
+By default, Spring Cloud Config's Vault backend uses the secret backend name, default key `application`, and a comma as the profile separator. Because this lab uses the `config-kv` mount, paths are organized as follows:
 
-| Path KV v2 | Phạm vi |
+| KV v2 Path | Scope |
 | --- | --- |
-| config-kv/application | Secret dùng chung cho mọi ứng dụng |
-| config-kv/application,prod | Secret dùng chung cho mọi ứng dụng đang chạy profile prod |
-| config-kv/orders-service | Secret mặc định của orders-service |
-| config-kv/orders-service,prod | Secret của orders-service trong profile prod |
-| config-kv/payment-service | Secret mặc định của payment-service |
-| config-kv/payment-service,prod | Secret của payment-service trong profile prod |
+| config-kv/application | Shared secrets for all applications |
+| config-kv/application,prod | Shared secrets for all applications running with the `prod` profile |
+| config-kv/orders-service | Default secrets for `orders-service` |
+| config-kv/orders-service,prod | Secrets for `orders-service` under the `prod` profile |
+| config-kv/payment-service | Default secrets for `payment-service` |
+| config-kv/payment-service,prod | Secrets for `payment-service` under the `prod` profile |
 
-Hai context `application` và `application,prod` là context dùng chung: Vault backend có thể trả chúng cho mọi Config Client. Chỉ đặt tại đây secret thực sự được chia sẻ có chủ đích giữa tất cả ứng dụng, chẳng hạn một credential dùng chung theo kiến trúc đã phê duyệt. Không đặt database password, API token hoặc private credential riêng của orders/payment vào context chung; giữ chúng trong `orders-service[,prod]` hoặc `payment-service[,prod]`.
+The two contexts `application` and `application,prod` are shared contexts: the Vault backend can return them to any Config Client. Place here only secrets intentionally shared across all applications, such as an architecturally approved shared credential. Do not place `orders` or `payment` database passwords, API tokens, or private credentials into shared contexts; keep them in `orders-service[,prod]` or `payment-service[,prod]`.
 
-Trong phạm vi truy xuất, context application là dữ liệu chung cho mọi Config Client; context application,prod là dữ liệu chung cho mọi Config Client đang dùng profile prod. Cả hai context phải chỉ chứa secret được chủ động chia sẻ cho toàn bộ phạm vi tương ứng. Credential riêng của orders-service và payment-service luôn nằm trong path riêng của từng ứng dụng.
+In terms of retrieval scope, the `application` context is shared across all Config Clients; `application,prod` is shared across all Config Clients using the `prod` profile. Both contexts must hold only secrets deliberately shared across that entire scope. Service-specific credentials for `orders-service` and `payment-service` always belong in each application's dedicated path.
 
-Tạo secret cho orders-service:
+Create secrets for `orders-service`:
 
 ~~~bash
 umask 077
@@ -205,7 +205,7 @@ vault kv put -mount=config-kv orders-service,prod \
   @/run/credentials/orders-service-prod.json
 ~~~
 
-Tạo secret cho payment-service:
+Create secrets for `payment-service`:
 
 ~~~bash
 chmod 600 /run/credentials/payment-service-prod.json
@@ -213,13 +213,13 @@ vault kv put -mount=config-kv payment-service,prod \
   @/run/credentials/payment-service-prod.json
 ~~~
 
-Hai file JSON trên được secret provisioning pipeline tạo ngoài Git, chứa các key tương ứng với ví dụ (username, password, API token và `config.precedence-probe`). Pipeline phải ghi file với quyền `0600`, thư mục cha `0700`, và xóa file tạm sau khi nạp Vault. Lệnh `vault kv put @file` chỉ đưa đường dẫn file vào argv; secret values không xuất hiện trong command line, shell history hoặc process listing. Không dùng `cat`, `type` hoặc `jq` để in nội dung file.
+Those two JSON files are generated outside Git by a secret provisioning pipeline, containing the keys matching the example (username, password, API token, and `config.precedence-probe`). The pipeline must write files with `0600` permissions, a `0700` parent directory, and delete temporary files after loading into Vault. `vault kv put @file` passes only the file path in `argv`; secret values never appear on the command line, in shell history, or in process listings. Never use `cat`, `type`, or `jq` to print the file contents.
 
-Giá trị config.precedence-probe=from-vault cố ý trùng với key trong Git. Sau khi Config Server được cấu hình order, client sẽ nhận giá trị từ backend có độ ưu tiên cao hơn.
+The value `config.precedence-probe=from-vault` intentionally collides with the key in Git. Once Config Server's repository order is configured, clients will receive the value from the higher-precedence backend.
 
-## 6. Tạo policy đọc tối thiểu cho Config Server
+## 6. Create a Least-Privilege Read Policy for Config Server
 
-Config Server cần đọc các path ứng dụng và context chung. Với KV v2, policy phải dùng đường dẫn API có segment data/. Ví dụ file policy:
+Config Server needs to read the application paths and shared contexts. For KV v2, the policy must use API paths containing the `data/` segment. Example policy file:
 
 ~~~hcl
 path "config-kv/data/application" {
@@ -247,7 +247,7 @@ path "config-kv/data/payment-service,prod" {
 }
 ~~~
 
-Lưu nội dung trên thành config-server-read.hcl rồi nạp policy:
+Save the content above as `config-server-read.hcl` and load the policy:
 
 ~~~bash
 vault policy write config-server-read config-server-read.hcl
@@ -258,7 +258,7 @@ vault token create -policy=config-server-read -ttl=1h -renewable=true -format=js
   | jq -er '.auth.client_token' > "$VAULT_TOKEN_FILE"
 chmod 600 "$VAULT_TOKEN_FILE"
 
-# Chuyển CLI khỏi dev/root token sang scoped Config Server token.
+# Switch the CLI from the dev/root token to the scoped Config Server token.
 unset VAULT_TOKEN
 export VAULT_TOKEN="$(< "$VAULT_TOKEN_FILE")"
 vault token lookup -format=json | jq -e '{
@@ -269,13 +269,13 @@ vault token lookup -format=json | jq -e '{
 }'
 ~~~
 
-Token chỉ được ghi vào file có quyền `0600`; output của lệnh tạo token được lọc thẳng vào file, không hiển thị trên terminal. Sau `unset` và nạp lại từ file, các lệnh Vault CLI tiếp theo dùng scoped token trong `VAULT_TOKEN`, không còn dùng dev/root token. Config Server nhận cùng token qua secret injection; không cấp token này cho orders-service hoặc payment-service.
+The token is written only to a file with `0600` permissions; the token creation output is filtered directly into the file without displaying on the terminal. After `unset` and reloading from file, subsequent Vault CLI commands use the scoped token in `VAULT_TOKEN`, no longer using the dev/root token. Config Server receives the same token via secret injection; do not give this token to `orders-service` or `payment-service`.
 
-Policy ở đây cấp quyền đọc cho Config Server đối với cả hai ứng dụng. Việc giới hạn từng Config Client được thực hiện tại Config Server bằng authorization policy. Đây là một ranh giới tin cậy quan trọng: nếu Config Server bị chiếm quyền hoặc authorization bị cấu hình sai, identity server-side có thể đọc nhiều secret. Trong môi trường lớn, có thể tách Config Server theo miền tin cậy hoặc dùng identity/policy Vault riêng cho từng nhóm ứng dụng.
+The policy here grants Config Server read access for both applications. Restricting each Config Client is enforced at Config Server via an authorization policy. This is a critical trust boundary: if Config Server is compromised or authorization is misconfigured, the server-side identity could read multiple secrets. In larger environments, split Config Servers by trust domain or use separate Vault identities/policies per application group.
 
-Không cấp quyền list, write, delete hoặc sudo nếu Config Server chỉ cần đọc secret. Nếu phiên bản backend cần metadata permission cho một thao tác cụ thể, chỉ bổ sung quyền sau khi xác định request thực tế và kiểm tra audit log.
+Do not grant `list`, `write`, `delete`, or `sudo` if Config Server only needs to read secrets. If a backend version requires metadata permission for a specific operation, add it only after identifying the actual request and inspecting audit logs.
 
-Kiểm tra capability bằng chính scoped identity vừa nạp. Token của Config Server phục vụ cả orders và payment nên phải đọc được hai application path này; kiểm tra một application ngoài allowlist để chứng minh quyền đọc bị giới hạn:
+Verify capabilities using the scoped identity just loaded. Config Server's token serves both `orders` and `payment`, so it must be able to read both application paths; test an application outside the allowlist to prove read access is restricted:
 
 ~~~bash
 # Allowed application path.
@@ -299,20 +299,20 @@ vault token capabilities -format=json config-kv/metadata/orders-service,prod \
   | jq -e 'index("deny") != null and index("list") == null'
 ~~~
 
-Không truyền token làm đối số cho `vault token capabilities`; khi bỏ qua token argument, Vault CLI kiểm tra token đã xác thực trong `VAULT_TOKEN` bằng endpoint capabilities-self. Vì Config Server cần đọc cả orders và payment, việc Vault từ chối payment path sẽ làm client payment không lấy được cấu hình. Quyền orders-client không đọc được payment được kiểm tra ở lớp HTTP Config Server trong AUTH-03; Vault policy ở đây giới hạn server identity với các application path đã khai báo.
+Do not pass a token as an argument to `vault token capabilities`; when the token argument is omitted, Vault CLI inspects the authenticated token in `VAULT_TOKEN` via the `capabilities-self` endpoint. Because Config Server must read both `orders` and `payment`, denying the `payment` path in Vault would prevent the payment client from fetching configuration. Preventing `orders-client` from reading `payment` is enforced at Config Server's HTTP layer in AUTH-03; the Vault policy here scopes the server identity to the declared application paths.
 
-### Gia hạn và cấp lại token có TTL một giờ
+### Renewing and Reissuing One-Hour TTL Tokens
 
-Token lab được tạo renewable với TTL một giờ. Khi token còn hiệu lực, gia hạn chính token hiện tại và chỉ xuất metadata:
+The lab token is created renewable with a one-hour TTL. While the token is still valid, renew the current token and output metadata only:
 
 ~~~bash
 vault token renew -increment=1h -format=json \
   | jq -e '{renewable: .auth.renewable, ttlSeconds: .auth.lease_duration}'
 ~~~
 
-Nếu token đã hết hạn hoặc chạm max TTL, dùng Vault Agent auto-auth AppRole đã được platform admin cấu hình với `token_policies=config-server-read`, `token_ttl=1h` và max TTL theo policy. Role ID và Secret ID phải được provision thành file chỉ đọc bởi service account, quyền `0600`; không in chúng hoặc truyền qua argv. Ví dụ cấu hình Agent:
+If the token has expired or reached max TTL, use Vault Agent AppRole auto-auth configured by a platform admin with `token_policies=config-server-read`, `token_ttl=1h`, and a policy-defined max TTL. Role ID and Secret ID must be provisioned into files readable only by the service account with `0600` permissions; never print them or pass them in `argv`. Example Agent configuration:
 
-Nếu auth method AppRole chưa được bật, platform admin bật nó một lần. Sau đó admin provision role trong phiên quản trị riêng (không dùng scoped runtime token):
+If the AppRole auth method is not yet enabled, a platform admin enables it once. The admin then provisions the role in a separate administrative session (not using the scoped runtime token):
 
 ~~~bash
 vault auth list -format=json | jq -e 'has("approle/")' >/dev/null \
@@ -322,7 +322,7 @@ vault write auth/approle/role/config-server \
   secret_id_ttl=24h secret_id_num_uses=1
 ~~~
 
-Role ID và Secret ID được cấp vào file bảo vệ trên host Config Server. Các lệnh dưới đây chạy bằng admin identity/credential helper được duyệt; Secret ID chỉ được ghi vào file, không xuất ra terminal:
+Role ID and Secret ID are provisioned into protected files on the Config Server host. The commands below run under an approved admin identity/credential helper; the Secret ID is written only to a file, never echoed to the terminal:
 
 ~~~bash
 ROLE_ID_FILE=/run/credentials/config-server-role-id
@@ -360,13 +360,13 @@ auto_auth {
 }
 ~~~
 
-#### Luân chuyển SecretID dùng một lần
+#### Rotating Single-Use SecretIDs
 
-Với `secret_id_num_uses=1`, mỗi SecretID chỉ được dùng cho một lần AppRole login. File SecretID được giữ lại để Vault Agent có thể đọc lại, nhưng nội dung trong file đã bị tiêu thụ sau lần đăng nhập thành công; không xem file này là credential vĩnh viễn. Vault Agent cache credential đã đọc và sử dụng giá trị mới nếu một file mới được ghi vào đúng `secret_id_file_path` trước lần authentication kế tiếp.
+With `secret_id_num_uses=1`, each SecretID can be used for only one AppRole login. The SecretID file is kept so Vault Agent can re-read it, yet the value inside is consumed after a successful login; do not treat this file as a permanent credential. Vault Agent caches credentials it has read and picks up a new value if a fresh file is written to `secret_id_file_path` before the next authentication attempt.
 
-Managed provisioning process phải theo dõi lần AppRole login thành công qua Vault audit log hoặc tín hiệu vận hành tương đương. Ngay sau khi xác nhận SecretID hiện tại đã được dùng, process tạo SecretID mới và thay file theo cách atomic. Đồng thời, process kiểm tra tuổi SecretID đang chờ sử dụng và cấp lại trước khi TTL 24 giờ hết hạn. Role ID có thể giữ ổn định; SecretID phải được thay mới sau mỗi lần dùng và trước khi hết hạn.
+A managed provisioning process must watch for successful AppRole logins via Vault audit logs or an equivalent operational signal. Immediately after confirming the current SecretID was used, the process generates a new SecretID and atomically replaces the file. At the same time, it monitors the age of the pending SecretID and reissues it before its 24-hour TTL expires. The Role ID can remain stable; the SecretID must be rotated after every use and prior to expiration.
 
-Ví dụ lệnh dưới đây chạy bằng provisioning identity được cấp quyền tạo SecretID, không chạy bằng scoped Config Server token. `SECRET_ID_FILE` là đường dẫn đã khai báo ở phần trên:
+The example commands below run under a provisioning identity authorized to create SecretIDs, not the scoped Config Server token. `SECRET_ID_FILE` is the path declared above:
 
 ~~~bash
 SECRET_ID_NEXT_FILE="${SECRET_ID_FILE}.next"
@@ -377,9 +377,9 @@ chmod 600 "$SECRET_ID_NEXT_FILE"
 mv -f "$SECRET_ID_NEXT_FILE" "$SECRET_ID_FILE"
 ~~~
 
-File mới được thay thế nguyên tử trên cùng filesystem và có quyền `0600`; SecretID không xuất hiện trên terminal, argv hoặc log. Vault Agent dùng giá trị mới ở lần authentication kế tiếp. Nếu provisioning không xác nhận được việc thay file thành công, phải cảnh báo và cấp credential mới trước khi token hiện tại chạm `token_max_ttl=4h`; không chờ đến khi Config Server mất khả năng xác thực. Khi SecretID đã quá hạn hoặc bị lộ, provisioning thu hồi/revoke theo accessor nếu có và phát hành SecretID mới qua cùng kênh được bảo vệ.
+The new file is atomically swapped on the same filesystem with `0600` permissions; the SecretID never appears in the terminal, `argv`, or logs. Vault Agent uses the new value on the next authentication. If provisioning cannot confirm the file replacement succeeded, it must alert and issue fresh credentials before the current token hits `token_max_ttl=4h`; do not wait until Config Server loses authentication. If a SecretID expires or is exposed, provisioning revokes it by accessor if available and issues a new SecretID over the same protected channel.
 
-Chạy Agent dưới service manager với thư mục credentials/secrets có quyền `0700` và token sink `0600`. Agent tự renew token và re-auth qua AppRole khi cần. Config Server trong lab đang nhận token qua biến môi trường lúc khởi động; sau khi Agent cấp token mới, nạp lại từ sink file rồi restart Config Server để process dùng token mới:
+Run the Agent under a service manager with `0700` credentials/secrets directories and a `0600` token sink. The Agent automatically renews the token and re-authenticates via AppRole as needed. Config Server in this lab receives the token via an environment variable at startup; after the Agent issues a new token, reload it from the sink file and restart Config Server so the process uses the new token:
 
 ~~~bash
 export VAULT_TOKEN="$(< /run/secrets/config-server-vault-token)"
@@ -387,11 +387,11 @@ chmod 600 /run/secrets/config-server-vault-token
 # Restart config-server with the approved service supervisor.
 ~~~
 
-Không dùng lại dev/root token để gia hạn hoặc cấp lại token runtime. Nếu AppRole credential bị thu hồi, dừng và yêu cầu platform admin provision lại qua kênh secret delivery; không chuyển Secret ID vào command line.
+Never reuse the dev/root token to renew or reissue runtime tokens. If AppRole credentials are revoked, stop and request a platform admin to re-provision via the secret delivery channel; never pass the Secret ID on the command line.
 
-## 7. Cấu hình Config Server dùng đồng thời Git và Vault
+## 7. Configure Config Server to Use Git and Vault Simultaneously
 
-Config Server cần các dependency chính:
+Config Server requires these core dependencies:
 
 ~~~xml
 <dependencies>
@@ -414,9 +414,9 @@ Config Server cần các dependency chính:
 </dependencies>
 ~~~
 
-Dùng Spring Cloud BOM tương thích với Spring Boot version của dự án và dependency management tương ứng cho Spring Vault. spring-vault-core cho phép Config Server dùng các phương thức xác thực được Spring Vault hỗ trợ, chẳng hạn AppRole hoặc Kubernetes auth. Bài lab dùng token server-side để minh họa luồng cơ bản; production nên dùng workload identity thay cho token quản trị dài hạn.
+Use a Spring Cloud BOM compatible with your project's Spring Boot version and matching dependency management for Spring Vault. `spring-vault-core` lets Config Server use authentication methods supported by Spring Vault, such as AppRole or Kubernetes auth. This lab uses a server-side token to illustrate the basic flow; production should use workload identity instead of long-lived administrative tokens.
 
-Ứng dụng bật Config Server:
+Application enabling Config Server:
 
 ~~~java
 package com.example.configserver;
@@ -435,7 +435,7 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Cấu hình application.yml của Config Server:
+Configure `application.yml` for Config Server:
 
 ~~~yaml
 server:
@@ -474,53 +474,53 @@ management:
         include: health,info
 ~~~
 
-Hai profile git và vault kích hoạt hai loại Environment Repository. Thuộc tính order điều khiển ưu tiên giữa các repository: số nhỏ hơn có độ ưu tiên cao hơn. Trong bài lab, Vault có order 1 nên ghi đè Git có order 2 khi cùng một key xuất hiện ở cả hai nguồn.
+The two profiles `git` and `vault` activate two Environment Repository types. The `order` property controls precedence across repositories: smaller numbers have higher precedence. In this lab, Vault has `order: 1`, so it overrides Git (`order: 2`) when the same key appears in both sources.
 
-Config Server dùng token Vault được inject từ môi trường server. Vì vậy client chỉ gửi credential xác thực với Config Server; client không phải gửi X-Config-Token hoặc giữ token Vault. Nếu dùng cách mặc định chuyển Vault token qua header X-Config-Token, mỗi request tới Config Server cần token đó. Không dùng mô hình header này cho client không đáng tin cậy nếu mục tiêu là giấu Vault credential khỏi client.
+Config Server uses a Vault token injected from the server environment. Therefore clients only send credentials to authenticate with Config Server; clients do not need to send `X-Config-Token` or hold a Vault token. With the default approach of forwarding a Vault token via `X-Config-Token`, every request to Config Server requires that token. Never use that header model for untrusted clients if the goal is to hide Vault credentials from clients.
 
-Với production, ưu tiên Vault authentication gắn với workload identity như Kubernetes auth hoặc AppRole được quản lý đúng cách. Dùng HTTPS tới Vault, xác minh certificate và giữ skip-ssl-validation=false. Token có TTL, policy hẹp và quy trình renew/rotate; không dùng root token.
+For production, prefer Vault authentication tied to workload identity such as Kubernetes auth or properly managed AppRole. Use HTTPS to Vault, verify certificates, and keep `skip-ssl-validation=false`. Tokens should have TTLs, narrow policies, and renewal/rotation procedures; never use a root token.
 
-## 8. Hiểu precedence giữa Git và Vault
+## 8. Understand Precedence Between Git and Vault
 
-Với cấu hình order ở trên:
+With the `order` configuration above:
 
-| Backend | Order | Vai trò |
+| Backend | Order | Role |
 | --- | ---: | --- |
-| Vault | 1 | Ưu tiên cao hơn, chứa secret và override được phê duyệt |
-| Git | 2 | Cấu hình vận hành có review và lịch sử thay đổi |
+| Vault | 1 | Higher precedence, holds secrets and approved overrides |
+| Git | 2 | Reviewed operational configuration with change history |
 
-Trong Git có:
+Git contains:
 
 ~~~yaml
 config:
   precedence-probe: from-git
 ~~~
 
-Trong Vault có:
+Vault contains:
 
 ~~~text
 config.precedence-probe = from-vault
 ~~~
 
-Khi gọi Config Server cho orders-service/prod, giá trị hiệu lực dự kiến là from-vault. Response Environment giữ các PropertySource của backend; thứ tự và tên nguồn giúp xác minh key nào thắng.
+When querying Config Server for `orders-service/prod`, the expected effective value is `from-vault`. The Environment response preserves the backends' PropertySources; their order and source names verify which key wins.
 
-Mặc định Vault backend không dùng label khi tìm secret. Vì vậy label main trong request ở bài lab áp dụng cho Git, còn Vault tìm theo application/profile. Nếu cần ghim secret theo label, bật enable-label và tổ chức path có đủ ba phần application, profile, label theo tài liệu Vault backend. Không coi Git commit SHA là phiên bản Vault KV; hãy ghi nhận Vault KV version riêng trong release manifest.
+By default, the Vault backend does not use labels when looking up secrets. Thus the `main` label in this lab's requests applies to Git, while Vault searches by application/profile. If secrets must be pinned by label, turn on `enable-label` and structure paths with all three segments `application`, `profile`, and `label` per the Vault backend documentation. Do not treat a Git commit SHA as a Vault KV version; record the Vault KV version separately in the release manifest.
 
-Không nên dùng precedence để giấu một cấu hình quan trọng trong Vault mà không có tài liệu. Nếu cùng một key xuất hiện ở hai backend, ghi rõ backend sở hữu key và lý do override. Tốt nhất, Git quản lý phần lớn thuộc tính không bí mật, Vault quản lý secret; chỉ tạo key trùng trong bài lab hoặc khi có yêu cầu override có chủ đích.
+Do not rely on precedence to hide an important setting in Vault without documentation. If the same key exists in both backends, document which backend owns the key and why it is overridden. Ideally, Git manages non-secret properties and Vault manages secrets; introduce overlapping keys only in labs or when an intentional override is required.
 
-Nếu dùng composite profile với danh sách repository, thứ tự trong danh sách quyết định precedence. Nếu dùng các profile backend riêng biệt như git,vault, dùng thuộc tính order. Không nhầm thứ tự property source trong Config Server với thứ tự ưu tiên toàn cục của mọi nguồn trong Spring Environment phía client.
+If using a `composite` profile with a list of repositories, list order determines precedence. If using separate backend profiles like `git,vault`, use the `order` property. Do not confuse property source ordering inside Config Server with the global precedence order of all sources in the client's Spring Environment.
 
-## 9. Bảo vệ Config Server theo application name
+## 9. Protect Config Server by Application Name
 
-HTTP Basic chỉ xác thực người gọi. Mặc định, một người dùng đã xác thực có thể yêu cầu cấu hình của application bất kỳ nếu biết tên application. Khi Environment chứa secret, cần thêm authorization theo application path.
+HTTP Basic only authenticates the caller. By default, an authenticated user can request configuration for any application if it knows the application name. When the Environment contains secrets, add authorization based on the application path.
 
-Ví dụ, username của client phải bằng application name mà nó được phép đọc:
+For example, a client's username must match the application name it is permitted to read:
 
-- orders-service chỉ được GET /orders-service/**.
-- payment-service chỉ được GET /payment-service/**.
-- Một client orders-service gọi GET /payment-service/prod/main phải nhận HTTP 403.
+- `orders-service` may only `GET /orders-service/**`.
+- `payment-service` may only `GET /payment-service/**`.
+- An `orders-service` client calling `GET /payment-service/prod/main` must receive HTTP 403.
 
-Thêm code security vào Config Server:
+Add security code to Config Server:
 
 ~~~java
 package com.example.configserver;
@@ -596,15 +596,15 @@ public class ConfigServerSecurity {
 }
 ~~~
 
-Đoạn code dùng InMemoryUserDetailsManager để bài lab dễ chạy. Password lấy từ biến môi trường và được PasswordEncoder mã hóa trong bộ nhớ. Không dùng in-memory user store cho hệ thống nhiều service production; hãy thay bằng identity provider, LDAP hoặc OAuth2/JWT và map claim/service identity vào application name.
+This snippet uses `InMemoryUserDetailsManager` for ease of running the lab. Passwords come from environment variables and are encoded in memory by `PasswordEncoder`. Do not use an in-memory user store for multi-service production systems; replace it with an identity provider, LDAP, or OAuth2/JWT and map claims/service identities to application names.
 
-Authorization ở đây dựa trên path segment application. Nếu client dùng tên application khác với username, request sẽ bị từ chối. Đây là chủ ý: danh tính và application name cần được liên kết rõ ràng. Nếu một workload cần đọc nhiều application, cấp một role/policy riêng có danh sách allowlist thay vì bỏ kiểm tra.
+Authorization here is based on the `application` path segment. If a client uses an application name different from its username, the request is denied. This is intentional: identity and application name must be explicitly bound. If a workload needs to read multiple applications, assign a dedicated role/policy with an allowlist rather than bypassing the check.
 
-Quy tắc anyRequest().denyAll() giới hạn server chỉ phục vụ endpoint health và Config API đã được kiểm tra. Nếu triển khai thêm webhook /monitor, endpoint mã hóa hoặc API quản trị, hãy khai báo rule riêng cho danh tính vận hành tương ứng.
+The `anyRequest().denyAll()` rule restricts the server to serving only the health endpoint and the checked Config API. If you add a `/monitor` webhook, encryption endpoint, or admin API, declare explicit rules for the corresponding operational identities.
 
-## 10. Cấp credential cho Config Server
+## 10. Supply Credentials to Config Server
 
-Trước khi khởi động server, cấp các biến môi trường từ secret manager hoặc terminal lab:
+Before starting the server, supply the environment variables from a secret manager or the lab terminal:
 
 ~~~bash
 export CONFIG_REPO_URI=file:///absolute/path/to/config-repo
@@ -620,9 +620,9 @@ printf '\n'
 export PAYMENT_CONFIG_PASSWORD
 ~~~
 
-Token Vault là identity của Config Server, không phải của client. Hai password HTTP Basic được nhập bằng prompt ẩn trong terminal tương tác và chỉ được đưa vào environment của tiến trình client; không gõ chúng thành nội dung lệnh. Git token, nếu dùng remote repository, cũng là credential riêng và chỉ có quyền đọc; cấp nó qua credential helper hoặc secret file được bảo vệ.
+The Vault token belongs to Config Server's identity, not the clients'. The two HTTP Basic passwords are entered via hidden prompts in an interactive terminal and placed only into the client processes' environments; never type them directly into commands. The Git token, if using a remote repository, is also a separate read-only credential supplied via a credential helper or protected secret file.
 
-Kiểm tra các biến đã tồn tại mà không in giá trị:
+Verify the variables exist without printing their values:
 
 ~~~bash
 test -n "$VAULT_TOKEN" && echo "Vault token is configured"
@@ -630,20 +630,20 @@ test -n "$ORDERS_CONFIG_PASSWORD" && echo "Orders client credential is configure
 test -n "$PAYMENT_CONFIG_PASSWORD" && echo "Payment client credential is configured"
 ~~~
 
-Không dùng lệnh env, printenv hoặc echo biến secret trong log CI. Không truyền secret trong command-line argument nếu nền tảng có secret file hoặc workload identity.
+Never run `env`, `printenv`, or `echo` on secret variables in CI logs. Never pass secrets as command-line arguments if the platform provides secret files or workload identity.
 
-Khởi động Config Server:
+Start Config Server:
 
 ~~~bash
 cd config-server
 mvn spring-boot:run
 ~~~
 
-Nếu server không khởi động, kiểm tra lần lượt Git URI, quyền đọc repository, Vault address, token policy và TLS. Không tắt certificate verification để bỏ qua lỗi TLS trong production.
+If the server fails to start, check in order: Git URI, repository read permissions, Vault address, token policy, and TLS. Never disable certificate verification to bypass TLS errors in production.
 
-## 11. Kiểm tra Environment hợp nhất trước khi chạy client
+## 11. Verify the Merged Environment Before Running Clients
 
-Gọi endpoint của orders-service:
+Query the endpoint for `orders-service`:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -682,21 +682,21 @@ curl --fail --silent --show-error \
     }'
 ~~~
 
-Khi chạy lệnh trong terminal tương tác, curl với tùy chọn --user orders-service sẽ hỏi password mà không đặt password trong command line hoặc shell history. Nhập password từ credential store đã được duyệt. Trong mô hình này không gửi header X-Config-Token. Config Server tự xác thực với Vault bằng token server-side.
+When run in an interactive terminal, `curl` with `--user orders-service` prompts for the password without putting it on the command line or in shell history. Enter the password from an approved credential store. In this model, no `X-Config-Token` header is sent. Config Server authenticates to Vault itself using the server-side token.
 
-Response JSON dự kiến có metadata application/profile/label và nhiều property source. Tên property source cụ thể phụ thuộc phiên bản backend. Kiểm tra:
+The JSON response should include application/profile/label metadata and multiple property sources. Exact property source names depend on the backend version. Verify:
 
-- Có source từ Git chứa platform.region và orders.http.read-timeout.
-- Có source từ Vault chứa spring.datasource.username và spring.datasource.password.
-- Git version phản ánh commit đã đọc.
-- config.precedence-probe có giá trị hiệu lực from-vault.
-- Response được trả cho đúng application và profile.
+- A Git source contains `platform.region` and `orders.http.read-timeout`.
+- A Vault source contains `spring.datasource.username` and `spring.datasource.password`.
+- The Git `version` reflects the commit read.
+- `config.precedence-probe` has effective value `from-vault`.
+- The response is returned for the requested application and profile.
 
-Projection trên chỉ xuất application/profile/label/version, category nguồn được ánh xạ, và trạng thái key có mặt; không xuất property values hoặc raw property source names. precedenceProbeSourceCategories phải liệt kê vault trước git theo thứ tự repository đã cấu hình. Nếu key password không có mặt hoặc category không đúng, dừng kiểm tra và xem lại policy, Vault path, profile và repository order trong kênh quản trị; không in raw Environment response.
+The projection above outputs only application/profile/label/version, mapped source categories, and key-presence flags; it does not print property values or raw property source names. `precedenceProbeSourceCategories` must list `vault` before `git` according to the configured repository order. If the password key is missing or categories are wrong, stop testing and review policy, Vault path, profile, and repository order through an administrative channel; never print the raw Environment response.
 
-## 12. Tạo Config Client orders-service
+## 12. Create Config Client `orders-service`
 
-Thêm dependency Config Client:
+Add the Config Client dependency:
 
 ~~~xml
 <dependency>
@@ -705,7 +705,7 @@ Thêm dependency Config Client:
 </dependency>
 ~~~
 
-Dùng Spring Cloud BOM tương thích với Config Server. Cấu hình application.yml:
+Use a Spring Cloud BOM compatible with Config Server. Configure `application.yml`:
 
 ~~~yaml
 spring:
@@ -722,9 +722,9 @@ spring:
       label: main
 ~~~
 
-Trong production, dùng HTTPS thay cho HTTP và inject password qua secret manager. Không commit giá trị password. Config Client không cần khai báo Git URI, Git token, Vault address hoặc Vault token; tất cả được giữ ở phía Config Server.
+In production, use HTTPS instead of HTTP and inject the password via a secret manager. Never commit password values. Config Client does not need to declare Git URI, Git token, Vault address, or Vault token; all of those remain on the Config Server side.
 
-Một bean có thể bind thuộc tính thông thường và secret:
+A bean can bind both regular properties and secrets:
 
 ~~~java
 @ConfigurationProperties(prefix = "spring.datasource")
@@ -734,11 +734,11 @@ public record OrdersDatabaseProperties(
 }
 ~~~
 
-Không expose record này qua endpoint chẩn đoán hoặc log object. Trong ứng dụng thật, Spring Boot datasource auto-configuration có thể bind trực tiếp các property spring.datasource; ví dụ record chỉ minh họa việc secret đã vào Environment phía client.
+Do not expose this record via diagnostic endpoints or log the object. In real applications, Spring Boot's datasource auto-configuration binds `spring.datasource` properties directly; the example record merely illustrates that the secret has entered the client's Environment.
 
-## 13. Tạo Config Client payment-service
+## 13. Create Config Client `payment-service`
 
-Cấu hình payment-service/application.yml:
+Configure `payment-service/application.yml`:
 
 ~~~yaml
 spring:
@@ -755,33 +755,33 @@ spring:
       label: main
 ~~~
 
-Payment service nhận Git properties của payment-service và secret từ Vault path tương ứng. Nó không cần biết token Vault hoặc token Git.
+`payment-service` receives Git properties for `payment-service` and secrets from its corresponding Vault path. It does not need to know the Vault token or Git token.
 
-Nếu hai client dùng chung một username/password, authorization theo application name sẽ không còn phân biệt được service. Mỗi workload phải có danh tính riêng, credential riêng và quyền chỉ đọc application của nó.
+If two clients share the same username/password, authorization by application name can no longer distinguish services. Every workload must have its own identity, credentials, and permission to read only its own application.
 
-## 14. Kiểm thử phân quyền bằng curl
+## 14. Test Authorization with `curl`
 
-Đây là phần quan trọng nhất của bài lab. Thực hiện cả truy cập hợp lệ và truy cập chéo.
+This is the most important part of the lab. Run both valid and cross-application access tests.
 
-Các lệnh bên dưới chỉ ghi HTTP status bằng --output /dev/null và --write-out; chúng không in response body chứa Environment. Với request có Basic auth, dùng --user chỉ kèm username để curl hỏi password tương tác. Chạy trong terminal thật, không dùng shell script/CI non-interactive cho prompt này.
+The commands below record only HTTP status via `--output /dev/null` and `--write-out`; they do not print the Environment response body. For requests with Basic auth, pass `--user` with only the username so `curl` prompts interactively for the password. Run in a real terminal, not in a non-interactive shell script/CI for this prompt.
 
-| Test | Credential | Request | Kết quả mong đợi |
+| Test | Credential | Request | Expected Result |
 | --- | --- | --- | --- |
-| AUTH-01 | Không có | GET orders-service/prod/main | 401 Unauthorized |
+| AUTH-01 | None | GET orders-service/prod/main | 401 Unauthorized |
 | AUTH-02 | orders-service | GET orders-service/prod/main | 200 OK |
 | AUTH-03 | orders-service | GET payment-service/prod/main | 403 Forbidden |
 | AUTH-04 | payment-service | GET payment-service/prod/main | 200 OK |
 | AUTH-05 | payment-service | GET orders-service/prod/main | 403 Forbidden |
-| AUTH-06 | Sai password | GET orders-service/prod/main | 401 Unauthorized |
+| AUTH-06 | Wrong password | GET orders-service/prod/main | 401 Unauthorized |
 
-Kiểm thử không xác thực:
+Test unauthenticated access:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' \
   http://localhost:8888/orders-service/prod/main
 ~~~
 
-Kiểm thử orders-service đọc cấu hình của chính nó:
+Test `orders-service` reading its own configuration:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' \
@@ -789,7 +789,7 @@ curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' 
   http://localhost:8888/orders-service/prod/main
 ~~~
 
-Kiểm thử orders-service cố đọc secret của payment-service:
+Test `orders-service` attempting to read `payment-service` secrets:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' \
@@ -797,9 +797,9 @@ curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' 
   http://localhost:8888/payment-service/prod/main
 ~~~
 
-Kết quả phải là 403. Request đã xác thực thành công nhưng application path không khớp principal.
+The result must be 403. The request authenticated successfully, but the application path does not match the principal.
 
-Kiểm thử payment-service đọc cấu hình của chính nó:
+Test `payment-service` reading its own configuration:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' \
@@ -807,7 +807,7 @@ curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' 
   http://localhost:8888/payment-service/prod/main
 ~~~
 
-Kiểm thử payment-service cố đọc orders-service:
+Test `payment-service` attempting to read `orders-service`:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' \
@@ -815,9 +815,9 @@ curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' 
   http://localhost:8888/orders-service/prod/main
 ~~~
 
-Kết quả phải là 403. Không chỉ kiểm tra response code; ghi nhận test result, application path và principal trong audit log mà không ghi password hoặc Authorization header.
+The result must be 403. Do not check only the status code; record the test result, application path, and principal in the audit log without logging passwords or the `Authorization` header.
 
-Kiểm thử AUTH-06 với password sai:
+Test AUTH-06 with an invalid password:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' \
@@ -825,24 +825,24 @@ curl --silent --show-error --output /dev/null --write-out 'HTTP %{http_code}\n' 
   http://localhost:8888/orders-service/prod/main
 ~~~
 
-Khi curl hỏi password, nhập một password giả không đúng trong môi trường lab. Kết quả phải là HTTP 401. Không thêm password giả vào command line hoặc script; lệnh chỉ xuất status và bỏ response body.
+When `curl` prompts for a password, enter an incorrect dummy password in the lab environment. The result must be HTTP 401. Never add a dummy password on the command line or in a script; the command outputs only the status and discards the response body.
 
-## 15. Kiểm thử Git và Vault độc lập
+## 15. Test Git and Vault Independently
 
-Khi request Environment thất bại, cần biết backend nào gây lỗi. Có thể tạm thực hiện các kiểm tra độc lập trong môi trường lab.
+When an Environment request fails, you need to know which backend caused the failure. You can temporarily run independent checks in the lab environment.
 
-**Kiểm tra Git**
+**Check Git**
 
 ~~~bash
 git -C config-repo status --short
 git -C config-repo log -1 --oneline
 ~~~
 
-Xác nhận Config Server dùng đúng repository và label main. Với remote Git, thử clone/fetch bằng danh tính read-only từ môi trường kiểm thử, không in token.
+Confirm Config Server uses the expected repository and `main` label. For remote Git, test cloning/fetching with the read-only identity from the test environment without printing tokens.
 
-**Kiểm tra Vault**
+**Check Vault**
 
-Lệnh metadata cần quyền read trên metadata path; chạy phần này bằng identity vận hành metadata-reader đã được duyệt. Config Server token chỉ cần quyền read trên data path và cố ý không được cấp quyền metadata/list. Sau đó nạp lại scoped Config Server token từ file bảo vệ trước khi chạy capability checks.
+Metadata commands require `read` permission on the metadata path; run this part using an approved `metadata-reader` operational identity. Config Server's token needs only `read` on the data path and is intentionally denied metadata/list permissions. Afterward, reload the scoped Config Server token from the protected file before running capability checks.
 
 ~~~bash
 vault kv metadata get -format=json -mount=config-kv orders-service,prod \
@@ -860,52 +860,52 @@ vault token capabilities -format=json config-kv/metadata/orders-service,prod \
   | jq -e 'index("deny") != null and index("list") == null'
 ~~~
 
-Lệnh metadata chỉ xuất version/timestamp/deletion state, không đọc secret data. Capability check dùng token hiện tại trong VAULT_TOKEN; trước khi chạy phải xác nhận đó là scoped Config Server token như phần 6, không phải dev/root token. Không truyền token vào argv.
+The metadata command outputs only version/timestamp/deletion state without reading secret data. Capability checks inspect the current token in `VAULT_TOKEN`; before running, verify it is the scoped Config Server token from section 6, not the dev/root token. Never pass tokens in `argv`.
 
-Nếu Vault đọc được nhưng Config Server không trả secret, kiểm tra token server-side, mount path, kv-version và profile separator. Với KV v2, CLI dùng mount/path logic, còn API nội bộ có data/; cấu hình kv-version=2 giúp backend xử lý khác biệt này.
+If Vault is readable directly yet Config Server does not return secrets, check the server-side token, mount path, `kv-version`, and profile separator. For KV v2, the CLI uses logical `mount/path`, whereas the internal API includes `data/`; setting `kv-version=2` lets the backend handle this difference.
 
-## 16. Kiểm thử thứ tự ưu tiên Git và Vault
+## 16. Test Precedence Between Git and Vault
 
-Trong Git có giá trị:
+Git holds:
 
 ~~~yaml
 config:
   precedence-probe: from-git
 ~~~
 
-Trong Vault có giá trị:
+Vault holds:
 
 ~~~text
 config.precedence-probe = from-vault
 ~~~
 
-Do Vault có order 1 và Git có order 2, kết quả hiệu lực dự kiến là from-vault. Dùng lệnh jq ở phần trước để kiểm tra giá trị đầu tiên xuất hiện trong propertySources.
+Because Vault has `order: 1` and Git has `order: 2`, the expected effective value is `from-vault`. Use the `jq` command from the earlier section to inspect the first occurrence in `propertySources`.
 
-Thử bỏ key precedence-probe khỏi Vault trong môi trường lab. Khi đó Config Server phải trả giá trị từ Git là from-git. Việc này chứng minh Git vẫn là nguồn fallback cho key không có ở Vault.
+Try removing `precedence-probe` from Vault in the lab environment. Config Server must then return `from-git` from Git. This proves Git remains the fallback source for keys absent from Vault.
 
-Không nên dùng Vault như nơi ghi đè tùy tiện mọi property. Định nghĩa ownership:
+Do not use Vault as an ad-hoc place to override arbitrary properties. Define clear ownership:
 
-- Git sở hữu timeout, feature flag, endpoint không nhạy cảm, retry policy và release metadata.
-- Vault sở hữu password, token, private credential và secret theo service.
-- Nếu cùng key có mặt ở cả hai backend, ghi rõ lý do và test precedence.
+- Git owns timeouts, feature flags, non-sensitive endpoints, retry policies, and release metadata.
+- Vault owns passwords, tokens, private credentials, and per-service secrets.
+- If the same key exists in both backends, document why and test precedence.
 
-## 17. Kiểm thử khi một backend không sẵn sàng
+## 17. Test When One Backend Is Unavailable
 
-Mặc định, composite Environment có thể thất bại toàn bộ nếu một repository thành phần không lấy được dữ liệu. Điều này thường phù hợp với cấu hình có secret bắt buộc: Config Server không nên âm thầm trả Environment thiếu password rồi để client chạy với trạng thái không xác định.
+By default, a composite Environment can fail entirely if one constituent repository cannot retrieve data. This is usually appropriate when configuration includes mandatory secrets: Config Server should not silently return an Environment missing a password and let a client boot in an undefined state.
 
-Các tình huống thử trong lab:
+Lab test scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Git repository không truy cập được | Config fetch thất bại hoặc báo lỗi backend |
-| Vault token hết hạn/bị thu hồi | Secret fetch thất bại; không coi secret là giá trị rỗng hợp lệ |
-| Vault policy thiếu read | Request thất bại và audit ghi nhận permission denied |
-| Secret path sai | Environment không có secret; startup/validation của client phải fail theo policy |
-| Git có giá trị nhưng Vault key bắt buộc mất | Client không được dùng một password mặc định nguy hiểm |
+| Git repository unreachable | Config fetch fails or reports backend error |
+| Vault token expired/revoked | Secret fetch fails; empty value is not treated as valid |
+| Vault policy lacks read | Request fails and audit logs permission denied |
+| Incorrect secret path | Environment lacks the secret; client startup/validation must fail per policy |
+| Git has values while a required Vault key is missing | Client must not fall back to a dangerous default password |
 
-Chỉ cấu hình failOnCompositeError=false khi đã định nghĩa rõ backend nào có thể thiếu và ứng dụng có fallback an toàn. Với credential bắt buộc, fail closed thường là lựa chọn đúng hơn.
+Set `failOnCompositeError=false` only when you have explicitly defined which backends may be absent and the application has safe fallbacks. For mandatory credentials, failing closed is usually the safer choice.
 
-Có thể thêm validation khi startup:
+You can add startup validation:
 
 ~~~java
 @Component
@@ -925,11 +925,11 @@ public class RequiredConfigurationCheck implements ApplicationRunner {
 }
 ~~~
 
-Đoạn kiểm tra chỉ minh họa yêu cầu key bắt buộc. Không log giá trị. Trong ứng dụng thật, dùng Bean Validation với @ConfigurationProperties để xác thực nhóm cấu hình và trả lỗi rõ ràng nếu secret thiếu.
+This check merely illustrates requiring mandatory keys. Never log values. In real applications, use Bean Validation with `@ConfigurationProperties` to validate configuration groups and return clear errors if secrets are missing.
 
-## 18. Kiểm thử bằng JUnit cho authorization
+## 18. Testing Authorization with JUnit
 
-Có thể tự động hóa các trường hợp truy cập chéo bằng Spring Boot integration test. Ví dụ dùng TestRestTemplate trong Config Server test context:
+You can automate cross-access test cases with a Spring Boot integration test. Example using `TestRestTemplate` in Config Server's test context:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -969,52 +969,52 @@ class ConfigServerAuthorizationIT {
 }
 ~~~
 
-Các import chính gồm SpringBootTest, Autowired, TestRestTemplate, ResponseEntity, HttpStatus, JUnit Test và AssertJ. Test password phải là giá trị giả dành riêng cho test; không dùng secret production.
+Key imports include `SpringBootTest`, `Autowired`, `TestRestTemplate`, `ResponseEntity`, `HttpStatus`, JUnit `Test`, and AssertJ. Test passwords must be dummy values dedicated to testing; never use production secrets.
 
-Nếu muốn test toàn bộ Git/Vault integration, dùng test environment cô lập với Git fixture và Vault test server/Testcontainer. Test phải kiểm tra cả status code, property source và precedence. Không để integration test phụ thuộc Vault production hoặc một Git repository dùng chung.
+To test full Git/Vault integration, use an isolated test environment with a Git fixture and a Vault test server/Testcontainer. Tests must verify status codes, property sources, and precedence. Never let integration tests depend on production Vault or a shared Git repository.
 
-## 19. Xác minh client nhận secret mà không in secret
+## 19. Verify Clients Receive Secrets Without Printing Secrets
 
-Một bài test end-to-end cần chứng minh client nhận đúng secret nhưng không đưa giá trị ra terminal.
+An end-to-end test must prove the client received the right secret without printing its value to the terminal.
 
-Các cách an toàn hơn:
+Safer approaches:
 
-- Kiểm tra property key tồn tại trong Environment mà không in value.
-- Thực hiện kết nối database thử bằng credential được cấp.
-- Gọi API test yêu cầu token và chỉ ghi nhận HTTP status.
-- Dùng metric hoặc health contributor chỉ trả trạng thái credential hợp lệ.
-- So sánh Vault KV version hoặc release metadata, không so sánh plaintext.
+- Verify the property key exists in the Environment without printing its value.
+- Perform a test database connection using the supplied credentials.
+- Call a test API requiring the token and record only the HTTP status.
+- Use a metric or health contributor that reports only valid credential status.
+- Compare Vault KV versions or release metadata instead of plaintext values.
 
-Không expose /actuator/env hoặc /actuator/configprops rộng trong production chỉ để kiểm tra secret. Nếu bật endpoint trong lab, giữ authentication, giới hạn network và sanitization; sau khi kiểm tra, tắt hoặc thu hẹp exposure.
+Never broadly expose `/actuator/env` or `/actuator/configprops` in production just to inspect secrets. If enabled in a lab, enforce authentication, network restrictions, and sanitization; disable or narrow exposure once verification finishes.
 
-## 20. Thay đổi secret và refresh client
+## 20. Rotate Secrets and Refresh Clients
 
-Khi password hoặc token thay đổi trong Vault, cần bảo đảm Config Server đọc version mới và client nạp lại Environment. Git webhook không tự thông báo thay đổi Vault KV. Phải có quy trình refresh riêng cho nguồn Vault, ví dụ thao tác vận hành có kiểm soát hoặc cơ chế kiểm tra version/refresh do nền tảng xây dựng.
+When a password or token changes in Vault, ensure Config Server reads the new version and clients reload their Environment. Git webhooks do not automatically announce Vault KV changes. There must be a separate refresh workflow for Vault sources, such as a controlled operational procedure or a platform-built version-checking/refresh mechanism.
 
-Quy trình cơ bản:
+Basic procedure:
 
-1. Ghi version mới vào Vault KV v2.
-2. Xác nhận Config Server đọc được secret mới cho đúng application/profile.
-3. Xác nhận Config Server không cache hoặc giữ version cũ theo cấu hình hiện tại.
-4. Gọi refresh một client canary hoặc triển khai lại canary.
-5. Xác nhận bean/DataSource/client dùng credential mới bằng kết nối thử.
-6. Refresh hoặc rollout các instance còn lại.
-7. Chỉ thu hồi credential cũ sau khi mọi instance đã chuyển đổi và connection cũ đã drain.
+1. Write a new version to Vault KV v2.
+2. Confirm Config Server reads the new secret for the right application/profile.
+3. Confirm Config Server does not cache or retain the old version under its current settings.
+4. Trigger refresh on a canary client or redeploy the canary.
+5. Verify beans/`DataSource`/clients use the new credential via a test connection.
+6. Refresh or roll out the remaining instances.
+7. Revoke the old credential only after all instances have transitioned and old connections have drained.
 
-Endpoint /actuator/refresh làm mới Environment của một client instance; Spring Cloud Bus có thể phát refresh cho nhiều client nếu hệ thống đã cấu hình Bus. Không coi HTTP 200 là bằng chứng secret đã được áp dụng. Nếu bean hoặc pool giữ credential lúc khởi tạo, cần thay thế resource có kiểm soát hoặc rolling restart.
+The `/actuator/refresh` endpoint refreshes a single client instance's Environment; Spring Cloud Bus can broadcast refreshes across multiple clients if Bus is configured. Never treat HTTP 200 as proof that the secret has taken effect. If beans or pools cache credentials at initialization, perform controlled resource replacement or a rolling restart.
 
-## 21. Rollback và versioning
+## 21. Rollback and Versioning
 
-Git và Vault có lịch sử/version riêng:
+Git and Vault maintain separate histories and versions:
 
-| Nguồn | Cách truy vết | Cách rollback |
+| Source | How to Trace | How to Roll Back |
 | --- | --- | --- |
-| Git | Commit SHA, branch, immutable tag | Revert commit hoặc chọn label đã phát hành |
-| Vault KV v2 | Secret version và metadata | Xác minh metadata; dùng automation provider-side để restore/reissue thành version mới mà không xuất payload |
-| Config Server | Application/profile/label và Git version | Xác minh Environment sau khi backend đã rollback |
-| Config Client | Release ID và trạng thái runtime | Refresh/restart theo từng instance và kiểm tra hành vi |
+| Git | Commit SHA, branch, immutable tag | Revert commit or select a previously released label |
+| Vault KV v2 | Secret version and metadata | Check metadata; use provider-side automation to restore/reissue as a new version without printing payloads |
+| Config Server | Application/profile/label and Git version | Verify Environment after backends have rolled back |
+| Config Client | Release ID and runtime status | Refresh/restart per instance and verify behavior |
 
-Vault KV v2 cho phép xem metadata của một version cũ mà không đọc secret data. Chạy truy vấn metadata bằng identity metadata-reader được cấp quyền read metadata; không mở rộng policy runtime của Config Server chỉ để chạy truy vấn vận hành:
+Vault KV v2 lets you inspect metadata of an older version without reading secret data. Run metadata queries using a `metadata-reader` identity granted metadata read permissions; do not broaden Config Server's runtime policy just to run operational queries:
 
 ~~~bash
 vault kv metadata get -format=json -mount=config-kv orders-service,prod \
@@ -1027,65 +1027,65 @@ vault kv metadata get -format=json -mount=config-kv orders-service,prod \
     }'
 ~~~
 
-Không dùng vault kv get trong runbook/evidence vì lệnh đó hiển thị secret values. Để khôi phục, dùng secret provisioning pipeline hoặc automation đã được phê duyệt để copy/reissue provider-side và ghi một version mới mà không đưa payload qua terminal. Không sửa lịch sử hoặc xóa version cũ chỉ để làm cho metadata trông như chưa từng thay đổi.
+Never use `vault kv get` in runbooks or evidence gathering because it displays secret values. To restore, use an approved secret provisioning pipeline or automation to copy/reissue provider-side and write a new version without passing payloads through a terminal. Never rewrite history or destroy old versions merely to make metadata look unchanged.
 
-Git rollback và Vault rollback phải được phối hợp trong cùng release manifest. Một commit Git cũ không tự khôi phục Vault secret version cũ.
+Git rollbacks and Vault rollbacks must be coordinated in the same release manifest. Rolling back to an older Git commit does not automatically restore an older Vault secret version.
 
-## 22. Những lỗi thường gặp
+## 22. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Config Server không khởi động | Git URI, Vault address hoặc token sai | Kiểm tra log backend đã sanitize và biến môi trường tồn tại |
-| Config Server trả lỗi Vault | Sai mount, kv-version hoặc policy | Kiểm tra mount KV v2, path và token capabilities |
-| Git có cấu hình nhưng không có secret | Vault backend không hoạt động hoặc secret path sai | Gọi Vault test path và Config Server endpoint |
-| Client nhận 401 | Basic credential thiếu hoặc sai | Kiểm tra client identity/password và server user store |
-| Client nhận 403 khi đọc chính nó | Username không khớp application path | So sánh spring.application.name với principal |
-| Orders đọc được payment | Authorization matcher không được áp dụng hoặc filter chain khác thắng | Kiểm thử request chéo và kiểm tra SecurityFilterChain |
-| Vault token xuất hiện ở client | Dùng X-Config-Token header thay vì server-side auth | Chuyển Vault authentication sang Config Server identity |
-| Giá trị Git thắng ngoài dự kiến | order hoặc active profiles không đúng | Kiểm tra order và propertySources |
-| Secret cũ sau refresh | Config Server chưa thấy Vault version mới hoặc bean giữ giá trị cũ | Kiểm tra backend version, Environment và bean lifecycle |
-| Một backend lỗi nhưng client vẫn khởi động | Composite failure bị bỏ qua hoặc fallback không an toàn | Kiểm tra failOnCompositeError và validation |
-| Secret xuất hiện trong log | In response Environment hoặc bật HTTP debug | Xóa log nhạy cảm, rotate secret và sửa logging |
+| Config Server fails to start | Invalid Git URI, Vault address, or token | Check sanitized backend logs and verify environment variables exist |
+| Config Server returns Vault error | Wrong mount, `kv-version`, or policy | Check KV v2 mount, path, and token capabilities |
+| Git config present but secrets missing | Vault backend inactive or wrong secret path | Test Vault path directly and check Config Server endpoint |
+| Client receives 401 | Missing or invalid Basic credentials | Check client identity/password and server user store |
+| Client receives 403 reading itself | Username does not match application path | Compare `spring.application.name` with principal |
+| `orders` can read `payment` | Authorization matcher not applied or another filter chain matched first | Run cross-access tests and inspect `SecurityFilterChain` |
+| Vault token appears on client | Using `X-Config-Token` header instead of server-side auth | Move Vault authentication to Config Server identity |
+| Git value wins unexpectedly | Wrong `order` or active profiles | Check `order` and `propertySources` |
+| Stale secret after refresh | Config Server has not seen new Vault version or bean holds old value | Check backend version, Environment, and bean lifecycle |
+| Client still starts when one backend fails | Composite failure ignored or unsafe fallback | Check `failOnCompositeError` and validation |
+| Secrets appear in logs | Printing Environment response or enabling HTTP debug logging | Purge sensitive logs, rotate secrets, and fix logging config |
 
-## 23. Checklist hoàn thành dự án
+## 23. Project Completion Checklist
 
-- [ ] Git repository chỉ chứa cấu hình không bí mật.
-- [ ] Config Server đọc Git bằng danh tính read-only.
-- [ ] Vault mount được xác nhận là KV v2.
-- [ ] Vault policy chỉ cấp read cho các path cần thiết.
-- [ ] Config Server dùng token/identity Vault server-side.
-- [ ] Client không cần Git token hoặc Vault token.
-- [ ] Git và Vault được cấu hình order có chủ đích.
-- [ ] Key trùng được kiểm thử precedence.
-- [ ] Orders client đọc được orders Environment.
-- [ ] Orders client bị 403 khi yêu cầu payment Environment.
-- [ ] Payment client đọc được payment Environment.
-- [ ] Payment client bị 403 khi yêu cầu orders Environment.
-- [ ] Request không xác thực nhận 401.
-- [ ] Secret key có mặt nhưng giá trị không bị in ra log.
-- [ ] Git revision và Vault KV version được ghi trong release metadata.
-- [ ] Có quy trình refresh/rotation và rollback cho cả hai backend.
-- [ ] Config Server dùng HTTPS trong môi trường triển khai thật.
-- [ ] Actuator và endpoint quản trị được bảo vệ.
+- [ ] Git repository contains only non-secret configuration.
+- [ ] Config Server reads Git using a read-only identity.
+- [ ] Vault mount is verified as KV v2.
+- [ ] Vault policy grants `read` only to required paths.
+- [ ] Config Server uses a server-side Vault token/identity.
+- [ ] Clients do not require a Git token or Vault token.
+- [ ] Git and Vault have deliberate `order` settings.
+- [ ] Precedence tested with overlapping keys.
+- [ ] Orders client can read the `orders` Environment.
+- [ ] Orders client receives 403 when requesting the `payment` Environment.
+- [ ] Payment client can read the `payment` Environment.
+- [ ] Payment client receives 403 when requesting the `orders` Environment.
+- [ ] Unauthenticated requests receive 401.
+- [ ] Secret keys are present without printing values to logs.
+- [ ] Git revision and Vault KV version are recorded in release metadata.
+- [ ] Refresh/rotation and rollback procedures exist for both backends.
+- [ ] Config Server uses HTTPS in real deployment environments.
+- [ ] Actuator and management endpoints are secured.
 
-## 24. Mục tiêu cần đạt sau bài học
+## 24. Post-Lesson Objectives
 
-Sau khi hoàn thành lab, người học cần có thể:
+After completing this lab, learners should be able to:
 
-- Giải thích vì sao Git và Vault phục vụ hai loại dữ liệu cấu hình khác nhau.
-- Cấu hình Config Server đọc đồng thời Git và Vault KV v2.
-- Tổ chức secret theo application/profile.
-- Tạo Vault policy read-only cho identity của Config Server.
-- Giải thích vì sao client không nên giữ Vault token khi Config Server xác thực với Vault ở server-side.
-- Thiết lập thứ tự ưu tiên giữa Git và Vault.
-- Bảo vệ Config Server bằng xác thực và authorization theo application path.
-- Viết kiểm thử 401, 403 và 200 cho các danh tính client.
-- Xác minh Environment hợp nhất mà không in plaintext secret.
-- Thiết kế refresh, rotation và rollback phối hợp giữa Git và Vault.
+- Explain why Git and Vault serve two distinct categories of configuration data.
+- Configure Config Server to read Git and Vault KV v2 simultaneously.
+- Organize secrets by application/profile.
+- Create a read-only Vault policy for Config Server's identity.
+- Explain why clients should not hold a Vault token when Config Server authenticates to Vault server-side.
+- Configure precedence order between Git and Vault.
+- Protect Config Server with authentication and per-application-path authorization.
+- Write 401, 403, and 200 tests for client identities.
+- Verify the merged Environment without printing plaintext secrets.
+- Design coordinated refresh, rotation, and rollback across Git and Vault.
 
-**Tự kiểm tra:** orders-service dùng đúng credential vẫn nhận HTTP 403 khi gọi endpoint của chính nó, trong khi payment-service truy cập thành công. Hãy xác định các bước cần kiểm tra: username của Basic authentication, application path, SecurityFilterChain, client name, và log authorization. Sau đó giải thích vì sao không nên sửa lỗi bằng cách cho mọi client quyền đọc tất cả application.
+**Self-check:** `orders-service` still receives HTTP 403 when calling its own endpoint using the right credentials, while `payment-service` succeeds. Identify the steps to inspect: the Basic authentication username, application path, `SecurityFilterChain`, client name, and authorization logs. Then explain why you must not fix the error by granting every client permission to read all applications.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Vault Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/vault-backend.html)
 - [Spring Cloud Config — Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html)

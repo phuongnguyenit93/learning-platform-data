@@ -1,14 +1,14 @@
-# Model và tests
+# Model and Tests
 
-## Giữ test kiến trúc ổn định trong CI
+## Keeping Architecture Tests Stable in CI
 
-Test kiến trúc chỉ có giá trị khi cho kết quả nhất quán trên máy lập trình viên và trong CI. Với Spring Modulith, có thể biến các quy tắc về ranh giới mô-đun, API công khai và phụ thuộc thành một bài kiểm tra tự động bằng `ApplicationModules.verify()`. Bài kiểm tra này phân tích cấu trúc ứng dụng, vì vậy nên được thiết kế độc lập với database, cấu hình môi trường và trạng thái của Spring application context.
+Architecture tests are only valuable when they produce consistent results on developer machines and in CI. With Spring Modulith, you can turn rules governing module boundaries, public APIs, and dependencies into an automated test using `ApplicationModules.verify()`. Because this test analyzes application structure, it should be designed to be independent of databases, environment configuration, and Spring application context state.
 
-Một pipeline ổn định cần xác định rõ package gốc của ứng dụng, dùng phiên bản dependency có thể tái lập, chạy cùng một lệnh kiểm tra trên mọi pull request và xử lý vi phạm như một lỗi cần được xem xét trong thay đổi mã nguồn.
+A stable pipeline needs to clearly identify the application's root package, use reproducible dependency versions, run the same verification command on every pull request, and treat violations as failures requiring review in the code change.
 
-### 1. Tạo một bài kiểm tra cấu trúc mô-đun
+### 1. Creating a module structure test
 
-Giả sử ứng dụng có lớp khởi động tại package gốc:
+Suppose the application has its startup class in the root package:
 
 ```text
 com.acme
@@ -22,7 +22,7 @@ com.acme
 └── customers
 ```
 
-Đặt một test class gọi `ApplicationModules.of(Application.class).verify()`:
+Add a test class calling `ApplicationModules.of(Application.class).verify()`:
 
 ```java
 package com.acme;
@@ -39,36 +39,36 @@ class ModularityTests {
 }
 ```
 
-`Application.class` là điểm bắt đầu để Spring Modulith xác định package ứng dụng và phân tích các application module. Dùng cùng một lớp gốc trong mọi môi trường giúp phạm vi kiểm tra không thay đổi theo working directory, profile hay máy chạy CI.
+`Application.class` serves as the starting point for Spring Modulith to identify the application package and analyze application modules. Using the same root class across every environment ensures the verification scope does not change based on working directory, profile, or CI runner.
 
-`verify()` kiểm tra các quy tắc kiến trúc mà mô hình Spring Modulith biết, bao gồm:
+`verify()` checks the architectural rules known to the Spring Modulith model, including:
 
-- Các application module không tạo thành dependency cycle.
-- Một module chỉ truy cập API công khai của module khác, thông qua package gốc hoặc named interface được công khai.
-- Các dependency tuân thủ danh sách `allowedDependencies` nếu module khai báo giới hạn đó.
-- Những loại dependency được Spring Modulith nhận diện từ mã nguồn, bao gồm quan hệ phát sinh qua event listener, được đưa vào quá trình kiểm tra.
+- Application modules do not form dependency cycles.
+- A module only accesses another module's public API, through the root package or an exposed named interface.
+- Dependencies adhere to the `allowedDependencies` list if the module declares that restriction.
+- Dependency types recognized by Spring Modulith from source code, including relationships arising through event listeners, are included in the verification process.
 
-Khi có vi phạm, `verify()` ném exception chứa thông tin về các dependency không hợp lệ. JUnit xem exception đó là test failure, khiến task test trả về trạng thái thất bại và CI có thể chặn pull request.
+When a violation occurs, `verify()` throws an exception containing details of the invalid dependencies. JUnit treats that exception as a test failure, causing the test task to fail so CI can block the pull request.
 
-### 2. Giữ test kiến trúc độc lập với môi trường
+### 2. Keeping architecture tests environment-independent
 
-`ApplicationModules.of(…)` tạo mô hình từ các kiểu và metadata của mã nguồn. Bài test cấu trúc thông thường không cần khởi động Spring `ApplicationContext`. Vì vậy, không nên gắn các phụ thuộc runtime vào bài test này.
+`ApplicationModules.of(…)` constructs the model from source types and metadata. A standard structural test does not need to start a Spring `ApplicationContext`. Therefore, avoid attaching runtime dependencies to this test.
 
-Một bài kiểm tra có tính ổn định thường có những đặc điểm sau:
+A stable test typically exhibits these characteristics:
 
-| Quyết định | Cách làm ổn định | Lý do |
+| Decision | Stable approach | Reason |
 |---|---|---|
-| Điểm bắt đầu | Truyền lớp `@SpringBootApplication` cố định | Phạm vi package được phân tích không thay đổi giữa các môi trường |
-| Dữ liệu kiểm tra | Dùng metadata và cấu trúc mã nguồn | Không phụ thuộc dữ liệu bên ngoài hoặc thứ tự chạy test |
-| Spring profile | Không chọn module dựa trên profile của CI | Static model không phải kết quả khởi tạo context theo profile |
-| Database và dịch vụ ngoài | Không kết nối database, broker hoặc HTTP service trong test cấu trúc | Giảm lỗi do môi trường và giúp test chạy nhanh |
-| Kết quả | Để vi phạm làm test thất bại | CI có thể nhận biết chính xác thay đổi phá vỡ quy tắc |
+| Starting point | Pass a fixed `@SpringBootApplication` class | Analyzed package scope stays identical across environments |
+| Test input | Use metadata and source code structure | Does not rely on external data or test execution order |
+| Spring profiles | Do not select modules based on CI profiles | The static model is not the outcome of profile-based context initialization |
+| Databases and external services | Do not connect to databases, brokers, or HTTP services in structural tests | Reduces environment-induced failures and keeps tests fast |
+| Outcome | Let violations fail the test | CI can accurately catch changes breaking rules |
 
-Ví dụ, tránh viết test kiến trúc chỉ chạy khi một biến môi trường được đặt:
+For example, avoid writing an architecture test that runs only when an environment variable is set:
 
 ```java
-// Không nên: cùng một commit có thể được kiểm tra khác nhau
-// tùy biến môi trường của máy chạy.
+// Avoid: the same commit may be verified differently
+// depending on the runner machine's environment variables.
 @Test
 @EnabledIfSystemProperty(named = "RUN_ARCHITECTURE_CHECKS", matches = "true")
 void verifiesModulesOnlyWhenEnabled() {
@@ -76,13 +76,13 @@ void verifiesModulesOnlyWhenEnabled() {
 }
 ```
 
-Thay vào đó, chạy test này trong bộ test mặc định. Nếu cần kiểm tra hành vi khởi tạo bean, transaction hoặc tích hợp sự kiện, tạo bài integration test riêng. Việc tách hai mục tiêu giúp lỗi kiến trúc không bị che khuất bởi một service ngoài đang tạm thời không khả dụng.
+Instead, run this test in the default test suite. If you need to test bean initialization, transactions, or event integration behavior, create a separate integration test. Separating the two goals prevents architectural violations from being masked by an external service being temporarily unavailable.
 
-### 3. Quản lý dependency và phiên bản có thể tái lập
+### 3. Managing reproducible dependencies and versions
 
-Test phải dùng một phiên bản Spring Modulith tương thích với Spring Boot và các thư viện khác của dự án. Nên quản lý phiên bản tập trung bằng Spring Modulith BOM hoặc cơ chế dependency management của dự án. Tránh khai báo phiên bản động như `+` hoặc `latest.release`, vì hai lần build có thể tải về các bộ thư viện khác nhau.
+Tests must use a Spring Modulith version compatible with Spring Boot and the project's other libraries. Manage versions centrally using the Spring Modulith BOM or the project's dependency management mechanism. Avoid dynamic versions such as `+` or `latest.release`, because two builds might resolve different library sets.
 
-Ví dụ dependency Gradle khi phiên bản đã được quản lý bằng BOM:
+Example Gradle dependencies when versions are managed by a BOM:
 
 ```kotlin
 dependencies {
@@ -91,19 +91,19 @@ dependencies {
 }
 ```
 
-Nếu dự án dùng Spring Boot dependency management, hãy cấu hình BOM Spring Modulith theo hướng dẫn tương ứng với phiên bản Spring Boot đang sử dụng. Không khai báo một phiên bản Spring Modulith tùy tiện chỉ trong test source set.
+If the project uses Spring Boot dependency management, configure the Spring Modulith BOM according to the guide for the Spring Boot version in use. Do not declare an arbitrary Spring Modulith version solely in the test source set.
 
-Đảm bảo Gradle Wrapper hoặc Maven Wrapper được commit cùng dự án. Wrapper cố định phiên bản build tool để local và CI thực thi cùng một phiên bản Gradle hoặc Maven. Java toolchain cũng nên được khai báo rõ ràng, đồng bộ với phiên bản JDK trên CI.
+Ensure the Gradle Wrapper or Maven Wrapper is committed with the project. The wrapper pins the build tool version so local runs and CI execute the exact same Gradle or Maven version. The Java toolchain should also be declared explicitly, matching the JDK version on CI.
 
-Các yếu tố nên được cố định trong repository gồm:
+Elements that should be pinned in the repository include:
 
-- Phiên bản Spring Boot và Spring Modulith tương thích.
-- Phiên bản JDK hoặc Java toolchain.
-- Phiên bản Gradle/Maven thông qua wrapper.
-- Dependency lock hoặc quy tắc dependency management nếu dự án cần kiểm soát chặt việc phân giải thư viện.
-- Cấu hình test task để dùng JUnit Platform khi dự án sử dụng JUnit 5.
+- Compatible Spring Boot and Spring Modulith versions.
+- JDK version or Java toolchain.
+- Gradle/Maven version via wrapper.
+- Dependency locks or dependency management rules if the project needs strict control over library resolution.
+- Test task configuration to use the JUnit Platform when the project uses JUnit 5.
 
-Ví dụ cấu hình Gradle:
+Example Gradle configuration:
 
 ```kotlin
 tasks.test {
@@ -111,23 +111,23 @@ tasks.test {
 }
 ```
 
-Khi các phiên bản được cố định, một thay đổi kiến trúc sẽ ít bị nhầm lẫn với khác biệt do toolchain hoặc dependency mới được tải tự động.
+When versions are pinned, an architectural change is less likely to be confused with differences from toolchains or newly resolved dependencies.
 
-### 4. Chạy test kiến trúc trong CI
+### 4. Running architecture tests in CI
 
-Đưa bài `ModularityTests` vào source set test thông thường để lệnh `test` chạy nó cùng các unit test. Với Gradle Wrapper, lệnh kiểm tra cơ bản là:
+Place `ModularityTests` in the standard test source set so the `test` command runs it alongside unit tests. With the Gradle Wrapper, the basic check command is:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu muốn chạy riêng bài kiểm tra kiến trúc khi điều tra lỗi:
+If you want to run only the architecture test when investigating a failure:
 
 ```bash
 ./gradlew test --tests "com.acme.ModularityTests"
 ```
 
-Một workflow GitHub Actions tối giản có thể chạy cùng lệnh trên mỗi pull request:
+A minimal GitHub Actions workflow can run the same command on every pull request:
 
 ```yaml
 name: Build and architecture tests
@@ -154,21 +154,21 @@ jobs:
         run: ./gradlew test
 ```
 
-Điều chỉnh JDK theo Java toolchain của dự án. Với môi trường yêu cầu kiểm soát chuỗi cung ứng nghiêm ngặt, hãy pin GitHub Actions theo commit SHA đã được kiểm duyệt. Có thể dùng Maven Wrapper thay cho Gradle Wrapper nếu dự án sử dụng Maven; điểm quan trọng là CI chạy đúng wrapper đã được commit.
+Adjust the JDK to match the project's Java toolchain. For environments requiring strict supply-chain controls, pin GitHub Actions to audited commit SHAs. You can use the Maven Wrapper instead of the Gradle Wrapper if the project uses Maven; the key point is that CI executes the exact committed wrapper.
 
-Đặt job này thành required status check trong quy tắc bảo vệ nhánh. Như vậy, pull request không thể được merge khi test kiến trúc thất bại hoặc chưa chạy.
+Make this job a required status check in branch protection rules. That way, a pull request cannot be merged if the architecture test fails or has not run.
 
-### 5. Tách structural verification và module integration test
+### 5. Separating structural verification from module integration tests
 
-Spring Modulith cung cấp nhiều mức kiểm tra. Không nên dùng một integration test nặng để thay thế việc xác minh cấu trúc.
+Spring Modulith provides multiple levels of verification. Do not use a heavy integration test as a substitute for structural verification.
 
-| Loại kiểm tra | Công cụ | Mục tiêu | Phụ thuộc runtime |
+| Check type | Tool | Goal | Runtime dependencies |
 |---|---|---|---|
-| Kiểm tra cấu trúc | `ApplicationModules.verify()` | Ranh giới, API, dependency cycle và quy tắc phụ thuộc | Không cần khởi động application context |
-| Kiểm tra module | `@ApplicationModuleTest` | Hành vi bean và tương tác trong phạm vi một module | Có khởi tạo Spring context theo bootstrap mode đã chọn |
-| Kiểm tra tích hợp toàn ứng dụng | `@SpringBootTest` | Tương tác giữa nhiều thành phần và cấu hình runtime | Có thể cần database, broker hoặc dịch vụ phụ trợ |
+| Structural check | `ApplicationModules.verify()` | Boundaries, APIs, dependency cycles, and dependency rules | No application context startup required |
+| Module check | `@ApplicationModuleTest` | Bean behavior and interactions within a single module | Starts a Spring context per chosen bootstrap mode |
+| Full-application integration check | `@SpringBootTest` | Interactions across multiple components and runtime configuration | May require databases, brokers, or supporting services |
 
-Ví dụ kiểm tra cấu trúc nên được giữ nhỏ và nhanh:
+Keep structural checks small and fast:
 
 ```java
 class ModularityTests {
@@ -180,7 +180,7 @@ class ModularityTests {
 }
 ```
 
-Một module integration test có thể kiểm tra hành vi của `orders` trong phạm vi module:
+A module integration test can verify `orders` behavior within module scope:
 
 ```java
 package com.acme.orders;
@@ -193,51 +193,51 @@ class OrdersModuleTests {
 
     @Test
     void loadsOrdersModule() {
-        // Thêm assertion cho hành vi của module orders.
+        // Add assertions for orders module behavior.
     }
 }
 ```
 
-`@ApplicationModuleTest` khởi tạo Spring context theo phạm vi module và chế độ bootstrap được cấu hình. Nếu test cần dependency bên ngoài module, hãy khai báo rõ cách đưa dependency đó vào context hoặc chọn bootstrap mode phù hợp. Tránh biến test cấu trúc thành bài test phụ thuộc database chỉ để xác minh một quy tắc package.
+`@ApplicationModuleTest` starts a Spring context according to the configured module scope and bootstrap mode. If a test needs dependencies outside the module, explicitly declare how those dependencies enter the context or pick the appropriate bootstrap mode. Avoid turning a structural test into a database-dependent test just to verify a package rule.
 
-### 6. Xử lý vi phạm kiến trúc có chủ đích
+### 6. Handling architectural violations intentionally
 
-Khi test thất bại, không nên tắt test, bắt exception rồi bỏ qua, hoặc thêm điều kiện để CI luôn xanh. Hãy đọc dependency được báo cáo, xác định module nào đang truy cập thành phần nào và sửa thiết kế hoặc khai báo hợp đồng phù hợp.
+When a test fails, do not disable the test, catch and ignore the exception, or add conditions so CI always stays green. Inspect the reported dependencies, determine which module is accessing which component, and fix the design or declare the proper contract.
 
-Ví dụ, nếu `orders` cần gọi API của `inventory`, hãy đặt interface cần dùng trong package công khai của `inventory`. Nếu API được tổ chức trong package riêng, đánh dấu named interface để Spring Modulith nhận diện đúng. Nếu một dependency giữa hai module là một phần của thiết kế được chấp thuận, khai báo nó trong `allowedDependencies` của module phụ thuộc và xem xét liệu hợp đồng đó có nên được công khai qua named interface hay không.
+For example, if `orders` needs to call an API in `inventory`, place the required interface in `inventory`'s public package. If the API is organized in its own package, mark a named interface so Spring Modulith recognizes it accurately. If a dependency between two modules is part of an approved design, declare it in `allowedDependencies` on the consuming module and consider whether that contract should be exposed via a named interface.
 
-Khi xuất hiện dependency cycle, hãy xem lại chiều phụ thuộc và trách nhiệm nghiệp vụ. Với giao tiếp bất đồng bộ, có thể chuyển sang mô hình phát hành domain event và xử lý qua listener nếu phù hợp với nghiệp vụ. Lưu ý rằng listener cũng tạo ra quan hệ dependency mà Spring Modulith có thể nhận diện; event không làm biến mất mọi quan hệ kiến trúc.
+When a dependency cycle appears, review dependency directions and business responsibilities. For asynchronous communication, you can move to publishing domain events and handling them via listeners if appropriate for the domain. Keep in mind that listeners also create dependency relationships that Spring Modulith can detect; events do not eliminate all architectural relationships.
 
-Mọi ngoại lệ kiến trúc cần được biểu đạt bằng cấu hình hoặc API rõ ràng, có lý do và được review cùng thay đổi. Không nên tạo một danh sách bỏ qua chung trong test vì nó làm mất ý nghĩa của required status check.
+Every architectural exception should be expressed via clear configuration or API, with documented reasoning and reviewed alongside the change. Do not create a blanket ignore list in tests because doing so defeats the purpose of a required status check.
 
-### 7. Chẩn đoán lỗi CI và tái hiện ở local
+### 7. Diagnosing CI failures and reproducing locally
 
-Khi CI báo test kiến trúc thất bại, thực hiện theo thứ tự sau:
+When CI reports an architecture test failure, follow these steps in order:
 
-1. Chạy đúng lệnh wrapper của CI tại local, với cùng JDK và profile build.
-2. Đọc danh sách dependency vi phạm do `verify()` báo cáo.
-3. Kiểm tra package của kiểu được truy cập, API package và named interface của module đích.
-4. Kiểm tra `allowedDependencies` nếu module đã giới hạn dependency.
-5. Sửa quan hệ phụ thuộc hoặc cập nhật hợp đồng module, rồi chạy lại test.
+1. Run the exact CI wrapper command locally with the same JDK and build profile.
+2. Read the list of violating dependencies reported by `verify()`.
+3. Inspect the package of the accessed type, the API package, and the named interfaces of the target module.
+4. Check `allowedDependencies` if the module restricts its dependencies.
+5. Fix the dependency relationship or update the module contract, then re-run the test.
 
-Nếu local pass nhưng CI fail, so sánh phiên bản JDK, wrapper, dependency lock, commit đang được build và source set được biên dịch. Kiểm tra cả việc CI có đang chạy một profile hoặc task khác với local hay không. Với lỗi nghi ngờ do output build cũ, chạy lại từ trạng thái sạch bằng wrapper, ví dụ `./gradlew clean test`, sau khi xác nhận vấn đề có thể tái hiện.
+If local runs pass while CI fails, compare the JDK version, wrapper, dependency lock, commit being built, and compiled source sets. Also check whether CI runs a different profile or task than local execution. For errors suspected to stem from stale build outputs, re-run from a clean state with the wrapper—such as `./gradlew clean test`—after confirming the issue is reproducible.
 
-Đừng chỉ dựa vào việc một lần chạy local thành công. Required check cần chạy trên chính commit được đề xuất merge và lưu log test để reviewer xem được nguyên nhân nếu thất bại.
+Do not rely solely on a single passing local run. Required checks must run against the exact commit proposed for merge and preserve test logs so reviewers can inspect the cause of any failure.
 
-### 8. Checklist cho một pipeline ổn định
+### 8. Checklist for a stable pipeline
 
-- [ ] Có một bài `ModularityTests` gọi `ApplicationModules.of(Application.class).verify()`.
-- [ ] Lớp ứng dụng gốc được chỉ định rõ ràng và thống nhất.
-- [ ] Bài kiểm tra cấu trúc không cần database, broker hoặc biến môi trường tùy chọn.
-- [ ] Phiên bản Spring Modulith, Spring Boot, JDK và build tool được quản lý nhất quán.
-- [ ] CI chạy wrapper của repository trên pull request.
-- [ ] Architecture test là required status check.
-- [ ] Vi phạm được sửa bằng thay đổi thiết kế hoặc khai báo dependency có chủ đích.
-- [ ] Integration test của module được tổ chức riêng với structural verification.
+- [ ] A `ModularityTests` test calls `ApplicationModules.of(Application.class).verify()`.
+- [ ] The root application class is specified explicitly and consistently.
+- [ ] Structural tests do not require databases, brokers, or optional environment variables.
+- [ ] Spring Modulith, Spring Boot, JDK, and build tool versions are managed consistently.
+- [ ] CI executes the repository wrapper on pull requests.
+- [ ] The architecture test is a required status check.
+- [ ] Violations are resolved through design changes or intentional dependency declarations.
+- [ ] Module integration tests are organized separately from structural verification.
 
-Khi được duy trì theo cách này, test kiến trúc trở thành một phần thường xuyên của vòng đời pull request. Nhóm có thể phát hiện sớm dependency cycle, truy cập API nội bộ và dependency ngoài hợp đồng, trong khi kết quả CI vẫn dễ tái hiện và không phụ thuộc vào các dịch vụ runtime không liên quan.
+When maintained this way, architecture tests become a routine part of the pull request lifecycle. Teams catch dependency cycles, internal API accesses, and out-of-contract dependencies early, while CI outcomes remain reproducible and free from unrelated runtime service flakiness.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

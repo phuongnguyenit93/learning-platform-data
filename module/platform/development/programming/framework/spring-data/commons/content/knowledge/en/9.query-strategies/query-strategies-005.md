@@ -1,18 +1,18 @@
-# QueryMethod, RepositoryQuery và vai trò của QueryLookupStrategy
+# `QueryMethod`, `RepositoryQuery`, and the Role of `QueryLookupStrategy`
 
-Một khai báo như `Optional<Customer> findByEmail(String email)` không chứa thân phương thức, nhưng repository vẫn có thể thực thi nó. Hạ tầng Spring Data cần hiểu phương thức biểu diễn điều gì, tìm cách tạo truy vấn phù hợp với kho dữ liệu, rồi chuyển lời gọi Java thành một lần thực thi cụ thể.
+A declaration like `Optional<Customer> findByEmail(String email)` has no method body, yet the repository can execute it. Spring Data's infrastructure needs to understand what the method represents, determine how to create a query suited to the data store, and translate the Java call into an actual execution.
 
-Trong chương **Chiến lược truy vấn** của module `SPRING_DATA_COMMONS`, ba thành phần giúp giải thích quá trình đó là:
+In the **Query Strategies** chapter of the `SPRING_DATA_COMMONS` module, three components explain that process:
 
-- **`QueryMethod`**: mô tả metadata của một query method.
-- **`QueryLookupStrategy`**: phân giải một phương thức thành đối tượng có khả năng thực thi query.
-- **`RepositoryQuery`**: hợp đồng thực thi query với các đối số của một lời gọi cụ thể.
+- **`QueryMethod`**: describes the metadata of a query method.
+- **`QueryLookupStrategy`**: resolves a method into an object capable of executing a query.
+- **`RepositoryQuery`**: the contract for executing a query with the arguments of a specific invocation.
 
-Phân biệt ba trách nhiệm này giúp đọc mã nguồn, cấu hình query lookup, chẩn đoán lỗi và hiểu vì sao cùng một repository abstraction có thể được triển khai khác nhau ở JPA, MongoDB hoặc các store khác. Commons cung cấp hợp đồng dùng chung; khả năng truy vấn, cú pháp và cách thực thi cuối cùng phụ thuộc module store.
+Distinguishing these three responsibilities helps you read source code, configure query lookup, diagnose errors, and understand why the same repository abstraction can be implemented differently in JPA, MongoDB, or other stores. Commons provides the shared contract; final query capabilities, syntax, and execution belong to the store module.
 
-## 1. Bắt đầu từ một repository cụ thể
+## 1. Starting from a Concrete Repository
 
-Giả sử mô hình miền có `Customer` với các thuộc tính `id`, `email`, `lastName` và `status`. Ví dụ dưới đây giả định store đang dùng hỗ trợ derived query cùng các kiểu trả về tương ứng:
+Assume the domain model has `Customer` with properties `id`, `email`, `lastName`, and `status`. The example below assumes the active store supports derived queries and the corresponding return types:
 
 ```java
 import java.util.List;
@@ -32,66 +32,66 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Đây là khai báo repository, chưa phải ứng dụng hoàn chỉnh. Cách ánh xạ `Customer` vào bảng, document hoặc cấu trúc lưu trữ phải được cấu hình theo module tương ứng.
+This is a repository declaration, not a complete application. How `Customer` maps to a table, document, or storage structure must be configured per module.
 
-Với `findByEmail`, framework cần trả lời những câu hỏi khác nhau:
+For `findByEmail`, the framework must answer distinct questions:
 
-| Câu hỏi | Thành phần có vai trò chính |
+| Question | Primary Component |
 | --- | --- |
-| Method thuộc repository nào, domain type nào, tham số và kiểu kết quả là gì? | Repository metadata kết hợp với `QueryMethod` |
-| Dùng truy vấn khai báo sẵn hay tạo truy vấn từ tên method? | `QueryLookupStrategy` của module store |
-| Dùng giá trị email nào cho lần gọi hiện tại và thực thi thế nào? | `RepositoryQuery` cùng hạ tầng thực thi của store |
-| Chuyển kết quả thành dạng mong đợi và trả cho caller ra sao? | Hạ tầng xử lý kết quả của repository và store |
+| Which repository and domain type does the method belong to, and what are its parameters and result type? | Repository metadata together with `QueryMethod` |
+| Use a pre-declared query or build one from the method name? | The store module's `QueryLookupStrategy` |
+| Which email value is used for the current call and how is it executed? | `RepositoryQuery` together with the store's execution infrastructure |
+| How is the result transformed into the expected shape and returned to the caller? | Repository and store result-processing infrastructure |
 
-Không có một lớp Commons duy nhất tự làm toàn bộ các việc này cho mọi hệ quản trị dữ liệu.
+No single Commons class performs all of these tasks by itself across every database system.
 
-## 2. Bản đồ từ khai báo đến thực thi
+## 2. Map from Declaration to Execution
 
-Cần tách **giai đoạn phân giải query** khỏi **giai đoạn gọi query**.
+Separate the **query resolution phase** from the **query invocation phase**.
 
 ```mermaid
 flowchart TD
-    A["Khai báo method trong repository interface"] --> B["Factory xác định các query method"]
-    B --> C["QueryLookupStrategy phân giải từng method"]
-    C --> D["Metadata QueryMethod và cơ chế truy vấn của store"]
-    D --> E["RepositoryQuery gắn với method"]
-    E --> F["Hạ tầng repository giữ ánh xạ method và query"]
-    G["Ứng dụng gọi repository method"] --> H["Repository proxy và chuỗi interceptor"]
-    H --> I["Nhánh xử lý query tìm RepositoryQuery tương ứng"]
+    A["Method declaration in repository interface"] --> B["Factory identifies query methods"]
+    B --> C["QueryLookupStrategy resolves each method"]
+    C --> D["QueryMethod metadata and store query mechanism"]
+    D --> E["RepositoryQuery bound to method"]
+    E --> F["Repository infrastructure holds method-to-query mapping"]
+    G["Application calls repository method"] --> H["Repository proxy and interceptor chain"]
+    H --> I["Query handler looks up corresponding RepositoryQuery"]
     F --> I
-    I --> J["execute với đối số của lời gọi"]
-    J --> K["Bind tham số, thực thi hoặc tạo luồng thực thi"]
-    K --> L["Xử lý kết quả theo kiểu trả về"]
+    I --> J["execute with invocation arguments"]
+    J --> K["Bind parameters, execute, or create execution stream"]
+    K --> L["Process result according to return type"]
 ```
 
-Sơ đồ mô tả trách nhiệm, không ấn định thứ tự mọi lời gọi nội bộ. Một strategy có thể tạo `QueryMethod` hoặc biến thể của nó trong quá trình tạo `RepositoryQuery`; không có yêu cầu tất cả store phải tổ chức constructor giống nhau.
+This diagram illustrates responsibilities, not a fixed order of every internal call. A strategy may instantiate `QueryMethod` or a variant of it while creating `RepositoryQuery`; there is no requirement that all stores organize constructors identically.
 
-Trong cách triển khai repository thông thường, query được phân giải khi repository được khởi tạo, rồi đối tượng đã phân giải được dùng cho nhiều lời gọi. Khởi tạo muộn hoặc bootstrap mode của từng module có thể làm thời điểm đó bị trì hoãn.
+In typical repository setups, queries are resolved when the repository is initialized, and the resolved object is reused across multiple calls. Lazy initialization or a module's bootstrap mode can defer that moment.
 
-Điều cần ghi nhớ là: **query lookup không đồng nghĩa với thực thi query ở mỗi lần gọi**. Dù `RepositoryQuery` đã được tạo, store vẫn có thể trì hoãn việc tạo truy vấn cuối cùng, bind giá trị hoặc truy cập dữ liệu đến runtime.
+Key point to remember: **query lookup does not mean resolving or looking up the query definition on every invocation**. Even after `RepositoryQuery` has been created, the store may still defer final query construction, value binding, or data access until runtime.
 
-## 3. QueryMethod: metadata của query method
+## 3. `QueryMethod`: Metadata of a Query Method
 
-`QueryMethod` là một lớp trong Spring Data Commons, không phải annotation đặt lên method và cũng không phải bản thân câu SQL.
+`QueryMethod` is a class in Spring Data Commons, not an annotation placed on a method and not the SQL string itself.
 
-Một đối tượng `java.lang.reflect.Method` mô tả chữ ký Java. `QueryMethod` diễn giải chữ ký đó trong ngữ cảnh repository: domain type, kiểu trả về, tham số và những đặc điểm cần cho cơ chế query.
+A `java.lang.reflect.Method` object describes the Java signature. `QueryMethod` interprets that signature in the context of the repository: domain type, return type, parameters, and characteristics required by the query mechanism.
 
-### 3.1. Metadata quan trọng gồm những gì?
+### 3.1. What Does Key Metadata Include?
 
-| Nhóm thông tin | Ví dụ | Ý nghĩa |
+| Information Group | Example | Meaning |
 | --- | --- | --- |
-| Method Java | `findByEmail` | Liên hệ query với khai báo cụ thể |
-| Domain type của repository | `Customer` | Nền để diễn giải thuộc tính và kết quả |
-| Kiểu kết quả | `Optional<Customer>`, `Page<Customer>` | Phân biệt wrapper và dạng kết quả cần xử lý |
-| Tham số | `String`, `Pageable` | Phân loại tham số bind và tham số điều khiển |
-| Metadata projection | Interface DTO hoặc kiểu projection được yêu cầu | Hỗ trợ xác định dạng dữ liệu cần trả |
-| Đặc điểm bổ sung của module | Annotation và quy tắc riêng của store | Bổ sung cách diễn giải query method |
+| Java method | `findByEmail` | Links the query to a specific declaration |
+| Repository domain type | `Customer` | Basis for resolving properties and results |
+| Return type | `Optional<Customer>`, `Page<Customer>` | Distinguishes wrappers and result shapes to process |
+| Parameters | `String`, `Pageable` | Separates bound parameters from control parameters |
+| Projection metadata | DTO interface or requested projection type | Helps determine the output shape to return |
+| Additional module specifics | Store-specific annotations and rules | Supplements how the query method is interpreted |
 
-Danh sách này mô tả vai trò, không có nghĩa `QueryMethod` tự xác minh mọi quy tắc của mọi store. Việc kiểm tra nhiều tổ hợp tham số hoặc annotation nằm ở lớp metadata chuyên biệt hay cơ chế tạo query của module.
+This list describes roles; it does not mean `QueryMethod` validates every rule for every store on its own. Validation of many parameter combinations or annotations resides in specialized metadata classes or the module's query-creation mechanism.
 
-### 3.2. Đọc đúng kiểu kết quả
+### 3.2. Reading the Return Type Properly
 
-Xét ba phương thức:
+Consider three methods:
 
 ```java
 Optional<Customer> findByEmail(String email);
@@ -101,9 +101,9 @@ Page<Customer> findByLastName(String lastName, Pageable pageable);
 List<CustomerSummary> findByStatus(CustomerStatus status);
 ```
 
-Chỉ nhìn `Method.getReturnType()` sẽ thấy các lớp wrapper như `Optional`, `Page` hoặc `List`, trong khi cơ chế query còn cần hiểu phần tử bên trong và mối quan hệ với domain type.
+Inspecting only `Method.getReturnType()` shows wrapper classes like `Optional`, `Page`, or `List`, whereas the query mechanism also needs to understand the inner element type and its relationship to the domain type.
 
-`CustomerSummary` có thể là projection:
+`CustomerSummary` can be a projection:
 
 ```java
 interface CustomerSummary {
@@ -112,59 +112,59 @@ interface CustomerSummary {
 }
 ```
 
-Metadata kết quả giúp hạ tầng chọn cách xử lý phù hợp. Tuy nhiên, việc tạo DTO, chọn trường dữ liệu hoặc ánh xạ projection phụ thuộc dạng projection và module store; không thể suy rằng mọi projection đều tự động làm query chỉ đọc đúng hai cột hoặc hai trường.
+Result metadata helps the infrastructure select the right processing path. However, instantiating DTOs, selecting data fields, or mapping projections depends on the projection kind and store module; you cannot assume every projection automatically limits the query to reading only those two columns or fields.
 
-Commons có cơ chế xử lý metadata kết quả như `ResultProcessor`. Các bước ánh xạ và chuyển đổi khác còn có thể nằm trong store, provider và hạ tầng repository.
+Commons provides result-metadata handling such as `ResultProcessor`. Additional mapping and conversion steps may also reside in the store, provider, and repository infrastructure.
 
-### 3.3. Tham số bind khác tham số điều khiển
+### 3.3. Bound Parameters Differ from Control Parameters
 
-Với phương thức:
+With the method:
 
 ```java
 Page<Customer> findByLastName(String lastName, Pageable pageable);
 ```
 
-hai đối số có vai trò khác nhau:
+the two arguments play different roles:
 
-| Đối số | Vai trò |
+| Argument | Role |
 | --- | --- |
-| `lastName` | Giá trị cho điều kiện truy vấn |
-| `pageable` | Thông tin trang, kích thước trang và sắp xếp |
+| `lastName` | Value for the query condition |
+| `pageable` | Page number, page size, and sort information |
 
-`Pageable` không được xử lý như một giá trị nghiệp vụ đem so sánh với thuộc tính `lastName`. Hạ tầng tham số phân biệt loại điều khiển như `Pageable`, `Sort` với những giá trị cần bind, trong phạm vi store hỗ trợ.
+`Pageable` is not treated as a business value to compare against a `lastName` property. Parameter infrastructure separates control types like `Pageable` and `Sort` from values to bind, within what the store supports.
 
-Vì vậy, vị trí đối số trong `Object[]` của lời gọi không nhất thiết trùng với vị trí placeholder trong câu truy vấn của store. Cơ chế bind phải dựa trên metadata, không chỉ lặp qua mảng đối số rồi gán tuần tự.
+Consequently, an argument's position in the invocation `Object[]` does not necessarily match a placeholder position in the store's query. Binding must rely on metadata rather than looping through the argument array and assigning sequentially.
 
-Dynamic projection là một ví dụ khác:
+Dynamic projection is another example:
 
 ```java
 <T> List<T> findByLastName(String lastName, Class<T> type);
 ```
 
-Khi đáp ứng quy tắc nhận diện dynamic projection, `Class<T>` cho biết kiểu kết quả cần tạo cho lời gọi. Không phải mọi tham số kiểu `Class` đều tự động là tham số projection.
+When it meets dynamic projection recognition rules, `Class<T>` specifies the result type to construct for that call. Not every `Class` parameter is automatically a projection parameter.
 
-### 3.4. QueryMethod không giữ giá trị của từng request
+### 3.4. `QueryMethod` Does Not Hold Per-Request Values
 
-`QueryMethod` có thể mô tả rằng tham số thứ nhất là `String`, nhưng email cụ thể của lần gọi hôm nay là dữ liệu runtime.
+`QueryMethod` can describe that the first parameter is a `String`, but the specific email of today's call is runtime data.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Metadata dùng lại:
-  findByEmail nhận String và trả Optional<Customer>
+Reused metadata:
+  findByEmail accepts String and returns Optional<Customer>
 
-Lời gọi thứ nhất:
+First invocation:
   email = "an@example.test"
 
-Lời gọi thứ hai:
+Second invocation:
   email = "binh@example.test"
 ```
 
-Một method có thể được phân giải một lần, nhưng nhận nhiều bộ đối số khác nhau. Metadata dùng chung không phải nơi lưu các giá trị thay đổi theo từng caller.
+A method can be resolved once while receiving many different argument sets. Shared metadata is not a place to store values that vary per caller.
 
-## 4. RepositoryQuery: hợp đồng thực thi
+## 4. `RepositoryQuery`: The Execution Contract
 
-Hình dạng cốt lõi của hợp đồng `RepositoryQuery` có thể minh họa như sau. Đoạn này rút gọn annotation và tài liệu API để tập trung vào vai trò:
+The core shape of the `RepositoryQuery` contract can be illustrated as follows. This excerpt omits annotations and Javadoc to focus on its role:
 
 ```java
 public interface RepositoryQuery {
@@ -175,54 +175,54 @@ public interface RepositoryQuery {
 }
 ```
 
-### 4.1. execute nhận dữ liệu của một lời gọi cụ thể
+### 4.1. `execute` Receives the Data of a Specific Invocation
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ```java
 repository.findByEmail("an@example.test");
 ```
 
-nhánh xử lý query có thể chuyển đối số hiện tại cho `RepositoryQuery` tương ứng. Implementation của store cùng các thành phần liên quan sẽ thực hiện những công việc như:
+the query-dispatch branch can pass the current arguments to the corresponding `RepositoryQuery`. The store's implementation and related components carry out steps such as:
 
-1. Đọc giá trị từ đối số theo metadata tham số.
-2. Chuẩn bị hoặc lấy query cần thực thi.
-3. Áp dụng phân trang, sắp xếp hoặc giới hạn nếu được hỗ trợ.
-4. Gọi API của store, template, provider hoặc driver.
-5. Xử lý kết quả theo dạng query và kiểu trả về.
+1. Reading values from arguments according to parameter metadata.
+2. Preparing or retrieving the query to execute.
+3. Applying pagination, sorting, or limits if supported.
+4. Calling the store's API, template, provider, or driver.
+5. Processing the result according to the query kind and return type.
 
-Đây là phân chia trách nhiệm khái quát. Không phải implementation nào cũng làm toàn bộ các bước ngay trong một thân method `execute`.
+This is a high-level division of responsibilities. Not every implementation performs all steps directly inside a single `execute` method body.
 
-### 4.2. RepositoryQuery không bắt buộc là chuỗi truy vấn
+### 4.2. `RepositoryQuery` Is Not Required to Be a Query String
 
-Một implementation có thể sử dụng:
+An implementation may use:
 
-- Query được tạo từ cây biểu thức phân tích tên method.
-- Query text khai báo qua annotation.
-- Named query do cơ chế của store cung cấp.
-- API tiêu chí, template hoặc một cấu trúc truy vấn riêng.
+- A query built from an expression tree parsed from the method name.
+- Query text declared via an annotation.
+- A named query provided by the store's mechanism.
+- A criteria API, template, or custom query structure.
 
-Vì vậy, không nên hình dung mọi `RepositoryQuery` đều chỉ chứa một trường `String sql`. Commons không quy định một ngôn ngữ truy vấn thống nhất cho tất cả store.
+Therefore, do not picture every `RepositoryQuery` as merely holding a `String sql` field. Commons does not mandate one unified query language across all stores.
 
-### 4.3. getQueryMethod nối thực thi với metadata
+### 4.3. `getQueryMethod` Links Execution Back to Metadata
 
-`getQueryMethod()` cho phép lấy metadata của query method mà đối tượng thực thi đại diện. Đây là liên kết giữa khai báo Java và cơ chế thực thi đã được tạo.
+`getQueryMethod()` provides access to the metadata of the query method that the execution object represents. This is the link between the Java declaration and the created execution mechanism.
 
-Ví dụ, hai implementation có thể cùng biểu diễn `findByEmail` nhưng dùng cách xây truy vấn khác nhau. `QueryMethod` mô tả lời hứa ở mức repository; `RepositoryQuery` hiện thực hóa cách thực hiện lời hứa đó trong store cụ thể.
+For example, two implementations can both represent `findByEmail` while building the query in different ways. `QueryMethod` describes the repository-level promise; `RepositoryQuery` realizes how that promise is fulfilled in a specific store.
 
-### 4.4. Kiểu Object không làm mất hợp đồng repository
+### 4.4. The `Object` Return Type Does Not Erase the Repository Contract
 
-`execute` có kiểu trả về tổng quát vì hợp đồng dùng chung phải bao phủ nhiều dạng kết quả. Repository interface vẫn khai báo kiểu trả về mà caller sử dụng.
+`execute` has a generic return type because the shared contract must cover many result shapes. The repository interface still declares the return type used by callers.
 
-Kết quả có thể cần đi qua các bước xử lý khác trước khi caller nhận được `Optional`, collection, projection hoặc wrapper thích hợp. Không nên suy rằng `execute` bắt buộc trả ngay một đối tượng đã có đúng mọi wrapper như chữ ký public của repository.
+The result may pass through additional processing steps before the caller receives `Optional`, a collection, a projection, or an appropriate wrapper. Do not assume `execute` must immediately return an object already wrapped identically to the repository's public signature.
 
-Với reactive repository, giá trị trả về có thể là một publisher và việc truy cập dữ liệu có thể xảy ra khi subscription thực sự chạy. Có một lời gọi `execute` không tự chứng minh dữ liệu đã được đọc tại thời điểm đó.
+For reactive repositories, the returned value may be a publisher, and actual data access may happen only when subscription runs. A call to `execute` does not by itself prove data was already read at that moment.
 
-## 5. QueryLookupStrategy: biến Method thành RepositoryQuery
+## 5. `QueryLookupStrategy`: Turning a `Method` into a `RepositoryQuery`
 
-`QueryLookupStrategy` là một SPI, tức hợp đồng mở rộng để hạ tầng store cung cấp cách phân giải query method.
+`QueryLookupStrategy` is an SPI—an extension contract for store infrastructure to provide how query methods are resolved.
 
-Chữ ký cốt lõi của thao tác phân giải có dạng:
+The core signature of the resolution operation looks like:
 
 ```java
 public interface QueryLookupStrategy {
@@ -236,77 +236,77 @@ public interface QueryLookupStrategy {
 }
 ```
 
-Đây là trích hình dạng hợp đồng để học, không phải hướng dẫn tạo một lớp trùng tên trong ứng dụng. Khi làm việc với một phiên bản cụ thể, cần dùng API và source tương ứng của dependency đang chạy.
+This is a contract excerpt for study, not a guide to creating a class with the same name in your application. When working with a specific version, consult the API and source of the active dependency.
 
-### 5.1. Các đầu vào có vai trò gì?
+### 5.1. What Roles Do the Inputs Play?
 
-| Đầu vào | Vai trò |
+| Input | Role |
 | --- | --- |
-| `Method` | Method cần được phân giải thành query |
-| `RepositoryMetadata` | Ngữ cảnh của repository như domain type, id type và interface |
-| `ProjectionFactory` | Hỗ trợ cơ chế projection trong quá trình xử lý metadata/kết quả |
-| `NamedQueries` | Nguồn named query do hạ tầng repository cung cấp |
+| `Method` | The method to resolve into a query |
+| `RepositoryMetadata` | Repository context such as domain type, id type, and interface |
+| `ProjectionFactory` | Supports projection mechanisms during metadata/result processing |
+| `NamedQueries` | Source of named queries supplied by repository infrastructure |
 
-`NamedQueries` không có nghĩa mọi named query của mọi store đều đi qua cùng một nguồn này. Chẳng hạn, JPA còn có cơ chế named query của persistence provider. Strategy của module có thể kết hợp các nguồn khai báo theo quy tắc riêng.
+`NamedQueries` does not mean every store's named queries pass exclusively through this single source. For example, JPA also has the persistence provider's named query mechanism. A module's strategy can combine declaration sources according to its own rules.
 
-Kết quả của `resolveQuery` là một `RepositoryQuery` phù hợp, hoặc việc phân giải thất bại vì không tìm được hay không tạo được truy vấn hợp lệ.
+The outcome of `resolveQuery` is a suitable `RepositoryQuery`, or resolution fails because no valid query could be found or created.
 
-### 5.2. Strategy lựa chọn cách tìm và tạo query
+### 5.2. The Strategy Chooses How to Find and Create the Query
 
-Strategy xử lý câu hỏi: **“Với method này, lấy query ở đâu và tạo đối tượng thực thi nào?”**
+The strategy answers the question: **"For this method, where do we get the query and which execution object do we create?"**
 
-Nó không nhận email, mã khách hàng hoặc bộ lọc cụ thể của request hiện tại trong chữ ký trên. Những giá trị đó đến sau qua lời gọi thực thi.
+It does not receive an email, customer code, or specific filter values from the current request in that signature. Those values arrive later through the execution call.
 
-Cần phân biệt hai loại lựa chọn:
+Distinguish two kinds of choices:
 
-| Lựa chọn | Thuộc trách nhiệm nào? |
+| Choice | Whose Responsibility? |
 | --- | --- |
-| Dùng derived query hay query được khai báo? | Query lookup |
-| Dùng giá trị `"an@example.test"` cho điều kiện email? | Runtime binding và execution |
-| Chạy truy vấn qua JPA hay MongoDB? | Factory và module store đang quản lý repository |
-| Provider dùng kế hoạch thực thi nào cho truy vấn? | Provider hoặc database |
+| Use a derived query or a declared query? | Query lookup |
+| Use `"an@example.test"` for the email condition? | Runtime binding and execution |
+| Execute the query via JPA or MongoDB? | The factory and store module managing the repository |
+| Which execution plan does the provider use for the query? | Provider or database |
 
-`QueryLookupStrategy` không phải bộ định tuyến tự động giữa các database chỉ dựa trên tên method và cũng không phải bộ tối ưu execution plan của database.
+`QueryLookupStrategy` is neither an automatic router across databases based on method names nor a database execution plan optimizer.
 
-## 6. Ba khóa chiến lược query lookup
+## 6. The Three Query Lookup Strategy Keys
 
-Spring Data Commons định nghĩa các khóa trong `QueryLookupStrategy.Key`: `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND`.
+Spring Data Commons defines the keys in `QueryLookupStrategy.Key`: `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND`.
 
-Bảng dưới mô tả ý nghĩa chuẩn của chúng. Một module store có thể không hỗ trợ mọi khóa hoặc mọi nguồn query khai báo.
+The table below describes their standard meaning. A store module may not support every key or every declared query source.
 
-| Khóa | Cách phân giải dự kiến | Khi không phân giải được |
+| Key | Expected Resolution | When Resolution Fails |
 | --- | --- | --- |
-| `CREATE` | Tạo query từ tên method | Báo lỗi nếu không tạo được query hợp lệ |
-| `USE_DECLARED_QUERY` | Tìm query được khai báo theo cơ chế store hỗ trợ | Báo lỗi khi không có query khai báo phù hợp |
-| `CREATE_IF_NOT_FOUND` | Ưu tiên query khai báo; nếu không tìm thấy thì tạo từ tên method | Báo lỗi nếu nhánh được chọn không tạo được query hợp lệ |
+| `CREATE` | Create query from the method name | Reports an error if no valid query can be created |
+| `USE_DECLARED_QUERY` | Look up a query declared via a store-supported mechanism | Reports an error when no matching declared query exists |
+| `CREATE_IF_NOT_FOUND` | Prefer a declared query; if not found, create from the method name | Reports an error if the chosen branch fails to produce a valid query |
 
-`CREATE_IF_NOT_FOUND` thường là lựa chọn mặc định của cơ chế repository query lookup trong Spring Data. Khi làm việc thực tế, vẫn cần xem cấu hình và khả năng của module store đang sử dụng.
+`CREATE_IF_NOT_FOUND` is typically the default for repository query lookup in Spring Data. In practice, always check the configuration and capabilities of the store module you are using.
 
-### 6.1. CREATE
+### 6.1. `CREATE`
 
-Với method:
+With the method:
 
 ```java
 List<Customer> findByLastName(String lastName);
 ```
 
-nhánh tạo query diễn giải tên method dựa trên mô hình miền và các keyword mà store hỗ trợ.
+the query-creation branch interprets the method name against the domain model and keywords supported by the store.
 
-Nếu viết nhầm:
+If misspelled:
 
 ```java
 List<Customer> findByLastNmae(String lastName);
 ```
 
-việc tạo derived query có thể thất bại vì không phân giải được thuộc tính. Tên tham số Java `lastName` không sửa được lỗi trong phần tên method `LastNmae`.
+derived query creation can fail because the property cannot be resolved. A correctly spelled Java parameter `lastName` cannot fix a typo inside the method name segment `LastNmae`.
 
-Theo ý nghĩa của khóa `CREATE`, không trông chờ query khai báo sẽ thay thế đường tạo query từ tên method. Nếu ứng dụng muốn ưu tiên khai báo, cần chọn chiến lược phù hợp với ý định đó.
+Per the meaning of `CREATE`, do not expect a declared query to substitute for name-based query derivation. If the application wants to prioritize declarations, choose a strategy matching that intent.
 
-### 6.2. USE_DECLARED_QUERY
+### 6.2. `USE_DECLARED_QUERY`
 
-Chiến lược này phù hợp khi thiết kế yêu cầu các query method có khai báo truy vấn rõ ràng.
+This strategy fits designs that require query methods to have explicit query declarations.
 
-Ví dụ riêng cho **Spring Data JPA**:
+Example specific to **Spring Data JPA**:
 
 ```java
 import java.util.Optional;
@@ -322,164 +322,164 @@ interface CustomerJpaRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ giả định `Customer` là JPA entity có entity name `Customer` và thuộc tính `email`. Query trên là JPQL, không phải SQL và không phải cú pháp chung của Commons.
+This example assumes `Customer` is a JPA entity named `Customer` with an `email` property. The query is JPQL, not SQL and not universal Commons syntax.
 
-Khi một method thuộc nhánh query nhưng không có query khai báo phù hợp, `USE_DECLARED_QUERY` không tự chuyển sang derived query dù tên method tình cờ có thể phân tích được.
+When a method goes through the query branch without a matching declared query, `USE_DECLARED_QUERY` does not automatically fall back to a derived query even if the method name happens to be parseable.
 
-Nguồn khai báo cụ thể, quy tắc đặt tên và thứ tự ưu tiên giữa annotation với named query thuộc module store. Không áp dụng nguyên trạng ví dụ JPA này cho MongoDB hay JDBC.
+Specific declaration sources, naming conventions, and precedence between annotations and named queries belong to the store module. Do not apply this JPA example verbatim to MongoDB or JDBC.
 
-### 6.3. CREATE_IF_NOT_FOUND
+### 6.3. `CREATE_IF_NOT_FOUND`
 
-Chiến lược này kết hợp hai cách:
+This strategy combines both approaches:
 
 ```text
-Có query khai báo phù hợp?
-  Có    -> dùng query khai báo.
-  Không -> thử tạo query từ tên method.
+Is there a matching declared query?
+  Yes -> use the declared query.
+  No  -> try to derive a query from the method name.
 ```
 
-Giả sử một repository JPA có `findByEmail` vừa mang tên có thể derive, vừa có `@Query`. Với cách kết hợp này, query khai báo được ưu tiên theo cơ chế lookup của JPA.
+Suppose a JPA repository has `findByEmail` with both a derivable name and a `@Query`. With this combined strategy, the declared query takes precedence according to JPA's lookup mechanism.
 
-Nếu bỏ khai báo mà vẫn giữ tên `findByEmail`, repository có thể chuyển sang derived query. Điều đó có thể làm thay đổi điều kiện, phép join hoặc thứ tự kết quả nếu query khai báo trước đó chứa logic bổ sung.
+If you remove the declaration while keeping the name `findByEmail`, the repository can switch to a derived query. That can alter conditions, joins, or result ordering if the previous declared query contained extra logic.
 
-Nếu tên method là một tên nghiệp vụ như `searchPreferredCustomers`, việc bỏ query khai báo có thể khiến nhánh derive thất bại. Strategy kết hợp không đảm bảo mọi tên method đều derive được.
+If the method has a business-oriented name like `searchPreferredCustomers`, removing the declared query may cause the derivation branch to fail. The combined strategy does not guarantee every method name can be derived.
 
-### 6.4. “Không tìm thấy” khác “tìm thấy nhưng sai”
+### 6.4. "Not Found" Differs from "Found but Invalid"
 
-Đây là ranh giới quan trọng nhất của khóa kết hợp:
+This is the most important boundary of the combined key:
 
-| Tình huống | Có nên hiểu là lý do tự chuyển sang derived query? |
+| Situation | Should It Trigger Automatic Fallback to Derived Query? |
 | --- | --- |
-| Không có query khai báo tương ứng | Có, theo ý nghĩa `CREATE_IF_NOT_FOUND` |
-| Query khai báo có cú pháp sai | Không |
-| Query khai báo tham chiếu thuộc tính không hợp lệ | Không |
-| Giá trị bind runtime sai hoặc store mất kết nối | Không |
-| Query đã chạy nhưng không có bản ghi khớp | Không |
+| No corresponding declared query exists | Yes, per the meaning of `CREATE_IF_NOT_FOUND` |
+| Declared query has a syntax error | No |
+| Declared query references an invalid property | No |
+| Runtime bound value is wrong or store connection is lost | No |
+| Query executed but no records matched | No |
 
-Một query trả về collection rỗng vẫn là query đã được chọn và thực thi theo một đường xác định. Strategy không thấy “không có dữ liệu” rồi đổi sang cách truy vấn khác.
+A query returning an empty collection is still a query that was chosen and executed along a deterministic path. The strategy does not see "no data" and switch to another query method.
 
-Tương tự, strategy kết hợp không phải cơ chế `catch` mọi exception rồi derive lại. Thời điểm phát hiện một query khai báo sai có thể là lúc khởi tạo hoặc lúc thực thi, tùy module và provider; việc bị phát hiện muộn không làm nó trở thành một query “không tồn tại”.
+Likewise, the combined strategy is not a `catch`-all mechanism that traps exceptions and re-derives. Whether a broken declared query is caught at startup or at execution time depends on the module and provider; late detection does not turn it into a "nonexistent" query.
 
-## 7. Lần theo một lời gọi hoàn chỉnh
+## 7. Tracing a Complete Invocation
 
-Xét lại:
+Revisit:
 
 ```java
 Optional<Customer> findByEmail(String email);
 ```
 
-Giả sử repository dùng `CREATE_IF_NOT_FOUND`, không có query khai báo, và store hỗ trợ derived query này.
+Assume the repository uses `CREATE_IF_NOT_FOUND`, has no declared query, and the store supports this derived query.
 
-### Giai đoạn A: khởi tạo repository và phân giải method
+### Phase A: Repository Initialization and Method Resolution
 
-1. Factory có metadata của repository, gồm domain type `Customer` và id type `Long`.
-2. Hạ tầng xác định `findByEmail` là một query method cần phân giải.
-3. `QueryLookupStrategy` kiểm tra nguồn query khai báo theo module.
-4. Vì không tìm thấy khai báo phù hợp, strategy chọn cơ chế tạo từ tên method.
-5. Cơ chế tạo query diễn giải `Email` theo thuộc tính của mô hình miền.
-6. Một `RepositoryQuery` được tạo và liên kết với method để phục vụ lời gọi sau này.
+1. The factory has repository metadata, including domain type `Customer` and id type `Long`.
+2. Infrastructure identifies `findByEmail` as a query method requiring resolution.
+3. `QueryLookupStrategy` checks module-supported declared query sources.
+4. Because no matching declaration is found, the strategy picks name-based query creation.
+5. The query builder resolves `Email` against properties of the domain model.
+6. A `RepositoryQuery` is created and bound to the method for future invocations.
 
-Ở giai đoạn này chưa có giá trị email cụ thể của request. Một số bước xác minh hoặc chuẩn bị query có thể được thực hiện sớm; các bước khác có thể bị trì hoãn theo implementation.
+At this phase, there is no request-specific email value yet. Some validation or query preparation steps may run eagerly; others may be deferred depending on the implementation.
 
-### Giai đoạn B: ứng dụng gọi method
+### Phase B: The Application Invokes the Method
 
 ```java
 Optional<Customer> result = repository.findByEmail("an@example.test");
 ```
 
-1. Lời gọi đi vào repository proxy và các advice áp dụng.
-2. Nhánh xử lý query tìm đối tượng thực thi gắn với `findByEmail`.
-3. Đối số hiện tại được chuyển vào đường thực thi của `RepositoryQuery`.
-4. Store bind giá trị email và thực hiện thao tác truy cập dữ liệu theo cơ chế của nó.
-5. Kết quả được ánh xạ, chuyển đổi hoặc bọc lại theo hợp đồng method.
+1. The call enters the repository proxy and applicable advice.
+2. The query-handling branch retrieves the execution object associated with `findByEmail`.
+3. The current arguments are passed into `RepositoryQuery`'s execution path.
+4. The store binds the email value and runs the data access operation using its own mechanism.
+5. The result is mapped, converted, or wrapped according to the method contract.
 
-Nếu method yêu cầu kết quả đơn nhưng dữ liệu trả về nhiều hơn số lượng cho phép, có thể phát sinh lỗi kích thước kết quả. Đây là vấn đề của hợp đồng và kết quả runtime, không phải dấu hiệu strategy cần chọn lại query.
+If the method expects a single result but data returns more than permitted, a result-size error may occur. This is a runtime contract and data issue, not a sign that the strategy needs to re-pick a query.
 
-### Lời gọi thứ hai
+### Second Invocation
 
 ```java
 repository.findByEmail("binh@example.test");
 ```
 
-Thông thường, lời gọi này dùng lại liên kết giữa method và `RepositoryQuery`, với đối số khác. Không cần suy rằng framework lại quyết định giữa query khai báo và derived query cho từng email.
+Typically, this call reuses the association between the method and `RepositoryQuery` with different arguments. Do not assume the framework re-decides between declared and derived queries for every email.
 
-Việc dùng lại đối tượng đã phân giải cũng không đồng nghĩa cache kết quả truy vấn. Hai lời gọi vẫn có thể tạo hai thao tác truy cập dữ liệu riêng biệt.
+Reusing the resolved object also does not mean caching query results. Two invocations can still trigger two separate data access operations.
 
-## 8. Không phải mọi method repository đều qua query lookup
+## 8. Not Every Repository Method Goes Through Query Lookup
 
-Repository proxy có thể chuyển tiếp method đến nhiều nhánh khác nhau.
+A repository proxy can route methods to several distinct branches.
 
-| Loại method | Đường xử lý thường gặp |
+| Method Kind | Typical Processing Path |
 | --- | --- |
-| Derived query như `findByEmail` | Phân giải và thực thi qua cơ chế repository query |
-| Query method có query khai báo | Phân giải và thực thi qua cơ chế repository query |
-| CRUD kế thừa như `save`, `findById` | Implementation cơ sở của repository |
-| Method do custom fragment hiện thực | Implementation của fragment trong repository composition |
-| Default method có thân trên interface | Cơ chế gọi default method; bên trong có thể gọi tiếp các method khác |
+| Derived query like `findByEmail` | Resolved and executed via the repository query mechanism |
+| Query method with a declared query | Resolved and executed via the repository query mechanism |
+| Inherited CRUD like `save`, `findById` | Repository base implementation |
+| Method implemented by a custom fragment | Fragment implementation in repository composition |
+| `default` method with a body on the interface | Default method invocation; internally it may call other methods |
 
-Bảng mô tả cách phân tuyến phổ biến. Các quy tắc nhận diện method, annotation và tổ hợp implementation cụ thể còn phụ thuộc hạ tầng repository và module.
+This table describes common routing. Exact method recognition rules, annotations, and implementation composition depend on the repository infrastructure and module.
 
-### 8.1. Tên method chưa đủ để kết luận đường chạy
+### 8.1. A Method Name Alone Is Not Enough to Conclude Its Path
 
-Một method có thể trông giống derived query nhưng đã được custom fragment cung cấp implementation. Ngược lại, một method mà lập trình viên nghĩ là custom nhưng fragment không được ghép đúng có thể bị hạ tầng coi là query method và cố phân giải tên.
+A method may look like a derived query yet already have an implementation provided by a custom fragment. Conversely, a method a developer meant to be custom—when its fragment is not wired properly—can be treated by infrastructure as a query method and fail during name parsing.
 
-Khi thấy lỗi phân tích tên method, cần kiểm tra cả ý định thiết kế và repository composition, thay vì chỉ sửa tên thuộc tính.
+When seeing a method-name parsing error, check both the design intent and repository composition rather than only editing property names.
 
-### 8.2. Cấu hình lookup không viết lại mọi thao tác CRUD
+### 8.2. Lookup Configuration Does Not Rewrite Every CRUD Operation
 
-Đặt `USE_DECLARED_QUERY` không có nghĩa phải khai báo query cho mọi method CRUD kế thừa đang do implementation cơ sở thực hiện.
+Setting `USE_DECLARED_QUERY` does not mean you must declare queries for every inherited CRUD method already handled by the base implementation.
 
-Tương tự, thay khóa lookup không phải cách thay đổi thuật toán lưu của `save` hoặc gắn auditing cho entity. Metadata auditing và callback thuộc những cơ chế khác, dù có thể tham gia cùng một operation truy cập dữ liệu.
+Similarly, changing the lookup key is not how you alter `save`'s persistence algorithm or attach auditing to entities. Auditing metadata and callbacks belong to separate mechanisms, even though they may participate in the same data access operation.
 
-## 9. Ranh giới giữa Commons và module store
+## 9. Boundary Between Commons and Store Modules
 
-Có thể hình dung Commons đặt câu hỏi chung, còn module store trả lời bằng cơ chế cụ thể:
+You can picture Commons asking the general question while the store module answers with a concrete mechanism:
 
-| Thành phần dùng chung | Phần store phải bổ sung |
+| Shared Component | What the Store Must Supply |
 | --- | --- |
-| Metadata query method | Annotation, quy tắc tham số và validation riêng |
-| Hợp đồng `QueryLookupStrategy` | Cách tìm query khai báo và tạo query |
-| Hợp đồng `RepositoryQuery` | Cách bind, thực thi và xử lý kết quả |
-| `Pageable`, `Sort`, projection metadata | Mức hỗ trợ và cách chuyển thành thao tác store |
+| Query method metadata | Store-specific annotations, parameter rules, and validation |
+| `QueryLookupStrategy` contract | How to locate declared queries and construct queries |
+| `RepositoryQuery` contract | How to bind, execute, and process results |
+| `Pageable`, `Sort`, projection metadata | Level of support and translation into store operations |
 
-Ví dụ, Spring Data JPA có các thành phần như `JpaQueryMethod`, `JpaQueryLookupStrategy`, `PartTreeJpaQuery` và các implementation cho query dạng chuỗi. Những tên này thể hiện phần mở rộng của JPA, không phải yêu cầu rằng module nào cũng phải có cấu trúc lớp y hệt.
+For example, Spring Data JPA includes components such as `JpaQueryMethod`, `JpaQueryLookupStrategy`, `PartTreeJpaQuery`, and string-based query implementations. Those names reflect JPA extensions, not a requirement that every module share an identical class layout.
 
-`PartTree` là một dấu mốc thường gặp trong đường derived query, nhưng cây phân tích tên method chưa tự biến thành truy vấn thực thi chung cho mọi store. Store cần diễn giải cây đó theo mô hình và khả năng của mình.
+`PartTree` is a common milestone in the derived-query path, yet a parsed method-name tree does not automatically turn into a universal executable query across all stores. Each store must interpret that tree according to its model and capabilities.
 
-Vì vậy, khi chuyển repository từ một module sang module khác, cần kiểm tra lại ít nhất:
+Therefore, when migrating a repository from one module to another, re-check at least:
 
-- Keyword derived query có được hỗ trợ và có cùng ý nghĩa không.
-- Kiểu trả về, phân trang, sắp xếp và projection có được hỗ trợ không.
-- Cú pháp và nguồn query khai báo có phù hợp không.
-- Các giả định về transaction, truy vấn đếm hoặc streaming có còn đúng không.
+- Whether derived query keywords are supported and carry the same semantics.
+- Whether return types, pagination, sorting, and projections are supported.
+- Whether declared query syntax and sources fit.
+- Whether assumptions around transactions, count queries, or streaming still hold.
 
-## 10. Phân trang, sắp xếp và projection tham gia ở đâu?
+## 10. Where Do Pagination, Sorting, and Projections Fit?
 
-Ba abstraction đang học không thay thế các abstraction còn lại của Spring Data. Chúng giúp phối hợp metadata và thực thi.
+The three abstractions covered here do not replace Spring Data's other abstractions. They help coordinate metadata and execution.
 
-### 10.1. Page không chỉ là List có thêm tên
+### 10.1. `Page` Is Not Just a `List` with Another Name
 
-Với:
+With:
 
 ```java
 Page<Customer> findByLastName(String lastName, Pageable pageable);
 ```
 
-hạ tầng phải hiểu yêu cầu về nội dung trang và thông tin tổng số phần tử. Store có thể cần một query đếm bổ sung, hoặc bỏ qua phép đếm trong những trường hợp có thể suy ra tổng một cách hợp lệ.
+infrastructure must understand both the page content request and the total element count requirement. The store may need an extra count query, or skip counting in cases where the total can be validly inferred.
 
-Không suy rằng mọi lời gọi trả `Page` luôn chạy chính xác hai query. Cũng không suy rằng chỉ đổi kiểu trả về thành `Page` sẽ làm một store bất kỳ hỗ trợ phân trang theo cùng cách.
+Do not assume every call returning `Page` always runs exactly two queries. Nor assume that changing a return type to `Page` makes any arbitrary store support pagination the same way.
 
-Nếu chỉ cần biết còn trang tiếp theo hay không, `Slice` có hợp đồng khác với `Page`; mức hỗ trợ cụ thể cần đối chiếu module. Query metadata giúp nhận diện dạng kết quả, còn cách lấy dữ liệu thuộc implementation.
+If you only need to know whether a next page exists, `Slice` has a different contract from `Page`; check the module for exact support. Query metadata helps identify the result shape, while how data is fetched belongs to the implementation.
 
-### 10.2. Sort là chỉ dẫn cần được diễn giải
+### 10.2. `Sort` Is a Directive That Must Be Interpreted
 
-Một tham số `Sort` hoặc phần sắp xếp trong `Pageable` phải được chuyển thành thứ tự phù hợp với store và query đang dùng. Có khai báo `Sort` trong method không đảm bảo mọi biểu thức sắp xếp tùy ý đều hợp lệ.
+A `Sort` parameter or the sort portion of `Pageable` must be translated into an order suitable for the active store and query. Declaring `Sort` on a method does not guarantee every arbitrary sort expression is valid.
 
-Với query khai báo, khả năng thêm sắp xếp động hoặc kết hợp phân trang còn phụ thuộc cú pháp, query type và module. Đây là vấn đề phải kiểm tra ở đường query đã chọn, không thể kết luận chỉ từ `QueryLookupStrategy.Key`.
+With declared queries, whether dynamic sorting can be appended or combined with pagination depends on syntax, query type, and module. This must be verified on the chosen query path and cannot be inferred from `QueryLookupStrategy.Key` alone.
 
-### 10.3. Projection có metadata tĩnh và lựa chọn runtime
+### 10.3. Projections Have Static Metadata and Runtime Selection
 
-Với projection tĩnh, kiểu projection xuất hiện ngay trong chữ ký method. Với dynamic projection, caller có thể chọn kiểu phù hợp cho từng lần gọi:
+With static projections, the projection type appears directly in the method signature. With dynamic projections, callers can pick a suitable type per call:
 
 ```java
 List<CustomerSummary> summaries = repository.findByLastName(
@@ -487,13 +487,13 @@ List<CustomerSummary> summaries = repository.findByLastName(
 );
 ```
 
-Đoạn này giả định repository đã khai báo method generic ở phần trước và store hỗ trợ projection tương ứng.
+This snippet assumes the repository declared the generic method shown earlier and the store supports the corresponding projection.
 
-Method có thể đã được phân giải thành `RepositoryQuery` trước đó, trong khi dạng kết quả cụ thể vẫn được điều chỉnh theo tham số runtime. Điều này không mâu thuẫn với việc query lookup diễn ra khi khởi tạo repository.
+The method may already have been resolved into a `RepositoryQuery` beforehand, while the concrete result shape is adjusted by the runtime argument. This does not contradict query lookup happening at repository initialization.
 
-## 11. Cấu hình chiến lược một cách có chủ đích
+## 11. Configuring the Strategy Intentionally
 
-Ví dụ cấu hình riêng cho **Spring Data JPA**:
+Configuration example specific to **Spring Data JPA**:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -509,124 +509,124 @@ class CustomerRepositoryConfiguration {
 }
 ```
 
-Đây là phần cấu hình repository scanning, không phải cấu hình hoàn chỉnh cho datasource, entity manager hay transaction manager. Trong ứng dụng đã có cơ chế scanning, cần tích hợp vào cấu hình hiện hữu và tránh khai báo chồng lấn cùng repository package.
+This configures repository scanning, not a complete setup for datasource, entity manager, or transaction manager. In an application that already scans repositories, integrate this into the existing configuration and avoid overlapping declarations for the same repository package.
 
-Có thể chọn theo ý định thiết kế:
+You can choose according to design intent:
 
-| Ý định | Khóa cần cân nhắc | Điều phải kiểm tra |
+| Intent | Key to Consider | What Must Be Checked |
 | --- | --- | --- |
-| Ưu tiên quy ước đặt tên để tạo query | `CREATE` | Tên method và keyword tương thích store |
-| Bắt buộc query method có truy vấn khai báo | `USE_DECLARED_QUERY` | Nguồn khai báo, tên và validation query |
-| Kết hợp khai báo với derived query | `CREATE_IF_NOT_FOUND` | Hành vi khi thêm hoặc bỏ khai báo |
+| Prefer naming conventions for query creation | `CREATE` | Method names and store-compatible keywords |
+| Require query methods to have declared queries | `USE_DECLARED_QUERY` | Declaration sources, names, and query validation |
+| Combine declarations with derived queries | `CREATE_IF_NOT_FOUND` | Behavior when adding or removing declarations |
 
-Đổi strategy có thể làm repository không khởi tạo được hoặc làm thay đổi đường query được chọn. Đây là thay đổi hành vi cần đánh giá theo các query method thực tế, không chỉ là một tùy chọn tối ưu hiệu năng.
+Changing the strategy can prevent a repository from initializing or change which query path is chosen. It is a behavioral change to evaluate against actual query methods, not merely a performance tuning knob.
 
-## 12. Chẩn đoán lỗi theo đúng giai đoạn
+## 12. Diagnosing Errors by the Right Phase
 
-Phân biệt lỗi **phân giải query**, lỗi **thực thi query** và lỗi **xử lý kết quả** giúp thu hẹp phạm vi kiểm tra.
+Distinguishing **query resolution** errors, **query execution** errors, and **result processing** errors narrows down where to look.
 
-| Dấu hiệu | Giai đoạn cần nghĩ tới | Kiểm tra tiếp theo |
+| Symptom | Phase to Think Of | Next Check |
 | --- | --- | --- |
-| Không tìm được query khai báo dưới `USE_DECLARED_QUERY` | Lookup/creation | Khai báo, quy ước tên và cấu hình strategy |
-| Lỗi thuộc tính khi phân tích tên method | Derived query creation | Persistent properties, đường dẫn thuộc tính và keyword |
-| Query khai báo sai cú pháp hoặc không hợp lệ | Tạo/kiểm tra query, đôi khi runtime | Ngôn ngữ query và thông báo của store/provider |
-| Sai số lượng hoặc kiểu tham số bind | Chuẩn bị/thực thi | Chữ ký method, placeholder, annotation tham số |
-| Timeout hoặc mất kết nối | Thực thi ở store | Query đã chọn, tài nguyên và exception gốc |
-| Không tạo được DTO hoặc chuyển kiểu kết quả | Mapping/projection | Dữ liệu, constructor, accessor và converter |
+| Declared query not found under `USE_DECLARED_QUERY` | Lookup/creation | Declaration, naming conventions, and strategy config |
+| Property error while parsing method name | Derived query creation | Persistent properties, property paths, and keywords |
+| Declared query has syntax errors or is invalid | Query creation/validation, sometimes runtime | Query language and store/provider diagnostics |
+| Wrong bound parameter count or types | Preparation/execution | Method signature, placeholders, parameter annotations |
+| Timeout or lost connection | Store execution | Chosen query, resources, and root cause exception |
+| Failed to instantiate DTO or convert result type | Mapping/projection | Data, constructors, accessors, and converters |
 
-### 12.1. Các dấu mốc thường gặp trong stack trace
+### 12.1. Common Landmarks in Stack Traces
 
-Ở những phiên bản có các thành phần tương ứng, có thể gặp:
+In versions containing the corresponding components, you may see:
 
-- `QueryExecutorMethodInterceptor` trong đường chuẩn bị hoặc gọi query.
-- `resolveQuery` trong implementation của query lookup strategy.
-- `QueryCreationException` khi hạ tầng báo thất bại trong việc tạo query.
-- `PropertyReferenceException` và `PartTree` khi không phân giải được thuộc tính trong derived query.
-- `RepositoryQuery.execute` hoặc các method thực thi của implementation store.
+- `QueryExecutorMethodInterceptor` in the query preparation or invocation path.
+- `resolveQuery` inside a query lookup strategy implementation.
+- `QueryCreationException` when infrastructure reports failure creating a query.
+- `PropertyReferenceException` and `PartTree` when a property in a derived query fails to resolve.
+- `RepositoryQuery.execute` or execution methods of the store implementation.
 
-Tên lớp và method nội bộ có thể đổi theo phiên bản. Chỉ thấy một tên lớp trong trace chưa đủ xác định giai đoạn; cần đọc method, cause và các frame lân cận.
+Internal class and method names can change across versions. Seeing a class name in a stack trace is not enough by itself to pinpoint the phase; read the method, cause, and neighboring frames.
 
-Chẳng hạn, interceptor query có thể tham gia lookup khi khởi tạo và cũng tham gia dispatch khi runtime. Không suy rằng thấy interceptor là query đã tới database.
+For example, the query interceptor can participate in lookup during initialization and dispatch at runtime. Do not assume seeing the interceptor means a query already reached the database.
 
-### 12.2. Lỗi bootstrap không có nghĩa là database đã nhận query
+### 12.2. A Bootstrap Error Does Not Mean the Database Received a Query
 
-Một tên thuộc tính viết sai có thể bị phát hiện ngay khi tạo repository, trước bất kỳ lời gọi nghiệp vụ nào.
+A misspelled property name can be caught as soon as the repository is created, before any business call occurs.
 
-Ngược lại, repository khởi tạo thành công không chứng minh mọi query đều chạy đúng với schema, dữ liệu và quyền truy cập hiện tại. Validation ban đầu có giới hạn; nhiều lỗi chỉ xuất hiện khi thực thi.
+Conversely, a repository initializing cleanly does not prove every query works against the current schema, data, and permissions. Initial validation has limits; many errors appear only at execution time.
 
-### 12.3. Query được chọn sai khác với dữ liệu không khớp
+### 12.3. Wrong Query Selected Differs from Non-Matching Data
 
-Nếu nghi query khai báo không được dùng, hãy xác định nguồn khai báo và strategy thực tế. Nếu query đúng đã chạy nhưng không có dữ liệu, hãy kiểm tra giá trị bind và điều kiện truy vấn.
+If you suspect a declared query is not being used, verify the declaration source and the active strategy. If the right query ran but returned no data, inspect bound values and query conditions.
 
-Hai giả thuyết đòi hỏi bằng chứng khác nhau. Không dùng một collection rỗng để kết luận `CREATE_IF_NOT_FOUND` đã chọn sai nhánh.
+The two hypotheses require different evidence. Do not use an empty collection to conclude `CREATE_IF_NOT_FOUND` picked the wrong branch.
 
-## 13. Có nên tự triển khai các SPI này trong ứng dụng?
+## 13. Should You Implement These SPIs Yourself in an Application?
 
-Thông thường, người viết ứng dụng sử dụng repository interface, query annotation và extension point đã được store cung cấp. Họ không cần tự tạo `QueryMethod` hay `RepositoryQuery` chỉ để thêm một truy vấn nghiệp vụ.
+Ordinarily, application developers use the repository interfaces, query annotations, and extension points provided by the store. They do not need to author `QueryMethod` or `RepositoryQuery` implementations just to add a business query.
 
-| Nhu cầu | Cách mở rộng thường phù hợp |
+| Need | Usually Appropriate Extension Path |
 | --- | --- |
-| Điều kiện đơn giản theo thuộc tính | Derived query được store hỗ trợ |
-| Cần câu truy vấn rõ ràng | Query khai báo theo cơ chế của store |
-| Cần logic Java và phối hợp nhiều thao tác | Custom repository fragment |
-| Cần biểu diễn điều kiện động | API phù hợp của store; ví dụ Query by Example trong phạm vi hỗ trợ |
-| Xây dựng một repository module cho store mới | Các SPI factory, query lookup và repository query |
+| Simple property-based conditions | Derived query supported by the store |
+| Need an explicit query statement | Declared query via the store's mechanism |
+| Need Java logic and coordinating multiple operations | Custom repository fragment |
+| Need dynamic condition expressions | Store-appropriate API, e.g., Query by Example where supported |
+| Building a repository module for a new store | Factory, query lookup, and repository query SPIs |
 
-Việc có Query by Example hoặc một API truy vấn động trong repository không có nghĩa mọi lời gọi đó được phân giải lại thành derived query từ tên method. Cần xét implementation của API đó trong module cụ thể.
+Having Query by Example or a dynamic query API on a repository does not mean those calls are re-resolved into derived queries from method names. Check the API's implementation in the specific module.
 
-Tự thay query lookup của factory có thể ảnh hưởng toàn bộ query method mà factory quản lý. Một implementation sai có thể phân loại nhầm method, bỏ qua metadata projection hoặc bind tham số điều khiển như giá trị nghiệp vụ.
+Replacing a factory's query lookup yourself can affect every query method managed by that factory. A faulty implementation can misclassify methods, drop projection metadata, or bind control parameters as business values.
 
-Nếu thực sự xây dựng hạ tầng repository mới, cần xử lý hợp đồng query một cách nhất quán với metadata, exception, kiểu kết quả, luồng thực thi và vòng đời đối tượng. Đó là phạm vi khác với việc viết một custom fragment cho một bài toán cụ thể.
+If you are genuinely building new repository infrastructure, you must handle the query contract consistently with metadata, exceptions, return types, execution streams, and object lifecycles. That is a very different scope from writing a custom fragment for a concrete problem.
 
-## 14. Bài tập suy luận
+## 14. Reasoning Exercises
 
-Các tình huống dưới đây giả định store hỗ trợ các khóa lookup và query type đang nói đến.
+The scenarios below assume the store supports the lookup keys and query types discussed.
 
-### Tình huống A: derived query hợp lệ nhưng strategy bắt buộc khai báo
+### Scenario A: Valid Derived Query, but Strategy Requires Declarations
 
-Repository có `findByEmail`, không có query khai báo, cấu hình `USE_DECLARED_QUERY`.
+A repository has `findByEmail`, no declared query, and is configured with `USE_DECLARED_QUERY`.
 
-**Kết luận:** việc tên method derive được không đủ. Nếu method thuộc nhánh query, lookup không tìm được khai báo và phải báo lỗi. Thời điểm lỗi phụ thuộc lúc repository/query được khởi tạo.
+**Conclusion:** Having a derivable method name is not enough. If the method goes through the query branch, lookup finds no declaration and must fail. When the failure happens depends on when the repository/query is initialized.
 
-### Tình huống B: query khai báo sai nhưng tên method derive được
+### Scenario B: Broken Declared Query, yet Method Name Is Derivable
 
-Repository có `findByEmail` với một query khai báo sai cú pháp, cấu hình `CREATE_IF_NOT_FOUND`.
+A repository has `findByEmail` with a syntactically invalid declared query, configured with `CREATE_IF_NOT_FOUND`.
 
-**Kết luận:** không xem đây là trường hợp thiếu query khai báo để tự động derive. Cần sửa query được khai báo; lỗi có thể bị phát hiện ở giai đoạn chuẩn bị hoặc thực thi tùy store.
+**Conclusion:** Do not treat this as a missing declared query that falls back to derivation. Fix the declared query; the error may be detected during preparation or execution depending on the store.
 
-### Tình huống C: hai caller truyền hai email
+### Scenario C: Two Callers Pass Two Emails
 
-Cùng một method được gọi hai lần với hai email khác nhau.
+The same method is called twice with two different emails.
 
-**Kết luận:** thường dùng lại đối tượng `RepositoryQuery` đã được phân giải, nhưng bind các giá trị khác nhau cho mỗi lần thực thi. Không suy có cache kết quả, cũng không suy phải chạy lại lookup cho từng email.
+**Conclusion:** Typically reuses the already-resolved `RepositoryQuery` object while binding different values for each execution. Do not assume results are cached, nor assume lookup re-runs for each email.
 
-### Tình huống D: đổi projection ở runtime
+### Scenario D: Changing Projection at Runtime
 
-Cùng method generic được gọi với `CustomerSummary.class` rồi `Customer.class`.
+The same generic method is called with `CustomerSummary.class` and then `Customer.class`.
 
-**Kết luận:** method và cơ chế query có thể đã được phân giải trước đó; metadata và xử lý kết quả runtime phải tính đến dynamic projection nếu được hỗ trợ. Không nên lưu một kiểu projection được chọn bởi caller vào trạng thái dùng chung cho mọi lời gọi.
+**Conclusion:** The method and query mechanism may already have been resolved beforehand; runtime metadata and result processing must account for dynamic projection if supported. Do not store a caller-chosen projection type in state shared across all calls.
 
-### Tình huống E: method custom bị báo lỗi property
+### Scenario E: Custom Method Reports a Property Error
 
-Nhóm phát triển định dùng `calculateCustomerScore` trong fragment, nhưng khi khởi tạo lại nhận lỗi phân tích tên method.
+The team intends `calculateCustomerScore` in a fragment, but initialization fails with a method-name parsing error.
 
-**Kết luận:** cần kiểm tra fragment có thực sự được ghép vào repository hay không. Có thể method đã rơi vào nhánh query lookup ngoài ý định thiết kế. Không kết luận ngay domain type phải có thuộc tính mang tên method đó.
+**Conclusion:** Check whether the fragment was actually wired into the repository. The method may have fallen into the query lookup branch unintentionally. Do not immediately conclude the domain type must have a property named after that method.
 
-### Tình huống F: query trả kết quả rỗng
+### Scenario F: Query Returns an Empty Result
 
-Query khai báo được chọn và chạy thành công nhưng trả `List` rỗng.
+A declared query is selected and runs successfully, returning an empty `List`.
 
-**Kết luận:** không kích hoạt nhánh derive dự phòng. Lookup lựa chọn cách biểu diễn query; kết quả rỗng thuộc ngữ nghĩa của lần thực thi đã diễn ra.
+**Conclusion:** Does not trigger the fallback derivation branch. Lookup selected the query representation; an empty result belongs to the semantics of the execution that occurred.
 
-## 15. Tự kiểm tra mức độ hiểu
+## 15. Self-Check Your Understanding
 
-Sau bài này, người học nên giải thích được các điểm sau bằng ví dụ của chính mình:
+After this lesson, learners should be able to explain the following points using their own examples:
 
-1. Vì sao `QueryMethod` mô tả query method nhưng không chứa giá trị của mọi lời gọi?
-2. `resolveQuery` và `execute` khác nhau ở đầu vào, đầu ra và thời điểm nào?
-3. Vì sao query lookup thường không lặp lại cho từng request, nhưng query thực tế vẫn có thể được chuẩn bị ở runtime?
-4. Khi nào `CREATE_IF_NOT_FOUND` chuyển sang derive, và vì sao lỗi cú pháp hay kết quả rỗng không phải cùng tình huống đó?
-5. Vì sao cấu hình `USE_DECLARED_QUERY` không bắt buộc viết query khai báo cho mọi method CRUD kế thừa?
-6. Phần nào thuộc Commons, phần nào cần kiểm tra theo JPA, MongoDB hoặc store khác?
+1. Why does `QueryMethod` describe a query method without holding values from individual invocations?
+2. How do `resolveQuery` and `execute` differ in inputs, outputs, and timing?
+3. Why is query lookup typically not repeated per request, yet actual query work can still be prepared at runtime?
+4. When does `CREATE_IF_NOT_FOUND` fall back to deriving, and why are syntax errors or empty results not the same case?
+5. Why does configuring `USE_DECLARED_QUERY` not require writing declared queries for every inherited CRUD method?
+6. Which parts belong to Commons, and which parts must be checked against JPA, MongoDB, or another store?
 
-**`QueryMethod` mô tả phương thức; `QueryLookupStrategy` phân giải phương thức thành cơ chế query phù hợp; `RepositoryQuery` phục vụ việc thực thi với đối số hiện tại.** Khả năng cụ thể của kho dữ liệu, đường định tuyến method và các bước xử lý kết quả quyết định cách ba thành phần này phối hợp trong ứng dụng thực tế.
+**`QueryMethod` describes the method; `QueryLookupStrategy` resolves the method into an appropriate query mechanism; `RepositoryQuery` handles execution with the current arguments.** The specific capabilities of the data store, method routing paths, and result-processing steps determine how these three components cooperate in a real application.

@@ -1,136 +1,136 @@
-# Kiểm tra chất lượng, chi phí và lỗi sau triển khai
+# Monitoring Quality, Cost, and Errors After Deployment
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các chỉ số cần theo dõi sau khi đưa tính năng Spring AI lên staging hoặc production.
-- Đánh giá chất lượng đầu ra bằng bộ dữ liệu chuẩn, kiểm tra nghiệp vụ và tín hiệu từ người dùng.
-- Theo dõi token usage, chi phí model, chi phí retry và chi phí theo tenant hoặc tác vụ.
-- Đo latency, throughput, availability, timeout, rate limit và lỗi provider.
-- Thu thập quan sát bằng Spring Boot Actuator, Micrometer và metadata từ `ChatResponse`.
-- So sánh release mới với baseline bằng canary và tiêu chí promote/rollback.
-- Thiết lập cảnh báo có ngưỡng, tránh alert noise và bảo vệ dữ liệu nhạy cảm trong telemetry.
-- Xây dựng runbook để điều tra sự cố chất lượng, chi phí hoặc độ tin cậy sau triển khai.
+- Identify the metrics to track after deploying a Spring AI feature to staging or production.
+- Evaluate output quality using benchmark datasets, business checks, and user signals.
+- Track token usage, model cost, retry cost, and cost per tenant or task.
+- Measure latency, throughput, availability, timeouts, rate limits, and provider errors.
+- Collect observability data using Spring Boot Actuator, Micrometer, and `ChatResponse` metadata.
+- Compare a new release against a baseline using canary rollouts and promote/rollback criteria.
+- Configure thresholded alerts, avoid alert noise, and protect sensitive data in telemetry.
+- Build runbooks to investigate quality, cost, or reliability incidents after deployment.
 
-## Vì sao phải kiểm tra sau triển khai?
+## Why Monitor After Deployment?
 
-Một ứng dụng có thể build thành công, khởi động được và vượt qua integration test nhưng vẫn hoạt động kém khi có traffic thực tế. Model có thể trả lời sai với cách diễn đạt của người dùng thật, provider có thể tăng latency theo giờ cao điểm, token usage có thể cao hơn dự kiến hoặc retry có thể làm chi phí tăng nhanh.
+An application can build cleanly, start up, and pass integration tests yet still perform poorly under real traffic. The model may answer incorrectly for real user phrasing, the provider may experience higher latency during peak hours, token usage may exceed projections, or retries may rapidly inflate costs.
 
-Với Spring AI, kết quả phụ thuộc nhiều thành phần: provider/model, prompt, model options, tool definitions, dữ liệu RAG, output schema và logic hậu xử lý. Một thay đổi nhỏ ở bất kỳ thành phần nào cũng có thể ảnh hưởng chất lượng hoặc chi phí.
+With Spring AI, outputs depend on multiple components: provider/model, prompt, model options, tool definitions, RAG data, output schema, and post-processing logic. A small change in any component can impact quality or cost.
 
-Kiểm tra sau triển khai cần trả lời ba nhóm câu hỏi:
+Post-deployment checks must answer three groups of questions:
 
-- **Chất lượng:** tính năng có giải quyết đúng nhiệm vụ, tuân thủ chính sách và tạo output có thể sử dụng không?
-- **Chi phí:** mỗi tác vụ tốn bao nhiêu, phần nào tạo chi phí và mức sử dụng có nằm trong ngân sách không?
-- **Độ tin cậy:** request có hoàn thành đúng hạn không, lỗi đến từ ứng dụng hay provider, và hệ thống phục hồi ra sao?
+- **Quality:** does the feature solve the task accurately, comply with policy, and produce usable output?
+- **Cost:** how much does each task cost, what drives the cost, and is usage within budget?
+- **Reliability:** do requests complete on time, do errors come from the application or the provider, and how does the system recover?
 
-Không nên chỉ theo dõi uptime của ứng dụng. Một endpoint có thể trả HTTP 200 trong khi model liên tục tạo nội dung sai, thiếu căn cứ hoặc không đúng schema. Ngược lại, một số request có thể thất bại do input không hợp lệ mà không phản ánh provider đang gặp sự cố. Cần đo cả tín hiệu kỹ thuật và kết quả nghiệp vụ.
+Do not monitor application uptime alone. An endpoint can return HTTP 200 while the model repeatedly generates incorrect, ungrounded, or schema-invalid content. Conversely, some requests may fail due to invalid input without indicating a provider outage. Both technical signals and business outcomes must be measured.
 
-## Xây dựng bộ chỉ số vận hành
+## Building an Operational Metric Suite
 
-Một bộ chỉ số ban đầu có thể chia thành bốn nhóm:
+An initial metric suite can be organized into four categories:
 
-| Nhóm | Chỉ số tiêu biểu | Câu hỏi cần trả lời |
+| Category | Representative metrics | Question to answer |
 |---|---|---|
-| Chất lượng | Task success, groundedness, schema validity, refusal correctness, user feedback. | Model có tạo kết quả hữu ích và an toàn không? |
-| Chi phí | Input/output tokens, cost per request, cost per successful task, retry cost. | Tác vụ nào tốn kém và chi phí có tăng bất thường không? |
-| Hiệu năng | Latency p50/p95/p99, time to first token, throughput, queue time. | Người dùng phải chờ bao lâu và hệ thống chịu được tải nào? |
-| Độ tin cậy | Error rate, timeout, rate limit, retry, fallback, cancellation. | Request thất bại ở đâu và hệ thống phục hồi thế nào? |
+| Quality | Task success, groundedness, schema validity, refusal correctness, user feedback. | Does the model produce useful and safe outputs? |
+| Cost | Input/output tokens, cost per request, cost per successful task, retry cost. | Which tasks are expensive and is cost spiking abnormally? |
+| Performance | p50/p95/p99 latency, time to first token, throughput, queue time. | How long do users wait and what load can the system sustain? |
+| Reliability | Error rate, timeouts, rate limits, retries, fallbacks, cancellations. | Where do requests fail and how does the system recover? |
 
-Các metric nên có chiều phân tích phù hợp như task, provider, model, release và môi trường. Tránh đưa prompt, user ID thô, conversation ID hoặc nội dung tài liệu vào metric labels vì gây rò rỉ dữ liệu và cardinality rất cao.
+Metrics should carry appropriate breakdown dimensions such as task, provider, model, release, and environment. Avoid putting prompts, raw user IDs, conversation IDs, or document contents into metric labels because that leaks data and creates very high cardinality.
 
-## Định nghĩa SLI và SLO cho tính năng AI
+## Defining SLIs and SLOs for AI Features
 
-SLI (Service Level Indicator) là chỉ số đo trải nghiệm hoặc độ tin cậy. SLO (Service Level Objective) là mục tiêu đặt ra cho chỉ số đó trong một cửa sổ thời gian.
+An SLI (Service Level Indicator) measures user experience or reliability. An SLO (Service Level Objective) is the target set for that indicator over a time window.
 
-Ví dụ, một tính năng hỗ trợ khách hàng có thể định nghĩa:
+For example, a customer support feature might define:
 
-- Tỷ lệ request hợp lệ nhận được phản hồi hoàn chỉnh trong 10 giây.
-- Tỷ lệ lỗi do hệ thống/provider dưới một ngưỡng trong 7 ngày.
-- Tỷ lệ structured output vượt qua validation.
-- Tỷ lệ câu trả lời có nguồn hỗ trợ trong bộ đánh giá hoặc quy trình review.
-- Chi phí trung vị và p95 trên mỗi tác vụ thành công.
+- Percentage of valid requests receiving a complete response within 10 seconds.
+- System/provider error rate below a threshold over 7 days.
+- Percentage of structured outputs passing validation.
+- Percentage of answers supported by sources in evaluation suites or review workflows.
+- Median and p95 cost per successful task.
 
-Các con số mục tiêu phải dựa trên nhu cầu sản phẩm và dữ liệu đo thực tế. Không chọn một SLO latency chung cho mọi tác vụ: chat ngắn, xử lý tài liệu dài và speech generation có đặc tính khác nhau.
+Targets must be grounded in product needs and measured data. Do not pick a single latency SLO across every task: short chat, long-document processing, and speech generation have different characteristics.
 
-Phân biệt lỗi do người dùng với lỗi dịch vụ. Ví dụ, request bị từ chối vì thiếu trường bắt buộc có thể được tính vào input validation metric, nhưng không nên tự động tính là provider availability failure.
+Separate user errors from service errors. For instance, a request rejected for missing a required field can count toward an input validation metric, but should not automatically count as a provider availability failure.
 
-## Đánh giá chất lượng đầu ra
+## Evaluating Output Quality
 
-### Dùng evaluation dataset có phiên bản
+### Using Versioned Evaluation Datasets
 
-Trước khi phát hành, chuẩn bị một tập dữ liệu đánh giá đại diện cho nhiệm vụ. Mỗi mẫu nên có:
+Before releasing, prepare an evaluation dataset representative of the task. Each sample should include:
 
-- Input đã được phép sử dụng cho đánh giá.
-- Ngữ cảnh hoặc tài liệu tham chiếu nếu là RAG.
-- Kết quả kỳ vọng, tiêu chí chấp nhận hoặc rubric đánh giá.
-- Nhãn trường hợp biên: thiếu dữ liệu, mơ hồ, prompt injection, ngôn ngữ khác hoặc input lỗi.
-- Version của dataset, prompt, model profile và output schema.
+- Input authorized for evaluation use.
+- Context or reference documents if using RAG.
+- Expected output, acceptance criteria, or grading rubric.
+- Edge-case labels: missing data, ambiguity, prompt injection, other languages, or malformed inputs.
+- Versions of the dataset, prompt, model profile, and output schema.
 
-Không chỉ chọn các ví dụ dễ. Tập đánh giá nên phản ánh cách người dùng thật đặt câu hỏi, cách họ viết sai chính tả, dùng từ rút gọn, trộn ngôn ngữ hoặc cung cấp thông tin thiếu.
+Do not pick only easy examples. Evaluation sets should reflect how real users ask questions—how they make typos, use abbreviations, mix languages, or omit details.
 
-### Chọn metric theo loại tác vụ
+### Choosing Metrics by Task Type
 
-| Tác vụ | Cách đánh giá phù hợp |
+| Task | Appropriate evaluation approach |
 |---|---|
-| Phân loại | Accuracy, precision, recall, F1 và confusion matrix. |
-| Trích xuất dữ liệu | Tỷ lệ parse hợp lệ, exact match hoặc field-level precision/recall. |
-| Tóm tắt | Độ bao phủ ý chính, tính đúng sự thật, không thêm thông tin không có nguồn. |
-| RAG question answering | Retrieval recall@k, groundedness, citation correctness và answer relevance. |
-| Structured output | Schema validity, business validation và tỷ lệ field hợp lệ. |
-| Tool calling | Tool selection accuracy, argument validity, authorization result và side-effect correctness. |
-| Speech/transcription | Word error rate hoặc metric phù hợp, cùng kiểm tra tên riêng và thuật ngữ. |
+| Classification | Accuracy, precision, recall, F1, and confusion matrix. |
+| Data extraction | Valid parse rate, exact match, or field-level precision/recall. |
+| Summarization | Key-point coverage, factual accuracy, no unsupported claims. |
+| RAG question answering | Retrieval recall@k, groundedness, citation correctness, and answer relevance. |
+| Structured output | Schema validity, business validation, and valid field rate. |
+| Tool calling | Tool selection accuracy, argument validity, authorization outcomes, and side-effect correctness. |
+| Speech/transcription | Word error rate or equivalent metric, plus checks on proper nouns and domain terms. |
 
-Một metric duy nhất hiếm khi đủ. Ví dụ, output JSON parse được chưa chắc các giá trị bên trong đúng; câu trả lời có citation chưa chắc citation thực sự hỗ trợ kết luận.
+A single metric is rarely enough. For example, parseable JSON does not guarantee the values inside are accurate; an answer with citations does not guarantee the citations actually support the conclusion.
 
-### Kiểm tra thủ công và model-based grading
+### Manual Review and Model-Based Grading
 
-Human review cần thiết cho các tác vụ có rủi ro cao hoặc tiêu chí khó tự động hóa. Có thể dùng grader hoặc LLM-as-a-judge để sàng lọc số lượng lớn, nhưng cần:
+Human review is essential for high-risk tasks or criteria hard to automate. Graders or LLM-as-a-judge can screen large volumes, provided you:
 
-- Xây rubric rõ và cố định giữa các release.
-- Kiểm tra độ đồng thuận của grader với người đánh giá.
-- Đánh giá sai lệch theo ngôn ngữ, chủ đề và nhóm input.
-- Không dùng cùng một model làm nguồn chân lý duy nhất cho chính nó.
-- Lưu mẫu để review lại khi metric tự động thay đổi bất thường.
+- Build a clear rubric kept constant across releases.
+- Measure grader agreement against human reviewers.
+- Check bias across languages, topics, and input cohorts.
+- Never use the same model as the sole source of truth for itself.
+- Retain samples for re-review whenever automated metrics shift unexpectedly.
 
-Không coi điểm judge là bằng chứng tuyệt đối. Dùng nhiều tín hiệu và kiểm tra thủ công trên mẫu có chiến lược.
+Do not treat judge scores as absolute proof. Combine multiple signals and perform strategic human spot checks.
 
-## Theo dõi chất lượng online
+## Monitoring Quality Online
 
-Offline evaluation không thể bao phủ mọi input production. Sau triển khai, cần kết hợp các tín hiệu online:
+Offline evaluation cannot cover every production input. After deployment, combine online signals:
 
-- Tỷ lệ người dùng chấp nhận câu trả lời mà không cần sửa.
-- Tỷ lệ yêu cầu tạo lại, hỏi lại hoặc chuyển sang nhân viên hỗ trợ.
-- Tỷ lệ output structured bị validation từ chối.
-- Tỷ lệ RAG không tìm được nguồn phù hợp.
-- Tỷ lệ phản hồi bị đánh dấu sai, không hữu ích hoặc vi phạm chính sách.
-- Tỷ lệ tool call bị backend từ chối do quyền hoặc tham số không hợp lệ.
-- Kết quả kiểm tra mẫu định kỳ bằng người đánh giá.
+- Rate at which users accept answers without edits.
+- Rate of regenerations, follow-up clarifications, or human-agent handoffs.
+- Rate of structured outputs rejected by validation.
+- Rate at which RAG fails to retrieve relevant sources.
+- Rate of responses flagged as wrong, unhelpful, or policy-violating.
+- Rate of tool calls rejected by the backend for permissions or invalid arguments.
+- Results from periodic human sample audits.
 
-Feedback người dùng có thể thiên lệch: người dùng thường chỉ phản hồi khi có vấn đề hoặc khi họ rất hài lòng. Hãy xem feedback là một tín hiệu, không phải mẫu đại diện hoàn hảo.
+User feedback can be biased: users often respond only when something goes wrong or when they are delighted. Treat feedback as a signal, not a perfectly representative sample.
 
-Không yêu cầu người dùng cung cấp dữ liệu nhạy cảm trong feedback. Nếu lưu câu trả lời hoặc prompt để review, cần mục đích, quyền truy cập và retention rõ ràng.
+Do not ask users to include sensitive data in feedback. When storing answers or prompts for review, enforce explicit purpose, access controls, and retention limits.
 
-## Theo dõi model, prompt và release
+## Tracking Models, Prompts, and Releases
 
-Mọi metric cần có khả năng liên kết với release đã tạo ra request. Nên ghi metadata:
+Every metric should link back to the release that served the request. Record metadata:
 
-- `releaseId` của AI release.
-- Provider và model ID; model revision/deployment nếu provider cung cấp.
-- Prompt version và digest.
+- `releaseId` of the AI release.
+- Provider and model ID; model revision/deployment if supplied by the provider.
+- Prompt version and digest.
 - Options profile/version.
-- Toolset và output schema version.
-- Retrieval/index version nếu dùng RAG.
-- Environment và route (primary/fallback/canary).
+- Toolset and output schema versions.
+- Retrieval/index version if using RAG.
+- Environment and route (primary/fallback/canary).
 
-Không ghi toàn bộ prompt hoặc dữ liệu người dùng vào metric label. Có thể gắn release ID vào trace/span hoặc log có phân quyền. Một request nên chốt release ngay khi bắt đầu để các bước trong cùng workflow không vô tình dùng cấu hình khác nhau.
+Never put full prompts or user data into metric labels. Attach release IDs to traces/spans or access-controlled logs. A request should lock its release at the start so steps in the same workflow do not accidentally switch configurations mid-flight.
 
-## Đo token usage và chi phí
+## Measuring Token Usage and Cost
 
-### Lấy usage từ ChatResponse
+### Reading Usage from ChatResponse
 
-Với các adapter cung cấp usage metadata, Spring AI cho phép đọc thông tin usage từ `ChatResponse`:
+For adapters that supply usage metadata, Spring AI allows reading usage from `ChatResponse`:
 
 ```java
 ChatResponse response = chatClient.prompt()
@@ -149,111 +149,111 @@ if (usage != null) {
 }
 ```
 
-Đây là cách truy cập phổ biến trong các phiên bản Spring AI có `ChatResponseMetadata` và `Usage`; kiểu số, nullability và mức độ hỗ trợ phụ thuộc phiên bản/adapter. Một số provider không trả đủ usage hoặc có cách tính riêng. Không thay giá trị thiếu bằng 0 mà không ghi nhận rằng metadata không có.
+This is the common access pattern in Spring AI versions with `ChatResponseMetadata` and `Usage`; numeric types, nullability, and support depend on the version/adapter. Some providers omit full usage or calculate it differently. Never substitute `0` for missing values without recording that metadata was absent.
 
-Với streaming, usage có thể chỉ xuất hiện ở chunk cuối hoặc không được adapter/provider cung cấp theo cùng cách với response hoàn chỉnh. Hãy kiểm tra contract của provider và tránh cộng usage lặp nếu metadata cuối được phát lại trong nhiều event.
+With streaming, usage may arrive only in the final chunk or may not be exposed by the adapter/provider identically to complete responses. Verify the provider contract and avoid double-counting usage if terminal metadata is re-emitted across multiple events.
 
-### Ước tính chi phí
+### Estimating Cost
 
-Nếu bảng giá quy định đơn giá theo một triệu token, có thể ước tính:
+When pricing is specified per million tokens, you can estimate:
 
 \[
 Cost = \frac{InputTokens \times InputRate + OutputTokens \times OutputRate}{1{,}000{,}000}
 \]
 
-Trong đó `InputRate` và `OutputRate` là đơn giá theo triệu token của model và thời điểm tính. Công thức thực tế có thể cần bổ sung cached input tokens, reasoning tokens, image/audio units, batch discount, region hoặc các loại phí khác theo provider.
+Where `InputRate` and `OutputRate` are the per-million-token prices for the model at the time of calculation. Actual formulas may need to account for cached input tokens, reasoning tokens, image/audio units, batch discounts, regions, or other provider charges.
 
-Không hardcode giá vào code nghiệp vụ. Quản lý bảng giá theo version và ngày hiệu lực để có thể đối soát chi phí lịch sử. Giá niêm yết có thể thay đổi; chi phí ước tính từ token usage không thay thế hóa đơn provider.
+Never hardcode pricing in business code. Version pricing tables with effective dates so historical costs can be reconciled. List prices can change; estimates derived from token usage do not replace provider invoices.
 
-### Đo chi phí theo đơn vị nghiệp vụ
+### Measuring Cost per Business Unit
 
-Chi phí trên mỗi request không đủ để so sánh các workflow khác nhau. Nên theo dõi:
+Cost per request is insufficient for comparing different workflows. Track:
 
 - Cost per request.
 - Cost per successful task.
-- Cost per document/page/audio minute đã xử lý.
-- Cost theo tenant hoặc product feature.
-- Chi phí do retry/fallback.
-- Tỷ lệ request vượt budget hoặc token limit.
+- Cost per processed document/page/audio minute.
+- Cost by tenant or product feature.
+- Cost incurred by retries/fallbacks.
+- Percentage of requests exceeding budgets or token limits.
 
-Ví dụ, model A có thể rẻ hơn trên mỗi request nhưng cần nhiều lần gọi hơn hoặc có tỷ lệ output bị validation lỗi cao hơn. Chi phí trên mỗi tác vụ hoàn tất thường phản ánh hiệu quả tốt hơn.
+For example, model A may look cheaper per request yet require more calls or produce higher output-validation failures. Cost per completed task usually reflects efficiency better.
 
-## Quản lý ngân sách và giới hạn chi phí
+## Managing Budgets and Cost Limits
 
-Đặt giới hạn theo nhiều tầng:
+Set layered limits:
 
-- Max input/output tokens cho mỗi request.
-- Giới hạn số lần model call trong một workflow.
-- Giới hạn retry và số provider fallback.
-- Quota theo user/tenant và task.
-- Ngân sách theo ngày/tháng hoặc theo release.
-- Giới hạn concurrency để tránh burst usage.
-- Ngưỡng cảnh báo khi chi phí dự kiến vượt baseline.
+- Max input/output tokens per request.
+- Cap on model calls within a single workflow.
+- Cap on retries and provider fallbacks.
+- Quotas by user/tenant and task.
+- Daily/monthly budgets or per-release budgets.
+- Concurrency limits to curb usage bursts.
+- Alert thresholds when projected spend exceeds baseline.
 
-Khi gần đạt budget, hệ thống có thể giảm độ dài context, chọn model profile rẻ hơn nếu policy cho phép, chuyển tác vụ dài sang job nền hoặc từ chối request mới với thông báo phù hợp. Không tự động hạ model trong một workflow nếu điều đó làm mất capability bắt buộc hoặc vi phạm chính sách dữ liệu.
+When approaching a budget, the system can shorten context, select a cheaper model profile if policy permits, move long tasks to background jobs, or reject new requests with an appropriate message. Never automatically downgrade a model mid-workflow if doing so drops a required capability or violates data policies.
 
-Đối với tác vụ nhiều bước, ghi nhận usage của từng model call. Tổng usage của job là tổng các attempt thực sự đã gửi, kể cả attempt timeout có thể đã được provider xử lý. Không chỉ tính token của response cuối cùng.
+For multi-step workflows, record usage for every model call. A job's total usage is the sum of all attempts actually sent, including timed-out attempts the provider may have processed. Never count only tokens from the final response.
 
-## Theo dõi latency và throughput
+## Tracking Latency and Throughput
 
-Đo latency theo từng giai đoạn:
+Measure latency by stage:
 
 \[
 T_{total}=T_{queue}+T_{preprocess}+T_{provider}+T_{postprocess}+T_{delivery}
 \]
 
-Các chỉ số nên có:
+Recommended indicators:
 
-- **Queue time:** thời gian chờ trước khi worker xử lý.
-- **Time to first token (TTFT):** thời gian đến chunk đầu tiên nếu dùng streaming.
-- **Provider latency:** thời gian gọi provider.
-- **End-to-end latency:** từ lúc nhận request đến khi có kết quả hoàn chỉnh.
-- **Throughput:** số request hoặc task hoàn tất trên một đơn vị thời gian.
-- **Concurrency:** số request/job đang chạy đồng thời.
-- **Cancellation rate:** tỷ lệ request bị hủy trước khi hoàn tất.
+- **Queue time:** wait time before a worker begins processing.
+- **Time to first token (TTFT):** time to the first chunk when streaming.
+- **Provider latency:** duration of the provider call.
+- **End-to-end latency:** from receiving the request to delivering the complete result.
+- **Throughput:** requests or tasks completed per unit of time.
+- **Concurrency:** in-flight requests/jobs running simultaneously.
+- **Cancellation rate:** percentage of requests canceled before completion.
 
-Theo dõi p50, p95 và p99 thay vì chỉ nhìn average. Một số request rất chậm có thể bị che khuất trong giá trị trung bình. Tách metric theo task và model profile vì một tác vụ tóm tắt tài liệu dài không thể so sánh trực tiếp với chat ngắn.
+Track p50, p95, and p99 instead of looking only at averages. A handful of very slow requests can hide inside an average. Break down metrics by task and model profile because summarizing a long document cannot be compared directly to short chat.
 
-Với streaming, TTFT quan trọng với trải nghiệm ban đầu nhưng không thể thay thế total latency. Một stream có thể bắt đầu nhanh rồi bị treo hoặc mất nhiều thời gian để hoàn tất.
+For streaming, TTFT matters for perceived initial responsiveness but does not replace total latency. A stream can start fast yet stall or take a long time to finish.
 
-## Phân loại lỗi sau triển khai
+## Classifying Errors After Deployment
 
-Không gom mọi lỗi thành một `ai_error_total`. Phân loại theo nguồn và khả năng phục hồi:
+Do not lump every error into a single `ai_error_total`. Classify by source and recoverability:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Group | Examples | Handling approach |
 |---|---|---|
-| Input validation | Payload rỗng, file sai định dạng, vượt giới hạn. | Trả lỗi 4xx phù hợp; không retry provider. |
-| Authentication/authorization | API key sai, user không có quyền. | Sửa credentials hoặc quyền; không retry mù. |
-| Rate limit/quota | Provider trả 429 hoặc quota exceeded. | Theo dõi quota, backoff và giới hạn concurrency. |
-| Provider/server | Lỗi 5xx hoặc service unavailable. | Retry/failover có giới hạn theo policy. |
-| Network/timeout | DNS, TLS, connection reset hoặc request timeout. | Phân biệt kết quả không xác định với lỗi chắc chắn thất bại. |
-| Capability mismatch | Model không hỗ trợ tool, modality hoặc response format. | Chọn route phù hợp hoặc trả lỗi cấu hình. |
-| Output validation | JSON sai schema hoặc field nghiệp vụ không hợp lệ. | Ghi nhận chất lượng; không tự coi là provider outage. |
-| Business failure | Dữ liệu không đủ, operation bị từ chối. | Trả trạng thái nghiệp vụ rõ ràng. |
-| Cancellation | Client hoặc user yêu cầu hủy. | Ghi nhận cancellation, không tính như provider failure. |
+| Input validation | Empty payload, invalid file format, over limit. | Return an appropriate 4xx; do not retry the provider. |
+| Authentication/authorization | Wrong API key, unauthorized user. | Fix credentials or permissions; do not retry blindly. |
+| Rate limit/quota | Provider returns 429 or quota exceeded. | Track quota, apply backoff, and cap concurrency. |
+| Provider/server | 5xx errors or service unavailable. | Bounded retry/failover per policy. |
+| Network/timeout | DNS, TLS, connection reset, or request timeout. | Distinguish uncertain outcome from definite failure. |
+| Capability mismatch | Model lacks tool, modality, or response format support. | Route appropriately or return a configuration error. |
+| Output validation | Invalid JSON schema or invalid business fields. | Record quality failure; do not assume a provider outage. |
+| Business failure | Insufficient data, operation denied. | Return a clear business status. |
+| Cancellation | Client or user requested cancellation. | Record cancellation; do not count as a provider failure. |
 
-Ghi lại provider error code và exception category đã chuẩn hóa. Tránh chỉ phân loại theo message string vì nội dung thông báo có thể thay đổi.
+Record normalized provider error codes and exception categories. Avoid classifying solely by message strings since wording can change.
 
-## Retry, fallback và chi phí sau sự cố
+## Retries, Fallbacks, and Post-Incident Cost
 
-Retry và failover có thể cải thiện availability nhưng làm tăng chi phí và latency. Sau triển khai, theo dõi:
+Retries and failover improve availability but raise cost and latency. Post-deployment, track:
 
-- Số attempt trên mỗi request/job.
-- Tỷ lệ retry theo loại lỗi.
-- Tỷ lệ fallback theo provider/model.
-- Chi phí ước tính của các attempt bị timeout hoặc mất response.
-- Tỷ lệ request thành công sau retry.
-- Số request bị dừng do hết deadline hoặc budget.
+- Attempts per request/job.
+- Retry rate by error category.
+- Fallback rate by provider/model.
+- Estimated cost of timed-out or lost-response attempts.
+- Success rate after retry.
+- Requests halted due to deadline or budget exhaustion.
 
-Timeout sau khi gửi request không chứng minh provider chưa xử lý. Nếu provider không hỗ trợ tra cứu hoặc idempotency cho generation, attempt có thể đã bị tính phí dù ứng dụng không nhận response. Ghi nhận trạng thái `UNKNOWN` khi cần và không retry vô hạn.
+A timeout after sending a request does not prove the provider never processed it. Unless the provider supports lookup or generation idempotency, the attempt may still be billed even if the application never received the response. Record an `UNKNOWN` outcome when necessary and never retry infinitely.
 
-Nếu fallback rate tăng đột ngột, điều tra provider chính, quota, DNS, network hoặc cấu hình timeout. Không chỉ tăng số lần retry vì có thể tạo retry storm.
+If fallback rates spike suddenly, investigate the primary provider, quotas, DNS, network, or timeout settings. Never simply bump retry counts, as that can trigger a retry storm.
 
-## Tích hợp quan sát bằng Spring Boot Actuator và Micrometer
+## Integrating Observability with Spring Boot Actuator and Micrometer
 
-Spring Boot Actuator cung cấp endpoint vận hành; Micrometer cung cấp abstraction metric để xuất dữ liệu sang hệ thống monitoring.
+Spring Boot Actuator provides operational endpoints; Micrometer provides metric abstractions for exporting data to monitoring systems.
 
-Các dependency thường dùng gồm Actuator và registry phù hợp với nền tảng quan sát của tổ chức. Ví dụ cấu hình:
+Typical dependencies include Actuator and a registry matching your organization's observability stack. Example configuration:
 
 ```yaml
 management:
@@ -266,11 +266,11 @@ management:
       show-details: when_authorized
 ```
 
-Tên endpoint và cách expose phụ thuộc dependency registry. Không expose endpoint metrics hoặc health details công khai nếu chưa có authentication/network controls. Với Prometheus, cần thêm registry tương ứng và cấu hình scrape ở hệ thống monitoring.
+Endpoint names and exposure depend on the registry dependencies. Never expose metrics endpoints or detailed health info publicly without authentication/network controls. For Prometheus, include the corresponding registry and configure scraping in your monitoring system.
 
-### Tạo metric ứng dụng
+### Creating Application Metrics
 
-Ví dụ dùng `MeterRegistry` để ghi nhận số request và thời gian xử lý:
+Example using `MeterRegistry` to record request counts and duration:
 
 ```java
 @Component
@@ -306,15 +306,15 @@ public class AiRequestMetrics {
 }
 ```
 
-Đây là ví dụ metric tối giản. Trong production, nên dùng tag có cardinality thấp như task, provider, model profile, release channel và outcome. Không tag theo prompt, request ID, conversation ID hoặc user ID thô. Dùng Timer.Sample hoặc `Timer.record(...)` quanh đoạn xử lý để đo thời gian thực tế; bảo đảm ghi metric trong cả nhánh thành công, lỗi và cancellation.
+This is a minimal metric example. In production, use low-cardinality tags such as task, provider, model profile, release channel, and outcome. Never tag by prompt, request ID, conversation ID, or raw user ID. Use `Timer.Sample` or `Timer.record(...)` around the execution block to measure actual duration; ensure metrics record across success, error, and cancellation paths.
 
-### Spring AI observations
+### Spring AI Observations
 
-Spring AI tích hợp observation cho một số abstraction như `ChatClient` và model tùy phiên bản/adapter. Khi cấu hình observation và tracing đúng cách, ứng dụng có thể thu thập thông tin về operation, model, usage và latency.
+Spring AI integrates observations for abstractions such as `ChatClient` and models depending on version and adapter. When observations and tracing are configured properly, the application can capture operation, model, usage, and latency details.
 
-Kiểm tra tài liệu của release Spring AI đang dùng để biết observation convention và property hỗ trợ. Không tự giả định mọi provider trả đủ token usage hoặc mọi nội dung prompt đều được ghi vào trace. Tránh bật tùy chọn include prompt/response trong production nếu dữ liệu có thể chứa thông tin cá nhân, bí mật hoặc nội dung nội bộ.
+Check the documentation for your Spring AI release to confirm observation conventions and supported properties. Never assume every provider returns full token usage or that all prompt contents are traced. Avoid enabling prompt/response inclusion options in production if data may contain PII, secrets, or internal content.
 
-Nên dùng observation để liên kết các span theo luồng:
+Use observations to link spans across the flow:
 
 ```text
 HTTP request
@@ -325,205 +325,205 @@ HTTP request
        └─ result persistence
 ```
 
-Nhờ trace ID, có thể phân biệt thời gian retrieval, provider call và post-processing mà không cần ghi toàn bộ nội dung người dùng.
+Trace IDs let you separate retrieval time, provider call time, and post-processing time without logging full user contents.
 
-## Thiết kế dashboard
+## Designing Dashboards
 
-Một dashboard vận hành hữu ích nên có các khu vực:
+A useful operational dashboard should include these sections:
 
-### Chất lượng
+### Quality
 
-- Tỷ lệ task success và output validation.
-- Feedback tiêu cực, regenerate và human handoff.
-- Retrieval no-result và groundedness sample.
-- Kết quả evaluation theo release.
+- Task success and output validation rates.
+- Negative feedback, regenerations, and human handoffs.
+- Retrieval zero-result rate and groundedness samples.
+- Evaluation scores by release.
 
-### Chi phí
+### Cost
 
-- Input/output tokens theo provider/model.
-- Chi phí ước tính theo task và tenant đã giả danh hóa.
+- Input/output tokens by provider/model.
+- Estimated cost by task and pseudonymized tenant.
 - Cost per successful task.
-- Retry/fallback usage và budget consumption.
+- Retry/fallback usage and budget consumption.
 
-### Hiệu năng
+### Performance
 
-- Request rate và active concurrency.
-- Latency p50/p95/p99.
-- TTFT và total duration cho streaming.
-- Queue depth và queue wait cho job nền.
+- Request rate and active concurrency.
+- p50/p95/p99 latency.
+- TTFT and total duration for streaming.
+- Queue depth and queue wait for background jobs.
 
-### Độ tin cậy
+### Reliability
 
-- Error rate theo nhóm.
-- Timeout, 429, 5xx và authentication failure.
-- Retry/fallback rate.
-- Circuit breaker state và cancellation.
+- Error rates by category.
+- Timeouts, 429s, 5xxs, and authentication failures.
+- Retry/fallback rates.
+- Circuit breaker state and cancellations.
 
-Cho phép lọc theo environment, task, provider, model profile và release. Không tạo dashboard hiển thị nội dung prompt hoặc response cho mọi người vận hành nếu không có quyền phù hợp.
+Support filtering by environment, task, provider, model profile, and release. Do not build dashboards displaying prompt or response contents to every operator without proper authorization.
 
-## Canary và so sánh với baseline
+## Canary Rollouts and Baseline Comparisons
 
-Khi triển khai model hoặc prompt mới, giữ lại baseline để so sánh. Canary nên được theo dõi ít nhất các nhóm:
+When deploying a new model or prompt, keep the baseline for comparison. Canaries should monitor at least these areas:
 
-- Chất lượng task và schema validity.
+- Task quality and schema validity.
 - p95/p99 latency.
 - Cost per successful task.
-- Error, timeout và retry rate.
-- Feedback người dùng và tỷ lệ chuyển nhân viên.
+- Error, timeout, and retry rates.
+- User feedback and human escalation rates.
 
-Không promote chỉ vì latency giảm nếu chất lượng hoặc groundedness giảm. Cũng không rollback chỉ vì một vài output khác biệt ngẫu nhiên; dùng tập mẫu đủ lớn, tiêu chí đã định nghĩa và khoảng thời gian quan sát phù hợp.
+Never promote solely because latency improved if quality or groundedness dropped. Conversely, never roll back over a few random output differences; use an adequate sample size, defined criteria, and an appropriate observation window.
 
-Có thể đặt guardrail trước khi rollout:
+Define guardrails before rollout:
 
-- Không tăng đáng kể lỗi output schema.
-- Không giảm chất lượng dưới ngưỡng chấp nhận.
-- Không vượt ngân sách chi phí.
-- Không tăng p95 latency vượt giới hạn sản phẩm.
-- Không xuất hiện lỗi quyền truy cập hoặc rò rỉ dữ liệu.
+- No significant rise in output schema errors.
+- No quality drop below the acceptance threshold.
+- Cost stays within budget.
+- p95 latency stays within product limits.
+- Zero access-control errors or data leaks.
 
-Các ngưỡng phải được hiệu chỉnh theo use case. Bất kỳ dấu hiệu cross-tenant leakage hoặc lộ secret nào cũng cần xử lý như sự cố bảo mật, không chờ đủ mẫu thống kê.
+Thresholds must be tuned per use case. Any sign of cross-tenant leakage or secret exposure must be treated immediately as a security incident without waiting for statistical sample sizes.
 
-## Alerting có hành động rõ ràng
+## Actionable Alerting
 
-Alert nên gắn với tác động và hướng xử lý, không chỉ thông báo một metric tăng nhẹ.
+Alerts should tie to impact and remediation steps rather than merely firing on slight metric fluctuations.
 
-Ví dụ alert:
+Example alerts:
 
-| Điều kiện | Ý nghĩa | Hành động đầu tiên |
+| Condition | Meaning | First action |
 |---|---|---|
-| Provider 5xx tăng nhanh | Provider hoặc network có thể gặp sự cố. | Kiểm tra provider status, network và fallback policy. |
-| 429 tăng liên tục | Quota hoặc concurrency vượt mức. | Kiểm tra quota, request rate và retry behavior. |
-| Cost per task vượt budget | Prompt/context quá dài, model profile hoặc retry thay đổi. | Phân tích usage theo task và release. |
-| Output validation giảm | Prompt/model/schema không còn tương thích. | Tạm dừng rollout và kiểm tra sample lỗi. |
-| p95 latency vượt SLO | Provider chậm, queue dài hoặc preprocessing nghẽn. | Tách thời gian theo stage và kiểm tra concurrency. |
-| Fallback rate tăng | Primary provider hoặc route không ổn định. | Kiểm tra circuit breaker, lỗi primary và tải fallback. |
-| Cross-tenant access được phát hiện | Có nguy cơ rò rỉ dữ liệu. | Chặn đường truy cập liên quan và kích hoạt quy trình incident. |
+| Provider 5xx spikes rapidly | Provider or network may be having an outage. | Check provider status, network, and fallback policy. |
+| 429s rise continuously | Quota or concurrency limits exceeded. | Check quotas, request rate, and retry behavior. |
+| Cost per task exceeds budget | Prompts/context grew, model profile or retries changed. | Analyze usage by task and release. |
+| Output validation drops | Prompt/model/schema drifted out of alignment. | Pause rollout and inspect error samples. |
+| p95 latency breaches SLO | Provider is slow, queues backed up, or preprocessing stalled. | Break down per-stage latency and check concurrency. |
+| Fallback rate rises | Primary provider or route is unstable. | Check circuit breaker, primary errors, and fallback load. |
+| Cross-tenant access detected | Risk of data leakage. | Block the affected access path and trigger incident response. |
 
-Kết hợp rate và duration. Một lỗi đơn lẻ có thể không đáng báo động; một tỷ lệ lỗi cao kéo dài mới cần paging. Với sự cố bảo mật hoặc chi phí vượt ngưỡng nghiêm trọng, dùng cảnh báo tức thời theo chính sách tổ chức.
+Combine rate and duration. A single error rarely warrants paging; a sustained high error rate does. For security incidents or severe budget overruns, use immediate alerts per organizational policy.
 
-## Quy trình điều tra sau triển khai
+## Post-Deployment Investigation Workflow
 
-Khi một metric bất thường, hãy thực hiện theo trình tự:
+When a metric anomalies occurs, follow this sequence:
 
-1. Xác định thời điểm bắt đầu và release/model/prompt vừa thay đổi.
-2. Xác định phạm vi ảnh hưởng: task, tenant, provider, region hoặc loại input.
-3. Kiểm tra request rate, concurrency, queue depth và latency theo stage.
-4. Phân loại lỗi: validation, auth, rate limit, provider, network, output hay business.
-5. Kiểm tra usage/token và retry/fallback để tìm nguyên nhân tăng chi phí.
-6. Lấy một mẫu request đã được phép review, dùng request ID/trace ID để truy vết.
-7. So sánh output với baseline và evaluation dataset.
-8. Quyết định giảm traffic, tắt feature flag, chuyển route hoặc rollback release.
-9. Ghi lại tác động, nguyên nhân, biện pháp khắc phục và việc cần làm tiếp.
+1. Identify when it started and which release/model/prompt changed recently.
+2. Scope the impact: task, tenant, provider, region, or input type.
+3. Inspect request rate, concurrency, queue depth, and per-stage latency.
+4. Classify errors: validation, auth, rate limit, provider, network, output, or business.
+5. Inspect token usage and retries/fallbacks to locate cost drivers.
+6. Pull an authorized sample of requests using request ID/trace ID for tracing.
+7. Compare outputs against the baseline and evaluation dataset.
+8. Decide whether to throttle traffic, toggle a feature flag, reroute, or roll back the release.
+9. Document impact, root cause, mitigation, and follow-up actions.
 
-Không bắt đầu bằng cách bật log toàn bộ prompt/response trên production. Dùng metadata và trace trước; chỉ xem nội dung khi có quyền, mục đích và quy trình bảo vệ dữ liệu phù hợp.
+Never start by enabling full prompt/response logging in production. Inspect metadata and traces first; inspect raw content only with authorization, purpose, and proper data protection controls.
 
-## Runbook cho các sự cố thường gặp
+## Runbooks for Common Incidents
 
-### Chi phí tăng đột ngột
+### Sudden Cost Spike
 
-- So sánh input/output tokens theo task, model và release.
-- Kiểm tra prompt/context có dài hơn không, RAG có trả quá nhiều chunk không.
-- Kiểm tra retry, fallback và job chạy trùng.
-- Xem model profile hoặc bảng giá có thay đổi không.
-- Áp dụng token limit, quota hoặc giảm concurrency nếu cần.
+- Compare input/output tokens by task, model, and release.
+- Check whether prompts/context grew or RAG returned too many chunks.
+- Check retries, fallbacks, and duplicate jobs.
+- Check whether the model profile or pricing table changed.
+- Apply token limits, quotas, or lower concurrency if necessary.
 
-### Chất lượng câu trả lời giảm
+### Drop in Answer Quality
 
-- So sánh prompt digest, model revision và options với baseline.
-- Kiểm tra retrieval top-k, index freshness, chunking và ACL filter.
-- Lấy mẫu output đã được phép review và phân loại lỗi.
-- Chạy lại evaluation dataset trên release hiện tại và release trước.
-- Canary rollback hoặc chuyển active release nếu vượt guardrail.
+- Compare prompt digest, model revision, and options against the baseline.
+- Check retrieval top-k, index freshness, chunking, and ACL filters.
+- Inspect authorized output samples and classify failure modes.
+- Re-run the evaluation dataset on the current release and prior release.
+- Roll back the canary or switch the active release if guardrails are breached.
 
-### Timeout hoặc rate limit tăng
+### Rising Timeouts or Rate Limits
 
-- Tách queue time khỏi provider latency.
-- Kiểm tra concurrency, request rate, quota và `Retry-After`.
-- Xem circuit breaker/fallback có hoạt động đúng không.
-- Kiểm tra retry storm và tổng deadline.
-- Giảm tải hoặc chuyển provider theo policy đã phê duyệt.
+- Separate queue time from provider latency.
+- Check concurrency, request rate, quotas, and `Retry-After`.
+- Verify whether circuit breakers/fallbacks are behaving as designed.
+- Check for retry storms and overall deadlines.
+- Shed load or fail over to an approved provider per policy.
 
-### Structured output lỗi
+### Structured Output Failures
 
-- Kiểm tra schema version, prompt version và response format.
-- Theo dõi finish reason và token limit; output có thể bị cắt khi chạm giới hạn.
-- Xem lỗi parse và field validation theo nhóm.
-- Không đưa output sai schema vào side effect.
-- Rollback prompt/schema/model nếu lỗi xuất hiện sau release mới.
+- Check schema version, prompt version, and response format.
+- Check finish reasons and token limits; output may be truncated at the cap.
+- Group parse errors and field validation failures by pattern.
+- Never feed schema-invalid output into side effects.
+- Roll back the prompt/schema/model if errors started after a new release.
 
-## Bảo vệ dữ liệu trong telemetry
+## Protecting Data in Telemetry
 
-Prompt, transcript, tài liệu RAG, output và tool arguments có thể chứa dữ liệu nhạy cảm. Quan sát hệ thống không được trở thành một kênh rò rỉ mới.
+Prompts, transcripts, RAG documents, outputs, and tool arguments may contain sensitive data. Observability must not become a new leak vector.
 
-Nguyên tắc:
+Principles:
 
-- Không log API key, authorization header, token hoặc signed URL.
-- Không ghi prompt/response đầy đủ mặc định.
-- Dùng ID giả danh hóa cho tenant/user nếu cần phân tích.
-- Không đặt nội dung người dùng làm metric label.
-- Phân quyền dashboard, trace viewer và log search.
-- Đặt retention theo loại dữ liệu và mục đích vận hành.
-- Audit việc truy cập mẫu dữ liệu nhạy cảm.
-- Mask hoặc redact dữ liệu trước khi gửi telemetry ra hệ thống ngoài.
+- Never log API keys, authorization headers, tokens, or signed URLs.
+- Never log full prompts/responses by default.
+- Use pseudonymized tenant/user IDs when breakdown analysis is required.
+- Never place user content into metric labels.
+- Enforce access control on dashboards, trace viewers, and log search.
+- Set retention periods by data type and operational purpose.
+- Audit access to sensitive sample data.
+- Mask or redact data before shipping telemetry to external systems.
 
-Nếu cần lưu sample output để đánh giá, dùng dataset có quyền sử dụng, loại bỏ thông tin không cần thiết và đặt thời hạn xóa. Không dùng log production làm training/evaluation dataset mặc định.
+If saving output samples for evaluation, use an authorized dataset, strip unnecessary fields, and enforce deletion timelines. Never use production logs as a training/evaluation dataset by default.
 
-## Kiểm thử khả năng quan sát
+## Testing Observability
 
-Trước khi phát hành, kiểm tra:
+Before releasing, verify:
 
-1. Thành công và thất bại đều tạo metric đúng.
-2. Latency được ghi cả khi exception hoặc cancellation.
-3. Usage metadata được đọc khi adapter cung cấp và đánh dấu thiếu khi không có.
-4. Retry và fallback được tính thành attempt riêng.
-5. Release ID, provider và model profile có thể truy vết qua log/trace.
-6. Metric labels không chứa user ID thô hoặc nội dung prompt.
-7. Actuator endpoints được bảo vệ và chỉ expose theo môi trường.
-8. Dashboard phân biệt task và provider.
-9. Alert có runbook và người nhận phù hợp.
-10. Canary có baseline và tiêu chí rollback rõ ràng.
+1. Both successes and failures emit the expected metrics.
+2. Latency is recorded even on exceptions or cancellations.
+3. Usage metadata is read when provided by the adapter and marked missing when absent.
+4. Retries and fallbacks are recorded as distinct attempts.
+5. Release ID, provider, and model profile are traceable across logs/traces.
+6. Metric labels contain no raw user IDs or prompt content.
+7. Actuator endpoints are secured and exposed only per environment.
+8. Dashboards distinguish tasks and providers.
+9. Alerts have linked runbooks and appropriate recipients.
+10. Canaries have clear baselines and rollback criteria.
 
-Có thể dùng mock provider để phát response có usage, response thiếu usage, timeout, 429 và 5xx. Test instrumentation không cần gọi model thật trong mọi lần build.
+Use a mock provider to emit responses with usage, responses missing usage, timeouts, 429s, and 5xxs. Instrumentation tests do not need to call a real model on every build.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Dashboard chỉ có HTTP status | Chưa đo chất lượng và usage ở tầng AI. | Thêm task outcome, schema validity, tokens và provider metadata. |
-| Chi phí thực tế cao hơn dashboard | Bỏ qua retry/timeout hoặc usage không đầy đủ. | Ghi từng attempt và đối soát với provider billing. |
-| Average latency tốt nhưng người dùng vẫn thấy chậm | Tail latency p95/p99 cao. | Theo dõi percentile và tách stage. |
-| Model mới có nhiều response hợp lệ nhưng chất lượng thấp | Chỉ đo schema parse, không đo correctness/groundedness. | Bổ sung evaluation theo task và review mẫu. |
-| Alert quá nhiều | Ngưỡng thiếu cửa sổ thời gian hoặc không phân biệt lỗi input. | Dùng rate, duration, severity và phân loại lỗi. |
-| Trace chứa prompt nhạy cảm | Bật include prompt/response hoặc log body. | Tắt nội dung, redact và giới hạn quyền truy cập. |
-| Không xác định release gây lỗi | Thiếu model/prompt/options version metadata. | Gắn release ID và model profile vào mỗi request. |
-| Canary không phát hiện hồi quy | Mẫu nhỏ hoặc không có baseline đại diện. | Dùng evaluation dataset và ngưỡng promote/rollback. |
+| Dashboard shows only HTTP status | AI-layer quality and usage are unmeasured. | Add task outcomes, schema validity, tokens, and provider metadata. |
+| Actual bill exceeds dashboard estimates | Missed retries/timeouts or incomplete usage metadata. | Record every attempt and reconcile against provider billing. |
+| Average latency looks good, yet users complain of slowness | High p95/p99 tail latency. | Track percentiles and split latency by stage. |
+| New model returns valid responses with low quality | Measuring only schema parsing, not correctness/groundedness. | Add task evaluations and human sample reviews. |
+| Too many alerts | Thresholds lack time windows or fail to separate input errors. | Use rate, duration, severity, and error classification. |
+| Traces contain sensitive prompts | Enabled prompt/response inclusion or body logging. | Disable content capture, redact, and restrict access. |
+| Cannot identify which release caused errors | Missing model/prompt/options version metadata. | Attach release ID and model profile to every request. |
+| Canary misses regressions | Sample too small or lacks a representative baseline. | Use evaluation datasets and promote/rollback thresholds. |
 
-## Checklist sau triển khai
+## Post-Deployment Checklist
 
-- [ ] Có SLI/SLO riêng cho từng loại tác vụ AI.
-- [ ] Có evaluation dataset và baseline được version hóa.
-- [ ] Theo dõi chất lượng, groundedness và schema validity.
-- [ ] Ghi model/provider, prompt version và release ID.
-- [ ] Đọc usage metadata khi có và đánh dấu trường hợp thiếu.
-- [ ] Tính cost per request và cost per successful task.
-- [ ] Theo dõi retry/fallback như các attempt riêng.
-- [ ] Đo latency p50/p95/p99, TTFT và queue time khi phù hợp.
-- [ ] Phân loại lỗi input, auth, quota, provider, network và output.
-- [ ] Có dashboard, alert và runbook.
-- [ ] Canary có guardrail và phương án rollback.
-- [ ] Actuator, metrics và tracing được bảo vệ.
-- [ ] Không log prompt, response hoặc secret nhạy cảm mặc định.
-- [ ] Có test cho instrumentation và các tình huống lỗi provider.
+- [ ] Dedicated SLIs/SLOs defined per AI task type.
+- [ ] Versioned evaluation datasets and baselines in place.
+- [ ] Quality, groundedness, and schema validity tracked.
+- [ ] Model/provider, prompt version, and release ID recorded.
+- [ ] Usage metadata read when present and flagged when missing.
+- [ ] Cost per request and cost per successful task calculated.
+- [ ] Retries/fallbacks tracked as separate attempts.
+- [ ] p50/p95/p99 latency, TTFT, and queue time measured where relevant.
+- [ ] Errors classified across input, auth, quota, provider, network, and output.
+- [ ] Dashboards, alerts, and runbooks configured.
+- [ ] Canary guardrails and rollback plan ready.
+- [ ] Actuator, metrics, and tracing secured.
+- [ ] Prompts, responses, and secrets not logged by default.
+- [ ] Tests exist for instrumentation and provider error scenarios.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Theo dõi sau triển khai phải bao gồm chất lượng, chi phí, hiệu năng và độ tin cậy; uptime đơn thuần không đủ.
-- Dùng evaluation dataset có phiên bản và metric phù hợp với từng tác vụ; kết hợp tự động, human review và tín hiệu người dùng.
-- Đọc token usage từ `ChatResponse` khi adapter cung cấp, nhưng không giả định mọi provider trả đầy đủ metadata.
-- Tính cost theo model, loại token và bảng giá có version; đối soát với billing thực tế.
-- Đo latency theo stage và percentile, không chỉ average.
-- Phân loại lỗi để không retry lỗi input hoặc authentication như lỗi provider tạm thời.
-- Ghi retry/fallback riêng vì chúng ảnh hưởng latency và chi phí.
-- Dùng Actuator, Micrometer và Spring AI observations theo phiên bản; bảo vệ endpoint và telemetry.
-- Canary cần baseline và guardrail về chất lượng, cost, latency, reliability và bảo mật.
-- Không để prompt, response, secret hoặc dữ liệu cá nhân bị lộ qua log, trace, metric hay dashboard.
+- Post-deployment monitoring must cover quality, cost, performance, and reliability; uptime alone is insufficient.
+- Use versioned evaluation datasets and task-appropriate metrics; combine automation, human review, and user signals.
+- Read token usage from `ChatResponse` when supplied by the adapter, without assuming every provider returns complete metadata.
+- Calculate cost by model, token type, and versioned pricing tables; reconcile against actual billing.
+- Measure latency by stage and percentiles, not averages alone.
+- Classify errors so input or authentication failures are not retried as transient provider errors.
+- Track retries/fallbacks separately since they affect latency and cost.
+- Use Actuator, Micrometer, and Spring AI observations per version; secure endpoints and telemetry.
+- Canaries require a baseline and guardrails across quality, cost, latency, reliability, and security.
+- Never let prompts, responses, secrets, or personal data leak through logs, traces, metrics, or dashboards.

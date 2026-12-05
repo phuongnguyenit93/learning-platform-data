@@ -1,20 +1,20 @@
-# Khi nào tự viết assembler
+# When to write a custom assembler
 
-Trong Spring HATEOAS, assembler chuyển đối tượng nghiệp vụ thành representation mà REST API công bố cho client. Không phải endpoint nào cũng cần một lớp assembler riêng. Khi response chỉ là DTO đơn giản và không có liên kết, controller có thể trả DTO trực tiếp. Khi một response chỉ cần một vài link đơn giản tại một nơi, có thể tạo `EntityModel` ngay trong controller. Nên tự viết assembler khi việc chuyển đổi dữ liệu và tạo link trở thành quy tắc biểu diễn cần dùng lại, có điều kiện nghiệp vụ hoặc cần kiểm thử độc lập.
+In Spring HATEOAS, an assembler converts a business object into a representation that a REST API exposes to clients. Not every endpoint needs a dedicated assembler class. When a response is just a simple DTO with no links, the controller can return the DTO directly. When a response only needs a few simple links in one place, you can create an `EntityModel` right inside the controller. Write a custom assembler when data conversion and link creation become reusable representation rules, involve business conditions, or need independent testing.
 
-`RepresentationModelAssembler<T, D>` cung cấp hợp đồng phổ biến cho việc này: `T` là kiểu đối tượng nguồn, còn `D` là kiểu representation đích. Phương thức `toModel(T)` chuyển một item; phương thức `toCollectionModel(...)` mặc định giúp áp dụng cùng quy tắc cho một tập hợp. Tự viết assembler tạo một ranh giới rõ ràng giữa dữ liệu nghiệp vụ và hợp đồng hypermedia của API.
+`RepresentationModelAssembler<T, D>` provides the common contract for this: `T` is the source object type, and `D` is the target representation type. The `toModel(T)` method converts a single item; the default `toCollectionModel(...)` method applies the same rule to a collection. Writing an assembler creates a clear boundary between business data and the API's hypermedia contract.
 
-## Ba lựa chọn khi xây dựng response
+## Three options when building responses
 
-Trước khi tạo assembler, hãy xác định độ phức tạp và khả năng tái sử dụng của response.
+Before creating an assembler, determine the complexity and reusability of the response.
 
-| Cách làm | Khi phù hợp | Ví dụ |
+| Approach | When it fits | Example |
 |---|---|---|
-| Trả DTO trực tiếp | Response chỉ chứa dữ liệu, không cần link hypermedia | Endpoint nội bộ trả trạng thái xử lý đơn giản |
-| Tạo `EntityModel` tại controller | Một endpoint có vài link tĩnh, logic biểu diễn ngắn và không lặp lại | Endpoint nhỏ trả một tài nguyên cùng `self` |
-| Tự viết assembler | Có nhiều link, mapping DTO, điều kiện theo trạng thái hoặc cùng representation được dùng ở nhiều endpoint | Nhiều endpoint cùng trả đơn hàng với `self`, `customer`, `cancel` |
+| Return a DTO directly | Response contains only data, no hypermedia links needed | Internal endpoint returning simple processing status |
+| Create `EntityModel` in the controller | A single endpoint with a few static links, short non-repeated representation logic | Small endpoint returning one resource with `self` |
+| Write a custom assembler | Multiple links, DTO mapping, state-based conditions, or the same representation used across endpoints | Multiple endpoints returning an order with `self`, `customer`, `cancel` |
 
-Ví dụ DTO không cần hypermedia:
+Example of a DTO that needs no hypermedia:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,7 +27,7 @@ public HealthResponse health() {
 }
 ```
 
-Không cần tạo assembler chỉ để bọc một DTO không có link. Nếu API cần khả năng điều hướng, có thể dùng `EntityModel` trực tiếp khi logic tạo link thực sự nhỏ:
+There is no need to create an assembler just to wrap a DTO without links. If the API needs navigation capabilities, you can use `EntityModel` directly when link-building logic is genuinely minimal:
 
 ```java
 import java.util.UUID;
@@ -51,36 +51,36 @@ public EntityModel<CustomerResponse> one(@PathVariable UUID id) {
 }
 ```
 
-Nếu chỉ một endpoint sử dụng cách biểu diễn này và không có quy tắc phức tạp, tạo thêm một lớp assembler có thể không đem lại lợi ích đáng kể. Khi cùng logic xuất hiện ở nhiều nơi hoặc bắt đầu có nhiều điều kiện, hãy tách nó ra.
+If only one endpoint uses this representation and there are no complex rules, adding an extra assembler class may not bring significant benefit. Once the same logic appears in multiple places or begins accumulating conditions, extract it.
 
-## Dấu hiệu nên tự viết assembler
+## Signs you should write a custom assembler
 
-### 1. Nhiều endpoint cần cùng representation
+### 1. Multiple endpoints need the same representation
 
-Một tài nguyên có thể được trả từ endpoint chi tiết, kết quả tìm kiếm, danh sách nổi bật hoặc một workflow khác. Nếu các endpoint cần cùng trường dữ liệu và cùng link, assembler giúp chúng dùng chung một quy tắc.
+A resource can be returned from a detail endpoint, search results, a featured list, or another workflow. If endpoints need the same data fields and the same links, an assembler lets them share a single rule.
 
-Ví dụ, mọi response đơn hàng đều cần:
+For example, every order response needs:
 
-- Các trường công khai như ID, trạng thái và tổng tiền.
-- Link `self` tới endpoint đọc đơn hàng.
-- Link `customer` tới khách hàng liên quan.
-- Link `cancel` khi đơn hàng còn có thể hủy.
+- Exposed fields such as ID, status, and total amount.
+- A `self` link to the order detail endpoint.
+- A `customer` link to the associated customer.
+- A `cancel` link when the order can still be cancelled.
 
-Nếu mỗi controller tự tạo các trường và link, một endpoint có thể quên `customer`, endpoint khác có thể vẫn hiển thị `cancel` sau khi đơn hàng đã giao. Assembler tập trung cách biểu diễn để tránh những khác biệt không chủ ý.
+If every controller builds fields and links manually, one endpoint might forget `customer`, while another might still expose `cancel` after the order has been delivered. An assembler centralizes representation logic to prevent unintended discrepancies.
 
-### 2. Mapping domain object sang DTO có nhiều quy tắc
+### 2. Domain object to DTO mapping has multiple rules
 
-Domain object thường chứa dữ liệu phục vụ xử lý nội bộ, còn API chỉ nên công bố một phần. Nếu việc chuyển đổi có tính toán, chuẩn hóa hoặc lựa chọn trường theo hợp đồng, assembler là nơi phù hợp để thực hiện mapping representation.
+Domain objects often contain data for internal processing, whereas the API should expose only a subset. When conversion involves calculations, normalization, or contract-based field selection, an assembler is a suitable place to perform representation mapping.
 
-Ví dụ, `Order` có thể chứa thông tin thanh toán, dữ liệu vận chuyển và ghi chú nội bộ. `OrderResponse` chỉ công bố ID, trạng thái, tổng tiền và ngày tạo. Assembler chuyển domain object sang DTO này trước khi gắn link.
+For example, `Order` may hold payment details, shipping data, and internal notes. `OrderResponse` exposes only ID, status, total, and creation date. The assembler converts the domain object to this DTO before attaching links.
 
-Nếu mapping DTO quá phức tạp, có thể tách phần chuyển đổi dữ liệu sang mapper riêng rồi để assembler tập trung vào việc tạo representation và link. Không cần buộc assembler sở hữu mọi quy tắc chuyển đổi của toàn bộ domain.
+If DTO mapping becomes too complex, extract the data transformation to a dedicated mapper and let the assembler focus on building representations and links. An assembler does not need to own every conversion rule across the entire domain.
 
-### 3. Link phụ thuộc trạng thái hoặc khả năng hiện tại
+### 3. Links depend on current state or capabilities
 
-Một số action link chỉ hợp lệ ở những trạng thái nhất định. Ví dụ, đơn hàng `PENDING` có thể có `cancel`; đơn hàng `SHIPPED` có thể có `tracking`; đơn hàng `DELIVERED` có thể có `review`.
+Certain action links are only valid in specific states. For example, a `PENDING` order may have `cancel`; a `SHIPPED` order may have `tracking`; a `DELIVERED` order may have `review`.
 
-Assembler có thể thêm link theo trạng thái:
+The assembler can add links based on state:
 
 ```java
 if (order.canBeCancelled()) {
@@ -89,24 +89,24 @@ if (order.canBeCancelled()) {
 }
 ```
 
-Khi client thấy relation `cancel`, nó biết server đang công bố hướng tương tác đó cho đơn hàng hiện tại. Khi link không xuất hiện, client có thể ẩn thao tác tương ứng. Endpoint vẫn phải xác thực quyền và kiểm tra trạng thái khi nhận request; link chỉ mô tả khả năng được công bố tại thời điểm tạo response.
+When a client sees the `cancel` relation, it knows the server is advertising that interaction for the current order. When the link is absent, the client can hide the corresponding action. The endpoint must still authenticate permissions and verify state when receiving a request; the link only describes capabilities advertised at the time the response was created.
 
-Nếu khả năng phụ thuộc quyền người dùng, đừng để assembler tự suy đoán quyền bằng cách lặp lại quy tắc bảo mật. Hãy cung cấp thông tin capability đã được tính toán bởi service hoặc authorization layer, hoặc dùng một collaborator chuyên trách nếu kiến trúc yêu cầu. Việc thực thi quyền vẫn thuộc server ở endpoint.
+If capabilities depend on user permissions, do not let the assembler guess permissions by duplicating security rules. Supply precomputed capability flags from a service or authorization layer, or use a dedicated collaborator if the architecture calls for it. Enforcement still belongs on the server at the endpoint.
 
-### 4. Cần kiểm thử quy tắc biểu diễn độc lập
+### 4. Representation rules need independent testing
 
-Khi assembler quyết định trường nào xuất hiện, relation nào được thêm hoặc khi nào action link bị ẩn, các quy tắc này nên có unit test riêng. Một assembler rõ ràng giúp kiểm thử các trường hợp như:
+When an assembler decides which fields appear, which relations are added, or when an action link is hidden, those rules should have dedicated unit tests. A well-structured assembler makes it straightforward to test cases such as:
 
-- Đơn hàng đang chờ xử lý có link `cancel`.
-- Đơn hàng đã giao không có link `cancel`.
-- Tài nguyên có khách hàng liên quan có link `customer`.
-- Representation không công bố trường nội bộ của domain object.
+- A pending order includes the `cancel` link.
+- A delivered order omits the `cancel` link.
+- A resource with a related customer includes the `customer` link.
+- The representation does not expose internal domain object fields.
 
-Nếu logic tạo link chỉ có một dòng và không có khả năng tái sử dụng, kiểm thử trực tiếp ở controller có thể đã đủ. Assembler riêng đáng giá khi nó tạo ra một đơn vị hành vi có thể kiểm thử và bảo trì độc lập.
+If link-building logic is a single line with no reuse, testing directly at the controller may suffice. A dedicated assembler is worthwhile when it creates an independently testable and maintainable unit of behavior.
 
-## Ví dụ: assembler cho đơn hàng
+## Example: an assembler for orders
 
-Giả sử API công bố một DTO:
+Suppose the API exposes a DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -121,7 +121,7 @@ public record OrderResponse(
 ) {}
 ```
 
-Assembler chuyển `Order` thành `EntityModel<OrderResponse>` và thêm các link cần thiết:
+The assembler converts `Order` into `EntityModel<OrderResponse>` and adds the required links:
 
 ```java
 import java.util.UUID;
@@ -169,9 +169,9 @@ public class OrderModelAssembler
 }
 ```
 
-Assembler này có lý do rõ ràng để tồn tại: mapping content, tạo nhiều link và áp dụng điều kiện cho link `customer` và `cancel`. Các endpoint trả đơn hàng có thể dùng chung `toModel(...)`.
+This assembler has clear reasons to exist: content mapping, multiple links, and conditional logic for `customer` and `cancel` links. Endpoints returning orders can share `toModel(...)`.
 
-Controller giữ trách nhiệm điều phối request:
+The controller keeps responsibility for request coordination:
 
 ```java
 import java.util.UUID;
@@ -219,49 +219,49 @@ public class OrderController {
 }
 ```
 
-Endpoint chi tiết dùng `toModel(...)`. Endpoint collection dùng `toCollectionModel(...)`, vì vậy từng item vẫn được chuyển đổi theo cùng quy tắc. Link `self` được thêm sau đó là link của collection, trỏ tới danh sách đơn hàng.
+The detail endpoint uses `toModel(...)`. The collection endpoint uses `toCollectionModel(...)`, so each item is still converted under the same rule. The `self` link added afterward is the collection's link pointing to the list of orders.
 
-## Khi nào không nên tự viết assembler?
+## When should you not write a custom assembler?
 
-Assembler là một abstraction hữu ích, nhưng không phải quy tắc bắt buộc cho mọi response. Có thể chưa cần assembler riêng trong các trường hợp sau:
+An assembler is a useful abstraction, not a mandatory rule for every response. A dedicated assembler may not be necessary in the following cases:
 
-- Response chỉ là DTO đơn giản, không có hypermedia link.
-- Một endpoint duy nhất tạo một `EntityModel` với một hoặc hai link đơn giản.
-- Mapping chỉ sao chép vài trường, không có logic dùng lại hoặc điều kiện biểu diễn.
-- Việc tạo assembler khiến một lớp nhỏ bị chia thành nhiều abstraction mà không tăng khả năng tái sử dụng hay kiểm thử.
+- The response is simply a plain DTO with no hypermedia links.
+- A single endpoint creates an `EntityModel` with one or two simple links.
+- Mapping only copies a few fields with no reusable logic or representation conditions.
+- Creating an assembler splits a small class into multiple abstractions without improving reuse or testability.
 
-Trong trường hợp này, dùng DTO hoặc tạo `EntityModel` trực tiếp sẽ giúp luồng xử lý dễ đọc hơn. Có thể tách assembler sau khi quy tắc biểu diễn phát triển hoặc được dùng lại ở nhiều nơi.
+In those situations, using a DTO or building `EntityModel` directly makes the control flow easier to read. You can extract an assembler later when representation rules grow or are reused across multiple places.
 
-## Tránh biến assembler thành service nghiệp vụ
+## Avoiding turning the assembler into a business service
 
-Assembler chịu trách nhiệm biểu diễn, không nên trở thành nơi điều phối toàn bộ nghiệp vụ. Tránh để assembler:
+The assembler is responsible for representation, not orchestrating entire business workflows. Avoid letting the assembler:
 
-- Tự truy vấn nhiều repository để tìm dữ liệu liên quan.
-- Thực hiện cập nhật trạng thái hoặc gọi thao tác ghi dữ liệu.
-- Tự thực thi authorization thay cho security/service layer.
-- Chứa quy trình nghiệp vụ dài hoặc nhiều quyết định không liên quan tới representation.
+- Query multiple repositories itself to look up related data.
+- Perform state updates or invoke write operations.
+- Enforce authorization itself instead of the security/service layer.
+- Contain long business workflows or decisions unrelated to representation.
 
-Nếu cần thông tin bổ sung để tạo link, service có thể trả về một projection hoặc object chứa dữ liệu và capability cần thiết. Assembler nhận dữ liệu đã sẵn sàng rồi chuyển thành representation. Điều này giúp tránh N+1 query khi tạo collection và giữ assembler có thể dự đoán, dễ kiểm thử.
+If extra data is needed to build links, the service can return a projection or an object holding the required data and capabilities. The assembler receives ready-to-use data and converts it into a representation. This avoids N+1 queries when building collections and keeps the assembler predictable and easy to test.
 
-Ví dụ, thay vì assembler gọi `customerRepository.findById(...)` cho từng đơn hàng, service có thể truy vấn dữ liệu liên quan theo lô và cung cấp `customerId` trong object đầu vào. Assembler chỉ dùng ID đó để tạo link `customer`.
+For example, instead of the assembler calling `customerRepository.findById(...)` for each order, the service can batch-fetch related data and provide `customerId` on the input object. The assembler simply uses that ID to build the `customer` link.
 
-## Một assembler hay nhiều assembler?
+## One assembler or multiple assemblers?
 
-Không nhất thiết mỗi domain type chỉ có một assembler. Một domain object có thể được biểu diễn theo nhiều góc nhìn khác nhau:
+Each domain type does not have to have only one assembler. A single domain object can be represented from multiple perspectives:
 
-| Representation | Nội dung | Link thường có |
+| Representation | Content | Typical links |
 |---|---|---|
-| `OrderDetailModel` | Chi tiết đơn hàng | `self`, `customer`, `items`, action links |
-| `OrderSummaryModel` | Trường tóm tắt cho danh sách | `self`, `details` |
-| `OrderAdminModel` | Dữ liệu dành cho giao diện quản trị | Link quản trị theo quyền và trạng thái |
+| `OrderDetailModel` | Order details | `self`, `customer`, `items`, action links |
+| `OrderSummaryModel` | Summary fields for listings | `self`, `details` |
+| `OrderAdminModel` | Data for administrative views | Admin links based on permissions and state |
 
-Nếu representation khác nhau về trường dữ liệu hoặc ngữ nghĩa link, tạo assembler riêng như `OrderDetailAssembler` và `OrderSummaryAssembler`. Tránh một assembler duy nhất với nhiều tham số boolean như `includeAdminFields`, `summaryOnly` hoặc `includeActions`, vì caller khó biết hợp đồng response nào sẽ được tạo.
+If representations differ in data fields or link semantics, create separate assemblers such as `OrderDetailAssembler` and `OrderSummaryAssembler`. Avoid a single assembler with multiple boolean flags like `includeAdminFields`, `summaryOnly`, or `includeActions`, because callers struggle to know which response contract will be produced.
 
-Nếu hai assembler chỉ khác một vài link nhưng cùng representation, có thể trích xuất helper hoặc collaborator nhỏ. Hãy giữ cấu trúc đơn giản và để tên assembler thể hiện rõ loại representation nó tạo ra.
+If two assemblers differ by only a few links for the same representation, extract a small helper or collaborator. Keep the structure simple and let the assembler's name clearly express the kind of representation it produces.
 
-## Kiểm thử assembler
+## Testing assemblers
 
-Unit test có thể kiểm tra content và relation mà không cần chạy toàn bộ ứng dụng. Ví dụ:
+Unit tests can verify content and relations without running the entire application. For example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -298,9 +298,9 @@ class OrderModelAssemblerTest {
 }
 ```
 
-`OrderFixtures` đại diện cho factory dữ liệu kiểm thử của ứng dụng. Vì assembler dùng `WebMvcLinkBuilder`, unit test gọi `toModel(...)` trực tiếp cần có request context phù hợp. Có thể thiết lập request context trong test hoặc dùng MockMvc để xác nhận URI cuối cùng được tạo theo mapping controller.
+`OrderFixtures` represents the application's test data factory. Because the assembler uses `WebMvcLinkBuilder`, unit tests calling `toModel(...)` directly need an appropriate request context. You can configure a request context in the test or use MockMvc to verify the final URIs generated from controller mappings.
 
-Kiểm thử HTTP nên xác nhận response HAL thực tế:
+HTTP tests should verify the actual HAL response:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -318,30 +318,30 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ```
 
-Unit test bảo vệ quy tắc chuyển đổi và điều kiện link; integration test bảo vệ mapping, serialization và hợp đồng HTTP mà client nhận được.
+Unit tests protect conversion rules and link conditions; integration tests protect mappings, serialization, and the HTTP contract received by clients.
 
-## Bảng quyết định nhanh
+## Quick decision table
 
-| Câu hỏi | Nếu câu trả lời là “Có” | Hướng xử lý |
+| Question | If the answer is "Yes" | Recommended action |
 |---|---|---|
-| Response có cần hypermedia link? | Có | Dùng `EntityModel` hoặc representation kế thừa `RepresentationModel` |
-| Chỉ một endpoint có một vài link đơn giản? | Có | Có thể tạo model trực tiếp trong controller |
-| Nhiều endpoint dùng cùng quy tắc biểu diễn? | Có | Tự viết assembler |
-| Link phụ thuộc trạng thái hoặc capability? | Có | Đặt logic công bố link trong assembler, lấy capability từ lớp nghiệp vụ phù hợp |
-| Cùng domain object có nhiều hợp đồng response? | Có | Tạo assembler riêng cho từng representation |
-| Assembler cần truy vấn dữ liệu hoặc thực thi nghiệp vụ? | Có | Chuyển phần đó về service/use case trước khi gọi assembler |
+| Does the response need hypermedia links? | Yes | Use `EntityModel` or a representation extending `RepresentationModel` |
+| Does only one endpoint have a few simple links? | Yes | You can build the model directly in the controller |
+| Do multiple endpoints share the same representation rules? | Yes | Write a custom assembler |
+| Do links depend on state or capabilities? | Yes | Place link exposure logic in the assembler, obtaining capabilities from the appropriate business layer |
+| Does the same domain object have multiple response contracts? | Yes | Create a separate assembler for each representation |
+| Does the assembler need to query data or execute business logic? | Yes | Move that work to the service/use case before calling the assembler |
 
-## Quy trình quyết định và triển khai
+## Decision and implementation workflow
 
-1. Xác định response có cần hypermedia hay chỉ cần DTO.
-2. Nếu cần link, đánh giá logic có đủ nhỏ để đặt trực tiếp trong controller hay không.
-3. Nếu mapping, link hoặc điều kiện biểu diễn được dùng lại, tạo assembler riêng.
-4. Chọn DTO hoặc representation model phù hợp với hợp đồng client.
-5. Cài đặt `RepresentationModelAssembler<T, D>` và tập trung logic trong `toModel(...)`.
-6. Dùng `toCollectionModel(...)` để tái sử dụng quy tắc item khi tạo collection.
-7. Đưa truy vấn dữ liệu, quyền và nghiệp vụ về service hoặc lớp chuyên trách.
-8. Kiểm thử content, relation, URI và các trường hợp link xuất hiện/biến mất.
+1. Determine whether the response needs hypermedia or only a DTO.
+2. If links are needed, evaluate whether the logic is small enough to stay directly in the controller.
+3. If mapping, links, or representation conditions are reused, create a dedicated assembler.
+4. Choose a DTO or representation model aligned with the client contract.
+5. Implement `RepresentationModelAssembler<T, D>` and centralize logic in `toModel(...)`.
+6. Use `toCollectionModel(...)` to reuse item rules when building collections.
+7. Keep data queries, permissions, and business rules in services or dedicated layers.
+8. Test content, relations, URIs, and cases where links appear or disappear.
 
-## Kết luận
+## Conclusion
 
-Hãy tự viết assembler khi một loại tài nguyên có quy tắc biểu diễn đủ phức tạp, được tái sử dụng hoặc cần kiểm thử độc lập. `RepresentationModelAssembler<T, D>` giúp tập trung mapping từ domain object sang representation và tạo link cho item; `toCollectionModel(...)` mở rộng cùng quy tắc đó cho collection. Với response nhỏ và đơn giản, DTO hoặc `EntityModel` tạo trực tiếp vẫn phù hợp. Giữ assembler tập trung vào biểu diễn, để service xử lý truy vấn, quyền và nghiệp vụ, sẽ giúp API Spring HATEOAS dễ đọc và tiến hóa hơn.
+Write a custom assembler when a resource type has representation rules that are complex enough, reused, or need independent testing. `RepresentationModelAssembler<T, D>` centralizes mapping from domain objects to representations and creating item links; `toCollectionModel(...)` extends the same rule to collections. For small and simple responses, a DTO or an inline `EntityModel` remains appropriate. Keeping assemblers focused on representation while letting services handle queries, permissions, and business logic makes Spring HATEOAS APIs easier to read and evolve.

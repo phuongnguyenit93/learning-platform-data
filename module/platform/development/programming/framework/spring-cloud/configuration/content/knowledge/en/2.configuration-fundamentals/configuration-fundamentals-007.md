@@ -1,14 +1,14 @@
-# YAML nhiều tài liệu và `spring.config.activate.on-profile`
+# Multi-Document YAML and `spring.config.activate.on-profile`
 
-Một ứng dụng Spring Boot thường có cấu hình mặc định và một số giá trị cần thay đổi theo môi trường như `development`, `staging` hoặc `production`. Ta có thể tách mỗi môi trường thành một file riêng, hoặc đặt nhiều tài liệu YAML trong cùng một file rồi khai báo điều kiện để Spring Boot chỉ nạp tài liệu phù hợp với profile đang hoạt động.
+A Spring Boot application typically has default configuration alongside values that need to change across environments such as `development`, `staging`, or `production`. You can split each environment into a separate file, or place multiple YAML documents inside the same file and declare activation conditions so Spring Boot loads only the documents matching the active profiles.
 
-Spring Boot hỗ trợ cách thứ hai thông qua cú pháp YAML nhiều tài liệu và thuộc tính `spring.config.activate.on-profile`. Cách tổ chức này giúp gom các cấu hình liên quan vào một file, giảm số file phải quản lý và thể hiện rõ điều kiện áp dụng của từng nhóm thuộc tính. Để dùng đúng, cần hiểu ranh giới tài liệu YAML, cách profile được kích hoạt và thứ tự ưu tiên khi nhiều nguồn cùng khai báo một thuộc tính.
+Spring Boot supports the second approach through multi-document YAML syntax and the `spring.config.activate.on-profile` property. This organization keeps related settings together in one file, reduces the number of files to manage, and makes the activation condition for each property group explicit. To use it effectively, you need to understand YAML document boundaries, how profiles are activated, and precedence order when multiple sources declare the same property.
 
-## 1. YAML nhiều tài liệu là gì?
+## 1. What Is Multi-Document YAML?
 
-Một file YAML thông thường chứa một tài liệu. YAML cho phép nhiều tài liệu nối tiếp nhau trong cùng file; dấu phân cách `---` ở đầu dòng bắt đầu một tài liệu mới. Mỗi tài liệu có thể chứa một cây mapping và các giá trị YAML độc lập.
+A typical YAML file contains a single document. YAML allows multiple consecutive documents inside the same file; the `---` separator at the beginning of a line starts a new document. Each document can hold an independent YAML mapping tree and values.
 
-Ví dụ:
+Example:
 
 ```yaml
 app:
@@ -20,21 +20,21 @@ app:
   timeout: 3s
 ```
 
-Đoạn trên là hai tài liệu YAML. Khi được đọc như một file cấu hình Spring Boot, các tài liệu này trở thành những nguồn thuộc tính riêng để Spring Boot xử lý theo thứ tự và điều kiện kích hoạt. Dấu `---` phải đứng ở đầu dòng, không thụt vào như một thuộc tính con.
+The snippet above contains two YAML documents. When read as a Spring Boot configuration file, these documents become distinct property sources processed by Spring Boot according to order and activation conditions. The `---` marker must appear at the start of the line, not indented as a child property.
 
-Trong file cấu hình Spring Boot, mỗi tài liệu thường biểu diễn một lớp cấu hình:
+In a Spring Boot configuration file, each document typically represents a configuration layer:
 
-- Tài liệu đầu tiên chứa giá trị mặc định dùng chung.
-- Tài liệu tiếp theo chứa các giá trị chỉ áp dụng khi một điều kiện được thỏa mãn.
-- Có thể có nhiều tài liệu điều kiện khác nhau trong cùng file.
+- The first document contains shared default values.
+- Subsequent documents contain values that apply only when a condition is met.
+- Multiple conditional documents can exist in the same file.
 
-YAML cho phép dấu `...` kết thúc một tài liệu, nhưng cấu hình Spring Boot thường chỉ cần `---` để bắt đầu tài liệu tiếp theo. Không cần thêm `...` giữa các phần.
+YAML also allows `...` to end a document, though Spring Boot configuration normally only needs `---` to start the next document. There is no need to insert `...` between sections.
 
-## 2. Kích hoạt tài liệu theo profile
+## 2. Activating Documents by Profile
 
-Thuộc tính `spring.config.activate.on-profile` khai báo biểu thức profile mà tài liệu hiện tại yêu cầu. Nếu biểu thức khớp với các profile đang hoạt động, tài liệu được đưa vào quá trình nạp cấu hình; nếu không khớp, các thuộc tính trong tài liệu đó không được áp dụng.
+The `spring.config.activate.on-profile` property declares the profile expression required by the current document. If the expression matches the active profiles, the document is included in configuration loading; if it does not match, the properties in that document are not applied.
 
-Ví dụ file `application.yml`:
+Example `application.yml` file:
 
 ```yaml
 server:
@@ -69,17 +69,17 @@ logging:
     root: WARN
 ```
 
-Khi không kích hoạt profile `staging` hoặc `production`, tài liệu đầu tiên cung cấp cổng `8080` và mức log `INFO`. Khi profile `staging` hoạt động, tài liệu staging được nạp và ghi đè các thuộc tính trùng tên bằng cổng `8081` và mức log `DEBUG`. Khi profile `production` hoạt động, tài liệu production đặt mức log `WARN`.
+When neither `staging` nor `production` is active, the first document supplies port `8080` and log level `INFO`. When the `staging` profile is active, the staging document is loaded and overrides matching keys with port `8081` and log level `DEBUG`. When the `production` profile is active, the production document sets the log level to `WARN`.
 
-Thuộc tính kích hoạt nằm trong chính tài liệu cần điều kiện. Tài liệu đầu tiên không có `spring.config.activate.on-profile`, nên nó là cấu hình mặc định. Các tài liệu sau tự mô tả profile mà chúng áp dụng.
+The activation property lives inside the conditional document itself. Because the first document has no `spring.config.activate.on-profile`, it serves as the default configuration. Subsequent documents declare which profiles they apply to.
 
-`spring.config.activate.on-profile` được dùng với Spring Boot Config Data từ Spring Boot 2.4 trở lên. Dự án dùng phiên bản cũ cần kiểm tra hướng dẫn migration và cú pháp tương ứng của phiên bản đó; không nên sao chép cấu hình mới vào một ứng dụng cũ mà chưa xác minh khả năng hỗ trợ.
+`spring.config.activate.on-profile` is used with Spring Boot Config Data starting in Spring Boot 2.4. Projects on older versions should check the migration guide and syntax for their version; do not copy newer syntax into an older application without verifying compatibility.
 
-## 3. Chọn profile đang hoạt động
+## 3. Selecting Active Profiles
 
-Điều kiện trong tài liệu chỉ được đánh giá dựa trên profile mà ứng dụng đang hoạt động. Có thể kích hoạt profile từ nhiều nguồn cấu hình của Spring Boot, ví dụ:
+Document conditions are evaluated only against the application's active profiles. Profiles can be activated from multiple Spring Boot configuration sources, for example:
 
-**Trong `application.yml` ở tài liệu không điều kiện:**
+**In the unconditional document of `application.yml`:**
 
 ```yaml
 spring:
@@ -87,35 +87,35 @@ spring:
     active: staging
 ```
 
-**Bằng biến môi trường:**
+**Via an environment variable:**
 
 ```bash
 SPRING_PROFILES_ACTIVE=staging
 ```
 
-**Bằng tham số dòng lệnh:**
+**Via a command-line argument:**
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=staging
 ```
 
-Trong thực tế, môi trường triển khai thường quyết định profile bằng biến môi trường hoặc tham số khởi chạy. Cách này giúp cùng một artifact có thể chạy ở nhiều môi trường mà không phải sửa file cấu hình đóng gói bên trong ứng dụng.
+In practice, deployment environments typically choose profiles using environment variables or launch arguments. This lets the same packaged artifact run across multiple environments without modifying the configuration file bundled inside the application.
 
-Lưu ý: `spring.profiles.active`, `spring.profiles.default`, `spring.profiles.include` và `spring.profiles.group` chỉ được khai báo trong tài liệu không phụ thuộc profile. Không đặt các thuộc tính này trong một tài liệu đã được kích hoạt bằng `spring.config.activate.on-profile` hoặc trong file cấu hình riêng cho profile. Tài liệu điều kiện có nhiệm vụ cung cấp thuộc tính cho profile đã chọn, không tự thay đổi danh sách profile đang hoạt động.
+Note: `spring.profiles.active`, `spring.profiles.default`, `spring.profiles.include`, and `spring.profiles.group` must only be declared in profile-independent documents. Do not place these properties inside a document already activated by `spring.config.activate.on-profile` or inside a profile-specific file. Conditional documents provide properties for selected profiles; they do not modify the list of active profiles themselves.
 
-## 4. Biểu thức profile
+## 4. Profile Expressions
 
-`spring.config.activate.on-profile` hỗ trợ biểu thức để tài liệu được kích hoạt theo một hoặc nhiều điều kiện. Các toán tử thường dùng:
+`spring.config.activate.on-profile` supports expressions so a document can be activated based on one or more conditions. Common operators:
 
-| Cú pháp | Ý nghĩa | Ví dụ |
+| Syntax | Meaning | Example |
 |---|---|---|
-| Tên profile | Khớp khi profile có tên đó hoạt động | `staging` |
-| `!` | Phủ định điều kiện | `!test` |
-| `&` | Cả hai điều kiện đều đúng | `production & eu-west` |
-| `|` | Một trong các điều kiện đúng | `staging | development` |
-| `(...)` | Gom nhóm để biểu diễn thứ tự logic | `production & (eu-west | eu-central)` |
+| Profile name | Matches when that profile is active | `staging` |
+| `!` | Negates the condition | `!test` |
+| `&` | Both conditions are true | `production & eu-west` |
+| `|` | Either condition is true | `staging | development` |
+| `(...)` | Groups conditions to express logical precedence | `production & (eu-west | eu-central)` |
 
-Ví dụ chỉ bật một nhóm cấu hình cho môi trường production ở một trong hai vùng:
+Example enabling a configuration group only for production in one of two regions:
 
 ```yaml
 ---
@@ -129,11 +129,11 @@ app:
     strict-validation: true
 ```
 
-Nên đặt biểu thức phức tạp trong dấu nháy để dễ đọc và tránh hiểu nhầm cú pháp YAML. Khi dùng `&` và `|` cùng lúc, hãy dùng ngoặc để diễn đạt rõ nhóm điều kiện. Biểu thức chỉ quyết định tài liệu có được kích hoạt; nó không tạo ra profile và cũng không thay thế cấu hình profile ở môi trường triển khai.
+Quote complex expressions for readability and to avoid YAML syntax ambiguity. When combining `&` and `|`, use parentheses to make condition grouping explicit. An expression only decides whether a document is activated; it does not create profiles or replace profile settings in the deployment environment.
 
-## 5. Thứ tự áp dụng và ghi đè thuộc tính
+## 5. Application Order and Property Overrides
 
-Nhiều tài liệu YAML có thể khai báo cùng một thuộc tính. Khi các tài liệu đều được nạp, tài liệu xuất hiện sau có thể ghi đè giá trị từ tài liệu trước. Ví dụ:
+Multiple YAML documents can declare the same property. When multiple documents are loaded, a later document can override values from an earlier document. For example:
 
 ```yaml
 app:
@@ -149,31 +149,31 @@ app:
   request-timeout: 5s
 ```
 
-Với profile `production`, `app.request-timeout` là `5s`, còn `app.retry-count` vẫn là `2` vì tài liệu production không khai báo lại thuộc tính này. Việc ghi đè diễn ra theo từng thuộc tính, không có nghĩa toàn bộ mapping `app` từ tài liệu trước bị xóa.
+With the `production` profile, `app.request-timeout` becomes `5s`, while `app.retry-count` remains `2` because the production document does not redeclare that property. Overrides occur per property, meaning the entire `app` mapping from the earlier document is not discarded.
 
-Thứ tự trong một file nhiều tài liệu chỉ là một phần của quy tắc ưu tiên tổng thể. Spring Boot còn xử lý file cấu hình theo profile, cấu hình được import, biến môi trường, tham số dòng lệnh và các property source khác. Thứ tự chính xác phụ thuộc loại nguồn và vị trí nạp. Không nên kết luận một giá trị cuối cùng chỉ bằng cách nhìn một file YAML nếu ứng dụng còn nhận cấu hình từ nơi khác.
+Ordering within a multi-document file is only part of the overall precedence rules. Spring Boot also processes profile-specific files, imported configuration, environment variables, command-line arguments, and other property sources. The exact precedence depends on the source type and load location. Do not deduce a final value solely by reading one YAML file if the application also receives configuration from elsewhere.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-- Đặt giá trị mặc định dùng chung ở tài liệu đầu tiên.
-- Chỉ ghi đè các thuộc tính thực sự khác biệt ở tài liệu có điều kiện.
-- Dùng profile-specific file như `application-production.yml` khi muốn tách cấu hình thành file riêng; Spring Boot hỗ trợ cả cách tách file và cách dùng tài liệu nhiều phần.
-- Kiểm tra nguồn thuộc tính thực tế khi có nhiều lớp cấu hình, đặc biệt khi kết hợp cấu hình cục bộ với Spring Cloud Config.
+- Put shared default values in the first document.
+- Override only the properties that actually differ in conditional documents.
+- Use profile-specific files such as `application-production.yml` when you prefer separate files; Spring Boot supports both separate files and multi-document files.
+- Check the effective property sources when multiple configuration layers exist, especially when combining local configuration with Spring Cloud Config.
 
-## 6. Kết hợp với Spring Cloud Config
+## 6. Combining with Spring Cloud Config
 
-Trong hệ thống nhiều ứng dụng, Spring Cloud Config Server có thể lấy cấu hình từ Git và cung cấp cho Config Client. Client gửi tên ứng dụng, profile và label để yêu cầu bộ cấu hình tương ứng. Những khái niệm này có liên hệ với tài liệu YAML nhiều phần nhưng có vai trò khác nhau:
+In a multi-application system, Spring Cloud Config Server can read configuration from Git and serve it to Config Clients. A client sends its application name, profile, and label to request the matching configuration set. These concepts relate to multi-document YAML but serve different roles:
 
-| Thành phần/khái niệm | Vai trò |
+| Component / Concept | Role |
 |---|---|
-| YAML document (`---`) | Chia một file thành nhiều tài liệu cấu hình |
-| `spring.config.activate.on-profile` | Điều kiện profile để kích hoạt một tài liệu trong Config Data |
-| Profile | Chọn biến thể cấu hình theo môi trường hoặc mục đích chạy |
-| Application name | Chọn cấu hình riêng cho ứng dụng, ví dụ `order-service` |
-| Label | Chọn phiên bản cấu hình trong backend, thường là branch, tag hoặc commit Git |
-| Config Server | Đọc backend và cung cấp các property source cho client |
+| YAML document (`---`) | Splits one file into multiple configuration documents |
+| `spring.config.activate.on-profile` | Profile condition to activate a document in Config Data |
+| Profile | Selects configuration variants by environment or runtime purpose |
+| Application name | Selects application-specific configuration, such as `order-service` |
+| Label | Selects a configuration version in the backend, typically a Git branch, tag, or commit |
+| Config Server | Reads the backend and supplies property sources to clients |
 
-Ví dụ repository Git có thể tổ chức các file:
+For example, a Git repository may organize files as:
 
 ```text
 config-repo/
@@ -183,29 +183,29 @@ config-repo/
 └── order-service-production.yml
 ```
 
-Với cách tổ chức này, Config Server có thể phân phối cấu hình dùng chung và cấu hình riêng theo ứng dụng/profile. Nếu chọn YAML nhiều tài liệu thay vì tách file, cần kiểm tra cách phiên bản Spring Cloud Config đang dùng đọc, lọc và trả các tài liệu đó cho client. Hành vi kích hoạt của Spring Boot Config Data ở file cục bộ và quá trình Config Server xây dựng Environment từ Git là hai bước khác nhau trong chuỗi nạp cấu hình; cần kiểm chứng bằng phiên bản thực tế của server và client.
+With this structure, Config Server can distribute shared configuration as well as application- and profile-specific configuration. If you choose multi-document YAML instead of separate files, verify how your Spring Cloud Config version reads, filters, and returns those documents to clients. Spring Boot Config Data's local document activation and Config Server's process of building an Environment from Git are two distinct steps in the loading pipeline; verify behavior against the actual server and client versions in use.
 
-Đặc biệt, không nhầm `spring.config.activate.on-profile` với profile trong yêu cầu Config Server. Profile của yêu cầu xác định bộ cấu hình mà Config Server tìm cho client; điều kiện `on-profile` mô tả tài liệu YAML được kích hoạt theo profile trong cơ chế xử lý Config Data. Hai cơ chế có liên quan nhưng không nên xem là cùng một thuộc tính hay cùng một tầng xử lý.
+In particular, do not confuse `spring.config.activate.on-profile` with the profile in a Config Server request. The request profile determines which configuration set Config Server looks up for the client; the `on-profile` condition describes when a YAML document is activated by profile in Config Data processing. The two mechanisms are related, but they should not be treated as the same property or the same processing layer.
 
-## 7. Lỗi thường gặp
+## 7. Common Errors
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Error | Cause | Fix |
 |---|---|---|
-| Tài liệu theo môi trường không được nạp | Profile điều kiện chưa được kích hoạt hoặc viết sai tên | Kiểm tra `spring.profiles.active`, biến môi trường và biểu thức `on-profile` |
-| Thuộc tính mặc định bị ghi đè ngoài dự kiến | Nhiều tài liệu hoặc property source cùng khai báo một key | Kiểm tra thứ tự tài liệu và nguồn cấu hình có độ ưu tiên cao hơn |
-| Đặt `spring.profiles.active` trong tài liệu điều kiện | Cấu hình profile đang hoạt động bị khai báo ở tài liệu profile-specific | Chuyển khai báo active/include/group về tài liệu không điều kiện hoặc cấu hình khởi chạy |
-| Dấu `---` không chia tài liệu như mong đợi | Dấu phân cách bị thụt lề hoặc file không được nạp bằng YAML Config Data | Đặt dấu phân cách ở đầu dòng và kiểm tra tên/nguồn file |
-| Cấu hình chạy khác nhau giữa máy local và môi trường dùng Config Server | Client còn nhận cấu hình từ biến môi trường, tham số dòng lệnh hoặc server | Kiểm tra toàn bộ property source và xác minh hành vi theo đúng phiên bản Spring Boot/Spring Cloud |
-| Dùng biểu thức profile khó đọc | Kết hợp nhiều toán tử mà không nhóm điều kiện | Dùng ngoặc và dấu nháy để làm rõ ý định |
+| Environment-specific document is not loaded | Conditional profile is not active or name is misspelled | Check `spring.profiles.active`, environment variables, and the `on-profile` expression |
+| Default property is overridden unexpectedly | Multiple documents or property sources declare the same key | Check document order and higher-precedence configuration sources |
+| Placing `spring.profiles.active` in a conditional document | Active profile setting declared inside a profile-specific document | Move active/include/group declarations to an unconditional document or launch settings |
+| `---` does not split documents as expected | Separator is indented or file is not loaded as YAML Config Data | Place the separator at the start of the line and check file name/location |
+| Behavior differs between local machine and Config Server environment | Client also receives values from env vars, CLI args, or server | Inspect all property sources and verify behavior on the exact Spring Boot/Spring Cloud versions |
+| Hard-to-read profile expression | Combining multiple operators without grouping conditions | Use parentheses and quotes to clarify intent |
 
-Một cách chẩn đoán hiệu quả là xác định profile thực tế trước, sau đó kiểm tra tài liệu nào thỏa điều kiện, cuối cùng tìm nguồn có độ ưu tiên cao nhất đang cung cấp thuộc tính cần kiểm tra. Có thể dùng Actuator `env` hoặc `configprops` trong môi trường phát triển để quan sát nguồn cấu hình, nhưng các endpoint này có thể tiết lộ thông tin nhạy cảm và phải được bảo vệ khi triển khai.
+An effective diagnostic workflow is to verify the active profiles first, then check which documents match the condition, and finally identify the highest-precedence source supplying the property under inspection. You can use Actuator `env` or `configprops` in development environments to observe configuration sources, but these endpoints can expose sensitive details and must be secured in deployments.
 
-## 8. Ví dụ hoàn chỉnh cho nhiều môi trường
+## 8. Complete Multi-Environment Example
 
-Giả sử `order-service` cần dùng chung timeout mặc định, bật log chi tiết ở staging và giới hạn hành vi production. Có thể viết một file `application.yml` như sau:
+Suppose `order-service` needs shared default timeouts, verbose logging in staging, and stricter production limits. You can write a single `application.yml` file as follows:
 
 ```yaml
-# Tài liệu mặc định
+# Default document
 spring:
   application:
     name: order-service
@@ -219,7 +219,7 @@ logging:
   level:
     root: INFO
 ---
-# Chỉ áp dụng ở staging
+# Applies only in staging
 spring:
   config:
     activate:
@@ -233,7 +233,7 @@ logging:
   level:
     root: DEBUG
 ---
-# Chỉ áp dụng ở production
+# Applies only in production
 spring:
   config:
     activate:
@@ -249,28 +249,28 @@ logging:
     root: WARN
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Profile đang hoạt động | `app.checkout.timeout` | `app.checkout.max-retries` | `logging.level.root` |
+| Active Profile | `app.checkout.timeout` | `app.checkout.max-retries` | `logging.level.root` |
 |---|---:|---:|---|
-| Không có `staging`/`production` | `2s` | `2` | `INFO` |
+| Neither `staging` nor `production` | `2s` | `2` | `INFO` |
 | `staging` | `5s` | `2` | `DEBUG` |
 | `production` | `2s` | `1` | `WARN` |
 
-Khi triển khai staging, nền tảng đặt `SPRING_PROFILES_ACTIVE=staging`; khi triển khai production, đặt `SPRING_PROFILES_ACTIVE=production`. Ứng dụng vẫn dùng cùng một file cấu hình và cùng artifact, trong khi các tài liệu có điều kiện cung cấp phần khác biệt của mỗi môi trường.
+When deploying to staging, the platform sets `SPRING_PROFILES_ACTIVE=staging`; when deploying to production, it sets `SPRING_PROFILES_ACTIVE=production`. The application uses the same configuration file and artifact, while conditional documents supply the environment-specific differences.
 
-Trong ví dụ này, không đưa mật khẩu database, token hay private key vào tài liệu YAML. Các giá trị đó cần được lấy từ nguồn quản lý bí mật phù hợp. Cấu hình profile chỉ quyết định giá trị ứng dụng cần dùng theo môi trường; nó không phải cơ chế kiểm soát quyền đọc bí mật.
+In this example, database passwords, tokens, and private keys are not placed in the YAML documents. Those values must come from an appropriate secret management source. Profile configuration only selects which environment settings the application uses; it is not an access control mechanism for secrets.
 
-## 9. Mục tiêu cần đạt sau bài học
+## 9. Learning Outcomes
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích được một file YAML có thể chứa nhiều tài liệu và vai trò của dấu phân cách `---`.
-- Viết được tài liệu mặc định và tài liệu có điều kiện bằng `spring.config.activate.on-profile`.
-- Kích hoạt profile qua cấu hình, biến môi trường hoặc tham số dòng lệnh.
-- Đọc và viết biểu thức profile có phủ định, AND, OR và ngoặc nhóm.
-- Giải thích được cách tài liệu sau ghi đè thuộc tính trùng tên và vì sao cần xét toàn bộ property source.
-- Phân biệt YAML document, profile, application name và label khi làm việc với Spring Cloud Config.
-- Chẩn đoán được trường hợp tài liệu không được kích hoạt hoặc thuộc tính bị ghi đè ngoài dự kiến.
+- Explain how a single YAML file can hold multiple documents and the role of the `---` separator.
+- Write default documents and conditional documents using `spring.config.activate.on-profile`.
+- Activate profiles via configuration, environment variables, or command-line arguments.
+- Read and write profile expressions using negation, AND, OR, and grouping parentheses.
+- Explain how later documents override matching keys and why all property sources must be considered.
+- Distinguish YAML documents, profiles, application names, and labels when working with Spring Cloud Config.
+- Diagnose cases where a document is not activated or a property is unexpectedly overridden.
 
-**Tự kiểm tra:** Với file ví dụ ở phần trước, nếu `SPRING_PROFILES_ACTIVE=staging`, hãy xác định giá trị cuối cùng của timeout, số lần retry và mức log. Sau đó chuyển sang `production` và giải thích vì sao `max-retries` thay đổi trong khi `timeout` quay về `2s`. Nếu một biến môi trường khác cũng đặt `APP_CHECKOUT_TIMEOUT`, hãy kiểm tra thứ tự ưu tiên của nguồn cấu hình đó trước khi kết luận giá trị ứng dụng nhận được.
+**Self-Check:** With the example file above, if `SPRING_PROFILES_ACTIVE=staging`, determine the final values for timeout, retry count, and log level. Then switch to `production` and explain why `max-retries` changes while `timeout` returns to `2s`. If another environment variable also sets `APP_CHECKOUT_TIMEOUT`, check the precedence order of that configuration source before concluding which value the application receives.

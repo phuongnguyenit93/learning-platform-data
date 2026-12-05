@@ -1,14 +1,14 @@
-# Mô hình gói dịch vụ và ánh xạ gói sang tài nguyên hạ tầng
+# Service Plan Modeling and Mapping Plans to Infrastructure Resources
 
-Trong Open Service Broker API (OSB API), **service plan** là một lựa chọn cung cấp thuộc về một service mà broker công bố trong catalog. Plan mô tả cấp cấu hình, tính năng hoặc giới hạn mà consumer có thể chọn. Khi nền tảng yêu cầu provision, broker dùng cặp `service_id` và `plan_id` để xác định chính xác lựa chọn dịch vụ, sau đó ánh xạ lựa chọn công khai này sang cấu hình và tài nguyên thực tế ở hạ tầng phía sau.
+In the Open Service Broker API (OSB API), a **service plan** is a provisioning option belonging to a service that the broker publishes in its catalog. A plan describes the configuration tier, features, or limits that a consumer can select. When the platform requests provisioning, the broker uses the `service_id` and `plan_id` pair to identify the exact service option, then maps this public option to the actual configuration and resources on the underlying infrastructure.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, plan là ranh giới quan trọng giữa hợp đồng sản phẩm và cách triển khai kỹ thuật. Người dùng cần nhìn thấy những lựa chọn ổn định, dễ hiểu như `starter`, `standard` hoặc `production`; broker cần chuyển từng lựa chọn thành CPU, RAM, dung lượng, chính sách sao lưu, mức sẵn sàng và các giới hạn phù hợp với backend. Thiết kế tốt giữ được ý nghĩa của plan qua các lần triển khai, đồng thời cho phép thay đổi nhà cung cấp hoặc SKU hạ tầng mà không làm thay đổi hợp đồng với nền tảng.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, a plan is a critical boundary between the product contract and the technical implementation. Users need to see stable, understandable choices such as `starter`, `standard`, or `production`; the broker needs to translate each choice into CPU, RAM, storage, backup policies, availability levels, and limits suited to the backend. Good design preserves the meaning of a plan across deployments while allowing infrastructure providers or SKUs to change without altering the contract with the platform.
 
-## 1. Service plan trong catalog OSB API
+## 1. Service Plans in the OSB API Catalog
 
-Một service definition đại diện cho một loại dịch vụ mà broker cung cấp, ví dụ PostgreSQL hoặc Redis. Service definition chứa danh sách plan có thể lựa chọn. Mỗi plan có một ID ổn định và các metadata mô tả lựa chọn đó.
+A service definition represents a type of service that the broker provides, such as PostgreSQL or Redis. The service definition contains a list of selectable plans. Each plan has a stable ID and metadata describing that option.
 
-Ví dụ catalog rút gọn:
+Simplified catalog example:
 
 ~~~json
 {
@@ -16,26 +16,26 @@ Ví dụ catalog rút gọn:
     {
       "id": "svc-postgresql",
       "name": "postgresql",
-      "description": "Dịch vụ cơ sở dữ liệu PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL database service",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "plan-postgresql-starter",
           "name": "starter",
-          "description": "Dành cho môi trường phát triển",
+          "description": "For development environments",
           "free": true
         },
         {
           "id": "plan-postgresql-standard",
           "name": "standard",
-          "description": "Dành cho ứng dụng thông thường",
+          "description": "For general-purpose applications",
           "free": false
         },
         {
           "id": "plan-postgresql-production",
           "name": "production",
-          "description": "Dành cho hệ thống yêu cầu độ sẵn sàng cao",
+          "description": "For systems requiring high availability",
           "free": false
         }
       ]
@@ -44,50 +44,50 @@ Ví dụ catalog rút gọn:
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `service_id` xác định service definition PostgreSQL.
-- `plan_id` xác định một lựa chọn cụ thể bên trong service đó.
-- `name` và `description` giúp người dùng hiểu lựa chọn.
-- `free` là metadata về việc plan có được công bố là miễn phí hay không; đây không phải cơ chế tính phí hoặc kiểm soát quota thay cho broker.
-- `bindable` mô tả service có hỗ trợ binding hay không.
-- `plan_updateable` công bố khả năng thay đổi plan của instance sau khi provision. Broker vẫn phải kiểm tra request và khả năng chuyển đổi thực tế.
+- `service_id` identifies the PostgreSQL service definition.
+- `plan_id` identifies a specific option within that service.
+- `name` and `description` help users understand the option.
+- `free` is metadata indicating whether the plan is advertised as free; it is not a billing mechanism or a quota enforcement substitute for the broker.
+- `bindable` describes whether the service supports binding.
+- `plan_updateable` advertises the ability to change an instance's plan after provisioning. The broker must still validate the request and actual transition feasibility.
 
-Plan không phải một service độc lập. Một plan chỉ có ý nghĩa trong quan hệ với service chứa nó. Do đó, broker cần kiểm tra cả hai ID khi nhận request. Không chỉ tìm plan theo tên hiển thị hoặc giả định plan ID toàn cục nếu catalog và dữ liệu nội bộ cho phép các service có namespace riêng.
+A plan is not a standalone service. A plan only has meaning in relation to the service that contains it. Therefore, the broker must validate both IDs when receiving a request. Do not look up a plan solely by display name or assume a globally unique plan ID if the catalog and internal data allow services to have separate namespaces.
 
-## 2. Plan mô tả lựa chọn sản phẩm, không phải tên máy chủ
+## 2. Plans Describe Product Options, Not Server Names
 
-Một plan có thể đại diện cho một hoặc nhiều thuộc tính của dịch vụ:
+A plan can represent one or more attributes of a service:
 
-| Nhóm thuộc tính | Ví dụ | Tác động đến tài nguyên |
+| Attribute Group | Examples | Resource Impact |
 |---|---|---|
-| Năng lực tính toán | vCPU, RAM, giới hạn CPU | Chọn node hoặc tier máy ảo phù hợp |
-| Lưu trữ | Dung lượng, loại disk, IOPS | Chọn storage class hoặc volume profile |
-| Khả năng sẵn sàng | Replica, multi-zone, failover | Tạo topology hoặc cấu hình HA |
-| Sao lưu và phục hồi | Lịch backup, retention, PITR | Bật chính sách backup tương ứng |
-| Hiệu năng | Số kết nối, throughput, IOPS | Áp dụng quota và giới hạn dịch vụ |
-| Bảo mật | Encryption, network isolation, audit | Chọn policy hoặc profile bảo mật |
-| Hỗ trợ vận hành | Monitoring, maintenance window | Cấu hình agent và lịch bảo trì |
+| Compute capacity | vCPU, RAM, CPU limits | Select appropriate node or VM tier |
+| Storage | Capacity, disk type, IOPS | Select storage class or volume profile |
+| Availability | Replicas, multi-zone, failover | Create topology or HA configuration |
+| Backup and recovery | Backup schedule, retention, PITR | Enable corresponding backup policy |
+| Performance | Connection count, throughput, IOPS | Apply service quotas and limits |
+| Security | Encryption, network isolation, audit | Select security policy or profile |
+| Operational support | Monitoring, maintenance window | Configure agents and maintenance schedules |
 
-Ví dụ, plan `production` có thể có 4 vCPU, 16 GB RAM, 500 GB storage, backup hằng ngày và HA. Nhưng không nên đặt tên plan là `db.m6i.xlarge` hoặc `disk-premium-500` nếu tên đó chỉ phản ánh SKU của một nhà cung cấp. Khi đổi cloud provider, SKU có thể không còn tồn tại dù cam kết sản phẩm `production` vẫn giữ nguyên.
+For example, a `production` plan might have 4 vCPU, 16 GB RAM, 500 GB storage, daily backups, and HA. However, you should not name a plan `db.m6i.xlarge` or `disk-premium-500` if that name only reflects a single provider's SKU. When switching cloud providers, that SKU may no longer exist even though the `production` product commitment remains unchanged.
 
-Plan nên mô tả **mức dịch vụ mà broker cam kết**, còn lớp ánh xạ quyết định cách đáp ứng cam kết đó trên hạ tầng cụ thể. Một số thuộc tính có thể là giới hạn cứng, một số là mục tiêu hoặc tính năng được bật. Tài liệu plan cần diễn đạt rõ để người dùng không hiểu một giá trị minh họa thành cam kết SLA.
+A plan should describe **the service level the broker commits to**, while the mapping layer decides how to fulfill that commitment on a specific infrastructure. Some attributes may be hard limits, while others are targets or enabled features. Plan documentation should state this clearly so users do not mistake an illustrative value for an SLA guarantee.
 
-## 3. Phân biệt plan với parameters và quota
+## 3. Distinguishing Plans from Parameters and Quotas
 
-Ba khái niệm này có liên hệ nhưng phục vụ các mục đích khác nhau.
+These three concepts are related but serve different purposes.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Service plan | Lựa chọn cấp dịch vụ được công bố và quản lý bởi broker | PostgreSQL `standard` |
-| Provision parameters | Tùy biến một instance trong giới hạn plan | Tên database, collation, cấu hình extension |
-| Tenant quota/entitlement | Quyền hoặc hạn mức mà tenant được phép sử dụng | Tối đa 5 instance, tổng 2 TB storage |
+| Service plan | Service tier option published and managed by the broker | PostgreSQL `standard` |
+| Provision parameters | Per-instance customization within plan limits | Database name, collation, extension configuration |
+| Tenant quota/entitlement | Permissions or limits a tenant is allowed to use | Max 5 instances, 2 TB total storage |
 
-Nếu plan `standard` cung cấp dung lượng mặc định 100 GB và cho phép tăng đến 250 GB, `storage_gb` có thể là parameter tùy chọn trong schema của service. Broker phải kiểm tra giá trị này không vượt giới hạn plan và quota tenant.
+If the `standard` plan provides a default storage capacity of 100 GB and allows scaling up to 250 GB, `storage_gb` can be an optional parameter in the service schema. The broker must verify that this value does not exceed plan limits or the tenant quota.
 
-Không nên dùng parameters để thay thế plan. Nếu người dùng có thể gửi tùy ý `cpu=64`, `memory=256Gi` mà broker không đối chiếu với plan, thì catalog không còn là hợp đồng đáng tin cậy. Ngược lại, không nên tạo một plan mới cho mọi tên database hoặc mọi cấu hình nhỏ lẻ nếu chúng chỉ là tham số tùy biến.
+Parameters should not be used to replace plans. If users can arbitrarily send `cpu=64`, `memory=256Gi` without the broker checking them against the plan, the catalog is no longer a trustworthy contract. Conversely, you should not create a new plan for every database name or minor setting when they are merely customization parameters.
 
-Quy tắc thực thi có thể biểu diễn:
+The execution rule can be expressed as:
 
 ~~~text
 effective_configuration =
@@ -99,28 +99,28 @@ effective_configuration =
     )
 ~~~
 
-Thứ tự ưu tiên và field nào được phép ghi đè phải được định nghĩa rõ. Tenant policy không nên cho phép vượt qua các giới hạn bảo mật hoặc năng lực mà broker đã cam kết.
+The precedence order and which fields are allowed to be overridden must be clearly defined. Tenant policy should not permit bypassing security or capacity limits that the broker has committed to.
 
-## 4. Mô hình dữ liệu plan và cấu hình nội bộ
+## 4. Plan Data Model and Internal Configuration
 
-Broker nên tách metadata công khai của plan khỏi cấu hình nội bộ dùng để tạo tài nguyên.
+The broker should separate public plan metadata from the internal configuration used to provision resources.
 
-### Metadata công khai
+### Public Metadata
 
-Thông tin trong catalog có thể gồm:
+Information in the catalog may include:
 
-- ID ổn định của plan.
-- Tên và mô tả dành cho người dùng.
-- Metadata hiển thị như nhóm, biểu tượng, tài liệu hoặc thông tin bổ sung.
-- Trạng thái miễn phí nếu được công bố.
-- Schema của parameters được hỗ trợ cho provision/update, tùy khả năng và phiên bản API.
-- Các thuộc tính liên quan đến khả năng của service được công bố ở cấp service.
+- A stable ID for the plan.
+- User-facing name and description.
+- Display metadata such as category, icon, documentation, or supplementary details.
+- Free status if advertised.
+- Parameter schemas supported for provision/update, depending on capabilities and API version.
+- Attributes related to service capabilities published at the service level.
 
-Metadata này là một phần của hợp đồng với platform. Không nên để lộ credential hạ tầng, tên node nội bộ, địa chỉ quản trị, account cloud hoặc chi tiết triển khai không dành cho consumer.
+This metadata is part of the contract with the platform. Do not expose infrastructure credentials, internal node names, management addresses, cloud accounts, or implementation details not intended for consumers.
 
-### Cấu hình nội bộ
+### Internal Configuration
 
-Cấu hình nội bộ ánh xạ plan ID sang một profile kỹ thuật:
+Internal configuration maps a plan ID to a technical profile:
 
 ~~~yaml
 service:
@@ -161,17 +161,17 @@ service:
         pointInTimeRecovery: true
 ~~~
 
-Đây là cấu hình minh họa. Trong ứng dụng thực tế, có thể lưu profile trong database, file cấu hình theo môi trường, configuration service hoặc module policy. Cần tránh nhân đôi các giá trị theo nhiều nơi mà không có quy tắc đồng bộ.
+This is an illustrative configuration. In a real application, profiles can be stored in a database, environment-specific configuration files, a configuration service, or a policy module. Avoid duplicating values across multiple places without synchronization rules.
 
-Tách metadata và profile mang lại ba lợi ích:
+Separating metadata from profiles provides three benefits:
 
-1. Catalog có thể giữ tên và ý nghĩa ổn định trong khi backend profile được điều chỉnh theo hạ tầng.
-2. Broker có thể chọn profile khác nhau theo region, platform hoặc tenant mà vẫn kiểm tra cùng một plan ID.
-3. Quyền đọc catalog không đồng nghĩa với quyền đọc cấu hình triển khai hoặc bí mật nội bộ.
+1. The catalog can keep names and semantics stable while backend profiles are tuned for the infrastructure.
+2. The broker can select different profiles by region, platform, or tenant while still validating the same plan ID.
+3. Permission to read the catalog does not imply permission to read deployment configurations or internal secrets.
 
-## 5. Ánh xạ plan sang tài nguyên hạ tầng
+## 5. Mapping Plans to Infrastructure Resources
 
-Luồng ánh xạ cơ bản:
+Basic mapping flow:
 
 ~~~mermaid
 flowchart TD
@@ -185,33 +185,33 @@ flowchart TD
     R --> S["Persist resource ID and plan snapshot"]
 ~~~
 
-Các bước có trách nhiệm riêng:
+Each step has a distinct responsibility:
 
-1. **Validate lựa chọn:** xác nhận service tồn tại, plan thuộc service và plan được phép sử dụng.
-2. **Kiểm tra entitlement:** xác định tenant hoặc platform có quyền provision plan này.
-3. **Resolve profile:** tra cấu hình kỹ thuật gắn với plan ID.
-4. **Áp dụng biến thể môi trường:** chọn region, zone, storage class hoặc SKU tương ứng.
-5. **Validate parameters:** áp dụng giá trị người dùng yêu cầu trong giới hạn profile và quota.
-6. **Tạo resource specification:** tạo mô hình trung gian không phụ thuộc nhà cung cấp.
-7. **Gọi backend adapter:** chuyển specification thành API hoặc manifest cụ thể.
-8. **Lưu kết quả:** lưu backend resource ID, plan ID, cấu hình đã áp dụng và trạng thái operation.
+1. **Validate selection:** confirm the service exists, the plan belongs to the service, and the plan is permitted for use.
+2. **Check entitlement:** determine whether the tenant or platform has permission to provision this plan.
+3. **Resolve profile:** look up the technical configuration bound to the plan ID.
+4. **Apply environment variants:** select the corresponding region, zone, storage class, or SKU.
+5. **Validate parameters:** apply user-requested values within profile and quota limits.
+6. **Build resource specification:** produce a provider-independent intermediate model.
+7. **Invoke backend adapter:** translate the specification into concrete APIs or manifests.
+8. **Persist result:** save the backend resource ID, plan ID, applied configuration, and operation status.
 
-### Ví dụ: PostgreSQL trên các backend khác nhau
+### Example: PostgreSQL Across Different Backends
 
-Cùng plan `plan-postgresql-production` có thể được triển khai theo các cách khác nhau:
+The same `plan-postgresql-production` plan can be deployed in different ways:
 
-| Môi trường | Ánh xạ kỹ thuật minh họa |
+| Environment | Illustrative Technical Mapping |
 |---|---|
-| Cloud provider A | Managed PostgreSQL tier có HA, disk 500 GB |
-| Cloud provider B | Database cluster với primary/standby, storage encrypted |
-| Kubernetes | Operator tạo StatefulSet/cluster, PVC 500 GiB, replica và backup policy |
-| Private cloud | VM profile, volume profile và hệ thống backup nội bộ |
+| Cloud provider A | Managed PostgreSQL tier with HA, 500 GB disk |
+| Cloud provider B | Database cluster with primary/standby, encrypted storage |
+| Kubernetes | Operator creates StatefulSet/cluster, 500 GiB PVC, replicas, and backup policy |
+| Private cloud | VM profile, volume profile, and internal backup system |
 
-Các cấu hình này không nhất thiết giống nhau ở mức SKU, nhưng cần đáp ứng cùng tiêu chí sản phẩm mà plan đã công bố. Nếu một backend không thể đáp ứng yêu cầu HA hoặc backup của plan production, broker không nên âm thầm hạ cấp tính năng. Nó cần chọn backend khác, từ chối provision hoặc công bố catalog/capability phù hợp với môi trường đó.
+These configurations do not have to be identical at the SKU level, but they must meet the same product criteria published by the plan. If a backend cannot fulfill the HA or backup requirements of the production plan, the broker should not silently downgrade features. It must choose another backend, reject provisioning, or publish a catalog/capability matching that environment.
 
-### Một plan có thể ánh xạ tới nhiều profile
+### One Plan Can Map to Multiple Profiles
 
-Trong môi trường nhiều region hoặc nhiều platform, ánh xạ có thể có thêm điều kiện:
+In multi-region or multi-platform environments, mappings may include additional conditions:
 
 ~~~yaml
 mappings:
@@ -223,13 +223,13 @@ mappings:
       kubernetes-cluster-a: postgres-operator-ha
 ~~~
 
-Không nên nhúng các tên target nội bộ vào ID plan công khai. Broker có thể dùng `platform_id`, region, backend capability và tenant policy để chọn mapping. Quy tắc chọn cần xác định được và có thể audit, để cùng một request không lúc chọn backend A, lúc chọn backend B ngoài dự kiến.
+Internal target names should not be embedded in public plan IDs. The broker can use `platform_id`, region, backend capability, and tenant policy to select the mapping. Selection rules must be deterministic and auditable so the same request does not unexpectedly pick backend A at one time and backend B at another.
 
-## 6. Resource specification làm ranh giới giữa plan và backend
+## 6. Resource Specification as the Boundary Between Plan and Backend
 
-Nếu logic plan gọi trực tiếp API của từng nhà cung cấp, ứng dụng sẽ nhanh chóng có nhiều nhánh điều kiện và khó kiểm thử. Một cách tổ chức tốt là tạo một mô hình resource specification trung gian.
+If plan logic calls each provider's API directly, the application quickly accumulates conditional branches and becomes difficult to test. A good approach is to create an intermediate resource specification model.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public record DatabaseResourceSpec(
@@ -246,7 +246,7 @@ public record DatabaseResourceSpec(
 ) {}
 ~~~
 
-Một service cấu hình chịu trách nhiệm biến service/plan/parameters đã xác thực thành specification:
+A configuration service is responsible for transforming the validated service/plan/parameters into a specification:
 
 ~~~java
 DatabaseResourceSpec resolveDatabaseSpec(
@@ -282,9 +282,9 @@ DatabaseResourceSpec resolveDatabaseSpec(
 }
 ~~~
 
-Đây là ví dụ mô hình hóa, không phải API có sẵn của Spring Cloud Service Broker. Tên lớp và field cần được điều chỉnh theo domain của broker.
+This is a modeling example, not a built-in Spring Cloud Service Broker API. Class and field names should be adapted to the broker's domain.
 
-Backend adapter nhận specification và chuyển đổi thành lệnh cụ thể:
+The backend adapter receives the specification and translates it into concrete commands:
 
 ~~~java
 public interface DatabaseProvisioner {
@@ -302,26 +302,26 @@ public interface DatabaseProvisioner {
 }
 ~~~
 
-Với cách này, lớp plan resolution không cần biết nhà cung cấp sử dụng REST API nào, Kubernetes CRD nào hoặc lệnh quản trị database nào. Adapter chịu trách nhiệm ánh xạ specification sang backend và chuyển lỗi về loại lỗi nghiệp vụ mà orchestrator hiểu được.
+With this approach, the plan resolution layer does not need to know which REST API, Kubernetes CRD, or database management command the provider uses. The adapter is responsible for mapping the specification to the backend and translating errors into business error types that the orchestrator understands.
 
-## 7. Xử lý plan khi provision
+## 7. Handling Plans During Provisioning
 
-Khi nhận yêu cầu provision, broker không chỉ lưu `plan_id`. Nó cần xác định và lưu đủ dữ liệu để có thể quản lý tài nguyên về sau.
+When receiving a provision request, the broker does not merely store `plan_id`. It needs to resolve and persist enough data to manage the resource later.
 
-Một trình tự tham khảo:
+A reference sequence:
 
-1. Xác thực platform và tenant.
-2. Tra cứu service definition.
-3. Kiểm tra plan ID thuộc service đã chọn.
-4. Kiểm tra tenant có entitlement và quota.
-5. Resolve plan profile theo target và phiên bản cấu hình.
-6. Validate parameters theo schema và giới hạn.
-7. Tạo resource specification.
-8. Tạo operation và ghi nhận idempotency key.
-9. Gọi backend hoặc enqueue công việc bất đồng bộ.
-10. Lưu backend resource ID, plan snapshot và kết quả.
+1. Authenticate platform and tenant.
+2. Look up the service definition.
+3. Verify that the plan ID belongs to the selected service.
+4. Check that the tenant has entitlement and quota.
+5. Resolve the plan profile by target and configuration version.
+6. Validate parameters against schema and limits.
+7. Build the resource specification.
+8. Create the operation and record the idempotency key.
+9. Call the backend or enqueue an asynchronous job.
+10. Persist the backend resource ID, plan snapshot, and result.
 
-Ví dụ request:
+Request example:
 
 ~~~json
 {
@@ -335,77 +335,77 @@ Ví dụ request:
 }
 ~~~
 
-Giả sử plan standard cho phép storage từ 50 đến 250 GB và retention tối đa 30 ngày. Request có thể hợp lệ nếu tenant quota còn đủ. Nếu người dùng yêu cầu 1.000 GB hoặc retention 365 ngày, broker phải từ chối bằng lỗi validation phù hợp, dù backend có khả năng tạo tài nguyên lớn hơn.
+Suppose the standard plan allows storage from 50 to 250 GB and retention up to 30 days. The request is valid if the tenant has sufficient quota. If the user requests 1,000 GB or 365-day retention, the broker must reject it with an appropriate validation error, even if the backend is capable of creating larger resources.
 
-### Lưu plan snapshot
+### Storing the Plan Snapshot
 
-Khi provision hoàn tất, instance nên giữ:
+When provisioning completes, the instance should retain:
 
-- Service ID và plan ID được chọn.
-- Phiên bản metadata hoặc profile được dùng.
-- Resource specification thực tế đã tạo.
-- Backend provider, region và resource ID.
-- Parameters đã chuẩn hóa, loại bỏ giá trị nhạy cảm nếu có.
-- Tenant ownership và trạng thái operation.
+- Selected service ID and plan ID.
+- Metadata or profile version used.
+- Actual resource specification created.
+- Backend provider, region, and resource ID.
+- Normalized parameters, excluding sensitive values if any.
+- Tenant ownership and operation state.
 
-Snapshot giúp broker biết instance cũ đã được tạo theo cấu hình nào ngay cả khi plan profile hiện tại thay đổi. Không nên chỉ tra lại cấu hình mới nhất mỗi lần update hoặc deprovision vì điều đó có thể khiến broker diễn giải sai tài nguyên đang chạy.
+The snapshot helps the broker know what configuration an existing instance was created with even if the current plan profile changes. You should not simply look up the latest configuration on every update or deprovision, as that could cause the broker to misinterpret running resources.
 
-## 8. Thay đổi plan và tương thích cấu hình
+## 8. Changing Plans and Configuration Compatibility
 
-Một service có thể công bố khả năng cập nhật plan thông qua metadata của service. Tuy nhiên, việc công bố khả năng đó không đảm bảo mọi cặp plan đều chuyển đổi được.
+A service can advertise plan update support through its service metadata. However, advertising that capability does not guarantee that every pair of plans can be transitioned between.
 
-Ví dụ:
+Examples:
 
-| Plan hiện tại | Plan đích | Có thể cần xử lý |
+| Current Plan | Target Plan | Possible Required Handling |
 |---|---|---|
-| starter | standard | Tăng CPU/RAM, mở rộng storage, bật backup |
-| standard | production | Chuyển topology sang HA, tạo replica, cấu hình PITR |
-| production | standard | Giảm tài nguyên, kiểm tra storage/connection và yêu cầu HA |
-| production | starter | Có thể không hỗ trợ do mất tính năng hoặc giảm dung lượng |
+| starter | standard | Increase CPU/RAM, expand storage, enable backup |
+| standard | production | Switch topology to HA, create replicas, configure PITR |
+| production | standard | Reduce resources, check storage/connection counts and HA requirements |
+| production | starter | May be unsupported due to feature loss or capacity reduction |
 
-Broker nên duy trì ma trận chuyển đổi hoặc một policy engine để quyết định:
+The broker should maintain a transition matrix or policy engine to decide:
 
-- Cặp plan nào được phép chuyển.
-- Chuyển đổi có thể thực hiện tại chỗ hay cần migration.
-- Có downtime hay không.
-- Có cần backup trước khi chuyển đổi không.
-- Thứ tự thay đổi backend và cập nhật state.
-- Cách rollback hoặc bù trừ khi một bước thất bại.
+- Which plan pairs are allowed to transition.
+- Whether the transition can be performed in place or requires migration.
+- Whether downtime is involved.
+- Whether a backup is required before transitioning.
+- The order of backend changes and state updates.
+- How to roll back or compensate when a step fails.
 
-Không được chỉ thay `plan_id` trong database trước khi backend thực sự đáp ứng cấu hình đích. Trong thao tác bất đồng bộ, instance có thể mang trạng thái `UPDATING` và operation cần phản ánh tiến độ cho platform. Chỉ sau khi backend xác nhận, broker mới cập nhật active plan và snapshot mới.
+Do not simply change `plan_id` in the database before the backend actually satisfies the target configuration. In an asynchronous operation, the instance may enter an `UPDATING` state and the operation must reflect progress to the platform. Only after backend confirmation should the broker update the active plan and new snapshot.
 
-### Versioning plan
+### Plan Versioning
 
-Plan ID nên ổn định và không tái sử dụng cho ý nghĩa khác. Nếu thay đổi làm thay đổi đáng kể cấu hình, giới hạn hoặc cam kết sản phẩm, hãy cân nhắc tạo plan ID/version mới.
+Plan IDs should be stable and not reused for a different meaning. If a change significantly alters configuration, limits, or product commitments, consider creating a new plan ID/version.
 
-Ví dụ:
+Examples:
 
-- `plan-postgresql-standard-v1`: 2 vCPU, 8 GB RAM, storage 100 GB.
-- `plan-postgresql-standard-v2`: thay đổi chính sách backup hoặc giới hạn kết nối.
+- `plan-postgresql-standard-v1`: 2 vCPU, 8 GB RAM, 100 GB storage.
+- `plan-postgresql-standard-v2`: changed backup policy or connection limits.
 
-Có thể giữ tên hiển thị `standard` trong catalog nếu cách quản lý version nội bộ cho phép, nhưng broker phải có quy tắc migration rõ ràng cho instance cũ. Việc xóa plan khỏi catalog không có nghĩa là xóa cấu hình lịch sử cần thiết để quản lý tài nguyên đang tồn tại.
+You can keep the display name `standard` in the catalog if internal versioning supports it, but the broker must have clear migration rules for existing instances. Removing a plan from the catalog does not mean deleting the historical configuration needed to manage existing resources.
 
-## 9. Plan, entitlement và quota theo tenant
+## 9. Plans, Entitlements, and Per-Tenant Quotas
 
-Không phải mọi tenant đều được phép dùng mọi plan. Broker có thể áp dụng entitlement ở cấp tenant, organization, platform hoặc hợp đồng thương mại.
+Not every tenant is allowed to use every plan. The broker can enforce entitlements at the tenant, organization, platform, or commercial contract level.
 
-Ví dụ:
+Examples:
 
-| Tenant | Plan được phép | Quota |
+| Tenant | Allowed Plans | Quota |
 |---|---|---|
-| Development | starter, standard | Tối đa 10 instance, 1 TB storage |
-| Business | standard, production | Tối đa 30 instance, 10 TB storage |
-| Enterprise | Tất cả plan | Hạn mức riêng theo hợp đồng |
+| Development | starter, standard | Max 10 instances, 1 TB storage |
+| Business | standard, production | Max 30 instances, 10 TB storage |
+| Enterprise | All plans | Custom limits per contract |
 
-Catalog có thể công bố danh sách plan chung hoặc lọc theo platform/tenant nếu mô hình tích hợp cho phép. Dù chọn cách nào, broker phải kiểm tra entitlement tại thời điểm provision và update. Không dựa vào việc plan có xuất hiện trong catalog để kết luận caller được quyền sử dụng.
+The catalog can publish a shared plan list or filter by platform/tenant if the integration model allows. Regardless of the approach, the broker must verify entitlement at provision and update time. Do not rely on a plan appearing in the catalog to conclude that the caller is authorized to use it.
 
-Quota có thể gồm số instance, tổng CPU, RAM, storage, số binding, số kết nối hoặc chi phí dự kiến. Cần tính cả tài nguyên đang tạo và đang update để tránh hai request đồng thời cùng nhìn thấy quota còn trống rồi vượt hạn mức. Có thể giữ reservation trong transaction cùng operation, sau đó xác nhận hoặc giải phóng khi thao tác hoàn tất/thất bại.
+Quotas may cover instance count, total CPU, RAM, storage, binding count, connection count, or projected cost. Include resources currently being created or updated so two concurrent requests do not both see available quota and exceed the limit. You can hold a reservation within the same transaction as the operation, then confirm or release it when the operation completes or fails.
 
-## 10. Ánh xạ plan sang Kubernetes và managed services
+## 10. Mapping Plans to Kubernetes and Managed Services
 
 ### Kubernetes
 
-Một plan có thể được ánh xạ sang resource profile cho operator:
+A plan can be mapped to a resource profile for an operator:
 
 ~~~yaml
 apiVersion: database.example.io/v1
@@ -426,28 +426,28 @@ spec:
     retentionDays: 14
 ~~~
 
-Broker không nhất thiết tự tạo trực tiếp StatefulSet hoặc PVC. Nếu backend dùng operator, adapter có thể tạo custom resource và chờ trạng thái sẵn sàng. Plan `production` sẽ được ánh xạ sang replica count, resource requests, storage class và backup policy. Các field minh họa cần điều chỉnh theo CRD thực tế.
+The broker does not necessarily create a StatefulSet or PVC directly. If the backend uses an operator, the adapter can create the custom resource and wait for readiness. The `production` plan will map to replica count, resource requests, storage class, and backup policy. Illustrative fields must be adjusted to match the actual CRD.
 
-### Managed database
+### Managed Databases
 
-Với managed database, adapter có thể chuyển specification thành các tham số API như compute tier, storage, availability zone, backup retention và encryption. SKU cụ thể nên được chọn trong mapping theo region/provider. Broker lưu provider resource ID để có thể retrieve, update và deprovision về sau.
+For managed databases, the adapter can translate the specification into API parameters such as compute tier, storage, availability zone, backup retention, and encryption. The concrete SKU should be chosen in the per-region/provider mapping. The broker persists the provider resource ID so it can retrieve, update, and deprovision later.
 
-### Backend không đáp ứng plan
+### When a Backend Cannot Fulfill a Plan
 
-Nếu một target không hỗ trợ tính năng bắt buộc, broker có một số lựa chọn:
+If a target does not support a required feature, the broker has several options:
 
-- Không công bố plan đó trong catalog của target.
-- Từ chối provision với lỗi có thể hiểu được.
-- Chọn backend khác đã được phê duyệt và đáp ứng cùng cam kết.
-- Chỉ dùng fallback nếu policy sản phẩm cho phép và người dùng được thông báo rõ.
+- Do not publish that plan in that target's catalog.
+- Reject provisioning with an understandable error.
+- Select another approved backend that fulfills the same commitment.
+- Only use a fallback if product policy permits and the user is clearly informed.
 
-Không âm thầm ánh xạ plan production sang một cấu hình nhỏ hơn chỉ để request thành công.
+Do not silently map a production plan to a smaller configuration just to make the request succeed.
 
-## 11. Plan và xử lý bất đồng bộ, idempotency
+## 11. Plans, Asynchronous Processing, and Idempotency
 
-Provision hoặc update tài nguyên có thể mất vài phút. Broker cần ghi nhận plan và profile đã chọn trước khi đưa công việc vào hàng đợi.
+Provisioning or updating resources can take several minutes. The broker must record the selected plan and profile before enqueuing the job.
 
-Một operation record có thể chứa:
+An operation record may contain:
 
 ~~~json
 {
@@ -461,30 +461,30 @@ Một operation record có thể chứa:
 }
 ~~~
 
-Worker xử lý operation cần dùng cùng plan snapshot và resource specification đã được xác định. Nếu chỉ lưu plan ID rồi đọc cấu hình mới nhất khi job chạy, một thay đổi cấu hình trong lúc chờ có thể khiến request được thực hiện với profile khác profile đã được xác nhận.
+The worker processing the operation must use the same plan snapshot and resource specification that were resolved. If it only stores the plan ID and reads the latest configuration when the job runs, a configuration change while queued could cause the request to execute with a different profile than the one confirmed.
 
-Idempotency key nên kết hợp tenant/platform scope, operation type, instance ID và fingerprint của lựa chọn service/plan/parameters. Khi request lặp đến, broker trả operation hoặc kết quả đã lưu. Nếu cùng ID nhưng plan hoặc parameters khác, broker phải phát hiện xung đột và áp dụng quy tắc API, không tạo tài nguyên thứ hai.
+The idempotency key should combine tenant/platform scope, operation type, instance ID, and a fingerprint of the service/plan/parameters selection. When a duplicate request arrives, the broker returns the saved operation or result. If the same ID arrives with a different plan or parameters, the broker must detect the conflict and apply API rules rather than creating a second resource.
 
-Khi backend tạo tài nguyên thành công nhưng broker mất kết nối trước khi lưu kết quả, adapter cần hỗ trợ đối soát bằng idempotency key, external resource tag hoặc một định danh ổn định khác. Điều này giúp retry không tạo thêm database hoặc cluster.
+When the backend successfully creates a resource but the broker loses connection before persisting the result, the adapter needs to support reconciliation via the idempotency key, external resource tag, or another stable identifier. This ensures retries do not create duplicate databases or clusters.
 
-## 12. Bảo mật cấu hình plan
+## 12. Securing Plan Configuration
 
-Plan profile thường chứa thông tin nhạy cảm về hạ tầng hoặc chính sách. Broker cần tách quyền đọc catalog khỏi quyền quản trị cấu hình nội bộ.
+Plan profiles often contain sensitive information about infrastructure or policies. The broker must separate catalog read permissions from internal configuration administration permissions.
 
-- Không đưa credential, token, endpoint quản trị hoặc account ID bí mật vào catalog.
-- Không cho parameters ghi đè các field bảo mật như network isolation, encryption hoặc tenant ownership.
-- Kiểm tra entitlement và quota ở phía server, ngay cả khi catalog đã lọc plan.
-- Chỉ cấp backend credential có quyền tối thiểu cần thiết.
-- Lưu secret trong secret manager; resource specification và snapshot không lưu password/token.
-- Audit thay đổi plan profile, mapping provider, quota và entitlement.
-- Có thể rollback profile configuration, nhưng cần đánh giá tác động lên instance đã provision.
-- Giới hạn quyền thay đổi cấu hình plan trong môi trường production.
+- Do not include credentials, tokens, management endpoints, or secret account IDs in the catalog.
+- Do not allow parameters to override security fields such as network isolation, encryption, or tenant ownership.
+- Enforce entitlement and quota server-side, even if the catalog already filters plans.
+- Grant backend credentials only the minimum required permissions.
+- Store secrets in a secret manager; resource specifications and snapshots must not store passwords or tokens.
+- Audit changes to plan profiles, provider mappings, quotas, and entitlements.
+- Support rolling back profile configuration, while assessing the impact on already-provisioned instances.
+- Restrict permissions to modify plan configurations in production environments.
 
-Nếu profile có các thuộc tính như network, encryption key hoặc backup destination, hãy kiểm tra chúng thuộc đúng tenant và không cho phép client truyền ID tài nguyên của tenant khác để thay thế.
+If a profile includes attributes such as network, encryption key, or backup destination, verify they belong to the right tenant and do not allow clients to pass another tenant's resource ID as a replacement.
 
-## 13. Tổ chức triển khai trong Spring Cloud Service Broker
+## 13. Structuring Implementation in Spring Cloud Service Broker
 
-Một ứng dụng Spring có thể tách trách nhiệm thành các thành phần:
+A Spring application can separate responsibilities into components:
 
 ~~~text
 broker/
@@ -513,19 +513,19 @@ broker/
     OperationEntity
 ~~~
 
-Vai trò chính:
+Key responsibilities:
 
-- Catalog provider xây dựng service definition và danh sách plan để platform truy vấn.
-- Plan resolver tìm profile tương ứng với service/plan và deployment target.
-- Entitlement service kiểm tra tenant được phép sử dụng plan.
-- Resource spec factory kết hợp plan profile với parameters hợp lệ.
-- Orchestrator quản lý trạng thái và idempotency.
-- Backend adapter tạo hoặc thay đổi tài nguyên cụ thể.
-- Persistence lưu lựa chọn plan, snapshot và backend resource reference.
+- Catalog provider builds service definitions and plan lists for the platform to query.
+- Plan resolver finds the profile corresponding to the service/plan and deployment target.
+- Entitlement service checks whether the tenant is permitted to use the plan.
+- Resource spec factory combines the plan profile with valid parameters.
+- Orchestrator manages state and idempotency.
+- Backend adapter creates or modifies concrete resources.
+- Persistence stores the plan selection, snapshot, and backend resource reference.
 
-Spring Cloud Service Broker cung cấp abstractions để tích hợp catalog và các handler vòng đời OSB API. Tên lớp, cách cấu hình catalog và interface cụ thể phụ thuộc phiên bản thư viện. Vì vậy, nên đặt domain logic về plan trong service riêng và dùng adapter để nối với request model của phiên bản đang sử dụng, thay vì để logic mapping phụ thuộc trực tiếp vào chi tiết framework.
+Spring Cloud Service Broker provides abstractions for integrating the catalog and OSB API lifecycle handlers. Exact class names, catalog configuration approaches, and interfaces depend on the library version. Therefore, place plan domain logic in a dedicated service and use an adapter to connect to the request model of the version in use, rather than coupling mapping logic directly to framework details.
 
-Một luồng provision ở mức khái niệm:
+A conceptual provision flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -552,55 +552,54 @@ sequenceDiagram
     Broker-->>Platform: Operation succeeded
 ~~~
 
-## 14. Kiểm thử mô hình plan và mapping
+## 14. Testing the Plan Model and Mapping
 
-Kiểm thử nên tập trung vào tính đúng đắn của hợp đồng plan và kết quả tài nguyên được tạo.
+Testing should focus on the correctness of the plan contract and the resulting created resources.
 
-| Trường hợp | Dữ liệu kiểm thử | Kết quả mong đợi |
+| Case | Test Data | Expected Result |
 |---|---|---|
-| Plan hợp lệ | Service và plan tồn tại, plan thuộc service | Resolve được profile |
-| Plan không thuộc service | Gửi plan ID của service khác | Từ chối request |
-| Plan không tồn tại | ID không có trong catalog | Lỗi lựa chọn hợp lệ |
-| Tenant không có entitlement | Tenant chọn plan production bị giới hạn | Từ chối trước khi gọi backend |
-| Parameter trong giới hạn | Storage 150 GB với plan cho phép 50–250 GB | Tạo specification hợp lệ |
-| Parameter vượt giới hạn | Storage 1 TB khi plan tối đa 250 GB | Từ chối, không gọi backend |
-| Mapping theo region | Cùng plan ở hai region | Chọn profile tương ứng, vẫn giữ ý nghĩa plan |
-| Backend thiếu capability | Target không hỗ trợ HA bắt buộc | Không hạ cấp âm thầm |
-| Profile thay đổi khi job đang chờ | Operation đã ghi profile version cũ | Worker dùng snapshot đã lưu |
-| Retry provision | Cùng ID và fingerprint | Không tạo tài nguyên trùng |
-| Plan update hợp lệ | Cặp plan có migration được hỗ trợ | Update theo workflow đã định nghĩa |
-| Plan update không hỗ trợ | Cặp plan không có đường chuyển đổi | Từ chối trước khi thay đổi state/backend |
-| Backend lỗi giữa chừng | Resource tạo một phần rồi timeout | Retry/compensation an toàn và có thể đối soát |
+| Valid plan | Service and plan exist, plan belongs to service | Profile is resolved |
+| Plan does not belong to service | Send plan ID from another service | Reject request |
+| Non-existent plan | ID not in catalog | Valid selection error |
+| Tenant lacks entitlement | Tenant selects restricted production plan | Reject before calling backend |
+| Parameter within limits | 150 GB storage with plan allowing 50–250 GB | Valid specification created |
+| Parameter exceeds limits | 1 TB storage when plan max is 250 GB | Reject without calling backend |
+| Region-based mapping | Same plan in two regions | Appropriate profile chosen while preserving plan meaning |
+| Backend lacks capability | Target does not support required HA | Do not silently downgrade |
+| Profile changes while job queued | Operation recorded old profile version | Worker uses saved snapshot |
+| Provision retry | Same ID and fingerprint | No duplicate resource created |
+| Valid plan update | Plan pair with supported migration | Update follows defined workflow |
+| Unsupported plan update | Plan pair without transition path | Reject before changing state/backend |
+| Mid-way backend failure | Resource partially created then times out | Safe retry/compensation and reconcilable |
 
-Nên kiểm thử cả unit test cho PlanResolver/ResourceSpecFactory và integration test với backend adapter giả lập. Với mỗi plan công bố, cần có dữ liệu kiểm thử xác nhận profile được resolve, parameter được giới hạn và specification tạo ra đáp ứng những tính năng đã mô tả.
+Both unit tests for PlanResolver/ResourceSpecFactory and integration tests with a simulated backend adapter should be written. For every published plan, test data should verify that the profile resolves, parameters are bounded, and the generated specification satisfies the documented features.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Dùng SKU nhà cung cấp làm plan ID công khai | Khó chuyển provider hoặc region | Dùng plan ID theo ý nghĩa sản phẩm, mapping SKU ở nội bộ |
-| Gộp plan với parameters | Catalog không còn mô tả được giới hạn lựa chọn | Tách cấp dịch vụ khỏi tùy biến instance |
-| Chỉ lưu plan ID hiện tại | Không tái dựng được cấu hình instance cũ sau khi profile đổi | Lưu profile version và snapshot |
-| Chỉ kiểm tra quyền trong catalog | Request trực tiếp có thể vượt entitlement | Kiểm tra quyền ở provision và update |
-| Ánh xạ plan production sang cấu hình thấp hơn | Vi phạm cam kết về tính năng và hiệu năng | Kiểm tra capability, từ chối hoặc chọn target phù hợp |
-| Đổi plan bằng cách sửa metadata | State và backend không đồng nhất | Dùng workflow update và operation |
-| Cho parameters vượt giới hạn plan | Tenant có thể tiêu thụ quá quota | Validate server-side và reservation quota |
-| Dùng cấu hình mới cho job cũ | Kết quả không khớp lựa chọn ban đầu | Ghi snapshot khi tạo operation |
-| Xóa plan đang được instance sử dụng | Mất khả năng quản lý tài nguyên cũ | Ngừng công bố nhưng giữ metadata lịch sử cần thiết |
+| Using provider SKU as public plan ID | Hard to switch providers or regions | Use product-meaningful plan IDs, map SKUs internally |
+| Mixing plans with parameters | Catalog no longer bounds options | Separate service tier from instance customization |
+| Storing only current plan ID | Cannot reconstruct old instance config after profile changes | Persist profile version and snapshot |
+| Checking permissions only in catalog | Direct requests can bypass entitlement | Enforce checks at provision and update |
+| Mapping production plan to lower config | Violates feature and performance commitments | Verify capabilities, reject or choose suitable target |
+| Changing plan by editing metadata | State and backend out of sync | Use update workflow and operations |
+| Allowing parameters to exceed plan limits | Tenant may consume beyond quota | Validate server-side and reserve quota |
+| Using new config for old jobs | Result mismatches original selection | Capture snapshot when creating operation |
+| Deleting a plan still used by instances | Loses ability to manage existing resources | Unpublish while retaining necessary historical metadata |
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-Service plan là lựa chọn sản phẩm mà broker công bố cho platform. Nó cần có ID ổn định, mô tả rõ ràng và giới hạn có thể kiểm chứng. Khi provision, broker ánh xạ cặp service/plan sang profile kỹ thuật, kết hợp parameters đã xác thực, entitlement, quota và target để tạo resource specification cho backend.
+A service plan is a product option published by the broker to the platform. It needs a stable ID, a clear description, and verifiable limits. During provisioning, the broker maps the service/plan pair to a technical profile, combining validated parameters, entitlements, quotas, and target to produce a resource specification for the backend.
 
-Hãy giữ rõ các ranh giới sau:
+Keep these boundaries clear:
 
-- Catalog công bố ý nghĩa và khả năng của plan.
-- Plan profile mô tả cấu hình kỹ thuật nội bộ.
-- Parameters tùy biến instance trong giới hạn plan.
-- Entitlement và quota quyết định tenant có được dùng plan hay không.
-- Resource specification làm hợp đồng giữa lớp nghiệp vụ và backend adapter.
-- Plan snapshot giúp quản lý tài nguyên cũ khi cấu hình hoặc provider thay đổi.
-- Workflow update quản lý chuyển đổi plan và trạng thái bất đồng bộ.
+- The catalog publishes the meaning and capabilities of a plan.
+- The plan profile describes the internal technical configuration.
+- Parameters customize an instance within plan limits.
+- Entitlements and quotas determine whether a tenant may use a plan.
+- The resource specification serves as the contract between the business layer and the backend adapter.
+- The plan snapshot enables managing existing resources when configurations or providers change.
+- The update workflow manages plan transitions and asynchronous state.
 
-Với cách phân tách này, Spring Cloud Service Broker có thể giữ hợp đồng OSB API ổn định trong khi ánh xạ các plan sang managed database, Kubernetes operator hoặc hạ tầng riêng. Người dùng chọn một mức dịch vụ dễ hiểu; broker chịu trách nhiệm biến lựa chọn đó thành tài nguyên đúng giới hạn, có thể theo dõi, cập nhật và thu hồi an toàn.
-
+With this separation, Spring Cloud Service Broker can maintain a stable OSB API contract while mapping plans to managed databases, Kubernetes operators, or private infrastructure. Users select an understandable service tier; the broker is responsible for turning that choice into resources within the right limits that can be safely tracked, updated, and reclaimed.

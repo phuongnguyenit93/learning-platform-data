@@ -1,23 +1,23 @@
-# Ranh giới tin cậy giữa nền tảng, broker, ứng dụng và nhà cung cấp
+# Trust Boundaries Between Platform, Broker, Application, and Provider
 
-Một service broker theo Open Service Broker API (OSB API) đứng giữa nhiều hệ thống có quyền và dữ liệu khác nhau. Platform gọi broker để provision, update, bind hoặc deprovision tài nguyên. Ứng dụng nhận credentials hoặc endpoint từ binding. Broker tiếp tục gọi database provider, cloud API, Kubernetes hoặc nền tảng SaaS để tạo và quản lý tài nguyên thật.
+A service broker following the Open Service Broker API (OSB API) sits between multiple systems with different permissions and data. The platform calls the broker to provision, update, bind, or deprovision resources. Applications receive credentials or endpoints from bindings. The broker in turn calls a database provider, cloud API, Kubernetes, or SaaS platform to create and manage real resources.
 
-Mỗi kết nối là một **ranh giới tin cậy**. Một thành phần chỉ được tin cậy trong phạm vi danh tính, quyền và dữ liệu đã xác minh. Việc request đến từ platform không có nghĩa mọi field trong request đều đúng; việc broker đã xác thực platform không có nghĩa broker được phép truy cập mọi tenant; việc ứng dụng nhận credentials không có nghĩa ứng dụng được quyền quản trị provider.
+Every connection is a **trust boundary**. A component is only trusted within the scope of its verified identity, permissions, and data. The fact that a request comes from the platform does not mean every field in the request is valid; the fact that the broker has authenticated the platform does not mean the broker is allowed to access every tenant; the fact that an application receives credentials does not mean the application has administrative rights on the provider.
 
-Bài học này xây dựng mô hình bảo mật cho bốn miền: platform, service broker, ứng dụng consumer và resource provider. Trọng tâm là xác định ai xác thực ai, ai được phép làm gì, dữ liệu nào có thể tin cậy, secret đi qua đâu và cách ngăn một lỗi ở một miền lan sang miền khác.
+This lesson builds a security model across four domains: platform, service broker, consumer application, and resource provider. The focus is on determining who authenticates whom, who is allowed to do what, which data can be trusted, where secrets travel, and how to prevent a failure in one domain from spreading to another.
 
-## 1. Bốn miền tin cậy và luồng dữ liệu
+## 1. The Four Trust Domains and Data Flows
 
-Một hệ thống service broker điển hình có bốn miền:
+A typical service broker system has four domains:
 
-| Miền | Thành phần | Trách nhiệm | Dữ liệu/quyền quan trọng |
+| Domain | Component | Responsibility | Sensitive Data / Permissions |
 |---|---|---|---|
-| Platform | Cloud Foundry, Kubernetes platform service catalog hoặc marketplace | Gửi request OSB và quản lý vòng đời instance/binding | Platform identity, tenant/org/space/namespace, service IDs, plan IDs |
-| Broker | Spring Boot + Spring Cloud Open Service Broker | Xác thực request, kiểm tra quyền, điều phối operation và quản lý mapping | Broker database, operation store, secret references, provider credentials |
-| Application | Ứng dụng được bind với service instance | Sử dụng endpoint và credentials được cấp | Binding credentials, TLS trust, quyền dữ liệu được cấp |
-| Provider | Database, storage, Kubernetes API, cloud API hoặc SaaS | Tạo, cập nhật, thu hồi và cung cấp tài nguyên thật | Provider service account, API token, resource IDs, tenant/project scope |
+| Platform | Cloud Foundry, Kubernetes platform service catalog, or marketplace | Sends OSB requests and manages instance/binding lifecycle | Platform identity, tenant/org/space/namespace, service IDs, plan IDs |
+| Broker | Spring Boot + Spring Cloud Open Service Broker | Authenticates requests, checks permissions, orchestrates operations, and manages mappings | Broker database, operation store, secret references, provider credentials |
+| Application | Application bound to a service instance | Uses the issued endpoint and credentials | Binding credentials, TLS trust, granted data permissions |
+| Provider | Database, storage, Kubernetes API, cloud API, or SaaS | Creates, updates, revokes, and provides real resources | Provider service account, API token, resource IDs, tenant/project scope |
 
-Các luồng cần bảo vệ:
+Flows that need protection:
 
 ```mermaid
 flowchart LR
@@ -36,73 +36,73 @@ flowchart LR
     APP -->|Service protocol over TLS + binding credential| PROVIDER
 ```
 
-Luồng broker-to-provider và application-to-provider có thể đi qua cùng một endpoint nhưng phải dùng danh tính khác nhau. Broker dùng service identity có quyền quản trị giới hạn để provision tài nguyên; ứng dụng dùng binding identity chỉ có quyền truy cập dữ liệu hoặc chức năng đã được cấp.
+The broker-to-provider and application-to-provider flows may go through the same endpoint, but they must use different identities. The broker uses a service identity with limited administrative permissions to provision resources; the application uses a binding identity that only has permissions to access the granted data or functionality.
 
-## 2. Xác định ranh giới tin cậy
+## 2. Identifying Trust Boundaries
 
-Trước khi viết code, hãy xác định các ranh giới sau:
+Before writing code, define the following boundaries:
 
-1. **Platform → Broker:** platform có được phép gọi endpoint OSB này không? Request thuộc platform, tổ chức, space hoặc namespace nào?
-2. **Broker → Provider:** broker có quyền thao tác đúng account, project, region và resource scope không?
-3. **Platform → Application:** binding data được inject vào ứng dụng như thế nào? Ai có thể đọc environment variable, secret volume hoặc workload identity?
-4. **Application → Provider:** credentials của binding cho phép thao tác gì, trên tài nguyên nào và trong bao lâu?
-5. **Operator → Broker/Provider:** ai có thể truy cập dashboard, database broker, secret store và API quản trị?
+1. **Platform → Broker:** Is the platform allowed to call this OSB endpoint? Which platform, organization, space, or namespace does the request belong to?
+2. **Broker → Provider:** Does the broker have permission to operate on the right account, project, region, and resource scope?
+3. **Platform → Application:** How is binding data injected into the application? Who can read environment variables, secret volumes, or workload identity?
+4. **Application → Provider:** What operations do the binding credentials allow, on which resources, and for how long?
+5. **Operator → Broker/Provider:** Who can access the dashboard, broker database, secret store, and administrative APIs?
 
-Một request có thể hợp lệ ở ranh giới này nhưng không hợp lệ ở ranh giới khác. Ví dụ, platform đã được xác thực có thể gửi `service_instance_id` đúng định dạng, nhưng instance đó thuộc tenant khác. Broker phải kiểm tra authorization và ownership trước khi gọi provider.
+A request may be valid at one boundary but invalid at another. For example, an authenticated platform might send a properly formatted `service_instance_id`, yet that instance belongs to another tenant. The broker must check authorization and ownership before calling the provider.
 
-### 2.1. Authentication và authorization
+### 2.1. Authentication and Authorization
 
-Hai khái niệm cần được tách biệt:
+Two concepts must be kept separate:
 
-- **Authentication (xác thực):** xác minh danh tính của caller, ví dụ platform credential, mTLS client certificate hoặc workload identity.
-- **Authorization (phân quyền):** xác định danh tính đó được phép thao tác trên tài nguyên nào, tenant nào và operation nào.
+- **Authentication:** Verifying the caller's identity, such as a platform credential, mTLS client certificate, or workload identity.
+- **Authorization:** Determining which resources, tenants, and operations that identity is allowed to perform.
 
-TLS mã hóa và xác minh endpoint server; mTLS còn xác thực certificate của client. HTTP Basic hoặc bearer token xác thực caller theo cơ chế ứng dụng. Không cơ chế nào tự thay thế kiểm tra authorization trong nghiệp vụ broker.
+TLS encrypts and verifies the server endpoint; mTLS also authenticates the client certificate. HTTP Basic or a bearer token authenticates the caller at the application layer. Neither mechanism automatically replaces authorization checks in the broker's business logic.
 
-Ví dụ: một platform credential hợp lệ có thể gọi broker, nhưng request `DELETE /v2/service_instances/{id}` vẫn phải được kiểm tra rằng instance ID thuộc đúng platform scope, đang ở trạng thái có thể deprovision và service/plan query khớp dữ liệu đã lưu.
+For example, a valid platform credential may call the broker, but a `DELETE /v2/service_instances/{id}` request must still verify that the instance ID belongs to the right platform scope, is in a state that can be deprovisioned, and that the service/plan query matches the stored data.
 
-## 3. Bảo vệ luồng Platform → Broker
+## 3. Protecting the Platform → Broker Flow
 
-Đây là ranh giới điều khiển vòng đời tài nguyên. Nếu kẻ tấn công gọi được endpoint OSB, họ có thể tạo tài nguyên gây chi phí, đọc metadata, tạo credentials hoặc xóa database.
+This is the resource lifecycle control boundary. If an attacker can call OSB endpoints, they can create resources that incur costs, read metadata, generate credentials, or delete databases.
 
-### 3.1. Xác thực platform
+### 3.1. Platform Authentication
 
-Các phương án thường gặp:
+Common approaches:
 
-| Cơ chế | Cách hoạt động | Khi phù hợp |
+| Mechanism | How It Works | When Appropriate |
 |---|---|---|
-| HTTP Basic over TLS | Platform gửi username/password trong Authorization header; broker xác minh credential | Cách tích hợp phổ biến trong đăng ký service broker |
-| OAuth 2.0 bearer token | Platform gửi access token; broker kiểm tra signature, issuer, audience, expiry và scope | Khi platform và broker dùng identity provider chung |
-| Mutual TLS (mTLS) | Hai phía xác minh certificate trong TLS handshake | Hệ thống private network hoặc yêu cầu workload identity bằng certificate |
-| API gateway/service mesh | Gateway xác thực client và chuyển danh tính đã xác minh đến broker | Khi tổ chức đã có lớp quản lý identity tập trung |
+| HTTP Basic over TLS | The platform sends username/password in the Authorization header; the broker verifies the credential | Common integration method when registering a service broker |
+| OAuth 2.0 bearer token | The platform sends an access token; the broker validates signature, issuer, audience, expiry, and scope | When the platform and broker share an identity provider |
+| Mutual TLS (mTLS) | Both sides verify certificates during the TLS handshake | Private network systems or requirements for certificate-based workload identity |
+| API gateway/service mesh | The gateway authenticates the client and forwards the verified identity to the broker | When the organization already has a centralized identity layer |
 
-OSB API không quy định một cơ chế authentication/authorization chung bắt buộc cho mọi endpoint broker. Platform cụ thể có thể yêu cầu HTTP Basic hoặc OAuth2 khi đăng ký broker; hai bên phải thống nhất cơ chế và credential. Spring Cloud Open Service Broker không tự cấu hình bảo mật cho endpoint, vì vậy ứng dụng phải thiết lập Spring Security hoặc security gateway phù hợp. Không nên giả định rằng chỉ cần bật starter là endpoint đã được bảo vệ.
+The OSB API does not mandate a single universal authentication/authorization mechanism for all broker endpoints. A specific platform may require HTTP Basic or OAuth2 when registering a broker; both sides must agree on the mechanism and credentials. Spring Cloud Open Service Broker does not automatically configure security for endpoints, so the application must set up Spring Security or an appropriate security gateway. Do not assume that merely enabling the starter protects the endpoints.
 
-Với HTTP Basic, chỉ gửi qua HTTPS. Không đặt password trong URL, query string, source code hoặc log. Dùng credential riêng cho từng platform/environment và hỗ trợ rotation có kiểm soát.
+With HTTP Basic, send only over HTTPS. Do not put passwords in URLs, query strings, source code, or logs. Use separate credentials per platform/environment and support controlled rotation.
 
-Với OAuth 2.0, broker phải xác minh ít nhất issuer, chữ ký, audience, thời hạn và scope. Không chỉ decode JWT rồi tin các claim. Nếu dùng opaque token, introspection endpoint cũng phải được gọi qua kết nối tin cậy.
+With OAuth 2.0, the broker must verify at least the issuer, signature, audience, expiration, and scope. Do not simply decode a JWT and trust its claims. If using an opaque token, the introspection endpoint must also be called over a trusted connection.
 
-Với mTLS, cần xác minh certificate chain, SAN/identity, thời hạn, trạng thái thu hồi theo policy và ánh xạ certificate sang platform principal. Không tin một header chứa subject certificate nếu request có thể đi thẳng đến broker mà không qua proxy đã xác thực.
+With mTLS, verify the certificate chain, SAN/identity, expiration, revocation status per policy, and map the certificate to a platform principal. Do not trust a header containing a certificate subject if requests can reach the broker directly without passing through the authenticated proxy.
 
-### 3.2. Authorization theo platform và tenant
+### 3.2. Platform and Tenant Authorization
 
-Sau khi xác thực, broker cần xác định scope của request. Một broker có thể phục vụ nhiều platform, tổ chức hoặc tenant; vì vậy, ID instance một mình thường chưa đủ để xác định quyền sở hữu.
+After authentication, the broker needs to determine the request scope. A single broker may serve multiple platforms, organizations, or tenants; therefore, the instance ID alone is often not enough to establish ownership.
 
-Một khóa truy vấn an toàn có thể gồm:
+A safe query key might include:
 
 ```text
 platform_id + tenant_id + service_instance_id
 ```
 
-Với binding:
+For a binding:
 
 ```text
 platform_id + tenant_id + service_instance_id + binding_id
 ```
 
-`platform_id` và `tenant_id` phải được lấy từ danh tính đã xác thực hoặc mapping tin cậy của broker. Không lấy tenant scope từ một field tùy ý trong JSON body rồi xem đó là bằng chứng caller được quyền truy cập tenant đó.
+`platform_id` and `tenant_id` must come from the authenticated identity or a trusted broker mapping. Do not take the tenant scope from an arbitrary field in the JSON body and treat it as proof that the caller is authorized to access that tenant.
 
-Ví dụ kiểm tra trước khi deprovision:
+Example check before deprovisioning:
 
 ```java
 public Mono<StoredServiceInstance> loadOwnedInstance(
@@ -116,68 +116,68 @@ public Mono<StoredServiceInstance> loadOwnedInstance(
 }
 ```
 
-`AuthenticatedPlatform`, `StoredServiceInstance` và `InstanceRepository` là model/repository do ứng dụng xây dựng. Ví dụ cho thấy việc truy vấn phải gắn với principal đã xác thực. Nếu broker cố tình che giấu sự tồn tại của tài nguyên thuộc tenant khác, có thể trả cùng lỗi not found để tránh tiết lộ resource ID.
+`AuthenticatedPlatform`, `StoredServiceInstance`, and `InstanceRepository` are application-defined models/repositories. The example shows that queries must be bound to the authenticated principal. If the broker intentionally hides the existence of resources belonging to other tenants, it can return the same not-found error to avoid leaking resource IDs.
 
-### 3.3. Bảo vệ endpoint và HTTP layer
+### 3.3. Endpoint and HTTP Layer Protection
 
-Các endpoint OSB cần được bảo vệ nhất quán, gồm catalog, instance, binding và last operation. Tùy platform, endpoint catalog có thể được truy cập qua cơ chế xác thực riêng, nhưng không nên mặc định catalog công khai nếu nó tiết lộ service IDs, plan IDs hoặc thông tin nội bộ.
+OSB endpoints must be protected consistently, including catalog, instance, binding, and last operation. Depending on the platform, the catalog endpoint might use a separate authentication mechanism, but the catalog should not be public by default if it exposes service IDs, plan IDs, or internal details.
 
-Ngoài xác thực, nên cấu hình:
+In addition to authentication, configure:
 
-- HTTPS ở ingress hoặc trực tiếp tại broker; chỉ tin proxy header từ proxy nằm trong allowlist.
-- Giới hạn request body size, header size, connection timeout và request rate.
-- Rate limit riêng cho provision, update, bind và delete vì chúng có side effect hoặc chi phí.
-- Validate `Content-Type`, API version và JSON schema của parameters.
-- Từ chối request thiếu authentication trước khi chạy event flow hoặc gọi provider.
-- Không để actuator, debug endpoint, heap dump hoặc endpoint quản trị nằm chung public route với OSB API.
+- HTTPS at the ingress or directly on the broker; trust proxy headers only from proxies on an allowlist.
+- Request body size limits, header size limits, connection timeouts, and request rate limits.
+- Dedicated rate limits for provision, update, bind, and delete because they have side effects or costs.
+- Validation of `Content-Type`, API version, and parameter JSON schemas.
+- Rejection of unauthenticated requests before running event flows or calling providers.
+- Keeping actuator, debug endpoints, heap dumps, or management endpoints off the same public route as the OSB API.
 
-## 4. Context và header OSB không tự tạo ra danh tính đáng tin
+## 4. OSB Context and Headers Do Not Create Trusted Identity on Their Own
 
-OSB request có thể chứa `context`, `bind_resource`, `previous_values`, `parameters` và một số header metadata. Những dữ liệu này hữu ích cho nghiệp vụ nhưng phải được đánh giá theo nguồn và mức độ tin cậy.
+OSB requests can include `context`, `bind_resource`, `previous_values`, `parameters`, and several metadata headers. This data is useful for business logic, but it must be evaluated based on its source and trust level.
 
-| Dữ liệu | Ý nghĩa | Quy tắc tin cậy |
+| Data | Meaning | Trust Rule |
 |---|---|---|
-| `context` | Metadata platform về organization, space, namespace hoặc platform instance | Chỉ dùng sau khi request đã được xác thực; kiểm tra schema và đối chiếu với mapping broker |
-| `bind_resource` | Thông tin consumer/resource mà platform gửi khi bind | Dùng để định tuyến và cấu hình; không coi là bằng chứng quyền sở hữu nếu chưa kiểm tra |
-| `parameters` | Cấu hình do người dùng/platform gửi | Luôn validate schema, allowlist và policy nghiệp vụ |
-| `previous_values` | Giá trị trước update do platform cung cấp | Dùng như input đối chiếu, kiểm tra với trạng thái broker đã lưu |
-| `X-Broker-API-Version` | Phiên bản OSB API mà platform sử dụng | Dùng cho compatibility, không phải authentication |
-| `X-Broker-API-Request-Identity` | Request identity để trace | Dùng correlation/audit, không dùng làm principal |
-| `X-Broker-API-Originating-Identity` | Thông tin identity người khởi tạo do platform chuyển tiếp | Chỉ tin trong kênh platform đã xác thực và theo hợp đồng identity đã cấu hình |
+| `context` | Platform metadata about organization, space, namespace, or platform instance | Use only after the request is authenticated; validate schema and cross-check against broker mappings |
+| `bind_resource` | Consumer/resource details sent by the platform during bind | Use for routing and configuration; do not treat as proof of ownership without verification |
+| `parameters` | Configuration sent by the user/platform | Always validate against schema, allowlists, and business policies |
+| `previous_values` | Pre-update values supplied by the platform | Use as comparison input, verified against broker-stored state |
+| `X-Broker-API-Version` | OSB API version used by the platform | Use for compatibility, not authentication |
+| `X-Broker-API-Request-Identity` | Request identity for tracing | Use for correlation/audit, not as a principal |
+| `X-Broker-API-Originating-Identity` | Originating user identity forwarded by the platform | Trust only over an authenticated platform channel and per the configured identity contract |
 
-Đặc biệt, không được dùng `context.organization_guid`, `context.space_guid`, `bind_resource.app_guid` hoặc `X-Broker-API-Originating-Identity` làm danh tính đã xác thực chỉ vì chúng có trong request. Một caller giả mạo có thể gửi JSON/header tùy ý nếu endpoint không được bảo vệ. Hãy xác thực platform trước, sau đó mới diễn giải metadata theo trust contract.
+In particular, never treat `context.organization_guid`, `context.space_guid`, `bind_resource.app_guid`, or `X-Broker-API-Originating-Identity` as an authenticated identity merely because they appear in the request. A spoofed caller can send arbitrary JSON/headers if the endpoint is unprotected. Authenticate the platform first, then interpret metadata according to the trust contract.
 
-`X-Broker-API-Originating-Identity` có thể chứa dữ liệu JSON được encode theo quy ước OSB. Encoding không phải mã hóa hay chữ ký số. Nếu cần tin identity cuối cùng của người dùng, broker phải xác minh nguồn platform và cách platform bảo đảm tính toàn vẹn của header đó.
+`X-Broker-API-Originating-Identity` may contain JSON data encoded according to the OSB convention. Encoding is neither encryption nor a digital signature. If the broker needs to trust the end-user identity, it must verify the platform source and how the platform guarantees the integrity of that header.
 
-## 5. Bảo vệ luồng Broker → Provider
+## 5. Protecting the Broker → Provider Flow
 
-Broker thường có quyền rộng hơn một ứng dụng consumer vì nó phải tạo và quản lý tài nguyên. Đây là credential có giá trị cao; nếu bị lộ, kẻ tấn công có thể truy cập nhiều tenant hoặc xóa tài nguyên hàng loạt.
+The broker typically holds broader permissions than a consumer application because it must create and manage resources. This is a high-value credential; if leaked, an attacker could access multiple tenants or mass-delete resources.
 
-### 5.1. Dùng provider identity riêng
+### 5.1. Use Dedicated Provider Identities
 
-Không dùng credentials của ứng dụng để gọi API quản trị provider. Tách ít nhất:
+Do not use application credentials to call provider management APIs. Separate at least:
 
-- **Broker service identity:** dùng để provision, inspect, update và deprovision resource.
-- **Application binding identity:** dùng để ứng dụng truy cập một database/schema/volume/log stream cụ thể.
-- **Operator identity:** dùng cho người vận hành, với quyền quản trị và audit riêng.
+- **Broker service identity:** Used to provision, inspect, update, and deprovision resources.
+- **Application binding identity:** Used by an application to access a specific database/schema/volume/log stream.
+- **Operator identity:** Used by human operators, with separate administrative permissions and auditing.
 
-Provider credential nên được giới hạn theo account, project, namespace, region hoặc resource group. Ví dụ, broker quản lý PostgreSQL có thể dùng một service account chỉ được tạo database/user trong một cluster và không có quyền quản trị hạ tầng cloud rộng hơn.
+Provider credentials should be scoped to an account, project, namespace, region, or resource group. For example, a broker managing PostgreSQL can use a service account permitted only to create databases/users in a single cluster without broader cloud infrastructure admin privileges.
 
-### 5.2. Bảo vệ kết nối và credential
+### 5.2. Protecting Connections and Credentials
 
-- Dùng TLS khi broker gọi provider API; xác minh certificate server và hostname.
-- Dùng mTLS hoặc workload identity nếu provider hỗ trợ.
-- Ưu tiên short-lived token hoặc credential tự động refresh thay vì static key dài hạn.
-- Không tắt certificate validation trong production.
-- Đặt timeout, retry có giới hạn và circuit breaker để tránh request treo giữ connection.
-- Không truyền provider credential qua request parameters hoặc binding response.
-- Tách provider credentials theo environment và tenant nếu mô hình provider cho phép.
+- Use TLS when the broker calls provider APIs; verify the server certificate and hostname.
+- Use mTLS or workload identity if the provider supports it.
+- Prefer short-lived tokens or auto-refreshing credentials over long-lived static keys.
+- Never disable certificate validation in production.
+- Configure timeouts, bounded retries, and circuit breakers to prevent hung requests from holding connections.
+- Never pass provider credentials through request parameters or binding responses.
+- Separate provider credentials by environment and tenant if the provider model allows.
 
-### 5.3. Kiểm tra ownership trước thao tác phá hủy
+### 5.3. Verifying Ownership Before Destructive Operations
 
-Trước khi xóa resource, broker phải xác minh resource ID thuộc instance và tenant đang xử lý. Không chỉ ghép tên resource từ input vào lệnh CLI hoặc API provider.
+Before deleting a resource, the broker must verify that the resource ID belongs to the instance and tenant being processed. Never simply interpolate a resource name from input into a CLI command or provider API call.
 
-Ví dụ metadata/tag của resource:
+Example resource metadata/tags:
 
 ```json
 {
@@ -188,15 +188,15 @@ Ví dụ metadata/tag của resource:
 }
 ```
 
-Tag là bằng chứng hỗ trợ, không phải nguồn duy nhất. Broker nên đối chiếu tag với bản ghi resource ID đã lưu, provider account và tenant scope. Khi có sai lệch, chuyển sang reconciliation/manual review thay vì xóa theo tên gần giống.
+Tags are supporting evidence, not the sole source of truth. The broker should cross-check tags against the stored resource ID record, provider account, and tenant scope. When discrepancies occur, route to reconciliation/manual review rather than deleting based on a similar name.
 
-## 6. Bảo vệ luồng Application → Provider
+## 6. Protecting the Application → Provider Flow
 
-Sau khi binding thành công, platform chuyển credentials hoặc thông tin truy cập cho ứng dụng. Đây là ranh giới khác với broker-to-provider: ứng dụng cần quyền tối thiểu để dùng dịch vụ, không cần quyền quản trị vòng đời resource.
+After binding succeeds, the platform delivers credentials or access details to the application. This is a different boundary from broker-to-provider: the application needs least-privilege access to use the service, not resource lifecycle admin rights.
 
-### 6.1. Credentials theo binding
+### 6.1. Per-Binding Credentials
 
-Ví dụ response tạo binding:
+Example create-binding response:
 
 ```json
 {
@@ -211,43 +211,43 @@ Ví dụ response tạo binding:
 }
 ```
 
-Mỗi binding nên có identity riêng hoặc ít nhất credential có scope rõ ràng. Nếu hai ứng dụng dùng chung một tài khoản database quản trị, broker không thể thu hồi quyền của một ứng dụng mà không ảnh hưởng ứng dụng kia.
+Each binding should have its own identity, or at minimum clearly scoped credentials. If two applications share one administrative database account, the broker cannot revoke one application's access without affecting the other.
 
-Nên:
+Best practices:
 
-- Tạo database user hoặc token riêng cho mỗi binding khi provider hỗ trợ.
-- Chỉ cấp quyền trên database/schema/table hoặc API scope mà consumer cần.
-- Dùng quyền read-only nếu ứng dụng chỉ cần đọc.
-- Có expiry/rotation policy và cơ chế revoke khi unbind.
-- Không trả provider admin key, cloud access key hoặc Kubernetes service account token có quyền rộng cho ứng dụng.
-- Không dùng cùng password giữa dev, staging và production.
+- Create a dedicated database user or token per binding when supported by the provider.
+- Grant permissions only on the databases/schemas/tables or API scopes the consumer needs.
+- Use read-only permissions if the application only needs to read.
+- Maintain an expiry/rotation policy and a revocation mechanism on unbind.
+- Never return provider admin keys, cloud access keys, or overly broad Kubernetes service account tokens to applications.
+- Never reuse the same passwords across dev, staging, and production.
 
-### 6.2. Truyền credentials đến ứng dụng
+### 6.2. Delivering Credentials to Applications
 
-Platform có thể inject binding credentials qua environment variables, mounted secret files hoặc cơ chế secret integration. Environment variable tiện dụng nhưng có thể bị lộ qua process inspection, crash dump, diagnostic endpoint hoặc log cấu hình.
+The platform may inject binding credentials via environment variables, mounted secret files, or a secret integration mechanism. Environment variables are convenient, but they can be exposed through process inspection, crash dumps, diagnostic endpoints, or configuration logs.
 
-Ứng dụng nên:
+Applications should:
 
-- Đọc secret từ binding/secret mount theo cơ chế platform hỗ trợ.
-- Không log toàn bộ environment hoặc object binding.
-- Không đưa credentials vào exception message, tracing baggage hoặc metrics label.
-- Không lưu secret vào image, source control hoặc build artifact.
-- Hạn chế quyền đọc secret trong container/pod.
-- Dùng TLS và xác minh server certificate khi kết nối provider.
+- Read secrets from the binding/secret mount using the mechanism supported by the platform.
+- Never log the entire environment or binding object.
+- Never put credentials into exception messages, tracing baggage, or metrics labels.
+- Never store secrets in container images, source control, or build artifacts.
+- Restrict secret read permissions inside the container/pod.
+- Use TLS and verify the server certificate when connecting to the provider.
 
-### 6.3. Thu hồi khi unbind
+### 6.3. Revoking on Unbind
 
-Unbind phải thu hồi identity của binding: revoke token, disable database user, xóa ACL hoặc ngắt volume/log registration theo chính sách. Nếu tài nguyên được chia sẻ, broker chỉ thu hồi quyền của binding đó và không xóa resource còn được binding khác sử dụng.
+Unbinding must revoke the binding's identity: revoke tokens, disable database users, remove ACLs, or detach volume/log registrations according to policy. If a resource is shared, the broker revokes only that binding's permissions and must not delete the resource while other bindings still use it.
 
-Khi credential bị rotate, broker cần phối hợp với platform/application để cập nhật secret theo khả năng hỗ trợ. Không xóa credential cũ trước khi đã có quy trình chuyển đổi an toàn nếu điều đó có thể làm ứng dụng mất kết nối ngoài dự kiến.
+When credentials are rotated, the broker needs to coordinate with the platform/application to update secrets as supported. Do not delete old credentials before a safe transition process is in place if doing so could cause unexpected application downtime.
 
-## 7. Thiết kế Spring Security cho endpoint broker
+## 7. Designing Spring Security for Broker Endpoints
 
-Spring Cloud Open Service Broker cung cấp controller và xử lý protocol, nhưng ứng dụng cần cấu hình authentication/authorization. Cách cấu hình phụ thuộc web stack: Spring MVC dùng servlet security; Spring WebFlux dùng reactive security.
+Spring Cloud Open Service Broker provides controllers and protocol handling, but the application must configure authentication/authorization. The configuration depends on the web stack: Spring MVC uses servlet security; Spring WebFlux uses reactive security.
 
-### 7.1. Ví dụ Spring Security với WebFlux và HTTP Basic
+### 7.1. Spring Security Example with WebFlux and HTTP Basic
 
-Đây là skeleton minh họa cho broker chỉ nhận request từ một platform credential. Trong production, credentials phải lấy từ secret manager hoặc cấu hình bảo mật; không hardcode trong source code.
+This is an illustrative skeleton for a broker accepting requests from a single platform credential. In production, credentials must come from a secret manager or secure configuration; never hardcode them in source code.
 
 ```java
 @Configuration
@@ -271,13 +271,13 @@ public class BrokerSecurityConfiguration {
 }
 ```
 
-`ReactiveAuthenticationManager` phải được ứng dụng triển khai để xác minh credential và tạo principal đại diện cho platform. Với broker có nhiều platform, principal nên mang platform ID để lớp nghiệp vụ dùng trong tenant scoping. Ví dụ này không cấu hình authorization chi tiết theo từng instance; bước đó vẫn phải được thực hiện trong service/use case.
+`ReactiveAuthenticationManager` must be implemented by the application to verify credentials and construct a principal representing the platform. For a multi-platform broker, the principal should carry the platform ID so the business layer can use it for tenant scoping. This example does not configure fine-grained per-instance authorization; that step must still be performed in the service/use case.
 
-Không vô hiệu hóa CSRF một cách máy móc cho mọi ứng dụng. Với API machine-to-machine không dùng cookie session, CSRF có thể được tắt cho đúng API chain. Nếu ứng dụng còn giao diện web dùng session/cookie, cần phân tách security chain và giữ CSRF cho phần browser session phù hợp.
+Do not blindly disable CSRF across the entire application. For machine-to-machine APIs that do not use cookie sessions, CSRF may be disabled for that specific API chain. If the application also has a web UI using sessions/cookies, separate the security chains and keep CSRF enabled for the browser session portion as appropriate.
 
-### 7.2. Ví dụ Spring Security với Spring MVC
+### 7.2. Spring Security Example with Spring MVC
 
-Với servlet stack, dùng `SecurityFilterChain`:
+For the servlet stack, use `SecurityFilterChain`:
 
 ```java
 @Configuration
@@ -297,137 +297,137 @@ public class BrokerServletSecurityConfiguration {
 }
 ```
 
-Ví dụ cần có `UserDetailsService` hoặc authentication provider được cấu hình để kiểm tra broker credential. Nếu dùng nhiều security chain, khai báo `@Order` và matcher rõ ràng để request OSB không rơi vào chain yếu hơn.
+This example requires a configured `UserDetailsService` or authentication provider to verify broker credentials. If using multiple security chains, declare `@Order` and explicit matchers so OSB requests do not fall through to a weaker chain.
 
-### 7.3. Không nhầm xác thực với kiểm tra quyền nghiệp vụ
+### 7.3. Do Not Confuse Authentication with Business Authorization Checks
 
-Security filter chain xác minh caller có principal hợp lệ. Service layer vẫn cần kiểm tra:
+The security filter chain verifies that the caller has a valid principal. The service layer must still check:
 
-- Principal có được phép thao tác platform/tenant này không?
-- Instance hoặc binding ID có thuộc principal scope không?
-- Operation có được phép theo trạng thái hiện tại không?
-- Plan có hỗ trợ update/bind/fetch tương ứng không?
-- Consumer identity có quyền nhận binding credentials này không?
+- Is the principal allowed to operate on this platform/tenant?
+- Does the instance or binding ID belong to the principal's scope?
+- Is the operation permitted in the current state?
+- Does the plan support the corresponding update/bind/fetch operation?
+- Is the consumer identity authorized to receive these binding credentials?
 
-Không nên đưa toàn bộ authorization vào controller; use case/domain service là nơi có đủ thông tin về tài nguyên và trạng thái để ra quyết định.
+Do not place all authorization logic inside controllers; the use case/domain service is where complete information about the resource and its state lives to make the decision.
 
-## 8. Quản lý secret trong toàn bộ vòng đời
+## 8. Managing Secrets Across the Full Lifecycle
 
-Secret xuất hiện ở nhiều nơi: platform credential, provider API key, database password, binding token, TLS private key và encryption key. Mỗi loại cần owner, storage, rotation và revoke policy riêng.
+Secrets appear in many places: platform credentials, provider API keys, database passwords, binding tokens, TLS private keys, and encryption keys. Each category needs its own owner, storage, rotation, and revocation policy.
 
-| Secret | Ai sử dụng | Nơi lưu phù hợp | Vòng đời |
+| Secret | Used By | Appropriate Storage | Lifecycle |
 |---|---|---|---|
-| Platform → broker credential | Platform và broker | Secret manager/configuration store bảo vệ | Rotate khi đổi platform credential hoặc nghi ngờ lộ |
-| Broker → provider credential | Broker | Secret manager, workload identity hoặc short-lived token | Tự refresh/rotate; revoke khi broker identity thay đổi |
-| Binding credential | Ứng dụng consumer | Provider secret store và platform secret injection | Tạo khi bind, rotate theo policy, revoke khi unbind |
-| TLS private key/certificate | Broker, platform, provider | Certificate manager/secret store | Gia hạn trước expiry, rotate khi compromise |
-| Encryption/HMAC key | Broker data layer | KMS/HSM/secret manager | Versioning, rotation và quy trình re-encrypt |
+| Platform → broker credential | Platform and broker | Protected secret manager / configuration store | Rotate when changing platform credentials or on suspected leak |
+| Broker → provider credential | Broker | Secret manager, workload identity, or short-lived token | Auto-refresh/rotate; revoke when broker identity changes |
+| Binding credential | Consumer application | Provider secret store and platform secret injection | Create on bind, rotate per policy, revoke on unbind |
+| TLS private key/certificate | Broker, platform, provider | Certificate manager / secret store | Renew before expiry, rotate on compromise |
+| Encryption/HMAC key | Broker data layer | KMS/HSM/secret manager | Key versioning, rotation, and re-encryption process |
 
-### 8.1. Không ghi secret vào log
+### 8.1. Never Write Secrets to Logs
 
-Các trường dễ bị lộ:
+Fields prone to exposure:
 
 - `Authorization` header.
-- `credentials` trong binding response.
-- `parameters` có password/token.
-- Provider API request/response body.
-- JDBC URL có username/password.
-- Environment variables và configuration dump.
+- `credentials` in binding responses.
+- `parameters` containing passwords/tokens.
+- Provider API request/response bodies.
+- JDBC URLs containing username/password.
+- Environment variables and configuration dumps.
 
-Nên redact theo allowlist field được phép log thay vì cố liệt kê tất cả secret name. Ví dụ, log operation ID, service instance ID, binding ID, provider status code và elapsed time; bỏ qua raw body và authentication headers.
+Redact using an allowlist of fields permitted in logs rather than trying to enumerate every secret name. For example, log operation ID, service instance ID, binding ID, provider status code, and elapsed time; omit raw bodies and authentication headers.
 
-### 8.2. Mã hóa và phân quyền secret store
+### 8.2. Encrypting and Securing the Secret Store
 
-Secret store cần được phân quyền theo service identity và tenant scope. Broker chỉ đọc secret cần cho operation hiện tại. Ứng dụng không được truy cập provider admin credential hoặc secret của binding khác.
+The secret store must enforce permissions by service identity and tenant scope. The broker should read only the secrets needed for the current operation. Applications must not access provider admin credentials or another binding's secrets.
 
-Nếu broker lưu encrypted credentials trong database, encryption key phải được quản lý tách biệt khỏi database. Nên dùng envelope encryption với KMS khi phù hợp, version hóa key và có quy trình rotation. Không lưu encryption key cùng bảng ciphertext.
+If the broker stores encrypted credentials in its database, encryption keys must be managed separately from the database. Use envelope encryption with a KMS where appropriate, version keys, and maintain a rotation process. Never store encryption keys in the same table as ciphertext.
 
-## 9. Bảo vệ dữ liệu trong broker database
+## 9. Protecting Data in the Broker Database
 
-Broker database thường chứa mapping nhạy cảm: provider resource IDs, tenant IDs, parameters, operation history, credentials references và trạng thái tài nguyên.
+The broker database often holds sensitive mappings: provider resource IDs, tenant IDs, parameters, operation history, credential references, and resource state.
 
-- Mã hóa kết nối đến database bằng TLS.
-- Dùng database account riêng cho broker, chỉ cấp quyền trên schema/bảng cần thiết.
-- Phân tách quyền migration, runtime và read-only reporting.
-- Mã hóa field nhạy cảm hoặc lưu secret ngoài database rồi chỉ giữ reference.
-- Bật backup encryption và kiểm soát quyền restore/export.
-- Không dùng dữ liệu production có secret thật trong môi trường dev/test.
-- Audit truy cập bảng credentials và operation store.
-- Dùng retention policy để xóa payload/secret không còn cần thiết, nhưng giữ tombstone tối thiểu để bảo đảm idempotency và cleanup.
+- Encrypt database connections with TLS.
+- Use a dedicated database account for the broker, granting privileges only on the required schemas/tables.
+- Separate migration, runtime, and read-only reporting privileges.
+- Encrypt sensitive fields or store secrets outside the database and keep only references.
+- Enable backup encryption and restrict restore/export permissions.
+- Never use production data containing real secrets in dev/test environments.
+- Audit access to credential tables and the operation store.
+- Apply a retention policy to purge unneeded payloads/secrets while keeping minimal tombstones to guarantee idempotency and cleanup.
 
-Đối với broker multi-tenant, mọi query và update cần gắn tenant scope. Có thể bổ sung database row-level security, nhưng không dùng RLS thay thế kiểm tra authorization trong ứng dụng.
+For a multi-tenant broker, every query and update must include the tenant scope. Database row-level security (RLS) can be added as defense in depth, but do not use RLS to replace authorization checks in the application.
 
-## 10. Bảo vệ provider và platform tích hợp
+## 10. Securing Platform and Provider Integrations
 
 ### 10.1. Cloud Foundry
 
-Trong Cloud Foundry, platform đăng ký broker bằng endpoint và credential được cấu hình. Broker nhận context như organization/space và app binding metadata. Cần xác thực request từ Cloud Controller theo credential đã đăng ký, sau đó ánh xạ organization/space vào tenant nội bộ.
+In Cloud Foundry, the platform registers a broker using a configured endpoint and credentials. The broker receives context such as organization/space and app binding metadata. Requests from the Cloud Controller must be authenticated against the registered credentials, and organization/space must then be mapped to an internal tenant.
 
-Không xem `organization_guid` hoặc `space_guid` trong request body là quyền truy cập tự chứng minh. Broker cần xác minh chúng thuộc platform principal và dùng mapping đã lưu khi tạo instance. Với log drain hoặc route service, URL trả về phải được platform truy cập an toàn và không chứa token dài hạn có thể bị lộ qua log router.
+Do not treat `organization_guid` or `space_guid` in the request body as self-proving access rights. The broker must verify that they belong to the platform principal and use the mapping saved at instance creation. For log drains or route services, returned URLs must be accessed securely by the platform and must not embed long-lived tokens that could leak through the log router.
 
 ### 10.2. Kubernetes
 
-Khi broker tích hợp Kubernetes, có thể dùng ServiceAccount hoặc workload identity riêng cho broker. Không dùng `cluster-admin` nếu broker chỉ cần tạo resource trong một namespace.
+When a broker integrates with Kubernetes, use a dedicated ServiceAccount or workload identity for the broker. Never use `cluster-admin` if the broker only needs to create resources within a namespace.
 
-Nên:
+Best practices:
 
-- Dùng Role/RoleBinding thay vì ClusterRoleBinding rộng nếu thao tác chỉ nằm trong namespace.
-- Tách namespace hoặc project theo tenant khi mô hình triển khai yêu cầu.
-- Hạn chế quyền đọc Secret; chỉ cấp cho controller cần thiết.
-- Không trả Kubernetes service account token hoặc kubeconfig của broker trong binding credentials.
-- Dùng short-lived projected service account token hoặc cloud workload identity khi cluster hỗ trợ.
-- Kiểm tra namespace, owner reference và resource labels trước khi update/delete.
-- Không tin namespace hoặc label do client gửi mà chưa xác minh ownership.
+- Use Role/RoleBinding rather than broad ClusterRoleBinding if operations are namespace-scoped.
+- Isolate namespaces or projects per tenant when required by the deployment model.
+- Restrict Secret read permissions; grant access only to controllers that need them.
+- Never return the broker's Kubernetes service account token or kubeconfig in binding credentials.
+- Use short-lived projected service account tokens or cloud workload identity when supported by the cluster.
+- Verify namespace, owner references, and resource labels before updating/deleting.
+- Do not trust client-supplied namespaces or labels without verifying ownership.
 
-Nếu platform sử dụng CSI volume, broker chỉ nên trả thông tin volume mount theo contract và driver đã được cấu hình; quyền quản trị CSI vẫn thuộc platform/provider, không chuyển cho ứng dụng consumer.
+If the platform uses CSI volumes, the broker should only return volume mount details according to the configured contract and driver; CSI administrative rights remain with the platform/provider and are never transferred to the consumer application.
 
-## 11. Các tình huống tấn công và cách phòng vệ
+## 11. Attack Scenarios and Defenses
 
-| Tình huống | Rủi ro | Phòng vệ |
+| Scenario | Risk | Defense |
 |---|---|---|
-| Gọi endpoint OSB không xác thực | Provision/delete tài nguyên trái phép | Authentication bắt buộc, TLS và rate limit |
-| Giả mạo tenant trong `context` | Truy cập chéo tenant | Lấy scope từ authenticated principal, đối chiếu mapping |
-| Dùng instance ID của tenant khác | Đọc/xóa nhầm tài nguyên | Query theo platform/tenant scope và kiểm tra ownership |
-| Lộ provider admin key qua binding | Consumer có quyền quản trị toàn provider | Tạo credential riêng theo binding với least privilege |
-| Lộ secret qua log/trace | Credential bị đánh cắp | Redaction, không log body/header nhạy cảm |
-| Gửi parameters độc hại | Injection, command execution hoặc resource abuse | Schema validation, allowlist, parameterized API/SQL, quota |
-| Gọi provider API qua URL do user kiểm soát | SSRF hoặc truy cập metadata endpoint | Không nhận provider URL tùy ý; allowlist endpoint và egress policy |
-| Replay request cũ | Tạo/xóa resource lặp hoặc gây chi phí | Idempotency, operation state và authorization |
-| Credential bị đánh cắp | Truy cập trái phép trong thời gian dài | Short-lived token, rotation, revoke và audit |
-| Lạm dụng endpoint async | Tạo hàng loạt operation/worker | Rate limit, quota, bounded queue và backpressure |
-| Sai cấu hình TLS | MITM hoặc lộ dữ liệu | Verify certificate/hostname, quản lý CA và rotation |
-| Operator account bị chiếm | Xóa hàng loạt hoặc đọc secret | MFA, least privilege, approval cho thao tác phá hủy và audit |
+| Calling OSB endpoints unauthenticated | Unauthorized resource provisioning/deletion | Mandatory authentication, TLS, and rate limiting |
+| Spoofing tenant in `context` | Cross-tenant access | Derive scope from authenticated principal, cross-check mapping |
+| Using another tenant's instance ID | Reading/deleting the wrong resource | Query with platform/tenant scope and verify ownership |
+| Exposing provider admin key via binding | Consumer gains full provider admin access | Issue per-binding credentials with least privilege |
+| Leaking secrets via logs/traces | Credential theft | Redaction, never log sensitive bodies/headers |
+| Sending malicious parameters | Injection, command execution, or resource abuse | Schema validation, allowlists, parameterized APIs/SQL, quotas |
+| Calling provider API via user-controlled URL | SSRF or metadata endpoint access | Never accept arbitrary provider URLs; endpoint allowlists and egress policies |
+| Replaying old requests | Duplicate resource creation/deletion or cost | Idempotency, operation state, and authorization |
+| Stolen credentials | Prolonged unauthorized access | Short-lived tokens, rotation, revocation, and auditing |
+| Abusing async endpoints | Flooding operations/workers | Rate limits, quotas, bounded queues, and backpressure |
+| Misconfigured TLS | MITM or data leakage | Verify certificates/hostnames, CA management, and rotation |
+| Compromised operator account | Mass deletion or secret exfiltration | MFA, least privilege, approvals for destructive actions, and auditing |
 
-## 12. Checklist bảo mật theo từng ranh giới
+## 12. Boundary-by-Boundary Security Checklist
 
-| Ranh giới | Câu hỏi kiểm tra |
+| Boundary | Verification Question |
 |---|---|
-| Platform → Broker | Có TLS và authentication? Principal được ánh xạ sang platform ID? Có rate limit và request size limit? |
-| Request → Domain | Context, parameters, bind_resource và previous_values có được validate? Tenant scope có lấy từ nguồn tin cậy? |
-| Broker → Provider | Credential có least privilege? Account/region/resource ID có được xác minh? TLS có kiểm tra certificate? |
-| Broker → Database/Secret Store | Runtime identity có quyền tối thiểu? Secret có mã hóa và audit? |
-| Platform → Application | Binding credentials có được truyền qua secret mechanism an toàn? Có thể giới hạn người đọc? |
-| Application → Provider | Credentials có scope theo binding? Có TLS, rotation và revoke? |
-| Operator → System | Có MFA, role separation, audit và kiểm soát thao tác phá hủy? |
+| Platform → Broker | Are TLS and authentication enforced? Is the principal mapped to a platform ID? Are rate limits and request size limits in place? |
+| Request → Domain | Are context, parameters, bind_resource, and previous_values validated? Is tenant scope derived from a trusted source? |
+| Broker → Provider | Are credentials least-privilege? Are account/region/resource IDs verified? Does TLS validate certificates? |
+| Broker → Database/Secret Store | Does the runtime identity have minimal privileges? Are secrets encrypted and audited? |
+| Platform → Application | Are binding credentials delivered via a secure secret mechanism? Can reader access be restricted? |
+| Application → Provider | Are credentials scoped per binding? Are TLS, rotation, and revocation in place? |
+| Operator → System | Are MFA, role separation, auditing, and controls for destructive actions enforced? |
 
-## 13. Kiểm thử bảo mật
+## 13. Security Testing
 
-Nên xây dựng test suite kiểm tra cả HTTP layer và domain authorization:
+Build a test suite covering both the HTTP layer and domain authorization:
 
-1. Request thiếu credential phải bị từ chối trước khi gọi service implementation hoặc provider.
-2. Credential hợp lệ nhưng platform ID không sở hữu instance phải không đọc hoặc xóa được instance.
-3. Tenant trong `context` khác tenant đã lưu phải bị phát hiện.
-4. Request `bind` không có quyền consumer hoặc không đúng app phải bị từ chối.
-5. Parameters có field ngoài allowlist hoặc giá trị vượt giới hạn phải bị từ chối trước side effect.
-6. Binding response không được chứa broker/provider admin credential.
-7. Log và tracing không chứa Authorization header, password hoặc token.
-8. Provider 401/403 phải được phân biệt với resource not found; không tự retry vô hạn.
-9. TLS certificate hết hạn hoặc hostname sai phải làm kết nối thất bại.
-10. Request retry/replay không được tạo thêm resource hoặc bỏ qua authorization.
-11. Unbind một binding không được revoke credential của binding khác.
-12. Kubernetes service account chỉ có quyền cần thiết trong namespace được giao.
+1. Requests missing credentials must be rejected before invoking service implementations or providers.
+2. Valid credentials whose platform ID does not own the instance must not be able to read or delete that instance.
+3. A tenant in `context` differing from the stored tenant must be detected.
+4. `bind` requests lacking consumer permissions or targeting the wrong app must be rejected.
+5. Parameters with fields outside the allowlist or out-of-range values must be rejected before any side effects.
+6. Binding responses must never contain broker/provider admin credentials.
+7. Logs and traces must not contain Authorization headers, passwords, or tokens.
+8. Provider 401/403 responses must be distinguished from resource-not-found; never retry infinitely.
+9. Expired TLS certificates or mismatched hostnames must cause connections to fail.
+10. Request retries/replays must not create extra resources or bypass authorization.
+11. Unbinding one binding must not revoke another binding's credentials.
+12. The Kubernetes service account has only the required permissions within the assigned namespace.
 
-Ví dụ kiểm tra endpoint WebFlux bằng WebTestClient:
+Example WebFlux endpoint test using WebTestClient:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -446,42 +446,42 @@ class BrokerSecurityIntegrationTests {
 }
 ```
 
-Test minh họa giả định security configuration yêu cầu HTTP Basic và không cấu hình anonymous access. Trong hệ thống thực tế, bổ sung test với credential hợp lệ, credential sai và authorization chéo tenant. Không chỉ xác minh `401`; cần xác minh provider mock không nhận request khi authentication/authorization thất bại.
+This illustrative test assumes a security configuration requiring HTTP Basic with no anonymous access configured. In a real system, add tests with valid credentials, invalid credentials, and cross-tenant authorization. Do not stop at verifying `401`; verify that the provider mock receives no requests when authentication/authorization fails.
 
-## 14. Lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ starter tự bảo vệ endpoint | API broker có thể bị gọi trái phép | Cấu hình Spring Security hoặc security gateway |
-| Chỉ xác thực nhưng không authorization | Platform hợp lệ có thể truy cập tenant khác | Gắn principal với platform/tenant scope |
-| Tin `context` là danh tính | Caller có thể giả mạo org/space/namespace | Xác thực platform và đối chiếu metadata |
-| Dùng request identity làm principal | Trace ID bị giả mạo hoặc thay đổi giữa retry | Dùng authentication principal; trace chỉ để correlation |
-| Dùng broker provider credential cho app | App có quyền quá rộng | Credential riêng cho binding và least privilege |
-| Ghi raw request/response vào log | Lộ password/token và context nhạy cảm | Redact theo allowlist, không log body nhạy cảm |
-| Tắt TLS validation | Dễ bị MITM | Verify certificate và hostname |
-| Dùng `cluster-admin` cho broker | Compromise broker ảnh hưởng toàn cluster | Role/RoleBinding theo namespace và resource cần thiết |
-| Xóa resource chỉ dựa vào tên | Có thể xóa nhầm tenant/resource | Kiểm tra provider ID, account, tenant và ownership |
-| Tắt CSRF toàn ứng dụng | Browser session endpoints có thể bị tấn công | Chỉ tắt cho machine-to-machine API chain phù hợp |
+| Assuming the starter protects endpoints automatically | Broker APIs may be callable without authorization | Configure Spring Security or a security gateway |
+| Authenticating without authorizing | A valid platform can access other tenants | Bind the principal to a platform/tenant scope |
+| Trusting `context` as an identity | Callers can spoof org/space/namespace | Authenticate the platform and cross-check metadata |
+| Using request identity as a principal | Trace IDs can be forged or vary across retries | Use the authentication principal; use trace IDs only for correlation |
+| Passing broker provider credentials to apps | Apps receive overly broad permissions | Separate per-binding credentials with least privilege |
+| Logging raw requests/responses | Leaks passwords/tokens and sensitive context | Redact by allowlist, never log sensitive bodies |
+| Disabling TLS validation | Vulnerable to MITM | Verify certificates and hostnames |
+| Using `cluster-admin` for the broker | A broker compromise affects the entire cluster | Namespace-scoped Role/RoleBinding for required resources only |
+| Deleting resources by name alone | Can delete the wrong tenant/resource | Verify provider ID, account, tenant, and ownership |
+| Disabling CSRF application-wide | Browser session endpoints can be attacked | Disable only for the appropriate machine-to-machine API chain |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Lập danh sách trust boundary và data flow giữa platform, broker, app, provider và operator.
-- [ ] Xác thực platform qua TLS bằng cơ chế đã thỏa thuận.
-- [ ] Tách authentication khỏi authorization và kiểm tra tenant scope trong domain service.
-- [ ] Không tin context, bind_resource, parameters hoặc originating identity nếu chưa xác minh nguồn.
-- [ ] Tách broker provider identity, application binding identity và operator identity.
-- [ ] Cấp provider credential theo least privilege, scope theo account/project/namespace.
-- [ ] Dùng TLS/mTLS hoặc workload identity khi phù hợp; không tắt certificate validation.
-- [ ] Binding credential riêng cho consumer, có rotation và revoke.
-- [ ] Lưu secret trong secret manager hoặc cơ chế mã hóa phù hợp; không hardcode.
-- [ ] Redact Authorization, credentials, parameters nhạy cảm và provider response khỏi log.
-- [ ] Bảo vệ broker database, operation store, backup và secret store.
-- [ ] Giới hạn request size, rate, concurrency và async queue.
-- [ ] Kiểm tra ownership trước update/delete và reconciliation.
-- [ ] Cấu hình Spring Security phù hợp MVC hoặc WebFlux.
-- [ ] Kiểm thử unauthenticated, cross-tenant, replay, secret leakage và provider permission.
+- [ ] Document trust boundaries and data flows across platform, broker, app, provider, and operator.
+- [ ] Authenticate the platform over TLS using an agreed mechanism.
+- [ ] Separate authentication from authorization and enforce tenant scope in domain services.
+- [ ] Never trust context, bind_resource, parameters, or originating identity without verifying the source.
+- [ ] Separate broker provider identity, application binding identity, and operator identity.
+- [ ] Issue least-privilege provider credentials scoped by account/project/namespace.
+- [ ] Use TLS/mTLS or workload identity where appropriate; never disable certificate validation.
+- [ ] Issue dedicated per-consumer binding credentials with rotation and revocation.
+- [ ] Store secrets in a secret manager or proper encryption mechanism; never hardcode them.
+- [ ] Redact Authorization headers, credentials, sensitive parameters, and provider responses from logs.
+- [ ] Protect the broker database, operation store, backups, and secret store.
+- [ ] Limit request size, rate, concurrency, and async queue depth.
+- [ ] Verify ownership before updates/deletes and reconciliation.
+- [ ] Configure Spring Security appropriately for MVC or WebFlux.
+- [ ] Test unauthenticated access, cross-tenant access, replays, secret leakage, and provider permissions.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Open Service Broker API v2.17 Specification](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md)
 - [Spring Cloud Open Service Broker 4.4.1 — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
@@ -491,4 +491,4 @@ Test minh họa giả định security configuration yêu cầu HTTP Basic và k
 - [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)
 - [OWASP API Security Top 10](https://owasp.org/API-Security/)
 
-Các ví dụ Spring Security trong bài là skeleton minh họa cho HTTP Basic trên WebFlux hoặc MVC. Ứng dụng thực tế cần kết nối authentication manager/provider với credential store hoặc identity provider, thiết kế authorization theo platform/tenant và kiểm thử trên đúng web stack đã chọn.
+The Spring Security examples in this lesson are illustrative skeletons for HTTP Basic on WebFlux or MVC. Production applications must connect the authentication manager/provider to a credential store or identity provider, design platform/tenant-scoped authorization, and test on the chosen web stack.

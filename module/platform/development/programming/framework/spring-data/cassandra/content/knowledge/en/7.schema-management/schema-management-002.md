@@ -1,57 +1,57 @@
-# Tạo bảng từ metadata ánh xạ của entity trong Spring Data Cassandra
+# Creating Tables from Entity Mapping Metadata in Spring Data Cassandra
 
-Trong **Spring Data Cassandra**, một lớp Java được đánh dấu bằng `@Table` có thể mô tả tên bảng, cột, kiểu dữ liệu và cấu trúc khóa của Apache Cassandra. Spring Data đọc các chú thích này thành **mapping metadata** để thực hiện truy vấn và chuyển đổi giữa hàng CQL với đối tượng Java. Nếu ứng dụng bật **schema action** phù hợp, framework còn có thể sử dụng metadata để **tạo bảng** trong keyspace đã cấu hình.
+In **Spring Data Cassandra**, a Java class annotated with `@Table` can describe the table name, columns, data types, and key structure for Apache Cassandra. Spring Data reads these annotations into **mapping metadata** to execute queries and convert between CQL rows and Java objects. If the application enables an appropriate **schema action**, the framework can also use that metadata to **create tables** in the configured keyspace.
 
-Bài thuộc chương **Quản lý lược đồ** của module **SPRING_DATA_CASSANDRA**. Chúng ta sẽ đi từ một entity đơn giản đến khóa ghép gồm partition key và clustering key, dự đoán CQL được tạo, cấu hình Spring Boot, kiểm tra kết quả và phân biệt khởi tạo schema với migration. Điểm cần giữ xuyên suốt: **entity mapping giúp mô tả bảng; mô hình dữ liệu Cassandra vẫn phải được thiết kế theo truy vấn**. Một bảng tự sinh đúng cú pháp chưa chắc có partition key, paging hay khả năng chịu tải phù hợp.
+This lesson belongs to the **Schema Management** chapter of the **SPRING_DATA_CASSANDRA** module. We will progress from a simple entity to a composite key containing partition and clustering keys, predict the generated CQL, configure Spring Boot, verify the result, and distinguish schema initialization from migration. Keep this core principle in mind throughout: **entity mapping helps describe a table; the Cassandra data model must still be designed around queries**. A syntactically valid auto-generated table does not guarantee an appropriate partition key, paging support, or load resilience.
 
-## 1. Mapping metadata là gì?
+## 1. What Is Mapping Metadata?
 
-Spring Data Cassandra dùng thông tin từ các annotation để xây dựng mô hình về entity:
+Spring Data Cassandra uses information from annotations to build a model of the entity:
 
-| Thành phần | Annotation/khái niệm | Ý nghĩa |
+| Component | Annotation / Concept | Meaning |
 |---|---|---|
-| Bảng | `@Table("device_state_by_id")` | Ánh xạ lớp Java tới bảng CQL |
-| Khóa đơn | `@PrimaryKey("device_id")` | Cột là toàn bộ primary key khi bảng chỉ có một khóa |
-| Khóa ghép | `@PrimaryKeyClass`, `@PrimaryKeyColumn` | Phân biệt thành phần partition key và clustering column |
-| Cột | `@Column("updated_at")` | Tên cột CQL và thuộc tính Java |
-| Thuộc tính không lưu | `@Transient` | Không đưa thuộc tính vào mapping persistence |
-| Kiểu Java | `UUID`, `String`, `Instant`, `BigDecimal` | Được bộ chuyển đổi kiểu ánh xạ sang kiểu Cassandra phù hợp |
-| Thứ tự clustering | `ordering = Ordering.DESCENDING` | Tác động đến khai báo thứ tự clustering khi sinh schema |
+| Table | `@Table("device_state_by_id")` | Maps the Java class to a CQL table |
+| Simple key | `@PrimaryKey("device_id")` | Column is the entire primary key when the table has a single key |
+| Composite key | `@PrimaryKeyClass`, `@PrimaryKeyColumn` | Distinguishes partition key components and clustering columns |
+| Column | `@Column("updated_at")` | CQL column name and Java property |
+| Non-persisted property | `@Transient` | Excludes the property from persistence mapping |
+| Java types | `UUID`, `String`, `Instant`, `BigDecimal` | Mapped by type converters to appropriate Cassandra types |
+| Clustering order | `ordering = Ordering.DESCENDING` | Affects the clustering order declaration during schema generation |
 
-Đường đi khái quát:
+Overall flow:
 
 ~~~text
-Lớp Java + annotation
+Java class + annotations
           |
           v
 Spring Data Cassandra MappingContext
           |
           +--> CassandraRepository / CassandraTemplate
-          |       đọc, ghi, ánh xạ Row <-> Entity
+          |       read, write, map Row <-> Entity
           |
-          +--> Schema creation (khi schema-action cho phép)
-                  ánh xạ metadata thành DDL
+          +--> Schema creation (when schema-action allows)
+                  map metadata to DDL
                             |
                             v
                        Cassandra CQL
 ~~~
 
-**Hai chức năng độc lập:** việc ánh xạ entity để đọc/ghi không yêu cầu framework tạo bảng. Một ứng dụng production có thể sử dụng repository và `CassandraTemplate` bình thường với `schema-action: NONE`, miễn schema đã được provision hoặc migration trước đó.
+**Two independent functions:** mapping an entity for reads/writes does not require the framework to create tables. A production application can use repositories and `CassandraTemplate` normally with `schema-action: NONE`, provided the schema has already been provisioned or migrated beforehand.
 
-## 2. Những điều kiện cần trước khi tạo bảng
+## 2. Prerequisites Before Creating Tables
 
-Để Spring Data Cassandra tạo bảng từ entity, tối thiểu cần:
+For Spring Data Cassandra to create tables from entities, at minimum you need:
 
-1. **Kết nối Cassandra hợp lệ**: contact points, local datacenter, authentication/TLS khi cluster yêu cầu.
-2. **Keyspace đã tồn tại**: session phải có keyspace mục tiêu. Chỉ đặt `keyspace-name` không tự tạo keyspace mới.
-3. **Entity nằm trong phạm vi mapping scan**: Spring phải biết lớp có `@Table` trước khi xây dựng metadata để tạo bảng.
-4. **Schema action cho phép tạo bảng**: ví dụ `CREATE_IF_NOT_EXISTS` khi khởi động ứng dụng.
-5. **Tài khoản có quyền tạo bảng**: khác với tài khoản chỉ có quyền `SELECT`/`MODIFY` dữ liệu.
+1. **A valid Cassandra connection**: contact points, local datacenter, and authentication/TLS when required by the cluster.
+2. **An existing keyspace**: the session must have a target keyspace. Simply setting `keyspace-name` does not create a new keyspace automatically.
+3. **Entities within the mapping scan scope**: Spring must discover `@Table`-annotated classes before building metadata for table creation.
+4. **A schema action allowing table creation**: for example, `CREATE_IF_NOT_EXISTS` at application startup.
+5. **An account with table creation privileges**: distinct from an account that only has `SELECT`/`MODIFY` data permissions.
 
-Ví dụ môi trường học tập dùng một datacenter `dc1`, một node và replication factor 1:
+Example for a learning environment using a single datacenter `dc1`, one node, and replication factor 1:
 
 ~~~sql
--- Chạy bằng vai trò quản trị. Thông số chỉ minh họa môi trường học.
+-- Run with an administrative role. Settings only illustrate a learning environment.
 CREATE KEYSPACE IF NOT EXISTS learning_data
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -60,11 +60,11 @@ WITH replication = {
 AND durable_writes = true;
 ~~~
 
-Tên `dc1` phải trùng **tên datacenter thực tế** trong cluster. Ở production, chọn replication factor theo số node, số datacenter và yêu cầu chịu lỗi/consistency; không copy RF=1 chỉ vì ví dụ có một node.
+The name `dc1` must match the **actual datacenter name** in the cluster. In production, choose the replication factor based on node count, datacenter count, and fault-tolerance/consistency requirements; do not copy RF=1 merely because the example uses a single node.
 
-## 3. Entity đơn giản: một UUID làm partition key
+## 3. Simple Entity: A Single UUID as Partition Key
 
-Giả sử API cần lấy trạng thái hiện tại của một thiết bị theo `device_id`. Thiết kế bảng có đúng một hàng cho mỗi thiết bị:
+Suppose an API needs to fetch the current state of a device by `device_id`. Design a table with exactly one row per device:
 
 ~~~java
 package example.cassandra.model;
@@ -113,10 +113,10 @@ public class DeviceState {
 }
 ~~~
 
-Khi ánh xạ này được đưa vào quá trình tạo schema, bảng kỳ vọng về mặt cấu trúc:
+When this mapping is fed into schema generation, the structurally expected table is:
 
 ~~~sql
--- CQL minh họa cấu trúc tương đương với metadata.
+-- CQL illustrating a structure equivalent to the metadata.
 CREATE TABLE IF NOT EXISTS learning_data.device_state_by_id (
     device_id uuid PRIMARY KEY,
     status text,
@@ -124,17 +124,17 @@ CREATE TABLE IF NOT EXISTS learning_data.device_state_by_id (
 );
 ~~~
 
-`displayLabel` không xuất hiện trong bảng vì `@Transient`. `Instant` thường được ánh xạ đến CQL `timestamp`; `UUID` tới `uuid`. Cú pháp DDL thực tế do phiên bản Spring Data Cassandra sinh có thể khác về thứ tự cột, cách quote tên hoặc tùy chọn bảng; điều cần so sánh là **schema tương đương về ngữ nghĩa**.
+`displayLabel` does not appear in the table because of `@Transient`. `Instant` typically maps to CQL `timestamp`; `UUID` maps to `uuid`. The exact DDL syntax generated by your Spring Data Cassandra version may differ in column order, identifier quoting, or table options; what matters is **semantic equivalence of the schema**.
 
-### 3.1. Vì sao phải chỉ rõ tên cột?
+### 3.1. Why Explicitly Specify Column Names?
 
-Đặt `@Column("updated_at")` làm ví dụ dễ đọc và giảm phụ thuộc vào naming strategy của ứng dụng. Nếu bỏ annotation, framework dùng cơ chế đặt tên theo mapping configuration đang áp dụng; đừng dự đoán tên CQL từ cách viết camelCase một cách chủ quan.
+Specifying `@Column("updated_at")` keeps the example readable and reduces reliance on the application's naming strategy. If the annotation is omitted, the framework derives names using the active mapping configuration; do not assume CQL names blindly from camelCase spelling.
 
-Đặc biệt, thay tên field trong Java không được xem là thao tác rename cột an toàn trên Cassandra. Nó có thể làm mapping trỏ đến cột khác, trong khi dữ liệu cũ và schema vật lý chưa thay đổi.
+In particular, renaming a Java field must not be treated as a safe column rename in Cassandra. It can point the mapping to a different column while the old data and physical schema remain unchanged.
 
-## 4. Bật tạo bảng trong Spring Boot
+## 4. Enabling Table Creation in Spring Boot
 
-Giả sử ứng dụng Spring Boot 3.x dùng dependency tương thích với **Spring Data Cassandra**. Cấu hình ở môi trường **local/dev**:
+Suppose a Spring Boot 3.x application uses dependencies compatible with **Spring Data Cassandra**. Configuration in a **local/dev** environment:
 
 ~~~yaml
 # application-local.yml
@@ -147,36 +147,36 @@ spring:
     schema-action: CREATE_IF_NOT_EXISTS
 ~~~
 
-Khi profile `local` được kích hoạt, Spring Boot cấu hình session và thành phần Spring Data Cassandra theo classpath. Với metadata entity được scan và quyền CQL phù hợp, schema action có thể tạo các bảng còn thiếu khi khởi động.
+When the `local` profile is active, Spring Boot configures the session and Spring Data Cassandra components based on the classpath. With scanned entity metadata and appropriate CQL permissions, the schema action can create missing tables at startup.
 
-> **Chỉ bật chủ động ở môi trường phù hợp.** Không nên mặc định cấp quyền DDL cho tài khoản chạy dịch vụ production. Đối với production đã có migration riêng, chọn `schema-action: NONE` hoặc bỏ cơ chế tạo tự động theo chính sách phiên bản framework và dự án.
+> **Only enable proactively in appropriate environments.** Never grant DDL privileges by default to a production service account. For production environments with dedicated migrations, choose `schema-action: NONE` or disable automatic generation according to your framework version and project policy.
 
-Các lựa chọn phổ biến của schema action:
+Common schema action options:
 
-| Schema action | Ý định sử dụng | Điều cần nhớ |
+| Schema action | Intended Use | Things to Remember |
 |---|---|---|
-| `NONE` | Không tạo hoặc sửa schema từ entity | Thích hợp khi schema được quản lý bằng migration |
-| `CREATE_IF_NOT_EXISTS` | Chỉ tạo bảng chưa tồn tại theo metadata | Không phải công cụ cập nhật schema hiện hữu |
-| `CREATE` | Thực hiện tạo schema theo metadata | Có thể thất bại nếu đối tượng đã tồn tại; dùng có kiểm soát |
-| Các chế độ `RECREATE` | Tạo lại đối tượng theo mapping | Có khả năng **làm mất dữ liệu**; chỉ dùng trên dữ liệu có thể hủy và khi hiểu chính xác semantics của phiên bản |
+| `NONE` | Do not create or alter schema from entities | Suitable when schema is managed via migrations |
+| `CREATE_IF_NOT_EXISTS` | Only create tables that do not exist based on metadata | Not a tool for updating existing schemas |
+| `CREATE` | Execute schema creation based on metadata | May fail if objects already exist; use with control |
+| `RECREATE` modes | Recreate objects based on mapping | Can **cause data loss**; use only on disposable data and when you understand the exact version semantics |
 
-Danh sách và semantics chi tiết của các giá trị `SchemaAction` cần đối chiếu với phiên bản Spring Data Cassandra đang dùng. Đối với bài thực hành này, chỉ cần `CREATE_IF_NOT_EXISTS` cho schema mới và `NONE` cho môi trường không cho phép quản lý schema tự động.
+The exact list and detailed semantics of `SchemaAction` values should be checked against the Spring Data Cassandra version in use. For this exercise, you only need `CREATE_IF_NOT_EXISTS` for new schemas and `NONE` for environments where automatic schema management is disallowed.
 
-### 4.1. Không nhầm tiền tố thuộc tính của Spring Boot
+### 4.1. Do Not Confuse Spring Boot Property Prefixes
 
-Ở Spring Boot 3.x, các thuộc tính Cassandra thường có tiền tố `spring.cassandra.*`. Một số dự án Spring Boot 2.x cũ dùng `spring.data.cassandra.*`. Hãy kiểm tra version và configuration metadata của dự án thực tế; copy YAML từ dự án khác dòng phiên bản có thể khiến các thuộc tính bị bỏ qua.
+In Spring Boot 3.x, Cassandra properties typically use the `spring.cassandra.*` prefix. Some older Spring Boot 2.x projects use `spring.data.cassandra.*`. Check the actual version and configuration metadata of your project; copying YAML from a project on a different version line can cause properties to be silently ignored.
 
-### 4.2. Schema creation xảy ra khi nào?
+### 4.2. When Does Schema Creation Occur?
 
-Trong cơ chế tạo schema được bật, framework sử dụng metadata khi thiết lập hạ tầng Cassandra lúc khởi động. Đây không phải câu lệnh DDL được chạy trước **mỗi lần** gọi `repository.save()` hoặc `template.insert()`.
+When schema creation is enabled, the framework uses metadata while setting up Cassandra infrastructure at startup. It is not a DDL statement executed before **every** `repository.save()` or `template.insert()` call.
 
-Nếu không có bean entity tương ứng trong phạm vi mapping, framework cũng không có đủ metadata để tạo bảng đó. Cần kiểm tra package scan, cấu hình Spring Data Cassandra và việc lớp dùng đúng `@Table`, chứ không chỉ nhìn file YAML.
+If an entity bean is not within the mapping scan scope, the framework will also lack metadata to create that table. Check package scanning, Spring Data Cassandra configuration, and proper `@Table` usage rather than looking solely at the YAML file.
 
-## 5. Tạo bảng có partition key ghép và clustering column
+## 5. Creating a Table with a Composite Partition Key and Clustering Columns
 
-Hầu hết bài toán Cassandra không dừng lại ở bảng tra một ID. Ví dụ sản phẩm cần đọc **100 sự kiện mới nhất của một thiết bị trong một ngày**. Cần partition key gồm `device_id` và `day_bucket`, đồng thời sắp xếp theo `event_time` giảm dần.
+Most Cassandra use cases go beyond single-ID lookup tables. For example, a product needs to read the **100 most recent events for a device in a single day**. This requires a partition key consisting of `device_id` and `day_bucket`, ordered by `event_time` descending.
 
-Truy vấn mong muốn:
+Desired query:
 
 ~~~sql
 SELECT *
@@ -186,7 +186,7 @@ WHERE device_id = ?
 LIMIT 100;
 ~~~
 
-Khóa tương ứng:
+Corresponding key:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS learning_data.events_by_device_day (
@@ -200,9 +200,9 @@ CREATE TABLE IF NOT EXISTS learning_data.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Ở đây, **cả cặp** `(device_id, day_bucket)` là partition key. `event_time` và `event_id` là clustering columns. Thêm `event_id` giúp phân biệt hai sự kiện có cùng timestamp.
+Here, the **pair** `(device_id, day_bucket)` is the partition key. `event_time` and `event_id` are clustering columns. Adding `event_id` distinguishes two events that share the same timestamp.
 
-### 5.1. Mô tả khóa ghép trong Java
+### 5.1. Describing the Composite Key in Java
 
 ~~~java
 package example.cassandra.model;
@@ -270,9 +270,9 @@ public class DeviceEventKey implements Serializable {
 }
 ~~~
 
-Annotation `@PrimaryKeyColumn` có hai thông tin đặc biệt quan trọng: `type = PARTITIONED/CLUSTERED` và `ordinal`. Đặt sai một trong hai có thể tạo bảng có **đường truy cập khác hẳn** ý định, dù code Java vẫn biên dịch.
+The `@PrimaryKeyColumn` annotation carries two especially important pieces of metadata: `type = PARTITIONED/CLUSTERED` and `ordinal`. Misconfiguring either can create a table with a **completely different access path** than intended, even though the Java code compiles cleanly.
 
-### 5.2. Entity chứa khóa ghép
+### 5.2. Entity Containing the Composite Key
 
 ~~~java
 package example.cassandra.model;
@@ -311,22 +311,22 @@ public class DeviceEvent {
 }
 ~~~
 
-Khi đọc bảng được tạo, cần xác nhận cấu trúc CQL giống bảng minh họa: hai thành phần partition key, hai clustering columns theo đúng thứ tự và loại dữ liệu tương ứng. Đừng chỉ kiểm tra có bảng `events_by_device_day` là coi như đạt.
+When inspecting the generated table, verify that the CQL structure matches the illustration: two partition key components, two clustering columns in the exact order, and matching data types. Do not merely check that `events_by_device_day` exists and assume success.
 
-### 5.3. Vì sao phải tách partition key khỏi clustering key?
+### 5.3. Why Separate the Partition Key from the Clustering Key?
 
-Giả sử một người sửa annotation, biến cả `event_time` thành partition key. Khi đó từng thời điểm có thể nằm ở partition khác, làm mất khả năng lấy 100 event gần nhất trong **một partition**. Ngược lại, dùng `device_id` làm partition key duy nhất có thể khiến sự kiện tích lũy thành partition quá lớn.
+Suppose someone changes the annotations so that `event_time` also becomes part of the partition key. Then each timestamp could live in a different partition, losing the ability to retrieve the 100 latest events within **a single partition**. Conversely, using `device_id` alone as the partition key can cause events to accumulate into an oversized partition.
 
-**Metadata phải xuất phát từ query-driven design**, trong đó xem xét:
+**Metadata must originate from query-driven design**, considering:
 
-- Truy vấn nào luôn có điều kiện `WHERE`?
-- Một partition có thể chứa bao nhiêu sự kiện sau một ngày, một tháng và một năm?
-- Độ trễ, throughput, paging và số partition phải đọc có phù hợp với SLA?
-- Có cần time bucket hoặc shard để tránh hot partition không?
+- Which predicates are always present in `WHERE`?
+- How many events might one partition hold after a day, a month, and a year?
+- Are latency, throughput, paging, and partitions read per request within SLA?
+- Is a time bucket or shard needed to avoid hot partitions?
 
-## 6. Dùng bảng đã được tạo với repository và CassandraTemplate
+## 6. Using the Created Table with Repository and CassandraTemplate
 
-Khi bảng tồn tại, repository và template truy cập cùng schema:
+Once the table exists, repositories and templates access the same schema:
 
 ~~~java
 package example.cassandra.repository;
@@ -340,7 +340,7 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Để đọc theo toàn bộ khóa của một hàng:
+To read by a row's full primary key:
 
 ~~~java
 DeviceEventKey key = new DeviceEventKey(
@@ -350,7 +350,7 @@ DeviceEventKey key = new DeviceEventKey(
 Optional<DeviceEvent> event = repository.findById(key);
 ~~~
 
-Trong đó `deviceId`/`eventId` là `UUID` và `eventTime` là `Instant` được cung cấp từ nghiệp vụ. Muốn đọc nhiều sự kiện trong một ngày, dùng query tương ứng thay vì `findAll()`:
+Here `deviceId`/`eventId` are `UUID`s and `eventTime` is an `Instant` supplied by business logic. To read multiple events in a day, use a targeted query instead of `findAll()`:
 
 ~~~java
 import java.time.LocalDate;
@@ -367,14 +367,14 @@ public interface DeviceEventRepository
 }
 ~~~
 
-`CassandraTemplate` cũng có thể tạo câu truy vấn theo partition key:
+`CassandraTemplate` can also build queries using the partition key:
 
 ~~~java
 import org.springframework.data.cassandra.core.CassandraTemplate;
 import org.springframework.data.cassandra.core.query.Criteria;
 import org.springframework.data.cassandra.core.query.Query;
 
-// Ví dụ trong service đã inject CassandraTemplate template:
+// Example inside a service with an injected CassandraTemplate template:
 Query query = Query.query(Criteria.where("device_id").is(deviceId))
         .and(Criteria.where("day_bucket").is(dayBucket))
         .limit(100);
@@ -382,23 +382,23 @@ Query query = Query.query(Criteria.where("device_id").is(deviceId))
 List<DeviceEvent> events = template.select(query, DeviceEvent.class);
 ~~~
 
-Hai lối truy cập này chỉ hiệu quả khi bảng có **partition key phù hợp**. Nếu API sau đó cần tìm mọi sự kiện theo `event_type` trên toàn bộ thiết bị, việc thêm phương thức `findByEventType` vào repository không tự tạo ra một đường đọc tối ưu. Có thể cần **bảng truy cập khác** hoặc chỉ mục/giải pháp phân tích thích hợp.
+Both access patterns are only efficient when the table has a **matching partition key**. If the API later needs to find all events by `event_type` across all devices, adding a `findByEventType` method to the repository does not magically create an optimal read path. You may need a **different access table** or an appropriate indexing/analytics solution.
 
-## 7. Kiểm tra bảng thật sau khi ứng dụng khởi động
+## 7. Verifying the Actual Table After Application Startup
 
-Có hai lớp cần kiểm chứng: **mapping của Java** và **schema Cassandra thực tế**. Không nên chỉ dựa vào log “Application started”.
+There are two layers to verify: **Java mapping** and the **actual Cassandra schema**. Do not rely solely on an "Application started" log line.
 
-### 7.1. Kiểm tra qua cqlsh
+### 7.1. Checking via cqlsh
 
 ~~~text
--- Các lệnh DESCRIBE dưới đây là lệnh của cqlsh, không phải câu lệnh
--- CQL gửi trực tiếp qua prepared statement của Java Driver.
+-- The DESCRIBE commands below are cqlsh commands, not CQL statements
+-- sent directly through a Java Driver prepared statement.
 DESCRIBE KEYSPACE learning_data;
 DESCRIBE TABLE learning_data.device_state_by_id;
 DESCRIBE TABLE learning_data.events_by_device_day;
 ~~~
 
-So sánh tên cột, kiểu CQL, partition key, thứ tự clustering, table options và keyspace. Có thể kiểm tra bằng truy vấn tới schema metadata:
+Compare column names, CQL types, partition keys, clustering order, table options, and keyspace. You can also check by querying schema metadata:
 
 ~~~sql
 SELECT table_name
@@ -411,11 +411,11 @@ WHERE keyspace_name = 'learning_data'
   AND table_name = 'events_by_device_day';
 ~~~
 
-Trong `system_schema.columns`, `kind` cho biết cột là `partition_key`, `clustering`, `regular` hoặc dạng khác. `position` giúp kiểm tra thứ tự thành phần khóa; bản thân thao tác `SELECT` vào bảng system schema chỉ đọc metadata.
+In `system_schema.columns`, `kind` indicates whether a column is `partition_key`, `clustering`, `regular`, or another kind. `position` helps verify the order of key components; querying system schema tables only reads metadata.
 
-### 7.2. Kiểm tra bằng một truy vấn nhỏ
+### 7.2. Checking with a Small Query
 
-Ví dụ kiểm tra đường đọc theo partition key:
+Example of verifying the read path by partition key:
 
 ~~~sql
 SELECT device_id, status, updated_at
@@ -423,89 +423,89 @@ FROM learning_data.device_state_by_id
 WHERE device_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-Không có hàng trả về là tình huống hợp lệ nếu ID chưa được ghi; điều đó khác với lỗi `unconfigured table`, không tìm thấy keyspace hoặc lỗi authorization. Một truy vấn có thể chạy được vẫn cần được đo tải và xác minh key design trước khi đi production.
+Returning zero rows is valid if that ID has not been written yet; that differs from an `unconfigured table` error, missing keyspace, or authorization error. A query that runs successfully still needs load testing and key-design verification before going to production.
 
-## 8. Những gì schema generation làm được và không làm được
+## 8. What Schema Generation Can and Cannot Do
 
-Một entity có thể tạo bảng mới, nhưng **không phải mọi thay đổi annotation sẽ được chuyển tự động sang schema đang có**. Đây là điểm quyết định khi đưa dự án lên môi trường lâu dài.
+An entity can create a new table, but **not every annotation change is automatically propagated to an existing schema**. This is a decisive factor when taking a project to long-lived environments.
 
-| Thao tác trên entity | Kỳ vọng khi bảng **chưa tồn tại** | Khi bảng **đã tồn tại** với `CREATE_IF_NOT_EXISTS` |
+| Change on Entity | Expectation When Table **Does Not Exist** | When Table **Already Exists** with `CREATE_IF_NOT_EXISTS` |
 |---|---|---|
-| Thêm `@Table` mới | Có thể sinh bảng mới khi entity được scan | Bảng tương ứng đã có thì thường được giữ nguyên |
-| Thêm `@Column` | Được tính vào định nghĩa bảng mới | Không bảo đảm tự `ALTER TABLE ADD` |
-| Đổi tên `@Column` | Bảng mới dùng tên mới | Dữ liệu và schema cũ không tự migrate |
-| Đổi kiểu Java/CQL | Bảng mới dùng mapping đang khai báo | Không tự chuyển đổi dữ liệu cũ |
-| Đổi partition/clustering key | Bảng mới theo khóa mới | Không tự thay primary key tại chỗ |
-| Bỏ thuộc tính khỏi entity | Không có cột đó trong bảng mới | Không tự xóa cột cũ |
+| Add a new `@Table` | Can generate a new table when the entity is scanned | Existing table is typically left untouched |
+| Add `@Column` | Included in the new table definition | Not guaranteed to run `ALTER TABLE ADD` automatically |
+| Rename `@Column` | New table uses the new name | Old schema and data do not auto-migrate |
+| Change Java/CQL type | New table uses the declared mapping | Existing data is not converted automatically |
+| Change partition/clustering key | New table uses the new key | Does not alter the primary key in place |
+| Remove property from entity | Column absent from the new table | Does not drop the old column automatically |
 
-**CREATE_IF_NOT_EXISTS không phải một công cụ phát hiện và xử lý schema drift**. Nếu bảng đã tồn tại nhưng mapping không tương thích, framework có thể khởi động hoặc truy vấn rồi thất bại khi mapping/driver thực hiện thao tác. Không suy luận rằng ứng dụng chạy lên thành công là schema đã được đồng bộ toàn diện.
+**`CREATE_IF_NOT_EXISTS` is not a schema drift detection and resolution tool.** If a table already exists with an incompatible mapping, the framework may start up and later fail when the mapping or driver executes an operation. Do not conclude from a successful startup that the schema is fully synchronized.
 
-### 8.1. Thêm cột thường trong production
+### 8.1. Adding a Regular Column in Production
 
-Giả sử cần bổ sung `firmware_version` cho trạng thái thiết bị. Một migration có kiểm soát có thể là:
+Suppose `firmware_version` needs to be added to device state. A controlled migration might look like:
 
 ~~~sql
 ALTER TABLE learning_data.device_state_by_id
 ADD firmware_version text;
 ~~~
 
-Sau khi schema đã cập nhật, ánh xạ entity:
+After the schema is updated, map it on the entity:
 
 ~~~java
 @Column("firmware_version")
 private String firmwareVersion;
 ~~~
 
-Trường mới có thể chưa có giá trị trên các hàng cũ. Cần quyết định cách xử lý giá trị rỗng, backfill (nếu cần) và khả năng tương thích khi một số instance ứng dụng vẫn chạy phiên bản cũ.
+The new field may have no value on existing rows. You must decide how to handle null/missing values, backfill (if needed), and maintain compatibility while some application instances are still running the older version.
 
-### 8.2. Đổi primary key thường cần bảng mới
+### 8.2. Changing a Primary Key Usually Requires a New Table
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~sql
 PRIMARY KEY ((device_id, day_bucket), event_time, event_id)
 ~~~
 
-Sau đó ứng dụng muốn tìm “100 sự kiện mới nhất theo `event_type` của toàn bộ tenant”. Chỉ đổi `@PrimaryKeyColumn` trong Java **không chuyển dữ liệu cũ** và không làm Cassandra tự tổ chức lại partition. Thiết kế một bảng truy cập mới như `events_by_tenant_type_day`, với partition key có kiểm soát kích thước, thường phù hợp hơn.
+Later, the application wants to find "the 100 latest events by `event_type` across an entire tenant." Changing `@PrimaryKeyColumn` in Java alone **does not move existing data** and does not make Cassandra reorganize partitions automatically. Designing a new access table such as `events_by_tenant_type_day`, with a size-bounded partition key, is usually more appropriate.
 
-Việc chuyển đổi cần dự tính **dual-write hoặc cập nhật projection**, backfill dữ liệu lịch sử, đối soát, đo hiệu năng và chuyển traffic đọc. Nếu thay đổi vị trí của một khóa trong bảng, hãy đánh giá tác động đến consistency, paging state và API hiện có.
+The transition should plan for **dual-writes or projection updates**, historical data backfill, reconciliation, performance measurement, and read traffic cutover. If changing the position of a key in a table, evaluate the impact on consistency, paging state, and existing APIs.
 
-## 9. Những bẫy thường gặp khi tạo bảng từ metadata
+## 9. Common Pitfalls When Generating Tables from Metadata
 
-| Vấn đề | Vì sao xảy ra? | Cách xử lý |
+| Issue | Why It Happens | Remedy |
 |---|---|---|
-| Không có bảng sau khi chạy app | `schema-action: NONE`, entity không được scan, app không dùng profile đã định nghĩa | Kiểm tra profile, property và mapping scan |
-| App báo không thể tạo bảng | Không có quyền DDL hoặc sai keyspace | Provision keyspace trước, kiểm tra grants phù hợp |
-| Tạo được bảng nhưng truy vấn báo thiếu partition key | Annotation khóa không đúng query pattern | Thiết kế lại primary key dựa trên yêu cầu truy vấn |
-| Bảng có tên/cột khác kỳ vọng | Naming strategy hoặc tên annotation chưa rõ | Chỉ rõ `@Table`/`@Column`, xem schema thực tế |
-| Đổi entity rồi bảng không đổi | `CREATE_IF_NOT_EXISTS` không migrate bảng hiện có | Thực hiện migration CQL có kiểm soát |
-| Thiếu cột sau deploy | Migration chưa chạy hoặc schema chưa đồng thuận giữa node | Kiểm tra migration và schema agreement |
-| Lỗi kiểu dữ liệu sau khi đổi Java type | Type conversion không tương thích với cột CQL cũ | Lập migration/đọc tương thích; không đổi type tùy ý |
-| Dữ liệu test bị mất sau restart | Dùng chế độ tạo lại schema có tính phá hủy | Đổi sang `NONE` hoặc `CREATE_IF_NOT_EXISTS` theo môi trường |
-| Startup chậm hoặc lỗi khi nhiều service cùng tạo bảng | Nhiều instance cùng thực hiện DDL, phải chờ schema propagation | Chạy migration riêng trước khi tăng số instance |
+| No table appears after running the app | `schema-action: NONE`, entity not scanned, or app not using the defined profile | Check active profile, properties, and mapping scan |
+| App reports inability to create table | Missing DDL privileges or wrong keyspace | Provision the keyspace first and verify appropriate grants |
+| Table is created, but queries fail with missing partition key | Key annotations do not match the query pattern | Redesign the primary key based on query requirements |
+| Table/column names differ from expectations | Implicit naming strategy or unclear annotation names | Specify `@Table`/`@Column` explicitly and inspect actual schema |
+| Entity changed, but table did not update | `CREATE_IF_NOT_EXISTS` does not migrate existing tables | Run a controlled CQL migration |
+| Column missing after deployment | Migration has not run or schema is not agreed across nodes | Check migration execution and schema agreement |
+| Data type error after changing Java type | Type conversion incompatible with existing CQL column | Plan a migration or compatible reader; do not change types arbitrarily |
+| Test data lost after restart | Using a destructive schema recreation mode | Switch to `NONE` or `CREATE_IF_NOT_EXISTS` per environment |
+| Slow startup or errors when multiple services create tables together | Multiple instances execute DDL concurrently, waiting on schema propagation | Run migrations separately before scaling up instances |
 
-Một số lỗi thuộc **schema** chứ không thuộc **kết nối**. Ví dụ `unconfigured table` cho thấy session có thể đã kết nối nhưng bảng/không gian tên không đúng. Ngược lại, nếu driver chưa truy cập được contact points thì sửa annotation entity cũng không giải quyết được.
+Some errors belong to the **schema** rather than the **connection**. For example, `unconfigured table` indicates the session may have connected, but the table or namespace is wrong. Conversely, if the driver cannot reach contact points, editing entity annotations will not help.
 
-## 10. Vòng đời schema an toàn từ local đến production
+## 10. A Safe Schema Lifecycle from Local to Production
 
-Có thể phân chia trách nhiệm như sau:
+Responsibilities can be divided as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Thiết kế truy vấn và khóa] --> B[Định nghĩa entity mapping]
-    B --> C[Dev: tạo bảng mới qua schema-action]
-    C --> D[Kiểm tra CQL thực tế + benchmark]
-    D --> E[Viết migration CQL có phiên bản]
-    E --> F[Staging: chạy migration bằng quyền DDL]
-    F --> G[Kiểm tra schema agreement và ứng dụng]
-    G --> H[Production: migration trước]
-    H --> I[Chạy app với schema-action NONE]
-    I --> J[Theo dõi query latency và schema drift]
+    A[Design queries and keys] --> B[Define entity mapping]
+    B --> C[Dev: create new tables via schema-action]
+    C --> D[Inspect actual CQL + benchmark]
+    D --> E[Write versioned CQL migrations]
+    E --> F[Staging: run migration with DDL privileges]
+    F --> G[Verify schema agreement and application]
+    G --> H[Production: migrate first]
+    H --> I[Run app with schema-action NONE]
+    I --> J[Monitor query latency and schema drift]
 ~~~
 
-Trong môi trường local dùng cơ sở dữ liệu dùng một lần, schema generation tiết kiệm thao tác thủ công. Trong môi trường sản xuất, các bản thay đổi schema nên được quản lý bằng **migration rõ ràng, có version, review và khả năng quan sát**. Vai trò ứng dụng thường chỉ cần quyền `SELECT`/`MODIFY`; tài khoản migration có quyền DDL được kiểm soát riêng.
+In local environments with disposable databases, schema generation saves manual work. In production environments, schema changes should be managed through **explicit, versioned, reviewed, and observable migrations**. The application role typically only needs `SELECT`/`MODIFY` privileges; a separate migration account holds controlled DDL privileges.
 
-### 10.1. Gợi ý cấu hình theo môi trường
+### 10.1. Suggested Configuration by Environment
 
 ~~~yaml
 # application-local.yml
@@ -521,56 +521,56 @@ spring:
     schema-action: NONE
 ~~~
 
-Các file cấu hình này chỉ minh họa **phần schema-action**; contact points, local datacenter, keyspace và xác thực/TLS vẫn phải được cấu hình phù hợp cho từng môi trường.
+These configuration snippets illustrate **only the `schema-action` setting**; contact points, local datacenter, keyspace, and authentication/TLS must still be configured appropriately for each environment.
 
-### 10.2. Vì sao hạn chế tự động thay đổi schema ở production?
+### 10.2. Why Restrict Automatic Schema Changes in Production?
 
-- Tạo hoặc thay bảng là thay đổi có ảnh hưởng toàn cluster, không giống thao tác lưu một entity.
-- Một deploy có nhiều instance có thể cùng cố thực hiện schema DDL.
-- Không phải mọi thay đổi entity tương thích với các phiên bản service còn chạy.
-- Đổi primary key và di chuyển dữ liệu thường cần bảng mới, backfill và chuyển đọc.
-- Các chế độ recreate có thể xóa dữ liệu và gây gián đoạn.
-- Schema migration phải được audit, giám sát và xử lý thất bại có chủ đích.
+- Creating or altering tables is a cluster-wide change, unlike saving a single entity.
+- A deployment with many instances can attempt to run schema DDL concurrently.
+- Not all entity changes are backward-compatible with older running service versions.
+- Changing primary keys and moving data typically require a new table, backfill, and read cutover.
+- Recreate modes can wipe data and cause outages.
+- Schema migrations must be audited, monitored, and handle failures deliberately.
 
-Không cần phải viết mọi truy vấn CRUD bằng CQL tay để quản lý schema an toàn. Ứng dụng vẫn có thể dùng Spring Data Cassandra repository, `CassandraTemplate` hoặc reactive API với bảng do migration tạo sẵn.
+You do not have to write every CRUD query in raw CQL just to manage schemas safely. The application can still use Spring Data Cassandra repositories, `CassandraTemplate`, or reactive APIs against tables created beforehand by migrations.
 
-## 11. Tương quan với consistency, paging và hiệu năng
+## 11. Correlation with Consistency, Paging, and Performance
 
-Schema được tạo tự động chỉ đảm bảo metadata đã được đưa thành định nghĩa bảng theo cơ chế được bật. **Nó không đo hoặc đảm bảo** hiệu năng của truy vấn.
+Auto-generated schemas only ensure that metadata has been turned into table definitions according to the enabled mechanism. **They do not measure or guarantee** query performance.
 
-Ví dụ `events_by_device_day` có partition key theo thiết bị/ngày. Nếu một thiết bị gửi hàng triệu sự kiện mỗi ngày, partition có thể quá lớn và tạo điểm nóng dù schema hoàn toàn hợp lệ. Có thể phải bucket theo giờ hoặc shard, đồng thời đánh đổi việc đọc nhiều partition và ghép kết quả.
+For example, `events_by_device_day` has a partition key by device and day. If a single device emits millions of events per day, the partition can grow too large and create a hot spot even though the schema is completely valid. You may need to bucket by hour or shard, trading off reading multiple partitions and merging results.
 
-### 11.1. Paging không đến từ annotation
+### 11.1. Paging Does Not Come from Annotations
 
-Cassandra đọc các kết quả nhiều hàng theo **paging state**. Spring Data Cassandra/Java Driver có API phân trang tương ứng; `LIMIT 100` trong ví dụ chỉ giới hạn tổng số hàng trả, không thay thế thiết kế paging của một API cần đọc tiếp hàng nghìn bản ghi.
+Cassandra reads multi-row results using **paging state**. Spring Data Cassandra and the Java Driver expose corresponding pagination APIs; `LIMIT 100` in the example only caps total rows returned and does not replace proper paging design for an API that iterates over thousands of records.
 
-Khi sửa cấu trúc khóa hoặc đổi access table, không thể giả định paging state cũ tương thích với truy vấn mới. Thiết kế API phân trang phải gắn với truy vấn, giá trị tham số và cách dữ liệu được phân vùng.
+When altering key structures or switching access tables, do not assume old paging state remains compatible with the new query. API pagination design must align with the query, parameter values, and data partitioning strategy.
 
-### 11.2. Consistency không được quyết định bởi `@PrimaryKey`
+### 11.2. Consistency Is Not Determined by `@PrimaryKey`
 
-`LOCAL_ONE` và `LOCAL_QUORUM` là lựa chọn consistency cho thao tác đọc/ghi; replication factor thuộc keyspace. Chúng không được suy ra từ việc dùng `@Table`, `@PrimaryKey` hay `CassandraRepository`.
+`LOCAL_ONE` and `LOCAL_QUORUM` are consistency choices for read/write operations; replication factor belongs to the keyspace. Neither is inferred from using `@Table`, `@PrimaryKey`, or `CassandraRepository`.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish clearly among:
 
-- **Mapping metadata:** tên bảng, cột, khóa và kiểu.
-- **Schema/keyspace:** bảng thực tế và replication theo datacenter.
+- **Mapping metadata:** table name, columns, keys, and types.
+- **Schema/keyspace:** physical tables and per-datacenter replication.
 - **Statement/driver settings:** consistency, timeout, retry, fetch size.
-- **Access pattern:** query theo partition key, khối lượng hàng, mức đồng thời.
+- **Access pattern:** querying by partition key, row volume, concurrency level.
 
-Muốn đo hiệu năng, theo dõi p50/p95/p99 latency, timeout, partition size, tombstones, số trang dữ liệu và lượng request đồng thời. Tối ưu chỉ bằng cách thay schema action không thay thế benchmark dưới tải thực tế.
+To measure performance, monitor p50/p95/p99 latency, timeouts, partition sizes, tombstones, page counts, and concurrent request rates. Tweaking schema actions alone is no substitute for benchmarking under realistic load.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-Yêu cầu sản phẩm: ứng dụng quản lý đặt vé cần lấy thông tin một lượt đặt theo `booking_id` và hiển thị 30 lượt đặt mới nhất của một khách theo từng tháng.
+Product requirement: a booking management application needs to fetch details of a single booking by `booking_id` and display the 30 most recent bookings for a customer per month.
 
-**Bài tập A — bảng tra cứu một booking**
+**Exercise A — single booking lookup table**
 
-1. Định nghĩa `@Table("bookings_by_id")`.
-2. Dùng `UUID bookingId` làm `@PrimaryKey("booking_id")`.
-3. Thêm `customer_id uuid`, `created_at timestamp`, `status text`.
-4. Dự đoán CQL tạo bảng và kiểm tra nó sau khi bật `CREATE_IF_NOT_EXISTS` ở local.
+1. Define `@Table("bookings_by_id")`.
+2. Use `UUID bookingId` as `@PrimaryKey("booking_id")`.
+3. Add `customer_id uuid`, `created_at timestamp`, and `status text`.
+4. Predict the table-creation CQL and inspect it after enabling `CREATE_IF_NOT_EXISTS` locally.
 
-Một schema tương đương:
+An equivalent schema:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS learning_data.bookings_by_id (
@@ -581,9 +581,9 @@ CREATE TABLE IF NOT EXISTS learning_data.bookings_by_id (
 );
 ~~~
 
-**Bài tập B — bảng liệt kê booking**
+**Exercise B — booking listing table**
 
-Truy vấn cần hỗ trợ:
+Query to support:
 
 ~~~sql
 SELECT booking_id, status, created_at
@@ -593,7 +593,7 @@ WHERE customer_id = ?
 LIMIT 30;
 ~~~
 
-Hãy tạo `@PrimaryKeyClass` với `customer_id` và `month_bucket` là hai thành phần `PARTITIONED`, `created_at` là `CLUSTERED DESCENDING`, `booking_id` là `CLUSTERED` để phá hòa. CQL mong muốn:
+Create a `@PrimaryKeyClass` with `customer_id` and `month_bucket` as two `PARTITIONED` components, `created_at` as `CLUSTERED DESCENDING`, and `booking_id` as `CLUSTERED` for tie-breaking. Expected CQL:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS learning_data.bookings_by_customer_month (
@@ -606,36 +606,36 @@ CREATE TABLE IF NOT EXISTS learning_data.bookings_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, booking_id ASC);
 ~~~
 
-**Bài tập C — schema evolution**
+**Exercise C — schema evolution**
 
-Giả sử sản phẩm thêm `payment_method text` sau khi dữ liệu đã tồn tại. Hãy giải thích vì sao việc thêm `@Column("payment_method")` rồi restart với `CREATE_IF_NOT_EXISTS` **không phải migration**. Viết `ALTER TABLE ... ADD payment_method text`, sau đó lên kế hoạch triển khai tương thích với bản ứng dụng trước và các hàng cũ chưa có giá trị.
+Suppose the product adds `payment_method text` after data already exists. Explain why adding `@Column("payment_method")` and restarting with `CREATE_IF_NOT_EXISTS` **is not a migration**. Write `ALTER TABLE ... ADD payment_method text`, then outline a rollout plan compatible with the previous application version and existing rows lacking a value.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@Table` có tự tạo bảng nếu `schema-action: NONE` không?
-2. `@PrimaryKey` trên một UUID khác gì với `@PrimaryKeyClass` có partition và clustering columns?
-3. Nếu bảng đã tồn tại, `CREATE_IF_NOT_EXISTS` có đồng bộ mọi thay đổi `@Column` không?
-4. Bảng được tạo đúng metadata đã đảm bảo truy vấn `WHERE event_type = ?` hiệu quả chưa?
-5. Vì sao phải tạo keyspace và xác định quyền DDL trước khi bật schema creation?
-6. Vì sao production nên chạy migration có kiểm soát và để `schema-action: NONE`?
+1. Does `@Table` automatically create a table if `schema-action: NONE` is set?
+2. How does `@PrimaryKey` on a single UUID differ from `@PrimaryKeyClass` with partition and clustering columns?
+3. If a table already exists, does `CREATE_IF_NOT_EXISTS` synchronize all `@Column` changes?
+4. Does a table created with accurate metadata guarantee that `WHERE event_type = ?` will be efficient?
+5. Why must the keyspace be created and DDL privileges confirmed before enabling schema creation?
+6. Why should production run controlled migrations and keep `schema-action: NONE`?
 
-**Gợi ý đáp án:** (1) không; (2) khóa đơn định danh một partition/hàng, khóa ghép tách vị trí partition và thứ tự hàng; (3) không; (4) chưa, phải có đường đọc phù hợp; (5) framework cần đích và quyền hợp lệ; (6) để tránh DDL ngoài ý muốn, quản lý tương thích phiên bản và dữ liệu lịch sử.
+**Answer hints:** (1) no; (2) a simple key identifies a single partition/row, while a composite key separates partition placement from row ordering; (3) no; (4) no, an appropriate read path is required; (5) the framework needs a valid target and privileges; (6) to avoid unintended DDL and manage version compatibility and historical data.
 
-## 13. Checklist trước khi dùng schema generation
+## 13. Pre-Flight Checklist Before Using Schema Generation
 
-- [ ] Entity có `@Table`, tên bảng và cột được ánh xạ rõ ràng.
-- [ ] Primary key phản ánh query contract, phân biệt chính xác partition/clustering và thứ tự.
-- [ ] Đã kiểm tra kích thước partition, time bucket, hot key và paging dự kiến.
-- [ ] Keyspace đã tồn tại và có replication phù hợp; tài khoản có quyền đúng mục đích.
-- [ ] Ứng dụng đã cấu hình đúng contact points, local datacenter và bảo mật.
-- [ ] Entity nằm trong phạm vi mapping scan và profile đang bật đúng schema action.
-- [ ] Chỉ dùng `CREATE_IF_NOT_EXISTS` cho môi trường chủ động cho phép khởi tạo bảng.
-- [ ] Đã đọc lại schema bằng `DESCRIBE`/`system_schema` và so sánh với metadata.
-- [ ] Thay đổi cột/khóa ở schema hiện hữu có migration, backfill và kế hoạch tương thích.
-- [ ] Production có quy trình DDL riêng; không cấp quyền xóa bảng cho tài khoản ứng dụng.
-- [ ] Đã kiểm tra truy vấn thực tế bằng repository/`CassandraTemplate` và theo dõi độ trễ.
+- [ ] Entity has `@Table`, and table/column names are explicitly mapped.
+- [ ] Primary key reflects the query contract, accurately separating partition/clustering columns and ordering.
+- [ ] Partition sizes, time buckets, hot keys, and expected paging have been reviewed.
+- [ ] Keyspace exists with appropriate replication; the account holds purpose-specific privileges.
+- [ ] Application is configured with proper contact points, local datacenter, and security settings.
+- [ ] Entity is within mapping scan scope and the active profile sets the intended schema action.
+- [ ] `CREATE_IF_NOT_EXISTS` is used only in environments where table initialization is explicitly desired.
+- [ ] Actual schema has been inspected via `DESCRIBE`/`system_schema` and compared against metadata.
+- [ ] Column/key changes on existing schemas have migrations, backfills, and compatibility plans.
+- [ ] Production has a separate DDL process; the application account is not granted table-drop privileges.
+- [ ] Real queries have been tested via repositories/`CassandraTemplate` with latency monitored.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/cassandra/object-mapping.html).
 - [Spring Data Cassandra — Cassandra Configuration](https://docs.spring.io/spring-data/cassandra/reference/cassandra/configuration.html).

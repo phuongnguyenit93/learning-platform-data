@@ -1,94 +1,94 @@
-# Xây truy vấn lọc theo chuyên mục, ngôn ngữ và quyền truy cập
+# Building Filtered Queries by Category, Language, and Access Permissions
 
-Trong một kho tri thức dùng chung, tìm được đoạn văn có vector gần câu hỏi chưa đủ để trả lời đúng người dùng. Hệ thống còn phải giới hạn kết quả theo chuyên mục, ngôn ngữ và quyền xem tài liệu. Nếu truy vấn chỉ dựa trên similarity, một đoạn hướng dẫn nội bộ của tenant khác hoặc tài liệu riêng của người dùng khác vẫn có thể lọt vào tập kết quả.
+In a shared knowledge base, finding passages whose vectors are close to the question is not enough to serve the right user. The system must also restrict results by category, language, and document view permissions. If a query relies on similarity alone, an internal guide belonging to another tenant or a private document owned by another user can still slip into the result set.
 
-Bài thực hành này xây dựng một truy vấn tìm kiếm có ba điều kiện bắt buộc: chuyên mục, ngôn ngữ và quyền truy cập. Ta sử dụng metadata gắn với từng Document/chunk, tạo biểu thức bằng FilterExpressionBuilder rồi truyền biểu thức vào SearchRequest của Spring AI. Ví dụ dùng VectorStore và PGvector để minh họa, nhưng cấu trúc Filter.Expression có thể dùng với những vector store hỗ trợ metadata filtering.
+This hands-on practice builds a search query with three mandatory conditions: category, language, and access permissions. We use metadata attached to each Document/chunk, build an expression with FilterExpressionBuilder, and pass that expression into Spring AI's SearchRequest. The examples use VectorStore and PGvector for illustration, though the Filter.Expression structure works with any vector store supporting metadata filtering.
 
-Bài học thuộc module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**. Module tập trung vào việc tạo embedding, lưu vector và tìm kiếm theo mức tương đồng ngữ nghĩa bằng EmbeddingModel và VectorStore; đồng thời xử lý tài liệu, chunking, metadata/filter, tích hợp PGvector, đánh giá chất lượng truy xuất và tối ưu chi phí tìm kiếm. Trong bài này, metadata là phần dữ liệu giúp giới hạn tập ứng viên trước khi kết quả được đưa vào bước xử lý tiếp theo.
+This lesson belongs to the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module. The module focuses on generating embeddings, storing vectors, and searching by semantic similarity with EmbeddingModel and VectorStore, while covering document processing, chunking, metadata/filters, PGvector integration, retrieval quality evaluation, and search cost optimization. In this lesson, metadata is what narrows the candidate set before results advance to downstream processing.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Thiết kế metadata nhất quán cho tài liệu và các chunk được tạo từ tài liệu.
-- Kết hợp điều kiện category và language bằng phép AND.
-- Biểu diễn quyền truy cập theo visibility, tenant và owner bằng các nhánh AND/OR.
-- Tạo Filter.Expression an toàn bằng FilterExpressionBuilder.
-- Gắn bộ lọc vào SearchRequest trước khi gọi VectorStore.similaritySearch.
-- Viết kiểm thử chứng minh người dùng chỉ nhận được các chunk mà họ được phép xem.
-- Nhận biết giới hạn của metadata filtering và những lớp bảo vệ cần có ở tầng ứng dụng hoặc cơ sở dữ liệu.
+- Design consistent metadata for documents and the chunks generated from them.
+- Combine category and language conditions with an AND operator.
+- Express access permissions by visibility, tenant, and owner using AND/OR branches.
+- Build safe Filter.Expression instances with FilterExpressionBuilder.
+- Attach filters to SearchRequest before calling VectorStore.similaritySearch.
+- Write tests proving users receive only chunks they are authorized to view.
+- Recognize the limits of metadata filtering and the safeguards needed at the application or database layers.
 
-## 1. Bối cảnh và quy tắc truy cập
+## 1. Context and Access Rules
 
-Giả sử ứng dụng cung cấp một kho tri thức nội bộ cho nhiều tổ chức. Mỗi tài liệu được phân loại theo chuyên mục, có một ngôn ngữ và một phạm vi truy cập.
+Suppose an application provides an internal knowledge base for multiple organizations. Each document is classified by category, has a language, and carries an access scope.
 
-Trong bài thực hành, ta sử dụng ba mức visibility:
+In this practice, we use three visibility levels:
 
-| visibility | Quy tắc |
+| visibility | Rule |
 |---|---|
-| PUBLIC | Người dùng đã đăng nhập có thể tìm thấy tài liệu |
-| TENANT | Chỉ người dùng thuộc tenant sở hữu tài liệu có thể tìm thấy |
-| PRIVATE | Chỉ chủ sở hữu tài liệu có thể tìm thấy |
+| PUBLIC | Authenticated users can find the document |
+| TENANT | Only users belonging to the owning tenant can find the document |
+| PRIVATE | Only the document owner can find the document |
 
-Người dùng hiện tại có hai thuộc tính đáng tin cậy do tầng xác thực cung cấp:
+The current user has two trusted attributes supplied by the authentication layer:
 
-- userId: định danh người dùng đã đăng nhập.
-- tenantId: tenant mà người dùng đang hoạt động.
+- userId: identifier of the authenticated user.
+- tenantId: tenant in which the user is operating.
 
-Người dùng có thể chọn category và language trong giao diện tìm kiếm. Họ không được tự chọn userId hoặc tenantId để mở rộng quyền truy cập. Hai giá trị này phải được lấy từ principal/session đã xác thực ở phía máy chủ.
+Users can choose category and language in the search UI. They must never be allowed to specify userId or tenantId to widen access. Those two values must come from the authenticated server-side principal/session.
 
-Ví dụ người dùng đang đăng nhập có:
+For example, the logged-in user has:
 
 - userId = user-42
 - tenantId = tenant-17
 
-Yêu cầu tìm kiếm là câu hỏi về chính sách bảo mật, chỉ lấy tài liệu tiếng Việt. Một tài liệu được phép xuất hiện khi thỏa mãn cả hai điều kiện category/language và ít nhất một nhánh quyền truy cập:
+The search request is a question about security policies, limited to Vietnamese documents. A document is permitted to appear when it satisfies both the category/language conditions and at least one access branch:
 
-1. Tài liệu là PUBLIC; hoặc
-2. Tài liệu là TENANT và tenant_id bằng tenantId hiện tại; hoặc
-3. Tài liệu là PRIVATE và owner_id bằng userId hiện tại.
+1. The document is PUBLIC; or
+2. The document is TENANT and tenant_id equals the current tenantId; or
+3. The document is PRIVATE and owner_id equals the current userId.
 
-Có thể biểu diễn logic như sau:
+The logic can be expressed as:
 
 ~~~text
-category = category được chọn
-AND language = ngôn ngữ được chọn
+category = selected category
+AND language = selected language
 AND
 (
     visibility = PUBLIC
-    OR (visibility = TENANT AND tenant_id = tenant hiện tại)
-    OR (visibility = PRIVATE AND owner_id = người dùng hiện tại)
+    OR (visibility = TENANT AND tenant_id = current tenant)
+    OR (visibility = PRIVATE AND owner_id = current user)
 )
 ~~~
 
-Phần trong ngoặc là một nhóm điều kiện OR. Nhóm này phải được kết hợp với category và language bằng AND. Nếu bỏ ngoặc hoặc kết hợp sai thứ tự, một nhánh quyền truy cập có thể làm vô hiệu điều kiện category/language và trả về tài liệu ngoài phạm vi người dùng chọn.
+The parenthesized block is an OR group. This group must be combined with category and language via AND. Omitting parentheses or grouping in the wrong order can allow an access branch to bypass category/language conditions and return documents outside the user's selected scope.
 
-## 2. Thiết kế metadata cho từng chunk
+## 2. Designing Metadata per Chunk
 
-VectorStore tìm kiếm trên các bản ghi đã được embedding. Khi một tài liệu nguồn được chia thành nhiều chunk, mỗi chunk cần mang metadata đủ để áp dụng cùng một chính sách truy cập.
+VectorStore searches across embedded records. When a source document is split into multiple chunks, each chunk must carry enough metadata to enforce the exact same access policy.
 
-Bộ metadata dùng trong bài thực hành:
+Metadata schema used in this practice:
 
-| Khóa | Kiểu | Ý nghĩa | Ví dụ |
+| Key | Type | Meaning | Example |
 |---|---|---|---|
-| category | String | Chuyên mục tài liệu | security |
-| language | String | Ngôn ngữ nội dung | vi |
-| visibility | String | Phạm vi truy cập | TENANT |
-| tenant_id | String | Tenant sở hữu tài liệu | tenant-17 |
-| owner_id | String | Chủ sở hữu tài liệu | user-42 |
-| document_id | String | Định danh tài liệu nguồn | policy-2026-01 |
-| chunk_index | Number | Vị trí chunk trong tài liệu | 3 |
+| category | String | Document category | security |
+| language | String | Content language | vi |
+| visibility | String | Access scope | TENANT |
+| tenant_id | String | Owning tenant | tenant-17 |
+| owner_id | String | Document owner | user-42 |
+| document_id | String | Source document identifier | policy-2026-01 |
+| chunk_index | Number | Chunk position within document | 3 |
 
-Quy ước dữ liệu:
+Data conventions:
 
-- Tên metadata dùng thống nhất giữa bước ingest và bước search.
-- Giá trị category và language được chuẩn hóa trước khi ghi, ví dụ dùng mã security và vi thay vì nhiều cách viết tự do.
-- visibility chỉ nhận các giá trị PUBLIC, TENANT hoặc PRIVATE.
-- Mỗi chunk kế thừa category, language, visibility, tenant_id và owner_id từ tài liệu nguồn.
-- Các khóa cần lọc nên có mặt nhất quán trên mọi chunk. Với tài liệu PUBLIC hoặc tài liệu hệ thống, có thể dùng giá trị sentinel đã quy định cho tenant_id và owner_id để tránh metadata thiếu khóa.
-- Không dùng nội dung tự do như tên phòng ban hoặc nhãn hiển thị làm khóa phân quyền.
+- Use consistent metadata names between ingestion and search.
+- Normalize category and language values before writing—for example, use codes security and vi rather than free-form variants.
+- visibility accepts only PUBLIC, TENANT, or PRIVATE.
+- Each chunk inherits category, language, visibility, tenant_id, and owner_id from its source document.
+- Filterable keys should appear consistently on every chunk. For PUBLIC or system documents, use designated sentinel values for tenant_id and owner_id to avoid missing keys.
+- Never use free-form content such as department names or display labels as authorization keys.
 
-Một bản ghi metadata mẫu:
+Sample metadata record:
 
 ~~~json
 {
@@ -102,11 +102,11 @@ Một bản ghi metadata mẫu:
 }
 ~~~
 
-Tài liệu TENANT ở ví dụ này thuộc tenant-17. owner_id có thể là người tạo tài liệu, nhưng quyền truy cập TENANT được cấp cho thành viên tenant theo chính sách đã định nghĩa. Đối với tài liệu PRIVATE, owner_id là người duy nhất được phép xem theo quy tắc của bài thực hành.
+The TENANT document in this example belongs to tenant-17. owner_id may be the creator, while TENANT access is granted to members of that tenant per the defined policy. For PRIVATE documents, owner_id is the only user allowed to view it under this practice's rules.
 
-### Gắn metadata trong bước ingest
+### Attaching Metadata During Ingestion
 
-Ví dụ dưới đây minh họa việc tạo Document cho một chunk sau khi nội dung đã được chia nhỏ. Các giá trị quyền truy cập phải đến từ bản ghi tài liệu đã được kiểm tra quyền ghi, không lấy trực tiếp từ metadata do người tải file gửi lên.
+The example below illustrates creating a Document for a chunk after content has been split. Access control values must come from a document record whose write permissions have been verified, never directly from metadata uploaded by the user.
 
 ~~~java
 import java.util.HashMap;
@@ -148,7 +148,7 @@ public Document createChunk(
 }
 ~~~
 
-Sau khi tạo các chunk, ghi chúng vào VectorStore:
+After creating the chunks, write them to VectorStore:
 
 ~~~java
 List<Document> chunks = splitDocument(sourceDocument).stream()
@@ -166,15 +166,15 @@ List<Document> chunks = splitDocument(sourceDocument).stream()
 vectorStore.add(chunks);
 ~~~
 
-Đoạn splitDocument là phần chunking của ứng dụng. Điểm quan trọng ở đây là metadata phân quyền được gắn vào từng chunk trước khi gọi add. Nếu chỉ gắn metadata lên tài liệu cha nhưng không truyền xuống chunk, VectorStore có thể không có đủ dữ liệu để lọc từng kết quả.
+splitDocument represents the application's chunking step. The key point here is that authorization metadata is attached to every chunk before calling add. If you attach metadata only to the parent document without propagating it down to chunks, VectorStore will lack the fields needed to filter individual hits.
 
-Không cho phép client tự đặt visibility thành PUBLIC hoặc thay tenant_id trong metadata. Tầng ingest cần kiểm tra người dùng có quyền tạo tài liệu trong category và phạm vi tương ứng hay không, sau đó tự tạo metadata chuẩn hóa.
+Never allow clients to set visibility to PUBLIC or alter tenant_id in metadata. The ingestion layer must verify whether the user is permitted to create documents in that category and scope, then construct normalized metadata itself.
 
-## 3. Tạo biểu thức Filter.Expression
+## 3. Building the Filter.Expression
 
-Spring AI cung cấp FilterExpressionBuilder để tạo biểu thức metadata có cấu trúc. DSL này hỗ trợ các phép so sánh và toán tử kết hợp như AND, OR, IN. Với dữ liệu đầu vào động, cách tạo biểu thức có cấu trúc giúp tránh việc ghép chuỗi filter bằng dữ liệu người dùng.
+Spring AI provides FilterExpressionBuilder to construct structured metadata expressions. This DSL supports comparison operators and combinators such as AND, OR, and IN. With dynamic inputs, building structured expressions avoids concatenating filter strings from user data.
 
-Trước hết, tạo điều kiện truy cập:
+First, build the access condition:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -199,7 +199,7 @@ var accessFilter = b.or(
 );
 ~~~
 
-Biểu thức trên tương đương:
+The expression above corresponds to:
 
 ~~~text
 visibility == PUBLIC
@@ -209,7 +209,7 @@ OR
 (visibility == PRIVATE AND owner_id == userId)
 ~~~
 
-Tiếp theo, kết hợp quyền truy cập với category và language:
+Next, combine access permissions with category and language:
 
 ~~~java
 var completeFilter = b.and(
@@ -221,9 +221,9 @@ var completeFilter = b.and(
 ).build();
 ~~~
 
-Phép build() chuyển biểu thức DSL thành Filter.Expression. Cấu trúc lồng nhau giữ rõ nhóm điều kiện và tránh phụ thuộc vào thứ tự ưu tiên toán tử trong một chuỗi dài.
+Calling build() turns the DSL expression into a Filter.Expression. Nesting preserves explicit condition grouping and avoids relying on operator precedence in a long flat string.
 
-Có thể kiểm tra logic bằng cách viết biểu thức filter tương đương dưới dạng văn bản để đọc:
+You can verify the logic by writing the equivalent filter expression in human-readable text:
 
 ~~~text
 category == 'security'
@@ -236,13 +236,13 @@ AND
 )
 ~~~
 
-Đây là biểu diễn để con người kiểm tra logic. Trong code sản xuất, hãy tạo Filter.Expression bằng builder và truyền giá trị theo kiểu dữ liệu phù hợp. Tránh nối chuỗi trực tiếp từ query parameter, tenantId hoặc userId vào biểu thức filter.
+This representation is for human inspection of the logic. In production code, construct Filter.Expression with the builder and pass properly typed values. Avoid string-concatenating query parameters, tenantId, or userId directly into filter expressions.
 
-## 4. Đóng gói điều kiện trong service tìm kiếm
+## 4. Encapsulating Conditions in the Search Service
 
-Service nhận câu hỏi, category và language từ yêu cầu tìm kiếm. Thông tin userId và tenantId được truyền vào từ lớp xác thực phía máy chủ.
+The service receives the question, category, and language from the search request. userId and tenantId are supplied by the server-side authentication layer.
 
-Ví dụ dùng Java record cho dữ liệu đầu vào đã được chuẩn hóa:
+Example using Java records for validated input types:
 
 ~~~java
 public record KnowledgeSearchFilters(
@@ -256,9 +256,9 @@ public record SearchPrincipal(
 ) {}
 ~~~
 
-SearchPrincipal ở đây đại diện cho thông tin đã được xác thực. Trong ứng dụng Spring Security, lớp adapter của ứng dụng có thể chuyển Authentication hoặc principal tùy chỉnh thành đối tượng này. Không bind SearchPrincipal trực tiếp từ JSON của client.
+SearchPrincipal here represents authenticated identity details. In a Spring Security application, an application adapter converts Authentication or a custom principal into this object. Never bind SearchPrincipal directly from client JSON.
 
-Service xây dựng filter và gọi VectorStore:
+The service builds the filter and calls VectorStore:
 
 ~~~java
 import java.util.List;
@@ -357,22 +357,22 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- category và language được kiểm tra theo danh sách mã được hỗ trợ.
-- userId và tenantId đến từ principal đã xác thực.
-- accessFilter luôn được thêm vào metadataFilter.
-- SearchRequest mang filter vào truy vấn similarity search.
-- topK giới hạn số kết quả, còn similarityThreshold lọc theo mức tương đồng. Hai tham số này không thay thế điều kiện phân quyền.
+- category and language are checked against allowlists of supported codes.
+- userId and tenantId come from the authenticated principal.
+- accessFilter is always combined into metadataFilter.
+- SearchRequest carries the filter into the similarity search query.
+- topK limits result count, while similarityThreshold filters by similarity score. These two parameters do not replace authorization checks.
 
-Giá trị threshold 0.72 chỉ là cấu hình minh họa. Khi triển khai, cần chọn threshold dựa trên đánh giá retrieval của dữ liệu và model thực tế. Thay đổi threshold có thể làm số lượng kết quả thay đổi, nhưng không được làm thay đổi phạm vi quyền truy cập.
+The threshold 0.72 is illustrative only. In deployment, select the threshold from retrieval evaluations on your actual data and model. Changing the threshold may change result counts, but must never alter access control scope.
 
-## 5. Vì sao phải lọc ngay trong truy vấn VectorStore?
+## 5. Why Filter Directly Inside the VectorStore Query?
 
-Một cách làm dễ mắc lỗi là lấy topK kết quả similarity trên toàn bộ kho rồi mới lọc quyền truy cập trong Java:
+An error-prone approach is fetching topK similarity results across the whole store and then filtering access permissions in Java:
 
 ~~~java
-// Không dùng cách này làm ranh giới bảo vệ dữ liệu.
+// Do not use this approach as a data protection boundary.
 List<Document> candidates = vectorStore.similaritySearch(
     SearchRequest.builder()
         .query(query)
@@ -385,35 +385,35 @@ return candidates.stream()
     .toList();
 ~~~
 
-Cách làm này có ba vấn đề:
+This approach has three flaws:
 
-1. Các tài liệu không được phép có thể chiếm hết topK, khiến kết quả hợp lệ không xuất hiện dù chúng có similarity cao.
-2. Nội dung không được phép đã được lấy khỏi VectorStore và đi qua tầng ứng dụng trước khi bị loại bỏ. Điều này làm tăng phạm vi dữ liệu nhạy cảm được xử lý.
-3. Một thay đổi ở nơi khác có thể vô tình trả candidates ra log, trace hoặc API trước khi bộ lọc Java được áp dụng.
+1. Unauthorized documents can occupy all topK slots, preventing legitimate high-similarity results from appearing.
+2. Unauthorized content is retrieved from VectorStore and flows through the application layer before being discarded. This expands the surface area of sensitive data processed.
+3. A change elsewhere could accidentally emit candidates to logs, traces, or APIs before the Java filter runs.
 
-Hãy truyền metadata filter vào SearchRequest để vector store giới hạn tập ứng viên ngay trong thao tác tìm kiếm. Tầng ứng dụng vẫn có thể kiểm tra quyền lần nữa trước khi mở tài liệu nguồn hoặc thực hiện hành động nhạy cảm. Metadata filter là một phần của kiểm soát truy cập ở tầng retrieval; nó không thay thế xác thực, authorization của API, hoặc chính sách truy cập ở kho dữ liệu nguồn.
+Pass the metadata filter into SearchRequest so the vector store narrows the candidate set during the search operation itself. The application layer can still re-verify permissions before opening source documents or performing sensitive actions. Metadata filtering is one layer of retrieval-level access control; it does not replace authentication, API authorization, or access policies on the underlying data store.
 
-Nếu một vector store hoặc adapter không hỗ trợ đầy đủ phép lọc cần thiết, không được âm thầm chạy truy vấn không có ACL rồi tiếp tục trả kết quả. Hãy từ chối yêu cầu, chọn cách lưu trữ có khả năng lọc phù hợp hoặc tách index/collection theo tenant khi kiến trúc yêu cầu ranh giới mạnh hơn.
+If a vector store or adapter does not fully support the required filter predicates, never silently run an ACL-free query and return results. Reject the request, choose storage with adequate filtering capabilities, or isolate indexes/collections per tenant when the architecture requires stronger boundaries.
 
-## 6. Nạp dữ liệu mẫu và chạy truy vấn
+## 6. Loading Sample Data and Running Queries
 
-Tạo một tập dữ liệu nhỏ để quan sát tác dụng của từng điều kiện. Nội dung có thể tương tự nhau để similarity không phải yếu tố duy nhất quyết định kết quả.
+Create a small dataset to observe the effect of each condition. Keep content reasonably similar so similarity alone is not the sole factor determining results.
 
-Giả sử user-42 thuộc tenant-17 và tìm category security, language vi:
+Suppose user-42 belongs to tenant-17 and searches category security, language vi:
 
-| ID tài liệu | category | language | visibility | tenant_id | owner_id | Kết quả mong đợi |
+| Document ID | category | language | visibility | tenant_id | owner_id | Expected Outcome |
 |---|---|---|---|---|---|---|
-| doc-01 | security | vi | PUBLIC | __GLOBAL__ | __SYSTEM__ | Cho phép |
-| doc-02 | security | vi | TENANT | tenant-17 | user-08 | Cho phép |
-| doc-03 | security | vi | TENANT | tenant-99 | user-12 | Từ chối |
-| doc-04 | security | vi | PRIVATE | tenant-17 | user-42 | Cho phép |
-| doc-05 | security | vi | PRIVATE | tenant-17 | user-77 | Từ chối |
-| doc-06 | security | en | PUBLIC | __GLOBAL__ | __SYSTEM__ | Từ chối do language |
-| doc-07 | operations | vi | PUBLIC | __GLOBAL__ | __SYSTEM__ | Từ chối do category |
+| doc-01 | security | vi | PUBLIC | __GLOBAL__ | __SYSTEM__ | Allow |
+| doc-02 | security | vi | TENANT | tenant-17 | user-08 | Allow |
+| doc-03 | security | vi | TENANT | tenant-99 | user-12 | Deny |
+| doc-04 | security | vi | PRIVATE | tenant-17 | user-42 | Allow |
+| doc-05 | security | vi | PRIVATE | tenant-17 | user-77 | Deny |
+| doc-06 | security | en | PUBLIC | __GLOBAL__ | __SYSTEM__ | Deny due to language |
+| doc-07 | operations | vi | PUBLIC | __GLOBAL__ | __SYSTEM__ | Deny due to category |
 
-Bảng trên thể hiện điều kiện metadata. Trong một lần tìm kiếm thật, kết quả còn phải đáp ứng similarity threshold và topK. Vì vậy, khi kiểm thử bộ lọc, hãy dùng nội dung/vector fixture và ngưỡng phù hợp để tránh nhầm kết quả bị loại do similarity với kết quả bị loại do quyền truy cập.
+The table above shows metadata conditions. In an actual search, results must also satisfy similarity threshold and topK. Therefore, when testing filters, use appropriate content/vector fixtures and thresholds so results excluded by similarity are not confused with results excluded by access permissions.
 
-Một ví dụ truy vấn:
+Example query:
 
 ~~~java
 SearchPrincipal principal =
@@ -423,19 +423,19 @@ KnowledgeSearchFilters filters =
     new KnowledgeSearchFilters("security", "vi");
 
 List<Document> results = knowledgeSearchService.search(
-    "Quy định kiểm soát truy cập dữ liệu",
+    "Data access control policies",
     filters,
     principal
 );
 ~~~
 
-Kết quả được phép chứa chunk thuộc doc-01, doc-02 và doc-04 nếu chúng đạt ngưỡng similarity. Các tài liệu doc-03, doc-05, doc-06 và doc-07 phải bị loại bởi điều kiện metadata, kể cả khi nội dung của chúng rất gần với câu truy vấn.
+Allowed results may include chunks from doc-01, doc-02, and doc-04 if they meet the similarity threshold. Documents doc-03, doc-05, doc-06, and doc-07 must be excluded by metadata conditions, even if their content closely matches the query.
 
-## 7. Mở rộng chính sách với nhóm vai trò
+## 7. Extending Policy with Role Groups
 
-Một số kho tri thức cần cấp quyền theo vai trò như ADMIN, SECURITY_AUDITOR hoặc KNOWLEDGE_EDITOR. Có thể bổ sung một metadata scalar required_role cho tài liệu có visibility là ROLE.
+Some knowledge bases grant access by role such as ADMIN, SECURITY_AUDITOR, or KNOWLEDGE_EDITOR. You can add a scalar metadata field required_role for documents with visibility ROLE.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -450,7 +450,7 @@ Ví dụ:
 }
 ~~~
 
-Khi principal có danh sách role đã được xác thực, thêm nhánh role vào accessFilter:
+When the principal has a verified list of roles, add a role branch to accessFilter:
 
 ~~~java
 String[] roleNames = principalRoles.toArray(String[]::new);
@@ -473,17 +473,17 @@ if (roleNames.length > 0) {
 }
 ~~~
 
-Trong đoạn mở rộng, principalRoles phải đến từ hệ thống xác thực/ủy quyền phía máy chủ. Không dùng danh sách role do request body gửi lên. Nếu người dùng không có role nào, không thêm nhánh role vào biểu thức. Việc này tránh tạo một điều kiện IN rỗng có hành vi khác nhau giữa các adapter.
+In this extension, principalRoles must come from the server-side authentication/authorization system. Never use a role list sent in the request body. If the user has no roles, omit the role branch from the expression. This avoids generating an empty IN condition whose behavior varies across adapters.
 
-Cần kiểm tra vector store đang dùng hỗ trợ IN và kiểu metadata tương ứng. Một số adapter có giới hạn khác nhau về toán tử, kiểu dữ liệu hoặc cách biểu diễn mảng. Nếu metadata role phức tạp, cân nhắc chuẩn hóa thành một bản ghi/chunk cho mỗi nhóm được cấp quyền hoặc dùng ACL store chuyên trách để tính tập quyền hiệu lực trước khi tạo filter.
+Verify that your vector store supports IN and the corresponding metadata type. Adapters differ in supported operators, data types, and array handling. If role metadata becomes complex, consider normalizing to one record/chunk per authorized group or using a dedicated ACL store to compute effective permissions before building the filter.
 
-## 8. Kiểm thử để chứng minh filter hoạt động
+## 8. Testing to Prove Filters Work
 
-Một unit test chỉ xác minh service gọi similaritySearch chưa đủ để chứng minh adapter thực thi đúng metadata filter. Nên kết hợp hai mức kiểm thử.
+A unit test checking only that the service calls similaritySearch is not enough to prove the adapter executes metadata filters properly. Combine two testing levels.
 
-### Unit test cho service
+### Unit Tests for the Service
 
-Dùng mock VectorStore để kiểm tra service tạo SearchRequest có query, topK, threshold và Filter.Expression. Test này kiểm tra wiring ở tầng ứng dụng, không kiểm tra khả năng thực thi filter của backend.
+Use a mock VectorStore to verify the service builds a SearchRequest with query, topK, threshold, and Filter.Expression. This tests application-layer wiring, not backend filter execution.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -511,7 +511,7 @@ class KnowledgeSearchServiceTest {
             new KnowledgeSearchService(vectorStore);
 
         service.search(
-            "quy định bảo mật",
+            "security policies",
             new KnowledgeSearchFilters("security", "vi"),
             new SearchPrincipal("user-42", "tenant-17")
         );
@@ -522,102 +522,101 @@ class KnowledgeSearchServiceTest {
         verify(vectorStore).similaritySearch(captor.capture());
 
         SearchRequest request = captor.getValue();
-        assertEquals("quy định bảo mật", request.getQuery());
+        assertEquals("security policies", request.getQuery());
         assertEquals(8, request.getTopK());
         assertNotNull(request.getFilterExpression());
     }
 }
 ~~~
 
-Nếu phiên bản Spring AI đang dùng có khác biệt ở getter hoặc chữ ký API, điều chỉnh test theo API của dependency đã khóa trong dự án. Mục tiêu của test này là bảo đảm service luôn gắn Filter.Expression vào SearchRequest.
+If the Spring AI version you use has getter or API signature differences, adjust the test to your project's pinned dependency API. The goal of this test is to ensure the service always attaches Filter.Expression to SearchRequest.
 
-### Integration test với PGvector
+### Integration Tests with PGvector
 
-Để chứng minh điều kiện category, language và ACL được thực thi trong backend, hãy chạy integration test với PostgreSQL có extension PGvector. Dùng Testcontainers hoặc môi trường PostgreSQL kiểm thử riêng đã bật extension.
+To prove category, language, and ACL conditions are enforced in the backend, run integration tests against PostgreSQL with the PGvector extension. Use Testcontainers or a dedicated test PostgreSQL instance with the extension enabled.
 
-Các bước kiểm thử:
+Test steps:
 
-1. Khởi tạo schema vector store và index với số chiều khớp EmbeddingModel.
-2. Tạo dữ liệu mẫu cho các trường hợp trong bảng doc-01 đến doc-07.
-3. Gắn đầy đủ metadata vào từng Document/chunk trước khi gọi vectorStore.add.
-4. Chạy truy vấn với user-42, tenant-17, category security và language vi.
-5. Kiểm tra kết quả không chứa tài liệu thuộc tenant-99 hoặc tài liệu PRIVATE của user-77.
-6. Thay principal sang người dùng tenant-99 và xác minh tập kết quả TENANT thay đổi theo tenant mới.
-7. Thử đổi category hoặc language và xác minh kết quả tương ứng bị loại.
-8. Chạy lại với các vector có mức tương đồng khác nhau để kiểm tra threshold không làm thay đổi logic ACL.
+1. Initialize the vector store schema and index with dimensions matching EmbeddingModel.
+2. Create sample data covering cases doc-01 through doc-07 from the table.
+3. Attach complete metadata to every Document/chunk before calling vectorStore.add.
+4. Run a query with user-42, tenant-17, category security, and language vi.
+5. Verify results contain no documents from tenant-99 and no PRIVATE documents owned by user-77.
+6. Switch the principal to a tenant-99 user and verify TENANT results shift to the new tenant.
+7. Change category or language and verify corresponding documents are excluded.
+8. Re-run with vectors of varying similarity levels to confirm thresholds never alter ACL logic.
 
-Với PGvector, metadata filter tổng quát của Spring AI được chuyển thành biểu thức truy vấn JSON path trên metadata. Cần bảo đảm schema, kiểu dữ liệu metadata và cấu hình adapter phù hợp. Nếu thay đổi tên schema/table hoặc metadata field, hãy kiểm tra lại cấu hình PGvector và kế hoạch index.
+With PGvector, Spring AI's generic metadata filter is translated into JSON path query expressions over metadata. Ensure the schema, metadata data types, and adapter configuration align. If you rename schemas/tables or metadata fields, re-verify PGvector configuration and index plans.
 
-## 9. Ma trận kiểm thử quyền truy cập
+## 9. Access Control Test Matrix
 
-Dùng ma trận sau làm tiêu chí chấp nhận cho bài thực hành:
+Use the following matrix as acceptance criteria for this practice:
 
-| Người dùng | Tenant | Tài liệu | Kết quả |
+| User | Tenant | Document | Outcome |
 |---|---|---|---|
-| user-42 | tenant-17 | PUBLIC của tenant bất kỳ | Cho phép |
-| user-42 | tenant-17 | TENANT thuộc tenant-17 | Cho phép |
-| user-42 | tenant-17 | TENANT thuộc tenant-99 | Từ chối |
-| user-42 | tenant-17 | PRIVATE của user-42 | Cho phép |
-| user-42 | tenant-17 | PRIVATE của user-77 | Từ chối |
-| user-77 | tenant-17 | PRIVATE của user-77 | Cho phép |
-| user-77 | tenant-17 | PRIVATE của user-42 | Từ chối |
-| user-99 | tenant-99 | TENANT thuộc tenant-99 | Cho phép |
+| user-42 | tenant-17 | PUBLIC of any tenant | Allow |
+| user-42 | tenant-17 | TENANT belonging to tenant-17 | Allow |
+| user-42 | tenant-17 | TENANT belonging to tenant-99 | Deny |
+| user-42 | tenant-17 | PRIVATE owned by user-42 | Allow |
+| user-42 | tenant-17 | PRIVATE owned by user-77 | Deny |
+| user-77 | tenant-17 | PRIVATE owned by user-77 | Allow |
+| user-77 | tenant-17 | PRIVATE owned by user-42 | Deny |
+| user-99 | tenant-99 | TENANT belonging to tenant-99 | Allow |
 
-Ngoài ma trận chính, cần có các ca kiểm thử lỗi:
+Beyond the core matrix, include error test cases:
 
-- category không nằm trong danh sách hỗ trợ.
-- language không được hỗ trợ.
-- principal thiếu userId hoặc tenantId.
-- metadata thiếu visibility hoặc có giá trị visibility không hợp lệ.
-- chunk mới được tạo nhưng không kế thừa tenant_id/owner_id.
-- vector store không hỗ trợ một toán tử filter bắt buộc.
-- backend lỗi khi thực thi filter.
-- client gửi tenantId của tổ chức khác trong request body.
+- category not in the supported allowlist.
+- unsupported language.
+- principal missing userId or tenantId.
+- metadata missing visibility or containing an invalid visibility value.
+- newly created chunk failing to inherit tenant_id/owner_id.
+- vector store not supporting a required filter operator.
+- backend failure while executing the filter.
+- client sending another organization's tenantId in the request body.
 
-Với trường hợp cuối, service phải bỏ qua tenantId từ client và sử dụng tenantId trong principal. Nếu không thể xác định principal hợp lệ, truy vấn phải thất bại.
+For the last case, the service must ignore the client-supplied tenantId and use the tenantId from the principal. If a valid principal cannot be resolved, the query must fail.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-**Chỉ lọc theo category và language.** Hai điều kiện này giới hạn chủ đề và ngôn ngữ, nhưng không xác định người dùng có quyền xem tài liệu hay không. ACL phải luôn có mặt trong truy vấn.
+**Filtering only by category and language.** These two conditions constrain topic and language, but do not check whether the user is permitted to read the document. ACL conditions must always be present in queries.
 
-**Dùng tenantId từ request.** Người dùng có thể thay tenantId để dò dữ liệu tổ chức khác. Tenant hiện tại phải đến từ danh tính đã xác thực và membership đã được kiểm tra.
+**Using tenantId from the request.** Users could swap tenantId to probe another organization's data. The current tenant must come from verified identity and membership checks.
 
-**Chỉ gắn ACL vào tài liệu cha.** VectorStore trả về chunk. Nếu metadata của chunk không có thông tin phân quyền, filter có thể không hoạt động đúng.
+**Attaching ACL only to the parent document.** VectorStore returns chunks. If chunk metadata lacks authorization fields, filtering may fail to enforce permissions.
 
-**Lọc quyền sau topK.** Tài liệu không hợp lệ có thể chiếm vị trí trong topK và đã được đọc vào tầng ứng dụng. Áp dụng filter ngay tại truy vấn VectorStore.
+**Filtering permissions after topK.** Unauthorized documents can fill topK slots and get read into the application layer. Apply filters inside the VectorStore query itself.
 
-**Dùng OR sai phạm vi.** Biểu thức category AND language AND public OR tenant có thể được hiểu thành (category AND language AND public) OR tenant. Khi đó nhánh tenant có thể bỏ qua category/language. Hãy nhóm rõ biểu thức access và kết hợp nhóm đó với các điều kiện nội dung bằng AND.
+**Scoping OR incorrectly.** An expression like category AND language AND public OR tenant may be parsed as (category AND language AND public) OR tenant. Then the tenant branch bypasses category/language. Explicitly group the access expression and combine that group with content conditions via AND.
 
-**Dùng chuỗi filter ghép từ input.** Nối trực tiếp giá trị client vào filter string dễ gây lỗi cú pháp và injection ở lớp biểu thức. Dùng FilterExpressionBuilder với giá trị đã được validate.
+**Concatenating filter strings from input.** Directly splicing client values into a filter string risks syntax errors and expression-layer injection. Use FilterExpressionBuilder with validated values.
 
-**Coi metadata filter là cơ chế authorization duy nhất.** Mọi đường truy cập tài liệu nguồn, file gốc, cache hoặc API khác vẫn phải kiểm tra quyền. Cần kiểm thử khả năng filter của adapter cụ thể và có phương án fail-closed khi backend không đáp ứng.
+**Treating metadata filters as the sole authorization mechanism.** Every path accessing source documents, raw files, caches, or other APIs must still check permissions. Test the specific adapter's filter support and fail closed if the backend cannot enforce it.
 
-**Không đồng bộ metadata khi thay đổi ACL.** Khi tài liệu đổi tenant, owner hoặc visibility, metadata của mọi chunk liên quan phải được cập nhật hoặc re-index. Nếu chỉ sửa bản ghi nguồn, vector store có thể tiếp tục dùng ACL cũ.
+**Failing to sync metadata when ACL changes.** When a document changes tenant, owner, or visibility, metadata across all related chunks must be updated or re-indexed. Updating only the source record leaves the vector store enforcing stale ACLs.
 
-**Dùng chung index mà không có ranh giới tenant phù hợp.** Metadata filtering là lựa chọn thuận tiện cho shared index, nhưng một số hệ thống cần collection/index riêng theo tenant, database row-level security hoặc kết hợp nhiều lớp bảo vệ. Hãy chọn theo yêu cầu cô lập và khả năng của backend.
+**Sharing an index without adequate tenant boundaries.** Metadata filtering is convenient for shared indexes, yet some systems require per-tenant collections/indexes, database row-level security, or defense in depth. Choose according to isolation requirements and backend capabilities.
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-Sau khi hoàn thành ví dụ cơ bản, thực hiện thêm các yêu cầu sau:
+After completing the basic example, implement the following extensions:
 
-1. Thêm category mới và cập nhật allowlist mà không sửa logic phân quyền.
-2. Thêm role SECURITY_AUDITOR và chỉ cho phép người dùng có role này tìm tài liệu visibility ROLE.
-3. Tạo test chứng minh người dùng tenant-17 không thể tìm tài liệu TENANT thuộc tenant-99.
-4. Tạo test chứng minh đổi language từ vi sang en làm thay đổi kết quả nhưng không mở rộng ACL.
-5. Mô phỏng chunk bị thiếu tenant_id và xác định bước ingest nào phải từ chối dữ liệu.
-6. Thay PGvector bằng một vector store khác có hỗ trợ metadata filtering, sau đó chạy lại ma trận kiểm thử để tìm khác biệt về toán tử và kiểu dữ liệu.
-7. Thiết kế quy trình cập nhật ACL: xác định document_id, tìm toàn bộ chunk liên quan, cập nhật metadata, rồi xác minh bằng truy vấn của người được phép và người không được phép.
+1. Add a new category and update the allowlist without modifying authorization logic.
+2. Add the SECURITY_AUDITOR role and allow only users with this role to retrieve ROLE-visibility documents.
+3. Write a test proving a tenant-17 user cannot retrieve TENANT documents belonging to tenant-99.
+4. Write a test proving switching language from vi to en changes results without widening ACLs.
+5. Simulate a chunk missing tenant_id and determine which ingestion step must reject the data.
+6. Swap PGvector for another vector store supporting metadata filtering, then re-run the test matrix to uncover operator or data-type differences.
+7. Design an ACL update workflow: identify document_id, locate all related chunks, update metadata, and verify with queries from authorized and unauthorized users.
 
-Một bài thực hành được xem là hoàn thành khi truy vấn luôn kết hợp category, language và ACL; tenant/user được lấy từ principal phía máy chủ; metadata được gắn nhất quán cho từng chunk; và integration test chứng minh backend không trả các tài liệu ngoài quyền.
+This practice is complete when queries always combine category, language, and ACL; tenant/user come from the server-side principal; metadata is consistently attached to every chunk; and integration tests prove the backend never returns unauthorized documents.
 
-## Kết luận
+## Conclusion
 
-Truy vấn vector cho kho tri thức nhiều tenant cần kết hợp mức tương đồng ngữ nghĩa với metadata filter. Category và language giới hạn nội dung phù hợp; visibility, tenant_id và owner_id giới hạn tài liệu mà người dùng được phép xem. Dùng FilterExpressionBuilder để tạo biểu thức có cấu trúc, gắn vào SearchRequest trước khi gọi VectorStore, và kiểm chứng hành vi bằng integration test trên backend thực tế. Khi ACL thay đổi, phải cập nhật metadata của mọi chunk để quyền truy cập trong chỉ mục luôn phản ánh chính sách hiện hành.
+Vector queries for multi-tenant knowledge bases must combine semantic similarity with metadata filters. Category and language narrow down relevant content; visibility, tenant_id, and owner_id restrict which documents a user may view. Use FilterExpressionBuilder to construct structured expressions, attach them to SearchRequest before calling VectorStore, and verify behavior with integration tests against the real backend. Whenever ACLs change, update metadata across all chunks so index-level permissions always reflect current policy.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Vector Databases và Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI — Vector Databases and Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI — PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [Spring AI API — FilterExpressionBuilder](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html)
 - [Spring AI API — SearchRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/SearchRequest.html)
-

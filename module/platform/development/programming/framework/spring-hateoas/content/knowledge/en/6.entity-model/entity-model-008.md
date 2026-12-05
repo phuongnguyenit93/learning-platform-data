@@ -1,17 +1,17 @@
-# Serialize EntityModel
+# Serializing EntityModel
 
-`EntityModel<T>` là kiểu representation của Spring HATEOAS dùng để bọc nội dung một tài nguyên cùng các liên kết hypermedia. Khi controller trả `EntityModel` qua Spring MVC, Spring HATEOAS phối hợp với Jackson và HTTP message converter để tuần tự hóa nội dung cùng các liên kết thành response HTTP. Với HAL JSON, dữ liệu của đối tượng được biểu diễn ở cấp tài nguyên và các liên kết được đặt trong `_links`.
+`EntityModel<T>` is a Spring HATEOAS representation type used to wrap a resource's content along with its hypermedia links. When a controller returns `EntityModel` via Spring MVC, Spring HATEOAS works with Jackson and HTTP message converters to serialize the content and links into an HTTP response. With HAL JSON, the object's data is represented at the resource level and the links are placed under `_links`.
 
-Quá trình này giúp API trả về một tài nguyên có thể được client đọc và điều hướng. Client nhận dữ liệu nghiệp vụ, tìm các quan hệ như `self`, `orders` hoặc `cancel`, rồi truy cập `href` tương ứng. Để response hoạt động đúng, ứng dụng cần có cấu hình hypermedia phù hợp và client cần thương lượng media type mà server hỗ trợ.
+This process enables an API to return a resource that clients can read and navigate. Clients receive business data, look up relations such as `self`, `orders`, or `cancel`, and follow the corresponding `href`. For the response to work properly, the application must have appropriate hypermedia configuration and the client must negotiate a media type supported by the server.
 
-## EntityModel chứa gì?
+## What does EntityModel contain?
 
-`EntityModel<T>` kế thừa cơ chế liên kết từ `RepresentationModel`. Nó chứa:
+`EntityModel<T>` inherits its linking mechanism from `RepresentationModel`. It contains:
 
-- **Content:** đối tượng dữ liệu kiểu `T`, thường là DTO dành cho API.
-- **Links:** tập hợp các liên kết `Link`, mỗi liên kết có quan hệ (`rel`) và đích (`href`).
+- **Content:** the data object of type `T`, usually an API DTO.
+- **Links:** a collection of `Link` instances, each having a relation (`rel`) and a target (`href`).
 
-Ví dụ tạo model đơn hàng:
+Example of creating an order model:
 
 ```java
 OrderResponse response = new OrderResponse(
@@ -27,31 +27,31 @@ EntityModel<OrderResponse> model = EntityModel.of(
 );
 ```
 
-`EntityModel.of(content, links...)` tạo model với nội dung và các liên kết ban đầu. Có thể tạo model trước rồi dùng `model.add(...)` để thêm link sau. `EntityModel` giữ dữ liệu và liên kết trong cùng một đối tượng representation; việc tuần tự hóa sẽ được thực hiện khi Spring ghi response.
+`EntityModel.of(content, links...)` creates a model with content and initial links. You can also create the model first and call `model.add(...)` to add links afterward. `EntityModel` holds data and links inside the same representation object; serialization occurs when Spring writes the response.
 
-## Luồng tuần tự hóa trong Spring MVC
+## Serialization flow in Spring MVC
 
-Khi một controller trả `EntityModel`, luồng xử lý ở mức khái quát như sau:
+When a controller returns `EntityModel`, the high-level processing flow is as follows:
 
 ```mermaid
 flowchart TD
-    A[Controller trả EntityModel] --> B[Spring MVC chọn HttpMessageConverter]
-    B --> C[Spring HATEOAS cung cấp Jackson hypermedia support]
-    C --> D[Tuần tự hóa content và links]
-    D --> E[HAL JSON: content fields và _links]
+    A[Controller returns EntityModel] --> B[Spring MVC selects HttpMessageConverter]
+    B --> C[Spring HATEOAS provides Jackson hypermedia support]
+    C --> D[Serializes content and links]
+    D --> E[HAL JSON: content fields and _links]
     E --> F[HTTP response]
-    F --> G[Client đọc dữ liệu và theo rel/href]
+    F --> G[Client reads data and follows rel/href]
 ```
 
-Spring MVC chọn converter dựa trên kiểu response, cấu hình ứng dụng và media type được thương lượng. Khi HAL converter được chọn, Jackson hypermedia support của Spring HATEOAS chuyển các link thành cấu trúc HAL. Vì vậy, controller chỉ cần trả về model; thông thường không cần tự gọi `ObjectMapper.writeValueAsString(...)` để tạo JSON.
+Spring MVC chooses a converter based on the response type, application configuration, and negotiated media type. When the HAL converter is selected, Spring HATEOAS's Jackson hypermedia support turns links into the HAL structure. Therefore, the controller simply returns the model; normally you do not need to call `ObjectMapper.writeValueAsString(...)` manually to produce JSON.
 
-## Cấu hình hỗ trợ HAL
+## Configuring HAL support
 
-### Với Spring Boot
+### With Spring Boot
 
-Trong ứng dụng Spring Boot, dependency `spring-boot-starter-hateoas` cung cấp Spring HATEOAS cùng các tích hợp cần thiết. Cấu hình tự động của Spring Boot thiết lập hỗ trợ hypermedia cho ứng dụng.
+In a Spring Boot application, the `spring-boot-starter-hateoas` dependency provides Spring HATEOAS along with the required integrations. Spring Boot auto-configuration sets up hypermedia support for the application.
 
-Ví dụ dependency trong Gradle:
+Example dependency in Gradle:
 
 ```groovy
 dependencies {
@@ -60,11 +60,11 @@ dependencies {
 }
 ```
 
-Khi dùng Spring Boot, nên để cấu hình tự động quản lý các converter và Jackson module. Nếu tự thay thế `ObjectMapper` hoặc `HttpMessageConverters`, cần bảo đảm cấu hình hypermedia của Spring HATEOAS vẫn được giữ lại.
+When using Spring Boot, let auto-configuration manage the converters and Jackson modules. If you replace `ObjectMapper` or `HttpMessageConverters` manually, make sure Spring HATEOAS's hypermedia configuration is preserved.
 
-### Với cấu hình Spring MVC thủ công
+### With manual Spring MVC configuration
 
-Nếu ứng dụng không dùng cấu hình tự động của Spring Boot, có thể bật hỗ trợ HAL bằng `@EnableHypermediaSupport`:
+If the application does not use Spring Boot auto-configuration, you can enable HAL support with `@EnableHypermediaSupport`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -77,11 +77,11 @@ public class HypermediaConfiguration {
 }
 ```
 
-Annotation này bật cơ chế hỗ trợ hypermedia cho loại HAL. Trong cấu hình MVC tùy chỉnh sâu hơn, hãy kiểm tra converter và Jackson module được đăng ký trong `RequestMappingHandlerAdapter` để bảo đảm `EntityModel` được xử lý đúng.
+This annotation enables hypermedia support for the HAL type. In heavily customized MVC configurations, check the converters and Jackson modules registered in `RequestMappingHandlerAdapter` to ensure `EntityModel` is processed properly.
 
-## Tuần tự hóa EntityModel thành HAL JSON
+## Serializing EntityModel to HAL JSON
 
-Giả sử DTO có cấu trúc như sau:
+Suppose the DTO has the following structure:
 
 ```java
 import java.math.BigDecimal;
@@ -94,7 +94,7 @@ public record OrderResponse(
 ) {}
 ```
 
-Assembler tạo `EntityModel` và gắn liên kết:
+The assembler creates `EntityModel` and attaches links:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -133,7 +133,7 @@ public class OrderModelAssembler
 }
 ```
 
-Controller trả về `EntityModel<OrderResponse>`:
+The controller returns `EntityModel<OrderResponse>`:
 
 ```java
 import java.util.List;
@@ -188,9 +188,9 @@ public class OrderController {
 }
 ```
 
-Các kiểu `Order`, `OrderService` và import của controller được lược bớt để tập trung vào kiểu trả về. Trong ứng dụng thực tế, cần thêm link `self` cho collection nếu client cần điều hướng về chính danh sách. Liên kết `cancel` chỉ được assembler thêm khi trạng thái đơn hàng cho phép; endpoint vẫn phải kiểm tra quyền và trạng thái khi nhận request.
+`Order`, `OrderService`, and some controller details are abbreviated to focus on the return types. In a real application, ensure the collection has a `self` link if clients need to navigate back to the list itself. The `cancel` link is added by the assembler only when the order status permits; the endpoint must still check permissions and status upon receiving a request.
 
-Khi client gửi request với `Accept: application/hal+json`, response HAL có dạng minh họa:
+When a client sends a request with `Accept: application/hal+json`, the HAL response looks like this illustrative example:
 
 ```http
 GET /api/orders/8a31 HTTP/1.1
@@ -216,17 +216,17 @@ Accept: application/hal+json
 }
 ```
 
-Các trường `id`, `status` và `total` đến từ content của `EntityModel`. Các quan hệ nằm trong `_links`; mỗi quan hệ trỏ tới một `href`. Content không bị đặt trong một thuộc tính tên `content` khi tuần tự hóa HAL thông thường. Client đọc các trường tài nguyên ở cấp ngoài cùng và khám phá các link theo `rel`.
+The fields `id`, `status`, and `total` come from the content of `EntityModel`. Relations appear under `_links`; each relation points to an `href`. Content is not nested under a property named `content` in standard HAL serialization. Clients read resource fields at the top level and discover links by `rel`.
 
-## Content negotiation: client yêu cầu HAL
+## Content negotiation: client requests HAL
 
-Header `Accept` cho biết media type mà client muốn nhận. Đối với HAL JSON, client gửi:
+The `Accept` header specifies the media type the client wants to receive. For HAL JSON, the client sends:
 
 ```http
 Accept: application/hal+json
 ```
 
-Spring MVC chọn converter có thể tạo media type phù hợp. Có thể giới hạn endpoint chỉ trả HAL bằng thuộc tính `produces`:
+Spring MVC selects a converter capable of producing the matching media type. You can restrict an endpoint to produce only HAL using the `produces` attribute:
 
 ```java
 @GetMapping(value = "/{id}", produces = "application/hal+json")
@@ -235,15 +235,15 @@ public EntityModel<OrderResponse> one(@PathVariable UUID id) {
 }
 ```
 
-Nếu client yêu cầu media type không được endpoint hỗ trợ, Spring MVC có thể trả `406 Not Acceptable`. Nếu ứng dụng cung cấp nhiều representation, có thể khai báo nhiều media type và cấu hình converter tương ứng. Cần thống nhất định dạng response với client thay vì giả định mọi client đều hiểu HAL.
+If a client requests a media type not supported by the endpoint, Spring MVC can return `406 Not Acceptable`. If the application serves multiple representations, you can declare multiple media types and configure corresponding converters. Agree on response formats with clients rather than assuming every client understands HAL.
 
-`Content-Type` của response cho biết định dạng thực tế server trả về. Khi kiểm thử, hãy xác nhận `Content-Type` tương thích với `application/hal+json`, đặc biệt khi ứng dụng có nhiều converter hoặc cấu hình MVC tùy chỉnh.
+The response `Content-Type` indicates the actual format the server returned. In tests, verify that `Content-Type` is compatible with `application/hal+json`, especially when the application has multiple converters or custom MVC configuration.
 
-## Jackson và các trường content
+## Jackson and content fields
 
-Jackson tuần tự hóa đối tượng content theo các quy tắc thông thường của DTO, đồng thời Spring HATEOAS xử lý các liên kết. Các annotation Jackson trên DTO như `@JsonProperty`, `@JsonIgnore` hoặc cấu hình đặt tên thuộc tính vẫn có thể ảnh hưởng tới phần content.
+Jackson serializes the content object according to standard DTO rules while Spring HATEOAS handles the links. Jackson annotations on the DTO such as `@JsonProperty`, `@JsonIgnore`, or property naming policies still affect the content section.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -255,19 +255,19 @@ public record CustomerResponse(
 ) {}
 ```
 
-Khi được bọc trong `EntityModel<CustomerResponse>`, trường `displayName` được xuất ra với tên `display_name`; các link vẫn được biểu diễn trong `_links`. Hãy dùng DTO để xác định rõ dữ liệu công khai của API, tránh đưa trực tiếp entity persistence vào response nếu entity có trường nội bộ, quan hệ lazy hoặc vòng tham chiếu.
+When wrapped in `EntityModel<CustomerResponse>`, the `displayName` field is serialized as `display_name`; links are still represented inside `_links`. Use DTOs to clearly define the API's public data, avoiding passing persistence entities directly into the response if the entity has internal fields, lazy associations, or circular references.
 
-Không nên tạo một `new ObjectMapper()` riêng để tự serialize `EntityModel` trong controller. ObjectMapper độc lập có thể không có module và cấu hình hypermedia mà Spring đã đăng ký. Hãy trả đối tượng representation từ controller để Spring MVC dùng converter đã cấu hình. Nếu ứng dụng thật sự cần serialize ngoài luồng MVC, phải cấu hình Jackson module và hypermedia support tương ứng theo phiên bản Spring HATEOAS đang dùng.
+Do not instantiate a separate `new ObjectMapper()` to manually serialize `EntityModel` in a controller. A standalone `ObjectMapper` may lack the hypermedia modules and configuration registered by Spring. Return the representation object from the controller so Spring MVC uses its configured converters. If the application genuinely needs to serialize outside the MVC pipeline, configure the corresponding Jackson modules and hypermedia support for the Spring HATEOAS version in use.
 
-## EntityModel và JSON thông thường
+## EntityModel and plain JSON
 
-`EntityModel` là một representation model, vì vậy kết quả serialization phụ thuộc vào media type và converter được chọn. Khi dùng HAL, cấu trúc `_links` tuân theo HAL. Nếu client yêu cầu `application/json` thông thường, không nên mặc định rằng nó sẽ nhận cùng hợp đồng HAL; hãy xác định rõ các media type được hỗ trợ và kiểm tra kết quả thương lượng nội dung.
+`EntityModel` is a representation model, so the serialization outcome depends on the negotiated media type and chosen converter. When using HAL, the `_links` structure follows HAL. If a client requests plain `application/json`, do not assume by default that it receives the same HAL contract; explicitly define supported media types and verify content negotiation behavior.
 
-Trong một API hypermedia, nên công bố media type rõ ràng để client biết cách đọc liên kết. Nếu cần HAL, dùng `application/hal+json` và bảo đảm server đã cấu hình HAL converter. Nếu cần một định dạng hypermedia khác, cấu hình loại hypermedia tương ứng và kiểm tra cấu trúc response theo định dạng đó.
+In a hypermedia API, publish clear media types so clients know how to interpret links. If HAL is needed, use `application/hal+json` and ensure the server has the HAL converter configured. If another hypermedia format is needed, configure the corresponding hypermedia type and test the response structure for that format.
 
-## Kiểm thử serialization của EntityModel
+## Testing EntityModel serialization
 
-Kiểm thử tích hợp với MockMvc có thể xác nhận cả dữ liệu content, cấu trúc link và media type:
+Integration tests with MockMvc can verify content data, link structure, and media type:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -288,7 +288,7 @@ mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với đơn hàng đã hoàn tất, có thể kiểm tra link `cancel` không xuất hiện:
+For a completed order, you can verify that the `cancel` link does not appear:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", deliveredOrderId)
@@ -298,7 +298,7 @@ mockMvc.perform(get("/api/orders/{id}", deliveredOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Kiểm thử riêng trường hợp client yêu cầu media type không hỗ trợ:
+Separately test the case where a client requests an unsupported media type:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
@@ -306,30 +306,30 @@ mockMvc.perform(get("/api/orders/{id}", pendingOrderId)
     .andExpect(status().isNotAcceptable());
 ```
 
-Kiểm thử `406` chỉ phù hợp khi endpoint thực sự giới hạn `produces` và không có converter khác đáp ứng `application/xml`. Nếu ứng dụng có converter XML, hãy chọn một media type chắc chắn không được hỗ trợ trong cấu hình kiểm thử.
+Testing for `406` is only appropriate when the endpoint actually restricts `produces` and no other converter handles `application/xml`. If the application has an XML converter, pick a media type definitely unsupported in the test configuration.
 
-## Những lỗi thường gặp khi serialize EntityModel
+## Common mistakes when serializing EntityModel
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Trả DTO hoặc entity mà không bọc model | Response không có liên kết hypermedia | Trả `EntityModel<T>` khi cần representation đơn có link |
-| Dùng `ObjectMapper` tự tạo | Thiếu cấu hình hypermedia hoặc serialize link sai | Dùng converter Spring MVC đã cấu hình |
-| Không cấu hình HAL support | Không tạo được response HAL như mong đợi | Dùng starter Spring Boot hoặc `@EnableHypermediaSupport` |
-| Client không gửi `Accept` phù hợp | Converter có thể chọn representation khác hoặc từ chối | Thống nhất và gửi `application/hal+json` |
-| Gắn link sai quan hệ | Client không tìm được khả năng mong đợi | Dùng `rel` ổn định và kiểm thử `_links` |
-| Đưa entity persistence trực tiếp vào content | Có thể lộ trường nội bộ hoặc gặp vòng tham chiếu | Dùng DTO cho dữ liệu công khai |
-| Xem link hành động là cơ chế phân quyền | Request trực tiếp có thể bỏ qua giao diện client | Kiểm tra quyền và trạng thái ở server |
+| Returning a DTO or entity without wrapping in a model | Response lacks hypermedia links | Return `EntityModel<T>` when a single linked representation is needed |
+| Using a manually instantiated `ObjectMapper` | Missing hypermedia config or incorrect link serialization | Use the Spring MVC configured converters |
+| Not configuring HAL support | Cannot produce expected HAL responses | Use the Spring Boot starter or `@EnableHypermediaSupport` |
+| Client does not send an appropriate `Accept` header | Converter may choose another representation or reject the request | Agree on and send `application/hal+json` |
+| Attaching links with wrong relations | Clients cannot find expected capabilities | Use stable `rel` values and test `_links` |
+| Putting persistence entities directly into content | May expose internal fields or hit circular references | Use DTOs for public data |
+| Treating action links as an authorization mechanism | Direct requests can bypass the client UI | Check permissions and state on the server |
 
-## Quy trình kiểm tra trước khi công bố response
+## Checklist before publishing a response
 
-1. Xác định DTO làm content của `EntityModel`.
-2. Tạo các link với quan hệ có ngữ nghĩa ổn định.
-3. Trả `EntityModel<T>` từ controller.
-4. Bảo đảm Spring HATEOAS và HAL converter được cấu hình.
-5. Thống nhất media type với client, thường là `application/hal+json`.
-6. Kiểm tra response thực tế: trường content, `_links` và `Content-Type`.
-7. Kiểm thử link theo trạng thái nghiệp vụ và quyền truy cập.
+1. Define a DTO as the content of `EntityModel`.
+2. Create links with relations that have stable semantics.
+3. Return `EntityModel<T>` from the controller.
+4. Ensure Spring HATEOAS and the HAL converter are configured.
+5. Align on the media type with clients, typically `application/hal+json`.
+6. Verify the actual response: content fields, `_links`, and `Content-Type`.
+7. Test links against business state and access permissions.
 
-## Kết luận
+## Conclusion
 
-Tuần tự hóa `EntityModel` là bước chuyển nội dung tài nguyên cùng các liên kết thành response hypermedia. Trong Spring MVC, controller trả model và HTTP message converter phối hợp với Jackson hypermedia support để tạo HAL JSON khi media type được thương lượng phù hợp. Cấu hình đúng, dùng DTO làm content, tạo link có quan hệ rõ ràng và kiểm thử cả `_links` lẫn `Content-Type` giúp API cung cấp response nhất quán để client đọc và điều hướng.
+Serializing `EntityModel` turns resource content and links into a hypermedia response. In Spring MVC, the controller returns the model and HTTP message converters cooperate with Jackson hypermedia support to generate HAL JSON when the media type is negotiated appropriately. Proper configuration, using DTOs as content, creating links with clear relations, and testing both `_links` and `Content-Type` help the API deliver consistent responses for clients to read and navigate.

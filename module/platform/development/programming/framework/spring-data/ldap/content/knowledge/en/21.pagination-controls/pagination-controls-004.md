@@ -1,60 +1,60 @@
-# Dùng `DirContextProcessor` để gửi và nhận LDAP controls
+# Using `DirContextProcessor` to Send and Receive LDAP Controls
 
-## 1. Vì sao cần xử lý LDAP controls?
+## 1. Why Handle LDAP Controls?
 
-Trong **Spring Data LDAP**, repository và `LdapTemplate` giúp ứng dụng Java tìm kiếm, đọc, cập nhật và ánh xạ entry của một dịch vụ thư mục. Entry được định danh bằng **DN** (*Distinguished Name*), tuân theo `objectClass` và schema; truy vấn thường xác định **base DN**, **scope** và **LDAP filter**.
+In **Spring Data LDAP**, repositories and `LdapTemplate` allow Java applications to search, read, update, and map entries in a directory service. Entries are identified by a **DN** (*Distinguished Name*), conform to `objectClass` and schema definitions, and queries typically specify a **base DN**, **scope**, and **LDAP filter**.
 
-Các thao tác thông thường như `ldapTemplate.search("ou=people", "(uid=alice)", mapper)` đáp ứng nhiều trường hợp. Nhưng một số yêu cầu cần giao tiếp thêm với LDAP server:
+Standard operations such as `ldapTemplate.search("ou=people", "(uid=alice)", mapper)` cover many use cases. However, some requirements demand additional communication with the LDAP server:
 
-- Tìm nhiều entry theo từng trang, với **Paged Results Control** (RFC 2696).
-- Yêu cầu server **sắp xếp kết quả** theo thuộc tính, với **Server Side Sort Control** (RFC 2891).
-- Áp dụng một điều kiện khẳng định trước khi sửa entry, với **Assertion Control** (RFC 4528), nếu client/server hỗ trợ.
-- Quan sát phản hồi đặc biệt của server đi kèm thao tác LDAP, không chỉ danh sách entry trả về.
+- Fetching many entries page by page, using the **Paged Results Control** (RFC 2696).
+- Asking the server to **sort results** by an attribute, using the **Server Side Sort Control** (RFC 2891).
+- Enforcing an assertion condition before modifying an entry, using the **Assertion Control** (RFC 4528), if supported by client and server.
+- Inspecting specialized server feedback accompanying an LDAP operation, beyond just the list of returned entries.
 
-Giao thức LDAPv3 cho phép gắn các **control** vào một request và tùy loại control, server có thể trả **response control**. Trong Spring LDAP, `DirContextProcessor` là điểm mở rộng giúp chạy mã **trước và sau một thao tác Search**, đặc biệt để gắn request control vào `LdapContext` và lấy response control sau khi Search kết thúc.
+The LDAPv3 protocol allows attaching **controls** to a request, and depending on the control, the server can return **response controls**. In Spring LDAP, `DirContextProcessor` is the extension hook that runs code **before and after a Search operation**, specifically to attach request controls to `LdapContext` and retrieve response controls after the Search completes.
 
-> **Đích học tập:** Hiểu vòng đời `preProcess`/`postProcess`, phân biệt các loại “control”, gửi và nhận control qua `LdapTemplate`, áp dụng ví dụ phân trang, đọc response sort và xử lý khả năng hỗ trợ của LDAP server một cách an toàn.
+> **Learning goal:** Understand the `preProcess`/`postProcess` lifecycle, distinguish the different kinds of "controls", send and receive controls via `LdapTemplate`, apply a pagination example, read a sort response, and handle LDAP server support safely.
 
-## 2. Phân biệt ba loại “controls”
+## 2. Distinguishing Three Types of "Controls"
 
-Từ *control* xuất hiện ở các tầng khác nhau và không nên dùng thay thế cho nhau.
+The word *control* appears at different layers and should not be used interchangeably.
 
-| Thành phần | Thuộc tầng nào? | Ví dụ và vai trò |
+| Component | Which layer? | Examples and role |
 | --- | --- | --- |
-| `javax.naming.directory.SearchControls` | **JNDI API** mô tả tham số tìm kiếm | Scope `OBJECT`/`ONELEVEL`/`SUBTREE`, các thuộc tính trả về, time limit và count limit |
-| `javax.naming.ldap.Control` | **LDAPv3 request/response controls** | OID, mức *criticality*, nội dung BER-encoded; gửi kèm LDAP request |
-| `org.springframework.ldap.core.DirContextProcessor` | **Điểm mở rộng của Spring LDAP** | `preProcess(ctx)` để chuẩn bị `LdapContext`, `postProcess(ctx)` để lấy response control |
+| `javax.naming.directory.SearchControls` | **JNDI API** describing search parameters | Scope `OBJECT`/`ONELEVEL`/`SUBTREE`, returning attributes, time limit, and count limit |
+| `javax.naming.ldap.Control` | **LDAPv3 request/response controls** | OID, *criticality* flag, BER-encoded payload; sent alongside LDAP requests |
+| `org.springframework.ldap.core.DirContextProcessor` | **Spring LDAP extension hook** | `preProcess(ctx)` to prepare `LdapContext`, `postProcess(ctx)` to read response controls |
 
-Ví dụ `SearchControls.setCountLimit(100)` là **giới hạn số kết quả của một lần Search**, **không phải** Simple Paged Results Control và không tự tạo cookie để lấy trang kế tiếp. Tương tự, việc đặt `SearchControls.SUBTREE_SCOPE` không yêu cầu server sort kết quả.
+For example, `SearchControls.setCountLimit(100)` is a **result count cap for a single Search**, **not** the Simple Paged Results Control, and it does not generate cookies to fetch subsequent pages. Likewise, setting `SearchControls.SUBTREE_SCOPE` does not ask the server to sort results.
 
-Một LDAP control có cấu trúc logic:
+An LDAP control has the logical structure:
 
 ```text
 Control
-├── controlType: OID (ví dụ 1.2.840.113556.1.4.319)
+├── controlType: OID (e.g., 1.2.840.113556.1.4.319)
 ├── criticality: true / false
-└── controlValue: bytes đã BER-encode (tùy control)
+└── controlValue: BER-encoded bytes (control-dependent)
 ```
 
-- **OID** định danh loại control.
-- **Criticality** cho biết mức bắt buộc xử lý. Nếu client đánh dấu *critical* và server không nhận ra/không hỗ trợ control trên thao tác đó, server phải từ chối với `unavailableCriticalExtension` (`unsupportedCriticalExtension` là cách diễn đạt đôi khi xuất hiện trong công cụ/lỗi, nhưng tên result code LDAP chuẩn là **`unavailableCriticalExtension`**, code 12).
-- Nếu **không critical**, server có thể bỏ qua control không hỗ trợ. Vì vậy, request không báo lỗi **không chứng minh** rằng tính năng đã thực sự được áp dụng.
-- **Response control** là thông tin riêng cho control đó, ví dụ cookie để tiếp tục trang sau hoặc mã kết quả của server-side sorting; không được nhầm với các `SearchResultEntry`.
+- **OID** identifies the control type.
+- **Criticality** indicates whether processing is mandatory. If the client marks a control *critical* and the server does not recognize or support that control for the operation, the server must reject it with `unavailableCriticalExtension` (`unsupportedCriticalExtension` is wording that sometimes appears in tools/errors, though the standard LDAP result code name is **`unavailableCriticalExtension`**, code 12).
+- If **non-critical**, the server may ignore an unsupported control. Therefore, a request completing without error **does not prove** the feature was actually applied.
+- **Response controls** carry control-specific feedback, such as a cookie to continue to the next page or a status code from server-side sorting; they must not be confused with `SearchResultEntry` items.
 
-### Một số OID hữu ích
+### Useful OIDs
 
-| Control | OID | Nhiệm vụ |
+| Control | OID | Purpose |
 | --- | --- | --- |
-| Simple Paged Results | `1.2.840.113556.1.4.319` | Yêu cầu phân trang và trao đổi cookie |
-| Server Side Sort request | `1.2.840.113556.1.4.473` | Yêu cầu sort trên server |
-| Server Side Sort response | `1.2.840.113556.1.4.474` | Phản hồi trạng thái sắp xếp |
-| Assertion Control | `1.3.6.1.1.12` | Ràng buộc điều kiện assertion cho thao tác hỗ trợ |
+| Simple Paged Results | `1.2.840.113556.1.4.319` | Requests pagination and exchanges cookies |
+| Server Side Sort request | `1.2.840.113556.1.4.473` | Requests sorting on the server |
+| Server Side Sort response | `1.2.840.113556.1.4.474` | Reports sorting status |
+| Assertion Control | `1.3.6.1.1.12` | Enforces an assertion condition on supported operations |
 
-Một control được định nghĩa cho một số loại LDAP operation nhất định; không phải control nào cũng sử dụng được với mọi lời gọi CRUD/repository. `DirContextProcessor` ở bài này được sử dụng trên **Search** theo API `LdapTemplate`.
+A control is defined for specific types of LDAP operations; not every control works with every CRUD/repository call. `DirContextProcessor` in this lesson is used on **Search** operations via the `LdapTemplate` API.
 
-## 3. Vòng đời của `DirContextProcessor` trong `LdapTemplate`
+## 3. Lifecycle of `DirContextProcessor` in `LdapTemplate`
 
-Giao diện trong Spring LDAP:
+The interface in Spring LDAP:
 
 ```java
 package org.springframework.ldap.core;
@@ -68,7 +68,7 @@ public interface DirContextProcessor {
 }
 ```
 
-Một ví dụ `LdapTemplate` có đủ các tham số:
+A `LdapTemplate` call with all parameters:
 
 ```java
 List<String> names = ldapTemplate.search(
@@ -80,37 +80,37 @@ List<String> names = ldapTemplate.search(
 );
 ```
 
-Vòng đời khi Search diễn ra bình thường:
+Lifecycle during a normal Search:
 
 ```mermaid
 sequenceDiagram
-    participant App as Dịch vụ Java
+    participant App as Java Service
     participant Proc as DirContextProcessor
     participant Ldap as LdapTemplate/JNDI
     participant Server as LDAP server
     App->>Ldap: search(base, filter, controls, mapper, processor)
     Ldap->>Proc: preProcess(DirContext)
-    Proc->>Ldap: gắn request control lên LdapContext
+    Proc->>Ldap: attach request control to LdapContext
     Ldap->>Server: LDAP SearchRequest + request controls
     Server-->>Ldap: SearchResultEntry... + SearchResultDone
-    Ldap->>Ldap: duyệt kết quả và gọi mapper
+    Ldap->>Ldap: iterate results and invoke mapper
     Ldap->>Proc: postProcess(DirContext)
-    Proc->>Ldap: đọc response controls / cập nhật state
-    Ldap-->>App: List kết quả + state processor để kiểm tra
+    Proc->>Ldap: read response controls / update state
+    Ldap-->>App: Result list + processor state for inspection
 ```
 
-**Điểm then chốt của lifecycle:**
+**Key lifecycle points:**
 
-1. `preProcess` chạy **trước Search** trên context mà thao tác sẽ dùng.
-2. `LdapTemplate` thực hiện Search và duyệt `NamingEnumeration`, ánh xạ các entry.
-3. `postProcess` chạy **sau khi xử lý kết quả thành công**, để đọc response controls trên context.
-4. Kết quả mapper (`List<Person>`, `List<String>`, v.v.) và trạng thái của processor (cookie, sort status) là **hai kênh dữ liệu khác nhau**.
+1. `preProcess` runs **before the Search** on the context that the operation will use.
+2. `LdapTemplate` executes the Search, iterates over `NamingEnumeration`, and maps the entries.
+3. `postProcess` runs **after results are processed successfully**, to read response controls from the context.
+4. The mapper output (`List<Person>`, `List<String>`, etc.) and the processor state (cookie, sort status) are **two separate data channels**.
 
-`postProcess` **không phải finally-hook bảo đảm chạy trong mọi trường hợp lỗi**. Nếu server trả exception hoặc callback xử lý kết quả thất bại, đừng giả định processor đã có response control hợp lệ. Trạng thái của một processor nên được coi là gắn với **một lần thực thi hoặc một chuỗi Search có vòng đời rõ ràng**.
+`postProcess` **is not a finally-hook guaranteed to execute on every error**. If the server throws an exception or the result-processing callback fails, do not assume the processor holds valid response controls. A processor's state should be scoped to **a single execution or a Search sequence with an explicit lifecycle**.
 
-### Vì sao phải dùng `LdapContextSource`?
+### Why Must `LdapContextSource` Be Used?
 
-Tham số của `DirContextProcessor` được khai báo là `DirContext` để dùng chung JNDI. Nhưng xử lý LDAPv3 controls cần những API chỉ có trên **`javax.naming.ldap.LdapContext`**, đặc biệt:
+`DirContextProcessor` parameters are typed as `DirContext` for general JNDI compatibility. However, handling LDAPv3 controls requires APIs present only on **`javax.naming.ldap.LdapContext`**, specifically:
 
 ```java
 LdapContext ldapContext = (LdapContext) ctx;
@@ -120,11 +120,11 @@ ldapContext.setRequestControls(...);
 ldapContext.getResponseControls();
 ```
 
-Vì vậy, Spring LDAP khuyến nghị dùng **`LdapContextSource`** khi cần controls. Nếu truyền vào một `DirContext` không phải `LdapContext`, không nên ép kiểu mù quáng. Các helper của Spring LDAP có thể chủ động từ chối context không tương thích.
+Therefore, Spring LDAP recommends **`LdapContextSource`** whenever controls are needed. If passed a `DirContext` that is not an `LdapContext`, do not cast blindly. Spring LDAP helpers can actively reject incompatible contexts.
 
-## 4. Cấu hình kết nối và điều kiện server
+## 4. Connection Configuration and Server Prerequisites
 
-Giả sử server có cây:
+Suppose the server has the tree:
 
 ```text
 dc=example,dc=org
@@ -139,7 +139,7 @@ dc=example,dc=org
     └── cn=reviewers
 ```
 
-Ứng dụng Spring Boot có thể dùng cấu hình:
+A Spring Boot application might use:
 
 ```yaml
 spring:
@@ -150,11 +150,11 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Với base trên, Search base `"ou=people"` thường được hiểu **tương đối với** `dc=example,dc=org`. Quyền của bind identity và schema server vẫn quyết định entry/thuộc tính nào được đọc.
+With this base configured, a Search base of `"ou=people"` is typically interpreted **relative to** `dc=example,dc=org`. Bind identity permissions and server schema still determine which entries/attributes can be read.
 
-### Kiểm tra server có hỗ trợ control chưa
+### Checking Whether the Server Supports a Control
 
-LDAP server thường công bố `supportedControl` tại **Root DSE** (DN rỗng). Có thể dùng OpenLDAP client để hỏi:
+LDAP servers typically publish `supportedControl` on the **Root DSE** (empty DN). You can query it using the OpenLDAP client:
 
 ```bash
 ldapsearch -LLL -x \
@@ -163,40 +163,40 @@ ldapsearch -LLL -x \
   -b "" -s base "(objectClass=*)" supportedControl
 ```
 
-Nếu output có `supportedControl: 1.2.840.113556.1.4.319`, server quảng bá Paged Results Control. Nếu có `1.2.840.113556.1.4.473`, server quảng bá server-side sort request control.
+If the output contains `supportedControl: 1.2.840.113556.1.4.319`, the server advertises the Paged Results Control. If it contains `1.2.840.113556.1.4.473`, the server advertises the server-side sort request control.
 
-Cần kiểm tra **đúng endpoint, phiên bản server và tài khoản bind** mà ứng dụng sử dụng; một số hệ thống giới hạn thuộc tính Root DSE hoặc hỗ trợ tính năng tùy cấu hình. OID xuất hiện chỉ là tín hiệu **có khả năng hỗ trợ**, chưa thay thế được một test Search thật có request và response control.
+Check the **exact endpoint, server version, and bind account** your application uses; some deployments restrict Root DSE attributes or enable features conditionally. Seeing the OID is only an indication of **potential support** and does not replace a real Search test with request and response controls.
 
-## 5. Gửi và nhận Paged Results Control bằng processor có sẵn
+## 5. Sending and Receiving Paged Results Control with a Built-in Processor
 
-Đây là ví dụ quan trọng nhất để thấy hai chiều điều khiển.
+This is the most important example for seeing bidirectional control handling.
 
-### 5.1. Ý tưởng giao thức
+### 5.1. Protocol Idea
 
-Với RFC 2696, Search đầu tiên mang:
+With RFC 2696, the first Search carries:
 
 ```text
 request control:
   OID: 1.2.840.113556.1.4.319
   pageSize: 100
-  cookie: rỗng
+  cookie: empty
 ```
 
-LDAP server trả một tập entry cùng response control:
+The LDAP server returns a batch of entries along with a response control:
 
 ```text
 response control:
-  resultSize: ước lượng tổng số entry (có thể 0)
-  cookie: bytes do server tạo (khác rỗng nếu có thể tiếp tục)
+  resultSize: estimated total entries (may be 0)
+  cookie: server-generated bytes (non-empty if continuation is possible)
 ```
 
-Client lặp lại **cùng Search** với cookie mới; kết thúc khi cookie response rỗng. Cookie là **opaque**, không phải số trang, offset hoặc một token có thể giải mã và gửi tùy ý giữa các kết nối.
+The client repeats **the same Search** with the new cookie and stops when the response cookie is empty. The cookie is **opaque**, not a page number, offset, or token you can decode and send arbitrarily across connections.
 
-### 5.2. Ví dụ Spring LDAP 4.1 trở lên
+### 5.2. Spring LDAP 4.1 and Later Example
 
-Từ Spring LDAP 4.1, có lớp **`PagedResultsControlExchangeDirContextProcessor`** thay cho cách dùng cũ `PagedResultsDirContextProcessor` (đã được đánh dấu deprecated trong API mới). Lớp này kết hợp việc gắn request control trong `preProcess` và đọc response control trong `postProcess`.
+Starting in Spring LDAP 4.1, **`PagedResultsControlExchangeDirContextProcessor`** replaces the older `PagedResultsDirContextProcessor` (which is deprecated in the newer API). This class combines attaching the request control in `preProcess` and reading the response control in `postProcess`.
 
-Ví dụ dưới dùng `LdapTemplate` thông qua `LdapOperations`, đồng thời giữ **một kết nối** giữa các trang:
+The example below uses `LdapTemplate` via `LdapOperations`, while maintaining **one connection** across pages:
 
 ```java
 import java.util.ArrayList;
@@ -243,10 +243,10 @@ public class DirectoryPagedReader {
                         processor
                     );
 
-                    // Không được coi thiếu response là "đã hết trang".
+                    // Do not treat a missing response as "no more pages".
                     if (processor.getExchange().getResponse() == null) {
                         throw new IllegalStateException(
-                            "Server không trả Paged Results response control"
+                            "Server did not return Paged Results response control"
                         );
                     }
 
@@ -264,37 +264,37 @@ public class DirectoryPagedReader {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `SearchControls` đặt **scope** và danh sách thuộc tính; **không** tự phân trang.
-- `PagedResultsControlExchangeDirContextProcessor(100)` chuẩn bị request control trang đầu.
-- Trong mỗi `operations.search(...)`, Spring LDAP gọi `preProcess`, Search, rồi `postProcess`. Processor nhận **response control** và chuẩn bị cookie cho request tiếp theo.
-- `processor.hasMore()` dùng trạng thái từ response. Với server không trả response control, đoạn ví dụ **ném lỗi rõ ràng**, không coi một trang kết quả là toàn bộ dữ liệu.
-- `SingleContextSource.doWithSingleContext(...)` giữ cùng **LDAP connection** trong toàn bộ chuỗi trang. Đây là yêu cầu quan trọng được tài liệu Spring LDAP nêu rõ để cookie tiếp tục hợp lệ.
-- Sau khi xong, context được quản lý theo vòng đời callback. Không giữ processor và cookie dùng chung giữa nhiều request HTTP/luồng Java.
+- `SearchControls` sets the **scope** and returning attributes; it does **not** paginate on its own.
+- `PagedResultsControlExchangeDirContextProcessor(100)` prepares the first-page request control.
+- Inside each `operations.search(...)`, Spring LDAP calls `preProcess`, executes the Search, and calls `postProcess`. The processor receives the **response control** and prepares the cookie for the next request.
+- `processor.hasMore()` uses state from the response. When the server fails to return a response control, the snippet **throws an explicit error** rather than treating one page of results as the full dataset.
+- `SingleContextSource.doWithSingleContext(...)` keeps the same **LDAP connection** across the entire page sequence. This is a critical requirement noted in Spring LDAP documentation for cookies to remain valid.
+- Afterward, the context is managed by the callback lifecycle. Do not retain and share the processor and cookie across multiple HTTP requests or Java threads.
 
-Ví dụ thu thập dữ liệu vào `List` để minh họa. Trong ứng dụng đồng bộ/export lớn, nên xử lý **từng trang**, giới hạn tổng số entry/thời gian, kiểm soát bộ nhớ và có bước đối soát. Không dùng kết quả của paged search như một snapshot nhất quán của directory khi entry có thể thay đổi giữa các request.
+The example gathers data into a `List` for illustration. In large sync/export applications, process **page by page**, cap total entries/duration, control memory, and include reconciliation. Do not rely on paged search results as a consistent directory snapshot when entries may change between requests.
 
-### 5.3. Giữ nguyên điều kiện truy vấn giữa các trang
+### 5.3. Keeping Query Conditions Identical Across Pages
 
-Một chuỗi paging cần dùng cùng:
+A paging sequence must keep the same:
 
-- Base DN và scope.
-- LDAP filter đã được encode an toàn.
-- Danh sách thuộc tính yêu cầu và các controls liên quan.
-- Connection/server hợp lệ cho cookie.
+- Base DN and scope.
+- Safely encoded LDAP filter.
+- List of requested attributes and related controls.
+- Valid connection/server for the cookie.
 
-RFC 2696 cho phép điều chỉnh một số trường như page size khi tiếp tục, nhưng thay base/filter tùy ý làm cookie không còn phản ánh đúng chuỗi tìm kiếm. Với đầu vào đến từ người dùng, hãy tạo filter bằng `LdapQueryBuilder`, `EqualsFilter` hoặc bộ mã hóa phù hợp; ví dụ filter cố định ở trên chỉ phục vụ minh họa.
+RFC 2696 allows adjusting certain fields like page size when continuing, but changing the base/filter arbitrarily breaks the relationship between the cookie and the search sequence. For user-supplied input, build filters using `LdapQueryBuilder`, `EqualsFilter`, or a proper encoder; the hardcoded filter above is for illustration only.
 
-Cookie trả về có thể hết hạn, bị hủy hoặc không còn sử dụng được nếu connection/server thay đổi. Khi timeout hoặc mất kết nối, không tự biến cookie thành “resume token” có thể lưu lâu; cần khởi động lại và/hoặc dùng giải pháp đồng bộ theo DN/định danh phù hợp.
+Returned cookies can expire, be canceled, or become unusable if the connection/server changes. On timeout or connection loss, do not convert a cookie into a long-lived "resume token"; restart the sequence and/or use a DN/identifier-based sync strategy.
 
-### 5.4. Vì sao gọi `LdapTemplate.search` riêng lẻ trong vòng lặp có thể sai?
+### 5.4. Why Calling `LdapTemplate.search` Separately in a Loop Can Fail
 
-Mặc định mỗi lời gọi `LdapTemplate` có thể nhận context từ `ContextSource` rồi giải phóng nó sau Search. Vì vậy:
+By default, each `LdapTemplate` call may borrow a context from `ContextSource` and release it after the Search. Therefore:
 
 ```java
-// Minh họa sai về vòng đời kết nối:
-// Không bảo đảm cùng underlying LDAP connection cho mọi lần gọi.
+// Illustrates incorrect connection lifecycle:
+// Does not guarantee the same underlying LDAP connection across all calls.
 do {
     ldapTemplate.search(
         "ou=people", filter, controls, mapper, processor
@@ -302,15 +302,15 @@ do {
 } while (processor.hasMore());
 ```
 
-`SingleContextSource` bảo đảm các lời gọi trong callback sử dụng cùng connection. Một cấu hình transaction-aware với `ContextSourceTransactionManager` cũng có thể tái sử dụng connection nếu được thiết lập đúng, nhưng **không có nghĩa paging tự tạo giao dịch dữ liệu nguyên tử**.
+`SingleContextSource` guarantees that calls inside the callback use the same connection. A transaction-aware setup with `ContextSourceTransactionManager` can also reuse connections if configured properly, though **that does not mean paging automatically creates an atomic data transaction**.
 
-## 6. Viết một `DirContextProcessor` tùy chỉnh
+## 6. Writing a Custom `DirContextProcessor`
 
-Processor không chỉ phục vụ paging. Với những control riêng, ta có thể mở rộng `AbstractRequestControlDirContextProcessor`, là base class giúp **bảo toàn các request control đang có** và bổ sung control mới vào `LdapContext`.
+Processors are not limited to paging. For custom controls, you can extend `AbstractRequestControlDirContextProcessor`, a base class that **preserves existing request controls** and appends the new control to `LdapContext`.
 
-### 6.1. Ví dụ gửi Server Side Sort Control, đọc SortResponseControl
+### 6.1. Example: Sending Server Side Sort Control, Reading SortResponseControl
 
-JNDI cung cấp `SortControl` và `SortResponseControl`. Ví dụ dưới yêu cầu sắp xếp tăng dần theo thuộc tính `cn` và kiểm tra phản hồi. Server phải hỗ trợ RFC 2891 và ACL/schema phải cho phép sắp xếp theo thuộc tính được chọn.
+JNDI provides `SortControl` and `SortResponseControl`. The example below requests ascending sorting by `cn` and inspects the response. The server must support RFC 2891, and ACLs/schema must permit sorting on the chosen attribute.
 
 ```java
 import java.io.IOException;
@@ -330,7 +330,7 @@ public final class SortByCnProcessor
     private boolean confirmedSorted;
 
     public SortByCnProcessor() throws IOException {
-        // critical=true: không âm thầm nhận kết quả chưa sắp xếp.
+        // critical=true: do not silently accept unsorted results.
         this.request = new SortControl("cn", true);
     }
 
@@ -342,20 +342,20 @@ public final class SortByCnProcessor
     @Override
     public void postProcess(DirContext ctx) throws NamingException {
         if (!(ctx instanceof LdapContext ldapCtx)) {
-            throw new NamingException("Cần LdapContext để đọc controls");
+            throw new NamingException("LdapContext is required to read controls");
         }
 
         Control[] responses = ldapCtx.getResponseControls();
         if (responses == null) {
             throw new NamingException(
-                "Không nhận được SortResponseControl");
+                "Did not receive SortResponseControl");
         }
 
         for (Control control : responses) {
             if (control instanceof SortResponseControl sortResponse) {
                 if (!sortResponse.isSorted()) {
                     throw new NamingException(
-                        "Server không thể sắp xếp: LDAP result="
+                        "Server could not sort: LDAP result="
                         + sortResponse.getResultCode());
                 }
                 confirmedSorted = true;
@@ -364,7 +364,7 @@ public final class SortByCnProcessor
         }
 
         throw new NamingException(
-            "Server không trả SortResponseControl");
+            "Server did not return SortResponseControl");
     }
 
     public boolean isConfirmedSorted() {
@@ -373,7 +373,7 @@ public final class SortByCnProcessor
 }
 ```
 
-Cách gọi:
+How to invoke it:
 
 ```java
 import java.io.IOException;
@@ -407,37 +407,37 @@ public class SortedPeopleService {
 
         if (!processor.isConfirmedSorted()) {
             throw new IllegalStateException(
-                "Chưa xác nhận server-side sorting");
+                "Server-side sorting was not confirmed");
         }
         return names;
     }
 }
 ```
 
-**Điều cần đọc kỹ trong mã:**
+**What to read closely in this code:**
 
-- `createRequestControl()` tạo request control. `AbstractRequestControlDirContextProcessor` cung cấp phần `preProcess` để thêm control vào context, tránh tự ghi đè mảng controls đang có.
-- `postProcess` lấy **response controls** qua `LdapContext.getResponseControls()` **sau** Search, rồi kiểm tra server có xác nhận sắp xếp hay không.
-- `critical=true` yêu cầu tính năng. Nếu server không hỗ trợ, lỗi có thể đến trực tiếp từ Search thay vì vào nhánh kiểm tra response.
-- Việc giải mã response phụ thuộc JNDI LDAP provider. Với provider không tự trả `SortResponseControl`, có thể cần response control factory/decoder tương ứng; **không được tự coi mọi `Control` có cùng OID là đã giải mã thành công**.
-- Một số server hỗ trợ paging nhưng không hỗ trợ sorting. Không tự giả định mọi loại control đều có mặt nếu chỉ biết server là LDAPv3.
-- Processor ở đây có **state (`confirmedSorted`)** nên cần tạo mới cho mỗi thao tác. Không giữ một instance dùng đồng thời nhiều luồng.
+- `createRequestControl()` builds the request control. `AbstractRequestControlDirContextProcessor` supplies `preProcess` to append the control to the context without overwriting any existing controls array.
+- `postProcess` retrieves **response controls** via `LdapContext.getResponseControls()` **after** the Search, then checks whether the server confirmed sorting.
+- `critical=true` requires the feature. If the server lacks support, an error may come directly from the Search instead of reaching the response check branch.
+- Response decoding depends on the JNDI LDAP provider. With providers that do not automatically return `SortResponseControl`, a corresponding response control factory/decoder may be required; **never assume every `Control` with a matching OID has already been decoded successfully**.
+- Some servers support paging but not sorting. Do not assume every control type is available just because a server speaks LDAPv3.
+- This processor holds **state (`confirmedSorted`)**, so instantiate a fresh one per operation. Never share one instance concurrently across threads.
 
-Ví dụ làm rõ vòng đời hai chiều; đối với Spring LDAP **4.1 trở lên**, có thể cân nhắc các lớp `SortControlExchange` và `ControlExchangeDirContextProcessor` thay cho tự triển khai, tùy API phiên bản dự án sử dụng. Lớp cũ `SortControlDirContextProcessor` đã deprecated trong dòng API mới.
+This example clarifies the bidirectional lifecycle; for Spring LDAP **4.1 and later**, consider `SortControlExchange` and `ControlExchangeDirContextProcessor` instead of custom implementations, depending on your project's API version. The older `SortControlDirContextProcessor` is deprecated in the newer API line.
 
-### 6.2. Nếu phải tự triển khai `DirContextProcessor` trực tiếp
+### 6.2. If You Must Implement `DirContextProcessor` Directly
 
-Khi không kế thừa helper của Spring LDAP, hai phương thức cần tự xử lý:
+When not extending a Spring LDAP helper, two methods must be handled manually:
 
 ```java
 @Override
 public void preProcess(DirContext ctx) throws NamingException {
     LdapContext ldapCtx = (LdapContext) ctx;
 
-    // Đọc controls đang gắn, thêm control mới, không làm mất
-    // controls do framework hoặc thư viện khác thiết lập.
+    // Read existing controls, add the new control, without losing
+    // controls set by the framework or other libraries.
     Control[] existing = ldapCtx.getRequestControls();
-    // ... tạo mảng Control[] mới, giữ existing, thêm control mới ...
+    // ... create new Control[] array, preserve existing, append new control ...
     // ldapCtx.setRequestControls(combined);
 }
 
@@ -445,63 +445,63 @@ public void preProcess(DirContext ctx) throws NamingException {
 public void postProcess(DirContext ctx) throws NamingException {
     LdapContext ldapCtx = (LdapContext) ctx;
     Control[] response = ldapCtx.getResponseControls();
-    // ... tìm đúng OID, decode response, kiểm tra status ...
+    // ... find matching OID, decode response, check status ...
 }
 ```
 
-Đây là **phác thảo có chủ ý**, không phải đoạn code chạy độc lập. Khi tự cài đặt cần thêm import, kiểm tra `null`, xử lý context không tương thích, tránh control trùng OID, quản lý lỗi và trạng thái kết nối.
+This is an **intentional sketch**, not a standalone runnable snippet. When implementing it yourself, add imports, `null` checks, incompatible-context handling, duplicate-OID protection, error handling, and connection state management.
 
-Một request có thể mang **nhiều control**, vì vậy `setRequestControls(new Control[]{myControl})` nếu dùng mà không xét controls có sẵn có thể vô tình loại bỏ control do thành phần khác đặt. Khi áp dụng một control mới, luôn cân nhắc criticality, thứ tự, khả năng kết hợp và API lifecycle.
+A request can carry **multiple controls**, so calling `setRequestControls(new Control[]{myControl})` without checking existing controls can accidentally wipe out controls set by other components. Whenever applying a new control, consider criticality, ordering, combinability, and API lifecycle.
 
-## 7. Các helper phù hợp với các thế hệ Spring LDAP
+## 7. Choosing Helpers Across Spring LDAP Generations
 
-Cấu trúc API về controls thay đổi theo phiên bản; phải đối chiếu dependency của dự án:
+Control APIs evolve across versions; always check your project's dependencies:
 
-| Trường hợp | API nên cân nhắc | Lưu ý |
+| Use case | API to consider | Notes |
 | --- | --- | --- |
-| Muốn xử lý trước/sau Search | `DirContextProcessor` | Interface tổng quát, callback nhận `DirContext` |
-| Tự thêm **một** request control | `AbstractRequestControlDirContextProcessor` | Helper bảo toàn request controls hiện hữu; lớp con cài `createRequestControl` và `postProcess` |
-| Paging trên Spring LDAP 4.1+ | `PagedResultsControlExchangeDirContextProcessor` | API hiện hành cho cookie + `hasMore()` |
-| Paging trên phiên bản cũ | `PagedResultsDirContextProcessor` | Còn gặp trong code cũ; deprecated trên API mới |
-| Gửi/nhận control kiểu tổng quát ở 4.1+ | `ControlExchange<S,T>` và `ControlExchangeDirContextProcessor` | Trừu tượng hóa request control, response control và trạng thái |
-| Sort ở 4.1+ | `SortControlExchange` kết hợp processor tổng quát | Thay thế hướng dùng `SortControlDirContextProcessor` cũ |
-| Kết hợp nhiều processors | API aggregate của phiên bản đang dùng hoặc processor tùy chỉnh | Tránh trùng control, phụ thuộc thứ tự và kiểm thử server |
+| Custom pre/post-Search logic | `DirContextProcessor` | General interface; callback receives `DirContext` |
+| Adding **one** request control yourself | `AbstractRequestControlDirContextProcessor` | Helper preserving existing request controls; subclasses implement `createRequestControl` and `postProcess` |
+| Paging on Spring LDAP 4.1+ | `PagedResultsControlExchangeDirContextProcessor` | Current API for cookie + `hasMore()` |
+| Paging on older versions | `PagedResultsDirContextProcessor` | Still seen in legacy code; deprecated in newer APIs |
+| Generic control send/receive in 4.1+ | `ControlExchange<S,T>` and `ControlExchangeDirContextProcessor` | Abstracts request control, response control, and state |
+| Sorting in 4.1+ | `SortControlExchange` with generic processor | Replaces the older `SortControlDirContextProcessor` pattern |
+| Combining multiple processors | Aggregate API of your version or a custom processor | Avoid duplicate controls, ordering dependencies, and test against the server |
 
-Không phải control nào cũng cần tự viết processor; **ưu tiên helper có sẵn** khi yêu cầu thông dụng và phiên bản thư viện hỗ trợ. Không chép nguyên ví dụ của Spring LDAP 3.x vào dự án 4.x mà không kiểm tra tên lớp, import và deprecated API.
+Not every control requires writing a custom processor; **prefer built-in helpers** for common needs when supported by your library version. Never copy Spring LDAP 3.x examples verbatim into a 4.x project without checking class names, imports, and deprecated APIs.
 
-### `LdapRepository` có tự gửi controls không?
+### Does `LdapRepository` Automatically Send Controls?
 
-Spring Data LDAP repository hữu ích cho CRUD và các method tìm kiếm, nhưng **không nên mặc định** mọi query repository đều có thể nhận một `DirContextProcessor` do người gọi cung cấp. Khi cần control ở mức LDAP Search cụ thể (paging, sorting hoặc vendor control), thường đặt xử lý trong một dịch vụ dùng `LdapTemplate` hoặc API Spring LDAP tương ứng; repository vẫn có thể phục vụ các truy vấn đơn giản.
+Spring Data LDAP repositories are useful for CRUD and query methods, but **do not assume** every repository query can accept a caller-supplied `DirContextProcessor`. When you need specific LDAP Search-level controls (paging, sorting, or vendor controls), place that logic in a service using `LdapTemplate` or the appropriate Spring LDAP API; repositories can continue serving simple queries.
 
-Nếu muốn cả repository và `LdapTemplate` cùng dùng directory, cần thống nhất `ContextSource`, base DN, TLS, credential và transaction/connection policy.
+If both repositories and `LdapTemplate` access the directory, align their `ContextSource`, base DN, TLS, credentials, and transaction/connection policies.
 
-## 8. Xử lý khi server bỏ qua hoặc từ chối control
+## 8. Handling When the Server Ignores or Rejects a Control
 
-### 8.1. Criticality và response control
+### 8.1. Criticality and Response Controls
 
-| Tình huống | Hành vi có thể xảy ra | Cách ứng dụng xử lý |
+| Situation | Likely behavior | How the application handles it |
 | --- | --- | --- |
-| Server hỗ trợ control | Thao tác thành công, trả response control nếu đặc tả yêu cầu | Decode response và xác minh kết quả cụ thể |
-| Server không hỗ trợ, control **critical** | Search bị từ chối (`unavailableCriticalExtension`, code 12) | Báo lỗi rõ ràng, không coi như thành công |
-| Server không hỗ trợ, control **non-critical** | Server có thể bỏ qua control và vẫn trả SearchResultEntry | Không kết luận có paging/sort chỉ vì Search thành công |
-| Server hỗ trợ nhưng từ chối do giới hạn | Thời gian, tài nguyên, ACL hoặc policy không cho phép | Phân biệt lỗi với “không có kết quả”, giới hạn/retry thích hợp |
-| Không thấy response control cần thiết | Chưa chắc control được xử lý, provider có thể không decode | Kiểm tra OID, version, connection, server và đường trả response |
+| Server supports control | Operation succeeds, returns response control if required by spec | Decode response and verify specific outcome |
+| Server lacks support, control is **critical** | Search is rejected (`unavailableCriticalExtension`, code 12) | Report an explicit error; do not treat as success |
+| Server lacks support, control is **non-critical** | Server may ignore control and still return SearchResultEntry items | Do not conclude paging/sorting occurred merely because Search succeeded |
+| Server supports it but rejects due to limits | Time, resources, ACLs, or policies disallow it | Distinguish errors from "zero results"; apply appropriate limits/retries |
+| Expected response control missing | Uncertain whether control was processed; provider might not decode it | Verify OID, version, connection, server, and response pipeline |
 
-Bảo đảm “đã áp dụng điều khiển” phải dựa trên **hành vi và response control** phù hợp với đặc tả. Ví dụ, kết quả xuất hiện theo thứ tự `cn` trong một lần test chưa đủ chứng minh server đã xử lý Sort Control: thứ tự đó có thể chỉ là ngẫu nhiên hoặc do dữ liệu được import theo thứ tự sẵn có.
+Confirming that "the control was applied" must rest on **behavior and response controls** matching the specification. For instance, seeing entries appear in `cn` order during one test run does not prove the server processed the Sort Control: that order could be coincidental or due to pre-sorted data import.
 
-### 8.2. Quan hệ với quyền LDAP và search filter
+### 8.2. Relationship with LDAP Permissions and Search Filters
 
-Controls **không vượt qua ACL**. Paged Results vẫn chỉ trả các entry server cho phép bind identity tìm thấy; Sort Control không tự cấp quyền đọc thuộc tính dùng để sắp xếp. Nếu filter được xây dựng từ input, phải escape theo **LDAP filter syntax**; không dùng string concatenation.
+Controls **do not bypass ACLs**. Paged Results still returns only entries the bind identity is permitted to find; Sort Control does not grant permission to read the attribute used for sorting. If filters are built from input, escape them per **LDAP filter syntax**; never use string concatenation.
 
-LDAP controls và các attribute về dữ liệu người dùng là hai lớp khác nhau. Khi log sự cố, thường chỉ cần ghi **OID**, tên thao tác, mã kết quả, page size và số entry; không log raw encoded control, cookie, bind password hoặc toàn bộ dữ liệu nhạy cảm.
+LDAP controls and user data attributes live at two different layers. When logging failures, usually only record the **OID**, operation name, result code, page size, and entry count; never log raw encoded controls, cookies, bind passwords, or sensitive payload data.
 
-## 9. Kiểm thử với server LDAP thật
+## 9. Testing Against a Real LDAP Server
 
-Integration test cần có directory hỗ trợ control cần kiểm tra. Embedded LDAP hoặc container có thể tiện, nhưng **không được mặc định** hành vi controls của embedded directory giống server production. Một số control là tùy chọn hoặc có ngữ nghĩa vendor-specific.
+Integration tests require a directory that supports the control under test. Embedded LDAP or containers can be convenient, but **do not assume** an embedded directory's control behavior matches your production server. Some controls are optional or carry vendor-specific semantics.
 
-### 9.1. Kiểm tra nhanh bằng `ldapsearch`
+### 9.1. Quick Verification with `ldapsearch`
 
-OpenLDAP client có thể gửi request control phân trang bằng `-E`:
+The OpenLDAP client can send the paging request control using `-E`:
 
 ```bash
 ldapsearch -LLL -x \
@@ -512,7 +512,7 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" dn uid cn
 ```
 
-Tùy phiên bản công cụ, có thể yêu cầu server-side sort với extension tương ứng, ví dụ:
+Depending on tool version, you can also request server-side sorting with the corresponding extension, for example:
 
 ```bash
 ldapsearch -LLL -x \
@@ -523,56 +523,56 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" dn cn
 ```
 
-Cú pháp `-E` có thể khác theo bản OpenLDAP; xem `ldapsearch -E help` của công cụ đang sử dụng. Để xác minh sort thật sự hoạt động, tạo dữ liệu **không theo thứ tự** và kiểm tra cả response control, không chỉ nhìn vài dòng kết quả.
+`-E` syntax may vary across OpenLDAP versions; check `ldapsearch -E help` for your installed tool. To verify sorting genuinely works, create **out-of-order** test data and inspect the response control as well, not just a few output lines.
 
-### 9.2. Ma trận kiểm thử tối thiểu
+### 9.2. Minimum Test Matrix
 
-| Kịch bản | Phép thử | Điều cần xác minh |
+| Scenario | Test | What to verify |
 | --- | --- | --- |
-| Server hỗ trợ paging | Nhánh có nhiều entry hơn page size | Nhiều request và cookie, dừng đúng tại cookie rỗng |
-| Server không hỗ trợ paging | Gửi control critical | Nhận lỗi rõ ràng, không coi trang đầu là tất cả |
-| Sort supported | Gửi Sort Control và lấy SortResponseControl | Trạng thái sort thành công, thứ tự phản ánh yêu cầu |
-| Sort unsupported | Gửi critical Sort Control | Không âm thầm trả danh sách chưa sort như đã sort |
-| Lỗi ACL | Bind bằng tài khoản thiếu quyền | Phân biệt lỗi quyền và không có dữ liệu |
-| Cookie hết hiệu lực | Gián đoạn giữa các trang | Ứng dụng không dùng token cũ một cách mù quáng |
-| Connection đổi giữa chừng | Cố ý tạo kết nối khác | Nhận diện server từ chối/không tiếp tục được, không hứa cookie portable |
-| Hai luồng chạy song song | Mỗi luồng một processor riêng | Cookie/trạng thái không bị trộn |
-| Directory thay đổi khi phân trang | Thêm/xóa entry giữa các trang | Không giả định snapshot nhất quán; dùng đối soát |
-| Thay đổi filter trong chuỗi | Dùng cookie cũ với filter khác | Không coi kết quả là tiếp tục hợp lệ; bắt đầu lại |
+| Server supports paging | Branch has more entries than page size | Multiple requests and cookies; stops cleanly on empty cookie |
+| Server lacks paging support | Send critical control | Explicit error received; first page not treated as everything |
+| Sort supported | Send Sort Control and read SortResponseControl | Sort status succeeds; ordering matches request |
+| Sort unsupported | Send critical Sort Control | Does not silently return an unsorted list as sorted |
+| ACL error | Bind with an account lacking permissions | Distinguish permission errors from missing data |
+| Expired cookie | Pause/interrupt between pages | Application does not blindly reuse stale tokens |
+| Connection changes mid-way | Intentionally open a different connection | Detect server rejection/inability to continue; do not promise portable cookies |
+| Two concurrent threads | Each thread gets its own processor | Cookies/state never leak across threads |
+| Directory mutates during paging | Add/delete entries between pages | Do not assume consistent snapshot; rely on reconciliation |
+| Filter changes mid-sequence | Reuse old cookie with a different filter | Do not treat result as valid continuation; restart sequence |
 
-Khi test gửi nhiều controls đồng thời (như paging + server-side sort), cần xác minh **server hỗ trợ tổ hợp đó**. Nhiều directory có giới hạn riêng về kết hợp sort, paging và virtual list view.
+When testing multiple controls simultaneously (such as paging + server-side sort), verify that **the server supports that combination**. Many directories impose specific restrictions on combining sort, paging, and virtual list view.
 
-### 9.3. Giới hạn và bảo vệ tài nguyên
+### 9.3. Limits and Resource Protection
 
-- Đặt scope phù hợp (`OBJECT`, `ONELEVEL`, `SUBTREE`); tránh Search toàn directory khi chỉ cần một OU.
-- Chỉ yêu cầu các thuộc tính cần thiết; với dữ liệu lớn dùng mapper và xử lý theo trang.
-- Đặt timeout, giới hạn tổng số trang/entry và số luồng export đồng thời.
-- Theo dõi latency, số kết quả, lỗi Search, số session paging đang mở và cảnh báo khi server từ chối control.
-- Với paging, đừng lưu `processor` thành singleton Spring bean hoặc cache cookie dùng lại sau khi connection đã đóng.
-- Nếu cần xác thực tính nhất quán, thiết kế cơ chế đồng bộ/phiên bản riêng. LDAP Paged Results không bảo đảm ảnh chụp cố định của dữ liệu tại một thời điểm.
+- Set an appropriate scope (`OBJECT`, `ONELEVEL`, `SUBTREE`); avoid scanning the entire directory when only one OU is needed.
+- Request only required attributes; for large datasets, use a mapper and process page by page.
+- Enforce timeouts, total page/entry caps, and concurrent export thread limits.
+- Monitor latency, result counts, Search errors, open paging sessions, and alert when the server rejects controls.
+- For paging, never store a `processor` as a singleton Spring bean or cache cookies for reuse after a connection closes.
+- If consistency verification is required, design a dedicated sync/versioning mechanism. LDAP Paged Results does not guarantee a fixed point-in-time snapshot of data.
 
-## 10. Bài tập và câu hỏi tự kiểm tra
+## 10. Exercises and Self-Check Questions
 
-1. Vì sao `SearchControls.setCountLimit(100)` không tương đương Paged Results Control page size `100`?
-2. `preProcess` và `postProcess` chạy tại các thời điểm nào? `postProcess` có được bảo đảm chạy nếu Search thất bại giữa chừng không?
-3. Vì sao cần `LdapContext` thay vì một `DirContext` thông thường để thao tác `getRequestControls()` và `getResponseControls()`?
-4. Vì sao không được gọi `setRequestControls(new Control[]{...})` một cách tùy tiện khi đã có các control khác?
-5. Với Paged Results, nhận được trang chứa 70 entry trong khi page size là 100 thì có thể kết luận đã hết chưa? Tín hiệu kết thúc đúng là gì?
-6. Tại sao cookie của paging không nên lưu trực tiếp vào HTTP client để dùng sau khi chuyển sang một LDAP connection khác?
-7. Khi server không hỗ trợ một control được đánh dấu critical, mã LDAP tiêu chuẩn dự kiến là gì?
-8. Nếu server trả SearchResultEntry nhưng thiếu SortResponseControl, có được mặc định kết quả đã sort hay không?
-9. Nêu lợi ích của `AbstractRequestControlDirContextProcessor` so với tự thực hiện `preProcess` và ghi đè toàn bộ controls.
-10. Tại sao `LdapRepository` không nhất thiết là API phù hợp nhất khi muốn kiểm soát request/response LDAP controls?
-11. Trường hợp nào cần dùng `SingleContextSource`? Điều đó có đồng nghĩa đang thực hiện một LDAP transaction nguyên tử nhiều entry hay không?
-12. Hãy thiết kế một test tích hợp phân biệt “server bỏ qua control”, “server từ chối control” và “server xử lý control thành công”.
+1. Why is `SearchControls.setCountLimit(100)` not equivalent to a Paged Results Control with page size `100`?
+2. When do `preProcess` and `postProcess` run? Is `postProcess` guaranteed to run if the Search fails mid-way?
+3. Why is `LdapContext` needed instead of a plain `DirContext` to call `getRequestControls()` and `getResponseControls()`?
+4. Why shouldn't you arbitrarily call `setRequestControls(new Control[]{...})` when other controls may already be present?
+5. With Paged Results, if you receive a page of 70 entries when page size is 100, can you conclude there are no more results? What is the proper termination signal?
+6. Why shouldn't a paging cookie be stored directly on an HTTP client for later reuse after switching to a different LDAP connection?
+7. When a server does not support a control marked critical, what standard LDAP result code is expected?
+8. If the server returns `SearchResultEntry` items without a `SortResponseControl`, can you assume the results are sorted?
+9. State the advantage of `AbstractRequestControlDirContextProcessor` compared to implementing `preProcess` manually and overwriting all controls.
+10. Why isn't `LdapRepository` necessarily the best API when you need control over LDAP request/response controls?
+11. When is `SingleContextSource` needed? Does it mean you are executing an atomic multi-entry LDAP transaction?
+12. Design an integration test that distinguishes "server ignores control", "server rejects control", and "server processes control successfully".
 
-## 11. Tổng kết
+## 11. Summary
 
-**`DirContextProcessor` kết nối API Search của Spring LDAP với vòng đời LDAP request/response controls.** `preProcess` chuẩn bị context trước khi gọi Search; `postProcess` đọc trạng thái điều khiển sau khi Search và mapping kết quả hoàn tất. Với các control phổ biến, hãy ưu tiên lớp có sẵn như `PagedResultsControlExchangeDirContextProcessor`, đồng thời hiểu các giới hạn về **version, server support, response control, cookie và kết nối**.
+**`DirContextProcessor` bridges Spring LDAP's Search API with the LDAP request/response control lifecycle.** `preProcess` prepares the context before invoking Search; `postProcess` reads control status after Search and result mapping complete. For common controls, prefer built-in classes like `PagedResultsControlExchangeDirContextProcessor`, while respecting constraints around **versions, server support, response controls, cookies, and connections**.
 
-Trong Spring Data LDAP, repository giúp ánh xạ và CRUD entry theo DN, nhưng khi cần kiểm soát chính xác control của Search, `LdapTemplate` và `DirContextProcessor` thường là công cụ thích hợp. Chọn đúng OID/criticality, xác minh server đã áp dụng control và kiểm thử trên directory tương đương production giúp tránh lỗi phân trang thiếu dữ liệu hoặc sắp xếp giả.
+In Spring Data LDAP, repositories handle DN-based mapping and CRUD cleanly, whereas fine-grained Search control management belongs in `LdapTemplate` and `DirContextProcessor`. Choosing the right OID/criticality, verifying server control enforcement, and testing against a production-equivalent directory prevent silent truncation or false sorting bugs.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP 4.2 — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html).
 - [Spring LDAP API — DirContextProcessor](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextProcessor.html).

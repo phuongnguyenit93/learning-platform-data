@@ -1,63 +1,63 @@
-# Thay đổi mật khẩu và các yêu cầu riêng của từng máy chủ
+# Changing Passwords and Server-Specific Requirements
 
-Một ứng dụng HR dùng Spring Data LDAP để lưu thông tin nhân viên. Người dùng muốn đổi mật khẩu từ giao diện web. Nhóm phát triển thử gọi `ldapTemplate.modifyAttributes(...)` để thay giá trị `userPassword`, nhưng Active Directory từ chối vì máy chủ dùng thuộc tính `unicodePwd` với định dạng riêng. Khi chuyển môi trường thử nghiệm sang OpenLDAP, cùng cách ghi lại thuộc tính mật khẩu lại không áp dụng chính sách băm và lịch sử mật khẩu như nhóm mong đợi.
+An HR application uses Spring Data LDAP to store employee information. Users want to change their passwords from a web interface. The development team tries calling `ldapTemplate.modifyAttributes(...)` to update `userPassword`, but Active Directory rejects it because the server uses the `unicodePwd` attribute with a specialized format. When switching the test environment to OpenLDAP, the same attribute-writing approach fails to enforce password hashing and password history policies as the team expected.
 
-LDAP định nghĩa nhiều cơ chế để thay đổi mật khẩu, nhưng **không phải mọi directory server đều lưu hoặc cập nhật mật khẩu theo cùng một cách**. RFC 3062 chuẩn hóa Password Modify Extended Operation; Active Directory dùng quy tắc đặc biệt cho `unicodePwd`; OpenLDAP có thể dùng Password Modify cùng Password Policy overlay. Các yêu cầu về TLS, quyền, mật khẩu cũ, độ dài, lịch sử và khóa tài khoản cũng phụ thuộc server.
+LDAP defines multiple mechanisms for changing passwords, yet **not every directory server stores or updates passwords in the same way**. RFC 3062 standardizes the Password Modify Extended Operation; Active Directory uses special rules for `unicodePwd`; OpenLDAP can use Password Modify together with the Password Policy overlay. Requirements for TLS, permissions, old passwords, length, history, and account lockout also depend on the server.
 
-Trong chương **TLS và xác thực** của module **SPRING_DATA_LDAP**, bài này hướng dẫn phân biệt đổi mật khẩu và đặt lại mật khẩu, chọn cơ chế theo directory server, tích hợp với Spring LDAP/JNDI, xử lý chính sách mật khẩu và kiểm thử an toàn. Mục tiêu là xây dựng thao tác thay đổi mật khẩu có kiểm soát, bảo vệ bí mật trên đường truyền và tôn trọng chính sách do máy chủ thực thi.
+In the **TLS and Authentication** chapter of the **SPRING_DATA_LDAP** module, this lesson covers distinguishing password change from password reset, choosing mechanisms per directory server, integrating with Spring LDAP/JNDI, handling password policies, and testing safely. The goal is to build controlled password-change operations that protect secrets in transit and respect server-enforced policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **user password change** và **administrator password reset**.
-2. Giải thích RFC 3062 Password Modify Extended Operation và OID của nó.
-3. Kiểm tra server có quảng bá Password Modify extension trong Root DSE hay không.
-4. Hiểu cách Active Directory xử lý `unicodePwd`, quyền `User-Change-Password` và `User-Force-Change-Password`.
-5. Mã hóa giá trị `unicodePwd` đúng dạng UTF-16LE có dấu ngoặc kép và truyền qua LDAP Modify.
-6. Hiểu OpenLDAP Password Policy overlay (`ppolicy`) và các thuộc tính chính sách thường dùng.
-7. Chọn API Spring LDAP phù hợp, tránh cập nhật mật khẩu qua thao tác lưu entity thông thường.
-8. Phân loại lỗi password policy, quyền, TLS và trạng thái kết nối.
-9. Thiết kế kiểm thử theo từng loại server và bảo vệ mật khẩu khỏi log, trace, dump và retry không an toàn.
+1. Distinguish **user password change** from **administrator password reset**.
+2. Explain the RFC 3062 Password Modify Extended Operation and its OID.
+3. Check whether a server advertises the Password Modify extension in its Root DSE.
+4. Understand how Active Directory handles `unicodePwd`, `User-Change-Password`, and `User-Force-Change-Password` rights.
+5. Encode `unicodePwd` properly as quoted UTF-16LE and send it via LDAP Modify.
+6. Understand the OpenLDAP Password Policy overlay (`ppolicy`) and common policy attributes.
+7. Choose the right Spring LDAP APIs and avoid updating passwords through normal entity saves.
+8. Classify password policy, permission, TLS, and connection-state errors.
+9. Design server-specific tests and protect passwords from logs, traces, dumps, and unsafe retries.
 
-## 2. Đổi mật khẩu và đặt lại mật khẩu là hai thao tác khác nhau
+## 2. Password Change and Password Reset Are Two Different Operations
 
-Hai thao tác có mục đích và quyền khác nhau:
+These two operations have different purposes and permissions:
 
-| Thao tác | Ai thực hiện? | Thông tin cần có | Quyền phía directory |
+| Operation | Who Performs It? | Required Inputs | Directory-Side Permissions |
 | --- | --- | --- | --- |
-| **Đổi mật khẩu của chính mình** | Người dùng đã xác thực. | Mật khẩu hiện tại và mật khẩu mới, theo policy server. | Người dùng được phép đổi mật khẩu của chính mình. |
-| **Đặt lại mật khẩu** | Helpdesk/admin hoặc quy trình provisioning được ủy quyền. | DN tài khoản đích và mật khẩu mới; thường không cần mật khẩu cũ. | Bind identity cần quyền reset/force-change password trên đối tượng đích. |
+| **Change own password** | Authenticated user. | Current password and new password, per server policy. | User is authorized to change their own password. |
+| **Reset password** | Helpdesk/admin or authorized provisioning workflow. | Target account DN and new password; usually no old password needed. | Bind identity needs reset/force-change password rights on the target object. |
 
-Không dùng một endpoint duy nhất rồi suy luận quyền chỉ từ việc client gửi hay không gửi mật khẩu cũ. Tầng service cần phân biệt rõ:
+Do not expose a single endpoint and infer permissions merely from whether the client sent an old password. The service layer must cleanly separate:
 
-- `changeOwnPassword`: caller đã xác thực lại gần đây, cung cấp mật khẩu hiện tại, chỉ đổi tài khoản của chính caller.
-- `adminResetPassword`: caller có quyền quản trị cụ thể, có lý do/audit, chỉ reset tài khoản trong phạm vi được cấp.
+- `changeOwnPassword`: caller recently re-authenticated, supplies current password, changes only the caller's own account.
+- `adminResetPassword`: caller holds explicit administrative privileges, provides a reason/audit trail, and resets only accounts within authorized scope.
 
-Một service account LDAP có quyền đọc danh bạ không mặc nhiên có quyền đổi mật khẩu. Cấp quyền reset cho service account cần được xem như một đặc quyền nhạy cảm và giới hạn theo OU/nhóm tài khoản.
+An LDAP service account with directory read rights does not automatically have password-change rights. Granting reset rights to a service account must be treated as a sensitive privilege and scoped to specific OUs/groups.
 
-### 2.1. Vì sao không nên cập nhật password như một attribute thông thường?
+### 2.1. Why Shouldn't You Update Passwords Like Ordinary Attributes?
 
-Mật khẩu có thể được lưu:
+Passwords may be stored:
 
-- Trong attribute như `userPassword`.
-- Trong một attribute đặc biệt như `unicodePwd`.
-- Bên ngoài directory hoặc qua một authentication provider.
-- Theo dạng hash do server quản lý và thay đổi theo policy.
+- In an attribute such as `userPassword`.
+- In a specialized attribute such as `unicodePwd`.
+- Externally from the directory or via an authentication provider.
+- As hashes managed and mutated by the server per policy.
 
-Nếu ứng dụng tự băm rồi ghi `userPassword`, server có thể băm lần nữa hoặc không nhận dạng được thuật toán. Nếu ứng dụng cố đọc password attribute để so sánh, directory thường không cho đọc hoặc chỉ trả dữ liệu đã mã hóa/hash. Password operation chuyên biệt giúp server áp dụng thuật toán lưu trữ, lịch sử và chính sách của chính nó.
+If the application hashes a password itself and writes `userPassword`, the server might hash it a second time or fail to recognize the algorithm. If the application tries reading the password attribute to compare it, directories usually forbid reading it or return encrypted/hashed values. Dedicated password operations let the server apply its own storage algorithm, history, and policies.
 
-Vì vậy, **không đưa mật khẩu vào entity ODM rồi gọi `repository.save(entity)` như cập nhật hồ sơ thông thường**. Hãy gọi operation chuyên biệt của server qua một service có quyền và policy rõ ràng.
+Therefore, **never place passwords on an ODM entity and call `repository.save(entity)` as if updating a normal profile**. Invoke the server's dedicated password operation through a service with explicit permissions and policies.
 
-## 3. Cơ chế chuẩn: RFC 3062 Password Modify Extended Operation
+## 3. Standard Mechanism: RFC 3062 Password Modify Extended Operation
 
-RFC 3062 định nghĩa LDAPv3 Extended Operation có OID:
+RFC 3062 defines an LDAPv3 Extended Operation with OID:
 
 ~~~text
 1.3.6.1.4.1.4203.1.11.1
 ~~~
 
-Request value có cấu trúc:
+The request value has the structure:
 
 ~~~text
 PasswdModifyRequestValue ::= SEQUENCE {
@@ -67,19 +67,19 @@ PasswdModifyRequestValue ::= SEQUENCE {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `userIdentity`: người dùng cần đổi mật khẩu; có thể là DN hoặc identity mà server hiểu. Nếu bỏ trống, operation áp dụng cho user hiện gắn với LDAP session.
-- `oldPasswd`: mật khẩu hiện tại; nếu được gửi và sai, server không được đổi mật khẩu.
-- `newPasswd`: mật khẩu mới. Nếu bỏ trống, server có thể tạo mật khẩu và trả về trong response.
+- `userIdentity`: the user whose password is to be changed; may be a DN or server-understood identity. If omitted, the operation applies to the user currently bound to the LDAP session.
+- `oldPasswd`: current password; if sent and incorrect, the server must not change the password.
+- `newPasswd`: new password. If omitted, the server may generate a password and return it in the response.
 
-Response có thể chứa `genPasswd` nếu server tạo mật khẩu mới. Client phải kiểm tra result code; chỉ coi thao tác thành công khi server trả `success`.
+The response may contain `genPasswd` if the server generates a new password. The client must check the result code and treat the operation as successful only when the server returns `success`.
 
-### 3.1. Kiểm tra server có hỗ trợ extension
+### 3.1. Checking Whether the Server Supports the Extension
 
-RFC 3062 khuyến nghị server công bố OID trong attribute `supportedExtension` của Root DSE. Client nên kiểm tra trước khi gửi operation.
+RFC 3062 recommends that servers publish the OID in the Root DSE's `supportedExtension` attribute. Clients should check before sending the operation.
 
-Ví dụ dùng `ldapsearch`:
+Example using `ldapsearch`:
 
 ~~~bash
 ldapsearch \
@@ -92,60 +92,60 @@ ldapsearch \
   supportedExtension
 ~~~
 
-Nếu kết quả có:
+If the output contains:
 
 ~~~text
 supportedExtension: 1.3.6.1.4.1.4203.1.11.1
 ~~~
 
-thì server đang quảng bá Password Modify Extended Operation. Server có thể chỉ quảng bá extension khi caller đã được xác thực hoặc đã thiết lập mức bảo vệ cần thiết. Không thấy OID có nghĩa là client không nên tự giả định operation được hỗ trợ.
+then the server advertises the Password Modify Extended Operation. A server may advertise the extension only after the caller is authenticated or has established required channel protection. If the OID is absent, the client should not assume the operation is supported.
 
-### 3.2. Yêu cầu bảo mật của RFC 3062
+### 3.2. Security Requirements of RFC 3062
 
-RFC 3062 nói rõ operation không tự cung cấp tính bí mật hoặc toàn vẹn cho password. Vì vậy:
+RFC 3062 explicitly states that the operation does not provide confidentiality or integrity for passwords on its own. Therefore:
 
-- Không gọi operation này qua kết nối LDAP plaintext.
-- Dùng TLS (LDAPS hoặc StartTLS đã thiết lập thành công) hoặc cơ chế bảo vệ SASL đủ mạnh theo policy.
-- Không gọi operation anonymous.
-- Xác minh certificate chain và hostname của server.
-- Không đưa mật khẩu vào URL, filter, DN, log hoặc query string.
+- Never invoke this operation over a plaintext LDAP connection.
+- Use TLS (LDAPS or successfully established StartTLS) or a sufficiently strong SASL security layer per policy.
+- Never invoke the operation anonymously.
+- Verify the server's certificate chain and hostname.
+- Never put passwords in URLs, filters, DNs, logs, or query strings.
 
-RFC 3062 cho phép server từ chối operation nếu không có bảo vệ đủ mạnh. Đây là hành vi bảo mật đúng, không phải lỗi cần khắc phục bằng cách tắt TLS.
+RFC 3062 permits servers to reject the operation when protection is insufficient. That is correct security behavior, not a bug to work around by disabling TLS.
 
-### 3.3. Khi nào dùng RFC 3062?
+### 3.3. When to Use RFC 3062?
 
-RFC 3062 phù hợp khi directory server hỗ trợ extension và muốn server tự quản lý cách lưu mật khẩu. Nó không phụ thuộc password phải nằm trong một attribute cụ thể như `userPassword`.
+RFC 3062 fits when the directory server supports the extension and you want the server to manage password storage directly. It does not assume the password lives in a specific attribute like `userPassword`.
 
-Trước khi dùng:
+Before using it:
 
-1. Đọc Root DSE và xác minh OID `1.3.6.1.4.1.4203.1.11.1`.
-2. Thiết lập TLS/SASL confidentiality.
-3. Bind bằng danh tính phù hợp với use case.
-4. Gửi `userIdentity`, `oldPasswd`, `newPasswd` đúng theo chính sách change/reset của server.
-5. Kiểm tra result code và response.
-6. Nếu server tạo password, chỉ chuyển password đó qua kênh an toàn tới người nhận được ủy quyền; không ghi log.
+1. Read the Root DSE and verify OID `1.3.6.1.4.1.4203.1.11.1`.
+2. Establish TLS/SASL confidentiality.
+3. Bind with the identity suited to the use case.
+4. Send `userIdentity`, `oldPasswd`, and `newPasswd` matching the server's change/reset policy.
+5. Inspect the result code and response.
+6. If the server generates a password, transmit it only over a secure channel to the authorized recipient; never log it.
 
-## 4. Active Directory: `unicodePwd` có quy tắc riêng
+## 4. Active Directory: `unicodePwd` Has Special Rules
 
-Active Directory Domain Services (AD DS) và Active Directory Lightweight Directory Services (AD LDS) sử dụng attribute `unicodePwd` cho password của user hoặc `inetOrgPerson`. Đây là attribute đặc biệt:
+Active Directory Domain Services (AD DS) and Active Directory Lightweight Directory Services (AD LDS) use the `unicodePwd` attribute for passwords on `user` or `inetOrgPerson` objects. This is a special attribute:
 
-- Không thể đọc bằng LDAP search.
-- Chỉ được sửa trong những điều kiện giới hạn.
-- Cần kết nối được bảo vệ bằng TLS/SSL hoặc SASL encryption theo yêu cầu của server.
-- Không dùng trực tiếp định dạng UTF-8 thông thường.
+- Cannot be read via LDAP search.
+- Can only be modified under restricted conditions.
+- Requires a connection protected by TLS/SSL or SASL encryption per server requirements.
+- Does not use standard UTF-8 encoding directly.
 
-### 4.1. Yêu cầu kết nối được mã hóa
+### 4.1. Encrypted Connection Requirement
 
-Microsoft quy định việc sửa `unicodePwd` cần một kết nối có bảo vệ mật mã đủ mạnh. Tài liệu Active Directory mô tả yêu cầu TLS/SSL 128-bit hoặc mạnh hơn; Windows Server 2003 trở lên cũng cho phép kết nối được bảo vệ bằng SASL-layer encryption đủ mạnh.
+Microsoft requires modifying `unicodePwd` over a cryptographically protected connection. Active Directory documentation specifies 128-bit or stronger TLS/SSL; Windows Server 2003 and later also allow connections protected by sufficiently strong SASL-layer encryption.
 
-Trong ứng dụng Spring Boot:
+In a Spring Boot application:
 
-- Ưu tiên `ldaps://dc01.corp.example:636` với certificate hợp lệ.
-- Có thể dùng StartTLS nếu domain controller và cấu hình triển khai hỗ trợ, nhưng phải xác minh StartTLS hoàn tất trước khi bind/gửi password.
-- Không tắt hostname verification hoặc chấp nhận mọi certificate.
-- Không tự động fallback sang LDAP plaintext khi TLS lỗi.
+- Prefer `ldaps://dc01.corp.example:636` with a valid certificate.
+- StartTLS may be used if supported by the domain controller and deployment setup, provided StartTLS is verified complete before binding/sending passwords.
+- Never disable hostname verification or accept all certificates.
+- Never automatically fall back to plaintext LDAP when TLS fails.
 
-Ví dụ cấu hình endpoint:
+Example endpoint configuration:
 
 ~~~yaml
 spring:
@@ -157,34 +157,34 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Certificate của domain controller phải có SAN khớp hostname trong URL và CA phải được truststore của JVM tin cậy. Kiểm tra từ đúng container/JVM chạy ứng dụng, không chỉ từ máy cá nhân.
+The domain controller's certificate must contain a SAN matching the URL hostname, and its CA must be trusted by the JVM truststore. Test from the actual container/JVM running the application, not just a developer laptop.
 
-### 4.2. Mã hóa giá trị `unicodePwd`
+### 4.2. Encoding the `unicodePwd` Value
 
-Giá trị gửi tới `unicodePwd` phải là:
+The value sent to `unicodePwd` must be:
 
-1. Password được bao quanh bởi dấu ngoặc kép `"` (dấu ngoặc không thuộc password thực).
-2. Chuỗi Unicode được mã hóa UTF-16LE.
-3. Được gửi dưới dạng LDAP octet string; LDAP provider sẽ BER-encode giá trị attribute trên wire.
+1. The password surrounded by double quotes `"` (the quotes are not part of the actual password).
+2. The resulting Unicode string encoded as UTF-16LE.
+3. Transmitted as an LDAP octet string; the LDAP provider BER-encodes the attribute value on the wire.
 
-Ví dụ password mới `new`:
+Example for a new password `new`:
 
 ~~~text
-Chuỗi có dấu ngoặc: "new"
+Quoted string: "new"
 UTF-16LE bytes:
 22 00 6E 00 65 00 77 00 22 00
 ~~~
 
-Không tự thêm một lớp BER OCTET STRING vào `byte[]` khi dùng JNDI. JNDI LDAP provider đã mã hóa giá trị attribute thành BER OCTET STRING theo giao thức LDAP. Ứng dụng cung cấp bytes UTF-16LE có dấu ngoặc đúng định dạng.
+Do not manually wrap `byte[]` in an extra BER OCTET STRING layer when using JNDI. The JNDI LDAP provider already encodes attribute values as BER OCTET STRINGs per the LDAP protocol. The application supplies the properly formatted quoted UTF-16LE bytes.
 
-### 4.3. Đổi mật khẩu của chính mình trên Active Directory
+### 4.3. Changing One's Own Password in Active Directory
 
-Để đổi password, LDAP Modify request phải chứa **hai modification theo đúng thứ tự**:
+To change a password, the LDAP Modify request must contain **two modifications in exact order**:
 
-1. `DELETE unicodePwd` với mật khẩu hiện tại.
-2. `ADD unicodePwd` với mật khẩu mới.
+1. `DELETE unicodePwd` with the current password.
+2. `ADD unicodePwd` with the new password.
 
-Hai modification được gửi trong cùng một LDAP Modify operation:
+Both modifications are sent in the same LDAP Modify operation:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -223,7 +223,7 @@ public final class ActiveDirectoryPasswordService {
                             new BasicAttribute("unicodePwd", newValue))
             };
 
-            // Một LDAP Modify request với DELETE trước, ADD sau.
+            // One LDAP Modify request with DELETE first, then ADD.
             ldapTemplate.modifyAttributes(userDnRelativeToBase, changes);
         } finally {
             if (oldValue != null) Arrays.fill(oldValue, (byte) 0);
@@ -244,7 +244,7 @@ public final class ActiveDirectoryPasswordService {
         byte[] value = new byte[encoded.remaining()];
         encoded.get(value);
 
-        // Xóa các buffer tạm có thể truy cập được sau khi sao chép.
+        // Clear accessible temporary buffers after copying.
         Arrays.fill(quoted.array(), '\0');
         if (encoded.hasArray()) {
             Arrays.fill(encoded.array(), (byte) 0);
@@ -254,23 +254,23 @@ public final class ActiveDirectoryPasswordService {
 }
 ~~~
 
-Ví dụ giả định `userDnRelativeToBase` đã được xác định từ danh tính đã xác thực, không nhận DN tùy ý từ request body. `LdapTemplate.modifyAttributes(...)` sử dụng context read-write và gửi các modification theo thứ tự trong cùng một request.
+This example assumes `userDnRelativeToBase` has already been resolved from the authenticated identity, never accepted arbitrarily from a request body. `LdapTemplate.modifyAttributes(...)` acquires a read-write context and sends the modifications in order within one request.
 
-Với Spring LDAP `ContextSource` có cấu hình base DN, tên truyền vào `modifyAttributes` phải tương đối với base đó. Nếu ứng dụng đang giữ full DN, hãy chuyển đổi sang relative DN theo cấu trúc `LdapName`; không ghép chuỗi hoặc truyền một full DN rồi giả định context source tự nhận ra. Ngoài ra, `LdapTemplate` dùng bind identity của `ContextSource`: self-service flow phải dùng context được xác thực như user (hoặc một cơ chế server-specific đã được xác minh), không mặc định dùng service account chung có quyền admin. `currentPassword` và `newPassword` bị xóa ngay trong method; caller không được dùng lại hai mảng đó.
+With a Spring LDAP `ContextSource` configured with a base DN, the name passed to `modifyAttributes` must be relative to that base. If the application holds a full DN, convert it to a relative DN using `LdapName` structure rather than string concatenation or passing a full DN assuming the context source recognizes it. Additionally, `LdapTemplate` uses the `ContextSource`'s bind identity: a self-service flow must use a context authenticated as the user (or a verified server-specific mechanism), not default to a shared admin service account. `currentPassword` and `newPassword` are wiped inside the method; callers must not reuse those arrays.
 
-`char[]` và `byte[]` giúp ứng dụng chủ động xóa các buffer do mình tạo sau khi thao tác hoàn tất. JVM/provider có thể tạo bản sao nội bộ; không thể bảo đảm xóa mọi bản sao khỏi heap. Không log giá trị, không bật wire trace chứa payload và không ghi request object ra debug log.
+`char[]` and `byte[]` let the application actively zero out buffers it allocates once the operation completes. The JVM/provider may keep internal copies, so complete heap erasure cannot be guaranteed. Never log values, enable wire traces containing payloads, or dump request objects to debug logs.
 
-### 4.4. Đặt lại mật khẩu bởi quản trị viên trên Active Directory
+### 4.4. Administrator Password Reset in Active Directory
 
-Reset password không cần gửi mật khẩu cũ. LDAP Modify request phải chứa **một modification `REPLACE unicodePwd`** với mật khẩu mới:
+A password reset does not require sending the old password. The LDAP Modify request must contain **a single `REPLACE unicodePwd` modification** with the new password:
 
 ~~~java
 public void resetPassword(
         String targetUserDnRelativeToBase,
         char[] newPassword) {
 
-    // Đặt method này trong cùng ActiveDirectoryPasswordService
-    // để dùng helper encodeUnicodePwd ở mục 4.3.
+    // Place this method in the same ActiveDirectoryPasswordService
+    // to reuse the encodeUnicodePwd helper from Section 4.3.
     byte[] newValue = null;
     try {
         newValue = encodeUnicodePwd(newPassword);
@@ -280,7 +280,7 @@ public void resetPassword(
                         new BasicAttribute("unicodePwd", newValue))
         };
 
-        // Context phải bind bằng admin/service identity được cấp quyền reset.
+        // Context must bind with an admin/service identity granted reset rights.
         ldapTemplate.modifyAttributes(targetUserDnRelativeToBase, reset);
     } finally {
         if (newValue != null) Arrays.fill(newValue, (byte) 0);
@@ -289,70 +289,70 @@ public void resetPassword(
 }
 ~~~
 
-Đoạn code dùng lại helper `encodeUnicodePwd` ở mục trước. Không gọi phương thức reset này từ endpoint self-service change.
+This snippet reuses the `encodeUnicodePwd` helper from the previous section. Never expose this reset method from a self-service change endpoint.
 
-### 4.5. Quyền Active Directory cần có
+### 4.5. Required Active Directory Permissions
 
-Active Directory phân biệt quyền:
+Active Directory distinguishes permissions:
 
-| Hoạt động | Điều kiện quyền |
+| Action | Permission Requirement |
 | --- | --- |
-| Người dùng đổi password của chính mình | Đối tượng phải có control access right `User-Change-Password` trên chính nó và giá trị delete phải khớp password hiện tại. |
-| Quản trị viên reset password | Bind identity phải có control access right `User-Force-Change-Password` trên user/inetOrgPerson cần reset. |
+| User changes own password | The object must hold the `User-Change-Password` control access right on itself, and the deleted value must match the current password. |
+| Administrator resets password | The bind identity must hold the `User-Force-Change-Password` control access right on the target `user`/`inetOrgPerson`. |
 
-Nếu người dùng bị ACL từ chối quyền tự đổi password, thao tác có thể thất bại dù password cũ chính xác. Nếu admin reset thất bại, kiểm tra quyền trên đúng đối tượng và OU; không nâng service account thành Domain Admin chỉ để bỏ qua lỗi.
+If ACLs deny the user self-change rights, the operation can fail even when the old password is accurate. If an admin reset fails, verify permissions on the exact target object and OU; never promote a service account to Domain Admin just to bypass errors.
 
-### 4.6. Các lỗi `unicodePwd` thường gặp
+### 4.6. Common `unicodePwd` Errors
 
-| Triệu chứng / mã lỗi | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom / Error Code | Possible Cause | How to Check |
 | --- | --- | --- |
-| `protocolError` / decoding error | Giá trị không đúng dạng octet string hoặc payload sai encoding. | Xác minh byte UTF-16LE và việc dùng `byte[]` với JNDI. |
-| `constraintViolation` / password not in quotes | Thiếu dấu ngoặc kép quanh password trước khi mã hóa. | Bao password bằng U+0022 trước khi UTF-16LE encode. |
-| `unwillingToPerform` | Kết nối không đủ bảo vệ, policy server từ chối hoặc thao tác không phù hợp. | Kiểm tra TLS/SASL encryption, policy và quyền. |
-| `insufficientAccessRights` | Thiếu `User-Change-Password` hoặc `User-Force-Change-Password`. | Kiểm tra ACL/control access right trên user object. |
-| `invalidCredentials` | Password cũ không đúng hoặc bind credential sai. | Xác minh danh tính đã bind và password cũ qua quy trình an toàn. |
-| `constraintViolation` khác | Password không đạt length/history/complexity/filter. | Kiểm tra password policy áp dụng cho domain/user. |
+| `protocolError` / decoding error | Value not formatted as octet string or payload encoding is wrong. | Verify UTF-16LE bytes and passing `byte[]` to JNDI. |
+| `constraintViolation` / password not in quotes | Missing double quotes around the password before encoding. | Wrap the password with U+0022 quotes before UTF-16LE encoding. |
+| `unwillingToPerform` | Connection lacks sufficient protection, server policy refuses, or operation shape is wrong. | Check TLS/SASL encryption, policies, and permissions. |
+| `insufficientAccessRights` | Missing `User-Change-Password` or `User-Force-Change-Password`. | Check ACLs/control access rights on the user object. |
+| `invalidCredentials` | Wrong old password or wrong bind credentials. | Verify the bound identity and old password through a secure flow. |
+| Other `constraintViolation` | Password fails length/history/complexity/filter rules. | Check the password policy applied to the domain/user. |
 
-Mã LDAP có thể đi kèm diagnostic message hoặc Windows extended error. Nội dung chi tiết phụ thuộc server/version; phân loại bằng result code và diagnostic được bảo vệ, không trả nguyên văn cho caller.
+LDAP codes may include diagnostic messages or Windows extended errors. Exact wording depends on server/version; classify via result codes and protected diagnostics rather than returning raw strings to callers.
 
-## 5. OpenLDAP: Password Modify và Password Policy overlay
+## 5. OpenLDAP: Password Modify and Password Policy Overlay
 
-OpenLDAP có thể dùng attribute `userPassword` và Password Policy overlay (`ppolicy`). Overlay cung cấp chính sách như độ dài tối thiểu, tuổi mật khẩu, lịch sử, khóa tài khoản và bắt đổi password ở lần đăng nhập tiếp theo.
+OpenLDAP can use the `userPassword` attribute together with the Password Policy overlay (`ppolicy`). The overlay enforces policies such as minimum length, password age, history, account lockout, and mandatory password change on next login.
 
-### 5.1. Dùng RFC 3062 để server tự xử lý password
+### 5.1. Using RFC 3062 so the Server Handles Password Hashing
 
-OpenLDAP hỗ trợ Password Modify Extended Operation. Operation nhận password dạng cleartext qua kết nối được bảo vệ và để server áp dụng cấu hình `password-hash` trước khi lưu vào `userPassword`.
+OpenLDAP supports the Password Modify Extended Operation. The operation receives the cleartext password over a protected connection and lets the server apply its `password-hash` setting before storing into `userPassword`.
 
-Đây là cách tránh việc client phải biết server đang dùng `{SSHA}`, `{PBKDF2}`, `{ARGON2}` hay thuật toán hash nào khác. Client không nên tự băm password rồi ghi vào directory vì có thể không tương thích với cấu hình server.
+This avoids forcing the client to know whether the server uses `{SSHA}`, `{PBKDF2}`, `{ARGON2}`, or another hash algorithm. Clients should not hash passwords themselves and write to the directory because that can conflict with server configuration.
 
-Ví dụ cấu hình server có thể khai báo:
+Example server directive:
 
 ~~~text
 password-hash {SSHA}
 ~~~
 
-Đây chỉ minh họa cú pháp directive, không phải khuyến nghị chọn SSHA cho hệ thống mới. Thuật toán hash thực tế phải theo policy bảo mật của tổ chức và khả năng phiên bản OpenLDAP đang triển khai.
+This illustrates directive syntax only, not a recommendation to choose SSHA for new systems. Actual hash algorithms must follow organizational security policy and the deployed OpenLDAP version's capabilities.
 
-### 5.2. Password Policy overlay (`ppolicy`)
+### 5.2. Password Policy Overlay (`ppolicy`)
 
-OpenLDAP `slapo-ppolicy` có thể thực thi các quy tắc như:
+OpenLDAP `slapo-ppolicy` can enforce rules such as:
 
-| Thuộc tính policy | Ý nghĩa |
+| Policy Attribute | Meaning |
 | --- | --- |
-| `pwdAllowUserChange` | Có cho phép user tự đổi password không. |
-| `pwdAttribute` | Attribute mật khẩu được policy quản lý; OpenLDAP ppolicy chấp nhận `userPassword`. |
-| `pwdCheckQuality` | Mức kiểm tra chất lượng password; có thể từ chối khi server không kiểm tra được định dạng. |
-| `pwdMinLength` | Độ dài tối thiểu. |
-| `pwdInHistory` | Số password cũ không được tái sử dụng. |
-| `pwdMinAge` | Khoảng thời gian tối thiểu giữa các lần đổi. |
-| `pwdMaxAge` | Thời hạn password. |
-| `pwdLockout` | Có khóa tài khoản sau nhiều lần bind thất bại hay không. |
-| `pwdMaxFailure` | Số lần xác thực thất bại trước khi khóa. |
-| `pwdLockoutDuration` | Thời gian khóa. |
-| `pwdMustChange` | Có buộc đổi password sau một số tình huống reset/expiry không. |
-| `pwdSafeModify` | Có yêu cầu cung cấp password cũ khi đổi không. |
+| `pwdAllowUserChange` | Whether users are permitted to change their own passwords. |
+| `pwdAttribute` | Password attribute managed by the policy; OpenLDAP ppolicy accepts `userPassword`. |
+| `pwdCheckQuality` | Password quality checking level; can reject when the server cannot inspect format. |
+| `pwdMinLength` | Minimum length. |
+| `pwdInHistory` | Number of previous passwords forbidden from reuse. |
+| `pwdMinAge` | Minimum interval between changes. |
+| `pwdMaxAge` | Password expiration age. |
+| `pwdLockout` | Whether to lock the account after repeated failed binds. |
+| `pwdMaxFailure` | Failed authentication count before lockout. |
+| `pwdLockoutDuration` | Lockout duration. |
+| `pwdMustChange` | Whether to force a password change after certain reset/expiry events. |
+| `pwdSafeModify` | Whether old password must be supplied on change. |
 
-Ví dụ policy entry:
+Example policy entry:
 
 ~~~ldif
 dn: cn=default,ou=policies,dc=example,dc=com
@@ -374,17 +374,17 @@ pwdMustChange: TRUE
 pwdSafeModify: TRUE
 ~~~
 
-Đây là cấu hình minh họa, không phải khuyến nghị giá trị áp dụng cho mọi tổ chức. `pwdPolicy` và password policy response control bắt nguồn từ một đặc tả Internet-Draft đã hết hạn nhưng được nhiều directory server triển khai; hành vi chi tiết phải kiểm tra theo OpenLDAP version và server thực tế.
+This is an illustrative configuration, not a universal recommendation for every organization. `pwdPolicy` and the password policy response control originated in an expired Internet-Draft implemented by multiple directory servers; verify exact behavior against your OpenLDAP version and live server.
 
-Trong ví dụ, `pwdCheckQuality: 2` yêu cầu server kiểm tra cú pháp password; nếu server không thể kiểm tra (chẳng hạn client gửi giá trị đã hash/encode sẵn), server từ chối. Các giá trị và chi tiết còn lại cần đối chiếu `slapo-ppolicy(5)` của đúng phiên bản đang chạy.
+In this example, `pwdCheckQuality: 2` instructs the server to check password syntax; if the server cannot inspect it (e.g., the client sent a pre-hashed/encoded value), the server rejects it. Check remaining attributes and details against `slapo-ppolicy(5)` for your exact running version.
 
-Policy có thể áp dụng mặc định qua `ppolicy_default` hoặc riêng từng entry qua `pwdPolicySubentry`. Do đó hai user trong cùng directory có thể chịu chính sách khác nhau.
+Policies can apply by default via `ppolicy_default` or per-entry via `pwdPolicySubentry`. Thus, two users in the same directory can be governed by different policies.
 
 ### 5.3. `ppolicy_hash_cleartext`
 
-OpenLDAP có tùy chọn `ppolicy_hash_cleartext` trong Password Policy overlay. Khi bật, overlay có thể bắt LDAP Modify trên `userPassword` dạng cleartext và chuyển xử lý qua cơ chế Password Modify để hash theo `password-hash` server.
+OpenLDAP offers the `ppolicy_hash_cleartext` option in the Password Policy overlay. When enabled, the overlay intercepts cleartext LDAP Modify operations on `userPassword` and routes them through the Password Modify hashing mechanism using the server's `password-hash`.
 
-Ví dụ:
+Example:
 
 ~~~text
 database mdb
@@ -395,63 +395,63 @@ ppolicy_default "cn=default,ou=policies,dc=example,dc=com"
 ppolicy_hash_cleartext
 ~~~
 
-Không giả định `ppolicy_hash_cleartext` đã bật chỉ vì server có overlay. Hãy xác minh cấu hình `slapd` và test với một tài khoản fixture. Dù server hash ở phía nào, password cleartext vẫn phải được bảo vệ trên đường truyền bằng TLS/SASL confidentiality.
+Do not assume `ppolicy_hash_cleartext` is enabled simply because the server loads the overlay. Verify the `slapd` config and test with a fixture account. Regardless of where the server hashes, cleartext passwords must still be protected in transit with TLS/SASL confidentiality.
 
-### 5.4. Không nhầm OpenLDAP policy với chuẩn LDAP chung
+### 5.4. Do Not Confuse OpenLDAP Policies with Universal LDAP Standards
 
-Các thuộc tính `pwdMinLength`, `pwdInHistory`, `pwdSafeModify` và các hành vi của overlay là phần triển khai password policy cụ thể. Không được giả định Active Directory hiểu các attribute này hoặc một server LDAP khác sẽ có cùng hành vi.
+Attributes like `pwdMinLength`, `pwdInHistory`, `pwdSafeModify`, and overlay behaviors belong to a specific password policy implementation. Never assume Active Directory understands these attributes or that another LDAP server behaves identically.
 
-RFC 3062 chuẩn hóa **operation**; nó không chuẩn hóa toàn bộ chính sách mật khẩu của từng sản phẩm. Password policy và các response control có thể khác nhau giữa OpenLDAP, Active Directory, 389 Directory Server, Oracle Directory Server và các sản phẩm khác.
+RFC 3062 standardizes the **operation**; it does not standardize every product's password policy. Password policies and response controls can differ across OpenLDAP, Active Directory, 389 Directory Server, Oracle Directory Server, and other products.
 
-## 6. So sánh cơ chế theo từng directory server
+## 6. Comparing Mechanisms Across Directory Servers
 
-| Server / môi trường | Cơ chế cần xem xét | Điểm đặc thù |
+| Server / Environment | Mechanism to Consider | Distinguishing Details |
 | --- | --- | --- |
-| Active Directory DS / LDS | LDAP Modify trên `unicodePwd`. | UTF-16LE có dấu ngoặc kép; LDAP octet string; TLS/SASL encryption; change dùng delete + add; reset dùng replace; quyền control access riêng. |
-| OpenLDAP | RFC 3062 Password Modify Extended Operation. | Server tự hash theo `password-hash`; `ppolicy` áp dụng chính sách; `ppolicy_hash_cleartext` có thể xử lý LDAP Modify trên `userPassword`. |
-| Server hỗ trợ RFC 3062 khác | Password Modify Extended Operation. | Kiểm tra `supportedExtension`, cách xác định userIdentity, yêu cầu old password và policy. |
-| Server không hỗ trợ RFC 3062 | API/attribute/extension riêng của sản phẩm. | Không tự suy ra từ `userPassword`; đọc tài liệu server và kiểm thử trên môi trường tương ứng. |
+| Active Directory DS / LDS | LDAP Modify on `unicodePwd`. | Quoted UTF-16LE; LDAP octet string; TLS/SASL encryption; change uses delete + add; reset uses replace; dedicated control access rights. |
+| OpenLDAP | RFC 3062 Password Modify Extended Operation. | Server hashes via `password-hash`; `ppolicy` enforces policy; `ppolicy_hash_cleartext` can handle LDAP Modify on `userPassword`. |
+| Other RFC 3062 servers | Password Modify Extended Operation. | Check `supportedExtension`, `userIdentity` resolution, old-password requirements, and policies. |
+| Servers lacking RFC 3062 | Product-specific API/attribute/extension. | Never guess from `userPassword`; consult server docs and test in a matching environment. |
 
-### 6.1. Ma trận quyết định
+### 6.1. Decision Matrix
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần đổi/reset password"] --> B["Xác định directory server và phiên bản"]
+    A["App needs to change/reset password"] --> B["Identify directory server and version"]
     B --> C{"Active Directory DS/LDS?"}
-    C -- "Có" --> D["Dùng unicodePwd theo quy tắc AD"]
-    C -- "Không" --> E{"Root DSE quảng bá RFC 3062 OID?"}
-    E -- "Có" --> F["Dùng Password Modify Extended Operation"]
-    E -- "Không" --> G["Tra cứu cơ chế riêng của server"]
-    D --> H["Xác minh TLS/SASL, quyền và password policy"]
+    C -- "Yes" --> D["Use unicodePwd per AD rules"]
+    C -- "No" --> E{"Root DSE advertises RFC 3062 OID?"}
+    E -- "Yes" --> F["Use Password Modify Extended Operation"]
+    E -- "No" --> G["Look up server-specific mechanism"]
+    D --> H["Verify TLS/SASL, permissions, and password policy"]
     F --> H
     G --> H
-    H --> I["Kiểm thử change và reset trên directory test"]
+    H --> I["Test change and reset on test directory"]
 ~~~
 
-Không chọn cơ chế dựa trên tên attribute nhìn thấy trong một search. Hãy xác định loại server, version, extension support, policy và quyền trước khi triển khai.
+Never choose a mechanism solely from an attribute name spotted in a search. Identify the server type, version, extension support, policies, and permissions before implementing.
 
-## 7. Tích hợp với Spring LDAP
+## 7. Integrating with Spring LDAP
 
-Spring Data LDAP repository rất hữu ích cho CRUD entry, nhưng thay đổi mật khẩu là một thao tác bảo mật riêng. Dùng `LdapTemplate` cho LDAP Modify chuyên biệt hoặc dùng một LDAP SDK hỗ trợ RFC 3062 cho Extended Operation.
+Spring Data LDAP repositories are great for entry CRUD, but password changes are a specialized security operation. Use `LdapTemplate` for specialized LDAP Modify operations or an RFC 3062–capable LDAP SDK for the Extended Operation.
 
-### 7.1. `LdapTemplate.modifyAttributes` cho Active Directory
+### 7.1. `LdapTemplate.modifyAttributes` for Active Directory
 
-Với AD, ví dụ ở mục 4 dùng:
+For AD, the Section 4 example uses:
 
 ~~~java
 ldapTemplate.modifyAttributes(userDn, modificationItems);
 ~~~
 
-Spring LDAP cung cấp context read-write và xử lý lifecycle của context. Các `ModificationItem` phải giữ đúng thứ tự và đúng operation:
+Spring LDAP supplies a read-write context and manages its lifecycle. `ModificationItem` entries must maintain the exact order and operation type:
 
-- User change: `REMOVE_ATTRIBUTE` cũ rồi `ADD_ATTRIBUTE` mới.
-- Admin reset: một `REPLACE_ATTRIBUTE` với giá trị mới.
+- User change: old `REMOVE_ATTRIBUTE` then new `ADD_ATTRIBUTE`.
+- Admin reset: a single `REPLACE_ATTRIBUTE` with the new value.
 
-Không dùng `REPLACE_ATTRIBUTE` cho self-service change nếu cần server xác minh password cũ.
+Never use `REPLACE_ATTRIBUTE` for self-service changes when the server must verify the old password.
 
-### 7.2. `executeReadWrite` cho thao tác JNDI đặc biệt
+### 7.2. `executeReadWrite` for Specialized JNDI Operations
 
-`LdapTemplate.executeReadWrite(ContextExecutor)` cho phép gọi thao tác trên `DirContext` khi Spring LDAP không có method chuyên biệt. Đây là điểm mở rộng để dùng `LdapContext.extendedOperation(...)` nếu ứng dụng tự triển khai một `javax.naming.ldap.ExtendedRequest` đúng chuẩn:
+`LdapTemplate.executeReadWrite(ContextExecutor)` lets you invoke operations on `DirContext` when Spring LDAP lacks a dedicated method. This is the extension point for `LdapContext.extendedOperation(...)` if the application provides a compliant `javax.naming.ldap.ExtendedRequest`:
 
 ~~~java
 import javax.naming.ldap.ExtendedResponse;
@@ -472,11 +472,11 @@ public ExtendedResponse executePasswordOperation(
 }
 ~~~
 
-Đoạn này minh họa cách Spring LDAP chuyển một JNDI ExtendedRequest xuống provider; nó **không tự tạo** Password Modify request. Lớp request phải mã hóa đúng ASN.1/BER theo RFC 3062 và được kiểm thử độc lập. Không tự viết BER encoder trong ứng dụng nghiệp vụ nếu có thư viện đã được kiểm chứng.
+This snippet demonstrates how Spring LDAP passes a JNDI `ExtendedRequest` down to the provider; it **does not create** the Password Modify request itself. The request class must accurately ASN.1/BER-encode per RFC 3062 and be independently tested. Avoid writing custom BER encoders in business applications when vetted libraries exist.
 
-### 7.3. Dùng UnboundID LDAP SDK cho RFC 3062
+### 7.3. Using the UnboundID LDAP SDK for RFC 3062
 
-Một lựa chọn là dùng UnboundID LDAP SDK, thư viện có `PasswordModifyExtendedRequest` và `PasswordModifyExtendedResult`:
+One option is the UnboundID LDAP SDK, which provides `PasswordModifyExtendedRequest` and `PasswordModifyExtendedResult`:
 
 ~~~kotlin
 dependencies {
@@ -484,7 +484,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ service nhận một connection đã được thiết lập TLS và bind đúng identity:
+Example service accepting a TLS-established connection bound under the appropriate identity:
 
 ~~~java
 import com.unboundid.ldap.sdk.LDAPConnection;
@@ -509,205 +509,205 @@ public void changeWithRfc3062(
                     tlsBoundConnection.processExtendedOperation(request);
 
     if (!ResultCode.SUCCESS.equals(result.getResultCode())) {
-        // PasswordChangeException là exception nghiệp vụ do ứng dụng định nghĩa.
+        // PasswordChangeException is an application-defined business exception.
         throw new PasswordChangeException(
                 result.getResultCode().toString());
     }
 }
 ~~~
 
-`tlsBoundConnection` là connection do ứng dụng quản lý; nó phải dùng TLS đã xác minh và bind bằng danh tính phù hợp. Không tạo connection plaintext chỉ để chạy password operation. Nếu dùng `newPassword = null` để yêu cầu server tạo mật khẩu, đọc `getGeneratedPassword()` từ response và chuyển nó qua kênh an toàn tới đúng người nhận; không log hoặc lưu vào telemetry.
+`tlsBoundConnection` is an application-managed connection; it must use verified TLS and bind with the right identity. Never open a plaintext connection just to run a password operation. If passing `newPassword = null` to request server-side password generation, read `getGeneratedPassword()` from the response and deliver it over a secure channel to the intended recipient; never log it or record it in telemetry.
 
-Ví dụ dùng `String` để dễ đọc. Trong ứng dụng thật, hạn chế thời gian sống của object chứa password, không lưu password vào field lâu dài và ưu tiên API hỗ trợ `byte[]`/`char[]` khi có thể. SDK có thể giữ bản sao dữ liệu trong request object đến khi object được thu gom; không giả định có thể xóa mọi bản sao.
+The snippet uses `String` for readability. In real applications, minimize the lifetime of password-holding objects, avoid storing passwords in long-lived fields, and prefer `byte[]`/`char[]` APIs where available. SDKs may retain copies inside request objects until garbage collection; never assume every copy can be wiped.
 
-### 7.4. Không trộn lẫn hai giao thức
+### 7.4. Never Mix the Two Protocols
 
-Đừng gửi UTF-16LE `unicodePwd` bytes vào RFC 3062 `newPasswd`, hoặc gửi RFC 3062 password string vào attribute `unicodePwd`.
+Do not pass UTF-16LE `unicodePwd` bytes into RFC 3062 `newPasswd`, or send an RFC 3062 password string into the `unicodePwd` attribute.
 
-| Cơ chế | Password representation |
+| Mechanism | Password Representation |
 | --- | --- |
-| AD `unicodePwd` | UTF-16LE, bao quanh bằng dấu ngoặc kép, truyền như octet string trong LDAP Modify. |
-| RFC 3062 | OCTET STRING trong request value; encoding password theo quy ước của server/SDK, thường dùng UTF-8 cho chuỗi password. |
-| OpenLDAP `userPassword` Modify với `ppolicy_hash_cleartext` | Cleartext value được server overlay xử lý/hash; vẫn phải dùng TLS/SASL confidentiality. |
+| AD `unicodePwd` | UTF-16LE, enclosed in double quotes, passed as an octet string in LDAP Modify. |
+| RFC 3062 | OCTET STRING inside request value; password encoding follows server/SDK conventions, typically UTF-8 for password strings. |
+| OpenLDAP `userPassword` Modify with `ppolicy_hash_cleartext` | Cleartext value processed/hashed by the server overlay; still requires TLS/SASL confidentiality. |
 
-## 8. Kiến trúc service an toàn
+## 8. Secure Service Architecture
 
-Tách API và service theo mục đích:
+Separate APIs and services by intent:
 
 ~~~text
 POST /me/password
-  -> xác thực lại caller
-  -> lấy DN từ security principal đã xác thực
+  -> re-authenticate caller
+  -> obtain DN from authenticated security principal
   -> changeOwnPassword(oldPassword, newPassword)
 
 POST /admin/users/{id}/password-reset
-  -> kiểm tra quyền admin/helpdesk
-  -> resolve user ID sang DN trong phạm vi được cấp
-  -> ghi audit reason
+  -> verify admin/helpdesk privileges
+  -> resolve user ID to DN within authorized scope
+  -> record audit reason
   -> adminResetPassword(newPassword)
 ~~~
 
-### 8.1. Không nhận DN tùy ý từ người dùng
+### 8.1. Never Accept Arbitrary DNs from Users
 
-Với self-service endpoint, không nhận `userDn` từ request body. Nếu client gửi DN của người khác, lỗi authorization có thể biến thành thao tác đổi mật khẩu trái phép.
+On self-service endpoints, never accept `userDn` from the request body. If a client supplies another person's DN, an authorization bug can turn into unauthorized password changes.
 
-Lấy DN từ danh tính đã xác thực hoặc tra cứu bằng immutable identifier đã được ràng buộc với caller. Với admin reset, resolve target qua service có authorization và tenant/OU boundary.
+Derive the DN from the authenticated identity or look it up via an immutable identifier bound to the caller. For admin resets, resolve the target through a service enforcing authorization and tenant/OU boundaries.
 
-### 8.2. Xác thực lại trước khi đổi mật khẩu
+### 8.2. Re-Authenticate Before Changing Passwords
 
-Một phiên đăng nhập cũ không đủ để chứng minh người dùng hiện biết password hiện tại. Tùy policy, yêu cầu:
+An older login session is insufficient proof that the user currently knows the existing password. Depending on policy, require:
 
-- Re-authentication gần thời điểm đổi password.
-- Current password được gửi tới password operation nếu server hỗ trợ.
-- MFA/step-up authentication nếu tổ chức yêu cầu.
-- CSRF protection và rate limit cho endpoint.
-- Giới hạn số lần thử password cũ để tránh brute force/lockout.
+- Recent re-authentication at password-change time.
+- Current password passed to the password operation when supported by the server.
+- MFA/step-up authentication if mandated by organizational policy.
+- CSRF protection and rate limiting on the endpoint.
+- Attempt limits on old-password checks to prevent brute-forcing/lockouts.
 
-Không tự kiểm tra password bằng cách bind liên tục nếu server đã có operation kiểm tra old password; các bind lặp có thể kích hoạt lockout policy.
+Do not verify old passwords via repeated binds if the server already has an operation that checks the old password; repeated binds can trip lockout policies.
 
-### 8.3. Không lưu hoặc ghi log password
+### 8.3. Never Store or Log Passwords
 
-Không ghi các giá trị sau vào log, metric label, trace attribute, exception message, audit record hoặc analytics:
+Never record any of the following in logs, metric labels, trace attributes, exception messages, audit records, or analytics:
 
-- Mật khẩu cũ/mới.
-- `unicodePwd` bytes hoặc payload RFC 3062.
-- Request/response object có chứa password.
-- Nội dung HTTP body của endpoint đổi mật khẩu.
+- Old/new passwords.
+- `unicodePwd` bytes or RFC 3062 payloads.
+- Request/response objects containing passwords.
+- HTTP request bodies from password-change endpoints.
 
-Audit chỉ nên ghi: caller ID đã được bảo vệ, target ID, loại thao tác (`SELF_CHANGE`/`ADMIN_RESET`), thời điểm, directory alias, result category, correlation ID và admin reason theo policy.
+Audit records should include only: protected caller ID, target ID, operation type (`SELF_CHANGE`/`ADMIN_RESET`), timestamp, directory alias, result category, correlation ID, and admin reason per policy.
 
-### 8.4. Xử lý timeout và trạng thái không chắc chắn
+### 8.4. Handling Timeouts and Uncertain Outcomes
 
-Nếu kết nối bị ngắt sau khi gửi password operation nhưng trước khi nhận response, client không biết chắc server đã commit hay chưa. **Không retry mù quáng**:
+If the connection drops after sending a password operation but before receiving the response, the client does not know for sure whether the server committed the change. **Never retry blindly**:
 
-1. Đánh dấu outcome `UNKNOWN` thay vì ghi thất bại chắc chắn.
-2. Không ghi lại password vào durable queue để thử lại sau.
-3. Dùng quy trình xác minh có kiểm soát, ví dụ xác thực một lần với password mới nếu policy cho phép.
-4. Nếu không thể xác minh, yêu cầu người dùng thực hiện lại theo flow an toàn hoặc chuyển admin support.
-5. Theo dõi lockout counter và không tự động lặp nhiều lần.
+1. Mark the outcome `UNKNOWN` instead of recording a definitive failure.
+2. Never persist the password into a durable queue to retry later.
+3. Use a controlled verification flow, such as a single authentication attempt with the new password if policy allows.
+4. If verification is impossible, ask the user to repeat safely or escalate to admin support.
+5. Watch lockout counters and never loop retries automatically.
 
-Password change không phải thao tác idempotent trong mọi server/policy. Password history, minimum age và old-password verification có thể khiến lần retry sau cho kết quả khác lần đầu.
+Password change is not idempotent across all servers/policies. Password history, minimum age, and old-password checks can cause a retry to behave differently from the first attempt.
 
-### 8.5. Sau khi đổi mật khẩu
+### 8.5. After Password Change
 
-Khi server xác nhận thành công:
+Once the server confirms success:
 
-- Yêu cầu người dùng đăng nhập lại nếu session policy cần.
-- Thu hồi hoặc làm mới session/token theo kiến trúc identity.
-- Xóa cache xác thực cũ nếu ứng dụng có cache.
-- Cập nhật trạng thái yêu cầu reset/force-change nếu nghiệp vụ sử dụng.
-- Không tự ghi một password hash vào LDAP hoặc database nội bộ để đồng bộ.
+- Require the user to sign in again if session policy demands it.
+- Revoke or refresh sessions/tokens per identity architecture.
+- Invalidate stale authentication caches if the application maintains any.
+- Clear reset/force-change flags if business workflows track them.
+- Never write a password hash into LDAP or an internal database yourself to "sync" state.
 
-## 9. Chính sách mật khẩu do server thực thi
+## 9. Server-Enforced Password Policies
 
-Client có thể kiểm tra UX trước khi gửi, nhưng **server mới là nguồn quyết định cuối cùng**. Policy có thể khác theo domain, OU, user policy subentry, password filter hoặc phiên bản server.
+Clients can perform UX pre-checks before submitting, but **the server is the final authority**. Policies can vary by domain, OU, user policy subentry, password filters, or server version.
 
-Những quy tắc thường gặp:
+Common rules:
 
-| Chính sách | Câu hỏi |
+| Policy | Question |
 | --- | --- |
-| Minimum length | Mật khẩu mới có đủ độ dài tối thiểu không? |
-| Complexity / quality | Server yêu cầu đặc tính nào? Có custom password filter không? |
-| Password history | Có được dùng lại password gần đây không? |
-| Minimum age | User đã được phép đổi lại chưa? |
-| Maximum age | Password hiện tại có hết hạn không? |
-| Lockout | Tài khoản có bị khóa do thử sai nhiều lần không? |
-| Force change | Sau reset có bắt user đổi ở lần đăng nhập tiếp theo không? |
-| Self-service allowed | User có quyền đổi password của chính mình không? |
-| Admin reset | Caller có quyền reset đối tượng đích không? |
+| Minimum length | Does the new password meet minimum length? |
+| Complexity / quality | What character rules does the server enforce? Are custom password filters present? |
+| Password history | Can recent passwords be reused? |
+| Minimum age | Is the user permitted to change again yet? |
+| Maximum age | Has the current password expired? |
+| Lockout | Is the account locked due to repeated failures? |
+| Force change | Must the user change the password at next login after reset? |
+| Self-service allowed | Is the user allowed to change their own password? |
+| Admin reset | Is the caller authorized to reset the target object? |
 
-Không hard-code một policy chung trong Java rồi coi việc vượt qua validation client là đủ. Hãy hiển thị thông báo phù hợp nhưng không tiết lộ password cũ, policy nội bộ nhạy cảm hoặc diagnostic chi tiết.
+Never hardcode a single policy in Java and treat passing client validation as sufficient. Show helpful guidance without leaking old passwords, sensitive internal policies, or raw diagnostics.
 
-## 10. Phân loại lỗi và phản hồi cho người dùng
+## 10. Error Classification and User Feedback
 
-| LDAP result / dấu hiệu | Nguyên nhân có thể | Xử lý ở service |
+| LDAP Result / Symptom | Possible Cause | Service Handling |
 | --- | --- | --- |
-| `invalidCredentials` (49) | Bind credential sai hoặc old password không đúng. | Thông báo thông tin hiện tại không hợp lệ; rate limit và theo dõi lockout. |
-| `insufficientAccessRights` (50) | Caller/bind identity thiếu quyền change/reset. | Ghi audit và báo không đủ quyền; không tự nâng quyền. |
-| `constraintViolation` (19) | Password vi phạm length/history/complexity hoặc định dạng `unicodePwd`. | Phân loại theo server diagnostic đã làm sạch; hướng dẫn user chọn password khác. |
-| `unwillingToPerform` (53) | Server từ chối theo policy, thao tác sai hoặc bảo vệ kết nối chưa đạt. | Kiểm tra TLS, server policy và operation shape. |
-| `confidentialityRequired` (13) | Server yêu cầu bảo vệ confidentiality. | Thiết lập TLS/SASL encryption; không fallback plaintext. |
-| `unavailableCriticalExtension` (12) | Server không hỗ trợ extension/control bắt buộc. | Kiểm tra `supportedExtension`/control support và chọn cơ chế tương thích. |
-| `noSuchObject` (32) | DN đích không tồn tại hoặc sai base. | Kiểm tra target resolution; tránh tiết lộ user existence cho caller trái quyền. |
-| `busy` (51), `unavailable` (52) | Server đang bận hoặc không sẵn sàng. | Retry có giới hạn chỉ khi outcome rõ; timeout sau gửi request phải đánh dấu UNKNOWN. |
-| `timeLimitExceeded` / timeout | Kết nối hoặc server phản hồi quá chậm. | Không tự gửi lại password operation mù quáng. |
+| `invalidCredentials` (49) | Wrong bind credentials or wrong old password. | Report invalid current credentials; rate limit and track lockouts. |
+| `insufficientAccessRights` (50) | Caller/bind identity lacks change/reset permissions. | Audit and report insufficient privileges; never self-escalate. |
+| `constraintViolation` (19) | Password violates length/history/complexity or `unicodePwd` format. | Classify via sanitized server diagnostics; guide user to pick another password. |
+| `unwillingToPerform` (53) | Server refuses per policy, wrong operation, or insufficient connection protection. | Check TLS, server policy, and operation shape. |
+| `confidentialityRequired` (13) | Server requires confidentiality protection. | Establish TLS/SASL encryption; never fall back to plaintext. |
+| `unavailableCriticalExtension` (12) | Server lacks required extension/control support. | Check `supportedExtension`/control support and choose compatible mechanism. |
+| `noSuchObject` (32) | Target DN missing or wrong base. | Verify target resolution; avoid leaking user existence to unauthorized callers. |
+| `busy` (51), `unavailable` (52) | Server busy or unavailable. | Bounded retry only when outcome is clear; post-send timeouts must be marked UNKNOWN. |
+| `timeLimitExceeded` / timeout | Connection or server responded too slowly. | Never blindly resend password operations. |
 
-Mã LDAP có thể không đủ để phân biệt mọi lỗi password policy. Active Directory có thể gửi Windows-specific extended error; OpenLDAP ppolicy có thể trả password policy response control. Hãy kiểm tra server logs/diagnostics trong môi trường bảo vệ, không đưa nguyên diagnostic vào HTTP response.
+LDAP codes alone may not distinguish every password policy error. Active Directory may send Windows-specific extended errors; OpenLDAP ppolicy may return password policy response controls. Inspect server logs/diagnostics in a protected environment rather than forwarding raw diagnostics in HTTP responses.
 
-## 11. Kiểm thử theo từng loại directory server
+## 11. Testing by Directory Server Type
 
-Kiểm thử password operation cần directory thật hoặc test container phù hợp. Mock `LdapTemplate` chỉ xác nhận service gọi đúng method, không chứng minh server chấp nhận encoding, ACL hoặc policy.
+Testing password operations requires a real directory or matching test container. Mocking `LdapTemplate` only confirms which Java method was called—it does not prove the server accepts the encoding, ACLs, or policies.
 
-### 11.1. Bộ test cơ bản
+### 11.1. Core Test Suite
 
-| Test | Thiết lập | Kết quả mong đợi |
+| Test | Setup | Expected Outcome |
 | --- | --- | --- |
-| Self change đúng password cũ | User bind hợp lệ, old password đúng, new password hợp policy. | Server trả success; password mới dùng được. |
-| Self change sai password cũ | Old password sai. | Server từ chối; password không đổi. |
-| Admin reset | Admin có quyền reset, target tồn tại. | Server trả success; password mới dùng được. |
-| Thiếu quyền reset | Bind identity không có quyền. | Access denied; không đổi password. |
-| TLS không hợp lệ | CA không tin cậy hoặc hostname mismatch. | Handshake thất bại trước password operation. |
-| Password quá ngắn | New password vi phạm policy. | Server từ chối theo policy; password cũ vẫn hoạt động. |
-| Password trong history | New password trùng lịch sử. | Server từ chối nếu policy bật history. |
-| Minimum age | User đổi quá sớm. | Server từ chối theo policy. |
-| Tài khoản bị khóa | User đang lockout. | Server từ chối theo trạng thái/policy. |
-| Password mới thành công | Xác thực bằng password mới. | Bind mới thành công. |
-| Password cũ sau đổi | Xác thực bằng password cũ. | Bind thất bại (trừ cơ chế đặc biệt đã cấu hình). |
-| Timeout sau request | Ngắt kết nối trước response. | Service ghi outcome UNKNOWN, không retry mù quáng. |
+| Self change with right old password | Valid user bind, right old password, compliant new password. | Server returns success; new password works. |
+| Self change with wrong old password | Wrong old password. | Server rejects; password unchanged. |
+| Admin reset | Admin has reset rights, target exists. | Server returns success; new password works. |
+| Missing reset rights | Bind identity lacks permission. | Access denied; password unchanged. |
+| Invalid TLS | Untrusted CA or hostname mismatch. | Handshake fails before password operation. |
+| Password too short | New password violates policy. | Server rejects per policy; old password still works. |
+| Password in history | New password matches history. | Server rejects when history is enabled. |
+| Minimum age | User changes too soon. | Server rejects per policy. |
+| Account locked | User is currently locked out. | Server rejects per state/policy. |
+| New password works | Authenticate with new password. | New bind succeeds. |
+| Old password after change | Authenticate with old password. | Bind fails (unless special policy configured). |
+| Timeout after request | Disconnect before response arrives. | Service records UNKNOWN outcome; no blind retry. |
 
-### 11.2. Test riêng cho Active Directory
+### 11.2. Active Directory–Specific Tests
 
-- Xác minh endpoint LDAPS/StartTLS và certificate DC.
-- Self change gửi đúng thứ tự `DELETE unicodePwd` rồi `ADD unicodePwd`.
-- Reset gửi một `REPLACE unicodePwd`.
-- Kiểm tra UTF-16LE có dấu ngoặc kép bằng test bytes, không in password.
-- Kiểm tra quyền `User-Change-Password` và `User-Force-Change-Password`.
-- Kiểm tra lỗi password history, minimum age, complexity và password filter.
-- Xác nhận `unicodePwd` không được đọc bằng search.
-- Kiểm tra trên AD DS/AD LDS và version thực tế nếu hệ thống hỗ trợ cả hai.
+- Verify LDAPS/StartTLS endpoint and DC certificate.
+- Self change sends `DELETE unicodePwd` followed by `ADD unicodePwd` in order.
+- Reset sends a single `REPLACE unicodePwd`.
+- Verify quoted UTF-16LE encoding using test byte assertions without printing passwords.
+- Test `User-Change-Password` and `User-Force-Change-Password` rights.
+- Test password history, minimum age, complexity, and password filter errors.
+- Confirm `unicodePwd` cannot be read via search.
+- Test against AD DS/AD LDS and exact versions if the system supports both.
 
-### 11.3. Test riêng cho OpenLDAP
+### 11.3. OpenLDAP-Specific Tests
 
-- Xác minh Root DSE quảng bá RFC 3062 OID.
-- Kiểm tra Password Modify với old password đúng/sai.
-- Kiểm tra `pwdSafeModify`, `pwdAllowUserChange` và ACL.
-- Kiểm tra `pwdMinLength`, `pwdInHistory`, `pwdMinAge`, `pwdMaxAge`, `pwdLockout`.
-- Xác minh server hash theo `password-hash` và client không tự băm.
-- Kiểm tra `ppolicy_hash_cleartext` nếu ứng dụng dùng LDAP Modify trên `userPassword`.
-- Kiểm tra per-user `pwdPolicySubentry` khác default policy.
+- Verify Root DSE advertises the RFC 3062 OID.
+- Test Password Modify with right and wrong old passwords.
+- Test `pwdSafeModify`, `pwdAllowUserChange`, and ACLs.
+- Test `pwdMinLength`, `pwdInHistory`, `pwdMinAge`, `pwdMaxAge`, and `pwdLockout`.
+- Verify server hashes per `password-hash` and client does not hash manually.
+- Test `ppolicy_hash_cleartext` if the application uses LDAP Modify on `userPassword`.
+- Test per-user `pwdPolicySubentry` differing from the default policy.
 
-### 11.4. Ma trận tương thích
+### 11.4. Compatibility Matrix
 
-Mỗi môi trường triển khai nên có bảng đã xác minh:
+Every deployment environment should maintain a verified matrix:
 
-| Server/version | TLS mode | Password mechanism | Change | Reset | Policy response | Status |
+| Server/Version | TLS Mode | Password Mechanism | Change | Reset | Policy Response | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| AD DS version đang dùng | LDAPS/StartTLS đã kiểm thử | `unicodePwd` | DELETE + ADD | REPLACE | AD diagnostic/policy | Chờ kiểm thử môi trường |
-| AD LDS version đang dùng | TLS/SASL theo cấu hình | `unicodePwd` | DELETE + ADD | REPLACE | Theo cấu hình LDS | Chờ kiểm thử môi trường |
-| OpenLDAP version đang dùng | LDAPS/StartTLS | RFC 3062 | OID 1.3.6.1.4.1.4203.1.11.1 | Theo quyền/policy | ppolicy response/control nếu cấu hình | Chờ kiểm thử môi trường |
-| Directory khác | Theo tài liệu vendor | Kiểm tra Root DSE/vendor API | Theo vendor | Theo vendor | Theo vendor | Chưa xác minh |
+| Active AD DS version | Verified LDAPS/StartTLS | `unicodePwd` | DELETE + ADD | REPLACE | AD diagnostic/policy | Pending environment test |
+| Active AD LDS version | Configured TLS/SASL | `unicodePwd` | DELETE + ADD | REPLACE | Per LDS config | Pending environment test |
+| Active OpenLDAP version | LDAPS/StartTLS | RFC 3062 | OID 1.3.6.1.4.1.4203.1.11.1 | Per permissions/policy | ppolicy response/control if configured | Pending environment test |
+| Other directory | Per vendor docs | Check Root DSE/vendor API | Per vendor | Per vendor | Per vendor | Unverified |
 
-Không đánh dấu một cơ chế là tương thích chỉ vì server chấp nhận bind/search. Password operation có thể có yêu cầu riêng về TLS, rights, control và encoding.
+Never mark a mechanism as compatible simply because the server accepts bind/search. Password operations impose distinct requirements on TLS, rights, controls, and encoding.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-Release Checklist
 
-- [ ] Đã phân biệt self-service change và admin reset thành hai use case.
-- [ ] DN target được resolve từ danh tính/authorization phía server, không nhận tùy ý từ client.
-- [ ] Đã xác định directory server, phiên bản và cơ chế password operation.
-- [ ] RFC 3062 OID được kiểm tra trong Root DSE nếu dùng extended operation.
-- [ ] Active Directory `unicodePwd` dùng đúng UTF-16LE quoted bytes và đúng thứ tự modification.
-- [ ] OpenLDAP ppolicy và `password-hash` đã được kiểm tra trên server thực tế.
-- [ ] Kết nối dùng TLS/SASL confidentiality, certificate và hostname được xác minh.
-- [ ] Service account có quyền tối thiểu; quyền reset được cấp riêng.
-- [ ] Password không xuất hiện trong log, trace, metric, URL hoặc audit payload.
-- [ ] Request timeout không dẫn tới retry mù quáng.
-- [ ] Có test cho old password sai, policy violation, access denied và TLS failure.
-- [ ] Session/token/cache cũ được xử lý sau khi password thay đổi.
-- [ ] Có quy trình vận hành cho outcome UNKNOWN và account lockout.
+- [ ] Self-service change and admin reset separated into two distinct use cases.
+- [ ] Target DN resolved from server-side identity/authorization, never accepted arbitrarily from clients.
+- [ ] Directory server, version, and password operation mechanism identified.
+- [ ] RFC 3062 OID verified in Root DSE when using the extended operation.
+- [ ] Active Directory `unicodePwd` uses proper quoted UTF-16LE bytes and exact modification order.
+- [ ] OpenLDAP ppolicy and `password-hash` verified on a real server.
+- [ ] Connections use TLS/SASL confidentiality with verified certificates and hostnames.
+- [ ] Service accounts follow least privilege; reset permissions are scoped separately.
+- [ ] Passwords never appear in logs, traces, metrics, URLs, or audit payloads.
+- [ ] Request timeouts never trigger blind retries.
+- [ ] Tests exist for wrong old password, policy violations, access denied, and TLS failures.
+- [ ] Old sessions/tokens/caches are handled after password changes.
+- [ ] Operational runbooks exist for UNKNOWN outcomes and account lockouts.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-Một công ty triển khai ứng dụng Spring Boot dùng Spring Data LDAP. Ở môi trường phát triển, directory là OpenLDAP; môi trường production dùng Active Directory. Nhóm đã viết:
+A company deploys a Spring Boot application using Spring Data LDAP. In development, the directory is OpenLDAP; production uses Active Directory. The team wrote:
 
 ~~~java
 ldapTemplate.modifyAttributes(
@@ -719,45 +719,45 @@ ldapTemplate.modifyAttributes(
         });
 ~~~
 
-Trên production, password update bị từ chối. Nhóm thử chuyển sang `unicodePwd` nhưng dùng UTF-8 và chỉ một `REPLACE` cho self-service change. Sau khi sửa một phần, request đôi khi timeout và service tự động retry.
+In production, password updates are rejected. The team tries switching to `unicodePwd`, using UTF-8 and a single `REPLACE` for self-service changes. After partially fixing it, requests occasionally time out and the service retries automatically.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao không thể giả định `userPassword` là attribute password chung cho mọi server?
-2. Với OpenLDAP, RFC 3062 giúp server xử lý hashing như thế nào?
-3. OID của Password Modify Extended Operation là gì và kiểm tra support ở đâu?
-4. Vì sao RFC 3062 không nên dùng trên kết nối plaintext hoặc anonymous?
-5. Active Directory yêu cầu encoding `unicodePwd` ra sao?
-6. Self-service change trên AD cần những modification nào và theo thứ tự nào?
-7. Admin reset trên AD dùng operation nào và quyền nào?
-8. Vì sao `REPLACE unicodePwd` không phù hợp với self-service change cần xác minh password cũ?
-9. OpenLDAP `pwdSafeModify`, `pwdInHistory` và `pwdCheckQuality` tác động ra sao?
-10. Vì sao client-side hash password trước khi gửi có thể làm server không xác thực được?
-11. Khi timeout sau khi gửi request, tại sao service phải đánh dấu outcome UNKNOWN?
-12. Hãy đề xuất integration test tối thiểu cho cả OpenLDAP và Active Directory.
+1. Why can't you assume `userPassword` is the universal password attribute across all servers?
+2. With OpenLDAP, how does RFC 3062 let the server handle hashing?
+3. What is the OID of the Password Modify Extended Operation, and where do you check support?
+4. Why shouldn't RFC 3062 be used over plaintext or anonymous connections?
+5. What encoding does Active Directory require for `unicodePwd`?
+6. Which modifications and order does self-service change on AD require?
+7. Which operation and permission does admin reset on AD use?
+8. Why is `REPLACE unicodePwd` unsuitable for self-service changes that must verify the old password?
+9. How do OpenLDAP `pwdSafeModify`, `pwdInHistory`, and `pwdCheckQuality` affect behavior?
+10. Why can client-side password hashing before sending prevent the server from authenticating users?
+11. When a timeout occurs after sending a request, why must the service mark the outcome UNKNOWN?
+12. Propose minimum integration tests for both OpenLDAP and Active Directory.
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-- `userPassword`, `unicodePwd` và password backend có thể khác nhau theo server; không có một LDAP Modify chung cho mọi directory.
-- RFC 3062 gửi password cleartext trong extended operation qua kết nối bảo vệ, để server tự áp dụng password-hash và policy.
-- OID `1.3.6.1.4.1.4203.1.11.1`, kiểm tra `supportedExtension` ở Root DSE.
-- RFC 3062 không tự bảo vệ confidentiality/integrity và không cho anonymous operation.
-- AD cần password có dấu ngoặc kép, mã hóa UTF-16LE và truyền như LDAP octet string.
-- Self change: DELETE old password rồi ADD new password trong một Modify request.
-- Admin reset: một REPLACE new password; bind identity cần `User-Force-Change-Password`.
-- Self change cần kiểm tra old password; AD yêu cầu `User-Change-Password` và delete value phải khớp password hiện tại.
-- OpenLDAP ppolicy có thể yêu cầu old password, kiểm tra history/quality và từ chối password không đạt policy.
-- Client hash sai thuật toán hoặc hash lần hai; server không thể xác thực theo password-hash đã cấu hình.
-- Timeout không chứng minh server chưa commit; retry có thể vi phạm history/minimum-age hoặc gây trạng thái không rõ.
-- Test TLS, old password đúng/sai, admin rights, policy violations, password mới/cũ, Root DSE extension và timeout handling.
+- `userPassword`, `unicodePwd`, and password backends vary by server; there is no single LDAP Modify across all directories.
+- RFC 3062 sends the cleartext password inside an extended operation over a protected connection, letting the server apply `password-hash` and policies.
+- OID `1.3.6.1.4.1.4203.1.11.1`, checked in Root DSE `supportedExtension`.
+- RFC 3062 does not provide confidentiality/integrity on its own and forbids anonymous operations.
+- AD requires the password wrapped in double quotes, UTF-16LE encoded, and sent as an LDAP octet string.
+- Self change: DELETE old password then ADD new password in a single Modify request.
+- Admin reset: a single REPLACE new password; the bind identity needs `User-Force-Change-Password`.
+- Self change must verify the old password; AD requires `User-Change-Password` and the deleted value must match the current password.
+- OpenLDAP ppolicy can require the old password, enforce history/quality, and reject non-compliant passwords.
+- Client-side hashing may use the wrong algorithm or double-hash; the server cannot authenticate against its configured `password-hash`.
+- A timeout does not prove the server failed to commit; retrying may violate history/minimum-age rules or leave an ambiguous state.
+- Test TLS, right/wrong old passwords, admin rights, policy violations, new/old passwords, Root DSE extensions, and timeout handling.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Thay đổi mật khẩu LDAP phải theo cơ chế mà directory server hỗ trợ.** RFC 3062 cung cấp Password Modify Extended Operation để server quản lý password storage/policy. Active Directory dùng `unicodePwd` với giá trị UTF-16LE có dấu ngoặc kép, kết nối được bảo vệ và hai luồng khác nhau: self change là DELETE old + ADD new; admin reset là REPLACE new với quyền `User-Force-Change-Password`. OpenLDAP có thể dùng RFC 3062 cùng Password Policy overlay để kiểm tra chất lượng, lịch sử, tuổi và khóa tài khoản.
+**LDAP password changes must follow the mechanism supported by the target directory server.** RFC 3062 provides the Password Modify Extended Operation so the server manages password storage and policies. Active Directory uses `unicodePwd` with quoted UTF-16LE values over a protected connection and two distinct flows: self change is DELETE old + ADD new; admin reset is REPLACE new with `User-Force-Change-Password`. OpenLDAP can combine RFC 3062 with the Password Policy overlay to enforce quality, history, age, and account lockout.
 
-Trong Spring Data LDAP, hãy triển khai password operation thành service chuyên biệt, dùng `LdapTemplate` cho LDAP Modify phù hợp hoặc LDAP SDK hỗ trợ Extended Operation. Xác minh TLS, Root DSE extension, ACL và policy theo server/version. Không lưu password trong entity, không log payload, không tự hash khi server phải quản lý hashing và không retry mù quáng khi kết quả timeout chưa xác định.
+In Spring Data LDAP, implement password operations in a dedicated service using `LdapTemplate` for appropriate LDAP Modify operations or an Extended Operation–capable LDAP SDK. Verify TLS, Root DSE extensions, ACLs, and policies per server/version. Never store passwords in entities, never log payloads, never pre-hash when the server manages hashing, and never retry blindly when a timeout leaves the outcome uncertain.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 3062 — LDAP Password Modify Extended Operation](https://www.rfc-editor.org/rfc/rfc3062.html)
 - [Microsoft Open Specifications — `unicodePwd`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/6e803168-f140-4d23-b2d3-c3a8ab5917d2)

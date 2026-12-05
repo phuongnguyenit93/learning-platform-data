@@ -1,37 +1,37 @@
-# Proxy step cho remote invocation với TaskExecutorPartitionHandler
+# Proxy Step for Remote Invocation with TaskExecutorPartitionHandler
 
-> **Chương:** TaskExecutorPartitionHandler  
-> **Phạm vi:** Tìm hiểu cách đặt một `Step` proxy tại phía manager để chuyển lời gọi thực thi partition đến worker ở tiến trình khác; phân biệt rõ cơ chế này với local partitioning mặc định, và lựa chọn giải pháp remote partitioning phù hợp khi mở rộng Spring Batch cho workload dữ liệu lớn.
+> **Chapter:** TaskExecutorPartitionHandler  
+> **Scope:** Learn how to place a `Step` proxy on the manager side to forward partition execution calls to workers in another process; clearly distinguish this mechanism from default local partitioning, and choose the right remote partitioning solution when scaling Spring Batch for large-data workloads.
 
-## 1. Vấn đề: Partition đã chia xong nhưng công việc cần chạy ở máy khác
+## 1. The Problem: Partitions Are Split, But Work Needs to Run on Another Machine
 
-Giả sử job xử lý 20 triệu bản ghi giao dịch theo `transaction_id`. Manager chia miền khóa thành tám partition. Mỗi partition có `ExecutionContext` chứa khoảng ID, ví dụ:
+Suppose a job processes 20 million transaction records by `transaction_id`. The manager splits the key space into eight partitions. Each partition has an `ExecutionContext` containing its ID range, for example:
 
-| Partition | `minId` | `maxId` | Worker dự kiến |
+| Partition | `minId` | `maxId` | Intended Worker |
 | --- | ---: | ---: | --- |
-| `partition0` | 1 | 2.500.000 | Worker A |
-| `partition1` | 2.500.001 | 5.000.000 | Worker B |
-| `partition2` | 5.000.001 | 7.500.000 | Worker C |
-| `partition3` | 7.500.001 | 10.000.000 | Worker A |
+| `partition0` | 1 | 2,500,000 | Worker A |
+| `partition1` | 2,500,001 | 5,000,000 | Worker B |
+| `partition2` | 5,000,001 | 7,500,000 | Worker C |
+| `partition3` | 7,500,001 | 10,000,000 | Worker A |
 | ... | ... | ... | ... |
 
-Nếu dùng `TaskExecutorPartitionHandler` với một `Step` nghiệp vụ thông thường, các partition được chạy trên những thread **trong JVM của manager**. Để tận dụng CPU, bộ nhớ hoặc kết nối nguồn dữ liệu trên các máy khác, ta có thể cung cấp cho handler một `Step` đặc biệt: **proxy step**.
+If you pass a normal business `Step` to `TaskExecutorPartitionHandler`, the partitions run on threads **inside the manager's JVM**. To leverage CPU, memory, or data source connections on other machines, you can supply the handler with a special `Step`: a **proxy step**.
 
-Proxy step không đọc/ghi dữ liệu nghiệp vụ. Khi handler gọi `proxyStep.execute(partitionStepExecution)`, proxy gửi yêu cầu đến remote worker, **chờ kết quả**, đồng bộ trạng thái thực thi và trả quyền điều khiển cho handler.
+The proxy step does not read or write business data. When the handler calls `proxyStep.execute(partitionStepExecution)`, the proxy sends a request to a remote worker, **waits for the outcome**, synchronizes execution state, and returns control to the handler.
 
-Đây là khả năng mở rộng được tài liệu Spring Batch nhắc đến: `TaskExecutorPartitionHandler` có thể nhận một `Step` đóng vai trò proxy cho remote invocation. Tuy vậy, **remote transport, giao thức xử lý trạng thái và tính đúng đắn khi lỗi không được handler này triển khai tự động**.
+This is an extensibility capability mentioned in the Spring Batch documentation: `TaskExecutorPartitionHandler` can accept a `Step` acting as a proxy for remote invocation. However, **remote transport, status-handling protocols, and failure correctness are not automatically implemented by this handler**.
 
-## 2. Trách nhiệm của từng thành phần
+## 2. Responsibilities of Each Component
 
-Trong partitioning, ba thành phần có nhiệm vụ khác nhau:
+In partitioning, three components have distinct responsibilities:
 
-- **`Partitioner`:** Quyết định chia input như thế nào, tạo `Map<String, ExecutionContext>` để mỗi partition có tham số công việc độc lập.
-- **`PartitionStep` / `StepExecutionSplitter`:** Quản lý phân tách các `StepExecution`, phối hợp với metadata phục vụ restart.
-- **`PartitionHandler`:** Quyết định **cách và nơi thực thi** các partition, thu thập kết quả để manager đánh giá trạng thái.
+- **`Partitioner`:** Decides how to split input, producing `Map<String, ExecutionContext>` so each partition receives independent job slice parameters.
+- **`PartitionStep` / `StepExecutionSplitter`:** Manages splitting `StepExecution` instances and coordinates with metadata for restarts.
+- **`PartitionHandler`:** Decides **how and where** partitions execute and collects results so the manager can evaluate status.
 
-`TaskExecutorPartitionHandler` là một implementation của `PartitionHandler`. Nó nhận một `TaskExecutor` và một `Step` thông qua `setTaskExecutor(...)` và `setStep(...)`, rồi tạo các tác vụ chạy `Step.execute(...)` cho những `StepExecution` được giao.
+`TaskExecutorPartitionHandler` is one implementation of `PartitionHandler`. It accepts a `TaskExecutor` and a `Step` via `setTaskExecutor(...)` and `setStep(...)`, then creates tasks that invoke `Step.execute(...)` for the assigned `StepExecution` instances.
 
-Khi `Step` là **worker step thực**, công việc chạy trong process cục bộ. Khi `Step` là **remote proxy**, thao tác gọi method vẫn chạy trên thread cục bộ, còn công việc nghiệp vụ được thực hiện ở worker từ xa theo cách proxy định nghĩa.
+When `Step` is a **real worker step**, work runs in the local process. When `Step` is a **remote proxy**, invoking the method still runs on a local thread, while business processing happens on a remote worker as defined by the proxy.
 
 ```mermaid
 flowchart LR
@@ -55,47 +55,47 @@ flowchart LR
     WB <--> REPO
 ```
 
-**Quan trọng:** Sơ đồ minh họa một **mẫu thiết kế tùy biến**. `TaskExecutorPartitionHandler` không tự tạo broker, RPC endpoint hay remote worker. Nếu muốn một giải pháp có sẵn phần quản lý message, Spring Batch Integration cung cấp `MessageChannelPartitionHandler` và các builder remote partitioning.
+**Important:** The diagram illustrates a **custom design pattern**. `TaskExecutorPartitionHandler` does not create a broker, RPC endpoint, or remote worker by itself. If you want an out-of-the-box message-managed solution, Spring Batch Integration provides `MessageChannelPartitionHandler` and remote partitioning builders.
 
-### Phân biệt bốn đối tượng dễ bị nhầm
+### Distinguishing Four Commonly Confused Objects
 
-| Đối tượng | Ý nghĩa | Có chạy nghiệp vụ từ xa không? |
+| Object | Meaning | Runs Business Logic Remotely? |
 | --- | --- | --- |
-| `StepExecution` | Trạng thái **một lượt thực thi step**: ID, status, counts, context | Không; là metadata |
-| Worker `Step` | Code nghiệp vụ reader/processor/writer hoặc tasklet | Có, nếu worker triển khai trên máy khác |
-| Proxy `Step` | Adapter nhận `execute(StepExecution)` rồi gọi remote endpoint | Bản thân proxy chỉ điều phối |
-| `TaskExecutorPartitionHandler` | Gửi các lời gọi `Step.execute` lên thread cục bộ và gom kết quả | Không tự chuyển RPC |
+| `StepExecution` | State of **one step execution attempt**: ID, status, counts, context | No; it is metadata |
+| Worker `Step` | Business code: reader/processor/writer or tasklet | Yes, if the worker is deployed on another host |
+| Proxy `Step` | Adapter receiving `execute(StepExecution)` and calling a remote endpoint | The proxy itself only coordinates |
+| `TaskExecutorPartitionHandler` | Submits `Step.execute` calls to local threads and collects results | Does not perform RPC transport itself |
 
-## 3. Hợp đồng của Step proxy
+## 3. Contract of a Step Proxy
 
-Trong Spring Batch **5.2.x**, interface `org.springframework.batch.core.Step` có hai method cốt lõi:
+In Spring Batch **5.2.x**, the `org.springframework.batch.core.Step` interface has two core methods:
 
 ```java
 String getName();
 void execute(StepExecution stepExecution) throws JobInterruptedException;
 ```
 
-`getName()` trả về tên step; `execute(...)` nhận đối tượng `StepExecution` mà framework đã tạo cho partition. Một triển khai `Step` thông thường chịu trách nhiệm cập nhật tiến độ, trạng thái và metadata của lần thực thi ấy.
+`getName()` returns the step name; `execute(...)` receives the `StepExecution` created by the framework for the partition. A normal `Step` implementation is responsible for updating progress, status, and metadata for that execution.
 
-Proxy cần đáp ứng hợp đồng đó theo hướng **không tự thực hiện nghiệp vụ**, đồng thời:
+A proxy must fulfill this contract **without performing business logic directly**, while:
 
-1. Xác định đúng worker step name và **ID của `StepExecution`** đã được manager tạo.
-2. Gửi lời gọi cho remote worker bằng giao thức đã thống nhất, với correlation ID ổn định.
-3. Không trả về `COMPLETED` ngay khi request chỉ mới được gửi.
-4. Chờ worker kết thúc hoặc xác định trạng thái terminal qua `JobRepository`.
-5. Đảm bảo đối tượng `StepExecution` phục vụ aggregation phản ánh **trạng thái cuối và các counter liên quan**, không chỉ kết quả gửi request. Có thể refresh dữ liệu từ repository bằng `RemoteStepExecutionAggregator` trước khi tổng hợp.
-6. Xử lý timeout, unreachable worker, duplicate request và interruption có chủ đích.
-7. Không lưu execution đang chạy vào field mutable dùng chung khi proxy được gọi đồng thời.
+1. Identifying the right worker step name and **`StepExecution` ID** created by the manager.
+2. Sending the invocation to a remote worker over an agreed protocol with a stable correlation ID.
+3. Not returning `COMPLETED` merely because the request was dispatched.
+4. Waiting for the worker to finish or determining terminal status through `JobRepository`.
+5. Ensuring the `StepExecution` returned for aggregation reflects the **final status and relevant counters**, not just the request-dispatch outcome. Data can be refreshed from the repository using `RemoteStepExecutionAggregator` before aggregation.
+6. Handling timeouts, unreachable workers, duplicate requests, and deliberate interruptions.
+7. Never storing an in-flight execution in a shared mutable field when the proxy is invoked concurrently.
 
-### Vì sao chỉ trả HTTP 200 là sai?
+### Why Returning Just HTTP 200 Is Wrong
 
-`HTTP 200` cho biết endpoint đã nhận request hoặc xử lý HTTP thành công, **không chứng minh chunk đã commit hay partition đã COMPLETED**. Nếu proxy kết thúc ngay khi worker chỉ xếp lịch làm việc, `TaskExecutorPartitionHandler` có thể gom một kết quả chưa hoàn tất; bước tiếp theo của job có thể chạy khi dữ liệu đích còn thiếu.
+`HTTP 200` proves the endpoint received the request or completed the HTTP handler—it **does not prove chunks committed or the partition reached COMPLETED**. If the proxy returns as soon as the worker queues the work, `TaskExecutorPartitionHandler` may aggregate an incomplete result; the next job step could start while target data is still missing.
 
-Nếu proxy chạy theo kiểu asynchronous messaging, phải có cơ chế **await reply**, **poll metadata**, hoặc một implementation `PartitionHandler` phù hợp với mô hình ấy.
+If the proxy operates over asynchronous messaging, there must be a mechanism to **await replies**, **poll metadata**, or use a `PartitionHandler` implementation designed for that model.
 
-## 4. Mẫu Java: Manager cấu hình TaskExecutorPartitionHandler với proxy Step
+## 4. Java Example: Manager Configuring TaskExecutorPartitionHandler with a Proxy Step
 
-Ví dụ dưới đây dùng **Spring Batch 5.2.x, Java 17**. Nó minh họa chính xác điểm thay thế worker `Step` bằng proxy. Phần remote gateway là **SPI do ứng dụng phải tự triển khai**; đây là skeleton tích hợp, chưa phải một ứng dụng RPC hoàn chỉnh.
+The example below uses **Spring Batch 5.2.x, Java 17**. It shows the exact spot where a worker `Step` is swapped for a proxy. The remote gateway is an **application-implemented SPI**; this is an integration skeleton, not a complete RPC application.
 
 ```java
 package com.example.batch.partition;
@@ -104,7 +104,7 @@ import org.springframework.batch.core.JobInterruptedException;
 import org.springframework.batch.core.Step;
 import org.springframework.batch.core.StepExecution;
 
-// Proxy không giữ StepExecution trong field dùng chung.
+// Proxy does not store StepExecution in a shared mutable field.
 public final class RemoteInvoiceProxyStep implements Step {
 
     private final String stepName;
@@ -124,8 +124,8 @@ public final class RemoteInvoiceProxyStep implements Step {
     @Override
     public void execute(StepExecution stepExecution)
             throws JobInterruptedException {
-        // Bắt buộc BLOCK đến trạng thái terminal,
-        // đồng bộ kết quả và lỗi về StepExecution nhận vào.
+        // Must BLOCK until reaching a terminal state,
+        // synchronizing results and errors back into the incoming StepExecution.
         gateway.executeAndSynchronize(stepExecution);
     }
 
@@ -136,17 +136,17 @@ public final class RemoteInvoiceProxyStep implements Step {
 }
 ```
 
-**`executeAndSynchronize(...)` chỉ là hợp đồng giao diện tùy biến.** Chưa có implementation, lệnh gọi này không thể thực hiện remote invocation. Một implementation sản xuất phải đảm bảo:
+**`executeAndSynchronize(...)` is only a custom interface contract.** Without an implementation, this call cannot perform a remote invocation. A production implementation must ensure:
 
-- Từ `StepExecution` trích xuất `jobExecutionId`, `stepExecutionId`, tên worker step và key của partition. Không coi đó là dữ liệu được phép tùy ý thay đổi từ người gọi.
-- Worker lấy thông tin thực thi từ **`JobRepository` dùng chung**, áp dụng `ExecutionContext` đã được manager lưu, chạy step nghiệp vụ tương ứng và cập nhật metadata.
-- Manager/proxy xác định kết quả cuối; đối tượng `StepExecution` trả về cho handler phải được đồng bộ nhất quán với bản ghi repository, gồm `BatchStatus`, `ExitStatus` và những bộ đếm cần aggregation.
-- Nếu worker đã hoàn tất nhưng network timeout, gateway không được mù quáng khởi chạy thêm một execution cùng ID; trước tiên phải kiểm tra repository và giao thức idempotency/fencing.
-- Nếu worker thất bại, kết quả phải là **trạng thái thất bại hoặc lỗi được báo lên**, không được coi là hoàn thành.
+- Extract `jobExecutionId`, `stepExecutionId`, worker step name, and partition key from `StepExecution`. Do not treat these as arbitrary caller-editable inputs.
+- The worker loads execution details from the **shared `JobRepository`**, applies the `ExecutionContext` persisted by the manager, executes the matching business step, and updates metadata.
+- The manager/proxy determines the final outcome; the `StepExecution` returned to the handler must remain consistent with the repository record, including `BatchStatus`, `ExitStatus`, and counters needed for aggregation.
+- If the worker finished but the network timed out, the gateway must not blindly launch another execution for the same ID; it must first check the repository and idempotency/fencing rules.
+- If the worker failed, the outcome must reflect a **failed status or propagated error**, never be treated as complete.
 
-Việc đồng bộ một đối tượng `StepExecution` mutable nhận từ manager với bản ghi vừa được remote worker cập nhật là phần khó. Không đơn giản gọi `stepExecution.setStatus(COMPLETED)` để “cho handler đi tiếp”; điều đó có thể che giấu lỗi và làm mất counters. Vì vậy với yêu cầu phân tán phổ biến, nên ưu tiên các thành phần remote partitioning chính thức ở phần 8.
+Synchronizing a mutable `StepExecution` received from the manager with the record updated by a remote worker is the hard part. Do not simply call `stepExecution.setStatus(COMPLETED)` to "let the handler move on"; that hides errors and drops counters. Therefore, for standard distributed needs, prefer the official remote partitioning components in Section 8.
 
-### Bean manager dùng proxy
+### Manager Beans Using the Proxy
 
 ```java
 package com.example.batch.partition;
@@ -178,7 +178,7 @@ public class InvoicePartitionManagerConfig {
                 throw new IllegalArgumentException("gridSize must be > 0");
             }
 
-            // 1..1_000_000 chỉ là dữ liệu minh họa.
+            // 1..1_000_000 is illustrative data only.
             final long maxId = 1_000_000L;
             long size = (maxId + gridSize - 1) / gridSize;
             Map<String, ExecutionContext> result = new LinkedHashMap<>();
@@ -236,29 +236,29 @@ public class InvoicePartitionManagerConfig {
         return new StepBuilder("invoiceManagerStep", repository)
                 .partitioner("invoiceWorkerStep", partitioner)
                 .partitionHandler(handler)
-                // Đọc lại StepExecution từ repository khi tổng hợp:
-                // proxy có thể đang giữ bản metadata cũ trong bộ nhớ.
+                // Re-read StepExecutions from the repository during aggregation:
+                // the proxy may hold stale in-memory metadata.
                 .aggregator(new RemoteStepExecutionAggregator(jobExplorer))
                 .build();
     }
 }
 ```
 
-Đọc cấu hình theo thứ tự:
+Reading the configuration in order:
 
-1. `invoiceRangePartitioner` chia miền ID thành các khoảng **không giao nhau** rồi đặt `minId`/`maxId` vào `ExecutionContext` của mỗi partition.
-2. `invoiceManagerStep` là `PartitionStep`. Framework tạo những `StepExecution` có tên dạng `invoiceWorkerStep:partition0`, `invoiceWorkerStep:partition1`,...
-3. `TaskExecutorPartitionHandler` gọi **cùng proxy Step bean** trên nhiều thread trong manager; proxy phải stateless hoặc an toàn đồng thời.
-4. Mỗi lời gọi proxy thực hiện một **remote invocation có chờ kết quả**. Nếu dùng blocking gateway, bốn thread manager chỉ có thể chờ tối đa khoảng bốn request đồng thời theo cấu hình executor.
-5. `RemoteStepExecutionAggregator(jobExplorer)` đọc lại trạng thái/counters từ repository tại bước tổng hợp. Nó **không thay việc đợi worker kết thúc** và không tự giải quyết timeout hoặc request trùng.
-6. `gridSize=8` là gợi ý về số partition; số worker remote có thể ít hơn hoặc nhiều hơn, tùy cấu hình load balancing và năng lực hạ tầng.
-7. Worker thật phải triển khai step có **tên logic phù hợp** `invoiceWorkerStep` và đọc cùng key `minId`, `maxId`; không đọc toàn bộ dải dữ liệu ở mọi worker.
+1. `invoiceRangePartitioner` splits the ID space into **non-overlapping** ranges and puts `minId`/`maxId` into each partition's `ExecutionContext`.
+2. `invoiceManagerStep` is a `PartitionStep`. The framework creates `StepExecution` instances named like `invoiceWorkerStep:partition0`, `invoiceWorkerStep:partition1`, etc.
+3. `TaskExecutorPartitionHandler` invokes **the same proxy Step bean** across multiple threads in the manager; the proxy must be stateless or concurrency-safe.
+4. Each proxy call performs a **blocking remote invocation**. With a blocking gateway, four manager threads can wait on at most roughly four concurrent requests per the executor settings.
+5. `RemoteStepExecutionAggregator(jobExplorer)` refreshes statuses/counters from the repository during aggregation. It **does not replace waiting for workers to finish**, nor does it solve timeouts or duplicate requests on its own.
+6. `gridSize=8` hints at eight partitions; the number of remote workers can be smaller or larger depending on load balancing and infrastructure capacity.
+7. Actual workers must implement a step with the **matching logical name** `invoiceWorkerStep` and read the same `minId`, `maxId` keys; workers must never read the entire dataset.
 
-**Hạn chế:** Ví dụ chưa khai báo bean gateway, broker/RPC, worker-side listener, job đầy đủ hay datasource. Cấu hình chỉ chứng minh cách gắn **Step proxy** vào handler. Không đưa nguyên skeleton này lên production khi chưa triển khai giao thức trạng thái và kiểm thử mất kết nối.
+**Limitations:** This example omits gateway, broker/RPC, worker-side listener, full job, and datasource beans. The config only demonstrates attaching a **Step proxy** to the handler. Never deploy this skeleton as-is to production without implementing the status protocol and testing network drops.
 
-## 5. Nội dung yêu cầu remote invocation phải có gì?
+## 5. What Must a Remote Invocation Request Contain?
 
-Mẫu message/DTO tham khảo (định dạng minh họa, **không phải** contract tự động của Spring Batch):
+Sample message/DTO reference (illustrative format, **not** an automatic Spring Batch contract):
 
 ```json
 {
@@ -271,20 +271,20 @@ Mẫu message/DTO tham khảo (định dạng minh họa, **không phải** cont
 }
 ```
 
-**Không cần gửi toàn bộ `StepExecution` hoặc business payload lớn** nếu worker đọc được metadata từ `JobRepository`. Request có thể chỉ mang các ID cần thiết, để worker tra cứu partition context được lưu sẵn. Với `StepExecutionRequest` của Spring Batch Integration, Spring Batch có giao thức riêng; DTO trên chỉ giúp hình dung cấu trúc mà một custom gateway có thể cần.
+**No need to send the full `StepExecution` or large business payloads** if workers read metadata from `JobRepository`. The request can carry only the required IDs so the worker looks up the pre-persisted partition context. With Spring Batch Integration's `StepExecutionRequest`, Spring Batch uses its own protocol; the DTO above simply illustrates what a custom gateway may need.
 
-| Trường | Mục đích | Quy tắc |
+| Field | Purpose | Rule |
 | --- | --- | --- |
-| `requestId` | Định danh lần yêu cầu để dedup | Ổn định khi gửi lại cùng execution |
-| `jobExecutionId` | Xác định lượt job | Tồn tại trong repository |
-| `stepExecutionId` | Xác định partition execution | Bắt buộc thuộc job tương ứng |
-| `workerStepName` | Tìm đúng Spring Batch Step tại worker | Dùng whitelist, không thực thi tên tùy ý |
-| `correlationId` | Ghép request và result/log | Không dùng làm bằng chứng commit |
-| `schemaVersion` | Hỗ trợ tương thích giao thức | Validate trước khi chạy |
+| `requestId` | Request identifier for deduplication | Stable when resending the same execution |
+| `jobExecutionId` | Identifies the job run | Must exist in repository |
+| `stepExecutionId` | Identifies the partition execution | Must belong to the corresponding job |
+| `workerStepName` | Resolves the right Spring Batch Step on the worker | Whitelist allowed names; never execute arbitrary names |
+| `correlationId` | Correlates requests with results/logs | Do not treat as proof of commit |
+| `schemaVersion` | Supports protocol compatibility | Validate before executing |
 
-Phần `minId` và `maxId` được manager tạo trong `ExecutionContext` của partition và lưu bởi hạ tầng batch. Worker lấy context từ `StepExecution` được load từ repository, tránh tin một dải ID tùy ý do người gọi cung cấp.
+`minId` and `maxId` are created by the manager inside each partition's `ExecutionContext` and persisted by the batch infrastructure. The worker retrieves context from the repository-loaded `StepExecution`, avoiding trusting arbitrary ID ranges passed by callers.
 
-Response cuối nên đủ thông tin để xác định trạng thái, ví dụ:
+The final response should carry enough information to determine status, for example:
 
 ```json
 {
@@ -298,11 +298,11 @@ Response cuối nên đủ thông tin để xác định trạng thái, ví dụ
 }
 ```
 
-Các số chỉ để minh họa. `BatchStatus` và `ExitStatus` có ý nghĩa khác nhau; không dựa chỉ vào một mã string đơn giản khi aggregate. **Repository là nguồn trạng thái chính**, còn response nhằm thông báo và liên kết kết quả.
+Numbers are illustrative only. `BatchStatus` and `ExitStatus` have distinct meanings; do not rely solely on a simple string code during aggregation. **The repository is the primary source of truth for state**, while responses serve to notify and correlate outcomes.
 
-## 6. Worker nhận request và thực thi business Step
+## 6. Worker Receiving the Request and Executing the Business Step
 
-Worker cần chạy một `Step` xử lý dữ liệu thật, ví dụ:
+The worker must run an actual data-processing `Step`, for example:
 
 ```java
 @Bean
@@ -311,28 +311,28 @@ public ItemReader<Invoice> partitionReader(
         @Value("#{stepExecutionContext['minId']}") Long minId,
         @Value("#{stepExecutionContext['maxId']}") Long maxId,
         DataSource dataSource) {
-    // Tạo reader JDBC paging với WHERE id BETWEEN minId AND maxId
-    // và ORDER BY khóa duy nhất, ổn định. Phần này do ứng dụng cung cấp.
+    // Create a JDBC paging reader with WHERE id BETWEEN minId AND maxId
+    // and ORDER BY a unique, stable key. Implemented by the application.
     return createPagingReader(dataSource, minId, maxId);
 }
 ```
 
-**Đoạn trên chỉ minh họa điểm gắn context:** `Invoice` và `createPagingReader` là thành phần phải triển khai. Phạm vi `@StepScope` giúp mỗi partition có reader theo `StepExecution` của mình. Worker vẫn cần cấu hình quản lý transaction, writer, checkpoint và job repository nhất quán.
+**This snippet only illustrates context binding:** `Invoice` and `createPagingReader` must be implemented. `@StepScope` gives each partition a reader bound to its `StepExecution`. The worker still needs proper transaction management, writers, checkpoints, and a consistent job repository.
 
-Khi remote request đến, worker nên:
+When a remote request arrives, the worker should:
 
-1. Xác thực yêu cầu và tên step nằm trong whitelist.
-2. Tra cứu `StepExecution` theo `jobExecutionId` + `stepExecutionId` từ `JobRepository`.
-3. Đảm bảo execution chưa chạy/hoàn tất trái với ý nghĩa request; ngăn hai worker cùng xử lý một partition khi message được gửi lại.
-4. Lấy business Step tương ứng (ví dụ qua `StepLocator`), thực thi với đúng `ExecutionContext`.
-5. Cập nhật metadata và kết quả chính xác, trả response/correlation tương ứng.
-6. Nếu process chết giữa chừng, dùng metadata/restart protocol để phân biệt execution còn chạy, lỗi và chưa bắt đầu.
+1. Validate the request and confirm the step name is whitelisted.
+2. Look up `StepExecution` by `jobExecutionId` + `stepExecutionId` from `JobRepository`.
+3. Ensure the execution is not already running or completed contrary to the request; prevent two workers from processing the same partition upon redelivery.
+4. Resolve the matching business `Step` (e.g., via `StepLocator`) and execute it with the proper `ExecutionContext`.
+5. Persist accurate metadata and outcomes, returning the correlated response.
+6. If the process crashes mid-flight, use metadata/restart protocols to distinguish running, failed, and unstarted executions.
 
-Không tự viết toàn bộ quy trình từ đầu nếu đã có Spring Batch Integration. `StepExecutionRequestHandler` là thành phần nhận `StepExecutionRequest` và thực thi worker step trong mô hình remote partitioning qua Spring Integration.
+Do not build the entire machinery from scratch when Spring Batch Integration is available. `StepExecutionRequestHandler` is the component that receives `StepExecutionRequest` and executes the worker step in Spring Integration remote partitioning.
 
-## 7. Transaction, restart và thất bại mạng: Ba điều không được nhầm
+## 7. Transactions, Restart, and Network Failures: Three Things Never to Confuse
 
-Một proxy chạy trên thread manager **không mang transaction của manager sang worker**. Worker mở transaction riêng cho những chunk/tasklet của mình, theo `PlatformTransactionManager` ở phía worker.
+A proxy running on a manager thread **does not propagate the manager's transaction to the worker**. The worker opens its own transactions for its chunks/tasklets using the worker's `PlatformTransactionManager`.
 
 ```mermaid
 sequenceDiagram
@@ -340,41 +340,41 @@ sequenceDiagram
     participant R as Shared JobRepository
     participant N as Network
     participant W as Remote worker
-    M->>R: Tạo StepExecution ID 917
+    M->>R: Create StepExecution ID 917
     M->>N: Request execute ID 917
-    N->>W: Nhận request
+    N->>W: Receive request
     W->>R: Load StepExecution + ExecutionContext
-    W->>W: Chạy chunk trong worker TX
-    W->>R: Cập nhật COMPLETED / FAILED
-    W-->>M: Reply hoặc metadata được poll
-    M->>R: Đối chiếu kết quả, aggregate
+    W->>W: Run chunks in worker TX
+    W->>R: Update COMPLETED / FAILED
+    W-->>M: Reply or polled metadata
+    M->>R: Reconcile results and aggregate
 ```
 
-### Các sự cố quan trọng
+### Critical Failure Modes
 
-| Sự cố | Điều **có thể** xảy ra | Cách ứng phó |
+| Incident | What **Can** Happen | How to Handle |
 | --- | --- | --- |
-| Manager timeout trước khi worker xong | Worker vẫn chạy và có thể commit sau timeout | Tra cứu repository; không mặc định timeout là worker đã dừng |
-| Request bị gửi hai lần | Hai worker cố nhận cùng `StepExecution` | Dedupe request, claim/lease/fencing; writer idempotent |
-| Worker commit dữ liệu rồi chết trước reply | Dữ liệu đã ghi, manager chưa thấy kết quả | Dùng repository để phân biệt commit và trạng thái; restart có kiểm soát |
-| Worker cập nhật repository nhưng mạng mất reply | Job có thể ở trạng thái terminal dù proxy chưa nhận message | Poll/readback metadata, không tự ghi đè thành FAILED/COMPLETED |
-| Manager crash trong lúc xử lý | Một số partition hoàn thành, số khác chưa rõ | Restart `JobInstance`, kiểm tra StepExecution từng partition |
-| RPC bị từ chối vì pool đầy | Một partition chưa được thực thi | Backpressure, retry dispatch có giới hạn, báo lỗi rõ ràng |
-| Hai partition có dải dữ liệu giao nhau | Ghi trùng hoặc xung đột bản ghi | Kiểm chứng `Partitioner`, business key và ranh giới phân vùng |
+| Manager times out before worker finishes | Worker keeps running and may commit after timeout | Check the repository; never assume timeout means the worker stopped |
+| Request delivered twice | Two workers attempt to claim the same `StepExecution` | Deduplicate requests, use claim/lease/fencing, and make writers idempotent |
+| Worker commits data then dies before replying | Data is written, manager never sees the result | Use the repository to separate commit state from status; controlled restart |
+| Worker updates repository but network drops reply | Job may reach terminal status even though proxy never received the reply | Poll/read back metadata; never overwrite status to FAILED/COMPLETED blindly |
+| Manager crashes mid-run | Some partitions finished, others unknown | Restart `JobInstance`, inspect per-partition `StepExecution` |
+| RPC rejected because pool is full | A partition never gets executed | Apply backpressure, bounded dispatch retries, and clear error reporting |
+| Two partitions have overlapping data ranges | Duplicate writes or record conflicts | Validate `Partitioner`, business keys, and slice boundaries |
 
-**Restart không phải exactly-once cho mọi side effect.** Spring Batch sử dụng `JobRepository` để theo dõi execution và tránh chạy lại các step đã hoàn thành theo quy tắc restart, nhưng nếu remote worker gây side effect ngoài transaction (HTTP, email, message) thì vẫn phải thiết kế idempotency, outbox, deduplication và khả năng đối soát.
+**Restart is not exactly-once for all side effects.** Spring Batch uses `JobRepository` to track executions and skip already-completed steps per restart rules, yet if a remote worker triggers non-transactional side effects (HTTP, email, messaging), you still need idempotency, outbox patterns, deduplication, and reconciliation.
 
-Nếu remote invocation đang chạy mà manager **hết thời gian chờ**, không có một thao tác Java `cancel()` nào bảo đảm dừng được transaction ở máy khác. Cơ chế dừng phải là một giao thức hỗ trợ cancellation, heartbeat và trạng thái được lưu rõ ràng.
+If a remote invocation is running and the manager **times out**, no Java `cancel()` call guarantees aborting a transaction on another host. Cancellation requires an explicit protocol supporting cancellation signals, heartbeats, and persisted state.
 
-## 8. Giải pháp nên chọn cho remote partitioning thông thường
+## 8. Recommended Solution for Standard Remote Partitioning
 
-Trong các hệ thống dùng Spring Batch Integration, một giải pháp có sẵn giúp tránh tự triển khai hoàn toàn `Step` proxy là:
+In systems using Spring Batch Integration, a built-in alternative that avoids hand-rolling a `Step` proxy is:
 
-- **Manager:** `RemotePartitioningManagerStepBuilder` tạo manager step với `MessageChannelPartitionHandler`. Yêu cầu được gửi qua Spring Integration channel; kết quả nhận bằng reply aggregation hoặc polling repository.
-- **Worker:** `StepExecutionRequestHandler` phối hợp `StepLocator` để tìm và chạy worker step, dùng shared `JobRepository` để quản lý trạng thái.
-- **Transport:** JMS, AMQP hoặc hạ tầng thông điệp phù hợp, kèm cấu hình channel adapter, correlation, timeout và cách xử lý lỗi.
+- **Manager:** `RemotePartitioningManagerStepBuilder` builds a manager step with `MessageChannelPartitionHandler`. Requests flow over Spring Integration channels; results arrive via reply aggregation or repository polling.
+- **Worker:** `StepExecutionRequestHandler` pairs with `StepLocator` to resolve and run the worker step, sharing `JobRepository` for state management.
+- **Transport:** JMS, AMQP, or suitable messaging middleware, with channel adapters, correlation, timeouts, and error handling.
 
-Ví dụ skeleton manager dùng **Spring Batch Integration 5.2.x**:
+Example manager skeleton using **Spring Batch Integration 5.2.x**:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -383,8 +383,8 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.integration.partition.RemotePartitioningManagerStepBuilder;
 import org.springframework.messaging.MessageChannel;
 
-// requests và replies là các Spring Integration channels đã được
-// kết nối tới message broker qua adapter, không chỉ là bean tên kênh.
+// requests and replies are Spring Integration channels wired to a
+// message broker via adapters, not bare channel beans alone.
 @Bean
 Step remoteInvoiceManager(
         JobRepository repository,
@@ -402,80 +402,80 @@ Step remoteInvoiceManager(
 }
 ```
 
-Đoạn này **chưa tự chạy được**: cần `spring-batch-integration` và Spring Integration transport, channels, worker process, shared database, cấu hình reply correlation và timeout phù hợp. Bên worker cần đưa request tới `StepExecutionRequestHandler`, khai báo bean `invoiceWorkerStep` có tên đúng, và gửi reply về manager.
+This snippet **cannot run standalone**: it requires `spring-batch-integration`, Spring Integration transport, channels, worker processes, a shared database, reply correlation, and timeouts. On the worker side, route requests to `StepExecutionRequestHandler`, declare the `invoiceWorkerStep` bean with the matching name, and send replies back to the manager.
 
-Trong mô hình reply aggregation, correlation headers cần được bảo toàn qua broker adapter. Trong mô hình repository polling, manager cần truy cập metadata của workers, đặt `pollInterval`/`timeout` phù hợp và hiểu thế nào là trạng thái terminal. Không thiết kế retry message vô hạn khi worker đã làm xong mà reply bị mất.
+In the reply aggregation model, correlation headers must survive broker adapters. In the repository polling model, the manager needs access to worker metadata, sensible `pollInterval`/`timeout` settings, and terminal-state awareness. Never design infinite message retries when a worker already finished and only the reply was lost.
 
-### Khi nào proxy tùy biến vẫn hợp lý?
+### When Does a Custom Proxy Still Make Sense?
 
-Proxy Step vẫn có giá trị khi:
+A proxy Step remains valuable when:
 
-- Hạ tầng dùng **RPC nội bộ có sẵn** (gRPC, HTTP service đặc thù) và có contract đáng tin cậy để đợi kết quả cuối.
-- Nền tảng có cơ chế điều phối worker riêng mà Spring Integration adapter không đáp ứng.
-- Cần giao tiếp một hệ thống xử lý ngoài Spring Batch nhưng vẫn muốn manager sử dụng mô hình partitioning; lúc ấy cần contract chuyển status/counters tương đương.
+- Infrastructure already relies on **internal RPC** (gRPC, custom HTTP services) with a reliable contract to wait for terminal outcomes.
+- The platform has a proprietary worker scheduler that Spring Integration adapters do not cover.
+- You need to invoke a non-Spring-Batch execution engine while keeping the manager on the partitioning model; in that case, build an equivalent status/counter bridge contract.
 
-Đổi lại, ứng dụng tự chịu trách nhiệm timeout, dedup, lease/fencing, đồng bộ `StepExecution` và quan sát lỗi. Nếu chỉ muốn phân phối Spring Batch worker step qua queue, `MessageChannelPartitionHandler` thường giảm đáng kể công việc triển khai và bảo trì.
+In return, the application owns timeouts, deduplication, leasing/fencing, `StepExecution` synchronization, and error observability. If you only want to distribute Spring Batch worker steps over a queue, `MessageChannelPartitionHandler` usually cuts implementation and maintenance effort substantially.
 
-### Spring Batch 6 còn có RemoteStep
+### Spring Batch 6 Also Introduces RemoteStep
 
-Từ Spring Batch 6.0, framework bổ sung `RemoteStep` cho **remote step execution** qua Spring Integration. Đó là khả năng chạy **một step từ xa** như step bình thường trong job; không đồng nhất với việc chia **một step thành nhiều partition**. Khi thiết kế với Spring Batch 6, cần xem cả `RemoteStep` và remote partitioning để chọn đúng nhu cầu, đồng thời kiểm tra API theo phiên bản 6.x đang dùng.
+Starting in Spring Batch 6.0, the framework adds `RemoteStep` for **remote step execution** via Spring Integration. That allows running **a single step** remotely like an ordinary job step; it is distinct from splitting **one step into multiple partitions**. When designing on Spring Batch 6, review both `RemoteStep` and remote partitioning to pick the right fit, checking APIs for your exact 6.x version.
 
-## 9. Tuning: Grid size, số thread và số remote worker
+## 9. Tuning: Grid Size, Thread Count, and Remote Worker Count
 
-`gridSize` không phải luôn là số remote worker. Ví dụ `gridSize=16`, manager có bốn thread proxy và cluster có tám worker: manager có thể gửi/chờ tối đa khoảng bốn lời gọi đồng thời nếu gateway là **blocking**. Mười sáu partition sẽ được xếp lịch theo năng lực của handler và hạ tầng.
+`gridSize` does not always equal remote worker count. For instance, with `gridSize=16`, four proxy threads on the manager, and eight remote workers in the cluster: the manager can dispatch/await at most roughly four concurrent calls if the gateway is **blocking**. The sixteen partitions are scheduled according to handler and infrastructure capacity.
 
-Ba mức giới hạn phải đánh giá đồng thời:
+Three capacity tiers must be evaluated together:
 
-1. **Manager executor:** số thread proxy đang chờ remote response, queue và tình trạng từ chối task.
-2. **Remote worker:** số task/partition chạy đồng thời, CPU, RAM, connection pool và giới hạn API.
-3. **Dữ liệu:** cách chia dải, độ lệch số record/chi phí xử lý, tranh chấp row lock, I/O và kích thước partition.
+1. **Manager executor:** proxy threads waiting on remote responses, queue depth, and task rejections.
+2. **Remote workers:** concurrent tasks/partitions, CPU, RAM, connection pools, and API limits.
+3. **Data:** range splitting, skew in record counts or processing cost, row lock contention, I/O, and partition size.
 
 ```text
-Tổng thời gian job ≈ thời gian partition chậm nhất theo lịch dispatch
-                  + overhead điều phối / network / aggregation
-                  + thời gian chờ tài nguyên
+Total job duration ≈ slowest partition duration under dispatch schedule
+                   + coordination / network / aggregation overhead
+                   + resource wait time
 ```
 
-Đây là ước lượng định tính. Nếu một partition chứa các ID có dữ liệu cực nhiều còn partition khác gần như trống, thêm worker sẽ ít giúp giảm **critical path**. Với nguồn dữ liệu phân bố không đều, cân nhắc partition theo volume/ước lượng chi phí, hash key hoặc dải động có checkpoint rõ ràng.
+This is a qualitative estimate. If one partition holds IDs with massive data while another is nearly empty, adding workers barely reduces the **critical path**. For skewed sources, consider partitioning by volume/estimated cost, hash keys, or dynamic ranges with explicit checkpoints.
 
-### Ví dụ đo với số liệu giả định
+### Hypothetical Measurement Example
 
-| Grid size | Manager proxy threads | Remote workers | Thời gian giả định | Điểm đáng kiểm tra |
+| Grid Size | Manager Proxy Threads | Remote Workers | Hypothetical Time | What to Verify |
 | ---: | ---: | ---: | ---: | --- |
-| 4 | 4 | 4 | 18 phút | Baseline partitioning |
-| 8 | 4 | 4 | 16 phút | Partition nhỏ hơn, nhưng đồng thời không đổi |
-| 8 | 8 | 8 | 10 phút | Có thêm worker/tài nguyên |
-| 32 | 8 | 8 | 13 phút | Overhead dispatch, repo/DB, network tăng |
+| 4 | 4 | 4 | 18 min | Partitioning baseline |
+| 8 | 4 | 4 | 16 min | Smaller partitions, yet concurrency unchanged |
+| 8 | 8 | 8 | 10 min | Added workers and matching resources |
+| 32 | 8 | 8 | 13 min | Dispatch, repository/DB, and network overhead grew |
 
-Các con số không phải benchmark. Không tăng `gridSize`, pool và số worker cùng lúc rồi kết luận nguyên nhân cải thiện. Thay từng tham số, đo cùng tập dữ liệu và so sánh throughput **bản ghi đã commit thành công**.
+These numbers are not benchmarks. Never increase `gridSize`, pool size, and worker count simultaneously and guess why performance changed. Vary one parameter at a time, test on the same dataset, and compare **successfully committed** throughput.
 
-## 10. Thread safety và bảo vệ tài nguyên
+## 10. Thread Safety and Resource Protection
 
-Với `TaskExecutorPartitionHandler` + proxy, manager có thể gọi `execute(...)` đồng thời trên **cùng instance proxy Step**. Bởi vậy:
+With `TaskExecutorPartitionHandler` + proxy, the manager can invoke `execute(...)` concurrently on **the same proxy Step instance**. Therefore:
 
-- Proxy không giữ `currentStepExecution`, `lastRequest` hay `currentPartition` trong field mutable chung.
-- Gateway/RPC client phải thread-safe; nếu không, dùng client theo invocation hoặc pool có giới hạn.
-- Từng request dùng correlation ID riêng, không lấy request hiện tại từ `ThreadLocal` nếu thread pool chuyển tác vụ.
-- Worker step không chia sẻ reader cursor state giữa partition. `@StepScope` hữu ích để tạo state theo `StepExecution` của partition, nhưng không thay thế kiểm soát thread safety bên trong một step đa luồng.
-- Transaction manager của worker quản lý transaction trong process/thread worker. JDBC connection và `EntityManager` không được “gửi” từ manager qua RPC.
-- Không ghi log toàn bộ payload, secret hoặc PII trong message; xác thực worker và giới hạn step được phép gọi.
-- Khi worker và manager cùng ghi metadata, phải thống nhất một nguồn sở hữu từng lượt cập nhật, tránh overwriting stale status/counters.
+- The proxy must never store `currentStepExecution`, `lastRequest`, or `currentPartition` in shared mutable fields.
+- The gateway/RPC client must be thread-safe; otherwise, use per-invocation clients or a bounded client pool.
+- Each request uses its own correlation ID; never pull the current request from a `ThreadLocal` if thread pools hand off tasks.
+- Worker steps must not share reader cursor state across partitions. `@StepScope` isolates state per partition `StepExecution`, though it does not replace thread-safety controls inside a multi-threaded step.
+- The worker's transaction manager handles transactions in the worker process/thread. JDBC connections and `EntityManager` instances cannot be "shipped" from the manager over RPC.
+- Never log full payloads, secrets, or PII in messages; authenticate workers and restrict callable step names.
+- When both worker and manager update metadata, establish clear ownership per update so stale statuses/counters are never overwritten.
 
-**Lưu ý hợp đồng `Step`:** Javadoc nhắc không nên giả định mọi instance `Step` đều an toàn để tái sử dụng cho nhiều lần execute đồng thời. Proxy minh họa được thiết kế **stateless**, nhưng mọi gateway và lifecycle hook liên quan cũng phải đáp ứng concurrency. Các worker step thực chạy trên các máy/process khác nên có instance và context độc lập.
+**`Step` contract note:** Javadoc warns against assuming every `Step` instance is safe for concurrent `execute` reuse. The proxy shown is **stateless**, yet every gateway and lifecycle hook involved must also be concurrency-safe. Actual worker steps running on remote processes/hosts should maintain independent instances and contexts.
 
-## 11. Quan sát remote invocation theo StepExecution ID
+## 11. Observing Remote Invocations by StepExecution ID
 
-Một partition cần liên kết được ba loại tín hiệu:
+Each partition should correlate three kinds of signals:
 
-| Tín hiệu | Trường nên ghi | Mục đích |
+| Signal | Fields to Record | Purpose |
 | --- | --- | --- |
-| Manager log | `jobExecutionId`, `stepExecutionId`, partition name, `requestId`, destination | Tìm invocation, timeout, dispatch queue |
-| Worker log | Cùng `stepExecutionId`, worker node, exception class, thời gian chunk | Điều tra xử lý nghiệp vụ |
-| Batch metadata | `BatchStatus`, `ExitStatus`, read/write/skip/rollback counters, start/end | Xác minh kết quả và restart |
-| Metrics | queue depth, active threads, p95 RPC, partition duration, retry/timeout, throughput | Tìm bottleneck của hệ thống |
-| Traces (nếu có) | trace/span IDs nối các tiến trình | Phân biệt chờ mạng với xử lý DB |
+| Manager logs | `jobExecutionId`, `stepExecutionId`, partition name, `requestId`, destination | Trace dispatch, timeouts, and dispatch queues |
+| Worker logs | Same `stepExecutionId`, worker node, exception class, chunk duration | Investigate business processing |
+| Batch metadata | `BatchStatus`, `ExitStatus`, read/write/skip/rollback counters, start/end | Verify results and restarts |
+| Metrics | queue depth, active threads, p95 RPC, partition duration, retries/timeouts, throughput | Locate system bottlenecks |
+| Traces (if enabled) | trace/span IDs linking processes | Separate network wait from DB processing |
 
-Ví dụ log:
+Example logs:
 
 ```text
 2026-11-26T02:00:00Z INFO  manager stepExecutionId=917 partition=partition0
@@ -486,50 +486,50 @@ Ví dụ log:
 2026-11-26T02:00:16Z INFO  manager stepExecutionId=917 event=aggregate status=COMPLETED
 ```
 
-Các giá trị chỉ là ví dụ. Không đưa `stepExecutionId` hoặc `requestId` làm **Prometheus metric label** vì cardinality rất cao; giữ ID trong structured logs hoặc trace attributes và dùng metric tag ổn định như `jobName`, `stepName`, `status`, `workerRole`.
+Values are illustrative. Never put `stepExecutionId` or `requestId` as a **Prometheus metric label** due to unbounded cardinality; keep IDs in structured logs or trace attributes and use low-cardinality metric tags like `jobName`, `stepName`, `status`, and `workerRole`.
 
-Theo dõi riêng thời gian **chờ dispatch** và **remote processing**. Nếu manager có nhiều thread bận chờ nhưng worker không sử dụng CPU, nút thắt có thể nằm ở broker, client RPC, connection pool hoặc cách chặn chờ, chứ không nằm trong xử lý chunk.
+Track **dispatch wait** separately from **remote processing**. If many manager threads sit blocked waiting while workers show idle CPU, the bottleneck likely sits in the broker, RPC client, connection pool, or blocking wait mechanism rather than chunk processing.
 
-## 12. Chọn TaskExecutorPartitionHandler + proxy hay phương án khác?
+## 12. Choosing TaskExecutorPartitionHandler + Proxy vs. Alternatives?
 
-| Kiến trúc | Nên dùng khi | Giá phải trả |
+| Architecture | Best Used When | Cost / Trade-off |
 | --- | --- | --- |
-| `TaskExecutorPartitionHandler` + local worker `Step` | Một JVM đủ tài nguyên; step chia partition độc lập | Giới hạn ở một process, vẫn phải quản lý thread safety |
-| `TaskExecutorPartitionHandler` + custom proxy `Step` | Đã có remote invocation fabric và cần adapter tương thích `Step.execute` | Tự thiết kế toàn bộ contract trạng thái, timeout và recovery |
-| Spring Batch Integration remote partitioning | Cần phân phối worker Spring Batch qua message channels | Cấu hình broker, correlation, shared repository và vận hành workers |
-| `RemoteStep` (Spring Batch 6+) | Cần chạy **một step** từ xa mà không cần chia thành nhiều partition | API/điều phối phụ thuộc phiên bản và messaging |
-| Remote chunking | Muốn reader tại manager, chuyển chunk tới worker processor/writer | Manager có thể là bottleneck đọc và quản lý delivery |
-| Multi-threaded step | Workload có các chunk độc lập trên cùng JVM | Reader/writer thread safety và restart cần thử nghiệm |
+| `TaskExecutorPartitionHandler` + local worker `Step` | One JVM has sufficient resources; step splits into independent partitions | Bounded to one process; still requires thread-safety discipline |
+| `TaskExecutorPartitionHandler` + custom proxy `Step` | Existing remote invocation fabric needs a `Step.execute` adapter | You own the entire status, timeout, and recovery contract |
+| Spring Batch Integration remote partitioning | Need to distribute Spring Batch workers over message channels | Requires broker setup, correlation, shared repository, and worker ops |
+| `RemoteStep` (Spring Batch 6+) | Need to run **a single step** remotely without splitting into partitions | Version-dependent API and messaging orchestration |
+| Remote chunking | Want reader on manager, shipping chunks to remote processor/writer workers | Manager can become read bottleneck and must manage delivery |
+| Multi-threaded step | Workload has independent chunks within the same JVM | Reader/writer thread safety and restart behavior need testing |
 
-**Lựa chọn thực tế:** Nếu dữ liệu chia theo dải ID, mỗi worker có thể đọc nguồn và ghi đích độc lập, remote partitioning là mô hình tự nhiên. Nếu worker chỉ nhận một chunk đã được manager đọc và không tự tạo reader, đó gần với remote chunking hơn. Nếu chỉ có vài nhánh nghiệp vụ độc lập, parallel steps có thể đơn giản hơn.
+**Practical rule:** If data splits by ID ranges and each worker can read source and write target independently, remote partitioning is the natural model. If workers only receive chunks already read by the manager without running their own readers, that aligns with remote chunking. If there are just a few independent business branches, parallel steps may be simpler.
 
-## 13. Quy trình kiểm chứng và bài thực hành
+## 13. Verification Workflow and Practice Labs
 
-**Bài 1 — Local baseline.** Tạo `Partitioner` chia ID thành bốn dải cố định. Dùng `TaskExecutorPartitionHandler` với worker Step cục bộ, pool bốn thread. Kiểm chứng bốn `StepExecution` riêng biệt, đọc/ghi đúng dải và có thể commit độc lập.
+**Lab 1 — Local baseline.** Build a `Partitioner` splitting IDs into four fixed ranges. Use `TaskExecutorPartitionHandler` with a local worker `Step` and a four-thread pool. Verify four distinct `StepExecution` instances, accurate range reads/writes, and independent commits.
 
-**Bài 2 — Thay Step bằng proxy.** Thay `handler.setStep(workerStep)` bằng `handler.setStep(proxyStep)`. Tạo gateway giả lập: mỗi request đi vào một worker test độc lập, có latency, trả trạng thái terminal. Kiểm chứng manager **không aggregate trước** khi toàn bộ invocation kết thúc; StepExecution trả về phải có status/counters khớp.
+**Lab 2 — Swap Step for a proxy.** Replace `handler.setStep(workerStep)` with `handler.setStep(proxyStep)`. Build a simulated gateway: each request reaches an isolated test worker with artificial latency and returns a terminal status. Verify the manager **does not aggregate early** before all invocations complete; returned `StepExecution` objects must carry matching statuses and counters.
 
-**Bài 3 — Mất reply.** Cho worker commit xong rồi cố ý chặn reply. Manager timeout; kiểm tra shared JobRepository trước khi quyết định retry, không chạy một partition trùng chỉ vì lỗi mạng.
+**Lab 3 — Lost reply.** Let the worker commit, then deliberately drop the reply. Manager times out; query the shared `JobRepository` before deciding to retry—never re-run a partition solely due to a network drop.
 
-**Bài 4 — Duplicate request.** Gửi hai message có cùng `jobExecutionId`/`stepExecutionId`. Dùng unique business key, claim/fencing hoặc cơ chế idempotency phù hợp để đảm bảo không xử lý side effect hai lần.
+**Lab 4 — Duplicate request.** Send two messages with the same `jobExecutionId`/`stepExecutionId`. Use unique business keys, claim/fencing, or proper idempotency mechanisms to ensure side effects never run twice.
 
-**Bài 5 — Worker crash/restart.** Dừng một worker khi chunk đang chạy; các partition khác hoàn thành. Restart cùng JobInstance, đối soát toàn bộ ID nguồn/đích, kiểm tra StepExecution chưa hoàn tất được xử lý lại và những partition đã COMPLETED không bị ghi lặp.
+**Lab 5 — Worker crash/restart.** Kill one worker mid-chunk while other partitions finish. Restart the same `JobInstance`, reconcile all source/target IDs, verify incomplete `StepExecution` instances resume properly, and confirm `COMPLETED` partitions are not double-written.
 
-**Bài 6 — Load test.** Với 1 triệu item, chạy các tổ hợp `gridSize=4/8/16`, manager pool `2/4/8` và remote workers `2/4/8`; đo thời gian, DB connection pool, CPU, RPC latency, queue depth và số partition retry. Chọn cấu hình bằng dữ liệu đo.
+**Lab 6 — Load test.** With 1 million items, benchmark combinations of `gridSize=4/8/16`, manager pool `2/4/8`, and remote workers `2/4/8`; measure duration, DB connection pool, CPU, RPC latency, queue depth, and partition retries. Pick the configuration from measured data.
 
-### Checklist để nghiệm thu
+### Acceptance Checklist
 
-- [ ] Proxy là adapter của `Step.execute(...)`, không thực hiện trực tiếp logic đọc/ghi nếu mục tiêu là remote.
-- [ ] Manager và worker thống nhất `JobRepository`, step name, partition name và `ExecutionContext`.
-- [ ] Gateway chỉ trả kết quả khi remote execution đã terminal hoặc lỗi được biểu diễn rõ ràng.
-- [ ] Timeout không bị hiểu là “worker chắc chắn đã dừng”.
-- [ ] Request có correlation và cơ chế chống xử lý trùng; writer idempotent.
-- [ ] Proxy và RPC client an toàn khi nhiều thread gọi đồng thời.
-- [ ] Có log `stepExecutionId` ở cả manager/worker, metrics pool/broker/DB và cảnh báo partition treo.
-- [ ] Đã kiểm tra failure/restart, mất reply, gửi trùng và lệch trạng thái repository.
-- [ ] Đã cân nhắc `MessageChannelPartitionHandler` trước khi tự làm proxy hoàn chỉnh.
+- [ ] Proxy acts purely as a `Step.execute(...)` adapter without directly running read/write logic when targeting remote execution.
+- [ ] Manager and workers agree on `JobRepository`, step names, partition names, and `ExecutionContext`.
+- [ ] Gateway returns only when remote execution reaches terminal state or failure is explicitly surfaced.
+- [ ] Timeouts are never assumed to mean "the worker definitely stopped."
+- [ ] Requests carry correlation IDs and deduplication guards; writers are idempotent.
+- [ ] Proxy and RPC clients are safe under concurrent multi-threaded invocation.
+- [ ] Logs include `stepExecutionId` on both manager and workers, alongside pool/broker/DB metrics and hung-partition alerts.
+- [ ] Tested failure/restart, lost replies, duplicate deliveries, and repository state drift.
+- [ ] Evaluated `MessageChannelPartitionHandler` before writing a full custom proxy.
 
-## 14. Tài liệu chính thức
+## 14. Official Documentation
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing: Partitioning / TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — TaskExecutorPartitionHandler Javadoc](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html)
@@ -540,6 +540,6 @@ Theo dõi riêng thời gian **chờ dispatch** và **remote processing**. Nếu
 - [Spring Batch 6 — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html)
 - [Spring Batch 6 — Remote Step execution](https://docs.spring.io/spring-batch/reference/scalability.html)
 
-> **Lưu ý phiên bản:** Bài dùng Spring Batch **5.2.x** để minh họa `Step`, `TaskExecutorPartitionHandler` và `RemotePartitioningManagerStepBuilder`. Spring Batch 6 bổ sung `RemoteStep` và có thay đổi package/API. Các ví dụ gateway/DTO được ghi rõ là **mẫu thiết kế**, chưa phải implementation có thể chạy end-to-end; hãy dùng đúng dependency và Javadoc của phiên bản triển khai.
+> **Version note:** This lesson uses Spring Batch **5.2.x** to illustrate `Step`, `TaskExecutorPartitionHandler`, and `RemotePartitioningManagerStepBuilder`. Spring Batch 6 introduces `RemoteStep` and includes package/API changes. The gateway/DTO examples are explicitly **design patterns**, not runnable end-to-end implementations; consult the exact dependencies and Javadoc for your deployment version.
 
-**Ghi nhớ:** `TaskExecutorPartitionHandler` điều phối **lời gọi Step trên thread cục bộ**. Nếu cung cấp một `Step` proxy, lời gọi ấy có thể trở thành remote invocation, nhưng ứng dụng phải bảo đảm worker hoàn tất, cập nhật `StepExecution` chính xác và phục hồi an toàn khi mất mạng. Với remote partitioning phổ biến, bộ công cụ Spring Batch Integration là lựa chọn đã có sẵn cơ chế điều phối message để đánh giá trước khi tự xây dựng proxy.
+**Key takeaway:** `TaskExecutorPartitionHandler` orchestrates **`Step` calls on local threads**. Supplying a `Step` proxy turns those calls into remote invocations, but the application must ensure worker completion, accurate `StepExecution` synchronization, and safe recovery across network failures. For standard remote partitioning, Spring Batch Integration provides built-in message orchestration worth evaluating before building a custom proxy.

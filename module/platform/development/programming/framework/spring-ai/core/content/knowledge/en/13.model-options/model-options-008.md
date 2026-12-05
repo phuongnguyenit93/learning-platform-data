@@ -1,63 +1,63 @@
-# Cấu hình mặc định, giá trị không khai báo và thứ tự áp dụng
+# Default Configuration, Unset Values, and Order of Precedence
 
-Khi gọi mô hình qua Spring AI, ứng dụng có thể đặt tùy chọn ở cấu hình provider, ở `ChatModel`, ở `ChatClient` hoặc ngay trên từng request. Nếu không khai báo một tùy chọn, giá trị cuối cùng thường được provider hoặc model áp dụng theo mặc định của chúng. Vì vậy, cần hiểu rõ nguồn của mỗi giá trị và thứ tự ưu tiên giữa các lớp cấu hình để tránh trường hợp request chạy được nhưng hành vi khác với dự kiến.
+When calling a model through Spring AI, an application can set options at the provider configuration level, on `ChatModel`, on `ChatClient`, or directly on each request. When an option is left unset, the final value is typically applied by the provider or model using its own default. Understanding where each value originates and how configuration layers take precedence prevents cases where requests run without errors yet behave differently from expectations.
 
-Các tùy chọn thường gặp gồm model ID, temperature, top-p, giới hạn token đầu ra, stop sequence và định dạng phản hồi. Một số tùy chọn thuộc hợp đồng chung của Spring AI; một số khác chỉ có ở provider hoặc model cụ thể. Bài này tập trung vào cách tổ chức giá trị mặc định, hiểu trường hợp không khai báo, xử lý ghi đè và kiểm tra cấu hình hiệu lực trước khi đưa tính năng vào sử dụng.
+Common options include model ID, temperature, top-p, output token limits, stop sequences, and response format. Some options belong to Spring AI's common contract; others exist only on a specific provider or model. This lesson focuses on organizing defaults, understanding unset fields, handling overrides, and verifying effective configuration before releasing a feature.
 
-## 1. Các lớp cấu hình tùy chọn mô hình
+## 1. Model Option Configuration Layers
 
-Một ứng dụng có thể nhận giá trị tùy chọn từ nhiều nơi. Mô hình khái niệm sau giúp xác định nguồn nào đang điều khiển hành vi:
+An application can receive option values from multiple sources. The following conceptual model helps identify which source controls behavior:
 
 ```mermaid
 flowchart TD
-    A[Giá trị mặc định của provider/model] --> B[Provider starter configuration]
+    A[Provider/model defaults] --> B[Provider starter configuration]
     B --> C[ChatModel defaults]
     C --> D[ChatClient Builder defaults]
     D --> E[Request-level options]
-    E --> F[Request gửi đến model]
+    E --> F[Request sent to model]
 ```
 
-Đây là sơ đồ các lớp cấu hình có thể tham gia, không phải cam kết rằng mọi starter đều triển khai mọi lớp hoặc có một thuật toán merge giống nhau. Trong một dự án cụ thể, cần xác minh lớp nào được cấu hình, lớp nào được truyền xuống và cách implementation xử lý các trường trùng nhau.
+This diagram illustrates the configuration layers that can participate; it is not a guarantee that every starter implements every layer or shares an identical merge algorithm. In a specific project, verify which layers are configured, which are passed down, and how the implementation handles overlapping fields.
 
-| Lớp | Phạm vi | Ví dụ |
+| Layer | Scope | Examples |
 |---|---|---|
-| Mặc định provider/model | Khi request không cung cấp giá trị cho một trường | Temperature mặc định hoặc giới hạn của model |
-| Provider starter/configuration | Mặc định được khai báo qua property của starter | Model ID, option mặc định cho provider |
-| `ChatModel` | Các request đi qua model bean đó | Default `ChatOptions` của model hoặc cấu hình adapter |
-| `ChatClient.Builder` | Các request qua client được tạo từ builder | `defaultOptions(...)` |
-| Request | Một lần gọi cụ thể | `.options(...)` cho tác vụ hiện tại |
+| Provider/model defaults | When the request supplies no value for a field | Default temperature or model limits |
+| Provider starter/configuration | Defaults declared via starter properties | Model ID, default options for the provider |
+| `ChatModel` | Requests routed through that model bean | Model's default `ChatOptions` or adapter configuration |
+| `ChatClient.Builder` | Requests sent through clients built from that builder | `defaultOptions(...)` |
+| Request | A specific call | `.options(...)` for the current task |
 
-Không phải dự án nào cũng cần dùng tất cả các lớp. Ứng dụng nhỏ có thể chỉ cấu hình provider và dùng một `ChatClient`; hệ thống nhiều tác vụ có thể đặt default theo client rồi ghi đè một số trường ở request.
+Not every project needs all layers. A small application may configure just the provider and use a single `ChatClient`; a multi-task system may set per-client defaults and override selected fields per request.
 
-## 2. Phân biệt giá trị mặc định, giá trị không khai báo và giá trị tường minh
+## 2. Distinguishing Default, Unset, and Explicit Values
 
-Ba trạng thái này cần được hiểu riêng:
+These three states must be understood separately:
 
-- **Có giá trị tường minh:** ứng dụng truyền một giá trị cụ thể, ví dụ temperature `0.2`.
-- **Không khai báo (unset):** ứng dụng không cung cấp giá trị cho trường đó; lớp bên dưới có thể áp dụng mặc định của nó.
-- **Có giá trị mặc định:** một lớp cấu hình hoặc provider đã đặt giá trị được dùng khi không có giá trị ưu tiên cao hơn.
+- **Explicit value:** the application passes a concrete value, such as temperature `0.2`.
+- **Unset (undeclared):** the application supplies no value for that field; a lower layer may apply its default.
+- **Default value:** a configuration layer or provider has set a fallback value used when no higher-precedence value is present.
 
-Ví dụ, nếu ứng dụng không đặt temperature ở request, điều đó không có nghĩa temperature bằng `0`. Nó có nghĩa request không chỉ định giá trị tại lớp đó; model/provider có thể sử dụng default riêng. Tương tự, không đặt giới hạn output không đồng nghĩa với “không giới hạn”; provider hoặc model vẫn có giới hạn tối đa.
+For example, omitting temperature on a request does not mean temperature equals `0`. It means the request specifies no value at that layer; the model/provider may use its own default. Similarly, omitting an output limit does not mean "unlimited"; the provider or model still enforces a maximum limit.
 
-Không nên dùng một giá trị giả như `0`, chuỗi rỗng hoặc số âm để biểu diễn “không khai báo” trừ khi API định nghĩa rõ ý nghĩa đó. Một số giá trị có ý nghĩa hợp lệ: temperature bằng `0` có thể là một thiết lập tường minh, còn `null` hoặc không gọi setter thường biểu thị trường chưa được đặt. Cách phân biệt chính xác phụ thuộc kiểu options và phiên bản thư viện.
+Do not use a sentinel value like `0`, an empty string, or a negative number to represent "unset" unless the API explicitly defines that meaning. Some values carry valid semantics: a temperature of `0` can be an explicit setting, whereas `null` or not calling the setter usually denotes an unset field. Exact distinction rules depend on the options type and library version.
 
-## 3. Mặc định của provider và model
+## 3. Provider and Model Defaults
 
-Provider và từng model có thể có mặc định khác nhau. Cùng một request không chỉ định temperature, giới hạn đầu ra hoặc stop sequence có thể tạo hành vi khác khi chuyển model.
+Providers and individual models can have different defaults. The same request without temperature, output limits, or stop sequences may behave differently when switching models.
 
-Những điều cần ghi nhận:
+Things to record:
 
-- Model ID chính xác, không chỉ tên thương mại của provider.
-- Mặc định của model cho các option quan trọng nếu provider công bố.
-- Giới hạn context và output.
-- Option nào được hỗ trợ, option nào bị bỏ qua hoặc bị từ chối.
-- Sự khác biệt giữa endpoint, API version, region hoặc deployment.
+- Exact model ID, not merely the vendor's marketing name.
+- Model defaults for key options if published by the provider.
+- Context and output limits.
+- Which options are supported, ignored, or rejected.
+- Differences across endpoints, API versions, regions, or deployments.
 
-Không suy đoán default của provider từ giá trị đã thấy ở một model khác. Nếu tài liệu không công bố một default, hãy ghi là “provider/model quyết định” hoặc “chưa xác minh”, thay vì tự gán một con số.
+Do not guess a provider's default from a value observed on another model. If documentation does not publish a default, document it as "determined by provider/model" or "unverified" instead of assuming a number.
 
-## 4. Cấu hình mặc định ở provider starter
+## 4. Default Configuration in the Provider Starter
 
-Provider starter thường cho phép cấu hình model và một số option qua `application.yml` hoặc `application.properties`. Ví dụ dưới đây minh họa cấu hình cho starter OpenAI; prefix và tên property phải khớp với phiên bản Spring AI đang dùng:
+Provider starters typically allow configuring the model and certain options via `application.yml` or `application.properties`. The example below illustrates configuration for the OpenAI starter; prefixes and property names must match the Spring AI version in use:
 
 ```yaml
 spring:
@@ -68,16 +68,16 @@ spring:
         options:
           model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
           temperature: 0.2
-          # Đặt các option khác chỉ khi starter/version hỗ trợ.
+          # Set other options only when supported by the starter/version.
 ```
 
-Trong ví dụ, model ID và temperature là giá trị mặc định cho các lời gọi dùng cấu hình provider này, trừ khi một lớp cao hơn ghi đè. API key lấy từ biến môi trường; không ghi secret thật vào file được commit.
+In this example, model ID and temperature act as default values for calls using this provider configuration, unless overridden by a higher layer. The API key comes from an environment variable; never write real secrets into committed files.
 
-Các provider khác có prefix và option riêng. Không sao chép nguyên cấu trúc `spring.ai.openai` sang provider khác. Hãy đọc property metadata hoặc tài liệu starter tương ứng để xác định trường được hỗ trợ và cách bind.
+Other providers have their own prefixes and options. Do not copy the `spring.ai.openai` structure verbatim to another provider. Inspect the property metadata or starter documentation for that provider to identify supported fields and binding rules.
 
-### 4.1. Tách cấu hình theo môi trường
+### 4.1. Separating Configuration by Environment
 
-Có thể dùng profile để thay model hoặc option theo môi trường:
+You can use profiles to switch models or options by environment:
 
 ```yaml
 # application.yml
@@ -101,13 +101,13 @@ spring:
           temperature: 0.0
 ```
 
-Giá trị test ở đây chỉ là ví dụ cấu hình tường minh; temperature thấp không bảo đảm phản hồi giống hệt nhau. Integration test vẫn cần đánh giá output theo tiêu chí, và không nên gọi provider thật trong unit test mặc định.
+The test value here is only an example of explicit configuration; low temperature does not guarantee identical responses. Integration tests still need criteria-based output evaluation, and default unit tests should not call a live provider.
 
-## 5. Đặt default options ở ChatClient.Builder
+## 5. Setting Default Options on ChatClient.Builder
 
-`ChatClient.Builder` có thể được cấu hình với các option mặc định để những request đi qua client đó dùng chung một baseline. Trong các phiên bản Spring AI phổ biến, builder cung cấp `defaultOptions(...)` để thiết lập nhóm tùy chọn mặc định.
+`ChatClient.Builder` can be configured with default options so requests flowing through that client share a baseline. In standard Spring AI versions, the builder provides `defaultOptions(...)` to configure the default option set.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Configuration
@@ -117,20 +117,20 @@ class AiClientConfiguration {
             ChatClient.Builder builder,
             ChatOptions supportDefaults) {
         return builder
-                .defaultSystem("Bạn là trợ lý hỗ trợ kỹ thuật; trả lời rõ ràng và không suy đoán.")
+                .defaultSystem("You are a technical support assistant; answer clearly and do not speculate.")
                 .defaultOptions(supportDefaults)
                 .build();
     }
 }
 ```
 
-`supportDefaults` là bean `ChatOptions` do ứng dụng cấu hình; cách tạo options phụ thuộc API chung hoặc provider-specific options đang dùng. Ví dụ tách bean nhằm làm rõ rằng default thuộc client có mục đích nghiệp vụ riêng.
+`supportDefaults` is an application-configured `ChatOptions` bean; how it is constructed depends on whether you use the common API or provider-specific options. Separating the bean clarifies that defaults belong to a client with a specific business purpose.
 
-`defaultSystem(...)` và `defaultOptions(...)` có vai trò khác nhau. Default system message là nội dung chỉ dẫn được thêm vào prompt; default options là tham số điều khiển lần gọi model. Đừng dùng system prompt để cố đặt một giá trị kỹ thuật như temperature hoặc giới hạn token.
+`defaultSystem(...)` and `defaultOptions(...)` serve different roles. Default system messages are instructional text prepended to the prompt; default options are parameters controlling the model call. Never use a system prompt to try setting technical parameters such as temperature or token limits.
 
-### 5.1. Tạo nhiều client với baseline khác nhau
+### 5.1. Creating Multiple Clients with Different Baselines
 
-Nếu ứng dụng có tác vụ phân loại và tác vụ giải thích, có thể tạo hai client riêng với default khác nhau. Điều này giúp mỗi luồng có chính sách rõ ràng và tránh phải đặt lại mọi option ở từng request.
+If an application has both classification and explanation tasks, you can create two separate clients with different defaults. This gives each flow a clear policy and avoids resetting every option on every request.
 
 ```java
 @Bean
@@ -148,200 +148,200 @@ ChatClient explanationClient(ChatClient.Builder builder,
 }
 ```
 
-Đây là ví dụ cấu trúc. Nếu builder được chia sẻ hoặc có trạng thái mutable trong phiên bản đang dùng, hãy tạo builder riêng cho từng client theo cơ chế Spring AI cung cấp, tránh thay đổi builder dùng chung sau khi đã tạo client. Khi có nhiều model/provider, chọn `ChatModel` rõ ràng trước khi tạo client và dùng qualifier khi inject.
+This is a structural example. If the builder is shared or holds mutable state in your version, create separate builders per client using the mechanism provided by Spring AI and avoid mutating a shared builder after creating a client. When multiple models/providers exist, select the `ChatModel` explicitly before building the client and use qualifiers when injecting.
 
-## 6. Ghi đè tùy chọn ở từng request
+## 6. Overriding Options Per Request
 
-Một tác vụ cụ thể có thể cần thay đổi một số option so với baseline. `ChatClient` cho phép cung cấp options ở request thông qua `.options(...)` theo API phiên bản tương ứng.
+A specific task may need to adjust certain options relative to the baseline. `ChatClient` allows supplying request options via `.options(...)` according to the corresponding version's API.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tóm tắt nội dung sau trong tối đa 5 câu: " + documentText)
+        .user("Summarize the following content in at most 5 sentences: " + documentText)
         .options(requestOptions)
         .call()
         .content();
 ```
 
-`requestOptions` là đối tượng options được tạo cho lần gọi này. Các trường cụ thể và quy tắc kết hợp với default phụ thuộc implementation/version. Khi một trường request-level được đặt, thông thường nó được dùng để tùy chỉnh request hiện tại; các trường không được cung cấp có thể tiếp tục nhận default từ lớp dưới nếu cơ chế merge của API hỗ trợ.
+`requestOptions` is an options object built for this call. Exact fields and merging rules with defaults depend on the implementation/version. When a request-level field is set, it is normally used to customize the current call; omitted fields may continue inheriting defaults from lower layers if the API's merge mechanism supports it.
 
-Không nên giả định rằng `.options(...)` luôn thay thế toàn bộ object default hoặc luôn merge từng field giống nhau ở mọi phiên bản. Kiểm tra tài liệu và test thực tế cho các trường quan trọng, nhất là khi kết hợp generic `ChatOptions` với provider-specific options.
+Do not assume `.options(...)` always replaces the entire default object or always merges field-by-field identically across versions. Check documentation and run real tests for critical fields, especially when mixing generic `ChatOptions` with provider-specific options.
 
-### 6.1. Chỉ ghi đè trường thực sự cần thiết
+### 6.1. Override Only the Fields Truly Needed
 
-Nếu một tác vụ chỉ cần giới hạn output khác, hãy tránh tạo request options có các trường khác được gán giá trị giả. Giá trị giả có thể vô tình ghi đè model, temperature hoặc response format đã cấu hình ở client.
+If a task only needs a different output limit, avoid constructing request options with dummy values assigned to other fields. Dummy values can accidentally overwrite the model, temperature, or response format configured on the client.
 
-Khi API options yêu cầu object đầy đủ, hãy tạo object dựa trên default đã xác định rồi thay đổi trường cần thiết bằng cơ chế copy/builder được hỗ trợ. Nếu không có cơ chế merge rõ ràng, hãy cấu hình toàn bộ trường một cách tường minh và viết test cho hành vi đó.
+When an options API requires a complete object, derive the object from the established defaults and update only the needed fields using supported copy/builder mechanisms. If there is no clear merge mechanism, configure all fields explicitly and write tests for that behavior.
 
-## 7. Thứ tự áp dụng và quy tắc precedence
+## 7. Order of Precedence and Application Rules
 
-Có thể dùng nguyên tắc thiết kế sau để tổ chức cấu hình:
+You can use the following design principle to organize configuration:
 
-1. **Provider/model defaults:** giá trị nền nếu request không cung cấp option.
-2. **Starter/model configuration:** giá trị ứng dụng cấu hình cho model bean và provider.
-3. **Client defaults:** baseline cho nhóm request đi qua một `ChatClient`.
-4. **Request-level options:** tùy chỉnh dành riêng cho một lần gọi.
+1. **Provider/model defaults:** baseline values when a request supplies no option.
+2. **Starter/model configuration:** values configured by the application for the model bean and provider.
+3. **Client defaults:** baseline for the group of requests going through a `ChatClient`.
+4. **Request-level options:** per-call customizations.
 
-Trong thiết kế này, giá trị cụ thể hơn ở phạm vi request thường được ưu tiên cho trường mà nó đặt. Tuy nhiên, đây là nguyên tắc tổ chức và kỳ vọng cần kiểm chứng, không thay thế hợp đồng merge của từng phiên bản Spring AI/provider. Một provider-specific option có thể được xử lý khác option chung; một trường không hỗ trợ có thể bị bỏ qua hoặc gây lỗi.
+In this design, a more specific request-scope value generally takes precedence for the field it sets. However, this is an organizational principle and an expectation to verify—not a substitute for the actual merge contract of your Spring AI/provider version. A provider-specific option may be handled differently from a common option; an unsupported field may be ignored or cause an error.
 
-Hãy lập bảng cho các option quan trọng:
+Create a mapping table for critical options:
 
-| Option | Provider default | Starter/model | Client default | Request override | Kết quả cần xác minh |
+| Option | Provider Default | Starter/Model | Client Default | Request Override | Outcome to Verify |
 |---|---|---|---|---|---|
-| Model ID | Model mặc định của endpoint nếu có | Model ứng dụng chọn | Có thể không nên đổi ở client nếu client gắn với một model | Chỉ đổi nếu API/kiến trúc cho phép | Model thực tế được gọi |
-| Temperature | Theo model/provider | Baseline của môi trường | Baseline của tác vụ | Điều chỉnh theo request nếu hợp lệ | Giá trị được provider áp dụng |
-| Output limit | Giới hạn model/provider | Ngân sách mặc định | Giới hạn theo tác vụ | Giảm/tăng trong giới hạn được phép | Finish reason và độ dài |
-| Response format | Định dạng mặc định | Có thể đặt theo starter | Schema/format theo tác vụ | Chỉ đổi nếu tác vụ cho phép | Parse và validation |
+| Model ID | Endpoint default model if any | Application-selected model | Usually avoid changing on client if client is bound to one model | Change only if API/architecture allows | Actual model invoked |
+| Temperature | Per model/provider | Environment baseline | Task baseline | Adjust per request if valid | Value applied by provider |
+| Output limit | Model/provider limit | Default budget | Task-specific limit | Lower/raise within allowed range | Finish reason and length |
+| Response format | Default format | May be set by starter | Task-specific schema/format | Change only if task allows | Parsing and validation |
 
-Nếu một giá trị xuất hiện ở nhiều lớp, hãy xác minh lớp nào thắng bằng unit/context test hoặc integration test có kiểm soát. Đừng suy ra precedence chỉ từ thứ tự dòng trong YAML hoặc thứ tự gọi builder nếu tài liệu API không nói rõ.
+If a value appears across multiple layers, verify which layer wins via unit/context tests or controlled integration tests. Do not infer precedence solely from line ordering in YAML or builder call order unless API documentation states so explicitly.
 
-## 8. Ý nghĩa của trường không khai báo
+## 8. Meaning of Unset Fields
 
-Một trường không khai báo có thể có các hành vi khác nhau:
+An unset field can result in different behaviors:
 
-- Provider/model dùng default riêng.
-- Starter không gửi trường đó trong payload.
-- Adapter áp dụng default nội bộ.
-- API từ chối request nếu trường là bắt buộc trong cấu hình cụ thể.
-- Một lớp default thấp hơn cung cấp giá trị nếu cơ chế merge cho phép.
+- Provider/model uses its own default.
+- Starter omits that field from the request payload.
+- Adapter applies an internal default.
+- API rejects the request if the field is required in a particular configuration.
+- A lower default layer supplies the value if the merge mechanism permits.
 
-Do đó, “không khai báo” không có một ý nghĩa chung cho mọi option. Hãy xem tài liệu provider và kiểm tra payload/hành vi nếu cần.
+Thus, "unset" has no universal meaning across all options. Check provider documentation and inspect payloads/behavior when needed.
 
-### 8.1. Không khai báo khác với đặt 0
+### 8.1. Unset Differs from Setting Zero
 
-Temperature bằng `0` là một giá trị được chỉ định nếu API cho phép. Bỏ qua temperature là không chỉ định trường. Hai trạng thái có thể tạo hành vi khác nhau vì provider/model có default riêng.
+A temperature of `0` is an explicitly specified value if allowed by the API. Omitting temperature leaves the field unspecified. The two states can produce different behavior because the provider/model has its own default.
 
-Tương tự, `maxTokens = 0` có thể là giá trị không hợp lệ hoặc có ý nghĩa đặc biệt trong một API; không dùng nó để biểu diễn “không giới hạn” nếu tài liệu không định nghĩa. Hãy bỏ trường hoặc dùng giá trị được API quy định.
+Similarly, `maxTokens = 0` may be an invalid value or carry special meaning in an API; do not use it to represent "unlimited" unless defined by the documentation. Omit the field or use the value prescribed by the API.
 
-### 8.2. Không khai báo khác với giá trị mặc định của ứng dụng
+### 8.2. Unset Differs from Application Defaults
 
-Nếu ứng dụng tự gán `temperature = 0.2` trong cấu hình chung, đây là default do ứng dụng sở hữu. Nếu ứng dụng bỏ qua trường, provider quyết định default. Ghi rõ nguồn này trong tài liệu vận hành để tránh nhầm lẫn khi chuyển model.
+If the application explicitly assigns `temperature = 0.2` in shared configuration, that is an application-owned default. If the application omits the field, the provider decides the default. Document this source clearly in operational runbooks to avoid surprises when switching models.
 
-## 9. Generic ChatOptions và provider-specific options
+## 9. Generic ChatOptions vs. Provider-Specific Options
 
-Spring AI có abstraction options chung để biểu diễn các tham số có thể áp dụng rộng rãi. Provider integration có thể bổ sung các option riêng cho dịch vụ hoặc model cụ thể.
+Spring AI provides a common options abstraction to represent broadly applicable parameters. Provider integrations may add specialized options for specific services or models.
 
-| Loại | Lợi ích | Giới hạn |
+| Type | Benefit | Limitation |
 |---|---|---|
-| Generic `ChatOptions` | Mã ứng dụng dễ chuyển đổi giữa các provider hơn | Chỉ bao phủ tập trường chung và không bảo đảm mọi provider hỗ trợ như nhau |
-| Provider-specific options | Truy cập được tính năng riêng của provider/model | Tăng phụ thuộc vào implementation và cần kiểm thử khi đổi provider |
+| Generic `ChatOptions` | Easier to switch application code between providers | Covers only common fields and does not guarantee equal support across providers |
+| Provider-specific options | Accesses features unique to a provider/model | Increases implementation coupling and requires re-testing when switching providers |
 
-Nếu ứng dụng chỉ dùng option chung, khả năng chuyển provider thường dễ hơn. Nếu dùng option riêng, hãy cô lập nó trong cấu hình/adapter hoặc service chuyên biệt. Không ép một option riêng của provider này thành một trường generic tự đặt tên rồi kỳ vọng provider khác hiểu.
+If an application uses only common options, switching providers is typically easier. If provider-specific options are used, isolate them inside configuration/adapters or dedicated services. Do not force a provider-specific option into a custom-named generic field and expect another provider to understand it.
 
-Khi trộn hai loại, cần xác định rõ cách chuyển đổi, cách merge và trường nào có quyền ghi đè. Không dùng hai nguồn cấu hình khác nhau để đặt cùng một trường mà không có quy tắc rõ ràng.
+When mixing both types, define clearly how conversion, merging, and override precedence work. Do not use two different configuration sources to set the same field without clear rules.
 
-## 10. Giá trị mặc định cho các nhóm option phổ biến
+## 10. Defaults for Common Option Groups
 
 ### 10.1. Model ID
 
-Model ID xác định model được gọi. Nếu không đặt ở request, model có thể lấy từ starter hoặc endpoint. Với client được thiết kế cho một model cụ thể, nên cố định model ở cấu hình của client/model và không cho input người dùng tự do thay model.
+The Model ID determines which model is called. If unset on the request, it may come from the starter or endpoint. For a client designed for a single model, fix the model in client/model configuration and do not let user input freely change the model.
 
-### 10.2. Temperature và sampling
+### 10.2. Temperature and Sampling
 
-Temperature, top-p và các tham số sampling ảnh hưởng cách model lựa chọn token. Giá trị mặc định phụ thuộc model/provider. Không suy luận rằng cùng một con số có hiệu ứng giống nhau ở hai model khác nhau. Ghi lại option thực tế khi đánh giá chất lượng.
+Temperature, top-p, and sampling parameters affect how a model selects tokens. Default values depend on the model/provider. Do not assume the same number produces identical effects on two different models. Record the actual options used when evaluating quality.
 
-### 10.3. Giới hạn output
+### 10.3. Output Limits
 
-Nếu không khai báo output limit, provider/model vẫn có giới hạn riêng. Ứng dụng nên đặt giới hạn phù hợp với tác vụ và ngân sách context. Kiểm tra finish reason để phát hiện nội dung bị cắt khi trường đó được cung cấp.
+If no output limit is declared, the provider/model still enforces its own limit. Applications should set a limit fitting the task and context budget. Check finish reason to detect truncated content when that field is provided.
 
-### 10.4. Stop sequence và response format
+### 10.4. Stop Sequences and Response Format
 
-Nếu không đặt stop sequence, model sinh theo điều kiện kết thúc mặc định. Nếu không đặt response format, provider có thể trả text tự do. Khi cần JSON/schema, phải cấu hình cơ chế hỗ trợ tương ứng và vẫn validate kết quả sau khi ánh xạ.
+If no stop sequence is set, the model stops according to its default completion condition. If no response format is set, the provider may return free-form text. When JSON/schema output is required, configure a supported structured mechanism and still validate the result after mapping.
 
-### 10.5. Option đa phương thức hoặc tool calling
+### 10.5. Multimodal or Tool Calling Options
 
-Một số option chỉ có ý nghĩa khi model hỗ trợ media hoặc tool calling. Bỏ qua option không có nghĩa model tự động bật capability. Kiểm tra khả năng model/endpoint và chỉ bật tính năng khi ứng dụng có validation, authorization và giới hạn phù hợp.
+Some options only apply when the model supports media or tool calling. Omitting an option does not automatically enable a capability. Verify model/endpoint support and enable features only when the application has appropriate validation, authorization, and limits.
 
-## 11. Tránh cấu hình mặc định gây bất ngờ
+## 11. Avoiding Surprising Default Configurations
 
-Một số lỗi cấu hình phổ biến:
+Several common configuration mistakes:
 
-- **Đặt default ở nhiều nơi:** cùng temperature được đặt trong YAML, ChatModel và ChatClient nhưng không biết giá trị nào thắng.
-- **Dùng object options đầy đủ ở request:** vô tình ghi đè model hoặc các trường khác bằng giá trị không mong muốn.
-- **Dùng chung một client cho nhiều mục đích:** default của tác vụ này ảnh hưởng tác vụ khác.
-- **Giả định provider default ổn định:** đổi model hoặc API version làm thay đổi hành vi dù không sửa code.
-- **Coi trường thiếu là zero:** số liệu quan sát hoặc logic nghiệp vụ hiểu sai giá trị không có.
-- **Trộn option riêng và chung:** chuyển provider nhưng option cũ bị bỏ qua hoặc gây lỗi.
-- **Cho người dùng tự ghi đè option nhạy cảm:** input có thể tăng chi phí, chọn model ngoài allowlist hoặc mở tính năng chưa được phê duyệt.
+- **Setting defaults in too many places:** setting temperature in YAML, `ChatModel`, and `ChatClient` without knowing which wins.
+- **Using a full options object on requests:** accidentally overwriting the model or other fields with unintended values.
+- **Sharing one client across unrelated purposes:** one task's defaults affect another task.
+- **Assuming provider defaults never change:** changing model or API version alters behavior without code changes.
+- **Treating missing fields as zero:** metrics or business logic misinterpret absent values.
+- **Mixing provider-specific and common options:** switching providers causes old options to be ignored or fail.
+- **Letting users freely override sensitive options:** user input can drive up cost, pick models outside the allowlist, or unlock unapproved features.
 
-Giữ một nguồn cấu hình có thẩm quyền cho từng trường. Nếu cho phép client request tùy chỉnh, dùng allowlist và giới hạn giá trị ở backend.
+Maintain a single authoritative configuration source per field. If client requests are allowed to customize options, enforce an allowlist and value bounds on the backend.
 
-## 12. Kiểm tra cấu hình hiệu lực
+## 12. Verifying Effective Configuration
 
-Không chỉ đọc YAML để kết luận request sẽ dùng giá trị nào. Cần kiểm tra cấu hình sau khi Spring bind, bean nào được inject và request thực tế được tạo ra ra sao.
+Do not merely read YAML to conclude which values a request will use. Verify configuration after Spring binding, inspect which beans are injected, and observe the actual requests produced.
 
-Một quy trình kiểm tra:
+A verification workflow:
 
-1. Xác định profile và nguồn property đang active.
-2. Kiểm tra provider starter cùng phiên bản Spring AI.
-3. Xác nhận `ChatModel` được tạo với model ID mong muốn.
-4. Xác nhận `ChatClient` nhận đúng model và `defaultOptions`.
-5. Tạo request có và không có override.
-6. So sánh hành vi của các trường quan trọng bằng test hoặc metadata/log đã làm sạch.
-7. Kiểm tra trường không hỗ trợ, trường null và trường không khai báo.
+1. Identify active profiles and property sources.
+2. Check the provider starter and Spring AI version.
+3. Confirm `ChatModel` is created with the expected model ID.
+4. Confirm `ChatClient` receives the expected model and `defaultOptions`.
+5. Build requests with and without overrides.
+6. Compare behavior of key fields via tests or sanitized metadata/logs.
+7. Test unsupported fields, null fields, and unset fields.
 
-Nếu provider không trả lại option đã áp dụng, có thể dùng request capture/stub trong integration test hoặc đánh giá hành vi đầu ra theo tiêu chí. Không ghi credential hoặc payload nhạy cảm khi debug.
+If the provider does not echo back applied options, use request capture/stubs in integration tests or evaluate output behavior against criteria. Never log credentials or sensitive payloads while debugging.
 
-## 13. Kiểm thử precedence và trường không khai báo
+## 13. Testing Precedence and Unset Fields
 
-Nên có test cho ít nhất các trường hợp sau:
+Write tests covering at least the following scenarios:
 
-| Tình huống | Mục tiêu kiểm tra |
+| Scenario | Test Objective |
 |---|---|
-| Không cấu hình option ở bất kỳ lớp ứng dụng nào | Xác nhận default provider/model hoặc hành vi mặc định đã biết |
-| Chỉ cấu hình starter/model | Xác nhận bean dùng baseline đã cấu hình |
-| Chỉ cấu hình client default | Xác nhận request qua client nhận baseline |
-| Client default và request override cùng trường | Xác nhận quy tắc precedence của phiên bản đang dùng |
-| Request chỉ đặt một trường | Xác nhận trường còn lại được merge hay bị bỏ tùy hợp đồng API |
-| Trường được đặt thành 0 | Phân biệt giá trị tường minh với unset |
-| Trường null hoặc không khai báo | Xác nhận API xử lý ra sao |
-| Option provider-specific không được hỗ trợ | Xác nhận lỗi hoặc hành vi bỏ qua có thể quan sát |
+| No options configured in any application layer | Confirm provider/model default or known default behavior |
+| Only starter/model configured | Confirm bean receives configured baseline |
+| Only client default configured | Confirm requests via client receive baseline |
+| Client default and request override set the same field | Confirm precedence rules for the version in use |
+| Request sets only one field | Confirm remaining fields merge or drop per API contract |
+| Field set to 0 | Distinguish explicit value from unset |
+| Field null or unset | Confirm how the API handles it |
+| Unsupported provider-specific option | Confirm observable error or ignored behavior |
 
-Unit test có thể kiểm tra cấu hình và cách tạo options bằng object/fake. Context test kiểm tra bean và profile. Integration test với provider thật xác minh hành vi thực tế nhưng cần quota, secret và giới hạn chi phí. Không cần gọi provider thật trong mọi build.
+Unit tests can verify configuration and option construction using objects/fakes. Context tests verify beans and profiles. Integration tests against real providers verify actual behavior but require quota, secrets, and cost limits. Real providers do not need to be called on every build.
 
-Với output không tất định, không kiểm tra một câu trả lời cố định để suy ra temperature hoặc precedence. Dùng request capture nếu có thể, metadata do provider cung cấp và bộ đánh giá nhiều lần để quan sát xu hướng.
+With non-deterministic outputs, do not assert a single fixed response to infer temperature or precedence. Use request capture where possible, provider-supplied metadata, and multi-run evaluations to observe trends.
 
-## 14. Bảo mật và kiểm soát override
+## 14. Security and Override Controls
 
-Không cho người dùng truyền trực tiếp toàn bộ `ChatOptions` hoặc tên model tùy ý qua API công khai. Nếu sản phẩm cho phép tùy chỉnh một số option, backend cần:
+Do not allow users to pass full `ChatOptions` or arbitrary model names directly through public APIs. If the product permits customizing certain options, the backend must:
 
-- Chỉ cho phép các trường được phê duyệt.
-- Kiểm tra miền giá trị và giới hạn output.
-- Dùng allowlist model ID.
-- Không cho client thay credential, endpoint hoặc region.
-- Giới hạn số request, token và chi phí theo người dùng/tác vụ.
-- Ghi nhận override để truy vết nhưng không log secret.
+- Permit only approved fields.
+- Validate value ranges and output caps.
+- Enforce a model ID allowlist.
+- Never allow clients to alter credentials, endpoints, or regions.
+- Rate-limit requests, tokens, and cost per user/task.
+- Log overrides for auditing without logging secrets.
 
-Default options cũng là một phần chính sách vận hành. Một default output quá lớn hoặc model đắt tiền có thể làm tăng chi phí cho mọi request. Hãy đặt baseline theo nhu cầu thực tế và quan sát mức sử dụng.
+Default options are also part of operational policy. An overly large default output limit or an expensive model can inflate cost across all requests. Set baselines from real usage needs and monitor consumption.
 
-## 15. Bài thực hành: kiểm tra thứ tự áp dụng options
+## 15. Practice Exercise: Verifying Option Precedence
 
-Tạo một ứng dụng Spring Boot có một `ChatModel` và một `ChatClient` phục vụ tác vụ tóm tắt ticket.
+Create a Spring Boot application with one `ChatModel` and one `ChatClient` serving a ticket summarization task.
 
-1. Cấu hình model ID và temperature ở provider starter.
-2. Tạo `ChatClient` với default options riêng cho tác vụ tóm tắt.
-3. Tạo một request không đặt option và ghi nhận hành vi.
-4. Tạo request thứ hai ghi đè một trường, ví dụ output limit, bằng options cấp request.
-5. Tạo request thứ ba đặt temperature bằng `0` để phân biệt giá trị tường minh với trường không khai báo.
-6. Kiểm tra API merge options của phiên bản Spring AI đang dùng và viết test cho các trường trùng nhau.
-7. Kiểm tra model ID, usage, finish reason hoặc request capture nếu provider hỗ trợ.
-8. Thử một model khác trong môi trường test và ghi lại khác biệt về default/capability.
-9. Thêm allowlist và giới hạn nếu API cho phép người dùng chọn một số tùy chọn.
+1. Configure model ID and temperature in the provider starter.
+2. Create a `ChatClient` with dedicated default options for summarization.
+3. Make a request without setting options and observe behavior.
+4. Make a second request overriding one field, such as output limit, via request-level options.
+5. Make a third request setting temperature to `0` to distinguish an explicit value from an unset field.
+6. Check the option-merging API of your Spring AI version and write tests for overlapping fields.
+7. Inspect model ID, usage, finish reason, or request capture if supported by the provider.
+8. Try another model in a test environment and document differences in defaults/capabilities.
+9. Add an allowlist and bounds if the API lets users choose any options.
 
-Bài thực hành hoàn thành khi có thể giải thích nguồn của từng option, xác định giá trị nào được áp dụng trong mỗi request, phân biệt unset với zero và chứng minh quy tắc precedence bằng test hoặc bằng chứng từ provider.
+The exercise is complete when you can explain the source of every option, identify which value applies in each request, distinguish unset from zero, and prove precedence rules with tests or provider evidence.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được provider/model default với default do ứng dụng cấu hình.
-- [ ] Tôi hiểu trường không khai báo không đồng nghĩa với zero hoặc không giới hạn.
-- [ ] Tôi biết cấu hình baseline ở provider starter và `ChatClient.Builder`.
-- [ ] Tôi phân biệt `defaultSystem` với `defaultOptions`.
-- [ ] Tôi biết request-level `.options(...)` có thể thay đổi hành vi của một lần gọi.
-- [ ] Tôi xác minh quy tắc merge/precedence theo phiên bản Spring AI đang dùng.
-- [ ] Tôi phân biệt generic `ChatOptions` với provider-specific options.
-- [ ] Tôi không tạo object options đầy đủ với các giá trị giả gây ghi đè ngoài ý muốn.
-- [ ] Tôi có test cho unset, zero, null, client default và request override.
-- [ ] Tôi giới hạn override từ người dùng và quan sát cấu hình hiệu lực an toàn.
+- [ ] I can distinguish provider/model defaults from application-configured defaults.
+- [ ] I understand that an unset field does not mean zero or unlimited.
+- [ ] I know how to configure baselines in the provider starter and `ChatClient.Builder`.
+- [ ] I can distinguish `defaultSystem` from `defaultOptions`.
+- [ ] I know how request-level `.options(...)` can alter a single call's behavior.
+- [ ] I have verified merging/precedence rules for the Spring AI version in use.
+- [ ] I can distinguish generic `ChatOptions` from provider-specific options.
+- [ ] I avoid creating full options objects with dummy values that cause unintended overrides.
+- [ ] I have tests for unset, zero, null, client defaults, and request overrides.
+- [ ] I constrain user-supplied overrides and safely observe effective configuration.
 
-Khi hoàn thành checklist, người học có thể tổ chức giá trị mặc định nhất quán, hiểu tác động của trường không khai báo và kiểm chứng thứ tự áp dụng tùy chọn trước khi triển khai thay đổi model hoặc provider.
+Upon completing this checklist, you can organize defaults consistently, understand the impact of unset fields, and verify option precedence before rolling out model or provider changes.

@@ -1,24 +1,24 @@
-# Giải thích một giá trị bằng nguồn gốc thay vì đoán theo tên tệp
+# Explaining a Value by Its Origin Instead of Guessing by Filename
 
-Khi một thuộc tính Spring Boot có mặt trong nhiều tệp hoặc nhiều nguồn cấu hình, nhìn vào tên tệp không đủ để biết ứng dụng đang dùng giá trị nào. Config Server có thể ghép cấu hình dùng chung với cấu hình theo profile và theo ứng dụng; Config Client tiếp tục kết hợp property source từ xa với cấu hình cục bộ, biến môi trường và tham số khởi chạy. Một thuộc tính có thể bị ghi đè ở nhiều tầng trước khi được bind vào bean.
+When a Spring Boot property exists in multiple files or configuration sources, looking at filenames is not enough to know which value the application is using. Config Server can combine shared configuration with profile-specific and application-specific configuration; Config Client then merges remote property sources with local configuration, environment variables, and launch arguments. A property can be overridden across several layers before being bound into a bean.
 
-Muốn giải thích chính xác một giá trị, cần truy vết từ request mà client gửi tới Config Server, các property source mà server trả về, thứ tự ưu tiên trong Spring Environment và giá trị cuối cùng mà ứng dụng sử dụng. Thông tin origin (nguồn gốc) giúp xác định thuộc tính đến từ tệp, biến môi trường hay nguồn nào; kiểm tra binding giúp xác nhận bean đã nhận đúng giá trị đó.
+To explain a value accurately, trace from the request the client sends to Config Server, through the property sources returned by the server, the precedence order in the Spring `Environment`, and the final value used by the application. Origin information tells you which file, environment variable, or source supplied the property; checking binding confirms whether the bean actually received that value.
 
-Bài học này hướng dẫn cách truy vết theo bằng chứng. Bạn sẽ biết cách phân biệt tên tệp với nguồn thắng thực tế, đọc phản hồi Config Server, kiểm tra PropertySource và origin, phát hiện ghi đè từ runtime, cũng như điều tra trường hợp Environment đúng nhưng bean vẫn có giá trị khác.
+This lesson walks through evidence-based tracing. You will learn how to distinguish filenames from the actual winning source, read Config Server responses, inspect `PropertySource` entries and origins, detect runtime overrides, and investigate cases where `Environment` is right yet a bean still holds a different value.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao tên tệp cấu hình không chứng minh giá trị hiệu lực.
-- Xác định đúng application, profile và label mà Config Client yêu cầu.
-- Đọc danh sách property source trong phản hồi Config Server.
-- Truy vết thứ tự ưu tiên và origin của một khóa trong Spring Environment.
-- Phân biệt giá trị trong Environment với giá trị đã bind vào bean.
-- Phân tích ghi đè từ biến môi trường, tham số JVM và command line.
-- Dùng Actuator, log và kiểm thử để chứng minh nguồn cung cấp giá trị.
+- Explain why a configuration filename does not prove the effective value.
+- Identify the exact application, profile, and label requested by Config Client.
+- Read the `propertySources` list in a Config Server response.
+- Trace precedence order and origin of a key in the Spring `Environment`.
+- Distinguish the value in `Environment` from the value bound into a bean.
+- Analyze overrides from environment variables, JVM options, and command-line arguments.
+- Use Actuator, logs, and tests to prove which source supplied a value.
 
-## 1. Vì sao không thể đoán nguồn từ tên tệp?
+## 1. Why Can't You Guess the Source from a Filename?
 
-Một repository Git thường có các tệp như:
+A Git repository often contains files like:
 
 ~~~text
 config-repo/
@@ -28,105 +28,105 @@ config-repo/
 └── orders-service-prod.yml
 ~~~
 
-Nhìn vào tên, ta biết các tệp có phạm vi dự kiến khác nhau:
+From the names, we know their intended scopes differ:
 
-- <code>application.yml</code>: cấu hình mặc định dùng chung.
-- <code>application-prod.yml</code>: cấu hình chung khi profile <code>prod</code> được yêu cầu.
-- <code>orders-service.yml</code>: cấu hình riêng của ứng dụng <code>orders-service</code>.
-- <code>orders-service-prod.yml</code>: cấu hình riêng theo profile <code>prod</code> của ứng dụng đó.
+- <code>application.yml</code>: shared default configuration.
+- <code>application-prod.yml</code>: shared configuration when the <code>prod</code> profile is requested.
+- <code>orders-service.yml</code>: configuration specific to the <code>orders-service</code> application.
+- <code>orders-service-prod.yml</code>: configuration specific to the <code>prod</code> profile of that application.
 
-Những tên này giúp Config Server tìm và tổ chức nguồn cấu hình. Chúng chưa đủ để kết luận giá trị cuối cùng mà một bean đang sử dụng, vì:
+These names help Config Server locate and organize configuration sources. They are not sufficient to conclude the final value a bean uses, because:
 
-1. Client có thể gửi application name hoặc profile khác với dự kiến.
-2. Label có thể trỏ tới một commit khác với commit mà người kiểm tra đang xem.
-3. Config Server có thể dùng nhiều search path hoặc nhiều backend.
-4. Một khóa có thể xuất hiện trong nhiều property source.
-5. Config Client có thể nhận giá trị ghi đè từ nguồn cục bộ.
-6. Biến môi trường hoặc tham số command line có thể thay đổi giá trị sau khi cấu hình từ xa được nạp.
-7. Bean có thể có giá trị mặc định, logic chuyển đổi hoặc logic gán lại riêng.
+1. The client may send a different application name or profile than expected.
+2. The label may point to a different commit than the one the investigator is viewing.
+3. Config Server may use multiple search paths or multiple backends.
+4. A single key may appear in multiple property sources.
+5. Config Client may receive override values from local sources.
+6. Environment variables or command-line arguments may alter the value after remote configuration loads.
+7. A bean may have default values, conversion logic, or custom reassignment logic.
 
-Vì thế, câu trả lời “giá trị này nằm trong <code>orders-service-prod.yml</code>” chỉ đúng khi đã xác minh đó là nguồn cung cấp giá trị hiệu lực. Một tệp có thể chứa khóa nhưng bị nguồn khác ghi đè; một tệp có thể không có khóa nhưng ứng dụng vẫn nhận giá trị từ nguồn chung hoặc từ môi trường chạy.
+Thus, the answer "this value comes from <code>orders-service-prod.yml</code>" is only valid once you verify it is the source providing the effective value. A file may contain a key that gets overridden by another source; a file may lack a key while the application still receives a value from a shared source or the runtime environment.
 
-## 2. Luồng truy vết từ request tới giá trị đang dùng
+## 2. Tracing Flow from Request to Effective Value
 
-Có thể chia quá trình thành bốn chặng:
+The process can be divided into four stages:
 
 ~~~mermaid
 flowchart TD
-    A["Config Client khởi động"] --> B["Application / Profile / Label thực tế"]
-    B --> C["Config Server xử lý request"]
-    C --> D["Environment và danh sách propertySources"]
-    D --> E["Config Client nạp vào Spring Environment"]
-    E --> F["Thứ tự PropertySource và nguồn ghi đè"]
+    A["Config Client starts up"] --> B["Actual Application / Profile / Label"]
+    B --> C["Config Server handles request"]
+    C --> D["Environment and propertySources list"]
+    D --> E["Config Client loads into Spring Environment"]
+    E --> F["PropertySource order and override sources"]
     F --> G["Placeholder / type conversion / binding"]
-    G --> H["Giá trị trong bean và hành vi ứng dụng"]
-    H --> I["Đối chiếu origin, log và kiểm thử"]
+    G --> H["Bean value and application behavior"]
+    H --> I["Cross-check origin, logs, and tests"]
 ~~~
 
-Mỗi chặng trả lời một câu hỏi:
+Each stage answers a question:
 
-| Chặng | Câu hỏi cần xác minh | Bằng chứng |
+| Stage | Question to Verify | Evidence |
 |---|---|---|
-| Request | Client yêu cầu cấu hình nào? | Log client, application/profile/label, URL |
-| Config Server | Server tìm được những nguồn nào? | HTTP response, <code>propertySources</code>, version/ref |
-| Spring Environment | Nguồn nào thắng khi trùng khóa? | Thứ tự <code>PropertySource</code>, Actuator <code>env</code>, origin |
-| Binding và sử dụng | Bean thực tế nhận giá trị nào? | Actuator <code>configprops</code>, debug, integration test |
+| Request | Which configuration did the client request? | Client logs, application/profile/label, URL |
+| Config Server | Which sources did the server find? | HTTP response, <code>propertySources</code>, version/ref |
+| Spring Environment | Which source wins on overlapping keys? | <code>PropertySource</code> order, Actuator <code>env</code>, origin |
+| Binding and usage | Which value did the bean actually receive? | Actuator <code>configprops</code>, debugger, integration test |
 
-Không bỏ qua chặng đầu. Nếu client đang gửi <code>orders-service/staging/main</code>, việc đọc <code>orders-service-prod.yml</code> ở nhánh release sẽ không giải thích được phản hồi hiện tại.
+Do not skip the first stage. If the client is sending <code>orders-service/staging/main</code>, reading <code>orders-service-prod.yml</code> on a release branch will not explain the current response.
 
-## 3. Xác minh application, profile và label trước
+## 3. Verify Application, Profile, and Label First
 
-Config Server thường nhận yêu cầu theo dạng:
+Config Server typically receives requests in the form:
 
 ~~~http
 GET /{application}/{profile}/{label}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 GET https://config.internal/orders-service/prod/release-2026.11
 ~~~
 
-Ba thành phần có ý nghĩa riêng:
+Each of the three components has a distinct meaning:
 
-| Thành phần | Nguồn thường gặp | Cần xác minh |
+| Component | Common Source | What to Verify |
 |---|---|---|
-| Application | <code>spring.application.name</code> | Có đúng tên dịch vụ và khớp quy ước repository không? |
-| Profile | <code>spring.profiles.active</code> và các profile được kích hoạt | Có đúng profile mà pipeline triển khai dự kiến không? |
-| Label | <code>spring.cloud.config.label</code> hoặc label mặc định server | Đang trỏ tới branch, tag hay commit nào? |
+| Application | <code>spring.application.name</code> | Is it the right service name and does it match repository conventions? |
+| Profile | <code>spring.profiles.active</code> and activated profiles | Does it match the profile expected by the deployment pipeline? |
+| Label | <code>spring.cloud.config.label</code> or server default label | Which branch, tag, or commit does it point to? |
 
 ### Application name
 
-Nếu <code>spring.application.name</code> sai, Config Server có thể không tìm thấy tệp riêng mong muốn. Nếu vẫn có <code>application.yml</code>, request có thể nhận cấu hình chung và trả HTTP 200. Vì vậy, kết nối thành công chưa chứng minh application name đúng.
+If <code>spring.application.name</code> is wrong, Config Server may fail to find the intended application-specific file. If <code>application.yml</code> still exists, the request may receive shared configuration and return HTTP 200. Therefore, a successful connection does not prove the application name is right.
 
 ### Profile
 
-Profile có thể được cấp từ tệp cấu hình, biến môi trường hoặc tham số khởi chạy. Trong một ứng dụng, nhiều profile có thể cùng hoạt động. Hãy kiểm tra danh sách profile thực tế trong log khởi động và trong response Config Server, thay vì chỉ xem giá trị dự kiến trong một tệp.
+Profiles can be supplied from configuration files, environment variables, or launch arguments. In an application, multiple profiles can be active simultaneously. Check the actual profile list in startup logs and in the Config Server response rather than assuming from a single file's expected values.
 
 ### Label
 
-Label xác định phiên bản nguồn cấu hình. Hai người cùng mở một tệp <code>orders-service-prod.yml</code> nhưng ở hai commit khác nhau có thể nhìn thấy hai giá trị khác nhau. Khi điều tra, ghi lại label và version/commit mà Config Server thực sự phục vụ nếu metadata response có cung cấp.
+The label determines the version of the configuration source. Two people opening <code>orders-service-prod.yml</code> on two different commits can see different values. During investigation, record the label and version/commit actually served by Config Server if provided in response metadata.
 
-Không bắt đầu bằng cách mở một tệp theo tên rồi suy ra request. Bắt đầu bằng request thật, sau đó mới đối chiếu repository.
+Do not start by opening a file by name and inferring the request. Start with the actual request, then cross-check the repository.
 
-## 4. Đọc Environment mà Config Server trả về
+## 4. Reading the Environment Returned by Config Server
 
-Gọi endpoint bằng đúng application, profile và label:
+Call the endpoint with the exact application, profile, and label:
 
 ~~~bash
 curl -i "https://config.internal/orders-service/prod/release-2026.11"
 ~~~
 
-Phản hồi Config Server thường có các trường như:
+A Config Server response typically includes fields such as:
 
-- <code>name</code>: application được yêu cầu.
-- <code>profiles</code>: các profile được xử lý.
-- <code>label</code>: label được yêu cầu hoặc được resolve.
-- <code>version</code>: version Git nếu backend cung cấp.
-- <code>propertySources</code>: các nguồn thuộc tính mà server đã ghép.
+- <code>name</code>: requested application.
+- <code>profiles</code>: processed profiles.
+- <code>label</code>: requested or resolved label.
+- <code>version</code>: Git version if supplied by the backend.
+- <code>propertySources</code>: property sources assembled by the server.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -157,44 +157,44 @@ Ví dụ minh họa:
 }
 ~~~
 
-Đây là response minh họa để giải thích cách đọc, không phải thứ tự cố định cho mọi cấu hình. Trong một response thực tế, hãy quan sát thứ tự <code>propertySources</code> mà server trả về và kiểm tra backend, composite order, search path cùng quy tắc của phiên bản đang dùng.
+This is an illustrative response to explain how to read it, not a fixed order for all setups. In a real response, observe the order of <code>propertySources</code> returned by the server and verify the backend, composite order, search paths, and rules of the version in use.
 
-Tên <code>propertySources[].name</code> cho biết nguồn mà server đã đưa vào Environment. <code>source</code> cho thấy các khóa và giá trị thô từ nguồn đó. Response này là bằng chứng tốt hơn việc chỉ mở một tệp Git vì nó phản ánh kết quả server đã phân giải cho request cụ thể.
+The <code>propertySources[].name</code> field identifies the source the server included in the `Environment`. <code>source</code> shows the raw keys and values from that source. This response is stronger evidence than merely opening a Git file because it reflects what the server resolved for that specific request.
 
-Tuy nhiên, response của Config Server chưa cho biết mọi nguồn có thể được thêm vào ở phía client. Biến môi trường, tham số command line, thuộc tính hệ thống và tệp cục bộ có thể còn tham gia vào Environment sau khi client nạp dữ liệu từ xa.
+However, the Config Server response does not show every source that may be added on the client side. Environment variables, command-line arguments, system properties, and local files may still join the `Environment` after the client loads remote data.
 
-## 5. Thứ tự PropertySource: tìm nguồn thắng thực tế
+## 5. PropertySource Order: Finding the Actual Winning Source
 
-Spring <code>Environment</code> giữ các <code>PropertySource</code> theo thứ tự ưu tiên. Khi truy vấn một khóa, nguồn có độ ưu tiên cao hơn chứa khóa đó sẽ cung cấp giá trị được trả về. Các nguồn phía sau vẫn có thể chứa cùng khóa nhưng không phải nguồn thắng.
+The Spring <code>Environment</code> holds <code>PropertySource</code> entries in precedence order. When querying a key, the highest-precedence source containing that key supplies the returned value. Subsequent sources may still contain the same key without being the winning source.
 
-Ví dụ, cùng một khóa <code>orders.http.read-timeout</code> xuất hiện ở ba nguồn:
+For example, the same key <code>orders.http.read-timeout</code> appears in three sources:
 
-| Property source | Giá trị | Vai trò |
+| Property source | Value | Role |
 |---|---:|---|
-| Cấu hình chung | <code>3s</code> | Giá trị nền |
-| Cấu hình profile production | <code>5s</code> | Ghi đè theo môi trường |
-| Cấu hình riêng orders production | <code>7s</code> | Giá trị riêng dịch vụ |
+| Shared configuration | <code>3s</code> | Base value |
+| Production profile configuration | <code>5s</code> | Environment override |
+| Orders production-specific configuration | <code>7s</code> | Service-specific value |
 
-Nếu thứ tự nguồn thực tế đặt cấu hình riêng lên trước cấu hình chung, giá trị có thể là <code>7s</code>. Nhưng không nên kết luận chỉ từ tên tệp. Phải đọc thứ tự property source trong response và Environment.
+If the actual source order places service-specific configuration ahead of shared configuration, the value may be <code>7s</code>. However, do not conclude solely from filenames. Read the property source order in the response and `Environment`.
 
-### Các tầng nguồn có thể tham gia
+### Source Layers That May Participate
 
-Một ứng dụng Spring Boot có thể có nhiều loại nguồn:
+A Spring Boot application can have multiple types of sources:
 
-- Property source từ Config Server.
-- <code>application.yml</code> hoặc <code>application.properties</code> cục bộ.
-- Tệp cấu hình profile-specific cục bộ.
-- Biến môi trường của tiến trình.
-- Thuộc tính hệ thống JVM (<code>-D...</code>).
+- Property sources from Config Server.
+- Local <code>application.yml</code> or <code>application.properties</code>.
+- Local profile-specific configuration files.
+- Process environment variables.
+- JVM system properties (<code>-D...</code>).
 - <code>SPRING_APPLICATION_JSON</code>.
-- Tham số command line (<code>--property=value</code>).
-- Giá trị mặc định trong code hoặc trong constructor của bean.
+- Command-line arguments (<code>--property=value</code>).
+- Default values in code or bean constructors.
 
-Thứ tự chính xác phụ thuộc phiên bản Spring Boot, cách dùng Config Data API hay bootstrap, cách import và cấu hình ghi đè của Spring Cloud Config. Một số thuộc tính như <code>spring.cloud.config.allowOverride</code>, <code>spring.cloud.config.overrideNone</code> và <code>spring.cloud.config.overrideSystemProperties</code> có thể ảnh hưởng việc nguồn cục bộ được phép ghi đè cấu hình từ xa như thế nào. Không thêm các cờ này theo suy đoán; hãy kiểm tra đúng phiên bản và nguồn cấu hình nơi chúng cần được khai báo.
+The exact order depends on the Spring Boot version, whether Config Data API or bootstrap is used, how imports are declared, and Spring Cloud Config override settings. Properties such as <code>spring.cloud.config.allowOverride</code>, <code>spring.cloud.config.overrideNone</code>, and <code>spring.cloud.config.overrideSystemProperties</code> can affect how local sources are allowed to override remote configuration. Do not add these flags by guesswork; check the exact version and the configuration source where they must be declared.
 
-### Ví dụ có command line override
+### Example with Command-Line Override
 
-Giả sử Config Server trả:
+Suppose Config Server returns:
 
 ~~~yaml
 orders:
@@ -202,58 +202,58 @@ orders:
     read-timeout: 7s
 ~~~
 
-Nhưng tiến trình được chạy với:
+But the process is launched with:
 
 ~~~bash
 java -jar orders-service.jar --orders.http.read-timeout=9s
 ~~~
 
-Tham số command line thường có độ ưu tiên cao trong Spring Boot. Nếu nó đứng trước nguồn Config Server trong Environment, ứng dụng sẽ dùng <code>9s</code>. Việc Git vẫn chứa <code>7s</code> không có nghĩa Config Server trả sai; nguồn thắng đã được cung cấp ở runtime.
+Command-line arguments typically have high precedence in Spring Boot. If placed ahead of the Config Server source in the `Environment`, the application uses <code>9s</code>. The fact that Git still contains <code>7s</code> does not mean Config Server returned the wrong value; the winning source was provided at runtime.
 
-## 6. Phân biệt ba điều: giá trị khai báo, giá trị Environment và giá trị bean
+## 6. Distinguish Three Things: Declared Value, Environment Value, and Bean Value
 
-Khi giải thích một cấu hình, cần nói rõ đang đề cập tới lớp nào.
+When explaining a configuration, clarify which layer you are referring to.
 
-**Giá trị khai báo** là nội dung trong tệp hoặc secret store. Ví dụ Git có <code>read-timeout: 7s</code>.
+**Declared value** is the content inside a file or secret store. For example, Git has <code>read-timeout: 7s</code>.
 
-**Giá trị Environment** là kết quả Spring trả về sau khi xét property source và placeholder. Ví dụ <code>Environment.getProperty("orders.http.read-timeout")</code> trả về <code>9s</code>.
+**Environment value** is the result Spring returns after evaluating property sources and placeholders. For example, <code>Environment.getProperty("orders.http.read-timeout")</code> returns <code>9s</code>.
 
-**Giá trị bean** là giá trị đã được bind hoặc gán vào đối tượng ứng dụng. Bean có thể nhận <code>9s</code>, nhưng cũng có thể chuyển đổi, áp dụng default hoặc bị logic code thay đổi sau đó.
+**Bean value** is the value bound or assigned to an application object. A bean might receive <code>9s</code>, or it might convert it, apply a default, or have application logic modify it afterward.
 
-Bảng ví dụ:
+Example table:
 
-| Lớp | Giá trị | Cách kiểm tra |
+| Layer | Value | How to Verify |
 |---|---|---|
-| Git | <code>7s</code> | Xem đúng repository, label và commit |
-| Config Server response | <code>7s</code> | Đọc <code>propertySources[].source</code> |
-| Spring Environment | <code>9s</code> | Actuator <code>env</code> hoặc <code>Environment.getProperty</code> |
-| Bean properties | <code>Duration.ofSeconds(9)</code> | Actuator <code>configprops</code>, debug hoặc test |
-| Hành vi runtime | Timeout thực tế của HTTP client | Kiểm tra cấu hình thư viện/client và telemetry |
+| Git | <code>7s</code> | Inspect exact repository, label, and commit |
+| Config Server response | <code>7s</code> | Read <code>propertySources[].source</code> |
+| Spring Environment | <code>9s</code> | Actuator <code>env</code> or <code>Environment.getProperty</code> |
+| Bean properties | <code>Duration.ofSeconds(9)</code> | Actuator <code>configprops</code>, debugger, or test |
+| Runtime behavior | Actual HTTP client timeout | Inspect library/client configuration and telemetry |
 
-Nếu Environment trả <code>9s</code> nhưng bean giữ <code>7s</code>, cần kiểm tra binding và vòng đời bean. Nếu bean đã nhận <code>9s</code> nhưng HTTP client vẫn timeout sau <code>7s</code>, có thể thư viện được cấu hình ở một nơi khác hoặc client đã được tạo trước khi refresh.
+If `Environment` returns <code>9s</code> but the bean keeps <code>7s</code>, check binding and bean lifecycle. If the bean received <code>9s</code> yet the HTTP client still times out after <code>7s</code>, the library may be configured elsewhere or the client may have been constructed before a refresh.
 
-## 7. Dùng Actuator env để truy vết origin
+## 7. Using Actuator env to Trace Origin
 
-Spring Boot Actuator cung cấp endpoint <code>env</code> để xem các property source và thông tin về một thuộc tính trong Environment. Khi được bật, endpoint tổng quát:
+Spring Boot Actuator provides the <code>env</code> endpoint to inspect property sources and details about a property in the `Environment`. When enabled, the overview endpoint is:
 
 ~~~http
 GET /actuator/env
 ~~~
 
-Có thể truy vấn một khóa cụ thể:
+You can query a specific key:
 
 ~~~http
 GET /actuator/env/orders.http.read-timeout
 ~~~
 
-Response có thể cho biết:
+The response can show:
 
-- Giá trị hiện tại trong Environment.
-- Tên property source cung cấp giá trị.
-- Các nguồn khác có cùng khóa.
-- Origin metadata, chẳng hạn tệp resource và vị trí dòng nếu nguồn có cung cấp.
+- Current value in `Environment`.
+- Name of the property source supplying the value.
+- Other sources containing the same key.
+- Origin metadata, such as the resource file and line position if the source provides it.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -266,7 +266,7 @@ Ví dụ minh họa:
 }
 ~~~
 
-Một response khác có thể chỉ ra origin từ tệp:
+Another response might point to an origin from a file:
 
 ~~~text
 Config resource 'class path resource [application-prod.yml]'
@@ -274,11 +274,11 @@ via location 'optional:classpath:/'
 - 12:18
 ~~~
 
-Định dạng chi tiết phụ thuộc phiên bản Spring Boot và loại property source. Một số nguồn như biến môi trường hoặc nguồn tùy chỉnh có thể không có vị trí dòng giống tệp YAML.
+Detailed formatting depends on the Spring Boot version and property source type. Certain sources such as environment variables or custom sources may lack line positions like YAML files.
 
-### Bật endpoint một cách có kiểm soát
+### Enabling Endpoints in a Controlled Way
 
-Ví dụ cấu hình chỉ expose endpoint cần dùng:
+Example configuration exposing only needed endpoints:
 
 ~~~yaml
 management:
@@ -288,15 +288,15 @@ management:
         include: health,info,env,configprops
 ~~~
 
-Các endpoint này có thể tiết lộ hostname, cấu trúc nội bộ và thông tin nhạy cảm. Trong production, cần bảo vệ bằng xác thực/phân quyền, giới hạn mạng và cấu hình masking. Chỉ cấp quyền xem giá trị cho người thực sự cần. Không công khai <code>/actuator/env</code> ra Internet và không đưa response chứa secret vào ticket hoặc log chia sẻ.
+These endpoints can reveal hostnames, internal structure, and sensitive information. In production, secure them with authentication/authorization, network restrictions, and masking configuration. Grant value-viewing permissions only to people who truly need them. Never expose <code>/actuator/env</code> to the public Internet, and never paste responses containing secrets into tickets or shared logs.
 
-Tùy phiên bản Spring Boot, có thể cấu hình chính sách hiển thị giá trị của endpoint <code>env</code>, chẳng hạn chỉ hiển thị khi người gọi được xác thực. Kiểm tra tài liệu phiên bản và chọn chính sách hạn chế nhất đáp ứng nhu cầu vận hành.
+Depending on the Spring Boot version, you can configure the value display policy for the <code>env</code> endpoint, such as showing values only when the caller is authenticated. Check your version's documentation and choose the most restrictive policy that meets operational needs.
 
-## 8. Dùng configprops để xác nhận giá trị đã bind
+## 8. Using configprops to Confirm Bound Values
 
-Endpoint <code>env</code> giúp biết giá trị trong Environment. Endpoint <code>configprops</code> giúp kiểm tra các bean được bind từ <code>@ConfigurationProperties</code>.
+The <code>env</code> endpoint shows values in `Environment`. The <code>configprops</code> endpoint lets you inspect beans bound via <code>@ConfigurationProperties</code>.
 
-Ví dụ ứng dụng có:
+For example, the application has:
 
 ~~~java
 @ConfigurationProperties(prefix = "orders.http")
@@ -306,32 +306,32 @@ public class OrdersHttpProperties {
     @NotNull
     private Duration readTimeout;
 
-    // getter và setter
+    // getters and setters
 }
 ~~~
 
-Sau khi đăng ký properties class, bean có thể nhận giá trị từ Environment. Endpoint:
+After registering the properties class, the bean can receive values from `Environment`. The endpoint:
 
 ~~~http
 GET /actuator/configprops
 ~~~
 
-có thể hiển thị prefix, bean và các thuộc tính đã bind. Dùng endpoint này để trả lời câu hỏi “bean cấu hình đang giữ giá trị nào?” thay vì chỉ nhìn response Config Server.
+can display prefixes, beans, and bound properties. Use this endpoint to answer "what value does the configuration bean currently hold?" instead of looking only at the Config Server response.
 
-Nếu Environment và bean khác nhau, kiểm tra:
+If `Environment` and the bean differ, check:
 
-- Prefix hoặc tên thuộc tính có khớp không.
-- Kiểu dữ liệu và conversion có thành công không.
-- Bean có default field value hoặc constructor parameter không.
-- Có nhiều bean cùng prefix nhưng được cấu hình khác nhau không.
-- Bean có bị tạo trước khi property source được refresh không.
-- Code có setter, post-processor hoặc logic tự gán lại giá trị không.
+- Whether the prefix or property name matches.
+- Whether data types and conversion succeeded.
+- Whether the bean has a default field value or constructor parameter.
+- Whether multiple beans share the prefix with different configurations.
+- Whether the bean was created before the property source was refreshed.
+- Whether code has setters, post-processors, or custom reassignment logic.
 
-Không phải mọi bean trong ứng dụng đều được quản lý bằng <code>@ConfigurationProperties</code>. Với <code>@Value</code>, cấu hình constructor hoặc thư viện tự tạo client, cần kiểm tra đúng nơi nhận giá trị.
+Not every bean in an application is managed via <code>@ConfigurationProperties</code>. For <code>@Value</code>, constructor configuration, or libraries creating their own clients, inspect the exact place receiving the value.
 
-## 9. Kiểm tra bằng Spring Environment trong code
+## 9. Inspecting with Spring Environment in Code
 
-Khi cần chẩn đoán nội bộ hoặc viết integration test, có thể truy vấn trực tiếp Environment:
+When you need internal diagnostics or integration tests, you can query `Environment` directly:
 
 ~~~java
 @Component
@@ -349,7 +349,7 @@ public class ConfigDiagnostics {
 }
 ~~~
 
-Để xem nguồn nào chứa một khóa, có thể duyệt property source theo thứ tự:
+To see which sources contain a key, iterate through property sources in order:
 
 ~~~java
 for (PropertySource<?> propertySource : environment.getPropertySources()) {
@@ -363,13 +363,13 @@ for (PropertySource<?> propertySource : environment.getPropertySources()) {
 }
 ~~~
 
-Đây là ví dụ phục vụ kiểm thử/chẩn đoán. Không in toàn bộ giá trị cấu hình trong production vì property source có thể chứa password, token hoặc URL có credential. Với <code>CompositePropertySource</code>, cần duyệt tiếp các nguồn con để thấy nguồn cụ thể. Khi cần origin metadata, dùng API origin phù hợp của Spring Boot nếu property source hỗ trợ; không phải nguồn nào cũng cung cấp origin.
+This example is for testing/diagnostics. Do not print all configuration values in production, because property sources can contain passwords, tokens, or URLs with credentials. With a <code>CompositePropertySource</code>, iterate further into child sources to see the specific underlying source. When origin metadata is needed, use the appropriate Spring Boot origin API if the property source supports it; not every source provides an origin.
 
-Trong test, nên xác nhận cả giá trị hiệu lực lẫn nguồn mong đợi. Ví dụ, nếu production yêu cầu giá trị từ Config Server, test không chỉ assert <code>read-timeout == 7s</code>, mà còn kiểm tra nguồn nào đã cung cấp <code>7s</code> và bảo đảm không có command-line hoặc biến môi trường của test ghi đè ngoài ý muốn.
+In tests, verify both the effective value and the expected source. For instance, if production requires the value from Config Server, the test should not just assert <code>read-timeout == 7s</code>, but also check which source supplied <code>7s</code> and ensure no test command-line argument or environment variable overrode it unintentionally.
 
-## 10. Truy vết một ví dụ từ đầu tới cuối
+## 10. Tracing an Example End to End
 
-Giả sử <code>orders-service</code> có ba tệp trong Git:
+Suppose <code>orders-service</code> has three files in Git:
 
 ~~~yaml
 # application.yml
@@ -392,7 +392,7 @@ orders:
     read-timeout: 7s
 ~~~
 
-Client production khai báo:
+The production client declares:
 
 ~~~yaml
 spring:
@@ -407,43 +407,43 @@ spring:
       label: release-2026.11
 ~~~
 
-Pipeline lại chạy ứng dụng bằng:
+Meanwhile, the pipeline launches the application with:
 
 ~~~bash
 java -jar orders-service.jar --orders.http.read-timeout=9s
 ~~~
 
-Quy trình xác minh:
+Verification steps:
 
-1. Log client xác nhận application là <code>orders-service</code>, profile là <code>prod</code>.
-2. Request/response xác nhận label <code>release-2026.11</code> và version Git đang được server phục vụ.
-3. Config Server response cho thấy các property source có chứa khóa <code>orders.http.read-timeout</code>.
-4. Kiểm tra thứ tự <code>propertySources</code> để biết nguồn từ xa nào được ưu tiên nếu có nhiều giá trị trùng khóa.
-5. Kiểm tra <code>/actuator/env/orders.http.read-timeout</code> ở client. Nếu origin là <code>commandLineArgs</code>, giá trị hiệu lực là <code>9s</code>.
-6. Kiểm tra <code>/actuator/configprops</code> hoặc bean trong debug để xác nhận <code>OrdersHttpProperties.readTimeout</code> đã bind thành 9 giây.
-7. Nếu HTTP client vẫn sử dụng 7 giây, kiểm tra nơi khởi tạo client và liệu nó có được tạo lại sau khi cấu hình thay đổi không.
+1. Client logs confirm the application is <code>orders-service</code> and the profile is <code>prod</code>.
+2. Request/response confirms label <code>release-2026.11</code> and the Git version served by the server.
+3. The Config Server response shows the property sources containing key <code>orders.http.read-timeout</code>.
+4. Check the order of <code>propertySources</code> to see which remote source takes precedence when multiple overlapping keys exist.
+5. Inspect <code>/actuator/env/orders.http.read-timeout</code> on the client. If the origin is <code>commandLineArgs</code>, the effective value is <code>9s</code>.
+6. Check <code>/actuator/configprops</code> or the bean in a debugger to confirm <code>OrdersHttpProperties.readTimeout</code> bound to 9 seconds.
+7. If the HTTP client still uses 7 seconds, inspect where the client is initialized and whether it is recreated after configuration changes.
 
-Kết luận có căn cứ sẽ là: Git có các giá trị nền và theo profile/dịch vụ; Config Server trả những property source tương ứng với request; command line cung cấp giá trị có ưu tiên cao hơn trong Environment; bean đã bind giá trị runtime. Cách giải thích này chỉ ra cả nguồn và cơ chế, thay vì gán kết quả cho tên tệp có vẻ cụ thể nhất.
+An evidence-backed conclusion would state: Git holds base and profile/service values; Config Server returned the property sources corresponding to the request; the command line provided a higher-precedence value in `Environment`; and the bean bound that runtime value. This explanation identifies both the source and the mechanism instead of attributing the outcome to whichever filename looks most specific.
 
-## 11. Composite repository và nhiều backend
+## 11. Composite Repositories and Multiple Backends
 
-Khi Config Server dùng composite repository, một thuộc tính có thể xuất hiện từ nhiều backend, ví dụ Git và Vault. Thứ tự backend và chính sách lỗi ảnh hưởng property source mà server trả về.
+When Config Server uses a composite repository, a property may appear from multiple backends, such as Git and Vault. Backend ordering and failure policies affect the property sources returned by the server.
 
-Trong trường hợp này, cần ghi nhận thêm:
+In this case, additionally record:
 
-- Các backend được cấu hình và thứ tự <code>order</code> hoặc thứ tự danh sách.
-- Backend nào cung cấp property source chứa khóa.
-- Label có áp dụng được cho mọi backend trong composite không.
-- Một backend lỗi có khiến toàn bộ request thất bại hay tạo partial Environment.
-- Secret backend có trả giá trị cùng tên khóa với Git hay không.
+- Configured backends and their <code>order</code> or list order.
+- Which backend supplies the property source containing the key.
+- Whether the label applies to every backend in the composite.
+- Whether one failing backend fails the entire request or yields a partial `Environment`.
+- Whether the secret backend returns a key with the same name as Git.
 
-Không suy ra nguồn thắng chỉ từ loại backend. Hãy xem response Environment và thứ tự property source thực tế. Với secret, kiểm tra origin và quyền truy cập cẩn thận; không sao chép giá trị bí mật vào output chẩn đoán.
+Do not deduce the winning source solely from backend type. Inspect the `Environment` response and actual property source order. For secrets, carefully check origin and access permissions; never copy secret values into diagnostic output.
 
-Nếu hai backend cùng cung cấp một khóa, hãy quyết định rõ đây là ghi đè có chủ đích hay lỗi thiết kế. Các thuộc tính có cùng tên nhưng khác ý nghĩa nên được tách namespace để tránh phụ thuộc thứ tự backend một cách khó hiểu.
+If two backends provide the same key, decide clearly whether that is an intentional override or a design mistake. Properties with the same name but different meanings should be separated into distinct namespaces to avoid confusing dependence on backend order.
 
-## 12. Placeholder và giá trị mặc định cũng ảnh hưởng nguồn gốc
+## 12. Placeholders and Default Values Also Affect Origin
 
-Một giá trị có thể được tạo từ placeholder thay vì được khai báo trực tiếp:
+A value can be constructed from a placeholder rather than declared directly:
 
 ~~~yaml
 orders:
@@ -451,58 +451,57 @@ orders:
     base-url: "https://${platform.inventory.host}:8443"
 ~~~
 
-Khi truy vết <code>orders.inventory.base-url</code>, cần tìm cả hai thứ:
+When tracing <code>orders.inventory.base-url</code>, locate both:
 
-1. Property source chứa biểu thức placeholder.
-2. Property source cung cấp <code>platform.inventory.host</code>.
+1. The property source containing the placeholder expression.
+2. The property source supplying <code>platform.inventory.host</code>.
 
-Nếu host được ghi đè bởi biến môi trường phía client, URL cuối cùng có thể dùng host đó dù biểu thức được khai báo trong Git. Nếu placeholder có default như <code>${platform.inventory.host:localhost}</code>, ứng dụng có thể dùng <code>localhost</code> khi không tìm thấy khóa. Origin của thuộc tính URL có thể chỉ ra tệp chứa biểu thức, trong khi giá trị tham chiếu đến từ nguồn khác.
+If the host is overridden by a client-side environment variable, the final URL can use that host even though the expression is declared in Git. If the placeholder has a default such as <code>${platform.inventory.host:localhost}</code>, the application can fall back to <code>localhost</code> when the key is missing. The origin of the URL property may point to the file containing the expression while the referenced value comes from a different source.
 
-Do đó, một thuộc tính được phân giải có thể phụ thuộc vào nhiều nguồn. Khi báo cáo sự cố, hãy nêu nguồn chứa placeholder và nguồn cung cấp từng thành phần tham chiếu.
+Therefore, a resolved property can depend on multiple sources. When reporting an incident, identify both the source containing the placeholder and the source supplying each referenced part.
 
-## 13. Các lỗi chẩn đoán thường gặp
+## 13. Common Diagnostic Mistakes
 
-| Kết luận vội | Vì sao chưa đủ bằng chứng | Cách xác minh |
+| Premature Conclusion | Why It Lacks Sufficient Evidence | How to Verify |
 |---|---|---|
-| “Giá trị nằm trong tệp profile nên nó đang thắng” | Nguồn khác có thể ưu tiên cao hơn | Đọc propertySources và origin |
-| “Config Server trả 200 nên cấu hình đúng” | Có thể sai application/profile hoặc thiếu khóa bắt buộc | Kiểm tra request và từng property |
-| “Git đã đổi nên ứng dụng đang dùng giá trị mới” | Client có thể đang dùng label cũ hoặc chưa refresh/restart | Kiểm tra label, version và Environment |
-| “Actuator env đúng nên bean chắc chắn đúng” | Binding hoặc logic code có thể làm giá trị khác | Kiểm tra configprops và bean |
-| “Biến môi trường có giá trị nên nó luôn thắng” | Thứ tự nguồn phụ thuộc cấu hình và phiên bản | Xem Environment thực tế |
-| “Tên property source có tên tệp là origin đầy đủ” | Tên nguồn không phải lúc nào cũng có vị trí dòng hoặc provenance từng khóa | Xem origin metadata nếu có |
-| “Một replica cho kết quả này nên mọi replica giống nhau” | Runtime env, profile, label, cache hoặc server có thể khác | So sánh từng instance |
+| "The value is in the profile file, so it is winning" | Another source may have higher precedence | Read `propertySources` and origin |
+| "Config Server returned 200, so config is right" | Application/profile may be wrong or required keys may be missing | Check the request and individual properties |
+| "Git changed, so the app is using the new value" | Client may use an old label or has not refreshed/restarted | Check label, version, and `Environment` |
+| "Actuator env is right, so the bean must be right" | Binding or code logic may change the value | Check `configprops` and the bean |
+| "An environment variable exists, so it always wins" | Source order depends on configuration and version | Inspect actual `Environment` |
+| "A property source name with a filename is the full origin" | Source names do not always include line positions or per-key provenance | Inspect origin metadata if available |
+| "One replica behaves this way, so all replicas match" | Runtime env, profile, label, cache, or server may differ | Compare across instances |
 
-## 14. Quy trình truy vết có thể lặp lại
+## 14. A Repeatable Tracing Workflow
 
-Khi có câu hỏi “vì sao ứng dụng đang dùng giá trị này?”, thực hiện theo trình tự:
+When asked "why is the application using this value?", follow this sequence:
 
-1. **Ghi khóa chính xác:** dùng tên canonical, ví dụ <code>orders.http.read-timeout</code>.
-2. **Xác minh request:** application, profile, label, URL và Config Client mode.
-3. **Đọc response server:** property source nào chứa khóa, server version/ref nào được phục vụ.
-4. **Kiểm tra Environment:** giá trị hiện tại, danh sách nguồn và origin.
-5. **Tìm ghi đè runtime:** biến môi trường, system property, JSON, command line và nguồn cục bộ.
-6. **Kiểm tra binding:** <code>@ConfigurationProperties</code>, <code>@Value</code>, default và conversion.
-7. **Kiểm tra consumer:** bean hoặc thư viện thực sự sử dụng giá trị nào.
-8. **So sánh replica:** nếu nhiều instance, kiểm tra cùng khóa trên từng instance.
-9. **Ghi kết luận:** nêu giá trị, property source thắng, origin và cơ chế ghi đè.
-10. **Sửa tại đúng nguồn:** cập nhật nguồn có chủ sở hữu; tránh thêm một bản ghi đè khác chỉ để che triệu chứng.
+1. **Record the exact key:** use the canonical name, e.g., <code>orders.http.read-timeout</code>.
+2. **Verify the request:** application, profile, label, URL, and Config Client mode.
+3. **Read the server response:** which property sources contain the key and which server version/ref was served.
+4. **Inspect Environment:** current value, list of sources, and origin.
+5. **Look for runtime overrides:** environment variables, system properties, JSON, command line, and local sources.
+6. **Check binding:** <code>@ConfigurationProperties</code>, <code>@Value</code>, defaults, and conversions.
+7. **Check consumers:** which bean or library actually uses the value.
+8. **Compare replicas:** with multiple instances, check the same key on each instance.
+9. **Document the conclusion:** state the value, winning property source, origin, and override mechanism.
+10. **Fix at the right source:** update the owning source; avoid adding yet another override just to mask symptoms.
 
-Một kết luận tốt nên có dạng: “<code>orders.http.read-timeout</code> hiện là <code>9s</code>; giá trị trong Config Server là <code>7s</code> ở property source của dịch vụ; <code>/actuator/env</code> cho thấy <code>commandLineArgs</code> cung cấp giá trị thắng; bean <code>OrdersHttpProperties</code> đã bind <code>9s</code>.” Câu trả lời này có thể được kiểm chứng và giúp nhóm sửa đúng nơi.
+A strong conclusion takes the form: "<code>orders.http.read-timeout</code> is currently <code>9s</code>; the value in Config Server is <code>7s</code> in the service's property source; <code>/actuator/env</code> shows <code>commandLineArgs</code> supplied the winning value; bean <code>OrdersHttpProperties</code> bound <code>9s</code>." This answer is verifiable and directs the team to fix the right place.
 
-## 15. Checklist giải thích nguồn gốc một giá trị
+## 15. Checklist for Explaining a Value's Origin
 
-- [ ] Đã ghi đúng tên property canonical.
-- [ ] Đã xác minh application name, profile và label thực tế.
-- [ ] Đã xác định version/ref của Config Server response.
-- [ ] Đã đọc toàn bộ <code>propertySources</code> có chứa khóa.
-- [ ] Đã kiểm tra thứ tự ưu tiên thay vì suy đoán từ tên tệp.
-- [ ] Đã kiểm tra nguồn cục bộ, biến môi trường, system property và command line.
-- [ ] Đã xem origin metadata nếu property source hỗ trợ.
-- [ ] Đã xác nhận giá trị đã bind vào bean.
-- [ ] Đã kiểm tra placeholder, default và logic code có thể thay đổi kết quả.
-- [ ] Đã so sánh các replica nếu có khác biệt runtime.
-- [ ] Đã bảo vệ Actuator và không làm lộ secret trong log hoặc báo cáo.
-- [ ] Kết luận nêu rõ giá trị hiệu lực, nguồn thắng và bằng chứng.
+- [ ] Recorded the exact canonical property name.
+- [ ] Verified the actual application name, profile, and label.
+- [ ] Identified the version/ref of the Config Server response.
+- [ ] Read all <code>propertySources</code> containing the key.
+- [ ] Checked precedence order rather than guessing from filenames.
+- [ ] Checked local sources, environment variables, system properties, and command line.
+- [ ] Checked origin metadata if supported by the property source.
+- [ ] Confirmed the value bound into the bean.
+- [ ] Checked placeholders, defaults, and code logic that could alter the result.
+- [ ] Compared replicas if runtime discrepancies exist.
+- [ ] Secured Actuator and avoided exposing secrets in logs or reports.
+- [ ] Conclusion clearly states the effective value, winning source, and evidence.
 
-Trong Spring Cloud Config, tên tệp giúp tổ chức và tìm cấu hình, còn nguồn gốc thực tế phải được chứng minh từ request, property source, thứ tự Environment và binding. Khi truy vết theo các lớp đó, nhóm có thể giải thích một giá trị bằng bằng chứng, xác định đúng điểm ghi đè và sửa cấu hình tại nơi chịu trách nhiệm.
-
+In Spring Cloud Config, filenames help organize and locate configuration, whereas actual provenance must be proven from the request, property sources, `Environment` order, and binding. Tracing through those layers lets a team explain any value with evidence, pinpoint exact override points, and fix configuration at the responsible source.

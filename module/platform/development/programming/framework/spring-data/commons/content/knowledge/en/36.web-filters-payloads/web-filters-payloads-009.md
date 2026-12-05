@@ -1,49 +1,49 @@
-# Kiểm thử giới hạn bộ lọc, phạm vi trường và hợp đồng dữ liệu
+# Testing Filter Limits, Field Scopes, and Data Contracts
 
-## 1. Kiểm thử điều mà client và tầng dữ liệu thực sự quan sát
+## 1. Testing What Clients and the Data Layer Actually Observe
 
-Trong chương **Bộ lọc và payload web** của module **SPRING_DATA_COMMONS**, một endpoint hoạt động đúng cần nhiều hơn việc nhận được `Predicate`, DTO hoặc projection.
+In the **Web Filters and Payloads** chapter of the **SPRING_DATA_COMMONS** module, a properly working endpoint requires more than just receiving a `Predicate`, DTO, or projection.
 
-Cần xác minh đồng thời:
+You must verify simultaneously:
 
-- Bộ lọc có đúng ý nghĩa, số lượng và phạm vi được công bố không?
-- Trường nào được phép lọc, sắp xếp, ghi hoặc trả về?
-- Request sai có bị xử lý theo hợp đồng, trước khi tạo tác động dữ liệu không?
-- Tenant, quyền sở hữu và các điều kiện bắt buộc của server có còn được giữ khi request thiếu hoặc sai bộ lọc không?
-- JSON đầu ra và thông tin phân trang có đúng schema mà client đang dùng không?
+- Do filters have the published semantics, cardinality, and scope?
+- Which fields are permitted to be filtered, sorted, written, or returned?
+- Are invalid requests handled per contract before mutating data?
+- Are tenant isolation, ownership, and mandatory server conditions preserved when requests omit or fail filters?
+- Do output JSON and pagination metadata match the schema clients rely on?
 
-Một unit test gọi trực tiếp controller không đi qua mapping HTTP, argument resolver, message converter hay validation MVC. `MockMvc` đi qua `DispatcherServlet` trong môi trường Servlet mô phỏng và phù hợp để kiểm tra các bước đó; xem [tổng quan MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html).
+A unit test calling the controller directly bypasses HTTP mapping, argument resolvers, message converters, and MVC validation. `MockMvc` passes through `DispatcherServlet` in a simulated Servlet environment and is suitable for verifying those steps; see the [MockMvc overview](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html).
 
-Bài này dùng ví dụ Java 17, Spring MVC, Boot 3.5 và Commons 3.5. Những đoạn kiểm thử có repository thực chọn JPA làm ví dụ cụ thể. Với module dữ liệu khác, giữ mục tiêu kiểm thử và điều chỉnh fixture, transaction cùng cơ chế truy vấn theo module đó.
+This lesson uses Java 17, Spring MVC, Boot 3.5, and Commons 3.5. Snippets with a real repository use JPA as a concrete example. For other data modules, keep the testing goals and adapt fixtures, transactions, and query mechanisms to that module.
 
-Các test minh họa là tiêu chí cho một API đã triển khai chính sách được mô tả. Chúng không khẳng định mọi hành vi như từ chối khóa lạ hoặc trả mã lỗi nghiệp vụ đều do Spring Data tự cung cấp.
+The illustrative tests serve as acceptance criteria for an API implementing the described policies. They do not claim that behaviors such as rejecting unknown keys or returning business error codes are provided automatically by Spring Data.
 
-## 2. Viết hợp đồng trước khi viết assertion
+## 2. Write the Contract Before Writing Assertions
 
-### 2.1. Hợp đồng GET danh sách
+### 2.1. GET List Contract
 
-Giả sử `GET /products` có chính sách:
+Suppose `GET /products` has the following policy:
 
-| Thành phần | Hợp đồng của ví dụ |
+| Component | Example contract |
 | --- | --- |
-| `name` | Một giá trị, từ 1 đến 64 ký tự, tìm chứa không phân biệt hoa/thường |
-| `status` | Tối đa 20 giá trị lặp, mỗi giá trị là `ACTIVE` hoặc `ARCHIVED`; nhiều giá trị nghĩa là `in` |
-| Khóa filter được mở | `name`, `status` |
-| Khóa điều khiển khác | `page`, `size`, `sort` |
-| Khóa không được công bố | Từ chối bằng `400`, không âm thầm bỏ qua |
-| `page` | Số nguyên không âm, bắt đầu từ 0 |
-| `size` | Từ 1 đến 100; vượt giới hạn trả `400` |
-| Sort | Chỉ `id`, `name`, `price`; tối đa hai `Sort.Order` |
-| Phạm vi dữ liệu | Luôn có điều kiện tenant lấy từ server |
-| Response | `content` và metadata `page`; mỗi phần tử chỉ có `id`, `name`, `price`, `status` |
+| `name` | Single value, 1 to 64 characters, case-insensitive substring search |
+| `status` | Up to 20 repeated values, each `ACTIVE` or `ARCHIVED`; multiple values mean `in` |
+| Opened filter keys | `name`, `status` |
+| Other control keys | `page`, `size`, `sort` |
+| Unpublished keys | Rejected with `400`, not silently ignored |
+| `page` | Non-negative integer, 0-based |
+| `size` | 1 to 100; exceeding returns `400` |
+| Sort | Only `id`, `name`, `price`; at most two `Sort.Order` entries |
+| Data scope | Always includes a server-resolved tenant condition |
+| Response | `content` and `page` metadata; each element has only `id`, `name`, `price`, `status` |
 
-Con số 64, 20 và 100 là lựa chọn của API trong bài, không phải mặc định phổ quát của Commons.
+The numbers 64, 20, and 100 are choices of this lesson's API, not universal defaults of Commons.
 
-Trong ví dụ, số lượng giá trị `status` được đếm theo số giá trị request gửi, kể cả trùng nhau. Quyết định này ngăn việc chuẩn hóa trùng lặp vô tình làm sai chính sách giới hạn.
+In this example, the number of `status` values is counted by how many values the request sends, including duplicates. This decision prevents deduplication from inadvertently skewing limit policies.
 
-### 2.2. Hợp đồng POST tạo dữ liệu
+### 2.2. POST Creation Contract
 
-Giả sử `POST /products` nhận JSON:
+Suppose `POST /products` receives JSON:
 
 ```json
 {
@@ -53,28 +53,28 @@ Giả sử `POST /products` nhận JSON:
 }
 ```
 
-Chính sách của ví dụ:
+The example's policy:
 
-| Thành phần | Hợp đồng |
+| Component | Contract |
 | --- | --- |
-| `name` | Bắt buộc, không chỉ có khoảng trắng, tối đa 80 ký tự |
-| `price` | Bắt buộc, không âm |
-| `tags` | Bắt buộc, tối đa 8 phần tử; từng phần tử có giới hạn độ dài |
-| Trường ghi được | Chỉ `name`, `price`, `tags` |
-| Trường do server quản lý | ID, tenant, trạng thái ban đầu và metadata auditing |
-| Trường JSON ngoài hợp đồng | Từ chối bằng `400` trong cấu hình ví dụ |
-| Request không hợp lệ | Không tạo hoặc thay đổi dữ liệu |
+| `name` | Required, non-whitespace, max 80 characters |
+| `price` | Required, non-negative |
+| `tags` | Required, max 8 elements; each element has a length limit |
+| Writable fields | Only `name`, `price`, `tags` |
+| Server-managed fields | ID, tenant, initial status, and auditing metadata |
+| Out-of-contract JSON fields | Rejected with `400` in the example configuration |
+| Invalid requests | Must not create or modify data |
 
-Không dùng một danh sách trường duy nhất cho mọi việc. Một trường được trả về chưa chắc được ghi; một trường được sort chưa chắc được dùng làm filter.
+Never reuse a single field list for everything. A returned field is not necessarily writable; a sortable field is not necessarily filterable.
 
-### 2.3. Hợp đồng lỗi
+### 2.3. Error Contract
 
-Ví dụ lỗi giới hạn filter:
+Example filter-limit error:
 
 ```json
 {
   "code": "INVALID_QUERY",
-  "message": "Tham số truy vấn không hợp lệ",
+  "message": "Invalid query parameter",
   "fieldErrors": [
     {
       "field": "status",
@@ -84,74 +84,74 @@ Ví dụ lỗi giới hạn filter:
 }
 ```
 
-Ví dụ dùng `INVALID_BODY` cho payload không hợp lệ. Đây là mã do ứng dụng thiết kế và exception handler phải thực hiện.
+The example uses `INVALID_BODY` for invalid payloads. These are application-designed codes that the exception handler must implement.
 
-Nên assert status, mã lỗi và field liên quan. Không khóa test vào toàn bộ thông điệp dịch ngôn ngữ hoặc thông báo exception nội bộ nếu chúng không phải hợp đồng công khai.
+Assert status codes, error codes, and relevant fields. Do not lock tests onto full localized prose messages or internal exception strings if they are not part of the public contract.
 
-## 3. Phân biệt bốn phạm vi trường
+## 3. Distinguishing Four Field Scopes
 
-| Phạm vi | Cơ chế thường liên quan | Điều cần chứng minh |
+| Scope | Typically involved mechanisms | What to prove |
 | --- | --- | --- |
-| Trường được lọc | `QuerydslBindings` và chính sách kiểm tra query parameter | Chỉ path được công bố tham gia predicate |
-| Trường được sắp xếp | Resolver `Pageable`/`Sort` và kiểm tra sort riêng | Không lọt path nội bộ qua `sort` |
-| Trường được ghi | Request DTO, projection/form binding, mapper và service | Client không thay đổi tenant, ID hoặc auditing |
-| Trường được trả về | Response DTO/projection và serializer | JSON không có field ngoài schema |
+| Filterable fields | `QuerydslBindings` and query parameter validation policy | Only published paths participate in the predicate |
+| Sortable fields | `Pageable`/`Sort` resolver and separate sort validation | No internal paths leak via `sort` |
+| Writable fields | Request DTO, projection/form binding, mapper, and service | Clients cannot alter tenant, ID, or auditing |
+| Returned fields | Response DTO/projection and serializer | JSON contains no out-of-schema fields |
 
-Whitelist của `QuerydslBindings` kiểm soát việc tạo predicate từ path. Nó không tự bảo vệ sort, request body hoặc JSON đầu ra.
+The `QuerydslBindings` allowlist controls building predicates from paths. It does not automatically protect sort, request bodies, or output JSON.
 
-Trong builder Commons 3.5, path không khả dụng có thể bị bỏ qua. Vì vậy, để test `tenantId=8` phải trả `400`, ứng dụng cần một chính sách kiểm tra khóa request riêng. Xem [QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java).
+In the Commons 3.5 builder, unavailable paths can be ignored. Therefore, to test that `tenantId=8` must return `400`, the application needs a separate request-key validation policy. See [QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java).
 
-Tương tự, cấu hình `maxPageSize` ở resolver có thể giới hạn giá trị được resolve thay vì từ chối request. Nếu hợp đồng yêu cầu `size=101` trả `400`, cần kiểm tra giá trị đầu vào trước khi chỉ còn nhìn thấy giá trị đã được resolver chuẩn hóa.
+Similarly, `maxPageSize` on the resolver may clamp the resolved value instead of rejecting the request. If the contract requires `size=101` to return `400`, inspect the input value before only seeing the resolver-normalized value.
 
-Với form/model binding, `WebDataBinder.setAllowedFields(...)` thuộc đường binding đó. Không mặc định rằng nó cũng lọc field JSON được Jackson đọc. Spring khuyến nghị dùng model đầu vào riêng và kiểm soát trường được bind; xem [thiết kế model trong tài liệu InitBinder](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-initbinder.html).
+For form/model binding, `WebDataBinder.setAllowedFields(...)` belongs to that binding path. Do not assume it also filters JSON fields read by Jackson. Spring recommends dedicated input models and controlling bound fields; see [model design in the InitBinder documentation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-initbinder.html).
 
-## 4. Dữ liệu kiểm thử phải phân biệt được các lỗi
+## 4. Test Data Must Be Able to Distinguish Bugs
 
-Một tập dữ liệu quá đồng nhất có thể khiến bộ lọc sai vẫn trả đúng số dòng.
+An overly uniform dataset can let a broken filter still return the expected row count.
 
-Dùng fixture:
+Use this fixture:
 
-| ID | Tenant | Tên | Giá | Trạng thái | Ghi chú nội bộ |
+| ID | Tenant | Name | Price | Status | Internal note |
 | --- | --- | --- | --- | --- | --- |
 | 41 | 7 | Keyboard Mini | 100000 | ACTIVE | NOTE-41 |
 | 42 | 7 | Mouse Pro | 200000 | ARCHIVED | NOTE-42 |
 | 51 | 8 | Keyboard Mini | 100000 | ACTIVE | NOTE-51 |
 | 52 | 8 | Desk | 300000 | ACTIVE | NOTE-52 |
 
-Thiết kế này giúp phát hiện:
+This design helps catch:
 
-- Thiếu điều kiện tên: request `name=key` có thể trả thêm sản phẩm 42.
-- Thiếu điều kiện tenant: sản phẩm 51 có cùng tên và trạng thái với 41 nên có thể lọt vào.
-- Xử lý sai nhiều trạng thái: request hai trạng thái có thể bị mất sản phẩm 42.
-- Lộ field: các giá trị ghi chú được đặt rõ để nhận ra trong response.
-- Sai metadata tổng: tenant 7 có hai sản phẩm, toàn bộ kho có bốn.
+- Missing name condition: `name=key` would also return product 42.
+- Missing tenant condition: product 51 has the same name and status as 41 so it would leak in.
+- Broken multi-status handling: a two-status request might lose product 42.
+- Field leakage: internal note values are distinct so they are recognizable in responses.
+- Wrong total metadata: tenant 7 has two products, while the entire store has four.
 
-Dùng thứ tự sort xác định, chẳng hạn `id ASC`, khi assertion phụ thuộc thứ tự. Với test chỉ quan tâm tập kết quả, so sánh tập ID thay vì thứ tự ngẫu nhiên từ kho dữ liệu.
+Use a deterministic sort order, such as `id ASC`, whenever assertions depend on order. For tests caring only about the result set, compare sets of IDs rather than arbitrary store ordering.
 
-## 5. Chọn mức kiểm thử theo điều cần chứng minh
+## 5. Choosing the Test Level Based on What Needs Proof
 
-| Mức kiểm thử | Phù hợp cho | Chưa tự chứng minh |
+| Test level | Suitable for | Does not prove on its own |
 | --- | --- | --- |
-| Unit test policy/mapper | Giới hạn số giá trị, độ dài, cardinality và mapping trường | Resolver, conversion và serializer thực tế |
-| `@WebMvcTest` với collaborator giả | HTTP status, DTO validation và schema lỗi trong web slice | Metadata repository và thực thi predicate tại store |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` + repository thực | Binding qua MVC, điều kiện thực thi, tenant và JSON kết quả | Giới hạn của reverse proxy hoặc container HTTP thật |
-| HTTP test qua server thật | Giới hạn URI/body, giải mã URL và cấu hình triển khai | Tự động rollback transaction giữa client và server |
+| Policy/mapper unit test | Value-count limits, lengths, cardinality, and field mapping | Actual resolvers, conversions, and serializers |
+| `@WebMvcTest` with mock collaborators | HTTP status, DTO validation, and error schema in web slice | Repository metadata and predicate execution in store |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` + real repository | Binding through MVC, execution conditions, tenant, and output JSON | Reverse proxy or real HTTP container limits |
+| HTTP test via real server | URI/body limits, URL decoding, and deployment config | Automatic transaction rollback across client and server |
 
-`@WebMvcTest` giới hạn các thành phần được nạp. Khi kiểm tra Querydsl binding, phải bảo đảm customizer, Q-type và metadata cần thiết có mặt; không suy rằng một web slice mặc định chứa toàn bộ repository. Xem [API WebMvcTest](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html).
+`@WebMvcTest` limits which components are loaded. When testing Querydsl bindings, ensure required customizers, Q-types, and metadata are present; do not assume a default web slice includes the full repository setup. See [WebMvcTest API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html).
 
-`@SpringBootTest` kết hợp `@AutoConfigureMockMvc` cho phép dùng context ứng dụng với request mô phỏng. Khi chuyển sang server thật ở `RANDOM_PORT`, client và server có thể chạy trong transaction khác nhau; annotation transaction trên test không tự rollback những ghi dữ liệu do server thực hiện. Chi tiết nằm trong [tài liệu kiểm thử Boot](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
+`@SpringBootTest` combined with `@AutoConfigureMockMvc` lets you exercise the application context with simulated requests. When switching to a real server on `RANDOM_PORT`, client and server may run in different transactions; transaction annotations on tests do not automatically roll back writes committed by the server. Details are in [Boot testing documentation](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html).
 
-## 6. Khung kiểm thử tích hợp qua MockMvc
+## 6. MockMvc Integration Test Skeleton
 
-Giả định ứng dụng đã có:
+Assume the application already has:
 
-- Repository `ProductRepository` hỗ trợ truy vấn cần kiểm tra.
-- Domain `Product` có constructor theo fixture dưới đây và mapping JPA tương ứng.
-- `ProductStatus` gồm `ACTIVE`, `ARCHIVED`.
-- Một interface ứng dụng `TenantScope` có phương thức `Long requiredTenantId()`.
-- Endpoint và error handler thực hiện hợp đồng ở phần 2.
+- A `ProductRepository` supporting the queries under test.
+- A `Product` domain with the fixture constructor below and matching JPA mapping.
+- `ProductStatus` containing `ACTIVE`, `ARCHIVED`.
+- An application interface `TenantScope` with `Long requiredTenantId()`.
+- Endpoints and error handlers implementing the section 2 contract.
 
-Test dùng database riêng, ban đầu rỗng, và transaction rollback cho mỗi test đồng bộ. Constructor domain trong ví dụ là quy ước fixture, cần điều chỉnh theo entity của dự án.
+The test uses a dedicated initially empty database with transaction rollback per synchronous test. The domain constructor in the example is a fixture convention and must be adapted to your project's entity.
 
 ```java
 package example.catalog;
@@ -251,17 +251,17 @@ class ProductWebContractTest {
 }
 ```
 
-`flush` và `clear` giúp phép kiểm tra truy vấn đi qua trạng thái dữ liệu đã đồng bộ, thay vì chỉ dựa vào các đối tượng đang giữ trong persistence context.
+`flush` and `clear` ensure queries run against synchronized database state rather than merely reading objects cached in the persistence context.
 
-Bean tenant cố định giúp kiểm tra service có giữ điều kiện tenant hay không. Nó **không kiểm tra** việc ứng dụng suy tenant từ danh tính đã đăng nhập; cần test riêng cho bước đó. `@WithMockUser` cung cấp danh tính và authority trong test, không tự tạo chính sách tenant.
+The fixed tenant bean verifies whether the service enforces the tenant condition. It **does not test** how the application derives the tenant from the logged-in identity; a separate test is needed for that step. `@WithMockUser` provides identity and authorities in tests and does not create tenant policies on its own.
 
-Không mock repository trả sẵn đúng hai dòng cho các test trên rồi kết luận predicate tenant đã đúng. Muốn chứng minh filter được thực thi, cần repository và dữ liệu có khả năng làm lộ lỗi.
+Do not mock the repository to return exactly two rows for the tests above and conclude the tenant predicate is correct. To prove filters are actually executed, you need a real repository and data capable of exposing mistakes.
 
-## 7. Kiểm thử giới hạn bộ lọc ở đúng biên
+## 7. Testing Filter Limits Right at the Boundary
 
-Các phương thức sau có thể bổ sung vào lớp kiểm thử phần 6, với import JUnit parameterized test và các matcher tương ứng.
+The following methods can be added to the section 6 test class, along with JUnit parameterized test imports and matching matchers.
 
-### 7.1. Độ dài tên và giá trị rỗng
+### 7.1. Name Length and Empty Values
 
 ```java
 @ParameterizedTest
@@ -286,18 +286,18 @@ void repeatedNameIsRejectedByTheApiContract() throws Exception {
 }
 ```
 
-Import bổ sung:
+Additional imports:
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 ```
 
-Các assertion `400` ở đây kiểm tra chính sách API đã chọn. Mặc định của framework có thể bỏ qua một giá trị rỗng hoặc binding `first(...)` có thể chỉ dùng giá trị đầu tiên; vì vậy test cần chứng minh lớp kiểm tra request không để hành vi đó thay thế hợp đồng.
+The `400` assertions here verify the chosen API policy. Framework defaults might ignore an empty value or `first(...)` bindings might use only the first value; therefore, tests must prove the request validation layer prevents those behaviors from overriding the contract.
 
-Nên thêm trường hợp chỉ có khoảng trắng theo quy tắc chuẩn hóa của API. `""`, `" "` và một giá trị rỗng trong tập tham số lặp không nhất thiết đi qua cùng một nhánh xử lý.
+Also add whitespace-only cases per the API's normalization rules. `""`, `" "`, and an empty element inside a repeated parameter list do not necessarily take the exact same processing branch.
 
-### 7.2. Nhiều giá trị status
+### 7.2. Multiple Status Values
 
 ```java
 @Test
@@ -327,13 +327,13 @@ void twentyOneStatusValuesAreRejected() throws Exception {
 }
 ```
 
-Fixture có cả hai trạng thái trong tenant 7. Vì thế test đầu kiểm tra được ý nghĩa `in`, không chỉ việc HTTP trả `200`.
+The fixture includes both statuses in tenant 7. Thus, the first test verifies `in` semantics, not merely that HTTP returns `200`.
 
-Nếu error handler có thể trả nhiều lỗi không theo thứ tự cố định, thay assertion phần tử đầu bằng kiểm tra tập field lỗi. Không tạo phụ thuộc thứ tự mảng lỗi khi hợp đồng không quy định nó.
+If the error handler may return multiple errors in non-deterministic order, replace the first-element assertion with checking the set of error fields. Avoid creating brittle dependencies on error array order when the contract does not specify one.
 
-Nên có thêm ca enum không hợp lệ, như `status=UNKNOWN`. Nó kiểm tra chuyển kiểu và xử lý lỗi, khác với bộ lọc hợp lệ nhưng không tìm thấy dữ liệu.
+Also add an invalid enum case, such as `status=UNKNOWN`. It tests type conversion and error handling, distinct from a valid filter that finds no matching records.
 
-### 7.3. Page size và sort cần kiểm tra riêng
+### 7.3. Page Size and Sort Require Separate Tests
 
 ```java
 @Test
@@ -358,23 +358,23 @@ void aSingleSortParameterCannotHideThreeOrders() throws Exception {
 }
 ```
 
-Một tham số `sort` có thể chứa nhiều thuộc tính. Giới hạn hai `Sort.Order` phải kiểm tra số order thực tế, không chỉ số lần khóa `sort` xuất hiện.
+A single `sort` parameter can contain multiple properties. A limit of two `Sort.Order` entries must check the actual order count, not just how many times the `sort` key appears.
 
-Bổ sung các ca `size=1`, `size=100`, `size=0`, `page=-1`, số vượt miền biểu diễn và nhiều giá trị cho tham số phải là đơn trị. Từng ca cần kỳ vọng rõ: từ chối hay chuẩn hóa. Bài chọn từ chối giá trị ngoài hợp đồng.
+Add cases for `size=1`, `size=100`, `size=0`, `page=-1`, numeric overflow, and multiple values on parameters required to be single-valued. Each case needs a clear expectation: reject or normalize. This lesson chooses rejecting out-of-contract values.
 
-### 7.4. Đặt giới hạn trước bước cần được bảo vệ
+### 7.4. Enforce Limits Before the Protected Step
 
-Nếu việc đếm giá trị chỉ chạy trong thân controller sau khi `@QuerydslPredicate` đã chuyển đổi toàn bộ request, nó chưa giới hạn chi phí của chính bước binding.
+If value counting only runs inside the controller body after `@QuerydslPredicate` has already converted the entire request, it fails to bound the cost of the binding step itself.
 
-Với giới hạn nhằm bảo vệ binding, cần đặt policy ở vị trí thích hợp trước argument resolution, chẳng hạn một interceptor hoặc filter được thiết kế cho endpoint. Kiểm tra thêm rằng request vượt giới hạn không đi tới bước truy vấn hoặc tác động dữ liệu.
+For limits meant to protect binding, place the policy at an appropriate point before argument resolution, such as an interceptor or filter designed for the endpoint. Also verify that out-of-limit requests never reach the query step or mutate data.
 
-Có thể dùng collaborator giả trong web test hoặc bộ đếm truy vấn của môi trường tích hợp để quan sát điều này. Không dùng một assertion thời gian rất ngắn trên máy phát triển làm bằng chứng duy nhất.
+You can use mock collaborators in web tests or query counters in integration environments to observe this. Do not rely on a tight timing assertion on a developer machine as sole proof.
 
-## 8. Kiểm thử phạm vi trường ghi của JSON payload
+## 8. Testing Writable Field Scope of JSON Payloads
 
-### 8.1. Request DTO phải thể hiện đúng trường được ghi
+### 8.1. The Request DTO Must Reflect Exact Writable Fields
 
-Ví dụ DTO cho hợp đồng POST:
+Example DTO for the POST contract:
 
 ```java
 package example.catalog;
@@ -395,11 +395,11 @@ public record CreateProductRequest(
 }
 ```
 
-Phương thức controller cần kích hoạt validation, ví dụ bằng `@Valid @RequestBody CreateProductRequest request`, với Bean Validation provider phù hợp. MVC hỗ trợ validation cho `@RequestBody`; xem [tài liệu RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html).
+The controller method must trigger validation, for example with `@Valid @RequestBody CreateProductRequest request`, backed by a compatible Bean Validation provider. MVC supports validation for `@RequestBody`; see [RequestBody documentation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html).
 
-Không có `tenantId` trong DTO giúp tách dữ liệu ghi của client khỏi dữ liệu server quản lý. Tuy nhiên, DTO thiếu field không tự chứng minh request có field dư sẽ bị từ chối.
+Omitting `tenantId` from the DTO helps separate client-written data from server-managed data. However, omitting a field from the DTO does not automatically prove requests with extra fields will be rejected.
 
-Với đường Jackson 2 thông thường của Boot 3.5, một cấu hình có thể dùng cho chính sách từ chối unknown property là:
+With the standard Jackson 2 path in Boot 3.5, one configuration option for rejecting unknown properties is:
 
 ```yaml
 spring:
@@ -408,15 +408,15 @@ spring:
       fail-on-unknown-properties: true
 ```
 
-Ứng dụng vẫn phải dùng đúng mapper và không có annotation hoặc custom converter làm thay đổi chính sách đó. Cấu hình feature Jackson qua các property tương ứng được áp dụng bởi [JacksonAutoConfiguration của Boot](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/jackson/JacksonAutoConfiguration.java).
+The application must still use the right mapper without annotations or custom converters overriding that policy. Jackson feature configuration via properties is applied by [Boot's JacksonAutoConfiguration](https://raw.githubusercontent.com/spring-projects/spring-boot/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/jackson/JacksonAutoConfiguration.java).
 
-Test phải nạp cùng chính sách thực sự của ứng dụng. Chỉ bật feature trong test để assertion xanh, trong khi cấu hình phục vụ client khác đi, sẽ tạo kết luận sai.
+Tests must load the same actual policy as the application. Enabling the feature only in tests to make assertions pass while client-facing configuration differs leads to false conclusions.
 
-### 8.2. Kiểm tra từng trường server quản lý một cách độc lập
+### 8.2. Test Each Server-Managed Field Independently
 
-Một payload có sáu field cấm cùng lúc có thể bị từ chối vì chỉ một field. Nó chưa chứng minh năm field còn lại cũng được bảo vệ.
+A payload sending six forbidden fields simultaneously might be rejected because of just one field. That does not prove the other five fields are protected too.
 
-Bổ sung vào lớp test:
+Add to the test class:
 
 ```java
 @Autowired
@@ -460,44 +460,44 @@ void serverManagedFieldsCannotBeWritten(
 }
 ```
 
-Import static bổ sung:
+Additional static imports:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 ```
 
-Giá trị đưa vào mỗi field được chọn để hợp lý với kiểu dữ liệu thường dùng. Nếu cố tình gửi một kiểu vô nghĩa, test có thể chỉ phát hiện lỗi chuyển kiểu thay vì việc field đó đáng lẽ không được ghi.
+Values supplied for each field are chosen to fit normal data types. Intentionally sending a nonsensical type might only detect a type conversion error rather than proving the field itself is disallowed.
 
-`csrf()` phục vụ test có Spring Security và CSRF đang hoạt động. Nó giúp request đến được bước cần kiểm tra; không để lỗi CSRF `403` bị nhầm thành validation payload thành công. Xem [kiểm thử CSRF với MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
+`csrf()` supports tests where Spring Security and CSRF are active. It allows the request to reach the step under test; never mistake a `403` CSRF error for payload validation working. See [testing CSRF with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
 
-### 8.3. Kiểm tra biên validation và trạng thái sau request
+### 8.3. Testing Validation Boundaries and Post-Request State
 
-Ma trận tối thiểu cho DTO:
+Minimum matrix for the DTO:
 
-| Đầu vào | Kỳ vọng theo hợp đồng |
+| Input | Expected per contract |
 | --- | --- |
-| `name` thiếu, null hoặc toàn khoảng trắng | `400 INVALID_BODY` |
-| Tên 80 ký tự | Hợp lệ nếu các trường còn lại hợp lệ |
-| Tên 81 ký tự | `400 INVALID_BODY` |
-| `price` âm | `400 INVALID_BODY` |
-| `price` bằng 0 | Hợp lệ |
-| `tags` có 8 phần tử hợp lệ | Hợp lệ |
-| `tags` có 9 phần tử | `400 INVALID_BODY` |
-| Một tag rỗng hoặc dài quá 24 ký tự | `400 INVALID_BODY` |
-| JSON hỏng cú pháp | `400` theo schema lỗi đã công bố |
+| `name` missing, null, or whitespace-only | `400 INVALID_BODY` |
+| 80-character name | Valid if remaining fields are valid |
+| 81-character name | `400 INVALID_BODY` |
+| Negative `price` | `400 INVALID_BODY` |
+| `price` equal to 0 | Valid |
+| `tags` with 8 valid elements | Valid |
+| `tags` with 9 elements | `400 INVALID_BODY` |
+| An empty tag or one longer than 24 characters | `400 INVALID_BODY` |
+| Malformed JSON | `400` per published error schema |
 
-Sau request bị từ chối, kiểm tra số dòng và các trường quan trọng chưa bị thay đổi. Với endpoint cập nhật, số dòng không đổi vẫn có thể che giấu một cập nhật sai; phải đọc lại bản ghi đích.
+After a rejected request, verify row counts and critical fields remained unchanged. For update endpoints, an unchanged row count can still hide a wrongful update; re-read the target record.
 
-Sau một request tạo hợp lệ, lấy ID từ response rồi đọc lại dữ liệu để kiểm tra tenant thuộc server, trạng thái ban đầu đúng và các field ghi được đã lưu đúng. Nếu auditing được bật, kiểm tra thông tin auditor và thời điểm theo cơ chế đã cấu hình, thay vì so sánh chính xác với đồng hồ hệ thống không được kiểm soát.
+After a valid creation request, take the ID from the response, re-read the record, and verify server-assigned tenant, correct initial status, and accurate writable fields. If auditing is enabled, verify auditor and timestamp fields per configured mechanism rather than comparing exactly against an uncontrolled system clock.
 
-Khai báo `BigDecimal` không tự bảo đảm mọi chuỗi JSON đều bị từ chối: Jackson có thể có quy tắc coercion. Nếu hợp đồng yêu cầu JSON number và cấm chuỗi số, phải cấu hình coercion phù hợp rồi kiểm tra cả hai dạng.
+Declaring `BigDecimal` does not guarantee all JSON strings are rejected: Jackson may have coercion rules. If the contract requires a JSON number and forbids numeric strings, configure coercion appropriately and test both forms.
 
-## 9. Projection payload và collection cần bộ ca riêng
+## 9. Payload Projections and Collections Need Separate Test Suites
 
-### 9.1. Các JSONPath được hỗ trợ phải được kiểm tra qua HTTP
+### 9.1. Supported JSONPaths Must Be Tested Over HTTP
 
-Ví dụ interface đọc payload:
+Example payload-reading interface:
 
 ```java
 import java.math.BigDecimal;
@@ -520,52 +520,52 @@ public interface ProductPayload {
 }
 ```
 
-Ví dụ minh họa hai hình dạng dữ liệu. Cần dependency và converter hỗ trợ JSONPath theo phiên bản đang dùng; xem [web databinding của Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/core-extensions-web.html).
+The example illustrates two data shapes. Compatible JSONPath dependencies and converters for your version are required; see [Commons web databinding](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/core-extensions-web.html).
 
-Với endpoint thực sự dùng projection này, kiểm tra:
+For an endpoint actually using this projection, verify:
 
-- Payload phẳng và payload lồng đều đưa đúng giá trị vào lệnh nghiệp vụ.
-- Thiếu path, path có null và path sai kiểu được xử lý đúng hợp đồng.
-- Khi cả hai vị trí cùng xuất hiện, quy tắc ưu tiên hoặc từ chối mơ hồ được công bố rõ.
-- Một object không liên quan như `audit.name` không vô tình thay tên sản phẩm.
-- Field ngoài getter không được chuyển tiếp thành dữ liệu ghi của domain.
-- Giới hạn collection vẫn được thực thi ở đúng đường xử lý payload.
+- Both flat and nested payloads pass the right values into the business command.
+- Missing paths, null paths, and wrong-type paths are handled per contract.
+- When both locations appear together, precedence or ambiguity rejection rules are explicitly enforced.
+- An unrelated object like `audit.name` does not accidentally alter the product name.
+- Fields outside getters are never forwarded into domain writes.
+- Collection limits are still enforced on the payload-processing path.
 
-Các biểu thức JSONPath quá rộng như `$..name` có thể đọc tên ở nhiều vị trí. Nếu hợp đồng chỉ hỗ trợ hai vị trí cụ thể, kiểm thử cần chứng minh dữ liệu ngoài hai vị trí đó không làm thay đổi giá trị nghiệp vụ.
+Overly broad JSONPath expressions such as `$..name` can read names in multiple locations. If the contract only supports two specific locations, tests must prove data outside those two locations does not alter business values.
 
-Không suy rằng getter của projection tự thực hiện toàn bộ validation. Nếu ứng dụng dựa vào constraint trên projection hoặc proxy, phải kiểm tra constraint thực sự chạy. Một cách khác là đọc projection rồi tạo command có validation tường minh trước khi ghi.
+Do not assume projection getters automatically run all validation. If the application relies on constraints on projections or proxies, verify those constraints actually run. An alternative is reading the projection and constructing a command with explicit validation before writing.
 
-Chính sách unknown property của DTO Jackson cũng không tự chứng minh JSONPath projection từ chối mọi field thừa: hai đường đọc payload có cơ chế khác nhau.
+Jackson DTO unknown-property settings also do not prove JSONPath projections reject extra fields: the two payload-reading paths use different mechanisms.
 
-### 9.2. Phân biệt collection binding từ tham số request với mảng JSON
+### 9.2. Distinguishing Collection Binding from Request Parameters vs. JSON Arrays
 
-Với projection được bind từ tham số request/form, các khóa dạng `tags[0]`, `tags[1]` có thể đi qua `ProxyingHandlerMethodArgumentResolver` và `MapDataBinder`.
+For projections bound from request/form parameters, keys like `tags[0]`, `tags[1]` can go through `ProxyingHandlerMethodArgumentResolver` and `MapDataBinder`.
 
-Tài liệu Commons hiện mô tả giới hạn mặc định 1024 phần tử cho collection-like binding và property `spring.data.web.projection.collection-limit`, cấu hình qua `spring.properties` hoặc system property. Cần đối chiếu đúng phiên bản có tính năng đó; không suy rằng mọi bản vá của một dòng Commons đều có cùng cơ chế.
+Current Commons documentation describes a default limit of 1024 elements for collection-like binding and the `spring.data.web.projection.collection-limit` property, configured via `spring.properties` or a system property. Check against the exact version supporting that feature; do not assume every patch release of a Commons line has the exact same mechanism.
 
-Giới hạn này thuộc đường binding tương ứng, không thay cho `@Size(max = 8)` của mảng trong JSON DTO hoặc giới hạn byte của toàn request.
+This limit belongs to that binding path and does not replace `@Size(max = 8)` on arrays in JSON DTOs or byte limits on the whole request.
 
-Khi phiên bản hỗ trợ và ứng dụng chọn collection limit bằng 8, bộ ca nên có:
+When your version supports it and the application sets a collection limit of 8, the test suite should cover:
 
-| Dạng đầu vào form/projection | Mục đích |
+| Form/projection input shape | Purpose |
 | --- | --- |
-| Chỉ số liên tục từ 0 đến 6 | Trường hợp dưới biên |
-| Chỉ số liên tục từ 0 đến 7 | Trường hợp đúng biên |
-| Có chỉ số 8 | Trường hợp cần collection vượt biên |
-| Chỉ gửi một khóa `tags[8]` | Phát hiện cách đếm chỉ dựa vào số khóa gửi |
-| Collection lồng nhau | Kiểm tra giới hạn tại cấu trúc mà binder thực sự tạo |
+| Contiguous indices from 0 to 6 | Below-boundary case |
+| Contiguous indices from 0 to 7 | Exact-boundary case |
+| Index 8 present | Out-of-bounds collection case |
+| Single key `tags[8]` sent alone | Catches counting based only on submitted key count |
+| Nested collections | Checks limits on the structure the binder actually allocates |
 
-Theo hợp đồng chọn từ chối, trường hợp vượt biên phải trả lỗi đầu vào được xử lý rõ, không ghi một phần dữ liệu và không trở thành lỗi server ngoài dự kiến.
+Under a rejection policy, out-of-bounds cases must return a clearly handled input error, write no partial data, and never surface as an unexpected server error.
 
-Property được resolver đọc theo cơ chế của phiên bản cụ thể và thường cần có trước khi tạo resolver/context. Đừng giả định rằng thêm tên tương tự vào `@SpringBootTest(properties = ...)` luôn tương đương một Spring property hoặc JVM system property mà thành phần đó đọc.
+The property is read by the resolver per version-specific rules and usually needs to exist before resolver/context initialization. Do not assume adding a similar name to `@SpringBootTest(properties = ...)` is always equivalent to a Spring property or JVM system property read by that component.
 
-Khi kiểm tra những cấu hình giới hạn khác nhau, cần tính đến context caching và việc khôi phục cấu hình dùng chung. Test phải chứng minh giới hạn thực sự đang có hiệu lực, không chỉ chứng minh một chuỗi cấu hình đã được khai báo.
+When testing different limit settings, account for context caching and resetting shared configuration. Tests must prove the limit is actually enforced, not merely that a config string was declared.
 
-## 10. Kiểm tra chính xác field đầu ra và metadata
+## 10. Verifying Exact Output Fields and Metadata
 
-Chỉ kiểm tra một field bí mật vắng mặt chưa phát hiện được field nội bộ mới xuất hiện sau này. Với một response có schema đóng, kiểm tra tập field thực tế sẽ mạnh hơn.
+Checking only that one secret field is absent fails to catch new internal fields added later. For a response with a closed schema, asserting the exact field set is much stronger.
 
-Bổ sung các import:
+Additional imports:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -577,7 +577,7 @@ import java.util.Set;
 import com.fasterxml.jackson.databind.JsonNode;
 ```
 
-Sử dụng `objectMapper` đã được inject trong lớp test:
+Using the `objectMapper` injected into the test class:
 
 ```java
 @Test
@@ -624,37 +624,37 @@ private static Set<String> fieldNames(JsonNode node) {
 }
 ```
 
-Assertion nội dung có một phần tử giúp kiểm tra tập field không trở thành một vòng lặp rỗng luôn thành công.
+Asserting that content has one item ensures the field-set check does not degrade into an empty loop that always passes.
 
-Metadata tổng cần phản ánh tập dữ liệu đã giới hạn tenant, không phải tổng toàn kho. Với tenant 7 có hai sản phẩm và page size bằng 1, tổng số trang là 2. Một endpoint trả đúng bản ghi đầu nhưng đếm tổng trên mọi tenant vẫn sai hợp đồng.
+Total metadata must reflect the tenant-scoped dataset, not the entire store total. With tenant 7 having two products and page size 1, total pages is 2. An endpoint returning the right first record while counting totals across all tenants still violates the contract.
 
-Nếu API chủ động cho phép thêm field tương thích, hãy điều chỉnh chính sách schema tương ứng. Không dùng schema đóng chỉ vì test dễ viết; lựa chọn phải đến từ hợp đồng dữ liệu.
+If the API intentionally allows adding compatible fields, adjust the schema policy accordingly. Do not use a closed schema merely because tests are easy to write; the choice must come from the data contract.
 
-Cũng cần kiểm tra:
+Also verify:
 
-- Trang không có kết quả vẫn giữ kiểu mảng và metadata phù hợp.
-- Request dùng quy ước số trang nào, response dùng quy ước nào.
-- Sort và filter không làm dữ liệu tenant khác lọt vào metadata hoặc nội dung.
-- Response từ DTO, projection hoặc chế độ `VIA_DTO` thực sự có hình dạng đã công bố.
-- Nội dung lỗi không làm lộ ghi chú nội bộ, câu truy vấn hoặc stack trace ngoài hợp đồng.
+- Pages with no results preserve array types and proper metadata.
+- Which page-numbering convention requests use and which responses use.
+- Sort and filters do not let other tenants' data leak into metadata or content.
+- Responses from DTOs, projections, or `VIA_DTO` mode actually match the published shape.
+- Error payloads do not leak internal notes, queries, or stack traces outside the contract.
 
-Thay đổi schema phân trang phải được xem như thay đổi giao tiếp với client. Kiểu Java trả về giống nhau không bảo đảm JSON runtime vẫn giống nhau.
+Changing pagination schemas must be treated as a client communication change. Identical Java return types do not guarantee runtime JSON remains unchanged.
 
-## 11. Hợp đồng lỗi cần được kiểm thử độc lập
+## 11. Error Contracts Must Be Tested Independently
 
-Một ma trận lỗi hữu ích:
+A useful error matrix:
 
-| Trường hợp | Điều cần assert |
+| Case | What to assert |
 | --- | --- |
-| Khóa query không được công bố | Status và `INVALID_QUERY`; không thực thi tìm kiếm ngoài dự kiến |
-| Enum hoặc số sai định dạng | Lỗi đầu vào, không biến thành lọc rỗng |
-| Quá nhiều giá trị | Đúng giới hạn, đúng field lỗi |
-| JSON hỏng hoặc field không hợp lệ | Mã lỗi body theo hợp đồng, không tạo dữ liệu |
-| Thiếu quyền | Chính sách xác thực/phân quyền thực tế; không nhầm với validation |
-| Không có kết quả tìm kiếm hợp lệ | `200` với trang rỗng theo hợp đồng, khác request sai |
-| Kho dữ liệu không truy cập được | Lỗi vận hành thích hợp; không ánh xạ thành “không có dữ liệu” |
+| Unpublished query key | Status and `INVALID_QUERY`; no unintended search executed |
+| Malformed enum or number | Input error, not turned into an empty filter |
+| Too many values | Exact limit, exact error field |
+| Malformed JSON or invalid field | Body error code per contract, no data created |
+| Missing authorization | Real authentication/authorization policy; not confused with validation |
+| Valid search with no results | `200` with empty page per contract, distinct from invalid request |
+| Store unreachable | Appropriate operational error; not mapped to "no data" |
 
-Đối với lỗi thuộc ứng dụng, có thể thêm assertion:
+For application errors, you can add assertions:
 
 ```java
 .andExpect(jsonPath("$.code").value("INVALID_QUERY"))
@@ -662,78 +662,78 @@ Một ma trận lỗi hữu ích:
 .andExpect(jsonPath("$.trace").doesNotExist())
 ```
 
-Không chỉ kiểm tra `is4xxClientError()` cho mọi ca. Nếu request payload bị CSRF chặn bằng `403`, test đó chưa kiểm tra body validation. Nếu đường dẫn sai trả `404`, nó cũng chưa kiểm tra giới hạn filter.
+Do not assert only `is4xxClientError()` across all cases. If a payload request is blocked by CSRF with `403`, that test has not tested body validation. If a wrong URL returns `404`, it has not tested filter limits either.
 
-Các request dùng `@WithMockUser` trong ví dụ tập trung vào logic endpoint. Cần nhóm test khác xác minh quyền truy cập thật, bao gồm người chưa đăng nhập, người thiếu authority và cách suy tenant từ principal. Tài liệu [Spring Security về danh tính trong MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html) mô tả các cơ chế hỗ trợ test này.
+Requests using `@WithMockUser` in examples focus on endpoint logic. Another group of tests is needed to verify real access control, including unauthenticated callers, missing authorities, and deriving the tenant from the principal. [Spring Security documentation on identity in MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html) describes mechanisms supporting these tests.
 
-Tránh bắt mọi exception rồi đổi thành cùng một `400`. Cách đó có thể khiến lỗi lập trình, lỗi kết nối hoặc lỗi mapping được che dưới dạng request không hợp lệ.
+Avoid catching every exception and turning it into the same `400`. That can hide programming bugs, connection failures, or mapping errors under the guise of an invalid request.
 
-## 12. Những giới hạn cần kiểm thử ngoài MockMvc
+## 12. Limits That Need Testing Outside MockMvc
 
-`MockMvc.param(...)` đưa tham số vào request mô phỏng; nó không chứng minh reverse proxy hoặc container đã áp dụng giới hạn trên URI thực.
+`MockMvc.param(...)` injects parameters into a simulated request; it does not prove a reverse proxy or container enforces limits on actual URIs.
 
-Tương tự, tạo sẵn một byte array rồi đưa vào `MockMvc.content(...)` không đủ chứng minh giới hạn đọc body trên đường truyền HTTP đang hoạt động.
+Similarly, passing a prebuilt byte array into `MockMvc.content(...)` does not prove body read limits on a live HTTP transport.
 
-| Giới hạn | Mức kiểm thử cần có |
+| Limit | Required test level |
 | --- | --- |
-| Số giá trị filter và độ dài sau giải mã | HTTP application test, cùng kiểm tra policy trước binding nếu cần |
-| Tổng độ dài URI/query string | Request qua server/container hoặc đường triển khai tương ứng |
-| Số byte body | HTTP thật qua thành phần chịu trách nhiệm giới hạn |
-| JSON lồng sâu | Parser và cấu hình thực tế, không chỉ DTO validation |
-| Collection của projection/form | Resolver/binder tương ứng và đúng phiên bản |
-| Mảng trong JSON DTO | Message converter cùng validation collection |
-| Số order sort, page size | Resolver và policy của ứng dụng |
-| Chi phí truy vấn hoặc giới hạn đếm | Tích hợp với store và dữ liệu đại diện |
+| Filter value count and decoded length | HTTP application test, plus pre-binding policy check if needed |
+| Total URI/query string length | Request through real server/container or matching deployment path |
+| Body byte count | Real HTTP through the component responsible for enforcing the limit |
+| Deeply nested JSON | Actual parser and config, not just DTO validation |
+| Projection/form collections | Matching resolver/binder in the exact target version |
+| Arrays in JSON DTOs | Message converter alongside collection validation |
+| Sort order count, page size | Application resolver and policy |
+| Query cost or count limits | Integration against store and representative data |
 
-Các mã như `413` cho body quá lớn hoặc `414` cho URI quá dài cần được công bố theo cấu hình triển khai. Chúng không phải hành vi do Commons tự bảo đảm cho mọi endpoint.
+Codes like `413` for oversized bodies or `414` for overly long URIs must be documented per deployment configuration. They are not behaviors guaranteed automatically by Commons for every endpoint.
 
-Khi thử giới hạn, dùng kích thước ngay dưới biên, đúng biên và vượt một đơn vị. Không cần tạo payload cực lớn chỉ để kiểm tra một giới hạn nhỏ.
+When testing limits, use sizes immediately below the boundary, at the boundary, and one unit over. There is no need to allocate massive payloads just to test a small limit.
 
-Cũng cần tách:
+Also distinguish:
 
-- Độ dài chuỗi theo đơn vị mà Java hoặc validator sử dụng.
-- Số ký tự theo quy ước nghiệp vụ.
-- Số byte của UTF-8 trên đường truyền.
+- String length in units used by Java or the validator.
+- Character counts per business conventions.
+- UTF-8 byte length on the wire.
 
-Các test `"a".repeat(...)` trong bài cố tình dùng ASCII để xác định rõ biên đơn giản. API có người dùng nhập tiếng Việt nên bổ sung Unicode, dấu kết hợp và quy tắc chuẩn hóa nếu chúng ảnh hưởng hợp đồng.
+The `"a".repeat(...)` tests in this lesson intentionally use ASCII to establish simple clear boundaries. APIs accepting Vietnamese text from users should add Unicode, combining diacritics, and normalization rules if they affect the contract.
 
-## 13. Duy trì bộ kiểm thử khi domain và phiên bản thay đổi
+## 13. Maintaining Tests as Domains and Versions Change
 
-Một thay đổi nhỏ trong entity có thể làm phạm vi web thay đổi nếu API dựa vào binding rộng. Vì thế, khi thêm field mới, đổi alias hoặc đổi customizer, cần kiểm tra lại những hợp đồng liên quan.
+A small change in an entity can alter the web surface if the API relies on broad bindings. Therefore, whenever adding new fields, renaming aliases, or changing customizers, re-verify affected contracts.
 
-Một số phép kiểm tra bổ sung có giá trị:
+Several valuable additional checks:
 
-- Đổi thứ tự các giá trị `status` nhưng giữ cùng tập giá trị không làm thay đổi tập kết quả khi sort đã xác định.
-- Mở rộng tập trạng thái được lọc có thể mở rộng kết quả trong tenant, nhưng không đưa dữ liệu tenant khác vào.
-- Thêm một điều kiện `AND` hợp lệ không làm rộng tập kết quả đầy đủ.
-- Thay đổi field không được ghi trong request không được thay đổi dữ liệu server quản lý.
-- Thêm field nội bộ vào domain không tự làm field đó xuất hiện trong response đóng.
+- Reordering `status` values while keeping the same set does not change the result set under deterministic sorting.
+- Expanding the filtered status set may expand results within the tenant, without introducing another tenant's records.
+- Adding a valid `AND` condition never widens the full result set.
+- Changing non-writable fields in requests must not alter server-managed data.
+- Adding an internal field to the domain must not automatically expose it in closed responses.
 
-Với phép kiểm tra quan hệ tập kết quả, cần so sánh tập đầy đủ hoặc một phạm vi đủ kiểm soát. So sánh riêng trang đầu có thể gây kết luận sai vì phân trang làm các bản ghi dịch chuyển giữa các trang.
+For result-set relationship checks, compare the full set or a well-controlled scope. Comparing only the first page can mislead because pagination shifts records across pages.
 
-Nếu chạy tích hợp bằng database khác với môi trường triển khai, xác định các trường hợp phải kiểm tra lại trên engine thật: so sánh chuỗi, sort, null, precision số và những phép toán Querydsl mà store dịch khác nhau. Commons cung cấp abstraction, không làm mọi backend có hành vi vật lý giống nhau.
+If integration tests run on a different database than production, identify cases that must be re-verified on the real engine: string comparison, sorting, nulls, numeric precision, and Querydsl operations that stores translate differently. Commons provides abstractions, not identical physical behavior across all backends.
 
-Sau khi đổi phiên bản, giữ sự phân biệt giữa:
+After upgrading versions, maintain a clear separation between:
 
-1. Hành vi framework thực sự hỗ trợ ở phiên bản đó.
-2. Chính sách ứng dụng chủ động bổ sung.
-3. Hợp đồng mà client đã được công bố.
+1. Behavior the framework actually supports in that version.
+2. Policies the application explicitly adds.
+3. The contract published to clients.
 
-Một test thất bại có thể cho biết cấu hình không còn được nạp, mapper đã thay đổi, resolver đang chuẩn hóa khác hoặc customizer không còn được chọn như trước. Không sửa kỳ vọng theo output mới trước khi xác định thay đổi đó có đúng hợp đồng không.
+A failing test may indicate configuration is no longer loaded, mappers changed, resolvers normalize differently, or customizers are no longer selected as before. Never update assertions to match new output before confirming whether the change aligns with the contract.
 
-## 14. Tiêu chí hoàn tất một nhóm kiểm thử
+## 14. Completion Criteria for a Test Suite
 
-Có thể xem nhóm kiểm thử đủ cho phạm vi đã chọn khi nó chứng minh được các kết quả sau:
+A test suite can be considered sufficient for its chosen scope when it demonstrates the following outcomes:
 
-| Phạm vi | Bằng chứng cần có |
+| Scope | Required evidence |
 | --- | --- |
-| Bộ lọc | Có ca đúng ý nghĩa và ca sai định dạng, không chỉ kiểm tra HTTP thành công |
-| Giới hạn | Có dưới biên, đúng biên và vượt biên tại thành phần thực thi giới hạn |
-| Phạm vi trường | Phân biệt filter, sort, input ghi và output |
-| Tenant | Có dữ liệu tenant khác dễ khớp filter; cả nội dung lẫn tổng đều đúng phạm vi |
-| Payload | Có thiếu/null/sai kiểu/trường dư và trường hợp hợp lệ |
-| Tác động dữ liệu | Request bị từ chối không tạo hoặc thay đổi dữ liệu ngoài hợp đồng |
-| JSON | Assert field, kiểu dữ liệu, metadata và lỗi theo schema đã chọn |
-| Môi trường | Test nạp đúng resolver, converter, customizer và policy cần kiểm tra |
+| Filters | Both semantic correctness and format-error cases, not just HTTP success |
+| Limits | Below-boundary, exact-boundary, and over-boundary cases at the enforcing component |
+| Field scopes | Separates filter, sort, write input, and output |
+| Tenant | Other tenants have records easily matching filters; both content and totals are scoped |
+| Payloads | Missing/null/wrong-type/extra-field cases alongside valid cases |
+| Data impact | Rejected requests neither create nor mutate out-of-contract data |
+| JSON | Asserts fields, data types, metadata, and errors per chosen schema |
+| Environment | Tests load the actual resolvers, converters, customizers, and policies under test |
 
-Bộ kiểm thử tốt làm rõ điều API chấp nhận, điều nó từ chối và dữ liệu nào được phép đi qua từng ranh giới. Khi các ranh giới đó được kiểm tra bằng request cùng dữ liệu có khả năng phân biệt lỗi, các abstraction web của Spring Data Commons mới được sử dụng đúng trong bối cảnh repository và kho dữ liệu thực tế.
+A solid test suite clarifies what the API accepts, what it rejects, and what data may cross each boundary. Only when those boundaries are tested with requests and data capable of exposing bugs are Spring Data Commons web abstractions used reliably in the context of real repositories and data stores.

@@ -1,43 +1,43 @@
-# Tắt vòng lặp tự động theo cơ chế của phiên bản đang dùng
+# Disabling the Automatic Loop According to Your Version's Mechanism
 
-Spring AI có thể tự thực hiện chu trình gọi công cụ: gửi định nghĩa công cụ cho mô hình, nhận tool call, chạy callback, gửi kết quả trở lại mô hình và lặp đến khi mô hình trả lời cuối cùng. Cách này tiện cho ứng dụng thông thường. Nhưng có những trường hợp ứng dụng cần dừng trước khi công cụ chạy, xin phê duyệt, kiểm tra từng tool call, phát tiến độ qua SSE/WebSocket hoặc áp dụng quy tắc riêng giữa các lượt.
+Spring AI can execute the tool-calling cycle automatically: sending tool definitions to the model, receiving tool calls, running callbacks, sending results back to the model, and looping until the model produces a final answer. This works well for standard applications. However, there are cases where the application needs to pause before a tool runs, request approval, inspect individual tool calls, stream progress over SSE/WebSocket, or apply custom rules between turns.
 
-Cách tắt vòng lặp tự động phụ thuộc phiên bản Spring AI và API bạn đang dùng. Spring AI 1.x đặt vòng lặp bên trong từng `ChatModel`; từ Spring AI 2.0, vòng lặp nội bộ đó đã bị loại bỏ và `ChatClient` dùng `ToolCallingAdvisor` để tự điều phối. Vì vậy, không thể dùng một cấu hình duy nhất cho cả hai thế hệ.
+How you disable the automatic loop depends on the Spring AI version and the API you are using. Spring AI 1.x placed the loop inside each `ChatModel`; starting in Spring AI 2.0, that internal loop was removed and `ChatClient` uses `ToolCallingAdvisor` to orchestrate automatically. Therefore, a single configuration cannot be used across both generations.
 
-Bài này tập trung vào cách nhận biết cơ chế của phiên bản, tắt đúng tầng tự động, tự thực hiện vòng gọi bằng `ToolCallingManager` và giữ các giới hạn, quyền truy cập cùng lịch sử hội thoại khi ứng dụng nắm quyền điều phối.
+This lesson focuses on identifying your version's mechanism, disabling the right automatic layer, running the loop manually with `ToolCallingManager`, and preserving limits, access controls, and conversation history when the application takes over orchestration.
 
-## Trước hết, xác định vòng lặp nằm ở đâu
+## First, Identify Where the Loop Lives
 
-| Phiên bản | Cơ chế mặc định | Cách chuyển sang điều khiển thủ công |
+| Version | Default Mechanism | How to Switch to Manual Control |
 |---|---|---|
-| Spring AI 1.0.x | Mỗi implementation `ChatModel` có vòng thực thi tool nội bộ. | Đặt `internalToolExecutionEnabled(false)` trong `ToolCallingChatOptions`. Sau đó caller kiểm tra response và gọi `ToolCallingManager`. |
-| Spring AI 2.0.x–2.1.x | `ChatModel` không còn tự thực thi tool call. `ChatClient` tự đăng ký `ToolCallingAdvisor` để điều phối vòng lặp. | Với `ChatClient`, tắt auto-registration bằng `AdvisorParams.toolCallingAdvisorAutoRegister(false)` cho một request hoặc property toàn cục. Với `ChatModel` trực tiếp, caller đã sở hữu vòng lặp; không cần tắt một vòng lặp nội bộ không còn tồn tại. |
+| Spring AI 1.0.x | Each `ChatModel` implementation has an internal tool execution loop. | Set `internalToolExecutionEnabled(false)` in `ToolCallingChatOptions`. The caller then inspects the response and invokes `ToolCallingManager`. |
+| Spring AI 2.0.x–2.1.x | `ChatModel` no longer executes tool calls automatically. `ChatClient` auto-registers `ToolCallingAdvisor` to orchestrate the loop. | With `ChatClient`, disable auto-registration via `AdvisorParams.toolCallingAdvisorAutoRegister(false)` per request or via a global property. With `ChatModel` directly, the caller already owns the loop; there is no internal loop left to disable. |
 
-Sự thay đổi lớn xảy ra khi chuyển từ 1.x sang 2.0:
+The major shift happened moving from 1.x to 2.0:
 
-- Ở 1.x, gọi `chatModel.call(prompt)` với tool có thể thực thi tool và gọi mô hình lại trước khi trả về response cuối. Muốn tự điều khiển, cần tắt internal execution.
-- Ở 2.x, `chatModel.call(prompt)` trả về response thô của mô hình, bao gồm tool call nếu có. Nó không thực thi callback. Đường `ChatClient` được bổ sung `ToolCallingAdvisor`, advisor này tự quản lý vòng lặp trừ khi bạn opt out.
+- In 1.x, calling `chatModel.call(prompt)` with tools could execute tools and call the model again before returning the final response. To control it yourself, you had to disable internal execution.
+- In 2.x, `chatModel.call(prompt)` returns the raw model response, including tool calls if present. It does not execute callbacks. The `ChatClient` path added `ToolCallingAdvisor`, which manages the loop automatically unless you opt out.
 
-Hãy kiểm tra phiên bản Spring AI thực tế trong dependency management và xác định code đang gọi `ChatClient` hay `ChatModel` trước khi đổi cấu hình.
+Check the actual Spring AI version in your dependency management and determine whether the code calls `ChatClient` or `ChatModel` before changing configuration.
 
-## Spring AI 2.x: tắt ToolCallingAdvisor cho một request
+## Spring AI 2.x: Disabling ToolCallingAdvisor for a Single Request
 
-Trong Spring AI 2.0 trở lên, `DefaultChatClient` tự đăng ký `ToolCallingAdvisor`. Advisor này nhận response của mô hình, thực thi tool call bằng `ToolCallingManager`, thêm kết quả vào lịch sử rồi gửi lịch sử trở lại mô hình. Nó tiếp tục cho đến khi không còn tool call.
+In Spring AI 2.0 and later, `DefaultChatClient` auto-registers `ToolCallingAdvisor`. This advisor receives the model's response, executes tool calls via `ToolCallingManager`, appends results to the history, and sends the history back to the model. It continues until no tool calls remain.
 
-Để tắt vòng lặp tự động chỉ cho một request, thêm `AdvisorParams.toolCallingAdvisorAutoRegister(false)`:
+To disable the automatic loop for just one request, add `AdvisorParams.toolCallingAdvisorAutoRegister(false)`:
 
 ```java
 String response = chatClient.prompt()
-        .user("Thời tiết ở Hà Nội hôm nay thế nào?")
+        .user("What is the weather in Hanoi today?")
         .tools(weatherTools)
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
         .content();
 ```
 
-Khi tắt auto-registration, `.tools(...)` vẫn gửi định nghĩa công cụ cho mô hình. Khác biệt là response chứa tool call không được thực thi tự động. Caller nhận được `ChatClientResponse` hoặc `ChatResponse` để kiểm tra và quyết định bước tiếp theo.
+When auto-registration is disabled, `.tools(...)` still sends tool definitions to the model. The difference is that a response containing tool calls is not executed automatically. The caller receives `ChatClientResponse` or `ChatResponse` to inspect and decide the next step.
 
-Hãy dùng `chatClientResponse()` thay vì `content()` khi cần đọc tool call:
+Use `chatClientResponse()` instead of `content()` when you need to read tool calls:
 
 ```java
 ChatClientResponse response = chatClient.prompt()
@@ -49,27 +49,27 @@ ChatClientResponse response = chatClient.prompt()
 
 ChatResponse chatResponse = response.chatResponse();
 if (chatResponse != null && chatResponse.hasToolCalls()) {
-    // Kiểm tra tên tool và arguments trước khi thực thi.
+    // Inspect tool name and arguments before executing.
 }
 ```
 
-`content()` chỉ phù hợp khi bạn cần nội dung văn bản cuối. Khi đang điều khiển thủ công, đọc `ChatResponse` để biết mô hình đã trả tool call hay đã hoàn tất câu trả lời.
+`content()` is only appropriate when you want the final text content. Under manual control, read `ChatResponse` to determine whether the model returned tool calls or finished its answer.
 
-## Spring AI 2.x: tắt auto-registration toàn cục
+## Spring AI 2.x: Disabling Auto-Registration Globally
 
-Nếu toàn bộ ứng dụng dùng auto-configured `ChatClient` đều cần tự điều phối, đặt property:
+If your entire application using the auto-configured `ChatClient` needs manual orchestration, set the property:
 
 ```properties
 spring.ai.chat.client.tool-calling.enabled=false
 ```
 
-Property này ngăn `ChatClient` tự đăng ký `ToolCallingAdvisor`. Định nghĩa công cụ vẫn có thể được gửi đến mô hình; response có tool call được trả cho ứng dụng mà không tự chạy callback.
+This property prevents `ChatClient` from auto-registering `ToolCallingAdvisor`. Tool definitions can still be sent to the model; responses containing tool calls are returned to the application without automatically running callbacks.
 
-Chỉ dùng cấu hình toàn cục khi mọi luồng liên quan đều có code tự xử lý tool call. Nếu một request vẫn cần vòng tự động, hãy dùng opt out theo request hoặc tạo cấu hình/client riêng phù hợp. Với `ChatClient` được tạo thủ công ngoài auto-configuration, kiểm tra cách builder được cấu hình trong ứng dụng; property Boot chủ yếu điều khiển auto-configuration.
+Only use global configuration when every relevant flow has code to handle tool calls manually. If another request still needs the automatic loop, use per-request opt-out or create a dedicated configuration/client as appropriate. For a `ChatClient` constructed manually outside auto-configuration, check how its builder is configured in your application; the Boot property primarily governs auto-configuration.
 
-## Spring AI 1.x: tắt vòng lặp nội bộ của ChatModel
+## Spring AI 1.x: Disabling ChatModel's Internal Loop
 
-Trong Spring AI 1.0.x, `ChatModel` tự thực thi tool call theo mặc định. Để nhận response thô và tự quyết định khi nào chạy callback, đặt `internalToolExecutionEnabled(false)`:
+In Spring AI 1.0.x, `ChatModel` executes tool calls automatically by default. To receive the raw response and decide when to run callbacks yourself, set `internalToolExecutionEnabled(false)`:
 
 ```java
 ToolCallback[] tools = ToolCallbacks.from(new WeatherTools());
@@ -80,31 +80,31 @@ ToolCallingChatOptions chatOptions = ToolCallingChatOptions.builder()
         .build();
 
 Prompt prompt = new Prompt(
-        "Thời tiết ở Hà Nội hôm nay thế nào?",
+        "What is the weather in Hanoi today?",
         chatOptions
 );
 
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Sau khi đặt cờ này, `ChatModel` trả response có tool call để caller xử lý. Caller dùng `ToolCallingManager.executeToolCalls(prompt, response)`, cập nhật prompt bằng conversation history mới rồi gọi model tiếp.
+Once this flag is set, `ChatModel` returns the response containing tool calls for the caller to handle. The caller uses `ToolCallingManager.executeToolCalls(prompt, response)`, updates the prompt with the new conversation history, and calls the model again.
 
-Đây là cơ chế dành cho 1.x. Không thêm `internalToolExecutionEnabled(false)` vào ví dụ 2.x với kỳ vọng nó sẽ tắt `ToolCallingAdvisor`: vòng lặp của `ChatClient` trong 2.x nằm ở advisor chain, không còn nằm trong `ChatModel`.
+This mechanism is specific to 1.x. Do not add `internalToolExecutionEnabled(false)` to 2.x examples expecting it to disable `ToolCallingAdvisor`: the `ChatClient` loop in 2.x lives in the advisor chain, no longer inside `ChatModel`.
 
-## Tự điều phối vòng gọi bằng ChatClient trong Spring AI 2.x
+## Manually Orchestrating the Loop with ChatClient in Spring AI 2.x
 
-Khi đã tắt `ToolCallingAdvisor`, ứng dụng chịu trách nhiệm cho mỗi lượt. Quy trình gồm:
+Once `ToolCallingAdvisor` is disabled, the application is responsible for each turn. The flow consists of:
 
-1. Gửi câu hỏi cùng tập `ToolCallback` và tắt auto-registration.
-2. Kiểm tra response có tool call hay không.
-3. Nếu không có tool call, trả nội dung cuối cho caller.
-4. Nếu có, kiểm tra từng tên tool, đối số, quyền và điều kiện nghiệp vụ.
-5. Dùng `ToolCallingManager` thực thi các tool call được phép.
-6. Nếu kết quả yêu cầu `returnDirect`, trả kết quả theo hợp đồng của ứng dụng và dừng.
-7. Nếu cần tiếp tục, tạo prompt mới từ `ToolExecutionResult.conversationHistory()` và gửi lại mô hình với cùng tập công cụ cùng cấu hình opt out.
-8. Lặp đến khi có câu trả lời cuối hoặc đạt giới hạn do ứng dụng đặt.
+1. Sending the question along with the `ToolCallback` set and auto-registration disabled.
+2. Checking whether the response contains tool calls.
+3. If there are no tool calls, returning the final content to the caller.
+4. If there are tool calls, validating each tool name, arguments, permissions, and business rules.
+5. Using `ToolCallingManager` to execute allowed tool calls.
+6. If the result requires `returnDirect`, returning the result per the application's contract and stopping.
+7. If continuing, building a new prompt from `ToolExecutionResult.conversationHistory()` and sending it back to the model with the same tool set and opt-out configuration.
+8. Repeating until a final answer is produced or an application-defined limit is reached.
 
-Ví dụ minh họa theo API Spring AI 2.1.0:
+Example using the Spring AI 2.1.0 API:
 
 ```java
 ToolCallback[] tools = ToolCallbacks.from(new WeatherTools());
@@ -114,7 +114,7 @@ ToolCallingChatOptions chatOptions = ToolCallingChatOptions.builder()
         .build();
 
 ToolCallingManager toolCallingManager = ToolCallingManager.builder().build();
-String question = "Thời tiết ở Hà Nội và Đà Nẵng hôm nay thế nào?";
+String question = "What is the weather in Hanoi and Da Nang today?";
 
 Prompt prompt = new Prompt(List.of(new UserMessage(question)), chatOptions);
 
@@ -132,10 +132,10 @@ while (response.chatResponse() != null
         && response.chatResponse().hasToolCalls()) {
 
     if (++iteration > maxIterations) {
-        throw new IllegalStateException("Đã vượt giới hạn vòng tool calling");
+        throw new IllegalStateException("Exceeded tool calling round limit");
     }
 
-    // Kiểm tra allowlist, arguments, authorization và yêu cầu phê duyệt tại đây.
+    // Check allowlist, arguments, authorization, and approval requirements here.
     ToolExecutionResult result = toolCallingManager.executeToolCalls(
             prompt,
             response.chatResponse()
@@ -161,15 +161,15 @@ return response.chatResponse()
         .getText();
 ```
 
-`renderDirectToolResult(...)` là hàm của ứng dụng để chuyển kết quả công cụ thành kiểu trả về cuối. Nếu method không trả `String`, hãy thay kiểu trả về theo hợp đồng endpoint. Không gửi tiếp kết quả `returnDirect` trở lại mô hình.
+`renderDirectToolResult(...)` is an application function that converts the tool result into the final return type. If the method does not return `String`, adjust the return type to match your endpoint contract. Do not send `returnDirect` results back to the model.
 
-`executeToolCalls(...)` xử lý các tool call có trong response. Nếu một response chứa nhiều tool call và chỉ một số call cần phê duyệt, không chuyển cả response cho manager trước khi quyết định. Hãy kiểm tra toàn bộ batch và tạm dừng nếu còn call chưa được duyệt. Nếu cần pause/resume từng call mà vẫn giữ vòng lặp advisor, cân nhắc Tool Call Confirmation; nếu cần chính sách dispatch riêng cho từng call, ứng dụng phải tự xây dựng bước điều phối phù hợp.
+`executeToolCalls(...)` processes the tool calls present in the response. If a response contains multiple tool calls and only some require approval, do not pass the entire response to the manager before making a decision. Inspect the whole batch and pause if any call still lacks approval. If you need per-call pause/resume while keeping the advisor loop, consider Tool Call Confirmation; if you need custom per-call dispatch policies, the application must implement the appropriate orchestration step itself.
 
-Điểm dễ bỏ sót là phải tắt auto-registration ở cả request đầu tiên và mọi request tiếp theo. Nếu quên ở một vòng sau, `ToolCallingAdvisor` có thể được thêm lại và framework tiếp tục tự chạy vòng lặp, làm mất quyền kiểm soát mà ứng dụng vừa thiết lập.
+An easy mistake to overlook is forgetting to disable auto-registration on both the initial request and every subsequent request. If you omit it on a later round, `ToolCallingAdvisor` can be re-added and the framework will resume running the loop automatically, taking away the control the application just established.
 
-## Tự điều phối trực tiếp bằng ChatModel trong Spring AI 2.x
+## Manually Orchestrating Directly with ChatModel in Spring AI 2.x
 
-Nếu không cần advisor chain của `ChatClient`, có thể gọi `ChatModel` trực tiếp. Trong 2.x, `ChatModel` không tự chạy tool loop, nên không cần cấu hình opt out:
+If you do not need `ChatClient`'s advisor chain, you can call `ChatModel` directly. In 2.x, `ChatModel` does not run a tool loop automatically, so no opt-out configuration is required:
 
 ```java
 ToolCallback[] tools = ToolCallbacks.from(new WeatherTools());
@@ -187,7 +187,7 @@ int maxIterations = 8;
 
 while (response.hasToolCalls()) {
     if (++iteration > maxIterations) {
-        throw new IllegalStateException("Đã vượt giới hạn vòng tool calling");
+        throw new IllegalStateException("Exceeded tool calling round limit");
     }
 
     ToolExecutionResult result = toolCallingManager.executeToolCalls(prompt, response);
@@ -203,13 +203,13 @@ while (response.hasToolCalls()) {
 return response.getResult().getOutput().getText();
 ```
 
-Ở đường này, `ChatModel` chỉ gửi tool definitions và trả response. `ToolCallingManager` thực thi tool call và tạo conversation history có assistant tool-call message cùng tool response message. Caller gửi lịch sử đó trong prompt kế tiếp.
+On this path, `ChatModel` only sends tool definitions and returns responses. `ToolCallingManager` executes tool calls and produces a conversation history containing the assistant tool-call message and tool response messages. The caller passes that history in the next prompt.
 
-Trong Spring Boot có auto-configuration, `ToolCallingManager` thường đã có bean mặc định. Chỉ tự tạo manager khi ứng dụng cần cấu hình riêng hoặc không dùng auto-configuration; tránh tạo nhiều manager với policy khác nhau mà không có chủ đích.
+In Spring Boot with auto-configuration, a default `ToolCallingManager` bean is usually already available. Only instantiate a manager yourself when the application needs custom configuration or does not use auto-configuration; avoid creating multiple managers with differing policies unintentionally.
 
-## Spring AI 1.x: vòng lặp thủ công với ToolCallingManager
+## Spring AI 1.x: Manual Loop with ToolCallingManager
 
-Ví dụ đầy đủ cho đường `ChatModel` trong 1.x:
+Full example for the `ChatModel` path in 1.x:
 
 ```java
 ToolCallback[] tools = ToolCallbacks.from(new CustomerTools());
@@ -228,7 +228,7 @@ int maxIterations = 8;
 
 while (response.hasToolCalls()) {
     if (++iteration > maxIterations) {
-        throw new IllegalStateException("Đã vượt giới hạn vòng tool calling");
+        throw new IllegalStateException("Exceeded tool calling round limit");
     }
 
     ToolExecutionResult result = toolCallingManager.executeToolCalls(prompt, response);
@@ -244,117 +244,117 @@ while (response.hasToolCalls()) {
 return response.getResult().getOutput().getText();
 ```
 
-Khác biệt chính với ví dụ 2.x là cờ `internalToolExecutionEnabled(false)`. Nếu bỏ cờ này trong 1.x, `ChatModel` có thể tự thực thi tool trước khi caller nhận được response; khi đó vòng lặp thủ công không còn kiểm soát được điểm dừng.
+The key difference from the 2.x example is the `internalToolExecutionEnabled(false)` flag. If you omit this flag in 1.x, `ChatModel` may execute tools automatically before the caller receives the response; at that point, the manual loop no longer controls the stopping point.
 
-## Không phải lúc nào cũng cần tắt toàn bộ vòng lặp
+## You Do Not Always Need to Disable the Entire Loop
 
-Tắt tự động điều phối là cách mạnh nhất để nắm từng bước, nhưng nó cũng chuyển nhiều trách nhiệm sang ứng dụng. Trước khi opt out, hãy xác định bạn thực sự cần kiểm soát điều gì.
+Disabling automatic orchestration is the strongest way to control each step, but it also shifts many responsibilities onto the application. Before opting out, determine what you actually need to control.
 
-| Nhu cầu | Cách tiếp cận nên cân nhắc |
+| Need | Approach to Consider |
 |---|---|
-| Cần người dùng duyệt một tool call nhạy cảm | Dùng Tool Call Confirmation để tạm dừng vòng lặp tại điểm cần duyệt. |
-| Muốn ghi nhận hoặc phát tiến độ mỗi lượt | Đặt custom advisor bên trong vòng `ToolCallingAdvisor`; không nhất thiết phải tự viết loop. |
-| Muốn thay đổi tool set hoặc kiểm tra điều kiện giữa các lượt | Mở rộng `ToolCallingAdvisor` bằng hook phù hợp. |
-| Muốn tự điều khiển lịch sử, phê duyệt, quota hoặc dừng theo tín hiệu bên ngoài | Tắt auto-registration và điều phối bằng `ToolCallingManager`. |
-| Không muốn advisor chain và cần tích hợp vào workflow engine khác | Gọi `ChatModel` trực tiếp và tự quản lý loop. |
+| Require user approval for a sensitive tool call | Use Tool Call Confirmation to pause the loop at the approval point. |
+| Want to log or emit progress on every turn | Place a custom advisor inside the `ToolCallingAdvisor` loop; no need to write your own loop. |
+| Want to alter the tool set or check conditions between turns | Extend `ToolCallingAdvisor` with the appropriate hooks. |
+| Want manual control over history, approval, quotas, or stopping on external signals | Disable auto-registration and orchestrate with `ToolCallingManager`. |
+| Do not want an advisor chain and need integration with another workflow engine | Call `ChatModel` directly and manage the loop yourself. |
 
-Nếu chỉ cần xem mỗi tool call, custom advisor bên trong vòng lặp thường giữ được composition, memory và observability tốt hơn. Full opt out phù hợp khi ứng dụng thực sự cần sở hữu từng iteration.
+If you only need visibility into each tool call, a custom advisor inside the loop generally preserves better composition, memory handling, and observability. Full opt-out is best when the application genuinely needs to own each iteration.
 
-## Những trách nhiệm nhận về khi tự điều phối
+## Responsibilities Assumed Under Manual Orchestration
 
-Khi vòng lặp tự động bị tắt, `ToolCallingManager` vẫn giúp phân giải và thực thi callback. Nhưng ứng dụng cần quản lý phần điều phối xung quanh:
+When the automatic loop is disabled, `ToolCallingManager` still helps resolve and execute callbacks. However, the application must manage the surrounding orchestration:
 
-- **Lịch sử hội thoại:** luôn giữ assistant message chứa tool call và tool response tương ứng. Dùng `ToolExecutionResult.conversationHistory()` làm đầu vào cho lượt tiếp theo; không chỉ gửi lại câu hỏi ban đầu.
-- **Tập công cụ:** giữ đúng callback/ToolCallingChatOptions ở các vòng sau; kiểm tra tên tool duy nhất và allowlist theo request.
-- **Authorization:** xác thực người dùng và kiểm tra quyền trên từng tài nguyên ở thời điểm thực thi. Mô hình chọn tool không phải là phê duyệt.
-- **Phê duyệt:** dừng trước khi chạy thao tác có tác động nếu cần xác nhận của con người; không thực thi trước rồi mới hỏi.
-- **Giới hạn vòng:** đặt `maxIterations`, timeout tổng, ngân sách token/chi phí và điều kiện dừng theo nghiệp vụ.
-- **Giới hạn tool call:** giữ giới hạn của `ToolCallingManager` theo từng tool và tổng số lần gọi trong lượt. Giới hạn vòng LLM và giới hạn tool call là hai lớp khác nhau.
-- **Lỗi:** phân biệt lỗi JSON, lỗi phân quyền, lỗi nghiệp vụ và lỗi hạ tầng; không lặp vô hạn khi tool thất bại.
-- **`returnDirect`:** nếu `ToolExecutionResult.returnDirect()` là `true`, kết thúc loop và trả kết quả theo hợp đồng của ứng dụng.
-- **Observability:** tự ghi nhận thời gian, số lượt, tool name và trạng thái. Khi tự điều khiển ngoài advisor loop, các advisor/observation vốn chạy bên trong vòng tự động có thể không còn được áp dụng cho từng iteration.
-- **Đồng thời và hủy:** hỗ trợ cancellation, timeout và không chia sẻ mutable conversation state giữa các request.
+- **Conversation history:** always keep the assistant message containing the tool call and the corresponding tool responses. Use `ToolExecutionResult.conversationHistory()` as input for the next turn; do not resend only the initial question.
+- **Tool set:** keep the right callbacks/`ToolCallingChatOptions` across subsequent rounds; verify unique tool names and per-request allowlists.
+- **Authorization:** authenticate the user and check permissions on each resource at execution time. The model selecting a tool does not constitute authorization.
+- **Approval:** pause before running impactful operations if human confirmation is required; never execute first and ask afterward.
+- **Round limits:** enforce `maxIterations`, overall timeout, token/cost budgets, and domain-specific stopping conditions.
+- **Tool call limits:** preserve `ToolCallingManager` per-tool and total-call limits per turn. LLM round limits and tool call limits are two distinct layers.
+- **Errors:** distinguish JSON errors, authorization errors, business errors, and infrastructure failures; never loop indefinitely when a tool fails.
+- **`returnDirect`:** if `ToolExecutionResult.returnDirect()` is `true`, exit the loop and return the result according to the application's contract.
+- **Observability:** record latency, turn counts, tool names, and status yourself. When orchestrating manually outside the advisor loop, advisors/observations that normally run inside the automatic loop may no longer apply to each iteration.
+- **Concurrency and cancellation:** support cancellation and timeouts, and never share mutable conversation state across requests.
 
-## Giữ giới hạn và bảo mật khi gọi ToolCallingManager
+## Preserving Limits and Security When Calling ToolCallingManager
 
-`ToolCallingManager` không biến arguments do mô hình tạo thành dữ liệu đáng tin cậy. Trước khi thực thi, hãy kiểm tra tên tool trong allowlist của request, xác thực dữ liệu và truyền user/tenant qua `ToolContext` từ security context của ứng dụng.
+`ToolCallingManager` does not make model-generated arguments trustworthy. Before execution, verify the tool name against the request's allowlist, validate inputs, and pass user/tenant identity via `ToolContext` from the application's security context.
 
-Spring AI 2.1.0 có giới hạn số lần gọi mặc định trong `DefaultToolCallingManager` (40 lần cho mỗi tool và 150 lần tổng trong một lượt). Có thể cấu hình `spring.ai.tools.limits.*` hoặc builder tương ứng. Không dùng `maxIterations` thay cho các giới hạn này: một iteration có thể chứa nhiều tool call, còn một tool call có thể dẫn đến một lượt mô hình tiếp theo.
+Spring AI 2.1.0 includes default call limits in `DefaultToolCallingManager` (40 calls per tool and 150 total calls per turn). These can be configured via `spring.ai.tools.limits.*` or the corresponding builder. Do not use `maxIterations` as a substitute for these limits: one iteration can contain multiple tool calls, and one tool call can trigger another model turn.
 
-Với thao tác ghi, cần tính đến retry và gọi trùng. Dùng idempotency key, kiểm tra trạng thái trước khi chuyển đổi, audit event và xác nhận của người dùng theo chính sách. Đặt timeout cho từng tool và tổng request.
+For write operations, account for retries and duplicate invocations. Use idempotency keys, verify state before transitioning, emit audit events, and require user confirmation per policy. Set timeouts for each tool and for the overall request.
 
-## Streaming khi tự điều phối
+## Streaming Under Manual Orchestration
 
-Với `.stream()`, không thực thi tool từ các mảnh arguments chưa hoàn chỉnh. Một tool call chỉ được thực thi khi response đã được tổng hợp thành `ChatResponse` hoàn chỉnh. Spring AI cung cấp `ChatClientMessageAggregator` để gom các chunk của từng iteration; ứng dụng có thể đồng thời chuyển tiếp chunk tới SSE/WebSocket.
+With `.stream()`, do not execute a tool from incomplete argument fragments. A tool call must only be executed once the response has been aggregated into a complete `ChatResponse`. Spring AI provides `ChatClientMessageAggregator` to collect chunks for each iteration; the application can forward chunks to SSE/WebSocket simultaneously.
 
-Luồng tổng quát:
+General flow:
 
-1. Gọi `.stream()` với auto-registration tắt.
-2. Chuyển tiếp chunk tới subscriber để hiển thị tiến độ.
-3. Dùng aggregator để tạo `ChatClientResponse` hoàn chỉnh.
-4. Kiểm tra `chatResponse().hasToolCalls()`.
-5. Nếu có, thực thi bằng `ToolCallingManager`, tạo prompt từ conversation history rồi bắt đầu stream tiếp theo.
-6. Nếu không có, kết thúc bằng nội dung cuối.
+1. Call `.stream()` with auto-registration disabled.
+2. Forward chunks to subscribers to display progress.
+3. Use the aggregator to assemble a complete `ChatClientResponse`.
+4. Check `chatResponse().hasToolCalls()`.
+5. If present, execute via `ToolCallingManager`, build a prompt from the conversation history, and start the next stream.
+6. If absent, finish with the final content.
 
-Streaming thủ công phức tạp hơn đường blocking vì phải quản lý subscription, aggregation, cancellation và lỗi của từng Flux. Chỉ triển khai khi UI hoặc workflow thật sự cần các chunk trung gian.
+Manual streaming is more complex than the blocking path because you must manage subscriptions, aggregation, cancellation, and errors for each Flux. Implement it only when the UI or workflow genuinely requires intermediate chunks.
 
-## Kiểm thử cơ chế opt out
+## Testing the Opt-Out Mechanism
 
-Kiểm thử phải chứng minh framework không tự chạy tool và ứng dụng chỉ thực thi sau khi chủ động gọi manager.
+Tests must prove that the framework does not run tools automatically and that the application executes them only after explicitly invoking the manager.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Spring AI 2.x, opt out theo request | Response đầu tiên giữ tool call; callback chưa chạy. |
-| Spring AI 2.x, auto-registration mặc định | `ToolCallingAdvisor` thực thi tool và lặp cho tới câu trả lời cuối. |
-| Spring AI 2.x, global property tắt | Các request từ auto-configured ChatClient không tự chạy tool call. |
-| Spring AI 1.x, `internalToolExecutionEnabled(false)` | `ChatModel` trả tool call thô; callback chưa chạy. |
-| Spring AI 1.x, bỏ cờ opt out | Hành vi internal tool execution mặc định có thể chạy trước khi caller nhận response. |
-| Response không có tool call | Loop kết thúc và trả văn bản cuối. |
-| Một response có nhiều tool call | Tất cả call hợp lệ được kiểm tra và xử lý đúng chính sách. |
-| Tool call không nằm trong allowlist | Không callback nào ngoài allowlist được thực thi. |
-| Tool yêu cầu phê duyệt | Loop dừng trước khi thực thi và chỉ tiếp tục sau quyết định hợp lệ. |
-| Tool trả `returnDirect` | Không gửi tool result sang lượt model tiếp theo. |
-| Model lặp tool call | Vượt `maxIterations` hoặc quota thì loop dừng an toàn. |
-| Tool timeout hoặc ném exception | Lỗi được xử lý theo policy, không lặp vô hạn. |
-| Hai request đồng thời | Conversation history, context và danh sách tool không bị trộn. |
+| Spring AI 2.x, per-request opt-out | First response retains tool calls; callbacks have not run yet. |
+| Spring AI 2.x, default auto-registration | `ToolCallingAdvisor` executes tools and loops until the final answer. |
+| Spring AI 2.x, global property disabled | Requests from the auto-configured ChatClient do not run tool calls automatically. |
+| Spring AI 1.x, `internalToolExecutionEnabled(false)` | `ChatModel` returns raw tool calls; callbacks have not run yet. |
+| Spring AI 1.x, opt-out flag omitted | Default internal tool execution behavior may run before the caller receives the response. |
+| Response without tool calls | Loop terminates and returns final text. |
+| Single response with multiple tool calls | All valid calls are checked and processed according to policy. |
+| Tool call not in allowlist | No callback outside the allowlist is executed. |
+| Tool requiring approval | Loop pauses before execution and resumes only after a valid decision. |
+| Tool returning `returnDirect` | Tool result is not sent to a subsequent model turn. |
+| Model repeating tool calls | Exceeding `maxIterations` or quota stops the loop safely. |
+| Tool timeout or thrown exception | Error is handled according to policy without infinite looping. |
+| Two concurrent requests | Conversation history, context, and tool lists are not mixed. |
 
-Nên dùng model giả lập để tạo response có/không có tool call, nhiều tool call, lỗi và chuỗi nhiều iteration. Integration test cần xác minh số lần gọi callback, nội dung conversation history và việc opt out được áp dụng ở mọi request trong loop.
+Use a mocked model to generate responses with/without tool calls, multiple tool calls, errors, and multi-iteration sequences. Integration tests should verify callback invocation counts, conversation history contents, and that opt-out is applied to every request in the loop.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Tạo luồng hỗ trợ khách hàng cần phê duyệt trước khi hoàn tiền:
+Create a customer support flow requiring approval before issuing a refund:
 
-1. Tạo `refundTools` gồm công cụ đọc chi tiết đơn và công cụ yêu cầu hoàn tiền.
-2. Trong Spring AI 2.1.0, tắt auto-registration theo request bằng `AdvisorParams.toolCallingAdvisorAutoRegister(false)`.
-3. Gửi câu hỏi đầu tiên và đọc `ChatClientResponse.chatResponse()`.
-4. Nếu mô hình yêu cầu tra cứu, kiểm tra allowlist rồi gọi `ToolCallingManager.executeToolCalls(...)`.
-5. Nếu mô hình yêu cầu hoàn tiền, dừng loop và tạo yêu cầu phê duyệt cho nhân viên; chưa thực thi callback ghi.
-6. Sau khi được duyệt, thực thi hành động bằng luồng được kiểm soát, cập nhật conversation history và gọi mô hình tiếp nếu cần.
-7. Đặt giới hạn tối đa 6 iteration, giới hạn tool call và timeout.
-8. Viết test chứng minh callback hoàn tiền không chạy trước khi phê duyệt.
-9. Viết một ví dụ 1.0.x với `internalToolExecutionEnabled(false)` và ghi rõ khác biệt API.
+1. Create `refundTools` containing a tool to read order details and a tool to request a refund.
+2. In Spring AI 2.1.0, disable auto-registration per request using `AdvisorParams.toolCallingAdvisorAutoRegister(false)`.
+3. Send the initial question and inspect `ChatClientResponse.chatResponse()`.
+4. If the model requests a lookup, check the allowlist and call `ToolCallingManager.executeToolCalls(...)`.
+5. If the model requests a refund, pause the loop and create an approval request for a staff member; do not execute the write callback yet.
+6. Once approved, execute the action through a controlled flow, update the conversation history, and call the model again if needed.
+7. Configure a maximum limit of 6 iterations, tool call limits, and timeouts.
+8. Write a test proving the refund callback does not run before approval.
+9. Write a 1.0.x example with `internalToolExecutionEnabled(false)` and document the API differences.
 
-Bạn hoàn thành khi có thể chỉ ra chính xác tầng nào đang tự điều phối trong phiên bản dự án, chứng minh opt out ngăn callback tự chạy và chứng minh ứng dụng chỉ thực thi các tool call đã qua kiểm tra.
+You are done when you can pinpoint which layer performs orchestration in your project's version, prove that opting out prevents callbacks from running automatically, and verify that the application executes only validated tool calls.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Đã xác định phiên bản Spring AI và API đang dùng (`ChatClient` hay `ChatModel`).
-- [ ] Với 1.x, đã đặt `internalToolExecutionEnabled(false)` khi cần tự điều khiển `ChatModel` loop.
-- [ ] Với 2.x `ChatClient`, đã tắt auto-registration theo request hoặc bằng property toàn cục.
-- [ ] Với 2.x `ChatModel` trực tiếp, không dựa vào cờ 1.x để tắt loop nội bộ đã bị loại bỏ.
-- [ ] Mọi request tiếp theo trong loop thủ công đều giữ trạng thái opt out.
-- [ ] Dùng `chatClientResponse()`/`ChatResponse` để phát hiện tool call thay vì chỉ đọc `.content()`.
-- [ ] Dùng `ToolCallingManager` và `ToolExecutionResult.conversationHistory()` để thực thi và nối lịch sử đúng thứ tự.
-- [ ] Xử lý `returnDirect`, lỗi, phê duyệt và trường hợp không có tool call.
-- [ ] Có `maxIterations`, timeout, quota tool call và điều kiện hủy.
-- [ ] Allowlist, authentication và authorization được kiểm tra trước mỗi lần dispatch.
-- [ ] Context và lịch sử hội thoại được cô lập theo request.
-- [ ] Đã đánh giá observability/advisors bị bỏ qua khi tự điều khiển ngoài vòng advisor.
-- [ ] Có unit test và integration test cho cả đường tự động lẫn thủ công.
+- [ ] Identified the Spring AI version and API in use (`ChatClient` or `ChatModel`).
+- [ ] For 1.x, set `internalToolExecutionEnabled(false)` when manual control over the `ChatModel` loop is needed.
+- [ ] For 2.x `ChatClient`, disabled auto-registration per request or via the global property.
+- [ ] For 2.x `ChatModel` directly, not relying on the 1.x flag to disable an internal loop that no longer exists.
+- [ ] Every subsequent request in the manual loop preserves the opt-out state.
+- [ ] Using `chatClientResponse()`/`ChatResponse` to detect tool calls rather than only reading `.content()`.
+- [ ] Using `ToolCallingManager` and `ToolExecutionResult.conversationHistory()` to execute and append history in order.
+- [ ] Handled `returnDirect`, errors, approvals, and the no-tool-call case.
+- [ ] Configured `maxIterations`, timeouts, tool call quotas, and cancellation conditions.
+- [ ] Allowlist, authentication, and authorization are checked before every dispatch.
+- [ ] Context and conversation history are isolated per request.
+- [ ] Evaluated observability/advisors bypassed when orchestrating outside the advisor loop.
+- [ ] Unit and integration tests cover both automatic and manual paths.
 
-Tắt vòng lặp tự động là thay đổi quyền điều phối: framework ngừng tự thực thi và caller nhận trách nhiệm quản lý từng iteration. Hãy chọn đúng cơ chế của phiên bản, giữ lịch sử hội thoại, kiểm tra từng tool call và đặt giới hạn rõ ràng để vòng thủ công vẫn an toàn và có thể vận hành.
+Disabling the automatic loop shifts orchestration ownership: the framework stops executing automatically and the caller takes responsibility for managing each iteration. Choose the right mechanism for your version, preserve conversation history, validate every tool call, and set clear limits so the manual loop remains safe and operable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 – ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)

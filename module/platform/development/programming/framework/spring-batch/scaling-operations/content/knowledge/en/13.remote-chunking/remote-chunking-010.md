@@ -1,192 +1,192 @@
-# Remote chunking so với partitioning trong Spring Batch
+# Remote Chunking vs. Partitioning in Spring Batch
 
-**Remote chunking** và **partitioning** đều giúp Spring Batch xử lý workload lớn bằng nhiều đơn vị công việc song song, nhưng chúng **chia việc ở hai ranh giới khác nhau**. Remote chunking giữ `ItemReader` ở manager rồi gửi **dữ liệu item đã đọc** tới worker để xử lý/ghi. Partitioning chia **phạm vi dữ liệu** thành nhiều `StepExecution`; mỗi worker thực thi một step trên phần dữ liệu của riêng mình và thường **tự đọc** phạm vi ấy.
+**Remote chunking** and **partitioning** both enable Spring Batch to process large workloads across parallel units of work, yet they **split work at two different boundaries**. Remote chunking keeps the `ItemReader` on the manager and ships **already-read item data** to workers to process and write. Partitioning splits the **data range** into multiple `StepExecution`s; each worker executes a full step over its own slice and typically **reads** that slice itself.
 
-Đây không chỉ là khác biệt về số lượng thread hoặc máy. Nó quyết định nơi đặt nút thắt đọc dữ liệu, kích thước message qua broker, cách lưu metadata, ranh giới transaction, cơ chế retry/restart và khả năng mở rộng khi nguồn/đích trở nên quá tải.
+This is more than a difference in thread or machine counts. It determines where the read bottleneck sits, message sizes crossing the broker, how metadata is persisted, transaction boundaries, retry/restart mechanics, and how the system scales when sources or targets saturate.
 
-Bài thuộc chương **Remote Chunking** trong module **SPRING_BATCH_SCALING_OPERATIONS**, phục vụ mục tiêu mở rộng Spring Batch qua multi-threaded step, parallel steps, local/remote partitioning và mô hình phân tán. Sau bài học, bạn có thể chọn mô hình dựa trên **đo throughput, giới hạn nguồn/đích, tính đúng đắn khi chạy lại và chi phí vận hành**, thay vì mặc định “remote” đồng nghĩa nhanh hơn.
+This lesson belongs to the **Remote Chunking** chapter in the **SPRING_BATCH_SCALING_OPERATIONS** module, supporting Spring Batch scaling across multi-threaded steps, parallel steps, local/remote partitioning, and distributed execution. After this lesson, you will be able to select a pattern based on **throughput measurements, source/target limits, restart correctness, and operational cost**, rather than assuming "remote" automatically means faster.
 
-## 1. Phân biệt ngay trong một câu
+## 1. Distinguish Them in One Sentence
 
-- **Remote chunking:** *Manager đọc từng item → gom chunk → gửi chính các item sang worker → worker process/write → trả `ChunkResponse`.*
-- **Partitioning:** *Manager tạo các partition và `StepExecution` → worker thực thi cả step trên phạm vi được phân công → worker tự reader/process/writer → trả trạng thái `StepExecution` hoặc cập nhật repository để manager tổng hợp.*
-- **Local partitioning:** Worker partition chạy trên thread khác **trong cùng JVM**, thường do `TaskExecutorPartitionHandler` điều phối.
-- **Remote partitioning:** Worker partition chạy trên **JVM/máy khác**, thường qua Spring Batch Integration và middleware hoặc cơ chế theo dõi repository phù hợp.
+- **Remote chunking:** *Manager reads items → assembles chunks → sends the items themselves to workers → workers process/write → return `ChunkResponse`.*
+- **Partitioning:** *Manager creates partitions and `StepExecution`s → workers execute the full step over their assigned ranges → workers run their own reader/processor/writer → return `StepExecution` status or update the repository for manager aggregation.*
+- **Local partitioning:** Partition workers run on separate threads **inside the same JVM**, typically coordinated by `TaskExecutorPartitionHandler`.
+- **Remote partitioning:** Partition workers run on **separate JVMs/hosts**, typically via Spring Batch Integration and middleware or appropriate repository tracking.
 
-Khi nói “remote chunking so với partitioning”, nên so sánh theo **hai cấp**: remote chunking với *partitioning nói chung* và với **remote partitioning** (lựa chọn phân tán gần nhất).
+When saying "remote chunking vs. partitioning," compare at **two levels**: remote chunking against *partitioning in general* and against **remote partitioning** (the closest distributed alternative).
 
-| Tiêu chí | Remote chunking | Local partitioning | Remote partitioning |
+| Criterion | Remote Chunking | Local Partitioning | Remote Partitioning |
 | --- | --- | --- | --- |
-| Đơn vị chia việc | Một chunk **item đã được đọc** | Một `StepExecution` theo phạm vi dữ liệu | Một `StepExecution` theo phạm vi dữ liệu |
-| Nơi đọc | Manager | Worker step trong cùng JVM | Worker step ở JVM khác |
-| Nơi process/write | Worker từ xa | Worker thread cục bộ | Worker JVM từ xa |
-| Dữ liệu gửi qua broker | Request chứa **nhiều item** và metadata chunk | Không bắt buộc có broker | Thường là **yêu cầu thực thi partition**, không phải toàn bộ item |
-| Repository | Manager quản lý step và checkpoint đọc | StepExecution riêng cho partition | StepExecution riêng cho partition, thường sử dụng repository chia sẻ |
-| Tăng tốc phần đọc | Không tự động: reader manager vẫn là điểm chung | Có thể, nếu nhiều reader vùng độc lập | Có thể, nếu nguồn hỗ trợ nhiều reader độc lập |
-| Tăng tốc process/write | Có | Có | Có |
-| Giới hạn quy mô | Manager reader, broker, worker và đích | CPU, heap, thread và DB trên một JVM/máy | Năng lực nhiều worker, nguồn/đích và điều phối |
-| Bài toán restart | Chunk in-flight, reply, checkpoint manager và idempotency đích | State/checkpoint từng StepExecution | State/checkpoint từng partition và giao thức request/reply |
+| Unit of work distribution | A chunk of **already-read items** | A `StepExecution` over a data range | A `StepExecution` over a data range |
+| Where reading happens | Manager | Worker step inside same JVM | Worker step on separate JVM |
+| Where processing/writing happens | Remote workers | Local worker threads | Remote worker JVMs |
+| Data sent over broker | Requests carrying **multiple items** and chunk metadata | No broker required | Typically **partition execution requests**, not all items |
+| Repository | Manager owns step and read checkpoint | Separate `StepExecution` per partition | Separate `StepExecution` per partition, typically via shared repository |
+| Speeds up reading | Not automatically: manager reader remains shared | Potentially, with independent range readers | Potentially, if source supports multiple independent readers |
+| Speeds up processing/writing | Yes | Yes | Yes |
+| Scale limits | Manager reader, broker, workers, and target | CPU, heap, threads, and DB on one JVM/host | Multi-worker capacity, source/target, and coordination |
+| Restart concerns | In-flight chunks, replies, manager checkpoint, target idempotency | Per-`StepExecution` state/checkpoints | Per-partition state/checkpoints and request/reply protocol |
 
-**Cảnh báo về thuật ngữ:** Một số tài liệu dùng “partitioning” để chỉ cả local và remote. Vì thế, phát biểu “partitioning không dùng broker” là sai nếu đang nói tới **remote partitioning**; ngược lại, “partitioning luôn phải có message broker” cũng sai vì **local partitioning** có thể chỉ cần `TaskExecutor`.
+**Terminology warning:** Some documentation uses "partitioning" to refer to both local and remote forms. Thus, saying "partitioning uses no broker" is wrong when referring to **remote partitioning**; conversely, saying "partitioning always needs a message broker" is also wrong because **local partitioning** can use just a `TaskExecutor`.
 
-## 2. Hai sơ đồ: dữ liệu đi qua đâu?
+## 2. Two Diagrams: Where Does the Data Flow?
 
-### Remote chunking — payload item đi qua manager và broker
+### Remote Chunking — Item Payloads Flow Through Manager and Broker
 
 ```mermaid
 flowchart LR
-    SOURCE["Nguồn dữ liệu"] --> MR["Manager: ItemReader"]
-    MR --> CH["Manager: gom chunk"]
-    CH --> RQ["Broker: ChunkRequest chứa item"]
+    SOURCE["Data source"] --> MR["Manager: ItemReader"]
+    MR --> CH["Manager: assemble chunk"]
+    CH --> RQ["Broker: ChunkRequest with items"]
     RQ --> W1["Worker A: process/write"]
     RQ --> W2["Worker B: process/write"]
     RQ --> W3["Worker C: process/write"]
-    W1 --> DEST["DB / API đích"]
+    W1 --> DEST["Target DB / API"]
     W2 --> DEST
     W3 --> DEST
     W1 --> REP["Broker: ChunkResponse"]
     W2 --> REP
     W3 --> REP
-    REP --> AGG["Manager: đối chiếu reply"]
+    REP --> AGG["Manager: correlate replies"]
 ```
 
-Manager thường là **một luồng đọc có trạng thái** của step; nó chịu trách nhiệm cung cấp item cho tất cả worker. Chạy thêm nhiều worker chỉ tăng năng lực tiêu thụ nếu manager có đủ item để gửi.
+The manager typically hosts **one stateful reading stream** for the step; it is responsible for supplying items to every worker. Running more workers increases consumption capacity only if the manager feeds enough items.
 
-### Remote partitioning — mỗi worker tự đọc phạm vi dữ liệu
+### Remote Partitioning — Each Worker Reads Its Own Data Range
 
 ```mermaid
 flowchart LR
     M["Manager: Partitioner + StepExecutionSplitter"] --> REQ["Broker: StepExecutionRequest"]
-    REQ --> A["Worker A: Step với range A"]
-    REQ --> B["Worker B: Step với range B"]
-    REQ --> C["Worker C: Step với range C"]
-    SRC["Nguồn dữ liệu"] --> A
+    REQ --> A["Worker A: Step for range A"]
+    REQ --> B["Worker B: Step for range B"]
+    REQ --> C["Worker C: Step for range C"]
+    SRC["Data source"] --> A
     SRC --> B
     SRC --> C
-    A --> OUT["DB / API đích"]
+    A --> OUT["Target DB / API"]
     B --> OUT
     C --> OUT
-    A --> REPO["JobRepository chia sẻ"]
+    A --> REPO["Shared JobRepository"]
     B --> REPO
     C --> REPO
     A --> RES["Reply StepExecution / status"]
     B --> RES
     C --> RES
-    RES --> JOIN["Manager tổng hợp partition"]
+    RES --> JOIN["Manager aggregates partitions"]
 ```
 
-Trong remote partitioning, broker thường mang **thông tin phân công**, chẳng hạn định danh StepExecution và tên step; dữ liệu lớn không phải đi qua reader của manager. Worker có thể phải truy cập nguồn, repository và hệ thống đích từ xa. Tùy implementation, manager tổng hợp qua message reply hoặc theo dõi JobRepository; không phải mọi deployment đều có cùng topology reply.
+In remote partitioning, the broker typically carries **assignment metadata**, such as `StepExecution` identifiers and step names; bulk item data does not traverse the manager's reader. Workers may need remote access to the source, repository, and target system. Depending on the implementation, the manager aggregates via reply messages or polls `JobRepository`; not every deployment shares the same reply topology.
 
-Một sai lầm kiến trúc phổ biến là chọn remote chunking vì có “nhiều server”, trong khi bottleneck chính chính là **reader tuần tự** mà remote chunking không phân phối sang worker.
+A common architectural mistake is picking remote chunking simply because you have "multiple servers," when the actual bottleneck is a **sequential reader** that remote chunking never distributes to workers.
 
-## 3. Khác biệt căn bản: chunk so với partition
+## 3. Fundamental Difference: Chunk vs. Partition
 
-**Chunk** là đơn vị gom item để xử lý/ghi và quản lý commit trong một step. Chunk size thường được biểu diễn bằng số item. Với 2.400.000 item và chunk size 200, manager có thể phát khoảng:
+A **Chunk** is the batching unit for processing, writing, and transaction commits inside a step. Chunk size is typically expressed as an item count. With 2,400,000 items and chunk size 200, the manager dispatches roughly:
 
 \[
 M_{\text{chunks}}\approx
-\left\lceil\frac{2.400.000}{200}\right\rceil
-=12.000 \text{ chunk}
+\left\lceil\frac{2,400,000}{200}\right\rceil
+=12,000 \text{ chunks}
 \]
 
-Mỗi chunk có thể chứa nhiều item DTO đã serialize. Các chunk từ một remote chunking step được phân phát cho worker thông qua broker và response được manager theo dõi.
+Each chunk can hold many serialized item DTOs. Chunks from a single remote chunking step are distributed to workers through the broker, with responses tracked by the manager.
 
-**Partition** là một **lần thực thi step độc lập về metadata**, có tên và `ExecutionContext` riêng. Ví dụ partition theo dải ID:
+A **Partition** is an **independent step execution in metadata**, with its own name and `ExecutionContext`. For example, partitioning by ID range:
 
 | Partition | `minId` | `maxId` | Worker |
 | --- | ---: | ---: | --- |
-| `partition0` | 1 | 300.000 | Worker A |
-| `partition1` | 300.001 | 600.000 | Worker B |
-| `partition2` | 600.001 | 900.000 | Worker C |
-| `partition3` | 900.001 | 1.200.000 | Worker D |
+| `partition0` | 1 | 300,000 | Worker A |
+| `partition1` | 300,001 | 600,000 | Worker B |
+| `partition2` | 600,001 | 900,000 | Worker C |
+| `partition3` | 900,001 | 1,200,000 | Worker D |
 
-Mỗi partition có thể **tiếp tục chia thành nhiều chunk nội bộ**: partitioning và chunk-oriented step **không loại trừ nhau**. Một partition xử lý 300.000 item với commit interval 200 sẽ có nhiều lần chunk commit và checkpoint trong `StepExecution` của riêng mình.
+Each partition can **still split work into internal chunks**: partitioning and chunk-oriented steps are **not mutually exclusive**. A partition handling 300,000 items with a commit interval of 200 executes many chunk commits and checkpoints inside its own `StepExecution`.
 
-| Câu hỏi | Remote chunking | Partitioning |
+| Question | Remote Chunking | Partitioning |
 | --- | --- | --- |
-| “Chunk size = 200” nghĩa là gì? | Manager tạo request chứa tối đa khoảng 200 item | Mỗi worker chunk step có thể commit 200 item/lần |
-| “Grid size = 8” nghĩa là gì? | Không phải nút chia reader chính của remote chunking | Partitioner nhận gợi ý tạo khoảng 8 partition |
-| Số đơn vị metadata chính | Manager step + quản lý các chunk đang xử lý | Nhiều `StepExecution` partition |
-| Một worker xử lý xong gì? | Một message chunk | Một partition step gồm nhiều chunk |
-| Có thể chia dữ liệu đọc ở worker? | Không theo mô hình remote chunking chuẩn | Có, nếu partitioner và reader theo context đúng |
+| What does "Chunk size = 200" mean? | Manager builds requests containing up to ~200 items | Each worker chunk step commits ~200 items at a time |
+| What does "Grid size = 8" mean? | Not the primary reader-splitting knob for remote chunking | Hint to the `Partitioner` to create roughly 8 partitions |
+| Primary metadata units | One manager step + tracking of in-flight chunks | Multiple partition `StepExecution`s |
+| What does a worker finish? | One chunk message | One partition step composed of many chunks |
+| Can reading be split across workers? | Not in standard remote chunking | Yes, with proper `Partitioner` and context-driven reader |
 
-Giá trị `gridSize` chỉ là **gợi ý** cho `Partitioner.partition(gridSize)`; số partition thật phụ thuộc cách partitioner viết. Không lấy `gridSize` làm định nghĩa cứng cho số JVM worker.
+The `gridSize` parameter is only a **hint** to `Partitioner.partition(gridSize)`; the actual partition count depends on your partitioner implementation. Never treat `gridSize` as a hard definition of worker JVM count.
 
-## 4. So sánh JobRepository, trạng thái và phạm vi checkpoint
+## 4. Comparing `JobRepository`, State, and Checkpoint Scope
 
-Đây là khác biệt quyết định đối với retry/restart:
+This is the decisive difference for retry and restart behavior:
 
-| Khía cạnh | Remote chunking | Partitioning |
+| Aspect | Remote Chunking | Partitioning |
 | --- | --- | --- |
-| Đối tượng chính | Manager `StepExecution` cho remote-chunking step | Manager step và một `StepExecution` cho mỗi partition |
-| Đọc và checkpoint | Reader manager, lưu state theo step | Reader của mỗi partition, state theo `ExecutionContext` của partition |
-| Theo dõi tiến độ chi tiết | Counters ở manager + request/reply/in-flight; log worker | Counters/status/ExecutionContext riêng cho từng partition |
-| Khi một đơn vị việc lỗi | Chunk có thể cần retry/replay; phải xem response và commit ở đích | Partition có thể FAILED; restart theo trạng thái partition và checkpoint |
-| Khi một worker JVM chết | Chuỗi request/response có thể bị gián đoạn | Partition StepExecution của worker có thể còn STARTED/FAILED và cần recovery |
-| Cơ sở biết đã ghi xong | Reply hợp lệ **và** semantics writer/transaction | Metadata partition **và** đối soát dữ liệu nghiệp vụ |
+| Primary metadata objects | Manager `StepExecution` for the remote-chunking step | Manager step plus one `StepExecution` per partition |
+| Reading and checkpoints | Manager reader, persisting state per step | Per-partition reader, state in partition `ExecutionContext` |
+| Detailed progress tracking | Manager counters + requests/replies/in-flight; worker logs | Dedicated counters/status/`ExecutionContext` per partition |
+| When one unit fails | Chunk may need retry/replay; inspect replies and target commits | Partition may become `FAILED`; restart by partition state/checkpoint |
+| When a worker JVM dies | Request/response flow may be disrupted | Worker's partition `StepExecution` may stay `STARTED`/`FAILED`, needing recovery |
+| Proof writes finished | Valid reply **and** writer/transaction semantics | Partition metadata **and** business data reconciliation |
 
-Trong remote chunking, manager **không nhận một StepExecution riêng cho từng chunk**. Trạng thái xử lý từng chunk được theo dõi qua request/reply và metadata của manager step. Vì vậy không nên áp mô hình “mỗi chunk là một partition” khi debug.
+In remote chunking, the manager **does not get a separate `StepExecution` per chunk**. Per-chunk progress is tracked via requests/replies and manager step metadata. Avoid applying a "each chunk is a partition" mental model when debugging.
 
-Trong partitioning, mỗi `StepExecution` có các bộ đếm `readCount`, `writeCount`, `commitCount`, `rollbackCount` và checkpoint riêng, thuận tiện để điều tra **partition nào chậm hoặc lỗi**.
+In partitioning, every `StepExecution` maintains its own `readCount`, `writeCount`, `commitCount`, `rollbackCount`, and checkpoint, making it straightforward to pinpoint **which partition is slow or failing**.
 
-Tuy nhiên, **metadata không thay thế dữ liệu nghiệp vụ**. Một worker có thể commit vào hệ thống đích rồi mất kết nối với repository hoặc broker; có thể cần đối soát idempotency trước khi restart. Không được đổi trạng thái repository trực tiếp bằng SQL chỉ để job “chạy lại được”.
+Still, **metadata never replaces business data verification**. A worker can commit to the target system and then lose connectivity to the repository or broker; idempotency reconciliation may be needed before restarting. Never manually edit repository status via SQL just to "make the job runnable again."
 
-## 5. Remote chunking phù hợp khi nào?
+## 5. When Does Remote Chunking Fit?
 
-Remote chunking thường là ứng viên tốt khi:
+Remote chunking is generally a strong candidate when:
 
-1. **Manager đọc nhanh và đều:** reader source có thể cấp dữ liệu nhanh hơn tổng năng lực xử lý/ghi mục tiêu.
-2. **Processor hoặc writer nặng:** tính toán CPU, enrichment, validation, gọi API hoặc ghi nhiều thao tác phức tạp.
-3. **Payload item vừa phải:** serialize và vận chuyển chunk không chiếm phần lớn thời gian, không vượt giới hạn message.
-4. **Chunk độc lập:** kết quả không phụ thuộc thứ tự hoàn thành trên nhiều worker.
-5. **Đích chịu concurrency:** DB, API và rate limit có headroom khi tăng worker.
-6. **Hệ thống chịu được redelivery:** writer idempotent hoặc có khóa nghiệp vụ/compensation khi chunk được thực thi lại.
-7. **Broker/worker sẵn sàng vận hành:** request/reply correlation, timeout, retry, DLQ, giám sát backlog và cấu hình schema/version.
+1. **Manager reads quickly and steadily:** the source reader feeds data faster than aggregate target processing/writing capacity.
+2. **Processor or writer is heavy:** CPU computation, enrichment, validation, API calls, or complex multi-step writes.
+3. **Item payloads are moderate:** serialization and chunk transport neither dominate runtime nor exceed message caps.
+4. **Chunks are independent:** outcomes do not depend on completion order across workers.
+5. **Target handles concurrency:** DB, APIs, and rate limits have headroom as workers scale.
+6. **System tolerates redelivery:** writer is idempotent or backed by business keys/compensation when chunks replay.
+7. **Broker/workers are operationally ready:** request/reply correlation, timeouts, retries, DLQs, backlog monitoring, and schema/versioning are configured.
 
-Ví dụ: manager đọc 8.000 item/giây từ một bảng đã index tốt; mỗi worker xử lý 300 item/giây vì cần chạy thuật toán nặng; broker và đích hỗ trợ tổng hơn 2.000 item/giây. Việc thêm worker có thể rút ngắn batch window.
+Example: the manager reads 8,000 items/second from a well-indexed table; each worker processes 300 items/second due to heavy algorithms; broker and target sustain over 2,000 items/second combined. Adding workers can shrink the batch window.
 
-**Không phù hợp chỉ vì item count lớn.** Nếu mỗi item là JSON 10 MB và worker xử lý chỉ 2 ms, việc gửi item qua broker có thể tốn hơn nhiều so với xử lý trực tiếp.
+**Not suitable merely because item count is high.** If each item is a 10 MB JSON document taking 2 ms for a worker to process, shipping items through a broker costs far more than processing locally.
 
-## 6. Partitioning phù hợp khi nào?
+## 6. When Does Partitioning Fit?
 
-Ưu tiên cân nhắc partitioning nếu:
+Prefer evaluating partitioning if:
 
-1. **Reader cũng cần mở rộng:** một reader manager duy nhất không đáp ứng tốc độ đọc.
-2. **Dữ liệu chia được thành các phạm vi độc lập:** theo ID, tenant, file, business date hoặc key-range.
-3. **Worker có quyền và năng lực truy cập nguồn:** reader trên worker có thể lấy chính xác phần dữ liệu được phân công.
-4. **Dữ liệu quá lớn để chuyển qua broker:** gửi chỉ metadata về phạm vi giúp giảm payload request.
-5. **Cần metadata theo phần việc:** mỗi partition có checkpoint/status/counters và đường restart riêng.
-6. **Dữ liệu có skew:** có thể chọn nhiều partition nhỏ hơn số worker để cân bằng đuôi dài, nhưng phải cân đối overhead.
-7. **Tài nguyên cho phép:** nguồn chịu được nhiều reader đồng thời, DB connection pool/IO đủ headroom.
+1. **Reading also needs scaling:** a single manager reader cannot hit target read rates.
+2. **Data splits into independent slices:** by ID, tenant, file, business date, or key range.
+3. **Workers have access and capacity to read the source:** worker readers can fetch their exact assigned slice.
+4. **Data is too bulky for the broker:** sending range metadata keeps request payloads tiny.
+5. **Per-slice metadata is needed:** each partition gets independent checkpoints, statuses, counters, and restart paths.
+6. **Data is skewed:** you can create more small partitions than workers to smooth tail latency, balancing overhead.
+7. **Resources permit:** the source tolerates concurrent readers with sufficient DB connection pool and I/O headroom.
 
-**Chọn local partitioning** nếu một JVM/host vẫn còn CPU, heap và tài nguyên, cần tránh độ phức tạp broker. **Chọn remote partitioning** khi một host đã chạm giới hạn, cần phân phối worker sang nhiều máy nhưng nguồn vẫn phục vụ nhiều reader ổn định.
+**Choose local partitioning** when a single JVM/host still has CPU, heap, and I/O headroom and you want to avoid broker complexity. **Choose remote partitioning** when one host hits its ceiling and workers must span multiple machines while the source still serves parallel readers reliably.
 
-Nếu database nguồn đang bão hòa IOPS, chuyển 1 reader trên manager thành 20 reader trên 20 worker có thể **làm chậm hơn** vì lock, cache misses, contention hoặc thiếu connection. Phải đo năng lực đọc tổng cộng của nguồn.
+If the source database is already I/O-saturated, turning 1 manager reader into 20 worker readers can actually **make things slower** due to locks, cache misses, contention, or connection exhaustion. Measure total source read capacity first.
 
-## 7. Công thức throughput: vì sao ranh giới đọc quan trọng nhất?
+## 7. Throughput Formulas: Why the Read Boundary Matters Most
 
-### 7.1. Remote chunking
+### 7.1. Remote Chunking
 
-Gọi:
+Let:
 
-- `R_m`: tốc độ manager đọc item, item/s.
-- `R_send`: tốc độ manager serialize/send, quy đổi item/s.
-- `R_msg`: năng lực broker request/reply.
-- `R_w`: tổng worker process/write, item/s.
-- `R_dest`: năng lực bền vững của đích.
+- `R_m`: manager item read rate, items/s.
+- `R_send`: manager serialize/send rate, converted to items/s.
+- `R_msg`: broker request/reply capacity.
+- `R_w`: aggregate worker process/write rate, items/s.
+- `R_dest`: sustainable target capacity.
 
-Trong pipeline có các giai đoạn chồng lấp:
+In an overlapping pipeline:
 
 \[
 R_{\mathrm{remoteChunk}}\ \lesssim\
 \min(R_m,R_{\mathrm{send}},R_{\mathrm{msg}},R_w,R_{\mathrm{dest}})
 \]
 
-Tăng `R_w` không tăng throughput khi `R_m` là giá trị nhỏ nhất.
+Increasing `R_w` raises throughput zero amount when `R_m` is the smallest term.
 
 ### 7.2. Partitioning
 
-Mỗi worker/partition tự đọc. Nếu `P_active` partition hoạt động đồng thời, tốc độ đọc tổng có thể tăng:
+Each worker/partition reads independently. With `P_active` partitions running concurrently, total read throughput can scale:
 
 \[
 R_{\mathrm{read,total}}\ \lesssim\
@@ -194,100 +194,100 @@ R_{\mathrm{read,total}}\ \lesssim\
 R_{\mathrm{source,max}}\right)
 \]
 
-Tốc độ end-to-end vẫn bị giới hạn bởi worker process/write và hệ thống đích:
+End-to-end speed remains bounded by worker processing/writing and the target system:
 
 \[
 R_{\mathrm{partition}}\ \lesssim\
 \min(R_{\mathrm{read,total}},R_{\mathrm{process,total}},R_{\mathrm{dest}})
 \]
 
-Các công thức là **mô hình planning**, không phải định luật cam kết linear speedup. Thời gian thực tế còn có startup, chunk overhead, data skew, message latency, retry, checkpoint và GC.
+These formulas are **planning models**, not laws promising linear speedup. Real runtimes also include startup, chunk overhead, data skew, message latency, retries, checkpoints, and GC.
 
-### 7.3. Tính thời gian đáp ứng SLA
+### 7.3. Computing SLA Targets
 
-Với `N` item trong thời hạn `D` giây:
+For `N` items within a deadline of `D` seconds:
 
 \[
 R_{\mathrm{required}}=\frac{N}{D}
 \]
 
-Muốn có 20% dự phòng công suất (mức sử dụng thiết kế 80%), throughput mục tiêu:
+To keep 20% capacity headroom (80% design utilization), target throughput is:
 
 \[
-R_{\mathrm{target}}=\frac{R_{\mathrm{required}}}{0,8}
+R_{\mathrm{target}}=\frac{R_{\mathrm{required}}}{0.8}
 \]
 
-**Ví dụ:** `N=2.400.000` item, `D=20×60=1.200` giây → cần **2.000 item/giây**, hoặc mục tiêu **2.500 item/giây** nếu dành 20% dư địa.
+**Example:** `N = 2,400,000` items, `D = 20 × 60 = 1,200` seconds → requires **2,000 items/second**, or a **2,500 items/second** design target with 20% headroom.
 
-Đây là bước đầu để chọn mô hình; bước tiếp theo phải đo chính xác reader, worker, broker và nguồn/đích.
+This is the first step in model selection; next, measure reader, workers, broker, and source/target directly.
 
-## 8. Case study: cùng workload, hai lựa chọn kiến trúc
+## 8. Case Study: Same Workload, Two Architectural Choices
 
-Giả sử dự án xử lý **2.400.000 hóa đơn** trong 20 phút. Dữ liệu có thể chia theo ID, DB nguồn có index và cho phép các range scan song song.
+Suppose a project processes **2,400,000 invoices** in 20 minutes. Data splits cleanly by ID, and the source DB has indexes supporting parallel range scans.
 
-### Phương án A: remote chunking
+### Option A: Remote Chunking
 
-- Reader manager đo được **700 item/giây**.
-- Có 8 worker, mỗi worker đạt **400 item/giây** với dữ liệu đại diện.
-- Broker và DB đích đủ khả năng đạt hơn **3.000 item/giây**.
-- Item payload nhỏ, chi phí serialize chấp nhận được.
+- Manager reader measured at **700 items/second**.
+- 8 workers, each achieving **400 items/second** on representative data.
+- Broker and target DB sustain over **3,000 items/second**.
+- Small item payloads with acceptable serialization cost.
 
-Tổng năng lực worker lý tưởng:
+Ideal aggregate worker capacity:
 
 \[
-R_{\mathrm{workers}}=8\times400=3.200\text{ item/s}
+R_{\mathrm{workers}}=8\times400=3,200\text{ items/s}
 \]
 
-Nhưng pipeline bị reader chặn ở **700 item/s**:
+Yet the pipeline is reader-capped at **700 items/s**:
 
 \[
-T_{\mathrm{best}}\geq\frac{2.400.000}{700}
-\approx3.429\text{ giây}\approx57,1\text{ phút}
+T_{\mathrm{best}}\geq\frac{2,400,000}{700}
+\approx3,429\text{ seconds}\approx57.1\text{ minutes}
 \]
 
-Tăng lên 16 worker vẫn không làm một reader 700 item/s đạt SLA 20 phút.
+Scaling to 16 workers still cannot get a 700 items/s reader to meet a 20-minute SLA.
 
-### Phương án B: remote partitioning
+### Option B: Remote Partitioning
 
-Giả sử tạo 16 partition cân bằng, có 8 worker hoạt động đồng thời. Đã **đo thực nghiệm** trên nguồn/đích rằng:
+Suppose 16 balanced partitions run across 8 concurrent workers. **Empirical measurements** on source and target show:
 
-- Mỗi worker có thể **đọc + process + write** ổn định khoảng **300 item/s** khi cùng chạy.
-- DB nguồn chịu tối đa **2.800 item/s** aggregate.
-- DB đích chịu tối đa **2.500 item/s**.
-- Metadata/reply coordination không phải nút thắt ở mức tải này.
+- Each worker sustains **read + process + write** at roughly **300 items/s** concurrently.
+- Source DB sustains up to **2,800 items/s** aggregate.
+- Target DB sustains up to **2,500 items/s**.
+- Metadata/reply coordination is not a bottleneck at this load.
 
-Khi đó:
+Then:
 
 \[
 R_{\mathrm{partition}}\approx
-\min(8\times300,2.800,2.500)
-=\min(2.400,2.800,2.500)
-=2.400\text{ item/s}
+\min(8\times300,2,800,2,500)
+=\min(2,400,2,800,2,500)
+=2,400\text{ items/s}
 \]
 
-Thời gian xử lý payload lý tưởng:
+Ideal payload processing duration:
 
 \[
 T_{\mathrm{payload}}\approx
-\frac{2.400.000}{2.400}=1.000\text{ giây}
-\approx16,7\text{ phút}
+\frac{2,400,000}{2,400}=1,000\text{ seconds}
+\approx16.7\text{ minutes}
 \]
 
-Phương án B **có khả năng** đạt SLA nếu chi phí khởi tạo, dữ liệu lệch, last partition, retry và tổng hợp không vượt khoảng 3,3 phút. Không thể kết luận chắc chắn trước khi benchmark job đầy đủ.
+Option B **has a realistic chance** of meeting the SLA provided startup, skew, tail partition, retries, and aggregation combined stay under ~3.3 minutes. Confirm with a full job benchmark before committing.
 
-**Bài học:** Partitioning không “nhanh hơn remote chunking” một cách tuyệt đối. Nó giải quyết được giới hạn **reader tập trung** trong ví dụ này vì các worker thực sự đọc độc lập và nguồn có năng lực đọc song song.
+**Lesson:** Partitioning is not universally "faster than remote chunking." It overcame the **centralized reader** limit in this case because workers read independently and the source supported parallel reads.
 
-### Khi cả hai đều không đạt
+### When Neither Meets the SLA
 
-Nếu DB nguồn chỉ chịu tổng cộng 800 item/s dù có nhiều reader, remote partitioning cũng không thể vượt rào cản này đáng kể. Khi ấy cần tối ưu index/SQL, cải thiện IOPS, giảm dữ liệu cần đọc, incremental load, materialized snapshot hoặc thay đổi batch window trước khi đổi số worker.
+If the source DB handles only 800 items/s total even with multiple readers, remote partitioning cannot clear that hurdle either. At that point, optimize indexes/SQL, upgrade IOPS, reduce read volume, adopt incremental loads or materialized snapshots, or widen the batch window before changing worker counts.
 
-## 9. Khối lượng message: gửi item hay gửi phạm vi?
+## 9. Message Volume: Ship Items or Ship Ranges?
 
-Một khác biệt lớn về mạng/broker:
+A major difference for networking and brokers:
 
-### Remote chunking
+### Remote Chunking
 
-Với `N` item, kích thước serialized trung bình `S` byte, chunk size `C`:
+For `N` items with average serialized size `S` bytes and chunk size `C`:
 
 \[
 \text{Request payload bytes}\approx N\times S
@@ -297,43 +297,43 @@ Với `N` item, kích thước serialized trung bình `S` byte, chunk size `C`:
 \text{Request messages}\approx\left\lceil\frac{N}{C}\right\rceil
 \]
 
-Giả sử 2,4 triệu item, mỗi item **8 KB** serialized, chunk size **200**:
+Assume 2.4 million items at **8 KB** serialized each, chunk size **200**:
 
-- Payload request tối thiểu khoảng **19,2 GB** (đơn vị thập phân).
-- Khoảng **12.000 request messages**, cùng các response tương ứng.
-- Băng thông trung bình yêu cầu qua đường request trong 20 phút là khoảng **16 MB/s**, chưa kể broker replication, headers, retry, reply và overhead mạng.
+- Minimum request payload is roughly **19.2 GB** (decimal units).
+- Roughly **12,000 request messages**, plus corresponding responses.
+- Average request-path bandwidth over 20 minutes is roughly **16 MB/s**, excluding broker replication, headers, retries, replies, and network framing.
 
-Chunk size lớn giảm số message nhưng không giảm tổng byte của item đã gửi. Với object hoặc BLOB rất lớn, payload có thể vượt hạn mức một message.
+Larger chunk sizes reduce message count but do not shrink total item bytes transferred. With large objects or BLOBs, payloads can exceed single-message caps.
 
-### Remote partitioning
+### Remote Partitioning
 
-Nếu 16 partition chỉ gửi khoảng ID, tên step và metadata, broker chủ yếu truyền **request phân công + response**; kích thước request nhỏ hơn đáng kể so với dữ liệu item.
+If 16 partitions send only ID ranges, step names, and metadata, the broker carries mainly **assignment requests + responses**—dramatically smaller request payloads than item data.
 
-**Đổi lại**, mỗi worker phải tự đọc source. Tổng byte dữ liệu nghiệp vụ vẫn phải đi từ nguồn tới worker qua mạng nếu source ở máy khác; nó **không biến mất**, chỉ đổi đường đi. Điều này ảnh hưởng topology network, quyền truy cập, connection và data locality.
+**In exchange**, every worker reads the source directly. Business bytes still travel over the network from source to workers if the source lives on another host; the traffic **does not vanish**, it simply takes a different path. That affects network topology, access control, connection counts, and data locality.
 
-Đối với file/video/ảnh lớn, remote partitioning hoặc phương án worker đọc object storage theo versioned object key thường có lợi hơn gửi toàn bytes qua message. Nhưng nếu worker không thể đọc nguồn do chính sách bảo mật và DTO nhỏ, remote chunking có thể đơn giản hơn về access boundary.
+For large files, videos, or images, remote partitioning or having workers read object storage by versioned object keys usually beats pushing raw bytes through a broker. Conversely, if security policies forbid workers from accessing the source DB and DTOs are tiny, remote chunking offers cleaner access boundaries.
 
-## 10. Manager làm những gì trong hai mô hình?
+## 10. What Does the Manager Do in Each Pattern?
 
-| Trách nhiệm manager | Remote chunking | Partitioning |
+| Manager Responsibility | Remote Chunking | Partitioning |
 | --- | --- | --- |
-| Chọn phạm vi dữ liệu | Reader đọc các item của step | Partitioner tạo range/file/tenant cho từng partition |
-| Đọc item | **Có**, là trách nhiệm chính | **Không đọc toàn bộ item**; giao phạm vi cho worker |
-| Gửi dữ liệu | Gửi chunk chứa item | Gửi request/điều phối StepExecution |
-| Chờ kết quả | Theo dõi `ChunkResponse` | Tổng hợp trạng thái/counters `StepExecution` |
-| Checkpoint | Reader state và step metadata manager | Checkpoint nằm trong mỗi partition step |
-| Khi worker chậm | Request queue có thể tăng, chunk in-flight/timeout | Một số partition còn STARTED lâu, manager chờ straggler |
-| Khi manager quá tải CPU | Serialize/publish/chunk coordination có thể nghẽn | Partitioner/splitter và metadata coordination có thể nghẽn, thường ít payload hơn |
+| Select data scope | Reader reads step items | `Partitioner` creates ranges/files/tenants per partition |
+| Read items | **Yes**, primary responsibility | **Does not read all items**; assigns ranges to workers |
+| Dispatch work | Sends chunks containing items | Sends `StepExecution` requests/coordination |
+| Wait for outcomes | Tracks `ChunkResponse` | Aggregates `StepExecution` statuses/counters |
+| Checkpoints | Manager reader state and step metadata | Checkpoints live inside each partition step |
+| When a worker is slow | Request queue may grow; in-flight chunks/timeouts | Some partitions remain `STARTED` long; manager awaits stragglers |
+| When manager CPU saturates | Serialization/publishing/chunk coordination stalls | Partitioning/splitting and metadata coordination stall, typically with less payload |
 
-Điều này giải thích tại sao remote chunking thường phù hợp nếu **đọc nhẹ, xử lý nặng**, còn partitioning hấp dẫn nếu **đọc cũng nặng** hoặc muốn phân chia nguồn ngay từ đầu.
+This explains why remote chunking fits **light reads, heavy processing**, while partitioning appeals when **reading is also heavy** or you want source work split up front.
 
-Một nhầm lẫn phổ biến là chuyển processor sang remote worker rồi kỳ vọng tốc độ đọc của manager tăng. Nếu reader dùng một cursor SQL tuần tự đang bị chặn, worker không thể tăng tốc cursor đó.
+A common misconception is offloading the processor to remote workers and expecting manager reading speed to rise. If the reader relies on a blocked sequential SQL cursor, remote workers cannot speed up that cursor.
 
-## 11. Cấu hình Java: remote chunking manager và worker trong Spring Batch 5.x
+## 11. Java Configuration: Remote Chunking Manager and Worker in Spring Batch 5.x
 
-Ví dụ sau minh họa cách dùng **Spring Batch Integration 5.2.x**, không phải ứng dụng hoàn chỉnh. Các bean `OrderInput`, `OrderOutput`, reader, processor/writer, message channels, broker adapters, `JobRepository` và transaction manager phải được định nghĩa bởi dự án.
+The snippets below illustrate **Spring Batch Integration 5.2.x** usage rather than a complete application. `OrderInput`, `OrderOutput`, reader, processor/writer, message channels, broker adapters, `JobRepository`, and transaction managers must be supplied by your project.
 
-### 11.1. Manager đọc và phát chunk
+### 11.1. Manager Reads and Dispatches Chunks
 
 ```java
 import org.springframework.batch.core.Step;
@@ -365,9 +365,9 @@ public Step chunkManagerStep(
 }
 ```
 
-Đặc điểm quan trọng: `orderReader` là **reader duy nhất được dùng bởi manager step này**, còn `requestsOut` gửi item payload theo chunk. Builder đảm nhiệm việc dùng writer để gửi chunk; không nên đồng thời gắn một writer nghiệp vụ khác để ghi kết quả tại manager.
+Key detail: `orderReader` is **the sole reader used by this manager step**, while `requestsOut` ships chunked item payloads. The builder handles wiring the chunk-sending writer; do not attach a separate business writer on the manager.
 
-### 11.2. Worker xử lý item nhận qua middleware
+### 11.2. Worker Processes Items Received Over Middleware
 
 ```java
 import org.springframework.batch.integration.chunk.RemoteChunkingWorkerBuilder;
@@ -394,15 +394,15 @@ public IntegrationFlow chunkWorkerFlow(
 }
 ```
 
-Đây là worker theo kiểu **xử lý chunk message**, không phải một worker step có reader riêng. Cần có adapters của Spring Integration nối `requestsOut → broker → requestsIn` và `repliesOut → broker → repliesIn`; hai JVM không dùng chung một object `MessageChannel`.
+This is a **chunk-message-processing** worker, not a worker step with its own reader. Spring Integration adapters are required to bridge `requestsOut → broker → requestsIn` and `repliesOut → broker → repliesIn`; two JVMs do not share a single `MessageChannel` object.
 
-**Lưu ý phiên bản:** API có thể khác theo phiên bản Spring Batch Integration, nhất là giữa 5.x và 6.x. Ví dụ tập trung vào kiểu builder Spring Batch 5.2.x; hãy đối chiếu JavaDoc đúng dependency và cấu hình transaction/ACK của middleware trước khi triển khai.
+**Version note:** APIs can differ across Spring Batch Integration versions, especially between 5.x and 6.x. These examples follow the Spring Batch 5.2.x builder style; check Javadoc for your exact dependency and middleware transaction/ACK configuration before deploying.
 
-## 12. Cấu hình Java: partitioner và worker đọc riêng phạm vi
+## 12. Java Configuration: Partitioner and Worker Reading Its Own Slice
 
-Trong partitioning, ý tưởng cốt lõi nằm ở **Partitioner → ExecutionContext → Reader của worker**.
+In partitioning, the core pipeline is **`Partitioner` → `ExecutionContext` → Worker Reader**.
 
-Ví dụ tạo partition theo khoảng ID không giao nhau:
+Example creating disjoint ID range partitions:
 
 ```java
 import java.util.LinkedHashMap;
@@ -429,7 +429,7 @@ public final class OrderRangePartitioner implements Partitioner {
             throw new IllegalArgumentException("gridSize must be positive");
         }
 
-        // Ví dụ giả định ID hữu hạn, không gây overflow số học long.
+        // Example assumes bounded IDs without causing long arithmetic overflow.
         long total = lastId - firstId + 1;
         long width = (total + gridSize - 1L) / gridSize;
         Map<String, ExecutionContext> result = new LinkedHashMap<>();
@@ -447,9 +447,9 @@ public final class OrderRangePartitioner implements Partitioner {
 }
 ```
 
-Nếu ID từ 1 tới 1.000.000 và gridSize=4, mỗi partition quản lý khoảng 250.000 ID. **Số row thực tế** trong mỗi khoảng có thể khác nhau đáng kể do ID khuyết, phân bố dữ liệu hoặc điều kiện business filter.
+With IDs from 1 to 1,000,000 and `gridSize = 4`, each partition spans roughly 250,000 IDs. **Actual row counts** per slice can vary significantly due to ID gaps, data skew, or business filter conditions.
 
-Worker reader dùng đúng phạm vi từ `ExecutionContext`:
+The worker reader consumes the exact range from `ExecutionContext`:
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -463,17 +463,17 @@ public ItemReader<OrderInput> partitionReader(
         @Value("#{stepExecutionContext['minId']}") Long minId,
         @Value("#{stepExecutionContext['maxId']}") Long maxId) {
 
-    // Factory do ứng dụng hiện thực, áp WHERE id BETWEEN minId AND maxId,
-    // chọn sort key ổn định và checkpoint phù hợp để restart.
+    // Application-implemented factory applying WHERE id BETWEEN minId AND maxId,
+    // deterministic sort key, and proper checkpointing for restart.
     return createReaderForRange(minId, maxId);
 }
 ```
 
-`createReaderForRange(...)` là factory **minh họa**, chưa phải implementation đầy đủ. Trong dự án có thể dùng `JdbcPagingItemReader`, cursor reader hoặc file reader theo context. Sử dụng `@StepScope` để cô lập state reader theo từng `StepExecution`; không dùng chung một cursor mutable cho nhiều partition.
+`createReaderForRange(...)` is an **illustrative** factory, not a complete implementation. Projects may use `JdbcPagingItemReader`, cursor readers, or file readers driven by context. Use `@StepScope` to isolate reader state per `StepExecution`; never share a mutable cursor across partitions.
 
-### Local partitioning với TaskExecutor
+### Local Partitioning with `TaskExecutor`
 
-Ví dụ builder điển hình trong Spring Batch 5.x:
+Typical builder usage in Spring Batch 5.x:
 
 ```java
 @Bean
@@ -492,138 +492,138 @@ public Step localManagerStep(
 }
 ```
 
-Đoạn trên cần import `JobRepository`, `Step`, `StepBuilder`, `TaskExecutor` và các annotation tương ứng. Trong **remote partitioning**, cơ chế phân công không dùng local `TaskExecutorPartitionHandler` để chạy worker step trong cùng JVM; thay bằng remote partition manager/worker và kênh gửi request/reply phù hợp. **Partitioner và cách truyền range qua ExecutionContext vẫn là ý tưởng chung**, chỉ thay cách điều phối và nơi worker chạy.
+This snippet requires importing `JobRepository`, `Step`, `StepBuilder`, `TaskExecutor`, and corresponding annotations. In **remote partitioning**, assignment replaces local `TaskExecutorPartitionHandler` (which runs worker steps inside the same JVM) with remote partition manager/worker builders and request/reply channels. **The `Partitioner` and passing ranges via `ExecutionContext` remain the same core idea**, changing only coordination and where workers execute.
 
-### Minh họa wiring remote partitioning ở mức kiến trúc
+### Architectural Illustration of Remote Partitioning Wiring
 
 ```text
 Manager JVM:
   Partitioner.partition(gridSize)
     -> StepExecutionSplitter / JobRepository
     -> RemotePartitioningManagerStepBuilder
-    -> StepExecutionRequest qua broker
+    -> StepExecutionRequest over broker
 
 Worker JVM:
-  RemotePartitioningWorkerStepBuilder / listener tương thích
-    -> tải StepExecution + ExecutionContext
+  RemotePartitioningWorkerStepBuilder / compatible listener
+    -> load StepExecution + ExecutionContext
     -> ItemReader(minId, maxId)
     -> ItemProcessor
     -> ItemWriter
-    -> cập nhật JobRepository + StepExecution reply/status
+    -> update JobRepository + StepExecution reply/status
 
 Manager:
-  tổng hợp StepExecution theo partition và quyết định status step/job
+  aggregates partition StepExecutions and decides step/job status
 ```
 
-Đây là sơ đồ cấu hình khái niệm để tránh giả định API remote builder trùng hệt local builder. Đường request/reply cụ thể, worker step và JobRepository phải được cấu hình theo **đúng phiên bản Spring Batch Integration**. Với remote partitioning, các instance cần nhìn thấy metadata thống nhất; thường dùng JobRepository chung có tính bền vững.
+This conceptual sketch prevents assuming remote builder APIs mirror local builders identically. Concrete request/reply paths, worker steps, and `JobRepository` wiring must match your **exact Spring Batch Integration version**. With remote partitioning, instances need a consistent view of metadata—typically a shared durable `JobRepository`.
 
-## 13. Thread safety và state: hai mô hình khác vị trí rủi ro
+## 13. Thread Safety and State: Different Risk Locations in the Two Models
 
-| Vấn đề | Remote chunking | Partitioning |
+| Concern | Remote Chunking | Partitioning |
 | --- | --- | --- |
-| Reader state | Tập trung ở manager; có thể là một reader tuần tự | Reader tách theo StepExecution trên worker |
-| Processor/writer state | Worker nhận nhiều request; có thể cùng bean singleton qua nhiều consumer | Bean worker step có thể được dùng bởi nhiều partition; cần step scope |
-| Business-key contention | Nhiều chunk có thể ghi cùng khóa | Nhiều partition cũng có thể ghi cùng khóa nếu chia phạm vi sai |
-| ExecutionContext | State/checkpoint reader ở manager; worker không mặc nhiên có StepExecution riêng | Context riêng theo partition, phù hợp late binding |
-| Concurrency | Số worker/consumer và tài nguyên đích | Số thread/partition worker, nguồn và đích |
-| Ordering | Chunks có thể hoàn thành khác thứ tự gửi | Partitions có thể hoàn thành khác thứ tự phân công |
+| Reader state | Centralized on manager; may be one sequential reader | Isolated per `StepExecution` on workers |
+| Processor/writer state | Workers handle multiple requests; singletons shared across consumers | Worker step beans may serve multiple partitions; requires step scope |
+| Business-key contention | Multiple chunks may update the same key | Multiple partitions can also hit the same key if sliced poorly |
+| `ExecutionContext` | Reader state/checkpoint on manager; workers lack separate `StepExecution` by default | Per-partition context, ideal for late binding |
+| Concurrency | Worker/consumer count and target capacity | Partition threads/workers, source, and target |
+| Ordering | Chunks may finish out of dispatch order | Partitions may finish out of assignment order |
 
-**Remote chunking:** Đừng mặc định gắn `@StepScope` ở worker rồi kỳ vọng có `StepExecution` được tạo tự động theo mỗi chunk. Worker tiêu chuẩn là một integration flow xử lý request; scope và transaction cần phù hợp với môi trường worker thực tế. Processor nên stateless; writer cần idempotent và an toàn khi nhiều request đồng thời.
+**Remote chunking:** Do not blindly put `@StepScope` on worker beans expecting a `StepExecution` to be spun up automatically per chunk. A standard worker is a request-handling integration flow; scoping and transactions must match the actual worker runtime. Keep processors stateless and writers idempotent and concurrency-safe.
 
-**Partitioning:** `@StepScope` có ích vì mỗi partition thực sự có `StepExecution` riêng. Nhưng khi worker step còn **multi-threaded chunk** bên trong partition, một StepExecution có thể được dùng đồng thời bởi nhiều thread, nên `@StepScope` **chưa đủ** để bảo đảm reader/writer thread-safe ở tầng đó.
+**Partitioning:** `@StepScope` helps because each partition owns a dedicated `StepExecution`. Yet if a worker step also runs **multi-threaded chunks** inside a partition, multiple threads share one `StepExecution`, so `@StepScope` alone is **insufficient** to make readers/writers thread-safe at that level.
 
-Trong cả hai mô hình, DB connection, session và buffer mutable không nên được chia sẻ sai ranh giới giữa thread. Tăng số worker không thay thế thiết kế dữ liệu đúng.
+In both models, never share DB connections, sessions, or mutable buffers improperly across threads. Adding workers never substitutes for sound data design.
 
-## 14. Transaction boundary: không có một transaction toàn cục
+## 14. Transaction Boundaries: No Single Global Transaction
 
-### Remote chunking
+### Remote Chunking
 
-Manager đọc và gửi request; worker xử lý/ghi, rồi trả reply. Thông thường **không có một transaction ACID mặc định bao trùm**:
+The manager reads and dispatches requests; workers process/write and return replies. Usually there is **no default ACID transaction spanning**:
 
-1. Checkpoint đọc của manager.
-2. Broker nhận/giao message.
-3. Worker commit xuống DB/API đích.
-4. Manager nhận response và cập nhật metadata.
+1. Manager read checkpoints.
+2. Broker message receipt/delivery.
+3. Worker commits to target DB/APIs.
+4. Manager reply ingestion and metadata updates.
 
-Một lỗi có thể xảy ra sau **bước 3** nhưng trước **bước 4**. Khi request được gửi lại, worker có thể ghi lại dữ liệu đã commit. Vì vậy writer phải có **idempotency**, deduplication hoặc compensating logic.
+A failure can happen after **step 3** and before **step 4**. When the request is redelivered, workers can rewrite already-committed data. Thus writers require **idempotency**, deduplication, or compensating logic.
 
 ### Partitioning
 
-Mỗi worker step có transaction/chunk riêng, commit và checkpoint trong `StepExecution` của nó. Nếu partition A hoàn tất nhưng partition B thất bại, Spring Batch không tự động rollback những transaction mà A đã commit.
+Each worker step runs its own chunk transactions, commits, and checkpoints inside its `StepExecution`. If Partition A succeeds while Partition B fails, Spring Batch does not automatically roll back transactions already committed by A.
 
-Với **remote partitioning**, JobRepository của worker và hệ thống đích có thể là database khác nhau; do đó vẫn có khoảng trống consistency khi commit dữ liệu và lưu metadata. Mô hình có checkpoint theo partition nhưng không có nghĩa mọi side effect đều exactly-once.
+With **remote partitioning**, a worker's `JobRepository` and target datastore may live in separate databases; consistency gaps can still arise between data commits and metadata updates. Per-partition checkpointing does not automatically mean every side effect is exactly-once.
 
-| Sự kiện lỗi | Remote chunking | Remote partitioning |
+| Failure Event | Remote Chunking | Remote Partitioning |
 | --- | --- | --- |
-| Worker chết trước khi ghi | Chunk có thể cần redelivery/retry | Partition cần recovery theo metadata và trạng thái worker |
-| Worker ghi xong, reply mất | Có thể replay chunk đã commit | Manager có thể chưa có reply dù StepExecution đã update; cần đối chiếu |
-| Manager chết giữa lúc có việc | Chunk in-flight và checkpoint cần kiểm tra | Các partition có thể đang chạy ở worker; cần tránh chạy chồng |
-| DB đích timeout sau commit | Có nguy cơ ghi trùng | Cũng có nguy cơ; phải đối soát side effect |
-| Dữ liệu nguồn thay đổi khi chạy | Reader manager phải có snapshot/watermark | Mỗi reader partition phải thống nhất snapshot/watermark |
-| Retry gây áp lực thêm | Request replay, tải broker và đích tăng | Partition retry/restart, tải nguồn và đích tăng |
+| Worker dies before write | Chunk may need redelivery/retry | Partition needs recovery via metadata and worker state |
+| Worker writes then reply is lost | Already-committed chunk may replay | Manager may miss reply despite `StepExecution` update; reconcile |
+| Manager dies mid-flight | In-flight chunks and checkpoints need inspection | Partitions may still run on workers; avoid overlapping runs |
+| Target DB times out after commit | Risk of duplicate writes | Same risk; reconcile side effects |
+| Source data mutates during run | Manager reader needs snapshot/watermark | Every partition reader must share consistent snapshot/watermark |
+| Retries add extra load | Request replays raise broker and target load | Partition retries/restarts raise source and target load |
 
-**Điểm quan trọng:** Partitioning có metadata chi tiết hơn, nhưng cả hai vẫn cần xác định **định danh business operation** và cơ chế viết lặp an toàn. Không dùng chỉ `BatchStatus.COMPLETED` như bằng chứng tuyệt đối rằng hệ thống đích không có trùng lặp.
+**Crucial point:** Partitioning provides finer-grained metadata, yet both patterns still require **business operation identifiers** and safe idempotent writes. Never treat `BatchStatus.COMPLETED` alone as absolute proof the target system has zero duplicates.
 
-## 15. Restart: khi nào cần giữ nguyên partitioning strategy?
+## 15. Restarts: When Must the Partitioning Strategy Stay Fixed?
 
-Trong partitioning, một lần restart được nhận diện theo `JobInstance`, step name và các partition có metadata riêng. Nếu bạn đổi `gridSize`, tên partition hoặc thuật toán tính range giữa các lần restart, một tên `partition2` có thể không còn biểu thị đúng vùng dữ liệu ban đầu.
+In partitioning, restarts are matched by `JobInstance`, step name, and individual partition metadata. If you change `gridSize`, partition names, or range-splitting logic between restarts, `partition2` may no longer represent the same original slice of data.
 
-Để restart an toàn:
+For safe restarts:
 
-- Giữ tên partition ổn định trong cùng JobInstance.
-- Giữ ranh giới phạm vi và snapshot/watermark nhất quán.
-- Sử dụng checkpoint của reader theo StepExecution và tránh bỏ qua vùng dữ liệu đã commit một phần.
-- Không tự tạo run mới với identifying JobParameters khác rồi coi đó là restart.
-- Nếu cần đổi cách chia, lên kế hoạch reprocess/backfill hoặc một JobInstance mới có đối soát dữ liệu.
+- Keep partition names stable within the same `JobInstance`.
+- Keep slice boundaries and snapshots/watermarks consistent.
+- Rely on per-`StepExecution` reader checkpoints and avoid skipping partially committed slices.
+- Never start a new run with different identifying `JobParameters` and treat it as a restart.
+- When changing split logic is unavoidable, plan a backfill/reprocess or a clean `JobInstance` with data reconciliation.
 
-Trong remote chunking, không có tên partition cho từng chunk, nhưng manager cần khôi phục reader/checkpoint và giải quyết những chunk đã gửi mà chưa có reply/metadata nhất quán. **Không tin một reply mất nghĩa là writer chưa chạy.**
+In remote chunking, individual chunks have no partition names, yet the manager must restore its reader/checkpoint and resolve dispatched chunks lacking consistent replies or metadata. **Never assume a missing reply means the writer never ran.**
 
-### Hai quy tắc dữ liệu chung
+### Two Universal Data Rules
 
-1. **Chia không chồng lấn** nếu mỗi business key chỉ được xử lý một lần: partition theo interval nửa mở `[from, to)` hoặc ID inclusive không giao nhau.
-2. **Write idempotent:** ví dụ `UNIQUE(job_business_id, operation_version)` hoặc conditional update, cùng khóa qua retry; với webhook/email cần idempotency key hoặc outbox.
+1. **Non-overlapping splits** when each business key must run once: partition by half-open intervals `[from, to)` or disjoint inclusive ID ranges.
+2. **Idempotent writes:** e.g. `UNIQUE(job_business_id, operation_version)` or conditional updates stable across retries; for webhooks/emails, use idempotency keys or an outbox.
 
-Thứ tự commit và ACK của broker phải được hiểu theo adapter và broker thực tế; Spring Batch không biến request/reply thành giao dịch phân tán tự động.
+Commit ordering and broker ACKs must be understood for your specific adapter and broker; Spring Batch does not turn request/reply into an automatic distributed transaction.
 
-## 16. Chi phí vận hành: broker, repository và quyền truy cập
+## 16. Operational Costs: Broker, Repository, and Access Permissions
 
-Một kiến trúc phân tán hoạt động tốt không chỉ cần code worker mà còn cần pipeline vận hành.
+A well-run distributed architecture needs an operational pipeline beyond worker code.
 
-| Hạng mục | Remote chunking | Remote partitioning |
+| Area | Remote Chunking | Remote Partitioning |
 | --- | --- | --- |
-| Broker load | **Nhiều request/reply theo chunk**, có item payload | Thường **ít request/reply theo partition**, payload nhỏ |
-| Network | Item từ manager → worker | Item nguồn → trực tiếp worker; request chỉ metadata |
-| Manager CPU/heap | Đọc/serialize/gom chunk, theo dõi in-flight | Chia partition, lưu metadata, tổng hợp |
-| Worker access | Có thể không cần quyền đọc trực tiếp dữ liệu nguồn | Thường phải có quyền đọc nguồn |
-| JobRepository | Metadata manager và reader state | Nhiều StepExecution/ExecutionContext, worker cần update |
-| Security | Bảo vệ payload item trong broker/queue, TLS/ACL | Bảo vệ metadata + thông tin truy cập DB tại worker |
-| Monitoring | Item/chunk rate, request/reply queue, correlation | Partition statuses, skew, worker health và repo load |
-| Backpressure | Request in-flight, queue, reply wait, worker concurrency | Số partition active, queue/rejection, broker/workers |
-| Đường recovery | Chunk replay, lost reply, idempotency | Retry/restart StepExecution, straggler, stale execution |
+| Broker load | **Many chunk-level requests/replies** carrying item payloads | Typically **fewer partition-level requests/replies**, tiny payloads |
+| Network | Items flow manager → workers | Source items → workers directly; requests carry metadata only |
+| Manager CPU/heap | Read/serialize/assemble chunks, track in-flight work | Split partitions, persist metadata, aggregate |
+| Worker permissions | May require no direct source-DB read access | Typically requires source read access |
+| `JobRepository` | Manager metadata and reader state | Many `StepExecution`/`ExecutionContext` rows; workers update state |
+| Security | Protect item payloads in broker/queues, TLS/ACLs | Protect metadata + DB credentials on workers |
+| Monitoring | Item/chunk rates, request/reply queues, correlation | Partition statuses, skew, worker health, repo load |
+| Backpressure | In-flight requests, queue depth, reply waits, worker concurrency | Active partitions, task queues/rejections, broker/workers |
+| Recovery paths | Chunk replay, lost replies, idempotency | Retry/restart `StepExecution`, stragglers, stale executions |
 
-Nếu quản trị broker đắt hoặc dữ liệu chứa payload nhạy cảm không nên lưu trong message queue, local partitioning có thể giảm độ phức tạp khi một host còn đủ năng lực. Nếu worker không được phép truy cập database nguồn, remote chunking có thể phù hợp về phân quyền hơn remote partitioning.
+If running a broker is costly or sensitive item payloads should not sit in message queues, local partitioning reduces operational complexity whenever a single host has headroom. Conversely, if workers are barred from accessing the source DB by security policy, remote chunking aligns better with access boundaries than remote partitioning.
 
-**Không nên bỏ qua compliance:** khi gửi toàn item qua broker, hãy đánh giá PII, retention/DLQ, encryption, logging, message converter trusted types và quyền truy cập worker.
+**Never overlook compliance:** when shipping full items through a broker, evaluate PII exposure, retention/DLQs, encryption, logging, converter trusted types, and worker access controls.
 
-## 17. Thực hành đo bottleneck trước khi chọn mô hình
+## 17. Measuring Bottlenecks Before Choosing a Pattern
 
-Bảng quan sát cần thu thập ở cả hai lựa chọn:
+Metrics to collect for both options:
 
-| Metric | Với remote chunking | Với partitioning |
+| Metric | Remote Chunking | Partitioning |
 | --- | --- | --- |
-| Read throughput | `ItemReader` manager; item/s | Tổng readCount/s của các StepExecution và DB source |
-| Request throughput | Chunk messages/s, bytes/s, payload P95 | Partition dispatch/s, latency tạo StepExecution |
+| Read throughput | Manager `ItemReader`; items/s | Sum of `readCount`/s across `StepExecution`s and source DB |
+| Request throughput | Chunk messages/s, bytes/s, P95 payload | Partition dispatches/s, `StepExecution` creation latency |
 | Worker duration | Chunk duration P95/P99 | Partition duration P95/P99, tail latency |
-| Backlog | Request/reply queue depth và oldest age | Partition chờ/đang chạy, task queue hoặc worker availability |
-| Error | Chunk failure/redelivery/lost reply | Failed partition, retry/restart, stale StepExecution |
-| JobRepository | Manager counters/step status | Counters và status theo từng partition |
-| DB/source | Query P95, pool pending, CPU, IOPS | Tổng hiệu ứng nhiều reader: index, locks, IO |
-| DB/đích | Writer throughput, lock wait, API 429 | Writer throughput theo partition, lock wait, API 429 |
-| End-to-end | Job duration, số business key hoàn thành | Job duration, số business key hoàn thành |
+| Backlog | Request/reply queue depth and oldest age | Queued/running partitions, task queue or worker availability |
+| Errors | Chunk failures/redeliveries/lost replies | Failed partitions, retries/restarts, stale `StepExecution`s |
+| `JobRepository` | Manager counters/step status | Per-partition counters and statuses |
+| Source DB | Query P95, pool pending, CPU, IOPS | Combined impact of concurrent readers: indexes, locks, I/O |
+| Target DB | Writer throughput, lock waits, API 429s | Per-partition writer throughput, lock waits, API 429s |
+| End-to-end | Job duration, completed business keys | Job duration, completed business keys |
 
-Một phép đo sai dễ gặp: chỉ đếm số chunk worker báo thành công, bỏ qua read count và DB output; hoặc chỉ đếm partition `COMPLETED` mà không đối soát số hàng thực tế. Cần đo **output nghiệp vụ**, số item còn thiếu/trùng và thời gian khôi phục sau lỗi.
+A common measurement mistake: counting only chunks workers reported as successful while ignoring read counts and DB output—or counting `COMPLETED` partitions without reconciling actual target rows. Always measure **business output**, missing/duplicate items, and failure recovery time.
 
-### SQL tra trạng thái partition (schema metadata mặc định)
+### SQL to Inspect Partition Status (Default Metadata Schema)
 
 ```sql
 SELECT
@@ -642,164 +642,164 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Truy vấn hữu ích để xem từng partition trong một job; tên step partition thường có suffix. Trong remote chunking có thể chỉ có manager step tương ứng, **không có một StepExecution cho mỗi request chunk**, vì thế SQL trên không phải cách đếm in-flight chunk; phải xem cả message metrics/correlation.
+This query is handy for inspecting individual partitions in a job; partitioned step names typically carry suffixes. In remote chunking you generally see only the manager step—**not one `StepExecution` per chunk request**—so this SQL cannot count in-flight chunks; check messaging metrics and correlation too.
 
-**Không xem `LAST_UPDATED` là heartbeat realtime** của mọi worker. Một chunk/transaction dài có thể chưa cập nhật metadata, còn worker chết đột ngột có thể để lại trạng thái cũ; cần kết hợp logs, thread dump, broker và DB.
+**Never treat `LAST_UPDATED` as a real-time heartbeat** for every worker. A long chunk or transaction may delay metadata updates, while a crashed worker leaves stale timestamps behind; combine logs, thread dumps, broker metrics, and DB checks.
 
-## 18. Bộ câu hỏi quyết định kiến trúc
+## 18. Architecture Decision Questionnaire
 
-Có thể dùng quy trình dưới đây trong review thiết kế:
+Use this workflow during design reviews:
 
 ```mermaid
 flowchart TD
-    A["Workload cần scale?"] --> B{"Reader một luồng có đạt SLA?"}
-    B -->|"Không"| C{"Chia được range/file độc lập?"}
-    C -->|"Có"| D["Benchmark partitioning, local hoặc remote"]
-    C -->|"Không"| E["Tối ưu đọc, snapshot, index hoặc giảm workload"]
-    B -->|"Có"| F{"Processor/writer có tốn nhiều hơn chi phí message?"}
-    F -->|"Có"| G{"Payload nhỏ và broker/đích đủ capacity?"}
-    G -->|"Có"| H["Benchmark remote chunking"]
-    G -->|"Không"| I["Thử local hoặc remote partitioning / reference message"]
-    F -->|"Không"| J["Thử chunk step đơn giản hoặc local execution"]
-    D --> K["Chọn theo throughput, restart và chi phí"]
+    A["Workload needs scaling?"] --> B{"Can one reader thread meet the SLA?"}
+    B -->|"No"| C{"Splittable into independent ranges/files?"}
+    C -->|"Yes"| D["Benchmark partitioning, local or remote"]
+    C -->|"No"| E["Optimize reads, snapshots, indexes, or reduce workload"]
+    B -->|"Yes"| F{"Is processor/writer much heavier than messaging cost?"}
+    F -->|"Yes"| G{"Compact payloads and enough broker/target capacity?"}
+    G -->|"Yes"| H["Benchmark remote chunking"]
+    G -->|"No"| I["Try local/remote partitioning or reference messages"]
+    F -->|"No"| J["Try simple chunk step or local execution"]
+    D --> K["Choose by throughput, restartability, and cost"]
     E --> K
     H --> K
     I --> K
     J --> K
 ```
 
-Một bảng quyết định nhanh:
+Quick decision table:
 
-| Câu hỏi | Thiên về remote chunking | Thiên về partitioning |
+| Question | Favors Remote Chunking | Favors Partitioning |
 | --- | --- | --- |
-| Reader một luồng đủ nhanh? | Có | Không hoặc có nhu cầu nhiều reader |
-| Processor/writer nặng hơn reader? | Rõ ràng | Có thể cả reader và processor đều nặng |
-| Worker có thể đọc nguồn trực tiếp? | Không bắt buộc | Cần nếu là remote partitioning |
-| Payload item lớn? | Kém hấp dẫn | Thường tốt hơn nếu chỉ truyền metadata |
-| Phạm vi dữ liệu chia theo range/file? | Không bắt buộc ở manager | Nên có |
-| Cần checkpoint/metrics theo phạm vi? | Không phải điểm mạnh chính | Có |
-| Nguồn DB chịu nhiều query đồng thời? | Ít cần nhiều reader | Là điều kiện quan trọng |
-| Muốn ít hạ tầng phân tán nhất? | Không | Local partitioning có thể đơn giản hơn |
-| Có khả năng vận hành request/reply broker? | Cần | Remote partitioning cũng thường cần, local thì không |
+| Is a single reader thread fast enough? | Yes | No, or multiple readers needed |
+| Are processor/writer heavier than reader? | Clearly yes | Both reader and processor may be heavy |
+| Can workers read the source directly? | Not required | Required for remote partitioning |
+| Are item payloads large? | Less attractive | Usually better when shipping only metadata |
+| Does data split cleanly by range/file? | Not required on manager | Recommended |
+| Need per-slice checkpoints/metrics? | Not its main strength | Yes |
+| Does source DB handle concurrent queries? | Less reliant on multiple readers | Critical prerequisite |
+| Want minimal distributed infrastructure? | No | Local partitioning can be simpler |
+| Able to operate a request/reply broker? | Required | Remote partitioning usually needs one; local does not |
 
-Hãy ghi **bằng chứng đo được** cạnh mỗi lựa chọn. Một câu như “partitioning có 10 worker nên chắc nhanh hơn” không đủ để duyệt kiến trúc.
+Attach **measured evidence** beside each choice. Saying "partitioning has 10 workers so it must be faster" is insufficient for architectural sign-off.
 
-## 19. Những lỗi chọn sai mô hình hay gặp
+## 19. Common Pattern-Selection Mistakes
 
-1. **Reader manager đã nghẽn nhưng tăng remote chunk workers:** request queue không đủ việc, worker nhàn rỗi.
-2. **Chuyển sang remote partitioning khi nguồn DB đã bão hòa:** nhiều reader tranh nhau IO/index, throughput có thể giảm.
-3. **Nhầm chunk size với grid size:** chunk size gom item; grid size gợi ý số partition.
-4. **Gửi BLOB lớn qua ChunkRequest:** broker/network/heap trở thành bottleneck.
-5. **Tự viết worker chunk consumer không trả ChunkResponse chuẩn:** manager không tổng hợp được kết quả.
-6. **Dùng TaskExecutorPartitionHandler và kỳ vọng worker chạy remote:** handler này chạy partition ở cùng JVM.
-7. **Coi mỗi request chunk là một StepExecution:** suy sai checkpoint và trạng thái restart.
-8. **Quên rằng mỗi partition có reader riêng:** vô tình dùng singleton reader mutable, dẫn tới lặp/thiếu item.
-9. **Chia range ID bằng nhau nhưng data skew lớn:** một partition kéo dài thời gian toàn job.
-10. **Nhìn broker ACK như bằng chứng DB đã commit:** replay có thể tạo side effect trùng.
-11. **Không giữ ổn định partition names/ranges khi restart:** checkpoint cũ không còn khớp phạm vi.
-12. **Không kiểm thử mất reply và worker crash:** đánh giá sai tính nhất quán.
-13. **Không so sánh local với remote:** thêm broker và worker JVM dù một host vẫn còn headroom.
-14. **Chỉ đo throughput processor:** bỏ qua DB source, writer, JobRepository, tail latency và startup.
-15. **Bật concurrency không giới hạn:** pool/connection/API quota quá tải, rollback tăng.
+1. **Manager reader is choked yet scaling remote chunk workers:** request queue starves and workers sit idle.
+2. **Switching to remote partitioning when source DB is already saturated:** concurrent readers fight over I/O and indexes, dropping throughput.
+3. **Confusing chunk size with grid size:** chunk size batches items; grid size hints partition count.
+4. **Shipping huge BLOBs inside `ChunkRequest`:** broker, network, and heap bottleneck immediately.
+5. **Writing a custom chunk consumer without standard `ChunkResponse`:** manager cannot aggregate outcomes.
+6. **Using `TaskExecutorPartitionHandler` expecting remote workers:** that handler runs partitions inside the same JVM.
+7. **Treating every chunk request as a `StepExecution`:** misjudging checkpoints and restart state.
+8. **Forgetting each partition has its own reader:** accidentally sharing a mutable singleton reader, duplicating or dropping items.
+9. **Splitting ID ranges equally despite heavy skew:** one partition drags out the entire job.
+10. **Treating broker ACK as proof of DB commit:** replays trigger duplicate side effects.
+11. **Changing partition names/ranges on restart:** old checkpoints no longer match slices.
+12. **Skipping lost-reply and worker-crash tests:** misjudging data consistency.
+13. **Never comparing local vs. remote:** adding a broker and worker JVMs when one host still had headroom.
+14. **Measuring only processor throughput:** ignoring source DB, writer, `JobRepository`, tail latency, and startup.
+15. **Unbounded concurrency:** exhausting connection pools and API quotas while spiking rollbacks.
 
-## 20. Bài thực hành: chọn giữa remote chunking và partitioning
+## 20. Practice Exercise: Choosing Between Remote Chunking and Partitioning
 
-Một job có **3.600.000 item**, deadline **30 phút**. Dữ liệu là các row có khóa ID, có thể chia range không giao nhau.
+A job has **3,600,000 items** with a **30-minute** deadline. Rows have an ID key supporting disjoint range splits.
 
-Thông số đã đo trên tải đại diện:
+Measured figures under representative load:
 
-| Thành phần | Kết quả |
+| Component | Measured Result |
 | --- | ---: |
-| Reader duy nhất trên manager | 1.000 item/s |
-| Worker process/write độc lập | 250 item/s/worker |
-| Tổng nguồn DB khi nhiều reader | 2.700 item/s bền vững |
-| Đích database | 2.500 item/s bền vững |
-| Năng lực broker truyền remote chunk request | 4.000 item/s tương đương |
-| 10 worker partition read+process+write khi cùng chạy | 220 item/s/worker |
-| Item serialized | 6 KB/item |
-| Chunk size remote chunking dự kiến | 200 item |
+| Single reader on manager | 1,000 items/s |
+| Solo worker process/write | 250 items/s/worker |
+| Source DB aggregate with multiple readers | 2,700 items/s sustained |
+| Target database | 2,500 items/s sustained |
+| Broker remote chunk request capacity | ~4,000 items/s equiv. |
+| 10 partition workers doing read+process+write concurrently | 220 items/s/worker |
+| Serialized item size | 6 KB/item |
+| Planned remote chunking chunk size | 200 items |
 
-**Câu 1.** Throughput tối thiểu?
+**Q1.** What is the minimum required throughput?
 
 \[
 R_{\mathrm{required}}=
-\frac{3.600.000}{30\times60}=2.000\text{ item/s}
+\frac{3,600,000}{30\times60}=2,000\text{ items/s}
 \]
 
-**Câu 2.** Remote chunking với 10 worker có đạt không?
+**Q2.** Will remote chunking with 10 workers meet the SLA?
 
-Worker lý tưởng `10×250=2.500 item/s` nhưng reader manager chỉ **1.000 item/s**, nên thời gian payload tối thiểu là:
+Ideal worker capacity is `10 × 250 = 2,500 items/s`, yet the manager reader caps at **1,000 items/s**, making minimum payload duration:
 
 \[
-3.600.000/1.000=3.600\text{ giây}=60\text{ phút}
+3,600,000 / 1,000 = 3,600\text{ seconds} = 60\text{ minutes}
 \]
 
-Không đạt SLA. Tăng worker từ 10 lên 20 không chữa được giới hạn manager read.
+Misses the SLA. Scaling workers from 10 to 20 cannot overcome the manager read limit.
 
-**Câu 3.** Partitioning với 10 worker đồng thời có khả thi không?
+**Q3.** Is partitioning with 10 concurrent workers viable?
 
-Mô hình đo được:
+Measured model:
 
 \[
 R_{\mathrm{partition}}=
-\min(10\times220,2.700,2.500)
-=2.200\text{ item/s}
+\min(10\times220,2,700,2,500)
+=2,200\text{ items/s}
 \]
 
-Thời gian payload lý tưởng:
+Ideal payload duration:
 
 \[
-3.600.000/2.200\approx1.636\text{ giây}
-\approx27,3\text{ phút}
+3,600,000 / 2,200 \approx 1,636\text{ seconds}
+\approx 27.3\text{ minutes}
 \]
 
-Có khả năng đạt 30 phút, nhưng chỉ còn khoảng **2,7 phút** cho startup/metadata, skew, retry và tail latency. Phải benchmark end-to-end và tính headroom; chưa thể coi là chắc chắn.
+Potentially meets 30 minutes, leaving only ~**2.7 minutes** for startup/metadata, skew, retries, and tail latency. Must benchmark end-to-end and verify headroom before committing.
 
-**Câu 4.** Tổng payload remote chunk request nếu xử lý 3,6 triệu item 6 KB?
+**Q4.** Total remote chunk request payload for 3.6 million 6 KB items?
 
 \[
-3.600.000\times6.000=21,6\text{ GB}
+3,600,000 \times 6,000 = 21.6\text{ GB}
 \]
 
-Có khoảng `3.600.000/200=18.000` request chunks, chưa kể replies và overhead; partitioning gửi thông tin range thay vì toàn bộ dữ liệu item qua broker.
+Roughly `3,600,000 / 200 = 18,000` request chunks before replies and overhead; partitioning ships range metadata instead of full item payloads over the broker.
 
-**Câu 5.** Nếu nguồn DB chỉ còn 1.400 item/s do hệ thống khác cùng chạy?
+**Q5.** What if source DB capacity drops to 1,400 items/s due to another concurrent system?
 
-Remote partitioning cũng có thể không đạt SLA vì tổng reader throughput không đủ. Cần tối ưu nguồn, sắp lịch, caching/snapshot, incremental load hoặc tăng năng lực nguồn.
+Remote partitioning may also miss the SLA because aggregate reader throughput is insufficient. Optimize the source, adjust schedules, add caching/snapshots, adopt incremental loads, or increase source capacity.
 
-**Câu 6.** Khi worker ghi xong nhưng reply bị mất, cả hai mô hình có đảm bảo không ghi trùng?
+**Q6.** If a worker finishes writing and the reply is lost, do either patterns guarantee zero duplicate writes?
 
-Không. Cần xem giao thức/metadata và tính idempotent của writer, duy trì business key/version, đồng thời kiểm thử failure windows trước khi production.
+No. You must review protocols/metadata and writer idempotency, preserve business keys/versions, and test failure windows before production.
 
-## 21. Checklist triển khai đúng và an toàn
+## 21. Safe and Accurate Implementation Checklist
 
-- [ ] Đã xác định rõ đang so sánh remote chunking với **local** hay **remote partitioning**.
-- [ ] Biết chắc nơi chạy `ItemReader` và điểm tạo `ExecutionContext` trong mô hình chọn.
-- [ ] Đã đo reader throughput, CPU/DB I/O, worker throughput, message payload, broker và đích.
-- [ ] Đã tính throughput cần đạt theo SLA và có headroom cho retry/backlog.
-- [ ] Không nhầm `gridSize` (partition count gợi ý) với `chunkSize` (số item/commit hoặc request).
-- [ ] Chỉ gửi payload item qua broker khi kích thước/latency/cost chấp nhận được.
-- [ ] Partitioning có range/file/tenant không chồng lấn và reader theo StepExecution context.
-- [ ] Dữ liệu nguồn có snapshot/watermark, sort key ổn định và xử lý late arrival.
-- [ ] Reader, processor, writer được cô lập hoặc thread-safe ở concurrency thực.
-- [ ] Writer có invariant/idempotency cho retry, redelivery, crash sau commit và lost reply.
-- [ ] JobRepository, broker, worker và nguồn/đích có metrics đủ để xác nhận trạng thái.
-- [ ] Đã thử restart cùng JobInstance, giữ naming/range partition ổn định.
-- [ ] Đã benchmark local/remote với cùng workload, điều kiện tải tương đương.
-- [ ] Không điều chỉnh trạng thái metadata thủ công để né bước chẩn đoán recovery.
-- [ ] Đã kiểm thử sự cố worker crash, manager crash, broker outage, source DB throttling.
+- [ ] Clearly distinguished whether comparing remote chunking against **local** or **remote partitioning**.
+- [ ] Identified where `ItemReader` runs and where `ExecutionContext` is created in the chosen model.
+- [ ] Measured reader throughput, CPU/DB I/O, worker throughput, message payloads, broker, and target.
+- [ ] Calculated SLA-required throughput with headroom for retries and backlogs.
+- [ ] Kept `gridSize` (partition count hint) distinct from `chunkSize` (items per commit/request).
+- [ ] Shipped item payloads through the broker only when size, latency, and cost are acceptable.
+- [ ] Configured disjoint ranges/files/tenants in partitioning with `StepExecution`-context readers.
+- [ ] Enforced snapshots/watermarks, deterministic sort keys, and late-arrival handling on source data.
+- [ ] Isolated or ensured thread safety for readers, processors, and writers under actual concurrency.
+- [ ] Designed writer invariants/idempotency for retries, redeliveries, post-commit crashes, and lost replies.
+- [ ] Collected `JobRepository`, broker, worker, and source/target metrics sufficient to verify state.
+- [ ] Tested restarting the same `JobInstance` while keeping partition names and ranges stable.
+- [ ] Benchmarked local vs. remote on identical workloads and load conditions.
+- [ ] Never manually mutated metadata statuses to bypass recovery diagnostics.
+- [ ] Tested worker crashes, manager crashes, broker outages, and source DB throttling.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): các mô hình multi-threaded step, parallel steps, remote chunking, partitioning.
-- [Spring Batch Reference — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): request/reply trong Spring Batch Integration.
-- [Spring Batch Reference — Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html#partitioning): manager/worker, Partitioner, StepExecution và partition handler.
-- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/Partitioner.html): hợp đồng `partition(int gridSize)`.
-- [Spring Batch 5.2 API — RemoteChunkingManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): manager đọc, đóng chunk và gửi.
-- [Spring Batch 5.2 API — RemoteChunkingWorkerBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingWorkerBuilder.html): worker process/write và phản hồi.
-- [Spring Batch 5.2 API — RemotePartitioningManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/RemotePartitioningManagerStepBuilder.html): manager gửi yêu cầu thực thi partition.
-- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và `ExecutionContext`.
-- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata, trạng thái thực thi và restart.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): adapters, broker, routing, request/reply và message handling.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, remote chunking, and partitioning patterns.
+- [Spring Batch Reference — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): request/reply in Spring Batch Integration.
+- [Spring Batch Reference — Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html#partitioning): manager/worker, `Partitioner`, `StepExecution`, and partition handlers.
+- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/Partitioner.html): `partition(int gridSize)` contract.
+- [Spring Batch 5.2 API — RemoteChunkingManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): manager reading, chunking, and sending.
+- [Spring Batch 5.2 API — RemoteChunkingWorkerBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingWorkerBuilder.html): worker processing/writing and replies.
+- [Spring Batch 5.2 API — RemotePartitioningManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/RemotePartitioningManagerStepBuilder.html): manager dispatching partition execution requests.
+- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and `ExecutionContext`.
+- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata, execution state, and restarts.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): adapters, brokers, routing, request/reply, and message handling.
 
-> **Ghi nhớ:** **Remote chunking phân phối phần process/write của những item manager đã đọc; partitioning phân phối chính các lần thực thi step và có thể mở rộng cả phần đọc.** Muốn chọn đúng, hãy xác định nơi nghẽn thật sự: reader, broker/network, processor, writer hay DB nguồn/đích. Dùng remote chunking khi manager đọc nhanh và payload đủ nhỏ; dùng local/remote partitioning khi dữ liệu chia được thành các phạm vi độc lập và cần nhiều reader/StepExecution. Cả hai chỉ an toàn khi transaction, thread safety, checkpoint, retry/restart và idempotency đã được kiểm chứng bằng workload thực tế.
+> **Key takeaway:** **Remote chunking distributes the processing/writing of manager-read items; partitioning distributes step executions themselves and can also scale reading.** To pick the right option, locate the true bottleneck: reader, broker/network, processor, writer, or source/target DB. Choose remote chunking when the manager reads fast and payloads are compact; choose local or remote partitioning when data splits into independent ranges and multiple readers/`StepExecution`s are needed. Both are safe only once transactions, thread safety, checkpoints, retry/restart, and idempotency are verified against realistic workloads.

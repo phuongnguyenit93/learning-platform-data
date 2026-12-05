@@ -1,50 +1,50 @@
-# Chuẩn bị PostgreSQL và các phần mở rộng theo yêu cầu tích hợp
+# Preparing PostgreSQL and Required Extensions for Integration
 
-Để dùng PGvector làm nơi lưu embedding trong Spring AI, PostgreSQL cần có extension pgvector được cài trên máy chủ và được bật trong đúng database mà ứng dụng kết nối. Ngoài extension vector, hướng dẫn tích hợp PGvector của Spring AI yêu cầu các extension hstore và uuid-ossp. Sau khi chuẩn bị extension, ứng dụng cần có schema phù hợp, quyền truy cập, kích thước vector khớp với EmbeddingModel và cấu hình kết nối JDBC.
+To use PGvector as an embedding store in Spring AI, PostgreSQL must have the pgvector extension installed on the server and enabled in the exact database that the application connects to. In addition to the vector extension, the Spring AI PGvector integration guide requires the hstore and uuid-ossp extensions. After preparing the extensions, the application needs the appropriate schema, access permissions, vector dimensionality matching EmbeddingModel, and JDBC connection configuration.
 
-Quá trình chuẩn bị có hai lớp khác nhau: cài các file extension vào PostgreSQL server, sau đó chạy CREATE EXTENSION trong từng database cần sử dụng. Chỉ cài package hoặc chạy Docker image có pgvector chưa tự động bật extension trong database. Phân biệt hai lớp này giúp tránh lỗi “extension is not available” hoặc “type vector does not exist” khi ứng dụng khởi động.
+The preparation process has two distinct layers: installing the extension files onto the PostgreSQL server, and then running CREATE EXTENSION inside each target database. Merely installing a package or running a Docker image with pgvector does not automatically enable the extension in a database. Distinguishing between these two layers helps prevent “extension is not available” or “type vector does not exist” errors on application startup.
 
-## 1. PGvector hoạt động ở đâu trong kiến trúc?
+## 1. Where does PGvector fit in the architecture?
 
-PGvector là extension của PostgreSQL, bổ sung kiểu dữ liệu vector, các phép đo khoảng cách và các index hỗ trợ tìm kiếm vector. Spring AI cung cấp PgVectorStore để phối hợp EmbeddingModel với PostgreSQL, lưu nội dung, metadata và vector, sau đó thực hiện similarity search.
+PGvector is a PostgreSQL extension that adds the vector data type, distance metrics, and indexes supporting vector search. Spring AI provides PgVectorStore to coordinate EmbeddingModel with PostgreSQL, storing content, metadata, and vectors, and then performing similarity search.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng Spring AI] --> B[PgVectorStore]
+    A[Spring AI Application] --> B[PgVectorStore]
     B --> C[EmbeddingModel]
     C --> D[Vector embedding]
     B --> E[JDBC / PostgreSQL]
-    E --> F[Database đã bật extensions]
-    F --> G[pgvector: vector type và operators]
-    F --> H[hstore và uuid-ossp]
-    F --> I[Schema và vector_store table]
-    I --> J[Vector column và index]
+    E --> F[Database with extensions enabled]
+    F --> G[pgvector: vector type and operators]
+    F --> H[hstore and uuid-ossp]
+    F --> I[Schema and vector_store table]
+    I --> J[Vector column and index]
 ~~~
 
-Các thành phần có vai trò riêng:
+Each component has a distinct role:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| PostgreSQL server | Cung cấp database engine, kết nối, transaction, quyền và lưu trữ |
-| pgvector | Bổ sung kiểu vector, distance operators và vector indexes |
-| hstore | Bổ sung kiểu dữ liệu key-value của PostgreSQL; nằm trong bộ extension Spring AI yêu cầu cho PGvector |
-| uuid-ossp | Cung cấp hàm tạo UUID, ví dụ uuid_generate_v4() |
-| PgVectorStore | Adapter Spring AI thao tác với bảng vector và EmbeddingModel |
-| EmbeddingModel | Chuyển nội dung thành vector có số chiều xác định |
+| PostgreSQL server | Provides the database engine, connections, transactions, permissions, and storage |
+| pgvector | Adds the vector type, distance operators, and vector indexes |
+| hstore | Adds PostgreSQL's key-value data type; part of the extensions Spring AI requires for PGvector |
+| uuid-ossp | Provides UUID generation functions, such as uuid_generate_v4() |
+| PgVectorStore | Spring AI adapter interacting with the vector table and EmbeddingModel |
+| EmbeddingModel | Converts content into vectors of a specific dimensionality |
 
-PGvector không phải một máy chủ database độc lập. Nó chạy bên trong PostgreSQL và dùng cơ chế quản trị, backup, transaction, phân quyền và kết nối của PostgreSQL.
+PGvector is not a standalone database server. It runs inside PostgreSQL and uses PostgreSQL's administration, backup, transaction, authorization, and connection mechanisms.
 
-## 2. Hai bước bắt buộc để sử dụng extension
+## 2. Two mandatory steps to use extensions
 
-### 2.1. Cài extension vào PostgreSQL server
+### 2.1. Install the extension on the PostgreSQL server
 
-PostgreSQL cần có các file control, SQL và thư viện nhị phân của extension trong thư mục cài đặt tương ứng với phiên bản server. Bước này thường được thực hiện bằng package hệ điều hành, Docker image đã tích hợp extension hoặc quy trình build/install từ mã nguồn.
+PostgreSQL requires the extension's control, SQL, and shared library binary files in the installation directory corresponding to the server version. This step is typically done via an OS package, a Docker image with the extension pre-installed, or building/installing from source.
 
-Việc cài package không tự bật extension cho tất cả database. Nó chỉ làm cho PostgreSQL server có khả năng tạo extension trong database.
+Installing the package does not automatically enable the extension for all databases. It only gives the PostgreSQL server the capability to create the extension inside a database.
 
-### 2.2. Bật extension trong database đích
+### 2.2. Enable the extension in the target database
 
-Kết nối tới đúng database mà ứng dụng sẽ sử dụng, sau đó chạy:
+Connect to the exact database the application will use, then run:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -52,15 +52,15 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 ~~~
 
-Các extension được bật theo từng database. Nếu một PostgreSQL server có nhiều database, việc tạo extension trong database A không tự làm cho database B có các kiểu và hàm tương ứng.
+Extensions are enabled per database. If a PostgreSQL server hosts multiple databases, creating an extension in database A does not automatically make those types and functions available in database B.
 
-Ví dụ, nếu ứng dụng kết nối tới database knowledge, cần chạy các lệnh trên trong knowledge. Không nên chỉ kiểm tra database postgres mặc định rồi kết luận database ứng dụng đã sẵn sàng.
+For example, if the application connects to the knowledge database, you must run these commands inside knowledge. Do not just check the default postgres database and assume the application database is ready.
 
-## 3. Kiểm tra PostgreSQL và extension trước khi tích hợp
+## 3. Verifying PostgreSQL and extensions before integration
 
-### 3.1. Kiểm tra phiên bản và database đang kết nối
+### 3.1. Check the version and connected database
 
-Sau khi kết nối bằng psql hoặc công cụ quản trị SQL, chạy:
+After connecting via psql or a SQL admin tool, run:
 
 ~~~sql
 SELECT
@@ -69,9 +69,9 @@ SELECT
     version() AS server_version;
 ~~~
 
-Lệnh này giúp xác nhận ứng dụng hoặc DBA đang thao tác trên đúng database và user. Cần đối chiếu phiên bản PostgreSQL với phiên bản pgvector/package được nhà cung cấp hỗ trợ.
+This query confirms that the application or DBA is operating on the right database and user. Cross-check the PostgreSQL version against the supported pgvector/package version.
 
-### 3.2. Kiểm tra extension có sẵn trên server
+### 3.2. Check available extensions on the server
 
 ~~~sql
 SELECT
@@ -83,9 +83,9 @@ WHERE name IN ('vector', 'hstore', 'uuid-ossp')
 ORDER BY name;
 ~~~
 
-pg_available_extensions cho biết extension có thể được cài trong database hiện tại hay không và phiên bản mặc định mà server cung cấp. Nếu không có dòng vector, thường là package pgvector chưa được cài đúng cho PostgreSQL instance đang chạy, hoặc image/server đang dùng không chứa extension.
+pg_available_extensions shows whether an extension can be installed in the current database and the default version provided by the server. If there is no vector row, the pgvector package is usually not installed properly for the running PostgreSQL instance, or the image/server does not contain the extension.
 
-### 3.3. Kiểm tra extension đã được bật trong database hiện tại
+### 3.3. Check extensions enabled in the current database
 
 ~~~sql
 SELECT
@@ -96,11 +96,11 @@ WHERE extname IN ('vector', 'hstore', 'uuid-ossp')
 ORDER BY extname;
 ~~~
 
-Kết quả cần có đủ ba extension theo yêu cầu tích hợp. Nếu extension xuất hiện trong pg_available_extensions nhưng không có trong pg_extension, extension đã có sẵn trên server nhưng chưa được tạo trong database hiện tại.
+The output should contain all three extensions required by the integration. If an extension appears in pg_available_extensions but not in pg_extension, the extension is available on the server but has not yet been created in the current database.
 
-### 3.4. Kiểm tra kiểu dữ liệu và hàm cơ bản
+### 3.4. Check basic data types and functions
 
-Sau khi bật extension, có thể kiểm tra nhanh:
+After enabling the extensions, you can run a quick check:
 
 ~~~sql
 SELECT '[1,2,3]'::vector AS sample_vector;
@@ -108,19 +108,19 @@ SELECT 'department => platform'::hstore AS sample_metadata;
 SELECT uuid_generate_v4() AS generated_id;
 ~~~
 
-Nếu các truy vấn chạy thành công, PostgreSQL đã nhận biết kiểu vector, hstore và hàm UUID trong database hiện tại. Đây là kiểm tra cơ bản; vẫn cần kiểm tra schema, quyền và cấu hình kết nối của ứng dụng.
+If these queries succeed, PostgreSQL recognizes the vector type, hstore, and the UUID function in the current database. This is a baseline check; you still need to verify the schema, permissions, and application connection configuration.
 
-## 4. Chọn cách cung cấp PostgreSQL có pgvector
+## 4. Choosing how to provision PostgreSQL with pgvector
 
-Có ba hướng phổ biến:
+There are three common approaches:
 
-1. Dùng Docker image đã tích hợp PostgreSQL và pgvector cho môi trường local, CI hoặc development.
-2. Cài package pgvector tương ứng với phiên bản PostgreSQL trên máy chủ tự quản lý.
-3. Dùng dịch vụ PostgreSQL managed có hỗ trợ pgvector và cho phép bật extension.
+1. Using a Docker image bundled with PostgreSQL and pgvector for local, CI, or development environments.
+2. Installing the pgvector package matching the PostgreSQL version on a self-managed server.
+3. Using a managed PostgreSQL service that supports pgvector and allows enabling extensions.
 
-### 4.1. Chạy local bằng Docker Compose
+### 4.1. Running locally with Docker Compose
 
-Ví dụ sau dùng image đã đóng gói PostgreSQL 18 và pgvector 0.8.7. Hãy chọn tag phù hợp với phiên bản PostgreSQL và hệ điều hành nền của môi trường thực tế; tránh dùng tag latest không cố định.
+The following example uses an image packaged with PostgreSQL 18 and pgvector 0.8.7. Choose a tag matching the PostgreSQL version and base OS of your actual environment; avoid using a floating latest tag.
 
 ~~~yaml
 services:
@@ -145,19 +145,19 @@ volumes:
   pgvector_data:
 ~~~
 
-Khởi chạy:
+Start the container:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Kết nối vào database knowledge:
+Connect to the knowledge database:
 
 ~~~bash
 docker exec -it spring-ai-pgvector psql -U app_admin -d knowledge
 ~~~
 
-Sau đó bật extension trong database:
+Then enable the extensions inside the database:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -165,21 +165,21 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 ~~~
 
-Volume pgvector_data giữ dữ liệu PostgreSQL qua các lần container được tạo lại. Nếu xóa volume, dữ liệu database trong volume đó cũng bị xóa; không dùng thao tác xóa volume như một cách restart thông thường.
+The pgvector_data volume persists PostgreSQL data across container recreations. Deleting the volume deletes the database data inside it; do not delete volumes as a routine restart step.
 
-Image trên phục vụ minh họa local. Production cần pin phiên bản image, quản lý secret ngoài file compose, cấu hình backup, storage, TLS, network policy và giám sát PostgreSQL.
+The image above is for local illustration. Production requires pinning image versions, managing secrets outside the compose file, and configuring backups, storage, TLS, network policies, and PostgreSQL monitoring.
 
-### 4.2. Cài trên Linux
+### 4.2. Installing on Linux
 
-Với Debian/Ubuntu sử dụng PostgreSQL repository tương ứng, pgvector có thể được cài bằng package được build cho major version của PostgreSQL. Ví dụ với PostgreSQL 18:
+On Debian/Ubuntu using the corresponding PostgreSQL repository, pgvector can be installed via the package built for your PostgreSQL major version. For example, with PostgreSQL 18:
 
 ~~~bash
 sudo apt install postgresql-18-pgvector
 ~~~
 
-Tên package phải khớp major version của PostgreSQL server. Không cài package dành cho PostgreSQL 17 rồi kỳ vọng PostgreSQL 18 tự nạp được thư viện đó. Nếu package không có trong repository hiện tại, cần cấu hình repository phù hợp theo hướng dẫn của nhà phân phối hoặc build extension từ mã nguồn.
+The package name must match the PostgreSQL server major version. Do not install a package built for PostgreSQL 17 and expect PostgreSQL 18 to load that library automatically. If the package is not in your current repository, configure the appropriate repository according to the distributor's instructions or build the extension from source.
 
-Với cách build từ mã nguồn trên Linux/macOS, cần cài công cụ build và PostgreSQL development headers tương ứng:
+When building from source on Linux/macOS, install the build tools and corresponding PostgreSQL development headers:
 
 ~~~bash
 git clone --branch v0.8.7 https://github.com/pgvector/pgvector.git
@@ -188,48 +188,48 @@ make
 make install
 ~~~
 
-Lệnh make install có thể cần quyền quản trị vì ghi vào thư mục extension của PostgreSQL. Nếu máy có nhiều PostgreSQL instance, cần chỉ rõ pg_config của đúng phiên bản trước khi build để tránh cài extension vào một server khác.
+make install may require administrative privileges because it writes into PostgreSQL's extension directory. If the machine has multiple PostgreSQL instances, specify the pg_config for the right version before building to avoid installing the extension into a different server.
 
-Sau khi cài package hoặc build xong, restart PostgreSQL nếu quy trình cài đặt yêu cầu, kết nối vào database đích và chạy CREATE EXTENSION.
+After installing the package or building from source, restart PostgreSQL if required by the installation process, connect to the target database, and run CREATE EXTENSION.
 
-### 4.3. Dùng PostgreSQL managed
+### 4.3. Using managed PostgreSQL
 
-Với dịch vụ managed, người dùng thường không được truy cập filesystem hoặc cài thư viện server. Cần kiểm tra tài liệu nhà cung cấp:
+With managed services, users typically do not have filesystem access or permission to install server libraries. Check the provider's documentation:
 
-- Dịch vụ có hỗ trợ extension vector/pgvector không?
-- Phiên bản extension nào được cung cấp?
-- Có cần thêm vector vào danh sách extension được phép không?
-- Database role nào có quyền CREATE EXTENSION?
-- Có giới hạn về HNSW, IVFFlat, dimension hoặc kích thước index không?
-- Có hỗ trợ hstore và uuid-ossp không?
-- Backup/restore và replication có giữ extension metadata đúng cách không?
+- Does the service support the vector/pgvector extension?
+- Which extension version is provided?
+- Does vector need to be added to an extension allowlist?
+- Which database role has permission to run CREATE EXTENSION?
+- Are there limits on HNSW, IVFFlat, dimensions, or index size?
+- Are hstore and uuid-ossp supported?
+- Do backup/restore and replication preserve extension metadata properly?
 
-Nếu nhà cung cấp yêu cầu thao tác qua portal hoặc admin role, hãy hoàn thành bước bật extension trước khi cấu hình Spring AI. Không thể cài pgvector chỉ bằng cách thêm dependency Maven nếu database server không cung cấp extension.
+If the provider requires enabling extensions via a portal or admin role, complete that step before configuring Spring AI. You cannot install pgvector merely by adding a Maven dependency if the database server does not provide the extension.
 
-## 5. Quyền cần có khi tạo extension và schema
+## 5. Required permissions for creating extensions and schemas
 
-Tạo extension, tạo bảng và tạo index là các thao tác DDL. Database user của ứng dụng không nhất thiết có quyền thực hiện tất cả các thao tác này.
+Creating extensions, tables, and indexes are DDL operations. The application's database user does not necessarily need permission to perform all of these operations.
 
-Quyền cần xem xét:
+Permissions to review:
 
-| Thao tác | Quyền/phạm vi cần kiểm tra |
+| Operation | Permission/scope to check |
 |---|---|
-| Kết nối database | CONNECT trên database |
-| CREATE EXTENSION | Quyền database phù hợp và chính sách của extension/provider; một số extension cần superuser hoặc admin role |
-| Tạo schema | CREATE trên database |
-| Tạo bảng trong schema | CREATE trên schema |
-| Đọc/ghi bảng vector | SELECT, INSERT, UPDATE, DELETE theo nhu cầu |
-| Tạo index | Quyền sở hữu bảng hoặc quyền DDL phù hợp |
-| Chạy migration | Role migration có quyền DDL cần thiết |
+| Connect to database | CONNECT on the database |
+| CREATE EXTENSION | Appropriate database privilege and extension/provider policy; some extensions require superuser or an admin role |
+| Create schema | CREATE on the database |
+| Create table in schema | CREATE on the schema |
+| Read/write vector table | SELECT, INSERT, UPDATE, DELETE as needed |
+| Create index | Table ownership or appropriate DDL privileges |
+| Run migrations | Migration role with required DDL privileges |
 
-Không nên cấp superuser cho runtime application chỉ để ứng dụng tự tạo extension. Một cách triển khai an toàn hơn:
+Do not grant superuser to the runtime application just so it can create extensions itself. A safer deployment model:
 
-1. DBA hoặc migration role có quyền cao hơn cài package và tạo extension.
-2. Migration role tạo schema, bảng, index và grant quyền cần thiết.
-3. Runtime role chỉ nhận quyền kết nối và thao tác dữ liệu cần cho ứng dụng.
-4. Ứng dụng chạy với runtime role trong hoạt động bình thường.
+1. A DBA or higher-privileged migration role installs packages and creates extensions.
+2. The migration role creates schemas, tables, and indexes and grants necessary permissions.
+3. The runtime role receives only connection and data manipulation privileges needed by the application.
+4. The application runs with the runtime role during normal operation.
 
-Ví dụ grant quyền dữ liệu sau khi DBA đã tạo schema và bảng:
+Example granting data permissions after the DBA has created the schema and table:
 
 ~~~sql
 GRANT CONNECT ON DATABASE knowledge TO spring_ai_app;
@@ -239,13 +239,13 @@ ON TABLE public.vector_store
 TO spring_ai_app;
 ~~~
 
-Nếu bảng dùng sequence hoặc object khác, cần grant thêm quyền tương ứng. Các quyền cụ thể phụ thuộc schema và cách tạo ID. Ví dụ trên không cấp quyền CREATE EXTENSION hoặc quyền DDL cho runtime role.
+If the table uses sequences or other objects, grant the corresponding privileges as well. Exact permissions depend on the schema and ID generation strategy. The example above does not grant CREATE EXTENSION or DDL privileges to the runtime role.
 
-## 6. Chuẩn bị schema và vector dimension
+## 6. Preparing the schema and vector dimensions
 
-### 6.1. Kiểu vector cần đúng số chiều
+### 6.1. The vector type needs the right dimensionality
 
-pgvector cung cấp kiểu vector có thể khai báo số chiều:
+pgvector provides the vector type with an explicit dimension count:
 
 ~~~sql
 CREATE TABLE vector_items (
@@ -254,21 +254,21 @@ CREATE TABLE vector_items (
 );
 ~~~
 
-Trong ví dụ, vector có đúng ba phần tử. Với ứng dụng Spring AI, số chiều thực tế phải khớp với output của EmbeddingModel và cấu hình PgVectorStore. Không được chọn 1536 chỉ vì đó là ví dụ phổ biến trong tài liệu.
+In the example, the vector has exactly three elements. In a Spring AI application, actual dimensions must match the EmbeddingModel output and PgVectorStore configuration. Do not pick 1536 simply because it is a common example in documentation.
 
-Trước khi tạo bảng, xác định:
+Before creating the table, determine:
 
-- Model embedding và phiên bản model.
-- Số chiều vector mà model trả về.
-- Có dùng tùy chọn dimensions để giảm hoặc thay đổi chiều không.
-- Bảng hiện tại đã được tạo với vector(n) nào.
-- Index được tạo cho kiểu vector và metric nào.
+- The embedding model and model version.
+- The vector dimensionality returned by the model.
+- Whether a dimensions option is used to reduce or change dimensionality.
+- Which vector(n) the current table was created with.
+- Which vector type and metric the index is created for.
 
-Nếu đổi embedding model hoặc dimensions, các vector cũ và mới có thể không cùng không gian biểu diễn. Cần thiết kế tái embedding và migration phù hợp; không chỉ sửa property rồi tiếp tục ghi vào cột có dimension cũ.
+If you change the embedding model or dimensions, old and new vectors may not share the same representation space. Design an appropriate re-embedding and migration process; do not simply edit a property and keep writing into a column with the old dimensions.
 
-### 6.2. Bảng mặc định minh họa của Spring AI
+### 6.2. Default Spring AI illustrative table
 
-Tài liệu Spring AI mô tả cấu trúc bảng vector_store mặc định với các trường định danh, nội dung, metadata và embedding. Ví dụ rút gọn:
+Spring AI documentation describes a default vector_store table structure with fields for identifier, content, metadata, and embedding. Abbreviated example:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS vector_store (
@@ -279,11 +279,11 @@ CREATE TABLE IF NOT EXISTS vector_store (
 );
 ~~~
 
-1536 chỉ là số chiều minh họa. Phải thay bằng số chiều thực của embedding model đang dùng. Khi tự quản lý schema, cần đối chiếu DDL với phiên bản Spring AI và cấu hình tên schema, bảng, cột của PgVectorStore. Không tự ý đổi kiểu cột hoặc tên cột mà không cấu hình adapter tương ứng.
+1536 is only an illustrative dimension count. Replace it with the actual dimensions of the embedding model in use. When self-managing the schema, verify the DDL against your Spring AI version and PgVectorStore schema, table, and column name configuration. Do not arbitrarily rename columns or change column types without configuring the adapter accordingly.
 
-### 6.3. Tạo vector index
+### 6.3. Creating a vector index
 
-Ví dụ tạo HNSW index cho cosine distance:
+Example creating an HNSW index for cosine distance:
 
 ~~~sql
 CREATE INDEX IF NOT EXISTS vector_store_embedding_hnsw
@@ -291,15 +291,15 @@ ON vector_store
 USING hnsw (embedding vector_cosine_ops);
 ~~~
 
-Operator class phải khớp với distance type mà ứng dụng dùng. Nếu cấu hình Euclidean hoặc inner product, operator class sẽ khác. HNSW và IVFFlat là các lựa chọn approximate nearest neighbor; nếu chưa tạo index, PostgreSQL vẫn có thể thực hiện exact search nhưng chi phí có thể tăng khi số vector lớn.
+The operator class must match the distance type used by the application. If configuring Euclidean or inner product, the operator class will be different. HNSW and IVFFlat are approximate nearest neighbor options; if no index is created yet, PostgreSQL can still perform exact search, though cost may grow when vector counts become large.
 
-Không cần quyết định index tối ưu ngay trong bước cài extension. Trước tiên cần xác nhận extension, schema và dimension hoạt động đúng; sau đó benchmark index theo dữ liệu và workload thực tế.
+You do not need to decide the optimal index during the extension installation step. First verify that the extension, schema, and dimensions work properly; then benchmark indexes against real data and workloads.
 
-## 7. Cấu hình Spring AI PgVectorStore
+## 7. Configuring Spring AI PgVectorStore
 
-### 7.1. Thêm dependency
+### 7.1. Adding dependencies
 
-Với Spring AI 2.1.x sử dụng Spring Boot starter, dependency vector store là:
+With Spring AI 2.1.x using Spring Boot starters, the vector store dependency is:
 
 ~~~xml
 <dependency>
@@ -308,7 +308,7 @@ Với Spring AI 2.1.x sử dụng Spring Boot starter, dependency vector store l
 </dependency>
 ~~~
 
-Ứng dụng cũng cần một starter cung cấp EmbeddingModel, ví dụ:
+The application also needs a starter providing an EmbeddingModel, for example:
 
 ~~~xml
 <dependency>
@@ -317,11 +317,11 @@ Với Spring AI 2.1.x sử dụng Spring Boot starter, dependency vector store l
 </dependency>
 ~~~
 
-Các dependency Spring AI cần được quản lý bằng BOM cùng phiên bản tương thích. Không trộn starter của các release khác nhau. Nếu cấu hình thủ công thay vì dùng Spring Boot starter, cần các dependency JDBC, PostgreSQL driver và artifact PgVectorStore phù hợp với release đó.
+Spring AI dependencies should be managed by a compatible BOM version. Do not mix starters from different releases. If configuring manually instead of using Spring Boot starters, include the JDBC, PostgreSQL driver, and PgVectorStore artifacts matching that release.
 
-### 7.2. Cấu hình datasource và PgVectorStore
+### 7.2. Configuring datasource and PgVectorStore
 
-Ví dụ application.yml:
+Example application.yml:
 
 ~~~yaml
 spring:
@@ -339,25 +339,25 @@ spring:
         max-document-batch-size: 1000
 ~~~
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| datasource.url | JDBC URL tới database đã bật extension |
-| datasource.username/password | Tài khoản kết nối; password nên lấy từ secret manager hoặc environment |
-| initialize-schema | Cho phép PgVectorStore tự khởi tạo extension/schema khi được bật |
-| dimensions | Số chiều embedding; phải khớp model và vector column |
-| index-type | Loại index vector, ví dụ HNSW hoặc IVFFlat |
-| distance-type | Metric dùng để tìm kiếm, ví dụ COSINE_DISTANCE |
-| max-document-batch-size | Giới hạn số document xử lý trong một batch của adapter |
+| datasource.url | JDBC URL pointing to the database with extensions enabled |
+| datasource.username/password | Connection credentials; password should come from a secret manager or environment variable |
+| initialize-schema | Allows PgVectorStore to automatically initialize extensions/schema when enabled |
+| dimensions | Embedding dimensionality; must match the model and vector column |
+| index-type | Vector index type, such as HNSW or IVFFlat |
+| distance-type | Metric used for searching, such as COSINE_DISTANCE |
+| max-document-batch-size | Limits the number of documents processed in one adapter batch |
 
-Các giá trị trên là cấu hình minh họa cho Spring AI 2.1.x. Hãy kiểm tra configuration properties của đúng release đang dùng trước khi triển khai. Nếu model không có 1536 chiều, phải đổi dimensions hoặc để adapter xác định theo cơ chế được release hỗ trợ.
+These values are illustrative for Spring AI 2.1.x. Verify the configuration properties of your exact release before deployment. If the model does not have 1536 dimensions, change dimensions or let the adapter determine it via the mechanism supported by your release.
 
-### 7.3. Schema initialization là opt-in
+### 7.3. Schema initialization is opt-in
 
-Trong Spring AI hiện hành, schema initialization của vector store mặc định không tự bật. Với PGvector, có thể bật qua property initialize-schema hoặc builder option initializeSchema(true). Khi bật, PgVectorStore có thể cố gắng tạo các extension cần thiết, bảng vector_store và index nếu chưa có.
+In current Spring AI releases, vector store schema initialization is not enabled by default. For PGvector, it can be enabled via the initialize-schema property or the initializeSchema(true) builder option. When enabled, PgVectorStore may attempt to create the required extensions, the vector_store table, and the index if they do not exist.
 
-Ví dụ cấu hình local:
+Local configuration example:
 
 ~~~yaml
 spring:
@@ -367,13 +367,13 @@ spring:
         initialize-schema: true
 ~~~
 
-Chỉ bật khi database role có đủ quyền và môi trường cho phép ứng dụng thực hiện DDL. Trong production, thường nên quản lý extension và schema bằng migration có kiểm soát, sau đó giữ initialize-schema false cho runtime application. Điều này tránh cấp quyền DDL rộng cho tài khoản ứng dụng và giúp thay đổi schema được review, version hóa.
+Enable this only when the database role has sufficient privileges and the environment permits the application to execute DDL. In production, it is generally better to manage extensions and schemas via controlled migrations, keeping initialize-schema set to false for the runtime application. This avoids granting broad DDL permissions to the application account and ensures schema changes are reviewed and versioned.
 
-Không bật remove-existing-vector-store-table trong môi trường có dữ liệu thật nếu chưa hiểu rõ tác động; thuộc tính này có thể xóa bảng vector hiện có khi ứng dụng khởi động.
+Do not enable remove-existing-vector-store-table in environments with real data unless you clearly understand the impact; this property can drop the existing vector table on application startup.
 
-## 8. Kiểm tra kết nối từ ứng dụng
+## 8. Verifying connectivity from the application
 
-Sau khi cấu hình datasource, extension, schema và embedding model, có thể inject VectorStore và thêm một document thử nghiệm:
+After configuring the datasource, extensions, schema, and embedding model, you can inject VectorStore and add a test document:
 
 ~~~java
 import java.util.List;
@@ -395,7 +395,7 @@ public class PgVectorSmokeTest {
 
     public List<Document> verify() {
         Document document = new Document(
-                "PGvector đã sẵn sàng cho semantic search.",
+                "PGvector is ready for semantic search.",
                 Map.of("source", "smoke-test", "status", "ACTIVE")
         );
 
@@ -403,7 +403,7 @@ public class PgVectorSmokeTest {
 
         return vectorStore.similaritySearch(
                 SearchRequest.builder()
-                        .query("Kiểm tra tìm kiếm vector")
+                        .query("Check vector search")
                         .topK(3)
                         .build()
         );
@@ -411,13 +411,13 @@ public class PgVectorSmokeTest {
 }
 ~~~
 
-Smoke test này kiểm tra đường đi từ Spring bean, datasource, EmbeddingModel đến thao tác ghi và tìm kiếm. Chạy trong database test hoặc môi trường local; không để dữ liệu kiểm thử lẫn trong corpus production. Nếu chạy nhiều lần, nên dùng ID kiểm thử ổn định và có bước dọn dữ liệu sau test.
+This smoke test exercises the path from the Spring bean, datasource, and EmbeddingModel through write and search operations. Run it in a test database or local environment; do not leave test data mixed into a production corpus. If run repeatedly, use a deterministic test ID and clean up test data afterward.
 
-## 9. Migration và quản lý vòng đời extension
+## 9. Migrations and extension lifecycle management
 
-### 9.1. Đưa extension vào migration
+### 9.1. Including extensions in migrations
 
-Nếu dùng Flyway hoặc Liquibase, có thể tạo migration bật extension trước migration tạo bảng:
+If using Flyway or Liquibase, create a migration that enables extensions before the migration that creates tables:
 
 ~~~sql
 -- V001__enable_pgvector_extensions.sql
@@ -426,20 +426,20 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 ~~~
 
-Migration tạo bảng và index nên chạy sau khi extension đã tồn tại. Trong nhiều tổ chức, DBA chạy migration extension bằng role có quyền cao hơn; migration ứng dụng sau đó chạy bằng role có quyền tạo bảng/index trong schema.
+Table and index creation migrations should run after the extensions already exist. In many organizations, DBAs run the extension migration with a higher-privileged role; application migrations then run with a role authorized to create tables and indexes within the schema.
 
-Thứ tự migration cần được kiểm soát:
+Migration order should be controlled:
 
-1. Kiểm tra server có package extension tương thích.
-2. Bật extension trong database đích.
-3. Tạo schema và bảng với dimension đúng.
-4. Tạo index theo metric được chọn.
-5. Cấp quyền cho runtime role.
-6. Khởi động ứng dụng và chạy smoke test.
+1. Verify the server has a compatible extension package.
+2. Enable extensions in the target database.
+3. Create the schema and table with the proper dimensions.
+4. Create the index matching the chosen metric.
+5. Grant permissions to the runtime role.
+6. Start the application and run a smoke test.
 
-### 9.2. Kiểm tra và nâng cấp phiên bản extension
+### 9.2. Checking and upgrading the extension version
 
-Kiểm tra phiên bản đang được cài trong database:
+Check the version currently installed in the database:
 
 ~~~sql
 SELECT extname, extversion
@@ -447,66 +447,66 @@ FROM pg_extension
 WHERE extname = 'vector';
 ~~~
 
-Sau khi cài phiên bản pgvector mới trên server, có thể cần cập nhật extension trong từng database:
+After installing a new pgvector version on the server, you may need to update the extension in each database:
 
 ~~~sql
 ALTER EXTENSION vector UPDATE;
 ~~~
 
-Chỉ chạy lệnh nâng cấp sau khi đã kiểm tra release notes, tương thích PostgreSQL, backup và kế hoạch bảo trì. Nâng package trên server và nâng extension trong database là hai bước riêng biệt. Không phải cứ cập nhật Docker image là mọi database hiện có tự động được ALTER EXTENSION.
+Only run the upgrade command after reviewing release notes, PostgreSQL compatibility, backups, and a maintenance plan. Upgrading the server package and upgrading the extension inside a database are two separate steps. Simply updating a Docker image does not automatically run ALTER EXTENSION on every existing database.
 
-## 10. Lỗi thường gặp khi chuẩn bị PostgreSQL và PGvector
+## 10. Common errors when preparing PostgreSQL and PGvector
 
-| Lỗi | Nguyên nhân thường gặp | Cách kiểm tra hoặc xử lý |
+| Error | Common cause | How to check or resolve |
 |---|---|---|
-| extension vector is not available | Server chưa cài package pgvector hoặc cài sai PostgreSQL major version | Kiểm tra pg_available_extensions và package trên server |
-| type vector does not exist | Chưa chạy CREATE EXTENSION vector trong database hiện tại | Kiểm tra pg_extension và bật extension trong đúng database |
-| permission denied to create extension | Role không có quyền hoặc provider yêu cầu admin thao tác | Nhờ DBA/provider bật extension bằng role phù hợp |
-| function uuid_generate_v4 does not exist | uuid-ossp chưa được bật trong database | CREATE EXTENSION "uuid-ossp" |
-| type hstore does not exist | hstore chưa được bật | CREATE EXTENSION hstore |
-| vector dimensions do not match | EmbeddingModel output khác vector(n) trong bảng | Kiểm tra model dimensions, cấu hình PgVectorStore và schema |
-| relation vector_store does not exist | Chưa tạo schema/table hoặc app trỏ sai schema/database | Kiểm tra current_database(), search_path và migration |
-| index operator class không phù hợp | Distance type và operator class không khớp | Tạo lại index với operator class đúng metric |
-| application không kết nối được | Sai JDBC URL, credential, TLS hoặc network policy | Kiểm tra datasource và kết nối psql từ cùng network |
-| schema initialization thất bại | initialize-schema bật nhưng runtime role thiếu quyền DDL | Tạo schema bằng migration hoặc cấp quyền tối thiểu phù hợp |
-| Docker restart làm mất dữ liệu | Không gắn persistent volume hoặc volume bị xóa | Dùng volume và quy trình backup/restore |
+| extension vector is not available | Server lacks the pgvector package or wrong PostgreSQL major version installed | Check pg_available_extensions and packages on the server |
+| type vector does not exist | CREATE EXTENSION vector has not been run in the current database | Check pg_extension and enable the extension in the right database |
+| permission denied to create extension | Role lacks privileges or provider requires admin action | Ask a DBA/provider to enable the extension using an appropriate role |
+| function uuid_generate_v4 does not exist | uuid-ossp is not enabled in the database | CREATE EXTENSION "uuid-ossp" |
+| type hstore does not exist | hstore is not enabled | CREATE EXTENSION hstore |
+| vector dimensions do not match | EmbeddingModel output differs from vector(n) in the table | Check model dimensions, PgVectorStore configuration, and schema |
+| relation vector_store does not exist | Schema/table not created or app points to wrong schema/database | Check current_database(), search_path, and migrations |
+| unsuitable index operator class | Distance type and operator class do not match | Recreate the index with the operator class matching the metric |
+| application cannot connect | Wrong JDBC URL, credentials, TLS, or network policy | Check datasource and test psql connectivity from the same network |
+| schema initialization fails | initialize-schema is enabled but runtime role lacks DDL privileges | Create schema via migrations or grant appropriate least privileges |
+| Docker restart loses data | No persistent volume attached or volume was deleted | Use a volume and backup/restore procedures |
 
-Khi gặp lỗi, nên kiểm tra theo thứ tự: kết nối tới đúng database, extension có sẵn trên server, extension đã bật trong database, quyền DDL/DML, schema/table, vector dimension và cấu hình adapter.
+When troubleshooting, check in order: connection to the right database, extension availability on the server, extension enabled in the database, DDL/DML privileges, schema/table, vector dimensions, and adapter configuration.
 
-## 11. Checklist trước khi kết nối Spring AI
+## 11. Checklist before connecting Spring AI
 
-- [ ] PostgreSQL server đang chạy và phiên bản được hỗ trợ.
-- [ ] pgvector được cài đúng với major version PostgreSQL.
-- [ ] Database đích đã bật vector, hstore và uuid-ossp.
-- [ ] Đã kiểm tra extversion trong pg_extension.
-- [ ] Runtime role có CONNECT và quyền DML cần thiết.
-- [ ] Migration role/DBA có quyền tạo extension, schema, bảng và index khi cần.
-- [ ] Vector column dùng dimension khớp EmbeddingModel.
-- [ ] Distance type và index operator class được chọn nhất quán.
-- [ ] JDBC URL trỏ đúng database và schema.
-- [ ] initialize-schema được đặt có chủ đích; mặc định nên giữ false trong production nếu schema do migration quản lý.
-- [ ] Secret không được hard-code trong application.yml hoặc source control.
-- [ ] Docker dùng tag image cố định và persistent volume.
-- [ ] Có backup, migration và quy trình nâng cấp extension.
-- [ ] Đã chạy smoke test add và similaritySearch trong môi trường test.
+- [ ] PostgreSQL server is running and on a supported version.
+- [ ] pgvector is installed matching the PostgreSQL major version.
+- [ ] Target database has vector, hstore, and uuid-ossp enabled.
+- [ ] extversion verified in pg_extension.
+- [ ] Runtime role has CONNECT and required DML privileges.
+- [ ] Migration role/DBA has permissions to create extensions, schemas, tables, and indexes when needed.
+- [ ] Vector column uses dimensions matching EmbeddingModel.
+- [ ] Distance type and index operator class are chosen consistently.
+- [ ] JDBC URL points to the right database and schema.
+- [ ] initialize-schema is set deliberately; default should remain false in production if schemas are managed by migrations.
+- [ ] Secrets are not hard-coded in application.yml or source control.
+- [ ] Docker uses a pinned image tag and persistent volume.
+- [ ] Backup, migration, and extension upgrade procedures are in place.
+- [ ] Smoke test for add and similaritySearch has been executed in a test environment.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- PGvector là extension chạy bên trong PostgreSQL, không phải database server riêng.
-- Cần cài extension vào PostgreSQL server trước, sau đó CREATE EXTENSION trong từng database sử dụng.
-- Tích hợp Spring AI PGvector yêu cầu các extension vector, hstore và uuid-ossp.
-- Kiểm tra pg_available_extensions để biết server có extension và pg_extension để biết database hiện tại đã bật extension hay chưa.
-- Quyền tạo extension có thể cần DBA hoặc admin role; không nên cấp superuser cho runtime application.
-- Vector column phải có số chiều khớp với embedding model và cấu hình PgVectorStore.
-- Spring AI schema initialization là opt-in; initialize-schema mặc định false trong các release hiện hành.
-- Production nên quản lý extension, schema, index và quyền bằng migration/DBA có kiểm soát.
-- Pin phiên bản PostgreSQL/pgvector, backup dữ liệu và kiểm thử nâng cấp trước khi triển khai.
+- PGvector is an extension running inside PostgreSQL, not a separate database server.
+- Install the extension onto the PostgreSQL server first, then run CREATE EXTENSION in each database that uses it.
+- Spring AI PGvector integration requires the vector, hstore, and uuid-ossp extensions.
+- Query pg_available_extensions to see if the server has the extension and pg_extension to see if the current database has enabled it.
+- Creating extensions may require a DBA or admin role; do not grant superuser to the runtime application.
+- The vector column must have dimensions matching the embedding model and PgVectorStore configuration.
+- Spring AI schema initialization is opt-in; initialize-schema defaults to false in current releases.
+- Production should manage extensions, schemas, indexes, and permissions via controlled migrations/DBA workflows.
+- Pin PostgreSQL/pgvector versions, back up data, and test upgrades before deploying.
 
-Khi PostgreSQL server đã có pgvector, database đích đã bật đủ extension và schema khớp với embedding model, Spring AI PgVectorStore mới có nền tảng phù hợp để lưu và tìm kiếm vector. Chuẩn bị đúng từ đầu giúp tránh lỗi khởi động, sai dimension và rủi ro quyền truy cập khi đưa semantic search vào vận hành.
+Once the PostgreSQL server has pgvector installed, the target database has all required extensions enabled, and the schema matches the embedding model, Spring AI PgVectorStore has a solid foundation for storing and searching vectors. Proper preparation from the start avoids startup failures, dimension mismatches, and permission risks when running semantic search in production.
 
-## Tài liệu tham khảo
+## References
 
 - Spring AI Reference – PGvector: https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html
 - Spring AI Reference – Schema initialization: https://docs.spring.io/spring-ai/reference/rag/vector-store/batching.html
-- pgvector README và hướng dẫn cài đặt: https://github.com/pgvector/pgvector
+- pgvector README and installation guide: https://github.com/pgvector/pgvector
 - pgvector changelog: https://github.com/pgvector/pgvector/blob/master/CHANGELOG.md

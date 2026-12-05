@@ -1,25 +1,25 @@
-# CachingConnectionFactory và tái sử dụng connection/channel
+# CachingConnectionFactory and Reusing Connections/Channels
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SPRING_AMQP**, chúng ta dùng **RabbitTemplate** để phát message, **@RabbitListener** để nhận message, và các **exchange, queue, binding** để định tuyến qua RabbitMQ. Ở phía dưới những API ấy là kết nối TCP và các **AMQP channel**. Nếu mỗi lần gửi một message lại mở kết nối TCP mới, hiệu năng giảm và broker phải liên tục cấp phát tài nguyên. Nếu giữ và chia sẻ channel không đúng cách, ứng dụng lại dễ gặp lỗi khi xử lý đồng thời.
+In the **SPRING_AMQP** module, we use **RabbitTemplate** to publish messages, **@RabbitListener** to receive messages, and **exchanges, queues, and bindings** to route through RabbitMQ. Underneath those APIs lie TCP connections and **AMQP channels**. If a new TCP connection is opened every time a message is sent, performance degrades and the broker must continuously allocate resources. Conversely, if channels are held and shared improperly, the application easily runs into concurrency errors.
 
-**CachingConnectionFactory** là thành phần của Spring AMQP giúp quản lý và tái sử dụng connection/channel. Sau bài học, bạn có thể:
+**CachingConnectionFactory** is the Spring AMQP component that manages and reuses connections/channels. After this lesson, you will be able to:
 
-1. Phân biệt **connection** và **channel**, hiểu tại sao RabbitMQ cho phép nhiều channel trên một connection.
-2. Giải thích cách **CachingConnectionFactory** quản lý connection, cache channel và hành vi **close()**.
-3. Phân biệt **CacheMode.CHANNEL** (mặc định) với **CacheMode.CONNECTION**.
-4. Cấu hình **channelCacheSize**, **channelCheckoutTimeout**, **connectionCacheSize**, **connectionLimit** và hiểu các giới hạn thực tế.
-5. Phân tích cách **RabbitTemplate**, **@RabbitListener**, **RabbitAdmin**, publisher confirms và transaction sử dụng tài nguyên.
-6. Chẩn đoán thiếu channel, kết nối bị ngắt, tăng số connection bất thường và các lỗi khi khai báo tài nguyên.
+1. Distinguish **connections** and **channels**, and understand why RabbitMQ allows multiple channels on a single connection.
+2. Explain how **CachingConnectionFactory** manages connections, caches channels, and handles **close()** behavior.
+3. Distinguish **CacheMode.CHANNEL** (default) from **CacheMode.CONNECTION**.
+4. Configure **channelCacheSize**, **channelCheckoutTimeout**, **connectionCacheSize**, and **connectionLimit**, and understand practical limits.
+5. Analyze how **RabbitTemplate**, **@RabbitListener**, **RabbitAdmin**, publisher confirms, and transactions use resources.
+6. Diagnose channel exhaustion, dropped connections, abnormal connection growth, and resource declaration errors.
 
-## 1. Connection và channel là hai tầng khác nhau
+## 1. Connections and Channels Are Two Different Layers
 
-Một **AMQP connection** là kết nối TCP lâu dài từ ứng dụng đến RabbitMQ. Trên kết nối này, client có thể mở nhiều **AMQP channel** để gửi lệnh publish, consume, declare, ACK và thực hiện các thao tác khác.
+An **AMQP connection** is a long-lived TCP connection from the application to RabbitMQ. Over this connection, the client can open multiple **AMQP channels** to send publish, consume, declare, ACK, and other commands.
 
 ~~~mermaid
 flowchart LR
-    subgraph APP["Ứng dụng Spring"]
+    subgraph APP["Spring Application"]
         T["RabbitTemplate"]
         L1["@RabbitListener #1"]
         L2["@RabbitListener #2"]
@@ -37,79 +37,79 @@ flowchart LR
     B --> C4["AMQP channel: declare"]
 ~~~
 
-Sơ đồ cho thấy về mặt khái niệm nhiều thao tác được **ghép kênh trên một TCP connection**. Các channel thực tế được mở ở hai đầu cùng một kết nối; chúng không phải bốn TCP connection khác nhau.
+The diagram conceptually illustrates how multiple operations are **multiplexed over a single TCP connection**. The actual channels are opened at both ends of the same connection; they are not four separate TCP connections.
 
-| Đặc điểm | Connection | Channel |
+| Characteristic | Connection | Channel |
 | --- | --- | --- |
-| Bản chất | Kết nối TCP/AMQP giữa client và broker | Phiên logic nằm trong connection |
-| Chi phí tạo | Cao hơn: TCP, TLS (nếu có), xác thực, thương lượng thông số | Thấp hơn; vẫn tốn tài nguyên client/broker |
-| Một connection có thể chứa | Nhiều channel | Một channel thuộc một connection cụ thể |
-| Phạm vi lỗi | Mất connection thường làm **mọi channel bên trong** mất theo | Lỗi giao thức trên một channel có thể chỉ khiến channel đó bị đóng |
-| Mục đích | Giữ đường truyền ổn định | Cô lập hoạt động publish, consume, ACK và transaction |
-| Dùng đa luồng | Có thể là nền cho nhiều channel | **Không nên chia sẻ trực tiếp một Channel cho các thread publish đồng thời** |
+| Nature | TCP/AMQP connection between client and broker | Logical session within a connection |
+| Creation cost | Higher: TCP, TLS (if enabled), authentication, parameter negotiation | Lower; still consumes client/broker resources |
+| Capacity | One connection can hold many channels | One channel belongs to a specific connection |
+| Failure scope | Losing a connection usually tears down **every channel inside it** | A protocol error on one channel may close only that channel |
+| Purpose | Maintain a stable transport link | Isolate publish, consume, ACK, and transaction operations |
+| Multithreading | Can serve as the foundation for multiple channels | **Should not directly share a single Channel across concurrent publishing threads** |
 
-Một channel mở vẫn là tài nguyên thật trên RabbitMQ. Mở hàng trăm connection hoặc hàng chục nghìn channel mà không có nhu cầu có thể tăng chi phí bộ nhớ, CPU, file descriptor và công việc quản lý của broker.
+An open channel is still a real resource on RabbitMQ. Opening hundreds of connections or tens of thousands of channels unnecessarily increases memory, CPU, file descriptor usage, and broker management overhead.
 
-**Không nhầm:** exchange, queue, binding là **tài nguyên định tuyến trên broker**, còn connection/channel là **tài nguyên truyền thông của client**. Tăng số channel không tự tạo thêm queue hoặc làm consumer xử lý đúng thứ tự.
+**Do not confuse:** exchanges, queues, and bindings are **routing resources on the broker**, whereas connections/channels are **communication resources of the client**. Increasing the channel count does not create additional queues or make consumers process messages in order.
 
-## 2. CachingConnectionFactory giải quyết vấn đề gì?
+## 2. What Problem Does CachingConnectionFactory Solve?
 
-Spring AMQP cung cấp interface **org.springframework.amqp.rabbit.connection.ConnectionFactory**. Một triển khai thông dụng là **org.springframework.amqp.rabbit.connection.CachingConnectionFactory**.
+Spring AMQP provides the **org.springframework.amqp.rabbit.connection.ConnectionFactory** interface. A common implementation is **org.springframework.amqp.rabbit.connection.CachingConnectionFactory**.
 
-Khi RabbitTemplate hoặc listener container cần làm việc với RabbitMQ, chúng lấy connection/channel thông qua ConnectionFactory; ứng dụng không cần liên tục tạo và đóng kết nối từ đầu.
+When RabbitTemplate or a listener container needs to interact with RabbitMQ, it obtains connections/channels through ConnectionFactory; the application does not have to repeatedly create and close connections from scratch.
 
-### Cơ chế mượn và trả channel
+### Channel Borrowing and Returning Mechanism
 
 ~~~mermaid
 sequenceDiagram
     participant App as RabbitTemplate
     participant CF as CachingConnectionFactory
     participant B as RabbitMQ
-    App->>CF: Xin channel để publish
-    alt Có channel rảnh hợp lệ
-        CF-->>App: Tái sử dụng channel từ cache
-    else Chưa có channel phù hợp
-        CF->>B: Mở channel trên connection
-        CF-->>App: Cấp channel mới
+    App->>CF: Request channel to publish
+    alt Valid idle channel available
+        CF-->>App: Reuse channel from cache
+    else No suitable channel available
+        CF->>B: Open channel on connection
+        CF-->>App: Grant new channel
     end
     App->>B: Publish message
-    App->>CF: close() channel qua proxy
-    alt Cache còn chỗ và channel dùng lại được
-        CF-->>CF: Đưa channel về cache
-    else Cache đầy hoặc channel không hợp lệ
-        CF->>B: Đóng channel vật lý
+    App->>CF: close() channel via proxy
+    alt Cache has room and channel is reusable
+        CF-->>CF: Return channel to cache
+    else Cache full or channel invalid
+        CF->>B: Close physical channel
     end
 ~~~
 
-**close() trên channel proxy do CachingConnectionFactory cấp thường có nghĩa là trả về cache**, không phải luôn đóng ngay channel vật lý. Khi channel cache đầy, channel bị lỗi hoặc không đủ điều kiện tái sử dụng, Spring có thể đóng channel thật.
+Calling **close() on a channel proxy provided by CachingConnectionFactory usually means returning it to the cache**, not always closing the physical channel immediately. When the channel cache is full, the channel is broken, or it is no longer eligible for reuse, Spring may close the real channel.
 
-Ở chế độ cache channel mặc định, **close() trên connection proxy không nhất thiết đóng TCP connection vật lý**; Spring giữ connection để tái sử dụng. Điều này giúp tránh chi phí kết nối lại cho từng thao tác.
+In the default channel cache mode, **close() on a connection proxy does not necessarily close the physical TCP connection**; Spring keeps the connection open for reuse. This avoids reconnection overhead for each operation.
 
-**Lưu ý phạm vi quản lý:** cơ chế trên áp dụng cho những channel/connection được lấy thông qua Spring CachingConnectionFactory. Nếu ứng dụng trực tiếp tạo channel từ RabbitMQ Java Client bên ngoài factory, lifecycle của đối tượng đó không tự được cache như channel Spring.
+**Management scope note:** the mechanism above applies to channels/connections obtained through Spring's CachingConnectionFactory. If an application creates channels directly from the RabbitMQ Java Client outside the factory, the lifecycle of those objects is not automatically cached like Spring channels.
 
-### Vì sao không chia sẻ một channel Java giữa nhiều thread?
+### Why Not Share a Single Java Channel Across Multiple Threads?
 
-RabbitMQ Java Client không khuyến khích các thread cùng publish đồng thời trên một **Channel**; frame có thể đan xen và làm hỏng luồng truyền hoặc gây lỗi khó tái hiện. **CachingConnectionFactory** giúp mỗi thao tác mượn một channel phù hợp, nhưng **không biến một channel duy nhất thành thread-safe cho mọi tác vụ**.
+The RabbitMQ Java Client discourages multiple threads from publishing concurrently on a single **Channel**; frames can interleave, corrupting the wire stream or causing hard-to-reproduce errors. **CachingConnectionFactory** lets each operation borrow an appropriate channel, but it **does not make a single channel thread-safe for arbitrary tasks**.
 
-Với ứng dụng Spring, cách thông thường là dùng **một RabbitTemplate singleton** (không sửa cấu hình của nó đồng thời khi đang hoạt động) và để template tự lấy/trả channel. Không lưu một Channel thủ công vào field static hay chia sẻ nó giữa nhiều worker thread.
+In Spring applications, the standard approach is to use **a singleton RabbitTemplate** (without mutating its configuration concurrently while active) and let the template borrow/return channels automatically. Do not manually store a Channel in a static field or share it across worker threads.
 
-## 3. Hai chế độ cache: CHANNEL và CONNECTION
+## 3. Two Cache Modes: CHANNEL and CONNECTION
 
-**CachingConnectionFactory** có hai chế độ chính:
+**CachingConnectionFactory** has two main modes:
 
-| Thuộc tính | **CacheMode.CHANNEL** | **CacheMode.CONNECTION** |
+| Property | **CacheMode.CHANNEL** | **CacheMode.CONNECTION** |
 | --- | --- | --- |
-| Cách tái sử dụng | Một shared connection chính, cache các channel trên connection đó | Có thể cache **nhiều connection**, mỗi connection có cache channel riêng |
-| Chế độ mặc định | **Có** | Không |
-| Kiểm soát channel | **channelCacheSize**, **channelCheckoutTimeout** | Vẫn dùng **channelCacheSize** cho từng connection |
-| Kiểm soát connection | Thường một connection vật lý dùng chung trong factory | **connectionCacheSize**, **connectionLimit**, timeout chờ connection |
-| Phù hợp | Đa số Spring Boot service có RabbitTemplate, RabbitAdmin, listener | Tình huống cần quản lý nhiều physical connection qua cùng factory |
-| RabbitAdmin tự động declare | Hoạt động theo cơ chế auto-declaration thông thường | **Không hỗ trợ auto-declaration theo cùng cách**; cần provisioning rõ ràng |
-| Tác động khi connection hỏng | Channel trên connection đó mất; Spring tạo lại connection/channel | Ảnh hưởng connection cụ thể, nhưng topology và các channel vẫn cần recovery |
+| Reuse model | One main shared connection; caches channels on that connection | Can cache **multiple connections**, each with its own channel cache |
+| Default mode | **Yes** | No |
+| Channel control | **channelCacheSize**, **channelCheckoutTimeout** | Still uses **channelCacheSize** per connection |
+| Connection control | Typically one shared physical connection in the factory | **connectionCacheSize**, **connectionLimit**, connection wait timeout |
+| Suitable for | Most Spring Boot services with RabbitTemplate, RabbitAdmin, listeners | Scenarios needing multiple physical connections managed by the same factory |
+| RabbitAdmin auto-declaration | Works via the standard auto-declaration mechanism | **Does not support auto-declaration in the same way**; requires explicit provisioning |
+| Impact on connection failure | Channels on that connection are lost; Spring recreates connection/channels | Affects the specific connection, though topology and channels still need recovery |
 
-### 3.1. CacheMode.CHANNEL — lựa chọn phổ biến
+### 3.1. CacheMode.CHANNEL — The Common Choice
 
-Trong **CHANNEL mode**, CachingConnectionFactory giữ một connection dùng chung và nhiều channel. Khi một thao tác RabbitTemplate hoàn tất, channel có thể được cache để lần gửi sau dùng lại.
+In **CHANNEL mode**, CachingConnectionFactory maintains a single shared connection and multiple channels. Once a RabbitTemplate operation completes, the channel can be cached for reuse on subsequent sends.
 
 ~~~text
                     CachingConnectionFactory (CHANNEL)
@@ -121,15 +121,15 @@ Trong **CHANNEL mode**, CachingConnectionFactory giữ một connection dùng ch
              Channel #1      Channel #2       Channel #3
              publish        consumer A       consumer B
                   |
-             Trả về cache
-             sau publish
+            Returned to cache
+             after publish
 ~~~
 
-**Một connection dùng chung** nói ở đây là connection chính của factory trong CHANNEL mode. Nếu bật **publisher connection** riêng hoặc khai báo nhiều factory, số TCP connection thực tế có thể nhiều hơn một.
+**One shared connection** here refers to the factory's primary connection in CHANNEL mode. If a separate **publisher connection** is enabled or multiple factories are declared, the actual TCP connection count can be greater than one.
 
-### 3.2. CacheMode.CONNECTION — dùng có chủ đích
+### 3.2. CacheMode.CONNECTION — Use Deliberately
 
-Trong **CONNECTION mode**, factory có thể cấp nhiều connection vật lý và cache chúng khi không còn được sử dụng. **Mỗi connection** vẫn có các channel của riêng mình. Chế độ này có thể hữu ích khi một thiết kế cần phân lập nhiều connection cho những thao tác độc lập, nhưng tăng lượng tài nguyên broker phải quản lý.
+In **CONNECTION mode**, the factory can allocate multiple physical connections and cache them when no longer in use. **Each connection** still maintains its own channels. This mode can be useful when a design needs to isolate multiple connections for independent operations, though it increases the broker resources that must be managed.
 
 ~~~text
                   CachingConnectionFactory (CONNECTION)
@@ -139,60 +139,60 @@ Trong **CONNECTION mode**, factory có thể cấp nhiều connection vật lý 
                     Ch 1   Ch 2          Ch 1   Ch 2
 ~~~
 
-**Cảnh báo quan trọng:** Spring AMQP ghi rõ **RabbitAdmin auto-declaration không được hỗ trợ trong CONNECTION cache mode**. Nếu service dựa vào bean Queue/Exchange/Binding tự được khai báo trong mỗi lần reconnect, chuyển mode có thể khiến listener không tìm thấy queue. Khi dùng CONNECTION mode, nên cung cấp topology bằng cơ chế provisioning độc lập hoặc quy trình khai báo kiểm soát được.
+**Important warning:** Spring AMQP explicitly states that **RabbitAdmin auto-declaration is not supported in CONNECTION cache mode**. If a service relies on Queue/Exchange/Binding beans being automatically declared on every reconnect, switching modes can cause listeners not to find queues. When using CONNECTION mode, provision topology via an independent provisioning mechanism or a controlled declaration workflow.
 
-Ngoài ra, **exclusive queue** thuộc về connection khai báo. Nếu RabbitAdmin tạo queue trên connection A còn consumer dùng connection B, broker có thể trả **RESOURCE_LOCKED**. Vì vậy không mặc định chuyển sang CONNECTION mode để “tăng tốc” khi kiến trúc đang có anonymous/exclusive queue.
+Additionally, an **exclusive queue** belongs to the connection that declared it. If RabbitAdmin creates the queue on connection A while a consumer uses connection B, the broker may return **RESOURCE_LOCKED**. Therefore, do not switch to CONNECTION mode by default just to "speed things up" when the architecture uses anonymous/exclusive queues.
 
-## 4. Hiểu đúng các tham số cache
+## 4. Understanding Cache Parameters Correctly
 
 ### 4.1. channelCacheSize
 
-**channelCacheSize** quy định số channel nhàn rỗi mà factory có thể giữ trong cache **trên mỗi connection**. Trong trường hợp thông thường (không cấu hình timeout chờ channel), nó **không phải giới hạn cứng cho tổng số channel đang hoạt động**:
+**channelCacheSize** specifies the number of idle channels the factory can retain in the cache **per connection**. Under normal circumstances (without configuring a channel checkout timeout), it is **not a hard limit on total active channels**:
 
-- Nếu cache có channel nhàn rỗi, Spring lấy channel đó.
-- Nếu không có, Spring có thể tạo channel mới, kể cả khi tổng channel đang dùng vượt channelCacheSize.
-- Khi trả channel, nếu cache còn chỗ thì giữ lại; nếu cache đã đầy thì đóng channel vật lý.
+- If the cache has an idle channel, Spring grabs that channel.
+- If not, Spring can create a new channel, even when total active channels exceed channelCacheSize.
+- When returning a channel, if the cache has space it keeps it; if the cache is full it closes the physical channel.
 
-Ví dụ, **channelCacheSize=10** không đồng nghĩa chỉ có tối đa 10 thao tác RabbitTemplate chạy đồng thời khi chưa kích hoạt cơ chế giới hạn bằng timeout.
+For example, **channelCacheSize=10** does not mean at most 10 concurrent RabbitTemplate operations can run when timeout-based limiting is not enabled.
 
-### 4.2. channelCheckoutTimeout thay đổi ngữ nghĩa giới hạn
+### 4.2. channelCheckoutTimeout Changes Limit Semantics
 
-Khi **channelCheckoutTimeout** được cấu hình lớn hơn 0, **channelCacheSize** trở thành giới hạn số channel có thể được cấp/mở trên một connection trong cơ chế checkout. Khi đạt giới hạn, thread xin channel phải chờ channel được trả; hết thời gian có thể phát sinh **AmqpTimeoutException**.
+When **channelCheckoutTimeout** is configured greater than 0, **channelCacheSize** becomes the limit on how many channels can be checked out/opened on a connection under the checkout mechanism. When the limit is reached, threads requesting a channel must wait for one to be returned; timing out may throw **AmqpTimeoutException**.
 
-| Cấu hình minh họa | Diễn giải |
+| Sample Configuration | Interpretation |
 | --- | --- |
-| **channelCacheSize=25**, **channelCheckoutTimeout=0** | Giữ tối đa khoảng 25 channel idle; số channel đang mở có thể vượt mức này lúc tải cao |
-| **channelCacheSize=25**, **channelCheckoutTimeout=3000 ms** | Giới hạn checkout theo kích thước cache, thread có thể chờ tối đa khoảng 3 giây khi thiếu channel |
-| **channelCacheSize=5**, **channelCheckoutTimeout=1000 ms** | Dễ chạm giới hạn nếu listener giữ nhiều channel lâu dài hoặc publisher đồng thời cao |
+| **channelCacheSize=25**, **channelCheckoutTimeout=0** | Retains up to ~25 idle channels; open channel count may exceed this under high load |
+| **channelCacheSize=25**, **channelCheckoutTimeout=3000 ms** | Caps checkout at the cache size; threads may wait up to ~3 seconds when channels are scarce |
+| **channelCacheSize=5**, **channelCheckoutTimeout=1000 ms** | Likely to hit the limit if listeners hold many long-lived channels or concurrent publishing is high |
 
-**Không tăng size một cách tùy tiện:** mỗi channel có chi phí trên broker. Nếu đặt size quá nhỏ kết hợp timeout, có thể làm chậm publish/khởi động consumer; nếu quá lớn, tài nguyên có thể bị giữ nhàn rỗi nhiều. Hãy dựa vào mức đồng thời thực tế và số liệu cache high-water.
+**Do not increase size arbitrarily:** every channel has overhead on the broker. Setting the size too small combined with a timeout can slow down publishing/consumer startup; setting it too large leaves excessive idle resources open. Base it on real concurrency and cache high-water metrics.
 
-### 4.3. connectionCacheSize và connectionLimit
+### 4.3. connectionCacheSize and connectionLimit
 
-Hai tham số này chủ yếu có ý nghĩa trong **CacheMode.CONNECTION**:
+These two parameters are primarily meaningful in **CacheMode.CONNECTION**:
 
-- **connectionCacheSize:** số connection idle mà factory có thể giữ lại để sử dụng tiếp.
-- **connectionLimit:** số connection vật lý tối đa mà factory cho phép trong CONNECTION mode.
-- **channelCheckoutTimeout:** có thể được dùng làm thời gian chờ khi đạt giới hạn connection và chưa có connection rảnh.
+- **connectionCacheSize:** number of idle connections the factory can retain for reuse.
+- **connectionLimit:** maximum number of physical connections the factory permits in CONNECTION mode.
+- **channelCheckoutTimeout:** can serve as the wait timeout when the connection limit is reached and no idle connection is available.
 
-Tương tự channel cache, **connectionCacheSize không mặc nhiên là giới hạn cứng số connection vật lý**. Muốn giới hạn số connection, sử dụng **connectionLimit** theo đúng phiên bản và cấu hình phù hợp.
+Similar to the channel cache, **connectionCacheSize is not inherently a hard cap on physical connections**. To cap the number of connections, use **connectionLimit** appropriately for your version and configuration.
 
-### 4.4. Bảng ghi nhớ
+### 4.4. Quick Reference Table
 
-| Tham số | Câu hỏi | Cần tránh |
+| Parameter | Question | Avoid |
 | --- | --- | --- |
-| **cacheMode** | Cache channel hay connection? | Đổi sang CONNECTION chỉ vì muốn “nhiều consumer hơn” |
-| **channelCacheSize** | Cần giữ bao nhiêu channel để tái sử dụng? | Nhầm số channel idle với số worker tối đa |
-| **channelCheckoutTimeout** | Có chờ khi không còn channel? | Bật giới hạn cứng nhưng giữ size thấp hơn nhu cầu thực |
-| **connectionCacheSize** | Trong CONNECTION mode giữ bao nhiêu connection idle? | Coi đây luôn là giới hạn kết nối |
-| **connectionLimit** | Trong CONNECTION mode giới hạn tổng connection ra sao? | Quên cộng chi phí mỗi connection tới broker |
-| **publisher confirm / returns** | Producer biết gì sau khi gửi? | Tưởng channel cache bảo đảm message đã được lưu/xử lý |
+| **cacheMode** | Cache channels or connections? | Switching to CONNECTION just to get "more consumers" |
+| **channelCacheSize** | How many channels should be kept for reuse? | Confusing idle channel count with max worker count |
+| **channelCheckoutTimeout** | Wait when no channel is available? | Enabling hard limits while keeping size below actual demand |
+| **connectionCacheSize** | In CONNECTION mode, how many idle connections to keep? | Treating this as always being the connection limit |
+| **connectionLimit** | In CONNECTION mode, how is total connection count capped? | Forgetting to account for per-connection broker cost |
+| **publisher confirm / returns** | What does the producer know after sending? | Assuming channel caching guarantees message persistence/processing |
 
-## 5. Cấu hình thực tế trong Spring Boot
+## 5. Practical Configuration in Spring Boot
 
-Với Spring Boot dùng Spring AMQP, cách thuận tiện là để Boot khởi tạo CachingConnectionFactory và tinh chỉnh bằng properties. Ví dụ sau minh họa ứng dụng **Spring Boot 3.x** với dependency **spring-boot-starter-amqp**.
+With Spring Boot using Spring AMQP, the convenient approach is to let Boot initialize CachingConnectionFactory and tune it via properties. The following example illustrates a **Spring Boot 3.x** application with the **spring-boot-starter-amqp** dependency.
 
-### 5.1. Dependency Maven
+### 5.1. Maven Dependency
 
 ~~~xml
 <dependency>
@@ -201,9 +201,9 @@ Với Spring Boot dùng Spring AMQP, cách thuận tiện là để Boot khởi 
 </dependency>
 ~~~
 
-Nếu dùng Spring Boot nhánh khác, kiểm tra tên starter và chính sách dependency management tương ứng; không trộn tùy ý các version **spring-rabbit**, **spring-amqp** và Spring Boot.
+If using a different Spring Boot branch, verify the starter artifact name and corresponding dependency management policy; do not arbitrarily mix versions of **spring-rabbit**, **spring-amqp**, and Spring Boot.
 
-### 5.2. application.yml: cache channel, kết nối và xác nhận publish
+### 5.2. application.yml: Channel Cache, Connection, and Publisher Confirms
 
 ~~~yaml
 spring:
@@ -226,22 +226,22 @@ spring:
       mandatory: true
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- **mode: channel**: giữ connection chính và tái sử dụng channel.
-- **channel.size: 32**: kích thước cache và cũng là giới hạn channel checkout nếu timeout > 0.
-- **checkout-timeout: 3s**: thao tác chờ channel rảnh khi chạm giới hạn.
-- **requested-heartbeat: 30s**: đề xuất heartbeat với broker để phát hiện một số loại đứt kết nối; thời gian thực tế do hai phía thương lượng.
-- **publisher-confirm-type: correlated**: bật cơ chế publisher confirm cho producer xử lý kết quả.
-- **publisher-returns + mandatory**: cho phép phát hiện message publish không được định tuyến tới queue trong trường hợp thích hợp.
+- **mode: channel**: keeps a primary connection and reuses channels.
+- **channel.size: 32**: cache size and also the channel checkout limit if timeout > 0.
+- **checkout-timeout: 3s**: operations wait for an idle channel when reaching the limit.
+- **requested-heartbeat: 30s**: proposes a heartbeat interval to the broker to detect certain connection drops; the effective value is negotiated by both sides.
+- **publisher-confirm-type: correlated**: enables publisher confirms so the producer can handle confirmation outcomes.
+- **publisher-returns + mandatory**: enables detecting published messages that could not be routed to any queue in applicable cases.
 
-Ví dụ **guest/guest** chỉ dành cho RabbitMQ chạy cục bộ với cấu hình mặc định; môi trường triển khai cần user riêng, secret bên ngoài tệp cấu hình và TLS khi phù hợp.
+The **guest/guest** example is only for locally running RabbitMQ with default configuration; deployment environments require dedicated users, secrets externalized outside config files, and TLS when appropriate.
 
-**Lưu ý:** chỉ bật thuộc tính publisher confirms/returns **chưa đủ** để bảo đảm giao nhận; ứng dụng còn cần xử lý confirm/return, retry, idempotency và trạng thái nghiệp vụ. Các thuộc tính cache cũng không thay thế việc khai báo exchange, queue, binding.
+**Note:** simply enabling publisher confirms/returns properties is **not enough** to guarantee delivery; the application must still handle confirms/returns, retries, idempotency, and business state. Cache properties also do not replace declaring exchanges, queues, and bindings.
 
-### 5.3. Java config nếu không dùng Boot auto-configuration
+### 5.3. Java Config Without Boot Auto-Configuration
 
-Đây là **cách thay thế** cho cấu hình tự động nói trên, chẳng hạn khi ứng dụng Spring tự quản lý ConnectionFactory:
+This is an **alternative approach** to the auto-configuration above, such as when a Spring application manages ConnectionFactory itself:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -269,9 +269,9 @@ public class RabbitConnectionConfig {
 }
 ~~~
 
-Nếu tạo bean ConnectionFactory bằng Java, các property Boot có thể không còn được áp dụng tự động như khi Boot sở hữu bean. Chọn **một nguồn cấu hình nhất quán**; tách credentials và TLS ra khỏi ví dụ.
+If you create the ConnectionFactory bean in Java, Boot properties may no longer be applied automatically as when Boot owns the bean. Choose **one consistent configuration source**; externalize credentials and TLS from the example.
 
-### 5.4. Tùy chọn CONNECTION mode
+### 5.4. CONNECTION Mode Options
 
 ~~~java
 CachingConnectionFactory factory = new CachingConnectionFactory("localhost");
@@ -282,11 +282,11 @@ factory.setChannelCacheSize(16);
 factory.setChannelCheckoutTimeout(5_000);
 ~~~
 
-Đoạn mã trên minh họa ý nghĩa cấu hình, không phải khuyến nghị mặc định. Cần xem xét cách provisioning topology vì **RabbitAdmin auto-declaration không hoạt động như CHANNEL mode**; đặc biệt thận trọng với exclusive/anonymous queue và listener phụ thuộc vào tên queue.
+The snippet above illustrates configuration semantics, not a default recommendation. You must evaluate how topology is provisioned because **RabbitAdmin auto-declaration does not work the same as in CHANNEL mode**; be especially cautious with exclusive/anonymous queues and listeners depending on queue names.
 
-## 6. RabbitTemplate sử dụng channel như thế nào?
+## 6. How Does RabbitTemplate Use Channels?
 
-**RabbitTemplate** là API mức cao để publish/receive AMQP message. Khi gọi **convertAndSend**, template thực hiện chuyển đổi payload, lấy channel phù hợp qua ConnectionFactory, publish, rồi giải phóng tài nguyên theo cơ chế Spring.
+**RabbitTemplate** is the high-level API for publishing/receiving AMQP messages. When calling **convertAndSend**, the template converts the payload, acquires an appropriate channel via ConnectionFactory, publishes, and then releases resources according to Spring's mechanism.
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -309,18 +309,18 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Với code này, RabbitTemplate **không cần tự tạo TCP connection và channel mới cho mỗi lời gọi**. Khi nhiều request gọi producer đồng thời, Spring có thể cấp các channel khác nhau trên connection dùng chung. Channel sau thao tác ngắn có cơ hội quay lại cache.
+With this code, RabbitTemplate **does not need to create a new TCP connection and channel for every call**. When multiple requests invoke the producer concurrently, Spring can supply different channels on the shared connection. After a short operation, the channel has a chance to return to the cache.
 
-### Khi nào channel được giữ lâu hơn một lời gọi?
+### When Is a Channel Held Longer Than a Single Call?
 
-Không phải thao tác nào cũng mượn rồi trả ngay:
+Not every operation borrows and returns immediately:
 
-- **Publisher confirm:** channel hoặc dữ liệu xác nhận liên quan cần được quản lý đủ lâu để nhận broker confirm. Spring AMQP có cơ chế phối hợp channel cache với các confirm đang chờ, tránh tái sử dụng channel không an toàn.
-- **Transaction:** nếu sử dụng channel transaction do Spring quản lý, channel có thể được gắn với transaction đến khi commit/rollback; các channel transactional và non-transactional được quản lý riêng trong cache.
-- **RabbitTemplate.execute(...)**: callback thao tác trực tiếp với channel trong phạm vi Spring cấp; không nên giữ tham chiếu đó và dùng sau khi callback kết thúc.
-- **Listener container:** channel tiêu thụ thường được giữ trong suốt vòng đời consumer, khác với các channel gửi message ngắn hạn.
+- **Publisher confirm:** the channel or related confirmation state needs to be managed long enough to receive the broker confirm. Spring AMQP coordinates the channel cache with pending confirms to avoid unsafe channel reuse.
+- **Transaction:** if using Spring-managed channel transactions, the channel may be bound to the transaction until commit/rollback; transactional and non-transactional channels are managed separately in the cache.
+- **RabbitTemplate.execute(...)**: the callback operates directly on the channel within the scope granted by Spring; do not retain that reference and use it after the callback ends.
+- **Listener container:** consuming channels are typically held for the lifetime of the consumer, unlike short-lived message publishing channels.
 
-### Xác nhận publisher khác việc tái sử dụng channel
+### Publisher Confirms Differ from Channel Reuse
 
 ~~~mermaid
 sequenceDiagram
@@ -329,19 +329,19 @@ sequenceDiagram
     participant B as RabbitMQ
     participant C as Consumer
     S->>T: convertAndSend(event)
-    T->>B: basic.publish trên channel
-    B-->>T: Publisher confirm (nếu được bật)
-    B->>C: Giao message qua queue
-    C-->>B: Consumer ACK sau xử lý
+    T->>B: basic.publish on channel
+    B-->>T: Publisher confirm (if enabled)
+    B->>C: Deliver message via queue
+    C-->>B: Consumer ACK after processing
 ~~~
 
-**Publisher confirm** là tín hiệu broker trả về cho producer về publish. **Consumer ACK** là tín hiệu consumer xác nhận lần giao message đã xử lý. **Channel cache** chỉ giúp tiết kiệm tài nguyên; bản thân nó không chứng minh broker đã route, lưu bền hoặc consumer đã xử lý xong.
+A **publisher confirm** is the signal the broker returns to the producer regarding a publish. A **consumer ACK** is the signal by which the consumer acknowledges that a delivered message has been processed. **Channel caching** only saves resources; by itself, it does not prove the broker routed or durably persisted the message, nor that a consumer finished processing it.
 
-Để phát hiện publish không có queue đích, dùng **mandatory + returns**; để giảm rủi ro mất message giữa DB và broker, cân nhắc **transactional outbox**. Khi retry producer/consumer, cần **eventId** hoặc idempotency key để xử lý trùng.
+To detect publishes without a destination queue, use **mandatory + returns**; to reduce the risk of message loss between the DB and broker, consider the **transactional outbox** pattern. When retrying producers/consumers, use an **eventId** or idempotency key to handle duplicates.
 
-## 7. @RabbitListener và channel dài hạn
+## 7. @RabbitListener and Long-Lived Channels
 
-Đối với listener, nhiều thao tác không kết thúc sau một message. **SimpleRabbitListenerContainer** hoặc **DirectMessageListenerContainer** quản lý một hoặc nhiều consumer, và consumer giữ channel phục vụ nhận message, ACK và QoS trong suốt thời gian hoạt động.
+For listeners, many operations do not end after a single message. **SimpleRabbitListenerContainer** or **DirectMessageListenerContainer** manages one or more consumers, and each consumer holds a channel for receiving messages, ACKing, and enforcing QoS throughout its active lifecycle.
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -374,66 +374,66 @@ class OrderListener {
             queues = "orders.created",
             containerFactory = "ordersListenerFactory")
     public void onOrder(String orderId) {
-        // Xử lý, commit nghiệp vụ và ném exception nếu thất bại.
+        // Process, commit business logic, and throw an exception on failure.
         System.out.println("Order received: " + orderId);
     }
 }
 ~~~
 
-Giả định queue **orders.created** đã tồn tại hoặc được RabbitAdmin khai báo bằng topology tương ứng. Với **AcknowledgeMode.AUTO** của Spring listener container, Spring thường gửi ACK khi handler trả về thành công; nếu handler ném exception, cách reject/requeue phụ thuộc cấu hình error handling. AUTO **không có nghĩa broker ACK trước khi xử lý**.
+This assumes the **orders.created** queue already exists or is declared by RabbitAdmin with matching topology. With Spring listener container's **AcknowledgeMode.AUTO**, Spring normally sends an ACK when the handler returns successfully; if the handler throws an exception, how it rejects/requeues depends on the error handling configuration. AUTO **does not mean the broker ACKs before processing**.
 
-### Số consumer không bằng kích thước channel cache
+### Consumer Count Does Not Equal Channel Cache Size
 
-Ví dụ container có **3 consumer ban đầu**, có thể tăng tới **6**. Trong phần lớn cấu hình listener container, mỗi consumer cần channel của riêng nó trong khi đang chạy. Bên cạnh đó, publisher đồng thời và RabbitAdmin cũng có lúc cần channel.
+For example, the container starts with **3 initial consumers** and can scale up to **6**. In most listener container configurations, each consumer needs its own channel while running. Alongside that, concurrent publishers and RabbitAdmin also need channels at times.
 
-Nếu bật giới hạn channel với **channelCacheSize=4** và chạy 6 consumer cùng trên connection, ứng dụng có thể bị nghẽn hoặc không cấp được channel cho toàn bộ nhu cầu. Vì vậy cấu hình cache cần tính cả **channel giữ dài hạn của consumer** và **channel dùng tạm của publisher**.
+If channel limiting is enabled with **channelCacheSize=4** and 6 consumers run on the same connection, the application may stall or fail to allocate channels for all demands. Therefore, cache sizing must account for both **long-lived consumer channels** and **short-lived publisher channels**.
 
-**PrefetchCount=20** là số message có thể được giao trước mà chưa ACK theo QoS của consumer/channel. Nó ảnh hưởng số message **unacked** và bộ nhớ xử lý, **không phải** số channel trong cache.
+**PrefetchCount=20** is the number of messages that can be pre-delivered without ACK per consumer/channel QoS. It affects the number of **unacked** messages and processing memory, **not** the number of channels in the cache.
 
-### CachingConnectionFactory có tạo “một channel cho mỗi message” không?
+### Does CachingConnectionFactory Create "One Channel Per Message"?
 
-Với RabbitTemplate, channel có thể được mượn/trả cho từng thao tác publish. Với listener container, một consumer thường tiếp tục sử dụng **cùng channel của nó** để nhận nhiều message. Khi consumer dừng, channel có thể được đóng hoặc trả lại cho factory theo lifecycle và trạng thái cache.
+With RabbitTemplate, a channel can be borrowed/returned per publish operation. With a listener container, a consumer usually continues using **its same channel** to receive many messages. When the consumer stops, the channel may be closed or returned to the factory depending on lifecycle and cache state.
 
-Một thao tác gửi nhiều message trong một transaction hoặc một callback có thể dùng cùng channel trong phạm vi thao tác; không nên suy ra tất cả message luôn dùng channel khác nhau.
+An operation sending multiple messages within a single transaction or callback can use the same channel for the scope of that operation; you should not infer that every message always uses a different channel.
 
-## 8. Quy trình sizing: chọn cache theo tải thực tế
+## 8. Sizing Process: Choosing Cache Size Based on Actual Load
 
-Không có một kích thước cache đúng cho mọi ứng dụng. Hãy ước lượng **độ đồng thời** trước khi chọn:
+There is no single right cache size for every application. Estimate **concurrency** before choosing:
 
-1. **Listener channels:** số consumer AMQP đang chạy và số channel giữ dài hạn.
-2. **Publisher channels:** số lời gọi RabbitTemplate thực sự đồng thời tại thời điểm cao điểm.
-3. **Channel phục vụ quản trị và transaction:** nhu cầu declare, publish transaction, callback dài hạn.
-4. **Buffer:** một biên độ nhỏ cho spike, retry và tăng số worker.
-5. **Giới hạn broker:** số connection/channel được phép, bộ nhớ, CPU và cảnh báo resource.
+1. **Listener channels:** number of running AMQP consumers and long-lived channels held.
+2. **Publisher channels:** number of genuinely concurrent RabbitTemplate calls at peak load.
+3. **Admin and transaction channels:** declaration needs, transactional publishes, long-running callbacks.
+4. **Buffer:** a small margin for spikes, retries, and worker scaling.
+5. **Broker limits:** allowed connection/channel counts, memory, CPU, and resource alarms.
 
-### Ví dụ tính sơ bộ
+### Rough Estimation Example
 
-Giả sử một service có:
+Suppose a service has:
 
-| Tác nhân | Đồng thời dự kiến | Ghi chú |
+| Actor | Expected Concurrency | Notes |
 | --- | ---: | --- |
-| Listener xử lý đơn hàng | 8 consumer | Channel dài hạn |
-| HTTP request publish event | 12 publish đồng thời | Channel tạm thời |
-| Tác vụ quản trị/khác | 2 channel | Dự phòng |
-| **Tổng nhu cầu minh họa** | **22 channel** | Chưa tính spike |
+| Order processing listener | 8 consumers | Long-lived channels |
+| HTTP requests publishing events | 12 concurrent publishes | Short-lived channels |
+| Admin/other tasks | 2 channels | Reserve |
+| **Total illustrative demand** | **22 channels** | Excluding spikes |
 
-Nếu dùng **channelCheckoutTimeout > 0** để giới hạn cứng, **channelCacheSize=32** có thể là **điểm thử ban đầu** trong ví dụ; sau đó phải đo thật và điều chỉnh. Đây không phải công thức được RabbitMQ bảo đảm, vì khả năng cạnh tranh tài nguyên còn phụ thuộc loại container, số connection và thời gian giữ channel.
+If using **channelCheckoutTimeout > 0** for a hard cap, **channelCacheSize=32** could be an **initial test starting point** in this example; afterwards you must measure in practice and adjust. This is not a RabbitMQ-guaranteed formula, because resource contention also depends on container type, connection count, and channel hold duration.
 
-Nếu **không bật checkout timeout**, channelCacheSize chủ yếu là cache idle; cần quan sát số channel mới tạo/đóng thay vì dùng nó như giới hạn tải.
+If **checkout timeout is not enabled**, channelCacheSize is mainly an idle cache; monitor channel creation/closure counts rather than using it as a load limit.
 
-### Các dấu hiệu size không phù hợp
+### Signs of an Inappropriate Size
 
-- **Nhiều channel create/close liên tục:** cache idle có thể quá nhỏ hoặc lifecycle không tối ưu.
-- **AmqpTimeoutException lúc xin channel:** giới hạn checkout đã bị chạm, channel bị giữ quá lâu hoặc số consumer/publisher vượt năng lực.
-- **Số connection tăng bất thường:** có nhiều ConnectionFactory, CONNECTION mode, publisher connection riêng, hoặc app instance tăng.
-- **Số channel quá cao trên broker:** đồng thời quá lớn, cache giữ nhiều channel idle, hoặc thiếu quản lý lifecycle.
-- **Publish latency tăng nhưng broker vẫn khỏe:** có thể bị chờ channel checkout ở phía client.
+- **Frequent continuous channel create/close:** idle cache may be too small or lifecycle is suboptimal.
+- **AmqpTimeoutException when requesting a channel:** checkout limit was hit, channels are held too long, or consumer/publisher count exceeds capacity.
+- **Abnormal growth in connections:** multiple ConnectionFactories, CONNECTION mode, separate publisher connection, or scaled-out app instances.
+- **Excessively high channel count on the broker:** too much concurrency, cache retaining many idle channels, or missing lifecycle management.
+- **Publish latency rises while the broker remains healthy:** clients may be waiting on channel checkout.
 
-Đừng chữa mọi vấn đề bằng tăng channelCacheSize. Nếu consumer xử lý chậm do database, tăng channel không giải quyết nút nghẽn đó; đôi khi chỉ làm tăng số message **unacked**.
+Do not fix every problem by increasing channelCacheSize. If consumers are slow due to the database, adding channels will not solve that bottleneck; sometimes it only increases the number of **unacked** messages.
 
-## 9. Quan sát cache và RabbitMQ broker
+## 9. Observing the Cache and the RabbitMQ Broker
 
-**CachingConnectionFactory.getCacheProperties()** trả về các thông tin thống kê cache theo phiên bản Spring AMQP, ví dụ số connection/channel cached và các chỉ số high-water.
+**CachingConnectionFactory.getCacheProperties()** returns cache statistics depending on the Spring AMQP version, such as cached connection/channel counts and high-water metrics.
 
 ~~~java
 import org.slf4j.Logger;
@@ -461,57 +461,57 @@ public class RabbitConnectionDiagnostics {
 }
 ~~~
 
-Ví dụ trên để chẩn đoán nội bộ; tránh xuất toàn bộ thông tin connection vào log không được bảo vệ, và kiểm tra key thực tế theo phiên bản thư viện. **getCacheProperties() là snapshot**, không phải tự động một hệ thống metrics dài hạn.
+The example above is for internal diagnostics; avoid dumping all connection details into unprotected logs, and verify the actual keys for your library version. **getCacheProperties() is a snapshot**, not automatically a long-term metrics system.
 
-Trong **RabbitMQ Management UI**, có thể xem:
+In the **RabbitMQ Management UI**, you can inspect:
 
-- **Connections:** ứng dụng đang mở bao nhiêu connection, node/vhost nào, có reconnect liên tục không.
-- **Channels:** số channel đang mở, tốc độ publish/confirm, nhiều channel idle hay channel có unacked messages.
-- **Queues:** ready/unacked, consumer count, publish/deliver/ack rate.
-- **Node metrics:** bộ nhớ, file descriptors, flow control, socket và resource alarms.
+- **Connections:** how many connections the application has open, which node/vhost, and whether they are reconnecting constantly.
+- **Channels:** number of open channels, publish/confirm rates, whether many channels are idle or holding unacked messages.
+- **Queues:** ready/unacked counts, consumer count, publish/deliver/ack rates.
+- **Node metrics:** memory, file descriptors, flow control, sockets, and resource alarms.
 
-Kết hợp số liệu trên broker với **latency publish**, **AmqpTimeoutException**, **consumer processing time**, **publisher confirms/returns**, **retry**, **DLQ** và kết quả nghiệp vụ. Nếu queue backlog tăng vì consumer xử lý chậm, cần tối ưu logic hoặc tăng worker có kiểm soát; không kết luận ngay rằng cache channel quá nhỏ.
+Combine broker metrics with **publish latency**, **AmqpTimeoutException**, **consumer processing time**, **publisher confirms/returns**, **retries**, **DLQ**, and business outcomes. If queue backlog grows because consumers are slow, optimize processing logic or scale workers in a controlled manner; do not immediately conclude the channel cache is too small.
 
-## 10. Phục hồi khi mất kết nối
+## 10. Recovery on Connection Loss
 
-CachingConnectionFactory giúp tái sử dụng connection/channel, nhưng **không thể giữ sống một TCP connection đã bị ngắt**. Khi connection chết, channel bên trong không còn dùng được; Spring cần tạo connection/channel mới và listener container phải khôi phục consumer.
+CachingConnectionFactory helps reuse connections/channels, but it **cannot keep an already disconnected TCP connection alive**. When a connection dies, the channels inside it are no longer usable; Spring must create a new connection/channels and listener containers must recover their consumers.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Spring application
     participant F as CachingConnectionFactory
     participant R as RabbitMQ
-    A->>F: Lấy connection/channel
-    F->>R: Mở connection và channel
+    A->>F: Acquire connection/channel
+    F->>R: Open connection and channel
     R--xF: Network outage / connection closed
-    F-->>A: Connection/channel không còn hợp lệ
-    Note over A,F: Spring container / retry logic phát hiện lỗi
-    F->>R: Kết nối lại khi broker sẵn sàng
-    A->>F: Xin channel mới
-    F->>R: Mở channel mới
+    F-->>A: Connection/channel no longer valid
+    Note over A,F: Spring container / retry logic detects error
+    F->>R: Reconnect when broker is ready
+    A->>F: Request new channel
+    F->>R: Open new channel
 ~~~
 
-Trong Spring AMQP, nên để **cơ chế connection/listener recovery của Spring** quản lý vòng đời thay vì tự bật thêm cơ chế automatic recovery của RabbitMQ Java Client mà không kiểm soát hai lớp cùng phục hồi.
+In Spring AMQP, let **Spring's connection/listener recovery mechanism** manage the lifecycle rather than additionally enabling RabbitMQ Java Client's automatic recovery without controlling two recovery layers competing together.
 
-**RabbitAdmin** có thể khai báo lại exchange/queue/binding được Spring quản lý khi connection mới xuất hiện trong cấu hình hỗ trợ, đặc biệt với **CHANNEL mode**. Tuy nhiên:
+**RabbitAdmin** can re-declare Spring-managed exchanges/queues/bindings when a new connection appears in supported configurations, especially in **CHANNEL mode**. However:
 
-- **Queue durable** tồn tại qua broker restart theo cấu hình phù hợp; không đồng nghĩa message chắc chắn đã được publisher xác nhận.
-- **Exclusive queue** có thể bị xóa khi connection sở hữu biến mất; dù khai báo lại cùng tên, message cũ không tự trở về.
-- **Auto-delete queue** có thể bị xóa khi consumer cuối rời đi.
-- Nếu kết nối mất **trong lúc publish** và producer không có kết quả confirm rõ ràng, **không thể kết luận chắc broker có hay chưa ghi message**; retry có thể gây trùng.
-- Nếu consumer đã làm xong tác động ngoài broker nhưng mất connection trước ACK, message có thể bị giao lại. Consumer cần **idempotency**.
+- **Durable queues** survive broker restarts when properly configured; this does not mean messages were definitely confirmed to the publisher.
+- **Exclusive queues** may be deleted when the owning connection disappears; even if re-declared with the same name, old messages do not automatically come back.
+- **Auto-delete queues** may be deleted when the last consumer leaves.
+- If the connection drops **during a publish** and the producer has no clear confirm result, **you cannot conclude for sure whether the broker persisted the message or not**; retrying can cause duplicates.
+- If a consumer already completed side effects outside the broker but loses the connection before ACK, the message may be redelivered. Consumers need **idempotency**.
 
-**CachingConnectionFactory không thay thế retry, DLQ, outbox hoặc transaction nghiệp vụ.** Nó giải quyết phần quản lý kết nối/channel; tin cậy end-to-end vẫn phải được thiết kế ở publisher, broker và consumer.
+**CachingConnectionFactory does not replace retries, DLQs, outbox, or business transactions.** It solves connection/channel management; end-to-end reliability still has to be designed across producer, broker, and consumer.
 
-### Heartbeat và timeout không đồng nghĩa reconnect thành công
+### Heartbeats and Timeouts Do Not Guarantee Successful Reconnects
 
-Heartbeat giúp phát hiện một số trường hợp kết nối chết nhưng không bảo đảm mọi sự cố được phát hiện tức thời. **connection-timeout** liên quan thiết lập connection, còn **channelCheckoutTimeout** liên quan chờ channel từ factory; hai timeout phục vụ hai việc khác nhau.
+Heartbeats help detect certain dead connections, but they do not guarantee every outage is detected instantaneously. **connection-timeout** relates to establishing a connection, whereas **channelCheckoutTimeout** relates to waiting for a channel from the factory; the two timeouts serve different purposes.
 
-Nếu RabbitMQ bị lỗi xác thực, vhost không tồn tại, topology sai hoặc cấu hình TLS sai, tạo lại connection nhiều lần cũng không giải quyết được. Cần quan sát exception gốc và cấu hình broker.
+If RabbitMQ rejects connections due to authentication errors, a non-existent vhost, invalid topology, or broken TLS configuration, reconnecting repeatedly will not fix the problem. Inspect the root exception and broker configuration.
 
-## 11. ConnectionFactory và transaction
+## 11. ConnectionFactory and Transactions
 
-Spring AMQP có cơ chế **channel transaction** và tích hợp với Spring transaction management. Khi transaction đang hoạt động, channel có thể được gắn với phạm vi transaction; không nên mượn một channel transaction rồi dùng ngoài vòng đời được quản lý.
+Spring AMQP has a **channel transaction** mechanism and integrates with Spring transaction management. When a transaction is active, a channel may be bound to the transaction scope; do not borrow a transactional channel and use it outside its managed lifecycle.
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -530,89 +530,89 @@ class TransactionalRabbitTemplateConfig {
 }
 ~~~
 
-**channelTransacted=true** kích hoạt transaction của AMQP channel cho thao tác thích hợp. Đây **không phải** transaction phân tán nguyên tử giữa RabbitMQ và cơ sở dữ liệu. Ví dụ, DB commit rồi RabbitMQ publish lỗi vẫn có thể tạo khe hở nếu không thiết kế bổ sung.
+**channelTransacted=true** enables AMQP channel transactions for appropriate operations. This is **not** an atomic distributed transaction between RabbitMQ and a database. For example, committing to the DB and then failing to publish to RabbitMQ can still leave a gap without additional design.
 
-Khi cần phát event đáng tin cậy cùng lúc ghi đơn hàng, **transactional outbox** là chiến lược thông dụng: trong cùng DB transaction, lưu cả dữ liệu nghiệp vụ và bản ghi event; một worker khác publish bản ghi outbox. Sau đó vẫn cần publisher confirms, retry và consumer idempotency.
+When events must be emitted reliably alongside saving an order, the **transactional outbox** is a common strategy: within the same DB transaction, save both the business data and the event record; another worker publishes the outbox record. Even then, publisher confirms, retries, and consumer idempotency are still needed.
 
-**Publisher confirms** và **AMQP channel transactions** là hai cơ chế khác nhau, không nên coi một cơ chế tương đương cơ chế kia hoặc bật phối hợp tùy tiện mà không xem tài liệu phiên bản. Trong ứng dụng phát sự kiện có thông lượng cao, thường ưu tiên publisher confirms kết hợp outbox hơn là mở transaction RabbitMQ cho từng message.
+**Publisher confirms** and **AMQP channel transactions** are two different mechanisms—do not treat one as equivalent to the other or combine them arbitrarily without consulting version documentation. In high-throughput event-publishing applications, publisher confirms combined with an outbox are generally preferred over opening a RabbitMQ transaction per message.
 
-## 12. Các lỗi cấu hình phổ biến
+## 12. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **AmqpTimeoutException** khi publish | Chạm giới hạn channel sau khi đặt checkout timeout > 0 | Xem channelCacheSize, số consumer, publisher đồng thời và thời gian giữ channel |
-| Publish lúc cao điểm chậm dù broker rảnh | Nhiều thread chờ checkout, công việc trong callback/transaction kéo dài | Kiểm tra cache high-water, thread dump, thời gian publish |
-| Connection/channel tăng mạnh | Có nhiều factory, mode CONNECTION hoặc cache không phù hợp | Đối chiếu app instance, factory, broker Management |
-| **RESOURCE_LOCKED** khi dùng exclusive queue | Queue được declare bằng connection khác connection consume | Đảm bảo vòng đời/connection của RabbitAdmin và consumer tương thích |
-| Listener báo **NOT_FOUND** | Queue chưa declare, bị auto-delete hoặc cấu hình factory sai | Kiểm tra RabbitAdmin, mode cache, topology và quyền |
-| **PRECONDITION_FAILED** khi declare | Cố khai báo queue/exchange cùng tên với thuộc tính khác trên broker | Sửa cấu hình topology cho nhất quán; không chỉ tăng cache |
-| Publish bị trùng sau reconnect | Producer retry khi không chắc lần trước đã được confirm | Dùng eventId, outbox và idempotency |
-| Queue backlog tăng nhưng channel vẫn nhiều | Consumer chậm do xử lý nghiệp vụ, DB hoặc API ngoài | Đo thời gian xử lý, retry, prefetch và concurrency |
-| Số lượng channel gần giới hạn broker | Cấu hình concurrency/cache quá lớn hoặc tồn tại nhiều instance | Điều chỉnh tải, hạn chế concurrency và quan sát broker |
+| **AmqpTimeoutException** on publish | Hit the channel limit after setting checkout timeout > 0 | Review channelCacheSize, consumer count, concurrent publishers, and channel hold duration |
+| Publish slows down at peak even when broker is idle | Many threads waiting on checkout, long work inside callback/transaction | Check cache high-water, thread dumps, and publish duration |
+| Connections/channels grow sharply | Multiple factories, CONNECTION mode, or inappropriate cache settings | Cross-check app instances, factories, and broker Management UI |
+| **RESOURCE_LOCKED** when using an exclusive queue | Queue declared on a different connection than the consuming connection | Ensure lifecycle/connections of RabbitAdmin and consumers are compatible |
+| Listener reports **NOT_FOUND** | Queue not declared, auto-deleted, or misconfigured factory | Check RabbitAdmin, cache mode, topology, and permissions |
+| **PRECONDITION_FAILED** on declare | Attempting to declare a queue/exchange with the same name but different properties on the broker | Fix topology configuration consistently; do not just increase cache size |
+| Duplicate publishes after reconnect | Producer retries when uncertain if the previous attempt was confirmed | Use eventId, outbox, and idempotency |
+| Queue backlog grows while channels remain plentiful | Consumer is slow due to business logic, DB, or external APIs | Measure processing time, retries, prefetch, and concurrency |
+| Channel count approaches broker limit | Concurrency/cache configured too large or too many instances | Throttle load, limit concurrency, and monitor the broker |
 
-### Một quy trình chẩn đoán hiệu quả
+### An Effective Diagnostic Workflow
 
-1. **Nhận diện lỗi:** exception là timeout checkout, mất kết nối TCP, authorization, queue không tồn tại, hay nghiệp vụ thất bại?
-2. **Đọc số liệu hai phía:** CachingConnectionFactory cache properties, RabbitMQ Connections/Channels, publish/ack rate.
-3. **Đo thời gian giữ channel:** thao tác publish ngắn hay transaction/callback giữ channel lâu? Listener có bao nhiêu consumer?
-4. **Kiểm tra mode:** CHANNEL hay CONNECTION? Có publisher connection tách riêng? RabbitAdmin đang declare trên factory nào?
-5. **Chỉnh một biến và đo lại:** cache size/timeout, concurrency, prefetch hoặc tốc độ nghiệp vụ; kiểm tra latency và lỗi sau khi chỉnh.
+1. **Identify the failure:** is the exception a checkout timeout, TCP disconnect, authorization failure, missing queue, or business failure?
+2. **Inspect metrics on both sides:** CachingConnectionFactory cache properties, RabbitMQ Connections/Channels, publish/ack rates.
+3. **Measure channel hold time:** are publish calls short, or are transactions/callbacks holding channels long? How many consumers does the listener have?
+4. **Check the mode:** CHANNEL or CONNECTION? Is a separate publisher connection enabled? Which factory is RabbitAdmin declaring on?
+5. **Change one variable and re-measure:** cache size/timeout, concurrency, prefetch, or business throughput; verify latency and errors after the change.
 
-Đừng đặt **channelCacheSize bằng số message/giây**. Kích thước cache phụ thuộc số channel cần dùng **đồng thời** và thời gian giữ chúng, chứ không tỷ lệ tuyến tính với tổng số message.
+Do not set **channelCacheSize equal to messages/second**. Cache size depends on the number of channels needed **concurrently** and how long they are held, not linearly on total message throughput.
 
-## 13. Bài tập thực hành
+## 13. Hands-on Exercises
 
-### Bài 1 — Quan sát channel cache khi publish liên tục
+### Exercise 1 — Observe Channel Caching During Continuous Publishing
 
-1. Tạo Spring Boot service kết nối RabbitMQ và khai báo một queue/exchange thử nghiệm.
-2. Bắt đầu với **channelCacheSize=2**, không bật channel checkout timeout.
-3. Publish 100 message tuần tự bằng RabbitTemplate; theo dõi số channel trên broker và snapshot **getCacheProperties()**.
-4. Tăng độ đồng thời lên 10 thread rồi so sánh số channel được mở và channel idle sau khi chạy.
-5. Giải thích tại sao **channelCacheSize=2 không nhất thiết giới hạn còn hai thao tác đồng thời** khi checkout timeout = 0.
+1. Create a Spring Boot service connected to RabbitMQ and declare a test queue/exchange.
+2. Start with **channelCacheSize=2**, without enabling channel checkout timeout.
+3. Publish 100 messages sequentially using RabbitTemplate; observe the channel count on the broker and the **getCacheProperties()** snapshot.
+4. Increase concurrency to 10 threads and compare open channels vs. idle channels after execution.
+5. Explain why **channelCacheSize=2 does not necessarily limit execution to two concurrent operations** when checkout timeout = 0.
 
-### Bài 2 — Kích hoạt giới hạn checkout
+### Exercise 2 — Enable Checkout Limiting
 
-1. Đặt **channelCacheSize=3** và **channelCheckoutTimeout=1000 ms**.
-2. Chạy listener hoặc producer đồng thời đủ lớn để giữ quá ba channel trong một khoảng thời gian.
-3. Quan sát thao tác nào phải chờ, thao tác nào gặp **AmqpTimeoutException**.
-4. Tăng size phù hợp và đo lại. Nêu rõ lý do **không** tăng vô hạn số channel.
+1. Set **channelCacheSize=3** and **channelCheckoutTimeout=1000 ms**.
+2. Run enough concurrent listeners or producers to hold more than three channels for a period of time.
+3. Observe which operations wait and which encounter **AmqpTimeoutException**.
+4. Increase the size appropriately and re-measure. State clearly why you should **not** raise the channel count indefinitely.
 
-### Bài 3 — So sánh consumer dài hạn với publisher ngắn hạn
+### Exercise 3 — Compare Long-Lived Consumers with Short-Lived Publishers
 
-Tạo @RabbitListener với ba consumer và một RabbitTemplate publisher. Quan sát số channel đang mở **trước, trong và sau** khi publish nhiều message. Giải thích vì sao channel consumer vẫn tồn tại lúc queue không có message, còn publisher channel có thể được trả về cache.
+Create a @RabbitListener with three consumers and a RabbitTemplate publisher. Observe the number of open channels **before, during, and after** publishing many messages. Explain why consumer channels remain open when the queue is empty, whereas publisher channels can be returned to the cache.
 
-### Bài 4 — Thử mất kết nối
+### Exercise 4 — Test Connection Loss
 
-Chạy producer/consumer, tạm dừng RabbitMQ rồi khởi động lại. Theo dõi exception, reconnect, RabbitAdmin và các channel được tạo lại. Xác định message nào đã được confirm, message nào có thể được giao lại, và vì sao chỉ dựa vào CachingConnectionFactory **không** đủ để bảo đảm exactly-once.
+Run producer/consumer, stop RabbitMQ temporarily, and restart it. Observe exceptions, reconnects, RabbitAdmin, and recreated channels. Identify which messages were confirmed, which messages might be redelivered, and why relying solely on CachingConnectionFactory is **not** enough to guarantee exactly-once processing.
 
-### Bài 5 — Thiết kế cho nghiệp vụ đặt hàng
+### Exercise 5 — Design for an Order Workflow
 
-Order Service publish event **OrderCreated**; Notification Service nhận rồi gửi email. Chọn cache mode, kích thước channel thử nghiệm, publisher confirm, consumer ACK, retry/DLQ và idempotency. Giải thích trường hợp:
+Order Service publishes an **OrderCreated** event; Notification Service receives it and sends an email. Choose cache mode, experimental channel size, publisher confirms, consumer ACK, retry/DLQ, and idempotency. Explain the following cases:
 
-- Producer đã publish nhưng mất kết nối trước khi nhận confirm.
-- Consumer gửi email xong nhưng crash trước ACK.
-- Có sáu listener và nhiều request cùng publish; giới hạn channel quá thấp.
+- Producer published but lost connection before receiving the confirm.
+- Consumer sent the email but crashed before sending ACK.
+- Six listeners and many concurrent publish requests exist; the channel limit is too low.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao nhiều channel có thể hoạt động trên một TCP connection?
-2. Trong CHANNEL mode, **close()** trên channel do Spring cấp thường làm gì?
-3. Khi nào **channelCacheSize** trở thành giới hạn cứng thay vì kích thước cache idle?
-4. Vì sao **CONNECTION mode** cần thận trọng với RabbitAdmin và exclusive queue?
-5. Số consumer đang chạy liên quan gì đến số channel được giữ lâu dài?
-6. **Publisher confirm**, **consumer ACK** và **channel cache** khác nhau thế nào?
-7. Nếu kết nối đứt giữa lúc publish, retry ngay có thể tạo rủi ro gì?
-8. Cần xem những số liệu nào để biết một lỗi là do cache channel hay do consumer xử lý chậm?
+1. Why can multiple channels operate over a single TCP connection?
+2. In CHANNEL mode, what does calling **close()** on a Spring-provided channel usually do?
+3. When does **channelCacheSize** become a hard limit instead of an idle cache size?
+4. Why does **CONNECTION mode** require caution with RabbitAdmin and exclusive queues?
+5. How does the number of running consumers relate to the number of long-lived channels held?
+6. How do **publisher confirms**, **consumer ACKs**, and **channel caching** differ?
+7. If the connection drops mid-publish, what risk can an immediate retry create?
+8. Which metrics should you inspect to tell whether an error is caused by channel caching or slow consumer processing?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring AMQP — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): CachingConnectionFactory, cache modes, checkout timeout, connection/channel reuse, diagnostics.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): Simple/Direct listener container, concurrent consumers, scaling.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/confirms.html): publisher confirm, return và xử lý publish bất định.
-- [Spring AMQP — Resilience: Recovering from Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): reconnect và khai báo tài nguyên.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel lifecycle, resource usage và các lưu ý thread safety.
-- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, heartbeat và network failure.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): Simple/Direct listener containers, concurrent consumers, scaling.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/confirms.html): publisher confirms, returns, and handling uncertain publishes.
+- [Spring AMQP — Resilience: Recovering from Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): reconnect and resource declaration.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel lifecycle, resource usage, and thread-safety notes.
+- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, heartbeat, and network failure.
 
 ---
 
-**Ghi nhớ:** **CachingConnectionFactory** tái sử dụng connection/channel để ứng dụng Spring AMQP làm việc hiệu quả với RabbitMQ. **CHANNEL mode** thường phù hợp nhất: một connection dùng chung, nhiều channel được mượn/trả; **CONNECTION mode** quản lý nhiều physical connection và có giới hạn về auto-declaration. **channelCacheSize** chủ yếu là số channel idle có thể cache, nhưng khi **channelCheckoutTimeout > 0** nó trở thành giới hạn checkout. Việc cache tài nguyên **không bảo đảm** publish, ACK, retry hoặc xử lý nghiệp vụ đúng một lần; cần kết hợp confirms, idempotency, retry/DLQ và giám sát phù hợp.
+**Remember:** **CachingConnectionFactory** reuses connections/channels so Spring AMQP applications interact with RabbitMQ efficiently. **CHANNEL mode** is usually best: one shared connection, multiple channels borrowed/returned; **CONNECTION mode** manages multiple physical connections and has auto-declaration limitations. **channelCacheSize** is primarily the number of idle channels that can be cached, but when **channelCheckoutTimeout > 0** it becomes a checkout limit. Caching resources **does not guarantee** publishing, ACKs, retries, or exactly-once business processing; combine it with confirms, idempotency, retry/DLQ, and proper monitoring.

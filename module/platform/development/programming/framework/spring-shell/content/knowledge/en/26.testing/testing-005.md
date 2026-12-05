@@ -1,81 +1,81 @@
-# `@ShellTest` cùng phạm vi context trong từng thế hệ
+# `@ShellTest` and Context Scope Across Generations
 
-`@ShellTest` giúp kiểm thử command Spring Shell mà không cần khởi chạy một terminal thật. Tuy nhiên, cách annotation này tạo test context đã thay đổi đáng kể giữa Spring Shell 3.3 và 4.0. Nếu chỉ giữ nguyên annotation và copy code test khi nâng cấp, bạn có thể vô tình chạy với phạm vi bean khác, bỏ mất cấu hình ứng dụng hoặc tạo thêm nhiều `ApplicationContext` khiến bộ test chậm hơn.
+`@ShellTest` lets you test Spring Shell commands without launching a real terminal. However, how this annotation builds a test context changed significantly between Spring Shell 3.3 and 4.0. If you keep the annotation and copy test code blindly when upgrading, you can unintentionally run with a different bean scope, omit application configuration, or spin up extra `ApplicationContext` instances that slow down your test suite.
 
-Điều cần xác định trước khi viết test là phạm vi context: bạn muốn một shell test slice chỉ chứa command và dependency liên quan, hay muốn khởi động gần như toàn bộ ứng dụng? Sau đó mới chọn annotation, cấu hình và cách tương tác với `ShellTestClient` theo đúng thế hệ Spring Shell.
+The first thing to decide before writing a test is the context scope: do you want a shell test slice containing only commands and relevant dependencies, or do you want to boot nearly the entire application? Only then should you choose the annotation, configuration, and `ShellTestClient` interaction style matching your Spring Shell generation.
 
-Bài này so sánh Spring Shell 3.3.x với 4.0.4, tập trung vào `@ShellTest`, `ApplicationContext`, context cache và vòng đời test.
+This lesson compares Spring Shell 3.3.x with 4.0.4, focusing on `@ShellTest`, `ApplicationContext`, context caching, and test lifecycle.
 
-## 1. Phạm vi context là gì?
+## 1. What Is Context Scope?
 
-Một Spring test context là `ApplicationContext` được tạo để chạy test. Nó chứa bean, configuration, auto-configuration, environment, profile và các thành phần hạ tầng cần thiết.
+A Spring test context is the `ApplicationContext` created to execute tests. It holds beans, configurations, auto-configurations, the environment, profiles, and required infrastructure components.
 
-Với Spring Shell, context có thể chứa:
+For Spring Shell, the context may include:
 
-- Command bean và command registry.
-- Service, repository và các dependency của command.
-- Parser, result handler, conversion service và test client.
-- Các bean cấu hình cho terminal, input và output.
-- Những auto-configuration khác của ứng dụng nếu test nạp chúng.
+- Command beans and the command registry.
+- Services, repositories, and command dependencies.
+- Parsers, result handlers, conversion services, and test clients.
+- Beans configuring the terminal, input, and output.
+- Other application auto-configurations if loaded by the test.
 
-Hai test có cùng `@ShellTest` chưa chắc dùng cùng phạm vi context. Các class cấu hình, profile, property source, mock bean và context customizer cũng ảnh hưởng tới context được tạo.
+Two tests sharing `@ShellTest` do not necessarily share the same context scope. Configuration classes, profiles, property sources, mock beans, and context customizers also shape the resulting context.
 
-Hãy phân biệt ba mức test:
+Distinguish three test levels:
 
-| Mức test | Context | Mục tiêu |
+| Test Level | Context | Goal |
 |---|---|---|
-| Unit test command/service | Không cần Spring context hoặc chỉ dùng mock | Kiểm tra logic thuần |
-| Shell-focused test | Chỉ nạp shell infrastructure, command và dependency cần thiết | Kiểm tra parser, binding, command execution và output |
-| Full application integration test | Nạp application context gần với ứng dụng thật | Kiểm tra wiring, auto-configuration, persistence và tích hợp |
+| Command/service unit test | No Spring context or mocks only | Verify pure business or mapping logic |
+| Shell-focused test | Loads only shell infrastructure, commands, and required dependencies | Verify parsing, binding, command execution, and output |
+| Full application integration test | Loads an application context close to production | Verify wiring, auto-configuration, persistence, and integration |
 
-`@ShellTest` không thay thế unit test cho service. Nó hữu ích khi cần xác nhận command hoạt động đúng trong môi trường Spring Shell.
+`@ShellTest` does not replace service unit tests. It shines when you need to confirm commands behave properly within the Spring Shell environment.
 
-## 2. Khác biệt chính giữa Spring Shell 3.3 và 4.0
+## 2. Key Differences Between Spring Shell 3.3 and 4.0
 
-Tên annotation và package của `@ShellTest` vẫn là `org.springframework.shell.test.autoconfigure.ShellTest`, nhưng metadata và cách dựng context đã thay đổi.
+The annotation name and package for `@ShellTest` remain `org.springframework.shell.test.autoconfigure.ShellTest`, yet its metadata and context construction changed.
 
-| Khía cạnh | Spring Shell 3.3.x | Spring Shell 4.0.4 |
+| Aspect | Spring Shell 3.3.x | Spring Shell 4.0.4 |
 |---|---|---|
-| Vai trò của `@ShellTest` | Shell test slice dựa trên Spring Boot test bootstrapper | Bật Spring Test extension và import cấu hình `ShellTestClient` |
-| Tạo test context | `ShellTestContextBootstrapper` kế thừa `SpringBootTestContextBootstrapper` | Context do `@ContextConfiguration`, `@SpringBootTest` hoặc cấu hình Spring Test khác quyết định |
-| Lọc bean | Có `ShellTypeExcludeFilter`, include/exclude filters và default filters | `@ShellTest` không còn tự khai báo shell type-exclude filter |
-| Shell auto-configuration | Có `@AutoConfigureShell` và `@AutoConfigureShellTestClient` | Import `ShellTestClientAutoConfiguration`; cấu hình ứng dụng phải cung cấp shell infrastructure |
-| Cấu hình terminal size | Có `terminalWidth`, `terminalHeight` và test properties | Các API `SpringShellTestProperties` và thuộc tính annotation này đã bị loại bỏ |
-| Test client | Interface có interactive/non-interactive session | Class có `sendCommand(...)` |
+| Role of `@ShellTest` | Shell test slice built on Spring Boot's test bootstrapper | Enables Spring Test extension and imports `ShellTestClient` configuration |
+| Test context creation | `ShellTestContextBootstrapper` extending `SpringBootTestContextBootstrapper` | Context determined by `@ContextConfiguration`, `@SpringBootTest`, or other Spring Test annotations |
+| Bean filtering | Includes `ShellTypeExcludeFilter`, include/exclude filters, and default filters | `@ShellTest` no longer declares a shell type-exclude filter itself |
+| Shell auto-configuration | Includes `@AutoConfigureShell` and `@AutoConfigureShellTestClient` | Imports `ShellTestClientAutoConfiguration`; application config must provide shell infrastructure |
+| Terminal size configuration | Has `terminalWidth`, `terminalHeight`, and test properties | `SpringShellTestProperties` and these annotation attributes were removed |
+| Test client | Interface with interactive/non-interactive sessions | Class with `sendCommand(...)` |
 
-Đây là thay đổi về phạm vi test, không chỉ là đổi tên method. Khi nâng cấp, hãy chọn lại cấu hình context trước khi chuyển các test.
+This is a shift in test scoping, not just a method rename. When upgrading, re-select your context configuration before migrating tests.
 
-## 3. Chuẩn bị test dependencies
+## 3. Preparing Test Dependencies
 
-Test support được chia thành module lõi và module auto-configuration. Dùng cùng thế hệ/version với Spring Shell của ứng dụng và quản lý version bằng BOM hoặc dependency management của dự án.
+Test support is split into a core module and an auto-configuration module. Use the same generation/version as your application's Spring Shell dependency, managed via BOM or project dependency management.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
     testImplementation("org.springframework.shell:spring-shell-test")
     testImplementation("org.springframework.shell:spring-shell-test-autoconfigure")
-    testImplementation("org.awaitility:awaitility") // dùng cho ví dụ interactive 3.3
+    testImplementation("org.awaitility:awaitility") // used for interactive 3.3 examples
 }
 ```
 
-`spring-shell-test` chứa các API như `ShellTestClient`, `ShellScreen` và `ShellAssertions`. `spring-shell-test-autoconfigure` cung cấp `@ShellTest` cùng cấu hình kiểm thử liên quan.
+`spring-shell-test` contains APIs such as `ShellTestClient`, `ShellScreen`, and `ShellAssertions`. `spring-shell-test-autoconfigure` provides `@ShellTest` and related test configuration.
 
-Không trộn test module 3.3 với runtime 4.0 hoặc ngược lại. Nếu dùng Spring Boot dependency management, hãy kiểm tra compatibility matrix của phiên bản Spring Shell và Spring Boot đang chọn.
+Never mix 3.3 test modules with a 4.0 runtime or vice versa. If you use Spring Boot dependency management, verify the compatibility matrix for your chosen Spring Shell and Spring Boot versions.
 
-## 4. `@ShellTest` trong Spring Shell 3.3 là một test slice
+## 4. `@ShellTest` in Spring Shell 3.3 as a Test Slice
 
-Trong Spring Shell 3.3, `@ShellTest` có metadata tương tự một Spring Boot test slice. Annotation dùng `ShellTestContextBootstrapper`, tắt auto-configuration mặc định, áp dụng `ShellTypeExcludeFilter`, rồi import shell auto-configuration và test client auto-configuration.
+In Spring Shell 3.3, `@ShellTest` carries metadata similar to a Spring Boot test slice. The annotation uses `ShellTestContextBootstrapper`, disables default auto-configuration, applies `ShellTypeExcludeFilter`, and imports shell auto-configuration alongside test client auto-configuration.
 
-Điều này giúp context chỉ tập trung vào thành phần shell và những bean được phép đưa vào. Annotation có các thuộc tính như:
+This keeps the context focused on shell components and explicitly included beans. The annotation provides attributes such as:
 
-- `includeFilters` và `excludeFilters` để điều chỉnh bean được component scan.
-- `useDefaultFilters` để điều chỉnh default component scan filters.
-- `excludeAutoConfiguration` để loại một auto-configuration.
-- `properties` để thêm property vào Spring `Environment`.
-- `terminalWidth` và `terminalHeight` để đặt kích thước terminal giả lập.
+- `includeFilters` and `excludeFilters` to tune component-scanned beans.
+- `useDefaultFilters` to adjust default component scan filters.
+- `excludeAutoConfiguration` to exclude specific auto-configurations.
+- `properties` to add properties to the Spring `Environment`.
+- `terminalWidth` and `terminalHeight` to configure emulated terminal dimensions.
 
-Ví dụ một command dùng API annotation 3.3:
+Example command using the 3.3 annotation API:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -84,14 +84,14 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 class GreetingCommands {
 
-    @ShellMethod(key = "greet", value = "Hiển thị lời chào")
+    @ShellMethod(key = "greet", value = "Display a greeting")
     String greet() {
-        return "Xin chào từ Spring Shell 3.3";
+        return "Hello from Spring Shell 3.3";
     }
 }
 ```
 
-Để Spring Boot test bootstrapper tìm được application configuration, đặt một lớp `@SpringBootApplication` trong package phù hợp với command và test:
+So that the Spring Boot test bootstrapper locates application configuration, place a `@SpringBootApplication` class in a package covering the commands and tests:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -125,16 +125,16 @@ class GreetingCommandsTests {
         var session = client.nonInterative("greet").run();
 
         ShellAssertions.assertThat(session.screen())
-                .containsText("Xin chào từ Spring Shell 3.3");
+                .containsText("Hello from Spring Shell 3.3");
     }
 }
 ```
 
-Trong ví dụ 3.3, method API được viết là `nonInterative(...)` theo đúng tên trong API của thế hệ này. Đây là tên có cách viết thiếu chữ `c`; không tự sửa thành `nonInteractive` khi dùng API 3.3.
+In the 3.3 example, the API method is spelled `nonInterative(...)`, matching the exact name in that generation's API. That method name intentionally lacks the letter `c`; do not change it to `nonInteractive` when targeting the 3.3 API.
 
-`@ShellTest` 3.3 có thể tìm Spring Boot configuration theo quy tắc của Spring Boot test bootstrapper. Command bean cần nằm trong phạm vi component scan hoặc được đưa vào qua include filter, import hay test configuration.
+`@ShellTest` 3.3 discovers Spring Boot configuration using Spring Boot's test bootstrapper rules. Command beans must fall under component scan or be pulled in via include filters, imports, or test configuration.
 
-Nếu cần full application context thay vì shell slice, dùng `@SpringBootTest` và bật test client riêng:
+If you need a full application context instead of a shell slice, use `@SpringBootTest` and enable the test client explicitly:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -143,18 +143,18 @@ import org.springframework.shell.test.autoconfigure.AutoConfigureShellTestClient
 @SpringBootTest(classes = GreetingShellApplication.class)
 @AutoConfigureShellTestClient
 class FullApplicationShellTests33 {
-    // ShellTestClient được inject từ test client auto-configuration.
+    // ShellTestClient is injected from test client auto-configuration.
 }
 ```
 
-## 5. Dùng ShellTestClient 3.3 cho phiên tương tác
+## 5. Using ShellTestClient 3.3 for Interactive Sessions
 
-Trong 3.3, `ShellTestClient` là interface. Nó cung cấp hai kiểu phiên:
+In 3.3, `ShellTestClient` is an interface. It offers two session modes:
 
-- `interactive()` tạo `InteractiveShellSession` để gửi chuỗi phím vào REPL.
-- `nonInterative(String... args)` tạo `NonInteractiveShellSession` để chạy một command.
+- `interactive()` creates an `InteractiveShellSession` to send keystrokes to the REPL.
+- `nonInterative(String... args)` creates a `NonInteractiveShellSession` to execute a single command.
 
-Ví dụ gửi lệnh `help` vào phiên interactive:
+Example sending the `help` command to an interactive session:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -197,13 +197,13 @@ class InteractiveShellTests {
 }
 ```
 
-Terminal session có tính bất đồng bộ. Sau khi gửi chuỗi phím, không giả định output đã hoàn tất ngay ở câu lệnh kế tiếp. Dùng Awaitility hoặc cơ chế chờ có timeout để đợi nội dung xuất hiện.
+Terminal sessions operate asynchronously. After writing keystrokes, do not assume output has completed on the very next statement. Use Awaitility or a bounded wait mechanism until the expected content appears.
 
-## 6. Dùng `@ShellTest` trong Spring Shell 4.0.4
+## 6. Using `@ShellTest` in Spring Shell 4.0.4
 
-Trong 4.0.4, metadata của `@ShellTest` đã đơn giản hơn. Annotation được gắn với `SpringExtension` và import `ShellTestClientAutoConfiguration`. Nó không còn tự áp dụng `ShellTestContextBootstrapper`, `ShellTypeExcludeFilter`, `@AutoConfigureShell` hoặc `@AutoConfigureShellTestClient` như 3.3.
+In 4.0.4, the metadata of `@ShellTest` is simpler. The annotation binds `SpringExtension` and imports `ShellTestClientAutoConfiguration`. It no longer automatically applies `ShellTestContextBootstrapper`, `ShellTypeExcludeFilter`, `@AutoConfigureShell`, or `@AutoConfigureShellTestClient` as in 3.3.
 
-Vì vậy, test phải khai báo context mà nó cần. Với cấu hình ứng dụng Spring Boot, có thể dùng `@ContextConfiguration`:
+Consequently, tests must declare the context they need. For a Spring Boot application configuration, you can use `@ContextConfiguration`:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -218,12 +218,12 @@ class DemoShellApplication {
         SpringApplication.run(DemoShellApplication.class, args);
     }
 
-    @Command(name = "greet", description = "Hiển thị lời chào")
+    @Command(name = "greet", description = "Display a greeting")
     String greet() {
-        return "Xin chào từ Spring Shell 4";
+        return "Hello from Spring Shell 4";
     }
 
-    @Command(name = "ask", description = "Đọc thêm một dòng input")
+    @Command(name = "ask", description = "Read an additional input line")
     String ask(CommandContext context) throws Exception {
         return "You said: " + context.inputReader().readInput();
     }
@@ -251,25 +251,25 @@ class GreetingCommandsTests {
         ShellScreen screen = client.sendCommand("greet");
 
         ShellAssertions.assertThat(screen)
-                .containsText("Xin chào từ Spring Shell 4");
+                .containsText("Hello from Spring Shell 4");
     }
 }
 ```
 
-Trong ví dụ, `@ContextConfiguration` xác định configuration class. `@SpringBootApplication` cung cấp component scan và Boot auto-configuration; `@ShellTest` bổ sung test client để gửi command và đọc screen.
+In this example, `@ContextConfiguration` specifies the configuration class. `@SpringBootApplication` provides component scanning and Boot auto-configuration; `@ShellTest` adds the test client for sending commands and reading the screen.
 
-Không dùng ví dụ `@ShellTest` 3.3 rồi bỏ `@ContextConfiguration` trong 4.0.4. `@ShellTest` 4.0.4 không còn bootstrap một shell test slice tự tìm application class như annotation 3.3.
+Do not reuse a 3.3 `@ShellTest` example while omitting `@ContextConfiguration` in 4.0.4. `@ShellTest` in 4.0.4 no longer bootstraps a shell test slice that auto-discovers the application class like the 3.3 annotation did.
 
-## 7. Chọn `@ContextConfiguration` hay `@SpringBootTest` trong 4.0
+## 7. Choosing `@ContextConfiguration` vs `@SpringBootTest` in 4.0
 
-Trong 4.0, chính annotation Spring Test quyết định context scope. Hai lựa chọn phổ biến:
+In 4.0, Spring Test annotations themselves determine the context scope. Two common choices are:
 
-| Annotation | Khi nào dùng | Phạm vi |
+| Annotation | When to Use | Scope |
 |---|---|---|
-| `@ContextConfiguration(classes = ...)` | Muốn chỉ rõ cấu hình test | Những configuration class được khai báo và các bean mà chúng import/scan |
-| `@SpringBootTest(classes = ...)` | Muốn nạp ứng dụng Spring Boot như một integration test | Application context của Boot với các auto-configuration phù hợp |
+| `@ContextConfiguration(classes = ...)` | When explicitly specifying test configuration | Declared configuration classes and beans they import/scan |
+| `@SpringBootTest(classes = ...)` | When loading the Spring Boot application as an integration test | Boot application context with matching auto-configurations |
 
-Với một shell test hẹp, tạo test configuration chỉ import command và dependency cần thiết. Với kiểm thử wiring toàn ứng dụng, dùng `@SpringBootTest` cùng `@ShellTest`:
+For a narrow shell test, create a test configuration importing only the required commands and dependencies. For full application wiring verification, combine `@SpringBootTest` with `@ShellTest`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -293,27 +293,27 @@ class FullApplicationShellTests {
         var screen = client.sendCommand("greet");
 
         ShellAssertions.assertThat(screen)
-                .containsText("Xin chào từ Spring Shell 4");
+                .containsText("Hello from Spring Shell 4");
     }
 }
 ```
 
-Ở đây `@SpringBootTest` tạo full application context; `@ShellTest` bổ sung test client. Nếu ứng dụng có database, message broker hoặc service bên ngoài, hãy dùng test database, mock bean hoặc Testcontainers theo nhu cầu. Đừng mong `@ShellTest` tự loại các bean đó trong 4.0.
+Here, `@SpringBootTest` constructs the full application context while `@ShellTest` contributes the test client. If the application includes databases, message brokers, or external services, supply a test database, mock beans, or Testcontainers as needed. Do not expect `@ShellTest` to filter out those beans automatically in 4.0.
 
-## 8. So sánh ShellTestClient giữa hai thế hệ
+## 8. Comparing ShellTestClient Across Generations
 
-`ShellTestClient` là nơi khác biệt API dễ thấy nhất:
+`ShellTestClient` shows the most visible API difference:
 
-| Tác vụ | Spring Shell 3.3 | Spring Shell 4.0.4 |
+| Task | Spring Shell 3.3 | Spring Shell 4.0.4 |
 |---|---|---|
-| Kiểu API | Interface | Class |
-| Chạy một command | `client.nonInterative("help").run()` | `client.sendCommand("help")` |
-| Mở REPL session | `client.interactive().run()` | Không dùng API session cũ trong `ShellTestClient` 4.0 |
-| Gửi chuỗi phím | `session.write(session.writeSequence()...)` | Không còn `ShellWriteSequence` trong API test 4.0 |
-| Nhận output | `session.screen()` hoặc `client.screen()` | `ShellScreen` trả trực tiếp từ `sendCommand(...)` |
-| Cấp input/password | Qua cơ chế session/input của 3.3 | `ShellInputProvider` và `sendCommand(provider)` |
+| API kind | Interface | Class |
+| Run a single command | `client.nonInterative("help").run()` | `client.sendCommand("help")` |
+| Open REPL session | `client.interactive().run()` | Legacy session API is not used in 4.0 `ShellTestClient` |
+| Send key sequences | `session.write(session.writeSequence()...)` | `ShellWriteSequence` is removed from 4.0 test API |
+| Receive output | `session.screen()` or `client.screen()` | `ShellScreen` returned directly from `sendCommand(...)` |
+| Supply input/password | Via 3.3 session/input mechanisms | `ShellInputProvider` and `sendCommand(provider)` |
 
-Ví dụ 4.0 cung cấp input cho command cần đọc thêm dữ liệu:
+4.0 example providing input to a command that reads extra data:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -346,13 +346,13 @@ class InputCommandTests {
 }
 ```
 
-`ShellInputProvider` có thể chứa input thường và password riêng. Dùng nó để kiểm thử command đọc dữ liệu bổ sung mà không cần thao tác terminal thật. API này được bổ sung từ Spring Shell 4.0.2.
+`ShellInputProvider` can hold regular inputs and passwords separately. Use it to test commands that read supplementary data without real terminal interaction. This API was introduced in Spring Shell 4.0.2.
 
-## 9. Giữ cùng phạm vi context khi nâng cấp
+## 9. Preserving Equivalent Context Scope During Migration
 
-Muốn test 3.3 và 4.0 có cùng phạm vi bean, hãy xác định bean nào thực sự cần cho test rồi dựng context tương ứng ở mỗi thế hệ.
+To keep 3.3 and 4.0 tests aligned on the same bean scope, identify which beans the test genuinely needs and build an equivalent context in each generation.
 
-Ví dụ, một command gọi `CustomerService` và repository:
+For instance, a command calling `CustomerService` and a repository:
 
 ```text
 Shell-focused test
@@ -362,63 +362,63 @@ Shell-focused test
   └── Mock CustomerRepository
 ```
 
-Trong 3.3, `@ShellTest` tạo slice; có thể đưa service/test bean vào bằng `@Import`, include filter hoặc test configuration. Trong 4.0, khai báo context bằng `@ContextConfiguration` với cấu hình test chỉ import các bean tương ứng, đồng thời cung cấp shell auto-configuration cần cho command.
+In 3.3, `@ShellTest` creates a slice; you can bring in services or test beans via `@Import`, include filters, or test configurations. In 4.0, declare the context via `@ContextConfiguration` using a test configuration that imports only those beans while providing the shell auto-configuration required by commands.
 
-Nếu cần kiểm tra cả repository thật và transaction, hãy dùng full application context ở cả hai thế hệ. Không so sánh kết quả giữa một test slice 3.3 với một full context 4.0 rồi kết luận rằng nâng cấp đã làm thay đổi logic command.
+If you need to test real repositories and transactions, use a full application context in both generations. Never compare a 3.3 slice test against a 4.0 full context and conclude that upgrading altered command behavior.
 
-Một nguyên tắc thực tế là ghi rõ phạm vi test trong tên lớp hoặc cấu hình base test, ví dụ `CustomerCommandSliceTests` và `CustomerCommandIntegrationTests`. Cách đặt tên này giúp reviewer nhận ra hai test có mục đích và context khác nhau.
+A practical convention is encoding test scope in the class name or base test configuration, such as `CustomerCommandSliceTests` vs `CustomerCommandIntegrationTests`. Clear naming lets reviewers immediately recognize differing scopes and intents.
 
-## 10. Context cache và việc dùng chung giữa các test
+## 10. Context Caching and Sharing Across Tests
 
-Spring TestContext framework cache `ApplicationContext` sau khi tạo. Các test khai báo cùng cấu hình context trong cùng test suite có thể dùng lại context đó thay vì khởi động Spring lại.
+The Spring TestContext framework caches an `ApplicationContext` once created. Tests declaring identical context configurations in the same test suite reuse that cached context instead of restarting Spring.
 
-Các thành phần thường tham gia xác định cache key gồm:
+Factors typically contributing to the cache key include:
 
-- Class hoặc resource trong `@ContextConfiguration`.
-- Context loader, initializer và resource base path nếu có.
+- Classes or resources in `@ContextConfiguration`.
+- Context loaders, initializers, and resource base paths, if present.
 - Active profiles.
-- Property source và property values.
-- Context customizer, dynamic property source và bean override.
-- Parent context nếu có hierarchy.
+- Property sources and property values.
+- Context customizers, dynamic property sources, and bean overrides.
+- Parent context when a hierarchy is present.
 
-Ví dụ, hai test class có cùng `@ContextConfiguration(classes = DemoShellApplication.class)`, cùng profile và property có thể dùng chung context. Nếu một class thêm profile hoặc property khác, Spring có thể tạo một context khác.
+For example, two test classes sharing `@ContextConfiguration(classes = DemoShellApplication.class)`, the same profiles, and the same properties can reuse one context. If one class adds a different profile or property, Spring may construct a separate context.
 
-Context cache nằm trong JVM của test suite. Nếu build tool fork một process riêng cho từng test class, các process không chia sẻ static cache nên context sẽ được dựng lại.
+The context cache lives inside the test suite's JVM. If your build tool forks a separate process per test class, separate processes do not share a static cache, so contexts are rebuilt.
 
-Context được dùng lại nghĩa là các singleton bean trong đó cũng được dùng lại. Nếu command gọi service có mutable state, kết quả test trước có thể ảnh hưởng test sau. Đây là vấn đề test isolation cần xử lý bằng cách reset fixture/state hoặc tạo context mới khi thật sự cần.
+Reusing a context means singleton beans inside it are also reused. If a command calls a service holding mutable state, an earlier test's outcome can leak into a later test. Handle this test isolation concern by resetting fixtures/state or requesting a fresh context when strictly necessary.
 
-## 11. Dùng `@DirtiesContext` đúng lúc
+## 11. Using `@DirtiesContext` Appropriately
 
-`@DirtiesContext` đánh dấu context đã bị thay đổi đến mức không nên tiếp tục dùng. Spring loại context đó khỏi cache và đóng nó; test tiếp theo cần cùng cấu hình sẽ phải dựng context mới.
+`@DirtiesContext` marks a context as modified to the point that it should no longer be reused. Spring evicts that context from the cache and closes it; the next test needing that configuration constructs a new context.
 
-Ví dụ:
+Example:
 
 ```java
 @ShellTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class InteractiveShellTests {
-    // Mỗi test method kết thúc thì context được loại khỏi cache.
+    // After each test method completes, the context is evicted from the cache.
 }
 ```
 
-Trong tài liệu 3.3, ví dụ test interactive/non-interactive sử dụng `AFTER_EACH_TEST_METHOD`. Điều này hữu ích khi phiên shell hoặc state của context còn ảnh hưởng đến test kế tiếp.
+In the 3.3 documentation, interactive and non-interactive test examples use `AFTER_EACH_TEST_METHOD`. This helps when a shell session or context state affects subsequent tests.
 
-Tuy nhiên, không nên gắn `@DirtiesContext` vào mọi shell test theo thói quen. Mỗi lần loại context khỏi cache làm tăng chi phí khởi động Spring. Ưu tiên dọn dữ liệu test, reset mock, kết thúc phiên terminal và giữ service không có mutable state giữa các lần gọi. Chỉ dirty context khi test thực sự làm thay đổi trạng thái container hoặc không thể cleanup đáng tin cậy.
+However, do not annotate every shell test with `@DirtiesContext` out of habit. Every cache eviction adds Spring startup overhead. Prefer cleaning up test data, resetting mocks, terminating terminal sessions, and keeping services stateless across invocations. Only dirty the context when a test genuinely mutates container state or cannot reliably clean up.
 
-Có thể chọn scope khác tùy nhu cầu:
+You can select a scope matching your needs:
 
-| Cấu hình | Khi nào context bị đánh dấu dirty |
+| Configuration | When the Context Is Marked Dirty |
 |---|---|
-| `AFTER_EACH_TEST_METHOD` | Sau mỗi test method |
-| `AFTER_CLASS` | Sau khi toàn bộ test class hoàn tất |
-| `BEFORE_EACH_TEST_METHOD` | Trước mỗi test method |
-| `BEFORE_CLASS` | Trước khi test class chạy |
+| `AFTER_EACH_TEST_METHOD` | After each test method |
+| `AFTER_CLASS` | After the entire test class finishes |
+| `BEFORE_EACH_TEST_METHOD` | Before each test method |
+| `BEFORE_CLASS` | Before the test class runs |
 
-Đừng dùng `@DirtiesContext` để che giấu race condition hoặc shared state không được quản lý trong command/service. Hãy sửa lifecycle của tài nguyên trước.
+Never use `@DirtiesContext` to mask race conditions or unmanaged shared state in commands or services. Fix resource lifecycles first.
 
-## 12. Cấu hình terminal size và test properties
+## 12. Terminal Size Configuration and Test Properties
 
-Spring Shell 3.3 cung cấp terminal emulator mặc định 80 cột x 24 dòng. Có thể thay đổi bằng thuộc tính annotation:
+Spring Shell 3.3 provides a terminal emulator defaulting to 80 columns by 24 rows. You can override this via annotation attributes:
 
 ```java
 @ShellTest(terminalWidth = 120, terminalHeight = 40)
@@ -426,7 +426,7 @@ class WideTerminalTests {
 }
 ```
 
-Hoặc dùng `properties`:
+Or using `properties`:
 
 ```java
 @ShellTest(properties = {
@@ -437,22 +437,22 @@ class WideTerminalTests {
 }
 ```
 
-Trong Spring Shell 4.0, `terminalWidth`, `terminalHeight` và `SpringShellTestProperties` đã bị loại bỏ. Không copy hai thuộc tính annotation 3.3 vào test 4.0.4. Nếu layout phụ thuộc kích thước terminal, hãy kiểm thử với test harness/terminal giả lập phù hợp với API hiện tại hoặc chuyển phần layout thuần sang unit test của component.
+In Spring Shell 4.0, `terminalWidth`, `terminalHeight`, and `SpringShellTestProperties` were removed. Do not copy those two 3.3 annotation attributes into 4.0.4 tests. If layout depends on terminal dimensions, test with a terminal harness or emulator aligned with the current API, or move pure layout logic into component unit tests.
 
-Các property nghiệp vụ khác vẫn có thể được cấu hình bằng `@TestPropertySource` hoặc thuộc tính của `@SpringBootTest`; điều đó không có nghĩa các property terminal cũ vẫn được hỗ trợ.
+Other business properties can still be configured via `@TestPropertySource` or `@SpringBootTest` attributes; that does not imply the legacy terminal test properties remain supported.
 
-## 13. Khi nào cần full end-to-end test?
+## 13. When Do You Need Full End-to-End Tests?
 
-`ShellTestClient` phù hợp để kiểm tra command thông qua test client trong Spring context. Nếu cần xác minh cách JAR khởi động, runner chọn chế độ, process arguments, exit code hoặc hành vi stdout/stderr, hãy chạy ứng dụng như một process test riêng.
+`ShellTestClient` is well suited for testing commands through the test client inside a Spring context. When you need to verify JAR startup, runner mode selection, process arguments, exit codes, or stdout/stderr behavior, run the application in a separate process test.
 
-Trong Spring Shell 4, tài liệu hướng dẫn dùng `@SpringBootTest` với:
+In Spring Shell 4, the documentation shows using `@SpringBootTest` with:
 
-- `webEnvironment = WebEnvironment.NONE` cho ứng dụng CLI.
-- `useMainMethod = ALWAYS` khi cần chạy qua main method.
-- `spring.shell.interactive.enabled=false` để command được thực thi non-interactive.
-- `OutputCaptureExtension` để kiểm tra output.
+- `webEnvironment = WebEnvironment.NONE` for CLI applications.
+- `useMainMethod = ALWAYS` when execution must go through the main method.
+- `spring.shell.interactive.enabled=false` so commands run non-interactively.
+- `OutputCaptureExtension` to assert on console output.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -474,84 +474,84 @@ class ShellProcessTests {
 
     @Test
     void writesGreeting(CapturedOutput output) {
-        assertThat(output).contains("Xin chào từ Spring Shell 4");
+        assertThat(output).contains("Hello from Spring Shell 4");
     }
 }
 ```
 
-Đây là black-box test cho lần khởi động ứng dụng. Vì command được truyền qua `args` của `@SpringBootTest`, cách này không tiện để gọi nhiều command khác nhau trong cùng test class. Với nhiều command trong cùng context, dùng `ShellTestClient`.
+This is a black-box test for application startup. Because the command is supplied in `@SpringBootTest`'s `args`, this style is awkward when invoking many different commands in the same test class. Use `ShellTestClient` for running multiple commands within a shared context.
 
-## 14. Lỗi thường gặp khi chuyển từ 3.3 sang 4.0
+## 14. Common Pitfalls When Migrating from 3.3 to 4.0
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Không tìm thấy bean `ShellTestClient` | Chưa dùng `@ShellTest` hoặc chưa import test client auto-configuration | Dùng `@ShellTest` và cấu hình context đúng phiên bản |
-| Không tìm thấy command bean | Context 4.0 chỉ nạp config được chỉ định; command không nằm trong component scan/import | Thêm command bean vào test configuration hoặc dùng application class |
-| Test 4.0 thiếu service/repository | `@ShellTest` 4.0 không còn tự tạo Boot slice theo cơ chế 3.3 | Dùng `@ContextConfiguration` hoặc `@SpringBootTest` phù hợp |
-| Không biên dịch được `client.interactive()` | API session của `ShellTestClient` 3.3 đã thay đổi | Dùng `sendCommand(...)` trong 4.0; dùng process test nếu cần kiểm thử runner/REPL |
-| Không biên dịch được `terminalWidth` | Thuộc tính `@ShellTest` 3.3 đã bị loại bỏ | Dùng test terminal phù hợp với thế hệ 4.0 |
-| Test class tạo nhiều context | Các test dùng config/profile/property khác nhau hoặc bị `@DirtiesContext` loại cache | Chuẩn hóa test configuration và chỉ dirty khi cần |
-| Test phụ thuộc thứ tự chạy | Singleton bean hoặc command giữ mutable state | Reset state sau mỗi test, dùng fixture độc lập hoặc context mới có chủ đích |
+| `ShellTestClient` bean not found | Missing `@ShellTest` or test client auto-configuration not imported | Use `@ShellTest` and configure the context matching the version |
+| Command bean not found | 4.0 context loads only specified configs; command outside component scan/import | Add command bean to test config or reference the application class |
+| 4.0 test misses services/repositories | `@ShellTest` 4.0 no longer creates a 3.3-style Boot slice automatically | Use `@ContextConfiguration` or `@SpringBootTest` appropriately |
+| `client.interactive()` fails to compile | 3.3 `ShellTestClient` session API changed | Use `sendCommand(...)` in 4.0; use process tests to verify runner/REPL |
+| `terminalWidth` fails to compile | 3.3 `@ShellTest` attributes were removed | Use terminal test mechanisms suited to the 4.0 line |
+| Test suite creates many contexts | Tests vary configs/profiles/properties or `@DirtiesContext` evicts caches | Standardize test configurations and dirty only when needed |
+| Tests depend on execution order | Singleton beans or commands retain mutable state | Reset state after each test, use isolated fixtures, or intentionally isolate context |
 
-Các API sau của 3.3 đã bị loại bỏ trong 4.0: `ShellWriteSequence`, `ShellTypeExcludeFilter`, `SpringShellTestProperties`, `@AutoConfigureShell` và `@AutoConfigureShellTestClient`. `@ShellTest` tự import test client auto-configuration trong 4.0.
+The following 3.3 APIs were removed in 4.0: `ShellWriteSequence`, `ShellTypeExcludeFilter`, `SpringShellTestProperties`, `@AutoConfigureShell`, and `@AutoConfigureShellTestClient`. `@ShellTest` automatically imports test client auto-configuration in 4.0.
 
-## 15. Quy trình chọn context cho một bộ test
+## 15. Workflow for Choosing a Test Suite's Context
 
-Trước khi thêm annotation, hãy trả lời theo thứ tự:
+Before adding annotations, answer these questions in order:
 
-1. Test đang kiểm tra parser/command output hay toàn bộ wiring ứng dụng?
-2. Command cần những service/repository nào để chạy?
-3. Có thể mock dependency bên ngoài hay cần database thật?
-4. Nhiều test class có thể dùng cùng profile, property và cấu hình context không?
-5. Test có mở interactive session hoặc làm thay đổi singleton state không?
-6. Có cần kiểm tra terminal dimensions, process args hoặc exit code không?
-7. Có thể cleanup state sau test hay cần `@DirtiesContext`?
+1. Is the test verifying parser/command output or full application wiring?
+2. Which services or repositories does the command need to run?
+3. Can external dependencies be mocked, or is a real database required?
+4. Can multiple test classes share the same profiles, properties, and context configuration?
+5. Does the test open an interactive session or mutate singleton state?
+6. Do you need to verify terminal dimensions, process args, or exit codes?
+7. Can state be cleaned up after the test, or is `@DirtiesContext` necessary?
 
-Chọn shell-focused context cho test command nhanh. Chọn full context cho wiring/integration. Chọn process-level test cho startup, runner và exit code. Không cần dùng một loại context cho mọi loại kiểm thử.
+Choose a shell-focused context for fast command tests, a full context for wiring/integration tests, and a process-level test for startup, runners, and exit codes. You do not need one context style for every kind of verification.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Có một command `customer list` gọi `CustomerService`, hiển thị bảng khách hàng và có thể đọc thêm một giá trị filter từ input provider.
+Suppose you have a `customer list` command that invokes `CustomerService`, prints a customer table, and can read an additional filter value from an input provider.
 
-Hãy thực hiện hai bộ test riêng:
+Build two separate test suites:
 
-**Bộ A — Spring Shell 3.3.x**
+**Suite A — Spring Shell 3.3.x**
 
-1. Dùng `@ShellTest` để tạo shell test slice.
-2. Đưa `CustomerService` vào context hoặc mock dependency của command.
-3. Dùng `ShellTestClient.nonInterative(...)` để chạy command.
-4. Dùng `interactive()` để gửi một chuỗi phím vào REPL.
-5. Thử `terminalWidth=120` và xác nhận bảng không bị wrap ngoài dự kiến.
-6. Thử `@DirtiesContext(AFTER_EACH_TEST_METHOD)` rồi so sánh thời gian chạy với cách reset state.
+1. Use `@ShellTest` to create a shell test slice.
+2. Bring `CustomerService` into the context or mock the command's dependencies.
+3. Run the command using `ShellTestClient.nonInterative(...)`.
+4. Use `interactive()` to send a key sequence into the REPL.
+5. Try `terminalWidth=120` and verify the table does not wrap unexpectedly.
+6. Try `@DirtiesContext(AFTER_EACH_TEST_METHOD)` and compare runtime against resetting state manually.
 
-**Bộ B — Spring Shell 4.0.4**
+**Suite B — Spring Shell 4.0.4**
 
-1. Dùng `@ShellTest` cùng `@ContextConfiguration` để chỉ rõ test context.
-2. Tạo test full context bằng `@SpringBootTest` và `@ShellTest`.
-3. Dùng `ShellTestClient.sendCommand(...)` để gọi command.
-4. Dùng `ShellInputProvider` để cung cấp input bổ sung.
-5. Xác nhận API 3.3 như `interactive()`, `nonInterative()` và `terminalWidth` không được copy sang 4.0.
-6. Dùng process-level test nếu cần xác minh main method và exit code.
+1. Use `@ShellTest` with `@ContextConfiguration` to specify the test context explicitly.
+2. Create a full-context test using `@SpringBootTest` and `@ShellTest`.
+3. Invoke the command using `ShellTestClient.sendCommand(...)`.
+4. Use `ShellInputProvider` to supply additional input.
+5. Verify that 3.3 APIs such as `interactive()`, `nonInterative()`, and `terminalWidth` are not copied into 4.0.
+6. Use a process-level test if you need to verify the main method and exit code.
 
-**Kết quả cần nộp:** hai bộ test, sơ đồ bean/context của mỗi thế hệ, bảng so sánh API, kết quả context cache và giải thích khi nào dùng `@DirtiesContext`.
+**Deliverables:** both test suites, a bean/context diagram for each generation, an API comparison table, context cache observations, and an explanation of when to use `@DirtiesContext`.
 
-## 17. Checklist trước khi nâng cấp test
+## 17. Pre-Upgrade Test Checklist
 
-- [ ] Đã xác định test cần shell slice hay full application context.
-- [ ] Đã kiểm tra đúng phiên bản Spring Shell và Spring Boot.
-- [ ] Test 3.3 dùng đúng `@ShellTest` slice semantics.
-- [ ] Test 4.0 khai báo context bằng `@ContextConfiguration` hoặc `@SpringBootTest`.
-- [ ] Command bean và các dependency cần thiết thực sự nằm trong context.
-- [ ] Không dùng `@ShellTest` 4.0 như thể nó vẫn tự áp dụng `ShellTestContextBootstrapper`.
-- [ ] Đã đổi API `ShellTestClient` theo đúng thế hệ.
-- [ ] Không dùng `ShellWriteSequence` hoặc terminal dimension attributes đã bị loại bỏ trong 4.0.
-- [ ] Context cache được tận dụng bằng cách giữ cấu hình test nhất quán.
-- [ ] State của singleton/service được reset giữa các test.
-- [ ] `@DirtiesContext` chỉ dùng khi cần loại context khỏi cache.
-- [ ] Interactive/async output được chờ bằng timeout phù hợp ở 3.3.
-- [ ] Process startup, args và exit code được kiểm thử ở tầng end-to-end.
+- [ ] Determined whether each test needs a shell slice or a full application context.
+- [ ] Verified compatible Spring Shell and Spring Boot versions.
+- [ ] 3.3 tests use `@ShellTest` slice semantics properly.
+- [ ] 4.0 tests declare context explicitly via `@ContextConfiguration` or `@SpringBootTest`.
+- [ ] Command beans and required dependencies are actually present in the context.
+- [ ] Not treating `@ShellTest` in 4.0 as if it still auto-applies `ShellTestContextBootstrapper`.
+- [ ] Migrated `ShellTestClient` API calls to match the target generation.
+- [ ] Removed `ShellWriteSequence` and terminal dimension attributes dropped in 4.0.
+- [ ] Context caching is leveraged by keeping test configurations consistent.
+- [ ] Singleton/service state is reset between tests.
+- [ ] `@DirtiesContext` is used only when context eviction is genuinely required.
+- [ ] Interactive/async output waits with proper timeouts in 3.3.
+- [ ] Process startup, args, and exit codes are tested at the end-to-end layer.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.3 — Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html)
 - [Spring Shell 3.3 — Testing Settings](https://docs.spring.io/spring-shell/reference/3.3/testing/settings.html)

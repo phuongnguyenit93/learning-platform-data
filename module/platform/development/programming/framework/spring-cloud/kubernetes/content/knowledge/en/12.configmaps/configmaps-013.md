@@ -1,49 +1,49 @@
-# Kiểm chứng giá trị nạp vào @ConfigurationProperties
+# Verifying Values Loaded into @ConfigurationProperties
 
-## 1. Cần chứng minh điều gì sau khi đọc ConfigMap?
+## 1. What needs to be proven after reading a ConfigMap?
 
-Trong module `SPRING_CLOUD_KUBERNETES`, ConfigMap giúp đưa cấu hình bên ngoài vào ứng dụng Spring chạy trên Kubernetes. Nhưng nhìn thấy ConfigMap trong cluster, thấy một dòng log nạp nguồn hoặc đọc được thuộc tính từ `Environment` vẫn chưa đủ để khẳng định đối tượng `@ConfigurationProperties` mà nghiệp vụ sử dụng đã nhận đúng dữ liệu.
+In the `SPRING_CLOUD_KUBERNETES` module, ConfigMaps bring external configuration into a Spring application running on Kubernetes. Yet seeing the ConfigMap in the cluster, seeing a source-loading log line, or reading a property from `Environment` is still not enough to prove that the `@ConfigurationProperties` object used by business logic received the right data.
 
-Một phép kiểm chứng có ích cần trả lời được ba câu hỏi:
+A useful verification must answer three questions:
 
-- Bean cấu hình có được Spring đăng ký và bind không?
-- Giá trị sau chuyển kiểu, kể cả cấu trúc lồng nhau và danh sách, có đúng kỳ vọng không?
-- Những giá trị đó có phù hợp với nguồn, Pod và thời điểm đang kiểm tra không?
+- Is the configuration bean registered and bound by Spring?
+- Are the post-conversion values, including nested structures and lists, as expected?
+- Do those values match the source, Pod, and point in time under inspection?
 
-Bài thuộc chương **ConfigMap**, tập trung vào lần nạp và binding khi ứng dụng khởi động. Ví dụ dùng Java 17, Spring Boot 3.2 và Spring Cloud Kubernetes 3.1 làm phạm vi minh họa; dự án cần release train/BOM tương thích. Các đầu ra dưới đây là kết quả kỳ vọng của bài thực hành, không phải bằng chứng rằng cluster của người học đã thực thi các phép thử.
+This lesson belongs to the **ConfigMap** chapter and focuses on initial loading and binding at application startup. The examples use Java 17, Spring Boot 3.2, and Spring Cloud Kubernetes 3.1 as the illustrative scope; projects require a compatible release train/BOM. The outputs below are expected results for the practice exercise, not proof that the learner's cluster executed the tests.
 
-Trong bối cảnh toàn module, việc kiểm chứng cấu hình cần được phân biệt với DiscoveryClient, Spring Cloud LoadBalancer, sức khỏe Pod và Configuration Watcher. Mỗi tính năng xử lý một phần khác nhau của quá trình triển khai; thêm một starter không liên quan không sửa được lỗi bind thuộc tính.
+Across the broader module, configuration verification must be kept distinct from DiscoveryClient, Spring Cloud LoadBalancer, Pod health, and Configuration Watcher. Each feature handles a different part of deployment; adding an unrelated starter will not fix a property-binding error.
 
-## 2. Từ ConfigMap đến đối tượng nghiệp vụ
+## 2. From ConfigMap to business object
 
 ```mermaid
 flowchart TD
-    A[ConfigMap trong đúng namespace] --> B[Spring Cloud Kubernetes đọc nguồn]
-    B --> C[Thuộc tính tham gia Environment]
-    C --> D[Spring Boot Binder tìm khóa theo prefix]
-    D --> E[Chuyển kiểu và tạo đối tượng cấu hình]
-    E --> F[Validation của bean cấu hình]
-    F --> G[Bean được inject vào consumer]
-    G --> H[Đối chiếu giá trị thực tế với kỳ vọng]
+    A[ConfigMap in the right namespace] --> B[Spring Cloud Kubernetes reads source]
+    B --> C[Properties join Environment]
+    C --> D[Spring Boot Binder looks up keys by prefix]
+    D --> E[Type conversion and configuration object creation]
+    E --> F[Validation of configuration bean]
+    F --> G[Bean injected into consumer]
+    G --> H[Compare actual values against expectations]
 ```
 
-Đây là sơ đồ khái niệm. Khi điều tra, xác định mắt xích nào đã có bằng chứng thay vì coi mọi biểu hiện là lỗi đọc ConfigMap.
+This is a conceptual diagram. When investigating, identify which link already has evidence rather than treating every symptom as a ConfigMap reading failure.
 
-| Quan sát | Chứng minh được | Chưa chứng minh được |
+| Observation | What it proves | What it does not yet prove |
 | --- | --- | --- |
-| `kubectl get configmap` thấy đối tượng | Tài nguyên tồn tại đối với tài khoản đang chạy lệnh | ServiceAccount của Pod đã đọc được nó |
-| `Environment` trả về `checkout.limit` | Có giá trị hiệu lực theo phép tra cứu đó | Bean nghiệp vụ đã được bind từ giá trị đó |
-| Spring inject được bean cấu hình | Có bean phù hợp trong context | Mọi trường đều đúng, không phải mặc định hoặc nguồn ghi đè |
-| Validation đạt | Các điều kiện đã khai báo đều đạt | Dữ liệu đúng chính xác với cấu hình triển khai mong muốn |
-| Giá trị bean khớp kỳ vọng và đã đối chiếu nguồn | Có bằng chứng cho lần kiểm tra cụ thể | Bean sẽ tự nhận mọi thay đổi trong tương lai |
+| `kubectl get configmap` finds the object | Resource exists for the account running the command | The Pod's ServiceAccount read it |
+| `Environment` returns `checkout.limit` | An effective value exists under that lookup | The business bean was bound from that value |
+| Spring injects the configuration bean | A matching bean exists in the context | Every field is right, not a default or overriding source |
+| Validation passes | All declared constraints are satisfied | The data matches the exact intended deployment configuration |
+| Bean values match expectations and source was cross-checked | Evidence exists for this specific check | The bean will automatically receive all future changes |
 
-Spring Boot Binder thực hiện binding từ các nguồn cấu hình sang đối tượng có kiểu. Đây là một trách nhiệm khác với việc client Kubernetes lấy dữ liệu từ API; xem [Binder API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/bind/Binder.html).
+Spring Boot Binder binds configuration sources into typed objects. That is a different responsibility from the Kubernetes client fetching data from the API; see [Binder API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/bind/Binder.html).
 
-## 3. Chuẩn bị dữ liệu có thể đối chiếu
+## 3. Preparing verifiable data
 
-### 3.1. Dependency cần cho ví dụ
+### 3.1. Dependencies needed for the example
 
-Ví dụ là ứng dụng Spring Boot web đã có `spring-boot-starter-web`. Bổ sung các dependency sau, với phiên bản do cấu hình quản lý dependency tương thích của dự án quyết định:
+The example is a Spring Boot web application that already includes `spring-boot-starter-web`. Add the following dependencies, with versions determined by your project's compatible dependency management configuration:
 
 ```xml
 <dependency>
@@ -60,13 +60,13 @@ Ví dụ là ứng dụng Spring Boot web đã có `spring-boot-starter-web`. B�
 </dependency>
 ```
 
-Starter validation cung cấp hạ tầng cần cho các constraint trong bài. Actuator phục vụ cách quan sát bổ sung, không thay thế việc đọc bean thực tế.
+The validation starter supplies the infrastructure required for the constraints in this lesson. Actuator serves as an auxiliary inspection mechanism, not a substitute for reading the actual bean.
 
-Ví dụ chọn Kubernetes Java Client. Nếu dự án chọn Fabric8, thay starter cấu hình bằng `spring-cloud-starter-kubernetes-fabric8-config`, không ghép hai họ client. Xem [danh mục Spring Cloud Kubernetes starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/getting-started.html).
+The example selects Kubernetes Java Client. If your project chooses Fabric8, replace the config starter with `spring-cloud-starter-kubernetes-fabric8-config`; do not mix the two client families. See the [Spring Cloud Kubernetes starters catalog](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/getting-started.html).
 
-### 3.2. ConfigMap của môi trường thực hành
+### 3.2. ConfigMap for the practice environment
 
-Namespace `config-lab` đã tồn tại. Tạo hoặc triển khai ConfigMap sau bằng quy trình của môi trường thực hành:
+The `config-lab` namespace already exists. Create or deploy the following ConfigMap using your practice environment's workflow:
 
 ```yaml
 apiVersion: v1
@@ -89,21 +89,21 @@ data:
         - BANK
 ```
 
-Các giá trị được chọn để dễ nhận ra:
+Values are chosen to be easily recognizable:
 
-- `limit: 40` khác với các giá trị dự phòng thường gặp như `0` hoặc `10`.
-- `timeout: 2500ms` cho phép kiểm tra cả đơn vị và kết quả chuyển sang `Duration`.
-- `enabled: false` là một giá trị hợp lệ, cần phân biệt với trường bị thiếu.
-- Hai phần tử `channels` cho phép kiểm tra số lượng và thứ tự danh sách.
-- `revision` là marker không nhạy cảm của bộ dữ liệu thực hành.
+- `limit: 40` differs from common fallback values such as `0` or `10`.
+- `timeout: 2500ms` lets you verify both the unit and conversion to `Duration`.
+- `enabled: false` is a valid value that must be distinguished from a missing field.
+- Two `channels` elements let you check list length and element ordering.
+- `revision` is a non-sensitive marker for the practice dataset.
 
-Marker không chứng minh nguồn gốc của tất cả trường khác. Một nguồn bên ngoài vẫn có thể chỉ ghi đè riêng `checkout.limit` trong khi giữ nguyên `checkout.revision`.
+A marker does not prove the origin of every other field. An external source can still override `checkout.limit` alone while leaving `checkout.revision` untouched.
 
-Spring Cloud Kubernetes hỗ trợ biểu diễn cấu hình từ ConfigMap, bao gồm tài liệu YAML bên trong `data`. Cách chọn tên, namespace và cách ánh xạ dữ liệu được mô tả tại [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes supports representing configuration from ConfigMaps, including YAML documents inside `data`. Name selection, namespace selection, and data mapping are described at [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-### 3.3. Chọn nguồn trước khi bind
+### 3.3. Selecting the source before binding
 
-Cấu hình `application.yml` đóng gói cùng ứng dụng:
+Application-packaged `application.yml` configuration:
 
 ```yaml
 spring:
@@ -123,15 +123,15 @@ spring:
         enabled: false
 ```
 
-Trong lượt cơ sở, không sao chép các giá trị `checkout.*` vào cấu hình local và không cung cấp override từ môi trường hoặc đối số tiến trình. Điều này giúp phát hiện nguồn ngoài chưa nạp thay vì âm thầm dùng một bộ giá trị giống hệt nằm trong JAR.
+In the baseline run, do not copy `checkout.*` values into local configuration and do not supply overrides from environment variables or process arguments. This helps catch an unloaded external source instead of silently falling back to an identical set of values bundled inside the JAR.
 
-Với phạm vi Spring Cloud Kubernetes 3.1, dùng `"kubernetes:"` để import nguồn và các thuộc tính tương ứng để chọn ConfigMap. Không đồng thời bật đường bootstrap. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
+Within Spring Cloud Kubernetes 3.1 scope, use `"kubernetes:"` to import the source and the corresponding properties to select the ConfigMap. Do not simultaneously enable the bootstrap path. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
 
-ServiceAccount của Pod cần quyền đọc ConfigMap trong `config-lab`. Quyền của tài khoản chạy `kubectl` và quyền của ứng dụng là hai điều kiện khác nhau.
+The Pod's ServiceAccount needs permission to read ConfigMaps in `config-lab`. Permissions of the account running `kubectl` and permissions of the application are two separate conditions.
 
-## 4. Khai báo một kiểu cấu hình có thể kiểm tra được
+## 4. Declaring a verifiable configuration type
 
-Tạo kiểu `CheckoutProperties` trong ứng dụng minh họa:
+Create the `CheckoutProperties` type in the illustrative application:
 
 ```java
 package example.checkout;
@@ -167,37 +167,37 @@ public record CheckoutProperties(
 }
 ```
 
-### 4.1. Prefix xác định nhóm thuộc tính
+### 4.1. Prefix identifies the property group
 
-`prefix = "checkout"` gắn kiểu cấu hình với nhóm `checkout.*`. Các thành phần record như `limit` và `retry` tương ứng với đường dẫn thuộc tính, không phụ thuộc tên tài nguyên `checkout-runtime`.
+`prefix = "checkout"` binds the configuration type to the `checkout.*` group. Record components like `limit` and `retry` correspond to property paths, independent of the `checkout-runtime` resource name.
 
-Nếu hệ thống thêm tiền tố nguồn khiến khóa trở thành `service.checkout.limit`, bean vẫn bind prefix `checkout` sẽ không tự tìm sang nhóm `service.checkout`. Khi chẩn đoán, so sánh tên khóa đầy đủ sau xử lý nguồn với prefix của bean.
+If the system adds a source prefix turning the key into `service.checkout.limit`, a bean still binding the `checkout` prefix will not automatically look under `service.checkout`. When diagnosing, compare full post-source key names against the bean's prefix.
 
-### 4.2. Không để mặc định của kiểu che mất trường bị thiếu
+### 4.2. Do not let type defaults mask missing fields
 
-`Integer` và `Boolean` được dùng cùng `@NotNull` để phát hiện trường không được cung cấp. Với kiểu nguyên thủy, `0` hoặc `false` có thể xuất hiện như mặc định của Java và làm phép quan sát mơ hồ.
+`Integer` and `Boolean` are paired with `@NotNull` to detect unprovided fields. With primitive types, `0` or `false` can appear as Java defaults and make observation ambiguous.
 
-`@Min` kiểm tra giới hạn số, còn `@NotNull` kiểm tra sự có mặt. Riêng constraint `@Min` xem `null` là hợp lệ, nên nó không thay thế yêu cầu bắt buộc có dữ liệu. Xem [Jakarta Validation: Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html).
+`@Min` validates numeric bounds, while `@NotNull` validates presence. The `@Min` constraint on its own considers `null` valid, so it does not substitute for requiring data to be present. See [Jakarta Validation: Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html).
 
-Trong ví dụ, `retry.enabled=false` được phép; điều bị từ chối là thiếu giá trị. Không biến mọi cờ boolean thành yêu cầu phải bằng `true` chỉ để kiểm tra nguồn đã nạp.
+In the example, `retry.enabled=false` is allowed; what is rejected is a missing value. Do not turn every boolean flag into a requirement to equal `true` just to check whether a source loaded.
 
-### 4.3. Kiểm tra cấu trúc lồng nhau và phần tử danh sách
+### 4.3. Checking nested objects and list elements
 
-`@NotNull` trên `retry` yêu cầu nhóm cấu hình tồn tại. `@Valid` yêu cầu đi tiếp vào đối tượng lồng để kiểm tra `enabled` và `attempts`; xem [Jakarta Validation: cascading với Valid](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/Valid.html).
+`@NotNull` on `retry` requires the configuration group to exist. `@Valid` instructs cascading into the nested object to validate `enabled` and `attempts`; see [Jakarta Validation: cascading with Valid](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/Valid.html).
 
-`@NotEmpty` yêu cầu `channels` không rỗng; constraint trên kiểu phần tử yêu cầu từng chuỗi không blank. Phép đối chiếu ở phần sau còn kiểm tra nội dung và thứ tự cụ thể, vì danh sách không rỗng chưa chắc chứa đúng những kênh mong muốn.
+`@NotEmpty` requires `channels` to be non-empty; the constraint on the element type requires each string to be non-blank. Verification in the later section also checks specific content and order, because a non-empty list does not guarantee it holds the exact expected channels.
 
-### 4.4. Kiểm soát khóa không biết và dữ liệu sai kiểu
+### 4.4. Controlling unknown keys and wrongly typed data
 
-Ví dụ đặt `ignoreUnknownFields = false` để khóa thừa hoặc lỗi gõ trong phạm vi cấu hình được phát hiện thay vì bị bỏ qua. Chính sách này phù hợp khi nhóm `checkout` thuộc trách nhiệm của riêng kiểu cấu hình trên; khi nhiều consumer dùng chung prefix, cần thiết kế phạm vi trước khi bật chặt chẽ.
+The example sets `ignoreUnknownFields = false` so extra keys or typos within the configuration scope are caught instead of silently ignored. This policy works when the `checkout` group belongs solely to the configuration type above; when multiple consumers share a prefix, design the scope before enabling strictness.
 
-Theo API, `ignoreUnknownFields` mặc định là `true`, còn `ignoreInvalidFields` mặc định là `false`. Khóa không biết và giá trị không chuyển được sang kiểu đích là hai loại lỗi khác nhau. Xem [ConfigurationProperties API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/ConfigurationProperties.html).
+Per the API, `ignoreUnknownFields` defaults to `true`, while `ignoreInvalidFields` defaults to `false`. Unknown keys and values that cannot be converted to the target type are two different kinds of errors. See [ConfigurationProperties API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/ConfigurationProperties.html).
 
-`@NotNull` trên `Duration` chỉ yêu cầu có giá trị. Nó không tự đặt điều kiện timeout phải dương hay nhỏ hơn một ngưỡng nghiệp vụ; thêm validator thích hợp nếu đó là hợp đồng của ứng dụng.
+`@NotNull` on `Duration` only requires a value to be present. It does not automatically enforce that timeout is positive or below a business threshold; add an appropriate validator if that is part of the application's contract.
 
-## 5. Đăng ký bean và inject đúng đối tượng
+## 5. Registering the bean and injecting the right object
 
-Ứng dụng minh họa đăng ký kiểu cấu hình bằng `@EnableConfigurationProperties`:
+The illustrative application registers the configuration type with `@EnableConfigurationProperties`:
 
 ```java
 package example.checkout;
@@ -216,26 +216,26 @@ public class CheckoutApplication {
 }
 ```
 
-Đây là cách đăng ký trực tiếp các kiểu cần được xử lý; xem [EnableConfigurationProperties API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/EnableConfigurationProperties.html).
+This is direct registration of the types to process; see [EnableConfigurationProperties API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/EnableConfigurationProperties.html).
 
-Có thể chọn `@ConfigurationPropertiesScan` theo cấu trúc ứng dụng thay cho đăng ký trực tiếp. Trong ví dụ, dùng một cách nhất quán và inject bean do context quản lý.
+You may choose `@ConfigurationPropertiesScan` depending on application structure instead of direct registration. In the example, use one consistent approach and inject the context-managed bean.
 
-Với record có constructor phù hợp trong Spring Boot 3.2, không cần thêm `@ConstructorBinding` chỉ để bật constructor binding. Tham khảo [constructor binding của Spring Boot](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config.typesafe-configuration-properties.constructor-binding).
+For a record with a suitable constructor in Spring Boot 3.2, there is no need to add `@ConstructorBinding` just to enable constructor binding. Refer to [Spring Boot constructor binding](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config.typesafe-configuration-properties.constructor-binding).
 
-Các cách sau không chứng minh bean ứng dụng đã được bind:
+The following approaches do not prove the application bean was bound:
 
-- Tự gọi `new CheckoutProperties(...)` với các hằng số mong muốn.
-- Chỉ kiểm tra giá trị trả về từ `System.getenv(...)`.
-- Chỉ bind một đối tượng mới bằng API Binder rồi coi nó là bean mà consumer đang giữ.
-- Chỉ xem gợi ý thuộc tính hoặc metadata trong IDE.
+- Manually calling `new CheckoutProperties(...)` with desired constants.
+- Inspecting only values returned by `System.getenv(...)`.
+- Binding a fresh object via the Binder API and treating it as the bean held by consumers.
+- Looking only at IDE property hints or metadata.
 
-Nếu ứng dụng dùng JavaBean mutable thay cho record, cần kiểm tra cả đường đăng ký, constructor và các accessor phục vụ binding. Kiểu dữ liệu đúng trên giấy không thay thế việc quan sát bean đã được tạo.
+If the application uses a mutable JavaBean instead of a record, verify registration, constructors, and accessors involved in binding. Having right data types on paper does not substitute for observing the constructed bean.
 
-## 6. Đối chiếu bean với kỳ vọng độc lập
+## 6. Comparing the bean against independent expectations
 
-### 6.1. Một phép kiểm tra chỉ bật trong profile thực hành
+### 6.1. A check enabled only in a practice profile
 
-Đặt lớp sau cùng package được ứng dụng quét. Nó chỉ hoạt động khi profile `binding-lab` được bật:
+Place the following class in a package scanned by the application. It activates only when the `binding-lab` profile is enabled:
 
 ```java
 package example.checkout;
@@ -303,7 +303,7 @@ public class BindingLabVerification {
 }
 ```
 
-Bật profile bằng cấu hình khởi chạy của môi trường thực hành, chẳng hạn biến môi trường container:
+Enable the profile through the practice environment's launch configuration, such as a container environment variable:
 
 ```yaml
 env:
@@ -311,38 +311,38 @@ env:
     value: binding-lab
 ```
 
-Đây là trích đoạn của container, không phải manifest Deployment hoàn chỉnh. Ứng dụng vẫn cần image, ServiceAccount và các thiết lập triển khai phù hợp.
+This is a container snippet, not a complete Deployment manifest. The application still requires an image, ServiceAccount, and appropriate deployment settings.
 
-### 6.2. Tại sao so sánh theo hai hướng?
+### 6.2. Why compare in two directions?
 
-Đoạn kiểm tra dùng hai phép đối chiếu có mục đích khác nhau:
+The check uses two comparisons serving different purposes:
 
-1. **Bean với kỳ vọng của lượt thử:** phát hiện giá trị sai dù nó vẫn hợp lệ về kiểu và constraint.
-2. **Bean với Environment ở cùng lần kiểm tra:** phát hiện sai khác ở đường đọc cấu hình trong điều kiện lượt thử không có cập nhật đồng thời.
+1. **Bean against the test run's expectations:** catches wrong values even when they are valid by type and constraints.
+2. **Bean against Environment in the same check:** catches discrepancies in the configuration-reading path when there are no concurrent updates during the test.
 
-Nếu chỉ so bean với Environment, cả hai có thể cùng chứa giá trị sai do override. Nếu chỉ so số `40` mà không xem nguồn, ứng dụng có thể lấy đúng số từ một bản sao local. Vì vậy, cần kết hợp kết quả bean với bằng chứng nguồn khi mục tiêu là xác nhận ConfigMap cụ thể.
+If you only compare the bean against Environment, both can hold the same wrong value from an override. If you only check the number `40` without checking sources, the application might have pulled that exact number from a local copy. Thus, combine bean verification with source evidence when the goal is confirming a specific ConfigMap.
 
-Kỳ vọng của phép thử được xác định độc lập với bean thực tế. Không tạo expected bằng cách đọc lại chính bean rồi so với nó.
+Test expectations are defined independently of the actual bean. Do not construct expected values by reading the bean itself and comparing it against itself.
 
-### 6.3. Kết quả mong đợi
+### 6.3. Expected output
 
-Với dữ liệu cơ sở, log minh họa:
+With the baseline dataset, illustrative log output:
 
 ```text
 BINDING_LAB_PASS revision=cm-checkout-v1 currency=VND limit=40 timeout=PT2.5S retryEnabled=false attempts=3 channels=[CARD, BANK]
 ```
 
-`2500ms` trong ConfigMap trở thành `Duration` tương đương `PT2.5S`. So sánh đối tượng `Duration` hoặc đơn vị đã chuẩn hóa, không yêu cầu chuỗi cấu hình gốc phải giống `toString()` của đối tượng.
+`2500ms` in the ConfigMap becomes a `Duration` equivalent to `PT2.5S`. Compare `Duration` objects or normalized units rather than requiring the raw config string to match the object's `toString()`.
 
-Các hằng số trong phép kiểm tra dành cho bộ dữ liệu thực hành. Không giữ profile này trong production nếu chính sách cấu hình thực tế cho phép các giá trị khác. Validation nghiệp vụ và phép so khớp một fixture thực hành là hai trách nhiệm khác nhau.
+The constants in the check are for the practice dataset. Do not keep this profile active in production if real configuration policy permits other values. Business validation and matching a practice fixture are two separate responsibilities.
 
-Dòng PASS được in sau các kiểm tra của runner. Nó không chứng minh các hệ thống phụ thuộc đã sẵn sàng, mọi runner khác đã hoàn thành hoặc Pod đã đạt mọi tiêu chí readiness.
+The PASS line is printed after the runner's checks. It does not prove dependent systems are ready, all other runners have finished, or the Pod meets all readiness criteria.
 
-## 7. Dùng Actuator để đối chiếu bean và đầu vào binding
+## 7. Using Actuator to cross-check the bean and binding inputs
 
-### 7.1. Cho phép quan sát trong phạm vi quản trị
+### 7.1. Enabling observation within administrative scope
 
-Có thể bổ sung cấu hình sau vào `application-binding-lab.yml`. Cổng quản trị riêng chỉ nghe loopback trong Pod:
+You can add the following configuration to `application-binding-lab.yml`. The dedicated management port listens only on loopback inside the Pod:
 
 ```yaml
 management:
@@ -360,157 +360,157 @@ management:
       show-values: never
 ```
 
-Giữ chính sách xác thực/phân quyền của ứng dụng nếu có; không đưa các endpoint chẩn đoán ra Service/Ingress công khai. Việc expose endpoint, được phép truy cập và được xem giá trị không che là các quyết định riêng. Tham khảo [Actuator: endpoint và sanitization](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/actuator.html).
+Keep the application's authentication/authorization policies if present; do not expose diagnostic endpoints through a public Service or Ingress. Exposing an endpoint, permitting access, and viewing unmasked values are separate decisions. Refer to [Actuator: endpoints and sanitization](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/actuator.html).
 
-Với `show-values: never`, chuỗi `******` biểu thị giá trị đã được che, không phải cấu hình thực sự được bind thành sáu dấu sao. Phép kiểm tra Java bên trên chỉ in danh sách trường không nhạy cảm của ví dụ.
+With `show-values: never`, the string `******` indicates a masked value, not configuration literally bound to six asterisks. The Java verification above prints only the non-sensitive fields of the example.
 
-### 7.2. Hỏi đúng prefix và đúng khóa
+### 7.2. Querying the right prefix and key
 
-Sau khi chọn tên Pod thực tế, ở một terminal giữ port-forward:
+After selecting the actual Pod name, keep port-forward running in one terminal:
 
 ```powershell
-$podName = 'checkout-service-THAY-BANG-TEN-POD-THUC'
+$podName = 'checkout-service-REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n config-lab port-forward pod/$podName 19091:9091
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 curl.exe --silent --show-error http://127.0.0.1:19091/actuator/configprops/checkout
 curl.exe --silent --show-error http://127.0.0.1:19091/actuator/env/checkout.limit
 ```
 
-Đối với `configprops`, chú ý bean có prefix `checkout`, phần `properties` của bean và phần `inputs` ghi thông tin giá trị/origin dùng khi binding nếu có. Đối với `env`, xem nguồn đang được chọn cho `checkout.limit`. API mô tả cấu trúc này tại [Spring Boot Actuator Web API](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#configprops).
+For `configprops`, inspect the bean with prefix `checkout`, its `properties` section, and its `inputs` section showing binding values/origins when available. For `env`, inspect the winning source for `checkout.limit`. The API describes this structure at [Spring Boot Actuator Web API](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#configprops).
 
-Không viết công cụ phụ thuộc một chuỗi bean ID tự đoán. Xác định context, prefix và kiểu bean thực tế; ứng dụng có thể có nhiều context hoặc nhiều bean liên quan.
+Do not write tooling that depends on a guessed bean ID string. Identify the actual context, prefix, and bean type; an application can have multiple contexts or multiple related beans.
 
-### 7.3. Hiểu giới hạn của bằng chứng
+### 7.3. Understanding limits of the evidence
 
-Metadata `origin` có thể không tồn tại đối với một nguồn. Không tự bổ sung dòng/cột hoặc `resourceVersion` của ConfigMap nếu đầu ra không cung cấp chúng.
+`origin` metadata may not exist for a given source. Do not fabricate line/column numbers or a ConfigMap `resourceVersion` if the output does not provide them.
 
-Endpoint `configprops` không phải danh sách mọi điểm dùng `@Value`, mọi cache nghiệp vụ hoặc mọi đối tượng do code tự tạo. Khi nghi consumer giữ bản sao cũ, cần quan sát thêm chính consumer đó.
+The `configprops` endpoint is not an inventory of every `@Value` injection site, every business cache, or every manually instantiated object. When suspecting a consumer retains an old copy, inspect that consumer itself.
 
-Nếu ứng dụng lỗi binding trước khi khởi động hoàn chỉnh, endpoint có thể chưa khả dụng. Khi đó dùng log lỗi gốc và trạng thái container; không chờ một endpoint chưa thể hoạt động để chứng minh lỗi đã xảy ra.
+If the application fails binding before completing startup, the endpoint may not yet be available. In that case, use the root error logs and container status; do not wait on an endpoint that cannot start to prove an error occurred.
 
-## 8. Các phép thử âm để kiểm tra sức mạnh của phép kiểm chứng
+## 8. Negative tests to verify the strength of the check
 
-Luôn khôi phục bộ dữ liệu cơ sở trước khi chuyển sang tình huống kế tiếp. Các lượt dưới đây xét một lần khởi động mới, không mặc định bean record sẽ được bind lại khi sửa ConfigMap.
+Always restore the baseline dataset before moving to the next scenario. The runs below evaluate a fresh startup; do not assume a record bean will be rebound when editing a ConfigMap.
 
-| Thay đổi có chủ đích | Tầng cần phát hiện | Kết quả mong đợi |
+| Intentional change | Layer that should detect it | Expected outcome |
 | --- | --- | --- |
-| Đổi `checkout.limit` từ `40` sang `many` | Chuyển kiểu | Không chuyển được sang `Integer`; ứng dụng không khởi động thành công |
-| Đổi `checkout.limit` thành `0` | Validation | Vi phạm giới hạn nhỏ nhất |
-| Xóa riêng `checkout.limit`, không nguồn dự phòng | Bắt buộc có dữ liệu | `@NotNull` phát hiện trường thiếu |
-| Xóa `checkout.retry.enabled`, giữ `attempts` | Validation lồng nhau | Phát hiện giá trị Boolean bị thiếu, không coi đó là `false` hợp lệ |
-| Đặt `checkout.retry.attempts=0` | Validation lồng nhau | Vi phạm `@Min(1)` của nhóm retry |
-| Thay một phần tử `channels` bằng chuỗi blank | Validation phần tử | Constraint trên phần tử danh sách thất bại |
-| Thêm `checkout.limti=40`, vẫn giữ khóa đúng | Khóa không được bind | Chính sách `ignoreUnknownFields=false` phát hiện khóa thừa |
-| Đổi `checkout.limit` thành `60` | So sánh với fixture | Validation vẫn có thể đạt nhưng runner thực hành báo mismatch |
-| Giữ dữ liệu cơ sở, thêm `CHECKOUT_LIMIT=60` vào container | Nguồn ghi đè | Bean và Environment có thể cùng nhận `60`; runner vẫn phát hiện lệch kỳ vọng |
+| Change `checkout.limit` from `40` to `many` | Type conversion | Cannot convert to `Integer`; application fails startup |
+| Change `checkout.limit` to `0` | Validation | Violates minimum bound |
+| Delete `checkout.limit` alone, no fallback source | Mandatory data check | `@NotNull` catches missing field |
+| Delete `checkout.retry.enabled`, keep `attempts` | Nested validation | Detects missing Boolean value rather than treating it as valid `false` |
+| Set `checkout.retry.attempts=0` | Nested validation | Violates `@Min(1)` on retry group |
+| Replace a `channels` element with a blank string | Element validation | Element constraint on list fails |
+| Add `checkout.limti=40` while keeping the valid key | Unbound key | `ignoreUnknownFields=false` policy catches extra key |
+| Change `checkout.limit` to `60` | Comparison against fixture | Validation can still pass, yet practice runner reports mismatch |
+| Keep baseline data, add `CHECKOUT_LIMIT=60` to container | Overriding source | Both bean and Environment can see `60`; runner still detects expectation mismatch |
 
-Phân biệt thông báo lỗi theo khóa, giá trị và nguyên nhân gốc. Tên exception, cách trình bày đường dẫn và dòng log có thể khác theo phiên bản; không cần phụ thuộc nguyên văn toàn bộ stack trace.
+Distinguish error messages by key, value, and root cause. Exception names, path formatting, and log lines can vary across versions; do not rely verbatim on the entire stack trace.
 
-Ví dụ dữ liệu `limit: many` và `limit: 0` đều bị từ chối nhưng ở hai tầng khác nhau. Trường hợp `60` lại hợp lệ theo constraint nhưng không đúng fixture. Ba kết quả này cho thấy “bind thành công”, “hợp lệ về nghiệp vụ” và “đúng dữ liệu của lần triển khai” là ba điều kiện cần xem riêng.
+For example, `limit: many` and `limit: 0` are both rejected, but at two different layers. Meanwhile, `60` passes constraints yet fails the fixture. These three outcomes demonstrate that "binding succeeds," "business-valid," and "exact intended deployment data" are three separate conditions to evaluate.
 
-Nếu một phép thử lẽ ra phải thất bại nhưng ứng dụng vẫn chạy, kiểm tra nguồn ghi đè hoặc mặc định khác trước khi kết luận validation hỏng. Trường hợp xóa khỏi một ConfigMap chưa chắc làm thuộc tính biến mất khỏi toàn bộ Environment.
+If a test that should fail allows the application to start, check overriding sources or defaults before concluding validation is broken. Removing a key from one ConfigMap does not necessarily remove that property from the entire Environment.
 
-## 9. Những nguyên nhân tạo kết quả đúng giả
+## 9. Causes of false-positive results
 
-### 9.1. Giá trị dự phòng trùng với giá trị đang kiểm tra
+### 9.1. Fallback value matches the value under test
 
-Một trường có sẵn mặc định `40` có thể vẫn hiển thị `40` khi ConfigMap không nạp. Tương tự, `@DefaultValue`, giá trị khởi tạo trong JavaBean, profile local hoặc đối số tiến trình có thể cung cấp dữ liệu dự phòng.
+A field with a built-in default of `40` can still show `40` when the ConfigMap fails to load. Likewise, `@DefaultValue`, initializers inside a JavaBean, local profiles, or process arguments can supply fallback data.
 
-Trong lượt kiểm chứng nguồn ngoài, dùng một giá trị khác biệt và thử bỏ thuộc tính bắt buộc. Trong hệ thống thực tế, vẫn có thể giữ mặc định có chủ đích, nhưng cần ghi rõ phép thử nào chứng minh nguồn ngoài đã tham gia.
+In an external-source verification run, use a distinct value and try removing a mandatory property. In real systems, intentional defaults can remain, but document which test proves the external source participated.
 
-### 9.2. Chỉ kiểm tra marker
+### 9.2. Checking only the marker
 
-`revision=cm-checkout-v1` cho biết marker được quan sát ở bean. Nó không đủ để kết luận `limit`, `timeout` và `channels` đều xuất phát từ cùng nguồn. Kiểm tra từng trường quan trọng, đặc biệt khi có nhiều ConfigMap hoặc biến môi trường.
+`revision=cm-checkout-v1` shows the marker was observed on the bean. It is not enough to conclude `limit`, `timeout`, and `channels` all came from the same source. Verify each critical field, especially when multiple ConfigMaps or environment variables exist.
 
-### 9.3. Tự tạo một đối tượng thay cho bean được inject
+### 9.3. Manually instantiating an object instead of checking the injected bean
 
-Một bài kiểm tra khởi tạo record bằng constructor chỉ kiểm tra dữ liệu mà bài kiểm tra tự truyền. Nó không đi qua đường đọc Kubernetes, chọn nguồn và binding của ứng dụng.
+A test instantiating a record via its constructor only tests data that the test itself passed in. It does not exercise the application's Kubernetes reading, source selection, and binding paths.
 
-Nếu dùng API Binder để khảo sát riêng, coi đó là một phép thử của Binder với tập đầu vào đã chọn. Không tự suy rằng mọi handler, validation và vòng đời bean quản lý đều giống đường bind tự động.
+If using the Binder API for isolated exploration, treat it as a Binder test against selected inputs. Do not assume all handlers, validation, and managed bean lifecycles behave identically to automatic binding.
 
-### 9.4. Kiểm tra một Pod rồi kết luận cho cả Deployment
+### 9.4. Checking one Pod and concluding for the whole Deployment
 
-Trong lúc rollout, các Pod có thể dùng image hoặc cấu hình khởi động khác nhau. Chọn một Pod, ghi UID và container, kiểm tra đủ bằng chứng rồi mới mở rộng sang các replica khác.
+During a rollout, Pods can run different images or startup configurations. Pick one Pod, record its UID and container, verify full evidence, and only then expand checks to other replicas.
 
-Nếu cần xác nhận cả Deployment, thu thập kết quả theo từng instance và phân biệt Pod mới với Pod của ReplicaSet cũ. Một request đi qua Service không tự cố định instance cần điều tra.
+To verify an entire Deployment, collect results per instance and distinguish new Pods from Pods of an old ReplicaSet. A request sent through a Service does not automatically pin down which instance is being inspected.
 
-## 10. Đơn vị, cấu trúc và giá trị hợp lệ cần được đọc đúng
+## 10. Units, structures, and valid values must be read accurately
 
-### 10.1. Kiểm tra đơn vị của Duration
+### 10.1. Checking Duration units
 
-Ví dụ dùng `2500ms` để đơn vị được ghi rõ. Spring Boot hỗ trợ Duration dạng có hậu tố và ISO-8601; số không có đơn vị mặc định được hiểu theo milliseconds trừ khi cấu hình `@DurationUnit` khác. Xem [Spring Boot: Converting Durations](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config.typesafe-configuration-properties.conversion.durations).
+The example uses `2500ms` so the unit is explicit. Spring Boot supports suffixed and ISO-8601 durations; a unitless number defaults to milliseconds unless `@DurationUnit` specifies otherwise. See [Spring Boot: Converting Durations](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config.typesafe-configuration-properties.conversion.durations).
 
-Nếu ứng dụng nhận `Duration.ofMillis(2500)`, đó là 2,5 giây, không phải 2.500 giây. Khi kiểm tra, so sánh đơn vị và kiểu đích, không chỉ phần số xuất hiện trong YAML.
+If the application receives `Duration.ofMillis(2500)`, that is 2.5 seconds, not 2,500 seconds. When verifying, compare units and target types, not just the numeric digits appearing in YAML.
 
-### 10.2. Kiểm tra đối tượng lồng nhau
+### 10.2. Checking nested objects
 
-Việc có `checkout.retry.attempts` trong Environment không chứng minh nhóm retry trong bean đã được tạo và validate đúng. Cần kiểm tra đối tượng `retry`, giá trị `enabled` và `attempts` qua bean được inject.
+Having `checkout.retry.attempts` in Environment does not prove the retry group inside the bean was constructed and validated properly. Check the `retry` object, `enabled`, and `attempts` via the injected bean.
 
-Trong ví dụ, `@NotNull` trên nhóm cha và `@Valid` phục vụ các điều kiện khác nhau. Khi chuyển sang một JavaBean có đối tượng lồng được khởi tạo sẵn, mặc định và đường binding cũng cần được đánh giá lại.
+In the example, `@NotNull` on the parent group and `@Valid` serve different checks. When switching to a JavaBean with a pre-initialized nested object, defaults and binding behavior must also be re-evaluated.
 
-### 10.3. Kiểm tra danh sách sau binding
+### 10.3. Checking lists after binding
 
-So sánh `channels` như một danh sách hoàn chỉnh giúp phát hiện thiếu, thừa hoặc sai thứ tự phần tử. Không dùng một khóa phẳng có chỉ số để suy ra toàn bộ đối tượng đã bind.
+Comparing `channels` as a complete list catches missing, extra, or misordered elements. Do not use a single flat indexed key to infer the entire bound object.
 
-Khi nhiều nguồn cùng cấu hình danh sách, cần xét quy tắc binding của Spring Boot; danh sách không tự trở thành phép hợp của tất cả phần tử từ mọi nguồn. Bài thực hành giữ một nguồn nghiệp vụ để giảm biến số ở lượt cơ sở.
+When multiple sources configure a list, review Spring Boot's binding rules; a list does not automatically become the union of all elements from all sources. This practice exercise keeps one business source to minimize variables during the baseline run.
 
-## 11. Kiểm chứng nạp ban đầu và kiểm chứng cập nhật là hai lượt khác nhau
+## 11. Verifying initial load and verifying updates are two different checks
 
-Record trong ví dụ phù hợp cho việc kiểm tra cấu hình bất biến được tạo khi ứng dụng khởi động. Không mặc định rằng sửa ConfigMap rồi phát sự kiện refresh sẽ thay đổi record đang được inject.
+The record in this example suits verifying immutable configuration created at application startup. Do not assume editing a ConfigMap and triggering a refresh event will update an injected record.
 
-Tài liệu Spring Cloud Commons 4.1 nêu record có `@ConfigurationProperties` không được refresh. Xem [Environment Changes và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.1/spring-cloud-commons/application-context-services.html). Trong phạm vi ví dụ này, dùng tiến trình/Pod mới để kiểm chứng bộ giá trị mới.
+Spring Cloud Commons 4.1 documentation notes that records annotated with `@ConfigurationProperties` are not refreshed. See [Environment Changes and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.1/spring-cloud-commons/application-context-services.html). Within the scope of this example, use a new process/Pod to verify a new set of values.
 
-Configuration Watcher có thể phát thông báo thay đổi qua HTTP refresh hoặc Spring Cloud Bus theo cấu hình triển khai. Thông báo đó không tự bảo đảm một kiểu bean hoặc consumer cụ thể cập nhật theo mong muốn; xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can emit change notifications via HTTP refresh or Spring Cloud Bus depending on deployment configuration. Those notifications do not guarantee a specific bean type or consumer updates as desired; see [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu hệ thống cần cập nhật tại chỗ, thiết kế kiểu cấu hình và vòng đời consumer phù hợp rồi kiểm tra riêng:
+If a system needs in-place updates, design appropriate configuration types and consumer lifecycles and verify separately:
 
-1. Dữ liệu Kubernetes đã thay đổi chưa?
-2. Tiến trình đã đọc dữ liệu mới vào nguồn cấu hình chưa?
-3. Bean cấu hình được cập nhật hoặc tạo lại bằng cơ chế nào?
-4. Consumer đang sử dụng giá trị mới hay một bản sao đã giữ từ trước?
-5. Dữ liệu không hợp lệ sau cập nhật được xử lý thế nào?
+1. Did the Kubernetes data change?
+2. Did the process load the new data into its property sources?
+3. By what mechanism is the configuration bean updated or recreated?
+4. Is the consumer using the new value or a copy retained earlier?
+5. How is invalid post-update data handled?
 
-Không dùng dòng PASS ở lần khởi động đầu làm bằng chứng cho cả chuỗi cập nhật sau đó. Validation lúc khởi động cũng không tự thiết lập một cơ chế giao dịch giữ nguyên cấu hình tốt gần nhất cho mọi kịch bản refresh.
+Do not use the PASS line from initial startup as evidence for the entire subsequent update chain. Startup validation also does not automatically establish a transactional mechanism preserving the last known good configuration across all refresh scenarios.
 
-## 12. Thu thập bằng chứng và khoanh vùng lỗi
+## 12. Collecting evidence and isolating failures
 
-### 12.1. Ghi nhận instance đang kiểm tra
+### 12.1. Recording the instance under inspection
 
-Các lệnh quan sát minh họa trong PowerShell:
+Illustrative observation commands in PowerShell:
 
 ```powershell
 kubectl -n config-lab get configmap checkout-runtime
 kubectl -n config-lab get pods -l app=checkout-service -o wide
 
-$podName = 'checkout-service-THAY-BANG-TEN-POD-THUC'
+$podName = 'checkout-service-REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n config-lab get pod $podName -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,SA:.spec.serviceAccountName,IMAGE:.spec.containers[*].image'
 kubectl -n config-lab logs $podName -c checkout-service --tail=200
 ```
 
-Selector `app=checkout-service` và tên container phải khớp Deployment thực hành. Nếu container đã restart, có thể cần xem log instance trước bằng `--previous` khi Kubernetes còn giữ log đó.
+The `app=checkout-service` selector and container name must match the practice Deployment. If the container restarted, you may need to check the prior instance's logs with `--previous` while Kubernetes still retains them.
 
-Ghi metadata của ConfigMap ở thời điểm quan sát có thể giúp điều tra, nhưng phiên bản tài nguyên hiện tại không tự chứng minh bean đã nạp đúng phiên bản ấy. Đối chiếu thêm thời điểm khởi động, marker và nguồn đầu vào của tiến trình.
+Recording ConfigMap metadata at observation time helps investigation, yet the current resource version alone does not prove the bean loaded that exact version. Also cross-check startup timestamp, markers, and the process's input sources.
 
-### 12.2. Bảng điều tra nhanh
+### 12.2. Quick troubleshooting table
 
-| Hiện tượng | Điểm kiểm tra có ích |
+| Symptom | Useful checkpoints |
 | --- | --- |
-| Không inject được `CheckoutProperties` | Cách đăng ký kiểu, package scan và context đang dùng |
-| Nguồn có khóa nhưng bean thiếu hoặc nhận mặc định | Prefix, tiền tố nguồn, cách tạo bean, cấu trúc thuộc tính |
-| Báo không chuyển được kiểu | Dữ liệu gốc, kiểu Java và đơn vị chuyển đổi |
-| Có bean nhưng dữ liệu vượt giới hạn | Validation provider, `@Validated`, constraint tương ứng |
-| Lỗi chỉ nằm trong nhóm retry | `@Valid`, `@NotNull` ở nhóm cha và các trường con |
-| Validation đạt nhưng runner mismatch | Kỳ vọng của fixture, nguồn ghi đè hoặc dữ liệu triển khai đã đổi |
-| Endpoint chỉ hiển thị `******` | Chính sách sanitization; không kết luận đó là giá trị thực |
-| ConfigMap đã đổi, record cũ vẫn giữ giá trị | Phân biệt nạp ban đầu với refresh; kiểm tra Pod và vòng đời bean |
-| Pod Running nhưng chưa có bằng chứng binding | Log, kết quả probe và bean thực tế; trạng thái Pod chưa đủ |
+| Cannot inject `CheckoutProperties` | Registration method, package scanning, and active context |
+| Source has keys, yet bean is missing fields or gets defaults | Prefix, source prefixing, bean construction, property structure |
+| Type conversion failure reported | Raw data, Java type, and conversion units |
+| Bean exists, yet data exceeds bounds | Validation provider, `@Validated`, corresponding constraints |
+| Error occurs only in `retry` group | `@Valid`, `@NotNull` on parent group, and child fields |
+| Validation passes, yet runner reports mismatch | Fixture expectations, overriding sources, or changed deployment data |
+| Endpoint shows only `******` | Sanitization policy; do not conclude that is the actual value |
+| ConfigMap changed, old record keeps previous values | Distinguish initial load from refresh; inspect Pod and bean lifecycle |
+| Pod Running, yet no binding evidence | Logs, probe output, and actual bean; Pod status alone is insufficient |
 
-### 12.3. Tiêu chí kết thúc lượt thực hành
+### 12.3. Completion criteria for the practice run
 
-Một lượt kiểm chứng cơ sở có đủ bằng chứng khi xác định được bean do Spring quản lý, giá trị từng trường quan trọng sau chuyển kiểu, kết quả validation và quan hệ với nguồn cấu hình đã chọn. Đồng thời, các phép thử âm cần thất bại ở đúng tầng dự kiến, còn giá trị hợp lệ nhưng lệch fixture phải bị phép đối chiếu phát hiện.
+A baseline verification run has sufficient evidence when it identifies the Spring-managed bean, the post-conversion values of every critical field, validation results, and the relationship to the selected configuration source. At the same time, negative tests must fail at their expected layer, and valid-but-off-fixture values must be caught by comparison checks.
 
-Báo cáo nên gắn với namespace, UID Pod, image và thời điểm, nêu rõ trường nào đã được kiểm tra và giới hạn của kết luận. Với Secret hoặc dữ liệu nhạy cảm trong bài toán thực tế, dùng bằng chứng tồn tại, metadata và kết quả kiểm tra được phép công bố; không xuất toàn bộ bean hay Environment chỉ để xác nhận binding.
+Reports should be tied to namespace, Pod UID, image, and timestamp, explicitly stating which fields were checked and the scope limitations of the conclusion. For Secrets or sensitive data in real workloads, use permitted existence evidence, metadata, and check results; do not dump entire beans or Environment just to confirm binding.

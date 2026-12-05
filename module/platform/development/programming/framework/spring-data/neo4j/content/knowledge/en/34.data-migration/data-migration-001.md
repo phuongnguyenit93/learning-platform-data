@@ -1,54 +1,54 @@
-# Quản lý Cypher migration có phiên bản và lịch sử thực thi
+# Managing Versioned Cypher Migrations and Execution History
 
-Khi ứng dụng Spring Data Neo4j (SDN) phát triển, cấu trúc graph và dữ liệu thường phải thay đổi theo từng phiên bản: thêm constraint, tạo index, đổi tên property, chuẩn hóa dữ liệu hoặc chuyển đổi relationship. Nếu chỉ chạy các câu Cypher thủ công, rất khó biết môi trường nào đã được cập nhật, câu lệnh nào đã chạy và nội dung migration có bị sửa sau khi triển khai hay không.
+As a Spring Data Neo4j (SDN) application evolves, the graph structure and data often need to change across versions: adding constraints, creating indexes, renaming properties, normalizing data, or transforming relationships. If you only run Cypher statements manually, it is very difficult to know which environments have been updated, which statements have already been executed, and whether migration contents were modified after deployment.
 
-Cypher migration giải quyết vấn đề đó bằng cách lưu các thay đổi database thành những script có phiên bản, quản lý trong source control và thực thi theo một thứ tự xác định. Một migration tool còn ghi nhận lịch sử đã áp dụng trong Neo4j, kiểm tra checksum của script và phát hiện môi trường lệch phiên bản.
+Cypher migrations solve that problem by storing database changes as versioned scripts, managing them in source control, and executing them in a deterministic order. A migration tool also records the applied history in Neo4j, verifies script checksums, and detects environments with drifted versions.
 
-Trong hệ sinh thái Neo4j, **Neo4j-Migrations** là một lựa chọn chuyên dụng cho công việc này. Công cụ sử dụng Neo4j Java Driver, hỗ trợ Cypher script, CLI, Maven plugin, Core API và Spring Boot starter. SDN tiếp tục đảm nhiệm mapping entity và truy cập dữ liệu trong ứng dụng; Neo4j-Migrations quản lý các thay đổi schema và data theo phiên bản.
+In the Neo4j ecosystem, **Neo4j-Migrations** is a dedicated choice for this job. The tool uses the Neo4j Java Driver and supports Cypher scripts, a CLI, a Maven plugin, a Core API, and a Spring Boot starter. SDN continues to handle entity mapping and data access in the application; Neo4j-Migrations manages schema and data changes by version.
 
-## 1. Vì sao cần migration có phiên bản?
+## 1. Why Are Versioned Migrations Needed?
 
-Giả sử ứng dụng quản lý `Person` và `Team`. Phiên bản đầu lưu tên người dùng trong property `name`. Sau đó hệ thống cần:
+Suppose an application manages `Person` and `Team`. The initial version stores a user's name in the `name` property. Later, the system needs to:
 
-1. Bảo đảm mỗi người có `code` duy nhất.
-2. Bổ sung `normalizedName` để tìm kiếm không phân biệt hoa thường.
-3. Tạo index cho property mới.
-4. Ghi lại cấu hình tìm kiếm dùng chung.
+1. Ensure every person has a unique `code`.
+2. Add `normalizedName` for case-insensitive search.
+3. Create an index for the new property.
+4. Record shared search configuration.
 
-Nếu chạy thủ công, môi trường local có thể đã có index trong khi staging chưa có. Một thành viên có thể chạy script hai lần và tạo dữ liệu trùng; một người khác sửa script cũ khiến production không còn khớp với source code.
+If executed manually, the local environment might already have the index while staging does not. One team member might run a script twice and create duplicate data; another might edit an old script so production no longer matches the source code.
 
-Migration có phiên bản tạo ra một lịch sử có thể kiểm tra:
+Versioned migrations create an auditable history:
 
 ```text
-Database mới
+Fresh database
     |
     v
-V001 - Tạo constraint cho Person.code
+V001 - Create constraint for Person.code
     |
     v
-V002 - Bổ sung và chuẩn hóa normalizedName
+V002 - Add and normalize normalizedName
     |
     v
-V003 - Tạo index cho normalizedName
+V003 - Create index for normalizedName
     |
     v
-R010 - Đồng bộ cấu hình tìm kiếm
+R010 - Synchronize search configuration
 ```
 
-Mỗi môi trường có thể được đưa tới cùng trạng thái bằng cách áp dụng những migration còn thiếu. Công cụ lưu thông tin các migration đã chạy để lần tiếp theo chỉ xử lý phần chưa áp dụng hoặc repeatable migration đã thay đổi.
+Each environment can be brought to the same state by applying the missing migrations. The tool stores information about already-executed migrations so that the next run only processes unapplied migrations or repeatable migrations that have changed.
 
-## 2. Phân biệt trách nhiệm SDN và Neo4j-Migrations
+## 2. Distinguishing Responsibilities of SDN and Neo4j-Migrations
 
-SDN và migration tool làm hai công việc liên quan nhưng khác nhau:
+SDN and the migration tool perform two related but distinct jobs:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `@Node`, `@Relationship`, entity mapping | Mô tả cách object Java tương ứng với node và relationship |
-| `Neo4jRepository`, `Neo4jTemplate`, `Neo4jClient` | Đọc và ghi dữ liệu trong quá trình ứng dụng hoạt động |
-| Neo4j-Migrations | Quản lý thay đổi schema và dữ liệu theo phiên bản, kiểm tra lịch sử thực thi |
-| Neo4j constraints và indexes | Bảo vệ các quy tắc và tăng tốc truy vấn ở tầng database |
+| `@Node`, `@Relationship`, entity mapping | Describes how Java objects map to nodes and relationships |
+| `Neo4jRepository`, `Neo4jTemplate`, `Neo4jClient` | Reads and writes data while the application is running |
+| Neo4j-Migrations | Manages schema and data changes by version, verifies execution history |
+| Neo4j constraints and indexes | Enforces rules and speeds up queries at the database layer |
 
-Ví dụ, đổi entity từ:
+For example, changing an entity from:
 
 ```java
 @Node("Person")
@@ -60,15 +60,15 @@ public class Person {
 }
 ```
 
-sang entity có thêm `normalizedName` không tự động bảo đảm property đó đã tồn tại hoặc được backfill cho mọi node cũ. Migration phải thực hiện thay đổi dữ liệu cần thiết. Sau khi migration được triển khai, entity mapping mới có thể đọc và ghi property đó.
+to an entity that also has `normalizedName` does not automatically guarantee that the property already exists or has been backfilled for all existing nodes. A migration must perform the required data changes. After the migration is deployed, the new entity mapping can read and write that property.
 
-Callback như `BeforeBindCallback` cũng không thay thế migration. Callback chạy trong entity lifecycle của ứng dụng; migration chạy để đưa database hiện tại sang một trạng thái schema/data mới.
+Callbacks such as `BeforeBindCallback` also do not replace migrations. Callbacks run within the application's entity lifecycle; migrations run to transition the current database to a new schema/data state.
 
-## 3. Cấu trúc thư mục migration
+## 3. Migration Directory Structure
 
-Neo4j-Migrations mặc định tìm Cypher script trong `classpath:neo4j/migrations` khi dùng Core API, Spring Boot starter hoặc Maven plugin.
+By default, Neo4j-Migrations looks for Cypher scripts in `classpath:neo4j/migrations` when using the Core API, Spring Boot starter, or Maven plugin.
 
-Trong một ứng dụng Spring Boot, có thể tổ chức như sau:
+In a Spring Boot application, you can organize it as follows:
 
 ```text
 src/main/resources/
@@ -80,28 +80,28 @@ src/main/resources/
         └── R010__Maintain_search_configuration.cypher
 ```
 
-Các script được lưu cùng source code để mọi thay đổi đều có thể review qua Git. Không lưu script migration duy nhất trên máy cá nhân hoặc chỉ chạy trực tiếp trong Neo4j Browser mà không đưa vào source control.
+Scripts are stored alongside the source code so that every change can be reviewed via Git. Do not store migration scripts solely on a personal machine or only run them directly in Neo4j Browser without committing them to source control.
 
-## 4. Quy tắc đặt tên migration
+## 4. Migration Naming Conventions
 
-Neo4j-Migrations nhận diện Cypher migration theo quy tắc:
+Neo4j-Migrations recognizes Cypher migrations according to the following convention:
 
 ```text
 V1_2_3__Add_last_name_index.cypher
 ```
 
-Tên file gồm các phần:
+The file name consists of the following parts:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Part | Meaning | Example |
 |---|---|---|
 | `V` | Versioned migration | `V` |
 | `R` | Repeatable migration | `R` |
-| Version | Mã phiên bản, có thể dùng dấu gạch dưới để chia phần | `001`, `1_2_3` |
-| `__` | Dấu phân cách giữa version và mô tả | Hai dấu gạch dưới |
-| Description | Mô tả ngắn nội dung thay đổi | `Create_person_constraints` |
-| `.cypher` | Phần mở rộng của script | `.cypher` |
+| Version | Version identifier; underscores can be used to separate segments | `001`, `1_2_3` |
+| `__` | Separator between version and description | Two underscores |
+| Description | Short description of the change | `Create_person_constraints` |
+| `.cypher` | Script file extension | `.cypher` |
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ```text
 V001__Create_person_constraints.cypher
@@ -110,15 +110,15 @@ V010__Create_relationship_indexes.cypher
 R010__Maintain_search_configuration.cypher
 ```
 
-Prefix `V` dùng cho thay đổi có phiên bản và chỉ áp dụng một lần theo chuỗi migration. Prefix `R` dùng cho thay đổi có thể áp dụng lại khi nội dung thay đổi, chẳng hạn đồng bộ cấu hình hoặc một cấu trúc được thiết kế idempotent.
+The `V` prefix is used for versioned changes that are applied only once in the migration sequence. The `R` prefix is used for changes that can be reapplied when their contents change, such as synchronizing configuration or structures designed to be idempotent.
 
-Phiên bản mặc định được sắp xếp theo thứ tự từ điển (lexicographic) trong cấu hình Neo4j-Migrations hiện hành. Vì vậy, nên dùng số có padding như `V001`, `V002`, `V010`, `V100` thay vì trộn `V1`, `V10`, `V2`; cách đặt tên này giúp thứ tự dễ đọc và tránh bất ngờ khi so sánh chuỗi. Giữ một quy ước version xuyên suốt dự án.
+Versions are sorted lexicographically by default in the current Neo4j-Migrations configuration. Therefore, you should use zero-padded numbers such as `V001`, `V002`, `V010`, `V100` instead of mixing `V1`, `V10`, `V2`; this naming style makes the order easier to read and avoids surprises during string comparison. Keep one consistent versioning convention across the project.
 
-## 5. Versioned migration: thay đổi đã áp dụng thì giữ nguyên
+## 5. Versioned Migrations: Keep Applied Changes Immutable
 
-Versioned migration được xem là bất biến sau khi đã chạy thành công. Neo4j-Migrations tính checksum của script và ghi lại cùng lịch sử migration. Nếu nội dung một migration `V` đã áp dụng bị sửa, lần validate hoặc migrate tiếp theo có thể phát hiện checksum không khớp và báo lỗi.
+A versioned migration is considered immutable once it has been executed successfully. Neo4j-Migrations computes a checksum of the script and records it along with the migration history. If the content of an already-applied `V` migration is modified, the next validate or migrate run can detect a checksum mismatch and report an error.
 
-Ví dụ `V001__Create_person_constraints.cypher`:
+Example `V001__Create_person_constraints.cypher`:
 
 ```cypher
 CREATE CONSTRAINT person_code_unique IF NOT EXISTS
@@ -126,7 +126,7 @@ FOR (p:Person)
 REQUIRE p.code IS UNIQUE;
 ```
 
-Sau khi migration này được áp dụng ở môi trường đầu tiên, không chỉnh sửa nội dung `V001` để thêm constraint khác. Tạo file mới:
+After this migration has been applied in the first environment, do not edit `V001` to add another constraint. Create a new file instead:
 
 ```text
 V004__Create_person_email_constraint.cypher
@@ -138,15 +138,15 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ```
 
-Quy tắc này giữ cho lịch sử có ý nghĩa: `V001` luôn đại diện cho đúng thay đổi ban đầu, `V002` đại diện cho thay đổi tiếp theo. Một người mới checkout repository vẫn có thể dựng lại database bằng cùng chuỗi script.
+This rule keeps the history meaningful: `V001` always represents the exact original change, and `V002` represents the subsequent change. Someone newly checking out the repository can still rebuild the database using the exact same sequence of scripts.
 
-`IF NOT EXISTS` giúp câu lệnh DDL an toàn hơn khi đối tượng đã tồn tại, nhưng không thay thế quản lý phiên bản và checksum. Nó cũng không có nghĩa mọi thay đổi định nghĩa index/constraint sẽ tự động được cập nhật chỉ vì tên đã tồn tại.
+`IF NOT EXISTS` makes DDL statements safer when an object already exists, but it does not replace version and checksum management. Nor does it mean that every change to an index/constraint definition will be updated automatically just because the name already exists.
 
-## 6. Repeatable migration: áp dụng lại khi checksum thay đổi
+## 6. Repeatable Migrations: Reapplied When the Checksum Changes
 
-Repeatable migration dùng prefix `R`. Công cụ có thể chạy lại nó khi checksum của script khác với lần thực thi trước. Vì vậy, nội dung phải được thiết kế để chạy nhiều lần mà không tạo dữ liệu trùng hoặc gây thay đổi ngoài dự kiến.
+Repeatable migrations use the `R` prefix. The tool can re-run them when the script's checksum differs from the previous execution. Therefore, their contents must be designed to run multiple times without creating duplicate data or causing unintended changes.
 
-Ví dụ `R010__Maintain_search_configuration.cypher`:
+Example `R010__Maintain_search_configuration.cypher`:
 
 ```cypher
 MERGE (config:SearchConfiguration {key: 'person-search'})
@@ -154,34 +154,34 @@ SET config.fields = ['name', 'normalizedName'],
     config.minimumQueryLength = 2;
 ```
 
-`MERGE` bảo đảm chỉ có một node cấu hình theo key đã chọn; `SET` đồng bộ các giá trị mong muốn. Nếu thêm `email` vào danh sách field và cập nhật script, checksum thay đổi và migration repeatable có thể được chạy lại để cập nhật cấu hình.
+`MERGE` ensures there is only one configuration node for the chosen key; `SET` synchronizes the desired values. If `email` is added to the field list and the script is updated, the checksum changes and the repeatable migration can be re-executed to update the configuration.
 
-Không dùng repeatable migration cho thao tác cộng dồn không idempotent, ví dụ:
+Do not use repeatable migrations for non-idempotent cumulative operations, for example:
 
 ```cypher
 MATCH (p:Person)
 SET p.loginCount = p.loginCount + 1;
 ```
 
-Nếu script trên được chạy lại, `loginCount` lại tăng thêm. Với một lần chuyển đổi dữ liệu cần chạy đúng một lần, dùng versioned migration `V`.
+If the script above is run again, `loginCount` increases again. For a one-time data transformation that must run exactly once, use a versioned migration `V`.
 
-| Nhu cầu | Loại migration phù hợp |
+| Requirement | Appropriate Migration Type |
 |---|---|
-| Thêm constraint mới | `V` |
-| Backfill property một lần | `V` |
-| Đổi cấu trúc relationship một lần | `V` |
-| Đồng bộ cấu hình bằng `MERGE`/`SET` idempotent | `R` |
-| Chạy lại script mỗi khi nội dung thay đổi và thao tác được thiết kế an toàn | `R` |
+| Add a new constraint | `V` |
+| One-time property backfill | `V` |
+| One-time relationship structure change | `V` |
+| Synchronize configuration using idempotent `MERGE`/`SET` | `R` |
+| Re-run a script whenever its contents change and the operation is designed safely | `R` |
 
-## 7. Ví dụ chuỗi migration cho Person
+## 7. Example Migration Sequence for Person
 
-Giả sử hệ thống đã có các node `Person` với property `name`. Ta cần chuẩn hóa tên để phục vụ tìm kiếm.
+Suppose the system already has `Person` nodes with a `name` property. We need to normalize names for search.
 
-### V001 — Tạo constraint
+### V001 — Create Constraint
 
 `V001__Create_person_constraints.cypher`:
 
-Các ví dụ DDL trong bài sử dụng cú pháp Neo4j 5+. Nếu ứng dụng hỗ trợ nhiều phiên bản server, cần chọn cú pháp phù hợp hoặc dùng precondition và migration thay thế theo phiên bản.
+The DDL examples in this article use Neo4j 5+ syntax. If the application supports multiple server versions, you need to choose appropriate syntax or use preconditions and version-specific alternative migrations.
 
 ```cypher
 CREATE CONSTRAINT person_code_unique IF NOT EXISTS
@@ -189,9 +189,9 @@ FOR (p:Person)
 REQUIRE p.code IS UNIQUE;
 ```
 
-Trước khi áp dụng constraint, cần kiểm tra dữ liệu cũ đã có `code` và không có giá trị trùng. Nếu dữ liệu không hợp lệ, migration có thể thất bại khi tạo constraint.
+Before applying the constraint, you need to verify that existing data already has `code` and no duplicate values. If the data is invalid, the migration may fail when creating the constraint.
 
-### V002 — Bổ sung property và backfill dữ liệu
+### V002 — Add Property and Backfill Data
 
 `V002__Add_normalized_name.cypher`:
 
@@ -201,11 +201,11 @@ WHERE p.name IS NOT NULL
 SET p.normalizedName = toLower(trim(p.name));
 ```
 
-Đây là một lần chuyển đổi dữ liệu có phiên bản. Sau khi chạy, các node hiện tại có `normalizedName` được tính từ `name`.
+This is a versioned one-time data transformation. After running, existing nodes have `normalizedName` computed from `name`.
 
-Với graph rất lớn, không nên mặc định backfill toàn bộ dữ liệu trong một transaction kéo dài. Hãy đo lượng dữ liệu, thời gian ghi và lock contention ở môi trường thử nghiệm. Có thể chia công việc thành các migration theo giai đoạn hoặc một job backfill có checkpoint, batch size và cơ chế tiếp tục an toàn. Nếu dùng `CALL { ... } IN TRANSACTIONS`, phải kiểm tra transaction mode và cách công cụ thực thi vì cú pháp này cần transaction semantics phù hợp, không thể lồng tùy ý vào explicit transaction.
+For very large graphs, you should not default to backfilling all data in a single long-running transaction. Measure data volume, write time, and lock contention in a test environment. You can split the work into phased migrations or a backfill job with checkpoints, batch sizing, and safe resumption. If using `CALL { ... } IN TRANSACTIONS`, you must check the transaction mode and how the tool executes it because this syntax requires appropriate transaction semantics and cannot be arbitrarily nested inside an explicit transaction.
 
-### V003 — Tạo index
+### V003 — Create Index
 
 `V003__Create_person_name_index.cypher`:
 
@@ -215,9 +215,9 @@ FOR (p:Person)
 ON (p.normalizedName);
 ```
 
-Index nên được tạo sau khi property và dữ liệu đã được chuẩn bị theo kế hoạch. Ứng dụng có thể chuyển query tìm kiếm sang `normalizedName` sau khi migration hoàn tất và index ở trạng thái sẵn sàng.
+Indexes should be created after the property and data have been prepared according to plan. The application can switch search queries to `normalizedName` once the migration completes and the index is ready.
 
-### R010 — Đồng bộ cấu hình tìm kiếm
+### R010 — Synchronize Search Configuration
 
 `R010__Maintain_search_configuration.cypher`:
 
@@ -227,13 +227,13 @@ SET config.fields = ['name', 'normalizedName'],
     config.minimumQueryLength = 2;
 ```
 
-Ví dụ này cho thấy `V` quản lý các thay đổi theo lịch sử một lần, còn `R` quản lý một cấu hình có thể đồng bộ lại khi định nghĩa thay đổi.
+This example shows that `V` manages one-time historical changes, while `R` manages a configuration that can be resynchronized whenever its definition changes.
 
-## 8. Migration có thể thay đổi cả schema và dữ liệu graph
+## 8. Migrations Can Change Both Schema and Graph Data
 
-Trong Neo4j, migration không chỉ tạo index hoặc constraint. Nó còn có thể thay đổi cấu trúc graph và chuyển đổi dữ liệu.
+In Neo4j, migrations do not only create indexes or constraints. They can also change the graph structure and transform data.
 
-Ví dụ, chuyển property `departmentName` trên `Person` thành relationship tới node `Department`:
+For example, converting the `departmentName` property on `Person` into a relationship to a `Department` node:
 
 ```cypher
 MATCH (p:Person)
@@ -242,25 +242,25 @@ MERGE (d:Department {name: p.departmentName})
 MERGE (p)-[:WORKS_IN]->(d);
 ```
 
-Đây là ví dụ chuyển đổi dữ liệu. Trước khi chạy trong production, cần xác định rõ:
+This is an example of data transformation. Before running in production, clearly determine:
 
-- Có cho phép nhiều `Person` dùng chung một `Department` hay không.
-- `Department.name` có cần unique constraint không.
-- Dữ liệu có khoảng trắng, khác biệt chữ hoa/thường hoặc alias không.
-- Property cũ được giữ lại trong giai đoạn chuyển tiếp hay xóa ngay.
-- Ứng dụng phiên bản cũ có còn đọc `departmentName` không.
+- Whether multiple `Person` nodes are allowed to share the same `Department`.
+- Whether `Department.name` needs a unique constraint.
+- Whether the data contains whitespace, casing differences, or aliases.
+- Whether the old property should be retained during a transition period or deleted immediately.
+- Whether older application versions still read `departmentName`.
 
-Không xóa property cũ ngay nếu còn instance ứng dụng đang đọc nó. Một quy trình expand-and-contract an toàn thường gồm:
+Do not delete the old property immediately if running application instances still read it. A safe expand-and-contract process typically consists of:
 
-1. Thêm cấu trúc mới và giữ cấu trúc cũ.
-2. Backfill dữ liệu sang cấu trúc mới.
-3. Triển khai ứng dụng đọc/ghi cấu trúc mới, có thể tạm thời hỗ trợ cả hai.
-4. Kiểm tra dữ liệu và chuyển toàn bộ traffic sang cấu trúc mới.
-5. Ở một migration sau, xóa property hoặc relationship cũ khi không còn consumer sử dụng.
+1. Add the new structure while keeping the old structure.
+2. Backfill data into the new structure.
+3. Deploy the application reading/writing the new structure, optionally supporting both temporarily.
+4. Verify the data and shift all traffic to the new structure.
+5. In a later migration, remove the old property or relationship when no consumers use it anymore.
 
-## 9. Lịch sử migration được lưu như một subgraph
+## 9. Migration History Is Stored as a Subgraph
 
-Neo4j-Migrations lưu lịch sử thực thi trong database dưới dạng một subgraph. Các node lịch sử mang label `__Neo4jMigration` và được nối với nhau bằng relationship `MIGRATED_TO`, tạo thành chuỗi các migration đã áp dụng.
+Neo4j-Migrations stores execution history in the database as a subgraph. History nodes carry the `__Neo4jMigration` label and are connected to one another by `MIGRATED_TO` relationships, forming a chain of applied migrations.
 
 ```text
 (:__Neo4jMigration { ... })
@@ -270,64 +270,64 @@ Neo4j-Migrations lưu lịch sử thực thi trong database dưới dạng một
 (:__Neo4jMigration { ... })
 ```
 
-Thông tin migration được lưu cùng chuỗi lịch sử để công cụ so sánh với các script tìm thấy ở local. Thuộc tính `by` trên relationship có thể ghi lại người cài đặt thông qua cấu hình `org.neo4j.migrations.installed-by`.
+Migration metadata is stored along the history chain so the tool can compare it with scripts found locally. The `by` property on the relationship can record the installer via the `org.neo4j.migrations.installed-by` configuration.
 
-Điểm quan trọng:
+Key points:
 
-- Lịch sử được quản lý bởi Neo4j-Migrations, không phải một bảng SQL.
-- Không tự ý sửa, xóa hoặc nối lại các node `__Neo4jMigration` bằng Cypher nghiệp vụ.
-- Không xóa relationship `MIGRATED_TO` để ép công cụ chạy lại script.
-- Dùng các lệnh `info`, `validate`, `repair`, `delete` hoặc `clean` đúng mục đích của công cụ.
+- History is managed by Neo4j-Migrations, not a SQL table.
+- Do not manually edit, delete, or rewire `__Neo4jMigration` nodes using application Cypher.
+- Do not delete `MIGRATED_TO` relationships to force the tool to re-run scripts.
+- Use the `info`, `validate`, `repair`, `delete`, or `clean` commands for their intended purposes.
 
-Nếu quản lý nhiều database, lịch sử có thể được lưu trong schema database riêng. Khi dùng schema database tách biệt, node migration có thể mang thêm `migrationTarget` để phân biệt database đích. Tính năng schema database riêng yêu cầu Neo4j Enterprise theo điều kiện phiên bản được tài liệu công cụ quy định; database lưu lịch sử phải tồn tại và user cần quyền ghi.
+When managing multiple databases, history can be stored in a separate schema database. When using a separate schema database, migration nodes can additionally carry `migrationTarget` to distinguish the target database. The separate schema database feature requires Neo4j Enterprise according to the version conditions specified in the tool's documentation; the history database must exist and the user needs write permissions.
 
-## 10. Checksum giúp phát hiện migration bị sửa
+## 10. Checksums Help Detect Modified Migrations
 
-Checksum là dấu kiểm tra được tính từ nội dung migration. Khi một versioned migration đã chạy, checksum được ghi vào lịch sử. Khi công cụ phát hiện cùng version nhưng nội dung local đã đổi, nó có thể từ chối tiếp tục vì lịch sử không còn khớp với script.
+A checksum is a digest computed from the migration's contents. Once a versioned migration has run, its checksum is recorded in the history. When the tool detects the same version with changed local contents, it can refuse to proceed because the history no longer matches the script.
 
-Ví dụ:
+Example:
 
 ```text
-Database đã ghi nhận:
+Database recorded:
 V002__Add_normalized_name.cypher
 checksum = A
 
-Source code hiện tại:
+Current source code:
 V002__Add_normalized_name.cypher
 checksum = B
 ```
 
-Nếu `A` khác `B`, cần điều tra thay đổi. Có thể file đã bị chỉnh sửa nhầm, source code bị checkout sai commit hoặc một môi trường đã chạy migration từ phiên bản artifact khác.
+If `A` differs from `B`, the change must be investigated. The file may have been edited accidentally, the source code checked out at the wrong commit, or an environment may have run migrations from a different artifact version.
 
-Quy tắc làm việc:
+Working rules:
 
-1. Không chỉnh sửa migration `V` đã áp dụng ở bất kỳ môi trường dùng chung nào.
-2. Tạo version mới để sửa logic hoặc bổ sung thay đổi.
-3. Không xóa file migration cũ khỏi repository chỉ vì muốn làm gọn thư mục.
-4. Review checksum mismatch như một lỗi phát hành cần điều tra, không tự động bỏ qua.
+1. Do not edit a `V` migration that has already been applied in any shared environment.
+2. Create a new version to fix logic or add changes.
+3. Do not delete old migration files from the repository just to tidy up the directory.
+4. Review a checksum mismatch as a release error requiring investigation, rather than ignoring it automatically.
 
-Với repeatable migration, checksum thay đổi là tín hiệu để áp dụng lại theo thiết kế của loại migration đó. Điều này không có nghĩa mọi migration versioned đều được phép sửa.
+For repeatable migrations, a changed checksum is the signal to reapply them by design. This does not mean versioned migrations are allowed to be edited.
 
-## 11. Thứ tự thực thi và migration out-of-order
+## 11. Execution Order and Out-of-Order Migrations
 
-Neo4j-Migrations áp dụng các migration theo thứ tự phiên bản. Mặc định, công cụ không cho phép thêm một migration có version cũ hơn vào sau khi database đã chạy qua các version mới hơn.
+Neo4j-Migrations applies migrations in version order. By default, the tool does not allow adding a migration with an older version after the database has already run newer versions.
 
-Ví dụ database đã chạy tới `V005`. Sau đó một nhánh feature được merge và bổ sung `V003`. Khi validate hoặc migrate, công cụ có thể báo chuỗi migration không hợp lệ vì version cũ xuất hiện sau version mới đã áp dụng.
+For example, the database has already run up to `V005`. Later, a feature branch is merged adding `V003`. During validate or migrate, the tool can report an invalid migration chain because an older version appeared after newer applied versions.
 
-Để tránh tình huống này:
+To avoid this situation:
 
-- Dành vùng version cho từng nhánh hoặc phối hợp version trước khi merge.
-- Đặt version mới sau version cuối cùng đã được phát hành.
-- Validate migration chain trong CI trước khi triển khai.
-- Không bật `out-of-order` chỉ để bỏ qua lỗi thứ tự.
+- Reserve version ranges for branches or coordinate versions before merging.
+- Place new versions after the latest released version.
+- Validate the migration chain in CI before deployment.
+- Do not enable `out-of-order` merely to bypass ordering errors.
 
-Neo4j-Migrations có tùy chọn cho phép out-of-order, nhưng mặc định là tắt. Chỉ bật khi đã hiểu tác động của việc chèn migration vào chuỗi lịch sử và có quy trình kiểm soát rõ ràng.
+Neo4j-Migrations has an option to allow out-of-order migrations, but it is disabled by default. Enable it only when you understand the impact of inserting migrations into the history chain and have a clear control process.
 
-## 12. Transaction khi chạy một Cypher migration
+## 12. Transactions When Running a Cypher Migration
 
-Theo mặc định, các statement trong một Cypher migration được chạy trong cùng một transaction (`PER_MIGRATION`). Nếu một thao tác thất bại, toàn bộ migration có thể rollback theo transaction scope đó.
+By default, statements within a Cypher migration are executed in a single transaction (`PER_MIGRATION`). If one operation fails, the entire migration can roll back within that transaction scope.
 
-Ví dụ script có hai statement:
+Example script with two statements:
 
 ```cypher
 CREATE CONSTRAINT person_code_unique IF NOT EXISTS
@@ -339,25 +339,25 @@ FOR (p:Person)
 ON (p.name);
 ```
 
-Mặc định, công cụ thực thi cả script như một đơn vị transaction. Trong một số trường hợp DDL, ví dụ tạo database hoặc thao tác không thể kết hợp với DML trong cùng transaction, cần chọn `PER_STATEMENT` để mỗi statement có transaction scope riêng.
+By default, the tool executes the whole script as a single transaction unit. In some DDL cases, such as creating a database or operations that cannot be combined with DML in the same transaction, you need to choose `PER_STATEMENT` so each statement has its own transaction scope.
 
-| Transaction mode | Hành vi |
+| Transaction mode | Behavior |
 |---|---|
-| `PER_MIGRATION` | Tất cả statement trong một script nằm trong một transaction; mặc định và thường an toàn hơn cho migration thông thường |
-| `PER_STATEMENT` | Mỗi statement chạy trong transaction riêng; phù hợp với một số DDL yêu cầu tách transaction |
+| `PER_MIGRATION` | All statements in a script run in one transaction; default and usually safer for standard migrations |
+| `PER_STATEMENT` | Each statement runs in its own transaction; suitable for certain DDL statements requiring separate transactions |
 
-Catalog-based migration có cơ chế transaction riêng do cách tạo index/constraint qua API chuyên biệt. Không giả định mọi loại migration đều có cùng transaction semantics.
+Catalog-based migrations have their own transaction mechanism due to how indexes/constraints are created through a dedicated API. Do not assume every migration type shares the same transaction semantics.
 
-Một script có nhiều statement được phân tách bằng dấu `;` theo quy tắc parser của công cụ, thông thường dấu chấm phẩy theo sau bởi newline. Hãy giữ định dạng script rõ ràng để tránh vô tình nối nhiều statement thành một câu lệnh.
+A script with multiple statements is split by `;` according to the tool's parser rules, typically a semicolon followed by a newline. Keep script formatting clean to avoid accidentally merging multiple statements into one.
 
-## 13. Preconditions: assert và assume
+## 13. Preconditions: assert and assume
 
-Neo4j-Migrations hỗ trợ precondition trong Cypher script bằng comment một dòng. Có hai loại:
+Neo4j-Migrations supports preconditions in Cypher scripts via single-line comments. There are two kinds:
 
-- `// assert ...`: điều kiện bắt buộc. Nếu không thỏa, migration bị dừng với lỗi.
-- `// assume ...`: điều kiện mềm. Nếu không thỏa, script được bỏ qua và không được thêm vào migration chain.
+- `// assert ...`: mandatory condition. If not met, the migration stops with an error.
+- `// assume ...`: soft condition. If not met, the script is skipped and not added to the migration chain.
 
-Ví dụ assert phiên bản tối thiểu:
+Example asserting a minimum version:
 
 ```cypher
 // assert that version is ge 5.0
@@ -366,7 +366,7 @@ FOR (p:Person)
 REQUIRE p.code IS UNIQUE;
 ```
 
-Ví dụ giới hạn theo phiên bản Neo4j:
+Example restricting by Neo4j version:
 
 ```cypher
 // assume that version is ge 5.0
@@ -375,13 +375,13 @@ FOR (p:Person)
 ON (p.name);
 ```
 
-Precondition hữu ích khi một migration chỉ phù hợp với một phiên bản hoặc edition cụ thể. Nếu điều kiện có thể thay đổi theo thời gian, cần thiết kế các script thay thế cùng version và precondition loại trừ nhau theo hướng dẫn công cụ; nếu không, một migration đã áp dụng có thể bị thay thế bằng script khác và gây checksum mismatch.
+Preconditions are useful when a migration is only appropriate for a specific version or edition. If the condition can change over time, you must design alternative scripts with the same version and mutually exclusive preconditions according to the tool's documentation; otherwise, an applied migration could be replaced by another script and cause a checksum mismatch.
 
-## 14. Cấu hình Neo4j-Migrations trong Spring Boot
+## 14. Configuring Neo4j-Migrations in Spring Boot
 
-Neo4j-Migrations cung cấp Spring Boot starter sử dụng Neo4j Driver do Spring Boot quản lý. Starter tự động tìm migration trong `classpath:neo4j/migrations` và chạy các migration pending khi ứng dụng khởi động, nếu migration được bật.
+Neo4j-Migrations provides a Spring Boot starter that uses the Neo4j Driver managed by Spring Boot. The starter automatically looks for migrations in `classpath:neo4j/migrations` and runs pending migrations on application startup, if migrations are enabled.
 
-Dependency Maven:
+Maven dependency:
 
 ```xml
 <dependency>
@@ -391,9 +391,9 @@ Dependency Maven:
 </dependency>
 ```
 
-Chọn phiên bản starter tương thích với Spring Boot, Neo4j Java Driver và Neo4j server của dự án. Không tự lấy version mới nhất mà bỏ qua ma trận tương thích.
+Choose a starter version compatible with the project's Spring Boot, Neo4j Java Driver, and Neo4j server versions. Do not blindly pick the latest version while ignoring the compatibility matrix.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -414,39 +414,39 @@ org:
       transaction-mode: PER_MIGRATION
 ```
 
-Các thuộc tính quan trọng:
+Important properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `org.neo4j.migrations.enabled` | Bật/tắt migration tự động |
-| `org.neo4j.migrations.locations-to-scan` | Danh sách vị trí Cypher/XML migration |
-| `org.neo4j.migrations.packages-to-scan` | Package chứa Java-based migration |
-| `org.neo4j.migrations.validate-on-migrate` | Kiểm tra lịch sử trước khi áp dụng migration; mặc định bật |
-| `org.neo4j.migrations.installed-by` | Người hoặc tiến trình được ghi vào lịch sử migration |
-| `org.neo4j.migrations.transaction-mode` | `PER_MIGRATION` hoặc `PER_STATEMENT` |
-| `org.neo4j.migrations.database` | Database đích cần migrate |
-| `org.neo4j.migrations.schema-database` | Database lưu lịch sử migration nếu dùng cấu hình tách biệt |
-| `org.neo4j.migrations.out-of-order` | Cho phép hoặc từ chối migration sai thứ tự |
+| `org.neo4j.migrations.enabled` | Enables/disables automatic migrations |
+| `org.neo4j.migrations.locations-to-scan` | List of locations for Cypher/XML migrations |
+| `org.neo4j.migrations.packages-to-scan` | Packages containing Java-based migrations |
+| `org.neo4j.migrations.validate-on-migrate` | Validates history before applying migrations; enabled by default |
+| `org.neo4j.migrations.installed-by` | Person or process recorded in the migration history |
+| `org.neo4j.migrations.transaction-mode` | `PER_MIGRATION` or `PER_STATEMENT` |
+| `org.neo4j.migrations.database` | Target database to migrate |
+| `org.neo4j.migrations.schema-database` | Database storing migration history when using a separate configuration |
+| `org.neo4j.migrations.out-of-order` | Allows or rejects out-of-order migrations |
 
-Nếu muốn chạy migration từ một vị trí khác, cập nhật `locations-to-scan`. Nếu tắt `enabled`, starter không tự áp dụng migration khi khởi động; ứng dụng vẫn có thể quản lý migration bằng CLI hoặc pipeline riêng.
+If you want to run migrations from a different location, update `locations-to-scan`. If `enabled` is disabled, the starter will not automatically apply migrations on startup; the application can still manage migrations via the CLI or a separate pipeline.
 
-## 15. Thực thi migration bằng CLI
+## 15. Executing Migrations with the CLI
 
-Ngoài chạy khi Spring Boot khởi động, Neo4j-Migrations cung cấp CLI để kiểm tra và áp dụng migration độc lập. Cách này hữu ích khi muốn tách việc triển khai database khỏi việc khởi động application instance.
+In addition to running at Spring Boot startup, Neo4j-Migrations provides a CLI to inspect and apply migrations independently. This approach is useful when you want to decouple database deployment from starting application instances.
 
-Các lệnh thường dùng:
+Common commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `info` | Xem migration local, migration đã áp dụng và migration pending |
-| `validate` | Kiểm tra version, thứ tự và checksum của lịch sử |
-| `migrate` hoặc `apply` | Áp dụng migration còn thiếu |
-| `repair` | Sửa migration chain metadata trong tình huống cần phục hồi |
-| `delete` | Xóa một migration entry khỏi lịch sử quản lý |
-| `clean` | Xóa metadata do Neo4j-Migrations tạo trong schema database |
-| `run` | Chạy script mà không ghi nó vào migration history |
+| `info` | View local migrations, applied migrations, and pending migrations |
+| `validate` | Check version, order, and checksums of the history |
+| `migrate` or `apply` | Apply missing migrations |
+| `repair` | Fix migration chain metadata in recovery scenarios |
+| `delete` | Remove a migration entry from the managed history |
+| `clean` | Remove metadata created by Neo4j-Migrations in the schema database |
+| `run` | Run a script without recording it in the migration history |
 
-Ví dụ quy trình kiểm tra:
+Example verification workflow:
 
 ```bash
 neo4j-migrations info
@@ -455,72 +455,72 @@ neo4j-migrations migrate
 neo4j-migrations info
 ```
 
-CLI có thể dùng `.migration.properties` để lưu các tùy chọn kết nối và vị trí migration thay vì truyền lặp lại trên command line. Thông tin đăng nhập cần lấy từ secret hoặc môi trường triển khai; không đưa password production vào Git hay log.
+The CLI can use `.migration.properties` to store connection options and migration locations instead of passing them repeatedly on the command line. Credentials should be fetched from secrets or the deployment environment; never put production passwords into Git or logs.
 
-`info` mặc định so sánh local với remote, giúp phát hiện migration thiếu, dư hoặc checksum không khớp. Có thể chọn chế độ local hoặc remote để kiểm tra riêng một phía.
+`info` compares local and remote by default, helping detect missing migrations, extra migrations, or checksum mismatches. You can select local or remote mode to inspect one side individually.
 
-## 16. Validate, repair và clean có mục đích khác nhau
+## 16. Validate, Repair, and Clean Have Different Purposes
 
 ### Validate
 
-`validate` so sánh migration đã phát hiện ở local với chain đã ghi trong database. Database hợp lệ khi các migration được áp dụng đúng version, đúng thứ tự và checksum khớp. Nên chạy validate trong CI trước khi cho phép deploy.
+`validate` compares locally discovered migrations against the chain recorded in the database. The database is valid when migrations are applied at the right versions, in the right order, and with matching checksums. You should run validate in CI before allowing deployment.
 
 ### Repair
 
-`repair` là thao tác phục hồi lịch sử khi chain không còn khớp với local, ví dụ script bị sửa hoặc file migration bị xóa. Công cụ có thể sửa checksum trong metadata, loại entry không còn script tương ứng hoặc bổ sung entry placeholder theo quy tắc repair.
+`repair` is a history recovery operation when the chain no longer matches local files, such as when a script was edited or a migration file was deleted. The tool can fix checksums in metadata, remove entries that no longer have corresponding scripts, or add placeholder entries according to repair rules.
 
-**Repair không thực thi migration.** Nó chỉ chỉnh sửa chain metadata để đồng bộ lịch sử được ghi nhận với migration local. Vì vậy, không dùng repair như một lệnh để chạy lại các thay đổi Cypher bị thiếu. Chỉ thực hiện sau khi hiểu chính xác trạng thái schema/data và có backup phù hợp.
+**Repair does not execute migrations.** It only adjusts chain metadata to align recorded history with local migrations. Therefore, do not use repair as a command to re-run missing Cypher changes. Perform it only after understanding the exact schema/data state and having an appropriate backup.
 
 ### Clean
 
-`clean` xóa metadata do Neo4j-Migrations quản lý trong schema database, bao gồm migration chain và các thành phần quản lý liên quan. Đây là thao tác có tính phá hủy đối với lịch sử migration. Khi metadata bị xóa, lần chạy sau có thể xem các migration như chưa được áp dụng và thực thi lại chúng.
+`clean` deletes metadata managed by Neo4j-Migrations in the schema database, including the migration chain and related management components. This is a destructive operation for migration history. Once metadata is deleted, the next run may treat migrations as unapplied and execute them again.
 
-Không dùng `clean` như rollback hoặc cách sửa nhanh lỗi checksum trên production. Nếu cần khôi phục lịch sử, xem xét `repair` hoặc `delete` đúng trường hợp sau khi kiểm tra trạng thái database.
+Do not use `clean` as a rollback or a quick fix for checksum errors in production. If history recovery is needed, consider `repair` or `delete` as appropriate after inspecting the database state.
 
-## 17. Không có rollback tự động cho thay đổi graph
+## 17. No Automatic Rollback for Graph Changes
 
-Migration có phiên bản ghi lại thay đổi đã áp dụng, nhưng không tự động tạo một script hoàn tác tương ứng. Một câu lệnh `DROP CONSTRAINT`, `DELETE` hoặc chuyển đổi dữ liệu có thể không đảo ngược được nếu không giữ bản sao dữ liệu cũ.
+Versioned migrations record applied changes, but they do not automatically generate a corresponding undo script. A `DROP CONSTRAINT`, `DELETE`, or data transformation statement may be irreversible if a copy of the old data is not kept.
 
-Khi phát hiện lỗi sau khi triển khai:
+When a bug is discovered after deployment:
 
-1. Xác định migration nào đã chạy ở từng môi trường qua `info` và lịch sử.
-2. Đánh giá dữ liệu bị ảnh hưởng và khả năng khôi phục.
-3. Nếu có thể sửa tiến về phía trước, tạo migration version mới để khắc phục.
-4. Nếu cần khôi phục trạng thái trước đó, dùng backup/restore hoặc kế hoạch phục hồi dữ liệu đã được kiểm thử.
-5. Không chỉnh sửa file versioned đã chạy để biến nó thành migration khác.
+1. Identify which migrations ran in each environment via `info` and history.
+2. Assess the affected data and recoverability.
+3. If it can be fixed forward, create a new migration version to resolve it.
+4. If restoring a previous state is required, use backup/restore or a tested data recovery plan.
+5. Do not edit an already-run versioned file to turn it into a different migration.
 
-Ví dụ, nếu `V002` chuẩn hóa tên sai, hãy tạo `V005__Fix_normalized_name.cypher` để tính lại dữ liệu theo quy tắc đúng. Giữ `V002` nguyên trạng để database mới và database cũ có cùng lịch sử migration.
+For example, if `V002` normalized names incorrectly, create `V005__Fix_normalized_name.cypher` to recompute the data using the correct rule. Keep `V002` intact so new and old databases share the same migration history.
 
-## 18. Quản lý migration cho database đã có dữ liệu
+## 18. Managing Migrations for Databases with Existing Data
 
-Khi đưa migration tool vào một Neo4j database đang hoạt động, không nên giả định rằng database trống. Nếu công cụ chưa có lịch sử migration nhưng các node, index hoặc constraint đã tồn tại, việc áp dụng lại toàn bộ migration có thể gây xung đột hoặc thực hiện data transformation không mong muốn.
+When introducing a migration tool to an active Neo4j database, do not assume the database is empty. If the tool has no migration history yet while nodes, indexes, or constraints already exist, reapplying all migrations could cause conflicts or perform unintended data transformations.
 
-Quy trình tiếp nhận database hiện hữu:
+Onboarding process for an existing database:
 
-1. Sao lưu database và xác định trạng thái schema/data hiện tại.
-2. Liệt kê các constraint, index và quy tắc dữ liệu đã tồn tại.
-3. Xác định migration nào mô tả chính xác trạng thái đã có và migration nào thực sự cần chạy.
-4. Thử nghiệm quy trình tiếp nhận trên bản sao của database.
-5. Chỉ cập nhật migration history theo quy trình được tài liệu đúng phiên bản công cụ hỗ trợ; không tự tạo hoặc sửa node `__Neo4jMigration` bằng Cypher.
-6. Chạy `info` và `validate` để xác nhận lịch sử khớp với script local.
+1. Back up the database and determine the current schema/data state.
+2. List existing constraints, indexes, and data rules.
+3. Identify which migrations accurately describe the existing state and which ones actually need to run.
+4. Test the onboarding process on a copy of the database.
+5. Update migration history only through the procedure supported by the exact tool version's documentation; do not manually create or edit `__Neo4jMigration` nodes using Cypher.
+6. Run `info` and `validate` to confirm the history matches local scripts.
 
-Không nhầm `repair` với baseline. `repair` chỉnh sửa metadata chain và không tự xác minh rằng mọi thay đổi schema/data thực tế đã được thực hiện đúng. Nếu chưa có quy trình tiếp nhận được kiểm thử, hãy dừng trước khi chạy migrate trên production.
+Do not confuse `repair` with baselining. `repair` modifies chain metadata and does not automatically verify that every actual schema/data change was executed properly. Without a tested onboarding process, stop before running migrate on production.
 
-## 19. Tích hợp migration vào CI/CD
+## 19. Integrating Migrations into CI/CD
 
-Migration là một phần của quá trình phát hành database. Một pipeline có thể tổ chức như sau:
+Migrations are part of the database release process. A pipeline can be organized as follows:
 
 ```text
-Commit source code và Cypher scripts
+Commit source code and Cypher scripts
               |
               v
        Review migration
               |
               v
-       Build và test app
+       Build and test app
               |
               v
-  Tạo Neo4j database kiểm thử
+  Create test Neo4j database
               |
               v
        info + validate
@@ -529,86 +529,86 @@ Commit source code và Cypher scripts
         migrate/apply
               |
               v
-    Integration test với SDN
+    Integration tests with SDN
               |
               v
-      Validate sau migrate
+      Validate after migrate
               |
               v
       Deploy application
 ```
 
-Một số nguyên tắc triển khai:
+Some deployment principles:
 
-- Chạy migration trong một deployment job có quyền ghi schema, không cấp quyền đó rộng rãi cho mọi application instance nếu không cần.
-- Chọn một nơi chịu trách nhiệm áp dụng migration: CLI/Maven job hoặc Spring Boot startup. Tránh cấu hình hai quy trình độc lập cùng chạy một lần phát hành.
-- Dùng `validate` để phát hiện checksum mismatch và migration bị thiếu trước khi deploy.
-- Kiểm thử migration trên database có dữ liệu đại diện, không chỉ database rỗng.
-- Theo dõi log phiên bản đã áp dụng và lưu lại artifact chứa đúng migration scripts của bản phát hành.
-- Có backup và kế hoạch phục hồi trước các migration xóa hoặc biến đổi dữ liệu lớn.
+- Run migrations in a deployment job with schema write privileges, rather than granting those privileges broadly to all application instances unnecessarily.
+- Choose one place responsible for applying migrations: a CLI/Maven job or Spring Boot startup. Avoid configuring two independent processes running concurrently for the same release.
+- Use `validate` to detect checksum mismatches and missing migrations before deploying.
+- Test migrations against a database with representative data, not only an empty database.
+- Monitor logs of applied versions and archive artifacts containing the exact migration scripts for the release.
+- Have backups and recovery plans before migrations that delete or heavily transform data.
 
-Neo4j-Migrations có cơ chế khóa khi quản lý chain, nhưng pipeline vẫn nên có một bước migration rõ ràng và có thể quan sát để tránh nhiều hệ thống triển khai cạnh tranh nhau.
+Neo4j-Migrations has a locking mechanism when managing the chain, but the pipeline should still have a clear, observable migration step to avoid competing deployment systems.
 
-## 20. Kiểm tra trạng thái migration bằng Cypher
+## 20. Inspecting Migration Status with Cypher
 
-Neo4j-Migrations cho phép truy vấn subgraph lịch sử, nhưng chain này do công cụ sở hữu và không nên bị thay đổi thủ công. Có thể dùng truy vấn đọc để quan sát các node metadata:
+Neo4j-Migrations allows querying the history subgraph, though this chain is owned by the tool and should not be modified manually. You can use a read query to inspect the metadata nodes:
 
 ```cypher
 MATCH (migration:__Neo4jMigration)
 RETURN properties(migration) AS migration;
 ```
 
-Tên property cụ thể và cấu trúc chain có thể phụ thuộc phiên bản công cụ và việc có dùng schema database riêng hay không. Trong vận hành thường ngày, nên ưu tiên lệnh `info` vì công cụ đã biết cách diễn giải chain, version, target database và trạng thái pending/applied.
+Specific property names and chain structure may depend on the tool version and whether a separate schema database is used. In day-to-day operations, prefer the `info` command because the tool already knows how to interpret the chain, versions, target database, and pending/applied status.
 
-Không viết Cypher cập nhật trực tiếp các node migration để sửa checksum hoặc đánh dấu một script là đã chạy. Thao tác đó có thể làm mất tính nhất quán giữa checksum, thứ tự và chain metadata.
+Do not write Cypher to directly update migration nodes to fix checksums or mark a script as executed. Doing so can break consistency among checksums, order, and chain metadata.
 
-## 21. Lỗi thường gặp
+## 21. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Migration không được tìm thấy | Sai thư mục hoặc tên file không đúng convention | Kiểm tra `locations-to-scan` và tên `V...__...cypher` |
-| Migration chạy lại ngoài ý muốn | Xóa lịch sử hoặc dùng `run` không ghi metadata | Kiểm tra history; dùng `migrate/apply` cho migration được quản lý |
-| Checksum mismatch | Script `V` đã bị sửa sau khi áp dụng | Khôi phục script cũ hoặc tạo migration mới; không sửa lịch sử tùy tiện |
-| Version cũ xuất hiện sau version mới | Migration được merge out-of-order | Sắp xếp lại quy trình phát hành; không bật out-of-order để che lỗi |
-| Constraint không tạo được | Dữ liệu hiện tại có giá trị trùng hoặc null không phù hợp | Kiểm tra và làm sạch dữ liệu trước migration |
-| Repeatable migration tạo dữ liệu trùng | Script `R` không idempotent | Dùng `MERGE`, `SET` hoặc thiết kế lại để có thể chạy nhiều lần |
-| Script có DDL và DML thất bại trong cùng transaction | Một số DDL yêu cầu transaction riêng | Xem xét `PER_STATEMENT` và kiểm thử trên phiên bản Neo4j mục tiêu |
-| Spring Boot không tìm thấy migration | Resource không nằm trong classpath mặc định | Đặt dưới `src/main/resources/neo4j/migrations` hoặc cấu hình location |
-| `repair` chạy xong nhưng schema vẫn sai | Repair chỉ chỉnh migration chain metadata | Thực hiện migration thật hoặc khắc phục schema/data bằng version mới |
-| `clean` khiến migration chạy lại | Metadata chain đã bị xóa | Chỉ dùng clean có chủ đích trên môi trường được phép |
+| Migration not found | Wrong directory or file name does not follow convention | Check `locations-to-scan` and `V...__...cypher` naming |
+| Migration re-runs unexpectedly | History was deleted or `run` was used without recording metadata | Inspect history; use `migrate/apply` for managed migrations |
+| Checksum mismatch | A `V` script was modified after being applied | Restore the old script or create a new migration; do not arbitrarily edit history |
+| Older version appears after newer version | Migration was merged out-of-order | Reorganize the release process; do not enable out-of-order to hide errors |
+| Constraint creation fails | Existing data has duplicates or incompatible nulls | Inspect and clean data before the migration |
+| Repeatable migration creates duplicate data | `R` script is not idempotent | Use `MERGE`, `SET`, or redesign it to run safely multiple times |
+| Script with DDL and DML fails in one transaction | Some DDL statements require a separate transaction | Consider `PER_STATEMENT` and test on the target Neo4j version |
+| Spring Boot cannot find migrations | Resources are not in the default classpath | Place under `src/main/resources/neo4j/migrations` or configure location |
+| `repair` finishes but schema is still wrong | Repair only modifies migration chain metadata | Run the actual migration or fix schema/data with a new version |
+| `clean` causes migrations to re-run | Chain metadata was deleted | Use clean intentionally only in permitted environments |
 
-## 22. Quy trình triển khai một migration mới
+## 22. Workflow for Deploying a New Migration
 
-1. Xác định thay đổi schema hoặc data mà ứng dụng cần.
-2. Chọn version tiếp theo và loại `V` hoặc `R` phù hợp.
-3. Tạo Cypher script đúng convention trong thư mục migration.
-4. Thiết kế câu lệnh an toàn với trạng thái dữ liệu thực tế; kiểm tra uniqueness, null và relationship cũ.
-5. Nếu là repeatable migration, bảo đảm script idempotent.
-6. Chạy migration trên database kiểm thử có dữ liệu đại diện.
-7. Chạy `info`, `validate` và integration test với entity/repository SDN.
-8. Review tác động transaction, index build, thời gian backfill và khả năng tương thích ứng dụng cũ.
-9. Phát hành migration cùng artifact ứng dụng hoặc qua migration job được kiểm soát.
-10. Kiểm tra lịch sử sau triển khai và theo dõi log.
+1. Identify the schema or data change required by the application.
+2. Choose the next version and the appropriate `V` or `R` type.
+3. Create the Cypher script following the naming convention in the migration directory.
+4. Design statements safely for the actual data state; check uniqueness, nulls, and legacy relationships.
+5. If it is a repeatable migration, ensure the script is idempotent.
+6. Run the migration on a test database with representative data.
+7. Run `info`, `validate`, and integration tests with SDN entities/repositories.
+8. Review transaction impact, index build, backfill duration, and backward compatibility with older application versions.
+9. Release the migration alongside the application artifact or via a controlled migration job.
+10. Check history after deployment and monitor logs.
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-1. Vì sao SDN entity mapping không thay thế migration có phiên bản?
-2. Cấu trúc tên `V001__Create_person_constraints.cypher` gồm những phần nào?
-3. Vì sao không được sửa versioned migration sau khi đã áp dụng?
-4. Repeatable migration `R` khác versioned migration `V` ở điểm nào?
-5. Vì sao script repeatable phải idempotent?
-6. Neo4j-Migrations lưu lịch sử thực thi dưới dạng cấu trúc gì trong database?
-7. Checksum giúp phát hiện vấn đề nào?
-8. Khác biệt giữa `validate`, `repair` và `clean` là gì?
-9. Khi nào nên chọn `PER_MIGRATION` và khi nào cần `PER_STATEMENT`?
-10. Vì sao không nên dùng `repair` như một cách thực thi lại migration?
-11. Cần lưu ý gì khi áp dụng migration tool vào database đã tồn tại dữ liệu?
-12. Làm thế nào tích hợp validate và migrate vào CI/CD?
+1. Why does SDN entity mapping not replace versioned migrations?
+2. What parts make up the name `V001__Create_person_constraints.cypher`?
+3. Why must a versioned migration not be modified after it has been applied?
+4. How does a repeatable migration `R` differ from a versioned migration `V`?
+5. Why must a repeatable script be idempotent?
+6. What structure does Neo4j-Migrations use to store execution history in the database?
+7. What problem does a checksum help detect?
+8. What is the difference between `validate`, `repair`, and `clean`?
+9. When should `PER_MIGRATION` be chosen and when is `PER_STATEMENT` needed?
+10. Why should `repair` not be used as a way to re-execute migrations?
+11. What precautions are needed when applying a migration tool to a database with existing data?
+12. How can validate and migrate be integrated into CI/CD?
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j-Migrations — Documentation](https://michael-simons.github.io/neo4j-migrations/current/)
-- [Neo4j-Migrations — Concepts và naming conventions](https://neo4j.com/labs/neo4j-migrations/2.0/concepts/)
-- [Neo4j-Migrations — Usage: migrate, info, validate và repair](https://neo4j.com/labs/neo4j-migrations/2.1/usage/)
+- [Neo4j-Migrations — Concepts and naming conventions](https://neo4j.com/labs/neo4j-migrations/2.0/concepts/)
+- [Neo4j-Migrations — Usage: migrate, info, validate and repair](https://neo4j.com/labs/neo4j-migrations/2.1/usage/)
 - [Neo4j-Migrations — Spring Boot Starter](https://github.com/michael-simons/neo4j-migrations)
 - [Spring Data Neo4j — Reference Documentation](https://docs.spring.io/spring-data/neo4j/reference/)

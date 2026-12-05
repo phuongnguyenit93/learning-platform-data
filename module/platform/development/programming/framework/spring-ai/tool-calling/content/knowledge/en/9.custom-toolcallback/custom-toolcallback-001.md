@@ -1,50 +1,50 @@
-# Hợp đồng của ToolCallback và trách nhiệm khi tự triển khai
+# ToolCallback Contract and Responsibilities When Implementing Your Own
 
-`ToolCallback` là điểm mở rộng cấp thấp của Spring AI để kết nối một định nghĩa công cụ với mã thực thi của ứng dụng. Khi dùng `@Tool` hoặc `MethodToolCallback`, framework giúp chuyển một phương thức Java thành callback. Khi tự triển khai `ToolCallback`, bạn chịu trách nhiệm trực tiếp hơn: công bố hợp đồng cho mô hình, nhận và phân tích JSON arguments, thực thi nghiệp vụ, sử dụng context nếu có, chuyển kết quả thành chuỗi và xử lý lỗi an toàn.
+`ToolCallback` is Spring AI's low-level extension point for connecting a tool definition to application execution code. When using `@Tool` or `MethodToolCallback`, the framework helps turn a Java method into a callback. When implementing `ToolCallback` yourself, you take direct responsibility for: publishing the contract to the model, receiving and parsing JSON arguments, executing business logic, using context if available, converting the result into a string, and handling errors safely.
 
-Tự triển khai callback phù hợp khi công cụ không chỉ là một lời gọi hàm đơn giản, chẳng hạn cần giao tiếp với một giao thức riêng, chuyển đổi dữ liệu đặc thù, định tuyến theo cấu hình hoặc kết hợp nhiều bước trong một adapter. Đây cũng là cách để tích hợp một hệ thống bên ngoài khi không có phương thức Java phù hợp để bọc bằng `MethodToolCallback`.
+Implementing a custom callback is suitable when the tool is more than a simple method call—for example, when it needs to communicate with a custom protocol, perform specialized data transformations, route based on configuration, or combine multiple steps inside an adapter. It is also the way to integrate an external system when there is no suitable Java method to wrap with `MethodToolCallback`.
 
-Tuy nhiên, `ToolCallback` không phải nơi để bỏ qua các quy tắc của ứng dụng. Callback vẫn phải kiểm tra dữ liệu, quyền truy cập, giới hạn tài nguyên, tính lặp an toàn và bảo vệ thông tin nhạy cảm. Mô hình chỉ đề xuất lời gọi theo định nghĩa công cụ; ứng dụng mới quyết định và thực thi hành động.
+However, `ToolCallback` is not a place to bypass application rules. The callback must still validate data, access permissions, resource limits, safe idempotency, and protection of sensitive information. The model only proposes a call according to the tool definition; the application decides and executes the action.
 
-## Hợp đồng ToolCallback gồm những gì?
+## What Does the ToolCallback Contract Include?
 
-Ở mức API, một callback cung cấp định nghĩa công cụ và một điểm thực thi. Các phiên bản Spring AI hiện hành biểu diễn hợp đồng cơ bản qua `getToolDefinition()` và `call(String toolInput)`; API cũng có thể cung cấp overload nhận `ToolContext` để chuyển dữ liệu theo từng lần gọi. Hãy kiểm tra chữ ký thực tế của release line đang dùng trước khi triển khai.
+At the API level, a callback provides a tool definition and an execution entry point. Current Spring AI versions express the core contract via `getToolDefinition()` and `call(String toolInput)`; the API may also provide an overload accepting `ToolContext` to pass per-call data. Check the actual signatures of the release line you are using before implementing.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `getToolDefinition()` | Trả về tên, mô tả và schema đầu vào mà mô hình nhìn thấy. |
-| `getToolMetadata()` | Cung cấp metadata điều khiển cách framework xử lý công cụ, chẳng hạn `returnDirect`; phương thức có metadata mặc định trong API hiện hành. |
-| `call(String toolInput)` | Nhận JSON arguments dưới dạng chuỗi, kiểm tra và thực thi chức năng của công cụ. |
-| `call(String toolInput, ToolContext toolContext)` | Nhận thêm ngữ cảnh do ứng dụng cung cấp, tách biệt với JSON arguments do mô hình tạo. Trong API hiện hành, overload mặc định chỉ chuyển tiếp sang `call(String)`; callback cần context phải override overload này. |
-| Giá trị trả về `String` | Biểu diễn kết quả thực thi để Spring AI gửi lại cho mô hình dưới dạng tool result. |
+| `getToolDefinition()` | Returns the name, description, and input schema that the model sees. |
+| `getToolMetadata()` | Provides metadata controlling how the framework handles the tool, such as `returnDirect`; the method has default metadata in the current API. |
+| `call(String toolInput)` | Receives JSON arguments as a string, validates them, and executes the tool's functionality. |
+| `call(String toolInput, ToolContext toolContext)` | Receives additional application-provided context, separate from the model-generated JSON arguments. In the current API, the default overload simply forwards to `call(String)`; callbacks that need context must override this overload. |
+| `String` return value | Represents the execution result so Spring AI can send it back to the model as the tool result. |
 
-Một callback phải giữ cho định nghĩa và phần thực thi đồng bộ. Nếu schema nói có trường `customerId` nhưng code lại đọc `accountId`, lời gọi có thể thất bại khi chạy. Nếu schema cho phép một hành động mà code không hỗ trợ, mô hình có thể liên tục yêu cầu thao tác không thể thực hiện.
+A callback must keep its definition and execution in sync. If the schema specifies a `customerId` field but the code reads `accountId`, the call can fail at runtime. If the schema allows an action that the code does not support, the model may repeatedly request an operation that cannot be performed.
 
-`getToolMetadata()` khác với `ToolDefinition`: metadata không phải schema gửi cho mô hình. Ví dụ, `ToolMetadata.builder().returnDirect(true).build()` yêu cầu framework trả kết quả công cụ trực tiếp cho caller thay vì gửi kết quả lại mô hình để tạo câu trả lời tiếp theo. Chỉ bật chế độ này khi kết quả công cụ đã là đầu ra cuối cùng. Nếu một lượt có nhiều tool call, `returnDirect` chỉ được áp dụng khi tất cả công cụ trong lượt đều đặt giá trị này.
+`getToolMetadata()` differs from `ToolDefinition`: metadata is not the schema sent to the model. For example, `ToolMetadata.builder().returnDirect(true).build()` instructs the framework to return the tool result directly to the caller instead of sending the result back to the model to generate a follow-up response. Only enable this mode when the tool result is already the final output. If a turn has multiple tool calls, `returnDirect` is only applied when all tools in that turn set this value.
 
-## Vòng đời của một lời gọi công cụ
+## Lifecycle of a Tool Call
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng đăng ký ToolCallback"] --> B["Spring AI lấy ToolDefinition"]
-    B --> C["Định nghĩa công cụ được gửi tới mô hình"]
-    C --> D["Mô hình tạo tool call và JSON arguments"]
-    D --> E["Spring AI gọi callback"]
-    E --> F["Parse JSON và kiểm tra đầu vào"]
-    F --> G["Áp dụng quyền và quy tắc nghiệp vụ"]
-    G --> H["Thực thi dịch vụ"]
-    H --> I["Serialize kết quả thành String"]
-    I --> J["Spring AI gửi tool result cho mô hình"]
-    J --> K["Mô hình tạo phản hồi tiếp theo"]
+    A["Application registers ToolCallback"] --> B["Spring AI retrieves ToolDefinition"]
+    B --> C["Tool definition is sent to the model"]
+    C --> D["Model generates tool call and JSON arguments"]
+    D --> E["Spring AI invokes the callback"]
+    E --> F["Parse JSON and validate input"]
+    F --> G["Apply permissions and business rules"]
+    G --> H["Execute service"]
+    H --> I["Serialize result to String"]
+    I --> J["Spring AI sends tool result to the model"]
+    J --> K["Model generates follow-up response"]
 ```
 
-Callback không tự quyết định mô hình sẽ chọn nó hay không. Callback cũng không tự gửi yêu cầu chat tiếp theo. Thành phần điều phối của Spring AI quản lý chu trình gọi công cụ và tiếp tục hội thoại; callback chịu trách nhiệm cho một lần thực thi công cụ.
+A callback does not decide on its own whether the model will select it. Nor does it send the next chat request itself. Spring AI's orchestration component manages the tool-calling loop and continues the conversation; the callback is responsible for a single tool execution.
 
-## ToolDefinition là hợp đồng công khai
+## ToolDefinition as the Public Contract
 
-`ToolDefinition` mô tả công cụ trước khi mô hình gọi. Tối thiểu, tên cần ổn định và phân biệt được, description cần nói rõ chức năng và điều kiện sử dụng, còn input schema phải mô tả đúng JSON arguments mà callback chấp nhận.
+`ToolDefinition` describes the tool before the model calls it. At minimum, the name must be stable and distinguishable, the description must clearly state the functionality and conditions of use, and the input schema must accurately describe the JSON arguments the callback accepts.
 
-Ví dụ schema cho công cụ tra cứu khách hàng:
+Example schema for a customer lookup tool:
 
 ```json
 {
@@ -52,7 +52,7 @@ Ví dụ schema cho công cụ tra cứu khách hàng:
   "properties": {
     "customerId": {
       "type": "string",
-      "description": "Mã khách hàng do hệ thống cấp"
+      "description": "System-assigned customer ID"
     }
   },
   "required": ["customerId"],
@@ -60,21 +60,21 @@ Ví dụ schema cho công cụ tra cứu khách hàng:
 }
 ```
 
-Schema trên nói mô hình chỉ cần tạo `customerId`. Nó không chứa `userId`, `tenantId`, quyền truy cập hay token. Những thông tin này phải đến từ ứng dụng qua ngữ cảnh đáng tin cậy hoặc được xác định lại trong service.
+The schema above states that the model only needs to generate `customerId`. It does not contain `userId`, `tenantId`, permissions, or tokens. That information must come from the application via trusted context or be resolved again in the service.
 
-Có thể xây dựng định nghĩa bằng builder:
+The definition can be built using a builder:
 
 ```java
 ToolDefinition definition = ToolDefinition.builder()
         .name("lookupCustomer")
-        .description("Tra cứu thông tin cơ bản của khách hàng mà người dùng hiện tại có quyền xem.")
+        .description("Look up basic information of a customer that the current user has permission to view.")
         .inputSchema("""
                 {
                   "type": "object",
                   "properties": {
                     "customerId": {
                       "type": "string",
-                      "description": "Mã khách hàng do hệ thống cấp"
+                      "description": "System-assigned customer ID"
                     }
                   },
                   "required": ["customerId"]
@@ -83,22 +83,22 @@ ToolDefinition definition = ToolDefinition.builder()
         .build();
 ```
 
-Đây là ví dụ theo API builder phổ biến; hãy kiểm tra package và chữ ký builder trong phiên bản Spring AI của dự án. Schema gửi tới provider có thể chỉ hỗ trợ một tập con JSON Schema. Các khóa như `additionalProperties`, `format`, `oneOf`, ràng buộc số lượng hoặc cấu trúc lồng nhau cần được kiểm tra theo provider mục tiêu.
+This is an example following the common builder API; check the package and builder signatures in your project's Spring AI version. The schema sent to a provider may only support a subset of JSON Schema. Keywords such as `additionalProperties`, `format`, `oneOf`, numeric constraints, or nested structures should be verified against the target provider.
 
-### Quy tắc giữ schema và code đồng bộ
+### Rules for Keeping Schema and Code in Sync
 
-- Mỗi thuộc tính trong schema phải có cách ánh xạ rõ ràng sang DTO hoặc logic đọc arguments.
-- Trường bắt buộc trong schema phải được kiểm tra lại khi thực thi.
-- Trường optional cần có quy tắc xử lý khi bị thiếu và khi mang giá trị null.
-- Kiểu dữ liệu, enum, đơn vị và định dạng ngày giờ phải khớp với cách ứng dụng chuyển đổi.
-- Không quảng bá trường mà callback bỏ qua hoặc không hỗ trợ.
-- Kiểm tra schema thực tế được gửi tới model provider sau khi nâng cấp Spring AI hoặc thay provider.
+- Every property in the schema must have a clear mapping to a DTO or argument-reading logic.
+- Required fields in the schema must be re-validated at execution time.
+- Optional fields must have defined rules for handling missing values and null values.
+- Data types, enums, units, and date/time formats must match how the application converts them.
+- Do not advertise fields that the callback ignores or does not support.
+- Inspect the actual schema sent to the model provider after upgrading Spring AI or switching providers.
 
-Schema giúp mô hình tạo dữ liệu đúng hình dạng. Nó không thay thế validation nghiệp vụ và không bảo đảm JSON do mô hình sinh luôn hợp lệ.
+The schema helps the model produce data in the right shape. It does not replace business validation and does not guarantee that model-generated JSON is always valid.
 
-## Tự triển khai ToolCallback
+## Implementing ToolCallback Yourself
 
-Ví dụ dưới đây minh họa callback tra cứu khách hàng. Callback nhận JSON, chuyển thành DTO, lấy `userId` từ `ToolContext`, gọi service kiểm tra quyền rồi serialize kết quả thành JSON string.
+The example below demonstrates a customer lookup callback. The callback receives JSON, converts it into a DTO, retrieves `userId` from `ToolContext`, calls a service that checks permissions, and serializes the result into a JSON string.
 
 ```java
 @Component
@@ -115,7 +115,7 @@ public class CustomerLookupTool implements ToolCallback {
         this.customerQueryService = customerQueryService;
         this.toolDefinition = ToolDefinition.builder()
                 .name("lookupCustomer")
-                .description("Tra cứu thông tin cơ bản của khách hàng mà người dùng hiện tại có quyền xem.")
+                .description("Look up basic information of a customer that the current user has permission to view.")
                 .inputSchema("""
                         {
                           "type": "object",
@@ -161,58 +161,58 @@ public class CustomerLookupTool implements ToolCallback {
             return objectMapper.writeValueAsString(customer);
         }
         catch (Exception ex) {
-            // Trong ứng dụng thật, ghi log kỹ thuật theo requestId và không log JSON nhạy cảm.
+            // In a real application, log technical details by requestId and do not log sensitive JSON.
             throw new ToolExecutionException(
                     this.toolDefinition,
-                    new IllegalStateException("Không thể thực thi công cụ tra cứu khách hàng")
+                    new IllegalStateException("Unable to execute the customer lookup tool")
             );
         }
     }
 
     private void validate(CustomerLookupInput input) {
         if (input == null || input.customerId() == null || input.customerId().isBlank()) {
-            throw new IllegalArgumentException("Thiếu mã khách hàng");
+            throw new IllegalArgumentException("Missing customer ID");
         }
     }
 
     private String requireString(Map<String, Object> context, String key) {
         Object value = context.get(key);
         if (!(value instanceof String text) || text.isBlank()) {
-            throw new IllegalStateException("Thiếu context hợp lệ: " + key);
+            throw new IllegalStateException("Missing valid context: " + key);
         }
         return text;
     }
 }
 ```
 
-DTO đầu vào được khai báo riêng:
+The input DTO is declared separately:
 
 ```java
 public record CustomerLookupInput(String customerId) {
 }
 ```
 
-Ví dụ giả định release line Spring AI đang dùng có overload `call(String, ToolContext)`. Nếu phiên bản của dự án định nghĩa khác, hãy triển khai đúng interface thực tế và chuyển context qua cơ chế mà phiên bản đó hỗ trợ. Nếu callback không cần context, chỉ cần `call(String)` và không cần tạo overload giả định.
+This example assumes the Spring AI release line in use has the `call(String, ToolContext)` overload. If your project's version defines it differently, implement the actual interface and pass context through the mechanism supported by that version. If the callback does not need context, only `call(String)` is needed and you should not invent a hypothetical overload.
 
-Điểm quan trọng: overload `call(String, ToolContext)` mặc định của interface hiện hành chỉ gọi lại `call(String)`; nó không tự đưa context vào logic của callback. Nếu công cụ cần `userId` hoặc `tenantId`, hãy override overload hai tham số như ví dụ. Nếu không override, dữ liệu context có thể bị bỏ qua dù request đã cung cấp context.
+Important point: the default `call(String, ToolContext)` overload in the current interface simply delegates to `call(String)`; it does not automatically pass the context into your callback logic. If the tool needs `userId` or `tenantId`, override the two-parameter overload as shown in the example. If you do not override it, context data can be ignored even when the request provides context.
 
-Trong code minh họa, `CustomerQueryService.findVisibleTo(...)` chịu trách nhiệm kiểm tra quyền truy cập khách hàng. Việc kiểm tra trong callback giúp xác định đầu vào, còn service nên tiếp tục bảo vệ quy tắc nghiệp vụ ở ranh giới dữ liệu.
+In the sample code, `CustomerQueryService.findVisibleTo(...)` is responsible for checking customer access permissions. Validating inside the callback ensures proper input, while the service should continue enforcing business rules at the data boundary.
 
-Bean callback có thể được truyền trực tiếp vào `ChatClient`:
+The callback bean can be passed directly into `ChatClient`:
 
 ```java
 String response = chatClient.prompt()
-        .user("Tra cứu thông tin khách hàng CUS-100")
+        .user("Look up customer information for CUS-100")
         .tools(customerLookupTool)
         .call()
         .content();
 ```
 
-Trong cấu hình Spring AI hiện hành, các bean triển khai `ToolCallback` cũng được resolver mặc định phát hiện để tra cứu theo tên. Dù đăng ký trực tiếp hay qua bean resolver, hãy bảo đảm tên công cụ duy nhất trong tập công cụ được cung cấp cho một yêu cầu.
+In the current Spring AI configuration, beans implementing `ToolCallback` are also discovered by the default resolver for name-based lookup. Whether registered directly or via a bean resolver, ensure tool names are unique within the set of tools provided for a request.
 
-### Khi nào cần ToolMetadata?
+### When Is ToolMetadata Needed?
 
-Nếu kết quả công cụ phải là câu trả lời cuối cùng và không cần mô hình diễn giải thêm, callback có thể cung cấp metadata `returnDirect`:
+If the tool result must be the final answer without requiring further interpretation by the model, the callback can provide `returnDirect` metadata:
 
 ```java
 @Override
@@ -223,183 +223,183 @@ public ToolMetadata getToolMetadata() {
 }
 ```
 
-Đây là lựa chọn theo mục đích sản phẩm, không phải cách xử lý lỗi. Khi không override `getToolMetadata()`, callback dùng metadata mặc định của interface, thường giữ kết quả đi tiếp về mô hình.
+This is a choice driven by product intent, not an error-handling mechanism. When `getToolMetadata()` is not overridden, the callback uses the interface's default metadata, which typically sends the result back to the model.
 
-## Trách nhiệm khi tự triển khai
+## Responsibilities When Implementing Yourself
 
-Khi dùng callback tự viết, ứng dụng phải bảo đảm đầy đủ các trách nhiệm sau:
+When using a custom-written callback, the application must fulfill all of the following responsibilities:
 
-| Trách nhiệm | Việc callback cần làm |
+| Responsibility | What the Callback Needs to Do |
 |---|---|
-| Công bố hợp đồng | Trả về tên, mô tả và schema ổn định qua `getToolDefinition()`. |
-| Phân tích arguments | Parse JSON bằng converter đã cấu hình; từ chối JSON sai cú pháp hoặc sai cấu trúc. |
-| Validation | Kiểm tra trường bắt buộc, độ dài, miền giá trị, enum, quan hệ giữa các trường và giới hạn collection. |
-| Authentication context | Chỉ nhận danh tính từ nguồn ứng dụng đã xác thực, không tin giá trị do mô hình gửi. |
-| Authorization | Kiểm tra quyền trên tài nguyên cụ thể theo user, tenant và trạng thái nghiệp vụ. |
-| Thực thi | Gọi service hoặc adapter; không nhúng toàn bộ nghiệp vụ phức tạp vào đoạn parse JSON. |
-| Chuyển kết quả | Trả `String` có cấu trúc và đủ thông tin cho mô hình, thường là JSON được serialize. |
-| Xử lý lỗi | Phân loại lỗi, giữ log kỹ thuật an toàn và không lộ chi tiết nội bộ trong tool result. |
-| Giới hạn tài nguyên | Áp dụng timeout, giới hạn số phần tử, kích thước đầu vào, rate limit và giới hạn đồng thời. |
-| An toàn đồng thời | Không lưu dữ liệu theo request trong field mutable của callback dùng chung. |
+| Publish contract | Return a stable name, description, and schema via `getToolDefinition()`. |
+| Parse arguments | Parse JSON using the configured converter; reject malformed or structurally invalid JSON. |
+| Validation | Validate required fields, lengths, value ranges, enums, cross-field relationships, and collection limits. |
+| Authentication context | Accept identity only from an authenticated application source; never trust values sent by the model. |
+| Authorization | Check permissions on the specific resource based on user, tenant, and business state. |
+| Execution | Invoke a service or adapter; do not embed complex business logic inside JSON parsing code. |
+| Result conversion | Return a structured `String` with sufficient information for the model, typically serialized JSON. |
+| Error handling | Classify errors, keep technical logs safe, and avoid exposing internal details in the tool result. |
+| Resource limits | Enforce timeouts, item count limits, input size limits, rate limits, and concurrency limits. |
+| Concurrency safety | Do not store per-request data in mutable fields of a shared callback. |
 
-Đây là các phần trách nhiệm thực sự chuyển sang người viết callback. `ToolCallback` cung cấp điểm tích hợp; nó không tự động làm cho phần thực thi tùy chỉnh an toàn.
+These are the real responsibilities shifted to the callback author. `ToolCallback` provides the integration point; it does not automatically make custom execution safe.
 
-## Phân tích và chuyển đổi JSON arguments
+## Parsing and Converting JSON Arguments
 
-`toolInput` là chuỗi JSON. Hãy dùng một `ObjectMapper` hoặc converter được cấu hình bởi ứng dụng, được inject qua constructor. Không tạo `ObjectMapper` mới cho từng lần gọi và không dùng thao tác chuỗi thủ công để lấy giá trị JSON.
+`toolInput` is a JSON string. Use an application-configured `ObjectMapper` or converter, injected via constructor. Do not create a new `ObjectMapper` per call and do not use manual string manipulation to extract JSON values.
 
-Với đầu vào đơn giản, có thể chuyển thành DTO hoặc record. Với cấu trúc lồng nhau, khai báo kiểu cụ thể như `List<FilterItem>` hoặc `SearchCriteria` để converter giữ được thông tin kiểu. Tránh `Map<String, Object>` nếu schema có cấu trúc rõ ràng.
+For simple inputs, you can deserialize into a DTO or record. For nested structures, declare concrete types such as `List<FilterItem>` or `SearchCriteria` so the converter retains type information. Avoid `Map<String, Object>` when the schema has a clear structure.
 
-Sau khi parse, cần kiểm tra:
+After parsing, verify:
 
-- JSON có đúng cú pháp và root có đúng kiểu object không.
-- Các trường bắt buộc có hiện diện và không rỗng không.
-- Kiểu dữ liệu có đúng không; không tự ép chuỗi bất kỳ thành số hoặc ngày tháng.
-- Có trường dư ngoài schema không; chính sách bỏ qua hay từ chối phải nhất quán.
-- Giá trị có nằm trong miền nghiệp vụ và kích thước hợp lý không.
-- Quan hệ giữa các trường có hợp lệ không, ví dụ `fromDate` không sau `toDate`.
+- Whether the JSON is syntactically valid and the root is an object.
+- Whether required fields are present and non-empty.
+- Whether data types match; do not coerce arbitrary strings into numbers or dates.
+- Whether there are extra fields outside the schema; the policy to ignore or reject them must be consistent.
+- Whether values fall within valid business domains and reasonable sizes.
+- Whether cross-field relationships are valid, for example `fromDate` is not after `toDate`.
 
-Không giả định JSON Schema đã ngăn được mọi đầu vào xấu. Provider có thể sinh arguments thiếu, sai kiểu hoặc vượt giới hạn. Callback luôn phải coi arguments là dữ liệu chưa đáng tin cậy.
+Do not assume JSON Schema prevents all bad inputs. A provider may generate missing, mistyped, or out-of-bounds arguments. The callback must always treat arguments as untrusted data.
 
-## ToolContext là dữ liệu do ứng dụng cung cấp
+## ToolContext Is Application-Provided Data
 
-Nếu API có overload nhận `ToolContext`, callback có thể dùng nó để nhận dữ liệu theo request như `userId`, `tenantId`, correlation ID, locale hoặc một phạm vi đã được ứng dụng xác định.
+If the API has an overload accepting `ToolContext`, the callback can use it to receive per-request data such as `userId`, `tenantId`, correlation ID, locale, or an application-defined scope.
 
-Phân biệt hai nguồn dữ liệu:
+Distinguish between the two data sources:
 
-| Dữ liệu | Nguồn | Có nên nằm trong JSON schema? |
+| Data | Source | Should It Be in the JSON Schema? |
 |---|---|---|
-| `customerId`, từ khóa, khoảng giá | Mô hình tạo theo yêu cầu người dùng | Có, nếu đó là đối số nghiệp vụ của công cụ. |
-| `userId` đã xác thực | Ứng dụng hoặc security context | Không. |
-| `tenantId` hiện tại | Ứng dụng xác định sau khi xác thực | Không. |
-| `requestId` | Hệ thống tạo để theo dõi | Không. |
-| API key hoặc token | Secret/configuration của ứng dụng | Không. |
+| `customerId`, keywords, price range | Generated by the model from the user request | Yes, if it is a business argument of the tool. |
+| Authenticated `userId` | Application or security context | No. |
+| Current `tenantId` | Resolved by the application after authentication | No. |
+| `requestId` | Generated by the system for tracing | No. |
+| API key or token | Application secret/configuration | No. |
 
-Tạo context riêng cho từng yêu cầu. Không giữ `userId` hoặc `tenantId` trong field mutable của callback singleton, vì nhiều request có thể chạy đồng thời và làm rò context giữa người dùng. Kiểm tra kiểu và sự hiện diện của giá trị context trước khi sử dụng.
+Create a separate context per request. Do not hold `userId` or `tenantId` in mutable fields of a singleton callback, because concurrent requests can leak context across users. Validate the type and presence of context values before using them.
 
-`ToolContext` chỉ chuyển dữ liệu; nó không tự cấp quyền. Service vẫn phải kiểm tra user có quyền xem hoặc thay đổi tài nguyên được chỉ định trong arguments hay không.
+`ToolContext` only transports data; it does not grant permissions on its own. The service must still verify whether the user is allowed to view or modify the resource specified in the arguments.
 
-## Thiết kế kết quả trả về
+## Designing Return Results
 
-`ToolCallback` trả về `String`. Chuỗi này được gửi lại cho mô hình như kết quả của công cụ. Nếu kết quả là dữ liệu có cấu trúc, thường nên serialize một DTO nhỏ thành JSON thay vì nối chuỗi thủ công.
+`ToolCallback` returns a `String`. This string is sent back to the model as the tool result. If the result is structured data, it is usually best to serialize a small DTO to JSON rather than concatenating strings manually.
 
-Kết quả nên:
+The result should:
 
-- Chỉ chứa trường cần cho câu trả lời tiếp theo.
-- Dùng tên trường và giá trị dễ hiểu, nhất quán với schema và nghiệp vụ.
-- Có thể chứa trạng thái, nguồn dữ liệu hoặc thời điểm cập nhật nếu điều đó giúp mô hình trả lời chính xác.
-- Không chứa entity đầy đủ, dữ liệu cá nhân không cần thiết, token, secret, SQL hoặc stack trace.
-- Có kích thước giới hạn để không làm phình context window và chi phí model.
+- Contain only the fields needed for the next response.
+- Use clear field names and values consistent with the schema and business domain.
+- Optionally include status, data source, or update timestamp if that helps the model answer accurately.
+- Exclude full entities, unnecessary personal data, tokens, secrets, SQL, or stack traces.
+- Have a bounded size so it does not bloat the context window or model cost.
 
-Với kết quả lớn, hãy trả một phần dữ liệu có giới hạn, mã tham chiếu hoặc thông báo rằng cần thu hẹp truy vấn. Không trả toàn bộ bản ghi hoặc danh sách không giới hạn cho mô hình.
+For large results, return a bounded subset of data, a reference ID, or a message indicating that the query needs to be narrowed. Do not return entire records or unbounded lists to the model.
 
-Nếu callback tự triển khai, bạn trực tiếp tạo `String` kết quả. `ToolCallResultConverter` là một điểm mở rộng hữu ích ở những cách khai báo method/function có đối tượng trả về cần chuyển đổi; nó không thay đổi hợp đồng `ToolCallback.call(...)` là trả về `String`.
+If you implement the callback yourself, you directly produce the result `String`. `ToolCallResultConverter` is a useful extension point for method/function declaration styles whose return objects need conversion; it does not change the `ToolCallback.call(...)` contract of returning a `String`.
 
-## Xử lý lỗi và kết quả nghiệp vụ
+## Error Handling and Business Outcomes
 
-Một callback có thể gặp nhiều loại lỗi:
+A callback can encounter several kinds of errors:
 
-1. JSON không hợp lệ hoặc không chuyển đổi được.
-2. Thiếu tham số hoặc vi phạm validation.
-3. Không tìm thấy tài nguyên.
-4. Người dùng không có quyền truy cập.
-5. Trạng thái nghiệp vụ không cho phép thao tác.
-6. Dịch vụ phía sau timeout, mất kết nối hoặc giới hạn tốc độ.
-7. Không serialize được kết quả.
+1. Invalid or unconvertible JSON.
+2. Missing parameters or validation violations.
+3. Resource not found.
+4. User lacks access permission.
+5. Business state does not allow the operation.
+6. Downstream service timeout, connection loss, or rate limit.
+7. Failure to serialize the result.
 
-Hãy phân biệt kết quả nghiệp vụ bình thường với lỗi thực thi. Ví dụ “không tìm thấy khách hàng” có thể là một kết quả có cấu trúc an toàn để mô hình giải thích. Lỗi database hoặc lỗi xác thực nội bộ không nên được chuyển thành câu “không tìm thấy” vì sẽ che khuất sự cố.
+Distinguish normal business outcomes from execution failures. For example, "customer not found" may be a safe structured result for the model to explain. Database errors or internal authentication failures should not be turned into "not found" because that masks the incident.
 
-Spring AI và cấu hình ứng dụng có thể cung cấp cơ chế xử lý exception của tool. Hãy dùng chính sách xử lý phù hợp với phiên bản đang chạy: có lỗi được chuyển thành tool result đã làm sạch để mô hình phản hồi, có lỗi cần dừng yêu cầu và trả lỗi cho lớp gọi. Không nuốt mọi exception rồi trả chuỗi rỗng.
+Spring AI and application configuration may provide a tool exception-handling mechanism. Use the policy appropriate for your running version: some errors are converted into a sanitized tool result for the model to respond to, while others should halt the request and throw an error to the caller. Never swallow all exceptions and return an empty string.
 
-Với custom callback, hãy ném `ToolExecutionException` khi phần thực thi thất bại. `ToolExecutionExceptionProcessor` nhận exception này và quyết định chuyển một thông báo lỗi thành tool result cho mô hình hoặc ném lỗi về caller. Trong cấu hình mặc định hiện hành, message của runtime exception có thể được gửi lại cho mô hình; thuộc tính `spring.ai.tools.throw-exception-on-error=true` yêu cầu ném lỗi cho caller. Vì vậy, không bọc nguyên thông báo database hoặc exception nội bộ rồi để mặc định gửi đi. Hãy dùng thông báo đã làm sạch và/hoặc cấu hình processor riêng để kiểm soát nội dung lỗi.
+For a custom callback, throw `ToolExecutionException` when execution fails. `ToolExecutionExceptionProcessor` receives this exception and decides whether to convert an error message into a tool result for the model or throw the error back to the caller. In the current default configuration, a runtime exception's message may be sent back to the model; the property `spring.ai.tools.throw-exception-on-error=true` instructs it to throw the error to the caller. Therefore, do not wrap raw database messages or internal exceptions and let them be sent by default. Use sanitized messages and/or configure a custom processor to control error content.
 
-Không trả `ex.getMessage()` một cách tùy tiện. Thông báo có thể chứa SQL, tên bảng, đường dẫn nội bộ, host, token hoặc dữ liệu người dùng. Ghi chi tiết kỹ thuật vào log đã che dữ liệu nhạy cảm; trả một thông báo ngắn, có mã lỗi hoặc trạng thái an toàn.
+Do not return `ex.getMessage()` indiscriminately. The message may contain SQL, table names, internal paths, hosts, tokens, or user data. Record technical details in logs with sensitive data masked; return a short message with an error code or safe status.
 
-## An toàn cho thao tác ghi và khả năng lặp lại
+## Safety for Write Operations and Idempotency
 
-Với công cụ chỉ đọc, rủi ro thường nằm ở quyền truy cập và dữ liệu trả về. Với công cụ ghi như tạo đơn, hủy đơn, thanh toán hoặc cập nhật hồ sơ, cần thêm các biện pháp:
+For read-only tools, risks typically lie in access control and returned data. For write tools such as creating orders, canceling orders, making payments, or updating profiles, additional safeguards are needed:
 
-- Xác nhận người dùng cho thao tác quan trọng theo chính sách sản phẩm.
-- Kiểm tra trạng thái hiện tại trước khi chuyển trạng thái.
-- Dùng idempotency key hoặc mã yêu cầu duy nhất để tránh thực thi trùng khi model/provider retry.
-- Đặt timeout và chỉ retry khi thao tác có thể lặp an toàn.
-- Ghi audit event với chủ thể, tài nguyên, kết quả và correlation ID.
-- Giới hạn số lần gọi và kiểm tra quyền trên từng tài nguyên.
+- Require user confirmation for sensitive operations per product policy.
+- Check current state before performing a state transition.
+- Use an idempotency key or unique request ID to prevent duplicate execution when the model/provider retries.
+- Set timeouts and retry only when the operation can be safely repeated.
+- Record an audit event with actor, resource, outcome, and correlation ID.
+- Limit call counts and verify permissions on each individual resource.
 
-Mô hình có thể gọi lại cùng công cụ hoặc tạo nhiều tool call trong một lượt. Callback không nên giả định mỗi request chỉ được thực thi đúng một lần.
+The model may call the same tool again or generate multiple tool calls in a single turn. A callback must not assume each request is executed only once.
 
-## Vòng đời, thread safety và cấu hình
+## Lifecycle, Thread Safety, and Configuration
 
-Callback thường được đăng ký và tái sử dụng qua nhiều yêu cầu. Hãy thiết kế nó như một thành phần có thể được gọi đồng thời:
+Callbacks are typically registered and reused across many requests. Design them as components that can be invoked concurrently:
 
-- Inject các dependency dùng chung an toàn như service, `ObjectMapper` đã cấu hình và client.
-- Giữ `ToolDefinition` bất biến sau khi khởi tạo.
-- Không ghi input, context, kết quả hoặc trạng thái hội thoại vào field mutable dùng chung.
-- Tạo biến cục bộ cho từng lần gọi.
-- Nếu client bên dưới không thread-safe, đồng bộ hoặc dùng cách tạo client phù hợp theo tài liệu của thư viện.
-- Đặt timeout, connection pool, rate limit và giới hạn concurrency ở client hoặc service tương ứng.
+- Inject shared, thread-safe dependencies such as services, configured `ObjectMapper`, and clients.
+- Keep `ToolDefinition` immutable after initialization.
+- Do not write input, context, results, or conversation state into shared mutable fields.
+- Create local variables for each invocation.
+- If an underlying client is not thread-safe, synchronize access or create clients appropriately according to the library's documentation.
+- Configure timeouts, connection pools, rate limits, and concurrency limits on the corresponding client or service.
 
-Không đặt endpoint, API key hoặc tenant của người dùng vào description hay schema. Cấu hình môi trường và secret manager là nơi quản lý thông tin kết nối.
+Do not place endpoints, API keys, or user tenants inside descriptions or schemas. Environment configuration and secret managers are the proper places to manage connection details.
 
-## Khi nào nên tự triển khai ToolCallback?
+## When Should You Implement ToolCallback Yourself?
 
-| Nhu cầu | Cách tiếp cận thường phù hợp |
+| Need | Typically Suitable Approach |
 |---|---|
-| Một phương thức Java đơn giản với dependency Spring | `@Tool` hoặc `MethodToolCallback`. |
-| Một `Function`/`Supplier` đã có sẵn | `FunctionToolCallback`. |
-| Cần tự kiểm soát schema, parser, routing hoặc tích hợp giao thức riêng | Tự triển khai `ToolCallback`. |
-| Cần tái sử dụng adapter bên ngoài với logic chuyển đổi đặc thù | Có thể dùng custom callback để bọc adapter đó. |
+| A simple Java method with Spring dependencies | `@Tool` or `MethodToolCallback`. |
+| An existing `Function`/`Supplier` | `FunctionToolCallback`. |
+| Full control over schema, parser, routing, or custom protocol integration | Implement `ToolCallback` yourself. |
+| Reusing an external adapter with specialized transformation logic | A custom callback can be used to wrap that adapter. |
 
-Không nên tự triển khai chỉ để đổi tên một phương thức hoặc viết lại một lời gọi service đơn giản. Mỗi custom callback làm tăng phần mã phải kiểm thử và duy trì: schema, parse, validation, context, kết quả và lỗi.
+Do not implement it yourself just to rename a method or rewrite a simple service call. Every custom callback increases the code you must test and maintain: schema, parsing, validation, context, results, and errors.
 
-## Kiểm thử custom ToolCallback
+## Testing a Custom ToolCallback
 
-Kiểm thử nên tập trung vào hợp đồng và ranh giới thực thi:
+Tests should focus on the contract and execution boundaries:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Định nghĩa công cụ | Tên, description và schema ổn định, khớp code parse. |
-| JSON hợp lệ | DTO được tạo đúng và service nhận đúng đối số. |
-| JSON sai cú pháp | Callback từ chối với lỗi được kiểm soát. |
-| Thiếu trường hoặc sai kiểu | Validation chặn trước khi gọi service. |
-| Trường dư | Hành vi từ chối/bỏ qua đúng chính sách đã chọn. |
-| Context hợp lệ | Danh tính và tenant được truyền đúng tới service. |
-| Context thiếu hoặc sai kiểu | Callback từ chối an toàn. |
-| Truy cập trái quyền | Service không trả dữ liệu của người dùng/tenant khác. |
-| Kết quả lớn hoặc nhạy cảm | Dữ liệu được giới hạn và loại bỏ trường không cần thiết. |
-| Lỗi dịch vụ ngoài | Timeout, retry và thông báo lỗi tuân theo chính sách. |
-| Gọi đồng thời | Không có rò rỉ context hoặc trạng thái giữa hai request. |
-| Thao tác ghi bị gọi lại | Idempotency ngăn thực thi trùng ngoài ý muốn. |
+| Tool definition | Name, description, and schema are stable and match parsing code. |
+| Valid JSON | DTO is constructed properly and the service receives the expected arguments. |
+| Malformed JSON | Callback rejects it with a controlled error. |
+| Missing fields or wrong types | Validation blocks execution before calling the service. |
+| Extra fields | Reject/ignore behavior matches the chosen policy. |
+| Valid context | Identity and tenant are passed accurately to the service. |
+| Missing or mistyped context | Callback rejects safely. |
+| Unauthorized access | Service does not return data belonging to another user/tenant. |
+| Large or sensitive result | Data is bounded and unnecessary fields are stripped. |
+| External service errors | Timeouts, retries, and error messages follow policy. |
+| Concurrent calls | No context or state leaks between two requests. |
+| Retried write operation | Idempotency prevents unintended duplicate execution. |
 
-Ngoài unit test cho parser và logic callback, hãy có integration test đăng ký callback vào `ChatClient` hoặc `ToolCallingManager` theo API của phiên bản dự án. Kiểm tra schema thực tế được gửi tới provider và xác minh tool result được nối đúng với tool call. Dùng model giả lập cho test tái lập; dùng model thật trong một tập kiểm tra có kiểm soát để đánh giá việc lựa chọn công cụ.
+In addition to unit tests for the parser and callback logic, write integration tests that register the callback with `ChatClient` or `ToolCallingManager` according to your project version's API. Inspect the actual schema sent to the provider and verify the tool result is properly linked to the tool call. Use a mock model for reproducible tests; use a real model in a controlled evaluation suite to assess tool selection.
 
-## Bài tập thực hành
+## Practice Exercise
 
-Tự xây dựng callback `lookupCustomer`:
+Build the `lookupCustomer` callback yourself:
 
-1. Tạo `CustomerLookupInput` với trường `customerId`.
-2. Tạo `ToolDefinition` với tên, description và schema chỉ chứa `customerId`.
-3. Viết lớp `CustomerLookupTool implements ToolCallback` và inject `ObjectMapper` cùng `CustomerQueryService`.
-4. Parse JSON thành DTO, kiểm tra mã khách hàng và từ chối dữ liệu sai.
-5. Nhận `userId` từ `ToolContext` nếu API hỗ trợ; không lấy `userId` từ JSON arguments.
-6. Gọi service có kiểm tra quyền, serialize kết quả thành JSON string.
-7. Thử JSON sai, context thiếu, truy cập trái quyền, kết quả quá lớn và hai request đồng thời.
-8. Đăng ký callback vào yêu cầu chat và xác minh toàn bộ vòng đời tool call.
+1. Create `CustomerLookupInput` with a `customerId` field.
+2. Create `ToolDefinition` with a name, description, and schema containing only `customerId`.
+3. Write `CustomerLookupTool implements ToolCallback` and inject `ObjectMapper` and `CustomerQueryService`.
+4. Parse JSON into the DTO, validate the customer ID, and reject invalid input.
+5. Retrieve `userId` from `ToolContext` if supported by the API; do not take `userId` from JSON arguments.
+6. Call a permission-checking service and serialize the result into a JSON string.
+7. Test malformed JSON, missing context, unauthorized access, oversized results, and two concurrent requests.
+8. Register the callback in a chat request and verify the full tool call lifecycle.
 
-Bạn hoàn thành khi có thể giải thích rõ callback công bố gì, nhận dữ liệu nào từ mô hình, nhận dữ liệu nào từ ứng dụng, thực thi ra sao, trả kết quả gì và xử lý lỗi như thế nào.
+You are done when you can clearly explain what the callback publishes, what data it receives from the model, what data it receives from the application, how it executes, what result it returns, and how it handles errors.
 
-## Danh sách kiểm tra trước khi đưa callback vào sử dụng
+## Pre-Production Checklist for Your Callback
 
-- [ ] `getToolDefinition()` trả về tên, mô tả và schema khớp với phần thực thi.
-- [ ] Schema chỉ công bố các đối số nghiệp vụ mô hình được phép tạo.
-- [ ] JSON được parse bằng converter đã cấu hình và chuyển thành kiểu cụ thể.
-- [ ] Đầu vào được validation lại ở runtime.
-- [ ] `ToolContext` được nhận riêng và chỉ chứa dữ liệu do ứng dụng tin cậy cung cấp.
-- [ ] Service kiểm tra quyền trên user, tenant và tài nguyên cụ thể.
-- [ ] Kết quả được serialize thành chuỗi có cấu trúc, giới hạn kích thước và loại bỏ dữ liệu nhạy cảm.
-- [ ] Lỗi được phân loại, không lộ stack trace hoặc thông tin nội bộ.
-- [ ] Callback an toàn khi được gọi đồng thời và không giữ state theo request trong field dùng chung.
-- [ ] Thao tác ghi có xác nhận, audit và idempotency khi cần.
-- [ ] Có unit test, integration test và kiểm tra schema/provider.
+- [ ] `getToolDefinition()` returns a name, description, and schema matching the implementation.
+- [ ] The schema only exposes business arguments that the model is allowed to generate.
+- [ ] JSON is parsed with a configured converter and deserialized into a concrete type.
+- [ ] Input is re-validated at runtime.
+- [ ] `ToolContext` is received separately and contains only trusted application-provided data.
+- [ ] The service checks permissions on the specific user, tenant, and resource.
+- [ ] Results are serialized into a structured string with bounded size and sensitive data removed.
+- [ ] Errors are classified without leaking stack traces or internal details.
+- [ ] The callback is concurrency-safe and does not store per-request state in shared fields.
+- [ ] Write operations have confirmation, auditing, and idempotency when required.
+- [ ] Unit tests, integration tests, and schema/provider checks are in place.
 
-Tự triển khai `ToolCallback` nghĩa là tự chịu trách nhiệm cho toàn bộ hợp đồng giữa mô hình và mã ứng dụng. Một callback đáng tin cậy công bố schema rõ ràng, kiểm tra mọi đối số, giữ context tin cậy ngoài dữ liệu mô hình, thực thi qua service có phân quyền và trả kết quả an toàn để mô hình tiếp tục hội thoại.
+Implementing `ToolCallback` yourself means taking responsibility for the entire contract between the model and application code. A reliable callback publishes a clear schema, validates every argument, keeps trusted context separate from model data, executes through an authorized service, and returns safe results so the model can continue the conversation.

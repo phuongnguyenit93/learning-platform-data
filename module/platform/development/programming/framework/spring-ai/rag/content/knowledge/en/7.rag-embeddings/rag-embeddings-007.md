@@ -1,116 +1,116 @@
-# Thay mô hình embedding và kế hoạch tái lập chỉ mục
+# Changing Embedding Models and Re-Indexing Plans
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), vector của tài liệu và vector của câu hỏi phải được tạo trong cùng một không gian embedding tương thích. Khi thay mô hình embedding, ứng dụng không thể chỉ đổi cấu hình model rồi tiếp tục truy vấn chỉ mục cũ. Các vector cũ được tạo từ mô hình trước có thể khác số chiều, cách chuẩn hóa và ý nghĩa hình học so với vector mới. Trộn hai loại vector trong cùng một index có thể làm kết quả tìm kiếm sai lệch dù thao tác lưu và truy vấn vẫn chạy thành công.
+In a Retrieval-Augmented Generation (RAG) application, document vectors and question vectors must be generated in the same compatible embedding space. When changing the embedding model, the application cannot simply swap the model configuration and keep querying the old index. Old vectors created by the previous model may differ in dimensions, normalization, and geometric meaning from new vectors. Mixing both vector types in the same index can skew search results even while storage and query operations continue succeeding.
 
-Vì vậy, thay embedding model là một thay đổi dữ liệu và vận hành. Nhóm cần xác định phiên bản embedding, xây dựng lại vector từ văn bản nguồn, đánh giá chất lượng, chuyển truy vấn sang index mới và chuẩn bị phương án quay lại. Với Spring AI, `EmbeddingModel` tạo vector và `VectorStore` lưu/truy xuất tài liệu; kế hoạch tái lập chỉ mục phải điều phối hai thành phần này cùng nguồn tài liệu, chunking, metadata và chính sách truy cập.
+Therefore, changing an embedding model is both a data change and an operational change. The team needs to pin embedding versions, rebuild vectors from source text, evaluate quality, route queries to the new index, and prepare a rollback plan. With Spring AI, `EmbeddingModel` generates vectors and `VectorStore` stores and retrieves documents; the re-indexing plan must coordinate these two components alongside source documents, chunking, metadata, and access policies.
 
-## 1. Vì sao thay mô hình embedding cần tái lập chỉ mục?
+## 1. Why Does Changing the Embedding Model Require Re-Indexing?
 
-Embedding model chuyển văn bản thành một vector số. Mô hình khác nhau có thể tạo vector với:
+An embedding model converts text into a numeric vector. Different models can produce vectors with:
 
-- Số chiều khác nhau, ví dụ một model tạo vector 768 chiều và model khác tạo 1.536 chiều.
-- Không gian ngữ nghĩa khác nhau, kể cả khi hai model có cùng số chiều.
-- Cách chuẩn hóa vector hoặc phân bố giá trị khác nhau.
-- Khả năng biểu diễn ngôn ngữ, thuật ngữ chuyên ngành, mã định danh và nội dung đa ngôn ngữ khác nhau.
-- Giới hạn token, cách tiền xử lý và chi phí gọi API khác nhau.
+- Different dimensions, such as one model producing 768-dimensional vectors and another producing 1,536-dimensional vectors.
+- Different semantic spaces, even when two models share the same dimension count.
+- Different vector normalization methods or value distributions.
+- Different capability in representing languages, specialized terminology, identifiers, and multilingual content.
+- Different token limits, preprocessing rules, and API call costs.
 
-Vector store thường xây dựng index với cấu hình chiều vector và metric cụ thể. Nếu chiều không khớp, thao tác ghi hoặc truy vấn có thể báo lỗi. Nếu chiều giống nhau nhưng vector đến từ hai model khác nhau, truy vấn vẫn có thể chạy nhưng khoảng cách/tương đồng giữa chúng không còn ý nghĩa đáng tin cậy.
+Vector stores typically build indexes configured for a specific vector dimension and metric. If dimensions do not match, writes or queries may fail with errors. If dimensions match yet vectors come from two different models, queries may still run, but distances and similarities between them lose reliable meaning.
 
-Ví dụ, các chunk tài liệu được embedding bằng Model A, còn câu hỏi được embedding bằng Model B. Vector của câu hỏi nằm trong không gian Model B, trong khi vector tài liệu thuộc không gian Model A. Một phép cosine similarity giữa hai vector này không phải phép đo tương đồng đã được huấn luyện cho cặp biểu diễn đó. Kết quả có thể trả về tài liệu ngẫu nhiên hoặc thứ hạng kém mà không có lỗi kỹ thuật rõ ràng.
+For example, document chunks are embedded with Model A while questions are embedded with Model B. Question vectors lie in Model B's space, whereas document vectors belong to Model A's space. Computing cosine similarity between these two vectors is not a similarity metric trained for that pair of representations. Results may return random documents or poor rankings without any obvious technical error.
 
-Quy tắc vận hành cần giữ là: **mỗi index đang phục vụ truy vấn chỉ chứa vector tài liệu được tạo bằng đúng embedding model và cấu hình tương thích với model dùng để embedding câu hỏi**. Khi thay model, hãy tạo generation/index mới và nạp lại toàn bộ vector từ nội dung nguồn.
+The operational rule to uphold is: **each index serving queries must contain only document vectors generated by the exact embedding model and configuration compatible with the model used to embed questions**. When changing models, create a new index generation and repopulate all vectors from source content.
 
-## 2. Phân biệt các phiên bản trong pipeline
+## 2. Distinguishing Versions Across the Pipeline
 
-Không nên chỉ lưu tên model trong cấu hình ứng dụng. Cần quản lý phiên bản của các thành phần ảnh hưởng đến vector và khả năng truy xuất:
+Do not store only the model name in application configuration. Version every component that affects vectors and retrieval behavior:
 
-| Phiên bản | Nội dung cần ghi nhận | Vì sao quan trọng |
+| Version | What to Record | Why It Matters |
 |---|---|---|
-| `embeddingModelId` | Provider, tên model và revision nếu có | Xác định không gian vector |
-| `embeddingConfigVersion` | Số chiều, chuẩn hóa, tiền xử lý, tham số liên quan | Hai cấu hình cùng tên có thể tạo vector khác nhau |
-| `chunkerVersion` | Quy tắc chia đoạn, kích thước và overlap | Thay chunking làm thay đổi đơn vị được embedding |
-| `documentVersion` | Phiên bản hoặc checksum tài liệu nguồn | Xác định nội dung đã lập chỉ mục |
-| `indexGeneration` | ID của lần xây dựng index | Hỗ trợ cutover và rollback |
-| `pipelineVersion` | Phiên bản tổng hợp của pipeline nạp | Truy vết thay đổi toàn quy trình |
+| `embeddingModelId` | Provider, model name, and revision if available | Identifies the vector space |
+| `embeddingConfigVersion` | Dimensions, normalization, preprocessing, and related parameters | Two configs with the same model name can yield different vectors |
+| `chunkerVersion` | Splitting rules, chunk size, and overlap | Changing chunking changes the units being embedded |
+| `documentVersion` | Source document version or checksum | Identifies which content was indexed |
+| `indexGeneration` | ID of the index build | Supports cutover and rollback |
+| `pipelineVersion` | Composite version of the ingestion pipeline | Traces end-to-end process changes |
 
-Metadata của mỗi chunk có thể gồm `sourceId`, `sourceVersion`, `chunkId`, `embeddingModelId`, `embeddingConfigVersion`, `chunkerVersion` và `indexGeneration`. Không phải mọi vector store đều cần lọc trên tất cả trường này, nhưng lưu metadata giúp điều tra lỗi và xác định nguồn dữ liệu khi cần tái xử lý.
+Metadata on each chunk can include `sourceId`, `sourceVersion`, `chunkId`, `embeddingModelId`, `embeddingConfigVersion`, `chunkerVersion`, and `indexGeneration`. Not every vector store needs to filter on all of these fields, but storing this metadata aids debugging and pinpointing source data when reprocessing is needed.
 
-Nên tách thay đổi embedding model khỏi thay đổi chunking nếu có thể. Nếu đồng thời đổi model, chunk size, overlap và bộ chuẩn hóa, kết quả tốt lên hoặc xấu đi sẽ khó quy về nguyên nhân nào. Có thể thực hiện hai đợt migration riêng hoặc chạy thí nghiệm có kiểm soát với các cấu hình được định danh độc lập.
+Separate embedding model changes from chunking changes whenever possible. If you change the model, chunk size, overlap, and normalizer simultaneously, improvements or regressions become difficult to attribute. You can run two separate migrations or run controlled experiments with independently identified configurations.
 
-## 3. Khi nào cần tái lập chỉ mục toàn bộ?
+## 3. When Is Full Re-Indexing Necessary?
 
-Tái lập chỉ mục toàn bộ thường cần thiết khi:
+Full re-indexing is generally required when:
 
-- Thay embedding model hoặc model revision làm thay đổi vector space.
-- Thay số chiều embedding.
-- Thay cách chuẩn hóa hoặc tiền xử lý đầu vào ảnh hưởng đến embedding.
-- Thay chunking khiến nội dung hoặc ranh giới chunk thay đổi đáng kể.
-- Thay cấu trúc metadata hoặc schema index theo cách không thể cập nhật an toàn tại chỗ.
-- Cần loại bỏ vector cũ được tạo từ dữ liệu không còn hợp lệ.
+- Changing the embedding model or model revision alters the vector space.
+- Changing embedding dimensions.
+- Changing normalization or input preprocessing that affects embeddings.
+- Changing chunking in a way that substantially alters chunk content or boundaries.
+- Changing metadata structure or index schema in ways that cannot be safely updated in place.
+- Purging stale vectors generated from data that is no longer valid.
 
-Nếu chỉ thay metadata không ảnh hưởng đến nội dung vector, có thể cập nhật metadata thay vì gọi lại embedding, tùy khả năng của vector store. Nếu chỉ thêm tài liệu mới, có thể incremental indexing với model hiện hành. Tuy nhiên, khi thay model embedding, phải tạo vector mới cho toàn bộ tập chunk cần truy xuất trong index mới.
+If only metadata that does not affect vector content changes, you may update metadata in place rather than re-calling embeddings, depending on vector store capabilities. If only new documents are added, incremental indexing with the active model works. However, when changing the embedding model, new vectors must be generated for the entire set of chunks searchable in the new index.
 
-Không thể chuyển đổi chính xác vector cũ sang không gian model mới chỉ bằng cách đổi số chiều hoặc padding/truncate vector. Vector cũ không chứa đủ thông tin để tái tạo embedding mới của văn bản gốc. Cần lưu nội dung nguồn hoặc bản text đã chuẩn hóa để có thể chạy lại pipeline.
+You cannot accurately convert old vectors into the new model's space merely by resizing, padding, or truncating vectors. Old vectors do not retain enough information to reconstruct new embeddings of the original text. You must store source content or normalized text so the pipeline can be re-run.
 
-## 4. Kiến trúc migration: xây dựng index mới song song
+## 4. Migration Architecture: Building a New Index in Parallel
 
-Phương án an toàn thường là blue-green reindexing: index hiện tại tiếp tục phục vụ truy vấn trong khi hệ thống tạo index mới ở nơi riêng. Chỉ chuyển traffic khi index mới đã được nạp và đánh giá đạt yêu cầu.
+A common safe strategy is blue-green reindexing: the current index keeps serving queries while the system builds a new index separately. Traffic switches only after the new index is populated and passes evaluation criteria.
 
 ```mermaid
 flowchart TD
-    A[(Nguồn tài liệu chuẩn)] --> B[Đọc snapshot và watermark]
-    B --> C[Chunking theo cấu hình đã chọn]
+    A[(Authoritative document source)] --> B[Read snapshot and watermark]
+    B --> C[Chunk per selected configuration]
     C --> D[Embedding Model B]
     D --> E[(Index generation B)]
-    F[Câu hỏi người dùng] --> G[Query router]
+    F[User question] --> G[Query router]
     H[(Index generation A)] --> G
     E --> G
-    G --> I[Đánh giá và so sánh]
-    I --> J{Đạt tiêu chí?}
-    J -->|Chưa| K[Giữ A, sửa pipeline B]
-    J -->|Đạt| L[Chuyển alias/route sang B]
-    L --> M[Theo dõi sau cutover]
-    M --> N[Giữ A trong thời hạn rollback]
+    G --> I[Evaluate and compare]
+    I --> J{Meets criteria?}
+    J -->|Not yet| K[Keep A, fix pipeline B]
+    J -->|Yes| L[Switch alias/route to B]
+    L --> M[Monitor after cutover]
+    M --> N[Retain A during rollback window]
 ```
 
-Trong giai đoạn migration, Model A và Index A vẫn là cặp đang hoạt động. Model B tạo vector cho Index B và cũng phải được dùng để embedding câu hỏi khi đánh giá Index B. Không gửi vector truy vấn của Model B tới Index A hoặc ngược lại.
+During migration, Model A and Index A remain the active serving pair. Model B generates vectors for Index B and must also be used to embed questions when evaluating Index B. Never send Model B query vectors to Index A or vice versa.
 
-Tách index theo collection, table, namespace hoặc deployment tùy vector store. Nếu model mới có số chiều khác, việc tạo collection/index riêng thường là bắt buộc. Ngay cả khi số chiều giống nhau, vẫn nên tách generation để tránh trộn vector space và cho phép rollback rõ ràng.
+Separate indexes by collection, table, namespace, or deployment depending on your vector store. If the new model has different dimensions, creating a separate collection/index is typically mandatory. Even when dimensions match, keep generations separate to prevent mixing vector spaces and to enable clean rollbacks.
 
-## 5. Lập kế hoạch trước khi migration
+## 5. Planning Before Migration
 
-### 5.1. Kiểm kê dữ liệu hiện tại
+### 5.1. Inventory Current Data
 
-Trước khi chạy lại embedding, cần biết:
+Before re-running embeddings, determine:
 
-- Tổng số tài liệu, chunk và vector đang hoạt động.
-- Nguồn dữ liệu chuẩn và khả năng đọc lại nội dung.
-- Số tài liệu đã bị xóa, thu hồi hoặc hết hiệu lực.
-- Tỷ lệ tài liệu lỗi, chunk thiếu metadata và dữ liệu trùng.
-- Số chiều vector hiện tại, metric tìm kiếm và giới hạn của vector store.
-- Khối lượng tài liệu cập nhật trong lúc migration diễn ra.
-- Thời gian và chi phí embedding dự kiến, giới hạn tốc độ của provider.
+- Total active documents, chunks, and vectors.
+- Authoritative data sources and ability to re-read content.
+- Number of deleted, revoked, or expired documents.
+- Rate of malformed documents, chunks missing metadata, and duplicate records.
+- Current vector dimensions, search metric, and vector store limits.
+- Volume of document updates occurring while migration is underway.
+- Estimated embedding time and cost, plus provider rate limits.
 
-Nếu chỉ còn vector mà không còn text nguồn, không thể tái tạo embedding mới một cách đáng tin cậy. Hãy kiểm tra nguồn lưu trữ gốc hoặc bản text đã trích xuất trước khi bắt đầu.
+If only vectors remain without source text, new embeddings cannot be reliably regenerated. Verify original storage sources or extracted text copies before starting.
 
-### 5.2. Chọn model mới bằng bộ đánh giá
+### 5.2. Selecting the New Model via Evaluation
 
-Không nên chọn model chỉ dựa trên số chiều, giá hoặc tốc độ. Hãy đánh giá trên tập câu hỏi đại diện cho sản phẩm, bao gồm câu hỏi trực tiếp, từ đồng nghĩa, thuật ngữ chuyên ngành, mã định danh, câu hỏi tiếng Việt và tiếng Anh nếu ứng dụng hỗ trợ đa ngôn ngữ.
+Do not choose a model solely by dimensions, price, or speed. Evaluate on a question set representative of the product, including direct questions, synonyms, domain terminology, identifiers, and both Vietnamese and English questions if the application supports multiple languages.
 
-Với mỗi câu hỏi, chuẩn bị tài liệu hoặc chunk được kỳ vọng là bằng chứng. Chạy retrieval bằng model cũ và model mới trên cùng dữ liệu, sau đó so sánh:
+For each question, prepare expected evidence documents or chunks. Run retrieval with both the old model and new model on the same dataset, then compare:
 
-- Recall@k: bằng chứng đúng có xuất hiện trong top K hay không.
-- MRR hoặc nDCG: bằng chứng đúng có được xếp ở vị trí cao không.
-- Tỷ lệ truy vấn không có kết quả hữu ích.
-- Độ trễ p50/p95 và thông lượng.
-- Chi phí embedding và chi phí vận hành index.
-- Chất lượng câu trả lời cuối, mức độ được nguồn hỗ trợ và độ chính xác citations.
+- Recall@k: whether the right evidence appears in the top K.
+- MRR or nDCG: whether the right evidence ranks high.
+- Rate of queries returning no useful results.
+- p50/p95 latency and throughput.
+- Embedding cost and index operational cost.
+- Final answer quality, source groundedness, and citation accuracy.
 
-Model có retrieval metric tốt hơn chưa chắc tạo câu trả lời tốt hơn trong mọi miền dữ liệu. Cần kiểm tra cả downstream generation với cùng prompt, chat model và ngân sách context để cô lập tác động của embedding.
+A model with better retrieval metrics does not always yield better answers across every domain. Test downstream generation as well using the same prompt, chat model, and context budget to isolate the embedding's effect.
 
-### 5.3. Chốt cấu hình và generation ID
+### 5.3. Locking Configuration and Generation ID
 
-Trước khi nạp dữ liệu, ghi lại một cấu hình bất biến cho generation mới. Ví dụ:
+Before ingesting data, record an immutable configuration for the new generation. For example:
 
 ```yaml
 rag:
@@ -129,13 +129,13 @@ rag:
         chunker-version: chunker-v2
 ```
 
-Các tên model, số chiều và collection trong ví dụ chỉ minh họa cấu trúc cấu hình, không phải thông số mặc định của một provider. Hãy lấy số chiều từ model đã chọn và kiểm tra cấu hình thực tế của vector store. Không thay đổi cấu hình của `gen-a` trong khi nó còn là index đang phục vụ.
+Model names, dimensions, and collections in this example only illustrate configuration structure, not provider defaults. Obtain dimensions from your chosen model and verify your actual vector store configuration. Do not modify `gen-a` configuration while it remains the active serving index.
 
-## 6. Xây dựng index mới bằng Spring AI
+## 6. Building the New Index with Spring AI
 
-Spring AI cung cấp `EmbeddingModel` để tạo embedding và `VectorStore` để lưu, tìm kiếm tài liệu. Trong cấu hình đơn giản, vector store được khởi tạo với embedding model tương ứng. Khi chạy hai generation song song, cần có hai cấu hình model/vector store độc lập hoặc hai service tường minh để mỗi index luôn dùng đúng model.
+Spring AI provides `EmbeddingModel` to generate embeddings and `VectorStore` to store and search documents. In a simple setup, the vector store is initialized with its corresponding embedding model. When running two generations in parallel, maintain two independent model/vector store configurations or two explicit services so each index always uses the right model.
 
-Ví dụ tạo `Document` với metadata generation rồi ghi vào vector store mới:
+Example creating `Document` instances with generation metadata and writing them to the new vector store:
 
 ```java
 List<Document> documents = chunks.stream()
@@ -155,9 +155,9 @@ List<Document> documents = chunks.stream()
 newGenerationVectorStore.add(documents);
 ```
 
-`newGenerationVectorStore` phải được cấu hình với embedding model B và collection B. `VectorStore.add(...)` thường đảm nhiệm việc tạo embedding qua model được gắn với adapter rồi lưu vector cùng metadata. Không tự tạo vector bằng Model A rồi ghi vào vector store B. Tên bean, cách tạo adapter và cấu hình collection phụ thuộc vector store/provider đang dùng.
+`newGenerationVectorStore` must be configured with embedding model B and collection B. `VectorStore.add(...)` typically handles generating embeddings via the adapter's attached model and then saves vectors along with metadata. Never generate vectors manually with Model A and write them into vector store B. Bean names, adapter creation, and collection configuration depend on the vector store and provider in use.
 
-Có thể tách trách nhiệm thành các service:
+Responsibilities can be separated into services:
 
 ```java
 public interface EmbeddingGenerationService {
@@ -176,67 +176,67 @@ public interface ActiveIndexRouter {
 }
 ```
 
-Đây là interface minh họa cho logic của ứng dụng, không phải API có sẵn của Spring AI. Repository quản lý trạng thái generation; router xác định index mà request đang dùng; service ghi batch vào vector store tương ứng. Trong triển khai thực tế, `switchActiveGeneration` cần có tính nguyên tử hoặc dùng cấu hình được quản lý tập trung để tránh một phần instance đọc index cũ, phần khác đọc index mới ngoài dự kiến.
+These interfaces illustrate application logic, not built-in Spring AI APIs. The repository tracks generation state; the router determines which index incoming requests hit; the service writes batches to the corresponding vector store. In real deployments, `switchActiveGeneration` needs to be atomic or backed by centrally managed configuration so some instances do not unexpectedly read the old index while others read the new one.
 
-### 6.1. Batch, retry và idempotency
+### 6.1. Batching, Retries, and Idempotency
 
-Không gửi toàn bộ tài liệu vào một lần gọi embedding. Chia thành batch phù hợp với giới hạn token, số input, kích thước request và tốc độ provider. Theo dõi số chunk đã xử lý và checkpoint theo batch để có thể tiếp tục sau lỗi.
+Do not send all documents in a single embedding call. Split into batches tailored to token limits, input counts, request payload sizes, and provider rate limits. Track processed chunk counts and checkpoint per batch so work can resume after failures.
 
-Mỗi chunk nên có ID xác định dựa trên `sourceId`, `sourceVersion`, `chunkId` và generation hoặc ghi rõ generation trong metadata/collection. Chạy lại cùng một batch không được tạo bản ghi trùng ngoài ý muốn. Dùng upsert hoặc cơ chế kiểm tra ID theo khả năng của vector store.
+Each chunk should have a deterministic ID derived from `sourceId`, `sourceVersion`, `chunkId`, and generation—or record generation explicitly in metadata/collection. Rerunning the same batch must not create unintended duplicate records. Use upserts or ID checks according to vector store capabilities.
 
-Retry cho timeout, HTTP 429 hoặc lỗi tạm thời với exponential backoff, jitter và giới hạn số lần. Không retry vô hạn lỗi dữ liệu, input vượt giới hạn hoặc cấu hình model sai. Ghi lại batch lỗi để có thể xử lý lại mà không cần chạy lại toàn bộ tài liệu.
+Retry timeouts, HTTP 429s, or transient errors with exponential backoff, jitter, and a maximum retry cap. Do not endlessly retry data errors, oversized inputs, or misconfigured models. Record failed batches so they can be reprocessed without re-running the entire corpus.
 
-### 6.2. Đồng bộ tài liệu thay đổi trong khi reindex
+### 6.2. Syncing Document Changes During Re-Indexing
 
-Migration có thể kéo dài hàng giờ hoặc nhiều ngày. Trong thời gian đó, tài liệu nguồn vẫn có thể được thêm, sửa hoặc xóa. Nếu chỉ lấy snapshot ban đầu, index mới sẽ thiếu các thay đổi phát sinh sau snapshot.
+Migration can take hours or days. Meanwhile, source documents may continue to be added, edited, or deleted. Relying only on an initial snapshot will leave the new index missing changes that occurred after the snapshot.
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Ghi nhận watermark hoặc thời điểm snapshot bắt đầu.
-2. Tạo index mới từ toàn bộ tài liệu hợp lệ tại snapshot đó.
-3. Ghi nhận mọi sự kiện tạo/sửa/xóa phát sinh sau watermark vào change log hoặc hàng đợi.
-4. Trong khi backfill, tiếp tục xử lý delta vào generation mới bằng Model B.
-5. Trước cutover, dừng hoặc khóa ngắn luồng ghi, xử lý hết delta đến watermark cuối.
-6. Xác minh số lượng và trạng thái tài liệu giữa nguồn chuẩn với generation mới.
-7. Mở lại luồng ghi và chuyển truy vấn sang generation mới.
+1. Record a watermark or timestamp when the snapshot starts.
+2. Build the new index from all valid documents at that snapshot.
+3. Capture all create/update/delete events occurring after the watermark in a change log or queue.
+4. During backfill, continuously apply deltas to the new generation using Model B.
+5. Before cutover, briefly pause or lock the write stream and drain remaining deltas up to the final watermark.
+6. Reconcile document counts and state between the authoritative source and the new generation.
+7. Reopen writes and route queries to the new generation.
 
-Nếu ứng dụng có thể dual-write, mỗi thay đổi mới được ghi vào cả generation A và B bằng hai model tương ứng. Cần có cơ chế ghi nhận thành công riêng cho từng generation và xử lý trường hợp một bên thất bại. Dual-write không có nghĩa là dùng cùng một vector cho cả hai index.
+If the application supports dual-writing, every new change is written to both generations A and B using their respective models. Track write success independently per generation and handle partial failure when one side fails. Dual-writing does not mean writing the same vector into both indexes.
 
-## 7. Đánh giá index mới trước khi chuyển traffic
+## 7. Evaluating the New Index Before Shifting Traffic
 
-Không nên cutover chỉ vì job embedding đã hoàn tất. Cần kiểm tra dữ liệu và chất lượng retrieval trên generation mới.
+Do not cut over simply because the embedding job finished. Verify data integrity and retrieval quality on the new generation.
 
-### Kiểm tra toàn vẹn dữ liệu
+### Data Integrity Checks
 
-- Số lượng tài liệu/chunk kỳ vọng và thực tế.
-- Tỷ lệ chunk có `sourceId`, `sourceVersion`, `chunkId` và metadata quyền truy cập.
-- Không còn chunk của tài liệu đã xóa hoặc hết hiệu lực.
-- Số chiều vector và model ID khớp cấu hình generation.
-- Không có batch thất bại chưa được xử lý.
-- Tài liệu mới nhất và các sự kiện thay đổi sau snapshot đã được đồng bộ.
+- Expected vs. actual document/chunk counts.
+- Proportion of chunks containing `sourceId`, `sourceVersion`, `chunkId`, and access-control metadata.
+- No remaining chunks from deleted or expired documents.
+- Vector dimensions and model IDs match the generation configuration.
+- Zero unresolved failed batches.
+- Latest documents and post-snapshot change events are synced.
 
-### Kiểm tra chất lượng truy xuất và câu trả lời
+### Retrieval and Answer Quality Checks
 
-Chạy cùng bộ câu hỏi đánh giá trên generation A và B. Mỗi request tới generation nào phải dùng embedding model của generation đó. So sánh top K, Recall@k, MRR/nDCG, tỷ lệ không tìm thấy bằng chứng, chất lượng câu trả lời và citations.
+Run the same evaluation query set against generations A and B. Every request hitting a generation must use that generation's embedding model. Compare top K, Recall@k, MRR/nDCG, no-evidence rate, answer quality, and citations.
 
-Có thể chạy shadow traffic: sao chép câu hỏi đã được phép dùng sang generation B để thu thập kết quả, nhưng chỉ trả câu trả lời từ generation A cho người dùng trong giai đoạn đánh giá. Shadow traffic phải tuân thủ quyền truy cập, chính sách dữ liệu và giới hạn chi phí; không gửi nội dung nhạy cảm sang provider mới nếu chưa được phép.
+You can run shadow traffic: mirror eligible questions to generation B to collect results while still returning only generation A's answers to users during evaluation. Shadow traffic must comply with access permissions, data policies, and cost limits; do not send sensitive content to a new provider without authorization.
 
-Một số tiêu chí cutover có thể đặt trước:
+Predefined cutover criteria may include:
 
-| Nhóm | Ví dụ tiêu chí |
+| Category | Example Criteria |
 |---|---|
-| Toàn vẹn | Không còn batch lỗi; đủ metadata bắt buộc; đồng bộ delta hoàn tất |
-| Retrieval | Recall@k và nDCG không thấp hơn ngưỡng sản phẩm |
-| Generation | Groundedness và citation correctness đạt ngưỡng |
-| Hiệu năng | p95 latency nằm trong SLO |
-| Chi phí | Chi phí trên mỗi câu trả lời hữu ích nằm trong ngân sách |
-| Bảo mật | Filter tenant/permission và xóa tài liệu được kiểm chứng |
+| Integrity | Zero failed batches; all required metadata present; delta sync complete |
+| Retrieval | Recall@k and nDCG meet or exceed product thresholds |
+| Generation | Groundedness and citation correctness meet thresholds |
+| Performance | p95 latency stays within SLO |
+| Cost | Cost per useful answer stays within budget |
+| Security | Tenant/permission filters and document deletions verified |
 
-Các ngưỡng cụ thể phải được xác định từ sản phẩm. Không có một giá trị Recall hoặc nDCG chung phù hợp cho mọi ứng dụng.
+Specific thresholds must be defined by product requirements. There is no universal Recall or nDCG number suitable for every application.
 
-## 8. Cutover và rollback
+## 8. Cutover and Rollback
 
-Khi generation B đạt tiêu chí, chuyển truy vấn sang cặp model/index B. Một cách làm là dùng cấu hình `active-generation` hoặc alias của vector store. Router đọc cấu hình này để chọn đúng `EmbeddingModel` và `VectorStore` theo từng request.
+Once generation B meets criteria, switch queries to the B model/index pair. One approach uses an `active-generation` setting or a vector store alias. The router reads this setting to pick the matching `EmbeddingModel` and `VectorStore` per request.
 
 ```mermaid
 sequenceDiagram
@@ -244,39 +244,39 @@ sequenceDiagram
     participant R as RAG Router
     participant E as Embedding Service
     participant V as Vector Store
-    U->>R: Gửi câu hỏi
-    R->>R: Đọc active generation
-    R->>E: Embed query bằng model của generation
+    U->>R: Send question
+    R->>R: Read active generation
+    R->>E: Embed query with generation's model
     E-->>R: Query vector
-    R->>V: Search index cùng generation
-    V-->>R: Các Document liên quan
-    R-->>U: Kết quả có bằng chứng
+    R->>V: Search index for same generation
+    V-->>R: Relevant Documents
+    R-->>U: Grounded result with evidence
 ```
 
-Trong thực tế, nếu `VectorStore` tự gọi embedding model khi nhận `SearchRequest`, router có thể chọn vector store bean đã được cấu hình đúng model thay vì gọi `EmbeddingModel` riêng. Điểm quan trọng là lựa chọn model và index phải được gắn với cùng generation trong một request.
+In practice, if `VectorStore` invokes the embedding model automatically when receiving a `SearchRequest`, the router can select the `VectorStore` bean preconfigured with the right model instead of calling `EmbeddingModel` separately. What matters is that model selection and index selection stay bound to the same generation within a single request.
 
-### Theo dõi sau cutover
+### Post-Cutover Monitoring
 
-Trong thời gian đầu, theo dõi:
+Initially monitor:
 
-- Lỗi embedding, lỗi truy vấn và lỗi kết nối vector store.
-- Độ trễ embedding và search p50/p95.
-- Tỷ lệ không có kết quả hoặc kết quả dưới ngưỡng.
-- Chất lượng citations, phản hồi người dùng và các bộ đánh giá định kỳ.
-- Token, chi phí embedding, chi phí chat và dung lượng index.
-- Tỷ lệ tài liệu cập nhật mới được đồng bộ vào generation hiện tại.
+- Embedding errors, query errors, and vector store connection errors.
+- Embedding and search p50/p95 latency.
+- Rate of empty results or results below threshold.
+- Citation quality, user feedback, and periodic evaluation benchmarks.
+- Token counts, embedding cost, chat cost, and index storage size.
+- Sync rate of newly updated documents into the active generation.
 
-### Kế hoạch rollback
+### Rollback Plan
 
-Giữ generation A nguyên vẹn trong thời hạn rollback đã thống nhất. Nếu generation B có lỗi nghiêm trọng, chuyển router/alias trở lại A và bảo đảm query embedding cũng quay về Model A. Không chỉ chuyển vector store về A trong khi vẫn dùng Model B để embedding câu hỏi.
+Keep generation A intact throughout the agreed rollback window. If generation B exhibits severe defects, switch the router/alias back to A and ensure query embeddings also revert to Model A. Never switch only the vector store back to A while continuing to embed questions with Model B.
 
-Trong thời gian hai generation cùng tồn tại, tiếp tục đồng bộ thay đổi nguồn vào A nếu cần khả năng rollback tức thời. Nếu không dual-write, có thể cần catch-up delta trước khi quay lại A. Chỉ xóa index cũ sau khi hết thời hạn rollback, đã có backup/khả năng tái tạo và đã xác nhận chính sách lưu giữ.
+While both generations coexist, keep syncing source changes to A if instant rollback is required. Without dual-writes, you may need a delta catch-up before reverting to A. Delete the old index only after the rollback window closes, backups or rebuild capability are confirmed, and retention policies are satisfied.
 
-## 9. Cấu hình hai generation trong Spring AI
+## 9. Configuring Two Generations in Spring AI
 
-Trong một ứng dụng Spring Boot, cấu hình mặc định có thể tự tạo một `EmbeddingModel` và một `VectorStore`. Khi cần hai generation cùng chạy, không nên chỉ thay một property dùng chung vì điều đó có thể làm cả index cũ và mới vô tình dùng cùng model.
+In a Spring Boot application, default auto-configuration may create one `EmbeddingModel` and one `VectorStore`. When two generations need to run simultaneously, do not simply change a shared property, as that can cause both the old and new indexes to accidentally share the same model.
 
-Có thể tổ chức hai cấu hình riêng:
+You can organize two separate configurations:
 
 ```java
 @Configuration
@@ -284,13 +284,13 @@ class RagIndexConfiguration {
 
     @Bean("generationAEmbeddingModel")
     EmbeddingModel generationAEmbeddingModel(/* provider A config */) {
-        // Khởi tạo client/model A theo provider đang sử dụng.
+        // Initialize client/model A according to the provider in use.
         throw new UnsupportedOperationException("Configure provider A");
     }
 
     @Bean("generationBEmbeddingModel")
     EmbeddingModel generationBEmbeddingModel(/* provider B config */) {
-        // Khởi tạo client/model B theo provider đang sử dụng.
+        // Initialize client/model B according to the provider in use.
         throw new UnsupportedOperationException("Configure provider B");
     }
 
@@ -298,7 +298,7 @@ class RagIndexConfiguration {
     VectorStore generationAVectorStore(
         @Qualifier("generationAEmbeddingModel") EmbeddingModel model
     ) {
-        // Tạo adapter A với collection/index A và model A.
+        // Create adapter A with collection/index A and model A.
         throw new UnsupportedOperationException("Configure vector store A");
     }
 
@@ -306,75 +306,75 @@ class RagIndexConfiguration {
     VectorStore generationBVectorStore(
         @Qualifier("generationBEmbeddingModel") EmbeddingModel model
     ) {
-        // Tạo adapter B với collection/index B và model B.
+        // Create adapter B with collection/index B and model B.
         throw new UnsupportedOperationException("Configure vector store B");
     }
 }
 ```
 
-Đây là khung minh họa cho cách wiring bean, không phải cấu hình có thể chạy nguyên trạng: phần khởi tạo phụ thuộc provider và vector store cụ thể. Trong ứng dụng thực tế, dùng constructor/client builder và adapter của provider đã chọn; có thể tắt auto-configuration mặc định nếu nó tạo bean trùng hoặc gây nhập nhằng. Dùng `@Qualifier` để chỉ rõ generation được tiêm vào service.
+This is an illustrative skeleton for bean wiring, not runnable configuration as-is: initialization depends on your specific provider and vector store. In production applications, use constructors/client builders and adapters for your chosen provider; disable default auto-configuration if it creates duplicate or ambiguous beans. Use `@Qualifier` to make injected generations explicit in services.
 
-Một lựa chọn khác là chạy job reindex trong một ứng dụng/worker riêng với cấu hình Model B và collection B, trong khi ứng dụng online tiếp tục dùng Model A và Index A. Cách này giảm nguy cơ ảnh hưởng classpath và cấu hình đang phục vụ, đồng thời cho phép giới hạn CPU, concurrency và quota riêng cho migration.
+Another option is running the reindex job in a separate application/worker configured with Model B and collection B, while the online application continues serving Model A and Index A. This reduces risk to the serving classpath and configuration while letting you isolate CPU, concurrency, and quotas specifically for migration.
 
-## 10. Tối ưu chi phí và thời gian reindex
+## 10. Optimizing Re-Indexing Cost and Duration
 
-Tái lập chỉ mục toàn bộ có thể tạo chi phí lớn vì mỗi chunk cần embedding lại. Có thể lập dự toán theo:
+Full re-indexing can incur significant cost because every chunk must be re-embedded. Estimate cost roughly as:
 
 ```text
-Tổng chi phí embedding ≈
-    tổng token của các chunk / đơn giá token
-    + chi phí request tối thiểu hoặc phí nền tảng (nếu có)
+Total embedding cost ≈
+    total chunk tokens / token unit price
+    + minimum request fee or platform fee (if any)
 ```
 
-Thời gian phụ thuộc số chunk, batch size, tốc độ provider, giới hạn request, số worker và thời gian ghi vector store. Một số cách tối ưu:
+Duration depends on chunk count, batch size, provider speed, request limits, worker count, and vector store write throughput. Ways to optimize include:
 
-- Batch các chunk theo giới hạn token và số input của provider.
-- Dùng bounded concurrency để tận dụng thông lượng mà không vượt rate limit.
-- Cache embedding theo checksum chỉ khi cache key bao gồm model ID, model revision, cấu hình embedding và phiên bản tiền xử lý.
-- Bỏ qua chunk không đổi chỉ khi xác minh nội dung, chunker version và embedding configuration đều không đổi; khi thay model, cache của model cũ không dùng thay cho model mới.
-- Checkpoint theo batch, retry lỗi tạm thời và tiếp tục từ điểm dừng.
-- Chạy reindex ngoài giờ cao điểm hoặc phân bổ quota riêng.
-- Theo dõi chi phí và thời gian theo generation, không chỉ tổng số request.
+- Batch chunks according to the provider's token and input limits.
+- Use bounded concurrency to maximize throughput without hitting rate limits.
+- Cache embeddings by checksum only when the cache key includes model ID, model revision, embedding configuration, and preprocessing version.
+- Skip unchanged chunks only after verifying that content, chunker version, and embedding configuration are all unchanged; when changing models, cache entries from the old model cannot substitute for the new model.
+- Checkpoint per batch, retry transient errors, and resume from the last checkpoint.
+- Run re-indexing during off-peak hours or allocate a dedicated quota.
+- Track cost and duration per generation, not just total request counts.
 
-Không nên giảm chất lượng dữ liệu bằng cách bỏ ngẫu nhiên chunk để rút ngắn migration. Nếu cần ưu tiên, có thể chia đợt theo tenant hoặc miền dữ liệu nhưng phải giữ trạng thái rõ ràng và bảo đảm router không truy vấn nhầm generation chưa hoàn tất.
+Do not degrade data quality by randomly dropping chunks to shorten migration. If prioritization is needed, phase rollouts by tenant or domain while keeping states explicit and ensuring the router never queries an incomplete generation.
 
-## 11. Những lỗi thường gặp khi thay embedding model
+## 11. Common Mistakes When Changing Embedding Models
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Đổi model cho query nhưng giữ vector tài liệu cũ | Vector không cùng không gian, retrieval sai | Re-embed tài liệu và truy vấn bằng cùng model |
-| Model mới có số chiều khác | Lỗi ghi/truy vấn hoặc schema vector không tương thích | Tạo collection/index mới với dimension đúng |
-| Cùng số chiều nhưng khác model | Search chạy nhưng thứ hạng không đáng tin | Không trộn vector; dùng generation riêng |
-| Xóa index cũ trước khi index mới được đánh giá | Không thể rollback khi chất lượng giảm | Giữ index cũ qua thời hạn ổn định |
-| Không đồng bộ delta khi backfill | Index mới thiếu tài liệu cập nhật gần đây | Dùng watermark, change log hoặc dual-write |
-| Chỉ so sánh số lượng vector | Không phát hiện retrieval hoặc citations kém | Đánh giá bằng bộ câu hỏi và bằng chứng kỳ vọng |
-| Cache embedding không chứa model version | Dùng lại vector của model cũ | Đưa model/config/chunker version vào cache key |
-| Hai advisor hoặc service dùng model mặc định không rõ ràng | Một request có thể embedding query sai model | Gắn model và VectorStore theo generation, dùng qualifier rõ ràng |
+| Changing the query model while keeping old document vectors | Vectors lie in incompatible spaces, breaking retrieval | Re-embed documents and query with the same model |
+| New model has different dimensions | Write/query failures or incompatible vector schema | Create a new collection/index with matching dimensions |
+| Same dimensions but different model | Search runs, yet rankings are unreliable | Never mix vectors; use a separate generation |
+| Deleting the old index before evaluating the new one | Cannot roll back when quality drops | Retain the old index past a stabilization window |
+| Failing to sync deltas during backfill | New index misses recently updated documents | Use watermarks, change logs, or dual-writes |
+| Comparing only vector counts | Fails to catch degraded retrieval or citations | Evaluate using benchmark queries and expected evidence |
+| Embedding cache omits model version | Reuses vectors from the old model | Include model/config/chunker version in cache keys |
+| Two advisors or services use an ambiguous default model | A request may embed queries with the wrong model | Bind models and `VectorStore` per generation with explicit qualifiers |
 
-## 12. Checklist migration
+## 12. Migration Checklist
 
-Trước khi bắt đầu:
+Before starting:
 
-1. Xác nhận nguồn tài liệu gốc hoặc bản text chuẩn hóa có thể đọc lại.
-2. Kiểm kê số tài liệu, chunk, vector, metadata, tài liệu bị thu hồi và tốc độ thay đổi dữ liệu.
-3. Ghi lại model cũ, số chiều, metric, chunker version và cấu hình index hiện tại.
-4. Đánh giá model mới trên bộ câu hỏi đại diện và chốt cấu hình generation bất biến.
-5. Tạo collection/index mới tương thích số chiều và cấu hình vector store.
+1. Confirm authoritative source documents or normalized text copies can be re-read.
+2. Inventory document counts, chunks, vectors, metadata, revoked docs, and data mutation rates.
+3. Record the old model, dimensions, metric, chunker version, and current index configuration.
+4. Evaluate the new model on a representative query set and lock an immutable generation configuration.
+5. Create a new collection/index with compatible dimensions and vector store settings.
 
-Trong khi reindex:
+During re-indexing:
 
-6. Đọc snapshot, ghi watermark và tạo lại chunk/vector bằng model mới.
-7. Chạy batch có giới hạn, checkpoint, retry và idempotency.
-8. Đồng bộ thay đổi tài liệu phát sinh sau snapshot.
-9. Theo dõi tiến độ, lỗi, token, chi phí và số lượng vector.
-10. Kiểm tra metadata, tài liệu bị xóa và trạng thái đầy đủ của generation mới.
+6. Read snapshot, record watermark, and regenerate chunks/vectors with the new model.
+7. Run bounded batches with checkpointing, retries, and idempotency.
+8. Sync document changes occurring after the snapshot.
+9. Monitor progress, errors, tokens, cost, and vector counts.
+10. Verify metadata, deleted documents, and completeness of the new generation.
 
-Trước và sau cutover:
+Before and after cutover:
 
-11. Chạy bộ đánh giá retrieval, generation, citations, độ trễ và chi phí.
-12. Kiểm thử quyền truy cập, tenant filter và yêu cầu xóa trên generation mới.
-13. Chuyển router/alias nguyên tử để model query và index luôn cùng generation.
-14. Theo dõi sau cutover và giữ index cũ cùng khả năng rollback.
-15. Chỉ dọn generation cũ khi hết thời hạn rollback và đáp ứng chính sách lưu giữ.
+11. Run evaluation suites for retrieval, generation, citations, latency, and cost.
+12. Test access permissions, tenant filters, and deletion requests on the new generation.
+13. Switch the router/alias atomically so query model and index always match the same generation.
+14. Monitor post-cutover metrics and keep the old index and rollback path ready.
+15. Clean up the old generation only after the rollback window closes and retention policies are met.
 
-Thay embedding model là một lần chuyển đổi không gian vector, do đó cần tái tạo vector tài liệu và bảo đảm truy vấn dùng cùng model. Với Spring AI, việc tách `EmbeddingModel`, `VectorStore` và `indexGeneration` thành cấu hình rõ ràng giúp migration có thể chạy song song, đánh giá độc lập và rollback có kiểm soát. Khi kế hoạch bao gồm cả dữ liệu thay đổi trong lúc backfill, chất lượng retrieval, quyền truy cập và chi phí, ứng dụng RAG có thể nâng cấp embedding mà vẫn duy trì tính liên tục của dịch vụ.
+Changing an embedding model is a vector-space transition, requiring document vectors to be regenerated and queries to use the matching model. With Spring AI, separating `EmbeddingModel`, `VectorStore`, and `indexGeneration` into explicit configurations enables parallel migrations, independent evaluation, and controlled rollbacks. When the plan also accounts for in-flight document changes during backfill, retrieval quality, access control, and cost, a RAG application can upgrade embeddings while maintaining service continuity.

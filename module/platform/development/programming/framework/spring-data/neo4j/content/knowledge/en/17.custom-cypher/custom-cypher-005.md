@@ -1,12 +1,12 @@
-# SpEL và các phần mở rộng biểu thức được SDN hỗ trợ
+# SpEL and Expression Extensions Supported by SDN
 
-Spring Data Neo4j (SDN) cho phép dùng Spring Expression Language (SpEL) trong các truy vấn Cypher tùy chỉnh khai báo bằng `@Query`. SpEL giúp tính giá trị tham số, chèn một số thành phần cấu trúc mà Cypher không cho phép bind như tham số, tạo `ORDER BY` từ `Sort` hoặc `Pageable`, và tái sử dụng label được khai báo trên entity.
+Spring Data Neo4j (SDN) lets you use Spring Expression Language (SpEL) inside custom Cypher queries declared with `@Query`. SpEL helps compute parameter values, insert certain structural elements that Cypher does not allow binding as parameters, generate `ORDER BY` clauses from `Sort` or `Pageable`, and reuse labels declared on an entity.
 
-Các biểu thức này mở rộng khả năng tạo truy vấn, nhưng mỗi loại có vai trò khác nhau. Giá trị dữ liệu như tên, ID, ngày tháng vẫn nên truyền bằng tham số Cypher thông thường. Các extension như `literal`, `allOf` và `anyOf` phục vụ thành phần cấu trúc của câu truy vấn; chúng cần được kiểm soát chặt chẽ. Bài viết tập trung vào `@Query` của repository trong SDN native mapping.
+These expressions extend query authoring capabilities, though each serves a distinct role. Data values such as names, IDs, and dates should still be passed using standard Cypher parameters. Extensions such as `literal`, `allOf`, and `anyOf` handle structural parts of the query; they must be strictly controlled. This article focuses on repository `@Query` in SDN native mapping.
 
-## 1. Phân biệt tham số Cypher và SpEL
+## 1. Distinguishing Cypher Parameters from SpEL
 
-Trong Cypher, tham số thông thường có dạng `$name`, `$id` hoặc `$0`. Đây là lựa chọn mặc định khi chỉ cần thay giá trị dữ liệu:
+In Cypher, standard parameters take the form `$name`, `$id`, or `$0`. This is the default choice when you only need to substitute data values:
 
 ```java
 import java.util.Optional;
@@ -22,7 +22,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-SpEL được đặt trong `:#{...}` khi biểu thức cần được tính thành một giá trị tham số. Ví dụ, chuẩn hóa chuỗi đầu vào trước khi truyền cho Cypher:
+SpEL is placed inside `:#{...}` when an expression needs to be evaluated into a parameter value. For example, normalizing an input string before passing it to Cypher:
 
 ```java
 @Query("""
@@ -33,16 +33,16 @@ SpEL được đặt trong `:#{...}` khi biểu thức cần được tính thà
 Optional<Person> findByNormalizedName(@Param("name") String name);
 ```
 
-SDN đánh giá biểu thức `#name.trim().toLowerCase()` rồi truyền kết quả cho Neo4j dưới dạng tham số. Biểu thức không biến giá trị thành một đoạn Cypher tùy ý. Đây là khác biệt quan trọng giữa parameter expression và literal extension.
+SDN evaluates the expression `#name.trim().toLowerCase()` and passes the result to Neo4j as a parameter. The expression does not turn the value into arbitrary Cypher fragments. This is an important distinction between parameter expressions and literal extensions.
 
-Trong SpEL:
+In SpEL:
 
-- `#name` tham chiếu tham số phương thức có tên `name`.
-- `#pt1 + #pt2` có thể kết hợp hai tham số thành một giá trị.
-- `:#{...}` đánh dấu biểu thức được đánh giá tại vị trí tham số của query.
-- Tên tham số có thể được xác định nhờ `-parameters`; nếu không, dùng `@Param` để khai báo tên rõ ràng.
+- `#name` references the method parameter named `name`.
+- `#pt1 + #pt2` can combine two parameters into a single value.
+- `:#{...}` marks an expression evaluated at a query parameter position.
+- Parameter names can be resolved via `-parameters`; otherwise, use `@Param` to declare names explicitly.
 
-Ví dụ kết hợp hai tham số:
+Example combining two parameters:
 
 ```java
 @Query("""
@@ -56,11 +56,11 @@ Optional<Person> findByFullName(
 );
 ```
 
-Nếu biểu thức chỉ trả về một giá trị đầu vào có thể bind, hãy dùng `$parameter` trực tiếp khi không cần xử lý thêm. Cách viết đó đơn giản hơn và giúp người đọc nhận ra ngay đâu là dữ liệu đầu vào.
+If an expression simply forwards a bindable input value, use `$parameter` directly when no extra processing is needed. That style is simpler and immediately shows readers where input data enters the query.
 
-## 2. Vì sao một số vị trí cần literal extension?
+## 2. Why Some Positions Require the Literal Extension
 
-Cypher cho phép bind tham số ở vị trí giá trị, ví dụ:
+Cypher allows parameter binding in value positions, for example:
 
 ```cypher
 MATCH (p:Person)
@@ -68,14 +68,14 @@ WHERE p.name = $name
 RETURN p
 ```
 
-Nhưng các thành phần cấu trúc như label hoặc relationship type không thể được thay bằng tham số Cypher thông thường. Câu sau không phải cách dùng hợp lệ để chọn label động:
+However, structural elements such as labels or relationship types cannot be replaced with standard Cypher parameters. The following is not a valid way to choose a dynamic label:
 
 ```cypher
 MATCH (n:$label)
 RETURN n
 ```
 
-SDN cung cấp `literal(...)` để chèn một giá trị đã đánh giá thành literal trong câu query. Ví dụ:
+SDN provides `literal(...)` to insert an evaluated value as a literal in the query string. For example:
 
 ```java
 import java.util.List;
@@ -87,16 +87,16 @@ import org.springframework.data.repository.query.Param;
 List<BaseNode> findByLabel(@Param("label") String label);
 ```
 
-Trong ví dụ này, `BaseNode` đại diện cho kiểu domain đã được mapping mà các node có label được tìm thấy có thể ánh xạ vào.
+In this example, `BaseNode` represents a mapped domain type that nodes bearing the matched label can map to.
 
-Nếu phương thức nhận `label = "ArchivedDocument"`, phần query được tạo sẽ có dạng:
+If the method receives `label = "ArchivedDocument"`, the generated query takes the form:
 
 ```cypher
 MATCH (n:`ArchivedDocument`)
 RETURN n
 ```
 
-Trong ví dụ, dấu backtick được viết tường minh trong chuỗi query để quote label; SDN không tự thêm backtick cho bạn. `literal` vẫn chèn thành phần cấu trúc vào câu query, không phải cơ chế bind dữ liệu. Chỉ cho phép các label đã được ứng dụng định nghĩa trước:
+In the example, backticks are written explicitly in the query string to quote the label; SDN does not add backticks automatically. `literal` still inserts a structural element into the query rather than acting as a data-binding mechanism. Only allow labels predefined by the application:
 
 ```java
 import java.util.Set;
@@ -112,16 +112,16 @@ public List<BaseNode> searchByLabel(String requestedLabel) {
 }
 ```
 
-Áp dụng cùng nguyên tắc khi dùng literal cho relationship type. Không lấy trực tiếp label, relationship type hoặc đoạn query từ nội dung người dùng gửi lên.
+Apply the same rule when using `literal` for relationship types. Never take labels, relationship types, or query fragments directly from user-submitted content.
 
-## 3. `allOf` và `anyOf`: tạo biểu thức label từ danh sách
+## 3. `allOf` and `anyOf`: Building Label Expressions from Lists
 
-Khi cần lọc node theo nhiều label, SDN cung cấp hai list extensions:
+When filtering nodes by multiple labels, SDN provides two list extensions:
 
-- `allOf(...)` nối các label bằng toán tử `&`, nghĩa là node phải có tất cả label trong danh sách.
-- `anyOf(...)` nối các label bằng toán tử `|`, nghĩa là node có ít nhất một label trong danh sách.
+- `allOf(...)` joins labels with the `&` operator, meaning the node must have every label in the list.
+- `anyOf(...)` joins labels with the `|` operator, meaning the node has at least one label in the list.
 
-Ví dụ tìm node có đồng thời label `Bike`, `Gravel` và `Electric`:
+Example matching nodes that have all of the `Bike`, `Gravel`, and `Electric` labels:
 
 ```java
 import java.util.List;
@@ -133,9 +133,9 @@ import org.springframework.data.repository.query.Param;
 List<BikeNode> findWithAllLabels(@Param("labels") List<String> labels);
 ```
 
-Phần label expression được tạo tương ứng với dạng `Bike&Gravel&Electric`.
+The generated label expression corresponds to `Bike&Gravel&Electric`.
 
-Nếu chỉ cần node có một trong các label được chọn:
+If a node only needs to have one of the selected labels:
 
 ```java
 import java.util.List;
@@ -147,13 +147,13 @@ import org.springframework.data.repository.query.Param;
 List<BikeNode> findWithAnyLabel(@Param("labels") List<String> labels);
 ```
 
-Phần label expression được tạo tương ứng với dạng `Bike|Gravel|Electric`.
+The generated label expression corresponds to `Bike|Gravel|Electric`.
 
-Các extension này được dùng cho label expression trong Cypher. Hãy kiểm tra danh sách đầu vào, giới hạn các label được phép và xử lý trường hợp collection rỗng theo hợp đồng API của ứng dụng. Nếu danh sách là dữ liệu do client cung cấp, không mặc định mọi giá trị đều là một label hợp lệ.
+These extensions are meant for label expressions in Cypher. Validate the input list, restrict allowed labels, and handle empty collections according to the application's API contract. If the list is client-supplied data, never assume every value is a valid label.
 
-## 4. `#{#staticLabels}`: tái sử dụng label của entity
+## 4. `#{#staticLabels}`: Reusing Entity Labels
 
-Một entity có thể khai báo primary label và các label tĩnh bổ sung:
+An entity can declare a primary label and additional static labels:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -169,7 +169,7 @@ public class BikeNode {
 }
 ```
 
-Khi viết custom query, thay vì lặp lại tất cả label, có thể dùng `#{#staticLabels}`:
+When writing a custom query, instead of repeating all labels, you can use `#{#staticLabels}`:
 
 ```java
 import java.util.Optional;
@@ -189,7 +189,7 @@ public interface BikeRepository extends Neo4jRepository<BikeNode, String> {
 }
 ```
 
-SDN thay biểu thức bằng các label tĩnh của domain type, tương đương:
+SDN replaces the expression with the domain type's static labels, equivalent to:
 
 ```cypher
 MATCH (n:`Bike`:`Gravel`:`Easy Trail`)
@@ -197,18 +197,18 @@ WHERE n.id = $id
 RETURN n
 ```
 
-Chú ý cú pháp: `#{#staticLabels}` không có dấu hai chấm bên trong expression. Dấu `:` trước expression là ký hiệu label trong Cypher. Đây cũng là expression sinh cấu trúc query, không phải tham số dữ liệu.
+Note the syntax: `#{#staticLabels}` does not have a colon inside the expression. The `:` before the expression is Cypher's label separator. This is also a query-structure-generating expression, not a data parameter.
 
-`staticLabels` giúp query bám theo metadata của entity. Khi label tĩnh được đổi trong annotation, query dùng expression này sẽ lấy metadata mới mà không phải sửa chuỗi label lặp lại trong từng phương thức.
+`staticLabels` keeps the query tied to entity metadata. When static labels change in the annotation, queries using this expression pick up the new metadata without updating repeated label strings in every method.
 
-## 5. `orderBy(...)`: dùng Sort và Pageable trong custom query
+## 5. `orderBy(...)`: Using Sort and Pageable in Custom Queries
 
-SDN có extension `orderBy(...)` để chuyển đối tượng Spring Data `Sort` hoặc `Pageable` thành phần `ORDER BY` trong Cypher. Trong SpEL context, các đối tượng này có tên cố định:
+SDN provides the `orderBy(...)` extension to convert a Spring Data `Sort` or `Pageable` object into a Cypher `ORDER BY` clause. Inside the SpEL context, these objects have fixed names:
 
-- `#sort` là tham số `Sort`.
-- `#pageable` là tham số `Pageable`.
+- `#sort` is the `Sort` parameter.
+- `#pageable` is the `Pageable` parameter.
 
-Ví dụ sắp xếp động theo `Sort`:
+Example of dynamic sorting via `Sort`:
 
 ```java
 import java.util.List;
@@ -233,7 +233,7 @@ List<Person> findByCity(
 }
 ```
 
-Gọi repository:
+Calling the repository:
 
 ```java
 List<Person> people = repository.findByCity(
@@ -242,9 +242,9 @@ List<Person> people = repository.findByCity(
 );
 ```
 
-SDN tạo phần `ORDER BY` theo các thuộc tính và hướng sắp xếp trong `Sort`.
+SDN generates the `ORDER BY` clause according to the properties and sort directions in `Sort`.
 
-Với phân trang trả về `Slice`, có thể dùng `Pageable`:
+For paginated queries returning `Slice`, you can use `Pageable`:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -269,19 +269,19 @@ Slice<Person> findSliceByCity(
 }
 ```
 
-`Pageable` luôn được SDN đưa vào SpEL context với tên `pageable`; `Sort` dùng tên `sort`. Khi query tùy chỉnh dùng `Pageable`, câu Cypher phải có phần sắp xếp và giới hạn phù hợp. Với `Slice`, ví dụ trên dùng `SKIP $skip LIMIT $limit` để áp dụng vị trí và kích thước trang.
+`Pageable` is always exposed in the SpEL context by SDN under the name `pageable`; `Sort` uses the name `sort`. When a custom query uses `Pageable`, the Cypher statement must include appropriate sorting and limit clauses. For `Slice`, the example above uses `SKIP $skip LIMIT $limit` to apply page offset and size.
 
-Không ghép chuỗi `ORDER BY` từ tham số người dùng. Dùng `Sort`/`Pageable`, đồng thời chỉ cho phép sắp xếp theo những property hợp lệ trong API của ứng dụng. Kiểm tra cách SDN ánh xạ property trong `Sort` ở đúng phiên bản dự án.
+Do not concatenate `ORDER BY` strings from user parameters. Use `Sort`/`Pageable`, and only permit sorting by valid properties in your application's API. Verify how SDN maps properties inside `Sort` for your exact project version.
 
-## 6. Property placeholders `${...}` trong custom query
+## 6. Property Placeholders `${...}` in Custom Queries
 
-Ngoài SpEL, Spring có thể thay thế property placeholder từ `Environment` trong chuỗi `@Query`. Ví dụ, ứng dụng có cấu hình:
+Beyond SpEL, Spring can resolve property placeholders from `Environment` inside `@Query` strings. For example, suppose the application configures:
 
 ```properties
 app.neo4j.person-status=ACTIVE
 ```
 
-Có thể đặt placeholder trong query:
+You can place the placeholder in the query:
 
 ```java
 @Query("""
@@ -292,50 +292,50 @@ Có thể đặt placeholder trong query:
 List<Person> findConfiguredActivePeople();
 ```
 
-`${app.neo4j.person-status:ACTIVE}` được thay bằng giá trị cấu hình; `ACTIVE` là giá trị mặc định nếu property chưa được đặt. Đây là thay thế chuỗi query từ cấu hình Spring, không phải parameter binding của Cypher. Chỉ dùng cho cấu hình đáng tin cậy, ổn định theo môi trường. Với dữ liệu thay đổi theo từng lần gọi, tiếp tục dùng `$status` hoặc `:#{...}`.
+`${app.neo4j.person-status:ACTIVE}` is replaced with the configured value; `ACTIVE` is the default value if the property is not set. This is query string substitution from Spring configuration, not Cypher parameter binding. Only use it for trusted, environment-stable configuration. For data that varies per call, continue using `$status` or `:#{...}`.
 
-## 7. Chọn đúng expression cho từng nhu cầu
+## 7. Choosing the Right Expression for Each Need
 
-| Nhu cầu | Cách dùng | Ví dụ |
+| Need | Approach | Example |
 | --- | --- | --- |
-| Truyền giá trị dữ liệu | Tham số Cypher | `$name` |
-| Tính giá trị tham số từ đối số method | SpEL parameter expression | `:#{#name.trim()}` |
-| Chọn label hoặc relationship type động | Literal extension | `` `:#{literal(#label)}` `` |
-| Node phải có tất cả label trong danh sách | List extension `allOf` | `` `:#{allOf(#labels)}` `` |
-| Node có ít nhất một label trong danh sách | List extension `anyOf` | `` `:#{anyOf(#labels)}` `` |
-| Dùng label tĩnh của entity | Static labels expression | `:#{#staticLabels}` |
-| Sắp xếp từ `Sort` | `orderBy(#sort)` | `:#{orderBy(#sort)}` |
-| Sắp xếp và phân trang từ `Pageable` | `orderBy(#pageable)` | `:#{orderBy(#pageable)}` |
-| Thay giá trị cấu hình vào query | Property placeholder | `${app.neo4j.person-status}` |
+| Passing data values | Cypher parameter | `$name` |
+| Computing a parameter value from method arguments | SpEL parameter expression | `:#{#name.trim()}` |
+| Selecting a dynamic label or relationship type | Literal extension | `` `:#{literal(#label)}` `` |
+| Node must have all labels in a list | `allOf` list extension | `` `:#{allOf(#labels)}` `` |
+| Node has at least one label in a list | `anyOf` list extension | `` `:#{anyOf(#labels)}` `` |
+| Using static entity labels | Static labels expression | `:#{#staticLabels}` |
+| Sorting from `Sort` | `orderBy(#sort)` | `:#{orderBy(#sort)}` |
+| Sorting and pagination from `Pageable` | `orderBy(#pageable)` | `:#{orderBy(#pageable)}` |
+| Substituting configuration values into queries | Property placeholder | `${app.neo4j.person-status}` |
 
-Một cách nhớ hữu ích: **tham số Cypher mang dữ liệu; SpEL tính giá trị hoặc gọi extension; literal và label expressions sinh thành phần cấu trúc; property placeholder lấy giá trị cấu hình từ Spring Environment.**
+A helpful rule of thumb: **Cypher parameters carry data; SpEL computes values or invokes extensions; literal and label expressions generate structural elements; property placeholders read configuration values from Spring Environment.**
 
-## 8. Các lưu ý bảo mật và hiệu năng
+## 8. Security and Performance Considerations
 
-**Không đánh giá SpEL do người dùng cung cấp.** Biểu thức SpEL có thể truy cập property, method và các thành phần trong evaluation context. Chỉ dùng expression được khai báo tĩnh trong annotation hoặc cấu hình do đội phát triển kiểm soát. Không nhận nguyên chuỗi `#{...}` từ request rồi đưa vào bộ đánh giá.
+**Never evaluate user-supplied SpEL.** SpEL expressions can access properties, methods, and components in the evaluation context. Only use expressions statically declared in annotations or configuration controlled by the development team. Never accept raw `#{...}` strings from requests and feed them into an evaluator.
 
-**Ưu tiên bind parameter cho dữ liệu.** Dùng `$name`, `$id`, `$status` hoặc `:#{...}` khi cần tính giá trị. Tránh nối dữ liệu người dùng vào chuỗi Cypher.
+**Prefer parameter binding for data.** Use `$name`, `$id`, `$status`, or `:#{...}` when values need computation. Avoid concatenating user data into Cypher strings.
 
-**Giới hạn literal và list extensions bằng allow-list.** `literal`, `allOf` và `anyOf` thay đổi cấu trúc label/type trong query. Nếu cần quote identifier, hãy đặt dấu backtick tường minh trong query template; SDN không tự thêm chúng. Ứng dụng vẫn cần xác thực giá trị theo danh sách label hoặc relationship type được phép.
+**Restrict literal and list extensions with an allow-list.** `literal`, `allOf`, and `anyOf` alter label/type structure in the query. If identifiers need quoting, place backticks explicitly in the query template; SDN does not add them automatically. The application still needs to validate values against permitted labels or relationship types.
 
-**Dùng static labels khi query gắn với entity.** `#{#staticLabels}` giảm lỗi lặp label và giữ query đồng bộ với metadata của domain type. Không dùng nó nếu query đang nhắm đến một schema khác với entity hiện tại.
+**Use static labels when queries are tied to an entity.** `#{#staticLabels}` reduces duplicated label strings and keeps queries synchronized with domain type metadata. Do not use it if the query targets a different schema from the current entity.
 
-**Không lạm dụng expression.** Expression được đánh giá trong quá trình xử lý query và làm tăng độ phức tạp cũng như chi phí so với tham số thông thường. Nếu chỉ cần truyền một giá trị, `$parameter` dễ đọc hơn. Nếu query có nhiều nhánh động hoặc logic cấu trúc lớn, hãy cân nhắc custom repository fragment hoặc Cypher-DSL thay vì tạo một annotation khó bảo trì.
+**Do not overuse expressions.** Expressions are evaluated during query processing and add complexity and overhead compared to standard parameters. If you only need to pass a value, `$parameter` is easier to read. If a query has many dynamic branches or heavy structural logic, consider a custom repository fragment or Cypher-DSL instead of creating an unmaintainable annotation.
 
-**Kiểm thử query sau khi expression được thay thế.** Kiểm tra label expression, relationship type, `ORDER BY`, `SKIP` và `LIMIT` được tạo đúng; kiểm thử cả đầu vào rỗng, label không hợp lệ và property cấu hình bị thiếu.
+**Test queries after expression substitution.** Verify that label expressions, relationship types, `ORDER BY`, `SKIP`, and `LIMIT` are generated accurately; also test empty inputs, invalid labels, and missing configuration properties.
 
-## 9. Phạm vi phiên bản
+## 9. Version Scope
 
-Các extension được mô tả trong tài liệu SDN có thể khác nhau giữa các dòng phiên bản. Tài liệu SDN 6.2.2 đã mô tả SpEL `:#{...}`, `literal`, `orderBy` và `#{#staticLabels}`. Tài liệu stable SDN 8.2.0 hiện hành cũng mô tả list extensions `allOf` và `anyOf`.
+The extensions documented by SDN can vary across version lines. SDN 6.2.2 documentation already described SpEL `:#{...}`, `literal`, `orderBy`, and `#{#staticLabels}`. Current stable SDN 8.2.0 documentation also describes the `allOf` and `anyOf` list extensions.
 
-Vì vậy, trước khi dùng một extension trong dự án, hãy kiểm tra tài liệu đúng version của `spring-data-neo4j` đang được resolve, đặc biệt nếu dự án dùng SDN 6.x hoặc 7.x. Không suy ra extension mới có mặt ở mọi phiên bản chỉ vì cú pháp SpEL cơ bản đã được hỗ trợ.
+Therefore, before using an extension in a project, check the documentation for the exact version of `spring-data-neo4j` being resolved, especially if the project uses SDN 6.x or 7.x. Do not assume newer extensions exist in every version simply because basic SpEL syntax is supported.
 
-## Kết luận
+## Conclusion
 
-SpEL trong `@Query` giúp SDN xử lý các truy vấn Cypher linh hoạt hơn: `:#{...}` tính giá trị tham số; `literal(...)` chèn thành phần cấu trúc như label; `allOf(...)` và `anyOf(...)` tạo label expression từ danh sách; `#{#staticLabels}` lấy label tĩnh của entity; `orderBy(...)` tích hợp `Sort` và `Pageable`; còn `${...}` thay thế giá trị cấu hình từ Spring Environment. Hãy chọn extension theo đúng vị trí sử dụng, ưu tiên bind parameter cho dữ liệu, giới hạn thành phần cấu trúc bằng allow-list và kiểm tra tài liệu của đúng phiên bản SDN.
+SpEL in `@Query` lets SDN handle Cypher queries more flexibly: `:#{...}` computes parameter values; `literal(...)` inserts structural elements like labels; `allOf(...)` and `anyOf(...)` construct label expressions from lists; `#{#staticLabels}` pulls static entity labels; `orderBy(...)` integrates `Sort` and `Pageable`; and `${...}` substitutes configuration values from Spring Environment. Choose each extension for its intended position, prefer parameter binding for data, constrain structural components with allow-lists, and check the documentation for your exact SDN version.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j 8.2.0 — Custom queries, SpEL và extensions](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
+- [Spring Data Neo4j 8.2.0 — Custom queries, SpEL, and extensions](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j 6.2.2 — Spring Expression Language in custom queries](https://docs.spring.io/spring-data/neo4j/docs/6.2.2/reference/html/)
 - [Spring Data Commons — Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html)

@@ -1,81 +1,81 @@
-# Truy tìm nguồn ghi đè khi giá trị thực tế khác mong đợi
+# Tracing Overriding Sources When the Effective Value Differs from Expectations
 
-## 1. Từ “ConfigMap đã đúng” đến một kết luận có bằng chứng
+## 1. From "The ConfigMap Looks Right" to an Evidence-Backed Conclusion
 
-ConfigMap đặt timeout 1.500 ms nhưng bean ứng dụng nhận 7 giây. Sửa ConfigMap lần nữa có thể không thay đổi kết quả, vì thuộc tính đó đang bị đối số khởi chạy ghi đè. Cũng có trường hợp Environment đã thấy giá trị mới nhưng consumer vẫn giữ dữ liệu đã sao chép khi khởi tạo.
+A ConfigMap sets timeout to 1,500 ms, yet the application bean receives 7 seconds. Editing the ConfigMap again may not change the outcome because a launch argument is overriding that property. In other cases, `Environment` already sees the new value while the consumer still holds data copied during initialization.
 
-Trong module `SPRING_CLOUD_KUBERNETES`, bài thuộc chương **Profile và ưu tiên**, tập trung vào cách tìm đúng nguồn quyết định giá trị, gắn bằng chứng với đúng Pod và phân biệt ghi đè thuộc tính với sai khác do binding hoặc vòng đời consumer. ConfigMap, Secret và profile là đầu vào của việc điều tra; DiscoveryClient, Spring Cloud LoadBalancer, sức khỏe Pod và Configuration Watcher chỉ liên quan khi đường sử dụng dữ liệu thực tế đi qua chúng.
+In the `SPRING_CLOUD_KUBERNETES` module, this lesson in the **Profiles and Precedence** chapter focuses on pinpointing the exact source determining a value, tying evidence to the exact Pod, and distinguishing property overrides from binding differences or consumer lifecycles. ConfigMaps, Secrets, and profiles are inputs to the investigation; DiscoveryClient, Spring Cloud LoadBalancer, Pod health, and Configuration Watcher are relevant only when the actual data path passes through them.
 
-Ví dụ dùng Java 17, Spring Boot 3.2 và Spring Cloud Kubernetes 3.1, nạp Kubernetes PropertySource bằng Config Data. Các dependency cần thuộc một BOM tương thích. Mọi log và kết quả trong bài là kết quả kỳ vọng của bộ dữ liệu minh họa, chưa phải bằng chứng đã chạy trên cluster của người học.
+Examples use Java 17, Spring Boot 3.2, and Spring Cloud Kubernetes 3.1, loading Kubernetes `PropertySource`s via Config Data. Dependencies must belong to a compatible BOM. All logs and outputs in this lesson represent expected results for the sample dataset, not evidence from a run on your cluster.
 
-Một kết luận hữu ích cần trả lời được:
+A useful conclusion should answer:
 
-- Đang điều tra khóa nào, với giá trị kỳ vọng lấy từ đâu?
-- Tiến trình nào đang được quan sát, trong namespace và Pod nào?
-- Nguồn ưu tiên nào đang cung cấp khóa đó, origin có chỉ ra vị trí cụ thể không?
-- Bean đã bind và consumer thực tế có cùng dùng kết quả ấy không?
-- Sau khi sửa nguồn gây ghi đè, giá trị của instance mới có đúng kỳ vọng không?
+- Which key is being investigated, and where does the expected value come from?
+- Which process is being observed, in which namespace and Pod?
+- Which winning source currently supplies that key, and does `origin` pinpoint an exact location?
+- Do the bound bean and the actual consumer use that same result?
+- After fixing the overriding source, does the new instance report the expected value?
 
-## 2. Tách ba lớp quan sát trước khi sửa cấu hình
+## 2. Separate Three Observation Layers Before Editing Configuration
 
 ```mermaid
 flowchart TD
-    JAR[File cấu hình trong JAR] --> ENV[Environment và thứ tự nguồn]
-    K8S[ConfigMap hoặc Secret đã được nạp] --> ENV
-    PROC[Biến môi trường, JVM properties, application args] --> ENV
-    ENV --> BIND[Binding và chuyển kiểu]
-    BIND --> BEAN[Bean ConfigurationProperties]
-    BEAN --> CONSUMER[Consumer, client hoặc bản sao dữ liệu]
+    JAR[Configuration files in JAR] --> ENV[Environment and source order]
+    K8S[Loaded ConfigMap or Secret] --> ENV
+    PROC[Environment variables, JVM properties, application args] --> ENV
+    ENV --> BIND[Binding and type conversion]
+    BIND --> BEAN[ConfigurationProperties bean]
+    BEAN --> CONSUMER[Consumer, client, or copied value]
 ```
 
-| Lớp quan sát | Câu hỏi trực tiếp | Giới hạn |
+| Observation layer | Direct question | Limitation |
 | --- | --- | --- |
-| Environment / nguồn cấu hình | Khóa hiện được phân giải từ nguồn nào? | Chưa chứng minh bean đã được tạo lại hoặc consumer đã dùng giá trị đó |
-| Bean được Spring quản lý | Giá trị sau binding và chuyển kiểu là gì? | Consumer có thể giữ một bản sao hoặc có cấu hình riêng |
-| Consumer đang xử lý yêu cầu | Giá trị mà đường nghiệp vụ thực sự sử dụng là gì? | Một consumer đúng chưa đại diện cho tất cả replica hoặc tất cả client |
+| `Environment` / configuration sources | From which source is the key currently resolved? | Does not prove the bean was recreated or the consumer used that value |
+| Spring-managed bean | What is the value after binding and type conversion? | A consumer may hold a copy or maintain its own config |
+| Consumer handling requests | What value does the business code path actually use? | One correct consumer does not represent all replicas or all clients |
 
-Nếu Environment và bean cùng sai theo một hướng, ưu tiên tìm nguồn ghi đè. Nếu Environment đúng nhưng bean hoặc consumer khác, xem thời điểm nạp, cách tạo bean, cấu hình client và cơ chế cập nhật. Đây là định hướng điều tra, không phải quy tắc khẳng định chỉ có một nguyên nhân cho mỗi biểu hiện.
+If `Environment` and the bean are both wrong in the same direction, look first for an overriding source. If `Environment` is right yet the bean or consumer differs, examine load timing, bean creation, client configuration, and update mechanisms. This is an investigation heuristic, not a rule claiming every symptom has a single cause.
 
-Trước khi so sánh, chuẩn hóa kiểu và đơn vị. Chuỗi `1500ms` và đối tượng `Duration` hiển thị `PT1.5S` có cùng ý nghĩa; nhìn hai chuỗi khác nhau không đủ để kết luận ghi đè.
+Before comparing values, normalize types and units. The string `1500ms` and a `Duration` printed as `PT1.5S` represent the same value; seeing two differently formatted strings does not prove an override occurred.
 
-## 3. Thứ tự ưu tiên cần biết trong tình huống này
+## 3. Precedence Order to Know in This Scenario
 
-Đối với ứng dụng Boot thông thường dùng đường Config Data của ví dụ, những nguồn sau có quan hệ từ cao xuống thấp:
+For a typical Boot application using this lesson's Config Data path, the following sources stand in order from highest to lowest:
 
-| Nguồn | Ví dụ cho `checkout.timeout` |
+| Source | Example for `checkout.timeout` |
 | --- | --- |
 | Application command-line arguments | `--checkout.timeout=7s` |
-| `SPRING_APPLICATION_JSON` | Thuộc tính timeout trong JSON được truyền lúc khởi chạy |
+| `SPRING_APPLICATION_JSON` | Timeout property inside JSON passed at launch |
 | Java system properties | `-Dcheckout.timeout=6s` |
-| Biến môi trường hệ điều hành | `CHECKOUT_TIMEOUT=9s` |
-| Config Data | File cấu hình và dữ liệu import từ Kubernetes |
+| OS environment variables | `CHECKOUT_TIMEOUT=9s` |
+| Config Data | Config files and imported Kubernetes data |
 
-Bảng chỉ chọn các nguồn thường gặp trong bài, không thay thế danh mục đầy đủ cho test, servlet container hoặc cấu hình tùy chỉnh. Quy tắc chính thức nằm trong [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
+This table selects sources common to this lesson and does not replace the full list covering tests, servlet containers, or custom configuration. The official rules live in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/features.html#features.external-config).
 
-Với một khóa đơn thông thường, giá trị ở nguồn ưu tiên thấp vẫn có thể tồn tại nhưng bị che bởi nguồn cao hơn. Không cần xóa nó khỏi ConfigMap để giải thích tại sao ứng dụng đang nhận giá trị khác.
+For a typical scalar key, a value in a lower-precedence source can still exist while being shadowed by a higher-precedence source. You do not need to delete it from the ConfigMap to explain why the application receives a different value.
 
-Trong nhóm Kubernetes, còn phải xét các quy tắc riêng: thứ tự danh sách nguồn, nguồn theo profile, prefix và trùng khóa giữa ConfigMap với Secret. Tài liệu 3.1 quy định ConfigMap có ưu tiên cao hơn Secret khi trùng thuộc tính; không mặc định dữ liệu từ Secret luôn thắng. Xem [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/order_of_configMaps_and_secrets.html).
+Within the Kubernetes group, specific rules also apply: source list order, profile-specific sources, prefixes, and key collisions between ConfigMaps and Secrets. The 3.1 docs state that ConfigMaps have higher precedence than Secrets on colliding properties; do not assume data from a Secret always wins. See [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/order_of_configMaps_and_secrets.html).
 
-Không áp dụng bảng Config Data cho một hệ thống đang nạp remote properties bằng bootstrap legacy mà chưa kiểm tra cấu hình thực tế. Trước khi giải thích thứ tự, phải biết ứng dụng dùng đường nạp nào.
+Do not apply the Config Data table to a system loading remote properties via legacy bootstrap without checking the actual configuration. Before explaining ordering, know which loading path the application uses.
 
-## 4. Tạo một ca ghi đè có thể tái hiện
+## 4. Creating a Reproducible Override Case
 
-### 4.1. Bốn giá trị khác nhau cho cùng một khóa
+### 4.1. Four Distinct Values for the Same Key
 
-Ứng dụng minh họa có cấu hình như sau:
+The sample application has the following settings:
 
-| Vị trí | Giá trị khai báo | Giá trị sau chuẩn hóa |
+| Location | Declared value | Normalized value |
 | --- | --- | --- |
-| `application.yml` trong JAR | `3s` | 3 giây |
-| ConfigMap `checkout-runtime` | `1500ms` | 1,5 giây |
-| Biến môi trường container | `9s` | 9 giây |
-| Application args | `7s` | 7 giây |
+| `application.yml` in JAR | `3s` | 3 seconds |
+| ConfigMap `checkout-runtime` | `1500ms` | 1.5 seconds |
+| Container environment variable | `9s` | 9 seconds |
+| Application args | `7s` | 7 seconds |
 
-Đội triển khai mong muốn dùng ConfigMap, nhưng hai override trong Pod template khiến giá trị thực tế khác kỳ vọng. Các giá trị được chọn khác nhau để thấy rõ nguồn thắng; nếu mọi nguồn cùng ghi `1500ms`, so sánh giá trị sẽ không xác định được nguồn gốc.
+The deployment team intends to use the ConfigMap, yet two overrides in the Pod template make the effective value differ from expectations. Distinct values are chosen so the winning source stands out clearly; if every source wrote `1500ms`, comparing values would not identify the origin.
 
-### 4.2. Dependency và cấu hình ứng dụng
+### 4.2. Dependencies and Application Configuration
 
-Giả định ứng dụng đã có `spring-boot-starter-web`. Bổ sung các dependency sau với phiên bản do dependency management quyết định:
+Assume the application already includes `spring-boot-starter-web`. Add the following dependencies with versions governed by dependency management:
 
 ```xml
 <dependency>
@@ -92,9 +92,9 @@ Giả định ứng dụng đã có `spring-boot-starter-web`. Bổ sung các de
 </dependency>
 ```
 
-Ví dụ chọn họ Fabric8 và chỉ cần starter cấu hình. Không thêm discovery hoặc load balancing để xử lý một khóa bị ghi đè, và không kết hợp hai họ client Kubernetes trong cùng ví dụ.
+The example uses the Fabric8 family and requires only the config starter. Do not add discovery or load balancing to troubleshoot an overridden key, and do not combine both Kubernetes client families in the same example.
 
-`application.yml` đóng gói cùng ứng dụng:
+`application.yml` packaged with the application:
 
 ```yaml
 spring:
@@ -118,13 +118,13 @@ checkout:
   timeout: 3s
 ```
 
-Đây là cấu hình cho bài thực hành trong cluster. Không chạy nguyên ví dụ trên máy không có điều kiện truy cập Kubernetes rồi coi lỗi kết nối là lỗi precedence. Import và việc lựa chọn nguồn được mô tả tại [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
+This configuration is for the in-cluster hands-on exercise. Do not run this example as-is on a machine without Kubernetes access and mistake a connection error for a precedence bug. Import and source selection are described in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
 
-Nguồn theo profile được tắt để profile chẩn đoán không làm ứng dụng tìm thêm ConfigMap có hậu tố ngoài bộ dữ liệu cơ sở. Giá trị 3 giây là fallback có chủ đích để quan sát; nếu chỉ nhìn thấy số 3 mà không kiểm tra nguồn, có thể bỏ sót việc ConfigMap chưa tham gia.
+Profile-specific sources are disabled so the diagnostic profile does not trigger lookups for extra suffixed ConfigMaps beyond the baseline dataset. The 3-second value is an intentional fallback for observation; if you only see `3` without checking sources, you might miss that the ConfigMap never participated.
 
-### 4.3. Manifest của môi trường thực hành
+### 4.3. Practice Environment Manifest
 
-Lưu manifest thực hành, chẳng hạn `override-lab.yaml`. Thay image minh họa bằng image thực tế đã chứa ứng dụng. Image phải chuyển các mục `args` bên dưới thành application arguments của Spring Boot.
+Save the practice manifest, for example as `override-lab.yaml`. Replace the placeholder image with a real image containing the application. The image must forward the `args` entries below as Spring Boot application arguments.
 
 ```yaml
 apiVersion: v1
@@ -200,13 +200,13 @@ spec:
             - containerPort: 8080
 ```
 
-Role chỉ phục vụ đọc ConfigMap ban đầu trong namespace lab. Không có yêu cầu Secrets API, discovery hoặc watch trong lượt thử này. Sự tồn tại của ConfigMap dưới tài khoản chạy `kubectl` không chứng minh ServiceAccount của ứng dụng đã đọc nó.
+The Role serves only the initial ConfigMap read in the lab namespace. There are no Secrets API, discovery, or watch requirements in this run. The ConfigMap being visible under your `kubectl` account does not prove the application's ServiceAccount read it.
 
-## 5. Quan sát nguồn bằng Actuator mà vẫn che giá trị
+## 5. Inspecting Sources with Actuator While Keeping Values Masked
 
-### 5.1. Chỉ bật khả năng chẩn đoán cần dùng
+### 5.1. Enable Only the Needed Diagnostic Capabilities
 
-Đặt trong `application-config-trace.yml`:
+Place in `application-config-trace.yml`:
 
 ```yaml
 management:
@@ -224,24 +224,24 @@ management:
       show-values: never
 ```
 
-Cổng quản trị chỉ nghe loopback trong Pod; bài không tạo Service hoặc Ingress cho cổng này. Giữ cơ chế xác thực/phân quyền nếu ứng dụng đã có, và dùng quyền truy cập quản trị phù hợp. Expose một endpoint và cho phép xem giá trị không che là hai quyết định khác nhau.
+The management port listens only on loopback inside the Pod; this lesson creates no Service or Ingress for it. Keep any existing authentication/authorization mechanisms your app already enforces, and use appropriate administrative access. Exposing an endpoint and allowing unmasked values are two separate decisions.
 
-`show-values: never` giữ các giá trị ở dạng che. Chuỗi `******` trong JSON không có nghĩa ứng dụng đã bind sáu dấu sao. Chính sách này được giải thích trong [Actuator: Sanitize Sensitive Values](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/actuator.html#actuator.endpoints.sanitization).
+`show-values: never` keeps values masked. Seeing `******` in JSON does not mean the application bound six asterisks. This policy is explained in [Actuator: Sanitize Sensitive Values](https://docs.spring.io/spring-boot/docs/3.2.12/reference/html/actuator.html#actuator.endpoints.sanitization).
 
-### 5.2. Gắn phiên quan sát với một Pod cụ thể
+### 5.2. Bind the Observation Session to a Specific Pod
 
-Sau khi chuẩn bị image và manifest:
+After preparing the image and manifest:
 
 ```powershell
 kubectl apply -f .\override-lab.yaml
 kubectl -n override-lab get pods -l app=checkout-service -o wide
 
-$podName = 'THAY-BANG-TEN-POD-THUC'
+$podName = 'REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n override-lab get pod $podName -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,SA:.spec.serviceAccountName,IMAGE:.spec.containers[*].image,START:.status.startTime'
 kubectl -n override-lab port-forward pod/$podName 19091:9091
 ```
 
-Giữ terminal port-forward mở. Ở terminal khác:
+Keep the `port-forward` terminal open. In another terminal:
 
 ```powershell
 $details = Invoke-RestMethod -Uri 'http://127.0.0.1:19091/actuator/env/checkout.timeout'
@@ -252,18 +252,18 @@ $details.propertySources |
     Select-Object name, @{Name='origin'; Expression={$_.property.origin}}
 ```
 
-Lệnh này chỉ trình bày nguồn và origin cho đúng khóa đang điều tra, không yêu cầu xuất toàn bộ Environment. Nếu endpoint trả 401/403 hoặc chưa được expose, xử lý điều kiện truy cập trước; không suy đó là bằng chứng khóa bị thiếu.
+This command displays only sources and origins for the specific key under investigation, without requesting the entire `Environment`. If the endpoint returns 401/403 or is not exposed, resolve access settings first; do not interpret that as proof the key is missing.
 
-### 5.3. Đọc đúng trường trong phản hồi
+### 5.3. Reading the Right Fields in the Response
 
-Với baseline, cần tìm:
+In the baseline, look for:
 
-- `property.source`: dự kiến là `commandLineArgs`.
-- `propertySources`: các nguồn theo thứ tự ưu tiên, trong đó có thể thấy nhiều nguồn cùng cung cấp khóa.
-- `propertySources[].property.origin`: vị trí hoặc nguồn gốc cụ thể nếu runtime có cung cấp.
-- `activeProfiles`: xác nhận phiên quan sát đang dùng đúng tập profile.
+- `property.source`: expected to be `commandLineArgs`.
+- `propertySources`: sources in precedence order, where multiple sources supplying the key may appear.
+- `propertySources[].property.origin`: specific location or origin if provided by the runtime.
+- `activeProfiles`: confirms the observed session uses the expected profile set.
 
-Một trích đoạn JSON minh họa, đã rút gọn:
+An illustrative, abbreviated JSON excerpt:
 
 ```json
 {
@@ -284,28 +284,28 @@ Một trích đoạn JSON minh họa, đã rút gọn:
 }
 ```
 
-Cấu trúc đầy đủ được mô tả tại [Actuator Web API: Environment](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#env). Không cố định tên PropertySource Kubernetes hoặc một chuỗi origin theo phỏng đoán; tên và metadata có thể khác theo client, phiên bản và cách nạp.
+The complete schema is documented in [Actuator Web API: Environment](https://docs.spring.io/spring-boot/docs/3.2.12/actuator-api/htmlsingle/#env). Do not hardcode expectations for a guessed Kubernetes `PropertySource` name or origin string; names and metadata can vary by client, version, and loading mode.
 
-Origin có thể không tồn tại. Không tự điền dòng/cột hoặc resourceVersion của ConfigMap nếu đầu ra không cung cấp. Tên nguồn là bằng chứng về đường phân giải; mức độ chi tiết của origin quyết định có thể truy ngược tới đâu.
+An origin may be absent. Do not invent line/column numbers or a ConfigMap `resourceVersion` if the output does not provide them. Source names are evidence of the resolution path; origin detail determines how far back you can trace.
 
-### 5.4. Đối chiếu bean, không dừng ở Environment
+### 5.4. Cross-Check the Bean, Do Not Stop at `Environment`
 
-Truy vấn prefix của bean:
+Query the bean's prefix:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:19091/actuator/configprops/checkout' |
     ConvertTo-Json -Depth 12
 ```
 
-Trong response, xác định context và bean có prefix `checkout`; xem phần `properties` và `inputs`, bao gồm origin nếu có. Không tự đoán một bean ID cố định rồi dùng nó làm điều kiện cho mọi ứng dụng.
+In the response, locate the context and bean with prefix `checkout`; inspect `properties` and `inputs`, including `origin` when present. Do not guess a fixed bean ID and assume it holds across every application.
 
-Vì dữ liệu vẫn được che, endpoint chủ yếu giúp đối chiếu bean và đầu vào binding. Để xác nhận số timeout cụ thể của bộ dữ liệu không nhạy cảm, dùng phép quan sát Java ở phần sau. `configprops` không thay thế việc đọc consumer có thể đang giữ một bản sao.
+Because values remain masked, the endpoint mainly verifies the bound bean and binding inputs. To confirm the concrete timeout number of our non-sensitive dataset, use the Java observation snippet in the next section. `configprops` also does not replace checking a consumer that may hold its own copy.
 
-## 6. Truy dấu một khóa qua API của Spring Boot
+## 6. Tracing a Key Through Spring Boot's API
 
-### 6.1. Bean và consumer mẫu
+### 6.1. Sample Bean and Consumer
 
-Tạo kiểu cấu hình và đăng ký nó trong ứng dụng:
+Create the configuration type and register it in the application:
 
 ```java
 package example.checkout;
@@ -337,7 +337,7 @@ public class CheckoutApplication {
 }
 ```
 
-Consumer sau chỉ minh họa một đối tượng giữ snapshot, chưa thực hiện HTTP:
+The consumer below merely illustrates an object holding a snapshot and performs no HTTP calls:
 
 ```java
 package example.checkout;
@@ -359,11 +359,11 @@ public class CheckoutConsumer {
 }
 ```
 
-### 6.2. Chỉ liệt kê các nguồn chứa khóa đang điều tra
+### 6.2. List Only Sources Containing the Key Under Investigation
 
-`ConfigurationPropertySources` cung cấp các nguồn đã được Spring Boot thích nghi cho đường xử lý configuration properties. Dùng khóa canonical như `checkout.timeout` giúp theo dõi đường binding thay vì tự quét mọi tên biến môi trường bằng so sánh chuỗi.
+`ConfigurationPropertySources` provides sources adapted by Spring Boot for configuration-properties binding. Using canonical keys such as `checkout.timeout` traces the binding path instead of scanning every environment variable name with string matching.
 
-Tạo `ConfigTraceConfiguration.java` cùng package:
+Create `ConfigTraceConfiguration.java` in the same package:
 
 ```java
 package example.checkout;
@@ -431,31 +431,31 @@ public class ConfigTraceConfiguration {
 }
 ```
 
-API dùng trong ví dụ được mô tả tại [ConfigurationPropertySources](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationPropertySources.html), [ConfigurationPropertySource](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationPropertySource.html) và [ConfigurationProperty](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationProperty.html).
+The APIs used in this example are documented at [ConfigurationPropertySources](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationPropertySources.html), [ConfigurationPropertySource](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationPropertySource.html), and [ConfigurationProperty](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/source/ConfigurationProperty.html).
 
-Đoạn mã không gọi `toString()` lên đối tượng nguồn hoặc toàn bộ candidate để tránh vô tình đưa dữ liệu nguồn ra log. Chỉ timeout của fixture, một thuộc tính không nhạy cảm đã chọn trước, được in giá trị. Không biến mã này thành công cụ log tùy ý mọi khóa, đặc biệt là password, token hoặc connection string.
+The code avoids calling `toString()` on source objects or entire candidates so source contents are not accidentally logged. Only the fixture's timeout, a pre-selected non-sensitive property, has its value printed. Never turn this snippet into an arbitrary logger for every key, especially passwords, tokens, or connection strings.
 
-### 6.3. Diễn giải kết quả trong baseline
+### 6.3. Interpreting Baseline Output
 
-Kết quả cần quan sát gồm nguồn ứng viên đầu tiên là application args và snapshot tương đương:
+Observed output should show application args as the first candidate source and a matching snapshot:
 
 ```text
 CONFIG_CANDIDATE key=checkout.timeout rank=1 first=true source=commandLineArgs origin=...
 CONFIG_SNAPSHOT key=checkout.timeout profiles=... resolvedText=7s beanTimeout=PT7S consumerTimeout=PT7S candidates=...
 ```
 
-Dấu `...` là chỗ phụ thuộc runtime, không phải chuỗi đầu ra cần khớp nguyên văn. Danh sách candidate vẫn có thể cho thấy biến môi trường, ConfigMap và file trong JAR ở phía sau.
+`...` marks runtime-dependent fields, not literal strings to match verbatim. The candidate list can still reveal the environment variable, ConfigMap, and JAR file trailing behind.
 
-`first=true` chỉ nguồn đầu tiên cung cấp khóa trong chuỗi nguồn được quan sát. Nó không chứng minh một consumer khác hoặc instance khác cũng dùng cùng snapshot. Mã chạy ở thời điểm khởi động; không phải endpoint theo dõi mọi thay đổi tương lai.
+`first=true` identifies the first source providing the key in the observed source chain. It does not prove another consumer or another instance holds the same snapshot. This code runs at startup; it is not an endpoint monitoring future changes.
 
-Nếu chỉ duyệt trực tiếp `environment.getPropertySources()` trong một công cụ khác, có thể thấy wrapper `configurationProperties` hoặc CompositePropertySource. Wrapper không phải tài nguyên Kubernetes mới và không đủ để kết luận nguồn gốc cuối cùng. Cần đi theo nguồn bên dưới hoặc dùng API thích nghi như trong ví dụ.
+If you only iterate `environment.getPropertySources()` directly in another tool, you may see the `configurationProperties` wrapper or a `CompositePropertySource`. A wrapper is not a new Kubernetes resource and is not enough to identify the final origin. Unwrap underlying sources or use the adapted API as shown in the example.
 
-## 7. Truy ngược từ nguồn thắng tới cấu hình khởi chạy
+## 7. Tracing Back from the Winning Source to Launch Configuration
 
-Sau khi biết `commandLineArgs` thắng, kiểm tra đúng khóa trong Pod của phiên quan sát:
+Once you know `commandLineArgs` won, inspect the exact key in the observed Pod:
 
 ```powershell
-$podName = 'THAY-BANG-TEN-POD-THUC'
+$podName = 'REPLACE-WITH-ACTUAL-POD-NAME'
 $pod = kubectl -n override-lab get pod $podName -o json | ConvertFrom-Json
 $container = $pod.spec.containers | Where-Object { $_.name -eq 'app' }
 
@@ -466,34 +466,34 @@ $container.env |
     ConvertTo-Json -Depth 6
 ```
 
-Chỉ xuất phần liên quan đến khóa không nhạy cảm của bài. PodSpec cho biết cấu hình container đã được khai báo; các giá trị mặc định trong image entrypoint hoặc biến môi trường do đường khởi chạy khác đưa vào cần được đối chiếu thêm bằng bằng chứng từ tiến trình. Không giả định `args` trong manifest luôn là toàn bộ đối số JVM và ứng dụng.
+Print only the fields relevant to this lesson's non-sensitive key. `PodSpec` shows declared container settings; defaults baked into an image entrypoint or environment variables injected via other launch paths must be cross-checked against process evidence. Do not assume `args` in the manifest always captures every JVM and application argument.
 
-| Nguồn thắng quan sát được | Nơi cần truy ngược |
+| Observed winning source | Where to trace back |
 | --- | --- |
-| `commandLineArgs` | Pod args, script/entrypoint, tham số IDE hoặc cấu hình chạy |
-| `spring.application.json` | Đầu vào `SPRING_APPLICATION_JSON` hoặc thuộc tính tương ứng, chỉ kiểm tra phần được phép công bố |
-| `systemProperties` | JVM `-D`, cấu hình launcher, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` |
-| `systemEnvironment` | Pod env, envFrom, giá trị từ ConfigMap/Secret key reference và môi trường tiến trình |
-| File Config Data | Profile, đường dẫn file thực tế, file ngoài JAR, import và artifact đang chạy |
-| Kubernetes PropertySource | Loại tài nguyên, tên nguồn, namespace, profile-specific source, prefix và quyền đọc |
+| `commandLineArgs` | Pod `args`, entrypoint script, IDE args, or run configuration |
+| `spring.application.json` | `SPRING_APPLICATION_JSON` input or equivalent property, inspecting only authorized fields |
+| `systemProperties` | JVM `-D` flags, launcher config, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` |
+| `systemEnvironment` | Pod `env`, `envFrom`, ConfigMap/Secret key references, and process environment |
+| Config Data files | Active profiles, actual file paths, external files outside JAR, imports, and running artifact |
+| Kubernetes `PropertySource` | Resource kind, source name, namespace, profile-specific sources, prefixes, and read permissions |
 
-Nếu ứng dụng dùng `envFrom`, Kubernetes chọn nguồn đứng sau khi trùng tên biến, còn mục `env` tường minh thắng biến cùng tên từ `envFrom`. Đây là ưu tiên ở tầng tạo môi trường container; sau đó Spring lại phân giải các PropertySource của nó. Xem [Kubernetes Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
+If the application uses `envFrom`, Kubernetes picks the later source on colliding variable names, while explicit `env` entries override matching names from `envFrom`. That precedence happens at container environment construction; Spring then resolves its own `PropertySource`s afterward. See [Kubernetes Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
 
-Một giá trị có thể có hai lớp nguồn gốc: Spring báo `systemEnvironment`, còn biến ấy được kubelet lấy từ một Secret. Không gọi nó là Secrets PropertySource của Spring Cloud Kubernetes nếu ứng dụng thực tế nhận dữ liệu qua biến môi trường.
+A value can have two origin layers: Spring reports `systemEnvironment`, while kubelet populated that variable from a Secret. Do not call it a Spring Cloud Kubernetes Secrets `PropertySource` if the application actually receives the data via an environment variable.
 
-## 8. Sửa và kiểm chứng theo từng nguyên nhân
+## 8. Fixing and Verifying One Cause at a Time
 
-### 8.1. Bóc từng override của ví dụ
+### 8.1. Peeling Back the Example's Overrides
 
-Thay đổi manifest theo từng lượt, không sửa đồng thời mọi nguồn rồi kết luận nguyên nhân đã được tìm ra:
+Change the manifest one step at a time rather than editing every source simultaneously and assuming you found the root cause:
 
-| Lượt | Thay đổi | Nguồn dự kiến thắng | Timeout dự kiến |
+| Step | Change | Expected winning source | Expected timeout |
 | --- | --- | --- | --- |
-| A | Giữ baseline | Application args | 7 giây |
-| B | Xóa mục args `--checkout.timeout=7s`, giữ biến môi trường | `systemEnvironment` | 9 giây |
-| C | Xóa thêm env `CHECKOUT_TIMEOUT`, giữ ConfigMap | Kubernetes ConfigMap PropertySource | 1,5 giây |
+| A | Keep baseline | Application args | 7 seconds |
+| B | Remove `--checkout.timeout=7s` from `args`, keep env var | `systemEnvironment` | 9 seconds |
+| C | Also remove `CHECKOUT_TIMEOUT` env var, keep ConfigMap | Kubernetes ConfigMap `PropertySource` | 1.5 seconds |
 
-Sau mỗi sửa đổi Pod template:
+After each Pod template edit:
 
 ```powershell
 kubectl apply -f .\override-lab.yaml
@@ -501,103 +501,103 @@ kubectl -n override-lab rollout status deployment/checkout-service --timeout=120
 kubectl -n override-lab get pods -l app=checkout-service -o wide
 ```
 
-Chọn Pod mới, ghi UID, mở lại port-forward nếu cần và đối chiếu nguồn cùng snapshot. Với lượt C, kết luận chỉ đủ khi nguồn thắng phù hợp với ConfigMap đã chọn và giá trị sau chuyển kiểu là 1,5 giây. Chỉ nhìn đúng số mà không xem nguồn có thể bỏ sót một bản sao trùng giá trị ở nơi khác.
+Pick the new Pod, record its UID, reopen `port-forward` if needed, and verify both sources and snapshot. In step C, the conclusion is only complete when the winning source matches the chosen ConfigMap and the converted value is 1.5 seconds. Seeing the right number without checking the source could miss an identical-value copy coming from elsewhere.
 
-Thay đổi ConfigMap đơn thuần không nhất thiết tạo Pod mới. Nếu thử một bộ dữ liệu ConfigMap khác trong bài không triển khai refresh, cần chủ động tạo lần khởi động mới:
+Editing a ConfigMap alone does not necessarily create a new Pod. When testing a different ConfigMap dataset in a lesson that does not deploy refresh, trigger a fresh startup explicitly:
 
 ```powershell
 kubectl -n override-lab rollout restart deployment/checkout-service
 ```
 
-Đây là cách tạo lượt kiểm chứng của bài, không phải khẳng định mọi hệ thống đều phải restart khi đổi một thuộc tính.
+This is how this lesson creates a verification run, not a claim that every system must restart whenever a property changes.
 
-### 8.2. Kiểm tra trường hợp nguồn cao hơn chứa dữ liệu sai
+### 8.2. Testing When a Higher-Precedence Source Holds Invalid Data
 
-Đổi application argument của baseline thành `--checkout.timeout=very-fast`. Binding sang `Duration` dự kiến thất bại. Không mong framework tự bỏ qua giá trị cao hơn để thử `9s` ở biến môi trường hoặc `1500ms` ở ConfigMap.
+Change the baseline's application argument to `--checkout.timeout=very-fast`. Binding to `Duration` is expected to fail. Do not expect the framework to skip the higher-precedence value and try `9s` from the environment variable or `1500ms` from the ConfigMap.
 
-Khi ứng dụng không khởi động hoàn chỉnh, Actuator có thể chưa sẵn sàng. Khi đó lấy lỗi binding gốc, khóa, source/origin nếu log có cung cấp và đúng log container của lượt chạy. Không chờ một endpoint chưa thể hoạt động để chứng minh lỗi đã xảy ra.
+When the application fails to finish starting, Actuator may not be ready yet. In that case, collect the original binding error, key name, source/origin (if logged), and the exact container logs from that run. Do not wait for an unreachable endpoint to prove the error happened.
 
-### 8.3. Sửa nguồn sở hữu override
+### 8.3. Fixing the Source That Owns the Override
 
-Nếu override nằm trong manifest được quản lý bằng công cụ triển khai, sửa nơi quản lý cấu hình đó rồi triển khai lại theo quy trình của hệ thống. Một thay đổi thủ công ở Pod hoặc tài nguyên sinh ra có thể bị lần reconcile kế tiếp khôi phục.
+If the override resides in manifests managed by a deployment tool, fix the configuration source managed by that tool and redeploy via the system's workflow. A manual edit on a Pod or generated resource can be reverted on the next reconciliation pass.
 
-Không tăng timeout của ConfigMap cho bằng 7 giây chỉ để làm kết quả trông khớp trong khi kỳ vọng thực sự là 1,5 giây. Cần quyết định nguồn nào được phép sở hữu khóa và loại bỏ hoặc sửa override không còn chủ đích.
+Do not raise the ConfigMap timeout to 7 seconds just to make results look consistent when the true expectation is 1.5 seconds. Decide which source is allowed to own the key and remove or fix unintended overrides.
 
-## 9. Những trường hợp cần mở rộng đường truy dấu
+## 9. Cases Requiring a Wider Trace Path
 
-### 9.1. Profile đúng nhưng file hoặc tài nguyên không đúng
+### 9.1. Right Profile, Wrong File or Resource
 
-Kiểm tra tập profile đang hoạt động của đúng tiến trình. Các file profile-specific, file ngoài JAR hoặc nguồn Kubernetes theo profile có thể bổ sung giá trị khác. Namespace Kubernetes không tự chọn profile nghiệp vụ và tên tài nguyên cũng không tự bảo đảm đúng môi trường.
+Check the active profile set of the exact process. Profile-specific files, files outside the JAR, or profile-specific Kubernetes sources can contribute different values. A Kubernetes namespace does not automatically select a business profile, and a resource name does not guarantee the right environment.
 
-Đối với nhiều ConfigMap, kiểm tra `sources`, thứ tự khai báo và prefix. Đối với dữ liệu YAML nhúng, kiểm tra tài liệu/file nào được xử lý thay vì chỉ tìm một khóa có vẻ đúng trong manifest. Các cơ chế này được mô tả tại [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+With multiple ConfigMaps, check `sources`, declaration order, and prefixes. With embedded YAML data, check which document/file is processed rather than spotting one plausible-looking key in a manifest. These mechanisms are described in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-Nếu sửa file trong kho mã nhưng image chưa được build/rollout tương ứng, tiến trình vẫn có thể đọc bản cũ. Gắn điều tra với image thực tế và Pod UID, không chỉ tên Deployment.
+If you edited a file in the code repository yet the image was not rebuilt and rolled out, the running process may still read the old copy. Anchor investigations to the actual image and Pod UID, not just the Deployment name.
 
-### 9.2. Placeholder tạo thêm một mắt xích nguồn gốc
+### 9.2. Placeholders Add Another Link in the Origin Chain
 
-Giả sử giá trị được khai báo là:
+Suppose the value is declared as:
 
 ```yaml
 checkout:
   timeout: "${REQUEST_TIMEOUT:1500ms}"
 ```
 
-Nguồn cung cấp `checkout.timeout` có thể là file hoặc ConfigMap chứa biểu thức, nhưng giá trị sau phân giải còn phụ thuộc `REQUEST_TIMEOUT`. Cần truy tiếp đầu vào placeholder, kể cả default sau dấu `:`, thay vì kết luận toàn bộ giá trị cuối cùng là một literal của nguồn đầu tiên.
+The source providing `checkout.timeout` may be a file or ConfigMap holding that expression, yet the resolved value also depends on `REQUEST_TIMEOUT`. Trace the placeholder's inputs as well, including the default after `:`, rather than assuming the final value was a literal in the first source.
 
-Mã trace ở phần 6 chỉ theo dõi một khóa đã chọn; không tự xây toàn bộ cây phụ thuộc placeholder. Khi mở rộng công cụ, giới hạn các khóa và metadata được phép quan sát, không in các giá trị bí mật mà placeholder có thể tham chiếu.
+The trace code in section 6 follows only one chosen key; it does not build the full placeholder dependency tree. When extending diagnostic tooling, restrict observable keys and metadata so secret values referenced by placeholders are never printed.
 
-### 9.3. Environment và bean/consumer không cùng thời điểm
+### 9.3. `Environment` and Beans/Consumers Out of Sync in Time
 
-Sau cập nhật cấu hình, so sánh ba lớp tại thời điểm được ghi nhận. Một bean tự tạo bằng `new`, một client khởi tạo từ giá trị cũ hoặc một trường đã sao chép có thể khác Environment hiện tại mà không có thêm nguồn ghi đè nào.
+After a configuration update, compare all three layers at a recorded timestamp. A bean instantiated manually with `new`, a client initialized from an old value, or a copied field can diverge from the current `Environment` with no extra overriding source involved.
 
-Record `@ConfigurationProperties` của ví dụ phục vụ lần nạp khởi động. Tài liệu Spring Cloud Commons 4.1 nêu record loại này không được refresh; không mặc định thay ConfigMap sẽ thay record đang inject. Xem [Environment Changes và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.1/spring-cloud-commons/application-context-services.html).
+The example's `@ConfigurationProperties` record serves startup loading. Spring Cloud Commons 4.1 documentation notes that such records are not refreshed; do not assume editing a ConfigMap updates an already-injected record. See [Environment Changes and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.1/spring-cloud-commons/application-context-services.html).
 
-Configuration Watcher có thể thông báo thay đổi theo cấu hình triển khai, nhưng không tự chứng minh consumer đã nhận dữ liệu mới hoặc làm một nguồn ưu tiên thấp vượt nguồn cao. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can emit change notifications per deployment setup, yet does not prove consumers received the new data or make a lower-precedence source beat a higher one. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/spring-cloud-kubernetes-configuration-watcher.html).
 
-### 9.4. Danh sách, map và giá trị mặc định
+### 9.4. Lists, Maps, and Default Values
 
-Khóa scalar của bài chỉ là điểm khởi đầu. Khi bind một danh sách hoặc đối tượng phức tạp, cần quan sát toàn bộ cấu trúc mà consumer dùng; không suy toàn bộ danh sách từ một phần tử đúng. Khi bean có default hoặc giá trị khởi tạo trong Java, trường có dữ liệu chưa chứng minh nguồn bên ngoài đã nạp.
+The scalar key in this lesson is only a starting point. When binding a list or complex object, inspect the entire structure consumed; do not extrapolate the whole list from one matching element. When a bean defines defaults or Java field initializers, populated fields do not prove an external source was loaded.
 
-Nếu tìm thấy nhiều nguồn cùng khai báo một khóa nhưng bean vẫn khác mọi giá trị dự kiến, kiểm tra conversion, default, validator và cách tạo bean trước khi tiếp tục thêm một override mới.
+If multiple sources declare a key yet the bean still differs from all expected values, check conversion, defaults, validators, and bean construction before adding yet another override.
 
-## 10. Ghi nhận kết luận và giới hạn của bằng chứng
+## 10. Recording Conclusions and Limits of Evidence
 
-### 10.1. Mẫu ghi nhận cho thuộc tính không nhạy cảm
+### 10.1. Investigation Record Template for Non-Sensitive Properties
 
-Với baseline, một bản ghi điều tra có thể có cấu trúc sau; thông tin instance và thời điểm phải được điền từ lượt chạy thật:
+For the baseline, an investigation record might look like this; fill in instance details and timestamps from the actual run:
 
 ```text
 KEY=checkout.timeout
 EXPECTED_VALUE=PT1.5S
-EXPECTED_SOURCE=ConfigMap checkout-runtime trong override-lab
+EXPECTED_SOURCE=ConfigMap checkout-runtime in override-lab
 OBSERVED_ENVIRONMENT=7s
 OBSERVED_BEAN=PT7S
 OBSERVED_CONSUMER=PT7S
 WINNING_SOURCE=commandLineArgs
 OVERRIDE_LOCATION=container app, args --checkout.timeout=7s
-POD_UID=<UID đã quan sát>
-IMAGE=<image thực tế>
-OBSERVED_AT=<thời điểm quan sát>
-NEXT_ACTION=loại override args và kiểm tra tiếp biến CHECKOUT_TIMEOUT
+POD_UID=<observed UID>
+IMAGE=<actual image>
+OBSERVED_AT=<observation timestamp>
+NEXT_ACTION=remove args override and check CHECKOUT_TIMEOUT next
 ```
 
-Không dùng nguyên mẫu này để ghi token hoặc mật khẩu. Với khóa nhạy cảm, ghi nguồn, trạng thái có mặt, kết quả kiểm tra được phép công bố và metadata liên quan, thay cho nội dung bí mật.
+Never use this template to record tokens or passwords. For sensitive keys, record the source, presence status, permitted validation results, and relevant metadata instead of secret values.
 
-Metadata hiện tại của ConfigMap chỉ mô tả tài nguyên lúc truy vấn. ResourceVersion hiện tại không tự chứng minh bean được bind từ chính phiên bản đó; cần thêm thời điểm nạp, dữ liệu/origin có sẵn hoặc cơ chế quan sát đã được thiết kế cho hệ thống.
+Current ConfigMap metadata describes the resource only at query time. Its current `resourceVersion` does not prove a bean bound from that exact version; include load timestamps, available origins, or telemetry designed into the system.
 
-### 10.2. Bảng khoanh vùng nhanh
+### 10.2. Rapid Isolation Table
 
-| Quan sát | Hướng điều tra tiếp |
+| Observation | Next investigation step |
 | --- | --- |
-| ConfigMap đúng, source thắng là commandLineArgs | Tìm application args của tiến trình và nơi quản lý cấu hình khởi chạy |
-| Source thắng là systemEnvironment | Truy Pod env, envFrom và key reference của đúng biến |
-| Source là file lạ ngoài JAR | Kiểm tra đường dẫn cấu hình, profile, mount và import |
-| Không thấy nguồn ConfigMap dự kiến | Kiểm tra import, namespace, name/sources, quyền đọc và profile |
-| Thấy giá trị đúng nhưng origin không có | Giữ đúng mức kết luận; không tự suy dòng/cột hoặc phiên bản tài nguyên |
-| Environment khác bean | Kiểm tra thời điểm, cách bind và vòng đời bean |
-| Bean đúng nhưng client vẫn dùng giá trị khác | Quan sát chính client, bản sao khi khởi tạo và cấu hình riêng của consumer |
-| Chỉ một replica sai | So Pod UID, image, args, env và thời điểm khởi động giữa các instance |
-| Giá trị ở endpoint là ****** | Đây là sanitization; xem nguồn/origin và phép kiểm tra được phép công bố |
-| Lỗi binding làm endpoint không hoạt động | Dùng lỗi gốc và log đúng container/lần chạy |
+| ConfigMap is right, winning source is `commandLineArgs` | Check process application args and where launch config is managed |
+| Winning source is `systemEnvironment` | Trace Pod `env`, `envFrom`, and the exact variable's key reference |
+| Source is an unexpected file outside the JAR | Check config locations, profiles, mounts, and imports |
+| Expected ConfigMap source is missing | Check imports, namespace, `name`/`sources`, read permissions, and profiles |
+| Value looks right yet `origin` is absent | Keep claims bounded; do not guess line/column or resource version |
+| `Environment` differs from bean | Check timing, binding mechanism, and bean lifecycle |
+| Bean is right yet client uses another value | Inspect the client itself, startup copies, and consumer-specific config |
+| Only one replica is wrong | Compare Pod UID, image, args, env, and start time across instances |
+| Endpoint shows value as `******` | That is sanitization; check source/origin and permitted checks |
+| Binding error prevents endpoint from starting | Use the root error and logs from the exact container/run |
 
-Một cuộc điều tra kết thúc khi chỉ ra được khóa, nguồn ghi đè, nơi khai báo override và giá trị consumer thực sự dùng; sau đó có bằng chứng trên instance phù hợp rằng thay đổi đã đưa hệ thống về kỳ vọng. Pod Running, ConfigMap tồn tại hoặc một lần refresh thành công riêng lẻ chưa đủ để thay thế chuỗi bằng chứng này.
+An investigation concludes when you have identified the key, the overriding source, where the override is declared, and the value the consumer actually uses—followed by evidence on the matching instance that the fix restored expected behavior. A `Running` Pod, an existing ConfigMap, or a single successful refresh alone cannot substitute for that chain of evidence.

@@ -1,8 +1,8 @@
-# Triển khai chỉ mục trước các truy vấn phụ thuộc trong Spring Data Couchbase
+# Deploying Indexes Before Dependent Queries in Spring Data Couchbase
 
-## 1. Vấn đề: code mới đã chạy nhưng chỉ mục chưa sẵn sàng
+## 1. The Problem: New Code Is Live Before Its Index Is Ready
 
-Giả sử một hệ thống đào tạo lưu enrollment trong Couchbase. Nhóm phát triển thêm màn hình **“Các đăng ký chờ duyệt gần đây”** và triển khai một Repository query mới:
+Suppose a training platform stores enrollments in Couchbase. The team adds a **“Recent Pending Enrollments”** screen and introduces a new Repository query:
 
 ```sql
 SELECT META(e).id AS documentId,
@@ -18,68 +18,68 @@ ORDER BY e.submittedAt DESC
 LIMIT 50;
 ```
 
-Ở môi trường phát triển, câu query chạy tốt vì đã có một primary index phục vụ thử nghiệm. Nhưng production không có index phù hợp. Khi ứng dụng mới bắt đầu nhận traffic:
+In development, the query ran fine because a primary index existed for convenience. Production has no suitable index. Once the new application starts receiving traffic:
 
-- Query có thể thất bại vì không có đường truy cập/index phù hợp.
-- Hoặc planner chọn một index kém chọn lọc, thực hiện scan/fetch/sort tốn tài nguyên.
-- Nếu index vừa được tạo nhưng còn đang build, query có thể chưa sử dụng được.
-- Một batch migration đã thêm field mới nhưng index/query chưa được triển khai cùng thứ tự.
-- Nhiều bản ứng dụng chạy song song: bản cũ phụ thuộc index cũ, bản mới cần index mới.
+- The query may fail because no suitable access path/index exists.
+- Or the planner selects a poorly selective index and performs costly scans/fetches/sorts.
+- If the index was just created and is still building, queries cannot use it yet.
+- A batch migration added new fields, yet indexes and queries were not deployed in the right order.
+- Multiple application releases run side by side: the old release depends on the old index, while the new release needs the new index.
 
-Cách làm đúng không phải **“deploy code trước, rồi thấy lỗi mới CREATE INDEX”**. Thứ tự cần quản lý là:
+The right approach is not **“deploy code first, then run CREATE INDEX when errors appear.”** The order must be managed explicitly:
 
-> **Thiết kế query và chỉ mục → tạo chỉ mục trước → chờ index sẵn sàng → EXPLAIN/kiểm thử đúng dữ liệu → triển khai hoặc bật query phụ thuộc → quan sát → chỉ dọn index cũ sau khi hết dependency.**
+> **Design queries and indexes → create indexes first → wait until indexes are ready → run EXPLAIN and test on real data → deploy or enable dependent queries → monitor → drop old indexes only after dependencies are gone.**
 
-Đây là kỹ thuật **index-first rollout** trong tiến hóa và di trú hệ thống.
+This is the **index-first rollout** technique in system evolution and migration.
 
-Bài thuộc chương **Tiến hóa và di trú** của module `SPRING_DATA_COUCHBASE`. Module tập trung xây dựng tầng truy cập Couchbase với Spring Data document mapping, `CouchbaseRepository`, `CouchbaseTemplate`, SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, transaction và Reactive API.
+This lesson belongs to the **Evolution and Migration** chapter of the `SPRING_DATA_COUCHBASE` module. The module focuses on building Couchbase access layers with Spring Data document mapping, `CouchbaseRepository`, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and Reactive APIs.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt KV lookup với SQL++ query về nhu cầu index.
-2. Thiết kế secondary index từ predicate, ordering, projection và kiểu document.
-3. Giải thích primary/composite/partial/covering index, index key order và rủi ro index dư thừa.
-4. Triển khai `CREATE INDEX`, deferred build và `BUILD INDEX` theo thứ tự an toàn.
-5. Kiểm tra metadata index, `EXPLAIN` và dữ liệu thật trước khi bật ứng dụng.
-6. Tạo deployment gate trong CI/CD thay vì dựa vào thời gian chờ cố định.
-7. Phối hợp thay schema, backfill, mixed-version queries và index.
-8. Thiết kế rollout, rollback, dọn index cũ, kiểm thử và observability cho production.
+1. Distinguish KV lookups from SQL++ queries in terms of index requirements.
+2. Design secondary indexes from predicates, ordering, projections, and document types.
+3. Explain primary/composite/partial/covering indexes, index key order, and redundant-index overhead.
+4. Execute `CREATE INDEX`, deferred builds, and `BUILD INDEX` in a safe order.
+5. Verify index metadata, `EXPLAIN` plans, and live-like data before enabling application features.
+6. Build CI/CD deployment gates instead of relying on fixed sleep timers.
+7. Coordinate schema changes, backfills, mixed-version queries, and indexes.
+8. Design rollouts, rollbacks, legacy index cleanup, tests, and production observability.
 
-## 2. Couchbase có nhiều đường truy cập: chỉ một số cần query index
+## 2. Couchbase Has Multiple Access Paths: Only Some Need Query Indexes
 
-Một nhầm lẫn phổ biến là mọi thao tác Spring Data Couchbase đều phải có secondary index.
+A common misconception is that every Spring Data Couchbase operation requires a secondary index.
 
-Ví dụ:
+For example:
 
 ```java
 CourseEnrollmentDocument found =
     repository.findById(documentId).orElseThrow();
 ```
 
-Với document ID đã biết, đường Repository/KV có thể dùng **key-value lookup** trên bucket/scope/collection; không cần tạo Global Secondary Index (GSI) chỉ để GET key đó.
+With a known document ID, Repository/KV paths perform a **key-value lookup** within the bucket/scope/collection; no Global Secondary Index (GSI) is needed merely to GET that key.
 
-Nhưng truy vấn tìm nhiều enrollment theo tenant, status và thời gian cần **SQL++** với đường truy cập phù hợp.
+However, queries searching across many enrollments by tenant, status, and timestamp require **SQL++** with a matching access path.
 
-| Đường truy cập | Ví dụ | Nhu cầu index |
+| Access path | Example | Index requirement |
 | --- | --- | --- |
-| KV GET theo key | `collection.get("enrollment::acme::reg-17")` | Không cần GSI cho việc tra key |
-| Repository `findById(id)` theo mapping KV | Tải document biết ID | Không phụ thuộc GSI theo cùng cách SQL++ |
-| SDK KV replace/mutateIn theo key | Ghi document đã biết ID | Không cần GSI để tìm key |
-| Repository derived query | `findByTenantIdAndStatus(...)` | Thường được dịch sang SQL++ và cần index thích hợp |
-| Custom Repository `@Query` | Lọc, sắp xếp, paging | Cần kế hoạch index/query phù hợp |
-| `CouchbaseTemplate` query | Tìm theo field/tiêu chí | Cần kiểm tra query/index thực tế |
-| SDK `cluster.query(...)` | SQL++ SELECT/JOIN/UPDATE | Cần kế hoạch truy cập; secondary index thường cần thiết |
-| Transaction chỉ dùng KV theo key | Đọc/ghi các key đã biết | Khác với query scan và không tự cần GSI cho mọi KV call |
+| KV GET by key | `collection.get("enrollment::acme::reg-17")` | No GSI required for key lookup |
+| Repository `findById(id)` via KV mapping | Loading a doc by known ID | Does not depend on GSI the way SQL++ does |
+| SDK KV replace/mutateIn by key | Updating a doc by known ID | No GSI required to locate key |
+| Repository derived query | `findByTenantIdAndStatus(...)` | Usually translates to SQL++ and needs a proper index |
+| Custom Repository `@Query` | Filtering, sorting, paging | Needs an appropriate index/query plan |
+| `CouchbaseTemplate` query | Searching by fields/criteria | Verify the actual query and index |
+| SDK `cluster.query(...)` | SQL++ SELECT/JOIN/UPDATE | Needs an access plan; secondary indexes are usually required |
+| KV-only transactions by key | Reading/writing known keys | Distinct from query scans and does not require GSIs for every KV call |
 
-**Không lẫn “không có index” với “document không tồn tại”.** Khi SQL++ query không trả được dữ liệu, phải kiểm tra cả keyspace, predicate, index availability, consistency và type mapping trước khi kết luận document bị xóa.
+**Never confuse “missing index” with “document does not exist.”** When a SQL++ query returns no rows, check keyspace, predicates, index availability, scan consistency, and type mapping before concluding the document was deleted.
 
-### 2.1. Primary index không phải chiến lược production mặc định
+### 2.1. Primary Indexes Are Not a Default Production Strategy
 
-Couchbase hỗ trợ primary index để tạo đường truy cập tổng quát tới document trong keyspace. Primary index có thể hữu ích ở local development hoặc các trường hợp vận hành đã cân nhắc.
+Couchbase supports primary indexes to provide a general access path across a keyspace. Primary indexes can be useful in local development or deliberate operational scenarios.
 
-Tuy nhiên, để phục vụ:
+However, for serving:
 
 ```sql
 WHERE tenantId = $tenantId
@@ -88,13 +88,13 @@ ORDER BY submittedAt DESC
 LIMIT 50
 ```
 
-dựa vào primary index có thể gây scan nhiều document, fetch/filter/sort không cần thiết. Nó cũng có thể **che việc ứng dụng thiếu secondary index phù hợp** trong môi trường thử nghiệm.
+relying on a primary index can scan large numbers of documents and cause expensive fetches, filters, and sorts. It also **masks missing secondary indexes** in test environments.
 
-Trong production, nên thiết kế index phục vụ access pattern thật, kiểm tra query plan và loại bỏ thói quen “tạo primary index cho chạy được” trên mọi collection.
+In production, design indexes for real access patterns, inspect query plans, and drop the habit of “creating a primary index so everything runs” on every collection.
 
-### 2.2. Index thuộc keyspace, không thuộc Java entity đơn thuần
+### 2.2. Indexes Belong to Keyspaces, Not Just Java Entities
 
-Document nằm ở:
+If documents live in:
 
 ```text
 Bucket:     learning
@@ -102,25 +102,25 @@ Scope:      training
 Collection: enrollments
 ```
 
-Thì query index cũng phải áp dụng đúng keyspace đó. Chỉ mục cùng tên trên:
+then query indexes must target that exact keyspace. An identically named index on:
 
 ```text
 learning._default._default
 ```
 
-không giúp truy vấn:
+does nothing for queries against:
 
 ```text
 learning.training.enrollments
 ```
 
-nếu hai keyspace khác nhau.
+since they are separate keyspaces.
 
-Các môi trường dev/staging/production có thể khác cluster, collection, quyền DDL và phiên bản Couchbase. Index trên staging ở trạng thái online **không chứng minh** production đã sẵn sàng.
+Dev, staging, and production environments may differ in cluster topology, collections, DDL permissions, and Couchbase versions. An index marked online in staging **does not prove** production is ready.
 
-## 3. Case study xuyên suốt: truy vấn enrollment chờ duyệt
+## 3. Running Case Study: Querying Pending Enrollments
 
-Giả sử một document dạng:
+Suppose documents look like:
 
 ```json
 {
@@ -137,22 +137,22 @@ Giả sử một document dạng:
 }
 ```
 
-Mỗi document có ID:
+Each document has ID:
 
 ```text
 enrollment::acme::reg-17
 ```
 
-Yêu cầu màn hình:
+Screen requirements:
 
-- Caller chỉ được xem enrollment của tenant đã xác thực.
-- Chỉ lấy bản ghi `status="PENDING"`.
-- Sắp xếp mới nhất trước, tối đa 50 bản ghi.
-- Có thể chuyển sang paging bằng cursor.
-- Khi rollout schema mới, một phần legacy document còn dùng `createdAt` thay cho `submittedAt`.
-- Có thể có các document khác loại trong collection nếu dữ liệu thực tế được tổ chức như vậy.
+- Callers can view enrollments only for their authenticated tenant.
+- Return only `status="PENDING"` records.
+- Sort newest first, up to 50 records.
+- Potentially switch to cursor-based pagination later.
+- During schema rollout, some legacy documents still use `createdAt` instead of `submittedAt`.
+- Other document types may coexist in the collection depending on data layout.
 
-Một index ví dụ cho truy vấn v2:
+An example index for v2 queries:
 
 ```sql
 CREATE INDEX ix_enroll_v2_tenant_status_submitted
@@ -162,11 +162,11 @@ WHERE documentType = "enrollment"
   AND schemaVersion = 2;
 ```
 
-Đây là một **secondary composite partial index**: nhiều index keys theo thứ tự, chỉ lấy những document đáp ứng predicate cố định.
+This is a **composite partial secondary index**: ordered index keys filtered to documents matching a fixed predicate.
 
-**Điều kiện để index phục vụ đúng query:** query phải giới hạn tới tập v2 tương ứng hoặc có chiến lược riêng cho dữ liệu legacy, và planner phải chọn được index theo biểu thức/filter thực tế. Chỉ tạo index chưa đủ; phải kiểm tra `EXPLAIN`.
+**Conditions for the index to serve the query:** the query must restrict itself to the matching v2 subset (or have a separate strategy for legacy data), and the planner must match the index based on actual expressions and filters. Creating the index alone is not enough—verify with `EXPLAIN`.
 
-### 3.1. Query khớp phạm vi index
+### 3.1. Query Matching the Index Scope
 
 ```sql
 SELECT META(e).id AS documentId,
@@ -183,41 +183,41 @@ ORDER BY e.submittedAt DESC
 LIMIT 50;
 ```
 
-Nếu ứng dụng còn cần trả cả v1, câu query này **chủ động không lấy v1**. Đừng gắn predicate `schemaVersion=2` vào API “tất cả enrollment” khi chưa backfill/cắt chuyển.
+If the application still needs to return v1 records, this query **intentionally excludes v1**. Never add `schemaVersion=2` to an “all enrollments” endpoint before completing backfills or transition steps.
 
-### 3.2. Tại sao query cần `documentType`?
+### 3.2. Why Does the Query Need `documentType`?
 
-Nếu index là partial:
+If the index is partial:
 
 ```sql
 WHERE documentType = "enrollment"
   AND schemaVersion = 2
 ```
 
-nhưng query không có điều kiện tương đương để planner chứng minh các row trả về nằm trong tập index, nó có thể không sử dụng được index đó.
+but the query lacks an equivalent predicate allowing the planner to prove returned rows belong to the indexed subset, the planner may refuse to use that index.
 
-Trong Spring Data Couchbase, Repository query còn có thể mang **type filter** theo type mapper, ví dụ metadata kiểu `_class`. Filter do framework sinh ra **không tự đồng nghĩa** với business predicate `documentType`. Phải kiểm tra SQL++ thực tế và thiết kế index theo predicate thật.
+In Spring Data Couchbase, Repository queries may also attach a **type filter** from the type mapper, such as `_class`. Framework-generated filters **do not automatically substitute** for a business predicate like `documentType`. Inspect the actual SQL++ and align indexes with the real predicates.
 
-## 4. Bắt đầu từ access pattern, không bắt đầu từ tên entity
+## 4. Start From Access Patterns, Not Entity Names
 
-Trước khi viết DDL, cần làm rõ:
+Before writing DDL, clarify:
 
-- Predicate equality nào luôn có mặt? `tenantId`, `status`?
-- Query lọc range nào? `submittedAt >= $from`?
-- Query sort theo field nào, chiều ASC/DESC?
-- Có LIMIT/pagination/cursor không?
-- Có cần DISTINCT, JOIN, UNNEST, GROUP BY hoặc aggregate không?
-- Projection cần trường nào? Index có thể cover hay phải fetch body?
-- Có filter cố định theo `documentType`, `schemaVersion`, `_class`?
-- Phân bố dữ liệu có skew/hot tenant không?
-- Có nhiều phiên bản ứng dụng/dữ liệu cùng query collection không?
-- Tải ghi và chi phí duy trì index có chấp nhận được không?
+- Which equality predicates are always present? `tenantId`, `status`?
+- Which range filters exist? `submittedAt >= $from`?
+- Which fields and directions (ASC/DESC) are sorted?
+- Is there a `LIMIT`, pagination, or cursor?
+- Are `DISTINCT`, `JOIN`, `UNNEST`, `GROUP BY`, or aggregates needed?
+- Which fields are projected? Should the index cover them or let KV fetch bodies?
+- Are there constant filters on `documentType`, `schemaVersion`, or `_class`?
+- Is there tenant skew or hot tenants in data distribution?
+- Are multiple app/data versions querying the collection simultaneously?
+- Are write throughput and index maintenance overhead acceptable?
 
-Một query chạy nhanh trên 30 sample documents không chứng minh cấu trúc index phù hợp với 30 triệu documents phân bố nhiều tenant.
+A query running fast across 30 sample documents does not prove the index structure works for 30 million multi-tenant documents.
 
-### 4.1. Thứ tự index key quan trọng
+### 4.1. Index Key Order Matters
 
-Giả sử truy vấn:
+Consider the predicate:
 
 ```sql
 WHERE tenantId = $tenantId
@@ -225,54 +225,54 @@ WHERE tenantId = $tenantId
 ORDER BY submittedAt DESC
 ```
 
-Một index:
+An index:
 
 ```sql
 (tenantId, status, submittedAt DESC)
 ```
 
-có thể hỗ trợ giới hạn theo hai điều kiện equality rồi duyệt theo thứ tự thời gian. Một index:
+can narrow by both equality predicates and then scan in timestamp order. An index:
 
 ```sql
 (submittedAt, tenantId, status)
 ```
 
-có đặc tính truy cập khác; không mặc định tối ưu cho cùng truy vấn.
+has different access characteristics and should not be assumed optimal for the same query.
 
-**Quy tắc thiết kế ban đầu:** thường xét các điều kiện equality lọc mạnh, rồi đến range/sort, nhưng thứ tự cuối cùng phải xác minh bằng `EXPLAIN` và đặc điểm dữ liệu. Không có công thức thứ tự key đúng cho mọi workload.
+**Initial design guideline:** generally place selective equality keys first, followed by range/sort keys, yet confirm the final key order via `EXPLAIN` and real data characteristics. No single key order fits every workload.
 
-### 4.2. Composite index không thay thế mọi index khác
+### 4.2. One Composite Index Does Not Replace Every Other Index
 
-Index `(tenantId, status, submittedAt)` có thể hợp với query luôn lọc tenant+status. Một query chỉ `WHERE status="PENDING"` trên mọi tenant có thể không được index này phục vụ hiệu quả vì thiếu leading key.
+An index `(tenantId, status, submittedAt)` serves queries filtering tenant + status. A query filtering only `WHERE status="PENDING"` across all tenants may not use it effectively due to the missing leading key.
 
-Tương tự, query `WHERE tenantId=$tenantId ORDER BY courseCode` không chắc hưởng lợi về ORDER BY từ index có thứ tự `submittedAt`.
+Likewise, `WHERE tenantId=$tenantId ORDER BY courseCode` will not benefit in ordering from an index sorted by `submittedAt`.
 
-Nên lập **query-to-index matrix**, tránh tạo một index quá lớn rồi tuyên bố mọi query đều được hỗ trợ.
+Maintain a **query-to-index matrix** instead of creating one bloated index and claiming every query is covered.
 
-## 5. Các loại index liên quan đến triển khai an toàn
+## 5. Index Types Relevant to Safe Rollouts
 
-| Loại/tính chất | Mục đích | Lưu ý khi rollout |
+| Type/Characteristic | Purpose | Rollout considerations |
 | --- | --- | --- |
-| Primary index | Đường truy cập tổng quát | Không nên dựa vào như fallback production tùy tiện |
-| Secondary index | Tìm theo field/bộ field | Phải khớp query predicate |
-| Composite index | Nhiều field có thứ tự | Leading key, equality/range/sort |
-| Partial index | Chỉ index subset đủ WHERE cố định | Query phải phù hợp predicate của index |
-| Covering index | Có đủ dữ liệu cho query theo plan | Không phải mọi index đều covering; kiểm tra `EXPLAIN` |
-| Array index | Phục vụ tìm phần tử trong array theo cú pháp hỗ trợ | Cần đúng index expression và query semantics |
-| Expression index | Index trên biểu thức chuẩn hóa/derived | Query expression phải tương thích, test parser/plan |
-| Replica/partitioned index | Availability, phân phối tải khi bản Couchbase hỗ trợ | Cần chi phí tài nguyên và config thực tế |
+| Primary index | General access path | Do not rely on it as a sloppy production fallback |
+| Secondary index | Lookup by field(s) | Must match query predicates |
+| Composite index | Multiple ordered fields | Leading key, equality/range/sort alignment |
+| Partial index | Indexes only a fixed `WHERE` subset | Queries must satisfy the index predicate |
+| Covering index | Satisfies query without doc fetch per plan | Not every index covers; verify in `EXPLAIN` |
+| Array index | Indexes array elements per supported syntax | Requires matching index expression and query semantics |
+| Expression index | Indexes normalized/derived expressions | Query expression must match; test parser/plan |
+| Replica/partitioned index | Availability and load distribution where supported | Account for resource costs and actual config |
 
-Index là cấu trúc vật lý phục vụ query và cần được duy trì khi document thay đổi. Mỗi index mới có chi phí build, lưu trữ, tài nguyên Index service và write amplification nhất định. **Không tạo index chỉ vì một method Repository tồn tại**.
+Indexes are physical structures maintained whenever documents change. Each added index carries build cost, storage, Index Service resources, and write amplification. **Never create an index merely because a Repository method exists.**
 
-### 5.1. Partial index và type metadata
+### 5.1. Partial Indexes and Type Metadata
 
-Nếu document được Spring Data lưu:
+If Spring Data stores:
 
 ```json
 {"_class":"enrollment","documentType":"enrollment"}
 ```
 
-có thể cân nhắc index partial theo type mapper:
+you might consider a partial index using the type mapper field:
 
 ```sql
 CREATE INDEX ix_enroll_by_mapped_type
@@ -281,75 +281,75 @@ ON `learning`.`training`.`enrollments`
 WHERE _class = "enrollment";
 ```
 
-Nhưng đây là lựa chọn có điều kiện:
+Yet this relies on strict conditions:
 
-1. Cấu hình thật sự dùng field `_class`.
-2. `@TypeAlias` thật sự lưu `"enrollment"`.
-3. Không còn document legacy dùng FQCN cũ nếu API cần đọc chúng.
-4. Repository query thực tế có type filter phù hợp.
-5. Mapping context/index coverage đã được kiểm thử.
+1. Configuration actually uses `_class`.
+2. `@TypeAlias` actually stores `"enrollment"`.
+3. No legacy FQCN documents remain if the API needs to read them.
+4. Repository queries actually emit the matching type filter.
+5. Mapping context and index coverage have been tested.
 
-Một partial index chỉ chứa alias mới **không thể tự tìm document FQCN legacy**. Khi đổi `@TypeAlias`, phải giữ index/query tương thích tới khi migration hoàn tất.
+A partial index filtered only on the new alias **cannot find legacy FQCN documents**. When changing `@TypeAlias`, keep compatible indexes and queries until migration completes.
 
-### 5.2. Covering không phải mục tiêu bằng mọi giá
+### 5.2. Covering Is Not a Goal at Any Cost
 
-Nếu query SELECT chỉ vài field, index chứa đủ biểu thức có thể giảm fetch document. Nhưng thêm tất cả các trường vào index để cố covering có thể làm index phình to và tăng chi phí ghi.
+When a query selects only a few fields, including them in the index can avoid document fetches. However, stuffing every field into an index to force covering bloats the index and slows down writes.
 
-Ưu tiên correctness và access pattern, sau đó đo bằng `EXPLAIN`/latency/Index service metrics. Tránh tạo index rộng chỉ dựa trên cảm giác “cover nhiều field là tốt”.
+Prioritize correctness and access patterns first, then measure via `EXPLAIN`, latency, and Index Service metrics. Avoid wide indexes built purely on the intuition that “covering more fields is better.”
 
-## 6. Trình tự chuẩn: expand index → verify → deploy query → contract index
+## 6. Standard Sequence: Expand Index → Verify → Deploy Query → Contract Index
 
-Đây là phiên bản index-first của chiến lược **expand–migrate–contract**.
+This is the index-first version of **expand–migrate–contract**.
 
 ```mermaid
 flowchart TD
-    A["Phân tích query, dữ liệu và index hiện hành"] --> B["Tạo index mới khi app cũ vẫn đang chạy"]
-    B --> C{"Index đã build và online?"}
-    C -->|Chưa| D["Theo dõi state, tài nguyên và lỗi"]
+    A["Analyze queries, data, and current indexes"] --> B["Create new index while old app runs"]
+    B --> C{"Index built and online?"}
+    C -->|No| D["Monitor state, resources, and errors"]
     D --> C
-    C -->|Rồi| E["EXPLAIN + chạy test với dữ liệu thật"]
-    E --> F{"Plan, kết quả và SLA đạt?"}
-    F -->|Không| G["Điều chỉnh query/index, tiếp tục giữ feature tắt"]
+    C -->|Yes| E["EXPLAIN + test against realistic data"]
+    E --> F{"Plan, results, and SLA pass?"}
+    F -->|No| G["Adjust query/index while keeping feature off"]
     G --> E
-    F -->|Có| H["Deploy code/feature flag cho query mới"]
-    H --> I["Canary và quan sát latency, errors, plan"]
-    I --> J{"Còn consumer phụ thuộc index cũ?"}
-    J -->|Có| K["Giữ cả old + new index"]
+    F -->|Yes| H["Deploy code / feature flag for new query"]
+    H --> I["Canary and monitor latency, errors, plan"]
+    I --> J{"Consumers still need old index?"}
+    J -->|Yes| K["Keep both old + new indexes"]
     K --> I
-    J -->|Không| L["Drop index cũ có kiểm soát"]
+    J -->|No| L["Drop old index in controlled step"]
 ```
 
-Đây là **quy trình triển khai**, không phải transaction database. Tạo index, build index và deploy ứng dụng là các bước độc lập; cần orchestration/verification bên ngoài.
+This is a **deployment workflow**, not a database transaction. Creating indexes, building indexes, and deploying applications are independent steps requiring external orchestration and verification.
 
-### 6.1. Vì sao index phải có trước code?
+### 6.1. Why Must the Index Exist Before Code?
 
-Nếu code mới chạy trước khi index online, lỗi có thể xảy ra đúng vào lúc rollout:
+If new code runs before the index is online, failures strike right during rollout:
 
-- Không có secondary index khả dụng.
-- Index đang deferred/building.
-- Index đã online nhưng query predicate khác thiết kế.
-- Index trên sai collection hoặc alias/keyspace.
-- Index state online ở cluster A nhưng app mới đang kết nối cluster B.
-- Query chọn index khác, vẫn có P99 latency cao.
+- No secondary index available.
+- Index is still deferred or building.
+- Index is online, yet its predicates do not match the query.
+- Index sits on the wrong collection, alias, or keyspace.
+- Index is online in cluster A while the new app connects to cluster B.
+- Query picks an unintended index and suffers high P99 latency.
 
-Tạo index trước cho phép xử lý các lỗi này **mà chưa tác động tới luồng request mới**.
+Creating the index first lets you catch and fix these issues **before exposing user traffic to the new query**.
 
-### 6.2. Index có thể online mà feature vẫn chưa an toàn
+### 6.2. An Online Index Does Not Guarantee the Feature Is Safe
 
-Điều kiện `state = "online"` là **điều kiện cần về readiness**, không phải bằng chứng query tốt:
+`state = "online"` is a **necessary readiness condition**, not proof that the query is sound:
 
-- Planner có thể không chọn index vì predicate không tương thích.
-- Query có thể trả thiếu dữ liệu v1 do partial index/query v2-only.
-- Index expression/type không đúng field đã migrate.
-- ORDER BY có thể cần Sort tốn kém.
-- Query có thể leak tenant nếu WHERE bị thiếu.
-- Dữ liệu có thể không được quan sát theo consistency mong muốn ngay sau mutation.
+- The planner may ignore the index due to incompatible predicates.
+- Queries may miss v1 data because of a v2-only partial index or filter.
+- Index expressions/types may mismatch migrated fields.
+- `ORDER BY` may trigger an expensive Sort operator.
+- Queries may leak cross-tenant data if a `WHERE` filter is missing.
+- Newly mutated data may not yet be visible under the chosen consistency level.
 
-Vì vậy deployment gate cần cả **readiness** và **query correctness/performance verification**.
+Therefore, deployment gates must check both **readiness** and **query correctness/performance**.
 
-## 7. DDL: tạo secondary index trên collection đích
+## 7. DDL: Creating Secondary Indexes on the Target Collection
 
-Ví dụ index composite cho enrollment v2:
+Example composite index for v2 enrollments:
 
 ```sql
 CREATE INDEX ix_enroll_v2_tenant_status_submitted
@@ -359,45 +359,45 @@ WHERE documentType = "enrollment"
   AND schemaVersion = 2;
 ```
 
-SQL++ này được thực thi bởi tài khoản có quyền quản lý index trên đúng keyspace. Tài khoản ứng dụng chỉ phục vụ read/write không cần được cấp quyền DDL rộng.
+Execute this SQL++ using an account authorized to manage indexes on that keyspace. Runtime application accounts performing normal reads/writes should not hold broad DDL permissions.
 
-Không tự động chạy `CREATE INDEX` cho mọi request hoặc mỗi instance ứng dụng khởi động. DDL phải thuộc **quy trình schema/index migration có phiên bản**, được duyệt và vận hành có kiểm soát.
+Never auto-run `CREATE INDEX` on every request or from every application instance at startup. DDL belongs in a **versioned schema/index migration pipeline** with reviews and controlled execution.
 
-### 7.1. Chọn tên index có ý nghĩa và version
+### 7.1. Choosing Meaningful, Versioned Index Names
 
-Ví dụ:
+Example:
 
 ```text
 ix_enroll_v2_tenant_status_submitted
 ```
 
-Tên giúp ghi lại:
+The name documents:
 
 - Domain/keyspace: enrollment.
-- Phạm vi schema/access pattern: v2.
+- Schema/pattern scope: v2.
 - Leading predicates: tenant, status.
 - Sort/range key: submitted.
 
-Index version trong **tên** không phải schemaVersion lưu trong document; chỉ để vận hành dễ phân biệt index cũ/mới. Không cần đổi tên index theo mọi lần phát hành nếu plan/index chưa thay đổi.
+An index version in the **name** is distinct from the document's `schemaVersion`; it simply helps operators tell old and new indexes apart. You do not need to rename an index on every release if the plan and definition haven't changed.
 
-### 7.2. Idempotency khi chạy migration DDL
+### 7.2. Idempotency When Running DDL Migrations
 
-Một pipeline có thể retry hoặc chạy trên nhiều môi trường. Không nên giả định CREATE cùng tên lần hai luôn thành công, hoặc chỉ cần thấy tên tồn tại là DDL đã đúng.
+Pipelines may retry or run across environments. Do not assume running the same `CREATE` twice always succeeds cleanly, nor assume matching names guarantee matching definitions.
 
-Các bước an toàn:
+Safe steps:
 
-1. Kiểm tra index theo **tên và keyspace**.
-2. Nếu đã có, đối chiếu index keys, WHERE predicate, state và cấu hình quan trọng.
-3. Nếu chưa có, tạo với DDL đã duyệt.
-4. Nếu cùng tên nhưng definition khác, **fail và yêu cầu reconciliation**, không tự DROP rồi CREATE phá production.
-5. Nếu đang deferred/building, chờ/build theo policy.
-6. Ghi migration ID và kết quả để việc chạy lại có thể kiểm soát.
+1. Check existing indexes by **name and keyspace**.
+2. If present, compare index keys, `WHERE` predicates, state, and key options.
+3. If absent, execute the approved `CREATE` DDL.
+4. If the same name exists with a different definition, **fail and require reconciliation**—never automatically DROP and recreate in production.
+5. If deferred/building, trigger build or wait per policy.
+6. Record migration ID and outcome for auditable re-runs.
 
-Các tùy chọn cú pháp như `IF NOT EXISTS` chỉ nên dùng khi được hỗ trợ theo phiên bản và **không thay bước xác minh definition**.
+Syntax helpers like `IF NOT EXISTS` should be used only when supported by your version and **never replace verifying the actual definition**.
 
-## 8. Deferred build: tạo definition trước rồi BUILD INDEX có kiểm soát
+## 8. Deferred Build: Define First, Then Controlled `BUILD INDEX`
 
-Với nhiều index hoặc collection lớn, có thể dùng chế độ hoãn build khi Couchbase version hỗ trợ:
+With multiple indexes or large collections, you can defer builds when supported by your Couchbase version:
 
 ```sql
 CREATE INDEX ix_enroll_v2_tenant_status_submitted
@@ -408,31 +408,31 @@ WHERE documentType = "enrollment"
 WITH {"defer_build": true};
 ```
 
-Sau khi tạo các definition cần thiết và chọn thời điểm tài nguyên phù hợp, yêu cầu build:
+After creating the definitions and choosing an appropriate resource window, start the build:
 
 ```sql
 BUILD INDEX ON `learning`.`training`.`enrollments`
     (ix_enroll_v2_tenant_status_submitted);
 ```
 
-Tùy phiên bản/cấu hình, `BUILD INDEX` cho phép build nhiều index trong cùng keyspace. Cần đối chiếu cú pháp và giới hạn thật của cluster.
+Depending on version and configuration, `BUILD INDEX` can build multiple indexes in the same keyspace in one pass. Verify exact syntax and cluster limits.
 
-**Hoãn build không làm index sẵn sàng cho query.** Chỉ có definition ở trạng thái deferred chưa đáp ứng deployment gate.
+**Deferring a build does not make an index usable for queries.** A deferred definition does not satisfy a deployment gate.
 
-### 8.1. Vì sao nên tách definition và build?
+### 8.1. Why Separate Definition From Build?
 
-- Điều phối build nhiều index thay vì mỗi CREATE tự khởi build ngay.
-- Tránh spike tài nguyên trong thời điểm traffic cao.
-- Có thể chuẩn bị DDL trước, build trong maintenance/change window.
-- Quan sát tiến độ và tài nguyên Index service.
+- Coordinate building multiple indexes in one scan rather than triggering separate builds on each CREATE.
+- Avoid resource spikes during peak traffic hours.
+- Prepare DDL ahead of time and build within a maintenance/change window.
+- Monitor Index Service progress and resource utilization closely.
 
-Nhưng không nên gom quá nhiều index nặng cùng build nếu cluster không đủ CPU/RAM/disk/network. Hãy kiểm tra khả năng của Index nodes và SLA trước.
+Still, avoid kicking off too many heavy index builds simultaneously if CPU, RAM, disk, or network cannot sustain them. Check Index node capacity and SLAs first.
 
-## 9. Kiểm tra index readiness qua metadata
+## 9. Verifying Index Readiness via Metadata
 
-Couchbase cung cấp system keyspace để xem metadata index, thường là `system:indexes`.
+Couchbase exposes index metadata through system keyspaces, typically `system:indexes`.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT i.name,
@@ -449,11 +449,11 @@ WHERE i.bucket_id = "learning"
   AND i.name = "ix_enroll_v2_tenant_status_submitted";
 ```
 
-Tên/khả dụng của một số metadata fields có thể thay theo phiên bản và quyền; cần xác minh với cluster mục tiêu. Điều quan trọng là **đối chiếu đúng index definition và state**, không chỉ tìm tên.
+Exact metadata field names and visibility can vary by Couchbase version and permissions; verify on your target cluster. What matters is **matching both the index definition and state**, not merely checking the name.
 
-Khi state là **online** theo metadata mà hệ thống cung cấp, index thường đã sẵn sàng để planner xem xét. Trước đó có thể là deferred/building hoặc trạng thái khác theo phiên bản.
+Once metadata reports **online**, the index is generally eligible for planner selection. Before that, it may show deferred, building, or other version-specific states.
 
-### 9.1. Readiness gate không nên là `sleep 60 seconds`
+### 9.1. A Readiness Gate Is Not `sleep 60 seconds`
 
 Anti-pattern:
 
@@ -463,31 +463,31 @@ sleep 60
 deploy application
 ```
 
-Index lớn có thể mất lâu hơn 60 giây, hoặc build gặp resource issue. Một sleep cố định cũng lãng phí thời gian khi index đã online nhanh hơn.
+Large indexes can take far longer than 60 seconds, or builds may stall on resource issues. A fixed sleep also wastes time when small indexes come online immediately.
 
-Thay vào đó:
+Instead:
 
 ```text
 CREATE/BUILD INDEX
     ↓
-Poll trạng thái index theo policy, có deadline
+Poll index status per policy with a deadline
     ↓
-Nếu online + definition khớp → EXPLAIN + test query
+If online + definition matches → EXPLAIN + test query
     ↓
-Nếu timeout/error → fail deployment gate, không bật query mới
+If timeout/error → fail deployment gate; keep new query off
 ```
 
-Không đặt vòng poll vô hạn. Cần giới hạn tổng deadline, log state và điều kiện thất bại; nếu query service/metadata không truy cập được, đó là trạng thái **chưa xác minh**, không phải thành công.
+Never poll forever. Enforce an overall deadline, log states and failure conditions, and if the Query Service or metadata is unreachable, treat status as **unverified**, never as ready.
 
-### 9.2. Readiness là theo từng môi trường/cluster
+### 9.2. Readiness Is Per Environment and Per Cluster
 
-Index online ở staging không đồng nghĩa production online. Nếu production có nhiều cluster hoặc môi trường được rollout riêng, gate phải chạy tại từng cluster được app mới kết nối.
+An index online in staging says nothing about production. If production spans multiple clusters or staggered rollouts, run the gate against each cluster that the new binary will connect to.
 
-Nếu dùng địa chỉ DNS/load balancing giữa cluster khác nhau, cần bảo đảm gate và app đang nói tới đúng cluster/keyspace; không dựa vào tên index giống nhau.
+When DNS or load balancers front multiple clusters, verify the gate and the application point at the exact same cluster and keyspace; never trust identical index names alone.
 
-## 10. EXPLAIN: kiểm chứng planner có dùng index hay không
+## 10. EXPLAIN: Verify Whether the Planner Picks the Index
 
-Sau khi index online, chạy:
+Once the index is online, run:
 
 ```sql
 EXPLAIN
@@ -505,42 +505,42 @@ ORDER BY e.submittedAt DESC
 LIMIT 50;
 ```
 
-Kết quả `EXPLAIN` cung cấp query plan; format và tên operators có thể thay theo Couchbase version. Cần quan sát:
+`EXPLAIN` outputs the query plan; exact structure and operator names vary by Couchbase version. Inspect:
 
-- Index được chọn có đúng tên/keyspace mong đợi không?
-- Đường truy cập có sử dụng index scan thay vì full primary scan?
-- Query có fetch nhiều document trước khi filter/sort không?
-- Predicate tenant/status/type/schema có được áp dụng đúng?
-- Có operator sort lớn trong khi query cần trang đầu không?
-- Có index covers phù hợp hoặc KV fetch cần thiết không?
-- LIMIT có được đẩy xuống plan như kỳ vọng không?
-- Cost/cardinality estimates có lệch rõ so với dữ liệu thật không?
+- Does the selected index match the expected name and keyspace?
+- Does the access path use an index scan rather than a primary scan?
+- Does the query fetch excessive documents prior to filtering/sorting?
+- Are tenant, status, type, and schema predicates pushed down properly?
+- Is there an expensive Sort operator even though the query only wants the top page?
+- Is the index covering as expected, or are KV fetches needed?
+- Is `LIMIT` pushed down into the plan as intended?
+- Are cost/cardinality estimates wildly skewed compared to real data?
 
-**Đừng assert một JSON plan shape cố định cho mọi release.** Dùng bộ kiểm tra linh hoạt và manual review khi thay đổi optimizer/version, kết hợp latency/row-count thực tế.
+**Never assert a brittle hardcoded JSON plan shape across every release.** Use flexible invariant checks plus manual review across optimizer/version upgrades, paired with actual latency and row counts.
 
-### 10.1. Index hint chỉ dành cho trường hợp có lý do
+### 10.1. Index Hints Only With Good Reason
 
-SQL++ hỗ trợ các cơ chế hint chọn index trong những phiên bản và cú pháp nhất định, nhưng không nên mặc định thêm `USE INDEX` vào mọi query để “buộc” hệ thống chạy nhanh. Hints có thể ràng buộc query với tên index mà rollout sau sẽ drop.
+SQL++ supports index hints under certain versions and syntaxes, yet avoid sprinkling `USE INDEX` onto every query to “force” speed. Hints tightly couple queries to index names that later rollouts may want to drop.
 
-Ưu tiên thiết kế đúng predicate/index, thống kê và kiểm chứng plan. Nếu cần hint vì planner chọn kém, phải đưa **hint dependency** vào danh sách các consumer trước khi drop index.
+Focus on accurate predicates, indexes, statistics, and plan verification. If a hint is genuinely required to correct planner selection, record that **hint dependency** in the consumer list before ever dropping the index.
 
-### 10.2. Run query thực trên dataset đại diện
+### 10.2. Run Real Queries on Representative Datasets
 
-`EXPLAIN` tốt vẫn chưa đủ để chứng minh P99 latency:
+A clean `EXPLAIN` alone does not prove P99 latency:
 
-- Test tenant nhỏ và tenant lớn.
-- Test nhiều enrollment PENDING và rất ít PENDING.
-- Test schemaVersion v1/v2 xen kẽ.
-- Test document thiếu `submittedAt` hoặc field sai kiểu theo policy.
-- Test truy vấn có `LIMIT`, pagination và sort.
-- Test concurrency thật và thay đổi dữ liệu trong lúc query.
-- Test với query parameters, RBAC, scopes và mapping như production.
+- Test both large tenants and small tenants.
+- Test tenants with many PENDING enrollments and very few PENDING enrollments.
+- Test interleaved v1 and v2 documents.
+- Test documents missing `submittedAt` or holding mistyped fields per policy.
+- Test `LIMIT`, pagination, and sorting.
+- Test realistic concurrency and mutations happening mid-query.
+- Test with production-style parameters, RBAC, scopes, and mappings.
 
-Một query chỉ trả đúng dữ liệu trên 10 fixtures không bảo đảm tương đương business query khi có 10 triệu document.
+A query passing on 10 fixtures proves nothing about real query behavior over 10 million documents.
 
-## 11. Spring Data Couchbase: kiểm tra query thật sự được phát ra
+## 11. Spring Data Couchbase: Inspect the Actual Emitted Query
 
-Một Repository:
+A Repository:
 
 ```java
 import java.util.List;
@@ -554,18 +554,18 @@ public interface EnrollmentRepository
 }
 ```
 
-có thể dẫn tới SQL++ query với predicate/sắp xếp và điều kiện type metadata do framework tạo ra. Chỉ biết **tên method** không đủ để tạo index tối ưu.
+generates a SQL++ query including framework-added predicates, sorting, and type-metadata filters. Knowing only the **method name** is not enough to design an optimal index.
 
-Cần kiểm tra:
+Check:
 
-1. Mapping của `EnrollmentDocument`, đặc biệt `@TypeAlias`/type key.
-2. Tên JSON field thực tế (camelCase, custom field mapping).
-3. Predicate/type filter được framework thêm.
-4. Derived query có sort/paging không.
-5. Tenant predicate có luôn tồn tại không.
-6. Query SQL++ thực tế và plan trên cluster mục tiêu.
+1. Mapping of `EnrollmentDocument`, especially `@TypeAlias`/type keys.
+2. Actual JSON field names (camelCase vs. custom field names).
+3. Type predicates/filters injected by the framework.
+4. Whether derived queries include sorting or pagination.
+5. Whether the tenant predicate is always included.
+6. The exact generated SQL++ and its plan on the target cluster.
 
-### 11.1. Entity ví dụ và type metadata
+### 11.1. Sample Entity and Type Metadata
 
 ```java
 import java.time.Instant;
@@ -621,17 +621,17 @@ public class EnrollmentDocument {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@TypeAlias("enrollment")` cho type mapping khi được hỗ trợ.
-- `_class="enrollment"` có thể tồn tại trong stored JSON tùy converter.
-- `schemaVersion=2` là hợp đồng dữ liệu nghiệp vụ, **khác CAS**.
-- `@Version` ánh xạ CAS để bảo vệ stale write, **không phải index version**.
-- Index được tạo riêng trên collection bằng SQL++, không hình thành tự động chỉ vì class có `@Document`.
+- `@TypeAlias("enrollment")` drives type mapping where supported.
+- `_class="enrollment"` may appear in stored JSON depending on converter configuration.
+- `schemaVersion=2` is a business data contract, **distinct from CAS**.
+- `@Version` maps CAS for stale-write protection, **not an index version**.
+- Indexes are created separately on the collection via SQL++, never automatically created merely because a class carries `@Document`.
 
-### 11.2. Mô tả query bằng custom `@Query`
+### 11.2. Expressing Queries With Custom `@Query`
 
-Một custom query có thể dùng Spring Data Couchbase expressions để chọn entity và type filter:
+A custom query can use Spring Data Couchbase expressions for entity selection and type filtering:
 
 ```java
 import java.util.List;
@@ -654,41 +654,41 @@ public interface EnrollmentRepository
 }
 ```
 
-Đây là **ví dụ định hướng**: cú pháp SpEL, SQL++ projection, cách bind tham số, alias của keyspace/type filter và ánh xạ field phải được kiểm tra trên bản Spring Data Couchbase thực tế. Không dùng snippet này như lời đảm bảo query sinh ra có một shape cố định.
+This is a **directional example**: verify SpEL expressions, SQL++ projections, parameter binding, keyspace/type-filter aliases, and field mappings against your actual Spring Data Couchbase version. Never treat this snippet as a guarantee of a fixed generated query shape.
 
-Nếu query kèm `#{#n1ql.filter}` yêu cầu `_class` nhưng index partial chỉ có `documentType="enrollment"` và `schemaVersion=2`, planner vẫn cần chọn cách đánh giá điều kiện type. Có thể cần chỉnh index để phù hợp query thật, nhưng không được bỏ type/tenant filter chỉ để index được dùng.
+If the query includes `#{#n1ql.filter}` requiring `_class`, while the partial index only filters `documentType="enrollment"` and `schemaVersion=2`, the planner still has to evaluate the type condition. You may need to align the index with the real query—yet never strip type or tenant filters merely to match an index.
 
-### 11.3. Khi nào dùng DTO projection?
+### 11.3. When to Use DTO Projections
 
-Với màn hình danh sách, có thể chọn DTO chứa:
+For list screens, you can project a DTO containing:
 
 ```text
 enrollmentId, learnerId, courseCode, status, submittedAt
 ```
 
-thay vì tải toàn entity. Điều này có thể giảm payload và mở ra khả năng covering index, nhưng:
+instead of loading the full entity. This shrinks payloads and enables covering indexes, yet:
 
-- DTO projection **không được** xem như snapshot persistence đầy đủ.
-- Không `repository.save` một entity dựng lại từ projection thiếu CAS/unknown fields.
-- Muốn update hãy dùng KV GET theo ID và CAS hoặc API mutation phù hợp.
-- Nếu query trả entity, phải đảm bảo ID/CAS metadata được mapping đúng.
+- A DTO projection **must never** be treated as a full persistence snapshot.
+- Never `repository.save` an entity reconstructed from a projection lacking CAS and unknown fields.
+- To update, fetch by ID + CAS via KV GET or use an appropriate mutation API.
+- When queries return full entities, verify ID and CAS metadata populate accurately.
 
-### 11.4. Repository pagination không miễn trừ index
+### 11.4. Repository Pagination Is Not Exempt From Indexes
 
-Một API:
+An API like:
 
 ```java
 Page<EnrollmentDocument> findByTenantIdAndStatus(
     String tenantId, String status, Pageable pageable);
 ```
 
-có thể phát sinh query lấy dữ liệu và query đếm, tùy cấu hình và kiểu trả về. **Cần kiểm tra cả query data lẫn count**, không chỉ `EXPLAIN` cho một câu SELECT thủ công.
+can issue both a data query and a count query depending on configuration and return type. **Inspect both the data query and the count query**, not just `EXPLAIN` on a single hand-written SELECT.
 
-Nếu UI không cần total count, cân nhắc dạng paging/cursor phù hợp để tránh count toàn tập tốn kém. Index và kế hoạch scan cho count cũng phải được đo.
+If the UI does not need a total count, consider `Slice` or cursor-based paging to avoid expensive full counts. Measure the index and scan plan for the count query too.
 
-## 12. `CouchbaseTemplate` và SDK SQL++: không tự kế thừa index từ Repository
+## 12. `CouchbaseTemplate` and SDK SQL++: They Do Not Automatically Inherit Repository Indexes
 
-Một job dùng `CouchbaseTemplate` hoặc SDK:
+A job using `CouchbaseTemplate` or the SDK:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -730,37 +730,37 @@ public final class EnrollmentSearch {
 }
 ```
 
-Snippet trên giả định Java 17+ để sử dụng text block, Couchbase Java SDK phù hợp và `Cluster` đã được inject; phần quyền tenant phải được kiểm tra trước khi gọi service.
+This snippet assumes Java 17+ for text blocks, a compatible Couchbase Java SDK, and an injected `Cluster`; tenant authorization must be checked before calling the service.
 
-Index phải được thiết kế từ **SQL++ thực tế của từng đường gọi**, không giả định một index phục vụ Repository thì tự động phục vụ mọi custom query, Template fluent operation hoặc job SQL++ khác.
+Design indexes from the **actual SQL++ executed by each access path**—never assume an index built for a Repository automatically serves custom queries, Template fluent APIs, or standalone SQL++ jobs.
 
-### 12.1. Tham số và tên keyspace
+### 12.1. Parameters and Keyspace Names
 
-Đối với query:
+For:
 
 ```sql
 WHERE e.tenantId = $tenantId
 ```
 
-giá trị `$tenantId` nên là parameter lấy từ identity/tenant được ủy quyền, không nối chuỗi input vào SQL++.
+bind `$tenantId` as a query parameter sourced from the authorized identity/tenant—never concatenate raw inputs into SQL++.
 
-Tên bucket/scope/collection là identifier, không giống scalar parameter. Nếu có multi-tenant routing theo keyspace, chỉ sử dụng cấu hình/allowlist được kiểm soát; không cho input người dùng tự quyết định tên collection/index.
+Bucket, scope, and collection names are identifiers, not scalar parameters. If performing multi-tenant routing by keyspace, resolve names strictly from controlled configuration/allowlists; never let user input choose collection or index names.
 
-### 12.2. Spring Data không nên tự tạo index mỗi lần khởi động production
+### 12.2. Spring Data Should Not Auto-Create Indexes at Production Startup
 
-Một ứng dụng chạy 20 replicas không nên đồng thời cố tạo index trong `@PostConstruct` hoặc startup hook chung:
+An application running 20 replicas must not race to create indexes in `@PostConstruct` or shared startup hooks:
 
-- Race DDL giữa replicas.
-- Mở rộng quyền Query Manage Index cho account ứng dụng.
-- Startup readiness bị chặn bởi build lớn.
-- Tạo/đổi index không theo quy trình phê duyệt.
-- Khó xác định instance nào đã thay schema/index của cluster.
+- Concurrent DDL races across replicas.
+- Forces granting broad Query Manage Index permissions to runtime app accounts.
+- Startup readiness gets blocked by long index builds.
+- Indexes get created or altered outside change-approval workflows.
+- Hard to trace which instance altered cluster schema/indexes.
 
-Nên quản lý DDL bằng một **database migration/deployment pipeline** độc lập, dùng danh tính có quyền đúng phạm vi, logging/audit và gate trước rollout ứng dụng.
+Manage DDL via an independent **database migration/deployment pipeline** using scoped credentials, audit logging, and pre-rollout gates.
 
-## 13. Tiến hóa dữ liệu v1/v2: index mới không thay đổi field cũ
+## 13. v1/v2 Data Evolution: A New Index Does Not Alter Old Fields
 
-Giả sử v1 có:
+Suppose v1 has:
 
 ```json
 {
@@ -772,7 +772,7 @@ Giả sử v1 có:
 }
 ```
 
-v2 chuyển sang:
+while v2 moves to:
 
 ```json
 {
@@ -784,7 +784,7 @@ v2 chuyển sang:
 }
 ```
 
-Nếu tạo index:
+Creating:
 
 ```sql
 CREATE INDEX ix_enroll_v2_tenant_status_submitted
@@ -794,38 +794,38 @@ WHERE documentType = "enrollment"
   AND schemaVersion = 2;
 ```
 
-thì index **không tự thêm `submittedAt` vào v1**. Một query v2-only cũng không tự đọc v1.
+**does not add `submittedAt` to v1 documents**. Nor does a v2-only query automatically read v1.
 
-### 13.1. Thứ tự phù hợp khi đổi tên field
+### 13.1. Safe Sequence When Renaming a Field
 
-Một lộ trình an toàn:
+A safe roadmap:
 
-1. Xác định app v1 đang query `createdAt` bằng index cũ nào.
-2. **Giữ index cũ** để app v1 còn hoạt động.
-3. Tạo index mới phục vụ query v2; build và xác minh online.
-4. Deploy compatible reader/query có khả năng phục vụ v1/v2 theo contract.
-5. Chuyển writer sang v2 theo feature flag khi consumers đã tương thích.
-6. Backfill v1 → v2 có CAS và TTL policy nếu business yêu cầu.
-7. Khi v2 coverage đủ và query mới có index readiness, bật query v2-only.
-8. Duy trì cả old/new index trong rollback window.
-9. Chỉ drop index cũ sau khi không còn query/reader cần field cũ.
+1. Identify which old index app v1 currently uses to query `createdAt`.
+2. **Keep the old index** so app v1 continues operating.
+3. Create the new index for v2 queries; build and verify it online.
+4. Deploy compatible readers/queries capable of serving v1/v2 per contract.
+5. Switch writers to v2 behind a feature flag once consumers are compatible.
+6. Backfill v1 → v2 with CAS and TTL policies if business rules require it.
+7. Once v2 coverage is sufficient and the new index is ready, enable v2-only queries.
+8. Keep both old and new indexes during the rollback window.
+9. Drop the old index only once no queries or readers still rely on the old field.
 
-Đây là **hai chiều tiến hóa** phải điều phối: dữ liệu và index. Thứ tự tạo index mới trước query mới vẫn đúng, nhưng chưa đủ để đảm bảo reader v2-only hoạt động với body v1.
+There are **two coordinated tracks**: data and indexes. Creating new indexes before new queries is necessary, yet insufficient to make a v2-only reader work on v1 bodies.
 
-### 13.2. Khi reader còn cần cả v1 và v2
+### 13.2. When Readers Still Need Both v1 and v2
 
-Có thể thiết kế hai nhánh query có index riêng hoặc một expression index được kiểm chứng:
+Design either two query branches backed by separate indexes or a verified expression index:
 
-- Nhánh v1 lọc `schemaVersion=1` và sort theo `createdAt`.
-- Nhánh v2 lọc `schemaVersion=2` và sort theo `submittedAt`.
-- Tầng application merge theo định nghĩa chung về thời gian/pagination khi cần hiển thị cả hai.
-- Hoặc dùng một SQL++ compatibility expression và index expression tương ứng sau khi kiểm thử plan.
+- Branch v1 filters `schemaVersion=1` and sorts by `createdAt`.
+- Branch v2 filters `schemaVersion=2` and sorts by `submittedAt`.
+- Application logic merges them under an agreed timestamp/pagination definition when both must appear together.
+- Or use a SQL++ compatibility expression paired with a matching expression index after plan verification.
 
-Tránh giả định một index chỉ trên `submittedAt` luôn trả đầy đủ document v1 còn dùng `createdAt`.
+Never assume an index on `submittedAt` alone returns v1 documents still carrying `createdAt`.
 
-### 13.3. Expression index không phải phép migration
+### 13.3. Expression Indexes Are Not Migrations
 
-Ví dụ ý tưởng chuẩn hóa thời gian khi đọc:
+Example read-time timestamp normalization:
 
 ```sql
 SELECT META(e).id AS documentId,
@@ -836,87 +836,87 @@ WHERE e.documentType = "enrollment"
   AND e.tenantId = $tenantId;
 ```
 
-Biểu thức cho view đọc; nó **không đổi JSON** và không chứng minh mọi legacy document có `createdAt` hợp lệ.
+The expression provides a read view; it **does not rewrite JSON** and does not prove every legacy document has a valid `createdAt`.
 
-Nếu muốn index trên expression, query/index phải sử dụng biểu thức tương thích và planner thực sự chọn index. Không tự tạo expression index chỉ vì có `IFMISSINGORNULL` trong SELECT; đo performance và correctness trước.
+To index an expression, both the index and the query must use compatible expressions so the planner actually picks the index. Never create an expression index blindly just because `IFMISSINGORNULL` appears in SELECT; measure performance and correctness first.
 
-### 13.4. SchemaVersion và type alias cùng ảnh hưởng partial index
+### 13.4. Both `schemaVersion` and Type Aliases Affect Partial Indexes
 
-Một index WHERE:
+An index with:
 
 ```sql
 WHERE _class = "enrollment" AND schemaVersion = 2
 ```
 
-có thể bỏ qua:
+excludes:
 
-- Document schemaVersion=1.
-- Document chưa có schemaVersion.
-- Document giữ FQCN legacy ở `_class`.
-- Document đang dùng business type khác.
+- Documents with `schemaVersion=1`.
+- Documents missing `schemaVersion`.
+- Documents still storing a legacy FQCN in `_class`.
+- Documents with a different business type.
 
-Đây có thể là **đúng chủ đích** cho endpoint v2-only. Nhưng sẽ là **lỗi dữ liệu bị bỏ sót** nếu endpoint cam kết trả mọi enrollment.
+That exclusion may be **intentional** for a v2-only endpoint, yet becomes a **missing-data bug** if the endpoint promises to return every enrollment.
 
-Trước khi lập partial index, ghi rõ tập document được index và tập mà API phải trả.
+Before creating any partial index, explicitly document which document set is indexed vs. which set the API must return.
 
-## 14. Data migration và index build: nên đặt bước nào trước?
+## 14. Data Migration vs. Index Build: Which Goes First?
 
-Phụ thuộc loại migration:
+It depends on the migration type:
 
-**Trường hợp A — thêm query v2 mà chưa chuyển field dữ liệu:** tạo/build index v2 trước khi bật query mới. Nếu writer v2 chưa hoạt động, index có thể rỗng lúc đầu; vẫn phải kiểm tra cấu trúc và chạy fixtures/test trong staging.
+**Case A — adding a v2 query before migrating data fields:** create and build the v2 index before enabling the new query. If v2 writers aren't active yet, the index may start empty; still verify its structure and run staging fixtures/tests.
 
-**Trường hợp B — backfill nhiều triệu document v1 → v2:** index mới có thể được build trước hoặc sau một phần data backfill tùy chi phí duy trì index và yêu cầu query online. Nhưng **không bật query phụ thuộc trước khi index online và dữ liệu đáp ứng contract**.
+**Case B — backfilling millions of v1 → v2 documents:** the new index may be built before or after part of the data backfill depending on index maintenance overhead and online query needs. Either way, **never enable dependent queries until the index is online and the data satisfies the contract**.
 
-**Trường hợp C — thay đổi một field đang được query nóng:** cần duy trì index cũ trong khi writer/reader cũ còn hoạt động. Có thể chọn dual-index trong một khoảng thời gian để bảo đảm availability.
+**Case C — changing a hot queried field:** retain the old index while old writers/readers remain active. Maintain dual indexes temporarily to preserve availability.
 
-Các quyết định phải cân bằng resource cost của việc build index trên dữ liệu lớn, write amplification của backfill và thời gian cutover.
+Balance the resource cost of building indexes over large datasets, backfill write amplification, and cutover timing.
 
-### 14.1. Trình tự nhiều tầng để tránh mất dữ liệu
+### 14.1. Multi-Stage Order to Prevent Data Loss
 
 ```mermaid
 flowchart TD
-    A["Xây test query cũ + mới và inventory schema v1/v2"] --> B["Tạo index mới ở trạng thái chưa tác động traffic"]
+    A["Build old + new query tests and inventory v1/v2 schemas"] --> B["Create new index without impacting live traffic"]
     B --> C["Build + verify index online"]
-    C --> D["Deploy reader bridge có thể đọc old + new"]
-    D --> E["Chuyển writer có CAS sang schema mới"]
-    E --> F["Backfill legacy, checkpoint, reconciliation"]
-    F --> G{"Query mới có đầy đủ dữ liệu và plan tốt?"}
-    G -->|Không| H["Giữ feature tắt, tiếp tục migrate/điều chỉnh"]
+    C --> D["Deploy bridge readers able to read old + new"]
+    D --> E["Switch CAS-safe writers to new schema"]
+    E --> F["Backfill legacy with checkpoints and reconciliation"]
+    F --> G{"Does new query have full data and sound plan?"}
+    G -->|No| H["Keep feature off; continue migrating/tuning"]
     H --> F
-    G -->|Có| I["Canary query mới"]
-    I --> J["Quan sát và mở rộng traffic"]
-    J --> K["Contract chỉ sau rollback window"]
+    G -->|Yes| I["Canary new query"]
+    I --> J["Monitor and expand traffic"]
+    J --> K["Contract only after rollback window"]
 ```
 
-## 15. Index online khác consistency của query
+## 15. An Online Index Differs From Query Consistency
 
-Sau khi index đã online, có thể vẫn cần quyết định **scan consistency** cho SQL++ query khi đọc ngay sau mutation.
+Even after an index is online, you may still need to specify **scan consistency** for SQL++ queries reading immediately after mutations.
 
-Ví dụ:
+Example:
 
 ```text
 T0 SDK KV INSERT enrollment K
-T1 Client ngay lập tức gọi SQL++ findByTenantAndStatus
-T2 Secondary index có thể chưa phản ánh mutation đó theo consistency mặc định
+T1 Client immediately calls SQL++ findByTenantAndStatus
+T2 Secondary index may not reflect that mutation yet under default consistency
 ```
 
-Index online nghĩa là index đủ khả năng phục vụ scan; nó **không tự bảo đảm mọi read-after-write nhìn thấy ngay mutation mới** theo mọi query option.
+An online index means the index can serve scans; it **does not guarantee every read-after-write sees recent mutations immediately** under every query option.
 
-### 15.1. Các trục khác nhau
+### 15.1. Distinct Axes
 
-| Trục | Câu hỏi | Công cụ/quyết định |
+| Axis | Question | Tool/Decision |
 | --- | --- | --- |
-| Index existence | Có index phù hợp chưa? | DDL/catalog |
-| Build readiness | Index đã online chưa? | `system:indexes`/state |
-| Query plan | Planner có chọn index tốt không? | `EXPLAIN` và profiling |
-| Mutation visibility | Query có nhìn thấy write gần nhất không? | Scan consistency/MutationState khi hỗ trợ |
-| Document concurrency | Write có bị stale overwrite không? | CAS/`@Version` |
-| Multi-document atomicity | Nhiều documents có commit cùng nhau? | Transaction/workflow |
-| Availability | Index node/cluster có đáp ứng SLA? | Replication/monitoring/capacity |
+| Index existence | Does a matching index exist? | DDL/catalog |
+| Build readiness | Is the index online? | `system:indexes`/state |
+| Query plan | Does the planner pick a good index? | `EXPLAIN` and profiling |
+| Mutation visibility | Does the query see the latest write? | Scan consistency / `MutationState` where supported |
+| Document concurrency | Could a write overwrite stale data? | CAS/`@Version` |
+| Multi-document atomicity | Do multiple documents commit together? | Transactions/workflows |
+| Availability | Do Index nodes/cluster meet SLA? | Replication/monitoring/capacity |
 
-Không nhầm `REQUEST_PLUS` với “tạo index nếu chưa có” hay “khóa document”. Query consistency không thay CAS/transaction.
+Never confuse `REQUEST_PLUS` with “create index if missing” or “lock documents.” Query consistency does not replace CAS or transactions.
 
-### 15.2. Ví dụ QueryScanConsistency trên Java SDK
+### 15.2. `QueryScanConsistency` Example in the Java SDK
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -933,13 +933,13 @@ var result = cluster.query(
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
 ```
 
-Snippet giả định `cluster`, `sql` và `authorizedTenantId` đã có trong service. Chế độ `REQUEST_PLUS` có thể làm query chờ index cập nhật và **tăng latency**; không phải default tối ưu cho tất cả read-heavy endpoints. Khi cần read-your-own-write với mutation state, xem API consistency theo phiên bản SDK thực tế.
+This snippet assumes `cluster`, `sql`, and `authorizedTenantId` exist in the service. `REQUEST_PLUS` makes queries wait for index catch-up and **increases latency**; it is not the right default for every read-heavy endpoint. When you need read-your-own-write via mutation state, check the consistency API for your SDK version.
 
-Việc chọn consistency phải dựa trên hợp đồng API: dashboard có thể chấp nhận eventual visibility, nhưng một workflow kiểm tra ngay sau đăng ký có thể cần KV read theo key hoặc consistency mạnh hơn.
+Base consistency choices on API contracts: dashboards tolerate eventual visibility, whereas an immediate post-registration verification step may need a KV lookup by key or stronger scan consistency.
 
-## 16. CI/CD: thiết kế “index readiness gate” kiểm chứng được
+## 16. CI/CD: Designing a Verifiable “Index Readiness Gate”
 
-Để không phụ thuộc hành động thủ công, quy trình deployment nên có các pha rõ ràng:
+To avoid manual steps, deployment pipelines need explicit stages:
 
 ```text
 [1] Validate migration definition
@@ -948,35 +948,35 @@ Việc chọn consistency phải dựa trên hợp đồng API: dashboard có th
           ↓
 [3] Wait for target index online, verify definition
           ↓
-[4] EXPLAIN query mới với parameters đại diện
+[4] EXPLAIN new query with representative parameters
           ↓
 [5] Run correctness/smoke tests
           ↓
-[6] Deploy application binaries (feature còn tắt)
+[6] Deploy application binaries (feature still OFF)
           ↓
-[7] Canary bật query mới trên traffic nhỏ
+[7] Canary-enable new query on small traffic slice
           ↓
-[8] Monitor + promote or rollback feature
+[8] Monitor + promote or roll back feature
           ↓
 [9] Later: drop old index after dependency audit
 ```
 
-### 16.1. Các tín hiệu gate cần đọc
+### 16.1. Gate Signals to Check
 
-Gate chỉ PASS khi:
+The gate passes ONLY when:
 
-- Đúng cluster/keyspace và credentials.
-- Index tồn tại đúng tên **và definition mong đợi**.
-- State online, không deferred/building.
-- `EXPLAIN` trả plan dùng đường truy cập hợp lệ; không primary scan bất ngờ.
-- Smoke query trả dữ liệu phù hợp, không lỗi quyền hay type mapping.
-- Chỉ số latency trong ngân sách test phù hợp.
-- Dữ liệu v1/v2 đã đáp ứng semantic của endpoint sẽ bật.
-- Không có blocking error liên quan Index service/DDL.
+- Target cluster, keyspace, and credentials match.
+- Index exists with the exact name **and expected definition**.
+- State is online, neither deferred nor building.
+- `EXPLAIN` produces a valid index-scan plan with no unexpected primary scan.
+- Smoke queries return expected data with no permission or type-mapping errors.
+- Latency metrics fall within test budgets.
+- v1/v2 data satisfies the semantics of the endpoint being enabled.
+- No blocking Index Service or DDL errors exist.
 
-Nếu một điều kiện chưa biết, **fail closed**: không tự coi readiness PASS.
+If any check is unknown, **fail closed**: never mark readiness as PASS by default.
 
-### 16.2. Pseudocode deployment gate
+### 16.2. Deployment Gate Pseudocode
 
 ```text
 function indexReady(targetCluster, expectedDefinition, querySpec):
@@ -1004,161 +1004,161 @@ function indexReady(targetCluster, expectedDefinition, querySpec):
     return READY
 ```
 
-Đây là **pseudocode**, không phải script tự chạy. Bộ so sánh DDL cần chuẩn hóa biểu thức theo metadata engine, không so nguyên văn chuỗi SQL nếu chỉ khác khoảng trắng/thứ tự biểu thức tương đương.
+This is **pseudocode**, not a runnable script. DDL comparators must normalize expressions according to the metadata engine rather than doing naive string equality that breaks on whitespace or equivalent expression ordering.
 
-### 16.3. Tránh hai pipeline đồng thời thay index
+### 16.3. Prevent Two Pipelines From Mutating Indexes Concurrently
 
-Hai release đồng thời có thể:
+Two concurrent releases can:
 
-- Cùng CREATE một tên khác định nghĩa.
-- Một pipeline DROP index mà pipeline kia đang cần.
-- Một migration build deferred index chưa có đủ capacity.
+- Both `CREATE` the same index name with differing definitions.
+- Have one pipeline `DROP` an index the other relies on.
+- Trigger deferred builds exceeding cluster capacity.
 
-Quản lý index như một artifact được version hóa theo environment, có serialization/locking ở **orchestrator** và review dependency; không đẩy DDL vào từng replica ứng dụng.
+Version indexes per environment, serialize/lock at the **orchestrator**, and review dependencies rather than running DDL inside application replicas.
 
-### 16.4. Gate là điều kiện cho việc bật tính năng
+### 16.4. Gate Controls Feature Activation
 
-Có thể deploy binary mới nhưng **giữ feature flag tắt** cho endpoint phụ thuộc index. Chỉ khi gate và smoke tests PASS mới bật feature.
+You can deploy the new binary while keeping **the index-dependent feature flag disabled**. Turn the feature on only after the gate and smoke tests pass.
 
-Nếu feature toggle không bao trùm mọi consumer (batch jobs, event-driven reads, scheduled tasks), phải kiểm kê và chặn activation của từng consumer, không chỉ nút UI.
+If the feature toggle does not cover every consumer (batch jobs, event-driven readers, scheduled tasks), inventory and gate each consumer individually—not just a UI switch.
 
-## 17. Canary rollout và giám sát sau khi bật query
+## 17. Canary Rollout and Post-Activation Monitoring
 
-Một chỉ mục có thể hoạt động trong test nhưng chịu tải khác khi production tăng traffic.
+An index that works in tests can behave differently under production load.
 
-Thứ tự:
+Sequence:
 
-1. Canary một tỷ lệ request/tenant nhỏ đã được chọn an toàn.
-2. Kiểm tra error rate, P95/P99, CPU/Index node load và query timeout.
-3. So sánh row count và domain invariants với đường cũ nếu có thể.
-4. Mở dần traffic theo ngân sách.
-5. Theo dõi index lag/scan throughput/memory và truy vấn chậm.
-6. Nếu lỗi, tắt feature hoặc route về query cũ vẫn có index phù hợp.
+1. Canary a small, safely selected subset of requests or tenants.
+2. Watch error rates, P95/P99 latency, CPU/Index node load, and query timeouts.
+3. Compare row counts and domain invariants against the legacy path where possible.
+4. Ramp traffic gradually within error budgets.
+5. Monitor index lag, scan throughput, memory, and slow queries.
+6. On regression, disable the feature or route back to the old query whose index remains intact.
 
-### 17.1. Các metric quan trọng
+### 17.1. Key Metrics
 
-- `query_duration_p50/p95/p99` theo query fingerprint.
-- `query_error_rate` và số lỗi “no index available”.
-- `index_state` và số lần index chuyển offline/building.
-- `index_scan_rate`, số row scanned vs returned.
-- `index_service_cpu/memory/disk`, backlog và latency.
-- Index build duration/failed builds.
-- Query plan changes sau deployment/upgrade/stats update.
-- Repository/Template/SDK query timeout và retry.
-- Số queries dùng primary scan ngoài ý muốn.
-- Số record v1 không được new query phục vụ theo contract.
-- Tỷ lệ tenant leakage checks/authorization failures.
-- Throughput mutation và ảnh hưởng write latency khi thêm index mới.
+- `query_duration_p50/p95/p99` by query fingerprint.
+- `query_error_rate` and “no index available” error counts.
+- `index_state` and transitions to offline/building.
+- `index_scan_rate`, rows scanned vs. rows returned.
+- `index_service_cpu/memory/disk`, mutation backlog, and latency.
+- Index build durations and failed builds.
+- Query plan changes following deployments, upgrades, or stats updates.
+- Repository/Template/SDK query timeouts and retries.
+- Queries falling back to unintended primary scans.
+- v1 records excluded by new queries relative to contract.
+- Tenant isolation check failures / authorization errors.
+- Mutation throughput and write latency impact after adding indexes.
 
-Một index online trong phút đầu không có nghĩa hệ thống bền vững qua giờ cao điểm.
+An index staying online for the first minute does not guarantee survival through peak hours.
 
-## 18. Rollback: tắt query trước, giữ index mới sau
+## 18. Rollback: Disable the Query First, Keep the New Index for Now
 
-Khi bật feature mới mà query gặp vấn đề:
+When an enabled query hits trouble:
 
-**Rollback ứng dụng/feature:** chuyển traffic về đường query cũ; index cũ phải vẫn tồn tại.
+**Application/feature rollback:** route traffic back to the old query path; the old index must still exist.
 
-**Rollback index:** thường **không cần DROP ngay** index mới chỉ vì rollback feature. Index mới có chi phí tài nguyên, nhưng việc xóa ngay khiến việc sửa/làm rollout lần nữa khó hơn và có thể phá consumer đã dùng nó.
+**Index rollback:** usually **do not immediately DROP** the new index just because the feature rolled back. New indexes consume resources, yet dropping immediately makes fixing and re-rolling out harder and risks breaking another consumer already relying on it.
 
-Ưu tiên:
+Preferred order:
 
-1. Tắt feature/route query mới.
-2. Kiểm tra còn consumer nào dùng new index không.
-3. Giữ index cũ để binary rollback còn hoạt động.
-4. Sửa query/index definition trong migration version tiếp theo nếu cần.
-5. Khi chắc không còn dependency và đã qua rollback window, drop index mới bị hỏng hoặc index cũ không dùng tới theo change process.
+1. Turn off the new query feature/route.
+2. Check whether any other consumer relies on the new index.
+3. Keep the old index so rollback binaries stay operational.
+4. Fix the query or index definition in the next migration version if needed.
+5. Once zero dependencies remain and the rollback window closes, drop broken new indexes or unused old indexes through change control.
 
-### 18.1. Không xóa index cũ ngay sau deploy mới
+### 18.1. Never Drop Old Indexes Immediately After Deploying New Code
 
-Trong rolling deployment, có thể có:
+During a rolling deployment:
 
 ```text
-Node A: app v1, query theo createdAt, cần idx_v1
-Node B: app v2, query theo submittedAt, cần idx_v2
-Batch worker: chạy query theo status, có thể dùng idx_v1
+Node A: app v1, queries createdAt, needs idx_v1
+Node B: app v2, queries submittedAt, needs idx_v2
+Batch worker: queries status, may use idx_v1
 ```
 
-Nếu DROP `idx_v1` trong khi Node A hoặc batch worker còn hoạt động, chúng có thể mất đường truy cập tốt hoặc thất bại. **Contract index chỉ sau khi hết code/data dependency**, không theo thời điểm build mới PASS.
+Dropping `idx_v1` while Node A or batch workers are running strips away their access path and can break them. **Contract indexes only once code and data dependencies are gone**, not when the new build turns green.
 
-### 18.2. Index migration không luôn có “down” an toàn
+### 18.2. Index Migrations Do Not Always Have a Safe “Down” Script
 
-Một index mới phục vụ nhiều consumer có thể cần được giữ qua các lần rollback ứng dụng. Trong database migrations, việc tự động chạy “down = DROP new index” khi code rollback có thể gây gián đoạn bất ngờ.
+A newly added index serving multiple consumers may need to survive app rollbacks. Running an automated “down = DROP new index” during a code rollback can cause surprise outages.
 
-Quyết định drop cần dependency audit riêng; rollback app là một hành động khác rollback schema/index.
+Dropping an index requires a dedicated dependency audit; rolling back an app is distinct from rolling back schema/indexes.
 
-## 19. Chi phí tài nguyên khi build index trên dữ liệu lớn
+## 19. Resource Cost of Building Indexes on Large Datasets
 
-Index build có thể tiêu tốn:
+Index builds consume:
 
-- CPU/RAM trên Index service.
-- Disk/storage cho index entries.
-- Network và đọc dữ liệu từ Data service.
-- Tác động tới mutation throughput và Index service backlog.
-- Thời gian để catch up các mutation phát sinh trong lúc build.
-- Chi phí replica/partition nếu cấu hình redundancy.
+- CPU and RAM on the Index Service.
+- Disk storage for index entries.
+- Network and read load from the Data Service.
+- Mutation throughput and Index Service queue backlog.
+- Catch-up time for mutations occurring during the build.
+- Replica/partition overhead when index redundancy is configured.
 
-Một rollout index-first không có nghĩa cứ tạo hàng chục index cùng lúc. Cần:
+An index-first rollout does not mean blindly creating dozens of indexes at once. Plan:
 
-1. Capacity planning trước DDL.
-2. Xác định maintenance/deployment window.
-3. Giới hạn số index build đồng thời khi cần.
-4. Chọn deferred build có kiểm soát.
-5. Theo dõi availability và SLA của workload hiện tại.
-6. Có phương án pause/điều phối khi build gây ảnh hưởng.
-7. Quản lý storage/cost của cả old và new index trong rollback window.
+1. Capacity planning before DDL.
+2. Dedicated maintenance or deployment windows.
+3. Limits on concurrent index builds where needed.
+4. Controlled deferred builds.
+5. Monitoring availability and SLAs of live workloads.
+6. Ability to pause or throttle when builds impact traffic.
+7. Storage/resource budgets covering both old and new indexes throughout the rollback window.
 
-### 19.1. Index thừa vẫn là nợ kỹ thuật
+### 19.1. Unused Indexes Remain Technical Debt
 
-Một index không dùng tốn tài nguyên duy trì khi document được insert/update/delete. Sau khi contract:
+Every unused index costs resources on inserts, updates, and deletes. After contraction:
 
-- Audit danh sách query consumer.
-- Đo index usage và query plans theo khoảng thời gian đủ đại diện.
-- Xác minh có job định kỳ/tháng vẫn cần index.
-- Chỉ khi không còn dependency mới drop có kiểm soát.
-- Theo dõi query error sau drop và giữ đường khôi phục nếu cần.
+- Audit all query consumers.
+- Measure index usage and query plans over a representative period.
+- Check whether monthly or periodic jobs still depend on the index.
+- Drop in a controlled change only after zero dependencies are confirmed.
+- Watch query errors after dropping and keep recreation DDL handy if needed.
 
-Không xóa index chỉ vì dashboard usage một ngày bằng zero.
+Never drop an index simply because usage showed zero over a single day.
 
-## 20. Quyền truy cập và an toàn khi quản lý index
+## 20. Access Control and Safety When Managing Indexes
 
-Quy trình index-first có hai nhóm quyền khác nhau:
+Index-first workflows require two distinct permission profiles:
 
-**Account ứng dụng:**
+**Application account:**
 
-- Đọc/ghi document theo nghiệp vụ.
-- Query SQL++ ở keyspace cho phép.
-- Không cần DDL index rộng nếu không phụ trách migration.
+- Read/write business documents.
+- Run SQL++ queries against permitted keyspaces.
+- No broad index DDL permissions unless explicitly responsible for migrations.
 
-**Account migration/DBA:**
+**Migration / DBA account:**
 
-- Có quyền quản lý index trên keyspace được phê duyệt.
-- Được audit thao tác CREATE/BUILD/DROP.
-- Có change control và giới hạn môi trường.
-- Không được xem quyền DDL là lý do để thay dữ liệu ngoài phạm vi migration.
+- Scoped permissions to manage indexes on approved keyspaces.
+- Audited `CREATE`/`BUILD`/`DROP` operations.
+- Change control and environment isolation.
+- Never treat DDL privileges as license to mutate data outside migration scope.
 
-Không gắn quyền quản lý toàn cluster cho web service chỉ vì muốn tự tạo index khi start.
+Never grant cluster-admin permissions to a web service just so it can auto-create indexes on startup.
 
-### 20.1. Tránh lỗi sai cluster/keyspace
+### 20.1. Avoid Wrong-Cluster / Wrong-Keyspace Mistakes
 
-Trước DDL, xác minh:
+Before running DDL, verify:
 
 ```text
 target cluster + bucket + scope + collection + index name
 ```
 
-Không chạy lệnh trên nhầm cluster vì URL dev/prod giống tên. Đảm bảo gate kiểm tra cùng môi trường mà binary mới sẽ truy cập.
+Never run commands against the wrong cluster due to similarly named dev/prod URLs. Ensure the readiness gate checks the exact environment the new binary connects to.
 
-### 20.2. Không log query parameters nhạy cảm
+### 20.2. Never Log Sensitive Query Parameters
 
-Query tenant có thể chứa tenant ID/PII trong parameters hoặc row. Log nên ghi query fingerprint, state/index name và correlation ID; tránh ghi raw result bodies hoặc token/credentials.
+Tenant queries can carry tenant IDs or PII in parameters or rows. Logs should capture query fingerprints, index state/name, and correlation IDs—avoid dumping raw result bodies, tokens, or credentials.
 
-## 21. Integration test: index tồn tại và online trước khi query mới chạy
+## 21. Integration Test: Verify the Index Exists and Is Online Before New Queries Run
 
-Unit test Repository mock không chứng minh Index service đã build xong. Một integration/smoke test trong CI/CD phải kết nối tới Couchbase test/staging có cấu hình gần production.
+Mocked Repository unit tests never prove the Index Service finished building an index. CI/CD integration/smoke tests must connect to a test/staging Couchbase cluster configured like production.
 
-### 21.1. Xác minh state của index
+### 21.1. Checking Index State
 
-Ví dụ khung JUnit 5 dùng Couchbase Java SDK:
+JUnit 5 skeleton using the Couchbase Java SDK:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1172,7 +1172,7 @@ import org.junit.jupiter.api.Test;
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
 class EnrollmentIndexReadinessIT {
-    private Cluster cluster; // Inject từ fixture test.
+    private Cluster cluster; // Injected from test fixture.
 
     @Test
     void requiredIndexMustBeOnline() {
@@ -1196,31 +1196,31 @@ class EnrollmentIndexReadinessIT {
 }
 ```
 
-**Giới hạn của fixture:** cần quyền đọc metadata, cluster thực, lifecycle/setup và có thể cần điều chỉnh catalog fields theo phiên bản Couchbase. Test này chỉ kiểm tra **state/name**, chưa chứng minh index definition, query plan hay dữ liệu trả đúng. Pipeline production nên bổ sung đối chiếu index keys, predicate, scope/collection và readiness qua kế hoạch truy vấn.
+**Fixture limitations:** requires catalog read permissions, a live cluster, setup/cleanup lifecycle, and potentially adjusting catalog field names for your Couchbase version. This test checks only **state and name**—it does not yet verify index definitions, query plans, or returned data. Production pipelines should also validate index keys, predicates, scope/collection, and query plans.
 
-Không đặt CREATE/DROP vào test này: mục đích kiểm tra **index do migration pipeline đã cài**, không để mỗi lần chạy test tự ý thay schema production.
+Never embed `CREATE`/`DROP` inside this test: its purpose is verifying **the index installed by the migration pipeline**, not letting tests alter shared schema arbitrarily.
 
-### 21.2. Test định nghĩa index chứ không chỉ tên
+### 21.2. Test the Index Definition, Not Only Its Name
 
-Một index tên đúng nhưng được tạo khác:
+An index with the right name yet created as:
 
 ```sql
 (tenantId, createdAt)
 ```
 
-thay vì:
+instead of:
 
 ```sql
 (tenantId, status, submittedAt DESC)
 ```
 
-vẫn có thể online, nhưng không đáp ứng query mới. Vì vậy gate nên kiểm tra metadata `index_key`, partial condition/WHERE, keyspace và cấu hình cần thiết.
+can still be `online`, yet fails to serve the new query. Gates should inspect `index_key`, partial conditions/WHERE clauses, keyspace, and options.
 
-Metadata có thể biểu diễn biểu thức theo dạng chuẩn hóa khác SQL gốc; test không nên so string DDL nguyên văn một cách ngây thơ. Nếu definition bất đồng, xử lý như **migration conflict**, không drop index tức thì trong production.
+Catalog metadata may normalize expressions differently from your source SQL; tests should not do naive literal DDL string matching. If a definition mismatches, treat it as a **migration conflict**—never drop production indexes automatically.
 
-## 22. Test SQL++ query trên dữ liệu v1/v2 và quyền tenant
+## 22. Testing SQL++ Queries on v1/v2 Data and Tenant Isolation
 
-Fixtures nên có:
+Fixtures should include:
 
 ```text
 enrollment::acme::reg-001
@@ -1244,9 +1244,9 @@ enrollment::acme::reg-005
   createdAt=2026-11-24T08:00:00Z
 ```
 
-Nếu endpoint được đặc tả **v2-only**, query mới cho tenant acme phải trả reg-002 rồi reg-001, không trả APPROVED, beta hay v1. Nếu endpoint cam kết **tất cả phiên bản**, kết quả đó **thiếu reg-005** và không được coi PASS.
+If the endpoint is specified as **v2-only**, querying tenant `acme` must return `reg-002` then `reg-001`, excluding APPROVED, `beta`, and v1. If the endpoint promises **all versions**, that result **misses `reg-005`** and must not pass.
 
-### 22.1. Ví dụ smoke test v2-only
+### 22.1. v2-Only Smoke Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1262,7 +1262,7 @@ import org.junit.jupiter.api.Test;
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
 class EnrollmentQueryIT {
-    private Cluster cluster; // Fixture tạo dữ liệu và cleanup.
+    private Cluster cluster; // Fixture creates data and cleans up.
 
     @Test
     void recentPendingV2MustBeTenantScopedAndOrdered() {
@@ -1297,24 +1297,24 @@ class EnrollmentQueryIT {
 }
 ```
 
-Đây là **khung tích hợp**, cần setup index/fixtures và môi trường sạch, không chỉ dán code là chạy độc lập. `REQUEST_PLUS` giúp giảm vấn đề visibility của fixtures vừa insert trước query; **không tạo index**, không kiểm tra query plan và không thay authorization của API.
+This is an **integration skeleton** requiring index/fixture setup and cleanup; it is not standalone copy-paste runnable code. `REQUEST_PLUS` prevents visibility flakiness right after fixture insertion; it **does not create indexes**, verify query plans, or enforce API authorization.
 
-### 22.2. Test mix-version contract riêng
+### 22.2. Test Mixed-Version Contracts Separately
 
-Nếu v1 có `createdAt` và v2 có `submittedAt`, phải thêm test cho reader/query tương thích:
+When v1 uses `createdAt` and v2 uses `submittedAt`, add tests for compatible readers/queries:
 
-- v1 PENDING có được trả theo contract không?
-- Nếu cả v1/v2 cùng sort theo một “effective time”, thứ tự merge có đúng không?
-- Date fields là ISO-8601 strings hay epoch numeric? Có format nhất quán không?
-- NULL/MISSING `submittedAt` xử lý thế nào?
-- Kết quả còn đúng khi index v2 không bao phủ v1?
-- Pagination cursor có tránh duplicate/skip khi new records được tạo không?
+- Are PENDING v1 records returned per contract?
+- When sorting v1 and v2 together by an “effective time,” is the merged order accurate?
+- Are date fields ISO-8601 strings or numeric epochs, and formatted consistently?
+- How are NULL or MISSING `submittedAt` values handled?
+- Are results still complete when the v2 index excludes v1?
+- Does cursor pagination avoid duplicates/skips as new records arrive?
 
-**Sự đúng đắn của query là phần bắt buộc trong deployment gate**, không chỉ việc index online.
+**Query correctness is a mandatory deployment gate**, not merely index-online status.
 
-## 23. Kiểm thử `EXPLAIN` và plan regression
+## 23. Testing `EXPLAIN` and Plan Regressions
 
-Một smoke test có thể gọi:
+A smoke test can run:
 
 ```java
 var planRows = cluster.query(
@@ -1325,149 +1325,149 @@ var planRows = cluster.query(
     .rowsAsObject();
 ```
 
-Đây là snippet nằm trong fixture có `cluster`/`statement`; kết quả là JSON query plan. Nên có một assertion/inspection có kiểm soát rằng:
+This snippet belongs inside a fixture with `cluster` and `statement`; the result is the JSON query plan. Assert and inspect cleanly that:
 
-- Plan truy cập đúng keyspace.
-- Có đường index scan thích hợp.
-- Không rơi về primary scan toàn tập ngoài chủ đích.
-- Không xuất hiện scan trên index khác không còn phù hợp.
-- Filter tenant/status/type/schema vẫn có hiệu lực.
-- Chi phí sort/fetch nằm trong budget.
+- The plan accesses the intended keyspace.
+- An appropriate index scan is used.
+- It does not fall back unintentionally to a full primary scan.
+- It does not pick an obsolete index.
+- Tenant, status, type, and schema filters remain active.
+- Sort/fetch costs stay within budget.
 
-Không viết test dựa trên một đường JSON tùy tiện như `plan["~children"][1]["#operator"]` mà chưa xem format của phiên bản Couchbase hiện hành. Optimizer và plan structure có thể thay đổi sau upgrade; gate nên kiểm tra những **invariants quan trọng** và báo kết quả để review.
+Never couple tests to brittle arbitrary JSON paths like `plan["~children"][1]["#operator"]` without verifying your current Couchbase version format. Optimizer plans evolve across upgrades; gates should assert **essential plan invariants** and surface details for review.
 
-### 23.1. Vì sao cần load/performance test riêng?
+### 23.1. Why Separate Load/Performance Tests Are Needed
 
-`EXPLAIN` cho biết cách engine **dự định** thực hiện query, không đo đầy đủ CPU/IO/latency ở tải production. Một index online và được chọn vẫn có thể phục vụ query tệ khi:
+`EXPLAIN` shows how the engine **plans** to run a query, not actual CPU, I/O, or latency under production load. Even an online, planner-selected index can perform poorly when:
 
-- Tenant cực lớn chiếm phần lớn keyspace.
-- Data skew khiến estimated cardinality sai.
-- Query fetch quá nhiều row vì projection/index không cover.
-- Index nodes quá tải bởi batch backfill.
-- Nhiều queries đồng thời tiêu thụ memory.
-- Truy vấn sort/pagination sâu làm tăng work.
+- One giant tenant dominates the keyspace.
+- Data skew invalidates cardinality estimates.
+- Non-covering queries fetch too many document bodies.
+- Batch backfills saturate Index nodes.
+- High query concurrency exhausts memory.
+- Deep pagination/sorting increases scan work.
 
-Cần đo query profiling và P95/P99 bằng dataset/traffic đại diện.
+Profile queries and measure P95/P99 latency under representative data and traffic.
 
-## 24. Kiểm thử rollout khi index chưa sẵn sàng
+## 24. Testing Rollouts When Indexes Are Not Ready
 
-Một suite deployment integration test nên mô phỏng ít nhất các trạng thái sau ở **môi trường được phép thay index**:
+A deployment integration suite should simulate at least these states in an **environment where index changes are allowed**:
 
-1. Index chưa được tạo.
-2. Index definition đã tạo nhưng deferred.
-3. Index đang building.
-4. Index online nhưng predicate không khớp query.
-5. Index cùng tên nhưng keys sai.
-6. Index online đúng definition, query plan tốt.
-7. Index online nhưng dữ liệu v1 chưa được xử lý.
-8. Index bị offline hoặc cluster không trả được metadata.
-9. Tài khoản migration thiếu quyền DDL/metadata.
-10. Một deployment đã bật feature trước khi gate PASS.
+1. Index does not exist yet.
+2. Index definition created, but deferred.
+3. Index currently building.
+4. Index online, yet predicates mismatch the query.
+5. Index shares the name, yet has wrong keys.
+6. Index online with right definition and clean plan.
+7. Index online while v1 data has not yet migrated.
+8. Index offline or cluster metadata unreachable.
+9. Migration account lacks DDL/metadata privileges.
+10. A deployment turns the feature on before the gate passes.
 
-Kỳ vọng chung: **feature phụ thuộc index không được bật** ở các trạng thái chưa đạt điều kiện. Nếu có đường query cũ an toàn, ứng dụng tiếp tục phục vụ qua đường cũ; nếu không, trả lỗi có kiểm soát thay vì tự động chạy primary scan nặng để che sự cố.
+General expectation: **index-dependent features must stay off** whenever readiness criteria are unmet. If a safe legacy query path exists, keep serving via the legacy path; otherwise fail cleanly rather than falling back to heavy primary scans that mask outages.
 
-### 24.1. Mô hình trạng thái gate
+### 24.1. Gate State Model
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_PROVISIONED
     NOT_PROVISIONED --> DEFINED: CREATE INDEX
     DEFINED --> BUILDING: BUILD INDEX
-    BUILDING --> ONLINE: Index service xác nhận
+    BUILDING --> ONLINE: Index service confirms
     ONLINE --> VALIDATED: EXPLAIN + smoke query PASS
-    VALIDATED --> ENABLED: Bật feature/canary
+    VALIDATED --> ENABLED: Enable feature/canary
     BUILDING --> BLOCKED: Build failed/deadline
-    ONLINE --> BLOCKED: Definition/plan sai
-    VALIDATED --> BLOCKED: Contract dữ liệu sai
+    ONLINE --> BLOCKED: Wrong definition/plan
+    VALIDATED --> BLOCKED: Broken data contract
     ENABLED --> DISABLED: Feature rollback
-    DISABLED --> VALIDATED: Sau khi sửa và test lại
+    DISABLED --> VALIDATED: After fix and re-test
 ```
 
-Đây là **state machine logic của pipeline**, không phải tất cả giá trị literal `system:indexes.state` của Couchbase.
+This is a **pipeline state machine**, not literal values of Couchbase `system:indexes.state`.
 
-## 25. Kiểm thử rollback khi code và index cùng tồn tại
+## 25. Testing Rollback While Code and Indexes Coexist
 
-Kịch bản:
+Scenario:
 
-1. App v1 đang dùng `ix_enroll_v1_tenant_status_created`.
-2. Migration tạo/build `ix_enroll_v2_tenant_status_submitted`.
-3. App v2 canary bắt đầu dùng new query.
-4. P99 query v2 vượt budget.
-5. Feature flag tắt, route về v1.
-6. Xác minh v1 query/index vẫn hoạt động, không cần rebuild.
-7. Giữ index v2 cho điều tra; chỉ drop sau change review.
-8. Nếu fix và canary lại, xác nhận plan không thay đổi bất ngờ.
+1. App v1 uses `ix_enroll_v1_tenant_status_created`.
+2. Migration creates/builds `ix_enroll_v2_tenant_status_submitted`.
+3. App v2 canary begins using the new query.
+4. v2 query P99 exceeds budget.
+5. Feature flag disables v2 and routes back to v1.
+6. Verify v1 query/index continue serving immediately with no rebuild required.
+7. Keep the v2 index for diagnosis; drop only after change review.
+8. After fixing and re-canarying, confirm the plan remains stable.
 
-Test phải xác minh old API **tiếp tục trả dữ liệu đúng**, không chỉ xem index name còn trong catalog.
+Tests must verify the old API **keeps returning accurate data**, not just that the old index name still appears in the catalog.
 
-### 25.1. Drop cũ là một release độc lập
+### 25.1. Dropping the Old Index Is a Separate Release
 
-Ví dụ về DDL dọn index sau khi đã duyệt:
+Example cleanup DDL after formal approval:
 
 ```sql
 DROP INDEX `learning`.`training`.`enrollments`.
     `ix_enroll_v1_tenant_status_created`;
 ```
 
-Tính hợp lệ của qualified naming và lệnh DROP cần được xác minh theo Couchbase version, keyspace và tên index triển khai. Đây là **ví dụ cho bước contract**, tuyệt đối không chạy cùng pha CREATE/BUILD index mới khi vẫn còn old consumer.
+Verify exact qualified naming syntax and DROP behavior for your Couchbase version, keyspace, and index name. This belongs strictly to the **contract phase**—never run it in the same wave as CREATE/BUILD of the new index while old consumers remain.
 
-Điều kiện trước DROP:
+Prerequisites before DROP:
 
-- Không còn binary v1, batch job hay scheduled query phụ thuộc.
-- Không còn hint hard-code old index.
-- Không còn rollback target cần old query/index.
-- Usage và plan đã quan sát qua chu kỳ đủ dài.
-- Có tài liệu/quy trình khôi phục nếu cần.
-- Hệ thống đủ tài nguyên để giữ cả hai tới thời điểm an toàn.
+- No v1 binaries, batch jobs, or scheduled queries remain dependent.
+- No hardcoded index hints remain.
+- No rollback target needs the old query/index.
+- Usage and plans observed over a sufficiently long window.
+- Recovery DDL/runbook archived if needed.
+- Cluster resources allow keeping both until the safe cutoff.
 
-## 26. Các lỗi vận hành thường gặp và hướng khắc phục
+## 26. Common Operational Failures and Remedies
 
-| Hiện tượng | Nguyên nhân thường gặp | Điều cần kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| SQL++ báo không có index khả dụng | Chưa tạo, chưa online hoặc query không có index phù hợp | `system:indexes`, keyspace, `EXPLAIN` |
-| CREATE thành công nhưng feature lỗi | Index còn deferred/building | State và BUILD INDEX |
-| Index online nhưng query vẫn scan nhiều | Key order/predicate/filter không phù hợp | `EXPLAIN` và query parameters |
-| Query trả thiếu document legacy | Partial index hoặc query chỉ nhận v2/new alias | schemaVersion, type metadata, contract |
-| Repository `findById` đúng nhưng `findByStatus` lỗi | KV GET khác SQL++ query | Query index/SpEL type filter |
-| Staging PASS, prod FAIL | Cluster/index/config/data khác | Gate phải chạy tại production |
-| Query mới chậm khi bắt đầu backfill | Index maintenance và KV workload tăng | Capacity, throttling, P99 |
-| Index đã online nhưng read-after-write chưa thấy document | Scan consistency/async indexing | Read consistency và KV ID lookup |
-| Sort vẫn chậm | Index không hỗ trợ ORDER BY như kỳ vọng | Key order, DESC, FETCH/SORT |
-| Type filter không khớp index | `_class`/`@TypeAlias` khác stored data | Converter, actual SQL++ |
-| Dùng primary index mà không thấy lỗi | Primary scan che index thiếu | Query plan, remove fallback policy |
-| Rollback app lỗi sau DROP old index | Drop quá sớm | Dependency/rollback window |
-| DDL bị từ chối | Thiếu quyền Query Manage Index | RBAC migration account |
-| Nhiều pipeline CREATE cùng tên | Thiếu serialization/migration history | Orchestrator, catalog verification |
-| Catalog thấy index nhưng khác definition | Trùng tên hoặc drift giữa môi trường | Keys/predicate/options diff |
-| COUNT truy vấn v1/v2 chậm | Count query dùng plan khác data query | Kiểm tra cả count/index |
-| Cursor paging duplicate/skip | Sort key không ổn định hoặc dữ liệu mới xen vào | Tie-breaker, cursor design |
-| Timeout lúc build | Thiếu capacity hoặc deadline quá ngắn | Index service, sizing, retry policy |
+| SQL++ reports no index available | Not created, not online, or query lacks matching index | `system:indexes`, keyspace, `EXPLAIN` |
+| CREATE succeeds yet feature fails | Index still deferred or building | State and `BUILD INDEX` |
+| Index online yet query scans heavily | Wrong key order, predicate, or filter | `EXPLAIN` and query parameters |
+| Query misses legacy documents | Partial index or query limits to v2/new alias | `schemaVersion`, type metadata, contract |
+| Repository `findById` works, `findByStatus` fails | KV GET differs from SQL++ query | Query index and SpEL type filter |
+| Staging PASS, prod FAIL | Cluster, index, config, or data differences | Gate must run against production |
+| New query slows when backfill starts | Rising index maintenance and KV workload | Capacity, throttling, P99 |
+| Index online yet read-after-write misses doc | Scan consistency / async indexing | Read consistency and KV ID lookup |
+| Sort stays slow | Index does not support `ORDER BY` as expected | Key order, DESC, FETCH/SORT |
+| Type filter misses index | `_class`/`@TypeAlias` differs from stored data | Converters, actual emitted SQL++ |
+| Primary index hides missing index | Primary scan masks absent secondary index | Query plans, remove fallback policy |
+| App rollback breaks after dropping old index | Dropped too early | Dependencies / rollback window |
+| DDL rejected | Missing Query Manage Index permission | Migration account RBAC |
+| Multiple pipelines CREATE same index name | Missing serialization / migration history | Orchestrator, catalog verification |
+| Catalog shows index with wrong definition | Name collision or environment drift | Diff keys, predicates, options |
+| v1/v2 COUNT query is slow | Count query picks a different plan | Inspect both count query and index |
+| Cursor paging duplicates or skips | Unstable sort key or concurrent inserts | Tie-breaker, cursor design |
+| Timeout during index build | Insufficient capacity or too short deadline | Index Service, sizing, retry policy |
 
-### 26.1. “Index online” nhưng dữ liệu sai: phải ưu tiên correctness
+### 26.1. “Index Online” With Wrong Data: Prioritize Correctness
 
-Một lỗi nghiêm trọng là index online, latency tốt nhưng query **bỏ lọt tenant khác hoặc bỏ sót enrollment v1**.
+A severe failure is an index that is online with great latency while the query **leaks another tenant or silently drops v1 enrollments**.
 
-Đừng chỉ nhìn dashboard hiệu năng. Cần kết quả đối chiếu trên fixtures và shadow reads khi phù hợp. Nếu query v2 chỉ được phép trả v2, phải ghi rõ điều đó trong API contract. Nếu endpoint cam kết tất cả enrollment, thiếu v1 là lỗi dù index phản hồi 5 ms.
+Do not stare only at performance dashboards. Verify parity against test fixtures and shadow reads where appropriate. If a v2 query is specified as v2-only, state that clearly in the API contract. If the endpoint promises all enrollments, missing v1 records is a bug even at 5 ms latency.
 
-## 27. Chiến lược paging và sort ổn định
+## 27. Stable Paging and Sorting Strategies
 
-Chọn index phục vụ:
+An index serving:
 
 ```sql
 ORDER BY e.submittedAt DESC
 LIMIT 50
 ```
 
-có thể phù hợp cho trang đầu, nhưng nếu nhiều enrollment có cùng `submittedAt`, thứ tự có thể không ổn định tuyệt đối. Khi paging:
+may suffice for page one, yet if multiple enrollments share the same `submittedAt`, ordering is not strictly deterministic. When paging:
 
-- Thêm tie-breaker ổn định như document ID.
-- Thiết kế index/ORDER BY/cursor đồng bộ.
-- Không dùng OFFSET sâu trên tập đang biến đổi nếu cần paging không bỏ sót/duplicate.
-- Xác định behavior khi document mới xuất hiện giữa hai trang.
-- Xác định timezone và kiểu dữ liệu của `submittedAt`.
-- Kiểm tra query plan sau khi thêm tie-breaker.
+- Add a deterministic tie-breaker such as document ID.
+- Align index keys, `ORDER BY`, and cursor fields.
+- Avoid deep `OFFSET` on mutating datasets when zero skips/duplicates matter.
+- Define behavior when new documents arrive between pages.
+- Standardize timezone and representation of `submittedAt`.
+- Re-check the query plan after adding the tie-breaker.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT META(e).id AS documentId,
@@ -1482,15 +1482,15 @@ ORDER BY e.submittedAt DESC, META(e).id ASC
 LIMIT 50;
 ```
 
-**Đây là query khác query ban đầu**, nên index/EXPLAIN cũng cần được thiết kế và kiểm thử lại. Không tự cho rằng index chỉ trên `submittedAt` đã đáp ứng tối ưu tie-breaker theo `META().id`.
+**This is a different query from the original**, so its index and `EXPLAIN` plan must be designed and tested anew. Never assume an index on `submittedAt` alone optimizes a `META().id` tie-breaker.
 
-Một index mới phục vụ paging phải được rollout **trước** khi feature cursor paging được bật. Nếu dùng keyset cursor, dữ liệu trong cursor cần được validate và không cho caller tự sửa tenant/predicate.
+Roll out the paging index **before** enabling cursor pagination. Validate incoming cursor tokens and never allow callers to tamper with tenant or predicate fields inside a cursor.
 
-## 28. Reactive SQL++ queries cũng phụ thuộc index readiness
+## 28. Reactive SQL++ Queries Also Depend on Index Readiness
 
-Reactive không miễn trừ thiết kế index. Một Reactive SDK query có thể trả kết quả qua publisher, nhưng Index service/SQL++ engine vẫn cần index và có thể timeout khi chưa sẵn sàng.
+Reactive APIs do not bypass index requirements. A Reactive SDK query returns results via a Publisher, yet the Index Service and SQL++ engine still require an online index and will fail or time out without one.
 
-Ví dụ phác thảo:
+Sketch example:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -1529,119 +1529,119 @@ public final class ReactiveEnrollmentSearch {
 }
 ```
 
-Đây là minh họa kiểu reactive; cách biểu diễn count và method `rowsAsObject()` cần kiểm tra với SDK version, đặc biệt kiểu number/overflow nếu COUNT lớn hơn giới hạn `int`. Production nên dùng kiểu numeric phù hợp và quản lý Reactor error signals theo contract.
+This illustrates reactive style; verify exact count typing and `rowsAsObject()` behavior on your SDK version—especially numeric types and overflow if `COUNT` exceeds `int`. Production code should use an appropriate numeric type and handle Reactor error signals per contract.
 
-### 28.1. Không retry query vô hạn khi thiếu index
+### 28.1. Never Retry Queries Infinitely When an Index Is Missing
 
-Một pipeline:
+A pipeline like:
 
 ```java
 return findPending()
     .retryWhen(Retry.indefinitely());
 ```
 
-không giải quyết việc index chưa được tạo hoặc predicate sai. Ngược lại, nó có thể gây retry storm, làm hệ thống chậm hơn.
+will not magically create a missing index or fix a bad predicate. Instead, it triggers a retry storm that degrades the system further.
 
-Phân loại:
+Classify errors cleanly:
 
-- Index missing/offline/DDL mismatch → feature gated/rollout failure.
-- Timeout tạm thời sau index online → có thể retry bounded theo policy.
-- Query syntax/type mismatch → sửa code/contract.
-- Data schema mismatch → migrate/compatibility logic.
-- Authorization error → không retry như lỗi hạ tầng.
+- Missing/offline index or DDL mismatch → fail gate / keep feature disabled.
+- Transient timeout after index is online → bounded retry per policy.
+- Query syntax/type mismatch → fix code/contract.
+- Data schema mismatch → migration/compatibility logic.
+- Authorization error → never retry as an infrastructure blip.
 
-Nếu consumer dùng Reactive Spring Data repository, việc subscribe sau khi app deploy **không làm index tự được tạo**.
+With a Reactive Spring Data repository, subscribing after deployment **does not auto-create missing indexes**.
 
-## 29. Bài tập tình huống: triển khai tìm kiếm đăng ký chờ duyệt
+## 29. Case Study: Rolling Out Pending Enrollment Search
 
-Hệ thống đang chạy:
+Live system:
 
 ```text
 Cluster: production
 Keyspace: learning.training.enrollments
 
 Application v1:
-  Query PENDING theo createdAt
+  Queries PENDING by createdAt
   Index: ix_enroll_v1_tenant_status_created
 
 Application v2:
-  Query PENDING theo submittedAt
-  Index dự kiến: ix_enroll_v2_tenant_status_submitted
+  Queries PENDING by submittedAt
+  Planned index: ix_enroll_v2_tenant_status_submitted
 
-Dữ liệu:
+Data:
   60% schemaVersion=1
   40% schemaVersion=2
-  Có tenant lớn và tenant nhỏ
+  Mix of large and small tenants
 ```
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao không thể deploy query v2 trước rồi mới CREATE INDEX?
-2. Câu `findById` của Repository có nhất thiết cần GSI như findByStatus không?
-3. Đề xuất DDL composite/partial index cho query v2.
-4. Tại sao index `WHERE schemaVersion=2` không phục vụ toàn bộ document v1?
-5. Làm gì khi A1 và A2 chạy song song?
-6. Mô tả deferred build và điều kiện PASS của gate.
-7. Ngoài `system:indexes.state=online`, vì sao phải chạy `EXPLAIN`?
-8. Khi query theo tenant/status chạy chậm, cần kiểm tra thứ tự index keys thế nào?
-9. Nếu query trả đúng trên staging nhưng production thiếu 60% enrollment, điều tra ra sao?
-10. Tại sao `REQUEST_PLUS` không sửa được lỗi missing index?
-11. Nếu feature v2 gây P99 cao, nên rollback bằng cách nào?
-12. Khi nào mới được DROP index v1?
-13. Cần kiểm thử nào về tenant isolation, sort, version và count query?
-14. Nếu một app dùng SDK SQL++ thay vì Repository, nó có cần index không?
-15. Nếu chuyển từ OFFSET sang cursor có tie-breaker ID, phải điều chỉnh index/test nào?
+1. Why can't you deploy query v2 first and run `CREATE INDEX` afterward?
+2. Does Repository `findById` necessarily require a GSI the way `findByStatus` does?
+3. Propose the composite/partial index DDL for query v2.
+4. Why won't an index `WHERE schemaVersion=2` serve all v1 documents?
+5. How do you manage A1 and A2 running side by side?
+6. Describe deferred builds and gate PASS criteria.
+7. Beyond `system:indexes.state=online`, why must you run `EXPLAIN`?
+8. When queries by tenant/status run slowly, how should you inspect index key ordering?
+9. If queries pass in staging yet production misses 60% of enrollments, how do you investigate?
+10. Why doesn't `REQUEST_PLUS` fix a missing index error?
+11. If feature v2 causes high P99 latency, how should you roll back?
+12. When is it safe to `DROP` the v1 index?
+13. Which tests are needed for tenant isolation, sorting, versions, and count queries?
+14. If another app uses SDK SQL++ instead of a Repository, does it still need indexes?
+15. When switching from `OFFSET` to a cursor with an ID tie-breaker, which indexes and tests must change?
 
-**Gợi ý:** chọn index-first, kiểm tra online+definition+plan, giữ cả old/new index trong cửa sổ rollout, không gộp trạng thái index với visibility của mutation, không coi index partial v2 là đủ cho API tất cả phiên bản, và chỉ drop old index khi hết mọi code/data dependency.
+**Hints:** follow index-first, check online + definition + plan, retain both old and new indexes across the rollout window, never confuse index readiness with mutation visibility, never treat a v2 partial index as sufficient for an all-versions API, and drop old indexes only once all code/data dependencies are gone.
 
-## 30. Checklist trước khi bật một truy vấn phụ thuộc chỉ mục
+## 30. Checklist Before Enabling an Index-Dependent Query
 
-1. Đã mô tả chính xác query/access pattern chưa?
-2. Đã phân biệt KV theo ID với SQL++ query cần index?
-3. Đã xác định đúng bucket/scope/collection trên target cluster?
-4. Đã xem SQL++ thực tế của Repository/Template/SDK chưa?
-5. Có kiểm tra type filter/`@TypeAlias` và field mapping chưa?
-6. Tenant/authorization predicate có đầy đủ?
-7. Có thiết kế index keys theo equality, range, sort và data skew?
-8. Có lý do rõ cho primary/composite/partial/covering/expression index?
-9. Partial index có bao phủ đúng tập document endpoint cần?
-10. Có xử lý mixed schemaVersion và legacy field/type aliases?
-11. DDL được quản lý bằng migration pipeline thay vì auto-create ở mỗi app replica?
-12. Migration account có RBAC đúng phạm vi, không cấp quá rộng?
-13. Tạo index đã được chạy trước khi bật query mới?
-14. Nếu deferred build, đã chạy `BUILD INDEX`?
-15. Index state online trên **đúng cluster**?
-16. Index name/keyspace/keys/predicate/options đã được đối chiếu?
-17. Có deadline/failure policy, không dùng sleep cố định?
-18. `EXPLAIN` xác nhận đường index phù hợp, không primary scan bất ngờ?
-19. Có kiểm tra count query và pagination nếu Repository dùng chúng?
-20. Có chạy smoke query với dữ liệu giống production?
-21. Có xác nhận business result, tenant isolation, sort và LIMIT?
-22. Có đo P95/P99 trên tenant lớn, tenant nhỏ và tải đồng thời?
-23. Có chính sách scan consistency/read-after-write phù hợp?
-24. Có phân biệt index readiness với CAS/transaction/durability?
-25. Có canary, feature flag và kế hoạch rollback query?
-26. Index cũ có được giữ trong rolling deployment?
-27. Có kiểm kê batch jobs, SDK callers và hints trước khi drop index cũ?
-28. Index mới có cost/capacity phù hợp với Index service?
-29. Có theo dõi index build, state, scan, storage, errors và query plan?
-30. Có kiểm thử query khi index thiếu/deferred/building/online/sai definition?
-31. Có tránh retry vô hạn ở Reactive SQL++ khi thiếu index?
-32. Có runbook điều tra data mismatch và index/query filter?
-33. Có checkpoint/backfill/compatibility nếu query phụ thuộc field mới?
-34. Có điều kiện rõ để kết thúc rollback window và contract index?
+1. Is the exact query and access pattern documented?
+2. Did you distinguish KV ID lookups from SQL++ queries requiring indexes?
+3. Are the exact target cluster, bucket, scope, and collection verified?
+4. Have you inspected the actual SQL++ emitted by Repository/Template/SDK?
+5. Were type filters/`@TypeAlias` and field mappings verified?
+6. Are tenant and authorization predicates enforced?
+7. Are index keys ordered for equality, range, sort, and data skew?
+8. Is there a clear rationale for primary/composite/partial/covering/expression index choices?
+9. Do partial indexes cover the exact document set the endpoint must return?
+10. Are mixed `schemaVersion`s, legacy fields, and type aliases handled?
+11. Is DDL managed by a migration pipeline instead of auto-create on app replicas?
+12. Does the migration account hold scoped RBAC without excessive privileges?
+13. Was the index created before enabling the new query?
+14. If using deferred build, was `BUILD INDEX` executed?
+15. Is the index state online on the **exact target cluster**?
+16. Have index name, keyspace, keys, predicates, and options been verified?
+17. Is polling bounded by a deadline and failure policy instead of a fixed sleep?
+18. Did `EXPLAIN` confirm the expected index path with no surprise primary scan?
+19. Were count queries and pagination queries checked if Repositories emit them?
+20. Did smoke queries pass on production-like data?
+21. Were business results, tenant isolation, sorting, and `LIMIT` verified?
+22. Were P95/P99 latencies measured on large tenants, small tenants, and concurrent load?
+23. Is scan consistency / read-after-write behavior aligned with the API contract?
+24. Is index readiness kept distinct from CAS, transactions, and durability?
+25. Are canary rollout, feature flags, and query rollback ready?
+26. Are old indexes preserved throughout rolling deployments?
+27. Were batch jobs, SDK callers, and index hints audited before dropping old indexes?
+28. Does the new index fit within Index Service cost and capacity budgets?
+29. Are dashboards tracking index builds, states, scans, storage, errors, and query plans?
+30. Do rollout tests simulate missing, deferred, building, online, and mismatched-definition index states?
+31. Are infinite retries avoided in Reactive SQL++ when indexes are missing?
+32. Is there a runbook for diagnosing data mismatches and index/query filters?
+33. Are checkpoints, backfills, and compatibility readers ready if queries depend on new fields?
+34. Are clear exit criteria defined for closing the rollback window and contracting old indexes?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): Repository, query, template và mapping.
-- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): derived/custom query, type filtering và query projection.
-- [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): mục đích, loại chỉ mục và Index service.
-- [Couchbase SQL++ Language Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): CREATE INDEX, BUILD INDEX, EXPLAIN, SELECT/WHERE và system keyspaces.
-- [Couchbase Java SDK — Querying with SQL++](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): QueryOptions, parameters, scan consistency và truy vấn SDK.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): tra cứu theo key và CAS.
-- [Couchbase Server — Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html): query planning, execution và yêu cầu vận hành.
-- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): error signal/retry cho reactive query.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): Repositories, queries, templates, and mapping.
+- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): derived/custom queries, type filtering, and projections.
+- [Couchbase Server — Indexes](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): purpose, index types, and Index Service.
+- [Couchbase SQL++ Language Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `CREATE INDEX`, `BUILD INDEX`, `EXPLAIN`, `SELECT`/`WHERE`, and system keyspaces.
+- [Couchbase Java SDK — Querying with SQL++](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): `QueryOptions`, parameters, scan consistency, and SDK querying.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): key-based lookups and CAS.
+- [Couchbase Server — Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html): query planning, execution, and operational requirements.
+- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): error signals and retries for reactive queries.
 
-## Kết luận
+## Conclusion
 
-**Triển khai chỉ mục trước các truy vấn phụ thuộc là điều kiện cần để phát hành một thay đổi Spring Data Couchbase an toàn.** Hãy thiết kế index từ SQL++ thực tế, đúng keyspace và tập document, tạo/build index bằng pipeline độc lập, chờ online rồi kiểm tra definition, `EXPLAIN`, kết quả và hiệu năng trước khi bật code hoặc feature flag. Với dữ liệu đang tiến hóa, luôn tính đến schemaVersion, legacy fields và type metadata: index mới chỉ phục vụ subset v2 không tự nâng cấp hay làm xuất hiện v1 trong kết quả. Trong rolling deployment, giữ cả index cũ và mới cho tới khi mọi consumer/rollback target đã chuyển; rollback feature không nhất thiết phải DROP index. Phân biệt rõ index readiness với query consistency, CAS, transaction và durability. **Bằng chứng hoàn thành một rollout không phải câu lệnh CREATE INDEX đã thành công, mà là query mới chạy đúng, đủ dữ liệu, đúng quyền và đạt SLA trên cluster thực tế mà không làm gián đoạn những query còn phụ thuộc chỉ mục cũ.**
+**Deploying indexes before dependent queries is a prerequisite for releasing Spring Data Couchbase changes safely.** Design indexes from the actual emitted SQL++, target keyspace, and document set; create and build them via an independent pipeline; wait until online; and verify definitions, `EXPLAIN` plans, query results, and performance before enabling code or feature flags. On evolving data, always account for `schemaVersion`, legacy fields, and type metadata: a new index covering only v2 does not upgrade or surface v1 records automatically. During rolling deployments, retain both old and new indexes until every consumer and rollback target has moved; rolling back a feature rarely requires dropping the new index immediately. Clearly separate index readiness from query consistency, CAS, transactions, and durability. **Proof of a completed rollout is not that `CREATE INDEX` succeeded, but that the new query returns complete, accurate, properly authorized data within SLA on the live cluster without disrupting queries still relying on old indexes.**

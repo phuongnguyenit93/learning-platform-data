@@ -1,94 +1,94 @@
-# Lập danh sách chính sách và hành vi bảo mật cần bảo toàn khi nâng phiên bản
+# Listing Security Policies and Behaviors to Preserve During Version Upgrades
 
-> **Chương:** Di chuyển và nâng cấp  
+> **Chapter:** Migration and Upgrades  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Đích học tập:** Xây dựng một **bản kiểm kê chính sách bảo mật có thể kiểm thử** trước khi nâng Spring Security, Spring Boot hoặc chuyển Servlet sang Reactive. Người học biết chọn `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC test helpers và HTTP test fixture để chứng minh các trường hợp được phép, bị từ chối, hết hạn và lỗi vẫn đúng sau nâng cấp.
+> **Learning goal:** Build a **testable security policy inventory** before upgrading Spring Security, Spring Boot, or migrating from Servlet to Reactive. Learners know how to select `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC test helpers, and HTTP test fixtures to prove that allowed, denied, expired, and error cases remain accurate after the upgrade.
 
-## 1. Nâng phiên bản là thay đổi hành vi tiềm tàng, không chỉ sửa code cho biên dịch
+## 1. A version upgrade is a potential behavioral change, not just fixing code to compile
 
-Một bản nâng Spring Security có thể biên dịch thành công nhưng vẫn thay đổi hành vi quan trọng:
+A Spring Security upgrade can compile cleanly yet still alter critical behavior:
 
-- Đường dẫn từng yêu cầu quyền nay khớp một `requestMatcher` khác.
-- Một `SecurityFilterChain` được chọn trước chuỗi vốn được dự định bảo vệ endpoint.
-- Request chưa đăng nhập chuyển từ `401` sang `302`, hoặc ngược lại, do `AuthenticationEntryPoint`.
-- Một POST bị `403` vì CSRF, khiến team tưởng rằng kiểm tra role đã hoạt động.
-- `@PreAuthorize` không còn chạy vì cấu hình method security hoặc Spring proxy không được nạp.
-- JWT hợp lệ về chữ ký nhưng converter tạo authorities khác; issuer, audience hoặc clock skew không còn như kỳ vọng.
-- OAuth2/OIDC login, callback, session và refresh token vận hành khác khi thay dependency hoặc cấu hình.
-- Trong WebFlux, principal không còn được đọc từ đúng Reactor Context tại thời điểm subscribe.
+- A path that previously required permissions now matches a different `requestMatcher`.
+- A `SecurityFilterChain` is selected before the chain originally intended to protect the endpoint.
+- An unauthenticated request switches from `401` to `302`, or vice versa, due to `AuthenticationEntryPoint`.
+- A POST receives `403` because of CSRF, leading the team to believe role checks are working.
+- `@PreAuthorize` no longer runs because method security configuration or Spring proxies are not loaded.
+- A JWT passes signature verification, but the converter produces different authorities; issuer, audience, or clock skew no longer behave as expected.
+- OAuth2/OIDC login, callback, session, and refresh tokens behave differently when dependencies or configurations change.
+- In WebFlux, the principal is no longer read from the expected Reactor Context at subscription time.
 
-**Mục tiêu của bước kiểm kê không phải “không được phép thay đổi bất kỳ thứ gì”.** Mục tiêu là tách **hành vi cần giữ nguyên** khỏi **thay đổi có chủ đích đã được phê duyệt**, viết bằng các hợp đồng kiểm thử cụ thể. Nếu một cấu hình cũ vốn không an toàn và bản nâng cấp sửa lỗ hổng, phải ghi thành thay đổi mong muốn, không cố giữ lỗ hổng chỉ để test cũ xanh.
+**The goal of the inventory step is not "nothing is allowed to change."** The goal is to separate **behaviors to preserve** from **approved intentional changes**, expressed as concrete test contracts. If an old configuration was insecure and the upgrade fixes a vulnerability, record it as an intended change—do not preserve the vulnerability just to keep old tests green.
 
-### 1.1. Một chính sách có hai lớp bằng chứng
+### 1.1. A policy has two layers of evidence
 
-| Lớp bằng chứng | Câu hỏi cần trả lời | Ví dụ |
+| Evidence layer | Question to answer | Example |
 | --- | --- | --- |
-| **Cấu hình** | Những bean/matcher/filter/converter nào được đăng ký? | Có `SecurityFilterChain` bảo vệ `/api/**` và `JwtDecoder` |
-| **Hành vi quan sát được** | Với request và danh tính xác định, kết quả thực sự là gì? | Token thiếu scope nhận `403`; đủ scope và đúng owner nhận `200` |
+| **Configuration** | Which beans/matchers/filters/converters are registered? | A `SecurityFilterChain` protecting `/api/**` and a `JwtDecoder` exist |
+| **Observed behavior** | Given a specific request and identity, what is the actual outcome? | A token missing scope gets `403`; a token with sufficient scope and matching owner gets `200` |
 
-Kiểm tra chỉ sự tồn tại của một annotation hoặc bean là chưa đủ. Trong các bản nâng cấp, **hành vi đầu ra, side effect và trạng thái bảo mật** mới là hợp đồng cần được đóng băng bằng regression tests.
+Checking merely for the existence of an annotation or bean is not enough. During upgrades, **output behavior, side effects, and security state** are the contracts that must be frozen with regression tests.
 
 ```mermaid
 flowchart TD
-    A["Phiên bản hiện tại<br/>nền tảng và chính sách đang chạy"] --> B["Kiểm kê: HTTP, identity, method, data, protocol"]
-    B --> C["Định nghĩa bất biến bảo mật<br/>và thay đổi chủ đích"]
-    C --> D["Test baseline trên phiên bản cũ"]
-    D --> E["Nâng dependency/configuration<br/>có kiểm soát"]
-    E --> F["Chạy cùng bộ contract tests<br/>trên phiên bản mới"]
-    F --> G{"Khác biệt kết quả?"}
-    G -->|Không| H["Bảo toàn hợp đồng đã chọn"]
-    G -->|Có| I{"Thay đổi đã được phê duyệt?"}
-    I -->|Có| J["Cập nhật hợp đồng, chứng cứ và changelog"]
-    I -->|Không| K["Sửa regression hoặc hoãn nâng cấp"]
+    A["Current version<br/>running platform and policies"] --> B["Inventory: HTTP, identity, method, data, protocol"]
+    B --> C["Define security invariants<br/>and intentional changes"]
+    C --> D["Baseline tests on old version"]
+    D --> E["Controlled upgrade of<br/>dependencies/configuration"]
+    E --> F["Run the same contract test suite<br/>on new version"]
+    F --> G{"Result differences?"}
+    G -->|No| H["Selected contracts preserved"]
+    G -->|Yes| I{"Change approved?"}
+    I -->|Yes| J["Update contract, evidence, and changelog"]
+    I -->|No| K["Fix regression or defer upgrade"]
 ```
 
-## 2. Bắt đầu bằng bản danh mục chính sách, không bắt đầu bằng danh sách API đã deprecated
+## 2. Start with a policy catalog, not a deprecated API list
 
-Danh sách thay tên API giúp ứng dụng biên dịch; danh sách **chính sách** giúp ứng dụng tiếp tục an toàn. Hãy lập bảng inventory trước khi động vào framework.
+A list of renamed APIs helps the application compile; a **policy** list keeps the application secure. Build an inventory table before touching the framework.
 
-| Mã | Nhóm chính sách cần kiểm kê | Câu hỏi bảo mật phải giữ |
+| ID | Policy group to inventory | Security question to preserve |
 | --- | --- | --- |
-| POL-01 | Phạm vi HTTP | URL, method, host/port, dispatcher type nào thuộc chain nào? |
-| POL-02 | Ưu tiên nhiều filter chain | Chain nào thắng khi nhiều matcher có thể khớp? |
-| POL-03 | Anonymous và entry point | Chưa xác thực được `401`, redirect login hay phản hồi khác? |
-| POL-04 | Authorization theo URL | Role, authority, scope và thứ tự rule nào cho phép/từ chối? |
-| POL-05 | Method security | `@PreAuthorize`, `@PostAuthorize` hoặc custom manager có được thực thi? |
-| POL-06 | Quy ước authority | `ROLE_`/`SCOPE_`, case sensitivity và mapping quyền có nhất quán? |
-| POL-07 | HTTP Basic/form login | Password verifier, session, failure/success handler hoạt động ra sao? |
-| POL-08 | JWT validation | Chữ ký, JWKS/`kid`, `iss`, `aud`, `exp`, `nbf` và clock skew được kiểm tra thế nào? |
-| POL-09 | Opaque token | Introspection `active`, credentials, cache và lỗi endpoint được xử lý thế nào? |
-| POL-10 | OAuth2/OIDC login | Authorization redirect, `state`, PKCE, ID Token/`nonce` và mapping user có đúng? |
-| POL-11 | OAuth2 client outbound | Grant, refresh, lưu authorized client và failure handler còn đúng? |
-| POL-12 | CSRF | Những request nào cần token, repository nào, xử lý thiếu/sai token thế nào? |
-| POL-13 | CORS | Preflight, allowed origins/headers/methods và credentials policy còn đúng? |
-| POL-14 | Session, remember-me, logout | Cookie, fixation, expiry, revoke và logout response còn đúng? |
-| POL-15 | Security response headers | HSTS, CSP, frame options, cache control… theo cấu hình thực |
-| POL-16 | Error handling | Phân biệt unauthenticated, forbidden, downstream lỗi và response body |
-| POL-17 | Owner/tenant/data isolation | Không truy cập dữ liệu của user/tenant khác dù đoán được ID |
-| POL-18 | Bất đồng bộ | Không rò `SecurityContext` giữa thread pool tasks, Reactor subscriptions |
-| POL-19 | Test environment | Mock principal hay authentication thật? Fixture/session/token cache có cô lập? |
-| POL-20 | Vận hành | Log/audit, chỉ số 401/403/5xx, cảnh báo, rollback khi phát hiện regression |
+| POL-01 | HTTP scope | Which URLs, methods, host/port, and dispatcher types belong to which chain? |
+| POL-02 | Multiple filter chain precedence | Which chain wins when multiple matchers could match? |
+| POL-03 | Anonymous and entry point | Do unauthenticated requests receive `401`, login redirect, or another response? |
+| POL-04 | URL-based authorization | Which roles, authorities, scopes, and rule ordering allow or deny access? |
+| POL-05 | Method security | Are `@PreAuthorize`, `@PostAuthorize`, or custom managers actually enforced? |
+| POL-06 | Authority conventions | Are `ROLE_`/`SCOPE_` prefixes, case sensitivity, and permission mappings consistent? |
+| POL-07 | HTTP Basic/form login | How do password verifiers, sessions, and failure/success handlers behave? |
+| POL-08 | JWT validation | How are signature, JWKS/`kid`, `iss`, `aud`, `exp`, `nbf`, and clock skew validated? |
+| POL-09 | Opaque token | How are introspection `active`, credentials, caching, and endpoint errors handled? |
+| POL-10 | OAuth2/OIDC login | Are authorization redirect, `state`, PKCE, ID Token/`nonce`, and user mapping correct? |
+| POL-11 | OAuth2 outbound client | Are grant, refresh, authorized-client storage, and failure handlers still correct? |
+| POL-12 | CSRF | Which requests require a token, which repository is used, and how are missing/invalid tokens handled? |
+| POL-13 | CORS | Are preflight, allowed origins/headers/methods, and credentials policies still accurate? |
+| POL-14 | Session, remember-me, logout | Are cookies, fixation, expiry, revocation, and logout responses still accurate? |
+| POL-15 | Security response headers | HSTS, CSP, frame options, cache control, etc., according to actual configuration |
+| POL-16 | Error handling | Distinguishing unauthenticated, forbidden, downstream failures, and response bodies |
+| POL-17 | Owner/tenant/data isolation | No access to another user's/tenant's data even if IDs are guessed |
+| POL-18 | Asynchronous execution | No `SecurityContext` leakage across thread pool tasks or Reactor subscriptions |
+| POL-19 | Test environment | Mock principal or real authentication? Are fixtures/sessions/token caches isolated? |
+| POL-20 | Operations | Logs/audits, 401/403/5xx metrics, alerts, and rollback when regressions appear |
 
-Một hệ thống không có OAuth2 client hoặc session cookie có thể đánh dấu nhóm đó **không áp dụng** với lý do, không được ngầm bỏ trống. Nếu hệ thống sử dụng một chính sách chuyên biệt (mTLS, API key, HMAC, SAML2, WebAuthn, multi-tenant gateway), hãy thêm dòng tương ứng và test ở đúng ranh giới.
+A system without an OAuth2 client or session cookies can mark that group as **not applicable** with a reason, rather than silently leaving it blank. If the system uses a specialized policy (mTLS, API key, HMAC, SAML2, WebAuthn, multi-tenant gateway), add the corresponding row and test at the exact boundary.
 
-### 2.1. Mỗi mục phải chỉ ra người sở hữu và mức độ quan trọng
+### 2.1. Each item must identify an owner and criticality
 
-Để inventory không biến thành một bảng tên tính năng, mỗi chính sách nên có:
+To prevent the inventory from becoming a mere list of feature names, each policy should include:
 
-- **ID ổn định** và phạm vi URL/method/flow.
-- **Chủ sở hữu kỹ thuật** và người phê duyệt nghiệp vụ/bảo mật nếu liên quan.
-- **Rủi ro khi thay đổi:** tiết lộ dữ liệu, nâng quyền, bỏ qua xác thực, không đăng nhập được, token outage.
-- **Nguồn identity:** user store, session, JWT, OIDC, service account, mTLS…
-- **Bất biến được bảo toàn:** mô tả hành vi ở dạng có thể assert.
-- **Fixture và loại test:** mock user, token ký test key, IdP stub, repository thật, WebTestClient…
-- **Kết quả được phép và bị từ chối**, kèm trạng thái dữ liệu sau request.
-- **Trạng thái:** baseline đã xác nhận, chưa có test, thay đổi có chủ đích, regression, không áp dụng.
+- **Stable ID** and URL/method/flow scope.
+- **Technical owner** and business/security approver where applicable.
+- **Risk if changed:** data disclosure, privilege escalation, authentication bypass, inability to log in, token outage.
+- **Identity source:** user store, session, JWT, OIDC, service account, mTLS, etc.
+- **Preserved invariant:** behavior description written in an assertable form.
+- **Fixture and test type:** mock user, test-key-signed token, IdP stub, real repository, WebTestClient, etc.
+- **Allowed and denied outcomes**, along with post-request data state.
+- **Status:** baseline verified, untested, intentional change, regression, not applicable.
 
-Ví dụ một mục kiểm kê dưới dạng văn bản có cấu trúc:
+Example of an inventory item in structured text format:
 
 ```yaml
 id: POL-04
-name: Bao_cao_chi_doc_theo_scope
+name: Read_only_report_by_scope
 owner: API_Team
 scope:
   method: GET
@@ -100,7 +100,7 @@ expected:
   correct_scope_and_owner: 200
   correct_scope_wrong_owner: 404
 required_authority: SCOPE_reports:read
-data_invariant: Khong_tra_du_lieu_nguoi_hoac_tenant_khac
+data_invariant: Do_not_return_data_of_another_user_or_tenant
 evidence:
   authorization: MockMvc_JWT_helper
   jwt_validation: HTTP_Bearer_with_test_JWKS
@@ -108,46 +108,46 @@ evidence:
 change_class: preserve
 ```
 
-Đây là **mẫu mô tả nằm trong bài học**, không phải cấu hình Spring Security hay file metadata của module. Các giá trị `401/403/404` là giả định của ứng dụng ví dụ; nếu API thật có entry point hoặc chính sách che giấu sự tồn tại tài nguyên khác, phải ghi đúng contract hiện có.
+This is an **illustrative template inside the lesson**, not a Spring Security configuration or module metadata file. The values `401/403/404` are assumptions for the example application; if a real API has a different entry point or resource-hiding policy, record the actual existing contract.
 
-## 3. Xác định baseline trước nâng cấp
+## 3. Establish a baseline before upgrading
 
-Baseline không chỉ là “test suite hiện tại xanh”. Nó phải là **bản ghi nhận hành vi của hệ thống cũ** với dữ liệu có kiểm soát. Trước khi sửa cấu hình:
+A baseline is not just "the current test suite is green." It must be a **record of the old system's behavior** using controlled data. Before modifying configuration:
 
-1. Ghi phiên bản Java, Spring Boot, Spring Security, `spring-security-test` và Servlet/WebFlux runtime thực tế.
-2. Liệt kê tất cả `SecurityFilterChain` hoặc `SecurityWebFilterChain` cùng matcher, `@Order` và cơ chế authentication.
-3. Liệt kê controller path/method, method security annotation và policy dữ liệu.
-4. Ghi cách ánh xạ JWT claims/OIDC attributes thành principal/authorities.
-5. Ghi chính xác trạng thái của CSRF, CORS, session, logout, headers, error handlers.
-6. Chụp hành vi đầu ra bằng test có ít nhất một đường **cho phép** và một đường **từ chối** cho từng policy quan trọng.
-7. Phân loại những hành vi cũ không an toàn để có quyết định sửa **có chủ đích**, không đóng băng chúng.
+1. Record the actual Java, Spring Boot, Spring Security, `spring-security-test`, and Servlet/WebFlux runtime versions.
+2. List every `SecurityFilterChain` or `SecurityWebFilterChain` along with its matchers, `@Order`, and authentication mechanisms.
+3. List controller paths/methods, method security annotations, and data policies.
+4. Document how JWT claims/OIDC attributes map to principal/authorities.
+5. Document the exact state of CSRF, CORS, session, logout, headers, and error handlers.
+6. Capture output behavior with tests containing at least one **allow** path and one **deny** path for each critical policy.
+7. Classify legacy insecure behaviors so you can decide to fix them **intentionally**, rather than freezing them in place.
 
-Một bản kiểm kê không cần bật mọi log trên production. Có thể sử dụng cấu hình, test application context, HTTP fixture và tài liệu API đang được duy trì. Không đưa password, raw JWT, session cookie hay client secret thật vào snapshot và CI artifact.
+An inventory does not require turning on every log in production. You can use configuration, the test application context, HTTP fixtures, and maintained API documentation. Do not put passwords, raw JWTs, session cookies, or real client secrets into snapshots and CI artifacts.
 
-### 3.1. Chọn đúng các trường trong HTTP baseline
+### 3.1. Choosing the right fields in the HTTP baseline
 
-| Loại request | Cần ghi nhận |
+| Request type | What to record |
 | --- | --- |
-| Anonymous GET vào API bảo vệ | HTTP status; `WWW-Authenticate` hoặc `Location`; body lỗi; không gọi service |
-| User đủ quyền GET | Status, body, owner/tenant và số lần gọi dependency |
-| User sai quyền GET | Status `403` hoặc chính sách che giấu; không tiết lộ dữ liệu |
-| POST/PUT/DELETE | CSRF, quyền ghi, side effect, response/cookie |
-| Login thành công/thất bại | Redirect, session/cookie, principal, audit, rate/lock policy nếu có |
-| Bearer JWT thiếu/sai | Decoder/validator, 401 vs 403, error header |
+| Anonymous GET to protected API | HTTP status; `WWW-Authenticate` or `Location`; error body; service not invoked |
+| Authorized user GET | Status, body, owner/tenant, and dependency call count |
+| Unauthorized user GET | Status `403` or hiding policy; no data leakage |
+| POST/PUT/DELETE | CSRF, write permission, side effects, response/cookie |
+| Successful/failed login | Redirect, session/cookie, principal, audit, rate/lock policy if any |
+| Missing/invalid Bearer JWT | Decoder/validator, 401 vs 403, error header |
 | OAuth2 callback | `state`, PKCE/nonce, session, authorization code token exchange |
-| Logout | HTTP result, xóa/thu hồi session hoặc authorized client theo hợp đồng |
-| Cross-tenant access | Không được trả entity dù biết đúng resource ID |
-| Exception/timeout | Không vô tình cấp quyền hoặc trả dữ liệu khi dependency lỗi |
+| Logout | HTTP result, session or authorized-client removal/revocation per contract |
+| Cross-tenant access | Entity must not be returned even if a valid resource ID is known |
+| Exception/timeout | Must not accidentally grant access or return data when a dependency fails |
 
-**Đừng snapshot toàn bộ response vô tội vạ.** Token, session ID, trace ID hoặc timestamp thay đổi theo mỗi lần chạy; thay vì cố so sánh chuỗi byte, hãy assert các thuộc tính bảo mật có ý nghĩa và chuẩn hóa trường không ổn định. Tránh đưa dữ liệu nhạy cảm vào snapshot.
+**Do not indiscriminately snapshot entire responses.** Tokens, session IDs, trace IDs, or timestamps change on every run; instead of fragile byte-for-byte string comparisons, assert meaningful security properties and normalize unstable fields. Avoid storing sensitive data in snapshots.
 
-## 4. Những điểm nâng cấp dễ làm thay đổi hành vi
+## 4. Upgrade areas that easily alter behavior
 
-Các ví dụ dưới đây minh họa các đợt nâng lớn từng phổ biến; không phải danh sách đầy đủ cho mọi phiên bản. Luôn đối chiếu tài liệu migration và dependency của **phiên bản nguồn/đích thực sự đang dùng**.
+The examples below illustrate common major upgrade shifts; they are not an exhaustive list for every version. Always cross-check the migration guides and dependencies of your **actual source and target versions**.
 
-### 4.1. Cấu hình security và request matcher
+### 4.1. Security configuration and request matchers
 
-Trong các nhánh Spring Security hiện đại, cấu hình dựa trên bean `SecurityFilterChain` và Lambda DSL được dùng thay cho các kiểu cấu hình cũ như `WebSecurityConfigurerAdapter`. Các lời gọi như `antMatchers(...)` trong mã cũ thường phải chuyển sang API matcher phù hợp. Vấn đề lớn không chỉ là tên API: **matcher mới có thật sự chọn cùng tập request không?**
+In modern Spring Security branches, `SecurityFilterChain` bean-based configuration and the Lambda DSL replace older patterns such as `WebSecurityConfigurerAdapter`. Calls like `antMatchers(...)` in legacy code often need to move to the appropriate matcher API. The big issue is not just the API name: **does the new matcher actually select the same set of requests?**
 
 ```java
 @Bean
@@ -168,37 +168,37 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đoạn cấu hình minh họa Spring Security 6-style DSL. Nó **không phải toàn bộ bảo vệ cho ứng dụng**: chỉ các request khớp `/api/**` vào chain này, và nếu không có chain khác phủ phần còn lại thì các đường khác không mặc nhiên được bảo vệ. Khi dùng nhiều chain, phải chứng minh toàn bộ bề mặt HTTP đã có rule phù hợp.
+This snippet illustrates the Spring Security 6-style DSL. It is **not the entire protection for the application**: only requests matching `/api/**` enter this chain, and without another chain covering the rest, other paths are not automatically protected. When using multiple chains, prove that the entire HTTP surface has appropriate rules.
 
-Để giữ nguyên hành vi, so sánh:
+To preserve behavior, compare:
 
-| Đặc điểm matcher | Regression cần test |
+| Matcher characteristic | Regression to test |
 | --- | --- |
-| Method `GET` so với `POST` | POST không vô tình được rule chỉ đọc cho phép |
-| Path variable, trailing slash | `/api/reports/7`, `/api/reports/7/` theo hợp đồng |
-| Case, ký tự đặc biệt và URL encoding | Không có bypass do chuẩn hóa/decoding khác nhau |
-| Servlet path, context path và MVC handler mapping | Matcher khớp endpoint thật, không chỉ chuỗi URL lý thuyết |
-| `anyRequest()` và rule order | Request không được khai báo rõ bị xử lý đúng policy |
-| Nhiều `SecurityFilterChain` và `@Order` | Rule tổng quát không chiếm request trước rule nhạy cảm |
-| Dispatcher type (ASYNC/ERROR/FORWARD) | Không bỏ qua/áp quyền sai trong dispatch bất đồng bộ hoặc lỗi |
+| Method `GET` vs `POST` | POST is not accidentally allowed by a read-only rule |
+| Path variable, trailing slash | `/api/reports/7`, `/api/reports/7/` per contract |
+| Case, special characters, and URL encoding | No bypass due to normalization/decoding differences |
+| Servlet path, context path, and MVC handler mapping | Matcher aligns with real endpoints, not just theoretical URL strings |
+| `anyRequest()` and rule order | Undeclared requests are handled according to policy |
+| Multiple `SecurityFilterChain`s and `@Order` | Broad rules do not intercept requests ahead of sensitive rules |
+| Dispatcher types (ASYNC/ERROR/FORWARD) | Permissions are not bypassed or misapplied during async or error dispatches |
 
-Không nên suy ra từ việc test `/api/reports/7` trả `200` rằng toàn bộ đường dẫn đều an toàn. Các ca bypass thường xuất hiện ở **biên matcher**, không phải happy path.
+Do not conclude from a test returning `200` for `/api/reports/7` that all paths are secure. Bypass cases typically emerge at **matcher boundaries**, not on the happy path.
 
-### 4.2. Servlet API và hạ tầng test
+### 4.2. Servlet API and test infrastructure
 
-Khi chuyển các hệ sinh thái Spring Boot/Spring Framework lớn sang nền Java và Jakarta mới, mã dùng namespace `javax.servlet.*` có thể phải chuyển sang `jakarta.servlet.*`. Đó là công việc tương thích API, nhưng cùng lúc cần kiểm tra:
+When migrating major Spring Boot/Spring Framework ecosystems to newer Java and Jakarta baselines, code using `javax.servlet.*` namespaces may need to move to `jakarta.servlet.*`. That is API compatibility work, but at the same time verify:
 
-- Filter tự viết còn được đăng ký đúng thứ tự và chỉ một lần.
-- Cấu hình bảo mật không dùng nhầm bean Servlet trong ứng dụng WebFlux.
-- `MockMvc` có thực sự áp dụng Spring Security filters.
-- Các `RequestMatcher`, servlet path và MVC handler mapping hoạt động đúng.
-- Test không âm thầm chuyển từ integration test thành test controller độc lập bỏ qua filters.
+- Custom filters are still registered in the right order and only once.
+- Security configuration does not mistakenly register Servlet beans in a WebFlux application.
+- `MockMvc` actually applies Spring Security filters.
+- `RequestMatcher`, servlet path, and MVC handler mapping work correctly.
+- Tests have not silently degraded from integration tests into standalone controller tests that bypass filters.
 
-Một ca sau upgrade trả `200` khi trước đây `401` có thể là dấu hiệu filter chain không được nối vào MockMvc, không hẳn là production đã đổi ý định cho phép anonymous.
+A post-upgrade case returning `200` when it previously returned `401` may indicate the filter chain is not wired into MockMvc, not necessarily that production intentionally switched to allowing anonymous access.
 
-### 4.3. Method security và proxy boundary
+### 4.3. Method security and proxy boundaries
 
-Ở cấu hình imperative hiện đại, `@EnableMethodSecurity` thường thay vai trò của cấu hình cũ `@EnableGlobalMethodSecurity`. Trong Reactive, dùng `@EnableReactiveMethodSecurity`, không chỉ đổi tên annotation:
+In modern imperative configuration, `@EnableMethodSecurity` typically replaces legacy `@EnableGlobalMethodSecurity`. In Reactive, use `@EnableReactiveMethodSecurity`—it is not merely an annotation rename:
 
 ```java
 @Configuration
@@ -206,55 +206,55 @@ Một ca sau upgrade trả `200` khi trước đây `401` có thể là dấu hi
 class ServiceSecurityConfiguration {
 }
 
-// Dùng trong cấu hình WebFlux Reactive tương ứng:
+// Used in the corresponding WebFlux Reactive configuration:
 @Configuration
 @EnableReactiveMethodSecurity
 class ReactiveServiceSecurityConfiguration {
 }
 ```
 
-Hai class trên là **hai lựa chọn minh họa cho các môi trường khác nhau**, không phải lời khuyên bật cả hai cho mọi application. Khi test, gọi service được Spring inject, không tự `new Service(...)`; self-invocation có thể bỏ qua proxy. Kiểm tra `@PreAuthorize`, `@PostAuthorize`, expression bean, role prefix, owner/tenant và những chính sách dùng method security.
+These two classes are **illustrative options for different environments**, not advice to enable both in every application. When testing, invoke the Spring-injected service rather than calling `new Service(...)`; self-invocation can bypass the proxy. Test `@PreAuthorize`, `@PostAuthorize`, expression beans, role prefixes, owner/tenant checks, and policies relying on method security.
 
-Trong Reactive, method trả `Mono/Flux` cần được **subscribe** để quan sát kết quả hoặc lỗi. Một test chỉ gọi method rồi bỏ publisher không chứng minh interceptor đã hoạt động.
+In Reactive, methods returning `Mono/Flux` must be **subscribed** to observe the result or error. A test that simply invokes the method and discards the publisher does not prove the interceptor ran.
 
-### 4.4. Dependency đồng bộ
+### 4.4. Synchronized dependencies
 
-`spring-security-test` phải tương thích với Spring Security runtime và Spring Test; sử dụng dependency management/BOM của Spring Boot khi phù hợp. Tránh vừa nâng runtime vừa giữ một version test helper cũ khiến test báo lỗi kỳ lạ nhưng production chạy khác.
+`spring-security-test` must be compatible with the Spring Security runtime and Spring Test; use Spring Boot dependency management/BOM where appropriate. Avoid upgrading the runtime while keeping an old test-helper version that causes strange test failures while production behaves differently.
 
-Không đoán version bằng tên annotation: xem dependency graph và các module OAuth2 client/resource server, WebFlux/Servlet, Spring Test và JUnit đang thực sự được resolve. Những câu hỏi này thuộc **kiểm tra môi trường**, khác với bản hợp đồng hành vi đã lập.
+Do not guess versions from annotation names: inspect the dependency graph and the OAuth2 client/resource server, WebFlux/Servlet, Spring Test, and JUnit modules actually resolved. These checks belong to **environment verification**, separate from the behavioral contract established earlier.
 
-## 5. Thiết kế regression test theo ba mức độ bảo đảm
+## 5. Design regression tests across three assurance levels
 
-Một sai lầm thường gặp là chỉ viết các test bằng `@WithMockUser` hoặc `jwt()` rồi khẳng định “nâng cấp không làm thay đổi authentication”. Helper đặt sẵn trạng thái xác thực hữu ích, nhưng **cố ý bỏ qua quá trình xác thực thực tế**.
+A common mistake is writing tests only with `@WithMockUser` or `jwt()` and claiming "the upgrade did not change authentication." Helpers that pre-populate authentication state are useful, but they **intentionally bypass the actual authentication process**.
 
-| Mức | Test chạy gì thật? | Giả lập gì? | Có thể kết luận |
+| Level | What runs for real? | What is simulated? | What can be concluded |
 | --- | --- | --- | --- |
-| **A — Authorization khi đã có danh tính** | Filter chain/authorization/controller hoặc method interceptor | `@WithMockUser`, `jwt()`, `mockJwt()`, `oauth2Login()`… | Role/scope/route xử lý Authentication được cấp đúng |
-| **B — Authentication component** | Password encoder/provider, JWT converter/decoder, OIDC mapper hoặc opaque introspector | Dữ liệu, token ký test key, IdP stub | Thành phần biến credential/claims thành identity đúng |
-| **C — HTTP/protocol integration** | HTTP filter, redirect/session, Bearer processing, token endpoint/client exchange | Mock IdP/JWKS/resource endpoint cục bộ | Hành vi giao thức và tích hợp đầu-cuối có kiểm soát |
+| **A — Authorization with an existing identity** | Filter chain/authorization/controller or method interceptor | `@WithMockUser`, `jwt()`, `mockJwt()`, `oauth2Login()`, etc. | Routes/roles/scopes process a granted Authentication correctly |
+| **B — Authentication component** | Password encoder/provider, JWT converter/decoder, OIDC mapper, or opaque introspector | Test data, test-key-signed tokens, IdP stub | Components transform credentials/claims into the right identity |
+| **C — HTTP/protocol integration** | HTTP filters, redirect/session, Bearer processing, token endpoint/client exchange | Local mock IdP/JWKS/resource endpoint | End-to-end protocol and integration behavior under controlled conditions |
 
-Một policy có thể cần cả ba mức. Ví dụ test `jwt().authorities(...)` kiểm tra quyền sau khi có JWT nhưng **không** kiểm tra chữ ký, issuer, audience, expiry hoặc JWT-to-authority converter. Khi migration đụng decoder/converter, phải có test dùng decoder/converter thật.
+A single policy may require all three levels. For instance, testing `jwt().authorities(...)` verifies permissions once a JWT is present, but **does not** test signature, issuer, audience, expiry, or the JWT-to-authority converter. When a migration touches decoders/converters, include tests using the real decoder/converter.
 
-### 5.1. Ma trận lựa chọn Spring Security Test helper
+### 5.1. Spring Security Test helper selection matrix
 
-| Hành vi cần giữ | Servlet / MockMvc | Reactive / WebTestClient | Bổ sung khi phải kiểm tra thực |
+| Behavior to preserve | Servlet / MockMvc | Reactive / WebTestClient | Supplement when real verification is needed |
 | --- | --- | --- | --- |
-| User đã xác thực | `user()`, `@WithMockUser` | `mockUser()`, `@WithMockUser` với Reactor Context | HTTP Basic/form login |
-| JWT principal và authority | `jwt()` | `mockJwt()` | Bearer JWT ký thật + decoder/validator |
-| Opaque token đã introspect | `opaqueToken()` | `mockOpaqueToken()` | Introspection endpoint/test client |
+| Authenticated user | `user()`, `@WithMockUser` | `mockUser()`, `@WithMockUser` with Reactor Context | HTTP Basic/form login |
+| JWT principal and authority | `jwt()` | `mockJwt()` | Real signed Bearer JWT + decoder/validator |
+| Introspected opaque token | `opaqueToken()` | `mockOpaqueToken()` | Introspection endpoint/test client |
 | OAuth2 login principal | `oauth2Login()` | `mockOAuth2Login()` | Authorization redirect/callback, token endpoint |
-| OIDC principal | `oidcLogin()` | `mockOidcLogin()` | ID Token ký thật/JWKS/nonce/UserInfo |
-| OAuth2 authorized client | `oauth2Client()` | Helper tương ứng nếu phiên bản hỗ trợ | Authorized-client manager/provider thật |
+| OIDC principal | `oidcLogin()` | `mockOidcLogin()` | Real signed ID Token/JWKS/nonce/UserInfo |
+| OAuth2 authorized client | `oauth2Client()` | Equivalent helper if supported by version | Real authorized-client manager/provider |
 | CSRF | `csrf()` | `SecurityMockServerConfigurers.csrf()` | Cookie/session/header token round trip |
-| Method authorization | `@WithMockUser` + bean thật | `@WithMockUser` + `StepVerifier` | Kiểm tra proxy/Reactor Context thật |
+| Method authorization | `@WithMockUser` + real bean | `@WithMockUser` + `StepVerifier` | Real proxy/Reactor Context checks |
 
-Các helper có thể khác overload theo phiên bản. Việc chọn đúng helper làm giảm test setup, không thay thế các kiểm thử component/protocol ở nơi policy yêu cầu.
+Helpers may have different overloads across versions. Choosing the right helper reduces test setup, but does not replace component/protocol testing where the policy demands it.
 
-## 6. Ví dụ bảo toàn chính sách JWT trên Servlet bằng MockMvc
+## 6. Example: preserving a JWT policy on Servlet with MockMvc
 
-Giả sử ứng dụng có endpoint `GET /api/reports/{id}` yêu cầu `SCOPE_reports:read` và chỉ trả báo cáo mà user sở hữu. Đây là **hợp đồng ví dụ**, không phải rule tự suy ra từ tên endpoint.
+Suppose an application has endpoint `GET /api/reports/{id}` requiring `SCOPE_reports:read` and returning only reports owned by the user. This is an **example contract**, not a rule inferred automatically from endpoint names.
 
-### 6.1. Controller và dữ liệu kiểm thử
+### 6.1. Controller and test data
 
 ```java
 public record ReportView(String id, String ownerId, String title) {}
@@ -282,11 +282,11 @@ class ReportsController {
 }
 ```
 
-Trong ví dụ, service contract `findVisible(id, ownerId)` phải lọc dữ liệu theo owner, và `Authentication.getName()` phải thật sự được mapping sang owner ID phù hợp. Nếu production còn tenant, phải thêm điều kiện tenant. Test controller với mock store xác minh đối số được truyền; repository query thực cần test độc lập.
+In this example, the service contract `findVisible(id, ownerId)` must filter data by owner, and `Authentication.getName()` must actually map to the right owner ID. If production also has tenants, add a tenant condition. Testing the controller with a mock store verifies the passed arguments; real repository queries require independent tests.
 
-### 6.2. Spring Security chain được giữ
+### 6.2. Preserved Spring Security chain
 
-Giả sử `apiSecurity` tại mục 4.1 là bean đang được dùng. Các test request GET không cần CSRF theo matcher mặc định. Tại application context test, cần cấu hình `JwtDecoder` hợp lệ hoặc cung cấp một decoder test phù hợp để context khởi tạo; các request dùng `jwt()` dưới đây **không kiểm tra decoder**.
+Assume `apiSecurity` in section 4.1 is the active bean. GET test requests do not require CSRF under default matchers. In the test application context, configure a valid `JwtDecoder` or provide a suitable test decoder so the context starts; the requests using `jwt()` below **do not test the decoder**.
 
 ```java
 @SpringBootTest
@@ -352,30 +352,30 @@ class ReportsSecurityContractIT {
 }
 ```
 
-`@MockitoBean` có trong Spring Framework 6.2+; dự án trên phiên bản cũ có thể dùng `@MockBean` tương ứng. Mã ví dụ giả định ứng dụng đã nạp controller và chain trên. Với API Bearer-only không bật form login, anonymous thường nhận `401`. Nếu hệ thống có entry point hoặc chain khác, cần điều chỉnh assertion đúng baseline đã duyệt.
+`@MockitoBean` is available in Spring Framework 6.2+; projects on older versions can use `@MockBean` accordingly. The sample code assumes the application loads the controller and chain above. For Bearer-only APIs without form login, anonymous requests usually receive `401`. If the system uses a different entry point or chain, adjust assertions to match the approved baseline.
 
-Mỗi test có mục đích riêng: `401` khi chưa xác thực, `403` khi có user nhưng thiếu scope, `200` khi đủ scope và đúng owner, `404` khi sai owner. Bốn ca này phát hiện nhiều regression hơn một test luôn dùng quyền ADMIN và chỉ assert 200.
+Each test has a distinct purpose: `401` when unauthenticated, `403` when authenticated without scope, `200` with sufficient scope and matching owner, `404` when owner mismatches. These four cases catch far more regressions than a single test that always uses ADMIN and only asserts 200.
 
-**Giới hạn quan trọng:** `jwt().authorities(...)` tự đưa authority vào authentication; chưa chứng minh JWT converter, chữ ký hoặc claim validation. Nên có thêm test mức B/C khi mục nâng cấp liên quan đến JWT.
+**Important limitation:** `jwt().authorities(...)` injects authorities directly into the authentication; it does not verify the JWT converter, signature, or claim validation. Add Level B/C tests whenever the upgrade affects JWT handling.
 
-## 7. JWT/OIDC/OAuth2: đóng băng quy tắc identity, không chỉ kết quả 200/403
+## 7. JWT/OIDC/OAuth2: freeze identity rules, not just 200/403 outcomes
 
-### 7.1. JWT: những điều cần bảo toàn
+### 7.1. JWT: what to preserve
 
-| Hợp đồng | Test dương tính | Test âm tính |
+| Contract | Positive test | Negative test |
 | --- | --- | --- |
-| Chữ ký/JWKS/`kid` | Token ký bằng test key hợp lệ | Key sai, chữ ký sai, `kid` không tìm thấy |
-| Issuer | `iss` chính xác theo cấu hình | Issuer khác không được chấp nhận |
-| Audience | `aud` chứa API audience hợp lệ | Audience sai bị từ chối **nếu validator yêu cầu** |
-| Thời gian | `nbf/exp` và clock skew hợp lệ | Token hết hạn/chưa đến hạn bị từ chối |
-| Mapping scope | `scope` hoặc `scp` tạo `SCOPE_...` đúng | Scope bị thiếu/định dạng sai không tự được cấp quyền |
-| Tenant và owner | Claim/membership đã xác minh khớp dữ liệu | Cross-tenant access không trả dữ liệu |
-| Error semantics | Token hợp lệ nhưng thiếu quyền → `403` | Token không được xác thực → `401` |
+| Signature/JWKS/`kid` | Token signed with valid test key | Wrong key, invalid signature, `kid` not found |
+| Issuer | Exact `iss` per configuration | Different issuer is rejected |
+| Audience | `aud` contains valid API audience | Wrong audience rejected **if validator requires it** |
+| Time | Valid `nbf/exp` and clock skew | Expired/not-yet-valid token is rejected |
+| Scope mapping | `scope` or `scp` produces right `SCOPE_...` | Missing/malformed scope does not auto-grant permission |
+| Tenant and owner | Verified claim/membership matches data | Cross-tenant access returns no data |
+| Error semantics | Valid token lacking permission → `403` | Unauthenticated token → `401` |
 
-Không mặc định tất cả validator (đặc biệt audience) đã được Spring Boot tự tạo theo mong muốn sản phẩm; test phải kiểm tra **validator thực được cấu hình**. Với token ký thật, dùng một test key/JWKS riêng, không dùng private key production. Kiểm tra cả đổi khóa và cache khi hệ thống phụ thuộc JWKS rotation.
+Do not assume every validator (especially audience) is auto-configured by Spring Boot to match product intent; tests must exercise the **actual configured validator**. For real-signed tokens, use a dedicated test key/JWKS, never a production private key. Also test key rotation and caching when the system depends on JWKS rotation.
 
 ```java
-// Test converter riêng, không kiểm tra chữ ký JWS:
+// Test converter in isolation; does not check JWS signature:
 Jwt jwt = Jwt.withTokenValue("unsigned-test-fixture")
     .header("alg", "RS256")
     .subject("alice")
@@ -390,55 +390,55 @@ assertTrue(permissions.stream()
     .anyMatch("SCOPE_reports:read"::equals));
 ```
 
-`jwtGrantedAuthoritiesConverter` trong ví dụ phải là converter mà ứng dụng sử dụng hoặc thành phần đang được migration, không phải một converter mặc định tự tạo mà production không gọi. Một test green ở lớp converter **vẫn không thay** test Bearer token qua decoder.
+`jwtGrantedAuthoritiesConverter` in the example must be the converter used by the application or the component being migrated, not a newly constructed default converter that production never calls. A green converter-level test **still does not replace** testing a Bearer token through the decoder.
 
-### 7.2. OAuth2/OIDC Login: chặn việc nâng cấp làm sai identity
+### 7.2. OAuth2/OIDC Login: preventing upgrades from corrupting identity
 
-Các bất biến thường cần ghi vào inventory:
+Common invariants to include in the inventory:
 
-- Authorization redirect gắn đúng registration, redirect URI, `state` và PKCE khi có.
-- Callback không chấp nhận `state` thiếu/sai; session và authorization request được ràng buộc đúng.
-- OIDC ID Token được xác minh theo issuer/audience/thời gian và `nonce` khi áp dụng.
-- UserInfo/ID Token claims được ánh xạ đúng principal; account mapping dùng định danh ổn định (thường `issuer + subject`).
-- Quyền nội bộ được lấy từ nguồn được tin cậy, không nâng role chỉ vì một claim không được xác minh.
-- User bị khóa, thiếu membership, tenant không khớp hoặc quyền bị thu hồi phải bị từ chối theo policy.
-- Session sau login, logout, cookie và các redirect không làm lộ token.
+- Authorization redirect carries the right registration, redirect URI, `state`, and PKCE when applicable.
+- Callback rejects missing/mismatched `state`; session and authorization request are properly bound.
+- OIDC ID Token is verified for issuer/audience/time and `nonce` when applicable.
+- UserInfo/ID Token claims map to the right principal; account mapping uses a stable identifier (typically `issuer + subject`).
+- Internal permissions come from a trusted source; roles are never elevated from an unverified claim.
+- Locked users, missing memberships, tenant mismatches, or revoked permissions must be denied per policy.
+- Post-login session, logout, cookies, and redirects must not leak tokens.
 
-`oauth2Login()`, `oidcLogin()`, `mockOAuth2Login()`, `mockOidcLogin()` giúp test controller **sau khi có principal**. Để chứng minh callback và ID Token validation, cần mock IdP/JWKS cục bộ rồi chạy HTTP flow thực trong integration test. Không sử dụng helper principal để kết luận `state`/`nonce`/chữ ký đã được kiểm tra.
+`oauth2Login()`, `oidcLogin()`, `mockOAuth2Login()`, and `mockOidcLogin()` help test controllers **once a principal exists**. To prove callback and ID Token validation, stand up a local mock IdP/JWKS and run the real HTTP flow in an integration test. Do not use principal helpers to conclude that `state`/`nonce`/signatures were checked.
 
-### 7.3. OAuth2 client outbound: token hết hạn và failure handling
+### 7.3. OAuth2 outbound client: expired tokens and failure handling
 
-Nếu ứng dụng gọi API khác bằng `OAuth2AuthorizedClientManager` hoặc `ReactiveOAuth2AuthorizedClientManager`, cần thêm contract:
+If the application calls other APIs via `OAuth2AuthorizedClientManager` or `ReactiveOAuth2AuthorizedClientManager`, add these contracts:
 
-| Trạng thái | Điều phải bảo toàn |
+| State | What to preserve |
 | --- | --- |
-| Có access token còn hạn | Dùng lại token theo authorized-client store và clock skew |
-| `client_credentials` hết hạn | Lấy token mới bằng đúng grant, không giả định có refresh token |
-| Authorization code có refresh token | Refresh đúng grant và lưu rotation token mới khi được cấp |
-| Token endpoint trả `invalid_client`/`invalid_grant` | Không gọi resource API bằng token hết hạn; xử lý failure/eviction có chủ đích |
-| Resource server trả `401 invalid_token` | Chính sách evict/retry có giới hạn, không tự loop |
-| Resource server trả `403 insufficient_scope` | Không coi refresh là cơ chế tự nâng quyền |
-| Hai principal/registration | Không dùng nhầm authorized client của người khác |
+| Valid access token | Reuse token according to authorized-client store and clock skew |
+| Expired `client_credentials` | Acquire new token using the right grant; do not assume a refresh token exists |
+| Authorization code with refresh token | Refresh with the right grant and persist rotated tokens when issued |
+| Token endpoint returns `invalid_client`/`invalid_grant` | Do not call resource API with expired token; execute intended failure/eviction handling |
+| Resource server returns `401 invalid_token` | Bounded evict/retry policy, no infinite loops |
+| Resource server returns `403 insufficient_scope` | Do not treat refresh as a self-elevation mechanism |
+| Two principals/registrations | Do not accidentally reuse another user's authorized client |
 
-Trong test này giữ manager/provider thật và mock token endpoint/resource endpoint qua HTTP cục bộ. Kiểm tra grant type, client authentication, header Bearer, số lần gọi và state của authorized-client service trước/sau. `oauth2Client()` chỉ chuẩn bị trạng thái client đã có; nó không tự kiểm tra token exchange.
+In these tests, keep the real manager/provider and mock the token endpoint/resource endpoint over local HTTP. Verify grant type, client authentication, Bearer header, call counts, and authorized-client service state before and after. `oauth2Client()` only prepares an existing client state; it does not verify token exchange itself.
 
-## 8. CSRF, CORS, session và logout: các regression thường bị che khuất
+## 8. CSRF, CORS, session, and logout: easily masked regressions
 
-### 8.1. CSRF: test độc lập với authorization
+### 8.1. CSRF: test independently of authorization
 
-Một POST của user đã xác thực và đủ role vẫn có thể bị từ chối do thiếu CSRF trong web app dùng session cookie. Cần ba ca độc lập:
+A POST by an authenticated user with sufficient roles can still be rejected for missing CSRF in a session-cookie web app. Three independent cases are needed:
 
-| Role | CSRF token | Kết quả nếu CSRF được bật | Ý nghĩa |
+| Role | CSRF token | Outcome if CSRF is enabled | Meaning |
 | --- | --- | --- | --- |
-| Đủ | Thiếu/sai | `403` | CSRF filter đang chặn |
-| Thiếu | Hợp lệ | `403` | Authorization rule đang chặn |
-| Đủ | Hợp lệ | `2xx` | Đường thành công đi qua cả hai hàng rào |
+| Sufficient | Missing/invalid | `403` | CSRF filter is blocking |
+| Insufficient | Valid | `403` | Authorization rule is blocking |
+| Sufficient | Valid | `2xx` | Happy path passes both barriers |
 
 MockMvc:
 
 ```java
-// Fragment test Servlet, giả định endpoint POST /portal/approvals/a-7
-// yêu cầu ROLE_APPROVER và ứng dụng giữ CSRF enabled.
+// Servlet test fragment, assuming endpoint POST /portal/approvals/a-7
+// requires ROLE_APPROVER and the application keeps CSRF enabled.
 mvc.perform(post("/portal/approvals/a-7")
         .with(user("alice").roles("APPROVER")))
     .andExpect(status().isForbidden());
@@ -449,47 +449,47 @@ mvc.perform(post("/portal/approvals/a-7")
     .andExpect(status().isForbidden());
 ```
 
-Test đường thành công phải thêm `with(csrf())`, mock service thích hợp rồi assert status và side effect. Với WebFlux dùng `client.mutateWith(SecurityMockServerConfigurers.csrf())`. Nếu hệ thống có API **chỉ dùng Bearer header** và policy tắt CSRF, đừng ép test session CSRF vào chain đó; phải kiểm kê matcher và credential tự động được trình duyệt gửi hay không.
+The success path test must add `with(csrf())`, mock the appropriate service, and assert status and side effects. In WebFlux, use `client.mutateWith(SecurityMockServerConfigurers.csrf())`. If the system has **Bearer-header-only** APIs with CSRF disabled by policy, do not force session CSRF tests onto that chain; inventory the matcher and whether credentials are automatically sent by browsers.
 
-Nếu trong migration vô tình tắt CSRF ở toàn bộ ứng dụng, test “thiếu role vẫn 403” có thể vẫn xanh. Bởi vậy **cần ca đủ role nhưng thiếu CSRF** để bắt regression cụ thể này.
+If a migration accidentally disables CSRF across the entire application, the "missing role still returns 403" test can remain green. Therefore **a test with sufficient role but missing CSRF is essential** to catch this exact regression.
 
-### 8.2. CORS và preflight
+### 8.2. CORS and preflight
 
-CORS preflight thường là request `OPTIONS` với `Origin` và `Access-Control-Request-Method`. Khi thay filter ordering hoặc security config:
+CORS preflight is typically an `OPTIONS` request with `Origin` and `Access-Control-Request-Method`. When changing filter ordering or security config:
 
-- Origin/method/header được phép phải nhận đúng CORS response.
-- Origin không tin cậy không được nhận policy cho phép ngoài ý muốn.
-- Credentialed CORS không dùng wildcard thiếu kiểm soát.
-- Preflight không bị yêu cầu session/JWT như request nghiệp vụ khi cấu hình cho phép.
-- Request thực vẫn phải đi qua authentication/authorization, kể cả khi preflight được chấp nhận.
+- Allowed origins/methods/headers must receive the proper CORS response.
+- Untrusted origins must not receive unintended allow policies.
+- Credentialed CORS must not use uncontrolled wildcards.
+- Preflight must not require a session/JWT like a business request when configuration allows it.
+- Actual requests must still pass authentication/authorization, even when preflight is accepted.
 
-Đừng chỉ assert `OPTIONS 200`. Kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, allowed methods/headers và tác động của việc kết hợp browser credentials theo contract.
+Do not merely assert `OPTIONS 200`. Check `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, allowed methods/headers, and the effect of combining browser credentials per contract.
 
-### 8.3. Session, cookie và logout
+### 8.3. Session, cookie, and logout
 
-Kiểm tra các bất biến liên quan web session:
+Verify invariants related to web sessions:
 
-- Cookie `HttpOnly`, `Secure`, `SameSite` và domain/path theo thiết kế và môi trường HTTPS thực.
-- Session ID thay đổi khi login nếu policy session fixation protection yêu cầu.
-- Một user bị logout/timeout không còn dùng lại session cũ để truy cập dữ liệu bảo vệ.
-- Concurrent session hoặc remember-me được xử lý theo chính sách đã định.
-- Logout xóa hoặc vô hiệu hóa state phù hợp; OAuth2 authorized client cũng có chính sách riêng nếu ứng dụng sử dụng.
-- `401/302`/cookie/`Location`/cache headers khi session đã hết hạn đúng hợp đồng.
+- `HttpOnly`, `Secure`, `SameSite` cookies and domain/path match design and real HTTPS environments.
+- Session ID changes on login if required by the session fixation protection policy.
+- A logged-out or timed-out user can no longer reuse the old session to access protected data.
+- Concurrent sessions or remember-me are handled per defined policy.
+- Logout clears or invalidates state appropriately; OAuth2 authorized clients also follow their own policy if used.
+- `401/302`/cookie/`Location`/cache headers on expired sessions match the contract.
 
-`@WithMockUser` hay `oauth2Login()` giả lập principal không chứng minh toàn bộ session cookie flow. Với những thuộc tính đó, cần chuỗi request HTTP có lưu và gửi lại cookie/session, hoặc browser-level integration test phù hợp.
+Principal-mocking helpers like `@WithMockUser` or `oauth2Login()` do not prove the full session cookie flow. For those properties, run an HTTP request sequence that stores and resends cookies/sessions, or an appropriate browser-level integration test.
 
 ### 8.4. HTTP security headers
 
-Khi thay filter chain, xác nhận các header mà sản phẩm cam kết (ví dụ CSP, HSTS, `X-Content-Type-Options`, frame-ancestors hoặc frame options). Header có thể phụ thuộc HTTPS, response path và custom configuration. Không mặc định Spring Security luôn bật mọi header theo mức nghiêm ngặt mong muốn; bảo toàn **giá trị đã được phê duyệt của ứng dụng**.
+When changing filter chains, verify headers committed by the product (e.g., CSP, HSTS, `X-Content-Type-Options`, frame-ancestors or frame options). Headers can depend on HTTPS, response path, and custom configuration. Do not assume Spring Security always enables every header at your desired strictness; preserve **the application's approved values**.
 
-## 9. Reactive migration: cùng policy nhưng context và test infrastructure khác
+## 9. Reactive migration: same policy, different context and test infrastructure
 
-Chuyển từ Servlet sang WebFlux hoặc nâng Reactive stack đòi kiểm tra hai lớp:
+Migrating from Servlet to WebFlux or upgrading the Reactive stack requires checking two layers:
 
-1. `SecurityWebFilterChain` và request authorization tương đương policy HTTP.
-2. `ReactiveSecurityContextHolder` cùng method security theo từng subscription, không ngầm dựa vào ThreadLocal của Servlet.
+1. `SecurityWebFilterChain` and request authorization equivalent to the HTTP policy.
+2. `ReactiveSecurityContextHolder` along with per-subscription method security, without implicitly relying on Servlet ThreadLocal.
 
-### 9.1. Cấu hình WebTestClient có hạ tầng bảo mật thật
+### 9.1. Configuring WebTestClient with real security infrastructure
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -534,9 +534,9 @@ class ReportsReactiveContractIT {
 }
 ```
 
-Ví dụ giả định có handler và service WebFlux thật, fixture repository trả dữ liệu cho `r-7` trong ca được phép và `SecurityWebFilterChain` đã được cấu hình tương ứng. Không suy ra test WebFlux từ `MockMvc` vì `SecurityFilterChain`/`SecurityWebFilterChain` khác hạ tầng. `mockJwt()` kiểm tra authorization với token đã giả lập, không kiểm tra JWT signature/decoder.
+This example assumes a real WebFlux handler and service, a repository fixture returning data for `r-7` in the allowed case, and a correspondingly configured `SecurityWebFilterChain`. Do not infer WebFlux test behavior from `MockMvc` because `SecurityFilterChain` and `SecurityWebFilterChain` use different infrastructure. `mockJwt()` tests authorization with a simulated token; it does not test JWT signature/decoder.
 
-### 9.2. Reactive method security với StepVerifier
+### 9.2. Reactive method security with StepVerifier
 
 ```java
 @Configuration
@@ -553,7 +553,7 @@ class ExportService {
 }
 ```
 
-Test qua Spring TestContext:
+Test through Spring TestContext:
 
 ```java
 @SpringBootTest
@@ -578,109 +578,109 @@ class ExportSecurityContractIT {
 }
 ```
 
-`@WithMockUser` trong test Reactive cần tích hợp Spring Security Test/Reactor Context của Spring TestContext. Bean service phải được Spring quản lý để interceptor chạy. Một publisher chưa được subscribe không tạo đủ bằng chứng cho kết quả quyền. Nếu test gọi qua HTTP, cần thêm WebTestClient để kiểm tra cách exception được dịch sang response.
+`@WithMockUser` in Reactive tests requires Spring Security Test/Reactor Context integration from Spring TestContext. The service bean must be Spring-managed for the interceptor to execute. An unsubscribed publisher does not provide sufficient evidence of the permission outcome. If tests call through HTTP, also use WebTestClient to check how exceptions are translated into responses.
 
-### 9.3. Context propagation và bất đồng bộ
+### 9.3. Context propagation and asynchronous execution
 
-Kiểm tra worker thread được tái sử dụng không mang `SecurityContextHolder` của Alice sang Bob trong Servlet/`@Async`, và nhiều Reactor subscriptions chạy cùng scheduler không dùng chung principal. Đừng dùng `MODE_INHERITABLETHREADLOCAL` như một giải pháp chung cho thread pool; dùng `DelegatingSecurityContext...` wrappers theo task khi phù hợp.
+Verify that reused worker threads do not carry Alice's `SecurityContextHolder` to Bob in Servlet/`@Async`, and that multiple Reactor subscriptions running on the same scheduler do not share principals. Do not use `MODE_INHERITABLETHREADLOCAL` as a blanket fix for thread pools; use task-level `DelegatingSecurityContext...` wrappers where appropriate.
 
-Regression nên có cả Alice → Bob → anonymous trong một test deterministic, kiểm tra không có quyền hoặc dữ liệu chéo tenant. Trong Reactive, đặt context theo từng subscription bằng `ReactiveSecurityContextHolder.withAuthentication(...)` khi test logic pipeline, không tự `subscribe()` tách luồng rồi dựa vào ThreadLocal.
+Regressions should test Alice → Bob → anonymous in a deterministic sequence, verifying no cross-tenant permissions or data leak. In Reactive, attach context per subscription using `ReactiveSecurityContextHolder.withAuthentication(...)` when testing pipeline logic, rather than spawning a detached `subscribe()` and relying on ThreadLocal.
 
-## 10. Bảo toàn chính sách dữ liệu: controller 200 không phải đủ
+## 10. Preserving data policies: a controller 200 is not enough
 
-Một chính sách bảo mật có thể giữ nguyên HTTP status nhưng đánh mất ràng buộc dữ liệu. Ví dụ `/api/reports/r-7` vẫn trả 200 cho Alice sau nâng cấp, nhưng repository query đã bỏ điều kiện tenant và cũng trả báo cáo của Bob.
+A security policy can keep the same HTTP status while losing data constraints. For example, `/api/reports/r-7` may still return 200 for Alice after an upgrade, yet the repository query dropped the tenant filter and also returns Bob's report.
 
-Khi kiểm kê POL-17, phải có fixture **đối nghịch**:
+When inventorying POL-17, include **adversarial** fixtures:
 
 ```text
 tenant-a:
-  alice -> report-a1 (được phép)
-  bob   -> report-a2 (cùng tenant, sai owner)
+  alice -> report-a1 (allowed)
+  bob   -> report-a2 (same tenant, wrong owner)
 
 tenant-b:
-  alice -> report-b1 (cùng username, sai tenant)
-  carol -> report-b2 (khác tenant, sai owner)
+  alice -> report-b1 (same username, wrong tenant)
+  carol -> report-b2 (different tenant, wrong owner)
 ```
 
-Kiểm tra tại hai ranh giới:
+Verify at two boundaries:
 
-- Controller/service: có chuyển đúng subject/local user ID, tenant và resource ID đến repository không? Dùng mock với argument matcher chính xác.
-- Persistence: câu query thật có lọc đúng tenant/owner/soft delete/membership không? Seed database và assert bản ghi sai phạm vi không bao giờ được trả.
+- Controller/service: does it pass the right subject/local user ID, tenant, and resource ID to the repository? Use mocks with exact argument matchers.
+- Persistence: does the real query filter by tenant/owner/soft delete/membership? Seed the database and assert out-of-scope records are never returned.
 
-Không mock luôn repository bằng `when(findById(any())).thenReturn(otherTenantRecord)` rồi gọi đó là test cô lập. Nếu sản phẩm dùng row-level security, connection-pool tenant variable hoặc database policy, phải có integration test tương thích với engine/connection lifecycle đang vận hành.
+Do not mock the entire repository with `when(findById(any())).thenReturn(otherTenantRecord)` and call that an isolation test. If the product uses row-level security, connection-pool tenant variables, or database policies, write integration tests compatible with the active engine/connection lifecycle.
 
-## 11. Danh sách ca âm tính không thể bỏ qua trong migration
+## 11. Negative test cases you cannot skip in a migration
 
-| Bề mặt | Ca dương tính | Ca âm tính giúp phát hiện regression |
+| Surface | Positive case | Negative case that catches regressions |
 | --- | --- | --- |
-| HTTP authorization | User đủ role/scope vào đúng path | Anonymous, thiếu scope, HTTP method khác, path biên |
-| Method security | Service bean với quyền hợp lệ | Thiếu quyền, self-invocation/proxy bỏ qua, data ownership |
-| CSRF | Session POST đủ quyền + token | Session POST đủ quyền nhưng thiếu/sai token |
-| JWT | Token ký hợp lệ và scope đúng | Signature/issuer/audience/time sai, scope thiếu |
-| Opaque token | Introspection active=true | active=false, introspection timeout hoặc lỗi |
-| OAuth2 login | Callback đúng state/session | State sai, missing code, login error, account disabled |
-| OIDC | ID Token claim hợp lệ | Nonce/issuer/audience/signature sai |
-| OAuth2 outbound | Lấy token và resource 200 | Token endpoint 400/401/503; resource 401/403 |
-| CORS | Allowed origin và preflight đúng | Origin không tin cậy hoặc method không được phép |
-| Session | Login rồi truy cập được | Session logout/expired không tái sử dụng được |
-| Multi-chain | Mỗi vùng chọn đúng chain | Rule tổng quát vô tình cho phép vùng nhạy cảm |
-| Data isolation | Đúng tenant và owner | Sai tenant, sai owner, ID đoán được, soft-deleted |
-| Async/Reactive | User A thấy dữ liệu A | B/anonymous dùng lại worker nhưng không có identity A |
-| Error handling | Lỗi được phân loại, không rò secret | Exception/timeout không làm bỏ qua quyền |
+| HTTP authorization | User with right role/scope hits valid path | Anonymous, missing scope, different HTTP method, boundary paths |
+| Method security | Service bean with valid permission | Missing permission, self-invocation/proxy bypass, data ownership |
+| CSRF | Session POST with sufficient role + token | Session POST with sufficient role but missing/invalid token |
+| JWT | Validly signed token with right scope | Invalid signature/issuer/audience/time, missing scope |
+| Opaque token | Introspection active=true | active=false, introspection timeout or error |
+| OAuth2 login | Callback with valid state/session | Wrong state, missing code, login error, disabled account |
+| OIDC | Valid ID Token claims | Wrong nonce/issuer/audience/signature |
+| OAuth2 outbound | Acquire token and resource 200 | Token endpoint 400/401/503; resource 401/403 |
+| CORS | Allowed origin and valid preflight | Untrusted origin or disallowed method |
+| Session | Log in then access resource | Logged-out/expired session cannot be reused |
+| Multi-chain | Each area selects right chain | Broad rule accidentally allows sensitive area |
+| Data isolation | Matching tenant and owner | Wrong tenant, wrong owner, guessable ID, soft-deleted |
+| Async/Reactive | User A sees A's data | B/anonymous reuses worker without inheriting A's identity |
+| Error handling | Errors classified without leaking secrets | Exception/timeout does not bypass authorization |
 
-Đối với request ghi, ngoài response status phải kiểm tra **không có side effect** khi bị chặn: không gọi repository ghi, không phát event, không gửi outbound command. Kết quả `403` sau khi một tác vụ nguy hiểm đã chạy không phải hợp đồng bảo mật đúng.
+For write requests, beyond response status, verify **zero side effects** when blocked: no write repository calls, no emitted events, no outbound commands. A `403` returned after a dangerous action has already executed is not a valid security contract.
 
-### 11.1. Tại sao chỉ so sánh tổng số test pass/fail không đủ?
+### 11.1. Why simply comparing total pass/fail counts is insufficient
 
-Test A trước nâng cấp có thể trả `403` vì CSRF; sau nâng cấp cũng `403` nhưng vì thiếu role. Số test xanh không đổi, song bảo vệ CSRF đã bị tắt. Tương tự, token expired bị `401` ở cả hai version nhưng do decoder đã hỏng cho **mọi** token.
+Test A before an upgrade might return `403` because of CSRF; after the upgrade it also returns `403`, but because of a missing role. The green test count is unchanged, yet CSRF protection has been disabled. Likewise, an expired token returning `401` in both versions could happen because the decoder broke for **all** tokens.
 
-Vì vậy các test cần có **đối chứng**: cùng endpoint với đúng quyền/đúng CSRF phải thành công; ca thiếu một điều kiện phải bị từ chối vì điều kiện đó. Đó là lý do bộ regression phải có cặp positive/negative và quan sát nguyên nhân khi cần.
+Therefore tests need **controls**: the same endpoint with valid permissions/valid CSRF must succeed; a case missing a single condition must be rejected for that specific condition. That is why the regression suite needs positive/negative pairs and reason verification where needed.
 
-## 12. Quản lý thay đổi có chủ đích và bằng chứng nâng cấp
+## 12. Managing intentional changes and upgrade evidence
 
-Không phải mọi khác biệt đều là bug. Ví dụ team có thể chủ động chuyển anonymous API từ `302` sang `401`, đổi quyền `ROLE_ADMIN` sang `SCOPE_reports:write` hoặc siết chặt CSRF/session.
+Not every difference is a bug. For example, a team might intentionally move anonymous APIs from `302` to `401`, switch `ROLE_ADMIN` to `SCOPE_reports:write`, or tighten CSRF/session rules.
 
-Hãy ghi từng thay đổi trong bảng:
+Record each change in a table:
 
-| ID | Hành vi cũ | Hành vi mới mong muốn | Lý do | Bằng chứng |
+| ID | Old behavior | Desired new behavior | Reason | Evidence |
 | --- | --- | --- | --- | --- |
-| CHG-01 | Anonymous API redirect login | API trả `401` với Bearer challenge | Hợp đồng JSON client mới | Test anonymous 401, login web vẫn redirect |
-| CHG-02 | `ROLE_ADMIN` đọc mọi tenant | Chỉ tenant được cấp | Sửa lỗi cô lập dữ liệu | Repository + HTTP cross-tenant tests |
-| CHG-03 | Session POST không kiểm CSRF | Yêu cầu CSRF đúng | Tăng bảo vệ browser | Test missing/valid CSRF |
+| CHG-01 | Anonymous API redirects to login | API returns `401` with Bearer challenge | New JSON client contract | Anonymous 401 test, web login still redirects |
+| CHG-02 | `ROLE_ADMIN` reads all tenants | Only assigned tenant | Fix data isolation bug | Repository + HTTP cross-tenant tests |
+| CHG-03 | Session POST lacks CSRF check | Requires valid CSRF | Strengthen browser protection | Missing/valid CSRF tests |
 
-Một thay đổi đã được phê duyệt nên cập nhật expected result có ghi lý do. Một khác biệt chưa được phê duyệt cần được điều tra, không được tự đổi assertion cho xanh.
+An approved change should update expected results with a documented reason. An unapproved difference must be investigated—never blindly change assertions to make tests green.
 
-### 12.1. Quy trình chạy cùng test contract trước và sau
+### 12.1. Running the same contract tests before and after
 
-1. **Phiên bản hiện tại:** chạy bộ test contract, ghi status, header/cookie/redirect đáng chú ý, side effects và fixture.
-2. **Đóng băng dữ liệu test:** dùng ID, role, key, clock và mock IdP cục bộ có kiểm soát.
-3. **Nâng dependency/cấu hình trong một nhánh:** tránh đồng thời thay logic nghiệp vụ nếu không cần thiết.
-4. **Phiên bản mới:** chạy lại cùng test contract; so sánh differences theo policy ID, không chỉ theo tên class lỗi.
-5. **Phân tích khác biệt:** phân loại `APPROVED_CHANGE`, `REGRESSION` hoặc `FLAKY_TEST`; điều tra nguyên nhân.
-6. **Bổ sung test cho API mới:** khi migration thay cơ chế, kiểm tra coverage không bị giảm hoặc bỏ mất filter.
-7. **Kiểm thử pre-release:** chạy integration và smoke tests qua đúng loại deployment cần thiết (proxy, TLS, IdP stub, cookie).
-8. **Canary/rollback:** theo dõi tỷ lệ login thành công, 401/403 bất thường, token failures và audit; rollback nếu vượt ngưỡng đã định.
+1. **Current version:** run the contract test suite, recording statuses, notable headers/cookies/redirects, side effects, and fixtures.
+2. **Freeze test data:** use controlled IDs, roles, keys, clocks, and a local mock IdP.
+3. **Upgrade dependencies/configuration in a branch:** avoid changing business logic simultaneously unless necessary.
+4. **New version:** rerun the same contract tests; compare differences by policy ID, not merely by exception class name.
+5. **Analyze differences:** classify as `APPROVED_CHANGE`, `REGRESSION`, or `FLAKY_TEST`; investigate root causes.
+6. **Add tests for new APIs:** when migration swaps mechanisms, verify coverage has not dropped or omitted a filter.
+7. **Pre-release verification:** run integration and smoke tests across the required deployment topology (proxy, TLS, IdP stub, cookies).
+8. **Canary/rollback:** monitor login success rate, anomalous 401/403s, token failures, and audits; roll back if defined thresholds are breached.
 
-Không lấy việc “JWT helper test xanh” làm tiêu chí đủ để phát hành nếu thay đổi liên quan decoder; không lấy MockMvc contract xanh làm bằng chứng cho Reactive WebFilter sau chuyển kiến trúc.
+Do not treat "JWT helper tests are green" as sufficient release criteria if the change touches decoders; do not treat green MockMvc contracts as proof for Reactive WebFilters after an architecture switch.
 
-### 12.2. Hợp đồng test theo version không nên phụ thuộc chi tiết nội bộ
+### 12.2. Version contract tests should not depend on internal details
 
-Một số exception stack trace, tên lớp implementation, log line hoặc thứ tự các header không quan trọng về mặt contract có thể thay đổi giữa version. Regression nên assert:
+Certain exception stack traces, implementation class names, log lines, or non-contract header ordering can change between versions. Regressions should assert:
 
-- Phản hồi HTTP công khai và các trường/header bảo mật có ý nghĩa.
-- Quyết định truy cập được phép/bị từ chối.
-- Principal/authorities theo đúng hợp đồng.
-- Không có side effect khi bị từ chối.
-- Tình trạng session/authorized client/DB sau request.
-- Khi bắt buộc: protocol request tới token endpoint/JWKS/IdP stub.
+- Public HTTP responses and meaningful security fields/headers.
+- Access allow/deny decisions.
+- Principal/authorities per contract.
+- Zero side effects when denied.
+- Post-request session/authorized client/DB state.
+- When required: protocol requests to token endpoint/JWKS/IdP stub.
 
-Chỉ assert tên implementation class nếu đó thực sự là hợp đồng của module đang được kiểm tra. Việc test phải sửa vì một exception internal đổi tên không nhất thiết là security regression; ngược lại, thay đổi đường đi xác thực làm mất audience validation là regression dù exception type không đổi.
+Only assert an implementation class name if it is genuinely part of the module's contract under test. A test failing because an internal exception was renamed is not necessarily a security regression; conversely, an auth-flow change that drops audience validation is a regression even if the exception type stays the same.
 
-## 13. Mẫu bảng bàn giao kiểm kê cho nhóm nâng cấp
+## 13. Sample inventory handoff table for the upgrade team
 
-Một bảng tổng hợp dùng trong code review có thể như sau:
+A summary table for code review can look like this:
 
-| Policy | Bảo toàn hay thay đổi? | Test trước nâng cấp | Test sau nâng cấp | Người duyệt |
+| Policy | Preserve or change? | Pre-upgrade tests | Post-upgrade tests | Approver |
 | --- | --- | --- | --- | --- |
 | POL-01/02 — Chain/matcher | Preserve | Path boundary + method matrix PASS | PASS / Regression | Security owner |
 | POL-03/04 — 401/403/role | Preserve | Anonymous/role/scope tests PASS | PASS / Regression | API owner |
@@ -692,69 +692,69 @@ Một bảng tổng hợp dùng trong code review có thể như sau:
 | POL-17 — Tenant isolation | Preserve / Tighten | DB/query negative tests PASS | PASS / Regression | Data owner |
 | POL-18 — Async/Reactive | Preserve | Alice/Bob/anonymous PASS | PASS / Regression | Runtime owner |
 
-Không ghi PASS trước khi thực sự chạy và xác minh trên môi trường tương ứng. Bảng này là **mẫu bàn giao**, không tuyên bố một project cụ thể đã kiểm thử hoặc phê duyệt bất kỳ policy nào.
+Do not mark PASS before actually running and verifying in the corresponding environment. This table is a **handoff template**, not a claim that any specific project has tested or approved any policy.
 
-## 14. Những lỗi thường gặp khi lập inventory và nâng cấp
+## 14. Common mistakes when building an inventory and upgrading
 
-| Dấu hiệu | Sai lầm điển hình | Cách khắc phục |
+| Symptom | Typical mistake | Remediation |
 | --- | --- | --- |
-| Test biên dịch được, URL nhạy cảm trả 200 | Matcher hoặc chain không bao phủ URL | Kiểm tra `securityMatcher`, `requestMatchers`, `@Order`, fallback chain |
-| Toàn bộ anonymous chuyển từ 401 sang 302 | Entry point/chain chọn khác | Đối chiếu baseline API vs browser login |
-| POST sai quyền trả 403 nên tưởng policy đúng | CSRF chặn trước | Thêm CSRF hợp lệ khi test role, và test thiếu CSRF riêng |
-| Test JWT xanh nhưng chữ ký giả được chấp nhận | Chỉ dùng `jwt()`/`mockJwt()` | Test Bearer token ký thật + decoder/validator |
-| Đổi `hasRole` sang `hasAuthority` làm sai quyền | Tiền tố `ROLE_`/`SCOPE_` không khớp | Kiểm tra authority mapping thật |
-| `@PreAuthorize` không chạy | Thiếu method security hoặc bean bị mock | Test Spring bean thật qua proxy |
-| Dữ liệu khác tenant vẫn trả 200 | Chỉ test một owner hoặc mock query quá rộng | Seed dữ liệu đối nghịch, test repository thật |
-| OIDC principal đúng nhưng callback thất bại | Helper `oidcLogin()` bỏ qua protocol | Mock IdP HTTP flow với state/nonce/ID Token |
-| Cấp token lặp lại sau nâng | Authorized client store/principal/clock skew đổi | Test manager/provider và số token requests |
-| WebFlux test đọc sai user | Dùng ThreadLocal Servlet trong pipeline | Dùng Reactor Context, StepVerifier, WebTestClient |
-| Test dùng server thật nhưng `@WithMockUser` không tác dụng | Identity annotation không đi qua TCP | Gửi credential/cookie/Bearer thực |
-| Phiên bản test/runtime bị lệch | Override dependency không đồng bộ | Quản lý version qua Boot BOM hoặc dependency graph kiểm soát |
-| Cập nhật expected để mọi test xanh | Regression bị coi thành thay đổi bình thường | Yêu cầu approval cho mọi thay đổi hành vi bảo mật |
-| Test CI chập chờn | Phụ thuộc giờ thực, port cố định, cache/JWKS dùng chung | Cố định fixture, cô lập state, dùng local endpoints |
+| Tests compile, sensitive URL returns 200 | Matcher or chain does not cover the URL | Check `securityMatcher`, `requestMatchers`, `@Order`, fallback chain |
+| All anonymous requests switch from 401 to 302 | Different entry point/chain selected | Compare API vs browser login baseline |
+| Unauthorized POST returns 403, so policy looks intact | CSRF blocked it first | Add valid CSRF when testing roles, and test missing CSRF separately |
+| JWT tests pass, yet forged signatures are accepted | Only `jwt()`/`mockJwt()` used | Test real signed Bearer tokens + decoder/validator |
+| Switching `hasRole` to `hasAuthority` breaks permissions | Mismatched `ROLE_`/`SCOPE_` prefix | Check actual authority mapping |
+| `@PreAuthorize` does not run | Missing method security or mocked bean | Test real Spring bean through proxy |
+| Cross-tenant data still returns 200 | Tested only one owner or mocked query too broadly | Seed adversarial data, test real repository |
+| OIDC principal is right, yet callback fails | `oidcLogin()` helper skips the protocol | Mock IdP HTTP flow with state/nonce/ID Token |
+| Repeated token issuance after upgrade | Authorized client store/principal/clock skew changed | Test manager/provider and token request counts |
+| WebFlux test reads wrong user | Used Servlet ThreadLocal inside pipeline | Use Reactor Context, StepVerifier, WebTestClient |
+| Real server test ignores `@WithMockUser` | Identity annotations do not cross TCP | Send real credentials/cookies/Bearer tokens |
+| Test/runtime version mismatch | Unsynchronized dependency overrides | Manage versions via Boot BOM or controlled dependency graph |
+| Expectations updated so all tests pass | Regressions treated as normal changes | Require approval for every security behavior change |
+| Flaky CI tests | Depends on wall-clock time, fixed ports, shared JWKS/cache | Pin fixtures, isolate state, use local endpoints |
 
-## 15. Bài thực hành: bảo toàn policy qua một đợt nâng Spring Security
+## 15. Hands-on exercise: preserving policies across a Spring Security upgrade
 
-Tạo ứng dụng ví dụ có:
+Create a sample application containing:
 
-- API JWT `GET /api/reports/{id}` yêu cầu `SCOPE_reports:read` và kiểm soát owner/tenant.
-- Web UI dùng session login, `POST /portal/approvals/{id}` yêu cầu `ROLE_APPROVER` và CSRF.
-- Service export sử dụng `@PreAuthorize`, có bản `Mono/Flux` nếu ứng dụng có WebFlux.
-- OAuth2 client `client_credentials` gọi resource API cục bộ, có authorized-client store.
+- A JWT API `GET /api/reports/{id}` requiring `SCOPE_reports:read` with owner/tenant checks.
+- A web UI using session login where `POST /portal/approvals/{id}` requires `ROLE_APPROVER` and CSRF.
+- An export service using `@PreAuthorize`, with a `Mono/Flux` variant if the app uses WebFlux.
+- A `client_credentials` OAuth2 client calling a local resource API, backed by an authorized-client store.
 
-Thực hiện theo trình tự:
+Proceed in sequence:
 
-1. Lập danh sách các policy áp dụng từ POL-01 đến POL-20; thêm owner, invariant và test evidence.
-2. Trên phiên bản cũ, viết MockMvc test `401/403/200/404` cho API JWT; assert tenant/owner và no-side-effect.
-3. Thêm signed JWT/JWKS test thật để kiểm tra signature, issuer, audience và expiry; không dùng `jwt()` thay cho decoder.
-4. Với web session, test POST đủ role thiếu CSRF → 403; thiếu role có CSRF → 403; đủ cả hai → thành công.
-5. Với method security, test service Spring bean thật có và thiếu authority; bảo đảm nhánh từ chối không gọi repository ghi.
-6. Với OAuth2 client, mock token endpoint/resource API qua HTTP cục bộ; test token còn hạn, hết hạn, `invalid_client` và downstream `401/403`.
-7. Nếu nâng WebFlux, viết WebTestClient + `springSecurity()` và StepVerifier cho Reactive Method Security, đối chiếu kết quả theo contract chứ không sao chép code Servlet.
-8. Chạy cùng bộ contract test sau nâng cấp, ghi lại các policy bị thay đổi và phân loại approved change/regression.
-9. Seed Alice/Bob ở hai tenant, chạy các test chéo quyền và kiểm tra không rò danh tính giữa các tác vụ dùng lại worker.
-10. Viết báo cáo bàn giao: phiên bản nguồn/đích, policy đã chứng minh, những chỗ chưa bao phủ, thay đổi có chủ đích và tiêu chí rollback.
+1. List applicable policies from POL-01 to POL-20; add owners, invariants, and test evidence.
+2. On the old version, write MockMvc tests `401/403/200/404` for the JWT API; assert tenant/owner and no-side-effect.
+3. Add real signed JWT/JWKS tests to verify signature, issuer, audience, and expiry; do not use `jwt()` in place of the decoder.
+4. For the web session, test POST with sufficient role missing CSRF → 403; missing role with CSRF → 403; both valid → success.
+5. For method security, test the real Spring service bean with and without authority; ensure the denied branch never calls the write repository.
+6. For the OAuth2 client, mock the token endpoint/resource API over local HTTP; test valid token, expired token, `invalid_client`, and downstream `401/403`.
+7. If upgrading WebFlux, write WebTestClient + `springSecurity()` and StepVerifier for Reactive Method Security, comparing outcomes by contract rather than copying Servlet code.
+8. Run the same contract test suite after upgrading, record changed policies, and classify as approved change/regression.
+9. Seed Alice/Bob in two tenants, run cross-permission tests, and verify no identity leakage across reused workers.
+10. Write a handoff report: source/target versions, proven policies, uncovered gaps, intentional changes, and rollback criteria.
 
-**Tiêu chí đạt:** Không có chính sách quan trọng chỉ được chứng minh bằng việc test biên dịch hoặc một happy-path 200. Các ca âm tính phân biệt đúng nguyên nhân; phần thực cần kiểm chứng không bị mock; các khác biệt sau nâng cấp có lý do và người duyệt.
+**Success criteria:** No critical policy is proven solely by compiling tests or a single 200 happy path. Negative cases distinguish the exact failure cause; real components requiring verification are not mocked away; post-upgrade differences have documented reasons and approvers.
 
-## 16. Checklist cuối trước khi chấp nhận phiên bản mới
+## 16. Final checklist before accepting the new version
 
 ```text
-[ ] Danh mục policy có chủ sở hữu, phạm vi và expected behavior
-[ ] Tất cả vùng URL có chain và matcher đúng, có test path biên
-[ ] Anonymous/insufficient permission có trạng thái và header phù hợp
-[ ] Có test cho phép lẫn từ chối theo role, scope, owner và tenant
-[ ] Method security chạy qua Spring bean thật
-[ ] JWT decoder/validator được test với signed test tokens nếu liên quan
-[ ] OAuth2/OIDC callback, state/nonce và mapping có test nếu liên quan
-[ ] OAuth2 client grant, refresh, expiry và lỗi có HTTP contract tests
-[ ] CSRF, CORS, session, logout và headers theo policy được kiểm chứng
-[ ] WebFlux/async không rò SecurityContext giữa subscription/task
-[ ] Không có side effect khi authentication/authorization thất bại
-[ ] Fixture cô lập, không có secret/token production trong test artifacts
-[ ] Mọi thay đổi hành vi được duyệt, test expectation cập nhật có lý do
-[ ] Báo cáo baseline và after-upgrade có thể so sánh theo policy ID
-[ ] Có smoke tests và kế hoạch rollback phù hợp môi trường phát hành
+[ ] Policy catalog has owners, scope, and expected behavior
+[ ] All URL areas have matching chains and matchers, with boundary path tests
+[ ] Anonymous/insufficient permissions return proper statuses and headers
+[ ] Allow and deny tests exist for roles, scopes, owners, and tenants
+[ ] Method security executes through real Spring beans
+[ ] JWT decoder/validator tested with signed test tokens where applicable
+[ ] OAuth2/OIDC callback, state/nonce, and mapping tested where applicable
+[ ] OAuth2 client grant, refresh, expiry, and errors have HTTP contract tests
+[ ] CSRF, CORS, session, logout, and headers verified per policy
+[ ] WebFlux/async does not leak SecurityContext across subscriptions/tasks
+[ ] Zero side effects when authentication/authorization fails
+[ ] Isolated fixtures, no production secrets/tokens in test artifacts
+[ ] All behavior changes approved, test expectations updated with justification
+[ ] Baseline and post-upgrade reports comparable by policy ID
+[ ] Smoke tests and rollback plan fit for the target release environment
 ```
 
-**Ghi nhớ:** Một lần nâng Spring Security thành công về mặt bảo mật không được đánh giá chỉ bằng việc build xanh. Trước nâng cấp, hãy **liệt kê các chính sách cần bảo toàn dưới dạng hợp đồng có thể kiểm thử**, từ route/role đến JWT/OIDC, CSRF, session, data isolation và Reactive context. Sau nâng cấp, chạy lại cùng các ca **được phép, bị từ chối và lỗi**, phân biệt chỗ helper `spring-security-test` chỉ đặt sẵn principal với chỗ filter/decoder/protocol thật đã được xác minh. Chỉ chấp nhận khác biệt khi đó là thay đổi bảo mật có chủ đích, được ghi nhận và phê duyệt.
+**Remember:** A security-successful Spring Security upgrade is not judged solely by a green build. Before upgrading, **list the policies to preserve as testable contracts**, from routes/roles to JWT/OIDC, CSRF, sessions, data isolation, and Reactive context. After upgrading, rerun the same **allowed, denied, and error** cases, distinguishing where `spring-security-test` helpers merely pre-set a principal from where real filters/decoders/protocols have been verified. Accept differences only when they represent documented and approved intentional security changes.

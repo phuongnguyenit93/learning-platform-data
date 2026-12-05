@@ -1,112 +1,112 @@
-# Kiểm thử authentication và quyền truy cập
+# Testing Authentication and Access Permissions
 
-Trong **Spring LDAP**, một kết nối LDAP thành công không đồng nghĩa với việc ứng dụng đã **xác thực đúng người dùng** hoặc **kiểm soát đúng quyền truy cập**. Một tài khoản có thể đăng nhập hợp lệ nhưng không được phép đọc thuộc tính nhạy cảm hay sửa entry. Ngược lại, một phép tìm kiếm trả kết quả qua tài khoản dịch vụ chưa chứng minh mật khẩu người dùng vừa nhập là đúng. Kiểm thử hai hành vi này cần xác định rõ **danh tính được dùng ở mỗi bước**, **thao tác nào được gửi đến server**, và **chính sách truy cập nào được cấu hình**.
+In **Spring LDAP**, a successful LDAP connection does not mean the application has **authenticated the right user** or **enforced the right access controls**. An account might log in validly yet lack permission to read sensitive attributes or modify entries. Conversely, a search returning results via a service account does not prove the password a user just entered is correct. Testing these two behaviors requires clearly identifying **which identity is used at each step**, **what operation is sent to the server**, and **what access policy is configured**.
 
-Bài thuộc chương **Testing** của module **SPRING_LDAP**. Người học sẽ thực hành với `LdapContextSource`, `LdapTemplate.authenticate(...)` và JUnit 5; sau đó thiết kế bài kiểm thử quyền đọc/ghi trên một LDAP server có ACL. Những khái niệm này liên quan trực tiếp đến tìm kiếm bằng DN/filter, cấu hình `ContextSource`, TLS, pooling, xử lý lỗi và các thao tác entry bằng `LdapTemplate`, `LdapClient` hoặc ODM.
+This lesson belongs to the **Testing** chapter of the **SPRING_LDAP** module. You will practice with `LdapContextSource`, `LdapTemplate.authenticate(...)`, and JUnit 5, then design read/write permission tests against an ACL-enabled LDAP server. These concepts connect directly to DN/filter searches, `ContextSource` configuration, TLS, pooling, error handling, and entry operations via `LdapTemplate`, `LdapClient`, or ODM.
 
-## 1. Phân biệt authentication và authorization
+## 1. Distinguishing Authentication from Authorization
 
-**Authentication (xác thực)** trả lời câu hỏi: *Danh tính này có thể chứng minh mình là ai không?* Với LDAP đơn giản, một client có thể thực hiện **LDAP simple bind** bằng DN và mật khẩu. Nếu server chấp nhận credentials, việc xác thực thành công theo cơ chế bind đó.
+**Authentication** answers the question: *Can this identity prove who it is?* With basic LDAP, a client can perform an **LDAP simple bind** using a DN and password. If the server accepts the credentials, authentication succeeds under that bind mechanism.
 
-**Authorization (phân quyền)** trả lời câu hỏi: *Danh tính đã xác thực được phép thao tác gì trên entry hoặc thuộc tính nào?* Chính sách này thường nằm ở **ACL (Access Control List)** hoặc cơ chế tương đương của LDAP server. Nó có thể phụ thuộc DN người dùng, nhóm, OU, loại thao tác, thuộc tính và quy tắc riêng của server.
+**Authorization** answers the question: *What operations is the authenticated identity allowed to perform on which entries or attributes?* This policy usually resides in an **ACL (Access Control List)** or equivalent server mechanism. It may depend on the user's DN, groups, OUs, operation types, attributes, and server-specific rules.
 
 ```text
-Ứng dụng nhận uid + password
+Application receives uid + password
               │
               ▼
-    [1] Tìm DN của người dùng
-         bằng service account
+    [1] Look up user's DN
+         using service account
               │
               ▼
-    [2] Thử bind bằng DN + password
+    [2] Attempt bind with DN + password
               │
         ┌─────┴─────┐
         │           │
-      Sai         Đúng
+      Wrong       Valid
         │           │
         ▼           ▼
-   Từ chối      Đã xác thực
+     Reject   Authenticated
                     │
                     ▼
-    [3] Kiểm tra quyền cho thao tác
+    [3] Check permissions for operation
            (search/read/modify/delete)
                     │
               ┌─────┴─────┐
               │           │
-          Không đủ       Đủ quyền
+        Insufficient  Sufficient
               │           │
               ▼           ▼
-           Từ chối     Cho phép
+           Reject       Allow
 ```
 
-Bước [1] có thể do tài khoản dịch vụ thực hiện; bước [2] xác minh mật khẩu của người dùng; bước [3] sử dụng **danh tính thực sự được server dùng cho thao tác**. Nếu ứng dụng tiếp tục đọc/ghi bằng kết nối của **service account có quyền rộng**, quyền LDAP áp dụng là quyền của service account, không tự động là quyền của người dùng vừa đăng nhập. Ứng dụng cần có cơ chế phân quyền ở tầng nghiệp vụ hoặc thực hiện thao tác bằng context mang danh tính người dùng theo thiết kế bảo mật đã chọn.
+Step [1] can be executed by a service account; step [2] verifies the user's password; step [3] uses **the identity actually used by the server for the operation**. If the application continues reading/writing over a **broadly privileged service account connection**, the LDAP permissions enforced are those of the service account, not automatically those of the logged-in user. The application must enforce authorization at the business layer or execute operations with a context carrying the user's identity according to its chosen security design.
 
-| Mục tiêu | Hành vi cần kiểm thử | Kết luận hợp lệ |
+| Goal | Behavior to Test | Valid Conclusion |
 | --- | --- | --- |
-| Xác thực đúng mật khẩu | Bind DN người dùng với password đúng | Server chấp nhận credentials của DN đó |
-| Từ chối mật khẩu sai | Bind với password khác | Server từ chối xác thực |
-| Tài khoản không tồn tại | Tìm theo UID không có kết quả | Luồng đăng nhập thất bại an toàn |
-| Input filter bất thường | UID chứa dấu sao, dấu ngoặc và ký tự escape | Input vẫn là giá trị của filter, không biến thành biểu thức khác |
-| Quyền đọc | Thực hiện search/lookup với **tài khoản bị giới hạn** | Nhìn thấy đúng entry/thuộc tính policy cho phép |
-| Quyền ghi | Thử modify/delete bằng tài khoản không có quyền | Server từ chối; dữ liệu không đổi |
-| Tài khoản dịch vụ | Bind và tìm người dùng bằng service account | Chỉ chứng minh quyền của service account |
+| Authenticate valid password | Bind user DN with the right password | Server accepts that DN's credentials |
+| Reject wrong password | Bind with a different password | Server rejects authentication |
+| Non-existent account | Lookup by UID returns no results | Login flow fails safely |
+| Unusual filter input | UID contains asterisks, parentheses, and escape characters | Input remains a filter value, not altered filter syntax |
+| Read permissions | Execute search/lookup with a **restricted account** | Sees only the entries/attributes allowed by policy |
+| Write permissions | Attempt modify/delete with an unprivileged account | Server rejects; data remains unchanged |
+| Service account | Bind and search users via service account | Proves only the service account's permissions |
 
-**Cẩn thận với tên phương thức:** `LdapTemplate.bind(dn, null, attributes)` trong Spring LDAP được dùng để **tạo entry**; nó không phải lời gọi xác thực người dùng. Để kiểm thử thông tin đăng nhập, dùng `LdapTemplate.authenticate(...)` hoặc tạo `DirContext` có DN/password và để server thực hiện bind.
+**Watch out for method names:** `LdapTemplate.bind(dn, null, attributes)` in Spring LDAP is used to **create an entry**; it is not a user authentication call. To verify login credentials, use `LdapTemplate.authenticate(...)` or open a `DirContext` with the DN/password and let the server perform the bind.
 
-## 2. Chọn server test theo loại bảo mật cần xác minh
+## 2. Choosing a Test Server Based on the Security Behavior to Verify
 
-Với một phần lớn quy trình đăng nhập, có thể dùng **UnboundID In-Memory Directory Server**. Server này hoạt động trong JVM và nhận kết nối LDAP qua TCP cục bộ, vì vậy nó thích hợp để kiểm tra việc tìm DN và thử bind bằng credential giả.
+For much of the login flow, you can use the **UnboundID In-Memory Directory Server**. It runs inside the JVM and accepts LDAP connections over local TCP, making it suitable for testing DN lookup and bind attempts with dummy credentials.
 
-Tuy nhiên, test với UnboundID không mặc nhiên chứng minh hành vi **ACL của OpenLDAP, Active Directory hay LDAP server sản xuất**. Một số cơ chế truy cập và chính sách password phụ thuộc hoàn toàn vào implementation và cấu hình.
+However, testing with UnboundID does not automatically prove the **ACL behavior of OpenLDAP, Active Directory, or a production LDAP server**. Several access-control mechanisms and password policies depend entirely on implementation and server configuration.
 
-| Kịch bản | UnboundID in-memory | LDAP test server cùng loại production |
+| Scenario | UnboundID In-Memory | Production-Matched LDAP Test Server |
 | --- | --- | --- |
-| Xác thực user DN + password thông thường | Phù hợp | Nên xác minh thêm khi có yêu cầu riêng |
-| Tìm DN bằng UID/filter an toàn | Phù hợp | Phù hợp |
-| Mật khẩu sai, UID không tồn tại | Phù hợp | Phù hợp |
-| DN, schema, tên thuộc tính cơ bản | Phù hợp nếu fixture tương ứng | Cần khi có schema riêng |
-| ACL đọc/ghi theo DN/OU/attribute | **Không được suy ra từ kiểm thử bind** | Cần cấu hình chính sách thật để kiểm chứng |
-| Chính sách lockout, expiration, password history | Không đại diện đầy đủ | Dùng server có chính sách tương ứng |
-| Active Directory: UPN, trạng thái account, LDAP controls | Không phải bản sao AD | Test domain Active Directory cô lập |
-| TLS certificate, StartTLS/LDAPS, pooling, referral | Cần hạ tầng test riêng phù hợp | Cần kiểm thử tương thích triển khai |
+| Standard user DN + password authentication | Suitable | Also verify when special policies apply |
+| Safe DN lookup by UID/filter | Suitable | Suitable |
+| Wrong password, non-existent UID | Suitable | Suitable |
+| Basic DN, schema, attribute names | Suitable with matching fixture | Required when custom schemas exist |
+| Read/write ACLs by DN/OU/attribute | **Cannot be inferred from bind tests** | Requires real policy config to verify |
+| Lockout, expiration, password history policies | Does not fully represent | Use a server with matching policies |
+| Active Directory: UPN, account status, LDAP controls | Not an AD replica | Isolated Active Directory test domain |
+| TLS certificates, StartTLS/LDAPS, pooling, referrals | Requires dedicated test infrastructure | Requires deployment-matched testing |
 
-Trong bài, ta triển khai **bộ test xác thực với UnboundID** trước, rồi trình bày **hợp đồng và ví dụ kiểm thử ACL trên server khác**. Điều này giúp báo cáo kết quả không đánh đồng xác thực thành công với quyền truy cập đã được kiểm chứng.
+In this lesson, we build an **authentication test suite with UnboundID** first, then present the **contract and example for ACL testing on another server**. This keeps test reports from conflating successful authentication with verified access controls.
 
-## 3. Dữ liệu kiểm thử và thiết kế kịch bản đăng nhập
+## 3. Test Data and Login Scenario Design
 
-Giả sử naming context của LDAP test là `dc=example,dc=org`:
+Suppose the test LDAP naming context is `dc=example,dc=org`:
 
 ```text
 dc=example,dc=org
 └── ou=people
     ├── uid=an
     │   ├── cn: An Nguyen
-    │   └── userPassword: <mật khẩu giả>
+    │   └── userPassword: <dummy password>
     └── uid=binh
         ├── cn: Binh Tran
-        └── userPassword: <mật khẩu giả khác>
+        └── userPassword: <different dummy password>
 ```
 
-**Entry người dùng cần có `userPassword` và các thuộc tính hợp lệ theo schema** để server có thể thực hiện bind bằng DN của entry. Nếu userPassword ở production dùng cơ chế hash hoặc plugin riêng, phải chọn fixture và server tương thích; không lấy plaintext password của người thật làm dữ liệu test.
+**User entries must include `userPassword` and schema-valid attributes** so the server can authenticate binds using the entry's DN. If `userPassword` in production uses a custom hashing scheme or plugin, pick a compatible fixture and server; never use real users' plaintext passwords as test data.
 
-Các ca test tối thiểu:
+Minimum test cases:
 
-| Ca kiểm thử | Đầu vào | Kỳ vọng |
+| Test Case | Input | Expectation |
 | --- | --- | --- |
-| Đúng mật khẩu | `an` + password của An | Xác thực thành công |
-| Sai mật khẩu | `an` + password khác | Xác thực thất bại |
-| Không tồn tại | `ghost` + password bất kỳ | Xác thực thất bại |
-| Nhầm mật khẩu giữa user | `an` + password của Bình | Xác thực thất bại |
-| Input có ký tự filter | UID `an*)(uid=*` | Không được biến thành query tìm người khác |
-| Direct bind thành công | DN đầy đủ của An + password của An | Tạo được authenticated context |
-| Direct bind sai password | DN đầy đủ của An + password sai | Server từ chối context |
-| Hết quyền sửa entry | Reader DN + lệnh modify | Từ chối trên server có ACL thật; giá trị vẫn nguyên |
+| Correct password | `an` + An's password | Authentication succeeds |
+| Wrong password | `an` + another password | Authentication fails |
+| Non-existent user | `ghost` + any password | Authentication fails |
+| Cross-user password mismatch | `an` + Binh's password | Authentication fails |
+| Input with filter characters | UID `an*)(uid=*` | Must not become a query matching other users |
+| Direct bind succeeds | An's full DN + An's password | Creates an authenticated context |
+| Direct bind wrong password | An's full DN + wrong password | Server rejects context creation |
+| Insufficient permission to edit entry | Reader DN + modify command | Rejected on a real ACL server; value stays unchanged |
 
-Kịch bản mật khẩu rỗng cần được thiết kế **riêng** và kiểm tra hành vi thư viện/server: trong LDAP, simple bind với mật khẩu rỗng có các quy tắc đặc biệt cho anonymous/unauthenticated bind. Ứng dụng đăng nhập thường nên **từ chối chuỗi rỗng trước khi gửi bind**, thay vì chấp nhận việc tạo được một context làm bằng chứng xác thực người dùng.
+Empty-password scenarios should be designed **separately** to inspect library and server behavior: in LDAP, a simple bind with an empty password follows special rules for anonymous/unauthenticated binds. Login flows should typically **reject empty strings before issuing a bind**, rather than treating successful context creation as proof of user authentication.
 
-## 4. Dependency và quy trình test bằng JUnit 5
+## 4. Dependencies and JUnit 5 Test Workflow
 
-Ví dụ dùng Java 17+, Spring LDAP Core, JUnit Jupiter và UnboundID LDAP SDK. Nếu dự án đang dùng dependency management qua BOM:
+The examples use Java 17+, Spring LDAP Core, JUnit Jupiter, and the UnboundID LDAP SDK. If your project uses dependency management via a BOM:
 
 ```groovy
 dependencies {
@@ -121,32 +121,32 @@ tasks.named('test') {
 }
 ```
 
-Nếu chưa có BOM, hãy cố định phiên bản tương thích trong build. JNDI nằm trong Java qua `javax.naming.*` nên không cần thư viện JNDI riêng.
+If no BOM is used, pin compatible versions in the build. JNDI is included in Java via `javax.naming.*`, so no separate JNDI library is needed.
 
-Chúng ta sẽ dùng server **mới cho mỗi phương thức JUnit**, với listener chỉ mở trên `127.0.0.1` và cổng động. Tài khoản `cn=Directory Manager` chỉ dùng để seed và thực hiện bước tìm kiếm trước khi authentication; password test là giá trị giả.
+We will start a **fresh server per JUnit test method**, with the listener bound strictly to `127.0.0.1` and an ephemeral port. `cn=Directory Manager` is used only to seed data and perform the pre-authentication DN search; test passwords are dummy values.
 
 ```text
 @BeforeEach
     │
-    ├─ Tạo UnboundID server, bind listener trên 127.0.0.1:0
+    ├─ Create UnboundID server, bind listener on 127.0.0.1:0
     ├─ Seed dc=example,dc=org / ou=people
-    ├─ Seed uid=an / uid=binh và userPassword
-    └─ Khởi tạo LdapTemplate với service DN
+    ├─ Seed uid=an / uid=binh and userPassword
+    └─ Initialize LdapTemplate with service DN
     │
     ▼
 @Test
-    ├─ Tìm user DN từ uid
-    ├─ Xác thực password bằng LDAP bind
-    └─ Kiểm tra đúng/sai với assertions
+    ├─ Find user DN from uid
+    ├─ Verify password via LDAP bind
+    └─ Verify pass/fail with assertions
     │
     ▼
 @AfterEach
-    └─ Dừng server, xóa trạng thái test
+    └─ Stop server, clear test state
 ```
 
-## 5. Ví dụ đầy đủ: xác thực với LdapTemplate và direct bind
+## 5. Complete Example: Authenticating with `LdapTemplate` and Direct Bind
 
-Tạo file `src/test/java/com/example/ldap/LdapAuthenticationIntegrationTest.java`. Đoạn mã là **một lớp JUnit 5 tự chứa**, dùng `LdapTemplate` và `LdapContextSource` thật, không mock kết quả authentication.
+Create `src/test/java/com/example/ldap/LdapAuthenticationIntegrationTest.java`. This is a **self-contained JUnit 5 class** using real `LdapTemplate` and `LdapContextSource` instances, without mocking authentication outcomes.
 
 ```java
 package com.example.ldap;
@@ -200,7 +200,7 @@ class LdapAuthenticationIntegrationTest {
                 )
         );
 
-        // Credential quản trị giả, dùng trong riêng server test.
+        // Dummy admin credentials, used only inside the test server.
         config.addAdditionalBindCredentials(ADMIN_DN, ADMIN_PASSWORD);
 
         server = new InMemoryDirectoryServer(config);
@@ -240,7 +240,7 @@ class LdapAuthenticationIntegrationTest {
 
             ldapUrl = "ldap://127.0.0.1:" + server.getListenPort();
 
-            // Tài khoản dịch vụ chỉ để tìm DN và khởi động luồng.
+            // Service account used only to look up DNs and initialize the flow.
             LdapContextSource serviceContext =
                     contextSource(ADMIN_DN, ADMIN_PASSWORD);
             ldap = new LdapTemplate(serviceContext);
@@ -303,7 +303,7 @@ class LdapAuthenticationIntegrationTest {
 
     @Test
     void escapesUserNameUsedInSearchFilter() {
-        // Không cho ký tự filter biến input thành điều kiện khác.
+        // Prevent filter characters from turning input into another condition.
         assertFalse(authenticate("an*)(uid=*", AN_PASSWORD));
         assertFalse(authenticate("*", AN_PASSWORD));
     }
@@ -341,43 +341,43 @@ class LdapAuthenticationIntegrationTest {
 }
 ```
 
-### Kiểm thử này chứng minh điều gì?
+### What Does This Test Suite Prove?
 
-- `authenticate("an", AN_PASSWORD)`: Spring LDAP dùng query tìm DN của entry `an` và xác minh mật khẩu bằng thao tác LDAP authentication phù hợp. Khi credentials đúng, kết quả là `true`.
-- Mật khẩu sai hoặc UID không tồn tại: luồng trả về `false` cho các ca thông thường, thay vì cho phép đăng nhập.
-- `authenticate("an*)(uid=*", ...)`: truy vấn được tạo bởi `LdapQueryBuilder` coi input là **giá trị**, tránh chuyển nó thành cú pháp filter tìm nhiều người dùng.
-- Direct bind: `LdapContextSource` được tạo bằng DN của An và mật khẩu đúng; `getReadOnlyContext()` phải kết nối và bind thành công trước khi đọc entry. Context được đóng trong `finally`.
-- Direct bind sai password: server từ chối việc tạo context có danh tính đó và Spring LDAP báo `AuthenticationException`.
+- `authenticate("an", AN_PASSWORD)`: Spring LDAP queries for entry `an`'s DN and verifies the password via the appropriate LDAP authentication operation. When credentials match, it returns `true`.
+- Wrong password or missing UID: the flow returns `false` for normal failure cases rather than allowing login.
+- `authenticate("an*)(uid=*", ...)`: the query created by `LdapQueryBuilder` treats the input as a **value**, preventing it from becoming filter syntax matching multiple users.
+- Direct bind: `LdapContextSource` is configured with An's DN and correct password; `getReadOnlyContext()` must connect and bind successfully before reading the entry. The context is closed in `finally`.
+- Direct bind with wrong password: the server rejects creating a context with that identity, and Spring LDAP throws `AuthenticationException`.
 
-Mỗi test dùng một server mới; không có credential hoặc entry do test khác để lại. Các giá trị password nằm trong class test chỉ là dữ liệu giả. Khi dùng container hoặc server ngoài JVM, phải thay bằng secret test do môi trường cấp và bảo đảm không ghi password vào log.
+Each test uses a fresh server; no credentials or entries leak across tests. The passwords in the test class are dummy values. When using a container or external server outside the JVM, replace them with environment-provided test secrets and ensure passwords are never logged.
 
-**Giới hạn quan trọng:** sau khi direct bind thành công, việc đọc được `cn` trong ví dụ phản ánh quyền mặc định của **server UnboundID đang chạy**. Không được kết luận rằng một tài khoản thông thường trên LDAP sản xuất cũng sẽ đọc được mọi entry hay thuộc tính. Muốn kiểm tra quyền thực tế, phải dùng LDAP server với **ACL được cấu hình tương ứng**, như phần tiếp theo.
+**Important limitation:** after a successful direct bind, being able to read `cn` in this example reflects the default permissions of the **running UnboundID server**. Do not conclude that a standard account on a production LDAP server can read every entry or attribute. To test real permissions, you must use an LDAP server with **matching ACLs configured**, as shown next.
 
-## 6. Thiết kế integration test cho quyền truy cập thực tế
+## 6. Designing Integration Tests for Real Access Permissions
 
-Giả sử hệ thống cần chính sách:
+Suppose a system requires the following policy:
 
-- Tài khoản `reader` được phép tìm và đọc `uid`, `cn`, `mail` trong `ou=people`.
-- Tài khoản `reader` không được sửa `mail`, xóa entry hoặc đổi DN.
-- Tài khoản `editor` chỉ được sửa `mail` trong một nhánh được cấp quyền.
-- Thuộc tính `userPassword` không được tiết lộ dưới dạng dữ liệu đọc cho `reader`.
-- Tài khoản quản trị test dùng để seed fixture và kiểm tra trạng thái trước/sau thao tác; không dùng làm danh tính cho assertions về quyền của `reader`.
+- The `reader` account may search and read `uid`, `cn`, and `mail` under `ou=people`.
+- The `reader` account may not modify `mail`, delete entries, or rename DNs.
+- The `editor` account may only modify `mail` within an authorized branch.
+- The `userPassword` attribute must not be exposed as readable data to `reader`.
+- A test admin account is used to seed fixtures and inspect before/after state; never use it as the identity for assertions about `reader`'s permissions.
 
-Để chứng minh các quy tắc này, cần dựng **OpenLDAP/LDAP server test có ACL đúng với chính sách trên**, hoặc test domain tương thích nếu production là Active Directory. Không thể chỉ thêm `groupOfNames` với `member` rồi suy ra server đã thực thi quyền truy cập.
+To prove these rules, run an **OpenLDAP/LDAP test server with ACLs matching the policy above**, or a compatible test domain if production uses Active Directory. You cannot simply add a `groupOfNames` entry with `member` and assume the server enforces access controls.
 
-### Ma trận quyền cần bao phủ
+### Permission Matrix to Cover
 
-| Danh tính | Search dưới `ou=people` | Đọc `cn` | Đọc `userPassword` | Modify `mail` | Delete |
+| Identity | Search under `ou=people` | Read `cn` | Read `userPassword` | Modify `mail` | Delete |
 | --- | --- | --- | --- | --- | --- |
-| `reader` | Cho phép | Cho phép | Không cho phép | Từ chối | Từ chối |
-| `editor` | Theo ACL | Theo ACL | Không cho phép | Cho phép trong phạm vi được cấp | Từ chối |
-| Admin test | Theo cấu hình quản trị test | Có | Theo chính sách server | Có | Có |
+| `reader` | Allowed | Allowed | Disallowed | Denied | Denied |
+| `editor` | Per ACL | Per ACL | Disallowed | Allowed within granted scope | Denied |
+| Test admin | Per test admin config | Yes | Per server policy | Yes | Yes |
 
-Ma trận là **hợp đồng mong muốn**, không phải mặc định của LDAP. Quyền cuối cùng do ACL/configuration của server quyết định. Để test có ý nghĩa, cần có fixture ACL mà người kiểm thử biết rõ và đã được áp dụng trước khi chạy assertions.
+The matrix is the **desired contract**, not an LDAP default. Actual permissions are governed by server ACLs/configuration. For tests to be meaningful, the ACL fixture must be explicitly known and applied before assertions run.
 
-### Ví dụ test quyền ghi trên server có ACL
+### Example Write-Permission Test on an ACL-Enabled Server
 
-Ví dụ dưới đây minh họa **phần assertion** của một suite sử dụng hai `LdapTemplate` đã được cấu hình kết nối đến **LDAP test server có ACL**: `readerLdap` bind bằng account read-only, `adminLdap` bind bằng account test có quyền đọc dữ liệu gốc. Cần tạo fixture và ACL trước khi chạy; đây là đoạn chèn vào lớp test có cấu hình tương ứng, **không chạy với UnboundID mặc định ở phần 5**.
+The snippet below shows the **assertion part** of a suite using two configured `LdapTemplate` beans connected to an **ACL-enabled LDAP test server**: `readerLdap` binds with a read-only account, while `adminLdap` binds with a test account permitted to read baseline data. Fixtures and ACLs must be set up beforehand; this snippet belongs in a correspondingly configured test class and **does not run against the default UnboundID setup in Section 5**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -392,10 +392,10 @@ import org.springframework.ldap.NoPermissionException;
 import org.springframework.ldap.core.AttributesMapper;
 import org.springframework.ldap.core.LdapTemplate;
 
-// readerLdap và adminLdap đã được tạo bằng hai ContextSource
-// dùng credential khác nhau trên LDAP server có ACL test.
-// Fixture có uid=an,ou=people,dc=example,dc=org
-// với mail=an@example.org.
+// readerLdap and adminLdap were created using two ContextSources
+// with different credentials against an LDAP server with test ACLs.
+// Fixture has uid=an,ou=people,dc=example,dc=org
+// with mail=an@example.org.
 
 @Test
 void readerCannotModifyMail() throws Exception {
@@ -411,7 +411,7 @@ void readerCannotModifyMail() throws Exception {
                     })
     );
 
-    // Đọc lại bằng account được phép: lỗi phải không làm đổi dữ liệu.
+    // Read back with an authorized account: the failure must not alter the data.
     String current = adminLdap.lookup(
             dn,
             (AttributesMapper<String>) attributes ->
@@ -421,64 +421,64 @@ void readerCannotModifyMail() throws Exception {
 }
 ```
 
-Ví dụ này giả định ACL trả lỗi LDAP `insufficientAccessRights` cho lệnh modify, được Spring LDAP dịch thành `NoPermissionException`. Một số chính sách **che giấu sự tồn tại** của entry/attribute đối với account không được đọc; trong tình huống đó search/lookup có thể trả rỗng hoặc báo lỗi khác. Test phải dùng **kỳ vọng theo chính sách và implementation đích**, không cố ép mọi lỗi quyền thành một exception duy nhất.
+This example assumes the ACL returns LDAP `insufficientAccessRights` for the modify command, which Spring LDAP translates to `NoPermissionException`. Some policies **hide the existence** of entries/attributes from accounts without read permission; in such cases, search/lookup may return empty or a different error. Tests must assert **expectations matching the target policy and implementation**, rather than forcing every permission error into a single exception type.
 
-**Hai assertion là cần thiết:** xác nhận lệnh bị từ chối và xác nhận dữ liệu không bị sửa. Chỉ kiểm tra exception chưa chứng minh entry không thay đổi do thao tác trước đó hoặc một bước cleanup lỗi.
+**Both assertions are necessary:** assert that the command is rejected and assert that the data remained unchanged. Checking only the exception does not prove the entry was not altered by an earlier step or a buggy cleanup routine.
 
-### Kiểm thử quyền đọc và thuộc tính ẩn
+### Testing Read Permissions and Hidden Attributes
 
-Đọc entry có ACL không nhất thiết ném exception:
+Reading an entry governed by ACLs does not always throw an exception:
 
-- Server có thể trả **entry nhưng lọc bỏ** thuộc tính không được phép đọc.
-- Server có thể **không trả entry** nếu account không được phép search.
-- Server có thể từ chối thao tác bằng mã lỗi quyền.
+- The server may return **the entry while filtering out** attributes the account is not allowed to read.
+- The server may **omit the entry** if the account lacks search permission.
+- The server may reject the operation with an authorization error code.
 
-Vì vậy, với chính sách `reader` được đọc `cn` nhưng không được đọc `userPassword`, nên viết hai phép kiểm tra riêng: đọc `cn` thành công và yêu cầu rõ danh sách thuộc tính cần đọc để xác minh `userPassword` không xuất hiện, hoặc server từ chối theo chính sách cụ thể. Không đưa giá trị mật khẩu nhận được vào test log, kể cả trong tình huống lỗi.
+Therefore, for a policy where `reader` can read `cn` but not `userPassword`, write two separate checks: reading `cn` succeeds, and explicitly requesting the attribute list verifies `userPassword` is absent—or that the server rejects the request according to the specific policy. Never write any returned password value to test logs, even on failure.
 
-Đặc biệt, **khả năng đọc `userPassword` không phải điều kiện bắt buộc để xác thực bằng LDAP bind**: server có thể đối chiếu mật khẩu nội bộ trong khi không cho phép account dịch vụ đọc thuộc tính mật khẩu.
+Specifically, **being able to read `userPassword` is not a prerequisite for LDAP bind authentication**: a server can validate passwords internally while denying service accounts read access to the password attribute.
 
-## 7. Tránh nhầm quyền của service account với quyền người dùng
+## 7. Avoiding Confusion Between Service Account Permissions and User Permissions
 
-Một lỗi thiết kế rất phổ biến:
+A very common architectural mistake:
 
 ```text
-User A đăng nhập thành công
+User A logs in successfully
        │
        ▼
-Ứng dụng lưu userId = A
+Application stores userId = A
        │
        ▼
-LdapTemplate vẫn dùng ContextSource của admin
+LdapTemplate still uses admin's ContextSource
        │
        ▼
-Modify entry trên LDAP
+Modify entry on LDAP
        │
        ▼
-LDAP server kiểm tra quyền của ADMIN, không tự biết A
+LDAP server checks ADMIN's permissions, unaware of A
 ```
 
-Đây không phải hành vi sai của LDAP; đó là **danh tính kết nối** mà ứng dụng đang dùng. Nếu nghiệp vụ yêu cầu User A chỉ sửa dữ liệu của chính mình, hệ thống phải kiểm tra quyền ở lớp nghiệp vụ trước khi dùng service account để ghi, hoặc tạo thao tác bằng context mang danh tính được giới hạn phù hợp. Phải có test riêng xác minh quy tắc này ở cấp service và/hoặc server.
+This is not an LDAP bug; it reflects the **connection identity** the application is using. If business rules require that User A can only edit their own data, the system must authorize at the business layer before writing through the service account, or execute the operation using a context carrying an appropriately scoped identity. Dedicated tests must verify this rule at the service and/or server level.
 
-Một chuỗi test hữu ích gồm:
+A helpful test progression includes:
 
-1. **Authentication test:** mật khẩu của A đúng, của B sai khi dùng cho DN của A.
-2. **Service authorization test:** dù đã xác thực A, service từ chối sửa entry của B.
-3. **Server ACL test:** tài khoản read-only không thể modify/delete trên LDAP test server.
-4. **Audit/exception test:** khi bị từ chối, ứng dụng trả lỗi nghiệp vụ phù hợp và không tiết lộ mật khẩu hoặc chi tiết nhạy cảm.
+1. **Authentication test:** A's password succeeds, while B's password fails for A's DN.
+2. **Service authorization test:** even after A is authenticated, the service rejects modifying B's entry.
+3. **Server ACL test:** a read-only account cannot modify or delete entries on the LDAP test server.
+4. **Audit/exception test:** when denied, the application returns an appropriate business error without leaking passwords or sensitive details.
 
-Không nên xem kết quả `ldapTemplate.authenticate(...) == true` là bằng chứng rằng người dùng đã được cấp toàn bộ quyền đọc/ghi.
+Never treat `ldapTemplate.authenticate(...) == true` as proof that the user has been granted full read/write permissions.
 
-## 8. Kiểm thử input và xử lý lỗi xác thực
+## 8. Testing Inputs and Authentication Error Handling
 
-### DN, filter và giới hạn vùng tìm kiếm
+### DNs, Filters, and Restricting Search Scope
 
-Nếu người dùng đăng nhập bằng `uid`, ứng dụng có thể tìm DN của người đó bằng filter. Hãy dùng `LdapQueryBuilder.where("uid").is(uid)` để escape ký tự đặc biệt. Ví dụ, UID `an*)(uid=*` phải là **một giá trị UID**, không phải cú pháp thêm điều kiện vào filter.
+If users log in with a `uid`, the application may look up their DN using a filter. Use `LdapQueryBuilder.where("uid").is(uid)` to escape special characters. For example, UID `an*)(uid=*` must remain **a single UID value**, not syntax adding extra filter conditions.
 
-Cần giới hạn **base DN** của truy vấn về OU được phép, chẳng hạn `ou=people`; không tự nhận DN đầy đủ từ client rồi bind hoặc modify ở bất kỳ vùng nào. Nếu hệ thống phải chấp nhận DN từ ngoài, parse bằng `LdapName` và kiểm tra nó thuộc subtree được cho phép theo cấu trúc DN, không dùng `String.endsWith(...)` đơn thuần.
+Restrict the query's **base DN** to allowed OUs such as `ou=people`; do not blindly accept a full DN from a client and bind or modify anywhere in the tree. If the system must accept external DNs, parse them with `LdapName` and verify structural membership within the allowed subtree rather than using plain `String.endsWith(...)`.
 
-### Mật khẩu rỗng và anonymous/unauthenticated bind
+### Empty Passwords and Anonymous/Unauthenticated Binds
 
-Theo đặc tả LDAP, một simple bind với tên không rỗng nhưng mật khẩu rỗng có thể được diễn giải là **unauthenticated authentication** trên một số server. Vì vậy, khi người dùng đăng nhập, nên đặt điều kiện đầu vào rõ ràng:
+Under the LDAP specification, a simple bind with a non-empty name and an empty password can be interpreted as **unauthenticated authentication** on some servers. Therefore, during user login, enforce explicit input checks:
 
 ```java
 public boolean login(String uid, String password) {
@@ -496,68 +496,67 @@ public boolean login(String uid, String password) {
 }
 ```
 
-Không gọi một mật khẩu rỗng là hợp lệ chỉ vì kết nối LDAP có thể tạo được. Cũng cần quyết định chính sách đối với whitespace trong mật khẩu: không tùy tiện `trim()` vì khoảng trắng có thể là một phần của mật khẩu thực.
+Never treat an empty password as valid simply because an LDAP context could be opened. Also decide your policy on whitespace in passwords: do not arbitrarily call `trim()` since spaces can be part of a real password.
 
-### Phân loại lỗi
+### Classifying Failures
 
-| Tình huống | Hành vi test nên xác nhận | Lưu ý |
+| Scenario | Test Behavior to Verify | Notes |
 | --- | --- | --- |
-| UID không có entry | Từ chối đăng nhập | Không tiết lộ thông tin tồn tại tài khoản qua thông báo công khai |
-| Mật khẩu sai | Từ chối đăng nhập | Có thể áp dụng giới hạn tần suất tại ứng dụng/hạ tầng |
-| Mật khẩu trống | Bị chặn trước khi bind | Tránh unauthenticated bind |
-| Service account sai credential | Phát sinh lỗi cấu hình/vận hành | Không coi là user nhập sai password |
-| LDAP server không kết nối được | Lỗi phụ thuộc dịch vụ | Không chuyển mọi lỗi thành “sai tài khoản” |
-| Context đóng không đúng | Rò rỉ tài nguyên/kết nối | Đảm bảo đóng trong `finally` hoặc try-with-resources khi API hỗ trợ |
-| User có password đúng nhưng bị khóa/expired | Kỳ vọng theo chính sách server | Cần LDAP server có cơ chế tương ứng |
-| ACL từ chối thao tác | Exception/lỗi theo server và policy | Phải xác minh hậu điều kiện dữ liệu không đổi |
+| UID has no entry | Reject login | Do not reveal account existence in public error messages |
+| Wrong password | Reject login | Rate limiting may be applied at app/infrastructure level |
+| Empty password | Blocked before binding | Avoid unauthenticated binds |
+| Wrong service account credentials | Raises a config/operational error | Do not report as wrong user password |
+| LDAP server unreachable | Service dependency error | Do not collapse all failures into "invalid credentials" |
+| Context closed improperly | Resource/connection leak | Ensure closure in `finally` or try-with-resources where supported |
+| User has valid password but is locked/expired | Expectation per server policy | Requires an LDAP server implementing that mechanism |
+| ACL denies operation | Exception/error per server and policy | Must verify postcondition that data remained unchanged |
 
-Phân biệt **authentication failure** (credentials không đúng) với **LDAP infrastructure failure** (server không sẵn sàng, certificate lỗi, DNS, timeout) giúp ứng dụng phản hồi an toàn và vận hành dễ chẩn đoán. Unit test service có thể mock lỗi mạng có kiểm soát; còn kết nối, TLS và pooling thực tế phải được xác minh trong integration environment.
+Distinguishing **authentication failures** (invalid credentials) from **LDAP infrastructure failures** (server unavailable, certificate error, DNS, timeout) helps the application respond safely and makes operations easier to diagnose. Service unit tests can mock controlled network errors; actual connectivity, TLS, and pooling must be verified in an integration environment.
 
-## 9. TLS, pooling và thực hành bảo mật khi kiểm thử
+## 9. TLS, Pooling, and Security Practices During Testing
 
-Ví dụ xác thực ở phần 5 dùng `ldap://127.0.0.1` để tránh phụ thuộc hạ tầng ngoài. Nó **không chứng minh** rằng ứng dụng production bảo vệ mật khẩu trên đường truyền. LDAP simple bind qua kết nối không mã hóa có thể để lộ credentials nếu truyền trên mạng; cần dùng **LDAPS hoặc StartTLS** với xác minh certificate phù hợp khi triển khai.
+The authentication example in Section 5 uses `ldap://127.0.0.1` to avoid external dependencies. It **does not prove** that the production application protects passwords in transit. LDAP simple binds over unencrypted connections expose credentials on the network; use **LDAPS or StartTLS** with proper certificate verification in deployment.
 
-Các yêu cầu nên có test tách biệt:
+Requirements that should have separate tests:
 
-| Yêu cầu | Kiểm thử phù hợp |
+| Requirement | Appropriate Test |
 | --- | --- |
-| LDAPS/StartTLS | Kết nối đến server test hỗ trợ TLS, dùng truststore và certificate test |
-| Certificate tin cậy | Xác thực kết nối thành công với chứng chỉ hợp lệ |
-| Certificate sai hoặc hostname không khớp | Kết nối bị từ chối |
-| Pooling/context reuse | Dùng cấu hình pool test, kiểm tra danh tính và ranh giới giao dịch |
-| Credential isolation | Không để context đã bind bằng user A được dùng cho thao tác của B |
-| Timeout/mất kết nối | Fault injection và xử lý exception; kiểm tra tài nguyên được đóng |
-| Rate limiting/account lockout | Test tại tầng ứng dụng hoặc server hỗ trợ chính sách tương ứng |
+| LDAPS/StartTLS | Connect to a TLS-enabled test server using a test truststore and test certificates |
+| Trusted certificate | Verify connection succeeds with a valid certificate |
+| Untrusted certificate or hostname mismatch | Connection is rejected |
+| Pooling/context reuse | Use a test pool config; verify identity and transaction boundaries |
+| Credential isolation | Never allow a context bound as user A to execute operations for B |
+| Timeout/connection loss | Fault injection and exception handling; verify resources are closed |
+| Rate limiting/account lockout | Test at the application layer or a server supporting the corresponding policy |
 
-Không tắt xác minh chứng chỉ bằng trust-all manager trong một test nhằm chứng minh TLS an toàn. Không dùng password, email hoặc DN thực tế từ production trong dữ liệu seed. Khi test trên server dùng chung, phải có **naming context riêng, tài khoản riêng và quyền hạn giới hạn** để tránh thay đổi dữ liệu ngoài phạm vi.
+Do not disable certificate verification with a trust-all manager in a test meant to verify TLS security. Never seed real production passwords, emails, or DNs. When testing on a shared server, use a **dedicated naming context, dedicated test accounts, and restricted permissions** to avoid altering data out of scope.
 
-Đối với connection pooling, cần xác minh chính sách sử dụng kết nối theo danh tính: không giả định một pool phục vụ service account sẽ an toàn để tái sử dụng cho các thao tác dưới danh tính người dùng khác. Kiểm thử xác thực bằng `LdapTemplate.authenticate` có cơ chế tạo context phù hợp khác với việc tự giữ lâu một `DirContext` của user.
+For connection pooling, verify identity handling rules: never assume a pool serving a service account is safe to reuse for operations under another user's identity. Testing authentication via `LdapTemplate.authenticate` uses context creation mechanics different from holding onto a user's `DirContext` long-term.
 
-## 10. Lựa chọn lớp kiểm thử để không bỏ sót lỗi
+## 10. Choosing Test Layers so Bugs Are Not Missed
 
-| Mục tiêu | Unit test | UnboundID integration | LDAP server có ACL/TLS thực |
+| Goal | Unit Test | UnboundID Integration | Real ACL/TLS LDAP Server |
 | --- | --- | --- | --- |
-| Validate uid/password rỗng | Có | Có thể bổ sung | Không cần cho kiểm tra đơn giản |
-| Tạo filter từ UID an toàn | Có thể bắt tham số | Có, bằng kết quả bind/search | Có khi schema riêng |
-| Xác thực DN/password | Mock không chứng minh bind | Có | Có, cần nếu chính sách đặc thù |
-| Phân quyền nghiệp vụ “A không sửa B” | Có, với mock repository | Có thể chạy flow thật | Có nếu quyền còn phụ thuộc ACL |
-| Server ACL read/modify/delete | Không | Không mặc nhiên | **Bắt buộc** |
-| Lockout, expiration, password policy | Không | Phụ thuộc khả năng server test | **Cần server tương ứng** |
-| Kết nối LDAPS/StartTLS và pooling | Mock không đủ | Cấu hình bổ sung riêng | **Cần môi trường tương ứng** |
-| ODM hoặc `LdapClient` với danh tính giới hạn | Test logic độc lập | Kiểm thử tích hợp API | Kiểm thử lại trên server đích |
+| Reject empty uid/password | Yes | Can supplement | Not needed for simple validation |
+| Safely build filter from UID | Can capture arguments | Yes, via bind/search results | Yes when custom schema applies |
+| DN/password authentication | Mocks do not prove bind | Yes | Yes, needed for custom policies |
+| Business authz "A cannot edit B" | Yes, with mocked repository | Can run real flow | Yes if permissions also rely on ACLs |
+| Server ACL read/modify/delete | No | Not by default | **Mandatory** |
+| Lockout, expiration, password policy | No | Depends on test server support | **Requires matching server** |
+| LDAPS/StartTLS and pooling | Mocks are insufficient | Extra setup required | **Requires matching environment** |
+| ODM or `LdapClient` with restricted identity | Test logic independently | API integration testing | Re-verify on target server |
 
-Điểm quan trọng là mọi test phải nói rõ **danh tính bind**, **quyền mong đợi**, **server áp dụng chính sách nào**, và **hậu điều kiện**. “Đăng nhập được” hoặc “truy vấn có kết quả” là bằng chứng quá hẹp để kết luận phân quyền an toàn.
+Crucially, every test should make explicit the **bind identity**, **expected permissions**, **which server enforces the policy**, and **postconditions**. "Login succeeded" or "search returned results" is too narrow a piece of evidence to conclude authorization is secure.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Thêm tài khoản `uid=lan` vào fixture UnboundID với mật khẩu giả riêng. Viết test xác nhận đúng mật khẩu thành công, sai mật khẩu và mật khẩu của user khác đều thất bại.
-2. Tạo service method `login(uid, password)` từ ví dụ phần 8. Viết unit test đảm bảo `null`, chuỗi rỗng và UID toàn khoảng trắng bị từ chối trước khi gọi LDAP.
-3. Bổ sung input UID có `*`, `(`, `)` và dấu gạch chéo ngược. Xác nhận `LdapQueryBuilder` giữ chúng trong vai trò giá trị của filter.
-4. Tạo hai context: service account và user account. Đọc cùng một entry bằng cả hai, giải thích vì sao quyền thực tế phải được kiểm tra theo danh tính kết nối.
-5. Cấu hình một LDAP test server có ACL `reader` chỉ đọc, không sửa. Dùng ví dụ phần 6 để kiểm tra server từ chối modify và giá trị `mail` được giữ nguyên.
-6. Thêm test quyền đọc thuộc tính `cn` và kiểm chứng `userPassword` không được tiết lộ cho `reader` theo ACL cụ thể.
-7. Lập kế hoạch test với TLS thật: chứng chỉ hợp lệ, chứng chỉ không tin cậy, hostname không khớp và kết nối mất giữa chừng.
-8. Kiểm tra ứng dụng hiện tại có đang dùng service account để sửa entry sau khi xác thực user không. Nếu có, bổ sung bài test quy tắc phân quyền nghiệp vụ trước khi ghi.
+1. Add account `uid=lan` to the UnboundID fixture with its own dummy password. Write tests verifying that the right password succeeds while a wrong password and another user's password both fail.
+2. Implement the `login(uid, password)` service method from Section 8. Write unit tests ensuring `null`, empty strings, and whitespace-only UIDs are rejected before calling LDAP.
+3. Add UID inputs containing `*`, `(`, `)`, and backslashes. Verify that `LdapQueryBuilder` keeps them as filter values.
+4. Create two contexts: a service account and a user account. Read the same entry with both, and explain why real permissions must be tested under the actual connection identity.
+5. Configure an LDAP test server with a read-only `reader` ACL. Use the example in Section 6 to verify the server rejects modifications and preserves the `mail` value.
+6. Add a test for reading `cn` while verifying that `userPassword` is not exposed to `reader` under the configured ACL.
+7. Plan tests with real TLS: valid certificate, untrusted certificate, hostname mismatch, and mid-connection drop.
+8. Audit whether your current application uses a service account to modify entries after authenticating a user. If so, add tests for business-layer authorization rules before writes.
 
-**Tiêu chí hoàn thành:** người học phân biệt authentication với authorization; viết được JUnit 5 kiểm tra DN/password đúng và sai bằng Spring LDAP trên server UnboundID; nhận diện ranh giới giữa quyền của service account và quyền của user; thiết kế ma trận ACL, test quyền đọc/ghi và hậu điều kiện trên server phù hợp; xử lý an toàn filter, password rỗng, TLS, pooling và lỗi kết nối mà không suy diễn quá mức từ một phép bind thành công.
-
+**Completion criteria:** Learners can distinguish authentication from authorization; write JUnit 5 tests checking valid and invalid DN/password credentials with Spring LDAP on UnboundID; recognize the boundary between service account permissions and user permissions; design an ACL matrix and test read/write permissions and postconditions on an appropriate server; and safely handle filters, empty passwords, TLS, pooling, and connection failures without over-extrapolating from a single successful bind.

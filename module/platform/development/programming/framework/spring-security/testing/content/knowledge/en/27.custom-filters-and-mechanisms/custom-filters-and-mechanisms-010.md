@@ -1,55 +1,55 @@
-# Không gắn filter hai lần khi dùng cấu hình tự động và đăng ký thủ công
+# Avoiding double filter registration across auto-configuration and manual wiring
 
-## 1. Tình huống và mục tiêu
+## 1. Scenario and goal
 
-Một ứng dụng Spring Boot dùng Spring Security để bảo vệ API. Nhóm phát triển tạo `RequestAuditFilter` nhằm ghi nhận mã truy vết và tên người dùng đã đăng nhập. Filter này được đánh dấu `@Component` để Spring có thể inject các dependency. Sau đó, nhóm thêm chính filter vào cấu hình bảo mật bằng `http.addFilterBefore(...)`.
+A Spring Boot application uses Spring Security to protect its API. The team creates `RequestAuditFilter` to record a trace ID and the logged-in username. The filter is annotated with `@Component` so Spring can inject dependencies. Then the team also adds the same filter to security configuration using `http.addFilterBefore(...)`.
 
-Ứng dụng vẫn khởi động và nhiều test vẫn trả HTTP 200 đúng như mong đợi. Nhưng ở một số request, log bị ghi hai lần; ở những request khác, filter chạy khi `SecurityContextHolder` chưa có Authentication. Lý do có thể là cùng một filter đang được đăng ký ở **hai tầng khác nhau**: tầng Servlet container và tầng Spring Security.
+The app still starts and many tests still return HTTP 200 as expected. Yet on some requests, logs are written twice; on others, the filter runs while `SecurityContextHolder` still has no `Authentication`. The reason may be that the exact same filter is registered at **two different layers**: the Servlet container layer and the Spring Security layer.
 
-Đây là chủ đề của chương **Filter và cơ chế tùy biến** trong module **SPRING_SECURITY_TESTING**. Người học cần kiểm chứng bảo mật HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive, với MockMvc, WebTestClient, Authentication/SecurityContext và các ca truy cập được phép hoặc bị từ chối. Bài này đi sâu vào **tránh đăng ký filter trùng**, rồi dùng kiểm thử để xác định đúng phạm vi, vị trí và số lần thực thi.
+This topic belongs to the **Custom Filters and Mechanisms** chapter in the **SPRING_SECURITY_TESTING** module. You need to verify real HTTP security using `spring-security-test` on Servlet and Reactive, with MockMvc, WebTestClient, Authentication/SecurityContext, and allowed or denied access cases. This lesson dives into **preventing duplicate filter registration**, then using tests to verify exact scope, position, and execution count.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt Servlet container filter với security filter do `FilterChainProxy` quản lý.
-2. Giải thích vì sao Spring Boot tự đăng ký bean kiểu `jakarta.servlet.Filter` và vì sao `addFilterBefore` không thay thế bước đăng ký đó.
-3. Chọn một cách sở hữu filter: chỉ Servlet container hoặc chỉ Spring Security.
-4. Dùng `FilterRegistrationBean#setEnabled(false)` để giữ một filter là Spring bean nhưng không tự đăng ký với container.
-5. Thiết kế test MockMvc và live HTTP để kiểm tra SecurityContext, vị trí filter, số lần thực thi và cấu hình registration.
-6. Tránh các cách sửa sai như chỉ đổi `@Order`, chỉ thêm `OncePerRequestFilter` hoặc tắt filter của security framework tùy tiện.
-7. Nhận biết cơ chế tương tự trong WebFlux với `WebFilter` và `SecurityWebFilterChain`.
+1. Distinguish a Servlet container filter from a security filter managed by `FilterChainProxy`.
+2. Explain why Spring Boot auto-registers beans of type `jakarta.servlet.Filter` and why `addFilterBefore` does not replace that registration.
+3. Choose single ownership for a filter: Servlet container only or Spring Security only.
+4. Use `FilterRegistrationBean#setEnabled(false)` to keep a filter as a Spring bean without auto-registering it with the container.
+5. Design MockMvc and live HTTP tests to verify `SecurityContext`, filter position, execution counts, and registration config.
+6. Avoid wrong fixes such as merely changing `@Order`, adding `OncePerRequestFilter`, or arbitrarily disabling security framework filters.
+7. Recognize the analogous mechanism in WebFlux with `WebFilter` and `SecurityWebFilterChain`.
 
-## 2. Hai tầng filter khác nhau trên ứng dụng Servlet
+## 2. Two distinct filter layers in a Servlet application
 
-Trong Servlet stack, có hai khái niệm trông giống nhau nhưng được cấu hình ở những vị trí khác nhau:
+In the Servlet stack, two concepts look alike yet are configured in different places:
 
-| Tầng | Nơi sở hữu | Cách đăng ký phổ biến | Phạm vi/thứ tự |
+| Layer | Owner | Common registration | Scope / ordering |
 | --- | --- | --- | --- |
-| **Servlet container** | Tomcat/Jetty/Undertow hoặc Servlet container khác | `FilterRegistrationBean`, `@WebFilter`, hoặc Spring Boot tự đăng ký bean kiểu `Filter` | Theo URL pattern, dispatcher type và registration order của container |
-| **Spring Security** | `FilterChainProxy` qua `DelegatingFilterProxy` | `HttpSecurity#addFilterBefore`, `addFilterAfter`, `addFilterAt` hoặc security DSL | Theo `SecurityFilterChain` được matcher chọn và thứ tự security filter |
+| **Servlet container** | Tomcat/Jetty/Undertow or another Servlet container | `FilterRegistrationBean`, `@WebFilter`, or Spring Boot auto-registering `Filter` beans | By URL pattern, dispatcher type, and container registration order |
+| **Spring Security** | `FilterChainProxy` via `DelegatingFilterProxy` | `HttpSecurity#addFilterBefore`, `addFilterAfter`, `addFilterAt`, or security DSL | By matcher-selected `SecurityFilterChain` and security filter order |
 
-`DelegatingFilterProxy` là cầu nối để container gọi tới bean `springSecurityFilterChain`; bean này thường là `FilterChainProxy`. `FilterChainProxy` tìm **security chain đầu tiên khớp request**, rồi chạy danh sách security filter tương ứng.
+`DelegatingFilterProxy` bridges the container to the `springSecurityFilterChain` bean; that bean is normally `FilterChainProxy`. `FilterChainProxy` finds the **first security chain matching the request**, then runs its security filter list.
 
 ```mermaid
 flowchart TD
-    A["HTTP request vào Servlet container"] --> B["Danh sách Filter của container"]
-    B --> C["Filter độc lập nếu đã auto-register"]
+    A["HTTP request enters Servlet container"] --> B["Container Filter list"]
+    B --> C["Standalone filter if auto-registered"]
     B --> D["DelegatingFilterProxy: springSecurityFilterChain"]
     D --> E["FilterChainProxy"]
-    E --> F{"SecurityFilterChain nào match?"}
+    E --> F{"Which SecurityFilterChain matches?"}
     F --> G["Security context + authentication filters"]
-    G --> H["Custom filter thêm bằng addFilterBefore"]
-    H --> I["AuthorizationFilter và các security filters"]
+    G --> H["Custom filter added via addFilterBefore"]
+    H --> I["AuthorizationFilter and security filters"]
     I --> J["DispatcherServlet / Controller"]
-    C -. "Nếu cùng một filter bean đã được thêm vào Security" .-> H
+    C -. "If the same filter bean was also added to Security" .-> H
 ```
 
-Sơ đồ không cố định vị trí filter container đứng trước hay sau `DelegatingFilterProxy`: điều đó phụ thuộc registration order. Nó cho thấy **cùng một đối tượng hoặc hai đối tượng cùng loại có thể có hai đường đăng ký**. Khi đó một request có thể đi qua filter ở container, rồi gặp filter đó thêm lần nữa bên trong security chain.
+The diagram does not fix whether the container filter comes before or after `DelegatingFilterProxy`: that depends on registration order. It illustrates how **the same object or two objects of the same type can have two registration paths**. A request can then pass through the filter in the container, and encounter that filter a second time inside the security chain.
 
-### 2.1. Đăng ký qua `@Bean` và `@Component` có ý nghĩa gì?
+### 2.1. What does registration via `@Bean` and `@Component` mean?
 
-Spring Boot ở chế độ Servlet nhúng tự đăng ký các Spring bean thuộc kiểu `Filter` với Servlet container, trừ khi đã có cấu hình registration phù hợp để điều khiển hoặc vô hiệu hóa việc đăng ký.
+In embedded Servlet mode, Spring Boot automatically registers Spring beans implementing `Filter` with the Servlet container, unless a matching registration configuration controls or disables registration.
 
-Ví dụ:
+For example:
 
 ```java
 @Component
@@ -58,7 +58,7 @@ class RequestAuditFilter extends OncePerRequestFilter {
 }
 ```
 
-hoặc:
+or:
 
 ```java
 @Bean
@@ -67,19 +67,19 @@ RequestAuditFilter requestAuditFilter() {
 }
 ```
 
-đều tạo bean `Filter` mà Spring Boot có thể **auto-register** vào Servlet container. Nếu sau đó bạn inject bean ấy và gọi:
+both create a `Filter` bean that Spring Boot can **auto-register** with the Servlet container. If you then inject that bean and call:
 
 ```java
 http.addFilterBefore(requestAuditFilter, AuthorizationFilter.class);
 ```
 
-thì `addFilterBefore` chỉ thêm filter vào **Spring Security filter chain**; nó **không hủy** đăng ký Servlet của Spring Boot.
+then `addFilterBefore` only adds the filter to the **Spring Security filter chain**; it does **not cancel** Spring Boot's Servlet registration.
 
-**Hậu quả có thể là hai lần thực thi, một lần thực thi ở tầng ngoài dự kiến, hoặc một trong hai lần bị chặn bởi cờ chống lặp**. Kết quả cụ thể phụ thuộc loại Filter, thứ tự đăng ký, dispatcher type và thời điểm request đi qua chain.
+**Consequences can include two executions, one execution at an unexpected layer, or one of the two runs getting skipped by an anti-duplication flag.** The exact outcome depends on the Filter type, registration order, dispatcher types, and when the request traverses the chain.
 
-## 3. Cấu hình gây lỗi: cùng bean ở hai nơi
+## 3. Broken configuration: the same bean in two places
 
-Ví dụ sau là **anti-pattern để nhận diện**, không dùng làm cấu hình production:
+The following is an **anti-pattern to recognize**, not production configuration:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -94,7 +94,7 @@ class RequestAuditFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain chain)
             throws ServletException, IOException {
-        // Muốn audit sau khi Spring Security đã xác thực người dùng.
+        // Wants to audit after Spring Security authenticates the user.
         var auth = SecurityContextHolder.getContext()
             .getAuthentication();
         System.out.println("audit user = " +
@@ -111,45 +111,45 @@ class SecurityConfiguration {
             RequestAuditFilter auditFilter) throws Exception {
         http.authorizeHttpRequests(auth -> auth
             .anyRequest().authenticated());
-        // Sai về registration ownership:
-        // cùng một @Component Filter đã có thể được Boot
-        // auto-register ở container, lại bị thêm vào chain ở đây.
+        // Wrong registration ownership:
+        // the same @Component Filter may already be auto-registered
+        // by Boot in the container, and is added to the chain again here.
         http.addFilterBefore(auditFilter, AuthorizationFilter.class);
         return http.build();
     }
 }
 ```
 
-Ứng dụng có thể gặp những triệu chứng khó hiểu:
+The application may exhibit confusing symptoms:
 
-- Audit bị ghi thêm lần nữa so với số request ở một số code path.
-- Audit xuất hiện khi Authentication vẫn `null` hoặc đang là anonymous vì filter chạy ở tầng container không đúng thứ tự mong muốn.
-- Filter xử lý header, token, request body hoặc MDC hai lần, gây sai kết quả.
-- Một request đã xác thực lại bị chặn bởi logic trong filter chạy ngoài security chain.
-- Test `@WithMockUser` hoặc MockMvc đạt 200 nhưng request HTTP thật đi qua container khác hành vi.
-- Khi thay đổi `@Order`, lỗi có vẻ thay hình thức nhưng registration kép vẫn tồn tại.
+- Audits are written an extra time relative to request counts on some code paths.
+- Audits fire when `Authentication` is still `null` or anonymous because the filter ran at the container layer in the wrong order.
+- The filter processes headers, tokens, request bodies, or MDC twice, corrupting results.
+- An authenticated request gets blocked by logic in the filter running outside the security chain.
+- `@WithMockUser` or MockMvc tests pass 200, yet real HTTP requests through the container behave differently.
+- Changing `@Order` alters how the bug manifests while duplicate registration still remains.
 
-**Đừng mặc định log trùng nghĩa là cùng filter được thực thi hai lần.** Log có thể bị lặp do interceptor, retry, redirect, async/error dispatch hoặc hai instance khác nhau. Cần kiểm tra cả **cấu hình registration** và **luồng request thực tế**.
+**Do not assume duplicate logs automatically mean the exact same filter executed twice.** Logs can repeat due to interceptors, retries, redirects, async/error dispatches, or two separate instances. Inspect both **registration config** and **actual request flow**.
 
-## 4. Chọn một nơi đăng ký: quy tắc thiết kế
+## 4. Choosing one registration owner: design rules
 
-Trước khi sửa code, hỏi filter này cần làm gì:
+Before changing code, ask what the filter needs to do:
 
-| Nhu cầu | Nơi nên đăng ký | Vì sao |
+| Requirement | Where to register | Why |
 | --- | --- | --- |
-| Kiểm tra Authentication/authorities hoặc thêm security policy | Bên trong Spring Security | Bảo đảm dùng chain/matcher và điểm thực thi sau authentication đã chọn |
-| Bổ sung logic xác thực tùy chỉnh | Bên trong Spring Security | Cần phối hợp authentication, exception handling, context và authorization |
-| Ghi nhận correlation ID trên mọi Servlet request, kể cả route không đi qua security chain | Servlet container | Logic hạ tầng tổng quát cần chạy ngoài phạm vi security matcher |
-| CORS/security headers đã được Spring Security DSL hỗ trợ | Cấu hình DSL phù hợp | Tránh tự thêm filter làm trùng hoặc thay đổi thứ tự |
-| Audit cần cả identity và các đặc tính HTTP trước authorization | Spring Security, tại vị trí xác định | Có thể truy cập Authentication và kiểm tra request bị từ chối theo mục tiêu |
-| HTTP client outbound filter/interceptor | Filter/interceptor của HTTP client | Không thuộc Servlet inbound chain |
-| Reactive request trên WebFlux | WebFlux `WebFilter` hoặc `SecurityWebFilterChain` | Không dùng Servlet `FilterRegistrationBean` |
+| Check Authentication/authorities or add a security policy | Inside Spring Security | Guarantees the selected chain/matcher and execution after chosen authentication |
+| Add custom authentication logic | Inside Spring Security | Must coordinate with authentication, exception handling, context, and authorization |
+| Record correlation IDs on all Servlet requests, even routes bypassing security | Servlet container | General infrastructure logic needing to run outside security matcher scope |
+| CORS / security headers already supported by Spring Security DSL | Appropriate DSL configuration | Avoids adding duplicate filters or altering order |
+| Audit needing both identity and HTTP details before authorization | Spring Security, at a defined position | Accesses `Authentication` and observes denied requests as intended |
+| Outbound HTTP client filter/interceptor | HTTP client's filter/interceptor | Not part of the inbound Servlet chain |
+| Reactive requests on WebFlux | WebFlux `WebFilter` or `SecurityWebFilterChain` | Does not use Servlet `FilterRegistrationBean` |
 
-Một filter có thể *về lý thuyết* cần xuất hiện ở nhiều chain khác nhau, nhưng khi đó phải thiết kế rõ **một instance, thứ tự và matcher trong từng chain**. Tránh tạo thêm đăng ký container chỉ để “bảo đảm nó luôn chạy”.
+A filter may *theoretically* belong to multiple distinct chains, in which case explicitly design **instance, ordering, and matchers per chain**. Avoid adding container registration just to "ensure it always runs".
 
-## 5. Cách A: tạo filter chỉ bên trong SecurityFilterChain
+## 5. Option A: instantiate the filter only inside SecurityFilterChain
 
-Nếu filter không cần là một Spring `Filter` bean, cách đơn giản nhất là tạo instance tại chỗ và chỉ đưa vào security chain:
+If the filter does not need to be a Spring `Filter` bean, the simplest approach is creating the instance inline and placing it only inside the security chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -177,9 +177,9 @@ class SecurityConfig {
 }
 ```
 
-Ở phương án này, `RequestAuditFilter` **không được đánh dấu `@Component` và không được khai báo như một bean `Filter` riêng**. Spring Boot không phát hiện instance vừa tạo để auto-register nó như Servlet filter bean. Security chain sẽ là nơi đăng ký duy nhất của instance ấy.
+In this approach, `RequestAuditFilter` is **not annotated with `@Component` and not declared as a separate `Filter` bean**. Spring Boot does not discover the created instance to auto-register it as a Servlet filter bean. The security chain becomes that instance's sole registration point.
 
-Điểm mạnh: ít cấu hình, tránh nhầm lẫn giữa container filter và security filter. Giới hạn: nếu filter cần nhiều dependency, việc tạo thủ công bằng `new` có thể khó bảo trì. Có thể truyền dependency không phải Filter bean vào constructor từ `SecurityConfig`:
+Strength: minimal config, avoids confusion between container filters and security filters. Limitation: if the filter needs many dependencies, manual `new` instantiation can be harder to maintain. You can inject non-Filter dependencies into `SecurityConfig` and pass them to the constructor:
 
 ```java
 @Bean
@@ -194,13 +194,13 @@ SecurityFilterChain security(
 }
 ```
 
-`AuditService` ở đây là bean thông thường. Filter do security chain sở hữu, còn dependency được inject qua constructor, nên không cần bean `Filter` để có dependency injection.
+Here `AuditService` is a regular bean. The filter is owned by the security chain while dependencies are injected via constructor, so a `Filter` bean is not needed just for dependency injection.
 
-**Lưu ý:** Đây là các phương án minh họa thay thế nhau; không khai báo cả hai bean `SecurityFilterChain` với matcher catch-all cho cùng ứng dụng rồi kỳ vọng chúng đồng thời áp dụng.
+**Note:** These are illustrative alternative approaches; do not declare two `SecurityFilterChain` beans with catch-all matchers in the same application expecting both to apply simultaneously.
 
-## 6. Cách B: cần Spring bean Filter thì vô hiệu hóa container auto-registration
+## 6. Option B: when a Spring Filter bean is needed, disable container auto-registration
 
-Đây là cách được tài liệu Spring Security/Spring Boot khuyến nghị khi filter cần trở thành Spring bean để nhận dependency hoặc dùng trong test:
+This is the approach recommended by Spring Security / Spring Boot documentation when a filter must be a Spring bean to receive dependencies or be injected in tests:
 
 ```java
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -244,19 +244,19 @@ class SecurityConfig {
 }
 ```
 
-**Ba dòng thiết yếu của lời giải:**
+**Three essential pieces of the solution:**
 
-1. `@Bean RequestAuditFilter`: tạo một instance do Spring quản lý.
-2. `new FilterRegistrationBean<>(filter)` cùng `setEnabled(false)`: cho Spring Boot biết **không đăng ký instance này thành một Servlet filter độc lập**.
-3. `http.addFilterBefore(filter, AuthorizationFilter.class)`: đưa instance vào security chain tại vị trí được chọn.
+1. `@Bean RequestAuditFilter`: creates a Spring-managed instance.
+2. `new FilterRegistrationBean<>(filter)` with `setEnabled(false)`: tells Spring Boot **not to register this instance as a standalone Servlet filter**.
+3. `http.addFilterBefore(filter, AuthorizationFilter.class)`: inserts the instance into the security chain at the chosen slot.
 
-`setEnabled(false)` **chỉ vô hiệu hóa Servlet registration do registration bean ấy quản lý**; nó không “tắt” logic bên trong `SecurityFilterChain`. Nhờ vậy cùng filter có thể có dependency injection và vẫn chỉ chạy qua vị trí security mong muốn.
+`setEnabled(false)` **only disables the Servlet registration managed by that registration bean**; it does not "turn off" logic inside `SecurityFilterChain`. Thus the same filter gets dependency injection while running solely at the desired security position.
 
-Trong code ở mục 5–6, vị trí trước `AuthorizationFilter` được chọn để filter có thể quan sát context sau các thành phần authentication phổ biến. Với cơ chế tùy chỉnh cụ thể, phải kiểm tra chính xác thứ tự của các security filter đang được sử dụng; không mặc định một điểm chèn phù hợp cho mọi filter.
+In Sections 5–6 code, the position before `AuthorizationFilter` was picked so the filter observes context after common authentication components. For specific custom mechanisms, verify the exact order of active security filters rather than assuming one insertion point suits every filter.
 
-### 6.1. Nếu dùng `@Component` thì sao?
+### 6.1. What if using `@Component`?
 
-Có thể giữ:
+You can keep:
 
 ```java
 @Component
@@ -265,13 +265,13 @@ class RequestAuditFilter extends OncePerRequestFilter {
 }
 ```
 
-rồi khai báo **duy nhất** `FilterRegistrationBean<RequestAuditFilter>` với `setEnabled(false)`, đồng thời inject filter vào `SecurityFilterChain`. Khi đã dùng `@Component`, **không khai báo thêm một `@Bean RequestAuditFilter` thứ hai**. Hai cách tạo bean là hai lựa chọn thay thế nhau.
+and declare a **single** `FilterRegistrationBean<RequestAuditFilter>` with `setEnabled(false)`, while injecting the filter into `SecurityFilterChain`. When already using `@Component`, **do not declare a second `@Bean RequestAuditFilter`**. Those two bean declarations are alternatives.
 
-Nếu project có nhiều bean cùng class/filter type, hãy xác minh registration bean nhận **đúng instance** được thêm vào security chain; dùng `@Qualifier` khi cần. Vô hiệu hóa container registration cho instance A không có tác dụng với instance B khác được tạo hoặc đăng ký bằng cơ chế riêng.
+If a project has multiple beans of the same class/filter type, verify the registration bean receives the **exact instance** added to the security chain; use `@Qualifier` when needed. Disabling container registration for instance A has no effect on a separate instance B created or registered elsewhere.
 
-## 7. Nếu filter thuộc Servlet container: không thêm vào SecurityFilterChain
+## 7. If a filter belongs to the Servlet container: do not add it to SecurityFilterChain
 
-Một filter thuần Servlet phục vụ correlation ID, thông số request hoặc logging có thể được đăng ký ở container:
+A pure Servlet filter for correlation IDs, request metrics, or logging can be registered at the container level:
 
 ```java
 @Bean
@@ -285,33 +285,33 @@ FilterRegistrationBean<RequestCorrelationFilter>
 }
 ```
 
-Ở đây **không** gọi `http.addFilterBefore(filter, ...)` đối với instance này. Với filter container, `setOrder(...)` đặt thứ tự trong **chuỗi Servlet filter**, còn `setUrlPatterns(...)` định nghĩa URL pattern. Nó không chọn vị trí tương đối trong `SecurityFilterChain`; nếu cần Authentication đã xác thực, cân nhắc chuyển logic sang security chain.
+Here do **not** call `http.addFilterBefore(filter, ...)` for this instance. For a container filter, `setOrder(...)` sets ordering in the **Servlet filter chain**, and `setUrlPatterns(...)` defines URL patterns. It does not select a relative slot inside `SecurityFilterChain`; if you need a verified `Authentication`, consider moving the logic into the security chain.
 
-Khi dùng `@WebFilter` và `@ServletComponentScan`, hoặc đăng ký filter qua Servlet API trong quá trình khởi tạo, cần xác định rõ chúng cũng là **nguồn đăng ký độc lập**. Nếu cùng một logic được đăng ký thêm qua `@Component` hoặc `FilterRegistrationBean`, nguy cơ trùng vẫn tồn tại.
+When using `@WebFilter` and `@ServletComponentScan`, or registering filters via the Servlet API at startup, recognize that they are also **independent registration sources**. If the same logic is also registered via `@Component` or `FilterRegistrationBean`, duplication risks remain.
 
-Đừng dùng `@Order(Ordered.HIGHEST_PRECEDENCE)` như một cách chữa registration kép. `@Order` đổi thứ tự, không xóa nguồn registration. Tương tự, việc thay đổi `dispatcherTypes` có thể thay lúc filter được gọi nhưng không giải quyết nguyên nhân cùng filter xuất hiện ở hai tầng.
+Do not use `@Order(Ordered.HIGHEST_PRECEDENCE)` as a fix for double registration. `@Order` changes ordering; it does not remove a registration source. Likewise, altering `dispatcherTypes` changes when a filter is called without resolving why the same filter appears in two layers.
 
-## 8. OncePerRequestFilter không giải quyết registration trùng
+## 8. OncePerRequestFilter does not solve duplicate registration
 
-`OncePerRequestFilter` cung cấp cơ chế đánh dấu request đã được filter xử lý nhằm tránh chạy logic nội bộ quá một lần trong một **request dispatch** phù hợp. Nó hữu ích, nhưng **không phải công cụ quản lý registration**.
+`OncePerRequestFilter` provides a mechanism marking a request as already filtered to avoid running internal logic more than once during an eligible **request dispatch**. It is useful, yet **it is not a registration management tool**.
 
-Một số tình huống:
+Several scenarios:
 
-| Hiện tượng | Lý do có thể xảy ra | Có được khắc phục chỉ bằng `OncePerRequestFilter`? |
+| Symptom | Possible cause | Fixed by `OncePerRequestFilter` alone? |
 | --- | --- | --- |
-| Cùng filter nằm ở container và security chain | Có hai vị trí đăng ký | Không; cần bỏ một registration |
-| `doFilter` của filter bị gọi hai lần nhưng `doFilterInternal` chỉ một lần | Guard `already filtered` có thể bỏ qua lần xử lý lồng nhau | Không; security filter vẫn ở sai tầng/thứ tự |
-| Filter chạy ở container trước authentication | Container order khác security order | Không; guard có thể khiến lần trong security chain bị bỏ qua |
-| Async/error dispatch tạo callback tiếp theo | Loại dispatch và cấu hình filter khác nhau | Cần xét `shouldNotFilterAsyncDispatch`, `shouldNotFilterErrorDispatch` và dispatcher types |
-| Hai bean filter cùng loại, khác instance/name | Hai nguồn khai báo bean/registration | Guard có thể không chặn như dự kiến; cần loại bỏ đăng ký dư |
+| Same filter in container and security chain | Two registration points | No; must remove one registration |
+| Filter's `doFilter` called twice, `doFilterInternal` only once | `already filtered` guard skips the nested run | No; security filter is still at wrong layer/order |
+| Filter runs in container before authentication | Container order differs from security order | No; guard may cause the security-chain run to be skipped |
+| Async/error dispatches trigger follow-up callbacks | Dispatcher types and filter config differ | Must review `shouldNotFilterAsyncDispatch`, `shouldNotFilterErrorDispatch`, and dispatcher types |
+| Two filter beans of same type, different instances/names | Two bean/registration declarations | Guard may not block as expected; remove extra registration |
 
-Guard của `OncePerRequestFilter` được quản lý theo thuộc tính request và có thể được tháo khi filter kết thúc. Với một đường đi qua container và security lồng nhau, lần gọi bên trong có thể bị bỏ qua; ở dispatch tiếp theo nó có thể chạy lại tùy cấu hình. Vì vậy **không thể kết luận “không bị đăng ký hai lần” chỉ vì counter ở `doFilterInternal` bằng 1**.
+`OncePerRequestFilter`'s guard is managed via a request attribute and can be cleared when the filter completes. With nested container and security passes, the inner call may be skipped; on a subsequent dispatch it may run again depending on config. Therefore **you cannot conclude "not registered twice" simply because a counter in `doFilterInternal` equals 1**.
 
-Nếu filter có tác dụng phụ quan trọng (ghi audit, tiêu thụ body, cập nhật SecurityContext hoặc chặn truy cập), registration kép vẫn có thể là lỗi bảo mật ngay cả khi guard làm log trông bình thường.
+If a filter has important side effects (writing audits, consuming bodies, updating `SecurityContext`, or blocking access), double registration can still cause a security bug even when the guard makes logs look normal.
 
-## 9. Ví dụ filter có thể quan sát trong bài kiểm thử
+## 9. Example observable filter for tests
 
-Để nhận biết filter chạy trong ngữ cảnh security mong muốn, ta dựng một filter đo số lần đi qua và tên Authentication. Đây là probe chỉ dành cho test/demo; ứng dụng production nên dùng logging/metrics phù hợp, tránh lưu Authentication chung trên một singleton.
+To observe the filter running in the intended security context, build a filter tracking execution count and `Authentication` name. This probe is strictly for tests/demos; production apps should use proper logging/metrics and never store shared `Authentication` state on a singleton.
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -362,9 +362,9 @@ public final class RequestAuditFilter extends OncePerRequestFilter {
 }
 ```
 
-Đặt filter này làm bean và đăng ký bằng **phương án B ở mục 6**. Tên `RequestAuditFilter` thống nhất giữa các ví dụ, nhưng khi copy code vào project chỉ giữ **một định nghĩa class và một tập bean cấu hình**. Filter đo chung bằng `AtomicInteger` chỉ an toàn cho demo có các test không chạy song song hoặc có isolation; không dùng counter toàn cục này để theo dõi danh tính của người dùng production.
+Expose this filter as a bean and register it via **Option B in Section 6**. The name `RequestAuditFilter` is consistent across examples, yet when copying code into a project keep **one class definition and one bean configuration**. A filter tracking shared state via `AtomicInteger` is only safe for non-parallel or isolated demo tests; never use a global counter like this to track production user identities.
 
-Thêm controller và người dùng test:
+Add a controller and test user:
 
 ```java
 @RestController
@@ -378,18 +378,18 @@ class HelloController {
 @Bean
 UserDetailsService testUsers() {
     UserDetails alice = User.withUsername("alice")
-        .password("{noop}secret") // Chỉ dành cho test.
+        .password("{noop}secret") // For tests only.
         .roles("USER")
         .build();
     return new InMemoryUserDetailsManager(alice);
 }
 ```
 
-Với `httpBasic()` trong `SecurityConfig`, endpoint `/api/hello` yêu cầu user đã xác thực. Thực tế có thể thay bằng JWT/OAuth2 login nhưng phải chọn vị trí filter và principal phù hợp với cơ chế đó.
+With `httpBasic()` in `SecurityConfig`, `/api/hello` requires an authenticated user. In practice, you can replace this with JWT/OAuth2 login, choosing a filter position and principal matching that mechanism.
 
-## 10. MockMvc test: kiểm tra filter chạy trong Spring Security
+## 10. MockMvc test: verifying the filter runs inside Spring Security
 
-Ở Spring Boot 3.x, một integration test có thể dùng `@SpringBootTest` và `@AutoConfigureMockMvc`. Mẫu dưới đây giả định `SecurityConfig`, `HelloController` và user test ở mục 9 đã nằm trong application context:
+In Spring Boot 3.x, an integration test can use `@SpringBootTest` and `@AutoConfigureMockMvc`. The sample below assumes `SecurityConfig`, `HelloController`, and the test user from Section 9 are in the application context:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -428,7 +428,7 @@ class RequestAuditFilterTest {
     void filterIsConfiguredOnlyInSecurityChain() {
         assertThat(disabledFilterRegistration.isEnabled()).isFalse();
 
-        // Ví dụ ứng dụng chỉ có một SecurityFilterChain.
+        // Example application has only one SecurityFilterChain.
         long occurrences = springSecurityFilterChain.getFilterChains()
             .stream()
             .flatMap(chain -> chain.getFilters().stream())
@@ -458,25 +458,25 @@ class RequestAuditFilterTest {
 }
 ```
 
-Ba lớp bằng chứng:
+Three layers of evidence:
 
-1. `disabledFilterRegistration.isEnabled()` là `false`, xác nhận việc đăng ký container đã được vô hiệu hóa tại nguồn.
-2. `FilterChainProxy` thực sự chứa **đúng instance** `RequestAuditFilter` mà test inject.
-3. Request với `with(user(...))` đi qua security chain, filter thấy `alice` và endpoint trả body đúng.
+1. `disabledFilterRegistration.isEnabled()` is `false`, confirming container registration was disabled at the source.
+2. `FilterChainProxy` actually contains the **exact same instance** of `RequestAuditFilter` injected into the test.
+3. A request with `with(user(...))` traverses the security chain, the filter sees `alice`, and the endpoint returns the expected body.
 
-**Quan trọng:** `with(user("alice"))` đưa Authentication giả vào request MockMvc; nó kiểm tra vị trí và behavior của filter **sau khi Authentication đã được cấp**, không chạy kiểm tra mật khẩu. Test không có Authentication xác minh entry point HTTP Basic trả 401 theo cấu hình. Để kiểm chứng password, dùng `httpBasic("alice", "secret")` hoặc HTTP client có Basic credentials với user store test.
+**Important:** `with(user("alice"))` injects a fake `Authentication` into the MockMvc request; it tests filter position and behavior **after `Authentication` is granted**, without running password verification. The unauthenticated test verifies that the HTTP Basic entry point returns 401 per configuration. To verify password checks, use `httpBasic("alice", "secret")` or an HTTP client sending Basic credentials against the test user store.
 
-Trường hợp có nhiều security chains, cùng một filter có thể được chủ động thêm **một lần cho mỗi chain** và phép đếm `getFilterChains()` ở đây có thể lớn hơn 1. Khi đó cần xác định filter nào thực sự thuộc chain khớp `/api/hello` và tránh cấu hình chồng matcher. Không dùng assertion `occurrences == 1` như quy tắc bắt buộc cho mọi kiến trúc nhiều chain.
+When multiple security chains exist, the same filter might be intentionally added **once per chain**, so counting across `getFilterChains()` here could exceed 1. In that case, identify which filter belongs to the chain matching `/api/hello` and avoid overlapping matchers. Do not treat `occurrences == 1` as a universal rule for all multi-chain architectures.
 
-### 10.1. Tại sao count == 1 chưa đủ?
+### 10.1. Why is count == 1 not enough?
 
-Một instance `OncePerRequestFilter` bị đăng ký kép vẫn có thể chỉ tăng `executions` một lần do cơ chế marker. Vì vậy bài test **cũng phải kiểm tra `FilterRegistrationBean` bị disabled và filter có mặt trong SecurityFilterChain**.
+A doubly registered `OncePerRequestFilter` instance can still increment `executions` only once due to its marker mechanism. Therefore, tests **must also verify that `FilterRegistrationBean` is disabled and the filter sits inside `SecurityFilterChain`**.
 
-Với hệ thống quan trọng, test live HTTP ở mục sau giúp xác nhận hành vi đăng ký trên Servlet container thật. MockMvc mô phỏng Servlet request và có thể có khác biệt so với registration lifecycle thực của embedded container.
+For critical systems, the live HTTP test in the next section confirms registration behavior on a real Servlet container. MockMvc simulates Servlet requests and can differ from an embedded container's actual registration lifecycle.
 
-## 11. HTTP integration: xác minh Servlet container thật
+## 11. HTTP integration: verifying a real Servlet container
 
-Trong Spring Boot integration test, khởi động ứng dụng với embedded server trên random port để quan sát chính đường đi container → DelegatingFilterProxy → FilterChainProxy. Ví dụ Boot 3.x:
+In a Spring Boot integration test, start the application with an embedded server on a random port to observe the real container → `DelegatingFilterProxy` → `FilterChainProxy` path. Boot 3.x example:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -515,25 +515,25 @@ class RequestAuditLiveHttpTest {
 }
 ```
 
-Ca này chạy một request GET đồng bộ, không redirect, không async/error dispatch và dùng user giả do test context cấu hình. Không chạy song song nhiều test dùng chung bộ đếm singleton. Trong ứng dụng thực, HTTP client có thể tự follow redirect hoặc retry; nếu mục tiêu là đo số lượt filter, cần kiểm soát các hành vi ấy.
+This case runs a synchronous GET request with no redirects or async/error dispatches, using a test-context user. Do not run parallel tests sharing the singleton counter. In real applications, HTTP clients may follow redirects or retry automatically; if measuring filter invocations, control those behaviors.
 
-Kết quả có ý nghĩa nhất khi kết hợp với kiểm tra **cấu hình registration** ở mục 10. Một lần nữa, `OncePerRequestFilter` không đủ để chứng minh container không có registration thứ hai nếu chỉ nhìn một counter.
+Results are most meaningful when combined with **registration checks** in Section 10. Again, `OncePerRequestFilter` alone cannot prove the container lacks a second registration by looking at one counter.
 
-## 12. Đừng đăng ký thủ công hai lần trong MockMvc
+## 12. Do not register manually twice in MockMvc
 
-Trong môi trường test Servlet, filter có thể bị đưa vào request pipeline hai lần ngay cả khi production đã cấu hình đúng:
+In a Servlet test environment, filters can be added to the request pipeline twice even when production configuration is clean:
 
 ```java
-// Ví dụ cách dựng test cần tránh nếu đã apply springSecurity():
+// Test setup pattern to avoid when springSecurity() is already applied:
 MockMvcBuilders.webAppContextSetup(context)
     .apply(springSecurity())
-    .addFilters(springSecurityFilterChain) // thêm cùng chain lần nữa
+    .addFilters(springSecurityFilterChain) // adds the same chain again
     .build();
 ```
 
-`springSecurity()` là `SecurityMockMvcConfigurers` giúp tích hợp bộ lọc Spring Security vào MockMvc; thêm cùng `FilterChainProxy` lần nữa có thể làm test đi qua security filters trùng hoặc gây hành vi không mong muốn.
+`springSecurity()` is a `SecurityMockMvcConfigurers` helper that integrates Spring Security's filter chain into MockMvc; adding the same `FilterChainProxy` again can make tests run security filters twice or cause unexpected behavior.
 
-**Cách thiết lập thủ công phù hợp:**
+**Appropriate manual setup:**
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -542,15 +542,15 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-Hoặc dùng `@SpringBootTest` + `@AutoConfigureMockMvc` rồi inject `MockMvc` được cấu hình bởi Spring Boot; không tự thêm lại filter chỉ vì test chưa trả status mong đợi.
+Or use `@SpringBootTest` + `@AutoConfigureMockMvc` and inject the Spring Boot-configured `MockMvc`; never re-add filters manually just because a test does not return the status you expected.
 
-Khi dùng `MockMvcBuilders.standaloneSetup(controller)`, không có đầy đủ application context/security chain như WebAppContext setup. `standaloneSetup` phù hợp test handler/controller đơn vị, nhưng không tự chứng minh auto-registration Servlet, filter order hoặc HTTP security thực tế.
+When using `MockMvcBuilders.standaloneSetup(controller)`, the full application context and security chain are absent compared to `webAppContextSetup`. `standaloneSetup` fits isolated controller/handler unit tests, yet cannot prove Servlet auto-registration, filter ordering, or real HTTP security.
 
-`@AutoConfigureMockMvc(addFilters = false)` có thể hữu ích với những test controller chủ động bỏ qua filters, song **không thích hợp để kết luận Spring Security đã bảo vệ endpoint**. Trong bài test kiểm thử bảo mật, để filter hoạt động theo cấu hình của ứng dụng và assert cả nhánh anonymous bị từ chối.
+`@AutoConfigureMockMvc(addFilters = false)` can be helpful for controller tests intentionally bypassing filters, yet it is **unsuitable for concluding that Spring Security protects an endpoint**. In security tests, keep filters active per application configuration and assert that anonymous requests are rejected too.
 
-## 13. Nhiều SecurityFilterChain: trùng registration khác với chain được chọn
+## 13. Multiple SecurityFilterChains: duplicate registration vs. selected chain
 
-Spring Security có thể có nhiều `SecurityFilterChain`:
+Spring Security can define multiple `SecurityFilterChain` beans:
 
 ```java
 @Bean
@@ -572,42 +572,42 @@ SecurityFilterChain other(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là **mẫu độc lập**, không ghép nguyên nó với `SecurityConfig` catch-all ở mục 6. Với `FilterChainProxy`, request khớp chain nào thì chạy danh sách security filter của chain đó. `/api/**` đi vào chain API có audit; các request khác đi vào fallback. `@Order` trong ví dụ đặt thứ tự chọn **SecurityFilterChain beans**, không thay thế cấu hình container registration.
+This is an **independent example**; do not combine it as-is with the catch-all `SecurityConfig` in Section 6. With `FilterChainProxy`, whichever chain matches a request runs its own security filters. `/api/**` enters the API chain with audit; other requests enter the fallback chain. `@Order` here orders the **`SecurityFilterChain` beans**, without replacing container registration configuration.
 
-Nếu một filter được thêm vào hai chain có matcher không chồng nhau, một request vẫn thường chỉ chọn **một chain**. Đây là khác biệt với filter bean được auto-register ở Servlet container, nơi nó có thể chạy bên ngoài mọi chain.
+If a filter is added to two chains with non-overlapping matchers, a single request still selects **only one chain**. This differs from a filter bean auto-registered in the Servlet container, where it can run outside every chain.
 
-**Ma trận kiểm thử hữu ích:**
+**Useful test matrix:**
 
-| Request | Chain mong đợi | Audit trong security? | Kỳ vọng |
+| Request | Expected chain | Audit in security? | Expected |
 | --- | --- | --- | --- |
-| `GET /api/hello` | API | Có | Filter thấy Authentication nếu request được xác thực |
-| `GET /health` | Fallback | Không | Filter không chạy qua Security chain |
-| `GET /api/admin` thiếu quyền | API | Có | Filter chạy tại vị trí dự kiến, kết quả HTTP theo policy |
-| `GET /unknown` | Tùy matcher | Tùy chain | Không suy ra đúng/sai chỉ từ 404 của route không tồn tại |
+| `GET /api/hello` | API | Yes | Filter sees `Authentication` if request is authenticated |
+| `GET /health` | Fallback | No | Filter does not run inside Security chain |
+| `GET /api/admin` lacking permission | API | Yes | Filter runs at expected position, HTTP result matches policy |
+| `GET /unknown` | Depends on matcher | Depends on chain | Do not infer correctness solely from 404 on missing route |
 
-Phải kiểm tra các route có thật và các status cụ thể. Chỉ in danh sách filter một lần trong logs lúc startup không chứng minh security chain nào đã xử lý request.
+Test real routes with concrete status codes. Simply printing the filter list once at startup logs does not prove which security chain handled a given request.
 
-## 14. Những lỗi khác có thể bị nhầm là “filter chạy hai lần”
+## 14. Other issues mistaken for "the filter ran twice"
 
-**Async và error dispatch.** Servlet có các dispatcher type như `REQUEST`, `ASYNC`, `ERROR`. Một request tạo xử lý async hoặc chuyển tới error dispatch có thể khiến một số filter được gọi ở những lượt dispatch khác nhau. `OncePerRequestFilter` có các hook `shouldNotFilterAsyncDispatch()` và `shouldNotFilterErrorDispatch()` để điều khiển việc xử lý ở các tình huống liên quan; chúng không thay thế quản lý registration.
+**Async and error dispatches.** Servlet defines dispatcher types such as `REQUEST`, `ASYNC`, and `ERROR`. A request spawning async work or reaching an error dispatch can invoke certain filters on separate dispatch passes. `OncePerRequestFilter` offers `shouldNotFilterAsyncDispatch()` and `shouldNotFilterErrorDispatch()` hooks to control processing in those scenarios; they do not replace registration management.
 
-**Redirect hoặc retry.** Một HTTP client có thể gửi nhiều request liên tiếp do redirect, retry logic hoặc interceptor. Mỗi request là một lần đi qua chain hợp lệ; cần phân biệt số HTTP requests với số lần filter được đăng ký.
+**Redirects or retries.** An HTTP client may issue multiple consecutive requests due to redirects, retry logic, or interceptors. Each request is a valid traversal of the chain; distinguish HTTP request count from filter registration count.
 
-**Forward và include.** Dispatcher configuration của container ảnh hưởng phạm vi filter; nếu có forward/include, xác định đúng cách filter registration áp dụng trước khi kết luận trùng.
+**Forwards and includes.** Container dispatcher configuration governs filter scope; when forwards/includes exist, check how filter registration applies before concluding duplication.
 
-**Nhiều instance giống nhau.** Hai `@Bean` hoặc một `@Component` cộng với `new RequestAuditFilter()` trong security config có thể tạo **hai object** cùng class, với state và log riêng. Cấu hình `FilterRegistrationBean` cho bean A không vô hiệu hóa một instance B do container hoặc code khác đăng ký.
+**Multiple identical instances.** Two `@Bean` definitions or a `@Component` plus `new RequestAuditFilter()` in security config create **two objects** of the same class, each with its own state and logs. Configuring `FilterRegistrationBean` for bean A does not disable a separate instance B created or registered elsewhere.
 
-**Cùng tác dụng ở filter và interceptor.** Audit trong `HandlerInterceptor` và trong security filter có thể cùng ghi một sự kiện. Không kết luận filter duplicate chỉ từ hai dòng log giống nhau.
+**Same effect in both a filter and an interceptor.** Auditing inside both a `HandlerInterceptor` and a security filter can emit identical events. Do not conclude filter duplication merely from two similar log lines.
 
-**Điểm chèn sai.** Khi đặt filter trước authentication, nó có thể thấy anonymous hoặc chưa có Authentication. Cần chọn vị trí theo yêu cầu thực tế và xác minh bằng test, thay vì cố sửa bằng `@Order` của Servlet container.
+**Wrong insertion point.** Placing a filter before authentication causes it to observe anonymous or missing `Authentication`. Choose placement based on actual requirements and verify via tests rather than trying to patch it with container `@Order`.
 
-## 15. Phân biệt với WebFlux/Reactive
+## 15. Contrast with WebFlux/Reactive
 
-Trên WebFlux, bộ lọc HTTP là `org.springframework.web.server.WebFilter`, còn Spring Security sử dụng `SecurityWebFilterChain` và `ServerHttpSecurity`. Không áp dụng `jakarta.servlet.Filter`, `FilterRegistrationBean`, `HttpSecurity#addFilterBefore` hoặc `SecurityContextHolder` kiểu Servlet một cách máy móc.
+In WebFlux, HTTP filters implement `org.springframework.web.server.WebFilter`, while Spring Security uses `SecurityWebFilterChain` and `ServerHttpSecurity`. Do not mechanically apply Servlet `jakarta.servlet.Filter`, `FilterRegistrationBean`, `HttpSecurity#addFilterBefore`, or `SecurityContextHolder`.
 
-Với Spring WebFlux, một `WebFilter` được đăng ký làm bean có thể trở thành **global WebFilter** do WebFlux infrastructure sử dụng. Nếu đồng thời đưa chính filter đó vào `ServerHttpSecurity`, hai cơ chế đăng ký cũng có thể khiến filter tham gia hơn một tầng xử lý.
+In Spring WebFlux, a `WebFilter` registered as a bean can become a **global WebFilter** used by WebFlux infrastructure. If the same filter is also inserted into `ServerHttpSecurity`, two registration mechanisms can likewise involve the filter in more than one processing layer.
 
-Một cách tránh rủi ro là **tạo WebFilter không phải bean global** và thêm nó tường minh vào security chain:
+One way to prevent this risk is **creating a non-global WebFilter** and adding it explicitly to the security chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -626,7 +626,7 @@ class ReactiveSecurityConfig {
     @Bean
     SecurityWebFilterChain security(ServerHttpSecurity http) {
         WebFilter audit = (exchange, chain) -> {
-            // Có thể thêm logging/tracing phù hợp ở đây.
+            // Appropriate logging/tracing can be added here.
             return chain.filter(exchange);
         };
 
@@ -639,76 +639,76 @@ class ReactiveSecurityConfig {
 }
 ```
 
-Filter `audit` được tạo bên trong method và đưa vào một security chain; nó không được đánh dấu `@Component` hoặc khai báo như một `@Bean WebFilter` toàn cục. Nếu filter cần một service, inject **service bean** vào method `security(ServerHttpSecurity http, AuditService service)` rồi truyền nó vào constructor filter. Trên WebFlux, truy cập Authentication qua `ReactiveSecurityContextHolder` trong pipeline Reactive thay vì mặc định lấy `SecurityContextHolder` ThreadLocal.
+The `audit` filter is instantiated inside the method and added to a security chain; it is neither annotated with `@Component` nor exposed as a global `@Bean WebFilter`. If the filter needs a service, inject the **service bean** into `security(ServerHttpSecurity http, AuditService service)` and pass it to the filter constructor. In WebFlux, read `Authentication` via `ReactiveSecurityContextHolder` inside the Reactive pipeline instead of assuming Servlet's `SecurityContextHolder` ThreadLocal.
 
-Kiểm thử Reactive nên dùng `WebTestClient.bindToApplicationContext(context).apply(springSecurity())`, các mutator như `mockUser()`, `mockJwt()` và quan sát behavior theo path; không dùng `MockMvc` để kết luận về `SecurityWebFilterChain`.
+Reactive testing should use `WebTestClient.bindToApplicationContext(context).apply(springSecurity())`, mutators like `mockUser()` or `mockJwt()`, and observe behavior per path; never use `MockMvc` to draw conclusions about `SecurityWebFilterChain`.
 
-| Servlet/Spring Security | Reactive/WebFlux |
+| Servlet / Spring Security | Reactive / WebFlux |
 | --- | --- |
 | `Filter`, `OncePerRequestFilter` | `WebFilter` |
-| `FilterRegistrationBean` kiểm soát container registration | Global `WebFilter` bean do WebFlux infrastructure tham gia |
+| `FilterRegistrationBean` controls container registration | Global `WebFilter` bean picked up by WebFlux infrastructure |
 | `HttpSecurity#addFilterBefore` | `ServerHttpSecurity#addFilterBefore` |
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | `FilterChainProxy` | `WebFilterChainProxy` |
-| `SecurityContextHolder` trong Servlet processing | `ReactiveSecurityContextHolder` trong Reactor Context |
+| `SecurityContextHolder` during Servlet processing | `ReactiveSecurityContextHolder` in Reactor Context |
 | `MockMvc` | `WebTestClient` |
 
-## 16. Kiểm tra registration ở từng nơi: checklist thực hành
+## 16. Checking registration everywhere: practical checklist
 
-Khi thấy nghi ngờ duplicate filter, hãy lần lượt đối chiếu:
+When suspecting a duplicate filter, verify step by step:
 
-1. **Định nghĩa object:** class filter có `@Component` không? Có bao nhiêu `@Bean` tạo cùng filter? Có `new` thêm instance thứ hai ở config không?
-2. **Servlet registration:** có `FilterRegistrationBean`/`DelegatingFilterProxyRegistrationBean`/`@WebFilter`/`@ServletComponentScan` hoặc Boot auto-registration nào áp dụng cho filter không?
-3. **Spring Security registration:** filter được thêm vào chain nào bằng `addFilterBefore/After/At`, matcher và `@Order` của chain là gì?
-4. **Disable đúng cách:** khi chỉ muốn filter trong security chain, `FilterRegistrationBean` có `setEnabled(false)` và trỏ đúng instance không?
-5. **Vị trí auth:** filter chạy trước hay sau các bước authentication cần thiết? Nó thấy principal nào trong request hợp lệ?
-6. **Lượt request:** có redirect/retry/async/error dispatch hoặc hai HTTP calls thực sự không?
-7. **Test setup:** MockMvc có được cấu hình security một lần hay bị thêm lại `FilterChainProxy`/custom filter?
-8. **HTTP behavior:** anonymous, user đủ quyền, user thiếu quyền có được xử lý theo policy, và filter chạy trong đúng chain?
+1. **Object definitions:** does the filter class have `@Component`? How many `@Bean` methods produce it? Is `new` constructing a second instance in config?
+2. **Servlet registration:** does any `FilterRegistrationBean`, `DelegatingFilterProxyRegistrationBean`, `@WebFilter`, `@ServletComponentScan`, or Boot auto-registration apply to the filter?
+3. **Spring Security registration:** which chain adds the filter via `addFilterBefore/After/At`, and what are the chain's matcher and `@Order`?
+4. **Properly disabled:** when the filter belongs only in the security chain, does `FilterRegistrationBean` have `setEnabled(false)` and point to the exact instance?
+5. **Auth position:** does the filter run before or after required authentication steps? Which principal does it see on valid requests?
+6. **Request passes:** are there redirects, retries, async/error dispatches, or two actual HTTP calls?
+7. **Test setup:** is MockMvc configured with security once, or are `FilterChainProxy`/custom filters being added a second time?
+8. **HTTP behavior:** are anonymous, authorized, and under-privileged users handled per policy, and does the filter run in the right chain?
 
-Khi debug, có thể kích hoạt mức log phù hợp cho Spring Security tại môi trường test, quan sát **danh sách filter trong `FilterChainProxy`** và log từng request có correlation ID. Cẩn thận không ghi JWT, cookie, access token hoặc mật khẩu vào log. Nên ưu tiên log tên class/filter và thứ tự thay vì thông tin credential.
+When debugging, enable appropriate Spring Security logging in tests, inspect the **filter list in `FilterChainProxy`**, and log per-request correlation IDs. Take care never to log JWTs, cookies, access tokens, or passwords. Prefer logging filter class names and order rather than credential details.
 
-## 17. Bộ ca kiểm thử tối thiểu
+## 17. Minimum test suite
 
-| Ca | Setup/kích thích | Assertion có ý nghĩa |
+| Case | Setup / stimulus | Meaningful assertion |
 | --- | --- | --- |
-| Filter chỉ thuộc Security | Bean filter + registration disabled | `isEnabled() == false` và đúng instance trong chain |
-| Request hợp lệ | GET protected với `with(user(...))` | 200; filter thấy đúng Authentication |
-| Request anonymous | GET protected không credential | 401/redirect theo entry point |
-| Không đủ authority | GET endpoint yêu cầu role cao hơn | 403; filter chạy ở vị trí dự kiến |
-| Request ngoài matcher security audit | GET endpoint khác chain | Không thực thi audit nếu chỉ chain API chứa audit |
-| Container thật | `@SpringBootTest(RANDOM_PORT)` | Một request đơn giản cho kết quả đúng và không có dấu hiệu registration dư |
-| Sai cấu hình kép | Tạm bật filter auto-registration cùng `addFilterBefore` | Test config phải phát hiện registration enabled hoặc vị trí audit bất thường |
-| Async/error | Dispatch riêng có kiểm soát | Không kết luận sai rằng dispatch hợp lệ là duplicate registration |
-| Manual MockMvc | `webAppContextSetup` + `springSecurity()` | Không thêm lại `FilterChainProxy` thủ công |
-| Reactive | WebTestClient với security WebFilterChain | Không tạo cả global WebFilter bean và security-local filter ngoài ý muốn |
+| Security-only filter | Filter bean + disabled registration | `isEnabled() == false` and exact instance in chain |
+| Valid request | Protected GET with `with(user(...))` | 200; filter observes expected `Authentication` |
+| Anonymous request | Protected GET without credentials | 401/redirect per entry point |
+| Insufficient authority | GET endpoint requiring higher role | 403; filter runs at expected position |
+| Request outside audit security matcher | GET endpoint on another chain | Audit does not run if only API chain holds it |
+| Real container | `@SpringBootTest(RANDOM_PORT)` | Simple request succeeds cleanly with no signs of extra registration |
+| Misconfigured double registration | Temporarily enable filter auto-registration alongside `addFilterBefore` | Config test catches enabled registration or abnormal audit placement |
+| Async/error | Controlled separate dispatches | Do not misclassify legitimate dispatches as duplicate registration |
+| Manual MockMvc | `webAppContextSetup` + `springSecurity()` | Do not re-add `FilterChainProxy` manually |
+| Reactive | `WebTestClient` with security `WebFilterChain` | Neither global `WebFilter` bean nor unintended duplicate security-local filter |
 
-Điểm đo chỉ nên phục vụ test đơn lẻ, có isolation; không cần xây một framework đếm toàn bộ filter trong production chỉ để kiểm tra ví dụ này. Khi refactor code thực, ưu tiên assertion dựa trên config và HTTP behavior hơn là so sánh số dòng log.
+Instrumentation should serve isolated individual tests only; never build a production-wide filter-counting framework just to verify this example. During real refactoring, prefer assertions on configuration and HTTP behavior over counting log lines.
 
-## 18. Bài tập tự thực hành
+## 18. Practice exercises
 
-**Bài 1 — Tái hiện lỗi.** Tạo `RequestAuditFilter` có `@Component` và thêm bean vào `HttpSecurity#addFilterBefore`. Trong môi trường test, quan sát filter registration của container và SecurityFilterChain, ghi lại lúc nào audit thấy `Authentication`. Giải thích tại sao một counter trong `doFilterInternal` chưa đủ kết luận.
+**Exercise 1 — Reproduce the bug.** Create `RequestAuditFilter` with `@Component` and add the bean via `HttpSecurity#addFilterBefore`. In tests, inspect container filter registrations and `SecurityFilterChain`, noting when the audit sees `Authentication`. Explain why a single counter inside `doFilterInternal` is insufficient.
 
-**Bài 2 — Sửa bằng ownership.** Giữ filter là bean, thêm `FilterRegistrationBean` với `setEnabled(false)`. Kiểm tra bean registration bị disabled và filter vẫn có trong SecurityFilterChain.
+**Exercise 2 — Fix via ownership.** Keep the filter as a bean and add a `FilterRegistrationBean` with `setEnabled(false)`. Verify the registration bean is disabled while the filter remains inside `SecurityFilterChain`.
 
-**Bài 3 — Viết MockMvc integration test.** Với `@SpringBootTest` và `@AutoConfigureMockMvc`, thử request với `with(user("alice"))`, request anonymous và request có authority không đủ. Assert đúng HTTP status, body và principal audit quan sát được.
+**Exercise 3 — Write MockMvc integration tests.** With `@SpringBootTest` and `@AutoConfigureMockMvc`, test a request with `with(user("alice"))`, an anonymous request, and a request with insufficient authority. Assert expected HTTP status, body, and the principal observed by the audit.
 
-**Bài 4 — Live HTTP với Basic.** Chạy app trên random port, gửi Basic credentials hợp lệ bằng HTTP client test. So sánh kết quả khi Servlet filter registration được bật/tắt trong một nhánh thử nghiệm; khôi phục cấu hình đúng sau đó.
+**Exercise 4 — Live HTTP with Basic.** Run the app on a random port and send valid Basic credentials via a test HTTP client. Compare results with Servlet filter registration toggled on vs. off in an experimental branch; restore proper configuration afterward.
 
-**Bài 5 — Phân biệt container và security filter.** Viết một filter correlation ID chỉ thuộc container và một filter kiểm tra Authentication chỉ thuộc security chain. Chọn matcher phù hợp và giải thích tại sao hai filter có thứ tự/điều kiện thực thi khác nhau.
+**Exercise 5 — Separate container and security filters.** Write a correlation-ID filter belonging only to the container and an Authentication-inspecting filter belonging only to the security chain. Choose appropriate matchers and explain why the two filters have different ordering and execution conditions.
 
-**Bài 6 — Nhiều chain.** Cấu hình security chain riêng cho `/api/**` và fallback. Chỉ thêm audit vào chain API. Kiểm tra GET tới hai route không khiến audit tự chạy ở mọi path.
+**Exercise 6 — Multiple chains.** Configure separate security chains for `/api/**` and a fallback. Add auditing only to the API chain. Test GETs to both routes and confirm auditing does not run across all paths indiscriminately.
 
-**Bài 7 — So sánh Servlet/Reactive.** Tạo một WebFlux demo với global `WebFilter` và filter nằm trong `SecurityWebFilterChain`; thay đổi setup để chỉ giữ đúng một nơi đăng ký. Dùng WebTestClient kiểm tra response và số lần logic audit được xử lý.
+**Exercise 7 — Servlet/Reactive comparison.** Create a WebFlux demo with a global `WebFilter` and a filter inside `SecurityWebFilterChain`; adjust setup to keep only one registration point. Use `WebTestClient` to verify responses and how many times the audit logic executes.
 
-Một bài làm đạt yêu cầu phải chứng minh được **filter nằm ở đúng tầng**, **không còn container registration ngoài ý muốn**, **không bị thêm lại bởi cấu hình test**, và **request được xử lý đúng authentication/authorization**. Kết quả `OncePerRequestFilter` chạy một lần chỉ là một phần của bằng chứng, không thay thế kiểm tra cấu hình.
+A complete solution must prove **the filter resides at the right layer**, **no unintended container registration remains**, **test setup does not re-add it**, and **requests enforce proper authentication and authorization**. Observing `OncePerRequestFilter` run once is only part of the evidence, never a substitute for verifying configuration.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring Security — Architecture / Adding Filters to the Filter Chain](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `DelegatingFilterProxy`, `FilterChainProxy`, `addFilterBefore/After/At` và cảnh báo filter bean được gọi hai lần.
-- [Spring Boot — Embedded Web Servers / Disable Registration of a Servlet or Filter](https://docs.spring.io/spring-boot/how-to/webserver.html): ví dụ `FilterRegistrationBean#setEnabled(false)` cho filter bean.
-- [Spring Framework — OncePerRequestFilter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/OncePerRequestFilter.html): guard theo dispatch, async/error handling.
-- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp `springSecurity()`, `with(user(...))` và kiểm thử HTTP security.
-- [Spring Security — Multiple SecurityFilterChain](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): `securityMatcher`, chain order và filter matching.
-- [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` và `ServerHttpSecurity`.
-- [Spring Security — Testing WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` cùng `springSecurity()`.
+- [Spring Security — Architecture / Adding Filters to the Filter Chain](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `DelegatingFilterProxy`, `FilterChainProxy`, `addFilterBefore/After/At`, and warnings about filter beans invoked twice.
+- [Spring Boot — Embedded Web Servers / Disable Registration of a Servlet or Filter](https://docs.spring.io/spring-boot/how-to/webserver.html): `FilterRegistrationBean#setEnabled(false)` example for filter beans.
+- [Spring Framework — OncePerRequestFilter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/OncePerRequestFilter.html): per-dispatch guard and async/error handling.
+- [Spring Security — Testing MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): integrating `springSecurity()`, `with(user(...))`, and HTTP security testing.
+- [Spring Security — Multiple SecurityFilterChain](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): `securityMatcher`, chain order, and filter matching.
+- [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` and `ServerHttpSecurity`.
+- [Spring Security — Testing WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` with `springSecurity()`.

@@ -1,25 +1,25 @@
-# Giới hạn về TTL, timestamp và cập nhật có điều kiện
+# Restrictions on TTL, Timestamps, and Conditional Updates
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Apache Cassandra có kiểu dữ liệu **`counter`** để tăng hoặc giảm một giá trị số nguyên trực tiếp bằng CQL. Nó hữu ích cho một số phép đếm như tổng lượt truy cập hoặc tổng sự kiện được ghi nhận theo bucket. Tuy nhiên, counter có những giới hạn đáng kể: **không được dùng TTL như regular column, không đặt write timestamp tường minh theo cách thông thường, và không cập nhật có điều kiện bằng LWT/`IF`**. Một thao tác tăng counter cũng **không idempotent**: nếu request đã thành công nhưng phản hồi bị mất, gửi lại có thể cộng thêm lần nữa.
+Apache Cassandra provides the **`counter`** data type to increment or decrement an integer value directly via CQL. It is useful for counts such as total visits or total recorded events per bucket. However, counters carry significant restrictions: **they cannot use TTL like regular columns, cannot specify explicit write timestamps in the usual way, and cannot perform conditional updates with LWT/`IF`**. A counter increment is also **non-idempotent**: if a request succeeded yet the response was lost, resending it can increment again.
 
-Đây là bài học trong chương **Bộ đếm** của module `SPRING_DATA_CASSANDRA`. Với Spring Data Cassandra, ta vẫn có thể truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate`, `CqlTemplate` và truy vấn CQL; nhưng chọn API Java **không thay đổi được ngữ nghĩa đặc biệt của counter**. Việc thiết kế theo truy vấn, partition key, consistency, paging và hiệu năng phân tán vẫn cần được xem xét từ đầu.
+This is a lesson in the **Counters** chapter of the `SPRING_DATA_CASSANDRA` module. With Spring Data Cassandra, we can still access Apache Cassandra through entity mapping, repositories, `CassandraTemplate`, `CqlTemplate`, and CQL queries; however, choosing a Java API **does not alter the special semantics of counters**. Query-driven design, partition keys, consistency, paging, and distributed performance still need careful thought from the start.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết schema và câu `UPDATE` hợp lệ cho counter, phân biệt tăng/giảm với gán giá trị tuyệt đối.
-- Giải thích vì sao `USING TTL`, `USING TIMESTAMP`, `TTL(counter)` và `WRITETIME(counter)` không phù hợp với counter column.
-- Hiểu vì sao không thể dùng `UPDATE ... IF ...` hoặc optimistic locking thông thường trên counter như trên regular column.
-- Phân biệt **consistency level**, **giá trị đếm**, **tính idempotent** và **điều kiện nghiệp vụ**.
-- Xử lý đúng timeout/unknown outcome mà không biến một yêu cầu thành nhiều lần tăng.
-- Dùng `CqlSession` do Spring quản lý để gửi counter update có bind parameter và khai báo non-idempotence.
-- Chọn mô hình thay thế nếu nghiệp vụ cần TTL, audit timestamp, uniqueness, giới hạn không âm hoặc exactly-once.
-- Thiết kế time bucket, shard và kiểm thử cạnh tranh phù hợp với tải thực tế.
+- Write valid schemas and `UPDATE` statements for counters, distinguishing increments/decrements from absolute value assignments.
+- Explain why `USING TTL`, `USING TIMESTAMP`, `TTL(counter)`, and `WRITETIME(counter)` do not apply to counter columns.
+- Understand why `UPDATE ... IF ...` or standard optimistic locking cannot be used on counters like on regular columns.
+- Distinguish **consistency level**, **counter value**, **idempotency**, and **business conditions**.
+- Properly handle timeouts/unknown outcomes without turning one request into multiple increments.
+- Use a Spring-managed `CqlSession` to send counter updates with bound parameters and non-idempotence declarations.
+- Choose alternative models when the business requires TTL, audit timestamps, uniqueness, non-negative bounds, or exactly-once semantics.
+- Design time buckets, shards, and concurrency tests suited to real workloads.
 
-## 1. Counter là gì, và không phải là gì?
+## 1. What Is a Counter, and What Is It Not?
 
-Trong CQL, một regular column kiểu `bigint` có thể được gán:
+In CQL, a regular `bigint` column can be assigned directly:
 
 ```sql
 UPDATE normal_totals_by_id
@@ -27,7 +27,7 @@ SET total = 15
 WHERE id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Ngược lại, một counter column được cập nhật bằng **phép cộng hoặc trừ tương đối trên giá trị hiện có**:
+By contrast, a counter column is updated via **relative addition or subtraction on the existing value**:
 
 ```sql
 UPDATE page_views_by_day
@@ -36,25 +36,25 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Với bảng counter phù hợp, ý nghĩa là “tăng `views` lên một đơn vị” chứ không phải “đặt `views` bằng 1”.
+With an appropriate counter table, the meaning is "increase `views` by one unit", not "set `views` to 1".
 
-### Bảng so sánh
+### Comparison Table
 
-| Thuộc tính | Regular `bigint` | `counter` |
+| Property | Regular `bigint` | `counter` |
 | --- | --- | --- |
-| Cập nhật giá trị | Gán trực tiếp với `SET total = 15`. | Tăng/giảm với `SET total = total + 1` hoặc `- 1`. |
-| Nạp giá trị bằng INSERT | Hỗ trợ theo schema thông thường. | Counter cần câu `UPDATE` theo cú pháp riêng; không INSERT counter như giá trị thường. |
-| TTL theo cell | Hỗ trợ khi là loại dữ liệu và câu lệnh phù hợp. | **Không hỗ trợ TTL trên counter.** |
-| Write timestamp tường minh | Có thể dùng `USING TIMESTAMP` khi câu lệnh cho phép. | **Không hỗ trợ timestamp do client chỉ định theo cách đó.** |
-| `WRITETIME(column)` | Dùng để quan sát write timestamp của regular cell phù hợp. | **Không dùng được trên counter.** |
-| `UPDATE ... IF ...` | Có thể hỗ trợ LWT/CAS theo quy tắc CQL. | **Không hỗ trợ LWT/IF trên counter.** |
-| Idempotent khi lặp request | Một số phép gán cố định có thể idempotent theo ngữ cảnh. | **Tăng/giảm không idempotent.** |
+| Updating value | Assign directly with `SET total = 15`. | Increment/decrement with `SET total = total + 1` or `- 1`. |
+| Loading values via INSERT | Supported per regular schemas. | Counters require `UPDATE` with specific syntax; never INSERT counters like regular values. |
+| Per-cell TTL | Supported for eligible data types and statements. | **TTL is not supported on counters.** |
+| Explicit write timestamp | Can use `USING TIMESTAMP` when allowed by the statement. | **Client-supplied timestamps are not supported that way.** |
+| `WRITETIME(column)` | Used to inspect the write timestamp of eligible regular cells. | **Cannot be used on counters.** |
+| `UPDATE ... IF ...` | Can support LWT/CAS per CQL rules. | **LWT/`IF` is not supported on counters.** |
+| Idempotent on repeated requests | Some fixed assignments can be idempotent in context. | **Increments/decrements are non-idempotent.** |
 
-**Không chọn counter chỉ vì giá trị có vẻ là một số nguyên.** Câu hỏi quan trọng hơn là *cách ghi*, *cần chính xác đến mức nào*, *có cần điều kiện không* và *có thể chịu kết quả chưa xác định khi timeout không*.
+**Do not choose `counter` just because the value looks like an integer.** The more important questions are *how it is written*, *how accurate it must be*, *whether conditions are needed*, and *whether uncertain outcomes on timeouts are acceptable*.
 
-## 2. Schema tối giản và các ràng buộc của counter table
+## 2. Minimal Schema and Counter Table Constraints
 
-Giả sử cần theo dõi lượt xem của một trang theo ngày:
+Suppose we need to track views of a page by day:
 
 ```sql
 CREATE TABLE page_views_by_day (
@@ -65,22 +65,22 @@ CREATE TABLE page_views_by_day (
 );
 ```
 
-Ở đây:
+Here:
 
-- `page_id` là **partition key**.
-- `view_day` là **clustering column**.
-- `views` là **counter column**.
+- `page_id` is the **partition key**.
+- `view_day` is a **clustering column**.
+- `views` is the **counter column**.
 
-Đối với nhiều sản phẩm, cần thêm `tenant_id` vào khóa để tránh việc một tenant truy cập hoặc ghi nhầm dữ liệu của tenant khác. Bảng ở đây được giữ đơn giản để giải thích counter; phần sau sẽ đưa ví dụ cho thiết kế multi-tenant và shard.
+For many products, `tenant_id` must be added to the key to prevent one tenant from accessing or accidentally writing another tenant's data. The table here is kept minimal to explain counters; a later section shows examples for multi-tenant and sharded designs.
 
-### Counter table không được trộn regular columns tùy ý
+### Counter Tables Cannot Arbitrarily Mix Regular Columns
 
-Một bảng chứa counter column có quy tắc đặc biệt: **các cột không thuộc primary key phải tuân thủ kiểu counter**, không được tự thêm regular column như text/bigint/timestamp vào cùng bảng rồi cập nhật như row thường.
+A table containing a counter column follows a strict rule: **all non-primary-key columns must be of type counter**; you cannot add regular columns like `text`/`bigint`/`timestamp` to the same table and update them like a regular row.
 
-Ví dụ schema sau **không phải thiết kế counter table hợp lệ**:
+The following schema example **is not a valid counter table design**:
 
 ```sql
--- Phản ví dụ: last_updated là regular timestamp trong counter table.
+-- Counter-example: last_updated is a regular timestamp in a counter table.
 CREATE TABLE invalid_page_views (
     page_id uuid PRIMARY KEY,
     views counter,
@@ -88,9 +88,9 @@ CREATE TABLE invalid_page_views (
 );
 ```
 
-Nếu muốn lưu tên trang, thông tin chủ sở hữu hoặc thời gian nghiệp vụ, hãy dùng **bảng metadata riêng**, hoặc thay counter bằng mô hình dữ liệu khác. Việc gộp tất cả thành một counter table không được CQL cho phép.
+If you want to store page titles, owners, or business timestamps, use a **separate metadata table**, or replace counters with another data model. Combining everything into one counter table is disallowed by CQL.
 
-### Một bảng counter có thể có nhiều counter
+### A Counter Table Can Have Multiple Counters
 
 ```sql
 CREATE TABLE article_reactions_by_id (
@@ -100,36 +100,36 @@ CREATE TABLE article_reactions_by_id (
 );
 ```
 
-Các cột `likes` và `shares` đều là counter. Nhưng không vì thế mà ứng dụng có thể giả định hai thao tác tăng chúng qua các request riêng tạo thành một transaction nghiệp vụ nguyên tử.
+Both `likes` and `shares` are counters. However, that does not allow the application to assume that incrementing them across separate requests forms an atomic business transaction.
 
-### Cú pháp ghi hợp lệ
+### Valid Write Syntax
 
 ```sql
--- Một lượt xem.
+-- One view.
 UPDATE page_views_by_day
 SET views = views + 1
 WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 
--- Giảm một đơn vị khi có quy tắc nghiệp vụ phù hợp.
+-- Decrement one unit when business rules allow.
 UPDATE page_views_by_day
 SET views = views - 1
 WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Counter cho phép thay đổi tương đối; nó **không áp đặt sẵn invariant không âm**. Nếu từ 0 giảm 1, ứng dụng không thể trông đợi counter tự từ chối theo một quy tắc `CHECK(views >= 0)`.
+Counters allow relative changes; they **do not enforce a built-in non-negative invariant**. If 1 is subtracted from 0, the application cannot expect the counter to reject it via a `CHECK(views >= 0)` rule.
 
-### Cú pháp gán tuyệt đối không đúng
+### Invalid Absolute Assignment Syntax
 
 ```sql
--- Phản ví dụ: counter không được gán 0 như regular bigint.
+-- Counter-example: counters cannot be assigned 0 like a regular bigint.
 UPDATE page_views_by_day
 SET views = 0
 WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 
--- Phản ví dụ: không INSERT giá trị counter theo cách này.
+-- Counter-example: never INSERT a counter value like this.
 INSERT INTO page_views_by_day (page_id, view_day, views)
 VALUES (
     11111111-1111-4111-8111-111111111111,
@@ -138,14 +138,14 @@ VALUES (
 );
 ```
 
-Không dùng cách `DELETE rồi UPDATE + giá trị mới` để mô phỏng thao tác reset trên cùng khóa khi chưa hiểu ràng buộc về counter shards, replica và dữ liệu đến muộn. **Counter không phải lựa chọn tốt cho một bộ đếm phải reset chính xác và an toàn dưới cạnh tranh.**
+Never use `DELETE then UPDATE + new value` to simulate a reset on the same key without understanding constraints around counter shards, replicas, and late-arriving data. **Counters are not a good choice for counts that must reset accurately and safely under concurrency.**
 
-## 3. Giới hạn thứ nhất: counter không hỗ trợ TTL
+## 3. First Restriction: Counters Do Not Support TTL
 
-TTL (time-to-live) trên regular column cho phép dữ liệu hết hạn sau một số giây. Tuy nhiên, đối với counter, các thao tác kiểu sau không được hỗ trợ:
+TTL (time-to-live) on regular columns allows data to expire after a number of seconds. For counters, however, operations like the following are unsupported:
 
 ```sql
--- KHÔNG HỢP LỆ với counter:
+-- INVALID for counters:
 UPDATE page_views_by_day
 USING TTL 3600
 SET views = views + 1
@@ -153,15 +153,15 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Lý do thực tế quan trọng là **một counter update không phải một cell regular được ghi đè cùng TTL**. Counter có cơ chế lưu và hợp nhất những cập nhật tăng/giảm riêng, trong khi TTL cần định nghĩa rõ khi nào một phiên bản dữ liệu hết hạn. CQL không cung cấp chức năng “mỗi lần tăng counter sống đúng một giờ rồi tự trừ đi” cho kiểu counter.
+The practical reason is that **a counter update is not a regular cell overwritten with a TTL**. Counters have dedicated mechanisms for storing and merging increment/decrement updates, whereas TTL requires clearly defining when a version of a cell expires. CQL provides no feature where "each counter increment lives for one hour and then automatically subtracts itself" for the `counter` type.
 
-### TTL trên bảng counter cũng không giải quyết vấn đề
+### Table-Level TTL Does Not Solve It Either
 
-Không nên tạo counter table với kỳ vọng `default_time_to_live` có thể biến những increment thành các giá trị tự hết hạn. Counter không hỗ trợ TTL; những cấu hình TTL dương trên counter table bị hạn chế/không hợp lệ theo quy tắc CQL của Cassandra. Hãy kiểm tra schema và lỗi cụ thể của phiên bản server đang dùng; **đừng diễn giải default TTL như một cách tự động giảm số đếm theo thời gian**.
+Do not create a counter table expecting `default_time_to_live` to turn increments into self-expiring values. Counters do not support TTL; positive TTL settings on counter tables are restricted/invalid under Cassandra's CQL rules. Verify your exact server version's schema rules and error messages; **never treat default TTL as a way to automatically decay counts over time**.
 
-### Không có “TTL của từng increment”
+### There Is No "Per-Increment TTL"
 
-Giả sử:
+Suppose:
 
 ```text
 09:00  +1 view
@@ -169,44 +169,44 @@ Giả sử:
 09:30  +1 view
 ```
 
-Yêu cầu “chỉ đếm lượt xem trong 60 phút gần nhất” sẽ cần đến việc:
+A requirement to "count views only in the last 60 minutes" would require:
 
 ```text
-10:00  phép +1 lúc 09:00 hết hạn
-10:15  phép +1 lúc 09:15 hết hạn
-10:30  phép +1 lúc 09:30 hết hạn
+10:00  the +1 at 09:00 expires
+10:15  the +1 at 09:15 expires
+10:30  the +1 at 09:30 expires
 ```
 
-Một counter chứa tổng hiện tại **không lưu từng phép cộng dưới dạng các sự kiện có TTL riêng để tự trừ khi hết hạn**. Không có lệnh CQL “TTL 3600 cho phép +1 này” trong counter.
+A counter holding a running total **does not store each addition as a separate event with its own TTL to auto-subtract upon expiration**. There is no CQL command like "TTL 3600 for this +1" on counters.
 
-### Hàm TTL(counter) cũng không dùng được
+### The `TTL(counter)` Function Also Cannot Be Used
 
 ```sql
--- Phản ví dụ: TTL() không phải selector hợp lệ trên counter column.
+-- Counter-example: TTL() is not a valid selector on counter columns.
 SELECT views, TTL(views)
 FROM page_views_by_day
 WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Không xử lý chuyện này bằng cách nhận `null` rồi coi là “vĩnh viễn”: bản thân việc áp dụng `TTL()` lên counter **không thuộc nhóm selector được hỗ trợ**. Muốn đọc chính sách lưu giữ của hệ thống, hãy quản lý chúng ở tầng nghiệp vụ.
+Do not work around this by receiving `null` and treating it as "permanent": applying `TTL()` to a counter **is not a supported selector**. To inspect your system's retention policy, manage it at the business layer.
 
-## 4. Giới hạn thứ hai: không đặt write timestamp cho counter như regular column
+## 4. Second Restriction: Cannot Set Write Timestamps on Counters Like Regular Columns
 
-Trên regular column, Cassandra có khái niệm write timestamp và hỗ trợ những biểu thức như:
+On regular columns, Cassandra has the concept of write timestamps and supports expressions like:
 
 ```sql
--- Ví dụ dùng regular column trong một bảng thường.
+-- Example using a regular column in an ordinary table.
 UPDATE ordinary_metrics_by_id
 USING TIMESTAMP 1700000000000000
 SET total = 42
 WHERE metric_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Đối với counter, **không dùng `USING TIMESTAMP` để đặt timestamp cho increment**:
+For counters, **never use `USING TIMESTAMP` to set a timestamp on an increment**:
 
 ```sql
--- KHÔNG HỢP LỆ với counter:
+-- INVALID for counters:
 UPDATE page_views_by_day
 USING TIMESTAMP 1700000000000000
 SET views = views + 1
@@ -214,63 +214,63 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Counter được quản lý theo ngữ nghĩa tích lũy tăng/giảm, không phải một regular cell đơn giản được chọn theo **last-write-wins** bằng timestamp do client cung cấp.
+Counters are managed with additive/subtractive accumulation semantics, not as simple regular cells resolved via **last-write-wins** using client-supplied timestamps.
 
-### Không dùng WRITETIME(counter)
+### Do Not Use `WRITETIME(counter)`
 
 ```sql
--- Phản ví dụ: không lấy WRITETIME() của counter như regular cell.
+-- Counter-example: cannot retrieve WRITETIME() of a counter like a regular cell.
 SELECT views, WRITETIME(views)
 FROM page_views_by_day
 WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Hàm `WRITETIME(column)` hữu ích với regular column phù hợp, nhưng **không phải API truy vấn lịch sử cập nhật counter**.
+`WRITETIME(column)` is useful on eligible regular columns, yet **is not an API for querying counter update history**.
 
-### “Giá trị đếm là 100” không nói lần tăng cuối khi nào
+### "Count Is 100" Does Not Tell When the Last Increment Happened
 
-Giả sử:
+Suppose:
 
 ```text
-counter hiện tại: views = 100
+current counter: views = 100
 ```
 
-Chỉ từ giá trị 100, ta không biết:
+From the value 100 alone, we do not know:
 
-- 100 request đến trong một phút hay trong một năm.
-- Lần cập nhật cuối xảy ra vào lúc nào.
-- Ai gửi phép tăng.
-- Có bao nhiêu lần retry sau timeout.
-- Có một phép giảm nào đã bù trừ trước đó không.
+- Whether 100 requests arrived in one minute or over one year.
+- When the latest update occurred.
+- Who sent the increment.
+- How many retries happened after timeouts.
+- Whether an earlier decrement offset previous counts.
 
-**Không thể suy ra audit history từ trạng thái counter cuối cùng**. Nếu cần timestamp, actor hoặc operation ID, phải lưu dấu ở một đường dữ liệu khác có hợp đồng rõ ràng.
+**You cannot reconstruct audit history from the final counter state.** If you need timestamps, actors, or operation IDs, record them in a separate data path with an explicit contract.
 
-### Tránh dùng đồng hồ client để “bù” write timestamp
+### Avoid Using the Client Clock to "Emulate" Write Timestamps
 
-Ghi:
+Writing:
 
 ```text
 application sends UPDATE counter + 1
 application logs currentTimeMillis()
 ```
 
-không tạo một transaction nguyên tử giữa Cassandra và log. Lệnh counter có thể thành công nhưng service crash trước khi ghi log; hoặc log ghi thành công rồi Cassandra timeout. Nếu mục tiêu là audit chính xác, cần **thiết kế quy trình ghi nhận ý định và kết quả**, không coi hai câu lệnh độc lập là một sự kiện bất khả phân.
+does not create an atomic transaction between Cassandra and the log. The counter command can succeed while the service crashes before logging; or the log writes successfully and Cassandra times out. If accurate auditing is the goal, **design a workflow recording intent and outcome**, rather than treating two independent statements as one indivisible event.
 
-## 5. Giới hạn thứ ba: counter không hỗ trợ cập nhật có điều kiện
+## 5. Third Restriction: Counters Do Not Support Conditional Updates
 
-Ứng dụng thường muốn:
+Applications frequently want:
 
-> “Chỉ tăng số lượt nếu chưa vượt quota.”
+> "Only increment the count if the quota has not been exceeded."
 
-hoặc:
+or:
 
-> “Chỉ trừ một đơn vị nếu counter hiện tại lớn hơn 0.”
+> "Only subtract one unit if the current counter is greater than 0."
 
-Trên regular columns, có thể dùng LWT với điều kiện `IF` trong phạm vi CQL được hỗ trợ. Với counter column, **không dùng conditional update như sau**:
+On regular columns, LWT with an `IF` condition can be used within CQL's supported scope. On counter columns, **you cannot use conditional updates like this**:
 
 ```sql
--- KHÔNG HỢP LỆ với counter:
+-- INVALID for counters:
 UPDATE page_views_by_day
 SET views = views + 1
 WHERE page_id = 11111111-1111-4111-8111-111111111111
@@ -278,19 +278,19 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
 IF views < 1000;
 ```
 
-Vấn đề không chỉ là toán tử so sánh trong ví dụ. **Cassandra không hỗ trợ LWT/CAS trên counter update** theo cách dùng `IF` của regular rows.
+The issue is not merely the comparison operator in the example. **Cassandra does not support LWT/CAS on counter updates** the way `IF` works on regular rows.
 
-### Không thể dùng IF EXISTS hoặc IF NOT EXISTS như lối tắt
+### Cannot Use IF EXISTS or IF NOT EXISTS as a Shortcut
 
 ```sql
--- Phản ví dụ: không thêm IF EXISTS để biến increment thành CAS.
+-- Counter-example: do not add IF EXISTS to turn an increment into CAS.
 UPDATE page_views_by_day
 SET views = views + 1
 WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25'
 IF EXISTS;
 
--- Phản ví dụ: không INSERT counter kèm IF NOT EXISTS.
+-- Counter-example: do not INSERT a counter with IF NOT EXISTS.
 INSERT INTO page_views_by_day (page_id, view_day, views)
 VALUES (
     11111111-1111-4111-8111-111111111111, '2026-11-25', 1
@@ -298,71 +298,71 @@ VALUES (
 IF NOT EXISTS;
 ```
 
-Đừng nhầm khả năng `IF NOT EXISTS` của **bảng regular** với khả năng cập nhật counter. Đây là **hai mô hình ghi khác nhau**.
+Do not confuse the `IF NOT EXISTS` capability of a **regular table** with counter update capabilities. They are **two different write models**.
 
-### @Version không tự bổ sung CAS cho counter
+### @Version Does Not Automatically Add CAS to Counters
 
-Một entity bình thường có thể có `@Version` và sử dụng optimistic locking nếu phiên bản Spring Data Cassandra hỗ trợ. Nhưng counter table không thể chỉ thêm một regular `version bigint` như cột metadata để biến counter thành hàng LWT, vì **counter không được trộn với regular non-key columns** trong cùng bảng.
+A regular entity can have `@Version` and use optimistic locking if your Spring Data Cassandra version supports it. However, a counter table cannot simply add a regular `version bigint` metadata column to turn the counter into an LWT row, because **counters cannot be mixed with regular non-key columns** in the same table.
 
-Do đó, không nên thử:
+Therefore, do not attempt:
 
 ```java
-// Phản ví dụ về ý định, không phải entity mapping hợp lệ cho CAS:
+// Conceptual counter-example, not a valid entity mapping for CAS:
 // @Table("page_views_by_day")
 // class PageViews {
 //     @PrimaryKey private PageDayKey key;
 //     private Long views;      // counter
-//     @Version private Long version; // regular column: xung đột schema
+//     @Version private Long version; // regular column: schema conflict
 // }
 ```
 
-Nếu cần **kiểm tra quota, tránh âm, hoặc CAS một giá trị**, hãy chọn **regular table + version/LWT hoặc hệ điều phối nghiệp vụ** thay cho counter.
+If you need **quota checks, non-negativity, or CAS on a value**, choose a **regular table + version/LWT or a business coordination service** instead of a counter.
 
-## 6. Quorum cũng không biến counter thành CAS
+## 6. Quorum Does Not Turn Counters into CAS Either
 
-Giả sử một ứng dụng định thực hiện:
-
-```text
-1. SELECT views ở LOCAL_QUORUM.
-2. Nếu views < 1000, UPDATE views = views + 1 ở LOCAL_QUORUM.
-```
-
-Hai request A và B có thể đều nhìn thấy `views=999`:
+Suppose an application tries to execute:
 
 ```text
-T1: A đọc -> 999
-T2: B đọc -> 999
-T3: A cho phép tăng
-T4: B cho phép tăng
-T5: A cập nhật +1
-T6: B cập nhật +1
-Kết quả có thể -> 1001
+1. SELECT views at LOCAL_QUORUM.
+2. If views < 1000, UPDATE views = views + 1 at LOCAL_QUORUM.
 ```
 
-Đây là race **check-then-act**. Dù mỗi SELECT và UPDATE được xác nhận theo mức quorum đã chọn, **hai thao tác không được gộp thành một điều kiện nguyên tử**.
+Two requests A and B can both observe `views=999`:
 
-| Yêu cầu | Counter có phù hợp không? |
+```text
+T1: A reads -> 999
+T2: B reads -> 999
+T3: A allows increment
+T4: B allows increment
+T5: A updates +1
+T6: B updates +1
+Result can be -> 1001
+```
+
+This is a **check-then-act** race. Even though each SELECT and UPDATE is acknowledged at the chosen quorum level, **the two operations are not combined into one atomic condition**.
+
+| Requirement | Is a Counter Suitable? |
 | --- | --- |
-| Đếm số sự kiện với mức chính xác phù hợp cho telemetry | Có thể phù hợp nếu chấp nhận rủi ro retry và quy trình đối soát. |
-| Chặn lượt sử dụng thứ 1001 tại đúng ngưỡng 1000 | Không nên dựa vào counter + kiểm tra ở Java. |
-| Không bao giờ cho phép số dư âm | Counter không tự bảo đảm invariant đó. |
-| Chỉ áp dụng một operation ID duy nhất | Counter không có CAS trên từng increment để deduplicate trực tiếp. |
-| Cập nhật hai bảng cùng lúc với atomic rollback | Không phải khả năng của một counter increment. |
+| Counting events with telemetry-level accuracy | Can fit if retry risks and reconciliation workflows are accepted. |
+| Blocking the 1,001st use at an exact threshold of 1,000 | Should not rely on counter + Java check. |
+| Never allowing a negative balance | Counters do not enforce that invariant. |
+| Applying a unique operation ID only once | Counters have no per-increment CAS to deduplicate directly. |
+| Updating two tables together with atomic rollback | Not a capability of a counter increment. |
 
-**Consistency level quy định phạm vi xác nhận replica, không bảo đảm tính điều kiện của một business operation.**
+**Consistency level defines replica acknowledgment scope; it does not enforce business operation conditions.**
 
-## 7. Counter increment là non-idempotent
+## 7. Counter Increments Are Non-Idempotent
 
-Một phép ghi **idempotent** có thể thực hiện lại với cùng input mà không làm thay đổi kết quả thêm lần nữa, trong các điều kiện phù hợp. Ví dụ ý tưởng với regular row:
+An **idempotent** write can be re-executed with the same input without changing the result further, under appropriate conditions. Conceptual example with a regular row:
 
 ```sql
--- Có thể idempotent nếu không có cạnh tranh hoặc tác dụng phụ khác:
+-- Can be idempotent if there is no contention or other side effects:
 UPDATE normal_totals_by_id
 SET total = 42
 WHERE id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Counter update khác:
+Counter updates are different:
 
 ```sql
 UPDATE page_views_by_day
@@ -371,40 +371,40 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND view_day = '2026-11-25';
 ```
 
-Nếu cùng một thao tác `+1` **được áp dụng hai lần**, tổng có thể tăng 2 thay vì 1:
+If the same `+1` operation **is applied twice**, the total can rise by 2 instead of 1:
 
 ```text
-Ban đầu:  views=20
-Lần 1:   views=21
-Lần 2:   views=22
+Initial:   views=20
+Attempt 1: views=21
+Attempt 2: views=22
 ```
 
-Vì vậy, driver hoặc cơ sở hạ tầng **không được tùy ý retry counter update như một phép SET idempotent**. Mức consistency cao hơn không loại bỏ nguy cơ này nếu client không biết liệu request trước đã được áp dụng hay chưa.
+Therefore, the driver or infrastructure **must not arbitrarily retry counter updates as if they were idempotent SETs**. Higher consistency levels do not eliminate this risk when the client does not know whether the previous request applied.
 
-### Timeout không nói counter đã tăng hay chưa
+### Timeouts Do Not Tell Whether the Counter Incremented
 
 ```text
 Client                 Coordinator              Replicas
   |                         |                      |
   |--- UPDATE count+1 ----->|--------------------->|
-  |                         |    một số replica xử lý
+  |                         |   some replicas process
   |<------- TIMEOUT --------|                      |
-  |                         |   phản hồi đến trễ   |
+  |                         |   response arrives late |
 
-Client không biết chắc increment đã được áp dụng hay chưa.
+Client does not know for sure whether the increment applied.
 ```
 
-Nếu tự retry ngay một lần nữa:
+If it automatically retries immediately:
 
-- Có thể **đếm thừa** nếu lần đầu đã áp dụng.
-- Có thể đếm đúng nếu lần đầu chưa áp dụng.
-- Có thể còn biến động do tình trạng replica và xử lý lỗi.
+- It can **overcount** if the first attempt applied.
+- It can count accurately if the first attempt did not apply.
+- Results can vary further depending on replica health and error handling.
 
-**Không có một phép SELECT counter sau timeout có thể tự chứng minh operation ID cụ thể đã được cộng chính xác một lần**, đặc biệt khi có nhiều client cùng tăng.
+**No post-timeout counter SELECT can prove a specific operation ID was added exactly once**, especially when multiple clients increment concurrently.
 
-## 8. COUNTER BATCH không giải quyết idempotency
+## 8. COUNTER BATCH Does Not Solve Idempotency
 
-CQL có cú pháp chuyên biệt cho counter batch trong những tình huống được hỗ trợ:
+CQL provides dedicated syntax for counter batches in supported scenarios:
 
 ```sql
 BEGIN COUNTER BATCH
@@ -420,15 +420,15 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ```
 
-Counter batch **không phải transaction ACID** để giải quyết điều kiện, khử trùng lặp hoặc bảo đảm retry không cộng hai lần. Không được tùy ý trộn counter mutations và regular mutations trong một batch để biến chúng thành một giao dịch đa bảng.
+A counter batch **is not an ACID transaction** for enforcing conditions, deduplicating retries, or preventing double-incrementing on retry. Never arbitrarily mix counter mutations and regular mutations in one batch hoping to turn them into a multi-table transaction.
 
-Với thao tác tăng một counter duy nhất, thường không có lý do dùng batch. Với nhiều key, phải kiểm tra chi phí phối hợp, phân phối token và mục tiêu nghiệp vụ; **batch không phải mẹo tăng throughput tổng quát của Cassandra**.
+For incrementing a single counter, there is usually no reason to use a batch. Across many keys, check coordination overhead, token distribution, and business goals; **batches are not a general Cassandra throughput trick**.
 
-## 9. Dùng CqlSession trong Spring Data Cassandra
+## 9. Using CqlSession in Spring Data Cassandra
 
-Mặc dù ứng dụng dùng Spring Data Cassandra, với counter nên ưu tiên một **đường CQL tường minh** thay vì giả định `repository.save(entity)` có thể tự chuyển một số `Long` thành increment. Một thao tác lưu entity thông thường có ý định gán các giá trị hiện tại; counter lại yêu cầu phép cộng tương đối.
+Even when an application uses Spring Data Cassandra, prefer an **explicit CQL path** for counters rather than assuming `repository.save(entity)` automatically translates a `Long` into an increment. Saving an ordinary entity expresses intent to assign current values; counters require relative addition.
 
-Ví dụ gateway dùng Java 17+, Java Driver 4.x và `CqlSession` do Spring quản lý:
+Example gateway using Java 17+, Java Driver 4.x, and a Spring-managed `CqlSession`:
 
 ```java
 import java.time.LocalDate;
@@ -475,8 +475,8 @@ public final class PageViewCounterGateway {
                 .setIdempotent(false);
 
         session.execute(statement);
-        // Không có IF hoặc [applied] để kiểm tra trên increment này.
-        // Timeout phải được xử lý như outcome có thể chưa xác định.
+        // No IF or [applied] to check on this increment.
+        // Timeouts must be handled as potentially unknown outcomes.
     }
 
     public OptionalLong readViews(UUID pageId, LocalDate day) {
@@ -494,75 +494,75 @@ public final class PageViewCounterGateway {
 }
 ```
 
-Ví dụ giả định đã có bảng `page_views_by_day` và session kết nối đúng keyspace. Nó dùng `LOCAL_QUORUM` như **một lựa chọn minh họa trong một local datacenter được cấu hình đúng**, không phải mức CL tối ưu cho mọi hệ thống. Khi chạy multi-DC cần xác định replication factor, routing và yêu cầu đọc sau ghi.
+This example assumes the `page_views_by_day` table exists and the session connects to the right keyspace. It uses `LOCAL_QUORUM` as an **illustrative choice in a properly configured local datacenter**, not the optimal CL for every system. In multi-DC setups, define replication factors, routing, and read-after-write requirements.
 
-### Vì sao setIdempotent(false)?
+### Why `setIdempotent(false)`?
 
-`setIdempotent(false)` thông báo cho Java Driver rằng statement **không an toàn để lặp lại tùy ý**. Đây là tín hiệu quan trọng cho chính sách retry/speculative execution của driver, nhưng không thể tự ngăn:
+`setIdempotent(false)` informs the Java Driver that the statement **is not safe to repeat arbitrarily**. This is an important signal for the driver's retry/speculative execution policies, yet it cannot prevent:
 
-- HTTP gateway gửi request lại vì timeout.
-- Message broker giao cùng event nhiều lần.
-- Service gọi `recordView()` hai lần do lỗi ứng dụng.
-- Một operator chạy lại job xử lý mà không có checkpoint.
+- An HTTP gateway from resending a request after a timeout.
+- A message broker from delivering the same event multiple times.
+- A service from calling `recordView()` twice due to an application bug.
+- An operator from rerunning a processing job without checkpoints.
 
-**Khai báo non-idempotent không làm thao tác trở nên idempotent.** Nó giúp tránh việc một số cơ chế tự động coi statement như phép ghi có thể lặp vô hại; application vẫn phải có chính sách xử lý kết quả không rõ.
+**Declaring non-idempotence does not make the operation idempotent.** It stops automated mechanisms from treating the statement as a harmlessly repeatable write; the application still needs a policy for unknown outcomes.
 
-### Không dùng wasApplied() cho increment thường
+### Do Not Use `wasApplied()` on Regular Increments
 
-`ResultSet.wasApplied()` có ý nghĩa với **conditional statement**. Counter update trong ví dụ không có `IF` và không dùng LWT. Do đó, đừng dựng một abstraction cho counter mà coi nó trả “applied=false → retry sau khi đọc lại” như optimistic locking.
+`ResultSet.wasApplied()` applies to **conditional statements**. The counter update in the example has no `IF` and uses no LWT. Therefore, do not build a counter abstraction expecting `"applied=false -> retry after re-reading"` like optimistic locking.
 
-Thao tác `session.execute(...)` trả về bình thường cho biết câu lệnh đã được xử lý theo hợp đồng driver/CL, **không phải xác nhận request gốc được thực thi đúng một lần trên toàn bộ workflow**.
+`session.execute(...)` returning normally means the statement was processed per the driver/CL contract, **not a confirmation that the original request executed once across the entire workflow**.
 
-### Vì sao dùng prepared statements?
+### Why Use Prepared Statements?
 
-- Giá trị khóa được bind, không nối chuỗi input vào CQL.
-- Prepared statement có thể tái sử dụng cho nhiều request.
-- Các instance request tạo `BoundStatement` riêng, không chia sẻ biến mutable chứa khóa hiện tại.
-- Có thể cấu hình consistency, timeout và idempotence theo statement.
+- Key values are bound rather than concatenating inputs into CQL strings.
+- A prepared statement can be reused across many requests.
+- Each request builds its own `BoundStatement`, avoiding shared mutable key state.
+- Consistency, timeout, and idempotence can be configured per statement.
 
-Tuy nhiên, Java Driver **không thể cứu một schema sai mục tiêu nghiệp vụ**. Nếu cần điều kiện “chỉ cộng khi quota chưa hết”, phải chọn mô hình khác ở tầng dữ liệu.
+Still, the Java Driver **cannot rescue a schema misaligned with business goals**. If you need a condition like "only increment while quota remains", choose a different data-layer model.
 
-## 10. Repository và CassandraTemplate: tránh ngộ nhận về save()
+## 10. Repository and CassandraTemplate: Avoid Misconceptions About `save()`
 
-Spring Data Cassandra hỗ trợ entity mapping, converter và repository cho dữ liệu Cassandra. Điều đó không có nghĩa cách viết:
+Spring Data Cassandra supports entity mapping, converters, and repositories for Cassandra data. That does not mean writing:
 
 ```java
-// Phản ví dụ ý định:
+// Conceptual counter-example:
 PageViews entity = repository.findById(key).orElseThrow();
 entity.setViews(entity.getViews() + 1);
 repository.save(entity);
 ```
 
-sẽ tương đương một **counter increment nguyên tử**. Có hai vấn đề:
+is equivalent to an **atomic counter increment**. There are two problems:
 
-1. Counter CQL không nhận phép `SET views = <absolute value>` giống regular `bigint`.
-2. Đọc giá trị cũ rồi tự tăng ở Java vẫn mang nguy cơ đua read-modify-write nếu cố thực hiện bằng regular update.
+1. Counter CQL does not accept `SET views = <absolute value>` like regular `bigint`.
+2. Reading the old value and adding in Java still carries a read-modify-write race if executed as a regular update.
 
-Nếu dùng entity để **đọc kết quả** của counter, cần kiểm tra mapping và conversion của phiên bản Spring Data đang dùng. Nhưng đối với **đường ghi increment**, hãy dùng API/CQL thực sự phát ra `SET views = views + 1`, chẳng hạn qua `CqlSession` hoặc `CqlTemplate` phù hợp.
+If using an entity to **read counter results**, verify mapping and conversions in your Spring Data version. But for the **increment write path**, use an API/CQL that genuinely emits `SET views = views + 1`, such as via `CqlSession` or an appropriate `CqlTemplate`.
 
-| Công cụ | Khả năng phù hợp | Điều phải kiểm tra |
+| Tool | Suitable Capability | What Must Be Checked |
 | --- | --- | --- |
-| `CassandraRepository` | Đọc entity/mapping theo khóa khi module hỗ trợ. | Không tự suy ra `save()` có semantics increment. |
-| `CassandraTemplate` | Query/update qua mapping entity khi có API phù hợp. | CQL được tạo có phải counter update thực sự không? |
-| `CqlTemplate` | Thực thi CQL và ánh xạ Row gần driver. | Cách bind, loại statement, exception/timeout. |
-| `CqlSession` | Prepared CQL, consistency, idempotence, driver options. | Tự chịu trách nhiệm ngữ nghĩa non-idempotent và retry. |
+| `CassandraRepository` | Reading entities/mapping by key when supported by module. | Never assume `save()` has increment semantics. |
+| `CassandraTemplate` | Entity-mapped queries/updates when a suitable API exists. | Is the generated CQL actually a counter update? |
+| `CqlTemplate` | Executing CQL and mapping Rows close to the driver. | Parameter binding, statement kind, exceptions/timeouts. |
+| `CqlSession` | Prepared CQL, consistency, idempotence, driver options. | Application remains responsible for non-idempotent semantics and retries. |
 
-Khi tính đúng của nghiệp vụ quan trọng, **xem câu CQL thực tế** có ý nghĩa hơn chỉ nhìn chữ ký method Java.
+When business correctness matters, **inspecting the actual CQL** is more meaningful than relying on Java method signatures alone.
 
-## 11. Cần TTL thì thiết kế dữ liệu khác thế nào?
+## 11. How to Design Data Differently When TTL Is Needed
 
-Yêu cầu “mỗi increment sống 24 giờ” không thể được giải quyết chỉ bằng thêm `USING TTL 86400` vào counter. Cần làm rõ **đang muốn đếm điều gì**:
+The requirement "each increment lives 24 hours" cannot be solved simply by adding `USING TTL 86400` to a counter. Clarify **what you want to count**:
 
-- Tổng số lượt xem **trong một ngày lịch**?
-- Số lượt xem **trong 24 giờ gần nhất**, trượt liên tục theo thời điểm hiện tại?
-- Tổng tất cả lượt xem từ trước đến nay, nhưng chỉ giữ các bucket cũ trong 30 ngày?
-- Số người dùng **duy nhất** trong một khoảng thời gian?
+- Total views **within a calendar day**?
+- Views **in the last 24 hours**, sliding continuously with the current time?
+- All-time cumulative views, keeping old buckets for only 30 days?
+- **Unique** users within a time interval?
 
-Đó là bốn hợp đồng khác nhau. Không có một bảng counter duy nhất tự giải quyết tất cả.
+Those are four distinct contracts. No single counter table solves all of them automatically.
 
-### 11.1. Đếm theo bucket thời gian
+### 11.1. Counting by Time Bucket
 
-Với số lượt xem theo ngày, khóa đã có `view_day`:
+For daily views, the key already includes `view_day`:
 
 ```sql
 CREATE TABLE page_views_by_day (
@@ -573,26 +573,26 @@ CREATE TABLE page_views_by_day (
 );
 ```
 
-Khi sang ngày mới, application ghi vào khóa có `view_day` mới. Dữ liệu ngày cũ vẫn giữ nguyên giá trị của ngày ấy.
+When a new day starts, the application writes to the key with the new `view_day`. Data from previous days retains its values for those days.
 
-Ưu điểm:
+Advantages:
 
-- Phân biệt tổng theo ngày.
-- Truy vấn theo page và ngày được xác định.
-- Không cần đặt TTL cho từng increment để có cửa sổ ngày.
+- Distinguishes totals per day.
+- Queries by page and day are deterministic.
+- No per-increment TTL needed to achieve daily windows.
 
-Giới hạn:
+Limitations:
 
-- Counter **không tự hết hạn**.
-- Cần quy trình retention để xử lý bucket cũ nếu không muốn giữ vô thời hạn.
-- Cửa sổ trượt 24 giờ không trùng với một ngày lịch.
-- Độ chính xác vẫn chịu ảnh hưởng duplicate/retry của increment.
+- Counters **do not expire automatically**.
+- A retention process is needed for old buckets unless kept indefinitely.
+- A sliding 24-hour window does not match one calendar day.
+- Accuracy remains affected by increment duplicates/retries.
 
-**Lưu ý về partition key:** trong schema này, mỗi `page_id` là một partition chứa các ngày ở clustering column. Khi một page có lịch sử rất dài hoặc quá nóng, cần xem lại cách bucket/shard ở partition key thay vì tích lũy không giới hạn.
+**Partition key note:** in this schema, each `page_id` is one partition holding days as clustering columns. When a page has a very long history or runs too hot, revisit bucketing/sharding in the partition key rather than accumulating unboundedly.
 
-### 11.2. Dữ liệu nguồn là từng sự kiện regular có TTL
+### 11.2. Source Data as Regular Event Rows with TTL
 
-Nếu sản phẩm cần giữ từng sự kiện trong bảy ngày:
+If the product needs to retain individual events for seven days:
 
 ```sql
 CREATE TABLE page_view_events_by_day (
@@ -610,7 +610,7 @@ CREATE TABLE page_view_events_by_day (
 ) WITH CLUSTERING ORDER BY (event_at DESC, event_id ASC);
 ```
 
-Ghi một sự kiện là **regular write**, có thể đặt TTL:
+Writing an event is a **regular write**, so TTL can be specified:
 
 ```sql
 INSERT INTO page_view_events_by_day (
@@ -626,72 +626,72 @@ INSERT INTO page_view_events_by_day (
 ) USING TTL 604800;
 ```
 
-Các regular cells phù hợp có thể hết hạn theo TTL. Nhưng **đừng nhầm** rằng xóa/hết hạn một event ở bảng này tự động trừ bộ đếm ở bảng khác. Nếu có cả event ledger và counter aggregate, phải thiết kế quy trình tổng hợp, đối soát hoặc rebuild.
+Eligible regular cells expire per TTL. However, **never assume** deleting/expiring an event in this table automatically subtracts from a counter in another table. If both an event ledger and a counter aggregate exist, design an explicit aggregation, reconciliation, or rebuild workflow.
 
-### 11.3. Bucket nhỏ cho cửa sổ trượt
+### 11.3. Finer Buckets for Sliding Windows
 
-Với “24 giờ gần nhất”, hệ thống có thể dùng bucket theo phút hoặc giờ và cộng các bucket còn nằm trong cửa sổ:
+For "the last 24 hours", a system can use minute or hour buckets and sum buckets falling within the window:
 
 ```text
-10:15 ngày 25/11:
-  tính tổng các bucket giờ từ 11:00 ngày 24/11
-  đến bucket 10:00 ngày 25/11
+10:15 on Nov 25:
+  sum hourly buckets from 11:00 on Nov 24
+  through the 10:00 bucket on Nov 25
 ```
 
-Đây chỉ là **xấp xỉ theo ranh giới bucket** nếu không giữ timestamp chi tiết. Cửa sổ càng nhỏ thì phải đọc/cộng càng nhiều bucket; cửa sổ lớn dễ sai nhiều ở ranh giới. Nếu cần kết quả chính xác đến từng event, phải dùng một nguồn sự kiện và quy tắc xử lý rõ ràng.
+This is only an **approximation along bucket boundaries** unless detailed timestamps are retained. Smaller windows require reading/summing more buckets; larger windows drift more at boundaries. If exact per-event results are required, use an event source with explicit processing rules.
 
-### 11.4. Xóa bucket cũ không phải “reset counter miễn phí”
+### 11.4. Deleting Old Buckets Is Not a "Free Counter Reset"
 
-Counter không hỗ trợ thao tác gán 0 trực tiếp. Việc xóa rồi cập nhật lại **cùng khóa counter** có những rủi ro liên quan replica cũ, counter state, dữ liệu đến muộn và quá trình repair; không nên coi đó là cách reset an toàn trong mọi điều kiện.
+Counters do not support direct assignment to 0. Deleting and then updating **the same counter key** carries risks involving stale replicas, counter state, late-arriving data, and repair; do not treat it as a safe reset in all conditions.
 
-Nếu retention cần xóa bucket, hãy:
+If retention requires deleting buckets:
 
-1. Quy định bucket nào đã đóng và **không còn nhận write**.
-2. Xác định cách xử lý sự kiện đến muộn.
-3. Kiểm tra policy delete/repair/compaction của phiên bản Cassandra.
-4. Tránh tái sử dụng cùng khóa cho một thế hệ đếm mới; cân nhắc khóa có `generation` hoặc bucket mới.
-5. Có dữ liệu nguồn hoặc quy trình đối soát để khôi phục tổng khi cần.
+1. Define which buckets are closed and **no longer accept writes**.
+2. Define how late-arriving events are handled.
+3. Verify deletion/repair/compaction policies for your Cassandra version.
+4. Avoid reusing the same key for a new counting generation; consider keys with a `generation` or new bucket.
+5. Keep source data or reconciliation procedures to restore totals when needed.
 
-TTL, tombstone và `gc_grace_seconds` của dữ liệu thường vẫn là các vấn đề vận hành quan trọng, nhưng **không nên dựa vào TTL counter vốn không được hỗ trợ** để đơn giản hóa retention.
+TTL, tombstones, and `gc_grace_seconds` on regular data remain important operational concerns, yet **never rely on unsupported counter TTL** to simplify retention.
 
-## 12. Cần timestamp và audit thì lưu sự kiện, không dùng WRITETIME(counter)
+## 12. When Timestamps and Auditing Are Needed, Store Events Instead of `WRITETIME(counter)`
 
-Nếu nghiệp vụ muốn biết:
+If the business asks:
 
-> “Ai đã tăng bộ đếm, lúc nào, do thao tác nào?”
+> "Who incremented the counter, when, and by which operation?"
 
-thì counter chỉ chứa **kết quả tích lũy**. Đừng cố lấy lịch sử qua `WRITETIME(views)` hoặc thêm cột `last_updated timestamp` không phải counter vào cùng bảng.
+a counter holds only **the accumulated result**. Never try to extract history via `WRITETIME(views)` or add a non-counter `last_updated timestamp` column to the same table.
 
-Một bảng sự kiện thường nên lưu:
+A regular event table should store:
 
-- `operation_id` hoặc `event_id` ổn định.
-- `actor_id`/nguồn yêu cầu, khi chính sách cho phép.
-- `event_at` và `received_at` có ý nghĩa nghiệp vụ riêng.
-- Loại sự kiện và delta (nếu được phép).
-- Thông tin tenant, resource và thời gian bucket để truy vấn.
+- Stable `operation_id` or `event_id`.
+- `actor_id`/request source, where policy permits.
+- `event_at` and `received_at` with distinct business meanings.
+- Event type and delta (if applicable).
+- Tenant, resource, and bucket time for querying.
 
-### Event time không phải write timestamp
+### Event Time Is Not Write Timestamp
 
-`event_at` là khi sự kiện xảy ra theo ứng dụng; `received_at` là khi service nhận; write timestamp là metadata theo quy tắc Cassandra đối với regular cells phù hợp. Chúng có thể khác nhau do mạng, xử lý bất đồng bộ, replay hoặc clock skew.
+`event_at` is when the event occurred per the application; `received_at` is when the service received it; write timestamp is internal metadata under Cassandra rules for eligible regular cells. They can diverge due to networking, async processing, replays, or clock skew.
 
-Nếu cần audit chính xác, việc đọc `WRITETIME(event_type)` ở bảng sự kiện thông thường **cũng không thay được** bản ghi audit chứa actor và operation ID. Write timestamp chỉ có ý nghĩa theo quy tắc ghi, không cho toàn bộ lịch sử nghiệp vụ.
+For accurate auditing, reading `WRITETIME(event_type)` on a regular event table **also cannot replace** an audit record containing actor and operation ID. Write timestamps govern write resolution, not full business history.
 
-### Tách dữ liệu nguồn và aggregate
+### Separating Source Data from Aggregates
 
 ```mermaid
 flowchart TD
-    A["Sự kiện có operation ID"] --> B["Kiểm tra/ghi nhận nguồn sự kiện"]
-    B --> C["Kho sự kiện regular rows"]
-    C --> D["Bộ tổng hợp có checkpoint"]
-    D --> E["Bảng số liệu / projection"]
+    A["Event with operation ID"] --> B["Validate/record event source"]
+    B --> C["Event store of regular rows"]
+    C --> D["Checkpointed aggregator"]
+    D --> E["Metrics table / projection"]
     E --> F["Dashboard"]
 ```
 
-Đây là **mẫu kiến trúc ý tưởng**, không phải bảo đảm mỗi event được cộng chính xác một lần. Nếu dự án cần exactly-once effect, phải xây protocol xác định cách checkpoint và trạng thái tổng hợp được commit/khôi phục, và đánh giá những bước qua partition khác nhau. Có thể chọn hệ thống stream processing/transactional store phù hợp khi yêu cầu vượt khả năng triển khai an toàn trên counter.
+This is a **conceptual architectural pattern**, not a guarantee that every event is counted once. If a project needs an exactly-once effect, design a protocol defining how checkpoints and aggregate state are committed/recovered, and evaluate steps spanning multiple partitions. Choose an appropriate stream-processing or transactional store when requirements exceed what counters can safely provide.
 
-## 13. Cần cập nhật có điều kiện thì dùng regular table và LWT
+## 13. When Conditional Updates Are Needed, Use Regular Tables and LWT
 
-Giả sử một API phải bảo đảm số lượt còn lại của quota không âm. Một **counter không thể tự dùng `IF remaining >= amount`**. Giải pháp thay thế là mô hình regular row có version:
+Suppose an API must guarantee remaining quota never goes negative. A **counter cannot use `IF remaining >= amount`**. The alternative is a versioned regular row model:
 
 ```sql
 CREATE TABLE quota_by_tenant_key (
@@ -703,7 +703,7 @@ CREATE TABLE quota_by_tenant_key (
 );
 ```
 
-Khởi tạo bằng conditional INSERT:
+Initialize with conditional INSERT:
 
 ```sql
 INSERT INTO quota_by_tenant_key (
@@ -716,7 +716,7 @@ INSERT INTO quota_by_tenant_key (
 ) IF NOT EXISTS;
 ```
 
-Giả sử application vừa đọc `remaining=5, version=17` và muốn sử dụng hai lượt. Nó kiểm tra `5 >= 2` rồi gửi:
+Suppose the application just read `remaining=5, version=17` and wants to consume two units. It checks `5 >= 2` and sends:
 
 ```sql
 UPDATE quota_by_tenant_key
@@ -727,33 +727,33 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 IF version = 17;
 ```
 
-Nếu request khác đã thay đổi version, LWT trả `[applied]=false`. Application **đọc lại, kiểm tra quota mới, tính lại, rồi thử lại có giới hạn**. Khi `remaining < amount`, nó trả kết quả không đủ quota thay vì cố tăng version cho thắng.
+If another request already changed the version, LWT returns `[applied]=false`. The application **re-reads, checks the new quota, recomputes, and retries within bounds**. When `remaining < amount`, it returns an insufficient-quota error instead of bumping versions to force a win.
 
-### Vì sao thiết kế này khác counter?
+### Why Does This Design Differ from Counters?
 
 | Counter | Regular row + version/LWT |
 | --- | --- |
-| Ghi `value = value + delta`. | Ghi giá trị mới **nếu version hiện tại khớp**. |
-| Không có `IF`. | Có thể dùng conditional CQL hợp lệ. |
-| Không có read-modify-write CAS trên counter. | Có thể bảo vệ một invariant ở phạm vi được LWT hỗ trợ. |
-| Tăng/giảm không idempotent; retry mù quáng nguy hiểm. | Có nhánh conflict xác định, nhưng timeout của LWT **vẫn cần idempotency/outcome handling**. |
-| Không hỗ trợ TTL. | Regular data có thể dùng TTL trong các điều kiện thích hợp. |
+| Writes `value = value + delta`. | Writes new value **if current version matches**. |
+| No `IF`. | Can use valid conditional CQL. |
+| No read-modify-write CAS on counters. | Can protect an invariant within LWT's supported scope. |
+| Increment/decrement non-idempotent; blind retries dangerous. | Deterministic conflict branch, yet LWT timeouts **still require idempotency/outcome handling**. |
+| No TTL support. | Regular data can use TTL under suitable conditions. |
 
-**LWT không biến toàn bộ workflow thành exactly-once.** Sau timeout, một conditional update cũng có thể đã thành công mà response bị mất. Khi có side effect ngoài Cassandra hoặc thao tác qua nhiều bảng, cần operation ID và cơ chế đối soát.
+**LWT does not make an entire workflow exactly-once.** After a timeout, a conditional update may have succeeded while the response was lost. When external side effects or multi-table operations exist, operation IDs and reconciliation are required.
 
-### Những nhược điểm của regular row + LWT
+### Drawbacks of Regular Row + LWT
 
-- Có chi phí Paxos/consensus cao hơn ghi thường.
-- Một khóa có nhiều writer cạnh tranh trở thành hotspot.
-- Phải kiểm tra đồng nhất protocol của mọi writer.
-- Phải xử lý `applied=false` và retry budget.
-- Điều kiện trong nhiều partition/bảng không tự được gộp thành một transaction ACID.
+- Higher Paxos/consensus cost than regular writes.
+- A key with many competing writers becomes a hotspot.
+- Must verify all writers follow the same protocol uniformly.
+- Must handle `applied=false` and retry budgets.
+- Conditions spanning multiple partitions/tables do not automatically form one ACID transaction.
 
-Chọn cơ chế theo **invariant nghiệp vụ**, không chỉ theo thông số throughput lý tưởng.
+Choose mechanisms by **business invariant**, not merely peak theoretical throughput numbers.
 
-## 14. Idempotency key ở bảng riêng: hữu ích nhưng chưa đủ
+## 14. Idempotency Key in a Separate Table: Helpful Yet Insufficient
 
-Một team có thể thử chống cộng hai lần bằng:
+A team might try preventing double additions using:
 
 ```sql
 CREATE TABLE processed_view_events_by_id (
@@ -764,57 +764,57 @@ CREATE TABLE processed_view_events_by_id (
 );
 ```
 
-Sau đó:
+Then:
 
 ```text
 1. INSERT processed_view_events_by_id ... IF NOT EXISTS
-2. Nếu applied=true, UPDATE page_views_by_day SET views=views+1
+2. If applied=true, UPDATE page_views_by_day SET views=views+1
 ```
 
-Quy trình này **có khoảng trống lỗi**:
+This workflow **has a failure gap**:
 
 ```text
-LWT insert operation ID -> thành công
-Service crash trước khi tăng counter
-Request đến lại -> operation ID đã tồn tại
-Không tăng counter nữa -> thiếu một lượt
+LWT inserts operation ID -> succeeds
+Service crashes before incrementing counter
+Request arrives again -> operation ID already exists
+Skips incrementing counter -> misses one count
 ```
 
-Đổi thứ tự:
+Reversing the order:
 
 ```text
-1. Tăng counter
-2. Lưu operation ID
+1. Increment counter
+2. Save operation ID
 ```
 
-cũng có vấn đề:
+also has a flaw:
 
 ```text
-Tăng counter -> thành công
-Service crash trước khi ghi operation ID
-Request đến lại -> tưởng chưa làm
-Tăng tiếp -> đếm thừa một lượt
+Increment counter -> succeeds
+Service crashes before writing operation ID
+Request arrives again -> assumes work was not done
+Increments again -> double-counts one event
 ```
 
-Đây là ví dụ **dual-write problem**. Một `INSERT IF NOT EXISTS` ở bảng regular không tạo transaction nguyên tử với counter increment ở partition khác. Counter cũng không thể tham gia cùng một LWT như một giá trị regular có điều kiện.
+This illustrates the **dual-write problem**. An `INSERT IF NOT EXISTS` in a regular table does not form an atomic transaction with a counter increment in another partition. Nor can a counter participate in the same LWT as a conditional regular column.
 
-### Chọn giải pháp theo mức độ bảo đảm
+### Choosing Solutions by Guarantee Level
 
-| Mục tiêu | Hướng tham khảo |
+| Goal | Reference Direction |
 | --- | --- |
-| Telemetry không quá nghiêm ngặt | Counter với xử lý retry thận trọng, chấp nhận sai số và đối soát. |
-| Đếm mỗi event ID một lần và có thể rebuild | Lưu event source chuẩn, aggregate từ nguồn và checkpoint. |
-| Quota/đặt hàng không được vượt giới hạn | Regular row + LWT hoặc bộ điều phối ràng buộc nghiệp vụ. |
-| Hiệu ứng exactly-once qua nhiều dịch vụ | Protocol giao dịch/đối soát hoặc hạ tầng phù hợp; không chỉ counter + bảng ID. |
-| Cần audit đầy đủ và retention | Event ledger với timestamp, actor, TTL/policy rõ ràng. |
+| Non-critical telemetry | Counters with careful retry handling, accepting drift and reconciliation. |
+| Count each event ID once and remain rebuildable | Store an authoritative event source; aggregate from source with checkpoints. |
+| Quotas/orders must never exceed limits | Regular row + LWT or business-constraint coordinator. |
+| Exactly-once effect across multiple services | Transactional/reconciliation protocol or suitable infrastructure; not just counter + ID table. |
+| Full auditing and retention required | Event ledger with explicit timestamps, actors, and TTL/policy. |
 
-Không nên quảng bá counter là **“bộ đếm transaction chính xác tuyệt đối”** khi hệ thống vẫn có retry và partial failure chưa được giải quyết.
+Never advertise counters as **"an exact transactional counter"** while retries and partial failures remain unresolved.
 
-## 15. Shard counter để giảm một partition quá nóng
+## 15. Sharding Counters to Relieve a Hot Partition
 
-Một page rất phổ biến có thể nhận hàng nghìn lượt xem mỗi giây. Nếu tất cả client cập nhật cùng một counter key, mọi request đều tập trung vào **cùng tập replica**, dễ gây hotspot.
+A very popular page can receive thousands of views per second. If every client updates the same counter key, all requests converge on **the same replica set**, easily creating a hotspot.
 
-Có thể thiết kế bảng có shard ở **partition key**:
+You can design a table with shard in the **partition key**:
 
 ```sql
 CREATE TABLE page_views_by_day_shard (
@@ -827,23 +827,23 @@ CREATE TABLE page_views_by_day_shard (
 );
 ```
 
-Trong ví dụ, mỗi tổ hợp `tenant_id/page_id/view_day/shard_id` là một partition khác nhau. Ứng dụng phân phối increment qua số shard cố định, ví dụ 16 shard.
+In this example, each `tenant_id/page_id/view_day/shard_id` combination is a distinct partition. The application distributes increments across a fixed shard count, such as 16 shards.
 
-### Cách phân phối
+### Distribution Pattern
 
 ```text
-Page P, ngày D:
+Page P, day D:
 
 shard 0  -> +1, +1, ...
 shard 1  -> +1, ...
 ...
 shard 15 -> +1, +1, ...
 
-Kết quả hiển thị:
-  total(P,D) = sum(views trên 16 shard)
+Displayed result:
+  total(P,D) = sum(views across 16 shards)
 ```
 
-Ví dụ một increment:
+Example increment:
 
 ```sql
 UPDATE page_views_by_day_shard
@@ -854,223 +854,223 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND shard_id = 7;
 ```
 
-### Điều kiện quan trọng khi dùng shard
+### Important Conditions When Sharding
 
-1. Chọn shard theo cơ chế phân phối có thể kiểm soát, không để mọi client cùng chọn 0.
-2. Dùng **shard_id như một phần của partition key** nếu mục tiêu là phân phối tải qua nhiều token.
-3. Query tổng cần đọc **nhiều partition**; không có một câu `SELECT sum(views)` tự động gom mọi shard thành một transaction tổng nhất quán toàn cụm.
-4. Những lần đọc shard riêng có thể nhìn thấy các thời điểm khác nhau.
-5. Đổi số shard cần có phiên bản cấu hình hoặc quy trình migration để không bỏ sót dữ liệu cũ.
-6. Không coi việc phân shard là cách sửa thiếu idempotency: increment bị gửi lại vẫn có thể làm đếm thừa.
+1. Pick shards via a controlled distribution mechanism; never let every client pick 0.
+2. Put **`shard_id` inside the partition key** when the goal is spreading load across tokens.
+3. Reading the total requires querying **multiple partitions**; there is no `SELECT sum(views)` that automatically merges all shards into a cluster-consistent transactional total.
+4. Individual shard reads can observe different points in time.
+5. Changing shard counts requires configuration versioning or a migration procedure so old data is not missed.
+6. Never treat sharding as a fix for lack of idempotency: a resent increment can still double-count.
 
-**Đánh đổi:** ít hotspot hơn nhưng chi phí đọc/tổng hợp cao hơn, và không có snapshot nguyên tử của tất cả shard. Vì vậy, dashboard tổng theo ngày có thể chấp nhận chậm/ước lượng, còn quota nghiêm ngặt không nên dựa vào cách cộng các counter shard thông thường.
+**Trade-off:** fewer hotspots at the cost of higher read/aggregation overhead and no atomic snapshot across all shards. Therefore, a daily summary dashboard may tolerate slight lag/approximation, while strict quotas must never rely on summing regular counter shards.
 
-## 16. Consistency, replication và độ đúng của counter
+## 16. Consistency, Replication, and Counter Correctness
 
-Cassandra cho phép đặt consistency level cho counter update và read theo khả năng server. Nhưng cần phân biệt:
+Cassandra allows setting consistency levels for counter updates and reads per server capabilities. Still, distinguish clearly:
 
 ```text
-Request counter update ở LOCAL_QUORUM thành công
-    không có nghĩa:
-  - request ID được deduplicate;
-  - mỗi increment được áp dụng đúng một lần mọi trường hợp;
-  - không có counter update đang tranh chấp;
-  - một lần đọc ở DC khác sẽ thấy ngay;
-  - dữ liệu đã hợp nhất với bảng audit;
-  - giá trị có thể CAS theo quota.
+Counter update succeeding at LOCAL_QUORUM
+    does NOT mean:
+  - the request ID was deduplicated;
+  - every increment applied once in all cases;
+  - no competing counter updates exist;
+  - a read in another DC sees it immediately;
+  - data is synchronized with an audit table;
+  - values can be CAS-checked against a quota.
 ```
 
-### Multi-datacenter
+### Multi-Datacenter
 
-`LOCAL_QUORUM` thường tính trên replica ở datacenter cục bộ. Một ghi tại DC-A và một đọc tại DC-B với `LOCAL_QUORUM` thuộc **hai tập replica khác nhau**; không thể suy chỉ từ công thức quorum intersection của một DC rằng đọc xuyên vùng luôn thấy ngay cập nhật.
+`LOCAL_QUORUM` typically counts replicas in the local datacenter. A write in DC-A and a read in DC-B using `LOCAL_QUORUM` hit **two disjoint replica sets**; you cannot conclude from single-DC quorum intersection formulas that cross-region reads always see updates immediately.
 
-Với counter, ngoài độ trễ nhân bản còn có những đặc điểm của counter state và cách xử lý retry. Cần kiểm chứng trực tiếp với phiên bản, replication strategy, topology và lỗi mạng thực tế, thay vì mô tả tính chính xác chỉ bằng `R + W > RF`.
+With counters, beyond replication lag, counter state mechanics and retry handling also matter. Verify directly against your version, replication strategy, topology, and real network faults rather than describing correctness solely as `R + W > RF`.
 
-### Không có SERIAL/LOCAL_SERIAL cho counter update
+### No SERIAL/LOCAL_SERIAL for Counter Updates
 
-`SERIAL` và `LOCAL_SERIAL` dùng cho giai đoạn LWT có điều kiện. Vì counter update không có `IF`, **không đặt serial CL lên một counter increment rồi mong biến nó thành CAS**. Nếu cần compare-and-set, đổi mô hình dữ liệu.
+`SERIAL` and `LOCAL_SERIAL` are for conditional LWT phases. Because counter updates lack `IF`, **never set a serial CL on a counter increment hoping to turn it into CAS**. If compare-and-set is needed, change the data model.
 
-### Paging không tạo snapshot tổng
+### Paging Does Not Create a Total Snapshot
 
-Một job đọc nhiều trang counter hoặc lần lượt đọc nhiều shard có thể quan sát chúng tại **những thời điểm khác nhau**. `CassandraPageRequest` hay paging state không tạo một transaction snapshot bao trùm mọi partition. Với dashboard, hãy xác định mức chậm cập nhật chấp nhận được và cách hiển thị timestamp “dữ liệu được tổng hợp đến lúc nào”.
+A job paging across rows or sequentially reading multiple shards can observe them at **different moments in time**. `CassandraPageRequest` or paging state never creates a transactional snapshot spanning all partitions. For dashboards, define acceptable staleness and display an "aggregated as of" timestamp.
 
-## 17. Khi nào không nên dùng counter?
+## 17. When Should You NOT Use Counters?
 
-| Tình huống | Vì sao counter không phù hợp | Hướng thay thế |
+| Scenario | Why Counters Are Unsuitable | Alternative |
 | --- | --- | --- |
-| Giữ hàng tồn kho với điều kiện không âm | Không có `IF remaining >= quantity`. | Regular row + LWT hoặc reservation service. |
-| Trừ tiền/số dư tài khoản | Yêu cầu invariant mạnh, audit và chính sách idempotency. | Ledger/transaction store thích hợp. |
-| Đếm người dùng duy nhất | Counter cộng event, không deduplicate identity. | Thiết kế theo unique key, tập sự kiện hoặc aggregate chuyên biệt. |
-| Mỗi increment tự hết hạn sau N giây | Không hỗ trợ TTL per increment. | Event ledger có TTL/bucket và tổng hợp lại. |
-| Biết ai tăng và lúc nào | Không có `WRITETIME(counter)`/actor history. | Audit/event log riêng. |
-| Chặn quota chính xác ngay tại ranh giới | Counter không có conditional update. | Regular row CAS/LWT hoặc điều phối. |
-| Reset giá trị tuyệt đối an toàn lúc 00:00 | Không `SET counter = 0`; xóa/tái dùng khóa có caveat. | Key bucket mới, generation mới hoặc regular state. |
-| Bảo đảm exactly-once qua queue/retry | Increment non-idempotent và dual-write problem. | Idempotent aggregation/workflow có checkpoint phù hợp. |
+| Reserving inventory with non-negative constraint | No `IF remaining >= quantity`. | Regular row + LWT or reservation service. |
+| Deducting money / account balance | Requires strong invariants, audits, and idempotency policies. | Appropriate ledger / transaction store. |
+| Counting unique users | Counters add events; they do not deduplicate identities. | Design around unique keys, event sets, or specialized aggregates. |
+| Expiring each increment after N seconds | Per-increment TTL is unsupported. | Event ledger with TTL/buckets and re-aggregation. |
+| Knowing who incremented and when | No `WRITETIME(counter)`/actor history. | Separate audit/event log. |
+| Enforcing exact quota cutoff at boundary | Counters lack conditional updates. | Regular row CAS/LWT or coordinator. |
+| Safely resetting absolute value at 00:00 | No `SET counter = 0`; deleting/reusing keys has caveats. | New bucket key, new generation, or regular state. |
+| Guaranteeing exactly-once across queues/retries | Non-idempotent increments and dual-write problem. | Checkpointed idempotent aggregation/workflow. |
 
-Ngược lại, counter có thể vẫn hữu ích cho **số liệu thống kê/telemetry** khi ứng dụng hiểu rõ sai số có thể phát sinh do retry, có phương án reconciliation và không gắn trực tiếp với ràng buộc tài chính/nghiệp vụ.
+Conversely, counters remain useful for **statistics/telemetry** when the application understands retry-induced drift, maintains reconciliation, and does not tie counts directly to financial or strict business constraints.
 
-## 18. Triển khai production: giám sát và chính sách lỗi
+## 18. Production Deployment: Monitoring and Error Policies
 
-Một đường ghi counter cần nhiều hơn câu CQL `UPDATE ... SET count=count+1`.
+A counter write path needs more than `UPDATE ... SET count=count+1`.
 
-### Checklist cho request path
+### Request Path Checklist
 
-1. **Định danh sự kiện:** request có operation/event ID ổn định không?
-2. **Mức độ chính xác:** sai lệch do duplicate/missed updates có chấp nhận không?
-3. **Timeout:** response API nói gì khi không biết increment đã áp dụng chưa?
-4. **Retry:** driver và những tầng HTTP/queue có thể lặp không?
-5. **Idempotence:** statement có được đánh dấu non-idempotent không?
-6. **Schema:** partition key có đúng tenant/resource/time bucket không?
-7. **Tải:** hot key có cần shard không, và chi phí đọc tổng hợp ra sao?
-8. **Retention:** có quy trình xử lý bucket cũ không?
-9. **Audit:** có lưu event khi nghiệp vụ cần truy vết không?
-10. **Monitoring:** có số liệu latency, timeout, retry, mismatch và partition load không?
+1. **Event identity:** does the request carry a stable operation/event ID?
+2. **Accuracy tier:** is drift from duplicate/missed updates acceptable?
+3. **Timeout:** what does the API return when it is unknown whether the increment applied?
+4. **Retries:** can the driver and HTTP/queue layers repeat calls?
+5. **Idempotence:** is the statement marked non-idempotent?
+6. **Schema:** does the partition key cover tenant/resource/time bucket properly?
+7. **Load:** do hot keys need sharding, and what is the read aggregation cost?
+8. **Retention:** is there a process for retiring old buckets?
+9. **Auditing:** are events stored when business requires traceability?
+10. **Monitoring:** are latency, timeouts, retries, mismatches, and partition load tracked?
 
-### Metric nên theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Counter update QPS theo key/tenant | Nhận diện partition nóng. |
-| Write/read p50, p95, p99 latency | Ảnh hưởng replication, tải, compaction. |
-| Timeout và unknown-outcome rate | Rủi ro retry gây đếm thừa/thiếu. |
-| Duplicate operation IDs ở nguồn | Mức độ lặp của message/request. |
-| Mismatch giữa ledger và aggregate | Độ lệch của số đếm so với nguồn sự kiện. |
-| Số shard cần đọc mỗi truy vấn | Chi phí fan-out và độ trễ dashboard. |
-| Repair/backlog/node health | Tình trạng vận hành hệ phân tán. |
-| Retention backlog | Các bucket hết vòng đời còn tồn đọng bao nhiêu? |
+| Counter update QPS per key/tenant | Identifies hot partitions. |
+| Write/read p50, p95, p99 latency | Reflects replication, load, and compaction impact. |
+| Timeouts and unknown-outcome rate | Risk of retries causing over/undercounts. |
+| Duplicate operation IDs at source | Rate of message/request redeliveries. |
+| Ledger vs aggregate mismatch | Drift of counts relative to source events. |
+| Shards read per query | Fan-out cost and dashboard latency. |
+| Repair/backlog/node health | Distributed cluster operational state. |
+| Retention backlog | How many expired-lifecycle buckets remain pending? |
 
-Không kết luận “counter đúng tuyệt đối” chỉ vì nhiều request thử nghiệm trả `LOCAL_QUORUM` thành công; cần tạo tình huống timeout, duplicate và failover để biết giới hạn thật.
+Never conclude "counters are 100% exact" merely because test requests succeed at `LOCAL_QUORUM`; simulate timeouts, duplicates, and failovers to expose true boundaries.
 
-## 19. Lỗi thường gặp và hướng khắc phục
+## 19. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| `UPDATE ... USING TTL` lỗi | Counter không hỗ trợ TTL. | Dùng bucket/event source; không ép TTL cho counter. |
-| `TTL(views)` bị từ chối | Selector TTL không áp dụng trên counter. | Quản lý retention ở schema/ứng dụng, không đọc TTL counter. |
-| `UPDATE ... USING TIMESTAMP` lỗi | Không đặt timestamp client cho counter như regular cell. | Dùng event/audit table cho metadata nghiệp vụ. |
-| `WRITETIME(views)` lỗi | Counter không expose write timestamp như regular column. | Lưu thời gian sự kiện trong bảng regular khác. |
-| `UPDATE ... IF views < ...` lỗi | LWT/conditional update không hỗ trợ counter. | Chuyển sang regular row + version/CAS. |
-| Schema chứa counter và cột text/timestamp lỗi | Counter table không cho trộn regular non-key columns tùy ý. | Tách metadata table. |
-| `INSERT ... views = 0` lỗi | Counter không được INSERT/gán tuyệt đối. | Dùng counter UPDATE để thay đổi tương đối, không ép giá trị. |
-| Retry làm giá trị tăng hai lần | Increment non-idempotent, outcome trước không rõ. | Không retry mù quáng; operation ID và đối soát. |
-| Số đếm không bao giờ về 0 | Không có TTL/reset đơn giản trên counter. | Bucket mới, retention workflow hoặc regular state. |
-| Counter âm sau decrement | Không có guard không âm. | Chọn regular row CAS nếu invariant bắt buộc. |
-| Quota đôi khi vượt giới hạn | Kiểm tra-ghi là hai request, không phải CAS. | LWT trên regular state hoặc service điều phối. |
-| Dữ liệu giữa ledger và counter lệch | Dual writes không atomic, retry/outcome unknown. | Thiết kế nguồn sự thật và reconciliation. |
-| Read aggregate chậm | Fan-out nhiều shard/bucket hoặc hot partition. | Giới hạn scope, cache/tổng hợp phù hợp và đo tải. |
+| `UPDATE ... USING TTL` fails | Counters do not support TTL. | Use buckets/event sources; never force TTL onto counters. |
+| `TTL(views)` rejected | TTL selector does not apply to counters. | Manage retention in schema/app; do not read counter TTL. |
+| `UPDATE ... USING TIMESTAMP` fails | Cannot set client timestamps on counters like regular cells. | Use an event/audit table for business metadata. |
+| `WRITETIME(views)` fails | Counters do not expose write timestamps like regular columns. | Store event times in another regular table. |
+| `UPDATE ... IF views < ...` fails | LWT/conditional updates do not support counters. | Switch to regular row + version/CAS. |
+| Schema with counter and text/timestamp fails | Counter tables disallow mixing arbitrary regular non-key columns. | Separate metadata table. |
+| `INSERT ... views = 0` fails | Counters cannot be INSERTed/assigned absolutely. | Use counter UPDATE for relative changes, not value forcing. |
+| Retries double the value | Non-idempotent increment with unknown prior outcome. | Avoid blind retries; use operation IDs and reconciliation. |
+| Count never returns to 0 | No simple TTL/reset on counters. | New bucket, retention workflow, or regular state. |
+| Counter goes negative after decrement | No non-negative guard. | Use regular row CAS if invariant is mandatory. |
+| Quota occasionally exceeded | Check-then-write is two requests, not CAS. | LWT on regular state or coordinator service. |
+| Ledger and counter diverge | Dual writes are non-atomic, retries/unknown outcomes. | Design source of truth and reconciliation. |
+| Slow aggregate reads | High shard/bucket fan-out or hot partition. | Bound scope, cache/aggregate appropriately, and benchmark load. |
 
-### Trình tự debug
+### Debugging Order
 
-1. **Kiểm tra schema:** cột nào là `counter`, cột nào là primary key? Có regular column không hợp lệ?
-2. **Kiểm tra câu CQL:** có dùng `USING TTL`, `TIMESTAMP`, `IF` hoặc gán tuyệt đối không?
-3. **Kiểm tra driver:** statement có đánh dấu `setIdempotent(false)` và retry policy hợp lý không?
-4. **Kiểm tra chuỗi request:** có HTTP retry/queue redelivery hoặc job replay không?
-5. **Kiểm tra consistency/topology:** CL, RF, datacenter, replica/node health.
-6. **Kiểm tra yêu cầu nghiệp vụ:** có đang đòi TTL, audit, uniqueness hoặc quota chính xác từ counter không?
-7. **Kiểm tra partition/shard:** tải có tập trung vào một khóa? Query đọc tổng có bao nhiêu partition?
-8. **Đối chiếu nguồn dữ liệu:** aggregate có thể rebuild hoặc reconcile không?
+1. **Inspect schema:** which columns are `counter`, which are primary keys? Any invalid regular columns?
+2. **Inspect CQL:** does it use `USING TTL`, `TIMESTAMP`, `IF`, or absolute assignment?
+3. **Inspect driver:** is the statement marked `setIdempotent(false)` with an appropriate retry policy?
+4. **Inspect request chain:** are HTTP retries, queue redeliveries, or job replays occurring?
+5. **Inspect consistency/topology:** CL, RF, datacenter, replica/node health.
+6. **Inspect business requirements:** are you expecting TTL, auditing, uniqueness, or exact quotas from a counter?
+7. **Inspect partitions/shards:** is load concentrated on one key? How many partitions does a total read touch?
+8. **Cross-check source data:** can the aggregate be rebuilt or reconciled?
 
-Sửa lỗi đúng tầng thường quan trọng hơn tăng số retry, tăng CL hoặc thêm index.
+Fixing the right layer usually matters more than raising retry counts, increasing CL, or adding indexes.
 
-## 20. Kiểm thử các giới hạn counter
+## 20. Testing Counter Restrictions
 
-Unit test kiểm tra code bind và điều phối request là cần thiết, nhưng không thể thay thế kiểm thử **CQL trên Cassandra server thật hoặc môi trường tích hợp tương đương**.
+Unit tests checking parameter binding and request orchestration are necessary, yet cannot replace testing **CQL against a real Cassandra server or equivalent integration environment**.
 
-### Bộ ca kiểm thử
+### Test Case Suite
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Tạo bảng chỉ có khóa và counter | Schema hợp lệ trên version hỗ trợ counter. |
-| Tạo bảng trộn counter và regular timestamp | Server từ chối theo ràng buộc counter table. |
-| UPDATE `views = views + 1` | Giá trị tăng theo counter semantics. |
-| UPDATE `views = views - 1` | Giá trị giảm, không tự có guard không âm. |
-| INSERT giá trị counter tuyệt đối | Query không hợp lệ. |
-| UPDATE với `USING TTL` | Query bị từ chối, không tự hết hạn increment. |
-| `TTL(views)`/`WRITETIME(views)` | Không được dùng như regular column selectors. |
-| UPDATE với `USING TIMESTAMP` | Server từ chối cú pháp/option không hỗ trợ cho counter. |
-| UPDATE với `IF views < ...` hoặc `IF EXISTS` | Không có conditional counter update hợp lệ. |
-| Hai request `+1` khác nhau | Xem tổng thay đổi khi cả hai được xử lý. |
-| Lặp cùng request `+1` hai lần | Chứng minh non-idempotent: tổng có thể tăng hai. |
-| Fault injection timeout sau khi ghi có thể thành công | API xử lý outcome unknown, không tự retry vô hạn. |
-| Multi-DC và local quorum | Kiểm tra hành vi đọc sau ghi theo topology. |
-| 16 shard phân tán | Xem fan-out và phép tổng của nhiều partition. |
-| Event ledger có TTL | Kiểm tra event expiration **không tự trừ** counter aggregate. |
+| Create table with only keys and counters | Valid schema on counter-supporting versions. |
+| Create table mixing counters and regular timestamp | Server rejects per counter table constraints. |
+| UPDATE `views = views + 1` | Value increases per counter semantics. |
+| UPDATE `views = views - 1` | Value decreases; no built-in non-negative guard. |
+| INSERT an absolute counter value | Invalid query. |
+| UPDATE with `USING TTL` | Query rejected; increments do not auto-expire. |
+| `TTL(views)`/`WRITETIME(views)` | Cannot be used like regular column selectors. |
+| UPDATE with `USING TIMESTAMP` | Server rejects unsupported syntax/option for counters. |
+| UPDATE with `IF views < ...` or `IF EXISTS` | No valid conditional counter update. |
+| Two distinct `+1` requests | Observe total change when both are processed. |
+| Repeat the same `+1` request twice | Demonstrates non-idempotency: total can increase by two. |
+| Fault-inject timeout after likely successful write | API handles unknown outcome without infinite auto-retries. |
+| Multi-DC and local quorum | Verify read-after-write behavior per topology. |
+| 16 distributed shards | Verify fan-out and summing across multiple partitions. |
+| Event ledger with TTL | Verify event expiration **does not automatically subtract** from counter aggregates. |
 
-### Test đại diện cho việc lặp lại
+### Representative Repetition Test
 
 ```text
 Given:
-  counter views=20 (đã được tạo qua các increment)
+  counter views=20 (created via prior increments)
 
 When:
-  gửi increment +1 với key cố định
-  gửi increment +1 lần nữa cùng ý định người dùng
+  send increment +1 for fixed key
+  send increment +1 again for the same user intent
 
 Then:
-  có thể quan sát views=22
-  => request lặp gây đếm thừa, không có dedup tự động
+  views=22 may be observed
+  => repeated request causes overcounting; no automatic dedup
 ```
 
-Với test timeout, việc gây timeout ngẫu nhiên thường khó tái lập. Nên dùng fault injection/test harness kiểm soát phản hồi giữa driver và server, **không** dựa vào `Thread.sleep` hoặc giả lập `applied=false` vì counter không có trường kết quả đó.
+For timeout tests, random timeouts are hard to reproduce reliably. Use fault injection or a test harness controlling responses between driver and server—**do not** rely on `Thread.sleep` or mocking `applied=false`, since counters do not return that field.
 
-### Không lẫn kiểm thử CQL với bảo đảm nghiệp vụ
+### Do Not Confuse CQL Tests with Business Guarantees
 
-Một test chứng minh 1.000 increments đồng thời có thể tạo một số đếm hợp lý trong điều kiện tải cụ thể **không chứng minh** mọi retry, partition failure hoặc client crash trong tương lai sẽ không gây duplicate/missed events. Chất lượng của aggregate cần được đánh giá theo hợp đồng thực tế và chiến lược đối soát.
+A test proving 1,000 concurrent increments yield a plausible count under specific load conditions **does not prove** future retries, partition failures, or client crashes will never cause duplicate/missed events. Aggregate quality must be evaluated against real contracts and reconciliation strategies.
 
-## 21. Bài tập vận dụng
+## 21. Applied Exercises
 
-**Câu 1 — TTL.** Team viết `UPDATE counter SET views=views+1 USING TTL 3600` với ý định mỗi lượt xem tự hết hạn sau một giờ. Vấn đề nằm ở đâu?
+**Question 1 — TTL.** A team writes `UPDATE counter SET views=views+1 USING TTL 3600` intending each view to expire after one hour. What is the problem?
 
-**Gợi ý:** Counter không hỗ trợ TTL cho increment. Muốn cửa sổ một giờ, dùng bucket/sự kiện và tổng hợp phù hợp; không gắn TTL trực tiếp lên counter.
+**Hint:** Counters do not support TTL for increments. For a one-hour window, use buckets/events and aggregate properly; never attach TTL directly to counters.
 
-**Câu 2 — WRITETIME.** Một quản trị viên muốn dùng `WRITETIME(views)` để biết ai đã tăng lượt xem cuối cùng. Có phù hợp không?
+**Question 2 — WRITETIME.** An administrator wants to use `WRITETIME(views)` to find out who incremented views last. Is this appropriate?
 
-**Gợi ý:** Không. WRITETIME không áp dụng trên counter, và ngay cả regular write timestamp cũng không chứa actor. Cần audit/event record.
+**Hint:** No. WRITETIME does not apply to counters, and even regular write timestamps do not record actors. You need an audit/event record.
 
-**Câu 3 — Gán về 0.** Giao diện cần reset thống kê vào nửa đêm. Có thể dùng `SET views=0` trên counter không?
+**Question 3 — Reset to 0.** A UI needs stats reset at midnight. Can `SET views=0` be used on a counter?
 
-**Gợi ý:** Không. Dùng key bucket ngày mới/generation mới hoặc chọn regular state với protocol phù hợp. Đừng xóa rồi tái sử dụng counter key cũ tùy tiện.
+**Hint:** No. Use a new daily bucket key/new generation or choose regular state with an appropriate protocol. Never arbitrarily delete and reuse old counter keys.
 
-**Câu 4 — IF.** Một API muốn chặn increment thứ 1001 bằng `IF views < 1000`. Vì sao không viết được trực tiếp trên counter?
+**Question 4 — IF.** An API wants to block the 1,001st increment using `IF views < 1000`. Why can't this be written directly on a counter?
 
-**Gợi ý:** Counter không hỗ trợ conditional update/LWT. Chọn regular row + version/CAS hoặc service điều phối nếu cần chặn chính xác.
+**Hint:** Counters do not support conditional updates/LWT. Choose regular rows + version/CAS or a coordination service if exact blocking is required.
 
-**Câu 5 — Timeout.** Counter +1 bị timeout, nhưng có thể đã được áp dụng. Gửi lại ngay có an toàn không?
+**Question 5 — Timeout.** Counter +1 timed out, yet may have been applied. Is it safe to resend immediately?
 
-**Gợi ý:** Không. Increment non-idempotent. Cần xử lý outcome unknown theo mức độ chính xác và idempotency/reconciliation của hệ thống.
+**Hint:** No. Increments are non-idempotent. Handle unknown outcomes according to your system's accuracy, idempotency, and reconciliation model.
 
-**Câu 6 — Idempotency.** Đặt `setIdempotent(false)` đã bảo đảm HTTP gateway không gửi request lại chưa?
+**Question 6 — Idempotency.** Does setting `setIdempotent(false)` guarantee an HTTP gateway will not resend the request?
 
-**Gợi ý:** Chưa. Đây là metadata của statement cho driver; tầng HTTP, queue hoặc ứng dụng vẫn có thể retry.
+**Hint:** No. That is statement metadata for the driver; HTTP layers, queues, or applications can still retry.
 
-**Câu 7 — Dual write.** Service tạo `operation_id` bằng LWT rồi crash trước khi tăng counter. Có thể nói operation đã được áp dụng đúng một lần không?
+**Question 7 — Dual write.** A service creates `operation_id` via LWT and then crashes before incrementing the counter. Can we say the operation applied exactly once?
 
-**Gợi ý:** Không. Dấu operation tồn tại nhưng aggregate có thể thiếu increment. Hai bảng/partition không tự commit cùng nhau.
+**Hint:** No. The operation marker exists while the aggregate may be missing the increment. Two tables/partitions do not commit together automatically.
 
-**Câu 8 — Nonnegative.** Có thể dựa vào counter và một lần SELECT trước UPDATE để bảo đảm số lượng không bao giờ âm không?
+**Question 8 — Non-negative.** Can you rely on a counter plus a SELECT before UPDATE to guarantee a count never goes negative?
 
-**Gợi ý:** Không. Hai client có thể cùng thấy giá trị cũ; SELECT+UPDATE không thành CAS.
+**Hint:** No. Two clients can observe the same stale value; SELECT+UPDATE does not form CAS.
 
-**Câu 9 — Sharding.** Chia counter thành 16 shard có sửa được non-idempotent retry không?
+**Question 9 — Sharding.** Does splitting a counter into 16 shards fix non-idempotent retries?
 
-**Gợi ý:** Không. Nó giảm tập trung tải khi phân phối đúng, nhưng mỗi phép tăng ở từng shard vẫn có thể bị lặp.
+**Hint:** No. It reduces load concentration when distributed well, yet every increment on each shard can still be repeated.
 
-**Câu 10 — Thống kê ngày.** Dùng `view_day` để đếm theo ngày có nghĩa counter của ngày cũ tự hết hạn không?
+**Question 10 — Daily stats.** Does using `view_day` to count by day mean old days' counters automatically expire?
 
-**Gợi ý:** Không. Bucket giúp tách số liệu theo thời gian; retention cần chính sách riêng.
+**Hint:** No. Buckets separate counts over time; retention requires a separate policy.
 
-**Câu 11 — Regular table.** Một quota phải kiểm tra version rồi giảm số lượt còn lại. Có thể dùng `IF version = ?` trên một bảng regular với `bigint remaining` không?
+**Question 11 — Regular table.** A quota must check a version and decrement remaining uses. Can you use `IF version = ?` on a regular table with `bigint remaining`?
 
-**Gợi ý:** Có thể dùng LWT phù hợp, nhưng vẫn phải đọc lại và tính lại khi conflict, xử lý timeout/idempotency và không bỏ qua những writer khác.
+**Hint:** Suitable LWT can be used, though you still must re-read and recompute on conflict, handle timeouts/idempotency, and ensure no other writer bypasses the protocol.
 
-**Câu 12 — Consistency.** Đặt `LOCAL_QUORUM` cho counter write có chứng minh request chỉ được cộng một lần và DC khác thấy ngay không?
+**Question 12 — Consistency.** Does setting `LOCAL_QUORUM` on a counter write prove the request only incremented once and another DC sees it immediately?
 
-**Gợi ý:** Không. Nó quy định mức xác nhận replica cục bộ; không giải quyết dedup, idempotency hoặc giao quorum xuyên DC.
+**Hint:** No. It sets local replica acknowledgment requirements; it does not solve dedup, idempotency, or cross-DC quorum intersection.
 
-## Tổng kết
+## Summary
 
-**Counter trong Apache Cassandra là kiểu dữ liệu cho phép tăng/giảm giá trị theo phép cập nhật tương đối**, không phải regular `bigint` với thêm vài toán tử. Vì có ngữ nghĩa đặc biệt, **counter không hỗ trợ TTL, write timestamp tường minh kiểu `USING TIMESTAMP` và conditional update/LWT với `IF`**; các hàm `TTL(counter)` và `WRITETIME(counter)` cũng không phải công cụ chẩn đoán hợp lệ cho counter.
+**A counter in Apache Cassandra is a data type allowing relative increments/decrements**, not a regular `bigint` with extra operators. Because of its specialized semantics, **counters do not support TTL, explicit write timestamps like `USING TIMESTAMP`, or conditional updates/LWT with `IF`**; `TTL(counter)` and `WRITETIME(counter)` are likewise invalid diagnostic tools for counters.
 
-Giới hạn quan trọng nhất trong ứng dụng phân tán là **increment không idempotent**. Một request timeout có thể đã được áp dụng; gửi lại tùy tiện gây đếm thừa. `COUNTER BATCH`, `LOCAL_QUORUM` và việc đánh dấu statement non-idempotent chỉ xử lý những khía cạnh riêng, **không biến counter thành transaction chính xác với khử trùng lặp**.
+The most critical restriction in distributed applications is that **increments are non-idempotent**. A timed-out request may already have applied; arbitrary resending causes overcounting. `COUNTER BATCH`, `LOCAL_QUORUM`, and marking statements non-idempotent only address specific aspects—**they do not turn counters into exact deduplicated transactions**.
 
-Trong module `SPRING_DATA_CASSANDRA`, hãy dùng CQL/`CqlSession` rõ ràng cho increment; thiết kế **partition key, time bucket và shard** theo workload; theo dõi latency, retry và độ lệch aggregate. Khi cần **TTL cho từng sự kiện, timestamp/audit, uniqueness, quota không âm hoặc cập nhật có điều kiện**, hãy chuyển sang **regular tables, LWT/CAS, event ledger hoặc hệ điều phối phù hợp**. Repository, `CassandraTemplate` và driver là những cách truy cập dữ liệu; tính đúng đắn cuối cùng phụ thuộc vào mô hình dữ liệu và protocol nghiệp vụ đã chọn.
+In the `SPRING_DATA_CASSANDRA` module, use explicit CQL/`CqlSession` for increments; design **partition keys, time buckets, and shards** around workloads; and monitor latency, retries, and aggregate drift. Whenever you need **per-event TTL, timestamps/auditing, uniqueness, non-negative quotas, or conditional updates**, switch to **regular tables, LWT/CAS, event ledgers, or an appropriate coordinator**. Repositories, `CassandraTemplate`, and drivers are data-access tools; ultimate correctness depends on the data model and business protocol you choose.

@@ -1,18 +1,18 @@
-# Giới hạn đồ thị được tải bằng mô hình, projection hoặc Cypher
+# Limiting the Loaded Graph with Modeling, Projections, or Cypher
 
-Một entity trong Spring Data Neo4j có thể liên kết với nhiều node khác, và mỗi node liên quan lại có thể tiếp tục liên kết đến những phần khác của đồ thị. Nếu một màn hình chỉ cần mã đơn hàng, trạng thái và tên khách hàng nhưng ứng dụng tải cả sản phẩm, lịch sử giao dịch, đánh giá và các quan hệ lân cận, chi phí truy vấn, truyền dữ liệu và ánh xạ object sẽ tăng không cần thiết.
+An entity in Spring Data Neo4j can connect to many other nodes, and each related node can continue linking to other parts of the graph. If a screen only needs an order ID, status, and customer name, yet the application loads products, transaction history, reviews, and neighboring relationships, query cost, data transfer, and object mapping overhead grow unnecessarily.
 
-Spring Data Neo4j (SDN) cung cấp ba cách chính để kiểm soát phần đồ thị cần tải:
+Spring Data Neo4j (SDN) provides three main ways to control how much of the graph gets loaded:
 
-1. **Mô hình entity và aggregate boundary:** định nghĩa ranh giới tải ngay trên domain model.
-2. **Projection:** khai báo đúng property và relationship mà một use case cần đọc.
-3. **Custom Cypher:** quyết định tường minh node, relationship và record được trả về.
+1. **Entity modeling and aggregate boundaries:** define loading boundaries directly on the domain model.
+2. **Projections:** declare only the properties and relationships a use case needs to read.
+3. **Custom Cypher:** explicitly decide which nodes, relationships, and records are returned.
 
-Các cách này có thể kết hợp. Mục tiêu là trả đủ dữ liệu cho nghiệp vụ hiện tại, đồng thời tránh hydrate những nhánh không được sử dụng.
+These approaches can be combined. The goal is to return sufficient data for the current business need while avoiding hydrating unused branches.
 
-## 1. Vì sao tải quá nhiều đồ thị làm giảm hiệu năng?
+## 1. Why Does Over-Fetching the Graph Hurt Performance?
 
-Giả sử mô hình đơn hàng có cấu trúc:
+Suppose an order model has the following structure:
 
 ```text
 PurchaseOrder
@@ -24,24 +24,24 @@ PurchaseOrder
   └── OrderEvent
 ```
 
-Một màn hình danh sách đơn hàng có thể chỉ cần `orderId`, `status`, `createdAt` và tên khách hàng. Nếu truy vấn tải mọi quan hệ đã khai báo trên entity, dữ liệu có thể mở rộng thành nhiều node và relationship cho mỗi đơn hàng.
+An order list screen might only need `orderId`, `status`, `createdAt`, and the customer's name. If a query loads every relationship declared on the entity, the data can expand into many nodes and relationships per order.
 
-Việc tải dư thừa gây ra nhiều loại chi phí:
+Over-fetching introduces several types of cost:
 
-- Database phải tìm và đọc thêm node, relationship cùng property.
-- Kết quả trả về lớn hơn, làm tăng lượng dữ liệu truyền qua Bolt.
-- SDN phải tạo thêm object Java, collection và relationship properties.
-- Bộ nhớ heap tăng khi nhiều request cùng tải các graph lớn.
-- JSON response có thể chứa dữ liệu mà client không sử dụng.
-- Khi mô hình có quan hệ hai chiều hoặc vòng lặp, số nhánh được xét có thể tăng mạnh.
+- The database has to locate and read extra nodes, relationships, and properties.
+- Larger results increase the payload transmitted over Bolt.
+- SDN must instantiate more Java objects, collections, and relationship properties.
+- Heap memory rises when concurrent requests load large graphs.
+- JSON responses may contain data the client never uses.
+- When the model contains bidirectional relationships or cycles, the number of branches considered can grow sharply.
 
-Vì vậy, hiệu năng không chỉ phụ thuộc vào số node gốc được tìm thấy. Cần quan tâm cả số node/relationship được hydrate cho mỗi node gốc và độ rộng của từng record kết quả.
+Therefore, performance does not depend solely on how many root nodes are found. You must also consider how many nodes/relationships are hydrated per root node and the width of each result record.
 
-## 2. SDN ánh xạ các quan hệ được khai báo trong mô hình
+## 2. SDN Maps Relationships Declared in the Model
 
-SDN dùng metadata của entity để xây dựng truy vấn và ánh xạ kết quả. Một field có `@Relationship` cho biết entity có một nhánh quan hệ cần được xử lý khi mapping.
+SDN uses entity metadata to build queries and map results. A field annotated with `@Relationship` signals that the entity has a relationship branch to process during mapping.
 
-Ví dụ mô hình đơn giản:
+Simple model example:
 
 ```java
 import java.time.Instant;
@@ -71,38 +71,38 @@ public class PurchaseOrder {
 }
 ```
 
-`OrderLine` có thể tiếp tục tham chiếu `Product`, còn `Customer` có thể tham chiếu các đơn hàng khác. SDN không áp dụng một con số depth cố định cho mọi truy vấn như cách một số phiên bản Neo4j-OGM cũ từng làm. Việc tạo graph mapping dựa trên các quan hệ trong mô hình và các giới hạn được khai báo.
+`OrderLine` may in turn reference `Product`, while `Customer` may reference other orders. SDN does not apply a fixed depth number across every query the way some older Neo4j-OGM versions did. Graph mapping construction is driven by the relationships in the model and the declared boundaries.
 
-Vì vậy, không lấy `@Depth` trong ví dụ Neo4j-OGM cũ làm cấu hình giới hạn graph cho SDN hiện đại. Trong SDN, hãy dùng aggregate boundary, projection hoặc custom query theo đúng use case.
+Accordingly, do not treat `@Depth` from legacy Neo4j-OGM examples as the graph-limiting configuration in modern SDN. In SDN, use aggregate boundaries, projections, or custom queries tailored to the use case.
 
-Đây là điểm quan trọng khi thiết kế entity: thêm một quan hệ hai chiều để tiện điều hướng trong Java cũng có thể mở rộng graph mà SDN cần xét khi đọc. Chỉ khai báo các hướng điều hướng thật sự cần cho domain model; không thêm quan hệ ngược chỉ vì muốn truy cập tiện hơn ở một màn hình.
+This is a key design point for entities: adding a bidirectional relationship for convenience in Java can also expand the graph SDN traverses when reading. Only declare navigation directions truly needed by the domain model; do not add reverse relationships merely for convenience on a single screen.
 
-## 3. Chọn hướng quan hệ trong mô hình một cách có chủ đích
+## 3. Choosing Relationship Directions Deliberately in the Model
 
-Neo4j relationship có hướng, còn `@Relationship` của SDN mặc định là `OUTGOING`. Hãy khai báo hướng dựa trên cách domain model điều hướng.
+Neo4j relationships are directed, and SDN's `@Relationship` defaults to `OUTGOING`. Declare directions based on how the domain model navigates.
 
-Ví dụ, nếu `PurchaseOrder` là aggregate root và nghiệp vụ thường đi từ đơn hàng đến khách hàng, có thể chỉ khai báo:
+For example, if `PurchaseOrder` is the aggregate root and business flows typically go from order to customer, you can declare only:
 
 ```java
 @Relationship(type = "PLACED_BY", direction = Relationship.Direction.OUTGOING)
 private Customer customer;
 ```
 
-Không nhất thiết phải thêm một collection `orders` ở `Customer` nếu ứng dụng có thể truy vấn đơn hàng bằng repository riêng:
+You do not necessarily need an `orders` collection on `Customer` if the application can query orders through a dedicated repository method:
 
 ```java
 List<PurchaseOrder> findByCustomer_CustomerId(String customerId);
 ```
 
-Một mô hình hai chiều có thể khiến SDN tiếp tục xét các quan hệ được khai báo ở phía đối diện. Nếu `PurchaseOrder -> Customer` và `Customer -> PurchaseOrder` đều được mapping, một lần đọc có thể mở rộng sang nhiều đơn hàng khác của cùng khách hàng.
+A bidirectional model can cause SDN to keep traversing relationships declared on the opposite side. If both `PurchaseOrder -> Customer` and `Customer -> PurchaseOrder` are mapped, a single read could expand into many other orders belonging to the same customer.
 
-Điều này không có nghĩa mọi quan hệ hai chiều đều sai. Hãy dùng hai chiều khi domain thực sự cần điều hướng ở cả hai phía và đã xác định rõ phạm vi tải. Nếu chỉ cần một hướng trong một use case, query hoặc projection có thể giới hạn kết quả.
+This does not mean every bidirectional relationship is wrong. Use bidirectional relationships when the domain genuinely needs navigation from both sides and the loading scope is well-defined. If a use case only needs one direction, a query or projection can restrict the results.
 
-## 4. Đặt aggregate boundary bằng @Node
+## 4. Setting Aggregate Boundaries with @Node
 
-Khi một loại entity thường được tham chiếu từ aggregate khác nhưng không cần tải toàn bộ nội dung, SDN cho phép khai báo `aggregateBoundary` trên `@Node`.
+When an entity type is often referenced from another aggregate without needing its full contents loaded, SDN lets you declare `aggregateBoundary` on `@Node`.
 
-Ví dụ, một đơn hàng có liên kết tới `Customer` và `Product`, nhưng khi tải aggregate `PurchaseOrder` ta chỉ cần identity của các node này:
+For instance, an order links to `Customer` and `Product`, yet when loading the `PurchaseOrder` aggregate we only need the identities of those nodes:
 
 ```java
 import java.util.Set;
@@ -127,30 +127,30 @@ public class PurchaseOrder {
 }
 ```
 
-Khi `Customer` hoặc `Product` được gặp như một aggregate boundary trong graph của entity này, SDN chỉ cần ID của entity tại ranh giới đó; nó không tiếp tục theo các relationship của entity đó và không tải các property khác của nó theo đường mapping này.
+When `Customer` or `Product` is encountered as an aggregate boundary within this entity's graph, SDN only requires the ID of the entity at that boundary; it does not follow that entity's relationships or load its other properties along this mapping path.
 
-`aggregateBoundary` nhận một hoặc nhiều class. Đây là giới hạn mapping ở cấp entity model, phù hợp khi một số loại node thường đóng vai trò tham chiếu giữa các aggregate. Nó không phải bộ lọc quyền truy cập và không xóa relationship khỏi database.
+`aggregateBoundary` accepts one or more classes. It is a mapping boundary at the entity-model level, ideal when certain node types serve mainly as cross-aggregate references. It is not an access-control filter and does not delete relationships from the database.
 
-Nếu một màn hình cần thêm `customer.name`, hãy dùng projection hoặc truy vấn riêng cho use case đó. Interface projection có thể mô tả một góc nhìn rộng hơn aggregate boundary đã khai báo. Vì vậy, hãy xem aggregate boundary là mặc định cho mapping aggregate, còn projection là hợp đồng dữ liệu cụ thể của từng truy vấn.
+If a screen also needs `customer.name`, use a projection or dedicated query for that use case. An interface projection can describe a wider view than the declared aggregate boundary. Therefore, treat the aggregate boundary as the default for aggregate mapping, and projections as the specific data contract for individual queries.
 
-## 5. Khi nào nên dùng aggregate boundary?
+## 5. When Should You Use an Aggregate Boundary?
 
-Aggregate boundary hữu ích khi:
+An aggregate boundary is helpful when:
 
-- Một entity được tham chiếu từ nhiều aggregate nhưng chỉ cần identity trong phần lớn thao tác.
-- Một node có nhiều quan hệ lân cận và không nên được mở rộng trong mọi lần đọc.
-- Domain model có các nhánh lớn, ví dụ `Customer`, `Product`, `Organization` hoặc `Catalog`.
-- Muốn giới hạn cả việc tải và ranh giới persistence theo cấu trúc aggregate.
+- An entity is referenced by multiple aggregates, but only its identity is needed in most operations.
+- A node has many neighboring relationships and should not be expanded on every read.
+- The domain model has large subgraphs, such as `Customer`, `Product`, `Organization`, or `Catalog`.
+- You want to bound both loading and persistence boundaries along aggregate structure lines.
 
-Không nên đặt boundary cho một type nếu hầu hết use case cần đọc các property hoặc relationship của nó. Trong trường hợp đó, projection cụ thể thường linh hoạt hơn.
+Avoid placing a boundary on a type if most use cases need to read its properties or relationships. In that scenario, explicit projections are usually more flexible.
 
-Aggregate boundary cũng không thay thế việc thiết kế query. Nếu custom Cypher tự trả thêm node/relationship hoặc DTO có thêm dữ liệu, phần dữ liệu được query tường minh vẫn phải tuân theo câu lệnh đó.
+An aggregate boundary also does not replace query design. If custom Cypher explicitly returns extra nodes/relationships or a DTO asks for extra fields, the explicitly queried data still obeys that query.
 
-## 6. Dùng interface projection để chỉ đọc các property cần thiết
+## 6. Using Interface Projections to Read Only Needed Properties
 
-Projection định nghĩa một góc nhìn hẹp hơn entity. Interface projection chỉ khai báo các accessor cần dùng. SDN dùng tên accessor để xác định property tương ứng trong domain model và có thể giới hạn property/relationship được truyền qua wire.
+A projection defines a narrower view than the full entity. An interface projection declares only the accessors required. SDN uses accessor names to resolve the matching properties in the domain model and can limit which properties/relationships are sent over the wire.
 
-Ví dụ màn hình danh sách đơn hàng chỉ cần mã, trạng thái và tên khách hàng:
+Example: an order list screen that only needs the ID, status, and customer name:
 
 ```java
 public interface OrderCard {
@@ -181,13 +181,13 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`OrderCard` không khai báo `lines`, `payments` hoặc các relationship khác. Nested projection `CustomerCard` chỉ yêu cầu `name`. Vì vậy, SDN có thể tạo truy vấn chỉ lấy phần dữ liệu mà projection cần.
+`OrderCard` does not declare `lines`, `payments`, or other relationships. The nested `CustomerCard` projection only asks for `name`. Consequently, SDN can generate a query fetching only the data required by the projection.
 
-Interface projection là proxy đọc dựa trên entity gốc. Tên accessor phải khớp property trong domain model; nếu property là `customer`, accessor phải là `getCustomer()`. Nested projection có thể tiếp tục giới hạn các property ở node liên quan.
+An interface projection is a read proxy backed by the root entity. Accessor names must match properties in the domain model; if the property is `customer`, the accessor must be `getCustomer()`. Nested projections can further restrict properties on related nodes.
 
-## 7. Projection nhiều cấp để giới hạn từng nhánh
+## 7. Multi-Level Projections to Bound Each Branch
 
-Nếu một màn hình cần thông tin đơn hàng, một phần dòng hàng và tên sản phẩm, hãy mô tả từng cấp:
+If a screen needs order details, part of the order lines, and product names, describe each level:
 
 ```java
 import java.util.List;
@@ -212,21 +212,21 @@ public interface OrderDetailView {
 }
 ```
 
-Projection này biểu diễn ba cấp dữ liệu:
+This projection specifies three levels of data:
 
-1. `PurchaseOrder`: chỉ `orderId` và `status`.
-2. `OrderLine`: chỉ `quantity` và quan hệ `product`.
-3. `Product`: chỉ `sku` và `name`.
+1. `PurchaseOrder`: only `orderId` and `status`.
+2. `OrderLine`: only `quantity` and the `product` relationship.
+3. `Product`: only `sku` and `name`.
 
-SDN hỗ trợ multi-level projection và tạo truy vấn theo cấu trúc lồng nhau. Projection logic không đi theo chu trình vô hạn nếu mô hình có quan hệ vòng; nó tạo query không chu trình theo projection đã khai báo.
+SDN supports multi-level projections and builds queries matching the nested structure. Projection logic does not loop infinitely if the model has cyclic relationships; it generates an acyclic query shaped by the declared projection.
 
-Các lớp `@RelationshipProperties` cũng là một phần của mapping graph. Nếu relationship có property như `quantity`, `unitPrice` hoặc `addedAt`, hãy đưa các trường cần thiết vào nested projection tương ứng.
+`@RelationshipProperties` classes are also part of graph mapping. If a relationship carries properties like `quantity`, `unitPrice`, or `addedAt`, include the needed fields in the corresponding nested projection.
 
-## 8. Projection kín và projection mở
+## 8. Closed vs. Open Projections
 
-Projection kín (closed projection) chỉ khai báo accessor ánh xạ tới property của domain type. SDN biết chính xác dữ liệu mà projection cần và có thể tối ưu query.
+A closed projection declares only accessors that map directly to properties of the domain type. SDN knows the exact data required by the projection and can optimize the query.
 
-Ví dụ:
+Example:
 
 ```java
 public interface CustomerNameView {
@@ -235,13 +235,13 @@ public interface CustomerNameView {
 }
 ```
 
-Projection mở (open projection) có thể dùng biểu thức như `@Value`/SpEL để tính property từ target. Vì biểu thức có thể truy cập các field khác của target, framework khó xác định chính xác tập property cần tải. Nếu mục tiêu chính là giảm dữ liệu đọc, ưu tiên closed projection và tính giá trị dẫn xuất sau khi đã nhận đúng các trường cần thiết.
+An open projection can use expressions like `@Value`/SpEL to compute properties from `target`. Because the expression might access other fields on `target`, the framework cannot reliably narrow down the exact subset of properties to load. If your primary goal is minimizing read data, prefer closed projections and compute derived values after fetching only the required fields.
 
-Nếu phép tính cần nhiều dữ liệu hoặc quy tắc phức tạp, cân nhắc DTO projection hoặc custom query thay vì nhúng logic lớn trong SpEL.
+If the computation requires lots of data or complex rules, consider a DTO projection or a custom query instead of embedding heavy logic in SpEL.
 
-## 9. Dùng DTO projection cho response có cấu trúc cố định
+## 9. Using DTO Projections for Fixed-Structure Responses
 
-DTO phù hợp khi API cần một cấu trúc trả về rõ ràng, không cần proxy tới entity. Java record là cách ngắn gọn để định nghĩa DTO:
+DTOs fit well when an API needs a clear return structure without proxying an entity. A Java record is a concise way to define a DTO:
 
 ```java
 import java.time.Instant;
@@ -253,11 +253,11 @@ public record OrderListItem(
 ) {}
 ```
 
-Nếu query được tạo từ repository domain model, các property domain và relationship được xác định theo metadata. Với custom query, DTO có thể nhận thêm property từ record trả về. Tên property bổ sung phải khớp chính xác với tên alias trong kết quả; kiểu dữ liệu phải là kiểu đơn giản mà SDN hỗ trợ hoặc persistent entity đã biết. Collection của các kiểu phù hợp được hỗ trợ, nhưng không nên thiết kế DTO projection với `Map` như một property bổ sung.
+If the query is derived from the repository domain model, domain properties and relationships are determined from metadata. With a custom query, a DTO can receive extra properties from the returned record. Extra property names must match the result alias names exactly; data types must be simple types supported by SDN or known persistent entities. Collections of supported types are supported, but avoid designing DTO projections with a `Map` as an extra property.
 
-Ví dụ DTO nhận số dòng hàng từ custom query:
+Example of a DTO receiving a line count from a custom query:
 
-Thêm phương thức sau vào `PurchaseOrderRepository` đã khai báo ở phần interface projection:
+Add the following method to the `PurchaseOrderRepository` declared in the interface projection section:
 
 ```java
 import java.util.Optional;
@@ -281,11 +281,11 @@ public record OrderSummary(
 ) {}
 ```
 
-Trong ví dụ này, `orderId` và `status` được lấy từ node `o`; `lineCount` là property bổ sung lấy từ record. Alias `lineCount` phải trùng tên component DTO. Nếu alias khác chữ hoa/thường hoặc tên, SDN không thể tự đoán ý định.
+In this example, `orderId` and `status` come from node `o`; `lineCount` is an extra property populated from the record. The alias `lineCount` must match the DTO component name. If the alias differs in casing or name, SDN cannot guess the intent.
 
-## 10. Projection động khi nhiều use case dùng chung finder
+## 10. Dynamic Projections When Multiple Use Cases Share a Finder
 
-Nếu một điều kiện tìm kiếm cần trả về nhiều dạng dữ liệu, có thể dùng dynamic projection:
+If a single search criterion needs to return multiple shapes of data, you can use dynamic projections:
 
 ```java
 import java.util.List;
@@ -293,7 +293,7 @@ import java.util.List;
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ```
 
-Đây là method bổ sung vào `PurchaseOrderRepository` ở phần 6; nó cho phép truyền kiểu projection tại thời điểm gọi. Ví dụ:
+This method extends `PurchaseOrderRepository` from Section 6; it lets callers pass the projection type at call time. Example:
 
 ```java
 List<PurchaseOrder> fullOrders = repository.findByStatus("OPEN", PurchaseOrder.class);
@@ -303,13 +303,13 @@ List<OrderCard> cards = repository.findByStatus("OPEN", OrderCard.class);
 List<OrderListItem> items = repository.findByStatus("OPEN", OrderListItem.class);
 ```
 
-Dynamic projection hữu ích khi các màn hình cần những tập property khác nhau nhưng dùng cùng điều kiện lọc. Dù vậy, không nên tạo quá nhiều kiểu projection gần giống nhau nếu chúng không đại diện cho một hợp đồng dữ liệu có ý nghĩa.
+Dynamic projections are useful when screens need different property subsets under the same filter criteria. Still, avoid creating excessive nearly-identical projection types unless they represent meaningful data contracts.
 
-## 11. Dùng custom Cypher khi cần kiểm soát chính xác graph
+## 11. Using Custom Cypher for Precise Graph Control
 
-Projection là lựa chọn tốt khi query có thể được sinh từ domain model. Khi cần pattern phức tạp, giới hạn số relationship, lọc theo property ở node liên quan hoặc kết hợp nhiều nhánh, custom Cypher cho phép chỉ định rõ phần graph cần trả về.
+Projections work well when queries can be generated from the domain model. When you need complex patterns, relationship limits, filtering on related node properties, or combining multiple branches, custom Cypher lets you specify the exact subgraph to return.
 
-Ví dụ chỉ tải một đơn hàng và các dòng hàng trực tiếp:
+Example: loading only an order and its direct order lines:
 
 ```java
 import java.util.Optional;
@@ -325,22 +325,22 @@ import org.springframework.data.repository.query.Param;
 Optional<PurchaseOrder> findOrderWithLines(@Param("orderId") String orderId);
 ```
 
-Query trả node gốc `o`, các relationship `CONTAINS` và node `OrderLine` trong một record. SDN dùng các node/relationship được trả về để hydrate phần graph tương ứng với entity.
+The query returns the root node `o`, the `CONTAINS` relationships, and `OrderLine` nodes in a single record. SDN uses the returned nodes/relationships to hydrate the matching part of the entity graph.
 
-Nếu chỉ trả `o`, các relationship không có trong record không được hydrate từ query đó. Đây là cách có chủ đích để giảm graph, nhưng kết quả là một entity chỉ được tải một phần. Không giả định object đó chứa toàn bộ quan hệ trong database.
+If you only return `o`, relationships omitted from the record are not hydrated by that query. This is an intentional way to shrink the loaded graph, resulting in a partially loaded entity. Do not assume that object contains all relationships present in the database.
 
-## 12. Vì sao cần collect relationship và node?
+## 12. Why Collect Relationships and Nodes?
 
-SDN xử lý kết quả custom query theo record. Với một root node có nhiều relationship, query dạng:
+SDN processes custom query results record by record. For a root node with multiple relationships, a query like:
 
 ```cypher
 MATCH (o:PurchaseOrder {orderId: $orderId})-[r:CONTAINS]->(line:OrderLine)
 RETURN o, r, line
 ```
 
-có thể trả nhiều record cho cùng một `PurchaseOrder`, mỗi record chứa một dòng hàng. Nếu map trực tiếp, root node có thể lặp lại và graph không được tổng hợp như mong muốn.
+can return multiple records for the same `PurchaseOrder`, each holding one order line. If mapped directly, the root node can repeat and the graph will not assemble as intended.
 
-Để có một record cho mỗi root node, hãy gom relationship và node liên quan:
+To get one record per root node, collect the relationships and related nodes:
 
 ```cypher
 MATCH (o:PurchaseOrder {orderId: $orderId})
@@ -348,13 +348,13 @@ OPTIONAL MATCH (o)-[r:CONTAINS]->(line:OrderLine)
 RETURN o, collect(r) AS lineRelationships, collect(line) AS lines
 ```
 
-Kết quả chỉ có một record cho đơn hàng đó. `collect()` bỏ qua giá trị null do `OPTIONAL MATCH`, vì vậy đơn hàng không có dòng hàng vẫn có thể được trả về với các collection rỗng.
+The result has just one record for that order. `collect()` ignores null values produced by `OPTIONAL MATCH`, so an order with no lines can still be returned with empty collections.
 
-Khi custom query trả về nhiều root node, cần bảo đảm mỗi root node chỉ xuất hiện một lần trong kết quả sau khi gom các nhánh tương ứng.
+When a custom query returns multiple root nodes, ensure each root node appears only once in the result after collecting its respective branches.
 
-## 13. Tránh Cartesian product khi tải nhiều nhánh
+## 13. Avoiding Cartesian Products When Loading Multiple Branches
 
-Giả sử một đơn hàng có 4 dòng hàng và 3 lần thanh toán. Nếu cùng lúc `MATCH` cả hai nhánh:
+Suppose an order has 4 order lines and 3 payments. If both branches are matched together:
 
 ```cypher
 MATCH (o:PurchaseOrder {orderId: $orderId})
@@ -365,9 +365,9 @@ RETURN o,
        collect(paymentRel), collect(payment)
 ```
 
-hai nhánh có thể nhân số dòng trung gian thành 4 × 3 trước khi `collect`, tạo dữ liệu lặp và tốn tài nguyên. `collect(DISTINCT ...)` có thể loại một số bản ghi trùng, nhưng không loại bỏ chi phí của tích Descartes đã hình thành.
+the two branches can multiply intermediate rows to 4 × 3 before `collect`, duplicating data and wasting resources. `collect(DISTINCT ...)` may remove duplicates afterward, but it does not eliminate the cost of building the Cartesian product first.
 
-Hãy tách các nhánh độc lập thành subquery để mỗi nhánh được gom riêng:
+Separate independent branches into subqueries so each branch is collected independently:
 
 ```cypher
 MATCH (o:PurchaseOrder {orderId: $orderId})
@@ -388,11 +388,11 @@ RETURN o,
        paymentRelationships, payments
 ```
 
-Mỗi subquery trả một record chứa collection của nhánh tương ứng, tránh nhân chéo giữa các collection. Dùng tên alias rõ ràng để dễ kiểm tra kết quả và mapping.
+Each subquery returns one record containing that branch's collections, preventing cross-multiplication between collections. Use clear aliases to inspect results and mapping easily.
 
-## 14. Truy vấn sâu hơn nhưng chỉ lấy một nhánh có giới hạn
+## 14. Querying Deeper While Taking Only a Bounded Branch
 
-Nếu use case cần đơn hàng, dòng hàng và sản phẩm nhưng không cần toàn bộ graph của sản phẩm, hãy giới hạn đường đi:
+If a use case needs orders, order lines, and products without loading the entire product graph, bound the path:
 
 ```cypher
 MATCH (o:PurchaseOrder {orderId: $orderId})
@@ -405,15 +405,15 @@ RETURN o,
        collect(product)
 ```
 
-Query này chỉ yêu cầu các node/relationship trên nhánh đã nêu. Nó không tìm những đơn hàng khác của khách hàng, các sản phẩm cùng danh mục hoặc các đánh giá sản phẩm nếu các pattern đó không có trong query.
+This query only requests nodes/relationships along the specified path. It does not fetch the customer's other orders, products in the same category, or product reviews if those patterns are omitted from the query.
 
-Nếu cùng một root có nhiều nhánh sâu độc lập, hãy tách chúng thành subquery như phần trước để tránh tích Descartes. Nếu chỉ cần vài property của sản phẩm chứ không cần entity `Product`, hãy trả scalar property và ánh xạ thành DTO thay vì hydrate node.
+If the same root has multiple deep independent branches, split them into subqueries as in the previous section to avoid Cartesian products. If you only need a couple of product properties rather than the `Product` entity, return scalar properties and map to a DTO instead of hydrating nodes.
 
-## 15. Khi nào nên dùng Neo4jClient thay cho entity mapping?
+## 15. When to Use Neo4jClient Instead of Entity Mapping
 
-Không phải kết quả nào cũng cần biến thành entity graph. Với báo cáo, thống kê hoặc danh sách hiển thị phẳng, `Neo4jClient` có thể trả đúng các cột cần dùng.
+Not every result needs to become an entity graph. For reports, statistics, or flat display lists, `Neo4jClient` can return just the required columns.
 
-Ví dụ chỉ lấy mã đơn hàng, trạng thái và số dòng hàng:
+Example: fetching only order ID, status, and line count:
 
 ```java
 import java.util.Collection;
@@ -453,43 +453,43 @@ public class OrderReadDao {
 }
 ```
 
-Kết quả là DTO phẳng, không có entity hoặc relationship nào được hydrate. Đây là lựa chọn phù hợp cho dashboard, báo cáo, autocomplete và API danh sách có cấu trúc cố định.
+The result is a flat DTO, with no entities or relationships hydrated. This is a good fit for dashboards, reports, autocomplete, and fixed-structure list APIs.
 
-Quy tắc chọn API:
+Rules of thumb for choosing an API:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Domain object cần các relationship đã khai báo | Repository hoặc `Neo4jTemplate` |
-| Chỉ một số property/relationship của domain object | Interface/DTO projection |
-| Query cần graph cụ thể, có điều kiện hoặc traversal riêng | Repository `@Query` hoặc `Neo4jTemplate` với Cypher |
-| Chỉ cần scalar, aggregate hoặc DTO phẳng | `Neo4jClient` |
+| Domain object needing its declared relationships | Repository or `Neo4jTemplate` |
+| Only a subset of properties/relationships of a domain object | Interface/DTO projection |
+| Query needing a specific subgraph, filters, or custom traversal | Repository `@Query` or `Neo4jTemplate` with Cypher |
+| Only scalars, aggregates, or flat DTOs | `Neo4jClient` |
 
-## 16. Giới hạn số lượng kết quả và độ sâu traversal trong Cypher
+## 16. Limiting Result Counts and Traversal Depth in Cypher
 
-Ngoài việc giới hạn loại entity được trả về, hãy giới hạn số lượng node/relationship được duyệt. Không dùng variable-length path không giới hạn khi nghiệp vụ chỉ cần một số bước nhất định.
+In addition to limiting which entity types are returned, limit how many nodes/relationships are traversed. Do not use unbounded variable-length paths when the business requirement only needs a fixed number of hops.
 
-Ví dụ chỉ duyệt tối đa ba bước:
+Example: traversing at most three hops:
 
 ```cypher
 MATCH p = (start:Category {categoryId: $categoryId})-[:PARENT_OF*1..3]->(child:Category)
 RETURN start, collect(nodes(p)), collect(relationships(p))
 ```
 
-Giới hạn `*1..3` ngăn query đi sâu tùy ý. Với query nhiều đường đi, cần gom các node/relationship về một record mỗi root và cân nhắc loại bỏ trùng lặp trước khi mapping.
+The `*1..3` bound prevents the query from traversing arbitrarily deep. For multi-path queries, aggregate nodes/relationships down to one record per root and consider deduplicating before mapping.
 
-Độ sâu traversal trong Cypher và độ sâu mapping entity là hai khái niệm khác nhau:
+Traversal depth in Cypher and entity mapping depth are two distinct concepts:
 
-- Pattern Cypher quyết định những đường đi database phải tìm.
-- Các node/relationship trong `RETURN` quyết định dữ liệu có sẵn cho mapper.
-- Projection và aggregate boundary quyết định phần entity model được hydrate trong query được SDN sinh.
+- Cypher patterns govern which paths the database must search.
+- The nodes/relationships in `RETURN` govern what data is available to the mapper.
+- Projections and aggregate boundaries govern which parts of the entity model are hydrated in SDN-generated queries.
 
-Giới hạn một trong ba lớp không tự động thay thế giới hạn ở hai lớp còn lại.
+Limiting one of the three layers does not automatically substitute for limits in the other two.
 
-## 17. Phân trang và chỉ tải trang dữ liệu cần hiển thị
+## 17. Paginating and Loading Only the Displayed Page
 
-Đối với danh sách lớn, đừng tải toàn bộ root entity cùng mọi relationship rồi mới cắt danh sách ở Java. Hãy giới hạn ngay trong truy vấn bằng `Pageable`, `LIMIT`/`SKIP` hoặc cơ chế scrolling phù hợp với repository.
+For large lists, do not load all root entities with every relationship and slice the list in Java. Limit directly in the query using `Pageable`, `LIMIT`/`SKIP`, or repository scrolling mechanisms.
 
-Ví dụ custom Cypher giới hạn số đơn hàng:
+Example custom Cypher limiting the number of orders:
 
 ```java
 import java.util.List;
@@ -511,39 +511,39 @@ List<PurchaseOrder> findOrderPage(
 );
 ```
 
-Query trên chỉ trả các node `PurchaseOrder`. Nếu màn hình cần tên khách hàng hoặc tổng dòng hàng, hãy dùng projection/DTO và bổ sung đúng pattern hoặc scalar property cần thiết. Khi dùng `Page<T>` với custom query, cần cung cấp count query phù hợp nếu repository method yêu cầu tổng số phần tử.
+This query returns only `PurchaseOrder` nodes. If the screen needs the customer name or line count, use a projection/DTO and add only the required pattern or scalar property. When using `Page<T>` with a custom query, provide an appropriate count query if the repository method requires total element counts.
 
-Để phân trang ổn định, `ORDER BY` nên có tiêu chí phụ duy nhất như `orderId`. Nếu chỉ sắp xếp theo timestamp có thể trùng, các phần tử có cùng timestamp có thể đổi vị trí giữa các trang.
+For stable pagination, `ORDER BY` should include a unique tie-breaker such as `orderId`. Sorting solely by a non-unique timestamp can cause items sharing a timestamp to shift between pages.
 
-## 18. Lưu ý khi lưu lại entity đã tải một phần
+## 18. Caution When Saving Partially Loaded Entities
 
-Một entity được tải qua projection hoặc custom Cypher có thể không chứa tất cả relationship trong database. Nếu lấy object đó rồi gọi `save` như thể nó là aggregate đầy đủ, SDN có thể hiểu các relationship không có trong object là quan hệ cần loại bỏ.
+An entity loaded via a projection or custom Cypher may omit some relationships stored in the database. If you take that object and call `save` as if it were a complete aggregate, SDN may treat relationships absent from the object as relationships to remove.
 
-Ví dụ, màn hình chỉ đọc `PurchaseOrder` và `Customer` nhưng bỏ qua `payments`. Không nên lấy entity partial đó, thay `status` rồi gọi `repository.save(order)` nếu thao tác save có thể đồng bộ toàn bộ graph theo mapping.
+For example, a screen reads only `PurchaseOrder` and `Customer` while omitting `payments`. Do not take that partial entity, mutate `status`, and call `repository.save(order)` if the save operation syncs the full graph according to the entity mapping.
 
-Các cách an toàn hơn:
+Safer alternatives:
 
-- Dùng projection chỉ cho read path; khi cập nhật, tải aggregate đầy đủ theo đúng phạm vi cần ghi rồi áp dụng command.
-- Dùng `Neo4jTemplate.saveAs(domainObject, Projection.class)` nếu muốn persistence chỉ cập nhật các field/relationship trong projection blueprint.
-- Dùng custom Cypher `SET` cho một cập nhật property đơn lẻ khi không cần đồng bộ toàn bộ entity graph.
-- Xác định rõ aggregate boundary và quyền sở hữu relationship trước khi thiết kế thao tác save.
+- Use projections strictly on the read path; when updating, load the full aggregate for the write scope and apply the command.
+- Use `Neo4jTemplate.saveAs(domainObject, Projection.class)` if you want persistence to update only the fields/relationships defined in the projection blueprint.
+- Use custom Cypher `SET` for single-property updates when syncing the entire entity graph is unnecessary.
+- Clearly define aggregate boundaries and relationship ownership before designing save operations.
 
-Projection có thể dùng làm blueprint cho persistence, nhưng phải hiểu chính xác field và relationship nào được cập nhật. Chỉ tải dữ liệu cần cho ghi và bảo đảm không làm mất các quan hệ mà nghiệp vụ cần giữ.
+Projections can serve as persistence blueprints, provided you understand exactly which fields and relationships get updated. Load only what is needed for writing and ensure business-critical relationships are never accidentally dropped.
 
-## 19. Đánh giá hiệu năng bằng EXPLAIN và PROFILE
+## 19. Evaluating Performance with EXPLAIN and PROFILE
 
-Giới hạn graph trong Java mapping không thay thế việc tối ưu query plan. Sau khi thu hẹp dữ liệu trả về, hãy kiểm tra database có tìm root node hiệu quả và tránh tạo quá nhiều row trung gian hay không.
+Limiting the graph in Java mapping does not replace query plan optimization. After narrowing the returned data, verify that the database locates root nodes efficiently and avoids generating excessive intermediate rows.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Dùng `EXPLAIN` để xem kế hoạch thực thi mà không chạy query.
-2. Dùng `PROFILE` trên dữ liệu thử nghiệm phù hợp để xem số row và DB hits thực tế.
-3. Kiểm tra điều kiện lọc root có dùng index/constraint phù hợp không.
-4. Kiểm tra số record trung gian trước `collect`, đặc biệt khi query có nhiều nhánh relationship.
-5. Đo kích thước kết quả và thời gian mapping khi trả entity graph so với DTO.
-6. Kiểm tra heap và độ trễ khi có nhiều request đồng thời.
+1. Use `EXPLAIN` to inspect the execution plan without running the query.
+2. Use `PROFILE` on suitable test data to inspect actual row counts and DB hits.
+3. Verify that root filter predicates use appropriate indexes/constraints.
+4. Inspect intermediate record counts before `collect`, especially in multi-branch queries.
+5. Measure result size and mapping time when returning an entity graph versus a DTO.
+6. Check heap usage and latency under concurrent requests.
 
-Ví dụ:
+Example:
 
 ```cypher
 PROFILE
@@ -552,64 +552,64 @@ OPTIONAL MATCH (o)-[r:CONTAINS]->(line:OrderLine)
 RETURN o, collect(r), collect(line)
 ```
 
-Nếu query trả một root node nhưng phải duyệt hàng trăm nghìn relationship trước khi `collect`, việc gom kết quả không làm chi phí traversal biến mất. Hãy giới hạn pattern, lọc sớm, dùng index cho điều kiện tìm root và chỉ tải các nhánh cần thiết.
+If a query returns one root node yet traverses hundreds of thousands of relationships before `collect`, collecting does not erase the traversal cost. Bound patterns, filter early, index root lookups, and fetch only required branches.
 
-## 20. Kiểm thử phần graph được tải
+## 20. Testing the Loaded Graph
 
-Kiểm thử nên xác nhận cả dữ liệu trả về lẫn những nhánh không được yêu cầu. Có thể chuẩn bị một đơn hàng có customer, nhiều line item, payment và event.
+Tests should verify both the returned data and that unrequested branches remain untouched. You can set up an order with a customer, multiple line items, payments, and events.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. Repository trả `PurchaseOrder` đầy đủ theo use case chi tiết và có các relationship mong muốn.
-2. Interface projection chỉ đọc accessor đã khai báo, gồm cả nested projection.
-3. DTO projection nhận property domain và các alias bổ sung đúng tên.
-4. Aggregate boundary chỉ hydrate identity của type nằm ở ranh giới trong query tương ứng.
-5. Custom Cypher trả một record cho mỗi root và gom đủ relationship/target node.
-6. Đơn hàng không có relationship vẫn được trả về khi dùng `OPTIONAL MATCH`.
-7. Query nhiều nhánh không nhân bản collection do Cartesian product.
-8. DTO/Neo4jClient chỉ trả scalar và không vô tình hydrate entity graph.
-9. Phân trang trả đúng số phần tử và thứ tự ổn định.
-10. Cập nhật entity đã tải một phần không làm mất relationship ngoài ý muốn.
+1. The repository returns the full `PurchaseOrder` for the detail use case with expected relationships.
+2. Interface projections populate only declared accessors, including nested projections.
+3. DTO projections populate domain properties and matching extra aliases.
+4. Aggregate boundaries hydrate only the identity of boundary types in the corresponding query.
+5. Custom Cypher returns one record per root and collects all required relationships/target nodes.
+6. Orders with no relationships are still returned when using `OPTIONAL MATCH`.
+7. Multi-branch queries do not duplicate collections due to Cartesian products.
+8. DTOs/`Neo4jClient` return scalars only and do not accidentally hydrate entity graphs.
+9. Pagination returns exact element counts and deterministic ordering.
+10. Updating partially loaded entities does not accidentally delete unrelated relationships.
 
-Không chỉ kiểm tra số lượng root entity. Hãy kiểm tra danh sách relationship, node liên quan và trạng thái database sau thao tác ghi.
+Do not assert only root entity counts. Inspect relationship lists, related nodes, and database state after write operations.
 
-## 21. Lỗi thường gặp
+## 21. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Một truy vấn tải quá nhiều node | Mô hình có nhiều relationship hoặc nhiều hướng điều hướng | Thu hẹp model, dùng aggregate boundary hoặc projection. |
-| Entity root bị lặp trong kết quả `@Query` | Mỗi relationship tạo một record riêng | `collect()` relationship và node liên quan để có một record mỗi root. |
-| Collection relationship có phần tử trùng | Nhiều nhánh tạo Cartesian product | Tách nhánh bằng subquery; không chỉ dựa vào `DISTINCT` sau khi đã tạo tích chéo. |
-| Node liên quan có ID nhưng thiếu property | Type được đặt làm aggregate boundary | Dùng projection hoặc query riêng nếu use case cần property của node đó. |
-| Projection không tìm thấy property | Tên accessor không khớp tên property domain | Đối chiếu getter với field/property mapping. |
-| DTO không nhận cột bổ sung | Alias trong Cypher khác tên component/property DTO | Dùng alias khớp chính xác và kiểu dữ liệu được hỗ trợ. |
-| Custom Cypher trả entity thiếu quan hệ | Query không trả các node/relationship cần hydrate | Trả root, relationship và target node cần thiết trong record. |
-| Lưu entity partial làm mất relationship | Object được xem như graph đầy đủ dù query chỉ tải một phần | Dùng read projection riêng, tải đủ graph khi ghi hoặc dùng `saveAs`/Cypher cập nhật có chủ đích. |
-| Query nhanh ở dev nhưng chậm ở production | Graph lớn hơn, index thiếu hoặc số row trung gian tăng | Kiểm tra `PROFILE`, index, cardinality và nhánh traversal. |
-| Phân trang có phần tử đổi trang | Thứ tự sort không duy nhất | Thêm tiêu chí phụ ổn định vào `ORDER BY`. |
+| One query loads too many nodes | Model has many relationships or bidirectional navigation | Trim the model, use aggregate boundaries, or use projections. |
+| Root entity repeats in `@Query` results | Each relationship generates a separate record | `collect()` relationships and related nodes to emit one record per root. |
+| Relationship collection has duplicate items | Multiple branches form a Cartesian product | Split branches using subqueries; do not rely solely on `DISTINCT` after cross-joining. |
+| Related node has ID but missing properties | Type is configured as an aggregate boundary | Use a projection or separate query if the use case needs properties of that node. |
+| Projection fails to find property | Accessor name does not match domain property name | Align getter names with field/property mappings. |
+| DTO misses extra column | Alias in Cypher differs from DTO component/property name | Use an exact-matching alias and supported data type. |
+| Custom Cypher returns entity missing relationships | Query omits nodes/relationships needed for hydration | Return root, relationship, and target nodes in the record. |
+| Saving partial entity loses relationships | Object treated as a full graph despite partial loading | Use dedicated read projections, load full graph before writes, or use `saveAs`/targeted Cypher updates. |
+| Query is fast in dev but slow in production | Larger graph, missing indexes, or higher intermediate rows | Check `PROFILE`, indexes, cardinality, and traversal branches. |
+| Pagination shifts items between pages | Sort order is non-unique | Add a deterministic tie-breaker to `ORDER BY`. |
 
-## 22. Quy trình giới hạn đồ thị được tải
+## 22. Workflow for Limiting the Loaded Graph
 
-1. Xác định màn hình hoặc nghiệp vụ thực sự cần property và relationship nào.
-2. Kiểm tra model entity có quan hệ hai chiều hoặc nhánh mở rộng ngoài ý muốn không.
-3. Đặt `aggregateBoundary` cho các loại entity chỉ cần identity trong phần lớn thao tác.
-4. Dùng closed interface projection hoặc DTO projection cho read model cụ thể.
-5. Dùng nested projection khi cần một số property ở các cấp quan hệ tiếp theo.
-6. Dùng custom Cypher khi cần giới hạn pattern, số bước hoặc nhiều nhánh cụ thể.
-7. Với custom entity mapping, trả một record cho mỗi root và collect node/relationship cần thiết.
-8. Tách các nhánh độc lập thành subquery để tránh Cartesian product.
-9. Dùng `Neo4jClient` cho kết quả scalar, thống kê hoặc DTO phẳng không cần hydrate graph.
-10. Giới hạn số root bằng pagination/limit và dùng thứ tự ổn định.
-11. Không lưu ngược entity partial như một aggregate đầy đủ; xác định rõ write boundary.
-12. Dùng `EXPLAIN`/`PROFILE` và integration test để xác nhận query plan, graph được hydrate và trạng thái dữ liệu sau ghi.
+1. Identify which properties and relationships the screen or business flow actually needs.
+2. Check entity models for unintended bidirectional relationships or expanding branches.
+3. Configure `aggregateBoundary` on entity types where only identity is needed in most operations.
+4. Use closed interface projections or DTO projections for specific read models.
+5. Use nested projections when only select properties are needed at deeper relationship levels.
+6. Use custom Cypher when you need to restrict patterns, hop counts, or specific branches.
+7. For custom entity mappings, return one record per root and collect required nodes/relationships.
+8. Split independent branches into subqueries to prevent Cartesian products.
+9. Use `Neo4jClient` for scalar results, statistics, or flat DTOs that need no graph hydration.
+10. Limit root counts with pagination/limits and deterministic ordering.
+11. Never save a partially loaded entity back as a full aggregate; define write boundaries explicitly.
+12. Use `EXPLAIN`/`PROFILE` and integration tests to verify query plans, hydrated graphs, and post-write database state.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-SDN ánh xạ graph dựa trên domain model và các relationship được khai báo. Một mô hình có nhiều nhánh hoặc quan hệ hai chiều có thể làm truy vấn tải rộng hơn nhu cầu của use case. `@Node(aggregateBoundary = {...})` giúp giới hạn một số type ở mức ID; interface/DTO projection giới hạn property và relationship theo hợp đồng đọc; custom Cypher cho phép chỉ định chính xác node, relationship và đường đi cần trả về.
+SDN maps graphs based on the domain model and declared relationships. A model with many branches or bidirectional navigation can cause queries to fetch more than a use case needs. `@Node(aggregateBoundary = {...})` bounds specific types at the ID level; interface/DTO projections restrict properties and relationships via read contracts; custom Cypher lets you specify exact nodes, relationships, and paths to return.
 
-Với custom query trả entity, hãy gom relationship và target node để có một record cho mỗi root, tránh Cartesian product giữa các nhánh. Với báo cáo hoặc kết quả phẳng, dùng DTO/`Neo4jClient` thay vì hydrate entity graph. Hãy coi entity được tải một phần là read model: trước khi ghi, tải đủ graph cần thiết hoặc dùng persistence projection/Cypher có phạm vi cập nhật rõ ràng để không làm mất relationship. Kết hợp giới hạn graph với index, pagination, `PROFILE` và integration test sẽ giúp giảm chi phí truy vấn, truyền dữ liệu và mapping object.
+For custom queries returning entities, collect relationships and target nodes into one record per root, avoiding Cartesian products across branches. For reports or flat outputs, use DTOs/`Neo4jClient` instead of hydrating entity graphs. Treat partially loaded entities as read models: before writing, load the full required graph or use persistence projections/targeted Cypher updates so relationships are never lost. Combining graph bounding with indexes, pagination, `PROFILE`, and integration tests reduces query, network transfer, and object mapping costs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Projections and aggregate boundaries](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j – Custom queries and relationship mapping](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)

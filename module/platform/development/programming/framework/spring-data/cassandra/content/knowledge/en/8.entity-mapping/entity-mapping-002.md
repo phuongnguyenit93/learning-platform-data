@@ -1,15 +1,15 @@
-# `@PrimaryKey` cho định danh đơn hoặc đối tượng khóa
+# `@PrimaryKey` for Simple Identifiers or Key Objects
 
-## 1. `@PrimaryKey` giải quyết vấn đề gì?
+## 1. What Problem Does `@PrimaryKey` Solve?
 
-Trong **Spring Data Cassandra**, một entity Java biểu diễn hàng của bảng Apache Cassandra. Spring Data cần biết **thuộc tính nào định danh hàng** để chuyển đổi object thành dữ liệu CQL và thực hiện các thao tác như `save`, `findById` hoặc `deleteById`. Annotation `@PrimaryKey` đánh dấu thuộc tính giữ **khóa chính của entity**.
+In **Spring Data Cassandra**, a Java entity represents a row in an Apache Cassandra table. Spring Data needs to know **which property identifies the row** in order to convert objects to CQL data and perform operations such as `save`, `findById`, or `deleteById`. The `@PrimaryKey` annotation marks the property holding the **primary key of the entity**.
 
-Một thuộc tính được gắn `@PrimaryKey` có thể là:
+A property annotated with `@PrimaryKey` can be:
 
-1. **Giá trị đơn**, chẳng hạn `UUID orderId`, khi bảng CQL có khóa chính chỉ gồm một cột.
-2. **Đối tượng khóa**, chẳng hạn `OrderByCustomerKey`, khi CQL có primary key gồm nhiều cột và cần phân biệt **partition key** với **clustering columns**.
+1. **A simple value**, such as `UUID orderId`, when the CQL table has a single-column primary key.
+2. **A key object**, such as `OrderByCustomerKey`, when CQL has a multi-column primary key and needs to distinguish the **partition key** from **clustering columns**.
 
-Ví dụ hai đường truy cập của ứng dụng quản lý đơn hàng:
+Example of two access paths in an order management application:
 
 ```text
 GET /orders/{orderId}
@@ -23,13 +23,13 @@ GET /customers/{customerId}/orders?month=2026-11
     -> @PrimaryKey private OrderByCustomerKey key
 ```
 
-Hai bảng có thể lưu một số thông tin đơn hàng giống nhau để phục vụ hai truy vấn. Điều này phù hợp với mô hình **thiết kế bảng theo truy vấn** của Cassandra, nhưng kéo theo trách nhiệm cập nhật các bản sao dữ liệu theo yêu cầu nghiệp vụ.
+The two tables may store some of the same order details to serve two different queries. This fits Cassandra's **query-driven table design** model, though it brings the responsibility of updating the duplicated data according to business requirements.
 
-**Điểm cốt lõi:** `@PrimaryKey` là chỉ dẫn ánh xạ cho Spring Data, **không tạo tính duy nhất trên toàn hệ thống** ngoài những gì schema CQL đã quy định, không tự sinh giá trị khóa và không biến Cassandra thành hệ cơ sở dữ liệu quan hệ có `JOIN` và foreign key.
+**Core point:** `@PrimaryKey` is a mapping instruction for Spring Data; it **does not enforce system-wide uniqueness** beyond what the CQL schema already defines, does not auto-generate key values, and does not turn Cassandra into a relational database with `JOIN`s and foreign keys.
 
-## 2. Trường hợp A: `@PrimaryKey` cho một giá trị định danh
+## 2. Case A: `@PrimaryKey` for a Single Identifier Value
 
-API tra cứu đơn hàng theo ID có thể dùng bảng:
+An order-by-ID lookup API can use this table:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS shop_app
@@ -47,11 +47,11 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_id (
 );
 ```
 
-`SimpleStrategy` với replication factor 1 ở đây **chỉ dành cho môi trường thực hành một node**. Trên cluster thực, cần xác định datacenter và replication bằng `NetworkTopologyStrategy` theo topology và yêu cầu chịu lỗi.
+`SimpleStrategy` with a replication factor of 1 here is **only for a single-node lab environment**. On a real cluster, you must configure datacenters and replication using `NetworkTopologyStrategy` based on your topology and fault-tolerance requirements.
 
-Trong bảng `orders_by_id`, `order_id` vừa là **partition key**, vừa là toàn bộ **primary key**. Mỗi giá trị `order_id` xác định một logical partition chứa tối đa một hàng của bảng này.
+In the `orders_by_id` table, `order_id` is both the **partition key** and the entire **primary key**. Each `order_id` value identifies a logical partition containing at most one row in this table.
 
-### 2.1. Entity với `@PrimaryKey` trên `UUID`
+### 2.1. Entity with `@PrimaryKey` on `UUID`
 
 ```java
 import java.math.BigDecimal;
@@ -81,7 +81,7 @@ public class OrderById {
     private BigDecimal totalAmount;
 
     protected OrderById() {
-        // Cho cơ chế materialization/mapping của Spring Data.
+        // For Spring Data materialization/mapping.
     }
 
     public OrderById(
@@ -119,19 +119,19 @@ public class OrderById {
 }
 ```
 
-Ở đây:
+Here:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `@Table("orders_by_id")` | Liên kết entity với bảng CQL `orders_by_id` |
-| `@PrimaryKey("order_id")` | Đánh dấu thuộc tính `orderId` là khóa và ánh xạ đến cột `order_id` |
-| `UUID` | Kiểu Java tương ứng với `uuid` của Cassandra |
-| `@Column("customer_id")` | Ánh xạ cột dữ liệu thường, không phải khóa |
-| `Instant` / `BigDecimal` | Ví dụ kiểu Java thường dùng cho `timestamp` / `decimal` |
+| `@Table("orders_by_id")` | Links the entity to the CQL table `orders_by_id` |
+| `@PrimaryKey("order_id")` | Marks `orderId` as the key and maps it to column `order_id` |
+| `UUID` | Java type corresponding to Cassandra's `uuid` |
+| `@Column("customer_id")` | Maps a regular data column, not part of the key |
+| `Instant` / `BigDecimal` | Examples of Java types commonly used for `timestamp` / `decimal` |
 
-Việc ghi rõ tên cột giúp mã dễ đối chiếu với CQL và không phụ thuộc vào quy ước chuyển `camelCase` sang `snake_case` của dự án. Với schema này, `@PrimaryKey` đặt **trên một field duy nhất** là đủ: không cần tạo lớp `@PrimaryKeyClass` chỉ để chứa một UUID.
+Explicitly specifying column names makes the code easy to compare with CQL and avoids relying on the project's `camelCase`-to-`snake_case` conversion convention. With this schema, placing `@PrimaryKey` **on a single field** is enough: there is no need to create a `@PrimaryKeyClass` just to hold a single UUID.
 
-### 2.2. Repository dùng đúng kiểu ID
+### 2.2. Repository Using the Matching ID Type
 
 ```java
 import java.util.UUID;
@@ -143,7 +143,7 @@ public interface OrderByIdRepository
 }
 ```
 
-Tham số generic thứ hai, `UUID`, **phải phù hợp với kiểu của thuộc tính gắn `@PrimaryKey`**. Ví dụ sử dụng:
+The second generic parameter, `UUID`, **must match the type of the property annotated with `@PrimaryKey`**. Usage example:
 
 ```java
 UUID id = UUID.randomUUID();
@@ -159,16 +159,16 @@ OrderById order = new OrderById(
 repository.save(order);
 
 OrderById loaded = repository.findById(id)
-    .orElseThrow(() -> new IllegalStateException("Không tìm thấy đơn hàng"));
+    .orElseThrow(() -> new IllegalStateException("Order not found"));
 ```
 
-Đoạn mã giả định `repository` là một dependency đã được inject từ Spring. Application phải cấp `orderId` hợp lệ trước khi gọi `save`. `@PrimaryKey` **không sinh UUID**, không tự thiết lập giá trị lúc insert và không đảm bảo hệ thống nghiệp vụ không tạo ra hai ID cho cùng một đơn.
+This snippet assumes `repository` is a Spring-injected dependency. The application must provide a valid `orderId` before calling `save`. `@PrimaryKey` **does not generate a UUID**, does not populate a value on insert, and does not prevent the business logic from generating two IDs for the same order.
 
-Đặc biệt, `save` trong Cassandra về cơ bản sử dụng ngữ nghĩa ghi **upsert** theo khóa. Nếu đã tồn tại hàng có cùng primary key, thao tác ghi có thể cập nhật dữ liệu của hàng đó. Để đòi hỏi điều kiện "chỉ tạo nếu chưa tồn tại", cần một thao tác **LWT có `IF NOT EXISTS`** phù hợp với use case; chỉ gắn annotation `@PrimaryKey` không tạo điều kiện đó.
+In particular, `save` in Cassandra fundamentally uses **upsert** write semantics keyed by the primary key. If a row with the same primary key already exists, the write may update that row's data. To enforce "create only if it does not exist", you need an **LWT operation with `IF NOT EXISTS`** suited to the use case; simply adding `@PrimaryKey` does not create that condition.
 
-## 3. Trường hợp B: `@PrimaryKey` cho một đối tượng khóa ghép
+## 3. Case B: `@PrimaryKey` for a Composite Key Object
 
-Giả sử API thường hiển thị đơn mới nhất của **một khách trong một tháng**. Ta chọn bảng sau:
+Suppose an API frequently displays the latest orders for **a customer within a month**. We choose the following table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_month (
@@ -186,24 +186,24 @@ CREATE TABLE IF NOT EXISTS shop_app.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Trong cú pháp `PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)`:
+In the syntax `PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)`:
 
-- `(customer_id, month_bucket)` là **partition key ghép**: hai cột **cùng nhau** xác định partition.
-- `created_at` là **clustering column** thứ nhất, sắp xếp theo thứ tự giảm dần trong partition.
-- `order_id` là **clustering column** thứ hai, sắp xếp tăng dần, giúp phân biệt nhiều đơn trùng thời điểm.
-- Bốn giá trị `customer_id`, `month_bucket`, `created_at`, `order_id` tạo thành **primary key đầy đủ** của từng hàng.
+- `(customer_id, month_bucket)` is a **composite partition key**: the two columns **together** determine the partition.
+- `created_at` is the first **clustering column**, sorted in descending order within the partition.
+- `order_id` is the second **clustering column**, sorted ascending, which distinguishes multiple orders with the same timestamp.
+- The four values `customer_id`, `month_bucket`, `created_at`, `order_id` form the **full primary key** of each row.
 
 ```mermaid
 flowchart TD
-    A["Primary key đầy đủ"] --> B["Partition key<br/>(customer_id, month_bucket)"]
+    A["Full primary key"] --> B["Partition key<br/>(customer_id, month_bucket)"]
     A --> C["Clustering columns<br/>(created_at DESC, order_id ASC)"]
-    B --> D["Chọn partition được phân phối lên cluster"]
-    C --> E["Phân biệt và sắp xếp hàng trong partition"]
+    B --> D["Selects partition distributed across the cluster"]
+    C --> E["Distinguishes and orders rows within the partition"]
 ```
 
-Thay vì đặt `@PrimaryKey` lên từng cột như cách dễ nhầm khi mới học, ta khai báo **một đối tượng khóa** gồm đầy đủ các thành phần, rồi đặt `@PrimaryKey` lên field đối tượng đó trong entity.
+Instead of putting `@PrimaryKey` on each column—a common beginner mistake—we declare **a key object** containing all the components, then place `@PrimaryKey` on that object field in the entity.
 
-### 3.1. Lớp khóa với `@PrimaryKeyClass` và `@PrimaryKeyColumn`
+### 3.1. Key Class with `@PrimaryKeyClass` and `@PrimaryKeyColumn`
 
 ```java
 import java.io.Serializable;
@@ -302,24 +302,24 @@ public class OrderByCustomerKey implements Serializable {
 }
 ```
 
-**Giải thích annotation trong lớp khóa:**
+**Explanation of annotations in the key class:**
 
-| Annotation/thuộc tính | Nhiệm vụ |
+| Annotation/attribute | Responsibility |
 | --- | --- |
-| `@PrimaryKeyClass` | Đánh dấu kiểu Java biểu diễn primary key ghép của một entity |
-| `@PrimaryKeyColumn(name = ...)` | Ghép field Java với đúng cột khóa trong bảng |
-| `type = PrimaryKeyType.PARTITIONED` | Cột thuộc partition key |
-| `type = PrimaryKeyType.CLUSTERED` | Cột thuộc clustering key |
-| `ordinal` | Vị trí của cột trong thứ tự các thành phần khóa |
-| `ordering = Ordering.DESCENDING/ASCENDING` | Khai báo thứ tự clustering tương ứng với schema CQL |
+| `@PrimaryKeyClass` | Marks the Java type representing a composite primary key of an entity |
+| `@PrimaryKeyColumn(name = ...)` | Pairs a Java field with the exact key column in the table |
+| `type = PrimaryKeyType.PARTITIONED` | Column belongs to the partition key |
+| `type = PrimaryKeyType.CLUSTERED` | Column belongs to the clustering key |
+| `ordinal` | Position of the column in the order of key components |
+| `ordering = Ordering.DESCENDING/ASCENDING` | Declares the clustering order matching the CQL schema |
 
-`ordinal` và `type` phải **khớp với schema CQL**. Không được đánh dấu `month_bucket` là `CLUSTERED` trong Java khi DDL đặt nó vào partition key. Đặc biệt, `ordering` có ý nghĩa với **clustering columns**; không dùng thuộc tính này để giả định Cassandra có thể sắp xếp toàn cục theo partition key.
+`ordinal` and `type` must **match the CQL schema**. You must not mark `month_bucket` as `CLUSTERED` in Java when the DDL places it in the partition key. Notably, `ordering` only applies to **clustering columns**; do not use this attribute assuming Cassandra can globally sort by partition key.
 
-Lớp khóa trong ví dụ có constructor không tham số, các getter và `equals`/`hashCode` dựa trên **toàn bộ thành phần khóa**. Đây là cách viết tường minh, tương thích với nhiều cấu hình mapping. Một số phiên bản Spring Data hỗ trợ thêm phong cách immutable hoặc constructor-based materialization; khi dùng cần tuân thủ quy tắc ánh xạ của chính phiên bản đó.
+The key class in the example has a no-arg constructor, getters, and `equals`/`hashCode` based on **all key components**. This is an explicit style compatible with many mapping configurations. Some versions of Spring Data also support an immutable or constructor-based materialization style; when using those, follow the mapping rules of that specific version.
 
-**Khuyến nghị:** coi khóa là định danh ổn định sau khi lưu. Không đổi `customerId`, `monthBucket`, `createdAt` hay `orderId` trên đối tượng khóa đang đại diện cho hàng cũ; việc đổi khóa thực chất là **một hàng mới ở vị trí mới**, kèm xử lý xóa hàng cũ nếu cần.
+**Recommendation:** treat the key as a stable identifier once saved. Do not mutate `customerId`, `monthBucket`, `createdAt`, or `orderId` on a key object representing an existing row; changing a key is effectively **a new row at a new location**, along with deleting the old row if needed.
 
-### 3.2. Entity sử dụng `@PrimaryKey` trên đối tượng khóa
+### 3.2. Entity Using `@PrimaryKey` on the Key Object
 
 ```java
 import java.math.BigDecimal;
@@ -366,11 +366,11 @@ public class OrderByCustomerMonth {
 }
 ```
 
-Ở đây, **chỉ `key` mang `@PrimaryKey`**. Các field `customerId`, `monthBucket`, `createdAt` và `orderId` thuộc `OrderByCustomerKey`, không khai báo lại trong entity.
+Here, **only `key` carries `@PrimaryKey`**. The fields `customerId`, `monthBucket`, `createdAt`, and `orderId` belong to `OrderByCustomerKey` and are not redeclared in the entity.
 
-Điều này giúp giữ một nguồn xác định primary key trong Java. Nếu lập trình viên khai báo thêm một `@PrimaryKey` trên `orderId` của entity thì mô hình mapping sẽ trở nên mâu thuẫn với schema, vì một entity không thể có hai primary key độc lập.
+This keeps a single source of truth for the primary key in Java. If a developer declares an additional `@PrimaryKey` on `orderId` inside the entity, the mapping model conflicts with the schema, because an entity cannot have two independent primary keys.
 
-### 3.3. Repository lấy đối tượng khóa làm ID
+### 3.3. Repository Using the Key Object as the ID
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -380,7 +380,7 @@ public interface OrderByCustomerMonthRepository
 }
 ```
 
-`findById` cần **toàn bộ khóa**, không chỉ partition key:
+`findById` requires the **entire key**, not just the partition key:
 
 ```java
 OrderByCustomerKey id = new OrderByCustomerKey(
@@ -391,10 +391,10 @@ OrderByCustomerKey id = new OrderByCustomerKey(
 );
 
 OrderByCustomerMonth order = repository.findById(id)
-    .orElseThrow(() -> new IllegalStateException("Không tìm thấy hàng"));
+    .orElseThrow(() -> new IllegalStateException("Row not found"));
 ```
 
-Nếu API muốn liệt kê tất cả đơn trong một tháng của khách thì lại là **truy vấn theo partition key**, không phải `findById`:
+If an API wants to list all orders for a customer in a given month, that is a **query by partition key**, not `findById`:
 
 ```java
 import java.util.List;
@@ -416,86 +416,86 @@ public interface OrderByCustomerMonthRepository
 }
 ```
 
-Đây là phiên bản **mở rộng của cùng interface repository** để minh họa một phương thức khác. Khi đưa vào dự án, chỉ định nghĩa **một** interface `OrderByCustomerMonthRepository` chứa các phương thức cần dùng.
+This is an **extended version of the same repository interface** to illustrate another method. In a real project, define only **one** `OrderByCustomerMonthRepository` interface containing all the methods you need.
 
-Với `monthBucket = "2026-11"`, Cassandra tìm partition `(customer_id, month_bucket)` rồi đọc theo clustering order đã định nghĩa. `LIMIT 20` giới hạn số hàng trả về; trong hệ thống thực tế, nên thiết kế thêm cursor/paging state khi người dùng cần đi qua nhiều trang hoặc nhiều tháng.
+With `monthBucket = "2026-11"`, Cassandra locates the `(customer_id, month_bucket)` partition and reads according to the defined clustering order. `LIMIT 20` caps the number of rows returned; in a production system, design a cursor/paging state when users need to paginate across multiple pages or multiple months.
 
-## 4. `@PrimaryKey`, `@PrimaryKeyClass` và `@PrimaryKeyColumn`: tránh nhầm vai trò
+## 4. `@PrimaryKey`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn`: Avoiding Role Confusion
 
-Ba annotation này thường đi cùng nhau trong ví dụ khóa ghép, nhưng có chức năng khác biệt:
+These three annotations often appear together in composite key examples, yet they serve distinct functions:
 
-| Trường hợp | Vị trí annotation | Dữ liệu Java | Ví dụ CQL |
+| Case | Annotation Location | Java Data | CQL Example |
 | --- | --- | --- | --- |
-| Khóa đơn | `@PrimaryKey` trên field của entity | `UUID orderId` | `PRIMARY KEY (order_id)` |
-| Khóa ghép | `@PrimaryKey` trên field của entity | `OrderByCustomerKey key` | `PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)` |
-| Định nghĩa kiểu khóa ghép | `@PrimaryKeyClass` trên lớp khóa | `OrderByCustomerKey` | Toàn bộ primary key |
-| Mỗi phần của khóa ghép | `@PrimaryKeyColumn` trên field của lớp khóa | `customerId`, `monthBucket`, ... | Partition/clustering columns |
-| Cột dữ liệu bình thường | `@Column` trong entity | `status`, `totalAmount` | Các cột không thuộc primary key |
+| Simple key | `@PrimaryKey` on an entity field | `UUID orderId` | `PRIMARY KEY (order_id)` |
+| Composite key | `@PrimaryKey` on an entity field | `OrderByCustomerKey key` | `PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)` |
+| Defining the composite key type | `@PrimaryKeyClass` on the key class | `OrderByCustomerKey` | Entire primary key |
+| Each part of a composite key | `@PrimaryKeyColumn` on key class fields | `customerId`, `monthBucket`, ... | Partition/clustering columns |
+| Regular data column | `@Column` in the entity | `status`, `totalAmount` | Columns not in the primary key |
 
-Không đánh đồng với JPA:
+Do not equate these with JPA:
 
-- `@PrimaryKey` của Spring Data Cassandra **khác** `@Id`, `@EmbeddedId`, `@GeneratedValue` trong Jakarta Persistence/JPA. Khi dùng Cassandra, import đúng `org.springframework.data.cassandra.core.mapping.*`.
-- `@PrimaryKeyClass` không phải một entity hoặc bảng riêng; nó chỉ biểu diễn **ID của entity**.
-- Không có khóa ngoại tự động giữa `orders_by_id` và `orders_by_customer_month`. Hai bảng là hai đường đọc độc lập, cần chiến lược cập nhật/đối soát dữ liệu nếu cùng mô tả một đơn hàng.
+- Spring Data Cassandra's `@PrimaryKey` is **different** from `@Id`, `@EmbeddedId`, and `@GeneratedValue` in Jakarta Persistence/JPA. When using Cassandra, import `org.springframework.data.cassandra.core.mapping.*`.
+- `@PrimaryKeyClass` is not a separate entity or table; it only represents the **entity's ID**.
+- There is no automatic foreign key between `orders_by_id` and `orders_by_customer_month`. The two tables are independent read paths and need a synchronization/reconciliation strategy if both describe the same order.
 
-### 4.1. Khi nào dùng khóa đơn, khi nào dùng khóa ghép?
+### 4.1. When to Use a Simple Key vs. a Composite Key?
 
-**Dùng khóa đơn** nếu truy vấn quan trọng nhất là tra cứu chính xác theo một định danh, ví dụ `orderId`, `userId` hoặc `deviceId`. Cách ánh xạ đơn giản, repository ID cũng là giá trị đơn.
+**Use a simple key** if the primary query is an exact lookup by a single identifier, such as `orderId`, `userId`, or `deviceId`. The mapping is simple, and the repository ID is also a simple value.
 
-**Dùng khóa ghép** nếu cần lưu nhiều hàng trong một partition và đọc theo thứ tự đã dự đoán, ví dụ lịch sử đơn theo khách và tháng, sự kiện theo thiết bị và ngày. Partition key quyết định nơi dữ liệu được phân phối; clustering columns cho phép phân biệt và sắp xếp các hàng bên trong partition.
+**Use a composite key** if you need to store multiple rows within a partition and read them in a predictable order, such as order history by customer and month, or events by device and day. The partition key determines where data is distributed; clustering columns distinguish and sort rows inside the partition.
 
-Trong cả hai trường hợp, thiết kế CQL phải xuất phát từ truy vấn/API. Việc Spring Data cho phép khai báo một phương thức repository không có nghĩa Cassandra sẽ hỗ trợ nó hiệu quả nếu `WHERE` không khớp khóa.
+In both cases, the CQL design must be driven by queries/APIs. Allowing a repository method in Spring Data does not mean Cassandra will support it efficiently if the `WHERE` clause does not match the key.
 
-## 5. Quy tắc của primary key trong Cassandra
+## 5. Primary Key Rules in Cassandra
 
-### 5.1. Khóa không được thiếu hoặc null
+### 5.1. Keys Cannot Be Missing or Null
 
-Khi ghi một hàng, Cassandra cần giá trị cho **từng thành phần primary key**. Ví dụ với bảng `orders_by_customer_month`, thiếu `month_bucket` hoặc `order_id` sẽ không tạo được hàng hợp lệ.
+When writing a row, Cassandra requires a value for **every primary key component**. For example, in `orders_by_customer_month`, omitting `month_bucket` or `order_id` cannot produce a valid row.
 
 ```java
-// Không hợp lệ để lưu thành một hàng đầy đủ:
+// Invalid for saving as a complete row:
 new OrderByCustomerKey(
     customerId,
-    null,                // Thiếu thành phần partition key.
+    null,                // Missing partition key component.
     createdAt,
     orderId
 );
 ```
 
-Nên kiểm tra đầu vào ở tầng service/constructor trước khi gọi repository. Một số lỗi chỉ biểu hiện lúc mapping hoặc gửi CQL; báo lỗi sớm giúp tránh xử lý retry vô nghĩa.
+Validate inputs at the service/constructor layer before calling the repository. Some errors only surface during mapping or CQL execution; failing fast prevents pointless retries.
 
-### 5.2. Toàn bộ primary key xác định tính duy nhất của hàng
+### 5.2. The Entire Primary Key Defines Row Uniqueness
 
-Xét hai hàng:
+Consider two rows:
 
 | customer_id | month_bucket | created_at | order_id |
 | --- | --- | --- | --- |
 | A | `2026-11` | `10:00:00Z` | O1 |
 | A | `2026-11` | `10:00:00Z` | O2 |
 
-Hai hàng có cùng partition key và cùng thời điểm, nhưng **khác `order_id`**, nên không trùng khóa chính. Nếu bỏ `order_id` khỏi primary key, hai lệnh ghi cùng timestamp cho cùng khách/tháng có thể trở thành upsert vào **cùng một hàng**, làm mất sự phân biệt giữa các đơn.
+Both rows share the same partition key and timestamp, yet have **different `order_id` values**, so they do not collide on the primary key. If `order_id` were omitted from the primary key, two writes with the same timestamp for the same customer/month would become an upsert onto the **same row**, losing the distinction between the orders.
 
-Khác với kiểu unique index trong SQL, Cassandra chỉ đảm bảo tính duy nhất dựa trên **toàn bộ primary key của một bảng**; nó không tự chứng minh `order_id` là duy nhất trên mọi partition hay mọi bảng. Muốn bảo đảm một đơn chỉ được tạo một lần theo `order_id` ở cấp nghiệp vụ cần thiết kế luồng ghi và điều kiện phù hợp (có thể dùng LWT trên bảng tra cứu ID).
+Unlike unique indexes in SQL, Cassandra only guarantees uniqueness based on the **full primary key of a single table**; it does not automatically ensure `order_id` is unique across all partitions or tables. Guaranteeing at the business level that an order is created only once per `order_id` requires an appropriate write flow and conditions (potentially using LWT on an ID lookup table).
 
-### 5.3. Không thể đổi primary key bằng `UPDATE`
+### 5.3. Primary Keys Cannot Be Changed via `UPDATE`
 
-Ví dụ một đơn đổi tháng vì cần sửa thời gian tạo: câu `UPDATE ... SET month_bucket = '2026-12'` không hợp lệ nếu `month_bucket` là một thành phần primary key. Ứng dụng phải tạo hàng ở khóa mới và xử lý hàng cũ, đồng thời cân nhắc các bảng denormalized khác.
+Suppose an order changes months because its creation time needs to be corrected: an `UPDATE ... SET month_bucket = '2026-12'` statement is invalid if `month_bucket` is a primary key component. The application must insert a row under the new key and clean up the old row, while also accounting for any other denormalized tables.
 
-Tương tự, chỉnh annotation từ `PARTITIONED` sang `CLUSTERED` trong Java **không thay đổi schema Cassandra đã tồn tại**. Đổi partition key/clustering layout là migration dữ liệu, thường cần bảng mới, backfill và chuyển đường đọc có kiểm soát.
+Likewise, changing an annotation from `PARTITIONED` to `CLUSTERED` in Java **does not alter an existing Cassandra schema**. Changing the partition key or clustering layout is a data migration, typically requiring a new table, backfill, and a controlled read-path cutover.
 
-### 5.4. Chọn khóa để tránh partition quá lớn hoặc fan-out
+### 5.4. Choosing Keys to Avoid Oversized Partitions or Fan-Out
 
-Nếu dùng `PRIMARY KEY ((customer_id), created_at, order_id)`, toàn bộ lịch sử đơn của khách nằm trong một logical partition, có thể tăng lớn theo thời gian.
+If you use `PRIMARY KEY ((customer_id), created_at, order_id)`, a customer's entire order history sits in a single logical partition, which can grow very large over time.
 
-Nếu dùng `PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)`, mỗi khách có nhiều partition theo tháng; truy vấn một tháng sẽ gọn hơn, nhưng API muốn lấy dữ liệu qua nhiều tháng phải truy cập nhiều partition rồi sắp xếp/ghép ở tầng service.
+If you use `PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)`, each customer has multiple partitions by month; querying a single month is compact, but an API spanning multiple months must query multiple partitions and merge/sort in the service layer.
 
-`@PrimaryKey` chỉ phản ánh quyết định đó trong Java. Không có annotation nào tự cân bằng kích thước partition, tối ưu fan-out, thiết lập consistency level hoặc bổ sung cursor hợp lệ cho nhiều partition.
+`@PrimaryKey` merely reflects that decision in Java. No annotation automatically balances partition sizes, optimizes fan-out, sets consistency levels, or provides a valid cursor across multiple partitions.
 
-## 6. Mở rộng truy cập bằng `CassandraTemplate` và CQL
+## 6. Extending Access with `CassandraTemplate` and CQL
 
-Có thể sử dụng entity mapping với repository hoặc `CassandraTemplate`. Hai cách cùng dựa trên **cấu trúc khóa CQL**.
+You can use entity mapping with either a repository or `CassandraTemplate`. Both rely on the **CQL key structure**.
 
-Với bảng lookup theo ID:
+For the ID lookup table:
 
 ```sql
 SELECT order_id, customer_id, created_at, status, total_amount
@@ -503,7 +503,7 @@ FROM shop_app.orders_by_id
 WHERE order_id = ?;
 ```
 
-Với bảng lịch sử:
+For the history table:
 
 ```sql
 SELECT customer_id, month_bucket, created_at, order_id, status, total_amount
@@ -514,48 +514,48 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-Trong Java, `CassandraTemplate` là lựa chọn khi cần kiểm soát query/mapping linh hoạt hơn mức repository phù hợp. Nếu dùng CQL ở driver trực tiếp, nên sử dụng **prepared statement/bound parameters** thay vì ghép dữ liệu người dùng vào chuỗi CQL.
+In Java, `CassandraTemplate` is an option when you need more flexible control over queries and mapping than a repository provides. When using CQL directly through the driver, use **prepared statements/bound parameters** rather than concatenating user input into CQL strings.
 
-Về hiệu năng:
+Regarding performance:
 
-- Truy vấn `WHERE order_id = ?` đúng với partition key của bảng `orders_by_id`.
-- Truy vấn lịch sử biết đủ `(customer_id, month_bucket)`, sau đó dùng clustering `created_at`.
-- `WHERE order_id = ?` **không tự nhiên hiệu quả** trên bảng `orders_by_customer_month`, dù `order_id` nằm trong primary key đầy đủ, vì chưa biết partition key.
-- `ALLOW FILTERING` không phải cách thay thế thiết kế bảng theo đường truy cập.
-- `LIMIT` và paging state không thể sửa một truy vấn phải quét toàn cụm; cần giới hạn số partition, page size và đo p95/p99 theo dữ liệu thật.
+- `WHERE order_id = ?` matches the partition key of `orders_by_id`.
+- The history query provides the full `(customer_id, month_bucket)` and then uses the `created_at` clustering column.
+- `WHERE order_id = ?` is **not inherently efficient** on `orders_by_customer_month`, even though `order_id` is part of the full primary key, because the partition key is unknown.
+- `ALLOW FILTERING` is not a substitute for designing tables around access paths.
+- `LIMIT` and paging state cannot fix a query that scans the whole cluster; limit partition counts, set page sizes, and measure p95/p99 on realistic data.
 
-Ngoài ra, consistency level được thiết lập ở driver hoặc request có thể ảnh hưởng thời điểm nhìn thấy dữ liệu mới ghi; nó không bảo đảm hai bảng denormalized luôn cùng trạng thái nếu quy trình ghi cập nhật chúng ở các thời điểm khác nhau.
+Additionally, the consistency level set on the driver or request affects when newly written data becomes visible; it does not guarantee that two denormalized tables are always in the exact same state if the write flow updates them at different times.
 
-## 7. Các lỗi mapping thường gặp
+## 7. Common Mapping Errors
 
-| Lỗi | Dấu hiệu | Cách sửa |
+| Error | Symptom | How to Fix |
 | --- | --- | --- |
-| Khai báo `@PrimaryKey private UUID id` nhưng CQL khóa là `(customer_id, created_at)` | Lỗi ánh xạ/đọc ghi hoặc query không hợp lệ | Thiết kế lớp `@PrimaryKeyClass` đúng toàn bộ khóa |
-| Nhầm `PrimaryKeyType.PARTITIONED` với `CLUSTERED` | Schema Java và CQL không khớp | Đối chiếu trực tiếp `PRIMARY KEY ((...), ...)` |
-| Sai tên cột hoặc nhầm snake_case với camelCase | Không tìm thấy cột, mapping sai | Khai báo `@PrimaryKey("order_id")`, `@PrimaryKeyColumn(name=...)` |
-| Repository dùng generic ID là `UUID` trong khi field `@PrimaryKey` là object | `findById` cần sai kiểu ID | Đổi generic ID thành lớp khóa đầy đủ |
-| Một thành phần khóa là `null` | Insert/update không hợp lệ | Validate toàn bộ thành phần trước khi ghi |
-| Dùng chỉ `created_at` làm clustering key khi có thể trùng timestamp | Các đơn cùng thời điểm ghi đè | Thêm thành phần định danh phù hợp như `order_id` |
-| Dùng `findById` với một phần partition key | Không định danh đủ hàng | Viết truy vấn CQL theo partition key cho list; dùng `findById` cho khóa đầy đủ |
-| Sửa field khóa trên đối tượng đã lưu | Có thể tạo dữ liệu ở khóa khác, bỏ sót hàng cũ | Giữ khóa ổn định; có quy trình move/delete khi thay đổi |
-| Hiểu `save` là `INSERT` luôn thất bại nếu trùng ID | Dữ liệu cũ bị ghi cập nhật | Phân biệt upsert với LWT `IF NOT EXISTS` |
-| Dùng annotation JPA trong entity Cassandra | Mapper không nhận đúng metadata Cassandra | Import annotation của `org.springframework.data.cassandra.core.mapping` |
-| Coi `@PrimaryKey` là schema migration | App và CQL lệch nhau sau deploy | Quản lý DDL/migration riêng và kiểm tra schema agreement |
+| Declaring `@PrimaryKey private UUID id` when CQL key is `(customer_id, created_at)` | Mapping/read/write failure or invalid query | Design a `@PrimaryKeyClass` matching the full key |
+| Confusing `PrimaryKeyType.PARTITIONED` with `CLUSTERED` | Java and CQL schemas mismatch | Compare directly against `PRIMARY KEY ((...), ...)` |
+| Wrong column name or mixing up snake_case and camelCase | Column not found, wrong mapping | Declare `@PrimaryKey("order_id")`, `@PrimaryKeyColumn(name=...)` |
+| Repository uses `UUID` generic ID while `@PrimaryKey` field is an object | `findById` expects the wrong ID type | Change the generic ID to the full key class |
+| A key component is `null` | Invalid insert/update | Validate all components before writing |
+| Using only `created_at` as clustering key when timestamps can collide | Orders at the same timestamp overwrite each other | Add a distinguishing component such as `order_id` |
+| Calling `findById` with only part of the partition key | Does not uniquely identify a row | Write a partition-key CQL query for lists; use `findById` for full keys |
+| Modifying a key field on a saved object | May create data under a new key and leave old row behind | Keep keys immutable; use a move/delete workflow when changing |
+| Assuming `save` is an `INSERT` that always fails on duplicate ID | Existing data gets overwritten | Distinguish upsert from LWT `IF NOT EXISTS` |
+| Using JPA annotations in Cassandra entities | Mapper does not recognize Cassandra metadata | Import annotations from `org.springframework.data.cassandra.core.mapping` |
+| Treating `@PrimaryKey` as schema migration | App and CQL drift after deployment | Manage DDL/migrations separately and verify schema agreement |
 
-### Quy trình gỡ lỗi từng bước
+### Step-by-Step Debugging Workflow
 
-1. Đọc DDL thực tế của bảng và xác định **partition key, thứ tự clustering columns, tên và kiểu cột**.
-2. So sánh với `@Table`, `@PrimaryKey`, `@PrimaryKeyClass` và từng `@PrimaryKeyColumn`.
-3. Kiểm tra kiểu generic ID của repository với kiểu field `@PrimaryKey` trên entity.
-4. In giá trị khóa phía ứng dụng bằng cơ chế log an toàn (tránh dữ liệu nhạy cảm), xác nhận đủ thành phần và đúng bucket.
-5. Chạy câu CQL tối giản theo khóa trước; sau đó kiểm tra repository và `CassandraTemplate`.
-6. Nếu truy vấn hợp lệ nhưng chậm, đo partition size, hot partition, lượng dữ liệu thực đọc, tombstone, paging, tải node và consistency; đừng chỉ tăng timeout.
+1. Read the actual table DDL and identify the **partition key, clustering column order, column names, and types**.
+2. Compare against `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, and every `@PrimaryKeyColumn`.
+3. Verify the repository's generic ID type against the `@PrimaryKey` field type on the entity.
+4. Log key values safely on the application side (avoiding sensitive data) to confirm all components are present and the bucket is correct.
+5. Run a minimal CQL query by key first; then test via the repository and `CassandraTemplate`.
+6. If the query is valid but slow, measure partition size, hot partitions, actual data read, tombstones, paging, node load, and consistency; do not just raise timeouts.
 
-## 8. Bài tập thực hành
+## 8. Hands-On Exercises
 
-**Bài 1 – Khóa đơn:** Tạo bảng `device_by_id(device_id uuid PRIMARY KEY, name text)`. Viết entity Java dùng `@PrimaryKey("device_id")` và repository có generic ID tương ứng. Giải thích việc gọi `save` hai lần với cùng `deviceId` có tạo ra hai hàng hay không.
+**Exercise 1 – Simple Key:** Create table `device_by_id(device_id uuid PRIMARY KEY, name text)`. Write a Java entity using `@PrimaryKey("device_id")` and a repository with the corresponding generic ID. Explain whether calling `save` twice with the same `deviceId` creates two rows.
 
-**Bài 2 – Khóa ghép:** Thiết kế bảng lịch sử đo cảm biến:
+**Exercise 2 – Composite Key:** Design a sensor reading history table:
 
 ```sql
 CREATE TABLE readings_by_device_day (
@@ -568,22 +568,22 @@ CREATE TABLE readings_by_device_day (
 ) WITH CLUSTERING ORDER BY (captured_at DESC, reading_id ASC);
 ```
 
-Hãy tạo `ReadingKey` với `@PrimaryKeyClass`, đủ bốn `@PrimaryKeyColumn`, rồi tạo `Reading` có **một** field `@PrimaryKey`. Xác định kiểu generic ID cho `CassandraRepository` và viết một CQL query lấy 50 mẫu đo mới nhất của một thiết bị trong một ngày.
+Create `ReadingKey` with `@PrimaryKeyClass` and all four `@PrimaryKeyColumn` fields, then create `Reading` with **one** `@PrimaryKey` field. Determine the generic ID type for `CassandraRepository` and write a CQL query to fetch the 50 latest readings for a device on a given day.
 
-**Bài 3 – Phân biệt ID với điều kiện lọc:** Với bảng `readings_by_device_day`, tại sao `repository.findById(...)` cần cả `device_id`, `day_bucket`, `captured_at`, `reading_id`, còn API danh sách chỉ cần `device_id` và `day_bucket` cùng `LIMIT`? Cách nào có thể phục vụ endpoint tra cứu chỉ theo `reading_id`?
+**Exercise 3 – Distinguishing IDs from Filter Criteria:** For `readings_by_device_day`, why does `repository.findById(...)` require `device_id`, `day_bucket`, `captured_at`, and `reading_id`, while a list API only needs `device_id` and `day_bucket` with `LIMIT`? How could you serve an endpoint that looks up solely by `reading_id`?
 
-**Bài 4 – Thay khóa:** Nếu lịch sử cảm biến tăng lên hàng triệu bản ghi mỗi ngày và hệ thống quyết định thêm `hour_bucket` vào partition key, cần sửa gì trong CQL, lớp khóa, repository và luồng migration dữ liệu? Vì sao chỉ thay đổi annotation không đủ?
+**Exercise 4 – Changing Keys:** If sensor history grows to millions of records per day and the team decides to add `hour_bucket` to the partition key, what needs to change in CQL, the key class, the repository, and the data migration flow? Why is changing annotations alone not enough?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@PrimaryKey` đặt ở đâu trong entity dùng khóa đơn và entity dùng đối tượng khóa?
-2. `@PrimaryKeyClass` khác `@PrimaryKeyColumn` về phạm vi áp dụng như thế nào?
-3. Với `PRIMARY KEY ((tenant_id, bucket), ts, id)`, những cột nào là partition key, những cột nào là clustering columns?
-4. Vì sao `@PrimaryKey` không tự sinh UUID hoặc tự tạo ràng buộc uniqueness xuyên nhiều bảng?
-5. Khi nào hai sự kiện cùng timestamp có thể ghi đè một hàng?
-6. Khi muốn đọc toàn bộ một partition, có nên gọi `findById` với ID bị thiếu clustering columns không?
-7. Tại sao thay đổi một field nằm trong khóa thực chất có thể là thao tác di chuyển hàng?
+1. Where is `@PrimaryKey` placed in an entity with a simple key versus an entity with a key object?
+2. How does `@PrimaryKeyClass` differ from `@PrimaryKeyColumn` in scope?
+3. For `PRIMARY KEY ((tenant_id, bucket), ts, id)`, which columns are the partition key and which are the clustering columns?
+4. Why doesn't `@PrimaryKey` auto-generate UUIDs or enforce uniqueness across multiple tables?
+5. When can two events with the same timestamp overwrite a single row?
+6. When reading an entire partition, should you call `findById` with an ID missing the clustering columns?
+7. Why can modifying a field inside the key effectively be a row-move operation?
 
-## Kết luận
+## Conclusion
 
-**`@PrimaryKey`** là điểm nối giữa **định danh entity Java** và **primary key của bảng Cassandra**. Nếu khóa là một cột như `order_id`, đặt `@PrimaryKey` trên `UUID` và khai báo repository với ID kiểu `UUID`. Nếu khóa gồm nhiều thành phần, tạo lớp `@PrimaryKeyClass` với các field `@PrimaryKeyColumn` mô tả đúng partition/clustering, sau đó đặt `@PrimaryKey` trên **đối tượng khóa** ở entity và dùng lớp khóa làm generic ID của repository. Chọn khóa theo truy vấn, duy trì tính ổn định của khóa, đối chiếu trực tiếp với CQL DDL và kiểm thử bằng truy vấn thực tế để tránh lỗi mapping cũng như chi phí truy cập dữ liệu phân tán khó kiểm soát.
+**`@PrimaryKey`** bridges the **Java entity identifier** and the **Cassandra table's primary key**. When the key is a single column like `order_id`, place `@PrimaryKey` on a `UUID` and declare the repository with `UUID` as its ID type. When the key has multiple components, create a `@PrimaryKeyClass` with `@PrimaryKeyColumn` fields accurately describing partitioning/clustering, then place `@PrimaryKey` on the **key object** in the entity and use that key class as the repository's generic ID. Choose keys around queries, keep keys stable, verify directly against the CQL DDL, and test with real queries to prevent both mapping bugs and uncontrolled distributed data access costs.

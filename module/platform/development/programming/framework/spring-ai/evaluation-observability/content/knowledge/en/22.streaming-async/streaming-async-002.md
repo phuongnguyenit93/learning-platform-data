@@ -1,74 +1,74 @@
-# Phân biệt độ trễ token đầu tiên và thời gian hoàn tất trong Spring AI Streaming
+# Distinguishing First-Token Latency and Completion Time in Spring AI Streaming
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, kiểm thử RAG và tool calling; kết hợp metrics, traces, độ trễ, token và chi phí để phát hiện suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI applications using datasets, relevance criteria, fact checking, RAG testing, and tool calling; combine metrics, traces, latency, tokens, and cost to detect quality regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **Time to First Token (TTFT)** phía provider, **Time to First Content Chunk (TTFC)** của luồng Spring AI và **Time to First Visible Content** tại giao diện.
-2. Tính đúng **thời gian hoàn tất** tại các ranh giới model subscription, HTTP request và client delivery; hiểu vì sao không thể dùng các mốc này thay thế nhau.
-3. Thiết kế metric cho streaming có ba đường kết thúc `complete`, `error`, `cancel`, ghi nhận trường hợp không có chunk đầu tiên và số liệu chưa đầy đủ.
-4. Triển khai quan sát bằng Reactor `Flux` và Micrometer, thử nghiệm bằng `StepVerifier`, phân biệt token usage của provider với số chunks hoặc số ký tự.
-5. Khoanh vùng sự chậm trễ do retrieval, rerank, tool, prompt assembly, model, backpressure hoặc mạng; so sánh cấu hình theo chất lượng RAG, chi phí và độ trễ.
+1. Distinguish provider-side **Time to First Token (TTFT)**, Spring AI stream **Time to First Content Chunk (TTFC)**, and UI **Time to First Visible Content**.
+2. Compute **completion time** accurately at the model subscription, HTTP request, and client delivery boundaries; understand why these timestamps are not interchangeable.
+3. Design streaming metrics across all three termination paths (`complete`, `error`, `cancel`), properly recording cases without a first chunk and incomplete usage data.
+4. Implement observations with Reactor `Flux` and Micrometer, test with `StepVerifier`, and distinguish provider token usage from chunk counts or character lengths.
+5. Isolate latency caused by retrieval, rerank, tools, prompt assembly, model, backpressure, or network; compare configurations across RAG quality, cost, and latency.
 
-## 1. Streaming có hai câu hỏi về tốc độ
+## 1. Streaming Has Two Speed Questions
 
-Người dùng một ứng dụng hỏi đáp thường quan tâm:
+Users of a Q&A application generally care about two questions:
 
-- **“Bao lâu thì có nội dung đầu tiên để đọc?”** — cảm nhận hệ thống có phản hồi sớm hay không.
-- **“Bao lâu thì có câu trả lời hoàn chỉnh?”** — khi nào người dùng có thể dựa vào toàn bộ kết quả, các điều kiện và trích dẫn.
+- **"How soon is there initial content to read?"** — the perception of whether the system responds promptly.
+- **"How soon is the complete answer ready?"** — when the user can rely on the full result, caveats, and citations.
 
-Hai câu hỏi này có thể cho ra kết luận trái ngược. Một model có thể xuất những từ đầu tiên nhanh nhưng sinh phần còn lại rất chậm. Model khác khởi đầu chậm hơn nhưng hoàn thành câu trả lời ngắn và chính xác sớm hơn.
+These two questions can point to opposite conclusions. One model may emit its first words quickly while generating the remainder very slowly. Another model starts more slowly yet finishes a concise, accurate answer earlier.
 
-| Đại lượng | Cách hiểu chính xác | Không đồng nghĩa với |
+| Quantity | Accurate Definition | Not Synonymous With |
 | --- | --- | --- |
-| **Provider TTFT** | Từ mốc gửi/bắt đầu request ở provider boundary đến **token đầu tiên mà provider stream công bố** | Thời gian có chữ đầu ở browser hoặc mốc xử lý token nội bộ chưa quan sát được |
-| **Service TTFC** | Từ lúc subscription quan sát bắt đầu đến `onNext` có nội dung đầu tiên | Đúng một token; có thể là nhiều tokens hoặc nội dung được buffer |
-| **HTTP TTFB** | Từ mốc request phía client đến **byte đầu tiên** của HTTP response theo cách đo đã chọn | Token/chữ đầu tiên; có thể chỉ là headers hoặc SSE heartbeat |
-| **Time to first visible content** | Từ thao tác người dùng đến lúc UI hiển thị phần chữ đầu | Mốc `onNext` ở server |
-| **Stream completion time** | Từ lúc subscription bắt đầu đến `onComplete` ở ranh giới reactive đang đo | Client đã nhận hết và render xong |
-| **End-to-end completion latency** | Từ lúc gửi request đến khi phía client nhận kết quả/đánh dấu kết thúc theo hợp đồng | Thời lượng chỉ tính provider model call |
+| **Provider TTFT** | From request start/dispatch at the provider boundary to the **first token emitted by the provider stream** | Time to first text in the browser or unobserved internal token processing |
+| **Service TTFC** | From observed subscription start to the first `onNext` carrying content | Exactly one token; may be multiple tokens or buffered text |
+| **HTTP TTFB** | From client-side request start to the **first byte** of the HTTP response per the chosen probe | First token or word; may only be headers or an SSE heartbeat |
+| **Time to first visible content** | From user action until the UI renders the first text | Server-side `onNext` timestamp |
+| **Stream completion time** | From subscription start to `onComplete` at the measured reactive boundary | Client having received and rendered everything |
+| **End-to-end completion latency** | From request send until the client receives/marks completion per contract | Duration of the provider model call alone |
 
-Tất cả đều hữu ích nếu **mốc bắt đầu, mốc kết thúc và vị trí instrumentation** được công bố rõ. Không có một chữ “latency” tự nó đủ để diễn giải biểu đồ.
+All of these are useful as long as **start point, end point, and instrumentation location** are explicitly stated. A bare "latency" label is never enough to interpret a chart.
 
 ```mermaid
 flowchart LR
-    UI["Người dùng gửi câu hỏi"] --> HTTP["HTTP auth / routing"]
+    UI["User submits question"] --> HTTP["HTTP auth / routing"]
     HTTP --> RAG["Retrieval + rerank + context"]
     RAG --> SUB["Subscribe model Flux"]
-    SUB --> P["Provider xử lý và stream"]
-    P --> C["onNext: chunk đầu"]
-    C --> N["Các chunks tiếp theo"]
+    SUB --> P["Provider processes and streams"]
+    P --> C["onNext: first chunk"]
+    C --> N["Subsequent chunks"]
     N --> TERM["complete / error / cancel"]
-    TERM --> DEL["Kết thúc truyền/hiển thị tại client"]
-    SUB --> TTFC["Đo service TTFC"]
+    TERM --> DEL["Client delivery/render completes"]
+    SUB --> TTFC["Measure service TTFC"]
     C --> TTFC
-    UI --> UX["Đo first visible ở client"]
+    UI --> UX["Measure client first-visible"]
     C --> UX
 ```
 
-**Quy tắc:** Khi chỉ có `Flux<String>` từ `ChatClient.stream().content()`, ta thường đo được **TTFC ở điểm quan sát**. Không được tự đặt tên đó là TTFT chính xác của provider nếu chưa có tín hiệu/telemetry token thực sự.
+**Rule:** When you only have `Flux<String>` from `ChatClient.stream().content()`, you can typically measure **TTFC at the observation point**. Never label it as exact provider TTFT without actual token-level signals/telemetry.
 
-## 2. Timeline ví dụ: cùng request, nhiều đồng hồ
+## 2. Example Timeline: Same Request, Multiple Clocks
 
-Giả sử ứng dụng tra cứu chính sách công tác có pipeline RAG và cung cấp câu trả lời bằng SSE. Một lần chạy **giả định**:
+Suppose a travel policy lookup application runs a RAG pipeline and delivers answers over SSE. One **hypothetical** run:
 
-| Thời điểm so với thao tác gửi | Sự kiện |
+| Time Relative to Submit | Event |
 | ---: | --- |
-| `0 ms` | Người dùng gửi câu hỏi |
-| `20 ms` | Kết thúc routing/authentication |
-| `150 ms` | Vector retrieval hoàn tất |
-| `240 ms` | Reranker hoàn tất |
-| `260 ms` | Dựng prompt xong và model stream được subscribe |
-| `440 ms` | Service thấy `onNext` có nội dung đầu tiên |
-| `480 ms` | Browser hiển thị chữ đầu tiên |
-| `1.200 ms` | Service thấy chunk nội dung cuối |
-| `1.240 ms` | Model publisher phát `onComplete` |
-| `1.290 ms` | Client xác nhận nhận xong response |
+| `0 ms` | User submits question |
+| `20 ms` | Routing/authentication finishes |
+| `150 ms` | Vector retrieval finishes |
+| `240 ms` | Reranker finishes |
+| `260 ms` | Prompt assembled and model stream subscribed |
+| `440 ms` | Service observes first `onNext` with content |
+| `480 ms` | Browser displays first text |
+| `1,200 ms` | Service observes last content chunk |
+| `1,240 ms` | Model publisher emits `onComplete` |
+| `1,290 ms` | Client confirms full response received |
 
-Từ cùng timeline:
+From the same timeline:
 
 \[
 \text{Service TTFC} = 440 - 260 = 180\,\mathrm{ms}
@@ -90,30 +90,30 @@ Từ cùng timeline:
 \text{Post-first-chunk tail} = 1240 - 440 = 800\,\mathrm{ms}
 \]
 
-Model provider có thể công bố token đầu trước khi service thấy chunk ở `440 ms`, nhưng **timeline này không chứa mốc đó**. Vì vậy **không thể tính provider TTFT** từ các dữ kiện trên.
+The model provider may have produced its first token before the service observed the chunk at `440 ms`, but **this timeline does not contain that timestamp**. Therefore, **provider TTFT cannot be calculated** from these facts.
 
-### Điều gì làm các mốc lệch nhau?
+### What Causes Timestamps to Diverge?
 
-Thời gian trước model subscription gồm routing, phân quyền, retrieval, rerank, tool calls và tạo prompt. Sau khi provider có token đầu, SDK, network, buffering, serialization, server và browser còn có thể làm chậm việc nhìn thấy chữ đầu.
+Pre-subscription time includes routing, authorization, retrieval, rerank, tool calls, and prompt assembly. After the provider produces its first token, the SDK, network, buffering, serialization, server, and browser can further delay when text becomes visible.
 
-**Vì sao nên đo theo stage:** Nếu end-to-end first-visible tăng 200 ms nhưng service TTFC gần như không đổi, điều tra retrieval/rerank, HTTP delivery hoặc rendering **trước khi kết luận model sinh token đầu chậm hơn**.
+**Why measure by stage:** If end-to-end first-visible increases by 200 ms while service TTFC barely changes, investigate retrieval/rerank, HTTP delivery, or rendering **before concluding that the model is slower at producing its first token**.
 
-## 3. Định nghĩa TTFT, TTFC và TTFB thật chặt chẽ
+## 3. Defining TTFT, TTFC, and TTFB Precisely
 
 ### 3.1. Provider TTFT
 
-Trong benchmark của provider hoặc adapter thấp, người ta thường đo từ khi **bắt đầu gửi một yêu cầu model** đến khi nhận sự kiện token đầu tiên từ stream. Hợp đồng từng SDK/provider có thể khác:
+In provider benchmarks or low-level adapters, this is typically measured from **sending a model request** until receiving the first token event from the stream. Contracts vary by SDK/provider:
 
-- Bắt đầu đo ngay trước network dispatch hay sau khi request đã được kết nối?
-- Sự kiện đầu tiên là **metadata/role** hay **token nội dung**?
-- Có cache, queueing, batching, tool call hoặc reasoning/hidden tokens không?
-- Token đầu tiên có được đo ở **adapter nhận token** hay ở **provider server**?
+- Does measurement start right before network dispatch or after the connection is established?
+- Is the first event **metadata/role** or a **content token**?
+- Are caching, queueing, batching, tool calls, or reasoning/hidden tokens involved?
+- Is the first token timestamped at the **receiving adapter** or on the **provider server**?
 
-Nếu không định nghĩa các câu hỏi này, hai nhà cung cấp đều gọi một số đo là `TTFT` nhưng con số không so sánh trực tiếp được.
+Without answering these questions, two providers can both report a metric named `TTFT` whose numbers are not directly comparable.
 
 ### 3.2. Time to First Content Chunk (TTFC)
 
-Ở Spring AI, một số phiên bản hỗ trợ:
+In Spring AI, some versions support:
 
 ```java
 Flux<String> content = chatClient.prompt()
@@ -122,106 +122,106 @@ Flux<String> content = chatClient.prompt()
         .content();
 ```
 
-Một phần tử `String` có thể chứa **một token, nhiều token, khoảng trắng hoặc dữ liệu đã buffer**. Để đo trải nghiệm nội dung, ta thường chọn **chunk đầu có ý nghĩa** thay vì chunk đầu bất kể nội dung.
+A single `String` element may contain **one token, multiple tokens, whitespace, or buffered text**. To measure content responsiveness, you typically pick the **first meaningful chunk** rather than the first chunk regardless of content.
 
-Ví dụ:
+For example:
 
 ```text
-onNext("")          -> không tính là nội dung
-onNext(" ")         -> tùy chính sách: bỏ qua khoảng trắng
-onNext("Theo ")     -> nội dung có thể đọc được đầu tiên
-onNext("quy định")  -> chunk tiếp theo
+onNext("")          -> does not count as content
+onNext(" ")         -> depends on policy: skip whitespace
+onNext("Per ")      -> first readable content
+onNext("policy")    -> next chunk
 ```
 
-Nếu rubric dùng `!text.isBlank()` để nhận diện, cần ghi rõ đây là **first non-blank chunk** chứ không phải “first provider token”. Một khoảng trắng có thể là một token thực sự nhưng không hiển thị chữ; bỏ qua nó có chủ đích phục vụ UX.
+If your rubric uses `!text.isBlank()` for detection, explicitly document it as **first non-blank chunk** rather than "first provider token". A space character may be an actual token without displaying visible words; skipping it is a deliberate UX choice.
 
 ### 3.3. HTTP Time to First Byte (TTFB)
 
-TTFB ở trình duyệt hay hệ thống quan sát network là một mốc khác. Với SSE, headers hoặc heartbeat có thể xuất hiện sớm nhưng chưa có nội dung trả lời. Nếu proxy buffer dữ liệu, `onNext` tại service đã xảy ra nhưng browser còn chưa nhận byte nào.
+TTFB in a browser or network monitor is a different milestone. With SSE, response headers or heartbeats may arrive early without any answer content. Conversely, if a proxy buffers output, `onNext` has already fired in the service while the browser has not yet received a single byte.
 
-Hãy đo cả **server TTFC** và **client first-visible** khi tối ưu UX. Không dùng TTFB làm thay thế cho thời gian token/chữ đầu tiên nếu transport có các sự kiện không chứa nội dung.
+Measure both **server TTFC** and **client first-visible** when optimizing UX. Do not use TTFB as a proxy for first-token/first-word latency when the transport emits non-content events.
 
-### 3.4. Completion time
+### 3.4. Completion Time
 
-Subscription complete được nhận diện ở `SignalType.ON_COMPLETE`. Đây là lúc publisher ở **ranh giới quan sát** hoàn tất bình thường, không nhất thiết đã flush toàn bộ HTTP bytes hoặc render xong ở client. Với tool calling hoặc streaming đa lượt, một lần `onComplete` có thể chỉ kết thúc **một model call**, chưa phải request người dùng đã hoàn tất.
+Subscription completion is identified by `SignalType.ON_COMPLETE`. This marks when the publisher at the **observed boundary** finishes normally—not necessarily when all HTTP bytes are flushed or rendered on the client. With tool calling or multi-turn streaming, a single `onComplete` may only end **one model call**, not the entire user request.
 
-**Kết luận ngắn:** Tên metric nên có cả **mốc** và **ranh giới**, ví dụ `app.ai.model.subscription.ttfc` hoặc `app.ai.http.first_visible`; tránh đặt tất cả là `response_time`.
+**Key takeaway:** Metric names should state both the **milestone** and the **boundary**, such as `app.ai.model.subscription.ttfc` or `app.ai.http.first_visible`; avoid naming everything `response_time`.
 
-## 4. Độ trễ đầu và đuôi phản ánh các nút thắt khác nhau
+## 4. Head and Tail Latency Reflect Different Bottlenecks
 
-Thời gian hoàn tất của một stream có nội dung thường chia được thành:
+For a stream that emits content, completion duration can generally be split into:
 
 \[
 \text{Subscription duration} =
 \text{TTFC} + \text{post-first-chunk tail}.
 \]
 
-Đẳng thức chỉ dùng khi **cùng đồng hồ và cùng mốc subscription**, đã quan sát được chunk đầu, và stream có mốc kết thúc. Tách tail giúp điều tra throughput sau khi bắt đầu sinh.
+This identity holds only when using the **same clock and subscription boundary**, when a first chunk was observed, and when the stream reached completion. Separating the tail helps investigate throughput after generation begins.
 
-| Triệu chứng | Giả thuyết thường gặp | Cách kiểm tra |
+| Symptom | Common Hypothesis | How to Verify |
 | --- | --- | --- |
-| TTFC tăng, tail không đổi | Provider queue, model prefill, prompt lớn, network dispatch, RAG trước model | Phân rã pre-subscription và provider timing |
-| TTFC gần như không đổi, tail tăng | Model sinh nhiều tokens, tốc độ giải mã thấp, buffering/backpressure | Usage output tokens, khoảng cách chunks, provider latency |
-| TTFC thấp nhưng full completion rất cao | Model stream mở sớm nhưng trả lời dài hoặc có nhiều pause | Token throughput và time between chunks |
-| Server TTFC tốt, browser first-visible chậm | Buffer ở proxy, SSE serialization, mạng hoặc rendering | Browser timing và HTTP instrumentation |
-| Completed duration thấp, cancel rate tăng | Nhiều request bị hủy sớm, không phải hệ thống nhanh hơn | Báo outcome, số chunks và completion rate |
+| TTFC rises, tail stays flat | Provider queue, model prefill, large prompt, network dispatch, pre-model RAG | Decompose pre-subscription and provider timing |
+| TTFC stays flat, tail rises | Model generates more tokens, slower decoding, buffering/backpressure | Output token usage, inter-chunk intervals, provider latency |
+| Low TTFC but very high full completion | Stream opens early but answer is long or stalls mid-stream | Token throughput and time between chunks |
+| Good server TTFC, slow browser first-visible | Proxy buffering, SSE serialization, network, or rendering | Browser timing and HTTP instrumentation |
+| Low completed duration, rising cancel rate | Slow requests cancel early rather than the system getting faster | Report outcomes, chunk counts, and completion rate |
 
-### Token throughput khác chunk throughput
+### Token Throughput Differs from Chunk Throughput
 
-Trong trường hợp provider có dữ liệu token-level phù hợp, tốc độ phát sau token đầu có thể ước tính:
+Where the provider exposes token-level data, post-first-token emission rate can be estimated as:
 
 \[
 \text{Tokens per second}_{\mathrm{tail}}
  \approx \frac{N_{\mathrm{output}}-1}{t_{\mathrm{last\ token}}-t_{\mathrm{first\ token}}}
 \]
 
-Đây là **ước tính dựa trên giả định** cả số token lẫn thời điểm token đều quan sát được; nếu chỉ có chunks thì không áp dụng nguyên công thức. Khi chỉ biết output tokens tổng và duration của model, `tokens/s` tính từ tổng duration có ý nghĩa khác tốc độ **sau token đầu**, bởi nó bao gồm thời gian chờ trước token đầu.
+This is an **estimate assuming** both token count and token timestamps are observable; if only chunks are available, do not apply this formula directly. When only total output tokens and model duration are known, `tokens/s` over total duration has a different meaning from **post-first-token** rate because it includes the wait before the first token.
 
-Nếu output có chỉ một token, hoặc không có timestamp token cuối, phép chia trên không xác định. Không điền 0 hay giá trị tùy ý.
+If output has only one token, or the last-token timestamp is missing, the division above is undefined. Do not fill in 0 or an arbitrary placeholder.
 
-## 5. Streaming không phải một đường kết thúc duy nhất
+## 5. Streaming Does Not Have a Single Termination Path
 
-Reactor có ba đường cần theo dõi tại mỗi subscription:
+Reactor has three paths to track per subscription:
 
-| Kết thúc ở ranh giới đo | Tín hiệu | Có completion latency không? | Có thể đo TTFC? |
+| Termination at Measurement Boundary | Signal | Valid Completion Latency? | Can Measure TTFC? |
 | --- | --- | --- | --- |
-| Hoàn tất bình thường | `ON_COMPLETE` | Có: mốc complete - start | Có, **nếu** đã phát chunk nội dung |
-| Thất bại | `ON_ERROR` | **Không phải thời gian hoàn tất thành công**; đo time-to-error | Có nếu đã có chunk trước lỗi |
-| Bị hủy | `CANCEL` | **Không phải thời gian hoàn tất thành công**; đo time-to-cancel | Có nếu đã có chunk trước hủy |
+| Normal completion | `ON_COMPLETE` | Yes: complete timestamp - start | Yes, **if** a content chunk was emitted |
+| Failure | `ON_ERROR` | **Not successful completion time**; measure time-to-error | Yes if a chunk arrived before the error |
+| Cancellation | `CANCEL` | **Not successful completion time**; measure time-to-cancel | Yes if a chunk arrived before cancellation |
 
-Một stream có thể hoàn tất **không có nội dung**. Khi đó completion duration có giá trị, còn TTFC là **N/A**. Một stream lỗi trước chunk đầu cũng không có TTFC. Nếu quan sát lần đầu trên một nhánh hot publisher sau khi đã phát nội dung, TTFC của subscriber không phản ánh TTFT của provider.
+A stream can complete **with no content**. In that case, completion duration is valid while TTFC is **N/A**. A stream that fails before its first chunk also has no TTFC. When subscribing mid-stream to a hot publisher after content has already been emitted, the subscriber's TTFC does not reflect provider TTFT.
 
 ```mermaid
 flowchart TD
-    S["subscribe"] --> E{"Có first content chunk?"}
-    E -->|Có| F["Ghi TTFC"]
-    E -->|Không| Z["TTFC = N/A"]
+    S["subscribe"] --> E{"First content chunk seen?"}
+    E -->|Yes| F["Record TTFC"]
+    E -->|No| Z["TTFC = N/A"]
     F --> T{"Terminal signal"}
     Z --> T
     T -->|ON_COMPLETE| C["completion_duration"]
     T -->|ON_ERROR| R["time_to_error"]
     T -->|CANCEL| X["time_to_cancel"]
-    C --> M["doFinally: ghi outcome"]
+    C --> M["doFinally: record outcome"]
     R --> M
     X --> M
 ```
 
-### Có nên bỏ error/cancel khỏi biểu đồ latency?
+### Should Error/Cancel Be Dropped from Latency Charts?
 
-Không bỏ khỏi **dashboard reliability**, nhưng không trộn duration của error/cancel vào phân phối “time to complete success” rồi xem như cùng một loại trải nghiệm. Đề xuất tách:
+Do not drop them from **reliability dashboards**, but do not mix error/cancel durations into the "time to complete success" distribution as if they represented the same experience. Recommended breakdown:
 
-- `completed_subscription_duration`, p50/p95 **chỉ trên completed**.
-- `time_to_error` và `time_to_cancel` cùng tỷ lệ error/cancel.
-- `first_content_latency` trên **những subscription thực sự có chunk**, phân đoạn theo outcome.
-- `completion_rate` và `empty_completion_rate`.
+- `completed_subscription_duration`, p50/p95 **on completed runs only**.
+- `time_to_error` and `time_to_cancel` alongside error/cancel rates.
+- `first_content_latency` on **subscriptions that actually produced a chunk**, segmented by outcome.
+- `completion_rate` and `empty_completion_rate`.
 
-Tập completed có thể thiên lệch: câu khó hoặc model chậm bị hủy nhiều hơn, khiến p95 của completed trông tốt giả tạo. Luôn báo số mẫu và outcome ratios cạnh latency.
+The completed subset can be biased: harder queries or slow model runs get cancelled more often, making completed p95 look artificially good. Always report sample counts and outcome ratios next to latency.
 
-## 6. Reactor: đo TTFC và terminal duration theo subscription
+## 6. Reactor: Measuring TTFC and Terminal Duration per Subscription
 
-Ví dụ Java 17+ sử dụng `Flux.defer` để tạo state **mỗi subscription một lần**, `doOnNext` để ghi chunk đầu và `doFinally` để ghi hoàn tất/lỗi/hủy. Đồng hồ `System.nanoTime()` phù hợp để đo **khoảng thời gian** (không dùng như wall-clock timestamp).
+This Java 17+ example uses `Flux.defer` to create state **once per subscription**, `doOnNext` to capture the first chunk, and `doFinally` to record completion/error/cancellation. `System.nanoTime()` is suitable for measuring **elapsed intervals** (do not use it as a wall-clock timestamp).
 
-Hàm nhận `Supplier<Flux<T>>` để trì hoãn dựng upstream cho đến subscription. Cách này giảm nguy cơ start đo trong khi không ai subscribe và giúp test không cần gọi model thật.
+The helper accepts `Supplier<Flux<T>>` to defer upstream construction until subscription. This prevents starting a timer when no one subscribes and allows tests to run without calling a real model.
 
 ```java
 import java.util.Objects;
@@ -257,7 +257,7 @@ public final class StreamLatencyProbe {
         Objects.requireNonNull(nanoClock);
         Objects.requireNonNull(onSample);
 
-        // Defer bảo đảm mỗi subscription có state và đồng hồ riêng.
+        // Defer ensures each subscription gets its own state and clock.
         return Flux.defer(() -> {
             long started = nanoClock.getAsLong();
             AtomicLong first = new AtomicLong(-1L);
@@ -268,7 +268,7 @@ public final class StreamLatencyProbe {
             try {
                 source = Objects.requireNonNull(sourceFactory.get());
             } catch (Throwable failure) {
-                // Giữ lỗi trong luồng để doFinally vẫn thực thi.
+                // Keep the error inside the stream so doFinally still executes.
                 source = Flux.error(failure);
             }
 
@@ -299,25 +299,25 @@ public final class StreamLatencyProbe {
 }
 ```
 
-### Ý nghĩa chính xác của sample
+### Exact Meaning of the Sample
 
-- `firstContentLatencyNanos` là **TTFC tại subscription boundary này**, nếu có chunk đạt `meaningful`. Nếu stream rỗng, lỗi/hủy trước chunk hoặc chỉ phát nội dung không đạt predicate thì để `OptionalLong.empty()`.
-- `terminalDurationNanos` đo đến terminal **bất kể outcome**; chỉ gọi là `completion duration` khi `terminal == ON_COMPLETE`.
-- `totalChunks` đếm các lần `onNext` mà tầng này nhận; `meaningfulChunks` chỉ đếm chunks đạt predicate.
-- `nanoClock` được tiêm vào để test deterministic. Nếu dùng clock giả không đơn điệu thì code clamp về 0, nhưng production cần dùng clock đơn điệu.
-- `onSample` phải chạy nhanh và không ném lỗi; exporter lỗi có thể làm nhiễu đường terminal. Trong hệ thống thực nên dùng recorder tin cậy hoặc bảo vệ callback theo chính sách telemetry.
+- `firstContentLatencyNanos` is the **TTFC at this subscription boundary**, if a chunk satisfied `meaningful`. If the stream is empty, fails/cancels before a chunk, or only emits chunks failing the predicate, it is `OptionalLong.empty()`.
+- `terminalDurationNanos` measures until termination **regardless of outcome**; only refer to it as `completion duration` when `terminal == ON_COMPLETE`.
+- `totalChunks` counts all `onNext` events received at this layer; `meaningfulChunks` counts only chunks passing the predicate.
+- `nanoClock` is injected for deterministic testing. If a non-monotonic fake clock is used, the code clamps to 0, but production must use a monotonic clock.
+- `onSample` must execute quickly and never throw; an exporter failure can disrupt the terminal path. In real systems, use a reliable recorder or guard the callback per telemetry policy.
 
-**Về operator placement:** Probe được cài bên ngoài `sourceFactory` ở ví dụ này. Nếu thêm `timeout` ở ngoài probe, upstream có thể thấy `CANCEL` khi timeout hủy, còn downstream thấy `ON_ERROR`. Ghi nhận mốc đo để tránh gọi hai tín hiệu đó là mâu thuẫn.
+**About operator placement:** The probe is wrapped outside `sourceFactory` in this example. If `timeout` is added outside the probe, upstream may see `CANCEL` when timeout cancels it while downstream sees `ON_ERROR`. Document the measurement boundary so those two signals are not mistaken for a contradiction.
 
-### Kết nối với Spring AI
+### Connecting to Spring AI
 
-Một số phiên bản Spring AI cung cấp `ChatClient.prompt().user(...).stream().content()`:
+Some Spring AI versions provide `ChatClient.prompt().user(...).stream().content()`:
 
 ```java
 import reactor.core.publisher.Flux;
 import org.springframework.ai.chat.client.ChatClient;
 
-// Trong một service đã có chatClient và recordSample:
+// Inside a service with chatClient and recordSample:
 Flux<String> answer = StreamLatencyProbe.observe(
         () -> chatClient.prompt()
                 .user(question)
@@ -327,24 +327,24 @@ Flux<String> answer = StreamLatencyProbe.observe(
         System::nanoTime,
         sample -> recordSample(sample));
 
-// Trả 'answer' cho HTTP/WebFlux layer.
-// Nếu không có subscriber, sourceFactory chưa được chạy.
+// Return 'answer' to the HTTP/WebFlux layer.
+// Without a subscriber, sourceFactory has not executed yet.
 ```
 
-Đây là **đoạn code bên trong một phương thức**, cần cài `recordSample` trong ứng dụng và cấu hình `ChatClient`. API/chữ ký streaming phụ thuộc phiên bản Spring AI và provider. Hàm không tự trích xuất provider token usage, không đo network delivery, không phải trace context propagation và không tự ghép các chunks thành full answer để chấm groundedness.
+This is a **snippet inside a method**; you must implement `recordSample` in your application and configure `ChatClient`. Streaming APIs/signatures depend on your Spring AI and provider versions. This helper does not automatically extract provider token usage, measure network delivery, propagate trace context, or assemble chunks into a full answer for groundedness evaluation.
 
-### Vì sao không dùng `doOnComplete` để tính mọi thời lượng?
+### Why Not Use `doOnComplete` to Measure All Durations?
 
-`doOnComplete` chỉ chạy khi completion bình thường, bỏ sót error/cancel và có thể gây **leak** nếu observation đã start. `doFinally` nhìn thấy cả `ON_COMPLETE`, `ON_ERROR`, `CANCEL` tại ranh giới đang gắn, cho phép lưu sample có outcome đúng.
+`doOnComplete` runs only on normal completion, missing errors and cancellations and risking **leaks** if an observation was started. `doFinally` sees all three—`ON_COMPLETE`, `ON_ERROR`, and `CANCEL`—at the attached boundary, allowing samples to be recorded with the true outcome.
 
-## 7. Micrometer: ghi các phân phối thay vì chỉ log từng request
+## 7. Micrometer: Recording Distributions Instead of Logging Individual Requests Only
 
-Một `Sample` có thể được chuyển thành metrics với nhãn cardinality thấp. Ví dụ adapter dưới dùng `MeterRegistry` của Micrometer và ghi:
+A `Sample` can be translated into metrics with low-cardinality tags. The adapter below uses Micrometer's `MeterRegistry` and records:
 
-- `app.ai.stream.first_content` khi có chunk đầu.
-- `app.ai.stream.completed_duration` cho stream hoàn tất.
-- `app.ai.stream.terminated_duration` có gắn outcome để nhìn các đường kết thúc khác.
-- `app.ai.stream.terminal_count` để tính completion/error/cancel rates.
+- `app.ai.stream.first_content` when a first chunk is present.
+- `app.ai.stream.completed_duration` for completed streams.
+- `app.ai.stream.terminated_duration` tagged with outcome to inspect other termination paths.
+- `app.ai.stream.terminal_count` to compute completion/error/cancel rates.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -395,23 +395,23 @@ public final class StreamLatencyMeters {
 }
 ```
 
-Micrometer `Timer` dùng đơn vị thời gian theo registry/exporter. Hãy thống nhất cách hiển thị (ms hoặc s) trên dashboard. Đoạn mã mang tính minh họa: cần bảo đảm meter registration/tag strategy phù hợp và kiểm thử không tăng cardinality khi thêm pipeline/model labels.
+Micrometer `Timer` converts to the time unit configured by the registry/exporter. Standardize display units (ms or s) across dashboards. This snippet is illustrative: ensure an appropriate meter registration/tag strategy and verify that adding pipeline/model labels does not cause cardinality explosions.
 
-### Chọn labels có kiểm soát
+### Choosing Controlled Labels
 
-| Label nên cân nhắc | Lý do |
+| Label to Consider | Reason |
 | --- | --- |
-| `outcome=completed/error/cancelled` | Tập hữu hạn, phục vụ phân tích terminal |
-| `stage=model_stream/http_delivery` | Phân biệt ranh giới đo |
-| `pipeline_version` với tập phiên bản có kiểm soát | So sánh release |
-| `model_family` hoặc tên model đã chuẩn hóa | So sánh các nhóm model |
-| `request_id`, `trace_id`, `prompt_hash` | **Không dùng làm metric labels** vì cardinality có thể rất lớn; dùng trace/audit |
+| `outcome=completed/error/cancelled` | Bounded set, supports terminal analysis |
+| `stage=model_stream/http_delivery` | Distinguishes measurement boundaries |
+| `pipeline_version` with a controlled version set | Compares releases |
+| `model_family` or normalized model name | Compares model groups |
+| `request_id`, `trace_id`, `prompt_hash` | **Do not use as metric labels** because cardinality can grow very large; use traces/audit instead |
 
-Nếu cần tính p95 chính xác trên hệ thống monitoring, phải cấu hình **histogram/SLO buckets** hoặc cơ chế percentile phù hợp. `Timer` ghi giá trị nhưng không bảo đảm exporter mặc định có histogram hoặc p95 được cấu hình.
+If you need accurate p95 values in your monitoring backend, configure **histograms/SLO buckets** or an appropriate percentile mechanism. A `Timer` records values, but default exporters do not automatically guarantee histograms or p95 computation.
 
-## 8. Kiểm thử complete, error, cancel và thời gian đầu
+## 8. Testing Complete, Error, Cancel, and Initial Latency
 
-Mã sau dùng Reactor Test (`reactor-test`), JUnit 5 và clock giả để xác minh `StreamLatencyProbe` mà không gọi provider. Các con số không nhằm mô phỏng latency thật, chỉ kiểm chứng **logic đo và outcome**.
+The code below uses Reactor Test (`reactor-test`), JUnit 5, and a fake clock to verify `StreamLatencyProbe` without calling a provider. The numbers do not simulate real latency; they only verify **measurement logic and outcomes**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -437,7 +437,7 @@ class StreamLatencyProbeTest {
         CountDownLatch done = new CountDownLatch(1);
 
         Flux<String> observed = StreamLatencyProbe.observe(
-                () -> Flux.just("", "Xin", " chào")
+                () -> Flux.just("", "Hel", "lo")
                         .doOnNext(value -> clock.addAndGet(10_000_000L)),
                 text -> text != null && !text.isBlank(),
                 clock::get,
@@ -447,7 +447,7 @@ class StreamLatencyProbeTest {
                 });
 
         StepVerifier.create(observed)
-                .expectNext("", "Xin", " chào")
+                .expectNext("", "Hel", "lo")
                 .verifyComplete();
 
         assertTrue(done.await(1, TimeUnit.SECONDS));
@@ -508,26 +508,26 @@ class StreamLatencyProbeTest {
 }
 ```
 
-**Lưu ý về `CountDownLatch`:** `doFinally` có thể chạy sau khi terminal đã được truyền đến subscriber và `StepVerifier` đã kết thúc. Chờ latch giúp tránh race khi kiểm tra callback đo. Trong test cần đặt timeout phù hợp hệ thống CI; không coi giá trị 1 giây trong test là SLA sản phẩm.
+**Note on `CountDownLatch`:** `doFinally` can run after the terminal signal has been forwarded to the subscriber and `StepVerifier` finishes. Waiting on a latch avoids races when asserting the measurement callback. Configure test timeouts appropriately for your CI environment; do not treat the 1-second test limit as a production SLA.
 
-### Những test nên thêm trước production
+### Additional Tests Recommended Before Production
 
-| Kịch bản | Publisher hoặc operator | Kỳ vọng |
+| Scenario | Publisher or Operator | Expectation |
 | --- | --- | --- |
-| Không subscribe | Chỉ tạo `Flux` | Không tạo sample/meter mới |
-| Complete rỗng | `Flux.empty()` | Outcome completed, TTFC N/A |
-| Chunk rỗng rồi mới có nội dung | `Flux.just("", "a")` | TTFC đo khi nhận "a" |
-| Error sau khi đã gửi một phần | `Flux.concat(Flux.just("a"), Flux.error(...))` | Có TTFC, outcome error |
-| Cancel sau chunk đầu | `take(1)` hoặc explicit cancel | TTFC có giá trị; upstream có thể nhận cancel |
-| Hai subscribers cold | Subscribe hai lần vào publisher `defer` | Hai sample và hai bộ thời gian |
-| `share/cache` | Nhiều subscribers một upstream | Phân biệt số subscribers và provider attempts |
-| Timeout | `timeout` sau probe | Có thể có upstream cancel, downstream error |
-| Retry | `retry(2)` và upstream lỗi | Phân biệt per-attempt sample và request-level outcome |
-| Scheduler switch | `publishOn`/`subscribeOn` | Timing và trace context được bảo toàn đúng ranh giới |
+| No subscribe | Only assemble `Flux` | No new sample/meter created |
+| Empty completion | `Flux.empty()` | Outcome completed, TTFC N/A |
+| Empty chunk before content | `Flux.just("", "a")` | TTFC measured when `"a"` arrives |
+| Error after partial output | `Flux.concat(Flux.just("a"), Flux.error(...))` | Valid TTFC, outcome error |
+| Cancel after first chunk | `take(1)` or explicit cancel | Valid TTFC; upstream may see cancel |
+| Two cold subscribers | Subscribe twice to `defer` publisher | Two samples and two timings |
+| `share/cache` | Multiple subscribers, one upstream | Distinguish subscriber count and provider attempts |
+| Timeout | `timeout` after probe | May observe upstream cancel, downstream error |
+| Retry | `retry(2)` with upstream failures | Separate per-attempt samples and request-level outcome |
+| Scheduler switch | `publishOn`/`subscribeOn` | Timing and trace context preserved across boundaries |
 
-## 9. Retry, timeout, fallback làm sai lệch số đo thế nào?
+## 9. How Retry, Timeout, and Fallback Skew Measurements
 
-Ví dụ:
+Example:
 
 ```java
 Flux<String> result = StreamLatencyProbe.observe(
@@ -539,41 +539,41 @@ Flux<String> result = StreamLatencyProbe.observe(
         .retry(2);
 ```
 
-Giả sử lần đầu timeout, lần thứ hai lỗi, lần ba thành công:
+Suppose the first attempt times out, the second errors, and the third succeeds:
 
-- **Per-attempt probe** có thể ghi một lần `cancelled` (do timeout hủy upstream), một lần `error` và một lần `completed`.
-- **Subscriber cuối** có thể chỉ thấy `completed` vì retry đã xử lý các lỗi trước đó.
-- **Request-level TTFC** là thời gian từ request ban đầu đến chunk đầu mà người dùng thật sự nhận; nếu retry xảy ra trước chunk, nó bao gồm cả các lần chờ/lỗi.
-- **Attempt-level TTFC** chỉ đo từ lúc subscribe attempt tương ứng; thường **nhỏ hơn request-level latency** và không được dùng thay thế.
-- Chi phí có thể phát sinh ở cả những attempts thất bại, nên cost của một request có thể lớn hơn cost của attempt thành công.
+- **Per-attempt probe** may record one `cancelled` (from timeout cancelling upstream), one `error`, and one `completed`.
+- **Final subscriber** may only observe `completed` because `retry` absorbed the earlier failures.
+- **Request-level TTFC** is the time from the initial request to the first chunk the user actually receives; if retries occurred before the first chunk, it includes those waits and failures.
+- **Attempt-level TTFC** measures only from the start of the corresponding attempt's subscription; it is usually **smaller than request-level latency** and must not be substituted for it.
+- Costs can also be incurred on failed attempts, so the cost of a single request may exceed that of the successful attempt alone.
 
-**Không retry vô điều kiện một stream đã phát nội dung**: subscriber có thể nhận phần đầu lặp lại hoặc một câu trả lời bắt đầu lại, gây sai thứ tự/citation. Nếu cần retry, xác định chính sách trước khi phát chunk, idempotency, timeout và đặc tính của tools có side effects.
+**Never unconditionally retry a stream that has already emitted content**: the subscriber may receive repeated openings or an answer that restarts mid-stream, corrupting ordering and citations. If retrying is required, define policies around pre-chunk failures, idempotency, timeouts, and tools with side effects.
 
-### `onErrorResume` cũng ảnh hưởng terminal
+### `onErrorResume` Also Affects Termination
 
 ```java
 Flux<String> output = sourceFromProvider()
         .onErrorResume(ex -> Flux.just(
-                "Chưa thể tạo câu trả lời lúc này."));
+                "Unable to generate an answer right now."));
 ```
 
-Ở provider boundary có thể có error, nhưng ở output boundary subscriber nhận một fallback rồi `ON_COMPLETE`. Nếu ghi metric duy nhất sau `onErrorResume`, lỗi bị che khuất; cần instrument cả **provider attempt** và **response delivery**.
+At the provider boundary there may be an error, while at the output boundary the subscriber receives a fallback message followed by `ON_COMPLETE`. Recording metrics only after `onErrorResume` hides provider errors; instrument both **provider attempt** and **response delivery**.
 
-### Timeout theo từng tầng
+### Timeouts by Layer
 
-| Timeout | Có thể kết thúc gì? | Ghi chú |
+| Timeout | What Can It Terminate? | Notes |
 | --- | --- | --- |
-| Provider connect timeout | Attempt chưa stream nội dung | Không có TTFC; có time-to-error |
-| First-chunk timeout | Không nhận chunk trong giới hạn | Chỉ áp dụng tới chunk đầu nếu code định nghĩa rõ |
-| Idle-between-chunks timeout | Khoảng cách giữa chunks quá dài | Có thể lỗi sau partial answer |
-| Total request deadline | Hết thời gian toàn request | Có thể cancel upstream và trả lỗi/fallback |
-| Client disconnect/proxy timeout | Truyền bị đóng | Server có thể phát hiện cancel trễ; cần HTTP instrumentation |
+| Provider connect timeout | Attempt before streaming content | No TTFC; records time-to-error |
+| First-chunk timeout | No chunk arrives within limit | Applies only until first chunk if explicitly coded |
+| Idle-between-chunks timeout | Gap between chunks is too long | Can error after a partial answer |
+| Total request deadline | Overall request budget expires | May cancel upstream and return error/fallback |
+| Client disconnect/proxy timeout | Transport closes | Server may detect cancellation late; requires HTTP instrumentation |
 
-Một `Flux.timeout(Duration)` mặc định theo hành vi operator của Reactor có thể giám sát khoảng cách tín hiệu; **không nên tự xem là chính sách total deadline** khi chưa kiểm tra cấu hình. Nếu cần giới hạn tổng thời gian, phải thiết kế cơ chế deadline phù hợp và kiểm thử thứ tự các operator.
+A default `Flux.timeout(Duration)` in Reactor monitors inter-signal gaps; **do not assume it acts as a total deadline policy** without checking configuration. If an overall deadline is needed, design a proper deadline mechanism and test operator ordering.
 
-## 10. RAG và tool calling: đừng gán mọi TTFC cao cho model
+## 10. RAG and Tool Calling: Do Not Blame Every High TTFC on the Model
 
-Một request RAG có thể mất phần lớn thời gian trước khi subscribe model stream. Ví dụ:
+A RAG request can spend most of its time before the model stream is even subscribed. For example:
 
 ```text
 Request received
@@ -585,99 +585,99 @@ Request received
   780 ms  remaining stream until completion
 ```
 
-Với pipeline **tuần tự** theo số liệu trên, server từ khi nhận request đến first content là:
+For a **sequential** pipeline with these numbers, server time from request receipt to first content is:
 
 \[
 25+140+90+35+210=500\,\mathrm{ms}.
 \]
 
-Model subscription TTFC vẫn chỉ **210 ms**. Nếu rerank tăng từ 90 lên 260 ms mà model TTFC không đổi, first content của toàn request sẽ tăng 170 ms. Tối ưu model lúc này không giải quyết nguyên nhân chính.
+Model subscription TTFC is still only **210 ms**. If rerank increases from 90 to 260 ms while model TTFC stays unchanged, overall request first-content latency increases by 170 ms. Optimizing the model at that point will not fix the primary bottleneck.
 
-**Cẩn thận:** Với các nhánh xử lý chạy song song, không thể cộng tất cả span duration để được end-to-end latency vì các span có thể **chồng nhau**. Khi đó phải xem critical path trên trace.
+**Caution:** When branches execute in parallel, you cannot sum all span durations to get end-to-end latency because spans may **overlap**. Look at the critical path in the trace instead.
 
-### Tool calling có nhiều lượt model
+### Multi-Turn Tool Calling
 
-Một request có thể có chuỗi:
+A request may follow a sequence such as:
 
 ```text
-model call-1: stream hoặc trả tool decision
-tool call-1: searchPolicies, lấy D01/D02
-model call-2: sinh câu trả lời từ tool output
+model call-1: stream or return tool decision
+tool call-1: searchPolicies, fetches D01/D02
+model call-2: generate answer from tool output
 ```
 
-Nếu UI chỉ hiển thị câu trả lời ở `call-2` thì “first visible answer” của request bao gồm **model call-1 + tool + model call-2 TTFC**. Không thể đo bằng cách chỉ lấy TTFC của `call-2`.
+If the UI only displays the answer from `call-2`, the request's "first visible answer" includes **model call-1 + tool + model call-2 TTFC**. You cannot measure it by looking only at `call-2`'s TTFC.
 
-Ghi `request_id`, `call_id`, `tool_call_id`, `attempt_number` và span timings để phân biệt bottleneck. Nội dung tool chỉ là bằng chứng của model call sau khi đã được đưa vào messages; tránh đánh giá groundedness của `call-1` dựa trên dữ liệu tool chỉ xuất hiện sau đó.
+Record `request_id`, `call_id`, `tool_call_id`, `attempt_number`, and span timings to isolate bottlenecks. Tool outputs only serve as evidence for a model call after being appended to messages; avoid evaluating `call-1` groundedness against tool data that appeared later.
 
-### Liên hệ với đánh giá RAG
+### Connection to RAG Evaluation
 
-| Khía cạnh | Metric cần đo | Rủi ro khi tối ưu sai |
+| Aspect | Metric to Measure | Risk of Misplaced Optimization |
 | --- | --- | --- |
-| Tìm đúng nguồn | `Recall@K`, `Precision@K`, fact coverage | Giảm top K để TTFC thấp có thể làm thiếu bằng chứng |
-| Ngữ cảnh cuối | Final-prompt evidence coverage | Chunk bị cắt để giảm token có thể làm mất ngoại lệ |
-| Câu trả lời | Groundedness, correctness, citation support | Stream nhanh nhưng claim sai không phải cải thiện chất lượng |
-| Độ trễ đầu | Service TTFC, client first-visible, provider TTFT nếu có | Không so các boundary khác nhau |
-| Độ trễ hoàn tất | Completed duration/end-to-end completion | Stream đầu nhanh nhưng đuôi chậm vẫn ảnh hưởng người dùng |
-| Hiệu quả chi phí | Token usage, cost/successful answer, retry overhead | Cancel không đồng nghĩa chi phí bằng 0 |
+| Finding right sources | `Recall@K`, `Precision@K`, fact coverage | Lowering top K for lower TTFC can drop key evidence |
+| Final context | Final-prompt evidence coverage | Truncating chunks to cut tokens can drop exceptions |
+| Answer | Groundedness, correctness, citation support | Fast streaming with wrong claims is not a quality improvement |
+| Initial latency | Service TTFC, client first-visible, provider TTFT if available | Do not compare across mismatched boundaries |
+| Completion latency | Completed duration/end-to-end completion | Fast first chunk with a slow tail still degrades UX |
+| Cost efficiency | Token usage, cost/successful answer, retry overhead | Cancellation does not guarantee zero cost |
 
-## 11. Token, tiền và thời gian hoàn tất
+## 11. Tokens, Cost, and Completion Time
 
-Khi cùng model sinh nhiều hơn, completion duration có thể tăng ngay cả khi TTFC giữ nguyên. Tuy nhiên, **số output tokens không phải yếu tố duy nhất**: context length ảnh hưởng prefill, provider queueing, network backpressure và sự khác biệt sampling/SDK cũng tác động.
+When the same model generates more output, completion duration can increase even if TTFC stays constant. However, **output token count is not the only factor**: context length affects prefill, provider queueing, network backpressure, and sampling/SDK differences also play a role.
 
-Giả sử hai cấu hình giả định:
+Suppose two hypothetical configurations:
 
-| Metric | Cấu hình A | Cấu hình B |
+| Metric | Config A | Config B |
 | --- | ---: | ---: |
-| TTFC tại service | 240 ms | 150 ms |
-| Subscription completion | 950 ms | 1.600 ms |
-| Output tokens (provider báo) | 180 | 360 |
-| Grounded answer rate | 0,92 | 0,87 |
-| Cost per completed answer | 0,008 USD | 0,014 USD |
+| Service TTFC | 240 ms | 150 ms |
+| Subscription completion | 950 ms | 1,600 ms |
+| Output tokens (provider-reported) | 180 | 360 |
+| Grounded answer rate | 0.92 | 0.87 |
+| Cost per completed answer | 0.008 USD | 0.014 USD |
 
-B phản hồi đầu sớm hơn 90 ms, nhưng hoàn tất muộn hơn 650 ms, sinh nhiều tokens hơn và có điểm groundedness thấp hơn. Kết luận “B nhanh hơn A” là thiếu điều kiện: **B chỉ tốt hơn về service TTFC** trong ví dụ, còn completion, chi phí và chất lượng kém hơn.
+B starts 90 ms earlier, yet finishes 650 ms later, generates twice as many tokens, and has lower groundedness. Saying "B is faster than A" is unqualified: **B is better only on service TTFC** in this example, while completion, cost, and quality are worse.
 
-### Usage bị thiếu khi hủy
+### Missing Usage on Cancellation
 
-Khi client cancel giữa chừng, provider có thể không gửi metadata usage cuối hoặc đã xử lý tokens mà app không nhận. Ghi trạng thái:
+When a client cancels mid-stream, the provider may not send final usage metadata or may have processed tokens the app never received. Record the state:
 
-- `usage_state=complete`: có usage đáng tin do provider trả.
-- `usage_state=partial`: mới có một phần usage.
-- `usage_state=unavailable`: không nhận được usage từ nguồn đáng tin.
-- `cost_state=estimated` khi phải ước lượng; ghi model, phiên bản bảng giá và giả định.
+- `usage_state=complete`: reliable usage returned by the provider.
+- `usage_state=partial`: only partial usage available.
+- `usage_state=unavailable`: no usage received from a reliable source.
+- `cost_state=estimated` when estimation is necessary; record model, pricing table version, and assumptions.
 
-Đừng mặc định `tokens=0` hoặc `cost=0` cho stream bị hủy. Nếu thống kê chi phí trên completed only, báo rõ vì sao nó khác **cost per user request**.
+Do not default `tokens=0` or `cost=0` for cancelled streams. If reporting cost on completed runs only, explain clearly why it differs from **cost per user request**.
 
-## 12. So sánh p50/p95 đúng tập dân số
+## 12. Comparing p50/p95 on the Right Population
 
-Một dashboard streaming nên hiển thị **ít nhất hai phân phối latency** và **tỷ lệ outcome**:
+A streaming dashboard should display **at least two latency distributions** and **outcome ratios**:
 
-1. TTFC trên các subscriptions **đã phát nội dung** (có thể tách theo completed/cancelled/error).
-2. Completion duration trên subscriptions **completed**.
-3. Error/cancel rate cùng số sample; time-to-error/time-to-cancel phân phối riêng.
+1. TTFC on subscriptions that **emitted content** (optionally split by completed/cancelled/error).
+2. Completion duration on **completed** subscriptions.
+3. Error/cancel rates with sample counts; separate distributions for time-to-error and time-to-cancel.
 
-Ví dụ 1.000 subscriptions:
+Example with 1,000 subscriptions:
 
-| Outcome | Số lượt | Trong completed p95? | Trong TTFC p95? |
+| Outcome | Count | In completed p95? | In TTFC p95? |
 | --- | ---: | --- | --- |
-| Completed và có nội dung | 700 | Có | Có |
-| Completed nhưng rỗng | 40 | Có | Không |
-| Cancel sau chunk đầu | 130 | Không | Có |
-| Cancel trước chunk đầu | 70 | Không | Không |
-| Error trước chunk đầu | 60 | Không | Không |
+| Completed with content | 700 | Yes | Yes |
+| Completed but empty | 40 | Yes | No |
+| Cancelled after first chunk | 130 | No | Yes |
+| Cancelled before first chunk | 70 | No | No |
+| Errored before first chunk | 60 | No | No |
 
-Với cách phân loại này, `completion_rate = (700+40)/1000 = 74%`. Tỷ lệ có TTFC đo được là `(700+130)/1000 = 83%`. Nếu chỉ dùng 700 streams vừa completed vừa có nội dung để tính TTFC thì đã **thay mẫu số**, tạo selection bias.
+Under this breakdown, `completion_rate = (700+40)/1000 = 74%`. The share with measurable TTFC is `(700+130)/1000 = 83%`. Using only the 700 streams that both completed and had content to compute TTFC **changes the denominator**, introducing selection bias.
 
-**Không diễn giải p95 một mình:** p95 TTFC giảm có thể xảy ra vì các requests chậm đã bị timeout/cancel trước chunk đầu và không còn nằm trong phân phối. Hãy đọc p95 cùng `first-content-availability`, cancel rate và completion rate.
+**Never interpret p95 in isolation:** p95 TTFC can drop simply because slow requests timed out or cancelled before emitting a first chunk and dropped out of the distribution. Always read p95 alongside `first-content-availability`, cancel rate, and completion rate.
 
-### Có nên so sánh p95 giữa model A và B?
+### Can You Compare p95 Between Model A and Model B?
 
-Chỉ khi cùng định nghĩa boundary, cùng đơn vị đo, cùng population test và điều kiện tải phù hợp. Nếu model A được đo từ HTTP request còn model B từ provider stream subscription, số đo chênh lệch có thể phản ánh **khác phạm vi instrumentation**, không phản ánh model nhanh hơn.
+Only when boundary definitions, measurement units, test populations, and load conditions match. If Model A is measured from the HTTP request while Model B is measured from the provider stream subscription, differences may reflect **instrumentation scope** rather than a faster model.
 
-Khi benchmark có tính ngẫu nhiên, nên chạy số mẫu đủ lớn, giữ query/corpus/prompt/model config có kiểm soát, báo phân phối theo nhóm chiều dài đầu ra, input tokens, loại câu hỏi và outcome.
+Because generation is stochastic, run a sufficiently large sample size, keep query/corpus/prompt/model configuration controlled, and report distributions stratified by output length buckets, input tokens, question type, and outcome.
 
-## 13. Tracing: tìm critical path và phát hiện buffering
+## 13. Tracing: Finding the Critical Path and Detecting Buffering
 
-Trong Spring AI có thể tích hợp Micrometer Observations và tracing theo phiên bản/cấu hình. Ví dụ schema quan sát:
+Spring AI can integrate Micrometer Observations and tracing depending on version and configuration. Illustrative observation schema:
 
 ```text
 trace_id = tr-stream-002
@@ -695,22 +695,22 @@ request_id = req-002
   client_completed             at 1290
 ```
 
-Đây là **minh họa**, không phải tên spans mặc định do Spring AI tự cung cấp. Client timestamps phải được thu và **đồng bộ phương pháp đo/clock** nếu muốn đặt chung timeline với server. Một trace trên server không tự chứa thời điểm browser render.
+This is **illustrative**, not the default span names emitted automatically by Spring AI. Client timestamps must be collected and **aligned by clock/measurement method** before plotting on the same timeline as server spans. A server trace does not automatically contain browser render timestamps.
 
-### Vì sao spans có thể trông thiếu hoặc sai?
+### Why Can Spans Look Missing or Incorrect?
 
-- Reactive streams chuyển qua `publishOn`/`subscribeOn`, nhưng context propagation giữa Micrometer và Reactor chưa được cấu hình phù hợp.
-- Observation scope/thread-local được mở ở thread này rồi đóng ở thread khác.
-- Chỉ instrument `ChatModel` mà bỏ thời gian retrieval và HTTP queue.
-- Các child spans chạy song song, bị cộng duration như thể nối tiếp.
-- Response bị buffer ở gateway; server thấy first chunk nhưng client chưa thấy.
-- Retry tạo nhiều model attempts nhưng dashboard chỉ giữ completion của request cuối.
+- Reactive streams switch threads via `publishOn`/`subscribeOn`, while context propagation between Micrometer and Reactor is not properly configured.
+- A thread-local observation scope is opened on one thread and closed on another.
+- Only `ChatModel` is instrumented, ignoring retrieval and HTTP queue time.
+- Parallel child spans are summed sequentially instead of following the critical path.
+- Responses are buffered at a gateway; the server sees the first chunk while the client sees nothing yet.
+- Retries create multiple model attempts, yet the dashboard retains only the final request completion.
 
-Khi phân tích độ trễ, kết hợp **span timing**, **HTTP/SSE telemetry**, **client rendering timing** và **provider usage**, không suy diễn từ một timer đơn lẻ.
+When diagnosing latency, combine **span timing**, **HTTP/SSE telemetry**, **client rendering timing**, and **provider usage** instead of guessing from a single timer.
 
-## 14. Quy trình regression evaluation giữa phiên bản prompt, model và pipeline
+## 14. Regression Evaluation Workflow Across Prompt, Model, and Pipeline Versions
 
-Chọn một bộ câu hỏi có nhãn và corpus cố định. Ghi mỗi run:
+Select a labeled question set and a fixed corpus. Record for each run:
 
 ```json
 {
@@ -740,64 +740,64 @@ Chọn một bộ câu hỏi có nhãn và corpus cố định. Ghi mỗi run:
 }
 ```
 
-Các số liệu **chỉ minh họa**. `provider_ttft_ms=null` thể hiện không có tín hiệu TTFT từ provider, không phải provider mất 0 ms. Những thông tin request/call ID nên thuộc tracing/audit, **không** là time-series metric labels.
+These numbers are **illustrative only**. `provider_ttft_ms=null` indicates that no TTFT signal was available from the provider, not that the provider took 0 ms. Request/call IDs belong in tracing/audit storage, **not** in time-series metric labels.
 
-### Checklist trước khi công bố “phiên bản mới nhanh hơn”
+### Checklist Before Claiming "The New Version Is Faster"
 
-| Câu hỏi | Phải làm gì? |
+| Question | What Must You Do? |
 | --- | --- |
-| TTFT hay TTFC? | Đặt tên theo nguồn dữ liệu và boundary |
-| Start/end ở đâu? | Lưu mốc subscription, provider, HTTP, client riêng |
-| Có bao nhiêu completed/cancel/error? | Báo tỷ lệ và số mẫu |
-| Số tokens/độ dài output có tương đương? | So output length và usage, không chỉ latency |
-| Cấu hình RAG có đổi? | Ghi candidate K, rerank, tool và context version |
-| Prompt/model có đổi? | Ghi versions và sampling settings |
-| Có retry/fallback? | Đo attempts riêng và request-level kết quả |
-| Có kiểm tra chất lượng? | Groundedness, factual correctness, citation support, completeness |
-| Có kiểm tra chi phí? | Cost per request/successful answer, usage missing |
-| Client thực sự thấy nhanh hơn? | Đo first visible ở browser/transport |
+| TTFT or TTFC? | Name the metric by data source and boundary |
+| Where are start/end? | Store subscription, provider, HTTP, and client milestones separately |
+| How many completed/cancelled/errored? | Report rates and sample counts |
+| Are token counts/output lengths comparable? | Compare output length and usage, not just latency |
+| Did RAG config change? | Record candidate K, rerank, tools, and context version |
+| Did prompt/model change? | Record versions and sampling settings |
+| Were there retries/fallbacks? | Measure attempts separately from request-level outcomes |
+| Was quality checked? | Groundedness, factual correctness, citation support, completeness |
+| Was cost checked? | Cost per request/successful answer and missing-usage rate |
+| Does the client actually see it faster? | Measure first-visible at browser/transport |
 
-### Một thí nghiệm kiểm soát tốt
+### A Well-Controlled Experiment
 
-Nếu chỉ muốn so model streaming, giữ nguyên câu hỏi, system prompt, final context snapshot và cách hiển thị; thay model rồi đo **service TTFC**, **completed duration**, **output tokens**, **groundedness** và **cost**. Nếu muốn kiểm tra reranker, giữ model/prompt và so thời gian **trước subscription** lẫn chất lượng context cuối.
+If you only want to compare streaming models, keep the question, system prompt, final context snapshot, and rendering identical; swap the model and measure **service TTFC**, **completed duration**, **output tokens**, **groundedness**, and **cost**. If you want to test a reranker, keep the model/prompt fixed and compare **pre-subscription** latency alongside final context quality.
 
-Đối với câu hỏi dài hoặc nhiều nguồn, một cải tiến TTFC không có ý nghĩa nếu model bị yêu cầu trả lời thiếu ngoại lệ để giảm tokens. Quality và latency phải được tối ưu **cùng lúc**.
+For long or multi-source questions, a TTFC improvement means little if the model is prompted to omit exceptions to save tokens. Quality and latency must be optimized **together**.
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-Một hệ thống trợ lý công tác chạy ba request:
+A travel-policy assistant handles three requests:
 
-| Request | Subscription | Chunk đầu | Terminal | Outcome | Output tokens |
+| Request | Subscription | First Chunk | Terminal | Outcome | Output Tokens |
 | --- | ---: | ---: | ---: | --- | ---: |
-| **A** | `100 ms` | `340 ms` | `1.100 ms` | completed | 190 |
-| **B** | `200 ms` | `320 ms` | `2.000 ms` | completed | 430 |
-| **C** | `150 ms` | Chưa phát | `700 ms` | cancelled | Không có usage |
+| **A** | `100 ms` | `340 ms` | `1,100 ms` | completed | 190 |
+| **B** | `200 ms` | `320 ms` | `2,000 ms` | completed | 430 |
+| **C** | `150 ms` | None emitted | `700 ms` | cancelled | No usage |
 
-Giả sử mọi mốc trong bảng được đo trên **cùng đồng hồ server**. Mỗi request được gửi ở `0 ms`. Với A, client thấy chữ đầu ở `380 ms` và nhận kết thúc ở `1.160 ms`. Với B, client thấy chữ đầu ở `410 ms` và nhận kết thúc ở `2.080 ms`.
+Assume every timestamp in the table is measured on the **same server clock**. Each request was sent at `0 ms`. For A, the client sees the first text at `380 ms` and receives completion at `1,160 ms`. For B, the client sees the first text at `410 ms` and receives completion at `2,080 ms`.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Tính service TTFC và subscription duration của A, B, C.
-2. Tính first-visible latency và end-to-end completion của A và B.
-3. Với B, TTFC tốt hơn nhưng completion chậm hơn A. Cần thêm metric nào để hiểu **phần đuôi**?
-4. Có được tính TTFC của C là `550 ms` không? Tại sao?
-5. Nếu stream C bị cancel vì gateway timeout, tại boundary upstream/downstream có thể quan sát những outcome nào?
-6. Nếu chạy một model mới có TTFC giảm 30% nhưng groundedness giảm, nên đánh giá kết quả cải tiến ra sao?
+1. Compute service TTFC and subscription duration for A, B, and C.
+2. Compute first-visible latency and end-to-end completion for A and B.
+3. For B, TTFC is better than A, yet completion is slower. Which additional metrics help diagnose the **tail**?
+4. Can C's TTFC be recorded as `550 ms`? Why or why not?
+5. If stream C was cancelled due to a gateway timeout, what outcomes might be observed at the upstream and downstream boundaries?
+6. If a new model reduces TTFC by 30% while lowering groundedness, how should the change be evaluated?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. A: TTFC = `340−100 = 240 ms`, duration = `1.100−100 = 1.000 ms`. B: TTFC = `320−200 = 120 ms`, duration = `2.000−200 = 1.800 ms`. C: TTFC = **N/A**, duration đến cancel = `700−150 = 550 ms` — **không** phải completion duration thành công.
-2. A: first-visible = `380 ms`, client completion = `1.160 ms`. B: first-visible = `410 ms`, client completion = `2.080 ms`. Dù B có service TTFC ngắn hơn, A hiển thị chữ đầu sớm hơn vì những bước trước subscribe và truyền tải.
-3. Đo output tokens, token/s ở phần sinh sau token đầu nếu provider hỗ trợ, khoảng cách chunks, tail duration, provider queue/network và số lần retry. B có nhiều output tokens hơn nên thời gian hoàn tất dài hơn là điều cần kiểm tra.
-4. **Không.** `550 ms` là time-to-cancel; vì không có chunk nội dung nào, TTFC không xác định theo định nghĩa của bài.
-5. Upstream có thể thấy `CANCEL` khi downstream timeout hủy subscription; downstream có thể thấy `ON_ERROR` nếu operator timeout tạo `TimeoutException`, hoặc một fallback completed nếu ứng dụng thay lỗi bằng thông điệp.
-6. Không chỉ dựa vào TTFC. Báo completion time, completion/error/cancel rates, output tokens, chi phí và groundedness trên cùng tập câu hỏi; cải thiện độ trễ đầu nhưng làm giảm căn cứ có thể không đạt tiêu chí phát hành.
+1. A: TTFC = `340−100 = 240 ms`, duration = `1,100−100 = 1,000 ms`. B: TTFC = `320−200 = 120 ms`, duration = `2,000−200 = 1,800 ms`. C: TTFC = **N/A**, time-to-cancel = `700−150 = 550 ms` — **not** successful completion duration.
+2. A: first-visible = `380 ms`, client completion = `1,160 ms`. B: first-visible = `410 ms`, client completion = `2,080 ms`. Even though B has a shorter service TTFC, A displays text earlier due to pre-subscription and delivery stages.
+3. Measure output tokens, post-first-token tokens/s if the provider exposes it, inter-chunk intervals, tail duration, provider queue/network latency, and retry count. B produced more output tokens, which is a likely contributor to check for the longer completion time.
+4. **No.** `550 ms` is time-to-cancel; because no content chunk was emitted, TTFC is undefined by this lesson's definition.
+5. Upstream may see `CANCEL` when the downstream timeout cancels the subscription; downstream may see `ON_ERROR` if a timeout operator emits `TimeoutException`, or a completed fallback if the application replaces the error with a message.
+6. Do not rely on TTFC alone. Report completion time, completion/error/cancel rates, output tokens, cost, and groundedness on the same question set; faster initial latency paired with weaker grounding may fail release criteria.
 
-## Ghi nhớ
+## Takeaways
 
-- **TTFT, TTFC, TTFB và first-visible không phải một:** phải công bố ranh giới đo; `Flux<String>` chunks thường không đủ xác nhận provider TTFT.
-- **TTFC tốt không đồng nghĩa hoàn tất nhanh:** đánh giá cả latency đầu, phần đuôi và completion duration, kèm độ dài đầu ra.
-- **Complete/error/cancel phải tách biệt:** TTFC có thể N/A; time-to-error/time-to-cancel không phải thời gian hoàn tất thành công.
-- **Đo theo subscription và request:** `Flux.defer`, `doOnNext`, `doFinally` cho ranh giới Reactor; HTTP/client và provider attempts cần telemetry riêng.
-- **Chunks không phải tokens:** dùng usage từ provider để so chi phí; stream bị hủy có thể thiếu số token cuối.
-- **Tối ưu cùng chất lượng RAG:** trace retrieval/tool/model, prompt/context version và đánh giá groundedness, completeness, citation để hiểu vì sao một phiên bản nhanh hơn nhưng trả lời kém hơn.
+- **TTFT, TTFC, TTFB, and first-visible are not the same:** always declare measurement boundaries; `Flux<String>` chunks alone generally cannot confirm provider TTFT.
+- **Good TTFC does not guarantee fast completion:** evaluate initial latency, tail latency, and completion duration alongside output length.
+- **Keep complete/error/cancel separate:** TTFC can be N/A; time-to-error and time-to-cancel are not successful completion times.
+- **Measure at subscription and request boundaries:** `Flux.defer`, `doOnNext`, and `doFinally` cover the Reactor boundary; HTTP/client and provider attempts need separate telemetry.
+- **Chunks are not tokens:** use provider usage for cost comparisons; cancelled streams may lack final token counts.
+- **Optimize together with RAG quality:** trace retrieval/tool/model stages, prompt/context versions, and evaluate groundedness, completeness, and citations to explain why a faster version may produce worse answers.

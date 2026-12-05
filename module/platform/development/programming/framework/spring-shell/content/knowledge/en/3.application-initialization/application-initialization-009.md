@@ -1,53 +1,53 @@
-# Tách tham số cấu hình Spring Boot khỏi tham số lệnh
+# Separating Spring Boot Configuration Arguments from Command Arguments
 
-Một ứng dụng Spring Shell có thể nhận tham số ở nhiều thời điểm: JVM nhận tham số khi tạo tiến trình Java, Spring Boot nhận tham số khi khởi tạo `SpringApplication`, còn Spring Shell nhận tên lệnh cùng đối số và tùy chọn của lệnh. Các lớp này có thể cùng xuất hiện trong một dòng chạy ứng dụng. Nếu không phân định rõ, một tùy chọn của lệnh như `--format=csv` có thể đồng thời trở thành thuộc tính trong `Environment` của Spring Boot.
+A Spring Shell application can receive arguments at multiple stages: the JVM receives arguments when creating the Java process, Spring Boot receives arguments when initializing `SpringApplication`, and Spring Shell receives the command name along with its arguments and options. All of these layers can appear together in a single command line launching the application. Without clear separation, a command option such as `--format=csv` can simultaneously become a property in Spring Boot's `Environment`.
 
-Bài viết trình bày cách phân loại từng nhóm tham số, cách Spring Boot và Spring Shell xử lý đối số, cùng cấu hình để chạy lệnh Spring Shell không tương tác mà vẫn quản lý cấu hình ứng dụng riêng biệt. Ví dụ sử dụng API command của Spring Shell 4.0.x; nếu dự án dùng Spring Shell 3.4.x, hãy đối chiếu tài liệu đúng phiên bản vì cơ chế runner và mặc định chế độ tương tác có khác biệt giữa các major.
+This article explains how to classify each group of arguments, how Spring Boot and Spring Shell process arguments, and how to configure Spring Shell to run commands non-interactively while still managing application configuration separately. Examples use the Spring Shell 4.0.x command API; if your project uses Spring Shell 3.4.x, check the documentation for that exact version because runner mechanisms and interactive mode defaults differ across major releases.
 
-## 1. Ba lớp tham số trong một tiến trình CLI
+## 1. Three Argument Layers in a CLI Process
 
-Hãy bắt đầu bằng cách nhìn vào vị trí của tham số trên lệnh chạy:
+Start by looking at the position of arguments on the launch command line:
 
 ```bash
 java -Xmx512m -Dspring.profiles.active=prod \
   -jar target/catalog-cli.jar export monthly --format=csv
 ```
 
-Dòng lệnh này chứa ba nhóm thông tin:
+This command line contains three groups of information:
 
-| Nhóm | Ví dụ | Thành phần xử lý | Mục đích |
+| Group | Example | Handling Component | Purpose |
 |---|---|---|---|
-| Tham số JVM | `-Xmx512m`, `-Dspring.profiles.active=prod` | JVM | Điều chỉnh bộ nhớ hoặc đặt Java System Property trước khi ứng dụng chạy |
-| Cấu hình Spring Boot | `spring.profiles.active`, `server.port`, `app.export.directory` | Spring `Environment` và cơ chế externalized configuration | Chọn profile, cổng, endpoint, thư mục dữ liệu và các thiết lập môi trường |
-| Tham số lệnh Spring Shell | `export monthly --format=csv` | `ShellRunner` và command parser | Chọn command, đối số vị trí và tùy chọn của lần thực thi |
+| JVM arguments | `-Xmx512m`, `-Dspring.profiles.active=prod` | JVM | Tune memory or set Java System Properties before the application runs |
+| Spring Boot configuration | `spring.profiles.active`, `server.port`, `app.export.directory` | Spring `Environment` and externalized configuration mechanism | Select profile, port, endpoints, data directories, and environment settings |
+| Spring Shell command arguments | `export monthly --format=csv` | `ShellRunner` and command parser | Select the command, positional arguments, and options for the invocation |
 
-Tham số JVM nằm trước `-jar` vì JVM cần đọc chúng trước khi nạp ứng dụng. Một tùy chọn `-D` đặt sau tên JAR chỉ còn là application argument, không còn là Java System Property. Các token nằm sau tên JAR được truyền vào phương thức `main(String[] args)` và `SpringApplication.run(...)` dưới dạng application arguments. Spring Boot và Spring Shell có thể cùng đọc các token này theo mục đích riêng.
+JVM arguments appear before `-jar` because the JVM must read them before loading the application. A `-D` flag placed after the JAR filename is only an application argument, not a Java System Property. Tokens placed after the JAR filename are passed into `main(String[] args)` and `SpringApplication.run(...)` as application arguments. Both Spring Boot and Spring Shell can read these tokens for their respective purposes.
 
-### Không đồng nhất application arguments với command options
+### Do Not Equate Application Arguments with Command Options
 
-`String[] args` trong `main` là mảng chuỗi thô của tiến trình. Khi truyền mảng này cho `SpringApplication.run(...)`, Spring Boot tạo `ApplicationArguments`, cung cấp cả danh sách chuỗi ban đầu lẫn cách phân loại option và non-option. Spring Shell cũng có thể nhận mảng đối số thô để phân tích thành tên command, argument và option.
+`String[] args` in `main` is the raw string array of the process. When this array is passed to `SpringApplication.run(...)`, Spring Boot creates `ApplicationArguments`, providing both the raw string list and a classification of option versus non-option arguments. Spring Shell can also receive the raw argument array to parse into command name, arguments, and options.
 
-Ba khái niệm cần phân biệt:
+Three concepts need to be distinguished:
 
-- **Application arguments:** toàn bộ chuỗi được truyền sau tên JAR vào ứng dụng.
-- **Spring Boot command-line properties:** các application argument bắt đầu bằng `--` mà Spring Boot chuyển thành property trong `Environment` theo mặc định.
-- **Spring Shell command arguments/options:** các token mà parser của Spring Shell gắn với command đã đăng ký.
+- **Application arguments:** all strings passed into the application after the JAR filename.
+- **Spring Boot command-line properties:** application arguments starting with `--` that Spring Boot converts into properties in `Environment` by default.
+- **Spring Shell command arguments/options:** tokens that Spring Shell's parser binds to a registered command.
 
-Một token có thể đồng thời thuộc nhiều cách nhìn. Ví dụ `--format=csv` có thể là option của command `export`, đồng thời được Spring Boot hiểu là property tên `format` với giá trị `csv` nếu command-line property source vẫn bật.
+A single token can belong to both views simultaneously. For example, `--format=csv` can be an option of the `export` command while also being interpreted by Spring Boot as a property named `format` with value `csv` if the command-line property source remains enabled.
 
-## 2. Spring Boot xử lý tham số cấu hình như thế nào?
+## 2. How Does Spring Boot Handle Configuration Arguments?
 
-Spring Boot hỗ trợ externalized configuration để cùng một mã nguồn có thể chạy ở nhiều môi trường. Cấu hình có thể đến từ `application.properties`, `application.yml`, profile-specific file, biến môi trường, Java System Properties, JSON cấu hình và command-line arguments.
+Spring Boot supports externalized configuration so the same codebase can run across multiple environments. Configuration can come from `application.properties`, `application.yml`, profile-specific files, environment variables, Java System Properties, configuration JSON, and command-line arguments.
 
-Theo mặc định, Spring Boot chuyển mọi command-line option bắt đầu bằng `--` thành property trong `Environment`. Ví dụ:
+By default, Spring Boot turns every command-line option starting with `--` into a property in `Environment`. For example:
 
 ```bash
 java -jar catalog-cli.jar --spring.profiles.active=prod --server.port=9090
 ```
 
-Sau khi khởi động, các bean có thể đọc những giá trị đó bằng `@Value`, `Environment` hoặc `@ConfigurationProperties`. Command-line properties có độ ưu tiên cao hơn cấu hình trong file, vì vậy chúng có thể ghi đè giá trị mặc định của ứng dụng.
+After startup, beans can read those values via `@Value`, `Environment`, or `@ConfigurationProperties`. Command-line properties have higher precedence than file-based configuration, so they can override application defaults.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 app:
@@ -56,7 +56,7 @@ app:
     max-rows: 5000
 ```
 
-Đọc cấu hình bằng một đối tượng có kiểu:
+Reading configuration with a typed object:
 
 ```java
 @ConfigurationProperties(prefix = "app.export")
@@ -64,29 +64,29 @@ public record ExportProperties(String directory, int maxRows) {
 }
 ```
 
-Khi bật configuration properties scanning, Spring Boot bind các giá trị dưới prefix `app.export` vào `ExportProperties`. Command có thể dùng đối tượng này để biết thư mục xuất file và giới hạn số dòng mặc định.
+When configuration properties scanning is enabled, Spring Boot binds values under the `app.export` prefix to `ExportProperties`. Commands can use this object to know the export directory and default row limit.
 
-### Nguồn cấu hình và độ ưu tiên
+### Configuration Sources and Precedence
 
-Các nguồn cấu hình có thứ tự ưu tiên. Ở những nguồn thường dùng trong ứng dụng CLI, thứ tự từ thấp đến cao là:
+Configuration sources have a precedence order. Among sources commonly used in CLI applications, the order from lowest to highest is:
 
-1. Giá trị mặc định do ứng dụng khai báo.
-2. `application.yml` hoặc `application.properties` được đóng gói trong JAR.
-3. File cấu hình theo profile được đóng gói trong JAR.
-4. `application.yml` hoặc `application.properties` bên ngoài JAR.
-5. File cấu hình theo profile bên ngoài JAR.
-6. Biến môi trường của hệ điều hành.
-7. Java System Properties, thường được đặt bằng tham số JVM `-D`.
+1. Default values declared by the application.
+2. `application.yml` or `application.properties` packaged inside the JAR.
+3. Profile-specific configuration files packaged inside the JAR.
+4. `application.yml` or `application.properties` outside the JAR.
+5. Profile-specific configuration files outside the JAR.
+6. Operating system environment variables.
+7. Java System Properties, typically set with the JVM `-D` flag.
 8. `SPRING_APPLICATION_JSON`.
-9. Command-line properties của Spring Boot, tức các application arguments bắt đầu bằng `--` khi cơ chế này được bật.
+9. Spring Boot command-line properties, i.e., application arguments starting with `--` when this mechanism is enabled.
 
-Thứ tự chính xác có thêm một số nguồn dành cho kiểm thử và các môi trường triển khai khác. Khi một giá trị không như mong đợi, hãy xác định property nào đang thắng và nguồn nào đã cung cấp giá trị đó. Spring Boot Actuator có các endpoint `env` và `configprops` hữu ích cho việc chẩn đoán khi ứng dụng đã bật và bảo vệ các endpoint phù hợp.
+The full order includes additional sources for tests and other deployment environments. When a value is unexpected, identify which property is winning and which source supplied it. Spring Boot Actuator has `env` and `configprops` endpoints useful for diagnostics when enabled and appropriately secured.
 
-## 3. Spring Shell xử lý tham số của command như thế nào?
+## 3. How Does Spring Shell Handle Command Arguments?
 
-Trong phiên làm việc tương tác, người dùng nhập command tại prompt. Spring Shell parser đọc dòng lệnh và bind token vào các tham số đã khai báo trong command method.
+In an interactive session, the user types commands at the prompt. The Spring Shell parser reads the command line and binds tokens to the parameters declared on the command method.
 
-Ví dụ với Spring Shell 4:
+Example with Spring Shell 4:
 
 ```java
 @Component
@@ -110,48 +110,48 @@ public class ExportCommands {
 }
 ```
 
-Ở prompt tương tác, người dùng nhập:
+At the interactive prompt, the user enters:
 
 ```text
 shell:>export monthly --format=json
 Export monthly as json into ./exports (max rows: 5000)
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `export` là tên command.
-- `monthly` là argument vị trí thứ nhất, được bind vào `reportName`.
-- `--format=json` là option của command, được bind vào `format`.
-- `properties.directory()` và `properties.maxRows()` là cấu hình ứng dụng được bind từ Spring `Environment`.
+- `export` is the command name.
+- `monthly` is the first positional argument, bound to `reportName`.
+- `--format=json` is a command option, bound to `format`.
+- `properties.directory()` and `properties.maxRows()` are application configuration values bound from Spring's `Environment`.
 
-Vì đây là ứng dụng Spring Boot dùng Spring Shell starter, auto-configuration của Spring Shell xử lý đăng ký command. Class chứa command vẫn phải là Spring bean được component scan phát hiện; `@EnableCommand` không bắt buộc trong trường hợp Spring Boot này.
+Because this is a Spring Boot application using the Spring Shell starter, Spring Shell's auto-configuration handles command registration. The command class still must be a Spring bean discovered by component scanning; `@EnableCommand` is not required in this Spring Boot setup.
 
-Spring Shell hỗ trợ option dạng dài `--key=value` hoặc `--key value`, và dạng ngắn `-k=value` hoặc `-k value`. Argument vị trí được đánh chỉ số từ 0. Với command có nhiều tham số, nên ưu tiên option có tên rõ nghĩa để người dùng dễ đọc và tránh nhầm thứ tự.
+Spring Shell supports long options as `--key=value` or `--key value`, and short options as `-k=value` or `-k value`. Positional arguments are zero-indexed. For commands with many parameters, prefer clearly named options so commands are readable and less prone to positional mistakes.
 
-## 4. Vì sao hai bộ phân tích có thể chồng lấn?
+## 4. Why Can the Two Parsers Overlap?
 
-Vấn đề xuất hiện rõ nhất khi muốn gọi một command trực tiếp từ terminal thay vì mở prompt tương tác. Giả sử chạy:
+The issue becomes most apparent when invoking a command directly from a terminal instead of opening an interactive prompt. Suppose you run:
 
 ```bash
 java -jar catalog-cli.jar export monthly --format=csv
 ```
 
-Spring Shell cần nhận toàn bộ chuỗi để tìm command `export` và bind `monthly`, `--format=csv`. Tuy nhiên, Spring Boot mặc định cũng chuyển `--format=csv` thành property `format=csv` trong `Environment`.
+Spring Shell needs the entire sequence to locate the `export` command and bind `monthly` and `--format=csv`. However, Spring Boot by default also converts `--format=csv` into the property `format=csv` in `Environment`.
 
-Điều đó có thể tạo ra một số hệ quả:
+This can lead to several consequences:
 
-- Một bean dùng `@Value("${format:json}")` có thể nhận `csv` dù `format` vốn chỉ là tùy chọn của command.
-- Một đối tượng `@ConfigurationProperties` có property trùng tên đầy đủ với option, ví dụ `--app.export.directory=...`, có thể bị ghi đè ngoài dự kiến.
-- Một `ApplicationRunner` hoặc `CommandLineRunner` tự đọc `ApplicationArguments` có thể nhìn thấy option của command và xử lý nhầm nó thành cấu hình khởi động.
-- Người vận hành có thể tưởng rằng `--format` chỉ ảnh hưởng một lần chạy command, trong khi property đó còn tồn tại trong `Environment` của toàn bộ ApplicationContext.
+- A bean using `@Value("${format:json}")` may receive `csv` even though `format` was only intended as a command option.
+- A `@ConfigurationProperties` object with a property matching the full option name, such as `--app.export.directory=...`, can be overridden unexpectedly.
+- An `ApplicationRunner` or `CommandLineRunner` that inspects `ApplicationArguments` may see the command option and mistake it for startup configuration.
+- An operator may assume `--format` affects only a single command invocation, while that property exists in the `Environment` of the entire ApplicationContext.
 
-Điểm quan trọng là tiền tố `--` không tự xác định duy nhất thành phần sở hữu token. Spring Boot dùng nó để nhận diện command-line property; Spring Shell dùng nó để nhận diện option của command. Khi chạy command qua process arguments, hai cơ chế cùng có thể quan sát một token.
+The key takeaway is that the `--` prefix does not uniquely determine which component owns a token. Spring Boot uses it to recognize command-line properties; Spring Shell uses it to recognize command options. When running a command via process arguments, both mechanisms can observe the same token.
 
-## 5. Tách command options khỏi Spring Boot Environment
+## 5. Isolating Command Options from the Spring Boot Environment
 
-Nếu ứng dụng được thiết kế chủ yếu để chạy một command rồi thoát, có thể yêu cầu Spring Boot không thêm command-line arguments vào `Environment` bằng API `SpringApplication.setAddCommandLineProperties(false)`.
+If the application is primarily designed to run a single command and exit, you can instruct Spring Boot not to add command-line arguments to `Environment` using the `SpringApplication.setAddCommandLineProperties(false)` API.
 
-Ví dụ:
+Example:
 
 ```java
 @SpringBootApplication
@@ -168,20 +168,20 @@ public class CatalogCliApplication {
 }
 ```
 
-Thiết lập này có ý nghĩa cụ thể:
+This setting has specific effects:
 
-- Spring Boot vẫn nhận application arguments khi gọi `application.run(args)`.
-- `ApplicationArguments` vẫn có thể cung cấp source arguments, option names và non-option arguments cho code khởi động.
-- Spring Shell vẫn có thể nhận raw arguments qua `ShellRunner` để phân tích command.
-- Spring Boot không đăng ký command-line arguments thành một `CommandLinePropertySource` trong `Environment`.
+- Spring Boot still receives application arguments when calling `application.run(args)`.
+- `ApplicationArguments` can still provide source arguments, option names, and non-option arguments to startup code.
+- Spring Shell can still receive raw arguments through `ShellRunner` to parse commands.
+- Spring Boot does not register command-line arguments as a `CommandLinePropertySource` in `Environment`.
 
-Do đó, `--format=csv` vẫn có thể được Spring Shell bind vào `@Option`, nhưng không còn tự động trở thành property `format` trong `Environment` của Spring Boot.
+As a result, `--format=csv` can still be bound by Spring Shell to `@Option`, yet it no longer automatically becomes a `format` property in Spring Boot's `Environment`.
 
-### Chuyển cấu hình khởi động sang nguồn phù hợp
+### Moving Startup Configuration to Appropriate Sources
 
-Sau khi tắt command-line property source, không dùng các tham số `--spring.*` hoặc `--app.*` sau tên JAR để cấu hình Spring Boot nữa. Hãy chuyển những giá trị đó sang file cấu hình, biến môi trường hoặc Java System Properties.
+After disabling the command-line property source, stop using `--spring.*` or `--app.*` arguments after the JAR filename to configure Spring Boot. Move those values to configuration files, environment variables, or Java System Properties.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -195,22 +195,22 @@ app:
     max-rows: ${APP_EXPORT_MAX_ROWS:5000}
 ```
 
-Ở đây:
+Here:
 
-- `spring.shell.interactive.enabled: false` chọn `NonInteractiveShellRunner` để Spring Shell thực thi command từ process arguments rồi kết thúc.
-- `APP_EXPORT_DIRECTORY` và `APP_EXPORT_MAX_ROWS` cho phép môi trường triển khai thay đổi cấu hình mà không sửa JAR.
-- Giá trị sau dấu `:` trong placeholder là mặc định nếu biến môi trường chưa được đặt.
+- `spring.shell.interactive.enabled: false` selects `NonInteractiveShellRunner` so Spring Shell executes the command from process arguments and exits.
+- `APP_EXPORT_DIRECTORY` and `APP_EXPORT_MAX_ROWS` allow deployment environments to change settings without modifying the JAR.
+- The value after `:` in the placeholder is the default if the environment variable is unset.
 
-Khi cần chọn profile hoặc đặt bộ nhớ JVM, có thể dùng Java System Properties và tham số JVM trước `-jar`:
+When you need to select a profile or set JVM memory, use Java System Properties and JVM flags before `-jar`:
 
 ```bash
 java -Xmx512m -Dspring.profiles.active=prod \
   -jar target/catalog-cli.jar export monthly --format=csv
 ```
 
-Trong lệnh này, `-Xmx512m` được JVM xử lý, `-Dspring.profiles.active=prod` trở thành Java System Property mà Spring Boot đọc được, còn `export monthly --format=csv` được truyền vào ứng dụng và Spring Shell phân tích thành command. `spring.shell.interactive.enabled=false` đã được đọc từ `application.yml` trước khi Shell runner được chọn.
+In this command, `-Xmx512m` is handled by the JVM, `-Dspring.profiles.active=prod` becomes a Java System Property read by Spring Boot, and `export monthly --format=csv` is passed to the application and parsed by Spring Shell as a command. `spring.shell.interactive.enabled=false` has already been read from `application.yml` before the Shell runner is chosen.
 
-Nếu muốn dùng biến môi trường trong PowerShell, có thể đặt trước khi chạy:
+If you want to use environment variables in PowerShell, set them before running:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "prod"
@@ -218,57 +218,57 @@ $env:APP_EXPORT_DIRECTORY = ".\reports"
 java -jar .\target\catalog-cli.jar export monthly --format=csv
 ```
 
-## 6. Chọn cách chạy tương tác hay không tương tác
+## 6. Choosing Interactive vs. Non-Interactive Execution
 
-Hai cách chạy có mục đích khác nhau. Hãy chọn rõ chế độ khi thiết kế cách khởi động ứng dụng.
+The two execution styles serve different purposes. Explicitly choose the mode when designing how the application starts.
 
-| Chế độ | Cách nhập command | Cấu hình Spring Shell | Trường hợp sử dụng |
+| Mode | How Commands Are Entered | Spring Shell Configuration | Use Case |
 |---|---|---|---|
-| Interactive | Nhập từng dòng tại prompt | `spring.shell.interactive.enabled=true` hoặc cấu hình mặc định phù hợp phiên bản | Người dùng cần chạy nhiều command trong một phiên, dùng trợ giúp và tự hoàn thành |
-| Non-interactive | Truyền tên command và option sau tên JAR | `spring.shell.interactive.enabled=false` | Script, automation, CI hoặc lệnh một lần |
+| Interactive | Typed line by line at the prompt | `spring.shell.interactive.enabled=true` or version-appropriate default | Users need to run multiple commands in a session, using help and auto-completion |
+| Non-interactive | Pass command name and options after JAR name | `spring.shell.interactive.enabled=false` | Scripts, automation, CI, or single-run commands |
 
-Ví dụ interactive:
+Interactive example:
 
 ```bash
 java -jar target/catalog-cli.jar --spring.profiles.active=dev
 ```
 
-Sau khi ứng dụng mở prompt, nhập:
+After the application opens the prompt, enter:
 
 ```text
 shell:>export monthly --format=csv
 ```
 
-Các token người dùng gõ tại prompt do Spring Shell phân tích; chúng không phải application arguments lúc Spring Boot khởi động.
+The tokens the user types at the prompt are parsed by Spring Shell; they are not application arguments at Spring Boot startup.
 
-Ví dụ non-interactive:
+Non-interactive example:
 
 ```bash
 java -Dspring.profiles.active=prod -jar target/catalog-cli.jar export monthly --format=csv
 ```
 
-Với Spring Shell 4.0.x, interactive mode được bật mặc định kể cả khi có command-line arguments. Muốn thực thi command từ process arguments, phải đặt `spring.shell.interactive.enabled=false`. Nếu không, ứng dụng có thể mở prompt thay vì chạy command một lần. Khi đã tắt Boot command-line property source, hãy đặt thuộc tính chọn mode trong `application.yml`, biến môi trường hoặc Java System Property, không đặt nó dưới dạng `--spring.shell.interactive.enabled=false` sau tên JAR.
+With Spring Shell 4.0.x, interactive mode is enabled by default even when command-line arguments are present. To execute a command from process arguments, you must set `spring.shell.interactive.enabled=false`. Otherwise, the application may open a prompt instead of running the command once. When Boot's command-line property source is disabled, set the mode selection property in `application.yml`, an environment variable, or a Java System Property—do not pass it as `--spring.shell.interactive.enabled=false` after the JAR name.
 
-### Lưu ý khi dùng Spring Shell 3.4.x
+### Notes When Using Spring Shell 3.4.x
 
-Spring Shell 3.3.x trở lên có các runner riêng cho interactive, non-interactive và script; cấu hình bật/tắt từng runner được quản lý bằng các thuộc tính `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled` và `spring.shell.script.enabled`. Tài liệu dòng 3.3 ghi nhận chỉ `NonInteractiveShellRunner` được bật mặc định từ 3.3.x, trong khi các phiên bản đến 3.2.x bật tất cả runner theo mặc định. Spring Shell 4 thay đổi cách chọn mode: interactive được bật mặc định và phải tắt rõ ràng nếu muốn chạy command từ process arguments. Luôn kiểm tra tài liệu của đúng dòng đang dùng trước khi chuyển cấu hình giữa 3.x và 4.x.
+Spring Shell 3.3.x and later have separate runners for interactive, non-interactive, and script modes; enabling/disabling each runner is controlled by `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled`, and `spring.shell.script.enabled`. Documentation for the 3.3 line notes that only `NonInteractiveShellRunner` is enabled by default starting in 3.3.x, whereas versions up through 3.2.x enabled all runners by default. Spring Shell 4 changes mode selection: interactive mode is enabled by default and must be explicitly disabled to execute commands from process arguments. Always check the documentation for the exact release line in use before migrating configuration between 3.x and 4.x.
 
-## 7. Khi nào nên giữ command-line properties của Spring Boot?
+## 7. When Should Spring Boot Command-Line Properties Be Kept?
 
-Không phải ứng dụng nào cũng cần tắt `setAddCommandLineProperties`. Nếu ứng dụng dùng command line chủ yếu để chọn cấu hình lúc khởi động, ví dụ `--spring.profiles.active=prod`, `--server.port=9090` hoặc `--app.export.directory=/data/out`, giữ mặc định của Spring Boot là hợp lý.
+Not every application needs to disable `setAddCommandLineProperties`. If the application uses the command line primarily to select startup configuration—such as `--spring.profiles.active=prod`, `--server.port=9090`, or `--app.export.directory=/data/out`—keeping Spring Boot's default is reasonable.
 
-Có thể áp dụng các nguyên tắc sau:
+You can apply the following guidelines:
 
-- Với ứng dụng interactive, ưu tiên để Spring Boot nhận cấu hình khởi động qua file, biến môi trường, `-D` hoặc command-line property. Command nhập trong prompt do Spring Shell xử lý riêng.
-- Với ứng dụng non-interactive, nếu muốn các option sau tên command chỉ thuộc về command, cân nhắc tắt command-line property source và chuyển cấu hình Boot sang file, biến môi trường hoặc `-D`.
-- Nếu giữ command-line property source, đặt tên option command rõ ràng và tránh trùng với property mà bean Spring đang bind. Dù vậy, Boot vẫn đưa các option `--...` vào `Environment`.
-- Không tắt command-line property source một cách máy móc nếu quy trình triển khai đang phụ thuộc vào `--spring.profiles.active`, `--spring.config.location` hoặc các tham số cấu hình Boot khác.
+- For interactive applications, prefer letting Spring Boot receive startup configuration via files, environment variables, `-D`, or command-line properties. Commands typed at the prompt are handled separately by Spring Shell.
+- For non-interactive applications, if you want options after the command name to belong exclusively to the command, consider disabling the command-line property source and moving Boot configuration to files, environment variables, or `-D`.
+- If keeping the command-line property source, name command options clearly and avoid collisions with properties bound by Spring beans. Even so, Boot still adds `--...` options to `Environment`.
+- Do not blindly disable the command-line property source if your deployment workflow relies on `--spring.profiles.active`, `--spring.config.location`, or other Boot configuration flags.
 
-`setAddCommandLineProperties(false)` chỉ tắt việc đăng ký command-line properties vào `Environment`. Nó không loại bỏ application arguments, không đổi cách JVM xử lý `-D` và không ngăn các `ApplicationRunner`/`CommandLineRunner` đọc chuỗi đối số. Nếu ứng dụng có runner tùy chỉnh, hãy quy định rõ runner nào sở hữu đối số nào và tránh để nhiều thành phần thực thi cùng một tác vụ.
+`setAddCommandLineProperties(false)` only disables registering command-line properties in `Environment`. It does not strip application arguments, does not change how the JVM processes `-D`, and does not stop `ApplicationRunner`/`CommandLineRunner` beans from reading the argument array. If the application has custom runners, clearly define which runner owns which arguments and avoid having multiple components execute the same work.
 
-## 8. Kiểm tra ứng dụng sau khi phân tách
+## 8. Verifying the Application After Separating Arguments
 
-Có thể dùng `ApplicationArguments` để quan sát application arguments trong lúc khởi động:
+You can use `ApplicationArguments` to observe application arguments during startup:
 
 ```java
 @Component
@@ -286,52 +286,52 @@ public class StartupArgumentsLogger implements ApplicationRunner {
 }
 ```
 
-Ví dụ khi chạy `export monthly --format=csv`, `ApplicationArguments` vẫn có thể hiển thị các token này theo cách phân tích option/non-option của Spring Boot. Đây là dữ liệu phục vụ code khởi động; việc Spring Shell bind `monthly` vào `@Argument` và `csv` vào `@Option` là bước xử lý command riêng.
+For example, when running `export monthly --format=csv`, `ApplicationArguments` can still show these tokens according to Spring Boot's option/non-option parsing. This data is for startup code; Spring Shell binding `monthly` to `@Argument` and `csv` to `@Option` is a separate command-processing step.
 
-Sau khi cấu hình, kiểm tra các điểm sau:
+After configuring, verify the following points:
 
-1. Với interactive mode, ứng dụng mở prompt và command nhập tại prompt được thực thi đúng.
-2. Với non-interactive mode, command sau tên JAR được thực thi một lần rồi tiến trình kết thúc.
-3. Giá trị cấu hình `app.export.*` đến từ `application.yml`, profile hoặc biến môi trường như dự kiến.
-4. Khi `setAddCommandLineProperties(false)` được bật, option command như `--format=csv` không xuất hiện như một command-line property trong `Environment`.
-5. `ApplicationArguments` và các runner tùy chỉnh không vô tình xử lý lại option vốn thuộc về command.
-6. Kiểm tra output và exit code khi chạy command từ script hoặc CI.
+1. In interactive mode, the application opens a prompt and commands entered at the prompt execute properly.
+2. In non-interactive mode, the command after the JAR filename executes once and the process terminates.
+3. Configuration values `app.export.*` come from `application.yml`, profiles, or environment variables as expected.
+4. When `setAddCommandLineProperties(false)` is enabled, command options such as `--format=csv` do not appear as a command-line property in `Environment`.
+5. `ApplicationArguments` and custom runners do not accidentally reprocess options that belong to the command.
+6. Check output and exit codes when running commands from scripts or CI.
 
-Trong kiểm thử Spring Shell, có thể dùng `ShellTestClient` để tạo phiên interactive hoặc non-interactive và xác nhận command nhận đúng argument/options. Với Spring Shell 3.4.2 trở lên, API kiểm thử non-interactive dùng `nonInteractive(String...)`; kiểm tra tài liệu test của đúng phiên bản để chọn API tương ứng.
+In Spring Shell tests, you can use `ShellTestClient` to create interactive or non-interactive sessions and assert that commands receive the expected arguments and options. Starting with Spring Shell 3.4.2, the non-interactive testing API uses `nonInteractive(String...)`; check the testing documentation for your exact version to pick the corresponding API.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Truyền command sau JAR nhưng ứng dụng mở prompt | Spring Shell 4 vẫn bật interactive mode mặc định | Đặt `spring.shell.interactive.enabled=false` trong cấu hình khởi động |
-| `@Value("${format}")` nhận giá trị từ `--format=csv` | Boot command-line property source đang bật | Với CLI non-interactive, cân nhắc `setAddCommandLineProperties(false)` |
-| Sau khi tắt command-line properties, profile không chuyển sang `prod` | `--spring.profiles.active=prod` không còn được đưa vào Environment | Dùng `-Dspring.profiles.active=prod`, `SPRING_PROFILES_ACTIVE` hoặc profile config phù hợp |
-| Tắt command-line properties nhưng Shell không chuyển sang non-interactive | Thuộc tính chọn runner được truyền bằng `--spring.shell.interactive.enabled=false` nên bị bỏ khỏi Environment | Đặt thuộc tính trong YAML, biến môi trường hoặc Java System Property |
-| `ApplicationRunner` vẫn nhìn thấy `--format` | `ApplicationArguments` vẫn chứa application arguments | Không xem việc tắt property source là xóa đối số; chỉ để runner đọc những đối số mà nó thực sự sở hữu |
-| Giá trị `app.export.directory` không đúng | Nguồn cấu hình có độ ưu tiên cao hơn ghi đè giá trị file | Kiểm tra biến môi trường, Java System Properties, JSON và command-line properties |
+| Command passed after JAR, yet application opens prompt | Spring Shell 4 still enables interactive mode by default | Set `spring.shell.interactive.enabled=false` in startup configuration |
+| `@Value("${format}")` receives value from `--format=csv` | Boot command-line property source is enabled | For non-interactive CLIs, consider `setAddCommandLineProperties(false)` |
+| After disabling command-line properties, profile does not switch to `prod` | `--spring.profiles.active=prod` is no longer added to Environment | Use `-Dspring.profiles.active=prod`, `SPRING_PROFILES_ACTIVE`, or appropriate profile config |
+| Disabled command-line properties, yet Shell does not switch to non-interactive | Runner selection property was passed as `--spring.shell.interactive.enabled=false` and excluded from Environment | Set the property in YAML, an environment variable, or a Java System Property |
+| `ApplicationRunner` still sees `--format` | `ApplicationArguments` still contains application arguments | Do not treat disabling the property source as deleting arguments; only let runners read arguments they actually own |
+| `app.export.directory` has wrong value | A higher-precedence config source overrides the file value | Check environment variables, Java System Properties, JSON, and command-line properties |
 
-## 10. Checklist thiết kế ranh giới tham số
+## 10. Argument Boundary Design Checklist
 
-- [ ] Đã xác định tham số nào thuộc JVM, Spring Boot và Spring Shell.
-- [ ] Cấu hình môi trường được nhóm dưới prefix riêng, ví dụ `app.export`.
-- [ ] Cấu hình nhiều môi trường được đặt trong file/profile hoặc biến môi trường.
-- [ ] Command dùng `@Argument` cho dữ liệu vị trí và `@Option` cho tùy chọn có tên.
-- [ ] Đã quyết định rõ ứng dụng chạy interactive hay non-interactive.
-- [ ] Với Spring Shell 4 chạy command từ process arguments, đã đặt `spring.shell.interactive.enabled=false`.
-- [ ] Nếu cần cô lập command options khỏi Spring Boot `Environment`, đã cân nhắc `setAddCommandLineProperties(false)`.
-- [ ] Sau khi tắt command-line property source, các tham số Boot trước đây truyền bằng `--...` đã được chuyển sang YAML, biến môi trường hoặc `-D`.
-- [ ] Các `ApplicationRunner` và `CommandLineRunner` không xử lý nhầm option của command.
-- [ ] Đã kiểm tra cả chế độ interactive và non-interactive cùng output, exit code.
+- [ ] Identified which arguments belong to the JVM, Spring Boot, and Spring Shell.
+- [ ] Grouped environment configuration under a dedicated prefix, such as `app.export`.
+- [ ] Placed multi-environment configuration in files/profiles or environment variables.
+- [ ] Commands use `@Argument` for positional data and `@Option` for named options.
+- [ ] Decided explicitly whether the application runs interactively or non-interactively.
+- [ ] For Spring Shell 4 running commands from process arguments, set `spring.shell.interactive.enabled=false`.
+- [ ] If isolating command options from Spring Boot `Environment` is needed, considered `setAddCommandLineProperties(false)`.
+- [ ] After disabling the command-line property source, Boot parameters previously passed with `--...` were moved to YAML, environment variables, or `-D`.
+- [ ] `ApplicationRunner` and `CommandLineRunner` beans do not mistakenly process command options.
+- [ ] Verified both interactive and non-interactive modes along with output and exit codes.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) – nguồn cấu hình, thứ tự ưu tiên và cách Spring Boot xử lý command-line properties.
-2. [Spring Boot – SpringApplication](https://docs.spring.io/spring-boot/reference/features/spring-application.html) – `ApplicationArguments`, `ApplicationRunner`, `CommandLineRunner` và tùy chỉnh `SpringApplication`.
-3. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive mode và `ShellRunner`.
-4. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – cú pháp argument và option của command.
-5. [Spring Shell 4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) – đăng ký command bằng annotation và yêu cầu component scanning.
-6. [Spring Shell 4 – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – thay đổi giữa Spring Shell 3 và 4.
-7. [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) – runner và cấu hình chế độ chạy trong dòng 3.x.
-8. [Spring Shell – Testing](https://docs.spring.io/spring-shell/reference/testing/basics.html) – kiểm thử command trong chế độ interactive và non-interactive.
+1. [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) – configuration sources, precedence order, and how Spring Boot handles command-line properties.
+2. [Spring Boot – SpringApplication](https://docs.spring.io/spring-boot/reference/features/spring-application.html) – `ApplicationArguments`, `ApplicationRunner`, `CommandLineRunner`, and customizing `SpringApplication`.
+3. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive mode and `ShellRunner`.
+4. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – command argument and option syntax.
+5. [Spring Shell 4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) – annotation-based command registration and component scanning requirements.
+6. [Spring Shell 4 – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) – changes between Spring Shell 3 and 4.
+7. [Spring Shell 3.3 – Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html) – runners and run-mode configuration in the 3.x line.
+8. [Spring Shell – Testing](https://docs.spring.io/spring-shell/reference/testing/basics.html) – testing commands in interactive and non-interactive modes.
 
-Khi thiết kế CLI, hãy giữ cấu hình môi trường ổn định và có thể triển khai độc lập với command mà người dùng đang gọi. Một command nên nhận những đối số mô tả tác vụ hiện tại; Spring Boot nên nhận các giá trị điều khiển cách ứng dụng được khởi tạo và kết nối với môi trường chạy.
+When designing a CLI, keep environment configuration stable and deployable independently of the command the user is invoking. A command should receive arguments describing the current task; Spring Boot should receive values controlling how the application initializes and connects to its runtime environment.

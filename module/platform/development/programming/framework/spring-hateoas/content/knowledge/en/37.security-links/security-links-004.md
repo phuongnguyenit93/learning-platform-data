@@ -1,23 +1,23 @@
-# Link cho authenticated user
+# Links for Authenticated Users
 
-Một REST API có thể trả cùng một resource cho nhiều người dùng nhưng các hành động họ được phép thực hiện lại khác nhau. Người xem đơn hàng có thể chỉ được đọc trạng thái; nhân viên xử lý có thể được duyệt đơn; người quản lý có thể được hủy hoặc hoàn tiền. Hypermedia cho phép server công bố những link tương ứng với các hành động đang khả dụng cho người dùng hiện tại.
+A REST API may return the same resource to multiple users, yet the actions they are allowed to perform differ. An order viewer may only be allowed to read the status; a processor may be allowed to approve orders; a manager may be allowed to cancel or issue refunds. Hypermedia lets the server advertise the links corresponding to the actions currently available to the current user.
 
-Trong Spring HATEOAS, controller hoặc assembler có thể thêm link dựa trên `Authentication`, authority và chính sách truy cập vào resource. Ví dụ, chỉ thêm link `approve` khi người dùng đã đăng nhập, có quyền `order:approve`, là chủ thể phù hợp và đơn hàng còn ở trạng thái `PENDING`.
+In Spring HATEOAS, a controller or assembler can add links based on `Authentication`, authorities, and resource access policies. For example, only add the `approve` link when the user is logged in, holds the `order:approve` permission, is an eligible subject, and the order is still in `PENDING` state.
 
-Link chỉ giúp client khám phá hành động. Nó không cấp quyền và cũng không thay thế việc kiểm tra quyền khi request thực sự đến server. Bài học này trình bày cách tạo link theo người dùng đã xác thực, bảo vệ endpoint bằng Spring Security, kiểm soát quyền ở cấp resource, xử lý cache representation riêng tư và kiểm thử cả việc hiện link lẫn từ chối request trái phép.
+Links only help the client discover actions. They do not grant permission and do not replace checking permissions when a request actually arrives at the server. This lesson explains how to generate links per authenticated user, protect endpoints with Spring Security, enforce resource-level permissions, handle caching of private representations, and test both link visibility and rejection of unauthorized requests.
 
-## 1. Authentication và authorization trong representation
+## 1. Authentication and authorization in representations
 
-Hai khái niệm cần được tách riêng:
+Two concepts must be kept separate:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Authentication | Người đang gửi request là ai? | Người dùng `alice` đã đăng nhập |
-| Authorization | Người đó được phép làm gì trên resource này? | `alice` có quyền đọc đơn hàng 42 nhưng không được duyệt đơn |
+| Authentication | Who is sending the request? | User `alice` is logged in |
+| Authorization | What is that user allowed to do on this resource? | `alice` has permission to read order 42 but cannot approve the order |
 
-Spring Security cung cấp đối tượng `Authentication` để biểu diễn danh tính đã xác thực và các `GrantedAuthority` tương ứng. Ứng dụng có thể dùng thông tin này để quyết định link nào nên xuất hiện trong representation.
+Spring Security provides the `Authentication` object to represent the authenticated identity and its `GrantedAuthority` instances. The application can use this information to decide which links should appear in the representation.
 
-Ví dụ một đơn hàng có thể được biểu diễn như sau:
+For example, an order can be represented as follows:
 
 ~~~json
 {
@@ -34,32 +34,32 @@ Ví dụ một đơn hàng có thể được biểu diễn như sau:
 }
 ~~~
 
-Người chỉ có quyền đọc nhận được `self`, trong khi người có quyền duyệt và đáp ứng điều kiện nghiệp vụ còn nhận được `acme:approve`. Cùng một URI resource có thể trả về tập link khác nhau tùy danh tính, quyền và trạng thái hiện tại.
+A user with read-only permission receives `self`, whereas a user with approval permission who satisfies the business conditions also receives `acme:approve`. The same resource URI can return different sets of links depending on identity, permissions, and current state.
 
-Điều này giúp client xây giao diện dựa trên những hành động server công bố. Client không cần tự đoán quyền từ tên role hoặc tự tái hiện toàn bộ quy tắc nghiệp vụ.
+This enables clients to build UIs based on the actions the server advertises. The client does not need to guess permissions from role names or replicate all business rules on its own.
 
-## 2. Link khả dụng không phải là bằng chứng được cấp quyền
+## 2. An available link is not proof of granted permission
 
-Một link action là thông tin khám phá. Client nhìn thấy link để biết server đang công bố khả năng đó ở thời điểm representation được tạo. Giữa thời điểm GET và lúc client gửi POST, quyền của người dùng hoặc trạng thái resource có thể thay đổi.
+An action link is discovery information. The client sees the link to know that the server advertised that capability when the representation was created. Between the GET and when the client sends a POST, the user's permissions or the resource state can change.
 
-Ví dụ:
+For example:
 
-1. `alice` GET đơn hàng 42 khi đơn hàng đang `PENDING`.
-2. Server công bố link `approve`.
-3. Một nhân viên khác duyệt đơn hàng trước.
-4. `alice` gửi POST tới link cũ.
-5. Server phải kiểm tra lại trạng thái và từ chối thao tác nếu đơn hàng không còn chờ duyệt.
+1. `alice` GETs order 42 while the order is `PENDING`.
+2. The server advertises the `approve` link.
+3. Another employee approves the order first.
+4. `alice` sends a POST to the old link.
+5. The server must re-check the state and reject the operation if the order is no longer pending approval.
 
-Vì vậy, server cần hai lớp quyết định:
+Therefore, the server needs two decision layers:
 
-- Khi tạo representation: quyết định link nào được công bố cho người dùng hiện tại.
-- Khi xử lý action request: kiểm tra lại authentication, authority, quyền trên resource và điều kiện nghiệp vụ.
+- When building the representation: decide which links are advertised for the current user.
+- When handling an action request: re-check authentication, authority, resource-level permissions, and business conditions.
 
-Không được xem việc client có thể nhìn thấy URI là quyền truy cập. Người dùng có thể lưu link cũ, tự tạo request hoặc gọi endpoint trực tiếp mà không thông qua giao diện.
+Seeing a URI must never be treated as an access right. A user can save an old link, craft a request manually, or call an endpoint directly without going through the UI.
 
-## 3. Đọc Authentication trong Spring MVC
+## 3. Reading Authentication in Spring MVC
 
-Spring MVC có thể inject `Authentication` trực tiếp vào tham số controller:
+Spring MVC can inject `Authentication` directly into a controller parameter:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -82,9 +82,9 @@ public class OrderController {
 }
 ~~~
 
-`Authentication` cung cấp `getName()`, `getAuthorities()`, `getPrincipal()` và trạng thái xác thực. Controller có thể truyền đối tượng này cho assembler hoặc policy để quyết định link.
+`Authentication` provides `getName()`, `getAuthorities()`, `getPrincipal()`, and authentication status. The controller can pass this object to the assembler or policy to decide links.
 
-Với ứng dụng dùng `@AuthenticationPrincipal`, controller cũng có thể nhận principal đã được chuyển đổi sang kiểu người dùng của ứng dụng. Cách này hữu ích khi policy cần user ID hoặc tenant ID đã được ánh xạ:
+In applications using `@AuthenticationPrincipal`, the controller can also receive the principal already converted to the application's user type. This is useful when policies need a mapped user ID or tenant ID:
 
 ~~~java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -99,11 +99,11 @@ public EntityModel<OrderDto> getOrder(
 }
 ~~~
 
-Trong một số cấu hình, request ẩn danh vẫn có `Authentication` dạng `AnonymousAuthenticationToken`; không nên chỉ kiểm tra `authentication != null` hoặc `authentication.isAuthenticated()` để kết luận người dùng đã đăng nhập. Hãy dùng authority/policy phù hợp và loại trừ anonymous authentication rõ ràng.
+In some configurations, an anonymous request still carries an `Authentication` of type `AnonymousAuthenticationToken`; do not check only `authentication != null` or `authentication.isAuthenticated()` to conclude the user is logged in. Use appropriate authorities/policies and explicitly exclude anonymous authentication.
 
-## 4. Đặt quy tắc quyền trong một policy riêng
+## 4. Placing permission rules in a dedicated policy
 
-Tránh viết nhiều biểu thức kiểm tra role rải rác trong controller. Có thể gom quy tắc tạo link vào một bean policy để dễ kiểm thử và tái sử dụng:
+Avoid scattering role-check expressions across controllers. You can group link-decision rules into a policy bean so they are easy to test and reuse:
 
 ~~~java
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -138,15 +138,15 @@ public class OrderActionPolicy {
 }
 ~~~
 
-Ví dụ policy yêu cầu đồng thời ba điều kiện: người dùng đã đăng nhập, có authority `order:approve`, và là người tạo đơn hàng đang ở trạng thái `PENDING`. Quy tắc thực tế có thể cho phép supervisor duyệt đơn của người khác hoặc kiểm tra tenant, đơn vị kinh doanh và hạn mức.
+The example policy requires three conditions simultaneously: the user is logged in, has the `order:approve` authority, and is the creator of the order currently in `PENDING` state. Real-world rules may allow supervisors to approve others' orders or check tenant, business unit, and approval limits.
 
-Policy trả về boolean để controller có thể quyết định có thêm link hay không. Hãy dùng cùng quy tắc nghiệp vụ khi bảo vệ action endpoint; không duy trì hai phiên bản quy tắc gần giống nhau nhưng có thể lệch theo thời gian.
+The policy returns a boolean so the controller can decide whether to add the link. Use the same business rules when protecting the action endpoint; do not maintain two nearly identical versions of the rules that can drift apart over time.
 
-## 5. Chỉ thêm action link khi người dùng đủ quyền
+## 5. Adding action links only when the user has sufficient permission
 
-Spring HATEOAS cung cấp `WebMvcLinkBuilder` để tạo link từ mapping controller. Ví dụ:
+Spring HATEOAS provides `WebMvcLinkBuilder` to build links from controller mappings. Example:
 
-Định nghĩa relation action thành hằng số để giữ vocabulary ổn định:
+Define the action relation as a constant to keep the vocabulary stable:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -220,15 +220,15 @@ public class OrderController {
 }
 ~~~
 
-`methodOn(...)` cho Spring HATEOAS đọc mapping của handler method để dựng URI; nó không thực thi action `approve`. `OrderRelations.APPROVE` là relation đã được định nghĩa tập trung, chẳng hạn extension relation `https://api.example.com/rels/approve` và được serialize bằng CURIE nếu ứng dụng cấu hình HAL CURIE.
+`methodOn(...)` lets Spring HATEOAS inspect the handler method mapping to construct the URI; it does not execute the `approve` action. `OrderRelations.APPROVE` is a centrally defined relation, such as the extension relation `https://api.example.com/rels/approve`, serialized using a CURIE if the application configures HAL CURIEs.
 
-`getVisibleOrder(...)`, `OrderDto.from(...)`, `OrderRelations` và các kiểu domain là thành phần của ứng dụng. Việc tải đơn hàng cũng cần áp dụng quy tắc đọc dữ liệu để người dùng không nhìn thấy resource ngoài phạm vi của họ.
+`getVisibleOrder(...)`, `OrderDto.from(...)`, `OrderRelations`, and the domain types are application components. Loading the order must also enforce read-access rules so users do not see resources outside their scope.
 
-Nếu policy trả về `false`, representation không có link `approve`. Client có thể ẩn nút duyệt hoặc hiển thị giao diện chỉ đọc mà không cần tự suy luận authority.
+If the policy returns `false`, the representation omits the `approve` link. The client can hide the approve button or render a read-only view without having to infer authorities itself.
 
-## 6. Bảo vệ action bằng method security
+## 6. Protecting actions with method security
 
-Bảo vệ link trong representation chưa đủ. Phương thức thực hiện hành động cần được bảo vệ độc lập bằng Spring Security. Với method security hiện đại, bật annotation bằng `@EnableMethodSecurity`:
+Protecting links in representations is not enough. The method that performs the action must be protected independently with Spring Security. With modern method security, enable annotations via `@EnableMethodSecurity`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -240,7 +240,7 @@ public class MethodSecurityConfiguration {
 }
 ~~~
 
-Sau đó, đặt `@PreAuthorize` trên service method:
+Then place `@PreAuthorize` on the service method:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -262,7 +262,7 @@ public class OrderService {
 }
 ~~~
 
-Bean `orderAuthorization` được tham chiếu trong SpEL sẽ tải resource và kiểm tra cùng quy tắc quyền trước khi phương thức được gọi:
+The `orderAuthorization` bean referenced in SpEL loads the resource and evaluates the same permission rules before the method is invoked:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -293,13 +293,13 @@ public class OrderAuthorization {
 }
 ~~~
 
-Khi policy từ chối, Spring Security chặn lời gọi service và ném lỗi truy cập bị từ chối. Với HTTP request, exception translation của Spring Security chuyển kết quả thành response phù hợp theo cấu hình, thường là `403 Forbidden` cho người dùng đã xác thực nhưng không đủ quyền.
+When the policy denies access, Spring Security blocks the service call and throws an access-denied error. For HTTP requests, Spring Security's exception translation converts the result into the configured response, typically `403 Forbidden` for an authenticated user lacking sufficient permissions.
 
-Method security không tự bật chỉ vì đã thêm Spring Boot Security starter. Cần khai báo `@EnableMethodSecurity` trong application context. Ngoài ra, annotation bảo vệ lời gọi đi qua Spring proxy; gọi một method được bảo vệ từ method khác trong cùng object (self-invocation) có thể bỏ qua proxy. Đặt ranh giới bảo vệ ở một service bean được gọi từ bên ngoài.
+Method security is not enabled automatically just by adding the Spring Boot Security starter. You must declare `@EnableMethodSecurity` in the application context. In addition, the annotations guard calls routed through a Spring proxy; calling a protected method from another method on the same object (self-invocation) can bypass the proxy. Place the protection boundary on a service bean invoked from outside.
 
-## 7. Kết hợp request-level security và method-level security
+## 7. Combining request-level security and method-level security
 
-Request-level authorization bảo vệ bề mặt HTTP; method-level authorization bảo vệ thao tác nghiệp vụ. Có thể cấu hình `SecurityFilterChain` để cho phép GET resource công khai và yêu cầu đăng nhập cho các thao tác ghi:
+Request-level authorization protects the HTTP surface; method-level authorization protects business operations. You can configure `SecurityFilterChain` to permit GET requests to public resources and require login for write operations:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -327,41 +327,41 @@ public class WebSecurityConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa cho API cho phép xem representation công khai nhưng chỉ người dùng đã đăng nhập mới được gửi POST. Service method vẫn kiểm tra quyền `order:approve` và quyền trên chính đơn hàng. Nếu API không cho phép anonymous đọc, hãy yêu cầu `authenticated()` cho GET hoặc áp dụng policy phù hợp.
+This is an illustrative configuration for an API that allows viewing public representations while requiring a logged-in user to send POST requests. The service method still checks the `order:approve` permission and permissions on the specific order. If the API does not allow anonymous reads, require `authenticated()` for GET or apply an appropriate policy.
 
-Khi dùng annotation method security, những method không có annotation không tự động được bảo vệ. Hãy duy trì rule bao quát ở `HttpSecurity` thay vì để các route mới mặc định được truy cập ngoài ý muốn. Điều kiện `anyRequest().denyAll()` trong ví dụ yêu cầu ứng dụng khai báo rõ các route khác cần cho phép.
+When using method security annotations, methods without annotations are not automatically protected. Maintain a catch-all rule in `HttpSecurity` rather than leaving new routes unintentionally accessible by default. The `anyRequest().denyAll()` rule in the example requires the application to explicitly declare any other routes it intends to allow.
 
-## 8. Phân biệt 401 và 403
+## 8. Distinguishing 401 and 403
 
-Hai response thường gặp có ý nghĩa khác nhau:
+These two common responses have distinct meanings:
 
-| Status | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| `401 Unauthorized` | Request chưa có thông tin xác thực hợp lệ | Token thiếu, sai hoặc hết hạn |
-| `403 Forbidden` | Đã xác thực nhưng không được phép thực hiện thao tác | Người dùng thiếu authority `order:approve` |
+| `401 Unauthorized` | The request lacks valid authentication credentials | Missing, invalid, or expired token |
+| `403 Forbidden` | Authenticated, but not permitted to perform the operation | User lacks the `order:approve` authority |
 
-Tên `401 Unauthorized` trong HTTP dễ gây nhầm lẫn, nhưng ý nghĩa thực tế là cần xác thực hợp lệ. Với ứng dụng web dùng form login, request ẩn danh có thể bị chuyển hướng tới trang đăng nhập thay vì trả JSON 401; API thường cấu hình authentication entry point để trả response phù hợp.
+The name `401 Unauthorized` in HTTP can be misleading, but its actual meaning is that valid authentication is required. In web applications using form login, anonymous requests may be redirected to the login page instead of returning JSON 401; APIs usually configure an authentication entry point to return the appropriate response.
 
-Khi user đã đăng nhập nhưng không đủ quyền, không nên trả representation giả vờ thao tác đã thành công. Hãy trả lỗi nhất quán với hợp đồng API. Với resource không được phép tiết lộ sự tồn tại, ứng dụng có thể chọn phản hồi `404 Not Found` theo chính sách bảo mật, nhưng phải áp dụng nhất quán và tránh rò rỉ qua timing hoặc message.
+When a user is logged in without sufficient permissions, do not return a representation pretending the operation succeeded. Return errors consistently with the API contract. For resources whose existence must not be revealed, the application may choose to respond with `404 Not Found` per its security policy, but it must apply this consistently and avoid leaks through timing or messages.
 
-## 9. Quyền ở cấp resource và tenant
+## 9. Resource-level and tenant-level permissions
 
-Chỉ kiểm tra role chung như `ROLE_USER` hoặc `ROLE_ADMIN` thường chưa đủ. Người dùng có thể có quyền `order:read` nhưng chỉ được đọc đơn thuộc tenant của họ. Tương tự, hai người cùng có authority `order:approve` nhưng chỉ được duyệt các đơn thuộc nhóm được phân công.
+Checking only a broad role such as `ROLE_USER` or `ROLE_ADMIN` is usually not enough. A user may have the `order:read` permission yet only be allowed to read orders belonging to their tenant. Similarly, two users may both have the `order:approve` authority yet only be allowed to approve orders in their assigned group.
 
-Policy nên xét nhiều yếu tố:
+Policies should consider multiple factors:
 
-- Danh tính người dùng hoặc subject ID.
-- Authority cần thiết cho action.
-- Owner, assignee hoặc nhóm phụ trách resource.
-- Tenant hoặc phạm vi tổ chức.
-- Trạng thái nghiệp vụ tại thời điểm kiểm tra.
-- Hạn mức, thời hạn hoặc điều kiện phê duyệt.
+- User identity or subject ID.
+- Required authority for the action.
+- Owner, assignee, or group responsible for the resource.
+- Tenant or organizational scope.
+- Business state at the time of evaluation.
+- Approval limits, deadlines, or conditions.
 
-Không lấy `id` do client gửi làm bằng chứng người đó sở hữu resource. Hãy tải resource ở server và so sánh với identity/tenant đã xác thực. Các kiểm tra này cần được thực hiện lại khi action endpoint xử lý request.
+Do not take an `id` supplied by the client as proof that the user owns the resource. Load the resource on the server and compare against the authenticated identity/tenant. These checks must be re-executed when the action endpoint handles the request.
 
-## 10. Không để assembler tự lấy SecurityContext toàn cục
+## 10. Do not let assemblers read global SecurityContext implicitly
 
-Có thể đọc danh tính qua `SecurityContextHolder`, nhưng assembler sẽ khó kiểm thử và phụ thuộc vào thread context nếu tự lấy global state. Cách rõ ràng hơn là truyền `Authentication` hoặc principal vào phương thức dựng model:
+Reading identity via `SecurityContextHolder` works, but an assembler becomes harder to test and coupled to thread context if it pulls global state on its own. A cleaner approach is to pass `Authentication` or the principal into the model-building method:
 
 ~~~java
 public EntityModel<OrderDto> toModel(
@@ -385,53 +385,53 @@ public EntityModel<OrderDto> toModel(
 }
 ~~~
 
-Controller lấy `Authentication` từ request rồi truyền cho assembler. Cách này làm dependency rõ ràng, dễ viết unit test cho từng người dùng và tránh phụ thuộc ngầm vào thread-local context trong tác vụ bất đồng bộ.
+The controller obtains `Authentication` from the request and passes it to the assembler. This makes dependencies explicit, simplifies writing unit tests per user, and avoids implicit reliance on thread-local context in asynchronous tasks.
 
-Nếu representation được tạo trong background job, message listener hoặc scheduled task, không giả định có người dùng HTTP hiện tại. Hãy truyền rõ service identity hoặc policy context phù hợp, hoặc tạo representation không cá nhân hóa nếu không có user context.
+If representations are built inside a background job, message listener, or scheduled task, do not assume a current HTTP user exists. Explicitly pass a service identity or appropriate policy context, or build a non-personalized representation when there is no user context.
 
-## 11. Link theo quyền không được làm lộ thông tin nhạy cảm
+## 11. Permission-based links must not leak sensitive information
 
-Khi tạo representation, chỉ công bố những link và metadata phù hợp với người dùng:
+When creating representations, expose only links and metadata appropriate for the user:
 
-- Không đưa tên role nội bộ, rule SpEL hoặc lý do từ chối chi tiết vào `title` hay URI.
-- Không đưa access token, session ID, secret hoặc thông tin phân quyền vào link.
-- Không công bố link đến resource mà người dùng không được phép đọc chỉ để client tự nhận lỗi.
-- Không dùng việc ẩn link làm cơ chế che giấu dữ liệu trong payload.
-- Không serialize entity chứa field nhạy cảm chỉ vì client không có link tới action liên quan.
+- Do not put internal role names, SpEL rules, or detailed denial reasons into `title` or URIs.
+- Do not put access tokens, session IDs, secrets, or authorization metadata into links.
+- Do not advertise links to resources the user is not allowed to read just so the client runs into an error.
+- Do not use link hiding as a mechanism to conceal data inside the payload.
+- Do not serialize an entity containing sensitive fields merely because the client has no link to the related action.
 
-Quyền đọc representation và quyền thực hiện action là hai quyết định riêng. Người dùng có thể được xem một số thông tin đơn hàng nhưng không được xem địa chỉ giao hàng hoặc thông tin thanh toán. Hãy giới hạn payload bằng DTO/projection phù hợp và áp dụng authorization cho từng resource.
+Permission to read a representation and permission to perform an action are two separate decisions. A user might be permitted to view basic order details without being permitted to view the shipping address or payment information. Restrict payloads with appropriate DTOs/projections and enforce authorization for each resource.
 
-## 12. Cache representation được cá nhân hóa
+## 12. Caching personalized representations
 
-Nếu HAL representation thay đổi theo người dùng, response có thể khác nhau dù URI giống nhau. Ví dụ `alice` thấy link `approve`, còn `bob` không thấy. Cache dùng chung mà lưu response của một người rồi trả cho người khác có thể làm lộ khả năng hoặc metadata không phù hợp.
+If HAL representations vary by user, responses may differ even for the same URI. For instance, `alice` sees the `approve` link while `bob` does not. A shared cache that stores one person's response and serves it to another can leak inappropriate capabilities or metadata.
 
-Với representation chứa link phụ thuộc identity hoặc quyền, hãy cân nhắc:
+For representations containing links dependent on identity or permissions, consider:
 
 ~~~http
 Cache-Control: private
 ~~~
 
-Nếu dữ liệu nhạy cảm hoặc quyền thay đổi thường xuyên, có thể dùng:
+If the data is sensitive or permissions change frequently, you can use:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-`private` ngăn shared cache lưu response, nhưng vẫn cho phép cache riêng của client. `no-store` yêu cầu cache không lưu response. Nếu hệ thống có cache theo header xác thực hoặc cookie, cần thiết kế cache key và `Vary` phù hợp; chỉ thêm `Vary` không thay thế cấu hình cache an toàn.
+`private` prevents shared caches from storing the response, while still allowing the client's private cache. `no-store` instructs caches not to store the response at all. If the system caches by authentication header or cookie, design cache keys and `Vary` properly; adding `Vary` alone does not replace safe cache configuration.
 
-Không cache một representation đã cá nhân hóa trong cache dùng chung theo URI đơn thuần. Cần cân nhắc thời gian hiệu lực của authority, membership, ownership và trạng thái nghiệp vụ khi chọn chính sách cache.
+Do not cache a personalized representation in a shared cache keyed solely by URI. Consider the validity lifetime of authorities, memberships, ownership, and business state when selecting a cache policy.
 
-## 13. CSRF khi action link dùng POST
+## 13. CSRF when action links use POST
 
-Nếu API dùng session cookie để xác thực trình duyệt, POST/PUT/PATCH/DELETE thường cần bảo vệ CSRF. Việc action link được công bố trong HAL không tự làm request an toàn khỏi CSRF.
+If an API uses session cookies for browser authentication, POST/PUT/PATCH/DELETE typically require CSRF protection. Advertising an action link in HAL does not make the request safe from CSRF.
 
-Với ứng dụng browser dùng cookie, hãy giữ CSRF protection và cung cấp token theo cách mà client gửi được trong request. Chỉ tắt CSRF khi đã đánh giá mô hình xác thực và threat model phù hợp, ví dụ API stateless dùng bearer token trong header và không tự động gửi credential theo cơ chế cookie.
+For browser applications using cookies, keep CSRF protection enabled and supply tokens in a way the client can include in requests. Only disable CSRF after evaluating your authentication model and threat model—for example, a stateless API using bearer tokens in headers where credentials are not attached automatically like cookies.
 
-Không dùng GET để thực hiện thao tác thay đổi trạng thái như approve hoặc refund chỉ vì client dễ theo link GET. Action thay đổi dữ liệu cần HTTP method có semantics phù hợp và được bảo vệ.
+Do not use GET to perform state-changing operations such as approve or refund simply because clients follow GET links easily. Data-mutating actions require HTTP methods with proper semantics and protections.
 
-## 14. Kiểm thử policy quyết định link
+## 14. Testing link-decision policies
 
-Policy có thể được kiểm thử độc lập bằng các trường hợp người dùng và trạng thái khác nhau:
+Policies can be tested independently with different user and state cases:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -484,11 +484,11 @@ class OrderActionPolicyTest {
 }
 ~~~
 
-`Order.pending(...)` là factory method minh họa của domain model. Trong ứng dụng thật, hãy tạo entity với trạng thái và owner tương ứng. Có thể bổ sung trường hợp anonymous token, đơn hàng đã duyệt, sai tenant và người quản lý có quyền đặc biệt.
+`Order.pending(...)` is an illustrative factory method on the domain model. In a real application, construct entities with the corresponding state and owner. You can add cases for anonymous tokens, already-approved orders, mismatched tenants, and managers with special privileges.
 
-## 15. Kiểm thử link xuất hiện và biến mất bằng MockMvc
+## 15. Testing appearing and disappearing links with MockMvc
 
-Integration test nên kiểm tra representation theo hai danh tính khác nhau. Ví dụ dưới đây giả định controller nhận `Authentication` và chỉ thêm `acme:approve` khi policy trả về `true`:
+Integration tests should verify representations under two different identities. The example below assumes the controller accepts `Authentication` and adds `acme:approve` only when the policy returns `true`:
 
 ~~~java
 import static org.mockito.ArgumentMatchers.any;
@@ -554,11 +554,11 @@ class OrderLinksSecurityTest {
 }
 ~~~
 
-Test này minh họa phần kiểm tra link. `WebMvcTest` có thể cần import thêm cấu hình HAL, assembler và security tùy cấu trúc ứng dụng. Dependency test `spring-security-test` cần có để dùng request postprocessor `user(...)`.
+This test illustrates link verification. `WebMvcTest` may need additional imports for HAL configuration, assemblers, and security depending on your application structure. The `spring-security-test` test dependency is required to use the `user(...)` request post-processor.
 
-## 16. Kiểm thử method security trên action service
+## 16. Testing method security on action services
 
-Hãy kiểm thử service method được bảo vệ để xác nhận người dùng không thể thực hiện thao tác chỉ bằng cách tự tạo URL hoặc gọi service trực tiếp:
+Test protected service methods to confirm users cannot perform an operation simply by crafting a URL or calling the service directly:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -584,41 +584,41 @@ class OrderServiceAuthorizationTest {
 }
 ~~~
 
-Test cần bật `@EnableMethodSecurity` và đăng ký bean `orderAuthorization`. Vì policy được thực thi trước thân method, request bị từ chối ngay cả khi client biết URL hoặc gọi service qua một đường khác trong application context.
+The test requires `@EnableMethodSecurity` to be enabled and the `orderAuthorization` bean to be registered. Because the policy is enforced before the method body runs, the request is rejected even if a client knows the URL or calls the service through another path within the application context.
 
-Trong HTTP integration test với session cookie, request POST cũng cần CSRF token, ví dụ dùng request postprocessor `csrf()` của Spring Security Test. Nếu request-level rule chặn anonymous trước method security, hãy kiểm thử riêng cả status HTTP và service method để xác nhận đúng lớp bảo vệ đang hoạt động. Kiểm thử anonymous để xác nhận endpoint trả 401 hoặc chuyển hướng đăng nhập theo cấu hình authentication entry point.
+In HTTP integration tests using session cookies, POST requests also need a CSRF token, for example via Spring Security Test's `csrf()` request post-processor. If request-level rules block anonymous users before method security runs, test both HTTP status codes and service methods separately to confirm the intended protective layer is active. Test anonymous callers to confirm the endpoint returns 401 or redirects to login according to the authentication entry point configuration.
 
-## 17. Những lỗi thường gặp
+## 17. Common pitfalls
 
-**Chỉ ẩn link mà không bảo vệ endpoint.** Client có thể gọi URI trực tiếp. Bảo vệ service method hoặc controller bằng Spring Security.
+**Hiding links without protecting endpoints.** Clients can call URIs directly. Protect service methods or controllers with Spring Security.
 
-**Chỉ kiểm tra role chung.** Kiểm tra cả owner, tenant, assignment và trạng thái resource khi nghiệp vụ yêu cầu.
+**Checking only broad roles.** Also verify owner, tenant, assignment, and resource state when business rules require them.
 
-**Coi `Authentication.isAuthenticated()` là đủ để loại anonymous.** Anonymous authentication có thể được đánh dấu authenticated. Kiểm tra anonymous token hoặc dùng policy nhận diện principal phù hợp.
+**Treating `Authentication.isAuthenticated()` as sufficient to exclude anonymous callers.** Anonymous authentication can be marked authenticated. Check for anonymous tokens or use an appropriate principal-identifying policy.
 
-**Đặt toàn bộ logic quyền trong controller.** Tách policy ra bean để dùng lại khi tạo link và khi kiểm tra action.
+**Putting all permission logic in controllers.** Extract policies into beans so they can be reused both when building links and when checking actions.
 
-**Đọc `SecurityContextHolder` ngầm trong assembler.** Truyền `Authentication` hoặc principal vào assembler để dependency rõ ràng và dễ test.
+**Reading `SecurityContextHolder` implicitly inside assemblers.** Pass `Authentication` or the principal into the assembler to keep dependencies explicit and easy to test.
 
-**Tin vào link cũ.** Quyền và trạng thái có thể thay đổi sau GET. Kiểm tra lại khi action request đến.
+**Trusting stale links.** Permissions and state can change after a GET. Re-check when the action request arrives.
 
-**Để lộ field nhạy cảm dù link đã bị ẩn.** Giới hạn payload bằng DTO/projection và authorization cho resource đọc.
+**Exposing sensitive fields even when links are hidden.** Restrict payloads using DTOs/projections and read authorization on resources.
 
-**Cache chung response riêng tư.** Link có thể khác theo user. Dùng cache policy phù hợp, chẳng hạn `private` hoặc `no-store`.
+**Shared caching of private responses.** Links can vary by user. Use an appropriate cache policy such as `private` or `no-store`.
 
-**Tắt CSRF chỉ vì API có hypermedia.** Action link không thay đổi threat model của cookie-based authentication.
+**Disabling CSRF just because an API uses hypermedia.** Action links do not alter the threat model of cookie-based authentication.
 
-**Không có rule mặc định cho endpoint mới.** Duy trì catch-all authorization rule trong `HttpSecurity`, vì method không gắn annotation không tự được bảo vệ.
+**Having no default rule for new endpoints.** Maintain a catch-all authorization rule in `HttpSecurity`, because unannotated methods are not protected automatically.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Spring HATEOAS có thể tạo representation riêng theo người dùng bằng cách thêm hoặc bỏ link dựa trên `Authentication`, `GrantedAuthority`, quyền sở hữu, tenant và trạng thái nghiệp vụ. Hãy đặt logic này trong policy có thể kiểm thử và truyền `Authentication` rõ ràng vào controller hoặc assembler.
+Spring HATEOAS can generate user-specific representations by adding or omitting links based on `Authentication`, `GrantedAuthority`, ownership, tenant, and business state. Place this logic in testable policies and pass `Authentication` explicitly into controllers or assemblers.
 
-Link chỉ công bố khả năng tại thời điểm tạo representation. Nó không phải bằng chứng được cấp quyền và không thay thế authorization tại endpoint. Bật `@EnableMethodSecurity`, dùng `@PreAuthorize` hoặc authorization service để kiểm tra lại action khi request đến, đồng thời duy trì request-level security rule bao quát.
+Links only advertise capabilities at the time a representation is created. They are not proof of granted permission and do not replace endpoint authorization. Enable `@EnableMethodSecurity`, use `@PreAuthorize` or an authorization service to re-check actions when requests arrive, and maintain comprehensive request-level security rules.
 
-Representation cá nhân hóa cần cache policy an toàn; action POST trong ứng dụng cookie-based cần tiếp tục được bảo vệ bằng CSRF. Kiểm thử cả link xuất hiện/biến mất theo user lẫn endpoint từ chối request trái phép để bảo đảm client và server cùng tuân thủ chính sách truy cập.
+Personalized representations need safe cache policies; POST actions in cookie-based applications still require CSRF protection. Test both link visibility/omission per user and endpoint rejection of unauthorized requests to ensure client and server follow the same access policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference – Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security Reference – Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html)

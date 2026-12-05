@@ -1,12 +1,12 @@
-# Tiêm phụ thuộc (dependency injection) và vòng đời bean fragment
+# Dependency Injection and Fragment Bean Lifecycle
 
-Repository fragment cho phép bổ sung một nhóm hành vi vào repository bằng một interface riêng và một lớp triển khai riêng. Khi hành vi đó cần truy vấn tùy chỉnh, lấy thời gian, đọc cấu hình hoặc gọi một dịch vụ khác, câu hỏi quan trọng là: ai tạo fragment, dependency được cấp vào lúc nào và instance đó được dùng chung ra sao?
+Repository fragments let you add a group of behaviors to a repository via a separate interface and implementation class. When that behavior needs custom queries, time lookup, configuration reading, or calls to another service, key questions arise: who creates the fragment, when are dependencies injected, and how is that instance shared?
 
-Trong Spring Data Commons, repository được hình thành từ các thành phần có thể ghép lại. Lớp triển khai fragment tham gia thành phần này dưới dạng đối tượng do hạ tầng Spring quản lý. Vì vậy, hiểu dependency injection và vòng đời bean giúp viết fragment vừa dễ mở rộng, vừa không gặp lỗi do tự khởi tạo đối tượng, lưu trạng thái dùng chung hoặc đặt công việc sai thời điểm.
+In Spring Data Commons, a repository is assembled from composable parts. A fragment implementation class participates in this assembly as an object managed by the Spring infrastructure. Therefore, understanding dependency injection and bean lifecycle helps you write fragments that remain extensible and free of bugs caused by manual instantiation, shared mutable state, or running work at the wrong time.
 
-## 1. Phân biệt repository proxy, fragment và dependency
+## 1. Distinguishing the repository proxy, fragment, and dependencies
 
-Xét thiết kế sau:
+Consider the following design:
 
 ```java
 public interface RecentCustomers {
@@ -18,41 +18,41 @@ public interface CustomerRepository
 }
 ```
 
-Có ba đối tượng hoặc nhóm đối tượng khác nhau cần nhận diện:
+There are three distinct objects or groups of objects to identify:
 
-| Thành phần | Vai trò | Ai quản lý |
+| Component | Role | Who manages it |
 | --- | --- | --- |
-| Repository proxy | Điểm mà service thường gọi; ghép CRUD, query method và fragment | Hạ tầng repository của Spring Data |
-| Implementation của fragment | Thực thi các phương thức trong `RecentCustomers` | Spring, thông qua cơ chế phát hiện hoặc đăng ký bean |
-| Dependency của fragment | Cung cấp thời gian, cấu hình, persistence context hoặc cộng tác viên khác | Spring container và các tích hợp tương ứng |
+| Repository proxy | Entry point typically called by services; combines CRUD, query methods, and fragments | Spring Data repository infrastructure |
+| Fragment implementation | Executes the methods in `RecentCustomers` | Spring, via bean discovery or registration |
+| Fragment dependencies | Provide time, configuration, persistence context, or other collaborators | Spring container and corresponding integrations |
 
-Khi service gọi `customerRepository.findRecentByRegion(...)`, hạ tầng repository chuyển lời gọi đến fragment tương ứng. Service không cần biết lớp triển khai cụ thể.
+When a service calls `customerRepository.findRecentByRegion(...)`, the repository infrastructure routes the call to the corresponding fragment. The service does not need to know the concrete implementation class.
 
 ```mermaid
 flowchart LR
     S[CustomerService] --> R[CustomerRepository proxy]
-    R --> B[Implementation CRUD của store]
+    R --> B[Store CRUD implementation]
     R --> F[RecentCustomersImpl]
     F --> C[Clock]
     F --> P[CustomerLookupPolicy]
-    F --> E[EntityManager do JPA cung cấp]
+    F --> E[EntityManager provided by JPA]
 ```
 
-Trong sơ đồ, CRUD và fragment cùng nằm sau repository proxy nhưng không vì thế mà trở thành cùng một instance. Một repository có thể ghép nhiều fragment; mỗi fragment có thể có dependency và lifecycle riêng.
+In the diagram, CRUD and the fragment sit together behind the repository proxy, but that does not make them the same instance. One repository can compose multiple fragments; each fragment can have its own dependencies and lifecycle.
 
-## 2. Điều kiện để dependency injection hoạt động
+## 2. Conditions for dependency injection to work
 
-Spring chỉ thực hiện injection và các bước quản lý bean đối với đối tượng mà container thực sự quản lý.
+Spring performs injection and bean management steps only on objects actually managed by the container.
 
-Với cơ chế fragment thông thường:
+Under the standard fragment mechanism:
 
-1. Repository mở rộng interface fragment.
-2. Spring Data tìm implementation theo cấu hình phát hiện implementation.
-3. Nếu cần, hạ tầng đăng ký implementation để container tạo bean.
-4. Container cấp dependency và chạy các bước khởi tạo bean.
-5. Repository sử dụng implementation đó trong composition của mình.
+1. The repository extends the fragment interface.
+2. Spring Data locates the implementation according to implementation discovery configuration.
+3. If needed, the infrastructure registers the implementation so the container creates a bean.
+4. The container injects dependencies and executes bean initialization callbacks.
+5. The repository uses that implementation in its composition.
 
-Hậu tố mặc định cho implementation là `Impl`. Vì vậy, với interface `RecentCustomers`, tên lớp thường là `RecentCustomersImpl`. Đặt implementation trong phạm vi package mà cơ chế phát hiện implementation của repository quét đến, thông thường là package chứa repository hoặc package con.
+The default postfix for implementations is `Impl`. Therefore, for the `RecentCustomers` interface, the typical class name is `RecentCustomersImpl`. Place the implementation within the package scope scanned by repository implementation discovery—usually the package containing the repository or a subpackage.
 
 ```text
 com.example.customer
@@ -61,25 +61,25 @@ com.example.customer
 └── RecentCustomersImpl.java
 ```
 
-Nếu dự án đổi `repositoryImplementationPostfix`, tên implementation phải phù hợp với cấu hình đó. Không nên đoán theo tên repository hoặc dựa vào một annotation đơn lẻ.
+If the project changes `repositoryImplementationPostfix`, the implementation name must match that configuration. Do not guess based on the repository name or rely on a standalone annotation.
 
-Đối với implementation được Spring Data phát hiện theo quy ước, không bắt buộc phải thêm `@Component` chỉ để constructor injection hoạt động. Container vẫn có thể quản lý bean mà Spring Data đăng ký.
+For an implementation discovered by Spring Data via convention, adding `@Component` is not mandatory just to make constructor injection work. The container can still manage the bean registered by Spring Data.
 
-Ngược lại, cách khởi tạo sau chỉ tạo một đối tượng Java:
+By contrast, the following instantiation creates only a plain Java object:
 
 ```java
 RecentCustomers fragment = new RecentCustomersImpl(policy, clock);
 ```
 
-Dòng này không tự thực hiện `@PersistenceContext`, `@PostConstruct`, transaction advice hay các BeanPostProcessor khác. Việc một instance có đúng kiểu hoặc đúng tên lớp không đồng nghĩa instance đó đã được Spring quản lý.
+This line does not automatically execute `@PersistenceContext`, `@PostConstruct`, transaction advice, or other `BeanPostProcessor`s. An instance having the right type or class name does not mean it is Spring-managed.
 
-## 3. Ví dụ: fragment tìm khách hàng được cập nhật gần đây
+## 3. Example: fragment finding recently updated customers
 
-Ví dụ dưới đây dùng một repository JPA để minh họa dependency injection. Các abstraction về fragment thuộc Spring Data Commons; `EntityManager`, JPQL và `@PersistenceContext` thuộc tích hợp JPA.
+The example below uses a JPA repository to illustrate dependency injection. The fragment abstractions belong to Spring Data Commons; `EntityManager`, JPQL, and `@PersistenceContext` belong to the JPA integration.
 
-Giả định ứng dụng đã cấu hình datasource, JPA và quét repository, entity, configuration trong package `com.example.customer`. Mỗi kiểu `public` được đặt trong file Java cùng tên. Ví dụ dùng namespace `jakarta.persistence`, `jakarta.annotation` và Java có hỗ trợ `record`.
+Assume the application has configured a datasource, JPA, and scanning for repositories, entities, and configuration in the `com.example.customer` package. Each `public` type is placed in a Java file of the same name. The example uses the `jakarta.persistence` and `jakarta.annotation` namespaces and a Java version supporting `record`.
 
-### 3.1. Entity và kiểu kết quả
+### 3.1. Entity and result type
 
 ```java
 package com.example.customer;
@@ -126,9 +126,9 @@ public record CustomerSummary(
 }
 ```
 
-JPQL trong ví dụ sử dụng field access của entity. Kiểu kết quả là DTO được tạo tường minh bằng constructor expression; phương thức fragment tự quyết định cách ánh xạ dữ liệu.
+The JPQL in the example relies on entity field access. The result type is a DTO constructed explicitly via a constructor expression; the fragment method decides how data is mapped.
 
-### 3.2. Interface fragment và repository
+### 3.2. Fragment interface and repository
 
 ```java
 package com.example.customer;
@@ -151,9 +151,9 @@ public interface CustomerRepository
 }
 ```
 
-`CrudRepository` là abstraction dùng chung. Việc thực thi CRUD ở đây do module Spring Data JPA đảm nhiệm. Phương thức trong `RecentCustomers` được implementation của fragment thực hiện, không được suy ra chỉ từ tên phương thức.
+`CrudRepository` is a shared abstraction. CRUD execution here is handled by the Spring Data JPA module. The method in `RecentCustomers` is executed by the fragment implementation rather than being derived solely from the method name.
 
-### 3.3. Dependency biểu diễn chính sách và thời gian
+### 3.3. Dependencies representing policy and time
 
 ```java
 package com.example.customer;
@@ -200,11 +200,11 @@ public class CustomerFragmentConfiguration {
 }
 ```
 
-Tách `Clock` thành dependency giúp xác định rõ nguồn thời gian. Cửa sổ “gần đây” được tính ở mỗi lần gọi, nên không bị đóng băng tại thời điểm ứng dụng khởi động.
+Extracting `Clock` into a dependency makes the time source explicit. The "recent" window is computed on each call, so it does not stay frozen at application startup time.
 
-`CustomerLookupPolicy` là cấu hình bất biến. Fragment có thể dùng chung bean này mà không cần thay đổi giá trị cho từng request.
+`CustomerLookupPolicy` is immutable configuration. The fragment can share this bean without needing per-request mutations.
 
-### 3.4. Implementation nhận dependency
+### 3.4. Implementation receiving dependencies
 
 ```java
 package com.example.customer;
@@ -264,22 +264,22 @@ public class RecentCustomersImpl implements RecentCustomers {
 }
 ```
 
-Có hai cơ chế injection trong cùng một bean:
+Two injection mechanisms operate on the same bean:
 
-- Constructor nhận các dependency thông thường là `CustomerLookupPolicy` và `Clock`.
-- Hạ tầng persistence xử lý `@PersistenceContext` để cung cấp `EntityManager`.
+- The constructor receives ordinary dependencies `CustomerLookupPolicy` and `Clock`.
+- Persistence infrastructure processes `@PersistenceContext` to supply `EntityManager`.
 
-Ở lớp chỉ có một constructor, Spring có thể dùng constructor đó mà không cần `@Autowired`. `@Qualifier` chỉ rõ bean thời gian mong muốn khi ứng dụng có nhiều `Clock`.
+In a class with a single constructor, Spring can use that constructor without `@Autowired`. `@Qualifier` designates the desired clock bean when the application has multiple `Clock` beans.
 
-Không truy cập `entityManager` trong constructor: field này được cấp sau khi đối tượng đã được tạo. Việc constructor đã chạy không có nghĩa toàn bộ injection đã hoàn tất.
+Do not access `entityManager` inside the constructor: that field is populated after the object has been constructed. Running the constructor does not mean all injection has finished.
 
-Thứ tự theo `updatedAt` rồi `id` giúp kết quả có tiêu chí phụ rõ ràng khi nhiều khách hàng có cùng thời gian cập nhật. Giới hạn kết quả trong ví dụ là một quy tắc của fragment; nó không biến phương thức thành một API phân trang hoàn chỉnh.
+Ordering by `updatedAt` and then `id` provides a clear tie-breaker when multiple customers share the same update timestamp. Limiting results in the example is a fragment rule; it does not turn the method into a full pagination API.
 
-## 4. Chọn cách injection phù hợp
+## 4. Choosing the right injection style
 
-### Constructor injection cho dependency bắt buộc
+### Constructor injection for required dependencies
 
-Constructor thể hiện các điều kiện cần để tạo một fragment có thể sử dụng được:
+The constructor expresses the prerequisites needed to build a usable fragment:
 
 ```java
 public RecentCustomersImpl(
@@ -290,34 +290,34 @@ public RecentCustomersImpl(
 }
 ```
 
-Cách này có các lợi ích thực tế:
+This offers practical benefits:
 
-- Dependency được khai báo tập trung.
-- Field có thể là `final`.
-- Thiếu dependency hoặc có nhiều bean không phân giải được thường lộ ra khi Spring tạo bean.
-- Logic thuần sử dụng các dependency này dễ được gọi với các đối tượng thay thế trong kiểm thử.
+- Dependencies are declared in one central place.
+- Fields can be `final`.
+- Missing dependencies or unresolvable duplicate beans usually surface when Spring creates the bean.
+- Pure logic using these dependencies is easy to invoke with substitute objects in tests.
 
-Constructor nên gán dependency và kiểm tra điều kiện cục bộ đơn giản. Không nên dùng constructor để chạy truy vấn, gọi repository hoặc thực hiện một đợt đồng bộ dữ liệu.
+The constructor should assign dependencies and perform simple local checks. It should not run queries, call repositories, or perform a data sync batch.
 
-### Setter injection cho điểm mở rộng có chủ đích
+### Setter injection for intentional extension points
 
-Setter phù hợp khi dependency thực sự có thể được thay đổi hoặc có mặc định rõ ràng. Một dependency nghiệp vụ bắt buộc không nên bị biến thành “tùy chọn” chỉ bằng việc bỏ qua lỗi injection.
+Setters fit when a dependency can genuinely be swapped or has a clear default. A mandatory business dependency should not be turned into an "optional" one merely by ignoring injection failures.
 
-Nếu cộng tác viên là tùy chọn theo thiết kế, có thể biểu đạt bằng `Optional<T>` hoặc `ObjectProvider<T>` tại điểm injection, cùng hành vi rõ ràng khi bean không tồn tại.
+If a collaborator is optional by design, express that with `Optional<T>` or `ObjectProvider<T>` at the injection point, along with explicit behavior when the bean is absent.
 
-`ObjectProvider<T>` cũng có thể phục vụ việc lấy đối tượng tại thời điểm sử dụng, nhưng không nên dùng nó để che giấu một đồ thị dependency đang có vòng.
+`ObjectProvider<T>` can also serve to fetch an object at the time of use, though it should not be used to mask a circular dependency graph.
 
-### Injection theo tích hợp của store
+### Store integration injection
 
-`@PersistenceContext` trong ví dụ có ngữ nghĩa của JPA, bao gồm lựa chọn persistence unit nếu có nhiều persistence unit. Không thay annotation này bằng `@Qualifier` một cách máy móc: hai cơ chế giải quyết các vấn đề khác nhau.
+`@PersistenceContext` in the example carries JPA semantics, including selecting a persistence unit when multiple persistence units exist. Do not mechanically replace this annotation with `@Qualifier`: the two mechanisms solve different problems.
 
-Các store khác dùng cộng tác viên khác, chẳng hạn template hoặc operations interface của chính module đó. Cách xác định bean, transaction manager và tài nguyên kết nối phụ thuộc tích hợp của store.
+Other stores use different collaborators, such as that module's template or operations interface. How beans, transaction managers, and connection resources are resolved depends on the store integration.
 
-## 5. Phát hiện implementation và đăng ký bean thủ công
+## 5. Implementation discovery and manual bean registration
 
-Cách đơn giản là để Spring Data phát hiện `RecentCustomersImpl` rồi cấp các dependency đã có trong context.
+The simplest approach is letting Spring Data discover `RecentCustomersImpl` and inject dependencies already present in the context.
 
-Khi cần tự tạo implementation bằng một factory method, có thể đăng ký bean theo tên mà cơ chế phát hiện fragment dự kiến sử dụng:
+When you need to construct the implementation yourself via a factory method, you can register a bean under the name expected by fragment discovery:
 
 ```java
 @Bean("recentCustomersImpl")
@@ -328,132 +328,132 @@ RecentCustomersImpl recentCustomersImpl(
 }
 ```
 
-Đây là phương án thay thế khi cần cấu hình cách tạo instance. Factory method trên thuộc một lớp `@Configuration` được quét; các bean policy và clock vẫn phải tồn tại.
+This is an alternative when you need control over instance creation. The factory method above belongs to a scanned `@Configuration` class; the policy and clock beans must still exist.
 
-Với quy ước mặc định trong ví dụ, tên bean là `recentCustomersImpl`. Khi Spring Data nhận diện implementation và thấy bean phù hợp đã được khai báo, nó có thể dùng bean đó thay vì tự tạo definition mặc định.
+Under the default convention in the example, the bean name is `recentCustomersImpl`. When Spring Data identifies the implementation and sees a matching bean already declared, it can use that bean instead of creating a default bean definition itself.
 
-Dù factory method gọi `new`, đối tượng trả về từ `@Bean` vẫn đi qua vòng đời bean của Spring. Vì thế, `@PersistenceContext` và các bước hậu xử lý vẫn có cơ hội được áp dụng. Đây là điểm khác với một đối tượng được tạo bằng `new` rồi giữ trong biến cục bộ ngoài container.
+Even though the factory method calls `new`, the object returned from `@Bean` still passes through Spring's bean lifecycle. Therefore, `@PersistenceContext` and post-processing steps still get applied. This differs from an object created with `new` and held in a local variable outside the container.
 
-Khi tùy chỉnh bean name, hậu tố implementation hoặc có nhiều implementation trùng tên đơn giản ở các package khác nhau, cần làm cho cấu hình phát hiện và tên bean nhất quán. Không đồng thời khai báo nhiều đường tạo bean cho cùng một implementation nếu không có mục đích rõ ràng.
+When customizing bean names, implementation postfixes, or having multiple implementations with the same simple name in different packages, keep discovery configuration and bean names consistent. Do not simultaneously declare multiple bean creation paths for the same implementation without a clear reason.
 
-`@Primary` và `@Qualifier` chủ yếu giải quyết việc chọn dependency giữa các bean cùng kiểu. Chúng không thay thế yêu cầu ghép đúng interface fragment với implementation mà repository sử dụng.
+`@Primary` and `@Qualifier` primarily resolve dependency selection among beans of the same type. They do not replace the requirement to match the right fragment interface with the implementation used by the repository.
 
-## 6. Vòng đời của một fragment bean
+## 6. Lifecycle of a fragment bean
 
-Một mô hình khái quát hữu ích là:
+A useful high-level model is:
 
 ```text
-Phát hiện implementation hoặc tìm bean đã khai báo
+Discover implementation or locate declared bean
     ↓
-Phân giải dependency cho constructor
+Resolve constructor dependencies
     ↓
-Gọi constructor
+Invoke constructor
     ↓
-Cấp các property/field và xử lý callback nhận biết container
+Inject properties/fields and process container-aware callbacks
     ↓
-Hậu xử lý trước khởi tạo, bao gồm @PostConstruct
+Pre-initialization post-processing, including @PostConstruct
     ↓
-Các callback khởi tạo khác nếu có
+Other initialization callbacks if present
     ↓
-Hậu xử lý sau khởi tạo, có thể trả về AOP proxy
+Post-initialization post-processing, potentially returning an AOP proxy
     ↓
-Đưa implementation đã được quản lý vào composition của repository
+Place the managed implementation into repository composition
     ↓
-Phục vụ nhiều lần gọi
+Serve multiple calls
     ↓
-Callback hủy khi context đóng, nếu scope hỗ trợ
+Destruction callbacks on context shutdown, if scope supports them
 ```
 
-Đây là trình tự khái quát của bean, không phải cam kết mọi bean của toàn ứng dụng khởi tạo theo một chuỗi cố định. Bean lazy, dependency và cơ chế bootstrap repository có thể ảnh hưởng thời điểm tạo instance.
+This is a general bean sequence, not a guarantee that every bean across the entire application initializes in a fixed global order. Lazy beans, dependencies, and repository bootstrap mechanisms can affect instantiation timing.
 
-### `@PostConstruct`: khởi tạo cục bộ sau injection
+### `@PostConstruct`: local initialization after injection
 
-Callback này phù hợp cho việc xác thực cấu hình hoặc chuẩn bị cấu trúc dữ liệu nhỏ, không cần đi qua repository hay transaction proxy.
+This callback fits validating configuration or preparing small data structures that do not require going through repositories or transaction proxies.
 
 ```java
 import jakarta.annotation.PostConstruct;
 
 @PostConstruct
 void initialize() {
-    // Xác thực quan hệ giữa các giá trị cấu hình,
-    // hoặc chuẩn bị dữ liệu bất biến dùng nội bộ.
+    // Validate relationships among configuration values,
+    // or prepare immutable internal data.
 }
 ```
 
-Không nên coi `@PostConstruct` là bằng chứng ứng dụng đã sẵn sàng phục vụ. Một fragment khác, repository khác hoặc hạ tầng bên ngoài có thể chưa ở trạng thái mong muốn.
+Do not treat `@PostConstruct` as proof that the entire application is ready to serve traffic. Another fragment, repository, or external infrastructure component may not yet be in the desired state.
 
-Đặt `@Transactional` lên chính callback này cũng không bảo đảm callback được chạy qua transaction proxy như một lời gọi nghiệp vụ từ bên ngoài. Công việc khởi động cần transaction nên được đưa vào một thành phần riêng và gọi qua bean đã được quản lý, tại thời điểm phù hợp với ứng dụng.
+Putting `@Transactional` on this callback itself does not guarantee the callback runs through a transaction proxy like an external business call. Startup work requiring a transaction should be placed in a separate component and invoked through a managed bean at an appropriate point in the application lifecycle.
 
-Không lấy mốc thời gian truy vấn động rồi giữ mãi trong callback:
+Do not capture dynamic query timestamps and store them permanently in the callback:
 
 ```java
-// Thiết kế gây sai ngữ nghĩa "30 ngày gần đây":
+// Design causing incorrect "last 30 days" semantics:
 // cutoff = clock.instant().minus(policy.recentWindow());
-// lưu cutoff thành field và dùng lại cho mọi lần truy vấn.
+// store cutoff in a field and reuse it across all queries.
 ```
 
-Hãy tính `cutoff` trong phương thức nghiệp vụ như ví dụ chính.
+Compute `cutoff` inside the business method as in the main example.
 
-### `@PreDestroy`: chỉ giải phóng tài nguyên do fragment sở hữu
+### `@PreDestroy`: only release resources owned by the fragment
 
-Callback hủy có ích nếu fragment tự tạo và sở hữu một tài nguyên cần đóng. Với singleton được quản lý bình thường, callback được gọi khi container đóng một cách có trật tự.
+Destruction callbacks are useful if the fragment itself created and owns a closeable resource. For normally managed singletons, callbacks run when the container shuts down cleanly.
 
-Không tự đóng `EntityManager`, datasource, template hoặc client dùng chung đã được container cấp vào chỉ vì fragment đang bị hủy. Thành phần sở hữu tài nguyên phải chịu trách nhiệm đóng nó.
+Do not close a shared `EntityManager`, datasource, template, or client supplied by the container merely because the fragment is being destroyed. The component owning the resource is responsible for closing it.
 
-Callback hủy cũng không phải cơ chế bảo đảm nghiệp vụ khi tiến trình bị dừng đột ngột. Không dựa vào nó để lưu dữ liệu quan trọng lần cuối.
+Destruction callbacks are also not a business safety mechanism on abrupt process termination. Do not rely on them to perform last-chance critical data saves.
 
-## 7. Scope mặc định và trạng thái dùng chung
+## 7. Default scope and shared state
 
-Bean fragment thông thường có scope `singleton`: một instance cho mỗi bean definition trong một Spring container. Điều này không có nghĩa một instance cho toàn bộ JVM, hoặc một instance mới cho mỗi request, mỗi truy vấn hay mỗi lời gọi repository.
+Ordinary fragment beans have `singleton` scope: one instance per bean definition within a Spring container. This does not mean one instance across the entire JVM, or a fresh instance per request, per query, or per repository call.
 
-Do đó, các lời gọi đồng thời có thể cùng đi vào một fragment.
+Consequently, concurrent calls can enter the same fragment simultaneously.
 
-| Có thể giữ dưới dạng field | Nên giữ trong biến cục bộ hoặc tham số |
+| Safe to hold in fields | Keep in local variables or parameters |
 | --- | --- |
-| Dependency bất biến, policy bất biến, `Clock` an toàn cho dùng chung | Region đang truy vấn, tenant của lời gọi hiện tại |
-| Template hoặc proxy do framework thiết kế để dùng chung | Danh sách kết quả đang được xây dựng |
-| Cấu trúc bất biến đã chuẩn bị khi khởi tạo | Query object có parameter của một lần gọi |
-| Cache có thiết kế đồng thời và quy tắc phân vùng rõ ràng | Bộ đếm, buffer hoặc entity mutable chưa có cơ chế đồng bộ phù hợp |
+| Immutable dependencies, immutable policies, thread-safe `Clock` | Region being queried, tenant of the current call |
+| Framework-designed shared templates or proxies | Result list being constructed |
+| Immutable structures prepared during initialization | Query object holding parameters of a single call |
+| Caches with explicit concurrency design and partitioning rules | Counters, buffers, or mutable entities lacking proper synchronization |
 
-Ví dụ lỗi:
+Buggy example:
 
 ```java
-// Không dùng các field này để giữ dữ liệu của lời gọi hiện tại.
+// Do not use these fields to hold data for the current call.
 private String currentRegion;
 private List<CustomerSummary> currentResults;
 ```
 
-Hai request có thể ghi đè `currentRegion` của nhau. Với thông tin như tenant hoặc quyền truy cập, lỗi này còn có thể làm dữ liệu của người dùng này xuất hiện trong ngữ cảnh của người dùng khác.
+Two requests can overwrite each other's `currentRegion`. For values like tenant or access rights, this bug can also leak one user's data into another user's context.
 
-Trong ví dụ chính, `region`, `cutoff` và query đều là dữ liệu cục bộ của phương thức. Fragment không tích lũy trạng thái nghiệp vụ qua các lần gọi.
+In the main example, `region`, `cutoff`, and the query are all method-local data. The fragment accumulates no business state across calls.
 
-### Vì sao có thể injection `EntityManager` vào singleton?
+### Why can `EntityManager` be injected into a singleton?
 
-Một `EntityManager` thực không phải đối tượng để tùy ý chia sẻ giữa các thread. Trong cấu hình Spring JPA thông thường, `@PersistenceContext` với persistence context kiểu transaction cung cấp một tham chiếu được quản lý, thường là shared proxy, để định tuyến đến persistence context phù hợp với lời gọi.
+A real `EntityManager` is not an object to share arbitrarily across threads. In standard Spring JPA configuration, `@PersistenceContext` with a transaction-scoped persistence context supplies a managed reference—typically a shared proxy—that routes to the persistence context bound to the current call.
 
-Không suy ra từ đó rằng mọi `EntityManager` đều an toàn cho việc dùng chung. Một instance tự tạo từ `EntityManagerFactory`, một extended persistence context hoặc tài nguyên có lifecycle khác cần được đánh giá theo chính cơ chế quản lý của nó.
+Do not infer from this that every `EntityManager` is safe for sharing. An instance manually created from `EntityManagerFactory`, an extended persistence context, or a resource with a different lifecycle must be evaluated under its own management rules.
 
-Cũng không tự mang query hoặc persistence context sang thread khác. Cơ chế gắn tài nguyên và transaction vào luồng thực thi phải được tích hợp đúng.
+Nor should you carry a query or persistence context across to another thread. Mechanisms binding resources and transactions to execution threads must be integrated properly.
 
-### Đổi sang `prototype` có tạo fragment mới cho mỗi lần gọi không?
+### Does switching to `prototype` create a new fragment per call?
 
-Không tự động. Khi một dependency prototype được resolve và giữ bởi một thành phần sống lâu, việc lookup thường chỉ xảy ra lúc injection hoặc lúc thành phần đó được tạo.
+Not automatically. When a prototype dependency is resolved and held by a long-lived component, lookup typically happens only at injection time or when that component is created.
 
-Repository composition có thể tiếp tục giữ đối tượng fragment đã nhận. Vì vậy, thêm `@Scope("prototype")` không phải lời giải mặc định cho yêu cầu “mỗi lời gọi có trạng thái riêng”.
+Repository composition can continue holding onto the fragment object it received. Therefore, adding `@Scope("prototype")` is not the default answer to "each call needs its own state."
 
-Spring cũng không tự quản lý đầy đủ callback hủy cho các prototype sau khi đã giao chúng cho nơi sử dụng. Cách đơn giản cho fragment là giữ nó stateless và dùng biến cục bộ cho dữ liệu của mỗi lời gọi.
+Spring also does not fully manage destruction callbacks for prototypes once handed over to consumers. The simplest approach for a fragment is keeping it stateless and using local variables for per-call data.
 
-Nếu thực sự cần scope ngắn hơn, phải thiết kế rõ cơ chế lookup hoặc scoped proxy, nơi sử dụng và trách nhiệm giải phóng tài nguyên. Không giả định phạm vi HTTP request luôn tồn tại trong batch job hay consumer.
+If you genuinely need a shorter scope, you must explicitly design the lookup mechanism or scoped proxy, where it is used, and resource release responsibility. Do not assume an HTTP request scope always exists in batch jobs or message consumers.
 
-## 8. Transaction và AOP khi gọi fragment
+## 8. Transactions and AOP when calling fragments
 
-Được dependency injection không đồng nghĩa mọi phương thức đã có transaction.
+Receiving dependency injection does not mean every method automatically has a transaction.
 
-Ở ví dụ chính, `@Transactional(readOnly = true)` thể hiện yêu cầu transaction của phương thức truy vấn. Hạ tầng transaction và transaction manager phù hợp vẫn phải được cấu hình. Thuộc tính `readOnly` chủ yếu biểu đạt ý định và có thể hỗ trợ tối ưu; nó không phải hàng rào bảo mật ngăn mọi hành vi ghi ở mọi datastore.
+In the main example, `@Transactional(readOnly = true)` expresses the transaction requirement of the query method. Transaction infrastructure and an appropriate transaction manager must still be configured. The `readOnly` attribute primarily expresses intent and can enable optimizations; it is not a security barrier preventing every write across all datastores.
 
-Các transaction mặc định của một implementation CRUD không tự trở thành quy tắc chung cho mọi phương thức tùy chỉnh trong mọi fragment.
+Default transactions on a CRUD implementation do not automatically become a blanket rule for every custom method in every fragment.
 
-Một ứng dụng có thể chọn đặt ranh giới transaction tại service:
+An application may choose to place transaction boundaries on a service:
 
 ```java
 package com.example.customer;
@@ -478,19 +478,19 @@ public class CustomerReportService {
 }
 ```
 
-Ranh giới này hữu ích khi một use case gọi nhiều repository. Nếu propagation là `REQUIRED` như mặc định, lời gọi bên trong thường tham gia transaction sẵn có; annotation ở fragment không tự tạo một transaction độc lập.
+This boundary is useful when one use case calls multiple repositories. With default `REQUIRED` propagation, inner calls typically join the existing transaction; the annotation on the fragment does not create an independent transaction on its own.
 
-Ba điểm cần nhớ về lời gọi:
+Three points to remember about calls:
 
-1. Gọi qua repository được injection là đường sử dụng thông thường để hạ tầng repository và advice tương ứng tham gia.
-2. Gọi trực tiếp một implementation tự tạo ngoài Spring không có các bảo đảm của bean được quản lý.
-3. Trong AOP dựa trên proxy thông thường, `this.otherMethod()` bên trong cùng đối tượng không đi ra ngoài rồi quay lại proxy, nên không kích hoạt riêng advice của phương thức được gọi theo cách đó.
+1. Calling through the injected repository is the normal path allowing repository infrastructure and corresponding advice to participate.
+2. Calling a manually constructed implementation outside Spring lacks managed-bean guarantees.
+3. In standard proxy-based AOP, `this.otherMethod()` inside the same object does not exit and re-enter the proxy, so it does not trigger separate advice on the method called that way.
 
-Vì vậy, nếu một bước thật sự cần transaction độc lập, hãy thiết kế ranh giới qua một bean cộng tác phù hợp. Việc đổi chỗ annotation mà vẫn gọi nội bộ chưa giải quyết được vấn đề.
+Therefore, if a step genuinely needs an independent transaction, design the boundary through an appropriate collaborating bean. Moving annotations around while keeping internal self-calls will not solve the problem.
 
-## 9. Tránh vòng phụ thuộc giữa repository và chính fragment
+## 9. Avoiding circular dependencies between the repository and its own fragment
 
-Một vòng phổ biến là:
+A common cycle is:
 
 ```text
 CustomerRepository
@@ -498,68 +498,68 @@ CustomerRepository
         → CustomerRepository
 ```
 
-Nó xuất hiện khi implementation nhận chính repository đang cần fragment đó để được tạo hoàn chỉnh:
+It occurs when the implementation expects the very repository that needs that fragment in order to finish construction:
 
 ```java
-// Dễ tạo vòng trong quá trình khởi tạo repository:
+// Prone to creating a cycle during repository initialization:
 // RecentCustomersImpl(CustomerRepository customers, ...) { ... }
 ```
 
-Thiết kế nên được phân tách theo trách nhiệm:
+Design should be separated by responsibility:
 
-- Fragment dùng operations hoặc template của store để làm công việc persistence tùy chỉnh.
-- Service điều phối nhiều hành vi và gọi repository sau khi các bean đã được tạo.
-- Logic tính toán hoặc chính sách dùng chung nằm trong một collaborator độc lập.
-- Nếu cần một repository khác, kiểm tra đồ thị dependency để bảo đảm nó không dẫn ngược về fragment hiện tại.
+- The fragment uses store operations or templates to perform custom persistence work.
+- The service coordinates multiple behaviors and calls the repository after beans have been created.
+- Shared calculation logic or policies reside in an independent collaborator.
+- If another repository is needed, inspect the dependency graph to ensure it does not loop back to the current fragment.
 
-`@Lazy` hoặc lookup trì hoãn có thể thay đổi thời điểm resolve dependency, nhưng không tự loại bỏ vòng logic. Nếu phương thức trong fragment gọi lại đúng phương thức mà repository chuyển đến fragment đó, chương trình vẫn có thể đệ quy vô hạn.
+`@Lazy` or deferred lookup can alter when a dependency is resolved, but it does not eliminate logical cycles on its own. If a fragment method calls back into the exact method the repository routes to that fragment, the program can still recurse infinitely.
 
-Không gọi repository từ constructor hoặc callback khởi tạo để “kiểm tra kết nối” hay “làm nóng” fragment. Những lời gọi này dễ kéo cả đồ thị bean vào quá trình tạo khi nó chưa hoàn tất.
+Do not call repositories from constructors or initialization callbacks to "test the connection" or "warm up" the fragment. Those calls easily pull the entire bean graph into initialization before it is complete.
 
-## 10. Áp dụng đúng khả năng của từng store
+## 10. Applying the right capabilities for each store
 
-Spring Data Commons cung cấp mô hình repository và composition; nó không đồng nhất các API truy cập dữ liệu hay mô hình thực thi của mọi store.
+Spring Data Commons provides the repository model and composition; it does not unify the data access APIs or execution models of all stores.
 
-| Ngữ cảnh | Dependency thường phù hợp | Điều cần xem xét |
+| Context | Typical suitable dependencies | What to consider |
 | --- | --- | --- |
-| JPA imperative | `EntityManager`, cộng tác viên JPA được quản lý | Persistence context, transaction manager, lazy loading |
-| MongoDB imperative | `MongoOperations` hoặc template tương ứng | Mapping, cấu hình database và khả năng transaction của hệ thống |
-| JDBC | Operations, template hoặc aggregate operations tương ứng | SQL, mapping aggregate và transaction của datasource |
-| Reactive store | Operations reactive của module tương ứng | Publisher, subscriber context và transaction reactive |
+| Imperative JPA | `EntityManager`, managed JPA collaborators | Persistence context, transaction manager, lazy loading |
+| Imperative MongoDB | `MongoOperations` or corresponding template | Mapping, database configuration, and system transaction support |
+| JDBC | Operations, templates, or corresponding aggregate operations | SQL, aggregate mapping, and datasource transactions |
+| Reactive store | Module's corresponding reactive operations | Publishers, subscriber context, and reactive transactions |
 
-Không sao chép `@PersistenceContext` sang fragment MongoDB hoặc JDBC. Tương tự, không giả định constructor expression của JPQL áp dụng cho một store khác.
+Do not copy `@PersistenceContext` into a MongoDB or JDBC fragment. Likewise, do not assume JPQL constructor expressions apply to another store.
 
-Trong một fragment reactive, tránh đưa thao tác blocking vào chuỗi reactive hoặc gọi `.block()` chỉ để tái sử dụng một đoạn imperative. Ngữ cảnh transaction reactive gắn với mô hình thực thi reactive, nên không thể chỉ dựa vào giả định về thread của ví dụ JPA.
+In a reactive fragment, avoid introducing blocking operations into a reactive chain or calling `.block()` just to reuse an imperative snippet. Reactive transaction contexts are tied to reactive execution models, so you cannot rely on the thread assumptions of the JPA example.
 
-Bean singleton reactive cũng có thể phục vụ nhiều subscription. Không lưu tenant, người dùng hiện tại hoặc dữ liệu của một subscription vào field mutable. Nếu dependency hoặc giá trị phải được xác định theo subscription, việc resolve cần được thiết kế tại thời điểm thực thi phù hợp với reactive context.
+A reactive singleton bean can also serve multiple subscriptions. Do not store the tenant, current user, or per-subscription data in mutable fields. If a dependency or value must be resolved per subscription, design resolution at execution time in a way compatible with reactive contexts.
 
-## 11. Chẩn đoán lỗi theo giai đoạn
+## 11. Diagnosing errors by stage
 
-| Dấu hiệu | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | What to inspect | How to address |
 | --- | --- | --- |
-| Spring cố tạo derived query cho phương thức fragment hoặc báo không tìm thấy property | Interface chưa được ghép với implementation; sai tên, hậu tố hoặc phạm vi phát hiện | Kiểm tra repository extends interface fragment và cấu hình phát hiện |
-| Không có bean phù hợp để cấp vào constructor | Chưa đăng ký dependency hoặc configuration nằm ngoài phạm vi quét | Kiểm tra bean definition, profile và phạm vi quét của dependency |
-| Có nhiều bean cùng kiểu | Dependency chưa có tiêu chí chọn rõ ràng | Dùng `@Qualifier`, hoặc `@Primary` nếu đó là mặc định hợp lý toàn ứng dụng |
-| `EntityManager` là `null` trên instance đang gọi | Instance tự tạo, injection chưa hoàn tất hoặc hạ tầng JPA chưa được cấu hình | Xác định đúng instance do repository sử dụng và đường tạo bean |
-| Lỗi vòng phụ thuộc lúc khởi động | Fragment nhận repository chứa chính nó hoặc một dependency dẫn ngược lại | Tách orchestration ra service, giảm dependency ngược |
-| Annotation transaction không có hiệu lực như mong đợi | Gọi trực tiếp ngoài container, self-invocation hoặc chọn sai transaction manager | Kiểm tra đường gọi qua proxy và cấu hình transaction |
-| Kết quả sai ngẫu nhiên khi tải tăng | Field mutable đang giữ dữ liệu theo request | Chuyển dữ liệu sang biến cục bộ hoặc cấu trúc đồng thời được thiết kế rõ ràng |
-| Cửa sổ thời gian “gần đây” không dịch chuyển | Mốc thời gian được tính một lần khi khởi tạo | Injection `Clock` và tính mốc trong mỗi lần thực thi |
+| Spring tries to derive a query for a fragment method or reports missing property | Interface is not paired with implementation; wrong name, postfix, or discovery scope | Check repository extends fragment interface and discovery configuration |
+| No matching bean available for constructor injection | Dependency not registered or configuration outside scan scope | Check bean definitions, profiles, and dependency scan scope |
+| Multiple beans of the same type exist | Dependency lacks an explicit selection criterion | Use `@Qualifier`, or `@Primary` if it is a sensible application-wide default |
+| `EntityManager` is `null` on the invoked instance | Manually instantiated object, incomplete injection, or unconfigured JPA infrastructure | Identify the exact instance used by the repository and bean creation path |
+| Circular dependency error at startup | Fragment accepts the repository containing itself or a dependency leading back | Move orchestration to a service, reduce backward dependencies |
+| Transaction annotation does not take effect as expected | Direct call outside container, self-invocation, or wrong transaction manager | Check proxy call path and transaction configuration |
+| Random wrong results under increased load | Mutable fields holding per-request data | Move data to local variables or explicitly designed concurrent structures |
+| The "recent" time window does not advance | Cutoff timestamp computed once at startup | Inject `Clock` and compute the cutoff on each execution |
 
-Các dấu hiệu này không phải kết luận tuyệt đối. Chẳng hạn, lỗi phân tích tên phương thức có thể bắt nguồn từ nhiều cấu hình khác nhau. Hãy xác định giai đoạn lỗi: phát hiện fragment, tạo bean, ghép repository hay thực thi nghiệp vụ.
+These symptoms are not absolute conclusions. For example, a method-name parsing error can stem from multiple different configurations. Identify which stage failed: fragment discovery, bean creation, repository composition, or business execution.
 
-Có thể kiểm chứng wiring bằng một kiểm thử tích hợp nhỏ của repository khi phát triển ứng dụng: lấy repository từ Spring context, gọi phương thức fragment và quan sát dependency được cấu hình. Việc chỉ `new` implementation trong một kiểm thử đơn vị không xác nhận được phát hiện fragment, injection JPA hoặc transaction advice.
+You can verify wiring with a small repository integration test during development: retrieve the repository from the Spring context, call the fragment method, and observe the configured dependencies. Merely instantiating the implementation with `new` in a unit test cannot verify fragment discovery, JPA injection, or transaction advice.
 
-## 12. Bài thực hành củng cố
+## 12. Reinforcement exercises
 
-Dựa trên ví dụ, thực hiện các thay đổi sau trong một ứng dụng JPA đã cấu hình:
+Building on the example, make the following changes in a configured JPA application:
 
-1. Thêm một `Clock` thứ hai và quan sát vai trò của `@Qualifier("repositoryClock")`. Xác nhận fragment vẫn dùng đúng nguồn thời gian.
-2. Cấp một `Clock.fixed(...)` trong cấu hình kiểm thử để làm rõ ranh giới của cửa sổ 30 ngày. Tạo dữ liệu trước và sau ranh giới, rồi gọi qua repository.
-3. Chạy hai lời gọi với hai region khác nhau. Kiểm tra implementation chỉ giữ dependency ở field, không giữ region hoặc kết quả hiện tại.
-4. Đưa use case báo cáo vào service có transaction và xác định transaction manager sẽ quản lý JPA.
-5. Thử viết sơ đồ dependency trước khi thêm repository vào constructor của fragment. Nếu đường đi quay lại repository ban đầu, tách collaborator trước khi tiếp tục.
+1. Add a second `Clock` and observe the role of `@Qualifier("repositoryClock")`. Confirm the fragment still uses the intended time source.
+2. Provide a `Clock.fixed(...)` in test configuration to sharpen the 30-day window boundary. Create records before and after the cutoff, then query via the repository.
+3. Run two calls with two different regions. Verify the implementation stores only dependencies in fields, never the current region or results.
+4. Put the reporting use case into a transactional service and identify which transaction manager governs JPA.
+5. Sketch the dependency graph before adding a repository to a fragment's constructor. If the path loops back to the original repository, extract a collaborator before proceeding.
 
-Kết quả cần giải thích được là: container tạo fragment theo đường nào, dependency nào được cấp qua constructor, dependency nào do tích hợp persistence cung cấp, lúc nào bean đã hoàn tất khởi tạo và dữ liệu nào chỉ sống trong một lần gọi.
+The goal is to be able to explain: how the container creates the fragment, which dependencies are injected via constructor, which dependencies come from persistence integration, when the bean finishes initialization, and which data lives only for a single call.
 
-Một fragment được thiết kế tốt nhận các cộng tác viên rõ ràng, giữ trạng thái dùng chung ở mức tối thiểu và thực thi persistence theo khả năng của store đang dùng. Nhờ đó, repository có thể mở rộng hành vi mà service vẫn làm việc qua abstraction ổn định của Spring Data.
+A well-designed fragment accepts explicit collaborators, keeps shared state minimal, and performs persistence using the capabilities of the store in use. That way, repositories can extend behavior while services continue working through Spring Data's stable abstraction.

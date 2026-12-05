@@ -1,60 +1,60 @@
-# Xử lý dịch vụ không tồn tại hoặc không có endpoint
+# Handling Missing Services or Services Without Endpoints
 
-> Chương: Khám phá dịch vụ — Module: SPRING_CLOUD_KUBERNETES.
+> Chapter: Service Discovery — Module: SPRING_CLOUD_KUBERNETES.
 
-Ứng dụng `order-service` cần khám phá `catalog` trước khi sử dụng một chức năng phụ thuộc vào danh mục sản phẩm. Trong triển khai Kubernetes, có lúc Service chưa được tạo, có lúc Service đã tồn tại nhưng chưa có Pod sẵn sàng, cũng có lúc ứng dụng không đủ quyền đọc dữ liệu khám phá. Các trường hợp này có thể cùng biểu hiện thành việc không tìm được instance, nhưng cách khắc phục khác nhau.
+The `order-service` application needs to discover `catalog` before using a feature that depends on the product catalog. In Kubernetes deployments, sometimes a Service has not been created yet, sometimes the Service exists without any ready Pods, and sometimes the application lacks permission to read discovery data. All of these situations can manifest identically as failing to find an instance, yet each has a different fix.
 
-Mục tiêu của bài là thiết kế hành vi ứng dụng khi không có đích gọi và tìm được nguyên nhân bằng bằng chứng phù hợp. Spring Cloud Kubernetes cung cấp DiscoveryClient; Spring Cloud LoadBalancer có thể dùng danh sách khám phá để chọn instance. ConfigMap, Secret và Configuration Watcher phục vụ cấu hình, không tự tạo backend còn thiếu. Vì vậy, chỉ bật và cấp quyền cho những tính năng thực sự cần trong luồng xử lý.
+The goal of this lesson is to design application behavior when no target is available and pinpoint the cause with appropriate evidence. Spring Cloud Kubernetes supplies DiscoveryClient; Spring Cloud LoadBalancer can consume the discovered list to select an instance. ConfigMaps, Secrets, and Configuration Watcher handle configuration—they do not create missing backends. Therefore, enable and grant permissions only for the features actually needed in the processing flow.
 
-## 1. Phân biệt ba câu hỏi trước khi xử lý
+## 1. Distinguish three questions before handling
 
-Khi một yêu cầu không tìm được backend, hãy tách ba câu hỏi:
+When a request fails to find a backend, separate three questions:
 
-1. Trong đúng cluster và namespace, tài nguyên Service có tồn tại không?
-2. Service đó có những endpoint nào, và endpoint nào đủ điều kiện sử dụng?
-3. Ứng dụng hiện quan sát được gì qua client, bộ lọc và các lớp cache?
+1. In the right cluster and namespace, does the Service resource exist?
+2. Which endpoints does that Service have, and which ones are eligible for use?
+3. What does the application currently observe through its client, filters, and cache layers?
 
-Ba câu trả lời có thể chưa đồng nhất tại một thời điểm. Ví dụ, Service đã được tạo trong API server nhưng cache của ứng dụng chưa nhận cập nhật. Một Service khác có hai endpoint, nhưng cả hai đang `ready: false` nên không có ứng viên cho yêu cầu nghiệp vụ mới.
+The three answers may not agree at a given moment. For instance, a Service may already exist in the API server while the application's cache has not received the update yet. Another Service may have two endpoints, both marked `ready: false`, leaving no candidates for new business requests.
 
-Trong bài, giả định Service đích là `catalog`, nằm trong namespace `shop`. Ví dụ chính sử dụng Service có selector và backend là Pod; các trường hợp Service không có selector hoặc `ExternalName` cần được xem theo cơ chế riêng của chúng.
+In this lesson, assume the target Service is `catalog` in the `shop` namespace. The main examples use a Service with a selector and Pod backends; selectorless Services or `ExternalName` Services must be evaluated according to their own mechanisms.
 
-| Trạng thái | Bằng chứng cần có | Ý nghĩa thực tế |
+| State | Evidence required | Practical meaning |
 | --- | --- | --- |
-| Service không tồn tại | API trả `NotFound` khi đọc đúng Service trong đúng namespace | Không có tài nguyên đó tại thời điểm đọc |
-| Service tồn tại, chưa có địa chỉ backend | Đọc Service thành công nhưng chưa có địa chỉ trong các tài nguyên endpoint liên quan | Có thể chưa có Pod phù hợp, đang scale về 0 hoặc dữ liệu đang được cập nhật |
-| Có địa chỉ nhưng không có ứng viên sử dụng | Endpoint chưa Ready, đang kết thúc hoặc bị chính sách lọc loại bỏ | Không có đích phù hợp với chính sách hiện tại |
-| Không đọc được trạng thái khám phá | Lỗi quyền, kết nối API hoặc đồng bộ client | Chưa đủ bằng chứng để kết luận Service hay backend đã biến mất |
-| Có instance nhưng gọi thất bại | Đã chọn được đích, sau đó lỗi kết nối, timeout hoặc HTTP lỗi | Sự cố thuộc bước gọi backend, không còn là danh sách khám phá rỗng |
+| Service does not exist | API returns `NotFound` when reading that Service in that namespace | The resource does not exist at read time |
+| Service exists, no backend addresses yet | Reading the Service succeeds, but no addresses appear in related endpoint resources | Matching Pods may not exist yet, may be scaled to 0, or data is updating |
+| Addresses exist, no usable candidates | Endpoints are unready, terminating, or excluded by filtering policies | No target satisfies the current policy |
+| Unable to read discovery state | Permission error, API connectivity error, or client sync failure | Insufficient evidence to conclude the Service or backend disappeared |
+| Instances exist, yet calls fail | Target was selected, then connection error, timeout, or HTTP error occurred | Failure is in the backend call step, not an empty discovery list |
 
-`NotFound` là kết quả có phạm vi: tên tài nguyên, namespace, cluster và thời điểm đọc. Đọc `shop/catalog` không thấy không chứng minh rằng không có một Service `catalog` ở namespace khác.
+`NotFound` is a scoped result: resource name, namespace, cluster, and read time. Not finding `shop/catalog` does not prove a `catalog` Service does not exist in another namespace.
 
-## 2. Hiểu giới hạn của danh sách rỗng
+## 2. Understanding the limits of an empty list
 
-Đoạn mã sau có thể nhận một danh sách không có phần tử:
+The following snippet can receive a list with zero elements:
 
 ```java
 List<ServiceInstance> instances = discoveryClient.getInstances("catalog");
 ```
 
-Ở góc nhìn ứng dụng, kết quả này nói rằng lần truy vấn hiện tại không cung cấp instance nào cho `catalog`. Nó chưa đủ để gắn nhãn nguyên nhân là `SERVICE_NOT_FOUND`.
+From the application's perspective, this result says the current query returned no instances for `catalog`. It is not enough to label the cause `SERVICE_NOT_FOUND`.
 
-Các giả thuyết cần kiểm tra gồm:
+Hypotheses to check include:
 
-- Sai tên Service hoặc ứng dụng đang khám phá sai namespace.
-- Service chưa tồn tại hoặc vừa bị xóa.
-- Service tồn tại nhưng selector không khớp Pod nào.
-- Backend chưa sẵn sàng, đang scale về 0 hoặc đang chuyển trạng thái.
-- Bộ lọc discovery không cho Service xuất hiện trong phạm vi quan sát.
-- Client hoặc một lớp cache chưa phản ánh cập nhật mới nhất.
+- Wrong Service name or the application is discovering the wrong namespace.
+- Service does not exist yet or was recently deleted.
+- Service exists, yet its selector matches no Pods.
+- Backends are unready, scaled to 0, or transitioning states.
+- Discovery filters exclude the Service from the observed scope.
+- The client or a cache layer does not yet reflect the latest update.
 
-Ngay cả khi gọi thêm `getServices()`, bạn vẫn đang đọc danh mục mà discovery client nhìn thấy. Danh mục này chịu giới hạn namespace, bộ lọc và độ mới dữ liệu. Hơn nữa, hai lần gọi `getServices()` và `getInstances()` không tạo thành một snapshot giao dịch: tài nguyên có thể thay đổi giữa hai lần gọi.
+Even when also calling `getServices()`, you are still reading the catalog visible to the discovery client. That catalog is constrained by namespaces, filters, and data freshness. Moreover, calling `getServices()` followed by `getInstances()` is not a transactional snapshot: resources can change between the two calls.
 
-Spring mô tả hai phương thức và phạm vi khám phá trong [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). Khi cần phân loại nguyên nhân gốc, bổ sung bằng chứng từ Kubernetes thay vì suy đoán chỉ từ kích thước danh sách.
+Spring describes both methods and discovery scope in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). When classifying the root cause, gather evidence from Kubernetes instead of guessing from list size alone.
 
-Một lỗi khác là bắt lỗi đọc API rồi đổi thành danh sách rỗng:
+Another mistake is catching API read errors and turning them into an empty list:
 
 ```java
-// Ví dụ cần tránh: làm mất khác biệt giữa lỗi đọc và kết quả rỗng.
+// Example to avoid: erases the difference between read errors and empty results.
 try {
     return discoveryClient.getInstances("catalog");
 } catch (RuntimeException failure) {
@@ -62,47 +62,47 @@ try {
 }
 ```
 
-Đoạn mã này khiến người vận hành khó nhận ra tài khoản ứng dụng bị mất quyền hoặc client gặp sự cố. Cần giữ lỗi như một nhánh riêng, cùng nguyên nhân ban đầu.
+This code makes it hard for operators to notice when the application account lost permissions or the client hit an error. Keep errors as a distinct branch carrying the original cause.
 
-## 3. Quyết định hành vi ứng dụng trước khi truy nguyên sự cố
+## 3. Decide application behavior before tracing the incident
 
-Khi không có instance, ứng dụng vẫn phải đưa ra quyết định hữu hạn cho request hiện tại. Không chờ vô thời hạn cho tới khi một Pod xuất hiện.
+When no instances exist, the application must still make a bounded decision for the current request. Never wait indefinitely for a Pod to appear.
 
-| Vai trò của phụ thuộc | Hành vi có thể chọn | Điều kiện cần làm rõ |
+| Dependency role | Selectable behavior | Conditions to clarify |
 | --- | --- | --- |
-| Bắt buộc để thực hiện thao tác | Dừng luồng và trả lỗi dịch vụ phụ thuộc tạm không khả dụng | Không tạo kết quả nghiệp vụ giả để che lỗi |
-| Chỉ phục vụ thông tin bổ sung | Trả phần dữ liệu chính, đánh dấu thiếu phần bổ sung | Hợp đồng API và giao diện phải thể hiện trạng thái thiếu dữ liệu |
-| Có dữ liệu cache được phép dùng | Trả dữ liệu cũ trong giới hạn đã định | Có nguồn gốc, tuổi dữ liệu và phạm vi nghiệp vụ cho phép |
-| Có hợp đồng xử lý bất đồng bộ | Ghi nhận vào hàng đợi bền vững rồi trả trạng thái đã tiếp nhận | Chỉ báo đã tiếp nhận sau khi việc ghi nhận thực sự thành công |
+| Mandatory to perform the operation | Halt the flow and return a temporary dependency-unavailable error | Do not fabricate fake business output to mask the error |
+| Supplementary information only | Return core data and mark supplementary section missing | API contract and UI must reflect missing-data state |
+| Cacheable data permitted | Return stale data within defined bounds | Provenance, data age, and allowed business scope |
+| Asynchronous contract exists | Persist to a durable queue and return accepted status | Report accepted only after durable persistence succeeds |
 
-Ví dụ, mất dịch vụ gợi ý sản phẩm có thể chỉ làm ẩn khối gợi ý. Mất dịch vụ kiểm tra giá trong luồng đặt hàng không nên tự động biến giá thành `0`. Hai phụ thuộc có thể cùng không có endpoint nhưng không cùng chính sách dự phòng.
+For example, losing a product recommendation service may merely hide the recommendations block. Losing a price-checking service during checkout must not silently turn prices into `0`. Two dependencies may both have zero endpoints yet require completely different fallback policies.
 
-Trong ví dụ Spring của bài này, chính sách được chọn là trả HTTP `503 Service Unavailable` khi không thể cung cấp chức năng quan sát theo yêu cầu vì không có ứng viên hoặc truy vấn discovery thất bại. Đây là quyết định thiết kế của ví dụ, không phải mặc định bắt buộc của mọi tích hợp Spring.
+In this lesson's Spring example, the chosen policy is to return HTTP `503 Service Unavailable` when the requested observation cannot be served due to zero candidates or a failed discovery query. This is a design choice of the example, not a mandatory default for every Spring integration.
 
-Không chuyển lỗi hạ tầng này thành HTTP `404` của tài nguyên nghiệp vụ. “Không tìm được backend catalog” khác với “catalog đã xác nhận không có sản phẩm mang mã này”. Nếu API của bạn quản lý chính tài nguyên Kubernetes Service thì cách ánh xạ `404` có thể khác, theo hợp đồng của API quản trị đó.
+Do not map this infrastructure failure to an HTTP `404` for a business resource. "Cannot find a catalog backend" differs from "catalog confirmed no product exists with this ID". If your API manages Kubernetes Service resources themselves, `404` mapping may differ per that management API's contract.
 
-## 4. Luồng xử lý kết quả discovery
+## 4. Discovery result processing flow
 
 ```mermaid
 flowchart TD
-    A["Tra cứu instance của catalog"] --> B{"Client phát sinh lỗi?"}
-    B -- "Có" --> C["Giữ cause; ghi nhận lỗi truy vấn discovery"]
-    B -- "Không" --> D{"Danh sách có phần tử?"}
-    D -- "Không" --> E["Ghi nhận không có instance được khám phá"]
-    D -- "Có" --> F["Có ứng viên cho bước chọn đích"]
-    C --> G["Áp dụng chính sách lỗi hoặc dự phòng"]
+    A["Look up instances for catalog"] --> B{"Did client throw an error?"}
+    B -- "Yes" --> C["Preserve cause; record discovery query failure"]
+    B -- "No" --> D{"Does list have elements?"}
+    D -- "No" --> E["Record no discovered instances"]
+    D -- "Yes" --> F["Candidates available for target selection"]
+    C --> G["Apply error or fallback policy"]
     E --> G
-    F --> H["Thực hiện lời gọi có timeout và xử lý lỗi riêng"]
-    G --> I["Kết thúc request trong ngân sách thời gian"]
+    F --> H["Execute call with timeout and separate error handling"]
+    G --> I["Finish request within time budget"]
 ```
 
-Một danh sách không rỗng chỉ cung cấp ứng viên. Pod có thể kết thúc ngay sau bước khám phá; mạng có thể chặn kết nối; cổng hoặc giao thức có thể bị cấu hình sai. Vì vậy, kiểm tra danh sách không thay thế việc xử lý lỗi ở bước gọi HTTP.
+A non-empty list only provides candidates. A Pod can terminate immediately after discovery; the network can block connections; ports or protocols can be misconfigured. Therefore, checking the list does not replace error handling in the HTTP call step.
 
-Ngược lại, lỗi do `get(0)` trên danh sách rỗng không nên trở thành cách thông báo hết backend. Hãy kiểm tra trạng thái rỗng trước khi lựa chọn phần tử.
+Conversely, crashing on `get(0)` against an empty list should not be how your application reports zero backends. Check for emptiness before selecting an element.
 
-## 5. Ví dụ Spring: giữ hai nguyên nhân riêng và trả lỗi có cấu trúc
+## 5. Spring example: keep both causes separate and return structured errors
 
-Ví dụ sử dụng Java 17 trở lên, Spring Web và Kubernetes DiscoveryClient dựa trên Fabric8. Các dependency đặt trong dự án Spring Boot đã quản lý bộ phiên bản tương thích bằng BOM:
+The example uses Java 17 or later, Spring Web, and Fabric8-based Kubernetes DiscoveryClient. Dependencies belong in a Spring Boot project whose compatible versions are managed by a BOM:
 
 ```xml
 <dependency>
@@ -115,7 +115,7 @@ Ví dụ sử dụng Java 17 trở lên, Spring Web và Kubernetes DiscoveryClie
 </dependency>
 ```
 
-Ứng dụng chính bật discovery và đặt cùng package cha với các lớp bên dưới:
+The main application enables discovery and sits in the parent package of the classes below:
 
 ```java
 package example.discovery;
@@ -133,7 +133,7 @@ public class Application {
 }
 ```
 
-Cấu hình phạm vi cho ví dụ chạy trong cluster:
+Scope configuration for the in-cluster example:
 
 ```yaml
 spring:
@@ -151,9 +151,9 @@ spring:
         primary-port-name: http
 ```
 
-Cần đối chiếu các thuộc tính với phiên bản Spring Cloud Kubernetes của dự án. Ví dụ chủ động chọn EndpointSlice; tài khoản ứng dụng phải có quyền đọc loại tài nguyên này. Không bật khám phá toàn cluster chỉ để thử khắc phục một lần không thấy Service.
+Check properties against your project's Spring Cloud Kubernetes version. The example explicitly chooses EndpointSlices; the application's account must have permission to read that resource type. Do not enable cluster-wide discovery just to troubleshoot one missing Service.
 
-### 5.1. Exception biểu diễn điều ứng dụng thực sự quan sát được
+### 5.1. Exception representing what the application actually observed
 
 ```java
 package example.discovery;
@@ -184,9 +184,9 @@ public class DependencyUnavailableException extends RuntimeException {
 }
 ```
 
-Tên `NO_DISCOVERED_INSTANCE` cố ý chỉ mô tả kết quả quan sát. Nó không khẳng định tài nguyên Service không tồn tại và cũng không khẳng định tất cả Pod đã chết.
+The name `NO_DISCOVERED_INSTANCE` intentionally describes only the observed outcome. It asserts neither that the Service resource does not exist nor that every Pod is dead.
 
-### 5.2. Adapter kiểm tra danh sách và giữ nguyên cause
+### 5.2. Adapter checking the list and preserving the cause
 
 ```java
 package example.discovery;
@@ -243,13 +243,13 @@ public class CatalogDiscoveryProbe {
 }
 ```
 
-Phạm vi `try` chỉ bao quanh thao tác gọi discovery. Nhánh danh sách rỗng nằm bên ngoài nên exception do chính ứng dụng tạo không bị bắt lại thành `DISCOVERY_QUERY_FAILED`.
+The `try` block wraps only the discovery call. The empty-list branch sits outside so the application's own exception is not caught and reclassified as `DISCOVERY_QUERY_FAILED`.
 
-Nếu client phát sinh exception, mã giữ nguyên exception đó làm `cause`. Tuy nhiên, client dựa trên informer hoặc cache có thể gặp lỗi đồng bộ ở nền mà lần gọi `getInstances` vẫn trả dữ liệu cũ hoặc dữ liệu rỗng. Vì vậy, `DISCOVERY_QUERY_FAILED` trong mẫu chỉ có nghĩa lần gọi này ném lỗi; nó không phải bộ kiểm tra toàn diện sức khỏe của cơ chế đồng bộ discovery.
+If the client throws an exception, the code preserves it as `cause`. However, informer- or cache-backed clients may experience background sync errors while `getInstances` continues returning stale or empty data. Thus, `DISCOVERY_QUERY_FAILED` in this sample simply means this invocation threw; it is not a comprehensive health check of the discovery synchronization mechanism.
 
-`observedAt` là lúc tạo phản hồi của ứng dụng, không phải dấu thời gian đồng bộ từ API server. `CANDIDATES_DISCOVERED` cũng không có nghĩa đã kiểm tra kết nối tới từng backend.
+`observedAt` is when the application built the response, not a sync timestamp from the API server. `CANDIDATES_DISCOVERED` also does not mean connectivity to each backend has been verified.
 
-### 5.3. Controller và ánh xạ lỗi
+### 5.3. Controller and error mapping
 
 ```java
 package example.discovery;
@@ -301,7 +301,7 @@ public class DependencyErrorHandler {
                 "DEPENDENCY_UNAVAILABLE",
                 failure.serviceId(),
                 failure.reason().name(),
-                "Chưa có thông tin khám phá phù hợp để phục vụ yêu cầu.",
+                "No suitable discovery information is currently available to serve the request.",
                 Instant.now());
 
         return ResponseEntity.status(503)
@@ -319,7 +319,7 @@ public class DependencyErrorHandler {
 }
 ```
 
-Một phản hồi minh họa khi danh sách rỗng:
+An illustrative response when the list is empty:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -332,83 +332,83 @@ Cache-Control: no-store
   "code": "DEPENDENCY_UNAVAILABLE",
   "serviceId": "catalog",
   "reason": "NO_DISCOVERED_INSTANCE",
-  "message": "Chưa có thông tin khám phá phù hợp để phục vụ yêu cầu.",
+  "message": "No suitable discovery information is currently available to serve the request.",
   "observedAt": "2026-11-24T04:00:00Z"
 }
 ```
 
-Đây là phản hồi dự kiến từ mã minh họa, không phải kết quả chạy trên một cluster cụ thể. Endpoint nội bộ cần cơ chế xác thực và giới hạn truy cập khi dùng ngoài môi trường thực hành.
+This is the expected output from the sample code, not live output from a specific cluster. Internal endpoints require authentication and access limits when used outside lab environments.
 
-Trong ứng dụng nghiệp vụ, có thể đặt kiểm tra tương tự ở biên adapter truy cập phụ thuộc. Không biến endpoint quan sát này thành bước HTTP bắt buộc trước mọi lời gọi thật: làm như vậy tăng thêm một request và vẫn không loại bỏ khoảng thời gian trạng thái có thể thay đổi.
+In a business application, a similar check can live at the boundary of the dependency-access adapter. Do not turn this observation endpoint into a mandatory HTTP preflight before every real call: doing so adds an extra request and still does not eliminate the window during which state can change.
 
-Mẫu chưa thêm retry, timeout bao quanh client hay cơ chế giảm tần suất log. Khi triển khai, cần cấu hình timeout ở đúng lớp có thể chặn và hạn chế log lặp trong sự cố kéo dài. Không coi việc có `try/catch` là đã giới hạn thời gian chờ.
+The sample has not yet added retries, client-wrapping timeouts, or log throttling. In production, configure timeouts on the layer that can actually block and throttle repeated logs during prolonged incidents. Never mistake a `try/catch` block for a wait-time bound.
 
-## 6. Nếu dùng Spring Cloud LoadBalancer
+## 6. When using Spring Cloud LoadBalancer
 
-Spring Cloud LoadBalancer nhận danh sách ứng viên qua `ServiceInstanceListSupplier`, có thể dựa trên DiscoveryClient. Tùy cấu hình, danh sách còn đi qua cache hoặc các bộ lọc trước bước lựa chọn. Cấu trúc này được mô tả trong [tài liệu Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Spring Cloud LoadBalancer receives its candidate list through `ServiceInstanceListSupplier`, which can be backed by DiscoveryClient. Depending on configuration, the list may also pass through caches or filters before selection. This structure is described in the [Spring Cloud LoadBalancer documentation](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Vì vậy, cần xác định tập nào đang rỗng:
+Therefore, identify which list is empty:
 
 ```text
-Dữ liệu tài nguyên Kubernetes
-    -> Góc nhìn của DiscoveryClient
-        -> Danh sách sau các supplier/cache/bộ lọc
-            -> Instance được LoadBalancer lựa chọn
-                -> Kết quả gọi backend
+Kubernetes resource data
+    -> DiscoveryClient's view
+        -> List after suppliers/caches/filters
+            -> Instance selected by LoadBalancer
+                -> Backend call result
 ```
 
-Có thể DiscoveryClient thấy instance nhưng danh sách cuối không còn ứng viên phù hợp với chính sách lựa chọn. Khi đó, thêm Pod chưa chắc giải quyết được vấn đề; phải xem bộ lọc đang áp dụng.
+DiscoveryClient may see instances while the final list has no candidates matching the selection policy. In that case, adding Pods may not solve the problem; inspect the active filters.
 
-Biểu hiện lỗi khi hết ứng viên phụ thuộc tích hợp HTTP và phiên bản thư viện: có luồng trả response lỗi, có luồng ném exception. Không viết handler dựa duy nhất vào việc dò chuỗi log như `No servers available`. Hãy xác định nhánh hết ứng viên của client cụ thể và ánh xạ về hợp đồng lỗi của ứng dụng.
+How zero-candidate errors manifest depends on HTTP integration and library version: some paths return an error response while others throw an exception. Do not write handlers relying solely on matching log strings like `No servers available`. Identify the exact zero-candidate branch of your client and map it to the application's error contract.
 
-Đoạn mã ở mục 5 chỉ minh họa xử lý DiscoveryClient; nó không phải cấu hình thay thế thuật toán cân bằng tải. Khi luồng gọi thật đã dùng LoadBalancer, xử lý nhánh không chọn được instance ngay ở biên tích hợp đó. Một lần kiểm tra trước đó thành công cũng không bảo đảm lần chọn đích sau đó thành công.
+The code in section 5 illustrates handling DiscoveryClient; it is not a replacement for the load-balancing algorithm. When real traffic already flows through LoadBalancer, handle the no-instance branch right at that integration boundary. An earlier successful probe check does not guarantee a subsequent selection succeeds.
 
-## 7. Retry có giới hạn và phục hồi có chủ đích
+## 7. Bounded retries and intentional recovery
 
-Không có endpoint đôi khi là trạng thái ngắn trong quá trình khởi động, rollout hoặc khôi phục từ scale về 0. Dù vậy, không phải mọi kết quả rỗng đều sẽ hết nếu chờ thêm.
+Having zero endpoints is sometimes a brief state during startup, rollout, or waking from scale-to-zero. Even so, not every empty result clears up just by waiting longer.
 
-| Nguyên nhân đã có bằng chứng | Hướng xử lý chính | Vai trò của retry |
+| Proven cause | Primary remediation | Role of retries |
 | --- | --- | --- |
-| Tên Service cấu hình sai | Sửa tên và nguồn cấu hình | Lặp lại cùng tên sai không giúp ích |
-| Không được phép đọc API | Sửa Role/RoleBinding hoặc danh tính Pod | Không retry liên tục lỗi quyền |
-| Selector không khớp nhãn | Sửa cấu hình sau khi xác minh | Chờ đơn thuần không làm nhãn tự khớp |
-| Backend đang khởi động hợp lệ | Theo dõi readiness và thời gian khởi động | Có thể kiểm tra lại trong ngân sách đã định |
-| Lỗi kết nối API tạm thời | Khôi phục kết nối và cơ chế đồng bộ | Retry có backoff có thể phù hợp |
-| Scale về 0 có chủ ý | Theo hợp đồng kích hoạt backend | Chỉ chờ nếu tồn tại cơ chế kích hoạt và thời hạn rõ ràng |
+| Misconfigured Service name | Fix name and config source | Retrying the same wrong name does not help |
+| Not permitted to read API | Fix Role/RoleBinding or Pod identity | Do not continuously retry permission errors |
+| Selector does not match labels | Fix config after verification | Simply waiting will not make labels match |
+| Backend legitimately starting up | Monitor readiness and startup duration | Can re-check within a fixed budget |
+| Temporary API connection error | Restore connectivity and sync mechanism | Backoff retries may be appropriate |
+| Intentional scale to zero | Follow backend activation contract | Wait only if an activation mechanism and clear deadline exist |
 
-Một chính sách minh họa cho request có tổng ngân sách `600 ms` là kiểm tra lần đầu, rồi cho phép tối đa một lần kiểm tra lại sau khoảng chờ ngẫu nhiên ngắn nếu còn đủ ngân sách và có lý do tin rằng trạng thái chỉ tạm thời. Các con số phải xuất phát từ yêu cầu của hệ thống; khoảng chờ ngắn không bảo đảm cache đã được làm mới.
+An illustrative policy for a request with a `600 ms` total budget is to check once, then allow at most one re-check after a short randomized delay if sufficient budget remains and there is reason to believe the state is transient. Numbers must derive from system requirements; a short wait does not guarantee caches have refreshed.
 
-Cần giới hạn cả số lần thử và thời gian thực tế của từng thao tác có thể chặn. Dùng đồng hồ đơn điệu để đo thời hạn xử lý. Với luồng reactive hoặc bất đồng bộ, lên lịch khoảng chờ thay vì giữ một thread bằng `Thread.sleep` trong mỗi request.
+Bound both attempt count and wall-clock time of every potentially blocking operation. Use a monotonic clock to measure processing deadlines. In reactive or async flows, schedule delays rather than blocking a thread with `Thread.sleep` on every request.
 
-Cũng cần xác định lớp nào sở hữu retry. Nếu API gateway, client HTTP và service đều tự thử nhiều lần, số lời gọi có thể tăng nhanh trong lúc hệ thống đang thiếu năng lực phục vụ.
+Also clarify which layer owns retries. If the API gateway, HTTP client, and service each retry multiple times, call volume can amplify rapidly while the system already lacks serving capacity.
 
-Việc đọc lại danh sách discovery chưa gửi thao tác nghiệp vụ tới backend. Nhưng sau khi request nghiệp vụ đã được gửi mà timeout xảy ra, không được suy ra rằng backend chưa thực hiện thao tác. Đặc biệt với đặt hàng hoặc thanh toán, chính sách thử lại phải xét tính idempotent và khóa chống xử lý trùng.
+Re-reading the discovery list sends no business operation to the backend. However, once a business request has been sent and times out, never assume the backend did not execute it. Especially for orders or payments, retry policies must account for idempotency and deduplication keys.
 
-Circuit breaker có thể giúp hạn chế một số dạng lỗi lặp; nó không tạo Service, không tạo Pod và không chứng minh trạng thái endpoint. Cần xác định những lỗi nào được tính vào circuit breaker để tránh che khuất nguyên nhân cấu hình sai.
+A circuit breaker can help curb certain repeated failures; it does not create Services, create Pods, or verify endpoint status. Define which failures count toward the circuit breaker so configuration bugs are not hidden.
 
-## 8. Chẩn đoán theo thứ tự bằng chứng
+## 8. Diagnosing in order of evidence
 
-Các lệnh bên dưới dành cho người học thực hiện trong môi trường được phép. Không cần thay đổi cluster để bắt đầu chẩn đoán.
+The commands below are for learners running in an authorized environment. No cluster modifications are needed to start diagnosing.
 
-### 8.1. Kiểm tra context, namespace và Service
+### 8.1. Check context, namespace, and Service
 
 ```powershell
 kubectl config current-context
 kubectl -n shop get service catalog -o yaml
 ```
 
-Đọc riêng loại kết quả:
+Interpret each outcome separately:
 
-- `NotFound`: xác nhận lại context, namespace và tên Service; sau đó kiểm tra quy trình triển khai dự kiến.
-- `Forbidden`: tài khoản thực hiện lệnh không được đọc; chưa có kết luận về sự tồn tại của Service.
-- Timeout hoặc lỗi kết nối: cần kiểm tra đường tới API server trước khi kết luận về backend.
-- Đọc thành công: tiếp tục với selector, loại Service và endpoint.
+- `NotFound`: double-check context, namespace, and Service name; then verify the expected deployment pipeline.
+- `Forbidden`: the account running the command cannot read it; no conclusion yet on whether the Service exists.
+- Timeout or connection error: check connectivity to the API server before blaming the backend.
+- Read succeeds: continue inspecting selector, Service type, and endpoints.
 
-Tên truyền vào `getInstances("catalog")` trong ví dụ là `metadata.name` của Service. Không mặc định thay nó bằng URL `http://catalog` hoặc tên DNS đầy đủ rồi mong mọi implementation xử lý như cùng một service ID.
+The name passed to `getInstances("catalog")` in the example is the Service's `metadata.name`. Do not assume replacing it with the URL `http://catalog` or a full DNS name will be handled as the same service ID by every implementation.
 
-### 8.2. Đối chiếu selector và nhãn Pod
+### 8.2. Reconcile selector and Pod labels
 
-Ví dụ Service chọn:
+Example Service selector:
 
 ```yaml
 spec:
@@ -416,45 +416,45 @@ spec:
     app: catalog
 ```
 
-Khi đó kiểm tra:
+Then inspect:
 
 ```powershell
 kubectl -n shop get pods -l app=catalog -o wide
 kubectl -n shop get pods --show-labels
 ```
 
-Nếu selector thực tế có nhiều điều kiện, cần dùng đầy đủ các điều kiện khi đối chiếu. Một nhãn đúng chưa đủ nếu các nhãn còn lại không khớp.
+If the real selector has multiple conditions, include all conditions when checking. Matching one label is insufficient if the remaining labels do not match.
 
-Không có Pod phù hợp có thể do selector sai, ứng dụng chưa triển khai hoặc số replica mong muốn đang bằng 0. Chỉ sửa selector sau khi xác minh tập Pod thật sự nên thuộc về Service. Chọn nhầm một nhóm Pod đang chạy có thể làm lưu lượng đi tới ứng dụng khác.
+Zero matching Pods may result from a wrong selector, an undeployed app, or desired replicas set to 0. Edit the selector only after confirming which Pods should genuinely belong to the Service. Selecting the wrong group of running Pods can route traffic to another application.
 
-Quy trình đối chiếu Service, selector và endpoint được trình bày trong [Debug Services của Kubernetes](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+The workflow for reconciling Services, selectors, and endpoints is outlined in [Kubernetes Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-### 8.3. Xem tất cả EndpointSlice của Service
+### 8.3. Inspect all EndpointSlices of the Service
 
 ```powershell
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -o wide
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Có ba tình huống cần đọc khác nhau:
+Three distinct situations to recognize:
 
-1. Chưa có slice phù hợp hoặc các slice chưa có địa chỉ: xem lại selector, Pod và quá trình cập nhật tài nguyên.
-2. Có địa chỉ nhưng chưa có endpoint phù hợp để nhận yêu cầu: xem điều kiện endpoint và chính sách lọc.
-3. Có ứng viên hợp lệ nhưng Spring vẫn thấy rỗng: đối chiếu phạm vi discovery, quyền và độ mới dữ liệu client.
+1. No matching slices or slices have no addresses: review selector, Pods, and resource update progress.
+2. Addresses exist, yet none are eligible to accept requests: review endpoint conditions and filtering policies.
+3. Valid candidates exist, yet Spring sees an empty list: inspect discovery scope, permissions, and client data freshness.
 
-Phải xem toàn bộ slice mang nhãn của Service, thay vì chỉ lấy slice đầu tiên. Tên slice không nhất thiết bằng tên Service. Quan hệ này được mô tả trong [tài liệu EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+Inspect all slices labeled for the Service rather than checking only the first slice. Slice names do not necessarily equal the Service name. This relationship is described in the [EndpointSlices documentation](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Nếu dự án thực sự đang dùng đường `Endpoints` cũ, kiểm tra thêm đúng tài nguyên đó:
+If the project actually uses the legacy `Endpoints` path, inspect that exact resource too:
 
 ```powershell
 kubectl -n shop get endpoints catalog -o yaml
 ```
 
-Trong cấu trúc cũ, phân biệt `subsets.addresses` và `subsets.notReadyAddresses`. Đừng chỉ nhìn thấy một IP ở đâu đó trong tài nguyên rồi kết luận client nghiệp vụ phải sử dụng nó.
+In the legacy structure, distinguish `subsets.addresses` from `subsets.notReadyAddresses`. Never assume a business client must use an IP simply because it appears somewhere in the resource.
 
-### 8.4. Kiểm tra readiness và cổng backend
+### 8.4. Check readiness and backend ports
 
-Ví dụ endpoint có địa chỉ nhưng chưa sẵn sàng:
+Example endpoint with an address that is not ready yet:
 
 ```yaml
 endpoints:
@@ -466,24 +466,24 @@ endpoints:
       terminating: false
 ```
 
-Pod ở pha `Running` vẫn có thể chưa Ready. Với readiness probe thất bại, Kubernetes có thể ngừng đưa Pod vào tập backend phục vụ lưu lượng thông thường; bản thân thất bại readiness không đồng nghĩa container bị restart. Xem [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+A Pod in `Running` phase can still be Not Ready. On readiness probe failure, Kubernetes stops placing the Pod in the normal traffic-serving backend set; a readiness failure by itself does not restart the container. See [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Đọc trạng thái và sự kiện của Pod cụ thể:
+Inspect status and events of the specific Pod:
 
 ```powershell
 kubectl -n shop describe pod catalog-demo
 kubectl -n shop logs pod/catalog-demo --tail=100
 ```
 
-`catalog-demo` là tên minh họa, cần thay bằng tên Pod thật. Kiểm tra probe, cổng đang nghe, named target port và trạng thái ứng dụng. Với Service dùng `targetPort` dạng tên, tên đó phải được khai báo đúng trên Pod; với cổng số, còn phải xác nhận ứng dụng thực sự lắng nghe cổng đó.
+`catalog-demo` is an illustrative name; replace it with the real Pod name. Check probes, listening ports, named target ports, and application state. For Services using a named `targetPort`, that name must be declared properly on the Pod; for numeric ports, verify the application actually listens on that port.
 
-Không bật `include-not-ready-addresses` để làm danh sách hết rỗng trong luồng nghiệp vụ. Tương tự, `publishNotReadyAddresses` có thể phục vụ nhu cầu khám phá đặc biệt nhưng không làm ứng dụng sẵn sàng hơn. Nếu dùng các tùy chọn này cho quan sát, giữ rõ khác biệt với tập ứng viên được phép nhận yêu cầu thật.
+Do not turn on `include-not-ready-addresses` just to keep business lists non-empty. Similarly, `publishNotReadyAddresses` serves special discovery needs and does not make the application any healthier. If using those options for observation, keep a clear boundary from the candidate set permitted to receive real traffic.
 
-### 8.5. Đối chiếu quyền của chính ứng dụng
+### 8.5. Verify permissions of the application itself
 
-Ứng dụng có thể chạy bằng ServiceAccount khác với tài khoản cá nhân đang dùng `kubectl`. Ví dụ Deployment chạy bằng `discovery-reader` trong namespace `shop` cần quyền phù hợp với cơ chế discovery của nó.
+The application may run with a different ServiceAccount than your personal account running `kubectl`. For example, a Deployment running as `discovery-reader` in namespace `shop` needs permissions matching its discovery mechanism.
 
-Người có quyền impersonation có thể kiểm tra:
+Someone with impersonation rights can check:
 
 ```powershell
 kubectl auth can-i list services -n shop --as=system:serviceaccount:shop:discovery-reader
@@ -491,94 +491,94 @@ kubectl auth can-i list endpointslices.discovery.k8s.io -n shop --as=system:serv
 kubectl auth can-i watch endpointslices.discovery.k8s.io -n shop --as=system:serviceaccount:shop:discovery-reader
 ```
 
-Nếu không có quyền impersonation, nhờ người vận hành thực hiện phép kiểm tra. Đọc log để xác định chính xác resource và verb bị từ chối. Quyền đối với `endpoints` trong core API group không tự cấp quyền với `endpointslices` trong `discovery.k8s.io`.
+Without impersonation rights, ask an operator to run the check. Inspect logs to identify the exact denied resource and verb. Permissions on `endpoints` in the core API group do not automatically grant permissions on `endpointslices` in `discovery.k8s.io`.
 
-Không cấp `cluster-admin` để thử chữa lỗi không thấy endpoint. Cấp đúng quyền trong đúng namespace; bổ sung quyền đọc Pod chỉ khi implementation hoặc tính năng metadata đang dùng cần đến nó.
+Do not grant `cluster-admin` to fix a missing-endpoint error. Grant the right permissions in the right namespace; add Pod read access only if the active implementation or metadata features require it.
 
-### 8.6. Kiểm tra phạm vi và dữ liệu client
+### 8.6. Check client scope and data
 
-Khi Kubernetes đã có backend phù hợp nhưng ứng dụng vẫn thấy rỗng, đối chiếu:
+When Kubernetes already has eligible backends yet the application still sees an empty list, check:
 
-- Namespace được cấu hình hoặc được phân giải cho client.
-- Bộ lọc nhãn Service và biểu thức lọc discovery, nếu có.
-- Đường đọc EndpointSlice hay Endpoints đang thực sự được bật.
-- Tình trạng khởi tạo cache, lỗi list/watch và lỗi đồng bộ trong log.
-- Cache bổ sung ở LoadBalancer hoặc danh sách tự lưu trong mã ứng dụng.
+- Configured or resolved namespaces for the client.
+- Service label filters and discovery filter expressions, if present.
+- Whether the EndpointSlice or Endpoints read path is actually enabled.
+- Cache initialization status, list/watch errors, and sync errors in logs.
+- Additional LoadBalancer caches or lists stored in application code.
 
-Không dùng thời điểm trả HTTP của endpoint quan sát làm bằng chứng rằng lần đồng bộ cuối vừa hoàn tất. Nếu client cung cấp thông tin về đồng bộ hoặc sức khỏe watch, dùng thông tin đó cùng snapshot endpoint.
+Do not treat the HTTP response timestamp of an observation endpoint as proof that the latest sync just completed. If the client exposes sync or watch health details, use that information alongside the endpoint snapshot.
 
-## 9. Cache rỗng và trạng thái khôi phục
+## 9. Empty caches and recovery state
 
-Một hệ thống có thể giữ kết quả “không có instance” trong cache. Nếu không hiểu tuổi dữ liệu, người vận hành dễ tiếp tục sửa cluster dù backend đã hồi phục.
+A system can cache a "zero instances" result. Without understanding data age, operators easily keep modifying the cluster even after backends have recovered.
 
-Xét một ví dụ giả định:
+Consider a hypothetical example:
 
-| Thời điểm | Trạng thái Kubernetes | Trạng thái quan sát ở ứng dụng |
+| Time | Kubernetes state | State observed in application |
 | --- | --- | --- |
-| `t = 0 s` | Chưa có backend Ready | Cache ngoài lưu danh sách rỗng với TTL 5 giây |
-| `t = 2 s` | Đã có backend Ready | Client phía dưới đã cập nhật nhưng cache ngoài vẫn còn rỗng |
-| Sau khi cache ngoài được làm mới | Backend vẫn Ready | Ứng dụng mới nhìn thấy ứng viên |
+| `t = 0 s` | No Ready backend yet | Outer cache stores empty list with 5-second TTL |
+| `t = 2 s` | Ready backend now exists | Lower client updated, yet outer cache still holds empty list |
+| After outer cache refreshes | Backend still Ready | Application finally sees candidates |
 
-TTL 5 giây là giả định để giải thích, không phải mặc định hay giá trị khuyến nghị của Spring. Lớp nào lưu dữ liệu, lúc nào hết hạn và điều kiện làm mới phụ thuộc cấu hình cụ thể.
+The 5-second TTL is an explanatory assumption, not a Spring default or recommended value. Which layer caches data, when it expires, and what triggers refresh depend on the specific configuration.
 
-Cần xác định rõ ai sở hữu cache và yêu cầu về độ mới. Tránh tự giữ danh sách rỗng vô thời hạn trong một biến tĩnh. Cũng không tắt mọi cache một cách đồng loạt mà chưa đánh giá tải và cơ chế đồng bộ của implementation.
+Define clearly who owns the cache and what freshness is required. Avoid keeping an empty list indefinitely in a static variable. Likewise, do not turn off all caches across the board without assessing load and the implementation's sync mechanism.
 
-Dữ liệu “tốt gần nhất” cũng có giới hạn: một địa chỉ từng hoạt động có thể đã bị thu hồi. Nếu nghiệp vụ cho phép dùng dữ liệu hoặc ứng viên cũ, cần giới hạn tuổi, xử lý lỗi kết nối và theo dõi khi dữ liệu hết hạn. Danh sách cũ không phải bằng chứng rằng endpoint vẫn tồn tại.
+"Last known good" data also has limits: a previously working address may have been reclaimed. If business rules allow using stale data or candidates, bound its age, handle connection errors, and alert when data expires. An old list is no proof that an endpoint still exists.
 
-## 10. Khởi động, readiness của ứng dụng gọi và chức năng tùy chọn
+## 10. Startup, caller readiness, and optional features
 
-Không phải phụ thuộc nào chưa có endpoint cũng nên làm ứng dụng gọi bị restart. Một tiến trình vẫn có thể hoạt động bình thường, cung cấp các chức năng độc lập và trả lỗi rõ ràng cho chức năng đang thiếu phụ thuộc.
+Not every dependency lacking endpoints should restart the calling application. A process can remain healthy, serve independent features, and return clear errors for the feature missing its dependency.
 
-Với phụ thuộc bắt buộc cho mọi request, có thể cân nhắc đưa tình trạng đó vào readiness của ứng dụng gọi. Cần đánh giá khả năng gây lan truyền sự cố: nếu mọi service cùng mất readiness vì một phụ thuộc chung, khả năng quan sát và khôi phục có thể bị ảnh hưởng.
+For a dependency required on every request, consider reflecting that state in the caller's readiness. Evaluate cascading failure risk: if every service loses readiness together because of one shared dependency, observability and recovery can suffer.
 
-Không gắn sự tồn tại của một dịch vụ từ xa vào liveness một cách máy móc. Restart ứng dụng gọi không tạo thêm endpoint cho backend. Liveness nên phản ánh khả năng tiến trình tiếp tục hoạt động, còn readiness phản ánh khả năng nhận lưu lượng theo chính sách đã chọn.
+Never mechanically tie a remote service's availability to liveness. Restarting the caller does not create endpoints for the backend. Liveness should reflect whether the process can continue running, while readiness reflects ability to accept traffic under the chosen policy.
 
-Khi có một bước bắt buộc phải chờ discovery lúc khởi động, đặt thời hạn và hành vi hết hạn rõ ràng. Khi phụ thuộc là tùy chọn, có thể khởi động và báo trạng thái giảm chức năng. Các lựa chọn này thuộc hợp đồng vận hành, không suy ra tự động từ tên dependency.
+When a step must wait for discovery at startup, set an explicit deadline and timeout behavior. When a dependency is optional, start up and report degraded functionality. These choices belong to the operational contract and are never inferred automatically from dependency names.
 
-Nếu service ID hoặc namespace lấy từ ConfigMap, một giá trị sai có thể làm khám phá rỗng. Khi sửa cấu hình, kiểm tra cơ chế ứng dụng thực sự tiếp nhận thay đổi: có cấu hình được nạp lại, có cấu hình cần khởi động lại. Không giả định Configuration Watcher có thể làm mới mọi thành phần tùy ý, và không thêm quyền đọc Secret nếu vấn đề chỉ là tên Service sai.
+If service ID or namespace comes from a ConfigMap, a wrong value can produce empty discovery. When fixing configuration, verify how the application actually picks up changes: some settings reload dynamically while others require a restart. Do not assume Configuration Watcher refreshes arbitrary components, and do not add Secret read permissions if the issue is merely a misspelled Service name.
 
-## 11. Quan sát để biết sự cố đã kết thúc
+## 11. Observing when an incident has ended
 
-Một phản hồi `503` có cấu trúc giúp caller xử lý, nhưng vận hành còn cần biết nguyên nhân và thời gian kéo dài.
+A structured `503` response helps callers handle failures, while operations also need to know the cause and duration.
 
-Có thể ghi nhận các thông tin sau trong log hoặc metric do ứng dụng định nghĩa:
+Record the following details in application-defined logs or metrics:
 
-| Thông tin | Giá trị đối với chẩn đoán |
+| Information | Diagnostic value |
 | --- | --- |
-| Service ID và namespace dự kiến | Phân biệt gọi sai tên với sai phạm vi |
-| Nhánh kết quả | Tách `NO_DISCOVERED_INSTANCE` và `DISCOVERY_QUERY_FAILED` |
-| Số ứng viên quan sát được | Nhận ra chuyển trạng thái từ có sang hết ứng viên |
-| Thời gian kéo dài liên tục | Phân biệt biến động ngắn với gián đoạn đáng báo động |
-| Mã lỗi API gốc, nếu có | Phân biệt lỗi quyền, xác thực và kết nối |
-| Thông tin đồng bộ client, nếu được cung cấp | Đánh giá liệu dữ liệu đang bị cũ |
+| Expected service ID and namespace | Distinguishes wrong service name from wrong scope |
+| Result branch | Separates `NO_DISCOVERED_INSTANCE` and `DISCOVERY_QUERY_FAILED` |
+| Observed candidate count | Detects transitions between having candidates and having none |
+| Continuous outage duration | Separates brief blips from alert-worthy disruptions |
+| Underlying API error code, if any | Distinguishes permission, auth, and connection errors |
+| Client sync status, if provided | Assesses whether data is stale |
 
-Tên metric và nhãn cần do dự án thiết kế, không phải các metric mặc định được bảo đảm bởi đoạn mã mẫu. Hạn chế nhãn có số lượng giá trị lớn như request ID hoặc Pod UID trong metric tổng hợp; giữ chúng trong log hoặc trace khi cần.
+Metric names and labels must be designed by the project, not assumed to be default metrics guaranteed by sample code. Avoid high-cardinality labels like request IDs or Pod UIDs in aggregated metrics; keep those in logs or traces when needed.
 
-Ở lưu lượng lớn, ưu tiên ghi log khi đổi trạng thái, tổng hợp hoặc lấy mẫu thay vì in một stack trace cho mọi request bị ảnh hưởng. Thông báo lỗi ra ngoài không cần chứa token, cấu hình kết nối hoặc stack trace.
+Under heavy traffic, prefer logging on state transitions, summarizing, or sampling rather than printing a stack trace for every affected request. External error responses do not need to expose tokens, connection strings, or stack traces.
 
-Khi hồi phục, cần xác nhận chuỗi điều kiện: backend phù hợp xuất hiện trong tài nguyên endpoint, client quan sát được ứng viên và chức năng nghiệp vụ thực sự gọi thành công. Chỉ thấy số replica mong muốn lớn hơn 0 hoặc hết một dòng log cảnh báo chưa đủ để kết luận đã phục hồi.
+When confirming recovery, verify the full chain: matching backends appear in endpoint resources, the client sees candidates, and the business feature actually succeeds. Seeing desired replicas above 0 or seeing one warning log stop is insufficient to declare recovery.
 
-## 12. Thực hành quan sát mà không nhầm nguyên nhân
+## 12. Practicing observation without misattributing causes
 
-Trong môi trường riêng được phép thay đổi, chuẩn bị Service `catalog`, Deployment backend và ứng dụng quan sát. Có thể lần lượt tạo các tình huống dưới đây; mỗi lần ghi lại trạng thái ban đầu để khôi phục đúng.
+In an isolated environment where changes are permitted, prepare the `catalog` Service, backend Deployment, and observer application. You can reproduce the scenarios below one by one, recording initial state each time for clean restoration.
 
-| Tình huống thực hành | Bằng chứng nên thu thập | Kết quả mong đợi theo chính sách ví dụ |
+| Practice scenario | Evidence to collect | Expected outcome under example policy |
 | --- | --- | --- |
-| Ứng dụng truy vấn một tên Service không được triển khai | Đọc đúng tên đó trả `NotFound`; client không có ứng viên sau khi dữ liệu hội tụ | `503`, lý do `NO_DISCOVERED_INSTANCE` |
-| Scale Deployment backend về 0 trong môi trường thực hành | Service vẫn tồn tại; không còn địa chỉ backend sau khi cập nhật | `503`, vẫn không tự gắn nhãn Service bị xóa |
-| Backend có IP nhưng readiness chưa đạt | Pod tồn tại; điều kiện endpoint chưa phù hợp | `503` nếu không có ứng viên nào khác |
-| Thiếu quyền list/watch cần thiết | Log hoặc kết quả kiểm tra quyền thể hiện resource và verb bị từ chối | Xử lý lỗi discovery; có thể lỗi khởi động hoặc dữ liệu cũ tùy implementation |
-| Backend được khôi phục | Endpoint, góc nhìn client và lời gọi thật lần lượt phục hồi | Trở lại hoạt động sau khi các lớp dữ liệu cập nhật |
+| Application queries an undeployed Service name | Reading that exact name returns `NotFound`; client sees no candidates after convergence | `503`, reason `NO_DISCOVERED_INSTANCE` |
+| Scale backend Deployment to 0 in practice environment | Service still exists; no backend addresses remain after update | `503`, still not labeled as Service deleted |
+| Backend has IP but readiness fails | Pod exists; endpoint conditions are ineligible | `503` if no other candidates exist |
+| Missing required list/watch permissions | Logs or permission check show exact denied resource and verb | Discovery error handling; may fail startup or hold stale data depending on implementation |
+| Backend restored | Endpoints, client view, and live calls recover in sequence | Resumes operating after data layers update |
 
-Tình huống thiếu quyền không bắt buộc tạo ra `DISCOVERY_QUERY_FAILED` ở endpoint mẫu: lỗi có thể xuất hiện khi khởi động hoặc ở tác vụ đồng bộ nền. Hãy ghi lại nơi lỗi thực sự xuất hiện thay vì ép mọi biểu hiện vào cùng một response.
+The missing-permission scenario does not necessarily emit `DISCOVERY_QUERY_FAILED` at the sample endpoint: errors may appear during startup or in a background sync task. Record where the error actually surfaces instead of forcing every symptom into a single response.
 
-Nếu thực hành bằng lệnh scale, chỉ dùng Deployment dành riêng cho bài tập và khôi phục số replica đã ghi nhận. Không cần xóa Service dùng chung để học nhánh Service không tồn tại; có thể chọn một tên không được triển khai trong môi trường đó.
+If practicing with `scale`, use only a Deployment dedicated to this exercise and restore the recorded replica count. Never delete a shared Service just to test the missing-Service branch; pick an undeployed name in that environment instead.
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- Danh sách discovery rỗng chỉ chứng minh hiện không có instance được cung cấp cho lần truy vấn đó; muốn xác nhận Service không tồn tại cần bằng chứng đúng phạm vi từ Kubernetes.
-- Phân biệt Service tồn tại, endpoint có địa chỉ, endpoint đủ điều kiện và backend gọi được. Mỗi bước trả lời một câu hỏi khác nhau.
-- Xử lý danh sách rỗng trước khi chọn phần tử; giữ riêng lỗi truy vấn và cause gốc.
-- Chọn lỗi, dự phòng hoặc chờ có giới hạn theo vai trò nghiệp vụ của phụ thuộc. Retry không sửa tên sai, selector sai hay thiếu quyền.
-- Đối chiếu namespace, selector, readiness, API group, ServiceAccount và độ mới cache trước khi sửa cấu hình triển khai.
-- Chỉ xác nhận phục hồi khi dữ liệu khám phá và chức năng cần sử dụng phụ thuộc đều đáp ứng yêu cầu.
+- An empty discovery list only proves no instances were supplied for that query; confirming a Service does not exist requires scoped evidence from Kubernetes.
+- Distinguish Service existence, endpoint addresses existing, eligible endpoints, and callable backends. Each step answers a different question.
+- Handle empty lists before indexing elements; keep query exceptions and root causes intact.
+- Choose erroring, fallbacks, or bounded waiting based on the dependency's business role. Retries cannot fix wrong names, wrong selectors, or missing permissions.
+- Reconcile namespaces, selectors, readiness, API groups, ServiceAccounts, and cache freshness before altering deployment config.
+- Declare recovery only when both discovery data and the dependent business functionality meet requirements.

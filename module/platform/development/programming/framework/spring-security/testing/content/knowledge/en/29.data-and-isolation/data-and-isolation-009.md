@@ -1,14 +1,14 @@
-# Transaction của luồng test khác với transaction của request HTTP thật
+# Test Thread Transactions Differ from Real HTTP Request Transactions
 
-Trong Spring Boot, `@Transactional` trên phương thức test thường khiến dữ liệu được tạo trong test **rollback khi test kết thúc**. Nhưng một test chạy với `@SpringBootTest(webEnvironment = RANDOM_PORT)` và gửi `POST` qua HTTP có thể tạo dữ liệu **vẫn còn trong database sau khi phương thức test đã rollback**.
+In Spring Boot, placing `@Transactional` on a test method usually causes data created during the test to **roll back when the test finishes**. Yet a test running with `@SpringBootTest(webEnvironment = RANDOM_PORT)` and sending a `POST` over HTTP can create data that **still remains in the database after the test method has rolled back**.
 
-Đây không nhất thiết là lỗi Spring: **transaction của luồng chạy JUnit không tự động lan sang luồng xử lý HTTP trên server**. Nếu controller gọi service `@Transactional` trong một HTTP request thật, transaction của service thường được mở và commit độc lập với transaction do Spring TestContext quản lý ở phía test.
+This is not necessarily a Spring bug: **the transaction on the JUnit runner thread does not automatically propagate to the HTTP handling thread on the server**. When a controller calls a `@Transactional` service during a real HTTP request, the service's transaction opens and commits independently of the transaction managed by Spring TestContext on the test side.
 
-Bài thuộc chương **Dữ liệu và cô lập** của module **SPRING_SECURITY_TESTING**. Mục tiêu là thiết kế phép kiểm thử bảo mật có dữ liệu nhất quán, tách rõ tình huống **MockMvc trong cùng test thread**, **WebTestClient/TestRestTemplate gọi server HTTP thật**, `@WithMockUser`/SecurityContext và các cơ chế JWT/OAuth2/OIDC. Ta sẽ viết test minh họa commit/rollback, đặt fixture đúng chỗ và dọn database theo vòng đời thật của transaction.
+This lesson belongs to the **Data and Isolation** chapter of the **SPRING_SECURITY_TESTING** module. The goal is to design security tests with consistent data, clearly separating **MockMvc on the same test thread**, **WebTestClient/TestRestTemplate calling a real HTTP server**, `@WithMockUser`/SecurityContext, and JWT/OAuth2/OIDC mechanisms. We will write tests demonstrating commit/rollback, placing fixtures properly, and cleaning the database according to real transaction lifecycles.
 
-## 1. Hai luồng, hai ranh giới giao dịch
+## 1. Two Threads, Two Transaction Boundaries
 
-Sơ đồ dưới đây giả sử ứng dụng dùng Spring MVC và một database chung:
+The diagram below assumes the application uses Spring MVC and a shared database:
 
 ```mermaid
 sequenceDiagram
@@ -16,24 +16,24 @@ sequenceDiagram
     participant W as HTTP server thread
     participant DB as Database
 
-    J->>J: TestContext mở transaction T1
-    J->>DB: INSERT A trong T1 (chưa commit)
-    J->>W: HTTP GET/POST qua cổng thật
-    W->>DB: Service @Transactional mở transaction T2
-    Note over W,DB: T2 dùng connection và lifecycle riêng
-    DB-->>W: Kết quả request theo isolation level
-    W->>DB: COMMIT T2 nếu service thành công
+    J->>J: TestContext opens transaction T1
+    J->>DB: INSERT A inside T1 (uncommitted)
+    J->>W: HTTP GET/POST over real port
+    W->>DB: Service @Transactional opens transaction T2
+    Note over W,DB: T2 uses its own connection and lifecycle
+    DB-->>W: Query result per isolation level
+    W->>DB: COMMIT T2 if service succeeds
     W-->>J: HTTP response
-    J->>DB: ROLLBACK T1 khi test kết thúc
-    Note over DB: Dữ liệu T2 đã commit không bị rollback theo T1
+    J->>DB: ROLLBACK T1 when test ends
+    Note over DB: Data committed by T2 is not rolled back with T1
 ```
 
-Đối chiếu với `MockMvc` đồng bộ:
+Compare this with synchronous `MockMvc`:
 
 ```text
 JUnit test thread
     |
-    +-- Spring TestContext mở T1 (@Transactional trên test)
+    +-- Spring TestContext opens T1 (@Transactional on test)
     |
     +-- mockMvc.perform(POST ...)
            |
@@ -41,28 +41,28 @@ JUnit test thread
            +-- Controller
            +-- Service @Transactional(REQUIRED)
                   |
-                  +-- thường tham gia T1 trên cùng thread
+                  +-- usually joins T1 on the same thread
     |
-    +-- Kết thúc test: rollback T1
+    +-- Test ends: rolls back T1
 ```
 
-**Điểm then chốt:** `@Transactional` dựa trên context transaction gắn với đường thực thi, thường qua thread-local trong mô hình Servlet/JPA. Header HTTP, cookie phiên và body JSON không mang theo object transaction của JUnit. Việc server và test cùng JVM không thay đổi sự thật này.
+**Core point:** `@Transactional` relies on transaction context bound to the execution path, typically via thread-local in the Servlet/JPA model. HTTP headers, session cookies, and JSON bodies do not carry JUnit's transaction object. Being in the same JVM does not change this fact.
 
-| Kiểu gọi | Cách chạy | `@Transactional` của test có tự bao lấy thao tác database trong request? |
+| Call Type | How It Runs | Does Test `@Transactional` Automatically Wrap DB Work in the Request? |
 | --- | --- | --- |
-| Test gọi trực tiếp một service `@Transactional(REQUIRED)` trong cùng thread | Lời gọi Java trong test | Thường **có**, service tham gia test transaction |
-| `MockMvc.perform(...)` đồng bộ, filter/controller/service chạy trên test thread | Mock Servlet request | Thường **có**, nếu cùng transaction manager và propagation mặc định |
-| `MockMvc` kích hoạt `Callable`, `@Async`, executor khác thread | Có thực thi bất đồng bộ | **Không bảo đảm**, transaction test không tự truyền sang worker |
-| `WebTestClient.bindToServer()` tới `RANDOM_PORT` | HTTP thật đến server thread | **Không** |
-| `TestRestTemplate` gọi `RANDOM_PORT` | HTTP thật đến server thread | **Không** |
-| Browser / Postman / server ở container khác | HTTP ngoài tiến trình | **Không** |
-| `WebTestClient.bindToApplicationContext(...)` của WebFlux | Mock exchange trong context | Không được suy từ quy tắc Servlet/JPA; xem phần Reactive |
+| Test directly calls a `@Transactional(REQUIRED)` service on the same thread | Java call inside test | Usually **yes**, service joins test transaction |
+| Synchronous `MockMvc.perform(...)`, filter/controller/service on test thread | Mock Servlet request | Usually **yes**, if same transaction manager and default propagation |
+| `MockMvc` triggering `Callable`, `@Async`, or another executor thread | Asynchronous execution | **Not guaranteed**; test transaction does not propagate to workers |
+| `WebTestClient.bindToServer()` targeting `RANDOM_PORT` | Real HTTP to server thread | **No** |
+| `TestRestTemplate` calling `RANDOM_PORT` | Real HTTP to server thread | **No** |
+| Browser / Postman / server in another container | Out-of-process HTTP | **No** |
+| WebFlux `WebTestClient.bindToApplicationContext(...)` | Mock exchange in context | Do not infer from Servlet/JPA rules; see Reactive section |
 
-Điều này vẫn đúng khi test dùng H2 in-memory trong **cùng application context**: server và test có thể kết nối cùng một database logic nhưng có **hai transaction/connection riêng**.
+This remains true even when tests use an in-memory H2 database in **the same application context**: the server and test may connect to the same logical database yet hold **two separate transactions/connections**.
 
-## 2. `@Transactional` trên test thực sự làm gì?
+## 2. What Does `@Transactional` on a Test Actually Do?
 
-Với Spring TestContext, `TransactionalTestExecutionListener` có thể bắt đầu **test-managed transaction** trước khi thực thi phương thức test có `@Transactional`, rồi rollback sau test theo mặc định. Điều này hữu ích cho các integration test truy cập repository/service.
+With Spring TestContext, `TransactionalTestExecutionListener` can start a **test-managed transaction** before running a `@Transactional` test method, and roll it back afterward by default. This is helpful for integration tests touching repositories/services.
 
 ```java
 @SpringBootTest
@@ -75,27 +75,27 @@ class NoteRepositoryTests {
     void insertIsRolledBackAfterTest() {
         notes.save(new NoteRecord("alice", "temporary"));
         assertThat(notes.countByOwner("alice")).isEqualTo(1L);
-        // Sau phương thức test, Spring TestContext rollback T1.
+        // After the test method, Spring TestContext rolls back T1.
     }
 }
 ```
 
-Nhưng có ba điều cần nhớ:
+Keep three things in mind:
 
-1. Transaction của test không phải `@Transactional` của **mọi thao tác** phát sinh trong hệ thống; nó có phạm vi theo luồng và transaction manager tương ứng.
-2. Một method `@Transactional(propagation = REQUIRES_NEW)` có thể mở transaction riêng và **commit độc lập**, ngay cả khi được gọi đồng bộ trong MockMvc.
-3. `@Commit`, `@Rollback(false)`, `TestTransaction.flagForCommit()` hoặc `TestTransaction.end()` có thể thay đổi vòng đời giao dịch test; không coi rollback là điều bất biến với mọi annotation.
+1. A test's transaction is not `@Transactional` for **every operation** occurring across the system; it is scoped to its thread and matching transaction manager.
+2. A `@Transactional(propagation = REQUIRES_NEW)` method can open its own transaction and **commit independently**, even when called synchronously inside MockMvc.
+3. `@Commit`, `@Rollback(false)`, `TestTransaction.flagForCommit()`, or `TestTransaction.end()` can alter the test transaction lifecycle; do not assume rollback is invariant under every annotation.
 
-Các phương thức `@BeforeEach` và `@AfterEach` của test có transaction-managed lifecycle thường chạy **bên trong test transaction**, nên một lệnh `repository.deleteAll()` đặt ở đó cũng có thể **bị rollback**. Khi cần hành động trước/sau ranh giới transaction, Spring Test cung cấp `@BeforeTransaction` và `@AfterTransaction`.
+`@BeforeEach` and `@AfterEach` methods on a transaction-managed test typically execute **inside the test transaction**, so a `repository.deleteAll()` placed there may also **be rolled back**. When you need actions outside the transaction boundary, Spring Test provides `@BeforeTransaction` and `@AfterTransaction`.
 
-## 3. Dự án Servlet/JPA tối thiểu để tái hiện
+## 3. Minimal Servlet/JPA Project to Reproduce
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring Security 6.x, Spring MVC, Spring Data JPA và một database riêng cho test. Nó có hai endpoint:
+This example uses Java 17+, Spring Boot 3.x, Spring Security 6.x, Spring MVC, Spring Data JPA, and an isolated test database. It exposes two endpoints:
 
-- `POST /api/notes`: tạo ghi chú thuộc người dùng đang được xác thực.
-- `GET /api/notes/count`: đếm ghi chú của người dùng đang được xác thực.
+- `POST /api/notes`: creates a note belonging to the authenticated user.
+- `GET /api/notes/count`: counts notes belonging to the authenticated user.
 
-Cấu hình phụ thuộc minh họa:
+Illustrative dependency configuration:
 
 ```gradle
 dependencies {
@@ -107,14 +107,14 @@ dependencies {
     testImplementation("org.springframework.security:spring-security-test")
     testRuntimeOnly("com.h2database:h2")
 
-    // Dùng WebTestClient làm HTTP client cho server Servlet thật.
+    // Use WebTestClient as an HTTP client against a real Servlet server.
     testImplementation("org.springframework.boot:spring-boot-starter-webflux")
 }
 ```
 
-Khi starter Web MVC và WebFlux cùng có mặt, trong ứng dụng huấn luyện này hãy giữ `spring.main.web-application-type=servlet` hoặc cấu hình Spring Boot xác định rõ Web MVC làm server; WebTestClient ở đây **chỉ là client gửi HTTP**, không biến server thành WebFlux. Dùng dữ liệu test độc lập, không trỏ test ghi dữ liệu vào database production.
+When both Web MVC and WebFlux starters are present in this training app, keep `spring.main.web-application-type=servlet` or configure Spring Boot explicitly to run Web MVC as the server; `WebTestClient` here is **only an HTTP client**, not turning the server into WebFlux. Use an isolated test database—never point write tests at a production database.
 
-### Entity và repository
+### Entity and Repository
 
 ```java
 import jakarta.persistence.*;
@@ -158,7 +158,7 @@ interface NoteRepository extends JpaRepository<NoteRecord, Long> {
 }
 ```
 
-### Service có transaction nghiệp vụ
+### Service with Business Transactions
 
 ```java
 import org.springframework.stereotype.Service;
@@ -185,9 +185,9 @@ class NoteService {
 }
 ```
 
-`@Transactional` trên `NoteService.create()` là **chính sách dữ liệu của ứng dụng**, không phải annotation được thêm vào chỉ để hỗ trợ test. Khi request HTTP thật đến server thread, service sẽ tạo transaction độc lập phù hợp với Spring transaction manager.
+`@Transactional` on `NoteService.create()` is the **application's data policy**, not an annotation added solely for testing. When a real HTTP request hits a server thread, the service creates an independent transaction via Spring's transaction manager.
 
-### Controller dựa trên principal của request
+### Controller Using the Request Principal
 
 ```java
 import java.security.Principal;
@@ -225,11 +225,11 @@ class NoteController {
 }
 ```
 
-Service nhận `owner` từ principal **được Spring Security xác thực**, không lấy từ query parameter mà người gọi tự khai báo. Trong một hệ thống nhiều tenant, thiết kế này cần thêm kiểm tra tenant, role và ownership trước các thao tác truy xuất tài nguyên.
+The service takes `owner` from the principal **authenticated by Spring Security**, not from a caller-supplied query parameter. In a multi-tenant system, this design must also enforce tenant, role, and ownership checks before accessing resources.
 
-### Giữ nguyên SecurityFilterChain và CSRF
+### Preserving SecurityFilterChain and CSRF
 
-Ví dụ dùng HTTP Basic để có thể kiểm thử request HTTP thật bằng một tài khoản thử nghiệm. Người dùng huấn luyện có mật khẩu `{noop}`, **không phải mẫu cấu hình mật khẩu cho production**:
+The example uses HTTP Basic so real HTTP requests can be tested with a test account. Training users use `{noop}` passwords, **not a password configuration template for production**:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -254,7 +254,7 @@ class NotesSecurityConfig {
                     .authenticated()
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults())
-            // Giữ CSRF mặc định: POST phải có token hợp lệ.
+            // Keep default CSRF: POST requires a valid token.
             .build();
     }
 
@@ -273,7 +273,7 @@ class NotesSecurityConfig {
 }
 ```
 
-Để client HTTP lấy CSRF token đúng theo session thay vì tắt CSRF chỉ vì test POST phức tạp, ứng dụng huấn luyện có một endpoint công khai trả thông tin CSRF. Endpoint phải được đánh giá theo chính sách CORS, session và threat model khi đưa vào sản phẩm thực.
+So the HTTP client can fetch a session-bound CSRF token rather than disabling CSRF just because POST tests feel inconvenient, the training app exposes a public endpoint returning CSRF details. Such an endpoint must be evaluated against CORS, session policy, and your threat model before shipping to production.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -295,17 +295,17 @@ class CsrfController {
             throw new IllegalStateException("CSRF filter not configured");
         }
 
-        // Đọc token khiến deferred CSRF token được tạo khi cần.
+        // Reading the token triggers deferred CSRF token creation when needed.
         return new CsrfView(csrf.getHeaderName(), csrf.getToken());
     }
 }
 ```
 
-Đối với ví dụ này, để `HttpSessionCsrfTokenRepository` mặc định quản lý token theo session. Test remote phải giữ `JSESSIONID` lấy ở `GET /csrf` và gửi cùng header CSRF trong POST. Không tự chế token hay gọi `csrf()` của MockMvc trên một WebTestClient gửi HTTP ra server thật.
+For this example, let the default `HttpSessionCsrfTokenRepository` manage tokens per session. Remote tests must keep the `JSESSIONID` obtained from `GET /csrf` and send the matching CSRF header on `POST`. Never invent a token or call MockMvc's `csrf()` on a `WebTestClient` hitting a real server.
 
-## 4. MockMvc: request đồng bộ thường tham gia transaction của test
+## 4. MockMvc: Synchronous Requests Typically Join the Test Transaction
 
-Ví dụ sau cố ý dùng `@Transactional` trên test; `MockMvc` chạy request đồng bộ qua filter chain/controller/service của cùng ApplicationContext.
+The example below intentionally puts `@Transactional` on the test; `MockMvc` executes the request synchronously through the filter chain/controller/service of the same `ApplicationContext`.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -333,7 +333,7 @@ class MockMvcRollbackTests {
 
     @BeforeTransaction
     void initialState() {
-        // Chỉ dùng database test riêng, không chạy song song.
+        // Only use an isolated test database, not parallel runs.
         notes.deleteAll();
     }
 
@@ -350,7 +350,7 @@ class MockMvcRollbackTests {
             .andExpect(status().isCreated());
 
         assertThat(notes.countByOwner("alice")).isEqualTo(1L);
-        // Không gọi commit: test transaction sẽ rollback sau test.
+        // No commit called: test transaction rolls back after the test.
     }
 
     @AfterTransaction
@@ -360,17 +360,17 @@ class MockMvcRollbackTests {
 }
 ```
 
-Ở test này, `user("alice")` là `spring-security-test` request postprocessor, tạo Authentication giả cho MockMvc; `csrf()` cung cấp CSRF token hợp lệ cho mock request. Các helper đó không phải chứng cứ về mật khẩu HTTP Basic thật, nhưng **SecurityFilterChain vẫn được áp dụng**.
+In this test, `user("alice")` is a `spring-security-test` request post-processor creating a mock `Authentication` for MockMvc; `csrf()` supplies a valid CSRF token for the mock request. Those helpers are not evidence for real HTTP Basic passwords, though **`SecurityFilterChain` still executes**.
 
-Vì request là MockMvc **đồng bộ**, service có `@Transactional` propagation mặc định `REQUIRED` thường tham gia transaction đang gắn với test thread. Trong lúc test chạy, `countByOwner` có thể nhìn thấy bản ghi chưa commit của chính T1; khi test rollback, `@AfterTransaction` thấy dữ liệu không còn.
+Because the MockMvc request is **synchronous**, a service with default `@Transactional` propagation `REQUIRED` normally joins the transaction bound to the test thread. During the test, `countByOwner` sees the uncommitted record in T1; once the test rolls back, `@AfterTransaction` sees the data is gone.
 
-**Không tổng quát hóa quy tắc này sang mọi MockMvc test:** nếu controller trả `Callable`, gọi `@Async`, dùng một executor khác hoặc service `REQUIRES_NEW`, đường ghi database có thể diễn ra trong transaction độc lập. Test phải kiểm chứng đường đi thực tế.
+**Do not generalize this rule to every MockMvc test:** if the controller returns a `Callable`, invokes `@Async`, uses another executor, or calls a `REQUIRES_NEW` service, the database write can execute in an independent transaction. Tests must verify the actual path.
 
-## 5. HTTP thật: transaction của test không rollback commit của server
+## 5. Real HTTP: Test Transaction Rollback Does Not Undo Server Commits
 
-Giờ vẫn cùng controller/service/security configuration, nhưng `WebTestClient.bindToServer()` gọi ứng dụng trên **cổng thật**. Một HTTP request đến Tomcat/Servlet server thread, service tự mở transaction T2 và commit khi xử lý thành công.
+Now with the exact same controller/service/security configuration, `WebTestClient.bindToServer()` calls the app on a **real port**. An HTTP request lands on a Tomcat/Servlet server thread, and the service opens its own transaction T2 and commits on success.
 
-Ta cố tình đặt `@Transactional` trên **test method** để chứng minh sự khác biệt, không dùng `@Transactional` làm phương án cleanup.
+We intentionally put `@Transactional` on the **test method** to demonstrate the difference, not as a cleanup strategy.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -409,7 +409,7 @@ class RealHttpTransactionBoundaryTests {
             .baseUrl("http://127.0.0.1:" + port)
             .build();
 
-        // Lấy CSRF token theo HTTP từ server, cùng cookie session.
+        // Fetch CSRF token over HTTP from the server along with session cookie.
         EntityExchangeResult<CsrfView> csrfResult = http.get()
             .uri("/csrf")
             .exchange()
@@ -424,7 +424,7 @@ class RealHttpTransactionBoundaryTests {
             .getFirst("JSESSIONID");
         assertThat(session).isNotNull();
 
-        // Gửi request HTTP thật: Basic credentials + cookie + CSRF.
+        // Send real HTTP request: Basic credentials + cookie + CSRF.
         http.post()
             .uri("/api/notes")
             .cookie("JSESSIONID", session.getValue())
@@ -437,30 +437,30 @@ class RealHttpTransactionBoundaryTests {
             .exchange()
             .expectStatus().isCreated();
 
-        // Không commit T1 ở test: Spring TestContext sẽ rollback T1.
-        // Nhưng request HTTP đã chạy T2 trên server thread.
+        // T1 is not committed in the test: Spring TestContext will roll back T1.
+        // Yet the HTTP request ran T2 on the server thread.
     }
 
     @AfterTransaction
     void verifyServerCommitAndCleanIndependently() {
         try {
-            // T1 đã rollback, T2 vẫn commit: bản ghi vẫn tồn tại.
+            // T1 rolled back, T2 stayed committed: the record still exists.
             assertThat(notes.countByOwner("alice")).isEqualTo(1L);
         } finally {
-            // Chạy SAU test transaction; repository tự commit cleanup.
+            // Runs AFTER the test transaction; repository commits cleanup itself.
             notes.deleteAll();
         }
     }
 }
 ```
 
-**Giả định cụ thể:** ví dụ dùng database test riêng, schema đã được khởi tạo, không có test khác cùng lúc ghi vào bảng `note_records`. `JSESSIONID` là cookie của Servlet container dùng trong ví dụ. Nếu ứng dụng dùng session cookie tên khác hoặc CSRF repository khác, hãy điều chỉnh logic lấy token/cookie theo giao thức thật; không tắt CSRF để “chữa” test.
+**Specific assumptions:** the example uses an isolated test database with an initialized schema, and no concurrent tests writing to `note_records`. `JSESSIONID` is the Servlet container's cookie used in this example. If the app uses a different session cookie name or CSRF repository, adjust token/cookie retrieval to match the real protocol; never disable CSRF to "fix" tests.
 
-Tại sao `@AfterTransaction` mới kiểm tra còn bản ghi? Vì nó chạy **sau khi transaction của test đã rollback**. Nếu kiểm tra ngay trong T1, kết quả truy vấn có thể bị ảnh hưởng bởi isolation level/snapshot của T1 và không phải bằng chứng rõ ràng về trạng thái sau rollback.
+Why does `@AfterTransaction` check whether the record remains? Because it runs **after the test transaction has rolled back**. Checking inside T1 could be affected by T1's isolation level/snapshot and would not clearly prove post-rollback state.
 
-### Không dùng @AfterEach để cleanup khi test đang @Transactional
+### Never Use `@AfterEach` for Cleanup While the Test Is `@Transactional`
 
-Một cách tưởng đúng nhưng dễ sai:
+An approach that looks right yet easily backfires:
 
 ```java
 @AfterEach
@@ -469,18 +469,18 @@ void cleanup() {
 }
 ```
 
-Nếu phương thức test có `@Transactional`, `@AfterEach` thường chạy **trong T1**. Lệnh xóa có thể bị rollback cùng T1, trong khi bản ghi do request HTTP tạo vẫn tồn tại.
+If the test method is `@Transactional`, `@AfterEach` typically runs **inside T1**. The delete statement can be rolled back with T1 while the record created by the HTTP request persists.
 
-Hai lựa chọn rõ ràng hơn:
+Two clearer options:
 
-- Với test có `@Transactional`, dùng `@AfterTransaction` hoặc transaction cleanup được mở độc lập, có chủ đích.
-- Với test remote **không có `@Transactional` ở lớp/method test**, dùng `@AfterEach` gọi repository/service để xóa và commit, đồng thời xác minh rằng database đã sạch.
+- On `@Transactional` tests, use `@AfterTransaction` or an intentionally independent cleanup transaction.
+- On remote tests **without `@Transactional` on the test class/method**, use `@AfterEach` calling a repository/service to delete and commit, verifying the database is clean.
 
-Không dùng `@DirtiesContext` như phép thay thế cleanup dữ liệu: đóng và khởi tạo lại ApplicationContext không có nghĩa đã xóa dữ liệu khỏi database bên ngoài.
+Do not use `@DirtiesContext` as a substitute for data cleanup: shutting down and restarting `ApplicationContext` does not erase data from an external database.
 
-## 6. Dữ liệu chưa commit trong test có thể vô hình với request HTTP
+## 6. Uncommitted Test Data Can Be Invisible to HTTP Requests
 
-Chiều ngược lại cũng quan trọng. Nếu test `@Transactional` tự tạo một bản ghi rồi gọi HTTP GET thật, request ở server thread có thể **không nhìn thấy** bản ghi đó, dù test vừa `save()` thành công.
+The reverse direction matters too. If a `@Transactional` test creates a record and then makes a real HTTP `GET`, the request on the server thread may **not see** that record even though `save()` succeeded in the test.
 
 ```java
 @Test
@@ -501,23 +501,23 @@ void uncommittedFixtureMayBeInvisibleToRealHttp() {
 }
 ```
 
-Đặt ví dụ này trong một lớp `@SpringBootTest(RANDOM_PORT)` có `notes` và `port` như mục 5, nhưng **không dùng nguyên `@AfterTransaction` đếm một bản ghi của test POST trước đó**. Hãy dùng fixture/cleanup độc lập cho từng case.
+Place this example in a `@SpringBootTest(RANDOM_PORT)` class with `notes` and `port` as in section 5, but **do not reuse the `@AfterTransaction` counting a record from the earlier POST test**. Use independent fixtures/cleanup per case.
 
-Kỳ vọng `count = 0` áp dụng với một database transactional hỗ trợ isolation mặc định kiểu **READ_COMMITTED** và chỉ có bản ghi chưa commit của test. Nếu database, isolation level hoặc connection policy khác, hiện tượng cụ thể có thể khác. Điều quan trọng cần đo là **transaction riêng của server không đương nhiên thấy uncommitted write của test**.
+The `count = 0` expectation applies to a transactional database with default isolation like **READ_COMMITTED** and only the test's uncommitted row. If your database, isolation level, or connection policy differs, the exact symptom can vary. What matters is observing that **the server's separate transaction does not automatically see the test's uncommitted writes**.
 
-Không dùng `flush()` để cố làm dữ liệu “xuất hiện” cho request HTTP. `flush` đẩy SQL tới database nhưng **không commit transaction**; kết nối khác vẫn tuân theo isolation level.
+Never call `flush()` trying to make data "appear" to HTTP requests. `flush` pushes SQL to the database without **committing the transaction**; other connections still obey the isolation level.
 
-### Chuẩn bị dữ liệu đã commit cho integration test HTTP
+### Preparing Committed Data for HTTP Integration Tests
 
-Những cách thường dùng:
+Common approaches:
 
-1. Tạo fixture **ngoài test-managed transaction**, ví dụ trong `@BeforeTransaction`, và làm sạch trong `@AfterTransaction`.
-2. Không dùng `@Transactional` ở remote HTTP test; gọi repository/service setup từ `@BeforeEach`, rồi xóa trong `@AfterEach` sau khi request hoàn tất.
-3. Dùng `TransactionTemplate` với transaction riêng kết thúc bằng commit trước khi gọi HTTP. Cần bảo đảm không vô tình mở transaction cha của test làm che hành vi.
-4. Dùng `@Sql` với transaction mode `ISOLATED` và xác định rõ thời điểm setup/cleanup, nếu dự án đã quản lý schema/constraint và scripts phù hợp.
-5. Với dữ liệu nhiều tenant hoặc test chạy song song, dùng khóa fixture duy nhất cho mỗi test, schema/database riêng hoặc reset an toàn để không xóa dữ liệu của test khác.
+1. Create fixtures **outside the test-managed transaction**, e.g., in `@BeforeTransaction`, and clean up in `@AfterTransaction`.
+2. Omit `@Transactional` on remote HTTP tests; call repository/service setup in `@BeforeEach`, then delete in `@AfterEach` after the request finishes.
+3. Use `TransactionTemplate` with a separate transaction that commits before the HTTP call. Ensure you do not accidentally open an enclosing test transaction that masks behavior.
+4. Use `@Sql` with `ISOLATED` transaction mode and explicit setup/cleanup phases when the project manages compatible schemas/constraints and scripts.
+5. For multi-tenant data or parallel tests, use unique fixture keys per test, separate schemas/databases, or safe resets so tests never delete another test's data.
 
-Ví dụ `@Sql` cleanup **độc lập** trong test database có bảng `note_records`:
+Example **isolated** `@Sql` cleanup in a test database containing `note_records`:
 
 ```java
 @Sql(
@@ -527,52 +527,52 @@ Ví dụ `@Sql` cleanup **độc lập** trong test database có bảng `note_re
         transactionMode = SqlConfig.TransactionMode.ISOLATED))
 ```
 
-Cần import `org.springframework.test.context.jdbc.Sql` và `SqlConfig`; `DELETE` chỉ chạy trên database test được cô lập. Nếu có khóa ngoại hoặc seed data dùng chung, thiết kế cleanup theo đúng quan hệ thay vì xóa toàn bảng. Một cleanup sai cũng là nguồn làm bài test khác thất bại.
+Import `org.springframework.test.context.jdbc.Sql` and `SqlConfig`; run `DELETE` only on an isolated test database. If foreign keys or shared seed data exist, design cleanup around those relationships rather than wiping an entire table. Faulty cleanup is another source of unrelated test failures.
 
-## 7. Vai trò của @WithMockUser, SecurityContext, JWT và OAuth2/OIDC
+## 7. Roles of `@WithMockUser`, `SecurityContext`, JWT, and OAuth2/OIDC
 
-Ranh giới transaction **không phải** ranh giới authentication, nhưng hai thứ thường bị nhầm trong security tests.
+Transaction boundaries **are not** authentication boundaries, though the two are often confused in security tests.
 
-| Cơ chế test | Ảnh hưởng chính | Có được chuyển tới HTTP server thật chỉ nhờ annotation/helper không? |
+| Test Mechanism | Primary Effect | Transferred to a Real HTTP Server by Annotation/Helper Alone? |
 | --- | --- | --- |
-| `@WithMockUser("alice")` | Tạo Authentication giả trong test-managed SecurityContext | **Không** |
-| `MockMvc.with(user("alice"))` | Gắn user cho mock request Servlet | **Không** |
-| `MockMvc.with(jwt())` | Mô phỏng JWT authentication đã được chấp nhận | **Không**; không tự gửi JWT có chữ ký thật |
-| `MockMvc.with(opaqueToken())` | Mô phỏng opaque principal đã introspect | **Không** |
-| `WebTestClient.mutateWith(mockJwt())` trên mock server WebFlux | Gắn authentication trong mock exchange | **Không** khi gọi server qua `bindToServer()` |
-| HTTP `Authorization: Basic ...` hoặc `Bearer ...` hợp lệ | Server tự kiểm tra credential trên request thật | **Có**, thông qua cơ chế xác thực server |
-| Cookie phiên hợp lệ sau OAuth2/OIDC Login thật | Server tìm authentication từ session của chính nó | **Có**, nếu session/cookie và security config phù hợp |
+| `@WithMockUser("alice")` | Creates mock `Authentication` in test-managed `SecurityContext` | **No** |
+| `MockMvc.with(user("alice"))` | Attaches user to mock Servlet request | **No** |
+| `MockMvc.with(jwt())` | Simulates already-accepted JWT authentication | **No**; does not send a real signed JWT |
+| `MockMvc.with(opaqueToken())` | Simulates already-introspected opaque principal | **No** |
+| `WebTestClient.mutateWith(mockJwt())` on mock WebFlux server | Attaches authentication in mock exchange | **No** when calling a server via `bindToServer()` |
+| HTTP `Authorization: Basic ...` or valid `Bearer ...` | Server verifies credentials on real request | **Yes**, via the server's authentication mechanism |
+| Valid session cookie after real OAuth2/OIDC Login | Server looks up authentication from its own session | **Yes**, when session/cookie and security config align |
 
-Ví dụ trong mục 4 dùng `user("alice")` cho MockMvc; mục 5 dùng `headers.setBasicAuth("alice", "correct-pass")` cho HTTP thật. Kết quả cả hai có thể là 201 nhưng **bằng chứng về authentication khác nhau**.
+Section 4 uses `user("alice")` for MockMvc; section 5 uses `headers.setBasicAuth("alice", "correct-pass")` for real HTTP. Both can return 201, yet **the authentication evidence differs**.
 
-Đối với ứng dụng dùng JWT, test remote cần gửi Bearer token có chữ ký hợp lệ, còn hạn, đúng issuer/audience/scope mà server tin cậy; `jwt()` chỉ phù hợp khi muốn kiểm thử authorization nhanh trong MockMvc. Đối với opaque token, phải để server gọi introspection endpoint test hoặc nguồn hợp lệ. OAuth2/OIDC Login cần redirect, callback, token exchange và cookie phiên thực nếu mục tiêu là kiểm chứng login end-to-end.
+For JWT-based apps, remote tests must send a Bearer token with a valid signature, unexpired timestamp, and trusted issuer/audience/scope; `jwt()` fits only fast authorization checks inside MockMvc. For opaque tokens, let the server hit a test introspection endpoint or valid source. OAuth2/OIDC Login requires real redirects, callbacks, token exchange, and session cookies when verifying end-to-end login.
 
-**Không thay cấu hình production bằng `permitAll()` hoặc tắt CSRF chỉ vì test gặp 401/403.** Hãy cung cấp credential và token CSRF thực ở mức HTTP khi test bảo mật thực sự, đồng thời setup data sao cho transaction đã commit đúng lúc.
+**Never alter production config to `permitAll()` or disable CSRF just because tests hit 401/403.** Supply real credentials and CSRF tokens at the HTTP layer when testing real security, while setting up data so transactions commit at the right time.
 
-## 8. Ma trận lỗi điển hình
+## 8. Typical Failure Matrix
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách điều tra |
+| Symptom | Common Cause | Investigation Step |
 | --- | --- | --- |
-| MockMvc test qua nhưng test RANDOM_PORT không tìm thấy ghi chú | Fixture chỉ nằm trong test transaction chưa commit | Kiểm tra thread/connection/isolation, commit fixture trước HTTP |
-| HTTP POST trả 201 nhưng dữ liệu còn sau rollback test | Server commit transaction T2 độc lập | Đặt cleanup ngoài T1; kiểm tra `@AfterTransaction` |
-| `@AfterEach deleteAll()` dường như không dọn | `@AfterEach` cùng test transaction bị rollback | Dùng `@AfterTransaction` hoặc test không `@Transactional` |
-| `@WithMockUser` có tác dụng với MockMvc nhưng HTTP GET trả 401 | Mock SecurityContext không đi qua network | Gửi Basic/Bearer/cookie hợp lệ |
-| POST HTTP thật trả 403 dù Basic credentials đúng | Thiếu CSRF token/session hoặc thiếu quyền | Phân biệt AccessDenied với CSRF; thu thập CSRF và cookie thật |
-| Test thấy row của mình nhưng HTTP server không thấy | Row chưa commit, `flush()` không đủ | Commit fixture ở transaction riêng |
-| Test MockMvc có `@Transactional` vẫn để lại bản ghi | `REQUIRES_NEW`, `@Async`, event listener/executor khác, hoặc thao tác ngoài transaction | Truy vết propagation, thread và transaction manager |
-| Test chạy riêng pass, chạy cả suite fail | Dữ liệu giữa các test không cô lập | Per-test schema/database, key duy nhất, cleanup có commit |
-| Dữ liệu test biến mất sau request nhưng test báo thành công | Test dùng nhầm transactional fixture hoặc setup bị rollback | Kiểm tra thời điểm commit và query từ connection độc lập |
-| `@DirtiesContext` mà dữ liệu vẫn còn | Database vẫn tồn tại ngoài Spring context | Dọn database rõ ràng, không coi context reset là DB reset |
+| MockMvc test passes yet `RANDOM_PORT` test cannot find note | Fixture lives only inside uncommitted test transaction | Check thread/connection/isolation; commit fixture before HTTP |
+| HTTP POST returns 201 yet data remains after test rollback | Server committed independent transaction T2 | Put cleanup outside T1; check `@AfterTransaction` |
+| `@AfterEach deleteAll()` appears not to clean up | `@AfterEach` ran inside T1 and rolled back | Use `@AfterTransaction` or non-`@Transactional` tests |
+| `@WithMockUser` works in MockMvc yet HTTP GET returns 401 | Mock `SecurityContext` does not cross the network | Send valid Basic/Bearer/cookies |
+| Real HTTP POST returns 403 despite valid Basic credentials | Missing CSRF token/session or missing permissions | Distinguish `AccessDenied` from CSRF; fetch real CSRF and cookie |
+| Test sees its own row yet HTTP server does not | Row uncommitted; `flush()` is insufficient | Commit fixture in a separate transaction |
+| `@Transactional` MockMvc test still leaves records behind | `REQUIRES_NEW`, `@Async`, another event listener/executor, or non-transactional path | Trace propagation, threads, and transaction managers |
+| Test passes alone, fails in full suite | Test data not isolated between tests | Per-test schema/database, unique keys, committed cleanup |
+| Test data vanishes after request while test reports success | Test used transactional fixture wrongly or setup rolled back | Inspect commit timing and query from an independent connection |
+| Data still remains even with `@DirtiesContext` | Database persists outside the Spring context | Clean database explicitly; do not mistake context reset for DB reset |
 
-### READ_COMMITTED không đồng nghĩa mọi truy vấn phải thấy nhau ngay lập tức
+### READ_COMMITTED Does Not Mean Every Query Sees Changes Immediately
 
-Ở isolation `READ_COMMITTED`, một transaction thường chỉ thấy các thay đổi đã commit từ transaction khác. Nhưng các cơ chế cache JPA, transaction snapshot, replica delay, `REPEATABLE_READ` và thiết lập datasource có thể thay đổi quan sát thực tế. Khi test fail vì không thấy dữ liệu, hãy kiểm tra **transaction đã commit chưa**, transaction manager nào quản lý, connection nào thực hiện query và liệu test có đọc từ replica/cache không.
+Under `READ_COMMITTED` isolation, a transaction normally sees only committed changes from other transactions. However, JPA caches, transaction snapshots, replica lag, `REPEATABLE_READ`, and datasource settings can alter observed behavior. When a test fails because data is missing, check **whether the transaction committed**, which transaction manager owns it, which connection ran the query, and whether the test reads from a replica/cache.
 
-Đừng chữa bằng cách đặt toàn database thành `READ_UNCOMMITTED`; điều đó có thể làm test đọc dirty data và che lỗi trong luồng production.
+Do not "fix" it by switching the entire database to `READ_UNCOMMITTED`; that lets tests read dirty data and masks bugs in production flows.
 
-## 9. Khi service dùng REQUIRES_NEW hoặc gọi async
+## 9. When Services Use `REQUIRES_NEW` or Async Calls
 
-Ngay cả trong MockMvc đồng bộ, code nghiệp vụ có thể tạo transaction mới:
+Even inside synchronous MockMvc, business code can start a new transaction:
 
 ```java
 @Service
@@ -580,22 +580,22 @@ class AuditService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void writeAudit(String actor) {
-        // Ghi bản ghi audit trong transaction độc lập.
+        // Writes audit record in an independent transaction.
     }
 }
 ```
 
-Đây là thiết kế hợp lệ nếu audit **cần commit độc lập**. Nhưng nếu test gọi nó trong T1 rồi rollback, audit trong T2 vẫn có thể còn lại. Cần test và cleanup theo hợp đồng nghiệp vụ, không thay `REQUIRES_NEW` thành `REQUIRED` chỉ cho dễ test.
+This is valid design if audits **must commit independently**. However, if a test invokes it inside T1 and rolls back, the audit row in T2 can remain. Test and clean up per business contract rather than changing `REQUIRES_NEW` to `REQUIRED` just to make tests easier.
 
-Tương tự, `@Async`, `CompletableFuture.supplyAsync()`, message listener và scheduled task có thể chạy ở thread khác. Việc `SecurityContext` được truyền bằng `DelegatingSecurityContextExecutor` **không đồng nghĩa** database transaction của test cũng được truyền theo. Context bảo mật và transaction có lifecycle riêng.
+Likewise, `@Async`, `CompletableFuture.supplyAsync()`, message listeners, and scheduled tasks can run on different threads. Propagating `SecurityContext` via `DelegatingSecurityContextExecutor` **does not mean** the test's database transaction propagates along with it. Security contexts and transactions have separate lifecycles.
 
-Nếu service phát event sau commit (`@TransactionalEventListener(phase = AFTER_COMMIT)`), thì test-managed transaction rollback có thể khiến event **không chạy** dù HTTP thật sẽ commit và kích hoạt event. Muốn xác minh event sau commit, hãy dùng một setup có commit thực và test riêng hành vi event, không dựa vào rollback test để đo nó.
+If a service publishes post-commit events (`@TransactionalEventListener(phase = AFTER_COMMIT)`), rolling back a test-managed transaction can keep the event **from firing**, even though real HTTP commits and triggers it. To verify post-commit events, use a setup that actually commits and test event behavior separately rather than measuring it in a rollback test.
 
-## 10. Reactive / WebFlux và R2DBC cần chiến lược riêng
+## 10. Reactive / WebFlux and R2DBC Need Their Own Strategy
 
-Đối với WebFlux kết hợp R2DBC, Spring có thể quản lý transaction reactive qua **Reactor Context**, không dựa trên thread-local kiểu `JpaTransactionManager`. `TransactionalOperator` hoặc reactive `@Transactional` được thiết kế để đi cùng publisher/subscription tương ứng.
+For WebFlux paired with R2DBC, Spring can manage reactive transactions through **Reactor Context**, rather than thread-local storage like `JpaTransactionManager`. `TransactionalOperator` or reactive `@Transactional` is designed to travel with the matching publisher/subscription.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Mono<NoteRow> create = noteRepository.save(
@@ -604,64 +604,63 @@ Mono<NoteRow> create = noteRepository.save(
 return transactionalOperator.transactional(create);
 ```
 
-Một `Mono` không thực thi cho tới khi được subscribe; việc ghi data và commit/rollback phụ thuộc đường reactive subscription, không chỉ vào thread gọi phương thức tạo Mono. Nếu WebTestClient dùng `bindToServer()`, request server vẫn đi qua HTTP và có lifecycle database riêng. Đừng giả định `@Transactional` trên phương thức test JUnit sẽ rollback toàn bộ ghi R2DBC từ request HTTP.
+A `Mono` does not execute until subscribed; data writes and commit/rollback depend on the reactive subscription chain, not merely the thread that constructed the `Mono`. When `WebTestClient` uses `bindToServer()`, server requests still travel over HTTP with their own database lifecycle. Never assume `@Transactional` on a JUnit test method rolls back all R2DBC writes from an HTTP request.
 
-Với WebTestClient, phân biệt hai mode:
+With `WebTestClient`, distinguish the two modes:
 
-- `bindToApplicationContext(...)`: mock handler chain, thích hợp thử `SecurityWebFilterChain` với `mockUser()`, `mockJwt()`, `mockOAuth2Login()`. Cần tìm hiểu transaction reactive trong subscription thực tế, **không suy luận** từ việc ứng dụng ở cùng JVM.
-- `bindToServer()`: gửi HTTP thật qua network; cần token hoặc cookie hợp lệ, fixture đã commit và cleanup độc lập.
+- `bindToApplicationContext(...)`: mocks the handler chain, suitable for testing `SecurityWebFilterChain` with `mockUser()`, `mockJwt()`, and `mockOAuth2Login()`. Inspect reactive transactions on real subscriptions—**never assume** behavior just because everything shares one JVM.
+- `bindToServer()`: sends real HTTP over the network; requires valid tokens or cookies, committed fixtures, and independent cleanup.
 
-Khi cần kiểm tra database reactive, có thể dùng `StepVerifier` để chờ publisher hoàn tất, rồi đọc trạng thái từ một subscription/transaction độc lập. Để tránh leak qua test khác, dùng per-test database/schema hoặc cleanup reactive đã được subscribe và xác nhận hoàn tất. Không gọi `repository.deleteAll()` tạo `Mono<Void>` rồi bỏ qua không subscribe.
+When verifying a reactive database, use `StepVerifier` to await publisher completion, then read state from an independent subscription/transaction. To avoid leaking across tests, use per-test databases/schemas or reactive cleanup that is actually subscribed to and verified complete. Never call `repository.deleteAll()` producing a `Mono<Void>` and forget to subscribe.
 
-## 11. Thiết kế bộ kiểm thử ổn định và an toàn
+## 11. Designing a Stable and Safe Test Suite
 
-Một bộ test có dữ liệu và security nên tách rõ từng mục tiêu:
+A test suite involving data and security should separate each objective clearly:
 
-| Mục tiêu | Kiểu test phù hợp | Cách cô lập |
+| Objective | Suitable Test Type | Isolation Approach |
 | --- | --- | --- |
-| Repository query, entity mapping, service synchronous | `@DataJpaTest` hoặc `@SpringBootTest` + `@Transactional` | Test-managed rollback thường phù hợp |
-| Controller authorization không cần DB thật | MockMvc + `@WithMockUser`/`user()` và service mock | Mock behavior; không tuyên bố đã kiểm DB |
-| Filter chain và JPA cùng request trong mock Servlet | `@AutoConfigureMockMvc` + `@Transactional` | Kiểm tra propagation thật; lưu ý async/`REQUIRES_NEW` |
-| HTTP authentication + persistence thực | `RANDOM_PORT` + WebTestClient/TestRestTemplate | Fixture commit trước HTTP, cleanup commit sau HTTP |
-| JWT hoặc opaque token được xác minh thật | HTTP hoặc MockMvc đi qua decoder/introspector thật | Token/IdP fixture riêng, dữ liệu có isolation |
-| OAuth2/OIDC Login và session | Mock Authorization Server/IdP test + HTTP/browser | Cookie/session và database cần cleanup thực |
-| R2DBC/reactive transaction | Reactive integration test riêng | `TransactionalOperator`, StepVerifier, subscribe cleanup |
+| Repository queries, entity mapping, synchronous service | `@DataJpaTest` or `@SpringBootTest` + `@Transactional` | Test-managed rollback usually fits |
+| Controller authorization without a real DB | MockMvc + `@WithMockUser`/`user()` and mocked service | Mock behavior; do not claim DB is verified |
+| Filter chain and JPA in one mock Servlet request | `@AutoConfigureMockMvc` + `@Transactional` | Verify real propagation; watch for async/`REQUIRES_NEW` |
+| HTTP authentication + real persistence | `RANDOM_PORT` + `WebTestClient`/`TestRestTemplate` | Commit fixtures before HTTP, commit cleanup after HTTP |
+| Real verified JWT or opaque token | HTTP or MockMvc through real decoder/introspector | Dedicated token/IdP fixtures, isolated data |
+| OAuth2/OIDC Login and sessions | Mock Authorization Server/test IdP + HTTP/browser | Real cleanup for cookies/sessions and database |
+| R2DBC/reactive transactions | Dedicated reactive integration tests | `TransactionalOperator`, `StepVerifier`, subscribed cleanup |
 
-Một quy trình ổn định cho HTTP integration test:
+A reliable workflow for HTTP integration tests:
 
-1. Chuẩn bị một **database thử nghiệm cô lập**, schema và người dùng thử nghiệm.
-2. Tạo dữ liệu bằng transaction **đã commit** trước request; nếu không cần seed, xác minh baseline rỗng.
-3. Gửi HTTP với authentication thật, cùng CSRF/session hợp lệ nếu endpoint yêu cầu.
-4. Assert response (401/403/200/201) **và** trạng thái database sau khi server đã xử lý xong.
-5. Thực hiện cleanup trong transaction riêng hoặc schema/database riêng, đảm bảo cleanup đã commit.
-6. Chạy ca không xác thực và ca thiếu quyền để xác minh security; chúng không được tạo bản ghi.
-7. Với suite chạy song song, không dùng `DELETE FROM` toàn bảng trong một test nếu nhiều test chia sẻ database; dùng dữ liệu có `runId` hoặc tài nguyên cô lập riêng.
+1. Prepare an **isolated test database**, schema, and test users.
+2. Seed data in a **committed** transaction before the request; if no seed is needed, assert an empty baseline.
+3. Send HTTP with real authentication plus valid CSRF/session if the endpoint requires it.
+4. Assert the response (401/403/200/201) **and** the database state after the server finishes processing.
+5. Run cleanup in a separate transaction or isolated schema/database, ensuring cleanup commits.
+6. Run unauthenticated and unauthorized cases to verify security; they must never create records.
+7. In parallel suites, avoid full-table `DELETE FROM` inside a test if tests share a database; use run-scoped IDs (`runId`) or isolated resources.
 
-**Tránh kết quả “xanh giả”:** Một test chỉ kiểm HTTP 201 mà không nhìn trạng thái database sau transaction, hoặc chỉ nhìn database trong T1 đang mở, chưa chứng minh dữ liệu được commit đúng như hành vi production.
+**Avoid false-green results:** a test asserting only HTTP 201 without inspecting database state after the transaction—or inspecting only inside an open T1—does not prove data commits properly as in production.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Chạy test `MockMvcRollbackTests`; xác nhận `@AfterTransaction` thấy `count=0`. Giải thích vì sao service `@Transactional(REQUIRED)` tham gia T1.
-2. Chạy `RealHttpTransactionBoundaryTests`; xác nhận `@AfterTransaction` thấy `count=1` trước khi cleanup. Giải thích T2 commit độc lập như thế nào.
-3. Trong remote test, thử thay request HTTP bằng `MockMvc.perform()` nhưng giữ nguyên `@Transactional`. Dự đoán kết quả sau rollback và kiểm chứng.
-4. Tạo một row bằng `repository.save()` trong T1 chưa commit, rồi gọi `GET /api/notes/count` qua HTTP. Giải thích vì sao server thường không thấy row khi isolation là READ_COMMITTED.
-5. Thêm `@AfterEach deleteAll()` vào remote test `@Transactional`; quan sát vì sao xóa có thể bị rollback. Đổi sang `@AfterTransaction` hoặc transaction cleanup độc lập.
-6. Dùng `@WithMockUser("alice")` cho MockMvc rồi thử HTTP server với cùng annotation nhưng không gửi Basic/Bearer. Phân tích phản hồi 401 và ranh giới SecurityContext.
-7. Gửi `POST /api/notes` qua HTTP Basic **không có CSRF** và xác nhận 403; sau đó lấy `GET /csrf`, giữ session cookie và gửi token hợp lệ để nhận 201.
-8. Bổ sung Bob với dữ liệu riêng. Assert Alice không nhìn thấy count của Bob; viết thêm test không xác thực không thể tạo ghi chú hoặc thấy dữ liệu.
-9. Thử tạo audit record bằng service `REQUIRES_NEW` trong MockMvc test `@Transactional`; quan sát record audit vẫn tồn tại sau rollback và thiết kế cleanup riêng.
-10. Chuyển một luồng ghi dữ liệu sang R2DBC. Dùng `TransactionalOperator` và StepVerifier để xác minh commit/rollback trong reactive subscription, không giả định test transaction JPA áp dụng cho WebFlux.
+1. Run `MockMvcRollbackTests`; confirm `@AfterTransaction` sees `count=0`. Explain why the `@Transactional(REQUIRED)` service joined T1.
+2. Run `RealHttpTransactionBoundaryTests`; confirm `@AfterTransaction` sees `count=1` before cleanup. Explain how T2 committed independently.
+3. In the remote test, try replacing the HTTP request with `MockMvc.perform()` while keeping `@Transactional`. Predict the post-rollback outcome and verify it.
+4. Insert a row via `repository.save()` inside an uncommitted T1, then call `GET /api/notes/count` over HTTP. Explain why the server normally misses the row under `READ_COMMITTED` isolation.
+5. Add `@AfterEach deleteAll()` to the `@Transactional` remote test; observe why the delete can roll back. Switch to `@AfterTransaction` or an independent cleanup transaction.
+6. Use `@WithMockUser("alice")` with MockMvc, then hit the real HTTP server with the same annotation without Basic/Bearer credentials. Analyze the 401 response and `SecurityContext` boundary.
+7. Send `POST /api/notes` with HTTP Basic **without CSRF** and verify 403; then call `GET /csrf`, keep the session cookie, and send the valid token to receive 201.
+8. Add Bob with isolated data. Assert Alice never sees Bob's count; add an unauthenticated test proving it cannot create notes or view data.
+9. Try writing an audit record via a `REQUIRES_NEW` service inside a `@Transactional` MockMvc test; observe the audit row surviving rollback and design dedicated cleanup.
+10. Convert a write flow to R2DBC. Use `TransactionalOperator` and `StepVerifier` to verify commit/rollback inside reactive subscriptions rather than assuming JPA test transactions apply to WebFlux.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **`@Transactional` của test quản lý transaction trên đường chạy test**, không bao trùm mọi request HTTP thật hay mọi worker bất đồng bộ.
-- **MockMvc đồng bộ và HTTP trên cổng thật có ranh giới transaction khác nhau** dù cùng ApplicationContext và database.
-- **Rollback T1 không rollback được commit của T2.** HTTP POST thành công có thể để lại dữ liệu sau khi test kết thúc.
-- **Dữ liệu test chưa commit có thể vô hình với server thread.** `flush()` không thay thế `commit()`.
-- **Cleanup phải chạy đúng ngoài transaction cần rollback.** Dùng `@BeforeTransaction`/`@AfterTransaction`, fixture commit độc lập hoặc test remote không `@Transactional`.
-- **SecurityContext giả không đi qua network.** Khi kiểm thử HTTP thực, phải gửi Basic/Bearer/cookie được server chấp nhận và tuân thủ CSRF/session.
-- **`REQUIRES_NEW`, `@Async` và Reactive transaction tạo thêm ranh giới.** Phân tích từng đường thực thi, không áp dụng máy móc một quy tắc rollback cho mọi stack.
-- **Isolation là một thuộc tính của cả dữ liệu lẫn bộ kiểm thử.** Fixture, user/tenant, token, session và database phải được chuẩn bị, xác minh và dọn theo cùng hợp đồng.
+- **Test `@Transactional` manages the transaction on the test execution path**, not wrapping every real HTTP request or asynchronous worker.
+- **Synchronous MockMvc and HTTP on a real port have different transaction boundaries** even when sharing the same `ApplicationContext` and database.
+- **Rolling back T1 cannot roll back T2's commit.** A successful HTTP POST can leave data behind after the test ends.
+- **Uncommitted test data can be invisible to server threads.** `flush()` does not replace `commit()`.
+- **Cleanup must run properly outside the rolled-back transaction.** Use `@BeforeTransaction`/`@AfterTransaction`, independently committed fixtures, or non-`@Transactional` remote tests.
+- **Mock `SecurityContext`s do not cross the network.** When testing real HTTP, send Basic/Bearer/cookies accepted by the server and honor CSRF/sessions.
+- **`REQUIRES_NEW`, `@Async`, and Reactive transactions introduce additional boundaries.** Analyze each execution path rather than mechanically applying one rollback rule across every stack.
+- **Isolation is a property of both the data and the test suite.** Fixtures, users/tenants, tokens, sessions, and databases must be prepared, verified, and cleaned under the same contract.
 
-Trong **SPRING_SECURITY_TESTING**, điều cần chứng minh không phải chỉ là “test đã rollback” mà là **“sau mọi request và sau khi test kết thúc, database còn dữ liệu nào, quyền của ai đã tạo ra nó, và cleanup có thật sự được commit hay không?”**.
-
+In **SPRING_SECURITY_TESTING**, what needs proving is not merely "the test rolled back", but **"after every request and after the test finishes, what data remains in the database, whose permissions created it, and did cleanup genuinely commit?"**.

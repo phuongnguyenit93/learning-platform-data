@@ -1,93 +1,93 @@
-# X-Broker-API-Request-Identity và đối chiếu các yêu cầu
+# X-Broker-API-Request-Identity and Request Correlation
 
-Trong một hệ thống dùng Spring Cloud Service Broker, một thao tác của người dùng có thể đi qua nhiều thành phần: Cloud Foundry hoặc Kubernetes, API gateway, service broker, hàng đợi và worker xử lý tài nguyên. Khi một request bị chậm, thất bại hoặc được gửi lại, đội vận hành cần một mã để tìm toàn bộ log và trace liên quan đến chính request đó.
+In a system using Spring Cloud Service Broker, a single user action can pass through multiple components: Cloud Foundry or Kubernetes, an API gateway, the service broker, queues, and resource-provisioning workers. When a request is slow, fails, or is retried, operations teams need an identifier to locate all logs and traces belonging to that exact request.
 
-Open Service Broker API (OSB API) định nghĩa header `X-Broker-API-Request-Identity` cho mục đích này. Header mang định danh của request từ platform đến broker. Broker có thể ghi nhận giá trị này trong log và nên trả lại cùng giá trị trong response. Cần phân biệt nó với `X-Broker-API-Originating-Identity`, vốn mô tả người dùng đã khởi tạo hành động. Hai header giải quyết hai câu hỏi khác nhau: request nào đang được xử lý và ai đã yêu cầu hành động đó.
+The Open Service Broker API (OSB API) defines the `X-Broker-API-Request-Identity` header for this purpose. The header carries the identifier of a request from the platform to the broker. The broker may log this value and should return the same value in the response. Distinguish it from `X-Broker-API-Originating-Identity`, which describes the user who initiated the action. The two headers answer different questions: which request is being processed, and who requested that action.
 
-## 1. Request Identity giải quyết vấn đề gì?
+## 1. What Problem Does Request Identity Solve?
 
-Một service broker tiếp nhận nhiều loại request OSB API như đọc catalog, provision, update, deprovision, tạo hoặc xóa binding và truy vấn `last_operation`. Một thao tác có thể tạo ra nhiều log ở các lớp khác nhau. Nếu log chỉ ghi tên endpoint và service instance, việc ghép các dòng log của một request cụ thể sẽ khó khăn, đặc biệt khi nhiều platform cùng gọi broker đồng thời.
+A service broker handles many kinds of OSB API requests, such as reading the catalog, provisioning, updating, deprovisioning, creating or deleting bindings, and polling `last_operation`. A single operation can produce log entries across multiple layers. If logs only record the endpoint name and service instance, correlating log lines for a specific request becomes difficult, especially when multiple platforms call the broker concurrently.
 
-`X-Broker-API-Request-Identity` cung cấp một giá trị tương quan do platform gửi. Broker sử dụng nó để gắn các log và dấu vết xử lý của request với nhau, rồi phản hồi lại giá trị đó để platform có thể ghép response với request ban đầu.
+`X-Broker-API-Request-Identity` provides a correlation value sent by the platform. The broker uses it to tie together logs and processing traces for the request, then echoes that value back so the platform can match the response to the original request.
 
-Ví dụ, hai platform cùng gọi provision gần như đồng thời:
+For example, two platforms call provision nearly simultaneously:
 
-| Platform | Service instance | Request identity |
+| Platform | Service Instance | Request Identity |
 |---|---|---|
 | Cloud Foundry production | `db-prod-17` | `req-7d1a...` |
 | Kubernetes staging | `db-stage-08` | `req-9b42...` |
 
-Khi tìm `req-7d1a...` trong log, đội vận hành có thể lọc ra request từ lúc gateway tiếp nhận, broker kiểm tra catalog/plan, service bắt đầu cấp phát đến khi broker trả kết quả. Request identity không thay thế ID của service instance hoặc operation; nó bổ sung một khóa quan sát cho một lượt gọi HTTP.
+When searching for `req-7d1a...` in logs, operators can filter the request from gateway intake, broker catalog/plan checks, and service provisioning through to the broker's response. Request identity does not replace the service instance ID or operation ID; it adds an observability key for a single HTTP call.
 
-## 2. Quy tắc của OSB API
+## 2. OSB API Rules
 
-OSB API mô tả `X-Broker-API-Request-Identity` trong nhóm HTTP header. Đây là một khả năng mà platform có thể hỗ trợ:
+The OSB API describes `X-Broker-API-Request-Identity` in its HTTP headers section. It is a capability that a platform may choose to support:
 
-- Platform **MAY** hỗ trợ tính năng request identity. Nếu hỗ trợ, platform **MUST** gửi header này trong mọi request OSB API đến broker.
-- Giá trị header **MUST** là chuỗi không rỗng, biểu thị định danh của request.
-- Giá trị cụ thể **MAY** duy nhất cho từng request gửi đến broker. Sử dụng GUID/UUID là cách được **RECOMMENDED**.
-- Broker **MAY** ghi giá trị này vào các log được tạo ra trong quá trình xử lý request.
-- Broker **SHOULD** đưa header `X-Broker-API-Request-Identity` vào response tương ứng.
+- Platforms **MAY** support the request identity feature. If supported, the platform **MUST** send this header on every OSB API request to the broker.
+- The header value **MUST** be a non-empty string representing the request identifier.
+- The specific value **MAY** be unique per request sent to the broker. Using a GUID/UUID is **RECOMMENDED**.
+- The broker **MAY** log this value in logs generated while processing the request.
+- The broker **SHOULD** include the `X-Broker-API-Request-Identity` header in the corresponding response.
 
-Các từ khóa MUST, SHOULD, MAY và RECOMMENDED được hiểu theo quy ước RFC 2119 được OSB API sử dụng. Việc platform có hỗ trợ tính năng hay không là tùy chọn; vì vậy broker cần chấp nhận request không có header này khi platform không triển khai tính năng request identity. Khi header có mặt, broker nên giữ nguyên giá trị hợp lệ để phản hồi và ghi log.
+The keywords MUST, SHOULD, MAY, and RECOMMENDED follow the RFC 2119 conventions used by the OSB API. Whether a platform supports this feature is optional; therefore, the broker must accept requests without this header when the platform does not implement the request identity feature. When the header is present, the broker should preserve the valid value for echoing and logging.
 
-Header có dạng đơn giản:
+The header has a simple format:
 
 ```http
 X-Broker-API-Request-Identity: 550e8400-e29b-41d4-a716-446655440000
 ```
 
-Giá trị là một chuỗi định danh không rỗng. Khác với originating identity, request identity không yêu cầu cấu trúc `platform value`, không yêu cầu Base64 và không chứa JSON theo quy định của header này. Broker nên xem nó là giá trị opaque: lưu và truyền tiếp để đối chiếu, không tự phân tích các thành phần bên trong UUID hay chuỗi do platform lựa chọn.
+The value is a non-empty identifier string. Unlike originating identity, request identity does not require a `platform value` structure, does not require Base64, and does not contain JSON under this header's rules. The broker should treat it as an opaque value: store and propagate it for correlation without parsing internal components of the UUID or platform-chosen string.
 
-## 3. Phân biệt các header và định danh thường gặp
+## 3. Distinguishing Common Headers and Identifiers
 
-Các header và ID dưới đây thường xuất hiện trong cùng một luồng OSB API nhưng có mục đích khác nhau:
+The headers and IDs below often appear in the same OSB API flow but serve distinct purposes:
 
-| Thành phần | Nó định danh điều gì? | Quy tắc và cách sử dụng |
+| Component | What Does It Identify? | Rules and Usage |
 |---|---|---|
-| `X-Broker-API-Version` | Phiên bản OSB API mà platform sử dụng | Header bắt buộc trong request; broker kiểm tra khả năng tương thích phiên bản |
-| `X-Broker-API-Originating-Identity` | Người dùng platform đã thực hiện hành động dẫn đến request | Platform có thể hỗ trợ; khi có hành động của người dùng thì header mang thông tin người đó; định dạng gồm tên platform và giá trị Base64 của JSON |
-| `X-Broker-API-Request-Identity` | Một request HTTP cụ thể từ platform | Platform có thể hỗ trợ; nếu hỗ trợ thì gửi trên mọi request OSB API; chuỗi không rỗng, UUID được khuyến nghị; broker nên echo trong response |
-| `service_instance_id` | Service instance do platform quản lý | Định danh tài nguyên trong URL và dữ liệu broker; có thể xuất hiện ở nhiều request khác nhau |
-| `operation` | Tác vụ bất đồng bộ đang được platform polling | Định danh operation trong luồng `last_operation`; không phải request identity của lần polling hiện tại |
-| `traceparent` | Trace và span theo W3C Trace Context | Dùng cho distributed tracing nếu các thành phần hỗ trợ; độc lập với header OSB request identity |
-| Idempotency key | Một yêu cầu nghiệp vụ cần được xử lý lặp an toàn | Là cơ chế hoặc khóa do hệ thống thiết kế; không mặc định đồng nhất với request identity |
+| `X-Broker-API-Version` | OSB API version used by the platform | Mandatory request header; broker checks version compatibility |
+| `X-Broker-API-Originating-Identity` | Platform user whose action triggered the request | Platform may support it; when user-initiated, header carries user info; format includes platform name and Base64-encoded JSON |
+| `X-Broker-API-Request-Identity` | A specific HTTP request from the platform | Platform may support it; if supported, sent on every OSB API request; non-empty string, UUID recommended; broker should echo in response |
+| `service_instance_id` | Service instance managed by the platform | Resource identifier in URLs and broker data; may appear across multiple requests |
+| `operation` | Asynchronous task being polled by the platform | Operation identifier in the `last_operation` flow; not the request identity of the current poll |
+| `traceparent` | Trace and span per W3C Trace Context | Used for distributed tracing if components support it; independent of the OSB request identity header |
+| Idempotency key | A business request needing safe repeat handling | Mechanism or key designed by the system; not identical by default to request identity |
 
-### 3.1. Request Identity và Originating Identity
+### 3.1. Request Identity vs. Originating Identity
 
-Hai header này dễ bị nhầm vì đều chứa chữ Identity, nhưng chúng trả lời hai câu hỏi khác nhau.
+These two headers are easily confused because both contain the word Identity, yet they answer two different questions.
 
-`X-Broker-API-Originating-Identity` cho biết người dùng platform nào đã khởi tạo hành động. Header có định dạng:
+`X-Broker-API-Originating-Identity` tells which platform user initiated the action. The header format is:
 
 ```text
 X-Broker-API-Originating-Identity: platform base64-json
 ```
 
-Ví dụ, platform Cloud Foundry có thể gửi:
+For example, a Cloud Foundry platform might send:
 
 ```http
 X-Broker-API-Originating-Identity: cloudfoundry eyJ1c2VyX2lkIjoiYXBwLXVzZXItMTIzIn0=
 ```
 
-Phần sau tên platform là JSON đã được mã hóa Base64. Các trường JSON phụ thuộc profile của platform. Với request do người dùng khởi tạo, platform hỗ trợ tính năng này phải gửi thông tin người dùng tương ứng. Với tác vụ nền không gắn với người dùng, ví dụ platform tải lại catalog, header có thể không xuất hiện.
+The part after the platform name is Base64-encoded JSON. JSON fields depend on the platform profile. For user-initiated requests, a platform supporting this feature must send the corresponding user details. For background tasks not tied to a user, such as the platform refreshing the catalog, the header may be absent.
 
-Ngược lại, `X-Broker-API-Request-Identity` chỉ nhận diện lượt request. Nó không cho biết người dùng, vai trò, tenant hoặc quyền của caller. Một người dùng có thể tạo nhiều request khác nhau, mỗi request có request identity riêng. Một request cũng có thể không gắn với người dùng cụ thể.
+By contrast, `X-Broker-API-Request-Identity` identifies only the request call. It does not indicate the user, role, tenant, or caller permissions. One user can make multiple distinct requests, each with its own request identity. A request can also have no specific user associated with it.
 
-### 3.2. Request Identity và Idempotency
+### 3.2. Request Identity vs. Idempotency
 
-Request identity hỗ trợ quan sát và đối chiếu log. Nó không tự bảo đảm idempotency. Đặc tả cho phép giá trị có thể duy nhất cho mỗi request, nhưng không yêu cầu platform phải giữ nguyên một giá trị qua các lần retry. Vì vậy, broker không nên dùng riêng header này làm khóa chống cấp phát trùng.
+Request identity aids observability and log correlation. It does not guarantee idempotency by itself. The specification allows the value to be unique per request, and does not require platforms to keep the same value across retries. Consequently, the broker must not rely solely on this header as a duplicate-provisioning prevention key.
 
-Để xử lý idempotency, broker cần dựa vào định danh tài nguyên và trạng thái nghiệp vụ, chẳng hạn tổ hợp platform instance, `service_instance_id`, loại thao tác và dữ liệu request đã chuẩn hóa. Khi platform gửi lại cùng một yêu cầu provision, broker phải kiểm tra service instance hiện tại và kết quả đã ghi nhận để quyết định trả lại kết quả cũ hay tiếp tục xử lý. Request identity có thể được lưu kèm bản ghi operation để truy vết, nhưng không thay thế khóa idempotency.
+To handle idempotency, the broker must rely on resource identifiers and business state, such as the combination of platform instance, `service_instance_id`, operation type, and normalized request data. When the platform resends the same provision request, the broker must check the existing service instance and recorded outcome to decide whether to return the prior result or continue processing. Request identity can be stored alongside the operation record for tracing, but it does not replace an idempotency key.
 
-### 3.3. Request Identity và Trace ID
+### 3.3. Request Identity vs. Trace ID
 
-`X-Broker-API-Request-Identity` là header được OSB API định nghĩa. `traceparent` thuộc W3C Trace Context và mang thông tin trace/span để các thư viện tracing liên kết các span phân tán. `X-Correlation-ID` thường là quy ước riêng của ứng dụng hoặc tổ chức.
+`X-Broker-API-Request-Identity` is a header defined by the OSB API. `traceparent` belongs to W3C Trace Context and carries trace/span info so tracing libraries can link distributed spans. `X-Correlation-ID` is typically an application- or organization-specific convention.
 
-Một hệ thống có thể ghi request identity như một thuộc tính của span hoặc log entry, ví dụ `osb.request_identity`. Nếu platform và broker thống nhất dùng chung một giá trị cho correlation ID nội bộ, cần ghi rõ quy ước đó. Không tự coi request identity là trace ID, không ghi đè `traceparent` bằng giá trị này và không giả định các hệ thống bên ngoài hiểu header OSB.
+A system may record request identity as a span or log entry attribute, such as `osb.request_identity`. If the platform and broker agree to share a single value for internal correlation IDs, document that convention explicitly. Never treat request identity as a trace ID, never overwrite `traceparent` with this value, and never assume external systems understand OSB headers.
 
-## 4. Ví dụ request và response
+## 4. Request and Response Examples
 
-Platform gửi một request provision bất đồng bộ:
+The platform sends an asynchronous provision request:
 
 ```http
 PUT /v2/service_instances/db-prod-17?accepts_incomplete=true HTTP/1.1
@@ -106,9 +106,9 @@ Authorization: Basic <broker-credentials>
 }
 ```
 
-Broker nhận hai loại identity riêng biệt: request identity để liên kết log của lượt gọi và originating identity để biết người dùng đã yêu cầu cấp phát. Broker xác thực platform bằng cơ chế đã cấu hình; không dùng request identity thay cho `Authorization`.
+The broker receives two separate identities: request identity to link logs for the call, and originating identity to know which user requested provisioning. The broker authenticates the platform via its configured mechanism; never use request identity in place of `Authorization`.
 
-Nếu broker chấp nhận xử lý bất đồng bộ, response có thể là:
+If the broker accepts asynchronous processing, the response may be:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -120,19 +120,19 @@ X-Broker-API-Request-Identity: 550e8400-e29b-41d4-a716-446655440000
 }
 ```
 
-Platform có thể dùng request identity để đối chiếu response với request provision. Giá trị `operation` trong body xác định tác vụ bất đồng bộ để platform truy vấn `last_operation`. Khi platform gửi request polling mới, request polling đó có thể mang một request identity khác; operation vẫn là `provision-op-891` cho đến khi tác vụ kết thúc.
+The platform can use request identity to correlate the response with the provision request. The `operation` value in the body identifies the asynchronous task for the platform to poll `last_operation`. When the platform sends a new polling request, that polling request may carry a different request identity; the operation remains `provision-op-891` until the task completes.
 
-## 5. Tiếp nhận và truyền request identity trong Spring Cloud
+## 5. Receiving and Propagating Request Identity in Spring Cloud
 
-Spring Cloud Open Service Broker hỗ trợ Spring MVC và Spring WebFlux. Framework có các thành phần xử lý header request identity và phản hồi lại cùng giá trị:
+Spring Cloud Open Service Broker supports both Spring MVC and Spring WebFlux. The framework provides components to handle the request identity header and echo the same value back:
 
-- Với Spring MVC, `RequestIdentityInterceptor` đọc `X-Broker-API-Request-Identity` từ request và đặt giá trị tương ứng vào response. `RequestIdentityWebMvcConfigurerAdapter` đăng ký cấu hình echo header.
-- Với Spring WebFlux, framework cung cấp cơ chế web filter tương ứng để xử lý request identity trên luồng reactive.
-- Các controller OSB tích hợp của framework tiếp nhận `requestIdentity` cùng các thông tin request chung. `BaseController.configureCommonRequestFields(...)` chuyển giá trị này vào `ServiceBrokerRequest` hoặc `AsyncServiceBrokerRequest`.
+- With Spring MVC, `RequestIdentityInterceptor` reads `X-Broker-API-Request-Identity` from the request and sets the matching value on the response. `RequestIdentityWebMvcConfigurerAdapter` registers the header-echo configuration.
+- With Spring WebFlux, the framework provides a corresponding web filter mechanism to handle request identity across reactive pipelines.
+- The framework's built-in OSB controllers receive `requestIdentity` alongside common request fields. `BaseController.configureCommonRequestFields(...)` populates this value onto `ServiceBrokerRequest` or `AsyncServiceBrokerRequest`.
 
-Khi sử dụng starter và controller chuẩn, hãy kiểm tra cấu hình tự động của đúng phiên bản Spring Cloud Open Service Broker đang dùng trước khi tự đăng ký interceptor hoặc filter. Nếu framework đã echo header, đăng ký thêm một interceptor khác có thể tạo header trùng lặp hoặc ghi đè giá trị không mong muốn.
+When using the standard starter and controllers, inspect the auto-configuration of the exact Spring Cloud Open Service Broker version in use before registering custom interceptors or filters. If the framework already echoes the header, registering another interceptor can produce duplicate headers or unwanted overwrites.
 
-Với controller tùy chỉnh, có thể đọc header bằng `@RequestHeader` rồi truyền nó vào lớp xử lý để ghi log hoặc gắn vào ngữ cảnh quan sát:
+With custom controllers, you can read the header using `@RequestHeader` and pass it to the handler layer for logging or attaching to observability context:
 
 ```java
 @RestController
@@ -159,11 +159,11 @@ public class BrokerDiagnosticsController {
 }
 ```
 
-Đây là ví dụ minh họa cách bind header vào tham số controller. Endpoint chẩn đoán không phải endpoint OSB chuẩn. Với endpoint OSB thực tế, nên để controller và auto-configuration của Spring Cloud Open Service Broker quản lý response header; nếu tự triển khai endpoint, cần bảo đảm response echo đúng giá trị hợp lệ nhận được.
+This is an illustrative example showing how to bind the header to a controller parameter. The diagnostics endpoint is not a standard OSB endpoint. For actual OSB endpoints, let Spring Cloud Open Service Broker's controllers and auto-configuration manage response headers; if implementing custom endpoints, ensure the response echoes the exact valid value received.
 
-### 5.1. Ghi log có cấu trúc
+### 5.1. Structured Logging
 
-Nên đưa request identity vào trường riêng của log thay vì ghép vào một chuỗi tự do. Ví dụ:
+Place request identity in its own log field rather than concatenating it into an unstructured string. For example:
 
 ```json
 {
@@ -175,15 +175,15 @@ Nên đưa request identity vào trường riêng của log thay vì ghép vào 
 }
 ```
 
-Tên trường `requestIdentity` trong log là quy ước nội bộ, không phải một header OSB mới. Nên ghi thêm platform instance, endpoint, HTTP status, service instance và operation ID để có thể lọc log theo nhiều chiều. Không ghi Authorization header, password, binding credentials hoặc toàn bộ payload có chứa bí mật.
+The `requestIdentity` field name in logs is an internal convention, not a new OSB header. Also log platform instance, endpoint, HTTP status, service instance, and operation ID so logs can be filtered across multiple dimensions. Never log Authorization headers, passwords, binding credentials, or full payloads containing secrets.
 
-Request identity là dữ liệu do phía gọi gửi. Trước khi đưa vào log, cần xử lý ký tự điều khiển để ngăn log injection. Hệ thống cũng có thể đặt giới hạn kích thước header theo chính sách vận hành và giới hạn HTTP server. Nếu cần áp dụng giới hạn riêng, hãy thống nhất với platform để tránh từ chối các giá trị hợp lệ.
+Request identity is caller-supplied data. Before writing it to logs, sanitize control characters to prevent log injection. Systems may also enforce header size limits according to operational policy and HTTP server limits. If custom limits are needed, align with the platform to avoid rejecting valid values.
 
-## 6. Truyền request identity qua xử lý bất đồng bộ
+## 6. Propagating Request Identity Across Asynchronous Processing
 
-Trong một request provision với `accepts_incomplete=true`, broker có thể trả `202 Accepted` rồi đẩy công việc vào queue. Request identity ban đầu nên được lưu như metadata quan sát của operation hoặc message để worker có thể ghi log cùng mã tương quan.
+In a provision request with `accepts_incomplete=true`, the broker may return `202 Accepted` and push work onto a queue. The initial request identity should be stored as observability metadata on the operation or message so workers can log with the same correlation identifier.
 
-Luồng xử lý có thể tổ chức như sau:
+Processing can be organized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -194,81 +194,81 @@ sequenceDiagram
     participant W as Worker
 
     P->>B: PUT provision + Request-Identity
-    B->>D: Lưu operation và request identity
-    B->>Q: Phát lệnh provision kèm operation ID
+    B->>D: Persist operation and request identity
+    B->>Q: Publish provision command with operation ID
     B-->>P: 202 + echo Request-Identity + operation
-    Q->>W: Giao công việc
-    W->>D: Đọc operation metadata
-    W->>W: Cấp phát tài nguyên và ghi log theo request identity
-    P->>B: GET last_operation + Request-Identity mới
-    B->>D: Đọc trạng thái operation
-    B-->>P: Trạng thái + echo Request-Identity của lần polling
+    Q->>W: Deliver job
+    W->>D: Read operation metadata
+    W->>W: Provision resource and log with request identity
+    P->>B: GET last_operation + new Request-Identity
+    B->>D: Read operation state
+    B-->>P: State + echo polling Request-Identity
 ```
 
-Một bản ghi operation có thể lưu các trường:
+An operation record can store the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `operation_id` | ID của công việc bất đồng bộ |
-| `platform_instance_id` | Platform instance sở hữu thao tác |
-| `service_instance_id` | Service instance đang được xử lý |
-| `request_identity` | Request identity của request khởi tạo operation, phục vụ truy vết |
-| `status` | Trạng thái như `IN_PROGRESS`, `SUCCEEDED` hoặc `FAILED` |
-| `created_at`, `updated_at` | Mốc thời gian phục vụ vận hành và audit |
+| `operation_id` | ID of the asynchronous job |
+| `platform_instance_id` | Platform instance owning the operation |
+| `service_instance_id` | Service instance being processed |
+| `request_identity` | Request identity of the request that initiated the operation, for tracing |
+| `status` | Status such as `IN_PROGRESS`, `SUCCEEDED`, or `FAILED` |
+| `created_at`, `updated_at` | Timestamps for operations and auditing |
 
-Worker không nên phụ thuộc vào `ThreadLocal` hoặc MDC của request thread ban đầu. Khi công việc chạy qua executor hoặc message broker, thread cũ có thể đã kết thúc. Hãy ghi metadata vào operation hoặc message envelope rồi khôi phục ngữ cảnh log tại worker. Với WebFlux, Reactor Context có thể mang dữ liệu trong một chuỗi reactive, nhưng khi qua queue hoặc tiến trình khác vẫn cần truyền dữ liệu một cách tường minh.
+Workers must not rely on `ThreadLocal` or MDC from the original request thread. When work runs via an executor or message broker, the old thread may already have terminated. Persist metadata on the operation or message envelope and restore logging context inside the worker. With WebFlux, Reactor Context can carry data within a reactive chain, but crossing queues or separate processes still requires passing the data explicitly.
 
-Mỗi lần polling `last_operation` là một request HTTP riêng. Header request identity của lần polling nên được echo theo request hiện tại; `operation_id` vẫn dùng để tra cứu công việc ban đầu. Không ghi đè request identity ban đầu trong operation bằng ID của các lần polling tiếp theo. Nếu cần liên kết tất cả lượt gọi quanh một operation, lưu thêm operation ID hoặc trace ID làm khóa liên kết.
+Each `last_operation` poll is a separate HTTP request. The polling request's request identity header should be echoed for the current request; `operation_id` continues to look up the original job. Do not overwrite the initial request identity stored on the operation with IDs from subsequent polls. To link all calls around one operation, store operation ID or trace ID as the linking key.
 
-## 7. Bảo mật và giới hạn sử dụng
+## 7. Security and Usage Boundaries
 
-Request identity giúp quan sát hệ thống nhưng không phải credential. Một giá trị UUID khó đoán cũng không chứng minh người gửi là platform hợp lệ. Broker vẫn phải xác thực platform qua TLS, HTTP Basic hoặc cơ chế đã thỏa thuận, đồng thời kiểm tra quyền truy cập tài nguyên theo thông tin xác thực và phạm vi platform.
+Request identity aids system observability, not authentication. Even an unguessable UUID does not prove the sender is a legitimate platform. The broker must still authenticate the platform via TLS, HTTP Basic, or another agreed mechanism, and verify resource access permissions based on authenticated identity and platform scope.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Không dùng request identity để xác thực, phân quyền, xác định tenant hoặc chọn platform instance.
-- Không giả định giá trị luôn là UUID; đặc tả khuyến nghị GUID nhưng cho phép platform chọn một chuỗi không rỗng.
-- Xem giá trị là dữ liệu đầu vào không tin cậy. Kiểm soát ký tự điều khiển, độ dài và cách escape khi ghi log.
-- Không đặt token, password, thông tin cá nhân hoặc secret vào request identity.
-- Chỉ echo giá trị đã nhận và đã qua kiểm tra hợp lệ; không tự tạo giá trị mới rồi giả làm request identity của platform.
-- Không dùng request identity làm khóa idempotency nếu platform và broker chưa có thỏa thuận riêng về tính ổn định qua retry.
-- Tránh đưa request identity có cardinality cao vào label metric. Dùng nó trong log hoặc trace; metric nên ưu tiên các nhãn có tập giá trị giới hạn như loại thao tác, kết quả và platform type.
+- Never use request identity for authentication, authorization, tenant identification, or platform instance selection.
+- Never assume the value is always a UUID; the specification recommends a GUID but permits platforms to choose any non-empty string.
+- Treat the value as untrusted input. Enforce control-character sanitization, length limits, and proper escaping when logging.
+- Never embed tokens, passwords, personal data, or secrets in request identity.
+- Only echo received values that pass validation; never fabricate a new value and pass it off as the platform's request identity.
+- Never use request identity as an idempotency key unless the platform and broker have an explicit agreement on stability across retries.
+- Avoid putting high-cardinality request identities into metric labels. Use them in logs or traces; metrics should favor bounded-cardinality labels such as operation type, outcome, and platform type.
 
-Nếu broker nhận request từ gateway, gateway cần giữ nguyên header khi chuyển tiếp. Nếu gateway thay hoặc sinh request identity mới, phải có quy ước rõ ràng về việc giá trị nào được echo và ghi log. Không cho phép client bên ngoài tự đặt một header nội bộ rồi coi nó là mã đã được gateway xác thực.
+If the broker receives requests via a gateway, the gateway must preserve the header when forwarding. If the gateway replaces or generates a new request identity, establish clear conventions on which value is echoed and logged. Never allow external clients to set an internal header and treat it as gateway-verified.
 
-## 8. Các tình huống kiểm thử
+## 8. Test Scenarios
 
-Nên kiểm tra request identity trên cả endpoint đồng bộ và bất đồng bộ:
+Test request identity across both synchronous and asynchronous endpoints:
 
-1. Gửi request OSB API có header hợp lệ và xác nhận broker nhận đúng giá trị.
-2. Xác nhận response chứa `X-Broker-API-Request-Identity` với cùng giá trị đã nhận.
-3. Gửi request không có header và xác nhận broker vẫn xử lý được khi platform không hỗ trợ tính năng này.
-4. Gửi request có originating identity và request identity khác nhau; xác nhận log phân biệt người khởi tạo với mã request.
-5. Gửi hai request đồng thời với hai request identity khác nhau và xác nhận log không bị trộn lẫn.
-6. Thực hiện provision bất đồng bộ; xác nhận worker đọc được request identity đã lưu trong operation hoặc message metadata.
-7. Poll `last_operation` bằng một request identity mới; xác nhận response echo mã mới trong khi operation vẫn trỏ đến tác vụ ban đầu.
-8. Gửi giá trị rỗng hoặc có ký tự điều khiển; xác nhận chính sách kiểm tra đầu vào và log được thực thi an toàn.
-9. Thử retry provision với request identity khác nhưng cùng service instance; xác nhận logic idempotency vẫn dựa trên trạng thái nghiệp vụ và khóa tài nguyên.
-10. Kiểm tra cấu hình Spring MVC và WebFlux để chắc chắn response chỉ có một giá trị header, kể cả khi request đi qua xử lý async hoặc redispatch.
+1. Send an OSB API request with a valid header and verify the broker receives the exact value.
+2. Verify the response includes `X-Broker-API-Request-Identity` with the exact received value.
+3. Send a request without the header and confirm the broker still processes it when the platform does not support the feature.
+4. Send a request with distinct originating identity and request identity; confirm logs distinguish the initiator from the request ID.
+5. Send two concurrent requests with different request identities and confirm logs are not mixed.
+6. Execute an asynchronous provision; verify the worker reads the request identity persisted in the operation or message metadata.
+7. Poll `last_operation` with a new request identity; verify the response echoes the new ID while the operation still points to the original job.
+8. Send an empty value or control characters; confirm input validation and safe logging policies are enforced.
+9. Retry a provision with a different request identity for the same service instance; verify idempotency still relies on business state and resource keys.
+10. Verify Spring MVC and WebFlux configurations to ensure responses contain exactly one header value, even when requests go through async processing or redispatch.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi request identity là originating identity | Log nhầm request ID thành người dùng thực hiện thao tác | Lưu hai header ở hai trường riêng |
-| Bắt buộc mọi platform phải gửi header | Từ chối platform không hỗ trợ tính năng tùy chọn | Chỉ yêu cầu header khi platform đã cam kết hỗ trợ |
-| Không echo header trong response | Platform khó đối chiếu response với request | Bật interceptor/filter theo framework hoặc triển khai echo đúng chuẩn |
-| Dùng request identity làm khóa idempotency | Retry có ID mới có thể tạo tài nguyên trùng | Dùng khóa và trạng thái nghiệp vụ có phạm vi tài nguyên |
-| Chỉ lưu request identity trong MDC | Worker nền mất ngữ cảnh sau khi request kết thúc | Lưu metadata trong operation hoặc message |
-| Giả định header luôn là UUID | Từ chối giá trị hợp lệ do platform chọn | Chấp nhận chuỗi không rỗng theo hợp đồng OSB |
-| Đăng ký echo interceptor hai lần | Response có thể chứa header lặp | Kiểm tra auto-configuration trước khi thêm interceptor tùy chỉnh |
+| Treating request identity as originating identity | Logs mistake request ID for the acting user | Store the two headers in separate fields |
+| Requiring every platform to send the header | Rejects platforms that do not support the optional feature | Require the header only when the platform commits to supporting it |
+| Failing to echo the header in responses | Platform struggles to correlate responses with requests | Enable framework interceptors/filters or implement compliant echoing |
+| Using request identity as an idempotency key | Retries with new IDs can create duplicate resources | Use resource-scoped keys and business state |
+| Storing request identity only in MDC | Background workers lose context after the HTTP request ends | Persist metadata in the operation or message |
+| Assuming the header is always a UUID | Rejects valid platform-chosen strings | Accept any non-empty string per the OSB contract |
+| Registering the echo interceptor twice | Responses may contain duplicate headers | Check auto-configuration before adding custom interceptors |
 
-## 10. Kết luận
+## 10. Conclusion
 
-`X-Broker-API-Request-Identity` là định danh của request OSB API, hữu ích cho log correlation và distributed tracing. Platform có thể hỗ trợ tính năng này; khi đã hỗ trợ, platform phải gửi header trên mọi request OSB API. Broker có thể ghi log và nên echo giá trị trong response. Khi kết hợp với Spring Cloud Open Service Broker, hãy tận dụng interceptor hoặc web filter có sẵn, truyền request identity rõ ràng vào ngữ cảnh xử lý và lưu metadata cần thiết cho worker bất đồng bộ. Luôn phân biệt request identity với originating identity, operation ID, trace ID và khóa idempotency để việc theo dõi request không làm sai lệch bảo mật hoặc trạng thái nghiệp vụ.
+`X-Broker-API-Request-Identity` is the identifier of an OSB API request, valuable for log correlation and distributed tracing. Platforms may support this feature; when supported, they must send the header on every OSB API request. Brokers may log it and should echo the value in responses. When working with Spring Cloud Open Service Broker, leverage the built-in interceptor or web filter, propagate request identity explicitly through processing contexts, and persist required metadata for asynchronous workers. Always distinguish request identity from originating identity, operation IDs, trace IDs, and idempotency keys so request tracking never compromises security or business state.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification — Headers, Originating Identity và Request Identity](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#headers)
+- [Open Service Broker API Specification — Headers, Originating Identity and Request Identity](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#headers)
 - [Spring Cloud Open Service Broker — RequestIdentityInterceptor](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/autoconfigure/web/servlet/RequestIdentityInterceptor.html)
 - [Spring Cloud Open Service Broker — BaseController](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/controller/BaseController.html)

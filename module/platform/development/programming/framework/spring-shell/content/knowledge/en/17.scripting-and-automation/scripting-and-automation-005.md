@@ -1,14 +1,14 @@
-# Trạng thái được chia sẻ giữa các lệnh trong cùng phiên script
+# Shared State Between Commands Within the Same Script Session
 
-Một script Spring Shell thường gồm nhiều command cần dùng kết quả của command trước. Ví dụ, script chọn workspace, build dự án trong workspace đó rồi deploy bản build vừa tạo. Để chuỗi thao tác này hoạt động, các command phải đọc và cập nhật cùng một trạng thái trong lúc script đang chạy.
+A Spring Shell script often consists of multiple commands where later commands need the results of earlier ones. For example, a script selects a workspace, builds the project in that workspace, and then deploys the newly created build. For this sequence of operations to work, commands must read and update shared state while the script is running.
 
-Spring Shell thực thi các dòng trong script theo thứ tự trong cùng ứng dụng. Nếu các command dùng chung một Spring bean mặc định có scope `singleton`, chúng sẽ truy cập cùng một instance của bean đó trong cùng application context. Đây là nền tảng để chia sẻ dữ liệu giữa các command. Trạng thái trong bộ nhớ chỉ tồn tại trong application context hiện tại; nó không tự được chuyển sang một tiến trình hoặc lần khởi động khác.
+Spring Shell executes lines in a script sequentially within the same application. If commands share a default Spring bean with `singleton` scope, they access the same instance of that bean within the same application context. This is the foundation for sharing data between commands. In-memory state exists only in the current application context; it is not automatically carried over to another process or startup.
 
-## 1. Script là chuỗi command trong cùng ứng dụng
+## 1. A Script Is a Sequence of Commands Within the Same Application
 
-Script Spring Shell là một tệp chứa các command của ứng dụng. Mỗi dòng được phân tích và thực thi như một command; dòng sau có thể sử dụng dữ liệu mà dòng trước đã ghi vào một service dùng chung.
+A Spring Shell script is a file containing application commands. Each line is parsed and executed as a command; a later line can use data that an earlier line wrote to a shared service.
 
-Ví dụ:
+Example:
 
 ```text
 workflow reset
@@ -18,19 +18,19 @@ project deploy
 workflow status
 ```
 
-Luồng này có quan hệ phụ thuộc:
+This flow has dependencies:
 
-1. `workflow reset` xóa state còn sót từ lần chạy trước.
-2. `workspace select` lưu workspace hiện tại.
-3. `project build` đọc workspace để build đúng dự án và ghi lại mã build.
-4. `project deploy` đọc workspace cùng mã build đã lưu để triển khai đúng kết quả.
-5. `workflow status` hiển thị state sau khi hoàn tất.
+1. `workflow reset` clears any state left over from a previous run.
+2. `workspace select` stores the active workspace.
+3. `project build` reads the workspace to build the right project and records the build ID.
+4. `project deploy` reads both the workspace and the recorded build ID to deploy the right artifact.
+5. `workflow status` displays the state after completion.
 
-Script không tự tạo một biến Java cho mỗi dòng. Dữ liệu cần truyền giữa các command phải được lưu ở một nơi mà các command cùng truy cập, chẳng hạn Spring bean, database hoặc một kho trạng thái chuyên biệt.
+Scripts do not automatically create a Java variable per line. Data that needs to be passed between commands must be stored in a place accessible to all commands, such as a Spring bean, a database, or a dedicated state store.
 
-## 2. Phạm vi chia sẻ trong application context
+## 2. Sharing Scope Within the Application Context
 
-Spring bean mặc định có scope `singleton`: một bean definition tương ứng với một instance trong mỗi Spring IoC container. Khi nhiều command được inject cùng một state holder bean, chúng nhận cùng instance đó.
+Spring beans default to `singleton` scope: one bean definition corresponds to one instance per Spring IoC container. When multiple commands are injected with the same state holder bean, they receive that same instance.
 
 ```mermaid
 flowchart TD
@@ -43,47 +43,47 @@ flowchart TD
     E --> F
 ```
 
-Điều này có nghĩa:
+This means:
 
-- Các dòng trong cùng lần thực thi script có thể chia sẻ state qua bean singleton.
-- Các command được gọi thủ công trong cùng phiên interactive cũng dùng state holder đó.
-- Nếu chạy `script --file ...` từ một phiên interactive, state vẫn còn sau khi script kết thúc, cho đến khi command khác thay đổi hoặc reset nó.
-- Nếu khởi chạy một tiến trình mới, tiến trình đó tạo application context mới và state trong bộ nhớ bắt đầu lại theo giá trị khởi tạo.
+- Lines within the same script execution can share state via a singleton bean.
+- Commands invoked manually in the same interactive session also use that state holder.
+- If you run `script --file ...` from an interactive session, the state remains after the script ends until another command changes or resets it.
+- If you launch a new process, that process creates a new application context and in-memory state starts fresh at its initial values.
 
-Ví dụ, hai lần gọi sau là hai tiến trình độc lập:
+For example, these two invocations are two independent processes:
 
 ```bash
 java -jar app.jar workspace select --name storefront
 java -jar app.jar project build
 ```
 
-Lệnh thứ hai không thể đọc workspace được chọn trong tiến trình đầu nếu ứng dụng chỉ lưu state trong bean. Nếu muốn chia sẻ qua nhiều tiến trình, phải lưu workspace vào file, database hoặc một dịch vụ bên ngoài.
+The second command cannot read the workspace selected in the first process if the application only stores state in a bean. To share across multiple processes, you must persist the workspace to a file, a database, or an external service.
 
-Không nhầm state holder với `CommandContext`. `CommandContext` cung cấp dữ liệu của command hiện tại như input đã parse, registry và output writer. Nó không phải kho trạng thái dùng chung giữa các lần gọi command.
+Do not confuse a state holder with `CommandContext`. `CommandContext` provides data for the current command such as parsed input, registry, and output writer. It is not a shared state store across command invocations.
 
-## 3. Cách chạy script theo phiên bản Spring Shell
+## 3. Running Scripts by Spring Shell Version
 
 ### Spring Shell 3.x
 
-Trong Spring Shell 3.x, `ScriptShellRunner` có thể nhận đối số bắt đầu bằng `@` để đọc tệp script khi khởi động:
+In Spring Shell 3.x, `ScriptShellRunner` can accept an argument starting with `@` to read a script file at startup:
 
 ```bash
 java -jar app.jar @deploy.txt
 ```
 
-Ứng dụng đọc và thực thi script trong tiến trình được khởi động. Built-in command `script` cũng có thể đọc một tệp cục bộ và phát lại các command từng dòng trong shell. Tài liệu 3.4 mô tả rằng nội dung tệp được đọc giống cách nhập trong interactive shell: dòng bắt đầu bằng `//` là comment, còn dòng kết thúc bằng `\` có thể tiếp tục ở dòng kế tiếp.
+The application reads and executes the script inside the started process. The built-in `script` command can also read a local file and replay commands line by line inside the shell. The 3.4 documentation states that file contents are read just like interactive shell input: lines starting with `//` are comments, and lines ending with `\` can continue onto the next line.
 
-Ví dụ:
+Example:
 
 ```text
-// Build và triển khai storefront
+// Build and deploy storefront
 workflow reset
 workspace select --name storefront
 project build
 project deploy
 ```
 
-Từ Spring Shell 3.3, chỉ `NonInteractiveShellRunner` được bật mặc định. Nếu dùng `@file`, cần bảo đảm script runner được bật theo cấu hình của phiên bản 3.x đang dùng:
+Starting in Spring Shell 3.3, only `NonInteractiveShellRunner` is enabled by default. When using `@file`, ensure the script runner is enabled according to your 3.x version's configuration:
 
 ```yaml
 spring:
@@ -94,13 +94,13 @@ spring:
 
 ### Spring Shell 4.x
 
-Trong Spring Shell 4.x, `NonInteractiveShellRunner` hỗ trợ chạy một command hoặc một script bằng cách thêm tiền tố `@` vào đường dẫn tệp:
+In Spring Shell 4.x, `NonInteractiveShellRunner` supports running a single command or a script by prefixing the file path with `@`:
 
 ```bash
 java -jar app.jar @deploy.txt
 ```
 
-4.x cũng cung cấp built-in command `script` để chạy một tệp từ shell:
+4.x also provides the built-in `script` command to run a file from the shell:
 
 ```text
 script --file /absolute/path/to/deploy.txt
@@ -108,15 +108,15 @@ script --file classpath:scripts/deploy.txt
 script --file file:/absolute/path/to/deploy.txt
 ```
 
-Tài liệu 4.0.4 quy định mỗi dòng script chứa một command; các command được chạy theo thứ tự trong tệp và comment bắt đầu bằng `//`. Khi chạy script bằng `script --file` trong interactive shell, application context vẫn tiếp tục tồn tại sau khi script hoàn tất.
+The 4.0.4 documentation specifies that each script line contains one command; commands run in order from the file and comments start with `//`. When running a script via `script --file` in the interactive shell, the application context remains alive after the script completes.
 
-Khác biệt về runner giữa 3.x và 4.x không làm thay đổi nguyên tắc chia sẻ state: các command chỉ nhìn thấy cùng state trong phạm vi application context đang thực thi chúng. Trong 4.x, `NonInteractiveShellRunner` xử lý cả command đơn và script; không còn `ScriptShellRunner` riêng như 3.x.
+Runner differences between 3.x and 4.x do not change the state-sharing principle: commands only observe the same state within the scope of the application context executing them. In 4.x, `NonInteractiveShellRunner` handles both single commands and scripts; there is no longer a separate `ScriptShellRunner` as in 3.x.
 
-## 4. Lưu state dùng chung trong một Spring bean
+## 4. Storing Shared State in a Spring Bean
 
-Không nên đặt dữ liệu workflow vào field của từng command class nếu nhiều command cần cùng đọc và cập nhật. Hãy tạo một state holder bean có trách nhiệm rõ ràng.
+Do not store workflow data in fields of individual command classes if multiple commands need to read and update it together. Create a state holder bean with clear responsibilities.
 
-Ví dụ dưới đây dùng Spring Shell 4.x. State holder lưu workspace đang chọn và mã build gần nhất:
+The example below uses Spring Shell 4.x. The state holder tracks the currently selected workspace and the most recent build ID:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -129,7 +129,7 @@ public class WorkflowState {
 
     public synchronized void selectWorkspace(String workspace) {
         if (workspace == null || workspace.isBlank()) {
-            throw new IllegalArgumentException("Workspace không được để trống");
+            throw new IllegalArgumentException("Workspace must not be blank");
         }
         this.activeWorkspace = workspace;
         this.lastBuildId = null;
@@ -138,7 +138,7 @@ public class WorkflowState {
     public synchronized String requireWorkspace() {
         if (activeWorkspace == null) {
             throw new IllegalStateException(
-                    "Chưa chọn workspace; hãy chạy workspace select trước"
+                    "No workspace selected; run workspace select first"
             );
         }
         return activeWorkspace;
@@ -146,7 +146,7 @@ public class WorkflowState {
 
     public synchronized void recordBuild(String buildId) {
         if (activeWorkspace == null) {
-            throw new IllegalStateException("Chưa chọn workspace");
+            throw new IllegalStateException("No workspace selected");
         }
         this.lastBuildId = buildId;
     }
@@ -165,13 +165,13 @@ public class WorkflowState {
 }
 ```
 
-`@Component` đăng ký state holder trong application context. Vì scope mặc định là singleton, các command inject `WorkflowState` đều dùng cùng một instance. Các phương thức `synchronized` bảo vệ thao tác đọc/ghi từng phần state khi có nhiều lời gọi đồng thời.
+`@Component` registers the state holder in the application context. Because the default scope is singleton, commands that inject `WorkflowState` all use the same instance. The `synchronized` methods protect reads and writes across state fields under concurrent calls.
 
-Khi đổi workspace, ví dụ xóa `lastBuildId` là có chủ đích: mã build trước đó thuộc workspace cũ và không được dùng để deploy workspace mới. Hãy xác định quan hệ phụ thuộc giữa các trường state và xóa những dữ liệu đã mất hiệu lực khi một giá trị nền thay đổi.
+When switching workspaces, clearing `lastBuildId` is intentional: the previous build ID belonged to the old workspace and must not be used to deploy the new workspace. Identify dependencies between state fields and clear stale data whenever a foundational value changes.
 
-## 5. Các command đọc và cập nhật cùng state
+## 5. Commands Reading and Updating Shared State
 
-Command chọn workspace ghi state:
+The workspace selection command writes state:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -187,24 +187,24 @@ public class WorkspaceCommands {
         this.state = state;
     }
 
-    @Command(name = "workspace select", description = "Chọn workspace hiện tại.")
+    @Command(name = "workspace select", description = "Select the current workspace.")
     public String select(
             @Option(longName = "name", required = true) String name) {
         state.selectWorkspace(name);
-        return "Đã chọn workspace " + name;
+        return "Selected workspace " + name;
     }
 
-    @Command(name = "workspace show", description = "Hiển thị workspace hiện tại.")
+    @Command(name = "workspace show", description = "Display the current workspace.")
     public String show() {
         WorkflowState.Snapshot snapshot = state.snapshot();
         return snapshot.workspace() == null
-                ? "Chưa chọn workspace"
-                : "Workspace hiện tại: " + snapshot.workspace();
+                ? "No workspace selected"
+                : "Current workspace: " + snapshot.workspace();
     }
 }
 ```
 
-Command build đọc workspace và ghi mã build sau khi service hoàn tất:
+The build command reads the workspace and records the build ID after the service completes:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -226,39 +226,39 @@ public class ProjectCommands {
         this.deploymentService = deploymentService;
     }
 
-    @Command(name = "project build", description = "Build workspace hiện tại.")
+    @Command(name = "project build", description = "Build the current workspace.")
     public String build() {
         String workspace = state.requireWorkspace();
         BuildResult result = buildService.build(workspace);
         state.recordBuild(result.id());
-        return "Build thành công: " + result.id();
+        return "Build succeeded: " + result.id();
     }
 
-    @Command(name = "project deploy", description = "Deploy bản build gần nhất.")
+    @Command(name = "project deploy", description = "Deploy the latest build.")
     public String deploy() {
         WorkflowState.Snapshot snapshot = state.snapshot();
         if (snapshot.workspace() == null || snapshot.buildId() == null) {
             throw new IllegalStateException(
-                    "Cần chọn workspace và build thành công trước khi deploy"
+                    "Workspace must be selected and built successfully before deploying"
             );
         }
         deploymentService.deploy(snapshot.workspace(), snapshot.buildId());
-        return "Đã deploy build " + snapshot.buildId()
-                + " của " + snapshot.workspace();
+        return "Deployed build " + snapshot.buildId()
+                + " for " + snapshot.workspace();
     }
 }
 ```
 
-`BuildService`, `DeploymentService` và `BuildResult` đại diện cho các thành phần nghiệp vụ của ứng dụng. Command chỉ điều phối đầu vào và state cần thiết; logic build/deploy vẫn nằm trong service để có thể được tái sử dụng ngoài Spring Shell.
+`BuildService`, `DeploymentService`, and `BuildResult` represent the application's business components. Commands only coordinate the required inputs and state; build/deploy logic stays in services so it can be reused outside Spring Shell.
 
-Chỉ gọi `recordBuild` sau khi build thành công. Nếu build thất bại, mã build cũ không nên bị thay bằng một mã thành công giả. Nếu muốn ghi nhận lần build thất bại, hãy lưu riêng `lastBuildFailure` thay vì ghi đè `lastBuildId`.
+Call `recordBuild` only after the build succeeds. If the build fails, the previous build ID should not be replaced by a bogus success ID. If you want to track failed builds, store a separate `lastBuildFailure` instead of overwriting `lastBuildId`.
 
-## 6. Một script hoàn chỉnh sử dụng state chung
+## 6. A Complete Script Using Shared State
 
-Tạo tệp `deploy.txt`:
+Create `deploy.txt`:
 
 ```text
-// Bắt đầu một workflow mới
+// Start a new workflow
 workflow reset
 workspace select --name storefront
 workspace show
@@ -267,42 +267,42 @@ project deploy
 workflow status
 ```
 
-Khi chạy, các command đọc và cập nhật cùng `WorkflowState`:
+During execution, the commands read and update the same `WorkflowState`:
 
-| Thứ tự | Command | State sau khi chạy |
+| Order | Command | State after execution |
 | --- | --- | --- |
 | 1 | `workflow reset` | `activeWorkspace = null`, `lastBuildId = null` |
 | 2 | `workspace select --name storefront` | `activeWorkspace = storefront` |
-| 3 | `workspace show` | Đọc và hiển thị `storefront` |
-| 4 | `project build` | Đọc `storefront`, build và lưu `lastBuildId` |
-| 5 | `project deploy` | Đọc `storefront` cùng `lastBuildId` rồi deploy |
-| 6 | `workflow status` | Đọc snapshot state hiện tại |
+| 3 | `workspace show` | Reads and displays `storefront` |
+| 4 | `project build` | Reads `storefront`, builds, and stores `lastBuildId` |
+| 5 | `project deploy` | Reads `storefront` and `lastBuildId`, then deploys |
+| 6 | `workflow status` | Reads current state snapshot |
 
-Để chạy bằng non-interactive runner:
+To run with the non-interactive runner:
 
 ```bash
 java -jar app.jar @deploy.txt
 ```
 
-Hoặc trong Spring Shell 4.x interactive:
+Or in Spring Shell 4.x interactive mode:
 
 ```text
 script --file deploy.txt
 ```
 
-Nếu người dùng chạy `project deploy` trước `workspace select` hoặc trước `project build`, state holder từ chối thao tác với thông báo cụ thể. Đây là cách bảo vệ thứ tự phụ thuộc ngay cả khi người dùng chạy command thủ công thay vì chạy cả script.
+If a user runs `project deploy` before `workspace select` or before `project build`, the state holder rejects the operation with a specific message. This protects execution dependencies even when users invoke commands manually instead of running the full script.
 
-## 7. Khởi tạo và reset state theo từng lần chạy
+## 7. Initializing and Resetting State per Run
 
-State trong singleton bean không tự biết một script mới bắt đầu hoặc script trước đã kết thúc. Nếu một ứng dụng chạy nhiều script trong cùng interactive session, state của lần trước có thể còn nguyên.
+State in a singleton bean does not automatically know when a new script starts or a previous script ends. If an application runs multiple scripts within the same interactive session, state from the previous run may still remain.
 
-Một quy ước đơn giản là:
+A simple convention is:
 
-- Dòng đầu script gọi `workflow reset` để bắt đầu với state sạch.
-- Các command tiếp theo tạo và sử dụng state của workflow hiện tại.
-- Dòng cuối gọi `workflow status` để xác nhận kết quả; nếu cần xóa state ngay sau khi hoàn tất, gọi thêm `workflow reset`.
+- Call `workflow reset` on the first line of the script to start with clean state.
+- Subsequent commands create and consume the current workflow's state.
+- Call `workflow status` on the last line to confirm results; if state must be cleared immediately upon completion, call `workflow reset` again.
 
-Command reset có thể được khai báo như sau:
+The reset command can be declared as follows:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -317,13 +317,13 @@ public class WorkflowCommands {
         this.state = state;
     }
 
-    @Command(name = "workflow reset", description = "Xóa state workflow hiện tại.")
+    @Command(name = "workflow reset", description = "Clear the current workflow state.")
     public String reset() {
         state.reset();
-        return "Đã reset workflow state";
+        return "Workflow state reset";
     }
 
-    @Command(name = "workflow status", description = "Hiển thị state workflow.")
+    @Command(name = "workflow status", description = "Display workflow state.")
     public String status() {
         WorkflowState.Snapshot snapshot = state.snapshot();
         return "workspace=" + snapshot.workspace()
@@ -332,41 +332,41 @@ public class WorkflowCommands {
 }
 ```
 
-Nếu script thất bại trước dòng reset cuối, state có thể còn lại trong interactive session. Dòng `workflow reset` ở đầu lần chạy tiếp theo sẽ loại bỏ dữ liệu cũ. Với quy trình cần dọn dẹp chắc chắn ngay cả khi một command ném exception, hãy điều phối script qua một lớp orchestration có `try/finally`, hoặc lưu state theo mã lần chạy để có thể hết hạn và đối soát.
+If a script fails before the final reset line, state may remain in the interactive session. The `workflow reset` line at the start of the next run clears stale data. For workflows that require guaranteed cleanup even when a command throws an exception, orchestrate the script through a layer with `try/finally`, or store state keyed by run ID so it can expire and be reconciled.
 
-Không nên xóa state workflow trong `finally` của từng command. Nếu `project build` xóa state ngay khi kết thúc, `project deploy` sẽ không còn mã build để dùng. `finally` phù hợp với tài nguyên tạm của một command; state được chia sẻ giữa nhiều command cần vòng đời riêng của workflow.
+Do not clear workflow state inside the `finally` block of each individual command. If `project build` clears state as soon as it finishes, `project deploy` will no longer have the build ID to use. `finally` is suitable for temporary per-command resources; state shared across multiple commands needs the workflow's own lifecycle.
 
-## 8. State chia sẻ không phải transaction của cả script
+## 8. Shared State Is Not a Script-Wide Transaction
 
-Việc các command dùng cùng state không làm cho toàn bộ script trở thành một transaction. Nếu `workspace select` và `project build` đã hoàn tất, sau đó `project deploy` thất bại, những side effect của hai command trước không tự được rollback.
+Having commands share state does not turn the entire script into a single transaction. If `workspace select` and `project build` succeed and `project deploy` then fails, side effects from the first two commands are not automatically rolled back.
 
-Hãy thiết kế mỗi bước theo nguyên tắc:
+Design each step according to these principles:
 
-- Chỉ ghi state thành công sau khi thao tác tương ứng hoàn tất.
-- Dùng mã định danh hoặc kết quả rõ ràng để command sau biết nó đang dùng dữ liệu nào.
-- Nếu thao tác có thể chạy lại, thiết kế idempotent hoặc dùng idempotency key.
-- Nếu một bước thất bại, ghi nhận bước lỗi và giữ lại thông tin đủ để tiếp tục hoặc đối soát.
-- Không giả định script sẽ tự hoàn tác các command đã chạy trước đó.
+- Record successful state only after the corresponding operation completes.
+- Use explicit identifiers or results so later commands know which data they are consuming.
+- If an operation may be re-run, make it idempotent or use an idempotency key.
+- If a step fails, record the failing step and retain enough information to resume or reconcile.
+- Do not assume the script will automatically undo commands that already ran earlier.
 
-Ví dụ, nếu `project build` thành công nhưng `project deploy` thất bại do timeout, không nên xóa `lastBuildId`. Người vận hành có thể kiểm tra trạng thái deploy rồi thử lại đúng bản build đó. Nếu không biết deploy đã thành công ở phía máy chủ hay chưa, cần truy vấn trạng thái trước khi gửi lại để tránh triển khai trùng.
+For example, if `project build` succeeds but `project deploy` fails due to a timeout, do not erase `lastBuildId`. Operators can inspect deployment status and retry that exact build. If it is unclear whether the deployment succeeded on the server side, query status before re-submitting to avoid duplicate deployments.
 
-Tài liệu script mô tả thứ tự thực thi các command, nhưng không nên suy diễn rằng mọi phiên bản/cấu hình đều có cùng chính sách dừng hoặc tiếp tục sau lỗi. Hãy kiểm thử hành vi lỗi của runner đang dùng và tự thiết kế checkpoint, retry hoặc bước khôi phục khi workflow yêu cầu.
+The script documentation describes command execution order, but you should not infer that every version or configuration shares the exact same stop-or-continue policy after an error. Test error behavior in your target runner and implement checkpoints, retries, or recovery steps yourself when the workflow requires them.
 
-## 9. Giới hạn khi có nhiều script hoặc nhiều tiến trình
+## 9. Limitations with Multiple Scripts or Multiple Processes
 
-Một singleton state holder chia sẻ dữ liệu cho mọi command dùng nó trong cùng application context. Điều này phù hợp với một phiên CLI đơn người dùng, nhưng cần cân nhắc nếu có nhiều workflow đồng thời:
+A singleton state holder shares data across all commands that use it within the same application context. This works well for a single-user CLI session, but requires care when multiple workflows run concurrently:
 
-| Tình huống | State singleton trong bộ nhớ | Thiết kế phù hợp |
+| Scenario | In-memory singleton state | Appropriate design |
 | --- | --- | --- |
-| Nhiều dòng trong một script chạy tuần tự | Chia sẻ được | Một state holder cho workflow |
-| Người dùng chạy command tiếp theo trong cùng interactive shell | Chia sẻ được | Giữ state đến khi reset hoặc kết thúc context |
-| Hai script chạy đồng thời trong cùng context | Có thể ghi đè state của nhau | Lưu state theo `runId`/`sessionId` hoặc tuần tự hóa việc chạy |
-| Hai tiến trình `java -jar` riêng biệt | Không chia sẻ | Database, file hoặc dịch vụ trạng thái ngoài tiến trình |
-| Ứng dụng khởi động lại | State trong bộ nhớ mất | Lưu dữ liệu cần khôi phục vào nơi bền vững |
+| Multiple lines in one sequential script | Shared properly | One state holder for the workflow |
+| User runs follow-up commands in the same interactive shell | Shared properly | Retain state until reset or context shutdown |
+| Two scripts run concurrently in the same context | Can overwrite each other's state | Store state per `runId`/`sessionId` or serialize execution |
+| Two separate `java -jar` processes | Not shared | Database, file, or external state service |
+| Application restarts | In-memory state is lost | Persist data needed for recovery to durable storage |
 
-Các phương thức `synchronized` hoặc `AtomicReference` chỉ bảo vệ truy cập đồng thời vào dữ liệu; chúng không tạo ra state riêng cho từng script. Nếu hai script cùng dùng một singleton, chúng vẫn có thể ghi đè workspace hoặc mã build của nhau dù từng thao tác ghi được đồng bộ.
+`synchronized` methods or `AtomicReference` only protect concurrent access to data; they do not isolate state per script. If two scripts share one singleton, they can still overwrite each other's workspace or build ID even when each write operation is synchronized.
 
-Với workflow chạy song song, hãy cấp một `runId` riêng cho mỗi lần chạy và dùng nó làm khóa:
+For parallel workflows, assign a distinct `runId` to each run and use it as a key:
 
 ```text
 workflow start --run-id deploy-2026-11-26-001
@@ -375,77 +375,77 @@ project build --run-id deploy-2026-11-26-001
 project deploy --run-id deploy-2026-11-26-001
 ```
 
-State holder khi đó cần lưu `Map<RunId, WorkflowSnapshot>` hoặc truy cập một kho dữ liệu có khóa `runId`. Với nhiều tiến trình hoặc nhiều máy, dùng kho bên ngoài thay vì một `Map` trong bộ nhớ.
+The state holder must then store a `Map<RunId, WorkflowSnapshot>` or access a data store keyed by `runId`. Across multiple processes or multiple machines, use an external store instead of an in-memory `Map`.
 
-## 10. Chọn dữ liệu nào nên đưa vào shared state
+## 10. Choosing What Data Belongs in Shared State
 
-Chỉ lưu dữ liệu command sau cần dùng và có vòng đời rõ ràng:
+Store only data that subsequent commands need and that has a clear lifecycle:
 
-| Dữ liệu | Nên lưu trong state phiên? | Lý do |
+| Data | Store in session state? | Reason |
 | --- | --- | --- |
-| Workspace đang chọn | Có | Command sau cần biết ngữ cảnh làm việc |
-| Mã build thành công gần nhất | Có | Deploy cần xác định artifact cụ thể |
-| Đường dẫn file tạm | Chỉ trong thời gian cần thiết | Phải dọn khi không còn sử dụng |
-| Password hoặc access token | Không nên lưu trong state thông thường | Cần credential store hoặc cơ chế bảo mật phù hợp |
-| Toàn bộ nội dung file lớn | Không | Giữ reference/path hoặc stream dữ liệu khi cần |
-| Kết quả cần tra cứu sau khi JVM thoát | Không chỉ lưu trong bộ nhớ | Ghi vào database hoặc file |
-| Cờ đang chạy của một command | Có, nhưng phải dọn đúng vòng đời | Tránh cho thao tác xung đột chạy cùng lúc |
+| Selected workspace | Yes | Later commands need the working context |
+| Latest successful build ID | Yes | Deploy needs to identify the specific artifact |
+| Temporary file path | Only while needed | Must be cleaned up when no longer used |
+| Passwords or access tokens | Should not be stored in plain state | Requires a credential store or proper security mechanism |
+| Entire contents of large files | No | Keep a reference/path or stream data as needed |
+| Results needed after JVM exit | Do not keep only in memory | Write to a database or file |
+| Running flag for a command | Yes, with proper lifecycle cleanup | Prevents conflicting operations from running simultaneously |
 
-State nên lưu ID hoặc reference thay vì sao chép toàn bộ object nghiệp vụ. Ví dụ lưu `buildId` rồi để service tải lại build từ repository giúp state nhẹ, dễ kiểm tra và không giữ object cũ trong bộ nhớ lâu hơn cần thiết.
+State should store IDs or references rather than copying entire domain objects. For example, storing `buildId` and letting the service reload the build from a repository keeps state lightweight, easy to inspect, and avoids holding stale objects in memory longer than necessary.
 
-## 11. Kiểm thử state giữa các command
+## 11. Testing Shared State Between Commands
 
-Kiểm thử cần chứng minh command sau thực sự nhìn thấy thay đổi do command trước tạo ra.
+Tests must prove that a later command actually observes changes made by an earlier command.
 
-**Kiểm thử tích hợp trong cùng application context:**
+**Integration tests within the same application context:**
 
 1. Reset state.
-2. Gọi `workspace select --name storefront`.
-3. Gọi `workspace show` và xác nhận trả về `storefront`.
-4. Gọi `project build` và xác nhận mã build được lưu.
-5. Gọi `project deploy` và xác nhận service nhận đúng workspace cùng mã build.
-6. Reset state, gọi `project deploy` và xác nhận command bị từ chối vì chưa có workspace/build.
+2. Invoke `workspace select --name storefront`.
+3. Invoke `workspace show` and assert it returns `storefront`.
+4. Invoke `project build` and assert the build ID is stored.
+5. Invoke `project deploy` and assert the service receives the expected workspace and build ID.
+6. Reset state, invoke `project deploy`, and assert the command is rejected because no workspace/build is present.
 
-**Kiểm thử script:**
+**Script tests:**
 
-- Chạy một script chứa nhiều command phụ thuộc nhau.
-- Xác nhận các command được thực thi đúng thứ tự.
-- Chạy lại script trong cùng interactive context để kiểm tra reset đầu script.
-- Làm một command giữa script thất bại và kiểm tra state còn lại có thể được chẩn đoán hoặc khôi phục.
-- Chạy cùng script bằng `@file` trong tiến trình mới và xác nhận state bắt đầu theo giá trị khởi tạo.
-- Nếu hỗ trợ chạy song song, kiểm thử hai `runId` không đọc/ghi state của nhau.
+- Run a script containing multiple interdependent commands.
+- Verify commands execute in the exact order.
+- Re-run the script in the same interactive context to verify the reset at the start of the script.
+- Force a mid-script command to fail and verify remaining state can still be diagnosed or recovered.
+- Run the same script via `@file` in a new process and verify state starts at initial values.
+- If parallel execution is supported, test that two `runId` values do not read or overwrite each other's state.
 
-Với Spring Shell, có thể dùng công cụ kiểm thử shell của phiên bản tương ứng để thực thi command qua cùng command infrastructure. Ngoài kiểm thử từng command, cần có ít nhất một bài kiểm thử chạy chuỗi lệnh trong cùng context; nếu chỉ tạo state holder mới cho mỗi test, bài test sẽ không phát hiện lỗi do command dùng nhầm instance hoặc state không được chia sẻ.
+With Spring Shell, you can use the shell testing utilities of your version to run commands through the same command infrastructure. In addition to testing individual commands, include at least one test that runs a sequence of commands in the same context; creating a fresh state holder per test will not catch bugs where commands use the wrong instance or fail to share state.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 | --- | --- | --- |
-| Command thứ hai không thấy workspace đã chọn | Mỗi command tạo state holder mới hoặc bean bị khai báo nhiều instance | Inject cùng bean singleton từ application context |
-| Script chạy được nhưng command sau không có mã build | Chỉ in mã build ra output, không lưu ID vào state | Ghi ID vào state sau khi build thành công |
-| Lần chạy script tiếp theo dùng workspace cũ | Không reset state khi bắt đầu workflow mới | Thêm `workflow reset` ở đầu script |
-| State mất sau khi chạy lệnh bằng `java -jar` lần tiếp theo | Mỗi lần chạy tạo tiến trình và context mới | Lưu dữ liệu cần dùng giữa tiến trình vào kho bền vững |
-| Hai script ghi đè workspace của nhau | Dùng một singleton cho nhiều workflow đồng thời | Tách state theo `runId` hoặc tuần tự hóa |
-| State bị xóa trước khi command sau đọc | Dọn shared state trong `finally` của từng command | Chỉ dọn dữ liệu tạm theo command; reset shared state theo vòng đời workflow |
-| Deploy thất bại làm mất mã build đã thành công | Gộp trạng thái build và deploy vào một field bị ghi đè | Lưu riêng build ID và trạng thái deploy |
-| Script thất bại nhưng không biết đã chạy đến đâu | Không có checkpoint hoặc trạng thái từng bước | Lưu step hiện tại, kết quả và mã lỗi để đối soát |
+| Second command does not see the selected workspace | Each command creates a new state holder or multiple bean instances exist | Inject the same singleton bean from the application context |
+| Script runs, but the next command has no build ID | Build ID is only printed to output and not saved to state | Write the ID to state after a successful build |
+| Next script run uses the old workspace | State is not reset when starting a new workflow | Add `workflow reset` at the beginning of the script |
+| State disappears on the next `java -jar` invocation | Each run creates a new process and context | Persist data needed across processes to durable storage |
+| Two scripts overwrite each other's workspace | Sharing one singleton across concurrent workflows | Isolate state by `runId` or serialize execution |
+| State is cleared before the next command reads it | Clearing shared state in each command's `finally` | Only clean up per-command temporary data; reset shared state per workflow lifecycle |
+| Failed deploy erases the previous successful build ID | Combining build and deploy state into one overwritten field | Store build ID and deploy status separately |
+| Script fails and progress is unknown | No checkpoints or per-step status | Save current step, result, and error code for reconciliation |
 
-## 13. Checklist thiết kế shared state cho script
+## 13. Checklist for Designing Shared State in Scripts
 
-- Xác định dữ liệu nào cần được truyền giữa các command.
-- Đặt dữ liệu dùng chung trong Spring bean được inject vào các command liên quan.
-- Hiểu rõ singleton chỉ chia sẻ trong một application context.
-- Xác nhận script thực thi các dòng trong cùng tiến trình/context và theo đúng thứ tự.
-- Reset state ở đầu mỗi workflow nếu có thể chạy nhiều script trong cùng context.
-- Chỉ cập nhật kết quả thành công sau khi service hoàn tất.
-- Không xóa shared state trong `finally` của từng command.
-- Thiết kế bước lỗi, retry, checkpoint và đối soát cho workflow nhiều bước.
-- Dùng `runId` hoặc state riêng khi có nhiều workflow đồng thời.
-- Lưu vào database/file/dịch vụ ngoài nếu cần chia sẻ qua tiến trình hoặc khởi động lại.
-- Không lưu bí mật hoặc object lớn trong state phiên.
-- Kiểm thử cả chuỗi command trong cùng context và trường hợp script thất bại.
+- Identify which data needs to be passed between commands.
+- Place shared data in a Spring bean injected into the relevant commands.
+- Keep in mind that singletons are shared only within a single application context.
+- Confirm the script executes lines in the same process/context and in the expected order.
+- Reset state at the start of each workflow if multiple scripts may run in the same context.
+- Update success state only after the service completes.
+- Do not clear shared state in individual commands' `finally` blocks.
+- Design error steps, retries, checkpoints, and reconciliation for multi-step workflows.
+- Use `runId` or isolated state when multiple workflows run concurrently.
+- Persist to a database, file, or external service when sharing across processes or restarts.
+- Do not store secrets or large objects in session state.
+- Test the full command sequence within the same context as well as script failure cases.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — Script](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/script.html)
 - [Spring Shell 3.4 — ScriptShellRunner API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html)

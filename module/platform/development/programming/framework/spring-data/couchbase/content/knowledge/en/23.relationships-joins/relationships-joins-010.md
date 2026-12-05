@@ -1,29 +1,29 @@
-# Ranh giới toàn vẹn tham chiếu do ứng dụng chịu trách nhiệm trong Spring Data Couchbase
+# Application-Owned Referential Integrity Boundaries in Spring Data Couchbase
 
-Một document `Shipment` có field `orderId` không có nghĩa Couchbase tự kiểm tra rằng Order đó tồn tại. Một document `Order` giữ `customerId` cũng không làm Couchbase tự cấm xóa Customer, đổi Customer ID, xóa Order theo chuỗi hay buộc mọi document tham chiếu cập nhật cùng lúc. Khác với một schema quan hệ có khai báo foreign key và quy tắc `ON DELETE`, các liên kết trong mô hình document của Couchbase phần lớn là **quy ước dữ liệu và bất biến nghiệp vụ mà ứng dụng phải thực thi**.
+A `Shipment` document containing an `orderId` field does not mean Couchbase automatically verifies that the Order exists. An `Order` document holding `customerId` does not prevent deleting the Customer, changing a Customer ID, cascade-deleting Orders, or forcing all referencing documents to update together. Unlike a relational schema declaring foreign keys and `ON DELETE` rules, links in Couchbase's document model are largely **data conventions and business invariants that the application must enforce**.
 
-Điều đó không có nghĩa Couchbase thiếu cơ chế hỗ trợ tính đúng: KV insert theo document ID, CAS, optimistic locking, SDK transactions, SQL++ và các chỉ mục đều có vai trò quan trọng. Nhưng **mỗi cơ chế bảo vệ một phạm vi cụ thể**. Một transaction thành công không tự tạo foreign key cho mọi writer trong hệ thống; một index nhanh không bảo đảm unique business key; một `@N1qlJoin` không kiểm soát thao tác `save` hoặc `delete`; và một lần kiểm tra parent còn tồn tại trước khi tạo child vẫn có thể gặp race.
+That does not mean Couchbase lacks mechanisms supporting correctness: KV inserts by document ID, CAS, optimistic locking, SDK transactions, SQL++, and indexes all play vital roles. Yet **each mechanism protects a specific boundary**. A successful transaction does not create a global foreign key across every writer in the system; a fast index does not guarantee business-key uniqueness; `@N1qlJoin` does not police `save` or `delete`; and checking whether a parent exists before writing a child still leaves a race window.
 
-Bài thuộc chương **Quan hệ và JOIN** của module **SPRING_DATA_COUCHBASE**. Trong phạm vi xây dựng tầng truy cập Couchbase bằng Spring Data, document mapping, repository, `CouchbaseTemplate` và SQL++, người học sẽ thiết kế những bất biến rõ ràng cho bucket/scope/collection, lựa chọn KV/Query/reactive, xử lý TTL, CAS, giao dịch và xây dựng khả năng đối soát — để dữ liệu liên kết **đúng khi ghi, dễ hiểu khi đọc và có thể phục hồi khi một bước thất bại**.
+This lesson belongs to the **Relationships and JOINs** chapter of the **SPRING_DATA_COUCHBASE** module. Within building a Couchbase access layer using Spring Data, document mapping, repositories, `CouchbaseTemplate`, and SQL++, you will design explicit invariants across buckets/scopes/collections, choose KV/Query/reactive paths, handle TTL, CAS, and transactions, and build reconciliation—so linked data is **accurate on write, clear on read, and recoverable when a step fails**.
 
-Các ví dụ mô tả mô hình và khả năng thường gặp của Couchbase Server/Java SDK/Spring Data Couchbase. Tên class, Transaction API, index/consistency options và hành vi association thay đổi theo phiên bản; hãy xác nhận với dependency/Server thực tế. Bài không giả định đã chạy cluster production hoặc có một bộ bảo đảm referential integrity tự động.
+Examples illustrate common Couchbase Server/Java SDK/Spring Data Couchbase patterns and capabilities. Exact class names, Transaction APIs, index/consistency options, and association behaviors vary by version; verify against your actual dependencies and Server. This lesson assumes neither a running production cluster nor automatic referential integrity guarantees.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ràng buộc giá trị document**, **duy nhất document ID**, **điều kiện truy vấn**, **optimistic concurrency**, **transaction** và **toàn vẹn tham chiếu nghiệp vụ**.
-2. Định nghĩa các invariant cho quan hệ 1:1, 1:N, N:M: tồn tại, đúng tenant, đúng trạng thái, duy nhất, quyền cập nhật và chính sách khi xóa.
-3. Chọn embedding, ID reference, business-key reference hoặc edge document theo aggregate boundary và vòng đời dữ liệu.
-4. Hiểu vì sao **check-then-write**, **check-then-delete** và nhiều mutation rời rạc có race; biết thiết kế guard/state transition, CAS, transaction hoặc workflow bù trừ phù hợp.
-5. Xây dựng uniqueness theo document ID xác định và `insert-if-absent`; nhận biết giới hạn khi một khóa nghiệp vụ cần nhiều document hoặc nhiều keyspace cùng được cập nhật.
-6. Thiết kế read path khi reference thiếu, soft-deleted, expired hoặc sai tenant; biết lúc nào nên dùng `LEFT JOIN` thay vì `INNER JOIN`.
-7. Hiểu rằng TTL, `@N1qlJoin`, GSI, `REQUEST_PLUS` và reactive API **không tự tạo foreign key/cascade/snapshot giao dịch**.
-8. Tạo quy trình migration, reconciliation, metrics và integration test để phát hiện và khắc phục mối quan hệ hỏng có kiểm soát.
+1. Distinguish **document value validation**, **document ID uniqueness**, **query predicates**, **optimistic concurrency**, **transactions**, and **business referential integrity**.
+2. Define invariants for 1:1, 1:N, and N:M relationships: existence, tenant alignment, valid state, uniqueness, update permissions, and deletion policies.
+3. Choose embedding, ID references, business-key references, or edge documents based on aggregate boundaries and data lifecycles.
+4. Explain why **check-then-write**, **check-then-delete**, and disconnected mutations suffer races; design guard/state transitions, CAS, transactions, or compensating workflows accordingly.
+5. Enforce uniqueness via deterministic document IDs and `insert-if-absent`; recognize limits when business keys span multiple documents or keyspaces.
+6. Design read paths for missing, soft-deleted, expired, or cross-tenant references; know when to use `LEFT JOIN` instead of `INNER JOIN`.
+7. Understand that TTL, `@N1qlJoin`, GSIs, `REQUEST_PLUS`, and reactive APIs **do not automatically create foreign keys, cascades, or transactional snapshots**.
+8. Build migration, reconciliation, metrics, and integration tests to detect and repair broken links safely.
 
-## 2. Phạm vi dữ liệu: các collection độc lập
+## 2. Data Scope: Independent Collections
 
-Giả sử bucket `commerce` và các scope:
+Assume the `commerce` bucket and scopes:
 
 ```text
 commerce
@@ -36,7 +36,7 @@ commerce
     └── relationship_events
 ```
 
-Document Customer (ID `customer::TENANT-A::42`) trong `commerce.crm.customers`:
+Customer document (ID `customer::TENANT-A::42`) in `commerce.crm.customers`:
 
 ```json
 {
@@ -49,7 +49,7 @@ Document Customer (ID `customer::TENANT-A::42`) trong `commerce.crm.customers`:
 }
 ```
 
-Document Order (ID `order::TENANT-A::1001`) trong `commerce.sales.orders`:
+Order document (ID `order::TENANT-A::1001`) in `commerce.sales.orders`:
 
 ```json
 {
@@ -67,7 +67,7 @@ Document Order (ID `order::TENANT-A::1001`) trong `commerce.sales.orders`:
 }
 ```
 
-Document Shipment (ID `shipment::TENANT-A::S-7`) trong `commerce.sales.shipments`:
+Shipment document (ID `shipment::TENANT-A::S-7`) in `commerce.sales.shipments`:
 
 ```json
 {
@@ -80,15 +80,15 @@ Document Shipment (ID `shipment::TENANT-A::S-7`) trong `commerce.sales.shipments
 }
 ```
 
-Trong một hệ thống nhiều tenant, cùng mã `ORD-1001` hoặc `C-42` có thể hợp lệ ở nhiều tenant khác nhau. Vì vậy `customerCode` và `orderNumber` không mặc nhiên là khóa duy nhất toàn hệ thống. **Document ID** chỉ nhận diện một document trong **keyspace cụ thể**; scope/collection không thể được bỏ qua khi thiết kế lookup.
+In a multi-tenant system, the same `ORD-1001` or `C-42` can be valid in different tenants. Hence `customerCode` and `orderNumber` are not globally unique keys. A **document ID** identifies one document within a **specific keyspace**; scopes and collections cannot be ignored when designing lookups.
 
-Các document `Customer`, `Order` và `Shipment` tồn tại độc lập. Ngay cả khi field `customerId` có chuỗi trông giống ID thật, việc write Order **không tự gọi** KV GET, không tự insert Customer và không tự khóa Customer khỏi bị xóa.
+`Customer`, `Order`, and `Shipment` documents exist independently. Even when `customerId` looks like a valid ID string, writing an Order **does not automatically issue** a KV GET, insert a Customer, or lock the Customer against deletion.
 
-## 3. Toàn vẹn tham chiếu là tập những bất biến phải nói rõ
+## 3. Referential Integrity Is a Set of Explicit Invariants
 
-### 3.1. “Có reference” và “reference hợp lệ” khác nhau
+### 3.1. "Has a Reference" vs. "Valid Reference"
 
-Một field:
+A field:
 
 ```json
 {
@@ -96,61 +96,61 @@ Một field:
 }
 ```
 
-có thể thỏa kiểm tra Java như `@NotBlank` nhưng vẫn không bảo đảm:
+may satisfy Java validation like `@NotBlank` yet still fail to guarantee:
 
-- Order thực sự tồn tại ở `commerce.sales.orders`.
-- Order thuộc cùng tenant với Shipment.
-- Order đang ở trạng thái cho phép tạo Shipment.
-- Order chưa bắt đầu quy trình xóa.
-- User đang thao tác có quyền tạo Shipment cho Order đó.
-- Order sẽ còn tồn tại sau thao tác ghi Shipment.
+- The Order actually exists in `commerce.sales.orders`.
+- The Order belongs to the same tenant as the Shipment.
+- The Order is in a state allowing Shipment creation.
+- The Order has not entered a deletion workflow.
+- The acting user has permission to create a Shipment for that Order.
+- The Order will still exist after writing the Shipment.
 
-Một invariant đầy đủ phải diễn đạt **tài nguyên đích, phạm vi tenant, trạng thái hợp lệ, thời điểm kiểm tra và cách ứng phó với cạnh tranh**.
+A complete invariant specifies **target resource, tenant scope, valid state, verification timing, and concurrency handling**.
 
-### 3.2. Ma trận invariant mẫu
+### 3.2. Sample Invariant Matrix
 
-| Quan hệ | Bất biến cần bảo vệ | Chính sách khi vi phạm |
+| Relationship | Invariant to Protect | Policy on Violation |
 | --- | --- | --- |
-| Order → Customer | Customer cùng tenant; Customer được phép dùng khi tạo Order | Từ chối hoặc chọn guest/snapshot theo nghiệp vụ |
-| Shipment → Order | Order tồn tại và chưa `DELETING`; Shipment cùng tenant | Không tạo Shipment; xử lý lỗi hoặc retry có điều kiện |
-| Customer 1:1 Preferences | Tối đa một preferences document cho mỗi Customer | ID xác định + KV insert-if-absent |
-| User–Team membership | Không có hai membership active cùng user/team/tenant | Edge ID xác định hoặc guard; policy cho rejoin |
-| Order → Items nhúng | `quantity > 0`, giá snapshot hợp lệ | Validate và cập nhật cùng một document Order |
-| Payment → Order | Không ghi nhận thanh toán hai lần cho cùng idempotency key | Khóa idempotency + transaction/workflow ghi |
-| Order deletion | Không làm mất dữ liệu lịch sử bắt buộc; child lifecycle rõ | RESTRICT/DETACH/CASCADE/ARCHIVE có kiểm soát |
+| Order → Customer | Customer shares tenant; allowed when Order is created | Reject or use guest/snapshot per domain rules |
+| Shipment → Order | Order exists and is not `DELETING`; Shipment shares tenant | Block Shipment; surface error or conditional retry |
+| Customer 1:1 Preferences | At most one preferences document per Customer | Deterministic ID + KV insert-if-absent |
+| User–Team membership | No two active memberships for same user/team/tenant | Deterministic edge ID or guard; rejoin policy |
+| Order → Embedded items | `quantity > 0`, valid snapshot prices | Validate and update within single Order document |
+| Payment → Order | Never record payment twice for same idempotency key | Idempotency key + write transaction/workflow |
+| Order deletion | Preserve required historical data; explicit child lifecycle | Controlled RESTRICT/DETACH/CASCADE/ARCHIVE |
 
-Không dùng một chính sách “mọi reference luôn tồn tại mãi” cho tất cả quan hệ. Quan hệ lịch sử có thể cố ý giữ ID sau khi hồ sơ cá nhân bị xóa; một Shipment đang vận chuyển thường không được có Order bất hợp lệ.
+Never impose a blanket "every reference must exist forever" policy across all relationships. Historical records may intentionally retain an ID after a personal profile is purged; an active Shipment generally cannot lack a valid Order.
 
-### 3.3. Phân biệt bất biến mạnh và bất biến kiểm tra định kỳ
+### 3.3. Strong Invariants vs. Periodically Reconciled Invariants
 
-**Bất biến mạnh**: phải đúng ngay khi thao tác được công nhận thành công, ví dụ không được chấp nhận tạo Shipment cho Order đang `DELETING`.
+**Strong invariant:** must hold the moment an operation is acknowledged as succeeded—for instance, never accept creating a Shipment for a `DELETING` Order.
 
-**Bất biến cuối cùng (eventual)**: cho phép trạng thái chuyển tiếp có thể đo và sửa, ví dụ một read model `shipmentCount` cập nhật chậm sau sự kiện tạo Shipment.
+**Eventual invariant:** permits measurable, repairable transient states—for instance, a `shipmentCount` read model updating slightly after Shipment creation events.
 
-Không gọi cả hai là “toàn vẹn” mà không ghi SLA. Nếu một giao dịch tài chính đòi atomicity, không thể chỉ trả lời “sẽ có job sửa sau”; nếu một danh sách gợi ý chỉ cần dữ liệu cuối cùng, transaction nhiều document có thể là chi phí không cần thiết.
+Never lump both under "integrity" without stating SLAs. When a financial transaction demands atomicity, "a job will fix it later" is unacceptable; when a recommendation list only needs eventual accuracy, multi-document transactions add needless cost.
 
-## 4. Bảng trách nhiệm: Couchbase bảo đảm gì, ứng dụng phải làm gì?
+## 4. Responsibility Matrix: What Couchbase Guarantees vs. What the App Must Do
 
-| Cơ chế | Có thể hỗ trợ | **Không tự bảo đảm** |
+| Mechanism | Can Support | **Does Not Guarantee Automatically** |
 | --- | --- | --- |
-| KV document ID | Tra/ghi document theo khóa cụ thể; `insert` phát hiện ID đã tồn tại | Unique theo business key khác ID; foreign key giữa collection |
-| Schema validation trong Java | Kiểu dữ liệu và quy tắc field ở những writer dùng validator | Mọi writer/CLI/import đều tuân thủ; document đích tồn tại |
-| Secondary/Global Secondary Index | Tìm nhanh theo field, lọc, sort/join theo query | Unique constraint thường dùng như hệ quan hệ; ngăn xóa parent |
-| SQL++ `JOIN`/`NEST` | Kết hợp document theo ID hoặc điều kiện JSON | Tạo, sửa, xóa hay kiểm chứng reference khi ghi |
-| `@N1qlJoin` | Khai báo quy tắc tải associated entities trong Spring Data | JPA-style cascade, foreign key, transaction mặc định |
-| CAS/`@Version` | Phát hiện ghi cạnh tranh trên document đang sửa | Atomic invariant xuyên nhiều document |
-| Couchbase transactions | Atomic commit/rollback cho các thao tác tham gia transaction trong phạm vi hỗ trợ | Mọi writer bên ngoài transaction tự tuân thủ business invariant |
-| TTL | Làm document hết hạn theo chính sách | Xóa các reference trỏ tới document, giữ lịch sử chính xác |
-| GSI scan consistency | Kiểm soát yêu cầu độ mới của index đối với một query | Snapshot transaction cho nhiều request, FK/uniqueness |
-| Reconciliation job | Phát hiện/sửa trường hợp lệch theo policy | Đảm bảo không có trạng thái lệch trước khi job chạy |
+| KV document ID | Reading/writing by exact key; `insert` detects existing ID | Uniqueness on non-ID business keys; cross-collection foreign keys |
+| Java schema validation | Types and field rules across writers using the validator | Compliance by external writers/CLI/imports; target existence |
+| Secondary / GSI indexes | Fast field search, filtering, query sorting/joining | Relational-style unique constraints; blocking parent deletion |
+| SQL++ `JOIN`/`NEST` | Combining documents by ID or JSON conditions | Creating, updating, deleting, or validating references on write |
+| `@N1qlJoin` | Declaring association fetch rules in Spring Data | JPA-style cascades, foreign keys, default transactions |
+| CAS / `@Version` | Detecting concurrent edits on the document being written | Atomic invariants spanning multiple documents |
+| Couchbase transactions | Atomic commit/rollback across participating operations in scope | Writers outside transactions obeying business invariants |
+| TTL | Expiring documents per policy | Cleaning incoming references or preserving historical truth |
+| GSI scan consistency | Controlling index freshness requirements for one query | Multi-request transaction snapshots, FKs, or uniqueness |
+| Reconciliation jobs | Detecting/fixing drift per policy | Zero drift before the job runs |
 
-**Giới hạn quan trọng:** Một document ID duy nhất trong một collection là thuộc tính lưu trữ hữu ích, nhưng không đại diện cho “unique business key” nếu ứng dụng cho phép nhiều ID khác nhau chứa cùng `customerCode`.
+**Critical boundary:** a unique document ID inside a collection is a useful storage property, yet does not enforce a "unique business key" if writers can insert two different IDs containing the same `customerCode`.
 
-## 5. Đặt ranh giới aggregate trước khi chọn phương thức JOIN
+## 5. Set Aggregate Boundaries Before Choosing a JOIN Method
 
-### 5.1. Khi quan hệ có vòng đời chung: ưu tiên xem xét embedding
+### 5.1. Shared Lifecycle: Consider Embedding First
 
-Nếu Order có vài `items` gắn với đúng một hóa đơn, snapshot giá/số lượng cần được lưu và thay đổi cùng Order, mô hình nhúng thường đơn giản:
+If an Order has a few `items` tied strictly to one invoice, with price/quantity snapshots changing alongside the Order, embedding is straightforward:
 
 ```json
 {
@@ -161,20 +161,20 @@ Nếu Order có vài `items` gắn với đúng một hóa đơn, snapshot giá/
 }
 ```
 
-Khi cập nhật Order bằng một mutation có CAS, các item nhúng nằm **trong cùng một document**. Không cần JOIN để đọc; một bất biến như “số lượng từng item phải dương” có thể được kiểm tra trước khi replace document.
+When updating the Order via a CAS-protected mutation, embedded items reside **inside the same document**. No JOIN is needed to read them; invariants like "every item quantity must be positive" are validated right before replacing the document.
 
-**Nhưng embedding không phù hợp với mọi quan hệ:**
+**Yet embedding does not fit every relationship:**
 
-- Mảng tăng không giới hạn khiến document lớn, contention hoặc nhiều lần ghi lại.
-- Child có vòng đời/TTL khác hẳn parent.
-- Child được truy cập độc lập, cần phân trang hoặc thay đổi thường xuyên.
-- Nhiều parent cùng tham chiếu một entity dùng chung.
+- Unbounded arrays cause oversized documents, contention, and heavy rewrites.
+- Children have a vastly different lifecycle or TTL from the parent.
+- Children are accessed independently, need pagination, or mutate frequently.
+- Multiple parents share references to a single entity.
 
-### 5.2. Khi vòng đời độc lập: dùng ID reference
+### 5.2. Independent Lifecycles: Use ID References
 
-Shipment thường có ID, trạng thái giao hàng, sự kiện và retention riêng. `Shipment.orderId` là một liên kết giữa document độc lập, thuận tiện truy vấn child nhưng **đưa trách nhiệm kiểm tra Order tồn tại sang tầng ứng dụng**.
+Shipments typically carry their own IDs, delivery states, events, and retention. `Shipment.orderId` links two independent documents, making child queries convenient while **shifting Order existence checks onto the application layer**.
 
-Một đường đọc:
+One read path:
 
 ```text
 Order (ID o1)
@@ -184,11 +184,11 @@ Order (ID o1)
 Shipments (s1, s2, ...)
 ```
 
-và một đường ghi có thể khác. API đọc danh sách Shipment dùng index theo `tenantId/orderId`; API tạo Shipment cần xác định parent có hợp lệ **tại thời điểm ghi**.
+and the write path can differ. The Shipment list API uses an index on `tenantId/orderId`; the Shipment creation API must verify the parent is valid **at write time**.
 
-### 5.3. Business key khác document ID
+### 5.3. Business Keys vs. Document IDs
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -199,9 +199,9 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-dùng **business key**. Nếu Customer bị trùng cặp `(tenantId, customerCode)`, một Order có thể match nhiều Customer. Nếu Customer đổi mã, Order cũ có thể không match.
+uses a **business key**. If Customers duplicate `(tenantId, customerCode)`, one Order can match multiple Customers. If a Customer changes code, older Orders stop matching.
 
-Nếu Order lưu `customerId`:
+If Order stores `customerId`:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -211,19 +211,19 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-thì lookup theo ID cụ thể có thể rõ hơn; nhưng ID vẫn có thể sai tenant, đã xóa hoặc thuộc một collection khác. Chọn ID reference thường giúp quản lý danh tính ổn định hơn, **không tự tạo toàn vẹn tham chiếu**.
+key lookups are more explicit; yet the ID can still be wrong-tenant, deleted, or in another collection. Choosing ID references helps stabilize identity management, **without creating automatic referential integrity**.
 
-## 6. Tạo ID xác định để bảo vệ uniqueness một quan hệ
+## 6. Deterministic IDs to Protect Uniqueness of a Relationship
 
-### 6.1. Một Customer Preferences cho mỗi Customer
+### 6.1. One Customer Preferences per Customer
 
-Giả sử mỗi Customer có tối đa một Preferences document trong `crm.customer_preferences`. Một thiết kế ID:
+Suppose each Customer has at most one Preferences document in `crm.customer_preferences`. An ID scheme:
 
 ```text
 customer-preferences::<tenantId>::<customerId-encoded>
 ```
 
-Mọi writer phải tạo cùng ID khi cùng một Customer. Khi tạo mới, dùng **KV insert-if-absent**, không dùng `upsert` để “thử tạo nếu chưa có”:
+Every writer must derive the identical ID for the same Customer. On creation, use **KV insert-if-absent**, never `upsert` to "create if missing":
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -236,44 +236,44 @@ public boolean createPreferencesOnce(
         JsonObject data) {
     try {
         preferences.insert(preferencesId, data);
-        return true; // Trước đó chưa có document với ID này.
+        return true; // No document existed with this ID previously.
     } catch (DocumentExistsException alreadyExists) {
         return false;
     }
 }
 ```
 
-Mẫu này bảo vệ tính duy nhất **của document ID trong đúng collection** khi mọi writer dùng chung quy tắc ID. Nó không kiểm tra Customer còn tồn tại hoặc cùng tenant; phần đó cần thêm bất biến/validation và ranh giới thao tác phù hợp.
+This pattern protects **document ID uniqueness inside that collection** as long as all writers follow the ID rule. It does not check whether Customer exists or shares the tenant; add invariants/validation and operation boundaries for those.
 
-### 6.2. Canonicalization là một phần của ràng buộc
+### 6.2. Canonicalization Is Part of the Constraint
 
-Nếu ID được tạo từ `customerCode` hoặc email, hãy quy định:
+If IDs derive from `customerCode` or email, specify:
 
-- Kiểu dữ liệu: `"042"` có khác `42` hoặc `"42"` không?
-- Cách xử lý chữ hoa/thường, khoảng trắng và Unicode.
-- Tenant là thành phần bắt buộc của phạm vi duy nhất hay không.
-- Chuỗi phân cách có thể xuất hiện trong dữ liệu gốc không?
-- Có cần hash một business key nhạy cảm để tránh lộ PII qua document ID/log không?
-- Khi business key đổi, ID có thay theo hay nên dùng surrogate ID ổn định?
+- Data types: does `"042"` differ from `42` or `"42"`?
+- Casing, whitespace, and Unicode normalization.
+- Whether tenant is mandatory in the uniqueness scope.
+- Whether delimiters can appear inside raw input values.
+- Whether sensitive business keys must be hashed to avoid leaking PII in document IDs or logs.
+- When business keys change, should the ID change or remain a stable surrogate ID?
 
-Không ghép chuỗi `tenant + ":" + code` tùy tiện nếu có nguy cơ hai cặp khác nhau tạo cùng ID. Cần encoding chuẩn hoặc schema ID rõ ràng, kiểm thử collision và chính sách đổi phiên bản.
+Never concatenate `tenant + ":" + code` naively if two distinct pairs could collide onto the same ID. Use explicit encoding or ID schemas, collision tests, and versioning rules.
 
-### 6.3. Guard/claim document cho uniqueness theo business key
+### 6.3. Guard / Claim Documents for Business-Key Uniqueness
 
-Nếu Customer có ID ngẫu nhiên nhưng vẫn phải unique theo `(tenantId, customerCode)`, có thể thiết kế **claim** ở một keyspace:
+If Customers use random IDs yet `(tenantId, customerCode)` must be unique, you can maintain a **claim** in a keyspace:
 
 ```text
 customer-code::<tenantId>::<normalizedCustomerCode>
     -> customerId
 ```
 
-Một writer phải chiếm quyền sử dụng claim bằng `insert-if-absent`. Nhưng **chỉ insert claim rồi insert Customer ở hai lệnh rời rạc** sẽ có failure window: claim tồn tại mà Customer chưa được tạo, hoặc Customer được tạo nhưng claim chưa cập nhật. Cần transaction được hỗ trợ hoặc workflow có trạng thái, idempotency và reconciliation.
+A writer claims the key via `insert-if-absent`. However, **inserting a claim and then inserting the Customer in two separate commands** opens a failure window: the claim may exist without a Customer, or vice versa. Use supported transactions or stateful workflows with idempotency and reconciliation.
 
-Nếu dùng claim, mọi writer (API, import, event consumer, migration) phải tuân thủ cùng giao thức. Một writer bỏ qua claim vẫn có thể tạo Customer duplicate.
+When using claims, every writer (APIs, imports, event consumers, migrations) must obey the protocol. A single writer bypassing claims can still create duplicate Customers.
 
-## 7. Ranh giới check-then-write: TOCTOU không biến mất vì có `findById`
+## 7. Check-Then-Write Boundaries: TOCTOU Does Not Vanish with `findById`
 
-Đây là lỗi thường gặp:
+This is a common bug:
 
 ```java
 SalesOrder parent = orderRepository.findById(orderId)
@@ -286,14 +286,14 @@ if (!"PAID".equals(parent.getState())) {
 shipmentRepository.save(new Shipment(orderId, trackingNumber));
 ```
 
-Đoạn trên là **giả mã service rút gọn**, không phải một phương thức đang có sẵn để sao chép nguyên vào production. Nó cho thấy hai thao tác độc lập:
+This is **abbreviated service pseudocode**, not a production-ready method to copy verbatim. It shows two independent operations:
 
-1. Đọc Order, kiểm tra trạng thái.
-2. Ghi Shipment.
+1. Read Order, validate state.
+2. Write Shipment.
 
-Giữa hai bước, luồng khác có thể bắt đầu xóa Order hoặc chuyển trạng thái Order sang `CANCELLED`.
+Between the two steps, another thread can start deleting the Order or transition it to `CANCELLED`.
 
-### 7.1. Dòng thời gian race
+### 7.1. Race Timeline
 
 ```text
 T1  Service A: GET Order -> PAID
@@ -301,24 +301,24 @@ T2  Service B: Order PAID -> DELETING
 T3  Service A: INSERT Shipment
 T4  Service B: DELETE Order
 ---------------------------------
-Kết quả: Shipment trỏ Order không còn hợp lệ
+Result: Shipment points to an Order that is no longer valid
 ```
 
-Check trước khi write là một biện pháp cần thiết nhưng **không đủ nếu writer/delete cạnh tranh không có giao thức chung**.
+Checking before writing is necessary yet **insufficient when competing creators and deleters lack a shared protocol**.
 
-### 7.2. Hai lựa chọn hợp lệ
+### 7.2. Two Valid Design Choices
 
-**A. Bất biến mạnh:** thiết kế một guard/state transition chung và đảm bảo cả creator lẫn deleter tham gia cùng cơ chế đồng bộ, có thể sử dụng transaction hoặc optimistic conflict theo phạm vi hỗ trợ.
+**A. Strong invariant:** design a shared guard/state transition and ensure both creators and deleters participate in the same synchronization mechanism, using transactions or optimistic conflicts where supported.
 
-**B. Eventual invariant:** chấp nhận trạng thái Shipment `PENDING`, không công bố là hợp lệ cho tới khi xác nhận parent; nếu parent bị xóa, workflow bù trừ/đối soát phải hủy hoặc xử lý Shipment.
+**B. Eventual invariant:** accept a `PENDING` Shipment state, withholding publication until parent confirmation; if the parent was deleted, compensating/reconciliation workflows cancel or clean up the Shipment.
 
-Không gắn nhãn “atomic” cho lựa chọn B. Cũng không gọi A là an toàn chỉ vì viết một lần `@Transactional` nếu transaction manager/runtime không được cấu hình đúng hoặc một bên vẫn ghi trực tiếp ngoài giao thức.
+Never label option B "atomic." Nor should you call option A safe merely from slapping `@Transactional` on a method if the transaction manager/runtime is misconfigured or another writer bypasses the protocol.
 
-## 8. Giao thức tạo child có parent guard
+## 8. Child Creation Protocol with a Parent Guard
 
-### 8.1. Trạng thái parent là tín hiệu của vòng đời
+### 8.1. Parent State as a Lifecycle Signal
 
-Một Order có thể có:
+An Order may carry:
 
 ```json
 {
@@ -328,54 +328,54 @@ Một Order có thể có:
 }
 ```
 
-Trong quy tắc nghiệp vụ:
+Under domain rules:
 
-- Chỉ tạo Shipment khi `relationState = "OPEN"`.
-- Quá trình xóa/đóng Order trước tiên chuyển `relationState` thành `CLOSING`.
-- Sau khi đã chặn tạo Shipment mới theo **giao thức chung**, hệ thống mới xử lý các Shipment còn lại và hoàn tất trạng thái `CLOSED`/xóa.
+- Create Shipments only when `relationState = "OPEN"`.
+- Order deletion/closure first transitions `relationState` to `CLOSING`.
+- Only after blocking new Shipments via the **shared protocol** does the system process remaining Shipments and complete `CLOSED`/deletion.
 
-Trường `childGeneration` là một cách mô hình hóa phiên bản giai đoạn quan hệ; không phải chức năng Couchbase cung cấp tự động. Nếu người viết child chỉ **đọc** `relationState` rồi ghi độc lập, race vẫn còn.
+`childGeneration` is one way to model relationship phase versioning; Couchbase does not supply it automatically. If child writers merely **read** `relationState` and write independently, the race persists.
 
-### 8.2. Bắt buộc có điểm xung đột chung khi cần bất biến mạnh
+### 8.2. Shared Contention Point Required for Strong Invariants
 
-Một giao thức mạnh hơn có thể dùng transaction:
+A stronger protocol can use transactions:
 
 ```text
 CREATE SHIPMENT TRANSACTION
-  - Đọc Order
-  - Xác minh tenant + relationState == OPEN
-  - Cập nhật guard/version trên Order
-  - Insert Shipment với ID xác định
+  - Read Order
+  - Verify tenant + relationState == OPEN
+  - Update guard/version on Order
+  - Insert Shipment with deterministic ID
 
 CLOSE ORDER TRANSACTION
-  - Đọc Order
-  - Cập nhật guard/version từ OPEN -> CLOSING
+  - Read Order
+  - Update guard/version from OPEN -> CLOSING
   - Commit
 ```
 
-Khi hai thao tác cạnh tranh thực sự cùng cập nhật một guard document trong transaction, cơ chế kiểm soát xung đột có thể phát hiện/đẩy một thao tác phải retry, thay vì hai bên chỉ đọc trạng thái rồi ghi ở hai document độc lập. Cần xem khả năng transaction và exception/retry thực tế của Couchbase version.
+When both competing operations modify the same guard document inside transactions, conflict detection forces one side to retry instead of allowing blind concurrent writes on separate documents. Check your Couchbase version's actual transaction behavior and retry/exception semantics.
 
-**Lưu ý cốt lõi:** Một transaction chỉ **đọc** Order rồi **ghi** Shipment chưa chắc đã ngăn toàn bộ race phantom nếu luồng delete/child insert không tạo xung đột hoặc không cùng tuân thủ giao thức. Phải thiết kế protocol và kiểm thử concurrency, không chỉ dựa vào tên API.
+**Core note:** A transaction that merely **reads** Order and **writes** Shipment may fail to prevent phantom races if deletion and child creation do not contend on a shared guard or skip the protocol. Design the protocol and run concurrency tests—never rely on API names alone.
 
-### 8.3. Idempotency khi retry
+### 8.3. Idempotency on Retries
 
-Insert Shipment nên gắn một ID/idempotency key ổn định từ yêu cầu nghiệp vụ:
+Shipment creation should carry a deterministic ID/idempotency key from the business request:
 
 ```text
 shipment::<tenantId>::<shipmentRequestId>
 ```
 
-Nếu transaction hoặc network timeout khiến client không chắc commit đã xảy ra, retry cùng ID có thể giúp không sinh hai Shipment mới. Nhưng hãy phân biệt:
+If a transaction or network timeout leaves the client unsure whether commit succeeded, retrying with the same ID prevents creating duplicate Shipments. Still, distinguish:
 
-- Retry **cùng lệnh nghiệp vụ**: nhận diện duplicate đã xử lý, trả kết quả tương ứng.
-- Hai yêu cầu nghiệp vụ **khác nhau**: có thể tạo hai Shipment hợp lệ.
-- Trùng ID nhưng payload khác: phải báo conflict, không âm thầm ghi đè.
+- Retrying the **same business command**: recognize the processed duplicate and return its outcome.
+- Two **distinct business commands**: can create two valid Shipments.
+- Same ID with a **different payload**: report a conflict—never silently overwrite.
 
-`insert-if-absent` có thể bảo vệ duplicate ID, còn logic kết quả idempotent phải kiểm chứng payload và trạng thái do ứng dụng định nghĩa.
+`insert-if-absent` guards duplicate IDs, while application-level idempotency logic must verify payloads and states.
 
-## 9. Tạo quan hệ 1:N và xóa Order: RESTRICT không thể chỉ là một SELECT COUNT
+## 9. 1:N Creation and Order Deletion: RESTRICT Cannot Be Just a SELECT COUNT
 
-Một đề xuất đơn giản:
+A naive proposal:
 
 ```sql
 SELECT COUNT(1) AS shipmentCount
@@ -384,92 +384,92 @@ WHERE s.tenantId = "TENANT-A"
   AND s.orderId = "order::TENANT-A::1001";
 ```
 
-Rồi:
+followed by:
 
 ```text
 if shipmentCount == 0:
     delete Order
 ```
 
-Sai lầm nằm ở **khoảng giữa**: một Shipment có thể được insert ngay sau khi query đếm trả 0. GSI lag còn có thể làm query theo field chưa thấy Shipment vừa được ghi.
+The flaw lies in **the gap between steps**: a Shipment can be inserted right after the count query returns 0. GSI lag can also hide a freshly written Shipment from field queries.
 
-### 9.1. RESTRICT theo giao thức nhiều bước
+### 9.1. Multi-Step Protocol for RESTRICT
 
-Một quy trình có thể là:
+A safer workflow:
 
-1. Đặt Order từ `OPEN` sang `CLOSING` bằng CAS/transaction với guard mà mọi writer child dùng.
-2. Khi một writer Shipment thấy `CLOSING`, nó không được insert; nếu đang có race, giao thức phải phát hiện conflict.
-3. Rà những Shipment hiện có qua đường đọc phù hợp với yêu cầu độ mới; thực hiện xử lý hoặc từ chối xóa.
-4. Chỉ sau khi xác minh không còn child bắt buộc và không có writer mới được phép, chuyển sang `CLOSED` hoặc hard delete.
-5. Nếu không xóa được, giữ trạng thái có thể phục hồi hoặc chuyển về `OPEN` theo policy đã xác định.
+1. Transition Order from `OPEN` to `CLOSING` via CAS/transaction on the guard shared by all child writers.
+2. When a Shipment writer sees `CLOSING`, it aborts insertion; if racing, the guard detects the conflict.
+3. Scan existing Shipments using a read path matching freshness needs; handle or reject deletion accordingly.
+4. Only after verifying no required children remain and no new writers are permitted, transition to `CLOSED` or hard-delete.
+5. If deletion is blocked, keep a recoverable state or revert to `OPEN` per policy.
 
-Trạng thái `CLOSING` là **business workflow**. Couchbase không tự ngăn một writer bỏ qua trạng thái; mọi đường ghi phải dùng service/protocol chung và được kiểm thử.
+`CLOSING` is a **business workflow**. Couchbase does not stop a rogue writer from ignoring that state; every write path must share the service/protocol and be tested.
 
-### 9.2. Đừng đọc GSI không chờ rồi khẳng định không còn child
+### 9.2. Never Read an Unbounded GSI and Assert Zero Children Exist
 
-Chỉ số GSI cập nhật bất đồng bộ. Đối với quyết định xóa không thể đảo ngược, một query `NOT_BOUNDED` trả 0 chưa chắc chứng minh không có Shipment vừa tạo.
+GSIs update asynchronously. For irreversible deletions, a `NOT_BOUNDED` query returning 0 does not prove no Shipment was just written.
 
-Khi cần bảo đảm mạnh, hãy dùng thiết kế giao thức guard/transaction, lựa chọn consistency thích hợp, và đối soát. `REQUEST_PLUS` có thể hỗ trợ độ mới của query index, **không tự khóa không gian predicate** để ngăn insertion mới sau khi COUNT xong.
+When strong guarantees are needed, combine guard/transaction protocols, proper consistency levels, and reconciliation. `REQUEST_PLUS` improves query index freshness, yet **does not lock predicate ranges** against new inserts after `COUNT` finishes.
 
-## 10. DETACH, CASCADE, ARCHIVE: sự lựa chọn của nghiệp vụ
+## 10. DETACH, CASCADE, ARCHIVE: Business Choices
 
-| Chính sách | Ý nghĩa | Khi dùng | Rủi ro |
+| Policy | Meaning | When Used | Risks |
 | --- | --- | --- | --- |
-| `RESTRICT` | Chặn xóa khi còn quan hệ bắt buộc | Order đang vận chuyển, resource đang dùng | Race nếu chỉ kiểm tra rồi xóa |
-| `DETACH` | Giữ child nhưng gỡ/mất reference theo quy tắc | Quan hệ tùy chọn, wishlist, saved search | Có thể làm mất khả năng truy vết |
-| `CASCADE` | Xóa hoặc đánh dấu child liên quan theo workflow | Dữ liệu phụ thuộc cùng vòng đời | Xóa nhầm dữ liệu có retention riêng; ghi dở |
-| `ARCHIVE` | Giữ snapshot/audit, hạn chế truy cập nguồn hiện hành | Hóa đơn, dữ liệu lịch sử | Chính sách PII/TTL/retention |
+| `RESTRICT` | Block deletion while required links exist | Active shipping Orders, in-use resources | Races if check-then-delete is naive |
+| `DETACH` | Keep child while clearing/invalidating reference | Optional links, wishlists, saved searches | May weaken traceability |
+| `CASCADE` | Workflow-driven delete/mark of related children | Co-lifecycle dependent data | Deleting records with independent retention; partial failures |
+| `ARCHIVE` | Keep snapshot/audit, restrict live source access | Invoices, historical records | PII, TTL, permissions, retention rules |
 
-### 10.1. CASCADE nhiều document không phải một thao tác `delete(orderId)`
+### 10.1. Multi-Document CASCADE Is Not One `delete(orderId)` Call
 
-Nếu Order có 20.000 Event, việc “xóa theo chuỗi” có thể cần nhiều đợt thao tác. Một transaction quá lớn có thể gặp giới hạn tài nguyên và thời gian; thay vì một giao dịch khổng lồ, thiết kế:
+If an Order has 20,000 Events, "cascading deletion" spans multiple batches. A single gigantic transaction hits resource and timeout limits; instead, design:
 
 ```text
 Order OPEN -> DELETING
     |
-    +--> ngừng tạo child mới theo guard
+    +--> block new child creation via guard
     |
-    +--> xử lý từng batch Shipments
-    |       +--> xử lý Event liên quan
+    +--> process Shipment batches
+    |       +--> process related Events
     |
-    +--> ghi progress/checkpoint
+    +--> persist progress/checkpoint
     |
-    +--> xác minh hoàn thành
+    +--> verify completion
     |
-    +--> Order DELETED / archive
+    +--> Order DELETED / archived
 ```
 
-Mỗi batch phải **idempotent**, có retry và kiểm tra quyền; không hard delete parent trước rồi hy vọng child sẽ tự biến mất.
+Each batch must be **idempotent**, retryable, and authorized; never hard-delete the parent upfront hoping children vanish on their own.
 
-### 10.2. Một workflow xóa không được làm lộ dữ liệu
+### 10.2. Deletion Workflows Must Never Leak Data
 
-Nếu Customer yêu cầu xóa dữ liệu cá nhân, hệ thống phải tính tới bản sao trong Order, read model, cache, event payload, logs và hệ thống khác theo chính sách áp dụng. Cơ chế “giữ snapshot lịch sử” chỉ hợp lệ nếu chính sách retention cho phép.
+When a Customer requests erasure of personal data, account for copies in Orders, read models, caches, event payloads, logs, and downstream systems per applicable rules. Retaining "historical snapshots" is valid only when retention policies permit.
 
-Không dùng `ON DELETE CASCADE` như tên gọi ngầm trong code khiến người bảo trì tưởng Couchbase tự làm thay.
+Never label code `ON DELETE CASCADE` in a way that misleads maintainers into thinking Couchbase performs cascading automatically.
 
-## 11. Khi đổi reference: update một field có thể ảnh hưởng nhiều invariant
+## 11. Changing References: Updating One Field Can Affect Multiple Invariants
 
-Giả sử Order được chuyển từ Customer C-42 sang C-99 vì hợp nhất tài khoản.
+Suppose an Order moves from Customer C-42 to C-99 due to an account merge.
 
-**Đường update không đủ an toàn:**
+**Unsafe update path:**
 
 ```java
 order.setCustomerId(newCustomerId);
 orderRepository.save(order);
 ```
 
-Nếu không kiểm chứng:
+Without checks:
 
-- `newCustomerId` có thuộc cùng tenant không?
-- Customer mới đang ACTIVE hay bị xóa mềm?
-- User có quyền thay Customer của Order đã thanh toán không?
-- Các snapshot trong Order có được đổi hay phải giữ giá trị tại thời điểm mua?
-- Một job đồng bộ đang sửa Order cùng lúc không?
-- Những read model/query theo `customerCode` có cần update không?
+- Does `newCustomerId` belong to the same tenant?
+- Is the new Customer ACTIVE or soft-deleted?
+- Is the user authorized to reassign Customer on a paid Order?
+- Should Order snapshots change or stay locked to purchase-time values?
+- Is a sync job modifying the Order concurrently?
+- Must read models or `customerCode`-based queries also update?
 
-### 11.1. CAS bảo vệ chống ghi đè cùng Order
+### 11.1. CAS Protects Against Overwriting Concurrent Order Edits
 
-Spring Data Couchbase có thể dùng `@Version` cho optimistic locking:
+Spring Data Couchbase supports `@Version` for optimistic locking:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -478,28 +478,28 @@ import org.springframework.data.annotation.Version;
 private Long version;
 ```
 
-Khi hai luồng cùng lưu một Order phiên bản cũ, optimistic locking có thể phát hiện conflict theo khả năng mapping đang dùng. Nhưng CAS/`@Version` **không tự xác nhận Customer mới hợp lệ**, cũng không sửa Preferences hoặc read model liên quan.
+When two flows save an Order from the same stale version, optimistic locking detects the conflict under supported mappings. Yet CAS/`@Version` **does not validate the new Customer**, nor does it update Preferences or related read models.
 
-Với conflict, đọc lại Order, kiểm tra quyền và quy tắc chuyển reference từ trạng thái mới, rồi retry có giới hạn hoặc trả conflict. Không chạy vòng retry mù để ép update vượt qua thay đổi nghiệp vụ của người khác.
+On conflict, re-read the Order, re-verify permissions and reference-transfer rules against the latest state, then perform bounded retries or return conflict. Never blindly retry in a loop just to force an update over someone else's business change.
 
-### 11.2. Cập nhật nhiều nguồn chân lý
+### 11.2. Updating Multiple Sources of Truth
 
-Nếu Order lưu cả `customerId` và `customerCode`, hãy chỉ rõ:
+If Order stores both `customerId` and `customerCode`, clearly define:
 
-- ID nào là **nguồn chân lý của quan hệ**.
-- `customerCode` là snapshot, alias hay field tìm kiếm hiện tại.
-- Ai/cách nào cập nhật field còn lại khi ID đổi.
-- Đọc bằng `ON KEYS` và ANSI JOIN theo `customerCode` có bắt buộc cùng kết quả không.
+- Which ID is the **authoritative relationship source**.
+- Whether `customerCode` is a snapshot, alias, or live search key.
+- Who/what updates the secondary field when the ID changes.
+- Whether `ON KEYS` reads and `customerCode` ANSI JOINs must agree.
 
-Hai reference đồng thời làm tăng rủi ro lệch dữ liệu. Nếu không có nhu cầu rõ, đừng lưu “hai nguồn sự thật” không được quản trị.
+Dual references raise drift risk. Unless clearly justified, avoid maintaining two unmanaged sources of truth.
 
-## 12. SDK transactions: hỗ trợ tính nguyên tử, không sinh bất biến tự động
+## 12. SDK Transactions: Providing Atomicity, Not Automatic Invariants
 
-Trong phiên bản Couchbase Java SDK có Transactions API, một khối transaction có thể nhóm những operation được hỗ trợ để commit/rollback cùng nhau. Dùng nó khi cần **trạng thái nhiều document thay đổi như một đơn vị**.
+In Couchbase Java SDK versions providing the Transactions API, a transaction block groups supported operations to commit or roll back together. Use it when **multiple document states must change as one unit**.
 
-### 12.1. Ví dụ luồng tạo Shipment có guard
+### 12.1. Example Guarded Shipment Creation Flow
 
-Giả mã để làm rõ các **bước nghiệp vụ bên trong transaction**:
+Pseudocode highlighting **business steps inside a transaction**:
 
 ```text
 transactions.run(context -> {
@@ -512,22 +512,22 @@ transactions.run(context -> {
 })
 ```
 
-Đây là **pseudocode**, không phải snippet Java SDK có thể compile nguyên văn. API thật yêu cầu `TransactionGetResult`, serialization, exception semantics và thao tác `context` phù hợp version.
+This is **pseudocode**, not a verbatim compilable Java SDK snippet. Real code requires `TransactionGetResult`, serialization, exception semantics, and version-appropriate `context` calls.
 
-Vì creator và deleter cùng sửa guard Order, transaction có thể bảo vệ conflict; nhưng điều kiện bắt buộc là **cả hai đường ghi đều tuân thủ** protocol. Nếu một job khác xóa Order bằng KV trực tiếp ngoài quy trình, bất biến có thể lại bị phá.
+Because both creator and deleter mutate Order's guard, transactions catch conflicts—provided **both write paths obey** the protocol. If a rogue job deletes the Order directly via KV outside the protocol, the invariant can still break.
 
-### 12.2. Quy tắc quan trọng khi thiết kế transaction
+### 12.2. Key Rules for Designing Transactions
 
-- Chỉ đưa các thao tác thật sự cần atomicity vào transaction.
-- Không thực hiện lời gọi HTTP/queue với side effect không đảo ngược rồi kỳ vọng transaction rollback được tác dụng ấy.
-- Mọi retry của transaction phải xử lý idempotency; callback có thể được thực thi lại theo chính sách SDK.
-- Không phụ thuộc side effect trong lambda transaction được chạy đúng một lần.
-- Kiểm tra các giới hạn transaction, độ bền, timeout, consistency và hành vi query trong phiên bản đang dùng.
-- Nếu có writer không tham gia transaction, cần policy/gate riêng để giữ invariant.
+- Include only operations genuinely requiring atomicity inside transactions.
+- Never invoke irreversible external HTTP/queue side effects inside a transaction expecting rollback to undo them.
+- Transaction retries must be idempotent; SDKs may re-execute the lambda on contention.
+- Never rely on side effects inside a transaction lambda running exactly once.
+- Verify transaction limits, durability, timeouts, consistency, and query behavior in your version.
+- If non-transactional writers exist, add separate gates/policies to preserve invariants.
 
-### 12.3. Có transaction chưa chắc có unique query predicate
+### 12.3. Transactions Alone Do Not Guarantee Unique Query Predicates
 
-Giả sử hai transaction cùng chạy query:
+Suppose two transactions concurrently run:
 
 ```sql
 SELECT META(c).id
@@ -536,17 +536,17 @@ WHERE c.tenantId = "TENANT-A"
   AND c.customerCode = "C-42";
 ```
 
-cả hai đều có thể thấy “chưa có record” tại thời điểm riêng, rồi insert Customer bằng **hai ID khác nhau** nếu không có điểm xung đột/quy tắc khóa chung. Không mặc định query kiểm tra vắng trong transaction là **unique constraint** cho một phạm vi predicate.
+both can observe "zero records" in isolation and then insert Customers under **two distinct IDs** if no shared lock/key rule exists. Never treat an emptiness check inside a transaction as a predicate-range **unique constraint**.
 
-Để uniqueness chắc hơn, tạo **một ID xác định hoặc claim/guard key duy nhất mà tất cả writer cùng tranh chấp**, và xử lý phần ghi nhiều document qua transaction/protocol phù hợp.
+For stronger uniqueness, use **a deterministic ID or single claim/guard key that all writers contend on**, paired with transactions/protocols for multi-document writes.
 
-## 13. Khi không thể transaction toàn quy trình: saga và outbox
+## 13. When Transactions Cannot Span Everything: Sagas and Outbox
 
-Trong hệ thống nhiều dịch vụ, một nghiệp vụ có thể tạo Order trong Couchbase, gọi cổng vận chuyển và phát sự kiện sang hệ thống khác. Transaction Couchbase không thể tự rollback một hành động bên ngoài như đã đặt lệnh giao hàng với đối tác.
+Across microservices, a business flow might create an Order in Couchbase, call a shipping carrier API, and publish events elsewhere. Couchbase transactions cannot roll back an external carrier booking already sent over HTTP.
 
-### 13.1. Chọn state machine và compensation
+### 13.1. State Machines and Compensation
 
-Ví dụ:
+Example:
 
 ```text
 Order PAID
@@ -561,11 +561,11 @@ Shipment PENDING
    +--> Partner rejected ----> Shipment FAILED / compensate
 ```
 
-Các trạng thái phải rõ nghĩa. `PENDING` không được hiển thị thành `ACTIVE` chỉ vì document đã tồn tại. Nếu mất Order giữa quá trình, cần guard/policy đã thống nhất với writer.
+States must carry clear semantics. `PENDING` must never appear as `ACTIVE` simply because the document exists. If the Order disappears mid-flow, enforce agreed guards and compensating policies across writers.
 
-### 13.2. Outbox để không “ghi DB thành công, quên phát event”
+### 13.2. Outbox to Prevent "DB Committed, Event Lost"
 
-Một thiết kế outbox có thể ghi trạng thái nghiệp vụ và event cần phát trong cùng ranh giới transaction có hỗ trợ. Worker phát event **sau commit**, theo dõi trạng thái gửi và retry.
+An outbox design persists business state and outgoing event records inside the same supported transaction boundary. A worker publishes events **after commit**, tracking delivery status and retries.
 
 ```json
 {
@@ -579,25 +579,25 @@ Một thiết kế outbox có thể ghi trạng thái nghiệp vụ và event c�
 }
 ```
 
-Consumer phải idempotent vì retry/delivery có thể xảy ra nhiều lần. Outbox không tự bảo đảm “exactly once” cho side effect bên ngoài; cần idempotency key, state reconciliation và cơ chế nhận diện đã xử lý.
+Consumers must be idempotent because retries and redeliveries happen. Outbox alone does not guarantee "exactly once" external side effects; combine idempotency keys, state reconciliation, and deduplication.
 
-### 13.3. Không nhầm eventual consistency với lỗi đã được giải quyết
+### 13.3. Do Not Confuse Eventual Consistency with Solved Failures
 
-Nếu hai document lệch trong vài giây và workflow sẽ hoàn thiện, phải có:
+When two documents temporarily diverge for seconds while a workflow finishes, define:
 
-- Trạng thái chuyển tiếp được định nghĩa.
-- SLA hoàn tất và timeout.
-- Hành vi API khi còn `PENDING`.
-- Retry/backoff và dead-letter/review.
-- Metrics về backlog và thời gian pending.
+- Explicit transitional states.
+- Completion SLAs and timeouts.
+- API behavior while `PENDING`.
+- Retry/backoff and dead-letter/review queues.
+- Metrics for backlog size and pending age.
 
-“Có event” mà không có kiểm tra hoàn tất, retry hoặc reconciliation thì chưa phải một thiết kế đảm bảo toàn vẹn có thể vận hành.
+"Having events" without completion checks, retries, or reconciliation is not an operationally sound integrity design.
 
-## 14. TTL và xóa: vòng đời reference không tự đi theo vòng đời document
+## 14. TTL and Deletion: Reference Lifecycles Do Not Follow Target Lifecycles Automatically
 
-### 14.1. Tham chiếu chết vì TTL
+### 14.1. Dead References Caused by TTL
 
-Nếu Customer có TTL 30 phút nhưng Order phải lưu 7 năm:
+If Customer has a 30-minute TTL while Orders stay 7 years:
 
 ```text
 T0 Customer created, expiry=30m
@@ -606,29 +606,29 @@ T2 Customer expired
 T3 Order still exists; customerId still present
 ```
 
-Không có hành vi Couchbase mặc định tự xóa `order.customerId` hay cascade delete Order khi Customer hết TTL. Nếu Customer có retention ngắn, Order cần snapshot/hiển thị khác theo chính sách.
+No default Couchbase behavior clears `order.customerId` or cascade-deletes Orders when Customer expires. When Customers have short retention, Orders need snapshots or policy-driven display fallbacks.
 
-### 14.2. Phân biệt “không có match” với nguyên nhân lịch sử
+### 14.2. Separate "No Match" from Historical Cause
 
-KV `DocumentNotFoundException` có thể biểu hiện khi ID chưa tồn tại, đã xóa hoặc hết hạn. Một câu `LEFT JOIN` không match cũng không tự phân biệt các trường hợp ấy. Muốn hiển thị “đã xóa” hoặc “đã hết hạn” như kết luận chắc chắn, cần audit/event/tombstone nghiệp vụ đáng tin và được phép lưu.
+KV `DocumentNotFoundException` occurs alike for never-created, deleted, and expired IDs. An unmatched `LEFT JOIN` cannot tell them apart either. To report "deleted" or "expired" truthfully, maintain reliable, policy-compliant audits, events, or business tombstones.
 
-Không bắt mọi exception thành “không tìm thấy”. Timeout, RBAC deny hoặc cluster unavailable phải được phân loại riêng.
+Never catch every exception as "not found." Timeouts, RBAC denials, and cluster outages require separate classification.
 
-### 14.3. TTL và cache/read model
+### 14.3. TTL and Caches / Read Models
 
-Một hệ thống có Customer cache/read model cần đặt câu hỏi:
+Systems with Customer caches or read models must answer:
 
-1. Khi nguồn hết TTL, cache có còn dữ liệu không?
-2. Nếu quyền xem Customer bị thu hồi, có thể trả tên cũ từ cache không?
-3. Snapshot lịch sử có hợp pháp và đúng nghĩa nghiệp vụ không?
-4. TTL của claim/guard có thể hết **trước** tài nguyên được bảo vệ không?
-5. Sau khi claim hết TTL, một writer khác có thể chiếm cùng business key và làm hai document “trùng logic” không?
+1. When the source expires via TTL, does the cache still serve data?
+2. When read access to Customer is revoked, can stale names still leak from cache?
+3. Are historical snapshots legal and semantically accurate?
+4. Can a claim/guard TTL expire **before** the protected business resource?
+5. After a claim expires, could another writer seize the same business key and create "logical duplicates"?
 
-Đặc biệt, **không gán TTL ngắn cho uniqueness guard** nếu document nghiệp vụ cần giữ key độc quyền lâu hơn. Hết hạn guard không tương đương giải phóng business key an toàn.
+In particular, **never assign short TTLs to uniqueness guards** when business documents hold exclusive keys longer. Expiring a guard does not safely release a business key.
 
-## 15. Soft delete và quá trình xóa nhiều bước
+## 15. Soft Deletes and Multi-Step Deletion Workflows
 
-### 15.1. Soft delete giữ document nhưng đổi tính hợp lệ
+### 15.1. Soft Delete Preserves the Document While Changing Validity
 
 Customer:
 
@@ -642,33 +642,33 @@ Customer:
 }
 ```
 
-vẫn có thể được KV GET hoặc SQL++ JOIN trả về. Nếu quy tắc nghiệp vụ nói “Order mới chỉ được tham chiếu Customer ACTIVE”, service phải kiểm tra `state`/`deleted` và chặn writer theo protocol. Không chỉ dựa vào document tồn tại.
+is still returned by KV GET and SQL++ JOIN. If domain rules state "new Orders may only reference ACTIVE Customers," services must check `state`/`deleted` and block writers per protocol—never rely on document existence alone.
 
-### 15.2. Tránh xóa parent trước khi xử lý child
+### 15.2. Avoid Deleting the Parent Before Processing Children
 
-Một flow được thiết kế:
+Designed flow:
 
 ```text
 Parent ACTIVE -> DELETING
     |
-    +--> từ chối child writes mới theo guard
-    +--> xử lý child batches idempotent
-    +--> ghi checkpoint
+    +--> reject new child writes via guard
+    +--> process child batches idempotently
+    +--> record checkpoint
     +--> reconcile
-    +--> Parent DELETED / archive
+    +--> Parent DELETED / archived
 ```
 
-Nếu workflow dừng giữa chừng, trạng thái `DELETING` cùng checkpoint cho phép resume. Nếu hard delete parent ngay từ đầu, một child chưa xử lý có thể thành orphan và khó xác định vì sao.
+If interrupted midway, `DELETING` plus checkpoints let workers resume safely. Hard-deleting the parent first strands unprocessed children as hard-to-diagnose orphans.
 
-### 15.3. Không giữ PII chỉ để duy trì liên kết
+### 15.3. Never Retain PII Solely to Keep a Link Alive
 
-Một Order lịch sử có thể cần giữ chứng từ nhưng không nhất thiết được giữ mọi dữ liệu cá nhân của Customer. Định nghĩa mục đích/sự cho phép của snapshot, retention, audit và policy xóa trước khi quyết định ARCHIVE.
+Historical Orders may need invoice retention without retaining every personal Customer detail. Define snapshot purpose, consent, retention, audit, and erasure rules before choosing `ARCHIVE`.
 
-`customerNameAtPurchase` hữu ích cho hóa đơn nhưng không mặc nhiên được giữ vô hạn.
+`customerNameAtPurchase` helps invoices, yet is not automatically exempt from deletion rules forever.
 
-## 16. Đường đọc khi dữ liệu liên kết không hợp lệ
+## 16. Read Paths When Linked Data Is Invalid
 
-### 16.1. `INNER JOIN` có thể làm mất parent
+### 16.1. `INNER JOIN` Can Drop Parents
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -678,11 +678,11 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = $tenantId;
 ```
 
-Nếu không tìm thấy Customer, Order có thể biến mất khỏi kết quả. Điều này chỉ đúng nếu business **muốn loại những Order không có Customer hợp lệ**.
+If Customer is missing, Order drops out. This is valid only when business rules explicitly **exclude Orders lacking a valid Customer**.
 
-Với danh sách giao dịch đã thanh toán, việc mất Order vì Customer hết TTL có thể làm sai báo cáo.
+For lists of paid transactions, losing Orders when Customers expire distorts financial reports.
 
-### 16.2. `LEFT JOIN` giữ parent để xử lý fallback
+### 16.2. `LEFT JOIN` Retains Parents for Fallback Handling
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -696,11 +696,11 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = $tenantId;
 ```
 
-`currentCustomerName` có thể là `MISSING` khi không match, khác field JSON chứa `NULL`. DTO phải xử lý cả hai. Không dùng dữ liệu Customer sai tenant như fallback hợp lệ.
+`currentCustomerName` evaluates to `MISSING` when unmatched, distinct from JSON `NULL`. DTOs must handle both. Never fall back to Customer data from another tenant.
 
-### 16.3. ANSI outer join và predicate phía phải
+### 16.3. ANSI Outer Joins and Right-Side Predicates
 
-Nếu Order lưu `customerCode`:
+If Order stores `customerCode`:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -713,29 +713,29 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = $tenantId;
 ```
 
-Điều kiện `c.deleted=FALSE` ở `ON` nhằm chỉ match Customer chưa xóa, **giữ Order không match**. Nếu chuyển nó xuống `WHERE`, các Order không có Customer có thể bị loại do `c.deleted` không thỏa.
+Putting `c.deleted = FALSE` in `ON` matches only non-deleted Customers while **preserving unmatched Orders**. Moving it to `WHERE` drops unmatched Orders because `c.deleted` fails.
 
-Thêm `tenantId` vào `ON` khi business key chỉ unique trong tenant. Index phục vụ JOIN không tự đóng vai trò authorization.
+Include `tenantId` in `ON` whenever business keys are tenant-scoped. JOIN indexes never act as authorization.
 
-### 16.4. Fallback phải không nói dối
+### 16.4. Fallbacks Must Not Lie
 
-Có thể dùng:
+You can write:
 
 ```sql
 IFMISSINGORNULL(
   c.displayName,
   o.customerNameAtPurchase,
-  "Thông tin khách hàng không khả dụng"
+  "Customer details unavailable"
 )
 ```
 
-nhưng chuỗi fallback **không xác định** Customer đã xóa, hết TTL hay thiếu dữ liệu. Nếu cần xác định nguyên nhân, thiết kế audit/tombstone riêng và kiểm soát quyền xem.
+yet the fallback string **does not determine** whether Customer was deleted, expired via TTL, or lacked data. When root cause must be shown, maintain dedicated audits/tombstones with proper read permissions.
 
-## 17. GSI consistency: độ mới của query không đồng nghĩa toàn vẹn mạnh
+## 17. GSI Consistency: Query Freshness Does Not Equal Strong Integrity
 
-### 17.1. KV và SQL++ qua index có độ mới khác nhau
+### 17.1. KV and Index-Backed SQL++ Have Different Freshness
 
-`findById` theo document ID thường sử dụng KV. Query:
+`findById` by document ID uses KV. Query:
 
 ```sql
 SELECT META(s).id AS shipmentId
@@ -744,25 +744,25 @@ WHERE s.tenantId = $tenantId
   AND s.orderId = $orderId;
 ```
 
-cần đường SQL++/index phù hợp. GSI duy trì bất đồng bộ với KV mutation, vì vậy một Shipment vừa ghi có thể chưa xuất hiện ngay trong query dùng index không chờ.
+needs a supporting SQL++/index path. GSIs update asynchronously from KV mutations, so newly written Shipments may temporarily miss non-waiting index queries.
 
-### 17.2. `NOT_BOUNDED`, `REQUEST_PLUS` và những gì chúng không làm
+### 17.2. `NOT_BOUNDED`, `REQUEST_PLUS`, and What They Do Not Do
 
-| Scan consistency | Mục tiêu | Không bảo đảm |
+| Scan Consistency | Goal | Does Not Guarantee |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu chờ index bắt kịp mutation mới | Không phải read-after-write chắc chắn |
-| `REQUEST_PLUS` | Chờ index bắt kịp các mutation liên quan tại thời điểm query | Không cấm writer mới tạo child sau query |
-| KV GET theo ID | Đọc document đích trực tiếp | Không chứng minh mọi document liên kết đều hợp lệ |
+| `NOT_BOUNDED` | Avoid waiting for indexes to catch up | Guaranteed read-after-write |
+| `REQUEST_PLUS` | Wait for relevant index mutations at query time | Blocking another writer from inserting children right after |
+| KV GET by ID | Read target document directly | Validity of every linked document |
 
-Ngay cả khi query `REQUEST_PLUS` vừa chứng minh “không có Shipment”, một writer khác vẫn có thể insert Shipment sau đó. Do vậy **read consistency không thể thay thế giao thức ghi/xóa chống race**.
+Even right after a `REQUEST_PLUS` query sees "zero Shipments," a concurrent writer can insert a Shipment immediately afterward. Thus **read consistency never replaces race-safe write/delete protocols**.
 
-### 17.3. Không nhầm query transaction với FK constraint
+### 17.3. Do Not Mistake Query Transactions for Foreign-Key Constraints
 
-Một transaction có thể dùng query trong phạm vi API hỗ trợ, nhưng điều đó không biến một predicate SQL++ thành constraint global áp dụng cho mọi thao tác ngoài transaction. Quy tắc cần được bảo vệ bởi writer protocol, shared guard hoặc một owner của quan hệ.
+A transaction can run queries within supported API limits, yet that does not turn a SQL++ predicate into a global constraint blocking outside writers. Invariants require shared writer protocols, guards, or a single relationship owner.
 
-## 18. Spring Data mapping và repository: phần nào được bảo vệ?
+## 18. Spring Data Mapping and Repositories: What Is Protected?
 
-### 18.1. Entity có reference và optimistic locking
+### 18.1. Entity with Reference and Optimistic Locking
 
 ```java
 import java.time.Instant;
@@ -792,13 +792,13 @@ public class SalesOrder {
     private String relationState;
     private Instant createdAt;
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@Version` có thể bảo vệ optimistic concurrency trên chính document Order theo Spring Data Couchbase được hỗ trợ; nó **không** tự thay đổi Customer/Shipment.
+`@Version` provides optimistic concurrency on the Order document itself under supported Spring Data Couchbase versions; it **does not** touch Customers or Shipments.
 
-### 18.2. Entity Shipment
+### 18.2. Shipment Entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -820,7 +820,7 @@ public class Shipment {
     private String orderNumber;
     private String state;
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
@@ -840,9 +840,9 @@ public interface ShipmentRepository
 }
 ```
 
-Đây là method truy vấn child theo field. Cần secondary index phù hợp nếu SQL++ được sử dụng. `save(shipment)` không tự xác nhận `orderId` tồn tại; service phải kiểm tra.
+This queries children by field and needs a matching secondary index for SQL++. Calling `save(shipment)` does not validate that `orderId` exists; the service must check it.
 
-### 18.3. `@N1qlJoin` là fetch mapping, không phải write constraint
+### 18.3. `@N1qlJoin` Is a Fetch Mapping, Not a Write Constraint
 
 ```java
 import java.util.List;
@@ -857,19 +857,19 @@ import org.springframework.data.couchbase.core.query.FetchType;
 private List<Shipment> shipments;
 ```
 
-**Lưu ý mapping:** Ví dụ sử dụng `orderNumber` có thật trong JSON của cả `SalesOrder` và `Shipment`, cùng `tenantId`, để khai báo ANSI JOIN theo business key. `Shipment.orderId` vẫn là tham chiếu ID chính trong mô hình; nếu lưu thêm `orderNumber` để phục vụ JOIN, ứng dụng phải đồng bộ hai field và kiểm tra uniqueness theo tenant. Khi không muốn duy trì khóa nghiệp vụ thứ hai, có thể chọn truy vấn SQL++ `JOIN ... ON KEYS s.orderId` hoặc lookup KV tường minh. Dù `on` đúng, `@N1qlJoin` vẫn chỉ **tải** association; nó không sinh FK/cascade/unique constraint và không bảo đảm query được batch.
+**Mapping note:** This example relies on `orderNumber` present in both `SalesOrder` and `Shipment` JSON alongside `tenantId` to declare a business-key ANSI JOIN. `Shipment.orderId` remains the primary ID reference in the model; if `orderNumber` is also stored for JOINs, the application must synchronize both fields and enforce per-tenant uniqueness. When avoiding a duplicate business key, prefer explicit SQL++ `JOIN ... ON KEYS s.orderId` or KV lookups. Even with valid `on`, `@N1qlJoin` only **loads** associations; it creates no FK/cascade/unique constraint and guarantees no batching.
 
-### 18.4. `CouchbaseTemplate`, repository và Java SDK cùng cần policy
+### 18.4. `CouchbaseTemplate`, Repositories, and Java SDK Must Share Policies
 
-Một ứng dụng có thể ghi Order bằng repository, ghi Shipment bằng `CouchbaseTemplate` và import Customer qua SDK. Nếu chỉ một đường ghi gọi validation nhưng đường còn lại bỏ qua, invariant không được bảo vệ.
+An app might save Orders via a repository, write Shipments via `CouchbaseTemplate`, and import Customers via the SDK. If one write path validates while another skips checks, invariants break.
 
-Đặt quy tắc tạo/sửa/xóa quan hệ ở **application service/domain service** hoặc giao thức thư viện chung mà tất cả writer phải tuân thủ. Các quyền RBAC theo collection và contract sự kiện cũng cần khớp.
+Centralize relationship create/update/delete rules in an **application/domain service** or shared protocol library obeyed by every writer, backed by matching collection RBAC and event contracts.
 
-## 19. Ví dụ service: phân biệt validation với commit bảo đảm
+## 19. Service Examples: Separating Validation from Commit Guarantees
 
-### 19.1. Validation trước khi tạo Shipment
+### 19.1. Validating Before Creating a Shipment
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public void validateNewShipment(
@@ -887,11 +887,11 @@ public void validateNewShipment(
 }
 ```
 
-Method này làm rõ điều kiện nghiệp vụ, **không** tự bảo đảm transaction hoặc chặn Order thay đổi sau khi return. Để duy trì invariant mạnh, đường lưu Shipment phải phối hợp với guard/transaction hoặc một owner xử lý tuần tự theo thiết kế.
+This clarifies domain rules, yet **does not** provide transactions or stop the Order from mutating after returning. To uphold strong invariants, Shipment persistence must coordinate with a guard/transaction or a serialized single owner.
 
-### 19.2. Tách outcome rõ ràng
+### 19.2. Separate Explicit Outcomes
 
-Một kiểu kết quả:
+Result enum:
 
 ```java
 public enum ReferenceCheckResult {
@@ -904,25 +904,25 @@ public enum ReferenceCheckResult {
 }
 ```
 
-`NOT_FOUND` không phải kết luận lịch sử “đã xóa” hay “hết TTL”. `FORBIDDEN` không nên bị chuyển thành `NOT_FOUND` trong telemetry nội bộ chỉ để đơn giản hóa, dù API công khai có thể che sự tồn tại theo policy.
+`NOT_FOUND` does not assert "deleted" or "TTL expired." Never collapse `FORBIDDEN` into `NOT_FOUND` in internal telemetry for convenience, even if public APIs mask existence per security policy.
 
-### 19.3. Không nuốt lỗi hạ tầng
+### 19.3. Never Swallow Infrastructure Errors
 
-Mẫu không nên dùng:
+Anti-pattern to avoid:
 
 ```java
 try {
     return customerRepository.findById(customerId);
 } catch (Exception anyError) {
-    return Optional.empty(); // Sai: timeout/RBAC biến thành missing.
+    return Optional.empty(); // Wrong: timeout/RBAC turns into missing.
 }
 ```
 
-Thay vào đó, phân loại lỗi đúng SDK/repository version, chỉ xử lý trạng thái không tìm thấy như một kết quả hợp lệ; timeout, permission denied hoặc serialization failure cần đi theo đường lỗi/observability thích hợp.
+Instead, classify exceptions per your SDK/repository version, treating only true not-found states as absent while routing timeouts, permission denials, and serialization errors to error/observability paths.
 
-## 20. Quan hệ nhiều–nhiều: edge document và uniqueness của membership
+## 20. Many-to-Many Relationships: Edge Documents and Membership Uniqueness
 
-User tham gia Team là quan hệ N:M. Thay vì giữ hai mảng ID mirror và phải cập nhật cả hai phía trong mọi thao tác, có thể dùng document `membership`:
+User-to-Team membership is N:M. Instead of keeping two mirrored ID arrays and updating both sides on every change, use `membership` documents:
 
 ```json
 {
@@ -936,23 +936,23 @@ User tham gia Team là quan hệ N:M. Thay vì giữ hai mảng ID mirror và ph
 }
 ```
 
-ID xác định:
+Deterministic ID:
 
 ```text
 membership::<tenantId>::<userId-encoded>::<teamId-encoded>
 ```
 
-### 20.1. Bất biến cần có
+### 20.1. Required Invariants
 
-1. User tồn tại và được phép tham gia Team.
-2. Team tồn tại, cùng tenant và đang nhận thành viên.
-3. Có tối đa một membership active theo cặp tenant/user/team.
-4. Chỉ người có quyền mới được đổi `role` hoặc `state`.
-5. Khi User/Team bị xóa, membership có chính sách `RESTRICT`, `DETACH` hoặc cleanup rõ.
+1. User exists and is permitted to join the Team.
+2. Team exists, shares the tenant, and accepts members.
+3. At most one active membership exists per tenant/user/team tuple.
+4. Only authorized actors can change `role` or `state`.
+5. When User or Team is deleted, memberships follow explicit `RESTRICT`, `DETACH`, or cleanup rules.
 
-`insert-if-absent` với ID xác định có thể tránh hai membership document cùng ID. Nhưng nếu User/Team có thể bị xóa đồng thời, creator/deleter cần giao thức bảo vệ reference như phần trên.
+`insert-if-absent` with deterministic IDs prevents duplicate membership documents for one tuple. If Users/Teams can be deleted concurrently, creators and deleters still need a reference-guard protocol as shown earlier.
 
-### 20.2. Index hai chiều
+### 20.2. Bidirectional Indexes
 
 ```sql
 CREATE INDEX ix_memberships_by_team
@@ -966,19 +966,19 @@ ON `commerce`.`sales`.`memberships`(
 );
 ```
 
-Index hỗ trợ đọc team members và user teams, **không** kiểm chứng User/Team còn tồn tại hay unique membership theo business key. Nếu association lớn, cần phân trang bằng query phù hợp; không tải vô hạn vào một List trong entity.
+These serve reading team members and user teams; they **do not** verify User/Team existence or enforce business-key uniqueness. For large associations, paginate via queries rather than loading unbounded `List` fields into entities.
 
-### 20.3. Không nhân đôi nguồn sự thật vô kiểm soát
+### 20.3. Avoid Uncontrolled Duplication of Sources of Truth
 
-Nếu ngoài Membership còn lưu `team.memberIds` và `user.teamIds`, phải xác định cái nào là nguồn chính, cái nào là read model. Cập nhật một phía rồi quên phía khác là lỗi toàn vẹn có thể kéo dài; thiết kế event/reconciliation cho bản sao.
+If `team.memberIds` and `user.teamIds` are also stored alongside Membership, designate which is authoritative and which is a read model. Updating one side and forgetting the other creates persistent integrity drift; add events and reconciliation for derived copies.
 
-## 21. Đối soát dữ liệu đã tồn tại: phát hiện, phân loại, sửa
+## 21. Reconciling Existing Data: Detect, Classify, Repair
 
-Ngay cả với một giao thức ghi tốt, dữ liệu legacy, import thủ công, migration hoặc lỗi triển khai cũ có thể tạo dangling references. Cần **reconciliation**, không chỉ kiểm tra trong endpoint hiện tại.
+Even with solid write protocols, legacy data, manual imports, migrations, or old deployment bugs can leave dangling references. **Reconciliation** is required alongside endpoint checks.
 
-### 21.1. Phát hiện Shipment thiếu Order
+### 21.1. Detecting Shipments Missing an Order
 
-Với child có `orderId`, một truy vấn kiểm toán minh họa:
+For children holding `orderId`, illustrative audit query:
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -994,9 +994,9 @@ WHERE s.tenantId = $tenantId
 LIMIT 100;
 ```
 
-Kết quả là **ứng viên orphan tại thời điểm query**, chưa chứng minh Order đã hard delete hay TTL. Cần recheck, policy và xử lý race trước khi sửa.
+Results are **orphan candidates at query time**, not proof the Order was hard-deleted or expired. Recheck via KV, apply policy, and guard against races before mutating.
 
-### 21.2. Phát hiện reference sai tenant
+### 21.2. Detecting Cross-Tenant References
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -1015,11 +1015,11 @@ WHERE s.tenantId = $tenantId
 LIMIT 100;
 ```
 
-Đây là job audit có quyền phù hợp, không phải query endpoint công khai: nó có thể đọc dữ liệu cross-tenant để phát hiện lỗi, nên cần phân quyền riêng và giới hạn log PII.
+This is a privileged audit job, not a public endpoint query: because it inspects cross-tenant errors, isolate its permissions and scrub PII from logs.
 
-### 21.3. Tạo checkpoint và kiểm soát tài nguyên
+### 21.3. Checkpointing and Resource Control
 
-Một job có thể chạy:
+A job might run:
 
 ```text
 Scan pages per tenant
@@ -1030,11 +1030,11 @@ Scan pages per tenant
   -> persist checkpoint and metrics
 ```
 
-Không chạy một query quét cả cluster không giới hạn. `LIMIT 100` không chắc giới hạn lượng index entries bị scan; dùng `EXPLAIN`/Query Profile và phân trang/checkpoint ổn định.
+Never fire an unbounded cluster-wide scan. `LIMIT 100` does not guarantee few index entries are scanned; use `EXPLAIN`/Query Profile alongside stable keyset pagination and checkpoints.
 
-### 21.4. Idempotency và không xóa nhầm
+### 21.4. Idempotency and Preventing Accidental Deletion
 
-Job nên có trạng thái ứng viên:
+Track candidate state:
 
 ```json
 {
@@ -1049,46 +1049,46 @@ Job nên có trạng thái ứng viên:
 }
 ```
 
-Nếu lúc scan thấy Order thiếu nhưng trước khi xử lý nó đã được phục hồi, phải **recheck**. Nếu Shipment đã thay `orderId`, CAS/`@Version` trên Shipment sẽ giúp tránh ghi đè kết quả mới. Job chạy lại không được làm mất tham chiếu hợp lệ.
+If an Order looked missing during scan yet was restored before repair, **recheck**. If the Shipment already updated `orderId`, CAS/`@Version` on Shipment prevents stale overwrites. Re-running the job must never wipe valid links.
 
-## 22. Migration quan hệ: dual-write và backfill phải có định nghĩa tính đúng
+## 22. Migrating Relationships: Dual-Write and Backfill Need Explicit Correctness Criteria
 
-Giả sử hệ thống cũ dùng:
+Suppose the old system used:
 
 ```text
 Order.customerCode = "C-42"
 ```
 
-hệ thống mới muốn dùng:
+and the new system moves to:
 
 ```text
 Order.customerId = "customer::TENANT-A::42"
 ```
 
-### 22.1. Quy trình chuyển đổi theo giai đoạn
+### 22.1. Phased Migration Process
 
-1. **Kiểm toán:** tìm Customer trùng `(tenantId,customerCode)`, thiếu Customer, dữ liệu mã khác kiểu hoặc khác tenant.
-2. **Định nghĩa ID:** Customer ID phải ổn định; không tự suy ID cho business key mơ hồ.
-3. **Expand schema:** Order mới ghi `customerId`; giữ `customerCode` nếu phiên bản cũ vẫn cần.
-4. **Backfill:** cập nhật Order cũ có tham chiếu rõ ràng; ghi case không giải được vào queue.
-5. **Theo dõi thay đổi trong lúc backfill:** writer/consumer có idempotency và version/checkpoint để không làm mất update mới.
-6. **Đối chiếu:** so dữ liệu giải quan hệ qua ANSI JOIN cũ và `ON KEYS` mới trên mẫu đại diện.
-7. **Canary:** chuyển read path cho một nhóm request/tenant; giám sát not-found và cross-tenant mismatch.
-8. **Contract:** chỉ bỏ `customerCode`/index cũ khi các writer, reader và job legacy đã chuyển xong và có đường rollback.
+1. **Audit:** find duplicate `(tenantId,customerCode)` Customers, missing Customers, type mismatches, and cross-tenant codes.
+2. **Define IDs:** Customer IDs must be stable; never guess IDs for ambiguous business keys.
+3. **Expand schema:** new Orders write `customerId` while keeping `customerCode` if older versions still read it.
+4. **Backfill:** populate old Orders with unambiguous links; route unresolvable cases to a review queue.
+5. **Track concurrent changes during backfill:** writers/consumers use idempotency and versions/checkpoints so fresh updates are not overwritten.
+6. **Reconcile:** compare results between legacy ANSI JOINs and new `ON KEYS` joins on representative samples.
+7. **Canary:** switch read paths for a small cohort/tenant; monitor not-found rates and cross-tenant mismatches.
+8. **Contract:** drop `customerCode`/legacy indexes only once all writers, readers, and legacy jobs have cut over with rollback criteria satisfied.
 
-### 22.2. Dual-write có thể thất bại giữa hai field/document
+### 22.2. Dual-Write Can Fail Between Two Fields or Documents
 
-Nếu hai giá trị cùng được lưu trong Order **một lần replace document**, consistency nội document dễ kiểm soát hơn so với ghi sang hai collection khác nhau. Nhưng nếu phải cập nhật thêm Customer claim/read model độc lập, vẫn có failure window hoặc cần transaction/workflow.
+Updating two fields inside Order in **one document replace** keeps intra-document consistency simple compared to writing two separate collections. When also updating an independent Customer claim or read model, failure windows remain unless coordinated via transactions or workflows.
 
-Đừng báo migration hoàn tất chỉ vì backfill chạy hết; phải kiểm tra lỗi, replay, dữ liệu mới phát sinh và một thời gian quan sát sau switch.
+Never declare migration finished just because the backfill script exited; verify error queues, replays, live writes, and a post-switch observation period.
 
-### 22.3. Đổi tenant hoặc đổi ownership là migration bảo mật
+### 22.3. Changing Tenant or Ownership Is a Security Migration
 
-Không chỉ sửa `tenantId` hoặc tiền tố ID. Chuyển entity giữa tenant ảnh hưởng RBAC, query, cache, index phạm vi, claim ID, references và audit. Cần workflow được phê duyệt và đối soát toàn bộ liên kết thay vì chỉ `repository.save` một field.
+Do not just edit `tenantId` or an ID prefix. Moving an entity across tenants impacts RBAC, queries, caches, scoped indexes, claim IDs, references, and audits. Require an approved workflow and full link reconciliation rather than a single `repository.save`.
 
-## 23. Spring Data reactive: concurrent writes và read-after-write
+## 23. Reactive Spring Data: Concurrent Writes and Read-After-Write
 
-Reactive repository giúp điều phối I/O nhưng **không tự tạo transaction** hay tuần tự hóa các writer:
+Reactive repositories schedule asynchronous I/O yet **do not create transactions** or serialize writers:
 
 ```java
 Mono<Shipment> flow = reactiveOrderRepository
@@ -1099,83 +1099,83 @@ Mono<Shipment> flow = reactiveOrderRepository
     });
 ```
 
-Đây là **giả mã minh họa** với `validateNewShipment` và biến/bean do ứng dụng định nghĩa. Việc dùng `flatMap` chỉ sắp thứ tự “đọc Order trước, lưu Shipment sau” trong pipeline này; một request khác vẫn có thể xóa/chuyển trạng thái Order song song.
+This is **illustrative pseudocode** with application-defined `validateNewShipment` and beans. `flatMap` only sequences "read Order, then save Shipment" inside this pipeline; another request can still delete or change the Order concurrently.
 
-### 23.1. Reactive cần protocol giống synchronous
+### 23.1. Reactive Needs the Same Protocol as Synchronous Code
 
-- Nếu cần invariant mạnh, dùng transaction/guard hoặc single-writer protocol phù hợp với reactive stack/version.
-- Không `subscribe()` tùy tiện trong method rồi trả success trước khi write hoàn tất.
-- Không nuốt mọi error bằng `onErrorResume(error -> Mono.empty())`; timeout/RBAC khác missing reference.
-- Giới hạn concurrency khi tạo/xóa nhiều child, xử lý cancellation và retry idempotent.
-- Theo dõi số lần ghi và result, không suy từ hoàn tất một publisher trung gian rằng cả workflow đã commit.
+- When strong invariants are required, use transactions/guards or a single-writer protocol matching your reactive stack and version.
+- Never fire-and-forget `.subscribe()` inside a handler and return success before writes complete.
+- Never swallow all errors with `onErrorResume(error -> Mono.empty())`; timeouts and RBAC denials differ from missing references.
+- Bound concurrency when creating/deleting many children, handle cancellation, and use idempotent retries.
+- Track write counts and terminal outcomes rather than assuming an intermediate publisher guarantees commit.
 
-### 23.2. Độ mới khi query child sau KV write
+### 23.2. Freshness When Querying Children After a KV Write
 
-GSI duy trì bất đồng bộ. Một reactive query SQL++ đọc child theo field ngay sau KV write có thể thấy dữ liệu tạm cũ nếu scan consistency không yêu cầu chờ. `REQUEST_PLUS`/mutation consistency có thể hữu ích trong những phiên bản hỗ trợ, nhưng **không thay thế giao thức ghi/xóa chống race**.
+GSIs update asynchronously. A reactive SQL++ query reading children by field right after a KV write may observe stale index state under non-waiting consistency. `REQUEST_PLUS`/mutation consistency helps in supporting versions, yet **never replaces race-safe write/delete protocols**.
 
-## 24. Observability và trách nhiệm của mọi writer
+## 24. Observability and Accountability Across Every Writer
 
-Một invariant chỉ tốt bằng **đường ghi yếu nhất**. Kiểm kê:
+An invariant is only as strong as **the weakest write path**. Inventory every writer:
 
-| Writer/đường thao tác | Có nguy cơ phá invariant nào? | Bằng chứng cần |
+| Writer / Path | How It Can Break Invariants | Required Evidence |
 | --- | --- | --- |
-| REST API Spring Boot | Tạo Shipment sai Order hoặc tenant | Validation, guard, integration test |
-| Batch import | Bỏ qua service, tạo ID trùng nghiệp vụ | Quy tắc ID/claim và kiểm thử import |
-| Scheduled cleanup | Xóa parent khi còn child mới | State transition, checkpoint, CAS |
-| Event consumer | Xử lý sự kiện trùng/đến muộn | Idempotency key và version |
-| Admin script | Ghi trực tiếp không qua validation | Runbook/quyền/approval/audit |
-| Migration | Đổi schema/ID nhưng thiếu backfill | Reconciliation và rollback |
-| Read model updater | Cập nhật bản sao lệch hoặc out-of-order | Source version, lag metrics |
+| Spring Boot REST API | Create Shipment for wrong Order or tenant | Validation, guards, integration tests |
+| Batch imports | Bypass service, write duplicate business IDs | ID/claim rules and import tests |
+| Scheduled cleanup | Delete parent while new child arrives | State transitions, checkpoints, CAS |
+| Event consumers | Process duplicate or late events | Idempotency keys and versions |
+| Admin scripts | Write directly bypassing validation | Runbooks, permissions, approvals, audits |
+| Migrations | Change schema/IDs without backfill | Reconciliation and rollback |
+| Read model updaters | Write drifted or out-of-order copies | Source versions, lag metrics |
 
-### 24.1. Metric gợi ý
+### 24.1. Suggested Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `reference.validation.failed` | Số yêu cầu không thỏa invariant tại write path |
-| `reference.cross_tenant_blocked` | Số lần bị chặn vì tenant mismatch |
-| `reference.guard.conflict` | Conflict CAS/transaction trên guard |
-| `reference.orphan_candidates` | Số liên kết nghi vấn từ job scan |
-| `reference.orphan_confirmed` | Số trường hợp xác nhận sau recheck |
-| `reference.repair.success` | Số repair đúng policy |
-| `reference.repair.retry` | Số lần sửa gặp conflict/tạm lỗi |
-| `relationship.workflow.pending_age` | Thời gian một workflow liên kết chưa hoàn tất |
-| `outbox.delivery.lag` | Độ trễ phát event/đối soát read model |
-| `relationship.query.missing_ratio` | Tỷ lệ lookup không match theo endpoint/loại quan hệ |
+| `reference.validation.failed` | Requests failing invariants on the write path |
+| `reference.cross_tenant_blocked` | Requests blocked due to tenant mismatch |
+| `reference.guard.conflict` | CAS/transaction conflicts on guards |
+| `reference.orphan_candidates` | Suspect links flagged by scan jobs |
+| `reference.orphan_confirmed` | Confirmed orphans after KV recheck |
+| `reference.repair.success` | Repairs completed per policy |
+| `reference.repair.retry` | Repairs hitting conflicts or transient errors |
+| `relationship.workflow.pending_age` | Age of incomplete relationship workflows |
+| `outbox.delivery.lag` | Event publish / read-model sync lag |
+| `relationship.query.missing_ratio` | Unmatched lookup rate per endpoint/link type |
 
-Không đưa raw `customerId`, `orderId` hoặc email vào tên metric label; nguy cơ cardinality cao và lộ dữ liệu. Log đủ correlation/trace ID nhưng che PII theo chính sách.
+Never place raw `customerId`, `orderId`, or emails in metric labels; cardinality explodes and PII leaks. Log correlation/trace IDs while masking PII per policy.
 
-### 24.2. Phân loại lỗi vận hành
+### 24.2. Operational Error Classification
 
-**NOT_FOUND** không có nghĩa chắc chắn EXPIRED; **FORBIDDEN** không được xem là “không tồn tại” trong báo cáo nội bộ; **UNAVAILABLE** vì timeout/query failure không phải lỗi dữ liệu; **INACTIVE** là trạng thái business dù document còn tồn tại.
+**NOT_FOUND** does not prove EXPIRED; **FORBIDDEN** must never be logged as "does not exist" internally; **UNAVAILABLE** from timeouts/query failures is not a data error; **INACTIVE** is a business state even though the document exists.
 
-Đối với API công khai, có thể chọn 404 để không tiết lộ existence theo policy, nhưng telemetry nội bộ vẫn cần phân loại an toàn và rõ.
+Public APIs may return 404 to mask resource existence per policy, while internal telemetry keeps classifications distinct and clear.
 
-## 25. Kiểm thử invariant: tập tình huống nên có trong pipeline
+## 25. Testing Invariants: Essential Pipeline Scenarios
 
-| Test | Setup | Kỳ vọng |
+| Test | Setup | Expected Outcome |
 | --- | --- | --- |
-| Create Shipment hợp lệ | Order `OPEN` cùng tenant | Tạo đúng một child |
-| Parent không tồn tại | `orderId` chưa từng được tạo | Chặn/tạo PENDING theo policy |
-| Parent khác tenant | Shipment A trỏ Order B | Chặn, không lộ dữ liệu |
-| Parent `CLOSING` | Order đang xóa | Không nhận child mới |
-| Concurrent insert cùng ID | Hai request có cùng idempotency key | Một logical operation; duplicate được phân loại |
-| Concurrent child create/delete parent | Hai writer chạy cùng lúc | Không có trạng thái “xóa thành công và child ACTIVE mồ côi” nếu invariant mạnh |
-| Customer code duplicate | Hai ID chứa cùng `tenant/code` | Claim/guard hoặc import test phát hiện |
-| Change reference với version cũ | Hai update cùng Order | CAS conflict, không overwrite |
-| Soft delete | Customer `deleted=true` | Không dùng như Customer active |
-| TTL expiry | Customer hết TTL, Order còn | Không đánh đồng với hard delete |
-| Query GSI lag | Vừa insert Shipment | Đọc theo SLA; không xóa Order từ một count stale |
-| LEFT JOIN missing | Order thiếu Customer | Giữ Order theo contract |
-| INNER JOIN missing | Order thiếu Customer | Biết Order bị loại theo semantics |
-| Index missing/offline | Query link qua field | Báo lỗi/query plan, không quy thành no reference |
-| Outbox retry | Event được phát/nhận lại | Consumer idempotent |
-| Reconcile race | Parent được phục hồi giữa scan và repair | Recheck + CAS, không detach sai |
-| Legacy writer bypass | Import thử bỏ guard | Bị chặn bằng quyền/quy trình hoặc phát hiện qua audit |
-| Reactive cancellation | Client hủy request | Không báo success không có commit; workflow có recover |
+| Valid Shipment creation | `OPEN` Order, same tenant | Exactly one child created |
+| Missing parent | `orderId` never created | Blocked or `PENDING` per policy |
+| Cross-tenant parent | Tenant A Shipment pointing to Tenant B Order | Blocked, zero data leaked |
+| `CLOSING` parent | Order mid-deletion | Rejects new children |
+| Concurrent insert with same ID | Two requests sharing idempotency key | One logical operation; duplicate classified |
+| Concurrent child create / parent delete | Both writers run simultaneously | Never "parent deleted with orphaned ACTIVE child" under strong invariants |
+| Duplicate customer code | Two IDs sharing `tenant/code` | Caught by claim/guard or import test |
+| Stale-version reference update | Two updates on same Order | CAS conflict, no lost update |
+| Soft delete | Customer `deleted=true` | Rejected as active Customer |
+| TTL expiry | Customer expires, Order remains | Never conflated with hard delete |
+| GSI query lag | Freshly inserted Shipment | Read per SLA; never delete Order from stale count |
+| `LEFT JOIN` missing | Order missing Customer | Preserves Order per contract |
+| `INNER JOIN` missing | Order missing Customer | Confirms Order drops per semantics |
+| Index missing/offline | Field-based link query | Surfaces plan/query error, not missing reference |
+| Outbox retry | Redelivered event | Idempotent consumer |
+| Reconcile race | Parent restored between scan and repair | Recheck + CAS prevents false detach |
+| Legacy writer bypass | Import skipping guard | Blocked by RBAC/process or caught by audit |
+| Reactive cancellation | Client cancels request | Never reports success without commit; workflow recovers |
 
-### 25.1. Kiểm thử concurrency phải tạo race có kiểm soát
+### 25.1. Concurrency Tests Must Induce Controlled Races
 
-Chỉ một unit test tuần tự “Order tồn tại → save Shipment” không chứng minh đúng khi có concurrent delete. Dùng integration test với barrier/coordination phù hợp để buộc hai luồng:
+A sequential unit test "Order exists → save Shipment" proves nothing about concurrent deletes. Use integration tests with synchronization barriers to force interleaving:
 
 ```text
 Worker A: validate/prepare Shipment
@@ -1187,58 +1187,58 @@ Worker B: close/delete Order
 Worker A: attempt insert/commit
 ```
 
-Kiểm tra kết quả cuối, transaction conflicts, retry và state của guard. Không chạy test phá hoại này trên production.
+Verify final state, transaction conflicts, retries, and guard state. Never run destructive concurrency tests in production.
 
-### 25.2. Test thay version không chỉ compile
+### 25.2. Version Upgrades Need More Than Compilation
 
-Khi nâng Couchbase Server/Spring Data/SDK, kiểm tra:
+When upgrading Couchbase Server, Spring Data, or the SDK, verify:
 
-- Mapping `@Version` và CAS có còn đúng.
-- SQL++ generated từ repository và `@N1qlJoin` có thay đổi không.
-- Transaction API, retry và exception types.
-- Scope/collection/TTL mapping.
-- `EXPLAIN` và Query Profile của những query kiểm toán.
-- Quyền RBAC, service account và writer ngoài framework.
+- `@Version` and CAS mapping still behave accurately.
+- SQL++ generated by repositories and `@N1qlJoin` did not shift unexpectedly.
+- Transaction APIs, retries, and exception classes.
+- Scope/collection/TTL mappings.
+- `EXPLAIN` and Query Profile on audit queries.
+- RBAC roles, service accounts, and non-framework writers.
 
-## 26. Bài thực hành: xây và kiểm chứng một invariant Shipment → Order
+## 26. Hands-On Exercise: Building and Verifying a Shipment → Order Invariant
 
-**Môi trường:** bucket/scope/collection thử nghiệm của Couchbase, Spring Data Couchbase và Java SDK bản được hỗ trợ, tài khoản có quyền thích hợp. Các thao tác xóa/TTL và test race chỉ thực hiện trong lab.
+**Environment:** Test Couchbase bucket/scope/collection, supported Spring Data Couchbase and Java SDK versions, and authorized credentials. Run deletions, TTL tests, and race tests strictly in a lab.
 
-### Bước 1 — Tạo contract nghiệp vụ
+### Step 1 — Write the Business Contract
 
-Viết rõ:
+Define explicitly:
 
 ```text
-INVARIANT: Shipment.orderId bắt buộc tham chiếu Order hợp lệ
-SCOPE: cùng tenant
-STATE: Order.relationState phải OPEN khi tạo child
-UNIQUENESS: shipmentRequestId không tạo duplicate shipment
-DELETE: Order chuyển CLOSING trước khi cleanup
-FAILURE: timeout != not found; retry idempotent
-VALIDATION: tạo Order và Shipment phải theo protocol chung
+INVARIANT: Shipment.orderId must reference a valid Order
+SCOPE: same tenant
+STATE: Order.relationState must be OPEN when creating a child
+UNIQUENESS: shipmentRequestId must not create duplicate shipments
+DELETE: Order transitions to CLOSING before cleanup
+FAILURE: timeout != not found; idempotent retries
+VALIDATION: Order and Shipment creation must follow the shared protocol
 ```
 
-Chọn mức bảo đảm:
+Pick the guarantee level:
 
-- **Strong**: cần guard/transaction hoặc cơ chế writer coordination có kiểm chứng.
-- **Eventual**: có `PENDING`, reconciliation SLA và không public child trước khi hợp lệ.
+- **Strong:** requires verified guards/transactions or writer coordination.
+- **Eventual:** uses `PENDING`, reconciliation SLAs, and withholds publishing until valid.
 
-Không trộn hai mức bảo đảm trong cùng contract.
+Never mix both guarantee levels ambiguously inside one contract.
 
-### Bước 2 — Tạo dữ liệu lab
+### Step 2 — Create Lab Data
 
-Tạo:
+Create:
 
-- Order `order::TENANT-A::1001`, `relationState=OPEN`.
-- Order `order::TENANT-A::1002`, `relationState=CLOSING`.
-- Một Order tenant B có cùng `orderNumber` nhưng ID khác.
-- Một Shipment hợp lệ của Order 1001.
-- Một Shipment cố tình tham chiếu ID Order không tồn tại (chỉ để chạy audit).
-- Hai request cùng `shipmentRequestId`.
+- Order `order::TENANT-A::1001` with `relationState=OPEN`.
+- Order `order::TENANT-A::1002` with `relationState=CLOSING`.
+- A Tenant B Order sharing the same `orderNumber` under a different ID.
+- A valid Shipment for Order 1001.
+- A Shipment intentionally referencing a non-existent Order ID (for audit testing only).
+- Two requests carrying the same `shipmentRequestId`.
 
-### Bước 3 — Quan sát lỗi check-then-write
+### Step 3 — Observe the Check-Then-Write Failure
 
-Tạo một service thử nghiệm:
+Build a test service:
 
 ```text
 read Order
@@ -1246,11 +1246,11 @@ if relationState == OPEN:
     insert Shipment
 ```
 
-Dùng concurrency barrier để cho delete process chuyển Order sang `CLOSING` ngay sau read. Ghi nhận trạng thái cuối. Mục đích là **minh họa race**, không phải cho code lỗi này vào production.
+Use a concurrency barrier so a delete worker transitions the Order to `CLOSING` right after the read. Record the final state. The goal is **demonstrating the race**, never shipping this flawed pattern to production.
 
-### Bước 4 — Thiết kế guard/transaction
+### Step 4 — Implement Guard/Transactions
 
-Chuyển hai workflow:
+Convert both workflows:
 
 ```text
 Create child:
@@ -1264,9 +1264,9 @@ Close parent:
   then cleanup / verify / close
 ```
 
-Test hai workflow chạy đồng thời. Đo số conflict và kết quả cuối. Nếu SDK/version/edition/config không hỗ trợ lựa chọn dự kiến, mô tả **blocker và phương án eventual protocol**, không tự khẳng định code đã atomic.
+Run both workflows concurrently. Measure conflicts and final state. If your SDK/version/edition/config lacks support for the planned option, document **the blocker and eventual protocol fallback** rather than claiming code is atomic.
 
-### Bước 5 — Chạy query audit
+### Step 5 — Run Audit Queries
 
 ```sql
 SELECT META(s).id AS shipmentId,
@@ -1279,103 +1279,103 @@ WHERE s.tenantId = "TENANT-A"
 LIMIT 100;
 ```
 
-Tìm candidate, KV recheck target rồi phân loại. Không hard delete Shipment chỉ vì anti-join trả một hàng. Đánh dấu mức độ nghiêm trọng theo trạng thái Shipment và policy.
+Find candidates, KV-recheck targets, and classify. Never hard-delete Shipments purely because an anti-join emitted a row. Assign severity by Shipment state and policy.
 
-### Bước 6 — Thử uniqueness claim
+### Step 6 — Test Uniqueness Claims
 
-Chọn một pair `(tenantId,customerCode)`, thử hai request tạo Customer với ID ngẫu nhiên. Ghi nhận duplicate nếu không có guard. Sau đó thử claim ID xác định, `insert-if-absent` và transaction/workflow xử lý Customer + claim. Kiểm tra trường hợp claim tồn tại nhưng Customer không được tạo do lỗi giữa hai bước.
+Pick a `(tenantId,customerCode)` pair and fire two requests creating Customers with random IDs; observe duplicates without a guard. Then test a deterministic claim ID, `insert-if-absent`, and a transaction/workflow coordinating Customer + claim. Test the failure case where the claim exists yet Customer creation failed mid-way.
 
-### Bước 7 — Thử TTL và LEFT JOIN
+### Step 7 — Test TTL and LEFT JOIN
 
-Tạo Customer tạm với TTL ngắn trong lab; Order tham chiếu Customer đó. Sau expiry:
+Create a temporary Customer with a short TTL in the lab and an Order referencing it. After expiration:
 
-- So KV lookup và SQL++ `LEFT JOIN` theo ID.
-- Xác minh Order vẫn còn, trường Customer có thể vắng.
-- Không báo “hard delete” nếu chỉ có `NOT_FOUND`.
-- Kiểm tra fallback lịch sử và policy dữ liệu cá nhân.
+- Compare KV lookup vs. SQL++ `LEFT JOIN` by ID.
+- Verify the Order remains while Customer fields are absent.
+- Never report "hard deleted" from `NOT_FOUND` alone.
+- Verify historical fallbacks and personal-data policies.
 
-### Bước 8 — Kết quả và báo cáo
+### Step 8 — Results and Report
 
-| Thử nghiệm | Expected invariant | Observed | Query/KV count | Conflict/error | Kết luận |
+| Test | Expected Invariant | Observed | Query/KV Count | Conflict/Error | Conclusion |
 | --- | --- | --- | --- | --- | --- |
-| Create hợp lệ | Same tenant, OPEN | Chưa đo | Chưa đo | Chưa đo | |
-| Parent không tồn tại | Chặn hoặc PENDING theo policy | Chưa đo | Chưa đo | Chưa đo | |
-| Parent CLOSING | Không ACTIVE child mới | Chưa đo | Chưa đo | Chưa đo | |
-| Concurrent create/delete | Không phá invariant strong | Chưa đo | Chưa đo | Chưa đo | |
-| Duplicate request | Một logical shipment | Chưa đo | Chưa đo | Chưa đo | |
-| Unique claim Customer | Một logical business key | Chưa đo | Chưa đo | Chưa đo | |
-| TTL + LEFT JOIN | Giữ Order, Customer có thể vắng | Chưa đo | Chưa đo | Chưa đo | |
-| Reconciliation race | Không detach sai | Chưa đo | Chưa đo | Chưa đo | |
+| Valid create | Same tenant, OPEN | Not measured | Not measured | Not measured | |
+| Missing parent | Blocked or PENDING per policy | Not measured | Not measured | Not measured | |
+| CLOSING parent | Zero new ACTIVE children | Not measured | Not measured | Not measured | |
+| Concurrent create/delete | Holds strong invariant | Not measured | Not measured | Not measured | |
+| Duplicate request | One logical shipment | Not measured | Not measured | Not measured | |
+| Unique Customer claim | One logical business key | Not measured | Not measured | Not measured | |
+| TTL + LEFT JOIN | Keeps Order, Customer optional | Not measured | Not measured | Not measured | |
+| Reconciliation race | No false detach | Not measured | Not measured | Not measured | |
 
-“Chưa đo” là chỗ học viên điền khi làm lab; đây **không phải số liệu benchmark đã được chạy**.
+"Not measured" cells are for learners to fill during lab work; these are **not pre-run benchmark numbers**.
 
-## 27. Chẩn đoán lỗi triển khai quan hệ
+## 27. Diagnosing Relationship Implementation Bugs
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Shipment mới tham chiếu Order vừa bị xóa | Check-then-write race | Parent guard và giao thức creator/deleter chung |
-| Query COUNT child trả 0 nhưng sau xóa còn child | GSI lag hoặc child writer mới insert | Guard, consistency, two-phase close, recheck |
-| Hai Customer có cùng code | ID khác nhau, không có unique claim | Canonical key + insert-if-absent/transaction |
-| Claim tồn tại nhưng không có Customer | Ghi claim và entity rời rạc bị lỗi giữa chừng | Transaction hoặc workflow reconcile |
-| `@Version` có mà Customer vẫn bị xóa | CAS chỉ bảo vệ document có version | Thiết kế cross-document invariant |
-| Ghi trong transaction nhưng job khác phá constraint | Writer ngoài giao thức | Quyền/writer audit, dùng shared guard |
-| `@N1qlJoin` trả rỗng khi đích đã xóa | Không có FK/cascade, fetch không match | Define fallback/retention |
-| `LEFT JOIN` làm Order biến mất | Filter phía Customer đặt ở `WHERE` | Sửa semantics `ON`/`WHERE` |
-| JOIN Customer tenant khác | ID sai tenant hoặc ANSI thiếu tenant | Validation và authorization hai phía |
-| Workflow xóa dở không kết thúc | Không có checkpoint/retry | Saga state, idempotency, pending-age metrics |
-| TTL claim hết trước Customer | Claim bị giải phóng sớm | Đồng bộ lifecycle guard/business resource |
-| Migration đổi reference gây orphan | Backfill thiếu hoặc dual-write lệch | Phased rollout, reconciliation và rollback |
-| Batch scan quá chậm | Index/partition/checkpoint kém | `EXPLAIN`, keyset pagination, giới hạn tải |
-| `REQUEST_PLUS` nhưng vẫn có race | Scan consistency không khóa writer mới | Guard/transaction protocol |
-| Reactive flow trả success nhưng write chưa xong | `subscribe()` rời rạc hoặc bỏ error | Compose publisher, chờ terminal result |
-| Retry tạo hai Shipment | Không có idempotency key ổn định | Stable ID, compare payload/response |
-| Cache vẫn trả Customer đã xóa | Read model/cache invalidation sai | Policy retention, invalidate/refresh |
-| DDL index mới làm mutation chậm | Write amplification/Index Service load | Tối ưu số index, đo read/write trade-off |
+| New Shipment references a just-deleted Order | Check-then-write race | Parent guard and shared creator/deleter protocol |
+| Child `COUNT` returns 0 yet children appear after delete | GSI lag or racing child insert | Guards, consistency, two-phase close, recheck |
+| Two Customers share a code | Distinct IDs, no unique claim | Canonical keys + insert-if-absent/transaction |
+| Claim exists without a Customer | Separate claim and entity writes failed mid-way | Transactions or reconciling workflows |
+| Customer deleted despite `@Version` | CAS only protects the versioned document itself | Design cross-document invariants |
+| Transaction used yet job breaks constraints | Writer outside protocol | Writer/permission audits, shared guards |
+| `@N1qlJoin` returns empty when target deleted | No FK/cascade, unmatched fetch | Define fallbacks/retention |
+| `LEFT JOIN` drops Orders | Customer filter placed in `WHERE` | Fix `ON`/`WHERE` semantics |
+| Cross-tenant Customer joined | Wrong-tenant ID or ANSI join missing tenant | Dual-side validation and authorization |
+| Partial delete workflow stalls | Missing checkpoints/retries | Saga states, idempotency, pending-age metrics |
+| Claim TTL expires before Customer | Guard released prematurely | Align guard and resource lifecycles |
+| Reference migration creates orphans | Incomplete backfill or drifted dual-writes | Phased rollout, reconciliation, rollback |
+| Batch scan runs too slowly | Poor index/partitioning/checkpointing | `EXPLAIN`, keyset pagination, rate limits |
+| Races still occur under `REQUEST_PLUS` | Scan consistency does not lock writers | Guard/transaction protocols |
+| Reactive flow returns success before write finishes | Detached `subscribe()` or dropped errors | Compose publishers, await terminal signals |
+| Retries create two Shipments | No deterministic idempotency key | Stable IDs, compare payloads/responses |
+| Cache still returns deleted Customer | Broken read-model/cache invalidation | Retention rules, invalidation/refresh |
+| New DDL index slows mutations | Write amplification / Index Service load | Prune indexes, weigh read/write trade-offs |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Một field `orderId` không rỗng bảo đảm điều gì và **không** bảo đảm điều gì?
-2. Vì sao Couchbase `JOIN` không tương đương foreign key constraint?
-3. Khi nào nên nhúng child vào parent thay vì tách collection?
-4. Vì sao một index `(tenantId, customerCode)` không tạo uniqueness nghiệp vụ?
-5. ID xác định và `insert-if-absent` bảo vệ phạm vi uniqueness nào?
-6. Vì sao tạo claim rồi tạo Customer bằng hai thao tác rời rạc có failure window?
-7. Check-then-write tạo Shipment gặp TOCTOU trong tình huống nào?
-8. Vì sao transaction chỉ đọc Order rồi insert Shipment có thể vẫn chưa đủ nếu deleter không dùng điểm xung đột chung?
-9. Parent `OPEN → CLOSING` giải quyết bước nào trong quy trình RESTRICT/CASCADE?
-10. Vì sao `REQUEST_PLUS` không cấm Shipment được insert sau một query COUNT?
-11. CAS/`@Version` bảo vệ document nào và không thay thế cơ chế nào?
-12. Outbox giúp giải quyết tình huống gì và vì sao consumer vẫn cần idempotency?
-13. Những field nào nên được giữ như snapshot lịch sử thay vì JOIN dữ liệu hiện hành?
-14. TTL của uniqueness guard cần liên hệ gì với TTL của business entity?
-15. Vì sao `INNER JOIN` có thể làm biến mất Order hợp lệ khi Customer hết TTL?
-16. `LEFT JOIN` có thể làm mất parent do predicate phía phải ở `WHERE` ra sao?
-17. Khi nào dùng KV `ON KEYS`, khi nào dùng ANSI JOIN theo business key?
-18. Nếu Customer khác tenant bị tìm thấy theo ID, lớp nào phải chặn việc trả dữ liệu?
-19. Vì sao recheck bằng KV gần thời điểm repair và CAS update parent lại quan trọng?
-20. Một job audit trả candidate orphan có chứng minh parent đã hard delete không?
-21. Vì sao không nên đưa raw document ID vào metric labels?
-22. Với membership N:M, vì sao edge ID xác định vẫn cần parent lifecycle protocol?
-23. Các bước chính để chuyển reference từ `customerCode` sang `customerId` là gì?
-24. Nêu hai case concurrency test cần có trước rollout một invariant mạnh.
-25. Vì sao reactive `flatMap` không tự tạo transaction?
-26. Kể tên ba số liệu production giúp biết giao thức quan hệ có đang thất bại.
+1. What does a non-empty `orderId` guarantee, and what does it **fail** to guarantee?
+2. Why is a Couchbase `JOIN` not equivalent to a foreign-key constraint?
+3. When should you embed children inside a parent instead of splitting collections?
+4. Why does a `(tenantId, customerCode)` index not create business uniqueness?
+5. What scope of uniqueness do deterministic IDs and `insert-if-absent` protect?
+6. Why does creating a claim and then creating a Customer in two separate calls leave a failure window?
+7. In what scenario does check-then-write Shipment creation suffer TOCTOU?
+8. Why can a transaction that only reads Order and inserts Shipment still fall short if deleters do not share a contention point?
+9. Which step in `RESTRICT`/`CASCADE` does `OPEN → CLOSING` on the parent solve?
+10. Why does `REQUEST_PLUS` not stop a Shipment from being inserted right after a `COUNT` query?
+11. Which document does CAS/`@Version` protect, and which mechanisms does it not replace?
+12. What problem does an outbox solve, and why do consumers still need idempotency?
+13. Which fields should be preserved as historical snapshots instead of joining live data?
+14. How must a uniqueness guard's TTL relate to the business entity's TTL?
+15. Why can `INNER JOIN` drop valid Orders when a Customer expires via TTL?
+16. How can a right-side predicate in `WHERE` cause a `LEFT JOIN` to lose parent rows?
+17. When should you use KV `ON KEYS` vs. business-key ANSI JOINs?
+18. If a cross-tenant Customer is resolved by ID, which layer must block returning the data?
+19. Why are KV rechecks right before repair and CAS parent updates important?
+20. Does an audit job returning orphan candidates prove the parent was hard-deleted?
+21. Why should raw document IDs never go into metric labels?
+22. For N:M memberships, why do deterministic edge IDs still need parent lifecycle protocols?
+23. What are the core steps to migrate references from `customerCode` to `customerId`?
+24. Name two concurrency test cases needed before rolling out a strong invariant.
+25. Why does reactive `flatMap` not create a transaction?
+26. Name three production metrics that reveal when a relationship protocol is failing.
 
-## 29. Tài liệu tham khảo và hướng xác minh phiên bản
+## 29. References and Version Verification
 
-Khi xây hệ thống thực, dùng tài liệu **đúng phiên bản** Spring Data Couchbase, Java SDK và Couchbase Server:
+When building real systems, consult documentation for **the exact versions** of Spring Data Couchbase, Java SDK, and Couchbase Server you deploy:
 
-- [Spring Data Couchbase — Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, optimistic locking, repositories, operations và query.
-- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, alias `lks`/`rks` và fetch options.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `replace`, `remove`, CAS/expiry.
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction boundary, retry và usage theo SDK.
-- [Couchbase Server — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): ANSI/key joins, điều kiện `ON`, inner/left semantics.
-- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): xác minh query plan/index.
+- [Spring Data Couchbase — Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, optimistic locking, repositories, operations, and queries.
+- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, `lks`/`rks` aliases, and fetch options.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `replace`, `remove`, CAS, and expiry.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction boundaries, retries, and SDK usage.
+- [Couchbase Server — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): ANSI/key joins, `ON` predicates, inner/left semantics.
+- [Couchbase Server — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): inspecting query/index plans.
 
-Các ví dụ về guard và domain state là **mẫu thiết kế ứng dụng**, không phải một tính năng FK tích hợp của Couchbase. Nếu cần bất biến mạnh, hãy chứng minh nó bằng integration test cạnh tranh và kiểm tra tất cả writer — không chỉ dựa vào việc code biên dịch hoặc một query trả đúng dữ liệu.
+Guard and domain-state examples are **application design patterns**, not built-in Couchbase foreign-key features. If you need strong invariants, prove them with concurrent integration tests and audit every writer—never rely solely on compiling code or a single query returning expected rows.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Toàn vẹn tham chiếu trong mô hình document là trách nhiệm có ranh giới rõ của ứng dụng.** Couchbase cung cấp ID, KV insert, CAS, index, query và transaction để hỗ trợ, nhưng không tự biết Order nào được phép có Shipment, Customer nào có thể xóa, hay uniqueness nghiệp vụ nào phải giữ giữa nhiều collection. `@N1qlJoin` và SQL++ `JOIN` giúp **đọc quan hệ**, chứ không tạo ràng buộc khi ghi.
+**Referential integrity in a document model is an explicitly bounded application responsibility.** Couchbase supplies IDs, KV inserts, CAS, indexes, queries, and transactions to support you, yet it does not know on its own which Orders may accept Shipments, which Customers may be deleted, or which business uniqueness rules span collections. `@N1qlJoin` and SQL++ `JOIN` help **read relationships**, not enforce constraints on write.
 
-Muốn quan hệ bền vững, hãy bắt đầu từ **invariant được viết rõ**, chọn aggregate boundary hợp lý, dùng ID/claim xác định khi cần uniqueness, thiết kế creator/deleter cùng một guard khi cần bảo đảm mạnh, và dùng transaction hoặc workflow idempotent khi nhiều document tham gia. Trên đường đọc, xử lý dữ liệu vắng đúng ngữ nghĩa; trong vận hành, có migration, reconciliation, telemetry và kiểm thử race. Kết hợp tenant/RBAC, TTL, CAS và GSI consistency đúng phạm vi sẽ giúp hệ thống **không chỉ ghép được dữ liệu, mà còn duy trì được ý nghĩa và tính đúng của quan hệ qua mọi thay đổi**.
+For resilient relationships, start with **explicit invariants**, pick sound aggregate boundaries, use deterministic IDs/claims for uniqueness, put creators and deleters on a shared guard when strong guarantees are required, and use transactions or idempotent workflows across multiple documents. On read paths, handle absent data with clean semantics; in operations, pair migrations, reconciliation, telemetry, and race testing. Combining tenant/RBAC controls, TTL, CAS, and GSI consistency within their true boundaries ensures your system **not only joins data, but preserves relationship meaning and correctness across every change**.

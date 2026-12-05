@@ -1,25 +1,25 @@
-# Giao dịch không có hiệu lực, cạn pool hoặc truy vấn quá thời gian
+# Transactions Not Taking Effect, Pool Exhaustion, or Query Timeouts
 
-Khi một thao tác Spring Data Neo4j (SDN) trả về nhưng dữ liệu không thay đổi, request chờ lâu hoặc ứng dụng báo không lấy được connection, ba nhóm vấn đề thường bị nhầm lẫn: transaction chưa commit hoặc đã rollback; connection pool không còn connection rảnh; và một lớp timeout đã hết hạn. Mỗi nhóm có nguyên nhân và cách xử lý khác nhau.
+When a Spring Data Neo4j (SDN) operation returns without changing data, a request hangs, or the application fails to acquire a connection, three distinct failure groups are frequently confused: a transaction did not commit or rolled back; the connection pool has no available connections; or a timeout layer expired. Each group has different root causes and fixes.
 
-Hãy xác nhận query có thực sự tạo ra thay đổi, transaction có đi qua đúng transaction manager và đã commit hay chưa. Sau đó kiểm tra vòng đời session/connection, mức đồng thời và thời gian chờ trong pool. Cuối cùng, phân biệt timeout kết nối, timeout lấy connection, timeout transaction, timeout chờ lock và timeout HTTP/request. Tăng mọi timeout hoặc tăng pool size ngay lập tức có thể chỉ làm sự cố kéo dài hơn.
+First verify whether the query actually produced changes, whether the transaction ran through the proper transaction manager, and whether it committed. Next inspect session/connection lifecycle, concurrency levels, and pool wait times. Finally, distinguish connection timeouts, connection acquisition timeouts, transaction timeouts, lock acquisition timeouts, and HTTP/request timeouts. Immediately bumping every timeout or pool size can simply prolong the incident.
 
-## 1. Nhận diện đúng triệu chứng
+## 1. Identifying the Right Symptom
 
-| Triệu chứng | Lớp cần kiểm tra đầu tiên | Dấu hiệu thường gặp |
+| Symptom | First layer to inspect | Common indicators |
 |---|---|---|
-| Repository trả về bình thường nhưng dữ liệu không đổi | Cypher result, transaction boundary, commit/rollback | Query không match node, transaction chưa commit, exception bị bắt, gọi `@Transactional` qua self-invocation |
-| Một phần thao tác ghi thành công, phần còn lại không có hiệu lực | Transaction boundary và rollback rule | Nhiều repository call không nằm trong cùng transaction, exception bị nuốt hoặc checked exception không kích hoạt rollback |
-| Request chờ lâu rồi lỗi lấy connection | Driver connection pool | Pool đạt giới hạn, connection đang bị giữ bởi session/transaction chưa đóng hoặc workload đồng thời tăng |
-| Query chậm rồi transaction bị hủy | Query plan, lock wait, transaction timeout | `db.transaction.timeout`, `db.lock.acquisition.timeout`, query plan tốn nhiều DB hits |
-| Kết nối mới tới server thất bại | Socket connection timeout hoặc network | Host/port không truy cập được, TLS handshake hoặc server quá tải |
-| Một request bị timeout nhưng query vẫn tiếp tục ở tầng khác | Deadline giữa các lớp không đồng bộ | HTTP timeout ngắn hơn transaction timeout hoặc caller hủy reactive publisher |
+| Repository returns normally yet data is unchanged | Cypher result, transaction boundary, commit/rollback | Query matched no nodes, transaction never committed, exception swallowed, `@Transactional` called via self-invocation |
+| Partial writes succeed while others do not take effect | Transaction boundary and rollback rules | Multiple repository calls not sharing the same transaction, swallowed exceptions, or checked exception not triggering rollback |
+| Request waits then fails to acquire a connection | Driver connection pool | Pool reached max size, connections held by unclosed sessions/transactions, or concurrency spiked |
+| Slow query followed by transaction cancellation | Query plan, lock wait, transaction timeout | `db.transaction.timeout`, `db.lock.acquisition.timeout`, query plan with high DB hits |
+| New connection to server fails | Socket connection timeout or network | Unreachable host/port, TLS handshake, or overloaded server |
+| Request times out while query continues in another layer | Unaligned deadlines across layers | HTTP timeout shorter than transaction timeout or caller canceled reactive publisher |
 
-Đừng kết luận “transaction không chạy” chỉ vì kết quả trả về rỗng. Một query `MATCH` không tìm thấy node có thể hoàn tất thành công nhưng cập nhật zero rows. Hãy kiểm tra số bản ghi match, query counters và trạng thái transaction trước khi điều chỉnh cấu hình.
+Do not conclude "the transaction did not run" just because results are empty. A `MATCH` query finding no nodes can finish successfully while updating zero rows. Check matched record counts, query counters, and transaction state before tweaking configuration.
 
-## 2. Phân biệt query không thay đổi dữ liệu với transaction không commit
+## 2. Distinguishing Queries That Change Nothing from Uncommitted Transactions
 
-Một câu lệnh Cypher có thể chạy thành công mà không tạo thay đổi:
+A Cypher statement can execute successfully without modifying data:
 
 ~~~cypher
 MATCH (p:Person {personKey: $personKey})
@@ -27,9 +27,9 @@ SET p.status = 'ACTIVE'
 RETURN p.personKey;
 ~~~
 
-Nếu không có `Person` nào mang `personKey` đã truyền, query trả về zero records và không cập nhật property. Transaction vẫn có thể commit bình thường. Vì vậy, hãy kiểm tra parameter, label, property, điều kiện WHERE và số record thực tế.
+If no `Person` matches the supplied `personKey`, the query returns zero records and updates no properties. The transaction can still commit normally. Therefore, verify parameters, labels, properties, `WHERE` conditions, and actual record counts.
 
-Với Java Driver, có thể kiểm tra summary sau khi tiêu thụ result:
+With the Java Driver, you can inspect the summary after consuming the result:
 
 ~~~java
 var result = tx.run("""
@@ -50,15 +50,15 @@ System.out.println("containsUpdates = " + counters.containsUpdates());
 System.out.println("propertiesSet = " + counters.propertiesSet());
 ~~~
 
-`containsUpdates()` cho biết query có tạo update hay không; `propertiesSet()` cho biết số property được đặt. Chỉ lấy summary sau khi records đã được tiêu thụ, vì `consume()` sẽ làm cạn result stream. Không trả `Result` chưa xử lý ra khỏi transaction callback.
+`containsUpdates()` reports whether the query made updates; `propertiesSet()` reports how many properties were set. Retrieve the summary only after records are consumed, because `consume()` exhausts the result stream. Do not return an unconsumed `Result` outside the transaction callback.
 
-## 3. Xác nhận transaction Spring thực sự được kích hoạt
+## 3. Verifying Spring Transactions Are Actually Active
 
-`@Transactional` là metadata để Spring transaction infrastructure xử lý. Chỉ đặt annotation lên method chưa đủ nếu annotation-driven transaction management chưa được kích hoạt hoặc bean không được gọi qua proxy.
+`@Transactional` is metadata processed by Spring's transaction infrastructure. Placing the annotation on a method is insufficient if annotation-driven transaction management is not enabled or the bean is not invoked through its proxy.
 
-Trong Spring Boot, auto-configuration thường thiết lập transaction management cho ứng dụng SDN. Với cấu hình thủ công, cần có transaction manager SDN và bật annotation-driven transaction management. Nếu ứng dụng có nhiều transaction manager, hãy chỉ định manager phù hợp.
+In Spring Boot, auto-configuration usually sets up transaction management for SDN applications. With manual configuration, you need an SDN transaction manager and annotation-driven transaction management enabled. If the application has multiple transaction managers, specify the right manager explicitly.
 
-Ví dụ service boundary:
+Service boundary example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -89,48 +89,48 @@ public class OrderService {
 }
 ~~~
 
-Hai repository call tham gia cùng transaction Neo4j do SDN cấu hình. Nếu một thao tác thất bại và exception kích hoạt rollback, toàn bộ thay đổi trong transaction đó được hoàn tác. Nếu ứng dụng có nhiều transaction manager, hãy chỉ định qualifier hoặc bean name thực tế của Neo4j manager thay vì dựa vào lựa chọn mặc định.
+Both repository calls participate in the same SDN-configured Neo4j transaction. If one operation fails and the exception triggers a rollback, all changes in that transaction are rolled back. If the application defines multiple transaction managers, specify the actual qualifier or bean name of the Neo4j manager instead of relying on defaults.
 
-## 4. Các lỗi khiến transaction annotation không có hiệu lực
+## 4. Mistakes That Prevent Transaction Annotations from Taking Effect
 
-### Gọi method nội bộ trong cùng class
+### Calling an Internal Method Within the Same Class
 
-Ở chế độ proxy mặc định, Spring chỉ chặn lời gọi đi từ bên ngoài bean qua proxy. Một method gọi trực tiếp method khác trong cùng object không đi qua proxy:
+In default proxy mode, Spring intercepts calls entering the bean from outside through the proxy. One method directly calling another method on the same object bypasses the proxy:
 
 ~~~java
 @Service
 public class OrderService {
 
     public void process(String orderId) {
-        confirm(orderId); // self-invocation: không đi qua transaction proxy
+        confirm(orderId); // self-invocation: bypasses the transaction proxy
     }
 
     @Transactional
     public void confirm(String orderId) {
-        // các thao tác Neo4j
+        // Neo4j operations
     }
 }
 ~~~
 
-Đưa transaction boundary lên method được gọi từ bean khác, hoặc tách phần transactional thành một bean riêng.
+Move the transaction boundary onto the externally invoked method, or extract the transactional logic into a separate bean.
 
-### Chọn nhầm transaction manager
+### Selecting the Wrong Transaction Manager
 
-Ứng dụng có thể cùng lúc dùng Neo4j và một relational database. Nếu transaction annotation chọn transaction manager JDBC, thao tác SDN có thể không nằm trong transaction Neo4j mong muốn. Dùng qualifier phù hợp, ví dụ `@Transactional(transactionManager = "neo4jTransactionManager")`, cho service xử lý graph.
+An application may use both Neo4j and a relational database. If the transaction annotation selects the JDBC transaction manager, SDN operations may not run inside the intended Neo4j transaction. Specify the right qualifier, such as `@Transactional(transactionManager = "neo4jTransactionManager")`, on services operating on the graph.
 
-### Annotation nằm trên method không được proxy
+### Annotation Placed on a Non-Proxied Method
 
-Hãy đặt annotation trên method của Spring bean được gọi qua proxy. Các method private không được proxy thông thường chặn; method final hoặc cách khai báo bean cũng có thể ảnh hưởng khả năng tạo proxy tùy loại proxy. Kiểm tra method visibility, interface/class proxy và cách bean được khởi tạo.
+Place the annotation on Spring bean methods invoked through the proxy. Private methods are not intercepted by standard proxies; final methods or how beans are instantiated can also affect proxying depending on proxy mode. Check method visibility, interface/class proxying, and bean construction.
 
-### Transaction kết thúc trước khi công việc bất đồng bộ chạy
+### Transaction Ends Before Asynchronous Work Runs
 
-Nếu method transactional khởi chạy một thread, callback hoặc tác vụ `@Async` rồi trả về ngay, transaction của method có thể đã kết thúc trước khi tác vụ kia truy cập Neo4j. Transaction không tự lan sang thread khác. Hãy tạo transaction boundary trong chính bean xử lý tác vụ bất đồng bộ.
+If a transactional method spawns a thread, callback, or `@Async` task and returns immediately, the method's transaction may already have finished before that task touches Neo4j. Transactions do not automatically propagate across threads. Define the transaction boundary inside the bean executing the asynchronous work itself.
 
-## 5. Kiểm tra rollback rule và exception bị bắt
+## 5. Checking Rollback Rules and Caught Exceptions
 
-Theo mặc định của Spring, `RuntimeException` và `Error` kích hoạt rollback; checked exception không tự kích hoạt rollback. Nếu method bắt exception rồi tiếp tục trả về bình thường, transaction có thể được commit nếu chưa bị đánh dấu rollback-only.
+By default in Spring, `RuntimeException` and `Error` trigger rollback; checked exceptions do not trigger rollback automatically. If a method catches an exception and returns normally, the transaction can commit unless it was already marked rollback-only.
 
-Ví dụ checked exception cần rollback:
+Example checked exception requiring rollback:
 
 ~~~java
 @Transactional(
@@ -138,17 +138,17 @@ Ví dụ checked exception cần rollback:
 )
 public void confirmOrder(String orderId) throws InventoryException {
     orders.markConfirmed(orderId);
-    inventory.reserve(orderId); // có thể ném checked exception
+    inventory.reserve(orderId); // may throw a checked exception
 }
 ~~~
 
-Nếu bắt exception để ghi log hoặc chuyển thành kết quả nghiệp vụ, hãy quyết định rõ transaction có phải rollback hay không. Có thể để exception phù hợp truyền ra ngoài hoặc khai báo `rollbackFor`. Không nuốt lỗi rồi mặc định cho rằng Spring sẽ tự rollback.
+If you catch an exception to log or translate it into a business result, decide explicitly whether the transaction must roll back. Either let an appropriate exception propagate or declare `rollbackFor`. Never swallow an exception and assume Spring will roll back automatically.
 
-Một transaction đã bị đánh dấu rollback-only có thể kết thúc bằng `UnexpectedRollbackException` khi code bên ngoài tưởng rằng nó sẽ commit. Khi gặp lỗi này, kiểm tra exception ban đầu và transaction participant đã đánh dấu rollback-only ở đâu.
+A transaction marked rollback-only may fail with `UnexpectedRollbackException` when outer code expects it to commit. When this happens, trace the original exception and where a participating transaction marked rollback-only.
 
-## 6. Reactive transaction cần giữ nguyên publisher chain
+## 6. Reactive Transactions Must Preserve the Publisher Chain
 
-Với SDN reactive, transaction được gắn với reactive context và vòng đời subscription. Method transactional phải trả về `Mono` hoặc `Flux` đại diện cho công việc database:
+With reactive SDN, transactions attach to the reactive context and subscription lifecycle. A transactional method must return the `Mono` or `Flux` representing the database work:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -184,7 +184,7 @@ public class ReactiveOrderService {
 }
 ~~~
 
-Trong ví dụ, publisher được trả về để Spring quản lý transaction tới khi publisher hoàn tất. Với Spring Boot, reactive transaction manager không được auto-configure cho Neo4j reactive repositories; cần khai báo bean `ReactiveNeo4jTransactionManager`, thường đặt tên `reactiveTransactionManager`:
+In this example, the publisher is returned so Spring manages the transaction until the publisher completes. With Spring Boot, the reactive transaction manager is not auto-configured for Neo4j reactive repositories; declare a `ReactiveNeo4jTransactionManager` bean, commonly named `reactiveTransactionManager`:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -200,21 +200,21 @@ ReactiveNeo4jTransactionManager reactiveTransactionManager(
 }
 ~~~
 
-Nếu dùng `@EnableReactiveNeo4jRepositories`, thuộc tính `transactionManagerRef` phải trỏ tới đúng tên bean. Nếu dùng `@Transactional(transactionManager = "...")`, cũng phải dùng cùng tên.
+If using `@EnableReactiveNeo4jRepositories`, its `transactionManagerRef` attribute must point to the exact bean name. When using `@Transactional(transactionManager = "...")`, use the same name as well.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Gọi `subscribe()` bên trong method rồi trả `Mono.empty()`: subscription tách khỏi publisher mà Spring đang quản lý.
-- Gọi `block()` trong reactive flow: có thể chặn event-loop và làm mất lợi ích non-blocking.
-- Tạo publisher nhưng không trả hoặc không compose nó vào publisher cuối: thao tác chưa được thực thi trong transaction mong muốn.
-- Dùng imperative transaction manager cho reactive repository: transaction context không được quản lý theo reactive model.
-- Hủy subscription: transaction có thể bị rollback khi publisher bị cancel trước khi hoàn tất.
+- Calling `subscribe()` inside the method and returning `Mono.empty()`: detaches execution from the Spring-managed publisher.
+- Calling `block()` inside a reactive flow: blocks the event loop and defeats non-blocking behavior.
+- Creating a publisher without returning or composing it into the final publisher: the operation never runs inside the intended transaction.
+- Using an imperative transaction manager for reactive repositories: transaction context is not managed per the reactive model.
+- Canceling subscriptions: the transaction may roll back if the publisher is canceled before completion.
 
-Hãy compose bằng `map`, `flatMap`, `then` và `onErrorResume` theo đúng ngữ nghĩa, rồi trả publisher cuối cùng từ method transactional. Đừng tự subscribe trong service.
+Compose using `map`, `flatMap`, `then`, and `onErrorResume` with proper semantics, and return the final publisher from the transactional method. Never manually subscribe inside the service.
 
-## 7. Transaction Java Driver không commit nếu quên gọi commit
+## 7. Java Driver Transactions Do Not Commit If You Forget to Call commit
 
-Khi dùng explicit transaction của Java Driver, `close()` không có nghĩa là commit. Nếu transaction được đóng mà chưa gọi `commit()`, Driver rollback transaction đó:
+When using an explicit Java Driver transaction, `close()` does not mean commit. If a transaction is closed without calling `commit()`, the Driver rolls it back:
 
 ~~~java
 try (var session = driver.session()) {
@@ -228,9 +228,9 @@ try (var session = driver.session()) {
 }
 ~~~
 
-Nếu bỏ `tx.commit()`, thay đổi bị rollback khi transaction đóng.
+If `tx.commit()` is omitted, changes roll back when the transaction closes.
 
-Với managed transaction, `executeWrite()` commit khi callback trả về bình thường và rollback khi callback ném exception:
+With managed transactions, `executeWrite()` commits when the callback returns normally and rolls back when the callback throws an exception:
 
 ~~~java
 try (var session = driver.session()) {
@@ -238,32 +238,32 @@ try (var session = driver.session()) {
         tx.run("""
             CREATE (:AuditEvent {eventId: $eventId})
             """, Map.of("eventId", eventId)).consume();
-        return null; // callback hoàn tất bình thường: managed transaction commit
+        return null; // callback finishes normally: managed transaction commits
     });
 }
 ~~~
 
-Không trả đối tượng `Result` từ transaction callback. Hãy tiêu thụ records hoặc summary bên trong callback. Managed transaction có thể được Driver retry khi gặp lỗi transient; callback phải an toàn khi chạy lại.
+Do not return a `Result` object from a transaction callback. Consume records or the summary inside the callback. Managed transactions may be retried by the Driver on transient errors; callbacks must be safe to re-run.
 
-## 8. Vì sao connection pool bị cạn?
+## 8. Why Does the Connection Pool Get Exhausted?
 
-Driver quản lý connection pool và cấp connection khi session cần thực thi query. Pool có giới hạn; khi mọi connection phù hợp đang bận và pool không thể mở thêm, request mới phải chờ. Nếu không lấy được connection trong acquisition timeout, Driver ném lỗi.
+The Driver manages a connection pool and leases connections when sessions execute queries. Pools are bounded; when all eligible connections are busy and no more can be opened, new requests wait. If no connection is acquired within the acquisition timeout, the Driver throws an error.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Session được tạo nhưng không đóng.
-- Transaction mở quá lâu hoặc chờ logic ngoài database trước khi kết thúc.
-- Result stream được đọc chậm hoặc không được tiêu thụ/đóng đúng cách.
-- Code tạo nhiều `Driver` instance, mỗi instance có pool riêng và tăng tổng số connection.
-- Nhiều request đồng thời hơn năng lực pool/server.
-- Query chậm hoặc lock contention khiến connection bị giữ lâu.
-- Retry dồn dập làm tăng số lần thử lấy connection trong lúc hệ thống đã quá tải.
+- Sessions are created and never closed.
+- Transactions stay open too long or wait on non-database logic before completing.
+- Result streams are read slowly or not properly consumed/closed.
+- Code constructs multiple `Driver` instances, each with its own pool, multiplying total connections.
+- Concurrent requests exceed pool/server capacity.
+- Slow queries or lock contention hold connections longer.
+- Aggressive retries amplify connection acquisition attempts while the system is already overloaded.
 
-Session là resource cần đóng. Driver thread-safe và nên được dùng chung toàn ứng dụng; session không thread-safe, mỗi luồng xử lý cần session riêng. Không chia sẻ một session giữa nhiều thread.
+A session is a resource that must be closed. The `Driver` is thread-safe and should be shared application-wide; sessions are not thread-safe and each worker thread needs its own session. Never share a single session across threads.
 
-## 9. Đóng session và transaction đúng vòng đời
+## 9. Closing Sessions and Transactions According to Lifecycle
 
-Khi dùng Driver trực tiếp, ưu tiên `try-with-resources`:
+When using the Driver directly, prefer `try-with-resources`:
 
 ~~~java
 try (var session = driver.session()) {
@@ -278,22 +278,22 @@ try (var session = driver.session()) {
 }
 ~~~
 
-Đóng session trả resource về pool để được tái sử dụng. Nếu không dùng try-with-resources, cần gọi `session.close()` trong `finally`.
+Closing the session returns the resource to the pool for reuse. If not using `try-with-resources`, call `session.close()` in a `finally` block.
 
-Với SDN repository và `Neo4jClient` được Spring quản lý, hãy để transaction manager quản lý session/transaction. Tránh tự mở thêm Driver session cho cùng một thao tác nếu không có lý do rõ ràng.
+With Spring-managed SDN repositories and `Neo4jClient`, let the transaction manager manage sessions/transactions. Avoid opening extra Driver sessions manually for the same operation without clear justification.
 
-Kết quả Driver được lấy theo kiểu lazy. Nếu giữ `Result` trong khi chờ gọi HTTP hoặc xử lý nghiệp vụ lâu, session/connection có thể vẫn bị chiếm. Hãy xử lý records trong transaction, sau đó trả DTO/dữ liệu thuần cho các bước ngoài database.
+Driver results are fetched lazily. Holding onto a `Result` while waiting on HTTP calls or slow business logic can keep a session/connection occupied. Materialize records inside the transaction and pass DTOs/plain data to steps outside the database.
 
-## 10. Đo và điều chỉnh connection pool
+## 10. Measuring and Tuning the Connection Pool
 
-Java Driver cho phép cấu hình:
+The Java Driver lets you configure:
 
-- `withMaxConnectionPoolSize`: số connection tối đa trong pool. Với direct driver, giới hạn áp dụng cho pool tới database; với routing driver, giới hạn áp dụng theo từng cluster member.
-- `withConnectionAcquisitionTimeout`: thời gian tối đa chờ lấy connection từ pool.
-- `withConnectionTimeout`: thời gian tối đa thiết lập socket connection mới.
-- `withMaxTransactionRetryTime`: tổng thời gian managed transaction được phép retry.
+- `withMaxConnectionPoolSize`: maximum connections in the pool. For a direct driver, the limit applies to the pool to that database; for a routing driver, it applies per cluster member.
+- `withConnectionAcquisitionTimeout`: maximum time waiting to acquire a connection from the pool.
+- `withConnectionTimeout`: maximum time to establish a new socket connection.
+- `withMaxTransactionRetryTime`: total duration a managed transaction is permitted to retry.
 
-Ví dụ cấu hình Driver độc lập:
+Standalone Driver configuration example:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -316,26 +316,26 @@ Driver driver = GraphDatabase.driver(
 );
 ~~~
 
-Các giá trị trên chỉ minh họa cách cấu hình, không phải khuyến nghị áp dụng nguyên trạng cho mọi workload. Trong Spring Boot, không tạo Driver thứ hai chỉ để thay đổi pool size; hãy tùy chỉnh Driver bean mà ứng dụng đang dùng theo cơ chế cấu hình của phiên bản Spring Boot/Neo4j Driver hiện tại.
+These values only illustrate the configuration API, not a blanket recommendation for all workloads. In Spring Boot, do not create a second `Driver` just to change pool size; customize the application's Driver bean via your Spring Boot/Neo4j Driver version's configuration mechanism.
 
-Đừng tăng `maxConnectionPoolSize` khi chưa biết vì sao connection đang bị giữ. Pool lớn hơn có thể tăng áp lực lên Neo4j, đặc biệt khi ứng dụng chạy nhiều replica. Hãy tính tổng connection tiềm năng trên tất cả pod/instance và so với khả năng của server.
+Do not raise `maxConnectionPoolSize` before understanding why connections are being held. A larger pool increases pressure on Neo4j, especially across multiple application replicas. Calculate total potential connections across all pods/instances and compare against server capacity.
 
-## 11. Phân biệt các loại timeout
+## 11. Distinguishing Timeout Types
 
-| Timeout | Lớp áp dụng | Điều gì hết hạn? | Hướng xử lý |
+| Timeout | Applied layer | What expires? | How to address |
 |---|---|---|---|
-| Connection timeout | Driver/network | Thiết lập socket tới server | Kiểm tra network, DNS, Bolt endpoint và server |
-| Connection acquisition timeout | Driver pool | Chờ connection rảnh hoặc tạo connection mới | Kiểm tra session leak, query giữ connection lâu, concurrency và pool capacity |
-| Transaction timeout | Neo4j transaction | Thời gian transaction thực thi vượt giới hạn | Tối ưu query, giảm transaction scope hoặc đặt timeout phù hợp |
-| Lock acquisition timeout | Neo4j locking | Chờ lock quá thời gian cho phép | Điều tra transaction cạnh tranh và thứ tự cập nhật |
-| Managed transaction retry time | Driver retry | Hết thời gian thử lại lỗi transient | Kiểm tra cluster/network/server và tính idempotent của callback |
-| HTTP/request timeout | Web server hoặc caller | Caller ngừng chờ response | Đồng bộ deadline với transaction và chính sách hủy |
+| Connection timeout | Driver/network | Opening socket to server | Check network, DNS, Bolt endpoint, and server |
+| Connection acquisition timeout | Driver pool | Waiting for an idle connection or creating a new one | Check session leaks, long-running queries holding connections, concurrency, and pool capacity |
+| Transaction timeout | Neo4j transaction | Transaction execution duration exceeds limit | Optimize queries, shrink transaction scope, or set appropriate timeout |
+| Lock acquisition timeout | Neo4j locking | Waiting for a lock exceeds limit | Investigate competing transactions and update order |
+| Managed transaction retry time | Driver retry | Retry window for transient errors expired | Check cluster/network/server and callback idempotency |
+| HTTP/request timeout | Web server or caller | Caller stops waiting for response | Align deadlines with transactions and cancellation policies |
 
-Không dùng connection timeout để xử lý Cypher chạy chậm. Không tăng transaction timeout để chữa pool cạn. Cũng không tăng HTTP timeout nếu database query đang bị khóa hoặc scan quá lớn.
+Do not use connection timeout to address slow Cypher. Do not increase transaction timeout to cure pool exhaustion. Likewise, do not raise HTTP timeout when a database query is blocked on locks or scanning too much data.
 
-## 12. Đặt transaction timeout ở đúng lớp
+## 12. Setting Transaction Timeouts at the Right Layer
 
-Với Spring transaction manager, có thể đặt timeout cho service boundary nếu transaction manager hỗ trợ timeout:
+With Spring's transaction manager, you can set a timeout at the service boundary if the transaction manager supports timeouts:
 
 ~~~java
 @Transactional(
@@ -347,9 +347,9 @@ public Order loadOrderGraph(String orderId) {
 }
 ~~~
 
-Giá trị `timeout` của Spring được tính theo giây. Xác nhận transaction manager SDN và phiên bản đang dùng có áp dụng timeout đó như mong đợi. Timeout của Spring transaction không đồng nghĩa với socket connection timeout hay HTTP timeout.
+Spring's `timeout` value is specified in seconds. Confirm your SDN transaction manager and version enforce that timeout as expected. A Spring transaction timeout is not the same as a socket connection timeout or an HTTP timeout.
 
-Khi dùng Java Driver trực tiếp, có thể cấu hình timeout cho transaction:
+When using the Java Driver directly, you can configure per-transaction timeouts:
 
 ~~~java
 import java.time.Duration;
@@ -372,117 +372,117 @@ try (var session = driver.session()) {
 }
 ~~~
 
-Transaction timeout phía Driver yêu cầu server chấm dứt transaction vượt thời gian cấu hình. Metadata giúp nhận diện transaction trong `SHOW TRANSACTIONS` và query log; không đưa password, token hay dữ liệu cá nhân vào metadata.
+A Driver transaction timeout instructs the server to terminate transactions exceeding the configured duration. Metadata helps identify the transaction in `SHOW TRANSACTIONS` and query logs; never put passwords, tokens, or personal data in metadata.
 
-Neo4j cũng có cấu hình mặc định phía server:
+Neo4j also provides server-side defaults:
 
 ~~~properties
 db.transaction.timeout=30s
 db.lock.acquisition.timeout=5s
 ~~~
 
-`db.transaction.timeout` là thời gian mặc định cho transaction nếu client không đặt timeout riêng; giá trị `0` tắt giới hạn mặc định. Timeout tùy chỉnh do Driver gửi có thể ghi đè timeout mặc định server. `db.lock.acquisition.timeout` giới hạn thời gian chờ một lock. Hãy thay đổi các setting này theo chính sách vận hành của DBMS và đánh giá tác động tới mọi ứng dụng dùng chung database.
+`db.transaction.timeout` sets the default transaction timeout if a client specifies none; `0` disables the default limit. A custom timeout sent by the Driver can override the server default. `db.lock.acquisition.timeout` caps wait time for a lock. Adjust these settings per DBMS operational policy and evaluate impacts on every application sharing the database.
 
-## 13. Đừng nhầm transaction timeout với thời gian retry
+## 13. Do Not Confuse Transaction Timeout with Retry Duration
 
-Managed transaction của Driver có thể tự chạy lại callback khi gặp lỗi transient, ví dụ server tạm thời không khả dụng. `withMaxTransactionRetryTime` giới hạn tổng thời gian Driver thử lại. Nó không phải giới hạn thời gian một query Cypher được phép chạy trong server.
+A Driver managed transaction can automatically re-run its callback on transient errors, such as temporary server unavailability. `withMaxTransactionRetryTime` bounds the total time the Driver spends retrying. It is not a cap on how long a single Cypher query may run on the server.
 
-Vì callback có thể được gọi nhiều lần:
+Because the callback may execute multiple times:
 
-- Chỉ đặt các thao tác database có thể chạy lại an toàn trong callback.
-- Không gửi email, gọi payment gateway hoặc publish message trực tiếp bên trong callback nếu thao tác đó không idempotent.
-- Không sửa biến global hoặc tích lũy side effect ở bên ngoài transaction.
-- Dùng idempotency key hoặc outbox pattern nếu transaction cần phối hợp với hệ thống bên ngoài.
+- Put only safely re-executable database operations inside the callback.
+- Do not send emails, call payment gateways, or publish messages directly inside the callback if those operations are not idempotent.
+- Do not mutate global variables or accumulate external side effects outside the transaction.
+- Use idempotency keys or the outbox pattern when transactions must coordinate with external systems.
 
-Nếu callback thất bại vì lỗi nghiệp vụ không thể retry, hãy để exception phù hợp thoát ra và xử lý theo rollback rule. Không retry vô hạn một lỗi dữ liệu hoặc lỗi cấu hình.
+If the callback fails due to a non-retryable business error, let an appropriate exception propagate and handle it via rollback rules. Never infinitely retry a data or configuration error.
 
-## 14. Điều tra transaction đang chạy và lock wait
+## 14. Investigating Active Transactions and Lock Waits
 
-Khi nghi ngờ transaction giữ connection hoặc chờ lock quá lâu, dùng tài khoản vận hành để kiểm tra:
+When suspecting a transaction is holding connections or waiting too long for locks, inspect with an operator account:
 
 ~~~cypher
 SHOW TRANSACTIONS YIELD *;
 ~~~
 
-Tìm các transaction có thời gian chạy dài, query hiện tại, trạng thái chờ, metadata hoặc thông tin client. Nếu nhiều transaction cùng chờ lock, kiểm tra query cập nhật chung một node/relationship, thứ tự ghi và thời gian giữ transaction.
+Look for transactions with long elapsed times, current queries, wait states, metadata, or client details. If multiple transactions are waiting on locks, inspect queries modifying shared nodes/relationships, write ordering, and transaction duration.
 
-Neo4j có giới hạn số transaction đồng thời. Khi chạm giới hạn, có thể gặp status code:
+Neo4j limits concurrent transactions. Hitting the limit can yield status code:
 
 ~~~text
 Neo.TransientError.Transaction.MaximumTransactionLimitReached
 ~~~
 
-Lock acquisition timeout có thể xuất hiện dưới dạng:
+Lock acquisition timeouts can appear as:
 
 ~~~text
 Neo.TransientError.Transaction.LockAcquisitionTimeout
 ~~~
 
-Đây là dấu hiệu về năng lực transaction hoặc cạnh tranh lock ở server, không phải bằng chứng pool phía client bị cạn. Kiểm tra cả hai lớp bằng metrics và log. Không tăng giới hạn transaction đồng thời hoặc tắt lock timeout khi chưa xác định query và workload gây ra tình trạng đó.
+These indicate server-side transaction capacity or lock contention, not proof of client-side pool exhaustion. Check both layers with metrics and logs. Do not raise concurrent transaction limits or disable lock timeouts before identifying the offending queries and workloads.
 
-## 15. Chẩn đoán timeout theo dấu hiệu
+## 15. Diagnosing Timeouts by Symptom
 
-| Dấu hiệu/log | Có thể là | Kiểm tra |
+| Symptom/log | Possible cause | What to check |
 |---|---|---|
-| Lỗi chờ connection acquisition | Pool không cấp được connection đúng hạn | Session leak, transaction mở lâu, pool size, concurrency |
-| Connection timeout khi mở socket | Không thiết lập được kết nối mới | Network, Bolt port, DNS, server load |
-| Query bị server terminate do transaction timeout | Transaction vượt giới hạn | `db.transaction.timeout`, custom transaction timeout, query plan |
-| Lock acquisition timeout | Transaction chờ lock | `SHOW TRANSACTIONS`, writer contention, transaction scope |
-| `MaximumTransactionLimitReached` | DBMS đạt giới hạn transaction đồng thời | Tổng concurrency, transaction kéo dài, server capacity |
-| `ConnectionReadTimeoutException` | Client không nhận được dữ liệu trong thời gian server quy định cho connection | Query/stream quá lâu, server/network, connection state |
-| HTTP 504 nhưng query có thể vẫn chạy | Deadline HTTP ngắn hơn công việc database hoặc cancellation không truyền như dự kiến | Web timeout, reactive cancellation, transaction timeout |
-| `UnexpectedRollbackException` | Transaction đã bị đánh dấu rollback-only | Exception trước đó, nested/participating transaction, rollback rule |
+| Error waiting on connection acquisition | Pool failed to lease a connection in time | Session leaks, long-open transactions, pool size, concurrency |
+| Connection timeout opening socket | Unable to establish new connection | Network, Bolt port, DNS, server load |
+| Query terminated by server due to transaction timeout | Transaction exceeded limit | `db.transaction.timeout`, custom transaction timeout, query plan |
+| Lock acquisition timeout | Transaction waited on lock | `SHOW TRANSACTIONS`, writer contention, transaction scope |
+| `MaximumTransactionLimitReached` | DBMS hit concurrent transaction limit | Total concurrency, long-running transactions, server capacity |
+| `ConnectionReadTimeoutException` | Client received no data within server's connection read timeout | Slow query/stream, server/network, connection state |
+| HTTP 504 yet query may still be running | HTTP deadline shorter than database work or cancellation did not propagate as expected | Web timeout, reactive cancellation, transaction timeout |
+| `UnexpectedRollbackException` | Transaction was marked rollback-only | Prior exception, nested/participating transactions, rollback rules |
 
-Đọc root cause và Neo4j error code thay vì chỉ dựa vào HTTP status. Nếu request timeout xảy ra sau khi commit đã hoàn tất nhưng response bị mất, client có thể không biết kết quả đã được ghi hay chưa. Với thao tác ghi có thể được gọi lại, hãy thiết kế idempotency để tránh tạo dữ liệu trùng.
+Read the root cause and Neo4j error code instead of relying solely on HTTP status. If a request timeout occurs after commit finished but the response was lost, the client may not know whether the write succeeded. For retryable write operations, design idempotency to avoid creating duplicate data.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ query không trả record là transaction rollback | Query có thể match zero rows nhưng vẫn commit | Kiểm tra parameters, match count và query counters |
-| Đặt `@Transactional` trên method rồi gọi nội bộ cùng class | Lời gọi không đi qua proxy | Tách bean hoặc đặt boundary ở method được gọi từ bên ngoài |
-| Dùng nhầm JDBC transaction manager cho thao tác SDN | Transaction Neo4j không được quản lý như dự kiến | Chỉ định transaction manager Neo4j |
-| Bắt và nuốt exception trong transaction | Transaction có thể commit một phần logic đã chạy | Ném lại exception hoặc khai báo rollback rule |
-| Ném checked exception nhưng kỳ vọng rollback mặc định | Spring mặc định không rollback checked exception | Dùng `rollbackFor` phù hợp |
-| Gọi `subscribe()` trong reactive service | Công việc tách khỏi transaction publisher | Compose publisher và trả về `Mono`/`Flux` |
-| Quên `tx.commit()` với explicit Driver transaction | Transaction bị rollback khi đóng | Gọi commit rõ ràng hoặc dùng managed transaction |
-| Không đóng session Driver | Connection/socket bị giữ, pool cạn | `try-with-resources` hoặc `finally` |
-| Chia sẻ một session giữa nhiều thread | Race condition và lỗi transaction/session | Mỗi luồng tạo session riêng; dùng chung Driver |
-| Tạo Driver cho mỗi request | Nhiều pool và nhiều connection không cần thiết | Dùng Driver singleton |
-| Tăng pool size để chữa query chậm | Server chịu nhiều tải hơn, query vẫn chậm | Đo connection hold time, tối ưu query và transaction |
-| Dùng connection timeout để sửa query timeout | Điều chỉnh sai lớp | Chọn đúng loại timeout theo bảng phân biệt |
-| Tăng transaction timeout mà không kiểm tra lock wait | Transaction giữ lock lâu hơn | Điều tra contention và query đang chờ |
-| Retry callback có side effect ngoài database | Email/payment/message có thể bị gửi nhiều lần | Thiết kế callback idempotent và dùng outbox khi cần |
+| Assuming zero returned records means transaction rolled back | Query may match zero rows yet still commit | Check parameters, match count, and query counters |
+| Placing `@Transactional` on a method and calling it internally within the same class | Call bypasses proxy | Extract bean or put boundary on externally called method |
+| Using JDBC transaction manager for SDN operations | Neo4j transactions are not managed as expected | Specify the Neo4j transaction manager |
+| Catching and swallowing exceptions inside a transaction | Transaction may commit partially executed logic | Rethrow exception or configure rollback rules |
+| Throwing a checked exception expecting default rollback | Spring does not roll back checked exceptions by default | Configure `rollbackFor` appropriately |
+| Calling `subscribe()` inside a reactive service | Work detaches from the transaction publisher | Compose publishers and return `Mono`/`Flux` |
+| Forgetting `tx.commit()` with explicit Driver transactions | Transaction rolls back on close | Call commit explicitly or use managed transactions |
+| Failing to close Driver sessions | Connections/sockets leak, pool exhausts | Use `try-with-resources` or `finally` |
+| Sharing one session across multiple threads | Race conditions and session/transaction errors | Create a session per thread; share the `Driver` |
+| Creating a Driver per request | Excessive pools and connections | Use a singleton `Driver` |
+| Increasing pool size to fix slow queries | Server takes heavier load while queries remain slow | Measure connection hold time, optimize queries and transactions |
+| Adjusting connection timeout to fix query timeouts | Tuning the wrong layer | Pick the right timeout per the comparison table |
+| Raising transaction timeout without checking lock waits | Transactions hold locks even longer | Investigate contention and waiting queries |
+| Retrying callbacks with external side effects | Emails/payments/messages sent multiple times | Make callbacks idempotent and use outbox when needed |
 
-## 17. Quy trình xử lý từ triệu chứng đến nguyên nhân
+## 17. Troubleshooting Process from Symptom to Root Cause
 
-1. Xác định thao tác có thực sự match dữ liệu và tạo update bằng cách kiểm tra parameters, record count và query counters.
-2. Xác nhận transaction boundary: method có được gọi qua Spring proxy, có dùng đúng Neo4j transaction manager và có kết thúc bình thường không.
-3. Kiểm tra exception/rollback rule, nhất là checked exception, exception bị bắt và transaction rollback-only.
-4. Nếu dùng Driver trực tiếp, xác nhận explicit transaction có `commit()` và mọi session/transaction được đóng.
-5. Với reactive flow, xác nhận publisher được trả về, không tự `subscribe()` hoặc `block()`, và cancellation được xử lý.
-6. Nếu pool cạn, kiểm tra session leak, result stream chưa tiêu thụ, transaction dài và số Driver instance.
-7. Đo connection acquisition wait, query latency, concurrency và pool utilization trước khi đổi pool size.
-8. Phân biệt connection timeout, acquisition timeout, transaction timeout, lock timeout, retry time và HTTP deadline.
-9. Dùng `SHOW TRANSACTIONS YIELD *`, query log và status code để tìm query/transaction giữ tài nguyên.
-10. Chỉ điều chỉnh đúng lớp timeout hoặc pool sau khi có số đo; chạy lại workload đại diện và theo dõi lỗi, latency, lock wait và số connection.
+1. Confirm whether the operation actually matched data and produced updates by checking parameters, record counts, and query counters.
+2. Verify the transaction boundary: is the method called through a Spring proxy, using the right Neo4j transaction manager, and completing normally?
+3. Inspect exceptions/rollback rules, especially checked exceptions, swallowed exceptions, and rollback-only transactions.
+4. When using the Driver directly, confirm explicit transactions call `commit()` and all sessions/transactions are closed.
+5. In reactive flows, verify publishers are returned without manual `subscribe()` or `block()`, and cancellation is handled.
+6. If the pool exhausts, check for session leaks, unconsumed result streams, long transactions, and multiple `Driver` instances.
+7. Measure connection acquisition wait, query latency, concurrency, and pool utilization before changing pool size.
+8. Distinguish connection timeout, acquisition timeout, transaction timeout, lock timeout, retry time, and HTTP deadlines.
+9. Use `SHOW TRANSACTIONS YIELD *`, query logs, and status codes to pinpoint resource-holding queries/transactions.
+10. Tune only the right timeout or pool layer after gathering measurements; re-run representative workloads and monitor errors, latency, lock waits, and connection counts.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Vì sao query `MATCH ... SET` có thể thành công nhưng không cập nhật property?
-2. Vì sao `@Transactional` không có hiệu lực khi một method gọi method transactional khác trong cùng class?
-3. Spring mặc định rollback với runtime exception và checked exception khác nhau như thế nào?
-4. Vì sao reactive service phải trả publisher thay vì tự gọi `subscribe()`?
-5. Điều gì xảy ra khi đóng explicit Driver transaction mà chưa gọi `commit()`?
-6. Vì sao Driver nên được dùng chung còn session phải được đóng và không chia sẻ giữa nhiều thread?
-7. Connection acquisition timeout khác transaction timeout như thế nào?
-8. Khi nào cần kiểm tra `db.lock.acquisition.timeout` thay vì tăng connection pool?
-9. Vì sao managed transaction callback phải idempotent?
-10. Khi HTTP request timeout, vì sao client có thể không biết thao tác ghi đã commit hay chưa?
+1. Why can a `MATCH ... SET` query succeed without updating any properties?
+2. Why does `@Transactional` have no effect when one method calls another transactional method in the same class?
+3. How does Spring's default rollback behavior differ between runtime exceptions and checked exceptions?
+4. Why must a reactive service return a publisher instead of calling `subscribe()` itself?
+5. What happens when closing an explicit Driver transaction without calling `commit()`?
+6. Why should `Driver` be shared while sessions must be closed and never shared across threads?
+7. How does connection acquisition timeout differ from transaction timeout?
+8. When should you inspect `db.lock.acquisition.timeout` instead of increasing the connection pool?
+9. Why must managed transaction callbacks be idempotent?
+10. When an HTTP request times out, why might the client not know whether the write committed?
 
-Khi SDN báo giao dịch không có hiệu lực, pool cạn hoặc query timeout, hãy xác định trước transaction có thực sự chạy và commit, connection có được trả về pool, hay một deadline cụ thể đã hết hạn. Sửa transaction boundary và rollback rule cho đúng; đóng session/transaction đúng vòng đời; sau đó mới điều chỉnh pool hoặc timeout dựa trên số đo. Cách tiếp cận theo từng lớp giúp tránh tăng tải Neo4j và làm sự cố khó chẩn đoán hơn.
+When SDN exhibits ineffective transactions, pool exhaustion, or query timeouts, determine first whether the transaction actually ran and committed, whether connections are returned to the pool, or whether a specific deadline expired. Fix transaction boundaries and rollback rules properly; close sessions/transactions according to their lifecycle; and only then tune pools or timeouts based on measurements. A layered approach avoids overloading Neo4j and making incidents harder to diagnose.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Framework – Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 - [Spring Framework – Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)

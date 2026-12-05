@@ -1,51 +1,51 @@
-# Lỗi duplicate event hoặc event bị phát thiếu
+# Duplicate Event or Missing Event Publication Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, lỗi sự kiện không chỉ là “không thấy event”. Hai hồi quy đặc biệt nguy hiểm là **event được publish nhiều hơn hợp đồng cho phép** và **event đáng lẽ phải được publish nhưng lại thiếu**. Nếu không kiểm tra chính xác **số lần**, **định danh nghiệp vụ**, **payload** và **ranh giới transaction**, một bài test có thể xanh mặc dù downstream xử lý trùng hóa đơn, thông báo hoặc bỏ sót tác vụ.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, event bugs are not limited to "event not seen". Two particularly dangerous regressions are **events published more times than the contract permits** and **events that should have been published yet were missed**. Without verifying exact **counts**, **business identifiers**, **payloads**, and **transaction boundaries**, a test can stay green while downstream processes duplicate invoices, duplicate notifications, or drop tasks.
 
-Bài học tập trung trực tiếp vào hai lỗi trên, với các mục tiêu:
+This lesson focuses directly on those two bugs, with these objectives:
 
-- Viết rõ hợp đồng “một event cho một chuyển trạng thái được chấp nhận”, không nhầm với “một event cho một lời gọi method”.
-- Phân biệt **duplicate command**, **duplicate source publication**, **fan-out tới nhiều listener**, **retry/redelivery** và **duplicate side effect**.
-- Dùng `@ApplicationModuleTest` + `PublishedEvents` kiểm tra **0/1/N event** theo `orderId`, `eventId` và payload; tránh chỉ dùng `contains` khi hợp đồng yêu cầu đúng một lần.
-- Tái hiện và sửa một đường publish trùng, một đường publish thiếu, gồm lỗi xảy ra **giữa ghi trạng thái và publish event**.
-- Kiểm thử nhiều lệnh đồng thời một cách có điểm đồng bộ, không dựa vào `Thread.sleep`.
-- Hiểu giới hạn của in-memory idempotency và lý do cần **unique constraint**, **transactional outbox** hoặc cơ chế giao event đáng tin cậy trong hệ thống bền vững.
-- Phân biệt sự kiện đã publish với listener `AFTER_COMMIT` đã chạy, kết quả `Scenario` đã đến và DB side effect đã commit.
-- Đưa kiểm tra số lượng event, kiểm chứng kiến trúc `ApplicationModules.verify()` và integration tests vào CI quality gate.
+- Clearly define the contract "one event per accepted state transition", without confusing it with "one event per method call".
+- Distinguish **duplicate commands**, **duplicate source publications**, **fan-out to multiple listeners**, **retries/redeliveries**, and **duplicate side effects**.
+- Use `@ApplicationModuleTest` + `PublishedEvents` to assert **0/1/N events** by `orderId`, `eventId`, and payload; avoid using only `contains` when the contract demands exactly once.
+- Reproduce and fix a duplicate-publication path and a missing-publication path, including errors occurring **between state persistence and event publication**.
+- Test concurrent commands deterministically with synchronization barriers rather than `Thread.sleep`.
+- Understand the limits of in-memory idempotency and why **unique constraints**, a **transactional outbox**, or reliable event-delivery mechanisms are needed in durable systems.
+- Distinguish published events from executed `AFTER_COMMIT` listeners, arrived `Scenario` outcomes, and committed DB side effects.
+- Bring event-count checks, `ApplicationModules.verify()` architecture verification, and integration tests into CI quality gates.
 
-## 1. Đầu tiên phải định nghĩa “thiếu” và “trùng” so với hợp đồng nào
+## 1. First Define “Missing” and “Duplicate” Against Which Contract?
 
-Hãy xét use case **đăng ký đơn hàng** trong module `orders`. Tên event là `OrderSubmitted`; nó diễn tả một đơn hàng được **chấp nhận lần đầu**.
+Consider the **order submission** use case in the `orders` module. The event name is `OrderSubmitted`; it represents an order being **accepted for the first time**.
 
-Quy ước của ví dụ:
+Conventions in this example:
 
-1. `submit(orderId, customerId)` lần đầu với dữ liệu hợp lệ → trả `true` và publish **đúng một** `OrderSubmitted` cho `orderId`.
-2. Gửi lại lệnh với **cùng `orderId`** → trả `false`, **không publish event thứ hai**.
-3. Hai `orderId` khác nhau cùng được chấp nhận → **hai event**, mỗi ID một event.
-4. Input thiếu `orderId` hoặc `customerId` → bị từ chối **trước khi thay đổi state** và **không publish event**.
-5. `OrderSubmitted.eventId` định danh **một publication/event instance có ý nghĩa**, còn `orderId` định danh **đơn hàng nghiệp vụ**.
+1. First `submit(orderId, customerId)` with valid data → returns `true` and publishes **exactly one** `OrderSubmitted` for `orderId`.
+2. Re-sending the command with **the same `orderId`** → returns `false`, **publishes no second event**.
+3. Two distinct `orderId`s both accepted → **two events**, one per ID.
+4. Input missing `orderId` or `customerId` → rejected **before mutating state** and **publishes no event**.
+5. `OrderSubmitted.eventId` identifies **a meaningful publication/event instance**, whereas `orderId` identifies **the business order**.
 
-Đây là **hợp đồng cụ thể của ví dụ**, không phải luật phổ quát cho mọi domain event. Trong một số nghiệp vụ, mỗi retry hợp lệ cần một event attempt; trong những nghiệp vụ khác, nhiều chuyển trạng thái của cùng entity có thể phát nhiều event với type khác nhau. Phải định nghĩa **đơn vị đếm** trước khi assert.
+This is the **specific contract of this example**, not a universal law for all domain events. In some businesses, each valid retry warrants an attempt event; in others, multiple state transitions of the same entity emit multiple events of different types. Always define the **unit of counting** before asserting.
 
-| Tình huống | Lệnh gửi đến | Event `OrderSubmitted` kỳ vọng | Giải thích |
+| Scenario | Incoming command | Expected `OrderSubmitted` event | Explanation |
 | --- | --- | --- | --- |
-| Đơn mới A | `submit(A, C1)` | 1 cho A | Chuyển trạng thái lần đầu |
-| Retry A | `submit(A, C1)` lần nữa | 0 mới; tổng vẫn 1 cho A | Duplicate command bị chặn |
-| Đơn mới B | `submit(B, C2)` | 1 cho B | B là entity độc lập |
-| Thiếu customer ID | `submit(C, null)` | 0 cho C | Input không hợp lệ |
-| Hai lời gọi đồng thời cùng A | `submit(A, C1)` song song | Tổng 1 cho A | Cần chốt “ai thắng” một cách nguyên tử |
+| New order A | `submit(A, C1)` | 1 for A | Initial state transition |
+| Retry A | `submit(A, C1)` again | 0 new; total still 1 for A | Duplicate command blocked |
+| New order B | `submit(B, C2)` | 1 for B | B is an independent entity |
+| Missing customer ID | `submit(C, null)` | 0 for C | Invalid input |
+| Two concurrent calls for A | Parallel `submit(A, C1)` | Total 1 for A | Must decide "who wins" atomically |
 
-### 1.1. Đừng đếm tất cả event của context khi chỉ cần một order
+### 1.1. Do Not Count Every Event in the Context When You Only Need One Order
 
-Assertion:
+This assertion:
 
 ```java
 assertThat(events.ofType(OrderSubmitted.class)).hasSize(1);
 ```
 
-có thể sai ý nếu cùng test phát nhiều đơn hợp lệ hoặc có stimulus không liên quan. Đếm theo **khóa tương quan**:
+can be misleading if the same test creates multiple valid orders or unrelated stimuli. Count by **correlation key**:
 
 ```java
 assertThat(events.ofType(OrderSubmitted.class)
@@ -53,39 +53,39 @@ assertThat(events.ofType(OrderSubmitted.class)
         .hasSize(1);
 ```
 
-Nếu bài test kiểm tra **cả batch** và hợp đồng là đúng hai đơn được chấp nhận, có thể assert **tổng số event** cùng với **mỗi ID một event**. Chỉ đếm tổng 2 vẫn có thể che trường hợp A được publish hai lần còn B bị thiếu.
+If a test exercises **a batch** and the contract expects exactly two accepted orders, assert both **total event count** and **one event per ID**. Counting only a total of 2 can still mask a bug where A published twice and B published zero times.
 
-### 1.2. Một event được giao cho nhiều listener không phải hai lần publish
+### 1.2. One Event Delivered to Multiple Listeners Is Not Two Publications
 
 ```text
 OrderSubmissionService
-  └── publish OrderSubmitted [1 lần]
+  └── publish OrderSubmitted [1 time]
        ├── InventoryListener.on(...)  [1 callback]
        └── AnalyticsListener.on(...)  [1 callback]
 ```
 
-Đây là **một publication** có **hai consumer**. Một hệ thống publication registry có thể tạo hai **target publication records** (tùy cơ chế theo dõi); điều đó không có nghĩa publisher đã gọi `publishEvent` hai lần.
+This is **one publication** with **two consumers**. A publication registry may record two **target publication records** (depending on the tracking mechanism); that does not mean the publisher called `publishEvent` twice.
 
-Ngược lại, một listener xử lý lại do retry có thể gây hai **callback attempts** cho cùng một event nguồn. Đó là vấn đề **delivery/idempotency**, không nhất thiết là duplicate source publication.
+Conversely, a listener re-running on retry can produce two **callback attempts** for the same source event. That is a **delivery/idempotency** concern, not necessarily duplicate source publication.
 
-## 2. Ma trận phân biệt các loại duplicate
+## 2. Matrix Distinguishing Types of Duplicates
 
-| Loại | Bằng chứng tiêu biểu | Cần sửa ở đâu? |
+| Type | Typical evidence | Where to fix? |
 | --- | --- | --- |
-| **Duplicate command** | Cùng `orderId` được gửi hai lần từ API/queue | Idempotency ở use case; lưu decision theo business key |
-| **Duplicate publication** | `PublishedEvents` ghi 2 `OrderSubmitted` cho cùng `orderId` khi contract chỉ cần 1 | Publisher: hai nhánh publish, retry, event listener đệ quy |
-| **Fan-out đúng thiết kế** | Một `OrderSubmitted`, hai listener khác nhau được gọi | Không sửa publisher; test từng listener contract |
-| **Redelivery/retry** | Cùng `eventId` được xử lý nhiều lượt | Consumer idempotency/retry policy |
-| **Duplicate business transition** | Hai transaction cùng tạo bản ghi đơn A | Unique constraint/transaction locking/atomic insert |
-| **Duplicate side effect** | Một invoice/email được tạo hai lần dù một event nguồn | Idempotency ở listener và gateway, DB uniqueness |
-| **Missing publication** | Đơn A accepted nhưng không có `OrderSubmitted` | Missing branch, ngoại lệ, khoảng trống state→publish |
-| **Missing consumption** | Event nguồn có nhưng listener không hoàn tất | Bootstrap scope, transaction commit, async/retry |
+| **Duplicate command** | Same `orderId` sent twice from API/queue | Use-case idempotency; persist decision by business key |
+| **Duplicate publication** | `PublishedEvents` records 2 `OrderSubmitted` for the same `orderId` when contract expects 1 | Publisher: two publish branches, retries, recursive event listeners |
+| **Intentional fan-out** | One `OrderSubmitted`, two distinct listeners invoked | Do not change publisher; test each listener contract |
+| **Redelivery/retry** | Same `eventId` processed multiple times | Consumer idempotency/retry policy |
+| **Duplicate business transition** | Two transactions both insert order A | Unique constraint/transaction locking/atomic insert |
+| **Duplicate side effect** | One invoice/email created twice from one source event | Listener and gateway idempotency, DB uniqueness |
+| **Missing publication** | Order A accepted yet no `OrderSubmitted` | Missing branch, exception, state→publish gap |
+| **Missing consumption** | Source event exists yet listener never finishes | Bootstrap scope, transaction commit, async/retry |
 
-**Điểm định hướng:** nếu `PublishedEvents` cho đúng **một** event nguồn nhưng downstream tạo hai hóa đơn, không cần sửa publisher để “phát ít hơn”. Hãy kiểm tra listener, redelivery và idempotency của hóa đơn.
+**Guidance:** if `PublishedEvents` records exactly **one** source event yet downstream creates two invoices, do not fix the publisher to "publish less". Inspect listeners, redelivery, and invoice idempotency.
 
-## 3. Đường sai điển hình: phát hai lần từ cùng use case
+## 3. Classic Bug Path: Publishing Twice from the Same Use Case
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```java
 public void submit(UUID orderId, UUID customerId) {
@@ -93,28 +93,28 @@ public void submit(UUID orderId, UUID customerId) {
             UUID.randomUUID(), orderId, customerId));
 
     if (auditEnabled) {
-        // Sai: nhánh audit lại phát cùng loại domain event.
+        // Bug: audit branch emits the same domain event type again.
         publisher.publishEvent(new OrderSubmitted(
                 UUID.randomUUID(), orderId, customerId));
     }
 }
 ```
 
-Nếu hợp đồng là **một event khi đơn được chấp nhận**, nhánh audit trên tạo thêm publication; cả hai có thể mang `eventId` khác nhau nhưng **cùng `orderId`**. Assertion chỉ kiểm tra “có một `OrderSubmitted` bất kỳ” sẽ không chặn được lỗi này.
+If the contract is **one event when the order is accepted**, the audit branch above produces an extra publication; both may carry different `eventId`s yet **the same `orderId`**. An assertion checking only "there is some `OrderSubmitted`" will not catch this bug.
 
-Một lỗi tương tự có thể xảy ra khi:
+A similar bug occurs when:
 
-- Controller và service **đều** publish event cho một chuyển trạng thái.
-- Service gọi publish trong `try` rồi publish lại trong `finally`.
-- Hai lớp decorator/audit cùng gọi `publisher.publishEvent(…)`.
-- Retry code bao luôn lệnh publish dù transaction nghiệp vụ đã thành công.
-- Hai request đồng thời đều kiểm tra `exists == false` trước khi ghi mà không có unique constraint.
+- Both controller and service publish an event for the same state transition.
+- A service calls publish inside `try` and publishes again inside `finally`.
+- Two decorator/audit layers both invoke `publisher.publishEvent(…)`.
+- Retry code wraps the publish call even though the business transaction already succeeded.
+- Two concurrent requests both check `exists == false` before writing without a unique constraint.
 
-**Quy tắc sửa:** chọn **một nơi sở hữu việc phát domain event** và gắn nó với **một chuyển trạng thái được chấp nhận**, không phải mỗi lần đi qua một nhánh thực thi.
+**Fix rule:** designate **one owner for emitting the domain event** and bind it to **one accepted state transition**, rather than every pass through an execution branch.
 
-## 4. Ví dụ Java 17: publisher có kiểm soát duplicate command
+## 4. Java 17 Example: Publisher Controlling Duplicate Commands
 
-Mục tiêu ví dụ là quan sát **publication contract trong một `ApplicationContext` nhỏ**, chưa mô phỏng database hoặc broker. Thư mục:
+The example's goal is observing the **publication contract in a small `ApplicationContext`**, without simulating a database or broker yet. Directory structure:
 
 ```text
 src/main/java/com/example/shop/
@@ -129,9 +129,9 @@ src/test/java/com/example/shop/orders/
     └── OrderSubmissionConcurrencyTests.java
 ```
 
-Ứng dụng giả định Spring Modulith nhận `orders` là một application module bên dưới package gốc `com.example.shop`. `@ApplicationModuleTest` nằm trong cùng package module.
+The application assumes Spring Modulith detects `orders` as an application module beneath root package `com.example.shop`. `@ApplicationModuleTest` resides in the same module package.
 
-Test dependency Maven (dùng BOM Spring Modulith tương thích với Spring Boot):
+Maven test dependency (using a Spring Modulith BOM compatible with Spring Boot):
 
 ```xml
 <dependency>
@@ -141,9 +141,9 @@ Test dependency Maven (dùng BOM Spring Modulith tương thích với Spring Boo
 </dependency>
 ```
 
-### 4.1. Event chứa cả eventId và business key
+### 4.1. Event Containing Both eventId and Business Key
 
-Tệp `src/main/java/com/example/shop/orders/OrderSubmitted.java`:
+File `src/main/java/com/example/shop/orders/OrderSubmitted.java`:
 
 ```java
 package com.example.shop.orders;
@@ -157,17 +157,17 @@ public record OrderSubmitted(
 }
 ```
 
-Để phân tích lỗi:
+For bug analysis:
 
-- `eventId` giúp nhận diện **cùng một event được giao lại**.
-- `orderId` giúp nhận diện **nhiều event khác nhau cùng nói về một đơn**.
-- `customerId` là một phần payload phải kiểm chứng, không dùng thay `orderId` khi lọc.
+- `eventId` identifies **the same event redelivered**.
+- `orderId` identifies **distinct events referring to the same order**.
+- `customerId` is part of the payload to verify, not a substitute for `orderId` when filtering.
 
-Hai event có `eventId` khác nhau nhưng cùng `orderId` **vẫn là duplicate publication theo hợp đồng của bài**. Hai callback có cùng `eventId` có thể là **redelivery**, không phải hai nguồn publish.
+Two events with different `eventId`s yet the same `orderId` **are still duplicate publications under this lesson's contract**. Two callbacks with the same `eventId` are likely **redelivery**, not two source publications.
 
-### 4.2. Registry chấp nhận mỗi orderId một lần trong JVM
+### 4.2. Registry Accepting Each orderId Once Within One JVM
 
-Tệp `src/main/java/com/example/shop/orders/AcceptedOrderRegistry.java`:
+File `src/main/java/com/example/shop/orders/AcceptedOrderRegistry.java`:
 
 ```java
 package com.example.shop.orders;
@@ -193,11 +193,11 @@ public class AcceptedOrderRegistry {
 }
 ```
 
-`ConcurrentHashMap.newKeySet().add(…)` là thao tác nguyên tử cho **một JVM**: hai thread cùng thêm một `orderId` thì chỉ một thread nhận kết quả `true`. Đây là fixture để minh họa idempotency trong bộ nhớ, **không thay thế** unique constraint hoặc transaction trong database nhiều instance.
+`ConcurrentHashMap.newKeySet().add(…)` is atomic within **one JVM**: if two threads concurrently add the same `orderId`, only one receives `true`. This is a fixture illustrating in-memory idempotency and **does not replace** unique constraints or database transactions across multiple instances.
 
-### 4.3. Service publish đúng một lần cho một lần accept
+### 4.3. Service Publishing Exactly Once per Acceptance
 
-Tệp `src/main/java/com/example/shop/orders/OrderSubmissionService.java`:
+File `src/main/java/com/example/shop/orders/OrderSubmissionService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -221,12 +221,12 @@ public class OrderSubmissionService {
     }
 
     public boolean submit(UUID orderId, UUID customerId) {
-        // Validate TRƯỚC khi thay đổi trạng thái hoặc publish.
+        // Validate BEFORE mutating state or publishing.
         Objects.requireNonNull(orderId, "orderId");
         Objects.requireNonNull(customerId, "customerId");
 
         if (!acceptedOrders.acceptIfNew(orderId)) {
-            return false; // Duplicate command: không phát thêm event.
+            return false; // Duplicate command: do not emit another event.
         }
 
         publisher.publishEvent(new OrderSubmitted(
@@ -237,13 +237,13 @@ public class OrderSubmissionService {
 }
 ```
 
-Trong ví dụ này, **nhánh duy nhất gọi `publishEvent(…)`** là nhánh vừa được registry chấp nhận. Không có publish trong controller/decorator khác. Với các lời gọi đồng thời trong **một JVM**, registry giúp hạn chế duplicate source publication theo `orderId`.
+In this example, the **only branch calling `publishEvent(…)`** is the one just accepted by the registry. No other controller/decorator publishes. For concurrent calls within **one JVM**, the registry limits duplicate source publications per `orderId`.
 
-**Cảnh báo rất quan trọng:** `acceptIfNew` xảy ra **trước** `publishEvent`. Nếu JVM lỗi hoặc publisher ném exception ở giữa, registry đã đánh dấu accepted nhưng event có thể bị thiếu; retry cùng `orderId` sẽ bị từ chối và không bù lại event. Ví dụ này minh họa **at-most-once attempt**, **không bảo đảm exactly-once hay không mất event**. Phần 9 sẽ xử lý khoảng trống này bằng transaction/outbox.
+**Very important warning:** `acceptIfNew` happens **before** `publishEvent`. If the JVM crashes or the publisher throws in between, the registry already marked the order accepted while the event is missing; retrying the same `orderId` will be rejected without compensating the event. This example demonstrates **at-most-once attempt**, **not guaranteed exactly-once or zero event loss**. Section 9 addresses this gap with transactions/outbox.
 
-## 5. JUnit @ApplicationModuleTest: bắt lỗi duplicate/missing theo ID
+## 5. JUnit @ApplicationModuleTest: Catching Duplicate/Missing Errors by ID
 
-Tệp `src/test/java/com/example/shop/orders/OrderSubmissionModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderSubmissionModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -340,7 +340,7 @@ class OrderSubmissionModuleTests {
             assertThat(forA).hasSize(1);
             assertThat(forB).hasSize(1);
 
-            // Với đúng hai stimulus trong test độc lập:
+            // With exactly two stimuli in an isolated test:
             assertThat(all).hasSize(2);
         } finally {
             acceptedOrders.remove(orderA);
@@ -367,32 +367,32 @@ class OrderSubmissionModuleTests {
 }
 ```
 
-### 5.1. Test nào bắt được lỗi nào?
+### 5.1. Which Test Catches Which Bug?
 
-| Test | Hợp đồng | Hồi quy được phát hiện |
+| Test | Contract | Regressions detected |
 | --- | --- | --- |
-| `firstSubmissionPublishesExactlyOneEvent` | Một đơn mới → đúng một event với payload đúng | Event thiếu, phát hai lần, sai order/customer ID |
-| `repeatedCommandDoesNotPublishAgain` | Retry cùng order → tổng vẫn một event | Publish lại khi nhận duplicate command |
-| `distinctOrdersEachHaveOneEvent` | Hai đơn khác nhau → mỗi đơn một event | A phát hai lần/B không phát, hoặc tổng thiếu/trùng |
-| `invalidCommandPublishesNothing` | Input không hợp lệ → zero event | Publish trước validation hoặc nhánh lỗi phát sai |
+| `firstSubmissionPublishesExactlyOneEvent` | One new order → exactly one event with right payload | Missing event, published twice, wrong order/customer ID |
+| `repeatedCommandDoesNotPublishAgain` | Retry same order → total remains one event | Re-publishing on duplicate command |
+| `distinctOrdersEachHaveOneEvent` | Two distinct orders → one event per order | A emitted twice/B missing, or total missing/duplicated |
+| `invalidCommandPublishesNothing` | Invalid input → zero events | Publishing before validation or wrong error branch |
 
-Một assertion như `isNotEmpty()` hoặc `anySatisfy(…)` **không thay thế** `hasSize(1)` khi nghiệp vụ yêu cầu số lần chính xác. Nó có thể pass khi có hai event giống nhau.
+Assertions like `isNotEmpty()` or `anySatisfy(…)` **do not substitute** for `hasSize(1)` when business logic requires an exact count. They can pass when two identical events exist.
 
-### 5.2. Vì sao dùng cả eventId và orderId?
+### 5.2. Why Use Both eventId and orderId?
 
-Đếm theo `orderId` để áp hợp đồng “một event cho một đơn”. Kiểm tra `eventId` khác `null` để downstream có khóa định danh event. Ở các test kiểm tra retry/redelivery, có thể so sánh **cùng `eventId`**; khi kiểm tra duplicate business publication, hãy đặc biệt xem **hai eventId khác nhau cùng orderId**.
+Count by `orderId` to enforce the "one event per order" contract. Verify `eventId` is non-null so downstream receives an event identifier. In retry/redelivery tests, compare **matching `eventId`**; when checking duplicate business publications, specifically watch for **two different `eventId`s with the same `orderId`**.
 
-Không nên dùng `eventId` làm khóa duy nhất cho mọi hợp đồng. Ví dụ nếu bug publish `OrderSubmitted(eventId1, orderA, ...)` và `OrderSubmitted(eventId2, orderA, ...)`, assertion “mỗi eventId là duy nhất” vẫn xanh, trong khi business contract đã bị vi phạm.
+Do not use `eventId` as the sole uniqueness key for every contract. For instance, if a bug publishes `OrderSubmitted(eventId1, orderA, ...)` and `OrderSubmitted(eventId2, orderA, ...)`, an assertion checking "each eventId is unique" stays green while the business contract is violated.
 
-### 5.3. Vì sao không assert event toàn context ở mọi test?
+### 5.3. Why Not Assert All Context Events in Every Test?
 
-`PublishedEvents` được Spring Modulith cung cấp cho phạm vi kiểm thử để quan sát event đã publish. Khi có async callback hoặc test context được tái sử dụng, event từ background work của bài test khác có thể gây nhiễu nếu suite không cô lập đúng. **Lọc theo ID** là hàng rào quan trọng, nhưng vẫn cần cleanup và quản lý worker lifecycle.
+`PublishedEvents` is scoped by Spring Modulith to observe published events per test. When async callbacks or cached test contexts exist, background events from other tests can cause noise if the suite is not properly isolated. **Filtering by ID** is an essential guardrail, alongside cleanup and worker lifecycle management.
 
-Ở test `distinctOrdersEachHaveOneEvent`, phép `hasSize(2)` trên toàn bộ `OrderSubmitted` có ý nghĩa vì test thiết kế **chỉ tạo hai stimulus đồng bộ** và không có consumer phát thêm `OrderSubmitted`. Với suite tích hợp có nhiều nguồn phát event cùng type, nên kiểm tra theo tập khóa và xác định rõ thời điểm mọi publisher liên quan đã hoàn tất.
+In `distinctOrdersEachHaveOneEvent`, checking `hasSize(2)` across all `OrderSubmitted` makes sense because the test **triggers only two synchronous stimuli** and no consumer emits extra `OrderSubmitted` events. In integration suites with multiple sources of the same event type, assert per key set and clarify when all relevant publishers have finished.
 
-## 6. Test đồng thời: hai command trùng ID chỉ một publisher thắng
+## 6. Concurrency Test: Two Commands with the Same ID, Only One Publisher Wins
 
-Một lỗi duplicate thường không xuất hiện với hai lời gọi tuần tự nhưng xảy ra khi hai request chạy cùng lúc:
+A duplicate bug often hides under sequential calls yet appears when two requests execute concurrently:
 
 ```java
 if (!repository.existsByOrderId(orderId)) {
@@ -401,11 +401,11 @@ if (!repository.existsByOrderId(orderId)) {
 }
 ```
 
-Đây là đoạn **code có race**, không phải hướng triển khai được khuyến nghị. Cả hai thread có thể cùng thấy `exists == false` rồi cùng save/publish. Nếu DB có unique constraint, một transaction có thể fail, nhưng cần kiểm soát thời điểm publish: event có thể đã được publish trước khi transaction còn lại rollback.
+This is **racy code**, not a recommended implementation. Both threads can observe `exists == false` and both save/publish. Even with a DB unique constraint, one transaction fails yet publish timing must be controlled: the event may have been published before the losing transaction rolled back.
 
-Với `AcceptedOrderRegistry` dùng phép thêm nguyên tử trong JVM, ta có thể viết JUnit test điều phối các thread cùng bắt đầu, không dùng `Thread.sleep`.
+With `AcceptedOrderRegistry` using atomic insertion in the JVM, we can write a JUnit test coordinating threads to start together without `Thread.sleep`.
 
-Tệp `src/test/java/com/example/shop/orders/OrderSubmissionConcurrencyTests.java`:
+File `src/test/java/com/example/shop/orders/OrderSubmissionConcurrencyTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -472,24 +472,24 @@ class OrderSubmissionConcurrencyTests {
                                 .isEqualTo(orderId);
                     });
         } finally {
-            start.countDown(); // Bảo đảm không giữ thread nếu assert fail.
+            start.countDown(); // Ensure no thread hangs if assertion fails.
             pool.shutdownNow();
         }
     }
 }
 ```
 
-**Chứng minh được:** với một instance `OrderSubmissionService` và registry trong bộ nhớ chung, tám lời gọi cùng `orderId` chỉ có **một acceptance** và **một lời gọi publisher** nếu không có lỗi bất thường.
+**What this proves:** with one `OrderSubmissionService` instance and a shared in-memory registry, eight calls with the same `orderId` yield **one acceptance** and **one publisher call** absent abnormal failures.
 
-**Không chứng minh được:** hai application instances khác nhau dùng các map khác nhau, transaction database hoặc message broker sẽ có tính “exactly once”. Để có tính duy nhất bền vững qua nhiều instance, quyết định accepted cần được bảo vệ bởi database unique constraint/transaction hoặc một cơ chế đồng bộ hóa phân tán phù hợp.
+**What this does not prove:** that two separate application instances with distinct maps, database transactions, or message brokers achieve "exactly once". For durable uniqueness across instances, the acceptance decision must be guarded by a database unique constraint/transaction or an appropriate distributed synchronization mechanism.
 
-### 6.1. Tránh test “song song” bằng sleep
+### 6.1. Avoid “Parallel” Tests Using Sleep
 
-Hai thread được tạo nhưng gọi tuần tự trên thực tế không chắc tạo race. Dùng `CountDownLatch` giúp chúng có điểm bắt đầu chung và `Future.get(…, TimeUnit.SECONDS)` giúp test có timeout hữu hạn. Dù vậy, đây là **test cho chiến lược đồng bộ trong bộ nhớ**, không thay thế stress test hoặc integration test với unique constraint thật.
+Two spawned threads called sequentially may not reliably create contention. `CountDownLatch` gives them a shared starting gate and `Future.get(…, TimeUnit.SECONDS)` provides a finite timeout. Still, this is a **test for an in-memory synchronization strategy**, not a substitute for stress tests or integration tests with real unique constraints.
 
-## 7. Vì sao event có thể bị phát thiếu dù đã chống duplicate?
+## 7. Why Can an Event Still Be Missing Even with Duplicate Prevention?
 
-Nhìn lại service:
+Look back at the service:
 
 ```java
 if (!acceptedOrders.acceptIfNew(orderId)) {
@@ -500,7 +500,7 @@ publisher.publishEvent(new OrderSubmitted(
         UUID.randomUUID(), orderId, customerId));
 ```
 
-Có một **khoảng trống** giữa hai thao tác:
+There is a **gap** between the two operations:
 
 ```mermaid
 sequenceDiagram
@@ -509,20 +509,20 @@ sequenceDiagram
     participant P as Publisher
 
     C->>R: acceptIfNew(orderA)
-    R-->>C: true, orderA đã accepted
+    R-->>C: true, orderA accepted
     C->>P: publish OrderSubmitted
-    Note over C,P: Exception/process crash trước khi publish thành công
-    C-->>C: Lệnh thất bại
+    Note over C,P: Exception/process crash before publish succeeds
+    C-->>C: Command fails
     C->>R: retry acceptIfNew(orderA)
     R-->>C: false
-    Note over C,P: Không publish lần nữa => event bị thiếu
+    Note over C,P: Does not publish again => missing event
 ```
 
-Đây là mẫu lỗi rất quan trọng: **đã ghi trạng thái nghiệp vụ, nhưng event cần phát chưa được lưu/đưa đi bền vững**. Chỉ có in-memory idempotency không giải quyết được.
+This is a critical failure pattern: **business state was recorded, yet the required event was not durably saved/sent**. In-memory idempotency alone cannot solve this.
 
-### 7.1. JUnit tái hiện failure window một cách xác định
+### 7.1. JUnit Deterministically Reproducing the Failure Window
 
-Ví dụ unit test dưới đây **cố ý chứng minh điểm yếu** của service demo; nó không phải một bài test mong đợi luôn pass cho production-grade delivery:
+The unit test below **deliberately demonstrates the flaw** in the demo service; it is not a test expected to pass as production-grade delivery:
 
 ```java
 package com.example.shop.orders;
@@ -559,32 +559,32 @@ class OrderPublicationGapTests {
         var retry =
                 new OrderSubmissionService(accepted, recoveredPublisher);
 
-        // Order vẫn bị registry coi là đã accepted.
+        // Order is still treated as accepted by the registry.
         assertThat(retry.submit(orderId, customerId)).isFalse();
 
-        // Không có event nào tới recovered publisher.
+        // No event reached the recovered publisher.
         assertThat(observed).isEmpty();
     }
 }
 ```
 
-Test có giá trị vì nó làm **failure window có thể quan sát và tái hiện**, không dùng timing ngẫu nhiên. Nó cũng nhắc rằng `PublishedEvents` trong một module test thường xác minh **in-process publication attempts** chứ không chứng minh publication đã được ghi bền vững hay đã chuyển thành message bên ngoài process.
+The test is valuable because it makes the **failure window observable and reproducible** without relying on random timing. It also reminds us that `PublishedEvents` in a module test typically verifies **in-process publication attempts** rather than proving a publication was durably saved or delivered outside the process.
 
-**Hướng sửa không phải** xóa idempotency hoặc publish bất kể duplicate command. Hướng sửa phù hợp với hệ thống bền vững là đưa **state transition** và **outbox event record** vào cùng một transaction cơ sở dữ liệu, rồi cho một relay xử lý việc giao event có retry.
+**The right fix is not** deleting idempotency or publishing on every duplicate command. The right fix for durable systems is putting the **state transition** and the **outbox event record** inside the same database transaction, then letting a relay deliver events with retries.
 
-## 8. Khi thiếu event do nhánh code chứ không do transaction
+## 8. When Events Are Missing Due to Code Branches Rather Than Transactions
 
-Ngoài failure window, các lỗi logic làm thiếu event phổ biến gồm:
+Beyond failure windows, common logic bugs causing missing events include:
 
-- Nhánh `return` sớm nhưng đã chấp nhận business transition.
-- Exception được bắt và nuốt, không publish event sau khi thay đổi state.
-- `if` dùng điều kiện đảo ngược, chỉ publish cho lệnh bị từ chối.
-- Event chỉ được publish ở một endpoint; luồng batch/import cập nhật cùng entity nhưng bỏ qua event.
-- Test dùng customer ID khác, kết quả `matching` không khớp và bị tưởng là thiếu.
-- Event type đã đổi tên nhưng consumer/test vẫn chờ type cũ.
-- `@TransactionalEventListener(AFTER_COMMIT)` không chạy vì transaction rollback, mặc dù event nguồn đã được publish.
+- An early `return` after already accepting the business transition.
+- Swallowing a caught exception without publishing an event after mutating state.
+- An inverted `if` condition that publishes only for rejected commands.
+- Publishing the event only in one endpoint while batch/import flows update the same entity without emitting the event.
+- Test using a different customer ID, causing `matching` to miss and look like a missing event.
+- Event type renamed while consumers/tests still wait for the old type.
+- `@TransactionalEventListener(AFTER_COMMIT)` never running because the transaction rolled back, even though the source event was published.
 
-### 8.1. Đường code sai: return trước khi publish
+### 8.1. Buggy Code Path: Returning Before Publishing
 
 ```java
 public boolean submit(UUID orderId, UUID customerId) {
@@ -592,59 +592,59 @@ public boolean submit(UUID orderId, UUID customerId) {
     Objects.requireNonNull(customerId);
 
     if (acceptedOrders.acceptIfNew(orderId)) {
-        return true; // Bug: accepted nhưng chưa publish OrderSubmitted.
+        return true; // Bug: accepted yet never published OrderSubmitted.
     }
 
     return false;
 }
 ```
 
-Đoạn trên là **phiên bản lỗi minh họa**, không được giữ song song với service đúng trong project. `firstSubmissionPublishesExactlyOneEvent` ở phần 5 sẽ fail vì `PublishedEvents` có **0 event** cho `orderId`.
+The snippet above is an **illustrative buggy version** and must not be kept alongside the working service in a project. `firstSubmissionPublishesExactlyOneEvent` in section 5 will fail because `PublishedEvents` sees **0 events** for `orderId`.
 
-### 8.2. Sai predicate khiến “thiếu giả”
+### 8.2. Faulty Predicate Causing a “False Missing” Error
 
 ```java
-// Sai: so customerId với field orderId.
+// Wrong: comparing customerId against the orderId field.
 events.ofType(OrderSubmitted.class)
         .matching(event ->
                 customerId.equals(event.orderId()));
 ```
 
-Nếu record vẫn được publish đúng nhưng `customerId != orderId`, query trên trả rỗng. Kiểm tra đầu tiên phải là:
+If the event published properly yet `customerId != orderId`, the query returns empty. First verify:
 
-1. **Loại event** đúng không?
-2. **Khóa tương quan** đúng field không?
-3. Test đang tìm event **nguồn** hay event **kết quả listener**?
-4. Có lọc thêm một điều kiện timestamp/payload quá hẹp không?
+1. Is the **event type** right?
+2. Is the **correlation key** checking the right field?
+3. Is the test looking for the **source** event or a **listener outcome** event?
+4. Is there an overly narrow extra timestamp/payload filter?
 
-Không sửa publisher khi vấn đề thật sự nằm trong assertion.
+Do not edit the publisher when the actual bug is inside the assertion.
 
-## 9. Transactional outbox: chống thiếu event giữa DB và publication
+## 9. Transactional Outbox: Preventing Missing Events Between DB and Publication
 
-Với nghiệp vụ bền vững, cần một hợp đồng mạnh hơn ví dụ in-memory:
+For durable business systems, a stronger contract than the in-memory example is required:
 
-> Một giao dịch đăng ký đơn chỉ được xem là chấp nhận khi **bản ghi đơn và bản ghi outbox của `OrderSubmitted` cùng commit thành công**, hoặc cả hai cùng rollback.
+> An order submission transaction is considered accepted only when **both the order record and the `OrderSubmitted` outbox record commit together cleanly**, or both roll back together.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
     A["submit orderA"] --> B["BEGIN DB transaction"]
-    B --> C{"insert orderA nếu chưa có?"}
-    C -->|"Đã có"| D["Không tạo outbox event mới"]
-    C -->|"Mới"| E["INSERT orders(orderA)"]
+    B --> C{"insert orderA if absent?"}
+    C -->|"Already exists"| D["Do not create new outbox event"]
+    C -->|"New"| E["INSERT orders(orderA)"]
     E --> F["INSERT outbox(eventId, orderA, type, payload)"]
-    F --> G{"COMMIT thành công?"}
-    G -->|"Không"| H["ROLLBACK cả orders và outbox"]
-    G -->|"Có"| I["State và intent-to-publish cùng bền vững"]
-    I --> J["Outbox relay đọc bản ghi pending"]
-    J --> K["Publish / retry theo giao thức"]
-    K --> L["Consumer idempotent theo event/business key"]
+    F --> G{"COMMIT succeeded?"}
+    G -->|"No"| H["ROLLBACK both orders and outbox"]
+    G -->|"Yes"| I["State and intent-to-publish durable together"]
+    I --> J["Outbox relay reads pending records"]
+    J --> K["Publish / retry per protocol"]
+    K --> L["Consumer idempotent by event/business key"]
 ```
 
-### 9.1. Mẫu service dùng transaction của database
+### 9.1. Service Pattern Using Database Transactions
 
-Đoạn dưới đây **minh họa hợp đồng adapter/repository**; `insertIfAbsent` phải được triển khai bằng thao tác **nguyên tử tại database**, có unique constraint cho `orderId` (ví dụ vendor-specific insert-on-conflict hoặc transactional insert bắt unique violation đúng cách). Không dùng `existsById` rồi `save` như một cặp thao tác độc lập để đảm bảo concurrency.
+The snippet below **illustrates the adapter/repository contract**; `insertIfAbsent` must be implemented atomically **in the database**, backed by a unique constraint on `orderId` (such as vendor-specific insert-on-conflict or transactional insert properly catching unique violations). Do not rely on `existsById` followed by `save` as two separate operations under concurrency.
 
 ```java
 @Service
@@ -680,33 +680,33 @@ public class TransactionalOrderSubmissionService {
 }
 ```
 
-Đoạn trên **không được coi là class chạy độc lập** nếu chưa có `OrderWritePort`, `OutboxWritePort`, `OutboxRecord`, import và transaction manager đúng dự án. Khi triển khai, hãy bảo đảm **cả hai port dùng chung datasource và transaction thực**, outbox insert throw thì transaction rollback toàn bộ, không có `@Transactional` self-invocation bỏ qua proxy.
+This snippet **cannot be treated as a standalone runnable class** without your project's `OrderWritePort`, `OutboxWritePort`, `OutboxRecord`, imports, and transaction manager. When implementing, verify **both ports share the same datasource and real transaction**, an outbox insert exception rolls back the whole transaction, and no `@Transactional` self-invocation bypasses the proxy.
 
-Với lựa chọn này, event có thể chưa xuất hiện trong `PublishedEvents` ngay khi gọi `submit`: service chỉ lưu **outbox intent**, còn relay publish sau commit. Vì vậy test hợp đồng phải đổi:
+With this approach, the event may not appear in `PublishedEvents` immediately when calling `submit`: the service only persists the **outbox intent**, while a relay publishes post-commit. Hence contract tests must adapt:
 
-- Assert một order row và **một outbox row** cùng `orderId` sau commit.
-- Retry cùng `orderId` không tạo outbox row thứ hai.
-- Lỗi ghi outbox làm rollback order insert.
-- Relay với retry/redelivery giữ `eventId` ổn định qua các lần gửi lại.
-- Consumer xử lý idempotent vì delivery bên ngoài có thể **at-least-once**.
+- Assert one order row and **one outbox row** sharing `orderId` after commit.
+- Retrying the same `orderId` creates no second outbox row.
+- An outbox write failure rolls back the order insert.
+- Relay retries/redeliveries preserve a stable `eventId` across attempts.
+- Consumers handle events idempotently because external delivery may be **at-least-once**.
 
-**Đừng vừa refactor sang outbox rồi vẫn assert `PublishedEvents` luôn có `OrderSubmitted` ngay trong transaction** nếu code không còn gọi Spring `publishEvent` tại thời điểm đó.
+**Do not refactor to an outbox while still asserting `PublishedEvents` always captures `OrderSubmitted` inside the transaction** if the code no longer calls Spring's `publishEvent` at that moment.
 
-### 9.2. Outbox không đồng nghĩa exactly-once delivery
+### 9.2. Outbox Does Not Mean Exactly-Once Delivery
 
-Relay có thể:
+A relay can:
 
-1. Publish message lên broker thành công.
-2. Crash trước khi đánh dấu outbox record là sent.
-3. Restart và publish lại **cùng message/eventId**.
+1. Successfully publish a message to the broker.
+2. Crash before marking the outbox record as sent.
+3. Restart and re-publish **the exact same message/eventId**.
 
-Đây là **redelivery**. Transactional outbox giúp giảm khoảng trống mất event giữa DB và gửi message, nhưng thông thường vẫn cần **consumer idempotency** và chỉ tiêu chí “ít nhất một lần/không trùng side effect” được chứng minh theo hạ tầng đã chọn. Không tuyên bố exactly-once end-to-end chỉ vì publisher có outbox.
+This is **redelivery**. A transactional outbox closes the event-loss gap between DB writes and message dispatch, yet you still generally need **consumer idempotency** and can only claim "at-least-once / zero duplicate side effects" verified for your chosen infrastructure. Never claim end-to-end exactly-once solely because the publisher uses an outbox.
 
-## 10. Consumer idempotency: một event có thể được nhận nhiều lần
+## 10. Consumer Idempotency: One Event Can Be Received Multiple Times
 
-Giả sử module `billing` tạo một hóa đơn cho mỗi `orderId`. Consumer nhận lại cùng `OrderSubmitted` do retry; hoặc nhận **hai eventId khác nhau cùng orderId** vì publisher có bug. Nếu contract là **một invoice cho một order**, khóa chống trùng side effect phải dựa vào **orderId**, không chỉ eventId.
+Suppose the `billing` module creates one invoice per `orderId`. The consumer might receive the same `OrderSubmitted` again due to retries, or receive **two different `eventId`s with the same `orderId`** due to a publisher bug. If the contract is **one invoice per order**, deduplication for side effects must key on **`orderId`**, not solely `eventId`.
 
-### 10.1. Ví dụ unit test với projection trong bộ nhớ
+### 10.1. Unit Test Example with an In-Memory Projection
 
 ```java
 package com.example.shop.billing;
@@ -754,11 +754,11 @@ class InvoiceProjectionTests {
         var source = new OrderSubmitted(
                 UUID.randomUUID(), orderId, customerId);
 
-        // Giao lại cùng một eventId (redelivery).
+        // Redeliver the same eventId.
         projection.process(source);
         projection.process(source);
 
-        // Publication khác eventId nhưng cùng business orderId.
+        // Publication with different eventId yet same business orderId.
         var accidentallyPublishedAgain = new OrderSubmitted(
                 UUID.randomUUID(), orderId, customerId);
         projection.process(accidentallyPublishedAgain);
@@ -768,39 +768,39 @@ class InvoiceProjectionTests {
 }
 ```
 
-**Giới hạn:** `ConcurrentHashMap` chỉ cho một JVM và phép tạo số hóa đơn trong ví dụ là thuần hàm, không gọi gateway bên ngoài. Trong production:
+**Limitations:** `ConcurrentHashMap` covers only one JVM and invoice-number generation here is pure with no external gateway calls. In production:
 
-- Database cần unique constraint cho business key `orderId` của invoice.
-- Nếu cần dedup **đúng một lần xử lý từng event**, có thể thêm bảng `processed_events(eventId, consumerName)`.
-- Với external side effect như email hoặc charge, cần idempotency key tại gateway và/hoặc một quy trình ghi kết quả bền vững.
-- Không chỉ dùng `Set<eventId>` trong bộ nhớ rồi gọi là exactly-once.
+- Databases need a unique constraint on the invoice's `orderId` business key.
+- If deduplicating **per-event processing**, add a `processed_events(eventId, consumerName)` table.
+- For external side effects like emails or charges, use gateway idempotency keys and/or durable outcome tracking.
+- Never use an in-memory `Set<eventId>` alone and call it exactly-once.
 
-### 10.2. Vì sao “đã nhận event” khác “đã tạo một hóa đơn”?
+### 10.2. Why Is “Received Event” Different from “Created One Invoice”?
 
-Một event nguồn có thể tới hai listener; một listener có thể được gọi lại sau crash; một callback có thể lỗi sau khi insert invoice nhưng trước khi ACK. Vì vậy:
+One source event can go to two listeners; one listener can be re-invoked after a crash; a callback can fail after inserting an invoice yet before ACKing. Therefore:
 
-- **Source publication count** → kiểm ở publisher với `PublishedEvents` hoặc outbox.
-- **Invocation attempts** → quan sát listener/registry/tracing.
-- **Business side-effect count** → kiểm ở DB/gateway theo `orderId` và unique constraint.
+- **Source publication count** → check at publisher via `PublishedEvents` or outbox.
+- **Invocation attempts** → observe via listener/registry/tracing.
+- **Business side-effect count** → check at DB/gateway by `orderId` and unique constraints.
 
-Không dùng một con số ở tầng này để suy ra tất cả tầng còn lại.
+Do not use a number from one layer to infer all other layers.
 
-## 11. Transaction và rollback làm ý nghĩa “đã publish” phức tạp hơn
+## 11. Transactions and Rollbacks Complicate What “Published” Means
 
-Nếu use case có:
+If a use case has:
 
 ```java
 @Transactional
 public void placeOrder(...) {
     orders.save(entity);
     publisher.publishEvent(new OrderSubmitted(...));
-    // Sau đó transaction có thể rollback.
+    // Later, the transaction might roll back.
 }
 ```
 
-thì event đã được phát vào Spring event infrastructure **trước khi transaction nguồn commit**. `PublishedEvents` có thể quan sát việc publish, nhưng điều đó không đảm bảo business state trong DB đã commit.
+then the event was dispatched into Spring's event infrastructure **before the source transaction committed**. `PublishedEvents` can observe the publish call, yet that does not guarantee business state in the DB committed.
 
-### 11.1. AFTER_COMMIT không làm event nguồn “biến mất”
+### 11.1. AFTER_COMMIT Does Not Make Source Events “Disappear”
 
 Listener:
 
@@ -808,37 +808,37 @@ Listener:
 @TransactionalEventListener(
         phase = TransactionPhase.AFTER_COMMIT)
 public void on(OrderSubmitted event) {
-    // Xử lý sau khi transaction nguồn commit.
+    // Process after the source transaction commits.
 }
 ```
 
-Cần import `TransactionalEventListener` và `TransactionPhase` của Spring Framework. Các khả năng:
+Requires importing Spring Framework's `TransactionalEventListener` and `TransactionPhase`. Possibilities:
 
-| Transaction lúc publish | Event nguồn đã gọi `publishEvent`? | Listener `AFTER_COMMIT` |
+| Transaction at publish time | Source event called `publishEvent`? | `AFTER_COMMIT` listener |
 | --- | --- | --- |
-| Transaction chưa commit | Có | Chưa chạy |
-| Transaction rollback | Có thể đã được ghi nhận ở publisher test | Không chạy |
-| Transaction commit thành công | Có | Được kích hoạt hậu commit |
-| Ngoài transaction, `fallbackExecution = false` | Có | Không chạy |
+| Transaction uncommitted | Yes | Has not run yet |
+| Transaction rolled back | May be recorded in publisher tests | Does not run |
+| Transaction committed cleanly | Yes | Triggered post-commit |
+| Outside transaction, `fallbackExecution = false` | Yes | Does not run |
 
-Nếu `PublishedEvents` có đúng một `OrderSubmitted` nhưng `Scenario` chờ `InvoicePrepared` timeout, hãy kiểm tra **commit và listener scope**, không kết luận publisher thiếu event.
+If `PublishedEvents` has exactly one `OrderSubmitted` while `Scenario` waiting for `InvoicePrepared` times out, inspect **commit and listener scope** rather than concluding the publisher dropped the event.
 
-### 11.2. Test-managed @Transactional có thể giữ callback mãi chưa chạy
+### 11.2. Test-Managed @Transactional Can Keep Callbacks Unrun Forever
 
 ```java
 @Test
 @Transactional
 void problematic(Scenario scenario) {
-    // Publish trong transaction của test rồi ngay lập tức
-    // chờ listener AFTER_COMMIT bên trong cùng method.
+    // Publish inside the test's transaction, then immediately
+    // wait for an AFTER_COMMIT listener inside the same method.
 }
 ```
 
-Spring Test thường rollback test-managed transaction **sau khi method kết thúc**. Nếu test đang chờ hậu commit trong method, callback không được kích hoạt; tăng timeout không giải quyết vòng chờ này.
+Spring Test typically rolls back test-managed transactions **after the method exits**. If the test waits for post-commit inside the method, the callback never fires; increasing timeouts will not break this deadlock.
 
-Khi cần kiểm chứng callback hậu commit, dùng một transaction **commit thực sự trước bước chờ**, ví dụ `TransactionTemplate` trong một test method không bị transaction bao ngoài giữ mở.
+When testing post-commit callbacks, use a transaction that **actually commits before the wait step**, such as `TransactionTemplate` inside a test method without an outer transaction holding it open.
 
-### 11.3. Ví dụ stimulus được commit trước khi chờ result
+### 11.3. Example of Stimulus Committed Before Waiting for Result
 
 ```java
 TransactionTemplate tx =
@@ -853,11 +853,11 @@ scenario.stimulate(() ->
                 assertThat(e.orderId()).isEqualTo(orderId));
 ```
 
-Đây là **đoạn thân test minh họa**, không phải source file độc lập. `transactionManager` phải phù hợp hạ tầng, `InvoicePrepared` phải là event **thực sự được listener publish**, và `TransactionTemplate` phải sở hữu transaction hoặc được điều phối propagation đúng. Nếu `TransactionTemplate(REQUIRED)` chỉ tham gia transaction test còn mở, callback vẫn chưa chạy.
+This is an **illustrative test body**, not a standalone source file. `transactionManager` must match your infrastructure, `InvoicePrepared` must be an event **actually published by the listener**, and `TransactionTemplate` must own the transaction or configure propagation properly. If `TransactionTemplate(REQUIRED)` merely joins an open test transaction, the callback still will not run.
 
-## 12. Async và Scenario: chờ một event không chứng minh không có duplicate sau đó
+## 12. Async and Scenario: Waiting for One Event Does Not Prove No Later Duplicates
 
-`Scenario` hữu ích để chờ **một outcome** của listener bất đồng bộ:
+`Scenario` helps wait for **one outcome** from an asynchronous listener:
 
 ```java
 scenario.stimulate(() -> orderService.submit(orderId, customerId))
@@ -867,120 +867,120 @@ scenario.stimulate(() -> orderService.submit(orderId, customerId))
                 assertThat(e.orderId()).isEqualTo(orderId));
 ```
 
-Nhưng việc `Scenario` nhìn thấy **một** `InvoicePrepared` đúng ID chỉ chứng minh **ít nhất một kết quả đã đến**. Nếu callback thứ hai tới muộn, test có thể đã kết thúc và bỏ sót duplicate.
+However, `Scenario` observing **one** matching `InvoicePrepared` only proves **at least one outcome arrived**. If a second callback arrives later, the test may have already exited and missed the duplicate.
 
-### 12.1. Hai tầng assert cho async
+### 12.1. Two Assertion Layers for Async
 
-1. **Publisher contract:** test đồng bộ `PublishedEvents` cho source event theo `orderId`, đúng 1 khi accepted.
-2. **Consumer contract:** chờ listener đạt mốc hoàn thành được xác nhận, rồi kiểm tra **business side effect** có unique key (`orderId`) trong repository/gateway.
+1. **Publisher contract:** synchronous `PublishedEvents` test for source events by `orderId`, asserting count 1 when accepted.
+2. **Consumer contract:** wait for the listener to reach a confirmed completion milestone, then check the **business side effect** has a unique key (`orderId`) in the repository/gateway.
 
-Nếu cần khẳng định **đúng số lần callback**, phải có một điểm đồng bộ chứng minh **mọi công việc liên quan đã hoàn tất** (ví dụ tất cả `Future` được `join`, queue đã drain theo test fixture, hay barrier nhận đủ acks). Chỉ chờ callback đầu tiên không đủ.
+If you must assert **exact callback counts**, establish a synchronization point proving **all related work finished** (e.g., all `Future`s joined, queue drained per test fixture, or a barrier collecting all acks). Waiting only for the first callback is insufficient.
 
-### 12.2. Vì sao negative assertion ngay sau publish dễ flaky?
+### 12.2. Why Are Negative Assertions Right After Publish Flaky?
 
 ```java
 publisher.publishEvent(source);
 assertThat(events.ofType(InvoicePrepared.class)).isEmpty();
 ```
 
-Với listener `@Async`, phép `isEmpty()` ngay lập tức có thể pass **trước khi listener thực sự chạy**. Nó không chứng minh sự kiện kết quả sẽ **không bao giờ** được phát.
+With an `@Async` listener, an immediate `isEmpty()` can pass **before the listener even runs**. It does not prove the outcome event will **never** be emitted.
 
-Negative event assertion hợp lý khi contract và scope cho phép biết **không còn công việc phát event** (ví dụ service đồng bộ không publish ở nhánh input invalid, hoặc worker đã được đồng bộ hóa xong). Nếu không có bằng chứng quiescence, hãy test invariant của **state** hoặc dùng một harness kiểm soát callback thay vì kết luận từ absence tức thì.
+Negative event assertions are valid when contracts and scope let you know **no event-emitting work remains** (e.g., a synchronous service publishing nothing on invalid input, or workers already synchronized to completion). Without quiescence evidence, test **state invariants** or use a controlled callback harness rather than inferring from immediate absence.
 
-### 12.3. Multiple listeners không làm tăng số event nguồn
+### 12.3. Multiple Listeners Do Not Increase Source Event Count
 
-Một `OrderSubmitted` có thể kích hoạt `InventoryListener` và `BillingListener`. Nếu cả hai phát event kết quả `InventoryReserved` và `InvoicePrepared`, tổng event **mọi type** là 3, nhưng `PublishedEvents.ofType(OrderSubmitted.class)` vẫn chỉ ghi **một source publication**.
+One `OrderSubmitted` can trigger both `InventoryListener` and `BillingListener`. If both publish outcome events `InventoryReserved` and `InvoicePrepared`, the total events **across all types** is 3, yet `PublishedEvents.ofType(OrderSubmitted.class)` still records **one source publication**.
 
-Không dùng “tổng số Spring events trong context” làm số lần publish của một domain event. Hãy đếm **đúng type** và **đúng correlation key**.
+Do not use "total Spring events in context" as the publication count of a domain event. Count the **exact type** and **exact correlation key**.
 
-## 13. Cây chẩn đoán khi test báo thiếu hoặc thừa event
+## 13. Diagnostic Tree When Tests Report Missing or Extra Events
 
 ```mermaid
 flowchart TD
-    A["Assertion PublishedEvents fail"] --> B{"Expected count / actual count?"}
-    B -->|"Actual = 0"| C["Missing publication hoặc matching sai"]
+    A["PublishedEvents assertion fails"] --> B{"Expected count vs actual count?"}
+    B -->|"Actual = 0"| C["Missing publication or faulty matching"]
     B -->|"Actual > expected"| D["Duplicate publication"]
-    B -->|"Count đúng, payload sai"| E["Event mapping/business state sai"]
-    C --> F{"Service đã chấp nhận transition?"}
-    F -->|"Không"| G["Validation, condition, branch trả về"]
-    F -->|"Có"| H["Đường publish, exception, tx/outbox gap"]
-    D --> I{"Cùng orderId nhưng eventId khác?"}
-    I -->|"Có"| J["Hai publish attempts cho một business transition"]
-    I -->|"Không, cùng eventId"| K["Xem redelivery / nơi event được quan sát"]
-    J --> L["Kiểm tra controller, service, retry, concurrent requests"]
-    K --> M["Kiểm tra listener attempts, registry, broker"]
-    E --> N["Kiểm tra event construction và correlation"]
-    H --> O["Test event/outbox theo đúng contract"]
+    B -->|"Count right, payload wrong"| E["Event mapping/business state bug"]
+    C --> F{"Did service accept transition?"}
+    F -->|"No"| G["Validation, condition, return branch"]
+    F -->|"Yes"| H["Publish path, exception, tx/outbox gap"]
+    D --> I{"Same orderId yet different eventId?"}
+    I -->|"Yes"| J["Two publish attempts for one business transition"]
+    I -->|"No, same eventId"| K["Check redelivery / where events are observed"]
+    J --> L["Check controller, service, retries, concurrent requests"]
+    K --> M["Check listener attempts, registry, broker"]
+    E --> N["Check event construction and correlation"]
+    H --> O["Test event/outbox per exact contract"]
     L --> O
     M --> O
     N --> O
 ```
 
-### 13.1. Ma trận symptom → nguyên nhân → kiểm chứng
+### 13.1. Symptom → Cause → Evidence Matrix
 
-| Quan sát | Nguyên nhân ưu tiên | Bằng chứng cần lấy |
+| Observation | Priority cause | Evidence to gather |
 | --- | --- | --- |
-| 0 `OrderSubmitted`, service trả `true` | Nhánh publish bị bỏ qua, lỗi sau accepted, outbox chưa relay | Source code branch, outbox row, exception |
-| 0 `OrderSubmitted`, service từ chối duplicate | Có thể đúng contract | Xem đã có lần accept trước chưa |
-| 0 event sau rollback | Tùy test đang đo publish attempt hay event sau commit | Transaction/outbox/phase semantics |
-| 2 `OrderSubmitted` cùng `orderId` khác `eventId` | Duplicate source publication | Hai chỗ publish, retry, concurrent accepted |
-| 1 `OrderSubmitted` nhưng hai invoice | Duplicate consumer side effect | DB unique key, listener redelivery, gateway |
-| 2 callbacks nhưng 1 source event | Nhiều listeners hoặc retry | Target listener identities và eventId |
-| `PublishedEvents` có source, `Scenario` timeout | Listener thiếu/sai scope, chưa commit, predicate sai | Bean registration, transaction, async logs |
-| Event có nhưng matching trả rỗng | So sai ID/type/payload | In/inspect event contract, correlation |
-| Event count đúng sau một lần chạy, thỉnh thoảng fail CI | Async race, shared data, timeout, test pollution | Quiescence, per-test IDs, context isolation |
-| Hai request cùng ID tạo hai order rows | Race trong DB | Unique constraint, transaction tests |
-| Event bị gửi lại từ outbox | Relay at-least-once, mark-sent sau publish | Same eventId, retry/ACK log |
+| 0 `OrderSubmitted`, service returns `true` | Publish branch skipped, error after accept, outbox not relayed | Source branch, outbox row, exceptions |
+| 0 `OrderSubmitted`, service rejects duplicate | May match contract | Check whether prior acceptance already happened |
+| 0 events after rollback | Depends whether test measures publish attempt or post-commit event | Transaction/outbox/phase semantics |
+| 2 `OrderSubmitted` same `orderId` different `eventId` | Duplicate source publication | Two publish sites, retries, concurrent accepts |
+| 1 `OrderSubmitted` yet two invoices | Duplicate consumer side effect | DB unique key, listener redelivery, gateway |
+| 2 callbacks yet 1 source event | Multiple listeners or retries | Target listener identities and eventId |
+| `PublishedEvents` has source, `Scenario` times out | Missing/wrong-scope listener, uncommitted, bad predicate | Bean registration, transactions, async logs |
+| Event exists yet matching returns empty | Comparing wrong ID/type/payload | Print/inspect event contract, correlation |
+| Event count passes once, intermittently fails in CI | Async race, shared data, timeouts, test pollution | Quiescence, per-test IDs, context isolation |
+| Two requests with same ID create two order rows | DB race condition | Unique constraint, transaction tests |
+| Event resent from outbox | At-least-once relay, mark-sent after publish | Same eventId, retry/ACK logs |
 
-## 14. Quy trình debug có thể lặp lại
+## 14. Repeatable Debugging Workflow
 
-### Bước 1 — Viết hợp đồng theo “business key + transition”
+### Step 1 — State the Contract in Terms of “Business Key + Transition”
 
-Ví dụ: “Mỗi `orderId` được chấp nhận lần đầu phát đúng một `OrderSubmitted`”. Ghi rõ nhánh invalid, duplicate command và các trạng thái được phép retry.
+For example: "Each `orderId` accepted for the first time emits exactly one `OrderSubmitted`." Document invalid branches, duplicate commands, and states allowed to retry.
 
-### Bước 2 — Xác định event type và correlation key
+### Step 2 — Identify Event Type and Correlation Key
 
-`OrderSubmitted` hay `InvoicePrepared`? `orderId` hay `customerId`? `eventId` là định danh publication hay định danh business? Việc này quyết định predicate chính xác.
+`OrderSubmitted` or `InvoicePrepared`? `orderId` or `customerId`? Is `eventId` a publication identifier or a business identifier? This dictates the exact predicate.
 
-### Bước 3 — Tái hiện bằng test publisher nhỏ
+### Step 3 — Reproduce with a Small Publisher Test
 
-Chạy `@ApplicationModuleTest` của `orders` với một lệnh hợp lệ, retry cùng ID, hai ID khác và input invalid. Dùng `hasSize(1)`/`isEmpty()` trên đúng type/ID.
+Run `orders`'s `@ApplicationModuleTest` with one valid command, a same-ID retry, two distinct IDs, and invalid input. Use `hasSize(1)`/`isEmpty()` on the exact type/ID.
 
-### Bước 4 — Nếu thừa event, kiểm tra ownership của publish
+### Step 4 — If Too Many Events, Audit Publish Ownership
 
-Tìm mọi nơi gọi `publisher.publishEvent(new OrderSubmitted(…))` trong flow được kiểm tra, retry path và duplicate concurrent requests. Phân biệt source publish 2 lần với hai listener nhận cùng event.
+Find every call to `publisher.publishEvent(new OrderSubmitted(…))` in the flow under test, retry paths, and concurrent duplicate requests. Distinguish two source publishes from two listeners receiving one event.
 
-### Bước 5 — Nếu thiếu event, kiểm tra state và failure window
+### Step 5 — If Missing Events, Inspect State and Failure Windows
 
-Service có thật sự accepted? Có return trước publish? Exception có bị nuốt? Nếu đã ghi DB, có outbox row trong cùng transaction không? Có commit hay rollback? Relay đã xử lý pending record chưa?
+Did the service really accept? Was there an early return before publishing? Was an exception swallowed? If DB state was written, is there an outbox row in the same transaction? Did it commit or roll back? Did the relay process pending records?
 
-### Bước 6 — Nếu listener không hoàn tất, tách khỏi nguồn publish
+### Step 6 — If Listener Does Not Complete, Isolate from Publish Source
 
-Kiểm tra bean listener có trong `@ApplicationModuleTest` context không; `@TransactionalEventListener(AFTER_COMMIT)` đã có commit chưa; `@Async` có exception không; `Scenario.matching` có đúng ID không.
+Verify the listener bean exists in `@ApplicationModuleTest` context; whether `@TransactionalEventListener(AFTER_COMMIT)` received a commit; whether `@Async` threw; whether `Scenario.matching` checks the right ID.
 
-### Bước 7 — Kiểm chứng concurrency và idempotency tại hạ tầng phù hợp
+### Step 7 — Verify Concurrency and Idempotency on the Right Infrastructure
 
-In-memory registry → unit/concurrency test. Database → unique constraint và transaction test với nhiều connection. Outbox → test atomic write, relay retry, consumer idempotency. Không dùng một test một JVM để tuyên bố tính đúng đắn của distributed delivery.
+In-memory registry → unit/concurrency tests. Database → unique constraints and multi-connection transaction tests. Outbox → atomic write, relay retry, and consumer idempotency tests. Never use a single-JVM test to claim distributed delivery correctness.
 
-### Bước 8 — Chạy lại gate liên quan
+### Step 8 — Re-run Related Gates
 
-Khi được phép chạy trong dự án, lệnh ví dụ:
+When allowed to run in the project, example commands:
 
 ```bash
 ./mvnw -Dtest=OrderSubmissionModuleTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.OrderSubmissionModuleTests" --stacktrace
 ```
 
-Đây là **lệnh minh họa**, chưa được thực thi cho bài viết. Sau khi sửa, mở rộng sang concurrency, DB/outbox integration, consumer tests và architecture gate.
+These are **illustrative commands**, not executed for this article. After fixing, expand to concurrency, DB/outbox integration, consumer tests, and the architecture gate.
 
-## 15. Spring Modulith architecture verification có vai trò gì?
+## 15. What Role Does Spring Modulith Architecture Verification Play?
 
-`ApplicationModules.verify()` bảo vệ **đồ thị phụ thuộc giữa các module**, không đếm số lần event được publish.
+`ApplicationModules.verify()` protects the **dependency graph between modules**; it does not count how many times events are published.
 
 ```java
 package com.example.shop;
@@ -997,58 +997,58 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp ứng dụng gốc minh họa. `billing` có thể import public event `orders.OrderSubmitted` để xử lý hóa đơn; Spring Modulith kiểm tra dependency đó có hợp lệ theo API/named interface/allowedDependencies và không tạo cycle hay không.
+`ShopApplication` is an illustrative root application class. `billing` can import the public event `orders.OrderSubmitted` to generate invoices; Spring Modulith checks whether that dependency obeys API/named-interface/`allowedDependencies` rules and stays acyclic.
 
-**Phân biệt vai trò:**
+**Role distinction:**
 
-| Gate | Kiểm chứng |
+| Gate | Verifies |
 | --- | --- |
-| `ApplicationModules.verify()` | Ranh giới module, dependency rules, cycle |
-| `@ApplicationModuleTest` + `PublishedEvents` | Nguồn publish đúng type, payload, số lần theo business key |
-| `Scenario` | Outcome bất đồng bộ của listener đã đến |
-| Repository integration test | DB state/unique constraint/commit đúng |
-| Outbox integration test | State và intent-to-publish atomically persisted, retry |
-| Consumer idempotency test | Redelivery không tạo thêm side effect nghiệp vụ |
+| `ApplicationModules.verify()` | Module boundaries, dependency rules, cycles |
+| `@ApplicationModuleTest` + `PublishedEvents` | Source publishes right type, payload, and count per business key |
+| `Scenario` | Listener asynchronous outcome arrived |
+| Repository integration tests | DB state/unique constraints/commits are valid |
+| Outbox integration tests | State and intent-to-publish atomically persisted, retries |
+| Consumer idempotency tests | Redelivery produces zero extra business side effects |
 
-Một architecture gate pass không chứng minh publisher chỉ publish một lần; ngược lại event assertions xanh không chứng minh consumer chỉ truy cập public API của module khác. Cần cả hai theo phạm vi chất lượng.
+A passing architecture gate does not prove a publisher publishes only once; conversely, green event assertions do not prove consumers access only public APIs of other modules. Both are required across quality scopes.
 
-## 16. Anti-pattern cần tránh
+## 16. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách thay |
+| Anti-pattern | Consequence | Replacement |
 | --- | --- | --- |
-| `contains(OrderSubmitted)` là assertion duy nhất | Không phát hiện publish hai lần | `hasSize(1)` theo `orderId` |
-| Chỉ `hasSize(2)` cho hai đơn | A trùng hai lần, B thiếu vẫn pass | Assert riêng từng business key |
-| Đếm mọi `PublishedEvents` bất kể type | Fan-out/event kết quả làm số đếm nhiễu | Lọc type và ID |
-| Coi hai listener callbacks là hai event nguồn | Chẩn đoán sai publisher | Phân biệt publication và delivery |
-| Dùng eventId duy nhất để bảo vệ một invoice cho một order | Hai eventId cho cùng order vẫn tạo duplicate invoice | Unique business key `orderId` |
-| Dùng `existsById` rồi `save` không có unique constraint | Race khi hai request đồng thời | Atomic insert và DB constraint |
-| Đánh dấu accepted trước publish rồi tin không mất event | Crash window làm thiếu event | Transactional outbox |
-| Outbox relay retry nhưng đổi eventId ở mỗi retry | Consumer không nhận ra cùng event | Giữ eventId ổn định qua redelivery |
-| Negative assertion ngay sau async stimulus | Pass trước khi callback chạy | Synchronization/quiescence hoặc state invariant |
-| Tăng `Thread.sleep` để kiểm tra duplicate | Flaky, không chứng minh không có event muộn | Join worker/barrier, durable uniqueness |
-| Từ `PublishedEvents` suy DB đã commit | Publication attempt khác transaction commit | Repository assertion sau commit |
-| Đổi listener `AFTER_COMMIT` sang `@EventListener` cho test xanh | Side effect có thể xảy ra rồi nguồn rollback | Test transaction đúng và giữ contract |
-| Tắt `ApplicationModules.verify()` vì event test đỏ | Mất kiến trúc gate mà không sửa runtime | Chẩn đoán hai tầng độc lập |
+| `contains(OrderSubmitted)` as sole assertion | Misses double publishing | `hasSize(1)` per `orderId` |
+| Only `hasSize(2)` for two orders | A duplicated twice, B missing still passes | Assert each business key individually |
+| Counting all `PublishedEvents` regardless of type | Fan-out/outcome events skew count | Filter by type and ID |
+| Treating two listener callbacks as two source events | Misdiagnoses publisher | Separate publication from delivery |
+| Using only eventId to guard one invoice per order | Two eventIds for one order still duplicate invoices | Unique business key `orderId` |
+| `existsById` then `save` without unique constraint | Race under concurrent requests | Atomic insert and DB constraints |
+| Marking accepted before publish and assuming zero loss | Crash window drops events | Transactional outbox |
+| Outbox relay changing eventId on each retry | Consumers fail to recognize same event | Keep eventId stable across redeliveries |
+| Immediate negative assertion after async stimulus | Passes before callback executes | Synchronization/quiescence or state invariants |
+| Increasing `Thread.sleep` to check duplicates | Flaky, fails to prove no late event | Join workers/barriers, durable uniqueness |
+| Inferring DB commit from `PublishedEvents` | Publication attempt differs from tx commit | Post-commit repository assertions |
+| Switching `AFTER_COMMIT` to `@EventListener` to pass tests | Side effects run even if source rolls back | Test transactions properly and keep contract |
+| Disabling `ApplicationModules.verify()` when event tests fail | Loses architecture gate without fixing runtime | Diagnose both layers independently |
 
-## 17. Quality gate CI cho lỗi duplicate/missing
+## 17. CI Quality Gates for Duplicate/Missing Errors
 
-Học phần **SPRING_MODULITH_VERIFICATION_TESTING** hướng tới phát hiện hồi quy kiến trúc và hành vi qua module, event, database và integration tests. Một pipeline có thể chia thành những lớp kiểm tra trực tiếp phục vụ hợp đồng event:
+The **SPRING_MODULITH_VERIFICATION_TESTING** module aims to detect architectural and behavioral regressions through module, event, database, and integration tests. A pipeline can partition checks directly supporting event contracts:
 
-| Tầng CI | Test nên có | Điều kiện đỏ |
+| CI tier | Recommended tests | Red condition |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(…).verify()` | Dependency sai public API/cycle |
-| **Publisher contract** | `OrderSubmissionModuleTests` | Đơn mới không phát đúng 1 event |
-| **Duplicate command** | Submit cùng ID nhiều lần | Event thứ hai hoặc state thứ hai |
-| **Concurrent acceptance** | Nhiều submit cùng ID | Accepted >1 hoặc event >1 trong phạm vi fixture |
-| **Validation/negative** | Input invalid | Có event dù command bị từ chối |
-| **Transaction/outbox** | Commit, rollback, outbox row count | Order commit nhưng thiếu outbox; retry tạo row trùng |
-| **Consumer idempotency** | Same eventId và same orderId redelivery | Invoice/email/side effect bị nhân đôi |
-| **Async/integration** | `Scenario` chờ outcome đúng ID | Consumer không hoàn tất, wrong payload |
-| **Persistence** | Unique constraint và post-commit query | Dữ liệu sai, trùng, không bền vững |
+| **Architecture** | `ApplicationModules.of(…).verify()` | Wrong public API dependency/cycle |
+| **Publisher contract** | `OrderSubmissionModuleTests` | New order fails to emit exactly 1 event |
+| **Duplicate command** | Submit same ID multiple times | Second event or second state transition |
+| **Concurrent acceptance** | Concurrent submits with same ID | Accepted >1 or events >1 in fixture scope |
+| **Validation/negative** | Invalid inputs | Event emitted despite rejected command |
+| **Transaction/outbox** | Commit, rollback, outbox row count | Order committed without outbox; retry adds extra row |
+| **Consumer idempotency** | Same eventId and same orderId redelivery | Invoice/email/side effects duplicated |
+| **Async/integration** | `Scenario` waiting for outcome by ID | Consumer fails to finish, wrong payload |
+| **Persistence** | Unique constraints and post-commit queries | Wrong, duplicated, or non-durable data |
 
-### 17.1. Dùng kết quả test làm thông tin chẩn đoán
+### 17.1. Using Test Results as Diagnostic Telemetry
 
-Log hoặc báo cáo test nên ghi:
+Logs or test reports should record:
 
 ```text
 Contract: one OrderSubmitted per accepted orderId
@@ -1057,89 +1057,89 @@ Expected count: 1
 Actual source event count: 2
 EventIds seen: [<uuid1>, <uuid2>]
 Accepted transitions: 1
-Consumer invocations: <nếu quan sát được>
-Business side-effect count: <nếu kiểm tra>
+Consumer invocations: <if observed>
+Business side-effect count: <if checked>
 Transaction committed: yes/no/unknown
-Outbox rows for orderId: <nếu dùng outbox>
-Root cause: <đã xác minh>
+Outbox rows for orderId: <if using outbox>
+Root cause: <verified>
 ```
 
-Không ghi payload chứa bí mật hoặc dữ liệu cá nhân lên CI log. Hãy dùng ID tương quan và số lượng kỹ thuật đủ để phân biệt nguồn publish trùng, consumer nhận trùng hoặc event thiếu.
+Never log payloads containing secrets or personal data to CI logs. Use correlation IDs and technical counts sufficient to distinguish duplicate source publishing, duplicate consumer delivery, or missing events.
 
-### 17.2. Chú ý context cache và test isolation
+### 17.2. Watch Context Caching and Test Isolation
 
-`@ApplicationModuleTest` có thể dùng Spring Test context cache. Fixture singleton như `AcceptedOrderRegistry` phải được dọn theo **ID của test**, và nên tạo ID mới cho mỗi test. Nếu để async worker còn chạy sau khi test kết thúc, cleanup có thể xảy ra trước khi worker ghi, làm nhiễu bài tiếp theo.
+`@ApplicationModuleTest` can use the Spring Test context cache. Singleton fixtures like `AcceptedOrderRegistry` must be cleaned up by **test ID**, and each test should generate fresh IDs. Leaving async workers running after a test exits can let cleanup happen before the worker writes, polluting the next test.
 
-Với integration suite lớn, cân nhắc dữ liệu/transaction độc lập, tiêu chí hoàn thành của worker rõ ràng và không chạy song song những test dùng chung state mutable không an toàn.
+For large integration suites, consider isolated data/transactions, explicit worker completion criteria, and avoiding parallel execution of tests sharing unsafe mutable state.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-1. **Một đơn hợp lệ:** dùng `PublishedEvents` khẳng định chính xác một `OrderSubmitted`, đúng `orderId/customerId` và có `eventId`.
-2. **Retry cùng ID:** gọi `submit` ba lần, chỉ lần đầu trả `true` và tổng số event theo ID vẫn là 1.
-3. **Hai ID:** tạo order A và B; assert mỗi ID có 1 event, tổng type là 2.
-4. **Input invalid:** gửi `customerId = null`, assert không có event và state không được accept.
-5. **Bug publish hai lần:** thêm một `publishEvent` trong nhánh audit. Giải thích test nào ở phần 5 sẽ đỏ.
-6. **Bug return sớm:** đặt `return true` trước `publishEvent`; giải thích vì sao test đơn đầu sẽ thấy 0 event.
-7. **Đồng thời:** chạy nhiều submit cùng `orderId` qua `CountDownLatch`; đo accepted và publisher invocation count.
-8. **Crash window:** dùng publisher ném exception sau `acceptIfNew`; thử lại cùng `orderId` và giải thích vì sao event bị thiếu.
-9. **Outbox:** thay in-memory registry bằng DB transaction lưu order và outbox; dùng unique constraint để chặn duplicate acceptance.
-10. **Outbox rollback:** làm outbox append thất bại và chứng minh transaction rollback cả order row.
-11. **Relay retry:** publish cùng `eventId` hai lần từ outbox, kiểm tra consumer không tạo side effect thứ hai.
-12. **Hai eventId cùng business ID:** tạo hai `OrderSubmitted` khác `eventId` nhưng cùng `orderId`, xác minh invoice vẫn chỉ một.
-13. **Sau commit:** viết `@TransactionalEventListener(AFTER_COMMIT)` và test stimulus có commit/rollback thật; phân biệt source publication count với listener invocation.
-14. **Async:** dùng `Scenario` chờ một outcome, sau đó giải thích tại sao cần checkpoint khác nếu muốn chứng minh không có duplicate muộn.
-15. **Architecture:** dùng `ApplicationModules.verify()` để bảo đảm consumer không import implementation detail của module producer.
-16. **CI:** tạo báo cáo tách source count, delivery attempts, outbox rows và business side effects.
+1. **One valid order:** use `PublishedEvents` to assert exactly one `OrderSubmitted`, matching `orderId/customerId`, and a non-null `eventId`.
+2. **Retry same ID:** call `submit` three times; only the first returns `true` and total events for that ID remain 1.
+3. **Two IDs:** create orders A and B; assert each ID has 1 event and the type total is 2.
+4. **Invalid input:** pass `customerId = null`; assert zero events and state is not accepted.
+5. **Double-publish bug:** add a second `publishEvent` in an audit branch. Explain which tests in section 5 turn red.
+6. **Early-return bug:** place `return true` before `publishEvent`; explain why the single-order test sees 0 events.
+7. **Concurrency:** run multiple submits with the same `orderId` via `CountDownLatch`; measure accepted count and publisher invocation count.
+8. **Crash window:** use a publisher throwing after `acceptIfNew`; retry the same `orderId` and explain why the event is lost.
+9. **Outbox:** replace the in-memory registry with a DB transaction saving both order and outbox; use a unique constraint to prevent duplicate acceptance.
+10. **Outbox rollback:** force outbox append to fail and verify the transaction rolls back the order row as well.
+11. **Relay retry:** publish the same `eventId` twice from the outbox and verify the consumer creates no second side effect.
+12. **Two eventIds, same business ID:** emit two `OrderSubmitted` events with different `eventId`s yet the same `orderId`; verify only one invoice is created.
+13. **Post-commit:** write an `@TransactionalEventListener(AFTER_COMMIT)` and test stimuli with real commits/rollbacks; separate source publication count from listener invocations.
+14. **Async:** use `Scenario` to wait for one outcome, then explain why another checkpoint is needed to prove no late duplicate arrives.
+15. **Architecture:** use `ApplicationModules.verify()` to ensure consumers never import producer internal implementation details.
+16. **CI:** design a report separating source counts, delivery attempts, outbox rows, and business side effects.
 
-**Tiêu chí đạt:** người học xác định được **đơn vị đếm** phù hợp cho từng hợp đồng, viết assertion 0/1/N chính xác, giải thích được duplicate command khác duplicate publication và thiết kế chống thiếu event bền vững qua transaction/outbox.
+**Completion criteria:** the learner identifies the right **unit of counting** per contract, writes exact 0/1/N assertions, explains how duplicate commands differ from duplicate publications, and designs durable event-loss prevention via transactions/outbox.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Một `OrderSubmitted` được gửi tới ba listener. `PublishedEvents.ofType(OrderSubmitted.class)` có nên đếm 3 không?
+**Question 1.** One `OrderSubmitted` is delivered to three listeners. Should `PublishedEvents.ofType(OrderSubmitted.class)` count 3?
 
-**Trả lời:** Không. Đó là một publication nguồn với nhiều consumer; callback/target publication count không đồng nghĩa source event count.
+**Answer:** No. That is one source publication with multiple consumers; callback/target publication count does not equal source event count.
 
-**Câu 2.** Hai event cùng `orderId` nhưng `eventId` khác nhau có phải duplicate không?
+**Question 2.** Are two events with the same `orderId` yet different `eventId`s duplicates?
 
-**Trả lời:** Với hợp đồng “một `OrderSubmitted` cho mỗi đơn được chấp nhận”, có. Đếm theo business key `orderId` để phát hiện.
+**Answer:** Under the contract "one `OrderSubmitted` per accepted order", yes. Count by the business key `orderId` to detect them.
 
-**Câu 3.** Vì sao chỉ assert `hasSize(2)` khi tạo hai đơn không đủ?
+**Question 3.** Why is asserting only `hasSize(2)` when creating two orders insufficient?
 
-**Trả lời:** Có thể A được publish hai lần, B không có event. Phải assert riêng cho từng `orderId` và tổng khi phù hợp.
+**Answer:** Order A might have published twice while B emitted nothing. Assert individually for each `orderId` as well as totals when appropriate.
 
-**Câu 4.** `PublishedEvents` có một source event. Đã chứng minh event đi qua broker đúng một lần và hóa đơn chỉ tạo một lần chưa?
+**Question 4.** `PublishedEvents` shows one source event. Does that prove the event crossed the broker once and the invoice was created once?
 
-**Trả lời:** Chưa. Cần test transport/outbox và consumer idempotency riêng; `PublishedEvents` không tự chứng minh DB commit hoặc external delivery.
+**Answer:** Not yet. Separate transport/outbox and consumer idempotency tests are needed; `PublishedEvents` alone proves neither DB commits nor external delivery.
 
-**Câu 5.** Vì sao `acceptIfNew` trước `publishEvent` vẫn có nguy cơ event bị thiếu?
+**Question 5.** Why does `acceptIfNew` before `publishEvent` still risk losing events?
 
-**Trả lời:** Nếu process hoặc publisher lỗi sau khi registry chấp nhận nhưng trước khi event được phát thành công, retry bị từ chối. State và publication intent cần được lưu nguyên tử để giảm khoảng trống này.
+**Answer:** If the process or publisher fails after the registry accepts yet before the event finishes publishing, retries get rejected. State and publication intent must be persisted atomically to close that gap.
 
-**Câu 6.** Transactional outbox có bảo đảm broker không giao lặp lại event không?
+**Question 6.** Does a transactional outbox guarantee the broker never redelivers an event?
 
-**Trả lời:** Không mặc nhiên. Relay có thể gửi thành công rồi crash trước khi đánh dấu sent; consumer cần idempotency và định danh event ổn định qua retry.
+**Answer:** Not automatically. A relay can publish cleanly and crash before marking sent; consumers still need idempotency and stable event identifiers across retries.
 
-**Câu 7.** `Scenario` chờ được `InvoicePrepared` lần đầu. Có thể kết luận sẽ không có event thứ hai không?
+**Question 7.** `Scenario` observed the first `InvoicePrepared`. Can we conclude no second event will follow?
 
-**Trả lời:** Không. Một outcome đến trước không chứng minh mọi callback đã hoàn tất; cần đồng bộ hóa worker hoặc kiểm tra invariant side effect bền vững theo nghiệp vụ.
+**Answer:** No. Observing the first outcome does not prove every callback finished; you need worker synchronization or durable side-effect invariants per business logic.
 
-**Câu 8.** Một `@TransactionalEventListener(AFTER_COMMIT)` không chạy khi test transaction rollback. Có phải chắc chắn publisher thiếu event?
+**Question 8.** An `@TransactionalEventListener(AFTER_COMMIT)` listener does not run when the test transaction rolls back. Must the publisher have missed publishing the event?
 
-**Trả lời:** Không. Event nguồn có thể đã publish nhưng callback hậu commit không được kích hoạt; kiểm tra transaction và listener riêng.
+**Answer:** No. The source event may have published while the post-commit callback simply never triggered; inspect transactions and listeners separately.
 
-**Câu 9.** Có thể dùng in-memory `Set<eventId>` làm duy nhất cho invoice ở nhiều application instances không?
+**Question 9.** Can an in-memory `Set<eventId>` guarantee unique invoices across multiple application instances?
 
-**Trả lời:** Không. Map/set mỗi instance không chia sẻ state và có thể mất khi restart; DB unique business key hoặc idempotent gateway phù hợp hơn.
+**Answer:** No. Per-instance sets/maps share no state and vanish on restarts; DB unique business keys or idempotent gateways are required.
 
-**Câu 10.** Khi nào cần `ApplicationModules.verify()` nếu event count assertions đã xanh?
+**Question 10.** When is `ApplicationModules.verify()` still necessary if event count assertions are green?
 
-**Trả lời:** Vẫn cần khi muốn bảo vệ quan hệ phụ thuộc module, exposed APIs và cycle. Event assertions bảo vệ behavior; architecture gate kiểm tra cấu trúc.
+**Answer:** Whenever you want to protect module dependency rules, exposed APIs, and cycle freedom. Event assertions protect behavior; the architecture gate verifies structure.
 
-## Kết luận
+## Conclusion
 
-**Lỗi duplicate event hoặc event bị phát thiếu** chỉ được chẩn đoán đúng khi nêu rõ **business transition nào**, **event type nào**, **khóa tương quan nào** và **số publication kỳ vọng bao nhiêu**. Với Spring Modulith, `@ApplicationModuleTest` kết hợp `PublishedEvents` giúp chặn ngay những hồi quy như cùng `orderId` phát hai `OrderSubmitted`, nhánh accepted không phát event hoặc input invalid lại phát event. Tuy nhiên, phải phân biệt **source publication**, **listener retry/fan-out** và **business side effect**. In-memory idempotency có thể hạn chế duplicate nhưng chưa bảo vệ khoảng trống mất event giữa cập nhật state và publish; hệ thống bền vững cần transaction, outbox, unique constraint và consumer idempotency theo contract. Kết hợp `Scenario`, kiểm thử sau commit và `ApplicationModules.verify()` trong CI để vừa giữ đúng ranh giới module, vừa kiểm soát event duplicate/missing trên các đường đi quan trọng.
+**Duplicate event or missing event publication errors** are diagnosed accurately only by specifying **which business transition**, **which event type**, **which correlation key**, and **how many publications are expected**. With Spring Modulith, `@ApplicationModuleTest` paired with `PublishedEvents` immediately catches regressions like emitting two `OrderSubmitted` events for one `orderId`, skipping events on accepted branches, or emitting events on invalid input. Always distinguish **source publications**, **listener retries/fan-out**, and **business side effects**. In-memory idempotency curbs duplicates yet leaves an event-loss gap between state mutation and publish; durable systems need transactions, outboxes, unique constraints, and contract-aligned consumer idempotency. Combine `Scenario`, post-commit tests, and `ApplicationModules.verify()` in CI to preserve module boundaries while preventing duplicate or missing events on critical paths.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

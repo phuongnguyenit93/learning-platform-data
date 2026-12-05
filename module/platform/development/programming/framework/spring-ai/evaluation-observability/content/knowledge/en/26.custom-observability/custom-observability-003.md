@@ -1,55 +1,55 @@
-# Sử dụng filter, predicate hoặc handler theo cơ chế Micrometer
+# Using Filters, Predicates, or Handlers with Micrometer
 
-> **Chương:** Quan sát tùy chỉnh
+> **Chapter:** Custom Observability
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ. Đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua từng phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows. Also measure metrics, traces, cost, and latency to identify causes of quality degradation across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Ví dụ dùng Micrometer Observation API; cần đối chiếu extension points và dependency versions với BOM thực tế của ứng dụng.
+> **Technical context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Examples use the Micrometer Observation API; verify extension points and dependency versions against your application's actual BOM.
 
-## 1. Vì sao cần filter, predicate và handler?
+## 1. Why Do We Need Filters, Predicates, and Handlers?
 
-Một ứng dụng Spring AI có thể tạo nhiều Observation cho cùng một request:
-- business task bao trọn workflow;
-- retrieval, prompt preparation và answer validation;
-- ChatClient/ChatModel, EmbeddingModel, VectorStore;
-- tool execution và các lần retry.
+A Spring AI application can emit multiple Observations for a single request:
+- a business task wrapping the whole workflow;
+- retrieval, prompt preparation, and answer validation;
+- ChatClient/ChatModel, EmbeddingModel, and VectorStore;
+- tool execution and retry attempts.
 
-Sau khi instrumentation hoạt động, nhóm phát triển thường cần giải quyết ba nhu cầu khác nhau:
+Once instrumentation is running, development teams typically need to address three distinct needs:
 
-1. **Có nên tạo observation này không?** Ví dụ bỏ qua một số observation debug nội bộ hoặc operation quá nhiễu.
-2. **Cần bổ sung hoặc chuẩn hóa metadata nào?** Ví dụ thêm outcome sau khi workflow kết thúc hoặc chuẩn hóa một key chung.
-3. **Cần làm gì khi observation start/error/stop?** Ví dụ ghi một business counter hoặc kết nối với hệ thống nội bộ.
+1. **Should this observation be recorded at all?** For example, skipping internal debug observations or overly noisy operations.
+2. **What metadata needs to be added or standardized?** For example, adding an outcome after the workflow completes or normalizing a shared key.
+3. **What should happen when the observation starts, errors, or stops?** For example, recording a business counter or integrating with an internal system.
 
-Micrometer Observation cung cấp ba extension points tương ứng:
+Micrometer Observation provides three corresponding extension points:
 
-| Extension point | Câu hỏi chính | Vai trò |
+| Extension point | Core question | Role |
 |---|---|---|
-| ObservationPredicate | Có ghi nhận observation này không? | Chấp nhận hoặc loại observation trước khi instrumentation chạy |
-| ObservationFilter | Context cần được bổ sung/biến đổi ra sao? | Chuẩn hóa metadata trong lifecycle |
-| ObservationHandler | Cần phản ứng thế nào với lifecycle event? | Ghi nhận, tạo meter/span hoặc tích hợp logic quan sát |
+| ObservationPredicate | Should this observation be recorded? | Accept or drop an observation before instrumentation runs |
+| ObservationFilter | How should the context be enriched or transformed? | Standardize metadata during the lifecycle |
+| ObservationHandler | How should we react to lifecycle events? | Record, create meters/spans, or run custom observation logic |
 
-Ba thành phần này không thay thế nhau. Dùng sai extension point có thể làm mất metrics, tạo tags sai, tăng latency hoặc vô tình loại bỏ cả trace lẫn meter.
+These three components are not interchangeable. Using the wrong extension point can drop metrics, produce wrong tags, increase latency, or inadvertently discard both traces and meters.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Predicate, Filter và Handler.
-2. Chọn đúng extension point cho một yêu cầu observability.
-3. Đăng ký chúng vào ObservationRegistry do Spring Boot quản lý.
-4. Lọc observation theo name và context có kiểm soát.
-5. Bổ sung metadata bằng ObservationFilter ở đúng thời điểm.
-6. Xử lý outcome cuối cùng mà không gắn nhãn sai từ đầu request.
-7. Viết ObservationHandler có phạm vi context rõ ràng.
-8. Tránh duplicate metrics/traces và handler blocking.
-9. Phân biệt predicate filtering với trace sampling.
-10. Kiểm thử từng extension point và lifecycle.
-11. Áp dụng cho business task, RAG, tool calling và evaluation.
-12. Thiết kế policy bảo mật, cardinality và vận hành cho telemetry.
+1. Distinguish Predicate, Filter, and Handler.
+2. Choose the right extension point for an observability requirement.
+3. Register them with the Spring Boot-managed ObservationRegistry.
+4. Filter observations by name and context in a controlled way.
+5. Enrich metadata with ObservationFilter at the right stage.
+6. Record the final outcome without mislabeling at request start.
+7. Write an ObservationHandler scoped strictly to its target context type.
+8. Avoid duplicate metrics/traces and blocking handlers.
+9. Distinguish predicate filtering from trace sampling.
+10. Test each extension point and lifecycle interaction.
+11. Apply them to business tasks, RAG, tool calling, and evaluation.
+12. Design security, cardinality, and operational policies for telemetry.
 
-## 2. Vị trí của ba extension points trong Observation lifecycle
+## 2. Where the Three Extension Points Fit in the Observation Lifecycle
 
-Micrometer Observation có một lifecycle điển hình:
+Micrometer Observation follows a typical lifecycle:
 
 ~~~text
 Application creates Observation
@@ -69,7 +69,7 @@ start()
         v
 business operation executes
   ├── ObservationHandler.onEvent()
-  ├── ObservationHandler.onError() nếu có exception
+  ├── ObservationHandler.onError() if an exception occurs
   └── scope open/close callbacks
         |
         v
@@ -81,60 +81,60 @@ stop()
 meters / spans / custom counters
 ~~~
 
-Đây là mô hình khái niệm của lifecycle. Chi tiết callback và thời điểm context được exporter đọc phụ thuộc phiên bản Micrometer và handlers đã đăng ký.
+This is a conceptual lifecycle model. Exact callback timing and when the exporter reads the context depend on your Micrometer version and registered handlers.
 
-Điểm cần nhớ:
-- Predicate quyết định observation có được tạo/ghi nhận hay không.
-- Filter biến đổi context trong quá trình hoàn tất observation.
-- Handler nhận các lifecycle callbacks và thực hiện công việc quan sát.
-- Convention chịu trách nhiệm tên và key-values theo context type; chủ đề này đã được trình bày ở bài đăng ký convention.
+Key points to remember:
+- Predicate decides whether an observation is created/recorded.
+- Filter transforms the context as the observation completes.
+- Handler receives lifecycle callbacks and performs the observation work.
+- Convention is responsible for names and key-values by context type; that topic was covered in the convention registration lesson.
 
-## 3. ObservationPredicate: quyết định observation có được ghi nhận
+## 3. ObservationPredicate: Deciding Whether to Record an Observation
 
-ObservationPredicate nhận observation name và context, sau đó trả về boolean.
+ObservationPredicate receives the observation name and context, then returns a boolean.
 
-- true: cho phép observation tiếp tục lifecycle bình thường.
-- false: observation trở thành NOOP; các handlers không ghi nhận operation đó.
+- true: allows the observation to proceed through its normal lifecycle.
+- false: turns the observation into a NOOP; handlers do not record that operation.
 
-Ví dụ, ứng dụng có thể loại một nhóm observation debug nội bộ:
+For example, an application can exclude a group of internal debug observations:
 
 ~~~java
 registry.observationConfig().observationPredicate(
         (name, context) -> !name.startsWith("app.ai.internal.debug."));
 ~~~
 
-Predicate không hủy business operation. Code trong observe(...) vẫn chạy; chỉ phần instrumentation của observation bị bỏ qua.
+The predicate does not cancel the business operation. Code inside observe(...) still runs; only the observation instrumentation is skipped.
 
-### Predicate phù hợp khi nào?
+### When Is a Predicate Appropriate?
 
-- Loại observation debug/test không cần xuất telemetry.
-- Loại operation nội bộ có volume lớn nhưng không có giá trị vận hành.
-- Chặn một nhóm observation theo policy instrumentation đã thống nhất.
-- Bật/tắt một nhóm custom observations trong môi trường cụ thể.
+- Dropping debug/test observations that should not emit telemetry.
+- Dropping high-volume internal operations with no operational value.
+- Blocking a group of observations under an agreed instrumentation policy.
+- Toggling a group of custom observations in a specific environment.
 
-### Predicate không phù hợp khi nào?
+### When Is a Predicate Not Appropriate?
 
-- Muốn thêm tags: dùng Filter hoặc Convention.
-- Muốn đếm outcome: dùng Handler hoặc metric riêng.
-- Muốn giảm tỷ lệ trace: dùng tracing sampler.
-- Muốn chặn user hoặc ngăn tool execution: dùng authorization/business policy.
-- Muốn che dữ liệu nhạy cảm: không đưa dữ liệu đó vào context; predicate không phải cơ chế redaction.
+- Adding tags: use a Filter or Convention.
+- Counting outcomes: use a Handler or dedicated metric.
+- Reducing trace volume: use a tracing sampler.
+- Blocking users or preventing tool execution: use authorization/business policies.
+- Masking sensitive data: never put sensitive data into the context in the first place; a predicate is not a redaction mechanism.
 
-Predicate có thể làm mất cả meter và span của observation đó. Vì vậy, không loại một observation quan trọng chỉ để giảm noise trên dashboard.
+A predicate can suppress both meters and spans for that observation. Therefore, do not drop an important observation just to reduce dashboard noise.
 
-## 4. Thiết kế Predicate theo tên và context
+## 4. Designing Predicates by Name and Context
 
-Predicate có hai đầu vào:
-- name: tên observation đã được xác định;
-- context: dữ liệu gắn với operation.
+A predicate takes two inputs:
+- name: the resolved observation name;
+- context: the data attached to the operation.
 
-Nên ưu tiên tên ổn định và context type có cấu trúc.
+Prefer stable names and structured context types.
 
-Ví dụ:
-- Bỏ qua app.ai.internal.debug.*;
-- Giữ app.ai.business.task.
-- Giữ spring.ai.* hoặc tên framework convention đang sử dụng.
-- Không quyết định bằng cách phân tích raw prompt hay exception message.
+Examples:
+- Skip app.ai.internal.debug.*;
+- Keep app.ai.business.task.
+- Keep spring.ai.* or the framework convention names in use.
+- Do not make decisions by parsing raw prompts or exception messages.
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -157,38 +157,38 @@ public final class AiObservationPredicate implements ObservationPredicate {
 }
 ~~~
 
-Ví dụ trên loại duy nhất namespace debug. Production policy nên allow/deny rõ ràng theo taxonomy thực tế, có test để bảo đảm business observations và Spring AI component observations quan trọng vẫn được giữ.
+The example above drops only the debug namespace. A production policy should define explicit allow/deny rules aligned with your actual taxonomy, backed by tests verifying that important business observations and Spring AI component observations remain enabled.
 
-### Không dựa vào thứ tự đăng ký tình cờ
+### Do Not Rely on Accidental Registration Order
 
-Nếu có nhiều predicates, hãy xác định cách chúng kết hợp theo API/version đang dùng. Tập trung policy ở một nơi hoặc viết test cho các trường hợp giao nhau. Đừng để nhiều bean độc lập cùng âm thầm loại một observation.
+If multiple predicates exist, determine how they combine in your API/version. Centralize policy in one place or write tests for overlapping cases. Do not let multiple independent beans silently drop an observation.
 
-## 5. Predicate không phải tracing sampler
+## 5. A Predicate Is Not a Tracing Sampler
 
-Đây là khác biệt quan trọng:
+This is an important distinction:
 
-| Cơ chế | Phạm vi | Kết quả |
+| Mechanism | Scope | Effect |
 |---|---|---|
-| ObservationPredicate | Observation | Có tạo/ghi nhận observation hay không |
-| Tracing sampler | Span/trace | Trace/span nào được lấy mẫu và export |
-| Meter filter | Meter registration | Meter nào được đăng ký hoặc cấu hình |
-| Logging level/filter | Log event | Log nào được ghi |
+| ObservationPredicate | Observation | Whether the observation is created/recorded |
+| Tracing sampler | Span/trace | Which traces/spans are sampled and exported |
+| Meter filter | Meter registration | Which meters are registered or configured |
+| Logging level/filter | Log event | Which logs are written |
 
-Nếu Predicate trả false, meter handler và tracing handler của observation đều không nhận lifecycle như bình thường. Nếu tracing sampler không lấy trace, metrics từ meter handler vẫn có thể được ghi.
+If a Predicate returns false, neither the meter handler nor the tracing handler receives the normal lifecycle. If a tracing sampler drops a trace, metrics from the meter handler can still be recorded.
 
-Ví dụ, muốn metrics cho mọi request nhưng chỉ export 10% traces, hãy cấu hình tracing sampling ở tracing bridge. Không dùng ObservationPredicate để thay sampler vì điều đó có thể làm mất luôn metrics.
+For example, if you want metrics for every request but only export 10% of traces, configure tracing sampling on the tracing bridge. Do not use an ObservationPredicate as a substitute for a sampler, because doing so can drop metrics as well.
 
-## 6. ObservationFilter: bổ sung hoặc chuẩn hóa context
+## 6. ObservationFilter: Enriching or Normalizing Context
 
-ObservationFilter nhận Observation.Context, có thể bổ sung hoặc biến đổi context và trả lại context đó.
+ObservationFilter receives an Observation.Context, can add to or transform it, and returns the context.
 
-Một filter phù hợp cho các thay đổi metadata có tính cross-cutting:
-- thêm environment classification đã được cấu hình;
-- chuẩn hóa một key chung;
-- thêm outcome đã biết tại thời điểm kết thúc;
-- áp dụng một quy ước metadata chung cho một loại context.
+A filter is suited for cross-cutting metadata changes:
+- adding a configured environment classification;
+- normalizing a common key;
+- adding an outcome known at completion time;
+- applying a shared metadata rule to a context type.
 
-Ví dụ filter bổ sung outcome khi business task kết thúc:
+Example filter that adds the outcome when a business task completes:
 
 ~~~java
 import io.micrometer.common.KeyValue;
@@ -209,85 +209,85 @@ public final class BusinessOutcomeObservationFilter
 }
 ~~~
 
-BusinessTaskContext trong ví dụ là context nghiệp vụ có field outcome được cập nhật trước khi observation stop. Key outcome phải có vocabulary đóng như success, rejected, abstained, error, timeout.
+In this example, BusinessTaskContext is a domain context whose outcome field is updated before the observation stops. The outcome key must use a closed vocabulary such as success, rejected, abstained, error, timeout.
 
-### Vì sao thêm outcome bằng Filter?
+### Why Add Outcome via a Filter?
 
-Khi business task bắt đầu, chưa thể biết nó sẽ thành công, timeout hay bị policy từ chối. Nếu gắn outcome=success từ đầu, metric và span có thể mang nhãn sai.
+When a business task starts, you cannot yet know whether it will succeed, time out, or be rejected by policy. Attaching outcome=success at start time can leave metrics and spans mislabeled.
 
-Filter chạy trong quá trình hoàn tất Observation, vì vậy có thể đọc terminal outcome đã được cập nhật trước khi stop và bổ sung tag cho handlers xử lý lúc kết thúc. Cần xác minh chính xác callback order trên Micrometer version của ứng dụng bằng integration test.
+A filter runs as the Observation completes, so it can read the terminal outcome updated prior to stop and attach the tag for handlers executing at completion. Verify the exact callback order on your application's Micrometer version with an integration test.
 
-Không thêm cùng key ở cả factory, convention và filter. Chọn một nơi sở hữu key outcome.
+Do not add the same key in the factory, convention, and filter. Assign a single owner for the outcome key.
 
-## 7. ObservationFilter không phải bộ lọc bảo mật
+## 7. ObservationFilter Is Not a Security Filter
 
-Filter có thể biến đổi context nhưng không nên được xem là lớp bảo vệ duy nhất cho dữ liệu nhạy cảm.
+A filter can transform context, but it must never be treated as the sole safeguard for sensitive data.
 
-Không đưa các dữ liệu sau vào Observation ngay từ đầu:
-- raw prompt hoặc conversation history;
-- email, số điện thoại, account ID;
-- API key, access token, cookie;
+Do not put the following into an Observation in the first place:
+- raw prompts or conversation history;
+- emails, phone numbers, account IDs;
+- API keys, access tokens, cookies;
 - raw tool arguments;
-- toàn bộ document content;
-- dữ liệu thanh toán hoặc thông tin cá nhân.
+- full document contents;
+- payment details or personal information.
 
-Nếu một handler hoặc exporter đã nhận dữ liệu nhạy cảm trước khi filter chạy, việc xóa key ở filter có thể đã quá muộn.
+If a handler or exporter already received sensitive data before the filter runs, removing the key in a filter may be too late.
 
-Thiết kế an toàn là:
-1. Chỉ đưa metadata cần thiết vào context.
-2. Dùng enum và opaque references có policy.
-3. Chọn high-cardinality attributes có retention/access control.
-4. Kiểm tra payload thực tế ở staging.
-5. Không dựa vào filter để làm sạch raw content.
+A safe design follows these rules:
+1. Put only necessary metadata into context.
+2. Use enums and policy-governed opaque references.
+3. Choose high-cardinality attributes with retention and access controls.
+4. Inspect actual payloads in staging.
+5. Never rely on a filter to scrub raw content.
 
-## 8. Khi nào dùng Convention, khi nào dùng Filter?
+## 8. When to Use Convention vs. When to Use Filter
 
-Hai extension points này dễ bị dùng nhầm.
+These two extension points are easy to confuse.
 
-| Nhu cầu | Extension phù hợp |
+| Need | Suitable extension |
 |---|---|
-| Đặt observation name theo context type | ObservationConvention |
-| Chọn contextual name | ObservationConvention |
-| Chuẩn hóa low/high-cardinality keys cho một loại observation | ObservationConvention |
-| Bổ sung outcome sau khi business operation hoàn tất | ObservationFilter |
-| Thêm metadata chung cho nhiều loại observation | ObservationFilter |
-| Chuyển context thành meter/span | ObservationHandler |
-| Loại observation theo policy | ObservationPredicate |
+| Set observation name by context type | ObservationConvention |
+| Choose contextual name | ObservationConvention |
+| Standardize low/high-cardinality keys for an observation type | ObservationConvention |
+| Add outcome after the business operation finishes | ObservationFilter |
+| Add shared metadata across multiple observation types | ObservationFilter |
+| Turn context into meters/spans | ObservationHandler |
+| Drop observations by policy | ObservationPredicate |
 
-Convention diễn tả taxonomy của loại operation. Filter thực hiện biến đổi context mang tính bổ sung hoặc cross-cutting. Nếu một key là phần cốt lõi của schema một context type, ưu tiên Convention; nếu key chỉ có thể biết ở giai đoạn cuối hoặc áp dụng chung, cân nhắc Filter.
+A Convention expresses the taxonomy of an operation type. A Filter performs additive or cross-cutting context transformations. If a key is a core part of a context type's schema, prefer Convention; if a key is only known at completion or applies broadly across types, consider Filter.
 
-## 9. ObservationHandler: phản ứng với lifecycle callbacks
+## 9. ObservationHandler: Reacting to Lifecycle Callbacks
 
-ObservationHandler nhận các callbacks khi observation thay đổi trạng thái.
+ObservationHandler receives callbacks as an observation transitions through states.
 
-| Callback | Thời điểm / mục đích |
+| Callback | Timing / purpose |
 |---|---|
-| supportsContext | Xác định handler có xử lý context này không |
-| onStart | Observation bắt đầu |
-| onError | Operation ghi nhận exception |
-| onEvent | Observation phát ra event |
-| onScopeOpened | Context được mở trong execution scope |
-| onScopeClosed | Scope được đóng |
-| onScopeReset | Scope được reset |
-| onStop | Observation hoàn tất |
+| supportsContext | Determines whether the handler processes this context |
+| onStart | Observation starts |
+| onError | Operation records an exception |
+| onEvent | Observation emits an event |
+| onScopeOpened | Context is opened in an execution scope |
+| onScopeClosed | Scope is closed |
+| onScopeReset | Scope is reset |
+| onStop | Observation completes |
 
-Handlers là nơi các integration biến Observation thành meter hoặc span. Spring Boot/Micrometer có thể đã đăng ký các handlers mặc định. Khi thêm custom handler, phải giữ nguyên những handlers đang hoạt động.
+Handlers are how integrations turn Observations into meters or spans. Spring Boot/Micrometer may already register default handlers. When adding a custom handler, preserve the existing active handlers.
 
-### Khi nào viết custom handler?
+### When to Write a Custom Handler
 
-- Ghi business completion counter có vocabulary riêng.
-- Chuyển một lifecycle event sang in-memory queue nội bộ.
-- Tích hợp với hệ thống telemetry không có exporter phù hợp.
-- Kiểm thử callbacks và metadata.
-- Bổ sung logic quan sát domain-specific mà meter/tracing handlers mặc định không cung cấp.
+- Recording a business completion counter with a custom vocabulary.
+- Forwarding a lifecycle event to an internal in-memory queue.
+- Integrating with a telemetry system that has no ready-made exporter.
+- Testing callbacks and metadata.
+- Adding domain-specific observation logic not provided by default meter/tracing handlers.
 
-Không viết custom handler chỉ để tạo lại timer/span đã có sẵn. Điều đó có thể đếm trùng hoặc làm trace tree rối hơn.
+Do not write a custom handler just to recreate timers or spans that already exist. Doing so can double-count or clutter the trace tree.
 
-## 10. Handler phải giới hạn đúng context type
+## 10. Handlers Must Scope Strictly to Their Context Type
 
-Handler thường được đăng ký ở cấp registry và có thể gặp nhiều loại Observation.Context. Vì vậy supportsContext cần kiểm tra context mà handler hiểu.
+Handlers are usually registered at the registry level and can encounter many Observation.Context types. Therefore, supportsContext must check for the context type the handler understands.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -304,24 +304,24 @@ public final class BusinessTaskLifecycleHandler
     @Override
     public void onStart(Observation.Context context) {
         BusinessTaskContext task = (BusinessTaskContext) context;
-        // Ghi nhận thông tin bắt đầu có cardinality thấp.
+        // Record low-cardinality start information.
     }
 
     @Override
     public void onStop(Observation.Context context) {
         BusinessTaskContext task = (BusinessTaskContext) context;
-        // Xử lý completion sau khi task kết thúc.
+        // Handle completion after the task finishes.
     }
 }
 ~~~
 
-Dùng generic Observation.Context và kiểm tra instanceof giúp handler không bị gọi nhầm với context của Spring MVC, database hoặc Spring AI component khác.
+Using generic Observation.Context with an instanceof check prevents the handler from being invoked on Spring MVC, database, or other Spring AI component contexts.
 
-Không viết supportsContext luôn trả true rồi ép kiểu trong callback. Nếu handler không hiểu context, nó phải trả false.
+Never write supportsContext returning true unconditionally and then cast inside callbacks. If a handler does not understand a context, it must return false.
 
-## 11. Ví dụ custom context có terminal outcome
+## 11. Example Custom Context with a Terminal Outcome
 
-Một context có thể giữ dữ liệu cần cho handler và filter:
+A context can carry the data needed by handlers and filters:
 
 ~~~java
 package com.example.ai.observability;
@@ -375,13 +375,13 @@ public final class BusinessTaskContext extends Observation.Context {
 }
 ~~~
 
-Outcome chỉ được gán một lần, ở nơi workflow biết terminal result. Nếu có retry bên trong task, retry outcome là metadata của attempt riêng; không ghi đè terminal outcome của business task.
+Outcome should be assigned only once, at the point where the workflow knows the terminal result. If retries occur inside the task, the retry outcome belongs to the individual attempt's metadata; do not overwrite the business task's terminal outcome repeatedly.
 
-Không dùng chuỗi outcome tùy ý lấy từ user hoặc exception message. Enum giúp giới hạn số series metrics.
+Do not use arbitrary outcome strings taken from user input or exception messages. Enums keep metric series bounded.
 
-## 12. Kết hợp Filter và Handler cho business completion
+## 12. Combining Filter and Handler for Business Completion
 
-Ví dụ filter thêm outcome vào context trước khi handlers hoàn tất observation:
+Example filter adding the outcome to context before handlers finish the observation:
 
 ~~~java
 registry.observationConfig().observationFilter(context -> {
@@ -393,7 +393,7 @@ registry.observationConfig().observationFilter(context -> {
 });
 ~~~
 
-Handler có thể đếm business task đã hoàn tất:
+A handler can count completed business tasks:
 
 ~~~java
 package com.example.ai.observability;
@@ -440,13 +440,13 @@ public final class BusinessTaskCompletionHandler
 }
 ~~~
 
-Handler trên chỉ tăng counter trong MeterRegistry. Không gọi HTTP hoặc ghi đồng bộ vào database trong callback. Metric name và tag values phải nằm trong schema đã thống nhất.
+The handler above only increments a counter in MeterRegistry. Do not make HTTP calls or synchronous database writes inside callbacks. Metric names and tag values must stay within the agreed schema.
 
-Spring Boot có thể đã xuất duration/count cho Observation thông qua meter handler mặc định. Custom completion counter là metric domain-specific; hãy xác nhận dashboard không đếm cùng một khái niệm hai lần.
+Spring Boot may already export duration/count for Observations via the default meter handler. A custom completion counter is a domain-specific metric; confirm your dashboards do not count the same concept twice.
 
-## 13. Đặt outcome đúng thời điểm trong application service
+## 13. Setting Outcome at the Right Time in the Application Service
 
-Workflow phải cập nhật outcome trước khi Observation dừng:
+The workflow must update the outcome before the Observation stops:
 
 ~~~java
 package com.example.ai.observability;
@@ -489,15 +489,15 @@ public final class SupportTaskRunner {
 }
 ~~~
 
-Ví dụ dùng PolicyRejectedException như một exception nghiệp vụ riêng của ứng dụng. Nếu rejection là kết quả bình thường được trả về như một value, hãy gán REJECTED trước khi return thay vì ném exception.
+This example uses PolicyRejectedException as an application-specific business exception. If rejection is a normal result returned as a value, assign REJECTED before returning instead of throwing an exception.
 
-Với timeout do deadline, gán TIMEOUT ở nơi timeout được xác định. Nếu exception phát sinh trước khi application code phân loại được, onError có thể dùng ERROR làm fallback.
+For deadline timeouts, assign TIMEOUT where the timeout is detected. If an exception is thrown before application code can classify it, onError can use ERROR as a fallback.
 
-Không bắt mọi Throwable rồi nuốt lỗi chỉ để observation được stop; observe(...) đã quản lý lifecycle và exception propagation.
+Do not catch Throwable and swallow errors just so the observation stops; observe(...) already manages lifecycle completion and exception propagation.
 
-## 14. Đăng ký Predicate, Filter và Handler trong Spring Boot
+## 14. Registering Predicate, Filter, and Handler in Spring Boot
 
-Spring Boot cung cấp ObservationRegistry do container quản lý. Có thể đăng ký các extension points bằng ObservationRegistryCustomizer.
+Spring Boot provides a container-managed ObservationRegistry. You can register extension points via ObservationRegistryCustomizer.
 
 ~~~java
 package com.example.ai.observability;
@@ -538,106 +538,106 @@ public class AiObservationConfiguration {
 }
 ~~~
 
-Đây là một registration path minh họa. Kiểm tra package/API ObservationRegistryCustomizer theo Spring Boot BOM của ứng dụng. Đừng tạo ObservationRegistry riêng cho mỗi request hoặc thay thế registry auto-configured, vì có thể làm mất tracing/meter handlers mặc định.
+This is an illustrative registration path. Check the ObservationRegistryCustomizer package/API in your application's Spring Boot BOM. Never create a separate ObservationRegistry per request or replace the auto-configured registry, as that can drop default tracing and meter handlers.
 
-Nếu đã có nhiều customizers, hãy review chúng cùng nhau để phát hiện:
-- predicate chồng lấn;
-- filter thêm duplicate keys;
-- handler nhận nhầm context;
-- handler registration lặp;
-- thay đổi semantics của metric series.
+If multiple customizers already exist, review them together to catch:
+- overlapping predicates;
+- filters adding duplicate keys;
+- handlers accepting unintended contexts;
+- duplicate handler registrations;
+- changes to metric series semantics.
 
-## 15. Thứ tự và tương tác giữa Filter với Handler
+## 15. Ordering and Interaction Between Filters and Handlers
 
-Filter thường được áp dụng khi Observation kết thúc để handlers có thể đọc context đã được bổ sung. Vì vậy:
-- outcome phải được gán trước khi stop;
-- filter chỉ nên thực hiện phép biến đổi nhanh, xác định;
-- handler onStop đọc context sau filter theo lifecycle của phiên bản Micrometer;
-- integration test phải xác minh low-cardinality key được meter handler nhìn thấy.
+Filters typically run when the Observation stops so handlers can read the enriched context. Therefore:
+- the outcome must be assigned before stop;
+- filters should perform only fast, deterministic transformations;
+- handler onStop reads the context after filters per your Micrometer version's lifecycle;
+- integration tests must verify that the low-cardinality key is visible to the meter handler.
 
-Không dựa vào thứ tự của nhiều filters nếu chúng cùng sửa một key. Hãy chỉ định một owner cho mỗi metadata key hoặc gộp logic liên quan vào một filter rõ ràng.
+Do not rely on the ordering of multiple filters if they mutate the same key. Assign one owner per metadata key or consolidate related logic into a single clear filter.
 
-Không thêm lại một key đã có trong convention. Nếu convention và filter cùng sở hữu outcome, metrics có thể xuất duplicate values hoặc kết quả phụ thuộc implementation.
+Do not re-add a key already provided by a convention. If both a convention and a filter own outcome, metrics may emit duplicate values or show implementation-dependent behavior.
 
-## 16. Handler không phải nơi chạy công việc nặng
+## 16. Handlers Are Not the Place for Heavy Work
 
-Callback lifecycle thường nằm trên đường thực thi của operation. Nếu handler làm công việc chậm, nó có thể làm chậm request.
+Lifecycle callbacks generally execute on the operation's critical path. If a handler does slow work, it can slow down the request itself.
 
-Tránh:
-- gọi HTTP tới telemetry server trong onStop;
-- ghi database đồng bộ;
-- gọi LLM để phân loại exception;
-- serialize toàn bộ context;
-- đọc file hoặc query repository;
-- thực hiện retry/network backoff trong callback.
+Avoid:
+- making HTTP calls to a telemetry server inside onStop;
+- synchronous database writes;
+- calling an LLM to classify exceptions;
+- serializing the entire context;
+- reading files or querying repositories;
+- performing retries or network backoff inside callbacks.
 
-Nên:
-- dùng MeterRegistry để cập nhật counter/timer trong memory;
-- dùng tracing bridge/exporter đã được cấu hình;
-- nếu cần xử lý riêng, đẩy một event nhỏ vào queue bounded/non-blocking;
-- có policy xử lý queue đầy;
-- tránh giữ object request/document lớn trong event.
+Prefer:
+- using MeterRegistry to update in-memory counters and timers;
+- using the configured tracing bridge/exporter;
+- if custom processing is needed, pushing a small event onto a bounded, non-blocking queue;
+- defining a policy for when the queue is full;
+- avoiding holding large request or document objects in events.
 
-Không tạo một executor không giới hạn chỉ để chuyển việc nặng khỏi handler. Queue phải có capacity, backpressure/drop policy và metric riêng.
+Do not create an unbounded executor just to offload heavy work from a handler. Any queue must have bounded capacity, a backpressure/drop policy, and its own metrics.
 
-## 17. Khi nào dùng ObservationHandler và khi nào dùng ObservationFilter?
+## 17. When to Use ObservationHandler vs. ObservationFilter
 
-| Nhu cầu | Filter | Handler |
-|---|---:|---:|
-| Chuẩn hóa context | Phù hợp | Không phải mục tiêu chính |
-| Thêm terminal outcome tag trước khi stop | Phù hợp | Có thể đọc/ghi event |
-| Ghi completion counter | Không | Phù hợp |
-| Tạo span/timer | Không | Thường do handler mặc định |
-| Gửi business completion event vào queue | Không | Phù hợp |
-| Xóa dữ liệu nhạy cảm đã được ghi | Không nên dựa vào | Không nên dựa vào |
-| Thực hiện authorization | Không | Không |
-| Thay đổi observation name theo context type | Convention | Không |
+| Need | Filter | Handler |
+|---|---|---|
+| Normalize context | Appropriate | Not primary purpose |
+| Add terminal outcome tag before stop | Appropriate | Can read/record event |
+| Record completion counter | No | Appropriate |
+| Create spans/timers | No | Usually handled by default handlers |
+| Send business completion event to queue | No | Appropriate |
+| Remove already-recorded sensitive data | Should not rely on it | Should not rely on it |
+| Perform authorization | No | No |
+| Change observation name by context type | Convention | No |
 
-Một rule dễ áp dụng:
-- Predicate: có giữ observation hay không?
-- Convention: operation được gọi tên và gắn tags cơ bản ra sao?
-- Filter: context cần được bổ sung/chuẩn hóa gì khi hoàn tất?
-- Handler: khi lifecycle diễn ra, cần ghi nhận hoặc export điều gì?
+A handy rule of thumb:
+- Predicate: keep or drop the observation?
+- Convention: how is the operation named and tagged initially?
+- Filter: how should context be enriched/normalized upon completion?
+- Handler: as the lifecycle runs, what should be recorded or exported?
 
-## 18. Không để custom handler nhân đôi instrumentation mặc định
+## 18. Do Not Let Custom Handlers Duplicate Built-In Instrumentation
 
-Spring Boot/Micrometer có thể tự đăng ký:
-- meter observation handler;
-- tracing observation handler;
-- logging/correlation integration tùy cấu hình.
+Spring Boot/Micrometer may automatically register:
+- a meter observation handler;
+- a tracing observation handler;
+- logging/correlation integration depending on configuration.
 
-Custom handler không nên tạo lại span hoặc timer cho operation đã có instrumentation mặc định.
+A custom handler should not recreate spans or timers for operations that already have built-in instrumentation.
 
-Ví dụ, Spring AI đã instrument ChatModel call:
-- giữ observation của ChatModel;
-- tạo business parent bao toàn bộ request;
-- thêm filter cho business outcome nếu cần;
-- thêm handler cho completion counter domain-specific;
-- không tạo thêm custom ChatModel span cùng boundary chỉ để lấy duration.
+For example, when Spring AI already instruments ChatModel calls:
+- keep the ChatModel observation;
+- create a business parent wrapping the whole request;
+- add a filter for business outcome if needed;
+- add a handler for a domain-specific completion counter;
+- do not create another custom ChatModel span on the same boundary just to measure duration.
 
-Khi kiểm tra registry, đừng xóa các handlers mặc định để đơn giản hóa test rồi kết luận cấu hình production tương tự.
+When testing the registry, do not strip out default handlers just to simplify tests and then assume production behaves identically.
 
-## 19. Áp dụng Predicate cho Spring AI RAG và tool calling
+## 19. Applying Predicates to Spring AI RAG and Tool Calling
 
-Predicate nên loại những observation thật sự không cần thiết, chẳng hạn custom debug spans được tạo trong môi trường dev. Không loại toàn bộ tool hoặc model observations chỉ vì chúng có volume cao; đó có thể là dữ liệu quan trọng nhất để giải thích latency/cost.
+A Predicate should drop only truly unnecessary observations, such as custom debug spans emitted in dev environments. Do not drop all tool or model observations simply because they have high volume; those are often the most critical signals for explaining latency and cost.
 
-Ví dụ policy:
+Example policy:
 
 | Observation group | Predicate policy |
 |---|---|
 | app.ai.business.task | Keep |
 | app.ai.rag.retrieve | Keep |
-| spring.ai.chat.* | Keep theo tên thực tế của phiên bản |
+| spring.ai.chat.* | Keep per actual version naming |
 | app.ai.internal.debug.* | Drop |
-| synthetic probe không thuộc production SLO | Có thể drop nếu policy đã ghi rõ |
+| synthetic probes outside production SLO | Can drop if policy explicitly documents it |
 
-Tên observation của Spring AI có thể khác giữa các phiên bản và integrations. Kiểm tra registry/traces thực tế trước khi viết name-based predicate.
+Spring AI observation names can vary across versions and integrations. Inspect the actual registry/traces before writing name-based predicates.
 
-Không dùng predicate để loại case evaluation khó hoặc request có outcome fail. Làm vậy sẽ tạo measurement bias và khiến metrics có vẻ tốt hơn.
+Do not use predicates to drop difficult evaluation cases or failed requests. Doing so introduces measurement bias and makes metrics look artificially better.
 
-## 20. Filter và Handler cho evaluation pipeline
+## 20. Filters and Handlers for Evaluation Pipelines
 
-Evaluation offline có thể cần metadata:
+Offline evaluation often requires metadata such as:
 - suite;
 - dataset revision;
 - evaluator role;
@@ -645,15 +645,15 @@ Evaluation offline có thể cần metadata:
 - severity;
 - run reference.
 
-Dùng low-cardinality tags cho suite/metric/outcome nếu tập giá trị được giới hạn. Dataset/run/case references thường phù hợp hơn với report store hoặc trace attributes có retention policy.
+Use low-cardinality tags for suite/metric/outcome if the value set is bounded. Dataset/run/case references generally fit better in a report store or trace attributes with retention policies.
 
-Một filter có thể thêm evaluation.outcome vào context khi case kết thúc. Handler có thể tăng counter theo suite, metric và outcome. Không thêm raw question, expected answer hoặc model response vào metrics/traces.
+A filter can attach evaluation.outcome to the context when a case finishes. A handler can increment counters by suite, metric, and outcome. Never add raw questions, expected answers, or model responses to metrics or traces.
 
-Nếu judge bị lỗi, phân biệt evaluation_error với case_fail. Một lỗi chấm điểm không có nghĩa model answer đã sai.
+If the judge fails, distinguish evaluation_error from case_fail. A scoring failure does not mean the model's answer was wrong.
 
-## 21. Kiểm thử Predicate
+## 21. Testing Predicates
 
-Predicate có thể kiểm thử bằng registry và handler đếm số lần onStart.
+A Predicate can be tested using a registry and a handler counting onStart invocations.
 
 ~~~java
 package com.example.ai.observability;
@@ -703,11 +703,11 @@ class AiObservationPredicateTest {
 }
 ~~~
 
-Test này chứng minh Predicate bỏ qua lifecycle instrumentation của debug observation nhưng business observation vẫn được ghi nhận. Business supplier vẫn chạy trong cả hai trường hợp.
+This test proves that the Predicate skips lifecycle instrumentation for the debug observation while still recording the business observation. The business supplier runs in both cases.
 
-## 22. Kiểm thử Filter và Handler
+## 22. Testing Filters and Handlers
 
-Test filter cần xác nhận key được thêm vào context khi observation hoàn tất. Test handler cần xác nhận callbacks chỉ chạy với context mà handler hỗ trợ.
+Filter tests should confirm that the expected key is added to context upon observation completion. Handler tests should verify that callbacks run only for supported contexts.
 
 ~~~java
 package com.example.ai.observability;
@@ -784,43 +784,43 @@ class AiObservationFilterHandlerTest {
 }
 ~~~
 
-Đây là unit test cho extension points. Với phiên bản Micrometer thực tế, cần xác minh callback order/filter semantics bằng test integration chạy trên dependency BOM của project. Không chỉ dựa vào test registry tự tạo để kết luận exporter production đã nhận attributes.
+These are unit tests for extension points. With your actual Micrometer version, verify callback order and filter semantics using integration tests running against your project's BOM. Do not rely solely on standalone registry tests to conclude that production exporters receive the attributes.
 
-## 23. Các lỗi vận hành thường gặp
+## 23. Common Operational Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng Predicate thay tracing sampler | Mất cả metrics và traces | Sampling ở tracing bridge |
-| Predicate loại business task | Không còn tổng workflow | Allowlist các business observations |
-| Filter chạy network I/O | Tăng latency | Filter chỉ map context trong memory |
-| Handler ghi DB đồng bộ | Request bị block | Queue bounded hoặc exporter phù hợp |
-| Handler supportsContext luôn true | Ép kiểu sai context | Kiểm tra context type |
-| Filter thêm duplicate key | Tag không nhất quán | Một owner cho mỗi key |
-| Outcome gán sau khi stop | Metrics có outcome unknown/sai | Gán outcome trong supplier trước khi kết thúc |
-| Gắn success lúc start | Sai khi timeout/reject | Bổ sung outcome ở Filter khi stop |
-| Dùng exception message làm tag | Cardinality cao và lộ dữ liệu | Error category enum |
-| Xóa handler mặc định | Mất meter/span | Bổ sung custom handler, giữ auto-config |
-| Handler tạo lại timer/span | Double-count | Dùng handler mặc định |
-| Dùng Predicate để bỏ case fail | Measurement bias | Chỉ lọc theo instrumentation policy |
-| Filter được xem là redaction layer | Có thể lộ dữ liệu trước filter | Không đưa raw data vào context |
-| Không test callback order | Outcome tag thiếu | Integration test theo BOM |
+| Using Predicate instead of tracing sampler | Drops both metrics and traces | Configure sampling at the tracing bridge |
+| Predicate drops business task | Loses overall workflow visibility | Allowlist business observations |
+| Filter performs network I/O | Increases latency | Filter maps context in memory only |
+| Handler writes DB synchronously | Blocks requests | Bounded queue or proper exporter |
+| Handler supportsContext always returns true | Unsafe cast on wrong contexts | Check context type explicitly |
+| Filter adds duplicate keys | Inconsistent tags | One owner per key |
+| Outcome set after stop | Metrics get unknown/wrong outcome | Set outcome inside supplier before completion |
+| Setting success at start | Wrong on timeout/rejection | Add outcome in Filter on stop |
+| Using exception message as tag | High cardinality and data leaks | Error category enum |
+| Removing default handlers | Missing meters/spans | Add custom handler, keep auto-config |
+| Handler recreates timers/spans | Double-counting | Keep default handlers |
+| Using Predicate to skip failed cases | Measurement bias | Filter only by instrumentation policy |
+| Treating Filter as redaction layer | Data may leak before filter runs | Never put raw data into context |
+| Not testing callback order | Missing outcome tag | Integration tests matching BOM |
 
-## 24. Bài thực hành: policy cho business task observations
+## 24. Hands-On Exercise: Policy for Business Task Observations
 
-Tạo policy cho workflow support_answer:
+Create a policy for the `support_answer` workflow:
 
-1. Giữ business task, RAG retrieval, model và tool observations.
-2. Loại namespace app.ai.internal.debug.*
-3. Khi task stop, Filter thêm outcome vào low-cardinality values.
-4. Handler ghi counter app.ai.business.task.completed theo workflow/outcome.
-5. Handler không gọi mạng hoặc database đồng bộ.
-6. Raw prompt và tool arguments không xuất hiện trong context.
-7. Exception được phân loại thành error/timeout.
-8. Rejected và abstained là business outcomes riêng.
-9. Unit test xác minh Predicate, Filter và Handler.
-10. Integration test xác minh meter handler nhận outcome sau filter.
+1. Keep business task, RAG retrieval, model, and tool observations.
+2. Drop the `app.ai.internal.debug.*` namespace.
+3. When the task stops, a Filter adds `outcome` to low-cardinality values.
+4. A Handler increments the `app.ai.business.task.completed` counter by `workflow`/`outcome`.
+5. The Handler performs no synchronous network or database calls.
+6. Raw prompts and tool arguments never appear in the context.
+7. Exceptions are classified as `error`/`timeout`.
+8. `rejected` and `abstained` are distinct business outcomes.
+9. Unit tests verify Predicate, Filter, and Handler.
+10. Integration tests verify the meter handler receives `outcome` after the filter runs.
 
-### Trace/meter kỳ vọng
+### Expected Trace/Meter Output
 
 ~~~text
 Observation: app.ai.business.task
@@ -834,39 +834,39 @@ Counter: app.ai.business.task.completed
   value=1
 ~~~
 
-Nếu Predicate loại observation, supplier vẫn chạy nhưng completion counter từ handler của observation đó không được tăng. Đây là lý do phải cân nhắc policy loại observation rất kỹ.
+If the Predicate drops an observation, the supplier still executes, but the completion counter from that observation's handler will not be incremented. That is why observation-dropping policies must be considered carefully.
 
-## 25. Checklist trước khi đưa extension points vào production
+## 25. Production Readiness Checklist for Extension Points
 
-- [ ] Predicate chỉ loại observations có lý do rõ ràng.
-- [ ] Business task và Spring AI component observations quan trọng vẫn được giữ.
-- [ ] Predicate không được dùng thay tracing sampler.
-- [ ] Filter chỉ thực hiện biến đổi context nhanh, xác định.
-- [ ] Terminal outcome được gán trước khi Observation stop.
-- [ ] Filter không được coi là lớp redaction dữ liệu nhạy cảm.
-- [ ] Handler có supportsContext hẹp và an toàn.
-- [ ] Handler không thực hiện network/database I/O đồng bộ.
-- [ ] Meter/tracing handlers mặc định vẫn được giữ.
-- [ ] Custom handler không tạo duplicate timer/span.
-- [ ] Key-values có cardinality được kiểm soát.
-- [ ] Exception message và raw user data không thành tags.
-- [ ] Registration qua registry do Spring Boot quản lý.
-- [ ] Không đăng ký predicate/filter/handler trùng lặp.
-- [ ] Unit tests kiểm tra predicate accept/reject.
-- [ ] Unit tests kiểm tra filter output và handler callbacks.
-- [ ] Integration tests xác minh callback order theo BOM.
-- [ ] Dashboard phân biệt business outcomes với execution errors.
-- [ ] Sampling và retention policy được ghi rõ.
-- [ ] Có owner cho policy thay đổi extension points.
+- [ ] Predicate drops observations only for clear, documented reasons.
+- [ ] Important business task and Spring AI component observations are kept.
+- [ ] Predicate is never used as a substitute for a tracing sampler.
+- [ ] Filter performs only fast, deterministic context transformations.
+- [ ] Terminal outcome is assigned before the Observation stops.
+- [ ] Filter is not relied upon as a sensitive-data redaction layer.
+- [ ] Handler has a narrow, safe supportsContext check.
+- [ ] Handler performs no synchronous network or database I/O.
+- [ ] Default meter and tracing handlers are preserved.
+- [ ] Custom handlers do not create duplicate timers or spans.
+- [ ] Key-values have controlled cardinality.
+- [ ] Exception messages and raw user data do not become tags.
+- [ ] Registration goes through the Spring Boot-managed registry.
+- [ ] No duplicate predicate/filter/handler registrations exist.
+- [ ] Unit tests check predicate accept/reject behavior.
+- [ ] Unit tests check filter output and handler callbacks.
+- [ ] Integration tests verify callback order against the BOM.
+- [ ] Dashboards separate business outcomes from execution errors.
+- [ ] Sampling and retention policies are documented.
+- [ ] Extension point policy changes have an assigned owner.
 
-## Tài liệu tham khảo
+## References
 
-1. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, registry và extension points.
-2. [Micrometer Observation API](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html): instrument operation và cấu hình Observation.
-3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, customizers, metrics và tracing.
-4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations của ChatClient, model, vector store và tools.
-5. [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): context propagation qua thread và reactive execution.
-6. [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): span lifecycle và sampling context.
-7. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong telemetry/logging.
+1. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, registry, and extension points.
+2. [Micrometer Observation API](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html): instrumenting operations and configuring Observations.
+3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, customizers, metrics, and tracing.
+4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations for ChatClient, models, vector stores, and tools.
+5. [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): propagating context across threads and reactive executions.
+6. [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): span lifecycle and sampling context.
+7. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in telemetry and logging.
 
-> **Ghi nhớ:** Predicate quyết định observation có được ghi nhận; Filter chuẩn hóa context; Handler phản ứng với lifecycle. Hãy dùng Predicate có chọn lọc, Filter nhẹ và xác định, Handler không blocking, đồng thời giữ nguyên các handlers mặc định để metrics và traces của Spring AI tiếp tục hoạt động.
+> **Key Takeaway:** Predicate decides whether an observation is recorded; Filter normalizes context; Handler reacts to the lifecycle. Use selective Predicates, lightweight deterministic Filters, and non-blocking Handlers while keeping default handlers intact so Spring AI metrics and traces continue working smoothly.

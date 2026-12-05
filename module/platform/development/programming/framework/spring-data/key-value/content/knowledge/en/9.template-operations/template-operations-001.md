@@ -1,29 +1,29 @@
-# Vai trò hợp đồng KeyValueOperations và lớp KeyValueTemplate
+# Role of the KeyValueOperations Contract and KeyValueTemplate Class
 
-Spring Data KeyValue tách **hợp đồng thao tác** khỏi **lớp thực thi thao tác**. `KeyValueOperations` mô tả các thao tác đọc, ghi, đếm và xóa dữ liệu theo keyspace; `KeyValueTemplate` là lớp triển khai hợp đồng đó và điều phối công việc với metadata entity cùng `KeyValueAdapter`. Nhờ ranh giới này, mã ứng dụng có thể phụ thuộc vào API thao tác mà không cần tự làm việc trực tiếp với cấu trúc lưu trữ của adapter.
+Spring Data KeyValue separates the **operation contract** from the **operation execution class**. `KeyValueOperations` describes read, write, count, and delete operations on data by keyspace; `KeyValueTemplate` is the class that implements that contract and coordinates work with entity metadata and `KeyValueAdapter`. Thanks to this boundary, application code can depend on the operations API without needing to work directly with the adapter's storage structure.
 
-Trong module `SPRING_DATA_KEY_VALUE`, Repository thường là API thuận tiện cho nghiệp vụ. Khi cần truy cập keyspace động hoặc thao tác tổng quát ở tầng hạ tầng, ứng dụng có thể dùng trực tiếp `KeyValueOperations`. Dù sử dụng Repository hay Template, khả năng truy vấn, độ bền và tính nhất quán cuối cùng vẫn phụ thuộc vào adapter và backend được cấu hình.
+In the `SPRING_DATA_KEY_VALUE` module, Repository is usually the convenient API for business logic. When dynamic keyspace access or generic operations at the infrastructure layer are needed, the application can use `KeyValueOperations` directly. Whether using Repository or Template, query capabilities, durability, and consistency ultimately depend on the configured adapter and backend.
 
-## 1. `KeyValueOperations` là hợp đồng truy cập
+## 1. `KeyValueOperations` as the Access Contract
 
-`KeyValueOperations` là interface mô tả những thao tác mà một thành phần truy cập kho key–value có thể yêu cầu. Những nhóm thao tác thường gặp gồm:
+`KeyValueOperations` is an interface describing the operations that a component accessing a key–value store can request. Common operation groups include:
 
-| Nhóm thao tác | Mục đích | Ví dụ nhu cầu |
+| Operation Group | Purpose | Example Need |
 |---|---|---|
-| Thêm mới | Đưa entity mới vào keyspace | Thêm một khách hàng mới |
-| Cập nhật | Ghi thay đổi cho entity đã định danh | Cập nhật tên khách hàng |
-| Đọc theo ID | Lấy một entity bằng key | Tìm khách hàng `C-100` |
-| Đọc danh sách/truy vấn | Lấy các entity theo kiểu và điều kiện truy vấn | Tìm đơn hàng theo trạng thái |
-| Đếm | Đếm số value trong keyspace | Đếm số khách hàng |
-| Xóa | Xóa theo ID, object hoặc phạm vi entity mà API hỗ trợ | Xóa khách hàng theo ID |
+| Insert | Put a new entity into the keyspace | Add a new customer |
+| Update | Write changes for an already-identified entity | Update a customer's name |
+| Read by ID | Retrieve one entity by key | Find customer `C-100` |
+| Read list/query | Retrieve entities by type and query criteria | Find orders by status |
+| Count | Count the number of values in the keyspace | Count the number of customers |
+| Delete | Delete by ID, object, or entity scope supported by the API | Delete a customer by ID |
 
-Các thao tác nhận thông tin keyspace và kiểu entity khi cần để xác định nơi đọc/ghi và cách tạo kết quả. Chẳng hạn, một lời gọi tìm theo ID cần biết ID, kiểu domain mong muốn và keyspace tương ứng.
+Operations accept keyspace information and entity type when needed to determine where to read/write and how to construct results. For example, a find-by-ID call needs to know the ID, the desired domain type, and the corresponding keyspace.
 
-Hợp đồng này giúp mã gọi diễn đạt ý định lưu trữ ở mức Spring Data KeyValue. Nó không cam kết mọi adapter có cùng chỉ mục, cùng hiệu năng hoặc cùng khả năng truy vấn nâng cao.
+This contract allows calling code to express storage intent at the Spring Data KeyValue level. It does not guarantee that every adapter has the same indexing, performance, or advanced querying capabilities.
 
-## 2. `KeyValueTemplate` triển khai hợp đồng
+## 2. `KeyValueTemplate` Implements the Contract
 
-`KeyValueTemplate` là một implementation của `KeyValueOperations`. Template điều phối thao tác và chuyển yêu cầu xuống `KeyValueAdapter`, thành phần thực hiện truy cập backend.
+`KeyValueTemplate` is an implementation of `KeyValueOperations`. The template coordinates operations and delegates requests down to `KeyValueAdapter`, the component that performs backend access.
 
 ```mermaid
 flowchart TD
@@ -31,32 +31,32 @@ flowchart TD
     B -. implementation .-> C[KeyValueTemplate]
     C --> D[Entity metadata and keyspace resolution]
     D --> E[KeyValueAdapter]
-    E --> F[Backend: Map hoặc kho khác]
+    E --> F[Backend: Map or another store]
 ```
 
-Ở mức khái niệm, một thao tác đọc hoặc ghi đi qua các bước sau:
+At a conceptual level, a read or write operation goes through the following steps:
 
-1. Thành phần gọi yêu cầu một thao tác thông qua `KeyValueOperations`.
-2. `KeyValueTemplate` nhận thông tin entity, ID, keyspace hoặc query cần thiết.
-3. Template phối hợp metadata và quy tắc keyspace để xác định vị trí dữ liệu.
-4. Template gọi thao tác tương ứng trên `KeyValueAdapter`.
-5. Adapter thực hiện công việc trên backend và trả kết quả.
-6. Template hoàn tất việc ánh xạ kết quả về kiểu mà caller yêu cầu.
+1. The calling component requests an operation through `KeyValueOperations`.
+2. `KeyValueTemplate` receives the required entity, ID, keyspace, or query information.
+3. The template coordinates metadata and keyspace rules to locate the data.
+4. The template invokes the corresponding operation on `KeyValueAdapter`.
+5. The adapter performs the work on the backend and returns the result.
+6. The template finishes mapping the result back to the type requested by the caller.
 
-Template không phải chính kho dữ liệu. Nó là lớp điều phối, trong khi adapter kết nối tới nơi lưu trữ cụ thể.
+The template is not the data store itself. It is the coordinating layer, while the adapter connects to the specific storage location.
 
-## 3. Vì sao cần cả interface và implementation?
+## 3. Why Need Both an Interface and an Implementation?
 
-Việc tách `KeyValueOperations` khỏi `KeyValueTemplate` tạo ra một ranh giới phụ thuộc rõ ràng:
+Separating `KeyValueOperations` from `KeyValueTemplate` creates a clear dependency boundary:
 
-- **Mã gọi phụ thuộc vào hợp đồng:** service chỉ cần biết các thao tác mà nó sử dụng.
-- **Implementation có thể được thay thế:** một implementation khác có thể thực hiện cùng hợp đồng với adapter hoặc chiến lược phù hợp.
-- **Kiểm thử dễ cô lập hơn:** service có thể được kiểm thử với mock/fake của `KeyValueOperations`, không cần khởi tạo backend thật cho mọi unit test.
-- **Giảm phụ thuộc vào chi tiết framework:** mã nghiệp vụ không phải gọi trực tiếp adapter hoặc thao tác trên Map.
+- **Calling code depends on the contract:** services only need to know the operations they use.
+- **Implementation can be replaced:** another implementation can fulfill the same contract with a suitable adapter or strategy.
+- **Testing is easier to isolate:** services can be tested with a mock/fake of `KeyValueOperations`, without needing to initialize a real backend for every unit test.
+- **Reduced coupling to framework details:** business code does not have to call the adapter or manipulate a Map directly.
 
-Trong cấu hình đơn giản, Spring có thể đăng ký một `KeyValueTemplate` bean và inject chính bean đó qua interface `KeyValueOperations`. Interface và template không phải hai object bắt buộc chạy nối tiếp; template là object thực thi hợp đồng. Nếu ứng dụng có nhiều template, cần dùng qualifier hoặc cấu hình bean phù hợp để chọn đúng implementation.
+In a simple configuration, Spring can register a `KeyValueTemplate` bean and inject that same bean through the `KeyValueOperations` interface. The interface and template are not two objects forced to run sequentially; the template is the object that executes the contract. If the application has multiple templates, qualifiers or appropriate bean configuration must be used to select the right implementation.
 
-Ví dụ cấu hình Map:
+Map configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -74,7 +74,7 @@ public class KeyValueConfiguration {
 }
 ```
 
-Service có thể nhận interface:
+A service can accept the interface:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -91,11 +91,11 @@ public class CustomerLookupService {
 }
 ```
 
-Ở đây, bean thực tế là `KeyValueTemplate`, nhưng kiểu phụ thuộc của service là `KeyValueOperations`. Nếu có nhiều bean cùng triển khai interface, hãy chỉ rõ bean cần inject bằng `@Qualifier` hoặc cấu hình ưu tiên thích hợp.
+Here, the actual bean is `KeyValueTemplate`, while the service's dependency type is `KeyValueOperations`. If there are multiple beans implementing the interface, specify which bean to inject using `@Qualifier` or an appropriate priority configuration.
 
-## 4. Dùng `KeyValueOperations` trực tiếp
+## 4. Using `KeyValueOperations` Directly
 
-Khi dùng trực tiếp, caller cần truyền đúng keyspace và kiểu entity. Ví dụ dưới đây minh họa các thao tác cơ bản với `Customer`:
+When using it directly, the caller must pass the right keyspace and entity type. The example below illustrates basic operations with `Customer`:
 
 ```java
 import java.util.Optional;
@@ -137,37 +137,37 @@ public class CustomerStore {
 }
 ```
 
-Ví dụ giả định entity `Customer` có ID hợp lệ và keyspace `customers` đúng với mapping của ứng dụng. Các import và constructor/getter/setter của entity cần được bổ sung theo dự án. Khi dùng API trực tiếp, caller chịu trách nhiệm chọn đúng keyspace và kiểu domain cho từng thao tác.
+The example assumes the `Customer` entity has a valid ID and the `customers` keyspace matches the application's mapping. Entity imports and constructors/getters/setters must be added according to the project. When using the API directly, the caller is responsible for choosing the right keyspace and domain type for each operation.
 
-### Phân biệt thêm mới và cập nhật
+### Distinguishing Insert and Update
 
-`insert` thể hiện ý định thêm một entity mới. Nếu key đã tồn tại, thao tác insert theo hợp đồng KeyValue có thể báo `DuplicateKeyException`. `update` thể hiện ý định ghi thay đổi cho entity đã có định danh. Hai thao tác có ngữ nghĩa rõ hơn khi caller biết trạng thái của entity.
+`insert` expresses the intent to add a new entity. If the key already exists, an insert operation under the KeyValue contract may throw `DuplicateKeyException`. `update` expresses the intent to write changes for an entity that already has an identifier. Both operations have clearer semantics when the caller knows the entity's state.
 
-Repository `save` thường tự chọn nhánh insert hoặc update dựa trên cơ chế xác định entity mới/cũ. Khi gọi `KeyValueOperations` trực tiếp, caller chọn thao tác phù hợp thay vì trông đợi Template tự suy luận theo cùng cách với Repository.
+Repository `save` usually chooses the insert or update branch automatically based on the new/existing entity detection mechanism. When calling `KeyValueOperations` directly, the caller chooses the appropriate operation instead of expecting the Template to infer it in the same way as a Repository.
 
-## 5. Dùng Repository hay `KeyValueOperations`?
+## 5. Use Repository or `KeyValueOperations`?
 
-Repository và `KeyValueOperations` giải quyết những nhu cầu ở hai mức khác nhau:
+Repository and `KeyValueOperations` address needs at two different levels:
 
-| Tiêu chí | Repository | `KeyValueOperations` |
+| Criterion | Repository | `KeyValueOperations` |
 |---|---|---|
-| Mục tiêu | API hướng domain/entity | API thao tác key–value tổng quát |
-| Cách gọi | `save`, `findById`, phương thức truy vấn dẫn xuất | Truyền entity type, keyspace, ID hoặc query |
-| Keyspace | Thường lấy từ metadata/configuration repository | Caller thường chỉ định rõ trong lời gọi |
-| Truy vấn | Có thể khai báo phương thức repository và query tùy chỉnh | Gửi query cùng kiểu entity và keyspace theo API hỗ trợ |
-| Phù hợp | Service nghiệp vụ thao tác trên một aggregate/entity cụ thể | Thành phần hạ tầng cần truy cập keyspace linh hoạt hoặc thao tác tổng quát |
+| Goal | Domain/entity-oriented API | Generic key–value operations API |
+| Invocation | `save`, `findById`, derived query methods | Pass entity type, keyspace, ID, or query |
+| Keyspace | Usually taken from repository metadata/configuration | Caller usually specifies explicitly in the call |
+| Querying | Can declare repository methods and custom queries | Send query along with entity type and keyspace per supported API |
+| Best suited for | Business services operating on a specific aggregate/entity | Infrastructure components needing flexible keyspace access or generic operations |
 
-Ví dụ, một service quản lý khách hàng thường nên phụ thuộc `CustomerRepository` để diễn đạt nghiệp vụ bằng kiểu miền. Một thành phần quản trị cần đếm value trong keyspace động hoặc xây dựng tiện ích thao tác chung có thể phù hợp hơn với `KeyValueOperations`.
+For example, a customer management service should generally depend on `CustomerRepository` to express business logic using domain types. An administrative component that needs to count values in dynamic keyspaces or build generic operation utilities may be better suited for `KeyValueOperations`.
 
-Không nên chuyển mọi service sang dùng Template chỉ vì Template có nhiều thao tác hơn. Hãy chọn API phản ánh đúng trách nhiệm của thành phần gọi.
+You should not switch every service to use Template just because Template has more operations. Choose the API that accurately reflects the responsibility of the calling component.
 
-## 6. Truy vấn qua hợp đồng thao tác
+## 6. Querying Through the Operations Contract
 
-`KeyValueOperations` hỗ trợ các thao tác tìm kiếm theo kiểu entity và keyspace, trong đó có thể nhận query abstraction khi adapter hỗ trợ. Ví dụ, caller có thể cần tìm các `Order` thỏa điều kiện trạng thái:
+`KeyValueOperations` supports search operations by entity type and keyspace, which can accept a query abstraction when the adapter supports it. For example, a caller may need to find `Order` instances matching a status condition:
 
 ```java
-// Minh họa ý định truy vấn; kiểu Query và Criteria cụ thể
-// cần chọn theo API của phiên bản Spring Data đang sử dụng.
+// Illustrates query intent; specific Query and Criteria types
+// must be chosen according to the API of the Spring Data version in use.
 Iterable<Order> orders = operations.find(
         query,
         Order.class,
@@ -175,59 +175,58 @@ Iterable<Order> orders = operations.find(
 );
 ```
 
-Việc API có thể nhận query không có nghĩa mọi backend thực hiện mọi predicate hiệu quả. Adapter có thể chuyển query xuống query engine của backend, hoặc phải duyệt dữ liệu theo khả năng triển khai. Các điều kiện như lọc nhiều trường, sắp xếp, phân trang hay tìm kiếm nâng cao cần được xác minh với adapter thực tế.
+The fact that the API can accept a query does not mean every backend executes every predicate efficiently. The adapter may translate the query down to the backend's query engine, or may have to scan data depending on implementation capabilities. Conditions such as multi-field filtering, sorting, pagination, or advanced search must be verified with the actual adapter.
 
-Khi thiết kế truy vấn, hãy đánh giá ba yếu tố: query abstraction biểu diễn được điều kiện nào, adapter hỗ trợ điều kiện nào, và backend thực hiện với chi phí nào. Hợp đồng chung giúp thống nhất cách gọi nhưng không xóa bỏ khác biệt về năng lực giữa các backend.
+When designing queries, evaluate three factors: which conditions the query abstraction can express, which conditions the adapter supports, and at what cost the backend executes them. A shared contract standardizes how calls are made, but it does not erase capability differences between backends.
 
-## 7. Vai trò của `KeyValueAdapter`
+## 7. Role of `KeyValueAdapter`
 
-`KeyValueTemplate` dựa vào `KeyValueAdapter` để thực hiện công việc lưu trữ. Adapter là ranh giới giữa thao tác của Spring Data KeyValue và backend cụ thể.
+`KeyValueTemplate` relies on `KeyValueAdapter` to perform storage work. The adapter is the boundary between Spring Data KeyValue operations and the specific backend.
 
-Với `MapKeyValueAdapter`, dữ liệu được giữ trong Map trong bộ nhớ. Với adapter khác, thao tác có thể được chuyển thành lời gọi tới kho dữ liệu riêng. Template vẫn cung cấp API `KeyValueOperations`, nhưng đặc tính của backend sẽ ảnh hưởng đến:
+With `MapKeyValueAdapter`, data is kept in an in-memory Map. With other adapters, operations can be translated into calls to a dedicated data store. The template still provides the `KeyValueOperations` API, but backend characteristics affect:
 
-- Khả năng truy vấn và cách thực thi predicate.
-- Độ bền dữ liệu sau khi ứng dụng dừng.
-- Hành vi khi key trùng hoặc không tồn tại.
-- Hỗ trợ giao dịch, thao tác nguyên tử và đồng thời.
-- Hiệu năng, khả năng mở rộng và cách xử lý lỗi.
+- Querying capabilities and how predicates are executed.
+- Data durability after the application stops.
+- Behavior when a key is duplicated or does not exist.
+- Support for transactions, atomic operations, and concurrency.
+- Performance, scalability, and error handling.
 
-Không nên gọi `KeyValueOperations` là một bảo đảm về transaction hoặc durability. Những bảo đảm đó phải đến từ adapter/backend và cách ứng dụng cấu hình, sử dụng chúng.
+`KeyValueOperations` should not be treated as a guarantee of transactions or durability. Those guarantees must come from the adapter/backend and how the application configures and uses them.
 
-## 8. Xử lý lỗi ở đúng tầng
+## 8. Error Handling at the Right Layer
 
-Lỗi có thể phát sinh khi caller truyền keyspace/ID sai, khi Template không thể ánh xạ entity, hoặc khi adapter/backend từ chối thao tác. Cần phân biệt các nhóm lỗi để xử lý đúng:
+Errors can arise when the caller passes an invalid keyspace/ID, when the Template cannot map an entity, or when the adapter/backend rejects an operation. Error groups should be distinguished to handle them properly:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Group | Example | Handling Direction |
 |---|---|---|
-| Tham số/mapping | Sai keyspace, thiếu ID hoặc kiểu entity không phù hợp | Kiểm tra metadata, ID và keyspace caller truyền vào |
-| Trùng key | Insert vào địa chỉ đã tồn tại | Xác định nghiệp vụ cần insert hay update; xử lý duplicate rõ ràng |
-| Không tìm thấy | ID không có trong keyspace | Quyết định trả kết quả rỗng hay báo lỗi domain |
-| Query không hỗ trợ | Adapter không thực thi được điều kiện yêu cầu | Điều chỉnh query, cấu trúc dữ liệu hoặc chọn adapter phù hợp |
-| Backend failure | Kết nối, timeout hoặc lỗi lưu trữ | Xử lý retry có giới hạn khi an toàn, ghi log và chuyển lỗi phù hợp |
+| Parameter/mapping | Wrong keyspace, missing ID, or incompatible entity type | Check metadata, ID, and keyspace passed by the caller |
+| Duplicate key | Insert into an address that already exists | Determine whether business logic needs insert or update; handle duplicates explicitly |
+| Not found | ID does not exist in the keyspace | Decide whether to return an empty result or raise a domain error |
+| Unsupported query | Adapter cannot execute the requested condition | Adjust the query, data structure, or choose a suitable adapter |
+| Backend failure | Connection, timeout, or storage error | Handle bounded retries when safe, log, and propagate an appropriate error |
 
-Không nên bắt mọi exception rồi trả về `null`, vì cách đó làm mất thông tin về nguyên nhân. Nếu retry thao tác ghi, cần biết thao tác có idempotent hay không để tránh ghi lặp hoặc cập nhật ngoài ý muốn.
+Do not catch every exception and return `null`, because that hides information about the root cause. If retrying a write operation, you must know whether the operation is idempotent to avoid duplicate writes or unintended updates.
 
-## 9. Kiểm thử thành phần sử dụng hợp đồng
+## 9. Testing Components Using the Contract
 
-Vì service phụ thuộc `KeyValueOperations`, có thể kiểm thử logic của service bằng mock interface. Unit test tập trung xác nhận service truyền đúng keyspace, ID và entity, đồng thời xử lý kết quả/exception theo quy tắc nghiệp vụ.
+Because a service depends on `KeyValueOperations`, service logic can be tested by mocking the interface. Unit tests focus on verifying that the service passes the right keyspace, ID, and entity, and handles results/exceptions according to business rules.
 
-Kiểm thử tích hợp cần dùng `KeyValueTemplate` cùng adapter thực tế để xác nhận luồng mapping và lưu trữ. Với Map adapter, có thể kiểm tra insert, tìm theo ID, update, count và delete trong cùng vòng đời adapter. Các test này không chứng minh dữ liệu bền vững sau khi tiến trình kết thúc hoặc backend khác có cùng ngữ nghĩa.
+Integration tests need to use `KeyValueTemplate` together with a real adapter to verify the mapping and storage flow. With the Map adapter, you can test insert, find by ID, update, count, and delete within the same adapter lifecycle. These tests do not prove that data persists after the process exits or that another backend has the same semantics.
 
-Các điểm nên xác minh:
+Points to verify:
 
-1. Service gọi đúng thao tác insert hoặc update.
-2. Mỗi thao tác dùng đúng keyspace và kiểu entity.
-3. Tìm theo ID trả đúng entity hoặc không có kết quả khi key không tồn tại.
-4. Insert trùng được xử lý theo hợp đồng duplicate.
-5. Query chỉ dùng các khả năng mà adapter thực sự hỗ trợ.
-6. Lỗi backend được chuyển lên tầng gọi theo cách không che giấu nguyên nhân.
+1. The service invokes the right insert or update operation.
+2. Each operation uses the right keyspace and entity type.
+3. Find by ID returns the right entity or no result when the key does not exist.
+4. Duplicate inserts are handled according to the duplicate contract.
+5. Queries only use capabilities that the adapter actually supports.
+6. Backend errors are propagated to the calling layer in a way that does not obscure the root cause.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- `KeyValueOperations` là hợp đồng thao tác ở mức Spring Data KeyValue; `KeyValueTemplate` là implementation phổ biến của hợp đồng đó.
-- Template điều phối thao tác, sử dụng metadata và keyspace rồi ủy quyền cho `KeyValueAdapter`.
-- Repository phù hợp với API hướng domain; `KeyValueOperations` phù hợp với thao tác tổng quát hoặc keyspace động ở tầng hạ tầng.
-- Khi gọi operations trực tiếp, caller cần chọn đúng keyspace, kiểu entity, ID và ngữ nghĩa insert/update.
-- Hợp đồng chung không bảo đảm mọi adapter có cùng khả năng truy vấn, giao dịch, tính nguyên tử hoặc độ bền dữ liệu.
-- `MapKeyValueAdapter` lưu dữ liệu trong bộ nhớ; kiểm thử với adapter này xác minh luồng trong bộ nhớ, không chứng minh durability của backend khác.
-
+- `KeyValueOperations` is the operation contract at the Spring Data KeyValue level; `KeyValueTemplate` is the standard implementation of that contract.
+- The template coordinates operations, uses metadata and keyspace, and delegates to `KeyValueAdapter`.
+- Repository suits domain-oriented APIs; `KeyValueOperations` suits generic operations or dynamic keyspaces at the infrastructure layer.
+- When calling operations directly, the caller must choose the right keyspace, entity type, ID, and insert/update semantics.
+- A shared contract does not guarantee that every adapter has the same querying, transaction, atomicity, or data durability capabilities.
+- `MapKeyValueAdapter` stores data in memory; tests with this adapter verify the in-memory flow, not the durability of other backends.

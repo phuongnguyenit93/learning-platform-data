@@ -1,79 +1,79 @@
-# Phân biệt tool calling, function calling, structured output và agent
+# Distinguishing Tool Calling, Function Calling, Structured Output, and Agents
 
-Khi tích hợp mô hình ngôn ngữ lớn (LLM) vào một ứng dụng Spring, có bốn khái niệm thường xuất hiện cùng nhau: **tool calling**, **function calling**, **structured output** và **agent**. Chúng liên quan đến cách mô hình trao đổi dữ liệu với ứng dụng, nhưng giải quyết những vấn đề khác nhau.
+When integrating a large language model (LLM) into a Spring application, four concepts often appear together: **tool calling**, **function calling**, **structured output**, and **agent**. They all relate to how the model exchanges data with the application, yet they solve different problems.
 
-- **Structured output** giúp ứng dụng nhận câu trả lời theo một cấu trúc dữ liệu đã định.
-- **Tool calling** cho phép mô hình đề xuất một thao tác mà ứng dụng có thể thực thi.
-- **Function calling** là tên gọi lịch sử của một cơ chế gọi hàm, đồng thời cũng là tên của một cách tạo tool cụ thể trong Spring AI.
-- **Agent** là cách tổ chức một vòng làm việc có mục tiêu: nhận yêu cầu, chọn bước tiếp theo, dùng công cụ, quan sát kết quả và tiếp tục cho đến khi đạt điều kiện dừng.
+- **Structured output** lets the application receive an answer in a predefined data structure.
+- **Tool calling** allows the model to propose an operation that the application can execute.
+- **Function calling** is the historical name for a function-invocation mechanism, and also part of the name of a specific way to create tools in Spring AI.
+- **Agent** is a way of organizing a goal-directed loop: receiving a request, choosing the next step, using tools, observing results, and continuing until a stop condition is met.
 
-Điểm cần giữ rõ trong mọi thiết kế là: **mô hình đề xuất lời gọi; ứng dụng chịu trách nhiệm xác thực, thực thi và kiểm soát tác động của lời gọi đó**. Việc mô hình trả về một tool call không có nghĩa là nó đã truy cập cơ sở dữ liệu hay thực hiện một giao dịch.
+The principle to keep clear in every design is: **the model proposes a call; the application is responsible for validating, executing, and controlling the impact of that call**. The model returning a tool call does not mean it has accessed the database or executed a transaction.
 
-Bài viết sử dụng Spring AI làm ví dụ, tập trung vào `@Tool`, `ToolCallback`, schema đầu vào và `ToolContext`, cùng trách nhiệm của ứng dụng trong điều phối nhiều lượt gọi, phân quyền, xử lý lỗi và kiểm thử.
+This article uses Spring AI as an example, focusing on `@Tool`, `ToolCallback`, input schemas, and `ToolContext`, along with the application's responsibilities in multi-turn orchestration, authorization, error handling, and testing.
 
-## 1. Một tình huống để phân biệt các khái niệm
+## 1. A Scenario to Distinguish the Concepts
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
-> Kiểm tra tồn kho của SKU A-100 tại kho Hà Nội. Nếu còn hàng, cho tôi biết có thể đáp ứng đơn 20 sản phẩm không.
+> Check the inventory of SKU A-100 at the Hanoi warehouse. If it is in stock, let me know whether an order of 20 units can be fulfilled.
 
-Ứng dụng có dịch vụ nghiệp vụ để tra cứu tồn kho. LLM có thể tham gia theo nhiều cách:
+The application has a business service for looking up inventory. The LLM can participate in several ways:
 
-1. **Structured output:** mô hình phân loại yêu cầu thành dữ liệu như hành động `CHECK_STOCK`, mã SKU `A-100`, kho `Hà Nội` và số lượng `20`. Ứng dụng nhận một đối tượng Java có kiểu rõ ràng.
-2. **Tool calling:** mô hình gửi yêu cầu gọi tool `lookupInventory` với các đối số SKU và kho. Spring AI chuyển yêu cầu đến callback tương ứng; callback gọi dịch vụ tồn kho và trả kết quả.
-3. **Function calling:** nếu đang nói về cơ chế API đời đầu của một nhà cung cấp, đây có thể là tên gọi cho việc mô hình yêu cầu gọi một hàm. Trong Spring AI, `FunctionToolCallback` là một cách bọc `Function`, `Supplier`, `Consumer` hoặc `BiFunction` thành tool.
-4. **Agent:** nếu yêu cầu mở rộng thành kiểm tra tồn kho, tạo đề xuất thay thế, chờ người dùng xác nhận rồi mới tạo đơn, một agent có thể điều phối nhiều bước và quyết định bước tiếp theo dựa trên kết quả đã nhận.
+1. **Structured output:** the model classifies the request into data such as action `CHECK_STOCK`, SKU `A-100`, warehouse `Hanoi`, and quantity `20`. The application receives a strongly typed Java object.
+2. **Tool calling:** the model sends a request to call the `lookupInventory` tool with the SKU and warehouse arguments. Spring AI forwards the request to the matching callback; the callback invokes the inventory service and returns the result.
+3. **Function calling:** if referring to an early-generation provider API mechanism, this may be the term for the model requesting to call a function. In Spring AI, `FunctionToolCallback` is a way to wrap a `Function`, `Supplier`, `Consumer`, or `BiFunction` into a tool.
+4. **Agent:** if the request expands into checking inventory, generating replacement suggestions, waiting for user confirmation, and then creating an order, an agent can orchestrate multiple steps and decide the next step based on the observed results.
 
-Cùng một ứng dụng có thể dùng cả bốn khái niệm. Chúng không phải bốn lựa chọn loại trừ nhau.
+The same application can use all four concepts. They are not mutually exclusive choices.
 
-## 2. Tool calling: mô hình yêu cầu ứng dụng thực hiện một thao tác
+## 2. Tool Calling: The Model Asks the Application to Perform an Operation
 
-Tool calling là cơ chế để LLM lựa chọn một công cụ trong tập công cụ mà ứng dụng cung cấp, rồi trả về một yêu cầu gọi công cụ có cấu trúc. Yêu cầu thường chứa:
+Tool calling is the mechanism by which an LLM selects a tool from the set provided by the application and returns a structured tool-call request. The request typically contains:
 
-- Tên tool.
-- Các đối số theo schema đầu vào.
-- Mã định danh của lượt gọi, tùy giao thức của nhà cung cấp.
+- The tool name.
+- Arguments conforming to the input schema.
+- A call identifier, depending on the provider's protocol.
 
-Mô hình không tự chạy mã Java. Ứng dụng nhận yêu cầu, tìm callback đã đăng ký, kiểm tra dữ liệu và quyền, thực thi logic nghiệp vụ, sau đó gửi kết quả trở lại cuộc hội thoại. Mô hình có thể dùng kết quả đó để trả lời người dùng hoặc đề xuất một tool call khác.
+The model does not run Java code itself. The application receives the request, locates the registered callback, validates data and permissions, executes the business logic, and then sends the result back to the conversation. The model can use that result to answer the user or propose another tool call.
 
-### 2.1. Vòng đời của một tool call
+### 2.1. Lifecycle of a Tool Call
 
-Với `ChatClient`, luồng tổng quát trong Spring AI diễn ra như sau:
+With `ChatClient`, the general flow in Spring AI proceeds as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Ứng dụng / ChatClient
-    participant M as Mô hình
+    participant U as User
+    participant C as Application / ChatClient
+    participant M as Model
     participant T as ToolCallingManager
-    participant S as Dịch vụ nghiệp vụ
+    participant S as Business Service
 
-    U->>C: Yêu cầu kiểm tra tồn kho
-    C->>M: Prompt + mô tả tool + input schema
+    U->>C: Request to check inventory
+    C->>M: Prompt + tool descriptions + input schema
     M-->>C: Tool call lookupInventory(sku, warehouse)
-    C->>T: Chuyển tool call đến callback
-    T->>S: Gọi dịch vụ sau khi kiểm tra đầu vào và quyền
-    S-->>T: Kết quả tồn kho
+    C->>T: Forward tool call to callback
+    T->>S: Invoke service after validating inputs and permissions
+    S-->>T: Inventory result
     T-->>C: Tool result
-    C->>M: Lịch sử hội thoại + tool result
-    M-->>C: Câu trả lời cuối cùng
-    C-->>U: Kết quả dễ hiểu
+    C->>M: Conversation history + tool result
+    M-->>C: Final answer
+    C-->>U: Understandable result
 ~~~
 
-Các bước chính:
+Key steps:
 
-1. Ứng dụng gửi prompt cùng định nghĩa những tool được phép dùng trong lượt gọi.
-2. Mô hình quyết định có cần tool hay có thể trả lời trực tiếp.
-3. Nếu cần tool, mô hình trả về tên và đối số; đây mới là yêu cầu thực thi.
-4. Spring AI phân giải tên tool sang `ToolCallback` phù hợp và gọi callback.
-5. Kết quả thực thi được thêm vào lịch sử hội thoại dưới dạng tool result.
-6. Mô hình nhận kết quả và có thể gọi tiếp một tool khác hoặc tạo câu trả lời cuối.
+1. The application sends the prompt along with the definitions of tools allowed for that call.
+2. The model decides whether a tool is needed or if it can answer directly.
+3. If a tool is needed, the model returns the name and arguments; this is only an execution request.
+4. Spring AI resolves the tool name to the matching `ToolCallback` and invokes the callback.
+5. The execution result is appended to the conversation history as a tool result.
+6. The model receives the result and can either call another tool or generate the final answer.
 
-Trong cách dùng thông thường, `ToolCallingAdvisor` của `ChatClient` quản lý vòng lặp này và sử dụng `ToolCallingManager` để tìm, thực thi callback. Nếu làm việc trực tiếp ở mức `ChatModel`, ứng dụng cần hiểu rõ phiên bản Spring AI đang dùng và tự quản lý vòng lặp khi đường gọi đó không tự thực thi tool.
+In standard usage, `ChatClient`'s `ToolCallingAdvisor` manages this loop and uses `ToolCallingManager` to resolve and execute callbacks. If working directly at the `ChatModel` level, the application must understand the Spring AI version in use and manage the loop manually when that call path does not auto-execute tools.
 
-### 2.2. Khai báo tool bằng `@Tool`
+### 2.2. Declaring Tools with `@Tool`
 
-Khi ứng dụng sở hữu phương thức nghiệp vụ và muốn khai báo trực tiếp, `@Tool` là cách ngắn gọn:
+When the application owns the business method and wants to declare it directly, `@Tool` is the concise approach:
 
 ~~~java
 @Component
@@ -87,16 +87,16 @@ class InventoryTools {
 
     @Tool(
         name = "lookupInventory",
-        description = "Tra cứu số lượng tồn kho của một SKU tại một kho cụ thể."
+        description = "Look up the inventory quantity of a SKU at a specific warehouse."
     )
     public StockView lookupInventory(
-            @ToolParam(description = "Mã SKU cần tra cứu") String sku,
-            @ToolParam(description = "Mã kho hoặc tên kho cần tra cứu") String warehouse,
+            @ToolParam(description = "SKU code to look up") String sku,
+            @ToolParam(description = "Warehouse code or name to look up") String warehouse,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
         if (tenantId == null || tenantId.isBlank()) {
-            throw new AccessDeniedException("Thiếu ngữ cảnh tenant hợp lệ");
+            throw new AccessDeniedException("Missing valid tenant context");
         }
 
         return inventoryService.lookup(tenantId, sku, warehouse);
@@ -110,45 +110,45 @@ record StockView(
 ) {}
 ~~~
 
-Các thành phần quan trọng:
+Key elements:
 
-- `@Tool` đánh dấu phương thức có thể được gọi như một tool. `name` xác định tên mà mô hình nhìn thấy; tên phải duy nhất trong tập tool gửi cho một yêu cầu.
-- `description` giải thích tool làm gì và khi nào nên dùng. Mô tả mơ hồ khiến mô hình khó chọn đúng công cụ.
-- `@ToolParam` mô tả từng tham số để Spring AI tạo schema đầu vào. Mặc định, tham số thường được xem là bắt buộc; dùng `required = false` hoặc cơ chế nullable được hỗ trợ khi tham số thực sự tùy chọn.
-- `ToolContext` là tham số đặc biệt dành cho dữ liệu ứng dụng. Nó không phải trường đầu vào mà mô hình cần tự điền.
-- Phương thức vẫn gọi dịch vụ nghiệp vụ thông thường. Nên giữ quy tắc nghiệp vụ, truy cập dữ liệu và phân quyền ở các lớp phù hợp thay vì đưa toàn bộ logic vào lớp tool.
+- `@Tool` marks the method as callable as a tool. `name` defines the name the model sees; names must be unique within the tool set sent for a request.
+- `description` explains what the tool does and when to use it. Vague descriptions make it harder for the model to pick the right tool.
+- `@ToolParam` describes each parameter so Spring AI can generate the input schema. By default, parameters are usually treated as required; use `required = false` or supported nullable mechanisms when a parameter is genuinely optional.
+- `ToolContext` is a special parameter for application data. It is not an input field for the model to fill in.
+- The method still calls a normal business service. Keep business rules, data access, and authorization in the appropriate layers rather than putting all logic inside the tool class.
 
-Ví dụ truyền tool và ngữ cảnh vào `ChatClient`:
+Example of passing the tool and context to `ChatClient`:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Kiểm tra SKU A-100 tại kho Hà Nội.")
+    .user("Check SKU A-100 at the Hanoi warehouse.")
     .tools(inventoryTools)
     .toolContext(Map.of("tenantId", authenticatedTenantId))
     .call()
     .content();
 ~~~
 
-`authenticatedTenantId` phải lấy từ danh tính đã xác thực của request hoặc security context do máy chủ quản lý. Không lấy tenant, user ID hay vai trò từ nội dung do mô hình sinh ra.
+`authenticatedTenantId` must come from the request's authenticated identity or server-managed security context. Never take tenant, user ID, or role from model-generated content.
 
-### 2.3. `ToolCallback` là hợp đồng thực thi
+### 2.3. `ToolCallback` as the Execution Contract
 
-`@Tool` là cách khai báo ở mức phương thức. Ở mức trừu tượng, Spring AI dùng `ToolCallback` để biểu diễn một tool có thể được mô hình yêu cầu gọi.
+`@Tool` is a method-level declaration style. At the abstraction level, Spring AI uses `ToolCallback` to represent a tool that the model can request to call.
 
-Một callback gắn hai phần với nhau:
+A callback binds two parts together:
 
-- **Tool definition:** tên, mô tả và JSON Schema đầu vào được gửi cho mô hình.
-- **Execution:** mã được ứng dụng gọi khi nhận được tool call tương ứng.
+- **Tool definition:** name, description, and input JSON Schema sent to the model.
+- **Execution:** code invoked by the application when the matching tool call is received.
 
-Spring AI cung cấp các cách tạo callback phổ biến:
+Spring AI provides common ways to create callbacks:
 
-| Cách tạo | Phù hợp khi |
+| Creation method | Best suited when |
 |---|---|
-| `@Tool` | Muốn khai báo tool ngay trên phương thức do ứng dụng sở hữu |
-| `MethodToolCallback` | Cần tạo tool từ một phương thức theo cách lập trình, ví dụ cấu hình động |
-| `FunctionToolCallback` | Muốn bọc `Function`, `Supplier`, `Consumer`, `BiFunction`, lambda hoặc method reference |
+| `@Tool` | You want to declare the tool directly on an application-owned method |
+| `MethodToolCallback` | You need to build a tool from a method programmatically, such as dynamic configuration |
+| `FunctionToolCallback` | You want to wrap a `Function`, `Supplier`, `Consumer`, `BiFunction`, lambda, or method reference |
 
-Ví dụ tạo tool từ một hàm:
+Example of creating a tool from a function:
 
 ~~~java
 record InventoryQuery(String sku, String warehouse) {}
@@ -157,20 +157,20 @@ String tenantId = authenticatedTenantId;
 ToolCallback lookupInventory = FunctionToolCallback
     .builder("lookupInventory", (InventoryQuery query) ->
         inventoryService.lookup(tenantId, query.sku(), query.warehouse()))
-    .description("Tra cứu tồn kho theo SKU và kho.")
+    .description("Look up inventory by SKU and warehouse.")
     .inputType(InventoryQuery.class)
     .build();
 ~~~
 
-Trong ví dụ này, `InventoryQuery` mô tả dữ liệu đầu vào cho hàm. Spring AI dùng kiểu đầu vào để tạo schema. `tenantId` được lấy từ ngữ cảnh đã xác thực của ứng dụng và đóng vào lambda; nó không xuất hiện trong dữ liệu mô hình gửi lên. Callback vẫn gọi `InventoryService`; nó không thay thế lớp nghiệp vụ.
+In this example, `InventoryQuery` describes the input data for the function. Spring AI uses the input type to generate the schema. `tenantId` is obtained from the application's authenticated context and captured in the lambda; it does not appear in the data sent by the model. The callback still invokes `InventoryService`; it does not replace the business layer.
 
-Nên chọn một cách khai báo nhất quán theo cấu trúc ứng dụng. Có thể kết hợp nhiều kiểu callback trong cùng một yêu cầu nếu cần, nhưng phải tránh đăng ký trùng tên tool.
+Choose a consistent declaration style suited to your application's structure. You can mix multiple callback styles in the same request if needed, but avoid registering duplicate tool names.
 
-### 2.4. Thiết kế input schema
+### 2.4. Designing Input Schemas
 
-Schema là hợp đồng giữa mô hình và ứng dụng. Schema tốt giúp mô hình biết cần cung cấp dữ liệu nào và giảm lỗi phân tích đối số.
+The schema is the contract between the model and the application. A good schema helps the model know what data to provide and reduces argument parsing errors.
 
-Một tool tra cứu tồn kho có thể có schema khái niệm như sau:
+An inventory lookup tool might have a conceptual schema like this:
 
 ~~~json
 {
@@ -178,11 +178,11 @@ Một tool tra cứu tồn kho có thể có schema khái niệm như sau:
   "properties": {
     "sku": {
       "type": "string",
-      "description": "Mã SKU chính xác cần tra cứu"
+      "description": "Exact SKU code to look up"
     },
     "warehouse": {
       "type": "string",
-      "description": "Mã kho hoặc tên kho đã biết"
+      "description": "Known warehouse code or name"
     }
   },
   "required": ["sku", "warehouse"],
@@ -190,35 +190,35 @@ Một tool tra cứu tồn kho có thể có schema khái niệm như sau:
 }
 ~~~
 
-Khi thiết kế schema:
+When designing a schema:
 
-- Đặt tên tool cụ thể, ổn định và duy nhất.
-- Viết mô tả theo ngôn ngữ nghiệp vụ, nêu rõ điều kiện sử dụng.
-- Mô tả từng trường bằng ví dụ hoặc quy tắc định dạng khi cần.
-- Chỉ đánh dấu trường bắt buộc khi mô hình có thể suy ra hoặc người dùng đã cung cấp giá trị đó.
-- Giới hạn giá trị bằng enum, kiểu dữ liệu hoặc ràng buộc phù hợp nếu API hỗ trợ.
-- Không đưa dữ liệu nội bộ như quyền hạn, tenant ID, token truy cập hoặc thông tin xác thực vào schema để mô hình tự điền.
+- Give the tool a specific, stable, and unique name.
+- Write descriptions in business language, stating conditions for use clearly.
+- Describe each field with examples or formatting rules when needed.
+- Only mark a field as required when the model can infer it or the user has provided it.
+- Constrain values with enums, data types, or appropriate bounds if the API supports them.
+- Never include internal data such as permissions, tenant IDs, access tokens, or credentials in the schema for the model to fill in.
 
-Schema giúp mô hình tạo yêu cầu đúng hình dạng; nó không phải cơ chế xác thực bảo mật. Ứng dụng vẫn phải kiểm tra dữ liệu ở ranh giới thực thi.
+A schema helps the model produce requests in the right shape; it is not a security validation mechanism. The application must still validate data at the execution boundary.
 
-## 3. Function calling: thuật ngữ và cách triển khai
+## 3. Function Calling: Terminology and Implementation
 
-Function calling thường được dùng để mô tả khả năng mô hình trả về yêu cầu gọi một hàm thay vì chỉ tạo văn bản. Thuật ngữ này nổi bật trong các API LLM đời đầu, nơi nhà cung cấp biểu diễn hành động có thể gọi dưới dạng function. Nhiều API hiện dùng khái niệm rộng hơn là tool calling.
+Function calling is often used to describe a model's ability to return a request to invoke a function rather than generating plain text only. This term became prominent in early LLM APIs, where providers represented callable actions as functions. Many APIs now use the broader concept of tool calling.
 
-Trong ngữ cảnh Spring AI, cần phân biệt hai cách dùng:
+In the Spring AI context, distinguish between two usages:
 
-1. **Function calling theo nghĩa giao thức:** tên gọi cho cơ chế mô hình yêu cầu ứng dụng gọi một hàm. Khi nói theo nghĩa này, nó gần với tool calling.
-2. **`FunctionToolCallback` theo nghĩa API Spring AI:** một lớp callback cụ thể giúp bọc các kiểu hàm Java như `Function`, `Supplier`, `Consumer` hoặc `BiFunction` thành tool.
+1. **Function calling in the protocol sense:** the name for the mechanism by which a model asks the application to call a function. In this sense, it is close to tool calling.
+2. **`FunctionToolCallback` in the Spring AI API sense:** a specific callback class that wraps Java functional interfaces such as `Function`, `Supplier`, `Consumer`, or `BiFunction` into a tool.
 
-Vì vậy, không nên kết luận rằng function calling và tool calling luôn là hai cơ chế kỹ thuật hoàn toàn tách biệt. Khi đọc tài liệu của một nhà cung cấp, hãy kiểm tra họ dùng thuật ngữ nào và cấu trúc request/response ra sao. Khi đọc mã Spring AI, hãy phân biệt khái niệm tool calling tổng quát với lớp `FunctionToolCallback`.
+Therefore, do not assume that function calling and tool calling are always two completely separate technical mechanisms. When reading a provider's documentation, check which term they use and what their request/response structure looks like. When reading Spring AI code, distinguish the general tool-calling concept from the `FunctionToolCallback` class.
 
-Một hàm Java thông thường chỉ được gọi bởi mã ứng dụng. Khi bọc nó thành tool, ứng dụng công bố tên, mô tả và schema cho mô hình. Mô hình có thể đề xuất gọi hàm đó; ứng dụng mới là bên thực thi hàm.
+A regular Java function is only called by application code. When wrapped as a tool, the application publishes its name, description, and schema to the model. The model can propose calling that function; the application remains the side that executes it.
 
-## 4. Structured output: yêu cầu câu trả lời theo cấu trúc dữ liệu
+## 4. Structured Output: Requesting Answers in a Data Structure
 
-Structured output giải quyết bài toán khác: ứng dụng muốn nhận kết quả của mô hình dưới dạng dữ liệu có kiểu, ví dụ một record Java, thay vì một đoạn văn tự do.
+Structured output solves a different problem: the application wants to receive the model's output as typed data, such as a Java record, instead of free-form prose.
 
-Ví dụ, ứng dụng muốn phân loại yêu cầu của người dùng:
+For example, the application wants to classify a user's request:
 
 ~~~java
 record StockIntent(
@@ -230,262 +230,261 @@ record StockIntent(
 
 StockIntent intent = chatClient.prompt()
     .user("""
-        Phân tích yêu cầu sau và trích xuất hành động,
-        SKU, kho và số lượng nếu có:
-        "Kiểm tra SKU A-100 ở kho Hà Nội, cần 20 sản phẩm."
+        Analyze the following request and extract the action,
+        SKU, warehouse, and quantity if present:
+        "Check SKU A-100 at the Hanoi warehouse, need 20 units."
         """)
     .call()
     .entity(StockIntent.class);
 ~~~
 
-Với `.entity(StockIntent.class)`, Spring AI dùng kiểu Java làm cơ sở hướng dẫn mô hình tạo dữ liệu có cấu trúc, sau đó chuyển nội dung phản hồi thành đối tượng tương ứng. Ứng dụng có thể đọc `intent.action()` hoặc `intent.sku()` mà không phải tự tách chuỗi văn bản.
+With `.entity(StockIntent.class)`, Spring AI uses the Java type to guide the model into generating structured data, then converts the response content into the corresponding object. The application can read `intent.action()` or `intent.sku()` without manually parsing strings.
 
-Cần hiểu giới hạn của cách làm này:
+Understand the limitations of this approach:
 
-- Schema trong prompt hướng dẫn mô hình; nếu không dùng cơ chế ràng buộc ở cấp nhà cung cấp, mô hình vẫn có thể trả về dữ liệu sai cấu trúc.
-- Việc parse thành đối tượng không chứng minh giá trị là đúng về mặt nghiệp vụ. Ví dụ, SKU có thể đúng kiểu `String` nhưng không tồn tại.
-- Với dữ liệu quan trọng, cần kiểm tra schema, xác thực nghiệp vụ và xử lý trường hợp parse thất bại. Spring AI cung cấp các tùy chọn như kiểm tra schema và structured output do nhà cung cấp hỗ trợ; mức bảo đảm phụ thuộc model/provider.
-- API `.entity(...)` cần phản hồi hoàn chỉnh nên không phải đường xử lý streaming dạng từng chunk.
+- A schema in the prompt guides the model; without provider-level constrained decoding, the model can still return malformed output.
+- Successfully parsing into an object does not prove the values are valid from a business standpoint. For instance, a SKU may be a valid `String` yet not exist.
+- For critical data, perform schema validation, business validation, and parse-failure handling. Spring AI offers options such as schema validation and provider-supported structured output; the level of guarantee depends on the model/provider.
+- The `.entity(...)` API requires the complete response, so it is not a chunk-by-chunk streaming path.
 
-### 4.1. Structured output khác tool input schema ở đâu?
+### 4.1. How Does Structured Output Differ from a Tool Input Schema?
 
-Hai loại schema có thể cùng dùng JSON Schema, nhưng hướng dữ liệu khác nhau:
+Both schema types may use JSON Schema, but the direction of data differs:
 
-| Tiêu chí | Tool input schema | Structured output schema |
+| Criterion | Tool input schema | Structured output schema |
 |---|---|---|
-| Mục đích | Mô tả đối số cho một thao tác mà mô hình muốn yêu cầu | Mô tả hình dạng câu trả lời mà ứng dụng muốn nhận |
-| Hướng dữ liệu | Mô hình → ứng dụng/tool | Mô hình → ứng dụng |
-| Ý nghĩa | “Hãy gọi công cụ này với các đối số sau” | “Hãy trả lời bằng một đối tượng có các trường này” |
-| Hệ quả | Có thể kích hoạt mã và tác động đến hệ thống | Bản thân kết quả không thực thi thao tác nghiệp vụ |
-| Ví dụ | `lookupInventory(sku, warehouse)` | `StockIntent(action, sku, warehouse, requestedQuantity)` |
+| Purpose | Describe arguments for an operation the model wants to request | Describe the shape of the answer the application wants to receive |
+| Data direction | Model → application/tool | Model → application |
+| Meaning | "Call this tool with these arguments" | "Answer with an object containing these fields" |
+| Consequence | Can trigger code and affect systems | The result itself does not execute business operations |
+| Example | `lookupInventory(sku, warehouse)` | `StockIntent(action, sku, warehouse, requestedQuantity)` |
 
-Tool result cũng có thể là JSON hoặc một đối tượng có cấu trúc. Điều đó không làm tool calling trở thành structured output: điểm quyết định vẫn là ứng dụng đang xử lý một yêu cầu gọi thao tác hay đang phân tích câu trả lời của mô hình.
+A tool result can also be JSON or a structured object. That does not turn tool calling into structured output: the deciding factor is still whether the application is handling an operation-invocation request or parsing the model's answer.
 
-### 4.2. Có thể kết hợp structured output với tool calling không?
+### 4.2. Can Structured Output Be Combined with Tool Calling?
 
-Có. Một luồng có thể dùng structured output để chuẩn hóa yêu cầu, sau đó ứng dụng quyết định có cung cấp tool nào cho mô hình. Một luồng khác có thể dùng tool calling để lấy dữ liệu, rồi yêu cầu mô hình trả lời cuối cùng theo một cấu trúc nhất định.
+Yes. One flow can use structured output to normalize the request, and then the application decides which tools to offer the model. Another flow can use tool calling to retrieve data and then ask the model for the final answer in a specific structure.
 
-Ví dụ:
+For example:
 
 ~~~text
-Yêu cầu tự nhiên
+Natural-language request
     ↓
 Structured output: StockIntent
     ↓
-Ứng dụng xác thực SKU, kho, số lượng và quyền
+Application validates SKU, warehouse, quantity, and permissions
     ↓
 Tool calling: lookupInventory
     ↓
 Tool result: StockView
     ↓
-Structured output hoặc câu trả lời văn bản
+Structured output or text response
 ~~~
 
-Ứng dụng có thể tự quyết định gọi dịch vụ sau khi nhận `StockIntent`, thay vì để mô hình chọn tool. Cách nào phù hợp phụ thuộc vào việc quyết định nghiệp vụ có cần suy luận linh hoạt hay phải tuân theo một quy trình cố định.
+The application can decide to call services itself after receiving `StockIntent` instead of letting the model select a tool. Which approach fits better depends on whether the business decision requires flexible reasoning or must follow a fixed workflow.
 
-## 5. Agent: điều phối nhiều bước hướng tới mục tiêu
+## 5. Agent: Orchestrating Multiple Steps Toward a Goal
 
-Agent là một cách tổ chức hệ thống trong đó LLM tham gia quyết định bước tiếp theo dựa trên mục tiêu, trạng thái và kết quả quan sát được. Một agent thường có các thành phần:
+An agent is a way of organizing a system in which the LLM participates in deciding the next step based on a goal, state, and observed results. An agent typically has these components:
 
-- **Goal:** mục tiêu cần hoàn thành.
-- **State hoặc context:** thông tin của phiên làm việc và các kết quả đã thu thập.
-- **Decision:** mô hình chọn trả lời, gọi tool hoặc tiếp tục một bước khác.
-- **Tools:** các thao tác mà ứng dụng cho phép.
-- **Observation:** kết quả của từng thao tác.
-- **Stop condition:** điều kiện dừng, chẳng hạn đã có câu trả lời, hết ngân sách lượt gọi hoặc cần người dùng phê duyệt.
+- **Goal:** the objective to accomplish.
+- **State or context:** session information and results gathered so far.
+- **Decision:** the model chooses to answer, call a tool, or continue to another step.
+- **Tools:** the operations permitted by the application.
+- **Observation:** the outcome of each operation.
+- **Stop condition:** the termination condition, such as having an answer, exhausting the turn budget, or needing user approval.
 
-Ví dụ, yêu cầu “kiểm tra hàng và chuẩn bị đơn” có thể gồm các bước:
+For example, the request "check stock and prepare an order" might consist of these steps:
 
-1. Xác định SKU, kho và số lượng cần mua.
-2. Gọi tool tra cứu tồn kho.
-3. Nếu thiếu hàng, gọi tool tra cứu sản phẩm thay thế.
-4. Tổng hợp lựa chọn và hỏi người dùng xác nhận.
-5. Chỉ sau khi có xác nhận hợp lệ, gọi tool tạo đơn.
-6. Đọc kết quả tạo đơn và trả mã đơn cho người dùng.
+1. Identify the SKU, warehouse, and desired quantity.
+2. Call the inventory lookup tool.
+3. If out of stock, call the replacement-product lookup tool.
+4. Summarize the options and ask the user for confirmation.
+5. Only after valid confirmation is received, call the order-creation tool.
+6. Read the order-creation result and return the order ID to the user.
 
-Một lần gọi tool không tự động tạo thành agent. Một request có thể dùng tool calling một lần rồi kết thúc. Ngược lại, agent có thể gọi nhiều tool qua nhiều lượt và thay đổi kế hoạch dựa trên kết quả.
+A single tool call does not automatically constitute an agent. A request may use tool calling once and finish. Conversely, an agent can call multiple tools across multiple turns and adjust its plan based on the results.
 
-### 5.1. Vòng điều phối của agent
+### 5.1. The Agent Orchestration Loop
 
 ~~~mermaid
 flowchart TD
-    A["Nhận mục tiêu và context"] --> B["LLM chọn bước tiếp theo"]
-    B --> C{"Cần gọi tool?"}
-    C -->|Không| D["Tạo câu trả lời"]
-    C -->|Có| E["Ứng dụng kiểm tra quyền và giới hạn"]
-    E --> F{"Được phép thực thi?"}
-    F -->|Không| G["Từ chối hoặc yêu cầu phê duyệt"]
-    F -->|Có| H["Thực thi tool"]
-    H --> I["Ghi nhận observation và cập nhật state"]
-    I --> J{"Đã đạt điều kiện dừng?"}
-    J -->|Chưa| B
-    J -->|Rồi| D
+    A["Receive goal and context"] --> B["LLM selects next step"]
+    B --> C{"Need to call tool?"}
+    C -->|No| D["Generate response"]
+    C -->|Yes| E["Application checks permissions and limits"]
+    E --> F{"Allowed to execute?"}
+    F -->|No| G["Deny or request approval"]
+    F -->|Yes| H["Execute tool"]
+    H --> I["Record observation and update state"]
+    I --> J{"Stop condition reached?"}
+    J -->|No| B
+    J -->|Yes| D
 ~~~
 
-Spring AI cung cấp các khối xây dựng như `ChatClient`, tool callbacks, advisors và các cơ chế quản lý hội thoại. Có thể kết hợp chúng để xây dựng vòng điều phối. Không nên mặc định rằng mọi ứng dụng dùng `ChatClient` và `@Tool` đều đã là một agent hoàn chỉnh. Agent cần thêm quy tắc về mục tiêu, trạng thái, giới hạn vòng lặp, quyền thực thi và điều kiện dừng.
+Spring AI provides building blocks such as `ChatClient`, tool callbacks, advisors, and conversation management mechanisms. You can combine them to build an orchestration loop. Do not assume that every application using `ChatClient` and `@Tool` is already a complete agent. An agent also needs rules for goals, state, loop limits, execution permissions, and stop conditions.
 
-### 5.2. Khi nào cần agent?
+### 5.2. When Do You Need an Agent?
 
-Dùng tool calling trực tiếp khi quy trình có ít bước, có thể dự đoán và không cần mô hình tự điều chỉnh kế hoạch. Cân nhắc agent khi:
+Use direct tool calling when a workflow has few steps, is predictable, and does not require the model to adjust its plan. Consider an agent when:
 
-- Số bước phụ thuộc vào kết quả của bước trước.
-- Có nhiều công cụ và cần chọn công cụ theo ngữ cảnh.
-- Có thể phải thử phương án khác khi một nguồn dữ liệu không có kết quả.
-- Cần giữ trạng thái công việc qua nhiều lượt tương tác.
+- The number of steps depends on the outcome of previous steps.
+- Multiple tools exist and must be selected dynamically based on context.
+- Alternative paths may be needed when one data source yields no results.
+- Task state must be maintained across multiple interaction turns.
 
-Nếu quy trình có thứ tự cố định và quy tắc nghiệp vụ rõ ràng, một workflow thông thường trong ứng dụng thường dễ kiểm soát hơn. Không cần đưa LLM vào quyết định mà mã nghiệp vụ có thể thực hiện chính xác.
+If a workflow has a fixed order and clear business rules, a standard application workflow is usually easier to control. Do not involve an LLM in decisions that business code can execute deterministically.
 
-## 6. Ranh giới trách nhiệm của ứng dụng
+## 6. Application Responsibility Boundaries
 
-Đây là phần quan trọng nhất khi đưa tool calling vào hệ thống thật. Mô tả tool và schema chỉ giúp mô hình biết cách yêu cầu thao tác. Chúng không trao quyền cho mô hình và không thay thế kiểm tra ở backend.
+This is the most critical part when bringing tool calling into a production system. Tool descriptions and schemas only tell the model how to request operations. They do not grant the model authority and do not replace backend checks.
 
-### 6.1. Xác thực và phân quyền ở phía máy chủ
+### 6.1. Server-Side Authentication and Authorization
 
-Mỗi tool phải được xem như một endpoint nghiệp vụ có thể bị gọi với dữ liệu không đáng tin cậy.
+Every tool must be treated like a business endpoint that can be invoked with untrusted data.
 
-- Lấy user ID, tenant ID và vai trò từ principal hoặc security context đã xác thực.
-- Kiểm tra người dùng có quyền truy cập đúng tài nguyên trước khi gọi repository hoặc service.
-- Kiểm tra quyền ở mỗi lần thực thi, kể cả khi mô hình đã được cung cấp mô tả tool trong prompt.
-- Chỉ cung cấp tập tool phù hợp với người dùng và ngữ cảnh hiện tại.
-- Tách tool đọc dữ liệu khỏi tool ghi dữ liệu hoặc tạo giao dịch.
-- Với thao tác có tác động lớn, yêu cầu xác nhận của người dùng hoặc một bước phê duyệt rõ ràng.
+- Obtain user ID, tenant ID, and roles from the authenticated principal or security context.
+- Verify that the user has permission to access the exact resource before calling repositories or services.
+- Enforce permissions on every execution, even if the model was given the tool description in the prompt.
+- Expose only the set of tools appropriate for the current user and context.
+- Separate read tools from tools that write data or create transactions.
+- For high-impact operations, require user confirmation or an explicit approval step.
 
-`ToolContext` hữu ích để truyền dữ liệu server-side như tenant ID, user ID hoặc request metadata đến phương thức tool mà không đưa những giá trị đó vào input schema cho mô hình. Tuy nhiên, `ToolContext` không tự xác thực dữ liệu và cũng không tự áp dụng phân quyền. Ứng dụng phải tạo context từ nguồn đáng tin cậy và kiểm tra quyền trong logic thực thi.
+`ToolContext` is useful for passing server-side data such as tenant ID, user ID, or request metadata to tool methods without exposing those values in the input schema for the model. However, `ToolContext` does not authenticate data or enforce authorization automatically. The application must construct the context from trusted sources and check permissions in the execution logic.
 
-### 6.2. Giới hạn tập tool được phép dùng
+### 6.2. Restricting the Allowed Tool Set
 
-Không nên công bố mọi tool cho mọi request. Một số nguyên tắc:
+Never expose every tool to every request. A few principles:
 
-- Chỉ đăng ký tool cần thiết cho tác vụ hiện tại.
-- Tool có tác động phá hủy hoặc ghi dữ liệu nên được thêm theo từng request sau khi kiểm tra quyền.
-- Tránh cấu hình tool nhạy cảm thành default tool dùng chung cho mọi yêu cầu.
-- Nếu dùng cơ chế phân giải tool theo tên, bảo đảm resolver chỉ có thể trả về những callback đã được cho phép trong ngữ cảnh đó.
-- Đặt giới hạn số lần gọi, thời gian chạy và ngân sách token cho mỗi tác vụ.
+- Register only the tools needed for the current task.
+- Destructive or write tools should be added per request after checking permissions.
+- Avoid configuring sensitive tools as default tools shared across all requests.
+- If using name-based tool resolution, ensure the resolver can only return callbacks permitted in that context.
+- Set call count limits, execution timeouts, and token budgets for each task.
 
-### 6.3. Xác thực đối số và dữ liệu trả về
+### 6.3. Validating Arguments and Return Data
 
-Không tin rằng đối số hợp lệ chỉ vì chúng tuân theo JSON Schema. Backend cần kiểm tra:
+Do not assume arguments are valid merely because they conform to JSON Schema. The backend must check:
 
-- SKU, mã đơn, mã kho có tồn tại không.
-- Số lượng có nằm trong khoảng cho phép không.
-- Người dùng có quyền truy cập bản ghi đó không.
-- Trạng thái hiện tại có cho phép thao tác không.
-- Dữ liệu trả về có chứa thông tin nhạy cảm không cần thiết cho mô hình hay không.
+- Whether the SKU, order ID, or warehouse code exists.
+- Whether quantities fall within allowed bounds.
+- Whether the user has access to that record.
+- Whether the current state permits the operation.
+- Whether the returned data contains sensitive information unnecessary for the model.
 
-Chỉ trả về phần dữ liệu cần thiết để mô hình hoàn thành tác vụ. Không đưa mật khẩu, access token, dữ liệu thanh toán hoặc thông tin cá nhân không liên quan vào tool result.
+Return only the subset of data required for the model to complete the task. Never include passwords, access tokens, payment details, or unrelated personal data in a tool result.
 
-## 7. Xử lý lỗi và điều phối nhiều lượt gọi
+## 7. Error Handling and Multi-Turn Orchestration
 
-Một tool call có thể thất bại ở nhiều lớp: đối số không hợp lệ, không tìm thấy callback, không đủ quyền, dịch vụ nghiệp vụ từ chối, hệ thống phụ trợ timeout hoặc kết quả không thể chuyển đổi. Ứng dụng cần định nghĩa cách xử lý nhất quán cho từng nhóm lỗi.
+A tool call can fail at several layers: invalid arguments, callback not found, insufficient permissions, business service rejection, downstream system timeout, or unconvertible results. The application must define consistent handling for each error category.
 
-### 7.1. Phân loại lỗi
+### 7.1. Error Classification
 
-| Nhóm lỗi | Ví dụ | Cách xử lý phù hợp |
+| Error category | Example | Appropriate handling |
 |---|---|---|
-| Lỗi đầu vào | Thiếu SKU, số lượng âm, sai định dạng | Từ chối đầu vào; yêu cầu người dùng bổ sung hoặc sửa |
-| Lỗi phân giải tool | Tên tool không tồn tại hoặc không được đăng ký | Không thực thi; ghi log và trả lỗi an toàn |
-| Lỗi xác thực/phân quyền | Tenant không hợp lệ, không có quyền xem đơn | Dừng thao tác; không thử lại bằng quyền khác |
-| Lỗi nghiệp vụ | Không đủ hàng, đơn đã bị hủy | Trả kết quả nghiệp vụ có cấu trúc để mô hình giải thích |
-| Lỗi hạ tầng | Timeout, kết nối dịch vụ phụ trợ bị gián đoạn | Thử lại có giới hạn nếu thao tác an toàn; nếu không thì báo trạng thái chưa xác định |
-| Lỗi chuyển đổi | Đối số JSON hoặc kết quả không thể chuyển đổi | Ghi nhận lỗi kỹ thuật; không coi dữ liệu chưa parse là hợp lệ |
+| Input error | Missing SKU, negative quantity, invalid format | Reject input; ask the user to supply or fix it |
+| Tool resolution error | Tool name does not exist or is not registered | Do not execute; log and return a safe error |
+| Authentication/authorization error | Invalid tenant, no permission to view order | Halt operation; do not retry with different credentials |
+| Business error | Insufficient stock, order already canceled | Return a structured business result for the model to explain |
+| Infrastructure error | Timeout, downstream service connection drop | Retry with limits if the operation is safe; otherwise report an indeterminate status |
+| Conversion error | JSON arguments or result cannot be deserialized | Log the technical error; do not treat unparsed data as valid |
 
-Không nên gửi stack trace, câu truy vấn SQL, tên máy chủ nội bộ hoặc thông tin xác thực vào nội dung mà mô hình có thể nhìn thấy. Có thể ánh xạ lỗi kỹ thuật thành mã lỗi và thông báo ngắn, an toàn.
+Do not send stack traces, SQL queries, internal hostnames, or credentials in content visible to the model. Map technical errors to short, safe error codes and messages.
 
-### 7.2. Retry và tính idempotent
+### 7.2. Retries and Idempotency
 
-Retry chỉ phù hợp với lỗi tạm thời và thao tác có thể lặp lại an toàn. Tra cứu tồn kho thường có thể thử lại. Tạo đơn, trừ tiền hoặc gửi lệnh thanh toán cần cơ chế idempotency key và kiểm tra trạng thái trước khi retry.
+Retries are only suitable for transient errors and safely repeatable operations. Looking up inventory can usually be retried. Creating an order, deducting funds, or submitting a payment command requires an idempotency key and a status check before retrying.
 
-Đặc biệt, timeout không luôn có nghĩa là thao tác chưa xảy ra. Ví dụ, dịch vụ tạo đơn có thể đã ghi đơn thành công nhưng phản hồi bị mất. Nếu gọi lại một cách mù quáng, hệ thống có thể tạo hai đơn. Trong trường hợp này, cần tra cứu bằng mã yêu cầu idempotent hoặc trạng thái giao dịch trước khi quyết định tiếp tục.
+In particular, a timeout does not always mean the operation did not happen. For example, an order-creation service may have persisted the order successfully while the response was lost. Calling blindly again could create two orders. In such cases, query by the idempotent request key or transaction status before deciding to proceed.
 
-### 7.3. Điều phối nhiều tool
+### 7.3. Orchestrating Multiple Tools
 
-Khi mô hình yêu cầu nhiều tool trong một phản hồi, ứng dụng phải xác định liệu các thao tác có độc lập hay có phụ thuộc thứ tự. Không nên giả định thứ tự thực thi hoặc khả năng chạy song song nếu framework/provider không bảo đảm điều đó.
+When a model requests multiple tools in a single response, the application must determine whether the operations are independent or have ordering dependencies. Do not assume execution order or parallel execution capabilities unless the framework/provider guarantees them.
 
-- Các truy vấn độc lập có thể được thực thi song song nếu dịch vụ cho phép.
-- Các thao tác phụ thuộc kết quả phải chạy tuần tự.
-- Mỗi tool call cần có timeout và giới hạn tài nguyên riêng.
-- Agent cần giới hạn số vòng lặp và có điều kiện dừng rõ ràng.
-- Khi cần phê duyệt, dừng trước thao tác nhạy cảm và lưu trạng thái chờ xác nhận; không để mô hình tự diễn giải một câu trả lời mơ hồ thành sự đồng ý.
+- Independent queries may run in parallel if the service permits.
+- Operations depending on prior results must run sequentially.
+- Each tool call needs its own timeout and resource limits.
+- Agents need a loop cap and clear stop conditions.
+- When approval is required, pause before the sensitive operation and persist the pending-confirmation state; do not let the model interpret an ambiguous reply as consent.
 
-## 8. Kiểm thử tích hợp tool calling
+## 8. Integration Testing Tool Calling
 
-Kiểm thử cần chứng minh cả hợp đồng dữ liệu lẫn hành vi thực thi. Chỉ kiểm tra rằng mô hình trả về một đoạn văn có nhắc tên tool là chưa đủ.
+Tests must prove both the data contract and execution behavior. Checking merely that the model returns a paragraph mentioning a tool name is not enough.
 
-### 8.1. Unit test cho logic nghiệp vụ
+### 8.1. Unit Tests for Business Logic
 
-Kiểm tra `InventoryService` độc lập với LLM:
+Test `InventoryService` independently of the LLM:
 
-- Trả đúng tồn kho theo tenant, SKU và kho.
-- Không cho truy cập dữ liệu của tenant khác.
-- Xử lý SKU không tồn tại.
-- Xử lý kho không hợp lệ và số lượng vượt giới hạn.
+- Returns accurate inventory by tenant, SKU, and warehouse.
+- Prevents access to another tenant's data.
+- Handles non-existent SKUs.
+- Handles invalid warehouses and out-of-bounds quantities.
 
-Các quy tắc nghiệp vụ quan trọng phải được kiểm thử ở lớp service để chúng vẫn đúng dù tool được gọi từ LLM, REST API hay một luồng khác.
+Core business rules must be tested at the service layer so they hold whether invoked from an LLM tool, a REST API, or another flow.
 
-### 8.2. Kiểm thử phương thức tool và schema
+### 8.2. Testing Tool Methods and Schemas
 
-Kiểm tra phương thức được đánh dấu `@Tool` hoặc callback:
+Test methods annotated with `@Tool` or callbacks:
 
-- Tên tool và mô tả đúng mục đích.
-- Schema có đủ trường và kiểu dữ liệu mong muốn.
-- Trường bắt buộc và tùy chọn được khai báo chính xác.
-- `ToolContext` không xuất hiện như một đối số mà mô hình phải cung cấp.
-- Dữ liệu context thiếu hoặc sai không thể vượt qua kiểm tra quyền.
-- Kết quả trả về không để lộ trường nhạy cảm.
+- Tool name and description accurately match the intended purpose.
+- Schema includes all expected fields and data types.
+- Required and optional fields are declared properly.
+- `ToolContext` does not appear as an argument the model must supply.
+- Missing or invalid context data cannot bypass permission checks.
+- Returned results do not leak sensitive fields.
 
-### 8.3. Integration test vòng tool calling
+### 8.3. Integration Tests for the Tool-Calling Loop
 
-Dùng `ChatModel` giả lập hoặc một model test có phản hồi xác định để kiểm tra toàn bộ luồng:
+Use a mock `ChatModel` or a test model with deterministic responses to test the entire flow:
 
-1. Ứng dụng gửi prompt và tool definition.
-2. Model trả về tool call với tên và đối số đã định.
-3. Callback tương ứng được gọi đúng một lần.
-4. Tool result được đưa trở lại lịch sử hội thoại.
-5. Model nhận tool result và trả lời cuối cùng.
-6. Không có tool nào được thực thi nếu request bị từ chối ở bước kiểm tra quyền.
+1. The application sends the prompt and tool definitions.
+2. The model returns a tool call with the specified name and arguments.
+3. The matching callback is invoked exactly once.
+4. The tool result is fed back into the conversation history.
+5. The model receives the tool result and produces the final answer.
+6. No tool is executed if the request is denied during authorization checks.
 
-Nên kiểm tra cả trường hợp model trả lời trực tiếp mà không cần tool, gọi tool không tồn tại, gửi đối số sai, tool timeout và tool trả lỗi nghiệp vụ. Dùng phản hồi xác định giúp test ổn định, không phụ thuộc vào việc LLM có chọn đúng câu chữ trong mỗi lần chạy hay không.
+Also test cases where the model answers directly without tools, calls a non-existent tool, sends malformed arguments, a tool times out, and a tool returns a business error. Deterministic responses keep tests reliable without depending on whether an LLM picks the exact phrasing on every run.
 
-### 8.4. Kiểm thử an toàn và tác động
+### 8.4. Safety and Side-Effect Tests
 
-Với tool ghi dữ liệu hoặc thực hiện hành động bên ngoài, cần kiểm thử các trường hợp:
+For tools that write data or perform external actions, test these scenarios:
 
-- Người dùng không có quyền không thể gọi tool, kể cả khi prompt yêu cầu.
-- Mô hình không thể tự đặt tenant ID hoặc user ID để truy cập dữ liệu khác.
-- Thao tác cần xác nhận không chạy trước khi nhận được xác nhận hợp lệ.
-- Retry không tạo bản ghi hoặc giao dịch trùng lặp.
-- Log và tool result không chứa bí mật.
-- Agent dừng khi vượt số vòng lặp, thời gian hoặc ngân sách đã đặt.
+- Unauthorized users cannot invoke the tool, even when prompted to do so.
+- The model cannot supply its own tenant ID or user ID to access other data.
+- Operations requiring confirmation do not run before valid confirmation is received.
+- Retries do not create duplicate records or transactions.
+- Logs and tool results contain no secrets.
+- Agents stop when exceeding configured loop counts, durations, or budgets.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| “Mô hình đã gọi tool nên nghiệp vụ đã chạy.” | Model chỉ trả về yêu cầu; ứng dụng hoặc framework mới thực thi callback. |
-| “Function calling và tool calling luôn khác nhau.” | Function calling thường là tên lịch sử hoặc cách gọi một dạng tool; trong Spring AI, `FunctionToolCallback` là một kiểu triển khai cụ thể. |
-| “Structured output là tool calling vì đều dùng JSON.” | Structured output định hình câu trả lời; tool calling yêu cầu ứng dụng thực hiện một thao tác. |
-| “Có `@Tool` nghĩa là đã có agent.” | `@Tool` chỉ khai báo công cụ; agent còn cần mục tiêu, trạng thái, vòng điều phối và điều kiện dừng. |
-| “Schema hợp lệ nghĩa là request an toàn.” | Schema chỉ kiểm soát hình dạng dữ liệu; xác thực và phân quyền phải do backend thực hiện. |
-| “ToolContext tự bảo đảm quyền truy cập.” | ToolContext chỉ vận chuyển dữ liệu nội bộ; ứng dụng vẫn phải xác minh nguồn và áp dụng quyền. |
-| “Có thể retry mọi tool call khi timeout.” | Retry thao tác ghi có thể tạo tác động trùng; cần idempotency và kiểm tra trạng thái. |
+| "The model called the tool, so the business logic ran." | The model only returns a request; the application or framework executes the callback. |
+| "Function calling and tool calling are always different." | Function calling is often a historical term or a way of referring to a tool form; in Spring AI, `FunctionToolCallback` is a specific implementation type. |
+| "Structured output is tool calling because both use JSON." | Structured output shapes the answer; tool calling asks the application to perform an operation. |
+| "Having `@Tool` means you have an agent." | `@Tool` only declares a tool; an agent also requires a goal, state, orchestration loop, and stop conditions. |
+| "A valid schema means the request is safe." | Schemas only control data shape; validation and authorization must be enforced by the backend. |
+| "`ToolContext` automatically guarantees access control." | `ToolContext` only transports internal data; the application must still verify its origin and enforce permissions. |
+| "You can retry every tool call on timeout." | Retrying write operations can cause duplicate side effects; idempotency and status checks are required. |
 
-## 10. Cách chọn cơ chế cho một yêu cầu
+## 10. Choosing a Mechanism for a Request
 
-Có thể dùng các câu hỏi sau để chọn đúng thành phần:
+You can use the following questions to select the right component:
 
-1. Ứng dụng chỉ cần một câu trả lời có các trường dữ liệu rõ ràng? Dùng structured output.
-2. Mô hình cần chọn và yêu cầu một thao tác mà ứng dụng cung cấp? Dùng tool calling.
-3. Hàm Java đã có sẵn và muốn đưa nó vào tập tool? Có thể dùng `FunctionToolCallback`.
-4. Quy trình có nhiều bước phụ thuộc kết quả và cần mô hình quyết định bước tiếp theo? Cân nhắc agent.
-5. Quy trình có thứ tự cố định và quy tắc rõ ràng? Dùng workflow/service thông thường; chỉ dùng LLM ở bước thực sự cần hiểu ngôn ngữ hoặc xử lý thông tin không cấu trúc.
+1. Does the application just need a response with well-defined data fields? Use structured output.
+2. Does the model need to pick and request an operation exposed by the application? Use tool calling.
+3. Do you already have a Java function and want to expose it as a tool? Consider `FunctionToolCallback`.
+4. Does the workflow have multiple result-dependent steps where the model must decide the next step? Consider an agent.
+5. Does the workflow have a fixed sequence and clear rules? Use a standard workflow/service; involve the LLM only in steps that truly require language understanding or unstructured data handling.
 
-Trong hệ thống thực tế, thường kết hợp nhiều cơ chế: structured output để chuẩn hóa đầu vào, tool calling để truy cập nghiệp vụ, và agent để điều phối khi quy trình cần thích nghi. Quyền thực thi, xác thực dữ liệu, giới hạn tài nguyên và kiểm soát lỗi luôn nằm ở ứng dụng.
+In real systems, multiple mechanisms are often combined: structured output to normalize inputs, tool calling to access business logic, and an agent to orchestrate when the workflow needs adaptation. Execution authority, data validation, resource limits, and error control always stay with the application.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): khai báo `@Tool`, `ToolCallback`, `MethodToolCallback`, `FunctionToolCallback`, input schema, `ToolContext` và vòng thực thi.
-- [Spring AI — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output.html): chuyển phản hồi của mô hình thành kiểu Java, schema validation và provider-native structured output.
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách cấu hình `ChatClient`, cung cấp tool và tùy chỉnh vòng điều phối.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): declaring `@Tool`, `ToolCallback`, `MethodToolCallback`, `FunctionToolCallback`, input schemas, `ToolContext`, and the execution loop.
+- [Spring AI — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output.html): converting model responses to Java types, schema validation, and provider-native structured output.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): configuring `ChatClient`, providing tools, and customizing the orchestration loop.
 
-API cụ thể có thể thay đổi theo phiên bản Spring AI và nhà cung cấp mô hình. Khi triển khai, đối chiếu tài liệu đúng phiên bản đang dùng, đặc biệt với cách đăng ký callback, tự động điều phối tool và cơ chế structured output của provider.
-
+Specific APIs may change across Spring AI versions and model providers. When implementing, verify against the documentation for the exact version in use, especially regarding callback registration, automatic tool orchestration, and provider-native structured output mechanisms.

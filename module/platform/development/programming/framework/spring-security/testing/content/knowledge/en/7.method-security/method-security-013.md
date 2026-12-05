@@ -1,64 +1,64 @@
-# Kiểm tra tác dụng phụ có thể đã xảy ra trước khi @PostAuthorize từ chối
+# Verifying Side Effects That May Have Occurred Before @PostAuthorize Denies Access
 
-Trong Spring Security Method Security, `@PostAuthorize` ra quyết định **sau khi phương thức đích đã thực thi và tạo ra kết quả**. Khi biểu thức không thỏa mãn, Spring Security có thể chặn kết quả và trả HTTP `403 Forbidden`, nhưng câu lệnh ghi cơ sở dữ liệu, gửi thông điệp hoặc gọi hệ thống ngoài **có thể đã chạy trước đó**. Kiểm thử chỉ khẳng định `403` là chưa đủ để chứng minh thao tác bị từ chối không gây tác dụng phụ.
+In Spring Security Method Security, `@PostAuthorize` makes its decision **after the target method has executed and produced a result**. When the expression is not satisfied, Spring Security can block the result and return HTTP `403 Forbidden`, yet database writes, messages sent, or external system calls **may have already executed beforehand**. Tests that assert only `403` are insufficient to prove a denied operation caused no side effects.
 
-Bài học này tập trung vào ứng dụng Servlet sử dụng `MockMvc` và `spring-security-test`, đồng thời mở rộng cách kiểm chứng sang Reactive với `WebTestClient`. Mục tiêu là phân biệt **quyền nhận kết quả** với **quyền thực hiện hành động**, viết phép kiểm thử đo cả HTTP lẫn trạng thái sau lời gọi, và chọn đúng vị trí kiểm tra quyền trước các thao tác có tác dụng phụ.
+This lesson focuses on Servlet applications using `MockMvc` and `spring-security-test`, and extends verification to Reactive applications with `WebTestClient`. The goal is to distinguish **permission to receive a result** from **permission to perform an action**, write tests measuring both HTTP status and post-call state, and place permission checks ahead of operations that cause side effects.
 
-## 1. @PostAuthorize thực sự kiểm tra ở thời điểm nào?
+## 1. When Does `@PostAuthorize` Actually Check?
 
-Sau khi kích hoạt `@EnableMethodSecurity`, Spring Security dùng Spring AOP để áp dụng các interceptor phân quyền lên phương thức của Spring bean. Hai annotation thường gặp có ý nghĩa khác nhau:
+Once `@EnableMethodSecurity` is enabled, Spring Security uses Spring AOP to apply authorization interceptors to Spring bean methods. The two common annotations have different semantics:
 
-- `@PreAuthorize`: kiểm tra trước khi cho phép gọi thân phương thức; nếu bị từ chối, thân phương thức không được chạy.
-- `@PostAuthorize`: kiểm tra giá trị trả về thông qua `returnObject` **sau khi thân phương thức đã chạy**; nếu bị từ chối, kết quả không đến được caller theo luồng thông thường.
+- `@PreAuthorize`: checks before allowing the method body to run; if denied, the method body never executes.
+- `@PostAuthorize`: checks the return value via `returnObject` **after the method body has executed**; if denied, the result does not reach the caller through normal flow.
 
-Ví dụ:
+Example:
 
 ```java
 @PostAuthorize("returnObject.owner().equals(authentication.name)")
 public DocumentView preview(long documentId) {
-    recordView(documentId);               // Đã chạy trước khi kiểm tra quyền
+    recordView(documentId);               // Already ran before permission check
     return new DocumentView(documentId, "alice");
 }
 ```
 
-Khi người dùng `bob` gọi `preview` cho tài liệu thuộc `alice`, biểu thức sau phương thức trả về `false`. Trong một HTTP request Servlet được bảo vệ bởi Spring Security, lỗi phân quyền thường được chuyển thành `403`. Tuy vậy, `recordView` đã được gọi.
+When user `bob` calls `preview` for a document owned by `alice`, the post-method expression evaluates to `false`. In a Servlet HTTP request protected by Spring Security, the authorization failure is typically translated to `403`. Even so, `recordView` was already invoked.
 
 ```mermaid
 sequenceDiagram
     participant Client
     participant Security as Spring Security
     participant Service as Service bean
-    participant Effect as Bộ đếm / DB / hệ thống ngoài
+    participant Effect as Counter / DB / external system
     Client->>Security: GET /documents/42/preview (bob)
-    Security->>Service: Gọi phương thức qua proxy
-    Service->>Effect: Ghi nhận lượt xem
-    Effect-->>Service: Đã thực hiện
+    Security->>Service: Call method via proxy
+    Service->>Effect: Record view
+    Effect-->>Service: Executed
     Service-->>Security: DocumentView(owner=alice)
-    Security->>Security: @PostAuthorize kiểm tra returnObject
+    Security->>Security: @PostAuthorize checks returnObject
     Security-->>Client: 403 Forbidden
-    Note over Client,Effect: Phản hồi bị chặn nhưng tác dụng phụ có thể còn tồn tại
+    Note over Client,Effect: Response is blocked yet side effects may remain
 ```
 
-**Điểm cần ghi nhớ:** phản hồi `403` chứng minh caller không được nhận kết quả ở ranh giới HTTP đang kiểm thử; nó **không chứng minh** mọi thay đổi bên trong phương thức đã được hoàn tác.
+**Key takeaway:** A `403` response proves the caller did not receive the result at the tested HTTP boundary; it **does not prove** all changes inside the method were reverted.
 
-### Những loại tác dụng phụ cần xem xét
+### Types of Side Effects to Consider
 
-| Tác dụng phụ trước khi trả kết quả | Khi @PostAuthorize từ chối |
+| Side effect before returning | When `@PostAuthorize` denies |
 | --- | --- |
-| Tăng `AtomicInteger` hoặc thay đổi biến trong bộ nhớ | Vẫn thay đổi; transaction của DB không hoàn tác trạng thái Java |
-| Ghi DB qua repository/JDBC/JPA | Có thể đã commit, còn đang trong transaction hoặc được rollback; phải xét ranh giới transaction thực tế |
-| Gửi email, gọi REST API, phát Kafka/RabbitMQ | Tác động bên ngoài thường không tự hoàn tác khi Java ném lỗi phân quyền |
-| Tạo outbox/event trong DB | Phụ thuộc transaction chứa thao tác ghi và thời điểm publisher đọc outbox |
-| Ghi audit/metric/tracing | Có thể là dấu vết được chủ ý giữ lại; cần xác định rõ chính sách nào được chấp nhận |
-| Tạo file, cập nhật cache, gọi `REQUIRES_NEW` | Có thể độc lập với rollback của giao dịch bao ngoài |
+| Incrementing `AtomicInteger` or mutating in-memory state | Still mutated; DB transactions do not roll back Java heap state |
+| DB writes via repository/JDBC/JPA | May have committed, remain in an active transaction, or roll back; actual transaction boundaries must be examined |
+| Sending email, calling REST API, publishing to Kafka/RabbitMQ | External effects do not automatically revert when Java throws an authorization error |
+| Writing outbox/event rows in DB | Depends on the transaction enclosing the write and when the publisher reads the outbox |
+| Writing audit/metrics/tracing | May be an intentionally retained trail; clarify which policies are acceptable |
+| Creating files, updating cache, calling `REQUIRES_NEW` | Can survive independently of an outer transaction rollback |
 
-Không phải tác dụng phụ nào cũng là lỗi. Ví dụ, audit về **lần truy cập bị từ chối** có thể là yêu cầu bảo mật. Câu hỏi cần kiểm chứng là: *tác dụng phụ nghiệp vụ nào tuyệt đối không được xảy ra khi người dùng không có quyền?*
+Not every side effect is a bug. For example, auditing a **denied access attempt** may be a security requirement. The question to verify is: *which business side effects must strictly never occur when a user lacks permission?*
 
-## 2. Mô hình Servlet tối thiểu để nhìn thấy lỗi
+## 2. Minimal Servlet Model to Observe the Issue
 
-Ví dụ dùng Spring Boot 3.x, Java 17+, Spring MVC, Spring Security và JUnit 5. Các dependency kiểm thử cần có `spring-boot-starter-test` và `spring-security-test`; ví dụ sau lược bỏ phần `package` và `import` để nhấn mạnh luồng xử lý. Cấu hình test phải nạp **Spring bean thật qua proxy Method Security**, không thay toàn bộ service bằng mock.
+The example uses Spring Boot 3.x, Java 17+, Spring MVC, Spring Security, and JUnit 5. Test dependencies require `spring-boot-starter-test` and `spring-security-test`; the snippets below omit `package` and `import` lines to emphasize execution flow. Test configuration must load **real Spring beans through the Method Security proxy**, rather than replacing the entire service with a mock.
 
-Bật phân quyền phương thức và yêu cầu request được xác thực:
+Enable method security and require authenticated requests:
 
 ```java
 @Configuration
@@ -76,7 +76,7 @@ class SecurityConfig {
 }
 ```
 
-Tạo kết quả trả về và một bộ đo tác dụng phụ. `AtomicInteger` giúp quan sát được thứ tự xử lý mà không cần giả định về DB:
+Create the return type and a side-effect probe. `AtomicInteger` makes execution order observable without requiring database assumptions:
 
 ```java
 record DocumentView(long id, String owner) {}
@@ -99,7 +99,7 @@ class ViewProbe {
 }
 ```
 
-Service minh họa **cách viết có rủi ro**: chỉ kiểm tra ownership sau khi tăng bộ đếm.
+A service illustrating the **risky pattern**: checking ownership only after incrementing the counter.
 
 ```java
 @Service
@@ -112,13 +112,13 @@ class DocumentService {
 
     @PostAuthorize("returnObject.owner().equals(authentication.name)")
     public DocumentView preview(long id) {
-        probe.recordView();                 // Side effect xảy ra trước
+        probe.recordView();                 // Side effect happens first
         return new DocumentView(id, "alice");
     }
 }
 ```
 
-Controller gọi service bằng một bean được inject, bảo đảm lời gọi đi qua proxy của Spring Security:
+Controller invoking the service through an injected bean, ensuring calls pass through Spring Security's proxy:
 
 ```java
 @RestController
@@ -137,11 +137,11 @@ class DocumentController {
 }
 ```
 
-Dùng `GET` ở đây để minh họa việc ghi nhận lượt truy cập. Trong ứng dụng thật, `GET` nên giữ tính chất an toàn của HTTP; đừng dùng nó cho thay đổi nghiệp vụ có ý nghĩa như thanh toán hoặc chuyển quyền sở hữu.
+`GET` is used here to illustrate recording a view count. In real applications, `GET` should preserve HTTP safety semantics; never use it for meaningful business state changes such as payments or ownership transfers.
 
-## 3. MockMvc phải kiểm tra cả HTTP và tác dụng phụ
+## 3. `MockMvc` Must Assert Both HTTP Status and Side Effects
 
-`@WithMockUser` chuẩn bị một `Authentication` giả trong `SecurityContext`. Nó phù hợp với bài kiểm thử authorization của service, không xác thực mật khẩu thật hoặc chữ ký JWT. `@SpringBootTest` + `@AutoConfigureMockMvc` giúp đi qua filter chain và controller trong Spring context thực.
+`@WithMockUser` prepares a mock `Authentication` in `SecurityContext`. It suits service authorization tests without verifying real passwords or JWT signatures. `@SpringBootTest` + `@AutoConfigureMockMvc` traverses the filter chain and controller in a real Spring context.
 
 ```java
 @SpringBootTest
@@ -162,7 +162,7 @@ class PostAuthorizeSideEffectMvcTest {
         mvc.perform(get("/documents/42/preview"))
             .andExpect(status().isForbidden());
 
-        // Đây là hành vi hiện có của thiết kế chỉ dùng @PostAuthorize.
+        // This is the existing behavior of the @PostAuthorize-only design.
         assertThat(probe.count()).isEqualTo(1);
     }
 
@@ -179,9 +179,9 @@ class PostAuthorizeSideEffectMvcTest {
 }
 ```
 
-Ca đầu tiên cố ý **chứng minh một lỗ hổng thiết kế**, nên khẳng định bộ đếm bằng `1`. Không được nhầm bài kiểm thử mô tả hành vi này với tiêu chí an toàn cần đạt.
+The first case intentionally **demonstrates a design flaw**, so it asserts the counter equals `1`. Do not mistake a test documenting this behavior for the desired safety guarantee.
 
-Một kiểm thử yêu cầu **không ghi nhận tác dụng phụ cho người không có quyền** sẽ là:
+A test requiring **zero side effects for unauthorized callers** looks like this:
 
 ```java
 @Test
@@ -190,26 +190,26 @@ void deniedRequestMustNotCauseBusinessSideEffect() throws Exception {
     mvc.perform(get("/documents/42/preview"))
         .andExpect(status().isForbidden());
 
-    assertThat(probe.count()).isZero(); // RED với implementation ở mục 2
+    assertThat(probe.count()).isZero(); // RED with the implementation in section 2
 }
 ```
 
-Kiểm thử này **phải thất bại** trên service chưa được bảo vệ trước khi chạy thân phương thức. Nó tạo bằng chứng có thể lặp lại cho vấn đề cần sửa.
+This test **must fail** on a service lacking protection before running the method body. It provides reproducible evidence of the bug to be fixed.
 
-| Tình huống | HTTP dự kiến | Bộ đếm với @PostAuthorize đơn thuần | Chính sách an toàn mong muốn |
+| Scenario | Expected HTTP | Counter with `@PostAuthorize` alone | Desired safe policy |
 | --- | --- | ---: | ---: |
-| `alice` xem dữ liệu của mình | `200` | 1 | 1 |
-| `bob` xem dữ liệu của `alice` | `403` | 1 | 0 |
-| Chưa xác thực | `401` hoặc chuyển tới trang login tùy entry point | 0 nếu request bị chặn ở HTTP | 0 |
-| Có quyền nhưng service lỗi trước khi ghi | Phụ thuộc exception mapping | 0 | 0 |
+| `alice` views her own data | `200` | 1 | 1 |
+| `bob` views `alice`'s data | `403` | 1 | 0 |
+| Unauthenticated | `401` or redirect to login page per entry point | 0 if blocked at HTTP | 0 |
+| Authorized, yet service errors before writing | Depends on exception mapping | 0 | 0 |
 
-**Lưu ý kiểm thử:** dùng `@WithMockUser(username = "bob")` để tách riêng lý do “đã xác thực nhưng không có quyền” khỏi lỗi xác thực. Kiểm thử anonymous/`401` cần cấu hình entry point riêng để có HTTP status xác định, bởi ứng dụng form login có thể redirect.
+**Testing note:** use `@WithMockUser(username = "bob")` to isolate "authenticated but unauthorized" from authentication failures. Testing anonymous/`401` requires an explicit entry point configuration to guarantee a deterministic HTTP status, because form-login apps may redirect.
 
-## 4. Sửa thiết kế: kiểm tra quyền trước khi chạm tới trạng thái
+## 4. Fixing the Design: Check Permissions Before Touching State
 
-Nếu quyền sở hữu có thể xác định từ tham số `id`, hãy chuyển điều kiện cần thiết sang `@PreAuthorize`. `@PostAuthorize` vẫn có thể được giữ làm kiểm tra bổ sung cho kết quả trả về.
+If ownership can be determined from the `id` parameter, move the necessary condition to `@PreAuthorize`. `@PostAuthorize` can still be kept as an additional check on the returned object.
 
-Ví dụ policy đơn giản cho dữ liệu minh họa:
+Simple policy example for the illustrative data:
 
 ```java
 @Component("documentPermission")
@@ -221,9 +221,9 @@ class DocumentPermission {
 }
 ```
 
-Trong hệ thống thật, policy này phải truy vấn metadata/ACL từ repository đáng tin cậy theo `documentId` và tài khoản hiện tại; giá trị `42` và `alice` chỉ giúp đoạn minh họa tự chứa.
+In a real system, this policy must query trusted metadata/ACLs from a repository using `documentId` and the current account; `42` and `alice` simply keep this illustration self-contained.
 
-Thay annotation của service thành:
+Update the service annotations:
 
 ```java
 @PreAuthorize("@documentPermission.canPreview(#p0, authentication)")
@@ -234,20 +234,20 @@ public DocumentView preview(long id) {
 }
 ```
 
-`#p0` chỉ đối số đầu tiên, không phụ thuộc cấu hình giữ tên tham số Java khi biên dịch. Bây giờ interceptor trước phương thức từ chối `bob` **trước khi** gọi `recordView()`, nên kiểm thử `deniedRequestMustNotCauseBusinessSideEffect` chuyển sang PASS.
+`#p0` refers to the first argument without relying on compiler parameter-name retention. Now the pre-method interceptor denies `bob` **before** `recordView()` is called, so `deniedRequestMustNotCauseBusinessSideEffect` turns PASS.
 
-Không nên chỉ dựa vào `@PreAuthorize("isAuthenticated()")` vì nó không kiểm tra quyền trên tài nguyên cụ thể. Mặt khác, nếu quyền có thể thay đổi giữa lúc truy vấn ACL và lúc ghi, cần kiểm soát sự nhất quán bằng transaction/lock/điều kiện cập nhật phù hợp. `@PostAuthorize` phát hiện kết quả không còn hợp lệ, nhưng không tự đảo ngược tác dụng phụ của một cuộc đua trạng thái.
+Do not rely solely on `@PreAuthorize("isAuthenticated()")`, because it does not check permissions on the specific resource. Furthermore, if permissions can change between querying the ACL and writing, enforce consistency with appropriate transactions/locks/conditional updates. `@PostAuthorize` detects a stale result, yet cannot undo side effects from a state race.
 
-### Khi chỉ xác định được chủ sở hữu sau khi đọc dữ liệu
+### When Ownership Is Only Known After Reading Data
 
-Có trường hợp phải tải tài nguyên mới biết owner. Hãy **đọc và kiểm tra quyền trước**, sau đó mới gọi service có tác dụng phụ. Phải đi qua hai Spring bean khác nhau để interceptor có hiệu lực.
+Sometimes a resource must be loaded before its owner is known. **Read and verify permissions first**, and only then call the service that causes side effects. Calls must cross two separate Spring beans for the interceptor to apply.
 
 ```java
 @Service
 class AuthorizedDocumentReader {
     @PostAuthorize("returnObject.owner().equals(authentication.name)")
     public DocumentView load(long id) {
-        // Trong thực tế: đọc từ repository, không thực hiện side effect nghiệp vụ.
+        // In practice: read from repository without performing business side effects.
         return new DocumentView(id, "alice");
     }
 }
@@ -264,38 +264,38 @@ class DocumentActionService {
     }
 
     public void notifyOwner(long id) {
-        DocumentView document = reader.load(id); // Có thể bị deny tại đây.
-        notifications.send(document);            // Chỉ gọi khi đã qua check.
+        DocumentView document = reader.load(id); // Can be denied here.
+        notifications.send(document);            // Only called after passing check.
     }
 }
 ```
 
-`NotificationPort` là interface adapter gửi thông báo của ứng dụng. Trong test, có thể dùng mock port và `verifyNoInteractions(notifications)` khi `bob` bị từ chối; không cần gửi email hoặc thông điệp thật. Nếu đặt `load` và `notifyOwner` trong cùng một bean rồi gọi bằng `this.load(id)`, **self-invocation** thông thường sẽ bỏ qua proxy AOP; đó là một lý do phổ biến khiến `@PostAuthorize` không được thực thi.
+`NotificationPort` is the application's notification-sending adapter interface. In tests, use a mock port and `verifyNoInteractions(notifications)` when `bob` is denied; no real emails or messages are sent. If `load` and `notifyOwner` are placed in the same bean and called via `this.load(id)`, normal **self-invocation** bypasses the AOP proxy—a common reason `@PostAuthorize` fails to run.
 
-Với nghiệp vụ ghi phức tạp, cách rõ ràng hơn là xác thực quyền và kiểm soát thay đổi ngay trong transaction nghiệp vụ, trước câu lệnh ghi hoặc gửi sự kiện; response-level authorization chỉ đóng vai trò phòng vệ bổ sung.
+For complex write operations, the cleaner approach is verifying permissions and guarding mutations inside the business transaction before any writes or event emissions; response-level authorization serves only as defense-in-depth.
 
-## 5. @Transactional không bảo đảm rollback sau @PostAuthorize
+## 5. `@Transactional` Does Not Guarantee Rollback After `@PostAuthorize`
 
-Đây là điểm nguy hiểm nhất khi side effect là thay đổi dữ liệu lâu dài. `@Transactional` và `@PostAuthorize` đều dựa vào advisor/interceptor. **Thứ tự interceptor quyết định** liệu lời từ chối xảy ra trước hay sau điểm commit của transaction.
+This is the sharpest hazard when side effects are persistent data changes. `@Transactional` and `@PostAuthorize` both rely on advisors/interceptors. **Interceptor ordering decides** whether denial happens before or after the transaction commit point.
 
-Hai chuỗi có kết quả khác nhau:
+Two orderings produce opposite results:
 
 ```text
-Trường hợp A - kiểm tra hậu phương thức nằm ngoài transaction:
+Case A - post-method check sits outside the transaction:
 @PostAuthorize [
-    @Transactional [ begin -> ghi DB -> commit ]
-    -> kiểm tra returnObject -> DENY
+    @Transactional [ begin -> DB write -> commit ]
+    -> check returnObject -> DENY
 ]
-Kết quả: có thể HTTP 403 nhưng bản ghi đã commit.
+Result: HTTP 403 may occur while the record is already committed.
 
-Trường hợp B - transaction bao cả kiểm tra hậu phương thức:
+Case B - transaction wraps the post-method check:
 @Transactional [ begin ->
-    method ghi DB -> @PostAuthorize DENY -> rollback
+    method writes DB -> @PostAuthorize DENY -> rollback
 ]
-Kết quả: thay đổi DB trong cùng transaction có thể được rollback.
+Result: DB changes within the same transaction can be rolled back.
 ```
 
-Không được suy ra trường hợp B chỉ từ việc nhìn thấy hai annotation đặt cạnh nhau:
+Never infer Case B just from seeing the two annotations stacked together:
 
 ```java
 @Transactional
@@ -306,22 +306,22 @@ public DocumentView updateAndReturn(...) {
 }
 ```
 
-Tài liệu Spring Security khuyến cáo tránh `@PostAuthorize` cho phương thức ghi DB vì thay đổi thường đã diễn ra trước khi kiểm tra. Khi bắt buộc phải dùng transaction để hoàn tác, cần cấu hình **thứ tự transaction advice** để nó bao được after-method authorization, bảo đảm exception dẫn tới rollback và xác nhận bằng integration test trên DB thật. Trong cùng tình huống, một transaction `REQUIRES_NEW` đã commit ở service phụ vẫn có thể tồn tại, và các lời gọi email/HTTP/MQ sẽ không tự rollback.
+Spring Security documentation advises against `@PostAuthorize` on DB-writing methods because mutations have already occurred before the check. When you must rely on a transaction for rollback, explicitly configure **transaction advice ordering** so it encloses after-method authorization, ensure the exception triggers rollback, and verify with integration tests against a real DB. Even then, a `REQUIRES_NEW` transaction already committed in a sub-service will persist, and outbound email/HTTP/MQ calls will not roll back automatically.
 
-Cần đặc biệt kiểm tra:
+Specifically verify:
 
-1. Thứ tự Spring AOP advisors của đúng phiên bản/framework và cấu hình `@EnableTransactionManagement` đang dùng.
-2. Transaction nào thực sự chứa thao tác ghi; có `REQUIRES_NEW`, `@Async` hoặc publisher chạy ngoài transaction không.
-3. Lỗi phân quyền có đi xuyên qua transaction boundary hay bị một handler bắt và chuyển thành kết quả khác.
-4. Trạng thái **đã commit** sau request, không chỉ entity nằm trong persistence context hoặc transaction của test.
+1. Spring AOP advisor ordering for your exact framework version and `@EnableTransactionManagement` configuration.
+2. Which transaction actually encloses the write; whether `REQUIRES_NEW`, `@Async`, or publishers run outside the transaction.
+3. Whether the authorization error propagates across the transaction boundary or is caught by a handler and converted into another result.
+4. **Committed** state after the request, not merely entities sitting in a persistence context or a test-managed transaction.
 
-Vì vậy, ưu tiên **authorize trước thao tác ghi**. Cấu hình rollback thích hợp là một cơ chế bổ sung, không thay thế bước kiểm tra quyền trước hành động nghiệp vụ.
+Therefore, prefer **authorizing before write operations**. Proper rollback configuration is a secondary safeguard, not a substitute for checking permissions prior to business actions.
 
-## 6. Kiểm chứng DB và hệ thống ngoài thay vì chỉ dùng bộ đếm
+## 6. Verifying DB and External Systems Instead of Only Counters
 
-`AtomicInteger` rất tốt để chứng minh thân phương thức đã chạy, nhưng không chứng minh bản ghi đã commit. Với các tác vụ thực tế, nên viết thêm integration test quan sát ranh giới persistence.
+`AtomicInteger` is great for proving the method body ran, yet it does not prove records were committed. For real operations, add integration tests observing persistence boundaries.
 
-Ví dụ giả định ứng dụng có bảng `document_access_log` và hành vi mong muốn là không tạo log nghiệp vụ khi bị deny:
+For example, suppose an application has a `document_access_log` table and the desired behavior is creating no business log when denied:
 
 ```java
 @SpringBootTest
@@ -351,11 +351,11 @@ class DocumentPersistenceSecurityTest {
 }
 ```
 
-Đoạn này là **mẫu khung cho ứng dụng có DB**, không chạy trực tiếp với service dùng `AtomicInteger` ở mục 2. Cần thêm schema, repository và logic ghi thực tế. Nên tạo fixture cố định hoặc dùng database/container test được cô lập để các test không ảnh hưởng nhau; đừng phụ thuộc giá trị bộ đếm toàn cục của môi trường khác.
+This snippet is a **skeleton pattern for DB-backed applications**; it does not run directly against the `AtomicInteger` service from section 2. Real schema, repository, and write logic are needed. Seed fixed fixtures or use isolated test databases/containers so tests do not interfere with one another; never rely on global counter values left by another environment.
 
-Tránh đánh dấu toàn bộ integration test bằng `@Transactional` nếu mục tiêu là kiểm tra thay đổi đã commit sau HTTP request: transaction do test quản lý và rollback cuối test có thể che mất vấn đề. Hãy thực hiện request, rồi kiểm tra DB qua kết nối/giao dịch đọc độc lập theo cách phù hợp với ứng dụng. Với luồng bất đồng bộ, kiểm tra cả outbox, queue, consumer hoặc dùng mock/fake adapter để quan sát sự kiện đã được yêu cầu phát.
+Avoid annotating the entire integration test with `@Transactional` when the goal is checking committed state after an HTTP request: a test-managed transaction that rolls back at test end can hide commit bugs. Execute the request, then inspect the DB via an independent connection/read transaction appropriate to the application. For async flows, check outboxes, queues, consumers, or use mock/fake adapters to observe whether events were published.
 
-Đối với email hoặc HTTP outbound:
+For outbound email or HTTP:
 
 ```java
 @Test
@@ -368,11 +368,11 @@ void rejectedCommandMustNotSendNotification() {
 }
 ```
 
-Kiểm thử này đòi hỏi `documentActionService` và `notificationPort` được inject từ Spring test context, trong đó `notificationPort` được thay bằng test double; bean reader vẫn phải là bean áp dụng method security. Không nên mock cả service có annotation rồi kết luận rằng annotation đã được kiểm thử.
+This test requires `documentActionService` and `notificationPort` injected from the Spring test context, with `notificationPort` replaced by a test double; the reader bean must remain the real bean carrying method security. Never mock the annotated service itself and claim the annotation was tested.
 
-## 7. Reactive: kiểm tra trên giá trị được emit, quan sát side effect sau subscribe
+## 7. Reactive: Checking Emitted Values and Observing Side Effects Upon Subscribe
 
-Trong WebFlux, dùng `@EnableReactiveMethodSecurity` và trả về `Mono`/`Flux` để interceptor làm việc với Reactor Context. Với `Mono<DocumentView>`, kiểm tra hậu phương thức áp dụng lên kết quả khi Publisher phát ra giá trị. Việc tạo `Mono` không đồng nghĩa thao tác bên trong đã thực thi; cần quan sát **thời điểm subscribe**.
+In WebFlux, use `@EnableReactiveMethodSecurity` and return `Mono`/`Flux` so the interceptor works with Reactor Context. For `Mono<DocumentView>`, post-authorization checks the value when the `Publisher` emits it. Creating a `Mono` does not mean inner operations executed; observe **subscription time**.
 
 ```java
 @Configuration
@@ -390,7 +390,7 @@ class ReactiveDocumentService {
     @PostAuthorize("returnObject.owner().equals(authentication.name)")
     public Mono<DocumentView> preview(long id) {
         return Mono.fromSupplier(() -> {
-            probe.recordView();  // Chạy khi Mono được subscribe.
+            probe.recordView();  // Runs when Mono is subscribed.
             return new DocumentView(id, "alice");
         });
     }
@@ -411,7 +411,7 @@ class ReactiveDocumentController {
 }
 ```
 
-Trong một **ứng dụng WebFlux riêng** (không trộn cấu hình Servlet ở các mục trước), gắn `WebTestClient` vào Spring `ApplicationContext` và áp dụng cấu hình security test. Thử với `mockUser("bob")`:
+In a **separate WebFlux application** (do not mix in the Servlet configurations from earlier sections), bind `WebTestClient` to the Spring `ApplicationContext` and apply test security configuration. Test with `mockUser("bob")`:
 
 ```java
 @SpringBootTest
@@ -442,52 +442,52 @@ class ReactivePostAuthorizeSideEffectTest {
 }
 ```
 
-`springSecurity()` và `mockUser` ở đây là các helper thuộc `org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers`. Cấu hình `SecurityWebFilterChain` của ứng dụng phải cho người dùng xác thực đi đến controller để kiểm tra từ chối của method security. Dùng `Mono.fromSupplier` giúp ví dụ không ghi nhận side effect ngay lúc tạo Publisher.
+`springSecurity()` and `mockUser` here are helpers from `org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers`. The application's `SecurityWebFilterChain` must allow authenticated users to reach the controller so method security's denial is exercised. Using `Mono.fromSupplier` ensures the example does not trigger side effects eagerly when the `Publisher` is constructed.
 
-Đối với luồng cần bảo đảm không có tác dụng phụ trước khi quyền được chấp nhận, kiểm tra quyền **trước khi tạo hoặc subscribe vào pipeline có ghi**, chẳng hạn `@PreAuthorize` với policy reactive phù hợp hoặc chuỗi `load → authorize → mutate` có thứ tự rõ ràng. Khi dùng database reactive, phải kiểm tra cả điểm commit của `TransactionalOperator`/reactive transaction và hoạt động của hệ thống ngoài.
+For flows that must guarantee zero side effects before permission is granted, verify permissions **before creating or subscribing to a mutating pipeline**, such as `@PreAuthorize` with an appropriate reactive policy or an explicitly ordered `load → authorize → mutate` chain. With reactive databases, also verify `TransactionalOperator`/reactive transaction commit points and external system interactions.
 
-## 8. Ma trận kiểm thử nên có
+## 8. Recommended Test Matrix
 
-Một bộ test method security đủ giá trị không chỉ kiểm tra “được phép/bị từ chối”, mà còn chứng minh **trạng thái sau request**.
+A thorough method security test suite checks not only "allowed/denied," but also proves **post-request state**.
 
-| Ca kiểm thử | Identity | Kết quả | Khẳng định side effect |
+| Test case | Identity | Outcome | Side-effect assertion |
 | --- | --- | --- | --- |
-| Truy cập hợp lệ | Owner hoặc role/scope phù hợp | `200` hoặc kết quả business mong đợi | Có đúng số thao tác được phép |
-| Truy cập khác owner | User đã xác thực nhưng không có quyền | `403`/`AccessDeniedException` | Không có side effect nghiệp vụ bị cấm |
-| Không xác thực | Anonymous | `401`/redirect tùy cấu hình | Không vào business method |
-| Thiếu authority | User có identity, thiếu scope/role | `403` | Không ghi và không gửi outbound |
-| Kết quả không đúng owner sau khi đọc | Quyền kiểm tra từ return value | `403` | Chỉ chấp nhận các thao tác đọc/telemetry đã được quy định |
-| Xung đột dữ liệu/transaction | Ownership thay đổi giữa check và write | Từ chối hoặc conflict theo nghiệp vụ | Không commit thay đổi trái quyền |
-| Exception sau khi đã ghi | Caller hợp lệ nhưng service thất bại | Status đã map phù hợp | Rollback/compensation đúng kỳ vọng |
-| Đường Reactive | `mockUser` hoặc `mockJwt` | `403` cho unauthorized | Không có sự kiện/DB write sau subscription khi policy chặn |
+| Valid access | Owner or matching role/scope | `200` or expected business result | Exact expected number of operations |
+| Cross-owner access | Authenticated user lacking permission | `403`/`AccessDeniedException` | Zero prohibited business side effects |
+| Unauthenticated | Anonymous | `401`/redirect per config | Does not enter business method |
+| Missing authority | User with identity, missing scope/role | `403` | No writes and no outbound calls |
+| Result belongs to wrong owner after read | Permission checked on return value | `403` | Only explicitly approved reads/telemetry allowed |
+| Data/transaction race | Ownership changes between check and write | Denied or conflict per business rules | Unauthorized changes not committed |
+| Exception after write | Valid caller, yet service fails | Appropriately mapped status | Rollback/compensation matches expectations |
+| Reactive path | `mockUser` or `mockJwt` | `403` for unauthorized | No events/DB writes upon subscription when policy denies |
 
-Với endpoint dùng JWT/OAuth2, có thể thay `@WithMockUser` bằng `jwt()` của `spring-security-test` trong `MockMvc`, hoặc `mockJwt()` trong `WebTestClient` để kiểm thử mapping claim → authority/principal mà không phải ký token thật. Đừng coi các test helper này là phép thử xác minh chữ ký JWT hoặc OIDC login end-to-end; cần test riêng security filter/decoder/provider khi đó là mục tiêu.
+For endpoints using JWT/OAuth2, replace `@WithMockUser` with `jwt()` from `spring-security-test` in `MockMvc`, or `mockJwt()` in `WebTestClient`, to test `claim → authority/principal` mapping without signing real tokens. Do not treat these helpers as tests of JWT signature verification or end-to-end OIDC login; test security filters/decoders/providers separately when that is the target.
 
-Một số lỗi làm kết quả test mất giá trị:
+Mistakes that make tests worthless:
 
-- Chỉ `andExpect(status().isForbidden())` rồi kết luận không có thay đổi.
-- Mock hoặc gọi `new DocumentService(...)` thay vì gọi Spring proxy, khiến interceptor không được chạy.
-- Gọi nội bộ `this.methodAnnotated()` trên cùng bean, bỏ qua AOP.
-- Chỉ kiểm tra lời gọi repository mock rồi giả định transaction đã rollback; cần đọc DB ở ranh giới đã commit.
-- Cho phép test chạy song song trên cùng state mà không cô lập fixture hoặc bộ đo.
-- Dùng `@WithMockUser` nhưng policy sản xuất lại dựa trên claim JWT đặc biệt; test identity phải phản ánh đúng principal/authorities cần kiểm chứng.
-- Nhầm việc ghi audit bảo mật được phép với side effect nghiệp vụ phải chặn.
+- Asserting only `andExpect(status().isForbidden())` and concluding nothing changed.
+- Mocking or calling `new DocumentService(...)` instead of the Spring proxy, skipping the interceptor.
+- Making internal `this.methodAnnotated()` calls on the same bean, bypassing AOP.
+- Checking only a mock repository call and assuming a transaction rolled back; inspect the DB at a committed boundary.
+- Letting tests run concurrently on shared state without isolating fixtures or probes.
+- Using `@WithMockUser` when production policies inspect specific JWT claims; test identities must reflect the actual principal/authorities being tested.
+- Confusing permitted security audit logging with business side effects that must be blocked.
 
-## 9. Bài thực hành tự kiểm chứng
+## 9. Self-Verification Practice
 
-1. Chạy service ở mục 2 và hai test đầu ở mục 3. Quan sát request của `bob` trả `403` **nhưng** `probe.count() == 1`.
-2. Thêm test mong muốn `probe.count() == 0` cho `bob`. Xác nhận test thất bại với phiên bản chỉ có `@PostAuthorize`.
-3. Thêm policy và `@PreAuthorize` ở mục 4. Chạy lại test: `bob` bị chặn trước phương thức, `alice` vẫn nhận `200`.
-4. Thay `ViewProbe` bằng một adapter ghi DB, chạy integration test không được bao bởi transaction của test, đối chiếu bản ghi sau request.
-5. Thêm adapter outbound giả và khẳng định người không có quyền không làm phát sinh lời gọi gửi thông báo.
-6. Nếu ứng dụng dùng WebFlux, tạo phiên bản `Mono` trong mục 7 và chứng minh side effect được thực thi trước khi `@PostAuthorize` báo lỗi cho subscriber; sau đó chuyển quyền kiểm tra về trước side effect.
+1. Run the service in section 2 and the first two tests in section 3. Observe that `bob`'s request returns `403` **yet** `probe.count() == 1`.
+2. Add the test expecting `probe.count() == 0` for `bob`. Confirm it fails against the `@PostAuthorize`-only version.
+3. Add the policy and `@PreAuthorize` from section 4. Rerun the tests: `bob` is blocked before the method runs, while `alice` still gets `200`.
+4. Replace `ViewProbe` with a DB-writing adapter, run an integration test not wrapped in a test transaction, and inspect rows after the request.
+5. Add a fake outbound adapter and assert unauthorized callers trigger zero notification calls.
+6. If your application uses WebFlux, create the `Mono` version in section 7 and prove the side effect runs before `@PostAuthorize` signals an error to the subscriber; then move the permission check ahead of the side effect.
 
-**Tiêu chí hoàn thành:** với một tác vụ **bị cấm tạo side effect**, test phải khẳng định đồng thời (a) caller bị từ chối và (b) dữ liệu, message/outbound action và trạng thái nghiệp vụ sau request vẫn đúng chính sách. `403` chỉ là một nửa bằng chứng.
+**Completion criteria:** For any operation **prohibited from causing side effects**, tests must simultaneously verify (a) the caller is denied and (b) persisted data, messages/outbound actions, and post-request business state still obey the policy. `403` is only half the proof.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Method Security (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): vòng đời `@PreAuthorize`/`@PostAuthorize`, lời khuyên tránh `@PostAuthorize` trên phương thức ghi DB.
-- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser` và kiểm thử service.
-- [Spring Security — MockMvc Authentication](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): gắn identity giả với HTTP request.
-- [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): phương thức reactive và authorization interceptor.
-- [Spring Security — WebTestClient Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `springSecurity()`, `mockUser()` và cách mock authentication trong reactive tests.
+- [Spring Security — Method Security (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@PreAuthorize`/`@PostAuthorize` lifecycle, guidance against `@PostAuthorize` on DB-writing methods.
+- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser` and service testing.
+- [Spring Security — MockMvc Authentication](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): attaching mock identities to HTTP requests.
+- [Spring Security — Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html): reactive methods and authorization interceptors.
+- [Spring Security — WebTestClient Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `springSecurity()`, `mockUser()`, and mocking authentication in reactive tests.

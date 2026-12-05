@@ -1,356 +1,356 @@
-# Kết thúc giai đoạn chuyển tiếp
+# Ending the Transition Period
 
-Di trú event thường cần một giai đoạn chuyển tiếp vì producer, consumer, schema và hạ tầng không thể luôn được nâng cấp cùng một thời điểm. Trong giai đoạn này, hệ thống có thể phải hỗ trợ đồng thời hợp đồng cũ và mới, chạy consumer tương thích, chuyển dần producer, đối chiếu kết quả và duy trì khả năng rollback.
+Event migrations typically require a transition period because producers, consumers, schemas, and infrastructure cannot always be upgraded simultaneously. During this window, the system may need to support both old and new contracts concurrently, run compatible consumers, shift producers incrementally, reconcile outcomes, and preserve rollback capability.
 
-Kết thúc giai đoạn chuyển tiếp là thời điểm hệ thống đã chuyển toàn bộ luồng nghiệp vụ sang hợp đồng đích, dữ liệu và backlog cũ đã được xử lý, các consumer cũ không còn cần thiết, và những adapter tương thích tạm thời có thể được gỡ bỏ an toàn. Đây là một quyết định vận hành dựa trên bằng chứng, không chỉ là việc deploy phiên bản code mới.
+Ending the transition period is the point where the system has shifted all business flows onto the target contract, legacy data and backlogs have been resolved, legacy consumers are no longer needed, and temporary compatibility adapters can be safely removed. This is an evidence-driven operational decision, not merely deploying new code.
 
-Với Spring Modulith, cần phân biệt event nội bộ giữa các module với integration event đi qua broker. Event Publication Registry theo dõi publication tới listener nội bộ; nó không tự chứng minh message ở broker đã được tiêu thụ hoặc backlog cũ đã hết. Mỗi ranh giới cần tiêu chí hoàn tất riêng.
+With Spring Modulith, distinguish internal events between modules from integration events flowing through a broker. The Event Publication Registry tracks publications to internal listeners; it does not automatically prove broker messages were consumed or legacy backlogs drained. Each boundary requires its own completion criteria.
 
-## 1. Mục tiêu của giai đoạn kết thúc
+## 1. Objectives of the closing phase
 
-Một migration event thường đi theo mô hình expand, migrate, contract:
+An event migration typically follows an expand, migrate, contract model:
 
-1. **Expand:** bổ sung schema, consumer hoặc adapter mới trong khi đường cũ vẫn hoạt động.
-2. **Migrate:** chuyển producer và consumer từng bước, xử lý dữ liệu tồn đọng, đối chiếu kết quả.
-3. **Contract:** ngừng đường cũ, gỡ compatibility code và loại bỏ tài nguyên không còn sử dụng.
+1. **Expand:** add new schemas, consumers, or adapters while the old path keeps running.
+2. **Migrate:** shift producers and consumers step by step, drain remaining data, and reconcile results.
+3. **Contract:** retire old paths, remove compatibility code, and clean up unused resources.
 
-Bài này tập trung vào bước contract. Mục tiêu là đưa hệ thống về một trạng thái đơn giản, trong đó:
+This lesson focuses on the contract step. The goal is returning the system to a clean state in which:
 
-- Producer phát hợp đồng đích theo đúng schema/version đã công bố.
-- Consumer cần thiết đều đọc và xử lý hợp đồng đích.
-- Không còn message hợp lệ chỉ có thể đọc bằng consumer cũ.
-- Không còn dual publish hoặc bridge tạm thời ngoài kế hoạch.
-- Backlog, retry và dead-letter của đường cũ đã được xử lý hoặc có quyết định lưu trữ rõ ràng.
-- Khả năng rollback và quy trình khôi phục đã được xác định.
-- Tài liệu, dashboard, alert và quyền truy cập phản ánh topology cuối cùng.
+- Producers emit the target contract matching the published schema/version.
+- All required consumers read and process the target contract.
+- No valid messages remain that can only be read by legacy consumers.
+- No unplanned dual publishing or temporary bridges remain active.
+- Legacy backlogs, retries, and dead letters are processed or governed by explicit archival decisions.
+- Rollback limits and recovery procedures are clearly defined.
+- Documentation, dashboards, alerts, and access permissions reflect the final topology.
 
-Kết thúc migration không có nghĩa xóa ngay mọi dữ liệu cũ. Payload lịch sử có thể cần được lưu theo retention hoặc audit policy. Điều cần chấm dứt là phụ thuộc vận hành vào đường cũ.
+Ending a migration does not mean immediately deleting all old data. Historical payloads may need retention under retention or audit policies. What must end is operational reliance on the legacy path.
 
-## 2. Xác định chính xác phạm vi cần kết thúc
+## 2. Defining the exact scope to close
 
-Trước cutover, lập inventory các thành phần tham gia migration. Đừng chỉ tìm tên event trong code; cần bao quát cả cấu hình, deployment và tài nguyên broker.
+Before cutover, build an inventory of every component participating in the migration. Do not merely search event names in code; include configuration, deployments, and broker resources.
 
-| Thành phần | Thông tin cần xác nhận |
+| Component | Information to confirm |
 |---|---|
-| Producer | Module/service, phiên bản payload, exchange/topic, routing key |
-| Consumer | Listener, group/queue, schema version hỗ trợ, owner |
-| Internal application event | Event class, module publisher, module listener |
-| Integration adapter | Mapping nội bộ sang envelope/transport message |
-| Compatibility bridge | Chuyển đổi event cũ sang mới hoặc ngược lại |
-| Outbox/relay | Trạng thái gửi, retry, publisher confirms |
-| Publication registry | Publication chưa hoàn tất theo listener |
-| Broker topology | Exchange, queue, binding, topic, subscription, DLQ |
-| Data history | Outbox archive, event store, payload cần replay |
-| Operations | Dashboard, alert, runbook và người chịu trách nhiệm |
+| Producer | Module/service, payload version, exchange/topic, routing key |
+| Consumer | Listener, group/queue, supported schema versions, owner |
+| Internal application event | Event class, publishing module, listening module |
+| Integration adapter | Mapping from internal event to envelope/transport message |
+| Compatibility bridge | Translating old events to new or vice versa |
+| Outbox/relay | Delivery status, retries, publisher confirms |
+| Publication registry | Incomplete publications per listener |
+| Broker topology | Exchanges, queues, bindings, topics, subscriptions, DLQs |
+| Data history | Outbox archives, event stores, payloads needing replay |
+| Operations | Dashboards, alerts, runbooks, and accountable owners |
 
-Với mỗi consumer, ghi rõ nó có nhận event cũ, event mới hay cả hai. Xác định consumer nào thực hiện side effect nghiệp vụ, consumer nào chỉ phục vụ audit hoặc analytics, và consumer nào có thể bị bỏ sót vì nằm ở một hệ thống ít được deploy thường xuyên.
+For each consumer, record whether it receives old events, new events, or both. Identify which consumers execute business side effects, which exist only for audit or analytics, and which might be overlooked because they run on infrequently deployed systems.
 
-Một migration chỉ có thể kết thúc khi danh sách producer/consumer đã được xác nhận đầy đủ. Nếu chưa biết một consumer cũ có tồn tại hay không, chưa đủ bằng chứng để xóa hợp đồng cũ hoặc queue cũ.
+A migration can close only once the producer/consumer inventory is fully confirmed. If uncertainty remains over whether an old consumer still exists, there is not enough evidence to delete old contracts or legacy queues.
 
-## 3. Đặt tiêu chí hoàn tất trước khi cutover
+## 3. Setting completion criteria before cutover
 
-Tiêu chí cần đo được và gắn với luồng nghiệp vụ. Ví dụ:
+Criteria must be measurable and tied to business flows. Examples:
 
-- 100% producer đang hoạt động phát event theo contract đích.
-- Tất cả consumer bắt buộc đã chạy phiên bản hỗ trợ contract đích.
-- Không còn producer phát payload cũ trong khoảng quan sát đã thống nhất.
-- Không còn message cũ trong queue, subscription, retry store hoặc delayed delivery.
-- Không còn publication nội bộ chưa hoàn tất vượt quá ngưỡng được điều tra.
-- DLQ cũ đã được phân loại và xử lý, archive hoặc chấp nhận loại bỏ theo quyết định nghiệp vụ.
-- Số lượng và kết quả nghiệp vụ của luồng cũ/mới đã được đối chiếu.
-- Không có duplicate side effect do dual publish hoặc bridge.
-- Dashboard, alert và runbook đã chuyển sang topology đích.
-- Owner nghiệp vụ và owner vận hành đã xác nhận cutover.
+- 100% of active producers emit events using the target contract.
+- All required consumers run versions supporting the target contract.
+- Zero producers emit legacy payloads across the agreed observation window.
+- Zero legacy messages remain in queues, subscriptions, retry stores, or delayed deliveries.
+- Zero incomplete internal publications exceed investigation thresholds.
+- Legacy DLQs have been triaged and processed, archived, or approved for disposal per business decision.
+- Volumes and business outcomes of old and new paths are reconciled.
+- Zero duplicate side effects occur from dual publishing or bridges.
+- Dashboards, alerts, and runbooks reflect the target topology.
+- Business owners and operations owners have signed off on cutover.
 
-Không dùng một khoảng thời gian cố định cho mọi hệ thống. Thời gian quan sát phải dài hơn chu kỳ phát sinh event liên quan, thời gian retry tối đa, lịch batch và khoảng trễ có thể có của consumer. Với quy trình diễn ra theo tháng hoặc theo mùa, cần tính cả chu kỳ nghiệp vụ đó.
+Do not use one fixed waiting period for every system. The observation window must exceed the relevant event emission cycle, maximum retry duration, batch schedules, and potential consumer delays. For monthly or seasonal processes, account for those business cycles.
 
-## 4. Chuẩn bị trước khi chuyển sang contract phase
+## 4. Preparing before entering the contract phase
 
-Trước khi tắt đường cũ, xác minh các điều kiện sau:
+Before shutting down the old path, verify these conditions:
 
-**Contract đích ổn định:** event type, schema version, required fields, enum và semantics đã được chốt. Consumer mới đã có fixture và test cho payload cũ nếu cần đọc backlog.
+**Target contract is stable:** event type, schema version, required fields, enums, and semantics are finalized. New consumers have fixtures and tests for legacy payloads if backlogs must be read.
 
-**Consumer đích đã sẵn sàng:** listener được deploy, có quyền đọc, converter đúng, transaction và idempotency hoạt động. Consumer phải có khả năng xử lý message sau restart.
+**Target consumers are ready:** listeners are deployed with read permissions, accurate converters, working transactions, and idempotency. Consumers must handle messages cleanly across restarts.
 
-**Producer đích đã sẵn sàng:** mapping event, routing và metadata đúng; nếu dùng outbox, relay đã quan sát publisher confirm và xử lý returned message.
+**Target producers are ready:** event mapping, routing, and metadata are accurate; if using an outbox, relays observe publisher confirms and handle returned messages.
 
-**Quan sát đã sẵn sàng:** có metric phân biệt message theo schema version hoặc route, backlog cũ/mới, lỗi deserialize, retry và DLQ. Log có eventId, correlationId và producer/consumer identity.
+**Observability is ready:** metrics distinguish messages by schema version or route, old/new backlogs, deserialization errors, retries, and DLQs. Logs carry `eventId`, `correlationId`, and producer/consumer identities.
 
-**Rollback đã được diễn tập ở mức phù hợp:** xác định phiên bản nào có thể quay lại, dữ liệu nào không thể đảo ngược và cách xử lý event mới nếu cần quay về producer cũ.
+**Rollback is rehearsed appropriately:** know which versions can revert, which data is irreversible, and how to handle new events if reverting to old producers becomes necessary.
 
-Không bắt đầu contract phase chỉ vì deployment mới đã healthy. Health của process không chứng minh mọi consumer đã nhận được event hoặc side effect đã commit.
+Do not begin the contract phase merely because the new deployment reports healthy. Process health does not prove every consumer received events or side effects committed.
 
-## 5. Chuyển producer và chấm dứt dual publish
+## 5. Shifting producers and ending dual publish
 
-Trong giai đoạn migrate, producer có thể phát cả event cũ và mới để phục vụ consumer chưa nâng cấp. Dual publish cần có điểm kết thúc rõ ràng.
+During migration, producers may emit both old and new events to serve un-upgraded consumers. Dual publishing must have an explicit stop point.
 
-Một trình tự an toàn thường là:
+A safe sequence typically follows:
 
-1. Deploy consumer hỗ trợ contract đích trước.
-2. Xác minh consumer mới đọc được cả payload cũ còn tồn đọng và payload mới.
-3. Chuyển producer sang phát contract đích.
-4. Theo dõi producer version, schema version, routing và kết quả xử lý.
-5. Sau khi mọi producer đã chuyển, tắt cờ dual publish.
-6. Xác minh không còn instance cũ hoặc scheduled job cũ phát event theo contract cũ.
+1. Deploy consumers supporting the target contract first.
+2. Verify new consumers can read both remaining legacy payloads and new payloads.
+3. Switch producers to emit the target contract.
+4. Monitor producer versions, schema versions, routing, and processing outcomes.
+5. Once all producers have switched, turn off the dual-publish flag.
+6. Verify no stale instances or legacy scheduled jobs still emit the old contract.
 
-Dual publish có thể tạo hai message đại diện cho cùng một sự kiện nghiệp vụ. Nếu hai consumer path cùng thực hiện side effect, cần một idempotency key ổn định dùng chung hoặc một cơ chế chọn một path làm authoritative. Không dựa vào việc hai payload giống nhau để giả định chúng sẽ tự được deduplicate.
+Dual publishing produces two messages representing the same business event. If both consumer paths execute side effects, enforce a shared stable idempotency key or designate one path as authoritative. Do not assume identical payloads deduplicate automatically.
 
-Nếu cần giữ hai bản biểu diễn trong một thời gian, giữ cùng logical event ID khi contract cho phép và lưu rõ schema version/route. Consumer phải deduplicate theo định danh sự kiện nghiệp vụ, không chỉ theo message ID do broker tự tạo.
+If both representations must coexist briefly, preserve the same logical event ID when the contract permits and explicitly record schema version/route. Consumers must deduplicate by business event identity, not solely by broker-assigned message IDs.
 
-Không tắt dual publish trước khi consumer cũ đã được chuyển hoặc backlog cũ có thể được xử lý bởi consumer mới. Ngược lại, không để dual publish tồn tại vô thời hạn vì nó tăng chi phí, làm khó quan sát và tạo rủi ro side effect trùng.
+Do not disable dual publishing before old consumers migrate or new consumers can drain legacy backlogs. Conversely, do not leave dual publishing active indefinitely, as it increases cost, obscures observability, and elevates duplicate side-effect risk.
 
-## 6. Chuyển consumer và ngừng nhận hợp đồng cũ
+## 6. Shifting consumers and stopping legacy contract ingestion
 
-Sau khi producer đã phát contract đích, consumer cần được chuyển theo từng nhóm.
+Once producers emit the target contract, migrate consumers group by group.
 
-Với consumer hỗ trợ cả hai version, theo dõi số message theo version và kết quả decode. Khi không còn payload cũ trong nguồn live, có thể lên kế hoạch bỏ decoder cũ sau khi backlog/replay window đã kết thúc.
+For consumers supporting both versions, monitor message counts by version and decoding outcomes. Once live sources stop carrying legacy payloads, plan to retire the legacy decoder after backlog and replay windows close.
 
-Với consumer cũ không thể nâng cấp trực tiếp, dùng adapter hoặc bridge tạm thời để chuyển đổi. Bridge phải có owner, metric, alert và ngày kết thúc. Nó không nên trở thành một tầng phụ thuộc vĩnh viễn.
+For legacy consumers that cannot upgrade directly, use a temporary adapter or bridge for conversion. Bridges must have an owner, metrics, alerts, and an end date. They must not become a permanent dependency layer.
 
-Trước khi dừng consumer cũ:
+Before stopping an old consumer:
 
-- Xác minh producer không còn gửi tới route cũ.
-- Kiểm tra queue/subscription cũ không còn message cần xử lý.
-- Xác minh retry, delayed message và unacked delivery đã được giải quyết.
-- Kiểm tra consumer group hoặc subscription không còn cần cho replay.
-- Xác nhận không có batch job hoặc tool vận hành dùng endpoint cũ.
+- Verify producers no longer send to the old route.
+- Confirm old queues/subscriptions hold zero remaining processable messages.
+- Confirm retries, delayed messages, and unacknowledged deliveries have cleared.
+- Confirm the consumer group or subscription is no longer needed for replay.
+- Confirm no batch jobs or operational tools call the old endpoint.
 
-Nếu consumer cũ còn có side effect, cần xác định message cuối cùng đã được xử lý thành công. Chỉ dừng consumer sau khi trạng thái nghiệp vụ tương ứng đã được xác minh.
+If the old consumer still triggers side effects, identify the last message it processed successfully. Stop the consumer only after verifying the corresponding business state.
 
-## 7. Drain backlog và xử lý message cũ
+## 7. Draining backlogs and handling legacy messages
 
-Backlog là một trong những lý do phổ biến khiến migration chưa thể kết thúc. Queue có thể hiển thị depth bằng 0 nhưng message vẫn tồn tại ở retry store, DLQ, delayed queue hoặc hệ thống archive.
+Lingering backlogs are a common reason migrations cannot close. A queue may show depth 0 while messages still sit in retry stores, DLQs, delayed queues, or archive systems.
 
-Lập inventory theo từng nơi lưu trữ:
+Inventory every storage location:
 
-| Nơi lưu | Việc cần làm |
+| Storage location | Action required |
 |---|---|
-| Queue/topic cũ | Drain bằng consumer tương thích hoặc chuyển đổi có kiểm soát |
-| Unacked/in-flight | Chờ xử lý, xác minh redelivery hoặc dừng consumer an toàn |
-| Retry queue/delayed delivery | Chờ hết lịch retry hoặc chuyển theo policy |
-| DLQ | Phân loại, sửa nguyên nhân, replay hoặc archive |
-| Outbox PENDING | Gửi thành công, đánh dấu theo confirm semantics hoặc xử lý lỗi |
-| Publication chưa hoàn tất | Xác minh listener và resubmit theo API hỗ trợ |
-| Event archive | Giữ theo retention và khả năng replay đã công bố |
+| Old queue/topic | Drain using compatible consumers or controlled transfer |
+| Unacked/in-flight | Wait for completion, verify redelivery, or stop consumers safely |
+| Retry queue/delayed delivery | Wait for retry schedules to finish or route per policy |
+| DLQ | Triage, fix root causes, replay, or archive |
+| Outbox `PENDING` | Deliver successfully, mark per confirm semantics, or handle failures |
+| Incomplete publications | Verify listeners and resubmit via supported APIs |
+| Event archive | Retain per published retention and replay capabilities |
 
-Không xóa queue cũ chỉ vì queue depth hiện tại bằng 0. Kiểm tra consumer count, unacked count, delayed message, DLQ và nguồn retry bên ngoài broker.
+Do not delete an old queue simply because current queue depth is 0. Inspect consumer counts, unacknowledged counts, delayed messages, DLQs, and external retry stores outside the broker.
 
-Với Kafka, cần xem consumer lag, offset đã commit và retention của topic. Với RabbitMQ, cần xem ready/unacked message, queue arguments, DLX và retry topology. Với broker khác, dùng chỉ số tương ứng.
+With Kafka, inspect consumer lag, committed offsets, and topic retention. With RabbitMQ, inspect ready/unacknowledged messages, queue arguments, DLX bindings, and retry topology. For other brokers, inspect their equivalent metrics.
 
-Nếu message cũ không thể chuyển đổi an toàn, đưa vào quarantine hoặc archive cùng event ID, schema version, lỗi và quyết định xử lý. Không âm thầm bỏ message để đạt tiêu chí backlog bằng 0.
+If legacy messages cannot be safely converted, route them to quarantine or archive alongside `eventId`, schema version, error reason, and resolution decision. Never silently drop messages just to reach a zero-backlog target.
 
-## 8. Đối chiếu kết quả nghiệp vụ trước khi gỡ đường cũ
+## 8. Reconciling business outcomes before removing the old path
 
-Trong thời gian chuyển tiếp, hệ thống có thể chạy shadow consumer hoặc so sánh kết quả cũ/mới. Trước khi kết thúc, phải tổng hợp kết quả đối chiếu.
+During transition, the system may run shadow consumers or compare old and new outputs. Before closing, consolidate reconciliation results.
 
-Các phép đối chiếu có thể gồm:
+Reconciliation checks may include:
 
-- Số event được phát theo từng producer và schema version.
-- Số event được consumer nhận, áp dụng, deduplicate và từ chối.
-- Số aggregate được cập nhật ở đường cũ và đường mới.
-- Tổng số bản ghi hoặc số liệu nghiệp vụ theo khoảng thời gian.
-- Các invariant quan trọng, ví dụ không tạo hai reservation cho cùng một order.
-- Chênh lệch trạng thái và danh sách aggregate cần reconciliation.
+- Events published per producer and schema version.
+- Events received, applied, deduplicated, and rejected per consumer.
+- Aggregates updated across old and new paths.
+- Record totals or business metrics over matching time windows.
+- Critical invariants, such as never creating two reservations for the same order.
+- State discrepancies and lists of aggregates requiring reconciliation.
 
-So sánh count tổng thể là chưa đủ. Hai đường có thể cùng số lượng nhưng xử lý hai tập event khác nhau. Nếu có thể, đối chiếu theo event ID hoặc aggregate ID và sequence/version.
+Comparing aggregate counts alone is insufficient. Two paths can match total counts while processing different event subsets. Where possible, reconcile by event ID or aggregate ID and sequence/version.
 
-Nếu phát hiện sai lệch, dừng contract phase, phân loại nguyên nhân và sửa dữ liệu theo quy trình có audit. Không xóa bridge hoặc consumer cũ khi vẫn còn chênh lệch chưa giải thích được.
+If discrepancies appear, halt the contract phase, classify root causes, and remediate data via audited workflows. Never remove bridges or old consumers while unexplained discrepancies remain.
 
-## 9. Giữ idempotency trong giai đoạn cuối
+## 9. Maintaining idempotency in the final phase
 
-Trong lúc chuyển producer/consumer, cùng một logical event có thể đến từ cả route cũ và route mới. Retry và replay cũng có thể khiến message đã xử lý xuất hiện lần nữa.
+While shifting producers and consumers, the same logical event can arrive via both the old route and the new route. Retries and replays can also resurface previously processed messages.
 
-Consumer cần idempotency dựa trên định danh ổn định của sự kiện nghiệp vụ. Ghi processed event và side effect trong cùng transaction khi cả hai nằm trong cùng database transaction.
+Consumers require idempotency keyed by a stable business event identity. Persist the processed-event marker and side effect inside the same transaction when both share a database transaction.
 
-Khi hai schema version biểu diễn cùng một event, canonical event ID hoặc migration mapping phải cho phép consumer nhận diện chúng là một logical event. Nếu legacy event không có ID, cần một quy tắc migration xác định để tạo idempotency key từ dữ liệu ổn định; tránh dùng timestamp hoặc thứ tự nhận message làm khóa.
+When two schema versions represent the same event, canonical event IDs or migration mappings must let consumers recognize them as one logical event. If legacy events lacked IDs, define a deterministic migration rule deriving an idempotency key from stable fields; avoid timestamps or arrival order as keys.
 
-Không xóa bảng inbox/deduplication cùng lúc với queue cũ nếu còn khả năng redelivery hoặc replay. Retention của dedupe record phải dài hơn khoảng thời gian message có thể xuất hiện lại.
+Do not drop inbox/deduplication tables at the same time as old queues if redelivery or replay remains possible. Retention of deduplication records must outlast the window in which duplicate messages can reappear.
 
-## 10. Kết thúc migration trong Spring Modulith nội bộ
+## 10. Closing internal Spring Modulith migrations
 
-Với application events giữa các module trong cùng ứng dụng, migration có thể liên quan tới package API, event class, listener signature hoặc cách module phát event.
+For application events between modules within the same application, migrations may involve API packages, event classes, listener signatures, or how modules publish events.
 
-Trước khi xóa event cũ:
+Before deleting old events:
 
-1. Xác minh mọi publisher đã chuyển sang event contract mới.
-2. Xác minh tất cả listener cần thiết đã xử lý event mới.
-3. Kiểm tra không còn module phụ thuộc vào class/package cũ.
-4. Xác minh test module và dependency rule phản ánh ranh giới mới.
-5. Kiểm tra publication chưa hoàn tất của listener cũ.
-6. Xác định có cần giữ adapter nội bộ cho replay hoặc dữ liệu đã lưu hay không.
+1. Confirm every publisher has moved to the new event contract.
+2. Confirm all required listeners process the new event.
+3. Verify no module still depends on old classes/packages.
+4. Verify module tests and dependency rules reflect the new boundaries.
+5. Inspect incomplete publications targeting old listeners.
+6. Determine whether internal adapters must remain for replay or persisted data.
 
-Event Publication Registry theo dõi publication tới listener. Publication chưa hoàn tất cần được xử lý qua API và persistence implementation được hỗ trợ của phiên bản Spring Modulith đang dùng. Không tự xóa hàng registry để làm sạch trạng thái migration.
+The Event Publication Registry tracks publications to listeners. Incomplete publications must be resolved through supported APIs and persistence implementations of your Spring Modulith version. Never delete registry rows manually to clean up migration state.
 
-Nếu listener cũ đã bị loại khỏi code nhưng registry vẫn còn publication chưa hoàn tất gắn với listener đó, cần có kế hoạch xử lý dữ liệu tồn đọng trước khi xóa compatibility path. Không giả định registry là event store dài hạn hoặc nó tự chuyển publication sang listener mới.
+If an old listener was removed from code while the registry still holds incomplete publications referencing it, plan how to resolve that pending data before deleting compatibility paths. Do not assume the registry is a long-term event store or that it automatically redirects publications to new listeners.
 
-## 11. Kết thúc migration khi có broker hoặc externalization
+## 11. Closing migrations involving brokers or externalization
 
-Khi application event được chuyển thành integration message, cần kiểm tra ranh giới vận chuyển riêng.
+When application events are externalized as integration messages, inspect transport boundaries separately.
 
-Với RabbitMQ:
-- Xác minh producer không còn publish exchange/routing key cũ.
-- Xác minh queue cũ đã drain và không còn unacked delivery.
-- Kiểm tra DLX, retry queue, binding và consumer count.
-- Chỉ xóa exchange/queue/binding sau khi xác nhận không còn client sử dụng.
+For RabbitMQ:
+- Verify producers no longer publish to old exchanges/routing keys.
+- Verify old queues have drained with zero unacknowledged deliveries.
+- Inspect DLXs, retry queues, bindings, and consumer counts.
+- Delete exchanges/queues/bindings only after confirming zero active clients remain.
 
-Với Kafka:
-- Xác minh producer không còn ghi topic cũ.
-- Xác minh consumer group đã xử lý tới offset mục tiêu.
-- Xem xét retention, compacted data và consumer replay.
-- Chỉ ngừng topic cũ sau khi mọi consumer, batch job và tool đã chuyển.
+For Kafka:
+- Verify producers no longer write to old topics.
+- Verify consumer groups processed up to target offsets.
+- Account for retention, compacted records, and consumer replays.
+- Retire old topics only after all consumers, batch jobs, and tools have migrated.
 
-Với Spring Modulith externalization, xác minh mapping, serialization và publication completion semantics theo đúng phiên bản thư viện. Không coi publication nội bộ hoàn tất là bằng chứng broker đã nhận hoặc consumer ngoài đã xử lý nếu adapter không cung cấp bảo đảm đó.
+With Spring Modulith externalization, verify mapping, serialization, and publication completion semantics for your exact library version. Never treat internal publication completion as proof of broker receipt or external consumer completion unless the adapter provides those guarantees.
 
-Outbox relay chỉ nên đánh dấu record đã gửi theo semantics publisher confirm/return của transport. Các record PENDING/FAILED cần được giải quyết trước khi đóng đường cũ.
+Outbox relays should mark records sent only per the transport's publisher confirm/return semantics. Resolve `PENDING`/`FAILED` records before closing the legacy path.
 
-## 12. Gỡ compatibility adapter, upcaster và feature flag
+## 12. Removing compatibility adapters, upcasters, and feature flags
 
-Sau khi mọi producer/consumer đã chuyển và backlog cũ được xử lý, có thể loại bỏ thành phần tạm thời.
+Once all producers/consumers have migrated and old backlogs are cleared, remove temporary components.
 
-Trước khi xóa một thành phần, xác minh:
+Before deleting a component, verify:
 
-- Không còn traffic đi qua adapter.
-- Không còn payload cũ trong live queue hoặc retry store.
-- Không còn archive/replay window cần decoder cũ.
-- Consumer mới không còn phụ thuộc alias hoặc default tạm thời.
-- Feature flag đã ở trạng thái đích trên mọi instance.
-- Dashboard không còn tham chiếu metric hoặc route tạm thời.
-- Runbook đã cập nhật.
+- Zero traffic flows through the adapter.
+- Zero legacy payloads remain in live queues or retry stores.
+- Zero archive/replay windows require the old decoder.
+- New consumers no longer rely on temporary aliases or defaults.
+- Feature flags stand at target values across every instance.
+- Dashboards no longer reference temporary metrics or routes.
+- Runbooks are updated.
 
-Không nhất thiết phải xóa mọi upcaster. Nếu event lịch sử được lưu lâu dài và có thể replay, decoder/upcaster cho version cũ có thể phải được giữ như một phần của compatibility policy. Khi đó, hãy kết thúc bridge vận hành nhưng giữ bộ đọc lịch sử trong phạm vi có owner và test fixture.
+Not every upcaster should be deleted. If historical events are archived long-term and remain replayable, decoders/upcasters for old versions may need to remain as part of your compatibility policy. In that case, shut down operational bridges while retaining historical readers under clear ownership and test fixtures.
 
-Feature flag cũ nên được xóa khỏi code và cấu hình sau khi trạng thái cuối đã ổn định. Một flag không còn được sử dụng vẫn gây nhầm lẫn và có thể bị bật nhầm trong incident.
+Remove obsolete feature flags from code and configuration once the final state stabilizes. Unused flags cause confusion and risk accidental toggling during incidents.
 
-## 13. Rollback window và điểm không thể quay lại
+## 13. Rollback window and point of no return
 
-Kết thúc migration cần có kế hoạch rollback rõ ràng. Trước cutover, xác định:
+Closing a migration requires a clear rollback plan. Before cutover, determine:
 
-- Phiên bản producer cũ còn có thể chạy hay không.
-- Consumer cũ còn đọc được event mới hay không.
-- Database schema và outbox có thay đổi không thể đảo ngược không.
-- Event mới đã tạo side effect nào không thể bù không.
-- Queue/topic cũ còn tồn tại trong bao lâu.
-- Có thể chuyển producer về contract cũ mà không làm mất event không.
+- Can old producers still run?
+- Can old consumers still read new events?
+- Did database schemas or outboxes undergo irreversible changes?
+- Did new events trigger non-compensable side effects?
+- How long will legacy queues/topics remain?
+- Can producers revert to the old contract without losing events?
 
-Trong rollback window, có thể giữ consumer tương thích hoặc bridge ở trạng thái sẵn sàng nhưng không nhận traffic thường xuyên. Khi rollback, không đơn giản bật lại producer cũ nếu consumer đã xóa decoder hoặc dữ liệu đã chuyển theo semantics mới.
+During the rollback window, compatible consumers or bridges may remain on standby without receiving regular traffic. When rolling back, you cannot simply re-enable old producers if consumers already deleted decoders or data shifted to new semantics.
 
-Sau khi gỡ route cũ và xóa compatibility code, hệ thống có thể bước qua điểm không thể quay lại bằng một thao tác config. Từ thời điểm đó, sự cố nên được xử lý bằng forward fix hoặc migration tiến lên, không giả định có thể rollback toàn bộ.
+After removing old routes and deleting compatibility code, a single configuration change can cross the point of no return. From then on, handle incidents via forward fixes or forward migrations rather than assuming full rollback is possible.
 
-Ghi rõ ai có quyền quyết định rollback, điều kiện kích hoạt và cách đối chiếu event đã phát trong khoảng cutover. Không giữ hai đường chạy đồng thời vô thời hạn chỉ vì chưa thống nhất quyết định kết thúc rollback window.
+Document who is authorized to call a rollback, trigger criteria, and how events emitted during cutover will be reconciled. Never keep two paths running indefinitely merely because stakeholders failed to agree on closing the rollback window.
 
-## 14. Xóa tài nguyên cũ có kiểm soát
+## 14. Controlled removal of legacy resources
 
-Sau khi xác nhận không còn traffic, có thể dọn:
+Once zero traffic is confirmed, clean up:
 
-- Exchange, queue, topic hoặc binding cũ.
-- Consumer group/subscription cũ.
-- Credential và permission chỉ dành cho route cũ.
-- Config key, environment variable và secret reference cũ.
-- Feature flag và adapter tạm thời.
-- Dashboard, alert và runbook đã lỗi thời.
-- Index hoặc bảng staging chỉ dùng trong migration, nếu không còn retention/audit requirement.
+- Old exchanges, queues, topics, or bindings.
+- Old consumer groups/subscriptions.
+- Credentials and permissions scoped solely to legacy routes.
+- Obsolete config keys, environment variables, and secret references.
+- Temporary feature flags and adapters.
+- Outdated dashboards, alerts, and runbooks.
+- Migration-only staging tables or indexes, if no retention/audit requirement remains.
 
-Thứ tự dọn nên bắt đầu từ producer route, sau đó consumer và cuối cùng tài nguyên broker/schema. Giữ lại quan sát trong một khoảng thời gian sau khi traffic đã về 0 để phát hiện client bị bỏ sót.
+Clean up in order: producer routes first, then consumers, and finally broker/schema resources. Keep monitoring active for a period after traffic hits zero to catch overlooked clients.
 
-Không xóa dữ liệu audit, event archive, processed-event record hoặc schema cũ chỉ vì migration hoàn tất. Chúng có thể cần cho compliance, điều tra, replay hoặc đối chiếu. Mỗi loại dữ liệu cần retention policy riêng.
+Do not delete audit data, event archives, processed-event records, or legacy schemas solely because migration finished. They may be needed for compliance, investigations, replays, or reconciliation. Each dataset needs its own retention policy.
 
-## 15. Quan sát sau cutover
+## 15. Post-cutover observation
 
-Sau khi tắt đường cũ, tiếp tục quan sát trong khoảng ổn định đã định.
+After shutting down the old path, continue observing throughout the defined stabilization period.
 
-Các metric nên theo dõi:
+Metrics to watch:
 
-- Event publish theo producer, event type và schema version.
-- Consumer success/failure và processing latency.
-- Retry, redelivery, duplicate và DLQ.
-- Outbox PENDING/FAILED và tuổi record lâu nhất.
-- Publication chưa hoàn tất theo listener nội bộ.
-- Queue depth, unacked count hoặc consumer lag.
-- Số event bị từ chối do unsupported version.
-- Chênh lệch reconciliation và side effect trùng.
-- Traffic còn sót trên route cũ.
+- Events published by producer, event type, and schema version.
+- Consumer success/failure rates and processing latency.
+- Retries, redeliveries, duplicates, and DLQs.
+- Outbox `PENDING`/`FAILED` counts and oldest record age.
+- Incomplete publications by internal listener.
+- Queue depth, unacked counts, or consumer lag.
+- Events rejected for unsupported versions.
+- Reconciliation discrepancies and duplicate side effects.
+- Residual traffic on the legacy route.
 
-Metric theo event type/version/route nên có tập giá trị kiểm soát. Không dùng eventId hoặc correlationId làm label có cardinality cao; giữ các ID đó trong log và trace để điều tra.
+Metrics keyed by event type/version/route should keep bounded label cardinality. Never use `eventId` or `correlationId` as high-cardinality labels; keep those IDs in logs and traces for investigation.
 
-Đặt cảnh báo cho bất kỳ traffic mới nào xuất hiện trên route cũ sau khi cutover. Một message cũ phát sinh sau nhiều ngày có thể cho thấy một batch job, instance cũ hoặc integration bên ngoài chưa được cập nhật.
+Alert on any new traffic appearing on the legacy route after cutover. A stray legacy message arriving days later often signals an un-updated batch job, stale instance, or external integration.
 
-## 16. Kiểm thử trước và sau khi kết thúc chuyển tiếp
+## 16. Testing before and after ending the transition
 
-Bộ kiểm thử nên chứng minh cả điều kiện cutover và hành vi khi đường cũ bị tắt.
+Test suites should verify both cutover readiness and behavior once the old path is disabled.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Producer mới phát event | Payload và schema version đúng contract đích |
-| Producer cũ đã dừng | Không phát sinh event mới trên route cũ |
-| Consumer mới đọc backlog cũ | Decode/upcast hoặc quarantine theo policy |
-| Queue cũ được drain | Không còn ready, unacked hoặc delayed message cần xử lý |
-| DLQ cũ | Mọi message được xử lý, archive hoặc có quyết định rõ |
-| Dual publish bị tắt | Không còn hai side effect cho một logical event |
-| Event bị redeliver | Idempotency ngăn xử lý trùng |
-| Publication nội bộ chưa hoàn tất | Được phục hồi hoặc xử lý theo API registry |
-| Compatibility bridge bị tắt | Luồng đích vẫn hoạt động độc lập |
-| Rollback trong window | Producer/consumer tương thích với trạng thái rollback |
-| Replay sau migration | Version cũ được đọc theo retention policy |
-| Tài nguyên cũ bị gỡ | Không có client hợp lệ bị ảnh hưởng |
+| New producer emits events | Payloads and schema versions match the target contract |
+| Old producer stopped | Zero new events appear on the legacy route |
+| New consumer reads old backlog | Decodes/upcasts or quarantines per policy |
+| Old queue drained | Zero ready, unacked, or delayed messages remain pending |
+| Old DLQ | All messages processed, archived, or explicitly dispositioned |
+| Dual publish disabled | Zero duplicate side effects per logical event |
+| Event redelivered | Idempotency blocks duplicate processing |
+| Incomplete internal publications | Recovered or handled per registry API |
+| Compatibility bridge disabled | Target flow operates independently |
+| Rollback within window | Producers/consumers stay compatible with rollback state |
+| Post-migration replay | Old versions remain readable per retention policy |
+| Old resources removed | Zero valid clients impacted |
 
-Integration test với broker cần xác minh routing, publisher confirms, acknowledgement và redelivery. Scenario test của Spring Modulith xác minh application event nội bộ; nó không thay thế kiểm thử transport bên ngoài.
+Broker integration tests should verify routing, publisher confirms, acknowledgements, and redeliveries. Spring Modulith scenario tests verify internal application events; they do not replace external transport testing.
 
-## 17. Runbook kết thúc giai đoạn chuyển tiếp
+## 17. Runbook for ending the transition period
 
-Một runbook có thể đi theo trình tự sau:
+A runbook can follow this sequence:
 
-1. Xác nhận inventory producer/consumer và owner đã đầy đủ.
-2. Kiểm tra tiêu chí cutover và bằng chứng từ dashboard.
-3. Deploy consumer đích và xác minh khả năng đọc payload cần hỗ trợ.
-4. Chuyển producer cuối cùng sang contract đích.
-5. Tắt dual publish và xác minh route cũ không còn traffic mới.
-6. Drain queue, retry, delayed message, outbox và publication cũ.
-7. Phân loại và xử lý DLQ; không xóa message chưa rõ side effect.
-8. Đối chiếu số lượng và trạng thái nghiệp vụ giữa đường cũ/mới.
-9. Theo dõi rollback window và quyết định đóng nó.
-10. Tắt consumer/bridge cũ và gỡ topology cũ.
-11. Xóa feature flag/config/permission không còn dùng.
-12. Cập nhật schema catalog, tài liệu, dashboard và runbook.
-13. Lưu bằng chứng hoàn tất, quyết định retention và owner chịu trách nhiệm.
+1. Confirm producer/consumer inventory and owners are complete.
+2. Verify cutover criteria and supporting dashboard evidence.
+3. Deploy target consumers and confirm readability of all supported payloads.
+4. Switch the final producers onto the target contract.
+5. Disable dual publishing and confirm zero new traffic on the legacy route.
+6. Drain legacy queues, retries, delayed messages, outboxes, and publications.
+7. Triage and resolve DLQs; never delete messages whose side-effect status is unknown.
+8. Reconcile counts and business states between old and new paths.
+9. Monitor the rollback window and formally close it.
+10. Shut down legacy consumers/bridges and remove legacy topology.
+11. Remove unused feature flags, configs, and permissions.
+12. Update schema catalogs, documentation, dashboards, and runbooks.
+13. Archive completion evidence, retention decisions, and accountable owners.
 
-Mỗi bước cần ghi thời điểm, người thực hiện, kết quả và cách rollback hoặc phục hồi. Với thao tác có thể ảnh hưởng dữ liệu hoặc xóa tài nguyên, yêu cầu xác nhận theo quy trình thay đổi của hệ thống.
+Log timestamps, operators, outcomes, and rollback/recovery instructions for each step. For operations affecting data or deleting resources, require approval per your system's change-management policy.
 
-## 18. Lỗi thường gặp khi kết thúc migration
+## 18. Common mistakes when closing migrations
 
-**Tắt producer cũ trước khi consumer mới sẵn sàng.** Backlog có thể không được xử lý. Triển khai consumer tương thích và xác minh trước.
+**Shutting down old producers before new consumers are ready.** Backlogs may go unprocessed. Deploy compatible consumers and verify them first.
 
-**Xóa queue khi depth bằng 0.** Có thể còn unacked, delayed hoặc retry message. Kiểm tra đầy đủ trạng thái broker và nguồn retry.
+**Deleting queues when depth reads 0.** Unacked, delayed, or retrying messages may remain. Inspect full broker state and retry stores.
 
-**Quên batch job hoặc producer ít chạy.** Traffic cũ có thể xuất hiện trở lại. Quan sát lâu hơn chu kỳ chạy của producer.
+**Forgetting infrequent batch jobs or producers.** Legacy traffic can suddenly reappear. Observe longer than every producer's execution cycle.
 
-**Giữ dual publish quá lâu.** Tăng chi phí và nguy cơ duplicate side effect. Đặt tiêu chí và thời điểm tắt ngay từ đầu.
+**Keeping dual publish active too long.** Increases cost and duplicate side-effect risk. Set shutdown criteria and target dates upfront.
 
-**Dùng message count làm bằng chứng duy nhất.** Hai đường có thể xử lý khác tập event. Đối chiếu theo event ID, aggregate và invariant nghiệp vụ.
+**Relying on message counts as sole proof.** Both paths can process different event subsets. Reconcile by event ID, aggregate, and business invariants.
 
-**Xóa decoder cũ khi còn event archive cần replay.** Dữ liệu lịch sử không đọc được. Giữ upcaster hoặc định nghĩa migration archive riêng.
+**Deleting old decoders while archived events still need replay.** Historical data becomes unreadable. Keep upcasters or define separate archive migrations.
 
-**Xóa publication chưa hoàn tất bằng SQL.** Có thể che giấu listener thất bại. Xử lý qua API và quy trình phục hồi được hỗ trợ.
+**Deleting incomplete publications via SQL.** Can hide failing listeners. Resolve via supported APIs and recovery workflows.
 
-**Rollback sau khi đã gỡ compatibility.** Producer cũ có thể không còn tương thích. Xác định rollback window và điểm không thể quay lại trước khi cutover.
+**Rolling back after compatibility has been stripped.** Old producers may no longer be compatible. Define rollback windows and points of no return before cutover.
 
-**Không cập nhật quyền và tài liệu.** Credential, dashboard và runbook cũ tiếp tục gây nhầm lẫn. Dọn chúng sau khi traffic đã chuyển hoàn toàn.
+**Failing to update permissions and docs.** Stale credentials, dashboards, and runbooks keep causing confusion. Clean them up once traffic has fully shifted.
 
-## 19. Checklist xác nhận migration đã kết thúc
+## 19. Migration closure checklist
 
-Chỉ đánh dấu hoàn tất khi có bằng chứng cho từng mục:
+Mark complete only with evidence for every item:
 
-- [ ] Inventory producer, consumer, bridge và broker resource đã được owner xác nhận.
-- [ ] Producer đang hoạt động chỉ phát contract đích.
-- [ ] Consumer bắt buộc đã xử lý thành công contract đích.
-- [ ] Dual publish và compatibility route không còn traffic.
-- [ ] Backlog, unacked, retry và delayed message cũ đã được giải quyết.
-- [ ] DLQ và publication chưa hoàn tất đã có quyết định xử lý.
-- [ ] Reconciliation không còn sai lệch chưa giải thích.
-- [ ] Idempotency bảo vệ side effect trong retry/replay.
-- [ ] Rollback window đã đóng theo quyết định được ghi nhận.
-- [ ] Adapter, feature flag và topology cũ đã được gỡ theo kế hoạch.
-- [ ] Schema/decoder lịch sử còn lại có owner và retention policy.
-- [ ] Dashboard, alert, runbook và tài liệu đã cập nhật.
-- [ ] Metric sau cutover không cho thấy traffic hoặc lỗi bất thường trên đường cũ.
+- [ ] Producer, consumer, bridge, and broker resource inventory signed off by owners.
+- [ ] Active producers emit only the target contract.
+- [ ] Required consumers process the target contract successfully.
+- [ ] Dual publish and compatibility routes carry zero traffic.
+- [ ] Old backlogs, unacked messages, retries, and delayed messages are resolved.
+- [ ] DLQs and incomplete publications have documented disposition decisions.
+- [ ] Reconciliation shows zero unexplained discrepancies.
+- [ ] Idempotency protects side effects across retries and replays.
+- [ ] Rollback window closed under a recorded decision.
+- [ ] Temporary adapters, feature flags, and legacy topology removed per plan.
+- [ ] Remaining historical schemas/decoders have assigned owners and retention policies.
+- [ ] Dashboards, alerts, runbooks, and documentation are updated.
+- [ ] Post-cutover metrics show zero unexpected traffic or errors on the legacy path.
 
-Kết thúc giai đoạn chuyển tiếp là việc xác nhận hệ thống đã vận hành ổn định trên hợp đồng đích và không còn phụ thuộc vào đường cũ trong luồng live. Với Spring Modulith, cần xác minh riêng publication nội bộ, listener và registry; với broker, cần xác minh routing, backlog, acknowledgement và consumer. Khi cutover, reconciliation, retention, rollback và cleanup đều có bằng chứng, migration mới thực sự hoàn tất và đội vận hành có thể duy trì một topology đơn giản, rõ trách nhiệm.
+Ending the transition period confirms the system runs stably on the target contract with zero live reliance on legacy paths. With Spring Modulith, verify internal publications, listeners, and the registry separately; with brokers, verify routing, backlogs, acknowledgements, and consumers. Only when cutover, reconciliation, retention, rollback, and cleanup all have evidence is a migration truly complete and operations left with a clean, accountable topology.

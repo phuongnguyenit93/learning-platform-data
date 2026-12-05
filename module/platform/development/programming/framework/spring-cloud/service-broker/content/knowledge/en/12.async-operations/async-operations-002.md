@@ -1,20 +1,20 @@
-# accepts_incomplete và trường hợp phải báo AsyncRequired
+# accepts_incomplete and When to Return AsyncRequired
 
-## Bối cảnh
+## Context
 
-Một service broker theo Open Service Broker API (OSB API) có thể cần nhiều thời gian để cấp phát, cập nhật hoặc thu hồi tài nguyên. Ví dụ, tạo một database cluster có thể mất vài phút; nâng cấp plan có thể cần resize node; thu hồi một instance có thể phải xóa volume, network policy và nhiều tài nguyên phụ thuộc. Nếu broker giữ kết nối HTTP cho tới khi toàn bộ công việc kết thúc, request có thể vượt timeout của Platform, proxy hoặc load balancer.
+A service broker following the Open Service Broker API (OSB API) may need considerable time to provision, update, or deprovision resources. For example, creating a database cluster can take several minutes; upgrading a plan may require resizing nodes; deprovisioning an instance may have to delete volumes, network policies, and many dependent resources. If the broker holds the HTTP connection open until all work completes, the request can exceed the timeout of the Platform, proxy, or load balancer.
 
-OSB API định nghĩa cơ chế asynchronous operation để broker có thể nhận request, trả response sớm và tiếp tục xử lý ở background worker. Tuy nhiên, Platform phải chủ động cho biết nó có chấp nhận kiểu xử lý này hay không. Query parameter **accepts_incomplete=true** là tín hiệu đó.
+The OSB API defines an asynchronous operation mechanism so the broker can accept a request, return an early response, and continue processing in a background worker. However, the Platform must explicitly indicate whether it accepts this processing model. The **accepts_incomplete=true** query parameter is that signal.
 
-Nếu một thao tác bắt buộc phải xử lý bất đồng bộ nhưng Platform không gửi accepts_incomplete=true, broker phải từ chối request bằng HTTP **422 Unprocessable Entity** với mã lỗi **AsyncRequired**. Quy tắc này bảo vệ hợp đồng giữa hai phía: Platform không bị bất ngờ khi một request tưởng như đã hoàn tất lại tiếp tục chạy nền.
+If an operation requires asynchronous processing but the Platform does not send accepts_incomplete=true, the broker must reject the request with HTTP **422 Unprocessable Entity** and error code **AsyncRequired**. This rule protects the contract between both sides: the Platform is not caught off guard when a request that appeared finished keeps running in the background.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, đây là một phần quan trọng của quản lý vòng đời service instance, trạng thái operation, retry, idempotency và tích hợp các provider như Cloud Foundry hoặc Kubernetes.
+In the SPRING_CLOUD_SERVICE_BROKER module, this is an important part of service instance lifecycle management, operation state, retries, idempotency, and integration with providers such as Cloud Foundry or Kubernetes.
 
-## 1. Ý nghĩa của accepts_incomplete
+## 1. Meaning of accepts_incomplete
 
-accepts_incomplete là query parameter trên request OSB API cho biết Platform chấp nhận việc broker trả về trước khi thao tác vòng đời hoàn tất. Giá trị true cho phép broker dùng asynchronous operation nếu cần.
+accepts_incomplete is a query parameter on an OSB API request indicating that the Platform accepts the broker returning before the lifecycle operation completes. A value of true allows the broker to use an asynchronous operation if needed.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v2/service_instances/db-instance-42?accepts_incomplete=true HTTP/1.1
@@ -31,103 +31,103 @@ Content-Type: application/json
 }
 ~~~
 
-Platform đang nói với broker rằng nó có thể nhận một response bất đồng bộ và theo dõi tiến trình sau đó. Broker vẫn có quyền hoàn tất đồng bộ nếu thao tác thực tế đủ nhanh.
+The Platform is telling the broker that it can receive an asynchronous response and track progress afterward. The broker still retains the right to complete synchronously if the actual operation is fast enough.
 
-### Đây là sự chấp thuận, không phải mệnh lệnh
+### It is consent, not a command
 
-Có ba quy tắc cần phân biệt:
+Three rules must be distinguished:
 
-1. **Không có accepts_incomplete=true:** Platform không chấp thuận asynchronous operation cho request đó.
-2. **Có accepts_incomplete=true:** Platform cho phép broker trả asynchronous response nếu thao tác cần xử lý nền.
-3. **Có accepts_incomplete=true không bắt buộc broker phải xử lý nền:** nếu broker có thể hoàn tất ngay, nó vẫn có thể trả response thành công đồng bộ.
+1. **Without accepts_incomplete=true:** the Platform has not consented to an asynchronous operation for that request.
+2. **With accepts_incomplete=true:** the Platform allows the broker to return an asynchronous response if the operation requires background processing.
+3. **Having accepts_incomplete=true does not force the broker to run in the background:** if the broker can finish immediately, it may still return a synchronous success response.
 
-Do đó, query parameter này không phải tùy chọn yêu cầu broker luôn tạo worker, không phải idempotency key và cũng không phải chỉ báo rằng request đã thành công. Nó chỉ biểu thị khả năng tiếp nhận một thao tác chưa hoàn tất tại thời điểm response ban đầu được trả về.
+Therefore, this query parameter is not an option requiring the broker to always spawn a worker, not an idempotency key, and not an indicator that the request has already succeeded. It only expresses the ability to accept an incomplete operation at the moment the initial response is returned.
 
-Giá trị bị bỏ qua hoặc false được xem là Platform chưa chấp thuận xử lý bất đồng bộ. Broker không được tự suy đoán rằng Platform luôn hỗ trợ asynchronous operation chỉ vì một request trước đó đã gửi true.
+An omitted or false value is treated as the Platform not consenting to asynchronous processing. The broker must not assume the Platform always supports asynchronous operations merely because a prior request sent true.
 
-## 2. Những thao tác nào sử dụng accepts_incomplete?
+## 2. Which operations use accepts_incomplete?
 
-Trong OSB API, cơ chế asynchronous operation chuẩn tập trung vào các thao tác vòng đời service instance:
+In the OSB API, the standard asynchronous operation mechanism focuses on service instance lifecycle operations:
 
-| Thao tác | HTTP endpoint | Khả năng asynchronous |
+| Operation | HTTP endpoint | Asynchronous capability |
 |---|---|---|
-| Provision | PUT /v2/service_instances/{instance_id} | Có |
-| Update | PATCH /v2/service_instances/{instance_id} | Có |
-| Deprovision | DELETE /v2/service_instances/{instance_id} | Có |
-| Đọc trạng thái operation | GET /v2/service_instances/{instance_id}/last_operation | Dùng để polling, không phải thao tác khởi tạo async |
-| Đọc catalog | GET /v2/catalog | Request đọc, không dùng accepts_incomplete |
-| Create binding / delete binding | Endpoint service_bindings tương ứng | Không mặc nhiên áp dụng cơ chế async instance operation chuẩn |
+| Provision | PUT /v2/service_instances/{instance_id} | Yes |
+| Update | PATCH /v2/service_instances/{instance_id} | Yes |
+| Deprovision | DELETE /v2/service_instances/{instance_id} | Yes |
+| Read operation status | GET /v2/service_instances/{instance_id}/last_operation | Used for polling, not an async-initiating operation |
+| Read catalog | GET /v2/catalog | Read request, does not use accepts_incomplete |
+| Create binding / delete binding | Corresponding service_bindings endpoints | Standard async instance operation mechanism does not apply by default |
 
-Với binding hoặc extension riêng của Platform, cần kiểm tra đúng phiên bản hợp đồng đang tích hợp. Không thêm accepts_incomplete vào mọi endpoint một cách máy móc. Broker và Platform phải cùng hiểu endpoint nào hỗ trợ asynchronous operation.
+For bindings or Platform-specific extensions, verify the exact contract version being integrated. Do not mechanically add accepts_incomplete to every endpoint. Both broker and Platform must agree on which endpoints support asynchronous operations.
 
-Ví dụ provision:
+Provision example:
 
 ~~~http
 PUT /v2/service_instances/db-instance-42?accepts_incomplete=true
 ~~~
 
-Ví dụ update:
+Update example:
 
 ~~~http
 PATCH /v2/service_instances/db-instance-42?accepts_incomplete=true
 ~~~
 
-Ví dụ deprovision:
+Deprovision example:
 
 ~~~http
 DELETE /v2/service_instances/db-instance-42?accepts_incomplete=true
 ~~~
 
-Nếu request tới endpoint không hỗ trợ query parameter này, broker không nên tự mở rộng semantics. Hãy giữ đúng contract OSB API mà broker công bố.
+If a request arrives at an endpoint that does not support this query parameter, the broker should not expand its semantics on its own. Keep the exact OSB API contract the broker advertises.
 
-## 3. Quyết định đồng bộ hay bất đồng bộ
+## 3. Deciding between synchronous and asynchronous
 
-Broker nên quyết định dựa trên khả năng thực tế của thao tác, không dựa riêng vào việc query parameter có xuất hiện hay không.
+The broker should decide based on the actual nature of the operation, not solely on whether the query parameter is present.
 
-| Điều kiện | Hành vi phù hợp |
+| Condition | Appropriate behavior |
 |---|---|
-| Thao tác hoàn tất được trong request hiện tại | Xử lý đồng bộ và trả response thành công |
-| Thao tác cần background processing, Platform gửi accepts_incomplete=true | Tạo operation, trả 202 Accepted và xử lý tiếp |
-| Thao tác cần background processing, Platform không gửi true | Trả 422 Unprocessable Entity với error AsyncRequired |
-| Request sai dữ liệu hoặc không được phép | Trả lỗi tương ứng như 400, 401, 403 hoặc lỗi OSB API phù hợp |
+| Operation can finish within the current request | Process synchronously and return a success response |
+| Operation needs background processing, Platform sends accepts_incomplete=true | Create operation, return 202 Accepted, and continue processing |
+| Operation needs background processing, Platform does not send true | Return 422 Unprocessable Entity with error AsyncRequired |
+| Request has invalid data or is unauthorized | Return the appropriate error such as 400, 401, 403, or corresponding OSB API error |
 
-Điều quan trọng là broker không nên trả 202 khi Platform chưa chấp thuận. Cũng không nên trả 422 AsyncRequired nếu thao tác có thể hoàn tất đồng bộ và broker đã chọn hoàn tất ngay.
+Importantly, the broker must not return 202 when the Platform has not consented. Nor should it return 422 AsyncRequired if the operation can finish synchronously and the broker chooses to complete it immediately.
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ~~~mermaid
 flowchart TD
-    A[Nhận request vòng đời instance] --> B[Validate request và API version]
-    B --> C[Kiểm tra trạng thái, plan và provider capability]
-    C --> D{Có thể hoàn tất đồng bộ?}
-    D -->|Có| E[Thực hiện và xác minh thao tác]
-    E --> F[Trả response thành công]
-    D -->|Không| G{accepts_incomplete=true?}
-    G -->|Không| H[Trả 422 AsyncRequired]
-    G -->|Có| I[Ghi operation và outbox]
-    I --> J[Trả 202 Accepted]
-    J --> K[Worker tiếp tục xử lý]
-    K --> L[Platform polling last_operation]
+    A[Receive instance lifecycle request] --> B[Validate request and API version]
+    B --> C[Check state, plan, and provider capability]
+    C --> D{Can complete synchronously?}
+    D -->|Yes| E[Execute and verify operation]
+    E --> F[Return success response]
+    D -->|No| G{accepts_incomplete=true?}
+    G -->|No| H[Return 422 AsyncRequired]
+    G -->|Yes| I[Record operation and outbox]
+    I --> J[Return 202 Accepted]
+    J --> K[Worker continues processing]
+    K --> L[Platform polls last_operation]
 ~~~
 
-### Không bắt đầu side effect trước khi trả AsyncRequired
+### Do not trigger side effects before returning AsyncRequired
 
-Nếu broker biết ngay thao tác cần xử lý nền nhưng Platform chưa chấp thuận, broker nên trả AsyncRequired trước khi tạo tài nguyên, ghi operation đang chạy hoặc gửi lệnh không thể thu hồi tới provider.
+If the broker knows immediately that the operation requires background processing while the Platform has not consented, the broker should return AsyncRequired before creating resources, recording an active operation, or sending an irreversible command to the provider.
 
-Ví dụ, không nên tạo database cluster rồi mới phát hiện request thiếu accepts_incomplete=true và trả 422. Khi đó Platform có thể gửi lại request theo cách khác trong khi cluster đầu tiên vẫn tồn tại, gây trùng tài nguyên và sai trạng thái.
+For example, do not create a database cluster and only then discover the request lacks accepts_incomplete=true and return 422. Otherwise, the Platform might resend the request differently while the first cluster still exists, causing duplicate resources and inconsistent state.
 
-Nếu chỉ có thể xác định thời gian xử lý sau khi gọi provider, broker cần thiết kế giai đoạn preflight hoặc thao tác có thể hủy. Không được để một request bị từ chối nhưng vẫn âm thầm tiếp tục chạy background. Các bước chuẩn bị có side effect phải có cơ chế cleanup/compensation rõ ràng.
+If processing duration can only be determined after calling the provider, the broker needs a preflight stage or cancellable operation. A rejected request must never silently keep running in the background. Preparatory steps with side effects must have clear cleanup/compensation mechanisms.
 
-## 4. Trường hợp phải trả 422 AsyncRequired
+## 4. When 422 AsyncRequired must be returned
 
-Broker trả lỗi này khi đồng thời thỏa mãn hai điều kiện:
+The broker returns this error when both conditions hold:
 
-- Thao tác không thể hoặc không nên hoàn tất trong request HTTP hiện tại theo giới hạn thời gian và khả năng provider.
-- Platform không khai báo accepts_incomplete=true.
+- The operation cannot or should not finish within the current HTTP request given time limits and provider capabilities.
+- The Platform did not declare accepts_incomplete=true.
 
-HTTP status là 422 Unprocessable Entity. Error code trong JSON body là AsyncRequired. Description nên giải thích rằng thao tác cần xử lý bất đồng bộ và Platform cần gửi lại request với accepts_incomplete=true nếu nó hỗ trợ.
+The HTTP status is 422 Unprocessable Entity. The error code in the JSON body is AsyncRequired. The description should explain that the operation requires asynchronous processing and the Platform should resend the request with accepts_incomplete=true if it supports it.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Entity
@@ -139,26 +139,26 @@ Content-Type: application/json
 }
 ~~~
 
-AsyncRequired là mã lỗi giao thức, không phải tên trạng thái operation. Nó cũng không có nghĩa provider đã bắt đầu provision. Request bị từ chối ở bước này chưa được chấp nhận để chạy nền.
+AsyncRequired is a protocol error code, not an operation state name. Nor does it mean the provider has started provisioning. A request rejected at this step has not been accepted for background execution.
 
-### Phân biệt với các lỗi khác
+### Distinguishing from other errors
 
-| Tình huống | HTTP status thường dùng | Error code/ý nghĩa |
+| Situation | Typical HTTP status | Error code/meaning |
 |---|---|---|
-| Request thiếu trường bắt buộc hoặc sai định dạng | 400 Bad Request | Dữ liệu request không hợp lệ |
-| Caller chưa xác thực | 401 Unauthorized | Thiếu hoặc sai credential |
-| Caller không có quyền | 403 Forbidden | Không được phép thực hiện |
-| Instance ID đã tồn tại với cấu hình xung đột | 409 Conflict | Trạng thái hiện tại xung đột |
-| Thao tác cần async nhưng Platform chưa chấp thuận | 422 Unprocessable Entity | AsyncRequired |
-| Provider gặp lỗi ngoài dự kiến | 5xx hoặc lỗi phù hợp | Lỗi thực thi, không phải AsyncRequired |
+| Request missing required fields or malformed | 400 Bad Request | Invalid request payload |
+| Caller unauthenticated | 401 Unauthorized | Missing or invalid credentials |
+| Caller lacks permission | 403 Forbidden | Action not allowed |
+| Instance ID already exists with conflicting configuration | 409 Conflict | Conflicting current state |
+| Operation requires async but Platform has not consented | 422 Unprocessable Entity | AsyncRequired |
+| Provider encounters unexpected failure | 5xx or appropriate error | Execution failure, not AsyncRequired |
 
-Không dùng 202 Accepted thay cho 422 khi Platform chưa chấp thuận asynchronous operation. Không dùng 500 để báo một điều kiện giao thức mà Platform có thể khắc phục bằng cách gửi lại request đúng query parameter.
+Do not use 202 Accepted instead of 422 when the Platform has not consented to an asynchronous operation. Do not use 500 to signal a protocol condition that the Platform can fix by resending the request with the right query parameter.
 
-## 5. Platform xử lý AsyncRequired như thế nào?
+## 5. How does the Platform handle AsyncRequired?
 
-Khi nhận 422 với error AsyncRequired, Platform biết broker cần xử lý bất đồng bộ để hoàn tất thao tác. Nếu Platform hỗ trợ incomplete operations, nó có thể gửi lại request với accepts_incomplete=true.
+Upon receiving 422 with error AsyncRequired, the Platform knows the broker requires asynchronous processing to complete the operation. If the Platform supports incomplete operations, it can resend the request with accepts_incomplete=true.
 
-Luồng retry:
+Retry flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -166,28 +166,28 @@ sequenceDiagram
     participant B as Service Broker
     participant W as Worker
 
-    P->>B: PUT /service_instances/id (không accepts_incomplete)
-    B->>B: Xác định provision cần xử lý nền
+    P->>B: PUT /service_instances/id (no accepts_incomplete)
+    B->>B: Determine provision requires background processing
     B-->>P: 422 AsyncRequired
-    Note over P: Platform kiểm tra khả năng hỗ trợ async
+    Note over P: Platform checks its async support capability
     P->>B: PUT /service_instances/id?accepts_incomplete=true
-    B->>B: Validate và ghi operation
+    B->>B: Validate and record operation
     B-->>P: 202 Accepted + operation
-    B->>W: Gửi công việc provision
-    W->>B: Cập nhật trạng thái
+    B->>W: Dispatch provision job
+    W->>B: Update status
     P->>B: GET /last_operation
-    B-->>P: in progress hoặc succeeded/failed
+    B-->>P: in progress or succeeded/failed
 ~~~
 
-Platform không nên tự động thêm accepts_incomplete=true trong mọi tình huống mà không kiểm tra khả năng của chính nó. Query parameter thể hiện sự chấp thuận của Platform; broker không được tự thay đổi quyết định đó.
+The Platform should not automatically append accepts_incomplete=true in every situation without checking its own capabilities. The query parameter expresses the Platform's consent; the broker must not override that decision.
 
-Nếu Platform không hỗ trợ async hoặc không thể theo dõi operation, nó không thể hoàn tất thao tác cần xử lý nền theo luồng này. Khi đó cần thay đổi lựa chọn plan, tham số hoặc chính sách vận hành để thao tác có thể hoàn tất đồng bộ, hoặc nâng cấp Platform để hỗ trợ incomplete operations.
+If the Platform does not support async or cannot track operations, it cannot complete an operation requiring background processing via this flow. In that case, the selected plan, parameters, or operational policy must change so the operation can complete synchronously, or the Platform must be upgraded to support incomplete operations.
 
-## 6. Response 202 và operation
+## 6. 202 response and operation
 
-Khi request có accepts_incomplete=true và broker quyết định xử lý nền, broker ghi nhận công việc bền vững rồi trả 202 Accepted. Response có thể chứa operation key để phân biệt lần thực thi và hỗ trợ polling.
+When the request includes accepts_incomplete=true and the broker decides to process in the background, the broker persists the job durably and returns 202 Accepted. The response may include an operation key to distinguish the execution and support polling.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -198,11 +198,11 @@ Content-Type: application/json
 }
 ~~~
 
-Operation key là định danh opaque do broker quản lý. Nó không nên chứa thông tin nhạy cảm hoặc để lộ cấu trúc nội bộ. Nếu broker cần phân biệt nhiều operation trên cùng instance, key cần duy nhất trong phạm vi tra cứu và được lưu bền vững.
+The operation key is an opaque identifier managed by the broker. It should not contain sensitive information or expose internal structure. If the broker needs to distinguish multiple operations on the same instance, the key must be unique within the lookup scope and persisted durably.
 
 ### Polling last_operation
 
-Sau response 202, Platform gọi endpoint last_operation để lấy trạng thái:
+After the 202 response, the Platform calls the last_operation endpoint to fetch status:
 
 ~~~http
 GET /v2/service_instances/db-instance-42/last_operation?operation=provision-7f31a9 HTTP/1.1
@@ -210,7 +210,7 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <broker-credentials>
 ~~~
 
-Ví dụ response khi đang xử lý:
+Example response while processing:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -222,7 +222,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ response khi hoàn tất:
+Example response on completion:
 
 ~~~json
 {
@@ -231,7 +231,7 @@ Ví dụ response khi hoàn tất:
 }
 ~~~
 
-Hoặc khi thất bại:
+Or on failure:
 
 ~~~json
 {
@@ -240,15 +240,15 @@ Hoặc khi thất bại:
 }
 ~~~
 
-Broker cần trả trạng thái dựa trên operation đã lưu, không dựa vào biến trong bộ nhớ của một replica. Platform có thể gửi polling tới bất kỳ replica broker nào; do đó trạng thái phải được chia sẻ qua database hoặc kho lưu trữ bền vững.
+The broker must return status based on the stored operation, not on an in-memory variable of a single replica. The Platform may send polling requests to any broker replica; therefore, state must be shared via a database or durable store.
 
-Nếu broker trả operation key trong response ban đầu, broker cần hỗ trợ tra cứu operation tương ứng theo contract. Nếu không trả key, broker phải bảo đảm quy tắc tra cứu last_operation không mơ hồ cho instance đó. Khi có nhiều operation hoặc retry, operation key giúp tránh nhầm kết quả của lần chạy trước với lần hiện tại.
+If the broker returns an operation key in the initial response, it must support looking up the corresponding operation per the contract. If it omits the key, the broker must ensure the last_operation lookup rule is unambiguous for that instance. When multiple operations or retries occur, an operation key helps avoid confusing the previous run's result with the current one.
 
-## 7. Thiết kế state và lưu trữ operation
+## 7. Designing state and storing operations
 
-Một operation bất đồng bộ cần có trạng thái rõ ràng, thời điểm tạo, loại thao tác và liên kết tới instance.
+An asynchronous operation needs clear status, creation timestamp, operation type, and a link to the instance.
 
-Ví dụ mô hình dữ liệu:
+Example data model:
 
 ~~~text
 ServiceOperation
@@ -277,59 +277,59 @@ ServiceInstance
   providerResourceId
 ~~~
 
-Một state machine tối thiểu:
+A minimal state machine:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| ACCEPTED | Broker đã chấp nhận request và ghi operation |
-| IN_PROGRESS | Worker đang thực hiện |
-| SUCCEEDED | Thao tác đã hoàn tất và được xác minh |
-| FAILED | Thao tác thất bại, không thể tiếp tục tự động |
-| COMPENSATING | Broker đang chạy bước bù/cleanup sau lỗi |
+| ACCEPTED | Broker accepted the request and recorded the operation |
+| IN_PROGRESS | Worker is executing |
+| SUCCEEDED | Operation completed and was verified |
+| FAILED | Operation failed and cannot continue automatically |
+| COMPENSATING | Broker is running compensation/cleanup steps after a failure |
 
-Tên trạng thái nội bộ có thể khác các giá trị OSB API trả về. Broker cần ánh xạ trạng thái nội bộ thành state trong last_operation theo hợp đồng, ví dụ in progress, succeeded hoặc failed.
+Internal state names can differ from the values returned by the OSB API. The broker must map internal states to the state field in last_operation per the contract, such as in progress, succeeded, or failed.
 
 ### Transactional outbox
 
-Đối với xử lý nền, broker nên ghi bản ghi operation và outbox event trong cùng transaction database:
+For background processing, the broker should write the operation record and the outbox event in the same database transaction:
 
-1. Kiểm tra instance và điều kiện chấp nhận request.
-2. Tạo operation ở trạng thái ACCEPTED.
-3. Cập nhật instance sang PROVISIONING, UPDATING hoặc DEPROVISIONING.
-4. Ghi outbox event chứa operation ID.
-5. Commit transaction.
-6. Publisher chuyển event sang queue.
-7. Worker nhận event và thực hiện thao tác provider.
+1. Validate the instance and request acceptance conditions.
+2. Create the operation in ACCEPTED state.
+3. Update the instance to PROVISIONING, UPDATING, or DEPROVISIONING.
+4. Write an outbox event containing the operation ID.
+5. Commit the transaction.
+6. The publisher forwards the event to the queue.
+7. The worker receives the event and executes the provider operation.
 
-Thiết kế này tránh trường hợp database đã ghi operation nhưng lệnh vào queue bị mất. Publisher có thể gửi lặp; worker phải idempotent để một event được xử lý nhiều lần vẫn không tạo side effect trùng.
+This design prevents the case where the database records the operation but the queue command is lost. The publisher may send duplicates; the worker must be idempotent so processing an event multiple times does not create duplicate side effects.
 
-## 8. Idempotency khi Platform gửi lại request
+## 8. Idempotency when the Platform resends a request
 
-Một request có thể được gửi lại do Platform nhận timeout hoặc không nhận được response 202. Broker phải xác định request mới là retry của operation đã tồn tại hay là một yêu cầu khác.
+A request may be resent because the Platform timed out or missed the 202 response. The broker must determine whether the new request is a retry of an existing operation or a different request.
 
-Fingerprint có thể dựa trên:
+The fingerprint can be based on:
 
-- Platform ID và instance ID.
-- Loại thao tác: provision, update hoặc deprovision.
-- Service ID, plan ID và parameters đã chuẩn hóa.
-- Previous values hoặc version nguồn có ý nghĩa.
-- Các thuộc tính request ảnh hưởng tới kết quả.
+- Platform ID and instance ID.
+- Operation type: provision, update, or deprovision.
+- Service ID, plan ID, and normalized parameters.
+- Meaningful previous values or source version.
+- Request attributes that affect the outcome.
 
-Quy tắc xử lý:
+Handling rules:
 
-- Nếu cùng fingerprint và operation đang chạy, trả lại thông tin operation hiện có.
-- Nếu cùng fingerprint và operation đã thành công, trả kết quả idempotent theo hợp đồng.
-- Nếu cùng instance nhưng request có ý định khác khi operation đang chạy, trả lỗi conflict hoặc operation-in-progress phù hợp.
-- Nếu request trước đã bị từ chối bằng AsyncRequired, không có operation đang chạy; request retry với accepts_incomplete=true có thể tạo operation mới.
-- Nếu provider đã thực hiện side effect nhưng broker chưa lưu kết quả, reconcile provider state trước khi gọi lại.
+- If the fingerprint matches and the operation is running, return the existing operation details.
+- If the fingerprint matches and the operation already succeeded, return an idempotent result per the contract.
+- If the same instance receives a request with a different intent while an operation is running, return an appropriate conflict or operation-in-progress error.
+- If the previous request was rejected with AsyncRequired, there is no running operation; a retry with accepts_incomplete=true can create a new operation.
+- If the provider already performed side effects before the broker saved the result, reconcile provider state before calling again.
 
-Không dùng accepts_incomplete làm idempotency key. Query parameter chỉ biểu thị Platform chấp nhận xử lý nền; nó không nhận diện một request duy nhất.
+Do not use accepts_incomplete as an idempotency key. The query parameter only indicates that the Platform accepts background processing; it does not identify a unique request.
 
-## 9. Tích hợp trong Spring Cloud Open Service Broker
+## 9. Integration in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp request model và response model cho các thao tác service instance. Ứng dụng có thể đọc thông tin accepts-incomplete từ request object tương ứng, quyết định hoàn tất đồng bộ hay tạo asynchronous operation, sau đó trả response model cho framework ánh xạ sang HTTP.
+Spring Cloud Open Service Broker provides request models and response models for service instance operations. The application can read the accepts-incomplete flag from the corresponding request object, decide whether to complete synchronously or create an asynchronous operation, and return the response model for the framework to map to HTTP.
 
-Tên accessor và kiểu response có thể thay đổi theo phiên bản dependency. Hãy dùng API của phiên bản đang cài đặt; ví dụ dưới đây mô tả ý tưởng xử lý.
+Accessor names and response types may vary across dependency versions. Use the API of the installed version; the examples below illustrate the processing logic.
 
 ~~~java
 CreateServiceInstanceResponse createServiceInstance(
@@ -358,11 +358,11 @@ CreateServiceInstanceResponse createServiceInstance(
 }
 ~~~
 
-Đây là mã mô hình hóa, không khẳng định AsyncRequiredException là tên class có sẵn trong mọi phiên bản. Nếu framework cung cấp exception chuyên biệt cho AsyncRequired, hãy dùng exception đó để framework ánh xạ đúng HTTP 422 và error code. Nếu không, cấu hình exception handler theo contract OSB API.
+This is illustrative modeling code and does not claim AsyncRequiredException is the built-in class name in every version. If the framework provides a dedicated exception for AsyncRequired, use that exception so the framework maps HTTP 422 and the error code properly. Otherwise, configure an exception handler following the OSB API contract.
 
-### Áp dụng cho update và deprovision
+### Applying to update and deprovision
 
-Nguyên tắc tương tự được áp dụng cho update và deprovision:
+The same principle applies to update and deprovision:
 
 ~~~java
 if (updateRequiresAsync(command) && !request.isAcceptsIncomplete()) {
@@ -396,113 +396,113 @@ if (deprovisionRequiresAsync(command)) {
 return deprovisionSynchronously(command);
 ~~~
 
-Tên response builder và method cần được đối chiếu với đúng phiên bản Spring Cloud Open Service Broker. Điểm kiến trúc không thay đổi: kiểm tra chấp thuận trước khi tạo operation, lưu trạng thái bền vững, rồi mới trả async response.
+Response builder and method names should be verified against your exact version of Spring Cloud Open Service Broker. The architectural point remains unchanged: verify consent before creating an operation, persist state durably, and only then return an async response.
 
-### Tách policy khỏi provider adapter
+### Separating policy from the provider adapter
 
-ProvisioningPolicy hoặc UpdatePolicy quyết định một yêu cầu có thể hoàn tất đồng bộ hay cần background processing. Provider adapter cung cấp thông tin capability và thực thi lệnh, nhưng không nên tự ý bỏ qua chấp thuận của Platform.
+ProvisioningPolicy or UpdatePolicy decides whether a request can complete synchronously or requires background processing. The provider adapter supplies capability information and executes commands, but it should not bypass the Platform's consent on its own.
 
-Ví dụ:
+Example:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| OSB service implementation | Đọc request và accepts_incomplete |
-| Operation policy | Xác định thao tác có cần async không |
-| Application service | Tạo operation và điều phối lifecycle |
-| Repository/outbox | Lưu operation và công việc bền vững |
-| Worker | Thực hiện thao tác nền |
-| Provider adapter | Gọi Cloud API hoặc Kubernetes API |
-| Last operation service | Trả trạng thái cho Platform polling |
+| OSB service implementation | Read request and accepts_incomplete |
+| Operation policy | Determine whether the operation requires async |
+| Application service | Create operations and orchestrate lifecycle |
+| Repository/outbox | Persist operations and work durably |
+| Worker | Execute background tasks |
+| Provider adapter | Call Cloud API or Kubernetes API |
+| Last operation service | Return status for Platform polling |
 
-## 10. Xử lý lỗi và giới hạn vận hành
+## 10. Error handling and operational limits
 
-Broker cần phân biệt lỗi trước khi chấp nhận operation với lỗi xảy ra trong khi operation đang chạy.
+The broker must distinguish errors occurring before accepting an operation from errors occurring while the operation is running.
 
-| Thời điểm | Ví dụ | Cách phản hồi |
+| Timing | Example | How to respond |
 |---|---|---|
-| Trước khi nhận request | Thiếu header, sai JSON, không có quyền | HTTP 4xx tương ứng |
-| Trước khi thực hiện async | Cần async nhưng Platform chưa chấp thuận | 422 AsyncRequired |
-| Sau khi trả 202 | Provider timeout hoặc quota thay đổi | Cập nhật operation thành failed hoặc retry theo policy |
-| Trong cleanup/compensation | Xóa tài nguyên phụ thất bại | Giữ trạng thái cần reconcile và cảnh báo operator |
+| Before accepting request | Missing header, invalid JSON, unauthorized | Corresponding HTTP 4xx |
+| Before starting async | Async required but Platform has not consented | 422 AsyncRequired |
+| After returning 202 | Provider timeout or quota changed | Update operation to failed or retry per policy |
+| During cleanup/compensation | Deleting secondary resource fails | Keep state requiring reconciliation and alert operators |
 
-Sau khi đã trả 202, không thể thay response ban đầu bằng lỗi HTTP mới. Broker phải ghi lỗi vào operation và để Platform nhận kết quả qua last_operation. Description nên hữu ích nhưng không chứa stack trace, credential, SQL hoặc chi tiết hạ tầng nhạy cảm.
+Once 202 has been returned, the initial response cannot be replaced with a new HTTP error. The broker must record the error on the operation and let the Platform receive the result via last_operation. The description should be helpful without containing stack traces, credentials, SQL, or sensitive infrastructure details.
 
-Worker cần timeout, retry có giới hạn, backoff, circuit breaker và dead-letter handling phù hợp. Không retry vô hạn một lỗi cấu hình hoặc lỗi quyền. Khi retry, phải kiểm tra operation còn hiệu lực và instance chưa bị thao tác khác thay thế.
+Workers need appropriate timeouts, bounded retries, backoff, circuit breakers, and dead-letter handling. Do not retry configuration or permission errors indefinitely. When retrying, verify that the operation is still valid and the instance has not been superseded by another operation.
 
-## 11. Kiểm thử accepts_incomplete và AsyncRequired
+## 11. Testing accepts_incomplete and AsyncRequired
 
-Các test quan trọng phải xác nhận cả HTTP response lẫn việc broker có tạo side effect hay không.
+Key tests must verify both the HTTP response and whether the broker caused any side effects.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Không gửi accepts_incomplete, thao tác hoàn tất đồng bộ được | Trả response thành công đồng bộ |
-| Không gửi accepts_incomplete, thao tác bắt buộc async | 422 với error AsyncRequired |
-| Gửi accepts_incomplete=true, thao tác hoàn tất đồng bộ được | Có thể trả response thành công đồng bộ |
-| Gửi accepts_incomplete=true, thao tác cần async | 202 và operation reference |
-| Gửi accepts_incomplete=false, thao tác cần async | 422 AsyncRequired |
-| Query parameter sai định dạng | Request bị từ chối như request không hợp lệ |
-| Retry sau AsyncRequired với true | Tạo một operation hợp lệ, không có side effect từ lần bị từ chối |
-| Retry cùng request sau 202 | Không tạo operation hoặc tài nguyên trùng |
-| Polling operation | Trả đúng in progress/succeeded/failed |
-| Worker lỗi sau 202 | Lưu trạng thái failed và description đã chuẩn hóa |
-| Broker restart | Worker có thể tiếp tục từ operation/checkpoint đã lưu |
-| Hai request đồng thời | Không tạo hai operation xung đột cho cùng instance |
+| accepts_incomplete omitted, operation can complete synchronously | Return synchronous success response |
+| accepts_incomplete omitted, operation requires async | 422 with error AsyncRequired |
+| accepts_incomplete=true, operation can complete synchronously | May return synchronous success response |
+| accepts_incomplete=true, operation needs async | 202 and operation reference |
+| accepts_incomplete=false, operation needs async | 422 AsyncRequired |
+| Malformed query parameter | Request rejected as invalid request |
+| Retry after AsyncRequired with true | Creates one valid operation, no side effects from rejected attempt |
+| Retry same request after 202 | Does not create duplicate operation or resources |
+| Operation polling | Correctly returns in progress/succeeded/failed |
+| Worker fails after 202 | Persists failed status and sanitized description |
+| Broker restart | Worker can resume from saved operation/checkpoint |
+| Two concurrent requests | Does not create two conflicting operations for the same instance |
 
-### Kiểm tra không có side effect khi trả AsyncRequired
+### Verifying zero side effects when returning AsyncRequired
 
-Đây là test đặc biệt quan trọng:
+This is an especially important test:
 
-1. Gửi request provision không có accepts_incomplete=true.
-2. Mock policy/provider cho biết thao tác cần async.
-3. Xác nhận response là 422 và error là AsyncRequired.
-4. Xác nhận operation repository không có operation được chấp nhận.
-5. Xác nhận outbox không có event provision.
-6. Xác nhận provider adapter chưa tạo tài nguyên.
+1. Send a provision request without accepts_incomplete=true.
+2. Mock the policy/provider to indicate the operation requires async.
+3. Verify the response is 422 and the error is AsyncRequired.
+4. Verify the operation repository has no accepted operation.
+5. Verify the outbox has no provision event.
+6. Verify the provider adapter has not created any resource.
 
-Test này ngăn lỗi phổ biến: broker trả AsyncRequired nhưng worker vẫn chạy do event đã được gửi trước đó.
+This test prevents a common bug: the broker returns AsyncRequired while a worker still runs because an event was already emitted.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-### Coi accepts_incomplete=true là bắt buộc phải async
+### Treating accepts_incomplete=true as mandatory async
 
-Query parameter cho phép asynchronous operation, không yêu cầu broker luôn dùng worker. Nếu thao tác hoàn tất nhanh, response đồng bộ vẫn hợp lệ.
+The query parameter permits an asynchronous operation; it does not require the broker to always use a worker. If the operation finishes fast, a synchronous response is still valid.
 
-### Bắt đầu provision rồi mới trả AsyncRequired
+### Starting provisioning before returning AsyncRequired
 
-Điều này tạo side effect dù request đã bị từ chối. Hãy đánh giá khả năng xử lý trước khi tạo operation hoặc gọi provider.
+This creates side effects even though the request was rejected. Evaluate execution capability before creating an operation or calling the provider.
 
-### Trả 202 khi query parameter không có
+### Returning 202 when the query parameter is absent
 
-Platform có thể không polling và không biết công việc vẫn chạy. Khi async bắt buộc nhưng chưa được chấp thuận, trả 422 AsyncRequired.
+The Platform may not poll and will not know work is still running. When async is required but not consented to, return 422 AsyncRequired.
 
-### Chỉ lưu operation trong memory
+### Storing operations only in memory
 
-Broker có nhiều replica hoặc có thể restart. Operation phải được lưu bền vững để last_operation hoạt động nhất quán.
+The broker may have multiple replicas or restart. Operations must be persisted durably so last_operation behaves consistently.
 
-### Dùng AsyncRequired cho mọi lỗi xử lý chậm
+### Using AsyncRequired for all slow-processing errors
 
-Chỉ dùng error này khi thao tác thực sự cần asynchronous operation và Platform chưa chấp thuận. Provider lỗi, quota hết hoặc request sai phải được phân loại theo nguyên nhân thực tế.
+Only use this error when the operation genuinely requires an asynchronous operation and the Platform has not consented. Provider errors, exhausted quotas, or bad requests must be classified by their actual root cause.
 
-### Nhầm reactive với asynchronous operation của OSB
+### Confusing reactive with OSB asynchronous operations
 
-Mono hoặc CompletableFuture có thể giúp HTTP request không chặn thread, nhưng nếu response chỉ được trả sau khi tác vụ hoàn tất thì đó vẫn là xử lý đồng bộ theo hợp đồng OSB. Async operation yêu cầu response ban đầu kết thúc trong khi công việc vẫn tiếp tục và có thể được truy vấn.
+Mono or CompletableFuture can prevent an HTTP request from blocking a thread, but if the response is only returned after the task completes, it is still synchronous processing under the OSB contract. An async operation requires the initial response to conclude while work continues and can be polled.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Xác định các endpoint vòng đời instance hỗ trợ asynchronous operation.
-- [ ] Đọc accepts_incomplete từ request model của đúng phiên bản framework.
-- [ ] Xem thiếu hoặc false là Platform chưa chấp thuận async.
-- [ ] Hoàn tất đồng bộ nếu có thể và trả response thành công bình thường.
-- [ ] Nếu cần async mà chưa được chấp thuận, trả 422 với error AsyncRequired.
-- [ ] Không tạo tài nguyên, operation hoặc queue event trước khi trả AsyncRequired.
-- [ ] Nếu Platform chấp thuận async, lưu operation và outbox trước khi trả 202.
-- [ ] Cung cấp operation reference và endpoint last_operation nhất quán.
-- [ ] Lưu trạng thái operation bền vững, hỗ trợ polling qua nhiều replica.
-- [ ] Retry và worker delivery phải idempotent.
-- [ ] Chuẩn hóa lỗi sau 202 thành trạng thái operation failed.
-- [ ] Có test xác nhận AsyncRequired không gây side effect.
-- [ ] Không nhầm reactive execution với OSB asynchronous operation.
+- [ ] Identify instance lifecycle endpoints that support asynchronous operations.
+- [ ] Read accepts_incomplete from the request model of the exact framework version.
+- [ ] Treat missing or false as the Platform not consenting to async.
+- [ ] Complete synchronously when possible and return a normal success response.
+- [ ] If async is required without consent, return 422 with error AsyncRequired.
+- [ ] Do not create resources, operations, or queue events before returning AsyncRequired.
+- [ ] If the Platform consents to async, persist the operation and outbox before returning 202.
+- [ ] Provide consistent operation references and last_operation endpoint.
+- [ ] Persist operation state durably to support polling across multiple replicas.
+- [ ] Ensure retries and worker deliveries are idempotent.
+- [ ] Normalize post-202 failures into failed operation state.
+- [ ] Include tests confirming AsyncRequired produces no side effects.
+- [ ] Do not confuse reactive execution with OSB asynchronous operations.
 
-## Kết luận
+## Conclusion
 
-accepts_incomplete=true là cách Platform cho broker biết rằng nó chấp nhận thao tác vòng đời service instance tiếp tục chạy sau response HTTP ban đầu. Broker nên xử lý đồng bộ khi có thể; khi thao tác bắt buộc chạy nền mà Platform chưa chấp thuận, broker phải trả 422 Unprocessable Entity với error AsyncRequired và không để lại side effect. Khi Platform gửi lại request với accepts_incomplete=true, broker có thể tạo operation bền vững, trả 202 Accepted và cung cấp trạng thái qua last_operation. Tôn trọng ranh giới chấp thuận này giúp service broker tránh công việc chạy ngầm ngoài dự kiến, đồng thời giữ retry, idempotency và trạng thái giữa Platform, Spring Cloud và provider nhất quán.
+accepts_incomplete=true is how the Platform informs the broker that it accepts a service instance lifecycle operation continuing after the initial HTTP response. The broker should process synchronously when possible; when background execution is required and the Platform has not consented, the broker must return 422 Unprocessable Entity with error AsyncRequired and leave no side effects. When the Platform resends the request with accepts_incomplete=true, the broker can create a persistent operation, return 202 Accepted, and expose status via last_operation. Respecting this consent boundary helps the service broker avoid unexpected background work while keeping retries, idempotency, and state consistent across the Platform, Spring Cloud, and the provider.

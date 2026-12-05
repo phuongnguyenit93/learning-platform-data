@@ -1,88 +1,88 @@
-# Pagination cache trong Spring HATEOAS
+# Pagination caching in Spring HATEOAS
 
-API phân trang thường được gọi lặp lại với cùng bộ lọc, thứ tự sắp xếp và số trang. Nếu mỗi request đều truy vấn database, dựng DTO, tạo link hypermedia và serialize HAL từ đầu, collection lớn có thể tạo tải đáng kể. Cache giúp giảm chi phí này, nhưng cache response phân trang cần được thiết kế cẩn thận vì mỗi trang là một phần của cùng collection và có thể thay đổi khi bản ghi được thêm, sửa hoặc xóa.
+Paginated APIs are frequently called repeatedly with the same filters, sort order, and page number. If every request queries the database, builds DTOs, constructs hypermedia links, and serializes HAL from scratch, large collections can generate significant load. Caching helps reduce this cost, but caching paginated responses must be designed carefully because every page is a slice of the same collection and can shift when records are added, updated, or deleted.
 
-Trong Spring HATEOAS, một page response không chỉ chứa item. Nó còn có page metadata, self/next/prev links, filter và sort context, có thể có link tùy quyền người dùng. Vì vậy, cache cần phân biệt chính xác từng truy vấn và không được tái sử dụng representation có link hoặc dữ liệu của người dùng khác. Bài này trình bày cách cache dữ liệu phân trang ở tầng ứng dụng, dùng HTTP caching với ETag và Cache-Control, quản lý invalidation, xử lý link bị cũ và kiểm thử các trường hợp quan trọng.
+In Spring HATEOAS, a page response does not only contain items. It also contains page metadata, self/next/prev links, filter and sort context, and possibly links dependent on user permissions. Therefore, caching must accurately distinguish each query and must never reuse representations containing another user's links or data. This lesson covers caching paginated data at the application layer, using HTTP caching with ETag and Cache-Control, managing invalidation, handling stale links, and testing critical cases.
 
-## 1. Vì sao cần cache pagination?
+## 1. Why cache pagination?
 
-Giả sử endpoint GET /orders hỗ trợ page, size, sort và filter status. Một màn hình quản trị có thể tải trang đầu nhiều lần khi người dùng quay lại, refresh hoặc mở cùng danh sách ở nhiều tab. Các request giống nhau có thể tạo ra cùng kết quả trong một khoảng thời gian ngắn.
+Suppose the endpoint GET /orders supports page, size, sort, and a status filter. An admin screen may load the first page repeatedly as users navigate back, refresh, or open the same list in multiple tabs. Identical requests may produce the same results over a short period.
 
-Không cache, mỗi request có thể thực hiện:
+Without caching, every request may perform:
 
-1. Kiểm tra quyền truy cập và phạm vi tenant.
-2. Chạy truy vấn lọc và sắp xếp.
-3. Đếm tổng số bản ghi để tạo page metadata.
-4. Chuyển entity thành DTO.
-5. Tạo link cho collection và từng item.
-6. Serialize PagedModel thành HAL JSON.
+1. Access permission and tenant scope checks.
+2. Filtering and sorting queries.
+3. Counting total records to build page metadata.
+4. Mapping entities to DTOs.
+5. Generating links for the collection and each item.
+6. Serializing PagedModel into HAL JSON.
 
-Cache đúng vị trí giúp giảm truy vấn lặp, giảm CPU serialize và cải thiện độ trễ. Tuy nhiên, dữ liệu phân trang nhạy với thay đổi collection: thêm một đơn mới có thể đẩy item cuối trang 0 sang trang 1, làm thay đổi cả hai trang và các metadata liên quan.
+Well-placed caching reduces repeated queries, lowers serialization CPU, and improves latency. However, paginated data is sensitive to collection mutations: adding a new order can push the last item on page 0 onto page 1, changing both pages and their associated metadata.
 
-## 2. Phân biệt application cache và HTTP cache
+## 2. Distinguishing application cache and HTTP cache
 
-Có hai lớp cache thường gặp:
+Two caching layers are commonly encountered:
 
-| Lớp cache | Cache gì? | Nằm ở đâu? | Ví dụ |
+| Cache layer | What is cached? | Where does it live? | Example |
 | --- | --- | --- | --- |
-| Application cache | Kết quả truy vấn hoặc DTO của một trang | Trong service, Caffeine, Redis hoặc cache provider khác | Page<OrderSummary> cho tenant A, status PENDING, page 0. |
-| HTTP cache | HTTP representation cùng validator và freshness metadata | Browser, reverse proxy hoặc CDN theo chính sách | HAL response cho URI /orders?page=0&size=20. |
+| Application cache | Query results or DTOs for a page | Inside the service, Caffeine, Redis, or another cache provider | Page<OrderSummary> for tenant A, status PENDING, page 0. |
+| HTTP cache | HTTP representation with validators and freshness metadata | Browser, reverse proxy, or CDN according to policy | HAL response for URI /orders?page=0&size=20. |
 
-Application cache giảm công việc ở server trước khi tạo response. HTTP cache có thể tránh request tới origin trong thời gian response còn fresh; conditional request có thể giúp client nhận 304 Not Modified khi nội dung chưa đổi.
+Application caching reduces server-side work before building the response. HTTP caching can avoid requests to the origin while a response remains fresh; conditional requests allow clients to receive 304 Not Modified when content has not changed.
 
-Hai lớp có thể dùng đồng thời. Ví dụ application cache giữ Page<OrderSummary>, controller dựng PagedModel và link theo request hiện tại, sau đó HTTP layer trả ETag và Cache-Control. Không nên mặc định cache một PagedModel hoàn chỉnh là lựa chọn tốt nhất; representation có thể chứa absolute URI, link phụ thuộc người dùng hoặc metadata theo request.
+Both layers can be used together. For example, an application cache holds Page<OrderSummary>, the controller builds PagedModel and links for the current request, and the HTTP layer returns ETag and Cache-Control. Do not assume caching a complete PagedModel is always best; the representation may contain absolute URIs, user-dependent links, or request-specific metadata.
 
-## 3. Cache key phải nhận diện đầy đủ một trang
+## 3. Cache keys must fully identify a page
 
-Cache key là điều kiện quan trọng nhất. Hai request chỉ được dùng chung cache entry nếu chúng có cùng phạm vi dữ liệu và cùng cách trình bày kết quả.
+The cache key is the most critical requirement. Two requests may share a cache entry only if they share the exact same data scope and result presentation.
 
-Với endpoint phân trang, key thường cần bao gồm:
+For a paginated endpoint, the key typically needs to include:
 
 - Page number.
 - Page size.
-- Sort fields, directions và thứ tự ưu tiên.
-- Tất cả filter ảnh hưởng tới kết quả.
-- Tenant hoặc phạm vi dữ liệu của principal nếu dữ liệu bị phân vùng.
-- Locale nếu nội dung trả về phụ thuộc ngôn ngữ.
-- Version/profile nếu representation khác nhau theo version.
+- Sort fields, directions, and precedence order.
+- All filters affecting the result.
+- Tenant or principal data scope if data is partitioned.
+- Locale if returned content depends on language.
+- Version/profile if the representation varies by version.
 
-Ví dụ hai request sau không được dùng chung cache entry:
+For example, these two requests must never share a cache entry:
 
 ~~~http
 GET /orders?status=PENDING&page=0&size=20&sort=createdAt,desc
 GET /orders?status=SHIPPED&page=0&size=20&sort=createdAt,desc
 ~~~
 
-Chúng có cùng page và size nhưng tập dữ liệu khác nhau. Tương tự, page 0 và page 1, size 20 và size 50, hoặc sort ASC và DESC đều cần key riêng.
+They have the same page and size but different datasets. Similarly, page 0 vs. page 1, size 20 vs. size 50, or sort ASC vs. DESC all require distinct keys.
 
-Với HTTP cache, URI đầy đủ bao gồm query string thường là một phần của cache key. Với application cache, bạn phải tự xây key hoặc dùng KeyGenerator để tránh bỏ sót filter hay tenant.
+With HTTP caching, the full URI including the query string is typically part of the cache key. With application caching, you must construct the key yourself or use a KeyGenerator to avoid omitting filters or tenant scope.
 
-## 4. Chuẩn hóa sort và filter trước khi tạo key
+## 4. Canonicalizing sort and filters before building keys
 
-Hai request có thể mang cùng semantics nhưng query parameter được sắp xếp theo thứ tự khác nhau. Ví dụ:
+Two requests can have identical semantics while ordering query parameters differently. For example:
 
 ~~~http
 GET /orders?status=PENDING&customerId=c-7&page=0
 GET /orders?customerId=c-7&page=0&status=PENDING
 ~~~
 
-HTTP cache có thể xem hai URI khác nhau là hai cache key khác nhau. Đây không phải lỗi correctness, nhưng có thể làm giảm cache hit rate. Application cache có thể chuẩn hóa filter thành một key object với field cố định.
+HTTP caches may treat two distinct URIs as two different cache keys. This is not a correctness bug, though it can reduce cache hit rates. Application caches can normalize filters into a key object with fixed fields.
 
-Sort cũng cần được canonicalize theo đúng thứ tự sort thực tế. Không được sắp xếp lại danh sách sort order tùy tiện vì:
+Sort criteria must also be canonicalized in their actual priority order. Do not arbitrarily reorder the list of sort orders because:
 
 ~~~text
 sort=createdAt,desc&sort=id,asc
 ~~~
 
-không tương đương với thứ tự ưu tiên ngược lại.
+is not equivalent to the reverse priority order.
 
-Hãy chuẩn hóa giá trị mặc định trước khi tạo key. Ví dụ request không truyền size và request truyền size bằng default có thể được xem là cùng truy vấn nếu resolver thực sự áp dụng cùng page size. Đừng chuẩn hóa trước khi áp dụng chính sách pageable vì default và maximum size có thể thay đổi kết quả.
+Normalize default values before creating keys. For example, a request omitting size and a request passing size equal to the default can be treated as the same query if the resolver applies the exact same page size. Do not normalize before applying pageable policies, because default and maximum sizes can change the result.
 
-## 5. Cache kết quả trang ở tầng service
+## 5. Caching page results at the service layer
 
-Một cách phổ biến là cache Page<DTO> hoặc một cấu trúc dữ liệu bất biến ở tầng service. Controller tiếp tục tạo PagedModel cho mỗi request.
+A common approach is caching Page<DTO> or an immutable data structure at the service layer. The controller continues assembling PagedModel per request.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -108,9 +108,9 @@ class OrderQueryService {
 }
 ~~~
 
-Ví dụ dùng key dạng chuỗi để làm rõ các thành phần. Với nhiều filter, nên tạo một key object hoặc KeyGenerator riêng để tránh SpEL dài và bảo đảm canonicalization nhất quán. Sort phải được biểu diễn theo thứ tự ưu tiên, không chỉ lấy một thuộc tính sort đầu tiên.
+The example uses a string key to illustrate the components. When many filters exist, create a dedicated key object or custom KeyGenerator to avoid long SpEL expressions and ensure consistent canonicalization. Sort must be represented in priority order rather than taking only the first sort property.
 
-Bật cache annotation:
+Enable caching annotations:
 
 ~~~java
 @Configuration
@@ -119,30 +119,30 @@ class CacheConfiguration {
 }
 ~~~
 
-Ứng dụng cũng cần cấu hình cache provider như Caffeine hoặc Redis. Không dùng cache mặc định trong production mà không xác định giới hạn dung lượng, TTL, serialization và chiến lược eviction.
+The application also needs a configured cache provider such as Caffeine or Redis. Do not use a default in-memory cache in production without defining capacity limits, TTL, serialization, and an eviction strategy.
 
-## 6. Không bỏ tenant và authorization scope khỏi cache key
+## 6. Never omit tenant and authorization scope from cache keys
 
-Nếu cùng một URI có thể trả dữ liệu khác nhau theo tenant hoặc người dùng, cache key phải tách các phạm vi đó. Ví dụ tenant A và tenant B cùng gọi page 0, status PENDING; kết quả của họ không được chia sẻ.
+If the same URI can return different data depending on tenant or user, the cache key must separate those scopes. For instance, tenant A and tenant B both request page 0 with status PENDING; their results must never be shared.
 
-Không lấy tenantId trực tiếp từ query parameter do client tự gửi rồi tin tưởng nó. Server cần xác định tenant từ principal hoặc authorization context, sau đó đưa tenant đã được xác thực vào truy vấn và cache key.
+Never take tenantId directly from a client-supplied query parameter and trust it. The server must resolve the tenant from the principal or authorization context, then pass the authenticated tenant into both the query and the cache key.
 
-Nếu trong cùng một tenant, dữ liệu truy vấn còn bị giới hạn theo người dùng hoặc nhóm quyền, key cần thêm user ID/security scope tương ứng. Ví dụ có thể mở rộng key thành tenantId + principalId + filter + pageable. Không cần thêm principalId nếu mọi người trong tenant thực sự nhận cùng một tập dữ liệu; chỉ đưa vào key những yếu tố làm kết quả cache khác nhau.
+If query data within the same tenant is further restricted by user or permission group, the key must also include the corresponding user ID/security scope. For instance, you can extend the key to tenantId + principalId + filter + pageable. You do not need principalId if everyone within the tenant genuinely receives the same dataset; include in the key only the factors that make cached results differ.
 
-Với representation chứa link theo quyền, cần cẩn thận hơn nữa. Hai người dùng có thể đọc cùng dữ liệu nhưng có quyền thao tác khác nhau, dẫn tới một người có link cancel còn người kia không có. Cache chung PagedModel có thể làm lộ link thao tác hoặc ẩn nhầm link.
+For representations containing permission-dependent links, take even greater care. Two users may read the same data while having different action permissions, causing one to see a cancel link while the other does not. Sharing a cached PagedModel can leak action links or mistakenly hide links.
 
-Các lựa chọn an toàn:
+Safe options:
 
-- Cache dữ liệu trang đã được giới hạn theo tenant và quyền đọc.
-- Tạo link/affordance theo principal của request sau khi lấy dữ liệu cache.
-- Cache riêng representation theo security scope nếu thực sự cần.
-- Dùng Cache-Control private hoặc no-store cho response cá nhân hóa.
+- Cache page data already scoped to the tenant and read permissions.
+- Build links/affordances for the request's principal after retrieving cached data.
+- Cache representations separately per security scope if truly needed.
+- Use Cache-Control private or no-store for personalized responses.
 
-Không bao giờ dùng cache shared/public cho response chứa dữ liệu riêng tư hoặc action link khác nhau theo người dùng.
+Never use shared/public caches for responses containing private data or user-dependent action links.
 
-## 7. Tạo PagedModel sau khi lấy page từ cache
+## 7. Building PagedModel after retrieving a page from cache
 
-Spring HATEOAS có thể dùng PagedResourcesAssembler để chuyển Spring Data Page thành PagedModel. Cách này giúp giữ page metadata và pagination links nhất quán.
+Spring HATEOAS can use PagedResourcesAssembler to convert a Spring Data Page into a PagedModel. This keeps page metadata and pagination links consistent.
 
 ~~~java
 @RestController
@@ -168,98 +168,98 @@ class OrderController {
 }
 ~~~
 
-Ví dụ dùng TenantProvider để lấy tenant từ security context hoặc một TenantContext đã được xác thực. Không nhận tenantId tùy ý từ query parameter rồi dùng nó làm phạm vi truy vấn hoặc cache key.
+The example uses TenantProvider to obtain the tenant from the security context or an authenticated TenantContext. Never accept an arbitrary tenantId from a query parameter and use it as the query or cache key scope.
 
-Assembler tạo item model và link dựa trên request hiện tại. Nhờ vậy, cache giữ phần dữ liệu ổn định, còn self/next/prev links được tạo lại theo mapping và request context hiện tại.
+The assembler builds item models and links based on the current request. As a result, the cache holds stable data while self/next/prev links are regenerated from the current mapping and request context.
 
-## 8. Khi nào nên cache toàn bộ HAL representation?
+## 8. When should you cache the entire HAL representation?
 
-Cache nguyên response HAL có thể hữu ích khi representation công khai, giống nhau cho mọi client và có chi phí serialize lớn. Tuy nhiên, nó mang theo nhiều yếu tố cần xem xét:
+Caching the entire HAL response can be worthwhile when the representation is public, identical for all clients, and expensive to serialize. However, it brings several factors to consider:
 
-- Self link có thể chứa host, scheme hoặc context path theo request.
-- Pagination links có thể mang filter, sort và query parameter.
-- Affordance có thể thay đổi theo role hoặc trạng thái nghiệp vụ.
-- Link association có thể phụ thuộc cấu hình hoặc quyền.
-- Content negotiation có thể tạo representation HAL và JSON khác nhau.
-- Locale hoặc profile có thể làm payload khác nhau.
+- Self links may embed the request's host, scheme, or context path.
+- Pagination links may carry filters, sorts, and query parameters.
+- Affordances may vary by role or business state.
+- Association links may depend on configuration or permissions.
+- Content negotiation may produce different HAL and JSON representations.
+- Locale or profile may alter the payload.
 
-Nếu cache cả PagedModel, cache key phải nhận diện mọi yếu tố làm response thay đổi. Nếu không, response được tạo cho request trước có thể chứa link sai host, sai query, sai quyền hoặc sai media type.
+If you cache the whole PagedModel, the cache key must capture every factor that changes the response. Otherwise, a response generated for an earlier request could contain the wrong host, query, permissions, or media type in its links.
 
-Với API cá nhân hóa, ưu tiên cache page data rồi tạo hypermedia controls theo request. Nếu vẫn cache toàn bộ representation, hãy giới hạn cache theo security scope và kiểm thử response của các principal khác nhau.
+For personalized APIs, prefer caching page data and building hypermedia controls per request. If you still cache complete representations, partition the cache by security scope and test responses across different principals.
 
-## 9. HTTP Cache-Control cho response phân trang
+## 9. HTTP Cache-Control for paginated responses
 
-Cache-Control xác định response có thể được lưu ở đâu và khi nào cần revalidate.
+Cache-Control defines where a response may be stored and when it must be revalidated.
 
-| Directive | Ý nghĩa | Trường hợp dùng |
+| Directive | Meaning | Use case |
 | --- | --- | --- |
-| public | Shared cache có thể lưu response nếu các điều kiện khác cho phép. | Collection công khai, giống nhau cho mọi người. |
-| private | Chỉ private cache như browser được lưu response. | Dữ liệu theo người dùng đã đăng nhập. |
-| max-age=N | Response được xem là fresh trong N giây. | Dữ liệu có thể chấp nhận độ trễ cập nhật ngắn. |
-| s-maxage=N | Freshness lifetime cho shared cache. | CDN/reverse proxy có chính sách riêng. |
-| no-cache | Có thể lưu nhưng phải revalidate trước khi dùng lại. | Dữ liệu cần kiểm tra validator mỗi lần. |
-| no-store | Không được lưu response. | Dữ liệu nhạy cảm hoặc không muốn lưu trên cache. |
-| must-revalidate | Khi hết hạn, cache phải revalidate trước khi dùng lại. | Không được dùng response stale tùy tiện. |
+| public | Shared caches may store the response if other conditions allow. | Public collections identical for everyone. |
+| private | Only private caches such as browsers may store the response. | Data scoped to an authenticated user. |
+| max-age=N | Response is considered fresh for N seconds. | Data that tolerates short update delays. |
+| s-maxage=N | Freshness lifetime for shared caches. | CDNs/reverse proxies with separate policies. |
+| no-cache | May be stored, but must revalidate before reuse. | Data requiring validator checks every time. |
+| no-store | Must not be stored. | Sensitive data or responses that must not be cached. |
+| must-revalidate | Once expired, caches must revalidate before reuse. | Must not serve stale responses arbitrarily. |
 
-no-cache không có nghĩa là không lưu; directive đó yêu cầu kiểm tra lại trước khi tái sử dụng. no-store mới yêu cầu không lưu response.
+no-cache does not mean do not store; it requires revalidation before reuse. no-store is what forbids storing the response.
 
-Ví dụ response public:
+Example public response:
 
 ~~~http
 Cache-Control: public, max-age=30, s-maxage=60
 ~~~
 
-Ví dụ response riêng tư cần revalidate:
+Example private response requiring revalidation:
 
 ~~~http
 Cache-Control: private, no-cache
 ~~~
 
-Ví dụ response nhạy cảm:
+Example sensitive response:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-Chọn freshness theo mức độ thay đổi dữ liệu và yêu cầu nghiệp vụ. Trang báo cáo công khai có thể cache lâu hơn danh sách đơn hàng đang được cập nhật liên tục.
+Choose freshness based on how rapidly the data changes and business requirements. A public report page can be cached longer than an actively updated order list.
 
-## 10. Vary và content negotiation
+## 10. Vary and content negotiation
 
-Nếu cùng URI có thể trả HAL hoặc representation khác tùy Accept header, cache cần phân biệt các biến thể. Response nên có:
+If the same URI can return HAL or another representation depending on the Accept header, caches must distinguish those variants. The response should include:
 
 ~~~http
 Vary: Accept
 ~~~
 
-Nếu payload phụ thuộc ngôn ngữ, có thể cần Vary: Accept-Language. Nếu representation phụ thuộc header version như X-API-Version, cache phải phân biệt header đó, thường qua Vary tương ứng hoặc cấu hình cache key riêng.
+If the payload depends on language, Vary: Accept-Language may be required. If the representation depends on a version header such as X-API-Version, caches must distinguish that header as well, usually through Vary or dedicated cache key configuration.
 
-Không thêm Vary cho mọi header một cách máy móc vì có thể làm giảm cache hit rate. Chỉ khai báo những request header thực sự ảnh hưởng representation.
+Do not add Vary for every header mechanically, as that reduces cache hit rates. Declare only the request headers that genuinely affect the representation.
 
-Với response cá nhân hóa theo Authorization, ưu tiên Cache-Control private hoặc no-store. Không cho rằng chỉ thêm Vary: Authorization đã đủ để bảo vệ mọi shared cache; phải tuân theo semantics HTTP caching và cấu hình proxy/CDN.
+For responses personalized by Authorization, prefer Cache-Control private or no-store. Do not assume adding Vary: Authorization alone suffices to protect every shared cache; follow HTTP caching semantics and proxy/CDN behavior.
 
-## 11. ETag cho từng trang
+## 11. ETag per page
 
-ETag là validator nhận diện một phiên bản representation. Client lưu ETag nhận được và gửi lại trong If-None-Match khi request cùng resource. Nếu representation chưa thay đổi, server có thể trả 304 Not Modified mà không gửi lại body.
+ETag is a validator identifying a version of a representation. The client stores the received ETag and sends it back in If-None-Match when requesting the same resource. If the representation has not changed, the server can return 304 Not Modified without resending the body.
 
-Với pagination, mỗi URI truy vấn là một representation riêng. ETag của:
+With pagination, each query URI is a distinct representation. The ETag of:
 
 ~~~text
 /orders?page=0&size=20&sort=createdAt,desc
 ~~~
 
-không nên được dùng lại cho:
+must not be reused for:
 
 ~~~text
 /orders?page=1&size=20&sort=createdAt,desc
 ~~~
 
-ETag cần phản ánh nội dung và metadata của trang tương ứng. Nếu response có absolute links, embedded data, page totals hoặc affordance theo quyền, các yếu tố đó có thể làm representation thay đổi và cần được tính vào validator.
+The ETag must reflect the content and metadata of the corresponding page. If the response includes absolute links, embedded data, page totals, or permission-based affordances, those elements can alter the representation and must be included in the validator.
 
-Một ETag mạnh thường nhận diện chính xác representation bytes; weak ETag có thể dùng khi chỉ cần so sánh tương đương về ngữ nghĩa. Đừng tạo ETag từ Object.hashCode() không ổn định hoặc chỉ từ page number. Có thể dùng digest của serialized representation hoặc một collection revision/version đáng tin cậy.
+A strong ETag typically identifies exact representation bytes; a weak ETag can be used when only semantic equivalence is needed. Never generate ETags from an unstable Object.hashCode() or from the page number alone. Use a digest of the serialized representation or a reliable collection revision/version.
 
-## 12. Conditional GET và 304 Not Modified
+## 12. Conditional GET and 304 Not Modified
 
-Luồng conditional GET:
+Conditional GET flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -267,28 +267,28 @@ sequenceDiagram
     participant S as Spring MVC API
     participant D as Data source/cache
     C->>S: GET /orders?page=0
-    S->>D: Lấy dữ liệu trang và revision
+    S->>D: Fetch page data and revision
     D-->>S: Page + revision
     S-->>C: 200 HAL + ETag
-    Note over C: Lưu response và ETag
+    Note over C: Store response and ETag
     C->>S: GET /orders?page=0 + If-None-Match
-    S->>D: Kiểm tra revision hiện tại
-    D-->>S: Revision không đổi
+    S->>D: Check current revision
+    D-->>S: Revision unchanged
     S-->>C: 304 Not Modified
-    Note over C: Dùng lại body đã cache
+    Note over C: Reuse cached body
 ~~~
 
-Khi ETag còn hợp lệ, server trả 304 và client dùng body đã lưu. Response 304 không gửi lại PagedModel. Nếu dữ liệu trang thay đổi, server trả 200 với representation và ETag mới.
+When the ETag is still valid, the server returns 304 and the client uses its stored body. A 304 response does not resend the PagedModel. If page data changes, the server returns 200 with the new representation and ETag.
 
-Để conditional GET tiết kiệm được chi phí database, server cần xác định validator trước khi tải toàn bộ page. Nếu ETag chỉ được tính sau khi truy vấn và serialize toàn bộ response, client vẫn tiết kiệm băng thông nhưng server chưa tiết kiệm được toàn bộ công việc.
+For conditional GETs to save database cost, the server must determine the validator before loading the entire page. If the ETag is only computed after querying and serializing the entire response, the client still saves bandwidth, but the server has not avoided the full work.
 
-## 13. Dùng ShallowEtagHeaderFilter
+## 13. Using ShallowEtagHeaderFilter
 
-Spring Framework cung cấp ShallowEtagHeaderFilter để tính ETag từ nội dung response và hỗ trợ conditional GET. Đây là cách nhanh để thêm validator cho response MVC mà không tự xây thuật toán hash.
+Spring Framework provides ShallowEtagHeaderFilter to compute ETags from response content and support conditional GETs. It is a quick way to add validators to MVC responses without implementing custom hashing logic.
 
-Filter đọc nội dung response được render rồi tính ETag. Vì vậy, nó có thể giảm băng thông khi client nhận 304, nhưng controller, service và serialization vẫn có thể đã chạy trước khi filter xác định response không đổi. Với endpoint phân trang truy vấn đắt, validator dựa trên revision/version trước khi dựng body có thể hiệu quả hơn.
+The filter reads the rendered response content and computes an ETag. Consequently, it reduces bandwidth when clients receive 304, but the controller, service, and serialization may already have executed before the filter determines the response is unchanged. For paginated endpoints with expensive queries, a pre-body validator based on revision/version can be more efficient.
 
-Ví dụ đăng ký filter:
+Example filter registration:
 
 ~~~java
 @Bean
@@ -300,46 +300,46 @@ FilterRegistrationBean<ShallowEtagHeaderFilter> shallowEtagFilter() {
 }
 ~~~
 
-Kiểm tra cấu hình thực tế để bảo đảm filter được đăng ký đúng một lần và không xung đột với filter khác. Nếu dùng filter cho response có nội dung lớn, hãy cân nhắc chi phí buffering response body.
+Verify your actual configuration to ensure the filter is registered exactly once and does not conflict with other filters. If using the filter for large responses, consider the cost of buffering the response body.
 
-## 14. Last-Modified và collection revision
+## 14. Last-Modified and collection revisions
 
-Last-Modified là validator dựa trên thời điểm sửa đổi. Với item resource, trường updatedAt có thể phù hợp. Với một trang collection, chỉ lấy updatedAt lớn nhất của các item hiện đang ở trang có thể sai:
+Last-Modified is a validator based on modification time. For an item resource, an updatedAt field may work well. For a collection page, taking only the maximum updatedAt among items currently on that page can be wrong:
 
-- Một item bị xóa sẽ không còn để tính thời điểm sửa đổi.
-- Một item mới được thêm có thể đẩy item khác sang trang.
-- Một thay đổi filter hoặc association có thể làm kết quả thay đổi.
-- Page total có thể thay đổi dù item trong trang không đổi.
+- A deleted item is no longer present to contribute its modification time.
+- A newly inserted item can shift another item onto the page.
+- A filter or association change can alter the result.
+- Page totals can change even if items on the page stay the same.
 
-Vì vậy, trang phân trang thường cần collection revision hoặc một timestamp phản ánh mọi thay đổi có thể ảnh hưởng truy vấn. Ví dụ tenant có một orderCatalogVersion tăng sau mỗi thao tác create/update/delete liên quan.
+Therefore, paginated pages usually need a collection revision or a timestamp reflecting every change that can affect the query. For instance, a tenant can maintain an orderCatalogVersion that increments after every related create/update/delete operation.
 
-Khi tính Last-Modified, phải bảo đảm độ phân giải thời gian phù hợp. HTTP date thường có độ phân giải giây; nhiều thay đổi trong cùng một giây có thể khiến validator không phân biệt được. ETag thường phù hợp hơn khi cần nhận diện chính xác nhiều phiên bản liên tiếp.
+When computing Last-Modified, ensure appropriate time resolution. HTTP dates typically have one-second resolution; multiple changes within the same second can make the validator unable to distinguish them. ETag is usually a better fit when multiple consecutive versions must be distinguished accurately.
 
-## 15. Invalidation khi collection thay đổi
+## 15. Invalidation when the collection changes
 
-Cache pagination dễ bị stale sau các thao tác ghi:
+Pagination caches easily become stale after write operations:
 
-| Thay đổi | Cache entry có thể bị ảnh hưởng |
+| Change | Potentially affected cache entries |
 | --- | --- |
-| Tạo đơn hàng | Trang đầu, các trang sau do item bị dịch chuyển, totalElements và totalPages. |
-| Xóa đơn hàng | Các trang tại và sau vị trí item bị xóa, page totals. |
-| Đổi trạng thái | Các trang của filter trạng thái cũ và mới. |
-| Đổi khách hàng/tenant association | Các trang lọc theo customer hoặc tenant liên quan. |
-| Đổi trường sort | Thứ tự và ranh giới trang có thể thay đổi. |
-| Thay đổi quyền | Representation có link/affordance phụ thuộc quyền. |
+| Create order | First page, subsequent pages due to item shifting, totalElements, and totalPages. |
+| Delete order | Pages at and after the deleted item's position, page totals. |
+| Change status | Pages for both the old and new status filters. |
+| Change customer/tenant association | Pages filtered by the affected customer or tenant. |
+| Change sort fields | Ordering and page boundaries may change. |
+| Change permissions | Representations with permission-dependent links/affordances. |
 
-Chiến lược đơn giản là evict toàn bộ cache orderPages sau mutation thành công:
+A simple strategy is evicting the entire orderPages cache after a successful mutation:
 
 ~~~java
 @CacheEvict(cacheNames = "orderPages", allEntries = true)
 public void updateOrder(UUID orderId, UpdateOrderCommand command) {
-    // Thực hiện cập nhật.
+    // Perform the update.
 }
 ~~~
 
-Cách này dễ đúng nhưng có thể làm mất nhiều cache entry. Với hệ thống lớn, có thể dùng cache key theo tenant, tag invalidation, generation version hoặc cache region riêng cho từng nhóm truy vấn.
+This approach is easy to keep correct, though it can discard many cache entries. In larger systems, you can use tenant-scoped keys, tag invalidation, generation versions, or separate cache regions per query group.
 
-Với method không có transaction bao ngoài, @CacheEvict mặc định chạy sau khi method kết thúc thành công. Nếu method được bọc trong transaction và cần đồng bộ chặt với commit, hãy phối hợp invalidation ở giai đoạn after-commit bằng transaction synchronization hoặc domain event:
+For methods without an enclosing transaction, @CacheEvict runs by default after the method completes successfully. If the method runs inside a transaction and must stay strictly synchronized with commit, coordinate invalidation in the after-commit phase using transaction synchronization or domain events:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -348,59 +348,59 @@ public void onOrderChanged(OrderChanged event) {
 }
 ~~~
 
-Nếu cache bị evict trước commit rồi transaction rollback, cache hit rate giảm nhưng dữ liệu vẫn đúng; nếu cache được cập nhật bằng dữ liệu chưa commit, có nguy cơ công bố trạng thái chưa được xác nhận. Với distributed cache, event after-commit cần được chuyển tới cache provider một cách tin cậy.
+If a cache is evicted before commit and the transaction rolls back, the cache hit rate drops while data remains correct; if a cache is populated with uncommitted data, there is a risk of exposing unconfirmed state. With distributed caches, after-commit events must be delivered reliably to the cache provider.
 
-## 16. Dùng generation version để tránh quét mọi page key
+## 16. Using generation versions to avoid scanning all page keys
 
-Một chiến lược khác là gắn collection generation vào cache key. Mỗi lần dữ liệu liên quan thay đổi, tăng generation của collection/tenant. Key của trang bao gồm generation hiện tại:
+Another strategy is embedding a collection generation in the cache key. Whenever related data changes, increment the collection/tenant generation. Each page key includes the current generation:
 
 ~~~text
 orders:tenant-A:generation-42:status-PENDING:page-0:size-20:sort-createdAt-desc
 ~~~
 
-Sau mutation, generation tăng lên 43. Các request mới dùng key mới nên không đọc entry thuộc generation 42 nữa. Entry cũ sẽ được dọn khi TTL hết hạn hoặc cache eviction xảy ra.
+After a mutation, the generation increments to 43. New requests use the new key and stop reading entries from generation 42. Stale entries are cleaned up when their TTL expires or cache eviction occurs.
 
-Ưu điểm là không cần tìm mọi tổ hợp page/filter/sort để xóa. Đổi lại, generation phải được cập nhật nhất quán và không được cache quá lâu theo cách khiến client dùng generation cũ. Với nhiều node, generation cần lưu ở nơi chia sẻ như database hoặc Redis.
+The benefit is avoiding the need to locate and delete every page/filter/sort combination. In return, the generation must be updated consistently and must not be cached so long that clients read an old generation. Across multiple nodes, the generation must be stored in a shared location such as a database or Redis.
 
-## 17. Offset pagination và rủi ro stale page
+## 17. Offset pagination and stale page risks
 
-Offset pagination chia collection thành các lát theo vị trí. Khi một item mới được thêm ở đầu danh sách, các item ở mọi trang sau có thể dịch chuyển. Cache page 1 trước khi insert có thể chứa một item đã chuyển sang page 2 sau insert.
+Offset pagination slices a collection by position. When a new item is added at the beginning of the list, items on all subsequent pages can shift. Caching page 1 before an insert may contain an item that moved to page 2 after the insert.
 
-Đây là lý do TTL dài không phù hợp với collection thay đổi thường xuyên. Hãy chọn TTL theo tốc độ cập nhật và mức độ chấp nhận dữ liệu cũ. Với collection cần nhất quán mạnh, invalidate ngay khi mutation commit hoặc dùng version/revision để phát hiện thay đổi.
+This is why long TTLs do not suit frequently changing collections. Choose a TTL based on update frequency and tolerance for stale data. For collections needing strong consistency, invalidate immediately upon mutation commit or use version/revision numbers to detect changes.
 
-Keyset/cursor pagination giảm một số vấn đề dịch chuyển vị trí bằng cách tiếp tục từ khóa sắp xếp cuối cùng, nhưng cache key vẫn cần chứa cursor, sort và filter. Cursor cũng có thể hết hạn hoặc không còn hợp lệ khi dữ liệu thay đổi tùy semantics của API.
+Keyset/cursor pagination reduces some positional shifting issues by resuming from the last sort key, though cache keys must still include the cursor, sort, and filters. Cursors may also expire or become invalid when data changes depending on API semantics.
 
-## 18. Pagination links cũng có thể trở nên cũ
+## 18. Pagination links can also become stale
 
-PagedModel chứa links self, first, prev, next và last. Nếu cache nguyên PagedModel trong thời gian dài, các link có thể không còn phản ánh collection hiện tại:
+PagedModel contains self, first, prev, next, and last links. If an entire PagedModel is cached for a long time, those links may no longer reflect the current collection:
 
-- Trang cuối có thể đã thay đổi sau khi thêm/xóa item.
-- next link có thể dẫn tới trang không còn tồn tại.
-- Filter/sort context có thể đã lỗi thời.
-- Absolute host hoặc context path có thể thuộc request trước.
-- Link thao tác có thể không còn hợp lệ do trạng thái hoặc quyền đã thay đổi.
+- The last page may have changed after items were added or removed.
+- The next link may point to a page that no longer exists.
+- Filter/sort context may be outdated.
+- Absolute host or context path may belong to an earlier request.
+- Action links may no longer be valid because state or permissions changed.
 
-Cache dữ liệu trang và tạo PagedModel theo request giúp giảm rủi ro link theo host/request. Tuy vậy, page content vẫn có thể stale và metadata pagination vẫn có thể cũ. Khi cần tính nhất quán cao, hãy gắn page result với collection revision và kiểm tra revision trước khi sử dụng cache entry.
+Caching page data and assembling PagedModel per request reduces request/host link risks. Even so, page content can still be stale and pagination metadata can still become outdated. When high consistency is needed, bind page results to a collection revision and verify the revision before using a cached entry.
 
-Không cache affordance hoặc action link theo quyền người dùng chung giữa nhiều principal. Nếu link được tạo từ policy, hãy tính lại theo request hoặc phân vùng cache theo security scope đã xác thực.
+Never share cached affordances or permission-based action links across multiple principals. If links are generated from policies, recompute them per request or partition the cache by authenticated security scope.
 
-## 19. Cache error response và trang rỗng
+## 19. Caching error responses and empty pages
 
-Không phải mọi response đều nên cache giống nhau:
+Not all responses should be cached identically:
 
-- Collection rỗng có thể cache ngắn nếu kết quả ít thay đổi.
-- Page index vượt quá trang cuối có thể trả page rỗng hoặc lỗi theo hợp đồng; cần thống nhất và test.
-- 401/403 không nên bị cache chung như response thành công.
-- 404 có thể cache theo HTTP semantics nhưng phải cân nhắc khi resource được tạo ngay sau đó.
-- 5xx và timeout thường không nên lưu lâu trong application cache.
+- Empty collections may be cached briefly if results rarely change.
+- A page index past the last page may return an empty page or an error per contract; keep behavior consistent and test it.
+- 401/403 must never be cached globally like successful responses.
+- 404 may be cached per HTTP semantics, though watch out if the resource is created immediately afterward.
+- 5xx and timeouts generally should not remain in application caches for long.
 
-Với page rỗng do filter không có kết quả, key vẫn phải chứa filter. Không dùng một cache entry rỗng cho mọi truy vấn. Khi một bản ghi mới được tạo và thỏa filter, cache rỗng cũ cần được invalidate hoặc hết TTL.
+For empty pages resulting from a filter matching no records, the key must still include the filter. Never use a single shared empty-cache entry across all queries. When a new record is created matching that filter, the stale empty cache must be invalidated or expire.
 
-## 20. Kiểm thử cache key ở tầng service
+## 20. Testing cache keys at the service layer
 
-Kiểm thử application cache nên xác nhận request giống nhau dùng lại cache, còn thay đổi một thành phần quan trọng sẽ tạo entry khác.
+Application cache tests should verify that identical requests reuse the cache, while changing a significant parameter produces a distinct entry.
 
-Ví dụ ý tưởng test:
+Example test idea:
 
 ~~~java
 @Test
@@ -414,13 +414,13 @@ void cachesSamePageButSeparatesDifferentFilters() {
 }
 ~~~
 
-Test giả định cache đã được bật trong test context và repository là mock. Hai lần gọi cùng tenant/filter/page chỉ truy vấn một lần; filter khác phải truy vấn lần nữa. Bổ sung test riêng cho page number, size, sort, tenant và các filter khác.
+The test assumes caching is enabled in the test context and the repository is mocked. Two calls with the same tenant/filter/page query only once; a different filter triggers another query. Add separate tests for page number, size, sort, tenant, and other filters.
 
-Nếu dùng KeyGenerator, kiểm thử key cho hai Pageable có cùng semantics và hai Pageable khác sort order. Không chỉ test rằng cache hit; cần chứng minh không có cache collision giữa hai phạm vi dữ liệu khác nhau.
+If using a KeyGenerator, test keys for two Pageable instances with identical semantics and two Pageable instances with different sort orders. Do not test only cache hits; prove there are no cache collisions across distinct data scopes.
 
-## 21. Kiểm thử Cache-Control, ETag và conditional GET
+## 21. Testing Cache-Control, ETag, and conditional GET
 
-MockMvc có thể xác nhận header caching:
+MockMvc can verify caching headers:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -437,7 +437,7 @@ mockMvc.perform(get("/orders")
             containsString("Accept")));
 ~~~
 
-Sau khi lấy ETag từ response đầu tiên, gửi conditional request:
+After retrieving the ETag from the first response, send a conditional request:
 
 ~~~java
 MvcResult first = mockMvc.perform(get("/orders")
@@ -457,64 +457,64 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isNotModified());
 ~~~
 
-Test giả định controller hoặc filter hỗ trợ ETag và response chưa thay đổi giữa hai request. Nếu ETag được tính từ revision, hãy test thêm mutation làm revision thay đổi và request tiếp theo trả 200 với ETag mới.
+The test assumes the controller or filter supports ETag and the response has not changed between the two requests. If ETags are computed from a revision, add a test where a mutation changes the revision and the subsequent request returns 200 with a new ETag.
 
-## 22. Kiểm thử cache isolation và authorization
+## 22. Testing cache isolation and authorization
 
-Cache isolation cần được test như một yêu cầu bảo mật:
+Cache isolation must be tested as a security requirement:
 
-1. Principal A gọi trang dữ liệu thuộc tenant A.
-2. Principal B gọi cùng URI nhưng thuộc tenant B.
-3. Xác nhận B không nhận content của A.
-4. Nếu link thao tác phụ thuộc role, xác nhận mỗi principal nhận links đúng policy.
-5. Gửi lại request dưới principal khác sau khi cache đã warm.
+1. Principal A requests a page of data belonging to tenant A.
+2. Principal B requests the same URI but belongs to tenant B.
+3. Verify B does not receive A's content.
+4. If action links depend on role, verify each principal receives links matching policy.
+5. Resend requests under a different principal after the cache is warm.
 
-Nếu response cá nhân hóa, test header Cache-Control phải xác nhận private hoặc no-store theo policy. Không chỉ kiểm tra body vì shared cache có thể tái sử dụng response cho người khác dù lần request đầu trả đúng.
+If responses are personalized, Cache-Control header tests must confirm private or no-store per policy. Do not inspect the body alone, because a shared cache could reuse a response for another user even if the first request returned correctly.
 
-## 23. Các lỗi thường gặp
+## 23. Common pitfalls
 
-**Cache key chỉ chứa page number.** Thêm size, sort, filter và phạm vi tenant/security vào key.
+**Cache key contains only the page number.** Include size, sort, filters, and tenant/security scope in the key.
 
-**Bỏ tenant hoặc principal khỏi cache key.** Có thể làm lộ dữ liệu giữa tenant hoặc tạo link theo quyền của người khác.
+**Omitting tenant or principal from the cache key.** Can leak data across tenants or generate links for someone else's permissions.
 
-**Cache nguyên PagedModel quá lâu.** Page metadata và pagination links có thể cũ; cân nhắc cache page data rồi tạo links theo request.
+**Caching an entire PagedModel for too long.** Page metadata and pagination links can become stale; consider caching page data and generating links per request.
 
-**Dùng ETag chỉ từ page number.** ETag phải phản ánh nội dung/metadata của representation hoặc collection revision đáng tin cậy.
+**Using ETag from page number alone.** ETag must reflect representation content/metadata or a reliable collection revision.
 
-**Dùng Last-Modified từ item mới nhất trên page.** Delete hoặc insert có thể làm page thay đổi mà timestamp tính từ item hiện tại không phát hiện được.
+**Using Last-Modified from the newest item on the page.** Deletes or inserts can alter a page without being detected by timestamps of remaining items.
 
-**Hiểu no-cache là không lưu.** no-cache yêu cầu revalidate; no-store mới cấm lưu response.
+**Interpreting no-cache as do not store.** no-cache requires revalidation; no-store is what forbids storing the response.
 
-**Không có Vary khi representation phụ thuộc Accept.** Cache có thể trả nhầm HAL hoặc representation khác.
+**Missing Vary when representation depends on Accept.** Caches may return HAL or another representation by mistake.
 
-**Chỉ invalidate trang đầu.** Insert/delete có thể dịch chuyển item và thay đổi tổng số trang ở nhiều page.
+**Invalidating only the first page.** Inserts/deletes can shift items and change total page counts across many pages.
 
-**Evict cache trước khi transaction commit.** Có thể tạo trạng thái cache không đồng bộ với dữ liệu đã commit; chọn thời điểm invalidation phù hợp.
+**Evicting cache before transaction commit.** Can create cache state out of sync with committed data; choose the right invalidation timing.
 
-**Dùng TTL dài để thay thế invalidation.** TTL chỉ giới hạn thời gian stale; nó không bảo đảm dữ liệu luôn mới trong thời hạn đó.
+**Using long TTLs as a substitute for invalidation.** TTL only bounds staleness duration; it does not guarantee data stays current within that window.
 
-**Cache 401/403 hoặc 5xx như dữ liệu thành công.** Chọn policy cache riêng cho lỗi và response rỗng.
+**Caching 401/403 or 5xx like successful data.** Choose dedicated caching policies for errors and empty responses.
 
-## 24. Bài tập thực hành và tiêu chí hoàn thành
+## 24. Practice exercise and completion criteria
 
-Hãy triển khai cache cho endpoint GET /orders:
+Implement caching for the GET /orders endpoint:
 
-1. Tạo service trả Page<OrderSummary> và bật Spring Cache.
-2. Thiết kế cache key có tenant, filter, page, size và sort.
-3. Viết test chứng minh request giống nhau cache hit, request khác filter/page/tenant cache miss.
-4. Dùng PagedResourcesAssembler tạo PagedModel từ page đã cache.
-5. Chỉ tạo security-sensitive links theo principal hiện tại.
-6. Cấu hình Cache-Control private hoặc no-store cho response cá nhân hóa.
-7. Thêm ETag hoặc ShallowEtagHeaderFilter và kiểm thử conditional GET.
-8. Thêm Vary: Accept nếu cùng URI trả nhiều media type.
-9. Tạo mutation test xác nhận create/update/delete làm cache invalidation hoặc generation thay đổi.
-10. Kiểm tra insert/delete làm thay đổi item, totalElements, totalPages và next/prev links.
-11. Kiểm thử cache isolation giữa hai tenant và hai role.
-12. Đánh giá TTL, cache size, eviction và cách xử lý khi cache provider mất kết nối.
+1. Create a service returning Page<OrderSummary> and enable Spring Cache.
+2. Design a cache key containing tenant, filter, page, size, and sort.
+3. Write tests proving identical requests hit the cache and different filters/pages/tenants miss the cache.
+4. Use PagedResourcesAssembler to build PagedModel from the cached page.
+5. Generate security-sensitive links only for the current principal.
+6. Configure Cache-Control private or no-store for personalized responses.
+7. Add ETag or ShallowEtagHeaderFilter and test conditional GETs.
+8. Add Vary: Accept if the same URI returns multiple media types.
+9. Write mutation tests verifying create/update/delete trigger cache invalidation or advance the generation.
+10. Verify inserts/deletes update items, totalElements, totalPages, and next/prev links.
+11. Test cache isolation between two tenants and two roles.
+12. Evaluate TTL, cache size, eviction, and behavior when the cache provider disconnects.
 
-Bạn đã nắm được pagination cache khi có thể nhận diện đầy đủ một trang bằng cache key, tách dữ liệu trang khỏi hypermedia controls phụ thuộc request, chọn đúng HTTP caching directive, dùng validator để revalidate, invalidate khi collection thay đổi và kiểm thử không rò rỉ dữ liệu giữa tenant hoặc người dùng. Cache hiệu quả phải giữ đúng semantics của page content, metadata và các link mà client dùng để điều hướng.
+You have mastered pagination caching when you can uniquely identify a page via its cache key, separate page data from request-dependent hypermedia controls, choose proper HTTP caching directives, use validators for revalidation, invalidate upon collection changes, and verify zero data leakage across tenants or users. Effective caching must preserve accurate semantics for page content, metadata, and the links clients rely on for navigation.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Framework – Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html)
 - [Spring Framework – HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html)

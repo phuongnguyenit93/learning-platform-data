@@ -1,38 +1,38 @@
-# Dashboard SSO và kiểm soát truy cập trang quản lý dịch vụ
+# Dashboard SSO and Access Control for Service Management Pages
 
-Cloud Foundry cho phép người dùng mở trang quản lý của một service instance từ Apps Manager hoặc client tương thích thông qua trường **dashboard_url**. Để người dùng không phải tạo tài khoản riêng cho từng nhà cung cấp, service dashboard có thể tích hợp **Dashboard Single Sign-On (SSO)** với User Account and Authentication (UAA). Người dùng đăng nhập bằng danh tính Cloud Foundry, còn dashboard nhận OAuth token có scope giới hạn và kiểm tra quyền trên đúng service instance trước khi hiển thị chức năng quản lý.
+Cloud Foundry lets users open a service instance's management page from Apps Manager or a compatible client via the **dashboard_url** field. So users do not have to create separate accounts for each provider, a service dashboard can integrate **Dashboard Single Sign-On (SSO)** with User Account and Authentication (UAA). Users sign in with their Cloud Foundry identity, while the dashboard receives a scoped OAuth token and verifies permissions on the exact service instance before displaying management functionality.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, dashboard là một giao diện bổ sung bên cạnh các endpoint OSB API. Broker chịu trách nhiệm công bố dashboard client trong catalog, trả dashboard URL khi provision, lưu ánh xạ platform/instance cần thiết và cung cấp giao diện quản lý an toàn. Dashboard phải hoàn thành OAuth Authorization Code flow, kiểm tra quyền đọc hoặc quản lý instance qua Cloud Controller, rồi áp dụng quyền đó cho cả giao diện lẫn API phía server.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the dashboard is an additional interface alongside OSB API endpoints. The broker is responsible for advertising the dashboard client in the catalog, returning the dashboard URL during provisioning, storing the required platform/instance mappings, and providing a secure management interface. The dashboard must complete the OAuth Authorization Code flow, verify read or manage permissions on the instance via Cloud Controller, and enforce those permissions across both the UI and server-side APIs.
 
-## 1. Dashboard của service broker là gì?
+## 1. What Is a Service Broker Dashboard?
 
-Service instance được tạo qua OSB API có thể cần một giao diện web để người vận hành xem trạng thái, cấu hình, chẩn đoán hoặc quản lý tài nguyên. Ví dụ:
+A service instance created via the OSB API may need a web UI for operators to view status, configuration, diagnostics, or manage resources. For example:
 
-- PostgreSQL dashboard hiển thị database, dung lượng, backup, kết nối và thông tin failover.
-- Redis dashboard hiển thị memory, key statistics, replication và maintenance.
-- Message broker dashboard hiển thị queue, consumer, throughput và policy.
-- Search service dashboard hiển thị index, shard, query metrics và trạng thái cluster.
+- A PostgreSQL dashboard shows databases, storage usage, backups, connections, and failover details.
+- A Redis dashboard shows memory usage, key statistics, replication, and maintenance.
+- A message broker dashboard shows queues, consumers, throughput, and policies.
+- A search service dashboard shows indexes, shards, query metrics, and cluster status.
 
-Cloud Foundry không tự xây dựng giao diện riêng cho từng nhà cung cấp. Broker có thể trả URL đến dashboard do nhà cung cấp vận hành. Platform lưu URL này cùng service instance và hiển thị liên kết cho người dùng có quyền.
+Cloud Foundry does not build a custom UI for every provider itself. The broker can return a URL to a provider-operated dashboard. The platform stores this URL with the service instance and displays the link to authorized users.
 
-Dashboard SSO giúp tái sử dụng danh tính Cloud Foundry. Người dùng mở dashboard, được chuyển đến UAA để đăng nhập hoặc sử dụng session hiện có, sau đó quay lại dashboard với authorization code. Dashboard đổi code lấy access token và dùng token đó để hỏi Cloud Controller xem người dùng có quyền trên instance được mở hay không.
+Dashboard SSO reuses Cloud Foundry identities. Users open the dashboard, are redirected to UAA to sign in or reuse an existing session, and return to the dashboard with an authorization code. The dashboard exchanges the code for an access token and uses that token to ask Cloud Controller what permissions the user has on the opened instance.
 
-Dashboard SSO là **phần mở rộng dành riêng cho Cloud Foundry**, không phải một trường bắt buộc của OSB API áp dụng giống nhau cho mọi platform. Broker có thể triển khai dashboard URL mà không triển khai SSO, nhưng nếu công bố Dashboard SSO thì phải tuân thủ contract và cơ chế UAA của Cloud Foundry.
+Dashboard SSO is a **Cloud Foundry-specific extension**, not a mandatory OSB API field applied uniformly across all platforms. A broker can implement a dashboard URL without SSO, yet if advertising Dashboard SSO it must comply with Cloud Foundry's UAA contract and mechanisms.
 
-## 2. Phân biệt dashboard_url và dashboard_client
+## 2. Distinguishing dashboard_url and dashboard_client
 
-Hai trường có vai trò khác nhau:
+The two fields serve distinct roles:
 
-| Trường | Nơi công bố | Ý nghĩa |
+| Field | Where Published | Meaning |
 |---|---|---|
-| dashboard_url | Response provision của service instance | URL dashboard dành cho một instance cụ thể |
-| dashboard_client | Catalog extension ở cấp service | OAuth client ID, secret và redirect URI để dashboard xác thực với UAA |
+| dashboard_url | Service instance provision response | Dashboard URL for a specific instance |
+| dashboard_client | Service-level catalog extension | OAuth client ID, secret, and redirect URI for the dashboard to authenticate with UAA |
 
-**dashboard_url** cho platform biết người dùng cần mở trang nào. URL phải chứa đủ thông tin để dashboard xác định instance cần quản lý. Nó thường được tạo khi provision và được lưu cùng instance.
+**dashboard_url** tells the platform which page users should open. The URL must contain enough information for the dashboard to identify the instance to manage. It is normally generated during provisioning and persisted alongside the instance.
 
-**dashboard_client** cung cấp thông tin OAuth client cho dashboard. Cloud Controller đọc thông tin này khi broker được đăng ký hoặc cập nhật catalog và tạo/cập nhật UAA client tương ứng. Dashboard sử dụng client ID và secret đó khi đổi authorization code lấy token.
+**dashboard_client** provides OAuth client details for the dashboard. Cloud Controller reads this information when registering a broker or updating the catalog and creates/updates the corresponding UAA client. The dashboard uses that client ID and secret when exchanging an authorization code for a token.
 
-Ví dụ catalog extension:
+Catalog extension example:
 
 ~~~json
 {
@@ -59,24 +59,24 @@ Ví dụ catalog extension:
 }
 ~~~
 
-Các giá trị trong ví dụ chỉ minh họa. Không dùng secret giả hoặc secret dùng chung cho môi trường production.
+Values in the example are illustrative only. Never use dummy secrets or shared secrets in production environments.
 
-### Dashboard client là thuộc tính cấp service
+### Dashboard Client Is a Service-Level Attribute
 
-Cloud Foundry yêu cầu có một dashboard_client entry cho mỗi service sử dụng SSO. Client ID phải duy nhất trong một Cloud Foundry deployment. Nếu ID đã được sử dụng, Cloud Controller có thể từ chối khi đăng ký hoặc cập nhật broker.
+Cloud Foundry requires one `dashboard_client` entry per service using SSO. The client ID must be unique within a Cloud Foundry deployment. If the ID is already in use, Cloud Controller may reject broker registration or update.
 
-Không tạo một dashboard client khác nhau theo từng instance trong catalog. Một service definition công bố client mà dashboard của service sử dụng; mỗi dashboard URL lại xác định instance cụ thể mà người dùng đang mở.
+Do not create a different dashboard client per instance in the catalog. One service definition declares the client used by that service's dashboard; each dashboard URL identifies the specific instance the user is opening.
 
-## 3. Hai loại OAuth client trong cấu hình Cloud Foundry
+## 3. Two OAuth Client Types in Cloud Foundry Configuration
 
-Khi cấu hình Dashboard SSO, cần phân biệt client quản trị của Cloud Controller và client dashboard do broker công bố.
+When configuring Dashboard SSO, distinguish Cloud Controller's administrative client from the dashboard client declared by the broker.
 
-| Client | Ai sử dụng? | Mục đích |
+| Client | Who Uses It? | Purpose |
 |---|---|---|
-| cc-service-dashboards | Cloud Controller | Tạo, cập nhật và xóa UAA client cho service dashboard |
-| dashboard_client của service | Ứng dụng dashboard | Bắt đầu OAuth flow và đổi authorization code lấy token |
+| cc-service-dashboards | Cloud Controller | Creates, updates, and deletes UAA clients for service dashboards |
+| service's dashboard_client | Dashboard application | Initiates OAuth flow and exchanges authorization code for tokens |
 
-Cloud Controller cần một UAA client có authority quản lý các client khác. Cấu hình triển khai Cloud Foundry có thể khai báo:
+Cloud Controller needs a UAA client with authority to manage other clients. A Cloud Foundry deployment configuration may declare:
 
 ~~~yaml
 properties:
@@ -89,15 +89,15 @@ properties:
         authorized-grant-types: authorization_code,client_credentials
 ~~~
 
-Đây là ví dụ cấu hình trong manifest của triển khai Cloud Foundry; tên property và cách quản lý secret cần theo phiên bản cf-deployment/cf-release đang vận hành.
+This is an example configuration in a Cloud Foundry deployment manifest; exact property names and secret management must follow the `cf-deployment`/`cf-release` version in operation.
 
-Client này cho phép Cloud Controller quản lý các UAA client mà broker yêu cầu. Khi thiếu client hoặc thiếu authority, Cloud Controller không thể tạo/cập nhật dashboard client và có thể phát cảnh báo khi broker đăng ký hoặc cập nhật catalog.
+This client enables Cloud Controller to manage the UAA clients requested by brokers. If this client or its authorities are missing, Cloud Controller cannot create/update dashboard clients and may raise warnings when registering or updating broker catalogs.
 
-Không dùng secret của cc-service-dashboards trong ứng dụng dashboard. Dashboard chỉ dùng client ID và secret tương ứng với service đã công bố trong catalog.
+Never use the `cc-service-dashboards` secret inside the dashboard application. The dashboard uses only the client ID and secret corresponding to the service advertised in the catalog.
 
-## 4. Luồng tổng thể của Dashboard SSO
+## 4. Overall Dashboard SSO Flow
 
-Một luồng phổ biến:
+A common flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -108,43 +108,43 @@ sequenceDiagram
     participant CC as Cloud Controller
     participant B as Service Broker
 
-    U->>CF: Mở service instance
-    CF-->>U: Hiển thị dashboard_url
+    U->>CF: Open service instance
+    CF-->>U: Display dashboard_url
     U->>D: GET dashboard_url
-    D->>D: Resolve instance và platform
-    D-->>U: Redirect tới UAA Authorization Endpoint
-    U->>UAA: Đăng nhập / consent
-    UAA-->>U: Redirect callback với authorization code
+    D->>D: Resolve instance and platform
+    D-->>U: Redirect to UAA Authorization Endpoint
+    U->>UAA: Login / consent
+    UAA-->>U: Redirect callback with authorization code
     U->>D: GET callback?code=...
-    D->>UAA: Đổi code lấy token (client authentication)
+    D->>UAA: Exchange code for token (client authentication)
     UAA-->>D: Access token + refresh token
     D->>CC: GET /v3/service_instances/{guid}/permissions
     CC-->>D: manage / read
-    D-->>U: Render dashboard theo quyền
-    D->>B: Đọc dữ liệu service instance (nếu cần)
+    D-->>U: Render dashboard according to permissions
+    D->>B: Read service instance data (if needed)
 ~~~
 
-Các bước:
+Steps:
 
-1. Người dùng mở liên kết dashboard từ platform.
-2. Dashboard xác định service instance và Cloud Foundry foundation tương ứng.
-3. Dashboard chuyển trình duyệt đến UAA Authorization Endpoint.
-4. UAA xác thực người dùng và xử lý consent theo cấu hình.
-5. UAA chuyển trình duyệt về callback URL kèm authorization code.
-6. Dashboard server đổi code lấy token tại UAA Token Endpoint.
-7. Dashboard dùng access token gọi Cloud Controller permissions endpoint.
-8. Dashboard kiểm tra quyền manage/read và tạo session phù hợp.
-9. Mỗi thao tác nhạy cảm tiếp tục được authorization ở backend.
+1. The user opens the dashboard link from the platform.
+2. The dashboard resolves the service instance and corresponding Cloud Foundry foundation.
+3. The dashboard redirects the browser to the UAA Authorization Endpoint.
+4. UAA authenticates the user and handles consent according to configuration.
+5. UAA redirects the browser back to the callback URL with an authorization code.
+6. The dashboard server exchanges the code for a token at the UAA Token Endpoint.
+7. The dashboard uses the access token to call the Cloud Controller permissions endpoint.
+8. The dashboard checks `manage`/`read` permissions and creates an appropriate session.
+9. Every sensitive operation continues to enforce authorization on the backend.
 
-UAA xác thực danh tính; Cloud Controller trả lời người dùng có quyền gì trên service instance cụ thể. Không được coi việc OAuth login thành công là đủ để cho phép quản lý mọi instance.
+UAA authenticates identity; Cloud Controller answers what permissions the user holds on the specific service instance. Never treat a successful OAuth login alone as sufficient to allow managing any instance.
 
-## 5. Khám phá UAA endpoint của đúng Cloud Foundry foundation
+## 5. Discovering the UAA Endpoint of the Right Cloud Foundry Foundation
 
-Một broker có thể được đăng ký với nhiều Cloud Foundry foundation. Mỗi foundation có thể sử dụng UAA riêng. Dashboard cần gọi đúng Authorization Endpoint và Token Endpoint của foundation đã tạo instance.
+A broker may be registered with multiple Cloud Foundry foundations. Each foundation may use its own UAA. The dashboard must call the exact Authorization Endpoint and Token Endpoint of the foundation that created the instance.
 
-Cloud Controller cung cấp thông tin này qua endpoint info. Trường authorization_endpoint và token_endpoint trong response cho biết các URL của UAA.
+Cloud Controller provides this information via its info endpoint. The `authorization_endpoint` and `token_endpoint` fields in the response identify the UAA URLs.
 
-Ví dụ response info rút gọn:
+Simplified info response example:
 
 ~~~json
 {
@@ -154,9 +154,9 @@ Ví dụ response info rút gọn:
 }
 ~~~
 
-Cloud Foundry gửi header **X-Api-Info-Location** trong các request đến service broker. Header chứa URL endpoint info của foundation gửi request. Service broker có thể lưu thông tin này cùng platform registration hoặc service instance để dashboard tìm đúng UAA sau này.
+Cloud Foundry sends the **X-Api-Info-Location** header on requests to the service broker. This header contains the info endpoint URL of the originating foundation. The service broker can persist this value alongside the platform registration or service instance so the dashboard locates the right UAA later.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v2/service_instances/instance-guid-123?service_id=svc-postgresql&plan_id=plan-production
@@ -165,28 +165,28 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <broker-credentials>
 ~~~
 
-Broker cần:
+The broker must:
 
-- Nhận header ở mọi request platform gửi.
-- Xác minh URL thuộc một platform registration được phép.
-- Lưu platform identity và API info location với instance.
-- Khi dashboard mở instance, lấy đúng info URL đã lưu.
-- Đọc authorization_endpoint và token_endpoint từ response info.
-- Không giả định tất cả instance đều dùng một UAA cố định.
+- Capture the header on requests sent by the platform.
+- Verify that the URL belongs to an authorized platform registration.
+- Store platform identity and API info location with the instance.
+- When the dashboard opens an instance, retrieve the exact stored info URL.
+- Read `authorization_endpoint` and `token_endpoint` from the info response.
+- Never assume all instances share a single fixed UAA.
 
-Tài liệu Cloud Foundry hiện tại ghi nhận CAPI V2 đã deprecated, nhưng Cloud Controller vẫn truyền URL /v2/info qua header X-Api-Info-Location; /v2/info tiếp tục được phục vụ cho mục đích này trong các cấu hình được mô tả. Cần kiểm tra hành vi ở phiên bản Cloud Foundry thực tế đang tích hợp.
+Current Cloud Foundry documentation notes that CAPI V2 is deprecated, yet Cloud Controller still sends the `/v2/info` URL via the `X-Api-Info-Location` header; `/v2/info` continues to be served for this purpose in the documented configurations. Verify behavior on the actual Cloud Foundry version you are integrating with.
 
-### Không tin URL tùy ý từ browser
+### Do Not Trust Arbitrary URLs from the Browser
 
-Nếu dashboard nhận info URL từ query parameter hoặc header do người dùng tự gửi, kẻ tấn công có thể khiến server gọi một địa chỉ nội bộ. Đây là nguy cơ SSRF.
+If the dashboard accepts an info URL from a user-supplied query parameter or header, an attacker could trick the server into calling an internal address. That is an SSRF risk.
 
-Dashboard chỉ nên dùng URL đã được broker lưu từ request platform đã xác thực hoặc platform registry đã được quản trị. Cần kiểm tra scheme HTTPS, host allowlist, DNS/IP policy và redirect behavior. Không cho phép URL do caller tùy ý chọn để server thực hiện HTTP request.
+The dashboard should use only URLs persisted by the broker from authenticated platform requests or a governed platform registry. Validate HTTPS scheme, host allowlists, DNS/IP policies, and redirect behavior. Never allow caller-chosen URLs to trigger server-side HTTP requests.
 
-## 6. Cấu hình dashboard_client trong Spring Cloud Service Broker
+## 6. Configuring dashboard_client in Spring Cloud Service Broker
 
-Spring Cloud Open Service Broker có model **DashboardClient** trong package catalog. Model này chứa ID, secret và redirect URI. ServiceDefinition có thể gắn dashboard client để framework serialize extension vào catalog.
+Spring Cloud Open Service Broker provides the **DashboardClient** model in its catalog package. This model contains ID, secret, and redirect URI. `ServiceDefinition` can attach a dashboard client so the framework serializes the extension into the catalog.
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ~~~java
 import org.springframework.cloud.servicebroker.model.catalog.DashboardClient;
@@ -208,24 +208,24 @@ ServiceDefinition service = ServiceDefinition.builder()
     .build();
 ~~~
 
-Tên builder và model cần khớp với phiên bản dependency đang dùng. Trong Spring Cloud Open Service Broker 4.4.x, catalog model có DashboardClient và ServiceDefinition builder hỗ trợ dashboardClient(...).
+Builder and model names must match the dependency version in use. In Spring Cloud Open Service Broker 4.4.x, the catalog model includes `DashboardClient` and `ServiceDefinition` builder supports `dashboardClient(...)`.
 
-Một số điểm cần chú ý:
+Points to keep in mind:
 
-- Chỉ gắn dashboard client cho service có dashboard SSO.
-- Client ID phải duy nhất trong Cloud Foundry deployment.
-- Secret phải lấy từ secret manager hoặc cấu hình bảo mật.
-- Redirect URI phải trỏ đến callback domain mà dashboard kiểm soát.
-- Không ghi secret vào log catalog hoặc log request.
-- Khi secret thay đổi, cập nhật catalog/broker registration theo quy trình rotation.
+- Attach a dashboard client only for services with Dashboard SSO.
+- Client ID must be unique within the Cloud Foundry deployment.
+- Secret must come from a secret manager or secure configuration.
+- Redirect URI must point to a callback domain controlled by the dashboard.
+- Never log secrets in catalog logs or request logs.
+- When rotating secrets, update the catalog/broker registration per rotation procedure.
 
-Vì catalog endpoint có thể được Cloud Controller đọc định kỳ hoặc khi operator cập nhật broker, dashboard client phải được giữ ổn định và nhất quán với cấu hình UAA đang hoạt động.
+Because the catalog endpoint may be read periodically by Cloud Controller or when an operator updates the broker, keep the dashboard client stable and consistent with the active UAA configuration.
 
-## 7. Trả dashboard_url khi provision
+## 7. Returning dashboard_url During Provisioning
 
-Cloud Foundry cần biết URL quản lý cho mỗi service instance. Broker trả trường dashboard_url trong response provision.
+Cloud Foundry needs to know the management URL for each service instance. The broker returns the `dashboard_url` field in the provision response.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -233,9 +233,9 @@ Ví dụ:
 }
 ~~~
 
-URL phải chứa đủ thông tin để dashboard xác định tài nguyên đang được truy cập. Có thể dùng opaque reference được tạo ngẫu nhiên và ánh xạ trong state store đến internal instance ID. Không nên đặt password, access token, provider credential hoặc thông tin nhạy cảm trong URL.
+The URL must carry enough information for the dashboard to identify the resource being accessed. You can use a randomly generated opaque reference mapped in the state store to the internal instance ID. Never place passwords, access tokens, provider credentials, or sensitive information in the URL.
 
-Trong Spring Cloud Open Service Broker:
+In Spring Cloud Open Service Broker:
 
 ~~~java
 @Override
@@ -251,62 +251,62 @@ public Mono<CreateServiceInstanceResponse> createServiceInstance(
 }
 ~~~
 
-Ví dụ minh họa cấu trúc response; ProvisionService là domain service do ứng dụng xây dựng. Dashboard URL được xác định từ instance identity và platform registration đã lưu.
+This illustrates response construction; `ProvisionService` is an application-defined domain service. The dashboard URL is derived from the persisted instance identity and platform registration.
 
-### Phải trả dashboard_url ngay trong response ban đầu
+### Must Return dashboard_url in the Initial Response
 
-Nếu broker muốn Cloud Foundry hiển thị dashboard, dashboard_url cần được trả trong response provision ban đầu, kể cả khi provisioning được xử lý bất đồng bộ. Không đợi worker hoàn tất mới thêm URL nếu platform cần lưu liên kết ngay từ request đầu.
+If the broker wants Cloud Foundry to display a dashboard, `dashboard_url` must be returned in the initial provision response, even when provisioning is handled asynchronously. Do not wait until the worker completes to add the URL if the platform needs to store the link from the initial request.
 
-Điều đó không có nghĩa dashboard phải cho phép quản lý tài nguyên chưa sẵn sàng. Khi người dùng mở URL trong lúc instance còn PROVISIONING, dashboard có thể hiển thị trạng thái đang tạo và vô hiệu hóa thao tác quản lý cho đến khi backend sẵn sàng.
+That does not mean the dashboard must allow managing a resource that is not ready yet. When a user opens the URL while the instance is still `PROVISIONING`, the dashboard can show an in-progress status and disable management actions until the backend is ready.
 
-Nếu broker hỗ trợ retrieve service instance, response retrieve cũng nên trả dashboard URL đã lưu để platform có thể hiển thị lại liên kết theo contract. Khi update thay đổi URL, phải áp dụng semantics response update của OSB API; nếu không cung cấp URL mới, platform có thể giữ giá trị trước đó theo contract.
+If the broker supports retrieving service instances, the retrieve response should also return the stored dashboard URL so the platform can display the link per contract. When an update changes the URL, apply OSB API update response semantics; if no new URL is returned, the platform may retain the previous value per contract.
 
-## 8. Thiết kế dashboard URL an toàn
+## 8. Designing Secure Dashboard URLs
 
-Một URL có thể có dạng:
+A URL might look like:
 
 ~~~text
 https://dashboard.example.com/instances/7f4a9b0c2e...
 ~~~
 
-Phần cuối nên là opaque identifier hoặc signed reference có entropy đủ lớn. Dashboard dùng nó để tra cứu instance trong database.
+The trailing segment should be an opaque identifier or signed reference with sufficient entropy. The dashboard uses it to look up the instance in the database.
 
-Không nên tạo URL như:
+Avoid constructing URLs like:
 
 ~~~text
 https://dashboard.example.com/manage?tenant=tenant-a&instance=orders-db&admin=true
 ~~~
 
-Các tham số có thể bị sửa, ghi vào browser history, proxy log hoặc analytics. Dashboard không được tin tenant, role hoặc permission trong URL.
+Query parameters can be tampered with, recorded in browser history, proxy logs, or analytics. The dashboard must never trust tenant, role, or permission flags passed in the URL.
 
-Một thiết kế an toàn:
+A secure design:
 
-1. Tạo random reference khi provision.
-2. Lưu hash/reference cùng internal instance ID, platform ID và tenant ID.
-3. Trả URL chứa reference.
-4. Khi truy cập, tìm instance theo reference.
-5. Xác định platform registration và UAA endpoint đã lưu.
-6. Chưa hiển thị dữ liệu nhạy cảm trước khi OAuth và permission check thành công.
-7. Giới hạn tốc độ thử reference và audit truy cập thất bại.
+1. Generate a random reference during provisioning.
+2. Store the hash/reference alongside internal instance ID, platform ID, and tenant ID.
+3. Return the URL containing the reference.
+4. When accessed, look up the instance by reference.
+5. Resolve the stored platform registration and UAA endpoint.
+6. Display no sensitive data before OAuth and permission checks succeed.
+7. Rate-limit reference probing and audit failed access attempts.
 
-Nếu dùng signed token trong URL, cần có expiry, audience, signature verification và không chứa quyền lâu dài. Tuy vậy, một opaque reference tra cứu server-side thường dễ thu hồi và không biến URL thành bearer credential.
+If using signed tokens in URLs, enforce expiration, audience, signature verification, and never embed long-lived privileges. Even so, an opaque reference looked up server-side is usually easier to revoke and avoids turning the URL into a bearer credential.
 
 ## 9. OAuth Authorization Code Grant
 
-Cloud Foundry Dashboard SSO yêu cầu dashboard triển khai OAuth Authorization Code Grant. UAA cung cấp Authorization Endpoint và Token Endpoint.
+Cloud Foundry Dashboard SSO requires the dashboard to implement the OAuth Authorization Code Grant. UAA provides the Authorization Endpoint and Token Endpoint.
 
-Dashboard chuyển browser đến Authorization Endpoint với các tham số chính:
+The dashboard redirects the browser to the Authorization Endpoint with key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| response_type | Giá trị code để yêu cầu authorization code |
-| client_id | ID của dashboard client đã đăng ký |
-| redirect_uri | Callback URL của dashboard |
-| scope | Các quyền tối thiểu dashboard cần |
-| state | Giá trị ngẫu nhiên liên kết request và callback |
-| client-specific context | Thông tin cần thiết để dashboard xác định instance/platform |
+| response_type | Value `code` to request an authorization code |
+| client_id | ID of the registered dashboard client |
+| redirect_uri | Dashboard callback URL |
+| scope | Minimum permissions needed by the dashboard |
+| state | Random value binding request and callback |
+| client-specific context | Information needed by the dashboard to identify the instance/platform |
 
-Ví dụ URL khái niệm:
+Conceptual URL example:
 
 ~~~text
 https://login.cf.example.com/oauth/authorize
@@ -317,23 +317,23 @@ https://login.cf.example.com/oauth/authorize
   &state=RANDOM_CSRF_VALUE
 ~~~
 
-Đây là URL minh họa; endpoint và tham số cần theo UAA deployment. Dashboard cần bảo vệ callback bằng state để chống login CSRF và liên kết callback với browser session đã bắt đầu flow.
+This is an illustrative URL; endpoints and parameters must match the UAA deployment. The dashboard must protect the callback with `state` to prevent login CSRF and correlate the callback with the browser session that initiated the flow.
 
-### Bước 1 — Bắt đầu login
+### Step 1 — Initiate Login
 
-Người dùng mở dashboard URL. Dashboard tạo state ngẫu nhiên, lưu state vào session tạm hoặc cookie bảo mật và redirect browser tới Authorization Endpoint tương ứng với foundation của instance.
+The user opens the dashboard URL. The dashboard generates a random `state`, saves it in a temporary session or secure cookie, and redirects the browser to the Authorization Endpoint corresponding to the instance's foundation.
 
-### Bước 2 — Người dùng xác thực
+### Step 2 — User Authenticates
 
-UAA xác thực người dùng bằng Cloud Foundry identity store hoặc identity provider mà deployment cấu hình. Nếu session UAA đã tồn tại, người dùng có thể không phải nhập lại thông tin đăng nhập.
+UAA authenticates the user using the Cloud Foundry identity store or configured identity provider. If a UAA session already exists, the user may not need to re-enter credentials.
 
-### Bước 3 — Nhận authorization code
+### Step 3 — Receive Authorization Code
 
-Nếu người dùng chấp thuận quyền được yêu cầu, UAA redirect về callback URL cùng authorization code. Dashboard kiểm tra state, thời hạn và session correlation trước khi sử dụng code.
+If the user approves the requested permissions, UAA redirects back to the callback URL with an authorization code. The dashboard validates `state`, expiration, and session correlation before using the code.
 
-### Bước 4 — Đổi code lấy token
+### Step 4 — Exchange Code for Token
 
-Dashboard server gọi Token Endpoint, gửi authorization code, redirect URI và xác thực client theo cấu hình UAA. Cloud Foundry documentation mô tả dashboard client xác thực bằng client ID/secret qua HTTP Basic Authentication trong token request.
+The dashboard server calls the Token Endpoint, sending the authorization code, redirect URI, and client authentication per UAA configuration. Cloud Foundry documentation describes the dashboard client authenticating with client ID/secret via HTTP Basic Authentication in the token request.
 
 ~~~http
 POST /oauth/token
@@ -345,17 +345,17 @@ code=<authorization-code>&
 redirect_uri=https%3A%2F%2Fdashboard.example.com%2Fauth%2Fcallback
 ~~~
 
-UAA kiểm tra code, client và redirect URI. Nếu hợp lệ, UAA trả access token và refresh token theo cấu hình.
+UAA validates the code, client, and redirect URI. If valid, UAA returns an access token and refresh token according to configuration.
 
-### Bước 5 — Tạo dashboard session
+### Step 5 — Establish Dashboard Session
 
-Dashboard lưu token ở server-side session hoặc token store bảo vệ. Browser chỉ nhận session cookie ngẫu nhiên, không nhận client secret hoặc refresh token.
+The dashboard stores tokens in a server-side session or protected token store. The browser receives only a random session cookie, never the client secret or refresh token.
 
-Không đặt access token trong query string, fragment URL, localStorage hoặc log. Token có thể xuất hiện trong browser history, Referer header hoặc hệ thống giám sát nếu được truyền qua URL.
+Never place access tokens in query strings, URL fragments, `localStorage`, or logs. Tokens passed via URLs can leak into browser history, `Referer` headers, or monitoring systems.
 
-## 10. Kiểm tra quyền trên đúng service instance
+## 10. Checking Permissions on the Exact Service Instance
 
-Sau khi login, dashboard phải kiểm tra quyền người dùng trên instance cụ thể qua Cloud Controller endpoint:
+After login, the dashboard must verify user permissions on the specific instance via the Cloud Controller endpoint:
 
 ~~~http
 GET /v3/service_instances/{service_instance_guid}/permissions
@@ -363,7 +363,7 @@ Authorization: Bearer <user-access-token>
 Content-Type: application/json
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -372,170 +372,170 @@ Ví dụ response:
 }
 ~~~
 
-Hai giá trị có ý nghĩa:
+Meaning of the two flags:
 
-| Permission | Ý nghĩa |
+| Permission | Meaning |
 |---|---|
-| manage | Người dùng có quyền thay đổi hoặc quản lý service instance |
-| read | Người dùng có quyền xem thông tin chẩn đoán/giám sát ở chế độ chỉ đọc |
+| manage | User has permission to modify or manage the service instance |
+| read | User has permission to view diagnostics/monitoring in read-only mode |
 
-UAA xác thực người dùng và cấp token có scope yêu cầu. Cloud Controller permissions endpoint xác định quyền đối với service instance. Dashboard phải sử dụng kết quả này để quyết định giao diện và hành động được phép.
+UAA authenticates the user and issues a token with the requested scopes. The Cloud Controller permissions endpoint determines permissions for the service instance. The dashboard must use this result to decide what UI and actions are permitted.
 
-Không tự suy ra quyền manage chỉ từ role hiển thị trong JWT hoặc từ việc người dùng đăng nhập thành công. Quyền trên service instance có thể thay đổi khi administrator cập nhật membership hoặc role.
+Never infer `manage` permission solely from roles shown in a JWT or from a successful user login. Service instance permissions can change whenever administrators update memberships or roles.
 
-### Kiểm tra mỗi lần vào SSO
+### Check on Every SSO Entry
 
-Cloud Foundry yêu cầu dashboard kiểm tra permissions endpoint trong mỗi lần người dùng sử dụng SSO để vào giao diện service. Administrator có thể thay đổi quyền bất kỳ lúc nào; do đó không nên dựa vào một kết quả allow được lưu vô thời hạn.
+Cloud Foundry requires the dashboard to check the permissions endpoint every time a user uses SSO to enter the service UI. Administrators can change permissions at any moment; therefore, do not rely on an indefinitely cached `allow` result.
 
-Đối với thao tác quan trọng, dashboard cũng nên kiểm tra quyền ở server trước khi thực hiện action. Việc ẩn nút trên giao diện chỉ là trải nghiệm người dùng, không phải authorization boundary.
+For critical operations, the dashboard must also check permissions on the server before executing the action. Hiding a button in the UI is merely UX, not an authorization boundary.
 
-## 11. Hiển thị dashboard theo quyền manage và read
+## 11. Rendering the Dashboard According to manage and read Permissions
 
-Sau khi nhận permission response:
+After receiving the permissions response:
 
-| manage | read | Cách xử lý dashboard |
+| manage | read | Dashboard Handling |
 |---|---|---|
-| true | true | Cho phép xem và thực hiện chức năng quản lý được hỗ trợ |
-| false | true | Chỉ hiển thị dashboard read-only |
-| true | false | Chỉ cung cấp thao tác mà policy/API xác nhận; không mặc định có quyền xem diagnostics |
-| false | false | Từ chối truy cập nội dung instance |
+| true | true | Allow viewing and executing supported management features |
+| false | true | Render read-only dashboard only |
+| true | false | Expose only actions confirmed by policy/API; do not assume diagnostics read access |
+| false | false | Deny access to instance content |
 
-Trường hợp manage=true/read=false cần được xử lý theo semantics permissions của platform và thiết kế sản phẩm. Không tự nâng read thành true chỉ vì manage được cấp. Nếu một thao tác quản lý cần đọc dữ liệu để thực hiện, backend phải kiểm tra permission phù hợp hoặc dùng endpoint có authorization rõ ràng.
+The `manage=true`/`read=false` case must be handled according to platform permission semantics and product design. Never automatically promote `read` to `true` simply because `manage` is granted. If a management operation requires reading data to execute, the backend must verify appropriate permissions or use an explicitly authorized endpoint.
 
-### Read-only dashboard
+### Read-Only Dashboard
 
-Người có quyền read có thể được xem:
+Users with `read` permission may view:
 
-- Trạng thái instance.
-- Metrics và thông tin health.
-- Lịch sử sự kiện được phép đọc.
-- Cấu hình không nhạy cảm.
-- Trạng thái backup/replication.
-- Thông tin chẩn đoán đã được lọc.
+- Instance status.
+- Metrics and health information.
+- Readable event history.
+- Non-sensitive configuration.
+- Backup/replication status.
+- Filtered diagnostic details.
 
-Không hiển thị password, private key hoặc binding secret chỉ vì người dùng có quyền đọc dashboard. Quyền read của Cloud Controller không tự động cấp quyền đọc mọi secret trong backend.
+Never display passwords, private keys, or binding secrets simply because a user has dashboard `read` permission. Cloud Controller `read` permission does not automatically grant permission to read all backend secrets.
 
-### Manage dashboard
+### Manage Dashboard
 
-Người có quyền manage có thể được cung cấp:
+Users with `manage` permission may be offered:
 
-- Thay đổi cấu hình được hỗ trợ.
-- Thực hiện thao tác maintenance.
-- Tạo hoặc xóa resource phụ trợ.
-- Khởi chạy backup hoặc restore nếu policy cho phép.
-- Xem thông tin quản trị cần thiết.
-- Thực hiện các hành động service-specific.
+- Modifying supported configuration.
+- Performing maintenance operations.
+- Creating or deleting auxiliary resources.
+- Triggering backups or restores if policy permits.
+- Viewing required administrative details.
+- Performing service-specific actions.
 
-Mỗi API endpoint của dashboard vẫn phải xác thực session, xác minh instance ownership và kiểm tra manage permission. Không chỉ kiểm tra quyền ở route render trang HTML.
+Every dashboard API endpoint must still authenticate the session, verify instance ownership, and check `manage` permission. Never restrict permission checks to the route rendering the HTML page.
 
-## 12. Scopes tối thiểu và nguyên tắc least privilege
+## 12. Minimum Scopes and Least Privilege
 
-Cloud Foundry Dashboard SSO mô tả hai scope tối thiểu:
+Cloud Foundry Dashboard SSO specifies two minimum scopes:
 
-| Scope | Mục đích |
+| Scope | Purpose |
 |---|---|
-| openid | Cho phép truy cập thông tin nhận dạng cơ bản |
-| cloud_controller_service_permissions.read | Cho phép gọi endpoint permissions để kiểm tra quyền trên service instance |
+| openid | Grants access to basic identity information |
+| cloud_controller_service_permissions.read | Allows calling the permissions endpoint to check permissions on service instances |
 
-Dashboard có thể cần thêm scope cho chức năng mở rộng:
+The dashboard may request additional scopes for extended features:
 
-| Scope | Khả năng |
+| Scope | Capability |
 |---|---|
-| cloud_controller.read | Đọc các resource mà người dùng vốn được phép đọc |
-| cloud_controller.write | Tạo, cập nhật hoặc xóa resource mà người dùng được phép thao tác |
+| cloud_controller.read | Read resources the user is already permitted to read |
+| cloud_controller.write | Create, update, or delete resources the user is permitted to modify |
 
-Scopes giới hạn những API mà token có thể gọi; chúng không cấp thêm quyền vượt qua quyền người dùng đang có. Dashboard nên chỉ yêu cầu scope thực sự cần.
+Scopes limit which APIs a token may call; they do not grant privileges beyond what the user already holds. The dashboard should request only the scopes it genuinely needs.
 
-Ví dụ, nếu dashboard chỉ cần hiển thị trạng thái và nút quản lý thông qua backend API của nhà cung cấp, không nhất thiết yêu cầu cloud_controller.write. Việc có token scope rộng hơn làm tăng tác động nếu token bị lộ.
+For example, if the dashboard only renders status and triggers management actions through the provider's backend API, requesting `cloud_controller.write` is unnecessary. Overly broad token scopes increase blast radius if a token is compromised.
 
-Không nhầm scope của dashboard client với authority của Cloud Controller management client. Client cc-service-dashboards có quyền quản lý UAA clients; dashboard client chỉ nên nhận scope phục vụ trải nghiệm dashboard.
+Do not confuse the dashboard client's scopes with the Cloud Controller management client's authorities. The `cc-service-dashboards` client has authority to manage UAA clients; the dashboard client should receive only scopes serving the dashboard experience.
 
-## 13. Redirect URI và bảo vệ OAuth callback
+## 13. Redirect URI and Protecting the OAuth Callback
 
-Redirect URI là một ranh giới bảo mật quan trọng. UAA dùng redirect URI để kiểm tra authorization code có được trả về đúng dashboard client đã đăng ký hay không.
+The redirect URI is a critical security boundary. UAA uses the redirect URI to verify that the authorization code is returned to the exact registered dashboard client.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng HTTPS cho dashboard và callback trong production.
-- Đăng ký một callback domain ổn định, do broker kiểm soát.
-- Không lấy redirect URI từ query parameter do user tự gửi.
-- Không cho phép open redirect sau callback.
-- Kiểm tra state trước khi đổi code.
-- Không tái sử dụng authorization code.
-- Không chấp nhận callback thiếu code hoặc có state không khớp.
-- Giới hạn thời gian sống của state và session tạm.
-- Không ghi code, token hoặc client secret vào log.
+- Use HTTPS for both the dashboard and callback in production.
+- Register a stable callback domain controlled by the broker.
+- Never take the redirect URI from a user-supplied query parameter.
+- Disallow open redirects after the callback.
+- Verify `state` before exchanging the code.
+- Never reuse authorization codes.
+- Reject callbacks missing `code` or carrying a mismatched `state`.
+- Limit the lifetime of `state` and temporary sessions.
+- Never log authorization codes, tokens, or client secrets.
 
-Cloud Foundry documentation mô tả UAA kiểm tra domain của callback URI theo redirect_uri được khai báo trong dashboard_client; cách matching path phụ thuộc hành vi UAA. Dù deployment cho phép nhiều path trong cùng domain, nên cấu hình callback cụ thể và ổn định để giảm bề mặt tấn công.
+Cloud Foundry documentation notes that UAA validates the callback URI's domain against the `redirect_uri` declared in `dashboard_client`; path matching depends on UAA behavior. Even if a deployment allows multiple paths on the same domain, configure a specific, stable callback to minimize attack surface.
 
-Nếu dashboard chạy sau reverse proxy, phải cấu hình trusted forwarded headers đúng cách. Không dùng Host hoặc X-Forwarded-Host do caller không tin cậy gửi để tự tạo redirect URI.
+If the dashboard runs behind a reverse proxy, configure trusted forwarded headers properly. Never use `Host` or `X-Forwarded-Host` from untrusted callers to dynamically construct redirect URIs.
 
-## 14. Quản lý client secret và token
+## 14. Managing Client Secrets and Tokens
 
-Dashboard client là confidential OAuth client trong flow được mô tả bởi Cloud Foundry. Client secret phải nằm ở server-side.
+The dashboard client is a confidential OAuth client in the flow described by Cloud Foundry. The client secret must stay server-side.
 
-Không được:
+Never:
 
-- Đưa client secret vào JavaScript bundle.
-- Render secret trong HTML.
-- Trả secret qua API cho browser.
-- Ghi secret vào log catalog, trace hoặc exception.
-- Lưu secret trong source control.
-- Dùng một secret cố định cho mọi môi trường.
-- Dùng secret của Cloud Controller management client thay cho dashboard client.
+- Bundle the client secret into JavaScript.
+- Render the secret in HTML.
+- Return the secret over an API to the browser.
+- Log the secret in catalog logs, traces, or exceptions.
+- Store the secret in source control.
+- Reuse one fixed secret across all environments.
+- Substitute Cloud Controller's management client secret for the dashboard client.
 
-Nên:
+Always:
 
-1. Lưu secret trong secret manager hoặc hệ thống cấu hình bảo mật.
-2. Chỉ cho dashboard server và quy trình quản lý catalog đọc secret cần thiết.
-3. Mã hóa khi lưu trữ và giới hạn quyền truy cập.
-4. Rotation có kế hoạch để catalog và UAA client đồng bộ.
-5. Hạn chế access token và refresh token theo session.
-6. Thu hồi session/token khi logout hoặc khi phát hiện compromise.
-7. Không lưu token trong browser localStorage.
-8. Redact Authorization header và token body khỏi log.
+1. Store secrets in a secret manager or secure configuration system.
+2. Allow only the dashboard server and catalog management process to read needed secrets.
+3. Encrypt at rest and restrict access permissions.
+4. Plan rotations so catalog and UAA client stay synchronized.
+5. Scope access tokens and refresh tokens to the session.
+6. Revoke sessions/tokens on logout or detected compromise.
+7. Never store tokens in browser `localStorage`.
+8. Redact `Authorization` headers and token bodies from logs.
 
-Nếu dashboard client secret bị lộ, attacker có thể giả mạo client trong token exchange nếu còn đáp ứng điều kiện OAuth. Cần rotation và điều tra các token/session phát sinh trong khoảng thời gian bị lộ.
+If a dashboard client secret is leaked, an attacker could impersonate the client during token exchange if other OAuth conditions are met. Rotate promptly and investigate tokens/sessions issued during the exposure window.
 
-## 15. Session, cookie và CSRF trong dashboard
+## 15. Sessions, Cookies, and CSRF in the Dashboard
 
-Sau khi OAuth hoàn tất, dashboard thường tạo session web riêng. Session này không thay thế Cloud Foundry permission check; nó chỉ duy trì trạng thái đăng nhập đã được xác thực.
+After OAuth completes, the dashboard typically establishes its own web session. This session does not replace Cloud Foundry permission checks; it only maintains authenticated login state.
 
-Cookie session nên có:
+Session cookies should have:
 
-- HttpOnly để JavaScript không đọc được.
-- Secure để chỉ gửi qua HTTPS.
-- SameSite phù hợp với redirect flow và cách triển khai.
-- Path/domain giới hạn.
-- Thời hạn hợp lý và rotation sau login.
-- Session ID mới sau khi xác thực để chống session fixation.
+- `HttpOnly` so JavaScript cannot read them.
+- `Secure` so they are sent only over HTTPS.
+- `SameSite` suited to the redirect flow and deployment setup.
+- Restricted `Path`/`Domain`.
+- Reasonable lifetime and post-login rotation.
+- A fresh session ID upon authentication to prevent session fixation.
 
-Các request thay đổi dữ liệu phải có CSRF protection nếu dùng cookie-based authentication. OAuth state bảo vệ mối liên hệ của authorization request/callback; nó không tự động thay thế CSRF token cho mọi form hoặc API mutation của dashboard.
+State-changing requests must enforce CSRF protection when using cookie-based authentication. OAuth `state` protects the authorization request/callback link; it does not automatically replace CSRF tokens on dashboard forms or API mutations.
 
-Khi logout:
+On logout:
 
-- Hủy session server-side.
-- Xóa cookie với cùng Path/Domain attributes.
-- Xóa token khỏi server-side store theo policy.
-- Nếu cần, gọi revocation endpoint của UAA theo khả năng deployment.
-- Không giả định logout khỏi dashboard tự động logout toàn bộ Cloud Foundry/UAA session của browser.
+- Invalidate the server-side session.
+- Clear cookies with matching `Path`/`Domain` attributes.
+- Remove tokens from the server-side store per policy.
+- If needed, call UAA's revocation endpoint per deployment capabilities.
+- Never assume logging out of the dashboard automatically logs the browser out of Cloud Foundry/UAA sessions.
 
-## 16. Dashboard backend API phải kiểm tra quyền ở mọi thao tác
+## 16. Dashboard Backend APIs Must Check Permissions on Every Action
 
-Một lỗi phổ biến là kiểm tra manage/read khi tải trang đầu tiên rồi coi toàn bộ request sau đó đều được phép. Người dùng có thể giữ tab mở trong khi administrator thu hồi quyền, hoặc gọi API trực tiếp mà không qua giao diện.
+A common mistake is checking `manage`/`read` on initial page load and treating all subsequent requests as authorized. Users might keep a tab open after an administrator revokes permissions, or invoke APIs directly without using the UI.
 
-Mỗi endpoint quản lý cần:
+Every management endpoint must:
 
-1. Xác thực dashboard session.
-2. Lấy instance identity từ server-side session hoặc opaque reference.
-3. Tải instance và xác minh platform/tenant ownership.
-4. Kiểm tra permission còn hiệu lực theo policy.
-5. Kiểm tra action cụ thể được phép.
-6. Ghi audit.
-7. Thực hiện nghiệp vụ qua service/domain layer.
-8. Trả dữ liệu đã lọc theo quyền.
+1. Authenticate the dashboard session.
+2. Retrieve the instance identity from the server-side session or opaque reference.
+3. Load the instance and verify platform/tenant ownership.
+4. Verify permissions remain valid per policy.
+5. Verify the specific requested action is allowed.
+6. Write an audit record.
+7. Execute business logic through the service/domain layer.
+8. Return data filtered according to permissions.
 
-Ví dụ pseudo-controller:
+Pseudo-controller example:
 
 ~~~java
 @PostMapping("/instances/{reference}/backup")
@@ -550,45 +550,45 @@ public Mono<ResponseEntity<Void>> createBackup(
 }
 ~~~
 
-Đây là ví dụ cấu trúc; DashboardAccessService phải xác minh session, instance ownership và permission. Không chỉ kiểm tra một role tĩnh trên principal.
+This is a structural example; `DashboardAccessService` must verify session, instance ownership, and permissions. Do not check only a static role on `Principal`.
 
-Nếu permission endpoint hoặc Cloud Controller tạm thời không truy cập được, thao tác nhạy cảm nên fail closed hoặc chuyển sang trạng thái không thể quản lý tạm thời. Không tự động coi lỗi kết nối là manage=true.
+If the permissions endpoint or Cloud Controller is temporarily unreachable, sensitive actions should fail closed or transition into a temporarily unmanageable state. Never treat connectivity failures as `manage=true`.
 
-## 17. Hỗ trợ nhiều Cloud Foundry foundation
+## 17. Supporting Multiple Cloud Foundry Foundations
 
-Một broker có thể được đăng ký trên nhiều Cloud Foundry instance. Khi đó, dashboard phải biết instance được provision từ foundation nào vì mỗi foundation có thể dùng UAA khác nhau và Cloud Controller GUID khác nhau.
+One broker can be registered across multiple Cloud Foundry instances. In that case, the dashboard must know which foundation provisioned the instance because each foundation may use a different UAA and different Cloud Controller GUIDs.
 
-Cloud Foundry cung cấp hai cách thường dùng để phân biệt platform:
+Cloud Foundry offers two common ways to distinguish platforms:
 
-- Đăng ký broker với URL riêng hoặc credential riêng cho từng foundation.
-- Dùng header X-Api-Info-Location để xác định info endpoint của foundation gửi request.
+- Register the broker with a dedicated URL or dedicated credentials per foundation.
+- Use the `X-Api-Info-Location` header to identify the info endpoint of the originating foundation.
 
-Spring Cloud Open Service Broker hỗ trợ platform instance ID trong broker path để broker phân biệt platform registration. Ví dụ một broker có thể được đăng ký ở các path khác nhau:
+Spring Cloud Open Service Broker supports platform instance IDs in the broker path so the broker distinguishes platform registrations. For example, a single broker can be registered at different paths:
 
 ~~~text
 https://broker.example.com/east/v2/catalog
 https://broker.example.com/west/v2/catalog
 ~~~
 
-Trong request model, framework có thể cung cấp platform instance ID và API info location theo phiên bản. Broker nên lưu các giá trị này cùng instance thay vì suy đoán từ dashboard hostname.
+In request models, the framework can expose platform instance ID and API info location depending on version. The broker should persist these values alongside the instance rather than guessing from the dashboard hostname.
 
-Mỗi instance cần giữ:
+Each instance should retain:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| platform_instance_id | Registration/path scope của broker |
-| api_info_location | URL info endpoint của foundation |
-| authorization_endpoint | UAA endpoint đã resolve và xác minh |
-| token_endpoint | UAA endpoint đã resolve và xác minh |
-| cloud_controller_instance_guid | Định danh service instance trong foundation |
-| internal_instance_id | Khóa nội bộ của broker |
-| dashboard_reference | Opaque reference trong dashboard URL |
+| platform_instance_id | Broker registration/path scope |
+| api_info_location | Foundation's info endpoint URL |
+| authorization_endpoint | Resolved and verified UAA endpoint |
+| token_endpoint | Resolved and verified UAA endpoint |
+| cloud_controller_instance_guid | Service instance identifier in the foundation |
+| internal_instance_id | Broker's internal key |
+| dashboard_reference | Opaque reference in the dashboard URL |
 
-Không dùng một UAA endpoint global cho tất cả foundation nếu broker hỗ trợ multi-CF. Cũng không gọi endpoint được lấy từ request browser mà không xác minh registration và allowlist.
+Never use one global UAA endpoint for all foundations when supporting multi-CF. Also never call an endpoint taken from browser requests without verifying registration and allowlists.
 
-## 18. Tổ chức triển khai trong Spring Cloud Service Broker
+## 18. Organizing Implementation in Spring Cloud Service Broker
 
-Có thể tách phần OSB API và dashboard web thành hai khu vực:
+You can split the OSB API and web dashboard into two areas:
 
 ~~~text
 broker/
@@ -617,22 +617,22 @@ broker/
     DashboardAuditService
 ~~~
 
-Các trách nhiệm:
+Responsibilities:
 
-- Catalog configuration công bố dashboard_client.
-- Provision service tạo và lưu dashboard reference.
-- DashboardUrlFactory sinh URL ổn định cho instance.
-- Platform info repository lưu thông tin foundation đã xác minh.
-- OAuth client thực hiện authorization code flow.
-- DashboardAccessService gọi permissions endpoint.
-- Controller chỉ render dữ liệu hoặc chuyển lệnh sau khi access check.
-- Audit service ghi nhận truy cập và thao tác mà không chứa token/secret.
+- Catalog configuration publishes `dashboard_client`.
+- Provision service generates and stores the dashboard reference.
+- `DashboardUrlFactory` constructs stable URLs for instances.
+- Platform info repository stores verified foundation details.
+- OAuth client performs the authorization code flow.
+- `DashboardAccessService` calls the permissions endpoint.
+- Controllers only render data or dispatch commands after access checks.
+- Audit service logs accesses and actions without storing tokens/secrets.
 
-Không đặt toàn bộ OAuth flow và permission check trong một controller method dài. Tách các thành phần để kiểm thử redirect, token exchange, permission lookup và policy độc lập.
+Never pack the entire OAuth flow and permission checks into one long controller method. Separate components so redirects, token exchanges, permission lookups, and policies can be tested independently.
 
-## 19. Ví dụ tích hợp dashboard URL trong provision service
+## 19. Example Integrating Dashboard URL in the Provision Service
 
-Một service xử lý provision có thể tạo URL sau khi xác định instance và lưu metadata:
+A provisioning service can generate the URL after identifying the instance and saving metadata:
 
 ~~~java
 @Service
@@ -668,9 +668,9 @@ public class BrokerServiceInstanceService
 }
 ~~~
 
-Ví dụ minh họa reactive API. ProvisionService phải lưu instance, platform identity, API info location và dashboard reference bền vững trước khi response được trả về. Nếu provision bất đồng bộ, dashboard URL vẫn có thể trỏ đến trang hiển thị trạng thái đang tạo.
+This illustrates the reactive API. `ProvisionService` must durably persist the instance, platform identity, API info location, and dashboard reference before returning the response. If provisioning is asynchronous, the dashboard URL can still point to a page displaying creation-in-progress status.
 
-Khi instance đã được retrieve, broker lấy dashboard URL từ record đã lưu:
+When an instance is retrieved, the broker reads the dashboard URL from the persisted record:
 
 ~~~java
 GetServiceInstanceResponse.builder()
@@ -678,18 +678,18 @@ GetServiceInstanceResponse.builder()
     .build();
 ~~~
 
-Không tạo một URL mới ngẫu nhiên mỗi lần retrieve nếu platform mong đợi một liên kết ổn định. Nếu cần rotate dashboard reference, phải có quy trình chuyển tiếp và thu hồi reference cũ.
+Do not generate a new random URL on every retrieve if the platform expects a stable link. If rotating a dashboard reference is necessary, follow a transition and old-reference revocation procedure.
 
-## 20. Kiểm tra permissions endpoint
+## 20. Checking the Permissions Endpoint
 
-Một client service có thể gọi Cloud Controller:
+A client service can call Cloud Controller:
 
 ~~~http
 GET https://api.cf.example.com/v3/service_instances/instance-guid-123/permissions
 Authorization: Bearer <user-access-token>
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -698,7 +698,7 @@ Ví dụ response:
 }
 ~~~
 
-Dashboard có thể ánh xạ kết quả vào một object nội bộ:
+The dashboard can map the result into an internal object:
 
 ~~~java
 public record InstancePermissions(
@@ -727,139 +727,139 @@ public Mono<DashboardAccess> resolveAccess(
 }
 ~~~
 
-Ví dụ trên giả định manage=true bao gồm quyền hiển thị giao diện quản lý cần thiết. Nếu sản phẩm có thao tác đọc riêng hoặc trường hợp manage/read độc lập, hãy giữ cả hai cờ và quyết định theo từng capability thay vì gộp thành một enum đơn giản.
+The example above assumes `manage=true` includes permission to display the necessary management UI. If the product has distinct read actions or independent `manage`/`read` semantics, retain both flags and decide per capability instead of collapsing them into a single simple enum.
 
-Không lưu permissions response vô thời hạn. Cloud Foundry administrators có thể thay đổi role/membership; dashboard cần kiểm tra lại khi người dùng bắt đầu SSO session và trước hành động nhạy cảm theo policy.
+Never cache the permissions response indefinitely. Cloud Foundry administrators can alter roles/memberships; the dashboard must re-verify when a user starts an SSO session and before sensitive actions per policy.
 
-## 21. Phân biệt quyền Cloud Foundry và quyền nội bộ của service
+## 21. Distinguishing Cloud Foundry Permissions from Service-Internal Permissions
 
-Permissions endpoint cho biết người dùng có quyền manage/read đối với service instance theo Cloud Controller. Nó không tự động xác định mọi quyền nghiệp vụ bên trong service.
+The permissions endpoint indicates whether a user has `manage`/`read` access to the service instance according to Cloud Controller. It does not automatically define every business permission inside the service.
 
-Ví dụ:
+For example:
 
-- Cloud Foundry cho phép user manage instance PostgreSQL.
-- Dashboard có thể cho phép thay đổi maintenance window.
-- Nhưng thao tác xóa backup có thể cần policy nội bộ khác hoặc approval.
-- User có quyền read service instance vẫn không nhất thiết được xem password hoặc private key.
-- Một instance có thể có nhiều database/schema với quyền nội bộ khác nhau.
+- Cloud Foundry allows a user to manage a PostgreSQL instance.
+- The dashboard may allow changing the maintenance window.
+- Yet deleting a backup might require another internal policy or approval.
+- A user with `read` access to the service instance still should not necessarily view passwords or private keys.
+- One instance may contain multiple databases/schemas with distinct internal permissions.
 
-Do đó, dashboard nên kết hợp quyền Cloud Foundry với policy nội bộ của service. Quyền Cloud Foundry là điều kiện cần để vào vùng quản lý instance; authorization domain của provider vẫn kiểm soát từng hành động cụ thể.
+Accordingly, the dashboard should combine Cloud Foundry permissions with service-internal policies. Cloud Foundry permissions are a prerequisite for entering the instance management area; the provider's authorization domain still governs each specific action.
 
-## 22. Xử lý lỗi SSO và quyền
+## 22. Handling SSO and Permission Errors
 
-| Tình huống | Xử lý |
+| Scenario | Handling |
 |---|---|
-| Thiếu dashboard_client trong catalog | Cloud Foundry không thể thiết lập Dashboard SSO cho service |
-| cc-service-dashboards client thiếu authority | Cloud Controller không tạo/cập nhật dashboard UAA client |
-| dashboard_client ID trùng | Broker registration/update có thể bị từ chối |
-| redirect_uri không khớp | UAA từ chối token exchange hoặc callback |
-| Authorization code hết hạn/đã dùng | Bắt đầu flow mới |
-| state không khớp | Từ chối callback, không tạo session |
-| Token exchange thất bại | Không hiển thị dashboard protected |
-| Token hết hạn | Refresh theo policy hoặc yêu cầu login lại |
-| Permissions endpoint trả manage=false/read=false | Từ chối truy cập instance |
-| Permissions endpoint không khả dụng | Không cấp quyền quản lý dựa trên cache vô thời hạn |
-| UAA endpoint không resolve được | Kiểm tra platform mapping và info endpoint |
-| Dashboard URL reference không tồn tại | Trả not found, không dò instance khác |
-| User mất quyền khi session còn mở | Từ chối thao tác tiếp theo và làm mới access state |
-| Broker hỗ trợ nhiều CF nhưng dùng nhầm UAA | Không chấp nhận token/permission từ foundation khác |
+| Missing `dashboard_client` in catalog | Cloud Foundry cannot set up Dashboard SSO for the service |
+| `cc-service-dashboards` client lacks authority | Cloud Controller fails to create/update dashboard UAA client |
+| Duplicate `dashboard_client` ID | Broker registration/update may be rejected |
+| Mismatched `redirect_uri` | UAA rejects token exchange or callback |
+| Expired/reused authorization code | Restart a fresh flow |
+| Mismatched `state` | Reject callback; do not create session |
+| Token exchange fails | Do not render protected dashboard |
+| Token expired | Refresh per policy or require re-login |
+| Permissions endpoint returns `manage=false`/`read=false` | Deny access to instance |
+| Permissions endpoint unavailable | Never grant management rights from an indefinite cache |
+| UAA endpoint cannot be resolved | Check platform mapping and info endpoint |
+| Nonexistent dashboard URL reference | Return not found; do not probe other instances |
+| User loses permission while session is open | Reject subsequent operations and refresh access state |
+| Broker supports multiple CFs but uses wrong UAA | Reject tokens/permissions from another foundation |
 
-Không hiển thị token, authorization code, client secret hoặc lỗi provider chi tiết trong trang lỗi. Ghi correlation ID để đội vận hành tìm log đã redaction.
+Never display tokens, authorization codes, client secrets, or detailed provider errors on error pages. Log a correlation ID so operations teams can locate redacted logs.
 
-## 23. Audit truy cập dashboard
+## 23. Auditing Dashboard Access
 
-Dashboard quản lý tài nguyên có thể thực hiện các thao tác ảnh hưởng đến dữ liệu production. Audit nên ghi:
+A resource management dashboard can perform operations affecting production data. Audits should record:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| event_id | ID audit event |
-| timestamp | Thời điểm |
-| user_subject | Danh tính người dùng từ UAA |
+| event_id | Audit event ID |
+| timestamp | Timestamp |
+| user_subject | User identity from UAA |
 | platform_instance_id | Cloud Foundry foundation/registration |
-| service_instance_id | GUID service instance |
-| internal_instance_id | Khóa nội bộ broker |
+| service_instance_id | Service instance GUID |
+| internal_instance_id | Broker internal key |
 | action | VIEW, UPDATE_CONFIG, BACKUP, RESTORE, DELETE_RESOURCE |
-| permission | manage/read đã kiểm tra |
-| decision | ALLOW hoặc DENY |
-| correlation_id | Liên kết request và operation |
-| source_ip | IP theo proxy trust policy nếu cần |
+| permission | Checked `manage`/`read` flags |
+| decision | ALLOW or DENY |
+| correlation_id | Links requests and operations |
+| source_ip | IP per proxy trust policy if needed |
 
-Không ghi access token, refresh token, authorization code, client secret, database password hoặc URI có credential.
+Never log access tokens, refresh tokens, authorization codes, client secrets, database passwords, or URIs with credentials.
 
-Audit cần được bảo vệ khỏi sửa/xóa trái phép và có retention policy. Có thể phát metric về login success/failure, permission denied, token exchange error và các hành động quản trị. Không dùng token hoặc user email làm metric label có cardinality cao.
+Audits must be protected against unauthorized modification/deletion and governed by a retention policy. Emit metrics for login success/failure, permission denied, token exchange errors, and administrative actions. Do not use tokens or user emails as high-cardinality metric labels.
 
-## 24. Kiểm thử Dashboard SSO
+## 24. Testing Dashboard SSO
 
-Bộ kiểm thử nên bao phủ catalog, OAuth flow, permission lookup và từng API quản lý.
+The test suite should cover catalog, OAuth flow, permission lookups, and every management API.
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test Case | Input | Expected Result |
 |---|---|---|
-| Catalog có dashboard_client | Service bật SSO | JSON có id, secret và redirect_uri |
-| Catalog không bật SSO | Service không dùng dashboard | Không công bố dashboard_client |
-| Client ID trùng | Đăng ký broker | Phát hiện lỗi UAA client registration |
-| Provision sync | Instance mới | Response có dashboard_url |
-| Provision async | Operation đang chạy | Response ban đầu vẫn có dashboard_url |
-| Dashboard URL | Reference hợp lệ | Resolve đúng instance |
-| URL giả mạo | Reference không tồn tại | Không truy cập resource |
-| Foundation A/B | Hai UAA khác nhau | Dashboard chọn đúng UAA của instance |
-| X-Api-Info-Location giả | URL không thuộc allowlist | Từ chối hoặc không lưu |
-| OAuth state | Callback có state đúng | Tiếp tục token exchange |
-| OAuth CSRF | State sai/thiếu | Từ chối callback |
-| Redirect URI sai | Callback khác cấu hình | UAA/token exchange thất bại |
-| Token exchange | Code hợp lệ | Nhận token server-side |
-| Secret handling | Kiểm tra browser/log | Client secret không lộ |
-| Permission manage/read | manage=true, read=true | Dashboard cho phép chức năng tương ứng |
-| Read-only | manage=false, read=true | Ẩn/khóa mutation và API từ chối mutation |
-| No access | Cả hai false | Từ chối instance |
-| Permission revoked | Admin thu hồi role | Lần SSO hoặc mutation kế tiếp bị từ chối |
-| Token expired | Access token hết hạn | Refresh hợp lệ hoặc login lại |
-| CSRF dashboard API | POST thiếu CSRF token | Từ chối |
-| Logout | Session kết thúc | Cookie/session bị hủy |
-| SSRF | Info URL trỏ IP nội bộ | Bị allowlist/policy chặn |
+| Catalog with `dashboard_client` | Service with SSO enabled | JSON includes `id`, `secret`, and `redirect_uri` |
+| Catalog without SSO | Service without dashboard | Does not publish `dashboard_client` |
+| Duplicate client ID | Broker registration | Detects UAA client registration error |
+| Sync provision | New instance | Response includes `dashboard_url` |
+| Async provision | Operation in progress | Initial response still includes `dashboard_url` |
+| Dashboard URL | Valid reference | Resolves exact instance |
+| Forged URL | Nonexistent reference | No resource accessed |
+| Foundation A/B | Two different UAAs | Dashboard selects the instance's exact UAA |
+| Fake `X-Api-Info-Location` | URL not in allowlist | Rejected or not stored |
+| OAuth `state` | Callback with matching `state` | Proceeds to token exchange |
+| OAuth CSRF | Wrong/missing `state` | Callback rejected |
+| Wrong `redirect_uri` | Callback differs from config | UAA/token exchange fails |
+| Token exchange | Valid code | Receives token server-side |
+| Secret handling | Inspect browser/logs | Client secret not exposed |
+| `manage`/`read` permissions | `manage=true`, `read=true` | Dashboard enables corresponding features |
+| Read-only | `manage=false`, `read=true` | Hides/locks mutations and API rejects mutations |
+| No access | Both false | Instance access denied |
+| Permission revoked | Admin revokes role | Next SSO entry or mutation is denied |
+| Token expired | Access token expired | Valid refresh or re-login required |
+| CSRF dashboard API | POST missing CSRF token | Rejected |
+| Logout | Session ends | Cookie/session destroyed |
+| SSRF | Info URL pointing to internal IP | Blocked by allowlist/policy |
 
-Nên dùng mock UAA và Cloud Controller cho unit/integration test, đồng thời có contract test với Cloud Foundry foundation test phù hợp. Kiểm tra cả server-side API, không chỉ screenshot hoặc trạng thái nút trên UI.
+Use mock UAA and Cloud Controller servers for unit/integration tests, plus contract tests against an appropriate Cloud Foundry test foundation. Verify server-side APIs as well, not merely UI screenshots or button states.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nhầm dashboard_url với dashboard_client | Platform không biết URL instance hoặc OAuth client không được tạo | Tách URL instance và client service |
-| Chỉ trả dashboard_url sau async completion | Platform không có link trong response ban đầu | Trả URL ngay từ provision response |
-| Dùng một UAA endpoint cho mọi foundation | Token/permission kiểm tra sai platform | Lưu X-Api-Info-Location theo instance |
-| Tin URL info từ browser | SSRF vào mạng nội bộ | Dùng URL platform đã xác minh và allowlist |
-| Đưa client secret vào JavaScript | Lộ OAuth client credential | Token exchange server-side |
-| Chỉ kiểm tra OAuth login | User có thể vào instance không thuộc quyền | Gọi permissions endpoint |
-| Chỉ ẩn nút trên UI | API mutation vẫn bị gọi trực tiếp | Authorization ở mọi endpoint server-side |
-| Cache manage=true vô thời hạn | User đã bị thu hồi quyền vẫn quản lý được | Kiểm tra lại SSO và action nhạy cảm |
-| Yêu cầu scope quá rộng | Token có quyền lớn hơn nhu cầu | Chỉ yêu cầu scope tối thiểu |
-| Không dùng state | Login CSRF hoặc callback injection | Sinh và xác minh state |
-| Ghi token vào log | Lộ session người dùng | Redaction và secret-safe logging |
-| Dùng dashboard reference như bearer token | Ai biết URL có thể truy cập dữ liệu | Reference chỉ định danh; luôn yêu cầu OAuth và permission check |
-| Không xử lý user read-only | User có quyền đọc vẫn có thể gọi mutation | Kiểm tra manage/read riêng |
-| Không audit thao tác | Khó điều tra thay đổi production | Audit action và decision |
+| Confusing `dashboard_url` with `dashboard_client` | Platform lacks instance URL or OAuth client is not created | Separate instance URL and service client |
+| Returning `dashboard_url` only after async completion | Platform lacks link in initial response | Return URL immediately in provision response |
+| Using one UAA endpoint for all foundations | Tokens/permissions checked against wrong platform | Store `X-Api-Info-Location` per instance |
+| Trusting info URL from browser | SSRF into internal network | Use platform-verified URLs and allowlists |
+| Putting client secret in JavaScript | Exposes OAuth client credentials | Perform token exchange server-side |
+| Checking only OAuth login | Users can access instances they do not own | Call the permissions endpoint |
+| Hiding buttons only in UI | Mutation APIs can still be called directly | Enforce authorization on every server-side endpoint |
+| Caching `manage=true` indefinitely | Revoked users can still manage resources | Re-check on SSO entry and sensitive actions |
+| Requesting overly broad scopes | Tokens hold more power than needed | Request minimum scopes only |
+| Omitting `state` | Login CSRF or callback injection | Generate and verify `state` |
+| Logging tokens | Exposes user sessions | Redaction and secret-safe logging |
+| Treating dashboard reference as bearer token | Anyone knowing URL could access data | Reference is only an ID; always require OAuth and permission checks |
+| Mishandling read-only users | Read-only users can invoke mutations | Check `manage`/`read` separately |
+| Omitting action audits | Hard to investigate production changes | Audit actions and decisions |
 
-## 26. Nguyên tắc cần ghi nhớ
+## 26. Principles to Remember
 
-Dashboard SSO của Cloud Foundry kết hợp ba thành phần: **dashboard_client** để đăng ký OAuth client cho service, **dashboard_url** để mở trang quản lý của một instance và UAA/Cloud Controller để xác thực người dùng cùng kiểm tra quyền trên instance đó.
+Cloud Foundry Dashboard SSO combines three parts: **dashboard_client** to register an OAuth client for the service, **dashboard_url** to open an instance's management page, and UAA/Cloud Controller to authenticate users and check permissions on that instance.
 
-Khi triển khai trong **SPRING_CLOUD_SERVICE_BROKER**, hãy giữ các nguyên tắc:
+When implementing in **SPRING_CLOUD_SERVICE_BROKER**, adhere to these principles:
 
-- Dashboard SSO là extension riêng của Cloud Foundry.
-- Công bố dashboard_client trong catalog cho từng service hỗ trợ SSO.
-- Phân biệt client cc-service-dashboards của Cloud Controller với dashboard client của service.
-- Trả dashboard_url trong response provision ban đầu, kể cả provision async.
-- Lưu platform identity và X-Api-Info-Location để tìm đúng UAA khi hỗ trợ nhiều foundation.
-- Dùng OAuth Authorization Code Grant và bảo vệ callback bằng state.
-- Giữ client secret và token ở server-side.
-- Yêu cầu scope tối thiểu: openid và cloud_controller_service_permissions.read.
-- Gọi permissions endpoint để xác định manage/read trên đúng service instance.
-- Kiểm tra quyền ở server cho mọi API mutation; UI chỉ phản ánh quyền.
-- Dùng HTTPS, secure session cookie, CSRF protection, SSRF allowlist và audit redacted.
-- Không coi dashboard URL hoặc OAuth login thành bằng chứng quyền truy cập tài nguyên.
+- Dashboard SSO is a Cloud Foundry-specific extension.
+- Declare `dashboard_client` in the catalog for each service supporting SSO.
+- Distinguish Cloud Controller's `cc-service-dashboards` client from the service's dashboard client.
+- Return `dashboard_url` in the initial provision response, including async provisioning.
+- Store platform identity and `X-Api-Info-Location` to locate the right UAA when supporting multiple foundations.
+- Use the OAuth Authorization Code Grant and protect callbacks with `state`.
+- Keep client secrets and tokens server-side.
+- Request minimum scopes: `openid` and `cloud_controller_service_permissions.read`.
+- Call the permissions endpoint to determine `manage`/`read` on the exact service instance.
+- Check permissions server-side for every API mutation; UI merely reflects permissions.
+- Use HTTPS, secure session cookies, CSRF protection, SSRF allowlists, and redacted audits.
+- Never treat a dashboard URL or OAuth login as proof of resource access rights.
 
-Khi các thành phần này được kết hợp đúng, người dùng Cloud Foundry có thể mở giao diện quản lý dịch vụ bằng danh tính nền tảng, còn broker và dashboard vẫn kiểm soát được quyền trên từng instance, từng thao tác và từng foundation.
+When these pieces are combined properly, Cloud Foundry users can open service management UIs with their platform identity while the broker and dashboard retain strict control over each instance, action, and foundation.
 
-## Tài liệu tham khảo
+## References
 
 - [Cloud Foundry — Dashboard Single Sign-on](https://docs.cloudfoundry.org/services/dashboard-sso.html)
 - [Cloud Foundry — Supporting multiple instances](https://docs.cloudfoundry.org/services/supporting-multiple-cf-instances.html)
@@ -867,4 +867,3 @@ Khi các thành phần này được kết hợp đúng, người dùng Cloud Fo
 - [Spring Cloud Open Service Broker 4.4.1 Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
 - [Spring Cloud Open Service Broker — DashboardClient API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/DashboardClient.html)
 - [Spring Cloud Open Service Broker — CreateServiceInstanceResponse API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/CreateServiceInstanceResponse.html)
-

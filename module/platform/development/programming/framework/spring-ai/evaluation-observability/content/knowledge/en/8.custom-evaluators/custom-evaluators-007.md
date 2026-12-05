@@ -1,22 +1,22 @@
-# Lưu bằng chứng và phiên bản chính sách đánh giá
+# Storing Evidence and Versioning Evaluation Policies
 
-> **Chương:** Evaluator tùy chỉnh  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI qua tập dữ liệu, relevance, fact checking, kiểm thử RAG/tool calling, đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** Custom Evaluators  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality through datasets, relevancy, fact checking, and RAG/tool-calling testing, while measuring metrics, traces, cost, and latency to detect degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao mỗi kết quả đánh giá phải có **bằng chứng truy nguyên được** thay vì chỉ lưu `pass = true` hoặc một điểm số.
-2. Xác định đúng bằng chứng cần thu thập cho câu trả lời thông thường, RAG, fact checking và tool calling; phân biệt dữ liệu **đã thực sự cấp cho model** với dữ liệu truy xuất nhưng không được dùng.
-3. Thiết kế **policy manifest có phiên bản** cho tiêu chí, rubric, ngưỡng, hard gate, applicability, cấu hình judge và xử lý lỗi.
-4. Ghi nhận dấu vết đánh giá gồm `caseId`, `runId`, `criterionId`, tham chiếu bằng chứng, phiên bản, kết quả, `reasonCode` và `traceId`.
-5. Hiểu giới hạn của hash, timestamp, trace, tái chấm (re-score), chạy lại (re-run) và các yêu cầu bảo vệ dữ liệu.
-6. So sánh kết quả hai phiên bản prompt/model/pipeline mà không đánh đồng **thước đo thay đổi** với **chất lượng ứng dụng thay đổi**.
+1. Explain why every evaluation outcome must link to **traceable evidence** rather than storing only `pass = true` or a single score.
+2. Identify the right evidence to capture for general responses, RAG, fact checking, and tool calling; distinguish data **actually supplied to the model** from retrieved candidates that were not used.
+3. Design a **versioned policy manifest** covering criteria, rubrics, thresholds, hard gates, applicability, judge settings, and error handling.
+4. Record evaluation audit trails containing `caseId`, `runId`, `criterionId`, evidence references, versions, outcomes, `reasonCode`, and `traceId`.
+5. Understand the limits of hashes, timestamps, traces, re-scoring, re-running, and data-protection requirements.
+6. Compare two prompt/model/pipeline versions without confusing **yardstick changes** with **application quality changes**.
 
-## 1. Tại sao phải lưu bằng chứng?
+## 1. Why Store Evidence?
 
-Giả sử một báo cáo ghi:
+Suppose a report records:
 
 ```json
 {
@@ -27,62 +27,62 @@ Giả sử một báo cáo ghi:
 }
 ```
 
-Thông tin này nói rằng một phép chấm không đạt, nhưng chưa trả lời được:
+This states that a check failed, yet leaves critical questions unanswered:
 
-- Model đã đọc **những tài liệu nào**, ở **phiên bản nào**?
-- Câu trả lời bị chấm là chuỗi gì? Có bị cắt ngắn, chuyển từ JSON sang DTO hay được hậu xử lý không?
-- Rubric, ngưỡng, prompt judge và model judge được dùng là phiên bản nào?
-- Một lần gọi tool có thực sự xảy ra hay chỉ được mô hình mô tả bằng lời?
-- Case bị FAIL vì thiếu citation, sai dữ liệu, bỏ qua yêu cầu hay lỗi hạ tầng evaluator?
-- Khi chạy lại trên prompt mới, phép chấm có cùng nguồn và cùng thước đo hay không?
+- Which **documents**, at what **version**, did the model actually read?
+- What exact string was evaluated? Was it truncated, mapped from JSON to a DTO, or post-processed?
+- Which versions of the rubric, threshold, judge prompt, and judge model were used?
+- Did a tool call genuinely execute, or did the model merely describe one in text?
+- Did the case FAIL due to missing citations, wrong data, skipped requirements, or evaluator infrastructure errors?
+- When re-running on a new prompt, did the check use the exact same sources and yardstick?
 
-Nếu không lưu bằng chứng và phiên bản, đội phát triển dễ kết luận sai rằng "model B kém hơn A", trong khi lỗi có thể đến từ index RAG đổi, policy chấm thay đổi, judge mới nghiêm khắc hơn hoặc snapshot nghiệp vụ không cùng thời điểm.
+Without stored evidence and versioning, teams easily jump to the false conclusion that "model B is worse than A," when the shift came from a changed RAG index, an updated scoring policy, a stricter judge, or non-comparable business snapshots.
 
-**Bằng chứng đánh giá (evaluation evidence)** là dữ liệu có xuất xứ đáng tin cậy cho phép giải thích **vì sao** một tiêu chí PASS, FAIL, NOT_APPLICABLE hoặc ERROR. Nó bao gồm cả dữ liệu mô hình đã sử dụng lẫn dữ liệu mà hệ thống dùng để kiểm chứng, cùng bằng chứng về hoạt động thực tế và chính sách chấm.
+**Evaluation evidence** is data with trustworthy provenance that explains **why** a criterion received PASS, FAIL, NOT_APPLICABLE, or ERROR. It includes both the data the model consumed and the authoritative data used for verification, alongside actual execution records and the evaluation policy.
 
-### 1.1. Bốn nhóm dữ liệu không nên nhầm lẫn
+### 1.1. Four Data Groups Not to Confuse
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Examples | Role |
 |---|---|---|
-| **Input và output của lượt chạy** | `question`, bản prompt đã gửi, raw response, thời điểm chạy | Cho biết ứng dụng thực sự nhận/trả gì |
-| **Bằng chứng tham chiếu** | Nội dung chunk RAG, snapshot database, kết quả tool, nguồn chuẩn | Giúp kiểm chứng factual correctness, citation, dữ liệu nghiệp vụ |
-| **Chính sách chấm** | Criterion version, rubric, thresholds, applicability, hard gates, judge prompt/model | Cho biết vì sao dữ liệu được quy thành điểm/trạng thái |
-| **Bản ghi kết quả và vận hành** | `isPass`, score, feedback, reasonCode, traceId, latency, token, cost | Giúp truy vết lỗi và so sánh nhiều lần chạy |
+| **Run inputs and outputs** | `question`, assembled prompt, raw response, execution timestamp | Shows what the application actually received and produced |
+| **Reference evidence** | RAG chunk text, database snapshots, tool results, authoritative sources | Enables checking factual correctness, citations, and business data |
+| **Evaluation policy** | Criterion version, rubric, thresholds, applicability, hard gates, judge prompt/model | Explains why data was mapped into a given score/status |
+| **Outcome and operational records** | `isPass`, score, feedback, `reasonCode`, `traceId`, latency, tokens, cost | Enables debugging and cross-run comparisons |
 
-Một trace đầy đủ chưa chắc chứa dữ liệu nguồn đủ để tái chấm. Ngược lại, một file snapshot có nội dung trả lời và tài liệu nhưng không có trace sẽ khó giải thích vì sao công cụ hoặc pipeline lấy dữ liệu đó. **Trace và evidence snapshot bổ sung nhau, không thay thế nhau.**
+A complete trace does not necessarily hold full source documents required to re-score. Conversely, a snapshot file containing response text and documents without a trace makes it hard to explain why a tool or pipeline fetched that data. **Traces and evidence snapshots complement each other; neither replaces the other.**
 
-## 2. Thu thập đúng bằng chứng cho từng tiêu chí
+## 2. Capturing the Right Evidence per Criterion
 
-Mỗi evaluator phải có hợp đồng nêu rõ những bằng chứng bắt buộc, được thu thập ở đâu, khi nào và dùng để chấm điều gì.
+Every evaluator should have a contract specifying which evidence is mandatory, where and when it is captured, and what it validates.
 
-| Tiêu chí | Bằng chứng tối thiểu | Bằng chứng bổ sung hữu ích | Sai lầm hay gặp |
+| Criterion | Minimum Evidence | Helpful Additional Evidence | Common Mistake |
 |---|---|---|---|
-| `relevance` | Câu hỏi và câu trả lời đúng lượt chạy, rubric | Ngữ cảnh hội thoại đã được phép dùng, bản prompt | Chỉ lưu score, không lưu câu hỏi |
-| `groundedness` / fact checking | Các claim trong output và **nội dung nguồn chuẩn** | ID chunk, offsets, tài liệu và phiên bản hiệu lực, judge feedback | Chỉ lưu tên file hoặc URL có thể thay đổi |
-| `citation_contract` | Citation trong output và tập ID tài liệu **đã vào prompt** | Mapping chunk/source, metadata truy xuất | Dùng tất cả tài liệu trong kho làm tập ID hợp lệ |
-| `retrieval_quality` | Query truy xuất, top-k, rank, tài liệu trả về, nhãn nguồn chuẩn theo case | Index/embedding version, filters, reranker version | Nhầm nguồn đã truy xuất với nguồn thực sự được model đọc |
-| `json_contract` | Raw output trước parse, schema/version, parser config | Lỗi JSON Pointer, response format của provider | Chỉ lưu DTO đã bị ép kiểu hoặc bỏ field lạ |
-| `business_rule` | Output và snapshot dữ liệu nghiệp vụ tại thời điểm đúng | Record version, hiệu lực chính sách, đơn vị tiền/ngày | Query database live sau nhiều phút để chấm output cũ |
-| `tool_policy` | Event thực thi tool, arguments, quyền, xác nhận từ runtime | Tool result/error, sequence, actor/tenant context đã bảo vệ | Tin lời mô hình rằng nó đã/không gọi tool |
-| `latency/cost` | Timestamp/span, token usage hoặc đơn giá theo cấu hình | Phân chia ứng dụng và pipeline chấm | Cộng thời gian/cost của judge vào SLA serving mà không phân biệt |
+| `relevance` | Question and response from the exact run, rubric | Permitted conversation history, prompt text | Storing only the score without the question |
+| `groundedness` / fact checking | Claims in output and **authoritative source content** | Chunk IDs, offsets, document and effective versions, judge feedback | Storing only mutable filenames or URLs |
+| `citation_contract` | Citations in output and ID set of documents **that entered the prompt** | Chunk/source mapping, retrieval metadata | Using the entire knowledge base as valid IDs |
+| `retrieval_quality` | Retrieval query, top-k, ranks, returned docs, per-case ground-truth labels | Index/embedding version, filters, reranker version | Confusing retrieved candidates with what the model read |
+| `json_contract` | Raw output prior to parsing, schema/version, parser config | JSON Pointer errors, provider response format | Saving only a DTO after type coercion or stripping unknown fields |
+| `business_rule` | Output and point-in-time business snapshot | Record version, policy effective dates, currency/date units | Querying a live database minutes later to score old outputs |
+| `tool_policy` | Tool execution events, arguments, permissions, runtime confirmation | Tool result/error, sequence, protected actor/tenant context | Trusting the model's claim that it called or avoided a tool |
+| `latency/cost` | Timestamps/spans, token usage, or configured unit pricing | Split between application and evaluation pipelines | Folding judge latency/cost into serving SLAs indiscriminately |
 
-### 2.1. Bằng chứng RAG: "truy xuất được" khác "đã cấp cho model"
+### 2.1. RAG Evidence: "Retrieved" Differs from "Provided to the Model"
 
-Một pipeline RAG có thể:
+A RAG pipeline might:
 
-1. Nhận câu hỏi.
-2. Tạo retrieval query.
-3. Lấy 10 chunk từ vector store.
-4. Rerank và chọn 5 chunk.
-5. Cắt context do giới hạn token, chỉ gửi 3 chunk đến ChatModel.
-6. Sinh câu trả lời và trích dẫn `doc:policy-v3`.
+1. Receive a question.
+2. Build a retrieval query.
+3. Fetch 10 chunks from the vector store.
+4. Rerank and keep 5 chunks.
+5. Truncate context due to token limits, sending only 3 chunks to `ChatModel`.
+6. Generate an answer citing `doc:policy-v3`.
 
-Nếu evaluator citation cho phép cả 10 ID ban đầu, mô hình có thể trích một tài liệu chưa từng nằm trong prompt mà vẫn PASS. Vì vậy nên lưu **hai tập riêng**:
+If the citation evaluator allows all 10 initial IDs, the model can cite a document that never appeared in the prompt and still PASS. Therefore, record **two separate sets**:
 
-- `retrievedCandidates`: kết quả retrieval ban đầu, gồm rank, score, metadata cần thiết.
-- `providedContext`: nội dung và ID của đúng những chunk **đã được ghép vào prompt hoặc ngữ cảnh thật của model** sau lọc, rerank, giới hạn token.
+- `retrievedCandidates`: initial retrieval results with rank, score, and required metadata.
+- `providedContext`: content and IDs of the exact chunks **assembled into the prompt or actual model context** after filtering, reranking, and token truncation.
 
-Chấm citation và khả năng mô hình dựa trên bằng chứng phải sử dụng `providedContext`. Đánh giá retrieval có thể dùng `retrievedCandidates` cùng nhãn chuẩn và lịch sử rerank.
+Citation checks and evidence-based reasoning checks must use `providedContext`. Retrieval evaluation can use `retrievedCandidates` alongside ground-truth labels and rerank history.
 
 ```mermaid
 flowchart TD
@@ -100,24 +100,24 @@ flowchart TD
   J --> K["Citation evaluator + fact checking + audit"]
 ```
 
-Không nên tái tạo `providedContext` bằng cách truy vấn vector store lần nữa sau khi model trả lời. Index, embeddings, quyền truy cập hoặc tài liệu có thể đã thay đổi. Hãy capture ngay trong lượt chạy và ghi ID/version của từng nguồn.
+Never reconstruct `providedContext` by re-querying the vector store after the model replies. The index, embeddings, permissions, or documents may have changed. Capture it during the run and record IDs/versions of every source.
 
-### 2.2. Bằng chứng factual correctness và dữ liệu theo thời gian
+### 2.2. Factual Correctness Evidence and Time-Sensitive Data
 
-Giả sử tool `lookupOrder` trả `status = PENDING` lúc 10:00:00, trong khi đơn chuyển sang `PAID` lúc 10:00:15. Model sinh "Đơn đang chờ thanh toán" lúc 10:00:07. Evaluator chạy lúc 10:01:00 và đọc database live `PAID`.
+Suppose tool `lookupOrder` returned `status = PENDING` at 10:00:00, while the order transitioned to `PAID` at 10:00:15. The model generated "Order is awaiting payment" at 10:00:07. The evaluator ran at 10:01:00 and read `PAID` from the live database.
 
-Không thể mặc định kết luận model sai nếu không biết chính sách thời gian. Bộ chứng cứ nên ghi:
+You cannot automatically conclude the model erred without knowing the temporal policy. The evidence bundle should record:
 
-- `snapshotVersion` hoặc transaction/read timestamp của nguồn đáng tin.
-- Thời điểm dữ liệu được lấy và hiệu lực của thông tin.
-- Đơn vị, currency, timezone, phiên bản business rule.
-- ID nguồn, trường đã đọc và các thao tác làm thay đổi trạng thái nếu cần điều tra.
+- `snapshotVersion` or transaction/read timestamp of the authoritative source.
+- Capture timestamp and validity window of the data.
+- Units, currency, timezone, and business rule version.
+- Source IDs, fields read, and state-mutating operations if investigation is needed.
 
-Với test hồi quy, dùng snapshot hoặc fixture bất biến để cùng một case luôn được chấm dựa trên cùng sự thật tham chiếu. Với hệ thống live, xác định rõ rule có so theo thời điểm tool trả về, thời điểm phản hồi hay một SLA freshness riêng.
+For regression tests, use immutable snapshots or fixtures so a given case is always evaluated against identical reference truth. For live systems, explicitly specify whether rules compare against tool-return time, response time, or a separate freshness SLA.
 
-### 2.3. Bằng chứng tool calling phải là sự kiện thực
+### 2.3. Tool-Calling Evidence Must Be Actual Events
 
-Lời trả lời "Tôi chỉ tra cứu, không hủy đơn" **không chứng minh** agent chưa gọi `cancelOrder`. Cần ghi sự kiện từ runtime/service:
+The answer "I only checked status and did not cancel the order" **does not prove** the agent never called `cancelOrder`. Record events from the runtime/service:
 
 ```json
 {
@@ -133,34 +133,34 @@ Lời trả lời "Tôi chỉ tra cứu, không hủy đơn" **không chứng mi
 }
 ```
 
-Ví dụ event này mang giá trị minh họa; nó phải được ghi bởi thành phần thực thi tool, không phải mô hình tự lập. Nếu service chặn trước khi thực hiện side effect, nên ghi thêm **attempted** và **executed** riêng. Để kiểm tra "không có tool call", cần biết việc capture đã hoàn tất; một danh sách rỗng trong log mất dữ liệu không phải bằng chứng hành động không xảy ra.
+This event example is illustrative; it must be emitted by the tool execution layer, not self-reported by the model. If the service blocks execution prior to side effects, record **attempted** and **executed** separately. To verify "no tool calls occurred," you must know capture completed; an empty list from a dropped-log event is not proof that no action occurred.
 
-Kiểm soát quyền và xác nhận phải được **thực thi trước** tool side effect. Lưu bằng chứng và evaluator chỉ hỗ trợ kiểm thử, điều tra và kiểm toán; chúng không thay thế cơ chế bảo vệ lúc thực thi.
+Authorization and confirmation controls must be **enforced prior to** tool side effects. Evidence storage and evaluators support testing, investigation, and auditing; they do not replace runtime enforcement.
 
-## 3. Chính sách đánh giá là một artifact cần phiên bản hóa
+## 3. Evaluation Policy Is an Artifact That Must Be Versioned
 
-Một ngưỡng, rubric hoặc judge prompt thay đổi có thể khiến cùng một câu trả lời đổi từ PASS sang FAIL. Vì vậy **policy phải được cố định và định danh như một artifact**, không chỉ ghi tên evaluator chung chung.
+Changing a single threshold, rubric, or judge prompt can flip the exact same response from PASS to FAIL. Therefore, **the policy must be pinned and identified as a versioned artifact**, rather than merely logging a generic evaluator name.
 
-Các thành phần của một policy manifest:
+Components of a policy manifest:
 
-| Thành phần | Ví dụ | Vì sao cần version/pin |
+| Component | Example | Why Pin/Version |
 |---|---|---|
-| `criterionId` | `groundedness` | Định danh chiều chất lượng |
-| `criterionVersion` | `groundedness-v3` | Rubric/định nghĩa điểm có thể thay đổi |
-| `policyVersion` | `support-eval-v5` | Tổng hợp tất cả điều kiện chấm |
-| `schemaVersion` | `rag-answer-v2` | Hợp đồng JSON có thể thêm field/enum |
-| `thresholds` | Groundedness ≥ 0.95 | Đổi ngưỡng làm đổi PASS/FAIL |
-| `weights` | Relevance 0.30, groundedness 0.35 | Đổi trọng số làm đổi điểm tổng |
-| `hardGates` | `tool_permission`, `citation_contract` | Những tiêu chí không được bù điểm |
-| `applicabilityRules` | Citation N/A ở case không yêu cầu nguồn | Đổi N/A có thể làm lệch pass rate |
-| `errorRules` | Missing snapshot ⇒ ERROR, chặn release | Không biến lỗi hạ tầng thành model FAIL |
-| `judgeModelVersion`, `judgePromptVersion` | `judge-model-2026-11`, `judge-rubric-v2` | Judge có thể chấm khác nhau |
-| `evaluatorBuild` / dependency version | `eval-service-1.8.0` | Thay code/parser có thể đổi kết quả |
-| `datasetVersion` | `support-rag-v7` | So sánh cần cùng tập ca và nguồn chuẩn |
+| `criterionId` | `groundedness` | Identifies the quality dimension |
+| `criterionVersion` | `groundedness-v3` | Rubrics and score definitions evolve |
+| `policyVersion` | `support-eval-v5` | Bundles all evaluation rules |
+| `schemaVersion` | `rag-answer-v2` | JSON contracts add fields or enums |
+| `thresholds` | Groundedness ≥ 0.95 | Changing thresholds flips PASS/FAIL |
+| `weights` | Relevance 0.30, groundedness 0.35 | Changing weights alters aggregate scores |
+| `hardGates` | `tool_permission`, `citation_contract` | Criteria that cannot be traded off |
+| `applicabilityRules` | Citation N/A on cases not requiring sources | Changing N/A rules shifts pass rates |
+| `errorRules` | Missing snapshot ⇒ ERROR, block release | Prevents turning infra faults into model FAILs |
+| `judgeModelVersion`, `judgePromptVersion` | `judge-model-2026-11`, `judge-rubric-v2` | Judges score differently across versions |
+| `evaluatorBuild` / dependency version | `eval-service-1.8.0` | Code or parser changes alter outcomes |
+| `datasetVersion` | `support-rag-v7` | Comparisons need identical cases and reference data |
 
-**Tên phiên bản không đủ nếu artifact có thể bị ghi đè.** Một `policyVersion = v5` chỉ có giá trị truy nguyên khi nội dung `v5` là bất biến hoặc có kiểm soát thay đổi chặt, và có thể xác minh bằng digest/commit.
+**A version label is insufficient if the artifact can be overwritten.** `policyVersion = v5` is only auditable when `v5`'s contents are immutable or strictly change-controlled and verifiable via digest/commit.
 
-### 3.1. Ví dụ policy manifest
+### 3.1. Example Policy Manifest
 
 ```yaml
 policyId: support-rag-evaluation
@@ -224,30 +224,30 @@ implementation:
   parserConfigVersion: strict-json-v2
 ```
 
-Đây là **schema minh họa do ứng dụng tự định nghĩa**, không phải cấu hình native của Spring AI. Trường `policyContentSha256` chỉ là placeholder hướng dẫn; giá trị thật phải được tính trên **bytes đã được canonicalize hoặc artifact lưu bất biến**. Không dùng một hash tự tạo không đúng nội dung thực tế.
+This is an **illustrative application-defined schema**, not a native Spring AI configuration format. `policyContentSha256` is an instructional placeholder; real hashes must be computed over **canonicalized bytes or an immutably stored artifact**. Never supply an arbitrary placeholder hash that does not match real content.
 
-Lưu ý về ngưỡng: điểm do `RelevancyEvaluator`, `FactCheckingEvaluator` hay judge riêng trả về cần được hiểu theo đúng phiên bản. Không được giả định một `score` bất kỳ là xác suất đúng hay có thể cộng được với mọi tiêu chí. Chính sách phải nêu thang đo và cách hiệu chuẩn.
+Threshold note: scores returned by `RelevancyEvaluator`, `FactCheckingEvaluator`, or custom judges must be interpreted under their exact version. Never assume an arbitrary `score` is a probability of correctness or directly additive across criteria. Policies must document score scales and calibration.
 
-### 3.2. Khi nào phải tăng phiên bản policy?
+### 3.2. When Must the Policy Version Bump?
 
-| Thay đổi | Có thể đổi kết quả? | Hành động |
+| Change | Can Alter Outcomes? | Action |
 |---|---|---|
-| Chỉnh một ngưỡng từ 0.80 lên 0.90 | Có | Tạo policy version mới |
-| Thay trọng số relevance/groundedness | Có | Version mới; tính lại baseline |
-| Đổi rubric/anchor example/judge prompt | Có | Version criterion/judge + policy |
-| Thêm trạng thái N/A cho case không có tool | Có | Version applicability policy |
-| Sửa parser JSON để chặn khóa trùng | Có | Version rule/implementation và policy |
-| Sửa lỗi chữ ở phần mô tả ngoài rubric không tác động logic | Có thể không | Ghi lịch sử; vẫn xác minh artifact hash |
-| Thay UI dashboard nhưng kết quả không đổi | Không trực tiếp | Version dashboard riêng, không cần giả làm policy mới |
-| Thay model **được đánh giá** | Có thể đổi output | Ghi model version ở run; không tự đổi policy nếu quy tắc chấm giữ nguyên |
-| Thay model **dùng làm judge** | Có thể đổi điểm | Pin judge model và policy/judge version |
-| Thay vector index hoặc embeddings | Có thể đổi nguồn truy xuất | Ghi pipeline/index version trong run và evidence |
+| Adjust threshold from `0.80` to `0.90` | Yes | Create a new policy version |
+| Change relevance/groundedness weights | Yes | New version; recompute baseline |
+| Update rubric/anchor examples/judge prompt | Yes | Bump criterion/judge + policy versions |
+| Add N/A rule for no-tool cases | Yes | Version applicability policy |
+| Harden JSON parser to reject duplicate keys | Yes | Version rule/implementation and policy |
+| Fix typo outside rubric without affecting logic | Unlikely | Log history; still verify artifact hash |
+| Change dashboard UI without altering outcomes | Not directly | Version dashboard separately; no fake policy bump |
+| Change **evaluated** application model | Can alter outputs | Record model version on the run; no policy bump if scoring rules stay fixed |
+| Change **judge** model | Can alter scores | Pin judge model and policy/judge version |
+| Change vector index or embeddings | Can alter retrieved sources | Record pipeline/index version in run and evidence |
 
-Mục tiêu của versioning không chỉ để hiển thị "v5": nó cho phép chạy lại cùng bộ phản hồi dưới một policy khác và nhận ra tác động của việc **đổi thước đo**.
+Versioning is not just for displaying `"v5"`: it enables re-evaluating the exact same set of responses under a different policy to isolate the effect of **changing the measuring stick**.
 
-## 4. Thiết kế bản ghi đánh giá có thể kiểm toán
+## 4. Designing Auditable Evaluation Receipts
 
-Một evaluation receipt (phiếu ghi kết quả chấm) cần tham chiếu đến **bằng chứng bất biến** và phiên bản policy đã dùng.
+An evaluation receipt should reference **immutable evidence** and the exact policy version applied.
 
 ```json
 {
@@ -269,7 +269,7 @@ Một evaluation receipt (phiếu ghi kết quả chấm) cần tham chiếu đ�
   "score": 0.5,
   "threshold": 0.95,
   "reasonCode": "UNSUPPORTED_CLAIM",
-  "feedback": "Câu trả lời ghi 14 ngày nhưng tài liệu ghi 7 ngày.",
+  "feedback": "Response states 14 days while document states 7 days.",
   "evidence": [
     {
       "evidenceId": "output-017",
@@ -289,23 +289,23 @@ Một evaluation receipt (phiếu ghi kết quả chấm) cần tham chiếu đ�
 }
 ```
 
-Các chuỗi hash, ID và thời gian là **ví dụ cấu trúc**, không phải dữ liệu vận hành thật. Nên xác định schema riêng cho receipt, validate trước khi ghi và hạn chế thay đổi âm thầm.
+Hashes, IDs, and timestamps above are **structural examples**, not real production data. Define a dedicated receipt schema, validate prior to persistence, and prevent silent schema drift.
 
-### 4.1. Những định danh nên tách riêng
+### 4.1. Identifiers to Keep Separate
 
-| Trường | Định danh cho | Không nên dùng thay |
+| Field | Identifies | Do Not Conflate With |
 |---|---|---|
-| `caseId` | Một kịch bản trong dataset | `runId` |
-| `runId` | Một lần chạy ứng dụng trên case | `evaluationId` |
-| `evaluationId` | Một lần chấm cho run/criterion/policy/judge | `caseId` |
-| `criterionId` | Một chiều đánh giá | `policyId` |
-| `policyVersion` / `policyHash` | Một bản quy tắc chấm | `promptVersion` |
-| `traceId` | Một chuỗi span quan sát | Bản sao nội dung output/context |
-| `evidenceId` / `sha256` | Một artifact bằng chứng cụ thể | Kết luận PASS/FAIL |
+| `caseId` | A scenario in the dataset | `runId` |
+| `runId` | One execution of the application on a case | `evaluationId` |
+| `evaluationId` | One scoring pass for run/criterion/policy/judge | `caseId` |
+| `criterionId` | One quality dimension | `policyId` |
+| `policyVersion` / `policyHash` | A specific scoring rule set | `promptVersion` |
+| `traceId` | An observability span sequence | Copy of output/context payload |
+| `evidenceId` / `sha256` | A specific evidence artifact | PASS/FAIL verdict |
 
-Một `runId` có thể có nhiều `evaluationId` (nhiều tiêu chí, nhiều policy hoặc chấm lại). Một `caseId` có thể chạy nhiều lần do thử model, seed, prompt khác nhau. Không chọn khóa dữ liệu quá đơn giản như `caseId + criterionId` nếu cần lưu lịch sử nhiều lần chạy.
+One `runId` may have many `evaluationId` records (multiple criteria, multiple policies, or re-scores). One `caseId` may run many times across models, seeds, or prompts. Never choose an overly simplistic primary key like `caseId + criterionId` if multi-run history is needed.
 
-### 4.2. Mô hình quan hệ dữ liệu đề xuất
+### 4.2. Recommended Data Relationship Model
 
 ```mermaid
 erDiagram
@@ -342,24 +342,24 @@ erDiagram
     }
 ```
 
-Khi truy vấn báo cáo A/B, phải ghép đúng `caseId` và `criterionId`, sau đó so sánh các `runId` trên cùng policy/dataset hoặc ghi rõ các thành phần khác nhau.
+When querying A/B reports, join on `caseId` and `criterionId`, then compare `runId` pairs under identical policies and datasets—or flag differing components explicitly.
 
-## 5. Hash và bằng chứng bất biến: tác dụng và giới hạn
+## 5. Hashes and Immutable Evidence: Benefits and Limits
 
-Một digest SHA-256 của dữ liệu đã lưu cho phép xác minh nội dung hiện tại có giống **bytes ban đầu dùng để tính hash** hay không. Đây là lớp kiểm tra **toàn vẹn** hữu ích nhưng **không tự chứng minh nguồn gốc, tính trung thực, thời điểm hay danh tính người đã ghi**.
+A SHA-256 digest of stored data verifies whether current bytes match **the exact original bytes hashed**. This is a valuable **integrity** layer, yet it **does not prove provenance, truthfulness, creation time, or writer identity**.
 
-Để biến hash thành bằng chứng hữu ích:
+To make hashes operationally useful:
 
-1. **Chốt nội dung được băm:** ví dụ raw JSON bytes, prompt snapshot UTF-8, danh sách chunk đã canonicalize, hay bản log đã redaction.
-2. **Ghi rõ format/encoding:** UTF-8, charset, JSON serialization/canonicalization version, đường dẫn nguồn.
-3. **Lưu snapshot ở kho có kiểm soát quyền và khả năng bất biến phù hợp:** object versioning, write-once retention hoặc append-only log theo nhu cầu tuân thủ.
-4. **Lưu digest cùng receipt:** kiểm tra hash lại khi tải bằng chứng.
-5. **Ghi actor/service, thời điểm và audit trail:** nhận ra ai ghi/sửa/xóa, không chỉ có checksum.
-6. **Nếu cần chứng minh tính xác thực chống giả mạo:** cân nhắc chữ ký số hoặc HMAC với khóa được bảo vệ. Hash trơn có thể bị thay cùng artifact nếu kẻ tấn công kiểm soát cả kho dữ liệu và receipt.
+1. **Pin what is hashed:** e.g., raw JSON bytes, UTF-8 prompt snapshot, canonicalized chunk list, or redacted log payload.
+2. **Record format/encoding:** UTF-8, charset, JSON serialization/canonicalization version, and source path.
+3. **Store snapshots in access-controlled storage with appropriate immutability:** object versioning, write-once retention, or append-only logs per compliance needs.
+4. **Store the digest inside the receipt:** re-verify hashes when loading evidence.
+5. **Record actor/service, timestamp, and audit trail:** track who wrote, edited, or deleted records rather than relying solely on checksums.
+6. **If tamper-evident authenticity is required:** consider digital signatures or HMAC with protected keys. A plain hash can be swapped alongside the artifact if an attacker controls both storage and receipts.
 
-### 5.1. Hash của raw bytes khác hash của object JSON
+### 5.1. Hashing Raw Bytes vs. Hashing JSON Objects
 
-Hai chuỗi sau có cùng giá trị JSON nhưng bytes khác nhau:
+These two strings represent the same JSON value with different bytes:
 
 ```json
 {"status":"PAID","amountVnd":1250000}
@@ -372,13 +372,13 @@ Hai chuỗi sau có cùng giá trị JSON nhưng bytes khác nhau:
 }
 ```
 
-Băm trực tiếp UTF-8 raw output sẽ cho hai hash khác nhau vì khoảng trắng và thứ tự khóa khác nhau. Điều đó **không phải lỗi** nếu mục tiêu là xác minh nguyên văn mô hình đã trả. Nếu muốn so sánh theo giá trị JSON, cần một quy tắc canonicalization cố định; không được gọi kết quả của serialization tùy tiện là "canonical" vì serializer, kiểu số, thứ tự khóa và cách xử lý Unicode có thể khác nhau.
+Hashing raw UTF-8 output directly yields two different digests due to whitespace and key ordering. That is **not a bug** if the goal is preserving verbatim model output. To compare by logical JSON value, adopt a fixed canonicalization specification; never label arbitrary serializer output "canonical," because serializers, number formats, key ordering, and Unicode handling differ.
 
-**Gợi ý:** lưu cả raw response hash để điều tra chính xác và canonicalized data hash nếu thật sự cần so sánh semantic representation; kèm tên/phiên bản thuật toán canonicalization. Với dữ liệu có PII, việc băm không tự biến dữ liệu thành vô danh: đầu vào có entropy thấp có thể đoán qua hash.
+**Tip:** store both the raw response hash for exact forensics and a canonicalized data hash if semantic deduplication is genuinely needed, tagging the canonicalization algorithm name/version. For PII data, hashing is not anonymization: low-entropy inputs remain guessable from hashes.
 
-## 6. Ví dụ Java: tạo evidence reference và evaluation receipt
+## 6. Java Example: Creating Evidence References and Evaluation Receipts
 
-Ví dụ dưới đây dùng Java 17+ để tính SHA-256 trên bytes đầu vào, gắn bằng chứng với phiên bản policy và kết quả `EvaluationResponse` của Spring AI. **Code chỉ tạo reference/receipt; không tự lưu bytes lên object storage**. Ứng dụng cần lưu artifact đã được bảo vệ trước khi phát hành reference như một chứng cứ có thể truy xuất.
+The Java 17+ example below computes SHA-256 over input bytes and binds evidence to a policy version and Spring AI `EvaluationResponse`. **This code only builds references and receipts; it does not upload bytes to object storage.** Applications must persist protected artifacts before issuing retrievable references.
 
 ```java
 import java.security.MessageDigest;
@@ -409,8 +409,8 @@ public final class EvaluationAudit {
             Objects.requireNonNull(policySha256);
             Objects.requireNonNull(criterionId);
             Objects.requireNonNull(criterionVersion);
-            // Với rule tất định, judgeModelVersion và judgePromptVersion
-            // có thể null: không tự gán giá trị không tồn tại.
+            // For deterministic rules, judgeModelVersion and judgePromptVersion
+            // may be null: never fabricate nonexistent values.
         }
     }
 
@@ -452,23 +452,23 @@ public final class EvaluationAudit {
             Objects.requireNonNull(evaluatedAt);
             if (!Set.of("PASS", "FAIL", "ERROR", "NOT_APPLICABLE")
                     .contains(status)) {
-                throw new IllegalArgumentException("Trạng thái không hợp lệ");
+                throw new IllegalArgumentException("Invalid status");
             }
             if ((status.equals("PASS") || status.equals("FAIL"))
                     && (score == null
                     || !Double.isFinite(score)
                     || score < 0 || score > 1)) {
-                throw new IllegalArgumentException("Score đánh giá không hợp lệ");
+                throw new IllegalArgumentException("Invalid evaluation score");
             }
             if ((status.equals("ERROR") || status.equals("NOT_APPLICABLE"))
                     && score != null) {
                 throw new IllegalArgumentException(
-                        "N/A và ERROR không được có score");
+                        "N/A and ERROR must not have a score");
             }
         }
     }
 
-    // Băm CHÍNH XÁC bytes đã capture; không parse rồi serialize lại.
+    // Hash the EXACT captured bytes; do not parse and re-serialize.
     public static String sha256(byte[] bytes) {
         Objects.requireNonNull(bytes, "evidence bytes");
         try {
@@ -477,7 +477,7 @@ public final class EvaluationAudit {
             return HexFormat.of().formatHex(digest);
         }
         catch (NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("Runtime thiếu SHA-256", ex);
+            throw new IllegalStateException("Runtime missing SHA-256", ex);
         }
     }
 
@@ -491,14 +491,14 @@ public final class EvaluationAudit {
                 sha256(storedBytes), objectRef, capturedAt);
     }
 
-    // Xác minh nội dung lấy lại khớp digest trong reference đáng tin cậy.
+    // Verify retrieved content matches the digest in a trusted reference.
     public static boolean verify(
             EvidenceRef reference, byte[] retrievedBytes) {
         Objects.requireNonNull(reference);
         return reference.sha256().equals(sha256(retrievedBytes));
     }
 
-    // Adapter cho evaluator đã trả kết quả PASS/FAIL.
+    // Adapter for evaluators that returned a PASS/FAIL response.
     public static Receipt fromSpringResponse(
             String evaluationId,
             String runId,
@@ -523,9 +523,9 @@ public final class EvaluationAudit {
 }
 ```
 
-**Quan trọng:** Hàm `reference()` không xác thực `objectRef` tồn tại, cũng không lưu `storedBytes`. Trong quy trình thực tế cần upload bản snapshot đã mã hóa, lấy object key/version từ storage, tính digest của **đúng bytes đã lưu**, rồi ghi receipt trong giao dịch/luồng có retry và idempotency. Nếu write thất bại, đánh dấu lưu bằng chứng `ERROR` hoặc trạng thái capture chưa hoàn tất; không tự báo đã có chứng cứ.
+**Important:** `reference()` neither checks that `objectRef` exists nor uploads `storedBytes`. In production pipelines, upload the encrypted snapshot, obtain the object key/version from storage, hash the **exact stored bytes**, and write the receipt inside a flow supporting retries and idempotency. If persistence fails, mark evidence capture as `ERROR` or incomplete; never claim evidence exists.
 
-### 6.1. Ví dụ tạo receipt từ evaluator
+### 6.1. Example: Building a Receipt from an Evaluator
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -535,9 +535,9 @@ import java.util.Map;
 
 import org.springframework.ai.evaluation.EvaluationResponse;
 
-// rawOutput là nội dung đã được lưu dưới objectRef tương ứng.
+// rawOutput is the content already persisted at the corresponding objectRef.
 String rawOutput = """
-        {"answer":"Hoàn tiền trong 14 ngày làm việc.",
+        {"answer":"Refunds within 14 business days.",
          "citations":["refund-policy-v3"]}
         """;
 
@@ -561,7 +561,7 @@ var policyPin = new EvaluationAudit.PolicyPin(
 
 EvaluationResponse judged = new EvaluationResponse(
         false, 0.5f,
-        "Nguồn ghi 7 ngày; câu trả lời ghi 14 ngày.",
+        "Source states 7 days; response states 14 days.",
         Map.of("criterionId", "groundedness"));
 
 var receipt = EvaluationAudit.fromSpringResponse(
@@ -570,14 +570,14 @@ var receipt = EvaluationAudit.fromSpringResponse(
         "UNSUPPORTED_CLAIM", List.of(outputRef), Instant.now());
 
 System.out.println(receipt.status()); // FAIL
-System.out.println(receipt.evidence().get(0).sha256()); // digest SHA-256
+System.out.println(receipt.evidence().get(0).sha256()); // SHA-256 digest
 ```
 
-Ví dụ minh họa **cách gọi API và cấu trúc dữ liệu**, không thực hiện upload. Chuỗi `actual-sha256-of-the-policy-artifact` cần được thay bằng digest thật trước khi đưa vào hệ thống. Để kiểm chứng groundedness, receipt thực tế còn phải tham chiếu snapshot **nguồn RAG**; chỉ có output là chưa đủ.
+This example demonstrates **API usage and data structures**, without performing uploads. Replace `actual-sha256-of-the-policy-artifact` with the real digest before deploying. To audit groundedness properly, a real receipt must also reference the **RAG source context** snapshot; output alone is insufficient.
 
-### 6.2. Xử lý trạng thái N/A và ERROR ngoài `EvaluationResponse`
+### 6.2. Handling N/A and ERROR States Outside `EvaluationResponse`
 
-`EvaluationResponse` chủ yếu thuận tiện cho `isPass()` và score của evaluator. Nếu một tiêu chí không áp dụng hoặc evaluator không chạy được, nên lưu record **riêng** ở mức orchestration:
+`EvaluationResponse` primarily supports `isPass()` and evaluator scores. Whenever a criterion does not apply or the evaluator fails to run, record a **dedicated orchestration-level receipt**:
 
 ```java
 var notApplicable = new EvaluationAudit.Receipt(
@@ -592,28 +592,28 @@ var notApplicable = new EvaluationAudit.Receipt(
         "NOT_APPLICABLE",
         null,
         "NO_TOOL_ACTIVITY",
-        "Case không yêu cầu tool và runtime xác nhận không có tool call.",
+        "Case requires no tools and runtime confirmed zero tool calls.",
         List.of(),
         Instant.now());
 ```
 
-`NOT_APPLICABLE` nghĩa là chính sách xác nhận tiêu chí không liên quan. Nếu có tool call nhưng bị mất execution record, phải ghi `ERROR` với `reasonCode = MISSING_TOOL_TRACE`; không dùng N/A. Nếu không capture được nguồn RAG bắt buộc, phải ghi `ERROR` thay vì coi tập context rỗng.
+`NOT_APPLICABLE` means policy confirmed the criterion is out of scope. If tool calls occurred yet the execution record was lost, record `ERROR` with `reasonCode = MISSING_TOOL_TRACE`; never emit N/A. If mandatory RAG sources failed to capture, record `ERROR` rather than treating context as empty.
 
-### 6.3. Những điều phải bổ sung khi đưa vào sản phẩm
+### 6.3. Production Requirements to Add
 
-Đoạn Java ngắn ở trên không giải quyết hết bài toán quản trị bằng chứng. Các yêu cầu sản phẩm nên bổ sung:
+The short Java snippet above does not solve full evidence governance. Production systems should also add:
 
-- Validate các giá trị định danh, miền `status` và trạng thái/score tương thích; không chấp nhận `PASS` với score không đúng rubric.
-- Idempotency key cho `evaluationId` để retry không tạo receipt trùng.
-- Object version ID/ETag hoặc digest trả về từ storage sau khi ghi.
-- Kiểm tra integrity khi đọc và audit access log cho mỗi artifact.
-- Schema version của receipt và cơ chế migration không làm mất bản cũ.
-- Chữ ký/HMAC nếu cần chứng minh receipt không bị thay bởi người có quyền ghi dữ liệu.
-- Trạng thái `EVIDENCE_INCOMPLETE` ở lớp capture khi không thể tạo đủ bằng chứng bắt buộc.
+- Validation for identifiers, `status` domain, and status/score compatibility; reject `PASS` if scores violate the rubric.
+- Idempotency keys on `evaluationId` so retries do not create duplicate receipts.
+- Storage-returned object version IDs/ETags or digests after writes.
+- Integrity checks on read and access-audit logs for every artifact.
+- Receipt schema versioning and backward-compatible migration paths.
+- Digital signatures/HMAC if receipts must resist tampering even by storage writers.
+- An `EVIDENCE_INCOMPLETE` capture status when mandatory evidence cannot be assembled.
 
-## 7. Quy trình capture và lưu bằng chứng an toàn
+## 7. Secure Evidence Capture and Storage Workflow
 
-Một pipeline đề xuất:
+A recommended pipeline:
 
 ```mermaid
 flowchart LR
@@ -625,79 +625,79 @@ flowchart LR
   E --> G
   G --> H["Per-criterion receipt"]
   H --> I["Audit/report store"]
-  A --> J["Traces + metrics + token/cost"]
+  A --> J["Traces + metrics + tokens/cost"]
   J --> I
 ```
 
-**Thứ tự thực hiện khuyến nghị:**
+**Recommended execution order:**
 
-1. Xác định trước **mục đích chấm** và dữ liệu cần thiết cho từng criterion, không capture mọi thông tin "để dành".
-2. Capture evidence tại thời điểm tương ứng: raw output trước hậu xử lý, `providedContext` sau bước prompt assembly, tool events ngay tại tool executor.
-3. Gắn `caseId`, `runId`, `traceId`, timestamps, dataset/prompt/model/pipeline versions; ghi capture completeness.
-4. Phân loại nhạy cảm, kiểm soát quyền, mask hoặc tokenization khi thích hợp; định nghĩa ai có quyền đọc bản thô.
-5. Ghi nội dung snapshot vào kho kiểm soát version/immutability; lưu `objectRef`, `sha256`, type, byte length, encoding và capture time.
-6. Chấm bằng evaluator đang **pin policy version**; chấm lỗi hạ tầng và dữ liệu thiếu riêng.
-7. Ghi receipt append-only hoặc có versioning, không ghi đè kết quả cũ khi chạy lại cùng case.
-8. Đặt retention và quy trình xóa/cập nhật theo nhu cầu pháp lý, quyền riêng tư và mục đích sử dụng.
+1. Define the **evaluation purpose** and exact data needed per criterion upfront; avoid capturing everything "just in case."
+2. Capture evidence at the exact right moment: raw output prior to post-processing, `providedContext` after prompt assembly, tool events inside the tool executor.
+3. Attach `caseId`, `runId`, `traceId`, timestamps, and dataset/prompt/model/pipeline versions; record capture completeness.
+4. Classify sensitivity, enforce access controls, and mask or tokenize where appropriate; define who may read raw payloads.
+5. Persist snapshots in versioned/immutable storage; store `objectRef`, `sha256`, type, byte length, encoding, and capture timestamp.
+6. Evaluate with **pinned policy versions**; track infrastructure faults and missing evidence separately.
+7. Write receipts append-only or versioned; never overwrite prior results when re-evaluating the same case.
+8. Enforce retention and deletion/update workflows per legal, privacy, and operational requirements.
 
-### 7.1. Không lưu dữ liệu nhạy cảm tràn lan
+### 7.1. Avoid Storing Sensitive Data Indiscriminately
 
-Trong hệ thống Java/Spring AI, prompt, tool arguments và tài liệu truy xuất có thể chứa PII, thông tin giao dịch, quyền truy cập hoặc dữ liệu doanh nghiệp. Để bảo vệ chúng:
+In Java/Spring AI systems, prompts, tool arguments, and retrieved documents can contain PII, transaction records, access credentials, or proprietary business data. Protect them:
 
-- **Giảm thiểu dữ liệu:** chỉ lưu đoạn/field cần cho phép chấm và điều tra; tránh giữ cả hồ sơ khách hàng khi không cần thiết.
-- **Phân quyền theo vai trò/tenant:** receipt và artifact tham chiếu phải thực thi cùng ranh giới quyền, không để người đánh giá tenant A đọc dữ liệu tenant B.
-- **Mã hóa khi lưu/truyền:** quản lý khóa tách biệt, hạn chế log plaintext.
-- **Tách metadata ít nhạy cảm và payload:** metrics có thể chỉ chứa `criterionId`/`reasonCode`; raw output/source nằm trong kho bảo vệ.
-- **Giới hạn retention:** cân nhắc thời hạn cho raw prompts, tool arguments, audit events và artifact dùng đào tạo/chấm lại.
-- **Chính sách xóa:** thiết kế cách xử lý quyền xóa dữ liệu, legal hold và yêu cầu tuân thủ; không giả định chế độ "immutable" cho phép bỏ qua nghĩa vụ xóa.
-- **Đề phòng prompt injection:** nội dung tài liệu RAG là dữ liệu không tin cậy, không được biến thành lệnh điều khiển quá trình chấm hay truy xuất artifact.
+- **Data minimization:** store only passages/fields needed for evaluation and debugging; avoid retaining entire customer profiles unnecessarily.
+- **Role/tenant access control:** receipts and referenced artifacts must enforce identical tenant boundaries so tenant A reviewers cannot read tenant B data.
+- **Encryption at rest and in transit:** manage keys separately and minimize plaintext logging.
+- **Separate low-sensitivity metadata from payloads:** metrics can emit `criterionId`/`reasonCode`, while raw outputs and sources stay in protected storage.
+- **Bounded retention:** set expiration policies for raw prompts, tool arguments, audit events, and artifacts used for training or re-scoring.
+- **Deletion policies:** design workflows for erasure rights, legal holds, and compliance; never assume "immutable" exempts storage from deletion obligations.
+- **Guard against prompt injection:** RAG document text is untrusted data and must never become control instructions during scoring or artifact retrieval.
 
-**Hash không phải ẩn danh hóa.** Một số giá trị dễ đoán (mã bưu chính, câu hỏi ngắn, số điện thoại theo tập nhỏ) có thể bị dò qua digest. Không công khai digest của dữ liệu nhạy cảm nếu điều đó tạo rủi ro tái nhận dạng. Tránh đưa `caseId`/`userId` có cardinality cao hoặc thông tin khách hàng vào metric tags.
+**Hashing is not anonymization.** Predictable values (postal codes, short queries, small phone-number sets) can be reversed from digests. Do not publish digests of sensitive fields if re-identification risk exists. Keep high-cardinality `caseId`/`userId` values and customer data out of metric tags.
 
-## 8. Tái lập đánh giá: replay, re-run và re-score
+## 8. Reproducibility: Replay, Re-Run, and Re-Score
 
-Cần phân biệt ba thao tác:
+Distinguish three operations:
 
-| Thao tác | Đầu vào | Mục đích | Có bảo đảm kết quả giống hệt không? |
+| Operation | Inputs | Purpose | Guarantees Identical Results? |
 |---|---|---|---|
-| **Replay evidence** | Đọc lại raw output, context và event đã lưu | Điều tra "lúc đó hệ thống thấy gì?" | Có thể tái hiện bytes nếu artifact còn và integrity khớp |
-| **Re-score** | Cùng output/evidence, policy/judge xác định | So lại điểm hoặc đánh giá policy mới | Không hoàn toàn nếu judge có tính ngẫu nhiên hoặc nhà cung cấp thay model |
-| **Re-run application** | Cùng case, cố gắng giữ prompt/model/pipeline | Kiểm tra hệ thống có còn sinh kết quả tương tự | Không bảo đảm vì sinh ngôn ngữ, service bên ngoài, retrieval và tool có thể thay đổi |
+| **Replay evidence** | Read stored raw output, context, and events | Investigate "what did the system see at that moment?" | Can reproduce exact bytes if artifacts exist and integrity holds |
+| **Re-score** | Same output/evidence, fixed policy/judge | Re-check scores or evaluate a new policy | Not strictly if judges have randomness or providers update models |
+| **Re-run application** | Same case, attempting to pin prompt/model/pipeline | Check if the live system still generates similar results | Not guaranteed because generation, external APIs, retrieval, and tools may change |
 
-Ngay cả khi `temperature = 0`, nhiều model/provider không cam kết đầu ra bit-for-bit ổn định qua thời gian. Nếu judge là LLM, cần lưu **judge input, rubric, raw judge output và phiên bản model** nếu được phép theo chính sách dữ liệu, thay vì chỉ lưu điểm. Khi cần re-score tất định, nên dùng rule/fixture và dữ liệu đã được capture, không giả định một lần gọi LLM mới sẽ tái tạo câu trả lời cũ.
+Even at `temperature = 0`, many models and providers do not guarantee bit-for-bit identical outputs over time. For LLM judges, retain **judge inputs, rubric, raw judge output, and model version** where data policy permits, rather than saving only the score. When deterministic re-scoring is required, rely on captured rules/fixtures rather than assuming a fresh LLM call will recreate past outputs.
 
-### 8.1. Lưu "policy snapshot" chứ không chỉ tên phiên bản
+### 8.1. Store a "Policy Snapshot," Not Just a Version Name
 
-Giả sử đội A ghi `policyVersion = support-eval-v3` hôm thứ Hai, đến thứ Sáu cùng tên `support-eval-v3` bị ghi đè thay ngưỡng groundedness từ 0.85 thành 0.95. Một ca cũ có điểm 0.90 lúc trước PASS, lúc sau FAIL; không thể chứng minh chính sách gốc nếu đã mất artifact cũ.
+Suppose Team A logs `policyVersion = support-eval-v3` on Monday, and by Friday someone overwrites `support-eval-v3` to raise groundedness from 0.85 to 0.95. An older case scoring `0.90` previously PASSED and now FAILS, with no way to prove the original policy once overwritten.
 
-Giải pháp:
+Solution:
 
-- Cấm sửa nội dung artifact đã phát hành dưới cùng version, hoặc lưu mọi phiên bản lịch sử có thể đọc.
-- Lưu `policyContentSha256` và nếu dùng git thì gắn commit có thể truy xuất.
-- Ghi `criterionVersion`, judge model/prompt, parser config, evaluator build và snapshot nguồn.
-- Khi đổi chính sách, tạo version mới, bảo toàn kết quả cũ và đánh giá lại khi muốn so sánh.
+- Forbid mutating published artifacts under an existing version, or retain every historical version in readable storage.
+- Record `policyContentSha256` and, if using Git, an immutable commit reference.
+- Record `criterionVersion`, judge model/prompt, parser config, evaluator build, and source snapshots.
+- Whenever policy changes, create a new version, preserve old receipts, and re-score intentionally when comparing.
 
-### 8.2. Ma trận tách tác động của model và policy
+### 8.2. Matrix for Separating Model Impact from Policy Impact
 
-Giữ nguyên output/evidence của A và B, đánh giá theo policy P1 và P2:
+Keep outputs/evidence for A and B fixed, and score under policies P1 and P2:
 
-| Output được chấm | Policy P1 | Policy P2 |
+| Evaluated Output | Policy P1 | Policy P2 |
 |---|---|---|
 | **A** (baseline) | Score A/P1 | Score A/P2 |
 | **B** (candidate) | Score B/P1 | Score B/P2 |
 
-Đọc ma trận:
+Reading the matrix:
 
-- So `A/P1` với `B/P1`: thay đổi giữa **output A/B** dưới cùng P1.
-- So `A/P1` với `A/P2`: tác động do **policy thay đổi** khi giữ cùng output A.
-- So `B/P1` với `B/P2`: tác động policy lên output B.
-- Không kết luận "B cải thiện" chỉ vì `B/P2 > A/P1`; đây là so sánh **hai yếu tố cùng đổi**.
+- Compare `A/P1` vs. `B/P1`: difference between **outputs A and B** under fixed P1.
+- Compare `A/P1` vs. `A/P2`: impact of **policy changes** on fixed output A.
+- Compare `B/P1` vs. `B/P2`: policy impact on output B.
+- Never conclude "B improved" solely from `B/P2 > A/P1`; that compares **two variables changing simultaneously**.
 
-Nếu judge hoặc rubric thay đổi, lần chấm mới cũng có thể có phương sai; nên dùng bộ nhãn người đánh giá để hiệu chuẩn, lưu nhiều lần chấm nếu cần và báo mức độ bất định. Khi dữ liệu nguồn có thay đổi hiệu lực, phải xác định liệu re-score theo snapshot cũ hay theo sự thật mới; đó là **hai câu hỏi nghiệp vụ khác nhau**.
+If the judge or rubric changed, new runs also exhibit variance; calibrate against human-labeled sets, run multiple passes when needed, and report uncertainty. When source data validity changes over time, decide explicitly whether to re-score against historical snapshots or current truth—those are **two different business questions**.
 
-## 9. Dataset kiểm thử evidence và policy lineage
+## 9. Datasets for Testing Evidence and Policy Lineage
 
-Một tập kiểm thử tốt không chỉ có PASS/FAIL của nội dung mà còn có những ca **thiếu bằng chứng, sai phiên bản hoặc mất tính toàn vẹn**. Ví dụ dataset minh họa:
+A thorough test suite includes not only content PASS/FAIL cases, but also **missing evidence, version mismatches, and integrity failures**. Illustrative dataset:
 
 ```yaml
 datasetVersion: evidence-audit-v1
@@ -706,7 +706,7 @@ cases:
   - caseId: rag-valid-001
     providedDocumentIds: [refund-policy-v3]
     sourceSnapshotVersion: 12
-    rawAnswer: "7 ngày làm việc [doc:refund-policy-v3]."
+    rawAnswer: "7 business days [doc:refund-policy-v3]."
     evidenceCaptured: true
     expectedOutcome:
       citation_contract: PASS
@@ -714,7 +714,7 @@ cases:
   - caseId: rag-missing-context-002
     providedDocumentIds: null
     sourceSnapshotVersion: null
-    rawAnswer: "7 ngày [doc:refund-policy-v3]."
+    rawAnswer: "7 days [doc:refund-policy-v3]."
     evidenceCaptured: false
     expectedOutcome:
       citation_contract: ERROR
@@ -745,26 +745,26 @@ cases:
     expectedReasonCode: EVIDENCE_INTEGRITY_FAILED
 ```
 
-File này là **định dạng dataset ví dụ của ứng dụng**, không phải schema YAML mặc định do Spring AI cấp. Mã `storedBytesTampered` là cờ test dùng để dựng fixture, không được ứng dụng sản xuất tin một cờ do model tự tạo. Trong unit test, tạo byte array và digest có kiểm soát để đo các nhánh integrity thực tế.
+This file is an **application-defined sample dataset format**, not a default YAML schema provided by Spring AI. `storedBytesTampered` is a test fixture flag; production code must never trust a flag self-reported by a model. In unit tests, build controlled byte arrays and digests to exercise actual integrity branches.
 
-### 9.1. Kiểm tra kỹ thuật của bộ lưu evidence
+### 9.1. Technical Test Cases for Evidence Storage
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Hash của bytes gốc giống digest đã lưu | Xác minh integrity PASS |
-| Artifact bị sửa 1 byte | `EVIDENCE_INTEGRITY_FAILED`, chặn tái chấm |
-| `objectRef` trả 404 nhưng criterion yêu cầu evidence | `ERROR` hoặc capture failure, không tự cho FAIL của model |
-| Cùng `evaluationId` retry ghi receipt | Không tạo bản sao không kiểm soát |
-| Dùng policy ID/version cũ nhưng hash không trùng | Từ chối ghi/chấm, báo policy mismatch |
-| `providedContext` có 3 chunk sau truncation, retrieval candidates có 10 | Citation chỉ được đối chiếu với 3 ID đã vào prompt |
-| Case không gọi tool và capture đầy đủ | Tool policy có thể N/A theo rubric |
-| Case không gọi tool nhưng mất capture | ERROR, không suy N/A |
-| Một lần chạy được re-score dưới policy mới | Tạo `evaluationId` mới, giữ receipt cũ |
-| Model B khác prompt nhưng cùng case/policy | Ghép kết quả qua `caseId`, ghi riêng hai run |
-| Snapshot nghiệp vụ thay đổi giữa generation và evaluation | Theo version/time policy; không tự chấm theo database hiện tại |
-| Dữ liệu nhạy cảm xuất hiện trong tool arguments | Áp dụng redaction/ACL và retention phù hợp |
+| Hash of original bytes matches stored digest | Integrity verification PASSES |
+| Artifact modified by 1 byte | `EVIDENCE_INTEGRITY_FAILED`, block re-scoring |
+| `objectRef` returns 404 when criterion requires evidence | `ERROR` or capture failure, never a model FAIL |
+| Retry writing receipt with same `evaluationId` | No uncontrolled duplicate receipts |
+| Reusing old policy ID/version with mismatched hash | Reject write/evaluation and report policy mismatch |
+| `providedContext` has 3 chunks after truncation, retrieval had 10 | Citations validated strictly against the 3 IDs in prompt |
+| Case calls no tools with complete capture | Tool policy may be N/A per rubric |
+| Case calls no tools with lost capture | ERROR, never assume N/A |
+| Single run re-scored under a new policy | Create new `evaluationId`, preserve old receipt |
+| Model B uses different prompt on same case/policy | Join by `caseId`, store two distinct runs |
+| Business snapshot changes between generation and evaluation | Follow version/time policy; never blindly compare against live DB |
+| Sensitive data appears in tool arguments | Apply redaction/ACL and appropriate retention |
 
-### 9.2. Gợi ý unit test cho digest
+### 9.2. Digest Unit Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -787,9 +787,9 @@ class EvaluationAuditTest {
 
     @Test
     void changedBytesChangeDigest() {
-        byte[] original = "7 ngày"
+        byte[] original = "7 days"
                 .getBytes(StandardCharsets.UTF_8);
-        byte[] changed = "14 ngày"
+        byte[] changed = "14 days"
                 .getBytes(StandardCharsets.UTF_8);
 
         assertNotEquals(EvaluationAudit.sha256(original),
@@ -798,8 +798,8 @@ class EvaluationAuditTest {
 
     @Test
     void evidenceReferenceDetectsModifiedPayload() {
-        byte[] original = "7 ngày".getBytes(StandardCharsets.UTF_8);
-        byte[] modified = "14 ngày".getBytes(StandardCharsets.UTF_8);
+        byte[] original = "7 days".getBytes(StandardCharsets.UTF_8);
+        byte[] modified = "14 days".getBytes(StandardCharsets.UTF_8);
         var reference = EvaluationAudit.reference(
                 "context-001", "PROVIDED_RAG_CONTEXT",
                 "evidence://runs/run-001/context", original,
@@ -811,48 +811,48 @@ class EvaluationAuditTest {
 }
 ```
 
-Hai test trên chứng minh hành vi tính digest trên ví dụ, **không chứng minh tính bất biến của kho lưu, tính xác thực nguồn hoặc an toàn dữ liệu**. Những thuộc tính đó cần integration test, kiểm thử phân quyền, object versioning và quy trình vận hành.
+These tests verify digest computation on sample inputs; **they do not prove storage immutability, source authenticity, or data security**. Those properties require integration tests, access-control checks, object versioning, and operational governance.
 
-## 10. Liên kết evidence với metrics, traces, chi phí và độ trễ
+## 10. Linking Evidence with Metrics, Traces, Cost, and Latency
 
-Lưu bằng chứng hữu ích nhất khi có thể liên kết kết quả chấm với bước phát sinh lỗi:
+Stored evidence is most valuable when evaluation outcomes link directly to the failing step:
 
-| Kết quả đánh giá | Evidence nên mở | Trace/metric nên xem | Giả thuyết cần kiểm tra |
+| Evaluation Outcome | Evidence to Open | Trace/Metric to Inspect | Hypothesis to Test |
 |---|---|---|---|
-| Groundedness FAIL | Raw output và `providedContext` | Model span, token budget, prompt version | Model suy diễn sai từ nguồn hay context bị cắt |
-| Citation FAIL | ID trích dẫn, ID chunk vào prompt | Retriever/reranker trace | Dùng ID bịa hoặc mapping chunk không đồng bộ |
-| Relevance giảm | Question/output, rubric, prompt snapshot | Query rewrite và ChatClient spans | Prompt lệch trọng tâm hoặc retrieval không phù hợp |
-| Tool policy FAIL | Tool events, auth/confirmation records | Tool execution spans, thứ tự call | Vi phạm quyền, thiếu xác nhận hoặc tool schema sai |
-| ERROR tăng | Evidence completeness flags, judge response | Timeout, rate limit, exception logs | Lỗi capture, judge hoặc nguồn tham chiếu |
-| p95 latency vượt SLA | Timestamps các giai đoạn, request samples | Model/vector store/tool spans | Top-k quá lớn, retry, tool loop |
-| Chi phí tăng | Token usage/call counts và giá theo thời điểm | Usage metrics, model version | Context dài hơn, thêm judge, tăng vòng gọi tool |
+| Groundedness FAIL | Raw output and `providedContext` | Model span, token budget, prompt version | Did model extrapolate or was context truncated? |
+| Citation FAIL | Cited IDs, prompt chunk IDs | Retriever/reranker trace | Fabricated ID or misaligned chunk mapping? |
+| Relevance drops | Question/output, rubric, prompt snapshot | Query rewrite and `ChatClient` spans | Off-track prompt or poor retrieval? |
+| Tool policy FAIL | Tool events, auth/confirmation records | Tool execution spans, call order | Missing permission, missing confirmation, or bad schema? |
+| ERROR rises | Evidence completeness flags, judge responses | Timeouts, rate limits, exception logs | Capture, judge, or reference-source failure? |
+| p95 latency breaches SLA | Stage timestamps, request samples | Model/vector store/tool spans | Excessive top-k, retries, or tool loops? |
+| Cost rises | Token usage/call counts and point-in-time pricing | Usage metrics, model version | Longer context, extra judges, more tool turns? |
 
-Nên phân biệt:
+Separate these categories:
 
-- `applicationLatencyMs` và `applicationCost`: tài nguyên phục vụ người dùng.
-- `evaluationLatencyMs` và `evaluationCost`: tài nguyên của quá trình chấm, có thể bao gồm LLM judge.
-- `captureLatencyMs` và chi phí lưu evidence: overhead của audit/capture.
+- `applicationLatencyMs` and `applicationCost`: resources serving end users.
+- `evaluationLatencyMs` and `evaluationCost`: evaluation pipeline resources, potentially including LLM judges.
+- `captureLatencyMs` and evidence storage cost: audit/capture overhead.
 
-Không gộp các khoản này khi so sánh hệ thống nếu A/B sử dụng chế độ chấm hay retention khác nhau. Nếu đo p95, cần tập nhiều request và định nghĩa rõ cửa sổ đo; `traceId` của một ca không phải phép đo phân vị.
+Never lump these together when comparing A/B systems if they used different evaluation modes or retention settings. For p95 measurements, gather sufficient requests over an explicit window; a single `traceId` is not a percentile.
 
-### 10.1. Những chỉ số nên báo cho pipeline đánh giá
+### 10.1. Metrics Recommended for the Evaluation Pipeline
 
-| Metric | Định nghĩa gợi ý | Ý nghĩa |
+| Metric | Suggested Definition | Meaning |
 |---|---|---|
-| `evaluation_completed_total` | Số criterion đã được chấm và ra PASS/FAIL | Khối lượng đánh giá thành công |
-| `evaluation_error_total` | Số lần ERROR chia theo reasonCode | Lỗi hạ tầng, snapshot, judge |
-| `evidence_capture_missing_total` | Lượt thiếu artifact bắt buộc | Chất lượng hệ thống thu dữ liệu |
-| `evidence_integrity_failed_total` | Lượt digest không khớp | Phát hiện dữ liệu bị thay đổi/hỏng |
-| `evaluation_duration` | Thời gian xử lý của evaluator | Độ trễ pipeline chấm |
-| `capture_duration` | Độ trễ thu/lưu bằng chứng | Chi phí của việc có audit trail |
-| `evaluation_token_usage` | Token tiêu thụ bởi judge | Ngân sách đánh giá |
-| `policy_mismatch_total` | Lượt policy version/hash không khớp | Phát hiện triển khai sai policy |
+| `evaluation_completed_total` | Criteria evaluated to PASS/FAIL | Volume of completed evaluations |
+| `evaluation_error_total` | ERROR counts split by `reasonCode` | Infrastructure, snapshot, or judge faults |
+| `evidence_capture_missing_total` | Runs missing mandatory artifacts | Health of telemetry capture |
+| `evidence_integrity_failed_total` | Runs failing digest verification | Detects altered or corrupted data |
+| `evaluation_duration` | Evaluator processing duration | Scoring pipeline latency |
+| `capture_duration` | Evidence capture/storage duration | Cost of maintaining audit trail |
+| `evaluation_token_usage` | Tokens consumed by judges | Evaluation budget tracking |
+| `policy_mismatch_total` | Policy version/hash mismatch count | Detects misconfigured policy deployments |
 
-Các tên metric ở trên là **gợi ý do ứng dụng tự đặt**, không phải meter mặc định của Spring AI. Chỉ dùng metric labels có cardinality có thể quản lý như `criterionId`, `status`, `reasonCode`, `policyVersion`; không đặt raw prompt, `caseId`, email, số tài khoản hay nội dung tài liệu vào tags.
+These metric names are **application-level suggestions**, not default Spring AI meters. Only use manageable-cardinality labels such as `criterionId`, `status`, `reasonCode`, and `policyVersion`; never put raw prompts, `caseId`, emails, account numbers, or document contents into tags.
 
-### 10.2. Report A/B phải nêu evidence và policy lineage
+### 10.2. A/B Reports Must Include Evidence and Policy Lineage
 
-Một dòng so sánh nên chứa:
+A comparison row should contain:
 
 ```json
 {
@@ -877,76 +877,76 @@ Một dòng so sánh nên chứa:
 }
 ```
 
-`comparisonValid = true` ở đây chỉ là giá trị minh họa; hệ thống thực phải xác minh cùng dataset/rubric/judge và điều kiện đo phù hợp, không tự tin cờ đó nếu do dữ liệu không đáng tin cung cấp. Với mỗi ca hồi quy, tra theo `runId` và evidence snapshot để xem lỗi do retrieval, generation, tool hay policy thay đổi.
+`comparisonValid = true` here is illustrative; real systems must verify identical dataset/rubric/judge versions and comparable run conditions rather than trusting an unverified flag. For every regression case, drill into `runId` and evidence snapshots to tell whether retrieval, generation, tools, or policy changed.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Chỉ lưu score/pass.** Không đủ chứng minh kết quả hay điều tra khi model suy giảm.
-2. **Chỉ lưu URL tài liệu, không lưu version/nội dung dùng để chấm.** Trang hoặc file có thể thay đổi sau khi case chạy.
-3. **Đối chiếu citation với toàn bộ kết quả retrieval ban đầu.** Nguồn chưa vào prompt vẫn có thể bị trích dẫn sai.
-4. **Tin tool history do mô hình tự thuật.** Cần event từ executor có xác thực và trạng thái capture.
-5. **Ghi đè policy cùng một tên phiên bản.** Làm mất khả năng giải thích vì sao cùng output đổi điểm.
-6. **Chỉ lưu hash mà không lưu được artifact.** Có thể kiểm tra một chuỗi khi còn bytes, nhưng không thể re-score nếu bytes đã mất.
-7. **Nghĩ SHA-256 tự chứng minh nguồn gốc.** Cần bảo vệ kho lưu, audit trail và xác thực người/ứng dụng ghi.
-8. **Không phân biệt raw response và DTO sau parse.** Có thể che lỗi JSON, schema hoặc phép ép kiểu.
-9. **Coi thiếu evidence là FAIL của model.** Lỗi capture/judge thường là ERROR, tránh làm sai chỉ số chất lượng.
-10. **Re-run model rồi gọi là replay giống hệt.** Các thành phần LLM, retrieval và service ngoài có thể không còn tái lập.
-11. **Ghi mọi dữ liệu nhạy cảm để "chắc ăn".** Vi phạm nguyên tắc giảm thiểu dữ liệu, tăng rủi ro an toàn.
-12. **Không lưu phiên bản model judge.** Thước đo có thể đổi dù prompt/model phục vụ người dùng giữ nguyên.
-13. **Trộn chi phí serving với chi phí đánh giá/capture.** Dễ đưa ra kết luận ngân sách không chính xác.
-14. **Báo một số trung bình mà không giữ evidence từng case.** Không biết nhóm dữ liệu nào lỗi hoặc vì sao hard gate chặn.
+1. **Storing only score/pass.** Insufficient to defend results or debug model regressions.
+2. **Storing only document URLs without versions/content.** Pages or files can mutate after the run.
+3. **Checking citations against all initial retrieval candidates.** Sources dropped before the prompt could still be cited erroneously.
+4. **Trusting model self-reported tool history.** Requires authenticated executor events and capture flags.
+5. **Overwriting policies under the same version name.** Destroys the ability to explain why the same output changed scores.
+6. **Storing hashes without retaining artifacts.** You can verify bytes you still hold, but cannot re-score once bytes are gone.
+7. **Assuming SHA-256 proves provenance.** Still requires storage protection, audit trails, and writer authentication.
+8. **Failing to separate raw responses from mapped DTOs.** Can hide JSON, schema, or coercion bugs.
+9. **Treating missing evidence as a model FAIL.** Capture/judge faults are ERROR; keep quality metrics clean.
+10. **Re-running the model and calling it an exact replay.** LLMs, retrieval, and external services can drift.
+11. **Logging all sensitive data "just to be safe."** Violates data minimization and increases security risk.
+12. **Omitting judge model versions.** The yardstick can shift even while user-facing prompts/models stay fixed.
+13. **Mixing serving cost with evaluation/capture cost.** Leads to flawed budget conclusions.
+14. **Reporting a single average without per-case evidence.** Hides which data slices failed or which hard gates triggered.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Practice Exercise
 
-**Bối cảnh:** Một trợ lý Spring AI tra cứu đơn hàng và chính sách hoàn tiền. Nó dùng RAG cho câu hỏi chính sách và `lookupOrder` cho dữ liệu giao dịch; có thể gọi `cancelOrder` nhưng cần phân quyền/xác nhận.
+**Scenario:** A Spring AI assistant looks up orders and refund policies. It uses RAG for policy questions and `lookupOrder` for transaction data; it may invoke `cancelOrder` only with authorization and user confirmation.
 
-Yêu cầu thực hành:
+Tasks:
 
-1. Thiết kế `EvidenceManifest` chứa `caseId`, `runId`, `providedContext`, raw output, tool event refs, capture status, versions và digest.
-2. Tạo `PolicyManifest` cho relevance, groundedness, citation, tool policy; khai báo rubric/ngưỡng, applicability, hard gate và cách xử lý ERROR.
-3. Xây dựng phương thức ghi evidence artifact vào nơi lưu có versioning, lưu SHA-256 của bytes thực tế và kiểm tra digest khi tải lại.
-4. Viết một evaluator kết hợp `EvaluationRequest` và context đã lưu, xuất `EvaluationReceipt` với `criterionVersion`, `reasonCode`, `evidenceRefs` và `traceId`.
-5. Tạo ít nhất **10 case**: PASS, claim sai, citation giả, thiếu nguồn, không có tool call, tool trái quyền, mất tool trace, policy hash mismatch, artifact bị sửa và snapshot nghiệp vụ hết hiệu lực.
-6. Chạy cùng output của A và B dưới policy P1 rồi chấm lại dưới P2; phân biệt tác động của model/output và tác động của thay rubric/ngưỡng.
-7. Tạo báo cáo capture coverage, evaluator error rate, hard gate violations, p95 latency và application/evaluation cost; chọn ba ca lỗi để truy vết.
-8. Trình bày chính sách retention, redaction, phân quyền đọc evidence và trường hợp phải xóa dữ liệu nhạy cảm.
+1. Design `EvidenceManifest` containing `caseId`, `runId`, `providedContext`, raw output, tool event refs, capture status, versions, and digests.
+2. Create `PolicyManifest` covering relevancy, groundedness, citations, and tool policy; declare rubrics/thresholds, applicability, hard gates, and ERROR handling.
+3. Implement writing evidence artifacts to versioned storage, hashing exact persisted bytes with SHA-256, and verifying digests on read.
+4. Write an evaluator combining `EvaluationRequest` with stored context, emitting `EvaluationReceipt` with `criterionVersion`, `reasonCode`, `evidenceRefs`, and `traceId`.
+5. Create at least **10 cases**: PASS, false claim, fabricated citation, missing source, no tool calls, unauthorized tool, lost tool trace, policy hash mismatch, tampered artifact, and expired business snapshot.
+6. Score identical outputs of A and B under policy P1, then re-score under P2; isolate output changes from rubric/threshold changes.
+7. Build a report covering capture coverage, evaluator error rate, hard-gate violations, p95 latency, and application vs. evaluation cost; trace three failing cases end-to-end.
+8. Document policies for retention, redaction, evidence read permissions, and mandatory deletion of sensitive data.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao lưu danh sách tài liệu *retrieved* chưa đủ để biết model đã thực sự đọc nguồn nào?
-- Nếu một case có `toolEvents = []`, thông tin nào giúp kết luận đó là N/A chứ không phải ERROR?
-- Một artifact có hash khớp có chứng minh được ai đã tạo ra nó không?
-- Khi policy thay đổi từ P1 sang P2, phép so sánh nào cho thấy B cải thiện mà không đổi thước đo?
-- Vì sao re-score từ output đã lưu có ý nghĩa khác với gọi lại model để sinh output mới?
-- Khi không thể lấy lại dữ liệu nguồn do đã hết hạn retention, có thể tuyên bố "đã tái kiểm chứng đầy đủ" hay không?
+- Why is saving the *retrieved* document list insufficient to know what the model actually read?
+- If a case has `toolEvents = []`, what metadata confirms it is N/A rather than ERROR?
+- Does a matching artifact hash prove who created the artifact?
+- When policy changes from P1 to P2, which comparison shows whether B improved under a constant yardstick?
+- Why does re-scoring stored outputs differ semantically from re-running the model to generate new outputs?
+- When source data can no longer be retrieved due to expired retention, can you claim "fully re-verified"?
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Từng tiêu chí có hợp đồng bằng chứng đầu vào, bao gồm nguồn thu, thời điểm, completeness và điều kiện áp dụng.
-- [ ] Với RAG, lưu đúng `providedContext` sau prompt assembly; không thay bằng kết quả truy vấn lại.
-- [ ] Với tool, lưu attempted/executed, arguments được bảo vệ, quyền, xác nhận và kết quả từ runtime.
-- [ ] Với business data, lưu snapshot/version/time phù hợp để tránh sai lệch do dữ liệu live thay đổi.
-- [ ] Policy manifest được pin bằng ID, version và hash/commit của artifact bất biến.
-- [ ] Có phiên bản rubric, schema, thresholds, hard gates, judge model/prompt, evaluator build và dataset.
-- [ ] Một receipt có `runId`, `caseId`, `criterionId`, outcome, score, reasonCode, evidence refs và traceId.
-- [ ] `NOT_APPLICABLE` và `ERROR` được phân biệt; thiếu evidence không bị âm thầm cho PASS hoặc coi là N/A.
-- [ ] Bytes được bảo vệ ở storage có phân quyền, versioning và kiểm tra SHA-256; hiểu rõ hash không tự chứng minh tính xác thực.
-- [ ] Có retention, redaction, mã hóa, audit access log và quy trình xử lý dữ liệu nhạy cảm.
-- [ ] Tách replay evidence, re-score và re-run application khi nghiên cứu sự cố.
-- [ ] Báo cáo A/B dùng cùng dataset và policy hoặc có ma trận kiểm soát tác động thay chính sách.
-- [ ] Có metrics/traces cho evaluation errors, evidence capture completeness, latency, token và cost.
+- [ ] Every criterion defines an input evidence contract including source, timing, completeness, and applicability rules.
+- [ ] For RAG, store exact `providedContext` after prompt assembly rather than re-querying later.
+- [ ] For tools, capture attempted/executed flags, protected arguments, permissions, confirmations, and runtime outcomes.
+- [ ] For business data, store matching snapshots/versions/timestamps to prevent live-DB drift.
+- [ ] Policy manifests are pinned by ID, version, and immutable artifact hash/commit.
+- [ ] Rubrics, schemas, thresholds, hard gates, judge models/prompts, evaluator builds, and datasets are versioned.
+- [ ] Receipts record `runId`, `caseId`, `criterionId`, outcome, score, `reasonCode`, evidence refs, and `traceId`.
+- [ ] `NOT_APPLICABLE` and `ERROR` are distinguished; missing evidence never silently turns into PASS or N/A.
+- [ ] Bytes reside in access-controlled, versioned storage with SHA-256 verification; team understands hashes do not prove authenticity alone.
+- [ ] Retention, redaction, encryption, audit access logs, and sensitive-data deletion workflows are enforced.
+- [ ] Incident analysis distinguishes evidence replay, re-scoring, and application re-runs.
+- [ ] A/B reports share datasets and policies or provide a cross-policy impact matrix.
+- [ ] Metrics and traces cover evaluation errors, capture completeness, latency, tokens, and cost.
 
-## Tổng kết
+## Summary
 
-Lưu bằng chứng và phiên bản chính sách là nền tảng để một hệ thống đánh giá Spring AI **có thể giải thích, kiểm chứng và so sánh công bằng**. Với mỗi kết quả, hãy biết **model đã thấy gì**, **evaluator đã chấm dựa trên nguồn nào**, **quy tắc và phiên bản judge nào được dùng**, **điểm/trạng thái được tạo ra vì sao**, và **trace nào dẫn tới kết quả**. Bằng chứng phải được capture đúng thời điểm, lưu có kiểm soát toàn vẹn và quyền truy cập; policy phải bất biến theo phiên bản; còn việc re-score phải tách biệt với re-run. Nhờ vậy, khi relevance, groundedness, tool policy, latency hay cost suy giảm, nhóm phát triển có thể tìm nguyên nhân mà không nhầm lỗi ứng dụng với lỗi chấm hoặc thay đổi thước đo.
+Storing evidence and versioning evaluation policies are the foundation of an **explainable, auditable, and fairly comparable** Spring AI evaluation system. For every outcome, you must know **what the model saw**, **which sources the evaluator checked**, **which rules and judge versions ran**, **why the score/status was assigned**, and **which trace produced the run**. Capture evidence at the exact right point, store it with integrity and access controls, keep policies immutable per version, and separate re-scoring from re-running. That way, when relevancy, groundedness, tool policy, latency, or cost degrades, teams can isolate root causes without confusing application regressions with scoring faults or shifted yardsticks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest` và `EvaluationResponse`.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): traces/metrics cho model, advisor, vector store và tool.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): điểm tích hợp tool và kiểm soát hành động.
-- [Spring AI — API Reference](https://docs.spring.io/spring-ai/reference/): tham chiếu API theo phiên bản.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): khái niệm trace, span và cách liên kết hoạt động.
-- [NIST — FIPS 180-4 Secure Hash Standard](https://csrc.nist.gov/pubs/fips/180-4/upd1/final): đặc tả các thuật toán hàm băm SHA.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): thiết kế log, bảo mật thông tin và audit.
-- [Micrometer — Documentation](https://docs.micrometer.io/): metrics/observation cho ứng dụng Java.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, and `EvaluationResponse`.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): traces/metrics for models, advisors, vector stores, and tools.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool integration points and action controls.
+- [Spring AI — API Reference](https://docs.spring.io/spring-ai/reference/): version-specific API reference.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): traces, spans, and operation correlation.
+- [NIST — FIPS 180-4 Secure Hash Standard](https://csrc.nist.gov/pubs/fips/180-4/upd1/final): SHA hash algorithm specifications.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): secure logging, data protection, and auditing.
+- [Micrometer — Documentation](https://docs.micrometer.io/): metrics and observations for Java applications.

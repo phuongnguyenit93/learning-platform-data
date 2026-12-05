@@ -1,77 +1,77 @@
-# Mã trạng thái, chuyển hướng và kết quả `Authentication` sau đăng nhập HTTP
+# Status Codes, Redirects, and `Authentication` Results After HTTP Login
 
-Một phép thử đăng nhập thành công không kết thúc ở việc máy chủ trả về `302 Found`. Với ứng dụng dùng Spring Security, cần phân biệt ba câu hỏi: yêu cầu HTTP nhận **mã trạng thái và header gì**, trình duyệt/client **được hướng đến đâu**, và **người dùng nào đã được xác thực với những quyền nào**. Ba lớp kết quả này liên quan nhưng không thay thế cho nhau.
+A successful login test does not end when the server returns `302 Found`. In an application using Spring Security, you must distinguish three questions: **what HTTP status code and headers** the request received, **where the browser/client is redirected**, and **which user was authenticated with what authorities**. These three layers of outcome are related, yet none substitutes for the others.
 
-Bài này tập trung vào kiểm thử luồng đăng nhập HTTP thực tế của Spring Security bằng **`spring-security-test`**, **MockMvc** trên Servlet và **WebTestClient** trên WebFlux/Reactive. Các ví dụ dùng tài khoản thử nghiệm; không gọi dịch vụ nhận dạng bên ngoài.
+This lesson focuses on testing real Spring Security HTTP login flows using **`spring-security-test`**, **MockMvc** on Servlet, and **WebTestClient** on WebFlux/Reactive. The examples use test accounts; they do not call external identity providers.
 
-## 1. Đọc đúng kết quả của một lượt đăng nhập
+## 1. Reading the Result of a Login Attempt Properly
 
-Với form login mặc định, một lượt vào trang được bảo vệ rồi đăng nhập thành công thường diễn ra như sau:
+With default form login, visiting a protected page and then logging in successfully typically unfolds as follows:
 
 ```text
 Client                               Spring Security (Servlet)
   | GET /private                             |
   |----------------------------------------->|
-  |<------------- 302 Location: /login ------|  Chưa xác thực
+  |<------------- 302 Location: /login ------|  Unauthenticated
   | GET /login                               |
   |----------------------------------------->|
-  |<------------- 200 trang đăng nhập -------|
+  |<------------- 200 login page ------------|
   | POST /login                              |
-  |   username=alice&password=secret         |  Có CSRF token hợp lệ
+  |   username=alice&password=secret         |  With valid CSRF token
   |----------------------------------------->|
-  |                    AuthenticationManager |  Kiểm tra thông tin đăng nhập
-  |                    SecurityContext       |  Lưu Authentication
-  |<------------- 302 Location: /private ----|  Phục hồi SavedRequest
-  | GET /private + cookie phiên              |
+  |                    AuthenticationManager |  Verify credentials
+  |                    SecurityContext       |  Save Authentication
+  |<------------- 302 Location: /private ----|  Restore SavedRequest
+  | GET /private + session cookie            |
   |----------------------------------------->|
-  |<------------- 200 nội dung bảo vệ -------|
+  |<------------- 200 protected content -----|
 ```
 
-Đây là hành vi thường gặp khi bật `formLogin()` và giữ cơ chế `SavedRequestAwareAuthenticationSuccessHandler`. Đích chuyển hướng phụ thuộc vào cấu hình, lịch sử request và success handler; không được mặc định mọi lần đăng nhập sẽ quay về `/private`.
+This is the common behavior when `formLogin()` is enabled and the `SavedRequestAwareAuthenticationSuccessHandler` mechanism is kept. The redirect target depends on configuration, request history, and the success handler; you should not assume every login always returns to `/private`.
 
-| Tình huống | HTTP thường thấy | `Location` / nội dung | Kết quả bảo mật cần kiểm tra |
+| Scenario | Typical HTTP | `Location` / Body | Security Outcome to Verify |
 | --- | --- | --- | --- |
-| GET tài nguyên cần đăng nhập, chưa có phiên | `302 Found` | `/login` | Chưa có người dùng đăng nhập |
-| GET trang login mặc định | `200 OK` | HTML form | Chưa đăng nhập |
-| POST `/login`, mật khẩu đúng, CSRF hợp lệ | `302 Found` | URL đích sau thành công | `Authentication` đã xác thực, có principal/quyền đúng |
-| POST `/login`, mật khẩu sai, CSRF hợp lệ | `302 Found` | `/login?error` theo mặc định | Không tạo phiên đăng nhập hợp lệ |
-| POST `/login`, thiếu hoặc sai CSRF | `403 Forbidden` | Bị chặn trước xác thực | Chưa thể kết luận mật khẩu đúng/sai |
-| GET tài nguyên chỉ dành cho ADMIN với USER đã đăng nhập | `403 Forbidden` | Trang/lỗi truy cập bị từ chối | Đã xác thực nhưng thiếu quyền |
-| Gọi API chưa xác thực, cấu hình Basic/Bearer hoặc entry point trả 401 | `401 Unauthorized` | Có thể kèm `WWW-Authenticate` | Chưa có chứng thực hợp lệ |
+| GET a login-protected resource, no session | `302 Found` | `/login` | No logged-in user |
+| GET default login page | `200 OK` | HTML form | Not logged in |
+| POST `/login`, correct password, valid CSRF | `302 Found` | Post-success target URL | Authenticated `Authentication`, correct principal/authorities |
+| POST `/login`, wrong password, valid CSRF | `302 Found` | `/login?error` by default | No valid login session created |
+| POST `/login`, missing or invalid CSRF | `403 Forbidden` | Blocked before authentication | Cannot determine if password is right/wrong |
+| GET an ADMIN-only resource with a logged-in USER | `403 Forbidden` | Access denied page/error | Authenticated but lacking permission |
+| Call API unauthenticated, Basic/Bearer or entry point returns 401 | `401 Unauthorized` | May include `WWW-Authenticate` | No valid authentication credentials |
 
-Những hàng trên mô tả **cấu hình phổ biến**, không phải bảng mã cố định cho mọi ứng dụng. Custom `AuthenticationSuccessHandler`, `AuthenticationFailureHandler`, `AuthenticationEntryPoint`, `AccessDeniedHandler`, content negotiation hoặc cơ chế đăng nhập khác có thể thay đổi status/header/body.
+The rows above describe **common configurations**, not a fixed status table for every application. Custom `AuthenticationSuccessHandler`, `AuthenticationFailureHandler`, `AuthenticationEntryPoint`, `AccessDeniedHandler`, content negotiation, or other login mechanisms can alter status codes, headers, and bodies.
 
-### Tại sao đăng nhập thành công lại trả 302?
+### Why Does Successful Login Return 302?
 
-Form login truyền thống dùng mẫu **POST → Redirect → GET** để trình duyệt không gửi lại mật khẩu nếu người dùng tải lại trang. `302` chỉ báo client cần điều hướng; bản thân status này **không chứng minh** việc đăng nhập đã thành công, bởi đăng nhập thất bại cũng có thể redirect. Để kết luận, phải kiểm tra đồng thời đích `Location` và `Authentication`, sau đó thực hiện thêm yêu cầu được bảo vệ với phiên đã được tạo.
+Traditional form login uses the **POST → Redirect → GET** pattern so the browser does not resubmit the password if the user refreshes the page. `302` merely tells the client where to navigate; this status by itself **does not prove** login succeeded, because failed logins can also redirect. To draw a conclusion, you must check both the `Location` target and `Authentication`, then make another request to a protected resource with the created session.
 
-`303 See Other` cũng có thể được ứng dụng lựa chọn để diễn đạt POST → GET rõ ràng hơn, nhưng không phải status mặc định cần áp đặt cho Spring Security form login. `307`/`308` bảo toàn HTTP method khi redirect và không nên được tự suy diễn là kết quả của form login thông thường.
+`303 See Other` can also be chosen by an application to express POST → GET more explicitly, though it is not the default status to expect for Spring Security form login. `307`/`308` preserve the HTTP method on redirect and should not be assumed to be the outcome of standard form login.
 
-## 2. Ai quyết định redirect và tạo `Authentication`?
+## 2. Who Decides the Redirect and Creates `Authentication`?
 
-Với Servlet, chuỗi xử lý cốt lõi gồm:
+In Servlet, the core processing chain includes:
 
-1. `ExceptionTranslationFilter` chuyển tình huống chưa xác thực thành lời gọi `AuthenticationEntryPoint`; entry point của form login thường dẫn đến trang đăng nhập.
-2. `UsernamePasswordAuthenticationFilter` nhận POST tại `loginProcessingUrl` (mặc định `/login`), lấy `username`/`password` và yêu cầu `AuthenticationManager` kiểm tra.
-3. Nếu hợp lệ, security context chứa một `Authentication` đã xác thực, thường có principal dạng `UserDetails` và các `GrantedAuthority`. `SecurityContextRepository` lưu context để request sau có thể dùng lại.
-4. Success handler chọn URL đích, ưu tiên saved request khi cấu hình mặc định cho phép; failure handler thường redirect về `/login?error` khi xác thực thất bại.
-5. `SessionAuthenticationStrategy` có thể đổi session ID khi đăng nhập để chống session fixation. Test nên lấy **session sau login**, không so sánh cứng ID trước và sau.
+1. `ExceptionTranslationFilter` turns an unauthenticated condition into an `AuthenticationEntryPoint` invocation; the form login entry point typically leads to the login page.
+2. `UsernamePasswordAuthenticationFilter` receives the POST at `loginProcessingUrl` (default `/login`), extracts `username`/`password`, and asks `AuthenticationManager` to verify them.
+3. If valid, the security context holds an authenticated `Authentication`, typically with a `UserDetails` principal and `GrantedAuthority` items. `SecurityContextRepository` persists the context so subsequent requests can reuse it.
+4. The success handler picks the target URL, prioritizing a saved request when permitted by default configuration; the failure handler typically redirects to `/login?error` when authentication fails.
+5. `SessionAuthenticationStrategy` may rotate the session ID upon login to prevent session fixation. Tests should retrieve the **post-login session**, rather than hardcoding equality between pre- and post-login IDs.
 
-Các thông tin quan trọng có thể kiểm tra từ `Authentication`:
+Key information you can inspect from `Authentication`:
 
-| Thuộc tính | Ý nghĩa | Cách kiểm chứng |
+| Property | Meaning | How to Verify |
 | --- | --- | --- |
-| `isAuthenticated()` | Token đã được xác thực hay chưa | `authenticated()` trong MockMvc |
-| `getName()` / `getPrincipal()` | Người dùng đang được đại diện | `withUsername("alice")` hoặc đọc principal ở endpoint |
-| `getAuthorities()` | Các quyền hiện có, ví dụ `ROLE_USER` | `withRoles("USER")` |
-| `getDetails()` | Chi tiết gắn với request, phụ thuộc cấu hình | Chỉ kiểm tra khi thật sự là hợp đồng của ứng dụng |
-| `getCredentials()` | Dữ liệu chứng thực; có thể đã bị xóa sau xác thực | **Không** kiểm thử bằng cách mong mật khẩu được giữ lại |
+| `isAuthenticated()` | Whether the token has been authenticated | `authenticated()` in MockMvc |
+| `getName()` / `getPrincipal()` | The user being represented | `withUsername("alice")` or reading the principal at an endpoint |
+| `getAuthorities()` | Current permissions, e.g. `ROLE_USER` | `withRoles("USER")` |
+| `getDetails()` | Request-attached details, config-dependent | Only assert when genuinely part of the application contract |
+| `getCredentials()` | Credential data; may be erased after authentication | Do **not** test by expecting the password to be retained |
 
-Lưu ý: `AnonymousAuthenticationToken` có thể có `isAuthenticated() == true` theo đặc tính token. Khi xác nhận người dùng **thực sự đăng nhập**, nên dùng matcher của Spring Security hoặc kiểm tra loại token, principal và quyền phù hợp, thay vì chỉ gọi một boolean.
+Note: `AnonymousAuthenticationToken` can have `isAuthenticated() == true` by token design. When verifying that a user is **actually logged in**, use Spring Security's matchers or check the appropriate token type, principal, and authorities rather than checking a single boolean.
 
-## 3. Ví dụ cấu hình Servlet có thể kiểm thử
+## 3. A Testable Servlet Configuration Example
 
-Giả sử ứng dụng Spring Boot Servlet có `spring-boot-starter-security`, `spring-boot-starter-web` và test dependency `spring-security-test` tương thích với phiên bản Spring Security đang dùng.
+Suppose a Spring Boot Servlet application has `spring-boot-starter-security`, `spring-boot-starter-web`, and the test dependency `spring-security-test` matching the Spring Security version in use.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -131,13 +131,13 @@ class HttpLoginDemoController {
 }
 ```
 
-`formLogin(withDefaults())` sử dụng trang login mặc định của Spring Security khi không đăng ký trang login riêng. Vì `/private` và `/` yêu cầu xác thực, client chưa đăng nhập sẽ nhận redirect; sau khi đăng nhập thành công mà không có saved request, đích mặc định thường là `/`.
+`formLogin(withDefaults())` uses Spring Security's default login page when no custom login page is registered. Because `/private` and `/` require authentication, an unauthenticated client receives a redirect; after successful login without a saved request, the default destination is typically `/`.
 
-Khi viết ứng dụng thật, nên dùng người dùng từ kho định danh phù hợp và quản lý mật khẩu an toàn. `InMemoryUserDetailsManager` ở đây chỉ giúp ví dụ có thể lặp lại và không phụ thuộc dữ liệu ngoài.
+In real applications, use users from an appropriate identity store and manage passwords securely. `InMemoryUserDetailsManager` here simply keeps the example reproducible without external data dependencies.
 
-### Kiểm thử trực tiếp bằng MockMvc
+### Testing Directly with MockMvc
 
-`@SpringBootTest` kết hợp `@AutoConfigureMockMvc` khởi tạo filter chain thật của ứng dụng. Dùng test helpers từ `spring-security-test` để sinh request form và đối chiếu `Authentication` sau request.
+`@SpringBootTest` combined with `@AutoConfigureMockMvc` initializes the application's real filter chain. Use test helpers from `spring-security-test` to build form requests and inspect `Authentication` afterward.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -242,19 +242,19 @@ class HttpLoginFlowTest {
 }
 ```
 
-**Điểm cần đọc trong kết quả test:**
+**What to read from the test output:**
 
-- `status().isFound()` kiểm tra HTTP `302`; `redirectedUrl(...)` và header `Location` kiểm tra nơi chuyển hướng. Hai assertion này trả lời hai câu hỏi khác nhau.
-- `authenticated().withUsername(...).withRoles(...)` kiểm tra trạng thái bảo mật sau request; thành công ở lớp HTTP thôi chưa đủ.
-- `formLogin()` từ `spring-security-test` dựng request đăng nhập thích hợp với cấu hình mặc định, bao gồm CSRF hợp lệ cho luồng kiểm thử form login. Khi tự dựng `post("/login")`, cần thêm `.with(csrf())` nếu CSRF đang bật.
-- Test saved request lấy **session từ GET bị chặn** đưa vào POST login. Nếu bỏ session này, request cache không tìm được URL trước đăng nhập và có thể redirect sang URL mặc định.
-- Khi kiểm tra request tiếp theo, truyền **session sau login**; `MockMvc` không tự đóng vai trình duyệt để theo mọi redirect và mang cookie qua các request riêng.
+- `status().isFound()` checks HTTP `302`; `redirectedUrl(...)` and the `Location` header check where it redirects. These two assertions answer two different questions.
+- `authenticated().withUsername(...).withRoles(...)` checks security state after the request; succeeding at the HTTP layer alone is not enough.
+- `formLogin()` from `spring-security-test` builds a login request matching default settings, including a valid CSRF token for form login testing. When building `post("/login")` manually, add `.with(csrf())` if CSRF is enabled.
+- The saved-request test takes the **session from the intercepted GET** and passes it to the login POST. Without this session, the request cache cannot find the pre-login URL and may redirect to the default URL.
+- When testing the subsequent request, pass the **post-login session**; `MockMvc` does not automatically act as a browser following redirects and carrying cookies across separate requests.
 
-Trong test saved request, Spring có thể sinh URL tuyệt đối như `http://localhost/private`. Matcher `endsWith("/private")` tập trung vào đường dẫn mong đợi mà vẫn cho phép kiểm tra chính xác hơn host/scheme trong một test cấu hình redirect riêng. Với ứng dụng có context path hoặc tham số query, cần cập nhật assertion theo URL đích thực tế.
+In the saved-request test, Spring may generate an absolute URL like `http://localhost/private`. The `endsWith("/private")` matcher focuses on the expected path while still allowing stricter host/scheme verification in a dedicated redirect-configuration test. For applications with a context path or query parameters, update assertions to match the actual destination URL.
 
-### Nếu đổi URL xử lý đăng nhập hoặc tham số
+### When Changing the Login Processing URL or Parameters
 
-`loginPage("/sign-in")` là URL hiển thị form; `loginProcessingUrl("/authenticate")` là URL nhận POST để lọc xác thực xử lý. Nếu dùng trang login tùy chỉnh, ứng dụng phải phục vụ GET cho trang đó và bảo đảm client có thể truy cập.
+`loginPage("/sign-in")` is the URL displaying the form; `loginProcessingUrl("/authenticate")` is the URL receiving the POST for the authentication filter to process. If using a custom login page, the application must serve GET for that page and ensure clients can reach it.
 
 ```java
 http.formLogin(form -> form
@@ -268,7 +268,7 @@ http.formLogin(form -> form
 );
 ```
 
-Test phải gửi đúng form và kiểm tra đúng đích cấu hình:
+Tests must submit the right form and assert the configured destination:
 
 ```java
 mvc.perform(formLogin("/authenticate")
@@ -279,53 +279,53 @@ mvc.perform(formLogin("/authenticate")
         .andExpect(authenticated().withUsername("alice"));
 ```
 
-Đối số `true` của `defaultSuccessUrl("/dashboard", true)` có nghĩa là **luôn chuyển về `/dashboard`**, kể cả khi có saved request. Nếu không bật chế độ đó, saved request có thể được ưu tiên. Cần xây assertion theo hợp đồng redirect đã chọn thay vì sao chép mặc định.
+The `true` argument in `defaultSuccessUrl("/dashboard", true)` means **always redirect to `/dashboard`**, even when a saved request exists. Without that flag enabled, a saved request may take precedence. Build assertions around your chosen redirect contract instead of copying defaults blindly.
 
-## 4. Phân biệt 302, 401 và 403 trong cùng một ứng dụng
+## 4. Distinguishing 302, 401, and 403 in the Same Application
 
-Ba status thường bị nhầm khi kiểm thử authentication/authorization:
+Three status codes are often confused when testing authentication/authorization:
 
-- **302 Redirect:** entry point dành cho browser chuyển người chưa xác thực đến trang login; success/failure handler cũng có thể trả 302. Phải đọc `Location` mới hiểu kết quả.
-- **401 Unauthorized:** client chưa đưa chứng thực hợp lệ cho tài nguyên. Thường xuất hiện trong HTTP Basic hoặc Bearer API. Header `WWW-Authenticate` mô tả cơ chế xác thực/challenge khi được áp dụng.
-- **403 Forbidden:** client đã xác thực nhưng không có quyền, **hoặc** request bị bảo vệ CSRF chặn. Trong ca CSRF, không thể kết luận từ 403 rằng user thiếu role.
+- **302 Redirect:** browser-facing entry point sends unauthenticated users to the login page; success/failure handlers can also return 302. You must read `Location` to understand the result.
+- **401 Unauthorized:** the client has not provided valid authentication for the resource. Common in HTTP Basic or Bearer APIs. The `WWW-Authenticate` header describes the authentication scheme/challenge when applicable.
+- **403 Forbidden:** the client is authenticated but lacks permission, **or** the request was blocked by CSRF protection. In the CSRF case, you cannot conclude from a 403 that the user lacks a role.
 
-Ví dụ yêu cầu vào `/admin`:
+Example requests to `/admin`:
 
 ```text
-GET /admin, browser chưa đăng nhập, form login bật
+GET /admin, unauthenticated browser, form login enabled
   -> 302 Location: /login
 
-GET /admin, user alice đã đăng nhập, chỉ có ROLE_USER
+GET /admin, logged-in user alice, only ROLE_USER
   -> 403 Forbidden
 
-GET /admin, API yêu cầu Bearer, không có token
+GET /admin, API requiring Bearer, no token
   -> 401 Unauthorized
      WWW-Authenticate: Bearer ...
 ```
 
-Không nên viết test `GET /admin` phải trả `401` nếu đang dùng default form-login entry point; điều đó thường sai với luồng browser. Muốn API trả 401 cần kiểm tra cấu hình `SecurityFilterChain` và entry point dành cho API. Nếu đồng thời có web form và API, hãy kiểm tra từng vùng URL theo đúng filter chain đang áp dụng.
+Do not write a test expecting `GET /admin` to return `401` if you are using the default form-login entry point; that usually contradicts the browser flow. If an API should return 401, check the `SecurityFilterChain` configuration and the entry point configured for the API. If both web forms and APIs coexist, test each URL area against the exact filter chain that applies.
 
-**CSRF là một nhánh độc lập:** POST `/login` đúng mật khẩu nhưng thiếu CSRF có thể trả 403 trước khi `UsernamePasswordAuthenticationFilter` xác thực. Đây là lỗi thiết lập request test, không phải bằng chứng mật khẩu sai. Dùng `csrf()` để test đăng nhập hợp lệ; viết thêm ca thiếu CSRF riêng để chứng minh bảo vệ HTTP còn hoạt động.
+**CSRF is an independent branch:** POST `/login` with the right password but missing CSRF can return 403 before `UsernamePasswordAuthenticationFilter` authenticates. That is a test request setup error, not proof of a wrong password. Use `csrf()` to test valid login; write a separate missing-CSRF test to prove HTTP protection remains active.
 
-## 5. Kiểm tra trạng thái đăng nhập ở nhiều thời điểm
+## 5. Checking Login State at Multiple Points in Time
 
-Một ca test hoàn chỉnh nên tách ba thời điểm quan sát:
+A complete test suite should separate three observation points:
 
-| Thời điểm | Assertion phù hợp | Điều cần tránh |
+| Moment | Appropriate Assertion | What to Avoid |
 | --- | --- | --- |
-| Trước login: vào route được bảo vệ | Redirect đến trang login hoặc 401 theo entry point | Giả định mọi app đều trả 401 |
-| Ngay sau POST login | Status, `Location`, `authenticated()` và authorities | Xem một redirect 302 là đủ |
-| Request mới với session/cookie vừa cấp | HTTP 200 và principal được nhận diện đúng | Chỉ xác minh principal giả lập trên một request |
+| Before login: hitting a protected route | Redirect to login page or 401 per entry point | Assuming every app returns 401 |
+| Immediately after login POST | Status, `Location`, `authenticated()`, and authorities | Treating a single 302 redirect as sufficient |
+| New request with newly issued session/cookie | HTTP 200 and principal properly recognized | Only verifying a mocked principal on one request |
 
-Trong Servlet, bạn cũng có thể dùng `@WithMockUser(username = "alice", roles = "USER")` hoặc `.with(user("alice").roles("USER"))` để kiểm thử riêng quyền truy cập. Hai cách này **cấp sẵn danh tính cho request test**; chúng không gửi form, không kiểm tra mật khẩu, không thực thi success/failure handler và không chứng minh login flow.
+In Servlet, you can also use `@WithMockUser(username = "alice", roles = "USER")` or `.with(user("alice").roles("USER"))` to test access control in isolation. Both **pre-supply an identity for the test request**; they do not submit a form, check a password, execute success/failure handlers, or prove the login flow.
 
-Đối với bài toán bảo đảm **kết quả Authentication sau đăng nhập**, nên giữ ít nhất một ca gửi POST `/login` thực sự, kiểm tra redirect/authentication và lặp lại request bằng session sau login. `@WithMockUser` chỉ bổ sung những phép thử phân quyền nhanh, độc lập với đăng nhập.
+To guarantee the **Authentication result after login**, keep at least one test that actually POSTs `/login`, checks the redirect/authentication, and repeats a request using the post-login session. `@WithMockUser` merely complements this with fast, login-independent authorization checks.
 
-## 6. Kiểm thử hướng Reactive với WebTestClient
+## 6. Reactive Testing with WebTestClient
 
-Với Spring WebFlux, filter chain là `SecurityWebFilterChain` và cơ chế lưu security context thường đi qua `ServerSecurityContextRepository` / `WebSession`. Tư tưởng kiểm thử vẫn giống Servlet: quan sát HTTP result, redirect, rồi tính liên tục của trạng thái đăng nhập. Tuy nhiên không dùng `MockHttpSession`, `MockMvc` hay `SecurityContextHolder` kiểu ThreadLocal như đường đi chính của WebFlux.
+In Spring WebFlux, the filter chain is `SecurityWebFilterChain` and security context storage typically goes through `ServerSecurityContextRepository` / `WebSession`. The testing mindset remains the same as in Servlet: observe the HTTP result, the redirect, and then continuity of login state. However, do not use `MockHttpSession`, `MockMvc`, or ThreadLocal-style `SecurityContextHolder` as the primary path for WebFlux.
 
-Ví dụ cấu hình dành **riêng cho ứng dụng WebFlux**:
+Example configuration **specifically for a WebFlux application**:
 
 ```java
 @Configuration
@@ -353,18 +353,18 @@ class ReactiveHttpLoginSecurityConfig {
 }
 ```
 
-Đoạn trên giả định ứng dụng WebFlux đã có bean `PasswordEncoder` phù hợp và endpoint `/private` do controller/handler cung cấp. Các import thường dùng là `EnableWebFluxSecurity`, `ServerHttpSecurity`, `SecurityWebFilterChain`, `ReactiveUserDetailsService` và `MapReactiveUserDetailsService` của Spring Security.
+The snippet above assumes the WebFlux application already has an appropriate `PasswordEncoder` bean and a `/private` endpoint provided by a controller/handler. Common imports are `EnableWebFluxSecurity`, `ServerHttpSecurity`, `SecurityWebFilterChain`, `ReactiveUserDetailsService`, and `MapReactiveUserDetailsService` from Spring Security.
 
-Khi bind `WebTestClient` vào reactive application context, cần áp dụng tích hợp `springSecurity()` để các mock security mutator thực sự có hiệu lực:
+When binding `WebTestClient` to a reactive application context, apply `springSecurity()` integration so mock security mutators take effect:
 
 ```java
-// Trong test ứng dụng WebFlux, context là ApplicationContext được inject.
+// In a WebFlux application test, context is the injected ApplicationContext.
 WebTestClient client = WebTestClient.bindToApplicationContext(context)
         .apply(SecurityMockServerConfigurers.springSecurity())
         .configureClient()
         .build();
 
-// Thực sự POST vào endpoint form-login, kèm CSRF hợp lệ.
+// Actually POST to the form-login endpoint, with valid CSRF.
 client.mutateWith(SecurityMockServerConfigurers.csrf())
         .post()
         .uri("/login")
@@ -374,7 +374,7 @@ client.mutateWith(SecurityMockServerConfigurers.csrf())
         .expectStatus().is3xxRedirection()
         .expectHeader().exists("Location");
 
-// Test riêng authorization: mock danh tính cho một request.
+// Separate authorization test: mock an identity for a single request.
 client.mutateWith(SecurityMockServerConfigurers.mockUser("alice")
                 .roles("USER"))
         .get()
@@ -383,49 +383,49 @@ client.mutateWith(SecurityMockServerConfigurers.mockUser("alice")
         .expectStatus().isForbidden();
 ```
 
-Khi muốn chứng minh đăng nhập **được duy trì sau redirect** trong WebFlux, phải lấy cookie phiên (tên cookie phụ thuộc cấu hình session resolver) từ phản hồi login rồi gửi nó ở request kế tiếp, hoặc dùng cơ chế quản lý cookie của client test phù hợp. Dùng `mockUser()` ở request kế tiếp sẽ bỏ qua việc kiểm chứng session persistence nên không thay thế được phép thử đó. Nếu endpoint trả principal, có thể assert body theo `Principal#getName()` hoặc `ReactiveSecurityContextHolder`/`Authentication` theo hợp đồng của handler.
+When wanting to prove that login **persists across the redirect** in WebFlux, extract the session cookie (cookie name depends on the session resolver configuration) from the login response and send it on the next request, or use an appropriate test client cookie-management mechanism. Using `mockUser()` on the subsequent request skips verifying session persistence and therefore cannot substitute for that test. If an endpoint returns the principal, you can assert the body against `Principal#getName()` or `ReactiveSecurityContextHolder`/`Authentication` according to the handler's contract.
 
-Test reactive cũng cần phân biệt redirect do `formLogin()` với 401/403 của resource server hoặc entry point tùy chỉnh. `WebTestClient` kiểm tra mã HTTP bằng `expectStatus()`, header bằng `expectHeader()`, body bằng `expectBody()`; các lệnh này quan sát phản hồi HTTP, **không tự chứng minh** tất cả thuộc tính `Authentication` đã được lưu.
+Reactive tests also need to distinguish a `formLogin()` redirect from a 401/403 from a resource server or custom entry point. `WebTestClient` checks HTTP status via `expectStatus()`, headers via `expectHeader()`, and body via `expectBody()`; these calls observe the HTTP response and **do not automatically prove** every `Authentication` property was persisted.
 
-## 7. Ranh giới với JWT, OAuth2 và OIDC
+## 7. Boundary with JWT, OAuth2, and OIDC
 
-Không phải mọi cách xác thực đều có POST form login:
+Not every authentication mechanism uses a form login POST:
 
-| Cơ chế | Điểm cần quan sát | Cách kiểm thử phù hợp |
+| Mechanism | What to Observe | Appropriate Testing Approach |
 | --- | --- | --- |
-| Servlet/Reactive form login | POST thông tin đăng nhập; 302 success/failure; phiên sau login | MockMvc/WebTestClient gửi form thật trong test |
-| HTTP Basic | `401` challenge khi thiếu/sai thông tin; `200` khi hợp lệ | Gửi header Basic; assert HTTP + principal |
-| OAuth2 Resource Server JWT | `401` token thiếu/hỏng; `403` scope/authority thiếu | `jwt()`/`mockJwt()` để kiểm thử phân quyền; ca token thực cho kiểm thử decoder/validation |
-| `oauth2Login()` / OIDC | Redirect sang authorization endpoint, callback, OAuth2/OIDC principal và phiên | Test luồng redirect/callback bằng cấu hình test thích hợp; mock OAuth2/OIDC chỉ để test route đã xác thực |
+| Servlet/Reactive form login | Credential POST; 302 success/failure; post-login session | MockMvc/WebTestClient sending a real form in tests |
+| HTTP Basic | `401` challenge on missing/wrong credentials; `200` when valid | Send Basic header; assert HTTP + principal |
+| OAuth2 Resource Server JWT | `401` on missing/malformed token; `403` on missing scope/authority | `jwt()`/`mockJwt()` for authorization tests; real token cases for decoder/validation tests |
+| `oauth2Login()` / OIDC | Redirect to authorization endpoint, callback, OAuth2/OIDC principal and session | Test redirect/callback flow with suitable test config; mock OAuth2/OIDC only to test authenticated routes |
 
-`jwt()` của MockMvc và `mockJwt()` của WebTestClient tạo chứng thực thử nghiệm, có ích khi kiểm tra endpoint yêu cầu `scope`, `role` hoặc `audience` đã được map. Chúng **không xác minh chữ ký JWT**, không gọi Identity Provider và không đại diện cho success handler của `formLogin()`.
+MockMvc's `jwt()` and WebTestClient's `mockJwt()` create test credentials useful when testing endpoints requiring mapped `scope`, `role`, or `audience`. They **do not verify JWT signatures**, call an Identity Provider, or represent `formLogin()`'s success handler.
 
-Tương tự, `oauth2Login()`/`oidcLogin()` trong `spring-security-test` giúp dựng principal đã đăng nhập để kiểm thử route bảo vệ; muốn kiểm chứng vòng redirect OAuth2/OIDC phải kiểm tra authorization request, callback, state, token exchange theo phạm vi bài test tích hợp. Tên lớp `Authentication` và các authority có thể khác form login: ví dụ `JwtAuthenticationToken` hoặc `OAuth2AuthenticationToken`. Đừng cố assert một loại token cho mọi cơ chế.
+Similarly, `oauth2Login()`/`oidcLogin()` in `spring-security-test` build a logged-in principal to test protected routes; to verify the OAuth2/OIDC redirect loop, test the authorization request, callback, state, and token exchange within an integration test's scope. The `Authentication` class name and authorities may differ from form login: e.g., `JwtAuthenticationToken` or `OAuth2AuthenticationToken`. Do not hardcode one token type across every mechanism.
 
-## 8. Các lỗi khiến assertion đúng cú pháp nhưng sai ý nghĩa
+## 8. Mistakes That Make Assertions Syntactically Valid but Semantically Wrong
 
-**Chỉ assert status 302.** Mật khẩu đúng và sai đều có thể redirect. Thêm kiểm tra `Location`, `authenticated()/unauthenticated()` và request tiếp theo có session.
+**Asserting only status 302.** Both right and wrong passwords can redirect. Add assertions for `Location`, `authenticated()/unauthenticated()`, and a follow-up request with the session.
 
-**Tự POST thiếu CSRF.** POST `/login` trả 403 khiến người viết test tưởng login thất bại. Thêm `.with(csrf())` (Servlet) hoặc `mutateWith(csrf())` (Reactive) cho ca login hợp lệ; kiểm thử CSRF ở ca riêng.
+**Sending a POST without CSRF.** A POST `/login` returning 403 makes test authors think login failed. Add `.with(csrf())` (Servlet) or `mutateWith(csrf())` (Reactive) for valid login tests; test CSRF in its own case.
 
-**Dùng mock principal để tuyên bố login thành công.** `@WithMockUser`, `user()`, `mockUser()` và `mockJwt()` bỏ qua một phần hoặc toàn bộ quy trình nhận và kiểm tra credential. Chúng rất hữu ích cho authorization, nhưng phải có test login flow riêng.
+**Using a mock principal to claim login succeeded.** `@WithMockUser`, `user()`, `mockUser()`, and `mockJwt()` bypass part or all of the credential-reading and verification pipeline. They are great for authorization, but you must have separate login-flow tests.
 
-**Kiểm tra sai redirect khi có saved request.** Nếu user trước đó đi đến `/private`, thành công có thể quay lại `/private` thay vì `/`. `defaultSuccessUrl(..., true)` có thể thay đổi kết quả. Ghi rõ setup của từng test.
+**Asserting the wrong redirect when a saved request exists.** If the user visited `/private` beforehand, success may return to `/private` instead of `/`. `defaultSuccessUrl(..., true)` can alter this outcome. Document each test's setup clearly.
 
-**Không truyền session/cookie sang request mới.** Kiểm tra `authenticated()` ngay sau login chưa chứng minh request mới vẫn đăng nhập. Servlet dùng session sau login; Reactive truyền cookie phiên theo cơ chế thực tế.
+**Not forwarding the session/cookie to the next request.** Checking `authenticated()` right after login does not prove a new request stays logged in. Servlet uses the post-login session; Reactive forwards the session cookie per the actual mechanism.
 
-**Nhầm 401 với 403.** Trước khi sửa assertion, xem request bị chặn ở bước authentication, authorization hay CSRF; xác định entry point và filter chain của URL.
+**Confusing 401 with 403.** Before changing an assertion, check whether the request was stopped at authentication, authorization, or CSRF; identify the URL's entry point and filter chain.
 
-**Khẳng định tất cả redirect đều tương đối.** `Location` có thể là URL tuyệt đối, phụ thuộc redirect strategy, proxy, host, context path. Khi hành vi yêu cầu cố định URL hoàn chỉnh, hãy assert cả scheme, host, path theo cấu hình.
+**Assuming every redirect is relative.** `Location` can be an absolute URL depending on redirect strategy, proxy, host, and context path. When behavior requires a specific full URL, assert scheme, host, and path as configured.
 
-## 9. Checklist kiểm thử cho một tính năng HTTP login
+## 9. Testing Checklist for an HTTP Login Feature
 
-- Có ca GET tài nguyên bảo vệ khi chưa đăng nhập, xác nhận đúng entry point và đích chuyển hướng.
-- Có ca login thành công, xác nhận status, `Location`, principal/authorities và truy cập được tài nguyên trong request mới với session/cookie.
-- Có ca mật khẩu sai, xác nhận failure redirect/status, không tồn tại `Authentication` hợp lệ.
-- Có ca POST thiếu CSRF và có CSRF hợp lệ để tránh nhầm authentication với request protection.
-- Có ca user đã đăng nhập nhưng thiếu quyền, xác nhận 403 hoặc hành vi AccessDeniedHandler đã cấu hình.
-- Nếu app dùng tùy biến login URL, username parameter, success/failure handler hoặc saved request, mọi assertion phải theo cấu hình đó.
-- Nếu app dùng Servlet và Reactive song song ở các service khác nhau, kiểm chứng bằng đúng công cụ của mỗi stack.
+- Include a GET test to a protected resource while unauthenticated, confirming the expected entry point and redirect destination.
+- Include a successful login test confirming status, `Location`, principal/authorities, and access to a resource on a new request with the session/cookie.
+- Include a wrong-password test confirming failure redirect/status and no valid `Authentication`.
+- Include both missing-CSRF and valid-CSRF POST cases to avoid confusing authentication with request protection.
+- Include a logged-in user lacking permission case confirming 403 or the configured `AccessDeniedHandler` behavior.
+- If the app customizes login URL, username parameter, success/failure handlers, or saved requests, every assertion must follow that configuration.
+- If the app uses Servlet and Reactive side by side across services, verify each with the right tool for its stack.
 
-**Kết quả mong đợi:** bài kiểm thử chỉ được coi là bao phủ đăng nhập khi nó chứng minh đồng thời **HTTP response đúng**, **redirect đúng** và **`Authentication` có hiệu lực trên request phù hợp**. Kết hợp ba bằng chứng này giúp phân biệt lỗi nhập mật khẩu, lỗi phân quyền, cấu hình CSRF, redirect và lưu phiên khi kiểm thử Spring Security.
+**Expected outcome:** a test is considered to cover login only when it simultaneously proves **correct HTTP response**, **correct redirect**, and **an effective `Authentication` on subsequent matching requests**. Combining these three pieces of evidence helps isolate password input errors, authorization errors, CSRF configuration, redirects, and session persistence when testing Spring Security.

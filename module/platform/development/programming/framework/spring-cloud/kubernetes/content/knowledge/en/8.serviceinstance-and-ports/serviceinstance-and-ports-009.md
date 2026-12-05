@@ -1,89 +1,89 @@
-# Ảnh hưởng của headless Service đến danh sách bản sao
+# Impact of headless Services on the replica list
 
-## Mục tiêu của bài học
+## Lesson objectives
 
-Trong chương **ServiceInstance và cổng** của module **SPRING_CLOUD_KUBERNETES**, bài này giải thích vì sao headless Service làm thay đổi cách tìm địa chỉ đích nhưng không mặc nhiên làm thay đổi số phần tử mà `DiscoveryClient` trả về.
+In the **ServiceInstance and Ports** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson explains why a headless Service changes how target addresses are looked up via DNS yet does not automatically change the number of elements returned by `DiscoveryClient`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số replica mong muốn, số Pod đang chạy, số endpoint và số `ServiceInstance`.
-- Giải thích khác biệt giữa phân giải DNS và discovery qua Kubernetes API.
-- Dự đoán danh sách instance khi Pod chưa Ready hoặc Service bật `publishNotReadyAddresses`.
-- Chọn đường gọi qua Service hay gọi trực tiếp từng Pod, đồng thời kiểm tra đúng cổng.
+- Distinguish desired replica count, running Pod count, endpoint count, and `ServiceInstance` count.
+- Explain the difference between DNS resolution and discovery via the Kubernetes API.
+- Predict the instance list when a Pod is not Ready or a Service enables `publishNotReadyAddresses`.
+- Choose between calling through a Service or calling individual Pods directly, while verifying the right port.
 
-Ví dụ sử dụng ứng dụng Spring Boot `catalog-api` trong namespace `demo`, có ba Pod và phục vụ HTTP trên cổng `8080`. Các địa chỉ IP trong bài chỉ là dữ liệu minh họa.
+The example uses the Spring Boot application `catalog-api` in the `demo` namespace, with three Pods serving HTTP on port `8080`. IP addresses in this lesson are illustrative data only.
 
-## 1. Headless Service thay đổi điều gì?
+## 1. What does a headless Service change?
 
-Service thông thường được cấp ClusterIP để client sử dụng một địa chỉ ảo ổn định. Với headless Service, bạn đặt `spec.clusterIP: None`. Kubernetes không cấp ClusterIP và không thực hiện cân bằng tải qua địa chỉ ảo của Service đó. Nếu Service có selector, các backend vẫn được biểu diễn bằng EndpointSlice. [Tài liệu Service của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services)
+A regular Service is assigned a ClusterIP so clients can use a stable virtual address. For a headless Service, you set `spec.clusterIP: None`. Kubernetes allocates no ClusterIP and performs no load balancing through a virtual address for that Service. If the Service defines a selector, backends are still represented by EndpointSlices. [Kubernetes Service documentation](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services)
 
-Điều này tạo ra hai đường tìm địa chỉ cần phân biệt:
+This creates two address-lookup paths to distinguish:
 
-| Đường tìm địa chỉ | Service thông thường | Headless Service |
+| Lookup Path | Regular Service | Headless Service |
 | --- | --- | --- |
-| DNS A/AAAA của tên Service | Trả về ClusterIP theo họ địa chỉ được cấu hình | Trả về các địa chỉ backend đủ điều kiện công bố |
-| Discovery qua Kubernetes API | Có thể đọc các endpoint đứng sau Service | Cũng có thể đọc các endpoint đứng sau Service |
-| Điểm kết nối khi gọi theo DNS | Địa chỉ ảo của Service | Một địa chỉ backend do client chọn |
-| Thành phần quyết định backend | Cơ chế chuyển tiếp Service của cụm | Client hoặc một thành phần khác trên đường đi |
+| DNS A/AAAA for Service name | Returns the ClusterIP for the configured address family | Returns the eligible published backend addresses |
+| Discovery via Kubernetes API | Can read the endpoints behind the Service | Can also read the endpoints behind the Service |
+| Connection target when calling by DNS | The Service's virtual IP | A backend address chosen by the client |
+| Component picking the backend | Cluster Service forwarding mechanism | The client or another component on the path |
 
-Ví dụ ở cụm chỉ dùng IPv4:
+Example in an IPv4-only cluster:
 
 ~~~text
 catalog-api.demo.svc.cluster.local
     -> 10.96.20.10                 # ClusterIP
 
 catalog-api-headless.demo.svc.cluster.local
-    -> 10.42.1.21, 10.42.2.35      # IP của hai backend được công bố
+    -> 10.42.1.21, 10.42.2.35      # IPs of the two published backends
 ~~~
 
-`cluster.local` là miền giả định trong ví dụ; cụm thực tế có thể dùng miền khác. A/AAAA chứa địa chỉ IP, không chứa cổng. DNS SRV cho cổng được đặt tên có thể cung cấp thêm thông tin cổng và đích. [Tài liệu DNS của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services)
+`cluster.local` is the assumed domain in this example; real clusters may use another domain. A/AAAA records contain IP addresses, not ports. DNS SRV records for named ports can supply additional port and target info. [Kubernetes DNS documentation](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services)
 
-**Không thể lấy số IP trong kết quả DNS của Service thường để kết luận ứng dụng chỉ có một bản sao.** Một ClusterIP có thể đại diện cho nhiều backend.
+**You cannot use the number of IPs in a regular Service's DNS response to conclude the application has only one replica.** One ClusterIP can represent many backends.
 
-## 2. DiscoveryClient không chỉ phân giải tên DNS
+## 2. DiscoveryClient does more than DNS resolution
 
-Với triển khai Kubernetes DiscoveryClient dùng Kubernetes API, lời gọi:
+With a Kubernetes `DiscoveryClient` implementation reading the Kubernetes API, the call:
 
 ~~~java
 List<ServiceInstance> instances =
         discoveryClient.getInstances("catalog-api");
 ~~~
 
-tìm instance từ tài nguyên discovery mà client được cấu hình sử dụng. Nó không đơn thuần gọi DNS, nhận ClusterIP rồi tạo đúng một instance.
+discovers instances from the discovery resources the client is configured to read. It does not simply query DNS, receive a ClusterIP, and construct a single instance.
 
-Mỗi `ServiceInstance` cung cấp những dữ liệu để gọi một đích, như `serviceId`, `host`, `port`, `uri` và metadata. Các triển khai Spring Cloud Kubernetes có thể sử dụng Endpoints hoặc EndpointSlice theo cấu hình và phiên bản; thuộc tính `spring.cloud.kubernetes.discovery.use-endpoint-slices=true` chọn đường EndpointSlice ở các phiên bản hỗ trợ. [Tài liệu Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
+Each `ServiceInstance` supplies data for calling a target, such as `serviceId`, `host`, `port`, `uri`, and metadata. Spring Cloud Kubernetes implementations can use Endpoints or EndpointSlices depending on configuration and version; `spring.cloud.kubernetes.discovery.use-endpoint-slices=true` selects the EndpointSlice path on supported versions. [Kubernetes DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
 
-Do đó, nếu hai Service chọn cùng các Pod và áp dụng cùng điều kiện lọc, đổi sang headless không phải lý do để danh sách từ một phần tử trở thành ba phần tử. DiscoveryClient vốn có thể biết từng endpoint của Service thường.
+Therefore, if two Services select the same Pods and apply the same filtering conditions, switching to headless is not why a list would change from one element to three. `DiscoveryClient` can already see individual endpoints of a regular Service.
 
-Một mô hình tư duy hữu ích:
+A helpful mental model:
 
 ~~~text
 Deployment.spec.replicas
-    -> số Pod bộ điều khiển cố gắng duy trì
+    -> number of Pods the controller tries to maintain
 
-Service.spec.selector + trạng thái Pod
-    -> backend được biểu diễn trong EndpointSlice
+Service.spec.selector + Pod status
+    -> backends represented in EndpointSlice
 
-namespace + bộ lọc + readiness + lựa chọn cổng + dữ liệu client đang thấy
-    -> danh sách ServiceInstance tại thời điểm truy vấn
+namespace + filters + readiness + port selection + data seen by client
+    -> ServiceInstance list at query time
 
-thuật toán chọn instance + kết nối HTTP
-    -> backend thực sự nhận request
+instance selection algorithm + HTTP connection
+    -> backend actually receiving the request
 ~~~
 
-Các dòng trên là những tầng khác nhau. Chúng không tạo thành một phép đếm đồng bộ tuyệt đối.
+These lines represent distinct layers. They do not form a strictly synchronized one-to-one count.
 
-## 3. Ví dụ: ba Pod nhưng chỉ hai instance dùng được
+## 3. Example: three Pods yet only two usable instances
 
-Giả sử ba Pod cùng có label `app: catalog-api`:
+Suppose three Pods share the label `app: catalog-api`:
 
-| Pod | IP | Running | Ready | Cổng HTTP |
+| Pod | IP | Running | Ready | HTTP Port |
 | --- | --- | --- | --- | --- |
-| catalog-api-a | 10.42.1.21 | Có | Có | 8080 |
-| catalog-api-b | 10.42.2.35 | Có | Có | 8080 |
-| catalog-api-c | 10.42.3.48 | Có | Không | 8080 |
+| catalog-api-a | 10.42.1.21 | Yes | Yes | 8080 |
+| catalog-api-b | 10.42.2.35 | Yes | Yes | 8080 |
+| catalog-api-c | 10.42.3.48 | Yes | No | 8080 |
 
-Tạo hai Service độc lập cùng selector. Đây là hai đối tượng phục vụ so sánh, không phải lệnh chuyển đổi Service đang chạy:
+Create two independent Services with the same selector. These are two separate objects for comparison, not a command converting a running Service:
 
 ~~~yaml
 apiVersion: v1
@@ -119,9 +119,9 @@ spec:
       targetPort: 8080
 ~~~
 
-Headless ở đây vẫn có `type: ClusterIP`; không có giá trị `type: Headless`. Thuộc tính `clusterIP: None` xác định việc không cấp địa chỉ ảo.
+A headless Service here still has `type: ClusterIP`; there is no `type: Headless` value. Setting `clusterIP: None` disables allocating a virtual IP.
 
-Với discovery loại trừ endpoint chưa ready, dữ liệu đã hội tụ, một họ địa chỉ IPv4 và một cổng HTTP, kết quả dự kiến là:
+With discovery excluding not-ready endpoints, converged data, a single IPv4 address family, and one HTTP port, the expected output is:
 
 ~~~text
 getInstances("catalog-api")
@@ -133,37 +133,37 @@ getInstances("catalog-api-headless")
     catalog-api-headless 10.42.2.35:8080
 ~~~
 
-Hai danh sách có cùng tập đích mạng, nhưng khác `serviceId` vì thuộc về hai Service khác tên. Không so sánh chúng bằng cách giả định toàn bộ đối tượng hoặc `instanceId` phải giống nhau.
+Both lists contain the same set of network targets, while differing in `serviceId` because they belong to two differently named Services. Do not compare them by assuming the entire object or `instanceId` must be identical.
 
-Trong kịch bản này:
+In this scenario:
 
 ~~~text
-replica mong muốn             = 3
-Pod Running                   = 3
-Pod Ready                     = 2
-instance của mỗi Service      = 2
-ClusterIP của Service thường  = 1 địa chỉ IPv4
+desired replicas               = 3
+Running Pods                   = 3
+Ready Pods                     = 2
+instances per Service          = 2
+ClusterIP of regular Service   = 1 IPv4 address
 ~~~
 
-Khi Pod thứ ba chuyển Ready, danh sách có thể tăng lên ba sau khi các thành phần liên quan cập nhật. Nguyên nhân là backend đủ điều kiện, không phải vì headless tạo thêm Pod.
+When the third Pod transitions to Ready, the list can grow to three once the relevant components update. The reason is an eligible backend becoming available, not because headless created an extra Pod.
 
-## 4. Readiness và hai cơ chế dễ bị nhầm
+## 4. Readiness and two easily confused mechanisms
 
-### 4.1. Lọc ở phía Spring Cloud Kubernetes
+### 4.1. Filtering on the Spring Cloud Kubernetes side
 
-Thuộc tính sau điều khiển việc đưa địa chỉ chưa được Kubernetes đánh dấu ready vào kết quả discovery:
+The following property controls whether addresses not marked ready by Kubernetes are included in discovery results:
 
 ~~~properties
 spring.cloud.kubernetes.discovery.include-not-ready-addresses=false
 ~~~
 
-Giá trị mặc định được tài liệu Spring Cloud Kubernetes mô tả là `false`. Bật thành `true` có thể hữu ích cho công cụ quan sát muốn tìm cả instance chưa sẵn sàng; nó cũng có thể đưa đích chưa đủ điều kiện xử lý nghiệp vụ vào danh sách mà client sử dụng. [Thuộc tính discovery](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html)
+The default value documented by Spring Cloud Kubernetes is `false`. Setting it to `true` can help observability tools looking for unready instances too; it can also introduce targets not yet fit for business traffic into the client's candidate list. [Discovery properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html)
 
-Đây là cấu hình phía discovery. Nó không tự thay đổi readiness probe của Pod và không buộc DNS Kubernetes công bố thêm bản ghi.
+This is a discovery-side setting. It does not change the Pod's readiness probe and does not force Kubernetes DNS to publish extra records.
 
-### 4.2. Công bố endpoint ở phía Kubernetes Service
+### 4.2. Publishing endpoints on the Kubernetes Service side
 
-Service có thể bật:
+A Service can enable:
 
 ~~~yaml
 spec:
@@ -171,41 +171,41 @@ spec:
   publishNotReadyAddresses: true
 ~~~
 
-Với endpoint do Kubernetes quản lý, cờ này yêu cầu bỏ qua phân biệt ready/not-ready để công bố endpoint; controller có thể biểu diễn endpoint là ready ngay cả khi Pod chưa Ready. Vì vậy, `include-not-ready-addresses=false` ở phía Spring không bảo đảm loại được Pod chưa Ready trong trường hợp này. [Định nghĩa API Service](https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/)
+For Kubernetes-managed endpoints, this flag tells the controller to ignore ready/not-ready distinctions when publishing endpoints; the controller may represent an endpoint as ready even while the Pod is not Ready. Therefore, `include-not-ready-addresses=false` on the Spring side does not guarantee filtering out unready Pods in this case. [Service API definition](https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/)
 
-Giữ nguyên ví dụ ba Pod, giả định các endpoint đã tồn tại và bỏ qua trạng thái terminating:
+Keeping the three-Pod example, assuming endpoints already exist and ignoring terminating state:
 
-| publishNotReadyAddresses | include-not-ready-addresses | Kết quả dự kiến |
+| publishNotReadyAddresses | include-not-ready-addresses | Expected Outcome |
 | --- | --- | --- |
-| false | false | Hai endpoint ready |
-| false | true | Có thể gồm cả endpoint của Pod chưa Ready |
-| true | false | Có thể gồm cả ba vì endpoint đã được công bố là ready |
-| true | true | Cũng có thể gồm cả ba |
+| false | false | Two ready endpoints |
+| false | true | May also include the unready Pod's endpoint |
+| true | false | May include all three because endpoints are published as ready |
+| true | true | May also include all three |
 
-Bảng là dự đoán cho điều kiện nêu trên, không phải cam kết rằng mọi trạng thái chuyển tiếp đều cho một con số cố định. Pod chưa có IP hoặc chưa được controller đưa vào endpoint không xuất hiện chỉ vì bật một trong hai cờ.
+This table shows predictions under the stated conditions, not a guarantee that every transient state yields a fixed count. A Pod without an IP yet or not yet added to endpoints by the controller does not appear solely because one of these two flags is enabled.
 
-Một tình huống thực tế là nhóm thành viên cần nhìn thấy nhau trước khi hoàn tất khởi tạo. Nếu readiness lại phụ thuộc việc tìm được thành viên, yêu cầu mọi thành viên Ready trước discovery có thể tạo vòng chờ. Công bố địa chỉ sớm giúp bước nhận diện thành viên, nhưng ứng dụng vẫn phải xử lý trường hợp thành viên chưa nhận được request nghiệp vụ.
+A real-world scenario is a group of peers needing to see one another before initialization completes. If readiness itself depends on finding peers, requiring every member to be Ready prior to discovery creates a deadlock. Publishing addresses early helps peer identification, though the application must still handle peers not yet serving business requests.
 
-Nếu có cả nhu cầu tìm peer và nhu cầu gọi nghiệp vụ, có thể thiết kế hai Service với chính sách công bố khác nhau: một Service cho peer discovery, một Service cho traffic cần readiness. Khi đó phải nêu rõ Service nào được từng client sử dụng.
+If you need both peer lookup and business calls, design two Services with different publishing policies: one Service for peer discovery and one Service for traffic requiring readiness. Make explicit which Service each client uses.
 
-## 5. Số ServiceInstance không phải số replica chính thức
+## 5. ServiceInstance count is not the official replica count
 
-Trong ví dụ đơn giản, một endpoint IPv4 trên một cổng tương ứng một Pod nên việc đếm khá trực quan. Ngoài thực tế, cần kiểm tra thêm:
+In the simple example, one IPv4 endpoint on one port corresponds to one Pod, making counting intuitive. In practice, check further:
 
-- **Selector:** Service có thể chọn ít Pod hơn Deployment, hoặc chọn Pod từ nhiều workload nếu label trùng.
-- **Namespace:** Nếu discovery tìm nhiều namespace, các Service cùng tên có thể làm phạm vi kết quả rộng hơn dự kiến.
-- **Readiness và vòng đời:** Pod đang khởi động, kết thúc hoặc thay thế có thể xuất hiện khác nhau tại các thời điểm quan sát.
-- **Nhiều EndpointSlice:** Một Service có thể có nhiều slice. Đếm số slice không phải đếm backend.
-- **Nhiều họ địa chỉ và nhiều nhóm cổng:** Một Pod hoặc một Service có thể được biểu diễn qua nhiều đối tượng mạng; cần đối chiếu danh tính và địa chỉ trước khi kết luận có thêm replica.
-- **Endpoint được quản lý thủ công:** Service không có selector không tự được controller tạo EndpointSlice từ Pod; backend có thể không đại diện cho replica của Deployment.
+- **Selector:** A Service may select fewer Pods than a Deployment, or select Pods from multiple workloads if labels overlap.
+- **Namespace:** If discovery spans multiple namespaces, same-named Services can widen results beyond expectations.
+- **Readiness and lifecycle:** Starting, terminating, or replaced Pods can appear differently across observation timestamps.
+- **Multiple EndpointSlices:** One Service can have multiple slices. Counting slices is not counting backends.
+- **Multiple address families and port groups:** One Pod or Service can appear across multiple network objects; reconcile identities and addresses before concluding extra replicas exist.
+- **Manually managed endpoints:** A selectorless Service does not get controller-generated EndpointSlices from Pods; backends may not represent Deployment replicas.
 
-EndpointSlice có thể chứa `targetRef` trỏ về Pod và các điều kiện `ready`, `serving`, `terminating`. Khi tổng hợp thủ công, cần đọc các slice thuộc Service và xử lý endpoint trùng; không cộng mù quáng số dòng địa chỉ. [Tài liệu EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
+An EndpointSlice can include `targetRef` pointing to a Pod along with `ready`, `serving`, and `terminating` conditions. When aggregating manually, inspect all slices belonging to the Service and deduplicate endpoints; never blindly count address rows. [EndpointSlice documentation](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)
 
-Để tìm số replica mong muốn, hãy xem workload tương ứng. Để tìm đích mà client có thể chọn lúc này, hãy quan sát danh sách instance của chính client. Hai câu hỏi này cần hai nguồn dữ liệu khác nhau.
+To find the desired replica count, inspect the corresponding workload. To find targets a client can pick right now, inspect the client's own instance list. Those two questions require two different data sources.
 
-## 6. Headless Service không chuyển tiếp cổng giúp client
+## 6. Headless Service does not forward ports for the client
 
-Trong ví dụ ban đầu, tất cả dùng `8080` để cô lập ảnh hưởng của headless. Xét một cấu hình khác:
+In the opening example, everything used `8080` to isolate the effect of headless. Consider a different configuration:
 
 ~~~yaml
 ports:
@@ -214,40 +214,40 @@ ports:
     targetPort: 8080
 ~~~
 
-Với Service thông thường, kết nối vào `ClusterIP:80` có thể được chuyển tiếp tới backend trên `8080`.
+With a regular Service, connections to `ClusterIP:80` can be forwarded to the backend on `8080`.
 
-Với tên DNS của headless Service, A/AAAA đưa client tới IP backend. Nếu HTTP client xây URL `http://catalog-api-headless:80`, nó có thể kết nối thẳng `PodIP:80`. Việc YAML ghi `targetPort: 8080` không tạo một bộ chuyển tiếp `80 -> 8080` tại địa chỉ Pod.
+With a headless Service DNS name, A/AAAA takes the client to backend IPs. If the HTTP client constructs `http://catalog-api-headless:80`, it can connect straight to `PodIP:80`. Writing `targetPort: 8080` in YAML does not create an `80 -> 8080` forwarder at the Pod address.
 
-Vì vậy, luôn ghi lại cặp **host và port** mà client thực sự dùng:
+Therefore, always verify the **host and port** pair the client actually uses:
 
 ~~~text
-10.42.1.21:8080  # đích đúng nếu ứng dụng đang nghe 8080
-10.42.1.21:80    # không tương đương chỉ vì Service có port 80
+10.42.1.21:8080  # right target if the app listens on 8080
+10.42.1.21:80    # not equivalent just because Service has port 80
 ~~~
 
-Với discovery dựa trên endpoint, kiểm tra cổng được biểu diễn trong tài nguyên endpoint và giá trị `ServiceInstance.getPort()`. Khi có nhiều cổng, khai báo tên rõ ràng và cấu hình cổng chính thay vì dựa vào vị trí phần tử.
+With endpoint-based discovery, check the port represented in the endpoint resource and `ServiceInstance.getPort()`. When multiple ports exist, declare clear names and configure the primary port instead of relying on element order.
 
-Headless không tự bật HTTPS. Scheme, cổng và chứng chỉ phải phù hợp với đường kết nối trực tiếp tới backend; nếu dùng TLS, cần xét cả tên mà client dùng để xác thực chứng chỉ.
+Headless does not enable HTTPS automatically. Scheme, port, and certificates must match the direct connection path to the backend; if TLS is used, also verify the name the client checks against certificates.
 
-## 7. Spring Cloud LoadBalancer nhìn danh sách nào?
+## 7. Which list does Spring Cloud LoadBalancer see?
 
-Spring Cloud Kubernetes LoadBalancer có chế độ `POD` và `SERVICE`. Trong chế độ `POD`, nó dùng DiscoveryClient để lấy các instance. Chế độ `SERVICE` xây đích theo tên DNS của Service và cổng Service. [Tài liệu LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
+Spring Cloud Kubernetes LoadBalancer has `POD` and `SERVICE` modes. In `POD` mode, it uses `DiscoveryClient` to fetch instances. `SERVICE` mode builds the target using the Service DNS name and Service port. [LoadBalancer documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
 
-Điều đó dẫn đến các cách đọc kết quả khác nhau:
+That leads to different ways of reading the results:
 
-| Cách gọi | Tập đích mà ứng dụng cần hiểu |
+| Call Approach | Target Set the Application Must Understand |
 | --- | --- |
-| LoadBalancer chế độ POD | Những instance discovery trả về sau các bước lọc và cập nhật dữ liệu |
-| LoadBalancer chế độ SERVICE với Service thường | Tên Service dẫn tới địa chỉ ảo; cụm chuyển tiếp tới backend |
-| Đường gọi DNS tới headless Service | Tên Service có thể dẫn tới nhiều IP; cách resolver và HTTP client sử dụng chúng quyết định kết nối |
+| LoadBalancer POD mode | Instances returned by discovery after filtering and data refresh |
+| LoadBalancer SERVICE mode with regular Service | Service name pointing to virtual IP; cluster forwards to backends |
+| DNS call path to headless Service | Service name may resolve to multiple IPs; resolver and HTTP client behavior govern connectivity |
 
-Với headless, việc có nhiều địa chỉ DNS không chứng minh client đã chọn đều các Pod. Resolver có thể cache; HTTP client có thể tái sử dụng kết nối tới một địa chỉ. Đếm số request qua một kết nối đang được giữ lại không phải phép kiểm tra đầy đủ cho khả năng khám phá bản sao.
+With headless, having multiple DNS addresses does not prove the client distributes calls evenly across Pods. Resolvers can cache; HTTP clients can reuse connections to one address. Counting requests over a kept-alive connection is not an adequate test of replica discovery.
 
-Khi mục tiêu là client chọn từng Pod dựa trên metadata hoặc chính sách riêng, hãy quan sát đường discovery ở chế độ POD. Khi mục tiêu chỉ là gọi một API qua Service ổn định, Service thường và DNS Kubernetes có thể đáp ứng yêu cầu mà không cần đưa danh sách từng Pod vào ứng dụng.
+When the goal is client-side Pod selection based on metadata or custom policies, inspect the `POD`-mode discovery path. When the goal is simply calling an API via a stable Service, a regular Service and Kubernetes DNS can satisfy the requirement without bringing per-Pod lists into the application.
 
-## 8. Quan sát ServiceInstance trong ứng dụng Spring
+## 8. Observing ServiceInstance in a Spring application
 
-Giả định ứng dụng đã có Kubernetes DiscoveryClient phù hợp với bộ phiên bản Spring Boot/Spring Cloud đang dùng. Ví dụ cấu hình cho phép quan sát EndpointSlice trong namespace `demo`:
+Assume the application already has a Kubernetes `DiscoveryClient` compatible with your Spring Boot/Spring Cloud version stack. Example configuration enabling EndpointSlice observation in the `demo` namespace:
 
 ~~~yaml
 spring:
@@ -264,9 +264,9 @@ spring:
         mode: POD
 ~~~
 
-Phần `loadbalancer` chỉ cần khi ứng dụng có tích hợp LoadBalancer tương ứng. Các thuộc tính discovery cần đặt tại thành phần thực sự đọc Kubernetes API; nếu dùng Discovery Server qua HTTP, hãy cấu hình và phân quyền phía server theo kiến trúc đó.
+The `loadbalancer` block is only needed when the application integrates the corresponding LoadBalancer. Discovery properties must be placed on the component actually reading the Kubernetes API; if using Discovery Server over HTTP, configure and grant permissions on the server side under that architecture.
 
-Có thể thêm controller chẩn đoán trong môi trường thực hành:
+You can add a diagnostic controller in a lab environment:
 
 ~~~java
 package example.discovery;
@@ -312,24 +312,24 @@ public class DiscoveryInspectionController {
 }
 ~~~
 
-Đoạn Java dùng `Stream.toList()`, cần Java 16 trở lên. Đường chẩn đoán nên chỉ truy cập được trong môi trường hoặc mạng được phép quan sát hạ tầng.
+The Java snippet uses `Stream.toList()`, which requires Java 16 or later. Diagnostic routes should only be reachable in environments or networks authorized to observe infrastructure.
 
-Gọi lần lượt:
+Call sequentially:
 
 ~~~text
 GET /internal/discovery/catalog-api
 GET /internal/discovery/catalog-api-headless
 ~~~
 
-So sánh tập `host:port`, `serviceId` và namespace trong metadata nếu có. Không dựa vào thứ tự mảng để gán ý nghĩa “Pod số một”, cũng không dùng IP làm định danh bền vững của thành viên sau khi Pod được tạo lại.
+Compare the `host:port` sets, `serviceId`, and namespace in metadata if present. Do not rely on array order to assign meaning like "Pod number one", and do not treat an IP as a persistent member identifier after Pods are recreated.
 
-Đây là thao tác liệt kê đích; controller chưa gửi HTTP tới từng đích. Có instance trong danh sách không chứng minh đường mạng, ứng dụng và TLS đều hoạt động.
+This is a target-listing operation; the controller does not send HTTP requests to each target. Having instances in the list does not prove the network path, application, and TLS are all working.
 
-## 9. RBAC cần theo đúng đường discovery
+## 9. RBAC must match the discovery path
 
-Ứng dụng gọi DNS thông thường không cần quyền đọc Kubernetes API chỉ để phân giải tên. Client hoặc Discovery Server đọc API phải có quyền tương ứng.
+An application making ordinary DNS calls does not need Kubernetes API read permissions just to resolve names. A client or Discovery Server reading the API must have the corresponding permissions.
 
-Ví dụ dưới đây là phần quyền đọc Service và EndpointSlice ở namespace `demo`, dành cho đường EndpointSlice trong bài:
+The example below grants read permissions for Services and EndpointSlices in the `demo` namespace for the EndpointSlice path in this lesson:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -360,24 +360,24 @@ roleRef:
   name: catalog-discovery-reader
 ~~~
 
-Giả định ServiceAccount `catalog-caller` đã tồn tại và Pod gọi API sử dụng account đó. Đây là quyền cho hai loại tài nguyên đang xét, không phải bộ quyền tổng quát cho mọi tính năng Spring Cloud Kubernetes.
+Assume ServiceAccount `catalog-caller` already exists and the Pod calling the API uses that account. These permissions cover only the two resources under discussion, not a blanket permission set for every Spring Cloud Kubernetes feature.
 
-Nếu client dùng Endpoints, phải cấp quyền cho `endpoints` trong API group rỗng. Nếu một chức năng khác cần đọc Pod metadata, cần xem thêm yêu cầu quyền của chức năng đó. Không thêm quyền đọc Secret hay ConfigMap chỉ để khắc phục việc thiếu quyền đọc EndpointSlice.
+If the client uses Endpoints, grant permissions on `endpoints` in the core API group. If another feature needs Pod metadata, check that feature's permission requirements too. Never add Secret or ConfigMap read permissions merely to fix missing EndpointSlice read permissions.
 
-## 10. Quy trình đối chiếu trên môi trường thực hành
+## 10. Verification workflow in a hands-on environment
 
-Các lệnh dưới đây dành cho người học chạy ở cụm đã có ví dụ tương ứng. Chúng không tự triển khai workload hoặc tự tạo Service.
+The commands below are for learners running against a cluster that already hosts the corresponding example. They do not deploy workloads or create Services themselves.
 
-### Bước 1: Kiểm tra selector và loại Service
+### Step 1: Check selector and Service type
 
 ~~~sh
 kubectl -n demo get service catalog-api catalog-api-headless -o yaml
 kubectl -n demo get pods -l app=catalog-api -o wide
 ~~~
 
-Đối chiếu `clusterIP`, selector, `publishNotReadyAddresses`, tên cổng, `port` và `targetPort`. Kiểm tra label trên Pod thay vì chỉ nhìn tên Deployment.
+Check `clusterIP`, selector, `publishNotReadyAddresses`, port names, `port`, and `targetPort`. Inspect labels on the Pods rather than just looking at the Deployment name.
 
-### Bước 2: Đọc toàn bộ EndpointSlice của từng Service
+### Step 2: Read all EndpointSlices of each Service
 
 ~~~sh
 kubectl -n demo get endpointslices \
@@ -387,23 +387,23 @@ kubectl -n demo get endpointslices \
   -l kubernetes.io/service-name=catalog-api-headless -o yaml
 ~~~
 
-Lệnh nhiều dòng sử dụng cú pháp shell kiểu POSIX; với PowerShell có thể đặt cả lệnh trên một dòng.
+Multi-line commands use POSIX shell syntax; in PowerShell, place the whole command on one line.
 
-Ghi lại:
+Record:
 
-- `addressType`, `endpoints[].addresses` và `targetRef` nếu có.
-- `conditions.ready`, `serving`, `terminating` nếu được biểu diễn.
-- `ports[].name` và `ports[].port`.
+- `addressType`, `endpoints[].addresses`, and `targetRef` if present.
+- `conditions.ready`, `serving`, and `terminating` if represented.
+- `ports[].name` and `ports[].port`.
 
-Nếu ứng dụng đọc Endpoints, đối chiếu thêm đúng tài nguyên đó:
+If the application reads Endpoints, also cross-check that exact resource:
 
 ~~~sh
 kubectl -n demo get endpoints catalog-api catalog-api-headless -o yaml
 ~~~
 
-### Bước 3: Kiểm tra DNS từ một Pod trong cụm
+### Step 3: Check DNS from a Pod inside the cluster
 
-Nếu Pod công cụ `dns-tools` đã tồn tại và có `nslookup`:
+If a utility Pod `dns-tools` already exists and has `nslookup`:
 
 ~~~sh
 kubectl -n demo exec dns-tools -- \
@@ -413,41 +413,41 @@ kubectl -n demo exec dns-tools -- \
   nslookup catalog-api-headless.demo.svc.cluster.local
 ~~~
 
-Phân biệt địa chỉ của DNS server trong output với phần câu trả lời cho Service. Nếu dữ liệu DNS và API chưa khớp ngay, ghi thời điểm quan sát và xét thời gian cập nhật/cache trước khi kết luận.
+Distinguish the DNS server address in the output from the answer section for the Service. If DNS and API data do not match immediately, record the observation timestamp and account for propagation/cache delays before drawing conclusions.
 
-### Bước 4: Quan sát ứng dụng
+### Step 4: Observe the application
 
-Dùng controller chẩn đoán ở phần trước để lấy hai danh sách. Với dữ liệu đã hội tụ như ví dụ, kỳ vọng hai đích `10.42.1.21:8080` và `10.42.2.35:8080` trong mỗi danh sách.
+Use the diagnostic controller from the previous section to fetch both lists. With converged data as in the example, expect both targets `10.42.1.21:8080` and `10.42.2.35:8080` in each list.
 
-Sau khi một Pod chuyển trạng thái readiness trong môi trường thử nghiệm, quan sát lại cả tài nguyên Kubernetes và kết quả từ ứng dụng. Đừng chỉ đợi một khoảng thời gian cố định rồi coi mọi lớp cache đã đồng bộ.
+After a Pod changes readiness state in the test environment, re-observe both Kubernetes resources and the application output. Do not just wait a fixed interval and assume every cache layer has synchronized.
 
-### Bước 5: Kiểm tra đích nhận request
+### Step 5: Verify which target receives requests
 
-Nếu ứng dụng đích có endpoint trả về tên Pod, gửi nhiều request bằng đúng HTTP client thực tế sẽ dùng. So sánh với tập instance đã khám phá, đồng thời xem log kết nối và lỗi.
+If the target application exposes an endpoint returning the Pod name, send multiple requests using the exact HTTP client used in practice. Compare against the discovered instance set while reviewing connection logs and errors.
 
-Phép quan sát này giúp tách ba câu hỏi: client nhìn thấy đích nào, client chọn đích nào và đích đó có xử lý thành công hay không.
+This observation separates three questions: which targets the client sees, which target the client picks, and whether that target handles the request successfully.
 
-## 11. Các chẩn đoán thường gặp
+## 11. Common diagnostic cases
 
-| Hiện tượng | Điều nên kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Headless DNS trả nhiều IP nhưng DiscoveryClient rỗng | Namespace, bộ lọc Service, RBAC, API discovery được chọn và log client |
-| Có ba Pod Running nhưng chỉ hai instance | Readiness, PodIP, endpoint của Pod còn lại và thời điểm cập nhật |
-| Bật headless nhưng số instance không đổi | Có thể hoàn toàn đúng nếu trước đó discovery đã liệt kê từng endpoint |
-| Đặt include-not-ready-addresses=false nhưng vẫn thấy Pod chưa Ready | publishNotReadyAddresses và trạng thái ready thực tế của endpoint |
-| Instance tồn tại nhưng gọi bị connection refused | host:port, cổng ứng dụng đang nghe và vòng đời Pod |
-| Chỉ một Pod nhận nhiều request qua headless DNS | Resolver, cache, connection pool và cách HTTP client chọn địa chỉ |
-| Hai danh sách có vẻ chứa bản sao trùng | Phạm vi namespace, họ địa chỉ, nhiều slice và cách tổng hợp dữ liệu |
-| Gọi PodIP thất bại nhưng gọi Service thành công | Cổng, NetworkPolicy, đường đi qua proxy/mesh và TLS của hai cách gọi |
+| Headless DNS returns multiple IPs yet DiscoveryClient is empty | Namespace, Service filters, RBAC, selected discovery API, and client logs |
+| Three Running Pods yet only two instances | Readiness, PodIP, remaining Pod's endpoint, and update timing |
+| Enabling headless leaves instance count unchanged | Can be completely expected if discovery already listed individual endpoints |
+| Set `include-not-ready-addresses=false` yet unready Pod still appears | `publishNotReadyAddresses` and actual endpoint ready state |
+| Instance exists yet calls fail with connection refused | `host:port`, port the app actually listens on, and Pod lifecycle |
+| Only one Pod receives most requests via headless DNS | Resolver, cache, connection pool, and how the HTTP client picks addresses |
+| Two lists appear to contain duplicate replicas | Namespace scope, address families, multiple slices, and aggregation logic |
+| Calling PodIP fails while calling Service succeeds | Port, NetworkPolicy, proxy/mesh path, and TLS across the two call paths |
 
-Ví dụ: nếu `catalog-api-c` chưa Ready nhưng xuất hiện trong danh sách, đừng lập tức giảm replica hoặc đổi thuật toán LoadBalancer. Trước hết đọc endpoint của chính Pod đó và kiểm tra cờ công bố địa chỉ. Cách này tìm nguyên nhân ở tầng tạo dữ liệu trước khi sửa tầng chọn đích.
+For example, if `catalog-api-c` is not Ready yet appears in the list, do not immediately scale down replicas or change the LoadBalancer algorithm. First inspect that Pod's endpoint and check the address-publishing flag. That locates the cause at the data-producing layer before modifying the target-selection layer.
 
-## 12. Lựa chọn tính năng cho triển khai
+## 12. Feature selection for deployment
 
-Headless Service phù hợp khi ứng dụng cần nhận diện từng backend hoặc tự thực hiện cơ chế tìm thành viên. Nó không tự cung cấp thuật toán phân phối request, kiểm tra sức khỏe ứng dụng hay quản lý replica.
+A headless Service fits when the application needs to identify individual backends or implement peer discovery itself. It does not supply a request-distribution algorithm, application health checks, or replica management.
 
-Với ứng dụng Spring chỉ cần gọi API qua tên Service, hãy bắt đầu từ yêu cầu kết nối cụ thể. Chỉ thêm DiscoveryClient và Spring Cloud LoadBalancer khi ứng dụng cần danh sách endpoint, metadata hoặc quyền lựa chọn đích ở phía client.
+For a Spring application that only needs to call an API via a Service name, start from concrete connectivity requirements. Only add `DiscoveryClient` and Spring Cloud LoadBalancer when the application needs an endpoint list, metadata, or client-side target selection.
 
-ConfigMap, Secret và Configuration Watcher phục vụ quản lý cấu hình trong phạm vi module, nhưng không phải thành phần tạo ra danh sách replica cho headless Service. Nếu ứng dụng dùng cấu hình ngoài để điều khiển readiness hoặc discovery, việc cấu hình được cập nhật vẫn cần được quan sát riêng với việc endpoint đã thay đổi.
+ConfigMap, Secret, and Configuration Watcher serve configuration management within the module's scope, not generating replica lists for headless Services. If an application uses external configuration to control readiness or discovery, configuration updates must still be observed separately from endpoint changes.
 
-Khi đọc một danh sách `ServiceInstance`, hãy luôn gắn nó với **Service nào, namespace nào, nguồn endpoint nào, điều kiện readiness nào và cổng nào**. Đó là cơ sở để giải thích chính xác vì sao có hai, ba hoặc không có đích tại thời điểm quan sát.
+When reading a `ServiceInstance` list, always tie it to **which Service, which namespace, which endpoint source, which readiness condition, and which port**. That gives you a solid basis for explaining why two, three, or zero targets appear at observation time.

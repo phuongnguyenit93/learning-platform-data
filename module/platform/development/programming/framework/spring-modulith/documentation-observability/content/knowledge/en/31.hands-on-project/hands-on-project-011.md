@@ -1,30 +1,30 @@
-# Viết test cho endpoint và telemetry
+# Writing Tests for Endpoints and Telemetry
 
-## 1. Bài thực hành tổng hợp: kiểm thử điều gì?
+## 1. Capstone Lab: What Are We Testing?
 
-Trong ứng dụng Spring Boot được tổ chức bằng **Spring Modulith**, một HTTP endpoint có thể trả `202 Accepted` ngay sau khi đơn hàng được ghi nhận, còn listener của application module khác tiếp tục xử lý sự kiện bất đồng bộ. Nếu chỉ kiểm tra HTTP status, nhóm phát triển chưa biết transaction có commit, sự kiện có được nhận hay hệ thống observability có ghi lại quá trình xử lý.
+In a Spring Boot application structured with **Spring Modulith**, an HTTP endpoint may return `202 Accepted` right after recording an order, while a listener in another application module continues processing the event asynchronously. If you only assert the HTTP status, the team cannot tell whether the transaction committed, the event was received, or the observability system recorded the execution.
 
-Bài **Viết test cho endpoint và telemetry** thuộc chương **Thực hành tổng hợp** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mục tiêu là nối các kỹ thuật sinh tài liệu ranh giới application module, **module graph**, Spring Boot **Actuator**, **event metrics**, **tracing** và **context propagation** thành một bộ kiểm thử có thể tái hiện kết quả.
+The lesson **Writing Tests for Endpoints and Telemetry** belongs to the **Hands-on Project** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The goal is to combine application module boundary documentation, the **module graph**, Spring Boot **Actuator**, **event metrics**, **tracing**, and **context propagation** into a repeatable test suite.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Viết test cho HTTP endpoint bằng MockMvc, xác nhận status, JSON contract và xử lý đầu vào lỗi.
-2. Viết test xác minh ranh giới module bằng `ApplicationModules.verify()` và kiểm tra event được phát bằng `PublishedEvents`.
-3. Kiểm thử listener xử lý sau commit, bất đồng bộ và có tác dụng phụ bền vững.
-4. Xác minh custom `Observation` tạo metric đúng tên, có tag **low-cardinality** và không lộ event ID thành metric label.
-5. Kiểm tra Actuator/Prometheus, trace và context propagation đúng theo phạm vi mà mỗi loại test có thể chứng minh.
-6. Kết hợp smoke test với backend thật và thiết lập tiêu chí chấp nhận trong CI/CD.
+1. Write HTTP endpoint tests with MockMvc verifying status codes, JSON contracts, and invalid input handling.
+2. Write boundary verification tests with `ApplicationModules.verify()` and verify published events with `PublishedEvents`.
+3. Test post-commit, asynchronous listeners with durable side effects.
+4. Verify custom `Observation`s produce properly named metrics with **low-cardinality** tags and never leak event IDs as metric labels.
+5. Test Actuator/Prometheus, traces, and context propagation within the exact scope each test type can prove.
+6. Combine smoke tests against real backends and define acceptance gates in CI/CD.
 
-> Ví dụ sử dụng **Java 17+, Spring Boot 3.x và một nhánh Spring Modulith 1.x tương thích** để minh họa các import kiểm thử. Với Spring Boot 4.x / Spring Modulith 2.x, cần đối chiếu phiên bản starter, package test support và release notes. Không gắn phiên bản tùy ý cho các dependency được Boot/Modulith BOM quản lý. Các đoạn code theo domain giả định được đánh dấu rõ, cần hoàn thiện repository và dữ liệu thử trước khi chạy.
+> Examples use **Java 17+, Spring Boot 3.x, and a compatible Spring Modulith 1.x release** to illustrate test imports. For Spring Boot 4.x / Spring Modulith 2.x, check starter versions, test support packages, and release notes. Never pin arbitrary versions for dependencies managed by the Boot/Modulith BOMs. Hypothetical domain snippets are clearly marked; complete the repositories and test fixtures before running.
 
-## 2. Hệ thống minh họa và bằng chứng cần thu thập
+## 2. Illustrative System and Evidence to Collect
 
-Giả sử ứng dụng bán hàng có hai application module:
+Assume an e-commerce application with two application modules:
 
-- **orders:** nhận `POST /api/orders`, kiểm tra request, ghi đơn hàng trong transaction rồi phát `OrderPlaced`.
-- **shipping:** xử lý `OrderPlaced` bằng `@ApplicationModuleListener` để tạo yêu cầu giao hàng trong một transaction riêng.
+- **orders:** accepts `POST /api/orders`, validates the request, persists the order in a transaction, and publishes `OrderPlaced`.
+- **shipping:** handles `OrderPlaced` via `@ApplicationModuleListener` to create a shipment request in a separate transaction.
 
-Chúng ta muốn quan sát toàn bộ chuỗi:
+We want to observe the entire chain:
 
 ~~~mermaid
 sequenceDiagram
@@ -37,52 +37,52 @@ sequenceDiagram
     participant T as Telemetry pipeline
 
     C->>O: POST /api/orders
-    O->>D: Lưu Order trong transaction
+    O->>D: Save Order in transaction
     O->>P: publishEvent(OrderPlaced)
     O->>T: Observation order submission / event publish
-    O->>D: Commit transaction nguồn
+    O->>D: Commit source transaction
     O-->>C: 202 Accepted + orderId, eventId
-    P-->>S: Dispatch listener sau commit
-    S->>D: Tạo shipment (transaction riêng)
+    P-->>S: Dispatch listener after commit
+    S->>D: Create shipment (separate transaction)
     S->>T: Observation, metric, log, trace
-    S-->>P: Đánh dấu publication completed nếu có registry
+    S-->>P: Mark publication completed if registry enabled
 ~~~
 
-Sơ đồ trình bày **hành vi logic**. Thứ tự chính xác của HTTP response, dispatch và ghi nhận publication phụ thuộc transaction/listener/executor. Đặc biệt, một listener rất nhanh có thể chạy gần như đồng thời với lúc trả HTTP response; không nên viết test yêu cầu listener *chưa* chạy ngay tại thời điểm response.
+The diagram depicts **logical behavior**. Exact ordering of the HTTP response, dispatch, and publication tracking depends on the transaction, listener, and executor. In particular, a very fast listener can run almost concurrently with the HTTP response; never write tests requiring the listener *not* to have started at response time.
 
-Các điểm cần bằng chứng:
+Checkpoints requiring evidence:
 
-| Tín hiệu | Chứng minh được | Chưa chứng minh được |
+| Signal | What it proves | What it does not prove |
 | --- | --- | --- |
-| HTTP 202 và response JSON | Endpoint chấp nhận request theo hợp đồng | Listener đã xử lý xong |
-| Record order trong database | Order được ghi và nhìn thấy sau commit | Shipping đã thành công |
-| `PublishedEvents` chứa `OrderPlaced` | Application service đã phát event | Listener đã commit |
-| Có shipment record duy nhất | Hậu điều kiện nghiệp vụ đã được lưu | Backend tracing đã nhận span |
-| Metric `shop.order.submit` tăng | Observation của thao tác đã được ghi vào registry | Trace đã được export |
-| Span tồn tại trong in-memory exporter | Tracing instrumentation tạo span | Collector staging đã nhận span |
-| Trace trong Jaeger/Tempo | Trace đã đi qua pipeline export | Publication registry đã đánh dấu completed |
-| Publication completed | Registry ghi nhận listener hoàn tất theo semantics implementation | Không có duplicate side effect từ các lần thử trước |
+| HTTP 202 and JSON response | Endpoint accepted the request per contract | That the listener finished processing |
+| Order record in database | Order was written and visible after commit | That shipping succeeded |
+| `PublishedEvents` contains `OrderPlaced` | Application service published the event | That the listener committed |
+| Single shipment record exists | Business postcondition was persisted | That the tracing backend received the span |
+| `shop.order.submit` metric increments | Operation observation was recorded in registry | That the trace was exported |
+| Span exists in in-memory exporter | Tracing instrumentation created the span | That the staging Collector received the span |
+| Trace in Jaeger/Tempo | Trace traversed the export pipeline | That the publication registry marked completed |
+| Publication completed | Registry recorded listener completion per implementation semantics | That no duplicate side effects occurred on prior attempts |
 
-Nguyên tắc xuyên suốt: **mỗi assertion cần tương ứng với một hành vi cụ thể**. Không xem một chỉ số duy nhất là bằng chứng cho toàn bộ quy trình.
+Guiding principle: **each assertion must map to a specific behavior**. Never treat a single indicator as proof of the entire pipeline.
 
-## 3. Chia tầng kiểm thử hợp lý
+## 3. Organizing Test Layers Sensibly
 
-| Tầng kiểm thử | Công cụ | Mục tiêu | Chi phí tương đối |
+| Test layer | Tools | Goal | Relative cost |
 | --- | --- | --- | --- |
-| Controller slice | `@WebMvcTest`, MockMvc, Mockito | HTTP status, JSON request/response, validation mapping | Thấp |
-| Module architecture | `ApplicationModules.verify()` | Ranh giới package và phụ thuộc được công bố | Thấp |
-| Module event | `@ApplicationModuleTest`, `PublishedEvents` | Module orders phát đúng sự kiện | Vừa |
-| Metric/Observation unit | `SimpleMeterRegistry` + `ObservationRegistry` | Tên meter, tags, count, low/high cardinality | Thấp |
-| Integration | `@SpringBootTest`, Testcontainers, Awaitility | Controller → transaction → async listener → persisted side effect | Cao hơn |
-| Actuator contract | HTTP client hoặc MockMvc | Health/metrics/module endpoints và quyền truy cập | Vừa |
-| Tracing integration | Test exporter / collector nhận OTLP | Span attributes, trace linkage, export | Vừa đến cao |
-| Staging smoke | HTTP tới ứng dụng đã deploy + backend thật | Hành vi hạ tầng, network, database và telemetry end-to-end | Cao |
+| Controller slice | `@WebMvcTest`, MockMvc, Mockito | HTTP status, JSON request/response, validation mapping | Low |
+| Module architecture | `ApplicationModules.verify()` | Package boundaries and declared dependencies | Low |
+| Module event | `@ApplicationModuleTest`, `PublishedEvents` | `orders` module publishes the right event | Medium |
+| Metric/Observation unit | `SimpleMeterRegistry` + `ObservationRegistry` | Meter names, tags, counts, low/high cardinality | Low |
+| Integration | `@SpringBootTest`, Testcontainers, Awaitility | Controller → transaction → async listener → persisted side effect | Higher |
+| Actuator contract | HTTP client or MockMvc | Health/metrics/module endpoints and access controls | Medium |
+| Tracing integration | Test exporter / OTLP test collector | Span attributes, trace linkage, export | Medium to high |
+| Staging smoke | HTTP to deployed app + real backend | End-to-end infrastructure, network, database, and telemetry | High |
 
-Không cần chạy Docker, Collector hoặc toàn bộ ứng dụng cho **mọi** test. Những assertion về nhãn metric có thể thực hiện với registry trong bộ nhớ; phần xuất OTLP thật được kiểm tra ở tầng thích hợp.
+You do not need Docker, a Collector, or the full application for **every** test. Metric tag assertions can run against an in-memory registry; live OTLP export is verified at the appropriate layer.
 
-## 4. Dependencies và cấu hình kiểm thử
+## 4. Test Dependencies and Configuration
 
-Ví dụ Gradle Groovy DSL cho ứng dụng Spring Boot 3.x và Spring Modulith tương thích. Giả định đã import Spring Boot BOM và Spring Modulith BOM phù hợp:
+Gradle Groovy DSL example for a compatible Spring Boot 3.x and Spring Modulith application. Assumes the matching Spring Boot BOM and Spring Modulith BOM are already imported:
 
 ~~~groovy
 dependencies {
@@ -94,12 +94,12 @@ dependencies {
 
     runtimeOnly("org.postgresql:postgresql")
 
-    // Tracing của ứng dụng khi chạy thật:
+    // Application tracing when running live:
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
     runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
-    // Registry publication lưu bền nếu chọn JDBC:
+    // Durable publication registry if choosing JDBC:
     implementation("org.springframework.modulith:spring-modulith-starter-jdbc")
 
     // Test:
@@ -114,11 +114,11 @@ dependencies {
 }
 ~~~
 
-Tùy phiên bản Spring Modulith, starter core và starter JDBC có thể kéo những thành phần khác nhau; dùng dependency tree để kiểm tra runtime classpath. Nếu dự án đã dùng JPA registry, không tự ý thêm JDBC registry song song. Dự án cần schema migration cho bảng domain và publication registry khi lưu bền.
+Depending on the Spring Modulith version, the core starter and JDBC starter pull in different components; inspect the dependency tree to check the runtime classpath. If the project already uses the JPA registry, do not add the JDBC registry alongside it. Projects also need schema migrations for domain tables and publication registry tables when persisting publications.
 
-Trong test, tránh để OTLP exporter mặc định đẩy span tới backend production. Có thể tắt exporter cho test nội bộ hoặc cung cấp endpoint giả; ở smoke test staging mới định tuyến tới Collector staging thật.
+In tests, avoid letting the default OTLP exporter send spans to a production backend. Disable the exporter for local tests or configure a dummy endpoint; only route to a real staging Collector during staging smoke tests.
 
-Cấu hình `src/test/resources/application-test.yml` minh họa:
+Illustrative `src/test/resources/application-test.yml`:
 
 ~~~yaml
 spring:
@@ -135,11 +135,11 @@ management:
       probability: 1.0
 ~~~
 
-Cấu hình trên chưa khai báo external telemetry exporter để không phụ thuộc backend thật ở mọi unit/integration test. Cách vô hiệu hóa exporter hoặc sử dụng exporter in-memory phụ thuộc vào starter/phiên bản. Với các test Spring Boot, **observability thường không được tự cấu hình đầy đủ** trừ khi chủ động bật bằng test annotation/cấu hình phù hợp; lưu ý này đặc biệt quan trọng khi kiểm tra metrics/traces tự động.
+The config above omits external telemetry exporters so unit/integration tests do not depend on a live backend. How you disable exporters or plug in an in-memory exporter depends on the starter/version. In Spring Boot tests, **full observability is often not auto-configured by default** unless explicitly enabled with the appropriate test annotation/config; keep this in mind when testing automatic metrics/traces.
 
-## 5. Chuẩn bị contract và mã nghiệp vụ dùng xuyên các test
+## 5. Preparing Contracts and Business Code Used Across Tests
 
-Một bộ test tự chứa nên có hợp đồng API và domain event rõ ràng. Ví dụ API:
+A self-contained test suite needs clear API and domain event contracts. API example:
 
 ~~~http
 POST /api/orders
@@ -148,7 +148,7 @@ Content-Type: application/json
 {"clientReference":"IT-ORDER-001"}
 ~~~
 
-Kết quả thành công:
+Success response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -160,9 +160,9 @@ Content-Type: application/json
 }
 ~~~
 
-`202 Accepted` ở đây nghĩa là order đã được chấp nhận để tiếp tục xử lý; client **không nên hiểu** shipment đã hoàn tất.
+`202 Accepted` here means the order was accepted for asynchronous continuation; clients **must not assume** shipment is complete.
 
-### 5.1. Request, response và event
+### 5.1. Request, Response, and Event
 
 ~~~java
 package com.example.shop.orders;
@@ -174,11 +174,11 @@ public record OrderAccepted(UUID orderId, UUID eventId) {}
 public record OrderPlaced(UUID eventId, UUID orderId) {}
 ~~~
 
-Trong Java thực tế, các public top-level record này cần đặt ở **các file nguồn tương ứng**. Chúng được gộp vào một khối để tập trung trình bày giao diện.
+In real Java code, these public top-level records belong in **their own corresponding source files**. They are grouped in one block here to focus on the interface contracts.
 
-`OrderPlaced` nằm trong API công khai của module orders, để shipping có thể nhận sự kiện mà không phụ thuộc lớp nội bộ. Một `eventId` ổn định hỗ trợ đối chiếu log/trace và idempotency khi cần xử lý lại.
+`OrderPlaced` sits in the public API of the `orders` module so `shipping` can receive the event without depending on internal classes. A stable `eventId` supports log/trace correlation and idempotency when reprocessing is needed.
 
-### 5.2. Controller đơn giản để thực hành
+### 5.2. Simple Controller for Practice
 
 ~~~java
 package com.example.shop.orders;
@@ -216,9 +216,9 @@ public class OrdersController {
 }
 ~~~
 
-Ví dụ trên tự kiểm tra `clientReference` để minh họa test validation cơ bản. Ứng dụng thực tế nên dùng Jakarta Bean Validation với `@Valid`, `@NotBlank` và mapping lỗi nhất quán, nếu đã có starter validation.
+The example manually validates `clientReference` to demonstrate basic validation testing. Real applications should use Jakarta Bean Validation with `@Valid`, `@NotBlank`, and consistent error mapping when the validation starter is present.
 
-### 5.3. Publisher trong transaction
+### 5.3. Publisher Inside a Transaction
 
 ~~~java
 package com.example.shop.orders;
@@ -260,9 +260,9 @@ public class OrderApplicationService {
 }
 ~~~
 
-`OrdersRepository.insert` là phương thức repository giả định cần triển khai bằng JPA/JDBC thật. `OrderTelemetry` sẽ được định nghĩa ở phần metric. Lưu ý Observation trong method được bọc **kết thúc trước transaction commit cuối method**, nên nó không phải metric “listener completed” hoặc “database commit latency”.
+`OrdersRepository.insert` is a hypothetical repository method to implement with real JPA/JDBC. `OrderTelemetry` will be defined in the metrics section. Note that the wrapped `Observation` inside the method **ends before the transaction commits at method exit**, so it is neither a "listener completed" metric nor "database commit latency".
 
-### 5.4. Listener sau commit
+### 5.4. Post-Commit Listener
 
 ~~~java
 package com.example.shop.shipping;
@@ -288,11 +288,11 @@ public class OrderPlacedListener {
 }
 ~~~
 
-`ShippingService` được giả định có **idempotency**, ví dụ ràng buộc unique theo eventId hoặc orderId. Với các dòng Spring Modulith thông dụng, `@ApplicationModuleListener` cung cấp listener sau commit, bất đồng bộ và transaction riêng; kiểm tra annotation semantics của phiên bản đang dùng.
+`ShippingService` is assumed to be **idempotent**, for instance via a unique constraint on `eventId` or `orderId`. In standard Spring Modulith lines, `@ApplicationModuleListener` provides a post-commit, asynchronous listener running in its own transaction; verify exact annotation semantics for your version.
 
-## 6. Test endpoint ở tầng controller
+## 6. Testing the Endpoint at the Controller Layer
 
-Trước hết viết test nhanh chỉ kiểm tra **hợp đồng HTTP**. Ví dụ Boot 3.5 / Spring Framework 6.2 với `@MockitoBean`:
+First, write a fast test verifying only the **HTTP contract**. Boot 3.5 / Spring Framework 6.2 example using `@MockitoBean`:
 
 ~~~java
 package com.example.shop.orders;
@@ -345,27 +345,27 @@ class OrdersControllerWebTest {
 }
 ~~~
 
-Tại đây, `OrderApplicationService` là mock nên test **không chứng minh** event đã được phát hoặc database đã ghi dữ liệu. Đó là điều có chủ đích ở tầng controller slice.
+Here `OrderApplicationService` is mocked, so the test **does not prove** an event was published or the database persisted data. That is intentional at the controller slice layer.
 
-Nếu ứng dụng bật Spring Security cho API, MockMvc có thể nhận 401/403 trước khi vào controller. Cấu hình authentication test (`@WithMockUser`, request post-processor hoặc test security filter) theo chính sách của ứng dụng thay vì vô hiệu hóa bảo mật một cách vô điều kiện.
+If Spring Security is enabled on the API, MockMvc may receive 401/403 before reaching the controller. Configure test authentication (`@WithMockUser`, request post-processors, or test security filters) matching your application's policy instead of unconditionally disabling security.
 
-### Các assertion endpoint nên có
+### Endpoint Assertions to Include
 
-| Ca | Request | Kết quả kỳ vọng |
+| Case | Request | Expected result |
 | --- | --- | --- |
-| Hợp lệ | `clientReference="WEB-1"` | HTTP 202, có orderId/eventId dạng UUID |
-| Rỗng | `clientReference=""` | HTTP 400 |
-| Thiếu field | `{}` | HTTP 400 |
-| JSON lỗi cú pháp | `{"clientReference":` | HTTP 400 trước khi gọi service |
-| Content type sai | `text/plain` | HTTP 415 nếu endpoint chỉ nhận JSON |
-| Không đủ quyền | Token/user không được phép | 401/403 theo security contract |
-| Request lặp | Cùng khóa idempotency nghiệp vụ | Phản hồi theo chính sách được công bố |
+| Valid | `clientReference="WEB-1"` | HTTP 202, UUID-formatted `orderId`/`eventId` |
+| Blank | `clientReference=""` | HTTP 400 |
+| Missing field | `{}` | HTTP 400 |
+| Malformed JSON | `{"clientReference":` | HTTP 400 before calling service |
+| Wrong content type | `text/plain` | HTTP 415 if endpoint accepts JSON only |
+| Unauthorized | Unauthorized token/user | 401/403 per security contract |
+| Duplicate request | Same business idempotency key | Response matching documented policy |
 
-Không yêu cầu test mọi trạng thái trong một method. Một test nên có tên mô tả **một hành vi** và assertion đủ để phát hiện regression cụ thể.
+Do not cram every state into a single test method. Each test should have a name describing **one behavior** and assertions sufficient to catch a specific regression.
 
-## 7. Test hợp đồng module và tài liệu kiến trúc
+## 7. Testing Module Contracts and Architecture Documentation
 
-Chạy kiểm thử ranh giới độc lập với giao thức HTTP:
+Run boundary verification independently of HTTP:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -380,9 +380,9 @@ class ModulithStructureTests {
 }
 ~~~
 
-`ShopApplication` là Spring Boot entrypoint giả định. Nếu shipping gọi trực tiếp lớp `orders.internal` không được công bố, hoặc tồn tại chu trình phụ thuộc bị cấm, `verify()` giúp phát hiện tùy cấu trúc module và quy tắc đã khai báo.
+`ShopApplication` is the hypothetical Spring Boot entrypoint. If `shipping` directly calls an unexposed `orders.internal` class or introduces a forbidden dependency cycle, `verify()` catches it according to module structure and declared rules.
 
-Để sinh module graph khi build:
+To generate the module graph during build:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -399,13 +399,13 @@ class ModulithDocumentationTests {
 }
 ~~~
 
-`Documenter` cần dependency docs và ghi tài liệu vào vị trí do thư viện/build cấu hình. Không dùng file graph sinh trước đó để chứng minh cấu trúc của code vừa thay đổi; CI nên kiểm tra graph theo **cùng commit** được deploy.
+`Documenter` requires the docs dependency and writes artifacts to the configured library/build path. Never rely on a previously generated graph file as proof of newly changed code; CI should verify the graph against the **exact commit** being deployed.
 
-**Phân biệt bằng chứng:** một graph hợp lệ không chứng minh request đã chạy qua shipping; trace runtime mới cho biết execution path của một lần gọi cụ thể.
+**Distinguishing evidence:** a valid graph does not prove a request flowed through `shipping`; runtime traces are what show the execution path of an actual invocation.
 
-## 8. Test application event bằng PublishedEvents
+## 8. Testing Application Events with `PublishedEvents`
 
-Spring Modulith cung cấp `PublishedEvents` để kiểm tra **event được publish** trong một module test.
+Spring Modulith provides `PublishedEvents` to verify **published events** inside a module test.
 
 ~~~java
 package com.example.shop.orders;
@@ -434,23 +434,23 @@ class OrdersModuleEventTests {
 }
 ~~~
 
-**Giới hạn của test:** `PublishedEvents` chứng minh publication đã xảy ra theo instrumentation của test. Nó **không chứng minh** shipping listener đã nhận, side effect đã commit hoặc có trace trong backend.
+**Test boundary:** `PublishedEvents` proves publication occurred according to test instrumentation. It **does not prove** the `shipping` listener received it, side effects committed, or traces reached a backend.
 
-Module test cần repository, transaction manager, dữ liệu thử và các bean mà orders sử dụng. Nếu cấu hình module bootstrap cô lập shipping, việc không khởi tạo shipping listener là bình thường.
+The module test needs repositories, a transaction manager, test fixtures, and beans used by `orders`. When the module bootstrap isolates `shipping`, not initializing the `shipping` listener is normal.
 
-### Tránh vấn đề transaction trong test
+### Avoiding Transaction Pitfalls in Tests
 
-Một listener có `AFTER_COMMIT` chỉ chạy khi transaction nguồn commit. Nếu method test có `@Transactional` và framework rollback ở cuối, listener sau commit có thể không chạy dù `PublishedEvents` đã thấy event. Vì thế:
+An `AFTER_COMMIT` listener only fires when the source transaction commits. If a test method is annotated with `@Transactional` and the test framework rolls back at the end, post-commit listeners will not run even though `PublishedEvents` saw the event. Therefore:
 
-- Test publication có thể kiểm tra event độc lập với listener.
-- Test listener end-to-end nên để transaction của `OrderApplicationService.submit` **commit thật** trước khi chờ kết quả.
-- Không thêm `@Transactional` ở lớp test end-to-end trừ khi thiết kế rõ cơ chế commit trong test.
+- Publication tests can assert events independently of listeners.
+- End-to-end listener tests should allow `OrderApplicationService.submit`'s transaction to **actually commit** before awaiting results.
+- Do not annotate end-to-end test classes with `@Transactional` unless explicitly managing commits inside the test.
 
-## 9. Test tích hợp endpoint → event → listener với database thật
+## 9. Integration Testing Endpoint → Event → Listener Against a Real Database
 
-Để kiểm tra side effect, dùng PostgreSQL qua Testcontainers thay vì giả định một unit test hoặc mock đã kiểm chứng transaction.
+To verify side effects, use PostgreSQL via Testcontainers instead of assuming a unit test or mock validates transactions.
 
-Ví dụ khung integration test với `MockMvc`, Testcontainers và Awaitility:
+Skeleton integration test with `MockMvc`, Testcontainers, and Awaitility:
 
 ~~~java
 import java.time.Duration;
@@ -520,23 +520,23 @@ class OrderFlowIntegrationTest {
 }
 ~~~
 
-`ShippingQueries` là giao diện truy vấn hậu điều kiện do dự án cung cấp. Database/schema migration, implementation repository và module listener phải tồn tại; đây là **khung tích hợp**, không phải ứng dụng mẫu hoàn chỉnh. Để xác minh registry bền vững, thêm đúng schema/cấu hình Spring Modulith publication registry tương ứng.
+`ShippingQueries` is a postcondition query interface provided by your project. Database/schema migrations, repository implementations, and the listener module must exist; this is an **integration skeleton**, not a complete runnable app. To verify durable registry behavior, add the matching Spring Modulith publication registry schema and config.
 
-Vì sao dùng `Awaitility`?
+Why use `Awaitility`?
 
-- Listener bất đồng bộ có thể hoàn thành sau lúc MockMvc nhận response.
-- `Thread.sleep(1000)` vừa chậm vừa dễ flaky khi CI có tải.
-- `untilAsserted` sẽ thử lại assertion đến khi đạt hoặc hết timeout, cung cấp lỗi có ý nghĩa.
+- Asynchronous listeners can finish after `MockMvc` receives the response.
+- `Thread.sleep(1000)` is both slow and prone to flakiness under CI load.
+- `untilAsserted` retries the assertion until it passes or times out, providing clear failure diagnostics.
 
-**Không chỉ đếm shipment một lần:** với yêu cầu chống duplicate khi retry, cần test riêng trường hợp event được xử lý lại và xác minh unique constraint/idempotency.
+**Do not only assert single-run shipment count:** to test duplicate prevention on retries, write a separate test reprocessing the same event and asserting unique constraints/idempotency.
 
-### Kiểm tra transaction rollback
+### Testing Transaction Rollbacks
 
-Thêm một service operation cố ý phát event rồi ném exception trước khi transaction commit. Kiểm tra order không được lưu và shipping không tạo shipment cho event đó. Với trường hợp “không xảy ra sự kiện”, đợi một khoảng **có giới hạn theo thiết kế** rồi xác minh không có side effect; không dùng quan sát tức thời để khẳng định listener sẽ không chạy muộn.
+Add a service operation that intentionally publishes an event and then throws an exception before transaction commit. Verify neither the order is saved nor does `shipping` create a shipment for that event. For "event did not occur" assertions, wait for a **bounded design window** and verify no side effect exists; never use an instantaneous check to claim a listener won't fire slightly later.
 
-## 10. Instrumentation phục vụ bài test telemetry
+## 10. Instrumentation for Telemetry Tests
 
-Để có metric chủ đích và dễ test, tạo một helper Micrometer Observation ghi nhận đoạn thực thi thuộc module orders:
+To produce purposeful, testable metrics, build a Micrometer Observation helper recording execution inside the `orders` module:
 
 ~~~java
 package com.example.shop.orders;
@@ -566,21 +566,21 @@ public class OrderTelemetry {
 }
 ~~~
 
-Ý nghĩa nhãn:
+Tag semantics:
 
-| Key | Giá trị ví dụ | Cardinality | Mục đích |
+| Key | Example value | Cardinality | Purpose |
 | --- | --- | --- | --- |
-| `module.identifier` | `orders` | Thấp: tập module hữu hạn | Nhóm metric/span theo module |
-| `operation` | `submit` | Thấp: enum operation | Đọc throughput và latency |
-| `event.id` | Một UUID riêng của event | Cao | Đối chiếu một event trong trace/log |
+| `module.identifier` | `orders` | Low: bounded module set | Group metrics/spans by module |
+| `operation` | `submit` | Low: operation enum | Read throughput and latency |
+| `event.id` | Per-event UUID | High | Correlate a specific event in traces/logs |
 
-Micrometer Observation phân biệt `lowCardinalityKeyValue` và `highCardinalityKeyValue`: với handler thông dụng, low-cardinality key-values được dùng làm metric labels; high-cardinality values có thể đưa vào tracing nhưng **không nên được dùng làm metric labels**.
+Micrometer Observation distinguishes `lowCardinalityKeyValue` from `highCardinalityKeyValue`: with standard handlers, low-cardinality key-values become metric labels, while high-cardinality values can go to tracing and **must not become metric labels**.
 
-**Không gắn** `orderId`, `eventId`, raw URL hay email thành low-cardinality tag. Nếu có hàng nghìn giá trị, số time series của backend metric sẽ tăng mạnh.
+**Never attach** `orderId`, `eventId`, raw URLs, or emails as low-cardinality tags. With thousands of values, time-series counts in your metrics backend will explode.
 
-## 11. Test Observation bằng registry trong bộ nhớ
+## 11. Testing Observations with an In-Memory Registry
 
-Một test nhanh có thể tự khởi tạo `ObservationRegistry` và `SimpleMeterRegistry` mà không cần Spring Boot hay Collector:
+A fast unit test can instantiate `ObservationRegistry` and `SimpleMeterRegistry` directly without Spring Boot or a Collector:
 
 ~~~java
 import java.util.UUID;
@@ -617,7 +617,7 @@ class OrderTelemetryMetricsTest {
 
             assertThat(timer.count()).isEqualTo(20);
 
-            // Event ID khác nhau không tạo metric labels.
+            // Distinct event IDs do not create metric labels.
             assertThat(timer.getId().getTag("event.id")).isNull();
 
             long matchingTimers = meters.getMeters().stream()
@@ -631,17 +631,17 @@ class OrderTelemetryMetricsTest {
 }
 ~~~
 
-Test kiểm tra chính xác:
+What this test verifies accurately:
 
-- `Observation` được đăng ký với handler tạo `Timer`.
-- Hai mươi eventId khác nhau vẫn tạo **một** tập metric labels ổn định.
-- Metric có tên đã định, module/operation đúng, count bằng 20.
+- `Observation` is wired to a handler producing a `Timer`.
+- Twenty distinct `eventId`s still produce **one** stable set of metric labels.
+- The metric has the expected name, module/operation tags, and a count of 20.
 
-Đây là test metrics **trong bộ nhớ**; không chứng minh Prometheus đã scrape hoặc OTLP exporter gửi span. Nếu cài nhiều Observation handlers thì tên và tag bổ sung có thể khác; nên giữ test helper này độc lập với auto instrumentation của ứng dụng.
+This is an **in-memory** metrics test; it does not prove Prometheus scraped it or an OTLP exporter sent spans. When multiple Observation handlers are registered, extra names and tags may differ; keep this helper test isolated from app auto-instrumentation.
 
-### Test đường lỗi của Observation
+### Testing the Observation Failure Path
 
-Nếu `operation` ném exception, test cần xác nhận exception không bị nuốt và Observation đã kết thúc:
+If `operation` throws an exception, tests should verify the exception is not swallowed and the Observation closes cleanly:
 
 ~~~java
 assertThatThrownBy(() ->
@@ -651,11 +651,11 @@ assertThatThrownBy(() ->
     .isInstanceOf(IllegalStateException.class);
 ~~~
 
-Đoạn này dùng static import `org.assertj.core.api.Assertions.assertThatThrownBy` và được thêm trong test fixture có `telemetry` đã khởi tạo. Với Micrometer handler mặc định, lỗi có thể được phản ánh thành tag `error` hữu hạn theo **loại exception**. Không đưa `exception.getMessage()` hoặc SQL text vào metric tags.
+This snippet uses static import `org.assertj.core.api.Assertions.assertThatThrownBy` inside a test fixture where `telemetry` is initialized. With the default Micrometer handler, errors may map to a bounded `error` tag by **exception class**. Never put `exception.getMessage()` or SQL text into metric tags.
 
-## 12. Test event listener metrics
+## 12. Testing Event Listener Metrics
 
-Trong module shipping, nên đo **attempt** theo event type và kết quả, thay vì nhầm publication count với số event hoàn tất:
+In the `shipping` module, measure **attempts** by event type and outcome rather than mistaking publication counts for completed events:
 
 ~~~java
 package com.example.shop.shipping;
@@ -689,7 +689,7 @@ public class ShippingAttemptMetrics {
 }
 ~~~
 
-Có thể gắn vào listener:
+Wire it into the listener:
 
 ~~~java
 @ApplicationModuleListener
@@ -706,11 +706,11 @@ public void on(OrderPlaced event) {
 }
 ~~~
 
-Đây là phiên bản **thay thế phần method listener** ở mục 5 sau khi inject thêm `ShippingAttemptMetrics` vào constructor; không đăng ký một listener thứ hai cho cùng event chỉ để đo metric.
+This version **replaces the listener method body** from section 5 after injecting `ShippingAttemptMetrics` into the constructor; do not register a second listener for the same event just to record metrics.
 
-Quan trọng: `success()` ở cuối method ghi nhận **handler trả về bình thường**, không nhất thiết chứng minh transaction ngoài method và bước đánh dấu publication completed đã commit. Vì vậy đặt tên `attempts` rõ ràng; muốn đo completion bền vững phải lấy tín hiệu từ registry hoặc kiểm tra dữ liệu hậu điều kiện.
+Important: `success()` at the end of the method records that the **handler returned normally**, which does not necessarily prove the outer transaction and publication-completion update committed. Naming it `attempts` keeps the contract honest; to measure durable completion, query the registry or postcondition state.
 
-Test đơn vị cho Counter:
+Unit test for the Counter:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -750,18 +750,18 @@ class ShippingAttemptMetricsTest {
 }
 ~~~
 
-Test không dùng UUID thành Counter label nên số meter chỉ phụ thuộc các tag có danh mục hữu hạn. Khi retry cùng eventId, `attempts` có thể tăng nhiều hơn số event duy nhất — đó là hành vi đúng với tên và định nghĩa phép đo.
+Because the test does not put UUIDs into Counter labels, meter count depends solely on bounded tags. When retrying the same `eventId`, `attempts` can exceed unique event counts — which is accurate per the metric's name and definition.
 
-## 13. Test Actuator endpoint và dữ liệu metrics
+## 13. Testing Actuator Endpoints and Metrics Data
 
-Actuator trả về **HTTP contract** của hệ thống observability. Điều kiện để test hữu ích:
+Actuator exposes the **HTTP contract** of observability. Conditions for useful tests:
 
-- Có `spring-boot-starter-actuator`.
-- `health`, `metrics` được expose trong profile test.
-- Cấu hình security dành cho test thể hiện đúng quyền truy cập mong muốn.
-- Có meter thực sự được tạo trước khi assert tên một metric cụ thể.
+- `spring-boot-starter-actuator` is present.
+- `health` and `metrics` are exposed in the test profile.
+- Test security config reflects intended access permissions.
+- A meter is actually populated before asserting a specific metric name.
 
-Ví dụ test bằng HTTP với server ngẫu nhiên (Boot 3.x):
+Random-port HTTP test example (Boot 3.x):
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -793,9 +793,9 @@ class ActuatorEndpointTest {
 }
 ~~~
 
-Ví dụ này giả định health endpoint mở cho client test và các health indicators được cấu hình đang `UP`. Nếu môi trường bật Spring Security, cần test bằng credential hợp lệ; nếu management server chạy ở **port riêng**, TestRestTemplate hướng tới application port chưa chắc truy cập được Actuator. Lúc đó phải dùng management port thực tế hoặc công cụ test phù hợp.
+This example assumes the health endpoint is accessible to the test client and configured health indicators report `UP`. If Spring Security is active, test with valid credentials; if the management server runs on a **separate port**, `TestRestTemplate` pointing at the application port may not reach Actuator. In that case, target the actual management port or use appropriate test utilities.
 
-Test metrics endpoint tương tự:
+Testing the metrics endpoint similarly:
 
 ~~~java
 var response = http.getForEntity(
@@ -806,40 +806,40 @@ assertThat(response.getStatusCode())
 assertThat(response.getBody()).contains("names");
 ~~~
 
-Đoạn này giả định biến `http` và import AssertJ ở test phía trên. **Không chỉ kiểm tra HTTP 200** rồi tuyên bố metrics chính xác: cần tạo traffic, tìm meter `shop.order.submit` và assert tags/counter phù hợp. Test đó chỉ đáng tin khi observability đã thực sự được bật trong test context; ở nhiều phiên bản Spring Boot có thể dùng `@AutoConfigureObservability` hoặc cấu hình tương ứng để không bị thay ObservationRegistry bằng no-op.
+This snippet assumes the `http` field and AssertJ import from above. **Do not just check HTTP 200** and declare metrics accurate: generate traffic, query `shop.order.submit`, and assert expected tags/counts. That test is only reliable when observability is genuinely enabled in the test context; in many Spring Boot versions, use `@AutoConfigureObservability` or matching config so `ObservationRegistry` is not replaced with a no-op.
 
-### Kiểm thử Modulith Actuator
+### Testing Modulith Actuator
 
-Nếu đã cài Modulith Actuator/Insight và expose endpoint module, kiểm tra `/actuator/modulith` bằng role được phép. Assertion nên xác minh các identifier `orders`, `shipping` thực tế và không lộ thông tin không được công khai.
+If Modulith Actuator/Insight is installed and the module endpoint is exposed, test `/actuator/modulith` with an authorized role. Assertions should verify the actual `orders` and `shipping` identifiers and confirm no unexposed internals leak.
 
-`/actuator/modulith` là endpoint dành cho cấu hình/phiên bản hỗ trợ; nếu không cài extension tương ứng, **không kỳ vọng** endpoint tự xuất hiện chỉ vì có Spring Modulith core.
+`/actuator/modulith` belongs to supported extensions/versions; without the matching extension installed, **do not expect** the endpoint to appear just because Spring Modulith core is present.
 
-### Kiểm thử quyền truy cập Actuator
+### Testing Actuator Access Controls
 
-Bổ sung test security:
+Add security tests:
 
-- Client không xác thực có được phép gọi `/actuator/health` theo chính sách không?
-- Client không đủ quyền bị từ chối ở `/actuator/metrics` và `/actuator/modulith` không?
-- Role monitoring có thể truy cập đúng endpoint mà không được mở API nghiệp vụ ngoài quyền không?
-- Endpoint không hiển thị secret, access token, JDBC URL có mật khẩu hoặc dữ liệu nhạy cảm?
+- Are unauthenticated clients allowed on `/actuator/health` per policy?
+- Are unauthorized clients rejected on `/actuator/metrics` and `/actuator/modulith`?
+- Can monitoring roles access the right endpoints without gaining access to unrelated business APIs?
+- Do endpoints avoid leaking secrets, access tokens, JDBC URLs with passwords, or sensitive data?
 
-Đặt assertion theo **security contract của dự án**. Một bộ test chỉ mở toàn bộ Actuator bằng `permitAll()` để chạy qua chưa kiểm chứng mức bảo vệ production.
+Write assertions matching **your project's security contract**. A test suite that opens all of Actuator with `permitAll()` just to pass does not verify production security posture.
 
-## 14. Test tracing và context propagation
+## 14. Testing Tracing and Context Propagation
 
-Tracing đo mối quan hệ thực thi: request span, module interaction span, event publisher span, listener span và các thao tác database/HTTP được instrument. Khác metrics, **span** có thể mang các thuộc tính high-cardinality như `event.id` khi chính sách dữ liệu cho phép.
+Tracing captures execution relationships: request spans, module interaction spans, event publisher spans, listener spans, and instrumented database/HTTP operations. Unlike metrics, **spans** can carry high-cardinality attributes such as `event.id` when permitted by data policies.
 
-Có ba cấp độ test:
+There are three test levels:
 
-1. **Observation unit test:** gọi helper, kiểm tra tên và low/high tags; không cần exporter.
-2. **Tracing integration test:** dùng in-memory span exporter hoặc một collector test để xác minh span được sinh và exporter nhận.
-3. **Staging smoke test:** truy vấn Jaeger/Tempo/trace backend thật và xác nhận trace đi qua pipeline.
+1. **Observation unit test:** invoke helpers, check names and low/high tags; no exporter required.
+2. **Tracing integration test:** use an in-memory span exporter or test collector to verify spans are generated and received by the exporter.
+3. **Staging smoke test:** query Jaeger/Tempo/real trace backend to confirm traces traverse the pipeline.
 
-Đừng đánh đồng các cấp độ. Nếu test chỉ assert một `ObservationRegistry` có timer, chưa chứng minh có span hoặc OTLP export.
+Do not conflate these levels. Asserting that an `ObservationRegistry` updated a timer does not prove spans or OTLP export work.
 
-### 14.1. Context propagation ở executor
+### 14.1. Context Propagation on Executors
 
-Nếu listener bất đồng bộ được thực thi trên thread pool, active trace context có thể bị mất. Ví dụ cấu hình `ContextPropagatingTaskDecorator` với Spring Framework phiên bản hỗ trợ:
+If an async listener runs on a thread pool, active trace context can be lost. Example `ContextPropagatingTaskDecorator` setup on a supported Spring Framework version:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -867,78 +867,78 @@ class AsyncTelemetryConfiguration {
 }
 ~~~
 
-Test cần xác nhận listener thực sự dùng executor có decorator; nếu ứng dụng có `AsyncConfigurer` hoặc nhiều executor, bean tên `taskExecutor` có thể không phải executor được chọn.
+Tests must verify the listener actually executes on the decorated executor; if the app defines an `AsyncConfigurer` or multiple executors, a bean named `taskExecutor` might not be the one chosen.
 
-**Giới hạn của propagation:** decorator chụp context còn hoạt động **tại thời điểm submit task**. Trong luồng `AFTER_COMMIT`, span của publisher có thể kết thúc trước khi listener được schedule. Do đó không thể yêu cầu **mọi** span listener có cùng traceId với HTTP request một cách tuyệt đối. Cần eventId/correlationId ổn định để liên kết nhiều trace, đặc biệt khi retry sau restart.
+**Limits of propagation:** the decorator captures context that is active **at task submission time**. In `AFTER_COMMIT` flows, the publisher's span may end before the listener is scheduled. Thus you cannot unconditionally assert **every** listener span shares the exact same `traceId` as the HTTP request. Keep a stable `eventId`/`correlationId` to connect separate traces, especially during post-restart retries.
 
-### 14.2. Kịch bản test propagation
+### 14.2. Propagation Test Scenarios
 
-| Kịch bản | Assertion phù hợp | Không nên assert |
+| Scenario | Appropriate assertion | What not to assert |
 | --- | --- | --- |
-| Cùng thread, có active span | Observed work nhìn thấy trace context | Span ID luôn là một giá trị cố định |
-| Worker thread, decorator bật | Context đang hoạt động ở lúc submit được phục hồi trong task | Tất cả AFTER_COMMIT listener cùng trace với HTTP |
-| Worker thread, decorator tắt | Hậu điều kiện vẫn hoàn tất; đối chiếu eventId | Thiếu traceId đồng nghĩa listener không chạy |
-| Retry sau restart | EventId giữ nguyên, attempt được phân biệt | TraceId phải giữ nguyên qua restart |
-| Sampling thấp | Sự kiện vẫn xử lý bình thường | Mọi request phải xuất hiện trong trace backend |
+| Same thread, active span | Observed work sees trace context | That span ID equals a fixed constant |
+| Worker thread, decorator enabled | Active context at submit time is restored inside task | That all `AFTER_COMMIT` listeners share HTTP trace |
+| Worker thread, decorator disabled | Postcondition still completes; correlate by `eventId` | That missing `traceId` means listener didn't run |
+| Retry after restart | `eventId` preserved, attempts distinguished | That `traceId` stays identical across restarts |
+| Low sampling | Events still process normally | That every request appears in trace backend |
 
-Đối với test tích hợp exporter, bật sampling 100% **chỉ trong môi trường test** và dùng exporter nhận dữ liệu tại chỗ. Với pipeline thật, ngoài span name cần xác minh service name, timestamp, attributes có kiểm soát và mối liên hệ quan sát được. Vì export thường bất đồng bộ, dùng polling có timeout, không dựa vào `Thread.sleep` cố định.
+For exporter integration tests, enable 100% sampling **only in the test environment** and use a local test exporter. In real pipelines, beyond span names, verify service name, timestamps, controlled attributes, and observed linkage. Because export is often asynchronous, poll with a timeout rather than using fixed `Thread.sleep`.
 
-### 14.3. Khi nào dùng Micrometer Observation test utilities?
+### 14.3. When to Use Micrometer Observation Test Utilities?
 
-Dependency `micrometer-observation-test` hỗ trợ kiểm tra Observation theo những assertion tiện dụng ở cấp unit/integration. Có thể chọn các test utilities của phiên bản Micrometer đang dùng, hoặc đăng ký handler tùy biến trong `ObservationRegistry` để thu thập các Observation được start/stop.
+The `micrometer-observation-test` dependency provides convenient unit/integration assertions for Observations. You can use the test utilities for your Micrometer version, or register a custom handler on `ObservationRegistry` to collect started/stopped Observations.
 
-Tuy nhiên, những assertion này không thay thế **exporter integration**: API test chỉ phản ánh những gì được ghi nhận trong tiến trình. Một test “có Observation tên shop.order.submit” và test “có span shop.order.submit tại Tempo” nên là hai phép xác minh khác nhau.
+However, those assertions do not replace **exporter integration**: API tests only reflect what occurred in-process. A test checking "an Observation named `shop.order.submit` ran" and a test checking "a `shop.order.submit` span reached Tempo" should remain two distinct verifications.
 
-## 15. Test với event publication registry: hoàn tất và retry
+## 15. Testing with the Event Publication Registry: Completion and Retries
 
-Nếu ứng dụng dùng persistent event publication registry của Spring Modulith, các publication hướng tới transactional listener có thể được ghi lại và đánh dấu completed sau khi listener xử lý thành công.
+If the application uses Spring Modulith's persistent event publication registry, publications targeting transactional listeners are recorded and marked completed after the listener succeeds.
 
-Hãy viết ít nhất ba test nghiệp vụ:
+Write at least three business tests:
 
-### 15.1. Thành công
+### 15.1. Success
 
-1. Gọi endpoint hợp lệ.
-2. Đợi shipment record được tạo và commit.
-3. Kiểm tra publication đã hoàn tất theo **API/semantics của implementation** đang sử dụng.
-4. Đối chiếu eventId và listener đích nếu dữ liệu registry có thể truy vấn trong test.
+1. Call the endpoint with a valid request.
+2. Wait for the shipment record to be created and committed.
+3. Verify the publication is marked completed per the **API/semantics of your implementation**.
+4. Correlate `eventId` and target listener if registry data is queryable in tests.
 
-### 15.2. Lỗi listener
+### 15.2. Listener Failure
 
-1. Để shipping service ném exception có kiểm soát.
-2. Xác minh không có shipment commit.
-3. Xác minh có log/metric thất bại.
-4. Xác minh publication **chưa được hoàn tất**; tùy version có thể ở trạng thái outstanding/failed/abandoned khác nhau.
-5. Không bắt rồi bỏ exception nếu muốn registry phát hiện lỗi.
+1. Make the shipping service throw a controlled exception.
+2. Verify no shipment was committed.
+3. Verify failure logs/metrics were recorded.
+4. Verify the publication is **not completed**; depending on version, it may sit in an outstanding/failed/abandoned state.
+5. Never catch and swallow the exception if you expect the registry to detect failure.
 
-### 15.3. Retry/idempotency
+### 15.3. Retry / Idempotency
 
-1. Khôi phục service rồi kích hoạt resubmission theo API phiên bản đang dùng.
-2. Đợi hậu điều kiện shipping xuất hiện.
-3. Xác minh shipment count = 1 ngay cả khi cùng event được xử lý nhiều lần.
-4. Kiểm tra completion tương ứng và số attempts hợp lý.
+1. Restore the service and trigger resubmission using your version's API.
+2. Wait for the shipping postcondition to appear.
+3. Verify `shipment count = 1` even when the same event was processed multiple times.
+4. Check the corresponding completion state and reasonable attempt count.
 
-Không đặt assertion vào tên bảng/cột registry được sao chép từ phiên bản khác. Schema/transaction semantics và cách khôi phục publication có thể thay đổi theo release train; tài liệu của đúng version là căn cứ để viết test phù hợp.
+Never write assertions against registry table/column names copied from another version. Schema/transaction semantics and recovery mechanisms can change across release trains; consult the documentation for your exact version.
 
-**Cảnh báo về tính đúng đắn:** persistent registry giúp phục hồi publication nhưng không tự bảo đảm *exactly once*. Giữa commit nghiệp vụ và ghi completion có thể xảy ra lỗi; vì vậy idempotency và unique constraint ở module đích là cần thiết.
+**Correctness warning:** a persistent registry helps recover publications, yet does not by itself guarantee *exactly-once* execution. A crash can happen between committing business work and marking completion; therefore, idempotency and unique constraints in the target module remain mandatory.
 
-## 16. Smoke test trên staging với telemetry backend thật
+## 16. Staging Smoke Tests with a Real Telemetry Backend
 
-Một test cục bộ không thể chứng minh network, chứng chỉ, collector pipeline và backend tracing vận hành đúng. Hãy thêm smoke test sau khi deploy **cùng artifact/image digest** lên staging.
+Local tests cannot prove staging networks, certificates, Collector pipelines, and trace backends work together. Add a smoke test after deploying **the exact artifact/image digest** to staging.
 
 ~~~mermaid
 flowchart TD
-    A[Deploy artifact lên staging] --> B[Health/readiness checks]
-    B --> C[POST tạo order thử nghiệm]
-    C --> D[Đọc order và shipment đã commit]
-    D --> E[Đối chiếu eventId, publication status]
+    A[Deploy artifact to staging] --> B[Health/readiness checks]
+    B --> C[POST test order]
+    C --> D[Read committed order and shipment]
+    D --> E[Correlate eventId, publication status]
     E --> F[Query Actuator/Prometheus]
-    F --> G[Query tracing backend theo service/time/eventId]
-    G --> H{Đạt đủ bằng chứng?}
-    H -- Có --> I[Pass release gate]
-    H -- Không --> J[Fail và lưu diagnostics]
+    F --> G[Query tracing backend by service/time/eventId]
+    G --> H{All evidence satisfied?}
+    H -- Yes --> I[Pass release gate]
+    H -- No --> J[Fail and archive diagnostics]
 ~~~
 
-### Ví dụ lời gọi thử nghiệm
+### Sample Test Call
 
 ~~~bash
 curl -i -X POST "https://shop.staging.example.test/api/orders" \
@@ -947,129 +947,129 @@ curl -i -X POST "https://shop.staging.example.test/api/orders" \
     --data '{"clientReference":"STG-SMOKE-001"}'
 ~~~
 
-Cần thu thập lại `orderId` và `eventId` từ response để đối chiếu kết quả; không tái sử dụng `clientReference` gây xung đột qua nhiều lần chạy. Đừng tự coi `X-Test-Run` là metadata được ứng dụng lưu: nó chỉ có tác dụng nếu controller/filter/client đã xử lý.
+Capture `orderId` and `eventId` from the response to correlate results; avoid reusing a `clientReference` that could conflict across runs. Never assume `X-Test-Run` is persisted automatically by the app: it only matters if a controller/filter/client explicitly handles it.
 
-Sau khi gọi:
+After calling:
 
-- Kiểm tra API và database staging thực sự ghi nhận order.
-- Chờ shipment hoặc trạng thái nghiệp vụ cuối cùng với timeout.
-- Kiểm tra publication completion/outstanding nếu registry được bật.
-- Gọi metrics endpoint và xem meter/tags theo module.
-- Tìm trace/spans trong backend staging theo service và khoảng thời gian. Nếu listener thuộc trace khác, dùng eventId/log để liên kết.
-- Kiểm tra security của Actuator và đường truy cập nội bộ.
-- Ghi lại build version, thời gian chạy, môi trường và test ID để tìm lại sự cố.
+- Verify the staging API and database actually persisted the order.
+- Poll for the shipment or final business state with a timeout.
+- Check publication completion/outstanding state if the registry is enabled.
+- Query the metrics endpoint and check meters/tags per module.
+- Search traces/spans in the staging backend by service and time range. If the listener ran in a separate trace, correlate via `eventId`/logs.
+- Check Actuator security and internal access paths.
+- Record build version, run timestamp, environment, and test ID for troubleshooting.
 
-Sampling 100% có thể dùng cho một lượt smoke test có kiểm soát; không áp dụng mặc định với lưu lượng production. Với staging nhiều request, cần lọc rõ service/test run để tránh nhầm trace thuộc ca khác.
+100% sampling may be used for a controlled smoke run; never leave it as the default for production traffic. On busy staging environments, filter clearly by service and test run so you do not inspect traces from another run.
 
-## 17. Ma trận kiểm thử hoàn chỉnh
+## 17. Complete Test Matrix
 
-| Nhóm | Ca kiểm thử | Kỳ vọng |
+| Group | Test case | Expected |
 | --- | --- | --- |
-| HTTP | Valid request | HTTP 202, response chứa orderId/eventId |
-| HTTP | Invalid JSON/missing field | HTTP 400, không gọi service |
-| HTTP/Security | Truy cập trái phép | 401/403 theo chính sách |
-| Module | `ApplicationModules.verify()` | Không vi phạm boundary |
-| Docs | `Documenter.writeDocumentation()` | Graph từ commit hiện tại được sinh |
-| Publication | `PublishedEvents` | Có `OrderPlaced` với ID khớp |
-| Transaction | Rollback publisher | Không có side effect sau commit |
-| Async listener | Xử lý hợp lệ | Shipment được commit, số lượng đúng |
-| Failure | Listener throw | Exception được ghi nhận; publication chưa completed |
-| Recovery | Retry event cũ | Không có duplicate shipment |
-| Metric unit | 20 event IDs khác nhau | Count = 20, số series không tăng theo ID |
-| Metric unit | Low-cardinality tags | module/operation/outcome đúng danh mục |
-| Metric integration | Actuator metrics | Endpoint/meter đúng và được bảo vệ |
-| Tracing unit | Observation start/stop | Metadata hợp lệ, không lộ secret |
-| Tracing integration | In-memory exporter | Có spans mong đợi khi tracing bật |
-| Context | Async executor | Propagation theo thời điểm submit, correlation qua eventId |
-| Staging | OTLP Collector + backend | Span thực sự tới trace backend |
-| Staging | Prometheus scrape | Metric và labels hiện trên backend |
-| Staging | Database/migration | State bền vững và registry hoạt động |
+| HTTP | Valid request | HTTP 202, response contains `orderId`/`eventId` |
+| HTTP | Invalid JSON/missing field | HTTP 400, service not invoked |
+| HTTP/Security | Unauthorized access | 401/403 per policy |
+| Module | `ApplicationModules.verify()` | Zero boundary violations |
+| Docs | `Documenter.writeDocumentation()` | Graph generated from current commit |
+| Publication | `PublishedEvents` | `OrderPlaced` present with matching IDs |
+| Transaction | Publisher rollback | No post-commit side effect |
+| Async listener | Valid processing | Shipment committed, exact count |
+| Failure | Listener throws | Exception recorded; publication not completed |
+| Recovery | Retry old event | No duplicate shipment |
+| Metric unit | 20 distinct event IDs | Count = 20, series count does not grow per ID |
+| Metric unit | Low-cardinality tags | Bounded module/operation/outcome tags |
+| Metric integration | Actuator metrics | Endpoint/meter accurate and secured |
+| Tracing unit | Observation start/stop | Valid metadata, no secret leaks |
+| Tracing integration | In-memory exporter | Expected spans produced when tracing enabled |
+| Context | Async executor | Propagated at submit time, correlated via `eventId` |
+| Staging | OTLP Collector + backend | Spans actually reach trace backend |
+| Staging | Prometheus scrape | Metrics and labels appear in backend |
+| Staging | Database/migrations | Durable state and registry active |
 
-Một vài test không thể chạy độc lập nếu domain chưa triển khai; bảng đóng vai trò **bản thiết kế kiểm chứng** cho dự án thực. Không biến mọi hàng thành một unit test dùng mock vì sẽ đánh mất ý nghĩa tích hợp.
+Several tests cannot run standalone until the domain is implemented; this table serves as a **verification blueprint** for a real project. Never turn every row into a mocked unit test, as that defeats integration verification.
 
-## 18. Các lỗi phổ biến khi test endpoint và telemetry
+## 18. Common Mistakes When Testing Endpoints and Telemetry
 
-### 18.1. HTTP 202 nhưng test coi là toàn bộ nghiệp vụ đã thành công
+### 18.1. HTTP 202 Treated by the Test as Complete Business Success
 
-Sai vì listener async có thể thất bại sau lúc response gửi đi. Tách assertion HTTP contract và assertion về hậu điều kiện đã commit; sử dụng Awaitility hoặc polling tương đương.
+Wrong because an async listener can fail after the response is sent. Separate HTTP contract assertions from committed postcondition assertions; use Awaitility or equivalent polling.
 
-### 18.2. `PublishedEvents` có event nên kết luận listener chạy thành công
+### 18.2. `PublishedEvents` Shows the Event, So the Listener Is Assumed Successful
 
-Sai vì `PublishedEvents` tập trung vào publication. Hãy truy vấn dữ liệu shipping và registry để chứng minh completion.
+Wrong because `PublishedEvents` focuses on publication. Query shipping data and the registry to prove completion.
 
-### 18.3. Test method có `@Transactional` nhưng mong listener AFTER_COMMIT chạy
+### 18.3. Test Method Has `@Transactional` Yet Expects `AFTER_COMMIT` Listeners to Run
 
-Transaction của test có thể rollback và không kích hoạt listener sau commit. Đưa transaction vào service và để nó commit thật trước khi chờ listener, hoặc dùng TransactionTemplate/thiết kế test transaction có chủ đích.
+The test transaction typically rolls back and never triggers post-commit listeners. Keep transactions in the service and let it actually commit before awaiting the listener, or use `TransactionTemplate`/explicit commit management in tests.
 
-### 18.4. Tạo `ObservationRegistry` rỗng rồi chờ thấy metric
+### 18.4. Creating an Empty `ObservationRegistry` and Expecting Metrics
 
-Observation không tự tạo Timer nếu không có `MeterObservationHandler`. Ở unit test, đăng ký `DefaultMeterObservationHandler`; ở Boot integration test, kiểm tra observability autoconfiguration.
+Observations do not automatically produce Timers without a `MeterObservationHandler`. In unit tests, register `DefaultMeterObservationHandler`; in Boot integration tests, verify observability auto-configuration.
 
-### 18.5. Dùng eventId, orderId làm metric tag
+### 18.5. Using `eventId` or `orderId` as Metric Tags
 
-Một ID mới có thể tạo meter/time series mới. Kiểm tra số meter sau nhiều ID khác nhau và assert các high-cardinality fields **không xuất hiện** trong meter IDs.
+Every new ID creates a new meter/time series. Check meter counts across multiple distinct IDs and assert high-cardinality fields are **absent** from meter IDs.
 
-### 18.6. Test trace chỉ xem MDC traceId
+### 18.6. Testing Tracing Only via MDC `traceId`
 
-MDC chỉ là dữ liệu trong một context, có thể trống khi sampling hoặc propagation không có. Muốn chứng minh exporter hoạt động, phải đọc spans từ test exporter/collector hoặc backend thật.
+MDC is only local context data and may be blank when sampling or propagation is absent. To prove the exporter works, read spans from a test exporter/collector or real backend.
 
-### 18.7. Assert chính xác thời gian, trace ID hoặc thứ tự bất đồng bộ
+### 18.7. Asserting Exact Timings, Trace IDs, or Async Ordering
 
-Thời gian và lịch thread phụ thuộc tải môi trường; trace IDs thay đổi theo lần chạy. Dùng assertions về range, cấu trúc, tập nhãn và hậu điều kiện nghiệp vụ; không hardcode span ID hoặc yêu cầu một listener luôn chạy trước response.
+Timings and thread scheduling depend on environment load; trace IDs change every run. Assert ranges, structure, tag sets, and business postconditions; never hard-code span IDs or require an async listener to run before the HTTP response.
 
-### 18.8. Kiểm thử `/actuator/metrics` khi endpoint chưa bật
+### 18.8. Testing `/actuator/metrics` When the Endpoint Is Not Enabled
 
-404/401 chưa chắc do meter sai. Phân biệt chưa expose endpoint, thiếu registry, thiếu auth và không có traffic. Kiểm tra config test và runtime classpath.
+404/401 does not mean a meter is broken. Distinguish unexposed endpoints, missing registries, missing auth, and zero traffic. Check test config and runtime classpath.
 
-### 18.9. Sử dụng backend production cho smoke test
+### 18.9. Running Smoke Tests Against the Production Backend
 
-Smoke test staging phải dùng hạ tầng và dữ liệu staging, với secret/network riêng. Không ghi dữ liệu thử hay tắt xác thực TLS ở production để “test nhanh”.
+Staging smoke tests must use staging infrastructure and synthetic data with separate secrets and networks. Never write test data or disable TLS verification in production to "test quickly".
 
-### 18.10. So sánh module graph sinh từ code cũ với runtime mới
+### 18.10. Comparing Module Graphs from Old Code Against New Runtimes
 
-Graph phản ánh cấu trúc theo một source commit; telemetry phản ánh artifact đang chạy. Trong CI, gắn tài liệu, binary/image digest và báo cáo test với cùng revision.
+Graphs reflect source structure at one commit; telemetry reflects the running artifact. In CI, tie docs, binary/image digests, and test reports to the exact same revision.
 
-## 19. Quy trình kiểm thử trong CI/CD
+## 19. Testing Workflow in CI/CD
 
-Một pipeline thực tế:
+A practical pipeline:
 
-1. **Compile + unit test:** domain rules, controller slice, Observation/meter tests.
-2. **Architecture test:** `ApplicationModules.verify()` và sinh documentation.
-3. **Integration test:** Testcontainers PostgreSQL, transaction, published event, async listener, failure/retry.
-4. **Telemetry integration:** exporter in-memory/collector test, Actuator endpoint và security.
-5. **Build immutable artifact:** gắn source commit và image digest.
-6. **Deploy staging:** inject profile và secrets staging.
-7. **Smoke test:** HTTP, side effects, registry, metrics, traces trên backend thật.
-8. **Release decision:** pass/fail dựa trên bằng chứng đã định nghĩa.
+1. **Compile + unit tests:** domain rules, controller slices, Observation/meter tests.
+2. **Architecture tests:** `ApplicationModules.verify()` and documentation generation.
+3. **Integration tests:** Testcontainers PostgreSQL, transactions, published events, async listeners, failure/retries.
+4. **Telemetry integration:** in-memory/test collector exporter, Actuator endpoints, and security.
+5. **Build immutable artifact:** tag with source commit and image digest.
+6. **Deploy to staging:** inject staging profiles and secrets.
+7. **Smoke tests:** HTTP, side effects, registry, metrics, and traces on real backends.
+8. **Release decision:** pass/fail based on defined evidence gates.
 
-Nên lưu test report với artifact version, test run ID, thời điểm, orderId/eventId và trace URL được phép công bố. Nếu bước cuối fail, lưu diagnostics nhưng không tự khẳng định backend đã thành công chỉ vì các unit test chạy qua.
+Archive test reports with artifact version, test run ID, timestamp, `orderId`/`eventId`, and shareable trace URLs. If the final step fails, save diagnostics rather than assuming the backend works just because unit tests passed.
 
-## 20. Bài tập thực hành và tiêu chí nghiệm thu
+## 20. Hands-on Exercises and Acceptance Criteria
 
-**Bài tập A — kiểm thử HTTP.** Tạo `OrdersControllerWebTest` với case valid/invalid JSON, status 202/400 và security theo ứng dụng. Giải thích vì sao mock service không chứng minh event listener hoàn tất.
+**Exercise A — HTTP testing.** Create `OrdersControllerWebTest` covering valid/invalid JSON, 202/400 status codes, and application security. Explain why mocking the service does not prove the event listener completed.
 
-**Bài tập B — kiểm thử ranh giới module.** Chạy `ApplicationModules.verify()`, sinh module graph. Cố tình cho shipping phụ thuộc một lớp orders.internal rồi xác nhận test kiến trúc phát hiện sai lệch, sau đó sửa bằng API/event được công bố.
+**Exercise B — Module boundary testing.** Run `ApplicationModules.verify()` and generate the module graph. Intentionally make `shipping` depend on an `orders.internal` class, confirm the architecture test catches the violation, then fix it using the exposed API/event.
 
-**Bài tập C — kiểm thử bất đồng bộ.** Dùng Testcontainers, phát event và chờ shipment xuất hiện. Thêm ca rollback, exception, retry và kiểm chứng idempotency.
+**Exercise C — Asynchronous testing.** Using Testcontainers, publish an event and await the shipment record. Add rollback, exception, and retry cases and verify idempotency.
 
-**Bài tập D — kiểm thử metrics.** Tạo `OrderTelemetryMetricsTest` với 100 event IDs khác nhau; assert một tập low-cardinality tags ổn định và `event.id` không nằm trong metric ID. Tạo metric lỗi listener với outcome hữu hạn.
+**Exercise D — Metrics testing.** Create `OrderTelemetryMetricsTest` with 100 distinct event IDs; assert a single stable low-cardinality tag set and confirm `event.id` is absent from meter IDs. Add a listener failure metric with bounded outcomes.
 
-**Bài tập E — kiểm thử tracing.** Bật tracing trong test integration, dùng exporter test hoặc Collector staging để chứng minh span xuất hiện. Kiểm tra listener trên thread khác và diễn giải khi traceId thay đổi; dùng eventId để nối các lần xử lý.
+**Exercise E — Tracing testing.** Enable tracing in integration tests using a test exporter or staging Collector to prove spans appear. Inspect the listener on a separate thread and explain why `traceId` can change; use `eventId` to link runs.
 
-**Bài tập F — kiểm thử Actuator và staging.** Gọi health/metrics/module endpoints theo quyền được cấp, xác nhận request tới backend staging thật và truy vấn trace/metrics đã xuất trong hệ thống giám sát.
+**Exercise F — Actuator and staging testing.** Call health/metrics/module endpoints under granted permissions, send requests against a real staging backend, and query exported traces/metrics in your monitoring UI.
 
-### Checklist nghiệm thu cuối bài
+### End-of-Lesson Acceptance Checklist
 
-- [ ] Endpoint test kiểm tra đầy đủ HTTP status, request/response contract và lỗi đầu vào.
-- [ ] Module verification và documentation chạy từ đúng source commit.
-- [ ] Có test `PublishedEvents` cho event phát từ orders.
-- [ ] Có integration test chờ hậu điều kiện shipping đã commit, không dùng sleep cố định.
-- [ ] Có kiểm tra rollback, failure và retry/idempotency.
-- [ ] Custom metric dùng module/operation/event type hữu hạn, không dùng orderId/eventId/traceId làm metric labels.
-- [ ] Test metrics có handler/registry thích hợp và assert tên/tag/count cụ thể.
-- [ ] Actuator/metrics endpoints được kiểm tra cùng cấu hình bảo mật.
-- [ ] Có test tracing integration hoặc smoke test xác nhận span đến exporter/backend.
-- [ ] Có giải thích giới hạn context propagation qua async và cách nối bằng eventId.
-- [ ] CI lưu bằng chứng version, test run, eventId và trace/metric phù hợp để điều tra.
+- [ ] Endpoint tests thoroughly verify HTTP statuses, request/response contracts, and invalid inputs.
+- [ ] Module verification and documentation run from the exact target commit.
+- [ ] `PublishedEvents` test covers events published by `orders`.
+- [ ] Integration test awaits committed `shipping` postconditions without fixed sleeps.
+- [ ] Rollback, failure, and retry/idempotency cases are tested.
+- [ ] Custom metrics use bounded module/operation/event-type tags, never `orderId`/`eventId`/`traceId`.
+- [ ] Metric tests configure proper handlers/registries and assert exact names/tags/counts.
+- [ ] Actuator/metrics endpoints are tested alongside security configuration.
+- [ ] Tracing integration or smoke tests confirm spans reach the exporter/backend.
+- [ ] Limits of async context propagation and `eventId` correlation are clearly explained.
+- [ ] CI archives version, test run, `eventId`, and trace/metric evidence for investigations.
 
-**Kết quả mong đợi:** bộ kiểm thử không dừng ở một phản hồi HTTP thành công mà xác minh ranh giới kiến trúc Spring Modulith, publication, listener và hậu điều kiện bền vững; cùng lúc chứng minh telemetry có metric tags ổn định, trace đủ thông tin và được xuất đúng nơi để hỗ trợ vận hành ứng dụng Spring Boot.
+**Expected outcome:** the test suite does not stop at an HTTP 202 response, but verifies Spring Modulith architectural boundaries, publications, listeners, and durable postconditions; simultaneously, it proves telemetry carries stable metric tags, informative traces, and reaches the right destinations to support Spring Boot operations.

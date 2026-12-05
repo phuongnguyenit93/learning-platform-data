@@ -1,213 +1,213 @@
-# Vai trò của embedding tài liệu và embedding câu hỏi
+# The Role of Document Embeddings and Question Embeddings
 
-Trong Retrieval-Augmented Generation (RAG), hệ thống cần chuyển nội dung tài liệu và câu hỏi của người dùng thành các vector để có thể tìm những đoạn văn có ý nghĩa liên quan. Hai phép biến đổi này thường được gọi là **embedding tài liệu** và **embedding câu hỏi**. Chúng diễn ra ở hai thời điểm khác nhau, phục vụ hai mục đích khác nhau nhưng phải tạo ra các vector có thể so sánh trong cùng một không gian biểu diễn.
+In Retrieval-Augmented Generation (RAG), the system needs to convert document content and user questions into vectors so that it can find passages with related meanings. These two transformations are commonly referred to as **document embeddings** and **question embeddings**. They occur at different times and serve different purposes, but they must produce vectors that can be compared within the same representation space.
 
-Với module **SPRING_AI_RAG**, hiểu rõ hai phía embedding giúp thiết kế đúng pipeline nạp dữ liệu và truy xuất. Nếu vector tài liệu và vector câu hỏi không tương thích, tìm kiếm tương đồng sẽ cho kết quả kém dù vector store hoạt động bình thường. Nếu embedding được tạo đúng nhưng nội dung hoặc cách tiền xử lý không phù hợp, retriever vẫn có thể bỏ sót bằng chứng cần thiết.
+With the **SPRING_AI_RAG** module, understanding both sides of embeddings helps design proper ingestion and retrieval pipelines. If document vectors and question vectors are incompatible, similarity search will return poor results even if the vector store operates normally. If embeddings are generated properly but the content or preprocessing approach is unsuitable, the retriever can still miss essential evidence.
 
-## 1. Embedding là gì trong tìm kiếm RAG?
+## 1. What Is an Embedding in RAG Search?
 
-Embedding là biểu diễn một đoạn văn bản thành một vector số có nhiều chiều. Mô hình embedding học cách ánh xạ văn bản vào một không gian sao cho các nội dung có quan hệ ngữ nghĩa phù hợp với mục tiêu huấn luyện có thể nằm gần nhau theo một thước đo nhất định.
+An embedding is a representation of a text passage as a multi-dimensional numeric vector. An embedding model learns to map text into a space such that contents with semantic relationships aligned with its training objective lie close together according to a given metric.
 
-Ví dụ, hai câu sau sử dụng từ ngữ khác nhau:
+For example, the following two sentences use different wording:
 
-- “Cách gửi yêu cầu nghỉ phép.”
-- “Nhân viên cần thực hiện thủ tục xin nghỉ như thế nào?”
+- “How to submit a leave request.”
+- “What procedure do employees need to follow to apply for time off?”
 
-Một mô hình embedding phù hợp có thể biểu diễn hai câu bằng các vector gần nhau vì chúng đề cập đến cùng một nhu cầu thông tin. Tìm kiếm vector nhờ đó có thể tìm được tài liệu liên quan ngay cả khi câu hỏi không lặp lại chính xác từ ngữ trong tài liệu.
+A suitable embedding model can represent both sentences as vectors close to each other because they refer to the same information need. Vector search can therefore find relevant documents even when the question does not repeat the exact words in the document.
 
-Vector chỉ là biểu diễn phục vụ tính toán. Nó không phải bản tóm tắt, bản dịch hay phần văn bản thay thế cho tài liệu. Khi tạo câu trả lời, mô hình ngôn ngữ thường cần nội dung gốc của các đoạn được truy xuất làm bằng chứng.
+A vector is only a representation for computation. It is not a summary, a translation, or a textual replacement for the document. When generating an answer, the language model typically needs the original content of the retrieved passages as evidence.
 
 ~~~text
-Văn bản
+Text
    |
    v
-Mô hình embedding
+Embedding model
    |
    v
-Vector nhiều chiều
+Multi-dimensional vector
    |
    v
-So sánh với vector khác trong cùng không gian
+Compare with other vectors in the same space
    |
    v
-Xếp hạng các nội dung có khả năng liên quan
+Rank potentially relevant content
 ~~~
 
-Trong RAG, có hai loại văn bản chính cần chuyển thành vector:
+In RAG, there are two main types of text that need to be converted into vectors:
 
-- Nội dung tài liệu hoặc chunk được lập chỉ mục trước để phục vụ nhiều truy vấn sau này.
-- Câu hỏi hoặc truy vấn được chuyển thành vector khi người dùng cần tìm thông tin.
+- Document or chunk content indexed in advance to serve many subsequent queries.
+- Questions or queries converted into vectors when users need to look up information.
 
-## 2. Embedding tài liệu: chuẩn bị tri thức để tìm kiếm
+## 2. Document Embeddings: Preparing Knowledge for Search
 
-**Embedding tài liệu** là vector được tạo từ nội dung tài liệu nguồn hoặc, phổ biến hơn trong RAG, từ từng chunk sau khi tài liệu đã được đọc, chuẩn hóa và chia nhỏ.
+A **document embedding** is a vector generated from the content of a source document or, more commonly in RAG, from each chunk after the document has been read, normalized, and split.
 
-Embedding tài liệu thường được tạo trong luồng ingestion:
+Document embeddings are typically created during the ingestion flow:
 
-1. Đọc dữ liệu từ PDF, DOCX, trang web, cơ sở dữ liệu hoặc nguồn nội bộ.
-2. Chuẩn hóa văn bản, loại bỏ nội dung không có giá trị truy xuất và giữ thông tin nguồn.
-3. Chia tài liệu thành các chunk có ý nghĩa.
-4. Đưa nội dung từng chunk vào mô hình embedding.
-5. Lưu vector cùng nội dung chunk và metadata vào vector store.
+1. Read data from PDFs, DOCX files, web pages, databases, or internal sources.
+2. Normalize the text, remove content without retrieval value, and preserve source information.
+3. Split the document into meaningful chunks.
+4. Pass each chunk's content into the embedding model.
+5. Store the vector along with the chunk content and metadata in the vector store.
 
-Ví dụ, một tài liệu hướng dẫn nghỉ phép được chia thành ba chunk:
+For example, a leave policy guide document is split into three chunks:
 
-| Chunk | Nội dung | Mục đích truy xuất |
+| Chunk | Content | Retrieval Purpose |
 |---|---|---|
-| C1 | Điều kiện và đối tượng được nghỉ | Tìm điều kiện áp dụng |
-| C2 | Cách gửi yêu cầu và người phê duyệt | Tìm quy trình |
-| C3 | Quy định về ngày nghỉ chưa sử dụng | Tìm cách xử lý số ngày còn lại |
+| C1 | Eligibility criteria and covered employees | Find applicability conditions |
+| C2 | How to submit a request and the approver | Find the procedure |
+| C3 | Rules for unused leave days | Find how remaining days are handled |
 
-Mỗi chunk được embedding riêng. Khi người dùng hỏi về quy trình gửi yêu cầu, vector của C2 có cơ hội được xếp hạng cao hơn C1 và C3. Nếu embedding toàn bộ tài liệu thành một vector duy nhất, hệ thống chỉ có một đơn vị tìm kiếm lớn, khó xác định chính xác phần nào chứa câu trả lời.
+Each chunk is embedded separately. When a user asks about the submission procedure, C2's vector has a better chance of ranking higher than C1 and C3. If the entire document were embedded into a single vector, the system would only have one large search unit, making it difficult to pinpoint which section contains the answer.
 
-### Nội dung nào nên được đưa vào embedding tài liệu?
+### What Content Should Be Included in a Document Embedding?
 
-Nội dung dùng để tạo vector cần giữ những từ và quan hệ giúp mô hình nhận biết chủ đề. Một số yếu tố thường hữu ích:
+The content used to generate a vector should retain the words and relationships that help the model recognize the topic. Several elements are often useful:
 
-- Tiêu đề hoặc đường dẫn mục, nếu phần thân không tự thể hiện rõ chủ đề.
-- Định nghĩa và thuật ngữ nghiệp vụ.
-- Nội dung của đoạn, điều khoản hoặc hàng dữ liệu.
-- Đơn vị đo, tên cột hoặc ngữ cảnh cần thiết để hiểu giá trị.
-- Thông tin mô tả ngắn giúp phân biệt các đoạn có nội dung tương tự.
+- Section headings or heading paths, if the body text does not clearly convey the topic on its own.
+- Definitions and domain terminology.
+- The content of the paragraph, clause, or data row.
+- Units of measurement, column names, or context needed to understand values.
+- Brief descriptive information that helps distinguish passages with similar content.
 
-Không phải metadata nào cũng nên nối vào văn bản embedding. Các trường như ID tenant, nhóm quyền, ID tài liệu hoặc thời điểm cập nhật thường được lưu dưới dạng metadata để lọc và quản lý. Nếu nối chúng vào văn bản một cách tùy tiện, vector có thể bị ảnh hưởng bởi các chuỗi định danh không mang ý nghĩa ngữ nghĩa. Quyết định này phụ thuộc vào mô hình và cách thiết kế truy vấn; các thuộc tính bảo mật vẫn phải được lưu riêng và thực thi bằng chính sách truy cập.
+Not all metadata should be concatenated into the embedded text. Fields such as tenant ID, permission groups, document ID, or update timestamps are usually stored as metadata for filtering and management. If they are arbitrarily appended to the text, the vector may be distorted by identifier strings that carry no semantic meaning. This decision depends on the model and query design; security attributes must still be stored separately and enforced through access policies.
 
-### Lưu vector cùng nội dung và nguồn
+### Storing Vectors Together with Content and Source
 
-Một bản ghi được lập chỉ mục thường cần giữ ít nhất:
+An indexed record typically needs to retain at least:
 
-- Vector embedding.
-- Nội dung chunk gốc hoặc tham chiếu để lấy lại nội dung.
-- ID chunk và ID tài liệu nguồn.
-- Metadata như trang, mục, phiên bản, loại tài liệu và phạm vi truy cập.
-- Thông tin mô hình embedding hoặc phiên bản pipeline, nếu cần quản lý việc tái lập chỉ mục.
+- The embedding vector.
+- The original chunk content or a reference to retrieve the content.
+- The chunk ID and source document ID.
+- Metadata such as page, section, version, document type, and access scope.
+- Embedding model or pipeline version information, if re-indexing needs to be managed.
 
-Khi truy xuất, vector giúp tìm ứng viên; nội dung và metadata giúp dựng context, dẫn nguồn, kiểm tra quyền và xác định phiên bản. Chỉ lưu vector mà không có cách lấy lại nội dung gốc sẽ không đủ để tạo câu trả lời có căn cứ.
+At retrieval time, the vector helps find candidates; the content and metadata help build context, cite sources, enforce permissions, and verify versions. Storing only the vector without a way to recover the original content will not be sufficient to produce a grounded answer.
 
-## 3. Embedding câu hỏi: chuyển nhu cầu tìm kiếm thành vector
+## 3. Question Embeddings: Turning Search Intent into a Vector
 
-**Embedding câu hỏi** là vector được tạo từ câu hỏi hoặc truy vấn của người dùng tại thời điểm tìm kiếm. Nó biểu diễn nhu cầu thông tin cần đối chiếu với các vector tài liệu đã được lập chỉ mục.
+A **question embedding** is a vector generated from a user's question or query at search time. It represents the information need to be matched against the indexed document vectors.
 
-Ví dụ, người dùng hỏi:
-
-~~~text
-Tôi phải gửi yêu cầu nghỉ phép cho ai?
-~~~
-
-Hệ thống đưa câu hỏi qua mô hình embedding tương thích với mô hình đã dùng khi lập chỉ mục tài liệu. Vector câu hỏi sau đó được dùng để tìm các vector chunk gần nhất trong vector store.
-
-Luồng truy vấn có thể mô tả như sau:
+For example, a user asks:
 
 ~~~text
-Câu hỏi của người dùng
-        |
-        v
-Chuẩn hóa truy vấn nếu cần
-        |
-        v
-Mô hình embedding truy vấn
-        |
-        v
-Vector câu hỏi
-        |
-        v
-Tìm kiếm vector trong vector store
-        |
-        v
-Các chunk liên quan cùng nội dung và metadata
+Who do I need to submit my leave request to?
 ~~~
 
-Embedding câu hỏi thường được tạo theo yêu cầu, thay vì tạo trước như embedding tài liệu. Một câu hỏi mới có thể tạo ra một vector mới; nếu người dùng hỏi lại cùng nội dung và hệ thống có cache phù hợp, ứng dụng có thể tái sử dụng vector trong giới hạn chính sách và thời gian lưu cache.
+The system passes the question through an embedding model compatible with the one used when indexing the documents. The question vector is then used to find the nearest chunk vectors in the vector store.
 
-Câu hỏi không nhất thiết phải giống hình thức của tài liệu. Người dùng có thể hỏi bằng ngôn ngữ tự nhiên, dùng từ viết tắt hoặc diễn đạt theo ngữ cảnh hội thoại. Mô hình embedding giúp ánh xạ cách diễn đạt đó vào không gian tìm kiếm. Tuy vậy, embedding không bảo đảm hiểu đúng mọi truy vấn. Mã hợp đồng, số hóa đơn, tên riêng, ký hiệu sản phẩm hoặc điều kiện logic chính xác có thể cần kết hợp tìm kiếm từ khóa và bộ lọc metadata.
-
-### Chuẩn bị câu hỏi trước khi embedding
-
-Một ứng dụng có thể chuẩn hóa truy vấn để loại bỏ phần định dạng thừa, làm rõ đại từ dựa trên lịch sử hội thoại hoặc bổ sung thuật ngữ đã được xác định. Tuy nhiên, cần tránh biến đổi làm thay đổi ý định của người dùng.
-
-Ví dụ:
-
-- Câu hỏi gốc: “Còn hạn mức của trưởng phòng thì sao?”
-- Truy vấn đã làm rõ từ lịch sử: “Hạn mức phê duyệt chi phí của trưởng phòng là bao nhiêu?”
-
-Truy vấn đã làm rõ có thể dễ tìm kiếm hơn nếu hội thoại trước đó xác định rõ chủ đề là phê duyệt chi phí. Nếu không có căn cứ từ hội thoại, hệ thống không nên tự thêm ngữ cảnh nghiệp vụ mà người dùng chưa cung cấp.
-
-Khi cần kiểm tra hoặc dẫn nguồn, nên giữ lại câu hỏi gốc cùng truy vấn đã chuẩn hóa để có thể giải thích cách hệ thống tạo ra kết quả.
-
-## 4. Vì sao embedding tài liệu và câu hỏi phải tương thích?
-
-Tìm kiếm vector so sánh các vector bằng những phép đo như cosine similarity, dot product hoặc khoảng cách Euclidean. Phép so sánh chỉ có ý nghĩa khi các vector được biểu diễn trong một không gian tương thích.
-
-Nếu embedding tài liệu được tạo bởi mô hình A nhưng embedding câu hỏi được tạo bởi mô hình B không tương thích, hai vector có thể khác số chiều hoặc mang ý nghĩa tọa độ khác nhau. Dù vector store có thể lưu và nhận dữ liệu, kết quả gần xa sẽ không còn đáng tin cậy.
-
-Cần bảo đảm các yếu tố sau:
-
-1. Mô hình hoặc cặp mô hình được thiết kế để tạo vector trong cùng không gian tìm kiếm.
-2. Số chiều vector tương thích với cấu hình collection hoặc index.
-3. Cách tiền xử lý văn bản phù hợp giữa lúc lập chỉ mục và truy vấn.
-4. Cách chuẩn hóa vector và thước đo tương đồng phù hợp với mô hình.
-5. Phiên bản mô hình và cấu hình embedding được quản lý nhất quán.
-
-### Mô hình đối xứng và mô hình bất đối xứng
-
-Một số mô hình dùng cùng cách mã hóa cho tài liệu và câu hỏi. Một số mô hình được huấn luyện cho tìm kiếm bất đối xứng (asymmetric retrieval): phía tài liệu và phía truy vấn có thể dùng chỉ dẫn, tiền tố hoặc endpoint khác nhau nhưng vẫn tạo vector trong không gian được thiết kế để so sánh.
-
-Ví dụ, mô hình có thể yêu cầu:
+The query flow can be described as follows:
 
 ~~~text
-Phía tài liệu:
-search_document: Nội dung chính sách nghỉ phép...
-
-Phía truy vấn:
-search_query: Tôi cần gửi yêu cầu nghỉ phép cho ai?
+User question
+        |
+        v
+Normalize query if needed
+        |
+        v
+Query embedding model
+        |
+        v
+Question vector
+        |
+        v
+Vector search in the vector store
+        |
+        v
+Relevant chunks with content and metadata
 ~~~
 
-Các tiền tố trên chỉ minh họa một kiểu hướng dẫn của một số mô hình. Không tự thêm tiền tố nếu nhà cung cấp mô hình không yêu cầu. Khi mô hình hỗ trợ chế độ riêng cho document và query, cần dùng đúng hướng dẫn của nhà cung cấp ở cả hai phía. Việc dùng hai cách mã hóa khác nhau không phải là lỗi nếu chúng được huấn luyện để đưa vector về cùng không gian tương thích.
+Question embeddings are typically generated on demand, rather than precomputed like document embeddings. A new question can generate a new vector; if a user asks the same content again and the system has an appropriate cache, the application can reuse the vector within cache policy and retention limits.
 
-### Thước đo tương đồng và chuẩn hóa vector
+A question does not have to match the form of the document. Users may ask in natural language, use abbreviations, or phrase queries within a conversational context. The embedding model helps map those expressions into the search space. However, embeddings do not guarantee accurate understanding of every query. Contract codes, invoice numbers, proper names, product codes, or exact logical conditions may require combining keyword search and metadata filters.
 
-Các thước đo phổ biến có cách diễn giải khác nhau:
+### Preparing the Question Before Embedding
 
-| Thước đo | Ý nghĩa khái quát | Lưu ý |
+An application may normalize the query to strip extra formatting, resolve pronouns based on conversation history, or supplement well-defined terminology. However, transformations that alter the user's intent must be avoided.
+
+For example:
+
+- Original question: “What about the department head's limit?”
+- Clarified query from history: “What is the expense approval limit for a department head?”
+
+The clarified query can be easier to search if the preceding conversation clearly established the topic as expense approval. Without grounding from the conversation, the system should not invent business context that the user has not provided.
+
+When auditing or citation is needed, both the original question and the normalized query should be kept to explain how the system produced its results.
+
+## 4. Why Must Document and Question Embeddings Be Compatible?
+
+Vector search compares vectors using metrics such as cosine similarity, dot product, or Euclidean distance. The comparison is only meaningful when the vectors are represented in a compatible space.
+
+If document embeddings are created by model A while question embeddings are created by an incompatible model B, the two vectors may have different dimensions or different coordinate meanings. Even if the vector store can store and accept the data, proximity results will no longer be reliable.
+
+The following factors must be ensured:
+
+1. The model or model pair is designed to generate vectors in the same search space.
+2. Vector dimensions are compatible with the collection or index configuration.
+3. Text preprocessing is aligned between indexing and querying.
+4. Vector normalization and similarity metrics match the model.
+5. Model versions and embedding configurations are managed consistently.
+
+### Symmetric Models and Asymmetric Models
+
+Some models use the same encoding method for both documents and questions. Other models are trained for asymmetric retrieval: the document side and the query side may use different instructions, prefixes, or endpoints while still generating vectors in a space designed for comparison.
+
+For example, a model may require:
+
+~~~text
+Document side:
+search_document: Leave policy content...
+
+Query side:
+search_query: Who do I need to submit my leave request to?
+~~~
+
+The prefixes above only illustrate one type of instruction used by certain models. Do not add prefixes on your own if the model provider does not require them. When a model supports separate modes for document and query, the provider's instructions must be followed on both sides. Using two different encoding schemes is not an error if they were trained to project vectors into the same compatible space.
+
+### Similarity Metrics and Vector Normalization
+
+Common metrics have different interpretations:
+
+| Metric | General Meaning | Notes |
 |---|---|---|
-| Cosine similarity | So sánh hướng của hai vector | Ít phụ thuộc vào độ lớn vector |
-| Dot product | Tích vô hướng của hai vector | Có thể chịu ảnh hưởng của độ lớn vector |
-| Euclidean distance | Khoảng cách hình học giữa hai vector | Khoảng cách nhỏ thường biểu thị gần hơn |
+| Cosine similarity | Compares the direction of two vectors | Less dependent on vector magnitude |
+| Dot product | Scalar product of two vectors | Can be influenced by vector magnitude |
+| Euclidean distance | Geometric distance between two vectors | Smaller distance usually indicates closer match |
 
-Không nên mặc định điểm cosine, dot product hoặc distance là xác suất một tài liệu trả lời đúng câu hỏi. Điểm số phụ thuộc vào mô hình, dữ liệu và thước đo. Ngưỡng lọc cần được hiệu chỉnh trên bộ truy vấn thực tế.
+Cosine, dot product, or distance scores should not be assumed to be the probability that a document correctly answers a question. Scores depend on the model, data, and metric. Filtering thresholds must be calibrated against an actual evaluation query set.
 
-Chuẩn hóa vector về độ dài đơn vị có thể làm thay đổi quan hệ giữa một số phép đo. Cần tuân theo cách mô hình được huấn luyện và yêu cầu của vector store; không nên chuẩn hóa tùy tiện ở một phía mà không xem xét phía còn lại.
+Normalizing vectors to unit length can change the relationship between certain metrics. Follow how the model was trained and what the vector store requires; do not arbitrarily normalize on one side without considering the other.
 
-## 5. Hai phía embedding phối hợp trong vector store
+## 5. How Both Embedding Sides Work Together in a Vector Store
 
-Trong một pipeline RAG, ứng dụng thường không cần tự lưu và so sánh vector bằng tay. Spring AI cung cấp các abstraction để làm việc với mô hình embedding và vector store.
+In a RAG pipeline, an application usually does not need to manually store and compare vectors. Spring AI provides abstractions for working with embedding models and vector stores.
 
-- **EmbeddingModel** đại diện cho mô hình chuyển văn bản thành vector.
-- **VectorStore** cung cấp thao tác thêm Document và tìm kiếm tương đồng.
-- **Document** giữ nội dung cùng metadata.
-- **SearchRequest** biểu diễn truy vấn tìm kiếm và các tùy chọn như số kết quả hoặc điều kiện lọc, tùy phiên bản API.
+- **EmbeddingModel** represents the model that converts text into vectors.
+- **VectorStore** provides operations to add Documents and perform similarity search.
+- **Document** holds content along with metadata.
+- **SearchRequest** represents the search query and options such as result count or filter conditions, depending on the API version.
 
-Trong cấu hình tích hợp thông thường, VectorStore được kết nối với EmbeddingModel. Khi thêm Document, vector store sử dụng mô hình để tạo embedding cho nội dung cần lập chỉ mục. Khi tìm kiếm bằng câu hỏi, nó cũng sử dụng mô hình tương thích để tạo embedding truy vấn rồi thực hiện tìm kiếm.
+In a typical integrated setup, `VectorStore` is wired with an `EmbeddingModel`. When adding a Document, the vector store uses the model to create embeddings for the content to be indexed. When searching with a question, it likewise uses the compatible model to generate a query embedding and then executes the search.
 
 ~~~text
-NẠP DỮ LIỆU
+DATA INGESTION
 Document / Chunk
       |
       v
 EmbeddingModel
       |
       v
-Document vector + nội dung + metadata
+Document vector + content + metadata
       |
       v
 VectorStore
 
 
-TRUY VẤN
-Câu hỏi
+QUERYING
+Question
       |
       v
-EmbeddingModel tương thích
+Compatible EmbeddingModel
       |
       v
 Query vector
@@ -216,20 +216,20 @@ Query vector
 VectorStore similarity search
       |
       v
-Document / Chunk phù hợp
+Matching Document / Chunk
 ~~~
 
-Ví dụ Java sau minh họa cách ứng dụng sử dụng abstraction của Spring AI. Cách khởi tạo bean, cấu hình provider và một số chi tiết API có thể thay đổi theo phiên bản Spring AI:
+The following Java example illustrates how an application uses Spring AI abstractions. Bean initialization, provider configuration, and some API details may vary by Spring AI version:
 
 ~~~java
-// Nạp các Document đã được chia nhỏ.
+// Load the split Documents.
 List<Document> chunks = documentReaderAndSplitter.loadChunks();
 
-// VectorStore được cấu hình với EmbeddingModel tương thích.
+// VectorStore is configured with a compatible EmbeddingModel.
 vectorStore.add(chunks);
 
-// Khi người dùng đặt câu hỏi, VectorStore tạo embedding truy vấn
-// bằng mô hình đã cấu hình rồi tìm các Document gần nhất.
+// When the user asks a question, VectorStore generates a query embedding
+// using the configured model and then searches for the nearest Documents.
 SearchRequest request = SearchRequest.builder()
     .query(userQuestion)
     .topK(5)
@@ -237,120 +237,120 @@ SearchRequest request = SearchRequest.builder()
 
 List<Document> matches = vectorStore.similaritySearch(request);
 
-// Dùng nội dung và metadata của matches để dựng context.
+// Use the content and metadata of matches to build the context.
 String context = contextBuilder.build(matches);
 ~~~
 
-Đoạn mã tập trung vào quan hệ giữa các thành phần. Trong ứng dụng thực tế, cần cấu hình chính xác provider, model, vector dimension, filter expression và chính sách truy cập. Không được bỏ qua metadata filter chỉ vì VectorStore đã tự tạo embedding truy vấn.
+This snippet focuses on the relationships between components. In a real application, you must accurately configure the provider, model, vector dimension, filter expression, and access policies. Metadata filters must not be omitted simply because `VectorStore` generates query embeddings automatically.
 
-Nếu ứng dụng gọi EmbeddingModel trực tiếp để kiểm tra hoặc xử lý batch, hãy dùng đúng mô hình và cách mã hóa mà VectorStore dùng khi lập chỉ mục. Nếu hai đường xử lý có cấu hình khác nhau, cần xác minh vector đầu ra tương thích trước khi dùng chung index.
+If the application calls `EmbeddingModel` directly for testing or batch processing, use the exact same model and encoding approach that `VectorStore` uses during indexing. If the two processing paths have different configurations, verify that the output vectors are compatible before sharing an index.
 
-## 6. Ví dụ từ lúc lập chỉ mục đến khi trả lời
+## 6. End-to-End Example from Indexing to Answering
 
-Giả sử kho tri thức có một đoạn trong sổ tay nhân viên:
+Suppose the knowledge base contains a passage in the employee handbook:
 
 ~~~text
-Nhân viên gửi yêu cầu nghỉ phép trên cổng nội bộ cho quản lý trực tiếp.
-Quản lý kiểm tra thông tin và phê duyệt trước ngày nghỉ.
+Employees submit leave requests on the internal portal to their direct manager.
+The manager reviews the information and approves before the leave date.
 ~~~
 
-**Khi lập chỉ mục:**
+**At indexing time:**
 
-1. Bộ đọc lấy nội dung từ tệp nguồn và tạo Document.
-2. Bộ chia nhỏ xác định đoạn trên là một chunk có đủ thông tin về người nhận yêu cầu và bước phê duyệt.
-3. EmbeddingModel tạo vector tài liệu từ nội dung chunk.
-4. VectorStore lưu vector, nội dung, ID nguồn và metadata như tên tệp, trang, phiên bản và nhóm quyền.
+1. The reader extracts content from the source file and creates a Document.
+2. The splitter determines the passage above is a chunk containing complete information about the recipient and the approval step.
+3. `EmbeddingModel` generates a document vector from the chunk content.
+4. `VectorStore` stores the vector, content, source ID, and metadata such as file name, page, version, and permission group.
 
-**Khi truy vấn:**
+**At query time:**
 
-Người dùng hỏi “Tôi gửi đơn nghỉ phép cho ai?”. Hệ thống tạo embedding câu hỏi bằng mô hình tương thích. VectorStore tìm các vector gần với vector câu hỏi và trả về chunk chứa thông tin gửi cho quản lý trực tiếp.
+The user asks “Who do I send a leave application to?”. The system creates a question embedding using a compatible model. `VectorStore` finds vectors close to the question vector and returns the chunk containing the information about sending it to the direct manager.
 
-**Khi tạo câu trả lời:**
+**At answer generation time:**
 
-Ứng dụng đưa nội dung chunk cùng nguồn tham chiếu vào context. Mô hình ngôn ngữ có thể trả lời rằng người dùng cần gửi yêu cầu cho quản lý trực tiếp và nêu tài liệu nguồn. Câu trả lời dựa trên nội dung được truy xuất, không dựa vào vector số.
+The application places the chunk content along with source references into the context. The language model can answer that the user needs to submit the request to their direct manager and cite the source document. The answer relies on the retrieved content, not on the numeric vector.
 
-Ví dụ này cho thấy hai vector không cần giống nhau. Chúng cần được đặt trong không gian mà phép đo tương đồng có thể nhận ra mối liên hệ giữa câu hỏi và đoạn tài liệu.
+This example shows that the two vectors do not need to be identical. They need to lie in a space where the similarity metric can recognize the relationship between the question and the document passage.
 
-## 7. Những lỗi thường gặp khi dùng hai loại embedding
+## 7. Common Mistakes When Using Both Types of Embeddings
 
-| Lỗi | Biểu hiện | Hướng kiểm tra |
+| Mistake | Symptom | How to Check |
 |---|---|---|
-| Dùng mô hình khác nhau ở hai phía nhưng không tương thích | Kết quả tìm kiếm giảm mạnh hoặc không ổn định | Kiểm tra model ID, vector space, dimension và hướng dẫn provider |
-| Thay mô hình embedding nhưng giữ vector cũ | Cùng truy vấn nhưng kết quả thay đổi bất thường | Quản lý phiên bản và lập chỉ mục lại bằng cấu hình tương thích |
-| Tạo embedding tài liệu từ toàn bộ tệp quá dài | Vector đại diện nhiều chủ đề, khó tìm đoạn cụ thể | Chia tài liệu thành chunk theo cấu trúc trước khi embedding |
-| Embedding câu hỏi còn nhiều nội dung hội thoại thừa | Vector truy vấn bị nhiễu | Chuẩn hóa truy vấn có kiểm soát, giữ ý định gốc |
-| Tiền tố document/query không nhất quán | Chất lượng truy xuất thấp dù model đúng | Áp dụng đúng chế độ mã hóa theo tài liệu mô hình |
-| Chỉ dựa vào cosine threshold cố định | Bỏ sót kết quả hoặc nhận nhiều kết quả yếu | Hiệu chỉnh ngưỡng theo tập đánh giá và mô hình |
-| Chỉ tìm vector cho mã định danh chính xác | Không tìm được số hợp đồng hoặc mã sản phẩm | Kết hợp keyword search, metadata filter hoặc tìm kiếm lai |
-| Metadata nguồn bị mất | Không dẫn nguồn được dù tìm thấy đúng nội dung | Giữ ID tài liệu, trang, mục và phiên bản trên mỗi chunk |
+| Using different, incompatible models on the two sides | Search results drop sharply or behave erratically | Check model ID, vector space, dimension, and provider docs |
+| Changing the embedding model while keeping old vectors | Same query yields unexpected changes in results | Manage versions and re-index with a compatible configuration |
+| Generating document embeddings from overly long whole files | Vectors represent too many topics, making specific passages hard to find | Split documents into structural chunks before embedding |
+| Question embeddings contain too much conversational filler | Query vector becomes noisy | Normalize queries carefully while preserving original intent |
+| Inconsistent document/query prefixes | Poor retrieval quality even with the right model | Apply encoding modes strictly per model documentation |
+| Relying solely on a fixed cosine threshold | Misses valid results or admits many weak ones | Calibrate thresholds based on evaluation sets and the model |
+| Using only vector search for exact identifiers | Fails to find contract numbers or product codes | Combine keyword search, metadata filters, or hybrid search |
+| Lost source metadata | Cannot cite sources even when the right content is found | Preserve document ID, page, section, and version on every chunk |
 
-Một thay đổi mô hình embedding là thay đổi quan trọng của chỉ mục. Ngay cả khi số chiều vector mới giống số chiều cũ, tọa độ trong không gian có thể đã thay đổi. Không được giả định vector cũ và mới có thể so sánh chỉ vì chúng cùng kích thước. Nên tạo index hoặc collection mới, embedding lại dữ liệu, kiểm thử truy xuất rồi chuyển luồng đọc sang index mới theo kế hoạch triển khai.
+Changing an embedding model is a major index change. Even if the new vector dimension matches the old dimension, coordinates in the space may have shifted. Never assume old and new vectors are comparable just because they share the same size. Create a new index or collection, re-embed the data, test retrieval, and then switch the read traffic to the new index according to a rollout plan.
 
-## 8. Đánh giá chất lượng embedding và retrieval
+## 8. Evaluating Embedding and Retrieval Quality
 
-Embedding tốt cần giúp hệ thống đưa các bằng chứng cần thiết vào tập kết quả đầu tiên. Không thể đánh giá chất lượng chỉ bằng cách nhìn vài vector hoặc kiểm tra một câu hỏi.
+Good embeddings should help the system surface the necessary evidence in the top result set. Quality cannot be judged simply by inspecting a few vectors or testing a single question.
 
-Hãy xây dựng tập truy vấn có đáp án hoặc đoạn bằng chứng chuẩn. Tập này nên bao gồm:
+Build an evaluation query set with ground-truth answers or reference evidence passages. This set should include:
 
-- Câu hỏi dùng từ đồng nghĩa với tài liệu.
-- Câu hỏi diễn đạt ngắn, dài hoặc không theo thuật ngữ trong tài liệu.
-- Truy vấn chứa tên riêng, mã, số hiệu và thuật ngữ chính xác.
-- Câu hỏi cần kết hợp nhiều đoạn.
-- Câu hỏi không có thông tin trong kho tri thức.
-- Câu hỏi thuộc nhiều tenant hoặc nhóm quyền khác nhau nếu hệ thống có phân quyền.
+- Questions using synonyms relative to the documents.
+- Short, long, or differently phrased questions that do not mirror document terminology.
+- Queries containing proper names, codes, reference numbers, and exact terms.
+- Questions requiring information synthesized from multiple passages.
+- Questions whose answers are not present in the knowledge base.
+- Questions across multiple tenants or permission groups if the system enforces access control.
 
-Một số chỉ số có thể theo dõi:
+Metrics you can track include:
 
-- **Recall@K:** tỷ lệ câu hỏi mà tập K kết quả đầu tiên có chứa bằng chứng cần thiết.
-- **Precision@K:** tỷ lệ kết quả trong K vị trí đầu thực sự liên quan.
-- **MRR:** vị trí của kết quả phù hợp đầu tiên trong danh sách xếp hạng.
-- **nDCG:** chất lượng thứ tự xếp hạng khi có nhiều mức độ liên quan.
-- **Context precision và context recall:** mức độ context chứa nội dung hữu ích và bao phủ bằng chứng cần thiết.
-- **Citation correctness:** nguồn trích dẫn có hỗ trợ đúng phát biểu trong câu trả lời hay không.
-- **Latency và cost:** thời gian tạo embedding, truy xuất, số token context và chi phí gọi mô hình.
+- **Recall@K:** proportion of questions where the top K results contain the needed evidence.
+- **Precision@K:** proportion of results in the top K positions that are actually relevant.
+- **MRR:** rank position of the first relevant result in the ranked list.
+- **nDCG:** quality of ranking order when multiple relevance levels exist.
+- **Context precision and context recall:** how well the context contains useful content and covers necessary evidence.
+- **Citation correctness:** whether cited sources accurately support statements in the answer.
+- **Latency and cost:** time to generate embeddings, retrieval latency, context token count, and model call cost.
 
-Khi so sánh mô hình hoặc cấu hình embedding, cần giữ cố định tập dữ liệu, chiến lược chunking, vector store, tham số retrieval và tập truy vấn nếu muốn cô lập tác động của mô hình. Nếu thay đổi đồng thời chunk size, model, top K và reranker, khó xác định yếu tố nào làm kết quả tốt hơn hoặc kém hơn.
+When comparing embedding models or configurations, hold the dataset, chunking strategy, vector store, retrieval parameters, and query set constant if you want to isolate the model's impact. If chunk size, model, top K, and reranker are all changed simultaneously, it is difficult to determine which factor improved or degraded results.
 
-### Phân biệt lỗi embedding và lỗi ở bước khác
+### Distinguishing Embedding Errors from Downstream Errors
 
-Một câu trả lời sai không đồng nghĩa embedding sai. Cần quan sát từng bước:
+A wrong answer does not automatically mean a bad embedding. Inspect each stage step by step:
 
-1. Nếu chunk đúng không có trong index, kiểm tra bộ đọc, chia nhỏ và quá trình lập chỉ mục.
-2. Nếu chunk đã có trong index nhưng không xuất hiện trong top K, kiểm tra embedding, thước đo, query và tham số tìm kiếm.
-3. Nếu chunk đúng nằm trong kết quả nhưng bị loại bỏ, kiểm tra filter, reranking hoặc bước chọn context.
-4. Nếu context đã có bằng chứng đúng nhưng câu trả lời sai, kiểm tra prompt, mô hình sinh và cách yêu cầu dẫn nguồn.
-5. Nếu nguồn hoặc phiên bản không đúng, kiểm tra metadata và quy trình cập nhật index.
+1. If the right chunk is not in the index, check the reader, splitter, and indexing pipeline.
+2. If the chunk is in the index but does not appear in top K, check the embedding, metric, query, and search parameters.
+3. If the right chunk is in the results but gets dropped, check filters, reranking, or the context selection step.
+4. If the context already contains the right evidence but the answer is wrong, check the prompt, generative model, and citation instructions.
+5. If the source or version is wrong, check metadata and the index update workflow.
 
-Việc lưu ID chunk, ID tài liệu, model version, query đã chuẩn hóa và danh sách kết quả giúp điều tra được nguyên nhân thay vì thay đổi embedding một cách phỏng đoán.
+Logging chunk IDs, document IDs, model version, normalized query, and result lists enables root-cause investigation rather than guessing at embedding changes.
 
-## 9. Bảo vệ dữ liệu và vòng đời embedding
+## 9. Data Protection and Embedding Lifecycle
 
-Embedding là dữ liệu được suy ra từ nội dung gốc. Dù vector không hiển thị trực tiếp câu văn, không nên mặc định rằng vector luôn vô hại hoặc không thể tiết lộ thông tin. Tùy mô hình và dữ liệu, embedding có thể mang dấu vết ngữ nghĩa của nội dung nhạy cảm.
+Embeddings are data derived from original content. Although vectors do not directly display readable sentences, do not assume vectors are always harmless or cannot leak information. Depending on the model and data, embeddings can carry semantic traces of sensitive content.
 
-Cần áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-- Chỉ embedding nội dung mà hệ thống được phép xử lý theo chính sách dữ liệu.
-- Bảo vệ kết nối tới dịch vụ embedding và vector store bằng cơ chế xác thực, phân quyền và mã hóa phù hợp.
-- Giữ metadata tenant, nhóm quyền và phân loại trên từng chunk để truy xuất có thể áp dụng bộ lọc.
-- Không dùng embedding để thay thế kiểm soát truy cập; quyền phải được xác định từ danh tính đã xác thực.
-- Hạn chế ghi nội dung đầy đủ, vector hoặc prompt vào log nếu không có nhu cầu và chính sách rõ ràng.
-- Khi xóa hoặc thu hồi dữ liệu, xử lý cả vector, nội dung, cache, index phụ và bản sao theo chính sách lưu giữ.
+- Only embed content that the system is authorized to process under data policies.
+- Protect connections to embedding services and vector stores with appropriate authentication, authorization, and encryption.
+- Keep tenant, permission group, and classification metadata on every chunk so retrieval can apply filters.
+- Do not use embeddings as a substitute for access control; permissions must be determined from an authenticated identity.
+- Avoid logging full content, vectors, or prompts unless there is a clear need and policy.
+- When deleting or revoking data, handle vectors, content, caches, secondary indexes, and replicas in accordance with retention policies.
 
-Cũng cần quản lý vòng đời model. Lưu tên hoặc mã phiên bản mô hình, số chiều, cách tiền xử lý và thời điểm lập chỉ mục giúp biết một vector được tạo ra như thế nào. Khi đổi mô hình, cần lập chỉ mục lại hoặc duy trì các index riêng cho từng phiên bản. Không trộn vector từ những không gian không tương thích trong cùng một phép tìm kiếm.
+Model lifecycle management is also essential. Recording the model name or version tag, dimension count, preprocessing approach, and indexing timestamp makes it clear how a vector was generated. When changing models, re-index or maintain separate indexes per version. Do not mix vectors from incompatible spaces in the same search operation.
 
-## 10. Checklist triển khai embedding cho RAG
+## 10. Checklist for Implementing Embeddings in RAG
 
-Trước khi đưa pipeline vào sử dụng, hãy kiểm tra:
+Before putting the pipeline into production, verify:
 
-- Document đã được chuẩn hóa và chia thành chunk có ý nghĩa trước khi embedding.
-- Mỗi chunk giữ nội dung gốc và metadata cần thiết để truy nguyên.
-- Embedding tài liệu và embedding câu hỏi dùng mô hình hoặc cặp mô hình tương thích.
-- Số chiều, chuẩn hóa vector và thước đo tương đồng khớp với cấu hình model và vector store.
-- Các chỉ dẫn riêng cho document và query được áp dụng đúng theo tài liệu của nhà cung cấp.
-- Mô hình và cấu hình embedding có phiên bản rõ ràng.
-- Truy vấn chính xác như mã, tên riêng và số hiệu có chiến lược tìm kiếm bổ sung khi cần.
-- Chất lượng được đo bằng tập câu hỏi đại diện và các chỉ số retrieval/context.
-- Việc đổi model có kế hoạch tái lập chỉ mục và chuyển đổi index.
-- Metadata quyền và chính sách bảo vệ dữ liệu được áp dụng ở mọi đường truy xuất.
+- Documents are normalized and split into meaningful chunks before embedding.
+- Each chunk retains its original content and metadata required for traceability.
+- Document embeddings and question embeddings use the same model or a compatible model pair.
+- Dimensions, vector normalization, and similarity metrics match the model and vector store configuration.
+- Specific instructions for document and query modes are applied strictly per provider documentation.
+- Embedding models and configurations are clearly versioned.
+- Exact-match queries such as codes, proper names, and reference numbers have a complementary search strategy when needed.
+- Quality is measured with a representative query set and retrieval/context metrics.
+- Model changes have a re-indexing and index migration plan.
+- Permission metadata and data protection policies are enforced across every retrieval path.
 
-Embedding tài liệu chuẩn bị kho tri thức để tìm kiếm; embedding câu hỏi biểu diễn nhu cầu tìm kiếm tại thời điểm người dùng đặt câu hỏi. Hai phía phối hợp qua vector store để tìm những đoạn có khả năng liên quan. Khi chúng dùng không gian vector tương thích, nội dung chunk được giữ nguyên, metadata được quản lý đầy đủ và kết quả được đánh giá bằng truy vấn thực tế, Spring AI RAG có nền tảng tốt để truy xuất bằng chứng trước khi mô hình ngôn ngữ tạo câu trả lời.
+Document embeddings prepare the knowledge base for search; question embeddings represent the search intent at the moment a user asks a question. Both sides coordinate through the vector store to surface potentially relevant passages. When they operate in a compatible vector space, chunk content is preserved, metadata is thoroughly managed, and results are evaluated against real queries, Spring AI RAG has a solid foundation for retrieving evidence before the language model generates an answer.

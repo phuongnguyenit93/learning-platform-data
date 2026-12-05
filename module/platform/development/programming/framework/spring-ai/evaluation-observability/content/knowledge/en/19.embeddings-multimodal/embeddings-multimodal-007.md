@@ -1,124 +1,124 @@
-# Kiểm tra dữ liệu thiếu và khác biệt giữa các nhà cung cấp
+# Checking Missing Data and Differences Across Providers
 
-## 1. Vì sao một response thành công vẫn có thể thiếu dữ liệu quan trọng?
+## 1. Why Can a Successful Response Still Lack Critical Data?
 
-Một ứng dụng Spring AI có thể đổi provider để tối ưu chất lượng, chi phí hoặc độ trễ. Mã gọi vẫn dùng shared interface như ChatModel, EmbeddingModel hay TranscriptionModel, nhưng response metadata và telemetry có thể khác nhau:
+A Spring AI application may switch providers to optimize quality, cost, or latency. Calling code still uses shared interfaces such as `ChatModel`, `EmbeddingModel`, or `TranscriptionModel`, yet response metadata and telemetry can differ:
 
-- Provider A trả input tokens, output tokens và response model.
-- Provider B chỉ trả total tokens, không tách input/output.
-- Provider C không trả usage trong response, nhưng có API billing riêng.
-- Provider D trả kết quả thành công nhưng không có response ID.
-- Một adapter có built-in observation; adapter khác chỉ có HTTP metrics hoặc chưa có GenAI observation.
-- Một model hỗ trợ streaming, model khác chỉ hỗ trợ call đồng bộ.
+- Provider A returns input tokens, output tokens, and response model.
+- Provider B returns only total tokens without an input/output split.
+- Provider C omits usage from responses but exposes a separate billing API.
+- Provider D returns a successful result without a response ID.
+- One adapter emits built-in observations; another emits only HTTP metrics or lacks GenAI observations altogether.
+- One model supports streaming, while another supports only synchronous calls.
 
-Nếu dashboard coi trường không xuất hiện là số 0, nhóm vận hành có thể kết luận sai rằng provider B không tiêu thụ token. Nếu adapter tự điền model ID mặc định khi response không có, báo cáo có thể gán nhầm model. Nếu ứng dụng chuyển provider nhưng giữ nguyên cách tính chi phí, estimate có thể lệch hóa đơn.
+If a dashboard treats absent fields as 0, operations teams may wrongly conclude Provider B consumes zero tokens. If an adapter fills in a default model ID when missing from the response, reports may attribute usage to the wrong model. If the application switches providers while keeping the same cost calculation, estimates can diverge from invoices.
 
-Bài **“Kiểm tra dữ liệu thiếu và khác biệt giữa các nhà cung cấp”** thuộc chương **Embedding và đa phương thức** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module hướng đến đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua từng phiên bản prompt, model và pipeline.
+The lesson **"Checking Missing Data and Differences Across Providers"** belongs to the **Embeddings and Multimodal** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module targets evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-**Mục tiêu:** nhận diện dữ liệu thiếu đúng nguyên nhân, so sánh provider theo capability và semantics, chuẩn hóa dữ liệu nhưng vẫn giữ nguồn gốc, thiết kế fallback có kiểm soát và kiểm thử để việc đổi provider không làm dashboard hoặc cost ledger sai lệch.
+**Objectives:** identify root causes of missing data, compare providers by capability and semantics, normalize data while preserving provenance, design controlled fallbacks, and test so provider switches do not distort dashboards or cost ledgers.
 
-## 2. “Thiếu dữ liệu” có nhiều ý nghĩa khác nhau
+## 2. "Missing Data" Has Multiple Meanings
 
-Một trường không có giá trị không phải lúc nào cũng là lỗi. Cần phân loại trước khi quyết định retry, cảnh báo hoặc tính toán.
+An absent field value is not always an error. Classify it before deciding on retries, alerts, or calculations.
 
-| Trạng thái | Ý nghĩa | Ví dụ | Cách xử lý |
+| Status | Meaning | Example | How to Handle |
 | --- | --- | --- | --- |
-| **REPORTED** | Nguồn đã trả giá trị | Provider báo 1.200 input tokens | Lưu giá trị và nguồn |
-| **REPORTED_ZERO** | Nguồn xác nhận giá trị bằng 0 | Provider trả usage = 0 theo hợp đồng | Lưu 0, giữ bằng chứng |
-| **NOT_REPORTED** | Provider không gửi trường đó | Response không có token usage | Giữ unknown, không tự điền 0 |
-| **NOT_SUPPORTED** | API/model không hỗ trợ capability hoặc field | Model không có streaming | Đánh dấu capability |
-| **NOT_REQUESTED** | Ứng dụng không yêu cầu thông tin/chức năng | Không yêu cầu response format cụ thể | Không xem là lỗi provider |
-| **NOT_APPLICABLE** | Trường không có ý nghĩa cho operation | Image size ở một thao tác transcription | Không tạo cảnh báo thiếu |
-| **REDACTED** | Có dữ liệu nhưng chính sách không cho lưu/xuất | Transcript bị ẩn khỏi trace | Giữ trạng thái redacted |
-| **EMPTY** | Có trường nhưng nội dung rỗng | Transcript là chuỗi rỗng | Xử lý theo validation nghiệp vụ |
-| **ERROR** | Không lấy được dữ liệu do lỗi | Timeout khi gọi usage endpoint | Ghi lỗi và retry theo policy |
-| **PENDING** | Dữ liệu chưa sẵn sàng | Billing report được tổng hợp sau | Đợi đối soát |
-| **STALE** | Giá trị cũ, không còn phù hợp thời điểm hiện tại | Capability cache chưa refresh | Làm mới theo TTL/version |
+| **REPORTED** | Source returned a value | Provider reports 1,200 input tokens | Store value and source |
+| **REPORTED_ZERO** | Source explicitly confirmed 0 | Provider returns usage = 0 per contract | Store 0, retain evidence |
+| **NOT_REPORTED** | Provider did not send that field | Response omits token usage | Keep unknown, never auto-fill 0 |
+| **NOT_SUPPORTED** | API/model lacks capability or field | Model lacks streaming | Mark capability status |
+| **NOT_REQUESTED** | App did not request the info/feature | No specific response format requested | Do not treat as a provider bug |
+| **NOT_APPLICABLE** | Field has no meaning for this operation | Image size on a transcription call | Do not trigger missing-data alerts |
+| **REDACTED** | Data existed but policy blocks storing/exporting | Transcript omitted from trace | Retain redacted status |
+| **EMPTY** | Field exists with empty content | Transcript is an empty string | Handle via business validation |
+| **ERROR** | Failed to retrieve data due to error | Timeout calling usage endpoint | Log error and retry per policy |
+| **PENDING** | Data not yet ready | Billing report aggregated later | Wait for reconciliation |
+| **STALE** | Outdated value no longer current | Unrefreshed capability cache | Refresh per TTL/version |
 
-**Phân biệt ba trường hợp dễ nhầm:**
+**Distinguish three easily confused cases:**
 
-- **NOT_REPORTED:** provider có thể hỗ trợ nhưng request này không có dữ liệu.
-- **NOT_SUPPORTED:** không thể kỳ vọng trường đó từ implementation/model hiện tại.
-- **REDACTED:** dữ liệu có thể tồn tại nhưng hệ thống chủ động không xuất vì bảo mật.
+- **NOT_REPORTED:** provider may support it, yet this request lacked the data.
+- **NOT_SUPPORTED:** the field cannot be expected from the current implementation/model.
+- **REDACTED:** data may exist, yet the system intentionally withholds it for security.
 
-Nếu một metric usage thiếu, trước hết cần biết đây là provider không báo usage, instrumentation không thu được metadata, exporter chưa scrape hay request chưa hoàn tất. Mỗi nguyên nhân cần cách xử lý khác nhau.
+If a usage metric is missing, first determine whether the provider omits usage, instrumentation failed to capture metadata, the exporter has not scraped yet, or the request never completed. Each cause demands a different fix.
 
-### Không dùng null và 0 thay thế cho nhau
+### Never Interchange Null and Zero
 
 ```text
 reportedInputTokens = 0
-    -> provider xác nhận không có input token theo hợp đồng.
+    -> provider confirmed zero input tokens per contract.
 
 reportedInputTokens = null
 availability = NOT_REPORTED
-    -> không có dữ liệu để kết luận.
+    -> no data available to draw a conclusion.
 
 reportedInputTokens = null
 availability = REDACTED
-    -> dữ liệu không được lưu/xuất theo chính sách.
+    -> data withheld from storage/export by policy.
 ```
 
-Một dashboard có thể hiển thị số 0 cho biểu đồ để dễ đọc, nhưng tầng lưu trữ và tính toán phải giữ trạng thái gốc. **Giá trị hiển thị không được làm mất ý nghĩa dữ liệu.**
+A dashboard may render 0 on a chart for visual clarity, yet storage and calculation layers must preserve the original status. **Display values must never erase data semantics.**
 
-## 3. Khác biệt giữa provider không chỉ nằm ở tên model
+## 3. Provider Differences Go Beyond Model Names
 
-Khi chuyển từ provider A sang provider B, cần so sánh nhiều lớp:
+When migrating from Provider A to Provider B, compare across multiple layers:
 
-| Lớp | Khác biệt có thể gặp | Câu hỏi cần xác minh |
+| Layer | Potential Differences | Questions to Verify |
 | --- | --- | --- |
-| **Capability** | Có chat, embedding, image, transcription hay TTS? | Model/adapter có thật sự hỗ trợ operation này? |
-| **Input modality** | Text, image, audio, video, PDF hoặc kết hợp | Định dạng nào được nhận? Có giới hạn kích thước? |
-| **Options** | Temperature, dimensions, voice, size, response format | Tùy chọn có được hỗ trợ hay bị bỏ qua? |
-| **Output semantics** | Text, vector, URL, Base64, byte stream | Kiểu dữ liệu và số lượng kết quả là gì? |
-| **Usage metadata** | Input/output/total tokens, image units, audio duration | Field nào được trả và đơn vị nào? |
-| **Streaming** | Có stream hay chỉ call; chunk semantics khác nhau | Chunk đầu tiên và completion được xác định thế nào? |
-| **Errors** | HTTP status, exception, safety refusal, quota | Có phân biệt lỗi tạm thời và lỗi request không? |
-| **Limits** | Context, batch size, file size, rate limit | Giới hạn nào được provider công bố? |
-| **Observability** | Built-in observation, HTTP span, app timer | Metric/span nào thực sự được phát? |
-| **Billing** | Token, ảnh, thời lượng, ký tự, request hoặc tier | Hóa đơn dùng đơn vị và rounding nào? |
+| **Capability** | Supports chat, embedding, image, transcription, or TTS? | Does the model/adapter truly support this operation? |
+| **Input modality** | Text, image, audio, video, PDF, or mixed | Which formats are accepted? What are size limits? |
+| **Options** | Temperature, dimensions, voice, size, response format | Are options honored or silently ignored? |
+| **Output semantics** | Text, vector, URL, Base64, byte stream | What are the payload types and result counts? |
+| **Usage metadata** | Input/output/total tokens, image units, audio duration | Which fields are returned and in which units? |
+| **Streaming** | Streams or synchronous only; differing chunk semantics | How are first chunk and completion defined? |
+| **Errors** | HTTP status, exceptions, safety refusals, quotas | Are transient errors distinguished from request errors? |
+| **Limits** | Context length, batch size, file size, rate limits | Which limits are published by the provider? |
+| **Observability** | Built-in observation, HTTP span, app timer | Which metrics/spans are actually emitted? |
+| **Billing** | Tokens, images, duration, characters, requests, or tiers | Which unit and rounding rules does the invoice use? |
 
-Cùng implement một interface không có nghĩa các tính năng phụ giống nhau. Tài liệu Spring AI mô tả abstraction chung để giảm phụ thuộc provider, đồng thời mỗi integration vẫn cung cấp options riêng của provider. Tính portable nằm ở **hợp đồng chung**, còn capability và option cụ thể vẫn phải được kiểm tra.
+Implementing the same interface does not guarantee identical secondary behavior. Spring AI docs describe shared abstractions to reduce provider lock-in, while each integration still exposes provider-specific options. Portability lies in the **shared contract**; specific capabilities and options still require verification.
 
-## 4. Ví dụ khác biệt theo phạm vi observability của Spring AI 2.1.0
+## 4. Example Differences per Spring AI 2.1.0 Observability Scope
 
-Tài liệu Observability Spring AI 2.1.0 liệt kê phạm vi built-in model observation theo từng loại model:
+Spring AI 2.1.0 Observability docs enumerate built-in model observation scope by model type:
 
-| Model interface | Provider được tài liệu 2.1.0 liệt kê có observability |
+| Model Interface | Providers Listed with Observability in 2.1.0 Docs |
 | --- | --- |
-| EmbeddingModel | Mistral AI, Ollama, OpenAI |
-| ImageModel | OpenAI, Stability AI |
-| TextToSpeechModel | OpenAI, ElevenLabs, Google GenAI |
-| TranscriptionModel | OpenAI, Google GenAI |
+| `EmbeddingModel` | Mistral AI, Ollama, OpenAI |
+| `ImageModel` | OpenAI, Stability AI |
+| `TextToSpeechModel` | OpenAI, ElevenLabs, Google GenAI |
+| `TranscriptionModel` | OpenAI, Google GenAI |
 
-Đây là danh sách **instrumentation của Spring AI**, không phải danh sách tất cả provider có API tương ứng.
+This is the **Spring AI instrumentation list**, not the full list of providers offering a matching API.
 
-Ví dụ rõ nhất là audio: tài liệu TTS API 2.1.0 liệt kê OpenAI, ElevenLabs, Google GenAI và Qxotic jinfer; nhưng bảng observability TTS chỉ liệt kê OpenAI, ElevenLabs và Google GenAI. Tài liệu Transcription API cũng có implementation Qxotic jinfer trong khi bảng observability transcription không liệt kê provider đó.
+Audio illustrates this clearly: 2.1.0 TTS API docs list OpenAI, ElevenLabs, Google GenAI, and Qxotic jinfer, yet the TTS observability table lists only OpenAI, ElevenLabs, and Google GenAI. Transcription API docs likewise include Qxotic jinfer while the transcription observability table omits it.
 
-Điều này cho thấy ba khẳng định phải được kiểm chứng độc lập:
+This shows three claims must be verified independently:
 
-1. **Provider có API/implementation** cho operation.
-2. **Spring AI adapter có built-in observation** cho implementation đó.
-3. **Telemetry có xuất tới registry/backend** trong cấu hình thực tế.
+1. **The provider has an API/implementation** for the operation.
+2. **The Spring AI adapter includes built-in observation** for that implementation.
+3. **Telemetry actually exports to the registry/backend** in your runtime config.
 
-Nếu provider chưa được liệt kê ở danh sách built-in observation, model vẫn có thể chạy. Khi cần theo dõi, ứng dụng có thể bổ sung Timer/Observation ở boundary, đồng thời ghi rõ đó là **application-level telemetry**.
+If a provider is absent from the built-in observation list, the model can still run. To monitor it, add boundary `Timer`/Observation instrumentation while labeling it clearly as **application-level telemetry**.
 
-### Không đóng băng ma trận provider trong mã nguồn
+### Do Not Hardcode the Provider Matrix in Source Code
 
-Bảng trên có phiên bản và có thể thay đổi khi Spring AI thêm adapter hoặc instrumentation. Nên lưu ma trận capability theo release, kiểm tra tài liệu đúng BOM và xác nhận bằng integration test. Không dùng một bảng provider viết từ snapshot làm bằng chứng cho ứng dụng đang chạy stable version khác.
+The table above is version-bound and evolves as Spring AI adds adapters or instrumentation. Maintain capability matrices by release, verify docs matching your BOM, and validate with integration tests. Never cite a table from a snapshot branch as proof for a different stable version in production.
 
-## 5. Portable interface và provider-specific options
+## 5. Portable Interfaces vs. Provider-Specific Options
 
-Các abstraction phổ biến:
+Common abstractions:
 
-| Model type | Shared interface | Công việc |
+| Model Type | Shared Interface | Purpose |
 | --- | --- | --- |
-| Chat | ChatModel / ChatClient | Tạo phản hồi |
-| Embedding | EmbeddingModel | Tạo vector |
-| Image | ImageModel | Sinh ảnh |
-| Transcription | TranscriptionModel | Chuyển audio thành text |
-| Text-to-Speech | TextToSpeechModel | Chuyển text thành audio |
+| Chat | `ChatModel` / `ChatClient` | Generate responses |
+| Embedding | `EmbeddingModel` | Generate vectors |
+| Image | `ImageModel` | Generate images |
+| Transcription | `TranscriptionModel` | Speech-to-text |
+| Text-to-Speech | `TextToSpeechModel` | Text-to-speech |
 
-Ví dụ service có thể phụ thuộc vào shared interface:
+For instance, a service can depend purely on the shared interface:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -135,40 +135,40 @@ public class SearchEmbeddingService {
 
     public float[] embedQuery(String query) {
         if (query == null || query.isBlank()) {
-            throw new IllegalArgumentException("Query rỗng");
+            throw new IllegalArgumentException("Empty query");
         }
         return embeddingModel.embed(query);
     }
 }
 ```
 
-Service không cần biết model cụ thể là OpenAI hay Mistral để gọi phương thức chung. Nhưng khi cần tùy chọn riêng như task type, dimensions hoặc option chỉ provider hỗ trợ, application phải dùng đúng options class/contract tương ứng.
+The service need not know whether the backing model is OpenAI or Mistral to call the shared method. Yet when provider-specific options like task type, dimensions, or vendor flags are required, the application must use the matching options class/contract.
 
-**Không ép mọi option thành một field chung rồi bỏ qua khác biệt.** Nếu một provider không hỗ trợ dimensions, việc adapter âm thầm bỏ qua option có thể khiến index schema và output vector không tương thích.
+**Do not force every option into one generic field and ignore differences.** If a provider does not support `dimensions`, silently ignoring the option can leave the index schema and output vectors incompatible.
 
-### Quy tắc khi chuẩn hóa option
+### Rules for Normalizing Options
 
-- Field chung: chuẩn hóa nếu semantics thực sự tương đương.
-- Field riêng provider: giữ trong phần provider-specific config.
-- Field không hỗ trợ: trả capability status rõ ràng.
-- Field bị bỏ qua: ghi nhận IGNORED_BY_ADAPTER nếu điều đó có thể xảy ra.
-- Field có default: lưu effective value khi cần tái hiện request, không chỉ lưu giá trị người dùng gửi.
+- Shared fields: normalize only when semantics are genuinely equivalent.
+- Provider-specific fields: keep inside provider-specific configuration.
+- Unsupported fields: return an explicit capability status.
+- Ignored fields: record `IGNORED_BY_ADAPTER` whenever silent drops can occur.
+- Defaulted fields: store effective values needed to reproduce requests, not just caller-supplied values.
 
-## 6. Phân biệt capability, configuration và observed behavior
+## 6. Distinguishing Capability, Configuration, and Observed Behavior
 
-Một provider có thể công bố hỗ trợ streaming, nhưng model cụ thể hoặc deployment hiện tại có thể không bật. Cấu hình stream=true cũng chưa chứng minh đã nhận nhiều chunk.
+A provider may advertise streaming support, yet a specific model or deployment may not have it enabled. Setting `stream=true` also does not prove multiple chunks were received.
 
-Nên giữ ba lớp:
+Separate three layers:
 
-| Lớp | Ví dụ | Nguồn |
+| Layer | Example | Source |
 | --- | --- | --- |
-| **Declared capability** | Provider docs nói model hỗ trợ streaming | Tài liệu/model catalog |
-| **Configured capability** | Ứng dụng bật streaming và chọn model cụ thể | Runtime configuration |
-| **Observed behavior** | Request thật trả về nhiều chunk và completion event | Integration test/runtime telemetry |
+| **Declared capability** | Provider docs state the model supports streaming | Documentation / model catalog |
+| **Configured capability** | App enables streaming and selects a specific model | Runtime configuration |
+| **Observed behavior** | Live request returns multiple chunks and a completion event | Integration test / runtime telemetry |
 
-Tương tự, model có thể hỗ trợ image input nhưng một deployment cụ thể bị giới hạn định dạng. Capability ở cấp provider không đảm bảo tất cả model, region hoặc account đều giống nhau.
+Similarly, a model may support image inputs while a specific deployment restricts formats. Provider-level capability does not guarantee uniformity across all models, regions, or accounts.
 
-Một cấu trúc capability profile:
+A capability profile structure:
 
 ```json
 {
@@ -190,23 +190,23 @@ Một cấu trúc capability profile:
 }
 ```
 
-Đây là schema ứng dụng tự thiết kế. Trạng thái SUPPORTED trong profile nên gắn với model, API version, region và cấu hình có liên quan, không chỉ provider name.
+This is an application-designed schema. `SUPPORTED` in a profile should be bound to the specific model, API version, region, and relevant configuration—not just the provider name.
 
-## 7. Thiết kế schema usage chuẩn hóa mà không làm mất đơn vị
+## 7. Designing a Normalized Usage Schema Without Losing Units
 
-Một schema nội bộ tốt cần chứa:
+A sound internal schema should capture:
 
-- modality: text, image, audio, video hoặc embedding;
-- operation: chat, image_generation, transcription, text_to_speech, embedding;
-- unit: token, image, audio_second, character, byte hoặc đơn vị cụ thể;
-- quantity: giá trị số nếu có;
-- availability: trạng thái dữ liệu;
-- source: provider_reported, application_measured, estimated, billing_export;
-- provider, model, apiVersion, springAiVersion;
-- requestId, attempt, observedAt;
-- billingBasis, priceVersion, currency nếu tính chi phí.
+- `modality`: `text`, `image`, `audio`, `video`, or `embedding`;
+- `operation`: `chat`, `image_generation`, `transcription`, `text_to_speech`, `embedding`;
+- `unit`: `token`, `image`, `audio_second`, `character`, `byte`, or specific unit;
+- `quantity`: numeric value when available;
+- `availability`: data availability status;
+- `source`: `provider_reported`, `application_measured`, `estimated`, `billing_export`;
+- `provider`, `model`, `apiVersion`, `springAiVersion`;
+- `requestId`, `attempt`, `observedAt`;
+- `billingBasis`, `priceVersion`, `currency` when estimating cost.
 
-Ví dụ response usage một phần:
+Example partial usage response:
 
 ```json
 {
@@ -237,22 +237,22 @@ Ví dụ response usage một phần:
 }
 ```
 
-Ở ví dụ này không được suy outputTokens = 0 chỉ vì provider không tách output. Nếu total bao gồm input và output theo hợp đồng, ta có thể tính output là 0 **chỉ khi** biết rõ total và input cùng semantics, không có cached/reasoning token hoặc loại token khác bị loại trừ. Nếu chưa xác nhận, giữ NOT_REPORTED.
+In this example, do not infer `outputTokens = 0` merely because the provider omitted the output split. Even if `total` covers input and output by contract, you may deduce output is 0 **only when** `total` and `input` share exact semantics with no cached, reasoning, or other excluded tokens. Otherwise, keep `NOT_REPORTED`.
 
-### Giữ raw metadata bên cạnh normalized fields
+### Preserve Raw Metadata Alongside Normalized Fields
 
-Không nên chỉ lưu một object normalized rồi bỏ toàn bộ metadata gốc. Một adapter mới có thể cần field trước đó chưa được schema nội bộ biết đến. Mẫu tốt:
+Do not discard all raw metadata after building a normalized object. A newer adapter may expose fields your internal schema did not previously model. Good pattern:
 
-- **Normalized view:** các field chung đã hiểu và có đơn vị rõ.
-- **Raw provider metadata:** dữ liệu gốc có chọn lọc, được kiểm soát quyền truy cập và retention.
-- **Normalization version:** phiên bản logic chuyển đổi.
-- **Unknown fields:** giữ trong vùng mở rộng có giới hạn, không tự đưa mọi field vào metric.
+- **Normalized view:** well-understood shared fields with explicit units.
+- **Raw provider metadata:** selective raw metadata under strict access and retention controls.
+- **Normalization version:** version of the transformation logic.
+- **Unknown fields:** retained in a bounded extension map without promoting arbitrary fields into metrics.
 
-Không lưu API key, prompt nhạy cảm, transcript hoặc binary image/audio chỉ vì muốn giữ raw payload. Có thể giữ response ID, model ID, usage metadata và hash cần thiết nếu chính sách dữ liệu cho phép.
+Never store API keys, sensitive prompts, transcripts, or binary image/audio payloads merely to keep raw payloads. Storing response IDs, model IDs, usage metadata, and required hashes is fine where data policy permits.
 
-## 8. Java: biểu diễn giá trị có trạng thái thay vì số nullable
+## 8. Java: Representing Stateful Values Instead of Nullable Numbers
 
-Một kiểu dữ liệu nội bộ có thể như sau:
+An internal value type can look like this:
 
 ```java
 import java.math.BigDecimal;
@@ -279,24 +279,24 @@ public record MeasuredValue(
 
     public MeasuredValue {
         if (unit == null || unit.isBlank()) {
-            throw new IllegalArgumentException("Thiếu unit");
+            throw new IllegalArgumentException("Missing unit");
         }
         if (availability == null) {
-            throw new IllegalArgumentException("Thiếu availability");
+            throw new IllegalArgumentException("Missing availability");
         }
         if ((availability == DataAvailability.REPORTED
                 || availability == DataAvailability.REPORTED_ZERO)
                 && value == null) {
             throw new IllegalArgumentException(
-                    "Trạng thái reported phải có value");
+                    "Reported state requires a value");
         }
         if (availability == DataAvailability.REPORTED_ZERO
                 && value != null && value.signum() != 0) {
             throw new IllegalArgumentException(
-                    "REPORTED_ZERO phải có value bằng 0");
+                    "REPORTED_ZERO must have value equal to 0");
         }
         if (value != null && value.signum() < 0) {
-            throw new IllegalArgumentException("Giá trị âm không hợp lệ");
+            throw new IllegalArgumentException("Negative value is invalid");
         }
     }
 
@@ -313,38 +313,38 @@ public record MeasuredValue(
 }
 ```
 
-Đây là kiểu dữ liệu ứng dụng đề xuất, không phải lớp Spring AI. Với một số đại lượng có thể âm (ví dụ score có miền từ -1 tới 1), validation cần theo domain cụ thể thay vì áp quy tắc không âm chung. Ví dụ này dành cho usage quantity và các bộ đếm.
+This is a proposed application type, not a Spring AI class. For quantities that can legitimately be negative (such as scores ranging from -1 to 1), tailor validation to the domain rather than enforcing non-negativity. This example targets usage quantities and counters.
 
-Một MeasuredValue giúp code downstream không phải đoán null có nghĩa gì. Khi tính cost, chỉ chấp nhận trạng thái có dữ liệu phù hợp; NOT_REPORTED, REDACTED hoặc ERROR không thể tự chuyển thành số 0.
+`MeasuredValue` frees downstream code from guessing what `null` means. When calculating cost, accept only valid populated states; `NOT_REPORTED`, `REDACTED`, or `ERROR` cannot be silently turned into 0.
 
-Khi đưa ví dụ vào dự án Java, tách DataAvailability và MeasuredValue thành các file public top-level riêng; code block ghép chúng để minh họa mối quan hệ giữa enum và record.
+When placing this into a Java project, split `DataAvailability` and `MeasuredValue` into separate public top-level files; the snippet combines them to illustrate the relationship between the enum and record.
 
-## 9. Chuẩn hóa usage: phải biết semantics trước khi đổi tên field
+## 9. Normalizing Usage: Know the Semantics Before Renaming Fields
 
-Giả sử provider A trả prompt_tokens và completion_tokens; provider B trả inputTokenCount và outputTokenCount; provider C chỉ trả totalTokenCount.
+Suppose Provider A returns `prompt_tokens` and `completion_tokens`; Provider B returns `inputTokenCount` and `outputTokenCount`; Provider C returns only `totalTokenCount`.
 
-Không chỉ đổi tên key. Cần biết:
+Do not simply rename keys. You must know:
 
-- token nào đã bao gồm cached input;
-- reasoning tokens có nằm trong output hay tách riêng;
-- total có phải tổng input + output không;
-- usage có bao gồm tool call hay không;
-- dữ liệu là token model báo, tokenizer ước lượng hay số billing;
-- usage ở cấp request, batch, session hay từng item.
+- which token field already includes cached input;
+- whether reasoning tokens are inside output or separate;
+- whether `total` equals `input + output`;
+- whether usage covers tool-calling overhead;
+- whether the number is model-reported tokens, tokenizer estimates, or billing units;
+- whether usage is scoped to a request, batch, session, or individual item.
 
-Một mapping an toàn có thể:
+A safe mapping approach:
 
-| Provider field | Internal field | Điều kiện |
+| Provider Field | Internal Field | Condition |
 | --- | --- | --- |
-| prompt_tokens | input_tokens | Provider định nghĩa prompt tokens là input của request |
-| completion_tokens | output_tokens | Provider định nghĩa completion tokens là output |
-| total_tokens | total_tokens | Lưu đúng total, không cộng lại component |
-| inputTokenCount | input_tokens | Đã xác minh semantics và unit |
-| totalTokenCount | total_tokens | Không tự suy output nếu thiếu thông tin |
+| `prompt_tokens` | `input_tokens` | Provider defines prompt tokens as request input |
+| `completion_tokens` | `output_tokens` | Provider defines completion tokens as output |
+| `total_tokens` | `total_tokens` | Store total directly without re-summing components |
+| `inputTokenCount` | `input_tokens` | Verified semantics and unit |
+| `totalTokenCount` | `total_tokens` | Never infer output when split is missing |
 
-Nếu chỉ có total, normalized view phải ghi input_tokens = NOT_REPORTED, output_tokens = NOT_REPORTED, total_tokens = REPORTED. Không chia tổng theo tỷ lệ ước lượng rồi ghi như provider data.
+If only `total` is present, the normalized view must record `input_tokens = NOT_REPORTED`, `output_tokens = NOT_REPORTED`, `total_tokens = REPORTED`. Never split totals proportionally using estimates and store them as provider-reported data.
 
-### Ví dụ adapter mapping
+### Adapter Mapping Example
 
 ```java
 import java.math.BigDecimal;
@@ -398,125 +398,125 @@ public final class UsageNormalizer {
 }
 ```
 
-Ví dụ chỉ áp dụng cho metadata dạng số và field đã được xác minh. Không đưa nguyên JSON provider bất kỳ vào method này rồi giả định mọi key cùng đơn vị. Một adapter thật cần mapping theo provider, API version và operation; field không biết phải giữ là unknown hoặc bỏ qua có log phù hợp, không đoán.
+This example applies only to verified numeric metadata fields. Never feed arbitrary provider JSON into this method assuming every key shares the same unit. Real adapters require explicit mappings per provider, API version, and operation; keep unknown fields marked as unknown or skip them with appropriate logging rather than guessing.
 
-## 10. Khác biệt giữa modality: không chuẩn hóa mọi thứ thành token
+## 10. Differences Across Modalities: Do Not Normalize Everything into Tokens
 
-| Modality | Đơn vị volume có thể đo | Usage provider có thể trả | Billing basis có thể gặp |
+| Modality | Measurable Volume Units | Potential Provider Usage | Potential Billing Basis |
 | --- | --- | --- | --- |
-| Text/chat | Ký tự, input/output tokens | Input, output, total, cached, reasoning | USD/1M tokens, tier |
-| Embedding | Số input text, tokens, vector count, dimensions | Input tokens hoặc usage riêng | USD/1M tokens, request |
-| Image input | Số ảnh, pixel, byte, resolution tier | Image tokens hoặc image units | USD/ảnh, token, resolution tier |
-| Image generation | Số ảnh yêu cầu/trả, size, quality | Token/usage nếu provider hỗ trợ | USD/ảnh, quality tier, request |
-| STT | Audio seconds, bytes, sample rate | Audio tokens hoặc duration | USD/phút, giây, token |
-| TTS | Text chars/tokens, output audio seconds/bytes | Text/audio tokens nếu có | USD/ký tự, token, phút |
-| Video | Số frame, duration, resolution | Video/image/audio tokens nếu provider báo | Token, duration hoặc đơn vị riêng |
+| Text/chat | Characters, input/output tokens | Input, output, total, cached, reasoning | USD/1M tokens, tier |
+| Embedding | Input text count, tokens, vector count, dimensions | Input tokens or custom usage | USD/1M tokens, request |
+| Image input | Image count, pixels, bytes, resolution tier | Image tokens or image units | USD/image, token, resolution tier |
+| Image generation | Requested/returned image count, size, quality | Tokens/usage if supported by provider | USD/image, quality tier, request |
+| STT | Audio seconds, bytes, sample rate | Audio tokens or duration | USD/minute, second, token |
+| TTS | Text chars/tokens, output audio seconds/bytes | Text/audio tokens if present | USD/character, token, minute |
+| Video | Frame count, duration, resolution | Video/image/audio tokens if provider reports | Tokens, duration, or custom unit |
 
-Các đơn vị trong bảng là **những khả năng thường gặp**, không khẳng định mọi provider có đủ các field. Ví dụ một provider có thể tính ảnh theo image token nội bộ nhưng không expose image token trong response. Khi đó application không được tự chế một giá trị provider-reported.
+The units in this table represent **common possibilities**, not a claim that every provider populates all fields. For example, a provider may price images internally using image tokens without exposing image tokens in the response. In that case, the application must never fabricate a provider-reported value.
 
-### Cần giữ input và output riêng
+### Keep Input and Output Separate
 
-- input_audio_seconds khác output_audio_seconds.
-- input_images khác generated_images.
-- input_tokens khác output_tokens.
-- requested_images khác returned_images và persisted_images.
+- `input_audio_seconds` differs from `output_audio_seconds`.
+- `input_images` differs from `generated_images`.
+- `input_tokens` differs from `output_tokens`.
+- `requested_images` differs from `returned_images` and `persisted_images`.
 
-Không cộng các số khác đơn vị vào một metric usage_total. Chỉ tổng hợp sau khi quy đổi theo **billing rule đã xác minh**, hoặc tổng hợp chi phí tiền tệ cùng currency.
+Never sum values with different units into one `usage_total` metric. Aggregate only after converting under a **verified billing rule**, or sum monetary costs in a common currency.
 
-## 11. Khác biệt ở embedding: dimension và usage là hai loại dữ liệu
+## 11. Differences in Embeddings: Dimensions and Usage Are Two Distinct Data Types
 
-Với EmbeddingModel, các provider có thể khác nhau ở:
+Across `EmbeddingModel` providers, differences include:
 
-- model name, deployment alias và version;
-- vector dimension và khả năng yêu cầu dimensions;
-- task type hoặc chế độ document/query;
-- normalization, vector precision và output ordering;
-- usage metadata có hay không;
-- built-in observation có hay không.
+- model name, deployment alias, and version;
+- vector dimensions and support for configurable `dimensions`;
+- task type or document/query modes;
+- normalization, vector precision, and output ordering;
+- presence or absence of usage metadata;
+- presence or absence of built-in observations.
 
-Trong Spring AI 2.1.0, observability reference liệt kê built-in EmbeddingModel observation cho Mistral AI, Ollama và OpenAI. Tài liệu mô tả gen_ai.client.operation để đo thời gian method call, cùng gen_ai.client.token.usage khi có usage; dimension và usage là các trace attributes theo bảng high-cardinality.
+In Spring AI 2.1.0, the observability reference lists built-in `EmbeddingModel` observations for Mistral AI, Ollama, and OpenAI. Documentation specifies `gen_ai.client.operation` for method call duration alongside `gen_ai.client.token.usage` when usage is available; dimensions and usage are high-cardinality trace attributes.
 
-**Dimension không phải token count.** Một vector 1.024 chiều không có nghĩa input dùng 1.024 tokens. Nếu provider không trả dimensions trong trace, có thể đo trực tiếp float[].length ở application boundary. Nếu provider không trả usage, giữ NOT_REPORTED.
+**Dimensions are not token counts.** A 1,024-dimensional vector does not mean the input consumed 1,024 tokens. If the provider omits dimensions in traces, measure `float[].length` directly at the application boundary. If the provider omits usage, keep `NOT_REPORTED`.
 
-Khi đổi provider/model, phải kiểm cả dimension và embedding space. Hai model cùng 768 chiều không có bảo đảm vector tương thích ngữ nghĩa.
+When switching providers/models, check both dimensions and embedding space. Two models both outputting 768 dimensions carry no guarantee of semantic compatibility.
 
-## 12. Khác biệt ở image và audio: output metadata không đồng nhất
+## 12. Differences in Image and Audio: Non-Uniform Output Metadata
 
 ### ImageModel
 
-Một ImageResponse có thể chứa nhiều generation; ảnh có thể được trả dưới dạng URL hoặc Base64. Provider khác nhau ở options, format, size, style, số ảnh và metadata usage. Không được mặc định:
+An `ImageResponse` may contain multiple generations; images may be returned as URLs or Base64. Providers vary in options, formats, sizes, styles, image counts, and usage metadata. Never assume:
 
-- một model call = một ảnh;
-- URL luôn bền vững;
-- Base64 có nghĩa file đã hợp lệ;
-- mọi response đều có token usage;
-- requested image count bằng returned/persisted image count.
+- one model call = one image;
+- URLs remain valid permanently;
+- Base64 implies a valid file;
+- every response includes token usage;
+- requested image count equals returned/persisted image count.
 
-Tài liệu observability Spring AI 2.1.0 liệt kê OpenAI và Stability AI cho built-in ImageModel observation. Provider khác có API ImageModel không đồng nghĩa đã có cùng built-in observation.
+Spring AI 2.1.0 observability docs list OpenAI and Stability AI for built-in `ImageModel` observations. Other providers exposing `ImageModel` APIs do not automatically emit the same built-in observations.
 
-### Transcription và TTS
+### Transcription and TTS
 
-STT và TTS có output khác nhau: transcription trả text, TTS trả audio bytes hoặc stream. Provider có thể khác nhau về language options, codec, voice, timestamps, speaker labels, chunking và usage.
+STT and TTS produce distinct outputs: transcription returns text, while TTS returns audio bytes or streams. Providers vary across language options, codecs, voices, timestamps, speaker labels, chunking, and usage.
 
-Tài liệu Spring AI 2.1.0 liệt kê OpenAI và Google GenAI cho transcription observations; OpenAI, ElevenLabs và Google GenAI cho TTS observations. Dữ liệu audio và transcript không được export mặc định do có thể nhạy cảm. Không đọc lại Resource chỉ để đo metrics nếu stream có thể chỉ đọc một lần.
+Spring AI 2.1.0 docs list OpenAI and Google GenAI for transcription observations, and OpenAI, ElevenLabs, and Google GenAI for TTS observations. Audio payloads and transcripts are withheld from default exports due to sensitivity. Never re-read a `Resource` just to compute metrics if the stream is single-read.
 
-### Không ép response vào một schema làm mất ý nghĩa
+### Do Not Force Responses into a Lossy Schema
 
-Có thể có một envelope chung cho request, status và trace, nhưng payload riêng theo modality cần giữ semantics của nó. Không ép TTS bytes, image URL và embedding vector vào cùng một trường result rồi để downstream tự đoán loại dữ liệu.
+You may share a common envelope for request ID, status, and trace context, while keeping modality-specific payloads faithful to their semantics. Never jam TTS bytes, image URLs, and embedding vectors into one generic `result` field and leave downstream consumers guessing the payload type.
 
-## 13. Missingness trong observability: metric không xuất hiện có nhiều nguyên nhân
+## 13. Missingness in Observability: Many Reasons Why a Metric Fails to Appear
 
-Giả sử dashboard không thấy gen_ai.client.token.usage. Các giả thuyết:
+Suppose a dashboard shows no `gen_ai.client.token.usage`. Possible hypotheses:
 
-1. Provider không trả usage cho operation/model đó.
-2. Adapter chưa ánh xạ usage metadata vào observation.
-3. Provider/adapter chưa có built-in observation cho loại model.
-4. Request chưa hoàn thành hoặc bị hủy.
-5. Registry/exporter không nhận hoặc không xuất meter.
-6. Prometheus scrape chưa chạy hoặc query lọc nhãn sai.
-7. Dữ liệu bị loại theo policy hoặc sampling.
+1. The provider does not report usage for that operation/model.
+2. The adapter does not yet map usage metadata into observations.
+3. The provider/adapter lacks built-in observations for that model type.
+4. The request never completed or was cancelled.
+5. The registry/exporter does not accept or emit the meter.
+6. Prometheus has not scraped yet or the query filters on the wrong labels.
+7. Data was dropped by sampling or privacy policy.
 
-**Không kết luận provider không tiêu thụ token chỉ vì metric trống.**
+**Never conclude a provider consumes zero tokens simply because a metric is empty.**
 
-Với gen_ai.client.operation, cần phân biệt built-in model observation với HTTP client observation. Một HTTP span có thể xuất hiện mà không có GenAI model span; ngược lại, model observation có thể xuất hiện mà response usage không có. Mỗi tín hiệu trả lời một câu hỏi khác nhau.
+For `gen_ai.client.operation`, separate built-in model observations from HTTP client observations. An HTTP span may appear without a GenAI model span; conversely, a model observation may appear while response usage is absent. Each signal answers a different question.
 
-### Ma trận điều tra
+### Investigation Matrix
 
-| Quan sát | Khả năng | Kiểm tra tiếp |
+| Observation | Possibility | Next Check |
 | --- | --- | --- |
-| API call thành công, không có GenAI span | Adapter chưa instrumented hoặc registry context bị mất | Version, bean, ObservationRegistry |
-| Có GenAI span, không có token usage | Provider không báo usage hoặc mapping thiếu | Response metadata/provider docs |
-| Có HTTP span, không có GenAI span | HTTP instrumentation hoạt động độc lập | Model-level instrumentation |
-| Có token metadata trong response, không có counter | Observation handler/exporter chưa ghi | Registry, meter filter, exporter |
-| Không có cả HTTP và GenAI span | Request chưa chạy hoặc tracing chưa cấu hình | Log request, sampling, exporter |
-| Có metric nhưng dashboard rỗng | Query label/filter hoặc scrape issue | Raw Prometheus series |
+| API call succeeds, no GenAI span | Uninstrumented adapter or lost registry context | Version, bean wiring, `ObservationRegistry` |
+| GenAI span present, no token usage | Provider omits usage or mapping missing | Response metadata / provider docs |
+| HTTP span present, no GenAI span | HTTP instrumentation runs independently | Model-level instrumentation |
+| Token metadata in response, no counter | Observation handler/exporter not recording | Registry, meter filters, exporter |
+| Neither HTTP nor GenAI span | Request never ran or tracing unconfigured | Request logs, sampling, exporter |
+| Metric exists, dashboard blank | Query label/filter mismatch or scrape failure | Raw Prometheus series |
 
-## 14. Kiểm tra response trước khi chuẩn hóa
+## 14. Inspecting Responses Before Normalization
 
-Một response cần được kiểm tra theo thứ tự:
+Inspect a response in sequence:
 
-1. **Operation:** response thuộc loại model nào?
-2. **Provider/model identity:** provider, model/deployment và API version có xác định được không?
-3. **Execution status:** thành công, lỗi, refusal, cancel hay partial?
-4. **Output presence:** có output hợp lệ theo hợp đồng không?
-5. **Usage:** field nào được provider báo, unit gì, cấp request hay item?
-6. **Metadata completeness:** field nào thiếu, bị redacted hoặc không hỗ trợ?
-7. **Provenance:** dữ liệu đến từ response, app measurement, estimate hay billing export?
-8. **Timestamp:** dữ liệu thuộc request/attempt nào và có còn mới không?
+1. **Operation:** which model category does the response belong to?
+2. **Provider/model identity:** are provider, model/deployment, and API version identifiable?
+3. **Execution status:** success, error, refusal, cancelled, or partial?
+4. **Output presence:** is valid output present per contract?
+5. **Usage:** which fields did the provider report, in what unit, and at request or item scope?
+6. **Metadata completeness:** which fields are missing, redacted, or unsupported?
+7. **Provenance:** did data come from response, app measurement, estimate, or billing export?
+8. **Timestamp:** which request/attempt does it belong to and is it still fresh?
 
-Ví dụ response transcription có transcript rỗng:
+Example of a transcription response with an empty transcript:
 
-- Model call có thể hoàn thành thành công ở cấp HTTP.
-- transcript = EMPTY ở cấp nghiệp vụ.
-- Token usage có thể NOT_REPORTED.
-- Duration audio đầu vào có thể REPORTED từ decoder của ứng dụng.
-- Không nên đánh dấu toàn bộ event là SUCCESS nếu business contract yêu cầu transcript không rỗng.
+- The model call may succeed at the HTTP layer.
+- `transcript = EMPTY` at the business layer.
+- Token usage may be `NOT_REPORTED`.
+- Input audio duration may be `REPORTED` from the application's decoder.
+- Do not mark the overall event `SUCCESS` if the business contract requires a non-empty transcript.
 
-Tương tự, một ImageModel call có thể trả hai generation, nhưng chỉ một ảnh tải thành công. Cần trạng thái riêng cho model response và artifact persistence.
+Similarly, an `ImageModel` call may return two generations while only one image downloads cleanly. Track separate statuses for model response and artifact persistence.
 
-## 15. Java: kiểm tra dữ liệu thiếu theo trạng thái
+## 15. Java: Testing Missing Data by Status
 
-Có thể viết test để ngăn code downstream coi unknown là zero:
+Write tests preventing downstream code from treating unknown as zero:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -557,38 +557,38 @@ class MeasuredValueTest {
 }
 ```
 
-Các test trên kiểm tra **mô hình dữ liệu nội bộ**, không gọi provider. Có thể bổ sung test cho NOT_SUPPORTED, REDACTED, ERROR, PENDING và STALE, đồng thời xác nhận cost calculator chỉ nhận trạng thái hợp lệ.
+These tests verify the **internal data model** without calling a provider. Add tests for `NOT_SUPPORTED`, `REDACTED`, `ERROR`, `PENDING`, and `STALE`, and assert the cost calculator accepts only valid populated states.
 
-Với Java, mỗi public top-level class/record/enum nên đặt trong file riêng khi đưa code vào dự án. Các đoạn trong bài ghép nhiều kiểu để giải thích quan hệ giữa chúng.
+In Java projects, place each public top-level class/record/enum in its own file. The examples combine multiple types to highlight their relationships.
 
-## 16. Kiểm thử khác biệt giữa provider bằng contract tests
+## 16. Testing Provider Differences with Contract Tests
 
-Một contract test nên kiểm tra điều mà ứng dụng **thực sự phụ thuộc**, không cố ép mọi provider trả cùng một JSON.
+A contract test should assert what the application **actually depends on**, rather than forcing every provider to emit identical JSON.
 
-Ví dụ contract chung cho embedding:
+Example shared contract for embeddings:
 
-- Với một input hợp lệ, có output vector.
-- Vector không rỗng và các phần tử hữu hạn.
-- Dimension phù hợp profile/index.
-- Nếu provider hỗ trợ response index, index không trùng và đúng phạm vi.
-- Nếu provider không hỗ trợ field usage, trạng thái phải là NOT_SUPPORTED hoặc NOT_REPORTED theo đúng capability; không bịa giá trị.
-- Nếu model identity không có trong response, profile cấu hình phải được lưu riêng với provenance là configured, không giả là response-reported.
+- For a valid input, a vector output is returned.
+- Vectors are non-empty and contain finite values.
+- Dimensions match the profile/index.
+- If the provider returns response indices, indices are unique and within range.
+- If the provider lacks usage fields, status is `NOT_SUPPORTED` or `NOT_REPORTED` per capability; never fabricated.
+- If model identity is absent from the response, store the configured profile separately with provenance `configured` instead of pretending it was response-reported.
 
-Contract cho audio:
+Contract for audio:
 
-- STT trả transcript theo định dạng mà ứng dụng chấp nhận hoặc trạng thái EMPTY.
-- TTS trả bytes/stream có thể kiểm tra MIME/codec.
-- Streaming contract xác định subscription, chunk, complete, error và cancel.
-- Usage/duration được lưu với đúng unit và nguồn.
+- STT returns a transcript in an accepted format or status `EMPTY`.
+- TTS returns bytes/streams verifiable for MIME/codec.
+- Streaming contracts cover subscription, chunking, completion, errors, and cancellation.
+- Usage/duration are stored with exact units and sources.
 
-Contract cho image:
+Contract for images:
 
-- Kiểm số generation trả về.
-- Kiểm URL/Base64 và bước tải/giải mã thực tế.
-- Tách requested, returned, validated và persisted images.
-- Kiểm options size/quality có được provider áp dụng hay không.
+- Verify returned generation count.
+- Verify URL/Base64 handling and actual download/decode steps.
+- Separate requested, returned, validated, and persisted image counts.
+- Verify whether size/quality options were honored by the provider.
 
-### Bảng kết quả test theo provider
+### Test Results Table Across Providers
 
 | Test | Provider A | Provider B | Provider C |
 | --- | --- | --- | --- |
@@ -600,74 +600,74 @@ Contract cho image:
 | App-level fallback timer | PASS | PASS | PASS |
 | Billing reconciliation | MATCHED | PENDING | N/A |
 
-Bảng là **ví dụ minh họa**, không phải kết quả của ba provider cụ thể. DIFFERENT_CHUNKING không nhất thiết là lỗi; nếu ứng dụng chỉ yêu cầu concatenated transcript, adapter có thể chuẩn hóa output nhưng phải giữ metadata chunk nếu nghiệp vụ cần timestamp hoặc speaker.
+This table is **an illustrative example**, not test results from three specific providers. `DIFFERENT_CHUNKING` is not necessarily a bug; if the app only requires a concatenated transcript, the adapter can normalize outputs while preserving chunk metadata if timestamps or speaker labels are needed.
 
-## 17. Fallback giữa provider phải dựa trên capability và dữ liệu
+## 17. Cross-Provider Fallback Must Be Driven by Capabilities and Data
 
-Fallback không đơn giản là “provider A lỗi thì gọi B”. Cần xem:
+Fallback is not simply "if Provider A fails, call B." Check:
 
-- Provider B có hỗ trợ modality/operation không?
-- B có nhận cùng input format và options không?
-- Model B có cùng semantics output không?
-- Usage/billing có được đo không?
-- Có giới hạn dữ liệu, region hoặc quyền riêng tư nào không?
-- Kết quả B có đạt quality threshold tương đương không?
+- Does Provider B support the modality/operation?
+- Does B accept the same input formats and options?
+- Does Model B share output semantics?
+- Are usage/billing measurable?
+- Are there data residency, region, or privacy constraints?
+- Does B meet the equivalent quality threshold?
 
-Ví dụ: STT provider A hỗ trợ speaker diarization nhưng B không hỗ trợ. Nếu ứng dụng chuyển sang B mà không báo, output vẫn có transcript nhưng mất speaker labels. Đó là **capability degradation** cần được ghi nhận.
+Example: STT Provider A supports speaker diarization while B does not. If the application switches silently to B, outputs still contain transcripts yet lose speaker labels. That is **capability degradation** and must be recorded.
 
-Một fallback policy có thể phân loại:
+A fallback policy can classify scenarios:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 | --- | --- |
-| Timeout/quota tạm thời và B tương thích | Có thể fallback theo retry policy |
-| Input format không được B hỗ trợ | Chuyển đổi có kiểm soát hoặc trả lỗi rõ |
-| B thiếu capability bắt buộc | Không fallback âm thầm |
-| Usage của B không có | Cho phép nếu policy chấp nhận, cost status là UNKNOWN/UNAVAILABLE |
-| B chất lượng dưới ngưỡng benchmark | Không dùng cho tác vụ quan trọng |
-| Lỗi xác thực/permission | Không thử provider khác bằng credential không được phép |
+| Transient timeout/quota and B is compatible | Allow fallback per retry policy |
+| Input format unsupported by B | Controlled conversion or return explicit error |
+| B lacks a required capability | Never fail over silently |
+| Usage from B is unavailable | Allow if policy permits; cost status is `UNKNOWN`/`UNAVAILABLE` |
+| B falls below benchmark quality threshold | Block for critical workflows |
+| Authentication/permission error | Never fail over to another provider with unauthorized credentials |
 
-Khi fallback, tạo một provider call event mới và liên kết cùng logical request. Không ghi đè provider A bằng B; phải giữ attempt, provider, model và cost riêng.
+During fallback, record a new provider call event linked to the same logical request. Never overwrite Provider A's record with B; keep separate attempts, providers, models, and costs.
 
-## 18. Chuẩn hóa lỗi nhưng giữ nguyên nguyên nhân
+## 18. Normalize Errors While Preserving Root Causes
 
-Provider có thể trả HTTP 400, 401, 429, 500; adapter có thể chuyển thành exception khác nhau. Ứng dụng cần một taxonomy chung nhưng vẫn giữ nguyên cause và provider status.
+Providers may return HTTP 400, 401, 429, or 500; adapters may throw different exceptions. The application needs a unified taxonomy while keeping the original cause and provider status.
 
-| Internal error class | Ý nghĩa | Hành động thường gặp |
+| Internal Error Class | Meaning | Typical Action |
 | --- | --- | --- |
-| INVALID_REQUEST | Input/options sai | Không retry mù |
-| UNAUTHENTICATED | Credential thiếu/sai | Sửa cấu hình |
-| FORBIDDEN | Không có quyền | Không fallback trái policy |
-| RATE_LIMITED | Vượt quota/rate | Backoff có giới hạn |
-| TIMEOUT | Hết thời gian chờ | Kiểm tra request có thể đã được provider nhận |
-| PROVIDER_UNAVAILABLE | Provider lỗi/tạm ngừng | Retry/fallback nếu an toàn |
-| UNSUPPORTED_CAPABILITY | Model không hỗ trợ option/operation | Chọn model khác hoặc báo rõ |
-| INVALID_RESPONSE | Response thiếu/sai schema | Ghi raw metadata có kiểm soát và điều tra |
-| SAFETY_REFUSAL | Provider từ chối theo safety policy | Không coi là lỗi hạ tầng |
-| CANCELLED | Client/stream hủy | Ghi cancel riêng |
+| `INVALID_REQUEST` | Invalid input/options | Do not blindly retry |
+| `UNAUTHENTICATED` | Missing/invalid credentials | Fix configuration |
+| `FORBIDDEN` | Insufficient permissions | Never fail over against policy |
+| `RATE_LIMITED` | Quota/rate exceeded | Bounded backoff |
+| `TIMEOUT` | Wait timed out | Check whether provider may have processed the request |
+| `PROVIDER_UNAVAILABLE` | Provider outage/error | Safe retry/fallback |
+| `UNSUPPORTED_CAPABILITY` | Model lacks option/operation | Select another model or report clearly |
+| `INVALID_RESPONSE` | Missing/malformed response schema | Log controlled raw metadata and investigate |
+| `SAFETY_REFUSAL` | Provider refused per safety policy | Do not classify as infrastructure failure |
+| `CANCELLED` | Client/stream cancelled | Record cancellation separately |
 
-Không mất providerStatusCode, providerErrorCode, requestId và cause khi chuẩn hóa. Một RATE_LIMITED từ provider có thể cần xử lý khác nhau theo retry-after hoặc quota scope.
+Never discard `providerStatusCode`, `providerErrorCode`, `requestId`, or `cause` during normalization. A `RATE_LIMITED` error may require different handling depending on `Retry-After` headers or quota scope.
 
-## 19. Observability: built-in metrics và application metrics có phạm vi khác nhau
+## 19. Observability: Built-in Metrics and Application Metrics Have Different Scopes
 
-Spring AI 2.1.0 cung cấp model observations trong phạm vi provider được hỗ trợ. Với model call, các tín hiệu phổ biến gồm:
+Spring AI 2.1.0 provides model observations across supported providers. Typical model-call signals include:
 
-- gen_ai.client.operation: thời gian method call và trace context.
-- gen_ai.client.token.usage: số token input/output theo dữ liệu model/provider cung cấp, khi có.
-- Các low-cardinality keys như operation, provider và request model.
-- High-cardinality keys như usage, dimensions, response ID hoặc options được lưu ở trace theo quy định.
+- `gen_ai.client.operation`: method call duration and trace context.
+- `gen_ai.client.token.usage`: input/output token counts reported by the model/provider, when available.
+- Low-cardinality keys such as operation, provider, and requested model.
+- High-cardinality keys such as usage, dimensions, response ID, or options attached to traces per spec.
 
-Ứng dụng vẫn cần metric riêng để đo:
+The application still needs custom metrics to measure:
 
-- tỷ lệ trường usage có mặt;
-- số trường bị redacted hoặc unsupported;
-- số response invalid/empty;
-- số lần fallback và capability degradation;
-- số artifact thực sự lưu;
-- usage estimate và cost reconciliation delta.
+- fraction of calls where usage fields are present;
+- counts of redacted or unsupported fields;
+- counts of invalid/empty responses;
+- fallback and capability degradation counts;
+- counts of actually persisted artifacts;
+- estimated usage and cost reconciliation deltas.
 
-### Metric coverage
+### Coverage Metrics
 
-Ví dụ định nghĩa:
+Example definitions:
 
 ```text
 usage_coverage =
@@ -683,66 +683,66 @@ artifact_success_rate =
     / requested artifacts
 ```
 
-Các tỷ lệ này cần **mẫu số rõ ràng**. Nếu usage không được provider hỗ trợ, không nên đưa call đó vào mẫu số usage_coverage theo cách làm coverage trông thấp giả tạo; có thể báo riêng supported_usage_calls và unsupported_usage_calls.
+These ratios require **explicit denominators**. If usage is unsupported by a provider, exclude those calls from the `usage_coverage` denominator so coverage does not look artificially low; report `supported_usage_calls` and `unsupported_usage_calls` separately.
 
 ### Cardinality
 
-Không đưa prompt, transcript, image URL, audio filename, user ID, request ID hoặc provider error message tùy ý vào Prometheus tags. Các trường này có thể nhạy cảm hoặc có cardinality cao. Dùng trace/log có kiểm soát để điều tra request cụ thể.
+Never put prompts, transcripts, image URLs, audio filenames, user IDs, request IDs, or arbitrary provider error messages into Prometheus tags. These fields can be sensitive or high-cardinality. Use access-controlled traces/logs to investigate individual requests.
 
-## 20. Playbook kiểm tra dữ liệu thiếu và provider drift
+## 20. Playbook for Investigating Missing Data and Provider Drift
 
-Khi dashboard hoặc ứng dụng bắt đầu có dữ liệu khác trước:
+When dashboards or applications begin showing unexpected changes:
 
-1. **Chốt phiên bản:** Spring AI BOM, Spring Boot, provider starter, SDK, API version, model ID/deployment.
-2. **Xác định operation:** chat, embedding, image, transcription, TTS hoặc vector store.
-3. **Kiểm capability:** provider/model có hỗ trợ operation, option, streaming và usage field không?
-4. **Kiểm cấu hình thực:** option nào được gửi, option nào default hoặc bị adapter bỏ qua?
-5. **Kiểm response metadata:** field vắng, null, zero, empty hay redacted?
-6. **Kiểm provenance:** provider-reported, application-measured, locally estimated hay billing export?
-7. **Kiểm instrumentation:** built-in observation có hỗ trợ implementation này không; registry/exporter có nhận không?
-8. **Kiểm semantics:** unit, input/output direction, batch/request scope và total/component có bị nhầm?
-9. **Kiểm quality:** response có hợp lệ và đạt tiêu chí nghiệp vụ không?
-10. **Kiểm cost:** price version, billing basis, retry và invoice reconciliation.
-11. **Replay fixture:** chạy cùng input trên provider/version cũ và mới, so output và metadata.
-12. **Ghi drift:** cập nhật capability profile và contract test; không sửa lịch sử để che thay đổi.
+1. **Pin versions:** Spring AI BOM, Spring Boot, provider starter, SDK, API version, model ID/deployment.
+2. **Identify operation:** chat, embedding, image, transcription, TTS, or vector store.
+3. **Check capabilities:** does the provider/model support the operation, options, streaming, and usage fields?
+4. **Check effective configuration:** which options were sent, defaulted, or ignored by the adapter?
+5. **Inspect response metadata:** is the field absent, null, zero, empty, or redacted?
+6. **Verify provenance:** provider-reported, application-measured, locally estimated, or billing export?
+7. **Check instrumentation:** do built-in observations support this implementation; are registry/exporters receiving it?
+8. **Verify semantics:** are units, input/output direction, batch/request scope, or total/component splits confused?
+9. **Check quality:** is the response valid and meeting business criteria?
+10. **Check cost:** pricing version, billing basis, retries, and invoice reconciliation.
+11. **Replay fixtures:** run identical inputs against old and new providers/versions and compare outputs and metadata.
+12. **Record drift:** update capability profiles and contract tests; never alter history to conceal changes.
 
-### Ví dụ điều tra
+### Investigation Example
 
-Sau khi chuyển embedding từ OpenAI sang một implementation khác, dashboard không còn gen_ai.client.token.usage:
+After switching embeddings from OpenAI to another implementation, the dashboard stops showing `gen_ai.client.token.usage`:
 
-- Không kết luận model mới không tính token.
-- Xác nhận implementation mới có built-in embedding observation theo bảng Spring AI 2.1.0 không.
-- Kiểm response metadata có usage không.
-- Nếu usage có trong response nhưng counter không xuất hiện, kiểm adapter/ObservationRegistry.
-- Nếu provider không báo usage, đánh dấu NOT_REPORTED hoặc NOT_SUPPORTED, dùng billing export khi cần đối soát.
-- Vẫn có thể đo model call latency bằng app Timer, nhưng không đặt tên metric đó như built-in gen_ai.client.operation nếu semantics khác.
+- Do not conclude the new model uses zero tokens.
+- Verify whether the new implementation has built-in embedding observations in the Spring AI 2.1.0 table.
+- Inspect response metadata for usage.
+- If usage is present in the response yet the counter is missing, check the adapter/`ObservationRegistry`.
+- If the provider omits usage, mark `NOT_REPORTED` or `NOT_SUPPORTED`, and rely on billing exports for reconciliation.
+- You can still time model calls with an app `Timer`, but do not name that metric identically to built-in `gen_ai.client.operation` if semantics differ.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-1. **Missing vs zero:** provider không trả output_tokens. Bạn nên lưu 0, null hay trạng thái nào? Vì sao?
-2. **Provider capability:** một model có API transcription nhưng không có built-in observation. Hãy phân biệt API support và instrumentation support.
-3. **Usage total:** provider trả total_tokens=1.200 nhưng không có input/output split. Những kết luận nào hợp lệ và không hợp lệ?
-4. **Image:** model trả URL nhưng không có image usage. Hãy nêu các metric ứng dụng có thể đo và dữ liệu billing cần đối chiếu.
-5. **Audio:** STT provider A trả transcript chunks, provider B trả một transcript hoàn chỉnh. Adapter nên chuẩn hóa phần nào và giữ phần nào?
-6. **Embedding:** model B trả vector 768 chiều, index yêu cầu 1.024. Vì sao không nên padding số 0 để tiếp tục?
-7. **Redaction:** transcript không xuất hiện trong trace do policy. Vì sao không nên coi đó là lỗi instrumentation?
-8. **Fallback:** provider A có diarization, provider B không. Thiết kế policy để fallback không âm thầm làm mất speaker labels.
-9. **Cost:** provider báo 800 audio seconds nhưng bảng giá dùng phút làm tròn lên. Nêu phép quy đổi và nơi lưu rounding rule.
-10. **Contract test:** viết ba assertion bảo đảm provider adapter không biến NOT_REPORTED thành REPORTED_ZERO.
-11. **Observability:** có HTTP span nhưng không có gen_ai.client.operation. Liệt kê các nguyên nhân cần kiểm tra.
-12. **Provider drift:** sau nâng cấp SDK, usage coverage giảm từ 95% xuống 60%. Thiết kế playbook điều tra.
-13. **Cardinality:** vì sao không đưa response ID và prompt vào Prometheus labels?
-14. **Version matrix:** lập bảng version × provider × model × operation × capability × observation × usage status cho hệ thống của bạn.
+1. **Missing vs. zero:** a provider omits `output_tokens`. Should you store `0`, `null`, or a specific status? Why?
+2. **Provider capability:** a model exposes a transcription API without built-in observations. Distinguish API support from instrumentation support.
+3. **Usage totals:** a provider returns `total_tokens=1,200` with no input/output split. Which conclusions are valid and which are invalid?
+4. **Images:** a model returns URLs without image usage. List application metrics you can capture and billing data to reconcile against.
+5. **Audio:** STT Provider A returns transcript chunks while Provider B returns one complete transcript. What should the adapter normalize and what should it preserve?
+6. **Embeddings:** Model B returns 768-dimensional vectors while the index expects 1,024. Why shouldn't you zero-pad to continue?
+7. **Redaction:** transcripts are absent from traces due to policy. Why shouldn't that be treated as an instrumentation failure?
+8. **Fallback:** Provider A supports diarization while Provider B does not. Design a policy so fallback never silently drops speaker labels.
+9. **Cost:** a provider reports 800 audio seconds while its price sheet bills rounded-up minutes. Show the conversion and where to store the rounding rule.
+10. **Contract tests:** write three assertions ensuring a provider adapter never turns `NOT_REPORTED` into `REPORTED_ZERO`.
+11. **Observability:** HTTP spans appear without `gen_ai.client.operation`. List causes to investigate.
+12. **Provider drift:** after an SDK upgrade, usage coverage drops from 95% to 60%. Design an investigation playbook.
+13. **Cardinality:** why must response IDs and prompts never become Prometheus labels?
+14. **Version matrix:** build a table of version × provider × model × operation × capability × observation × usage status for your system.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): phạm vi provider được hỗ trợ cho EmbeddingModel, ImageModel, TTS và Transcription; observation, usage, cardinality và bảo vệ dữ liệu.
-- [Spring AI – Model APIs](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/models/index.html): shared interfaces và provider-specific options; trang snapshot có thể thay đổi so với stable release.
-- [Spring AI 2.1.0 – Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): shared TTS API và provider implementations.
-- [Spring AI 2.1.x – Transcription API](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/models/audio/transcription.html): TranscriptionModel, response metadata và provider-specific options; cần đối chiếu stable release đang dùng.
-- [Spring AI – Choosing a Model Provider](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/get-started/choose-provider.html): hosted/local provider, switching và provider-specific options.
-- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, registry, tags và histogram.
-- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): distributed tracing, sampling và exporter.
-- [OpenTelemetry – Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): ngữ nghĩa thuộc tính và operation GenAI.
+- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): supported provider scopes for `EmbeddingModel`, `ImageModel`, TTS, and Transcription; observations, usage, cardinality, and data protection.
+- [Spring AI – Model APIs](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/models/index.html): shared interfaces and provider-specific options; snapshot pages may change relative to stable releases.
+- [Spring AI 2.1.0 – Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): shared TTS API and provider implementations.
+- [Spring AI 2.1.x – Transcription API](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/models/audio/transcription.html): `TranscriptionModel`, response metadata, and provider-specific options; cross-check against your active stable release.
+- [Spring AI – Choosing a Model Provider](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/get-started/choose-provider.html): hosted/local providers, switching, and provider-specific options.
+- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, registries, tags, and histograms.
+- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): distributed tracing, sampling, and exporters.
+- [OpenTelemetry – Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): semantics of GenAI attributes and operations.
 
-> **Lưu ý phiên bản:** Bảng built-in observability trong bài lấy từ Spring AI 2.1.0 stable. Một số trang API provider tham khảo nhánh 2.1-SNAPSHOT để minh họa rằng capability có thể thay đổi; không dùng snapshot làm hợp đồng cho stable release. Khi triển khai, kiểm tra đúng BOM, provider adapter, model/deployment và runtime telemetry. Các provider matrix mở rộng, schema chuẩn hóa, metric ứng dụng và ví dụ test là thiết kế minh họa, chưa phải kết quả integration test trên dự án.
+> **Version Note:** The built-in observability table in this lesson comes from Spring AI 2.1.0 stable. Several provider API links reference the 2.1-SNAPSHOT branch to illustrate that capabilities evolve; do not treat snapshots as contracts for stable releases. In production, verify the exact BOM, provider adapter, model/deployment, and runtime telemetry. Extended provider matrices, normalized schemas, app metrics, and test examples are illustrative designs, not results of executed project integration tests.

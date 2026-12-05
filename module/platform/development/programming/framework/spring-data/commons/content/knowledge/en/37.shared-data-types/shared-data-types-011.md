@@ -1,10 +1,10 @@
-# Serialization, chuyển đổi đơn vị và tương thích dữ liệu đầu vào
+# Serialization, unit conversion, and input data compatibility
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Kiểu dữ liệu dùng chung** của module **Spring Data Commons**, những kiểu như Range, Distance, Point, Vector hoặc Score giúp biểu diễn dữ liệu có ngữ nghĩa. Khi chúng đi qua HTTP, message queue, file hoặc một store, ứng dụng phải quyết định cách mã hóa và khôi phục ngữ nghĩa đó.
+In the **Shared Data Types** chapter of the **Spring Data Commons** module, types such as Range, Distance, Point, Vector, or Score help represent data with semantics. When they cross HTTP, message queues, files, or a store, the application must decide how to encode and restore those semantics.
 
-Một giá trị số đứng riêng không đủ cho mọi trường hợp:
+A standalone numeric value is not enough for every case:
 
 ~~~text
 distance = 1500
@@ -12,77 +12,77 @@ timestamp = 1795568400
 score = 0.9
 ~~~
 
-Các câu hỏi còn thiếu là: đơn vị gì, mốc thời gian theo cách biểu diễn nào, điểm thuộc function nào, và bên nhận sẽ diễn giải ra sao?
+The missing questions are: what unit, which representation is the timestamp in, which function produced the score, and how will the receiver interpret them?
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Tách hợp đồng dữ liệu bên ngoài khỏi implementation Java.
-- Giữ giá trị cùng đơn vị hoặc metadata cần thiết.
-- Chuẩn hóa đơn vị trước khi so sánh và xây truy vấn.
-- Giữ chính xác biên đóng/mở của Range.
-- Phân biệt JSON conversion, query-parameter conversion và store conversion.
-- Thiết kế tương thích đầu vào có chủ đích.
-- Kiểm tra round-trip theo ý nghĩa dữ liệu thay vì chỉ so chuỗi.
+- Separate external data contracts from Java implementations.
+- Keep values paired with their required units or metadata.
+- Normalize units before comparing and building queries.
+- Preserve exact inclusive/exclusive bounds of Range.
+- Distinguish JSON conversion, query-parameter conversion, and store conversion.
+- Design intentional input compatibility.
+- Test round-trips by data meaning rather than just comparing strings.
 
-Ví dụ Java dùng Java 17 trở lên. Các đoạn Jackson nói rõ nhánh Jackson 2; nếu dự án dùng nhánh API khác, cần dùng cấu hình tương ứng. Việc có kiểu dữ liệu trong Commons không bảo đảm mọi serializer hoặc store tự hỗ trợ kiểu đó theo cùng một cách.
+The Java examples use Java 17 or later. The Jackson snippets explicitly target the Jackson 2 branch; if a project uses a different API branch, use the corresponding configuration. Having a data type in Commons does not guarantee every serializer or store supports that type automatically in the same way.
 
-## 2. Bốn bước khác nhau thường bị gọi chung là conversion
+## 2. Four distinct steps often lumped together as conversion
 
 ~~~text
-Dữ liệu bên ngoài
+External data
         |
         v
-Đọc cấu trúc và kiểu cú pháp
+Parse structure and syntactic types
         |
         v
-Chuẩn hóa đơn vị, thời gian và quy ước
+Normalize units, time, and conventions
         |
         v
-Kiểm tra miền và hợp đồng
+Validate domain and contract
         |
         v
-Kiểu dùng trong nghiệp vụ/truy vấn
+Types used in business logic / queries
         |
         v
-Adapter của store
+Store adapter
 ~~~
 
-Phân biệt các bước:
+Distinguishing the steps:
 
-| Bước | Ví dụ | Câu hỏi chính |
+| Step | Example | Key question |
 | --- | --- | --- |
-| Deserialize | Đọc JSON value và unit vào DTO | Tài liệu có đúng cấu trúc/kiểu không |
-| Normalize | Chuyển 1.5 km thành 1500 m | Giá trị có cùng ý nghĩa sau chuyển đổi không |
-| Validate | Bán kính không âm và không vượt giới hạn | Đầu vào có được phép không |
-| Store conversion | Ghi kiểu ứng dụng sang biểu diễn database | Mô-đun/driver lưu và đọc thế nào |
-| Serialize response | Tạo JSON theo schema công khai | Client có nhận đủ ngữ nghĩa không |
+| Deserialize | Read JSON value and unit into DTO | Does the payload have valid structure and types? |
+| Normalize | Convert 1.5 km to 1500 m | Does the value retain the same meaning after conversion? |
+| Validate | Radius is non-negative and within limits | Is the input allowed? |
+| Store conversion | Write application type to database representation | How does the module/driver persist and read it? |
+| Serialize response | Produce JSON per public schema | Does the client receive sufficient semantics? |
 
-Một bước deserialize thành công không chứng minh đầu vào hợp lệ về nghiệp vụ.
+A successful deserialization step does not prove the input is valid under business rules.
 
-Ngược lại, một object Java hợp lệ chưa chứng minh serializer sẽ tạo đúng schema mà client đang dùng.
+Conversely, a valid Java object does not prove the serializer will produce the exact schema expected by the client.
 
-## 3. Serializable không phải một hợp đồng JSON
+## 3. Serializable is not a JSON contract
 
-Một số kiểu thư viện triển khai java.io.Serializable. Điều đó không tự quy định:
+Some library types implement java.io.Serializable. That does not automatically define:
 
-- Tên field JSON.
-- Cách biểu diễn enum hoặc metric.
-- Format ngày giờ.
-- Đơn vị của giá trị số.
-- Khả năng deserialize bằng constructor/factory.
-- Tính tương thích của schema với client cũ.
+- JSON field names.
+- How enums or metrics are represented.
+- Date-time formats.
+- Units of numeric values.
+- Deserializability via constructors/factories.
+- Schema compatibility with older clients.
 
-Không suy ra `ObjectMapper` sẽ khôi phục được một kiểu chỉ vì nó serialize được các getter của kiểu đó.
+Do not assume `ObjectMapper` can reconstruct a type simply because it can serialize that type's getters.
 
-Tương tự, `toString()` chủ yếu phục vụ biểu diễn dạng chuỗi của object; không dùng output đó làm định dạng lưu trữ lâu dài nếu API không công bố một hợp đồng parse ổn định.
+Similarly, `toString()` primarily serves as a string representation of an object; do not use its output as a long-term storage format if the API does not publish a stable parsing contract.
 
-Đối với dữ liệu trao đổi bên ngoài, một DTO do ứng dụng sở hữu thường giúp quyết định rõ thông tin nào được công bố và cách thay đổi về sau.
+For external data exchange, an application-owned DTO usually makes it explicit what information is exposed and how it evolves over time.
 
-Native Java serialization cũng là một cơ chế khác với JSON. Nó không phải lựa chọn mặc định để nhận object từ HTTP chỉ vì một lớp có marker Serializable.
+Native Java serialization is also a separate mechanism from JSON. It is not a default choice for accepting objects over HTTP just because a class carries the Serializable marker.
 
-## 4. Chọn schema công khai giữ đủ ngữ nghĩa
+## 4. Choose a public schema preserving sufficient semantics
 
-Thay vì chỉ công bố:
+Instead of exposing only:
 
 ~~~json
 {
@@ -90,7 +90,7 @@ Thay vì chỉ công bố:
 }
 ~~~
 
-một hợp đồng rõ ràng hơn là:
+a clearer contract is:
 
 ~~~json
 {
@@ -110,31 +110,31 @@ public record DistancePayload(BigDecimal value, String unit) {
 }
 ~~~
 
-Tên `m` và `km` trong bài là quy ước công khai của ứng dụng. Không yêu cầu client gửi tên enum Java đầy đủ chỉ vì server dùng một enum bên trong.
+The names `m` and `km` in this article are public application conventions. Do not force clients to send full Java enum names simply because the server uses an enum internally.
 
-Các quyết định schema cần được viết ra:
+Schema decisions should be written down:
 
-| Quy tắc | Lựa chọn minh họa |
+| Rule | Illustrative choice |
 | --- | --- |
-| Unit được nhận | m hoặc km |
-| Có cho bỏ unit không | Không |
-| Có nhận chữ hoa/khoảng trắng không | Không trong ví dụ strict |
-| Giá trị âm | Từ chối |
-| Bán kính tối đa | 200.000 m theo policy ví dụ |
-| Đơn vị chuẩn hóa | m |
-| Đơn vị trả ra | m |
+| Accepted units | m or km |
+| Is omitting unit allowed? | No |
+| Are uppercase/whitespace accepted? | No in this strict example |
+| Negative values | Reject |
+| Maximum radius | 200,000 m per example policy |
+| Canonical unit | m |
+| Returned unit | m |
 
-Không đoán unit từ độ lớn của value. Giá trị 2 có thể là 2 m hoặc 2 km; không có quy tắc toán học nào suy ra ý định của client từ con số đó.
+Do not guess the unit from the magnitude of value. The value 2 could be 2 m or 2 km; no mathematical rule can infer the client's intent from that number alone.
 
-## 5. Distance và chuyển đổi metric của Spring Data
+## 5. Distance and Spring Data metric conversion
 
-Distance thuộc:
+Distance belongs to:
 
 ~~~java
 org.springframework.data.geo.Distance
 ~~~
 
-Ví dụ dùng metric tường minh:
+Example using an explicit metric:
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -148,17 +148,17 @@ Distance miles = kilometers.in(Metrics.MILES);
 double displayedValue = miles.getValue();
 ~~~
 
-Phương thức in tạo một Distance theo metric đích, giữ giá trị normalized tương ứng. Xem [API Distance](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html).
+The in method creates a Distance in the target metric while preserving the corresponding normalized value. See the [Distance API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html).
 
-Ba constant phổ biến của Metrics là KILOMETERS, MILES và NEUTRAL. Xem [API Metrics](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Metrics.html).
+The three common constants on Metrics are KILOMETERS, MILES, and NEUTRAL. See the [Metrics API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Metrics.html).
 
-### 5.1. Không thay nhãn mà giữ nguyên giá trị
+### 5.1. Do not change the label while keeping the same number
 
-Nếu thay metric của một giá trị từ kilometer sang mile nhưng giữ nguyên numeric value, bạn thường đã thay đổi khoảng cách.
+If you change a value's metric from kilometers to miles while keeping the same numeric value, you have usually changed the physical distance.
 
-Cần một phép chuyển đổi đúng, không chỉ đổi trường unit trong JSON.
+A proper conversion is required, not just swapping the unit field in JSON.
 
-Tương tự:
+Likewise:
 
 ~~~json
 {
@@ -167,31 +167,31 @@ Tương tự:
 }
 ~~~
 
-không phải cùng ý nghĩa với value 1500 và unit m.
+does not have the same meaning as value 1500 with unit m.
 
-### 5.2. NEUTRAL không có nghĩa mặc định là meter
+### 5.2. NEUTRAL does not default to meters
 
-Constructor `new Distance(value)` dùng neutral metric, với giá trị đầu vào theo dạng normalized của metric. `getNormalizedValue()` cũng không phải lời hứa “trả số meter”. Điều này được nêu trong [hợp đồng Distance](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html).
+The constructor `new Distance(value)` uses the neutral metric, taking the input value in that metric's normalized form. `getNormalizedValue()` is also not a promise to "return meters". This is stated in the [Distance contract](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html).
 
-Vì vậy, không nhận radiusMeters rồi tạo:
+Therefore, do not take radiusMeters and write:
 
 ~~~java
 new Distance(radiusMeters);
 ~~~
 
-với giả định đã diễn đạt đúng khoảng cách theo meter.
+assuming it accurately expresses the distance in meters.
 
-Nếu boundary của ứng dụng chuẩn hóa theo meter, hãy chuyển sang metric được chọn một cách tường minh khi tạo kiểu domain.
+If the application boundary normalizes to meters, explicitly convert to the chosen metric when constructing the domain type.
 
-### 5.3. Quy tắc thư viện và quy tắc nghiệp vụ cần nhất quán
+### 5.3. Library rules and business rules must stay consistent
 
-Khi dùng metric conversion của thư viện, hãy giữ nó trong cùng đường tính toán và kiểm tra sai số phù hợp.
+When using the library's metric conversion, keep it within the same calculation path and test with an appropriate tolerance.
 
-Nếu sản phẩm có quy tắc đo lường hoặc làm tròn riêng, quy tắc đó phải được xác định tại adapter. Không dùng nhiều bảng hệ số khác nhau rải rác trong controller, service và serializer rồi mong round-trip luôn trùng từng bit.
+If the product has its own measurement or rounding rules, define those rules at the adapter. Do not scatter different conversion factor tables across controllers, services, and serializers and expect round-trips to match bit-for-bit.
 
-## 6. Ví dụ codec chuẩn hóa m và km
+## 6. Example codec normalizing m and km
 
-Đoạn code sau dùng BigDecimal ở biên HTTP để giữ phép đổi m/km theo hệ số thập phân rõ ràng. Chỉ khi tạo Distance mới chuyển sang double theo API đó.
+The following code uses BigDecimal at the HTTP boundary to keep m/km conversion with an exact decimal factor. Only when constructing Distance does it convert to double as required by that API.
 
 ~~~java
 import java.math.BigDecimal;
@@ -213,14 +213,14 @@ public final class DistancePayloads {
                 || input.unit() == null) {
 
             throw new IllegalArgumentException(
-                    "Distance phải có value và unit");
+                    "Distance must have value and unit");
         }
 
         BigDecimal factor = switch (input.unit()) {
             case "m" -> BigDecimal.ONE;
             case "km" -> new BigDecimal("1000");
             default -> throw new IllegalArgumentException(
-                    "Unit chỉ được là m hoặc km");
+                    "Unit must be m or km");
         };
 
         BigDecimal meters = input.value().multiply(factor);
@@ -229,7 +229,7 @@ public final class DistancePayloads {
                 || meters.compareTo(MAX_METERS) > 0) {
 
             throw new IllegalArgumentException(
-                    "Khoảng cách phải nằm trong 0..200000 m");
+                    "Distance must be within 0..200000 m");
         }
 
         return meters;
@@ -252,9 +252,9 @@ public final class DistancePayloads {
 }
 ~~~
 
-Bán kính tối đa trong code là policy minh họa, không phải trần chung do Spring Data áp đặt.
+The maximum radius in this code is an illustrative policy, not a global ceiling imposed by Spring Data.
 
-Ví dụ đầu vào tương đương:
+Equivalent input example:
 
 ~~~java
 DistancePayload a =
@@ -270,31 +270,31 @@ boolean equivalent =
                 .compareTo(DistancePayloads.toMeters(b)) == 0;
 ~~~
 
-compareTo kiểm tra giá trị số của BigDecimal. Không dùng equals nếu mục tiêu chỉ là tương đương số, vì scale có thể khác nhau.
+compareTo checks the numeric value of BigDecimal. Do not use equals if the goal is numeric equivalence, because scales may differ.
 
-### 6.1. Nơi làm tròn phải được xác định
+### 6.1. Where rounding occurs must be defined
 
-Nếu hợp đồng chỉ cho độ chính xác đến centimeter, ứng dụng cần chọn:
+If the contract allows precision only up to centimeters, the application must choose:
 
-- Từ chối đầu vào có độ chính xác cao hơn.
-- Hoặc làm tròn theo một rounding mode đã công bố.
+- Reject inputs with higher precision.
+- Or round using a documented rounding mode.
 
-Ví dụ trên chưa áp đặt giới hạn scale đó; nó chỉ đổi đơn vị và kiểm tra miền.
+The example above does not enforce that scale limit yet; it only converts units and validates bounds.
 
-Không làm tròn sớm nhiều lần khi đi từ m sang km rồi sang unit hiển thị. Hãy giữ một biểu diễn chuẩn hóa đủ chính xác và làm tròn ở điểm cần thiết theo hợp đồng.
+Do not round early multiple times when going from m to km and then to a display unit. Keep a sufficiently accurate canonical representation and round where required by the contract.
 
-## 7. Serialization Range phải giữ cả giá trị và loại bound
+## 7. Range serialization must preserve both values and bound kinds
 
-Hai khoảng:
+Two ranges:
 
 ~~~text
 [100, 500]
 [100, 500)
 ~~~
 
-có cùng giá trị đầu mút nhưng khác ý nghĩa tại 500.
+share the same endpoint values yet differ in meaning at 500.
 
-Chỉ serialize:
+Serializing only:
 
 ~~~json
 {
@@ -303,9 +303,9 @@ Chỉ serialize:
 }
 ~~~
 
-chưa diễn đạt được sự khác nhau đó, trừ khi hợp đồng đã cố định loại bound cho endpoint.
+cannot express that difference unless the contract fixes the bound types for both endpoints.
 
-Một schema linh hoạt hơn:
+A more flexible schema:
 
 ~~~json
 {
@@ -321,7 +321,7 @@ Một schema linh hoạt hơn:
 }
 ~~~
 
-Khoảng không có biên trên:
+A range without an upper bound:
 
 ~~~json
 {
@@ -337,9 +337,9 @@ Khoảng không có biên trên:
 }
 ~~~
 
-Trong hợp đồng minh họa, đối tượng lower và upper đều bắt buộc. UNBOUNDED mới biểu diễn một phía không bị chặn; bỏ hẳn upper không tự được suy ra cùng ý nghĩa.
+In this illustrative contract, both lower and upper objects are required. UNBOUNDED explicitly represents an unbounded side; omitting upper entirely does not automatically imply the same meaning.
 
-### 7.1. DTO cho bound
+### 7.1. DTOs for bounds
 
 ~~~java
 public enum BoundKind {
@@ -366,9 +366,9 @@ public record WeightRangePayload(
 }
 ~~~
 
-Mỗi kiểu public đặt trong file Java tương ứng khi triển khai. Các snippet không phải một file Java duy nhất và không yêu cầu tạo thêm source file tại bước viết bài này.
+Place each public type in its own Java file when implementing. These snippets are not a single Java file and do not require creating extra source files at this writing stage.
 
-### 7.2. Chuyển sang Range<BigDecimal> có kiểm tra
+### 7.2. Converting to Range<BigDecimal> with validation
 
 ~~~java
 import java.math.BigDecimal;
@@ -386,7 +386,7 @@ public final class WeightRanges {
 
         if (input == null || !"kg".equals(input.unit())) {
             throw new IllegalArgumentException(
-                    "Khoảng khối lượng phải dùng unit kg");
+                    "Weight range must use unit kg");
         }
 
         Range.Bound<BigDecimal> lower =
@@ -402,7 +402,7 @@ public final class WeightRanges {
 
             if (order > 0) {
                 throw new IllegalArgumentException(
-                        "Lower không được lớn hơn upper");
+                        "Lower must not exceed upper");
             }
 
             if (order == 0
@@ -410,7 +410,7 @@ public final class WeightRanges {
                         || !upper.isInclusive())) {
 
                 throw new IllegalArgumentException(
-                        "Khoảng rỗng không được phép trong policy này");
+                        "Empty ranges are not permitted in this policy");
             }
         }
 
@@ -422,13 +422,13 @@ public final class WeightRanges {
 
         if (input == null || input.kind() == null) {
             throw new IllegalArgumentException(
-                    "Mỗi bound phải có kind");
+                    "Each bound must have a kind");
         }
 
         if (input.kind() == BoundKind.UNBOUNDED) {
             if (input.value() != null) {
                 throw new IllegalArgumentException(
-                        "UNBOUNDED không được có value");
+                        "UNBOUNDED must not have a value");
             }
 
             return Range.Bound.unbounded();
@@ -438,7 +438,7 @@ public final class WeightRanges {
                 || input.value().signum() < 0) {
 
             throw new IllegalArgumentException(
-                    "Bound hữu hạn phải có value không âm");
+                    "Finite bound must have a non-negative value");
         }
 
         return switch (input.kind()) {
@@ -448,38 +448,38 @@ public final class WeightRanges {
                     Range.Bound.exclusive(input.value());
             case UNBOUNDED ->
                     throw new IllegalStateException(
-                            "UNBOUNDED đã được xử lý");
+                            "UNBOUNDED already handled");
         };
     }
 }
 ~~~
 
-Policy trên chọn một đơn vị, không nhận trọng lượng âm và từ chối một số khoảng rỗng theo thứ tự BigDecimal. Đây là quy tắc ứng dụng, không phải toàn bộ khả năng của Range.
+This policy picks one unit, rejects negative weights, and rejects certain empty ranges under BigDecimal ordering. Those are application rules, not the full capabilities of Range.
 
-Một codec serialize ngược lại cũng phải đọc từng Bound, giữ kind và value tương ứng. Không serialize unbounded thành một con số lớn giả.
+A codec serializing in the reverse direction must also read each Bound and preserve its kind and value. Do not serialize unbounded into a fake large number.
 
-### 7.3. Đổi đơn vị trước khi kiểm tra thứ tự
+### 7.3. Convert units before checking order
 
-Nếu một hợp đồng khác cho lower và upper có unit riêng, phải chuẩn hóa hai phía về cùng đơn vị trước khi so sánh.
+If another contract gives lower and upper their own separate units, normalize both sides to the same unit before comparing.
 
 ~~~text
 lower = 2 kg
 upper = 1500 g
 ~~~
 
-không phải một khoảng tăng dần chỉ vì numeric value 2 nhỏ hơn 1500.
+is not an ascending range merely because the numeric value 2 is smaller than 1500.
 
-Tốt hơn, chọn một unit chung ở cấp range nếu điều đó phù hợp với API.
+Better yet, pick a single shared unit at the range level if that fits the API.
 
-Nhân với hệ số dương giữ thứ tự. Một phép đổi có đảo chiều hoặc mất precision không thể được áp dụng bằng cách map hai đầu mút rồi mặc định mọi loại bound vẫn đúng.
+Multiplying by a positive factor preserves order. A conversion that reverses order or loses precision cannot be applied simply by mapping both endpoints and assuming every bound type remains valid.
 
-## 8. Thời gian: giữ múi giờ, đơn vị và precision rõ ràng
+## 8. Time: keep time zone, unit, and precision explicit
 
-### 8.1. Timestamp dạng số cần unit
+### 8.1. Numeric timestamps require a unit
 
-Một số nguyên lớn có thể biểu diễn epoch second, epoch millisecond hoặc một quy ước khác.
+A large integer can represent epoch seconds, epoch milliseconds, or another convention.
 
-Nếu chọn epoch, tên field hoặc schema phải chỉ rõ:
+If choosing epoch time, the field name or schema must make it explicit:
 
 ~~~json
 {
@@ -487,11 +487,11 @@ Nếu chọn epoch, tên field hoặc schema phải chỉ rõ:
 }
 ~~~
 
-Không dùng một heuristic kiểu “số đủ lớn thì là millisecond” làm hợp đồng dữ liệu mặc định. Nó dễ khiến dữ liệu hợp lệ bị diễn giải sai.
+Do not use a heuristic like "large enough numbers are milliseconds" as a default data contract. It easily causes valid data to be misinterpreted.
 
-### 8.2. ISO-8601 và cùng một Instant
+### 8.2. ISO-8601 and representing the same Instant
 
-Một phương án khác là công bố timestamp có offset rõ ràng:
+Another option is exposing timestamps with an explicit offset:
 
 ~~~json
 {
@@ -499,7 +499,7 @@ Một phương án khác là công bố timestamp có offset rõ ràng:
 }
 ~~~
 
-Hai biểu diễn sau là cùng một thời điểm:
+The following two representations denote the exact same instant:
 
 ~~~java
 import java.time.Instant;
@@ -515,13 +515,13 @@ Instant b = OffsetDateTime.parse(
 boolean sameMoment = a.equals(b);
 ~~~
 
-So chuỗi trực tiếp sẽ không nhận ra sự tương đương đó.
+Direct string comparison will miss that equivalence.
 
-LocalDateTime không chứa offset hoặc zone. Nếu đầu vào là giờ cục bộ, ứng dụng phải có một quy tắc xác định zone thay vì tự gán một múi giờ không được công bố.
+LocalDateTime contains neither an offset nor a zone. If input is local time, the application must have a rule determining the zone instead of silently assuming an undocumented time zone.
 
-### 8.3. Range thời gian cần giữ cả ngữ nghĩa end
+### 8.3. Time ranges must preserve endpoint semantics
 
-Một payload rõ ràng:
+An explicit payload:
 
 ~~~json
 {
@@ -530,30 +530,30 @@ Một payload rõ ràng:
 }
 ~~~
 
-có thể được chuyển sang:
+can be converted to:
 
 ~~~java
 Range<Instant> period =
         Range.rightOpen(fromInclusive, untilExclusive);
 ~~~
 
-Snippet giả định hai Instant đã được parse và kiểm tra thứ tự.
+The snippet assumes both Instants have been parsed and checked for order.
 
-Không đổi untilExclusive thành một trường chung tên to rồi làm phía client hiểu là bao gồm cả đầu mút.
+Do not rename untilExclusive to a generic field named to and mislead clients into treating it as inclusive of the endpoint.
 
-### 8.4. Precision qua store
+### 8.4. Precision across the store
 
-Java có thể giữ mức precision khác với kiểu cột hoặc driver.
+Java may retain a different level of precision from a column type or driver.
 
-Nếu database cắt hoặc làm tròn timestamp, round-trip từ Java qua store không nhất thiết giữ mọi chữ số ban đầu.
+If the database truncates or rounds timestamps, a round-trip from Java through the store will not necessarily preserve every original digit.
 
-Cần công bố precision được hỗ trợ, chuẩn hóa tại một điểm xác định và kiểm tra đọc lại. Không thêm một sai số tùy ý chỉ để làm test qua mà chưa hiểu store đã thay đổi giá trị thế nào.
+Document the supported precision, normalize at a well-defined point, and test readback. Do not add an arbitrary tolerance just to make tests pass without understanding how the store altered the value.
 
-## 9. Point và thứ tự tọa độ
+## 9. Point and coordinate order
 
-Một Point tổng quát giữ x và y. Khi ứng dụng dùng cho vị trí địa lý, phải xác định hai trục có nghĩa gì.
+A general Point holds x and y. When an application uses it for geographic locations, it must define what the two axes mean.
 
-DTO công khai có thể chọn:
+A public DTO can choose:
 
 ~~~json
 {
@@ -562,7 +562,7 @@ DTO công khai có thể chọn:
 }
 ~~~
 
-Nếu adapter quy định x là longitude và y là latitude:
+If the adapter defines x as longitude and y as latitude:
 
 ~~~java
 import org.springframework.data.geo.Point;
@@ -570,27 +570,27 @@ import org.springframework.data.geo.Point;
 Point point = new Point(longitude, latitude);
 ~~~
 
-Đây là quy ước được chọn cho adapter đó; không phải lời khẳng định mọi cặp số của Point đều là tọa độ địa lý theo cùng một hệ quy chiếu.
+This is the convention chosen for that adapter; it is not a claim that every number pair in Point represents geographic coordinates in the same reference system.
 
-Đối với hợp đồng longitude/latitude theo độ, cần kiểm tra:
+For a longitude/latitude contract in degrees, validate:
 
-- Giá trị hữu hạn.
-- Longitude nằm trong miền mà API quy định, thường từ -180 đến 180.
-- Latitude nằm trong miền mà API quy định, thường từ -90 đến 90.
-- Thứ tự khi chuyển sang định dạng store.
-- Hệ quy chiếu và đơn vị góc tương ứng.
+- Finite values.
+- Longitude lies within the range defined by the API, typically -180 to 180.
+- Latitude lies within the range defined by the API, typically -90 to 90.
+- Axis order when converting to store format.
+- Coordinate reference system and corresponding angular units.
 
-Không hoán đổi trục chỉ vì một UI gọi các biến là lat và lon theo một thứ tự khác.
+Do not swap axes just because a UI names its variables lat and lon in a different order.
 
-Range của tọa độ hoặc một bounding box cũng không tự diễn tả mọi tình huống địa lý, chẳng hạn cửa sổ cắt qua kinh tuyến đổi ngày. Đây là vấn đề của mô hình truy vấn địa lý cụ thể.
+A Range of coordinates or a bounding box also does not automatically express every geographic situation, such as a window crossing the antimeridian. That is a concern of the concrete geographic query model.
 
-## 10. Vector và Score cần metadata tương thích
+## 10. Vector and Score require compatible metadata
 
-### 10.1. Vector không chỉ là một mảng JSON
+### 10.1. Vector is not just a JSON array
 
-Vector có từ Spring Data Commons 3.5 và có thể được tạo từ các biểu diễn số được API hỗ trợ. Một số biểu diễn nội bộ không phù hợp để chuyển thành mảng float/double tùy ý. Xem [API Vector](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Vector.html).
+Vector has existed since Spring Data Commons 3.5 and can be created from API-supported numeric representations. Some internal representations are not suitable for converting arbitrarily to float/double arrays. See the [Vector API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Vector.html).
 
-Một hợp đồng ứng dụng có thể chọn:
+An application contract can choose:
 
 ~~~json
 {
@@ -601,23 +601,23 @@ Một hợp đồng ứng dụng có thể chọn:
 }
 ~~~
 
-Ba chiều ở đây chỉ phục vụ ví dụ, không phải cấu hình embedding production.
+Three dimensions here serve only as an example, not a production embedding configuration.
 
-Cần xác minh:
+Verify:
 
-- Số phần tử thực tế khớp dimensions và index đích.
-- Model/profile được phép cho đường truy vấn.
-- Kiểu số và precision đúng hợp đồng.
-- Các phần tử không null và không có giá trị đặc biệt không được phép.
-- Payload không vượt kích thước được hỗ trợ.
+- Actual element count matches dimensions and the target index.
+- Model/profile is permitted for the query path.
+- Numeric type and precision conform to the contract.
+- Elements are non-null and contain no disallowed special values.
+- Payload does not exceed supported size limits.
 
-Hai vector cùng số chiều nhưng sinh bởi hai embedding model khác nhau chưa chắc thuộc cùng một không gian có thể so sánh.
+Two vectors with the same dimension count generated by two different embedding models do not necessarily belong to the same comparable space.
 
-Không coi việc đổi nhãn model là chuyển đổi vector hợp lệ. Cũng không tự thêm zero hoặc cắt phần tử để làm cho số chiều khớp, trừ khi thuật toán và hợp đồng đã quy định rõ việc đó.
+Do not treat changing a model label as a valid vector conversion. Also do not pad with zeros or truncate elements to make dimensions match unless the algorithm and contract explicitly define that behavior.
 
-### 10.2. Score cần ngữ nghĩa, không chỉ scale
+### 10.2. Score needs semantics, not just a scale
 
-Một response tìm kiếm có thể chọn:
+A search response can choose:
 
 ~~~json
 {
@@ -627,19 +627,19 @@ Một response tìm kiếm có thể chọn:
 }
 ~~~
 
-Các nhãn là hợp đồng của ứng dụng. Chúng cần phản ánh đúng cách adapter tạo kết quả.
+These labels are an application contract. They must accurately reflect how the adapter produces results.
 
-Không đổi score từ distance sang similarity bằng cách chỉ thay nhãn hoặc luôn dùng `1 - value`. Hàm chuẩn hóa phải phù hợp với định nghĩa và miền giá trị của score nguồn.
+Do not convert a score from distance to similarity merely by changing a label or always using `1 - value`. The normalization function must match the source score's definition and value range.
 
-Cùng một giá trị số cũng không tự có nghĩa là xác suất. Việc serialize 0.9 thành 90% có thể làm thay đổi ý nghĩa mà client nhận được.
+A numeric value alone also does not mean probability. Serializing 0.9 as 90% can change the meaning perceived by the client.
 
-Nếu ứng dụng dùng Score, Similarity hoặc SearchResults, cần kiểm tra dòng Spring Data hỗ trợ các API đó; nhóm kiểu này có từ Commons 4.0. Đừng giả định mọi API trong cùng package đã có ở mọi phiên bản.
+If the application uses Score, Similarity, or SearchResults, check that the Spring Data release line supports those APIs; this group of types was introduced in Commons 4.0. Do not assume every API in the same package exists in every version.
 
-## 11. Cấu hình JSON và chuyển đổi ở các tầng không giống nhau
+## 11. JSON configuration and conversions across layers are not identical
 
-### 11.1. Ví dụ ObjectMapper cho DTO và Java time
+### 11.1. ObjectMapper example for DTOs and Java time
 
-Với nhánh Jackson 2 và dependency Java time tương ứng:
+With the Jackson 2 branch and corresponding Java time dependency:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -655,11 +655,11 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Đây là cấu hình minh họa một mapper riêng. Trong ứng dụng Spring Boot, cần tích hợp chính sách vào ObjectMapper thực sự được HTTP converter dùng, tránh tạo một mapper mặc định khác rồi kết luận endpoint đã có cùng cấu hình.
+This illustrates configuring a standalone mapper. In a Spring Boot application, integrate the policy into the ObjectMapper actually used by the HTTP converters, avoiding creating a separate default mapper and assuming endpoints share the same configuration.
 
-Cờ FAIL_ON_UNKNOWN_PROPERTIES thể hiện lựa chọn từ chối property lạ. Nó chưa đồng thời quy định mọi loại coercion, duplicate key hoặc quy tắc miền dữ liệu.
+The FAIL_ON_UNKNOWN_PROPERTIES flag expresses a choice to reject unknown properties. It does not automatically govern every kind of type coercion, duplicate keys, or domain data rules.
 
-Ví dụ đọc DTO rồi chuẩn hóa:
+Example of reading a DTO and normalizing:
 
 ~~~java
 DistancePayload input = mapper.readValue(
@@ -677,43 +677,43 @@ DistancePayload output =
 String json = mapper.writeValueAsString(output);
 ~~~
 
-Serializer xuất dữ liệu của DTO công khai. Codec quyết định unit và miền giá trị. Hai trách nhiệm vẫn được phân biệt.
+The serializer emits the public DTO data. The codec enforces units and value domains. Both responsibilities stay distinct.
 
-### 11.2. Query parameter không luôn dùng cùng đường với JSON body
+### 11.2. Query parameters do not always follow the same path as JSON bodies
 
-Một converter trong Spring ConversionService có thể phục vụ việc chuyển chuỗi query parameter sang một kiểu Java.
+A converter in Spring's ConversionService can convert query-parameter strings into a Java type.
 
-Jackson deserializer lại xử lý JSON qua HTTP message converter. Cấu hình một trong hai không tự chứng minh cấu hình còn lại đã thay đổi.
+A Jackson deserializer, on the other hand, processes JSON via an HTTP message converter. Configuring one does not automatically prove the other changed.
 
-Tương tự, một custom converter phục vụ mapping database thuộc cấu hình của mô-đun lưu trữ. Nó không tự biến thành bộ đọc JSON input.
+Similarly, a custom converter for database mapping belongs to the storage module's configuration. It does not automatically act as a JSON input reader.
 
-| Dữ liệu đi qua | Điểm cần kiểm tra |
+| Data crossing | What to check |
 | --- | --- |
-| Query parameter | Argument resolver, ConversionService hoặc formatter tương ứng |
-| JSON body | HttpMessageConverter và ObjectMapper thực tế |
-| XML body | Converter/parser XML được chọn |
-| Database | Mapping và custom conversion của mô-đun store |
-| Message queue/cache | Serializer và version của message/cache đó |
+| Query parameter | Argument resolver, ConversionService, or corresponding formatter |
+| JSON body | Actual HttpMessageConverter and ObjectMapper |
+| XML body | Selected XML converter/parser |
+| Database | Store module mapping and custom conversions |
+| Message queue/cache | Serializer and version for that message/cache |
 
-Có thể dùng chung hàm chuẩn hóa miền như toMeters giữa các adapter. Nhưng mỗi đường vào vẫn cần được nối đúng với hàm đó.
+You can share domain normalization functions such as toMeters across adapters. Still, each entry path must be wired properly to that function.
 
-### 11.3. Module hỗ trợ thư viện không thay thế schema ứng dụng
+### 11.3. Library support modules do not replace application schemas
 
-Một mô-đun Jackson có thể cung cấp serializer/deserializer cho một số kiểu Spring Data. Phải xác nhận đúng thư viện và dòng phiên bản đang dùng.
+A Jackson module may provide serializers/deserializers for certain Spring Data types. Verify the exact library and version line in use.
 
-Không suy ra rằng đăng ký một mô-đun sẽ:
+Do not assume registering a module will:
 
-- Hỗ trợ mọi kiểu Commons.
-- Chọn unit nghiệp vụ cho ứng dụng.
-- Áp dụng validation.
-- Giữ tương thích với schema do một client cũ đã tự suy ra.
-- Đồng bộ cách lưu của mọi loại store.
+- Support all Commons types.
+- Choose business units for the application.
+- Enforce validation.
+- Stay compatible with schemas inferred independently by older clients.
+- Standardize storage formats across all store types.
 
-Nếu public API phải giữ schema ổn định, DTO và mapper tường minh giúp hạn chế phụ thuộc vào chi tiết serialization nội bộ.
+If a public API must maintain a stable schema, explicit DTOs and mappers minimize coupling to internal serialization details.
 
-## 12. Tương thích đầu vào cũ theo một adapter rõ ràng
+## 12. Legacy input compatibility via an explicit adapter
 
-Giả sử phiên bản cũ nhận:
+Suppose an older version accepted:
 
 ~~~json
 {
@@ -721,7 +721,7 @@ Giả sử phiên bản cũ nhận:
 }
 ~~~
 
-Phiên bản mới muốn nhận:
+The newer version wants to accept:
 
 ~~~json
 {
@@ -732,7 +732,7 @@ Phiên bản mới muốn nhận:
 }
 ~~~
 
-Trong giai đoạn tương thích, có thể dùng một DTO boundary nhận hai dạng nhưng từ chối việc gửi đồng thời.
+During a compatibility window, a boundary DTO can accept both forms while rejecting requests that send both simultaneously.
 
 ~~~java
 import java.math.BigDecimal;
@@ -754,7 +754,7 @@ public final class NearbyRequests {
 
         if (request == null) {
             throw new IllegalArgumentException(
-                    "Request không được rỗng");
+                    "Request must not be null");
         }
 
         boolean hasCurrent = request.radius() != null;
@@ -762,7 +762,7 @@ public final class NearbyRequests {
 
         if (hasCurrent == hasLegacy) {
             throw new IllegalArgumentException(
-                    "Phải gửi đúng một trong radius hoặc radiusKm");
+                    "Exactly one of radius or radiusKm must be provided");
         }
 
         DistancePayload selected = hasCurrent
@@ -775,71 +775,71 @@ public final class NearbyRequests {
 }
 ~~~
 
-Chính sách này không đoán đơn vị từ numeric value. Field cũ có tên radiusKm và hợp đồng đã xác định unit, nên adapter có căn cứ để chuyển đổi.
+This policy does not guess the unit from a numeric value. The legacy field is named radiusKm and its contract defines the unit, giving the adapter a sound basis for conversion.
 
-Ngay cả khi hai dạng cùng gửi một khoảng cách tương đương, ví dụ vẫn chọn từ chối. Mục tiêu là tránh một nguồn input có hai cách mô tả cùng dữ liệu. Ứng dụng khác có thể chọn quy tắc khác, nhưng phải công bố và kiểm tra.
+Even when both forms send an equivalent distance, the example still rejects them. The goal is to avoid having one input source describe the same data in two ways. Another application may pick a different rule, provided it is documented and tested.
 
-### 12.1. Một số thay đổi vẫn có thể phá hợp đồng
+### 12.1. Changes that can still break contracts
 
-| Thay đổi | Rủi ro tương thích |
+| Change | Compatibility risk |
 | --- | --- |
-| Đổi m thành km nhưng không đổi value | Thay ý nghĩa dữ liệu |
-| Thêm unit bắt buộc | Client cũ thiếu field |
-| Đổi min/max đóng thành khoảng nửa mở | Thay tập kết quả truy vấn |
-| Đổi epoch millis thành seconds cùng tên field | Mốc thời gian bị hiểu sai |
-| Đổi tên enum nhận từ client | Payload cũ có thể không đọc được |
-| Đổi model vector | Cùng số chiều chưa bảo đảm tương thích |
-| Đổi score profile | Ngưỡng hoặc chiều xếp hạng cũ có thể không còn đúng |
-| Thêm field response | Reader strict cũ có thể từ chối |
+| Changing m to km without converting value | Alters data meaning |
+| Making unit mandatory | Older clients omit the field |
+| Changing closed min/max to half-open range | Changes query result set |
+| Changing epoch millis to seconds under same field name | Timestamps are misinterpreted |
+| Renaming enum values accepted from clients | Older payloads may fail to parse |
+| Changing vector model | Matching dimensions do not guarantee compatibility |
+| Changing score profile | Old thresholds or ranking direction may no longer hold |
+| Adding response fields | Strict legacy readers may reject them |
 
-“Tương thích” cần xét cả producer và consumer, không chỉ xem server mới có đọc một JSON cũ hay không.
+"Compatibility" must consider both producers and consumers, not merely whether the new server can parse an old JSON payload.
 
-### 12.2. Ma trận reader/writer
+### 12.2. Reader/writer matrix
 
-| Writer | Reader | Cần kiểm tra |
+| Writer | Reader | What to verify |
 | --- | --- | --- |
-| Cũ | Mới | Adapter legacy đọc và chuẩn hóa đúng |
-| Mới | Cũ | Reader cũ nhận được schema nào, có cần phiên bản endpoint không |
-| Mới | Mới | Schema hiện tại và validation đúng |
-| Dữ liệu đã lưu từ phiên bản cũ | Code mới | Có nhận diện version và chuyển đổi có căn cứ không |
+| Old | New | Legacy adapter reads and normalizes properly |
+| New | Old | Which schema old readers receive; whether versioned endpoints are needed |
+| New | New | Current schema and validation work properly |
+| Data persisted by old version | New code | Is version identified and converted soundly? |
 
-Việc đọc nhiều dạng input không yêu cầu server mãi mãi trả nhiều dạng output. Một output canonical có thể đơn giản hóa client mới, nhưng thay đổi output cho client cũ phải được xử lý theo chiến lược phiên bản phù hợp.
+Reading multiple input formats does not require the server to return multiple output formats forever. A canonical output simplifies new clients, though changing output for old clients must follow a proper versioning strategy.
 
-Không âm thầm đổi ý nghĩa field cũ rồi coi tên field không đổi là tương thích.
+Do not silently change the meaning of an old field and consider an unchanged field name to be compatible.
 
-### 12.3. Missing, null và giá trị bằng 0
+### 12.3. Missing, null, and zero values
 
-Với một DTO record thông thường, một field bị bỏ qua và một field được gửi null có thể cùng trở thành null khi deserialize theo cấu hình tương ứng.
+With a typical DTO record, an omitted field and a field explicitly sent as null may both deserialize to null under the active configuration.
 
-Nếu API PATCH cần phân biệt:
+If a PATCH API needs to distinguish:
 
-- Không gửi: giữ nguyên.
-- Gửi null: xóa.
-- Gửi 0: đặt giá trị 0.
+- Omitted: keep existing value.
+- Sent as null: clear value.
+- Sent as 0: set value to 0.
 
-thì cần mô hình presence hoặc cơ chế patch rõ ràng. Không dùng một Double primitive hoặc null đơn lẻ để thay thế mọi trạng thái.
+then an explicit presence model or patch mechanism is needed. Do not use a single Double or bare null to represent every state.
 
-NearbyRequest trong ví dụ là request chọn một dạng bán kính hoàn chỉnh, không phải một implementation PATCH.
+NearbyRequest in the example is a request choosing one complete radius representation, not a PATCH implementation.
 
-## 13. Dữ liệu lưu trữ, message và cache cũng cần hợp đồng
+## 13. Persisted data, messages, and caches also need contracts
 
-Một store có thể lưu Distance dưới dạng số cùng unit, số normalized, object nhúng hoặc một kiểu native mà mô-đun hỗ trợ.
+A store can persist Distance as a number paired with a unit, a normalized number, an embedded object, or a native type supported by the module.
 
-Cần quyết định:
+Decide:
 
-- Biểu diễn nào là canonical ở lớp lưu trữ.
-- Phiên bản schema được nhận diện bằng cách nào.
-- Precision và unit được giữ đến đâu.
-- Index/truy vấn đọc đúng ý nghĩa nào.
-- Dữ liệu cũ được chuyển đổi hoặc đọc tương thích thế nào.
+- Which representation is canonical at the storage layer.
+- How schema versions are identified.
+- How far precision and units are preserved.
+- Which meaning indexes and queries read.
+- How older data is migrated or read compatibly.
 
-Không thay đổi biểu diễn lưu trữ chỉ bằng một thay đổi serializer HTTP rồi mặc định mọi truy vấn vẫn đúng.
+Do not alter the storage representation merely through an HTTP serializer change and assume all queries still behave accurately.
 
-Đối với message hoặc cache, tên class Java và cấu trúc field nội bộ của một dependency không tự tạo một schema bền vững qua mọi lần nâng cấp.
+For messages or caches, Java class names and internal field layouts of a dependency do not automatically form a durable schema across upgrades.
 
-Một envelope do ứng dụng quản lý có thể có schemaVersion cùng dữ liệu cụ thể. Version đó cần có quy tắc reader/writer thực tế, không chỉ thêm một con số nhưng không xử lý khác biệt.
+An application-managed envelope can include a schemaVersion alongside concrete data. That version must have real reader/writer rules, not just an added number without handling differences.
 
-## 14. Kiểm tra round-trip theo ý nghĩa
+## 14. Testing round-trips by meaning
 
 ### 14.1. JSON DTO round-trip
 
@@ -863,15 +863,15 @@ assertEquals(
                 .compareTo(decoded.value()));
 ~~~
 
-Snippet giả định mapper Jackson 2 và các import assertion đã được cấu hình.
+This snippet assumes the Jackson 2 mapper and assertion imports are configured.
 
-Test không ép JSON phải chứa đúng chuỗi số `1500.0` hay `1500` nếu hợp đồng chỉ yêu cầu tương đương giá trị số.
+The test does not force the JSON to contain exact string representations `1500.0` or `1500` if the contract only requires numeric equivalence.
 
-Nếu schema cố ý dùng chuỗi thập phân với format cụ thể, khi đó định dạng chuỗi lại là một phần cần kiểm tra riêng.
+If a schema intentionally uses decimal strings with a specific format, then string formatting becomes an explicit part to test separately.
 
-### 14.2. Chuyển metric và sai số
+### 14.2. Metric conversion and tolerance
 
-Một kiểm tra qua metric có thể dùng tolerance theo chính sách đã chọn:
+A cross-metric check can use a tolerance per the chosen policy:
 
 ~~~java
 Distance original =
@@ -887,68 +887,68 @@ assertEquals(
         1e-9);
 ~~~
 
-Tolerance trong snippet chỉ là giá trị minh họa cho phép tính đó, không phải một sai số mặc định cho mọi khoảng cách hoặc mọi store.
+The tolerance in the snippet is merely an illustrative value for that calculation, not a default tolerance for every distance or every store.
 
-Không so double bằng chuỗi được làm tròn ở một bước hiển thị rồi dùng nó để kết luận phép chuyển đổi domain chính xác.
+Do not compare doubles via strings rounded in a display step and use that to conclude domain conversion is accurate.
 
 ### 14.3. Range round-trip
 
-Với schema bound, phải kiểm tra đủ:
+With the bound schema, verify all of:
 
 - Lower value.
 - Lower kind.
 - Upper value.
 - Upper kind.
 - Unit.
-- Trạng thái unbounded.
+- Unbounded states.
 
-Kiểm tra thêm `contains` tại đúng đầu mút giúp phát hiện lỗi đổi EXCLUSIVE thành INCLUSIVE dù hai số vẫn giống nhau.
+Also testing `contains` right at the endpoints catches bugs that turn EXCLUSIVE into INCLUSIVE even though both numbers stay the same.
 
-### 14.4. Ma trận kiểm tra bổ sung
+### 14.4. Additional test matrix
 
-| Nhóm | Các tình huống quan trọng |
+| Group | Key scenarios |
 | --- | --- |
-| Distance | m/km tương đương, âm, vượt trần, unit thiếu/lạ |
-| Range | Mọi loại bound, unbounded, lower lớn hơn upper |
-| Thời gian | Cùng Instant khác offset, epoch đúng unit, precision qua store |
-| Point | Trục đúng thứ tự, giá trị hữu hạn, miền tọa độ |
-| Vector | Dimensions không khớp, model sai, phần tử không hợp lệ |
-| Score | Profile và chiều điểm đúng hợp đồng |
-| JSON parser | Coercion, property lạ, duplicate key theo policy |
-| Compatibility | Dạng cũ, dạng mới, cả hai cùng gửi, không có dạng nào |
-| Runtime | ObjectMapper/converter thật của endpoint |
-| Store | Lưu, đọc lại và truy vấn đúng sau chuyển đổi |
+| Distance | Equivalent m/km, negatives, exceeding cap, missing/unknown units |
+| Range | All bound kinds, unbounded, lower greater than upper |
+| Time | Same Instant with different offsets, epoch in right unit, precision across store |
+| Point | Correct axis order, finite values, coordinate ranges |
+| Vector | Dimension mismatch, wrong model, invalid elements |
+| Score | Profile and score direction match contract |
+| JSON parser | Coercion, unknown properties, duplicate keys per policy |
+| Compatibility | Old format, new format, both sent, neither sent |
+| Runtime | Endpoint's actual ObjectMapper/converters |
+| Store | Persist, read back, and query accurately after conversion |
 
-Test codec trong bộ nhớ kiểm tra chuẩn hóa. Test HTTP kiểm tra serializer và wiring thật. Test store kiểm tra mapping cùng precision thực tế. Không dùng một loại kiểm tra để kết luận thay cho tất cả các đường dữ liệu.
+In-memory codec tests verify normalization. HTTP tests verify serializers and real wiring. Store tests verify mapping and real precision. Never use one kind of test as a substitute conclusion for all data paths.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Serialize mỗi numeric value | Mất unit hoặc profile | Dùng schema giữ đủ metadata |
-| Coi Serializable là hỗ trợ JSON | Deserialize hoặc contract không đúng | Kiểm tra serializer và DTO |
-| Coi normalized distance là meter | Query dùng sai khoảng cách | Chọn metric và adapter tường minh |
-| Đổi unit nhưng không đổi số | Thay giá trị vật lý | Dùng phép chuyển đổi nhất quán |
-| So BigDecimal bằng equals cho mọi mục đích | Khác scale bị coi khác giá trị số | Dùng phép so sánh theo mục tiêu |
-| Chỉ giữ min/max của Range linh hoạt | Mất loại bound | Encode kind và unbounded rõ ràng |
-| Đoán seconds/millis theo độ lớn | Diễn giải sai timestamp | Ghi unit trong tên/schema |
-| Coi cùng dimensions là cùng model vector | Tìm kiếm sai không gian | Kiểm tra model/index/profile |
-| Converter database được coi như JSON converter | Một đường chạy, đường khác lỗi | Cấu hình từng adapter đúng chỗ |
-| Fallback unit không công bố | Che lỗi input hoặc hiểu sai client cũ | Dùng adapter legacy có căn cứ |
-| Chỉ test output string | Không phát hiện thay đổi ngữ nghĩa | Kiểm tra round-trip và đầu mút |
-| Thay output mà không kiểm tra reader cũ | Phá client dù schema mới hợp lý | Kiểm tra ma trận tương thích |
+| Serializing only a numeric value | Loses unit or profile | Use a schema carrying full metadata |
+| Treating Serializable as JSON support | Wrong deserialization or contract | Check serializers and DTOs |
+| Treating normalized distance as meters | Queries use wrong distances | Pick explicit metrics and adapters |
+| Changing unit without converting number | Changes physical value | Use consistent conversion logic |
+| Comparing BigDecimal with equals everywhere | Different scales look numerically unequal | Choose comparison matching the goal |
+| Keeping only min/max of a flexible Range | Loses bound kinds | Encode kind and unbounded explicitly |
+| Guessing seconds/millis from magnitude | Misinterpreted timestamps | State unit in field name/schema |
+| Treating matching dimensions as same vector model | Searches wrong vector space | Verify model/index/profile |
+| Treating database converter as JSON converter | One path works, the other fails | Configure each adapter in the right place |
+| Undocumented fallback unit | Masks input errors or misreads old clients | Use grounded legacy adapters |
+| Testing only output strings | Misses semantic shifts | Test round-trips and boundary values |
+| Changing output without checking old readers | Breaks clients despite cleaner new schema | Check compatibility matrix |
 
-## 16. Bài thực hành
+## 16. Practice exercises
 
-1. Thiết kế DTO khoảng cách có value và unit, chọn unit canonical.
-2. Chuẩn hóa m/km và áp dụng giới hạn trước khi tạo Distance.
-3. Mô tả Range giữ đầy đủ loại bound và trạng thái unbounded.
-4. Chọn định dạng thời gian có unit/offset rõ ràng.
-5. Nếu dùng tọa độ, xác định thứ tự trục và hệ quy chiếu.
-6. Nếu dùng vector hoặc score, xác định metadata tương thích của model/profile.
-7. Viết một adapter nhận dạng input cũ có đơn vị đã biết.
-8. Từ chối dữ liệu mâu thuẫn thay vì âm thầm chọn một giá trị.
-9. Kiểm tra codec, HTTP và store bằng các round-trip phù hợp.
-10. Giải thích thay đổi nào chỉ đổi biểu diễn và thay đổi nào làm đổi ý nghĩa dữ liệu.
+1. Design a distance DTO with value and unit, choosing a canonical unit.
+2. Normalize m/km and enforce limits before constructing Distance.
+3. Describe a Range preserving all bound kinds and unbounded states.
+4. Choose a time format with explicit units/offsets.
+5. If using coordinates, define axis order and coordinate reference system.
+6. If using vectors or scores, define compatible model/profile metadata.
+7. Write an adapter recognizing legacy input with a known unit.
+8. Reject conflicting inputs instead of silently picking one value.
+9. Verify codecs, HTTP, and store layers with appropriate round-trips.
+10. Explain which changes alter only representation and which alter data meaning.
 
-Bài thực hành đạt yêu cầu khi dữ liệu qua các tầng vẫn giữ đúng **giá trị, đơn vị, biên, precision và ngữ cảnh**, đồng thời các dạng input được hỗ trợ có **quy tắc đọc và chuẩn hóa rõ ràng**.
+The exercise is complete when data flowing across layers preserves **values, units, bounds, precision, and context**, and all supported input formats have **explicit parsing and normalization rules**.

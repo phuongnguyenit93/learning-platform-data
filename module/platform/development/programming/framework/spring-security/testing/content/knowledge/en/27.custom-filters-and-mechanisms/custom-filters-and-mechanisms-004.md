@@ -1,18 +1,18 @@
-# Converter, AuthenticationManager và provider được filter sử dụng
+# Converter, AuthenticationManager, and provider used by a filter
 
-Trong Spring Security, một filter có thể nhìn thấy header xác thực nhưng điều đó chưa đủ để khẳng định request đã được đăng nhập. Filter phải nhận diện đúng dữ liệu đầu vào, chuyển thành một **yêu cầu xác thực chưa đáng tin cậy**, chuyển yêu cầu cho thành phần kiểm tra credentials, rồi chỉ dùng kết quả đã xác thực để tiếp tục xử lý HTTP.
+In Spring Security, a filter may see an authentication header, yet that alone is not enough to declare the request logged in. The filter must identify the incoming data properly, convert it into an **untrusted authentication request**, pass that request to the component that checks credentials, and only use the verified result to continue HTTP processing.
 
-Trong chương **Filter và cơ chế tùy biến** của module `SPRING_SECURITY_TESTING`, bài này tập trung vào ba hợp đồng quyết định tính đúng đắn của cơ chế xác thực tùy biến:
+In the **Custom Filters and Mechanisms** chapter of the `SPRING_SECURITY_TESTING` module, this lesson focuses on the three contracts that determine whether a custom authentication mechanism is sound:
 
-1. **Converter** đọc HTTP request và tạo `Authentication` đầu vào.
-2. **`AuthenticationManager`** điều phối việc xác thực.
-3. **`AuthenticationProvider`** kiểm tra credentials, trả về `Authentication` hợp lệ hoặc báo lỗi.
+1. **Converter** reads the HTTP request and creates an input `Authentication`.
+2. **`AuthenticationManager`** coordinates authentication.
+3. **`AuthenticationProvider`** verifies credentials and returns a valid `Authentication` or fails.
 
-Một bài test thực sự có giá trị phải chứng minh dữ liệu đã đi qua đúng ba thành phần đó, xử lý thành công/thất bại như hợp đồng và không cho request thiếu quyền đi vào controller. Ta sẽ dùng một cơ chế `X-API-Key` minh họa trên Spring Security Servlet với `MockMvc`, sau đó đối chiếu với `WebTestClient` và Reactive Security.
+A truly valuable test must prove that data flows through those exact three components, handles success and failure according to contract, and blocks requests lacking permissions from reaching the controller. We will use an illustrative `X-API-Key` mechanism on Spring Security Servlet with `MockMvc`, then contrast it with `WebTestClient` and Reactive Security.
 
-## 1. Ba trách nhiệm độc lập trong luồng xác thực
+## 1. Three independent responsibilities in the authentication flow
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```http
 GET /api/me HTTP/1.1
@@ -20,7 +20,7 @@ Host: localhost
 X-API-Key: local-test-key-only
 ```
 
-Ứng dụng có một filter tùy biến chuyên xử lý header `X-API-Key`. Luồng xử lý hợp lý là:
+The application has a custom filter dedicated to handling the `X-API-Key` header. A sound processing flow is:
 
 ```mermaid
 sequenceDiagram
@@ -32,71 +32,71 @@ sequenceDiagram
     participant A as API Controller
     C->>F: GET /api/me + X-API-Key
     F->>V: convert(request)
-    V-->>F: ApiKeyAuthenticationToken chưa xác thực
+    V-->>F: Unauthenticated ApiKeyAuthenticationToken
     F->>M: authenticate(authentication)
-    M->>P: supports? rồi authenticate
-    alt API key đúng
-        P-->>M: Authentication đã xác thực + authority
-        M-->>F: Authentication thành công
-        F->>F: Ghi SecurityContext / success handling
-        F->>A: Tiếp tục filter chain
+    M->>P: supports? then authenticate
+    alt Valid API key
+        P-->>M: Authenticated Authentication + authorities
+        M-->>F: Authentication succeeded
+        F->>F: Write SecurityContext / success handling
+        F->>A: Continue filter chain
         A-->>C: 200 OK
-    else API key sai
+    else Invalid API key
         P-->>M: BadCredentialsException
         M-->>F: AuthenticationException
-        F-->>C: 401 Unauthorized qua failure handler
+        F-->>C: 401 Unauthorized via failure handler
     end
 ```
 
-Các đối tượng có trách nhiệm khác nhau:
+Each object has a distinct responsibility:
 
-| Thành phần | Input | Output | Việc không nên làm |
+| Component | Input | Output | What it must NOT do |
 | --- | --- | --- | --- |
-| `AuthenticationConverter` | `HttpServletRequest` | `Authentication` chưa xác thực, `null`, hoặc `AuthenticationException` | Tự xác thực bí mật rồi đánh dấu `isAuthenticated=true` |
-| `AuthenticationFilter` | Request, converter, manager | Điều phối xác thực và success/failure handling | Mã hóa cứng quy tắc role hoặc tự tin tưởng header |
-| `AuthenticationManager` | `Authentication` đầu vào | `Authentication` đã xác thực hoặc exception | Tự giả định mọi token dùng cùng provider |
-| `ProviderManager` | Một tập `AuthenticationProvider` | Gọi provider hỗ trợ loại token | Gọi ngẫu nhiên provider không hỗ trợ token |
-| `AuthenticationProvider` | Credentials hoặc token chưa xác thực | Authentication có principal/authorities hoặc `AuthenticationException` | Tin dữ liệu client gửi mà không kiểm tra |
-| `AuthorizationFilter` | Authentication sau xác thực + request | Cho phép hoặc chặn theo policy | Thay thế công việc kiểm tra credentials |
+| `AuthenticationConverter` | `HttpServletRequest` | Unauthenticated `Authentication`, `null`, or `AuthenticationException` | Verify secrets itself or set `isAuthenticated=true` |
+| `AuthenticationFilter` | Request, converter, manager | Coordinates authentication and success/failure handling | Hardcode role rules or blindly trust headers |
+| `AuthenticationManager` | Input `Authentication` | Authenticated `Authentication` or exception | Assume every token uses the same provider |
+| `ProviderManager` | A set of `AuthenticationProvider` instances | Invokes a provider that supports the token type | Invoke providers that do not support the token |
+| `AuthenticationProvider` | Credentials or unauthenticated token | Authentication with principal/authorities or `AuthenticationException` | Trust client-supplied data without verification |
+| `AuthorizationFilter` | Post-authentication `Authentication` + request | Allow or block according to policy | Replace credential verification |
 
-**Authentication** trả lời “ai đã được xác minh?”. **Authorization** trả lời “danh tính đó có quyền làm hành động này không?”. Vì vậy 401 do thiếu/sai credentials và 403 do thiếu quyền là hai nhánh cần kiểm thử riêng. Request CSRF sai cũng có thể nhận 403 trước khi đi tới phần authentication tùy theo cấu hình.
+**Authentication** answers "who has been verified?". **Authorization** answers "is that identity allowed to perform this action?". Therefore, 401 from missing/invalid credentials and 403 from insufficient permissions are two branches that must be tested separately. A request with an invalid CSRF token can also receive 403 before reaching authentication depending on configuration.
 
-### 1.1. Converter không phải provider
+### 1.1. A converter is not a provider
 
-Cùng một HTTP header:
+For the same HTTP header:
 
 ```http
 X-API-Key: wrong-key
 ```
 
-Converter vẫn có thể tạo một `ApiKeyAuthenticationToken` với `isAuthenticated() == false`. Chính provider phải xác định key đó có giá trị hay không. Nếu converter tự biến mọi chuỗi không rỗng thành người dùng có `ROLE_ADMIN`, ứng dụng đã bỏ qua lớp kiểm tra credentials.
+The converter can still create an `ApiKeyAuthenticationToken` with `isAuthenticated() == false`. It is the provider's job to determine whether that key is valid. If the converter turns every non-blank string into a user with `ROLE_ADMIN`, the application has bypassed credential checking.
 
-Một converter thường có ba kết quả:
+A converter typically has three outcomes:
 
-- **Không có credentials:** trả `null` để filter tiếp tục sang cơ chế khác hoặc cho authorization xử lý request chưa xác thực.
-- **Credentials có cú pháp hợp lệ:** trả token *chưa xác thực* để manager quyết định.
-- **Credentials sai định dạng:** ném `AuthenticationException` thích hợp; filter/failure handler quyết định HTTP response.
+- **No credentials:** returns `null` so the filter falls through to another mechanism or lets authorization handle an unauthenticated request.
+- **Syntactically valid credentials:** returns an *unauthenticated* token for the manager to decide.
+- **Malformed credentials:** throws an appropriate `AuthenticationException`; the filter/failure handler decides the HTTP response.
 
-Việc “không có header” khác “header rỗng hoặc bị lặp”. Chúng có thể dẫn tới cùng HTTP 401 tại API bảo vệ, nhưng test cần phân biệt nhánh nào đã gọi provider và nhánh nào bị chặn trước khi xác thực.
+"Missing header" differs from "empty or duplicate header". Both may yield HTTP 401 on a protected API, but tests should distinguish which branch reached the provider and which branch was rejected before authentication.
 
-## 2. Authentication token đại diện cho dữ liệu nào?
+## 2. What data does an Authentication token represent?
 
-Interface `Authentication` vừa biểu diễn **yêu cầu xác thực** vừa biểu diễn **kết quả xác thực**. Trước xác thực, credentials là đầu vào *chưa đáng tin cậy*. Sau xác thực, principal và authorities mới có thể được các bước downstream sử dụng.
+The `Authentication` interface represents both an **authentication request** and an **authentication result**. Before authentication, credentials are *untrusted* input. After authentication, the principal and authorities may be used by downstream steps.
 
-Một mô hình đơn giản:
+A simple model:
 
-| Thuộc tính | Trước xác thực | Sau xác thực |
+| Property | Before authentication | After authentication |
 | --- | --- | --- |
-| `principal` | Chưa rõ hoặc thông tin tự khai | Client identity đã được provider kiểm tra |
-| `credentials` | API key raw do client gửi | Nên xóa hoặc không tiếp tục giữ trong kết quả |
-| `authorities` | Rỗng/không đáng tin | Authorities do nguồn đáng tin cấp |
-| `isAuthenticated()` | `false` | `true`, sau khi provider xác thực thành công |
+| `principal` | Unknown or self-asserted info | Client identity verified by provider |
+| `credentials` | Raw API key sent by client | Should be erased or omitted from the result |
+| `authorities` | Empty / untrusted | Authorities granted by a trusted source |
+| `isAuthenticated()` | `false` | `true`, after provider succeeds |
 
-Một token custom giúp `AuthenticationProvider.supports(...)` nhận đúng loại mà không can thiệp vào cơ chế HTTP Basic, form login hay JWT sẵn có.
+A custom token allows `AuthenticationProvider.supports(...)` to match the right type without interfering with built-in HTTP Basic, form login, or JWT mechanisms.
 
-### 2.1. Tạo ApiKeyAuthenticationToken cho bài thực hành
+### 2.1. Creating ApiKeyAuthenticationToken for the exercise
 
-Ví dụ dùng Java 17 và Spring Security 6.x. Đây là fixture mô phỏng API-key authentication; trong sản phẩm thật, key phải được lưu trữ và tra cứu an toàn theo chính sách riêng.
+The example uses Java 17 and Spring Security 6.x. This is a fixture simulating API-key authentication; in a real product, keys must be stored and looked up securely per dedicated policy.
 
 ```java
 import java.util.Collection;
@@ -148,8 +148,8 @@ public final class ApiKeyAuthenticationToken
         return credentials;
     }
 
-    // Chỉ factory trusted() dùng được đường setAuthenticated(true)
-    // bằng super, tránh để code bên ngoài tự đánh dấu trusted.
+    // Only the trusted() factory can take the super setAuthenticated(true)
+    // path, preventing external code from marking a token trusted itself.
     @Override
     public void setAuthenticated(boolean authenticated) {
         if (authenticated) {
@@ -168,19 +168,19 @@ public final class ApiKeyAuthenticationToken
 }
 ```
 
-Ở đây `presented(rawKey)` tạo token chưa xác thực. `trusted(clientId, authorities)` dành cho code đã kiểm chứng key trong provider. Không công khai raw key qua `getName()`, response hay log.
+Here `presented(rawKey)` builds an unauthenticated token. `trusted(clientId, authorities)` is intended for code that has already verified the key inside a provider. Never expose the raw key through `getName()`, responses, or logs.
 
-**Cần hiểu giới hạn của factory minh họa:** Kỹ thuật factory chỉ làm rõ hợp đồng trong ví dụ. Việc gọi tên `trusted()` không phải một biện pháp bảo mật tự thân nếu mọi code trong ứng dụng đều có thể gọi factory này. Đảm bảo chỉ code đáng tin sau kiểm tra credentials tạo kết quả authenticated; không cho controller hay converter dùng nó để bỏ qua provider.
+**Understand the limit of the illustrative factory:** The factory pattern only clarifies the contract in this example. Calling a method named `trusted()` is not a security boundary by itself if arbitrary application code can invoke that factory. Ensure only trusted code after credential verification creates authenticated results; never let controllers or converters use it to bypass the provider.
 
-## 3. Viết converter chỉ đọc header
+## 3. Writing a converter that only reads the header
 
-Trong Servlet, `org.springframework.security.web.authentication.AuthenticationConverter` có method:
+In Servlet applications, `org.springframework.security.web.authentication.AuthenticationConverter` has the method:
 
 ```java
 Authentication convert(HttpServletRequest request);
 ```
 
-Ta dùng header `X-API-Key`. Converter không truy vấn database hay quyết định roles.
+We use the `X-API-Key` header. The converter does not query a database or decide roles.
 
 ```java
 import java.util.Enumeration;
@@ -200,12 +200,12 @@ public final class ApiKeyHeaderConverter
         Enumeration<String> headers = request.getHeaders(HEADER);
 
         if (headers == null || !headers.hasMoreElements()) {
-            return null; // Không có API key: không khởi tạo auth.
+            return null; // No API key: do not initiate auth.
         }
 
         String rawKey = headers.nextElement();
 
-        // Không chấp nhận header rỗng hoặc nhiều header cùng tên.
+        // Reject blank headers or multiple headers with the same name.
         if (headers.hasMoreElements()
                 || rawKey == null
                 || rawKey.isBlank()) {
@@ -219,21 +219,21 @@ public final class ApiKeyHeaderConverter
 }
 ```
 
-Đối với phần lớn phiên bản Servlet, `getHeaders()` trả một enumeration thay vì `null`; kiểm tra null ở đây chỉ giúp code phòng thủ. Hai giá trị header cùng tên có thể được server hợp nhất thành một header tùy connector/proxy; nếu yêu cầu bảo vệ against ambiguity, cần kiểm thử ở cổng HTTP thực và chính sách parse header của hạ tầng bên ngoài.
+In most Servlet implementations, `getHeaders()` returns an enumeration rather than `null`; the null check here is simply defensive coding. Two header values with the same name may be merged into one header by the server depending on the connector or proxy; if protecting against ambiguity is a requirement, test at a real HTTP entry point and verify header-parsing policies of external infrastructure.
 
-Cách đọc này cố ý **không** làm các việc:
+This converter intentionally does **not** do the following:
 
-- Không gọi `SecurityContextHolder.getContext().setAuthentication(...)`.
-- Không đánh dấu `isAuthenticated(true)`.
-- Không gán sẵn `ROLE_ADMIN` hoặc `ROLE_USER`.
-- Không tự ghi 200/401 hoặc redirect.
-- Không tự đọc session/token từ cookie khi yêu cầu chỉ nhận `X-API-Key`.
+- Does not call `SecurityContextHolder.getContext().setAuthentication(...)`.
+- Does not set `isAuthenticated(true)`.
+- Does not pre-assign `ROLE_ADMIN` or `ROLE_USER`.
+- Does not write 200/401 or redirects directly.
+- Does not read sessions/tokens from cookies when the endpoint is only expecting `X-API-Key`.
 
-Nếu converter nhận header đúng nhưng key không tồn tại, nó vẫn trả token chưa xác thực; provider sẽ từ chối ở bước tiếp theo.
+If the converter receives a syntactically valid header whose key does not exist, it still returns an unauthenticated token; the provider will reject it in the next step.
 
-### 3.1. Unit test converter
+### 3.1. Unit testing the converter
 
-Test converter có thể dùng `MockHttpServletRequest`, không cần khởi động Spring context:
+Converter unit tests can use `MockHttpServletRequest` without starting a Spring context:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -284,11 +284,11 @@ class ApiKeyHeaderConverterTest {
 }
 ```
 
-Những test trên trả lời câu hỏi “converter hiểu request ra sao?”. Chúng **chưa** chứng minh key được xác thực, provider nào được chọn hoặc HTTP status. Bước đó nằm ở manager/provider và filter-chain integration.
+These tests answer "how does the converter interpret the request?". They do **not** yet prove that the key is authenticated, which provider is chosen, or what HTTP status is returned. Those belong to manager/provider and filter-chain integration tests.
 
-## 4. Provider chịu trách nhiệm kiểm tra API key
+## 4. Provider responsible for verifying the API key
 
-`AuthenticationProvider` có hai method:
+`AuthenticationProvider` has two methods:
 
 ```java
 Authentication authenticate(Authentication authentication)
@@ -297,9 +297,9 @@ Authentication authenticate(Authentication authentication)
 boolean supports(Class<?> authentication);
 ```
 
-`supports(...)` thông báo provider có thể xử lý một loại `Authentication` nào. `authenticate(...)` kiểm tra credentials và trả authentication đã xác thực hoặc ném `AuthenticationException`.
+`supports(...)` declares which `Authentication` type the provider can handle. `authenticate(...)` validates credentials and returns an authenticated `Authentication` or throws `AuthenticationException`.
 
-Ví dụ tạo `ApiKeyAuthenticationProvider` với một key chỉ dùng trong môi trường test:
+Example creating `ApiKeyAuthenticationProvider` with a key used only in the test environment:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -359,16 +359,16 @@ public final class ApiKeyAuthenticationProvider
 }
 ```
 
-Trong bài test, key cố định `local-test-key-only` giúp kết quả ổn định. Trong sản phẩm thật, không hardcode khóa bí mật trong source; dùng cấu hình bí mật, credential store, hashing/lookup với chính sách phù hợp và cơ chế rotation/revocation. So sánh hai chuỗi raw key bằng `MessageDigest.isEqual(...)` chỉ minh họa tránh so sánh chuỗi đơn giản; nó **không** thay thế thiết kế lưu trữ API key an toàn trong môi trường production.
+In tests, the fixed key `local-test-key-only` keeps outcomes deterministic. In production, never hardcode secrets in source code; use secret configuration, a credential store, hashing/lookup with an appropriate policy, and rotation/revocation mechanisms. Comparing two raw key byte arrays with `MessageDigest.isEqual(...)` only illustrates avoiding naive string comparison; it does **not** replace secure API key storage design in production.
 
-Bốn điểm cần kiểm chứng từ provider:
+Four properties to verify on the provider:
 
-1. Nhận đúng loại `ApiKeyAuthenticationToken`.
-2. Từ chối key sai bằng `BadCredentialsException`.
-3. Với key đúng, trả về một `Authentication` có `isAuthenticated() == true`.
-4. Chỉ cấp authorities lấy từ logic đáng tin, không dùng danh sách role do client tự khai.
+1. Accepts the exact `ApiKeyAuthenticationToken` type.
+2. Rejects invalid keys with `BadCredentialsException`.
+3. For a valid key, returns an `Authentication` with `isAuthenticated() == true`.
+4. Grants only authorities derived from trusted logic, never from a client-supplied role list.
 
-### 4.1. Test riêng provider
+### 4.1. Testing the provider directly
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -422,20 +422,20 @@ class ApiKeyAuthenticationProviderTest {
 }
 ```
 
-Ở bài test provider, không cần `MockMvc`. Khi phát hiện lỗi `supports(...)` hoặc cấp role sai, test nhỏ thường chỉ ra nguyên nhân rõ hơn test integration chạy toàn filter chain.
+Provider tests do not need `MockMvc`. When catching a `supports(...)` bug or wrong role assignment, small focused tests usually pinpoint the cause faster than integration tests running the entire filter chain.
 
-## 5. AuthenticationManager và ProviderManager điều phối ra sao?
+## 5. How AuthenticationManager and ProviderManager coordinate
 
-`AuthenticationManager` là interface với một method chính:
+`AuthenticationManager` is an interface with one main method:
 
 ```java
 Authentication authenticate(Authentication authentication)
     throws AuthenticationException;
 ```
 
-`ProviderManager` là một implementation phổ biến: nó quản lý danh sách `AuthenticationProvider`, thử các provider có `supports(...) == true` và trả kết quả phù hợp hoặc báo xác thực thất bại.
+`ProviderManager` is a common implementation: it manages a list of `AuthenticationProvider` instances, tries providers where `supports(...) == true`, and returns the matching result or reports authentication failure.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -454,7 +454,7 @@ Authentication verified = manager.authenticate(
 );
 ```
 
-Nếu có nhiều provider:
+When there are multiple providers:
 
 ```java
 AuthenticationManager manager = new ProviderManager(
@@ -462,11 +462,11 @@ AuthenticationManager manager = new ProviderManager(
 );
 ```
 
-Provider không nên nhận một loại token mình không hỗ trợ, và nếu không thể xử lý request có thể trả `null` để manager thử provider khác. Provider phát hiện credential không hợp lệ thường ném `BadCredentialsException`. Các exception đặc thù như disabled/locked account có thể làm dừng quá trình thử provider theo quy tắc của `ProviderManager`; không nên giả định mọi lỗi đều sẽ tiếp tục thử đến hết danh sách.
+A provider should not accept a token type it does not support, and if it cannot handle the request it may return `null` so the manager tries another provider. A provider detecting invalid credentials usually throws `BadCredentialsException`. Specific exceptions such as disabled or locked accounts can halt the provider loop according to `ProviderManager`'s rules; do not assume every error continues through the whole list.
 
-Khi một manager không tìm được provider phù hợp, có thể nhận lỗi kiểu `ProviderNotFoundException`. Đây thường là lỗi cấu hình provider/token class hơn là “mật khẩu sai”. Test nên có ca chứng minh manager đã gắn đúng provider thay vì chỉ mong một mã HTTP chung.
+When a manager finds no suitable provider, you may get an error like `ProviderNotFoundException`. This is usually a provider/token-class wiring issue rather than a "wrong password". Tests should include a case proving the manager has the right provider registered rather than only expecting a generic HTTP code.
 
-### 5.1. Test manager thực sự gọi provider
+### 5.1. Testing that the manager actually calls the provider
 
 ```java
 import java.util.List;
@@ -500,13 +500,13 @@ void providerManagerDelegatesToSupportingProvider() {
 }
 ```
 
-Bài test này chứng minh manager gọi provider, nhưng **không** chứng minh filter HTTP đã đi qua converter hay trả 401/403 đúng. Đó là lý do cần thêm `MockMvc` integration test.
+This test proves the manager invokes the provider, but does **not** prove the HTTP filter ran the converter or returned 401/403 properly. That is why a `MockMvc` integration test is also needed.
 
-## 6. Lắp converter, manager và provider vào AuthenticationFilter
+## 6. Assembling converter, manager, and provider into AuthenticationFilter
 
-Trong Spring Security Servlet, `AuthenticationFilter` nhận `AuthenticationManager` và `AuthenticationConverter`. Nó có thể được gắn vào `SecurityFilterChain`, xử lý kết quả xác thực qua `AuthenticationSuccessHandler`/`AuthenticationFailureHandler`.
+In Spring Security Servlet, `AuthenticationFilter` accepts an `AuthenticationManager` and an `AuthenticationConverter`. It can be wired into a `SecurityFilterChain`, handling authentication outcomes via `AuthenticationSuccessHandler` / `AuthenticationFailureHandler`.
 
-Ví dụ sau cho request `/api/**`. Một API key đúng sẽ tạo security context và cho request tiếp tục tới authorization filter/controller. API key sai bị trả 401.
+The following example covers `/api/**` requests. A valid API key populates the security context and lets the request continue to the authorization filter and controller. An invalid API key returns 401.
 
 ```java
 import java.io.IOException;
@@ -535,7 +535,7 @@ class ApiKeySecurityConfig {
 
     @Bean
     AuthenticationProvider apiKeyProvider() {
-        // Giá trị cố định CHỈ để minh họa trong test.
+        // Fixed value ONLY for test demonstration.
         return new ApiKeyAuthenticationProvider(
             "local-test-key-only"
         );
@@ -565,8 +565,8 @@ class ApiKeySecurityConfig {
                 )
         );
 
-        // AuthenticationFilter cần tiếp tục chain đối với API request.
-        // Handler có cả biến thể 4 tham số để nhận FilterChain.
+        // AuthenticationFilter needs to continue the chain for API requests.
+        // The handler includes a 4-parameter overload taking FilterChain.
         apiKeyFilter.setSuccessHandler(
             new AuthenticationSuccessHandler() {
 
@@ -575,8 +575,8 @@ class ApiKeySecurityConfig {
                         HttpServletRequest request,
                         HttpServletResponse response,
                         Authentication authentication) {
-                    // Handler 3 tham số không được gọi bởi filter
-                    // trong đường thành công minh họa bên dưới.
+                    // The 3-parameter handler is not called by the filter
+                    // on the success path illustrated below.
                 }
 
                 @Override
@@ -622,13 +622,13 @@ class ApiKeySecurityConfig {
 }
 ```
 
-**Vì sao phải chỉ định success handler?** Một login filter truyền thống có thể redirect hoặc tự hoàn tất response sau xác thực. Với API filter cần tiếp tục xử lý `GET /api/me`, handler phải chuyển request đi tiếp sau khi Spring Security tạo security context. Đoạn minh họa dùng biến thể `AuthenticationSuccessHandler.onAuthenticationSuccess(..., FilterChain, ...)` trong Spring Security 6.x. Nếu triển khai theo phiên bản khác hoặc dùng filter subclass riêng, hãy xác nhận hợp đồng success handler của version đó và tránh gọi `chain.doFilter(...)` hai lần.
+**Why specify a success handler?** A traditional login filter might redirect or complete the response itself after authentication. For an API filter that needs to keep processing `GET /api/me`, the handler must forward the request after Spring Security populates the security context. The snippet uses the `AuthenticationSuccessHandler.onAuthenticationSuccess(..., FilterChain, ...)` overload in Spring Security 6.x. If implementing against another version or a custom filter subclass, confirm that version's success handler contract and avoid calling `chain.doFilter(...)` twice.
 
-Đường `sessionCreationPolicy(STATELESS)` phù hợp cho API key gửi lại ở mỗi request. Nó không biến key thành một browser session. Trong các ứng dụng dùng nhiều authentication mechanisms, việc tạo manager cục bộ cho filter giúp tránh vô tình chuyển loại token custom sang manager không có provider phù hợp. Nếu ứng dụng đã có manager chuyên dụng hoặc `AuthenticationManagerResolver<HttpServletRequest>`, có thể dùng thiết kế đó theo đúng ownership của security config.
+`sessionCreationPolicy(STATELESS)` fits an API key sent on every request. It does not turn the key into a browser session. In applications using multiple authentication mechanisms, creating a dedicated manager for the filter helps avoid accidentally routing a custom token to a manager lacking a matching provider. If the application already has a dedicated manager or `AuthenticationManagerResolver<HttpServletRequest>`, use that design per your security configuration ownership.
 
-**Không nên gắn filter bằng `@Component` rồi đồng thời thêm nó bằng `http.addFilterBefore(...)`** nếu Spring Boot tự đăng ký nó thành Servlet filter toàn cục. Điều đó có thể khiến filter chạy hai lần hoặc nằm sai vị trí. Với filter được tạo bên trong `SecurityFilterChain` như ví dụ, nó không cần đăng ký thành bean Servlet filter riêng.
+**Do not annotate the filter with `@Component` while also adding it with `http.addFilterBefore(...)`** if Spring Boot will auto-register it as a global Servlet filter. Doing so can cause the filter to run twice or in the wrong position. When a filter is instantiated inside `SecurityFilterChain` as shown here, it does not need to be registered as a separate Servlet filter bean.
 
-### 6.1. Tạo endpoint được bảo vệ
+### 6.1. Creating the protected endpoints
 
 ```java
 import java.security.Principal;
@@ -655,11 +655,11 @@ class ApiKeyDemoController {
 }
 ```
 
-Controller trả tên đã được provider xác thực, không trả raw API key. Endpoint `/api/admin` đòi `ROLE_ADMIN` nhưng provider minh họa chỉ cấp `ROLE_CLIENT`, tạo được một ca **403 sau xác thực thành công**.
+The controller returns the name verified by the provider, never the raw API key. The `/api/admin` endpoint requires `ROLE_ADMIN`, while the illustrative provider only grants `ROLE_CLIENT`, producing a **403 after successful authentication** test case.
 
-## 7. MockMvc chứng minh request đi qua toàn bộ pipeline
+## 7. MockMvc proves requests traverse the full pipeline
 
-Khi có Spring Boot Servlet app, `@SpringBootTest` và `@AutoConfigureMockMvc` giúp `MockMvc` chạy controller cùng security filter chain đã được cấu hình. Không dùng `@AutoConfigureMockMvc(addFilters = false)` trong test này.
+In a Spring Boot Servlet app, `@SpringBootTest` and `@AutoConfigureMockMvc` run controllers together with the configured security filter chain. Do not use `@AutoConfigureMockMvc(addFilters = false)` in these tests.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -728,24 +728,24 @@ class ApiKeyFilterHttpTest {
 }
 ```
 
-Bộ test trên kiểm tra hành vi **Servlet HTTP pipeline trong JVM**. Nó không mở socket TCP/TLS; để kiểm tra reverse proxy, header normalization hoặc TLS, dùng HTTP client qua server thật. Tuy nhiên, với filter chain Spring MVC, MockMvc là công cụ phù hợp để bắt lỗi wiring converter/manager/provider và policy 401/403.
+This test suite exercises the **in-JVM Servlet HTTP pipeline**. It does not open TCP/TLS sockets; to verify reverse proxies, header normalization, or TLS, use an HTTP client against a real server. However, for a Spring MVC filter chain, MockMvc is the right tool to catch converter/manager/provider wiring bugs and 401/403 policy errors.
 
-### 7.1. Vì sao cần cả 200, 401 và 403?
+### 7.1. Why test all of 200, 401, and 403?
 
-| Request | Converter | Provider | Authorization | Kỳ vọng |
+| Request | Converter | Provider | Authorization | Expected |
 | --- | --- | --- | --- | --- |
-| `/api/me` + key đúng | Tạo token | Xác thực, tạo `ROLE_CLIENT` | `authenticated()` cho qua | **200**, tên client |
-| `/api/me` + key sai | Tạo token | `BadCredentialsException` | Không đến controller | **401** |
-| `/api/me` không header | `null` | Không được gọi | Bị chặn vì anonymous | **401** |
-| `/api/me` + header rỗng | Ném `BadCredentialsException` | Không được gọi | Failure handler chặn | **401** |
-| `/api/admin` + key đúng | Tạo token | Xác thực thành công | Thiếu `ROLE_ADMIN` | **403** |
-| `/api/public` không key | `null` | Không được gọi | `permitAll()` | **200** |
+| `/api/me` + valid key | Creates token | Authenticates, grants `ROLE_CLIENT` | `authenticated()` allows | **200**, client name |
+| `/api/me` + invalid key | Creates token | `BadCredentialsException` | Never reaches controller | **401** |
+| `/api/me` no header | `null` | Not invoked | Blocked as anonymous | **401** |
+| `/api/me` + blank header | Throws `BadCredentialsException` | Not invoked | Blocked by failure handler | **401** |
+| `/api/admin` + valid key | Creates token | Authentication succeeds | Lacks `ROLE_ADMIN` | **403** |
+| `/api/public` no key | `null` | Not invoked | `permitAll()` | **200** |
 
-Mỗi dòng có một trách nhiệm cụ thể. Nếu chỉ viết `@WithMockUser(roles = "CLIENT")` trên test `/api/me`, 200 có thể xuất hiện mà provider chưa được gọi. Nó hữu ích cho test authorization, nhưng **không chứng minh key trong HTTP header đã được kiểm tra**.
+Each row has a specific responsibility. If you only write `@WithMockUser(roles = "CLIENT")` on the `/api/me` test, 200 can appear without the provider ever running. That is useful for testing authorization, but **it does not prove the key in the HTTP header was verified**.
 
-## 8. Dùng Mockito để xác nhận converter và manager được filter gọi
+## 8. Using Mockito to confirm the filter invokes the converter and manager
 
-Ngoài integration test, có thể kiểm tra hợp đồng điều phối của chính `AuthenticationFilter` trong một test nhỏ. Test này thay converter và manager bằng mock; do đó mục tiêu chỉ là xác nhận **filter gọi đúng dependency và truyền đúng Authentication**, không phải kiểm tra logic của provider.
+Beyond integration tests, you can verify `AuthenticationFilter`'s own orchestration contract in a small test. This test replaces the converter and manager with mocks, so its sole goal is confirming that **the filter invokes the right dependencies and forwards the right `Authentication`**, not testing provider logic.
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -824,11 +824,11 @@ class AuthenticationFilterDelegationTest {
 }
 ```
 
-Test nhỏ phù hợp khi bạn viết một filter mới hoặc thay converter. Nó bắt được trường hợp filter không gọi manager, truyền token sai hoặc không chạy downstream chain sau thành công.
+A small test like this is useful when writing a new filter or swapping out a converter. It catches cases where the filter fails to call the manager, passes the wrong token, or forgets to continue the downstream chain upon success.
 
-**Giới hạn:** `manager` trong đoạn trên là Mockito mock. Test vẫn xanh nếu provider thật bị cấu hình sai; vì thế nó bổ sung cho provider unit test và MockMvc integration test chứ không thay thế chúng.
+**Limitation:** `manager` above is a Mockito mock. The test still passes even if the real provider is misconfigured; therefore, it complements provider unit tests and MockMvc integration tests rather than replacing them.
 
-### 8.1. Test filter không gọi manager khi converter trả null
+### 8.1. Testing that the filter skips the manager when converter returns null
 
 ```java
 @Test
@@ -858,47 +858,47 @@ void noConvertedAuthenticationSkipsManager() throws Exception {
 }
 ```
 
-Trong đoạn này, import các class và static Mockito giống test trước. Test chứng minh filter **không xác thực khi converter không tạo token**, nhưng chưa kiểm tra `/api/public` có được phép truy cập hay không; điều đó thuộc authorization configuration, nên cần MockMvc integration test.
+In this snippet, imports and Mockito static imports match the previous test. The test proves the filter **does not authenticate when the converter creates no token**, though it does not test whether `/api/public` is permitted; that belongs to authorization configuration and requires a MockMvc integration test.
 
-## 9. Phân biệt lỗi converter, provider và authorization
+## 9. Distinguishing converter, provider, and authorization failures
 
-Khi kiểm thử custom authentication, nhiều lỗi đều biểu hiện là HTTP 401/403 nên rất dễ kết luận nhầm.
+When testing custom authentication, many errors manifest as HTTP 401/403, making it easy to draw the wrong conclusion.
 
-| Điểm lỗi | Ví dụ | Thành phần được gọi tới đâu? | Hướng xử lý |
+| Failure point | Example | How far did execution get? | How to handle |
 | --- | --- | --- | --- |
-| Không có header | Converter trả `null` | Filter → converter; bỏ qua manager | Request anonymous; authorization/entry point quyết định |
-| Header rỗng/sai cú pháp | Converter ném `BadCredentialsException` | Dừng trước manager/provider | Failure handler có thể trả 401 |
-| Header hợp lệ nhưng key không tồn tại | Provider ném `BadCredentialsException` | Converter → manager → provider | 401 |
-| Provider không hỗ trợ token | `supports() == false`, thiếu provider khác | Manager không tìm được provider phù hợp | Lỗi cấu hình/`ProviderNotFoundException` |
-| Credentials đúng | Provider trả token đã xác thực | Đầy đủ pipeline | Qua authorization filter |
-| Authenticated nhưng không đủ role | `ROLE_CLIENT` truy cập `hasRole("ADMIN")` | Provider thành công, authorization từ chối | 403 |
-| CSRF token sai với POST có CSRF | CSRF filter chặn request | Có thể dừng trước custom authentication | 403; không đổ lỗi cho API key |
-| Lỗi DB/secret store | Provider không thể tra cứu key | Đã tới provider nhưng lỗi hạ tầng | Xử lý theo policy lỗi hệ thống; không mặc nhiên như bad credentials |
+| Missing header | Converter returns `null` | Filter → converter; skips manager | Request is anonymous; authorization/entry point decides |
+| Blank/malformed header | Converter throws `BadCredentialsException` | Stops before manager/provider | Failure handler can return 401 |
+| Valid header, non-existent key | Provider throws `BadCredentialsException` | Converter → manager → provider | 401 |
+| Provider does not support token | `supports() == false`, no other provider | Manager finds no matching provider | Configuration error / `ProviderNotFoundException` |
+| Valid credentials | Provider returns authenticated token | Full pipeline | Proceeds to authorization filter |
+| Authenticated, insufficient role | `ROLE_CLIENT` accesses `hasRole("ADMIN")` | Provider succeeds, authorization denies | 403 |
+| Invalid CSRF token on CSRF-protected POST | CSRF filter blocks request | May stop before custom authentication | 403; do not blame the API key |
+| DB/secret-store failure | Provider cannot look up key | Reached provider, infrastructure failed | Handle per system error policy; do not treat as bad credentials |
 
-**Không nên trả 403 khi client gửi key sai** chỉ vì endpoint có rule role. Client chưa được xác thực thì nhánh chính là authentication failure. Ngược lại, key đúng nhưng thiếu role cần được nhận diện là authentication thành công và authorization thất bại.
+**Do not return 403 when the client sends an invalid key** simply because the endpoint has a role rule. If the client is not authenticated, the primary branch is authentication failure. Conversely, a valid key lacking the required role must be recognized as authentication success and authorization failure.
 
-Khi test dương tính thất bại, cách truy tìm có thứ tự là:
+When a positive test fails, trace systematically:
 
-1. Filter có thực sự chạy trên URL đó không?
-2. Converter có đọc được header và tạo token đúng loại không?
-3. Manager có được gọi với token đó không?
-4. Provider có `supports()` đúng token class không?
-5. Provider có trả principal/authorities đã xác thực không?
-6. Success handler có tiếp tục filter chain theo đúng contract không?
-7. Authorization rule có cho phép authorities đó không?
+1. Did the filter actually run on that URL?
+2. Did the converter read the header and create the right token type?
+3. Was the manager invoked with that token?
+4. Does the provider's `supports()` match that token class?
+5. Did the provider return an authenticated principal and authorities?
+6. Did the success handler continue the filter chain per contract?
+7. Do authorization rules permit those authorities?
 
-Một bộ test với unit test converter/provider, test delegation của filter và MockMvc integration sẽ chỉ ra tầng nào đang có vấn đề nhanh hơn một assertion HTTP chung chung.
+A test suite combining converter/provider unit tests, filter delegation tests, and MockMvc integration pinpoints the failing layer much faster than a generic HTTP assertion.
 
-## 10. SecurityContext và thời điểm request được xem là đã xác thực
+## 10. SecurityContext and when a request counts as authenticated
 
-Sau khi manager trả authentication hợp lệ, filter cần làm cho kết quả đó xuất hiện trong security context để downstream `AuthorizationFilter`, controller hoặc method security sử dụng. Những filter có sẵn như `AuthenticationFilter` có lifecycle xử lý success/failure và lưu context theo cấu hình.
+Once the manager returns a valid authentication, the filter must make that result visible in the security context so downstream `AuthorizationFilter`, controllers, or method security can use it. Built-in filters like `AuthenticationFilter` manage success/failure lifecycles and persist the context according to configuration.
 
-Nếu tự viết `OncePerRequestFilter`, developer phải tự xử lý những trách nhiệm đó: thiết lập và dọn security context đúng thời điểm, chọn `SecurityContextRepository` khi cần lưu giữa requests, xử lý exception bằng entry point/failure handler và bảo đảm không giữ context từ request trước. Điều này làm tăng nguy cơ tạo lỗi bảo mật hoặc mất session.
+If you write a custom `OncePerRequestFilter` from scratch, you must handle those responsibilities manually: setting and clearing the security context at the right time, choosing a `SecurityContextRepository` when cross-request persistence is needed, handling exceptions via an entry point or failure handler, and ensuring no context leaks from a previous request. This increases the risk of security flaws or lost sessions.
 
-**Đừng tạo một authentication đã xác thực bằng cách sửa trực tiếp:**
+**Never construct an authenticated Authentication by short-circuiting:**
 
 ```java
-// Sai ý nghĩa nếu chưa kiểm chứng credentials:
+// Incorrect semantics if credentials have not been verified:
 Authentication trusted = ApiKeyAuthenticationToken.trusted(
     request.getHeader("X-API-Key"),
     List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))
@@ -906,9 +906,9 @@ Authentication trusted = ApiKeyAuthenticationToken.trusted(
 SecurityContextHolder.getContext().setAuthentication(trusted);
 ```
 
-Đoạn trên vừa dùng raw API key làm principal vừa cấp role trực tiếp từ dữ liệu chưa xác minh. Nó có thể khiến test `200 OK` mà toàn bộ provider chưa chạy.
+This snippet both uses the raw API key as the principal and grants a role directly from unverified input. It can cause a test to pass `200 OK` without the provider ever running.
 
-Tương tự, một test dùng:
+Similarly, a test using:
 
 ```java
 mockMvc.perform(get("/api/me")
@@ -916,44 +916,44 @@ mockMvc.perform(get("/api/me")
     .andExpect(status().isOk());
 ```
 
-có thể hữu ích để kiểm tra endpoint cần `ROLE_CLIENT`, nhưng không chứng minh `X-API-Key` đã được đọc và xác thực. Trong test HTTP authentication, hãy gửi header và để filter gọi manager/provider.
+can help verify an endpoint requiring `ROLE_CLIENT`, but does not prove `X-API-Key` was read and verified. In HTTP authentication tests, send the header and let the filter invoke the manager/provider.
 
-### 10.1. Session và request stateless
+### 10.1. Sessions and stateless requests
 
-Với API key hoặc Bearer token được gửi trên mỗi request, cấu hình stateless thường phù hợp. Không nên giả định một lần gọi GET có API key sẽ tạo session và các request sau tự động đăng nhập. Nếu ứng dụng cố ý lưu authentication trong session, hãy kiểm tra `SecurityContextRepository` và session strategy cụ thể. Một test request sau không gửi lại header phải trả về hành vi đúng theo chính sách stateless/session của ứng dụng.
+For API keys or Bearer tokens sent on every request, stateless configuration is usually appropriate. Do not assume that one GET request with an API key creates a session that automatically authenticates subsequent requests. If an application intentionally stores authentication in a session, test the specific `SecurityContextRepository` and session strategy. A follow-up request omitting the header must behave according to the application's stateless/session policy.
 
-## 11. Khi có nhiều filter hoặc nhiều cơ chế xác thực
+## 11. When multiple filters or authentication mechanisms coexist
 
-Một ứng dụng Spring Security có thể vừa hỗ trợ form login cho browser, vừa sử dụng JWT cho REST API và một custom API key cho đối tác.
+A Spring Security application may simultaneously support form login for browsers, JWT for REST APIs, and a custom API key for partners.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng `SecurityFilterChain` và request matchers rõ ràng cho từng khu vực; kiểm tra chain nào được chọn trước khi suy ra provider phải chạy.
-- Một `ProviderManager` có thể dùng nhiều providers; mỗi provider phải thông báo chính xác `supports(...)`.
-- Nếu muốn chọn manager theo request/tenant, có thể dùng `AuthenticationManagerResolver<HttpServletRequest>` khi filter được thiết kế hỗ trợ resolver, nhưng phải kiểm tra dữ liệu chọn tenant không cho phép client tự hướng request sang manager yếu hơn.
-- Không đăng ký custom filter hai lần, ví dụ vừa như Servlet filter toàn cục vừa trong Spring Security chain.
-- Nếu muốn xử lý Bearer JWT chuẩn, nên dùng Resource Server và các lớp decoder/converter phù hợp; không tự viết một bộ lọc parse JWT tùy tiện chỉ để có kiểm thử.
-- Filter order quan trọng: chạy quá muộn có thể khiến authorization chặn request trước khi custom authentication được thiết lập; chạy hai lần có thể khiến provider được gọi trùng.
+- Use explicit `SecurityFilterChain` beans and request matchers per area; verify which chain is selected before assuming which provider should run.
+- A `ProviderManager` can hold multiple providers; each provider must report `supports(...)` accurately.
+- If selecting a manager per request/tenant, you can use `AuthenticationManagerResolver<HttpServletRequest>` when the filter supports a resolver, but validate that tenant selection input cannot let a client steer a request to a weaker manager.
+- Never register a custom filter twice, such as both as a global Servlet filter and inside the Spring Security chain.
+- To handle standard Bearer JWTs, use Resource Server and its decoder/converter classes; do not hand-roll a JWT-parsing filter just for testing.
+- Filter order matters: running too late can let authorization block requests before custom authentication is set; running twice can invoke the provider twice.
 
-Đặc biệt, `supports(Class<?>)` chỉ nhận **class của authentication token**, không nhận URL hoặc HTTP method. URL matching thuộc filter/chain; việc chọn provider thuộc manager. Test nên kiểm tra cả hai tầng này.
+In particular, `supports(Class<?>)` only inspects the **authentication token class**, not URLs or HTTP methods. URL matching belongs to the filter/chain; provider selection belongs to the manager. Tests should cover both layers.
 
-## 12. Đối chiếu với Reactive WebFlux
+## 12. Comparison with Reactive WebFlux
 
-Trên WebFlux, cùng ý tưởng được thể hiện bằng những contract tương ứng:
+In WebFlux, the same concepts map to corresponding reactive contracts:
 
 | Servlet Security | Reactive Security |
 | --- | --- |
 | `AuthenticationConverter` | `ServerAuthenticationConverter` |
 | `AuthenticationManager` | `ReactiveAuthenticationManager` |
 | `AuthenticationFilter` | `AuthenticationWebFilter` |
-| `AuthenticationProvider` / `ProviderManager` | Logic kiểm chứng trong reactive manager, có thể điều phối nhiều managers theo cấu hình |
+| `AuthenticationProvider` / `ProviderManager` | Verification logic in reactive manager, optionally coordinating multiple managers per configuration |
 | `HttpServletRequest` | `ServerWebExchange` |
-| `SecurityContextHolder` kiểu Servlet | `ReactiveSecurityContextHolder` trong Reactor Context |
+| Servlet-style `SecurityContextHolder` | `ReactiveSecurityContextHolder` in Reactor Context |
 | `MockMvc` | `WebTestClient` |
 
-Trong Reactive, converter trả `Mono<Authentication>`. Khi không có credentials, nó trả `Mono.empty()`; khi input sai, trả `Mono.error(new BadCredentialsException(...))`; khi có credentials, trả `Mono.just(...)`. Manager trả `Mono<Authentication>` và **không được tự block** bằng `block()` trên event-loop chỉ để kiểm tra key.
+In Reactive, the converter returns `Mono<Authentication>`. When credentials are absent, it returns `Mono.empty()`; on invalid input, `Mono.error(new BadCredentialsException(...))`; when present, `Mono.just(...)`. The manager returns `Mono<Authentication>` and **must not block** with `block()` on an event-loop thread just to check a key.
 
-Ví dụ rút gọn converter:
+Condensed converter example:
 
 ```java
 import org.springframework.security.authentication.BadCredentialsException;
@@ -988,7 +988,7 @@ class ReactiveApiKeyConverter
 }
 ```
 
-Một `ReactiveAuthenticationManager` dành cho fixture có thể xác thực theo cách không blocking:
+A fixture `ReactiveAuthenticationManager` can authenticate non-blockingly:
 
 ```java
 import java.util.List;
@@ -1021,9 +1021,9 @@ ReactiveAuthenticationManager manager = authentication ->
     });
 ```
 
-Đây chỉ là **logic kiểm chứng dữ liệu test trong bộ nhớ**. Nếu tra key qua database/network thật, cần repository/client Reactive phù hợp để không block event loop. Không copy một `AuthenticationProvider` Servlet có I/O blocking trực tiếp vào Reactive pipeline.
+This is strictly **in-memory test-data verification logic**. When looking up keys over a real database or network, use a non-blocking Reactive repository or client so you do not block the event loop. Do not copy a blocking-I/O Servlet `AuthenticationProvider` directly into a Reactive pipeline.
 
-### 12.1. Gắn AuthenticationWebFilter
+### 12.1. Wiring AuthenticationWebFilter
 
 ```java
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
@@ -1036,85 +1036,84 @@ filter.setServerAuthenticationConverter(
     new ReactiveApiKeyConverter()
 );
 
-// Trong quá trình xây SecurityWebFilterChain:
+// While building SecurityWebFilterChain:
 http.addFilterAt(filter, SecurityWebFiltersOrder.AUTHENTICATION);
 ```
 
-Ví dụ này minh họa chỗ nối converter và reactive manager. Khi xây WebFlux SecurityFilterChain đầy đủ, phải cấu hình matcher, server authentication entry point/failure/success handler và authorization policy phù hợp; trong một API yêu cầu request tiếp tục, success handler phải giữ đúng hành vi chain. `AuthenticationWebFilter` có thể dùng những chiến lược mặc định, nhưng test cần quan sát kết quả HTTP thực của ứng dụng thay vì suy ra từ snippet.
+This illustrates where the converter and reactive manager connect. When building a full WebFlux `SecurityWebFilterChain`, configure the matcher, server authentication entry point / failure / success handlers, and authorization policy; in an API where requests must proceed, the success handler must preserve chain continuation. `AuthenticationWebFilter` uses defaults, yet tests must observe the application's actual HTTP responses rather than inferring from a snippet.
 
-Với `WebTestClient`:
+With `WebTestClient`:
 
-- `bindToApplicationContext(...).apply(springSecurity())` kiểm thử filter chain Reactive trong bộ nhớ.
-- `bindToServer()` kiểm thử HTTP qua mạng tới server thực.
-- `mutateWith(mockUser())`, `mockJwt()` hoặc `mockOAuth2Login()` tạo authentication giả lập để kiểm thử authorization; chúng **không** chứng minh converter/reactive manager xử lý header thật.
+- `bindToApplicationContext(...).apply(springSecurity())` tests the Reactive filter chain in memory.
+- `bindToServer()` tests HTTP over the network against a real server.
+- `mutateWith(mockUser())`, `mockJwt()`, or `mockOAuth2Login()` create mocked authentication to test authorization; they do **not** prove the converter or reactive manager processes real headers.
 
-Để kiểm chứng converter tùy biến trên WebFlux, nên gửi request có header `X-API-Key` và assert 200/401/403 qua `WebTestClient`, đồng thời có unit test cho converter và manager với `StepVerifier` nếu cần.
+To verify a custom converter on WebFlux, send requests with the `X-API-Key` header and assert 200/401/403 via `WebTestClient`, alongside unit tests for the converter and manager using `StepVerifier` where needed.
 
-## 13. Kỹ thuật kiểm thử tránh “xanh giả”
+## 13. Testing techniques to avoid false positives
 
-### 13.1. Không chỉ assert 200
+### 13.1. Do not assert only 200
 
-Nếu filter không chạy mà endpoint bị `permitAll()` ngoài ý muốn, test vẫn trả 200. Hãy có negative case **không gửi header** tới tài nguyên được bảo vệ; mong đợi bị chặn theo entry point. Với key sai, mong đợi provider từ chối.
+If the filter fails to run while an endpoint is accidentally `permitAll()`, the test still returns 200. Include negative cases **without the header** on protected resources and expect rejection by the entry point. With an invalid key, expect rejection by the provider.
 
-### 13.2. Không chỉ dùng @WithMockUser
+### 13.2. Do not rely solely on @WithMockUser
 
-`@WithMockUser` đặt sẵn `SecurityContext`. Nó phù hợp cho authorization hoặc method security, nhưng không kiểm tra converter, manager, provider của cơ chế custom. Dùng header thực trong request khi muốn xác minh custom filter.
+`@WithMockUser` pre-populates `SecurityContext`. It works for authorization or method security, but does not test a custom mechanism's converter, manager, or provider. Use real headers in requests when verifying a custom filter.
 
-### 13.3. Không dựng authenticated token tại converter
+### 13.3. Do not build an authenticated token inside the converter
 
-Một converter trả token đã được xác thực bằng role do request tự khai là dấu hiệu bỏ qua kiểm tra credentials. Bài test converter nên assert `isAuthenticated() == false`; test provider mới assert `true` sau khi xác minh key.
+A converter returning an already-authenticated token with client-supplied roles signals bypassed credential checks. Converter tests should assert `isAuthenticated() == false`; provider tests assert `true` only after verifying the key.
 
-### 13.4. Không gắn provider cho sai token class
+### 13.4. Do not attach a provider to the wrong token class
 
-Nếu `supports()` sai, `ProviderManager` có thể báo không tìm thấy provider dù key đúng. Đừng sửa bằng cách khiến provider hỗ trợ mọi `Authentication.class` nếu nó chỉ biết kiểm tra API key. Test `supports(...)` để giữ ranh giới giữa cơ chế custom và Basic/form/JWT.
+If `supports()` is wrong, `ProviderManager` can report no provider found even for a valid key. Do not fix it by making the provider support every `Authentication.class` if it only knows how to check API keys. Test `supports(...)` to preserve the boundary between your custom mechanism and Basic/form/JWT.
 
-### 13.5. Không phân biệt lỗi theo thông điệp tùy tiện
+### 13.5. Do not branch error assertions on arbitrary exception messages
 
-Thông điệp trong `BadCredentialsException` có thể khác theo phiên bản hoặc handler. Với HTTP API, xác minh status, response contract và hành vi bảo mật. Tránh trả nội dung lỗi có chứa raw API key, credential store hoặc chi tiết nội bộ.
+Messages in `BadCredentialsException` may vary by version or handler. For HTTP APIs, verify status codes, response contracts, and security behavior. Avoid returning error payloads containing raw API keys, credential store details, or internal traces.
 
-### 13.6. Không gọi provider bằng tay từ controller
+### 13.6. Do not invoke the provider manually from a controller
 
-Controller gọi trực tiếp provider sẽ bỏ qua filter chain, exception handling và security context. Để xác thực request, nên để filter/manager điều phối; để test logic provider, gọi provider trực tiếp trong một **unit test** có chủ đích.
+A controller calling a provider directly bypasses the filter chain, exception handling, and security context management. For request authentication, let the filter/manager coordinate; to test provider logic, call the provider directly in an intentional **unit test**.
 
-### 13.7. Không nhầm lỗi CSRF với lỗi API key
+### 13.7. Do not confuse CSRF errors with API key errors
 
-POST có CSRF bật có thể bị 403 ngay cả khi API key đúng. Khi test custom authentication bằng POST, hãy cung cấp CSRF hợp lệ hoặc cấu hình CSRF đúng với loại endpoint theo policy đã thiết kế; không tắt CSRF bừa bãi để sửa test.
+A POST request with CSRF enabled can receive 403 even with a valid API key. When testing custom authentication via POST, supply a valid CSRF token or configure CSRF properly for that endpoint type per policy; never disable CSRF indiscriminately to make a test pass.
 
-### 13.8. Không mặc định MockMvc là HTTP qua mạng
+### 13.8. Do not assume MockMvc equals networked HTTP
 
-`MockMvc` chạy Servlet filter chain và MVC dispatch trong JVM. Nó đủ để kiểm tra converter/manager/provider của ứng dụng Servlet khi được gắn đúng filters, nhưng không xác minh connector TCP, proxy, TLS hay gateway. Khi những yếu tố đó là mục tiêu, mở server ở test port và dùng HTTP client như `WebTestClient.bindToServer()`.
+`MockMvc` runs the Servlet filter chain and MVC dispatch inside the JVM. It suffices for testing converter/manager/provider wiring in a Servlet application with filters enabled, but it does not verify TCP connectors, proxies, TLS, or gateways. When those matter, start the server on a test port and use an HTTP client like `WebTestClient.bindToServer()`.
 
-## 14. Ma trận kiểm thử đầy đủ cho custom authentication
+## 14. Complete testing matrix for custom authentication
 
-| Mục tiêu | Bài test phù hợp | Điều cần kiểm tra |
+| Goal | Appropriate test | What to verify |
 | --- | --- | --- |
-| Header vắng mặt | Converter unit test | Trả `null`, không gọi manager |
-| Header đúng cú pháp | Converter unit test | Tạo `ApiKeyAuthenticationToken` chưa xác thực |
-| Header rỗng/trùng | Converter unit test | Từ chối input mơ hồ |
-| Provider chấp nhận key đúng | Provider unit test | Principal đúng, `isAuthenticated=true`, authorities đúng |
-| Provider từ chối key sai | Provider unit test | `BadCredentialsException` |
-| Provider không bắt nhầm Basic/form token | Provider unit test | `supports(...)` chính xác |
-| Manager điều phối đúng | Unit test ProviderManager + spy | Provider được gọi, kết quả được trả |
-| Filter gọi converter/manager | Unit test AuthenticationFilter + Mockito | `convert()` rồi `authenticate()` đúng đối tượng |
-| API key đúng | MockMvc + real filter chain | 200, principal ở controller đúng |
-| API key sai | MockMvc + real filter chain | 401, controller không được phục vụ |
-| API key vắng mặt | MockMvc + real filter chain | 401 tại endpoint bảo vệ |
-| Đã xác thực nhưng thiếu role | MockMvc + real filter chain | 403 |
-| Endpoint công khai | MockMvc + real filter chain | `permitAll()` theo policy |
-| Authorization riêng | `@WithMockUser`/`with(user())` | Quyền truy cập, không kết luận credential parsing |
-| Custom filter trên WebFlux | WebTestClient + reactive filter chain | Headers, reactive manager, 200/401/403 |
-| HTTP connector/proxy thật | HTTP client tới test server/gateway | Header đến server và phản hồi qua mạng |
+| Missing header | Converter unit test | Returns `null`, manager not called |
+| Valid header syntax | Converter unit test | Creates unauthenticated `ApiKeyAuthenticationToken` |
+| Blank/duplicate header | Converter unit test | Rejects ambiguous input |
+| Provider accepts valid key | Provider unit test | Correct principal, `isAuthenticated=true`, expected authorities |
+| Provider rejects invalid key | Provider unit test | `BadCredentialsException` |
+| Provider ignores Basic/form tokens | Provider unit test | Accurate `supports(...)` |
+| Manager delegates properly | `ProviderManager` + spy unit test | Provider invoked, result returned |
+| Filter calls converter/manager | `AuthenticationFilter` + Mockito unit test | `convert()` then `authenticate()` with exact objects |
+| Valid API key | `MockMvc` + real filter chain | 200, expected principal in controller |
+| Invalid API key | `MockMvc` + real filter chain | 401, controller not reached |
+| Missing API key | `MockMvc` + real filter chain | 401 on protected endpoint |
+| Authenticated without required role | `MockMvc` + real filter chain | 403 |
+| Public endpoint | `MockMvc` + real filter chain | `permitAll()` per policy |
+| Authorization only | `@WithMockUser` / `with(user())` | Access permissions, without concluding credential parsing |
+| Custom filter on WebFlux | `WebTestClient` + reactive filter chain | Headers, reactive manager, 200/401/403 |
+| Real HTTP connector/proxy | HTTP client to test server/gateway | Headers arrive at server and responses cross network |
 
-### Bài tập thực hành
+### Practice exercises
 
-Hãy tạo một API key mechanism tương tự ví dụ và hoàn thành các yêu cầu:
+Build an API key mechanism similar to the example and complete the following tasks:
 
-1. Viết converter đọc `X-API-Key`. Header vắng mặt trả `null`; header hợp lệ tạo token chưa xác thực; header rỗng gây lỗi.
-2. Viết provider chỉ hỗ trợ `ApiKeyAuthenticationToken`, xác thực key fixture và trả principal `integration-client` với `ROLE_CLIENT`.
-3. Nối provider vào `ProviderManager`, rồi manager và converter vào `AuthenticationFilter`. Kiểm tra filter chạy ở đúng URL và có success/failure handling phù hợp.
-4. Viết test `MockMvc` cho 200 với key đúng, 401 với key sai/vắng mặt, và 403 khi client đã xác thực vào đường yêu cầu `ROLE_ADMIN`.
-5. Viết unit test chứng minh `converter.convert(...)` trả token chưa xác thực, `provider.supports(...)` đúng và manager đã gọi provider.
-6. Thử thay request header bằng `@WithMockUser` rồi giải thích tại sao test đó **không chứng minh** cơ chế API key đã hoạt động.
+1. Write a converter reading `X-API-Key`. Missing header returns `null`; valid header creates an unauthenticated token; blank header causes an error.
+2. Write a provider supporting only `ApiKeyAuthenticationToken`, validating the fixture key and returning principal `integration-client` with `ROLE_CLIENT`.
+3. Wire the provider into `ProviderManager`, and the manager plus converter into `AuthenticationFilter`. Verify the filter runs on the right URLs and has proper success/failure handling.
+4. Write `MockMvc` tests for 200 with a valid key, 401 with an invalid/missing key, and 403 when an authenticated client accesses a path requiring `ROLE_ADMIN`.
+5. Write unit tests proving `converter.convert(...)` returns an unauthenticated token, `provider.supports(...)` is accurate, and the manager calls the provider.
+6. Try replacing the request header with `@WithMockUser` and explain why that test **does not prove** the API key mechanism actually works.
 
-**Tiêu chí hoàn thành:** Có bằng chứng rõ rằng converter **đọc HTTP request**, manager **nhận authentication chưa đáng tin**, provider **kiểm tra credentials và tạo authorities đáng tin**, filter **đưa kết quả vào luồng xử lý**, và authorization **vẫn từ chối tài nguyên vượt quyền**. Khi mỗi tầng có một assertion đúng mục tiêu, bộ kiểm thử có thể phát hiện lỗi cấu hình hoặc lỗ hổng trong cơ chế xác thực tùy biến thay vì chỉ kiểm tra controller trả HTTP 200.
-
+**Completion criteria:** Clear evidence exists that the converter **reads the HTTP request**, the manager **receives an untrusted authentication**, the provider **checks credentials and issues trusted authorities**, the filter **feeds the result into the processing flow**, and authorization **still blocks over-privileged access**. When each layer has targeted assertions, the test suite catches wiring mistakes or vulnerabilities in the custom authentication mechanism rather than merely asserting that a controller returns HTTP 200.

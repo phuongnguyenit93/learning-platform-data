@@ -1,36 +1,36 @@
-# Giữ context phù hợp khi duyệt nhiều trang
+# Keeping the Right Context When Traversing Multiple Pages
 
-> **Chương:** Phân trang và controls  
-> **Module:** SPRING_DATA_LDAP — truy cập directory LDAP qua Spring Data LDAP repository và Spring LDAP `LdapTemplate`, ánh xạ entry theo DN, `objectClass` và schema, tìm kiếm an toàn và kiểm thử với directory.
+> **Chapter:** Pagination and Controls  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directories via Spring Data LDAP repositories and Spring LDAP `LdapTemplate`, mapping entries by DN, `objectClass`, and schema, safe searching, and testing against a directory.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **LDAP Simple Paged Results Control (RFC 2696)** trả về **cookie** và vì sao các lượt search tiếp theo cần dùng **cùng kết nối LDAP vật lý** trong cách triển khai được Spring LDAP khuyến nghị.
-2. Phân biệt `ContextSource`, `DirContext`/`LdapContext`, `LdapTemplate`, `SingleContextSource`, connection pool và `DirContextProcessor`.
-3. Viết vòng lặp paged search dùng `SingleContextSource.doWithSingleContext(...)`, giữ nguyên base/scope/filter và dùng processor phù hợp với phiên bản Spring LDAP.
-4. Nhận biết `PagedResultsDirContextProcessor` trong các nhánh cũ và `PagedResultsControlExchangeDirContextProcessor` trong Spring LDAP 4.1 trở lên.
-5. Sử dụng `MutablePooledContextSource` khi pooling phải hỗ trợ **request controls**, nhưng không nhầm pool với khả năng giữ một kết nối xuyên nhiều request.
-6. Thiết kế giới hạn tài nguyên, xử lý timeout/cookie hết hạn và kiểm thử nhiều trang mà không giả định LDAP paging là SQL offset paging hoặc snapshot giao dịch.
+1. Explain why the **LDAP Simple Paged Results Control (RFC 2696)** returns a **cookie** and why subsequent search calls must use the **same physical LDAP connection** in the approach recommended by Spring LDAP.
+2. Distinguish `ContextSource`, `DirContext`/`LdapContext`, `LdapTemplate`, `SingleContextSource`, connection pools, and `DirContextProcessor`.
+3. Write a paged search loop using `SingleContextSource.doWithSingleContext(...)`, keeping base/scope/filter unchanged and using the processor matching your Spring LDAP version.
+4. Recognize `PagedResultsDirContextProcessor` in older branches and `PagedResultsControlExchangeDirContextProcessor` in Spring LDAP 4.1 and later.
+5. Use `MutablePooledContextSource` when pooling must support **request controls**, without confusing a pool with keeping a single connection across multiple requests.
+6. Design resource limits, handle timeouts/expired cookies, and test multiple pages without assuming LDAP paging is SQL offset paging or a transactional snapshot.
 
-## 1. Bài toán: trang đầu đọc được, trang sau lại lỗi
+## 1. Problem: First Page Succeeds, Subsequent Pages Fail
 
-Giả sử directory có 12.000 nhân viên trong nhánh `ou=people,dc=example,dc=org`. Ứng dụng muốn lấy từng đợt 100 entry để xử lý, thay vì yêu cầu trả tất cả trong một lần.
+Suppose a directory has 12,000 employees under `ou=people,dc=example,dc=org`. An application wants to retrieve batches of 100 entries to process, instead of asking for everything at once.
 
-LDAP hỗ trợ **Simple Paged Results Control** (OID `1.2.840.113556.1.4.319`, RFC 2696). Luồng làm việc thông thường:
+LDAP supports the **Simple Paged Results Control** (OID `1.2.840.113556.1.4.319`, RFC 2696). Typical flow:
 
-1. Client gửi `SearchRequest` kèm requested page size `100` và **cookie rỗng**.
-2. Server trả tối đa một trang kết quả, cộng một **response control** có cookie nếu còn dữ liệu.
-3. Client tiếp tục gửi `SearchRequest` với **cùng các tham số tìm kiếm**, mang cookie **mới nhất**.
-4. Lặp đến khi server trả **cookie rỗng**, nghĩa là đã kết thúc chuỗi kết quả.
+1. The client sends a `SearchRequest` with requested page size `100` and an **empty cookie**.
+2. The server returns up to one page of results, plus a **response control** containing a cookie if more data remains.
+3. The client continues sending `SearchRequest` with the **exact same search parameters**, carrying the **latest** cookie.
+4. Repeat until the server returns an **empty cookie**, indicating the result sequence has ended.
 
 ```mermaid
 sequenceDiagram
     participant S as Java service
-    participant C as Cùng LdapContext / connection
+    participant C as Same LdapContext / connection
     participant L as LDAP server
-    S->>C: Bắt đầu chuỗi phân trang
+    S->>C: Start pagination sequence
     C->>L: Search #1: size=100, cookie=""
     L-->>C: Page 1 + cookie A
     C-->>S: Page 1
@@ -38,112 +38,112 @@ sequenceDiagram
     L-->>C: Page 2 + cookie B
     C-->>S: Page 2
     C->>L: Search #3: size=100, cookie B
-    L-->>C: Page cuối + cookie rỗng
-    C-->>S: Page cuối
-    S->>C: Kết thúc callback; giải phóng context
+    L-->>C: Final page + empty cookie
+    C-->>S: Final page
+    S->>C: End callback; release context
 ```
 
-**Điểm then chốt:** cookie là dữ liệu **opaque** do LDAP server cấp; nó **không** phải số trang, offset hoặc một mã có thể tự tạo ra. Spring LDAP ghi rõ rằng để cookie tiếp tục hợp lệ, các search trong chuỗi phải sử dụng **cùng kết nối phía dưới**. Nếu mỗi lần lấy trang lại tạo kết nối mới, server có thể từ chối cookie hoặc không tiếp tục được từ vị trí trước.
+**Key takeaway:** cookies are **opaque** data issued by the LDAP server; they are **not** page numbers, offsets, or values you can generate yourself. Spring LDAP explicitly notes that for cookies to remain valid, searches in the sequence must use **the same underlying connection**. If every page fetch opens a new connection, the server may reject the cookie or fail to resume from the previous position.
 
-### Cookie không phải giao dịch hay khóa dữ liệu
+### Cookies Are Not Transactions or Data Locks
 
-RFC 2696 không hứa cung cấp một **snapshot nhất quán** nếu người khác thêm, sửa hoặc xóa entry trong lúc duyệt. Kết quả giữa các trang có thể thay đổi tùy directory và implementation; có thể có entry bị lặp hoặc bỏ sót trong những điều kiện thay đổi đồng thời. Nếu nghiệp vụ cần thống kê chính xác hoặc đồng bộ dữ liệu có bảo đảm cao, hãy thiết kế cơ chế version/change tracking hoặc đồng bộ có trạng thái phù hợp thay vì coi cookie là “khóa snapshot”.
+RFC 2696 does not promise a **consistent snapshot** if others add, modify, or delete entries during traversal. Results between pages can shift depending on the directory and implementation; duplicate or skipped entries can occur under concurrent modifications. If business logic requires exact counts or strongly guaranteed data synchronization, design an appropriate version/change-tracking or stateful sync mechanism instead of treating cookies as "snapshot locks".
 
-Nguồn: [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696.html), [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html).
+Sources: [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696.html), [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html).
 
-## 2. Vì sao `LdapTemplate` thông thường chưa đủ?
+## 2. Why Isn't Plain `LdapTemplate` Enough?
 
-`LdapTemplate` quản lý vòng đời tài nguyên JNDI giúp code Java đơn giản hơn. Mỗi lời gọi `search(...)` thường:
+`LdapTemplate` manages the JNDI resource lifecycle to keep Java code simple. Each `search(...)` call typically:
 
-1. Yêu cầu `ContextSource` cấp `DirContext`/`LdapContext`.
-2. Gửi search, chuyển `SearchResult` thành DTO hoặc entity bằng mapper/ODM.
-3. Đóng `NamingEnumeration` và **đóng hoặc trả context** khi lời gọi kết thúc.
+1. Requests a `DirContext`/`LdapContext` from `ContextSource`.
+2. Sends the search and converts `SearchResult` items into DTOs or entities via a mapper/ODM.
+3. Closes `NamingEnumeration` and **closes or returns the context** when the call finishes.
 
-Điều này tốt cho những search độc lập. Nhưng với paged search, nhiều lời gọi `search(...)` tạo thành **một chuỗi logic**. Nếu mỗi lời gọi tự mượn context riêng từ `ContextSource`, bạn **không được bảo đảm** nó có cùng connection vật lý.
+This works well for independent searches. However, with paged searches, multiple `search(...)` calls form **one logical sequence**. If each call borrows its own context from `ContextSource`, you are **not guaranteed** the same physical connection.
 
 ```mermaid
 flowchart TD
-    A["Trang #1 qua LdapTemplate.search()"] --> B["ContextSource cấp connection A"]
-    B --> C["Nhận cookie A rồi trả connection A"]
-    C --> D["Trang #2 gọi search() lần nữa"]
-    D --> E{"Connection vật lý nào?"}
-    E -->|"A — tình cờ"| F["Có thể chạy, nhưng không bảo đảm"]
-    E -->|"B — khác"| G["Cookie có thể không hợp lệ"]
-    H["Giải pháp: SingleContextSource"] --> I["Giữ connection A đến hết chuỗi"]
+    A["Page #1 via LdapTemplate.search()"] --> B["ContextSource provides connection A"]
+    B --> C["Receive cookie A then return connection A"]
+    C --> D["Page #2 calls search() again"]
+    D --> E{"Which physical connection?"}
+    E -->|"A — by chance"| F["May work, but not guaranteed"]
+    E -->|"B — different"| G["Cookie may be invalid"]
+    H["Solution: SingleContextSource"] --> I["Pin connection A for entire sequence"]
 ```
 
-### Connection pool không tự giải quyết vấn đề
+### A Connection Pool Does Not Solve This Automatically
 
-Một pool có thể giữ nhiều LDAP contexts đang nhàn rỗi. Sau khi trang #1 trả context về pool, request trang #2 có thể mượn **một context khác**. Ngay cả khi hai request chạy rất nhanh hoặc cùng thread, connection affinity **không phải cam kết của pool**.
+A pool may hold multiple idle LDAP contexts. After page #1 returns its context to the pool, the page #2 request may borrow **a different context**. Even if two requests run very quickly or on the same thread, connection affinity is **not guaranteed by a pool**.
 
-Cần phân biệt:
+Distinguish these components:
 
-| Thành phần | Vai trò | Có tự bảo đảm cùng connection qua nhiều `search`? |
+| Component | Role | Automatically guarantees the same connection across multiple `search` calls? |
 | --- | --- | --- |
-| `LdapContextSource` | Tạo JNDI context với URL/base/bind | **Không** |
-| `LdapTemplate` | Quản lý thao tác LDAP, mapper và đóng context theo lời gọi | **Không** |
-| `PooledContextSource` | Giữ/reuse contexts qua pool | **Không**, pool có thể cấp connection khác |
-| `MutablePooledContextSource` | Pool cho phép chỉnh **request controls** | **Không**, vẫn cần ghim context cho chuỗi trang |
-| `SingleContextSource` | Decorator giữ một context phía dưới trong **phạm vi callback** | **Có**, là cách trực tiếp nhất cho paging |
-| `ContextSourceTransactionManager` với `TransactionAwareContextSourceProxy` | Có thể giữ context theo transaction-bound workflow | **Có thể**, nếu cấu hình đúng; không đồng nghĩa server-side transaction ACID |
+| `LdapContextSource` | Creates JNDI contexts with URL/base/bind | **No** |
+| `LdapTemplate` | Manages LDAP operations, mappers, and per-call context closing | **No** |
+| `PooledContextSource` | Holds/reuses contexts via a pool | **No**, the pool may issue a different connection |
+| `MutablePooledContextSource` | Pool allowing modification of **request controls** | **No**, still requires pinning the context for a page sequence |
+| `SingleContextSource` | Decorator keeping one underlying context within a **callback scope** | **Yes**, the most direct approach for paging |
+| `ContextSourceTransactionManager` with `TransactionAwareContextSourceProxy` | Can retain a context for a transaction-bound workflow | **Possibly**, if configured properly; does not mean server-side ACID transactions |
 
-**Kết luận:** nếu dùng pool để giảm chi phí tạo kết nối, bạn có thể vẫn cần **cả** `MutablePooledContextSource` **và** `SingleContextSource`. Chúng giải quyết **hai vấn đề khác nhau**: request controls trên pooled proxy và giữ nguyên connection qua toàn bộ chuỗi.
+**Conclusion:** if you use a pool to reduce connection creation overhead, you may still need **both** `MutablePooledContextSource` **and** `SingleContextSource`. They solve **two different problems**: mutating request controls on a pooled proxy and keeping the same connection across the entire sequence.
 
-## 3. Spring LDAP `SingleContextSource` làm gì?
+## 3. What Does Spring LDAP `SingleContextSource` Do?
 
-Class `org.springframework.ldap.core.support.SingleContextSource` là một `ContextSource` decorator. Nó bọc một context thực và trả proxy không thực sự đóng context ở mỗi lời gọi con. Phương thức helper:
+`org.springframework.ldap.core.support.SingleContextSource` is a `ContextSource` decorator. It wraps an actual context and returns a proxy that does not truly close the context on each inner call. The helper method:
 
 ```java
 SingleContextSource.doWithSingleContext(contextSource, operations -> {
-    // Các lời gọi operations.search(...) ở đây dùng cùng context phía dưới.
+    // operations.search(...) calls here use the same underlying context.
     return result;
 });
 ```
 
-Trong quá trình thực thi callback:
+During callback execution:
 
-- Helper lấy **một context** từ `contextSource` đích.
-- Các lời gọi `operations.search` bên trong cùng callback sử dụng **context này**, thay vì mỗi lần tự mượn context tùy ý.
-- Khi callback hoàn tất hoặc gặp exception, helper có trách nhiệm **dispose/close** context đã giữ, để pool nhận lại hoặc kết nối được giải phóng.
-- Nếu muốn dùng read-only context, có overload cho phép chỉ định `useReadOnly=true` cùng các tùy chọn xử lý exception.
+- The helper acquires **one context** from the target `contextSource`.
+- `operations.search` calls inside the same callback use **this context**, rather than borrowing an arbitrary context each time.
+- When the callback completes or throws an exception, the helper **disposes/closes** the held context so it returns to the pool or the connection is released.
+- If a read-only context is desired, overloads let you specify `useReadOnly=true` along with exception-handling options.
 
-**Đừng nhầm “không đóng trong callback” với “không cần đóng bao giờ”.** Context chỉ phải được giữ **trong phạm vi một chuỗi phân trang có giới hạn**. Không lưu nó trong HTTP session, field singleton, static cache hay để một request người dùng giữ connection vô thời hạn.
+**Do not confuse "not closing inside the callback" with "never needing to close".** The context must only be held **within the scope of a bounded pagination sequence**. Never store it in an HTTP session, singleton field, or static cache, or let a user request hold a connection indefinitely.
 
-Theo Javadoc, overload hai tham số mặc định gọi `getReadWriteContext()`. Trong những ứng dụng chỉ cần tìm kiếm, có thể dùng overload hỗ trợ `useReadOnly` để lấy read-only context theo cấu hình directory; cách này **không tự trao thêm quyền truy cập**.
+Per the Javadoc, the two-argument overload calls `getReadWriteContext()` by default. In search-only applications, you can use an overload supporting `useReadOnly` to acquire a read-only context as configured for your directory; this **does not automatically grant extra permissions**.
 
-Tài liệu: [`SingleContextSource` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/SingleContextSource.html).
+Documentation: [`SingleContextSource` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/SingleContextSource.html).
 
-## 4. Chọn processor theo phiên bản Spring LDAP
+## 4. Choosing the Processor by Spring LDAP Version
 
-Spring LDAP dùng `DirContextProcessor` để đặt request control trước search và lấy response control sau search. Với pagination, có **hai tên class** dễ gặp:
+Spring LDAP uses `DirContextProcessor` to attach request controls before search and retrieve response controls after search. For pagination, there are **two class names** you will commonly encounter:
 
-| Spring LDAP | Processor dùng để phân trang | Ghi chú |
+| Spring LDAP | Processor used for pagination | Notes |
 | --- | --- | --- |
-| **3.3.x và 4.0.x** | `PagedResultsDirContextProcessor` | API cũ phổ biến: `new PagedResultsDirContextProcessor(pageSize)`, `hasMore()`, `getCookie()` |
-| **4.1.x trở lên** | `PagedResultsControlExchangeDirContextProcessor` | API mới: `new PagedResultsControlExchangeDirContextProcessor(pageSize)`, `hasMore()`; được giới thiệu từ **4.1** |
-| **4.1.x trở lên khi bảo trì code cũ** | `PagedResultsDirContextProcessor` | Có thể vẫn tồn tại nhưng **deprecated**; ưu tiên API mới sau khi nâng cấp và kiểm thử |
+| **3.3.x and 4.0.x** | `PagedResultsDirContextProcessor` | Common older API: `new PagedResultsDirContextProcessor(pageSize)`, `hasMore()`, `getCookie()` |
+| **4.1.x and later** | `PagedResultsControlExchangeDirContextProcessor` | Newer API: `new PagedResultsControlExchangeDirContextProcessor(pageSize)`, `hasMore()`; introduced in **4.1** |
+| **4.1.x+ maintaining legacy code** | `PagedResultsDirContextProcessor` | May still exist but is **deprecated**; prefer the newer API after upgrading and testing |
 
-Cả hai đều nằm trong `org.springframework.ldap.control`, **không phải** lớp từ Querydsl hoặc Spring Data LDAP repository. Đừng copy tên class mới vào dự án sử dụng Spring LDAP 3.x: bản đó chưa có class được giới thiệu ở 4.1.
+Both reside in `org.springframework.ldap.control`, **not** in Querydsl or Spring Data LDAP repositories. Do not copy the new class name into a project using Spring LDAP 3.x: that version lacks the class introduced in 4.1.
 
-Khác biệt quan trọng với các hướng dẫn đời cũ: tên `PagedResultsDirContextProcessor` **không phải `PagedResultsControlExchangeDirContextProcessor`**; cả hai cùng nhằm triển khai RFC 2696 nhưng có API nội bộ khác. Để biết dùng class nào, kiểm tra phiên bản Spring LDAP runtime đã resolve:
+Important difference from older tutorials: `PagedResultsDirContextProcessor` **is not `PagedResultsControlExchangeDirContextProcessor`**; both implement RFC 2696 but have different internal APIs. To know which class to use, check the resolved runtime Spring LDAP version:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.ldap:*
 ```
 
-Hoặc Gradle:
+Or with Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-ldap-core --configuration runtimeClasspath
 ```
 
-Nếu dùng Windows, thay `./gradlew` bằng `gradlew.bat`. Với dự án dùng Spring Boot starter và BOM, hãy để dependency management quyết định version Spring LDAP tương thích, không override tùy tiện chỉ để dùng tên processor mới.
+On Windows, replace `./gradlew` with `gradlew.bat`. In projects using Spring Boot starters and BOMs, let dependency management resolve the compatible Spring LDAP version rather than overriding it arbitrarily just to use the newer processor name.
 
-Nguồn: [`PagedResultsDirContextProcessor` (deprecated ở nhánh mới)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsDirContextProcessor.html), [`PagedResultsControlExchangeDirContextProcessor` (since 4.1)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html).
+Sources: [`PagedResultsDirContextProcessor` (deprecated in newer branch)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsDirContextProcessor.html), [`PagedResultsControlExchangeDirContextProcessor` (since 4.1)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/control/PagedResultsControlExchangeDirContextProcessor.html).
 
-## 5. Ví dụ hoàn chỉnh: Spring LDAP 4.1+, duyệt trang trên cùng connection
+## 5. Complete Example: Spring LDAP 4.1+, Traversing Pages on the Same Connection
 
-Giả sử directory có các entry trong `ou=people,dc=example,dc=org`:
+Suppose the directory has entries under `ou=people,dc=example,dc=org`:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -157,11 +157,11 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Entity trong module Spring Data LDAP có thể dùng `@Entry`/`@Id` để ánh xạ DN và các attribute. Nhưng với ví dụ phân trang, ta chỉ cần `uid` và `cn`, vì vậy dùng `AttributesMapper` sẽ dễ nhìn thấy phạm vi của từng LDAP search hơn repository ODM.
+Entities in the Spring Data LDAP module can use `@Entry`/`@Id` to map DNs and attributes. For this pagination example, however, we only need `uid` and `cn`, so using `AttributesMapper` makes the scope of each LDAP search clearer than an ODM repository.
 
-### 5.1. Cấu hình kết nối
+### 5.1. Connection Configuration
 
-Với Spring Boot đã quản lý dependency LDAP:
+With Spring Boot managing LDAP dependencies:
 
 ```xml
 <dependency>
@@ -170,7 +170,7 @@ Với Spring Boot đã quản lý dependency LDAP:
 </dependency>
 ```
 
-Ví dụ cấu hình môi trường test riêng:
+Sample configuration for a dedicated test environment:
 
 ```yaml
 spring:
@@ -181,11 +181,11 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Đây là endpoint/biến môi trường minh họa; hãy thay bằng server thử nghiệm thực sự và bảo đảm JVM tin cậy chứng chỉ CA. Tài khoản bind nên chỉ có quyền đọc nhánh cần truy vấn. `LdapContextSource` được yêu cầu khi làm việc với LDAP request controls vì JNDI `LdapContext` hỗ trợ `setRequestControls(...)`.
+These are illustrative endpoints/environment variables; substitute your actual test server and ensure the JVM trusts the CA certificate. The bind account should have read-only access to the target branch. `LdapContextSource` is required when working with LDAP request controls because JNDI `LdapContext` supports `setRequestControls(...)`.
 
-### 5.2. Code duyệt theo từng trang
+### 5.2. Page-by-Page Traversal Code
 
-Ví dụ dưới dùng Spring LDAP **4.1 trở lên**. Nó xử lý từng trang bên trong callback, không giữ toàn bộ dữ liệu trong bộ nhớ nếu `pageConsumer` không tự tích lũy.
+The example below uses Spring LDAP **4.1 and later**. It processes each page inside the callback without holding all data in memory as long as `pageConsumer` does not accumulate it.
 
 ```java
 package com.example.directory.ldap;
@@ -217,7 +217,7 @@ public final class PagedPeopleReader {
 
         if (pageSize < 1 || pageSize > 200) {
             throw new IllegalArgumentException(
-                "Kích thước trang phải trong khoảng 1..200");
+                "Page size must be in range 1..200");
         }
         Objects.requireNonNull(pageConsumer);
 
@@ -231,7 +231,7 @@ public final class PagedPeopleReader {
                     new String[] {"uid", "cn"});
                 controls.setTimeLimit(5_000);
 
-                // MỘT processor/cookie dành riêng cho MỘT chuỗi trang.
+                // ONE dedicated processor/cookie for ONE page sequence.
                 PagedResultsControlExchangeDirContextProcessor processor =
                     new PagedResultsControlExchangeDirContextProcessor(
                         pageSize);
@@ -251,8 +251,8 @@ public final class PagedPeopleReader {
                         processor
                     );
 
-                    // Xử lý/xuất ngay từng trang; đừng giữ connection
-                    // khi gọi HTTP hoặc một hệ thống chậm khác.
+                    // Process/export each page immediately; do not hold connection
+                    // while calling HTTP or another slow system.
                     pageConsumer.accept(List.copyOf(page));
                     processed += page.size();
 
@@ -265,7 +265,7 @@ public final class PagedPeopleReader {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 PagedPeopleReader reader = new PagedPeopleReader(contextSource);
@@ -273,8 +273,8 @@ PagedPeopleReader reader = new PagedPeopleReader(contextSource);
 long total = reader.readAllPages(
     100,
     page -> {
-        // Nên xử lý nhanh: ví dụ lọc/biến đổi và đẩy vào batch buffer.
-        // Không log PII hoặc giữ borrowed context quá lâu.
+        // Should process quickly: e.g., filter/transform and push to batch buffer.
+        // Do not log PII or hold the borrowed context too long.
         System.out.println("Processed page of " + page.size());
     }
 );
@@ -282,63 +282,63 @@ long total = reader.readAllPages(
 System.out.println("Processed entries: " + total);
 ```
 
-**Những quyết định quan trọng trong code:**
+**Important design choices in the code:**
 
-1. `SingleContextSource.doWithSingleContext(...)` bao bọc **toàn bộ vòng lặp**, không nằm **bên trong** vòng lặp. Như vậy connection vật lý được giữ từ trang đầu đến trang cuối.
-2. `processor` được tạo **mỗi lần chạy `readAllPages`**, không phải singleton dùng chung. Nó giữ trạng thái cookie của chuỗi tìm kiếm hiện tại.
-3. Mỗi lượt gọi `operations.search(...)` dùng **cùng base** `ou=people`, **cùng filter**, **cùng scope**, cùng tập thuộc tính yêu cầu và cùng các tham số tìm kiếm; cookie được processor quản lý qua các lượt.
-4. `processor.hasMore()` được hỏi **sau khi** search đã hoàn tất và processor đã xử lý response control. Cookie rỗng ở trang cuối làm vòng lặp kết thúc.
-5. `controls.setReturningAttributes(...)` tránh kéo toàn bộ attribute của nhân viên, nhất là những thuộc tính nhạy cảm không cần thiết.
-6. `pageSize` bị ràng buộc ở tầng ứng dụng; đây là **kích thước trang yêu cầu**, không phải cam kết server luôn trả đúng từng đó entry.
-7. `setTimeLimit(5_000)` đặt giới hạn thời gian search theo JNDI cho từng request; nó **không tạo deadline toàn cục** cho toàn bộ công việc.
-8. Method trả `long` số entry **đã xử lý** trong chuỗi hiện tại, không phải con số tổng ước lượng có thể có trong response control của server.
+1. `SingleContextSource.doWithSingleContext(...)` wraps the **entire loop**, rather than sitting **inside** the loop. Thus the physical connection is held from the first page to the last page.
+2. `processor` is created **per `readAllPages` invocation**, not as a shared singleton. It holds the cookie state for the current search sequence.
+3. Each `operations.search(...)` call uses the **same base** `ou=people`, **same filter**, **same scope**, same requested attributes, and same search parameters; the cookie is managed by the processor across calls.
+4. `processor.hasMore()` is queried **after** the search completes and the processor handles the response control. An empty cookie on the final page terminates the loop.
+5. `controls.setReturningAttributes(...)` avoids fetching all employee attributes, especially unnecessary sensitive ones.
+6. `pageSize` is bounded at the application layer; this is the **requested page size**, not a guarantee that the server always returns that exact count.
+7. `setTimeLimit(5_000)` sets a JNDI search timeout per individual request; it **does not create a global deadline** for the entire job.
+8. The method returns a `long` count of entries **actually processed** in the current sequence, not the optional total estimate that may appear in the server's response control.
 
-**Giới hạn thực tế:** nếu `pageConsumer` ghi dữ liệu vào DB, gửi HTTP hoặc chạy CPU lâu, nó có thể giữ connection LDAP trong thời gian đó. Với khối lượng lớn, ưu tiên xử lý ngắn theo batch và giám sát thời gian mượn context; thiết kế backpressure/queue có giới hạn khi cần.
+**Practical limitation:** if `pageConsumer` writes to a DB, makes HTTP calls, or runs heavy CPU work, it holds the LDAP connection open for that duration. For high volumes, favor brief batch processing and monitor context-borrow times; introduce bounded backpressure/queues when needed.
 
-### 5.3. Vì sao ví dụ không đặt `countLimit`?
+### 5.3. Why Doesn't the Example Set `countLimit`?
 
-`SearchControls.setCountLimit(N)` là **giới hạn tổng số kết quả của một search**, không phải RFC 2696 page size. RFC 2696 còn quy định rằng nếu requested page size lớn hơn hoặc bằng search size limit, server có thể bỏ qua paging control vì đã đáp ứng được trong một lượt.
+`SearchControls.setCountLimit(N)` caps the **total number of results for a single search**, not the RFC 2696 page size. RFC 2696 even specifies that if the requested page size is greater than or equal to the search size limit, the server may ignore the paging control because the limit can be satisfied in a single pass.
 
-Vì vậy ví dụ dùng `PagedResultsControlExchangeDirContextProcessor(pageSize)` để yêu cầu trang, **không dùng `countLimit(pageSize)`**. Muốn giới hạn tổng số entry ứng dụng được phép duyệt, cần một **ngân sách công việc riêng**, cách dừng/cancel đúng protocol và chính sách cleanup; không thể dùng count limit rồi giả định có cookie trang kế.
+Therefore, the example uses `PagedResultsControlExchangeDirContextProcessor(pageSize)` to request pages, **not `countLimit(pageSize)`**. To limit the total number of entries the application is allowed to traverse, enforce a **separate job budget**, protocol-compliant stop/cancel handling, and cleanup policies; you cannot set a count limit and expect a next-page cookie.
 
-## 6. Với Spring LDAP 3.3/4.0: dùng processor đời cũ
+## 6. With Spring LDAP 3.3/4.0: Using the Legacy Processor
 
-Nếu dự án dùng bản **trước 4.1**, thay class xử lý control bằng:
+If your project runs a version **prior to 4.1**, replace the control processor class with:
 
 ```java
 import org.springframework.ldap.control.PagedResultsDirContextProcessor;
 
-// Đặt trong cùng callback doWithSingleContext:
+// Place inside the same doWithSingleContext callback:
 PagedResultsDirContextProcessor processor =
     new PagedResultsDirContextProcessor(pageSize);
 
-// operations.search(..., processor) và
-// do { ... } while (processor.hasMore()) giữ nguyên ý tưởng.
+// operations.search(..., processor) and
+// do { ... } while (processor.hasMore()) keep the same idea.
 ```
 
-Ở API cũ, `processor.getCookie()` cũng cho phép xem object `PagedResultsCookie`. Cookie đó phải được coi là **opaque**; không tự sửa bytes, không chuyển thành offset và không dùng lại cookie đã hết hạn. Ở nhánh mới, `PagedResultsControlExchangeDirContextProcessor` cung cấp `hasMore()` và giao diện exchange khác; đừng giả định nó có mọi getter giống processor cũ.
+In the older API, `processor.getCookie()` also lets you inspect the `PagedResultsCookie` object. That cookie must be treated as **opaque**; do not modify its bytes, convert it into an offset, or reuse an expired cookie. In the newer branch, `PagedResultsControlExchangeDirContextProcessor` provides `hasMore()` and a different exchange interface; do not assume it exposes every getter from the older processor.
 
-Mô hình `SingleContextSource` vẫn áp dụng vì cùng connection là điều kiện vận hành của paged results. Khi port code từ 3.x sang 4.1+, kiểm tra **đúng Javadoc của version đang chạy**, compile và integration test trước khi xóa processor cũ đã deprecated.
+The `SingleContextSource` pattern still applies because sharing the same connection is an operational requirement of paged results. When porting code from 3.x to 4.1+, check the **exact Javadoc of your running version**, compile, and run integration tests before removing the deprecated legacy processor.
 
-## 7. Pooling: dùng `MutablePooledContextSource` khi request control cần chỉnh
+## 7. Pooling: Use `MutablePooledContextSource` When Request Controls Need Mutation
 
-Có hai vấn đề độc lập:
+There are two independent concerns:
 
-- **Ghim connection trong chuỗi**: `SingleContextSource`.
-- **Proxy cho phép `setRequestControls(...)` trên pooled `LdapContext`**: `MutablePooledContextSource`.
+- **Pinning a connection within a sequence**: `SingleContextSource`.
+- **A proxy permitting `setRequestControls(...)` on a pooled `LdapContext`**: `MutablePooledContextSource`.
 
-Spring LDAP Pool 2 có:
+Spring LDAP Pool 2 provides:
 
 ```java
 org.springframework.ldap.pool2.factory.PooledContextSource
 org.springframework.ldap.pool2.factory.MutablePooledContextSource
 ```
 
-`MutablePooledContextSource` tạo `MutableDelegatingLdapContext`, thích hợp khi cần thay request controls như `PagedResultsControl`. Lớp `PooledContextSource` thông thường không phải lựa chọn tương đương trong kịch bản này.
+`MutablePooledContextSource` creates a `MutableDelegatingLdapContext`, suitable when request controls such as `PagedResultsControl` must be updated. The plain `PooledContextSource` is not equivalent in this scenario.
 
-### 7.1. Dependency bổ sung
+### 7.1. Additional Dependency
 
-Nếu dùng Commons Pool 2, bổ sung dependency cùng phiên bản được quản lý bởi BOM/phụ thuộc của dự án:
+When using Commons Pool 2, add the dependency with the version managed by your project's BOM/dependencies:
 
 ```xml
 <dependency>
@@ -347,11 +347,11 @@ Nếu dùng Commons Pool 2, bổ sung dependency cùng phiên bản được qu�
 </dependency>
 ```
 
-`commons-pool2` khác thư viện `commons-pool` đời cũ. Kiểm tra version Spring LDAP và dependency tree để không trộn API pool của các major version.
+`commons-pool2` is distinct from the legacy `commons-pool` library. Inspect your Spring LDAP version and dependency tree so you do not mix pool APIs across major versions.
 
-### 7.2. Bean mẫu Spring LDAP 4.1+
+### 7.2. Sample Spring LDAP 4.1+ Beans
 
-Khi **chủ động cấu hình nguồn LDAP và pool**, có thể khai báo cả source gốc và wrapper:
+When **explicitly configuring the LDAP source and pool**, you can declare both the underlying source and the wrapper:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -379,8 +379,8 @@ public class PagedLdapConnectionConfig {
         target.setBase(base);
         target.setUserDn(bindDn);
         target.setPassword(password);
-        target.setPooled(false); // Không chồng native JNDI pool.
-        return target;          // Spring gọi lifecycle init cho @Bean.
+        target.setPooled(false); // Do not stack native JNDI pooling.
+        return target;          // Spring invokes lifecycle init for @Bean.
     }
 
     @Bean("pagedContextSource")
@@ -395,7 +395,7 @@ public class PagedLdapConnectionConfig {
         config.setMaxWaitMillis(2_000L);
         config.setTestOnBorrow(true);
 
-        // Constructor (ContextSource, PoolConfig) từ 4.1.
+        // Constructor (ContextSource, PoolConfig) since 4.1.
         MutablePooledContextSource pool =
             new MutablePooledContextSource(target, config);
         pool.setDirContextValidator(new DefaultDirContextValidator());
@@ -404,127 +404,127 @@ public class PagedLdapConnectionConfig {
 }
 ```
 
-Đây là **cấu hình minh họa**, không phải preset production. Trong Spring Boot, việc khai báo một `ContextSource` tùy chỉnh có thể làm điều kiện auto-configuration của nguồn gốc thay đổi, nên ví dụ chủ động tạo luôn `LdapContextSource` đích thay vì giả định Boot chắc chắn tạo bean gốc khi đã có pool bean khác.
+This is an **illustrative configuration**, not a production preset. In Spring Boot, declaring a custom `ContextSource` can alter auto-configuration conditions for the base source, so the example explicitly constructs the target `LdapContextSource` rather than assuming Boot will always create one alongside another pool bean.
 
-Vì có **hai `ContextSource`** (source gốc và pool), đánh dấu wrapper `@Primary` hoặc dùng `@Qualifier("pagedContextSource")` khi inject, để `LdapTemplate` và repository dùng đúng connection pool. Với nhiều directory, chỉ định bean template riêng và `ldapTemplateRef` tương ứng cho repository nếu cần.
+Because **two `ContextSource` beans** exist (the target source and the pool), annotate the wrapper with `@Primary` or inject with `@Qualifier("pagedContextSource")` so `LdapTemplate` and repositories use the connection pool. With multiple directories, define dedicated template beans and `ldapTemplateRef` on repositories if needed.
 
-**Với Spring LDAP 3.3/4.0**, constructor có thể khác:
+**For Spring LDAP 3.3/4.0**, the constructor differs:
 
 ```java
-// Spring LDAP 3.3/4.0: thay phần tạo MutablePooledContextSource.
+// Spring LDAP 3.3/4.0: replace MutablePooledContextSource creation.
 MutablePooledContextSource pool =
     new MutablePooledContextSource(config);
 pool.setContextSource(target);
 pool.setDirContextValidator(new DefaultDirContextValidator());
 ```
 
-Không copy constructor `(target, config)` của Spring LDAP 4.1+ vào project dùng bản 3.x/4.0. Javadoc [`MutablePooledContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/MutablePooledContextSource.html) ghi rõ constructor mới **since 4.1**; constructor nhận một `PoolConfig` đã deprecated ở nhánh mới.
+Do not copy the Spring LDAP 4.1+ `(target, config)` constructor into a 3.x/4.0 project. The [`MutablePooledContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/MutablePooledContextSource.html) Javadoc specifies the new constructor is **since 4.1**; the single-`PoolConfig` constructor is deprecated in the newer branch.
 
-### 7.3. Pool + SingleContextSource hoạt động thế nào?
+### 7.3. How Does Pool + SingleContextSource Work?
 
 ```text
 App callback:
   SingleContextSource
-      └── MutablePooledContextSource (giữ pool)
+      └── MutablePooledContextSource (manages pool)
               └── LdapContextSource
-                      └── LDAP connection thực
+                      └── actual LDAP connection
 
-Bắt đầu callback → mượn connection A một lần
-Page #1          → dùng connection A; response cookie A
-Page #2          → vẫn connection A; response cookie B
-Trang cuối       → vẫn connection A; cookie rỗng
-Kết thúc callback→ trả connection A về pool
+Start callback    → borrow connection A once
+Page #1           → use connection A; response cookie A
+Page #2           → still connection A; response cookie B
+Final page        → still connection A; empty cookie
+End callback      → return connection A to pool
 ```
 
-`SingleContextSource` **không làm tăng** số kết nối vật lý nếu nó bọc một context mượn từ pool. Nhưng thời gian mượn có thể dài; nếu nhiều job cùng quét toàn directory, chúng có thể làm cạn pool khiến các request tìm kiếm bình thường phải chờ. Tách pool cho job dài và request tương tác hoặc đặt giới hạn concurrency là hai hướng nên cân nhắc.
+`SingleContextSource` **does not increase** the number of physical connections if it wraps a context borrowed from the pool. However, the borrow duration can be long; if multiple jobs scan the entire directory concurrently, they can exhaust the pool and starve normal search requests. Separating pools for batch jobs vs. interactive requests or capping concurrency are two options to consider.
 
-### Không dùng native JNDI pooling cho StartTLS
+### Do Not Use Native JNDI Pooling with StartTLS
 
-`LdapContextSource.setPooled(true)` bật pooling của JNDI provider, **khác** Spring LDAP Commons Pool 2. Native JNDI pooling có các giới hạn với StartTLS và thay đổi trạng thái bảo mật của context. Không đổi từ LDAPS/StartTLS sang LDAP plaintext chỉ để cho pool hoạt động; phải thử cấu hình bảo mật và vòng đời context thực tế trên directory test.
+`LdapContextSource.setPooled(true)` enables JNDI provider pooling, which is **different** from Spring LDAP Commons Pool 2. Native JNDI pooling has limitations with StartTLS and context security state mutations. Never downgrade from LDAPS/StartTLS to plaintext LDAP just to make pooling work; test your actual security configuration and context lifecycle against a test directory.
 
-## 8. Các tham số phải giữ nhất quán giữa các trang
+## 8. Parameters That Must Remain Consistent Across Pages
 
-Theo RFC 2696, khi tiếp tục chuỗi kết quả, client gửi search request có các giá trị **giống search đầu**, ngoại trừ `messageID`, `cookie` và có thể thay `pageSize`.
+Per RFC 2696, when continuing a result sequence, the client sends search requests with **the same values as the initial search**, except for `messageID`, `cookie`, and optionally `pageSize`.
 
-| Tham số | Trang đầu | Các trang sau |
+| Parameter | First page | Subsequent pages |
 | --- | --- | --- |
-| Base DN | `ou=people,dc=example,dc=org` | **Giữ nguyên** |
-| Search scope | `SUBTREE` | **Giữ nguyên** |
-| LDAP filter | `(&(objectClass=inetOrgPerson)(uid=*))` | **Giữ nguyên** |
-| Danh sách attributes | `uid`, `cn` | **Giữ nguyên** |
-| Các search controls khác | Time limit, sort control nếu có | **Giữ tương thích/nhất quán** |
-| `pageSize` | `100` | Có thể đổi theo RFC, nhưng nên giữ để đơn giản |
-| Cookie | Rỗng | **Cookie mới nhất** do server trả |
-| Connection vật lý | A | **Cùng connection A** theo hướng dẫn Spring LDAP |
+| Base DN | `ou=people,dc=example,dc=org` | **Keep identical** |
+| Search scope | `SUBTREE` | **Keep identical** |
+| LDAP filter | `(&(objectClass=inetOrgPerson)(uid=*))` | **Keep identical** |
+| Attribute list | `uid`, `cn` | **Keep identical** |
+| Other search controls | Time limit, sort control if any | **Keep compatible/consistent** |
+| `pageSize` | `100` | Allowed to change per RFC, though keeping fixed is simpler |
+| Cookie | Empty | **Latest cookie** returned by the server |
+| Physical connection | A | **Same connection A** per Spring LDAP guidance |
 
-Không đổi filter từ `(sn=Nguyen)` sang `(sn=Tran)` rồi tiếp tục bằng cookie cũ. Không tự cắt hoặc mã hóa lại cookie mà không kiểm soát: nó không phải số offset công khai và có thể gắn với trạng thái server của connection.
+Do not change the filter from `(sn=Nguyen)` to `(sn=Tran)` and continue with the old cookie. Do not slice or re-encode the cookie unchecked: it is not a public offset and may be bound to server-side connection state.
 
-**Không có quyền đọc attribute ≠ không có attribute:** ACL có thể hạn chế kết quả tìm kiếm và những attribute được trả về. Một trang được xử lý đúng về kỹ thuật không có nghĩa app nhìn thấy toàn bộ dữ liệu của directory.
+**No permission to read an attribute ≠ attribute does not exist:** ACLs can restrict both search results and returned attributes. A technically valid paged sequence does not guarantee the app sees every piece of data in the directory.
 
-## 9. Thiết kế vòng đời context và giới hạn tài nguyên
+## 9. Designing Context Lifecycle and Resource Limits
 
-Giữ connection đúng không có nghĩa giữ nó vô hạn. Cần có **mức giới hạn cho cả chuỗi duyệt**, không chỉ cho mỗi SearchRequest.
+Holding a connection properly does not mean holding it indefinitely. You need **limits covering the entire traversal sequence**, not just each individual SearchRequest.
 
-### Những giới hạn nên có
+### Recommended Limits
 
-- **Page size tối đa** ở tầng nghiệp vụ, tránh client yêu cầu trang quá lớn.
-- **Deadline toàn bộ job**, độc lập `SearchControls.timeLimit` chỉ áp dụng cho một search.
-- **Số job phân trang chạy đồng thời** để không làm cạn LDAP pool.
-- **Tổng số entry cần xử lý** theo mục đích nghiệp vụ, tránh quét toàn directory khi không cần.
-- **Giới hạn tài nguyên của handler**: xử lý hoặc ghi batch nhanh; tránh gọi dịch vụ ngoài rất chậm khi đang giữ connection LDAP.
-- **Giới hạn số lần retry** và backoff khi server tạm thời bận/không khả dụng.
+- **Maximum page size** at the business layer, preventing clients from requesting oversized pages.
+- **Overall job deadline**, independent of `SearchControls.timeLimit` which applies per single search.
+- **Max concurrent paging jobs** so the LDAP pool is not exhausted.
+- **Maximum total entries to process** per business goal, avoiding unnecessary full-directory scans.
+- **Handler resource bounds**: process or persist batches quickly; avoid slow external calls while holding an LDAP connection.
+- **Retry cap** and backoff when the server is temporarily busy or unavailable.
 
-Nếu dừng **trước trang cuối**, RFC 2696 mô tả cách từ bỏ chuỗi bằng search control có `pageSize=0` cùng **cookie cuối**. Tùy phiên bản Spring LDAP và loại processor, việc phát control hủy phải dùng API thích hợp; chỉ `break` khỏi vòng lặp không bảo đảm server đã giải phóng mọi trạng thái phân trang ngay lập tức. Đóng connection giúp cleanup phía client, nhưng server có thể giữ trạng thái cho đến timeout/chính sách riêng. Đừng bắt exception rồi retry vô hạn bằng cookie cũ.
+If stopping **before the final page**, RFC 2696 describes abandoning the sequence via a search control with `pageSize=0` and the **last cookie**. Depending on your Spring LDAP version and processor type, sending a cancellation control requires the appropriate API; simply `break`-ing out of the loop does not guarantee the server immediately frees all pagination state. Closing the connection cleans up the client side, while the server may hold state until its own timeout/policy triggers. Never catch exceptions and retry infinitely with an old cookie.
 
-### Xử lý HTTP “Trang tiếp” ra sao?
+### How Should HTTP "Next Page" Be Handled?
 
-Một yêu cầu HTTP trả trang #1 và một yêu cầu HTTP khác đến nhiều giây sau để xin trang #2 là **hai vòng đời request** khác nhau. Nếu giữa chúng bạn trả context vào pool, không thể bảo đảm request sau được cấp **cùng connection**.
+An HTTP request returning page #1 and another HTTP request arriving seconds later for page #2 are **two separate request lifecycles**. If you return the context to the pool between them, there is no guarantee the second request will receive **the same connection**.
 
-Vì vậy **không mặc định** xây REST API như:
+Therefore, **do not naively build** a REST API like:
 
 ```text
-GET /people?page=1  → LDAP search + cookie, trả connection vào pool
-GET /people?page=2  → mượn connection khác + cookie cũ
+GET /people?page=1  → LDAP search + cookie, return connection to pool
+GET /people?page=2  → borrow another connection + old cookie
 ```
 
-Đây là thiết kế không bảo đảm hoạt động với các directory đòi connection affinity. Cũng không nên giữ một `LdapContext` vật lý riêng **cho mỗi người dùng trình duyệt** trong HTTP session: tốn kết nối, khó cleanup khi trình duyệt đóng, dễ cạn pool và có rủi ro an toàn.
+This design is not guaranteed to work with directories requiring connection affinity. You also should not hold a dedicated physical `LdapContext` **per browser user** inside an HTTP session: it ties up connections, is hard to clean up when tabs close, exhausts pools easily, and poses security risks.
 
-Các hướng thay thế:
+Alternatives:
 
-1. **Duyệt toàn bộ trong một job có giới hạn** bằng `SingleContextSource`, xử lý từng trang và lưu kết quả đã xử lý vào kho dữ liệu thích hợp.
-2. Với UI cần duyệt tiếp giữa các HTTP requests, xem **API truy vấn khác** phù hợp (ví dụ tìm kiếm theo định danh ổn định/sort được hỗ trợ, snapshot ứng dụng được quản lý riêng) và hiểu giới hạn của chúng.
-3. Nếu cần một session paging dài và có state ở server, phải thiết kế quản lý session/connection rõ ràng với timeout, quota, affinity, cancel và kiểm thử trên **directory cụ thể**; không coi raw RFC 2696 cookie là token có thể dùng độc lập trên bất kỳ node nào.
+1. **Read everything in one bounded job** using `SingleContextSource`, processing page by page and storing processed output in an appropriate data store.
+2. For UIs needing pagination across HTTP requests, evaluate **other query patterns** that fit (e.g., querying by a stable identifier/supported sort, or a separately managed application snapshot) and understand their trade-offs.
+3. If a long-lived server-side stateful paging session is required, explicitly design session/connection management with timeouts, quotas, affinity, cancellation, and test against your **specific directory**; never treat raw RFC 2696 cookies as portable tokens across arbitrary nodes.
 
-## 10. Lỗi thường gặp khi không giữ đúng context
+## 10. Common Errors When Context Is Not Managed Properly
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| Trang đầu đúng, trang thứ hai lỗi cookie | Các search đi qua connection khác hoặc cookie đã hết hạn | Bọc cả vòng lặp trong `doWithSingleContext`; kiểm tra logs server |
-| `hasMore()` luôn false sau trang đầu | Server không hỗ trợ/không trả response control, size limit hoặc logic processor sai | Kiểm tra Root DSE `supportedControl` và Javadoc đúng phiên bản |
-| `IllegalArgumentException` khi áp dụng control | Context đang dùng không phải `LdapContext` | Sử dụng `LdapContextSource` đúng cấu hình |
-| `UnsupportedOperationException`/control không set được trên pool proxy | Wrapper pool không cho phép mutate request controls | Chọn `MutablePooledContextSource` |
-| `NoClassDefFoundError: org/apache/commons/pool2/...` | Thiếu dependency Commons Pool 2 | Kiểm tra runtimeClasspath/dependency tree |
-| `NoSuchMethodError` tại constructor mutable pool | Copy constructor mới cho Spring LDAP cũ hoặc xung đột jar | Chọn constructor theo version đang resolve |
-| `CommunicationException` giữa các trang | Connection bị firewall/server đóng, TLS hoặc network lỗi | Bỏ chuỗi đang lỗi, khởi động lại từ đầu với policy dedup/reconciliation |
-| Không thấy entry mới thêm ở các trang sau | Kết quả không phải snapshot cố định; server thay đổi trong lúc duyệt | Dùng cơ chế đồng bộ/version phù hợp nếu cần tính nhất quán |
-| Số kết quả lệch so với `getResultSize()` của processor cũ | Response size chỉ là ước lượng tùy chọn | Đếm entry thực sự đã xử lý, không coi estimate là total chính xác |
-| Server quá tải khi scan | Page size/concurrency/filter rộng hoặc thiếu index | Giảm đồng thời, tối ưu filter và phạm vi search |
-| Pool active gần max suốt nhiều phút | Mỗi job giữ một connection quá lâu hoặc leak | Đo thời gian callback, handler, active/idle/waiting metrics |
-| Phân trang trả thiếu sau `countLimit` | Dùng count limit thay cho page size | Bỏ count limit khi dựa vào RFC 2696, đặt giới hạn nghiệp vụ riêng |
+| First page succeeds, second page fails on cookie | Searches hit different connections or cookie expired | Wrap the whole loop in `doWithSingleContext`; inspect server logs |
+| `hasMore()` is always false after page 1 | Server lacks support/omits response control, size limit, or wrong processor logic | Check Root DSE `supportedControl` and version-specific Javadoc |
+| `IllegalArgumentException` when applying control | Underlying context is not an `LdapContext` | Configure and use `LdapContextSource` properly |
+| `UnsupportedOperationException`/cannot set control on pool proxy | Pool wrapper forbids mutating request controls | Choose `MutablePooledContextSource` |
+| `NoClassDefFoundError: org/apache/commons/pool2/...` | Missing Commons Pool 2 dependency | Inspect `runtimeClasspath`/dependency tree |
+| `NoSuchMethodError` on mutable pool constructor | Copied newer constructor into older Spring LDAP or jar conflict | Match constructor to the resolved library version |
+| `CommunicationException` between pages | Connection closed by firewall/server, TLS or network error | Abort failing sequence, restart from scratch with dedup/reconciliation policy |
+| Newly added entries missing in later pages | Results are not a fixed snapshot; server changed during traversal | Use a suitable sync/versioning mechanism if consistency is required |
+| Result count differs from legacy processor `getResultSize()` | Response size is only an optional estimate | Count actually processed entries; do not treat estimate as exact total |
+| Server overloaded during scan | Large page size/concurrency/broad filter or missing index | Reduce concurrency, optimize filter and search scope |
+| Pool active connections near max for minutes | Each job holds a connection too long or leaks | Measure callback/handler duration and pool `active/idle/waiters` metrics |
+| Pagination returns truncated results after `countLimit` | Used count limit instead of page size | Remove count limit when relying on RFC 2696; enforce separate business cap |
 
-### Một lưu ý về các lỗi khi server gửi referral/partial result
+### A Note on Server Referrals and Partial Results
 
-Nếu LDAP server trả referral hoặc partial result và client chưa cấu hình cách xử lý, Spring LDAP có thể ném `PartialResultException`. Không mặc định nuốt hết exception vì có thể làm mất dữ liệu mà không biết. Overload `doWithSingleContext` cho phép điều chỉnh `ignorePartialResultException` và `ignoreNameNotFoundException`, nhưng chỉ nên dùng khi đã xác định rõ hành vi server và ý nghĩa nghiệp vụ của kết quả không đầy đủ.
+If an LDAP server returns referrals or partial results and the client is not configured to handle them, Spring LDAP may throw `PartialResultException`. Never swallow exceptions blindly, as you could silently lose data. `doWithSingleContext` overloads allow configuring `ignorePartialResultException` and `ignoreNameNotFoundException`, but use them only after verifying server behavior and the business impact of incomplete results.
 
-## 11. Kiểm tra server có hỗ trợ RFC 2696 hay không
+## 11. Checking Whether the Server Supports RFC 2696
 
-LDAP control paging có OID:
+The paging LDAP control has OID:
 
 ```text
 1.2.840.113556.1.4.319
 ```
 
-Nhiều directory công bố controls hỗ trợ qua attribute `supportedControl` của **Root DSE**. Ví dụ OpenLDAP client trên server test:
+Many directories advertise supported controls via the `supportedControl` attribute of the **Root DSE**. Example OpenLDAP client command on a test server:
 
 ```bash
 ldapsearch -x \
@@ -533,9 +533,9 @@ ldapsearch -x \
   -s base -b "" supportedControl
 ```
 
-Tìm OID `1.2.840.113556.1.4.319` trong response. Việc server quảng bá control là dấu hiệu hỗ trợ; tuy nhiên còn các điều kiện ACL, size limit và policy đặc thù. Tài liệu RFC nói nếu một control **critical** không được server hỗ trợ, server trả `unavailableCriticalExtension (12)`; nếu không critical, server có thể bỏ qua. Khi ứng dụng cần bắt buộc phân trang thực sự, không được im lặng coi kết quả thiếu control là đủ.
+Look for OID `1.2.840.113556.1.4.319` in the response. Server advertisement indicates support; however, ACLs, size limits, and custom policies still apply. The RFC states that if a **critical** control is unsupported, the server returns `unavailableCriticalExtension (12)`; if non-critical, the server may ignore it. When your application strictly requires pagination, never silently treat results lacking the control as complete.
 
-Có thể thử paging từ client:
+You can test paging from the client:
 
 ```bash
 ldapsearch -x \
@@ -546,13 +546,13 @@ ldapsearch -x \
   "(objectClass=inetOrgPerson)" dn uid cn
 ```
 
-Cú pháp `-E pr=100/noprompt` dành cho OpenLDAP `ldapsearch` hỗ trợ paged-results control. Nó không phải option của mọi LDAP client. Chỉ dùng với directory test đã được cấp quyền, không log password hoặc dữ liệu nhạy cảm từ kết quả.
+The `-E pr=100/noprompt` syntax is for OpenLDAP `ldapsearch` supporting the paged-results control. It is not an option on every LDAP client. Use only against an authorized test directory, and do not log passwords or sensitive data from results.
 
-## 12. Kiểm thử đúng context qua nhiều trang
+## 12. Testing Proper Context Handling Across Multiple Pages
 
-### Dữ liệu thử nghiệm
+### Test Data
 
-Tạo trước base `dc=example,dc=org` và OU `ou=people,dc=example,dc=org`, sau đó thêm ít nhất **7 entry** `inetOrgPerson` với các `uid` khác nhau:
+Pre-create base `dc=example,dc=org` and OU `ou=people,dc=example,dc=org`, then add at least **7 `inetOrgPerson` entries** with distinct `uid` values:
 
 ```ldif
 dn: uid=test-001,ou=people,dc=example,dc=org
@@ -574,97 +574,97 @@ cn: Test User 002
 sn: User
 ```
 
-Tạo tiếp các entry `test-003` đến `test-007` trong **directory test**, hoặc dùng fixture/LDIF tương ứng. Nếu chọn `pageSize=3`, cần nhiều lượt search để trả hết 7 entry. Có thể quan sát trang #1 có tối đa 3, trang #2 có tối đa 3, trang cuối có phần còn lại; **không giả định thứ tự entry** khi không có sort control được hỗ trợ.
+Continue creating entries `test-003` through `test-007` in the **test directory**, or use an equivalent LDIF/fixture. With `pageSize=3`, multiple search round trips are needed to return all 7 entries. You can observe up to 3 entries on page #1, up to 3 on page #2, and the remainder on the final page; **do not assume entry ordering** without a supported sort control.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Ca | Cách thử | Kỳ vọng |
+| Case | How to test | Expected outcome |
 | --- | --- | --- |
-| **T1 — Trọn chuỗi** | 7 entry, page size 3, `SingleContextSource` | Đọc đủ các entry phù hợp, kết thúc khi `hasMore()=false` |
-| **T2 — Không ghim context** | Gọi `LdapTemplate.search` độc lập mỗi trang trên pool nhiều connection | Có thể lỗi/tùy server; **không dùng làm cách triển khai chính** |
-| **T3 — Thay filter giữa chừng** | Dùng cookie của `(uid=test-*)` cho filter khác | Không hợp lệ theo cách dùng RFC; cần bắt đầu chuỗi mới |
-| **T4 — Dùng cookie cũ** | Lặp lại cookie của một trang đã qua | Hành vi không được RFC bảo đảm |
-| **T5 — Server restart giữa trang** | Restart LDAP server test sau trang 1 | Chuỗi cũ không còn đáng tin; thất bại rõ ràng và bắt đầu lại theo policy |
-| **T6 — Pool proxy thông thường** | Chạy control qua wrapper không mutable | Kiểm tra lỗi thay request controls; dùng mutable pool đúng version |
-| **T7 — Pool mutable + single** | Thử nhiều công việc đồng thời với `MutablePooledContextSource` | Không trộn cookie/context giữa job; trả context khi callback kết thúc |
-| **T8 — Hủy sớm** | Dừng sau vài trang trong test | Kiểm tra cơ chế cancel RFC 2696/cleanup và tài nguyên server |
-| **T9 — Directory thay đổi** | Thêm/xóa entry giữa các trang | Ghi nhận kết quả không được hứa là snapshot; reconciliation khi cần |
-| **T10 — ACL/TLS** | Đổi quyền bind/test CA không hợp lệ | Báo lỗi đúng lớp, không hạ cấp bảo mật để vượt qua |
+| **T1 — Full sequence** | 7 entries, page size 3, `SingleContextSource` | Reads all matching entries; terminates when `hasMore()=false` |
+| **T2 — Unpinned context** | Call `LdapTemplate.search` independently per page on a multi-connection pool | May fail depending on server; **do not use as primary implementation** |
+| **T3 — Filter changed mid-way** | Reuse cookie from `(uid=test-*)` on another filter | Invalid per RFC usage; must start a new sequence |
+| **T4 — Reused stale cookie** | Replay a cookie from an earlier page | Behavior is not guaranteed by the RFC |
+| **T5 — Server restart mid-paging** | Restart the test LDAP server after page 1 | Old sequence is no longer trustworthy; fail explicitly and restart per policy |
+| **T6 — Standard pool proxy** | Run control through a non-mutable wrapper | Verify error mutating request controls; use version-appropriate mutable pool |
+| **T7 — Mutable pool + single context** | Run concurrent jobs with `MutablePooledContextSource` | No cookie/context leakage across jobs; context returned when callback ends |
+| **T8 — Early abort** | Stop after a few pages in a test | Verify RFC 2696 cancel/cleanup mechanism and server resources |
+| **T9 — Directory mutates** | Add/delete entries between pages | Document that results are not promised as a snapshot; reconcile when needed |
+| **T10 — ACL/TLS** | Change bind permissions / test invalid CA | Fail at the appropriate layer; do not weaken security to pass |
 
-Unit test mock `LdapOperations` có thể xác minh code gọi processor nhiều lần và kết thúc theo `hasMore()`, nhưng **không thể chứng minh cùng connection vật lý**. Cần integration test với server hỗ trợ RFC 2696, quan sát log/connection identifier phía LDAP server hoặc điều kiện thực tế khiến cookie fail khi đổi connection.
+Unit tests mocking `LdapOperations` can verify that the code invokes the processor multiple times and stops on `hasMore()`, but **cannot prove the same physical connection was used**. Integration tests against an RFC 2696-capable server are required, observing server-side connection identifiers/logs or conditions where cookies fail upon connection switching.
 
-### Kiểm tra kết quả đọc
+### Validating Read Results
 
-- Đếm **số entry thực sự đã xử lý**, không lấy size estimate làm kết luận tuyệt đối.
-- Khi yêu cầu “đọc một lần duy nhất”, dùng một định danh ổn định hoặc DN để phát hiện duplicate **trong quá trình thử nghiệm**.
-- Kiểm tra context được đóng/trả pool sau thành công **và sau exception**.
-- Đo thời gian mỗi search, tổng thời gian callback và `active/idle/waiters` của pool nếu có.
-- Tách lỗi LDAP search, lỗi consumer xử lý trang và lỗi network để quyết định retry từ đầu một cách có kiểm soát.
+- Count **actually processed entries**, rather than treating the size estimate as an absolute total.
+- When "read once" semantics are required, use a stable identifier or DN to detect duplicates **during testing**.
+- Verify contexts are closed/returned to the pool both on success **and on exception**.
+- Measure per-search latency, total callback duration, and pool `active/idle/waiters` metrics if available.
+- Separate LDAP search errors, page consumer errors, and network errors to make controlled restart-from-beginning retry decisions.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Pitfalls to Avoid
 
-**“Tôi có cookie nên có thể mở connection mới để lấy trang kế?”**  
-Không bảo đảm. RFC coi cookie là opaque và server có thể gắn nó với search context; Spring LDAP hướng dẫn giữ cùng connection vật lý cho toàn bộ chuỗi.
+**"I have a cookie, so can I open a new connection to fetch the next page?"**  
+Not guaranteed. The RFC treats cookies as opaque, and servers may bind them to the search context; Spring LDAP instructs keeping the same physical connection for the entire sequence.
 
-**“Dùng connection pool nghĩa là luôn nhận lại context cũ?”**  
-Không. Pool chỉ quản lý tập context; một borrower không có quyền đòi lại đúng connection vừa trả. Dùng `SingleContextSource` để giữ một connection trong một callback.
+**"Using a connection pool means I always get the same context back?"**  
+No. A pool only manages a set of contexts; a borrower has no right to demand the exact connection it just returned. Use `SingleContextSource` to hold one connection within a callback.
 
-**“`MutablePooledContextSource` đã bảo đảm connection affinity?”**  
-Không. Nó cho phép sửa request controls trên pooled proxy. `SingleContextSource` vẫn xử lý yêu cầu cùng connection qua nhiều lần `search`.
+**"Does `MutablePooledContextSource` already guarantee connection affinity?"**  
+No. It enables mutating request controls on a pooled proxy. `SingleContextSource` is still what enforces using the same connection across multiple `search` calls.
 
-**“Tôi cần 10 trang nên gọi 10 lần `SingleContextSource.doWithSingleContext`?”**  
-Không. Nếu làm thế, mỗi callback có thể mượn một connection khác. Phải đặt **vòng lặp phân trang bên trong một callback duy nhất**.
+**"I need 10 pages, so should I call `SingleContextSource.doWithSingleContext` 10 times?"**  
+No. Doing so lets each callback borrow a different connection. You must put **the pagination loop inside a single callback**.
 
-**“Bọc mọi thứ trong `@Transactional` là có snapshot của directory?”**  
-Không. `ContextSourceTransactionManager`/`TransactionAwareContextSourceProxy` có thể giữ connection cho một phạm vi thực thi, nhưng transaction bù trừ của Spring LDAP không tạo isolation/snapshot LDAP như RDBMS.
+**"Does wrapping everything in `@Transactional` give me a directory snapshot?"**  
+No. `ContextSourceTransactionManager`/`TransactionAwareContextSourceProxy` can retain a connection for an execution scope, but Spring LDAP compensating transactions do not create RDBMS-style LDAP isolation or snapshots.
 
-**“`countLimit(100)` tương đương page size 100?”**  
-Không. Count limit chỉ giới hạn số entry của search, trong khi RFC 2696 có request/response control và cookie.
+**"Is `countLimit(100)` equivalent to page size 100?"**  
+No. Count limit merely caps the entries returned by a search, whereas RFC 2696 involves request/response controls and cookies.
 
-**“Cookie phải đặt trong API response để frontend giữ và dùng tiếp?”**  
-Không nên mặc định. Cookie có thể phụ thuộc connection đang sống; truyền raw cookie qua HTTP nhiều request không giải quyết affinity và làm phức tạp bảo mật, quota và cleanup.
+**"Should cookies go into API responses so the frontend keeps and reuses them?"**  
+Do not do this by default. Cookies can depend on an active connection; passing raw cookies across multiple HTTP requests does not solve connection affinity and complicates security, quotas, and cleanup.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-**Câu 1.** Tại sao dùng `PagedResultsControlExchangeDirContextProcessor` với `LdapTemplate.search` trong một vòng lặp thường vẫn chưa đủ?  
-**Đáp án:** Mỗi search có thể tự lấy/trả context. Các lượt cần cùng LDAP connection vật lý để cookie tiếp tục hợp lệ; dùng `SingleContextSource.doWithSingleContext` bọc **cả vòng lặp**.
+**Question 1.** Why is using `PagedResultsControlExchangeDirContextProcessor` with `LdapTemplate.search` in a loop usually still insufficient?  
+**Answer:** Each search may acquire and release a context on its own. Round trips need the same physical LDAP connection for cookies to remain valid; wrap **the entire loop** in `SingleContextSource.doWithSingleContext`.
 
-**Câu 2.** Điểm khác nhau giữa `MutablePooledContextSource` và `SingleContextSource` là gì?  
-**Đáp án:** Mutable pool hỗ trợ sửa request controls trên pooled context; single context ghim một connection cho chuỗi thao tác. Chúng có thể cùng xuất hiện trong một cấu hình.
+**Question 2.** What is the difference between `MutablePooledContextSource` and `SingleContextSource`?  
+**Answer:** The mutable pool enables modifying request controls on pooled contexts; single context pins one connection for a sequence of operations. Both can appear together in the same configuration.
 
-**Câu 3.** Với Spring LDAP 3.3, class processor nào thường dùng? Từ 4.1 trở lên nên dùng class nào?  
-**Đáp án:** 3.3 dùng `PagedResultsDirContextProcessor`; 4.1+ ưu tiên `PagedResultsControlExchangeDirContextProcessor`.
+**Question 3.** For Spring LDAP 3.3, which processor class is commonly used? For 4.1 and later, which class should be used?  
+**Answer:** 3.3 uses `PagedResultsDirContextProcessor`; 4.1+ prefers `PagedResultsControlExchangeDirContextProcessor`.
 
-**Câu 4.** Nếu sau trang #2 server trả cookie B, có được gửi lại cookie A của trang #1 để “quay lui” không?  
-**Đáp án:** Không. RFC không bảo đảm cookie cũ có thể tái sử dụng; phải dùng **cookie mới nhất** để tiếp tục và không suy cookie thành offset.
+**Question 4.** If after page #2 the server returns cookie B, can you resend cookie A from page #1 to "go backward"?  
+**Answer:** No. The RFC does not guarantee old cookies can be reused; you must use the **latest cookie** to continue forward and never treat cookies as offsets.
 
-**Câu 5.** Lệnh `countLimit(50)` có trả cookie để tiếp tục trang #2 không?  
-**Đáp án:** Không. Nó chỉ giới hạn số lượng kết quả trong một search; cookie thuộc RFC 2696 paged results control.
+**Question 5.** Does `countLimit(50)` return a cookie to continue to page #2?  
+**Answer:** No. It only caps the result count of a single search; cookies belong to the RFC 2696 paged results control.
 
-**Câu 6.** Nếu cần 10 người dùng frontend mở mỗi người một chuỗi paging trong vài phút, có nên lưu `LdapContext` của mỗi người vào HTTP session?  
-**Đáp án:** Không nên. Connection dễ bị giữ lâu, khó hủy, làm cạn pool và có rủi ro security/context leak. Nên thiết kế API/job với lifetime rõ ràng hoặc một hình thức phân trang khác phù hợp directory.
+**Question 6.** If 10 frontend users each need an open paging sequence for several minutes, should each user's `LdapContext` be stored in their HTTP session?  
+**Answer:** No. Connections are held open too long, hard to cancel, exhaust the pool, and pose security/context-leak risks. Design an API/job with a clear lifetime or an alternative directory-friendly pagination pattern.
 
-**Câu 7.** Truy vấn trang #1 dùng filter `(sn=Nguyen)`, trang #2 đổi thành `(sn=Tran)` nhưng giữ cookie. Có đúng RFC không?  
-**Đáp án:** Không. Khi tiếp tục chuỗi phải giữ cùng search parameters trừ messageID, cookie và pageSize có thể đổi.
+**Question 7.** Page #1 queries with filter `(sn=Nguyen)`, and page #2 switches to `(sn=Tran)` while keeping the cookie. Is this valid per RFC?  
+**Answer:** No. When continuing a sequence, all search parameters must remain identical except `messageID`, `cookie`, and optionally `pageSize`.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Xác định LDAP server **thực sự hỗ trợ** OID `1.2.840.113556.1.4.319`.
-- [ ] Dùng `LdapContextSource` để bảo đảm JNDI `LdapContext` hỗ trợ request controls.
-- [ ] Chọn processor đúng phiên bản: `PagedResultsDirContextProcessor` cũ hoặc `PagedResultsControlExchangeDirContextProcessor` 4.1+.
-- [ ] Tạo processor/cookie **mới theo từng chuỗi**, không chia sẻ giữa requests/threads.
-- [ ] Đặt **toàn bộ vòng lặp paging bên trong `SingleContextSource.doWithSingleContext`**.
-- [ ] Giữ **cùng physical connection, base DN, filter, scope và các search parameters** theo RFC 2696.
-- [ ] Không nhầm `countLimit` với page size; không xem cookie là offset/số trang.
-- [ ] Nếu có pool, dùng `MutablePooledContextSource` khi cần chỉnh request controls, vẫn ghim connection bằng `SingleContextSource`.
-- [ ] Chọn dependency Commons Pool 2 và constructor mutable pool đúng phiên bản Spring LDAP.
-- [ ] Đảm bảo `spring.ldap.base`/DN tương đối không bị ghép hai lần; dùng filter builder/escaping cho input.
-- [ ] Đặt giới hạn page size, concurrency, timeouts và lifetime; xử lý job bị cancel/timeout.
-- [ ] Không giữ context vô thời hạn qua nhiều HTTP requests; biết cách giải phóng pooled context khi callback kết thúc.
-- [ ] Dùng LDAPS/StartTLS, xác minh chứng chỉ, quyền bind tối thiểu và không log secret/cookie.
-- [ ] Kiểm thử đủ nhiều trang, cookie rỗng, server restart, concurrency, pool exhaustion và cleanup trên **directory test**.
+- [ ] Confirm the LDAP server **actually supports** OID `1.2.840.113556.1.4.319`.
+- [ ] Use `LdapContextSource` so JNDI `LdapContext` supports request controls.
+- [ ] Pick the version-appropriate processor: legacy `PagedResultsDirContextProcessor` or 4.1+ `PagedResultsControlExchangeDirContextProcessor`.
+- [ ] Instantiate a **fresh** processor/cookie per sequence; never share across requests/threads.
+- [ ] Place **the entire paging loop inside `SingleContextSource.doWithSingleContext`**.
+- [ ] Keep the **same physical connection, base DN, filter, scope, and search parameters** per RFC 2696.
+- [ ] Do not confuse `countLimit` with page size; never treat cookies as offsets/page numbers.
+- [ ] When pooling, use `MutablePooledContextSource` if request controls must be modified, while still pinning the connection with `SingleContextSource`.
+- [ ] Select the Commons Pool 2 dependency and mutable pool constructor matching your Spring LDAP version.
+- [ ] Ensure `spring.ldap.base`/relative DNs are not concatenated twice; use filter builders/escaping for user input.
+- [ ] Enforce caps on page size, concurrency, timeouts, and lifetime; handle canceled/timed-out jobs.
+- [ ] Never hold contexts indefinitely across HTTP requests; ensure pooled contexts are released when the callback ends.
+- [ ] Use LDAPS/StartTLS, verify certificates, use a least-privilege bind account, and never log secrets/cookies.
+- [ ] Test multiple pages, empty cookies, server restarts, concurrency, pool exhaustion, and cleanup on a **test directory**.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696.html)
 - [RFC 4511 — Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html)
@@ -677,4 +677,3 @@ Không nên mặc định. Cookie có thể phụ thuộc connection đang sốn
 - [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
 - [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html)
 - [Spring Data LDAP — Repository Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
-

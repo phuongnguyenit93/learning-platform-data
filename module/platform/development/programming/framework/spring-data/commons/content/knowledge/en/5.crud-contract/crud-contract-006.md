@@ -1,14 +1,14 @@
-# delete, deleteById, deleteAllById và deleteAll
+# delete, deleteById, deleteAllById, and deleteAll
 
-Các phương thức xóa của `CrudRepository<T, ID>` khác nhau trước hết ở **cách xác định đối tượng cần xóa**: bằng một entity, một ID, nhiều ID, nhiều entity hoặc toàn bộ phạm vi repository.
+The deletion methods on `CrudRepository<T, ID>` differ first and foremost in **how the target objects to delete are specified**: by a single entity, a single ID, multiple IDs, multiple entities, or the entire repository scope.
 
-Tên phương thức không tự cho biết có bao nhiêu câu lệnh được thực thi, dữ liệu có được tải trước hay không hoặc thao tác có bỏ qua kiểm tra phiên bản hay không. Để sử dụng đúng, cần đọc cả contract của Spring Data Commons lẫn cách mô-đun lưu trữ thực hiện contract đó.
+A method name does not tell you how many statements are executed, whether data is loaded beforehand, or whether the operation skips version checking. To use them properly, you must read both the Spring Data Commons contract and how the storage module implements that contract.
 
-Bài học thuộc chương **Hợp đồng CRUD** của mô-đun **SPRING_DATA_COMMONS**. Chúng ta xét API repository đồng bộ, tập trung vào mục tiêu xóa, đầu vào hợp lệ, trường hợp không tìm thấy và những giới hạn cần hiểu trước khi dùng trong nghiệp vụ.
+This lesson belongs to the **CRUD Contract** chapter of the **SPRING_DATA_COMMONS** module. We examine the synchronous repository API, focusing on deletion targets, valid inputs, missing-target cases, and limitations you need to understand before using them in business logic.
 
-## 1. Bản đồ các phương thức xóa
+## 1. Map of Deletion Methods
 
-Nhóm phương thức có các chữ ký:
+This method group has the signatures:
 
 ```java
 void delete(T entity);
@@ -22,23 +22,23 @@ void deleteAll(Iterable<? extends T> entities);
 void deleteAll();
 ```
 
-Đây là phần contract cần phân biệt. `deleteAll` có **hai overload**, không phải một phương thức với tham số tùy chọn.
+This is the part of the contract to distinguish clearly. `deleteAll` has **two overloads**, not one method with an optional parameter.
 
-| Phương thức | Đầu vào xác định mục tiêu | Phạm vi yêu cầu |
+| Method | Input identifying the target | Requested scope |
 | --- | --- | --- |
-| `delete(entity)` | Một đối tượng miền | Đối tượng được cung cấp |
-| `deleteById(id)` | Một định danh | Đối tượng tương ứng ID |
-| `deleteAllById(ids)` | Tập định danh | Các đối tượng tương ứng những ID được cung cấp |
-| `deleteAll(entities)` | Tập đối tượng miền | Các đối tượng được cung cấp |
-| `deleteAll()` | Không có tham số | Toàn bộ đối tượng thuộc phạm vi thao tác của repository |
+| `delete(entity)` | One domain object | The provided object |
+| `deleteById(id)` | One identifier | The object matching the ID |
+| `deleteAllById(ids)` | Collection of identifiers | Objects matching the provided IDs |
+| `deleteAll(entities)` | Collection of domain objects | The provided objects |
+| `deleteAll()` | No arguments | All objects within the repository's operational scope |
 
-Tất cả đều trả `void`. Vì vậy, bên gọi không nhận trực tiếp số đối tượng đã xóa từ các chữ ký này.
+All of them return `void`. Therefore, callers do not directly receive the count of deleted objects from these signatures.
 
-`ListCrudRepository` kế thừa nhóm phương thức xóa trên mà không đổi chúng thành kết quả `List` hay số lượng bản ghi. Khác biệt kiểu trả về giữa `CrudRepository` và `ListCrudRepository` nằm ở một số phương thức lưu/đọc tập hợp, không nằm ở nhóm xóa.
+`ListCrudRepository` inherits this deletion method group without changing them to return `List` or a record count. The return-type difference between `CrudRepository` and `ListCrudRepository` lies in certain collection save/read methods, not in the delete methods.
 
-## 2. Đặt contract Commons trong môi trường thực thi cụ thể
+## 2. Placing the Commons Contract in a Concrete Execution Environment
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -48,164 +48,164 @@ public interface ProductRepository
 }
 ```
 
-Trong contract này, `Product` là kiểu miền và `Long` là kiểu định danh. Để xóa dữ liệu thực tế, ứng dụng vẫn cần mô-đun lưu trữ và cấu hình phù hợp.
+In this contract, `Product` is the domain type and `Long` is the identifier type. To actually delete data, the application still needs a storage module and suitable configuration.
 
-Phần ví dụ JPA trong bài giả định:
+The JPA example in this lesson assumes:
 
-- Ứng dụng đã có Spring Data JPA và JPA provider.
-- `Product` đã được mapping hợp lệ.
-- Repository được hạ tầng JPA phát hiện và đăng ký.
-- Có kết nối dữ liệu và cấu hình giao dịch tương ứng.
+- The application already has Spring Data JPA and a JPA provider.
+- `Product` is validly mapped.
+- The repository is discovered and registered by JPA infrastructure.
+- A data connection and matching transaction configuration exist.
 
-Các mô-đun khác có thể thực thi cùng contract bằng cách khác. Đặc biệt, không suy ra số câu SQL, cascade hoặc persistence context cho mọi loại kho dữ liệu.
+Other modules may execute the same contract differently. In particular, do not infer SQL statement counts, cascades, or a persistence context across all kinds of data stores.
 
-Có thể hình dung ba tầng trách nhiệm:
+You can picture three layers of responsibility:
 
 ```mermaid
 flowchart TD
-    A["Use case: có được xóa và xóa những gì?"]
-    B["Contract Commons: entity, ID, nhiều mục tiêu hoặc toàn bộ"]
-    C["Mô-đun lưu trữ: mapping, thực thi, lifecycle, phiên bản"]
-    D["Kho dữ liệu: ràng buộc và kết quả ghi"]
+    A["Use case: is deletion allowed, and what should be deleted?"]
+    B["Commons contract: entity, ID, multiple targets, or all"]
+    C["Storage module: mapping, execution, lifecycle, versioning"]
+    D["Data store: constraints and write results"]
 
     A --> B
     B --> C
     C --> D
 ```
 
-API xóa giải quyết nhu cầu truy cập dữ liệu. Nó không tự quyết định sản phẩm nào còn được phép bán, ai có quyền xóa hoặc dữ liệu nào phải được giữ để đối soát.
+Deletion APIs address data-access needs. They do not decide which products are still sellable, who has permission to delete, or which data must be retained for auditing or reconciliation.
 
-## 3. delete(entity): cung cấp một đối tượng để xóa
+## 3. delete(entity): Providing an Object to Delete
 
-Ví dụ:
+Example:
 
 ```java
 Product product = productRepository.findById(productId)
     .orElseThrow(() ->
-        new IllegalArgumentException("Không tìm thấy sản phẩm")
+        new IllegalArgumentException("Product not found")
     );
 
 productRepository.delete(product);
 ```
 
-Đoạn mã nằm trong một phương thức đã được cung cấp repository và có `productId` hợp lệ. Bên gọi đã tải entity, nên có thể kiểm tra trạng thái trước khi xóa.
+This snippet sits inside a method that has the repository injected and a valid `productId`. The caller already loaded the entity, so it can inspect state before deleting.
 
-### 3.1. Khi nào đầu vào entity có ích?
+### 3.1. When Is an Entity Input Useful?
 
-Đối tượng có thể mang theo:
+The object can carry:
 
-- Định danh được mapping.
-- Trạng thái cần cho kiểm tra nghiệp vụ.
-- Metadata phiên bản khi dùng optimistic locking.
-- Thông tin phục vụ các cơ chế vòng đời hoặc domain event phù hợp.
+- Mapped identifier information.
+- State needed for business validation.
+- Version metadata when optimistic locking is used.
+- Information supporting lifecycle mechanisms or domain events where applicable.
 
-Điều đó không có nghĩa implementation luôn sử dụng mọi field của đối tượng như điều kiện xóa. Cách nhận diện entity và kiểm tra phiên bản phụ thuộc contract cụ thể cùng mô-đun.
+That does not mean the implementation always uses every field of the object as deletion criteria. How the entity is identified and how version checks work depend on the specific contract and module.
 
-Cũng không nên tự tạo một đối tượng chỉ có ID rồi mặc định nó tương đương một entity đã được tải với phiên bản hiện tại. Trạng thái mới, detached hoặc thiếu metadata có thể được xử lý khác nhau.
+Nor should you construct an object with only an ID and assume it is equivalent to a loaded entity carrying the current version. New, detached, or metadata-missing states may be handled differently.
 
-### 3.2. Entity không tồn tại và phiên bản không phù hợp
+### 3.2. Nonexistent Entity and Version Mismatch
 
-Không suy ra rằng `delete(entity)` luôn thành công nếu đối tượng không còn trong kho dữ liệu.
+Do not infer that `delete(entity)` always succeeds if the object is no longer in the data store.
 
-Contract cho phép lỗi optimistic locking trong những tình huống như phiên bản không phù hợp hoặc entity được giả định còn tồn tại nhưng không còn tìm thấy khi thực hiện thao tác. Chi tiết kiểm tra cần được đọc theo mô-đun và mapping.
+The contract allows optimistic locking errors in situations such as a version mismatch or an entity assumed to exist that is no longer found when the operation executes. Verification details must be read for your module and mapping.
 
-Với entity có thuộc tính phiên bản, một bản đã tải từ trước có thể trở nên cũ sau khi tiến trình khác cập nhật dữ liệu.
+For an entity with a version property, an earlier loaded copy can become stale after another process updates the data.
 
-### 3.3. Có entity chưa đồng nghĩa đã kiểm soát đồng thời
+### 3.3. Holding an Entity Does Not Mean Concurrency Is Controlled
 
-Việc đọc entity trước khi xóa giúp kiểm tra nghiệp vụ, nhưng không tự khóa dữ liệu cho tới lúc xóa.
+Reading an entity before deleting allows business checks, yet does not automatically lock the data until deletion.
 
-Nếu một thay đổi đồng thời có thể làm kết quả kiểm tra không còn đúng, ứng dụng cần chiến lược phù hợp: kiểm tra phiên bản, khóa được hỗ trợ hoặc thao tác có điều kiện. Ranh giới giao dịch và mức cô lập cũng phải được xét theo kho dữ liệu.
+If a concurrent change could invalidate the check result, the application needs an appropriate strategy: version checks, supported locking, or conditional operations. Transaction boundaries and isolation levels must also be evaluated for the data store.
 
-## 4. deleteById(id): cung cấp một định danh
+## 4. deleteById(id): Providing an Identifier
 
-Ví dụ:
+Example:
 
 ```java
 productRepository.deleteById(productId);
 ```
 
-Bên gọi chỉ cung cấp ID. Contract không yêu cầu bên gọi phải tải `Product` trước đó.
+The caller provides only the ID. The contract does not require the caller to load `Product` beforehand.
 
-### 4.1. ID không tồn tại không giống ID null
+### 4.1. A Nonexistent ID Is Not Like a Null ID
 
-Trong contract API hiện đại, `deleteById` mô tả trường hợp không tìm thấy đối tượng trong kho dữ liệu là **bỏ qua**.
+In the modern API contract, `deleteById` describes the case where the object is not found in the data store as **ignored**.
 
-Điều này cần được phân biệt với:
+This must be distinguished from:
 
 ```java
 productRepository.deleteById(null);
 ```
 
-ID null là đầu vào không hợp lệ, không phải cách biểu diễn một ID hợp lệ nhưng không tồn tại.
+A null ID is an invalid input, not a way to represent a valid ID that does not exist.
 
-Khi làm việc với hệ thống đang dùng phiên bản cũ hoặc implementation tùy chỉnh, cần đối chiếu contract của phiên bản đó. Không áp dụng máy móc kinh nghiệm từ một phiên bản khác.
+When working with a system on an older version or a custom implementation, check the contract of that version. Do not mechanically apply habits from another version.
 
-### 4.2. Bỏ qua trường hợp thiếu không có nghĩa bỏ qua mọi lỗi
+### 4.2. Ignoring Missing Targets Does Not Mean Ignoring All Errors
 
-Thao tác vẫn có thể thất bại vì:
+The operation can still fail due to:
 
-- Ràng buộc tham chiếu hoặc ràng buộc dữ liệu khác.
-- Xung đột phiên bản theo cách thực thi.
-- Lỗi kết nối.
-- Lỗi giao dịch.
-- Lỗi mapping hoặc cấu hình.
+- Foreign-key or other data constraints.
+- Version conflicts depending on the execution path.
+- Connection failures.
+- Transaction failures.
+- Mapping or configuration errors.
 
-Không nên bắt mọi exception rồi coi kết quả là “đã xóa hoặc vốn không tồn tại”. Cách đó làm mất sự khác biệt giữa một yêu cầu đã được đáp ứng và một thao tác không thực hiện được.
+Do not catch every exception and treat the outcome as "deleted or already absent." That erases the distinction between a satisfied request and an operation that failed to execute.
 
-### 4.3. Không mặc định một ID tương ứng một câu DELETE
+### 4.3. Do Not Assume One ID Equals One DELETE Statement
 
-Một implementation có thể tải entity trước khi xóa để xử lý vòng đời, mapping hoặc các yêu cầu khác.
+An implementation may load the entity before deleting to handle lifecycle callbacks, mapping, or other requirements.
 
-Vì vậy, `deleteById` không cam kết:
+Therefore, `deleteById` does not promise:
 
-- Chỉ một lần trao đổi với kho dữ liệu.
-- Không có truy vấn đọc.
-- Bỏ qua kiểm tra phiên bản.
-- Bỏ qua cascade hoặc ràng buộc.
+- Only a single round-trip to the data store.
+- No read query.
+- Skipping version checks.
+- Skipping cascades or constraints.
 
-ID là cách bên gọi xác định mục tiêu. Nó không phải chỉ thị bắt buộc về kế hoạch thực thi.
+The ID is how the caller identifies the target. It is not a mandatory instruction on the execution plan.
 
-## 5. deleteAllById(ids): xóa theo một tập định danh
+## 5. deleteAllById(ids): Deleting by a Set of Identifiers
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
 
-// firstId và secondId lấy từ dữ liệu đã lưu thực tế.
+// firstId and secondId come from actually persisted data.
 productRepository.deleteAllById(
     List.of(firstId, secondId)
 );
 ```
 
-Đầu vào là `Iterable<? extends ID>`. Bạn có thể truyền một tập hợp phù hợp; contract không bắt buộc đầu vào phải là `List`.
+The input is `Iterable<? extends ID>`. You can pass any suitable collection; the contract does not force the input to be a `List`.
 
-Trong contract API hiện đại, những đối tượng không tìm thấy theo ID được cung cấp được bỏ qua. Đầu vào không phải một cam kết rằng tất cả ID đều đang tồn tại.
+In the modern API contract, objects not found for the supplied IDs are ignored. The input is not a guarantee that all IDs currently exist.
 
-### 5.1. Không có kết quả số lượng
+### 5.1. No Count Result
 
-Lời gọi không trả:
+The call does not return:
 
-- Danh sách ID đã xóa.
-- Danh sách ID còn thiếu.
-- Số bản ghi chịu tác động.
+- A list of deleted IDs.
+- A list of missing IDs.
+- The number of affected records.
 
-Nếu nghiệp vụ yêu cầu “phải tìm thấy và được phép xóa đủ tất cả mục tiêu”, chỉ gọi `deleteAllById` là chưa đủ để biểu đạt yêu cầu đó.
+If business logic requires "every target must be found and allowed to be deleted," calling `deleteAllById` alone is not enough to express that requirement.
 
-Ứng dụng cần thiết kế bước kiểm tra và thực thi phù hợp. Việc kiểm tra trước cũng phải xét thay đổi đồng thời; không coi một lần đọc trước là bảo đảm tuyệt đối cho bước xóa sau.
+The application must design appropriate verification and execution steps. Pre-checks must also account for concurrent modifications; do not treat an earlier read as an absolute guarantee for the later delete.
 
-### 5.2. Không có cam kết về thứ tự hay một lệnh duy nhất
+### 5.2. No Guarantee of Ordering or a Single Statement
 
-Không dựa vào thứ tự ID đầu vào để suy ra thứ tự xóa thực tế. Nếu các mục tiêu có quan hệ hoặc ràng buộc đặc biệt, hãy thiết kế theo mapping và khả năng của kho dữ liệu.
+Do not rely on the input ID order to infer actual deletion order. If targets have special relationships or constraints, design according to mapping and data-store capabilities.
 
-Đầu vào có nhiều ID không đồng nghĩa implementation phải dùng một truy vấn dạng `IN`. Nó có thể thực hiện nhiều thao tác, tải dữ liệu hoặc xử lý theo cách riêng.
+Having multiple IDs in the input does not mean the implementation must use an `IN` query. It may execute multiple operations, load data, or process in its own way.
 
-Tương tự, không suy ra chính sách xử lý ID lặp về số lần truy vấn hoặc số lần phát sự kiện chỉ từ kiểu `Iterable`. Nếu cần ngữ nghĩa rõ ràng cho tập mục tiêu, ứng dụng nên chuẩn hóa đầu vào có chủ đích.
+Similarly, do not infer duplicate-ID handling regarding query counts or event emission counts merely from the `Iterable` type. If clear semantics are needed for the target set, the application should intentionally normalize the input.
 
-## 6. deleteAll(entities): xóa theo những đối tượng được cung cấp
+## 6. deleteAll(entities): Deleting by Provided Objects
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -215,97 +215,97 @@ productRepository.deleteAll(
 );
 ```
 
-Trong đó, `firstProduct` và `secondProduct` là các đối tượng miền phù hợp. Phương thức này không có cùng loại đầu vào với `deleteAllById`.
+Here, `firstProduct` and `secondProduct` are appropriate domain objects. This method does not take the same kind of input as `deleteAllById`.
 
-| Lời gọi | Dữ liệu bên gọi cung cấp |
+| Call | Data provided by caller |
 | --- | --- |
-| `deleteAllById(ids)` | Các định danh |
-| `deleteAll(entities)` | Các đối tượng miền |
+| `deleteAllById(ids)` | Identifiers |
+| `deleteAll(entities)` | Domain objects |
 
-Nếu các entity đã được tải để kiểm tra nghiệp vụ, truyền chúng có thể giữ lại thông tin trạng thái hoặc phiên bản cần thiết cho đường xử lý tương ứng. Không nên chuyển chúng thành ID rồi mặc định mọi ngữ nghĩa vẫn hoàn toàn giống nhau.
+If entities were already loaded for business validation, passing them can preserve state or version information needed by the corresponding execution path. Do not convert them into IDs and assume all semantics remain identical.
 
-Với các đối tượng có kiểm soát phiên bản, lỗi optimistic locking có thể phát sinh khi ít nhất một mục tiêu không còn phù hợp trạng thái được giả định.
+For versioned objects, optimistic locking errors can occur if at least one target no longer matches the assumed state.
 
-### Xóa nhiều entity không phải mặc định bỏ qua lifecycle
+### Deleting Multiple Entities Does Not Default to Bypassing Lifecycle
 
-Tên `deleteAll` trong overload này không khẳng định đây là một bulk delete bỏ qua từng entity.
+The name `deleteAll` in this overload does not assert that it is a bulk delete bypassing individual entities.
 
-Một implementation có thể xử lý từng đối tượng để đáp ứng cơ chế vòng đời hoặc yêu cầu của mô-đun. Nếu bạn cần cơ chế bulk riêng, phải đọc contract của API bulk đó thay vì suy luận từ chữ “All”.
+An implementation may process each object individually to satisfy lifecycle mechanisms or module requirements. If you need a dedicated bulk mechanism, read the contract of that bulk API rather than inferring from the word "All."
 
-## 7. deleteAll(): xóa toàn bộ phạm vi repository
+## 7. deleteAll(): Deleting the Entire Repository Scope
 
-Ví dụ:
+Example:
 
 ```java
 productRepository.deleteAll();
 ```
 
-Không có tham số chọn mục tiêu. Với một repository sản phẩm thông thường, thao tác yêu cầu xóa toàn bộ các sản phẩm trong phạm vi mà implementation quản lý.
+There is no parameter selecting targets. For a typical product repository, the operation requests deleting all products within the scope managed by the implementation.
 
-Nó không có nghĩa:
+It does not mean:
 
-- Chỉ xóa trang hiện tại.
-- Chỉ xóa những sản phẩm đã đọc ở lời gọi trước.
-- Chỉ xóa những sản phẩm đang hiển thị trên giao diện.
-- Xóa toàn bộ mọi bảng trong cơ sở dữ liệu.
-- Tự lọc theo người dùng hiện tại hoặc tenant.
+- Deleting only the current page.
+- Deleting only the products read in the previous call.
+- Deleting only the products displayed on the UI.
+- Deleting every table in the database.
+- Automatically filtering by the current user or tenant.
 
-Phạm vi tenant, bộ lọc và mapping nếu có cần được xác định từ implementation và cấu hình cụ thể. Generic `Product, Long` không tự tạo điều kiện bảo vệ theo người gọi.
+Tenant scoping, filters, and mapping, if any, must be determined from the concrete implementation and configuration. The generics `Product, Long` do not automatically create caller-based protection conditions.
 
-### 7.1. Hai overload deleteAll phải được đọc rõ
+### 7.1. Both `deleteAll` Overloads Must Be Read Clearly
 
 ```java
 productRepository.deleteAll(selectedProducts);
 ```
 
-khác với:
+differs from:
 
 ```java
 productRepository.deleteAll();
 ```
 
-Lời gọi đầu có tập mục tiêu. Lời gọi sau không nhận tập mục tiêu.
+The first call takes a target collection. The second takes no target collection.
 
-Không thiết kế một wrapper coi đầu vào null là tín hiệu tự chuyển sang `deleteAll()`. Null là dữ liệu không hợp lệ hoặc một tình huống cần được xử lý theo contract ứng dụng, không phải mặc định “xóa mọi thứ”.
+Do not design a wrapper that treats a null input as a signal to switch to `deleteAll()`. Null is invalid data or a case to handle under the application contract, not a default for "delete everything."
 
-### 7.2. Không mặc định đây là lệnh xóa nhanh nhất
+### 7.2. Do Not Assume This Is the Fastest Delete Command
 
-Một implementation có thể tải các entity rồi xóa để giữ các hành vi cần thiết. Với nhiều dữ liệu, điều này có thể tạo nhiều thao tác và tiêu thụ bộ nhớ.
+An implementation may load entities and delete them to preserve required behaviors. With large datasets, this can generate many operations and consume significant memory.
 
-Không coi `deleteAll()` là từ đồng nghĩa với `TRUNCATE`, một câu SQL duy nhất hoặc một thao tác không có lifecycle.
+Do not treat `deleteAll()` as a synonym for `TRUNCATE`, a single SQL statement, or a lifecycle-free operation.
 
-## 8. Đầu vào hợp lệ và ý nghĩa của void
+## 8. Valid Inputs and the Meaning of `void`
 
-### 8.1. Kiểm tra đầu vào theo loại phương thức
+### 8.1. Checking Inputs by Method Kind
 
-| Đầu vào | Cách hiểu |
+| Input | How to interpret |
 | --- | --- |
-| Entity null cho `delete` | Không hợp lệ |
-| ID null cho `deleteById` | Không hợp lệ |
-| Iterable null | Không hợp lệ |
-| Iterable chứa phần tử null | Không phải tập mục tiêu hợp lệ theo contract |
-| ID hợp lệ nhưng không tồn tại | Xét hành vi không tìm thấy của phương thức và phiên bản |
-| Tập mục tiêu rỗng | Không có mục tiêu được chỉ định; ứng dụng có thể xử lý sớm theo contract của mình |
+| Null entity for `delete` | Invalid |
+| Null ID for `deleteById` | Invalid |
+| Null Iterable | Invalid |
+| Iterable containing a null element | Not a valid target set under the contract |
+| Valid ID that does not exist | Consider the missing-target behavior of the method and version |
+| Empty target set | No targets specified; application may short-circuit per its contract |
 
-Với đầu vào từ API bên ngoài, nên kiểm tra kiểu, kích thước và phạm vi dữ liệu được phép trước khi gọi repository. Đó là phần chuyển yêu cầu ứng dụng thành tập mục tiêu rõ ràng.
+For inputs coming from external APIs, validate types, sizes, and permitted data scopes before calling the repository. That is part of translating an application request into an explicit target set.
 
-### 8.2. void không xác nhận số lượng đã xóa
+### 8.2. `void` Does Not Confirm Deleted Count
 
-Các phương thức cơ sở không trả số lượng chịu tác động. Vì vậy, không thể kết luận “đã xóa đúng ba bản ghi” chỉ từ việc gọi `deleteAllById` với ba ID.
+The base methods do not return affected counts. Thus, you cannot conclude "exactly three records were deleted" solely from calling `deleteAllById` with three IDs.
 
-Dùng `count()` trước và sau cũng không tự tạo một phép đo chính xác trong hệ thống có cập nhật đồng thời.
+Calling `count()` before and after also does not produce an exact measurement in a system with concurrent updates.
 
-Nếu nghiệp vụ cần số lượng hoặc danh sách mục tiêu cụ thể, hãy thiết kế contract phù hợp và chọn cơ chế thực thi được mô-đun hỗ trợ. Một query xóa tùy chỉnh trả số lượng là một contract khác, cần được xét cùng giới hạn lifecycle, phiên bản và giao dịch của nó.
+If business logic needs the exact count or list of affected targets, design an appropriate contract and choose an execution mechanism supported by the module. A custom delete query returning a count is a different contract that must be evaluated alongside its lifecycle, versioning, and transaction limits.
 
-### 8.3. Lời gọi trả về chưa chắc giao dịch đã commit
+### 8.3. Returning from the Call Does Not Mean the Transaction Committed
 
-Trong một giao dịch lớn hơn, lệnh xóa có thể được thực hiện hoặc kiểm tra ràng buộc khi flush/commit. Do đó, một dòng mã đã chạy qua không đồng nghĩa toàn bộ use case đã được commit thành công.
+Inside a larger transaction, the actual delete or constraint checks may run at flush/commit time. Therefore, passing a line of code does not mean the entire use case committed successfully.
 
-Cách và thời điểm báo lỗi phụ thuộc công nghệ. Không phát thông báo thành công ra bên ngoài chỉ dựa trên một giả định về thời điểm xóa của mọi implementation.
+How and when errors are reported depend on technology. Do not emit external success notifications based solely on an assumption about when every implementation deletes.
 
-## 9. Ví dụ nghiệp vụ: chỉ xóa sản phẩm đã ngừng sử dụng
+## 9. Business Example: Deleting Only Archived Products
 
-Giả sử quy tắc của ứng dụng là sản phẩm phải được đánh dấu lưu trữ trước khi xóa. Ví dụ mô hình JPA:
+Suppose an application rule states that a product must be marked archived before deletion. JPA model example:
 
 ```java
 package example.deletion.domain;
@@ -337,7 +337,7 @@ public class Product {
     public Product(String name) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException(
-                "Tên sản phẩm không được rỗng"
+                "Product name must not be blank"
             );
         }
 
@@ -351,7 +351,7 @@ public class Product {
     public void requireDeletionAllowed() {
         if (!archived) {
             throw new IllegalStateException(
-                "Chỉ được xóa sản phẩm đã lưu trữ"
+                "Only archived products may be deleted"
             );
         }
     }
@@ -366,7 +366,7 @@ public class Product {
 }
 ```
 
-`@Version` ở đây là annotation Jakarta Persistence. Nó tạo điều kiện cho kiểm soát phiên bản của môi trường JPA; không phải mọi kho dữ liệu đều dùng cùng annotation và cơ chế này.
+`@Version` here is a Jakarta Persistence annotation. It enables version control in a JPA environment; not every data store uses this same annotation and mechanism.
 
 Repository:
 
@@ -407,7 +407,7 @@ public class ProductDeletionService {
         Product product = products.findById(productId)
             .orElseThrow(() ->
                 new IllegalArgumentException(
-                    "Không tìm thấy sản phẩm"
+                    "Product not found"
                 )
             );
 
@@ -418,37 +418,37 @@ public class ProductDeletionService {
 }
 ```
 
-Ví dụ giả định yêu cầu đã đi qua cơ chế xác thực và kiểm tra quyền cần thiết; phương thức trên tập trung vào quy tắc trạng thái và lưu trữ. Nếu có tenant hoặc chủ sở hữu, phải giới hạn và kiểm tra phạm vi truy cập phù hợp.
+The example assumes the request has already passed required authentication and authorization checks; the method above focuses on state rules and persistence. If tenants or owners exist, restrict and verify access scope appropriately.
 
-### Vì sao chọn delete(entity) trong use case này?
+### Why Choose `delete(entity)` in This Use Case?
 
-Use case cần đọc trạng thái để xác định sản phẩm được phép xóa. Nó cũng có thể cần thông tin phiên bản của entity. Gọi `deleteById` ngay từ đầu không biểu đạt bước kiểm tra đó.
+The use case needs to read state to determine whether the product may be deleted. It may also need the entity's version information. Calling `deleteById` up front does not express that verification step.
 
-`@Transactional` thuộc Spring, cần hạ tầng giao dịch và cơ chế áp dụng phù hợp. Trong môi trường JPA có kiểm soát phiên bản, xung đột có thể được phát hiện trong quá trình thực thi, flush hoặc commit.
+`@Transactional` belongs to Spring and requires transaction infrastructure and appropriate application wiring. In a JPA environment with version control, conflicts can be detected during execution, flush, or commit.
 
-Ví dụ không chứng minh rằng mọi xung đột đều bị ngăn chỉ bằng một annotation. Ràng buộc liên aggregate, chính sách xóa và tác dụng phụ bên ngoài vẫn cần thiết kế theo yêu cầu thực tế.
+The example does not prove that every conflict is prevented by a single annotation. Cross-aggregate constraints, deletion policies, and external side effects still require design matched to real requirements.
 
-## 10. Giao dịch, lỗi và xóa nhiều mục tiêu
+## 10. Transactions, Errors, and Deleting Multiple Targets
 
-Giả sử một yêu cầu muốn xóa ba sản phẩm, nhưng một sản phẩm đang được tham chiếu bởi dữ liệu khác.
+Suppose a request wants to delete three products, but one product is referenced by other data.
 
-Những câu hỏi cần được trả lời là:
+Questions that must be answered:
 
-1. Yêu cầu có phải thành công toàn bộ hoặc thất bại toàn bộ không?
-2. Kho dữ liệu và transaction manager có hỗ trợ ranh giới đó không?
-3. Những thao tác đã thực hiện trước khi lỗi có được rollback không?
-4. Lỗi xuất hiện khi gọi repository hay khi commit?
-5. Có tác dụng phụ bên ngoài giao dịch cần xử lý không?
+1. Must the request succeed as a whole or fail as a whole?
+2. Do the data store and transaction manager support that boundary?
+3. Are operations executed before the failure rolled back?
+4. Does the error occur during the repository call or at commit?
+5. Are there side effects outside the transaction that need handling?
 
-Ở môi trường JPA, các phương thức cơ sở thường có cấu hình giao dịch của implementation. Nhưng một chuỗi “đọc nhiều mục tiêu, kiểm tra rồi xóa” cần ranh giới use case rõ ràng nếu muốn các bước tham gia cùng giao dịch phù hợp.
+In a JPA environment, base repository methods usually carry the implementation's transaction configuration. However, a sequence of "read multiple targets, validate, then delete" needs an explicit use-case boundary if those steps are to participate in the same transaction properly.
 
-Không suy ra khả năng nguyên tử của toàn bộ quy trình chỉ từ một lời gọi `deleteAllById` hoặc `deleteAll` dùng chung ở mọi mô-đun.
+Do not infer atomicity of the entire workflow solely from a shared `deleteAllById` or `deleteAll` call across every module.
 
-Lỗi ràng buộc có thể được Spring dịch sang exception truy cập dữ liệu phù hợp, chẳng hạn `DataIntegrityViolationException`, tùy công nghệ và vị trí phát sinh. Ứng dụng cần phân biệt lỗi dữ liệu, xung đột và lỗi hạ tầng thay vì gom chúng thành kết quả “không tìm thấy”.
+Constraint errors may be translated by Spring into an appropriate data-access exception, such as `DataIntegrityViolationException`, depending on technology and where they arise. The application must distinguish data errors, conflicts, and infrastructure errors instead of lumping them into "not found."
 
-### Không dùng existsById như một khóa
+### Do Not Use `existsById` as a Lock
 
-Mẫu sau không bảo đảm trạng thái giữ nguyên giữa hai thao tác:
+The following pattern does not guarantee state remains unchanged between the two operations:
 
 ```java
 if (productRepository.existsById(productId)) {
@@ -456,103 +456,103 @@ if (productRepository.existsById(productId)) {
 }
 ```
 
-Một tiến trình khác có thể thay đổi dữ liệu sau bước kiểm tra. Nếu chỉ cần trạng thái cuối là không còn đối tượng theo ID, kiểm tra tồn tại trước có thể là một lượt truy cập không cần thiết.
+Another process can alter the data after the check step. If all you need is the final state where no object exists for that ID, checking existence beforehand can be an unnecessary round-trip.
 
-Nếu cần chính sách lỗi hoặc kiểm tra nghiệp vụ riêng, hãy tải và xử lý theo contract use case, đồng thời thiết kế kiểm soát đồng thời tương ứng.
+If a custom error policy or business validation is required, load and handle under the use-case contract, and design matching concurrency control.
 
-## 11. Lifecycle, domain event và bulk delete là các khía cạnh riêng
+## 11. Lifecycle, Domain Events, and Bulk Deletes Are Separate Concerns
 
-### 11.1. Không gộp mọi loại sự kiện thành một
+### 11.1. Do Not Collapse All Event Types into One
 
-Khi xóa dữ liệu, có thể có những cơ chế khác nhau:
+When deleting data, different mechanisms may be involved:
 
-| Cơ chế | Nơi quyết định hành vi |
+| Mechanism | Where behavior is decided |
 | --- | --- |
-| Callback vòng đời entity | Mô hình persistence và provider |
-| Cascade hoặc ràng buộc tham chiếu | Mapping và cơ sở dữ liệu |
-| Domain event của aggregate | Mô hình miền và tích hợp phát sự kiện |
-| Ghi nhận lịch sử nghiệp vụ | Thiết kế ứng dụng |
-| Trigger cơ sở dữ liệu | Cấu hình của kho dữ liệu |
+| Entity lifecycle callbacks | Persistence model and provider |
+| Cascades or referential constraints | Mapping and database |
+| Aggregate domain events | Domain model and event publication integration |
+| Business audit logging | Application design |
+| Database triggers | Data store configuration |
 
-Việc một cơ chế hoạt động không chứng minh các cơ chế còn lại cũng hoạt động.
+One mechanism working does not prove the remaining mechanisms work as well.
 
-Với cơ chế domain event của Spring Data, cần đặc biệt phân biệt phương thức nhận aggregate với phương thức chỉ nhận ID. Không dựa vào `deleteById` như một bảo đảm phát các event đang được giữ trong một aggregate ở phía bên gọi.
+With Spring Data's domain event mechanism, carefully distinguish methods taking an aggregate from methods taking only an ID. Do not rely on `deleteById` as a guarantee of publishing events held on an aggregate on the caller's side.
 
-Nếu cần một sự kiện nghiệp vụ như “sản phẩm được gỡ khỏi danh mục”, hãy xác định rõ sự kiện được tạo, phát và ghi nhận ở đâu. Thành công của lệnh xóa cũng không tự bảo đảm việc gửi sự kiện sang hệ thống ngoài thành công đúng một lần.
+If a business event like "product removed from catalog" is needed, specify clearly where the event is created, published, and recorded. Success of a delete command also does not guarantee exactly-once delivery to an external system.
 
-### 11.2. Bulk API có contract riêng
+### 11.2. Bulk APIs Have Their Own Contract
 
-Một API xóa hàng loạt hoặc query xóa tùy chỉnh có thể được thiết kế để giảm số lần tải entity. Đổi lại, nó có thể không đi qua cùng đường lifecycle, không đồng bộ cùng cách với persistence context hoặc không kiểm tra phiên bản theo từng entity.
+A bulk delete API or custom delete query may be designed to reduce entity loading. In return, it might not go through the same lifecycle path, might not synchronize the persistence context the same way, or might not check versions per entity.
 
-Những điều này cần được đọc theo API và mô-đun thực tế.
+These must be read according to the actual API and module.
 
-Không thay thế `deleteAll(entities)` bằng một bulk query chỉ vì tên đều có nghĩa “xóa nhiều”, nếu nghiệp vụ đang phụ thuộc vào hành vi ở từng entity.
+Do not replace `deleteAll(entities)` with a bulk query merely because both names mean "delete many" if business logic depends on per-entity behavior.
 
-### 11.3. Soft delete không tự có từ CrudRepository
+### 11.3. Soft Delete Does Not Come Automatically from CrudRepository
 
-Nếu yêu cầu là đánh dấu `deleted`, giữ lịch sử hoặc cho phép khôi phục, cần cơ chế soft delete được thiết kế rõ ràng.
+If the requirement is marking `deleted`, retaining history, or allowing recovery, an explicit soft-delete mechanism must be designed.
 
-Contract chung không tự thêm field, bộ lọc đọc hoặc chính sách lưu lịch sử. Một implementation hoặc mapping tùy chỉnh có thể thay đổi cách thực hiện xóa, nhưng đó là khả năng bổ sung của hệ thống, không phải bảo đảm mặc định từ tên phương thức.
+The shared contract does not automatically add fields, read filters, or history retention policies. A custom implementation or mapping can alter how deletion works, but that is an added capability of the system, not a default guarantee of the method name.
 
-## 12. Xóa lặp lại và ý nghĩa idempotent
+## 12. Repeated Deletions and Idempotency Meaning
 
-Với một thao tác theo ID có chính sách bỏ qua khi thiếu, gọi lại có thể giữ cùng trạng thái cuối: đối tượng không còn tồn tại.
+For an ID-based operation with an ignore-when-missing policy, calling it again can preserve the same final state: the object no longer exists.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish among:
 
-- Trạng thái lưu trữ cuối cùng.
-- Mã lỗi hoặc phản hồi do use case lựa chọn.
-- Nhật ký nghiệp vụ.
-- Sự kiện hoặc thông báo được gửi.
-- Các tác dụng phụ bên ngoài kho dữ liệu.
+- Final stored state.
+- Error codes or responses chosen by the use case.
+- Business logs.
+- Events or notifications emitted.
+- Side effects outside the data store.
 
-Một thao tác có cùng trạng thái cuối không tự chứng minh mọi tác dụng phụ cũng chỉ xảy ra một lần.
+An operation yielding the same final state does not prove all side effects occur only once.
 
-Nếu hệ thống có retry, hãy xác định điều gì được phép thử lại và cách nhận diện yêu cầu lặp. Không bắt mọi lỗi rồi retry vô điều kiện, đặc biệt khi một phần tác dụng phụ đã xảy ra.
+If the system retries, define what is allowed to retry and how duplicate requests are identified. Do not catch every error and retry unconditionally, especially when partial side effects have already occurred.
 
-Đối với nhóm nhiều ID, cũng cần xác định liệu mục tiêu thiếu được phép bỏ qua hay phải làm toàn bộ yêu cầu thất bại. Đó là lựa chọn của contract nghiệp vụ, khác với hành vi cơ sở của repository.
+For a multi-ID group, also decide whether missing targets may be skipped or must fail the entire request. That is a business contract choice, distinct from the repository's base behavior.
 
-## 13. Bảng lựa chọn theo nhu cầu
+## 13. Selection Table by Need
 
-| Nhu cầu thực tế | Phương thức hoặc hướng lựa chọn |
+| Practical need | Method or direction to choose |
 | --- | --- |
-| Chỉ cần xóa một mục tiêu theo ID và chấp nhận trường hợp đã không còn | `deleteById`, với xử lý lỗi phù hợp |
-| Cần kiểm tra trạng thái entity trước khi xóa | Tải, kiểm tra và `delete(entity)` trong ranh giới phù hợp |
-| Có tập ID và chấp nhận bỏ qua ID không tồn tại | `deleteAllById` |
-| Đã có các entity và cần đường xử lý tương ứng | `deleteAll(entities)` |
-| Chủ đích xóa toàn bộ phạm vi repository | `deleteAll()` |
-| Cần biết số lượng thực sự chịu tác động | Contract truy vấn/thao tác riêng được mô-đun hỗ trợ |
-| Cần xóa rất nhiều dữ liệu với yêu cầu hiệu năng cụ thể | Đánh giá API bulk, xử lý theo lô hoặc cơ chế riêng cùng các đánh đổi |
-| Cần giữ dữ liệu để khôi phục hoặc đối soát | Thiết kế lưu trữ/lưu lịch sử hoặc soft delete phù hợp |
+| Only need to delete one target by ID and accept it may already be gone | `deleteById`, with appropriate error handling |
+| Need to check entity state before deleting | Load, validate, and `delete(entity)` within a suitable boundary |
+| Have a set of IDs and accept skipping nonexistent IDs | `deleteAllById` |
+| Already have entities and need the corresponding execution path | `deleteAll(entities)` |
+| Intentionally delete the entire repository scope | `deleteAll()` |
+| Need to know the actual affected count | Dedicated query/operation contract supported by the module |
+| Need to delete very large data with specific performance requirements | Evaluate bulk APIs, batch processing, or dedicated mechanisms with trade-offs |
+| Need to retain data for recovery or reconciliation | Design archiving/history or soft delete appropriately |
 
-Không chọn phương thức chỉ dựa trên việc đã có một biến ID hay một biến entity. Hãy xét điều kiện nghiệp vụ, metadata cần giữ và ngữ nghĩa thực thi mong muốn.
+Do not choose a method solely because you happen to hold an ID variable or an entity variable. Consider business conditions, metadata to preserve, and desired execution semantics.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenarios
 
-Giả sử có hai sản phẩm với ID `idA` và `idB`; `missingId` là một ID hợp lệ nhưng không tồn tại. Các tình huống dưới đây độc lập, dùng trạng thái ban đầu riêng và giả định không có lỗi ràng buộc hoặc xung đột.
+Suppose there are two products with IDs `idA` and `idB`; `missingId` is a valid ID that does not exist. Each scenario below is independent, uses its own initial state, and assumes no constraint or conflict errors.
 
-### Tình huống A: deleteById(missingId)
+### Scenario A: deleteById(missingId)
 
-Theo contract hiện đại, trường hợp không tìm thấy được bỏ qua. Không được đồng nhất nó với truyền ID null.
+Under the modern contract, the not-found case is ignored. Do not equate this with passing a null ID.
 
-### Tình huống B: deleteAllById gồm idA và missingId
+### Scenario B: deleteAllById with idA and missingId
 
-Phạm vi yêu cầu gồm hai ID. Đối tượng A được yêu cầu xóa; ID không tồn tại được bỏ qua. Phương thức không trả số lượng để báo “một đối tượng đã bị xóa”.
+The requested scope includes two IDs. Object A is requested to be deleted; the nonexistent ID is ignored. The method does not return a count to report "one object was deleted."
 
-### Tình huống C: deleteAll với một danh sách chỉ chứa entity B
+### Scenario C: deleteAll with a list containing only entity B
 
-Phạm vi mục tiêu là B, không phải toàn bộ repository. Trạng thái và phiên bản của entity vẫn có thể liên quan đến cách thực thi.
+The target scope is B, not the entire repository. Entity state and version may still affect how execution runs.
 
-### Tình huống D: gọi deleteAll sau khi vừa đọc một trang
+### Scenario D: calling deleteAll right after reading a page
 
-Trang đã đọc không trở thành điều kiện của `deleteAll()`. Lời gọi không tham số vẫn yêu cầu xóa toàn bộ phạm vi thao tác của repository.
+The page just read does not become a condition on `deleteAll()`. The zero-argument call still requests deleting the repository's entire operational scope.
 
-### Tình huống E: delete(entity) với entity có phiên bản cũ
+### Scenario E: delete(entity) with an entity carrying a stale version
 
-Không thể coi đây là một thao tác chắc chắn được bỏ qua hoặc thành công. Kiểm soát phiên bản có thể làm thao tác thất bại; cần xử lý theo contract của mô-đun và chính sách ứng dụng.
+This cannot be treated as guaranteed to be ignored or succeed. Version control can cause the operation to fail; handle according to the module's contract and application policy.
 
-## 15. Điểm cần ghi nhớ
+## 15. Points to Remember
 
-Phân biệt phương thức xóa bằng đầu vào và phạm vi: một entity, một ID, nhiều ID, nhiều entity hoặc toàn bộ repository. Đọc rõ hai overload của `deleteAll` và nhớ rằng nhóm phương thức này trả `void`, không báo số lượng đã xóa.
+Distinguish deletion methods by input and scope: one entity, one ID, multiple IDs, multiple entities, or the entire repository. Read the two overloads of `deleteAll` carefully and remember that this group returns `void`, reporting no deleted count.
 
-Sau khi chọn đúng contract, vẫn phải xét quyền truy cập, quy tắc nghiệp vụ, phiên bản, giao dịch, lifecycle và ràng buộc của kho dữ liệu. Spring Data Commons thống nhất cách gọi; mô-đun thực thi và thiết kế ứng dụng quyết định hành vi thực tế.
+After choosing the right contract, still account for authorization, business rules, versioning, transactions, lifecycle, and data-store constraints. Spring Data Commons unifies how you call them; the executing module and application design determine real behavior.

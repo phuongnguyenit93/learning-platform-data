@@ -1,16 +1,16 @@
-# `@Argument` và `@Arguments` cho đối số vị trí ở Spring Shell 4.x
+# `@Argument` and `@Arguments` for Positional Arguments in Spring Shell 4.x
 
-Một command dòng lệnh thường nhận hai loại dữ liệu: option có tên như `--format json` và đối số vị trí như `copy source.txt backup/source.txt`. Spring Shell 4.x dùng `@Option` để khai báo option có tên, `@Argument` để nhận một đối số vị trí tại chỉ số xác định và `@Arguments` để gom nhiều đối số vị trí vào một mảng hoặc collection.
+A command-line command typically accepts two kinds of inputs: named options such as `--format json` and positional arguments such as `copy source.txt backup/source.txt`. Spring Shell 4.x uses `@Option` to declare named options, `@Argument` to accept a single positional argument at a specified index, and `@Arguments` to gather multiple positional arguments into an array or collection.
 
-Hai annotation `@Argument` và `@Arguments` giải quyết hai nhu cầu khác nhau. Dùng `@Argument` khi mỗi vị trí có ý nghĩa riêng, chẳng hạn nguồn và đích của thao tác sao chép. Dùng `@Arguments` khi command nhận một danh sách giá trị có cùng vai trò, chẳng hạn nhiều tên file hoặc nhiều tên người dùng. Bài học này xây dựng các ví dụ theo mô hình annotation mới của Spring Shell 4.x.
+`@Argument` and `@Arguments` serve two distinct needs. Use `@Argument` when each position carries its own specific meaning, such as the source and destination of a copy operation. Use `@Arguments` when a command takes a list of values sharing the same role, such as multiple file names or multiple user names. This lesson builds examples around Spring Shell 4.x's new annotation model.
 
-## 1. Xác định đúng mô hình annotation của Spring Shell 4
+## 1. Identifying the Spring Shell 4 Annotation Model
 
-Spring Shell 4 đã loại bỏ các annotation cũ `@ShellComponent`, `@ShellMethod`, `@ShellOption` và các annotation liên quan. Mô hình khai báo mới dùng `@Command`, `@Option`, `@Argument`, `@Arguments` cùng những annotation trong package `org.springframework.shell.core.command.annotation`.
+Spring Shell 4 removed the legacy annotations `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and related annotations. The new declaration model uses `@Command`, `@Option`, `@Argument`, `@Arguments`, and companion annotations in `org.springframework.shell.core.command.annotation`.
 
-Trong ứng dụng Spring Boot, các phương thức được đánh dấu `@Command` phải nằm trong một Spring-managed bean, thường là lớp có `@Component`. `@Command` được đặt trên phương thức để khai báo command; không đặt `@Command` lên lớp như một số ví dụ cũ ở Spring Shell 3. Khi dùng Spring Boot, việc quét command được tự động cấu hình.
+In a Spring Boot application, methods annotated with `@Command` must live inside a Spring-managed bean, usually a class annotated with `@Component`. `@Command` is placed on methods to declare commands; do not place `@Command` on a class as seen in some older Spring Shell 3 examples. When using Spring Boot, command scanning is auto-configured.
 
-Ví dụ khung command 4.x:
+Example 4.x command skeleton:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -21,58 +21,58 @@ import org.springframework.stereotype.Component;
 @Component
 public class GreetingCommands {
 
-    @Command(name = "hello", description = "Chào một người")
+    @Command(name = "hello", description = "Greet a person")
     public String hello(
-            @Argument(index = 0, description = "Tên người cần chào") String name) {
-        return "Xin chào, " + name + "!";
+            @Argument(index = 0, description = "Name of the person to greet") String name) {
+        return "Hello, " + name + "!";
     }
 }
 ```
 
-Ví dụ này khai báo một command tên `hello`, có một đối số vị trí tại index `0`. Có thể chạy:
+This example declares a command named `hello` with one positional argument at index `0`. It can be invoked as:
 
 ```text
 hello Ada
 ```
 
-Kết quả là lời chào dành cho Ada. Những ví dụ trong bài dùng package annotation của Spring Shell 4 và không trộn annotation của mô hình cũ.
+The result is a greeting for Ada. Examples in this lesson use Spring Shell 4's annotation package and do not mix annotations from the legacy model.
 
-## 2. Phân biệt đối số vị trí và option có tên
+## 2. Distinguishing Positional Arguments and Named Options
 
-Đối số vị trí được nhận diện theo thứ tự xuất hiện trong danh sách đối số. Người gọi không cần viết tên cho từng giá trị. Option có tên được nhận diện bằng tên ngắn hoặc dài, vì vậy người gọi có thể diễn đạt rõ ý nghĩa và thường thay đổi thứ tự option mà không ảnh hưởng cách bind.
+Positional arguments are identified by the order in which they appear in the argument list. Callers do not need to write a name for each value. Named options are identified by short or long names, letting callers state intent explicitly and typically reorder options without affecting parameter binding.
 
-| Loại | Ví dụ | Annotation | Đặc điểm |
+| Type | Example | Annotation | Characteristics |
 | --- | --- | --- | --- |
-| Đối số vị trí đơn | `copy source.txt backup.txt` | `@Argument` | Ý nghĩa được xác định bằng vị trí |
-| Nhiều đối số vị trí | `delete a.txt b.txt c.txt` | `@Arguments` | Gom nhiều token vào mảng hoặc collection |
-| Option có tên | `--overwrite true` | `@Option` | Có tên rõ ràng, có thể đặt trước hoặc sau đối số |
+| Single positional argument | `copy source.txt backup.txt` | `@Argument` | Meaning is determined by position |
+| Multiple positional arguments | `delete a.txt b.txt c.txt` | `@Arguments` | Gathers multiple tokens into an array or collection |
+| Named option | `--overwrite true` | `@Option` | Explicitly named; can appear before or after arguments |
 
-Đối số vị trí phù hợp với những giá trị chính, ngắn gọn và có thứ tự tự nhiên như `source` rồi `destination`, hoặc danh sách file cần xử lý. Khi command có nhiều tham số tùy chọn, có ý nghĩa dễ nhầm lẫn hoặc thường xuyên mở rộng, hãy ưu tiên option có tên. Tài liệu hướng dẫn CLI cũng khuyến nghị hạn chế positional arguments khi có thể gây mơ hồ, đặc biệt với subcommand.
+Positional arguments suit primary, concise values with a natural order, such as `source` then `destination`, or a list of files to process. When a command has many optional parameters, easily confused meanings, or frequent extensions, prefer named options. CLI design guidelines also recommend limiting positional arguments where they might introduce ambiguity, especially with subcommands.
 
-## 3. Dùng `@Argument` cho từng vị trí cụ thể
+## 3. Using `@Argument` for Specific Positions
 
-`@Argument` đánh dấu một tham số phương thức là một đối số vị trí của command. Annotation yêu cầu thuộc tính `index`, là chỉ số bắt đầu từ `0` trong danh sách đối số vị trí. Annotation cũng có `description` để mô tả đối số và `defaultValue` để khai báo giá trị mặc định.
+`@Argument` marks a method parameter as a positional argument of the command. The annotation requires the `index` attribute, a zero-based position in the positional argument list. It also provides `description` to describe the argument and `defaultValue` to specify a fallback value.
 
-Ví dụ command sao chép file:
+Example file copy command:
 
 ```java
 @Component
 public class FileCommands {
 
-    @Command(name = "copy-file", description = "Sao chép file đến vị trí đích")
+    @Command(name = "copy-file", description = "Copy a file to a destination")
     public String copyFile(
-            @Argument(index = 0, description = "Đường dẫn file nguồn") String source,
-            @Argument(index = 1, description = "Đường dẫn file đích") String destination,
+            @Argument(index = 0, description = "Source file path") String source,
+            @Argument(index = 1, description = "Destination file path") String destination,
             @Option(longName = "overwrite", defaultValue = "false") boolean overwrite) {
 
-        // Gọi service để kiểm tra file và thực hiện sao chép.
-        return "Đã yêu cầu sao chép " + source + " đến " + destination
+        // Call service to validate files and perform the copy.
+        return "Requested copy of " + source + " to " + destination
                 + "; overwrite=" + overwrite;
     }
 }
 ```
 
-Các cách gọi:
+Invocations:
 
 ```text
 copy-file report.txt archive/report.txt
@@ -80,171 +80,171 @@ copy-file --overwrite true report.txt archive/report.txt
 copy-file report.txt archive/report.txt --overwrite=true
 ```
 
-Trong cả ba cách gọi, `report.txt` vẫn là đối số ở index `0`, `archive/report.txt` vẫn ở index `1`. Option `--overwrite` không chiếm một vị trí trong danh sách positional arguments. Spring Shell 4 cho phép đặt option và đối số ở các vị trí khác nhau trong dòng lệnh.
+In all three invocations, `report.txt` remains the argument at index `0`, and `archive/report.txt` remains at index `1`. The `--overwrite` option does not consume a slot in the positional argument list. Spring Shell 4 allows options and arguments to appear in different orders on the command line.
 
-Nếu bỏ qua đối số có `index = 0` hoặc `index = 1` mà không có giá trị mặc định, command không có đủ dữ liệu để thực hiện. Hãy mô tả rõ trong help và kiểm thử trường hợp thiếu đối số.
+If an argument at `index = 0` or `index = 1` is omitted and has no default value, the command lacks the data needed to run. Document this clearly in help and test missing-argument cases.
 
-## 4. Giá trị mặc định cho `@Argument`
+## 4. Default Values for `@Argument`
 
-Khi một đối số cuối có thể bỏ qua, có thể đặt `defaultValue`. Ví dụ command chào người dùng với tên mặc định:
+When a trailing argument can be omitted, you can set `defaultValue`. Example command greeting a user with a default name:
 
 ```java
 @Component
 public class GreetingCommands {
 
-    @Command(name = "greet", description = "Chào một người")
+    @Command(name = "greet", description = "Greet a person")
     public String greet(
             @Argument(index = 0,
-                    description = "Tên người cần chào",
-                    defaultValue = "bạn") String name) {
-        return "Xin chào, " + name + "!";
+                    description = "Name of the person to greet",
+                    defaultValue = "friend") String name) {
+        return "Hello, " + name + "!";
     }
 }
 ```
 
-Có thể gọi:
+It can be called as:
 
 ```text
 greet
 greet Minh
-greet "Nguyễn An"
+greet "Nguyen An"
 ```
 
-Lệnh đầu dùng giá trị mặc định `bạn`; lệnh thứ hai và thứ ba dùng giá trị người gọi truyền vào. Đối với chuỗi có dấu cách, đặt toàn bộ giá trị trong cặp dấu nháy để parser nhận đó là một token. Spring Shell hỗ trợ dấu nháy đơn và dấu nháy kép; dấu nháy bao ngoài được loại khỏi giá trị sau khi phân tích.
+The first invocation uses the default value `friend`; the second and third use the caller-supplied values. For strings containing spaces, wrap the entire value in quotes so the parser treats it as a single token. Spring Shell supports single and double quotes; surrounding quotes are stripped from the value after parsing.
 
-Không đặt giá trị mặc định tùy tiện cho đối số mà việc thiếu nó có thể khiến thao tác nguy hiểm hoặc sai mục đích. Với thao tác xóa, ghi đè hay triển khai, nên yêu cầu người dùng cung cấp rõ dữ liệu cần thiết và có thể bổ sung một option xác nhận riêng.
+Do not casually assign default values to arguments whose omission could trigger destructive or unintended actions. For delete, overwrite, or deployment operations, require users to supply the necessary input explicitly and consider adding a dedicated confirmation option.
 
-## 5. Dùng `@Arguments` để nhận một danh sách
+## 5. Using `@Arguments` to Accept a List
 
-`@Arguments` đánh dấu một tham số nhận nhiều positional arguments. Kiểu tham số phải là mảng hoặc collection, chẳng hạn `String[]`, `List<String>` hoặc một collection phù hợp khác. Nếu không chỉ định `arity`, annotation gom tất cả token đối số còn lại vào tham số đó.
+`@Arguments` marks a parameter that accepts multiple positional arguments. The parameter type must be an array or collection, such as `String[]`, `List<String>`, or another suitable collection. If `arity` is not specified, the annotation collects all remaining argument tokens into that parameter.
 
-Ví dụ lệnh chào nhiều người:
+Example command greeting multiple people:
 
 ```java
 @Component
 public class GreetingCommands {
 
-    @Command(name = "greet-many", description = "Chào nhiều người")
+    @Command(name = "greet-many", description = "Greet multiple people")
     public String greetMany(
             @Option(shortName = 's', longName = "suffix", defaultValue = "!") String suffix,
             @Arguments String[] names) {
 
         if (names.length == 0) {
-            return "Hãy cung cấp ít nhất một tên.";
+            return "Please provide at least one name.";
         }
-        return "Xin chào, " + String.join(", ", names) + suffix;
+        return "Hello, " + String.join(", ", names) + suffix;
     }
 }
 ```
 
-Ví dụ gọi:
+Sample invocations:
 
 ```text
 greet-many Ada Grace Linh
 greet-many --suffix "?" "Ada Lovelace" "Grace Hopper"
 ```
 
-Trong ví dụ thứ hai, hai tên có dấu cách được đặt trong dấu nháy, vì vậy mỗi tên vẫn là một đối số. `@Arguments` nhận danh sách các token sau khi parser đã tách dòng lệnh. Với danh sách có thứ tự, `List<String>` hoặc mảng thường phù hợp hơn `Set`, vì `Set` có thể loại phần tử trùng và không phải lúc nào cũng bảo toàn thứ tự.
+In the second example, the two names containing spaces are quoted, so each name stays a single argument. `@Arguments` receives the list of tokens after the parser splits the command line. For ordered lists, `List<String>` or arrays are usually preferable to `Set`, since `Set` deduplicates elements and does not always preserve order.
 
-Do `@Arguments` mặc định gom tất cả token còn lại, hãy đặt nó ở vị trí thiết kế phù hợp. Nếu command cần nhận thêm một đối số vị trí riêng phía sau danh sách, hãy cân nhắc dùng `arity` để giới hạn số token được gom hoặc đổi phần dữ liệu đó thành option có tên.
+Because `@Arguments` greedily consumes all remaining tokens by default, place it thoughtfully in your command design. If a command needs an extra distinct positional argument after a list, consider using `arity` to cap the collected tokens or turning that extra input into a named option.
 
-## 6. Giới hạn số lượng bằng `arity`
+## 6. Limiting Count with `arity`
 
-Thuộc tính `arity` của `@Arguments` xác định số lượng tối đa token được gom vào tham số collection hoặc mảng đó. Nếu không khai báo, giá trị mặc định cho phép thu thập tất cả đối số còn lại. `arity` được bổ sung từ Spring Shell 4.0.2.
+The `arity` attribute of `@Arguments` specifies the maximum number of tokens collected into that array or collection parameter. When omitted, the default allows collecting all remaining arguments. `arity` was added starting in Spring Shell 4.0.2.
 
-Ví dụ dùng hai nhóm số để tính phần thực của tích hai số phức:
+Example using two numeric groups to compute the real part of the product of two complex numbers:
 
 ```java
 @Component
 public class MathCommands {
 
-    @Command(name = "real-part", description = "Tính phần thực của tích hai số phức")
+    @Command(name = "real-part", description = "Compute the real part of the product of two complex numbers")
     public double realPartOfProduct(
             @Arguments(arity = 2) double[] realParts,
             @Arguments(arity = 2) double[] imaginaryParts) {
 
         if (realParts.length != 2 || imaginaryParts.length != 2) {
-            throw new IllegalArgumentException("Cần cung cấp đủ bốn giá trị a b c d.");
+            throw new IllegalArgumentException("Four values a b c d must be provided.");
         }
 
-        // (a + bi)(c + di) có phần thực là ac - bd.
+        // (a + bi)(c + di) has real part ac - bd.
         return realParts[0] * realParts[1]
                 - imaginaryParts[0] * imaginaryParts[1];
     }
 }
 ```
 
-Gọi command:
+Invoke the command:
 
 ```text
 real-part 1 2 3 4
 ```
 
-Nhóm thứ nhất nhận hai token `1` và `2`; nhóm thứ hai nhận `3` và `4`. Kết quả là `1 × 2 - 3 × 4 = -10`.
+The first group receives tokens `1` and `2`; the second group receives `3` and `4`. The result is `1 × 2 - 3 × 4 = -10`.
 
-Điểm cần nhớ: `arity` được mô tả là số lượng tối đa được thu thập. Không nên xem nó như một khai báo rằng người dùng chắc chắn đã cung cấp đủ số lượng. Nếu nghiệp vụ đòi hỏi đúng N giá trị, hãy kiểm tra độ dài collection/mảng trước khi truy cập phần tử. Kiểm thử cả trường hợp thiếu và thừa token để bảo đảm parser phân phối dữ liệu theo đúng ý định.
+Keep in mind: `arity` is documented as the maximum count to collect. Do not treat it as a guarantee that the user actually supplied that many tokens. If business logic requires exact N values, verify collection/array length before indexing elements. Test both fewer-than-expected and extra-token inputs to ensure the parser distributes tokens as intended.
 
-## 7. Chỉ số và quy tắc phân tích dòng lệnh
+## 7. Indexing and Command-Line Parsing Rules
 
-Spring Shell 4 đánh chỉ số positional arguments từ `0`, chỉ tính các đối số vị trí trong danh sách, không tính tên command, tên subcommand hay giá trị của option. Ví dụ:
+Spring Shell 4 indexes positional arguments starting from `0`, counting only positional arguments in the list—excluding the command name, subcommand name, and option values. For example:
 
 ```text
 copy-file --overwrite true "report final.pdf" archive/report.pdf
 ```
 
-Trong lệnh trên:
+In the command above:
 
-- `--overwrite` là option có tên; `true` là giá trị của option.
-- `report final.pdf` là đối số vị trí index `0`.
-- `archive/report.pdf` là đối số vị trí index `1`.
+- `--overwrite` is a named option; `true` is the option's value.
+- `report final.pdf` is the positional argument at index `0`.
+- `archive/report.pdf` is the positional argument at index `1`.
 
-Parser hỗ trợ dạng option dài `--key=value` hoặc `--key value`, và dạng ngắn `-k=value` hoặc `-k value`. Option và đối số có thể xuất hiện theo thứ tự khác nhau. Tuy nhiên, khi một option được khai báo, nó luôn cần một giá trị, kể cả option kiểu boolean. Vì vậy, dùng `--overwrite true` hoặc `--overwrite=false`; không giả định `--overwrite` đứng một mình là cờ bật. Các option ngắn cũng không được ghép nhóm như `-abc`.
+The parser supports long options `--key=value` or `--key value`, and short options `-k=value` or `-k value`. Options and arguments can appear in various orders. However, whenever an option is specified, it always requires a value, even for boolean options. Thus, use `--overwrite true` or `--overwrite=false`; do not assume bare `--overwrite` acts as a toggle flag. Short options also cannot be bundled like `-abc`.
 
-Với chuỗi có khoảng trắng, dùng dấu nháy đơn hoặc kép:
+For strings containing spaces, use single or double quotes:
 
 ```text
 search-files "annual report" "final version"
 ```
 
-Nếu cần chứa chính dấu nháy bao ngoài trong giá trị, escape bằng dấu gạch chéo ngược theo quy tắc parser. Một dấu nháy không cân bằng sẽ khiến dòng lệnh bị từ chối. Khi viết ví dụ trong README, nên kiểm tra cú pháp trên shell thực tế để tránh nhầm quy tắc quoting của Bash hoặc PowerShell với parser bên trong Spring Shell.
+If a value needs to contain the surrounding quote character itself, escape it with a backslash per the parser's rules. Unbalanced quotes cause the command line to be rejected. When writing README examples, test the syntax in the actual shell so you do not confuse Bash or PowerShell quoting rules with Spring Shell's internal parser.
 
-## 8. Chọn `@Argument` hay `@Arguments`?
+## 8. Choosing `@Argument` vs. `@Arguments`?
 
-Hãy quyết định dựa trên ý nghĩa dữ liệu mà command cần nhận:
+Decide based on the semantics of the data the command accepts:
 
-| Nhu cầu | Cách khai báo phù hợp | Lý do |
+| Need | Recommended Declaration | Reason |
 | --- | --- | --- |
-| Một giá trị có vai trò riêng | `@Argument(index = 0)` | Vị trí xác định, mô tả riêng |
-| Hai giá trị nguồn và đích | Hai `@Argument` với index `0`, `1` | Mỗi vị trí có ý nghĩa khác nhau |
-| Danh sách file cần xóa | `@Arguments List<String>` | Các giá trị cùng vai trò và số lượng thay đổi |
-| Một nhóm có số lượng giới hạn | `@Arguments(arity = N)` | Chỉ gom tối đa N token vào nhóm |
-| Nhiều nhóm positional có ranh giới rõ | Nhiều `@Arguments` với `arity` phù hợp | Mỗi nhóm nhận một phần token liên tiếp |
-| Giá trị tùy chọn, có nhiều tham số cùng kiểu | `@Option` | Tên option làm rõ ý nghĩa và tránh phụ thuộc thứ tự |
+| One value with a distinct role | `@Argument(index = 0)` | Fixed position, dedicated description |
+| Two values: source and destination | Two `@Argument` parameters with index `0`, `1` | Each position has a distinct meaning |
+| List of files to delete | `@Arguments List<String>` | Values share the same role with variable count |
+| A bounded group | `@Arguments(arity = N)` | Collects at most N tokens into the group |
+| Multiple positional groups with clear boundaries | Multiple `@Arguments` with matching `arity` | Each group consumes a contiguous slice of tokens |
+| Optional values or multiple parameters of the same type | `@Option` | Option names clarify intent and avoid order dependence |
 
-Không nên dùng positional arguments cho một command có quá nhiều chuỗi hoặc số cùng kiểu. Ví dụ `deploy app staging 3 true` khó đọc hơn `deploy --app app --environment staging --replicas 3 --dry-run true`. Option có tên giúp người dùng, help và script dễ hiểu hơn.
+Avoid using positional arguments for a command with too many strings or numbers of the same type. For example, `deploy app staging 3 true` is harder to read than `deploy --app app --environment staging --replicas 3 --dry-run true`. Named options make commands clearer for users, help text, and scripts.
 
-Đặc biệt thận trọng với subcommand. Khi lệnh có nhiều cấp như `remote add`, `remote remove`, một chuỗi token có thể mang ý nghĩa khác nhau tùy cấp. Dùng option có tên cho những giá trị có thể gây nhầm lẫn và mô tả rõ synopsis của từng command.
+Exercise extra caution with subcommands. When commands span multiple levels like `remote add` and `remote remove`, a sequence of tokens can mean different things across subcommands. Use named options for potentially ambiguous values and document each command's synopsis clearly.
 
-## 9. Kiểu dữ liệu và validation
+## 9. Data Types and Validation
 
-Đối số bắt đầu dưới dạng token văn bản. Spring Shell phối hợp cơ chế chuyển đổi kiểu để bind token vào kiểu Java của tham số. Ví dụ, `@Argument(index = 0) long id` nhận giá trị số; `@Arguments List<String>` nhận danh sách chuỗi. Với kiểu phức tạp hoặc converter tùy chỉnh, cần kiểm tra cấu hình conversion service của ứng dụng.
+Arguments begin as text tokens. Spring Shell leverages type conversion to bind tokens to each parameter's Java type. For instance, `@Argument(index = 0) long id` receives a numeric value; `@Arguments List<String>` receives a list of strings. For complex types or custom converters, verify the application's conversion service configuration.
 
-Chuyển đổi kiểu thành công không đồng nghĩa dữ liệu hợp lệ về nghiệp vụ. Ví dụ, `-5` có thể chuyển thành `int` nhưng không phải số lượng file hợp lệ. Hãy kiểm tra điều kiện miền trước khi gọi service:
+Successful type conversion does not mean the data is valid for business rules. For example, `-5` converts to an `int` cleanly yet is not a valid file count. Validate domain conditions before calling services:
 
 ```java
 @Component
 public class BatchCommands {
 
-    @Command(name = "repeat", description = "Lặp lại một thông điệp")
+    @Command(name = "repeat", description = "Repeat a message")
     public String repeat(
-            @Argument(index = 0, description = "Số lần lặp") int count,
-            @Argument(index = 1, description = "Thông điệp") String message) {
+            @Argument(index = 0, description = "Repeat count") int count,
+            @Argument(index = 1, description = "Message") String message) {
 
         if (count < 1 || count > 20) {
-            throw new IllegalArgumentException("count phải nằm trong khoảng 1 đến 20.");
+            throw new IllegalArgumentException("count must be between 1 and 20.");
         }
         if (message == null || message.isBlank()) {
-            throw new IllegalArgumentException("message không được để trống.");
+            throw new IllegalArgumentException("message must not be blank.");
         }
 
         return String.join(System.lineSeparator(),
@@ -253,96 +253,96 @@ public class BatchCommands {
 }
 ```
 
-Trong ứng dụng thực tế, quy tắc nghiệp vụ quan trọng vẫn phải được kiểm tra trong service hoặc domain để những đường gọi khác CLI cũng được bảo vệ. Thông báo lỗi nên chỉ rõ vị trí hoặc tên tham số, giá trị mong đợi và giới hạn được chấp nhận.
+In real applications, critical business rules must also be enforced in the service or domain layer so non-CLI entry points remain protected too. Error messages should state the parameter name or position, expected values, and accepted bounds.
 
-Với `@Arguments`, kiểm tra số lượng phần tử trước khi truy cập mảng hoặc collection. Với danh sách file, còn cần kiểm tra từng đường dẫn, quyền truy cập và quy tắc xử lý file trùng tên. Không giả định rằng parser đã kiểm tra những điều kiện này.
+With `@Arguments`, check element counts before accessing the array or collection. With file lists, also validate each path, access permissions, and duplicate filename handling. Never assume the parser has checked those conditions.
 
-## 10. Trợ giúp và tài liệu command
+## 10. Help and Command Documentation
 
-Mô tả trong `@Command` và `@Argument` giúp người dùng hiểu mục đích command cũng như vai trò của từng vị trí. Hãy dùng tên đối số dễ hiểu trong mô tả, giải thích thứ tự và cung cấp ví dụ có cả trường hợp chứa dấu cách.
+Descriptions in `@Command` and `@Argument` help users understand both the command's purpose and the role of each positional slot. Use clear argument names in descriptions, explain ordering, and provide examples including values with spaces.
 
-Ví dụ help nên cho người dùng thấy rõ:
+Help output should make usage clear to the user:
 
 ```text
 copy-file <source> <destination> [--overwrite <value>]
 
 Arguments:
-  source       Đường dẫn file nguồn
-  destination  Đường dẫn file đích
+  source       Source file path
+  destination  Destination file path
 
 Options:
-  --overwrite  Cho phép ghi đè file đích (mặc định false)
+  --overwrite  Allow overwriting the destination file (default false)
 ```
 
-Định dạng help thực tế do Spring Shell tạo và có thể khác theo phiên bản hoặc renderer. Hãy chạy `help copy-file` trong ứng dụng để kiểm tra synopsis được tạo từ metadata annotation. Nếu help chưa diễn đạt đủ quy tắc, bổ sung mô tả command và ví dụ sử dụng.
+Actual help formatting is generated by Spring Shell and may vary across versions or renderers. Run `help copy-file` inside the application to check the synopsis produced from annotation metadata. If help does not communicate every rule clearly enough, expand the command description and usage examples.
 
-Đối với `@Arguments`, khả năng khai báo `description` có thay đổi theo phiên bản: thuộc tính `description` của `@Arguments` được bổ sung từ 4.0.4. Nếu dự án đang dùng bản ổn định 4.0.3, không dùng thuộc tính này trong source vì API đó chưa có ở bản này. Có thể mô tả danh sách trong `@Command(description = ...)` hoặc `help` cho đến khi nâng cấp lên phiên bản có hỗ trợ.
+For `@Arguments`, support for declaring `description` varies by version: the `description` attribute on `@Arguments` was added in 4.0.4. If your project uses stable 4.0.3, do not use that attribute in source code since the API does not exist in that release. You can describe the list in `@Command(description = ...)` or `help` until upgrading to a version that supports it.
 
-## 11. Kiểm thử binding đối số
+## 11. Testing Argument Binding
 
-Nên kiểm tra cả phương thức Java và cách Spring Shell phân tích dòng lệnh. Unit test gọi trực tiếp phương thức chỉ kiểm tra logic của phương thức; nó không xác minh index, parser, quoting hoặc binding của annotation.
+Test both the Java method and how Spring Shell parses the command line. A unit test calling the Java method directly only tests method logic; it does not verify index mapping, parsing, quoting, or annotation binding.
 
-Các ca kiểm thử quan trọng:
+Important test cases:
 
-| Nhóm | Trường hợp |
+| Category | Test Case |
 | --- | --- |
-| `@Argument` | Truyền đủ các vị trí và xác nhận mỗi tham số nhận đúng token |
-| Index | Bỏ một đối số, đảo thứ tự giá trị và xác nhận lỗi hoặc kết quả đúng |
-| Default value | Bỏ qua đối số có mặc định và xác nhận fallback |
-| `@Arguments` | Không truyền, truyền một phần tử và truyền nhiều phần tử |
-| `arity` | Truyền ít hơn, đúng và nhiều hơn số lượng giới hạn |
-| Option xen kẽ | Đặt option trước, giữa và sau positional arguments |
-| Quoting | Chuỗi có dấu cách, dấu nháy và ký tự escape |
-| Conversion | Số hợp lệ, số sai định dạng và kiểu tùy chỉnh |
-| Validation | Giá trị chuyển đổi được nhưng vi phạm quy tắc nghiệp vụ |
+| `@Argument` | Pass all positions and confirm each parameter receives the expected token |
+| Index | Omit an argument, swap argument order, and verify error or expected result |
+| Default value | Omit an argument with a default and confirm fallback behavior |
+| `@Arguments` | Pass zero elements, one element, and multiple elements |
+| `arity` | Pass fewer than, exact, and more than the capped token count |
+| Interleaved options | Place options before, between, and after positional arguments |
+| Quoting | Strings with spaces, quotes, and escaped characters |
+| Conversion | Valid numbers, malformed numbers, and custom types |
+| Validation | Values that convert cleanly yet violate business rules |
 
-Trong integration test, khởi động Spring context và thực thi command bằng test support tương ứng của phiên bản Spring Shell đang dùng. Kiểm tra cả nội dung kết quả và lỗi parser. Có thể bổ sung end-to-end test chạy executable JAR để xác nhận cách người dùng thực sự nhập command từ terminal.
+In integration tests, start the Spring context and execute commands using the test support provided by your Spring Shell version. Assert both output contents and parser errors. You can add end-to-end tests running the executable JAR to confirm how users actually invoke commands from a terminal.
 
-Với danh sách positional arguments, hãy kiểm tra thứ tự phần tử sau khi bind. Nếu command xử lý nhiều file, dùng dữ liệu test có tên file dễ phân biệt để phát hiện trường hợp parser gom nhầm hoặc đảo thứ tự.
+For positional argument lists, verify element ordering after binding. When a command processes multiple files, use test fixtures with distinct filenames to catch cases where the parser misgroups or reorders tokens.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| Dùng `@ShellComponent` hoặc `@ShellMethod` trong Spring Shell 4 | Đang dùng annotation cũ đã bị loại bỏ | Chuyển sang `@Component` và `@Command` trên phương thức |
-| Thiếu index khi khai báo `@Argument` | `index` là thuộc tính bắt buộc | Khai báo index bắt đầu từ `0` |
-| Đối số bị gán sai vị trí | Hiểu nhầm option hoặc giá trị option cũng chiếm index | Chỉ đếm positional arguments; kiểm tra cú pháp thực tế |
-| Một `@Arguments` nuốt hết token còn lại | Không đặt `arity` nên mặc định gom tất cả | Dùng `arity` từ 4.0.2 hoặc đổi phần dữ liệu còn lại thành option |
-| Truy cập phần tử mảng bị lỗi | Số token thực tế ít hơn giả định | Kiểm tra độ dài trước khi truy cập |
-| Chuỗi có dấu cách bị tách thành nhiều phần tử | Không đặt dấu nháy quanh toàn bộ giá trị | Dùng dấu nháy đơn hoặc kép |
-| `@Arguments(arity = ...)` không biên dịch | Đang dùng Spring Shell 4.0.0 hoặc 4.0.1 | Nâng lên 4.0.2+ hoặc thiết kế lại command không dùng thuộc tính này |
-| `@Arguments(description = ...)` không biên dịch | API này có từ 4.0.4 | Bỏ thuộc tính hoặc nâng lên phiên bản hỗ trợ |
+| Using `@ShellComponent` or `@ShellMethod` in Spring Shell 4 | Using removed legacy annotations | Switch to `@Component` and `@Command` on methods |
+| Missing `index` when declaring `@Argument` | `index` is a required attribute | Declare zero-based `index` starting from `0` |
+| Arguments bound to wrong positions | Assuming options or option values consume indices | Count only positional arguments; verify actual syntax |
+| One `@Arguments` swallows all remaining tokens | `arity` omitted, so it collects all remaining tokens by default | Use `arity` (4.0.2+) or turn trailing inputs into named options |
+| Array index out-of-bounds error | Actual token count was lower than assumed | Check length before indexing |
+| Space-separated string split into multiple elements | Value not wrapped in quotes | Wrap in single or double quotes |
+| `@Arguments(arity = ...)` fails to compile | Running Spring Shell 4.0.0 or 4.0.1 | Upgrade to 4.0.2+ or redesign the command without `arity` |
+| `@Arguments(description = ...)` fails to compile | API introduced in 4.0.4 | Omit the attribute or upgrade to a supporting version |
 
-Khi gặp lỗi binding, hãy kiểm tra phiên bản Spring Shell, kiểu tham số, index, cú pháp command và output của `help`. Đừng sửa bằng cách thêm option tùy tiện nếu vấn đề thực sự nằm ở thứ tự hoặc số lượng positional arguments.
+When troubleshooting binding errors, inspect the Spring Shell version, parameter types, indices, command syntax, and `help` output. Avoid patching around the issue by adding ad-hoc options if the underlying problem is positional argument order or count.
 
-## 13. Bài thực hành tổng hợp
+## 13. Capstone Practice Exercise
 
-Tạo nhóm command quản lý file với các yêu cầu sau:
+Build a file-management command group meeting these requirements:
 
-1. Tạo `copy-file` nhận `source` tại index `0`, `destination` tại index `1` và option `--overwrite`.
-2. Tạo `delete-files` nhận nhiều đường dẫn qua `@Arguments List<String>` hoặc `String[]`.
-3. Tạo `greet` nhận một đối số `name` với giá trị mặc định.
-4. Tạo `real-part` dùng hai nhóm `@Arguments(arity = 2)` để nhận bốn số và tính phần thực của tích hai số phức.
-5. Kiểm tra đường dẫn, số lượng đối số và quyền truy cập trong tầng phù hợp trước khi thay đổi file.
-6. Bổ sung mô tả command, mô tả từng positional argument và ví dụ chuỗi có dấu cách.
-7. Viết unit test cho logic và integration test cho binding, default value, arity, option xen kẽ và quoting.
+1. Create `copy-file` accepting `source` at index `0`, `destination` at index `1`, and option `--overwrite`.
+2. Create `delete-files` accepting multiple paths via `@Arguments List<String>` or `String[]`.
+3. Create `greet` accepting one `name` argument with a default value.
+4. Create `real-part` using two `@Arguments(arity = 2)` groups to accept four numbers and compute the real part of the product of two complex numbers.
+5. Validate paths, argument counts, and permissions in the appropriate layer before modifying files.
+6. Add command descriptions, per-argument descriptions, and examples with space-containing strings.
+7. Write unit tests for logic and integration tests for binding, default values, arity, interleaved options, and quoting.
 
-Khi hoàn thành, bạn cần giải thích được vì sao `@Argument` cần index, `@Arguments` nhận một collection, `arity` giới hạn số token thế nào và khi nào nên chuyển một positional argument thành option có tên.
+Upon completion, you should be able to explain why `@Argument` needs `index`, why `@Arguments` takes a collection, how `arity` bounds token collection, and when to convert a positional argument into a named option.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Mô hình 4.x | Dùng `@Command` trên phương thức của Spring bean và annotation đúng package |
-| Đối số đơn | Khai báo index 0-based và mô tả đúng ý nghĩa từng vị trí |
-| Giá trị mặc định | Bỏ qua đối số tùy chọn và nhận đúng fallback |
-| Danh sách đối số | Bind nhiều token vào array hoặc collection theo thứ tự |
-| Arity | Hiểu giới hạn số token và kiểm tra số lượng theo yêu cầu nghiệp vụ |
-| Parser | Xử lý đúng option xen kẽ, quoting và escaping |
-| Thiết kế CLI | Chọn positional arguments cho dữ liệu có thứ tự rõ; dùng option cho giá trị dễ nhầm lẫn |
-| Kiểm thử | Có test cho binding, conversion, default, arity và trường hợp lỗi |
+| 4.x model | Uses `@Command` on Spring bean methods with annotations from the right package |
+| Single argument | Declares 0-based indices and clearly describes each position's meaning |
+| Default values | Omits optional arguments and receives the expected fallback |
+| Argument lists | Binds multiple tokens into arrays or collections in order |
+| Arity | Understands token bounds and validates element counts per business rules |
+| Parser | Handles interleaved options, quoting, and escaping properly |
+| CLI design | Chooses positional arguments for clearly ordered data; uses options for easily confused inputs |
+| Testing | Covers binding, conversion, defaults, arity, and error cases |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell API — `@Argument`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html)

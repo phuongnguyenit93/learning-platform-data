@@ -1,61 +1,61 @@
-# Weaviate với schema, thuộc tính và cấu hình vector phù hợp
+# Weaviate with Appropriate Schemas, Properties, and Vector Configurations
 
-Weaviate lưu dữ liệu dưới dạng object trong các collection. Mỗi collection định nghĩa các property, cách tạo hoặc tiếp nhận vector, loại vector index, distance metric và những tùy chọn vận hành như multi-tenancy. Schema phù hợp giúp dữ liệu được lưu nhất quán, filter hoạt động đúng và tìm kiếm vector có hiệu năng ổn định.
+Weaviate stores data as objects inside collections. Each collection defines properties, how vectors are generated or supplied, the vector index type, the distance metric, and operational options such as multi-tenancy. A well-designed schema keeps stored data consistent, ensures filters work accurately, and provides stable vector search performance.
 
-Trong Spring AI, `WeaviateVectorStore` kết nối ứng dụng với Weaviate qua abstraction `VectorStore`. Ứng dụng có thể dùng `EmbeddingModel` của Spring AI để tạo vector rồi gửi vector cùng Document đến Weaviate. Khi thiết kế collection, cần bảo đảm schema phía Weaviate tương thích với cấu trúc Document, metadata và cách tạo embedding của ứng dụng.
+In Spring AI, `WeaviateVectorStore` connects an application to Weaviate via the `VectorStore` abstraction. Applications can use a Spring AI `EmbeddingModel` to generate vectors and send those vectors alongside `Document`s to Weaviate. When designing a collection, ensure the Weaviate schema matches the application's `Document` structure, metadata, and embedding strategy.
 
-## 1. Collection, object và schema trong Weaviate
+## 1. Collections, Objects, and Schemas in Weaviate
 
-Weaviate tổ chức dữ liệu theo collection. Trong API schema cũ, collection được biểu diễn bằng khái niệm class; vì vậy tài liệu Spring AI và một số thuộc tính adapter vẫn dùng tên `object-class`. Collection định nghĩa kiểu dữ liệu của object và cách Weaviate lưu, đánh chỉ mục cũng như truy xuất chúng.
+Weaviate organizes data into collections. In older schema APIs, collections were represented using the concept of classes; consequently, Spring AI documentation and some adapter properties still use the name `object-class`. A collection defines the data types of its objects and how Weaviate stores, indexes, and retrieves them.
 
-Một object có thể gồm:
+An object may include:
 
-- Các property như title, content, category, source và createdAt.
-- Một hoặc nhiều vector embedding.
-- Metadata hệ thống như UUID và thời điểm tạo/cập nhật.
-- Tenant nếu collection bật multi-tenancy.
+- Properties such as title, content, category, source, and createdAt.
+- One or more vector embeddings.
+- System metadata such as UUID and creation/update timestamps.
+- A tenant identifier if the collection enables multi-tenancy.
 
-Ví dụ collection `KnowledgeChunk` có thể lưu từng đoạn nội dung đã được chunk:
+For example, a `KnowledgeChunk` collection might store individual chunked passages:
 
 ~~~text
 Collection: KnowledgeChunk
   Object A
-    content = "Cấu hình kết nối PostgreSQL..."
+    content = "Configuring PostgreSQL connection..."
     meta_documentId = "database-guide"
     meta_category = "database"
     vector = [0.12, -0.08, ...]
 
   Object B
-    content = "Thiết lập pool connection..."
+    content = "Setting up connection pool..."
     meta_documentId = "database-guide"
     meta_category = "database"
     vector = [0.03, 0.42, ...]
 ~~~
 
-Collection schema mô tả cấu trúc và cấu hình index. Object là bản ghi dữ liệu thực tế thuộc collection đó. Không nên nhầm collection với một object hoặc với metadata của một Document trong Spring AI.
+The collection schema describes the structure and index settings. Objects are the actual data records belonging to that collection. Do not confuse a collection with an object or with the metadata of a single Spring AI `Document`.
 
-## 2. Các thành phần chính của collection schema
+## 2. Main Components of a Collection Schema
 
-Một collection definition có thể chứa các thành phần:
+A collection definition can include the following components:
 
-| Thành phần | Chức năng |
+| Component | Function |
 |---|---|
-| Name/class | Tên collection |
-| Description | Mô tả mục đích sử dụng |
-| Properties | Khai báo các trường dữ liệu và kiểu dữ liệu |
-| Vectorizer/vector config | Chọn cách tạo vector hoặc khai báo vector do ứng dụng cung cấp |
-| Vector index type | Chọn HNSW, Flat, Dynamic hoặc loại được phiên bản hỗ trợ |
-| Vector index config | Cấu hình metric và tham số index |
-| Inverted index config | Cấu hình chỉ mục cho filter và tìm kiếm từ khóa |
-| Multi-tenancy config | Bật cô lập dữ liệu theo tenant |
-| Replication/sharding config | Điều khiển phân mảnh và sao chép trong cluster |
+| Name/class | Collection name |
+| Description | Describes intended usage |
+| Properties | Declares fields and their data types |
+| Vectorizer/vector config | Specifies how vectors are generated or declares application-supplied vectors |
+| Vector index type | Selects HNSW, Flat, Dynamic, or other version-supported types |
+| Vector index config | Configures distance metric and index parameters |
+| Inverted index config | Configures indexes for filtering and keyword search |
+| Multi-tenancy config | Enables tenant-level data isolation |
+| Replication/sharding config | Controls sharding and replication across the cluster |
 
-Ví dụ schema ở dạng REST JSON theo cấu trúc class:
+Example REST JSON schema using the class-based layout:
 
 ~~~json
 {
   "class": "KnowledgeChunk",
-  "description": "Các đoạn tài liệu dùng cho semantic retrieval",
+  "description": "Document chunks used for semantic retrieval",
   "vectorizer": "none",
   "vectorIndexType": "hnsw",
   "vectorIndexConfig": {
@@ -92,29 +92,29 @@ Ví dụ schema ở dạng REST JSON theo cấu trúc class:
 }
 ~~~
 
-Đây là ví dụ cấu hình theo schema REST; khi dùng Weaviate client mới, cấu hình collection có thể được biểu diễn bằng API client tương ứng. Các tham số và khả năng thay đổi schema phụ thuộc phiên bản Weaviate.
+This illustrates a REST schema definition; with newer Weaviate clients, collection configuration can be expressed via the corresponding client API. Available parameters and schema mutability depend on the Weaviate version.
 
-Tên collection/class thường viết theo PascalCase và tên property viết thường theo quy ước của Weaviate. Spring AI có default class name `SpringAiWeaviate`; nếu dùng collection khác, cấu hình `object-class` phải khớp với tên collection đã tạo.
+Collection/class names conventionally use PascalCase and property names use lowercase per Weaviate conventions. Spring AI uses the default class name `SpringAiWeaviate`; if you use a different collection, `object-class` must match the created collection name.
 
-## 3. Thiết kế property và kiểu dữ liệu
+## 3. Designing Properties and Data Types
 
-Property xác định dữ liệu nào được lưu cùng mỗi object. Cần chọn kiểu dữ liệu theo cách ứng dụng ghi và truy vấn.
+Properties specify what data is stored with each object. Choose data types based on how the application writes and queries fields.
 
-| Kiểu dữ liệu | Trường hợp sử dụng |
+| Data Type | Use Case |
 |---|---|
-| `text` | Nội dung, tiêu đề, tên danh mục |
-| `int` | Số lượng, năm, cấp độ |
-| `number` | Điểm số, giá trị thập phân |
-| `boolean` | Cờ active, published |
-| `date` | Thời điểm tạo, ngày hiệu lực |
-| `uuid` | Định danh nghiệp vụ |
-| `text[]` | Danh sách nhãn hoặc từ khóa |
+| `text` | Content, titles, category names |
+| `int` | Counts, years, levels |
+| `number` | Scores, decimal values |
+| `boolean` | Active/published flags |
+| `date` | Creation timestamps, effective dates |
+| `uuid` | Business identifiers |
+| `text[]` | Lists of tags or keywords |
 
-Ví dụ metadata của một chunk:
+Example chunk metadata:
 
 ~~~json
 {
-  "content": "Connection pool giúp tái sử dụng kết nối...",
+  "content": "Connection pools allow reusing database connections...",
   "meta_documentId": "database-guide",
   "meta_version": 4,
   "meta_language": "vi",
@@ -122,27 +122,27 @@ Ví dụ metadata của một chunk:
 }
 ~~~
 
-Trong thiết kế thực tế, hãy quyết định trước các metadata field cần filter. Không nên lưu mọi giá trị thành text: nếu cần lọc theo khoảng năm hoặc so sánh số, hãy dùng kiểu số phù hợp. Giá trị ghi từ Spring AI phải tương thích với kiểu property đã khai báo trong Weaviate.
+In practice, decide upfront which metadata fields need filtering. Do not store every value as `text`: if you need year-range filtering or numeric comparisons, use an appropriate numeric type. Values written from Spring AI must be compatible with the property types declared in Weaviate.
 
-### Index property cho filter và keyword search
+### Indexing Properties for Filtering and Keyword Search
 
-Weaviate có inverted index cho các thao tác filter và keyword search. Các cấu hình thường gặp:
+Weaviate maintains inverted indexes for filtering and keyword search. Common settings include:
 
-- `indexFilterable`: tạo index để lọc theo property.
-- `indexSearchable`: tạo index phục vụ tìm kiếm văn bản trên property text.
-- `indexRangeFilters`: hỗ trợ range filter cho các kiểu dữ liệu và phiên bản có hỗ trợ.
+- `indexFilterable`: creates an index for filtering on the property.
+- `indexSearchable`: creates an index for full-text keyword search on `text` properties.
+- `indexRangeFilters`: enables range filtering for supported data types and versions.
 
-Không phải property nào cũng cần mọi loại index. Nội dung chunk dài có thể cần searchable cho keyword search; documentId hoặc tenant metadata thường cần filterable; các field chỉ dùng hiển thị có thể không cần index tìm kiếm.
+Not every property needs every index type. Long chunk content may need `indexSearchable` for keyword search; `documentId` or tenant metadata typically needs `indexFilterable`; display-only fields may not need search indexes at all.
 
-Index giúp truy vấn nhanh hơn nhưng tiêu tốn bộ nhớ và dung lượng. Chỉ bật index theo workload thật thay vì đánh chỉ mục mọi field theo thói quen.
+Indexes speed up queries but consume memory and disk space. Enable indexes based on actual workload requirements rather than indexing every field by habit.
 
-## 4. Chọn vectorizer: Weaviate tạo vector hay Spring AI tạo vector?
+## 4. Choosing a Vectorizer: Should Weaviate or Spring AI Generate Vectors?
 
-Weaviate có thể tích hợp model provider để tự vectorize property. Ngoài ra, ứng dụng có thể tạo embedding bên ngoài rồi gửi vector vào Weaviate; cách này thường được gọi là bring-your-own-vectors.
+Weaviate can integrate with model providers to vectorize properties automatically. Alternatively, an application can compute embeddings externally and pass vectors into Weaviate; this is commonly called bring-your-own-vectors.
 
-Với Spring AI `WeaviateVectorStore`, ứng dụng cung cấp một `EmbeddingModel`. Khi gọi `VectorStore.add(documents)`, Spring AI tạo embedding và gửi dữ liệu cùng vector đến Weaviate. Với mô hình này, collection nên được cấu hình để nhận vector do ứng dụng cung cấp, thường dùng vectorizer `none`.
+With Spring AI's `WeaviateVectorStore`, the application provides an `EmbeddingModel`. When `VectorStore.add(documents)` is called, Spring AI computes embeddings and sends both data and vectors to Weaviate. In this model, the collection should be configured to accept application-provided vectors, typically setting vectorizer to `none`.
 
-Luồng Spring AI tạo embedding:
+Spring AI embedding flow:
 
 ~~~mermaid
 flowchart TD
@@ -155,76 +155,76 @@ flowchart TD
     G --> H["Query vector"]
     H --> I["Weaviate vector search"]
     E --> I
-    I --> J["Document kết quả"]
+    I --> J["Result Documents"]
 ~~~
 
-Nếu bật vectorizer server-side trong khi ứng dụng cũng gửi vector, cần hiểu rõ hành vi của collection và adapter để tránh tạo embedding hai lần hoặc vector không nhất quán. Không cấu hình Weaviate dùng model A trong khi Spring AI dùng model B rồi giả định hai vector thuộc cùng một không gian.
+If a server-side vectorizer is enabled while the application also submits vectors, understand the collection and adapter behavior to avoid double-vectorization or inconsistent vectors. Never configure Weaviate to use model A while Spring AI uses model B and assume the two vectors inhabit the same space.
 
-Khi thay model embedding, cần kiểm tra dimensions, metric, named vector và khả năng tương thích của dữ liệu đã lưu. Nếu model mới tạo không gian embedding khác, nên tạo collection/version mới, nạp lại vector và chuyển truy vấn sau khi xác minh.
+When switching embedding models, check dimensions, metrics, named vectors, and compatibility with existing stored data. If the new model produces a different embedding space, create a new collection/version, re-ingest vectors, and switch queries after verification.
 
-## 5. Một vector hay nhiều named vectors?
+## 5. Single Vector or Multiple Named Vectors?
 
-Một collection có thể dùng một vector mặc định hoặc nhiều named vectors. Named vectors cho phép cùng object có các embedding khác nhau, mỗi vector có vectorizer, nguồn property, index và cấu hình riêng.
+A collection can use a single default vector or multiple named vectors. Named vectors allow the same object to carry distinct embeddings, each with its own vectorizer, source properties, index, and settings.
 
-Ví dụ một tài liệu có thể có:
+For example, a document might carry:
 
-- `title_vector`: embedding chỉ từ tiêu đề.
-- `content_vector`: embedding từ nội dung.
-- `title_country_vector`: embedding kết hợp tiêu đề và quốc gia.
+- `title_vector`: embedding derived solely from the title.
+- `content_vector`: embedding derived from the body content.
+- `title_country_vector`: embedding combining title and country.
 
-Named vectors hữu ích khi một object cần được truy vấn theo nhiều góc nhìn. Tuy nhiên, ứng dụng phải xác định vector name trong thao tác ghi và truy vấn. Không phải mọi abstraction hoặc phiên bản adapter Spring AI đều phơi bày đầy đủ các tham số named-vector của Weaviate.
+Named vectors are useful when one object must be queried from multiple perspectives. However, the application must specify the vector name on writes and queries. Not every abstraction or Spring AI adapter version exposes all of Weaviate's named-vector parameters.
 
-Với `WeaviateVectorStore`, hãy kiểm tra API và tùy chọn của đúng phiên bản trước khi thiết kế collection nhiều named vectors. Nếu adapter đang dùng chỉ thao tác với vector mặc định, có thể cần native Weaviate client hoặc một adapter riêng để chọn vector name.
+With `WeaviateVectorStore`, inspect the API and options for your exact version before designing a multi-named-vector collection. If the adapter only operates on the default vector, you may need the native Weaviate client or a custom adapter to target specific vector names.
 
-## 6. Chọn vector index phù hợp
+## 6. Choosing the Right Vector Index
 
-Weaviate hỗ trợ nhiều loại vector index, tùy phiên bản và cấu hình:
+Weaviate supports several vector index types depending on version and configuration:
 
-| Index | Đặc điểm | Khi cân nhắc |
+| Index | Characteristics | When to Consider |
 |---|---|---|
-| HNSW | ANN dựa trên graph, truy xuất nhanh trên tập lớn | Lựa chọn phổ biến cho phần lớn workload |
-| Flat | So sánh tuyến tính, không cần graph ANN | Tập nhỏ hoặc tenant shard có ít object |
-| Dynamic | Có thể chuyển từ Flat sang HNSW theo ngưỡng | Workload tăng dần; kiểm tra trạng thái tính năng trong phiên bản |
-| HFresh | Index kiểu mới tối ưu cho một số workload | Chỉ chọn khi phiên bản và metric hỗ trợ |
+| HNSW | Graph-based ANN, fast retrieval on large datasets | Default choice for most workloads |
+| Flat | Linear comparison, no ANN graph overhead | Small datasets or tenant shards with few objects |
+| Dynamic | Can switch from Flat to HNSW at a threshold | Growing workloads; check feature status in your version |
+| HFresh | Newer index type optimized for specific workloads | Select only when supported by your version and metric |
 
-HNSW thường là lựa chọn mặc định cho collection có nhiều object. Flat có thể phù hợp với collection hoặc tenant shard nhỏ vì chi phí duy trì graph có thể không đáng kể so với số lượng dữ liệu.
+HNSW is typically the default choice for collections with many objects. Flat can fit small collections or small tenant shards where graph maintenance overhead is disproportionate to data size.
 
-Dynamic và HFresh có yêu cầu phiên bản riêng. Không giả định mọi Weaviate Cloud cluster hoặc phiên bản self-hosted đều hỗ trợ chúng giống nhau.
+Dynamic and HFresh carry specific version requirements. Do not assume every Weaviate Cloud cluster or self-hosted release supports them identically.
 
-### Các tham số HNSW
+### HNSW Parameters
 
-Một số tham số quan trọng:
+Key parameters:
 
-| Tham số | Ý nghĩa | Đánh đổi |
+| Parameter | Meaning | Trade-off |
 |---|---|---|
-| `maxConnections` | Số kết nối tối đa của một node trong graph | Cao hơn có thể tăng recall nhưng tốn RAM |
-| `efConstruction` | Kích thước tập ứng viên khi xây graph | Cao hơn có thể cải thiện graph nhưng tăng thời gian ingest |
-| `ef` | Kích thước tập tìm kiếm khi truy vấn | Cao hơn thường tăng recall và latency |
-| `dynamicEfMin` / `dynamicEfMax` | Giới hạn cho dynamic ef nếu được hỗ trợ | Điều khiển chi phí tìm kiếm theo workload |
+| `maxConnections` | Maximum connections per node in the graph | Higher values can boost recall at the cost of RAM |
+| `efConstruction` | Candidate list size when building the graph | Higher values improve graph quality but increase ingestion time |
+| `ef` | Search list size at query time | Higher values generally increase both recall and latency |
+| `dynamicEfMin` / `dynamicEfMax` | Bounds for dynamic `ef` where supported | Controls search cost per workload |
 
-Không nên sao chép một bộ tham số HNSW từ môi trường khác mà không đo lại. Số chiều, số lượng vector, phân bố dữ liệu, metric và phần cứng đều ảnh hưởng kết quả.
+Do not blindly copy HNSW parameters from another environment without re-measuring. Dimensions, vector count, data distribution, metric, and hardware all affect behavior.
 
-## 7. Chọn distance metric và hiểu chiều điểm số
+## 7. Choosing a Distance Metric and Understanding Score Direction
 
-Weaviate hỗ trợ các distance metric như cosine, dot, l2-squared, hamming và manhattan, tùy loại index.
+Weaviate supports distance metrics such as `cosine`, `dot`, `l2-squared`, `hamming`, and `manhattan`, depending on the index type.
 
-| Metric | Ý nghĩa | Giá trị tốt hơn |
+| Metric | Meaning | Better Value |
 |---|---|---|
-| cosine | Khoảng cách góc, thường là 1 trừ cosine similarity | Thấp hơn |
-| dot | Negative dot product | Thấp hơn |
-| l2-squared | Bình phương Euclidean distance | Thấp hơn |
-| hamming | Số chiều khác nhau của vector nhị phân | Thấp hơn |
-| manhattan | Tổng khoảng cách tuyệt đối theo từng chiều | Thấp hơn |
+| `cosine` | Angular distance, typically `1 - cosine similarity` | Lower |
+| `dot` | Negative dot product | Lower |
+| `l2-squared` | Squared Euclidean distance | Lower |
+| `hamming` | Number of differing dimensions in binary vectors | Lower |
+| `manhattan` | Sum of absolute differences across dimensions | Lower |
 
-Trong Weaviate, distance nhỏ hơn biểu thị hai vector gần nhau hơn. Với cosine, giá trị 0 thể hiện hai vector cùng hướng; giá trị có thể tiến tới 2 khi vector ngược hướng. Với dot, Weaviate dùng negative dot product để giữ quy ước distance thấp hơn là gần hơn.
+In Weaviate, smaller distances indicate closer vectors. For `cosine`, `0` means two vectors point in the same direction; values approach `2` when vectors point in opposite directions. For `dot`, Weaviate uses the negative dot product so that lower distances consistently mean closer matches.
 
-Cấu hình metric phải phù hợp với cách EmbeddingModel tạo vector và cách ứng dụng mong đợi score. Đừng so sánh trực tiếp native distance của Weaviate với similarity score đã được adapter khác chuẩn hóa. Khi dùng Spring AI, kiểm tra cách adapter chuyển distance sang Document score và cách áp dụng similarity threshold trong phiên bản đang dùng.
+The metric configuration must match how `EmbeddingModel` generates vectors and how the application interprets scores. Never compare Weaviate's native distance directly against similarity scores normalized by a different adapter. In Spring AI, verify how the adapter converts distances to `Document` scores and applies similarity thresholds in your running version.
 
-## 8. Cấu hình Spring AI WeaviateVectorStore
+## 8. Configuring Spring AI WeaviateVectorStore
 
-Tài liệu Spring AI 2.1.0 cung cấp module tích hợp thủ công và starter auto-configuration.
+Spring AI 2.1.0 documentation provides both a manual integration module and a Spring Boot auto-configuration starter.
 
-Dependency cho tích hợp thủ công:
+Dependency for manual integration:
 
 ~~~xml
 <dependency>
@@ -233,7 +233,7 @@ Dependency cho tích hợp thủ công:
 </dependency>
 ~~~
 
-Starter cho Spring Boot auto-configuration:
+Starter for Spring Boot auto-configuration:
 
 ~~~xml
 <dependency>
@@ -242,9 +242,9 @@ Starter cho Spring Boot auto-configuration:
 </dependency>
 ~~~
 
-Quản lý phiên bản Spring AI bằng BOM của dự án. Không trộn artifact name từ tài liệu của phiên bản cũ với starter của phiên bản mới.
+Manage Spring AI versions through your project's BOM. Do not mix artifact names from older documentation with newer starters.
 
-Cấu hình kết nối bằng application.yml:
+Connection configuration in `application.yml`:
 
 ~~~yaml
 spring:
@@ -266,30 +266,30 @@ spring:
       api-key: "@@OPENAI_API_KEY@@"
 ~~~
 
-Các property chính:
+Key properties:
 
-| Property | Ý nghĩa | Mặc định |
+| Property | Meaning | Default |
 |---|---|---|
-| `host` | Host của Weaviate server | `localhost:8080` |
-| `scheme` | Giao thức kết nối | `http` |
-| `api-key` | API key của Weaviate nếu cần | Rỗng |
-| `object-class` | Collection/class lưu Document | `SpringAiWeaviate` |
-| `content-field-name` | Tên property chứa nội dung | `content` |
-| `meta-field-prefix` | Prefix cho metadata property | `meta_` |
-| `consistency-level` | Mức consistency khi đọc/ghi | `ONE` |
-| `filter-field.<name>` | Khai báo metadata field được phép filter và kiểu dữ liệu | Không có |
+| `host` | Weaviate server host | `localhost:8080` |
+| `scheme` | Connection protocol | `http` |
+| `api-key` | Weaviate API key if required | Empty |
+| `object-class` | Collection/class storing `Document`s | `SpringAiWeaviate` |
+| `content-field-name` | Property name holding content | `content` |
+| `meta-field-prefix` | Prefix for metadata properties | `meta_` |
+| `consistency-level` | Consistency level for reads/writes | `ONE` |
+| `filter-field.<name>` | Declares metadata fields permitted for filtering and their types | None |
 
-Các metadata filter field cần được khai báo đúng kiểu. Ví dụ `documentId` và `category` là text, `year` là number. Prefix metadata trong schema phải khớp `meta-field-prefix`. Với collection được tạo trước, hãy bảo đảm các property tương ứng đã tồn tại và kiểu dữ liệu tương thích.
+Metadata filter fields must be declared with the right type. For instance, `documentId` and `category` are `text`, while `year` is `number`. The metadata prefix in the schema must match `meta-field-prefix`. For pre-created collections, ensure the corresponding properties already exist with compatible types.
 
-API key Weaviate và API key của EmbeddingModel là hai credential riêng. Dùng secret manager hoặc environment variable; không commit key vào repository.
+Weaviate's API key and the `EmbeddingModel` API key are separate credentials. Store them in a secret manager or environment variables; never commit keys to a repository.
 
-## 9. Khai báo metadata filter bằng builder
+## 9. Defining Metadata Filters with the Builder
 
-Spring AI cho phép dùng metadata filter portable. Ví dụ:
+Spring AI supports portable metadata filters. Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình database connection pool")
+        .query("How to configure database connection pool")
         .topK(5)
         .filterExpression(
                 "category == 'database' && year >= 2024")
@@ -298,7 +298,7 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Hoặc tạo Filter.Expression bằng builder:
+Or build `Filter.Expression` programmatically:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -309,19 +309,19 @@ Filter.Expression filter = b.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình database connection pool")
+        .query("How to configure database connection pool")
         .topK(5)
         .filterExpression(filter)
         .build();
 ~~~
 
-Spring AI chuyển portable filter expression thành Weaviate where filter. Các field được dùng trong filter cần được khai báo qua `filter-field` hoặc `filterMetadataFields` khi cấu hình thủ công. Nếu metadata field chưa đăng ký hoặc sai kiểu, truy vấn có thể lỗi hoặc không hoạt động như mong muốn.
+Spring AI translates portable filter expressions into Weaviate `where` filters. Fields referenced in filters must be declared via `filter-field` or `filterMetadataFields` when configuring manually. If a metadata field is unregistered or typed incorrectly, queries may fail or behave unexpectedly.
 
-Không ghép trực tiếp filter string từ dữ liệu người dùng. Với tenant ID hoặc phạm vi quyền truy cập, backend phải lấy giá trị từ security context và tạo filter bằng builder.
+Never concatenate filter strings directly from user input. For tenant IDs or access scopes, the backend must read values from the security context and construct filters via the builder.
 
-## 10. Cấu hình thủ công và native client
+## 10. Manual Configuration and the Native Client
 
-Khi cần tự kiểm soát client hoặc filter field, có thể tạo `WeaviateVectorStore` bằng builder. Ví dụ khái niệm theo API Spring AI:
+When you need direct control over the client or filter fields, construct `WeaviateVectorStore` using its builder. Conceptual example based on the Spring AI API:
 
 ~~~java
 @Bean
@@ -339,108 +339,108 @@ VectorStore vectorStore(
 }
 ~~~
 
-Đoạn code thể hiện cách cấu hình filter field và consistency level; constructor và package import cần lấy theo artifact Spring AI và Weaviate Java client tương thích trong dự án.
+This snippet shows how filter fields and consistency level are configured; exact constructors and package imports depend on the compatible Spring AI and Weaviate Java client artifacts in your project.
 
-Nếu cần tính năng Weaviate chưa được biểu diễn trong `VectorStore`, adapter cung cấp `getNativeClient()` để lấy `WeaviateClient` khi có. Có thể dùng native client cho thao tác quản trị collection, tenant, named vectors hoặc tính năng riêng của server.
+When you need Weaviate features not exposed on `VectorStore`, the adapter provides `getNativeClient()` to obtain `WeaviateClient` where available. Use the native client for collection administration, tenant operations, named vectors, or server-specific capabilities.
 
-Giữ native client trong một lớp tích hợp riêng. Các service nghiệp vụ nên phụ thuộc vào abstraction nội bộ hoặc `VectorStore` để tránh ràng buộc toàn ứng dụng vào API của Weaviate.
+Keep the native client inside a dedicated integration layer. Business services should depend on internal abstractions or `VectorStore` to avoid coupling the entire application to Weaviate APIs.
 
-## 11. Multi-tenancy và phân vùng dữ liệu
+## 11. Multi-Tenancy and Data Partitioning
 
-Weaviate hỗ trợ multi-tenancy ở cấp collection. Khi bật, mỗi tenant được lưu trong shard riêng và dữ liệu của tenant này không hiển thị trong tenant khác. Đây là lựa chọn phù hợp cho ứng dụng SaaS có nhiều khách hàng.
+Weaviate supports collection-level multi-tenancy. When enabled, each tenant resides in its own shard and one tenant's data is invisible to other tenants. This is well suited for multi-customer SaaS applications.
 
-Một số điểm cần nhớ:
+Key considerations:
 
-- Multi-tenancy phải được bật khi tạo collection; đây là thiết lập không thể tùy ý bật sau khi đã có collection.
-- Mỗi thao tác đọc, tìm kiếm, cập nhật hoặc xóa trên collection multi-tenant cần xác định tenant.
-- Tên tenant nên được backend quản lý và chuẩn hóa.
-- `autoTenantCreation` có thể giúp ingestion tự tạo tenant nhưng cần kiểm soát lỗi chính tả và tên tenant ngoài dự kiến.
-- Trạng thái tenant như ACTIVE và INACTIVE phụ thuộc phiên bản Weaviate; từ v1.26, tên HOT/COLD được đổi thành ACTIVE/INACTIVE.
+- Multi-tenancy must be enabled at collection creation time; it cannot simply be toggled on later for an existing collection.
+- Every read, search, update, or delete on a multi-tenant collection must specify the tenant.
+- Tenant names should be managed and normalized by the backend.
+- `autoTenantCreation` can automatically create tenants during ingestion, though typos and unexpected tenant names must be guarded against.
+- Tenant states such as `ACTIVE` and `INACTIVE` depend on Weaviate version; starting in v1.26, `HOT`/`COLD` were renamed to `ACTIVE`/`INACTIVE`.
 
-Spring AI `WeaviateVectorStore` generic có thể không phơi bày đầy đủ mọi tham số tenant-specific của Weaviate. Trước khi dùng multi-tenancy, hãy kiểm tra adapter version. Nếu đường API chung không truyền tenant cho truy vấn, dùng native client hoặc adapter riêng; không bỏ tenant scope rồi hy vọng metadata filter thay thế được cơ chế cô lập shard.
+The generic Spring AI `WeaviateVectorStore` may not expose all tenant-specific Weaviate parameters. Before adopting multi-tenancy, check your adapter version. If the common API path does not pass the tenant on queries, use the native client or a dedicated adapter; never omit tenant scoping and expect metadata filters to replace shard isolation.
 
-## 12. Quản lý thay đổi schema và vòng đời collection
+## 12. Managing Schema Changes and Collection Lifecycle
 
-Schema là hợp đồng giữa ứng dụng và kho dữ liệu. Một số thay đổi có thể bổ sung dần, trong khi thay đổi kiểu dữ liệu, vectorizer hoặc cấu hình vector có thể bị giới hạn theo phiên bản Weaviate.
+A schema is a contract between the application and the data store. Some changes can be added incrementally, whereas altering data types, vectorizers, or vector configurations may be restricted depending on the Weaviate version.
 
-Trước khi thay schema:
+Before changing a schema:
 
-1. Kiểm tra property nào được phép thêm hoặc thay đổi.
-2. Xác định collection hiện tại có dữ liệu production hay không.
-3. Tạo collection/version mới nếu cần thay đổi cấu trúc không tương thích.
-4. Nạp dữ liệu và vector mới vào collection đích.
-5. Kiểm tra số lượng object, metadata, dimensions và truy vấn mẫu.
-6. Chuyển ứng dụng sang collection mới hoặc alias phù hợp.
-7. Giữ phương án rollback và chỉ xóa collection cũ sau khi hết thời gian phục hồi.
+1. Check which properties are allowed to be added or modified.
+2. Determine whether the existing collection holds production data.
+3. Create a new collection/version if incompatible structural changes are needed.
+4. Ingest data and new vectors into the target collection.
+5. Verify object counts, metadata, dimensions, and sample queries.
+6. Switch the application to the new collection or an appropriate alias.
+7. Retain a rollback path and delete the old collection only after the recovery window closes.
 
-Không dùng thao tác xóa và tạo lại collection để sửa lỗi schema khi dữ liệu cần được giữ. Collection có thể chứa toàn bộ vector đã tốn chi phí embedding; cần có backup/export hoặc quy trình reindex trước khi thay đổi phá hủy.
+Never delete and recreate a collection simply to fix a schema error when data must be preserved. A collection may hold vectors that were expensive to embed; ensure backups/exports or a reindexing process exist before destructive changes.
 
-## 13. Hiệu năng và khả năng vận hành
+## 13. Performance and Operability
 
-Cấu hình schema và index ảnh hưởng trực tiếp đến ingest, search và chi phí.
+Schema and index settings directly influence ingestion, search, and cost.
 
-| Quyết định | Tác động cần theo dõi |
+| Decision | Impact to Monitor |
 |---|---|
-| HNSW parameters | Recall, latency, RAM và thời gian build |
-| Distance metric | Chất lượng xếp hạng và khả năng dùng index |
-| Property indexes | Tốc độ filter/keyword và dung lượng inverted index |
-| Named vectors | Số vector index trên mỗi object và chi phí lưu |
-| Multi-tenancy | Số shard, trạng thái tenant và chi phí vận hành |
-| Replication | Availability, consistency và tài nguyên cluster |
-| Batch ingestion | Throughput, memory, retry và lỗi từng object |
+| HNSW parameters | Recall, latency, RAM, and build time |
+| Distance metric | Ranking quality and index eligibility |
+| Property indexes | Filter/keyword speed and inverted index size |
+| Named vectors | Number of vector indexes per object and storage cost |
+| Multi-tenancy | Shard count, tenant states, and operational overhead |
+| Replication | Availability, consistency, and cluster resources |
+| Batch ingestion | Throughput, memory, retries, and per-object errors |
 
-Với HNSW, tăng tham số tìm kiếm thường cải thiện recall nhưng tăng latency. Tăng mức kết nối hoặc tham số xây graph có thể tăng chất lượng index nhưng cần thêm RAM và thời gian ingest.
+With HNSW, increasing search parameters typically improves recall at the expense of latency. Increasing connectivity or graph construction parameters can improve index quality but demands more RAM and ingestion time.
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-- Số object và số vector theo collection/tenant.
-- Tỷ lệ lỗi batch insert và thời gian retry.
-- Latency p50/p95 của truy vấn.
-- Recall@k trên tập truy vấn đánh giá.
-- RAM, dung lượng index và tốc độ tăng dữ liệu.
-- Lỗi xác thực, timeout và consistency.
-- Trạng thái collection, shard và tenant.
+- Object and vector counts per collection/tenant.
+- Batch insert failure rates and retry durations.
+- Query p50/p95 latency.
+- Recall@k on an evaluation query set.
+- RAM usage, index size, and data growth rate.
+- Authentication, timeout, and consistency errors.
+- Collection, shard, and tenant health status.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-**Collection name không khớp object-class.** Spring AI ghi vào class mặc định trong khi ứng dụng tạo collection tên khác. Đồng bộ `object-class` và tên collection thực tế.
+**Collection name does not match `object-class`.** Spring AI writes to the default class while the application created a differently named collection. Align `object-class` with the actual collection name.
 
-**Property không tồn tại hoặc sai kiểu.** Metadata được gửi dưới dạng number nhưng schema khai báo text. Chuẩn hóa metadata schema và kiểm tra trước ingestion.
+**Missing property or type mismatch.** Metadata is sent as a number while the schema declares `text`. Standardize the metadata schema and validate prior to ingestion.
 
-**Filter field chưa được khai báo.** Spring AI không có metadata field type tương ứng hoặc property chưa filterable. Đăng ký field trong cấu hình adapter và schema Weaviate.
+**Undeclared filter field.** Spring AI lacks a matching metadata field type or the property is not filterable. Register the field in both the adapter configuration and the Weaviate schema.
 
-**Vectorizer bị cấu hình trùng.** Spring AI tạo embedding nhưng collection cũng bật vectorizer không phù hợp. Chọn rõ mô hình BYOV hoặc vectorizer server-side và kiểm tra luồng thực tế.
+**Conflicting vectorizer configuration.** Spring AI computes embeddings while the collection also has an incompatible vectorizer enabled. Explicitly choose either BYOV or a server-side vectorizer and verify end-to-end flow.
 
-**Dimensions không khớp.** EmbeddingModel đổi model hoặc số chiều nhưng collection/index vẫn giữ cấu hình cũ. Tạo collection/version mới và re-embed khi cần.
+**Dimension mismatch.** `EmbeddingModel` changed models or dimensions while the collection/index still uses old settings. Create a new collection/version and re-embed when needed.
 
-**Metric không phù hợp.** Model hoặc ứng dụng giả định cosine similarity trong khi Weaviate trả native distance. Xác minh metric và quy ước score trước khi đặt threshold.
+**Inappropriate metric.** The model or application assumes cosine similarity while Weaviate returns native distance. Verify the metric and score convention before setting thresholds.
 
-**Multi-tenancy không truyền tenant.** Collection yêu cầu tenant nhưng adapter không truyền tenant trong truy vấn. Dùng native client/adapter có hỗ trợ và kiểm thử tenant isolation.
+**Tenant omitted on multi-tenant collection.** The collection requires a tenant, yet the adapter does not pass one on queries. Use a supporting native client/adapter and test tenant isolation.
 
-**Tạo quá nhiều property index.** Index mọi field làm tăng dung lượng và chi phí cập nhật. Chỉ index field thật sự dùng trong filter hoặc keyword search.
+**Excessive property indexing.** Indexing every field inflates storage and update overhead. Only index fields actually used in filters or keyword searches.
 
-**Dùng cấu hình schema cũ với client mới.** Weaviate thay đổi API collection và client library theo phiên bản. Đối chiếu tài liệu server/client tương thích, tránh sao chép code từ phiên bản khác.
+**Mixing legacy schema configs with newer clients.** Weaviate's collection APIs and client libraries evolve across releases. Consult compatible server/client documentation and avoid copying snippets from mismatched versions.
 
-## 15. Checklist trước khi đưa Weaviate vào production
+## 15. Production Readiness Checklist for Weaviate
 
-- [ ] Đã chọn tên collection và property theo quy ước.
-- [ ] Schema khai báo đầy đủ kiểu dữ liệu cho nội dung và metadata.
-- [ ] Đã xác định property nào cần indexFilterable và indexSearchable.
-- [ ] Đã chọn rõ vectorizer server-side hay bring-your-own-vectors.
-- [ ] EmbeddingModel, dimensions và metric tương thích với collection.
-- [ ] Đã chọn vector index phù hợp quy mô và workload.
-- [ ] HNSW parameters được benchmark thay vì sao chép mặc định.
-- [ ] Spring AI object-class, content-field-name và meta-field-prefix khớp schema.
-- [ ] Các filter field đã được khai báo đúng kiểu ở adapter và Weaviate.
-- [ ] Đã xác minh adapter có hỗ trợ named vectors và multi-tenancy cần thiết.
-- [ ] API key được lưu an toàn và TLS được bật khi kết nối qua mạng.
-- [ ] Có quy trình migration, reindex, backup và rollback.
-- [ ] Đã chạy thử ghi, tìm kiếm, filter và xóa bằng credentials production-like.
-- [ ] Đã đo Recall@k, latency, throughput và tài nguyên trước khi chuyển traffic.
+- [ ] Collection and property names follow conventions.
+- [ ] Schema declares complete data types for content and metadata.
+- [ ] Identified exactly which properties require `indexFilterable` and `indexSearchable`.
+- [ ] Explicitly chose server-side vectorizer vs. bring-your-own-vectors.
+- [ ] `EmbeddingModel`, dimensions, and metric are compatible with the collection.
+- [ ] Vector index type fits scale and workload.
+- [ ] HNSW parameters are benchmarked rather than copied from defaults.
+- [ ] Spring AI `object-class`, `content-field-name`, and `meta-field-prefix` match the schema.
+- [ ] Filter fields are declared with matching types in both the adapter and Weaviate.
+- [ ] Verified whether the adapter supports required named vectors and multi-tenancy.
+- [ ] API keys are stored securely and TLS is enabled over the network.
+- [ ] Migration, reindex, backup, and rollback procedures are in place.
+- [ ] Tested writes, searches, filters, and deletes using production-like credentials.
+- [ ] Measured Recall@k, latency, throughput, and resource usage before routing traffic.
 
-Weaviate schema là hợp đồng giữa dữ liệu ứng dụng và vector index. Hãy thiết kế property theo nhu cầu filter/search, chọn vectorizer phù hợp với EmbeddingModel, và đặt metric/index dựa trên benchmark. Spring AI giúp tích hợp qua `WeaviateVectorStore`, nhưng collection, named vectors, multi-tenancy và các tính năng đặc thù vẫn cần được kiểm tra theo phiên bản Weaviate và adapter đang chạy.
+A Weaviate schema is the contract between application data and the vector index. Design properties around filtering/search needs, align the vectorizer with `EmbeddingModel`, and choose metrics and indexes based on benchmarks. Spring AI streamlines integration through `WeaviateVectorStore`, while collections, named vectors, multi-tenancy, and advanced capabilities still require verification against your exact Weaviate and adapter versions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Weaviate VectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs/weaviate.html)
 - [Weaviate — Collection Definition](https://docs.weaviate.io/weaviate/config-refs/collections)

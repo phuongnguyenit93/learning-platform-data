@@ -1,40 +1,40 @@
-# Collection, List, Iterable và Iterator
+# Collection, List, Iterable, and Iterator
 
-## 1. Kiểu kết quả là một phần của hợp đồng repository
+## 1. The Return Type Is Part of the Repository Contract
 
-Một phương thức truy vấn có thể tìm được nhiều bản ghi, nhưng “nhiều bản ghi” chưa cho biết người gọi được phép làm gì với kết quả. Có cần truy cập theo vị trí không? Có cần biết kích thước không? Có cần giữ lại kết quả để duyệt lần nữa không? Dữ liệu đã được nạp hay việc duyệt sẽ tiếp tục truy cập kho dữ liệu?
+A query method can find multiple records, but "multiple records" does not yet state what the caller is allowed to do with the result. Is positional access needed? Is knowing the size needed? Is keeping the result to iterate over it again needed? Is the data already loaded, or will iterating continue to access the data store?
 
-`Collection<T>`, `List<T>`, `Iterable<T>` và `Iterator<T>` trả lời những phần khác nhau của các câu hỏi đó. Chúng là các kiểu Java, không phải bốn chiến lược truy vấn tương đương. Chọn đúng kiểu giúp người dùng repository hiểu những thao tác được hỗ trợ, đồng thời tránh suy luận sai về thứ tự, tính lười, bộ nhớ và vòng đời tài nguyên.
+`Collection<T>`, `List<T>`, `Iterable<T>`, and `Iterator<T>` answer different parts of those questions. They are Java types, not four equivalent query strategies. Choosing the right type helps repository users understand which operations are supported, while avoiding wrong inferences about ordering, laziness, memory, and resource lifecycle.
 
-Trong Spring Data Commons, hợp đồng repository được chia sẻ giữa nhiều mô-đun kho dữ liệu. Tuy nhiên, khả năng trả trực tiếp một kiểu kết quả cho query method, cách ánh xạ và cách thực thi vẫn thuộc mô-đun cụ thể. Đặc biệt với lựa chọn trả trực tiếp `Iterator<T>`, cần đối chiếu khả năng của đúng mô-đun và phiên bản thay vì suy ra hỗ trợ chỉ vì đây là kiểu JDK.
+In Spring Data Commons, repository contracts are shared across multiple data store modules. However, the ability to return a result type directly from a query method, how it is mapped, and how it is executed still belong to the specific module. Especially with the option of returning `Iterator<T>` directly, verify the capabilities of the exact module and version instead of inferring support simply because it is a JDK type.
 
-Bài học tập trung vào hợp đồng Java, cách dùng các kiểu này với repository và những bảo đảm mà kiểu kết quả không cung cấp. Khi cần streaming hoặc cursor thực sự, phải chọn cơ chế được kho dữ liệu hỗ trợ và hiểu trách nhiệm đóng tài nguyên.
+This lesson focuses on the Java contracts, how to use these types with repositories, and the guarantees that the return type does not provide. When true streaming or a cursor is needed, choose a mechanism supported by the data store and understand the responsibility for closing resources.
 
-## 2. Quan hệ giữa bốn kiểu
+## 2. Relationships Among the Four Types
 
-Có thể hình dung hệ thống kiểu như sau:
+The type hierarchy can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Iterable T: cung cấp iterator] --> B[Collection T: thêm kích thước và thao tác tập hợp]
-    B --> C[List T: thêm thứ tự và truy cập theo chỉ số]
-    A -. iterator .-> D[Iterator T: trạng thái của một lượt duyệt]
+    A[Iterable T: provides an iterator] --> B[Collection T: adds size and collection operations]
+    B --> C[List T: adds order and indexed access]
+    A -. iterator .-> D[Iterator T: state of a single traversal]
 ```
 
-Trong Java, `Collection<T>` kế thừa `Iterable<T>`, và `List<T>` kế thừa `Collection<T>`. Mũi tên trong sơ đồ mô tả việc bổ sung khả năng từ trên xuống.
+In Java, `Collection<T>` extends `Iterable<T>`, and `List<T>` extends `Collection<T>`. The arrows in the diagram describe adding capabilities from top to bottom.
 
-`Iterator<T>` là một đối tượng khác: nó giữ vị trí của một lượt duyệt. Nó không phải lớp cha hay lớp con của ba interface còn lại.
+`Iterator<T>` is a different object: it holds the position of a single traversal. It is neither a supertype nor a subtype of the other three interfaces.
 
-| Kiểu | Khả năng chính | Có `size()`? | Có truy cập theo chỉ số? | Trạng thái một lượt duyệt? |
+| Type | Primary capability | Has `size()`? | Has indexed access? | State of a single traversal? |
 | --- | --- | --- | --- | --- |
-| `Iterable<T>` | Cung cấp `iterator()`, dùng được với enhanced for | Không | Không | Không trực tiếp; do iterator cung cấp |
-| `Collection<T>` | Duyệt, hỏi kích thước, kiểm tra phần tử, các thao tác tập hợp | Có | Không | Không trực tiếp |
-| `List<T>` | Hợp đồng collection có thứ tự, truy cập theo chỉ số | Có | Có | Không trực tiếp |
-| `Iterator<T>` | `hasNext()`, `next()`, duyệt phần còn lại | Không | Không | Có |
+| `Iterable<T>` | Provides `iterator()`, works with enhanced for | No | No | Not directly; provided by the iterator |
+| `Collection<T>` | Traversal, querying size, element checks, set/collection operations | Yes | No | Not directly |
+| `List<T>` | Ordered collection contract, indexed access | Yes | Yes | Not directly |
+| `Iterator<T>` | `hasNext()`, `next()`, traversing remaining elements | No | No | Yes |
 
-Khi đọc bảng, cần tách “có phương thức trong interface” khỏi “mọi thao tác đều được phép và có chi phí thấp”. Ví dụ, thao tác sửa collection có thể không được hỗ trợ; `size()` hay `get(index)` cũng không có cùng độ phức tạp trên mọi implementation.
+When reading the table, separate "having a method on the interface" from "every operation is allowed and cheap". For example, collection mutation operations may be unsupported; `size()` or `get(index)` also do not have the same complexity across all implementations.
 
-### 2.1. Iterable là nguồn cung cấp một lượt duyệt
+### 2.1. Iterable Is a Source Providing a Traversal
 
 ```java
 Iterable<Customer> customers = repository.findByActiveTrue();
@@ -44,11 +44,11 @@ for (Customer customer : customers) {
 }
 ```
 
-Enhanced for lấy một iterator rồi duyệt các phần tử. Người gọi không cần biết dữ liệu bên trong được giữ bằng danh sách, collection khác hay một nguồn có hành vi riêng.
+The enhanced for loop obtains an iterator and traverses the elements. The caller does not need to know whether the underlying data is held in a list, another collection, or a source with custom behavior.
 
-Interface này không cam kết dữ liệu được đọc lười, không cam kết không dùng nhiều bộ nhớ và cũng không cam kết mỗi lần duyệt lại thấy cùng một snapshot. Với một kết quả đã được materialize thành danh sách, `Iterable` có thể chỉ là kiểu khai báo hẹp hơn của danh sách ấy.
+This interface does not promise that data is read lazily, does not promise low memory usage, and does not promise that every traversal sees the same snapshot. For a result already materialized into a list, `Iterable` may simply be a narrower declared type for that list.
 
-### 2.2. Iterator là vị trí trong một lượt duyệt
+### 2.2. Iterator Is a Position Within a Single Traversal
 
 ```java
 Iterator<Customer> iterator = customers.iterator();
@@ -59,13 +59,13 @@ while (iterator.hasNext()) {
 }
 ```
 
-Sau vòng lặp, iterator đã ở cuối. Nếu gọi `next()` khi không còn phần tử, người gọi có thể nhận `NoSuchElementException`; không nên dùng `null` làm tín hiệu kết thúc.
+After the loop, the iterator is at the end. Calling `next()` when no elements remain can throw `NoSuchElementException`; `null` should not be used as an end-of-stream signal.
 
-Một iterator không tự quay về đầu. Muốn duyệt lại phải có một nguồn cho phép tạo lượt duyệt mới hoặc đã lưu lại dữ liệu. Việc có biến kiểu `Iterator` không tự cung cấp nguồn ấy.
+An iterator does not reset to the beginning on its own. To traverse again, there must be a source that allows creating a new traversal or has stored the data. Having a variable of type `Iterator` does not provide that source on its own.
 
-## 3. Mô hình minh họa và các query method
+## 3. Illustrative Model and Query Methods
 
-Giả sử ứng dụng có kiểu domain sau. Khi triển khai thực tế, cần thêm mapping entity, định danh và cấu hình repository theo mô-đun kho dữ liệu đã chọn.
+Suppose the application has the following domain type. In an actual implementation, entity mapping, identifier configuration, and repository setup must be added according to the chosen data store module.
 
 ```java
 public class Customer {
@@ -99,9 +99,9 @@ public class Customer {
 }
 ```
 
-Đây là mô hình Java để đọc ví dụ; nó không tự trở thành entity hợp lệ cho mọi kho dữ liệu. Chẳng hạn, mô-đun dùng JPA cần ánh xạ và cấu trúc entity phù hợp với nền tảng JPA của dự án.
+This is a Java model for reading the examples; it does not automatically become a valid entity for every data store. For instance, a module using JPA needs entity mapping and structure compatible with the project's JPA foundation.
 
-Trong mô-đun hỗ trợ những kiểu kết quả tương ứng, repository có thể công khai các phương thức như:
+In a module supporting the corresponding result types, a repository can expose methods such as:
 
 ```java
 import java.util.Collection;
@@ -117,13 +117,13 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ba phương thức trên diễn đạt ba hợp đồng khác nhau, không phải cách overload cùng một phương thức chỉ bằng kiểu trả về. Java không cho khai báo hai phương thức cùng tên và tham số mà chỉ khác kiểu trả về.
+The three methods above express three different contracts, not a way to overload the same method solely by return type. Java does not allow declaring two methods with the same name and parameters differing only in return type.
 
-Ví dụ cố ý nhận `Iterator` qua `Iterable.iterator()` ở phía người gọi. Nếu muốn repository trực tiếp trả `Iterator`, phải kiểm tra hợp đồng query return type của mô-đun. Không nên sửa chữ ký sang `Iterator` rồi mặc định framework sẽ mở cursor phù hợp.
+The example intentionally obtains `Iterator` via `Iterable.iterator()` on the caller side. If you want a repository to return `Iterator` directly, you must check the module's query return type contract. Do not change the signature to `Iterator` and assume the framework will open a matching cursor.
 
-## 4. Collection: tập kết quả với thao tác tập hợp
+## 4. Collection: A Result Set with Collection Operations
 
-`Collection<T>` phù hợp khi người gọi cần biết số phần tử hoặc thao tác ở mức collection nhưng không muốn hứa truy cập theo vị trí.
+`Collection<T>` is appropriate when the caller needs to know the element count or perform collection-level operations without wanting to promise positional access.
 
 ```java
 Collection<Customer> customers = repository.findByCity("Da Nang");
@@ -138,32 +138,32 @@ for (Customer customer : customers) {
 }
 ```
 
-`size()` ở đây là số phần tử trong collection được trả về. Nó không tự có nghĩa là tổng số khách hàng trong kho dữ liệu hoặc tổng số phần tử thỏa truy vấn nếu kết quả đã bị giới hạn.
+`size()` here is the number of elements in the returned collection. It does not inherently mean the total number of customers in the data store or the total number of elements matching the query if the result was limited.
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- Interface không biểu đạt yêu cầu loại trùng. Một `Collection` hoàn toàn có thể là một `List` chứa các phần tử trùng theo tiêu chí nghiệp vụ.
-- Interface không quy định truy cập theo chỉ số, nên không có `get(0)`.
-- Một implementation có thể có thứ tự duyệt, nhưng chỉ nhìn kiểu `Collection` không đủ để suy ra thứ tự truy vấn được cam kết.
-- Các thao tác `add`, `remove` hoặc `clear` là những thao tác sửa có thể không được implementation hỗ trợ.
+- The interface does not express a deduplication requirement. A `Collection` can very well be a `List` containing duplicate elements by business criteria.
+- The interface does not define indexed access, so there is no `get(0)`.
+- An implementation may have an iteration order, but looking only at the `Collection` type is not enough to infer a guaranteed query ordering.
+- Operations such as `add`, `remove`, or `clear` are mutation operations that may not be supported by the implementation.
 
-Trong repository, đổi `List<Customer>` sang `Collection<Customer>` không làm truy vấn tự `distinct`. Muốn kết quả phân biệt, phải xác định đơn vị phân biệt và cơ chế truy vấn phù hợp.
+In a repository, changing `List<Customer>` to `Collection<Customer>` does not make the query automatically `distinct`. If distinct results are desired, the unit of distinctness and an appropriate query mechanism must be specified.
 
-### 4.1. Thay đổi container không phải lệnh lưu hoặc xóa
+### 4.1. Mutating the Container Is Not a Save or Delete Command
 
-Giả sử kết quả là một danh sách có thể sửa được. Việc thêm một đối tượng vào danh sách kết quả không phải lời gọi `save`. Xóa một phần tử khỏi danh sách kết quả không phải lời gọi `deleteById`.
+Suppose the result is a modifiable list. Adding an object to the result list is not a `save` call. Removing an element from the result list is not a `deleteById` call.
 
-Cần phân biệt ba việc:
+Distinguish three things:
 
-1. Thay đổi cấu trúc container kết quả.
-2. Thay đổi trạng thái của đối tượng entity bên trong container.
-3. Gọi thao tác ghi được repository hoặc client kho dữ liệu hỗ trợ.
+1. Changing the structure of the result container.
+2. Changing the state of an entity object inside the container.
+3. Calling a write operation supported by the repository or data store client.
 
-Trong JPA, entity đang được quản lý có thể chịu cơ chế dirty checking; một collection quan hệ được ánh xạ cũng có quy tắc riêng. Những điều đó không biến mọi danh sách kết quả truy vấn thành một API xóa dữ liệu theo phần tử.
+In JPA, a managed entity may undergo dirty checking; a mapped relationship collection also has its own rules. Those things do not turn every query result list into an element-by-element data deletion API.
 
-## 5. List: có thứ tự trong kết quả, chưa chắc có thứ tự truy vấn ổn định
+## 5. List: Ordered in Result, Not Necessarily Stable Query Order
 
-`List<T>` cung cấp hợp đồng thứ tự phần tử và truy cập theo chỉ số:
+`List<T>` provides an element ordering contract and indexed access:
 
 ```java
 List<Customer> customers = repository.findByCityOrderByIdAsc("Da Nang");
@@ -174,36 +174,36 @@ if (!customers.isEmpty()) {
 }
 ```
 
-Trong ví dụ này, thứ tự tăng dần theo id đến từ `OrderByIdAsc`, không đến từ riêng kiểu `List`.
+In this example, ascending order by id comes from `OrderByIdAsc`, not from the `List` type alone.
 
-Nếu repository chỉ trả `List<Customer>` từ một truy vấn không có yêu cầu sort, danh sách vẫn có vị trí 0, 1, 2 khi nhận được. Tuy nhiên, việc khách hàng nào nằm ở mỗi vị trí có thể thay đổi giữa các lần thực thi. Không nên dựa vào thứ tự chèn, định danh hoặc cách một DB hiện tại tình cờ trả hàng.
+If a repository simply returns `List<Customer>` from a query with no sort requirement, the list still has positions 0, 1, 2 when received. However, which customer sits at each position can change between executions. Do not rely on insertion order, identifiers, or the way a current DB happens to return rows.
 
-Khi thứ tự là yêu cầu sản phẩm, hãy biểu đạt bằng `OrderBy`, `Sort`, `Pageable` hoặc truy vấn khai báo mà mô-đun hỗ trợ. Nếu tiêu chí chính có thể bằng nhau, thêm khóa phụ để có thứ tự xác định theo hợp đồng.
+When order is a product requirement, express it using `OrderBy`, `Sort`, `Pageable`, or a declared query supported by the module. If the primary criterion can tie, add a secondary key to establish a deterministic order by contract.
 
-### 5.1. List không đồng nghĩa ArrayList
+### 5.1. List Does Not Mean ArrayList
 
-`List<Customer>` không cam kết lớp runtime là `ArrayList`. Không nên ép kiểu chỉ vì debugger đang hiển thị lớp đó trong một lần chạy.
+`List<Customer>` does not guarantee the runtime class is `ArrayList`. Do not cast just because the debugger shows that class during one run.
 
-Nếu cần một danh sách ứng dụng tự sở hữu để sửa cấu trúc, có thể tạo bản sao:
+If an application-owned list is needed to mutate its structure, a copy can be created:
 
 ```java
 List<Customer> editable = new ArrayList<>(customers);
 editable.removeIf(customer -> !customer.isActive());
 ```
 
-Đoạn mã dùng `java.util.ArrayList`. Đây là bản sao nông: các phần tử vẫn tham chiếu đến cùng đối tượng `Customer`. Sửa trường của một entity qua một tham chiếu có thể được thấy qua tham chiếu còn lại.
+This snippet uses `java.util.ArrayList`. It is a shallow copy: the elements still reference the same `Customer` objects. Modifying a field of an entity through one reference can be visible through the other reference.
 
-Bản sao cũng làm phát sinh chi phí bộ nhớ theo số phần tử. Không nên tạo nó chỉ để “an toàn” nếu người gọi chỉ cần duyệt dữ liệu.
+The copy also incurs memory overhead proportional to the number of elements. Do not create it just "to be safe" if the caller only needs to iterate over the data.
 
-### 5.2. List không tự loại trùng hoặc cho phép sửa
+### 5.2. List Does Not Deduplicate or Permit Mutation by Itself
 
-Một list có thể chứa nhiều phần tử có cùng email hoặc cùng tên; kiểu kết quả không đặt ra quy tắc duy nhất theo nghiệp vụ. Nó cũng không cam kết các thao tác sửa được hỗ trợ.
+A list can contain multiple elements with the same email or the same name; the return type does not enforce business uniqueness rules. Nor does it promise that mutation operations are supported.
 
-Nếu người gọi cần dữ liệu chỉ đọc, có thể diễn đạt chính sách ở tầng ứng dụng. Tuy nhiên, một wrapper không cho sửa list vẫn không tự làm các entity bên trong bất biến hoặc an toàn khi chia sẻ giữa nhiều luồng.
+If the caller needs read-only data, that policy can be expressed at the application layer. However, an unmodifiable list wrapper still does not automatically make the contained entities immutable or safe to share across multiple threads.
 
-## 6. Iterable trong các interface CRUD chung
+## 6. Iterable in Common CRUD Interfaces
 
-`CrudRepository<T, ID>` của Spring Data Commons công khai một số thao tác bằng `Iterable`, chẳng hạn:
+Spring Data Commons' `CrudRepository<T, ID>` exposes several operations using `Iterable`, such as:
 
 ```java
 Iterable<T> findAll();
@@ -211,9 +211,9 @@ Iterable<T> findAllById(Iterable<ID> ids);
 <S extends T> Iterable<S> saveAll(Iterable<S> entities);
 ```
 
-Chữ ký này cho phép nhiều mô-đun cung cấp kết quả mà không bắt người gọi phụ thuộc vào một loại danh sách cụ thể. Nó không yêu cầu mọi implementation phải đọc dữ liệu theo từng phần tử từ server.
+These signatures allow multiple modules to provide results without forcing callers to depend on a specific list type. They do not require every implementation to read data element by element from the server.
 
-Với một repository kế thừa `CrudRepository`, nên dùng đúng hợp đồng:
+With a repository extending `CrudRepository`, use the contract as declared:
 
 ```java
 Iterable<Customer> customers = repository.findAll();
@@ -222,18 +222,18 @@ for (Customer customer : customers) {
 }
 ```
 
-Không nên mặc định ép kiểu:
+Do not cast by default:
 
 ```java
-// Không có bảo đảm từ hợp đồng CrudRepository.findAll().
+// Not guaranteed by the CrudRepository.findAll() contract.
 List<Customer> customers = (List<Customer>) repository.findAll();
 ```
 
-Ép kiểu có thể chạy ở một implementation và hỏng khi thay mô-đun, wrapper hoặc implementation tùy chỉnh.
+Casting may work in one implementation and break when switching modules, wrappers, or custom implementations.
 
-### 6.1. Khi muốn hợp đồng List ngay từ repository
+### 6.1. When You Want a List Contract Directly from the Repository
 
-Ở những phiên bản cung cấp `ListCrudRepository`, interface này diễn đạt các thao tác CRUD tương ứng với kết quả dạng `List`:
+In versions that provide `ListCrudRepository`, this interface expresses the corresponding CRUD operations with `List` results:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -243,21 +243,21 @@ public interface CustomerCrudRepository
 }
 ```
 
-Khi kiểu này được phiên bản và mô-đun tích hợp hỗ trợ, người gọi có thể nhận `List<Customer>` từ `findAll()` mà không ép kiểu kết quả `Iterable`.
+When this type is supported by the version and integration module, callers can receive `List<Customer>` from `findAll()` without casting an `Iterable` result.
 
-Lựa chọn này thay đổi hợp đồng container; nó không tự thêm phân trang, sắp xếp, tính bất biến, streaming hoặc batch tối ưu cho `saveAll`.
+This choice changes the container contract; it does not automatically add pagination, sorting, immutability, streaming, or optimized batching for `saveAll`.
 
-### 6.2. FindAllById không hứa khớp một-một theo thứ tự đầu vào
+### 6.2. FindAllById Does Not Promise One-to-One Matching in Input Order
 
-Không nên giả định kết quả `findAllById` luôn có cùng số phần tử hoặc cùng thứ tự với tập id đưa vào. Một id không tồn tại có thể không có phần tử tương ứng; hợp đồng CRUD không bảo đảm thứ tự kết quả theo danh sách đầu vào.
+Do not assume the result of `findAllById` always has the same element count or the same order as the supplied id set. A nonexistent id may have no corresponding element; the CRUD contract does not guarantee result order matching the input list.
 
-Nếu cần ghép mỗi id với kết quả, hãy tra theo định danh và giữ chính sách riêng cho trường hợp thiếu. Không ghép hai iterator theo vị trí rồi mặc định phần tử thứ nhất thuộc id thứ nhất.
+If you need to pair each id with a result, look up by identifier and maintain an explicit policy for missing cases. Do not zip two iterators by position and assume the first element belongs to the first id.
 
-## 7. Iterator: tiêu thụ một lượt duyệt đúng cách
+## 7. Iterator: Consuming a Single Traversal Properly
 
-### 7.1. Giữ một iterator cho một lượt duyệt
+### 7.1. Keep One Iterator for One Traversal
 
-Cách thông thường là lấy iterator một lần:
+The standard pattern is to obtain the iterator once:
 
 ```java
 Iterator<Customer> iterator = customers.iterator();
@@ -267,21 +267,21 @@ while (iterator.hasNext()) {
 }
 ```
 
-Không nên viết:
+Do not write:
 
 ```java
-// Sai về cách quản lý lượt duyệt.
+// Incorrect traversal management.
 while (customers.iterator().hasNext()) {
     Customer customer = customers.iterator().next();
     handle(customer);
 }
 ```
 
-Nếu nguồn là một danh sách không rỗng và mỗi lần gọi tạo iterator mới, đoạn sai liên tục quay lại đầu danh sách. Nó có thể xử lý mãi phần tử đầu thay vì đi tiếp.
+If the source is a non-empty list and each call creates a new iterator, the incorrect snippet repeatedly jumps back to the start of the list. It may process the first element forever instead of advancing.
 
-Với nguồn có hành vi khác, việc liên tục yêu cầu iterator mới còn có thể tạo thêm công việc hoặc tài nguyên. Enhanced for thường là lựa chọn rõ ràng nếu không cần quản lý iterator trực tiếp.
+For sources with different behavior, repeatedly requesting a new iterator can also create extra work or allocate resources. Enhanced for is usually the clearest choice when direct iterator management is unnecessary.
 
-### 7.2. Duyệt phần còn lại
+### 7.2. Traversing the Remaining Elements
 
 ```java
 Iterator<Customer> iterator = customers.iterator();
@@ -293,93 +293,93 @@ if (iterator.hasNext()) {
 iterator.forEachRemaining(customer -> handleRemaining(customer));
 ```
 
-`forEachRemaining` xử lý từ vị trí hiện tại, không quay lại phần tử đã đọc. Nếu dùng một iterator để đếm trước rồi dùng tiếp để xuất dữ liệu, bước xuất chỉ nhìn thấy phần chưa bị tiêu thụ.
+`forEachRemaining` processes from the current position and does not revisit already-read elements. If an iterator is used first to count and then reused to export data, the export step only sees the unconsumed portion.
 
-Không nên trả cùng một iterator cho hai bên cùng kỳ vọng được nhận toàn bộ kết quả. Có thể chuyển sang một container phù hợp hoặc thiết kế rõ quyền sở hữu lượt duyệt.
+Do not pass the same iterator to two consumers that both expect to receive the full result. Either switch to an appropriate container or design traversal ownership explicitly.
 
-### 7.3. Iterator không phải Iterable
+### 7.3. Iterator Is Not Iterable
 
-Java không tự cho phép enhanced for trên một biến chỉ có kiểu `Iterator<Customer>`. Người gọi có thể dùng `while`, `forEachRemaining` hoặc một abstraction nguồn dữ liệu được thiết kế thích hợp.
+Java does not natively allow enhanced for over a variable whose type is only `Iterator<Customer>`. Callers can use `while`, `forEachRemaining`, or a suitably designed data source abstraction.
 
-Việc bọc cùng một iterator vào nhiều wrapper cũng không tạo ra nhiều lượt duyệt độc lập. Tất cả vẫn có thể chia sẻ một vị trí đang thay đổi.
+Wrapping the same iterator in multiple wrappers also does not create multiple independent traversals. All of them can still share a single mutating position.
 
-### 7.4. Remove là thao tác tùy chọn
+### 7.4. Remove Is an Optional Operation
 
-`Iterator.remove()` không được mọi implementation hỗ trợ. Nó cũng không phải lệnh xóa entity khỏi kho dữ liệu.
+`Iterator.remove()` is not supported by every implementation. Nor is it a command to delete an entity from the data store.
 
-Nếu cần xóa dữ liệu, hãy dùng thao tác repository hoặc API ghi thích hợp, với transaction và quy tắc nghiệp vụ tương ứng. Nếu chỉ cần lọc kết quả hiển thị, hãy giữ rõ đó là lọc trong bộ nhớ hay điều kiện trong query.
+If data deletion is needed, use the appropriate repository operation or write API with corresponding transactions and business rules. If only filtering display results is needed, keep clear whether it is in-memory filtering or a query condition.
 
-Không nên chia sẻ tùy ý một iterator giữa nhiều luồng. Các interface trong bài không tự cung cấp bảo đảm thread safety, còn entity và context truy cập dữ liệu có thể có giới hạn riêng.
+Do not arbitrarily share an iterator across multiple threads. The interfaces in this lesson do not provide thread-safety guarantees on their own, and entities as well as data access contexts may have their own restrictions.
 
-## 8. Iterable và Iterator không tự có nghĩa streaming
+## 8. Iterable and Iterator Do Not Automatically Mean Streaming
 
-Đây là một phân biệt quan trọng khi làm việc với dữ liệu lớn.
+This is a critical distinction when working with large datasets.
 
-### 8.1. Cùng một kiểu, nhiều cách thực thi
+### 8.1. Same Type, Multiple Execution Paths
 
-Một `Iterable<Customer>` có thể bao quanh:
+An `Iterable<Customer>` can wrap:
 
-- Danh sách đã được nạp toàn bộ trước khi repository trả về.
-- Một tập kết quả đã được giới hạn bằng truy vấn.
-- Một nguồn tùy chỉnh tạo dữ liệu trong quá trình duyệt.
+- A list already loaded completely before the repository returns.
+- A result set already limited by the query.
+- A custom source producing data during traversal.
 
-Một `Iterator<Customer>` cũng có thể chỉ đang duyệt một danh sách hoàn toàn nằm trong bộ nhớ. Việc không có `size()` không chứng minh dữ liệu chưa được nạp.
+An `Iterator<Customer>` can also simply be iterating over a list held entirely in memory. Not having `size()` does not prove that data has not been loaded yet.
 
-Có thể hình dung hai đường thực thi khác nhau:
+Two distinct execution paths can be pictured:
 
 ```text
-Query -> nạp toàn bộ kết quả -> List -> Iterator của List
+Query -> load full result -> List -> Iterator of List
 
-Query/cursor được hỗ trợ -> đọc từng phần khi duyệt -> Iterator của cursor
+Supported query/cursor -> read incrementally during traversal -> Iterator of cursor
 ```
 
-Chỉ nhìn kiểu `Iterator` không phân biệt được hai đường này. Phải xem hợp đồng và implementation của API cụ thể.
+Looking solely at the `Iterator` type cannot distinguish between these two paths. You must inspect the contract and implementation of the specific API.
 
-### 8.2. Trả Iterable không tự giảm bộ nhớ
+### 8.2. Returning Iterable Does Not Automatically Reduce Memory
 
-Đổi chữ ký từ `List<Customer>` thành `Iterable<Customer>` nhưng vẫn dùng cùng cơ chế query materialize toàn bộ kết quả có thể không làm giảm bộ nhớ đáng kể. Đây là thay đổi bề mặt API, chưa chắc là thay đổi cách lấy dữ liệu.
+Changing a signature from `List<Customer>` to `Iterable<Customer>` while still using the same query mechanism that materializes the entire result may not reduce memory significantly. That is an API surface change, not necessarily a change in how data is fetched.
 
-Muốn xử lý khối lượng lớn, cần xác định:
+To process large volumes, identify:
 
-- Số hàng thực sự được đọc mỗi lần.
-- Cơ chế phân trang, scrolling hoặc cursor mà mô-đun hỗ trợ.
-- Transaction và thời gian giữ kết nối.
-- Tốc độ xử lý phía người dùng so với tốc độ đọc dữ liệu.
-- Cách dừng sớm và giải phóng tài nguyên.
+- How many rows are actually read at a time.
+- The pagination, scrolling, or cursor mechanism supported by the module.
+- Transaction and connection hold duration.
+- Consumer processing speed versus data read speed.
+- How early termination and resource release work.
 
-### 8.3. Đã có List không có nghĩa mọi dữ liệu liên quan đã được nạp
+### 8.3. Having a List Does Not Mean All Related Data Is Loaded
 
-Trong mô-đun như JPA, danh sách entity có thể đã được nạp nhưng một quan hệ lazy bên trong từng entity vẫn chưa được tải. Vòng lặp đọc thuộc tính quan hệ có thể tạo thêm truy vấn hoặc gặp giới hạn vòng đời persistence context.
+In modules such as JPA, the list of entities may already be loaded while a lazy relationship inside each entity has not yet been fetched. A loop reading relationship properties can trigger additional queries or hit persistence context lifecycle boundaries.
 
-Vì vậy, “đã materialize danh sách gốc” và “đã có toàn bộ dữ liệu cần dùng” là hai việc khác nhau. Chọn projection, fetch plan hoặc truy vấn phù hợp với nhu cầu đọc thực tế.
+Therefore, "having materialized the root list" and "having all required data" are two different things. Choose projections, fetch plans, or queries suited to the actual reading needs.
 
-Đây cũng là lý do không thể đánh giá chi phí một vòng lặp chỉ bằng số lần gọi `next()`: công việc phát sinh khi xử lý từng entity cũng có thể truy cập kho dữ liệu.
+This is also why you cannot evaluate a loop's cost solely by the number of `next()` calls: work triggered while processing each entity can also hit the data store.
 
-## 9. Vòng đời tài nguyên khi nguồn thực sự dùng cursor
+## 9. Resource Lifecycle When the Source Actually Uses a Cursor
 
-`Iterator<T>` chuẩn không tự cung cấp phương thức `close()` và không kế thừa `AutoCloseable`. Một đối tượng chỉ được công khai dưới kiểu này không diễn đạt đầy đủ trách nhiệm đóng cursor nếu implementation đang giữ tài nguyên.
+Standard `Iterator<T>` does not provide a `close()` method and does not extend `AutoCloseable`. An object exposed solely under this type does not adequately express cursor-closing responsibility if the implementation holds resources.
 
-Nếu một API cụ thể trả cursor, stream hoặc iterator có thể đóng, cần tuân thủ chính hợp đồng đó. Một số abstraction có thể biểu đạt việc đóng tài nguyên bằng kiểu riêng, nhưng không được suy ra rằng mọi repository trực tiếp trả kiểu ấy đều được hỗ trợ.
+If a specific API returns a closeable cursor, stream, or iterator, follow that exact contract. Some abstractions can express resource closing via a dedicated type, but do not assume that every repository returning such a type directly is supported.
 
-Các câu hỏi phải trả lời trước khi trả nguồn dữ liệu sống ra ngoài repository hoặc service:
+Questions to answer before returning a live data source out of a repository or service:
 
-1. Ai mở nguồn và ai sở hữu trách nhiệm đóng?
-2. Có cần transaction còn hoạt động trong suốt quá trình duyệt không?
-3. Nếu dừng sau vài phần tử hoặc handler ném exception, tài nguyên được giải phóng thế nào?
-4. Có được chuyển nguồn sang luồng khác hoặc giữ lại để xử lý sau không?
-5. Có phải mỗi lần gọi `iterator()` mở một nguồn mới không?
+1. Who opens the source and who owns the responsibility to close it?
+2. Does the transaction need to remain active throughout the traversal?
+3. If traversal stops after a few elements or a handler throws an exception, how are resources released?
+4. Can the source be handed off to another thread or kept for later processing?
+5. Does each call to `iterator()` open a new source?
 
-Không nên mặc định đọc hết iterator là đã đóng mọi tài nguyên. Một API có thể tự giải phóng khi đọc hết, một API khác vẫn yêu cầu đóng rõ ràng. Dừng sớm là trường hợp đặc biệt cần được xử lý.
+Do not assume that exhausting the iterator closes all resources. One API may self-release upon exhaustion, while another still requires explicit closing. Early termination is a special case that must be handled.
 
-Đối với stream hoặc cursor có hợp đồng đóng tài nguyên, thường cần một phạm vi sử dụng và cơ chế quản lý tài nguyên phù hợp như try-with-resources. Kiểu khai báo và API phải thực sự hỗ trợ điều đó; không thể chỉ đặt một `Iterator` thông thường vào khối try-with-resources rồi coi là đã giải quyết vòng đời.
+For streams or cursors with a resource-closing contract, a usage scope and appropriate resource management mechanism such as try-with-resources are typically needed. The declared type and API must genuinely support it; you cannot simply put a plain `Iterator` in a try-with-resources block and consider lifecycle solved.
 
-Việc tạo một iterator trong một service rồi trả nó sau khi transaction đã kết thúc cũng không tự kéo dài transaction. Khi cần dữ liệu độc lập với context truy cập, có thể đọc lượng dữ liệu có giới hạn và ánh xạ thành DTO trước khi trả ra ngoài.
+Creating an iterator inside a service and returning it after the transaction ends also does not extend the transaction. When data independent of the access context is needed, you can read a bounded amount of data and map it to DTOs before returning it outward.
 
-## 10. Chuyển đổi giữa các kiểu có chi phí và ngữ nghĩa
+## 10. Converting Between Types Has Cost and Semantics
 
-### 10.1. Sao chép Iterable sang List
+### 10.1. Copying Iterable to List
 
-Khi người gọi thực sự cần truy cập theo chỉ số hoặc giữ một danh sách riêng, có thể duyệt và sao chép:
+When the caller genuinely needs indexed access or to hold an independent list, it can iterate and copy:
 
 ```java
 import java.util.ArrayList;
@@ -402,17 +402,17 @@ public final class ResultCopies {
 }
 ```
 
-Hàm này có các đặc tính rõ ràng:
+This function has clear characteristics:
 
-- Đọc toàn bộ các phần tử mà nguồn cung cấp trong lượt duyệt đó.
-- Tạo container mới và dùng bộ nhớ theo số phần tử.
-- Giữ thứ tự mà lượt duyệt nguồn cung cấp, không tự sắp xếp theo nghiệp vụ.
-- Giữ tham chiếu phần tử, không sao chép sâu các entity.
-- Không tự đóng một nguồn có yêu cầu tài nguyên riêng.
+- Reads all elements provided by the source during that traversal.
+- Creates a new container and consumes memory proportional to the number of elements.
+- Preserves the order provided by the source traversal without applying business sorting.
+- Keeps element references rather than deep-copying entities.
+- Does not automatically close a source that has its own resource requirements.
 
-Nếu nguồn thực sự giữ cursor, bên sở hữu tài nguyên phải tổ chức phạm vi đóng phù hợp quanh việc sao chép. Một hàm nhận `Iterable` thông thường không tự biết tất cả trách nhiệm của nguồn.
+If the source actually holds a cursor, the resource owner must establish an appropriate closing scope around the copy. A function taking a plain `Iterable` does not automatically know all of the source's responsibilities.
 
-### 10.2. Tiêu thụ Iterator sang List
+### 10.2. Draining Iterator to List
 
 ```java
 import java.util.ArrayList;
@@ -428,23 +428,23 @@ public static <T> List<T> drainToList(Iterator<? extends T> iterator) {
 }
 ```
 
-Đây là một phương thức tiện ích đặt trong một lớp của ứng dụng. Nó chỉ sao chép **phần còn lại** của iterator. Nếu iterator đã đọc ba phần tử, kết quả không bao gồm lại ba phần tử ấy.
+This is a utility method placed in an application class. It copies only the **remaining portion** of the iterator. If the iterator has already read three elements, the result does not re-include those three elements.
 
-Sau khi hàm kết thúc thành công, iterator đã bị tiêu thụ đến cuối. Chuyển đổi này cũng không tự đóng tài nguyên mà nguồn có thể sở hữu.
+After the method finishes successfully, the iterator has been consumed to the end. This conversion also does not close resources that the source may own.
 
-### 10.3. Không chuyển đổi nếu chỉ cần duyệt
+### 10.3. Do Not Convert If Only Traversal Is Needed
 
-Nếu mục tiêu chỉ là gọi `handle` cho từng khách hàng, enhanced for trên `Iterable` đã đủ. Chuyển sang `List` rồi lập tức duyệt có thể thêm cấp phát mà không cung cấp khả năng cần thiết nào.
+If the goal is solely to call `handle` for each customer, an enhanced for loop over `Iterable` is sufficient. Converting to a `List` only to immediately iterate over it can add allocations without providing any needed capability.
 
-Ngược lại, nếu thuật toán cần truy cập ngẫu nhiên nhiều lần, hãy chọn hoặc tạo một cấu trúc phù hợp thay vì liên tục duyệt lại nguồn. Đừng che một yêu cầu thuật toán bằng một kiểu API quá hẹp.
+Conversely, if an algorithm needs random access multiple times, choose or build an appropriate structure instead of repeatedly re-traversing the source. Do not hide an algorithmic requirement behind an overly narrow API type.
 
-## 11. Kết quả rỗng, thứ tự và phần tử thiếu
+## 11. Empty Results, Ordering, and Missing Elements
 
-### 11.1. Không có bản ghi không đồng nghĩa null container
+### 11.1. No Records Does Not Mean a Null Container
 
-Với phương thức trả tập hợp hoặc nguồn kết quả nhiều phần tử được Spring Data hỗ trợ, hợp đồng dùng kết quả rỗng để biểu đạt không tìm thấy dữ liệu, thay vì buộc người gọi xử lý một container `null`.
+For methods returning collections or multi-element result sources supported by Spring Data, the contract uses an empty result to express that no data was found, rather than forcing callers to handle a `null` container.
 
-Ví dụ:
+Example:
 
 ```java
 List<Customer> customers = repository.findByCityOrderByIdAsc("Unknown City");
@@ -454,129 +454,129 @@ if (customers.isEmpty()) {
 }
 ```
 
-Với nguồn `Iterable` rỗng, vòng enhanced for chạy không lần nào. Với một iterator rỗng, `hasNext()` trả `false`.
+With an empty `Iterable` source, the enhanced for loop executes zero times. With an empty iterator, `hasNext()` returns `false`.
 
-Một implementation tùy chỉnh vẫn phải tuân thủ hợp đồng đã chọn. Nếu tự viết fragment rồi trả `null` ở nhánh không có dữ liệu, lỗi ấy không được sửa bằng việc người gọi bổ sung kiểm tra `null` ở khắp nơi.
+A custom implementation must still honor the chosen contract. If you write a custom fragment and return `null` in the no-data branch, that bug is not fixed by callers adding `null` checks everywhere.
 
-### 11.2. Container rỗng khác phần tử rỗng
+### 11.2. Empty Container vs. Empty Elements
 
-Danh sách không có phần tử khác với danh sách có phần tử chứa trường `null`. Projection scalar cũng có thể có ngữ nghĩa `null` riêng tùy truy vấn.
+A list with zero elements is different from a list containing elements with `null` fields. Scalar projections can also have their own `null` semantics depending on the query.
 
-Không nên suy ra rằng một container không `null` sẽ làm mọi thuộc tính của mỗi phần tử đều có giá trị. Những bảo đảm đó thuộc mô hình dữ liệu và hợp đồng query.
+Do not infer that a non-`null` container ensures every property of every element has a value. Those guarantees belong to the data model and query contract.
 
-### 11.3. Không ghép kết quả bằng vị trí nếu hợp đồng không hứa vị trí
+### 11.3. Do Not Pair Results by Position If the Contract Does Not Promise Position
 
-Giả sử đầu vào có id `[20, 10, 99]`, trong đó 99 không tồn tại. `findAllById` có thể trả hai entity hiện có với thứ tự khác đầu vào.
+Suppose the input has ids `[20, 10, 99]`, where 99 does not exist. `findAllById` may return the two existing entities in an order different from the input.
 
-Nếu cần phản hồi theo đúng thứ tự yêu cầu, có thể xây ánh xạ id sang entity rồi duyệt lại danh sách id ban đầu. Cần quyết định rõ cách xử lý id không tồn tại và id xuất hiện nhiều lần.
+If the response must match the exact requested order, you can build a map from id to entity and then iterate over the original id list again. Decide explicitly how to handle nonexistent ids and duplicate ids in the input.
 
-Một `List` có chỉ số vẫn không đủ để bảo đảm phép ghép theo vị trí là đúng. Cần một hợp đồng về quan hệ giữa đầu vào và đầu ra.
+An indexed `List` is still insufficient to guarantee positional pairing is correct. You need a contract governing the relationship between input and output.
 
-## 12. Dữ liệu lớn: giới hạn truy vấn thay vì chỉ đổi interface
+## 12. Large Data: Bound the Query Instead of Just Changing the Interface
 
-Một phương thức `findAll()` trả `Iterable` vẫn có thể nạp lượng dữ liệu rất lớn. Một phương thức trả `List` có giới hạn rõ lại có thể phù hợp hơn cho tác vụ có bộ nhớ hữu hạn.
+A `findAll()` method returning `Iterable` can still load a very large volume of data. A method returning `List` with an explicit limit can be more suitable for a task with bounded memory.
 
-Trong mô-đun hỗ trợ truy vấn collection có `Pageable`, có thể diễn đạt:
+In modules supporting collection queries with `Pageable`, you can express:
 
 ```java
 List<Customer> findByActiveTrue(Pageable pageable);
 ```
 
-Và gọi:
+And call:
 
 ```java
 Pageable request = PageRequest.of(0, 100, Sort.by("id"));
 List<Customer> batch = repository.findByActiveTrue(request);
 ```
 
-Các kiểu `Pageable`, `PageRequest` và `Sort` thuộc `org.springframework.data.domain`. Chữ ký trả `List` cung cấp nội dung được yêu cầu; nó không tự bổ sung tổng số phần tử hoặc số trang như hợp đồng `Page`.
+`Pageable`, `PageRequest`, and `Sort` belong to `org.springframework.data.domain`. A signature returning `List` provides the requested content; it does not automatically add total element count or page count like the `Page` contract does.
 
-Ví dụ cần cơ chế áp dụng `Pageable` của mô-đun. Với fragment tự viết, implementation phải thực sự sử dụng giới hạn và sort, không được chỉ thêm tham số vào chữ ký rồi bỏ qua.
+The example requires the module's mechanism for applying `Pageable`. With a custom fragment, the implementation must actually apply the limit and sort, rather than merely adding the parameter to the signature and ignoring it.
 
-Nếu cần đi qua nhiều lô, phải có chiến lược tiến đến lô tiếp theo. Gọi lặp mãi cùng yêu cầu trang đầu hoặc cùng query `Top` chỉ đọc lại cùng vùng dữ liệu. Khi có ghi đồng thời, phân trang offset cũng có thể chịu ảnh hưởng bởi dữ liệu thay đổi.
+If multiple batches must be traversed, there must be a strategy to advance to the next batch. Repeatedly calling the same first-page request or the same `Top` query only re-reads the same data region. Under concurrent writes, offset pagination can also be affected by shifting data.
 
-Tùy kho dữ liệu, có thể cân nhắc scrolling, keyset hoặc cursor được hỗ trợ. Những lựa chọn này thay đổi cách truy xuất; riêng việc đổi `List` sang `Iterator` không thực hiện được chúng.
+Depending on the data store, supported scrolling, keyset, or cursor approaches can be considered. These options change how data is retrieved; simply changing `List` to `Iterator` does not achieve them.
 
-Trước khi dùng một kiểu kết quả hẹp hơn để tối ưu, hãy đo hoặc xác định:
+Before using a narrower return type to optimize, measure or determine:
 
-- Số phần tử được đọc trước khi repository trả về.
-- Số truy vấn, gồm cả truy vấn quan hệ phát sinh trong lúc xử lý.
-- Bộ nhớ đỉnh và kích thước lô.
-- Thời gian giữ transaction, kết nối hoặc cursor.
-- Hành vi khi dừng sớm hoặc khi có exception.
+- The number of elements read before the repository returns.
+- The number of queries, including relationship queries triggered during processing.
+- Peak memory and batch size.
+- Hold duration of transactions, connections, or cursors.
+- Behavior on early termination or when an exception occurs.
 
-## 13. Chọn kiểu kết quả theo nhu cầu sử dụng
+## 13. Choosing a Return Type Based on Usage Needs
 
-| Nhu cầu | Kiểu hoặc hướng tiếp cận nên xem xét | Điều không được mặc định |
+| Need | Type or approach to consider | What must not be assumed |
 | --- | --- | --- |
-| Chỉ cần duyệt, chấp nhận hợp đồng tối thiểu | `Iterable<T>` khi mô-đun hỗ trợ | Dữ liệu được đọc lười |
-| Cần kích thước và thao tác collection | `Collection<T>` | Có thứ tự nghiệp vụ hoặc tự loại trùng |
-| Cần vị trí, thứ tự kết quả và tiện ích list | `List<T>` | Có `OrderBy`, mutable hoặc runtime là `ArrayList` |
-| Cần quản lý vị trí trong một lượt duyệt | `Iterator<T>` từ nguồn phù hợp | Duyệt lại được hoặc có cursor thật |
-| Cần kết quả có giới hạn | Query có limit, `Pageable` hoặc cơ chế tương ứng | Container tự áp dụng giới hạn |
-| Cần thông tin còn trang tiếp theo | `Slice` hoặc hợp đồng tương ứng được hỗ trợ | `List` đủ kích thước là chắc chắn còn dữ liệu |
-| Cần tổng số phần tử hoặc số trang | `Page` và cơ chế đếm đúng | `Collection.size()` là tổng của toàn bộ query |
-| Cần xử lý dữ liệu liên tục từ server | API streaming/cursor của mô-đun | `Iterator` thông thường diễn đạt đủ vòng đời |
+| Only need traversal, accept minimal contract | `Iterable<T>` when supported by the module | Data is read lazily |
+| Need size and collection operations | `Collection<T>` | Business ordering or automatic deduplication |
+| Need positions, result ordering, and list utilities | `List<T>` | Having `OrderBy`, mutability, or `ArrayList` at runtime |
+| Need to manage position within one traversal | `Iterator<T>` from an appropriate source | Re-traversable or backed by a true cursor |
+| Need bounded results | Query with limit, `Pageable`, or equivalent mechanism | The container applies the limit on its own |
+| Need information on whether a next page exists | `Slice` or an equivalent supported contract | A full-sized `List` guarantees more data remains |
+| Need total element count or total pages | `Page` and a proper count mechanism | `Collection.size()` is the total for the entire query |
+| Need continuous data processing from the server | Module's streaming/cursor API | A plain `Iterator` fully expresses the lifecycle |
 
-Nên chọn kiểu phù hợp với cách người gọi được phép sử dụng dữ liệu. Đồng thời ghi rõ những bảo đảm ngoài hệ thống kiểu, như thứ tự, giới hạn, khả năng duyệt lại và trách nhiệm đóng tài nguyên nếu có.
+Choose a type that matches how callers are permitted to use the data. Also document guarantees outside the type system, such as ordering, limits, re-traversability, and resource-closing responsibilities if applicable.
 
-Không cần chọn interface hẹp nhất bằng mọi giá. Nếu người dùng hợp đồng cần một danh sách có thứ tự và truy cập theo vị trí, `List` là thông tin hữu ích. Nếu chỉ cần duyệt, `Iterable` có thể giúp giảm phụ thuộc vào cấu trúc container nhưng không hứa một tối ưu thực thi cụ thể.
+You do not need to pick the narrowest interface at all costs. If contract users need an ordered list and positional access, `List` conveys useful information. If only traversal is needed, `Iterable` can reduce coupling to a container structure without promising a specific execution optimization.
 
-## 14. Kiểm chứng hợp đồng trong dự án thực tế
+## 14. Verifying Contracts in Real Projects
 
-Khi thêm hoặc đổi kiểu kết quả repository, có thể dùng các nhóm kiểm chứng sau:
+When adding or changing a repository return type, the following verification groups can be used:
 
-| Điều cần bảo vệ | Ca kiểm chứng có ý nghĩa |
+| Aspect to protect | Meaningful verification case |
 | --- | --- |
-| Không có dữ liệu | Nhận kết quả rỗng, không phải container `null` |
-| Một hoặc nhiều phần tử | Không mất phần tử và không đổi điều kiện lọc |
-| Thứ tự được cam kết | Query có sort rõ; các giá trị bằng nhau có khóa phụ thích hợp |
-| Không hứa thứ tự | So sánh tập định danh thay vì khóa vào thứ tự tình cờ |
-| Vị trí iterator | Đọc một phần rồi `forEachRemaining` chỉ xử lý phần còn lại |
-| Phần tử thiếu | Không ghép `findAllById` với id đầu vào theo vị trí |
-| Giới hạn query | Lượng dữ liệu được lấy phù hợp giới hạn, không chỉ cắt sau khi nạp hết |
-| Tài nguyên sống | Dừng sớm và exception vẫn đi qua đường đóng đúng hợp đồng |
-| Ánh xạ và lazy loading | Dữ liệu cần dùng còn truy cập được trong phạm vi đã thiết kế |
-| Tính di động | Mã không ép kiểu theo lớp collection runtime tình cờ |
+| No data | Receives an empty result, not a `null` container |
+| One or multiple elements | No elements dropped and filter conditions unchanged |
+| Guaranteed ordering | Query has explicit sort; ties have an appropriate secondary key |
+| No ordering promised | Compare sets of identifiers rather than locking onto accidental order |
+| Iterator position | Partial read followed by `forEachRemaining` processes only the remainder |
+| Missing elements | Do not pair `findAllById` with input ids by position |
+| Query limit | Fetched data volume matches the limit, not just truncated after loading everything |
+| Live resources | Early stop and exceptions still go through the contract's closing path |
+| Mapping and lazy loading | Required data remains accessible within the designed scope |
+| Portability | Code does not cast to an accidental runtime collection class |
 
-Với phần xử lý thuần Java, một danh sách mẫu có thể kiểm chứng thuật toán. Với giới hạn query, streaming, mapping hoặc tài nguyên, cần kiểm chứng tích hợp phù hợp mô-đun và kho dữ liệu.
+For pure Java processing, a sample list can verify the algorithm. For query limits, streaming, mapping, or resources, integration verification matching the module and data store is required.
 
-Một mock repository trả `ArrayList` không chứng minh repository thật cũng trả `ArrayList`, cũng không chứng minh dữ liệu thật được đọc theo từng lô. Hãy kiểm chứng đúng đặc tính mà quyết định thiết kế đang dựa vào.
+A mock repository returning `ArrayList` does not prove the real repository also returns `ArrayList`, nor does it prove real data is read in batches. Verify the exact property on which your design decision depends.
 
-## 15. Tình huống tự đánh giá
+## 15. Self-Assessment Scenarios
 
-### A. Đổi List sang Iterable để giảm bộ nhớ
+### A. Changing List to Iterable to Reduce Memory
 
-Một phương thức query nạp toàn bộ khách hàng. Nhóm đổi chữ ký từ `List<Customer>` sang `Iterable<Customer>` và cho rằng đã có streaming.
+A query method loads all customers. The team changes the signature from `List<Customer>` to `Iterable<Customer>` and assumes they now have streaming.
 
-Hãy giải thích vì sao kết luận đó chưa có cơ sở. Xác định thông tin cần quan sát và những cơ chế truy xuất dữ liệu thực sự có thể thay đổi bộ nhớ sử dụng.
+Explain why that conclusion is unfounded. Identify what information needs to be observed and which data retrieval mechanisms can actually change memory usage.
 
-### B. List nhưng kết quả đổi thứ tự
+### B. List Whose Result Order Changes
 
-Giao diện lấy `get(0)` làm khách hàng mới nhất, trong khi query trả `List<Customer>` không có sort.
+The UI takes `get(0)` as the latest customer, while the query returns an unsorted `List<Customer>`.
 
-Phân biệt thứ tự nội tại của một list đã nhận với thứ tự nghiệp vụ được cam kết. Nêu thay đổi cần có ở query và trường hợp cần khóa phụ.
+Distinguish the intrinsic index order of a received list from a guaranteed business order. State the change needed in the query and when a secondary key is required.
 
-### C. Dùng lại iterator sau khi đếm
+### C. Reusing an Iterator After Counting
 
-Một đoạn mã đọc hết iterator để tính số phần tử, rồi truyền chính iterator đó cho bộ xuất báo cáo. Báo cáo không có dòng nào.
+A piece of code reads an iterator to the end to count elements, then passes that same iterator to a report exporter. The report has zero rows.
 
-Giải thích trạng thái iterator, đề xuất hợp đồng nguồn hoặc container phù hợp và nêu chi phí của việc materialize dữ liệu nếu chọn cách đó.
+Explain the iterator's state, propose an appropriate source or container contract, and note the cost of materializing data if that route is chosen.
 
-### D. Xóa khỏi collection kết quả
+### D. Removing from a Result Collection
 
-Người viết gọi `customers.remove(customer)` trên một collection kết quả rồi chờ bản ghi bị xóa khỏi database.
+An author calls `customers.remove(customer)` on a result collection and expects the record to be deleted from the database.
 
-Phân biệt container, entity được quản lý và thao tác ghi repository. Xác định API và ranh giới transaction cần dùng nếu ý định thực sự là xóa dữ liệu.
+Distinguish the container, managed entities, and repository write operations. Identify the API and transaction boundaries needed if the true intent is deleting data.
 
-### E. Ghép findAllById theo vị trí
+### E. Pairing findAllById by Position
 
-Đầu vào có ba id, một id không tồn tại. Chương trình ghép phần tử kết quả thứ hai với id đầu vào thứ hai và cập nhật dữ liệu sai người.
+The input has three ids, one of which does not exist. The program pairs the second result element with the second input id and updates the wrong person's data.
 
-Chỉ ra giả định không được hợp đồng bảo đảm. Đề xuất cách ghép theo định danh, giữ thứ tự đầu vào và xử lý trường hợp thiếu.
+Point out the assumption not guaranteed by the contract. Propose a way to match by identifier, preserve input order, and handle missing cases.
 
-### F. Trả cursor sau khi service kết thúc
+### F. Returning a Cursor After a Service Ends
 
-Một implementation tùy chỉnh mở nguồn dữ liệu sống rồi trả nó dưới kiểu `Iterator<Customer>`. Service kết thúc transaction trước khi phía gọi bắt đầu duyệt.
+A custom implementation opens a live data source and returns it as `Iterator<Customer>`. The service ends the transaction before the caller begins iterating.
 
-Nêu các câu hỏi về vòng đời và quyền sở hữu tài nguyên. Đề xuất một hợp đồng rõ hơn hoặc một cách trả dữ liệu có giới hạn không phụ thuộc vào nguồn đã đóng.
+List the questions regarding lifecycle and resource ownership. Propose a clearer contract or a bounded way of returning data that does not depend on a closed source.

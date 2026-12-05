@@ -1,29 +1,29 @@
-# Metric xuất hiện nhiều lần do instrument trùng
+# Metric Appears Multiple Times Due to Duplicate Instrumentation
 
-## 1. Bối cảnh và mục tiêu chẩn đoán
+## 1. Context and Diagnostic Objective
 
-Ứng dụng Spring Boot sử dụng **Spring Modulith** để biểu diễn các application module, công bố ranh giới tương tác và quan sát hành vi chạy thực tế. Một nhóm phát triển bổ sung Actuator, Micrometer metrics, tracing, module entry spans và đo lường sự kiện nghiệp vụ. Sau khi triển khai, dashboard ghi nhận **hai lần phát sự kiện** cho mỗi đơn hàng được tạo, hoặc timer báo số lượt xử lý gấp đôi số request thực tế.
+A Spring Boot application uses **Spring Modulith** to represent application modules, expose interaction boundaries, and observe runtime behavior. A team adds Actuator, Micrometer metrics, tracing, module entry spans, and business event measurements. After deployment, the dashboard records **two event publications** per created order, or a timer reports twice as many executions as actual requests.
 
-Đây là tình huống của chương **Chẩn đoán lỗi** trong học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Phạm vi học phần là sinh tài liệu/module graph, quan sát Actuator, event metrics, tracing và context propagation. Bài này đi sâu vào vấn đề: **metric xuất hiện nhiều lần do gắn instrument trùng**, và cách tìm nguồn đếm trùng trước khi sửa kiến trúc hoặc cấu hình monitoring.
+This scenario belongs to the **Troubleshooting** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** course module. The module scope covers documentation/module graph generation, Actuator inspection, event metrics, tracing, and context propagation. This lesson dives into **metrics appearing multiple times due to duplicate instrumentation**, and how to locate the source of double counting before editing architecture or monitoring configs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **meter**, **time series**, **observation**, **span** và một **lần thực thi nghiệp vụ**.
-- Phân biệt **một meter bị increment hai lần trong ứng dụng** với **một metric bị scrape hai lần** hoặc **các series hợp lệ khác nhau về tag**.
-- Kiểm tra đúng vị trí phát sinh số liệu bằng `MeterRegistry`, `/actuator/metrics`, `/actuator/prometheus`, PromQL và trace/log.
-- Tìm các chồng chéo như Spring Boot auto instrumentation + `@Observed`, Spring Modulith event metrics + counter tự viết, nhiều aspect/handler, hoặc duplicate scrape targets.
-- Chọn một nguồn instrument làm chủ cho mỗi phép đo và viết kiểm thử để ngăn số liệu bị đếm trùng sau khi nâng cấp.
+- Distinguish **meter**, **time series**, **observation**, **span**, and a **business execution**.
+- Distinguish **a single meter incremented twice in the app** from **a metric scraped twice** or **valid series differing by tags**.
+- Inspect exact metric emission points via `MeterRegistry`, `/actuator/metrics`, `/actuator/prometheus`, PromQL, and traces/logs.
+- Spot overlaps such as Spring Boot auto-instrumentation + `@Observed`, Spring Modulith event metrics + custom counters, multiple aspects/handlers, or duplicate scrape targets.
+- Choose a single authoritative instrumentation owner per measurement and write tests to prevent double counting after upgrades.
 
-> **Nguyên tắc:** trước khi xóa một instrumentation, phải xác định metric đó đo *lượt phát*, *lượt nhận*, *lượt xử lý*, *lượt thử lại* hay *request HTTP*. Hai metric có tên gần giống nhau không mặc nhiên là cùng một dữ liệu nghiệp vụ.
+> **Principle:** before deleting an instrumentation, determine whether the metric measures *publications*, *deliveries*, *executions*, *retries*, or *HTTP requests*. Two metrics with similar names do not automatically represent the same business data.
 
-## 2. Mô hình sự cố: một hành vi nhưng nhiều điểm instrument
+## 2. Fault Model: One Behavior, Multiple Instrumentation Points
 
-Giả sử hai application module:
+Assume two application modules:
 
-- `orders` phát `OrderCompleted` sau khi xác nhận đơn hàng.
-- `billing` nhận sự kiện qua `@ApplicationModuleListener` để tạo bản chiếu lập hóa đơn.
+- `orders` publishes `OrderCompleted` after confirming an order.
+- `billing` consumes the event via `@ApplicationModuleListener` to generate an invoice projection.
 
-Luồng thành công có thể tạo nhiều tín hiệu quan sát hợp lệ:
+A successful flow can produce several valid observability signals:
 
 ```mermaid
 flowchart TD
@@ -37,46 +37,46 @@ flowchart TD
     L --> S[Spring Modulith module-entry span]
     L --> B[billing.handle Timer/Observation]
 
-    P -. Counter custom trùng ngữ nghĩa .-> D[Custom event counter]
-    L -. @Observed cùng phạm vi .-> N[Annotated observation]
+    P -. Custom counter with duplicate semantics .-> D[Custom event counter]
+    L -. @Observed with identical scope .-> N[Annotated observation]
 ```
 
-`A`, `M`, `S` và `B` có thể cùng tồn tại hợp lệ vì quan sát **những thao tác khác nhau**. Nhưng nếu `C` và `D` cùng ghi số “event đã phát” vào **cùng một metric identity** thì một lần phát có thể khiến counter tăng hai đơn vị. Tương tự, nếu `B` và `N` cùng tạo observation cho **chính một phạm vi** và cùng tên/tag, số lần quan sát có thể tăng hai.
+`A`, `M`, `S`, and `B` can validly coexist because they observe **different operations**. However, if both `C` and `D` record "events published" to the **same metric identity**, one publication can increment the counter by two. Likewise, if `B` and `N` both create an observation for the **exact same scope** with the same name/tags, the observation count can double.
 
-Trong các ứng dụng thực tế, việc “metric bị nhân đôi” có thể xuất hiện do cấu hình backend, cách biểu diễn histogram/timer hoặc retry nghiệp vụ chứ không phải do trùng mã instrument.
+In real applications, "doubled metrics" can also stem from backend configuration, histogram/timer representation, or business retries rather than duplicate instrumentation code.
 
-### 2.1. Năm dạng “trùng” cần phân biệt
+### 2.1. Five Kinds of "Duplication" to Distinguish
 
-| Dạng | Hiện tượng | Bản chất |
+| Kind | Symptom | Underlying Cause |
 |---|---|---|
-| **Đếm trùng trong cùng một meter** | Một event thật làm counter tăng 2 thay vì 1 | Hai đường gọi `increment()`/record cùng meter identity |
-| **Hai meter/series khác tag** | Cùng tên metric có hai bộ tag khác nhau | Có thể là phân nhóm hợp lệ hoặc instrument thêm tag không nhất quán |
-| **Hai observation/span bao cùng công việc** | Một method sinh hai span gần giống nhau | Aspect/annotation và auto instrumentation cùng quan sát method |
-| **Thu thập trùng** | Một exporter được scrape bởi hai job/target hoặc gửi tới hai tuyến thu nhận | Metric nguồn đúng, hệ thống thu thập/aggregate trùng |
-| **Thực thi lặp thật** | Listener chạy 2 lần, cả hai được đo | Do retry/resubmit, hai listener hoặc publish hai lần; metric có thể hoàn toàn đúng |
+| **Double counting in the same meter** | One real event increments the counter by 2 instead of 1 | Two code paths calling `increment()`/recording on the same meter identity |
+| **Two meters/series with different tags** | Same metric name appears with two different tag sets | May be valid grouping or inconsistent tag instrumentation |
+| **Two observations/spans wrapping the same work** | One method produces two nearly identical spans | Aspect/annotation and auto-instrumentation both observe the method |
+| **Duplicate collection** | One exporter is scraped by two jobs/targets or sent via two ingestion paths | Source metric is accurate; collection/aggregation layer duplicates it |
+| **Actual repeated execution** | Listener runs twice and both runs are measured | Retries/resubmission, two listeners, or double publication; metrics may be completely accurate |
 
-Đặt giả thuyết đúng sẽ giúp tránh “sửa metric” trong khi lỗi thực sự nằm ở việc phát sự kiện hai lần hoặc ngược lại.
+Forming the right hypothesis avoids "fixing metrics" when the real bug is publishing an event twice, or vice versa.
 
-## 3. Từ Observation đến Meter và time series
+## 3. From Observation to Meter and Time Series
 
-### 3.1. Một observation có thể sinh nhiều tín hiệu
+### 3.1. One Observation Can Emit Multiple Signals
 
-Micrometer Observation là API quan sát một hoạt động. `ObservationRegistry` điều phối `ObservationHandler` để sinh metric, span và các tín hiệu khác:
+Micrometer Observation is an API for observing an activity. `ObservationRegistry` coordinates `ObservationHandler` instances to produce metrics, spans, and other signals:
 
 ```mermaid
 flowchart LR
-    C[Code gọi Observation.start/stop] --> R[ObservationRegistry]
+    C[Code calls Observation.start/stop] --> R[ObservationRegistry]
     R --> MH[Meter ObservationHandler]
     R --> TH[Tracing ObservationHandler]
     MH --> T[Timer/Counter]
     TH --> S[Tracing Span]
     T --> PR[MeterRegistry]
-    PR --> EX[Prometheus/OTLP/khác]
+    PR --> EX[Prometheus/OTLP/other]
 ```
 
-Spring Boot Actuator có thể đăng ký `DefaultMeterObservationHandler` để biến một Observation đã hoàn tất thành Timer. Tracing bridge giúp tạo span cho cùng observation. Điều này **không phải** tự nó là “đo trùng”: một observation được chuyển thành metric **và** span là điều bình thường.
+Spring Boot Actuator can register `DefaultMeterObservationHandler` to convert a completed Observation into a Timer. A tracing bridge creates spans for the same observation. This is **not** "double measurement": converting a single observation into both a metric **and** a span is normal.
 
-Ví dụ:
+Example:
 
 ```java
 Observation.createNotStarted("billing.invoice.generate", observationRegistry)
@@ -84,73 +84,73 @@ Observation.createNotStarted("billing.invoice.generate", observationRegistry)
     .observe(() -> generateInvoice());
 ```
 
-Với handler đo metric, một lượt hoàn tất thường ghi **một phép đo thời gian** vào Timer `billing.invoice.generate`. Nếu một đoạn mã khác còn gọi `Timer.record(...)` cho **cùng thao tác** và **cùng tên/tag**, timer có thể tăng `count` thêm một lần nữa.
+With the meter handler, one completion typically records **one timing measurement** into Timer `billing.invoice.generate`. If another piece of code also calls `Timer.record(...)` for the **same operation** and **same name/tags**, the timer's `count` can increment once more.
 
-**Khác biệt quan trọng:** Timer tự có số lần đo (`count`) bên cạnh tổng thời gian (`totalTime`). Không cần tạo một Counter nữa chỉ để đếm lại số lượt Timer đã ghi.
+**Key distinction:** a Timer already tracks execution count (`count`) alongside total duration (`totalTime`). There is no need to create another Counter just to recount what the Timer already records.
 
-### 3.2. Meter identity không phải chỉ là tên
+### 3.2. Meter Identity Is Not Just the Name
 
-Trong Micrometer, một meter được xác định bởi thông tin định danh, quan trọng nhất là **name** và **tags**; trong một registry, phép đăng ký trùng định danh thường trả về meter đã có thay vì sinh ra hai meter độc lập.
+In Micrometer, a meter is uniquely identified by its identity metadata, primarily **name** and **tags**; within a registry, registering an identical identity usually returns the existing meter rather than creating two independent meters.
 
-Ví dụ:
+Example:
 
 ```text
 invoice.process{module="billing", outcome="success"}  count=10
 invoice.process{module="billing", outcome="error"}    count=2
 ```
 
-Đây là **hai time series hợp lệ**, khác tag `outcome`. Khi lọc chỉ theo tên `invoice.process`, Actuator có thể tổng hợp số đo từ nhiều meter. Do đó thấy một tên metric ứng với nhiều series **không chứng minh lỗi**.
+These are **two valid time series**, distinguished by the `outcome` tag. When querying only by the name `invoice.process`, Actuator may aggregate measurements across multiple meters. Thus, seeing multiple series under one metric name **does not prove a bug**.
 
-Nếu một ứng dụng gọi hai lần `registry.counter("orders.events", "type", "OrderCompleted").increment()` cho cùng một event, cả hai lời gọi thường tác động **cùng meter**. Khi đó tra danh sách meter vẫn có thể chỉ thấy một meter, nhưng giá trị đã bị đếm 2.
+If an app calls `registry.counter("orders.events", "type", "OrderCompleted").increment()` twice for one event, both calls typically mutate **the same meter**. Listing meters still shows only one meter, yet its value is counted as 2.
 
-### 3.3. Dữ liệu Prometheus có các suffix kỹ thuật
+### 3.3. Prometheus Data Has Technical Suffixes
 
-Một Timer được xuất sang Prometheus có thể xuất hiện với các series như:
+A Timer exported to Prometheus can appear as series such as:
 
 ```text
 billing_invoice_generate_seconds_count
 billing_invoice_generate_seconds_sum
 billing_invoice_generate_seconds_max
-billing_invoice_generate_seconds_bucket   # nếu đã bật histogram phù hợp
+billing_invoice_generate_seconds_bucket   # if appropriate histogram is enabled
 ```
 
-Những suffix này đại diện cho các thống kê của **một phép đo thời gian**, không phải bốn lần instrument. Một Counter mang tên Micrometer `module.events.published` có thể hiển thị theo quy ước Prometheus như `module_events_published_total`. Tên và tập label cụ thể phụ thuộc exporter, phiên bản và naming convention; hãy đối chiếu output thực tế.
+These suffixes represent statistics of **one timing measurement**, not four separate instrumentations. A Counter named `module.events.published` in Micrometer may appear under Prometheus conventions as `module_events_published_total`. Exact names and label sets depend on the exporter, version, and naming convention; verify against actual output.
 
-Trong dashboard, không cộng `_count` với `_bucket` hoặc ghép tổng series của timer và counter để suy ra số event. `_bucket` là các bộ đếm tích lũy theo ngưỡng, không phải các lần gọi độc lập.
+On dashboards, do not add `_count` to `_bucket` or sum timer and counter series to infer event counts. `_bucket` values are cumulative threshold counters, not independent invocations.
 
-## 4. Spring Modulith có metric nào sẵn?
+## 4. Which Metrics Does Spring Modulith Provide Out of the Box?
 
-Spring Modulith cung cấp observability để xem ranh giới module, module entry spans và thống kê sự kiện. Tùy cấu hình dự án, thường dùng `spring-modulith-starter-insight` hoặc `spring-modulith-observability-core` kết hợp hạ tầng Spring Boot Actuator, Micrometer và exporter.
+Spring Modulith provides observability for module boundaries, module entry spans, and event statistics. Depending on project configuration, this typically uses `spring-modulith-starter-insight` or `spring-modulith-observability-core` alongside Spring Boot Actuator, Micrometer, and an exporter.
 
-Tài liệu Spring Modulith mô tả **hai dạng counter về domain event đã phát**:
+Spring Modulith documentation describes **two counters for published domain events**:
 
-| Meter name ở Micrometer | Ý nghĩa | Tags đáng chú ý |
+| Micrometer Meter Name | Meaning | Notable Tags |
 |---|---|---|
-| `module.events.published` | Tổng lượt domain event được phát theo nguồn | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Counter chuyên biệt theo module và loại event | `module.identifier`, `module.name`; có thể bổ sung tags có kiểm soát |
+| `module.events.published` | Total published domain events by source | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Dedicated counter per module and event type | `module.identifier`, `module.name`; extensible with controlled tags |
 
-Hai loại counter được Spring Modulith chủ đích cung cấp để xem một sự kiện ở **hai mức tổng hợp**. Chúng **không** đại diện cho hai lần phát cùng event. Đừng cộng tổng của hai nhóm này rồi kết luận số event tăng gấp đôi.
+Spring Modulith intentionally provides both counter forms to view an event at **two aggregation levels**. They do **not** represent two publications of the same event. Do not sum both groups together and conclude event counts doubled.
 
-Ngoài metrics, Modulith có thể tạo **module entry spans** cho tương tác đi qua module API hoặc event listener. Span cho biết method nào được chạy, với các thuộc tính như `module.identifier`, `module.invocation-type` và `module.method`. Span này **không tự xác nhận** rằng event publication đã được ghi nhận hoàn tất trong registry.
+Besides metrics, Modulith can emit **module entry spans** for interactions crossing module APIs or event listeners. Spans indicate which method ran, with attributes like `module.identifier`, `module.invocation-type`, and `module.method`. That span **does not by itself confirm** that event publication completed in the registry.
 
-Trong hệ thống có event publication registry, các bản ghi trạng thái như `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED` (trên Spring Modulith 2.x phù hợp) giúp quan sát vòng đời từng listener. Registry là nguồn dữ liệu khác với **counter đếm event được phát**.
+In systems using the event publication registry, status records such as `PUBLISHED`, `PROCESSING`, `FAILED`, `COMPLETED` (in applicable Spring Modulith 2.x releases) expose individual listener lifecycles. The registry is a separate data source from **published-event counters**.
 
-### 4.1. Đừng nhầm “thêm dependency” với “đăng ký instrument hai lần”
+### 4.1. Do Not Confuse "Adding a Dependency" with "Double-Registering Instrumentation"
 
-Nếu `spring-modulith-starter-insight` đã kéo theo thư viện observability, việc khai báo thêm cùng artifact qua dependency manager **thường chỉ tạo một bản thư viện** trên classpath. Điều đó tự nó chưa chứng minh aspect hoặc handler chạy hai lần.
+If `spring-modulith-starter-insight` already brings in the observability library, declaring the same artifact explicitly via the dependency manager **normally puts only one copy** on the classpath. That alone does not prove an aspect or handler runs twice.
 
-Chỉ kết luận trùng instrumentation khi có bằng chứng như:
+Conclude duplicate instrumentation only with evidence such as:
 
-- Hai bean/aspect/`ObservationHandler` thực sự cùng ghi đo lường vào một `MeterRegistry`.
-- Một class tự gọi counter cùng ngữ nghĩa với counter auto.
-- Một method được auto instrument lại còn bật annotation quan sát hoặc aspect tùy biến đo cùng thao tác.
-- Một cấu hình telemetry/exporter/scrape ghi số liệu giống nhau vào cùng nơi nhận.
+- Two beans/aspects/`ObservationHandler`s actually write measurements to a `MeterRegistry`.
+- A class manually increments a counter with the same semantics as an automatic counter.
+- An auto-instrumented method also has an observation annotation or custom aspect measuring the same operation.
+- A telemetry/exporter/scrape setup sends identical metrics into the same ingestion sink.
 
-Cần kiểm tra **đối tượng runtime** và kết quả đếm cho một ca kiểm soát, không chỉ nhìn tên dependency.
+Inspect **runtime instances** and counts for a controlled test case rather than guessing from dependency names alone.
 
-## 5. Tình huống 1: Spring Modulith counter và counter tự viết
+## 5. Scenario 1: Spring Modulith Counter and Custom Counter
 
-Giả sử `orders` phát `OrderCompleted`. Spring Modulith đã theo dõi `module.events.published`, nhưng nhóm phát triển thêm một listener phụ chỉ để tăng chính metric tổng này.
+Suppose `orders` publishes `OrderCompleted`. Spring Modulith already tracks `module.events.published`, yet the team adds an auxiliary listener solely to increment that same aggregate metric.
 
 ```java
 @Component
@@ -174,48 +174,48 @@ class RedundantOrderEventCounter {
 }
 ```
 
-Nếu tags khớp chính xác với meter đã có, counter auto và counter tùy biến có thể tăng vào **cùng một series**. Nếu tags không khớp, chúng tạo **hai series khác nhau**, nhưng đều tuyên bố đo “event đã phát”, gây sai khi aggregate. Tên `module.name` và tags trong ví dụ chỉ mang tính minh họa, phải xem giá trị thực do Spring Modulith xuất ra.
+If the tags match the existing meter exactly, the automatic counter and custom counter increment **the same series**. If tags differ, they create **two distinct series** both claiming to measure "published events", corrupting aggregations. The `module.name` and tags in the example are illustrative; inspect the actual values emitted by Spring Modulith.
 
-**Cách sửa:** bỏ `RedundantOrderEventCounter` nếu chỉ muốn đếm domain event đã phát. Dùng counter Spring Modulith làm nguồn mặc định. Nếu muốn theo dõi số event **xử lý thành công**, hãy định nghĩa metric riêng với ngữ nghĩa khác, ví dụ:
+**Fix:** remove `RedundantOrderEventCounter` if you only want to count published domain events. Use Spring Modulith's counter as the default source. If you want to track **successfully handled** events, define a dedicated metric with distinct semantics, for example:
 
 ```text
 billing.order.completed.handled{outcome="success"}
 billing.order.completed.handled{outcome="error"}
 ```
 
-Không được lấy counter `module.events.published` làm số listener hoàn tất. Một event có thể có nhiều listener, retry, hoặc bị từ chối do lỗi.
+Never treat `module.events.published` as the count of completed listeners. One event can have multiple listeners, retries, or rejections due to errors.
 
-### 5.1. Tùy biến metric sẵn có thay vì tạo counter bản sao
+### 5.1. Customize Built-In Metrics Instead of Cloning Counters
 
-Spring Modulith hỗ trợ `ModulithEventMetricsCustomizer` để bổ sung tag cho metric event chuyên biệt. Chỉ dùng tag có tập giá trị **hữu hạn, nhỏ và ổn định**, ví dụ `channel=web|mobile|batch`.
+Spring Modulith supports `ModulithEventMetricsCustomizer` to attach tags to specialized event metrics. Only use tags with a **finite, small, and stable** value set, such as `channel=web|mobile|batch`.
 
-Không đưa `orderId`, `eventId`, email hoặc trace ID làm tag metric: số series có thể tăng theo từng event, khiến metric “xuất hiện hàng nghìn lần” dù không có instrument trùng. Những định danh chi tiết thuộc structured log hoặc trace attribute và cần được xử lý theo quy tắc bảo mật.
+Never put `orderId`, `eventId`, email, or trace ID into metric tags: series cardinality can grow per event, making the metric appear "thousands of times" even without duplicate instrumentation. Fine-grained identifiers belong in structured logs or trace attributes and must follow security rules.
 
-## 6. Tình huống 2: `@Observed`/`@Timed` và auto instrumentation chồng nhau
+## 6. Scenario 2: `@Observed`/`@Timed` Overlapping Auto-Instrumentation
 
-Spring Boot có nhiều auto instrumentation: Spring MVC, WebClient/RestClient, Spring Data Repository, task executor, v.v. Spring Boot cũng hỗ trợ quan sát annotation (`@Observed`, `@Timed`, `@Counted`, `@NewSpan`) khi tính năng annotation được bật và có AOP phù hợp.
+Spring Boot includes extensive auto-instrumentation: Spring MVC, WebClient/RestClient, Spring Data Repositories, task executors, etc. Spring Boot also supports annotation-based observation (`@Observed`, `@Timed`, `@Counted`, `@NewSpan`) when annotation support is enabled and AOP is available.
 
-Một ví dụ nguy cơ:
+A risky example:
 
 ```java
 @RestController
 class OrderController {
 
     @PostMapping("/orders/{id}/complete")
-    @Observed(name = "http.server.requests") // Sai: trùng phạm vi request
+    @Observed(name = "http.server.requests") // Wrong: duplicates request scope
     void complete(@PathVariable UUID id) {
         orders.complete(id);
     }
 }
 ```
 
-Spring MVC đã tự quan sát HTTP request trong cấu hình phổ biến. Gắn `@Observed` vào controller để quan sát lại cùng request có thể tạo **observation khác** ngoài observation của web server. Nếu tên, tags và phép đo trùng nhau, một số truy vấn có thể đếm chồng; nếu tag khác nhau, vẫn có thể thấy hai span/timer cho một request.
+Spring MVC already observes HTTP requests under standard configuration. Annotating the controller with `@Observed` for the same request can create **another observation** alongside the web server observation. If names, tags, and measurements overlap, some queries double-count; if tags differ, you still see two spans/timers for one request.
 
-**Ưu tiên:** dùng auto observation cho HTTP và chỉnh tên/tags bằng `ServerRequestObservationConvention` hoặc cấu hình Spring Boot khi muốn thay đổi số liệu. Chỉ dùng `@Observed` cho hoạt động nghiệp vụ riêng, chẳng hạn `invoice.generate`, khi bạn thật sự cần một phép đo khác với thời gian HTTP.
+**Preference:** rely on auto-observation for HTTP and customize names/tags via `ServerRequestObservationConvention` or Spring Boot properties when metrics need adjustments. Reserve `@Observed` for distinct business operations, such as `invoice.generate`, when you genuinely need a measurement separate from HTTP request timing.
 
-Với Spring Modulith, một method thuộc module API có thể đã có module entry span. Nếu gắn `@Observed` cho cùng method, có thể thấy cả span module và span annotation. Đây không phải lỗi bắt buộc nếu mỗi span phục vụ mục đích khác nhau, nhưng phải ghi rõ phạm vi; không đặt chúng cùng một metric identity chỉ để “đếm số lần method được gọi”.
+In Spring Modulith, a module API method may already produce a module entry span. Adding `@Observed` to that same method can produce both the module span and the annotation span. This is not necessarily an error if each span serves a different purpose, but document the scope clearly; never give them the same metric identity just to "count method calls."
 
-### 6.1. Mẫu instrument thủ công có ngữ nghĩa riêng
+### 6.1. Manual Instrumentation Pattern with Distinct Semantics
 
 ```java
 @Component
@@ -251,25 +251,25 @@ public class BillingEventListener {
 }
 ```
 
-Ví dụ sử dụng `@ApplicationModuleListener` của Spring Modulith và Micrometer Observation. Nó đo **thân method listener**, không tự nói rằng transaction bên ngoài đã commit. Đặc biệt, khi listener lỗi và được retry, mỗi **lượt thử** sẽ có một phép đo riêng: đó là dữ liệu có ý nghĩa và không phải instrument trùng.
+This example uses Spring Modulith's `@ApplicationModuleListener` and Micrometer Observation. It measures **the listener method body**, without asserting that an outer transaction committed. Notably, when a listener fails and retries, each **attempt** produces its own measurement: that is meaningful data, not duplicate instrumentation.
 
-Nếu dự án đã bật một observation cùng tên, cùng scope tại cùng method bằng annotation/AOP, **loại bỏ một trong hai lớp**. Giữ `Observation` để đo thời gian và sinh tracing/metric theo handler, không đồng thời tạo thêm `Timer` hoặc `Counter` trùng nghĩa cho cùng phép đo.
+If the project already enabled an observation with the same name and scope on the same method via annotation/AOP, **remove one of the two layers**. Keep `Observation` to measure duration and produce tracing/metrics via handlers, without simultaneously creating a duplicate `Timer` or `Counter` for the same measurement.
 
-### 6.2. Kiểm tra cấu hình annotation và handler
+### 6.2. Check Annotation and Handler Configuration
 
-Trong dự án sử dụng Spring Boot phiên bản hỗ trợ annotation observation, ví dụ:
+In projects using a Spring Boot version supporting observation annotations, for example:
 
 ```properties
 management.observations.annotations.enabled=true
 ```
 
-Nếu cấu hình này được bật, rà soát `@Observed`/`@Timed`/`@Counted` trên controller, repository, method module API và listener. Đặc biệt xem cấu hình aspect do ứng dụng tự khai báo có đang instrument những method này lần nữa hay không.
+If enabled, audit `@Observed`/`@Timed`/`@Counted` across controllers, repositories, module API methods, and listeners. In particular, check whether custom aspects declared by the app instrument those same methods a second time.
 
-Spring Boot đã tự đăng ký meter observation handler trong cấu hình phổ biến. Nếu ứng dụng lại đăng ký một `DefaultMeterObservationHandler` khác trên **cùng ObservationRegistry/MeterRegistry**, phải xác minh xem mỗi observation có bị ghi nhiều lần hay không. Tránh tạo hai handler chỉ để “bật đồng thời metrics và tracing”: tracing có handler riêng.
+Spring Boot already registers a meter observation handler under typical setups. If the application registers another `DefaultMeterObservationHandler` on the **same `ObservationRegistry`/`MeterRegistry`**, verify whether every observation is recorded multiple times. Avoid creating two handlers just to "enable both metrics and tracing": tracing uses its own handler.
 
-## 7. Tình huống 3: meter được thu thập hoặc cộng gộp nhiều lần
+## 7. Scenario 3: Meter Collected or Aggregated Multiple Times
 
-Metric trong process có thể hoàn toàn đúng nhưng dashboard vẫn tăng gấp đôi do pipeline:
+In-process metrics can be completely accurate while the dashboard still doubles due to the pipeline:
 
 ```mermaid
 flowchart LR
@@ -280,32 +280,32 @@ flowchart LR
     DB --> Q[Dashboard sum without source labels]
 ```
 
-Ví dụ cùng một pod được thu thập bởi cả `ServiceMonitor` và một `scrape_config` thủ công; hoặc hai Prometheus độc lập cùng remote-write vào nơi nhận và query gom mà không kiểm soát replica labels.
+For example, the same pod is scraped by both a `ServiceMonitor` and a manual `scrape_config`; or two independent Prometheus servers remote-write to the same backend and a query aggregates without controlling replica labels.
 
-Phân tích phải dựa trên các nhãn `job`, `instance`, `pod`, `namespace`, cluster/replica và cấu hình remote write thực tế:
+Analysis must inspect `job`, `instance`, `pod`, `namespace`, cluster/replica labels, and actual remote-write configuration:
 
-- Nếu một exporter hiển thị **count = 1**, mà dashboard cho **2**, tìm lỗi ở scrape/routing/aggregation.
-- Nếu exporter đã hiển thị **count = 2** sau một sự kiện duy nhất, kiểm tra instrument hoặc event execution ở ứng dụng trước.
-- Nếu có **hai instance độc lập**, tổng count bằng 2 có thể đúng nếu mỗi instance đã xử lý một event; cần kiểm tra ID event và mức aggregation mong muốn.
+- If a single exporter reports **count = 1**, while the dashboard shows **2**, look for errors in scraping/routing/aggregation.
+- If the exporter already shows **count = 2** after a single event, check instrumentation or event execution inside the application first.
+- If **two independent instances** exist, a total count of 2 may be correct if each instance processed one event; verify event IDs and desired aggregation level.
 
-`CompositeMeterRegistry` có thể gửi một metric sang nhiều backend một cách chủ đích; đó không tự động là lỗi. Lỗi chỉ xảy ra khi kết quả từ nhiều tuyến bị **nhập lại và đếm hai lần** như thể chúng là các phép đo độc lập.
+`CompositeMeterRegistry` can intentionally forward a metric to multiple backends; that is not automatically a bug. The bug occurs when results from multiple paths are **merged back and summed twice** as if they were independent measurements.
 
-## 8. Quy trình chẩn đoán từng bước
+## 8. Step-by-Step Diagnostic Procedure
 
-### Bước 1: Đặt định nghĩa “một lần” và tạo ca tái hiện
+### Step 1: Define "Once" and Create a Reproducible Case
 
-Chọn một thao tác có danh tính rõ ràng, ví dụ `OrderCompleted(eventId=...)` được publisher gọi đúng một lần. Xác nhận:
+Pick an operation with clear identity, such as `OrderCompleted(eventId=...)` published once by the publisher. Confirm:
 
-1. Publisher được gọi một lần; transaction của publisher có commit.
-2. Có bao nhiêu listener đăng ký và listener nào chạy.
-3. Có retry/resubmit, scheduler, message broker redelivery hoặc gọi HTTP lặp lại hay không.
-4. Đo số liệu **delta trước/sau**, không chỉ nhìn số counter tuyệt đối vốn đã tăng từ trước.
+1. The publisher ran once; the publisher's transaction committed.
+2. How many listeners are registered and which listeners executed.
+3. Whether retries/resubmissions, schedulers, message broker redeliveries, or repeated HTTP calls occurred.
+4. Measure **before/after deltas**, rather than reading only an absolute counter that already accumulated earlier increments.
 
-Sử dụng `eventId` ở log hoặc trace để tìm mọi lượt xử lý cùng event. Nếu event thực sự phát hai lần, việc counter tăng hai có thể đúng; sửa nơi phát/truyền event hoặc thiết kế idempotency tùy nguyên nhân.
+Use `eventId` in logs or traces to locate every execution for the same event. If the event really published twice, the counter incrementing by 2 may be accurate; fix the publisher/delivery path or design idempotency depending on the root cause.
 
-### Bước 2: Xem meter ngay trong ứng dụng qua Actuator
+### Step 2: Inspect Meters Directly Inside the App via Actuator
 
-Spring Boot Actuator cung cấp endpoint `/actuator/metrics` để kiểm tra meter name và thống kê. Trong môi trường kiểm thử, nếu đã expose endpoint và có quyền:
+Spring Boot Actuator provides `/actuator/metrics` to inspect meter names and statistics. In a test environment where the endpoint is exposed and authorized:
 
 ```bash
 curl -sS http://localhost:8080/actuator/metrics
@@ -313,15 +313,15 @@ curl -sS http://localhost:8080/actuator/metrics/module.events.published
 curl -sS "http://localhost:8080/actuator/metrics/module.events.published?tag=module.identifier:orders"
 ```
 
-Endpoint nhận **tên Micrometer dạng chấm**, không phải tên chuyển đổi của Prometheus. Nếu khác tên do customization, lấy tên thực tế từ danh sách đầu tiên.
+The endpoint accepts **dot-separated Micrometer names**, not Prometheus-converted names. If customized, read the actual name from the initial list.
 
-Lưu ý rằng endpoint này có thể trả số đo **tổng hợp từ các meter cùng tên**, và nhiều bộ tag có thể cùng tham gia. Dùng tham số `tag=key:value` để khoanh đúng series; nhìn phần `availableTags` để biết còn phân nhóm nào. Không kết luận trùng chỉ vì endpoint trả một tổng.
+Note that this endpoint may return measurements **aggregated across meters sharing a name**, with multiple tag sets participating. Use `tag=key:value` to isolate a specific series, and inspect `availableTags` to see which dimensions exist. Do not conclude duplication solely because the endpoint returns an aggregate sum.
 
-Actuator endpoint mặc định có thể chưa expose ra HTTP và thường cần phân quyền; kiểm tra cấu hình Spring Boot và bảo vệ endpoint trước khi truy cập từ xa.
+Actuator endpoints may not be exposed over HTTP by default and typically require authorization; verify Spring Boot configuration and secure endpoints before remote access.
 
-### Bước 3: Kiểm tra trực tiếp `MeterRegistry` và tags
+### Step 3: Inspect `MeterRegistry` and Tags Directly
 
-Trong test hoặc môi trường chẩn đoán có thể dùng:
+In tests or diagnostic environments you can use:
 
 ```java
 import io.micrometer.core.instrument.Meter;
@@ -348,38 +348,38 @@ public final class MeterInspector {
 }
 ```
 
-Kết quả giúp xác định:
+The output helps identify:
 
-- Có những meter **khác tag** nào dưới cùng tên.
-- Một meter là `COUNTER` hay `TIMER` và mỗi statistic có ý nghĩa gì.
-- Instrument đã ghi số liệu trong process hay chưa.
+- Which meters have **different tags** under the same name.
+- Whether a meter is a `COUNTER` or `TIMER`, and what each statistic means.
+- Whether instrumentation recorded values in-process.
 
-**Giới hạn quan trọng:** thấy đúng **một** `Meter.Id` không chứng minh chỉ có một chỗ `increment()`. Micrometer có thể tái sử dụng meter cùng identity. Muốn truy nguồn, cần kiểm tra mã và lời gọi ghi nhận metric/observation.
+**Important limitation:** seeing exactly **one** `Meter.Id` does not prove there is only one `increment()` call site. Micrometer reuses meters with identical identity. To trace the source, inspect the code and call sites recording metrics/observations.
 
-Không đặt chức năng dump mọi meter vào hot path production: số lượng meter có thể rất lớn, thông tin tag có thể mang giá trị nội bộ, và việc log liên tục tạo overhead.
+Do not put a full meter dump on a production hot path: meter counts can be huge, tag values may carry internal details, and continuous logging adds overhead.
 
-### Bước 4: Kiểm tra exporter trước khi kiểm tra Prometheus query
+### Step 4: Inspect the Exporter Before Checking Prometheus Queries
 
-Nếu dùng Prometheus registry:
+If using the Prometheus registry:
 
 ```bash
 curl -sS http://localhost:8080/actuator/prometheus \
   | grep -E 'module_events_published|billing_order_completed_handle'
 ```
 
-Đọc raw output để xác nhận giá trị ngay tại exporter, đặc biệt sau một event kiểm soát. Với timer, xem `_count` và `_sum`, không cộng chúng. Với histogram, mỗi bucket có diễn giải riêng.
+Inspect raw output to verify values straight at the exporter, especially after one controlled event. For timers, read `_count` and `_sum`, without adding them together. For histograms, each bucket has its own interpretation.
 
-Số liệu raw chỉ là một snapshot; Counter là tích lũy từ khi process/registry bắt đầu. Khi kiểm thử nhiều lượt, đọc giá trị *trước* và *sau*, không kỳ vọng sau mỗi thao tác tổng tuyệt đối luôn bằng 1.
+Raw metrics are a snapshot; Counters are cumulative since the process/registry started. Across multiple test runs, read *before* and *after* values rather than expecting the absolute total to equal 1 after every action.
 
-### Bước 5: Xem các series và cấu hình scrape
+### Step 5: Inspect Series and Scrape Configuration
 
-Ví dụ truy vấn **minh họa** cho Prometheus, giả định exporter tạo tên `module_events_published_total`:
+**Illustrative** Prometheus query assuming the exporter produces `module_events_published_total`:
 
 ```promql
 module_events_published_total
 ```
 
-Quan sát nhãn `job`, `instance` và nhãn module. Để xem tốc độ theo nguồn trong một khoảng ổn định:
+Examine `job`, `instance`, and module labels. To inspect rate by source over a stable window:
 
 ```promql
 sum by (job, instance) (
@@ -387,19 +387,19 @@ sum by (job, instance) (
 )
 ```
 
-Nếu dashboard đang dùng:
+If the dashboard uses:
 
 ```promql
 sum(rate(module_events_published_total[5m]))
 ```
 
-thì tổng này bao gồm **mọi series** khớp metric name; khi hai scrape jobs ghi cùng dữ liệu mà có nhãn khác, tổng có thể tăng gấp đôi. Cần lọc nguồn/cấu hình scrape phù hợp với mục tiêu, thay vì chia số liệu cho 2.
+then this sum includes **all series** matching the metric name; when two scrape jobs record the same data under different labels, the sum can double. Fix the scrape source/config to match the intent rather than dividing numbers by 2.
 
-Đối chiếu danh sách Targets và scrape config trong Prometheus, `ServiceMonitor`/`PodMonitor` nếu chạy trên Kubernetes, remote-write pipeline và chính sách replica/dedup của hệ thống lưu trữ. Không loại bỏ các replica thật chỉ để làm đồ thị nhỏ hơn: phải xác định số bản sao được tính theo định nghĩa SLI.
+Audit the Targets list and scrape config in Prometheus, `ServiceMonitor`/`PodMonitor` on Kubernetes, remote-write pipelines, and storage deduplication/replica policies. Do not strip real replicas just to shrink a chart: define replica aggregation according to your SLI definition.
 
-### Bước 6: Rà soát các nơi có thể tạo instrumentation
+### Step 6: Audit All Potential Instrumentation Sites
 
-Tìm trong **mã nguồn dự án của chính bạn** những dấu hiệu sau (ví dụ lệnh chỉ để người đọc áp dụng; bài học không giả định tên folder nào của dự án):
+Search **your own project's source code** for the following patterns (commands are examples for the reader to apply; this lesson assumes no fixed project folder layout):
 
 ```bash
 rg '@Observed|@Timed|@Counted|@NewSpan' src
@@ -409,34 +409,34 @@ rg 'DefaultMeterObservationHandler|ObservationHandler|ObservationRegistry' src
 rg 'module.events.published|ModulithEventMetricsCustomizer' src
 ```
 
-Khi có auto instrumentation, rà soát cấu hình Spring Boot/Modulith và điểm tạo aspect. Với mỗi metric nghi trùng, xác định *chính xác* một owner. Lập bảng tối thiểu:
+Where auto-instrumentation is active, audit Spring Boot/Modulith configuration and aspect creation sites. For each metric suspected of duplication, designate *exactly one* owner. Build a minimal table:
 
-| Metric/nhóm tín hiệu | Owner | Đo gì? | Có chồng phạm vi? |
+| Metric / Signal Group | Owner | What It Measures | Potential Scope Overlap? |
 |---|---|---|---|
-| `http.server.requests` | Spring Boot Web server observation | Một HTTP server request | Kiểm tra `@Observed` tại controller |
-| `module.events.published` | Spring Modulith | Một lần publish domain event | Kiểm tra counter thủ công cùng ngữ nghĩa |
-| Module entry span | Spring Modulith Observability | Một lời gọi đi qua module API/listener | Kiểm tra aspect/`@Observed` trùng phạm vi |
-| `billing.order-completed.handle` | Ứng dụng `billing` | Một lượt xử lý listener | Kiểm tra Timer/Observation ghi hai lần |
-| `spring.data.repository.invocations` | Spring Data/Boot | Một lượt gọi repository | Kiểm tra `@Timed` custom đo cùng method |
+| `http.server.requests` | Spring Boot Web server observation | One HTTP server request | Check `@Observed` on controllers |
+| `module.events.published` | Spring Modulith | One domain event publication | Check manual counters with identical semantics |
+| Module entry span | Spring Modulith Observability | One call through a module API/listener | Check aspects/`@Observed` sharing scope |
+| `billing.order-completed.handle` | `billing` application | One listener handling execution | Check Timer/Observation recorded twice |
+| `spring.data.repository.invocations` | Spring Data/Boot | One repository invocation | Check custom `@Timed` measuring same method |
 
-### Bước 7: Chọn cách sửa dựa trên bằng chứng
+### Step 7: Choose an Evidence-Based Fix
 
-Không tắt toàn bộ instrumentation để “giảm số metric”. Chọn sửa ở lớp gây vấn đề:
+Do not disable all instrumentation just to "reduce metric counts". Fix the exact layer causing the problem:
 
-| Nguồn gốc | Sửa tại đâu | Sau sửa cần xác minh |
+| Root Cause | Where to Fix | Post-Fix Verification |
 |---|---|---|
-| Counter tự viết đếm lại event Spring Modulith | Xóa counter cùng ngữ nghĩa, dùng metric có sẵn | Một `publishEvent` làm counter phù hợp tăng đúng 1 |
-| `@Observed` trên controller đã được Web MVC instrument | Bỏ annotation cho cùng scope; dùng convention để bổ sung tags nếu cần | Một HTTP request được đo theo ý đồ và còn trace hữu ích |
-| `@Observed` và Observation thủ công cùng bao listener | Giữ một lớp quan sát với tên/phạm vi rõ ràng | Một lần listener chạy sinh số phép đo dự kiến |
-| Đăng ký handler đo metric nhiều lần | Giữ một meter observation handler thích hợp trong registry | Mỗi Observation hoàn tất ghi một đo lường |
-| `Timer` và Counter cùng đo số lượt method | Dùng `Timer.count`, hoặc đặt counter cho một sự kiện khác có nghĩa | Không cộng hai lần “số lượt xử lý” |
-| Hai scrape jobs tới cùng exporter | Điều chỉnh discovery/scrape hoặc dedup đúng thiết kế | Raw exporter không đổi; query backend về mức đúng |
-| Event publish/retry thật hai lần | Sửa publisher hoặc xử lý idempotency; đo riêng attempts | Log/registry chỉ rõ mỗi event và lần thử |
-| Tags khác nhau không có chủ ý | Thống nhất convention/low-cardinality tags | Series được phân nhóm đúng, không mất chiều phân tích cần thiết |
+| Custom counter re-counts Spring Modulith event | Remove the custom counter with duplicate semantics; keep the built-in metric | One `publishEvent` increments the relevant counter by exactly 1 |
+| `@Observed` on a controller already instrumented by Web MVC | Remove annotation for the same scope; use a convention to add tags if needed | One HTTP request is measured once and retains useful traces |
+| `@Observed` and manual Observation both wrap a listener | Keep one observation layer with a clear name/scope | One listener execution produces the expected measurement count |
+| Metric observation handler registered multiple times | Keep one appropriate meter observation handler in the registry | Each completed Observation records one measurement |
+| Both `Timer` and Counter count method invocations | Use `Timer.count`, or dedicate the counter to a distinct meaningful event | "Execution count" is not summed twice |
+| Two scrape jobs target the same exporter | Fix discovery/scrape or proper deduplication | Raw exporter unchanged; backend query returns accurate level |
+| Event genuinely published/retried twice | Fix publisher or idempotency handling; measure attempts separately | Logs/registry clearly distinguish each event and attempt |
+| Unintended tag differences | Standardize conventions/low-cardinality tags | Series group properly without losing needed dimensions |
 
-## 9. Ví dụ tái hiện: một Meter.Id nhưng bị increment hai lần
+## 9. Reproduction Example: One `Meter.Id` Incremented Twice
 
-Đây là ví dụ **tối giản, có thể chạy với Micrometer và JUnit 5** để chứng minh hai đoạn instrument cùng ID thường ghi vào một counter. Nó không phụ thuộc Spring Modulith; dùng để giải thích cơ chế Micrometer.
+This is a **minimal, runnable example with Micrometer and JUnit 5** proving that two instrumentation paths sharing an ID write to the same counter. It does not depend on Spring Modulith; it illustrates Micrometer's registry mechanism.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -459,11 +459,11 @@ class DuplicateInstrumentationTest {
                 .tag("event.type", "OrderCompleted")
                 .register(registry);
 
-            // Cùng name + tags được tái sử dụng trong một registry.
+            // Same name + tags are reused within one registry.
             assertSame(fromFramework, fromCustomListener);
             assertEquals(1, registry.getMeters().size());
 
-            // Mô phỏng hai đường instrument cho một lần phát event.
+            // Simulate two instrumentation paths for a single event publication.
             fromFramework.increment();
             fromCustomListener.increment();
 
@@ -473,95 +473,95 @@ class DuplicateInstrumentationTest {
 }
 ```
 
-**Giải thích:** bảng meter có đúng một phần tử; tuy nhiên counter vẫn có `count=2`. Bởi vậy, chỉ đếm số series hoặc kiểm tra “có một meter” là chưa đủ để loại trừ instrument trùng.
+**Explanation:** the meter table has exactly one entry; yet the counter still holds `count=2`. Therefore, merely counting series or checking that "only one meter exists" is not enough to rule out duplicate instrumentation.
 
-Sau khi bỏ đường instrument thủ công thứ hai:
+After removing the second manual instrumentation path:
 
 ```java
 fromFramework.increment();
-// Không gọi fromCustomListener.increment() cho cùng event.
+// Do not call fromCustomListener.increment() for the same event.
 assertEquals(1.0, fromFramework.count(), 0.00001);
 ```
 
-Đoạn thứ hai minh họa cách sửa nếu chạy ở một bài test riêng/registry mới; không thay thế assertion `count=2` trong test đầu bằng assertion `count=1` trên chính registry đã tăng hai lần.
+This second snippet illustrates the fix if run in a separate test or fresh registry; do not replace the `count=2` assertion inside the first test with `count=1` on the same registry that was incremented twice.
 
-### 9.1. Kiểm thử tích hợp trên Spring Modulith
+### 9.1. Integration Testing with Spring Modulith
 
-Tạo một test theo module hoặc `@SpringBootTest` có `MeterRegistry` được cấu hình thực sự dùng cho observation. Không nên khẳng định rằng test với `ObservationRegistry` rỗng chắc chắn sinh metric: phải có meter observation handler hoặc Spring Boot auto configuration thích hợp.
+Create a module test or `@SpringBootTest` with a configured `MeterRegistry` actually wired for observations. Do not assume a test with a bare `ObservationRegistry` automatically produces metrics: an appropriate meter observation handler or Spring Boot auto-configuration is required.
 
-Kịch bản kiểm thử khuyến nghị:
+Recommended test scenario:
 
-1. Đọc số counter `module.events.published` tại **một bộ tags cụ thể** trước khi phát event.
-2. Phát một `OrderCompleted` với `eventId` duy nhất và xác nhận publisher được gọi một lần.
-3. Đọc lại counter và assert delta bằng 1 trong **test không có publish khác xen vào**. Với ứng dụng có xử lý async/batch nền, cần cách ly hoặc dùng metric test riêng.
-4. Nếu có listener, đo riêng số lượt listener chạy và `event publication registry`: chúng có thể khác số publish nếu có retry hoặc nhiều subscriber.
-5. Thêm một instrument thủ công trong cấu hình test để tái tạo delta 2; loại bỏ nó và chạy lại để xác nhận sửa đúng nguyên nhân.
-6. Nếu mục tiêu là trace/spans, assert số observation thuộc đúng scope/tên và span parent-child tương ứng, không dựa vào số HTTP requests làm số module invocations.
+1. Read `module.events.published` at **a specific tag set** before publishing the event.
+2. Publish one `OrderCompleted` with a unique `eventId` and verify the publisher ran once.
+3. Re-read the counter and assert a delta of 1 in **a test free of interfering concurrent publications**. If background async/batch jobs exist, isolate or use dedicated test metrics.
+4. If listeners exist, measure listener execution counts and the `event publication registry` separately: they may differ from publish counts if retries or multiple subscribers occur.
+5. Temporarily add a manual instrumenter in a test config to reproduce a delta of 2; remove it and re-run to confirm the true root cause is fixed.
+6. When testing traces/spans, assert observations with the expected scope/name and corresponding parent-child spans, rather than using HTTP request counts as module invocation counts.
 
-Với Spring Modulith, `@ApplicationModuleTest` có thể hữu ích khi chỉ muốn kiểm tra module `orders` hoặc `billing`; phạm vi bean được nạp quyết định những listener/aspect nào có mặt, nên so kết quả với cấu hình production trước khi kết luận.
+With Spring Modulith, `@ApplicationModuleTest` can be helpful when isolating the `orders` or `billing` module; the scope of loaded beans determines which listeners/aspects are active, so compare test findings against production configuration before concluding.
 
-### 9.2. Tránh sai lệch do test và registry
+### 9.2. Avoiding Test and Registry Skew
 
-- Không dùng counter tích lũy từ các test trước nếu đang chia sẻ `ApplicationContext`/registry.
-- Không chạy test đo “đúng một event” song song với job định kỳ đang phát event cùng tag.
-- Không trộn tên đã đổi theo naming convention của Prometheus với tên gốc của Micrometer khi dùng API `MeterRegistry.find(...)`.
-- Nếu metric được tạo lười ở lần thực thi đầu, counter có thể chưa tồn tại trước khi phát event; dùng giá trị 0 làm baseline khi việc thiếu meter là hợp lệ, và lấy cùng bộ tags sau đó.
-- Không dựa trên thứ tự các span/traces đã export trong bài test async nếu chưa chờ đúng điều kiện hoàn tất.
+- Do not read cumulative counters left over from earlier tests if sharing an `ApplicationContext`/registry.
+- Do not run a "single event" test concurrently with scheduled jobs emitting events with the same tags.
+- Do not mix Prometheus-converted names with original Micrometer names when calling `MeterRegistry.find(...)`.
+- If a metric is lazily created on first execution, the counter may not exist before publishing; use 0 as the baseline when absence is expected, and query with the exact same tag set afterward.
+- Do not assert on exported span/trace ordering in async tests without awaiting proper completion conditions.
 
-## 10. Cách nhận biết số metric bất thường khi vận hành
+## 10. Recognizing Abnormal Metric Counts in Operations
 
-### 10.1. Triệu chứng: số `module.events.published` cao gấp đôi log publisher
+### 10.1. Symptom: `module.events.published` Is Double the Publisher Logs
 
-Có ba giả thuyết ưu tiên:
+Three priority hypotheses:
 
-1. Publisher thực sự gọi hai lần, event lặp theo retry/HTTP request lặp.
-2. Counter thủ công hoặc aspect tự viết ghi cùng ngữ nghĩa với metric auto.
-3. Hệ thống metrics thu thập cùng counter hai lần.
+1. The publisher really ran twice; events repeated due to retries or duplicate HTTP requests.
+2. A manual counter or custom aspect records the same semantics as the auto metric.
+3. The monitoring system collects the same counter twice.
 
-**Bằng chứng phân biệt:** so số `publishEvent` thật theo `eventId`, delta tại `MeterRegistry` hoặc Actuator, raw exporter, rồi query backend. Đi từ gần ứng dụng ra bên ngoài giúp khoanh lỗi.
+**Distinguishing evidence:** compare actual `publishEvent` calls by `eventId`, deltas in `MeterRegistry` or Actuator, raw exporter output, and backend queries. Working outward from inside the application narrows down the fault.
 
-### 10.2. Triệu chứng: hai span giống nhau cho một module method
+### 10.2. Symptom: Two Identical Spans for One Module Method
 
-Kiểm tra module entry span của Spring Modulith và annotation `@Observed`/`@NewSpan`, AOP advice và manual observation. Hai span có thể là cha/con hợp lệ nếu đo hai lớp công việc khác nhau. Nếu thật sự quan sát cùng một khối code với tên và thuộc tính giống nhau, giữ một lớp.
+Inspect Spring Modulith's module entry span alongside `@Observed`/`@NewSpan`, AOP advice, and manual observations. Two spans can be valid parent/child layers if they measure different layers of work. If both genuinely observe the exact same code block with identical names and attributes, keep one layer.
 
-Trace sampling và context propagation khiến số span được thấy **không nhất thiết bằng** số event hay số request. Context propagation làm thay đổi liên kết giữa các span, nhưng tự nó không phải cơ chế counter increment.
+Trace sampling and context propagation cause visible span counts to **not necessarily equal** event counts or request counts. Context propagation alters links between spans, but is not itself a counter increment mechanism.
 
-### 10.3. Triệu chứng: Timer count tăng 2, nhưng counter sự kiện chỉ tăng 1
+### 10.3. Symptom: Timer Count Increments by 2, Event Counter Only by 1
 
-Nếu Timer đo thời gian listener, còn counter đo số event **được phát**, hai giá trị đang đo hai hoạt động khác nhau. Listener có thể retry hoặc nhiều listener cùng nhận một event; kiểm tra số lượt method chạy. Nếu thực tế chỉ có một lượt, rà soát Timer manual + `@Observed` trên cùng scope hoặc hai lớp advice ghi Timer.
+If the Timer measures listener duration while the counter measures **published** events, the two values measure different activities. The listener may have retried, or multiple listeners may consume the same event; check method execution counts. If only one execution occurred, inspect manual Timers + `@Observed` on the same scope or two advice layers recording the Timer.
 
-### 10.4. Triệu chứng: chỉ một dashboard sai, bảng Actuator đúng
+### 10.4. Symptom: Only One Dashboard Is Wrong While Actuator Is Right
 
-Khả năng cao ở nhãn series, truy vấn PromQL, việc cộng các series khác nhau về tag hoặc dữ liệu scrape/remote-write bị đưa vào hai lần. Kiểm tra dashboard query và raw exporter thay vì xóa code instrumentation mà chưa xác nhận.
+Likely causes lie in series labels, PromQL queries, summing series with different tags, or duplicated scrape/remote-write ingestion. Inspect the dashboard query and raw exporter before deleting instrumentation code unverified.
 
-### 10.5. Triệu chứng: số series tăng rất nhanh dù số event bình thường
+### 10.5. Symptom: Series Count Explodes Even Though Event Rate Is Normal
 
-Kiểm tra high-cardinality tags như `orderId`, `eventId` hoặc URL chứa ID. Khi mỗi sự kiện tạo một giá trị tag mới, số lượng series tăng dù mỗi event chỉ được đếm một lần. Sửa cách đặt tag, dùng giá trị có tập hữu hạn; đưa chi tiết sang log/trace. Đây là lỗi **cardinality**, không phải tăng gấp đôi số lượt ghi metric.
+Check high-cardinality tags such as `orderId`, `eventId`, or URLs containing IDs. When every event creates a new tag value, series count explodes even though each event is counted once. Fix tag design using bounded value sets; move high-cardinality details to logs/traces. This is a **cardinality** bug, not double-counting a metric.
 
-## 11. Checklist nghiệm thu sau sửa
+## 11. Post-Fix Acceptance Checklist
 
-| Tiêu chí | Bằng chứng cần thu thập |
+| Criterion | Evidence to Collect |
 |---|---|
-| Một lần phát domain event chỉ được đếm một lần bởi counter tổng đã chọn | Delta `module.events.published` ở bộ tags đã xác định |
-| Counter theo từng loại event không bị cộng nhầm với counter tổng | Dashboard/query thể hiện từng metric riêng |
-| Một scope xử lý được quan sát đúng số lượt thực thi | Timer `count` hoặc Observation/trace theo tên scope |
-| Có thể phân biệt retry với instrument trùng | Log có `eventId` và số lần thử; registry ghi nhận publication |
-| Không có annotation chồng lên auto instrument ngoài ý muốn | Danh sách `@Observed`, `@Timed`, aspect/handler đã rà soát |
-| Tags metric ổn định | Không dùng ID người dùng/đơn hàng/event làm low-cardinality tag |
-| Pipeline monitoring không scrape cùng exporter hai lần ngoài chủ đích | Danh sách targets, labels, remote-write và query |
-| Module graph/tracing vẫn hữu ích | Actuator Modulith và span tương tác module còn hiển thị đúng |
-| Không mất khả năng chẩn đoán lỗi | Có metric lỗi/độ trễ rõ nghĩa, log hoặc span cho listener fail |
+| One domain event publication is counted once by the chosen aggregate counter | `module.events.published` delta at the specified tag set |
+| Per-event-type counters are not mistakenly summed with the aggregate counter | Dashboard/query displays each metric separately |
+| One processing scope records the exact number of executions | Timer `count` or Observation/trace by scope name |
+| Retries can be distinguished from duplicate instrumentation | Logs with `eventId` and attempt count; registry publication records |
+| No annotations unintentionally overlap auto-instrumentation | Audited list of `@Observed`, `@Timed`, aspects/handlers |
+| Metric tags remain stable | No user/order/event IDs used as low-cardinality tags |
+| Monitoring pipeline does not unintentionally scrape the same exporter twice | Target list, labels, remote-write config, and queries |
+| Module graph/tracing remain useful | Modulith Actuator and cross-module interaction spans still render properly |
+| Diagnostic capability is preserved | Clear error/latency metrics, logs, or spans for listener failures |
 
-**Bài thực hành:** trong một ứng dụng hai module `orders` và `billing`, cố tình thêm `RedundantOrderEventCounter` vào luồng đã bật Spring Modulith observability. Phát đúng một sự kiện, thu thập delta counter tại Actuator và raw Prometheus; gỡ instrument trùng rồi so sánh. Sau đó thử cấu hình scrape hai lần và chứng minh rằng giá trị exporter không đổi trong khi truy vấn backend có thể bị nhân đôi. Cuối cùng tạo retry cho listener, xác nhận cách phân biệt **nhiều lần xử lý hợp lệ** với **đếm trùng một lần xử lý**.
+**Hands-on exercise:** in a two-module application (`orders` and `billing`), intentionally add `RedundantOrderEventCounter` to a flow with Spring Modulith observability enabled. Publish exactly one event, collect counter deltas at Actuator and raw Prometheus; remove the duplicate instrumenter and compare. Then configure a second scrape job and demonstrate that the exporter value remains unchanged while backend queries can double. Finally, introduce a listener retry and confirm how to distinguish **multiple valid executions** from **double-counting a single execution**.
 
-Bài đạt yêu cầu khi người học xác định được lỗi nằm ở **ứng dụng**, **nhiều series**, **pipeline** hay **nghiệp vụ retry** bằng bằng chứng cụ thể; chọn đúng owner của metric và bảo toàn các quan sát cần thiết của Spring Modulith.
+This exercise is complete when the learner identifies whether the fault lies in the **application**, **multiple series**, **collection pipeline**, or **business retries** using concrete evidence, assigns a clear metric owner, and preserves essential Spring Modulith observability signals.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module Actuator endpoint, module entry spans, metric `module.events.published` và `ModulithEventMetricsCustomizer`.
-- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listeners, publication registry, retry và trạng thái publication.
-- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metric auto-configuration, Actuator metrics endpoint, tags và sự khác nhau giữa tên meter gốc với tên exporter.
-- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): annotation observability, sự trùng lặp khi quan sát thành phần đã có auto instrumentation.
-- [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): `ObservationRegistry`, `DefaultMeterObservationHandler`, Timer/counter/long-task timer từ Observation.
-- [Micrometer – Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): meter registry, composite registry và meter identity.
-- [Micrometer – Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): Counter và lý do Timer đã có số lần thực thi.
+- [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module Actuator endpoint, module entry spans, `module.events.published` metric, and `ModulithEventMetricsCustomizer`.
+- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event listeners, publication registry, retries, and publication states.
+- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metric auto-configuration, Actuator metrics endpoint, tags, and differences between original meter names and exporter names.
+- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): annotation observability and duplication when observing already auto-instrumented components.
+- [Micrometer – Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): `ObservationRegistry`, `DefaultMeterObservationHandler`, and Timers/counters/long-task timers from Observations.
+- [Micrometer – Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): meter registry, composite registry, and meter identity.
+- [Micrometer – Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): Counters and why Timers already track execution counts.

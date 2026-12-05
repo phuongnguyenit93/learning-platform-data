@@ -1,12 +1,12 @@
-# Header phiên khác với token JWT hoặc OAuth access token
+# Session Headers Differ from JWT or OAuth Access Tokens
 
-Spring Session có thể gửi session ID qua HTTP header thay vì cookie. Cách này thường hữu ích với ứng dụng mobile, desktop client hoặc API client tự quản lý thông tin phiên. Tuy nhiên, một header mang session ID không tự biến ID đó thành JWT hay OAuth access token. Ba giá trị này có thể đều được gửi trong HTTP request, nhưng chúng đại diện cho những cơ chế khác nhau.
+Spring Session can send a session ID via an HTTP header instead of a cookie. This approach is often useful for mobile apps, desktop clients, or API clients that manage session information themselves. However, putting a session ID in a header does not automatically turn that ID into a JWT or an OAuth access token. All three values may be sent in an HTTP request, yet they represent different mechanisms.
 
-Để thiết kế đúng, cần phân biệt **định danh một phiên phía máy chủ**, **định dạng token có thể mang claim**, và **credential cấp quyền truy cập tài nguyên**. Spring Session quản lý phiên; JWT định nghĩa một định dạng token; OAuth access token đại diện quyền truy cập do authorization server cấp. Một JWT có thể được dùng làm OAuth access token, nhưng không phải mọi JWT đều là access token và session ID của Spring Session không phải JWT.
+To design properly, you must distinguish **an identifier for a server-side session**, **a token format capable of carrying claims**, and **a credential granting access to resources**. Spring Session manages sessions; JWT defines a token format; an OAuth access token represents authorization issued by an authorization server. A JWT can be used as an OAuth access token, but not every JWT is an access token, and a Spring Session ID is not a JWT.
 
-## 1. Header phiên của Spring Session là gì?
+## 1. What Is a Spring Session Header?
 
-Trong ứng dụng Servlet, Spring Session thường dùng cookie để trao đổi session ID. Với client không muốn dùng cookie, có thể cấu hình `HeaderHttpSessionIdResolver` để đọc ID từ một HTTP header. Factory method `xAuthToken()` sử dụng header `X-Auth-Token`.
+In a Servlet application, Spring Session commonly uses cookies to exchange session IDs. For clients that prefer not to use cookies, you can configure `HeaderHttpSessionIdResolver` to read the ID from an HTTP header. The `xAuthToken()` factory method uses the `X-Auth-Token` header.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -24,7 +24,7 @@ class SessionHeaderConfiguration {
 }
 ```
 
-Sau khi cấu hình resolver, client gửi session ID trong header:
+Once the resolver is configured, the client sends the session ID in the header:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -32,9 +32,9 @@ Host: api.example.test
 X-Auth-Token: 9f7a...opaque-session-id
 ```
 
-Khi ứng dụng tạo session mới, Spring Session có thể trả session ID trong response header tương ứng. Client phải lưu giá trị này một cách an toàn và gửi lại ở request sau. ID chỉ là một khóa tra cứu; dữ liệu session vẫn được lưu phía máy chủ qua `SessionRepository`, chẳng hạn Redis hoặc JDBC.
+When the application creates a new session, Spring Session can return the session ID in the corresponding response header. The client must store this value securely and send it back on later requests. The ID is just a lookup key; session data remains stored on the server side via `SessionRepository`, such as Redis or JDBC.
 
-Luồng xử lý tổng quát:
+Overall processing flow:
 
 ```mermaid
 sequenceDiagram
@@ -43,73 +43,73 @@ sequenceDiagram
     participant I as HeaderHttpSessionIdResolver
     participant R as SessionRepository
     participant D as Redis/JDBC
-    participant A as Ứng dụng
-    C->>F: Request với X-Auth-Token
-    F->>I: Đọc session ID từ header
+    participant A as Application
+    C->>F: Request with X-Auth-Token
+    F->>I: Read session ID from header
     I-->>F: Session ID
-    F->>R: Tìm session theo ID
-    R->>D: Đọc dữ liệu phiên
+    F->>R: Find session by ID
+    R->>D: Read session data
     D-->>R: Session attributes
     R-->>F: Session
-    F->>A: HttpSession được bọc
-    A-->>F: Xử lý request
-    F-->>C: Response, có thể kèm ID mới
+    F->>A: Wrapped HttpSession
+    A-->>F: Process request
+    F-->>C: Response, possibly with new ID
 ```
 
-Resolver chỉ quyết định **đọc và gửi session ID ở đâu**. Nó không xác thực người dùng, không kiểm tra chữ ký token và không quyết định quyền truy cập API. Việc tìm dữ liệu phiên thuộc repository; xác thực và phân quyền thuộc lớp bảo mật của ứng dụng.
+The resolver only decides **where to read and send the session ID**. It does not authenticate users, verify token signatures, or decide API access permissions. Looking up session data belongs to the repository; authentication and authorization belong to the application's security layer.
 
-## 2. Session ID là định danh tham chiếu phía máy chủ
+## 2. A Session ID Is a Server-Side Reference Identifier
 
-Session ID của Spring Session thường là một chuỗi opaque (không mang ý nghĩa nghiệp vụ có thể đọc trực tiếp). Khi client gửi ID, ứng dụng dùng ID đó để tìm session trong repository. Các attributes, thời điểm truy cập gần nhất và thời hạn không hoạt động nằm trong dữ liệu session phía máy chủ.
+A Spring Session ID is typically an opaque string (carrying no directly readable business meaning). When the client sends the ID, the application uses that ID to locate the session in the repository. Attributes, last-accessed timestamps, and inactivity timeouts live in the server-side session data.
 
-Đặc điểm của session ID:
+Characteristics of a session ID:
 
-- **Tham chiếu tới trạng thái phía máy chủ:** nếu repository không có session tương ứng, ID không khôi phục được trạng thái.
-- **Không tự mô tả danh tính hoặc quyền:** ID không chứa claim như user ID, role, scope hay audience để client hoặc resource server tự diễn giải.
-- **Có thể bị thu hồi phía máy chủ:** vô hiệu hóa session hoặc xóa session trong repository làm ID cũ không còn khôi phục được phiên.
-- **Phụ thuộc kho lưu trữ:** nhiều instance có thể dùng cùng ID nếu cùng truy cập repository và namespace tương thích.
-- **Là bí mật dạng bearer:** người khác lấy được ID còn hiệu lực có thể sử dụng phiên tương ứng, nên phải bảo vệ như credential.
+- **References server-side state:** If the repository has no matching session, the ID cannot restore any state.
+- **Does not self-describe identity or permissions:** The ID does not contain claims such as user ID, roles, scopes, or audience for a client or resource server to interpret on its own.
+- **Revocable on the server side:** Invalidating or deleting the session in the repository stops the old ID from restoring the session.
+- **Depends on the storage backend:** Multiple instances can accept the same ID if they share access to the repository and compatible namespaces.
+- **Is a bearer secret:** Anyone who obtains an active ID can use the corresponding session, so it must be protected like a credential.
 
-Không đưa thông tin người dùng, vai trò hay dữ liệu nhạy cảm vào session ID. Cũng không tự tạo ID bằng cách ghép username, timestamp hoặc số thứ tự. Hãy để Spring Session tạo ID ngẫu nhiên theo cơ chế của framework.
+Never embed user details, roles, or sensitive data into a session ID. Nor should you construct IDs by concatenating usernames, timestamps, or sequential numbers. Let Spring Session generate random IDs using the framework's mechanism.
 
-## 3. JWT là định dạng token, không phải tên khác của session ID
+## 3. JWT Is a Token Format, Not Another Name for a Session ID
 
-JWT (JSON Web Token) là một định dạng biểu diễn claim dưới dạng JSON, thường được ký số hoặc bảo vệ bằng cơ chế mật mã phù hợp. Một JWT dạng compact thường có ba phần ngăn cách bởi dấu chấm:
+JWT (JSON Web Token) is a format for representing claims as JSON, typically digitally signed or protected with appropriate cryptography. A compact JWT normally has three dot-separated parts:
 
 ```text
 header.payload.signature
 ```
 
-Header mô tả loại token và thuật toán; payload chứa claims; signature cho phép bên nhận kiểm tra tính toàn vẹn và nguồn phát hành theo khóa được tin cậy. Payload JWT ký số thường chỉ được mã hóa Base64URL, không phải tự động được mã hóa bí mật. Người có token có thể đọc nội dung payload, vì vậy không đặt mật khẩu hay dữ liệu nhạy cảm vào claim.
+The header describes the token type and algorithm; the payload contains claims; the signature lets the recipient verify integrity and issuer using a trusted key. Signed JWT payloads are normally only Base64URL-encoded, not automatically encrypted. Anyone holding the token can decode and read the payload, so never place passwords or sensitive secrets inside claims.
 
-Một JWT có thể chứa các claim tiêu chuẩn như:
+A JWT can include standard claims such as:
 
-| Claim | Ý nghĩa |
+| Claim | Meaning |
 |---|---|
-| `iss` | Issuer — bên phát hành token |
-| `sub` | Subject — chủ thể mà token nói đến |
-| `aud` | Audience — đối tượng nhận token |
-| `exp` | Thời điểm token hết hạn |
-| `nbf` | Thời điểm trước đó token chưa được chấp nhận |
-| `iat` | Thời điểm token được phát hành |
-| `jti` | Định danh riêng của token |
+| `iss` | Issuer — who issued the token |
+| `sub` | Subject — whom the token refers to |
+| `aud` | Audience — intended recipients of the token |
+| `exp` | Expiration time |
+| `nbf` | Time before which the token is not yet accepted |
+| `iat` | Time when the token was issued |
+| `jti` | Unique identifier of the token |
 
-Khi xác minh JWT, resource server cần kiểm tra chữ ký bằng khóa tin cậy và xác nhận các điều kiện như issuer, audience, thời hạn và thuật toán được cho phép. Chỉ giải mã payload hoặc đọc `sub` không chứng minh token hợp lệ.
+When verifying a JWT, a resource server must validate the signature with a trusted key and check conditions such as issuer, audience, expiration, and allowed algorithms. Merely decoding the payload or reading `sub` does not prove the token is valid.
 
-JWT có thể được xác minh cục bộ mà không cần tra một session record cho mỗi request, nếu hệ thống dùng mô hình token tự chứa và resource server đã có khóa cũng như chính sách xác minh. Đây là điểm khác với session ID: session ID cần được tra trong repository để khôi phục trạng thái phiên; JWT tự chứa các claim đã được issuer phát hành và ký, nhưng vẫn cần xác minh trước khi tin cậy.
+A JWT can be verified locally without looking up a session record on every request if the system uses a self-contained token model and the resource server already holds the keys and verification policy. This differs from a session ID: a session ID must be looked up in a repository to restore session state; a JWT carries issuer-signed claims, though it still must be verified before being trusted.
 
-## 4. OAuth access token đại diện quyền truy cập
+## 4. An OAuth Access Token Represents Authorization
 
-OAuth 2.0 là framework ủy quyền. Access token là credential mà client gửi tới resource server để yêu cầu truy cập tài nguyên theo quyền đã được cấp. Authorization server phát hành token sau một quy trình cấp quyền phù hợp; resource server kiểm tra token theo định dạng và chính sách của hệ thống.
+OAuth 2.0 is an authorization framework. An access token is a credential sent by a client to a resource server to request access to resources under granted permissions. The authorization server issues the token following an appropriate grant flow; the resource server validates the token according to the system's format and policy.
 
-Access token có thể là:
+An access token can be:
 
-- **Opaque token:** một chuỗi không chứa claim có thể đọc trực tiếp. Resource server thường cần gọi introspection endpoint hoặc cơ chế tra cứu tương ứng để biết token có hợp lệ và được cấp quyền gì.
-- **JWT access token:** token có định dạng JWT, mang claims về issuer, subject, audience, scope hoặc quyền, cùng thời hạn. Resource server xác minh chữ ký và claims theo profile mà hệ thống áp dụng.
+- **Opaque token:** A string containing no directly readable claims. The resource server typically calls an introspection endpoint or equivalent lookup mechanism to check whether the token is valid and what permissions were granted.
+- **JWT access token:** A token formatted as a JWT carrying claims about issuer, subject, audience, scopes or authorities, and lifetime. The resource server verifies the signature and claims according to the system's profile.
 
-Vì vậy, OAuth access token là vai trò/ý nghĩa của credential trong giao thức ủy quyền; JWT là một định dạng có thể được dùng để biểu diễn credential đó. Hai khái niệm không đồng nghĩa.
+Thus, an OAuth access token is a credential's role/meaning within an authorization protocol; JWT is a format that can be used to represent that credential. The two concepts are not synonymous.
 
-Một request OAuth Bearer thông thường có dạng:
+A typical OAuth Bearer request looks like:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -117,97 +117,97 @@ Host: resource.example.test
 Authorization: Bearer eyJhbGciOi...access-token
 ```
 
-Resource server xử lý access token theo cấu hình bảo mật OAuth2 Resource Server. Nó kiểm tra tính hợp lệ và quyền cần thiết, ví dụ scope `orders.read`. Việc Spring Session có tồn tại trong ứng dụng không tự động khiến resource server chấp nhận hoặc xác minh access token.
+The resource server processes the access token according to its OAuth2 Resource Server security configuration. It checks validity and required permissions, such as scope `orders.read`. Simply having Spring Session present in the application does not cause a resource server to accept or verify an access token.
 
-Refresh token có vai trò khác access token. Client dùng refresh token với authorization server để xin access token mới theo điều kiện cấp quyền; không gửi refresh token đến resource API như thể nó là access token.
+A refresh token serves a different role from an access token. Clients use refresh tokens with the authorization server to obtain new access tokens under grant rules; never send a refresh token to a resource API as if it were an access token.
 
-## 5. So sánh ba loại giá trị
+## 5. Comparing the Three Value Types
 
-| Tiêu chí | Spring Session ID trong header | JWT | OAuth access token |
+| Criterion | Spring Session ID in Header | JWT | OAuth Access Token |
 |---|---|---|---|
-| Bản chất | Định danh phiên phía máy chủ | Định dạng token chứa claims | Credential cấp quyền truy cập tài nguyên |
-| Ví dụ nơi gửi | `X-Auth-Token: <session-id>` | Thường `Authorization: Bearer <jwt>` nếu được dùng làm credential | Thường `Authorization: Bearer <access-token>` |
-| Dữ liệu quyền/danh tính | Thường nằm trong session phía máy chủ | Có thể có claims về chủ thể/quyền | Quyền được cấp cho client/resource; token có thể opaque hoặc JWT |
-| Cách kiểm tra | Tra session qua `SessionRepository` | Xác minh chữ ký và claims theo chính sách | Xác minh JWT hoặc introspect opaque token theo cấu hình OAuth |
-| Thu hồi | Vô hiệu hóa/xóa session phía máy chủ | Thường khó thu hồi tức thời nếu chỉ xác minh offline; cần denylist, introspection hoặc cơ chế tương đương | Theo cơ chế authorization server: introspection, revocation, thời hạn ngắn hoặc chính sách khác |
-| Trạng thái phía máy chủ | Có session state | Có thể không cần session state cho mỗi request | Tùy loại token và triển khai |
-| Thành phần quản lý | Spring Session và repository | Issuer, hệ thống khóa và bên xác minh | Authorization server và resource server |
+| Nature | Server-side session identifier | Token format containing claims | Credential granting access to resources |
+| Example transport | `X-Auth-Token: <session-id>` | Often `Authorization: Bearer <jwt>` when used as a credential | Usually `Authorization: Bearer <access-token>` |
+| Identity/permission data | Usually stored inside the server-side session | Can carry subject/permission claims | Permissions granted to client/resource; token can be opaque or JWT |
+| Verification | Look up session via `SessionRepository` | Verify signature and claims per policy | Verify JWT or introspect opaque token per OAuth configuration |
+| Revocation | Invalidate/delete session on the server | Often hard to revoke immediately if verified offline only; requires denylist, introspection, or equivalent | Per authorization server mechanisms: introspection, revocation, short lifetime, or other policies |
+| Server-side state | Stateful session | Can avoid per-request session state | Depends on token type and deployment |
+| Managing component | Spring Session and repository | Issuer, key infrastructure, and verifier | Authorization server and resource server |
 
-Không phân loại token chỉ dựa trên việc nó là một chuỗi dài hay được gửi trong header. Cần xem ai phát hành, nó đại diện cho điều gì, ai xác minh và cơ chế thu hồi là gì.
+Do not classify a token solely because it is a long string or sent in a header. Check who issued it, what it represents, who verifies it, and how revocation works.
 
-## 6. Header X-Auth-Token không đồng nghĩa Authorization: Bearer
+## 6. The X-Auth-Token Header Does Not Mean Authorization: Bearer
 
-Spring Session `HeaderHttpSessionIdResolver.xAuthToken()` mặc định đọc header `X-Auth-Token`. OAuth access token thường được gửi trong header `Authorization` với scheme `Bearer`. Hai header này có ngữ nghĩa khác nhau.
+By default, Spring Session's `HeaderHttpSessionIdResolver.xAuthToken()` reads the `X-Auth-Token` header. OAuth access tokens are typically sent in the `Authorization` header with the `Bearer` scheme. These two headers carry different semantics.
 
 ```http
-# Session ID do Spring Session quản lý
+# Session ID managed by Spring Session
 X-Auth-Token: 9f7a...opaque-session-id
 
 # OAuth access token
 Authorization: Bearer eyJhbGciOi...access-token
 ```
 
-Nếu gửi một session ID trong `Authorization: Bearer`, các thành phần OAuth2 Resource Server có thể hiểu nó là access token và cố gắng xác minh theo JWT decoder hoặc introspection. Ngược lại, gửi JWT access token vào `X-Auth-Token` không khiến Spring Session tự động xác minh chữ ký JWT; framework sẽ xem giá trị đó là session ID và tìm trong repository.
+If you send a session ID in `Authorization: Bearer`, OAuth2 Resource Server components may treat it as an access token and attempt to validate it with a JWT decoder or introspection. Conversely, sending a JWT access token in `X-Auth-Token` does not make Spring Session verify a JWT signature; the framework treats that value as a session ID and looks it up in the repository.
 
-Có thể tự cấu hình `HeaderHttpSessionIdResolver` với tên header khác, nhưng nên chọn tên biểu thị rõ mục đích, ví dụ `X-Session-Id` hoặc `X-Auth-Token`, và ghi lại hợp đồng API. Tránh dùng `Authorization` cho session ID nếu ứng dụng còn sử dụng OAuth Bearer authentication.
+You can configure `HeaderHttpSessionIdResolver` with another header name, but choose a name that clearly signals its purpose, such as `X-Session-Id` or `X-Auth-Token`, and document the API contract. Avoid using `Authorization` for session IDs if the application also uses OAuth Bearer authentication.
 
-## 7. Spring Security và session header phối hợp như thế nào?
+## 7. How Do Spring Security and Session Headers Work Together?
 
-Spring Session quản lý nơi lưu session và cách khôi phục session ID. Spring Security thực hiện xác thực và phân quyền. Trong một ứng dụng Servlet dùng session-based authentication, Spring Security có thể lưu `SecurityContext` trong `HttpSession`. Khi `SessionRepositoryFilter` khôi phục session, các thành phần bảo mật có thể lấy context từ session theo cấu hình của Spring Security.
+Spring Session manages where sessions are stored and how session IDs are resolved. Spring Security performs authentication and authorization. In a Servlet application using session-based authentication, Spring Security can store the `SecurityContext` in `HttpSession`. When `SessionRepositoryFilter` restores the session, security components can retrieve the context from the session according to Spring Security's configuration.
 
-Với header resolver, client gửi session ID trong header; filter của Spring Session khôi phục `HttpSession`; sau đó Spring Security sử dụng cơ chế bảo mật của ứng dụng để xác định principal và quyền. Header resolver tự nó không chứng minh người dùng đã đăng nhập.
+With a header resolver, the client sends the session ID in a header; the Spring Session filter restores `HttpSession`; then Spring Security uses the application's security configuration to determine the principal and authorities. The header resolver by itself does not prove that a user is logged in.
 
 ```mermaid
 flowchart TD
-    C[Client gửi X-Auth-Token] --> F[SessionRepositoryFilter]
-    F --> R[SessionRepository: khôi phục HttpSession]
+    C[Client sends X-Auth-Token] --> F[SessionRepositoryFilter]
+    F --> R[SessionRepository: restore HttpSession]
     R --> S[HttpSession / SecurityContext]
-    S --> A[Spring Security xác thực context]
-    A --> P{Được phép truy cập?}
-    P -- Có --> E[Controller / API]
-    P -- Không --> D[401 hoặc 403 theo tình huống]
+    S --> A[Spring Security authenticates context]
+    A --> P{Access permitted?}
+    P -- Yes --> E[Controller / API]
+    P -- No --> D[401 or 403 depending on scenario]
 ```
 
-Khi đăng nhập, ứng dụng cần tạo hoặc cập nhật session và để cơ chế bảo mật lưu context theo cấu hình. Khi đăng xuất, cần vô hiệu hóa session để repository thu hồi trạng thái. Khi xác thực thành công, cần áp dụng cơ chế đổi session ID phù hợp để giảm nguy cơ session fixation. Những hành vi này là trách nhiệm của tích hợp Spring Security và Spring Session, không phải của riêng header resolver.
+On login, the application must create or update the session and let the security layer save the context as configured. On logout, the session must be invalidated so the repository revokes state. After successful authentication, apply appropriate session ID rotation to mitigate session fixation risks. These behaviors are the responsibility of the Spring Security and Spring Session integration, not of the header resolver alone.
 
-Một ứng dụng cũng có thể dùng OAuth2 Resource Server và Spring Session cho các mục đích khác nhau, nhưng phải định nghĩa rõ luồng nào xác thực bằng access token, luồng nào dùng session. Tránh để một endpoint vừa chấp nhận session ID vừa chấp nhận bearer token mà không có chính sách ưu tiên và phân quyền rõ ràng.
+An application can also use both OAuth2 Resource Server and Spring Session for separate purposes, but it must clearly define which flows authenticate via access tokens and which use sessions. Avoid letting one endpoint accept both a session ID and a bearer token without explicit precedence and authorization rules.
 
-## 8. Vòng đời và thu hồi: khác biệt quan trọng
+## 8. Lifecycle and Revocation: Key Differences
 
 ### Spring Session ID
 
-Session ID tham chiếu tới bản ghi session trong repository. Khi người dùng đăng xuất và ứng dụng gọi `HttpSession.invalidate()`, Spring Session xóa hoặc vô hiệu hóa session tương ứng. Request tiếp theo gửi lại ID cũ sẽ không khôi phục được session đã bị thu hồi.
+A session ID references a session record in the repository. When the user logs out and the application calls `HttpSession.invalidate()`, Spring Session deletes or invalidates the corresponding session. Subsequent requests carrying the old ID will fail to restore the revoked session.
 
 ### JWT
 
-JWT ký số thường được xác minh offline bằng khóa công khai. Nếu token chưa hết hạn và chữ ký cùng claims vẫn hợp lệ, resource server có thể tiếp tục chấp nhận nó. Muốn thu hồi trước `exp`, hệ thống cần thêm cơ chế như denylist theo `jti`, introspection, thay đổi khóa hoặc thời hạn token ngắn kết hợp quy trình cấp mới. Chỉ xóa một bản ghi session trong Redis không làm JWT đã phát hành mất hiệu lực.
+Signed JWTs are typically verified offline using a public key. As long as the token has not expired and the signature and claims remain valid, resource servers may keep accepting it. To revoke before `exp`, systems need additional mechanisms such as a `jti` denylist, introspection, key rotation, or short token lifetimes paired with re-issuance flows. Simply deleting a session record in Redis does not invalidate an already-issued JWT.
 
-### OAuth access token
+### OAuth Access Token
 
-Khả năng thu hồi phụ thuộc loại token và thiết kế authorization server/resource server. Opaque token có thể được introspect để kiểm tra trạng thái hiện tại. JWT access token thường được xác minh offline, nhưng hệ thống vẫn có thể áp dụng denylist, introspection hoặc chính sách thu hồi riêng. OAuth token revocation endpoint có thể cho client yêu cầu thu hồi token theo quy tắc của authorization server; resource server cần thực sự kiểm tra trạng thái hoặc dùng thời hạn phù hợp để việc thu hồi có hiệu lực.
+Revocation capability depends on token type and authorization/resource server design. Opaque tokens can be introspected to check current status. JWT access tokens are often verified offline, though systems can still apply denylists, introspection, or custom revocation policies. An OAuth token revocation endpoint lets clients request token revocation under authorization server rules; resource servers must actively check status or use appropriate lifetimes for revocation to take effect.
 
-Không dùng một hành động logout duy nhất với giả định nó tự động thu hồi mọi loại credential. Nếu ứng dụng dùng cả session và OAuth token, cần xác định logout có xóa session, thu hồi access/refresh token, xóa token phía client hay kết hợp các bước nào.
+Never trigger a single logout action assuming it automatically revokes every kind of credential. If an application uses both sessions and OAuth tokens, specify whether logout deletes the session, revokes access/refresh tokens, clears client-side tokens, or combines those steps.
 
-## 9. Bảo vệ session ID và token khi dùng header
+## 9. Protecting Session IDs and Tokens in Headers
 
-Session ID gửi trong header vẫn là bí mật xác thực theo kiểu bearer. Bất kỳ bên nào lấy được giá trị còn hiệu lực đều có thể thử sử dụng phiên. Vì vậy:
+A session ID sent in a header remains a bearer authentication secret. Any party that obtains an active value can attempt to use the session. Therefore:
 
-- Chỉ truyền qua HTTPS; không đưa session ID vào query string hoặc URL path.
-- Không ghi nguyên giá trị header vào access log, distributed trace, error report hoặc analytics.
-- Lưu ID ở client trong vùng lưu trữ phù hợp với nền tảng; giới hạn quyền truy cập và thời gian lưu.
-- Đặt timeout session phù hợp và thu hồi session khi logout hoặc phát hiện rủi ro.
-- Giữ session ID khó đoán; không tự tạo ID từ thông tin người dùng.
-- Không dùng cùng một giá trị cho session ID, access token và refresh token.
+- Transmit only over HTTPS; never place session IDs in query strings or URL paths.
+- Never log raw header values in access logs, distributed traces, error reports, or analytics.
+- Store the ID on the client in platform-appropriate storage; restrict access permissions and storage duration.
+- Configure appropriate session timeouts and revoke sessions on logout or detected risk.
+- Keep session IDs unpredictable; never construct IDs from user details.
+- Never reuse the same value for session ID, access token, and refresh token.
 
-Header tùy chỉnh không tự mã hóa nội dung. HTTPS bảo vệ header trên đường truyền; nó không ngăn endpoint, proxy hoặc log nội bộ được cấu hình sai làm lộ giá trị. Cần rà soát việc ghi header ở reverse proxy, API gateway và hệ thống quan sát.
+A custom header does not encrypt its contents. HTTPS protects the header in transit; it does not stop misconfigured endpoints, proxies, or internal logs from leaking the value. Audit header logging across reverse proxies, API gateways, and observability systems.
 
-## 10. CORS và CSRF khi client gửi session ID qua header
+## 10. CORS and CSRF When Clients Send Session IDs via Headers
 
-Một ứng dụng trình duyệt gọi API ở origin khác có thể cần gửi `X-Auth-Token`. Vì đây là custom request header, trình duyệt thường gửi CORS preflight `OPTIONS`; server cần cho phép origin cụ thể và header đó trong `Access-Control-Allow-Headers`. Không nên bật `*` một cách tùy tiện cho các origin có quyền truy cập dữ liệu nhạy cảm.
+A browser application calling an API on a different origin may need to send `X-Auth-Token`. Because this is a custom request header, the browser usually sends a CORS `OPTIONS` preflight; the server must allow the specific origin and that header in `Access-Control-Allow-Headers`. Do not indiscriminately enable `*` for origins allowed to access sensitive data.
 
-Khác với cookie, custom header thường phải được JavaScript hoặc client chủ động thêm vào request. Điều này có thể thay đổi bề mặt CSRF vì trình duyệt không tự động gắn `X-Auth-Token` vào mọi request cross-site. Tuy nhiên, không nên xem custom header là biện pháp bảo vệ duy nhất. Nếu API vẫn chấp nhận cookie, hoặc có endpoint khác dựa vào credential tự động gửi, vẫn cần chính sách CSRF thích hợp. CORS là chính sách cho phép JavaScript đọc/gửi một số request cross-origin; nó không thay thế xác thực, phân quyền hoặc kiểm tra nguồn gốc cho mọi kiểu client.
+Unlike cookies, custom headers generally must be added explicitly by JavaScript or the client. This can alter the CSRF surface because browsers do not automatically attach `X-Auth-Token` to every cross-site request. However, do not rely on custom headers as the sole defense. If the API still accepts cookies, or other endpoints rely on automatically sent credentials, you still need an appropriate CSRF policy. CORS is a policy governing which cross-origin requests/responses JavaScript may send or read; it does not replace authentication, authorization, or origin checks for every client type.
 
-Ví dụ client web gửi header:
+Example of a web client sending the header:
 
 ```javascript
 const response = await fetch("https://api.example.test/profile", {
@@ -218,53 +218,53 @@ const response = await fetch("https://api.example.test/profile", {
 });
 ```
 
-Giá trị `sessionId` phải được lấy từ nơi lưu trữ an toàn của ứng dụng. Tránh lưu nó trong các vị trí dễ bị JavaScript bên thứ ba đọc nếu threat model của ứng dụng không cho phép. Với ứng dụng web có nguy cơ XSS, mọi credential mà JavaScript có thể truy cập đều cần được bảo vệ đặc biệt.
+The `sessionId` value must come from the application's secure storage. Avoid storing it in locations easily readable by third-party JavaScript if the application's threat model forbids it. For web apps exposed to XSS risks, any credential accessible to JavaScript requires extra protection.
 
-## 11. Ví dụ kiểm thử header session
+## 11. Example Testing Header Sessions
 
-Giả sử API tạo session khi client gọi endpoint khởi tạo. Response có thể chứa `X-Auth-Token`; client lưu ID và gửi lại:
+Suppose an API creates a session when the client calls an initialization endpoint. The response may return `X-Auth-Token`; the client saves the ID and sends it back:
 
 ```bash
-# Request đầu tiên: ứng dụng tạo session nếu endpoint yêu cầu
+# First request: the application creates a session if the endpoint requires one
 curl -i -X POST https://api.example.test/session/start
 
-# Request sau: gửi lại ID đã nhận từ response header
+# Follow-up request: send back the ID received from the response header
 curl -i https://api.example.test/profile \
   -H "X-Auth-Token: <session-id-from-response>"
 ```
 
-Đây là minh họa luồng HTTP; endpoint khởi tạo session phải được thiết kế phù hợp với cơ chế xác thực của ứng dụng. Không tạo một endpoint công khai cho phép bất kỳ client nào nhận một session đã xác thực mà không qua login.
+This illustrates the HTTP flow; the session-initialization endpoint must be designed consistently with the application's authentication model. Never expose a public endpoint that lets arbitrary clients obtain an authenticated session without logging in.
 
-Các kiểm thử nên bao gồm:
+Tests should cover:
 
-1. Request không có header: ứng dụng xử lý như chưa có session; endpoint có thể tạo session mới nếu logic yêu cầu.
-2. Request có ID hợp lệ: Spring Session khôi phục attributes đã lưu.
-3. Request có ID không tồn tại hoặc đã hết hạn: ứng dụng không được coi đó là phiên đã xác thực.
-4. Request sau logout với ID cũ: repository không khôi phục lại session đã thu hồi.
-5. Request tới instance khác: cùng repository cho phép khôi phục cùng session.
-6. Header bị proxy loại bỏ hoặc ghi đè: quan sát lỗi và cấu hình chuyển tiếp header chính xác.
-7. CORS preflight: chỉ origin và header cần thiết được cho phép.
-8. Log và trace: giá trị session ID được che hoặc loại khỏi bản ghi.
+1. Request without header: application handles it as having no session; endpoints may create a new session if logic requires.
+2. Request with valid ID: Spring Session restores saved attributes.
+3. Request with non-existent or expired ID: application must not treat it as an authenticated session.
+4. Request after logout with old ID: repository does not restore the revoked session.
+5. Request to another instance: shared repository restores the same session.
+6. Header stripped or overwritten by proxy: observe failure and configure proper header forwarding.
+7. CORS preflight: only required origins and headers are allowed.
+8. Logs and traces: session ID values are masked or omitted from records.
 
-## 12. Khi nào dùng session header, JWT hay OAuth access token?
+## 12. When to Use Session Headers, JWTs, or OAuth Access Tokens?
 
-| Nhu cầu | Cơ chế thường phù hợp | Lý do |
+| Need | Typically Suitable Mechanism | Reason |
 |---|---|---|
-| API client cần duy trì trạng thái server-side như giỏ hàng hoặc tiến trình nhiều bước | Spring Session qua header | Session được lưu tập trung và có thể thu hồi phía máy chủ |
-| Nhiều API độc lập cần xác minh credential mà không tra session cho mỗi request | JWT được phát hành và xác minh theo một trust model rõ ràng | Claims có thể được xác minh bằng chữ ký và chính sách issuer/audience/expiry |
-| Client được cấp quyền truy cập tài nguyên của một resource server theo OAuth | OAuth access token | Token gắn với authorization grant, audience và scope/quyền theo hệ thống |
-| Hệ thống muốn token opaque và kiểm tra trạng thái tập trung | Opaque OAuth access token với introspection | Resource server tra trạng thái qua authorization server |
+| API client needs server-side state such as a shopping cart or multi-step workflow | Spring Session via headers | Sessions are stored centrally and can be revoked server-side |
+| Multiple independent APIs must verify credentials without a per-request session lookup | JWT issued and verified under a clear trust model | Claims can be verified via signature and issuer/audience/expiry policies |
+| Client is granted access to a resource server's resources via OAuth | OAuth access token | Token binds to authorization grant, audience, and system scopes/permissions |
+| System wants opaque tokens and centralized state verification | Opaque OAuth access token with introspection | Resource server checks status through the authorization server |
 
-Không có lựa chọn nào phù hợp cho mọi ứng dụng. Session header phù hợp khi ứng dụng cần trạng thái phiên phía máy chủ và chấp nhận tra repository. JWT có ích khi cần token tự chứa với xác minh chữ ký và claims. OAuth access token phù hợp khi cần ủy quyền giữa client, authorization server và resource server. Có thể dùng OAuth access token định dạng JWT, nhưng không vì vậy mà access token và JWT trở thành hai thuật ngữ thay thế nhau.
+No single choice fits every application. Session headers fit when the application needs server-side session state and accepts repository lookups. JWTs help when self-contained tokens with signature and claim verification are needed. OAuth access tokens fit delegation between client, authorization server, and resource server. You can use a JWT-formatted OAuth access token, though that does not make "access token" and "JWT" interchangeable terms.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-- **Gửi JWT vào `X-Auth-Token` rồi mong Spring Session tự xác minh chữ ký:** resolver coi giá trị đó là session ID và tra repository; không có bước xác minh JWT tự động.
-- **Gửi session ID vào `Authorization: Bearer` rồi mong OAuth Resource Server khôi phục session:** resource server sẽ xử lý theo cơ chế token đã cấu hình, không tự tra Spring Session.
-- **Cho rằng session ID chứa quyền:** ID chỉ tham chiếu session; phải xác thực và phân quyền theo `SecurityContext` hoặc cơ chế bảo mật tương ứng.
-- **Chỉ xóa ID phía client khi logout:** session phía server có thể còn hiệu lực; cần invalidate session trong repository.
-- **Cho rằng logout session làm JWT mất hiệu lực:** JWT đã phát hành cần cơ chế thu hồi riêng hoặc hết hạn theo chính sách.
-- **Ghi header vào log:** log có thể trở thành nơi rò rỉ credential; cần redact header nhạy cảm.
-- **Cho phép mọi origin gửi custom header:** cấu hình CORS quá rộng có thể mở bề mặt truy cập không cần thiết.
+- **Sending a JWT in `X-Auth-Token` and expecting Spring Session to verify the signature:** The resolver treats the value as a session ID and queries the repository; no automatic JWT verification occurs.
+- **Sending a session ID in `Authorization: Bearer` and expecting OAuth Resource Server to restore the session:** The resource server processes it using its configured token mechanism and will not look up Spring Session automatically.
+- **Assuming the session ID contains permissions:** The ID only references the session; authentication and authorization must rely on `SecurityContext` or the corresponding security mechanism.
+- **Only deleting the ID on the client at logout:** The server-side session may remain active; you must invalidate the session in the repository.
+- **Assuming session logout invalidates a JWT:** Already-issued JWTs require their own revocation mechanism or policy-driven expiration.
+- **Logging headers:** Logs can become a credential leak vector; redact sensitive headers.
+- **Allowing all origins to send custom headers:** Overly broad CORS configuration opens unnecessary access surface.
 
-Khi thiết kế API, hãy ghi rõ header nào mang session ID, header nào mang access token, thành phần nào xác minh credential và nơi nào quản lý trạng thái. Sự phân biệt này giúp Spring Session, Spring Security và OAuth2 Resource Server phối hợp đúng vai trò mà không nhầm một định danh phiên với một token cấp quyền.
+When designing an API, explicitly specify which header carries the session ID, which header carries an access token, which component verifies each credential, and where state is managed. That separation allows Spring Session, Spring Security, and OAuth2 Resource Server to fulfill their exact roles without confusing a session identifier with an authorization token.

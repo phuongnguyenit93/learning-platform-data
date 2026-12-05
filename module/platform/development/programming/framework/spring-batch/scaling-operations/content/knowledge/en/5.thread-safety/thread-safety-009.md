@@ -1,26 +1,26 @@
-# Kiểm tra thread safety của thư viện ngoài trong Spring Batch
+# Checking Thread Safety of Third-Party Libraries in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi tăng mức song song cho Spring Batch, nhiều nhóm phát triển kiểm tra kỹ **ItemReader**, **ItemProcessor** và **ItemWriter** nhưng bỏ qua các thư viện mà chúng gọi: JSON/XML parser, HTTP SDK, thư viện xử lý file, mapper, formatter, client cơ sở dữ liệu, mã hóa hay bộ nhớ đệm. Một component Spring nhìn qua có vẻ stateless vẫn có thể gọi vào **một object mutable dùng chung** bên trong dependency. Khi đó chạy đúng với một thread không đủ chứng minh rằng job chạy đúng với tám thread hoặc nhiều worker.
+When increasing parallelism in Spring Batch, many development teams carefully inspect `ItemReader`, `ItemProcessor`, and `ItemWriter` while overlooking the libraries they call: JSON/XML parsers, HTTP SDKs, file-processing libraries, mappers, formatters, database clients, cryptography engines, or caches. A Spring component that looks stateless at first glance can still call into **a shared mutable object** inside a dependency. Passing on a single thread is then insufficient to prove the job behaves properly with eight threads or multiple workers.
 
-Bài thuộc chương **An toàn luồng** của module **SPRING_BATCH_SCALING_OPERATIONS**. Phạm vi là cách **kiểm tra thread safety của thư viện ngoài** trước khi mở rộng workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán. Nội dung đồng thời xem xét tính đúng dữ liệu, bottleneck, retry/restart, hiệu năng và trách nhiệm vận hành.
+This lesson belongs to the **Thread Safety** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Its scope is how to **verify thread safety of third-party libraries** before scaling large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models. It also addresses data correctness, bottlenecks, retries/restarts, performance, and operational responsibilities.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Xác định thư viện và instance nào thực sự được nhiều thread hoặc StepExecution chia sẻ.
-- Đọc và kiểm chứng hợp đồng thread safety ở đúng phiên bản thư viện, thay vì suy đoán từ tên class.
-- Phân biệt instance an toàn luồng, method an toàn luồng, thread confinement và resource không được dùng đồng thời.
-- Tổ chức kiểm thử concurrency, stress, fault injection và đối soát dữ liệu cho dependency có mutable state.
-- Chọn cách khắc phục phù hợp: immutable/stateless, instance độc lập, scope theo partition, synchronization hoặc pooling có giới hạn.
-- Giải thích vì sao **@StepScope** không mặc nhiên tạo instance cho từng chunk thread của một multi-threaded step.
-- Đánh giá tác động của khóa đồng bộ tới throughput, connection pool và khả năng restart của Spring Batch.
+- Identify which libraries and instances are actually shared across threads or `StepExecution`s.
+- Read and verify thread-safety contracts for the exact library version in use, instead of guessing from class names.
+- Distinguish thread-safe instances, thread-safe methods, thread confinement, and resources that must not be used concurrently.
+- Organize concurrency tests, stress tests, fault injection, and data reconciliation for dependencies with mutable state.
+- Choose appropriate mitigations: immutable/stateless APIs, isolated instances, per-partition scoping, synchronization, or bounded pooling.
+- Explain why **`@StepScope`** does not automatically create one instance per chunk thread in a multi-threaded step.
+- Evaluate the impact of synchronization locks on throughput, connection pools, and Spring Batch restartability.
 
-## 1. Thread safety cần được xác nhận ở cấp nào?
+## 1. At What Level Must Thread Safety Be Verified?
 
-**Thread-safe** nghĩa là object hoặc API giữ các bất biến đã cam kết khi các thread sử dụng đồng thời **theo đúng cách mà tài liệu cho phép**. Không có khẳng định thread-safe chung áp dụng cho tất cả class, tất cả method và mọi thứ được truyền vào method.
+**Thread-safe** means an object or API preserves its documented invariants when used concurrently by multiple threads **in the exact manner permitted by its documentation**. No blanket thread-safety claim applies universally to all classes, all methods, and everything passed into those methods.
 
-Xem chuỗi phụ thuộc:
+Consider the dependency chain:
 
 ~~~mermaid
 flowchart LR
@@ -30,129 +30,129 @@ flowchart LR
     D --> E["Mutable parser / cache / session"]
 ~~~
 
-Ngay cả khi **ItemProcessor** không khai báo field mutable, service có thể giữ SDK client ở singleton, và client lại giữ một parser/cursor không an toàn. Khi nhiều thread đồng thời gọi processor, phần được chia sẻ không chỉ có processor mà gồm **toàn bộ object graph được truy cập**.
+Even when `ItemProcessor` declares no mutable fields, a service may hold an SDK client as a singleton, and that client may hold an unsafe parser or cursor. When multiple threads call the processor concurrently, what gets shared is not only the processor, but **the entire reachable object graph**.
 
-Nên đặt câu hỏi ở nhiều cấp:
+Ask questions at multiple levels:
 
-| Cấp | Câu hỏi kiểm tra |
+| Level | Verification question |
 | --- | --- |
-| **Class/instance** | Một instance có cho phép nhiều thread gọi cùng lúc không? |
-| **Method** | Có method đọc-only an toàn nhưng method cấu hình làm thay đổi state không? |
-| **Resource** | Connection, session, parser, stream hoặc buffer có thuộc về một thread không? |
-| **Configuration** | Có cần cấu hình toàn bộ object trước khi chia sẻ không? |
-| **Lifecycle** | close, reset, flush, refresh token hoặc reconnect có thể xảy ra trong lúc thread khác đang dùng không? |
-| **Dependency lồng nhau** | Client an toàn nhưng callback, interceptor, mapper hoặc request builder truyền vào có an toàn không? |
-| **Toàn quy trình** | Hai lời gọi riêng lẻ an toàn nhưng chuỗi read–modify–write có cần atomicity không? |
+| **Class/instance** | Can one instance be invoked concurrently by multiple threads? |
+| **Method** | Are read-only methods safe while configuration methods mutate state? |
+| **Resource** | Does a connection, session, parser, stream, or buffer belong to a single thread? |
+| **Configuration** | Must the entire object be configured before being shared? |
+| **Lifecycle** | Can `close`, `reset`, `flush`, token refresh, or reconnect happen while another thread is using it? |
+| **Nested dependencies** | Even if the client is safe, are callbacks, interceptors, mappers, or request builders passed into it safe? |
+| **End-to-end flow** | Individual calls may be safe, yet does a read–modify–write sequence require atomicity? |
 
-Một API an toàn khi gọi **get()** đồng thời chưa chắc bảo đảm chuỗi **get() → sửa → put()** là thao tác nguyên tử. Tương tự, việc client hỗ trợ concurrent request không cho phép nhiều thread cùng dùng **một request builder mutable**.
+An API safe for concurrent `get()` calls does not guarantee a **`get() → modify → put()`** sequence is atomic. Likewise, a client supporting concurrent requests does not allow multiple threads to share **one mutable request builder**.
 
-### Ba tính chất thường bị nhầm
+### Three Properties Often Confused
 
-- **Thread-safe:** concurrent use không làm mất bất biến theo hợp đồng API.
-- **Reentrant:** một thao tác có thể được gọi lại khi lần gọi trước chưa kết thúc, theo ngữ nghĩa cụ thể của implementation; reentrancy không đồng nhất với thread safety.
-- **Stateless/immutable:** state không thay đổi sau khởi tạo hoặc không mang state giữa lời gọi. Đây thường là nền tảng tốt cho thread safety, nhưng thread-safe end-to-end vẫn phụ thuộc resource/callback mà đối tượng sử dụng.
+- **Thread-safe:** concurrent use preserves invariants per the API contract.
+- **Reentrant:** an operation can be re-entered before the previous call finishes, under implementation-specific semantics; reentrancy is not identical to thread safety.
+- **Stateless/immutable:** state does not change after initialization or carries no state across calls. This is usually a strong foundation for thread safety, yet end-to-end safety still depends on the resources and callbacks the object uses.
 
-**Nguyên tắc:** kiểm tra ở **instance thực tế được chia sẻ**, không chỉ tại tên kiểu dữ liệu.
+**Rule:** verify at the level of **the actual shared instance**, not merely the type name.
 
-## 2. Các thư viện ngoài thường xuất hiện ở đâu trong batch pipeline?
+## 2. Where Do Third-Party Libraries Appear in a Batch Pipeline?
 
-Trong batch lớn, bên thứ ba thường tham gia nhiều công đoạn cùng lúc:
+In large batch pipelines, third-party dependencies often participate across multiple stages simultaneously:
 
-| Vị trí | Ví dụ dependency | State cần kiểm tra |
+| Stage | Dependency examples | State to inspect |
 | --- | --- | --- |
-| **Reader** | JDBC driver, ORM session, S3/HTTP SDK, parser CSV/XML | Cursor, ResultSet, file position, pagination state, token, buffer |
-| **Processor** | JSON mapper, thư viện chuẩn hóa ngày giờ, máy mã hóa, rule engine | Mutable builder, formatter, cache, context xử lý, shared model |
-| **Writer** | JDBC batch API, HTTP client, search/index SDK, object storage client | Connection/session, request builder, batch accumulator, flush |
-| **Cross-cutting** | Retry library, circuit breaker, rate limiter, metrics, tracing | Bộ đếm, timer, rolling window, queue và callback |
-| **Hạ tầng** | Connection pool, serializer, message converter, thread pool | Pool lifecycle, thread reuse, serialization contract |
-| **Framework bridge** | Adapter SDK tự viết, listener, interceptor | Mutable field, giá trị phân vùng, trạng thái giao dịch |
+| **Reader** | JDBC driver, ORM session, S3/HTTP SDK, CSV/XML parser | Cursor, `ResultSet`, file position, pagination state, tokens, buffers |
+| **Processor** | JSON mapper, date/time formatting library, crypto engine, rule engine | Mutable builders, formatters, caches, execution contexts, shared models |
+| **Writer** | JDBC batch API, HTTP client, search/index SDK, object storage client | Connections/sessions, request builders, batch accumulators, flush behavior |
+| **Cross-cutting** | Retry library, circuit breaker, rate limiter, metrics, tracing | Counters, timers, rolling windows, queues, and callbacks |
+| **Infrastructure** | Connection pools, serializers, message converters, thread pools | Pool lifecycle, thread reuse, serialization contracts |
+| **Framework bridges** | Custom SDK adapters, listeners, interceptors | Mutable fields, partition values, transaction state |
 
-Đừng chỉ xem package do ứng dụng tự viết. Ví dụ một processor gọi:
+Do not inspect only application-authored packages. For example, a processor calls:
 
 ~~~java
 return mappingService.convert(input);
 ~~~
 
-Phần code này không tiết lộ **mappingService** dùng một singleton JSON mapper được cấu hình bất biến, một parser được tạo mới mỗi lần hay một mutable **StringBuilder** dùng chung. Cần lần theo dependency injection và vòng đời của toàn bộ các object được gọi.
+This snippet does not reveal whether `mappingService` uses an immutably configured singleton JSON mapper, allocates a fresh parser per call, or shares a mutable `StringBuilder`. Trace dependency injection and the lifecycle of every object invoked.
 
-## 3. Hiểu mô hình concurrency của Spring Batch trước khi kiểm tra
+## 3. Understand Spring Batch's Concurrency Model Before Auditing
 
-Một thư viện có thể an toàn trong mô hình này nhưng không phù hợp với mô hình khác.
+A library may be safe in one model and unsuitable in another.
 
-| Mô hình | Đơn vị thực thi đồng thời | Điều gì có thể được chia sẻ? |
+| Model | Unit of concurrent execution | What can be shared? |
 | --- | --- | --- |
-| **Step tuần tự** | Một chuỗi chunk trong một StepExecution | Các singleton có thể được dùng tuần tự, nhưng vẫn có thread phụ của SDK |
-| **Multi-threaded step** | Nhiều chunk threads thuộc **cùng một StepExecution** | Reader, processor, writer, singleton service và tài nguyên dùng chung |
-| **Parallel steps** | Các StepExecution khác nhau chạy đồng thời | Singleton Spring bean và database/client chung giữa các step |
-| **Local partitioning** | Nhiều worker StepExecution trên các thread cùng JVM | Bean singleton, cache, DataSource; các bean StepScope tách theo StepExecution |
-| **Remote partitioning** | Worker StepExecution trên nhiều JVM | Không chia sẻ heap giữa JVM, nhưng chia sẻ DB, broker, API và metadata |
-| **Remote chunking** | Manager gửi item/chunk cho worker JVM | Các instance trong một worker JVM vẫn có thể phục vụ nhiều message đồng thời |
+| **Sequential step** | One chunk sequence in one `StepExecution` | Singletons are called sequentially, though background SDK threads may still exist |
+| **Multi-threaded step** | Multiple chunk threads within **the same `StepExecution`** | Reader, processor, writer, singleton services, and shared resources |
+| **Parallel steps** | Different `StepExecution`s running concurrently | Singleton Spring beans and shared databases/clients across steps |
+| **Local partitioning** | Multiple worker `StepExecution`s on threads in one JVM | Singleton beans, caches, `DataSource`; `@StepScope` beans isolated per `StepExecution` |
+| **Remote partitioning** | Worker `StepExecution`s across multiple JVMs | No heap sharing across JVMs, yet DB, broker, APIs, and metadata are shared |
+| **Remote chunking** | Manager sends items/chunks to worker JVMs | Instances inside one worker JVM may still serve multiple messages concurrently |
 
-Trong **multi-threaded step**, Spring Batch có thể dùng một StepExecution cho nhiều chunk threads. Điều này dẫn đến khác biệt rất quan trọng:
+In a **multi-threaded step**, Spring Batch can use one `StepExecution` across multiple chunk threads. This leads to a crucial distinction:
 
-> **@StepScope tạo bean theo StepExecution, không tự tạo một instance cho từng thread hoặc từng chunk trong cùng StepExecution.**
+> **`@StepScope` creates beans per `StepExecution`, not automatically one instance per thread or per chunk within the same `StepExecution`.**
 
-Trong **partitioning**, mỗi partition thường có StepExecution riêng; vì vậy reader hoặc processor được tạo theo StepScope có thể độc lập giữa các partition. Nhưng nếu worker step lại dùng concurrency nội bộ, hoặc bean StepScope tham chiếu một **singleton SDK mutable**, state vẫn có thể bị chia sẻ.
+In **partitioning**, each partition typically gets its own `StepExecution`; hence `@StepScope` readers or processors can be isolated across partitions. However, if a worker step also uses internal concurrency, or if the `@StepScope` bean injects a **mutable singleton SDK**, state can still be shared.
 
-Trong **remote partitioning**, mỗi JVM có heap riêng nên instance SDK ở các JVM khác nhau không chia sẻ object Java. Tuy nhiên hai thread trong **cùng worker JVM** vẫn có thể chia sẻ singleton; database, file đích hoặc dịch vụ ngoài cũng vẫn là tài nguyên dùng chung toàn hệ thống.
+In **remote partitioning**, each JVM has its own heap so SDK instances in different JVMs do not share Java objects. Still, two threads inside **the same worker JVM** can share singletons, and databases, target files, or external services remain system-wide shared resources.
 
-## 4. Thu thập bằng chứng thread safety từ thư viện
+## 4. Gathering Evidence of Library Thread Safety
 
-Đừng bắt đầu bằng stress test nếu thư viện đã tuyên bố rõ một class **không thread-safe**. Ngược lại, một test chạy qua nhiều lần không chứng minh API an toàn nếu tài liệu không cam kết.
+Do not start with a stress test when a library's documentation explicitly marks a class **not thread-safe**. Conversely, passing a test several times does not prove an API is safe when documentation makes no such commitment.
 
-### Thứ tự kiểm chứng được đề nghị
+### Recommended Verification Order
 
-1. **Xác định phiên bản thực sự triển khai**: tọa độ thư viện, phiên bản driver/SDK, runtime Java và version của các module phụ thuộc.
-2. **Tìm hợp đồng chính thức** của class/method đang dùng: JavaDoc, reference guide, release notes và các giới hạn về lifecycle.
-3. **Kiểm tra cách khởi tạo**: client singleton có được cấu hình hoàn chỉnh trước khi chia sẻ không? Có callback, interceptor hoặc cache tùy biến không?
-4. **Kiểm tra lớp resource**: client quản lý pool có thể dùng chung, nhưng connection/session/request builder được nó trả về có thể không cho phép dùng chung.
-5. **Xem phiên bản và thay đổi hành vi**: nâng cấp thư viện có thể thay cách pooling, serializer, refresh token, retries hoặc concurrency.
-6. **Thử nghiệm có chủ đích** trên kịch bản tương tự production, rồi bổ sung kiểm tra dữ liệu và failure mode.
+1. **Identify the exact deployed version**: library coordinates, driver/SDK versions, Java runtime, and transitive dependency versions.
+2. **Locate the official contract** of the class/method in use: Javadoc, reference guides, release notes, and lifecycle constraints.
+3. **Inspect initialization**: is a singleton client fully configured before sharing? Are custom callbacks, interceptors, or caches attached?
+4. **Check resource layering**: a pool-managing client may be shareable, while connections, sessions, or request builders it returns may not be.
+5. **Watch version behavior changes**: upgrading a library can alter pooling, serializers, token refresh, retries, or concurrency behavior.
+6. **Run targeted experiments** under production-like scenarios, followed by data reconciliation and failure-mode testing.
 
-Đối với một thư viện không có tài liệu rõ, ghi trạng thái **“chưa xác minh thread-safe”** thay vì suy đoán. Có thể hỏi maintainer, kiểm tra mã nguồn của đúng phiên bản khi quy trình dự án cho phép, hoặc cô lập instance để giảm rủi ro. Trong bài toán này, không cần đọc thêm tệp repository để làm mẫu phương pháp.
+For a library lacking clear documentation, record its status as **"thread-safety unverified"** rather than guessing. Consult maintainers, inspect source code of the exact version when project policy allows, or isolate instances to lower risk. In this guide, no extra repository files are needed to demonstrate the methodology.
 
-### Ma trận đánh giá ví dụ
+### Example Evaluation Matrix
 
-| Loại API | Đánh giá ban đầu | Điều kiện cần xác nhận |
+| API category | Initial assessment | Conditions to verify |
 | --- | --- | --- |
-| **java.time.format.DateTimeFormatter** | Immutable, phù hợp chia sẻ | Không gắn thêm state mutable từ code ứng dụng |
-| **java.text.SimpleDateFormat** | Mutable, không nên dùng một instance đồng thời | Instance riêng, đồng bộ hóa, hoặc chuyển sang java.time |
-| **Jackson ObjectMapper** | Thường dùng chung được **sau khi cấu hình hoàn tất** | Không đổi cấu hình sau khi bắt đầu concurrent use; custom module/deserializer có an toàn không? |
-| **JDBC DataSource từ connection pool** | Thiết kế phục vụ lấy connection từ nhiều thread | Giới hạn pool, close/return connection, thread safety của pool cụ thể |
-| **JDBC Connection/PreparedStatement/ResultSet** | Không giả định được chia sẻ đồng thời | Hợp đồng driver; scope theo giao dịch/reader |
-| **HTTP SDK client** | Tùy SDK và version | Client pool, auth refresh, interceptors, request/response body, shutdown |
-| **Parser/XML/CSV hoặc Workbook** | Phụ thuộc đối tượng và implementation | Parser instance, state vị trí, mutable document/model, callback |
-| **Mã hóa/hash object có state** | Phụ thuộc API; nhiều engine giữ state | Có thể dùng instance riêng mỗi lời gọi/thread hay API concurrent chuyên biệt? |
+| **`java.time.format.DateTimeFormatter`** | Immutable, suitable for sharing | No mutable application-level state attached |
+| **`java.text.SimpleDateFormat`** | Mutable, should not share one instance concurrently | Separate instance, synchronization, or migrate to `java.time` |
+| **Jackson `ObjectMapper`** | Typically shareable **after configuration completes** | Do not reconfigure after concurrent use begins; are custom modules/deserializers safe? |
+| **JDBC `DataSource` from a connection pool** | Designed to dispense connections to multiple threads | Pool limits, closing/returning connections, thread safety of the specific pool |
+| **JDBC `Connection`/`PreparedStatement`/`ResultSet`** | Do not assume concurrent sharing | Driver contract; scope per transaction/reader |
+| **HTTP SDK clients** | Varies by SDK and version | Client pool, auth refresh, interceptors, request/response bodies, shutdown |
+| **XML/CSV parsers or Workbooks** | Depends on object and implementation | Parser instance, positional state, mutable document/model, callbacks |
+| **Stateful crypto/hash objects** | Depends on API; many engines hold state | Can a separate instance per call/thread or dedicated concurrent API be used? |
 
-Đây là **gợi ý cách điều tra**, không phải chứng nhận cho mọi phiên bản thư viện. Ví dụ Jackson ObjectMapper chỉ được chia sẻ an toàn theo các điều kiện cấu hình và tùy biến phù hợp; không suy diễn tính an toàn đó cho một custom serializer có mutable state.
+This is an **investigation guide**, not a blanket certification across all library versions. For instance, Jackson `ObjectMapper` is shareable only under proper configuration and customization conditions; never extrapolate that safety to a custom serializer holding mutable state.
 
-## 5. Phân loại shared state để chọn cách kiểm tra
+## 5. Classifying Shared State to Choose Verification Strategies
 
-Cùng là “có field”, nhưng rủi ro khác nhau:
+Two components may both "have fields," yet carry very different risks:
 
-**Immutable state.** Dữ liệu xây xong không đổi, chẳng hạn cấu hình đọc-only được tạo từ giá trị immutable. Nếu toàn bộ dependency graph immutable hoặc được thiết kế concurrent, có thể chia sẻ.
+**Immutable state.** Built once and never changed, such as read-only configuration constructed from immutable values. If the entire dependency graph is immutable or concurrency-designed, it can be shared.
 
-**Thread-safe mutable state.** Thư viện dùng lock, atomic hoặc concurrent collection; có thể gọi đồng thời theo hợp đồng, nhưng cần hiểu mức atomicity. Một ConcurrentHashMap không tự biến logic gồm nhiều thao tác thành transaction.
+**Thread-safe mutable state.** The library uses locks, atomics, or concurrent collections; it can be called concurrently per contract, though atomicity boundaries must be understood. A `ConcurrentHashMap` does not turn multi-step business logic into a transaction.
 
-**Thread-confined state.** Resource gắn với một thread, một request hoặc một StepExecution; không được chuyển instance tới thread khác. Thread confinement chỉ đúng khi lifecycle thật sự bảo đảm giới hạn đó.
+**Thread-confined state.** A resource is bound to one thread, one request, or one `StepExecution`; the instance must never cross to another thread. Thread confinement holds only if lifecycle management strictly enforces that boundary.
 
-**Unsafe mutable state.** Các lời gọi có thể chỉnh cùng một buffer, cursor, parser hoặc cấu hình mà không có đồng bộ hóa. Phải thay đổi cách sử dụng hoặc thay thư viện.
+**Unsafe mutable state.** Invocations can mutate the same buffer, cursor, parser, or configuration without synchronization. Usage patterns or the library itself must change.
 
-**External shared resource.** Dù Java object thread-safe, hai worker có thể ghi vào cùng một bản ghi, file hoặc API có rate limit. Đây là **concurrency safety ở cấp hệ thống**, không chỉ thread safety của client.
+**External shared resources.** Even if the Java client is thread-safe, two workers can write to the same record, file, or rate-limited API. This is **system-level concurrency safety**, beyond client thread safety alone.
 
-Một bảng quyết định nhanh:
+Quick decision table:
 
-| State | Có thể chia sẻ một instance? | Ví dụ biện pháp |
+| State | Safe to share one instance? | Example mitigation |
 | --- | --- | --- |
-| Immutable + dependency an toàn | Thường có | Singleton cấu hình bất biến |
-| API có hợp đồng thread-safe rõ | Có, trong giới hạn cam kết | Shared client + request object riêng |
-| Mutable không an toàn | Không khi concurrent use | Per-call, per-StepExecution, lock hoặc pool |
-| Resource gắn giao dịch | Chỉ theo phạm vi giao dịch cho phép | Lấy connection từ DataSource và đóng đúng lifecycle |
-| Side effect chia sẻ ngoài JVM | Phụ thuộc nghiệp vụ | Unique key, transaction, idempotency, giới hạn tải |
+| Immutable + safe dependencies | Usually yes | Immutable singleton configuration |
+| API with explicit thread-safe contract | Yes, within documented limits | Shared client + per-call request objects |
+| Unsafe mutable | No under concurrent use | Per-call, per-`StepExecution`, lock, or pool |
+| Transaction-bound resource | Only within transaction scope | Acquire connection from `DataSource` and close per lifecycle |
+| Shared side effects outside JVM | Depends on business rules | Unique keys, transactions, idempotency, rate limits |
 
-## 6. Ví dụ lỗi: thư viện ngoài dùng buffer mutable
+## 6. Bug Example: Third-Party Library Using a Mutable Buffer
 
-Giả sử một thư viện cũ cung cấp encoder sau:
+Suppose a legacy library provides the following encoder:
 
 ~~~java
 public final class LegacyRowEncoder {
@@ -166,7 +166,7 @@ public final class LegacyRowEncoder {
 }
 ~~~
 
-Đây là **thư viện giả định để minh họa**, không phải API có thật của Spring Batch. Lớp dùng **một StringBuilder mutable** trên mỗi instance. Nếu hai thread gọi encode đồng thời, các thao tác xóa/ghi/đọc buffer có thể xen kẽ:
+This is an **illustrative hypothetical library**, not a real Spring Batch API. The class uses **one mutable `StringBuilder`** per instance. If two threads call `encode` concurrently, clear/write/read steps on the buffer can interleave:
 
 ~~~mermaid
 sequenceDiagram
@@ -179,20 +179,20 @@ sequenceDiagram
     B->>C: setLength(0)
     B->>C: append("202")
     A->>C: append("|Alice")
-    C-->>A: Kết quả có thể sai
+    C-->>A: Output may be corrupted
     B->>C: append("|Bob")
-    C-->>B: Kết quả có thể sai
+    C-->>B: Output may be corrupted
 ~~~
 
-Trong step tuần tự, encoder có thể chạy đúng suốt nhiều năm. Khi chuyển sang multi-threaded step, singleton encoder bắt đầu bị gọi đồng thời. Hậu quả có thể là dữ liệu sai ngẫu nhiên, không chỉ exception dễ thấy.
+In a sequential step, the encoder may work cleanly for years. Upon switching to a multi-threaded step, the singleton encoder begins receiving concurrent calls. The consequence can be silent, intermittent data corruption rather than obvious exceptions.
 
-### Vì sao chỉ quan sát exception là chưa đủ?
+### Why Watching for Exceptions Alone Is Insufficient
 
-Race condition có thể khiến hai kết quả bị tráo hoặc nhiễm lẫn nội dung nhưng vẫn là chuỗi hợp lệ, không phát sinh exception. Với writer, dữ liệu sai có thể được commit thành công. Vì thế kiểm thử phải có **expected output theo business key** và đối soát nội dung, không chỉ kiểm tra “không ném lỗi”.
+Race conditions can swap or blend content between two results while still producing syntactically valid strings with zero exceptions. In the writer, corrupted data can commit cleanly. Tests must therefore assert **expected output per business key** and reconcile content, not merely check "no exceptions thrown."
 
-## 7. Cách 1: thay bằng API immutable/stateless khi có thể
+## 7. Approach 1: Replace with Immutable/Stateless APIs When Possible
 
-Nếu chức năng là format ngày giờ, dùng **DateTimeFormatter** thay cho việc chia sẻ **SimpleDateFormat** là ví dụ thường gặp:
+For date/time formatting, replacing a shared `SimpleDateFormat` with `DateTimeFormatter` is a classic example:
 
 ~~~java
 import java.time.LocalDate;
@@ -208,26 +208,26 @@ public final class BusinessDateFormatter {
 }
 ~~~
 
-DateTimeFormatter được thiết kế immutable và thread-safe. Điều này thường giúp chia sẻ một instance mà không phải lock mỗi lời gọi. Tuy nhiên toàn bộ logic bên ngoài vẫn cần an toàn, ví dụ không ghi kết quả vào shared StringBuilder hoặc cache mutable thiếu đồng bộ.
+`DateTimeFormatter` is designed to be immutable and thread-safe. This allows sharing one instance without locking each call. Still, surrounding logic must remain safe—for instance, never writing results into a shared `StringBuilder` or an unsynchronized mutable cache.
 
-**Ưu tiên:** thư viện cung cấp API immutable, stateless hoặc concurrent được chứng nhận, thay vì tự bao bọc object không an toàn bằng nhiều lớp lock phức tạp.
+**Preference:** choose libraries offering certified immutable, stateless, or concurrent APIs rather than wrapping an unsafe object in layers of complex locks.
 
-### Bất biến cấu hình cũng quan trọng
+### Configuration Immutability Matters Just as Much
 
-Một số mapper/client có thể dùng chung sau khi cấu hình hoàn tất, nhưng không an toàn nếu thread này thay đổi module, serializer, interceptor hoặc credential trong khi thread khác đang xử lý.
+Some mappers/clients can be shared once configuration completes, yet become unsafe if one thread alters modules, serializers, interceptors, or credentials while another thread is processing.
 
-Quy ước tốt:
+Good conventions:
 
-1. Khởi tạo và cấu hình đầy đủ trước khi job/worker chạy.
-2. Publish instance qua Spring bean với lifecycle rõ.
-3. Không sửa cấu hình runtime trên cùng object nếu tài liệu không bảo đảm.
-4. Dùng request-specific object hoặc reader/writer được tạo riêng theo lời gọi khi API yêu cầu.
+1. Initialize and fully configure instances before jobs/workers start.
+2. Publish instances as Spring beans with explicit lifecycles.
+3. Never mutate runtime configuration on the shared object unless documentation guarantees safety.
+4. Allocate request-specific objects or per-call readers/writers when required by the API.
 
-## 8. Cách 2: tạo instance riêng theo phạm vi sử dụng
+## 8. Approach 2: Create Dedicated Instances per Usage Scope
 
-Nếu thư viện không thread-safe nhưng khởi tạo rẻ, có thể tạo instance mới cho mỗi item, request hoặc chunk. Cách này loại bỏ shared mutable instance, nhưng chi phí allocation/khởi tạo có thể ảnh hưởng throughput.
+If a library is not thread-safe but cheap to instantiate, create a fresh instance per item, request, or chunk. This eliminates shared mutable instances, though allocation/initialization overhead may impact throughput.
 
-Ví dụ processor tạo encoder tại mỗi lời gọi:
+Example processor instantiating the encoder on every call:
 
 ~~~java
 import org.springframework.batch.item.ItemProcessor;
@@ -247,11 +247,11 @@ public final class PerCallEncodingProcessor
 }
 ~~~
 
-Mỗi lời gọi process có instance độc lập, do đó không tranh chấp buffer của encoder. Nhưng nếu encoder thực tế khởi tạo kết nối mạng, model lớn hoặc context mã hóa tốn kém, **per-call** có thể rất chậm. Cần đo cả CPU, allocation rate và GC.
+Every `process` invocation owns an independent instance, eliminating encoder buffer contention. However, if the real encoder opens network connections, loads large models, or initializes expensive crypto contexts, **per-call** instantiation can be very slow. Measure CPU, allocation rate, and GC.
 
-### Instance riêng theo partition với @StepScope
+### Dedicated Instance per Partition with `@StepScope`
 
-Nếu worker StepExecution của mỗi partition chạy một luồng, tạo dependency trong bean **@StepScope** có thể là lựa chọn cân bằng:
+If each partition's worker `StepExecution` runs single-threaded, creating the dependency inside a **`@StepScope`** bean can strike a good balance:
 
 ~~~java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -269,17 +269,17 @@ public ItemProcessor<InputRow, EncodedRow> partitionProcessor() {
 }
 ~~~
 
-Trong local/remote partitioning, các partition thường có StepExecution khác nhau, vì vậy mỗi partition có thể nhận một processor và encoder riêng theo StepScope.
+In local/remote partitioning, partitions typically have distinct `StepExecution`s, so each partition receives its own `@StepScope` processor and encoder.
 
-**Cảnh báo quan trọng:** nếu cùng một worker StepExecution lại xử lý nhiều chunk đồng thời, encoder trong bean StepScope này **vẫn có thể bị dùng chung bởi nhiều thread**. StepScope không đồng nghĩa ThreadScope. Cần xác minh topology thực tế trước khi tin rằng instance đã được cô lập.
+**Critical warning:** if a single worker `StepExecution` itself processes multiple chunks concurrently, the encoder inside this `@StepScope` bean **can still be shared by multiple threads**. `@StepScope` is not `@ThreadScope`. Verify the actual execution topology before assuming instance isolation.
 
-### Vì sao ThreadLocal không phải lựa chọn mặc định?
+### Why `ThreadLocal` Is Not the Default Choice
 
-Một ThreadLocal có thể tạo instance riêng cho thread, nhưng thread pool thường **tái sử dụng thread** giữa các partition hoặc job. Nếu không clear/remove theo lifecycle, state của job trước có thể tồn tại hoặc gây giữ bộ nhớ. ThreadLocal cũng không tự bảo đảm transaction/restart và khó quản lý client cần close. Ưu tiên scope/lifecycle minh bạch hoặc pool tài nguyên được thư viện hỗ trợ; chỉ dùng ThreadLocal khi có lý do rõ và kế hoạch cleanup chắc chắn.
+`ThreadLocal` gives each thread its own instance, yet thread pools routinely **reuse threads** across partitions or jobs. Without lifecycle-bound `clear`/`remove`, previous job state can linger or cause memory retention. `ThreadLocal` also provides no transaction/restart guarantees and complicates closing lifecycle-managed clients. Prefer transparent scoping/lifecycles or library-supported resource pools; use `ThreadLocal` only with clear justification and strict cleanup plans.
 
-## 9. Cách 3: đồng bộ hóa lời gọi tới thư viện không an toàn
+## 9. Approach 3: Synchronize Calls to an Unsafe Library
 
-Nếu một dependency không thể thay thế và phải chia sẻ một instance, có thể dùng một adapter đồng bộ:
+If a dependency cannot be replaced and one instance must be shared, wrap it in a synchronizing adapter:
 
 ~~~java
 public final class LockedRowEncoder {
@@ -295,50 +295,50 @@ public final class LockedRowEncoder {
 }
 ~~~
 
-Adapter serializes các lời gọi **encode** qua cùng một instance LockedRowEncoder. Với lớp giả định trên, nó ngăn hai thread đồng thời sửa **scratch** thông qua adapter này.
+The adapter serializes `encode` calls through the same `LockedRowEncoder` instance. In the hypothetical class above, it prevents two threads from concurrently mutating `scratch` through this adapter.
 
-Điều kiện:
+Requirements:
 
-- Không có code khác bypass adapter để gọi delegate trực tiếp.
-- Không gọi method khác của delegate có thể sửa cùng state ngoài lock.
-- Bảo đảm close/reconfigure cũng được bảo vệ nếu chúng thay đổi state dùng chung.
-- Không giữ lock trong lời gọi network/I/O dài mà không đánh giá throughput và khả năng block.
+- No other code bypasses the adapter to call `delegate` directly.
+- No other delegate method mutates the same state outside the lock.
+- `close`/`reconfigure` are also guarded if they alter shared state.
+- Do not hold the lock across long network/I/O calls without measuring throughput and blocking impact.
 
-**Đánh đổi:** nếu chỉ một thread được xử lý encoder tại một thời điểm, tăng 16 thread không làm giai đoạn encode nhanh 16 lần. Một lock có thể biến encoder thành **điểm tuần tự** của toàn JVM.
+**Trade-off:** if only one thread can use the encoder at a time, increasing to 16 threads will not make encoding 16x faster. A lock can turn the encoder into a **JVM-wide serialization bottleneck**.
 
-### Khi nào lock là lựa chọn tạm phù hợp?
+### When Is Locking an Acceptable Temporary Choice?
 
-Một thư viện cũ không thể thay ngay, thao tác rất ngắn, tần suất thấp và correctness quan trọng hơn throughput. Hãy đo thời gian chờ lock; nếu nó trở thành bottleneck, chuyển sang instance riêng hoặc thay API an toàn hơn.
+When a legacy library cannot be swapped immediately, the operation is very brief, call frequency is low, and correctness outweighs throughput. Measure lock wait time; if it becomes a bottleneck, switch to isolated instances or a safer API.
 
-## 10. Cách 4: pool đối tượng không thread-safe
+## 10. Approach 4: Pool Non-Thread-Safe Objects
 
-Một số thư viện tạo đối tượng đắt đỏ nhưng cho phép **một instance được dùng bởi một caller tại một thời điểm**. Khi đó một pool giới hạn có thể phù hợp:
+Some libraries construct expensive objects while allowing **one instance to be used by one caller at a time**. In that case, a bounded pool can fit well:
 
 ~~~text
 Worker thread A ─┐
-Worker thread B ─┼──> Pool 4 parser instance
-Worker thread C ─┤     ├── parser-1: chỉ một borrower
-Worker thread D ─┘     ├── parser-2: chỉ một borrower
-                      ├── parser-3: chỉ một borrower
-                      └── parser-4: chỉ một borrower
+Worker thread B ─┼──> Pool of 4 parser instances
+Worker thread C ─┤     ├── parser-1: single borrower only
+Worker thread D ─┘     ├── parser-2: single borrower only
+                      ├── parser-3: single borrower only
+                      └── parser-4: single borrower only
 ~~~
 
-Một pool đúng cần:
+A proper pool must:
 
-- **Borrow/return** một instance với quyền sở hữu độc quyền.
-- Reset state sau mỗi lần dùng theo hợp đồng library.
-- Đóng hoặc loại bỏ instance bị lỗi/không còn hợp lệ.
-- Giới hạn số object để kiểm soát CPU, heap, connection và license.
-- Bảo đảm return trong **finally** hoặc cơ chế tương đương kể cả khi exception.
-- Giám sát pool wait, pool exhausted và request latency.
+- **Borrow/return** an instance with exclusive ownership.
+- Reset state after each use according to library contracts.
+- Close or evict broken/invalid instances.
+- Bound pool size to control CPU, heap, connections, and licenses.
+- Guarantee returning objects inside **`finally`** or equivalent even on exceptions.
+- Monitor pool waits, pool exhaustion, and request latency.
 
-**Không đồng nhất object pool với connection pool.** Nhiều JDBC DataSource đã có pooling, còn bản thân Connection/ResultSet thường có lifecycle gắn transaction/reader. Không tự pool đối tượng thư viện nếu nhà cung cấp đã có cơ chế pooling với lifecycle riêng.
+**Do not confuse object pooling with connection pooling.** Most JDBC `DataSource`s already pool connections, while `Connection`/`ResultSet` themselves follow transaction/reader lifecycles. Do not build custom object pools around library components if the vendor already provides lifecycle-managed pooling.
 
-Pool cũng không tự giải quyết lỗi logic khi response chứa tham chiếu tới buffer của instance vừa được trả về pool. Cần bảo đảm dữ liệu đầu ra đã được copy hoặc immutable theo hợp đồng.
+Pooling also does not fix logic bugs when responses hold references into buffers of an instance already returned to the pool. Ensure outputs are copied or immutable per contract.
 
-## 11. Tạo kiểm thử concurrency có chủ đích
+## 11. Writing Intentional Concurrency Tests
 
-Kiểm thử một dependency thread-safe cần song song thật, input dễ đối soát và khả năng tái hiện lỗi. Dưới đây là ví dụ JUnit 5 kiểm tra adapter **LockedRowEncoder** khi nhiều thread đồng thời gọi encode.
+Testing a dependency's thread safety requires real parallelism, easily reconcilable inputs, and error reproduction. Below is a JUnit 5 example verifying `LockedRowEncoder` under concurrent `encode` calls from multiple threads.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -406,54 +406,54 @@ public class LockedRowEncoderTest {
 }
 ~~~
 
-Các lớp **LegacyRowEncoder** và **LockedRowEncoder** là ví dụ đã trình bày ở trên. Với thư viện thật, thay encoder và expected result bằng dữ liệu nghiệp vụ/contract của dependency cần kiểm tra. Bài test cần được chạy trong môi trường có JUnit 5 tương thích và cùng version thư viện với production.
+`LegacyRowEncoder` and `LockedRowEncoder` are the illustrative classes shown earlier. For a real library, swap in the actual dependency and expected business contract outputs. Run the test in a compatible JUnit 5 environment using the same library version as production.
 
-**Ý nghĩa của latch:** tám task đợi cổng **start** để tăng khả năng những lời gọi đầu tiên diễn ra sát nhau. Dùng thread pool có tám thread nên cả tám task có cơ hội đạt trạng thái ready. Điều này giúp phát hiện race dễ hơn test gọi tuần tự, nhưng không bảo đảm lịch scheduling tạo đúng interleaving có lỗi.
+**Purpose of the latches:** eight tasks wait at the `start` gate to maximize the likelihood that initial calls overlap closely. Using an eight-thread pool gives all eight tasks a chance to reach `ready`. This exposes races far better than sequential tests, though it does not guarantee the scheduler triggers every buggy interleaving.
 
-### Các khía cạnh cần thêm ngoài test mẫu
+### Additional Dimensions Beyond the Sample Test
 
-| Khía cạnh | Cách kiểm tra |
+| Dimension | How to verify |
 | --- | --- |
-| **Correctness** | So đúng output cho từng business key; kiểm tra không mất/trùng |
-| **Shared-instance stress** | Nhiều thread gọi **cùng một instance**, không vô tình tạo mới từng task |
-| **Lifecycle race** | Thử gọi close/reset/reconfigure cạnh lúc xử lý nếu ứng dụng có làm |
-| **Error race** | Xen kẽ input lỗi, timeout và exception với input hợp lệ |
-| **Load** | Số thread, payload và thời lượng gần production |
-| **Repeated execution** | Chạy lặp nhiều lần để tăng cơ hội bắt interleaving hiếm |
-| **Performance** | Đo throughput, p95 latency, lock wait, allocation, GC |
-| **Real worker test** | Chạy multi-threaded step/partitioning thực với DB và transaction |
+| **Correctness** | Compare exact output per business key; assert zero drops/duplicates |
+| **Shared-instance stress** | Multiple threads invoke **the exact same instance**, not accidentally creating one per task |
+| **Lifecycle races** | Exercise `close`/`reset`/`reconfigure` alongside processing if used by the app |
+| **Error races** | Interleave invalid inputs, timeouts, and exceptions with valid inputs |
+| **Load** | Thread counts, payloads, and durations resembling production |
+| **Repeated execution** | Run many iterations to increase odds of catching rare interleavings |
+| **Performance** | Measure throughput, p95 latency, lock waits, allocations, and GC |
+| **Real worker test** | Run real multi-threaded step/partitioning with DB and transactions |
 
-**Test pass không chứng minh hoàn toàn absence of races.** Nó chỉ cung cấp bằng chứng cho tập trường hợp đã chạy. Tài liệu API, phân tích thiết kế và thử lỗi thực tế vẫn quan trọng. Có thể cân nhắc công cụ kiểm thử concurrency chuyên biệt như **jcstress** cho những invariant phức tạp; không mặc định load test end-to-end thay thế được kiểm thử memory visibility.
+**Passing tests do not prove complete absence of races.** They only provide evidence for the tested executions. API contracts, design analysis, and fault testing remain essential. Consider dedicated concurrency testing tools like **jcstress** for subtle invariants; do not assume end-to-end load tests substitute for memory-visibility verification.
 
-## 12. Kiểm tra tính nhất quán trước và sau concurrency
+## 12. Verifying Consistency Before and After Concurrency
 
-Thread safety không chỉ là **không ném exception**. Một thư viện sai có thể tạo kết quả hợp lệ về mặt syntax nhưng không khớp business key.
+Thread safety is more than **throwing no exceptions**. A broken library can return syntactically valid outputs attached to the wrong business key.
 
-Ví dụ batch chuẩn hóa 1 triệu địa chỉ email có thể phát sinh:
+For example, a batch normalizing 1 million email addresses could suffer:
 
-- Dữ liệu item A bị ghi sang khóa của item B.
-- Parser trả về nội dung từ lời gọi trước.
-- Một hàng bị đọc hai lần còn hàng khác bị bỏ sót.
-- Một writer flush buffer chứa dữ liệu của nhiều chunk nhầm thứ tự.
-- Hệ thống báo COMPLETED dù số record đúng không đầy đủ.
+- Item A's data written under item B's key.
+- Parser returning leftover content from a prior call.
+- One row read twice while another is skipped.
+- A writer flushing a buffer containing multiple chunks in mixed order.
+- The system reporting `COMPLETED` even though valid records are incomplete.
 
-Đối soát nên gồm:
+Reconciliation should include:
 
-1. **Số item nguồn hợp lệ** sau filter/skip được giải thích.
-2. **Số business key duy nhất** ở đích.
-3. **Checksum/hash hoặc canonical representation** cho dữ liệu đầu ra có thể tái lập.
-4. **Tập khóa thiếu/trùng**, không chỉ tổng số dòng.
-5. **Kết quả chạy tuần tự so với song song** cho cùng snapshot và quy tắc nghiệp vụ.
-6. **Kết quả sau crash/restart** so với kết quả không bị gián đoạn.
+1. **Valid source item count** accounted for after filters/skips.
+2. **Distinct business key count** at the destination.
+3. **Checksums/hashes or canonical representations** for reproducible outputs.
+4. **Missing/duplicate key sets**, not just total row counts.
+5. **Sequential vs. parallel run outputs** on the same snapshot and business rules.
+6. **Post-crash/restart outputs** compared against an uninterrupted run.
 
-Nếu thứ tự output không phải yêu cầu nghiệp vụ, hãy so sánh như **tập dữ liệu theo business key**, không đòi thứ tự ghi giống nhau. Multi-threaded step và partitioning có thể hoàn thành chunk/partition khác thứ tự mà vẫn đúng.
+If output order is not a business requirement, compare results as **sets keyed by business key**, without requiring identical write order. Multi-threaded steps and partitioning can complete chunks/partitions out of order and still be completely right.
 
-### Ví dụ SQL đối soát
+### SQL Reconciliation Example
 
-Giả sử có bảng **batch_result** với các cột business_key và batch_id:
+Suppose there is a `batch_result` table with `business_key` and `batch_id` columns:
 
 ~~~sql
--- Phát hiện business key bị ghi trùng trong cùng lần chạy
+-- Detect duplicate business keys within the same run
 SELECT business_key, COUNT(*) AS occurrences
 FROM batch_result
 WHERE batch_id = :batchId
@@ -461,31 +461,31 @@ GROUP BY business_key
 HAVING COUNT(*) > 1;
 ~~~
 
-Query chỉ kiểm tra một loại duplicate; cần thêm kiểm tra missing key và giá trị output theo nghiệp vụ. Khóa duy nhất ở DB có thể ngăn ghi trùng vật lý nhưng không ngăn writer vô tình ghi **sai giá trị vào đúng key**.
+This query checks only one class of duplicates; also check missing keys and business output values. A DB unique constraint stops physical duplicate rows, yet cannot stop a writer from accidentally writing **the wrong value under a valid key**.
 
-## 13. Tại sao @StepScope cần được hiểu đúng?
+## 13. Why `@StepScope` Must Be Understood Correctly
 
-Đây là một trong những chỗ dễ gây lỗi nhất khi mở rộng Spring Batch.
+This is one of the most common sources of bugs when scaling Spring Batch.
 
-### 13.1. Multi-threaded step
+### 13.1. Multi-threaded Step
 
-Một StepExecution có thể xử lý nhiều chunk đồng thời:
+One `StepExecution` can process multiple chunks concurrently:
 
 ~~~mermaid
 flowchart TB
-    SE["Một StepExecution"]
-    SE --> P["Một processor @StepScope"]
+    SE["Single StepExecution"]
+    SE --> P["Single @StepScope processor"]
     A["Chunk thread A"] --> P
     B["Chunk thread B"] --> P
     C["Chunk thread C"] --> P
-    P --> SDK["Một legacy SDK mutable"]
+    P --> SDK["Single mutable legacy SDK"]
 ~~~
 
-**Kết luận:** processor **@StepScope** không tự cung cấp ba instance SDK cho ba chunk thread của cùng StepExecution. Nếu SDK không thread-safe, cần instance per-call, một adapter an toàn hoặc cách bố trí không chia sẻ instance.
+**Conclusion:** a `@StepScope` processor does not automatically supply three SDK instances to three chunk threads of the same `StepExecution`. If the SDK is not thread-safe, you need per-call instances, a safe adapter, or an architecture that does not share the instance.
 
-### 13.2. Local partitioning
+### 13.2. Local Partitioning
 
-Các partition có StepExecution khác nhau:
+Partitions have separate `StepExecution`s:
 
 ~~~mermaid
 flowchart TB
@@ -498,28 +498,28 @@ flowchart TB
     P2 --> L2["Legacy SDK instance 2"]
 ~~~
 
-Nếu mỗi processor tạo **một instance SDK riêng**, không có chia sẻ state của SDK giữa hai StepExecution. Nhưng nếu cả hai processor inject **cùng singleton SDK bean**, chúng vẫn dùng chung instance. Ngoài ra, worker step có thể cấu hình đa luồng nội bộ, nên tiếp tục cần kiểm tra thực tế.
+If each processor constructs **its own SDK instance**, SDK state is not shared across the two `StepExecution`s. However, if both processors inject **the same singleton SDK bean**, they still share one instance. Additionally, a worker step might enable internal multi-threading, requiring real-world verification.
 
-**Không suy luận scope chỉ từ annotation đặt trên ItemProcessor; phải xem nơi SDK instance được tạo, inject và đóng.**
+**Do not infer scope solely from an annotation on `ItemProcessor`; inspect where the SDK instance is created, injected, and closed.**
 
-## 14. HTTP SDK: client dùng chung khác request dùng chung
+## 14. HTTP SDKs: A Shared Client Differs from a Shared Request
 
-Trong nhiều ứng dụng batch, writer gọi hệ thống ngoài bằng HTTP. Một SDK có thể khuyến khích **reuse client** vì client quản lý connection pool, nhưng điều đó không đồng nghĩa mọi object nó tạo ra đều thread-safe.
+In many batch applications, writers call external systems over HTTP. An SDK may encourage **reusing the client** because it manages a connection pool, yet that does not mean every object it produces is thread-safe.
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-- **HTTP client:** có thể cho phép nhiều request đồng thời, tùy thư viện và cấu hình.
-- **Request builder:** thường là mutable; nên tạo riêng mỗi lời gọi nếu API yêu cầu.
-- **Request body stream:** có thể chỉ đọc được một lần; retry cần khả năng tạo lại payload.
-- **Response stream:** phải được tiêu thụ/đóng đúng lifecycle, không truyền bừa giữa thread.
-- **Authentication provider:** refresh token có state; phải kiểm tra concurrent refresh.
-- **Interceptor/retry policy:** callback tùy biến có thể dùng biến mutable hoặc cache không an toàn.
-- **Rate limiter:** có thể thread-safe nhưng vẫn là giới hạn throughput toàn tài khoản/API.
+- **HTTP client:** may allow concurrent requests depending on the library and configuration.
+- **Request builder:** frequently mutable; instantiate per call if required by the API.
+- **Request body stream:** may be single-use; retries require payload regeneration.
+- **Response stream:** must be consumed/closed in the proper lifecycle, never passed haphazardly across threads.
+- **Authentication provider:** token refresh carries state; verify concurrent refresh behavior.
+- **Interceptors/retry policies:** custom callbacks may touch mutable variables or unsafe caches.
+- **Rate limiters:** may be thread-safe while still capping account/API-wide throughput.
 
-### Ví dụ rủi ro với builder dùng chung
+### Hazard Example with a Shared Builder
 
 ~~~java
-// Mã giả: minh họa anti-pattern, không phải API của SDK cụ thể.
+// Pseudocode: illustrates the anti-pattern, not a specific SDK API.
 class UnsafeApiAdapter {
     private final MutableRequestBuilder sharedBuilder =
             new MutableRequestBuilder();
@@ -532,20 +532,20 @@ class UnsafeApiAdapter {
 }
 ~~~
 
-Nếu thread A gán businessId rồi thread B thay payload trước khi A build, request có thể mang dữ liệu không tương ứng. Khắc phục thông thường là tạo request builder **mới theo mỗi lời gọi**, còn client có thể được chia sẻ **nếu tài liệu API bảo đảm**.
+If thread A sets `businessId` and thread B overwrites `payload` before A calls `build()`, the request can send mismatched data. The standard fix is allocating a **new request builder per call**, while sharing the client **if API docs guarantee safety**.
 
-**Lưu ý:** ngay cả một HTTP client thread-safe vẫn có thể gửi cùng request hai lần do retry sau timeout. Đây là vấn đề **idempotency ở cấp nghiệp vụ**, độc lập với memory safety của SDK.
+**Note:** even a thread-safe HTTP client can send the same request twice on retry after a timeout. That is a **business-level idempotency** issue, independent of the SDK's memory safety.
 
-## 15. JDBC và ORM: pool an toàn không có nghĩa mọi handle an toàn
+## 15. JDBC and ORM: A Safe Pool Does Not Mean Every Handle Is Safe
 
-Với JDBC, nhiều người nhầm **DataSource pool** và **Connection** là một loại object.
+With JDBC, people often conflate a **pooled `DataSource`** with a **`Connection`**.
 
-Một pooled DataSource được thiết kế để cấp nhiều connection cho nhiều luồng theo hợp đồng cụ thể; nhưng **Connection**, **PreparedStatement** và **ResultSet** thường có trạng thái giao dịch/cursor và không nên dùng đồng thời giữa các chunk thread nếu driver không bảo đảm.
+A pooled `DataSource` is designed to hand connections to many threads per its contract; however, **`Connection`**, **`PreparedStatement`**, and **`ResultSet`** carry transaction/cursor state and must not be used concurrently across chunk threads unless the driver explicitly guarantees it.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
-// KHÔNG làm theo: connection và statement dùng chung giữa nhiều chunk.
+// DO NOT follow: connection and statement shared across multiple chunks.
 class UnsafeJdbcGateway {
     private Connection sharedConnection;
     private PreparedStatement sharedStatement;
@@ -557,85 +557,85 @@ class UnsafeJdbcGateway {
 }
 ~~~
 
-Hai thread có thể ghi tham số vào cùng statement, dùng chung transaction không mong muốn hoặc đóng resource khi thread khác đang thực hiện. Hơn nữa, lỗi DB có thể chỉ xuất hiện dưới tải thực.
+Two threads can bind parameters onto the same statement, inadvertently share a transaction, or close the resource while another thread is mid-execution. Furthermore, DB failures may surface only under realistic load.
 
-Thiết kế phù hợp hơn:
+Better design:
 
-- Dùng **DataSource**/transaction manager đúng lifecycle của Spring Batch.
-- Để reader/writer hoặc framework sở hữu connection/statement theo phạm vi giao dịch.
-- Tránh giữ Connection như mutable field singleton dùng chung.
-- Kiểm tra JDBC driver và ORM session của phiên bản thực tế.
-- Với **JdbcBatchItemWriter**, đánh giá behavior của writer và state truy cập khi dùng multi-threaded step.
-- Với JPA/Hibernate, không dùng một persistence context/session mutable cho nhiều thread thiếu kiểm soát.
+- Use `DataSource`/transaction managers following Spring Batch's lifecycle.
+- Let readers/writers or the framework own connections/statements per transaction scope.
+- Avoid holding `Connection` in a shared mutable singleton field.
+- Verify the actual versions of the JDBC driver and ORM session.
+- With `JdbcBatchItemWriter`, review writer behavior and accessed state under a multi-threaded step.
+- With JPA/Hibernate, never share one mutable persistence context/session across multiple threads without strict control.
 
-**Hiệu năng:** mỗi worker/chunk đồng thời có thể cần connection; tổng giới hạn connection pool phải phù hợp sức chịu tải DB, không chỉ số thread cấu hình.
+**Performance:** each concurrent worker/chunk may require a connection; total pool limits must fit DB capacity, not just configured thread counts.
 
-## 16. Khi thread safety đúng nhưng kết quả vẫn sai: atomicity và ordering
+## 16. When Thread Safety Is Right Yet Results Are Still Wrong: Atomicity and Ordering
 
-Một ConcurrentHashMap hoặc HTTP client thread-safe không bảo đảm **tính nguyên tử của chuỗi nghiệp vụ**.
+A thread-safe `ConcurrentHashMap` or HTTP client does not guarantee **atomicity of a multi-step business sequence**.
 
-Ví dụ hai worker cùng đọc số dư 1.000, mỗi worker cộng 100 rồi ghi 1.100. Cả hai lời gọi SDK riêng lẻ có thể thread-safe, nhưng kết quả cuối đúng phải là 1.200 nếu cả hai giao dịch hợp lệ; đây là **lost update**.
+For instance, two workers read balance 1,000, each adds 100, and each writes 1,100. Both individual SDK calls may be thread-safe, yet the right final total is 1,200 if both transactions are valid; this is a **lost update**.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Worker A
     participant DB as Database
     participant B as Worker B
-    A->>DB: Đọc tổng = 1000
-    B->>DB: Đọc tổng = 1000
-    A->>DB: Ghi 1100
-    B->>DB: Ghi 1100
-    Note over A,B: SDK có thể thread-safe, nghiệp vụ vẫn sai
+    A->>DB: Read total = 1000
+    B->>DB: Read total = 1000
+    A->>DB: Write 1100
+    B->>DB: Write 1100
+    Note over A,B: SDK may be thread-safe, business result is still wrong
 ~~~
 
-Giải quyết ở cấp transaction hoặc mô hình dữ liệu: atomic update, optimistic/pessimistic locking, partition ownership, unique key hoặc ghi kết quả theo từng partition rồi tổng hợp. Chỉ bọc SDK trong một synchronized block **trong mỗi JVM** không đảm bảo serializable update trên toàn hệ thống nhiều JVM.
+Solve this at the transaction or data-model layer: atomic updates, optimistic/pessimistic locking, partition ownership, unique keys, or per-partition outputs merged later. Wrapping the SDK in a `synchronized` block **inside each JVM** does not guarantee serializable updates across a multi-JVM system.
 
-Tương tự, nếu một thư viện có API thread-safe nhưng nghiệp vụ yêu cầu thứ tự theo khách hàng, việc các chunk hoàn thành khác thứ tự vẫn có thể gây sai. Phải xác định thứ tự và ranh giới sở hữu dữ liệu trước khi song song hóa.
+Similarly, if a library provides thread-safe APIs yet business rules require per-customer ordering, chunks finishing out of order can still break correctness. Establish ordering and data-ownership boundaries before parallelizing.
 
-## 17. Retry/restart khiến việc kiểm tra dependency khó hơn
+## 17. Retries/Restarts Make Dependency Auditing Harder
 
-Một thư viện có thể đúng trong điều kiện không lỗi nhưng rò state khi một lời gọi thất bại giữa chừng:
+A library may behave cleanly on happy paths yet leak corrupted state when a call fails mid-way:
 
-- Parser/encoder để lại buffer ở trạng thái chưa reset.
-- HTTP client đánh dấu request đã gửi nhưng caller lại retry.
-- Writer flush một phần dữ liệu rồi throw exception.
-- Connection/session bị lỗi không được trả về pool.
-- Token refresh thất bại khiến các thread cùng thử refresh liên tục.
-- SDK cache giữ dữ liệu từ chunk trước sau khi worker bị retry.
+- Parser/encoder leaves buffers unreset.
+- HTTP client marks a request sent while the caller retries.
+- Writer flushes partial data before throwing an exception.
+- Failed connections/sessions are not returned to the pool.
+- Token refresh fails, triggering a stampede of concurrent refresh attempts across threads.
+- SDK cache retains data from a previous chunk after a worker retry.
 
-Trong Spring Batch, một chunk lỗi có thể rollback và item được đọc/xử lý/ghi lại theo fault tolerance và checkpoint. **SDK phải chịu được hành vi sử dụng lại mà framework có thể thực hiện**, hoặc phải tạo instance sạch sau lỗi.
+In Spring Batch, a failed chunk can roll back and items can be re-read/reprocessed/rewritten per fault tolerance and checkpoints. **The SDK must tolerate whatever reuse pattern the framework performs**, or a clean instance must be created after errors.
 
-### Ma trận fault injection
+### Fault Injection Matrix
 
-| Sự cố | Điều cần kiểm chứng |
+| Failure | What to verify |
 | --- | --- |
-| Parser throw giữa item | Lời gọi sau có dùng nhầm buffer cũ không? |
-| DB timeout giữa write | Statement/connection được xử lý đúng, dữ liệu không ghi một phần ngoài ý muốn? |
-| HTTP timeout sau khi dịch vụ đã nhận request | Retry có idempotency key và không tạo side effect hai lần? |
-| Worker chết giữa chunk | Checkpoint đưa job trở lại phần đúng; writer không nhân đôi dữ liệu? |
-| Một partition lỗi, partition khác chạy | Shared singleton không làm lỗi lan sang partition khác? |
-| Request đến đồng thời lúc refresh token | Không tạo race trong auth provider hoặc làm nghẽn hàng loạt request? |
-| Shutdown trong lúc đang xử lý | close/cleanup không phá resource đang được thread khác dùng? |
+| Parser throws mid-item | Does the next call accidentally read old buffer contents? |
+| DB timeout mid-write | Are statements/connections cleaned up properly with no unintended partial writes? |
+| HTTP timeout after service received request | Does the retry carry an idempotency key and avoid duplicate side effects? |
+| Worker dies mid-chunk | Does the checkpoint resume at the right spot without duplicating writer output? |
+| One partition fails while another runs | Does any shared singleton propagate failure into the other partition? |
+| Concurrent requests arrive during token refresh | Does auth provider avoid races and request pile-ups? |
+| Shutdown while processing | Do `close`/cleanup hooks avoid destroying resources still used by other threads? |
 
-Không coi việc một test concurrency pass là bằng chứng restart an toàn. **Thread safety**, **transaction correctness** và **recovery correctness** liên quan chặt nhưng là ba loại bằng chứng cần kiểm tra riêng.
+Do not treat a passing concurrency test as proof of safe restartability. **Thread safety**, **transaction correctness**, and **recovery correctness** are tightly related yet remain three separate categories of evidence.
 
-## 18. Quan sát vấn đề trong production
+## 18. Observing Issues in Production
 
-Race condition có thể hiếm và khó tái hiện. Khi vận hành batch song song, cần đủ thông tin để liên kết output sai với thread/partition/SDK version.
+Race conditions can be rare and hard to reproduce. When operating parallel batch jobs, capture enough context to correlate bad outputs with threads, partitions, and SDK versions.
 
-| Nhóm metric/log | Mục đích |
+| Metric/log group | Purpose |
 | --- | --- |
-| **JobExecution ID / StepExecution ID** | Xác định execution và trạng thái checkpoint |
-| **Partition name / worker instance** | Biết dữ liệu thuộc phần việc nào |
-| **Thread name** | Phát hiện nhiều chunk gọi cùng một instance |
-| **SDK name/version** | Xác định hợp đồng và thay đổi hành vi |
-| **Client identity** (định danh kỹ thuật, không phải secret) | Biết có một instance bị chia sẻ ngoài ý muốn |
-| **Rate/latency theo thao tác** | Thấy lock/queue wait, saturation |
-| **Retry/rollback/skip counts** | Nhận ra lỗi xuất hiện sau khi tăng concurrency |
-| **Heap/GC, pool wait** | Đánh giá chi phí instance per-call/per-partition |
-| **Business-key reconciliation** | Tìm dữ liệu sai mà không có exception |
+| **`JobExecution` ID / `StepExecution` ID** | Identify the execution and checkpoint state |
+| **Partition name / worker instance** | Identify which slice of work produced the data |
+| **Thread name** | Detect multiple chunks hitting the same instance |
+| **SDK name/version** | Identify contracts and behavior changes |
+| **Client identity** (technical identifier, not secrets) | Reveal unintentional sharing of one instance |
+| **Per-operation rate/latency** | Expose lock/queue waits and saturation |
+| **Retry/rollback/skip counts** | Spot errors appearing after raising concurrency |
+| **Heap/GC, pool waits** | Assess cost of per-call/per-partition instances |
+| **Business-key reconciliation** | Catch silent data corruption without exceptions |
 
-Log ví dụ:
+Example log:
 
 ~~~text
 jobExecutionId=9401
@@ -652,151 +652,151 @@ rollbackCount=0
 status=COMPLETED
 ~~~
 
-Giá trị hoàn toàn minh họa. Tránh log payload chứa dữ liệu nhạy cảm, token, password hoặc dữ liệu cá nhân. Với hệ thống metric có nhãn, cần tránh cardinality quá cao khi dùng ID động làm nhãn.
+Values are purely illustrative. Avoid logging payloads containing sensitive data, tokens, passwords, or personal information. In labeled metrics systems, avoid high cardinality from dynamic IDs in labels.
 
-### Dấu hiệu thường gặp của race
+### Common Signs of a Race
 
-- Lỗi chỉ xuất hiện khi tăng thread từ 1 lên 4 hoặc 8.
-- Test unit từng item pass, integration test đa luồng thỉnh thoảng sai.
-- Output sai business key nhưng trạng thái batch vẫn COMPLETED.
-- Lỗi biến mất khi thêm synchronized hoặc giảm concurrency (đây là manh mối, **không phải chứng minh nguyên nhân**).
-- Một số exception dạng concurrent modification, closed stream, invalid cursor hoặc parse corruption.
-- Thời gian GC/lock wait tăng sau khi thêm wrapper hoặc pooling chưa phù hợp.
+- Errors appear only when scaling threads from 1 to 4 or 8.
+- Single-item unit tests pass while multi-threaded integration tests fail intermittently.
+- Outputs mismatch business keys while batch status still reports `COMPLETED`.
+- Errors vanish when adding `synchronized` or lowering concurrency (a clue, **not root-cause proof**).
+- Exceptions such as concurrent modification, closed streams, invalid cursors, or parse corruption.
+- GC or lock wait time spikes after adding wrappers or improper pooling.
 
-Không sửa race bằng cách thêm sleep ngẫu nhiên hoặc tăng retryLimit vô hạn. Phải xác định object có state nào bị truy cập ngoài hợp đồng thread safety.
+Never "fix" a race by adding random sleeps or raising `retryLimit` indefinitely. Identify which stateful object is accessed outside its thread-safety contract.
 
-## 19. Bài toán minh họa: chuẩn hóa 4 triệu giao dịch
+## 19. Illustrative Problem: Normalizing 4 Million Transactions
 
-Một hệ thống xử lý **4.000.000 giao dịch** trong cửa sổ 12 phút. Processor gọi thư viện ngoài để chuẩn hóa mô tả và phân nhóm giao dịch. Ban đầu job tuần tự đúng dữ liệu nhưng throughput chưa đạt yêu cầu.
+A system processes **4,000,000 transactions** within a 12-minute window. The processor calls an external library to normalize descriptions and categorize transactions. Initially, the sequential job produces accurate data but misses the throughput target.
 
-### Giai đoạn 1 — Baseline
+### Stage 1 — Baseline
 
-Giả sử throughput đã đo:
+Suppose measured throughput is:
 
-| Cấu hình | Write throughput | Đối soát business key | Nhận xét |
+| Configuration | Write throughput | Business-key reconciliation | Notes |
 | --- | ---: | --- | --- |
-| Một step tuần tự | 3.400 item/s | PASS | Chưa đạt SLA 12 phút |
-| Bốn chunk threads, dùng singleton SDK mutable | 8.800 item/s | FAIL | Có kết quả chuẩn hóa sai |
-| Bốn threads + synchronized adapter | 4.100 item/s | PASS | Lock hạn chế parallelism |
-| Bốn local partitions, mỗi StepExecution có SDK riêng | 7.200 item/s | PASS | Có ích nếu DB còn dư |
-| Tám local partitions, mỗi StepExecution có SDK riêng | 7.800 item/s | PASS | Lợi ích biên giảm |
+| Single sequential step | 3,400 items/s | PASS | Misses 12-minute SLA |
+| Four chunk threads, mutable singleton SDK | 8,800 items/s | FAIL | Corrupted normalized outputs |
+| Four threads + synchronized adapter | 4,100 items/s | PASS | Lock limits parallelism |
+| Four local partitions, dedicated SDK per `StepExecution` | 7,200 items/s | PASS | Effective if DB has headroom |
+| Eight local partitions, dedicated SDK per `StepExecution` | 7,800 items/s | PASS | Diminishing returns |
 
-Đây là **số liệu giả định** nhằm minh họa cách đánh giá. Với 4 triệu item và SLA 720 giây, throughput lý tưởng tối thiểu:
+These are **hypothetical numbers** illustrating the evaluation method. With 4 million items and a 720-second SLA, minimum ideal throughput is:
 
 \[
-R_{\mathrm{required}}=\frac{4.000.000}{720}
-\approx 5.556\ \mathrm{item/s}
+R_{\mathrm{required}}=\frac{4,000,000}{720}
+\approx 5,556\ \mathrm{items/s}
 \]
 
-Cấu hình **4 threads + singleton SDK mutable** có tốc độ cao nhưng **không hợp lệ** vì dữ liệu sai. **Synchronized adapter** giữ đúng dữ liệu nhưng không đạt SLA. **Bốn local partition** đạt tốc độ lý tưởng cần thiết với khoảng 7.200 item/s và có đầu ra đúng trong thí nghiệm.
+The **4 threads + mutable singleton SDK** configuration is fast yet **invalid** because data is corrupted. The **synchronized adapter** preserves correctness yet misses the SLA. **Four local partitions** achieve the required pace at roughly 7,200 items/s with accurate output in testing.
 
-### Giai đoạn 2 — Kiểm tra nguồn gây lỗi
+### Stage 2 — Investigating the Root Cause
 
-Nhóm rà soát dependency và phát hiện encoder singleton giữ một **buffer mutable** theo object. Test nhiều thread cùng gọi một instance cho thấy output của item này chứa dữ liệu item khác. Processor bản thân không có field mutable, nhưng object graph vẫn có state chia sẻ.
+The team audits dependencies and discovers the singleton encoder holds an object-level **mutable buffer**. Multi-threaded tests on a single instance show one item's output containing fragments from another item. The processor itself has no mutable fields, yet the reachable object graph holds shared state.
 
-### Giai đoạn 3 — Sửa thiết kế
+### Stage 3 — Fixing the Design
 
-Thay vì đặt lock duy nhất trên toàn JVM, nhóm chia input theo range ID và tạo **instance encoder riêng trong processor @StepScope** cho mỗi partition. Reader cũng được tạo riêng theo StepExecution. Mỗi partition có một thread xử lý, do đó encoder không bị dùng chung giữa các partition.
+Instead of placing one JVM-wide lock, the team splits inputs by ID range and creates a **dedicated encoder instance inside a `@StepScope` processor** per partition. The reader is also scoped per `StepExecution`. Each partition runs on a single thread, so encoders are never shared across partitions.
 
-Đội ngũ vẫn phải kiểm tra các singleton dependency còn lại và đảm bảo **không bật multi-threaded chunk bên trong cùng worker step** nếu encoder theo StepScope không được thiết kế concurrent.
+The team still audits remaining singleton dependencies and ensures **multi-threaded chunking is not turned on inside the same worker step** unless the `@StepScope` encoder is concurrency-safe.
 
-### Giai đoạn 4 — Kiểm tra lỗi và tải thực
+### Stage 4 — Failure and Realistic Load Testing
 
-- Thử kill worker giữa chunk và restart.
-- Đối soát tập business key, nội dung chuẩn hóa và số record thiếu/trùng.
-- Đo throughput, heap, GC, CPU, pool wait, DB lock và thời gian phân vùng cuối hoàn tất.
-- Thử dữ liệu lỗi làm encoder throw exception, kiểm tra instance có còn state hỏng.
-- Tăng số partition và thread từng nấc, dừng khi DB hoặc CPU bắt đầu bão hòa.
+- Kill a worker mid-chunk and test restarting.
+- Reconcile business key sets, normalized values, and missing/duplicate counts.
+- Measure throughput, heap, GC, CPU, pool waits, DB locks, and tail partition completion time.
+- Feed malformed inputs that make the encoder throw exceptions; check whether the instance retains corrupted state.
+- Increase partition and thread counts incrementally, stopping once DB or CPU nears saturation.
 
-**Kết luận:** lựa chọn đúng không phải kiến trúc có throughput giả định cao nhất, mà là kiến trúc **đạt SLA, đúng dữ liệu và có thể phục hồi**. Không có thread-safe SDK thì tăng worker có thể chỉ làm lỗi dữ liệu xuất hiện nhanh hơn.
+**Conclusion:** the right choice is not the architecture with the highest theoretical throughput, but the one that **meets the SLA, produces accurate data, and recovers cleanly**. Without a thread-safe SDK, adding workers may only make data corruption happen faster.
 
-## 20. Ma trận lựa chọn cách khắc phục
+## 20. Remediation Decision Matrix
 
-| Tình huống | Ưu tiên giải pháp | Đánh đổi cần đo |
+| Situation | Preferred solution | Trade-offs to measure |
 | --- | --- | --- |
-| Có API immutable/thread-safe thay thế | Dùng API mới | Tính tương thích và semantics |
-| SDK mutable nhưng khởi tạo rẻ | Instance per-call | Allocation, GC, khởi tạo |
-| SDK mutable, một instance dùng an toàn theo partition | StepScope/per-StepExecution | Số instance, lifecycle; không tự an toàn khi worker step multi-thread |
-| SDK mutable, thao tác ngắn, tải thấp | Adapter synchronized | Lock contention, throughput |
-| SDK mutable, khởi tạo đắt, hỗ trợ reset | Object pool độc quyền | Pool wait, reset, leak và lỗi cleanup |
-| SDK có client thread-safe, request mutable | Shared client + request builder per-call | Pool capacity, payload, timeout |
-| SDK có session/connection gắn transaction | Resource per-transaction/per-step | Connection pool, close và timeout |
-| API ngoài có side effect không idempotent | Bổ sung idempotency/outbox | Thiết kế giao dịch và trạng thái |
-| Cần thứ tự tuyệt đối | Phân vùng theo key hoặc giữ tuần tự phần liên quan | Critical path và thiết kế business |
-| Không có bằng chứng an toàn, không thể thử đủ | Cô lập/chặn concurrency cho component đó | Giảm parallelism để giữ correctness |
+| Immutable/thread-safe replacement API exists | Adopt the new API | Compatibility and exact semantics |
+| SDK is mutable but cheap to instantiate | Per-call instance | Allocation, GC, initialization cost |
+| SDK is mutable, safe per partition | `@StepScope`/per-`StepExecution` | Instance count, lifecycle; unsafe if worker step is multi-threaded |
+| SDK is mutable, short operation, low load | Synchronized adapter | Lock contention, throughput |
+| SDK is mutable, expensive init, supports reset | Exclusive object pool | Pool waits, reset overhead, leaks, cleanup bugs |
+| SDK client is thread-safe, request is mutable | Shared client + per-call request builder | Pool capacity, payload size, timeouts |
+| SDK has transaction-bound session/connection | Per-transaction/per-step resource | Connection pool, close semantics, timeouts |
+| External API has non-idempotent side effects | Add idempotency/outbox | Transaction and state design |
+| Strict ordering required | Key-based partitioning or keep ordered section sequential | Critical path and business design |
+| No safety evidence, cannot verify adequately | Isolate/disable concurrency for that component | Lower parallelism to preserve correctness |
 
-Không cần chọn mô hình phân tán chỉ để sửa một parser không thread-safe. Ngược lại, nếu workload phù hợp partitioning và mỗi partition có input độc lập, lựa chọn phân vùng có thể đơn giản hơn việc duy trì nhiều lock trên một reader hoặc SDK phức tạp.
+You do not need a distributed model solely to work around a non-thread-safe parser. Conversely, if a workload suits partitioning and partitions have independent inputs, partitioning can be simpler than maintaining complex locks around a shared reader or SDK.
 
-## 21. Các sai lầm thường gặp
+## 21. Common Mistakes
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate understanding |
 | --- | --- |
-| “Bean singleton của Spring mặc nhiên thread-safe.” | Singleton chỉ nói vòng đời/số instance, không bảo đảm an toàn concurrent use. |
-| “Processor không có field nên an toàn.” | Processor có thể gọi singleton service hoặc SDK mutable bên trong. |
-| “@StepScope tạo object cho từng thread.” | StepScope gắn với **StepExecution**, không phải thread của chunk. |
-| “Nhiều JVM nghĩa là không cần thread safety.” | Mỗi JVM vẫn có thể xử lý nhiều partition đồng thời và chia sẻ singleton. |
-| “Client HTTP thread-safe thì request builder cũng thread-safe.” | Hợp đồng từng object khác nhau; builder/body thường có state riêng. |
-| “DataSource pool thread-safe nên Connection có thể chia sẻ.” | Connection/statement/cursor có lifecycle khác pool và thường không nên concurrent use. |
-| “Test 100 lần pass nghĩa là không có race.” | Stress test chỉ tăng mức tin cậy, không chứng minh absence of races. |
-| “Thêm synchronized không tốn hiệu năng.” | Lock có thể tuần tự hóa giai đoạn nóng và giảm throughput. |
-| “ThreadLocal luôn giải quyết state.” | Thread pool tái sử dụng thread; cần cleanup/lifecycle rõ. |
-| “Có lỗi thì bật retry là xong.” | Retry có thể lặp lỗi hoặc nhân side effect, nhất là ngoài transaction. |
-| “Kết quả đủ số dòng là đúng.” | Vẫn có thể sai giá trị, nhầm business key hoặc trùng–thiếu bù trừ. |
-| “SDK an toàn thì nghiệp vụ tự đúng.” | Atomicity, ordering và idempotency ở DB/API vẫn phải được thiết kế. |
+| "Spring singleton beans are thread-safe by default." | Singleton defines lifecycle/instance count only, not safety under concurrent access. |
+| "My processor has no fields, so it is safe." | The processor may call a singleton service or mutable SDK underneath. |
+| "`@StepScope` creates an object per thread." | `@StepScope` binds to **`StepExecution`**, not chunk threads. |
+| "Multiple JVMs mean thread safety isn't needed." | Each JVM can still run multiple partitions concurrently and share singletons. |
+| "If the HTTP client is thread-safe, the request builder is too." | Contracts differ per object; builders/bodies often hold mutable state. |
+| "Because the `DataSource` pool is thread-safe, `Connection` can be shared." | Connections/statements/cursors have different lifecycles from pools and should rarely be used concurrently. |
+| "Passing 100 test runs means no race exists." | Stress tests increase confidence, never prove absence of races. |
+| "Adding `synchronized` costs no performance." | Locks can serialize hot paths and degrade throughput. |
+| "`ThreadLocal` always solves state issues." | Thread pools reuse threads; strict lifecycle cleanup is required. |
+| "On errors, just enable retry." | Retries can repeat failures or multiply side effects, especially outside transactions. |
+| "Matching row counts means the output is right." | Values may still be corrupted, swapped across business keys, or cancel out between duplicates and drops. |
+| "If the SDK is safe, business logic is automatically right." | Atomicity, ordering, and idempotency in DB/APIs still require explicit design. |
 
-## 22. Checklist rà soát dependency trước khi tăng concurrency
+## 22. Dependency Review Checklist Before Increasing Concurrency
 
-- [ ] Liệt kê các thư viện được reader, processor, writer và listener gọi.
-- [ ] Xác định **phiên bản đang triển khai** và hợp đồng thread safety của API cụ thể.
-- [ ] Ghi lại nơi instance được tạo, scope, owner và điều kiện close/reset.
-- [ ] Kiểm tra custom callback, interceptor, mapper, serializer và cache có state.
-- [ ] Phân biệt client thread-safe với request/session/connection mutable.
-- [ ] Xác nhận model concurrency: multi-threaded step, parallel steps hay partitioning.
-- [ ] Không mặc định @StepScope tạo một object cho từng chunk thread.
-- [ ] Nếu instance không an toàn, đã chọn per-call, per-step, lock hoặc pool phù hợp.
-- [ ] Kiểm thử đồng thời **cùng instance** và đối soát expected output theo business key.
-- [ ] Chạy stress test lặp lại với concurrency và payload đại diện.
-- [ ] Thử exception, timeout, shutdown/close và retry trong lúc các thread khác chạy.
-- [ ] Đã kiểm tra checkpoint, restart, side effect và idempotency.
-- [ ] Đo tốc độ trước/sau biện pháp an toàn, cùng CPU, heap/GC, lock/pool wait.
-- [ ] Tính giới hạn connection/API tổng cộng nếu có nhiều worker JVM.
-- [ ] Có log/metric liên hệ StepExecution, partition, thread và SDK version.
-- [ ] Chỉ nâng concurrency khi **kết quả đúng** và throughput/SLA được cải thiện.
+- [ ] Listed all libraries invoked by readers, processors, writers, and listeners.
+- [ ] Identified **exact deployed versions** and thread-safety contracts of each API used.
+- [ ] Documented where each instance is created, its scope, owner, and close/reset rules.
+- [ ] Audited custom callbacks, interceptors, mappers, serializers, and stateful caches.
+- [ ] Distinguished thread-safe clients from mutable requests/sessions/connections.
+- [ ] Confirmed concurrency model: multi-threaded step, parallel steps, or partitioning.
+- [ ] Never assumed `@StepScope` creates one object per chunk thread.
+- [ ] Where instances are unsafe, selected appropriate per-call, per-step, lock, or pool isolation.
+- [ ] Tested concurrent calls against **the same instance** and reconciled expected outputs by business key.
+- [ ] Executed repeated stress tests at representative concurrency and payload sizes.
+- [ ] Tested exceptions, timeouts, shutdown/close, and retries while other threads are running.
+- [ ] Verified checkpoints, restarts, side effects, and idempotency.
+- [ ] Measured speed before/after safety fixes alongside CPU, heap/GC, and lock/pool waits.
+- [ ] Calculated aggregate connection/API limits across all worker JVMs.
+- [ ] Added logs/metrics linking `StepExecution`, partition, thread, and SDK version.
+- [ ] Raised concurrency only after **both correctness and throughput/SLA improvements** were proven.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Một ItemProcessor không có field mutable nhưng gọi một JSON mapper singleton. Có thể kết luận processor thread-safe không?**
+**1. An `ItemProcessor` has no mutable fields but calls a singleton JSON mapper. Can we conclude the processor is thread-safe?**
 
-Chưa. Cần xem hợp đồng mapper và mọi module/deserializer/callback mà nó dùng, cách cấu hình và có thay cấu hình khi đang chạy hay không. Nếu mapper được hỗ trợ chia sẻ sau khi cấu hình hoàn tất và các dependency liên quan an toàn, mới có cơ sở sử dụng đồng thời.
+Not yet. You must check the mapper's contract along with every module, deserializer, and callback it uses, how it is configured, and whether configuration mutates at runtime. Only if the mapper supports sharing after configuration completes and related dependencies are safe is concurrent use justified.
 
-**2. Vì sao @StepScope không đủ để sửa lỗi SDK mutable trong multi-threaded step?**
+**2. Why is `@StepScope` insufficient to fix a mutable SDK bug in a multi-threaded step?**
 
-Vì các chunk threads của cùng StepExecution có thể cùng truy cập một bean StepScope. SDK bên trong vẫn là một instance được dùng đồng thời, trừ khi có chiến lược cô lập khác.
+Because chunk threads of the same `StepExecution` can all access the single `@StepScope` bean. The underlying SDK remains a single shared instance called concurrently unless another isolation strategy is applied.
 
-**3. Với local partitioning, khi nào dùng instance SDK per-StepExecution có thể an toàn?**
+**3. With local partitioning, when can a per-`StepExecution` SDK instance be safe?**
 
-Khi mỗi partition có StepExecution và instance riêng, không có chia sẻ SDK sang partition khác, mỗi instance không được nhiều thread gọi đồng thời, và các dependency ngoài nó cũng tuân thủ hợp đồng thread safety.
+When each partition has its own `StepExecution` and instance, no SDK instance is shared across partitions, each instance is not invoked concurrently by multiple threads, and its external dependencies also obey thread-safety contracts.
 
-**4. Một test chạy 1.000 lần không ném exception, đã chứng minh SDK thread-safe chưa?**
+**4. A test runs 1,000 times without throwing an exception. Does that prove the SDK is thread-safe?**
 
-Chưa. Lỗi race phụ thuộc lịch thread và có thể chỉ làm sai giá trị. Cần hợp đồng API, test với expected output, concurrency/lifecycle/fault injection và kiểm chứng dữ liệu.
+No. Race bugs depend on thread scheduling and can silently corrupt values without throwing. You need API contracts, expected-output tests, concurrency/lifecycle/fault injection tests, and data verification.
 
-**5. Tại sao synchronized có thể làm tăng độ đúng nhưng giảm throughput?**
+**5. Why can `synchronized` improve correctness yet hurt throughput?**
 
-Nó ngăn nhiều thread vào vùng bảo vệ đồng thời nhưng cũng tạo một đoạn tuần tự. Nếu SDK nằm trên hot path, lock sẽ giới hạn tốc độ của toàn JVM.
+It prevents multiple threads from entering the guarded region concurrently, creating a serialized section. If the SDK sits on the hot path, the lock caps throughput across the entire JVM.
 
-**6. Sử dụng pooled DataSource an toàn có nghĩa có thể lưu một PreparedStatement thành field singleton rồi chia sẻ không?**
+**6. Does using a thread-safe pooled `DataSource` mean we can store a `PreparedStatement` in a singleton field and share it?**
 
-Không. DataSource và Connection/PreparedStatement có hợp đồng và lifecycle khác nhau. Statement thường gắn với connection/transaction; cần dùng theo phạm vi framework/driver cho phép.
+No. `DataSource` and `Connection`/`PreparedStatement` have distinct contracts and lifecycles. Statements are normally tied to a connection/transaction and must be used strictly within framework/driver-permitted boundaries.
 
-**7. Nếu writer gọi API ngoài thành công rồi chunk bị retry, rủi ro gì xảy ra dù HTTP client thread-safe?**
+**7. If a writer calls an external API successfully and then the chunk retries, what risk remains even with a thread-safe HTTP client?**
 
-API có thể nhận cùng thao tác hai lần. Cần idempotency key hoặc cơ chế tránh side effect lặp, vì tính thread-safe của client không giải quyết giao dịch qua hai hệ thống.
+The API may receive the same operation twice. An idempotency key or duplicate-prevention mechanism is required because client thread safety does not establish cross-system transactions.
 
-**8. Sau khi chuyển sang partitioning, kết quả đúng nhưng throughput giảm, nên điều tra gì?**
+**8. After switching to partitioning, outputs are accurate yet throughput drops. What should you investigate?**
 
-Đo chi phí tạo StepExecution, số partition/worker, CPU/GC khi tạo nhiều instance SDK, connection pool, lock DB, tải API và phân bố thời gian partition. Correctness là bắt buộc, nhưng mô hình song song còn phải phù hợp với tài nguyên.
+Measure `StepExecution` creation overhead, partition/worker counts, CPU/GC from instantiating multiple SDK objects, connection pools, DB locks, API load, and partition duration distribution. Correctness is mandatory, yet the parallel model must also align with system resources.
 
 ---
 
-**Ghi nhớ:** Kiểm tra thread safety của thư viện ngoài là kiểm tra **hợp đồng sử dụng đồng thời của từng instance và cả dependency graph**, trong **mô hình concurrency thực tế** của Spring Batch. Đừng suy luận rằng singleton, @StepScope, pooled client hoặc test happy path đã tự bảo đảm an toàn. Hãy kết hợp tài liệu đúng phiên bản, cô lập state, kiểm thử concurrent với expected output, fault injection và đối soát sau restart; chỉ tăng thread/worker khi **tính đúng và lợi ích throughput** đều được chứng minh.
+**Takeaway:** Auditing third-party thread safety means verifying **the concurrent usage contract of each instance and its entire dependency graph** within Spring Batch's **actual concurrency model**. Never assume singletons, `@StepScope`, pooled clients, or happy-path tests automatically guarantee safety. Combine version-matched documentation, state isolation, concurrent tests checking expected outputs, fault injection, and post-restart reconciliation; scale threads/workers only when **both correctness and throughput gains** are demonstrated.

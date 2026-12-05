@@ -1,41 +1,41 @@
-# Phân biệt span module với span HTTP
+# Distinguishing Module Spans from HTTP Spans
 
-Trong một ứng dụng Spring Boot được tổ chức bằng **Spring Modulith**, một HTTP request có thể đi qua nhiều **application module** trước khi trả kết quả. Tracing giúp quan sát đường đi ấy bằng các **span**. Tuy nhiên, một span HTTP và một span gắn với module trả lời **hai câu hỏi khác nhau**: *“yêu cầu từ bên ngoài được phục vụ như thế nào?”* và *“phần trách nhiệm nào bên trong kiến trúc mô-đun đã tham gia xử lý?”*
+In a Spring Boot application organized with **Spring Modulith**, an HTTP request can traverse multiple **application modules** before returning a response. Tracing observes that path using **spans**. However, an HTTP span and a module-associated span answer **two different questions**: *"how was an external request served?"* and *"which areas of responsibility inside the modular architecture participated in processing it?"*
 
-Ví dụ, yêu cầu `GET /demo/orders/A-42/availability` đi vào module `order` rồi gọi API công khai của module `inventory`. Một trace có thể chứa HTTP server span bao trùm request và các module spans (nếu phần tích hợp Spring Modulith Insight đã instrument được những tương tác đó). Dù chúng cùng trace, **thời lượng, tên, ý nghĩa và phạm vi của mỗi span khác nhau**. Việc hiểu đúng giúp tìm điểm nghẽn, tránh đếm thời gian trùng và kiểm chứng ranh giới module khi ứng dụng chạy.
+For example, a `GET /demo/orders/A-42/availability` request enters the `order` module and then calls the public API of the `inventory` module. One trace can contain an HTTP server span wrapping the request alongside module spans (if the Spring Modulith Insight integration instrumented those interactions). Even though they belong to the same trace, **each span's duration, name, meaning, and scope differ**. Understanding the distinction helps pinpoint bottlenecks, avoid double-counting time, and verify module boundaries while the application runs.
 
-Bài học thuộc chương **Module spans** của chủ đề `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`: dùng Spring Modulith tạo tài liệu ranh giới application module, kết hợp Actuator, metrics, tracing và context propagation để quan sát hành vi hệ thống. Trọng tâm là phân biệt **span HTTP** với **span module**; các ví dụ về sự kiện bất đồng bộ được dùng để làm rõ giới hạn của mỗi loại.
+This lesson belongs to the **Module spans** chapter of `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`: using Spring Modulith to generate application module boundary documentation, combining Actuator, metrics, tracing, and context propagation to observe system behavior. The focus is distinguishing **HTTP spans** from **module spans**; asynchronous event examples clarify the limits of each kind.
 
-> **Phạm vi phiên bản:** Spring Boot, Spring Modulith và Micrometer có thay đổi về artifact, tên span, attributes và điểm instrumentation giữa các phiên bản. Những tên span/attribute trong sơ đồ chỉ mang tính minh họa. Khi áp dụng, cần kiểm tra dependency tree, phiên bản tương thích, cấu hình tracing và dữ liệu thực tế trong backend.
+> **Version scope:** Spring Boot, Spring Modulith, and Micrometer change artifacts, span names, attributes, and instrumentation points across versions. Span/attribute names in diagrams are illustrative only. When applying this, verify your dependency tree, compatible versions, tracing configuration, and actual data in the backend.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **trace**, **span**, **parent span**, `traceId`, `spanId` và ngữ cảnh tracing.
-2. So sánh HTTP span và module span về điểm bắt đầu, điểm kết thúc, phạm vi, ý nghĩa và nguồn instrumentation.
-3. Đọc một trace có HTTP span bao ngoài các module spans, tránh cộng thời gian các span lồng nhau.
-4. Phân biệt **module graph tĩnh** với **module spans được ghi khi runtime**.
-5. Hiểu vì sao có thể có module span **không có HTTP span**, hoặc HTTP span mà **không thấy module span**.
-6. Kiểm tra sự khác biệt trong Spring Boot/Modulith với Actuator, Micrometer, tracing exporter và backend.
-7. Phân tích ảnh hưởng của async event, sampling và context propagation lên quan hệ giữa các spans.
+1. Explain **trace**, **span**, **parent span**, `traceId`, `spanId`, and tracing context.
+2. Compare HTTP spans and module spans in terms of start point, end point, scope, meaning, and instrumentation source.
+3. Read a trace containing an HTTP span wrapping module spans without summing nested span durations.
+4. Distinguish the **static module graph** from **runtime-recorded module spans**.
+5. Understand why a module span can exist **without an HTTP span**, or an HTTP span can appear **without module spans**.
+6. Inspect differences in Spring Boot/Modulith using Actuator, Micrometer, tracing exporters, and backends.
+7. Analyze the impact of async events, sampling, and context propagation on relationships between spans.
 
-## 2. Nền tảng: trace không phải một span đơn lẻ
+## 2. Foundation: A Trace Is Not a Single Span
 
-Trong tracing, một **trace** là tập hợp các đoạn công việc được liên kết theo ngữ cảnh; mỗi đoạn được ghi là một **span**. Một span thường có:
+In tracing, a **trace** is a collection of contextually linked units of work; each unit is recorded as a **span**. A span typically has:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `traceId` | Nhóm các span thuộc cùng một trace hoặc ngữ cảnh trace được truyền. |
-| `spanId` | Định danh của một span cụ thể. |
-| `parentSpanId` (nếu có) | Liên hệ span hiện tại với span cha, tạo cây thực thi khi phù hợp. |
-| Tên / operation | Mô tả thao tác được instrument. |
-| Start time, end time, duration | Cho biết khoảng thời gian mà instrumentation bao quanh. |
-| Attributes | Các thông tin bổ sung như phương thức HTTP, route hoặc module nếu integration cung cấp. |
-| Status / error | Cách ghi trạng thái và lỗi theo tracing integration. |
-| Resource, ví dụ `service.name` | Định danh dịch vụ hoặc tiến trình tạo telemetry. |
+| `traceId` | Groups spans belonging to the same trace or propagated trace context. |
+| `spanId` | Identifier of a specific span. |
+| `parentSpanId` (if any) | Links the current span to its parent span, forming an execution tree where appropriate. |
+| Name / operation | Describes the instrumented operation. |
+| Start time, end time, duration | Indicates the time interval wrapped by instrumentation. |
+| Attributes | Extra details such as HTTP method, route, or module if supplied by the integration. |
+| Status / error | How status and errors are recorded per the tracing integration. |
+| Resource, e.g., `service.name` | Identifies the service or process producing telemetry. |
 
-Khi một request đi qua nhiều đoạn công việc, các span có thể là **cha–con** hoặc cùng cấp. Thời gian của span cha có thể **bao gồm** thời gian của các span con, nên không được cộng duration của toàn bộ cây để lấy latency của request.
+When a request traverses multiple steps, spans can be **parent–child** or siblings. A parent span's duration may **include** the durations of its child spans, so never sum durations across the whole tree to get request latency.
 
 ~~~mermaid
 flowchart TB
@@ -43,24 +43,24 @@ flowchart TB
     T --> H["HTTP server span: GET /demo/orders/{sku}/availability"]
     H --> O["Module span: order"]
     O --> I["Module span: inventory"]
-    H --> L["Khác: serialization / middleware / ..."]
+    H --> L["Other: serialization / middleware / ..."]
 ~~~
 
-Sơ đồ là một **cây span giả định** nếu tất cả các điểm nêu trên được instrument và context được duy trì. Một trace thật có thể không có span `order`, `inventory` hoặc `serialization` dù code tương ứng chạy; việc có bao nhiêu span phụ thuộc instrumentation.
+This diagram is a **hypothetical span tree** if all points listed above are instrumented and context is preserved. A real trace might omit `order`, `inventory`, or `serialization` spans even though that code ran; how many spans appear depends on instrumentation.
 
-## 3. Span HTTP là gì?
+## 3. What Is an HTTP Span?
 
-**HTTP server span** là span được tạo tại phía ứng dụng **nhận HTTP request**. Trong Spring Boot, instrumentation HTTP của Spring MVC/WebFlux và hệ sinh thái Micrometer có thể tạo observation cho request, rồi chuyển thành span khi đã cấu hình tracing handler tương ứng.
+An **HTTP server span** is created on the application side **receiving an HTTP request**. In Spring Boot, HTTP instrumentation from Spring MVC/WebFlux and the Micrometer ecosystem can create an observation for the request, converting it into a span when a matching tracing handler is configured.
 
-Một HTTP server span thường mô tả:
+An HTTP server span typically describes:
 
-- **Điểm vào:** request HTTP đến server và được instrumentation nhận diện.
-- **Điểm kết thúc:** quá trình xử lý request hoàn tất theo phạm vi mà HTTP instrumentation đo.
-- **Tên/attributes:** thường thể hiện method, route đã chuẩn hóa, status code, server name hoặc thông tin HTTP phù hợp với phiên bản.
-- **Latency:** thời gian xử lý request ở phạm vi HTTP server, bao gồm nhiều bước bên trong như controller, service, repository, middleware hoặc chờ đợi.
-- **Trạng thái:** mã trả lời HTTP và tín hiệu lỗi theo cách instrument. `200`/`201` không bảo đảm mọi tác vụ bất đồng bộ sau response đã thành công.
+- **Entry point:** the HTTP request arrives at the server and is recognized by instrumentation.
+- **End point:** request handling completes within the scope measured by HTTP instrumentation.
+- **Name/attributes:** typically express the method, normalized route, status code, server name, or version-specific HTTP metadata.
+- **Latency:** request processing duration at the HTTP server boundary, encompassing inner steps such as controllers, services, repositories, middleware, or waits.
+- **Status:** HTTP response code and error signals per instrumentation rules. `200`/`201` does not guarantee post-response asynchronous tasks succeeded.
 
-Ví dụ về mặt ý nghĩa:
+Conceptual example:
 
 ~~~text
 Span: HTTP GET /demo/orders/{sku}/availability
@@ -70,28 +70,28 @@ HTTP status: 200
 Duration: 145 ms
 ~~~
 
-Đây là biểu diễn minh họa. Tên và key attributes thực tế của OpenTelemetry/Micrometer có thể khác theo semantic conventions, phiên bản và HTTP instrumentation.
+This is an illustrative representation. Actual OpenTelemetry/Micrometer names and attribute keys may differ by semantic conventions, version, and HTTP instrumentation.
 
-**HTTP span hiểu giao thức và endpoint**, nhưng bản thân nó không nhất thiết biết các application module mà request đã đi qua. Nếu một request chậm 145 ms, chỉ nhìn HTTP span vẫn chưa biết chậm ở `order`, `inventory` hay thao tác bên ngoài.
+**An HTTP span understands the protocol and endpoint**, yet on its own it does not necessarily know which application modules the request traversed. If a request is slow at 145 ms, looking only at the HTTP span does not tell you whether the delay occurred in `order`, `inventory`, or an external operation.
 
-### Không chỉ có server span
+### More Than Just Server Spans
 
-Khi ứng dụng gọi một dịch vụ ngoài qua HTTP client và client instrumentation hoạt động, tracing có thể tạo **HTTP client span** khác với HTTP server span ở phía nhận. Cả hai đều là spans liên quan đến giao thức HTTP; chúng vẫn **không phải module spans**.
+When the application calls an external service over an HTTP client with client instrumentation active, tracing can create an **HTTP client span**, distinct from the receiving side's HTTP server span. Both are HTTP-protocol spans; neither is a **module span**.
 
-Trong modular monolith, lời gọi Java từ `order` sang `inventory` thường **không phát sinh HTTP client span**, vì cả hai module có thể nằm trong **cùng tiến trình Spring Boot**. Đây là lý do module-level instrumentation hữu ích.
+In a modular monolith, a Java call from `order` to `inventory` normally **does not generate an HTTP client span**, because both modules can reside inside the **same Spring Boot process**. That is why module-level instrumentation is useful.
 
-## 4. Span module là gì?
+## 4. What Is a Module Span?
 
-Một **module span** trong phạm vi bài này là span dùng để thể hiện một đoạn thực thi gắn với **application module** hoặc một tương tác qua ranh giới module, khi một cơ chế instrumentation (chẳng hạn tính năng observability/Insight của Spring Modulith ở phiên bản hỗ trợ) tạo ra thông tin ấy.
+Within the scope of this lesson, a **module span** represents an execution segment tied to an **application module** or an interaction across a module boundary, generated when an instrumentation mechanism (such as Spring Modulith's observability/Insight feature in supported versions) produces that information.
 
-Module span có thể giúp trả lời:
+Module spans help answer:
 
-- Request đã đi vào hoặc tương tác với module `inventory` ở bước nào?
-- Đoạn công việc được instrument của module kéo dài bao lâu?
-- Lỗi có xuất hiện trong phạm vi thao tác gắn với module không?
-- Hệ thống đang thực hiện tương tác module như ranh giới mong đợi hay có luồng lạ cần điều tra?
+- At which step did the request enter or interact with the `inventory` module?
+- How long did the instrumented module work take?
+- Did an error occur inside the operation attributed to that module?
+- Are module interactions following expected boundaries or revealing an unexpected call path to investigate?
 
-Ví dụ diễn giải một module span:
+Explanatory example of a module span:
 
 ~~~text
 Span: [module interaction] inventory
@@ -100,34 +100,34 @@ Operation: inventory.checkAvailability
 Duration: 28 ms
 ~~~
 
-**Các tên và trường trên do ví dụ đặt để dễ đọc**, không khẳng định Spring Modulith luôn phát sinh chính xác những span attributes này. Hãy xem backend thực tế để biết span name và key attributes của integration đang dùng.
+**The names and fields above are readable placeholders**, not a claim that Spring Modulith always emits these exact span attributes. Check your actual backend to see exact span names and attribute keys for your active integration.
 
-Spring Modulith có mô hình **application module** xuất phát từ base package và cấu trúc ứng dụng. Phần tích hợp observability có thể dựa trên mô hình đó để nhận diện ranh giới tương tác. Khả năng tạo module spans phụ thuộc việc bật đúng integration, phương thức được gọi nằm trong phạm vi instrument và cách lời gọi diễn ra (ví dụ có đi qua cơ chế proxy/interceptor hay không).
+Spring Modulith builds an **application module** model from the base package and application structure. Its observability integration can use that model to recognize interaction boundaries. Whether module spans are produced depends on enabling the right integration, calling methods within the instrumentation scope, and how the call occurs (for example, whether it passes through a proxy/interceptor).
 
-**Module span biểu diễn một phần công việc logic bên trong kiến trúc**, không khẳng định có cuộc gọi mạng hoặc một microservice riêng. Nhiều application module có thể cùng sử dụng `service.name` và cùng JVM.
+**A module span represents logical work inside the architecture**, not a network call or separate microservice. Multiple application modules can share the same `service.name` and JVM.
 
-## 5. So sánh HTTP span và module span
+## 5. Comparing HTTP Spans and Module Spans
 
-| Tiêu chí | HTTP server span | Module span |
+| Criterion | HTTP server span | Module span |
 | --- | --- | --- |
-| Đơn vị được mô tả | Một request HTTP tại server | Một đoạn thực thi/tương tác gắn với application module |
-| Ranh giới chính | Giao thức HTTP và server request lifecycle | Ranh giới module/điểm instrument trong kiến trúc logic |
-| Nguồn thông tin | Spring Boot/Micrometer HTTP instrumentation | Spring Modulith Insight hoặc instrumentation module tương ứng |
-| Khi thường bắt đầu | Khi server instrumentation bắt đầu xử lý request | Khi lời gọi tới điểm module được instrument diễn ra |
-| Khi thường kết thúc | Khi phạm vi request đo được kết thúc | Khi đoạn thực thi gắn module kết thúc |
-| Dữ liệu để lọc | Method, route chuẩn hóa, status HTTP, service | Module, operation, kết quả và attributes nếu được instrument |
-| Hệ thống cần để tạo | HTTP stack có observation và tracing integration | Mô hình module + cơ chế instrumentation tương ứng + tracing integration |
-| Có bắt buộc khi request chạy? | Không, vẫn phụ thuộc cấu hình instrumentation | Không; mọi lời gọi module chưa chắc sinh span |
-| Có thể xuất hiện ngoài HTTP? | Server HTTP span: không, vì không có request HTTP server | Có thể, nếu công việc nền/listener được instrument |
-| Độ trễ phản ánh | Latency ở phạm vi HTTP server | Duration của thao tác được instrument gắn module |
-| Số lượng trong một request | Thường có một server span cho một HTTP request được instrument | Có thể không có, có một hoặc nhiều module spans |
-| Thể hiện cấu trúc tĩnh? | Không | Không; module spans là hành vi runtime, cần so với module graph riêng |
+| Unit described | An HTTP request at the server | An execution segment/interaction tied to an application module |
+| Primary boundary | HTTP protocol and server request lifecycle | Module boundary / instrumentation point in logical architecture |
+| Information source | Spring Boot/Micrometer HTTP instrumentation | Spring Modulith Insight or corresponding module instrumentation |
+| Typical start | When server instrumentation begins handling the request | When a call enters an instrumented module point |
+| Typical end | When the measured request scope completes | When the module-associated execution segment completes |
+| Filtering data | Method, normalized route, HTTP status, service | Module, operation, outcome, and attributes if instrumented |
+| Required stack | HTTP stack with observation and tracing integration | Module model + matching instrumentation + tracing integration |
+| Mandatory whenever a request runs? | No, depends on instrumentation configuration | No; not every module call necessarily creates a span |
+| Can appear without HTTP? | Server HTTP span: no, since there is no HTTP server request | Yes, if background jobs/listeners are instrumented |
+| Latency reflected | Latency at the HTTP server scope | Duration of the module-attributed instrumented operation |
+| Count per request | Typically one server span per instrumented HTTP request | Zero, one, or many module spans |
+| Shows static structure? | No | No; module spans reflect runtime behavior and must be compared against the module graph separately |
 
-Trực giác hữu ích: **HTTP span là góc nhìn của người gọi qua HTTP; module span là góc nhìn của người thiết kế kiến trúc bên trong ứng dụng.** Hai góc nhìn bổ sung cho nhau, vì thế cùng một request có thể có cả hai mà không bị xem là đo thừa.
+Useful intuition: **an HTTP span is the HTTP caller's view; a module span is the internal architecture designer's view.** The two perspectives complement one another, so one request can carry both without redundant measurement.
 
-## 6. Ví dụ: request đi qua hai application module
+## 6. Example: A Request Traversing Two Application Modules
 
-Giả sử ứng dụng được bố trí:
+Suppose the application is structured as:
 
 ~~~text
 src/main/java/
@@ -139,9 +139,9 @@ src/main/java/
         └── InventoryAvailability.java
 ~~~
 
-Theo cách khám phá thông thường từ lớp ứng dụng tại `com.example.shop`, hai subpackage trực tiếp `order` và `inventory` có thể được Spring Modulith nhận diện thành hai application module.
+Under standard discovery from the application class in `com.example.shop`, the two direct sub-packages `order` and `inventory` can be recognized by Spring Modulith as two application modules.
 
-Lớp khởi động:
+Startup class:
 
 ~~~java
 package com.example.shop;
@@ -157,7 +157,7 @@ public class ShopApplication {
 }
 ~~~
 
-Module `inventory` công khai một API đơn giản:
+The `inventory` module exposes a simple API:
 
 ~~~java
 package com.example.shop.inventory;
@@ -168,13 +168,13 @@ import org.springframework.stereotype.Service;
 public class InventoryAvailability {
 
     public boolean isAvailable(String sku) {
-        // Chỉ để minh họa đường gọi; logic thật sẽ truy dữ liệu tồn kho.
+        // For call-path illustration only; real logic queries stock records.
         return sku != null && !sku.isBlank();
     }
 }
 ~~~
 
-Module `order` chứa điểm vào HTTP và gọi module `inventory`:
+The `order` module houses the HTTP entry point and calls `inventory`:
 
 ~~~java
 package com.example.shop.order;
@@ -200,83 +200,83 @@ public class OrderAvailabilityController {
 }
 ~~~
 
-Để chạy mã cần thêm Spring MVC/Web starter và các dependency khác của ứng dụng. Đây là ví dụ **không thực hiện lưu đơn hay giữ hàng**; nó dùng một API đọc trạng thái để dễ tái hiện tương tác. `InventoryAvailability` nằm tại package gốc của module `inventory` nên phù hợp làm API công khai theo quy ước mặc định.
+Running this requires the Spring MVC/Web starter and other application dependencies. This example **neither persists orders nor reserves stock**; it uses a read-only check API so interactions are easy to reproduce. `InventoryAvailability` sits in the root package of the `inventory` module, making it a public API under default conventions.
 
-### Hai sơ đồ nhìn cùng một request
+### Two Diagrams Viewing the Same Request
 
-**Module graph tĩnh** diễn tả phụ thuộc do `order` tham chiếu API `inventory`:
+The **static module graph** expresses the dependency because `order` references the `inventory` API:
 
 ~~~mermaid
 flowchart LR
     Order["Module order"] -->|"Java call / dependency"| Inventory["Module inventory"]
 ~~~
 
-**Trace runtime** có thể diễn tả:
+A **runtime trace** might depict:
 
 ~~~mermaid
 flowchart TB
     HTTP["HTTP SERVER: GET /demo/orders/{sku}/availability
     duration 145 ms"]
     OrderSpan["MODULE: order
-    duration 100 ms (minh họa)"]
+    duration 100 ms (illustrative)"]
     InvSpan["MODULE: inventory
-    duration 28 ms (minh họa)"]
+    duration 28 ms (illustrative)"]
     HTTP --> OrderSpan
     OrderSpan --> InvSpan
 ~~~
 
-Cây span này **chỉ là một cách biểu diễn giả định** nếu tất cả các đoạn đã được instrument và tracing context phù hợp. Tùy phiên bản và phạm vi instrumentation, backend có thể cho thấy HTTP span và chỉ một span cho tương tác tới `inventory`; điều đó không tự làm module graph sai.
+This span tree is **only a hypothetical rendering** if all segments are instrumented and tracing context aligns. Depending on version and instrumentation scope, the backend might show the HTTP span and only a span for entering `inventory`; that does not invalidate the module graph.
 
-Nếu request trả `200` trong 145 ms, module `inventory` mất 28 ms theo một module span, ta có thể nói rằng **đoạn instrumented của module đó chiếm 28 ms trong request được quan sát**. Không thể kết luận tất cả phần còn lại chỉ ở `order`: latency có thể bao gồm HTTP routing, serialization, security filter, database, network nội bộ hoặc thời gian ở đoạn chưa instrument.
+If the request returns `200` in 145 ms and the `inventory` module span takes 28 ms, we can state that **the instrumented segment of that module took 28 ms within the observed request**. You cannot conclude all remaining time belonged exclusively to `order`: latency can include HTTP routing, serialization, security filters, databases, internal networking, or uninstrumented code.
 
-## 7. Quan hệ cha–con và cách đọc duration đúng
+## 7. Parent–Child Relationships and Reading Duration Accurately
 
-Giả sử một trace có thời điểm tương đối:
+Suppose a trace has relative timestamps:
 
-| Span | Bắt đầu | Kết thúc | Duration |
+| Span | Start | End | Duration |
 | --- | ---: | ---: | ---: |
 | HTTP server | 0 ms | 150 ms | 150 ms |
 | Module `order` | 12 ms | 132 ms | 120 ms |
 | Module `inventory` | 35 ms | 65 ms | 30 ms |
-| Repository bên trong `inventory` (nếu instrument) | 40 ms | 60 ms | 20 ms |
+| Repository inside `inventory` (if instrumented) | 40 ms | 60 ms | 20 ms |
 
-Các span lồng nhau, nên **không** cộng `150 + 120 + 30 + 20 = 320 ms` rồi gọi đó là latency của request. Latency ở HTTP scope vẫn là 150 ms. Phép cộng 320 ms đã đếm những khoảng cùng thời gian nhiều lần.
+These spans are nested, so **do not** add `150 + 120 + 30 + 20 = 320 ms` and call that request latency. Latency at the HTTP scope remains 150 ms. Adding up 320 ms counts overlapping time intervals multiple times.
 
 ~~~text
-Timeline minh họa (đơn vị: mili giây)
+Illustrative timeline (unit: milliseconds)
 
 HTTP server: [0 ........................................ 150]
 order:             [12 ........................... 132]
 inventory:                  [35 ....... 65]
 repository:                    [40 ... 60]
 
-inventory nằm trong khoảng đo của order;
-repository nằm trong khoảng đo của inventory.
+inventory lies inside order's measurement interval;
+repository lies inside inventory's measurement interval.
 ~~~
 
-Trong thực tế, biểu đồ timeline của tracing backend thể hiện rõ các khoảng lồng nhau. Khi cần điều tra độ trễ:
+In practice, the tracing backend's timeline chart makes nested intervals clear. When investigating latency:
 
-1. Xem **HTTP server duration** để biết người gọi chờ bao lâu ở phía server được đo.
-2. Xem **module span duration** để biết phần công việc được instrument bên trong module chiếm bao lâu.
-3. Xem span con như JDBC/HTTP client nếu có, để xác định module đang chờ downstream hay tự xử lý lâu.
-4. Xem **khoảng chưa được instrument**; không tự quy hết phần này cho một module nếu thiếu dữ liệu.
-5. Nếu công việc song song, xem overlap và đường găng (*critical path*) thay vì cộng duration.
+1. Check **HTTP server duration** to see how long callers waited on the measured server side.
+2. Check **module span duration** to see how long instrumented work inside the module took.
+3. Check child spans such as JDBC/HTTP clients if present, to see whether the module waited on downstream calls or spent time locally.
+4. Inspect **uninstrumented gaps**; do not attribute them blindly to one module without data.
+5. When work runs in parallel, look at overlap and the *critical path* rather than summing durations.
 
-Một module span “dài” cũng có thể chủ yếu là thời gian **chờ I/O bên ngoài**; tên module giúp xác định trách nhiệm điều phối thao tác, chưa đủ chỉ ra nguyên nhân chi tiết.
+A "long" module span can also consist mostly of **waiting on external I/O**; the module name identifies who orchestrated the operation, not the granular root cause.
 
-## 8. Span module có thể tồn tại khi không có HTTP request
+## 8. Module Spans Can Exist Without Any HTTP Request
 
-Không phải mọi nghiệp vụ trong Spring Boot đều bắt đầu bằng HTTP. Ứng dụng có thể khởi chạy tác vụ qua:
+Not every business operation in Spring Boot starts with HTTP. An application can initiate work via:
 
-- `@Scheduled` job.
-- Application event và listener sau commit.
-- Message consumer (Kafka/RabbitMQ) hoặc stream processor.
-- CLI/task khởi động nền.
-- Một lời gọi Java từ thành phần khác trong cùng JVM.
+- `@Scheduled` jobs.
+- Application events and after-commit listeners.
+- Message consumers (Kafka/RabbitMQ) or stream processors.
+- CLIs or background startup tasks.
+- A Java call from another component in the same JVM.
 
-Với các đường thực thi này, sẽ **không có HTTP server span mới** vì không có request HTTP server. Tuy nhiên, module instrumentation hoặc observation tự thêm có thể tạo module-related spans nếu tracing context được thiết lập.
+Along these paths, there will be **no new HTTP server span** because no HTTP server request occurred. Nevertheless, module instrumentation or manually added observations can create module-related spans when tracing context is active.
 
-Ví dụ luồng event:
+Event flow example:
 
 ~~~mermaid
 sequenceDiagram
@@ -285,59 +285,59 @@ sequenceDiagram
     participant Inv as inventory listener
     participant Trace as Tracing backend
     User->>Order: POST /orders
-    Order->>Trace: HTTP + order spans (nếu instrument)
+    Order->>Trace: HTTP + order spans (if instrumented)
     Order->>Order: Publish OrderPlaced
     Order-->>User: 201 Created
-    Note over Order,Inv: Listener có thể chạy async, sau commit
+    Note over Order,Inv: Listener may run async, after commit
     Order-->>Inv: OrderPlaced
-    Inv->>Trace: Listener/module span (nếu instrument)
+    Inv->>Trace: Listener/module span (if instrumented)
 ~~~
 
-Nếu listener chạy trên thread mới mà tracing context không được truyền, span của listener có thể bắt đầu **trace mới**, xuất hiện độc lập hoặc mất trace context hoàn toàn. Đó là lý do không thể dùng “thiếu span con dưới HTTP” làm bằng chứng listener không chạy.
+If the listener runs on a new thread without propagating tracing context, the listener's span may start a **new trace**, appear standalone, or lose trace context entirely. That is why "missing child span under HTTP" cannot serve as proof that the listener did not run.
 
-### Phân biệt truyền context và lan truyền transaction
+### Distinguishing Context Propagation and Transaction Propagation
 
-| Cơ chế | Mục đích | Điều không được bảo đảm |
+| Mechanism | Purpose | What is not guaranteed |
 | --- | --- | --- |
-| **Trace context propagation** | Liên kết/tương quan các span và logs qua thread/process | Event đã xử lý thành công |
-| **Transaction context** | Quản lý commit/rollback trong một phạm vi giao dịch | Tự tồn tại qua listener async sau commit |
-| **Event Publication Registry** nếu cấu hình | Theo dõi lifecycle publication để hỗ trợ tin cậy | Không tự xuất module span hoặc đầy đủ event metrics |
-| **Event ID/idempotency key** | Theo dõi và kiểm soát xử lý trùng theo nghiệp vụ | Không thay thế tracing instrumentation |
+| **Trace context propagation** | Links/correlates spans and logs across threads/processes | That the event succeeded |
+| **Transaction context** | Manages commit/rollback within one transactional scope | Surviving automatically across async after-commit listeners |
+| **Event Publication Registry** if configured | Tracks publication lifecycle for reliability | Automatically exporting module spans or complete event metrics |
+| **Event ID / idempotency key** | Tracks and prevents duplicate business processing | Replacing tracing instrumentation |
 
-Với async công việc có vòng đời riêng, một **span link** hoặc correlation ID nghiệp vụ có thể phù hợp hơn cố gắng ép mọi span thành cây cha–con kéo dài vô hạn. Cách thể hiện tùy tracing integration và thiết kế xử lý sự kiện.
+For async work with an independent lifecycle, a **span link** or business correlation ID can be better suited than forcing every span into an endlessly stretching parent–child tree. Representation depends on your tracing integration and event design.
 
-## 9. Khi nào chỉ thấy HTTP span mà không thấy module span?
+## 9. When Do You Only See HTTP Spans Without Module Spans?
 
-Đây là tình huống thực tế dễ gặp. Có HTTP span chứng minh rằng **HTTP instrumentation và tracing pipeline đã hoạt động cho request đó**; nó không bảo đảm instrumentation module cũng được bật.
+This is a common real-world scenario. Having an HTTP span proves **HTTP instrumentation and the tracing pipeline worked for that request**; it does not guarantee module instrumentation is active.
 
-| Khả năng | Dấu hiệu | Điều cần kiểm tra |
+| Possibility | Clues | What to check |
 | --- | --- | --- |
-| Chưa có Spring Modulith Insight phù hợp | Chỉ thấy HTTP/JDBC spans | Dependency và cấu hình Modulith observability trong phiên bản dùng |
-| Module detection sai gốc package | Graph thiếu `order`/`inventory` | Gốc `ShopApplication`, module graph và chiến lược phát hiện |
-| Lời gọi không cắt qua ranh giới module | Chỉ thấy một module hoặc không thấy module | Cấu trúc package, vị trí API và thực tế code path |
-| Lời gọi không qua proxy/interceptor phù hợp | Service chạy nhưng thiếu module observation | Cơ chế instrumentation, self-invocation, kiểu bean và vị trí gọi |
-| Phương thức/bean nằm ngoài phạm vi instrument | Một số phương thức hiện span, số khác không | Phạm vi hỗ trợ cụ thể của phiên bản |
-| Trace bị sampling hoặc export lọc | Không thấy đủ spans ở backend | Sampler, collector processors/exporters, query time range |
-| Context bị đứt ở async | Listener có trace khác | Executor, task decorator, tracing headers |
-| Truy vấn backend chưa đúng | Có trace nhưng filter theo span name sai | Tìm trước theo service/time/trace ID, sau đó xem span attributes |
+| Missing matching Spring Modulith Insight | Only HTTP/JDBC spans appear | Modulith observability dependencies and config for your version |
+| Wrong root package for module detection | Graph misses `order`/`inventory` | `ShopApplication` root, module graph, and detection strategy |
+| Call never crossed a module boundary | Only one module or zero modules appear | Package layout, API placement, and actual code path |
+| Call bypassed proxy/interceptor | Service ran yet module observation missing | Instrumentation mechanism, self-invocation, bean types, and call site |
+| Method/bean outside instrumentation scope | Some methods produce spans while others do not | Exact scope supported by your version |
+| Trace dropped by sampling or export filter | Incomplete spans in backend | Sampler, collector processors/exporters, query time range |
+| Context broken at async boundary | Listener lands in another trace | Executor, task decorator, tracing headers |
+| Backend query mismatch | Trace exists yet span-name filter misses it | Search first by service/time/trace ID, then inspect span attributes |
 
-Ngược lại, **có module span mà không có HTTP span** cũng có thể hoàn toàn hợp lệ khi module chạy từ scheduler, event listener hoặc message consumer không qua HTTP.
+Conversely, **having a module span without an HTTP span** can be completely valid when the module is invoked by a scheduler, event listener, or message consumer outside HTTP.
 
-Một cách khoanh vùng tốt là chia câu hỏi:
+A clean isolation strategy splits the question into five checks:
 
-1. **Graph** có nhận diện đúng module không?
-2. **Runtime** có thực sự gọi API/consumer mong đợi không?
-3. **Instrumentation** có tạo observation/span cho điểm gọi đó không?
-4. **Tracing/export** có giữ và chuyển dữ liệu không?
-5. **Backend/query** có hiển thị đúng khoảng thời gian và service không?
+1. Does the **graph** recognize the modules properly?
+2. Did **runtime execution** actually invoke the expected API/consumer?
+3. Did **instrumentation** create an observation/span for that call site?
+4. Did **tracing/export** retain and transmit the data?
+5. Is the **backend/query** showing the right time range and service?
 
-## 10. Bật và kiểm tra spans trong Spring Boot / Spring Modulith
+## 10. Enabling and Checking Spans in Spring Boot / Spring Modulith
 
-Một tập dependency Maven tham khảo với version do BOM/parent tương thích quản lý:
+A reference Maven dependency set with versions managed by a compatible BOM/parent:
 
 ~~~xml
 <dependencies>
-    <!-- REST endpoint / Spring MVC cho ví dụ -->
+    <!-- REST endpoint / Spring MVC for example -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-web</artifactId>
@@ -347,12 +347,12 @@ Một tập dependency Maven tham khảo với version do BOM/parent tương th�
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
-    <!-- Module-level observability ở các phiên bản Modulith hỗ trợ -->
+    <!-- Module-level observability in supported Modulith versions -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-insight</artifactId>
     </dependency>
-    <!-- Tracing bridge và OTLP exporter minh họa -->
+    <!-- Illustrative tracing bridge and OTLP exporter -->
     <dependency>
         <groupId>io.micrometer</groupId>
         <artifactId>micrometer-tracing-bridge-otel</artifactId>
@@ -364,9 +364,9 @@ Một tập dependency Maven tham khảo với version do BOM/parent tương th�
 </dependencies>
 ~~~
 
-Không phải dự án nào cũng cần khai báo nguyên bộ này: một số starter có thể đã kéo dependency liên quan. Hãy kiểm tra dependency tree và BOM của phiên bản Spring Modulith đang dùng; thiếu tương thích có thể dẫn đến không có instrumentation hoặc lỗi khởi động.
+Not every project needs to declare this entire list: some starters already pull in related dependencies. Inspect the dependency tree and BOM for your Spring Modulith version; mismatches can result in missing instrumentation or startup errors.
 
-Ví dụ `application.yml` cho **local/test**, giả định có OTLP/HTTP receiver đang chạy ở `localhost:4318`:
+Sample `application.yml` for **local/test**, assuming an OTLP/HTTP receiver runs at `localhost:4318`:
 
 ~~~yaml
 management:
@@ -382,17 +382,17 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Actuator hỗ trợ kiểm tra health và meters; có Actuator **chưa đủ** để xuất traces.
-- Tracing bridge và exporter phù hợp là điều kiện để observation trở thành spans được gửi tới backend.
-- Sampling `1.0` thuận tiện cho bài thử nghiệm, nhưng không nên mặc định dùng cho production vì chi phí lưu trữ/hiệu năng.
-- OTLP endpoint chỉ hoạt động khi có receiver tương ứng; trong Docker/Kubernetes, `localhost` có thể là chính container của ứng dụng và **không trỏ đến Collector**.
-- Spring Modulith Insight giúp quan sát module theo phạm vi phiên bản hỗ trợ; **không có cam kết mọi Java method đều có module span**.
+- Actuator helps inspect health and meters; having Actuator **is not enough** to export traces.
+- A matching tracing bridge and exporter are required for observations to become spans shipped to a backend.
+- Sampling `1.0` is convenient for exercises, yet should not be used by default in production due to storage/performance cost.
+- An OTLP endpoint only works when a receiver listens there; in Docker/Kubernetes, `localhost` refers to the application's own container and **does not point to the Collector**.
+- Spring Modulith Insight observes modules within its version-supported scope; **there is no promise that every Java method gets a module span**.
 
-### Kiểm tra bằng một request cụ thể
+### Verifying with a Concrete Request
 
-Sau khi chạy ứng dụng mẫu và tracing backend:
+After starting the sample application and tracing backend:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -400,25 +400,25 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/demo/orders/A-42/availability
 ~~~
 
-Trên PowerShell có thể dùng `curl.exe` nếu `curl` trỏ tới alias khác. Kiểm tra thứ tự:
+In PowerShell, use `curl.exe` if `curl` maps to another alias. Check in order:
 
-1. Endpoint trả `200` và dữ liệu như mong đợi.
-2. Tracing backend có **HTTP server span** cho đường dẫn đã gọi, ở service ứng dụng.
-3. Trong cùng trace có **module span** hoặc span tương tác module do Spring Modulith cung cấp **nếu integration thực sự instrument điểm gọi này**.
-4. So tên/attributes thật với module graph: nó có liên quan `order` và `inventory` như dự kiến không?
-5. Kiểm tra start/end/duration và quan hệ parent–child; không cộng durations của những span lồng nhau.
+1. The endpoint returns `200` and expected data.
+2. The tracing backend shows an **HTTP server span** for the called path under the application's service.
+3. Within the same trace, a **module span** or module interaction span provided by Spring Modulith appears **if the integration actually instrumented that call site**.
+4. Compare real names/attributes against the module graph: do they involve `order` and `inventory` as expected?
+5. Check start/end/duration and parent–child links; do not sum durations of nested spans.
 
-Nếu chỉ có HTTP span, hãy kiểm tra module graph và phạm vi instrumentation trước khi đổi các cấu hình exporter đang hoạt động.
+If only the HTTP span appears, verify the module graph and instrumentation scope before changing already-working exporter configs.
 
-### Vai trò của Actuator và metrics
+### Role of Actuator and Metrics
 
-`/actuator/metrics` giúp tra các meter đã đăng ký trong ứng dụng. Một observation có thể sinh timer khi metric handler phù hợp được bật, nhưng **timer không phải span**. Tracing backend mới là nơi thường tìm span và cây trace.
+`/actuator/metrics` lets you inspect meters registered in the application. An observation can produce a timer when a matching metric handler is active, yet **a timer is not a span**. A tracing backend is where you look for spans and trace trees.
 
-Nếu có Prometheus registry, `/actuator/prometheus` có thể xuất số đo cho Prometheus scrape. Nhiều phiên bản dùng tên meter/tag khác nhau; không suy đoán rằng module span luôn tạo một metric có tên cố định hay một timer luôn đủ histogram để tính p95.
+With a Prometheus registry, `/actuator/prometheus` can expose measurements for Prometheus scraping. Different versions use different meter/tag names; do not assume module spans always generate a fixed-name metric or that a timer always includes histogram buckets for p95.
 
-## 11. Khi cần thêm span nghiệp vụ thủ công
+## 11. When to Add Manual Business Spans
 
-Một module span gắn với ranh giới kiến trúc có thể cho biết thao tác diễn ra tại module nào, nhưng chưa chắc đủ chi tiết để biết vì sao bên trong module chậm. Ta có thể tự instrument thao tác nghiệp vụ bằng Micrometer Observation:
+A module span tied to an architectural boundary tells you which module executed an operation, yet may lack detail on why work inside the module was slow. You can instrument a business step manually using Micrometer Observation:
 
 ~~~java
 package com.example.shop.inventory;
@@ -443,55 +443,55 @@ public class StockReservationService {
     }
 
     private void persistReservation() {
-        // Thay bằng thao tác nghiệp vụ thực tế.
+        // Replace with real business operation.
     }
 }
 ~~~
 
-Khi có `TracingObservationHandler` và context đúng, đoạn observation này **có thể** tạo span nghiệp vụ bên trong span HTTP hoặc module span. Đây là span **do ứng dụng chủ động đặt**; không nên đánh đồng với module span do Spring Modulith Insight tạo ra.
+With `TracingObservationHandler` and an active context, this observation **can** create a business span inside the HTTP or module span. That span is **explicitly created by the application**; do not confuse it with module spans created by Spring Modulith Insight.
 
-Quan hệ lý tưởng có thể là:
+An ideal hierarchy might look like:
 
 ~~~text
 HTTP server span
 └─ Module interaction: inventory
    └─ Business observation: shop.stock.reserve
-      └─ Database span (nếu instrument)
+      └─ Database span (if instrumented)
 ~~~
 
-Không cần bọc thêm nếu thao tác đã có đủ thông tin từ instrumentation framework. Span quá nhiều làm tăng chi phí và khiến trace khó đọc; hãy thêm khi cần trả lời câu hỏi cụ thể.
+Do not add extra wrappers if framework instrumentation already provides sufficient detail. Too many spans add overhead and clutter traces; add them only when needed to answer a specific question.
 
-**Lưu ý cardinality:** nhãn metric `application.module=inventory` và `operation=reserve` có số giá trị hữu hạn, phù hợp cho metrics. Tránh dùng `orderId`, email, `traceId` hoặc dữ liệu động làm low-cardinality labels; nếu thật sự cần thông tin định danh để điều tra, cân nhắc log/span attributes với chính sách bảo vệ dữ liệu.
+**Cardinality note:** metric labels `application.module=inventory` and `operation=reserve` have bounded values, making them suitable for metrics. Avoid using `orderId`, email, `traceId`, or dynamic data as low-cardinality labels; if identifying data is genuinely needed for troubleshooting, consider logs/span attributes under data protection policies.
 
-## 12. Đọc lỗi và trạng thái: đừng nhầm HTTP thành công với module thành công
+## 12. Reading Errors and Status: Never Confuse HTTP Success with Module Success
 
-Một vài tình huống thường gặp:
+Several common situations:
 
-| Tình huống | HTTP span | Module span | Kết luận hợp lý |
+| Situation | HTTP span | Module span | Sound conclusion |
 | --- | --- | --- | --- |
-| Controller gọi `inventory` đồng bộ, tất cả thành công | Có thể status `200` | Có thể có span `inventory` kết thúc bình thường | Luồng được instrument hoạt động; cần xem duration thực |
-| `inventory` ném exception và HTTP trả `500` | Có thể ghi status/error HTTP | Có thể ghi lỗi của thao tác module | Lỗi nằm trên code path được đo; xem stack trace/log và nghiệp vụ |
-| `inventory` ném exception nhưng controller bắt và trả `200` | HTTP span có thể phản ánh response `200` | Module/span nghiệp vụ có thể ghi exception tùy instrumentation | Trạng thái HTTP không bảo đảm mọi bước bên trong thành công |
-| HTTP trả `201` rồi listener async thất bại | HTTP span đã kết thúc thành công | Listener có thể có span riêng hoặc trace khác | Phải kiểm tra consumer/event publication, không suy từ HTTP |
-| HTTP span có nhưng thiếu span module | Request được instrument ở HTTP | Chưa biết module có chạy hay không | Kiểm tra discovery, điểm instrument, sampling, context, export |
-| Có module-related span từ scheduled job | Không có HTTP server span | Có thể có span module/operation | Hành vi runtime bắt đầu từ background task, hoàn toàn hợp lệ |
+| Controller calls `inventory` synchronously, all succeeds | Likely status `200` | `inventory` span ends normally | Instrumented path worked; check actual duration |
+| `inventory` throws exception and HTTP returns `500` | May record HTTP error/status | May record error on module operation | Fault lies on measured code path; check stack trace/logs and domain state |
+| `inventory` throws exception, controller catches and returns `200` | HTTP span may reflect `200` response | Module/business span may record exception per instrumentation | HTTP status does not guarantee all inner steps succeeded |
+| HTTP returns `201` then async listener fails | HTTP span already completed cleanly | Listener may have its own span or separate trace | Must inspect consumer/event publication, not infer from HTTP |
+| HTTP span exists, module span missing | Request instrumented at HTTP layer | Unknown whether module ran | Check discovery, instrumentation points, sampling, context, export |
+| Module-related span from scheduled job | No HTTP server span | Module/operation span may exist | Runtime flow started from background task, completely valid |
 
-Ngoài error status, cần xem **logs**. Micrometer Tracing cùng logging configuration phù hợp có thể đưa `traceId`/`spanId` vào MDC để tìm log của cùng trace. Tuy nhiên, logs có pipeline riêng; xuất spans bằng OTLP **không tự động** đưa logs đến cùng backend.
+Beyond error status, inspect **logs**. Micrometer Tracing with appropriate logging configuration can inject `traceId`/`spanId` into MDC so you can find logs for the same trace. However, logs have their own pipeline; exporting spans via OTLP **does not automatically** ship logs to the same backend.
 
-## 13. Thực hành: chứng minh hai loại span không thay thế nhau
+## 13. Hands-On: Proving the Two Span Types Do Not Replace Each Other
 
-Thực hiện trong môi trường local/test để có thể chủ động tạo traffic và lỗi.
+Run this in a local/test environment where you can actively generate traffic and errors.
 
-### Thí nghiệm A — Chỉ kiểm tra HTTP
+### Experiment A — Inspecting HTTP Only
 
-1. Chạy ứng dụng có HTTP instrumentation và tracing backend.
-2. Gọi `GET /demo/orders/A-42/availability` ba lần.
-3. Mở một trace, ghi HTTP span name, HTTP status, duration và `service.name`.
-4. Viết điều **HTTP span chứng minh**: request được instrument và xử lý trong khoảng đo. Ghi rõ điều **chưa biết**: request đã đi qua module nào, có đoạn nội bộ chưa instrument nào.
+1. Start the application with HTTP instrumentation and a tracing backend.
+2. Call `GET /demo/orders/A-42/availability` three times.
+3. Open a trace and record HTTP span name, HTTP status, duration, and `service.name`.
+4. Write down what **the HTTP span proves**: the request was instrumented and processed in the measured window. Write down what **remains unknown**: which modules the request traversed and whether uninstrumented internal segments ran.
 
-### Thí nghiệm B — Đối chiếu module graph và module spans
+### Experiment B — Cross-Checking the Module Graph and Module Spans
 
-1. Chạy kiểm chứng cấu trúc trong test bằng Spring Modulith, ví dụ:
+1. Run structural verification in a test using Spring Modulith, e.g.:
 
    ~~~java
    package com.example.shop;
@@ -507,44 +507,44 @@ Thực hiện trong môi trường local/test để có thể chủ động tạ
    }
    ~~~
 
-2. Xác nhận các module `order` và `inventory`, quan hệ API công khai mà code mẫu thiết lập.
-3. Bật/kiểm tra Spring Modulith Insight phù hợp, gọi lại request như thí nghiệm A.
-4. Trong trace có module spans thì xác định tên/attributes/duration của chúng. Nếu chưa có, ghi **NOT OBSERVED** và lần lượt kiểm tra module detection, instrumentation và exporter; không tự điền span giả.
-5. Giải thích sự khác biệt giữa dependency tĩnh `order → inventory` và một lần tương tác runtime có trace.
+2. Confirm modules `order` and `inventory` and the public API relationship established in the sample code.
+3. Enable/verify the appropriate Spring Modulith Insight setup and repeat the request from Experiment A.
+4. If module spans appear in the trace, record their names/attributes/durations. If absent, record **NOT OBSERVED** and sequentially inspect module detection, instrumentation, and exporter; never fabricate spans.
+5. Explain the difference between the static dependency `order → inventory` and a single traced runtime interaction.
 
-### Thí nghiệm C — Thao tác không bắt đầu từ HTTP
+### Experiment C — Operations Not Initiated by HTTP
 
-1. Tạo hoặc dùng một scheduled job/event listener thử nghiệm gọi API `inventory`.
-2. Xác định có telemetry ở nhánh này không và liệu nó xuất hiện cùng trace với request trước đó không.
-3. Nếu listener async, kiểm tra executor và context propagation; đừng kết luận listener hỏng chỉ từ việc HTTP trace thiếu span con.
-4. Đối chiếu số lượt chạy với metrics/logs để kiểm chứng công việc thực sự diễn ra.
+1. Create or run a test scheduled job/event listener that calls the `inventory` API.
+2. Determine whether telemetry appears on this branch and whether it shares the previous request's trace.
+3. If the listener is async, check executor and context propagation; never conclude the listener failed merely because the HTTP trace lacks a child span.
+4. Cross-check execution counts against metrics/logs to verify the work genuinely ran.
 
-### Bảng ghi nhận kết quả
+### Result Recording Table
 
-| Lời gọi | HTTP server span | Module span | Trace context | Bằng chứng nghiệp vụ |
+| Invocation | HTTP server span | Module span | Trace context | Business evidence |
 | --- | --- | --- | --- | --- |
-| HTTP gọi `order → inventory` | … | … | … | … |
-| HTTP trả lỗi | … | … | … | … |
-| Listener chạy sau commit | … | … | … | … |
-| Scheduled job gọi module | … | … | … | … |
+| HTTP calling `order → inventory` | … | … | … | … |
+| HTTP returning error | … | … | … | … |
+| Listener running after commit | … | … | … | … |
+| Scheduled job calling module | … | … | … | … |
 
-Khi thu thập, ghi **tên thực tế** của span và attributes thay vì dựa vào tên minh họa. Nếu sampling được bật ở mức thấp, hãy tăng phù hợp trong local test để thu được đủ dữ liệu, rồi khôi phục chính sách cho môi trường vận hành.
+When collecting results, record **actual** span and attribute names rather than relying on illustrative placeholders. If sampling is set low, raise it appropriately in local tests to capture sufficient data, then restore operational policies afterward.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao một HTTP server span `150 ms` và module span `inventory 30 ms` không đồng nghĩa request mất `180 ms`?
-2. Nếu HTTP span chỉ ra `GET /orders/{id}` chậm, thông tin bổ sung từ module spans giúp khoanh vùng vấn đề gì?
-3. Tại sao hai module trong cùng một Spring Boot process thường cùng `service.name`, dù module spans có tên khác nhau?
-4. Vì sao module graph có cạnh phụ thuộc nhưng tracing backend không hiển thị module span cho một request vừa gửi?
-5. Có thể có module span khi không có HTTP server span không? Hãy nêu hai ví dụ.
-6. Một listener bất đồng bộ thất bại sau khi HTTP trả `201`: cần theo dõi những tín hiệu nào ngoài HTTP span?
-7. Việc thêm một observation thủ công trong `inventory` có đồng nghĩa Spring Modulith đã tự instrument module đó không?
-8. Khi trace và log không chia sẻ cùng ID trong listener async, bạn nên kiểm tra context propagation ở đâu?
-9. Span “module `inventory`” mất 300 ms có đủ chứng minh code Java bên trong module tiêu tốn CPU 300 ms không?
-10. Nếu tracing exporter ngừng hoạt động nhưng Actuator metrics vẫn tăng, có thể rút ra kết luận gì về các chặng observability?
+1. Why do a `150 ms` HTTP server span and a `30 ms` `inventory` module span not mean the request took `180 ms`?
+2. If an HTTP span shows `GET /orders/{id}` is slow, what additional detail from module spans helps isolate the bottleneck?
+3. Why do two modules in the same Spring Boot process typically share `service.name`, even when module spans have different names?
+4. Why might the module graph show a dependency edge while the tracing backend shows no module span for a request you just sent?
+5. Can a module span exist without an HTTP server span? Give two examples.
+6. An asynchronous listener fails after HTTP returns `201`: which signals besides the HTTP span must you monitor?
+7. Does adding a manual observation inside `inventory` mean Spring Modulith automatically instrumented that module?
+8. When traces and logs do not share the same ID in an async listener, where should you inspect context propagation?
+9. Is a 300 ms "`inventory` module" span enough to prove Java code inside the module spent 300 ms on CPU?
+10. If the tracing exporter stops working while Actuator metrics still increment, what can you conclude about the observability stages?
 
-## 15. Tổng kết
+## 15. Summary
 
-**HTTP server span** mô tả một yêu cầu tại ranh giới giao thức HTTP. **Module span** mô tả một đoạn thực thi được instrument theo ranh giới trách nhiệm của **application module**. Khi cùng xuất hiện trong một trace, chúng cho ta hai lát cắt bổ sung: trải nghiệm HTTP ở phía nhận request và cách các phần logic bên trong ứng dụng tham gia xử lý.
+An **HTTP server span** describes a request at the HTTP protocol boundary. A **module span** describes an execution segment instrumented along the responsibility boundaries of an **application module**. Appearing together in one trace, they offer two complementary slices: the server-side HTTP experience and how internal logical components participated in processing.
 
-Để dùng các span đúng cách, cần kết hợp **module graph của Spring Modulith**, **Micrometer Observation/tracing**, **Actuator và metrics**, rồi kiểm tra dữ liệu thực trong backend. Không cộng duration của các span lồng nhau, không coi module span là lời gọi mạng, không dùng HTTP status để khẳng định listener bất đồng bộ thành công, và không coi việc thiếu span là bằng chứng module không chạy. Những kết luận về kiến trúc mô-đun trong runtime phải được đối chiếu với cả instrumentation, context propagation và trạng thái nghiệp vụ.
+To use both span types properly, combine **Spring Modulith's module graph**, **Micrometer Observation/tracing**, and **Actuator and metrics**, then verify actual data in the backend. Never sum nested span durations, never mistake a module span for a network call, never use HTTP status to assert async listener success, and never treat a missing span as proof a module did not run. Runtime conclusions about modular architecture must be cross-checked against instrumentation, context propagation, and business state.

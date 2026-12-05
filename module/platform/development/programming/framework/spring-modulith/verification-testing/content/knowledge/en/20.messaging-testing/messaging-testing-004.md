@@ -1,23 +1,23 @@
-# Test consumer và producer theo boundary trong Spring Modulith
+# Testing Consumers and Producers at Boundaries in Spring Modulith
 
-## 1. Kiểm thử theo boundary nghĩa là gì?
+## 1. What Does Boundary-Based Testing Mean?
 
-Trong chương **Messaging testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, một luồng sự kiện có thể đi từ nghiệp vụ đặt hàng đến broker rồi được module tồn kho xử lý. Nếu chỉ có một bài end-to-end kiểm tra “đặt hàng xong thì tồn kho giảm”, khi test thất bại sẽ khó biết sai ở publisher, serializer, routing, listener, transaction hay database.
+In the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course, an event flow can travel from order business logic to a broker and then be handled by an inventory module. If there is only a single end-to-end test checking “after placing an order, inventory decreases”, when that test fails it is hard to know whether the bug is in the publisher, serializer, routing, listener, transaction, or database.
 
-**Test producer và consumer theo boundary** nghĩa là đặt những bài kiểm thử tại **điểm giao tiếp có hợp đồng rõ ràng**:
+**Testing producers and consumers at boundaries** means placing tests at **communication points with clear contracts**:
 
-- **Outbound boundary (producer):** từ application/domain event hoặc use case sang message được gửi đi. Kiểm tra **đúng message, đúng destination, key và metadata**, sau đó kiểm tra adapter với broker khi cần.
-- **Inbound boundary (consumer):** từ bản ghi nhận được ở broker sang lời gọi use case bên trong module. Kiểm tra **đọc đúng payload, validate đúng, gọi đúng nghiệp vụ và xử lý lỗi theo chính sách**.
-- **Contract boundary:** bảo đảm hai bên thống nhất định dạng, phiên bản, kiểu dữ liệu và ngữ nghĩa message.
-- **Infrastructure boundary:** broker, serializer, consumer group và acknowledgement hoạt động đúng với cấu hình thật.
+- **Outbound boundary (producer):** from an application/domain event or use case to an outgoing message. Verify **the right message, destination, key, and metadata**, then test the adapter against a broker when needed.
+- **Inbound boundary (consumer):** from a record received from the broker to a use case invocation inside the module. Verify **correct payload reading, validation, invoking the right business logic, and error handling per policy**.
+- **Contract boundary:** ensure both sides agree on message format, version, data types, and semantics.
+- **Infrastructure boundary:** ensure the broker, serializer, consumer group, and acknowledgments work properly under real configuration.
 
-`ApplicationModules.verify()` bảo vệ **đồ thị phụ thuộc tĩnh và API module**, còn `@ApplicationModuleTest`, unit test, contract test và integration test bảo vệ **hành vi khi message đi qua từng ranh giới**. Một loại test không tự thay thế loại còn lại.
+`ApplicationModules.verify()` protects the **static dependency graph and module APIs**, while `@ApplicationModuleTest`, unit tests, contract tests, and integration tests protect **behavior as messages cross each boundary**. One type of test does not automatically replace the others.
 
-Sau bài này, bạn có thể đọc một sơ đồ message flow và chỉ ra nơi đặt test; viết unit test cho hai adapter; phân biệt việc mock Kafka với kiểm thử Kafka thật; kiểm chứng contract, duplicate, retry và transaction; tổ chức quality gate CI để ngăn lỗi tích hợp và hồi quy.
+After this lesson, you will be able to read a message flow diagram and pinpoint where to place tests; write unit tests for both adapters; distinguish mocking Kafka from testing real Kafka; verify contracts, duplicates, retries, and transactions; and organize CI quality gates to prevent integration bugs and regressions.
 
-## 2. Một luồng nghiệp vụ xuyên qua hai ranh giới
+## 2. A Business Flow Crossing Two Boundaries
 
-Giả sử ứng dụng bán hàng có ba application module:
+Suppose a retail application has three application modules:
 
 ```text
 com.example.shop
@@ -35,9 +35,9 @@ com.example.shop
         └── ReservationService.java
 ```
 
-Theo chiến lược nhận diện module mặc định, `ordering`, `messaging` và `inventory` là ba application module. `OrderConfirmed` và `InventoryReservationRequested` nằm trong package gốc của module tương ứng, còn các adapter được giữ nội bộ.
+Under the default module detection strategy, `ordering`, `messaging`, and `inventory` are three application modules. `OrderConfirmed` and `InventoryReservationRequested` reside in their respective module root packages, while the adapters are kept internal.
 
-Luồng dự kiến:
+Expected flow:
 
 ```mermaid
 flowchart LR
@@ -48,19 +48,19 @@ flowchart LR
     D --> E["inventory.internal.ReservationService"]
 ```
 
-Ở đây:
+Here:
 
-1. `ordering` hoàn thành hành vi xác nhận đơn và phát `OrderConfirmed` trong Spring.
-2. Producer adapter thuộc `messaging` chuyển domain event thành **transport message**.
-3. Kafka nhận message vào topic `inventory.reservations.v1`.
-4. Consumer adapter thuộc `inventory` đọc message và chuyển vào use case `ReservationService`.
-5. Use case thực hiện logic đặt giữ tồn kho; việc ghi dữ liệu, transaction và chống trùng là trách nhiệm riêng của phần nghiệp vụ.
+1. `ordering` completes order confirmation and publishes `OrderConfirmed` inside Spring.
+2. The producer adapter in `messaging` converts the domain event into a **transport message**.
+3. Kafka receives the message on the `inventory.reservations.v1` topic.
+4. The consumer adapter in `inventory` reads the message and forwards it to the `ReservationService` use case.
+5. The use case executes inventory reservation logic; persistence, transactions, and deduplication are separate responsibilities of the business layer.
 
-**Ranh giới outbound** không kết thúc ở việc một phương thức Java được gọi nếu hệ thống cần bảo đảm broker nhận record. **Ranh giới inbound** không kết thúc ở việc Kafka chuyển được message nếu nghiệp vụ chưa xử lý xong. Vì vậy cần các mức test khác nhau.
+The **outbound boundary** does not end when a Java method is called if the system requires proof that the broker received the record. The **inbound boundary** does not end when Kafka delivers the message if business logic has not completed processing. Therefore, different testing levels are needed.
 
-## 3. Phân biệt domain event, wire message và kết quả nghiệp vụ
+## 3. Distinguishing Domain Events, Wire Messages, and Business Outcomes
 
-Domain event của module `ordering`:
+Domain event of the `ordering` module:
 
 ```java
 // ordering/OrderConfirmed.java
@@ -77,7 +77,7 @@ public record OrderConfirmed(
 }
 ```
 
-Message dành cho transport:
+Message meant for transport:
 
 ```java
 // messaging/InventoryReservationRequested.java
@@ -94,24 +94,24 @@ public record InventoryReservationRequested(
 }
 ```
 
-Hai kiểu giống field trong ví dụ để dễ theo dõi, nhưng **không nhất thiết phải cùng kiểu Java**. Domain event có thể đổi theo mô hình nghiệp vụ, trong khi wire contract phải phù hợp với consumer đang vận hành và quy tắc tiến hóa schema.
+The two types have identical fields in the example for clarity, but **do not have to be the same Java type**. Domain events can evolve with the business model, whereas the wire contract must remain compatible with running consumers and schema evolution rules.
 
-| Thông tin | Vai trò producer | Vai trò consumer |
+| Information | Producer Role | Consumer Role |
 | --- | --- | --- |
-| `eventId` | Sinh một lần cho một event nghiệp vụ, giữ nguyên khi retry cùng event | Nhận diện redelivery/duplicate và phục vụ idempotency |
-| `orderId` | Định danh nghiệp vụ, có thể dùng làm Kafka key | Liên kết yêu cầu giữ hàng với đơn |
-| `sku` | Mã sản phẩm được yêu cầu giữ | Kiểm tra sản phẩm và tồn kho |
-| `quantity` | Số lượng nguyên dương theo contract | Validate trước khi gọi use case |
-| Topic/version | Chọn kênh và phiên bản hợp đồng | Subscribe và giải mã đúng kênh |
-| Headers/correlation | Gắn trace, tenant hoặc schema version nếu thiết kế cần | Truy vết và phân luồng theo metadata |
+| `eventId` | Generated once per business event, kept identical on retries of the same event | Detects redelivery/duplicates and supports idempotency |
+| `orderId` | Business identifier, potentially used as Kafka key | Links reservation request to the order |
+| `sku` | Product code requested for reservation | Checks product and stock availability |
+| `quantity` | Positive integer quantity per contract | Validates before calling the use case |
+| Topic/version | Selects channel and contract version | Subscribes to and decodes the right channel |
+| Headers/correlation | Attaches trace, tenant, or schema version if required by design | Traces and routes based on metadata |
 
-**Boundary contract** bao gồm cả **dữ liệu, cách mã hóa, topic, key, headers và ngữ nghĩa xử lý lỗi**, không chỉ danh sách field.
+The **boundary contract** encompasses **data, encoding, topic, key, headers, and error-handling semantics**, not just the field list.
 
-Trong ví dụ, chỉ `eventId` được dùng để nhận diện cùng một event. Một lần đặt hàng mới cho cùng `orderId` có thể là sự kiện khác; không được tùy tiện dùng mỗi `orderId` để deduplicate mọi luồng nếu nghiệp vụ không cho phép.
+In the example, only `eventId` is used to identify the same event. A new order event for the same `orderId` could be a distinct event; do not arbitrarily use `orderId` alone to deduplicate every flow unless business rules allow it.
 
-## 4. Outbound adapter: chỉ chịu trách nhiệm chuyển và gửi message
+## 4. Outbound Adapter: Responsible Only for Mapping and Sending Messages
 
-Ví dụ adapter nằm trong module `messaging`:
+Example adapter inside the `messaging` module:
 
 ```java
 // messaging/internal/ReservationEventProducer.java
@@ -149,23 +149,23 @@ class ReservationEventProducer {
 }
 ```
 
-Adapter nhận `OrderConfirmed` và gửi `InventoryReservationRequested` qua `KafkaTemplate`. Phần ví dụ tập trung vào **mapping và routing**; chưa xử lý kết quả bất đồng bộ trả về từ `send(...)` hoặc độ tin cậy khi database commit. Một adapter production cần chính sách rõ ràng cho send failure, retry, observability và transactional publication.
+The adapter receives `OrderConfirmed` and sends `InventoryReservationRequested` via `KafkaTemplate`. The example focuses on **mapping and routing**; it does not yet handle the asynchronous result returned from `send(...)` or reliability on database commit. A production adapter needs explicit policies for send failures, retries, observability, and transactional publication.
 
-Producer không gọi `inventory.internal.ReservationService`, nhờ đó không tạo phụ thuộc kiểu trực tiếp `messaging → inventory` chỉ vì nghiệp vụ tồn kho tiêu thụ message.
+The producer does not call `inventory.internal.ReservationService`, thus avoiding a direct `messaging → inventory` type dependency just because inventory consumes the message.
 
-### Boundary này cần kiểm chứng những gì?
+### What Does This Boundary Need to Verify?
 
-1. Có nhận được **đúng domain event** và tạo **đúng transport message** không?
-2. Message có giữ nguyên `eventId`, `orderId`, `sku` và `quantity` không?
-3. Topic, Kafka key, headers và schema version có đúng không?
-4. Nếu Kafka gửi thất bại, hệ thống **quan sát, xử lý hoặc lưu lại** lỗi theo chính sách nào?
-5. Có gửi **một message** hay vô tình gửi trùng do hai cơ chế externalization cùng hoạt động?
+1. Does it receive **the right domain event** and construct **the right transport message**?
+2. Does the message preserve `eventId`, `orderId`, `sku`, and `quantity`?
+3. Are the topic, Kafka key, headers, and schema version right?
+4. If Kafka fails to send, how does the system **observe, handle, or record** the error per policy?
+5. Does it send **one message** or accidentally duplicate sends due to two externalization mechanisms running simultaneously?
 
-Trả lời câu 1–3 phần lớn bằng unit/contract test; câu 4–5 cần test error path và integration theo cơ chế thật.
+Questions 1–3 are mostly answered by unit/contract tests; questions 4–5 require error-path and integration tests using real mechanisms.
 
-## 5. Unit test outbound boundary bằng Mockito
+## 5. Unit Testing the Outbound Boundary with Mockito
 
-Đặt test trong cùng package `messaging.internal` để dùng được class package-private:
+Place the test in the same `messaging.internal` package to access the package-private class:
 
 ```java
 // src/test/java/com/example/shop/messaging/internal/ReservationEventProducerTests.java
@@ -210,17 +210,17 @@ class ReservationEventProducerTests {
 }
 ```
 
-**Test đã chứng minh:** mapping của adapter, topic, key và việc gọi một lần `KafkaTemplate.send` với object đúng.
+**What the test proves:** adapter mapping, topic, key, and calling `KafkaTemplate.send` once with the right object.
 
-**Test chưa chứng minh:** Spring có đăng ký `@EventListener` không, Kafka serializer có encode đúng không, broker có nhận record không, consumer có xử lý đúng không. Vì `KafkaTemplate` là mock, không có network hay broker thật.
+**What the test does not prove:** whether Spring registered `@EventListener`, whether the Kafka serializer encodes properly, whether the broker accepts the record, or whether the consumer processes it properly. Because `KafkaTemplate` is mocked, there is no real network or broker.
 
-Ngoài test thành công, cần test điều kiện lỗi nếu adapter có xử lý kết quả `send(...)`. Chẳng hạn, khi `CompletableFuture` trả lỗi, adapter phải log, ghi trạng thái publication, retry hay ném lỗi theo chính sách. Không nên giả định bỏ qua kết quả `send` là bảo đảm gửi thành công.
+Besides success tests, test error conditions if the adapter processes the `send(...)` result. For example, when the `CompletableFuture` fails, the adapter must log, record publication status, retry, or throw per policy. Do not assume ignoring the `send` result guarantees delivery succeeded.
 
-## 6. Kiểm tra event có thực sự đi tới outbound adapter
+## 6. Verifying That Events Actually Reach the Outbound Adapter
 
-Unit test gọi thẳng `producer.on(...)` bỏ qua cơ chế Spring event dispatch. Khi cần xác nhận annotation và bean wiring, kiểm thử theo phạm vi application module.
+A unit test calling `producer.on(...)` directly bypasses Spring's event dispatch mechanism. When you need to confirm annotations and bean wiring, test at the application module scope.
 
-Ví dụ một test cho `messaging`, dùng mock transport:
+Example test for `messaging`, using a mock transport:
 
 ```java
 // src/test/java/com/example/shop/messaging/OutboundModuleTests.java
@@ -263,15 +263,15 @@ class OutboundModuleTests {
 }
 ```
 
-Trong cấu hình mặc định, `@EventListener` thường chạy đồng bộ; `timeout(...)` giúp assertion chịu được chuyển đổi bất đồng bộ, **không** thay thế kiểm tra payload của unit test. Nếu event chỉ được xử lý sau transaction commit, phải tạo tình huống transaction phù hợp; bài `Scenario.publish(...)` không tự bảo đảm một commit.
+Under default configuration, `@EventListener` usually runs synchronously; `timeout(...)` makes the assertion resilient to async transitions, **without** replacing the payload checks of unit tests. If the event is only processed after transaction commit, set up the appropriate transaction scenario; `Scenario.publish(...)` does not by itself guarantee a commit.
 
-**Lưu ý phiên bản:** `@MockitoBean` thuộc Spring Test hiện đại (Spring Framework 6.2+); dự án ở thế hệ trước có thể cần cơ chế mock bean khác. `Scenario` và `@ApplicationModuleTest` yêu cầu dependency Spring Modulith test thích hợp. Mục tiêu là giữ adapter package-private trong `messaging.internal` nhưng kiểm tra được việc Spring dispatch event tới nó.
+**Version note:** `@MockitoBean` belongs to modern Spring Test (Spring Framework 6.2+); projects on older generations may need a different mock bean mechanism. `Scenario` and `@ApplicationModuleTest` require the appropriate Spring Modulith test dependency. The goal is keeping the adapter package-private in `messaging.internal` while testing that Spring dispatches events to it.
 
-Bài test này **không** kiểm tra Kafka thật. Nếu luồng sử dụng Spring Modulith event externalization thay cho listener `@EventListener` thủ công, cần viết module test cho cơ chế routing được cấu hình, tránh bật hai đường externalize cho cùng event rồi gửi trùng.
+This test **does not** test real Kafka. If the flow uses Spring Modulith event externalization instead of a manual `@EventListener`, write a module test for the configured routing mechanism, and avoid enabling two externalization paths for the same event which would cause duplicate sends.
 
-## 7. Inbound adapter: chỉ chuyển message vào use case
+## 7. Inbound Adapter: Only Forwarding Messages into the Use Case
 
-Consumer Kafka thuộc module `inventory`:
+Kafka consumer belonging to the `inventory` module:
 
 ```java
 // inventory/internal/ReservationMessageConsumer.java
@@ -313,7 +313,7 @@ class ReservationMessageConsumer {
 }
 ```
 
-Service nghiệp vụ bên trong module:
+Internal business service inside the module:
 
 ```java
 // inventory/internal/ReservationService.java
@@ -326,19 +326,19 @@ import org.springframework.stereotype.Service;
 class ReservationService {
 
     void reserve(UUID eventId, UUID orderId, String sku, int quantity) {
-        // Trong ứng dụng thật: kiểm tra idempotency, điều kiện tồn kho,
-        // cập nhật dữ liệu và transaction; ví dụ lược bỏ implementation.
+        // In a real application: check idempotency, inventory conditions,
+        // update data and transaction; example omits implementation.
     }
 }
 ```
 
-**Inbound boundary** không nên chứa toàn bộ logic kinh doanh và persistence. Nó chịu trách nhiệm nhận dữ liệu, validation đầu vào ở ranh giới, mapping thành lời gọi use case và để chính sách error handler quyết định retry/DLT khi gặp lỗi.
+The **inbound boundary** should not contain all business logic and persistence. It is responsible for receiving data, validating input at the boundary, mapping into a use case call, and letting the error handler policy decide retry/DLT on errors.
 
-Ở đây consumer dùng `InventoryReservationRequested` từ API của `messaging` nên có cạnh phụ thuộc tĩnh **`inventory → messaging`**. Hướng này phải được phép nếu `inventory` khai báo `allowedDependencies`. Một message tới từ Kafka không tự chứng minh message đó đáng tin hoặc đúng contract; validation còn phụ thuộc chính sách schema và bảo mật.
+Here the consumer uses `InventoryReservationRequested` from `messaging`'s API, creating a static dependency edge **`inventory → messaging`**. This direction must be permitted if `inventory` declares `allowedDependencies`. A message arriving from Kafka does not by itself prove the message is trustworthy or contract-compliant; validation also depends on schema and security policies.
 
-## 8. Unit test inbound boundary: mapping và đầu vào sai
+## 8. Unit Testing the Inbound Boundary: Mapping and Invalid Input
 
-Đặt test trong `inventory.internal`, dùng Mockito để cô lập nghiệp vụ:
+Place the test in `inventory.internal`, using Mockito to isolate business logic:
 
 ```java
 // src/test/java/com/example/shop/inventory/internal/ReservationMessageConsumerTests.java
@@ -384,17 +384,17 @@ class ReservationMessageConsumerTests {
 }
 ```
 
-Hai test này xác nhận **quyết định tại inbound adapter**. Khi validation thất bại, listener ném lỗi; **Kafka error handler/retry/DLT** xử lý lỗi ấy như thế nào còn tùy cấu hình container và phải được kiểm chứng bằng test riêng.
+These two tests verify **decisions at the inbound adapter**. When validation fails, the listener throws an error; how the **Kafka error handler/retry/DLT** handles that error depends on container configuration and must be verified with dedicated tests.
 
-Không nên kết luận đã kiểm tra tính chính xác của việc giữ hàng vì `ReservationService` đang bị mock. Unit test chỉ xác nhận lời gọi use case và nhánh validation, không có database hay stock concurrency.
+Do not conclude you have tested inventory reservation correctness because `ReservationService` is mocked. Unit tests only verify use case invocation and validation branches, with no database or stock concurrency.
 
-### Vì sao không mock cả message broker trong mọi test?
+### Why Not Mock the Entire Message Broker in Every Test?
 
-Mock là lựa chọn tốt khi kiểm tra **hàm chuyển đổi/điều phối**; nó giúp xác định lỗi sớm và dễ chẩn đoán. Nhưng một consumer unit test **không khởi động `@KafkaListener`** và **không deserialize message**. Cần một test ngoài mức unit để xác nhận adapter thật được broker gọi.
+Mocking is a good choice when testing **transformation/orchestration functions**; it helps catch bugs early and diagnose easily. However, a consumer unit test **does not start `@KafkaListener`** and **does not deserialize messages**. An out-of-unit test is needed to confirm the real adapter is invoked by the broker.
 
-## 9. Contract test ở giữa: schema không phụ thuộc một phía
+## 9. Contract Testing in the Middle: Schemas Independent of One Side
 
-Nếu producer và consumer cùng dùng `InventoryReservationRequested`, một bài round-trip JSON có thể được viết như sau:
+If producer and consumer share `InventoryReservationRequested`, a JSON round-trip test can be written as follows:
 
 ```java
 package com.example.shop.messaging;
@@ -425,46 +425,46 @@ class InventoryReservationContractTests {
 }
 ```
 
-Đây là bước cơ bản để thấy object có thể mã hóa và giải mã với cấu hình test. Tuy nhiên **round-trip bằng cùng mapper có thể che giấu lỗi tương thích**: cả hai phía dùng cùng một cách encode sai vẫn qua test.
+This is a basic step showing the object can be encoded and decoded under test configuration. However, **round-tripping with the same mapper can hide compatibility bugs**: both sides using the same faulty encoding will still pass the test.
 
-Để kiểm tra contract thực chất:
+To test contracts substantively:
 
-- Có **fixture JSON/Avro/Protobuf độc lập** phù hợp hợp đồng đã công bố; test cả đọc fixture cũ và xuất payload hiện tại.
-- Kiểm tra tên trường, kiểu số, format ID, trường bắt buộc, default và giá trị ngoài miền hợp lệ.
-- Bảo đảm schema version và chính sách tiến hóa (thêm trường optional, đổi tên, xóa trường) tương thích với consumer đang chạy.
-- Kiểm tra headers/correlation ID, key, content type và routing khi chúng là một phần hợp đồng.
-- Nếu có schema registry, xác nhận chính sách tương thích với phiên bản triển khai.
-- Không serialize entity JPA hoặc thông tin nhạy cảm chỉ để giảm công chuyển DTO.
+- Maintain **independent JSON/Avro/Protobuf fixtures** matching the published contract; test both reading old fixtures and producing current payloads.
+- Verify field names, numeric types, ID formats, required fields, defaults, and out-of-domain values.
+- Ensure schema versions and evolution policies (adding optional fields, renaming, removing fields) stay compatible with running consumers.
+- Check headers/correlation IDs, keys, content types, and routing when they are part of the contract.
+- If using a schema registry, verify compatibility policies against deployed versions.
+- Do not serialize JPA entities or sensitive information just to save DTO mapping effort.
 
-Một cách nhìn khác: **producer chịu trách nhiệm tạo message tuân thủ contract**, còn **consumer chịu trách nhiệm chấp nhận contract mà nó cam kết hỗ trợ**. Cả hai test phải kiểm tra cùng một quy ước được quản lý, không chỉ đúng với class Java hiện tại.
+Another perspective: **the producer is responsible for producing contract-compliant messages**, while **the consumer is responsible for accepting contracts it commits to support**. Both test suites must check the same managed specification, not just match the current Java class.
 
-## 10. Mức broker: cần chứng minh gì ở mỗi boundary?
+## 10. Broker Level: What Must Be Proven at Each Boundary?
 
-Khi tích hợp Kafka hoặc RabbitMQ thật (ví dụ thông qua Testcontainers), nên tách hai bài kiểm thử, thay vì chỉ có một kịch bản “mọi thứ chạy qua lại”.
+When integrating real Kafka or RabbitMQ (e.g., via Testcontainers), separate two tests instead of having only one “everything flows end-to-end” scenario.
 
-| Bài test | Điểm kích hoạt | Quan sát | Điều được chứng minh |
+| Test | Trigger Point | Observation | What Is Proven |
 | --- | --- | --- | --- |
-| **Producer → broker** | Gọi hành vi/domain event thật | Một test consumer/group độc lập đọc bản ghi từ topic | Spring wiring, mapping, serialization, topic/key và broker accept |
-| **Broker → consumer** | Test producer gửi fixture message trực tiếp vào broker | Consumer listener gọi use case hoặc tạo trạng thái nghiệp vụ | Subscription, deserialization, listener wiring và inbound mapping |
-| **End-to-end** | Gọi nghiệp vụ nguồn | Database/business outcome cuối | Luồng kết nối nhiều boundary, nhưng lỗi có thể khó khoanh vùng |
-| **Contract** | Fixture/schema | Payload encode/decode | Tương thích hợp đồng độc lập với network |
+| **Producer → broker** | Invoke real behavior/domain event | An independent test consumer/group reads the record from the topic | Spring wiring, mapping, serialization, topic/key, and broker acceptance |
+| **Broker → consumer** | Test producer sends fixture message directly to broker | Consumer listener calls use case or creates business state | Subscription, deserialization, listener wiring, and inbound mapping |
+| **End-to-end** | Invoke source business logic | Final database/business outcome | Flow connecting multiple boundaries, though failures can be harder to isolate |
+| **Contract** | Fixture/schema | Payload encode/decode | Contract compatibility independent of network |
 
 ```mermaid
 flowchart TD
-    A["Producer boundary test"] --> P["Gọi nghiệp vụ phát event"]
-    P --> K1[("Broker thật")]
-    K1 --> PROBE["Test consumer độc lập đọc record"]
-    B["Consumer boundary test"] --> SEND["Test producer đưa fixture vào broker"]
-    SEND --> K2[("Broker thật")]
-    K2 --> LISTENER["Ứng dụng consumer xử lý"]
-    LISTENER --> EFFECT["Quan sát use case / DB"]
+    A["Producer boundary test"] --> P["Invoke behavior emitting event"]
+    P --> K1[("Real broker")]
+    K1 --> PROBE["Independent test consumer reads record"]
+    B["Consumer boundary test"] --> SEND["Test producer sends fixture to broker"]
+    SEND --> K2[("Real broker")]
+    K2 --> LISTENER["Consumer app processes"]
+    LISTENER --> EFFECT["Observe use case / DB"]
 ```
 
-Ở mức broker, cần kiểm tra **topic/queue đã có**, consumer sẵn sàng, group không tranh nhau record, serializer khớp, và điều kiện chờ rõ ràng. `Thread.sleep(100)` là cách chờ không đáng tin trong CI.
+At the broker level, verify **the topic/queue exists**, the consumer is ready, groups do not compete for records, serializers match, and wait conditions are explicit. `Thread.sleep(100)` is an unreliable way to wait in CI.
 
-## 11. Ví dụ integration test cho inbound adapter với Kafka Testcontainers
+## 11. Integration Test Example for the Inbound Adapter with Kafka Testcontainers
 
-Ví dụ dưới đây khởi động Kafka thật, gửi **fixture message** trực tiếp đến topic rồi kiểm tra listener nhận và gọi use case. Cố ý mock `ReservationService` để test tập trung vào inbound boundary, không kiểm thử database.
+The example below boots real Kafka, sends a **fixture message** directly to the topic, and verifies that the listener receives it and calls the use case. `ReservationService` is intentionally mocked so the test focuses on the inbound boundary without testing the database.
 
 ```java
 // src/test/java/com/example/shop/inventory/internal/ReservationConsumerKafkaIT.java
@@ -539,31 +539,31 @@ class ReservationConsumerKafkaIT {
 }
 ```
 
-**Điều kiện cấu hình:** cần Spring Kafka producer/consumer với serializer/deserializer thích hợp (ví dụ JSON), JUnit Jupiter, Testcontainers Kafka/JUnit, Spring Test hỗ trợ `@MockitoBean` và Docker engine khả dụng. Class `TopicConfig` ở trên tạo topic cho ví dụ, nhưng cấu hình thực tế phải bảo đảm broker/listener không chạy trước khi topic sẵn sàng. Test dùng image và API phù hợp với một số phiên bản Testcontainers hiện đại; đồng bộ dependency và phiên bản image theo BOM/dự án.
+**Configuration prerequisites:** requires Spring Kafka producer/consumer with appropriate serializer/deserializer (e.g., JSON), JUnit Jupiter, Testcontainers Kafka/JUnit, Spring Test supporting `@MockitoBean`, and an available Docker engine. The `TopicConfig` class above creates the topic for the example, though real configurations must ensure the broker/listener does not start before the topic is ready. The test uses images and APIs compatible with modern Testcontainers versions; align dependencies and image versions with your project's BOM.
 
-Có thể sử dụng `spring.kafka.consumer.properties.spring.json.value.default.type` hoặc cấu hình `JsonDeserializer` khác để consumer biết kiểu `InventoryReservationRequested`, đồng thời thiết lập trusted packages theo phạm vi cần thiết. Test này **không tự cung cấp** mọi cấu hình JSON cần thiết.
+You can use `spring.kafka.consumer.properties.spring.json.value.default.type` or another `JsonDeserializer` setting so the consumer knows the `InventoryReservationRequested` type, while configuring trusted packages to the required scope. This test **does not automatically supply** all necessary JSON configuration.
 
-**Phạm vi xác nhận:** broker nhận được message, Spring Kafka consumer deserialize và gọi listener, listener chuyển tham số đúng vào `ReservationService`. Vì service là mock, **không** khẳng định tồn kho được lưu/commit hay xử lý trùng an toàn.
+**Verification scope:** the broker receives the message, the Spring Kafka consumer deserializes and calls the listener, and the listener passes the right parameters to `ReservationService`. Because the service is mocked, it **does not** confirm that inventory is persisted/committed or that duplicates are safely handled.
 
-### Đặt tên test và công cụ build
+### Test Naming and Build Tools
 
-Tên `*IT` thường được dùng cho integration test và có thể **không được Maven Surefire khám phá theo mẫu mặc định**. Nếu đặt tên như ví dụ, cần cấu hình Failsafe hoặc test runner tương ứng để bảo đảm CI thực sự chạy. Một lựa chọn khác là đặt tên `ReservationConsumerKafkaTests` và chạy trong tác vụ test được cấu hình phù hợp. Đừng lấy chữ “mvn verify” làm bằng chứng test đã chạy khi Failsafe chưa được khai báo.
+The `*IT` suffix is commonly used for integration tests and may **not be discovered by Maven Surefire by default**. If named as in the example, configure Failsafe or the corresponding test runner to ensure CI actually executes it. Another option is naming it `ReservationConsumerKafkaTests` and running it in a properly configured test task. Never treat “mvn verify” as proof the test ran if Failsafe has not been declared.
 
-## 12. Ví dụ integration test cho outbound adapter: quan sát broker từ phía ngoài
+## 12. Integration Test Example for the Outbound Adapter: Observing the Broker from Outside
 
-Muốn kiểm chứng producer boundary, bài test **không nên tự gọi `KafkaTemplate.send(...)`**, vì việc đó bỏ qua adapter cần thử. Thay vào đó:
+To verify the producer boundary, the test **should not call `KafkaTemplate.send(...)` itself**, because doing so bypasses the adapter under test. Instead:
 
-1. Khởi động `ReservationEventProducer` và Kafka test broker.
-2. Tạo một **consumer chỉ dùng cho test**, thuộc **group riêng** với consumer nghiệp vụ.
-3. Chờ consumer được assign partition hoặc cấu hình offset phù hợp.
-4. Publish `OrderConfirmed` vào Spring context qua stimulus thật; tốt nhất gọi hành vi `ordering` đã xác nhận đơn.
-5. Test consumer `poll(...)` record từ topic `inventory.reservations.v1`.
-6. Kiểm tra key `orderId`, `eventId`, `sku`, `quantity` và headers/serialization.
+1. Start `ReservationEventProducer` and a Kafka test broker.
+2. Create a **test-only consumer** belonging to a **separate group** from the business consumer.
+3. Wait for the consumer to be assigned partitions or configure offsets appropriately.
+4. Publish `OrderConfirmed` into the Spring context via a real stimulus; ideally invoke `ordering` behavior that confirms an order.
+5. Have the test consumer `poll(...)` the record from the `inventory.reservations.v1` topic.
+6. Verify the `orderId` key, `eventId`, `sku`, `quantity`, and headers/serialization.
 
-Ví dụ pseudocode Java để diễn tả điểm quan sát:
+Java pseudocode example illustrating the observation point:
 
 ```java
-// Pseudocode: pollConsumer là helper test đã subscribe và sẵn sàng.
+// Pseudocode: pollConsumer is a test helper already subscribed and ready.
 UUID eventId = UUID.randomUUID();
 UUID orderId = UUID.randomUUID();
 
@@ -581,73 +581,73 @@ assertThat(record.value().sku()).isEqualTo("SKU-01");
 assertThat(record.value().quantity()).isEqualTo(3);
 ```
 
-Đây là **pseudocode minh họa**, không phải một phương thức `pollUntil` có sẵn trong API Kafka. Cần viết helper bằng `KafkaConsumer.poll(Duration)` hoặc sử dụng tiện ích test hỗ trợ chờ/đọc record, với timeout, điều kiện match và cấu hình partition assignment phù hợp.
+This is **illustrative pseudocode**, not a built-in `pollUntil` method in the Kafka API. Write a helper using `KafkaConsumer.poll(Duration)` or use a test utility supporting record waiting/reading, with appropriate timeouts, match predicates, and partition assignment handling.
 
-Điểm mạnh: test quan sát **bản ghi đi qua broker** từ bên ngoài producer, nên có thể phát hiện sai topic, key, serializer và configuration. Điểm giới hạn: nó chưa chứng minh consumer nghiệp vụ đã xử lý bản ghi hoặc database cập nhật đúng.
+Strength: the test observes **the record traversing the broker** from outside the producer, so it can catch wrong topics, keys, serializers, and configurations. Limitation: it does not yet prove the business consumer processed the record or updated the database properly.
 
-**Không dùng cùng consumer group của service production cho test observer**, vì Kafka phân chia partition giữa các member cùng group. Test observer có thể vô tình lấy record của consumer nghiệp vụ và gây test flaky.
+**Do not share the production service's consumer group for the observer test**, because Kafka splits partitions among members of the same group. The observer test might accidentally steal records from the business consumer and cause flaky tests.
 
-## 13. Ai chịu trách nhiệm với ACK, lỗi và retry?
+## 13. Who Is Responsible for ACKs, Errors, and Retries?
 
-Producer/consumer boundary cần có **hợp đồng lỗi**, không chỉ hợp đồng dữ liệu.
+Producer/consumer boundaries need an **error contract**, not just a data contract.
 
-**Ở producer:**
+**On the producer:**
 
-- `KafkaTemplate.send(...)` hoàn tất bằng kết quả hoặc lỗi bất đồng bộ; method Java gọi nó xong chưa phải broker đã nhận.
-- Phải quyết định lỗi gửi được báo, retry, lưu publication hay chuyển sang kênh recovery như thế nào.
-- Với event xuất phát trong DB transaction, cần chính sách nhất quán giữa commit nghiệp vụ và externalization.
+- `KafkaTemplate.send(...)` completes with an asynchronous result or error; the Java method returning does not mean the broker received it.
+- You must decide how send failures are reported, retried, recorded as publications, or routed to recovery channels.
+- For events originating inside a DB transaction, a consistency policy between business commits and externalization is required.
 
-**Ở consumer:**
+**On the consumer:**
 
-- Khi listener ném lỗi, container/error handler quyết định retry, seek, recover, gửi DLT và acknowledgement theo cấu hình.
-- Một message không thể deserialize thường lỗi **trước khi** method `@KafkaListener` được gọi.
-- Khi use case thất bại một phần, cần xác định có được commit offset/ack hay không.
-- Một record có thể được giao lại; idempotency là trách nhiệm nghiệp vụ quan trọng.
+- When a listener throws an error, the container/error handler decides retries, seeks, recovery, DLT forwarding, and acknowledgments per configuration.
+- An undeserializable message usually fails **before** the `@KafkaListener` method is invoked.
+- When a use case partially fails, define whether offsets/acks should be committed.
+- A record may be redelivered; idempotency is a critical business responsibility.
 
-| Điểm lỗi | Test nhỏ | Test tích hợp |
+| Failure Point | Small Test | Integration Test |
 | --- | --- | --- |
-| Mapping producer sai | Unit test `ReservationEventProducer` | Test record thực trên broker |
-| Serializer lỗi | Contract test fixture | Producer/consumer broker integration |
-| Broker không sẵn sàng | Test xử lý send-future failure | Fault test/recovery |
-| Message không hợp lệ | Unit test `ReservationMessageConsumer` | Error handler / DLT integration |
-| Use case lỗi tạm thời | Unit test service/error policy | Retry/backoff và ack behavior |
-| Duplicate message | Unit test idempotency rules | DB + broker test bảo đảm tác động một lần |
+| Wrong producer mapping | `ReservationEventProducer` unit test | Test real record on broker |
+| Serializer bug | Contract test fixture | Producer/consumer broker integration |
+| Broker unavailable | Test send-future failure handling | Fault/recovery test |
+| Invalid message | `ReservationMessageConsumer` unit test | Error handler / DLT integration |
+| Transient use case error | Service/error policy unit test | Retry/backoff and ack behavior |
+| Duplicate message | Idempotency rule unit test | DB + broker test guaranteeing single effect |
 
-**Không suy ra exactly-once end-to-end** từ việc Kafka gửi thành công hoặc từ một unit test `verify(..., times(1))`. Consumer thực tế phải có cơ chế chống trùng khi nghiệp vụ yêu cầu.
+**Do not infer end-to-end exactly-once** from a successful Kafka send or a unit test `verify(..., times(1))`. Real consumers must implement deduplication when required by business rules.
 
-## 14. Ranh giới transaction và trường hợp gửi trước commit
+## 14. Transaction Boundaries and Publishing Before Commit
 
-Giả sử `ordering` lưu đơn trong một transaction rồi phát `OrderConfirmed`. Nếu adapter dùng `@EventListener` đồng bộ và gửi Kafka ngay, có thể xảy ra:
+Suppose `ordering` saves an order inside a transaction and publishes `OrderConfirmed`. If the adapter uses a synchronous `@EventListener` and immediately sends to Kafka, the following can happen:
 
 ```mermaid
 sequenceDiagram
     participant DB as Database
     participant App as Ordering transaction
     participant Broker as Kafka
-    App->>DB: Lưu đơn (chưa commit)
+    App->>DB: Save order (uncommitted)
     App->>Broker: Publish InventoryReservationRequested
-    Broker-->>App: Đã nhận message
+    Broker-->>App: Message acknowledged
     App->>DB: Rollback transaction
-    Note over DB,Broker: Broker có message dù đơn không commit
+    Note over DB,Broker: Broker has message even though order never committed
 ```
 
-Có thể dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` để chỉ kích hoạt gửi sau commit của transaction liên quan. Nhưng điều đó **không bảo đảm atomicity giữa DB và broker**: process vẫn có thể crash sau DB commit, trước khi message gửi thành công.
+You can use `@TransactionalEventListener(phase = AFTER_COMMIT)` to trigger sending only after the relevant transaction commits. However, that **does not guarantee atomicity between DB and broker**: the process can still crash after DB commit and before the message finishes sending.
 
-Tùy yêu cầu về độ tin cậy, cân nhắc transactional outbox, cơ chế event publication registry và externalization của Spring Modulith theo phiên bản/cấu hình đang dùng, hoặc các cách phục hồi khác. Đây là những **lựa chọn thiết kế**, không phải bảo đảm có sẵn chỉ nhờ annotation.
+Depending on reliability requirements, consider a transactional outbox, Spring Modulith's event publication registry and externalization according to your version/configuration, or other recovery approaches. These are **design choices**, not built-in guarantees provided by an annotation alone.
 
-Những ca phải test theo boundary:
+Cases to test across the boundary:
 
-1. **Commit thành công:** outbound publication cuối cùng có mặt ở broker.
-2. **Rollback:** không externalize event trái nghĩa nghiệp vụ, nếu đó là chính sách.
-3. **Broker lỗi sau commit:** có dấu vết lỗi và phục hồi theo cơ chế chọn.
-4. **Consumer redelivery:** không tạo hai reservation cho cùng `eventId` nếu nghiệp vụ yêu cầu idempotency.
-5. **Database consumer lỗi:** chính sách retry/ack không đánh dấu hoàn tất sai.
+1. **Successful commit:** outbound publication eventually appears on the broker.
+2. **Rollback:** do not externalize events contradicting business state, if that is policy.
+3. **Broker error after commit:** error trace exists and recovery proceeds per the chosen mechanism.
+4. **Consumer redelivery:** do not create two reservations for the same `eventId` if business rules require idempotency.
+5. **Consumer database error:** retry/ack policy does not falsely mark completion.
 
-`@ApplicationModuleTest` có thể giúp kiểm tra event nội bộ, nhưng các ca DB + broker + crash/recovery cần bài integration/fault test với điều kiện phù hợp.
+`@ApplicationModuleTest` can help verify internal events, while DB + broker + crash/recovery cases require integration/fault tests under appropriate conditions.
 
-## 15. Idempotency và thử nghiệm duplicate tại consumer boundary
+## 15. Idempotency and Duplicate Testing at the Consumer Boundary
 
-Một chiến lược phổ biến là lưu dấu vết **`eventId` đã xử lý** cùng với tác động nghiệp vụ trong transaction. Với ví dụ giữ tồn kho:
+A common strategy is storing a record of **processed `eventId`s** alongside the business effect in a transaction. For the inventory reservation example:
 
 ```text
 BEGIN TRANSACTION
@@ -656,21 +656,21 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Đây là **mô hình ý tưởng**, không phải SQL áp dụng nguyên xi cho mọi database. Cần xử lý va chạm unique constraint, cạnh tranh giữa nhiều consumer instance và quy tắc rollback sao cho không đánh dấu event “đã xử lý” khi tác động nghiệp vụ thất bại.
+This is a **conceptual model**, not verbatim SQL for every database. Handle unique constraint collisions, contention across multiple consumer instances, and rollback rules so an event is never marked “processed” when the business effect fails.
 
-Một bài test duplicate đáng tin phải:
+A reliable duplicate test must:
 
-- Gửi cùng một message với **cùng `eventId`** hai lần qua consumer path.
-- Chạy implementation `ReservationService` thật và database phù hợp, **không mock service**.
-- Chờ hai lần giao/đường xử lý hoàn tất theo cơ chế có thể quan sát được.
-- Khẳng định **chỉ một reservation/tác động hữu hiệu** được ghi nhận.
-- Kiểm tra không có lỗi dữ liệu hoặc mất khả năng xử lý message kế tiếp.
+- Send the same message with the **same `eventId`** twice through the consumer path.
+- Run the real `ReservationService` implementation and a suitable database, **without mocking the service**.
+- Wait for both deliveries/processing paths to finish via an observable mechanism.
+- Assert that **only one reservation / effective change** is recorded.
+- Verify there is no data corruption or loss of ability to process subsequent messages.
 
-Nếu chỉ kiểm tra `verify(service, times(2)).reserve(...)` trong integration test sử dụng mock, bạn mới biết listener đã nhận hai lần, **không chứng minh đã chống trùng**.
+If an integration test using a mock only checks `verify(service, times(2)).reserve(...)`, you only know the listener received it twice, **not that deduplication worked**.
 
-## 16. Ranh giới message và ranh giới application module không trùng nhau hoàn toàn
+## 16. Message Boundaries and Application Module Boundaries Do Not Completely Overlap
 
-Ở ví dụ hiện tại, các cạnh kiểu Java gồm:
+In the current example, Java type edges include:
 
 ```mermaid
 flowchart LR
@@ -680,13 +680,13 @@ flowchart LR
     K --> I
 ```
 
-Theo cách nhận diện module mặc định:
+Under the default module detection strategy:
 
-- `messaging → ordering` vì adapter producer tham chiếu `OrderConfirmed`.
-- `inventory → messaging` vì consumer tham chiếu `InventoryReservationRequested`.
-- **Đường qua Kafka** không tự là cạnh dependency Java trực tiếp `ordering → inventory`.
+- `messaging → ordering` because the producer adapter references `OrderConfirmed`.
+- `inventory → messaging` because the consumer references `InventoryReservationRequested`.
+- **The Kafka path** does not itself create a direct Java dependency edge `ordering → inventory`.
 
-JUnit test kiến trúc:
+JUnit architecture test:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -704,34 +704,34 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` phát hiện các vi phạm tĩnh nhận diện được: vòng module, truy cập API chưa xuất bản và phụ thuộc ngoài `allowedDependencies`. Nó **không chứng minh** broker nhận record, consumer group chạy hoặc idempotency đúng.
+`ApplicationModules.verify()` detects static violations it can identify: module cycles, unexposed API access, and dependencies outside `allowedDependencies`. It **does not prove** the broker receives records, consumer groups run, or idempotency works.
 
-Có thể dùng `@ApplicationModuleTest` và `Scenario` để kích hoạt **domain event** rồi xác nhận adapter listener được gọi ở phạm vi một module. Còn việc Kafka đã nhận và consumer đã xử lý message cần test broker/integration như các mục trên.
+You can use `@ApplicationModuleTest` and `Scenario` to trigger **domain events** and verify that the adapter listener is called within a single module's scope. Verifying that Kafka received the message and the consumer processed it requires broker/integration tests as covered above.
 
-**Đừng đưa Kafka listener/repository nội bộ lên package gốc chỉ để test được.** Test có thể nằm cùng package nội bộ (unit) hoặc kiểm tra thông qua **message contract / tác động công khai** (module/integration).
+**Do not promote internal Kafka listeners or repositories to the root package just to test them.** Tests can live in the same internal package (unit) or verify through **message contracts / public effects** (module/integration).
 
-## 17. Ma trận chọn test theo loại thay đổi
+## 17. Test Selection Matrix by Change Type
 
-| Thay đổi | Producer boundary | Consumer boundary | Contract/broker | Kiến trúc |
+| Change | Producer Boundary | Consumer Boundary | Contract/Broker | Architecture |
 | --- | --- | --- | --- | --- |
-| Đổi topic hoặc key | Unit producer và broker producer test | Test subscription nếu cần | Kiểm tra topic/key thực | `verify()` không tự biết tên topic đúng |
-| Thêm field message | Mapping producer | Parse/validate consumer | Fixture/schema compatibility | Kiểm tra kiểu/quan hệ module nếu có |
-| Đổi validation quantity | Unit producer nếu có rule | Unit negative cases | Invalid-message/DLT test nếu cần | Không thay thế test nghiệp vụ |
-| Đổi cơ chế retry | Producer failure policy | Consumer error handler | Fault/broker test | Không bảo đảm retry |
-| Thêm idempotency | Gửi lại cùng `eventId` | Domain state test | DB + broker duplicate test | Không đánh giá duplicate runtime |
-| Tách package hoặc module | Test adapter không đổi hành vi | Test listener | Regression tests | `ApplicationModules.verify()` rất quan trọng |
-| Chuyển từ `@EventListener` sang sau commit | Test stimulus/commit | Không nhất thiết đổi | Transaction + broker test | Luật phụ thuộc vẫn cần |
+| Change topic or key | Producer unit & broker producer test | Subscription test if needed | Verify real topic/key | `verify()` does not know valid topic names |
+| Add message field | Producer mapping | Consumer parsing/validation | Fixture/schema compatibility | Check module types/relations if affected |
+| Change quantity validation | Producer unit if rules exist | Negative unit cases | Invalid-message/DLT test if needed | Does not replace business tests |
+| Change retry mechanism | Producer failure policy | Consumer error handler | Fault/broker test | Does not guarantee retries |
+| Add idempotency | Resend same `eventId` | Domain state test | DB + broker duplicate test | Does not evaluate runtime duplicates |
+| Split package or module | Test adapter behavior unchanged | Test listener | Regression tests | `ApplicationModules.verify()` is crucial |
+| Switch `@EventListener` to after-commit | Stimulus/commit test | Not necessarily changed | Transaction + broker test | Dependency rules still needed |
 
-Ma trận giúp tránh hai cực đoan: dùng Kafka thật cho mọi assertion nhỏ hoặc chỉ dùng mock trong khi luồng sống dựa hoàn toàn vào serialization và consumer group.
+This matrix avoids two extremes: running real Kafka for every minor assertion, or relying solely on mocks when live flows depend completely on serialization and consumer groups.
 
-## 18. Đưa boundary tests vào quality gate CI
+## 18. Putting Boundary Tests into CI Quality Gates
 
-Một quy trình CI hữu ích có thể tách nhanh/chậm:
+A practical CI pipeline can separate fast and slow tests:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["Architecture: ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
+    ARCH -->|"Fail"| BLOCK["Required check red"]
     ARCH -->|"Pass"| FAST["Producer + consumer unit tests"]
     FAST -->|"Fail"| BLOCK
     FAST -->|"Pass"| CONTRACT["Wire contract tests"]
@@ -740,107 +740,107 @@ flowchart TD
     BROKER -->|"Fail"| BLOCK
     BROKER -->|"Pass"| DOMAIN["DB, retry, duplicate, transaction tests"]
     DOMAIN -->|"Fail"| BLOCK
-    DOMAIN -->|"Pass"| READY["Các required checks đạt"]
+    DOMAIN -->|"Pass"| READY["Required checks passed"]
 ```
 
-Lệnh chạy phụ thuộc project; ví dụ:
+Execution commands depend on the project; for example:
 
 ```bash
-# Maven unit và module tests
+# Maven unit and module tests
 ./mvnw test
 
-# Gradle unit và module tests
+# Gradle unit and module tests
 ./gradlew test
 
-# Nếu dự án đã cấu hình lifecycle verification tích hợp:
+# If the project configures an integration verification lifecycle:
 ./mvnw verify
 ./gradlew check
 ```
 
-**Không mặc định** mọi lớp có hậu tố `*IT` được chạy bởi `mvn test`, hoặc mọi integration test tự thuộc `gradlew check`. Cần cấu hình Maven Failsafe/Gradle integrationTest task hay test runner tương đương và kiểm tra report thực tế.
+**Do not assume** every class suffixed `*IT` runs during `mvn test`, or every integration test automatically belongs to `gradlew check`. Configure Maven Failsafe / Gradle `integrationTest` tasks or an equivalent runner and inspect actual reports.
 
-Đối với broker test, runner cần Docker/Testcontainers hoặc broker test được quản lý; dùng topic/group riêng và chờ theo điều kiện. Không để `@Disabled`, `-DskipTests`, `-x test` hay `continue-on-error: true` vô hiệu hóa những quality gate quan trọng.
+For broker tests, runners need Docker/Testcontainers or a managed test broker; use isolated topics/groups and conditional waiting. Never let `@Disabled`, `-DskipTests`, `-x test`, or `continue-on-error: true` neutralize critical quality gates.
 
-Cấu hình branch protection/ruleset để các job bắt buộc **thực sự chặn merge khi thất bại**. Việc có workflow mà không yêu cầu check đạt chưa ngăn hồi quy.
+Configure branch protection/rulesets so mandatory jobs **actually block merges on failure**. Having a workflow without requiring checks to pass does not prevent regressions.
 
-## 19. Checklist chẩn đoán theo từng nửa luồng
+## 19. Diagnostic Checklist by Half-Flow
 
-Khi sự kiện không dẫn đến reservation, chia vấn đề thành hai nửa trước khi xem end-to-end:
+When an event fails to result in a reservation, split the problem into two halves before inspecting end-to-end:
 
-### Producer → broker
+### Producer → Broker
 
-- `OrderConfirmed` có được phát từ **hành vi nghiệp vụ thật** không?
-- Adapter có là Spring bean và nhận event đúng timing/transaction không?
-- Mapping có giữ nguyên `eventId`, `orderId`, `sku`, `quantity` không?
-- Có gửi đúng topic/key và message type/headers không?
-- Serializer có lỗi, send future có thất bại hoặc broker chưa sẵn sàng không?
-- Test observer có dùng group riêng và đã subscribe/assign trước khi poll không?
+- Was `OrderConfirmed` published from **real business behavior**?
+- Is the adapter a Spring bean and receiving the event at the right timing/transaction?
+- Does mapping preserve `eventId`, `orderId`, `sku`, and `quantity`?
+- Is it sending to the right topic/key and message type/headers?
+- Did the serializer fail, the send future fail, or the broker become unavailable?
+- Does the observer test use a dedicated group and finish subscribing/assigning before polling?
 
-### Broker → consumer
+### Broker → Consumer
 
-- Topic/queue có tồn tại, consumer subscribe đúng và được assign partition không?
-- Consumer group có đang cạnh tranh record với một test khác không?
-- Deserializer/schema/trusted package có khớp với message không?
-- `@KafkaListener` có được Spring tạo và đăng ký không?
-- Validation có loại message; error handler có retry/DLT không?
-- Use case có được gọi đúng tham số và transaction có commit không?
-- Có redelivery, duplicate, idempotency hoặc race condition khi nhiều consumer không?
+- Does the topic/queue exist, and did the consumer subscribe properly and get partition assignments?
+- Is the consumer group competing for records with another test?
+- Do the deserializer/schema/trusted packages match the message?
+- Is `@KafkaListener` created and registered by Spring?
+- Did validation reject the message; did the error handler trigger retry/DLT?
+- Was the use case invoked with the right parameters and did the transaction commit?
+- Is there redelivery, duplication, idempotency failure, or a race condition across multiple consumers?
 
-### Khi nào cần quay lại toàn luồng?
+### When to Return to the Full Flow?
 
-Khi hai boundary test độc lập đều đạt nhưng end-to-end vẫn lỗi, kiểm tra **kết nối giữa các hợp đồng**, transaction, race giữa các tiến trình, config môi trường và quy trình khởi tạo topic/consumer. Test riêng từng nửa giúp thu hẹp nguyên nhân, nhưng **không tự bảo đảm các nửa ghép lại luôn đúng**.
+When both independent boundary tests pass yet end-to-end still fails, check **alignment between contracts**, transactions, cross-process races, environment config, and topic/consumer initialization order. Testing each half narrows down root causes, but **does not automatically guarantee the halves fit together cleanly**.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Một test Mockito thấy `KafkaTemplate.send(...)` được gọi đúng. Đã chứng minh Kafka broker nhận record chưa?
+**Question 1.** A Mockito test sees `KafkaTemplate.send(...)` called properly. Has it proven the Kafka broker received the record?
 
-**Đáp án:** Chưa. Đây là outbound adapter unit test. Cần broker integration test với consumer observer độc lập để xác nhận record thực qua network và serializer.
+**Answer:** No. That is an outbound adapter unit test. A broker integration test with an independent observer consumer is needed to verify the real record across the network and serializer.
 
-**Câu 2.** Một consumer unit test gọi trực tiếp `ReservationMessageConsumer.on(...)` và xác nhận `ReservationService.reserve(...)`. Đã kiểm tra `@KafkaListener` chưa?
+**Question 2.** A consumer unit test calls `ReservationMessageConsumer.on(...)` directly and verifies `ReservationService.reserve(...)`. Has `@KafkaListener` been tested?
 
-**Đáp án:** Chưa. Nó mới kiểm tra mapping/validation của method. Cần broker integration test để thấy listener container subscribe, deserialize và dispatch.
+**Answer:** No. It only tests method mapping/validation. A broker integration test is needed to verify listener container subscription, deserialization, and dispatch.
 
-**Câu 3.** Producer và consumer dùng cùng class record Java nên JSON round-trip thành công. Đã đủ cho schema compatibility với một consumer version cũ chưa?
+**Question 3.** Producer and consumer share the same Java record class, so JSON round-tripping succeeds. Is that enough for schema compatibility with an older consumer version?
 
-**Đáp án:** Chưa. Cần fixture/schema độc lập và kiểm tra khả năng tương thích các phiên bản đang hỗ trợ, không chỉ round-trip hiện tại.
+**Answer:** No. Independent fixtures/schemas and compatibility checks across supported versions are required, not just a current round-trip.
 
-**Câu 4.** Test Kafka nhận message rồi `verify(mockService).reserve(...)`. Có chứng minh giữ hàng đã commit trong database không?
+**Question 4.** A Kafka test receives a message and runs `verify(mockService).reserve(...)`. Does it prove the inventory reservation committed in the database?
 
-**Đáp án:** Không. Mock use case giúp cô lập inbound boundary, không kiểm tra persistence; cần database integration test với service thật.
+**Answer:** No. Mocking the use case isolates the inbound boundary without testing persistence; a database integration test with the real service is needed.
 
-**Câu 5.** Một message có `eventId` bị redeliver, hệ thống tạo hai reservation. Cần sửa và test ở đâu?
+**Question 5.** A message with a given `eventId` is redelivered, and the system creates two reservations. Where should you fix and test this?
 
-**Đáp án:** Cần thiết kế idempotency bền vững tại use case/database và kiểm tra duplicate bằng test consumer + database, tốt hơn nữa qua broker integration.
+**Answer:** Design durable idempotency at the use case/database level and test duplicates using the consumer + database, ideally through broker integration as well.
 
-**Câu 6.** Adapter publish Kafka từ `@EventListener` trước khi transaction tạo đơn commit. Rủi ro?
+**Question 6.** An adapter publishes to Kafka from `@EventListener` before the order-creation transaction commits. What is the risk?
 
-**Đáp án:** Message có thể đi ra dù transaction rollback. Chuyển xử lý sau commit giảm rủi ro ấy nhưng không tự giải quyết crash giữa DB và broker; cân nhắc outbox/publication registry và fault tests.
+**Answer:** A message can escape even if the transaction rolls back. Moving execution to after-commit reduces that risk, yet does not by itself solve crashes between DB and broker; consider an outbox/publication registry and fault tests.
 
-**Câu 7.** Test outbound dùng cùng Kafka consumer group với ứng dụng nghiệp vụ. Vì sao có thể flaky?
+**Question 7.** An outbound test uses the same Kafka consumer group as the business application. Why can it be flaky?
 
-**Đáp án:** Các member trong cùng group có thể chia partition; record rơi vào một consumer khác thay vì test observer. Dùng group riêng và kiểm soát partition assignment.
+**Answer:** Members of the same group split partitions; records can go to another consumer instead of the test observer. Use a dedicated group and control partition assignment.
 
-**Câu 8.** `ApplicationModules.verify()` đạt. Có thể bỏ test producer và consumer boundary không?
+**Question 8.** `ApplicationModules.verify()` passes. Can you skip producer and consumer boundary tests?
 
-**Đáp án:** Không. `verify()` kiểm chứng dependency tĩnh, không test serializer, routing, listener registration, retry hoặc business effects.
+**Answer:** No. `verify()` checks static dependencies; it does not test serializers, routing, listener registration, retries, or business effects.
 
-**Câu 9.** Bài `ReservationConsumerKafkaIT` có được `mvn test` chạy mặc định không?
+**Question 9.** Does `ReservationConsumerKafkaIT` run during `mvn test` by default?
 
-**Đáp án:** Không được giả định. Tên `*IT` thường được tách sang Maven Failsafe; cần kiểm tra cấu hình test runner, báo cáo và CI.
+**Answer:** Never assume so. `*IT` names are commonly separated into Maven Failsafe; inspect test runner configuration, reports, and CI.
 
-## 21. Tổng kết và checklist trước khi merge
+## 21. Summary and Pre-Merge Checklist
 
-Một bộ test **theo boundary** đáng tin nên có:
+A reliable **boundary-based** test suite should include:
 
-- **Producer unit test:** xác minh mapping, topic, key, headers và lỗi send theo chính sách.
-- **Producer Spring/module test:** xác nhận domain event thật kích hoạt adapter và không externalize trùng.
-- **Wire contract test:** fixture/schema độc lập bảo vệ tương thích giữa các phiên bản.
-- **Producer broker integration:** dùng test consumer riêng quan sát record thực.
-- **Consumer unit test:** validation, mapping và nhánh lỗi trước khi gọi use case.
-- **Consumer broker integration:** xác nhận subscription, deserialization, listener dispatch và correlation.
-- **Domain/database integration:** xác nhận reservation, transaction, duplicate/idempotency và concurrency.
-- **Fault tests:** retry, DLT, broker unavailable và transaction edge cases khi cần.
-- **Architecture test:** `ApplicationModules.verify()` bảo vệ API module, `allowedDependencies` và chu kỳ tĩnh.
-- **CI required checks:** tất cả nhóm test quan trọng thực sự chạy và làm pipeline thất bại khi có lỗi.
+- **Producer unit test:** verifies mapping, topic, key, headers, and send failure handling per policy.
+- **Producer Spring/module test:** verifies real domain events trigger the adapter without duplicate externalization.
+- **Wire contract test:** independent fixtures/schemas protecting cross-version compatibility.
+- **Producer broker integration:** uses a dedicated test consumer observing real records.
+- **Consumer unit test:** validation, mapping, and error branches before invoking the use case.
+- **Consumer broker integration:** verifies subscription, deserialization, listener dispatch, and correlation.
+- **Domain/database integration:** verifies reservations, transactions, duplicate/idempotency handling, and concurrency.
+- **Fault tests:** retries, DLT, broker unavailable, and transaction edge cases as needed.
+- **Architecture test:** `ApplicationModules.verify()` protects module APIs, `allowedDependencies`, and static cycles.
+- **CI required checks:** all critical test groups actually execute and fail the pipeline on errors.
 
-**Ghi nhớ:** Test producer và consumer theo boundary là **tách điểm phát, hợp đồng truyền tải và điểm nhận để mỗi bài test có trách nhiệm quan sát rõ ràng**. Outbound unit test không thay broker test; inbound mock test không thay persistence; kiểm chứng tĩnh không thay messaging runtime. Kết hợp `@ApplicationModuleTest`, `ApplicationModules.verify()`, contract test, broker/database integration và CI để phát hiện sai lệch sớm mà vẫn truy vết được nguyên nhân khi luồng event thất bại.
+**Key takeaway:** Testing producers and consumers at boundaries means **separating emission points, transport contracts, and reception points so each test has a clear observation responsibility**. Outbound unit tests do not replace broker tests; inbound mock tests do not replace persistence; static verification does not replace messaging runtime checks. Combine `@ApplicationModuleTest`, `ApplicationModules.verify()`, contract tests, broker/database integration tests, and CI to catch drift early while still isolating root causes when an event flow fails.

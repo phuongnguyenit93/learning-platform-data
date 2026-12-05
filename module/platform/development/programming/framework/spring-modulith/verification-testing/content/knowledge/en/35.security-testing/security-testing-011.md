@@ -1,59 +1,59 @@
-# Lưu report không chứa dữ liệu nhạy cảm
+# Saving Reports Without Sensitive Data
 
-## 1. Hợp đồng của một security test report an toàn
+## 1. Contract of a safe security test report
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta kiểm chứng ranh giới ứng dụng Spring Modulith bằng `ApplicationModules` và luật phụ thuộc module; sử dụng `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, kết hợp **quality gate CI** để ngăn lỗi phụ thuộc sai và hồi quy. Riêng chương **Security testing**, bài **“Lưu report không chứa dữ liệu nhạy cảm”** xử lý một nguy cơ nằm ngay trong quy trình kiểm thử: **test chạy đúng nhưng report/log/artifact làm lộ thông tin**.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, we verify Spring Modulith application boundaries using `ApplicationModules` and module dependency rules; and use `@ApplicationModuleTest`, event testing, database testing, and integration testing combined with **CI quality gates** to prevent invalid dependencies and regressions. Within the **Security testing** chapter, the lesson **"Saving Reports Without Sensitive Data"** addresses a risk inside the testing workflow itself: **tests run accurately, yet reports, logs, or artifacts leak sensitive information**.
 
-Giả sử bài test phân quyền cho module `billing` cố ý gửi một request có `Authorization: Bearer ...` và email của người dùng giả lập. Khi assertion fail, framework có thể in **actual object**, HTTP request, exception message hoặc raw payload vào JUnit XML. Nếu CI tải toàn bộ `target/` hay `build/` lên làm artifact, dữ liệu đó có thể tồn tại lâu hơn môi trường test và được nhiều người truy cập hơn.
+Suppose an authorization test for the `billing` module intentionally sends a request with `Authorization: Bearer ...` and a simulated user's email. When an assertion fails, the test framework can print the **actual object**, HTTP request, exception message, or raw payload into JUnit XML. If CI uploads the entire `target/` or `build/` directory as an artifact, that data can outlive the test environment and become accessible to a much broader audience.
 
-Mục tiêu không phải làm report “ít chi tiết nhất có thể”, mà là **giữ đủ bằng chứng kiểm chứng nhưng không đưa bí mật/PII vào kênh không được phép**.
+The goal is not to make reports "as vague as possible," but to **retain enough verification evidence without putting secrets or PII into unauthorized channels**.
 
-**Hợp đồng nghiệm thu:**
+**Acceptance contract:**
 
-1. Report vẫn ghi được **check ID, trạng thái PASSED/FAILED, phiên bản định dạng, thời gian hoặc số lượng nếu cần**.
-2. Report **không chứa** mật khẩu, bearer token, API key, cookie, dữ liệu cá nhân thật, đường dẫn URL có query bí mật, request/response body hoặc thông tin từ exception chưa được phân loại.
-3. Trường được đưa ra report phải nằm trong **allowlist**, có nguồn và miền giá trị kiểm soát được. Không serialize cả object rồi mới hy vọng regex che hết.
-4. Cả kết quả **PASSED và FAILED** đều đi qua cùng một chính sách an toàn; đặc biệt failure path không được đổ nguyên `Throwable#getMessage()` vào báo cáo.
-5. Chỉ **file an toàn đã được xác minh** được phép upload lên CI; test runner stdout, JUnit XML và file phụ khác phải được kiểm soát riêng.
-6. Khi không tạo được report an toàn hoặc bước kiểm tra phát hiện rò rỉ, **quality gate phải fail**, không tự động bỏ qua.
+1. Reports still record **check ID, PASSED/FAILED status, format version, duration, or counts if needed**.
+2. Reports **contain no** passwords, bearer tokens, API keys, cookies, real personal data, URLs with secret query strings, request/response bodies, or unclassified exception messages.
+3. Fields written into reports must come from an **allowlist** with controlled sources and value domains. Never serialize an entire object and hope regex masks everything.
+4. Both **PASSED and FAILED** outcomes follow the same safety policy; in particular, the failure path must never dump raw `Throwable#getMessage()` into reports.
+5. Only **verified safe files** may be uploaded to CI; test runner stdout, JUnit XML, and auxiliary files must be controlled separately.
+6. Whenever a safe report cannot be generated or a check detects a leak, **the quality gate must fail**, never silently skip.
 
-Phạm vi bài này là **test report, report artifact và các bề mặt phát sinh trong quá trình kiểm thử**, không viết lại phần căn bản về xác thực, phân quyền hay Testcontainers.
+This lesson covers **test reports, report artifacts, and surfaces generated during testing**, without rewriting fundamentals of authentication, authorization, or Testcontainers.
 
-## 2. Kiểm kê các điểm dữ liệu có thể chảy vào report
+## 2. Inventory every place data can flow into reports
 
-Không chỉ file do nhóm tự tạo mới được coi là “report”. CI và test tooling thường sinh thêm nhiều bản sao của thông tin chạy test.
+It is not only custom-generated files that count as "reports." CI and test tooling routinely produce multiple copies of test execution output.
 
-| Bề mặt | Dữ liệu có thể bị thu thập | Nguy cơ điển hình | Quy tắc |
+| Surface | Data that may be collected | Typical risk | Rule |
 | --- | --- | --- | --- |
-| **JUnit XML** | Test name, failure message, stack trace, system-out, system-err | Assertion in toàn bộ token hoặc JSON chứa PII | Kiểm soát nguồn assertion/log; rà XML riêng |
-| **Gradle HTML/XML reports** | Tên test, exception, console output theo tool/config | Tên `@ParameterizedTest` chứa email; actual object bị dump | Tên test cố định, không hiển thị object nhạy cảm |
-| **Maven Surefire/Failsafe output** | XML, text, stdout/stderr tùy plugin | `redirectTestOutputToFile` chỉ chuyển nơi lưu dữ liệu | Không coi redirect là redact |
-| **SLF4J/Logback test logs** | Messages, MDC, exception, request details | `log.error("{}", exception)` ghi URL chứa credential | Log error code/enum an toàn |
-| **MockMvc/HTTP client** | URI, header, cookie, body | `andDo(print())` hoặc HTTP wire logs ghi `Authorization` | Chỉ bật log có kiểm soát cho dữ liệu synthetic |
-| **Testcontainers** | Container logs, env, stack trace khởi động | DB URI/password hoặc payload in từ service | Không upload raw `getLogs()` bừa bãi |
-| **Database/broker diagnostics** | SQL bind parameters, topic/key/payload, outbox rows | Email, token, tenant ID trong query/log | Tách telemetry nội bộ có quyền truy cập riêng |
-| **Snapshot/screenshot/attachment** | HTML, response JSON, UI state, file tạm | PII còn trong snapshot/screenshot | Chỉ xuất bằng chứng đã được làm sạch |
-| **CI artifact upload** | File/folder glob | Upload `target/**`, `build/**`, coverage/temp dumps | Publish **allowlist đường dẫn hẹp** |
-| **Tên file, link và metadata** | Filename, URL, job parameters | Customer email trong tên file; token ở query URL | Tên cố định hoặc mã test synthetic |
+| **JUnit XML** | Test name, failure message, stack trace, system-out, system-err | Assertion prints entire token or JSON with PII | Control assertion/log sources; audit XML separately |
+| **Gradle HTML/XML reports** | Test names, exceptions, console output per tool/config | `@ParameterizedTest` name contains email; actual object dumped | Fixed test names; never print sensitive objects |
+| **Maven Surefire/Failsafe output** | XML, text, stdout/stderr per plugin | `redirectTestOutputToFile` only moves where data is stored | Never treat redirecting as redaction |
+| **SLF4J/Logback test logs** | Messages, MDC, exceptions, request details | `log.error("{}", exception)` logs URL with credentials | Log safe error codes/enums |
+| **MockMvc/HTTP clients** | URI, headers, cookies, bodies | `andDo(print())` or HTTP wire logs print `Authorization` | Enable controlled logging only for synthetic data |
+| **Testcontainers** | Container logs, env, startup stack traces | DB URI/password or service-printed payloads | Never upload raw `getLogs()` indiscriminately |
+| **Database/broker diagnostics** | SQL bind parameters, topics/keys/payloads, outbox rows | Email, token, tenant ID in queries/logs | Isolate internal telemetry with restricted access |
+| **Snapshots/screenshots/attachments** | HTML, response JSON, UI state, temp files | PII remaining in snapshots/screenshots | Export only sanitized evidence |
+| **CI artifact uploads** | File/folder globs | Uploading `target/**`, `build/**`, coverage/temp dumps | Publish a **narrow path allowlist** |
+| **File names, links, and metadata** | Filenames, URLs, job parameters | Customer email in filename; token in URL query | Fixed names or synthetic test codes |
 
-Theo OWASP Logging Cheat Sheet, access token, session identifier, mật khẩu, key và nhiều dữ liệu cá nhân **không nên được ghi trực tiếp**. Chúng cần bị loại bỏ, làm mờ hoặc xử lý theo chính sách trước khi đi vào log. Trong ngữ cảnh test report, cách ít rủi ro nhất là **không đưa chúng vào bản ghi báo cáo ngay từ đầu**.
+Per the OWASP Logging Cheat Sheet, access tokens, session identifiers, passwords, keys, and many personal data fields **should not be logged directly**. They must be omitted, masked, or handled per policy before entering logs. In the context of test reports, the lowest-risk approach is **never letting them enter the report record in the first place**.
 
-### Phân loại dữ liệu trước khi xuất
+### Classify data before exporting
 
-| Loại | Ví dụ | Quyết định mặc định |
+| Category | Examples | Default decision |
 | --- | --- | --- |
-| **Secret/credential** | Password, API key, access/refresh token, cookie, private key, DB URL có credential | **Không xuất** |
-| **Personal/tenant data** | Email, số điện thoại, địa chỉ, tên thật, mã khách hàng có thể tra cứu | **Không xuất mặc định**; nếu cần xử lý theo chính sách pháp lý |
-| **Raw request/response** | Headers, query string, JSON payload, body lỗi | **Không xuất**; nội dung thường trộn bí mật |
-| **Exception detail** | `Throwable#getMessage()`, SQL với bind values, URL của client | **Không sao chép nguyên văn** |
-| **Operational identifier** | Correlation/request ID, test case ID | Chỉ xuất khi ID **synthetic, vô nghĩa ngoài test** và được cho phép |
-| **Metadata allowlist** | Enum `CHECK_ID`, `PASSED/FAILED`, schema version, duration bucket | Có thể xuất theo chính sách |
+| **Secrets/credentials** | Passwords, API keys, access/refresh tokens, cookies, private keys, DB URLs with credentials | **Do not export** |
+| **Personal/tenant data** | Emails, phone numbers, addresses, real names, lookupable customer IDs | **Do not export by default**; handle per legal policy if required |
+| **Raw requests/responses** | Headers, query strings, JSON payloads, error bodies | **Do not export**; contents often mix in secrets |
+| **Exception details** | `Throwable#getMessage()`, SQL with bind values, client URLs | **Never copy verbatim** |
+| **Operational identifiers** | Correlation/request IDs, test case IDs | Export only when IDs are **synthetic, meaningless outside tests**, and permitted |
+| **Allowlisted metadata** | `CHECK_ID` enum, `PASSED/FAILED`, schema version, duration bucket | Exportable per policy |
 
-Một UUID không tự nhiên là “không nhạy cảm”: nếu đó là ID hóa đơn/khách hàng thật, nó có thể dùng để liên kết tới dữ liệu cá nhân. Ví dụ phía dưới chỉ dùng **ID và canary sinh trong test**, không lấy từ production.
+A UUID is not inherently "non-sensitive": if it is a real invoice or customer ID, it can link back to personal data. The examples below use only **test-generated IDs and canaries**, never production values.
 
-## 3. Thiết kế report theo allowlist trước khi viết file
+## 3. Design the report around an allowlist before writing files
 
-Một schema **an toàn theo thiết kế** có miền giá trị nhỏ:
+A **safe-by-design** schema has a small value domain:
 
 ```text
 format_version=1
@@ -61,50 +61,50 @@ check=INVOICE_OWNER_GUARD
 outcome=FAILED
 ```
 
-Các trường `format_version`, `check`, `outcome` là **hằng số và enum của ứng dụng test**, không phụ thuộc user input. Không có `principal.email`, `Authorization`, path URL, payload hay `error.message`.
+The fields `format_version`, `check`, and `outcome` are **test-application constants and enums**, independent of user input. There is no `principal.email`, `Authorization`, URL path, payload, or `error.message`.
 
-### Tại sao allowlist tốt hơn “ghi trước rồi redact”?
+### Why is an allowlist better than "write first, redact later"?
 
-Ví dụ **không nên dùng**:
+Example **to avoid**:
 
 ```java
-// Phản ví dụ: toString() có thể bao gồm token/email/body.
+// Anti-pattern: toString() may include tokens/emails/bodies.
 String raw = "result=" + observation;
 String masked = raw.replaceAll(
         "(?i)Bearer\\s+\\S+", "Bearer [REDACTED]");
 Files.writeString(reportPath, masked);
 ```
 
-Vấn đề:
+Problems:
 
-- Có thể có token ở **query parameter**, cookie, JSON nested, URL-encoded text hoặc stack trace, không khớp regex.
-- Raw string đã được tạo và có thể vô tình đi vào log/debug trước bước redact.
-- Regex có thể che một kiểu secret nhưng bỏ sót định dạng mới; đổi serializer có thể làm rò dữ liệu.
-- `record.toString()` và Lombok `@Data` có thể tự in toàn bộ fields, kể cả trường mới thêm.
-- Sau khi report đã được upload, redact lại bản local **không thu hồi** mọi bản sao.
+- Tokens can appear in **query parameters**, cookies, nested JSON, URL-encoded text, or stack traces that do not match the regex.
+- The raw string was already constructed and can accidentally enter debug logs before redaction runs.
+- Regex can mask one secret format while missing new formats; changing serializers can reintroduce leaks.
+- `record.toString()` and Lombok `@Data` automatically print all fields, including newly added ones.
+- Once a report has been uploaded, redacting the local copy **does not recall** existing copies.
 
-**Quy tắc:** dựng bản xuất từ một **projection độc lập** chỉ dùng field được cho phép. Dùng scanner/redaction pattern như **lớp phòng thủ thứ hai**, không phải cơ chế chính.
+**Rule:** build exported output from an **independent projection** using only permitted fields. Use scanners and redaction patterns as a **second line of defense**, not the primary mechanism.
 
-### Schema hữu hạn và có thể kiểm chứng
+### Finite, verifiable schema
 
-| Trường | Kiểu | Nguồn | Cho phép? |
+| Field | Type | Source | Permitted? |
 | --- | --- | --- | --- |
-| `format_version` | Hằng số `1` | Report writer | Có |
-| `check` | Enum `SecurityCheckCode` | Test/quality gate | Có |
-| `outcome` | Enum `CheckOutcome` | Kết quả được xác minh | Có |
-| `duration_bucket` | Enum `FAST/MEDIUM/SLOW`, nếu cần | Timer đã lượng hóa | Tùy chính sách |
-| `actor_email` | String không giới hạn | Request/fixture | Không |
-| `authorization` | String header | SecurityContext/HTTP | Không |
-| `error_message` | String không giới hạn | Throwable/log | Không |
-| `request_uri` | String, có thể chứa query | HTTP | Không |
+| `format_version` | Constant `1` | Report writer | Yes |
+| `check` | `SecurityCheckCode` enum | Test/quality gate | Yes |
+| `outcome` | `CheckOutcome` enum | Verified outcome | Yes |
+| `duration_bucket` | `FAST/MEDIUM/SLOW` enum, if needed | Quantized timer | Policy-dependent |
+| `actor_email` | Unbounded string | Request/fixture | No |
+| `authorization` | Header string | SecurityContext/HTTP | No |
+| `error_message` | Unbounded string | Throwable/log | No |
+| `request_uri` | String, may contain queries | HTTP | No |
 
-Khi cần điều tra sâu một failure, hãy dùng **kênh diagnostic bảo mật riêng** có phân quyền, thời hạn lưu và quy trình phê duyệt, thay vì đẩy raw error sang report có phạm vi truy cập rộng.
+When deep investigation of a failure is needed, use a **separate restricted diagnostic channel** with access controls, retention limits, and approval workflows instead of pushing raw errors into widely accessible reports.
 
-## 4. Java implementation: chỉ ghi enum an toàn xuống file
+## 4. Java implementation: write only safe enums to files
 
-Ví dụ giả định module `com.acme.securityreport` có một thành phần Spring chịu trách nhiệm tạo **report artifact** sau khi một security test hoàn tất. Các trường nhạy cảm tồn tại trong observation **chỉ để test được quy tắc loại trừ**; production nên giới hạn việc giữ raw credentials ngay từ nguồn.
+Suppose the `com.acme.securityreport` module has a Spring component responsible for generating a **report artifact** after a security test completes. Sensitive fields exist on the observation **solely so tests can verify the exclusion rules**; production should limit holding raw credentials right at the source.
 
-### 4.1. Contract kiểm tra
+### 4.1. Verification contract
 
 `src/main/java/com/acme/securityreport/SecurityCheckCode.java`:
 
@@ -151,17 +151,17 @@ public record SecurityCheckObservation(
 
     @Override
     public String toString() {
-        // Hạn chế một đường rò phổ biến khi object bị log nhầm.
-        // Không thay thế cho allowlist và không an toàn nếu
-        // framework serialize các fields bằng reflection.
+        // Limits one common leak vector if the object is accidentally logged.
+        // Does not replace the allowlist and is unsafe if a framework
+        // serializes fields via reflection.
         return "SecurityCheckObservation[redacted]";
     }
 }
 ```
 
-**Không log `SecurityCheckObservation` hoặc dùng reflection serializer trên nó.** `toString()` đã được override để tránh một đường rò, nhưng các fields vẫn chứa dữ liệu nhạy cảm trong memory. Với production, tốt hơn là tạo report từ **object đã được giới hạn field ngay tại nguồn**, không truyền raw token đi qua report subsystem.
+**Never log `SecurityCheckObservation` or run reflection serializers over it.** Overriding `toString()` blocks one leak vector, yet the fields still hold sensitive data in memory. In production, it is even better to build reports from an **object already restricted at the source**, without passing raw tokens through the reporting subsystem.
 
-### 4.2. Writer chỉ đọc các enum được phép
+### 4.2. Writer reading only permitted enums
 
 `src/main/java/com/acme/securityreport/SafeSecurityReportWriter.java`:
 
@@ -188,7 +188,7 @@ public class SafeSecurityReportWriter {
         Objects.requireNonNull(trustedReportDirectory,
                 "trustedReportDirectory");
 
-        // Tên file cố định, không xây từ email, URL hoặc tenant ID.
+        // Fixed filename, never built from email, URL, or tenant ID.
         Path reportPath = trustedReportDirectory
                 .resolve("security-summary.txt");
 
@@ -211,19 +211,19 @@ public class SafeSecurityReportWriter {
 }
 ```
 
-**Bằng chứng trong code:** writer chỉ đọc `check()` và `outcome()`; không đọc `actorEmail()`, `authorizationHeader()`, `requestUrl()` hay `rawFailureMessage()`. Do đó một token mới, số điện thoại hay full URL thêm vào observation sẽ **không tự xuất hiện trong report** nếu không ai sửa allowlist.
+**Proof in code:** the writer reads only `check()` and `outcome()`; it never reads `actorEmail()`, `authorizationHeader()`, `requestUrl()`, or `rawFailureMessage()`. Therefore, any new token, phone number, or full URL added to observations will **never appear in reports** unless someone alters the allowlist.
 
-**Điều kiện vận hành quan trọng:**
+**Important operational conditions:**
 
-- `trustedReportDirectory` phải là đường dẫn **do test runner/CI quản lý**, không lấy trực tiếp từ input của người dùng.
-- File cố định chỉ nên có **một writer** trong report-export job. Nếu nhiều tests/threads cùng ghi một file, phải có aggregator/locking hoặc file an toàn theo test ID; tránh race và overwrite kết quả.
-- `TRUNCATE_EXISTING` giúp ghi bản mới nhưng **không** đảm bảo ghi atomic; khi cần artifact integrity, hãy ghi vào staging cùng filesystem rồi move có kiểm tra.
-- Hệ thống file và artifact store vẫn cần ACL, retention và encryption policy theo môi trường. File “an toàn về nội dung” không thay thế quản trị quyền.
-- Khi mở rộng schema, chỉ thêm field **có định nghĩa miền giá trị** và test chứng minh không chứa secret.
+- `trustedReportDirectory` must be a path **managed by the test runner/CI**, never derived directly from user input.
+- A fixed filename should have **only one writer** in a report-export job. If multiple tests/threads write concurrently, use an aggregator/locking or safe test-ID-scoped files to avoid races and overwrites.
+- `TRUNCATE_EXISTING` writes fresh contents but does **not** guarantee atomic writes; when artifact integrity is required, write to staging on the same filesystem and perform a verified move.
+- Filesystems and artifact stores still need ACLs, retention, and encryption policies per environment. A "content-safe" file does not replace access governance.
+- When extending the schema, add only fields with **bounded value domains** and tests proving they carry no secrets.
 
-## 5. JUnit + `@ApplicationModuleTest`: readback file thật ở cả PASSED và FAILED
+## 5. JUnit + `@ApplicationModuleTest`: file readback for both PASSED and FAILED
 
-Đây là phép kiểm **có thể thực hành**: tạo canary **hoàn toàn giả lập**, lưu file bằng Spring bean thật, đọc lại bytes và xác minh cả hai trạng thái outcome **không chứa dữ liệu cấm**. Không cần PostgreSQL, Kafka hay Docker, vì claim đang kiểm tra là **chính sách report writer**.
+This is an **actionable** check: generate a **completely synthetic** canary, save the file through the real Spring bean, read the bytes back, and verify both outcomes **contain no forbidden data**. No PostgreSQL, Kafka, or Docker is needed, because the claim under test is the **report writer policy**.
 
 `src/test/java/com/acme/securityreport/SafeSecurityReportModuleTests.java`:
 
@@ -254,7 +254,7 @@ class SafeSecurityReportModuleTests {
             CheckOutcome outcome,
             @TempDir Path isolatedDirectory) throws Exception {
 
-        // Canary tổng hợp, KHÔNG bao giờ dùng token/email production.
+        // Synthetic canary; NEVER use production tokens or emails.
         String canary =
                 "TEST_ONLY_CANARY_" + UUID.randomUUID();
 
@@ -276,8 +276,8 @@ class SafeSecurityReportModuleTests {
                 + "check=REPORT_FIELD_ALLOWLIST\n"
                 + "outcome=" + outcome.name() + "\n";
 
-        // Boolean assertions: failure output không in raw
-        // report hay secret làm actual/expected value.
+        // Boolean assertions: failure output does not print raw
+        // reports or secrets as actual/expected values.
         assertThat(saved.equals(expected))
                 .as("report fields must match the strict allowlist")
                 .isTrue();
@@ -299,41 +299,41 @@ class SafeSecurityReportModuleTests {
 }
 ```
 
-### Vì sao đây là một phép kiểm có ý nghĩa?
+### Why is this a meaningful check?
 
-1. Test chạy **Spring bean thật** `SafeSecurityReportWriter` trong phạm vi application module.
-2. `@TempDir` cấp **thư mục riêng** cho từng invocation, không làm rơi file vào artifact CI mặc định.
-3. `@EnumSource` chạy với cả `PASSED` và `FAILED`. Chú ý: `FAILED` ở đây là **giá trị metadata của observation**, không có nghĩa JUnit test cố ý thất bại.
-4. Input chứa email, bearer header, URI/query và raw failure message **synthetic**.
-5. Test đọc lại **file đã lưu**, không chỉ kiểm tra chuỗi trước khi ghi.
-6. Assertion dùng **boolean** sau khi so sánh, không đưa toàn bộ nội dung `saved` vào failure message.
+1. The test runs the **real Spring bean** `SafeSecurityReportWriter` within the application module scope.
+2. `@TempDir` allocates an **isolated directory** per invocation, avoiding accidental leaks into default CI artifacts.
+3. `@EnumSource` runs for both `PASSED` and `FAILED`. Note: `FAILED` here is the **observation's metadata value**, not an intentionally failing JUnit test.
+4. Inputs include **synthetic** email, bearer header, URI/query, and raw failure message.
+5. The test reads back the **persisted file**, rather than checking only the in-memory string before writing.
+6. Assertions use **booleans** after comparison, avoiding dumping the entire `saved` content into failure messages.
 
-**Không viết**:
+**Do not write**:
 
 ```java
-// Anti-pattern trong test bảo mật report:
-// Khi fail, AssertJ có thể in actual String chứa bí mật.
+// Anti-pattern in report-security tests:
+// On failure, AssertJ may print the actual String containing secrets.
 assertThat(saved).isEqualTo(expected);
 assertThat(saved).doesNotContain(observation.authorizationHeader());
 ```
 
-Nếu writer bị sửa lỗi và vô tình ghi raw bearer, assertion thứ hai có thể in **actual report** hoặc phần dữ liệu cấm vào JUnit XML/console. Dùng dạng `assertThat(saved.contains(canary)).isFalse()` để báo lỗi **bằng tín hiệu boolean**, và dùng canary **giả**.
+If a buggy writer accidentally writes raw bearer headers, the second assertion could print the **actual report** or part of the forbidden data into JUnit XML/console. Use `assertThat(saved.contains(canary)).isFalse()` to fail **via a boolean signal**, and use **synthetic** canaries.
 
-**Negative control an toàn:** trên một branch thử nghiệm, cho writer **tạm thêm** `observation.authorizationHeader()` vào file; test phải FAIL, nhưng chỉ dữ liệu canary synthetic được dùng. Hoàn nguyên code ngay sau phép kiểm. Không dùng token thật để kiểm chứng chức năng redaction.
+**Safe negative control:** on an experimental branch, have the writer **temporarily append** `observation.authorizationHeader()` to the file; the test must FAIL, using only synthetic canary data. Revert the code immediately afterward. Never use real tokens to verify redaction features.
 
-## 6. Giữ JUnit failures, logs và test names không mang secret
+## 6. Keep JUnit failures, logs, and test names free of secrets
 
-Kể cả custom report ở mục 4 an toàn, **report của JUnit/Surefire/Gradle vẫn có thể rò dữ liệu** nếu test hoặc framework in raw input ở chỗ khác.
+Even if the custom report in section 4 is safe, **JUnit/Surefire/Gradle reports can still leak data** if tests or frameworks print raw inputs elsewhere.
 
-### 6.1. Assertion message là một phần của security surface
+### 6.1. Assertion messages are part of the security surface
 
-So sánh:
+Compare:
 
 ```java
-// Yếu về tính riêng tư nếu response/toString() chứa token.
+// Weak on privacy if response/toString() holds tokens.
 assertThat(response).isEqualTo(expectedResponse);
 
-// An toàn hơn khi điều cần chứng minh là một trạng thái:
+// Safer when what needs proving is a status:
 boolean denied = response.statusCode() == 403;
 
 assertThat(denied)
@@ -341,26 +341,26 @@ assertThat(denied)
         .isTrue();
 ```
 
-`response` ở đây là object HTTP response **minh họa** của ứng dụng. Đoạn thứ hai không in raw body trong assertion failure, nhưng **không tự dọn** logs mà HTTP client hoặc server đã ghi trước đó.
+`response` here is an **illustrative** application HTTP response object. The second form omits raw bodies from assertion failures, though it **does not automatically scrub** logs already emitted earlier by the HTTP client or server.
 
-Đối với exception:
+For exceptions:
 
 ```java
-// Anti-pattern: exception.getMessage() có thể mang URL/token.
+// Anti-pattern: exception.getMessage() may carry URLs/tokens.
 logger.warn("Verification failed: {}", exception.getMessage());
 
-// Phù hợp hơn khi đã phân loại lỗi:
+// Better once errors are classified:
 logger.warn("security_check={} outcome={} error_code={}",
         SecurityCheckCode.INVOICE_OWNER_GUARD,
         CheckOutcome.FAILED,
         "ACCESS_DENIED");
 ```
 
-`logger` là SLF4J logger giả định của ứng dụng; code trên là minh họa policy chứ không phải class độc lập. **Không ghép raw Throwable vào logging overload** nếu exception message hoặc stack trace có thể chứa dữ liệu bí mật. Với nguyên nhân cần điều tra sâu, ghi vào kênh diagnostic bảo mật theo chính sách riêng.
+`logger` is an assumed SLF4J logger for the app; the snippet illustrates policy rather than a standalone class. **Never pass raw Throwables into logging overloads** if exception messages or stack traces can contain secret data. For causes needing deep investigation, log to a restricted diagnostic channel per separate policy.
 
-### 6.2. JUnit `TestReporter` không phải vùng lưu “riêng tư”
+### 6.2. JUnit `TestReporter` is not a "private" storage area
 
-JUnit 5 hỗ trợ phát report entries:
+JUnit 5 supports publishing report entries:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -378,19 +378,19 @@ class SafeReportingEntryTests {
 }
 ```
 
-Tùy test engine và reporter, những entries có thể xuất hiện trong console/XML/reporting output. Vì thế **chỉ publish các giá trị allowlisted**. Không dùng:
+Depending on the test engine and reporter, entries can appear in console, XML, or reporting outputs. Therefore **publish only allowlisted values**. Never use:
 
 ```java
-// Không publish email/token/full exception message:
+// Never publish emails/tokens/full exception messages:
 reporter.publishEntry("request", rawHttpRequest);
 ```
 
-`rawHttpRequest` chỉ là biến minh họa; đây là anti-pattern, không phải code đầy đủ.
+`rawHttpRequest` is just an illustrative variable; this is an anti-pattern, not complete code.
 
-### 6.3. Test names và parameterized display names cũng là dữ liệu xuất bản
+### 6.3. Test names and parameterized display names are also published data
 
 ```java
-// Tránh biến email/token thành display name của JUnit report:
+// Avoid turning emails/tokens into JUnit report display names:
 @ParameterizedTest(name = "user={0}")
 @ValueSource(strings = {"synthetic-alice@example.invalid"})
 void authorizationCase(String userName) {
@@ -398,9 +398,9 @@ void authorizationCase(String userName) {
 }
 ```
 
-Ví dụ trên dùng dữ liệu giả nên không rò dữ liệu thật, nhưng nếu thay source bằng dữ liệu production hoặc một bearer token, tên test có thể xuất hiện ở **CI dashboard, XML, notifications**.
+The snippet above uses fake data so no real data leaks, yet if the source is replaced with production data or a bearer token, the test name can show up in **CI dashboards, XML, and notifications**.
 
-Tốt hơn: dùng tên **role/scenario code**, không chứa email, account ID hay customer reference:
+Better: use **role/scenario codes**, containing no emails, account IDs, or customer references:
 
 ```java
 @ParameterizedTest(name = "role-case={0}")
@@ -410,23 +410,23 @@ void authorizationCase(RoleCase roleCase) {
 }
 ```
 
-`RoleCase` là enum do test định nghĩa, ví dụ `OWNER_ALLOWED`, `OTHER_OWNER_DENIED`. Đừng in trực tiếp object người dùng hoặc `@ArgumentsSource` chứa PII.
+`RoleCase` is a test-defined enum such as `OWNER_ALLOWED` or `OTHER_OWNER_DENIED`. Never print raw user objects or `@ArgumentsSource` inputs containing PII.
 
-### 6.4. Không dùng report “ẩn lỗi” thay cho test đúng
+### 6.4. Do not use "error-hiding" reports in place of safe tests
 
-Không đặt `showExceptions=false` rồi kết luận đã hết rò dữ liệu. Giảm log trên console chỉ **thay cách hiển thị**, không chắc đã xóa failure detail khỏi XML/HTML và artifact. Test vẫn phải **fail thực** khi policy sai; an toàn là không đưa raw secret vào lỗi ngay từ nguồn.
+Never set `showExceptions=false` and conclude leaks are gone. Reducing console logs only **changes display**, without guaranteeing failure details are removed from XML/HTML and artifacts. Tests must still **fail genuinely** when policy breaks; safety comes from never putting raw secrets into errors at the source.
 
-## 7. Spring Modulith, HTTP và Testcontainers: những đường rò đặc thù
+## 7. Spring Modulith, HTTP, and Testcontainers: specific leakage paths
 
-Một module test có thể có nhiều nền tảng quan sát: Spring SecurityContext, database, event publication registry, Kafka/RabbitMQ và container logs.
+A module test may involve multiple observability surfaces: Spring SecurityContext, databases, the event publication registry, Kafka/RabbitMQ, and container logs.
 
-### 7.1. `@ApplicationModuleTest` và `Scenario`
+### 7.1. `@ApplicationModuleTest` and `Scenario`
 
-Khi kiểm tra `OrderPaid(id)` làm module shipping phát event/ghi DB, nên quan sát **boolean/sanitized state** theo ID synthetic:
+When testing that `OrderPaid(id)` causes the shipping module to emit events or write to the DB, observe **boolean/sanitized state** by synthetic ID:
 
 ```java
-// Đoạn minh họa bên trong @ApplicationModuleTest
-// có Scenario, repository và event contract thực của ứng dụng:
+// Illustrative snippet inside @ApplicationModuleTest
+// using the app's real Scenario, repository, and event contract:
 scenario.publish(new OrderPaid(orderId))
         .andWaitAtMost(Duration.ofSeconds(8))
         .forStateChange(
@@ -439,60 +439,60 @@ scenario.publish(new OrderPaid(orderId))
                         .isTrue());
 ```
 
-`OrderPaid`, `shippingRepository` và `Scenario` là những thành phần được định nghĩa ở dự án; đoạn chỉ minh họa **cách tránh dump entity có trường nhạy cảm**, không phải bài test hoàn chỉnh. Với dữ liệu đã commit, cần cleanup theo `orderId`; không dùng `@Transactional` test rollback để mặc định dọn transaction riêng của `@ApplicationModuleListener`.
+`OrderPaid`, `shippingRepository`, and `Scenario` are project-defined components; the snippet illustrates **how to avoid dumping entities with sensitive fields**, not a complete test. For committed data, clean up by `orderId`; never rely on `@Transactional` test rollback to automatically undo `@ApplicationModuleListener`'s separate transaction.
 
-**Tránh**:
+**Avoid**:
 
 ```java
-// Không làm với entity có ownerEmail, paymentInfo hoặc token:
+// Do not do this with entities holding ownerEmail, paymentInfo, or tokens:
 assertThat(actualShipmentEntity).isEqualTo(expectedShipmentEntity);
 logger.info("event={}", fullDomainEvent);
 ```
 
-Nếu assertion fail, `actualShipmentEntity.toString()` hoặc record auto-`toString()` có thể in nội dung nhạy cảm.
+If an assertion fails, `actualShipmentEntity.toString()` or a record's auto-`toString()` can print sensitive contents.
 
-### 7.2. HTTP security tests: tránh in header/body
+### 7.2. HTTP security tests: avoid printing headers/bodies
 
-Một số công cụ có thể in request/response rất dễ dàng:
+Some tools print requests and responses effortlessly:
 
 ```java
-// Anti-pattern khi có Authorization/cookie/PII:
+// Anti-pattern when Authorization/cookies/PII are present:
 mvc.perform(request).andDo(print());
 ```
 
-Trong đó `mvc`, `request` và `print()` thuộc ngữ cảnh MockMvc. `andDo(print())` hữu ích khi debug request **synthetic không nhạy cảm**, nhưng không nên để mặc định trong security suite có headers thật. Cũng cần rà HTTP client logging, RestAssured log-all và wiretap.
+Here `mvc`, `request`, and `print()` belong to MockMvc. `andDo(print())` is helpful when debugging **non-sensitive synthetic** requests, yet should not remain by default in security suites with real-looking headers. Also audit HTTP client logging, RestAssured log-all, and wiretap.
 
-Phép kiểm HTTP 401/403 thường chỉ cần **status code**:
+HTTP 401/403 checks typically need only **status codes**:
 
 ```java
 mvc.perform(get("/api/invoices/{id}", syntheticInvoiceId))
         .andExpect(status().isForbidden());
 ```
 
-Đây là đoạn test trong MockMvc đã có security filter chain phù hợp; imports `MockMvcRequestBuilders.get` và `MockMvcResultMatchers.status`. Mẫu không in `Authorization` hay response body vào report khi assertion fail.
+This snippet runs inside MockMvc with an appropriate security filter chain; imports `MockMvcRequestBuilders.get` and `MockMvcResultMatchers.status`. The pattern never prints `Authorization` or response bodies into reports when assertions fail.
 
-### 7.3. Testcontainers logs và DB/Kafka
+### 7.3. Testcontainers logs and DB/Kafka
 
-- `container.getLogs()` có thể trả nguyên stdout/stderr của service trong container. Nếu ứng dụng ghi credentials, SQL bind values hoặc request body, **đừng upload raw logs**.
-- `@ServiceConnection` và `@DynamicPropertySource` có thể cấu hình datasource an toàn, nhưng log `spring.datasource.password`, `jdbcUrl` có embedded credential hoặc environment dump vẫn là rủi ro riêng.
-- Spring JDBC/Hibernate ở mức TRACE có thể ghi bind parameters (email, tenant ID, thông tin thanh toán).
-- Kafka `ConsumerRecord.toString()`, headers hoặc payload JSON có thể chứa user data; không in record raw khi assertion fail.
-- Spring Modulith Event Publication Registry có thể lưu serialized event data để phục hồi. **Bảng registry không phải test report công khai**; khi export snapshot cho debug phải phân loại và kiểm soát như dữ liệu ứng dụng.
+- `container.getLogs()` can return the container service's full stdout/stderr. If the app logs credentials, SQL bind values, or request bodies, **never upload raw logs**.
+- `@ServiceConnection` and `@DynamicPropertySource` configure datasources safely, yet logging `spring.datasource.password`, `jdbcUrl` with embedded credentials, or environment dumps remains a separate risk.
+- Spring JDBC/Hibernate at TRACE level can log bind parameters (email, tenant ID, payment info).
+- Kafka `ConsumerRecord.toString()`, headers, or JSON payloads can carry user data; never print raw records on assertion failure.
+- Spring Modulith's Event Publication Registry may store serialized event data for recovery. **The registry table is not a public test report**; when exporting snapshots for debugging, classify and govern them like application data.
 
-**Hai nhóm bằng chứng khác nhau:**
+**Two distinct evidence groups:**
 
-1. **Business contract evidence:** đúng loại event, thành công/thất bại, SQL state theo ID synthetic, độ trễ, số lượng; có thể đưa vào safe report nếu được phép.
-2. **Raw diagnostic:** HTTP body, Kafka payload, database row, stack trace chứa input, Docker env; chỉ lưu ở kênh đặc biệt khi được duyệt, không upload rộng bằng report mặc định.
+1. **Business contract evidence:** right event type, pass/fail, SQL state by synthetic ID, latency, counts; may enter safe reports when permitted.
+2. **Raw diagnostics:** HTTP bodies, Kafka payloads, database rows, input-bearing stack traces, Docker env; store only in approved restricted channels, never upload broadly with default reports.
 
-Nếu `Scenario` timeout, report công khai có thể ghi `check=EVENT_STATE_REACHED;outcome=FAILED;error_code=TIMEOUT`, thay vì dump nguyên serialized event có thông tin cá nhân.
+If `Scenario` times out, public reports can record `check=EVENT_STATE_REACHED;outcome=FAILED;error_code=TIMEOUT` instead of dumping a full serialized event containing personal data.
 
-## 8. CI artifact: xuất đúng file đã được kiểm chứng, không upload cả thư mục
+## 8. CI artifacts: export only verified files, never upload whole directories
 
-Một file `security-summary.txt` an toàn không giúp được gì nếu pipeline vẫn tự động upload tất cả **JUnit XML, Gradle HTML, raw logs hoặc dumps**.
+A safe `security-summary.txt` does no good if the pipeline still automatically uploads all **JUnit XML, Gradle HTML, raw logs, or dumps**.
 
-### 8.1. Tạo artifact có vị trí do CI tin cậy
+### 8.1. Generate artifacts at a CI-trusted location
 
-Ví dụ **một test xuất report riêng** bên trong package module `com.acme.securityreport`. Test này được chọn riêng trong CI, không chạy song song với writer khác cùng file:
+Example of a **dedicated report-export test** inside the `com.acme.securityreport` module package. This test is selected individually in CI, never run concurrently with another writer targeting the same file:
 
 `src/test/java/com/acme/securityreport/SafeReportExportTests.java`:
 
@@ -550,7 +550,7 @@ class SafeReportExportTests {
                 + "outcome=PASSED\n")
                 && !content.contains(canary);
 
-        // Chưa được phép copy/publish nếu phép kiểm fail.
+        // Do not copy/publish if verification fails.
         assertThat(safe)
                 .as("allowlist verification must pass before export")
                 .isTrue();
@@ -565,15 +565,15 @@ class SafeReportExportTests {
 }
 ```
 
-**Những gì test export thực sự chứng minh:** *REPORT_FIELD_ALLOWLIST* đã được kiểm chứng với canary synthetic, và **chỉ bản đã qua kiểm tra** được sao chép từ staging sang thư mục CI. Đây **không phải** bản tổng hợp kết quả của toàn bộ security suite, nên không được trình bày `outcome=PASSED` của file này là “mọi security tests đã pass”. Kết luận toàn suite vẫn do **exit code và test reports** của build quyết định.
+**What the export test actually proves:** *REPORT_FIELD_ALLOWLIST* was verified with a synthetic canary, and **only the verified file** was copied from staging to the CI directory. This is **not** a rollup of the entire security suite, so never present `outcome=PASSED` in this file as "all security tests passed." Overall suite status still depends on the build's **exit code and test reports**.
 
-**Tại sao dùng `@TempDir` rồi mới copy?** Nếu writer vô tình ghi canary vào file, test fail **trước** khi copy tới đường dẫn được cấu hình để upload. Staging vẫn chứa dữ liệu synthetic trong lúc test chạy, nên không upload staging và để JUnit dọn temp đúng lifecycle.
+**Why use `@TempDir` before copying?** If the writer accidentally writes the canary to the file, the test fails **before** copying to the upload path. Staging still holds synthetic data during execution, so never upload staging and let JUnit clean up temp dirs per its lifecycle.
 
-Để sản xuất **báo cáo tổng hợp nhiều test**, sử dụng một **aggregator chạy sau test suite** có đầu vào là các outcome đã kiểm chứng và schema allowlist; không để nhiều test methods cạnh tranh ghi vào một file chung.
+To produce a **multi-test summary report**, run a **post-suite aggregator** taking verified outcomes and an allowlisted schema as inputs; never let multiple test methods race to write a shared file.
 
-### 8.2. Minh họa GitHub Actions: chỉ upload đường dẫn hẹp
+### 8.2. GitHub Actions illustration: upload only a narrow path
 
-Đoạn workflow **minh họa một job trên môi trường GitHub Actions** với Java/Maven; dùng đúng Maven wrapper và tên test class đã viết ở trên:
+This workflow **illustrates a job in GitHub Actions** with Java/Maven, using the Maven wrapper and the test class written above:
 
 ```yaml
 name: security-report-safe
@@ -620,20 +620,20 @@ jobs:
           retention-days: 7
 ```
 
-**Điều kiện đi kèm:**
+**Accompanying conditions:**
 
-- Đây là **report-safety stage minh họa**, không thay full architecture/security/DB/broker tests. Pipeline production phải chạy **tất cả required gates** ở những jobs tương ứng.
-- `grep -Eqi` chỉ là một **defense-in-depth heuristic**; nó không thể phát hiện mọi secret. Điểm phòng vệ chính là writer allowlist và test đọc lại đúng bytes.
-- `grep -q`/`-q` trả trạng thái mà **không in đoạn khớp**, tránh tự lộ token trong log CI khi phát hiện dấu hiệu vi phạm.
-- `if-no-files-found: error` khiến thiếu report không bị biến thành thành công im lặng.
-- `retention-days` là **thời hạn lưu artifact** do nền tảng hỗ trợ, không phải quyền truy cập. Cần xem cả cấu hình repository/org và chính sách pháp lý.
-- `permissions: contents: read` hạn chế quyền job ở ví dụ; quyền xem/tải artifact vẫn do nền tảng và chính sách repository kiểm soát.
-- Trên repository public hoặc PR không đáng tin, phải đánh giá nguy cơ disclosure/poisoning trước khi upload; không truy cập secrets hoặc upload raw logs chỉ để debug.
+- This is an **illustrative report-safety stage**, not a replacement for full architecture/security/DB/broker tests. Production pipelines must run **all required gates** in their respective jobs.
+- `grep -Eqi` is only a **defense-in-depth heuristic**; it cannot detect every secret. The primary defense is the writer allowlist and byte-level readback tests.
+- `grep -q`/`-q` returns exit status **without printing matching lines**, preventing CI logs from exposing tokens when violations are detected.
+- `if-no-files-found: error` prevents missing reports from turning into silent successes.
+- `retention-days` is a platform-supported **artifact retention limit**, not an access control. Review repository/org settings and legal policies too.
+- `permissions: contents: read` restricts job permissions in the example; artifact view/download access remains governed by platform and repository policies.
+- On public repositories or untrusted PRs, assess disclosure/poisoning risks before uploading; never access secrets or upload raw logs just to debug.
 
-### Không làm các thao tác sau
+### Never perform the following actions
 
 ```yaml
-# Anti-pattern: vô tình upload cả dữ liệu nhạy cảm chưa kiểm duyệt
+# Anti-pattern: accidentally uploading unvetted sensitive data
 with:
   path: |
     target/**
@@ -641,37 +641,37 @@ with:
     **/*.log
 ```
 
-Cũng không dùng `cat target/surefire-reports/*.xml` hoặc `grep -n "token" ...` trên CI để kiểm tra rò rỉ: những lệnh đó có thể in **chính nội dung nhạy cảm** vào console. Scanner/gate nên trả **mã lỗi và loại vi phạm**, còn mẫu dữ liệu chi tiết phải lưu ở kênh có quyền phù hợp nếu thật sự cần.
+Also never run `cat target/surefire-reports/*.xml` or `grep -n "token" ...` in CI to inspect leaks: those commands can print **the sensitive content itself** to the console. Scanners/gates should report **error codes and violation categories**, while detailed samples, if truly needed, belong in an appropriately restricted channel.
 
-## 9. Maven/Gradle reports: cấu hình đúng nhưng không tạo cảm giác an toàn giả
+## 9. Maven/Gradle reports: configure properly without creating a false sense of security
 
-Cách build tool biểu diễn output có thể khác nhau theo phiên bản. Mục tiêu của bước này là **xác định các bản sao của report**, không che đi failure hoặc làm test bị skip.
+How build tools emit outputs varies across versions. The goal here is to **identify all copies of reports**, not mask failures or skip tests.
 
 ### Maven Surefire/Failsafe
 
-Maven Surefire có các cài đặt liên quan output của test:
+Maven Surefire provides settings affecting test output:
 
 ```xml
 <plugin>
     <groupId>org.apache.maven.plugins</groupId>
     <artifactId>maven-surefire-plugin</artifactId>
     <configuration>
-        <!-- Console output được chuyển vào file.
-             Đây KHÔNG phải cơ chế redact secrets. -->
+        <!-- Console output is redirected to files.
+             This is NOT a secret redaction mechanism. -->
         <redirectTestOutputToFile>true</redirectTestOutputToFile>
     </configuration>
 </plugin>
 ```
 
-Khi bật `redirectTestOutputToFile`, raw stdout/stderr có thể nằm trong file thay vì console. XML của Surefire cũng có thể có `<system-out>`/`<system-err>` theo phiên bản và cấu hình; tài liệu Surefire hiện hành có tham số `enableOutErrElements`. **Không** chỉ tắt một tùy chọn rồi tuyên bố đã giải quyết rò dữ liệu — phải kiểm tra toàn bộ nơi output được lưu.
+When `redirectTestOutputToFile` is enabled, raw stdout/stderr moves into files rather than the console. Surefire XML can also contain `<system-out>`/`<system-err>` depending on version and configuration; current Surefire documentation provides `enableOutErrElements`. **Never** toggle one option and claim data leaks are solved—audit everywhere output is persisted.
 
-Nếu dự án dùng Maven Failsafe cho `*IT`, nó có report/output riêng. Không chỉ rà `target/surefire-reports/` mà bỏ qua integration reports.
+If your project uses Maven Failsafe for `*IT`, it produces separate reports/outputs. Never audit only `target/surefire-reports/` while overlooking integration reports.
 
-**Quy tắc:** test không được đưa raw secret vào stdout/failure messages ngay từ đầu; report generator chỉ nhận allowlisted fields; raw build outputs phải có quyền truy cập phù hợp, thời hạn lưu rõ ràng và quy trình xử lý khi lỗi xảy ra.
+**Rule:** tests must never emit raw secrets to stdout or failure messages in the first place; report generators receive only allowlisted fields; raw build outputs need strict access control, clear retention, and incident procedures on failures.
 
 ### Gradle TestLogging
 
-Ví dụ cấu hình để **giảm độ dài log trên console**, không phải làm sạch XML:
+Example configuration to **reduce console log verbosity**, not sanitize XML:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -683,92 +683,92 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Tài liệu Gradle phân biệt **console test logging** với **file test reports**. `showStandardStreams=false` không đồng nghĩa `system-out` được xóa khỏi mọi report hoặc test process không còn ghi output ở nơi khác. `exceptionFormat='short'` không xóa failure message được sinh từ raw data.
+Gradle documentation distinguishes **console test logging** from **file test reports**. `showStandardStreams=false` does not mean `system-out` is removed from all reports or that test processes stop writing output elsewhere. `exceptionFormat='short'` does not strip failure messages constructed from raw data.
 
-Cũng cần lưu ý:
+Also note:
 
-- Gradle thường tạo XML/HTML reports trong `build/test-results` và `build/reports/tests`; đường dẫn có thể được tùy chỉnh.
-- Maven Surefire/Failsafe có XML/text reports trong `target`.
-- Report entries, screenshots, request dumps và attachments từ plugin khác có đường dẫn **khác**.
-- Không cho phép lộ dữ liệu trên console rồi hy vọng CI artifact upload không bao gồm console: CI logs cũng là nơi lưu trữ cần bảo vệ.
+- Gradle typically generates XML/HTML reports under `build/test-results` and `build/reports/tests`; paths can be customized.
+- Maven Surefire/Failsafe write XML/text reports under `target`.
+- Report entries, screenshots, request dumps, and attachments from other plugins live in **different** paths.
+- Never allow data to leak to the console hoping CI artifact uploads exclude console logs: CI logs themselves are storage requiring protection.
 
-### Kiểm chứng đủ vòng đời
+### Verify the full lifecycle
 
-1. Chạy test với **canary synthetic**, không với token thật.
-2. Kiểm tra output console (không in chính nội dung cấm khi phát hiện).
-3. Kiểm tra JUnit XML/HTML, Surefire/Failsafe/Gradle report files, test result attachments.
-4. Kiểm tra đường dẫn artifact upload thực tế và quyền download.
-5. Kiểm tra **failure path** bằng một mutation synthetic; xác minh khi test đỏ, report/log vẫn không lộ canary.
-6. Nếu phát hiện dấu hiệu rò, **fail gate và xử lý report như sự cố bảo mật** — không chỉ xóa bản file local.
+1. Run tests with **synthetic canaries**, never real tokens.
+2. Check console output (printing no forbidden content even when detecting violations).
+3. Check JUnit XML/HTML, Surefire/Failsafe/Gradle report files, and test result attachments.
+4. Check actual artifact upload paths and download permissions.
+5. Check the **failure path** using a synthetic mutation; confirm that when tests fail, reports and logs still reveal no canary.
+6. If any leak indicator is found, **fail the gate and handle the report as a security incident**—do not merely delete the local file.
 
-## 10. Runbook, checklist và bài tập
+## 10. Runbook, checklist, and exercises
 
-### 10.1. Runbook khi scanner hoặc reviewer phát hiện dữ liệu nhạy cảm
+### 10.1. Runbook when a scanner or reviewer finds sensitive data
 
-| Tình huống | Ưu tiên hành động | Điều không nên làm |
+| Situation | Priority action | What NOT to do |
 | --- | --- | --- |
-| Canary synthetic xuất hiện trong safe report | Fail test/gate; tìm field bị serialize ngoài allowlist | Nới regex để “cho xanh” |
-| Token/PII thật xuất hiện trong CI log/artifact | Hạn chế quyền truy cập; thu hồi/rotate secret nếu cần; xử lý theo quy trình sự cố | Re-run rồi cho rằng bản cũ biến mất |
-| JUnit XML chứa raw exception | Sửa assertion/error mapping; kiểm tra cả report builder | Chỉ tắt console output |
-| HTTP request dump có `Authorization` | Tắt raw request log; thay bằng status/route code allowlisted | In log thêm để debug công khai |
-| Testcontainers `getLogs()` chứa credential | Dừng upload raw logs; xác định ai ghi credential ra container stdout | Dùng `docker logs` trong public CI log |
-| Report xuất thành công nhưng all tests skipped | Fail pipeline theo executed-count/required-gate policy | Ghi `PASSED` thủ công |
-| Artifact có retention quá dài/quyền rộng | Sửa ACL, retention, lifecycle; rà bản đã tồn tại | Chỉ đổi retention cho các bản tương lai |
+| Synthetic canary appears in safe report | Fail test/gate; locate the field serialized outside the allowlist | Loosen regex to "make it green" |
+| Real token/PII appears in CI logs/artifacts | Restrict access; revoke/rotate secrets if needed; follow incident process | Re-run and assume the old copy vanished |
+| JUnit XML contains raw exception | Fix assertion/error mapping; inspect report builders too | Only turn off console output |
+| HTTP request dump includes `Authorization` | Disable raw request logs; replace with allowlisted status/route codes | Print more logs to debug publicly |
+| Testcontainers `getLogs()` contains credentials | Stop uploading raw logs; identify who writes credentials to container stdout | Run `docker logs` in public CI logs |
+| Report exports cleanly while all tests skipped | Fail pipeline via executed-count/required-gate policy | Manually mark `PASSED` |
+| Artifact has excessive retention / broad access | Fix ACLs, retention, lifecycle; audit existing artifacts | Change retention only for future runs |
 
-**Giải quyết sự cố đúng mức:** nếu đã công khai token thật, cần xem đó là dữ liệu đã bị lộ; tùy loại credential phải thu hồi/rotate, đánh giá phạm vi người có quyền truy cập, xóa artifact/log theo chính sách nền tảng và ghi nhận sự cố. Xóa file khỏi workspace sau khi upload **không thu hồi** bản sao ở artifact store hoặc cache.
+**Handle incidents properly:** if a real token was exposed, treat it as compromised; depending on credential type, revoke/rotate it, assess who had access, purge artifacts/logs per platform policy, and record the incident. Deleting a file from the workspace after upload **does not revoke** copies in artifact stores or caches.
 
-### 10.2. Checklist trước khi lưu và công bố report
+### 10.2. Checklist before saving and publishing reports
 
-- [ ] Report có **schema allowlist** hữu hạn, không serialize raw test/domain objects.
-- [ ] **PASSED và FAILED** đều được xuất bằng cùng chính sách an toàn.
-- [ ] Không có mật khẩu, bearer token, API key, cookie, refresh token, private key, DB credential.
-- [ ] Không có email/số điện thoại/địa chỉ thật hoặc resource/customer IDs nhạy cảm.
-- [ ] Không có raw request/response, URL query string hoặc `Throwable#getMessage()` chưa phân loại.
-- [ ] Tên test, tên file, parameterized display names không chứa dữ liệu người dùng.
-- [ ] Assertion khi fail không in actual object/record/HTTP response mang secret.
-- [ ] `@TempDir`/staging được dùng khi kiểm tra file trước khi publish; không upload staging.
-- [ ] Test readback xác nhận **bytes của file đã lưu** đúng allowlist.
-- [ ] Canary/negative control dùng **test-only synthetic secret**, không có giá trị bên ngoài.
-- [ ] JUnit XML, Maven/Gradle reports, stdout/stderr và stack traces được rà riêng.
-- [ ] MockMvc, SQL bind logging, Testcontainers `getLogs()`, Kafka payload và event registry không bị upload raw.
-- [ ] CI artifact chỉ định **đúng file đã kiểm chứng**, không dùng glob rộng `target/**`/`build/**`.
-- [ ] Scanner fail bằng **mã lỗi/nhãn**, không in đoạn secret khớp pattern.
-- [ ] Retention, quyền truy cập, xử lý artifact đã tồn tại và bảo mật runner được xác định.
-- [ ] Nếu không tạo được report hoặc không có required tests executed, gate không báo xanh giả.
-- [ ] `ApplicationModules.verify()` và các security tests behavior vẫn chạy độc lập với kiểm tra report riêng tư.
+- [ ] Reports have a finite **allowlist schema**, never serializing raw test/domain objects.
+- [ ] Both **PASSED and FAILED** outcomes are exported under the same safety policy.
+- [ ] Zero passwords, bearer tokens, API keys, cookies, refresh tokens, private keys, or DB credentials.
+- [ ] Zero real emails, phone numbers, addresses, or sensitive resource/customer IDs.
+- [ ] Zero raw requests/responses, URL query strings, or unclassified `Throwable#getMessage()`.
+- [ ] Test names, filenames, and parameterized display names contain no user data.
+- [ ] Failing assertions never print actual objects, records, or HTTP responses carrying secrets.
+- [ ] `@TempDir`/staging is used when verifying files prior to publishing; staging is never uploaded.
+- [ ] Readback tests verify **the saved file's bytes** match the allowlist.
+- [ ] Canaries/negative controls use **test-only synthetic secrets** with zero external validity.
+- [ ] JUnit XML, Maven/Gradle reports, stdout/stderr, and stack traces are audited separately.
+- [ ] MockMvc, SQL bind logging, Testcontainers `getLogs()`, Kafka payloads, and event registries are never uploaded raw.
+- [ ] CI artifacts specify **only the verified file**, never broad globs like `target/**` or `build/**`.
+- [ ] Scanners fail with **error codes/labels**, never printing matched secret snippets.
+- [ ] Retention, access permissions, handling of existing artifacts, and runner security are defined.
+- [ ] If reports fail to generate or zero required tests executed, the gate never passes falsely.
+- [ ] `ApplicationModules.verify()` and behavioral security tests continue running independently of report-privacy checks.
 
-### 10.3. Bài tập thực hành
+### 10.3. Practice exercises
 
-1. **Phân loại:** Với các trường `checkId`, `outcome`, `ownerEmail`, `Authorization`, `fullUrl`, `errorMessage`, lập allowlist tối thiểu cho report.
-2. **Rủi ro `toString()`:** Vì sao Java `record` chứa `authorizationHeader` có thể làm lộ token khi `log.info("{}", record)`?
-3. **Writer:** Viết `SafeSecurityReportWriter` chỉ xuất `format_version`, `check` và `outcome` như enum.
-4. **Readback:** Dùng `@TempDir` ghi file và đọc lại bằng `Files.readString`; assert file đúng schema mà không in toàn bộ actual report khi fail.
-5. **Hai trạng thái:** Chạy `@EnumSource(CheckOutcome.class)` và xác nhận cả `PASSED` lẫn `FAILED` đều không chứa synthetic canary.
-6. **Mutation:** Tạm thêm `observation.authorizationHeader()` vào writer. Vì sao test canary phải đỏ và cần hoàn nguyên ngay?
-7. **Assertion:** So sánh `assertThat(response).isEqualTo(expected)` với kiểm chứng `status == 403` qua boolean. Phép nào có nguy cơ in raw response khi fail?
-8. **TestReporter:** Viết `reporter.publishEntry("check", "INVOICE_OWNER_GUARD")`. Vì sao không publish `requestBody`?
-9. **JUnit XML:** Một suite không in token ra console nhưng XML vẫn có `system-out`. Đâu là bước kiểm tra tiếp theo?
-10. **Maven/Gradle:** Vì sao `redirectTestOutputToFile=true` và `showStandardStreams=false` không phải biện pháp redact?
-11. **Spring Modulith:** Một `Scenario` timeout và exception chứa serialized `OrderPaid` với email. Chọn error code nào có thể đưa vào public report thay raw payload?
-12. **Testcontainers:** Khi PostgreSQL container fail, có nên upload toàn bộ `container.getLogs()` lên artifact CI không? Nêu cách chẩn đoán có kiểm soát.
-13. **CI artifact:** Sửa workflow dùng `target/**` thành allowlist `target/safe-reports/security-summary.txt`; tại sao việc sửa path vẫn chưa đủ bảo vệ console logs?
-14. **Incident:** Nếu phát hiện access token thật trong artifact đã upload hôm qua, tại sao xóa bản local hôm nay chưa đủ?
-15. **Quality gate:** Report privacy test pass nhưng toàn bộ DB security tests skipped. Làm sao thiết kế gate không phát biểu sai rằng “mọi kiểm thử bảo mật đã đạt”?
+1. **Classification:** Given fields `checkId`, `outcome`, `ownerEmail`, `Authorization`, `fullUrl`, and `errorMessage`, define a minimal report allowlist.
+2. **`toString()` risk:** Why can a Java `record` containing `authorizationHeader` expose tokens during `log.info("{}", record)`?
+3. **Writer:** Implement `SafeSecurityReportWriter` emitting only `format_version`, `check`, and `outcome` as enums.
+4. **Readback:** Use `@TempDir` to write a file and read it back with `Files.readString`; assert the schema without printing the full actual report on failure.
+5. **Both states:** Run `@EnumSource(CheckOutcome.class)` and verify neither `PASSED` nor `FAILED` contains the synthetic canary.
+6. **Mutation:** Temporarily append `observation.authorizationHeader()` in the writer. Why must the canary test fail and be reverted immediately?
+7. **Assertions:** Compare `assertThat(response).isEqualTo(expected)` against checking `status == 403` via a boolean. Which risks printing raw responses on failure?
+8. **TestReporter:** Write `reporter.publishEntry("check", "INVOICE_OWNER_GUARD")`. Why must `requestBody` never be published?
+9. **JUnit XML:** A suite prints no tokens to the console, yet XML still contains `system-out`. What is the next check?
+10. **Maven/Gradle:** Why are `redirectTestOutputToFile=true` and `showStandardStreams=false` not redaction controls?
+11. **Spring Modulith:** A `Scenario` times out and the exception holds a serialized `OrderPaid` with an email. Which error code can enter a public report instead of the raw payload?
+12. **Testcontainers:** When a PostgreSQL container fails, should the entire `container.getLogs()` be uploaded as a CI artifact? Describe a controlled diagnostic approach.
+13. **CI artifacts:** You change a workflow from `target/**` to allowlist `target/safe-reports/security-summary.txt`; why is fixing the path still insufficient to protect console logs?
+14. **Incidents:** If a real access token is found in an artifact uploaded yesterday, why is deleting today's local file insufficient?
+15. **Quality gates:** The report-privacy test passes while all DB security tests were skipped. How do you design the gate so it never falsely states "all security tests passed"?
 
-**Gợi ý:** (1) chỉ enum metadata; (2) auto-`toString()`; (3) projection; (4) boolean assertions; (5) cả hai outcomes; (6) test fail không in raw; (7) so raw object dễ leak; (8) report entry có thể được lưu; (9) rà XML/plugin outputs; (10) chỉ thay vị trí/hiển thị; (11) `EVENT_STATE_TIMEOUT`; (12) cần sanitized diagnostics; (13) console thuộc surface riêng; (14) rotate/revoke và xử lý bản sao; (15) executed-count, quality gate độc lập.
+**Hints:** (1) enum metadata only; (2) auto-`toString()`; (3) projection; (4) boolean assertions; (5) both outcomes; (6) test fails without printing raw content; (7) comparing raw objects leaks easily; (8) report entries can be persisted; (9) audit XML/plugin outputs; (10) they only alter storage location or console display; (11) `EVENT_STATE_TIMEOUT`; (12) sanitized diagnostics needed; (13) console logs are a separate surface; (14) rotate/revoke and handle stored copies; (15) executed-count checks, independent quality gates.
 
-### 10.4. Tài liệu tham khảo
+### 10.4. References
 
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): nhóm dữ liệu không nên đưa vào log, xử lý input, bảo vệ lưu trữ và truy cập.
-- [JUnit Jupiter — TestReporter](https://docs.junit.org/current/api/org.junit.jupiter.api/org/junit/jupiter/api/TestReporter.html): `publishEntry(...)` và reporting entries.
-- [JUnit Jupiter — TempDir](https://docs.junit.org/current/api/org.junit.jupiter.api/org/junit/jupiter/api/io/TempDir.html): thư mục tạm biệt lập cho test.
-- [Maven Surefire — Plugin Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo): `redirectTestOutputToFile`, `enableOutErrElements` và các reports.
-- [Maven Surefire — Report Plugin](https://maven.apache.org/surefire/maven-surefire-report-plugin/): tổng hợp báo cáo kiểm thử.
-- [Gradle — Testing in Java and JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): XML/HTML test reports và console test logging.
-- [Gradle — TestLogging DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.logging.TestLogging.html): `showStandardStreams`, exception format và giới hạn của console settings.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): categories of data to exclude from logs, input handling, storage protection, and access control.
+- [JUnit Jupiter — TestReporter](https://docs.junit.org/current/api/org.junit.jupiter.api/org/junit/jupiter/api/TestReporter.html): `publishEntry(...)` and reporting entries.
+- [JUnit Jupiter — TempDir](https://docs.junit.org/current/api/org.junit.jupiter.api/org/junit/jupiter/api/io/TempDir.html): isolated temporary directories for tests.
+- [Maven Surefire — Plugin Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo): `redirectTestOutputToFile`, `enableOutErrElements`, and reports.
+- [Maven Surefire — Report Plugin](https://maven.apache.org/surefire/maven-surefire-report-plugin/): test report aggregation.
+- [Gradle — Testing in Java and JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): XML/HTML test reports and console test logging.
+- [Gradle — TestLogging DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.logging.TestLogging.html): `showStandardStreams`, exception formatting, and limits of console settings.
 - [GitHub Actions — upload-artifact](https://github.com/actions/upload-artifact): `path`, `if-no-files-found`, `retention-days`.
-- [GitHub Docs — Artifact and Log Retention](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository): retention và quyền quản trị.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và vòng đời module test.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry, event payload và async handling.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): architecture gate tách khỏi runtime security/report gate.
-- [Testcontainers Java — Container Logs](https://java.testcontainers.org/features/container_logs/): `getLogs()` và `followOutput(...)`, cần chính sách riêng khi lưu.
+- [GitHub Docs — Artifact and Log Retention](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository): retention and administrative controls.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and module test lifecycles.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry, event payloads, and async handling.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): architecture gates separate from runtime security/report gates.
+- [Testcontainers Java — Container Logs](https://java.testcontainers.org/features/container_logs/): `getLogs()` and `followOutput(...)`, requiring dedicated policies when persisted.

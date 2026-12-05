@@ -1,19 +1,19 @@
-# Phân quyền đối tượng tại service để bảo vệ dữ liệu nghiệp vụ
+# Object-Level Authorization in Services to Protect Business Data
 
-Trong chương **Ranh giới bảo vệ** của `SPRING_SECURITY_HTTP_PROTECTION`, một nguyên tắc thiết kế quan trọng là **quyền truy cập một endpoint không đồng nghĩa với quyền truy cập mọi đối tượng mà endpoint đó xử lý**. Spring Security có thể xác thực người gọi, kiểm tra vai trò hoặc scope ở tầng HTTP, đồng thời bảo vệ CSRF, session, CORS, security headers và HTTP firewall. Nhưng hệ thống vẫn có thể lộ dữ liệu nếu service nhận một `invoiceId`, `orderId`, `documentId` hoặc `tenantId` từ client rồi truy vấn hoặc cập nhật đối tượng mà không kiểm tra quyền trên chính đối tượng đó.
+In the **Protection Boundaries** chapter of `SPRING_SECURITY_HTTP_PROTECTION`, a core design principle is that **permission to access an endpoint does not mean permission to access every object that endpoint handles**. Spring Security authenticates callers, checks roles or scopes at the HTTP layer, and enforces CSRF, sessions, CORS, security headers, and the HTTP firewall. Yet a system can still leak data if a service accepts an `invoiceId`, `orderId`, `documentId`, or `tenantId` from a client and queries or updates that object without checking permissions on the specific object itself.
 
-Bài học này hướng dẫn đặt ranh giới phân quyền đối tượng tại **service** trong ứng dụng Spring Security Servlet và Reactive: xác định người dùng, tenant, đối tượng, hành động và điều kiện nghiệp vụ; chặn IDOR/BOLA; thiết kế kiểm tra quyền trước khi đọc, trả dữ liệu hoặc thay đổi trạng thái; đồng thời kiểm thử cả các luồng HTTP lẫn lời gọi nội bộ.
+This lesson shows how to place the object-level authorization boundary inside the **service** for Spring Security Servlet and Reactive apps: identifying the actor, tenant, resource, action, and business conditions; stopping IDOR/BOLA; checking permissions before reading, returning data, or mutating state; and testing both HTTP flows and internal calls.
 
-## 1. Vì sao kiểm tra quyền ở HTTP chưa đủ?
+## 1. Why HTTP Authorization Alone Is Not Enough
 
-Giả sử một ứng dụng quản lý hóa đơn có endpoint:
+Suppose an invoicing app exposes:
 
 ```http
 GET /api/invoices/6d7b6c00-0000-4000-8000-000000000002
 Authorization: Bearer <access-token>
 ```
 
-Người dùng Alice có quyền `invoice:read`, nhưng ID trên thuộc hóa đơn của Bob hoặc thuộc một khách hàng doanh nghiệp (tenant) khác. Cấu hình chỉ kiểm tra scope là chưa đủ:
+User Alice holds `invoice:read`, yet that ID belongs to Bob's invoice or a different corporate customer (tenant). Checking only the scope is insufficient:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -22,57 +22,57 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated());
 ```
 
-Vì Alice cũng có `invoice:read`, request qua được lớp kiểm tra này. Nếu service gọi `repository.findById(invoiceId)` và trả DTO ngay, Alice có thể thử ID khác để xem hóa đơn không thuộc quyền của mình. Lỗ hổng này thường được gọi là **IDOR (Insecure Direct Object Reference)** hoặc **BOLA (Broken Object Level Authorization)**. ID có dạng UUID khó đoán có thể giảm khả năng dò tìm hàng loạt nhưng **không thay thế phân quyền**: ID có thể bị lộ qua email, URL, log, lịch sử, referrer hoặc một API khác.
+Because Alice also has `invoice:read`, the request clears that rule. If the service calls `repository.findById(invoiceId)` and returns a DTO right away, Alice can try other IDs to view invoices she does not own. This vulnerability is known as **IDOR (Insecure Direct Object Reference)** or **BOLA (Broken Object Level Authorization)**. Unpredictable UUIDs hinder sequential guessing yet **never replace authorization**: IDs can leak in emails, URLs, logs, history, Referer headers, or other APIs.
 
-Điểm quyết định là server phải trả lời: **“Người dùng hiện tại có được thực hiện hành động này trên đối tượng cụ thể này, trong ngữ cảnh hiện tại không?”** Chỉ xác thực token và xác nhận người dùng có vai trò chung là chưa trả lời được câu hỏi đó.
+The decisive question the server must answer is: **"Is the current user allowed to perform this action on this specific object in the current context?"** Validating a token and checking a broad role cannot answer that.
 
 ```mermaid
 flowchart TD
-    A[HTTP request, job hoặc message] --> B[Service nghiệp vụ]
-    B --> C[Nhận Actor từ ngữ cảnh đã xác thực]
-    C --> D[Tra cứu đối tượng theo tenant đã xác thực]
-    D --> E{Đối tượng có tồn tại và hiển thị?}
-    E -- Không --> F[Không trả dữ liệu, ví dụ 404]
-    E -- Có --> G{Policy cho Actor + Action + Resource?}
-    G -- Không --> H[Từ chối truy cập, ví dụ 403]
-    G -- Có --> I[Kiểm tra điều kiện nghiệp vụ]
-    I --> J[Đọc hoặc thay đổi trạng thái]
-    J --> K[Trả DTO được phép hiển thị]
+    A[HTTP request, job, or message] --> B[Business service]
+    B --> C[Obtain Actor from authenticated context]
+    C --> D[Look up object scoped by verified tenant]
+    D --> E{Object exists and visible?}
+    E -- No --> F[Return no data, e.g., 404]
+    E -- Yes --> G{Policy allows Actor + Action + Resource?}
+    G -- No --> H[Deny access, e.g., 403]
+    G -- Yes --> I[Check business state conditions]
+    I --> J[Read or mutate state]
+    J --> K[Return permitted DTO]
 ```
 
-Mô hình trên thể hiện một cách thiết kế thường dùng, không quy định bắt buộc trả `403` hay `404` cho mọi hệ thống. Trong một số miền dữ liệu nhạy cảm, cả đối tượng không tồn tại **và** đối tượng không được phép biết tới đều cần phản hồi `404` để giảm khả năng xác nhận sự tồn tại của đối tượng.
+This diagram illustrates a common design rather than mandating `403` vs. `404` for every system. In sensitive domains, both nonexistent objects **and** unauthorized objects may need `404` responses to avoid confirming whether an object exists.
 
-## 2. Phân biệt các lớp quyền và nguồn dữ liệu đáng tin
+## 2. Distinguishing Permission Layers and Trusted Data Sources
 
-Tại service, quyết định quyền thường gồm năm thành phần:
+Inside a service, an authorization decision typically involves five elements:
 
-| Thành phần | Ví dụ | Cách xác định đáng tin |
+| Element | Example | How to Determine Reliably |
 | --- | --- | --- |
-| **Actor** — ai đang hành động? | Alice, service account, tác vụ nền | Identity đã xác thực từ Spring Security hoặc ngữ cảnh tác vụ nội bộ được thiết lập rõ ràng |
-| **Action** — làm gì? | `invoice:read`, `invoice:cancel`, `invoice:export` | Lệnh nghiệp vụ mà service đang thực thi |
-| **Resource** — đối tượng nào? | Hóa đơn `INV-2026-002` | Bản ghi thực tế từ nguồn dữ liệu tin cậy |
-| **Tenant/scope** — thuộc vùng dữ liệu nào? | Công ty A, dự án P | Tenant được kiểm chứng từ token/principal và quyền thành viên; tenant của đối tượng lấy từ DB |
-| **Điều kiện** — trong trạng thái nào? | Hóa đơn còn nháp, chưa khóa sổ | Trạng thái hiện tại và luật nghiệp vụ phía server |
+| **Actor** — who is acting? | Alice, service account, background job | Authenticated identity from Spring Security or an explicit internal job context |
+| **Action** — what operation? | `invoice:read`, `invoice:cancel`, `invoice:export` | The business command the service executes |
+| **Resource** — which object? | Invoice `INV-2026-002` | Actual record loaded from a trusted data source |
+| **Tenant/scope** — which data partition? | Company A, Project P | Tenant verified from token/principal and membership; object's tenant read from DB |
+| **Conditions** — in what state? | Invoice is still draft, not closed | Current state and server-side business rules |
 
-Ví dụ chính sách đọc và hủy hóa đơn:
+Sample policy for reading and canceling invoices:
 
-| Người gọi | Đối tượng | Đọc | Hủy |
+| Caller | Target Object | Read | Cancel |
 | --- | --- | --- | --- |
-| Chủ hóa đơn có quyền `invoice:read` | Cùng tenant, do mình sở hữu | Cho phép | Chỉ khi có thêm quyền `invoice:cancel` và trạng thái cho phép |
-| Kế toán được phân công có `invoice:read` và `invoice:finance` | Cùng tenant, đúng tài khoản được phân công | Cho phép | Tùy chính sách hủy riêng |
-| Người dùng cùng tenant nhưng không sở hữu/không được phân công | Hóa đơn của đồng nghiệp | Từ chối | Từ chối |
-| Người dùng có role quản trị **của tenant A** | Hóa đơn thuộc tenant B | Từ chối | Từ chối |
-| Người dùng chưa xác thực | Bất kỳ hóa đơn riêng tư nào | Từ chối | Từ chối |
+| Invoice owner with `invoice:read` | Same tenant, owned by caller | Allowed | Only if also holding `invoice:cancel` and valid state |
+| Assigned accountant with `invoice:read` and `invoice:finance` | Same tenant, assigned account | Allowed | Depends on separate cancel policy |
+| Same-tenant user who is neither owner nor assigned | Colleague's invoice | Denied | Denied |
+| User with admin role **in Tenant A** | Invoice in Tenant B | Denied | Denied |
+| Unauthenticated user | Any private invoice | Denied | Denied |
 
-Đây là ví dụ kết hợp **RBAC** (vai trò/quyền chung), **ABAC** (thuộc tính actor, resource, trạng thái) và kiểm tra **ownership/tenant**. Role `ADMIN` chỉ có ý nghĩa trong phạm vi được cấp. Không nên coi một role quản trị tenant là quyền toàn hệ thống nếu nghiệp vụ không định nghĩa như vậy.
+This combines **RBAC** (general roles/authorities), **ABAC** (actor, resource, and state attributes), and **ownership/tenant** checks. An `ADMIN` role applies only within its granted scope; never treat a tenant admin role as system-wide unless explicitly specified by business rules.
 
-**Ranh giới tin cậy:** `invoiceId` trong path, `ownerUserId` trong JSON, `X-Tenant-Id` hoặc `tenantId` trên query string đều do client điều khiển. Có thể dùng chúng để chỉ định đối tượng muốn thao tác, nhưng không được dùng làm bằng chứng quyền. Với ứng dụng đa tenant cho phép chuyển tenant, server phải kiểm tra người dùng là thành viên hợp lệ của tenant được chọn trước khi đưa tenant đó vào ngữ cảnh actor. Với Spring Security OAuth2 Resource Server, claim trong JWT chỉ nên được tin sau bước kiểm tra chữ ký, issuer, audience, thời hạn và ý nghĩa claim theo hệ thống; đôi khi vẫn phải tra cứu lại quyền thành viên còn hiệu lực.
+**Trust boundary:** `invoiceId` in the path, `ownerUserId` in JSON, `X-Tenant-Id`, or `tenantId` in query strings are all client-controlled. Use them to identify *which* target the client wants, never as proof of permission. In multi-tenant apps with tenant switching, the server must verify the user is an active member of the chosen tenant before placing it in the actor context. With Spring Security OAuth2 Resource Server, trust JWT claims only after validating signature, issuer, audience, expiry, and claim semantics—sometimes also re-checking live membership in the database.
 
-## 3. Đặt kiểm tra ở service và thu hẹp truy vấn dữ liệu
+## 3. Placing Checks in Services and Narrowing Data Queries
 
-Một controller được bảo vệ bằng `hasAuthority('invoice:read')` vẫn có thể bị gọi từ nhiều nguồn: REST API, GraphQL, message listener, tác vụ đồng bộ, batch job hoặc một service khác. Đặt policy ở service giúp mọi đường đi dùng chung một quy tắc. Tuy nhiên, kiểm tra thông qua annotation của Spring Security chỉ hoạt động khi lời gọi đi qua **Spring AOP proxy** tương ứng; sẽ xem kỹ giới hạn này ở phần sau.
+A controller guarded by `hasAuthority('invoice:read')` may still share logic with multiple callers: REST APIs, GraphQL, message listeners, scheduled tasks, batch jobs, or other services. Placing policies in the service gives all callers a shared rule. Note, however, that Spring Security annotations work only when calls cross the corresponding **Spring AOP proxy**; we examine that caveat shortly.
 
-Với Spring Security Servlet, trước hết bật method security:
+With Spring Security Servlet, first enable method security:
 
 ```java
 @Configuration
@@ -81,19 +81,19 @@ class MethodSecurityConfiguration {
 }
 ```
 
-Từ đây có thể dùng `@PreAuthorize` cho quyền mức chức năng. Ví dụ sau chỉ làm **điều kiện đầu vào**:
+You can then apply `@PreAuthorize` for coarse functional permissions. The snippet below serves strictly as an **entry check**:
 
 ```java
 @PreAuthorize("hasAuthority('invoice:read')")
 public InvoiceView getInvoice(UUID invoiceId) {
-    // BÊN TRONG vẫn phải kiểm tra invoice thuộc tenant/chủ sở hữu phù hợp.
-    // @PreAuthorize ở đây chưa xác nhận quyền trên invoiceId cụ thể.
+    // INSIDE, you must still verify the invoice belongs to the right tenant/owner.
+    // @PreAuthorize here has not verified permission on this specific invoiceId.
 }
 ```
 
-### Mẫu service kiểm tra tenant + quyền trên bản ghi
+### Sample Service Checking Tenant + Record-Level Permission
 
-Giả sử tồn tại `Actor` đã được ánh xạ từ identity tin cậy, chứa `userId`, `tenantId` đã kiểm tra quyền thành viên và tập quyền ứng dụng. `ActorResolver.current()` lấy actor từ ngữ cảnh xác thực phía server (không lấy trực tiếp từ request body). `Invoice` có `id`, `tenantId`, `ownerUserId`, `accountId`, trạng thái và `@Version`. Các class bên dưới là **mẫu kiến trúc minh họa**; ứng dụng cần triển khai entity, DTO, resolver, exception mapping và repository theo mô hình dữ liệu của mình.
+Assume an `Actor` mapped from trusted identity holds `userId`, verified `tenantId`, and application permissions. `ActorResolver.current()` resolves the actor from server-side authentication context (never from the request body). `Invoice` has `id`, `tenantId`, `ownerUserId`, `accountId`, status, and `@Version`. The classes below are **illustrative architectural patterns**; adapt entities, DTOs, resolvers, exception mapping, and repositories to your own data model.
 
 ```java
 public record Actor(UUID userId, UUID tenantId, Set<String> permissions) {
@@ -141,15 +141,15 @@ public class InvoiceService {
             .orElseThrow(InvoiceNotVisibleException::new);
 
         policy.assertCanCancel(actor, invoice);
-        invoice.cancelIfDraft(); // Entity áp dụng luật trạng thái, cập nhật có kiểm soát.
-        // JPA dirty checking sẽ ghi trong transaction khi commit.
+        invoice.cancelIfDraft(); // Entity enforces state transitions safely.
+        // JPA dirty checking persists on transaction commit.
     }
 }
 ```
 
-Hai phương thức cùng bảo vệ bằng **ba tầng**: method security chặn thiếu quyền chung; truy vấn giới hạn theo tenant có hiệu lực; policy kiểm tra quan hệ actor–đối tượng. Kiểm tra trạng thái bên entity/domain (`cancelIfDraft`) là quy tắc nghiệp vụ bổ sung, không được coi là thay thế policy. Dùng `InvoiceView`/DTO giúp chủ động chọn trường trả về, tránh vô tình xuất dữ liệu nội bộ khi trả thẳng JPA entity.
+Both methods enforce **three layers**: method security blocks missing functional authorities; queries scope to the active tenant; and `policy` checks the actor–resource relationship. Domain state rules inside the entity (`cancelIfDraft`) complement—never replace—authorization policy. Returning `InvoiceView` DTOs explicitly selects exposed fields and prevents accidentally leaking internal columns by returning raw JPA entities.
 
-Một policy điển hình:
+Typical policy class:
 
 ```java
 @Component
@@ -169,7 +169,7 @@ public class InvoicePolicy {
                 actor.tenantId(), invoice.getAccountId(), actor.userId());
 
         if (!actor.has("invoice:read") || !(owner || assignedFinance)) {
-            throw new AccessDeniedException("Không có quyền đọc hóa đơn");
+            throw new AccessDeniedException("Not authorized to read invoice");
         }
     }
 
@@ -177,65 +177,65 @@ public class InvoicePolicy {
         requireSameTenant(actor, invoice);
 
         boolean owner = invoice.getOwnerUserId().equals(actor.userId());
-        // Chính sách minh họa: chỉ chủ sở hữu có quyền hủy được hủy.
+        // Illustrative policy: only the owner with cancel permission may cancel.
         if (!actor.has("invoice:cancel") || !owner) {
-            throw new AccessDeniedException("Không có quyền hủy hóa đơn");
+            throw new AccessDeniedException("Not authorized to cancel invoice");
         }
     }
 
     private void requireSameTenant(Actor actor, Invoice invoice) {
         if (!invoice.getTenantId().equals(actor.tenantId())) {
-            throw new AccessDeniedException("Không cùng phạm vi dữ liệu");
+            throw new AccessDeniedException("Outside data scope");
         }
     }
 }
 ```
 
-`AssignmentRepository` là nguồn kiểm tra phân công **phía server**, có lọc theo tenant; không nhận tuyên bố “tôi là người được phân công” từ client. Trong policy này, quyền đọc của kế toán được ràng buộc với đúng `accountId` của hóa đơn. Quyền hủy được định nghĩa chặt hơn quyền đọc. Tùy nghiệp vụ có thể cần bổ sung `invoice:finance` cho việc hủy, xác nhận hai người, giới hạn số tiền hoặc quy trình phê duyệt.
+`AssignmentRepository` checks assignments **server-side** scoped by tenant; never accept client claims of "I am assigned." Here, an accountant's read access is tied strictly to the invoice's `accountId`. Cancellation is stricter than reading; depending on business rules, you might also add `invoice:finance`, dual-control approval, amount thresholds, or approval workflows.
 
-`InvoiceNotVisibleException` cần được map thành `404` ở HTTP adapter nếu hệ thống chọn quy ước “không có bản ghi trong tenant hiện tại”. `AccessDeniedException` thường dẫn đến `403` cho người dùng đã xác thực qua Spring Security web integration. Nếu chính sách yêu cầu **che cả sự tồn tại của hóa đơn thuộc cùng tenant**, hãy dùng phản hồi thống nhất cho cả trường hợp không tìm thấy và không có quyền; cần thiết kế thống nhất tại service và lớp xử lý lỗi, kể cả list/detail/report.
+`InvoiceNotVisibleException` maps to `404` at the HTTP adapter when adopting the convention "no record visible in the current tenant." `AccessDeniedException` typically yields `403` for authenticated users via Spring Security web integration. If policy requires **hiding the existence of unauthorized invoices even within the same tenant**, return a uniform response for both missing and forbidden records consistently across detail, list, and report endpoints.
 
-### Vì sao lọc tenant ngay tại repository?
+### Why Filter by Tenant Right in the Repository?
 
-Nếu service dùng `findById(invoiceId)` rồi mới so tenant, một lập trình viên khác có thể quên bước policy trong endpoint mới. Truy vấn `findByIdAndTenantId` thu hẹp phạm vi từ đầu, giảm khả năng đưa dữ liệu khác tenant vào bộ nhớ hoặc cache không phù hợp. Tuy nhiên truy vấn theo tenant **chưa đủ** để kiểm tra ownership hoặc phân công trong cùng tenant; policy vẫn cần thiết. Trong hệ thống nhạy cảm có thể bổ sung row-level security ở DB như một lớp bảo vệ độc lập, với ngữ cảnh kết nối/tenant được thiết lập và xóa đúng cách.
+If a service uses `findById(invoiceId)` and compares tenants later, another developer might forget the policy check in a new endpoint. `findByIdAndTenantId` narrows scope upfront, reducing the risk of loading cross-tenant data into memory or shared caches. Still, tenant filtering **alone is insufficient** for within-tenant ownership or assignment checks; `policy` remains mandatory. Sensitive systems may also add database row-level security as an independent layer, ensuring connection tenant context is cleanly set and cleared.
 
-## 4. Lựa chọn giữa `@PreAuthorize`, `@PostAuthorize` và policy trong service
+## 4. Choosing Between `@PreAuthorize`, `@PostAuthorize`, and In-Service Policies
 
-Spring Security hỗ trợ kiểm tra trước/sau method thông qua method security. Cách dùng cần phù hợp với lúc hệ thống biết đối tượng thực sự là gì:
+Spring Security offers before/after method checks via method security. Pick the approach matching when the system knows the real target object:
 
-| Cách làm | Thích hợp | Giới hạn cần nhận biết |
+| Approach | Best Fit | Caveats to Recognize |
 | --- | --- | --- |
-| `@PreAuthorize("hasAuthority('invoice:read')")` | Chặn sớm người thiếu quyền chức năng | Không quyết định được ownership chỉ từ quyền chung |
-| `@PreAuthorize("@invoiceAuthz.canRead(authentication, #id)")` | Kiểm tra quyền trên ID bằng bean chính sách trước khi vào method | Có thể phải đọc DB thêm lần; cần bảo đảm tenant, trạng thái và tính nhất quán với truy vấn nghiệp vụ |
-| Policy sau khi load entity, **trước khi trả dữ liệu hoặc mutate** | Cần biết owner, tenant, account và trạng thái thực | Tất cả đường đi quan trọng phải gọi policy; không được bỏ qua trong method mới |
-| `@PostAuthorize("@invoiceAuthz.canRead(authentication, returnObject)")` | Một số thao tác **chỉ đọc**, kết quả trả về chứa thông tin để quyết định quyền | Method đã chạy trước khi bị từ chối; không dùng như chốt bảo vệ duy nhất cho ghi dữ liệu hoặc side effect |
-| `@PostFilter` | Lọc kết quả nhỏ trong trường hợp đặc thù | Có thể tải dữ liệu trái phép trước khi lọc; không giải quyết chi phí query, pagination, count hoặc cache |
+| `@PreAuthorize("hasAuthority('invoice:read')")` | Fast rejection of users lacking functional permission | Cannot check object ownership from broad authorities alone |
+| `@PreAuthorize("@invoiceAuthz.canRead(authentication, #id)")` | Checking permission on an ID via a policy bean before entering the method | May trigger an extra DB read; ensure tenant, state, and transactional consistency with business queries |
+| Policy check after loading entity, **before returning or mutating** | Needs real owner, tenant, account, and state | Every important code path must call the policy; easy to miss in new methods if not centralized |
+| `@PostAuthorize("@invoiceAuthz.canRead(authentication, returnObject)")` | Certain **read-only** methods where the return object holds authorization fields | Method already executed before rejection; never use as the sole guard for writes or side effects |
+| `@PostFilter` | Filtering small collections in niche cases | Loads unauthorized rows before filtering; breaks query cost, pagination, counts, and caching |
 
-Trong ví dụ đơn giản, có thể viết `@PreAuthorize("@invoiceAccess.canRead(authentication, #invoiceId)")`, nơi `invoiceAccess` là Spring bean tự kiểm tra quyền cho ID. Nhưng nếu bean kiểm tra một bản ghi rồi service sau đó tải lại bản ghi đã thay đổi, có thể xuất hiện khoảng hở **time-of-check/time-of-use (TOCTOU)**. Cân nhắc cùng một transaction, cơ chế khóa, optimistic version hoặc câu lệnh cập nhật có điều kiện khi yêu cầu nghiệp vụ đòi hỏi tính nhất quán cao. Đặc biệt, `@PostAuthorize` chạy **sau khi method thực thi**, vì vậy nếu method đã chuyển tiền, gửi email hoặc hủy hóa đơn thì một lỗi access denied sau đó không thể tự động hoàn tác mọi side effect.
+For simple cases, you can write `@PreAuthorize("@invoiceAccess.canRead(authentication, #invoiceId)")` where `invoiceAccess` is a Spring bean checking access for that ID. Yet if that bean checks a record and the service later reloads a modified version, a **time-of-check/time-of-use (TOCTOU)** window opens. Use a shared transaction, locking, optimistic versioning, or conditional updates when strict consistency is required. Above all, `@PostAuthorize` runs **after the method executes**—if the method transferred funds, sent emails, or canceled an invoice, throwing access denied afterward cannot automatically undo external side effects.
 
-Chú ý Spring AOP: lời gọi `this.cancelInvoice(id)` từ một method khác **trong cùng instance** thường bỏ qua proxy và vì thế bỏ qua `@PreAuthorize` của `cancelInvoice`; tương tự annotation trên private method không được bảo vệ theo kỳ vọng. Đặt các phương thức bảo vệ trên Spring bean được gọi qua proxy và giữ policy kiểm tra trực tiếp trong đường đi tới thao tác nhạy cảm. Khi chuyển sang AspectJ weaving, Kotlin hoặc các cấu hình proxy khác, hành vi intercept cần được xác minh riêng.
+Watch out for Spring AOP: calling `this.cancelInvoice(id)` from another method **inside the same class** bypasses the proxy and skips `@PreAuthorize` on `cancelInvoice`; likewise, annotations on private methods are not intercepted. Put guarded methods on Spring beans invoked through proxies, and keep explicit policy checks directly on paths leading to sensitive actions. When using AspectJ weaving, Kotlin, or custom proxy configs, verify interception behavior explicitly.
 
-## 5. Bảo vệ mọi thao tác với dữ liệu nghiệp vụ
+## 5. Protecting Every Operation on Business Data
 
-Phân quyền đối tượng cần xuất hiện nhất quán ở **đọc, ghi, liệt kê, tìm kiếm, xuất dữ liệu và thao tác theo lô**.
+Object-level authorization must apply consistently across **reads, writes, listings, searches, exports, and bulk operations**.
 
-**Đọc chi tiết:** tra cứu theo tenant đáng tin; xác minh owner/phân công/nhóm; tạo DTO. Không cho phép chỉ dựa vào ID bí mật hoặc scope `read` chung.
+**Detail reads:** look up by trusted tenant; verify owner/assignment/group; map to a DTO. Never rely solely on secret IDs or a generic `read` scope.
 
-**Cập nhật:** kiểm tra quyền trên entity hiện tại **trước** khi áp dụng thay đổi. Không cho mapper chép `tenantId`, `ownerUserId`, `approvalStatus` hoặc `createdBy` từ request mà không có luật riêng. Với đổi chủ sở hữu hay chuyển tenant, cần quyền **transfer** rõ ràng, kiểm tra cả phạm vi nguồn và đích.
+**Updates:** check permissions on the existing entity **before** applying edits. Never let mappers copy `tenantId`, `ownerUserId`, `approvalStatus`, or `createdBy` from requests without explicit rules. Changing ownership or transferring tenants requires an explicit **transfer** permission verifying both source and destination scopes.
 
-**Xóa/hủy/duyệt:** xem xét trạng thái như `DRAFT`, `APPROVED`, `PAID`, giới hạn số tiền, chữ ký hai người hoặc phân tách nhiệm vụ. Kiểm tra quyền và domain invariant trước khi ghi; xử lý tranh chấp bằng transaction/version hoặc điều kiện cập nhật.
+**Deletes / cancellations / approvals:** check states like `DRAFT`, `APPROVED`, and `PAID`, monetary limits, dual control, or separation of duties. Enforce permissions and domain invariants before writing; handle concurrent writes with transactions, `@Version`, or conditional updates.
 
-**Danh sách và báo cáo:** áp predicate quyền tại DB, ví dụ `WHERE tenant_id = :tenantId AND (owner_id = :userId OR ...)`. Lọc sau khi lấy toàn bộ bảng có thể lộ số lượng, làm sai phân trang và tốn tài nguyên. `count`, `search`, `aggregation`, `autocomplete`, dashboard, export CSV/PDF và các API gợi ý đều cần cùng phạm vi dữ liệu.
+**Lists and reports:** push authorization predicates into the DB query, e.g., `WHERE tenant_id = :tenantId AND (owner_id = :userId OR ...)`. Fetching a full table and filtering in memory leaks counts, breaks pagination, and wastes resources. `count`, `search`, `aggregation`, `autocomplete`, dashboards, CSV/PDF exports, and suggestion APIs must all enforce the same scope.
 
-**Nested resource:** với `/projects/{projectId}/tasks/{taskId}`, bảo đảm task thực sự thuộc project đang truy cập, và người gọi được quyền đối với task/project liên quan. Không kiểm tra độc lập hai ID rồi ghép nhầm quan hệ của chúng.
+**Nested resources:** for `/projects/{projectId}/tasks/{taskId}`, verify the task actually belongs to that project and the caller has access to the task/project. Never check the two IDs independently and assume their relationship matches.
 
-**Bulk operations:** với danh sách `invoiceIds`, phải kiểm tra **từng bản ghi** hoặc dùng câu lệnh update/delete có predicate quyền tương đương. Quy định rõ toàn bộ batch phải được phép mới thực thi, hay chấp nhận kết quả từng phần; không cho một ID hợp lệ “che” các ID không được phép.
+**Bulk operations:** for a list of `invoiceIds`, check **every record** or execute conditional updates/deletes carrying the authorization predicate. Define explicitly whether the whole batch fails atomically or returns per-item results; never let one valid ID mask unauthorized IDs.
 
-**Tác vụ nền và sự kiện:** một job thiếu HTTP request vẫn phải có actor/service principal và phạm vi tenant rõ ràng; quyền của tác vụ tự động là chính sách riêng. Không tự động dùng quyền quản trị toàn hệ thống cho mọi job vì không có người dùng đang đăng nhập. Khi đọc lại resource từ message queue, xác thực nguồn message và áp dụng policy cho ngữ cảnh chạy hiện tại.
+**Background jobs and events:** jobs lacking an HTTP request still require an explicit actor/service principal and tenant scope; automated job privileges need their own policy. Never grant every job global admin privileges merely because no user is logged in. When consuming queue messages, authenticate message origins and enforce policies for the current execution context.
 
-### Cập nhật có điều kiện khi cạnh tranh đồng thời
+### Conditional Updates Under Concurrent Contention
 
-Với nghiệp vụ hủy hóa đơn, `@Version` trên entity giúp phát hiện hai transaction ghi cùng phiên bản. Một hướng khác là câu lệnh cập nhật có điều kiện:
+For invoice cancellation, `@Version` on the entity detects two transactions modifying the same version. Alternatively, use a conditional update:
 
 ```sql
 UPDATE invoice
@@ -247,28 +247,28 @@ WHERE id = :invoiceId
   AND version = :expectedVersion;
 ```
 
-Số hàng cập nhật phải đúng `1`; `0` nghĩa là không có bản ghi phù hợp, trạng thái/version đã đổi hoặc người gọi không đáp ứng điều kiện. Không được kết luận ngay nguyên nhân để lộ sự tồn tại của bản ghi. Đây là **ví dụ SQL rút gọn**: tùy loại DB và nghiệp vụ, quyền có thể phụ thuộc bảng phân công, điều kiện phê duyệt hoặc trạng thái khác. Nếu việc thu hồi quyền và cập nhật đồng thời phải có hiệu lực tuyến tính, cần thiết kế giao dịch/khóa rõ ràng; riêng `@Version` trên hóa đơn không tự xử lý cuộc đua với thay đổi bảng thành viên/phân công.
+Updated rows must equal `1`; `0` means missing record, changed state/version, or unmet conditions—never disclose which reason if that leaks record existence. This is a **simplified SQL example**: depending on your DB and rules, access may also join assignments, approvals, or states. If concurrent permission revocation and updates require strict linearizability, coordinate transactions/locks explicitly; `@Version` on the invoice alone does not synchronize with concurrent changes to membership/assignment tables.
 
-## 6. Kiểm thử phân quyền đối tượng
+## 6. Testing Object-Level Authorization
 
-Kiểm thử nên tập trung vào **đối tượng cụ thể và kết quả nghiệp vụ**, không chỉ việc method có annotation. Dùng ít nhất hai tenant, hai tài khoản trong cùng tenant, một tài khoản được phân công và một tài khoản không được phân công. Dữ liệu test có ID cố định hoặc fixtures đọc được để xác định chính xác bản ghi nào được thao tác.
+Tests should verify **specific target objects and business outcomes**, not merely the presence of annotations. Seed at least two tenants, two accounts in the same tenant, one assigned accountant, and one unassigned user. Use fixed IDs or clear fixtures to prove exactly which records are accessed.
 
-| Ca kiểm thử | Input và điều kiện | Kỳ vọng |
+| Test Case | Input and Preconditions | Expected Outcome |
 | --- | --- | --- |
-| Người sở hữu đọc hóa đơn | Alice đọc hóa đơn của Alice trong tenant A, có `invoice:read` | Được xem đúng DTO |
-| Có quyền chung nhưng khác chủ | Bob cùng tenant A, không được phân công, có `invoice:read`, đọc hóa đơn của Alice | Bị từ chối, không nhận trường dữ liệu nào |
-| Khác tenant | Alice ở tenant A đọc hóa đơn tenant B bằng ID thật | Không thấy bản ghi; ví dụ `404` |
-| Kế toán được phân công | Kế toán có đúng quyền và phân công với account | Đọc được đúng hóa đơn thuộc account được phân công |
-| Kế toán chưa phân công | Có `invoice:finance` nhưng không được phân công với account | Từ chối |
-| Thiếu quyền chức năng | Chủ hóa đơn nhưng không có `invoice:read` | Method security/policy chặn |
-| Ghi trái quyền | Bob gọi hủy hóa đơn của Alice | Bị từ chối, status/version/audit không đổi |
-| Ghi sai trạng thái | Alice có quyền nhưng hóa đơn đã `PAID` | Không hủy, nhận lỗi nghiệp vụ phù hợp |
-| Dùng tenant do client tự chọn | Alice tenant A tự truyền header/param `tenant B` | Server không đổi quyền thành viên theo input chưa xác minh |
-| Trộn ID trong batch | 9 hóa đơn hợp lệ, 1 hóa đơn tenant B | Không thao tác ID ngoài quyền; xử lý cả batch theo chính sách công bố |
-| Nhánh gọi nội bộ | Job/GraphQL/service gọi cùng tác vụ | Policy được áp dụng theo ngữ cảnh actor tương ứng |
-| Quyền vừa bị thu hồi | Phân công của kế toán bị thu hồi trước yêu cầu mới | Yêu cầu mới bị chặn sau khi nguồn quyền cập nhật |
+| Owner reads invoice | Alice reads Alice's invoice in Tenant A with `invoice:read` | Returns expected DTO |
+| Same role, wrong owner | Bob in Tenant A (unassigned) has `invoice:read`, reads Alice's invoice | Rejected; zero fields returned |
+| Cross-tenant read | Alice in Tenant A requests Tenant B invoice by real ID | Record invisible; e.g., `404` |
+| Assigned accountant | Accountant has `invoice:read` + `invoice:finance` and assignment for account | Reads invoices belonging to assigned account |
+| Unassigned accountant | Holds `invoice:finance` without assignment to that account | Rejected |
+| Missing functional authority | Invoice owner lacks `invoice:read` | Blocked by method security / policy |
+| Unauthorized write | Bob attempts to cancel Alice's invoice | Rejected; status, version, and audit unchanged |
+| Invalid state transition | Alice owns invoice, yet status is `PAID` | Cancellation rejected with business error |
+| Client-chosen tenant | Alice in Tenant A sends `tenant B` header/param | Server ignores unverified input for membership |
+| Mixed IDs in batch | 9 valid invoices + 1 Tenant B invoice | Unauthorized ID untouched; batch follows documented contract |
+| Internal call paths | Job, GraphQL, or internal service calls same action | Policy enforced for the corresponding actor context |
+| Recently revoked access | Accountant assignment revoked before new request | New request blocked after permission store updates |
 
-Ví dụ test tích hợp cho **service** (giả sử fixtures và `ActorResolver` của ứng dụng ánh xạ đúng tên principal `alice` sang tenant A):
+Example **service integration test** (assuming fixtures and `ActorResolver` map principal `alice` to Tenant A):
 
 ```java
 @SpringBootTest
@@ -301,27 +301,27 @@ class InvoiceAuthorizationIT {
 }
 ```
 
-Đoạn test dùng `@WithMockUser` từ `spring-security-test` và AssertJ, giả sử `ActorResolver` nhận identity đó trong test. Với hệ thống có principal JWT, OIDC hoặc cấu trúc actor tùy biến, phải xây dựng **security context đúng kiểu thực tế** (`jwt()` request post-processor hoặc factory cho principal, tùy loại test). Không mặc định rằng `@WithMockUser` mô phỏng được mọi thông tin tenant trong token. Các fixtures và exception trong ví dụ là tên minh họa, cần hiện thực trong ứng dụng.
+This uses `@WithMockUser` from `spring-security-test` and AssertJ, assuming `ActorResolver` accepts that test identity. For JWT, OIDC, or custom actor principals, build the **realistic security context** (`jwt()` request post-processor or custom principal factories depending on test type); never assume `@WithMockUser` populates custom tenant claims. Fixture constants and exceptions shown are illustrative names to implement in your app.
 
-Tại HTTP adapter, dùng `MockMvc` kết hợp cấu hình bảo mật đầy đủ để kiểm tra ánh xạ lỗi, ví dụ `404` cho ID khác tenant, `403` cho thiếu quyền trong cùng tenant và trạng thái DB trước/sau. Với cập nhật, kiểm tra cả audit/event/outbox; một `403` trong response **không đủ** nếu side effect đã xảy ra. Thử cả endpoint detail, list, tìm kiếm, export và bulk để phát hiện các đường đi bỏ sót policy.
+At the HTTP adapter, use `MockMvc` with full security configuration to verify error mapping—e.g., `404` for cross-tenant IDs, `403` for same-tenant unauthorized access, and unchanged DB state. For mutations, also verify audit/event/outbox tables: a `403` HTTP response is **not enough** if side effects already occurred. Test detail, list, search, export, and bulk endpoints to catch any path bypassing policy.
 
-### Kiểm tra bằng request tấn công có kiểm soát
+### Controlled Attack-Request Verification
 
-Một bài thực hành dễ tái hiện trên môi trường test:
+An easy reproducible exercise in a test environment:
 
-1. Đăng nhập Alice, tạo hóa đơn A và ghi nhận ID; đăng nhập Bob, tạo hóa đơn B và ghi nhận ID.
-2. Dùng token/cookie Bob gọi `GET /api/invoices/{idA}`. Quan sát response và xác nhận thông tin hóa đơn A không xuất hiện trong body, header hoặc log trả về client.
-3. Dùng Bob gọi `PATCH`/`DELETE`/`cancel` trên ID A; kiểm tra bản ghi A, phiên bản, lịch sử và audit không đổi.
-4. Tạo tenant C, thử cùng request trên ID của tenant C. Đổi `X-Tenant-Id`/`tenantId` trong request nếu ứng dụng hỗ trợ chọn tenant và xác minh server kiểm tra quyền thành viên.
-5. Truy vấn danh sách, search, export, tổng số bản ghi và resource lồng nhau; xác minh dữ liệu ngoài phạm vi không lọt ra qua từng kênh.
+1. Log in as Alice, create Invoice A, and note its ID; log in as Bob, create Invoice B, and note its ID.
+2. Using Bob's token/cookie, call `GET /api/invoices/{idA}`. Confirm Invoice A's details never appear in the response body, headers, or client-visible logs.
+3. Using Bob's credentials, send `PATCH`/`DELETE`/`cancel` on ID A; verify Invoice A's record, version, history, and audit trail remain unchanged.
+4. Create Tenant C and repeat against Tenant C's IDs. Swap `X-Tenant-Id`/`tenantId` in requests if tenant switching exists, verifying the server checks membership.
+5. Exercise lists, search, exports, counts, and nested resources to confirm out-of-scope data never leaks through secondary channels.
 
-Chỉ dùng tài khoản và dữ liệu được cấp trong môi trường kiểm thử. Khi lưu báo cáo, loại bỏ token, session cookie và dữ liệu hóa đơn nhạy cảm khỏi log/HAR đã chia sẻ.
+Use only test accounts and test data inside isolated environments. When sharing reports or HAR captures, strip tokens, session cookies, and sensitive invoice data.
 
-## 7. Áp dụng cho Spring Security Reactive (WebFlux)
+## 7. Applying This to Spring Security Reactive (WebFlux)
 
-Nguyên tắc actor–action–resource vẫn giữ nguyên với WebFlux, nhưng cách lấy ngữ cảnh xác thực và đọc repository phải phù hợp với pipeline bất đồng bộ. Thông tin bảo mật trong WebFlux được truyền trong **Reactor Context**; không nên dựa vào `SecurityContextHolder` kiểu `ThreadLocal` như ở Servlet để đọc identity trong một luồng reactive.
+The actor–action–resource rule stays identical in WebFlux, while context retrieval and repository reads must fit asynchronous pipelines. In WebFlux, security context travels in the **Reactor Context**; never rely on `ThreadLocal`-backed `SecurityContextHolder` inside reactive streams.
 
-Kích hoạt method security dành cho Reactive:
+Enable Reactive method security:
 
 ```java
 @Configuration
@@ -330,7 +330,7 @@ class ReactiveMethodSecurityConfiguration {
 }
 ```
 
-Ví dụ một service dùng `ReactiveInvoiceRepository` và `ReactiveActorResolver`, trong đó `current()` trả `Mono<Actor>` từ security context đã xác thực, `policy.canRead()` trả `Mono<Boolean>` và không thực hiện truy vấn blocking:
+Example service using `ReactiveInvoiceRepository` and `ReactiveActorResolver`, where `current()` returns `Mono<Actor>` from the authenticated context and `policy.canRead()` returns `Mono<Boolean>` without blocking:
 
 ```java
 @Service
@@ -339,7 +339,7 @@ public class ReactiveInvoiceService {
     private final ReactiveInvoiceRepository invoices;
     private final ReactiveInvoicePolicy policy;
 
-    // Constructor injection được lược bỏ để tập trung vào luồng quyền.
+    // Constructor omitted to focus on authorization flow.
 
     @PreAuthorize("hasAuthority('invoice:read')")
     public Mono<InvoiceView> getInvoice(UUID invoiceId) {
@@ -350,44 +350,44 @@ public class ReactiveInvoiceService {
                     .flatMap(allowed -> allowed
                         ? Mono.just(InvoiceView.from(invoice))
                         : Mono.error(new AccessDeniedException(
-                            "Không có quyền đọc hóa đơn")))));
+                            "Not authorized to read invoice")))));
     }
 }
 ```
 
-`@PreAuthorize` kiểm tra quyền chức năng ở method; repository chỉ lấy dữ liệu theo tenant; policy bất đồng bộ kiểm tra ownership/phân công trước khi phát DTO. Trong ứng dụng thật, thêm constructor và triển khai `ReactiveActorResolver`, `ReactiveInvoicePolicy`, repository và ánh xạ exception. Không dùng `block()` để chờ DB trong event-loop, không đẩy `SecurityContext` sang một tác vụ ngoài Reactor pipeline mà không có cơ chế truyền ngữ cảnh phù hợp. Với cập nhật Reactive, cần xem xét transaction reactive, optimistic locking và side effect bất đồng bộ tương tự Servlet.
+`@PreAuthorize` checks functional authority on the method; the repository filters by tenant; and the reactive policy checks ownership/assignment before emitting the DTO. In a real app, add constructors and implement `ReactiveActorResolver`, `ReactiveInvoicePolicy`, repositories, and error mapping. Never call `block()` on the event loop, and never offload `SecurityContext` outside Reactor pipelines without explicit context propagation. For Reactive writes, handle reactive transactions, optimistic locking, and async side effects just as carefully as in Servlet.
 
-Kiểm thử bằng `WebTestClient` với các identity khác nhau; kiểm tra 403/404, dữ liệu trả về và trạng thái repository. Với phương thức bảo vệ bằng method security, phải bảo đảm bean được Spring quản lý, context xác thực có mặt trong subscription và `Mono/Flux` thật sự được subscribe khi test.
+Test with `WebTestClient` across distinct identities, verifying 403/404 statuses, returned payloads, and repository state. When testing methods guarded by method security, ensure the bean is Spring-managed, the auth context is attached to the subscription, and the `Mono`/`Flux` is actually subscribed.
 
-## 8. Những lỗi thực tế và cách chẩn đoán
+## 8. Real-World Bugs and How to Diagnose Them
 
-| Dấu hiệu | Gốc lỗi thường gặp | Hướng khắc phục |
+| Symptom | Common Root Cause | Remediation |
 | --- | --- | --- |
-| `hasRole('USER')` đúng nhưng vẫn đọc dữ liệu người khác | Chỉ có phân quyền vai trò, thiếu chính sách trên object | Gắn kiểm tra tenant/owner/assignment tại service |
-| HTTP controller trả `403`, gọi service trực tiếp lại ghi được | Chỉ bảo vệ request matcher/controller; lời gọi khác bỏ qua | Đặt policy trong service, test gọi trực tiếp và qua HTTP |
-| `@PreAuthorize` không chạy khi method gọi nội bộ | Self-invocation bỏ qua Spring proxy | Chuyển lời gọi qua Spring bean/proxy phù hợp; giữ kiểm tra policy trực tiếp |
-| Truy vấn detail đúng nhưng search/export bị lộ | Đường query khác không có predicate quyền | Dùng scope query chung cho detail, list, count, export và batch |
-| Chỉ cần sửa `tenantId` trên request là xem được dữ liệu | Tenant lấy từ input chưa xác minh | Lấy từ ngữ cảnh trusted, kiểm tra membership với nguồn quyền server |
-| Người đã bị gỡ phân công vẫn xem dữ liệu | Cache quyền/DTO không hết hạn hoặc policy tin claim quá cũ | Xem lại revocation, freshness, invalidation và khóa cache theo phạm vi |
-| Update bị cấm nhưng audit/event vẫn phát | Kiểm tra quyền sau khi side effect xảy ra | Đưa policy trước mutate, dùng transaction/outbox và kiểm thử side effect |
-| `@PostFilter` trả trang rỗng dù dữ liệu hợp lệ tồn tại | Lọc sau pagination | Đưa predicate quyền vào query DB trước phân trang |
-| `403` hay `404` không nhất quán | Các adapter/service ánh xạ lỗi khác nhau | Quy định hợp đồng lộ thông tin và áp dụng đồng bộ |
+| `hasRole('USER')` passes, yet reads other users' data | Role-only check; missing object-level policy | Enforce tenant/owner/assignment checks in the service |
+| HTTP controller returns `403`, yet internal callers mutate data | Guarded only request matchers/controllers; internal callers bypass | Place policies in the service; test both direct and HTTP calls |
+| `@PreAuthorize` skipped on internal method calls | Self-invocation bypasses Spring AOP proxy | Route calls through Spring bean proxies; keep direct policy calls |
+| Detail view is safe, yet search/export leaks data | Secondary query path omits authorization predicate | Share scoping predicates across detail, list, count, export, and bulk |
+| Changing `tenantId` in request exposes other tenants | Tenant taken from unverified input | Derive tenant from trusted context and check server-side membership |
+| Revoked assignee can still read data | Stale permission/DTO cache or long-lived claims | Review revocation, freshness, invalidation, and tenant/actor cache keys |
+| Denied update still emits audit/events | Permission checked after side effects ran | Enforce policy before mutations; use transactions/outbox and test side effects |
+| `@PostFilter` returns empty pages despite valid rows existing | Filtering runs after DB pagination | Move authorization predicates into the DB query before pagination |
+| Inconsistent `403` vs. `404` responses | Adapters/services map errors differently | Define a clear information-disclosure contract and apply uniformly |
 
-Hai vùng đặc biệt cần lưu ý:
+Two areas requiring special care:
 
-- **Cache:** nếu DTO hoặc kết quả query được cache chỉ bằng `invoiceId`, người dùng khác có thể nhận dữ liệu từ cache mà không chạy lại policy. Quyết định cache theo tenant, identity/nhóm quyền, hiệu lực phân công và vị trí kiểm tra; khi quyền đổi phải có cơ chế invalidation phù hợp.
-- **Ghi log và audit:** ghi actor ID, tenant, action, resource ID, kết quả cho phép/từ chối và correlation ID theo chính sách bảo mật; hạn chế dữ liệu nghiệp vụ nhạy cảm, access token và cookie. Audit từ chối giúp phát hiện thử ID lặp lại, nhưng phải quản lý khối lượng log và quyền xem log.
+- **Caching:** if DTOs or query results are cached solely by `invoiceId`, another user can receive cached data without re-running policy checks. Scope cache keys by tenant, identity/permission group, and assignment state, and invalidate properly when permissions change.
+- **Logging and auditing:** log actor ID, tenant, action, resource ID, allow/deny outcome, and correlation ID per security policy while omitting sensitive business fields, access tokens, and cookies. Auditing denials helps detect ID-probing attacks, provided log volume and log access are controlled.
 
-## 9. Checklist thiết kế và tiêu chí hoàn thành
+## 9. Design Checklist and Completion Criteria
 
-Trước khi kết luận một service đã bảo vệ dữ liệu nghiệp vụ, hãy xác minh:
+Before concluding a service protects business data, verify:
 
-1. Identity và tenant lấy từ **ngữ cảnh đã xác thực/ủy quyền**; mọi lựa chọn tenant do client gửi đều được kiểm tra membership.
-2. Mỗi thao tác có policy rõ ràng cho **actor + action + resource + tenant + trạng thái**; mặc định từ chối nếu thiếu thông tin cần thiết.
-3. Truy vấn DB giới hạn theo tenant và, khi có thể, theo ownership/assignment; policy vẫn kiểm tra điều kiện chỉ có thể biết khi đọc đối tượng.
-4. Kiểm tra quyền xảy ra **trước khi lộ dữ liệu, thay đổi trạng thái hoặc thực hiện side effect**. Những đường gọi khác HTTP cũng nằm trong phạm vi bảo vệ.
-5. Detail, nested resource, list, search, count, export, update và bulk sử dụng cùng quy tắc; DTO chỉ chứa trường được phép.
-6. Tranh chấp đồng thời, cache, thay đổi quyền và mapping `403`/`404` được xử lý theo chính sách công khai và nhất quán.
-7. Test bao phủ **cùng tenant khác chủ, khác tenant, phân công đúng/sai, thiếu quyền, thay đổi quyền, trạng thái bất hợp lệ và side effect khi bị từ chối**, trên cả Servlet/MockMvc hoặc WebFlux/WebTestClient tùy stack.
+1. Identity and tenant come from **verified authentication/authorization context**; any client-selected tenant passes membership checks.
+2. Every operation has an explicit policy covering **actor + action + resource + tenant + state**, denying by default when required facts are missing.
+3. Database queries scope by tenant—and ownership/assignment when possible—while policies still verify fields known only after loading the object.
+4. Authorization runs **before disclosing data, mutating state, or emitting side effects**, covering non-HTTP callers as well.
+5. Detail, nested resources, lists, searches, counts, exports, updates, and bulk actions follow the same rules; DTOs expose only permitted fields.
+6. Concurrent contention, caching, permission revocation, and `403`/`404` mapping behave consistently per published policy.
+7. Tests cover **same-tenant different-owner, cross-tenant, valid/invalid assignments, missing authorities, revoked permissions, invalid states, and zero side effects on denial** across Servlet/MockMvc or WebFlux/WebTestClient.
 
-Phân quyền tại service là nơi nối lớp phòng vệ HTTP của Spring Security với quy tắc sở hữu dữ liệu thực tế. Một request đã qua authentication, CSRF, CORS và filter chain vẫn chỉ được đọc hoặc sửa đối tượng khi **policy nghiệp vụ tại server** cho phép hành động đó trong đúng tenant và đúng trạng thái.
+Service-layer authorization bridges Spring Security's HTTP defenses with real data-ownership rules. A request that passes authentication, CSRF, CORS, and filter chains may read or modify an object only when **server-side business policy** allows that action in the right tenant and state.

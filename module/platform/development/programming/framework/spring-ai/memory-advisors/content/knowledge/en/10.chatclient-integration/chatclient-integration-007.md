@@ -1,79 +1,79 @@
-# Tách nhiều ChatClient theo mô hình hoặc chính sách bộ nhớ
+# Separating Multiple ChatClients by Model or Memory Policy
 
-> **Chương:** Tích hợp ChatClient  
+> **Chapter:** ChatClient Integration  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Trọng tâm:** Thiết kế nhiều `ChatClient` trong một ứng dụng Spring AI để lựa chọn `ChatModel`, system prompt, Advisor và chính sách `ChatMemory` phù hợp cho từng chức năng, đồng thời bảo vệ dữ liệu hội thoại.
+> **Focus:** Designing multiple `ChatClient` instances in a Spring AI application to choose the right `ChatModel`, system prompt, Advisor, and `ChatMemory` policy for each feature while protecting conversation data.
 
-## 1. Bài toán thực tế
+## 1. Real-World Problem
 
-Một nền tảng học lập trình cần hai trợ lý AI:
+A programming learning platform needs two AI assistants:
 
-- **Trợ lý hỏi nhanh:** giải thích thuật ngữ, phản hồi ngắn, dùng mô hình có độ trễ thấp và nhớ vài lượt gần nhất.
-- **Trợ lý phân tích chuyên sâu:** giải thích kiến trúc, phản biện mã nguồn, dùng mô hình phù hợp tác vụ khó và cần ngữ cảnh nhiều lượt hơn.
+- **Quick Q&A assistant:** explains terms, gives brief responses, uses a low-latency model, and remembers only the last few turns.
+- **Deep analysis assistant:** explains architecture, reviews source code, uses a model suited for harder tasks, and requires deeper multi-turn context.
 
-Cả hai đều chạy trong một ứng dụng Spring Boot, nhưng có thể khác nhau về **mô hình**, **prompt mặc định**, **cửa sổ bộ nhớ**, **repository** và **Advisor**. Nếu ép mọi yêu cầu đi qua một ChatClient duy nhất với cấu hình cố định, việc quản lý chính sách trở nên khó theo dõi. Ngược lại, nếu tạo nhiều client mà không thiết kế conversation ID và nơi lưu bộ nhớ rõ ràng, hệ thống có thể ghi chồng hoặc tiết lộ ngữ cảnh giữa các vai trò.
+Both run inside one Spring Boot application, yet they can differ in **model**, **default prompt**, **memory window**, **repository**, and **Advisors**. Forcing all requests through a single `ChatClient` with fixed settings makes policy management hard to follow. Conversely, creating multiple clients without clearly designing conversation IDs and memory storage can overwrite or leak context across roles.
 
-Trong Spring AI, `ChatClient` đại diện cho cách một ứng dụng **cấu hình và gửi yêu cầu** tới `ChatModel`. Một hệ thống có thể khai báo nhiều bean `ChatClient`, mỗi bean có bộ giá trị mặc định riêng, rồi định tuyến các yêu cầu tới client thích hợp.
+In Spring AI, `ChatClient` represents how an application **configures and sends requests** to a `ChatModel`. A system can declare multiple `ChatClient` beans, each with its own defaults, and route requests to the appropriate client.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `ChatModel`, `ChatClient`, `ChatMemory`, `ChatMemoryRepository` và Memory Advisor khi có nhiều cấu hình song song.
-2. Tạo hai ChatClient từ **cùng một ChatModel** nhưng có system prompt và cửa sổ bộ nhớ khác nhau.
-3. Tạo ChatClient cho **các ChatModel khác nhau** và biết khi nào phải giữ cấu hình quan sát/tuỳ biến của Spring Boot.
-4. Dùng `@Bean`, `@Qualifier` và, khi phù hợp, `@Primary` để tránh nhập nhằng dependency injection.
-5. Chọn giữa **chia sẻ lịch sử có chủ đích** và **cách ly lịch sử giữa các client**.
-6. Truyền conversation ID an toàn vào `MessageChatMemoryAdvisor` bằng tham số `MemoryAdvisor.CONVERSATION_ID`.
-7. Thiết kế routing, fallback, kiểm thử, đo chi phí, bảo vệ quyền riêng tư và tính nhất quán khi có nhiều yêu cầu đồng thời.
+1. Distinguish `ChatModel`, `ChatClient`, `ChatMemory`, `ChatMemoryRepository`, and Memory Advisor when running multiple configurations side by side.
+2. Create two `ChatClient` instances from **the same `ChatModel`** with different system prompts and memory windows.
+3. Create `ChatClient` instances for **different `ChatModel` beans** and know when to preserve Spring Boot's observability/customizer setup.
+4. Use `@Bean`, `@Qualifier`, and—when appropriate—`@Primary` to avoid dependency injection ambiguity.
+5. Choose between **intentional history sharing** and **isolating history across clients**.
+6. Pass conversation IDs safely to `MessageChatMemoryAdvisor` using `MemoryAdvisor.CONVERSATION_ID`.
+7. Design routing, fallbacks, tests, cost tracking, privacy protection, and consistency under concurrent requests.
 
-> **Phạm vi phiên bản:** Các đoạn minh họa sử dụng API `ChatMemory`/`MessageChatMemoryAdvisor` của Spring AI như yêu cầu của module. Theo tài liệu Spring AI 2.1.0, nhóm API này đã được đánh dấu **deprecated** với lộ trình loại bỏ ở 3.0.0; **Session Memory** là hướng được khuyến nghị cho ứng dụng mới. Cách phân tách nhiều ChatClient và nhiều ChatModel vẫn là kiến thức cốt lõi, nhưng cần cập nhật loại Memory Advisor theo phiên bản đang dùng.
+> **Version scope:** The examples use Spring AI's `ChatMemory`/`MessageChatMemoryAdvisor` APIs as required by this module. According to Spring AI 2.1.0 documentation, this API group is marked **deprecated** with removal targeted for 3.0.0; **Session Memory** is recommended for new applications. The principles of separating multiple `ChatClient` and `ChatModel` instances remain core knowledge, though the Memory Advisor type should be updated to match your active version.
 
-## 2. Năm thành phần phải phân biệt
+## 2. Five Components You Must Distinguish
 
-| Thành phần | Nó quyết định điều gì? | Có cần một instance riêng cho từng ChatClient? |
+| Component | What Does It Govern? | Does Each ChatClient Need Its Own Instance? |
 | --- | --- | --- |
-| **ChatModel** | Provider/mô hình thực hiện sinh phản hồi. | Không bắt buộc; nhiều ChatClient có thể dùng cùng một ChatModel. |
-| **ChatClient** | Cấu hình mặc định của lời gọi: system prompt, Advisor, tùy chọn, tool và model được liên kết. | Có thể tạo nhiều client cho các chức năng khác nhau. |
-| **ChatMemory** | Cách giữ, lấy, thêm/xóa message và giới hạn cửa sổ. | Tùy chính sách: tách riêng hoặc dùng chung có chủ đích. |
-| **ChatMemoryRepository** | Nơi lưu các message theo conversation ID. | Có thể dùng chung nếu kiểm soát namespace, quyền và chính sách ghi; không mặc định an toàn. |
-| **Memory Advisor** | Kết nối bộ nhớ với luồng yêu cầu/phản hồi của ChatClient. | Mỗi ChatClient nên nhận Advisor tương ứng với chính sách bộ nhớ mà nó phải áp dụng. |
+| **ChatModel** | Provider/model generating responses. | Not required; multiple `ChatClient`s can share one `ChatModel`. |
+| **ChatClient** | Default call settings: system prompt, Advisors, options, tools, and bound model. | Multiple clients can be created for distinct functions. |
+| **ChatMemory** | How messages are retained, fetched, added/cleared, and windowed. | Depends on policy: isolated or intentionally shared. |
+| **ChatMemoryRepository** | Storage for messages keyed by conversation ID. | Can be shared if namespaces, permissions, and write policies are controlled; not safe by default. |
+| **Memory Advisor** | Connects memory to `ChatClient`'s request/response flow. | Each `ChatClient` should receive the Advisor matching the memory policy it must enforce. |
 
-Một ChatClient **không đồng nghĩa với** một cuộc hội thoại. Cùng một ChatClient có thể xử lý hàng nghìn conversation ID, và cùng một conversation ID có thể được dùng qua nhiều ChatClient nếu hệ thống **chủ động thiết kế** việc chia sẻ dữ liệu.
+One `ChatClient` **does not equal** one conversation. A single `ChatClient` can handle thousands of conversation IDs, and a single conversation ID can span multiple `ChatClient`s if the system **intentionally designs** for data sharing.
 
-### Hai trục tách cấu hình
+### Two Axes of Configuration Separation
 
-Có hai trục độc lập:
+There are two independent axes:
 
-1. **Trục mô hình:** chat nhanh dùng model A, phân tích dùng model B.
-2. **Trục bộ nhớ:** chat nhanh giữ 6 message, phân tích giữ 24 message, hoặc mỗi client có kho lưu riêng.
+1. **Model axis:** quick chat uses model A, analysis uses model B.
+2. **Memory axis:** quick chat keeps 6 messages, analysis keeps 24 messages, or each client uses a separate store.
 
-Kết hợp hai trục tạo ra nhiều lựa chọn:
+Combining these axes yields several options:
 
-| Phương án | ChatModel | ChatMemory/Repository | Khi phù hợp |
+| Option | ChatModel | ChatMemory/Repository | When Appropriate |
 | --- | --- | --- | --- |
-| A | Chung | Riêng | Hai vai trò dùng cùng model nhưng khác chính sách nhớ. |
-| B | Khác | Chung, cùng chính sách | Muốn đổi model mà vẫn tiếp tục một hội thoại thống nhất. |
-| C | Khác | Riêng | Muốn vừa đổi model vừa cách ly dữ liệu/chính sách. |
-| D | Chung | Chung | Nhiều ChatClient chỉ khác prompt, format, Advisor không can thiệp bất lợi tới bộ nhớ. |
+| A | Shared | Separate | Two roles share one model but enforce different memory policies. |
+| B | Different | Shared, same policy | Switching models while continuing a unified conversation. |
+| C | Different | Separate | Switching models while also isolating data/policies. |
+| D | Shared | Shared | Multiple `ChatClient`s differ only in prompts, format, or Advisors that do not interfere negatively with memory. |
 
-**Lỗi thiết kế thường gặp:** hai `MessageWindowChatMemory` có `maxMessages` khác nhau nhưng cùng trỏ vào một repository và dùng cùng conversation ID. Mỗi lần ghi có thể làm repository lưu lại snapshot theo cửa sổ của client đang xử lý, khiến một client “cắt mất” lịch sử mà client khác vẫn muốn dùng.
+**Common design bug:** two `MessageWindowChatMemory` instances with different `maxMessages` pointing to the same repository and using the same conversation ID. Each write can cause the repository to overwrite the snapshot using the active client's window, letting one client “truncate away” history that the other client still expects.
 
-## 3. Kiến trúc tổng quát
+## 3. Overall Architecture
 
 ~~~mermaid
 flowchart TB
-    HTTP["API / service nhận câu hỏi"]
-    AUTH["Xác thực user, tenant và conversation ID"]
-    ROUTE{"Bộ định tuyến ChatClient"}
-    FAST["ChatClient hỏi nhanh"]
-    DEEP["ChatClient chuyên sâu"]
-    FM["ChatModel nhanh"]
-    DM["ChatModel chuyên sâu"]
+    HTTP["API / service receiving question"]
+    AUTH["Authenticate user, tenant, and conversation ID"]
+    ROUTE{"ChatClient Router"}
+    FAST["Quick Q&A ChatClient"]
+    DEEP["Deep Analysis ChatClient"]
+    FM["Fast ChatModel"]
+    DM["Deep ChatModel"]
     FW["ChatMemory 6 messages"]
     DW["ChatMemory 24 messages"]
-    FR[("Repository nhanh")]
-    DR[("Repository chuyên sâu")]
+    FR[("Quick Repository")]
+    DR[("Deep Repository")]
     HTTP --> AUTH --> ROUTE
     ROUTE --> FAST
     ROUTE --> DEEP
@@ -83,15 +83,15 @@ flowchart TB
     DEEP --> DW --> DR
 ~~~
 
-Sơ đồ này biểu diễn phương án **tách model và tách memory**, dễ kiểm chứng cách ly dữ liệu. Khi nghiệp vụ yêu cầu chuyển đổi mô hình mà vẫn giữ cùng hội thoại, có thể thay hai kho riêng bằng một bộ nhớ thống nhất. Nhưng cần lựa chọn **một chính sách cửa sổ nhất quán** cho hội thoại được chia sẻ.
+This diagram shows the **separate models and separate memories** approach, which makes data isolation easy to verify. When business requirements call for switching models while keeping the same conversation, you can replace the two separate stores with a single unified memory—provided you pick **one consistent window policy** for the shared conversation.
 
-## 4. Trường hợp 1: nhiều ChatClient dùng cùng một ChatModel
+## 4. Case 1: Multiple ChatClients Sharing One ChatModel
 
-Spring AI Boot thông thường tự cấu hình `ChatClient.Builder` với scope **prototype**. Điều đó có nghĩa là hai điểm injection khác nhau có thể nhận hai builder riêng và tạo ra hai client với các giá trị mặc định độc lập, trong khi vẫn dùng cùng model. Đây là điểm thuận tiện khi khác biệt chỉ nằm ở prompt, Advisor hoặc bộ nhớ.
+Spring AI Boot normally auto-configures `ChatClient.Builder` with **prototype** scope. That means two distinct injection points receive two separate builders and produce two clients with independent defaults while still using the same model. This is convenient when the difference lies solely in prompts, Advisors, or memory.
 
-### 4.1. Khai báo hai bộ nhớ độc lập
+### 4.1. Declaring Two Independent Memories
 
-Ví dụ này dành cho môi trường học tập: bộ nhớ của từng vai trò dùng repository RAM riêng để nhìn rõ ranh giới. Không sử dụng provider LLM cho thao tác lưu trực tiếp.
+This example is for a learning environment: each role's memory uses its own in-memory RAM repository to make boundaries obvious. No LLM provider is called for direct storage operations.
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -123,15 +123,15 @@ public class LearningMemoryConfig {
 }
 ~~~
 
-Cần chú ý:
+Key points:
 
-- Hai instance `ChatMemory` được tạo với **hai instance repository khác nhau**.
-- Cùng một chuỗi `conversationId = "student-42"` không khiến dữ liệu của `quickMemory` tự xuất hiện trong `deepMemory`.
-- `maxMessages` biểu thị **số message được quản lý**, không phải số lượt hỏi–đáp và không phải ngân sách token.
-- `MessageWindowChatMemory` có thể loại bỏ cả lượt để giữ ranh giới hội thoại; system message được xử lý theo chính sách riêng của thư viện.
-- Repository RAM mất dữ liệu khi ứng dụng khởi động lại. Nếu cần khôi phục, chọn repository bền vững phù hợp và thiết kế cách ly kho/namespace.
+- The two `ChatMemory` instances are built with **two separate repository instances**.
+- Using the same `"student-42"` `conversationId` string does not make `quickMemory` data appear in `deepMemory`.
+- `maxMessages` specifies **managed message count**, not Q&A turn count and not a token budget.
+- `MessageWindowChatMemory` may evict whole turns to preserve conversation boundaries; system messages follow the library's own policy.
+- RAM repositories lose data on application restart. If recovery is required, choose a suitable persistent repository and design store/namespace isolation.
 
-### 4.2. Khai báo hai ChatClient có Advisor khác nhau
+### 4.2. Declaring Two ChatClients with Different Advisors
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -151,8 +151,8 @@ public class LearningChatClientConfig {
 
         return builder
                 .defaultSystem("""
-                        Bạn là gia sư Spring AI.
-                        Trả lời ngắn gọn và cho một ví dụ Java.
+                        You are a Spring AI tutor.
+                        Answer concisely and give one Java example.
                         """)
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory)
@@ -167,8 +167,8 @@ public class LearningChatClientConfig {
 
         return builder
                 .defaultSystem("""
-                        Bạn là người hướng dẫn kiến trúc Spring AI.
-                        Giải thích giả định, các đánh đổi và ví dụ Java.
+                        You are a Spring AI architecture mentor.
+                        Explain assumptions, trade-offs, and Java examples.
                         """)
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory)
@@ -178,29 +178,29 @@ public class LearningChatClientConfig {
 }
 ~~~
 
-**Giả định:** ứng dụng đã cấu hình **một ChatModel duy nhất** và Spring AI Boot cung cấp bean `ChatClient.Builder` prototype. Trong trường hợp này mỗi phương thức `@Bean` là một điểm injection riêng, nên các cấu hình `defaultSystem` và `defaultAdvisors` được thiết lập cho từng client.
+**Assumption:** the application has **a single `ChatModel`** configured, and Spring AI Boot supplies a prototype `ChatClient.Builder` bean. Here each `@Bean` method is its own injection point, so `defaultSystem` and `defaultAdvisors` are configured independently for each client.
 
-Đừng dùng một builder có thể thay đổi cho cả hai client theo cách:
+Do not reuse one mutable builder sequentially for both clients like this:
 
 ~~~java
-// Không nên tái sử dụng cùng một builder đang được
-// thay đổi liên tiếp để suy đoán trạng thái các client.
+// Do not reuse the same builder while mutating it
+// sequentially to build multiple clients.
 ChatClient.Builder builder = obtainOneBuilder();
 
 ChatClient quick = builder
-        .defaultSystem("Trả lời ngắn")
+        .defaultSystem("Answer briefly")
         .build();
 
 ChatClient deep = builder
-        .defaultSystem("Phân tích sâu")
+        .defaultSystem("Analyze deeply")
         .build();
 ~~~
 
-Cách này làm hợp đồng cấu hình khó kiểm soát, nhất là khi gắn thêm Advisor và option. Trong Spring Boot, nên inject prototype builder ở mỗi điểm; ngoài Boot, có thể tạo builder độc lập cho từng client bằng `ChatClient.builder(chatModel)` với ý thức rõ về observability/customizer.
+This makes the configuration contract hard to reason about, especially when adding Advisors and options. In Spring Boot, inject the prototype builder at each site; outside Boot, create independent builders per client via `ChatClient.builder(chatModel)` while keeping observability/customizers in mind.
 
-### 4.3. Vì sao cần @Qualifier?
+### 4.3. Why Is @Qualifier Needed?
 
-Trong ứng dụng có hai bean `ChatMemory` và hai bean `ChatClient`, nếu viết:
+In an application with two `ChatMemory` beans and two `ChatClient` beans, writing:
 
 ~~~java
 public SomeService(ChatClient chatClient) {
@@ -208,7 +208,7 @@ public SomeService(ChatClient chatClient) {
 }
 ~~~
 
-Spring có thể báo lỗi không xác định bean cần inject. Cần chọn rõ:
+causes Spring to fail with an ambiguous bean injection error. Specify explicitly:
 
 ~~~java
 public SomeService(
@@ -218,11 +218,11 @@ public SomeService(
 }
 ~~~
 
-Có thể đặt `@Primary` trên **một** bean khi ứng dụng thực sự có cấu hình mặc định. Tuy nhiên `@Primary` không thay thế việc định tuyến có chủ đích cho hai chức năng khác nhau; với service xử lý cả hai loại yêu cầu, dùng `@Qualifier` thể hiện ý định rõ hơn.
+You can place `@Primary` on **one** bean when the application truly has a default configuration. However, `@Primary` does not replace explicit routing between two distinct roles; for a service handling both request types, `@Qualifier` communicates intent much more clearly.
 
-## 5. Bộ định tuyến: chọn client theo tác vụ, giữ ID nhất quán
+## 5. Router: Picking a Client by Task, Keeping IDs Consistent
 
-Một service có thể lựa chọn ChatClient ở thời điểm thực thi. Ví dụ dưới đây dùng `enum` định nghĩa hai chế độ và tạo namespace cho ID để vẫn giữ ranh giới logic nếu sau này chuyển sang dùng repository chung.
+A service can choose the `ChatClient` at runtime. The example below uses an `enum` for the two modes and namespaces IDs so logical boundaries remain intact even if later moving to a shared repository.
 
 ~~~java
 import java.util.Locale;
@@ -288,21 +288,21 @@ public class LearningAssistantRouter {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **QUICK** dùng `quickChatClient` và `quickMemory`.
-- **DEEP** dùng `deepChatClient` và `deepMemory`.
-- Hệ thống tạo key như `learning/quick/student-42` và `learning/deep/student-42`.
-- Giá trị `verifiedConversationId` **đã phải được xác thực quyền ở tầng backend** trước khi gọi service. Việc thêm tiền tố không tự tạo quyền truy cập.
-- Vì các bộ nhớ đã tách kho, prefix là một lớp bảo vệ bổ sung cho kiến trúc tương lai, không phải yêu cầu bắt buộc để repository in-memory hoạt động.
+- **QUICK** uses `quickChatClient` and `quickMemory`.
+- **DEEP** uses `deepChatClient` and `deepMemory`.
+- The system forms keys such as `learning/quick/student-42` and `learning/deep/student-42`.
+- `verifiedConversationId` **must already be authorized at the backend** before calling the service. Adding a prefix does not grant access rights.
+- Because the memories already use separate stores, the prefix acts as extra future-proofing rather than a strict requirement for the in-memory repositories to function.
 
-**Hậu quả quan trọng:** khi người học chuyển từ QUICK sang DEEP, lịch sử của QUICK **không tự xuất hiện** trong DEEP. Đây là hành vi đúng với thiết kế cách ly. Nếu sản phẩm mong đợi hội thoại liền mạch khi chuyển chế độ, cần chọn phương án chia sẻ nhớ có chủ đích, trình bày ở phần sau.
+**Important consequence:** when a learner switches from QUICK to DEEP, QUICK's history **does not automatically appear** in DEEP. That is the intended behavior of an isolated design. If the product expects seamless continuity across modes, choose an intentional memory-sharing approach as covered next.
 
-### 5.1. Khóa định danh không thay thế quyền sở hữu
+### 5.1. An Identifier Key Does Not Replace Ownership
 
-Trong API HTTP, thông thường có ba thông tin độc lập: `userId`, `tenantId`, `conversationId`. Backend cần xác thực user, tra bảng quyền sở hữu hội thoại và chỉ truyền **ID đã được xác thực** cho router.
+In HTTP APIs, there are typically three independent pieces of data: `userId`, `tenantId`, and `conversationId`. The backend must authenticate the user, check the conversation ownership table, and pass only the **verified ID** to the router.
 
-Mã giả:
+Pseudocode:
 
 ~~~java
 String verifiedId =
@@ -314,15 +314,15 @@ String result =
         router.ask(verifiedId, mode, question);
 ~~~
 
-`conversationAccess` là thành phần **nghiệp vụ ứng dụng tự xây dựng**, không phải một API mặc định của Spring AI. Với ứng dụng nhiều tenant, ngay cả kho riêng cho hai chế độ vẫn phải ngăn user này truy xuất lịch sử của user khác.
+`conversationAccess` is an **application-built business component**, not a default Spring AI API. In multi-tenant apps, even separate stores for the two modes must still prevent one user from reading another user's history.
 
-## 6. Trường hợp 2: nhiều ChatClient dùng ChatModel khác nhau
+## 6. Case 2: Multiple ChatClients Using Different ChatModels
 
-Một ChatClient có thể gắn với một `ChatModel` cụ thể, chẳng hạn model phản hồi nhanh và model giải quyết bài toán phức tạp.
+Each `ChatClient` can bind to a specific `ChatModel`, such as a fast-response model and a complex reasoning model.
 
-### 6.1. Bản đơn giản để hiểu nguyên lý
+### 6.1. Simple Version to Grasp the Principle
 
-Giả sử ứng dụng đã tạo được hai bean `ChatModel` có tên `fastChatModel` và `deepChatModel`. Mã minh họa:
+Suppose the application has two `ChatModel` beans named `fastChatModel` and `deepChatModel`. Illustrative code:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -338,7 +338,7 @@ class SimpleModelClients {
     ChatClient fastModelClient(
             @Qualifier("fastChatModel") ChatModel model) {
         return ChatClient.builder(model)
-                .defaultSystem("Trả lời ngắn gọn.")
+                .defaultSystem("Answer concisely.")
                 .build();
     }
 
@@ -346,19 +346,19 @@ class SimpleModelClients {
     ChatClient deepModelClient(
             @Qualifier("deepChatModel") ChatModel model) {
         return ChatClient.builder(model)
-                .defaultSystem("Phân tích từng bước rõ ràng.")
+                .defaultSystem("Analyze step by step clearly.")
                 .build();
     }
 }
 ~~~
 
-Đây là ví dụ **chủ đích đơn giản** để thấy mỗi ChatClient gắn với một ChatModel. Hai bean `fastChatModel` và `deepChatModel` phải được ứng dụng cấu hình phù hợp với provider/starter; đoạn mã **không tự tạo hai mô hình**.
+This example is **intentionally minimal** to show how each `ChatClient` binds to a `ChatModel`. Both `fastChatModel` and `deepChatModel` beans must be configured properly by your provider/starters; this snippet **does not create the two models itself**.
 
-**Lưu ý Spring Boot:** theo tài liệu Spring AI, gọi trực tiếp `ChatClient.builder(model)` trong ứng dụng nhiều model có thể **bỏ qua một số thiết lập của builder tự cấu hình**, bao gồm observability và `ChatClientBuilderCustomizer`. Đối với ứng dụng thực tế nên dùng `ChatClientBuilderConfigurer` cùng các tham số quan sát tương ứng.
+**Spring Boot note:** according to Spring AI documentation, calling `ChatClient.builder(model)` directly in multi-model apps can **bypass auto-configured builder settings**, including observability and `ChatClientBuilderCustomizer`. For production apps, use `ChatClientBuilderConfigurer` along with the corresponding observation dependencies.
 
-### 6.2. Giữ observability và customizer với ChatClientBuilderConfigurer
+### 6.2. Preserving Observability and Customizers with ChatClientBuilderConfigurer
 
-Với API được tài liệu Spring AI 2.1.x mô tả, có thể dùng cấu hình tương tự:
+With the API documented in Spring AI 2.1.x, you can use a configuration like this:
 
 ~~~java
 import io.micrometer.observation.ObservationRegistry;
@@ -388,7 +388,7 @@ public class ConfiguredMultiModelClients {
         return configuredBuilder(
                 model, configurer, registry,
                 clientConvention, advisorConvention, toolBuilder)
-                .defaultSystem("Trả lời ngắn và chính xác.")
+                .defaultSystem("Answer concisely and accurately.")
                 .build();
     }
 
@@ -405,7 +405,7 @@ public class ConfiguredMultiModelClients {
                 model, configurer, registry,
                 clientConvention, advisorConvention, toolBuilder)
                 .defaultSystem(
-                        "Giải thích các giả định và đánh đổi.")
+                        "Explain assumptions and trade-offs.")
                 .build();
     }
 
@@ -430,38 +430,38 @@ public class ConfiguredMultiModelClients {
 }
 ~~~
 
-Đây là **phương án độc lập** với `LearningChatClientConfig` ở mục 4. Không copy cả hai cấu hình vào cùng một dự án mà giữ nguyên tên bean `fastModelClient`/`deepModelClient` nếu bạn chưa quyết định sẽ dùng phương án nào. Ở ví dụ nhiều model, `@Qualifier("fastChatModel")` và `@Qualifier("deepChatModel")` yêu cầu hai ChatModel bean tương ứng; nếu có nhiều ChatModel trong context, phần auto-configured builder khác cũng có thể cần một `ChatModel` mặc định (`@Primary`) hoặc cấu hình builder riêng theo tài liệu.
+This is an **alternative approach** to `LearningChatClientConfig` in Section 4. Do not copy both configurations into the same project while keeping identical `fastModelClient`/`deepModelClient` bean names before deciding which setup to use. In the multi-model example, `@Qualifier("fastChatModel")` and `@Qualifier("deepChatModel")` require two matching `ChatModel` beans; if multiple `ChatModel` beans exist in the context, other auto-configured builders may also require a default `@Primary` `ChatModel` or custom builder configuration per the documentation.
 
-Muốn thêm chính sách bộ nhớ vào ví dụ này, thêm `@Qualifier("quickMemory") ChatMemory` hoặc `deepMemory` vào tham số `@Bean`, rồi gọi `.defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())` trước `.build()`.
+To add a memory policy to this example, inject `@Qualifier("quickMemory") ChatMemory` or `deepMemory` into the `@Bean` parameters and call `.defaultAdvisors(MessageChatMemoryAdvisor.builder(memory).build())` before `.build()`.
 
-**Tại sao phải để ý customizer?** Nếu dự án cấu hình tracing, conventions, ToolCallingAdvisor hoặc default behavior thông qua Spring Boot, việc tạo builder bằng một constructor khác có thể khiến một client không có các tính năng mà client kia có. Khi so sánh hiệu năng/chi phí giữa hai model, cần bảo đảm khả năng quan sát và các chính sách vận hành nhất quán.
+**Why care about customizers?** If the project configures tracing, conventions, `ToolCallingAdvisor`, or default behaviors via Spring Boot, creating a builder through a different constructor can leave one client missing features the other has. When comparing performance/cost across two models, ensure observability and operational policies remain consistent.
 
-### 6.3. Đổi model bằng option so với đổi ChatClient
+### 6.3. Switching Model via Options vs. Switching ChatClient
 
-Không phải mọi yêu cầu “đổi mô hình” đều cần hai bean `ChatModel`. Một số provider cho phép chọn tên model hoặc tham số từng lần gọi bằng **ChatOptions/provider-specific options**. Khi mọi thứ khác giống nhau, một ChatClient với option theo request có thể đủ.
+Not every “switch model” requirement needs two `ChatModel` beans. Some providers let you pick the model name or per-call settings using **ChatOptions/provider-specific options**. When everything else is identical, one `ChatClient` with per-request options can suffice.
 
-Tách ChatClient phù hợp khi có ít nhất một lý do:
+Separating `ChatClient` instances makes sense when at least one of these holds:
 
-- Provider/endpoint hoặc credential khác nhau.
-- Hệ thống tool, prompt mặc định hoặc Advisor khác nhau đáng kể.
-- Chính sách bộ nhớ, phân quyền hoặc lưu trữ khác nhau.
-- Muốn định tuyến rõ ràng, đặt metric, circuit breaker hoặc hạn mức riêng cho từng luồng nghiệp vụ.
+- Different providers/endpoints or credentials.
+- Substantially different tools, default prompts, or Advisors.
+- Different memory, authorization, or storage policies.
+- Explicit routing, dedicated metrics, circuit breakers, or quotas per business flow.
 
-Khi chỉ thay một tham số lẻ và không cần hành vi độc lập, tránh nhân đôi cấu hình một cách không cần thiết.
+When only changing a single parameter without needing independent behavior, avoid duplicating configuration unnecessarily.
 
-## 7. Chia sẻ bộ nhớ hay tách bộ nhớ?
+## 7. Share Memory or Separate Memory?
 
-Đây là quyết định quan trọng hơn cả số lượng `ChatClient`.
+This decision matters even more than the number of `ChatClient` instances.
 
-### 7.1. Phương án cách ly
+### 7.1. Isolation Approach
 
-Mỗi ChatClient có `ChatMemory` và repository riêng hoặc namespace không giao nhau. Phù hợp với:
+Each `ChatClient` has its own `ChatMemory` and repository or non-overlapping namespace. Suitable for:
 
-- Trợ lý luyện tập và trợ lý chấm bài không được xem chéo dữ liệu.
-- Hai vai trò có thời hạn lưu/xóa dữ liệu khác nhau.
-- A/B test yêu cầu lịch sử độc lập.
-- Chính sách cửa sổ khác nhau (6 message và 24 message).
-- Nhu cầu giới hạn dữ liệu nhạy cảm cho một tuyến xử lý.
+- Practice assistant and grading assistant that must not cross-read data.
+- Two roles with different data retention/deletion lifetimes.
+- A/B testing requiring independent histories.
+- Different window policies (6 messages vs. 24 messages).
+- Restricting sensitive data to a dedicated processing route.
 
 ~~~mermaid
 flowchart LR
@@ -471,11 +471,11 @@ flowchart LR
     MB --> RB[("Store B")]
 ~~~
 
-Ưu điểm là ít tương tác ghi chồng. Đổi lại, chuyển client có thể làm mất liên tục hội thoại nếu không có cơ chế chuyển ngữ cảnh có chủ đích.
+The advantage is minimal write-overwrite interference. Conversely, switching clients can break conversational continuity unless you build an explicit context handoff.
 
-### 7.2. Phương án dùng chung
+### 7.2. Shared Approach
 
-Hai ChatClient dùng **cùng một `ChatMemory` bean** và nhất quán trong chính sách ghi/giữ lịch sử; mỗi lượt truyền **cùng conversation ID đã xác thực**. Ví dụ:
+Two `ChatClient`s use **the same `ChatMemory` bean** and agree on a consistent history retention policy; each turn passes **the same verified conversation ID**. Example:
 
 ~~~java
 @Bean("shortAnswerChatClient")
@@ -484,7 +484,7 @@ ChatClient shortAnswerClient(
         ChatMemory sharedMemory) {
 
     return builder
-            .defaultSystem("Trả lời súc tích.")
+            .defaultSystem("Answer succinctly.")
             .defaultAdvisors(
                     MessageChatMemoryAdvisor
                             .builder(sharedMemory)
@@ -498,7 +498,7 @@ ChatClient detailedAnswerClient(
         ChatMemory sharedMemory) {
 
     return builder
-            .defaultSystem("Giải thích chi tiết.")
+            .defaultSystem("Explain in detail.")
             .defaultAdvisors(
                     MessageChatMemoryAdvisor
                             .builder(sharedMemory)
@@ -507,61 +507,61 @@ ChatClient detailedAnswerClient(
 }
 ~~~
 
-**Giả định:** ứng dụng chỉ có **một bean `ChatMemory`** được cấu hình phù hợp. Nếu có nhiều bean ChatMemory, dùng `@Qualifier` để chỉ rõ bean chung cho cả hai. Đây là ví dụ thay thế cho cấu hình tách bộ nhớ, không phải phần cần trộn nguyên trạng với ví dụ mục 4.
+**Assumption:** the application has **only one `ChatMemory` bean** configured appropriately. If multiple `ChatMemory` beans exist, use `@Qualifier` to specify the shared bean for both. This is an alternative to the isolated-memory configuration, not code to mix verbatim with Section 4's example.
 
-Cách dùng:
+Usage:
 
 ~~~java
 String verifiedId = "student-42-course-8";
 
 String a = shortClient.prompt()
-        .user("Tôi đang học ChatMemory")
+        .user("I am learning ChatMemory")
         .advisors(spec -> spec.param(
                 MemoryAdvisor.CONVERSATION_ID, verifiedId))
         .call()
         .content();
 
 String b = detailedClient.prompt()
-        .user("Giải thích sâu chủ đề vừa nói")
+        .user("Explain the topic just mentioned in depth")
         .advisors(spec -> spec.param(
                 MemoryAdvisor.CONVERSATION_ID, verifiedId))
         .call()
         .content();
 ~~~
 
-Lượt hỏi bằng `detailedClient` sẽ có cơ hội nhận phần lịch sử còn được `sharedMemory` giữ từ lượt trước. Câu trả lời thực tế vẫn phụ thuộc prompt, chính sách cửa sổ và khả năng model.
+The turn sent via `detailedClient` will be able to receive the history retained by `sharedMemory` from the previous turn. The actual answer still depends on prompts, window policy, and model capability.
 
-**Lưu ý về nhất quán:** nhiều ChatClient chia sẻ memory cũng chia sẻ vấn đề xử lý đồng thời theo conversation ID. `MessageWindowChatMemory` có thể làm chuỗi đọc–xử lý–ghi thông qua `ChatMemoryRepository.saveAll`; nếu hai lượt chạy cùng lúc, snapshot ghi sau có thể thay thế snapshot ghi trước. Cần tuần tự hóa hoặc chiến lược version/transaction khi yêu cầu thứ tự chặt chẽ.
+**Consistency note:** multiple `ChatClient`s sharing memory also share concurrency hazards on the conversation ID. `MessageWindowChatMemory` performs a read–process–write sequence via `ChatMemoryRepository.saveAll`; if two turns execute simultaneously, the later snapshot write can overwrite the earlier one. Use serialization or versioning/transaction strategies when strict ordering is required.
 
-### 7.3. Bảng quyết định
+### 7.3. Decision Table
 
-| Câu hỏi nghiệp vụ | Cách làm có lý |
+| Business Question | Sound Approach |
 | --- | --- |
-| Người dùng đổi từ trả lời nhanh sang trả lời sâu và phải giữ đối thoại? | Dùng chung memory và ID, chính sách cửa sổ thống nhất. |
-| Mỗi chế độ được giữ số message khác nhau? | Tách ChatMemory/repository hoặc thiết kế cửa sổ tại thời điểm truy xuất trên nguồn dữ liệu không bị cắt. |
-| Hai bộ phận không được đọc dữ liệu của nhau? | Tách kho/namespace, kiểm soát quyền theo user/tenant và chức năng. |
-| Muốn so sánh hai mô hình trên cùng một câu hỏi? | Dùng snapshot đầu vào đã chuẩn hóa cho cả hai; tránh để hai nhánh ghi chồng cùng cuộc hội thoại. |
-| Muốn chuyển từ mô hình A sang mô hình B khi A lỗi? | Giữ cùng conversation ID nếu tiếp tục ngữ cảnh, nhưng kiểm soát retry và các tin đã ghi. |
-| Muốn lịch sử tồn tại sau restart? | Chọn repository bền vững (ví dụ JDBC), không dùng repository RAM cho dữ liệu cần lưu. |
+| User switches from quick answer to deep answer and must keep dialogue? | Share memory and ID with a unified window policy. |
+| Each mode must retain a different message count? | Separate `ChatMemory`/repositories, or compute views at retrieval time over an untruncated history source. |
+| Two departments must never read each other's data? | Separate stores/namespaces; enforce authorization by user/tenant and function. |
+| Want to compare two models on the same question? | Feed an identical normalized input snapshot to both; avoid having both branches overwrite the same conversation. |
+| Want fallback from model A to model B when A fails? | Keep the same conversation ID if continuing context, while controlling retries and already-written messages. |
+| Want history to survive restarts? | Pick a persistent repository (e.g., JDBC); never use a RAM repository for durable data. |
 
-### 7.4. Không dùng hai cửa sổ khác nhau trên cùng một snapshot
+### 7.4. Never Use Two Different Windows on the Same Snapshot
 
-Giả sử:
+Suppose:
 
 ~~~text
 Memory A: maxMessages = 6
 Memory B: maxMessages = 24
-Repository: chung
-conversationId: chung
+Repository: shared
+conversationId: shared
 ~~~
 
-Nếu client A nhận lượt mới rồi cập nhật memory, nó có thể ghi một snapshot chỉ giữ phần tin gần nhất theo cửa sổ 6 message. Khi B đọc lại, B **không thể tự khôi phục** các message đã bị A loại bỏ khỏi repository. Việc B có `maxMessages(24)` không tạo lại dữ liệu đã mất.
+If client A handles a new turn and updates memory, it can write a snapshot retaining only the newest 6-message window. When B reads next, B **cannot recover** the messages A evicted from the repository. Having `maxMessages(24)` on B does not recreate lost data.
 
-Nếu muốn các view 6 và 24 message trên **một lịch sử đầy đủ**, hãy thiết kế nguồn lịch sử không bị hủy bởi eviction, sau đó tạo các view độc lập khi chuẩn bị prompt. Session Memory của Spring AI hướng tới tách log sự kiện khỏi view prompt theo cách này.
+If you want 6-message and 24-message views over **one complete history**, design an append-only history source unaffected by eviction, then construct independent views when preparing prompts. Spring AI's Session Memory separates the event log from prompt views in precisely this way.
 
-## 8. Default Advisor và Advisor riêng theo yêu cầu
+## 8. Default Advisors vs. Per-Request Advisors
 
-`ChatClient.Builder.defaultAdvisors(...)` áp dụng Advisor mặc định cho ChatClient đó. Lời gọi `prompt().advisors(...)` cho phép thêm Advisor hoặc truyền tham số theo từng request.
+`ChatClient.Builder.defaultAdvisors(...)` applies default Advisors to that `ChatClient`. Calling `prompt().advisors(...)` lets you add Advisors or pass parameters per request.
 
 ~~~java
 ChatClient client = builder
@@ -578,13 +578,13 @@ String answer = client.prompt()
         .content();
 ~~~
 
-Phần `.advisors(spec -> spec.param(...))` trong ví dụ **cung cấp tham số context**. Nó không tạo một Memory Advisor mới.
+The `.advisors(spec -> spec.param(...))` call here **supplies context parameters**. It does not create a new Memory Advisor.
 
-Một sai lầm là cấu hình cùng chức năng bộ nhớ ở cả mặc định và từng lời gọi:
+A common mistake is configuring the same memory behavior both as a default and per call:
 
 ~~~java
-// Tránh gắn một Memory Advisor bổ sung nếu
-// client đã có Advisor tương đương cho cùng kho:
+// Avoid attaching an extra Memory Advisor if
+// the client already has an equivalent Advisor for the same store:
 client.prompt()
         .user(question)
         .advisors(
@@ -594,64 +594,64 @@ client.prompt()
         .content();
 ~~~
 
-Khi một ChatClient có nhiều Memory Advisor cùng quản lý lịch sử, yêu cầu có thể được thêm thông tin lặp hoặc ghi nhớ nhiều lần theo cách khó kiểm soát.
+When a `ChatClient` has multiple Memory Advisors managing the same history, requests can receive duplicate history or write messages multiple times unpredictably.
 
-### 8.1. Dùng mutate để tạo client dẫn xuất
+### 8.1. Using mutate to Create a Derived Client
 
-API `ChatClient.mutate()` có thể tạo builder mang cấu hình mặc định của client nguồn:
+The `ChatClient.mutate()` API creates a builder initialized with the source client's defaults:
 
 ~~~java
 ChatClient detailed = baseClient.mutate()
-        .defaultSystem("Hãy phân tích kỹ hơn.")
+        .defaultSystem("Analyze more thoroughly.")
         .build();
 ~~~
 
-Điều này thuận tiện khi muốn giữ lại nhiều cấu hình giống nhau. **Tuy nhiên cần kiểm tra các Advisor mặc định được kế thừa**: nếu client nguồn đã có Memory Advisor, việc thêm một Memory Advisor mới cho chính sách khác có thể khiến hai Advisor cùng hoạt động. Khi cần bảo đảm chỉ có một bộ nhớ, thường dễ kiểm tra hơn nếu xây dựng từ builder riêng hoặc chủ động cấu hình lại toàn bộ tập Advisor theo API/phiên bản đang dùng.
+This is convenient when keeping most settings identical. **However, verify which default Advisors are inherited**: if the source client already had a Memory Advisor, adding another Memory Advisor for a different policy could run both Advisors together. When you must guarantee a single memory policy, building from a dedicated builder or explicitly reconfiguring the full Advisor set per your API version is often easier to verify.
 
-## 9. Chọn mô hình hoặc chính sách bằng router
+## 9. Selecting a Model or Policy via a Router
 
-Thực tế có thể kết hợp nhiều tiêu chí:
+In practice, multiple criteria can be combined:
 
-| Tiêu chí | Ví dụ | Điều không được bỏ qua |
+| Criterion | Example | What Must Not Be Overlooked |
 | --- | --- | --- |
-| Loại tác vụ | Hỏi định nghĩa → QUICK; phân tích thiết kế → DEEP. | Không lấy một câu user không đáng tin để cấp quyền cao hơn. |
-| Ngân sách | Giới hạn token/chi phí theo người dùng và tenant. | Kiểm tra ở backend trước khi gọi provider. |
-| Độ trễ | Endpoint tương tác cần phản hồi nhanh. | Có fallback và timeout theo nhà cung cấp. |
-| Mức dữ liệu | Yêu cầu nhạy cảm chỉ được gửi đến model/provider được phép. | Luật data residency/quyền chia sẻ thông tin của tổ chức. |
-| Công cụ | Client phân tích có thể được phép gọi tool tra cứu; client khác không. | Tool phải tự kiểm tra quyền và các đầu vào. |
-| Bộ nhớ | Đào tạo ngắn dùng window nhỏ; phiên dài dùng policy khác. | Cách ly hoặc nhất quán khi chia sẻ repository. |
+| Task type | Definition lookup → QUICK; design review → DEEP. | Never use an untrusted user string to grant higher privileges. |
+| Budget | Token/cost caps per user and tenant. | Enforce on the backend before calling the provider. |
+| Latency | Interactive endpoints need fast responses. | Configure provider-specific fallbacks and timeouts. |
+| Data sensitivity | Sensitive requests routed only to approved models/providers. | Organizational data residency and data-sharing rules. |
+| Tools | Analysis client may invoke lookup tools; another client may not. | Tools must verify permissions and inputs themselves. |
+| Memory | Short drills use a small window; long sessions use another policy. | Isolation or consistency when sharing a repository. |
 
-### 9.1. Không để router tự lưu trạng thái hội thoại trong field
+### 9.1. Do Not Store Conversation State in Router Fields
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 @Service
 class BadRouter {
-    private String lastConversationId; // Tránh.
+    private String lastConversationId; // Avoid.
 
-    // Nhiều người dùng có thể ghi đè field này
-    // khi các request chạy đồng thời.
+    // Concurrent users' requests can overwrite
+    // this field simultaneously.
 }
 ~~~
 
-`ChatClient` và service router có thể được tái sử dụng giữa nhiều request; hãy giữ ID trong tham số của lần gọi và cung cấp cho Memory Advisor bằng context. Đừng biến state của người dùng thành field mutable trên bean singleton.
+`ChatClient` and router services are reused across many requests; keep the ID in call parameters and pass it to the Memory Advisor via context. Never turn user state into a mutable field on a singleton bean.
 
-### 9.2. Fallback không có nghĩa là gửi cùng lượt hai lần tùy ý
+### 9.2. Fallback Does Not Mean Blindly Sending the Same Turn Twice
 
-Nếu model A timeout, ứng dụng có thể chuyển sang model B, nhưng cần trả lời:
+If model A times out, the application can fail over to model B, but you must check:
 
-- A đã sinh phản hồi hoặc thực hiện tool call nào chưa?
-- Memory Advisor của A đã ghi message vào repository chưa?
-- B sẽ dùng cùng conversation ID hay nhánh fallback riêng?
-- Retry có thể thực hiện lại tác vụ không an toàn (ví dụ gửi thông báo, ghi dữ liệu) không?
-- Provider B có được phép nhận dữ liệu mà provider A đã thấy hay không?
+- Did A already generate output or execute any tool calls?
+- Did A's Memory Advisor already write messages to the repository?
+- Should B use the same conversation ID or a separate fallback branch?
+- Could retrying repeat unsafe side effects (e.g., sending notifications, mutating data)?
+- Is provider B permitted to receive data already seen by provider A?
 
-Nếu trạng thái ghi chưa rõ, tự động retry sang client khác có thể tạo **message trùng**, **thứ tự sai** hoặc **tool action lặp**. Với tác vụ có tác dụng bên ngoài, cần idempotency key và chính sách retry riêng, không chỉ `try/catch` quanh `.call()`.
+If write state is unclear, blindly retrying onto another client can produce **duplicate messages**, **wrong ordering**, or **repeated tool actions**. For operations with side effects, use idempotency keys and explicit retry policies rather than just wrapping `.call()` in `try/catch`.
 
-## 10. Vector Store và bộ nhớ ngữ nghĩa khi có nhiều ChatClient
+## 10. Vector Store and Semantic Memory with Multiple ChatClients
 
-Một ChatClient có thể ưu tiên lịch sử theo cửa sổ; ChatClient khác có thể kết hợp bộ nhớ ngữ nghĩa.
+One `ChatClient` can prioritize windowed history while another combines semantic memory.
 
 ~~~mermaid
 flowchart TB
@@ -666,91 +666,91 @@ flowchart TB
     R --> D --> V --> VS
 ~~~
 
-**`VectorStoreChatMemoryAdvisor`** truy xuất thông tin liên quan theo độ tương đồng và bổ sung vào prompt. Nó không mặc nhiên thay thế một chuỗi message đúng thứ tự thời gian. Khi dùng kết hợp nhiều Advisor:
+**`VectorStoreChatMemoryAdvisor`** retrieves relevant snippets by similarity and adds them to the prompt. It does not automatically replace a chronologically ordered message stream. When combining multiple Advisors:
 
-1. Chỉ truy xuất dữ liệu thuộc **đúng tenant, người dùng, phạm vi được phép**.
-2. Tránh lưu và lấy thông tin giống nhau ở cả bộ nhớ gần và bộ nhớ ngữ nghĩa khiến prompt bị lặp.
-3. Gắn mốc thời gian/phiên bản cho thông tin có thể thay đổi.
-4. Không xem kết quả tương đồng là nguồn chuẩn cho dữ liệu chính xác như quyền truy cập, trạng thái thanh toán hay hồ sơ mới nhất.
-5. Đo chi phí embedding, retrieval và token khi tài liệu được đưa vào prompt.
+1. Retrieve only data belonging to **the right tenant, user, and authorized scope**.
+2. Avoid storing and injecting identical facts from both recent memory and semantic memory, duplicating prompt content.
+3. Attach timestamps/versions to mutable facts.
+4. Never treat similarity matches as authoritative truth for exact facts such as permissions, payment status, or latest records.
+5. Measure embedding, retrieval, and token costs when documents enter the prompt.
 
-Nếu client A không có Vector Store còn client B có, việc chuyển từ A sang B **không tự sao chép** dữ liệu của A vào chỉ mục ngữ nghĩa. Cần một pipeline lưu/truy xuất được thiết kế rõ ràng; các nguồn dữ liệu có vòng đời độc lập.
+If client A has no Vector Store and client B does, switching from A to B **does not automatically copy** A's data into the semantic index. You need an explicit ingestion/retrieval pipeline; data stores have independent lifecycles.
 
-## 11. Riêng tư và bảo mật khi tách ChatClient
+## 11. Privacy and Security When Splitting ChatClients
 
-Sự hiện diện của nhiều client làm tăng số đường dữ liệu cần kiểm soát.
+Having multiple clients increases the number of data paths that must be governed.
 
-### 11.1. Phân quyền
+### 11.1. Authorization
 
-Trước khi định tuyến:
+Before routing:
 
 ~~~mermaid
 flowchart TD
     IN["HTTP request"]
-    AUTH["Xác thực user và tenant"]
-    CHECK{"User có quyền với hội thoại?"}
-    REJ["Từ chối"]
-    PICK["Chọn ChatClient theo chính sách"]
-    MEM["Chọn memory và ID đã xác thực"]
-    LLM["Gọi ChatModel"]
+    AUTH["Authenticate user and tenant"]
+    CHECK{"Does user have access to conversation?"}
+    REJ["Reject"]
+    PICK["Select ChatClient by policy"]
+    MEM["Select verified memory and ID"]
+    LLM["Call ChatModel"]
     IN --> AUTH --> CHECK
-    CHECK -->|Không| REJ
-    CHECK -->|Có| PICK --> MEM --> LLM
+    CHECK -->|No| REJ
+    CHECK -->|Yes| PICK --> MEM --> LLM
 ~~~
 
-**Không** dùng conversation ID do frontend cung cấp như bằng chứng về quyền truy cập. Dù ID khó đoán, vẫn phải kiểm tra người dùng có quyền đọc/ghi, đặc biệt trước những Advisor có thể đọc JDBC, Redis hoặc Vector Store.
+**Never** treat a frontend-supplied conversation ID as proof of authorization. Even if IDs are hard to guess, check read/write permissions—especially before Advisors that query JDBC, Redis, or a Vector Store.
 
-### 11.2. Phân loại dữ liệu theo tuyến xử lý
+### 11.2. Data Classification by Processing Route
 
-Một ứng dụng có thể dùng model nội bộ cho tài liệu nhạy cảm, model bên ngoài cho kiến thức công khai. Router phải dựa trên chính sách dữ liệu được quản trị, không để người dùng lách kiểm soát bằng cách chọn một chế độ khác.
+An application might use an internal model for sensitive documents and an external model for public knowledge. The router must follow governed data policies rather than letting users bypass controls by picking another mode.
 
-Kiểm tra cả việc lưu message vào repository, lưu embedding vào Vector Store, log/trace request, dữ liệu gửi provider, và cách xử lý dữ liệu khi xóa hội thoại. **Tách ChatClient không tự tạo cô lập an toàn** nếu cùng chia sẻ quyền DB hoặc cùng dùng một conversation ID không được kiểm soát.
+Audit message persistence in repositories, embedding storage in Vector Stores, request logs/traces, payloads sent to providers, and deletion workflows. **Splitting `ChatClient`s does not create security isolation by itself** if they share database credentials or an unchecked conversation ID.
 
-### 11.3. Giảm dữ liệu quan sát
+### 11.3. Minimizing Observational Data
 
-Không log toàn bộ câu hỏi, lịch sử hội thoại hoặc phản hồi chỉ để đo chất lượng router. Dùng các chỉ số tổng hợp có mục đích rõ ràng như client type, model identifier không nhạy cảm, số token, độ trễ, tình trạng lỗi và tỷ lệ fallback. Nếu cần trace, kiểm tra cấu hình redaction và quyền xem log.
+Do not log full questions, conversation histories, or responses solely to measure router quality. Use purposeful aggregate metrics such as client type, non-sensitive model identifier, token counts, latency, error status, and fallback rate. If tracing is needed, verify redaction settings and log access controls.
 
-## 12. Chi phí, hiệu năng và tính nhất quán
+## 12. Cost, Performance, and Consistency
 
-### 12.1. Chi phí model và token
+### 12.1. Model and Token Costs
 
-Nhiều ChatClient tạo cơ hội đặt ngân sách rõ:
+Multiple `ChatClient`s provide an opportunity to set explicit budgets:
 
-| Luồng | Lợi ích dự kiến | Chi phí cần theo dõi |
+| Flow | Expected Benefit | Costs to Monitor |
 | --- | --- | --- |
-| QUICK | Độ trễ thấp, ít message lịch sử. | Tổng token, thời gian phản hồi, tỷ lệ câu trả lời không đủ chi tiết. |
-| DEEP | Nhiều ngữ cảnh, mô hình có năng lực tốt hơn cho bài toán khó. | Token đầu vào, token đầu ra, truy xuất dữ liệu, độ trễ. |
-| DEEP + RAG | Có thể sử dụng thông tin liên quan từ nguồn dữ liệu. | Embedding, truy xuất Vector Store, token tài liệu được thêm. |
-| Fallback | Duy trì dịch vụ khi provider có sự cố. | Chi phí retry, ghi lặp bộ nhớ, tool action lặp và định tuyến dữ liệu. |
+| QUICK | Low latency, fewer history messages. | Total tokens, response time, rate of under-detailed answers. |
+| DEEP | Richer context, stronger model for hard problems. | Input tokens, output tokens, data retrieval, latency. |
+| DEEP + RAG | Incorporates relevant facts from data sources. | Embeddings, Vector Store queries, injected document tokens. |
+| Fallback | Keeps service available during provider issues. | Retry cost, duplicate memory writes, duplicate tool actions, data routing. |
 
-`maxMessages(6)` không bảo đảm ít hơn 6 token. Một message dài vẫn có thể chiếm nhiều token, và tài liệu truy xuất thêm vào prompt có thể làm chi phí tăng mạnh. Cần có ngân sách token thực tế và thống kê theo **ChatClient/loại tác vụ**.
+`maxMessages(6)` does not guarantee fewer than 6 tokens. A single long message can still consume many tokens, and retrieved documents added to the prompt can spike costs sharply. Maintain realistic token budgets and track statistics by **ChatClient/task type**.
 
-### 12.2. Cùng conversation ID xử lý song song
+### 12.2. Concurrent Processing on the Same Conversation ID
 
-Ví dụ:
+Example:
 
 ~~~text
-Request X: đọc [U1,A1] -> tạo [U1,A1,U2,A2]
-Request Y: đọc [U1,A1] -> tạo [U1,A1,U3,A3]
+Request X: reads [U1,A1] -> builds [U1,A1,U2,A2]
+Request Y: reads [U1,A1] -> builds [U1,A1,U3,A3]
 
-X ghi snapshot mới.
-Y ghi snapshot được tính từ trạng thái cũ.
-=> Nội dung U2/A2 có thể mất khỏi repository.
+X writes new snapshot.
+Y writes snapshot computed from old state.
+=> U2/A2 can be lost from the repository.
 ~~~
 
-Vấn đề vẫn có thể xuất hiện dù X và Y dùng **hai ChatClient khác nhau**, nếu cùng một `ChatMemoryRepository` và cùng conversation ID.
+This problem can still occur even when X and Y use **two different `ChatClient`s**, if they share a `ChatMemoryRepository` and conversation ID.
 
-Biện pháp tùy yêu cầu:
+Remedies depending on requirements:
 
-- Tuần tự hóa theo conversation ID (cần phối hợp giữa các instance nếu triển khai phân tán).
-- Versioning hoặc optimistic locking ở tầng lưu trữ phù hợp.
-- Lưu lịch sử chuẩn dạng append-only rồi tạo cửa sổ tại thời điểm truy xuất.
-- Idempotency key cho các lượt có retry.
-- Theo dõi xung đột cập nhật và không cho hai client tự ý thay chính sách eviction trên cùng một snapshot.
+- Serialize per conversation ID (requires cross-instance coordination when distributed).
+- Versioning or optimistic locking in an appropriate storage layer.
+- Append-only canonical history storage with windowing applied at read time.
+- Idempotency keys for retried turns.
+- Monitor update conflicts and prevent two clients from independently changing eviction policies over the same snapshot.
 
-## 13. Kiểm thử cách ly bộ nhớ không cần gọi LLM
+## 13. Testing Memory Isolation Without Calling an LLM
 
-Trước khi kiểm tra lời đáp của từng model, hãy chứng minh chính sách bộ nhớ hoạt động độc lập. Điều này loại bỏ độ ngẫu nhiên của mô hình khỏi kết quả thử nghiệm.
+Before testing model answers, prove that memory policies operate independently. This removes model non-determinism from test outcomes.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -785,146 +785,146 @@ class MultipleMemoryPoliciesTest {
         String id = "student-42";
 
         quickMemory.add(id, List.of(
-                new UserMessage("Tôi chọn Java 21")
+                new UserMessage("I choose Java 21")
         ));
 
         assertEquals(1, quickMemory.get(id).size());
         assertTrue(deepMemory.get(id).isEmpty());
 
         deepMemory.add(id, List.of(
-                new UserMessage("Tôi muốn học Vector Store")
+                new UserMessage("I want to learn Vector Store")
         ));
 
         assertEquals(
-                "Tôi chọn Java 21",
+                "I choose Java 21",
                 quickMemory.get(id).get(0).getText());
 
         assertEquals(
-                "Tôi muốn học Vector Store",
+                "I want to learn Vector Store",
                 deepMemory.get(id).get(0).getText());
     }
 }
 ~~~
 
-Đây là kiểm thử **mức memory**; nó chứng minh rằng hai repository in-memory riêng không trao đổi thông điệp chỉ vì cùng string ID. Nó chưa chứng minh ChatClient gọi đúng model/Advisor. Với tích hợp nhiều client, bổ sung kiểm thử wiring Spring Context, mock ChatModel có kiểm soát và kiểm tra routing.
+This is a **memory-level** test; it proves that two separate in-memory repositories do not share messages simply because they share a string ID. It does not yet prove `ChatClient` invokes the right model/Advisor. For multi-client integration, add Spring Context wiring tests, controlled mock `ChatModel`s, and routing checks.
 
-### 13.1. Bảng kịch bản cần thử
+### 13.1. Scenario Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| QUICK hỏi hai lượt bằng cùng ID | Lượt sau có ngữ cảnh QUICK gần nhất. |
-| QUICK và DEEP cách ly theo repository | DEEP không đọc được lịch sử QUICK nếu chưa có cơ chế chuyển tiếp. |
-| Hai ChatClient chia sẻ đúng một ChatMemory | Client B có thể tiếp tục phần lịch sử được giữ của client A. |
-| Cùng kho nhưng thay namespace ID | Không vô tình trộn hai chế độ/tenant. |
-| Chuyển model giữa một hội thoại dùng chung | Không nhân đôi Memory Advisor hoặc tạo khóa mới ngoài ý định. |
-| Chạy quá cửa sổ nhỏ | Message cũ bị loại theo chính sách, không nhầm với lỗi model. |
-| Restart ứng dụng dùng in-memory repository | Lịch sử cũ mất. |
-| Restart ứng dụng dùng JDBC repository bền vững | Lịch sử còn được lưu có thể đọc lại bằng cùng ID. |
-| Hai request cùng ID đến đồng thời | Phát hiện và xử lý được lost update/đảo thứ tự. |
-| Người dùng thử conversation ID thuộc người khác | Backend từ chối trước khi Advisor truy xuất. |
+| QUICK asked two turns with same ID | Second turn receives recent QUICK context. |
+| QUICK and DEEP isolated by repository | DEEP does not see QUICK history unless an explicit handoff exists. |
+| Two ChatClients sharing one ChatMemory | Client B can continue history retained by client A. |
+| Same store with namespaced IDs | Two modes/tenants never mix accidentally. |
+| Switching models mid shared conversation | Does not duplicate Memory Advisors or invent unintended keys. |
+| Exceeding small window | Old messages evicted per policy; not mistaken for a model bug. |
+| Restart app using in-memory repository | Previous history is lost. |
+| Restart app using persistent JDBC repository | Saved history remains readable with the same ID. |
+| Two concurrent requests with same ID | Lost updates / out-of-order writes are detected and handled. |
+| User attempts someone else's conversation ID | Backend rejects before Advisor queries storage. |
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Spring báo `NoUniqueBeanDefinitionException` cho ChatClient | Có nhiều bean ChatClient và điểm injection không chọn rõ. | Dùng `@Qualifier` hoặc xác định một bean `@Primary` thực sự mặc định. |
-| ChatClient lấy nhầm ChatMemory | Có nhiều bean `ChatMemory` và injection thiếu qualifier. | Đặt tên bean và dùng `@Qualifier` tại từng phương thức tạo ChatClient. |
-| QUICK thay đổi cấu hình DEEP | Tái sử dụng cùng builder mutable hoặc dùng `mutate()` mà không hiểu các default được kế thừa. | Tạo builder độc lập hoặc kiểm tra đầy đủ cấu hình dẫn xuất. |
-| Đổi client thì bot “quên” hội thoại | Memory/repository và namespace ID của hai client cách ly. | Quyết định có cần dùng chung lịch sử hay chủ đích chuyển snapshot. |
-| DEEP chỉ thấy 6 message dù cấu hình 24 | Hai `MessageWindowChatMemory` dùng chung repository/ID, client khác đã cắt cửa sổ. | Dùng một chính sách chung hoặc tách kho/ID. |
-| Model B thiếu logging/observability | Tạo `ChatClient.builder(model)` thủ công, bỏ qua builder customizer của Boot. | Dùng `ChatClientBuilderConfigurer` cùng phần observability theo version. |
-| Memory Advisor báo lỗi thiếu conversation ID | Request không truyền `MemoryAdvisor.CONVERSATION_ID`. | Luôn truyền ID đã kiểm tra quyền trên từng request. |
-| Hai lần hỏi cùng ID ghi đè lịch sử | Cùng snapshot bị đọc/ghi song song. | Tuần tự hóa hoặc version hóa theo conversation ID. |
-| Nhiều lần thêm history vào prompt | Tự ghép `ChatMemory.get` và cùng lúc gắn Memory Advisor. | Chọn một cơ chế xây dựng lịch sử cho từng đường gọi. |
-| Prompt tăng token bất thường | Cửa sổ lớn, retrieval trùng hoặc nhiều Advisor cùng bổ sung ngữ cảnh. | Đo prompt cuối và áp dụng ngân sách token/retrieval. |
-| Người dùng thấy dữ liệu của tenant khác | ID/Vector Store filter thiếu phân quyền. | Kiểm tra quyền ở backend và bộ lọc tenant trước truy xuất. |
-| Chuyển model tự động gọi lại tool gây tác dụng lặp | Retry/fallback không có idempotency. | Thiết kế chính sách retry và bảo vệ tool ở tầng nghiệp vụ. |
+| Spring throws `NoUniqueBeanDefinitionException` for `ChatClient` | Multiple `ChatClient` beans exist and injection site is ambiguous. | Use `@Qualifier` or mark one genuine default bean as `@Primary`. |
+| `ChatClient` picks the wrong `ChatMemory` | Multiple `ChatMemory` beans exist without qualifiers on injection. | Name beans and use `@Qualifier` in each `ChatClient` factory method. |
+| QUICK alters DEEP configuration | Reused same mutable builder or used `mutate()` without realizing inherited defaults. | Use independent builders or inspect derived configuration completely. |
+| Switching clients makes bot “forget” conversation | Memories/repositories and ID namespaces of the two clients are isolated. | Decide whether history should be shared or explicitly transferred. |
+| DEEP sees only 6 messages despite 24 configured | Two `MessageWindowChatMemory` instances share repo/ID and the other client truncated the window. | Use one unified policy or separate stores/IDs. |
+| Model B lacks logging/observability | Manually called `ChatClient.builder(model)`, bypassing Boot builder customizers. | Use `ChatClientBuilderConfigurer` with version-appropriate observability wiring. |
+| Memory Advisor throws missing conversation ID | Request omitted `MemoryAdvisor.CONVERSATION_ID`. | Always pass an authorized ID on every request. |
+| Two turns on same ID overwrite history | Same snapshot read/written concurrently. | Serialize or version writes per conversation ID. |
+| History injected multiple times into prompt | Manually concatenated `ChatMemory.get` while also attaching Memory Advisor. | Choose one history-building mechanism per call path. |
+| Prompt tokens spike unexpectedly | Large window, duplicate retrieval, or multiple Advisors injecting context. | Measure final prompt and enforce token/retrieval budgets. |
+| User sees another tenant's data | Missing authorization on ID/Vector Store filter. | Verify backend permissions and apply tenant filters before retrieval. |
+| Automatic model fallback repeats tool side effects | Retry/fallback lacks idempotency. | Design idempotent retry policies and protect tools at the business layer. |
 
-## 15. Bài thực hành: hai trợ lý cho nền tảng học Spring AI
+## 15. Lab Exercise: Two Assistants for a Spring AI Learning Platform
 
-### Yêu cầu
+### Requirements
 
-Hãy triển khai một ứng dụng Spring Boot với hai bean ChatClient:
+Implement a Spring Boot application with two `ChatClient` beans:
 
-1. **QUICK:** cùng model mặc định, trả lời ngắn, giữ tối đa 6 message.
-2. **DEEP:** cùng model mặc định, giải thích kiến trúc có ví dụ, giữ tối đa 24 message.
-3. Hai chế độ có `ChatMemory` riêng và repository in-memory riêng.
-4. Router nhận `Mode`, câu hỏi và conversation ID **đã được backend xác thực**.
-5. Truyền ID qua `MemoryAdvisor.CONVERSATION_ID` ở mỗi lượt gọi.
-6. Tạo hai hội thoại giả, kiểm tra QUICK và DEEP không tự thấy lịch sử của nhau.
-7. Thử phương án thay thế: cho cả hai ChatClient dùng một `ChatMemory` chung, thống nhất chính sách cửa sổ. Quan sát sự tiếp nối lịch sử khi chuyển từ QUICK sang DEEP.
-8. Thử tạo hai model khác nhau qua hai bean `ChatModel`, dùng `ChatClientBuilderConfigurer` và kiểm tra `@Qualifier` đã chọn đúng model.
-9. Thiết kế phép thử hai request cùng ID và xác định chiến lược ngăn lost update.
-10. Nêu cách chuyển từ repository RAM sang JDBC bền vững, bảo vệ dữ liệu theo tenant và giới hạn token khi sử dụng Vector Store.
+1. **QUICK:** uses default model, concise answers, retains at most 6 messages.
+2. **DEEP:** uses default model, explains architecture with examples, retains at most 24 messages.
+3. Both modes have separate `ChatMemory` instances and separate in-memory repositories.
+4. Router accepts `Mode`, question, and a **backend-verified** conversation ID.
+5. Pass the ID via `MemoryAdvisor.CONVERSATION_ID` on every call.
+6. Create two mock conversations and verify QUICK and DEEP do not see each other's history.
+7. Try the alternative setup: let both `ChatClient`s share one `ChatMemory` with a unified window policy. Observe history continuity when switching from QUICK to DEEP.
+8. Try configuring two different models via two `ChatModel` beans using `ChatClientBuilderConfigurer` and verify `@Qualifier` selects the right model.
+9. Design a test sending two concurrent requests with the same ID and identify a strategy to prevent lost updates.
+10. Explain how to move from RAM repositories to persistent JDBC, isolate tenant data, and cap tokens when adding a Vector Store.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Hai ChatClient tồn tại độc lập về cấu hình mặc định và được inject chính xác.
-- Nêu rõ mô hình dùng chung hay khác nhau, và bộ nhớ chia sẻ hay cách ly.
-- Cùng ID trên **hai repository độc lập** không làm trộn dữ liệu; **một repository chung** chỉ chia sẻ có chủ đích.
-- Hiểu vì sao policy 6 và 24 message không nên đồng thời ghi lên cùng snapshot.
-- Router truyền ID đã kiểm tra quyền, không giữ state người dùng trong singleton.
-- Kiểm soát được restart, retry, chi phí token, hành vi Tool Calling Advisor và quyền riêng tư.
+- Both `ChatClient`s have independent default configurations and are injected accurately.
+- Clearly state whether models are shared or separate, and whether memory is shared or isolated.
+- Same ID on **two independent repositories** never mixes data; **one shared repository** shares only intentionally.
+- Understand why 6-message and 24-message policies should never write concurrently to the same snapshot.
+- Router passes authorized IDs without holding user state on singleton fields.
+- Account for restarts, retries, token cost, `ToolCallingAdvisor` behavior, and privacy.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Có bắt buộc một ChatClient tương ứng đúng một ChatModel không?**
+**1. Must one `ChatClient` map strictly to one `ChatModel`?**
 
-Không. Nhiều ChatClient có thể dùng chung một ChatModel, trong khi mỗi client có default system prompt hoặc Advisor riêng. Ngược lại, nhiều client có thể gắn với các model khác nhau.
+No. Multiple `ChatClient`s can share a single `ChatModel` while having distinct default system prompts or Advisors. Conversely, multiple clients can bind to different models.
 
-**2. Có thể tạo hai ChatClient khác cấu hình bằng một `ChatClient.Builder` auto-configured không?**
+**2. Can you create two differently configured `ChatClient`s from an auto-configured `ChatClient.Builder`?**
 
-Có thể inject builder prototype của Spring AI Boot ở các điểm injection riêng, mỗi nơi nhận builder riêng. Tránh dùng cùng đối tượng builder mutable để thay đổi liên tiếp mà không kiểm soát cấu hình.
+You can inject Spring AI Boot's prototype builder at separate injection points, each receiving its own builder instance. Avoid mutating a single shared builder sequentially without controlling state.
 
-**3. Vì sao cần `@Qualifier`?**
+**3. Why is `@Qualifier` needed?**
 
-Khi có nhiều bean cùng kiểu, `@Qualifier` cho biết dependency nào được chọn, ví dụ ChatClient QUICK/DEEP hoặc ChatMemory cửa sổ 6/24.
+When multiple beans share the same type, `@Qualifier` specifies which dependency to inject—for example QUICK vs. DEEP `ChatClient` or 6- vs. 24-message `ChatMemory`.
 
-**4. Hai ChatClient có hai memory riêng, dùng cùng conversation ID thì có chia sẻ lịch sử không?**
+**4. If two `ChatClient`s have separate memories and use the same conversation ID, do they share history?**
 
-Không tự động nếu chúng dùng repository độc lập. String ID giống nhau không tạo cầu nối dữ liệu giữa hai kho khác nhau.
+Not automatically if they use independent repositories. Matching string IDs do not bridge data across separate stores.
 
-**5. Hai ChatClient dùng chung repository và ID, nhưng cửa sổ 6/24 có an toàn không?**
+**5. Is it safe for two `ChatClient`s to share a repository and ID while using 6- and 24-message windows?**
 
-Có nguy cơ client giữ cửa sổ 6 loại bỏ message mà client 24 vẫn cần. Cần chung một chính sách hoặc thiết kế nguồn lịch sử đầy đủ và các view truy xuất riêng.
+There is a risk that the 6-message client evicts messages the 24-message client still needs. Use a single unified policy or store full history separately and build views at retrieval time.
 
-**6. Vì sao Memory Advisor cần conversation ID?**
+**6. Why does the Memory Advisor need a conversation ID?**
 
-Nó cần biết phải lấy/ghi lịch sử của cuộc hội thoại nào. Thiếu ID ở các advisor yêu cầu khóa này có thể gây `IllegalArgumentException` khi gọi.
+It needs to know which conversation's history to read and write. Omitting the ID on advisors requiring this key can throw `IllegalArgumentException` at call time.
 
-**7. Chuyển từ model A sang model B có tự sao chép history không?**
+**7. Does switching from model A to model B automatically copy history?**
 
-Không. Phụ thuộc việc hai ChatClient có cùng ChatMemory/repository, cùng ID và cùng chính sách hay không.
+No. It depends on whether both `ChatClient`s share the same `ChatMemory`/repository, ID, and policy.
 
-**8. Vì sao không chỉ dùng `ChatClient.builder(model)` cho mọi model trong Boot?**
+**8. Why not just call `ChatClient.builder(model)` for every model in Boot?**
 
-Cách tạo trực tiếp có thể bỏ qua observability và các customizer của builder tự cấu hình. Với nhiều model trong ứng dụng thật, nên dùng `ChatClientBuilderConfigurer` theo tài liệu phiên bản đang chạy.
+Direct creation can bypass observability and auto-configured builder customizers. With multiple models in production apps, use `ChatClientBuilderConfigurer` per your running version's docs.
 
-**9. Vector Store có thể thay thế hoàn toàn lịch sử tuần tự của ChatMemory không?**
+**9. Can a Vector Store completely replace sequential `ChatMemory` history?**
 
-Không. Vector Store phục vụ retrieval theo ngữ nghĩa; nó có thể bỏ sót, trả dữ liệu lỗi thời hoặc ngoài phạm vi nếu lọc sai.
+No. Vector Stores perform semantic retrieval; they can miss items, return stale facts, or return out-of-scope entries if filtered improperly.
 
-**10. Đã tách memory theo ChatClient thì còn cần kiểm tra quyền theo conversation ID không?**
+**10. If memory is separated per `ChatClient`, do you still need authorization checks on the conversation ID?**
 
-Có. Cách ly chức năng không đồng nghĩa phân quyền theo user/tenant. Backend vẫn phải xác thực quyền đọc/ghi với từng hội thoại.
+Yes. Functional separation does not equal user/tenant authorization. The backend must still verify read/write access for every conversation.
 
-**11. Hai client dùng chung ChatMemory có thể ghi đồng thời không?**
+**11. Can two clients sharing a `ChatMemory` perform concurrent writes safely on their own?**
 
-Có thể nhận request đồng thời, nhưng phải xử lý khả năng read–modify–save gây lost update nếu muốn bảo đảm thứ tự hội thoại.
+They can accept concurrent requests, yet you must handle read–modify–save race conditions causing lost updates if conversation ordering matters.
 
-**12. Nên làm gì khi Spring AI nâng sang Session Memory?**
+**12. What should you do when upgrading Spring AI to Session Memory?**
 
-Giữ nguyên tư duy chia ChatClient theo model/chính sách nhưng thay API bộ nhớ và Advisor tương ứng, đồng thời kiểm tra migration dữ liệu nếu đang dùng repository ChatMemory cũ.
+Keep the mindset of separating `ChatClient`s by model/policy while swapping to the corresponding memory APIs and Advisors, and plan data migration if using legacy `ChatMemory` repositories.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Tách nhiều `ChatClient` là cách đưa **chính sách chọn mô hình, cấu hình prompt, Advisor và ngữ cảnh hội thoại** thành những thành phần rõ ràng trong ứng dụng Spring AI. Với một ChatModel, có thể dùng các điểm injection `ChatClient.Builder` prototype để tạo hai client độc lập về cấu hình. Với nhiều ChatModel, cần định tuyến rõ ràng và bảo toàn các thiết lập Boot qua `ChatClientBuilderConfigurer` khi thích hợp.
+Separating multiple `ChatClient`s turns **model selection, prompt configuration, Advisors, and conversation context** into clean, explicit components in a Spring AI application. With one `ChatModel`, you can inject prototype `ChatClient.Builder` instances to build independently configured clients. With multiple `ChatModel`s, route explicitly and preserve Boot settings via `ChatClientBuilderConfigurer` when appropriate.
 
-Quyết định khó nhất thường nằm ở **ranh giới bộ nhớ**: chia sẻ để tiếp tục hội thoại, hay tách để bảo vệ dữ liệu và áp dụng chính sách khác nhau. Dù chọn cách nào, backend vẫn cần xác minh conversation ID và tenant, giới hạn token, xử lý các lượt ghi đồng thời và kiểm soát dữ liệu đi vào Memory Advisor/Vector Store. Bản thân việc có hai ChatClient không bảo đảm an toàn hay tính nhất quán nếu ranh giới dữ liệu chưa được thiết kế.
+The hardest decision usually lies at **the memory boundary**: share to maintain continuity, or isolate to protect data and enforce different policies. Either way, the backend must verify conversation IDs and tenants, cap tokens, coordinate concurrent writes, and govern data entering Memory Advisors and Vector Stores. Having two `ChatClient`s alone guarantees neither security nor consistency without well-designed data boundaries.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Multiple Chat Models, prototype ChatClient.Builder, `ChatClientBuilderConfigurer`, `mutate()` và default Advisors.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, `ChatMemoryRepository`, conversation ID, Memory Advisor và cửa sổ message.
-- [Spring AI Reference — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): tổ chức Advisor chain, truy xuất ngữ nghĩa và tích hợp bộ nhớ.
-- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi API giữa các phiên bản và hướng nâng cấp từ ChatMemory sang Session Memory.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Multiple Chat Models, prototype `ChatClient.Builder`, `ChatClientBuilderConfigurer`, `mutate()`, and default Advisors.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, `ChatMemoryRepository`, conversation IDs, Memory Advisors, and message windows.
+- [Spring AI Reference — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): organizing Advisor chains, semantic retrieval, and memory integration.
+- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API changes across versions and upgrading from `ChatMemory` to Session Memory.

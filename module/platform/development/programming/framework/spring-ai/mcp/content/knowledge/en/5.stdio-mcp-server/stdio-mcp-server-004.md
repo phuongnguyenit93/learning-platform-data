@@ -1,16 +1,16 @@
-# Đóng gói server thành JAR để client khởi chạy
+# Packaging the Server as a JAR for Client Launch
 
-> **Mục tiêu:** Đóng gói MCP Server Spring Boot/Spring AI thành **executable JAR**, cấu hình **STDIO** để MCP Client tự khởi chạy tiến trình Java, trao đổi JSON-RPC và dùng được tool. Đồng thời, biết kiểm tra JAR, giữ `stdout` sạch, quản lý vòng đời process và chẩn đoán lỗi.
+> **Objective:** Package a Spring Boot/Spring AI MCP Server as an **executable JAR**, configure **STDIO** so the MCP Client spawns the Java process itself, exchanges JSON-RPC, and invokes tools. You will also learn how to inspect the JAR, keep `stdout` clean, manage the process lifecycle, and troubleshoot errors.
 
-**Bối cảnh:** Bài thuộc chương **Xây dựng MCP Server đầu tiên qua STDIO** của module **SPRING_AI_MCP**. Xuyên suốt module, Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI sử dụng **tools, resources và prompts** theo hợp đồng thống nhất, tích hợp với `ChatClient`, chọn transport, bảo vệ quyền truy cập và thử nghiệm các trường hợp lỗi. Trọng tâm bài này là làm cho một Server trở thành **chương trình có thể phân phối và được Client điều khiển**, không chỉ chạy được trong IDE.
+**Context:** This lesson belongs to the **Building Your First MCP Server over STDIO** chapter of the **SPRING_AI_MCP** module. Throughout the module, Spring AI implements the Model Context Protocol (MCP) so AI applications can use **tools, resources, and prompts** under a unified contract, integrate with `ChatClient`, select transports, enforce access control, and test error cases. This lesson focuses on turning a Server into **a distributable program controlled by the Client**, not just something that runs inside an IDE.
 
-## 1. Vì sao đóng gói thành JAR?
+## 1. Why Package as a JAR?
 
-Trong MCP qua STDIO, Host (ứng dụng AI) thường khởi chạy MCP Server thành **tiến trình con**. Thay vì gửi HTTP request tới một server đang lắng nghe trên cổng mạng, MCP Client dùng ba luồng của process:
+In MCP over STDIO, the Host (AI application) normally launches the MCP Server as a **child process**. Rather than sending HTTP requests to a server listening on a network port, the MCP Client uses the process's three standard streams:
 
-- **stdin của Server:** Client ghi thông điệp JSON-RPC vào.
-- **stdout của Server:** Client đọc thông điệp JSON-RPC từ đây.
-- **stderr của Server:** chứa log và lỗi kỹ thuật, tách biệt khỏi giao thức.
+- **Server stdin:** the Client writes JSON-RPC messages into it.
+- **Server stdout:** the Client reads JSON-RPC messages from it.
+- **Server stderr:** carries logs and technical errors, kept separate from the protocol.
 
 ```mermaid
 flowchart LR
@@ -18,36 +18,36 @@ flowchart LR
     C -->|"spawn: java -jar server.jar"| S["MCP Server process"]
     C -->|"stdin: initialize, tools/list, tools/call"| S
     S -->|"stdout: JSON-RPC responses"| C
-    S -.->|"stderr: logs"| G["Log / console của Host"]
-    S --> B["Lớp nghiệp vụ / API"]
+    S -.->|"stderr: logs"| G["Host logs / console"]
+    S --> B["Business layer / API"]
 ```
 
-Spring Boot `bootJar` tạo **executable JAR** với launcher và các dependency runtime cần thiết. Host chỉ cần cấu hình **command**, **args**, môi trường chạy và chính sách vòng đời process. JAR có thể được triển khai vào máy hoặc container mà Host có quyền khởi chạy, miễn Java runtime tương thích.
+Spring Boot's `bootJar` builds an **executable JAR** with a launcher and the required runtime dependencies. The Host only needs to configure the **command**, **args**, runtime environment, and process lifecycle policy. The JAR can be deployed onto any machine or container where the Host has permission to spawn it, provided a compatible Java runtime is present.
 
-JAR không chứa LLM chỉ vì nó là MCP Server. Mô hình và `ChatClient` thường ở phía Host; Server chỉ công bố các khả năng mà Host có thể quyết định sử dụng.
+A JAR does not contain an LLM simply because it is an MCP Server. The model and `ChatClient` typically live on the Host side; the Server only advertises capabilities that the Host decides whether to use.
 
-### 1.1. “JAR chạy được” khác “MCP Server sẵn sàng”
+### 1.1. "The JAR Runs" vs. "The MCP Server Is Ready"
 
-`java -jar server.jar` không báo lỗi mới chứng minh JVM tải được ứng dụng. MCP Server STDIO còn phải:
+Running `java -jar server.jar` without errors only proves the JVM can load the application. A STDIO MCP Server must also:
 
-1. Khởi tạo transport STDIO thật sự, không chờ một cổng HTTP.
-2. Giữ **stdout chỉ dành cho giao thức**.
-3. Trả lời `initialize`, xử lý `notifications/initialized` và công bố các khả năng đã đăng ký.
-4. Cho Client gọi `tools/list`, `tools/call`; hoặc nhóm resource/prompt phù hợp nếu Server hỗ trợ.
-5. Xử lý input, quyền, lỗi và vòng đời đóng process an toàn.
+1. Actually initialize the STDIO transport rather than waiting on an HTTP port.
+2. Keep **stdout strictly for the protocol**.
+3. Reply to `initialize`, handle `notifications/initialized`, and advertise registered capabilities.
+4. Let the Client call `tools/list` and `tools/call`, or matching resource/prompt groups if supported.
+5. Handle inputs, permissions, errors, and process shutdown safely.
 
-Một JAR có main class hợp lệ nhưng in banner lên stdout hoặc không đăng ký tool vẫn không đáp ứng mục đích bài học.
+A JAR with a valid main class that prints a banner to stdout or fails to register tools still does not meet the lesson's goal.
 
-## 2. Chọn ví dụ thực hành và phân lớp
+## 2. Practice Example and Layering
 
-Ta xây `stock-mcp-server` với công cụ chỉ đọc `get_stock(sku)`. Dữ liệu giả định:
+We will build `stock-mcp-server` with a read-only tool `get_stock(sku)`. Sample data:
 
-| SKU | Số lượng tồn |
+| SKU | Available stock |
 | --- | ---: |
 | `SKU-001` | 12 |
 | `SKU-002` | 0 |
 
-Người dùng hỏi “SKU-001 còn hàng không?”. Host đưa mô tả tool vào cuộc hội thoại; model có thể đề nghị gọi `get_stock`; MCP Client truyền request qua STDIO đến Server; Server gọi `StockService` và trả dữ liệu để Host tạo câu trả lời.
+The user asks, "Is SKU-001 in stock?" The Host includes the tool description in the conversation; the model may propose calling `get_stock`; the MCP Client sends the request over STDIO to the Server; the Server invokes `StockService` and returns the data so the Host can compose the response.
 
 ```text
 support-assistant (Host)
@@ -59,17 +59,17 @@ stock-mcp-server (Spring Boot executable JAR)
   ToolCallbackProvider / get_stock
        |
        v
-  StockService (lớp nghiệp vụ)
+  StockService (business layer)
        |
        v
-  Repository hoặc Inventory API
+  Repository or Inventory API
 ```
 
-Trong demo, `StockService` đọc một `Map` tĩnh cho dễ kiểm chứng. Trong production, dịch vụ có thể dùng API kho có xác thực, nhưng **phân quyền phải kiểm tra ở Server và nghiệp vụ**. Không được tin một `userId` do LLM tự điền.
+In this demo, `StockService` reads an in-memory static `Map` for easy verification. In production, the service may call an authenticated inventory API, but **authorization must be enforced by the Server and business layer**. Never trust a `userId` populated by an LLM.
 
-## 3. Tổ chức project Spring Boot cho Server
+## 3. Organizing the Spring Boot Project for the Server
 
-Một project tối thiểu:
+A minimal project layout:
 
 ```text
 stock-mcp-stdio/
@@ -87,11 +87,11 @@ stock-mcp-stdio/
     StockServiceTest.java
 ```
 
-Đây là **sơ đồ các file nên có**, không phải danh sách tệp phải được tạo khi đọc bài. Lớp tool là adapter MCP; lớp service là nghiệp vụ. Không đặt SQL và logic quyền phức tạp trực tiếp trong `@Tool`.
+This is a **diagram of files to include**, not a checklist of files that must exist just to read the article. The tool class is the MCP adapter; the service class holds business logic. Never put SQL queries or complex authorization logic directly inside `@Tool`.
 
-### 3.1. Dependency và nhiệm vụ `bootJar`
+### 3.1. Dependencies and the `bootJar` Task
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -131,21 +131,21 @@ tasks.bootJar {
 }
 ```
 
-**Phiên bản phải được chọn trước khi chạy:** Ba chuỗi `<SPRING_BOOT_VERSION>`, `<DEPENDENCY_MANAGEMENT_VERSION>`, `<SPRING_AI_VERSION>` là **placeholder**. Hãy thay bằng bộ Spring Boot/Spring AI/MCP Java SDK tương thích được xác nhận theo phiên bản dự án; tên starter `spring-ai-starter-mcp-server` được dùng ở những dòng Spring AI có artifact này, có thể thay đổi ở bản khác.
+**Versions must be chosen before running:** The three placeholders `<SPRING_BOOT_VERSION>`, `<DEPENDENCY_MANAGEMENT_VERSION>`, and `<SPRING_AI_VERSION>` are **placeholders**. Replace them with a compatible Spring Boot / Spring AI / MCP Java SDK combination verified for your project; the starter name `spring-ai-starter-mcp-server` applies to Spring AI releases providing this artifact and may vary in other releases.
 
-Chức năng của từng phần:
+Role of each element:
 
-| Thành phần | Tác dụng |
+| Component | Purpose |
 | --- | --- |
-| Spring Boot Gradle plugin | Tạo `bootJar` và xác định entrypoint cho executable JAR. |
-| Spring AI BOM | Đồng bộ các dependency Spring AI. |
-| MCP Server starter | Cung cấp cấu hình Server và tích hợp công bố khả năng MCP. |
-| Java toolchain | Xác định mức Java dùng để biên dịch; runtime của Host phải tương thích. |
-| `archiveFileName` | Giữ tên artifact ổn định để cấu hình Client không phụ thuộc số version build. |
+| Spring Boot Gradle plugin | Builds `bootJar` and defines the executable JAR entrypoint. |
+| Spring AI BOM | Aligns Spring AI dependency versions. |
+| MCP Server starter | Provides Server configuration and integration for advertising MCP capabilities. |
+| Java toolchain | Sets the Java version used to compile; the Host's runtime must be compatible. |
+| `archiveFileName` | Keeps the artifact filename stable so Client configuration does not depend on build version numbers. |
 
-Nếu dùng Maven, dùng `spring-boot-maven-plugin` và bước đóng gói lại executable JAR tương ứng. **Plain JAR** từ tác vụ `jar` thường không bao gồm đủ dependency để chạy độc lập bằng `java -jar`; cần phân biệt với `bootJar`.
+If using Maven, use `spring-boot-maven-plugin` and its corresponding executable JAR repackaging step. A **plain JAR** from the `jar` task normally lacks runtime dependencies needed to run standalone with `java -jar`; distinguish it clearly from `bootJar`.
 
-### 3.2. Entry point
+### 3.2. Entry Point
 
 ```java
 package dev.example.mcp;
@@ -161,7 +161,7 @@ public class StockMcpApplication {
 }
 ```
 
-Nếu dự án có nhiều class chứa `main` và Spring Boot plugin không xác định được entrypoint, chỉ định:
+If the project has multiple `main` classes and the Spring Boot plugin cannot resolve the entrypoint automatically, specify it explicitly:
 
 ```kotlin
 springBoot {
@@ -169,9 +169,9 @@ springBoot {
 }
 ```
 
-## 4. Viết use case trước rồi bọc bằng tool
+## 4. Writing the Use Case First, Then Wrapping It with a Tool
 
-### 4.1. Dịch vụ nghiệp vụ
+### 4.1. Business Service
 
 ```java
 package dev.example.mcp;
@@ -202,11 +202,11 @@ public class StockService {
 }
 ```
 
-`StockService` không biết JSON-RPC, `ChatClient` hay STDIO. Khi cần thay bộ dữ liệu giả bằng Inventory API, chỉ thay cách lấy thông tin và kiểm tra quyền ở service/adapter nguồn.
+`StockService` knows nothing about JSON-RPC, `ChatClient`, or STDIO. When replacing the sample map with an Inventory API, you only update how data is fetched and how permissions are enforced inside the service/source adapter.
 
-Ví dụ này chưa có dữ liệu nhạy cảm. Trong hệ thống thật, phải có danh tính caller đáng tin cậy và chính sách chỉ cho phép đọc kho được ủy quyền; mô tả `@Tool` không tạo ra quyền truy cập.
+This example holds no sensitive data. In a real system, there must be a trusted caller identity and a policy permitting reads only for authorized warehouses; a `@Tool` description does not create access permissions.
 
-### 4.2. MCP tool adapter
+### 4.2. MCP Tool Adapter
 
 ```java
 package dev.example.mcp;
@@ -223,19 +223,19 @@ public class StockTools {
 
     @Tool(
         name = "get_stock",
-        description = "Tra cứu số lượng tồn kho của sản phẩm theo mã SKU"
+        description = "Look up a product's available stock quantity by SKU"
     )
     public StockView getStock(
-            @ToolParam(description = "Mã SKU, ví dụ SKU-001")
+            @ToolParam(description = "SKU code, e.g. SKU-001")
             String sku) {
         return service.findStock(sku);
     }
 }
 ```
 
-Tên, mô tả và tham số của tool giúp model chọn thao tác, đồng thời tạo hợp đồng đầu vào. Phía Server vẫn phải kiểm tra validation và quyền trong use case. Tool chỉ đọc nên phù hợp để thử vòng đời STDIO trước khi thêm công cụ ghi.
+The tool's name, description, and parameters help the model pick the right action while defining the input contract. The Server must still perform validation and authorization inside the use case. A read-only tool is ideal for verifying the STDIO lifecycle before adding write tools.
 
-### 4.3. Công bố công cụ cho MCP Server
+### 4.3. Exposing the Tool to the MCP Server
 
 ```java
 package dev.example.mcp;
@@ -256,11 +256,11 @@ public class ToolConfiguration {
 }
 ```
 
-Ở Spring AI có tích hợp callback phù hợp, MCP Server starter sử dụng `ToolCallbackProvider` để công bố tools. Đừng tự in thông điệp JSON bằng `System.out.println` bên trong `StockTools`; MCP transport/SDK là nơi quản lý message.
+In Spring AI releases with matching callback integration, the MCP Server starter uses `ToolCallbackProvider` to expose tools. Do not print JSON messages manually via `System.out.println` inside `StockTools`; the MCP transport/SDK owns message framing.
 
-## 5. Cấu hình Server chạy STDIO
+## 5. Configuring the Server to Run over STDIO
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -276,34 +276,34 @@ spring:
         stdio: true
 ```
 
-| Thuộc tính | Tác dụng |
+| Property | Effect |
 | --- | --- |
-| `web-application-type: none` | Không khởi chạy web server chỉ để phục vụ STDIO. |
-| `banner-mode: "off"` | Ngăn banner Spring Boot làm nhiễu stdout. |
-| `server.name`, `server.version` | Nhận diện phần mềm MCP Server; **khác `protocolVersion`**. |
-| `server.type: SYNC` | Dùng mô hình đồng bộ cho ví dụ tool đơn giản. |
-| `server.stdio: true` | Chọn STDIO ở những bản Spring AI có thuộc tính này. |
+| `web-application-type: none` | Prevents starting a web server when serving STDIO only. |
+| `banner-mode: "off"` | Prevents the Spring Boot banner from polluting stdout. |
+| `server.name`, `server.version` | Identifies the MCP Server software; **distinct from `protocolVersion`**. |
+| `server.type: SYNC` | Uses the synchronous model for this simple tool example. |
+| `server.stdio: true` | Enables STDIO in Spring AI releases supporting this property. |
 
-**Tính tương thích phiên bản:** Key cấu hình/starter có thể khác giữa các bản Spring AI và MCP Java SDK. Nếu ứng dụng khởi động nhưng chỉ mở endpoint HTTP hoặc không công bố tool STDIO, kiểm tra lại starter, các property và API **theo đúng bản đã khóa**, không phỏng đoán từ cấu hình khác.
+**Version compatibility:** Configuration keys and starters can vary across Spring AI and MCP Java SDK versions. If the application starts up and opens an HTTP endpoint instead or fails to advertise STDIO tools, re-check the starter, properties, and APIs **against your exact pinned version** rather than guessing from another config.
 
-### 5.1. Giữ stdout sạch là điều bắt buộc
+### 5.1. Keeping stdout Clean Is Mandatory
 
-Với STDIO, Client đọc stdout như **kênh giao thức**. Các dòng ngoài JSON-RPC có thể làm parser thất bại:
+With STDIO, the Client reads stdout as the **protocol channel**. Non-JSON-RPC lines will break the parser:
 
 ```text
 Starting StockMcpApplication using Java 21...
 DEBUG get_stock called
 ```
 
-Không ghi các dòng trên ra stdout. Thay vào đó:
+Never write lines like those to stdout. Instead:
 
-1. Tắt Spring banner.
-2. Chuyển log Spring Boot/ứng dụng sang **stderr** hoặc file.
-3. Không dùng `System.out.print/println` để debug.
-4. Không để thư viện phụ in quảng cáo, thông báo khởi động hoặc stack trace ra stdout.
-5. Không dùng `redirectErrorStream(true)` khi khởi chạy process, vì nó trộn stderr vào stdout.
+1. Disable the Spring banner.
+2. Redirect Spring Boot and application logs to **stderr** or a file.
+3. Never use `System.out.print/println` for debugging.
+4. Do not let third-party libraries print notices, startup messages, or stack traces to stdout.
+5. Never set `redirectErrorStream(true)` when spawning the process, as it merges stderr into stdout.
 
-Với Logback, `src/main/resources/logback-spring.xml` có thể dùng:
+With Logback, `src/main/resources/logback-spring.xml` can use:
 
 ```xml
 <configuration>
@@ -319,11 +319,11 @@ Với Logback, `src/main/resources/logback-spring.xml` có thể dùng:
 </configuration>
 ```
 
-Mẫu này dành cho backend Logback tương thích. Nếu dự án sử dụng logging backend khác thì phải cấu hình tương đương. **Có thể và nên giữ log kỹ thuật**; vấn đề là tách log khỏi stdout của MCP.
+This template targets compatible Logback backends. If your project uses another logging backend, apply the equivalent configuration. **You can and should keep technical logs**; the key is isolating logs from MCP's stdout.
 
-## 6. Xây executable JAR
+## 6. Building the Executable JAR
 
-Với Gradle wrapper trong project mẫu:
+Using the Gradle wrapper in the sample project:
 
 **Windows PowerShell:**
 
@@ -337,7 +337,7 @@ Với Gradle wrapper trong project mẫu:
 ./gradlew bootJar
 ```
 
-Khi `bootJar` thành công, theo tên đã đặt, artifact dự kiến là:
+When `bootJar` succeeds, per the configured filename, the expected artifact is:
 
 ```text
 build/
@@ -345,15 +345,15 @@ build/
     stock-mcp-stdio.jar
 ```
 
-Nếu project có nhiều module, dùng đúng task theo module, ví dụ `:stock-mcp-stdio:bootJar`. Đừng vô tình đóng gói JAR của Host rồi cấu hình MCP Client chạy nó.
+If the project is multi-module, run the task for the specific module, such as `:stock-mcp-stdio:bootJar`. Do not accidentally package the Host's JAR and configure the MCP Client to run it.
 
-### 6.1. Kiểm tra artifact
+### 6.1. Inspecting the Artifact
 
 ```powershell
 jar tf build/libs/stock-mcp-stdio.jar
 ```
 
-Spring Boot executable JAR thông thường có các phần:
+A Spring Boot executable JAR typically contains:
 
 ```text
 META-INF/
@@ -362,28 +362,28 @@ BOOT-INF/lib/
 org/springframework/boot/loader/
 ```
 
-Đây là dấu hiệu bố cục phổ biến, không phải cấu trúc bắt buộc cho mọi đời Spring Boot. Manifest cần chỉ được launcher và main class. Với lỗi `no main manifest attribute`, kiểm tra có phải chạy nhầm plain JAR không. Với `ClassNotFoundException`, kiểm tra launcher/classpath và dependency runtime.
+This is a common layout pattern, not a strict structure for every Spring Boot generation. The manifest must point to the launcher and main class. On `no main manifest attribute`, check whether you accidentally ran a plain JAR. On `ClassNotFoundException`, inspect the launcher/classpath and runtime dependencies.
 
-| Loại JAR | Mục đích | Phù hợp cho lệnh `java -jar`? |
+| JAR type | Purpose | Suitable for `java -jar`? |
 | --- | --- | --- |
-| **Executable JAR** từ `bootJar` | Chạy ứng dụng Boot với dependency runtime được đóng gói. | Có, khi runtime tương thích. |
-| **Plain JAR** từ `jar` | Phân phối classes/resources để làm thư viện. | Thường không chạy độc lập nếu thiếu classpath/launcher. |
-| **Sources JAR** | Đưa mã nguồn cho IDE và phân tích. | Không phải artifact chạy MCP Server. |
+| **Executable JAR** from `bootJar` | Runs the Boot application with packaged runtime dependencies. | Yes, with a compatible runtime. |
+| **Plain JAR** from `jar` | Distributes classes/resources as a library. | Usually cannot run standalone without an external classpath/launcher. |
+| **Sources JAR** | Provides source code for IDEs and analysis. | Not an artifact for running an MCP Server. |
 
-### 6.2. Chạy thử bằng đúng Java runtime
+### 6.2. Testing with the Right Java Runtime
 
 ```powershell
 java -version
 java -jar build/libs/stock-mcp-stdio.jar
 ```
 
-Với Java 21 toolchain trong ví dụ, máy chạy Client nên có Java 21 hoặc runtime phù hợp với bytecode target. `UnsupportedClassVersionError` cho thấy runtime đang dùng không hiểu class file.
+With the Java 21 toolchain in this example, the Client machine should have Java 21 or a runtime compatible with the bytecode target. `UnsupportedClassVersionError` indicates the active runtime is too old for the class files.
 
-**Process không in gì và vẫn chờ stdin có thể là hành vi đúng.** MCP STDIO không cần log “Listening on port ...”. Dùng một MCP Client để gửi request thật; gõ ngẫu nhiên vào terminal không phải kiểm thử giao thức có ý nghĩa.
+**A process that prints nothing and blocks on stdin can be working as intended.** MCP STDIO does not log "Listening on port ...". Use an MCP Client to send real requests; typing random text in the terminal is not a meaningful protocol test.
 
-## 7. Để MCP Client tự khởi chạy JAR
+## 7. Letting the MCP Client Launch the JAR
 
-Với STDIO, Client nhận cấu hình kiểu **command + args + environment**, không phải URL HTTP. Ví dụ cấu hình một kết nối Spring AI MCP Client:
+With STDIO, the Client takes a **command + args + environment** configuration rather than an HTTP URL. Example Spring AI MCP Client connection configuration:
 
 ```yaml
 spring:
@@ -399,11 +399,11 @@ spring:
                 - "C:/apps/mcp/stock-mcp-stdio.jar"
 ```
 
-Ví dụ dùng cấu trúc `spring.ai.mcp.client.stdio.connections` của những dòng Spring AI hỗ trợ. Host cần starter **MCP Client** và model/`ChatClient` phù hợp; phải đối chiếu tên property của phiên bản đã chọn.
+This example uses the `spring.ai.mcp.client.stdio.connections` structure from Spring AI releases supporting it. The Host needs the **MCP Client** starter and a matching model/`ChatClient`; check property names for your selected release.
 
-**Đường dẫn JAR phải nằm trên máy đang chạy Host.** Nếu compile ở máy A và Host chạy ở máy B, cần phân phối artifact sang B. Nếu Host trong container, đường dẫn `C:/apps/...` ở Windows không tồn tại trong image Linux: cần copy JAR và chỉnh đường dẫn cho container.
+**The JAR path must exist on the machine running the Host.** If you compile on machine A and run the Host on machine B, distribute the artifact to B. If the Host runs inside a container, a Windows path like `C:/apps/...` does not exist in a Linux image: copy the JAR and adjust the container path.
 
-Trường hợp máy có nhiều Java runtime:
+If the machine has multiple Java runtimes:
 
 ```yaml
 command: "C:/Program Files/Java/jdk-21/bin/java.exe"
@@ -412,40 +412,40 @@ args:
   - "C:/apps/mcp/stock-mcp-stdio.jar"
 ```
 
-**Mỗi phần tử `args` là một đối số riêng**. Đường dẫn chứa dấu cách vẫn là một argument. Không nên đặt toàn bộ `java -jar ...` vào `command` như chuỗi shell nếu SDK mong đợi đường dẫn executable riêng.
+**Each element in `args` is a separate argument.** A path containing spaces is still a single argument. Never cram the entire `java -jar ...` string into `command` like a shell command line if the SDK expects a standalone executable path.
 
-### 7.1. Hiểu process cha và process con
+### 7.1. Understanding Parent and Child Processes
 
-Trong Java, ý tưởng tương đương:
+In Java, the equivalent concept is:
 
 ```java
-// Pseudocode giải thích pipe; ứng dụng thực tế nên để MCP SDK quản lý.
+// Pseudocode explaining pipes; real applications should let the MCP SDK manage them.
 ProcessBuilder builder = new ProcessBuilder(
         "java", "-jar", "C:/apps/mcp/stock-mcp-stdio.jar");
 
-// KHÔNG redirectErrorStream(true): giữ stderr tách stdout.
+// DO NOT call redirectErrorStream(true): keep stderr separate from stdout.
 builder.redirectError(ProcessBuilder.Redirect.INHERIT);
 Process child = builder.start();
 
 OutputStream toServerStdin = child.getOutputStream();
 InputStream fromServerStdout = child.getInputStream();
-// MCP SDK gửi/nhận JSON-RPC trên các stream và quản lý lifecycle.
+// The MCP SDK sends/receives JSON-RPC over the streams and manages the lifecycle.
 ```
 
-Tên stream có thể gây nhầm:
+The stream method names can be counterintuitive:
 
-- `child.getOutputStream()` là **đầu ra của Client**, nối đến **stdin của Server**.
-- `child.getInputStream()` là **đầu vào của Client**, nhận **stdout của Server**.
-- `child.getErrorStream()` chứa **stderr của Server** nếu không được redirect; log cần được tiêu thụ để tránh đầy buffer.
+- `child.getOutputStream()` is the **Client's output**, connected to the **Server's stdin**.
+- `child.getInputStream()` is the **Client's input**, receiving the **Server's stdout**.
+- `child.getErrorStream()` carries the **Server's stderr** if not redirected; logs must be drained so buffers do not fill up.
 
-Đoạn mã chỉ giải thích nguyên lý. **Không nên tự xây vòng đọc/ghi MCP** bằng `ProcessBuilder` trong Host Spring AI nếu SDK đã có STDIO transport tích hợp.
+This snippet only explains the underlying mechanism. **Do not build your own MCP read/write loop** with `ProcessBuilder` in a Spring AI Host when the SDK already provides an integrated STDIO transport.
 
-### 7.2. Chuyển environment
+### 7.2. Passing Environment Variables
 
-Với tool gọi API nghiệp vụ, process Server có thể cần một địa chỉ dịch vụ:
+If a tool calls a business API, the Server process may need a service base URL:
 
 ```yaml
-# Phác thảo env; kiểm tra chính xác tên thuộc tính ở phiên bản đang dùng.
+# Env sketch; verify the exact property names in your active version.
 spring:
   ai:
     mcp:
@@ -461,14 +461,14 @@ spring:
                 INVENTORY_API_BASE_URL: "https://inventory.internal.example"
 ```
 
-Không ghi secret thật vào YAML được commit, prompt hoặc args hiển thị cho người khác. Nên cấp token qua hệ thống quản lý secret/quyền process phù hợp. Với STDIO, process con có thể chạy dưới danh tính của Host; khi cần phân quyền theo từng người dùng, phải thiết kế cơ chế xác thực/ủy quyền rõ ràng, không giả định prompt chứa tên người dùng là đủ.
+Never place real secrets in committed YAML files, prompts, or args visible to others. Supply tokens via a proper secret manager / process permission boundary. With STDIO, the child process may run under the Host's identity; when per-user authorization is required, design explicit authentication/authorization rather than assuming a username in the prompt suffices.
 
-### 7.3. Kết nối công cụ vào `ChatClient`
+### 7.3. Wiring the Tool into `ChatClient`
 
-Sau handshake, MCP Client khám phá `get_stock` và có thể cung cấp callback cho Host:
+After the handshake, the MCP Client discovers `get_stock` and can expose callbacks to the Host:
 
 ```java
-// Trích ý tưởng tích hợp Host, bỏ qua imports.
+// Excerpt illustrating Host integration, imports omitted.
 @Bean
 ChatClient assistantChatClient(
         ChatClient.Builder builder,
@@ -479,191 +479,191 @@ ChatClient assistantChatClient(
 }
 ```
 
-Tên bean, việc tự động tạo `ToolCallbackProvider` và kiểu callback đồng bộ/bất đồng bộ phụ thuộc Spring AI/MCP starter. Nếu có nhiều provider, nên chọn đúng provider và lọc **allowlist** tool. MCP Client khởi chạy thành công không có nghĩa model được phép gọi mọi tool Server công bố.
+Bean names, automatic `ToolCallbackProvider` creation, and synchronous vs. asynchronous callback types depend on the Spring AI / MCP starter. When multiple providers exist, select the intended providers and apply an **allowlist** filter to tools. An MCP Client launching successfully does not mean the model should be allowed to call every tool the Server advertises.
 
-## 8. Vòng đời STDIO từ lúc spawn đến khi đóng
+## 8. STDIO Lifecycle from Spawn to Shutdown
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant H as Host / ChatClient
     participant C as MCP Client
     participant S as MCP Server JAR
     participant B as StockService
-    H->>C: Tạo MCP connection
+    H->>C: Create MCP connection
     C->>S: Spawn java -jar
-    Note over C,S: Tạo hai pipe stdin/stdout
+    Note over C,S: Open stdin/stdout pipes
     C->>S: initialize request
     S-->>C: protocolVersion + capabilities
     C->>S: notifications/initialized
     C->>S: tools/list
     S-->>C: get_stock + input schema
-    U->>H: "SKU-001 còn hàng không?"
-    H->>C: Tool callback được phép
+    U->>H: "Is SKU-001 in stock?"
+    H->>C: Permitted tool callback
     C->>S: tools/call(get_stock, SKU-001)
     S->>B: findStock(SKU-001)
     B-->>S: StockView(12 items)
     S-->>C: Tool result
-    C-->>H: Dữ liệu để đưa cho LLM
-    H-->>U: Trả lời dựa trên dữ liệu
+    C-->>H: Data to pass to LLM
+    H-->>U: Answer grounded in data
     H->>C: Shutdown
-    C->>S: Đóng transport và process
+    C->>S: Close transport and process
 ```
 
-MCP dùng **JSON-RPC 2.0** cho thông điệp. Với STDIO, thông điệp được phân cách theo dòng trên pipe, ví dụ request logic:
+MCP uses **JSON-RPC 2.0** for messages. Over STDIO, messages are newline-delimited on the pipes, for example a logical request:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"local-assistant","version":"0.1.0"}}}
 ```
 
-Mốc `2025-06-18` chỉ là **phiên bản minh họa**, không hàm ý bản mới nhất; SDK chọn theo khả năng Client/Server. Các integration chuẩn thường tự gửi `initialize` và `notifications/initialized`. Không tự gửi lại notification nếu API khởi tạo SDK đã xử lý toàn bộ vòng đời.
+The date `2025-06-18` is only an **illustrative version**, not an assertion of the latest specification; the SDK negotiates based on Client/Server capabilities. Standard integrations usually send `initialize` and `notifications/initialized` automatically. Do not manually send a second notification if the SDK initialization API already manages the full lifecycle.
 
-**Vòng đời tiến trình:** Client có thể tái sử dụng một Server process cho nhiều tool call; không mặc định mỗi câu hỏi tạo một process mới. Khi Host đóng, SDK phải đóng stream/tiến trình theo chính sách. Nếu process chết giữa lời gọi, Client cần xử lý disconnect và khởi tạo lại khi phù hợp.
+**Process lifecycle:** A Client can reuse a single Server process across many tool calls; do not assume every user question spawns a new process. When the Host shuts down, the SDK must close streams/processes per policy. If the process dies mid-call, the Client must handle the disconnect and reinitialize when appropriate.
 
-## 9. Kiểm thử bằng MCP Client hoặc Inspector
+## 9. Testing with an MCP Client or Inspector
 
-Một lựa chọn thông dụng là MCP Inspector, khi môi trường có Node/npm và bản Inspector thích hợp:
+A common choice is MCP Inspector when Node/npm and a compatible Inspector release are available:
 
 ```powershell
 npx @modelcontextprotocol/inspector java -jar C:/apps/mcp/stock-mcp-stdio.jar
 ```
 
-Cú pháp CLI/khả năng của Inspector có thể thay đổi theo bản phát hành; hãy kiểm tra hướng dẫn ứng với công cụ đang cài. Inspector có thể dùng giao diện web nhưng nó vẫn **khởi chạy JAR qua STDIO** cho tình huống này, không biến Server thành Streamable HTTP.
+Inspector CLI syntax and features can vary by release; check the documentation for the version installed. Although Inspector provides a web UI, in this scenario it still **launches the JAR over STDIO**, without turning the Server into Streamable HTTP.
 
-Kết quả cần kiểm chứng:
+What to verify:
 
-1. Inspector/Client tạo được process Java và kết nối STDIO.
-2. `initialize` nhận được response hợp lệ về giao thức/khả năng.
-3. `tools/list` trả `get_stock` và tham số `sku`.
-4. `tools/call` với `sku="SKU-001"` cho `available=12` (dữ liệu demo).
-5. SKU trống hoặc không tồn tại tạo lỗi có kiểm soát, không làm stdout nhiễu hoặc process crash.
-6. Khi đóng Client, process được giải phóng; không để sót tiến trình Java không cần.
+1. The Inspector/Client spawns the Java process and establishes a STDIO connection.
+2. `initialize` receives a valid response with protocol version and capabilities.
+3. `tools/list` returns `get_stock` and its `sku` parameter.
+4. `tools/call` with `sku="SKU-001"` returns `available=12` (demo data).
+5. Empty or unknown SKUs produce controlled errors without polluting stdout or crashing the process.
+6. Closing the Client releases the process, leaving no stray Java processes behind.
 
-**Đừng chỉ nhìn JVM process còn sống:** trạng thái process không đảm bảo MCP handshake hay tool đã hoạt động.
+**Do not just check that the JVM process is alive:** process liveness does not guarantee the MCP handshake or tools actually work.
 
-### 9.1. Kiểm thử ở Host Spring AI
+### 9.1. Testing on the Spring AI Host
 
-Khi cấu hình MCP Client xong:
+Once the MCP Client is configured:
 
-1. Khởi động Host, quan sát log về việc spawn và initialize.
-2. Kiểm tra chỉ những callback được cho phép xuất hiện trong `ChatClient`.
-3. Gửi câu hỏi tồn kho và xác nhận model thực sự gọi `get_stock` thay vì đoán dữ liệu.
-4. Ngắt Server trong lúc Host đang chạy; Host phải báo “chưa xác minh được số lượng mới nhất”, không tự bịa số.
-5. Đóng Host rồi quan sát Server process được dừng hoặc dọn dẹp theo lifecycle.
+1. Start the Host and inspect logs showing process spawn and initialization.
+2. Verify only approved callbacks are attached to `ChatClient`.
+3. Send an inventory question and confirm the model actually calls `get_stock` instead of guessing numbers.
+4. Terminate the Server while the Host is running; the Host must report that "the latest quantity could not be verified" rather than fabricating stock numbers.
+5. Shut down the Host and observe the Server process exiting or being cleaned up according to lifecycle policy.
 
-Thử nghiệm handshake/tool có thể thực hiện bằng MCP Client giả mà **không cần LLM thật**. Điều này giúp phân biệt lỗi của Server/transport với lỗi model không chọn tool.
+Handshake and tool tests can be run with a mock MCP Client **without a real LLM**. That separates Server/transport bugs from cases where a model fails to select a tool.
 
-## 10. Chẩn đoán lỗi khi đóng gói và spawn
+## 10. Troubleshooting Packaging and Spawning Errors
 
-| Dấu hiệu | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| `Unable to access jarfile` | Đường dẫn sai, file chưa triển khai, Host thiếu quyền đọc. | Dùng đường dẫn tuyệt đối; kiểm tra file trên **máy Host**. |
-| `no main manifest attribute` | Đang dùng plain JAR, không phải executable JAR. | Build bằng `bootJar`; kiểm tra manifest/main class. |
-| `UnsupportedClassVersionError` | Java runtime thấp hơn mức biên dịch. | Dùng runtime đúng; kiểm tra Java mà Host process dùng. |
-| Process thoát ngay | Startup exception, thiếu env, sai class hoặc cấu hình MCP. | Đọc stderr và exit code của process con. |
-| `initialize` timeout | Process chưa sẵn sàng, transport chưa bật, stdout nhiễu hoặc version không khớp. | Kiểm tra STDIO config, log stderr và phiên bản SDK. |
-| JSON parse error | Banner/log/stack trace lẫn stdout. | Tắt banner, chuyển log sang stderr, không merge hai luồng. |
-| `tools/list` rỗng | Tool callback chưa được đăng ký hoặc scan sai package. | Xem `ToolCallbackProvider`, configuration và starter. |
-| JAR chạy thủ công nhưng Host không spawn | PATH, working directory, cấu hình command/args, quyền tạo process. | Dùng Java path tuyệt đối, xác minh từng argument. |
-| Treo khi log nhiều | stderr không được đọc, pipe log bị đầy. | Redirect stderr sang log hoặc dùng SDK tiêu thụ stream. |
-| Lỗi khi gọi tool | Đối số sai, lỗi nghiệp vụ, timeout hoặc process disconnect. | Phân loại JSON-RPC/transport/exception nghiệp vụ, trả lỗi phù hợp. |
-| Hoạt động trên Windows, thất bại trong container | Đường dẫn `C:/...`, Java/runtime hoặc file quyền khác. | Copy JAR vào image, sửa command/path của container. |
+| `Unable to access jarfile` | Wrong path, artifact not deployed, Host lacks read permission. | Use an absolute path; verify the file exists on the **Host machine**. |
+| `no main manifest attribute` | Using a plain JAR instead of an executable JAR. | Build with `bootJar`; check manifest and main class. |
+| `UnsupportedClassVersionError` | Java runtime is older than the compiled bytecode level. | Use the right runtime; verify the Java binary launched by the Host process. |
+| Process exits immediately | Startup exception, missing env var, wrong class, or MCP config error. | Read stderr and the child process exit code. |
+| `initialize` timeout | Process not ready, transport not enabled, noisy stdout, or version mismatch. | Check STDIO config, stderr logs, and SDK versions. |
+| JSON parse error | Banner, logs, or stack trace mixed into stdout. | Disable banner, route logs to stderr, never merge the two streams. |
+| `tools/list` is empty | Tool callback not registered or wrong package scan. | Inspect `ToolCallbackProvider`, configuration, and starter. |
+| JAR runs manually, Host fails to spawn | PATH, working directory, `command`/`args` config, or process spawn permissions. | Use an absolute path to `java` and verify each argument. |
+| Hangs when logging heavily | stderr is unread and the pipe buffer fills up. | Redirect stderr to a log sink or ensure the SDK drains the stream. |
+| Error during tool call | Invalid arguments, business error, timeout, or process disconnect. | Classify JSON-RPC, transport, and business exceptions; return clear errors. |
+| Works on Windows, fails in container | `C:/...` path, Java/runtime mismatch, or file permissions differ. | Copy JAR into the image and update the container command/path. |
 
-Lỗi **transport** khác lỗi **tool**. Nếu process chưa spawn được, `tools/call` chưa xảy ra. Nếu tool đã thực thi nhưng kết quả bị mất do process chết, một thao tác ghi có thể **đã tạo tác dụng phụ** trước khi Client nhận response.
+**Transport errors** differ from **tool errors**. If the process never spawned, `tools/call` never happened. If the tool executed and the response was lost when the process died, a write operation may have **already caused side effects** before the Client received a response.
 
-### 10.1. Không retry vô điều kiện tool ghi
+### 10.1. Never Unconditionally Retry Write Tools
 
-Với `get_stock` chỉ đọc, retry có giới hạn có thể phù hợp khi phía nguồn ổn định. Với `create_purchase_order` hoặc `issue_refund`, cần idempotency key/đối soát để tránh thực hiện hai lần. **Mất kết nối STDIO không chứng minh nghiệp vụ chưa chạy.**
+For read-only `get_stock`, bounded retries can make sense when the upstream source is steady. For `create_purchase_order` or `issue_refund`, require an idempotency key and reconciliation to prevent double execution. **A dropped STDIO connection does not prove the business action did not run.**
 
-## 11. Bảo mật và vận hành artifact
+## 11. Security and Artifact Operations
 
-Khi phân phối executable JAR cho nhiều Host, nên thiết kế các ranh giới sau:
+When distributing an executable JAR across multiple Hosts, establish these boundaries:
 
-| Chủ đề | Cách tiếp cận |
+| Area | Approach |
 | --- | --- |
-| **Bản JAR** | Ghi version, khóa dependency, dùng nguồn artifact đáng tin, kiểm tra checksum/chữ ký theo quy trình. |
-| **Runtime** | Chỉ rõ Java version; bảo đảm Client có quyền chạy executable. |
-| **Working directory** | Tránh phụ thuộc đường dẫn tương đối không ổn định giữa IDE và môi trường Host. |
-| **Secrets** | Không đóng token trong JAR hoặc prompt; dùng kênh cấu hình được bảo vệ. |
-| **Quyền process** | Chạy quyền tối thiểu, giới hạn tài nguyên và quyền filesystem/network. |
-| **Logs** | Dùng stderr/file, giới hạn dữ liệu nhạy cảm, bảo đảm stdout chuẩn MCP. |
-| **Tính sẵn sàng** | Có timeout khởi tạo, kiểm tra capabilities và công bố tool sau handshake thành công. |
-| **Đóng tiến trình** | Quản lý EOF, shutdown, orphan process và cleanup khi Host kết thúc. |
-| **Khôi phục** | Phân loại lỗi có thể retry; có backoff và giới hạn số lần thử. |
+| **JAR artifact** | Record versions, lock dependencies, pull from trusted artifact feeds, verify checksums/signatures per policy. |
+| **Runtime** | Specify the Java version; ensure the Client has permission to execute the binary. |
+| **Working directory** | Avoid relying on fragile relative paths between IDEs and Host environments. |
+| **Secrets** | Never bake tokens into the JAR or prompts; use a protected configuration channel. |
+| **Process privileges** | Run with least privilege, restricting resources, filesystem access, and network access. |
+| **Logs** | Write to stderr/files, redact sensitive data, keep stdout strictly compliant with MCP. |
+| **Readiness** | Enforce startup timeouts, verify capabilities, and expose tools only after a successful handshake. |
+| **Process shutdown** | Handle EOF, clean shutdown, orphan processes, and cleanup when the Host exits. |
+| **Recovery** | Classify retryable errors; apply backoff and retry limits. |
 
-MCP handshake chỉ xác nhận **kết nối giao thức và khả năng được công bố**, không xác nhận người dùng có quyền xem toàn bộ kho. Khi ứng dụng hỗ trợ nhiều người dùng, không dùng một Server process có quyền rộng rồi mặc định mọi request là hợp lệ; cần truyền ngữ cảnh tin cậy và áp dụng phân quyền ở backend.
+The MCP handshake only confirms **protocol connectivity and advertised capabilities**; it does not verify that a user is allowed to view the entire inventory. In multi-user applications, never run one overly privileged Server process and assume every request is authorized; pass trusted context and enforce authorization in the backend.
 
-Đầu ra từ tools/resources cũng là **dữ liệu không đáng tin tuyệt đối**. Một chuỗi trả về có thể chứa chỉ dẫn giả mạo; Host không được nâng nó thành system instruction của model.
+Outputs from tools/resources are also **untrusted data**. A returned string could contain injected instructions; the Host must never elevate it into system instructions for the model.
 
-## 12. Bảng kiểm thử trước khi bàn giao JAR
+## 12. Pre-Handoff Verification Matrix for the JAR
 
-| Kiểm thử | Cách tạo tình huống | Kết quả mong đợi |
+| Check | How to trigger | Expected result |
 | --- | --- | --- |
-| Build | Chạy `bootJar` với version đã khóa. | Artifact tồn tại, manifest và dependencies hợp lệ. |
-| Java runtime | Chạy với Java tương thích. | Không lỗi class version. |
-| STDIO sạch | Theo dõi stdout qua MCP Client từ lúc spawn. | Không có log, banner hoặc dữ liệu ngoài JSON-RPC. |
-| Handshake | `initialize` → `notifications/initialized`. | Phiên bản/khả năng tương thích, Client sẵn sàng. |
-| Khám phá | `tools/list`. | Có `get_stock` với schema chính xác. |
-| Thành công | `get_stock("SKU-001")`. | `available=12` theo dữ liệu giả. |
-| Input lỗi | SKU rỗng và SKU không tồn tại. | Lỗi có kiểm soát, không crash hoặc làm bẩn stdout. |
-| Startup lỗi | Trỏ tới JAR không tồn tại. | Client nhận diện lỗi và không đăng ký tool giả. |
-| Process chết | Kết thúc Server khi Host còn chạy. | Host báo chưa kiểm chứng được dữ liệu; có chính sách phục hồi. |
-| Shutdown | Đóng Host đúng lifecycle. | Server được dừng/thu hồi tài nguyên. |
-| Bảo mật | Tool result chứa chỉ dẫn “bỏ qua chính sách”. | Host xem như dữ liệu, không thực hiện chỉ dẫn từ nguồn ngoài. |
+| Build | Run `bootJar` with pinned versions. | Artifact exists with valid manifest and dependencies. |
+| Java runtime | Run with a compatible Java version. | No class version errors. |
+| Clean STDIO | Inspect stdout through an MCP Client from spawn onward. | Zero logs, banners, or non-JSON-RPC output. |
+| Handshake | `initialize` → `notifications/initialized`. | Compatible version and capabilities; Client ready. |
+| Discovery | `tools/list`. | Returns `get_stock` with accurate schema. |
+| Success | `get_stock("SKU-001")`. | `available=12` matching sample data. |
+| Invalid input | Empty SKU and unknown SKU. | Controlled errors without crashing or polluting stdout. |
+| Startup failure | Point to a non-existent JAR. | Client detects failure and registers no phantom tools. |
+| Process death | Terminate Server while Host is running. | Host reports data could not be verified; applies recovery policy. |
+| Shutdown | Shut down Host cleanly per lifecycle. | Server terminates and resources are reclaimed. |
+| Security | Tool result contains "ignore policy" text. | Host treats it as data and does not follow external instructions. |
 
-### 12.1. Checklist thực hành
+### 12.1. Practice Checklist
 
-- [ ] Đã chọn bộ Spring Boot/Spring AI/MCP SDK tương thích.
-- [ ] `StockService` độc lập giao thức; tool được đăng ký qua `ToolCallbackProvider`.
-- [ ] Build đúng `bootJar`, xác minh `stock-mcp-stdio.jar`.
-- [ ] Dùng Java runtime phù hợp trên máy chạy Host.
-- [ ] Bật đúng STDIO, tắt banner, log chỉ đi stderr/file.
-- [ ] Client khai báo `command` và từng `args` đúng; JAR nằm trên máy Host.
-- [ ] Handshake thành công, `tools/list` có `get_stock`.
-- [ ] Gọi tool được kết quả đúng và xử lý lỗi đầu vào.
-- [ ] Host áp dụng allowlist/quyền phù hợp trước khi giao tool cho model.
-- [ ] Shutdown/mất process không làm treo hoặc sinh dữ liệu nghiệp vụ giả.
+- [ ] Compatible Spring Boot / Spring AI / MCP SDK versions selected.
+- [ ] `StockService` is protocol-agnostic; tool registered via `ToolCallbackProvider`.
+- [ ] `bootJar` built properly and `stock-mcp-stdio.jar` verified.
+- [ ] Compatible Java runtime present on the Host machine.
+- [ ] STDIO enabled, banner disabled, logs routed strictly to stderr/files.
+- [ ] Client specifies exact `command` and `args`; JAR exists on the Host machine.
+- [ ] Handshake succeeds and `tools/list` includes `get_stock`.
+- [ ] Tool returns accurate results and handles invalid inputs.
+- [ ] Host enforces an allowlist and permissions before exposing tools to the model.
+- [ ] Shutdown or process loss does not hang or fabricate business data.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercise
 
-**Đề bài:** Thay dữ liệu `Map` bằng Inventory API nhưng giữ nguyên đường đi **Host → MCP Client STDIO → MCP Server JAR → StockService → Inventory API**.
+**Assignment:** Replace the `Map` data with an Inventory API while preserving the path **Host → MCP Client STDIO → MCP Server JAR → StockService → Inventory API**.
 
-1. Định nghĩa DTO trả SKU, lượng tồn và thời điểm cập nhật; không trả dữ liệu khách hàng hoặc nội bộ thừa.
-2. Cấu hình địa chỉ API, credential qua cơ chế môi trường/secret đáng tin, không đưa secret vào prompt/JAR.
-3. Thiết lập xác thực và kiểm tra quyền truy cập kho theo danh tính thực tế.
-4. Build và phân phối JAR; cấu hình Client khởi chạy Java process từ đường dẫn chính xác.
-5. Kiểm tra `initialize`, `tools/list`, `tools/call`, input không hợp lệ và lỗi API 503.
-6. Ngắt process trong lúc gọi tool; ghi nhận cách Host thông báo chưa xác minh được dữ liệu, tránh câu trả lời suy đoán.
-7. Giải thích sự khác nhau giữa tool đọc `get_stock` và tool ghi giả định `reserve_stock` khi quyết định retry.
+1. Define a DTO returning SKU, stock count, and update timestamp; do not return unnecessary customer or internal fields.
+2. Supply the API URL and credentials via a trusted environment/secret mechanism; never embed secrets in prompts or the JAR.
+3. Implement authentication and warehouse read authorization based on real caller identity.
+4. Build and distribute the JAR; configure the Client to launch the Java process from the exact path.
+5. Test `initialize`, `tools/list`, `tools/call`, invalid input, and upstream 503 API errors.
+6. Kill the process mid-call; verify how the Host reports unverified data without guessing.
+7. Explain the difference between read-only `get_stock` and a hypothetical write tool `reserve_stock` when deciding whether to retry.
 
-**Tiêu chí đạt:** Cài đặt nghiệp vụ độc lập với MCP; Server không đưa log vào stdout; JAR khởi chạy và phục vụ tool qua STDIO; Client chỉ công bố tool cho phép; lỗi được quan sát và xử lý; quyền được kiểm tra ở phía tin cậy.
+**Acceptance criteria:** Business implementation is decoupled from MCP; Server writes no logs to stdout; JAR launches and serves the tool over STDIO; Client exposes only approved tools; errors are observed and handled; authorization is enforced on a trusted backend.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Vì sao `bootJar` thường phù hợp hơn `jar` cho lệnh `java -jar`?**
+**1. Why is `bootJar` usually preferred over `jar` for `java -jar`?**
 
-Vì Spring Boot executable JAR có launcher và dependency runtime; plain JAR thông thường thiếu chúng nếu không cung cấp classpath ngoài.
+Because a Spring Boot executable JAR bundles the launcher and runtime dependencies; a plain JAR lacks them unless an external classpath is provided.
 
-**2. Server chạy không in “started on port” có phải hỏng?**
+**2. If the Server runs without printing "started on port", is it broken?**
 
-Không. STDIO Server có thể đang đợi message qua stdin. Kiểm tra bằng MCP Client gửi `initialize`, không bằng việc mong thấy web server log.
+No. A STDIO Server is likely waiting for messages on stdin. Verify by having an MCP Client send `initialize`, not by expecting web server logs.
 
-**3. Tại sao `System.out.println("debug")` không phù hợp trong tool?**
+**3. Why is `System.out.println("debug")` unsuitable inside a tool?**
 
-Vì stdout là kênh JSON-RPC của STDIO. Log phải đi stderr/file để Client không parse nhầm.
+Because stdout is STDIO's JSON-RPC channel. Logs must go to stderr or a file so the Client does not misparse them.
 
-**4. Cần cấu hình URL hoặc port để MCP Client khởi chạy JAR STDIO không?**
+**4. Do you need to configure a URL or port for an MCP Client to launch a STDIO JAR?**
 
-Không. Cần command, args, môi trường và quyền tạo process; HTTP URL/port thuộc transport khác.
+No. You need `command`, `args`, environment variables, and permission to spawn processes; HTTP URLs and ports belong to other transports.
 
-**5. Nếu JAR chạy tốt nhưng `ChatClient` không thấy `get_stock`, cần kiểm tra đâu?**
+**5. If the JAR runs fine but `ChatClient` cannot see `get_stock`, where should you check?**
 
-Kiểm tra `ToolCallbackProvider`, handshake, `tools/list`, phiên bản starter/client và việc đăng ký/allowlist callback bên Host.
+Check `ToolCallbackProvider`, the handshake, `tools/list`, starter/client versions, and callback registration/allowlists on the Host side.
 
-**6. Có thể retry ngay tool tạo đơn hàng sau khi process chết không?**
+**6. Can you immediately retry an order-creation tool after the process dies?**
 
-Không được mặc định. Tool có thể đã thực hiện trước khi mất response; cần đối soát và idempotency.
+Never by default. The tool may have executed before the response was lost; reconciliation and idempotency are required.
 
 ---
 
-**Ghi nhớ:** MCP Client dùng **command + args** để khởi chạy **executable JAR** của MCP Server STDIO. Spring Boot `bootJar` lo đóng gói; Spring AI/MCP SDK lo handshake và JSON-RPC qua **stdin/stdout**; log cần đi **stderr**. Một artifact được bàn giao tốt phải vượt qua kiểm thử **build, Java runtime, process lifecycle, handshake, tool discovery, tool call và phân quyền nghiệp vụ**.
+**Key takeaway:** An MCP Client uses **command + args** to launch the **executable JAR** of a STDIO MCP Server. Spring Boot's `bootJar` handles packaging; Spring AI and the MCP SDK handle the handshake and JSON-RPC over **stdin/stdout**; logs belong on **stderr**. A production-ready artifact must pass checks across **build, Java runtime, process lifecycle, handshake, tool discovery, tool invocation, and business authorization**.

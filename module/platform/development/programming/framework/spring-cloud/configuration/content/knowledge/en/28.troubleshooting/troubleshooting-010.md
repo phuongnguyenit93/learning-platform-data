@@ -1,79 +1,79 @@
-# Lỗi giải mã, keystore, chứng thư hoặc quyền truy cập bí mật
+# Decryption, Keystore, Certificate, or Secret Access Permission Failures
 
-Spring Cloud Config có thể lấy cấu hình từ Git, Vault, JDBC hoặc filesystem và phân phối cho nhiều ứng dụng Spring Boot. Một số giá trị được mã hóa bằng cơ chế encryption của Spring Cloud Config; một số khác được bảo vệ bởi secret manager như Vault. Kết nối đến Config Server cũng có thể dùng TLS hoặc mTLS. Vì vậy, một lỗi có vẻ giống “không đọc được secret” có thể bắt nguồn từ khóa mã hóa sai, keystore không đọc được, certificate không được tin cậy, token hết hạn hoặc ACL không cho phép đọc path.
+Spring Cloud Config can load configuration from Git, Vault, JDBC, or the filesystem and distribute it to multiple Spring Boot applications. Some values are encrypted with Spring Cloud Config's encryption mechanism; others are protected by a secret manager such as Vault. Connections to Config Server may also use TLS or mTLS. Consequently, an error that looks like “cannot read secret” can stem from the wrong encryption key, an unreadable keystore, an untrusted certificate, an expired token, or an ACL denying path reads.
 
-Chẩn đoán đúng bắt đầu bằng việc phân loại lỗi theo ranh giới: **giải mã giá trị**, **xác thực certificate của kết nối**, **xác thực danh tính**, hay **phân quyền đọc secret**. Các lớp này có credential, store và cách kiểm tra khác nhau. Không giải quyết lỗi bằng cách tắt xác minh TLS, cấp quyền wildcard hoặc in secret ra log; hãy thu thập metadata không nhạy cảm, kiểm tra đúng danh tính và sửa đúng lớp gây lỗi.
+Proper diagnosis begins by classifying the failure along its boundary: **value decryption**, **connection certificate verification**, **identity authentication**, or **secret read authorization**. These layers have distinct credentials, stores, and verification methods. Never resolve errors by disabling TLS verification, granting wildcard permissions, or printing secrets to logs; instead, collect non-sensitive metadata, verify the right identity, and fix the exact failing layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi decrypt `{cipher}` với lỗi TLS handshake và lỗi Vault authorization.
-- Kiểm tra symmetric key, RSA key pair, alias, password và keystore format.
-- Phân biệt encryption keystore với TLS keystore và truststore.
-- Chẩn đoán lỗi `PKIX path building failed`, hostname mismatch, certificate expiry và mTLS rejection.
-- Phân biệt authentication failure với ACL `permission denied` khi đọc Vault.
-- Kiểm tra KV v1/v2 path, namespace và quyền `read`/`list` đúng phạm vi.
-- Xử lý lỗi Git credential, SSH key và filesystem permission của secret file.
-- Xoay vòng encryption key, certificate và secret mà không làm mất khả năng giải mã dữ liệu hiện có.
-- Thu thập bằng chứng và xử lý sự cố mà không để lộ password, token hoặc plaintext secret.
+- Distinguish `{cipher}` decryption failures from TLS handshake failures and Vault authorization errors.
+- Check symmetric keys, RSA key pairs, aliases, passwords, and keystore formats.
+- Distinguish encryption keystores from TLS keystores and truststores.
+- Diagnose `PKIX path building failed`, hostname mismatches, certificate expiry, and mTLS rejections.
+- Distinguish authentication failures from ACL `permission denied` errors when reading Vault.
+- Verify KV v1/v2 paths, namespaces, and scoped `read`/`list` capabilities.
+- Troubleshoot Git credentials, SSH keys, and filesystem permissions on secret files.
+- Rotate encryption keys, certificates, and secrets without losing the ability to decrypt existing data.
+- Gather evidence and troubleshoot incidents without leaking passwords, tokens, or plaintext secrets.
 
-## 2. Phân loại sự cố trước khi sửa
+## 2. Classify the Issue Before Fixing
 
-Không nên bắt đầu bằng cách đổi password hoặc tạo lại keystore. Trước hết, xác định request thất bại ở bước nào.
+Do not start by changing passwords or regenerating keystores. First, pinpoint at which step the request fails.
 
 ```mermaid
 flowchart TD
-    A[Config Client không lấy được cấu hình] --> B{Kết nối HTTPS có thành công?}
-    B -->|Không| C[TLS: chain, SAN, expiry, mTLS]
-    B -->|Có| D{Config Server xác thực backend được?}
-    D -->|Không| E[Authentication: token, credential, identity]
-    D -->|Có| F{Backend cho phép đọc path?}
-    F -->|Không| G[Authorization: ACL, policy, namespace, KV path]
-    F -->|Có| H{Giá trị mã hóa có decrypt được?}
-    H -->|Không| I[Encryption: key, alias, password, algorithm]
-    H -->|Có| J[Kiểm tra property source, profile và binding]
+    A[Config Client cannot fetch configuration] --> B{Did HTTPS connection succeed?}
+    B -->|No| C[TLS: chain, SAN, expiry, mTLS]
+    B -->|Yes| D{Did Config Server authenticate to backend?}
+    D -->|No| E[Authentication: token, credentials, identity]
+    D -->|Yes| F{Does backend allow reading the path?}
+    F -->|No| G[Authorization: ACL, policy, namespace, KV path]
+    F -->|Yes| H{Can encrypted value be decrypted?}
+    H -->|No| I[Encryption: key, alias, password, algorithm]
+    H -->|Yes| J[Check property source, profile, and binding]
 ```
 
-| Nhóm lỗi | Dấu hiệu thường gặp | Thành phần cần kiểm tra |
+| Error Group | Common Symptoms | Components to Check |
 | --- | --- | --- |
-| Encryption/decryption | `{cipher}` không được giải mã, `BadPaddingException`, `InvalidKeyException`, alias không tồn tại | `encrypt.key`, encryption keystore, key alias và key password |
-| TLS server identity | `PKIX path building failed`, certificate expired, SAN mismatch | Truststore của client, server certificate chain và hostname |
-| mTLS client identity | `certificate_required`, `bad_certificate`, handshake bị từ chối | Client keystore và truststore của server |
+| Encryption/decryption | `{cipher}` not decrypted, `BadPaddingException`, `InvalidKeyException`, missing alias | `encrypt.key`, encryption keystore, key alias, and key password |
+| TLS server identity | `PKIX path building failed`, certificate expired, SAN mismatch | Client truststore, server certificate chain, and hostname |
+| mTLS client identity | `certificate_required`, `bad_certificate`, handshake rejected | Client keystore and server truststore |
 | Backend authentication | HTTP 401, Vault login failure, Git authentication failed | Token, AppRole, SSH key, workload identity |
-| Backend authorization | HTTP 403, Vault `permission denied`, Git repository access denied | ACL/policy, path, namespace, repository permission |
-| File access | `AccessDeniedException`, keystore load failure, file not found | Volume mount, file path và OS/container user |
+| Backend authorization | HTTP 403, Vault `permission denied`, Git repository access denied | ACL/policy, path, namespace, repository permissions |
+| File access | `AccessDeniedException`, keystore load failure, file not found | Volume mount, file path, and OS/container user |
 
-Một request có thể đi qua nhiều lớp. Ví dụ TLS đến Vault thành công nhưng token không có quyền đọc secret; hoặc Config Server đọc được ciphertext trong Git nhưng không có private key để decrypt. Hãy ghi nhận request ID, service identity, backend, path đã được làm sạch và loại exception trước khi thay đổi cấu hình.
+A single request can traverse multiple layers. For example, TLS to Vault succeeds while the token lacks permission to read the secret; or Config Server reads ciphertext from Git yet lacks the private key to decrypt it. Record the request ID, service identity, backend, sanitized path, and exception class before changing configuration.
 
-## 3. Quy trình thu thập bằng chứng an toàn
+## 3. Safe Evidence Collection Procedure
 
-Khi xảy ra lỗi, thu thập các thông tin sau:
+When an error occurs, collect the following details:
 
-- Thời điểm và timezone của sự cố.
-- Application, profile, label và Config Server instance xử lý request.
-- Backend type và tên mount/repository ở dạng không chứa credential.
-- Error class, HTTP status và correlation/request ID.
-- Tên alias, loại keystore/truststore và thời hạn certificate; không xuất private key.
-- Vault namespace và path đã chuẩn hóa nếu chính sách cho phép ghi log.
-- Release/commit ID và thời điểm deploy gần nhất.
-- Sự khác biệt giữa instance thành công và instance thất bại.
+- Timestamp and timezone of the incident.
+- Application, profile, label, and Config Server instance handling the request.
+- Backend type and mount/repository name without credentials.
+- Error class, HTTP status, and correlation/request ID.
+- Alias name, keystore/truststore type, and certificate validity dates; do not export private keys.
+- Vault namespace and normalized path if policy allows logging them.
+- Release/commit ID and latest deployment timestamp.
+- Differences between passing instances and failing instances.
 
-Không thu thập hoặc gửi trong ticket/chat:
+Do not collect or send in tickets/chats:
 
-- Plaintext secret, token, password hoặc private key.
-- Toàn bộ output `vault kv get` có chứa giá trị bí mật.
-- URL có username/password nhúng trong đó.
-- `Authorization` header, cookie hoặc AppRole Secret ID.
-- File keystore/truststore thật hoặc bản dump bộ nhớ.
+- Plaintext secrets, tokens, passwords, or private keys.
+- Full `vault kv get` output containing secret values.
+- URLs with embedded usernames/passwords.
+- `Authorization` headers, cookies, or AppRole Secret IDs.
+- Real keystore/truststore files or memory dumps.
 
-Nếu cần chứng minh hai giá trị giống nhau, dùng test fixture không nhạy cảm hoặc so sánh fingerprint được tạo theo quy trình an toàn. Không in secret ra terminal rồi chụp màn hình để gửi cho người khác.
+If you need to prove two values are identical, use a non-sensitive test fixture or compare fingerprints generated through a secure procedure. Never print secrets in a terminal and send screenshots to others.
 
-## 4. Lỗi giải mã giá trị `{cipher}`
+## 4. `{cipher}` Value Decryption Failures
 
-Spring Cloud Config hỗ trợ mã hóa và giải mã giá trị cấu hình. Giá trị ciphertext trong repository thường được đánh dấu bằng tiền tố `{cipher}`. Config Server sử dụng encryption material được cấu hình tại server để giải mã trước khi trả cấu hình cho client theo cơ chế server-side decryption.
+Spring Cloud Config supports encrypting and decrypting configuration values. Ciphertext values in a repository are typically marked with the `{cipher}` prefix. Config Server uses encryption material configured on the server to decrypt values before returning configuration to the client via server-side decryption.
 
-Ví dụ một file cấu hình có ciphertext:
+Example configuration file containing ciphertext:
 
 ```yaml
 spring:
@@ -82,64 +82,64 @@ spring:
     password: "{cipher}AQB...ciphertext..."
 ```
 
-Chuỗi minh họa không phải ciphertext có thể dùng. Không thay `{cipher}` bằng plaintext trong repository chỉ để né lỗi giải mã.
+The placeholder string above is not usable ciphertext. Never replace `{cipher}` with plaintext in the repository just to bypass decryption failures.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Config Server không có encryption key hoặc keystore.
-- Server đang dùng key khác với key đã mã hóa giá trị.
-- Private key không khớp certificate/public key đã dùng để encrypt.
-- Keystore password hoặc private-key password sai.
-- Alias được cấu hình không tồn tại hoặc trỏ đến entry không có private key.
-- Keystore format/type không tương thích.
-- File keystore không được mount hoặc process không có quyền đọc.
-- Ciphertext bị cắt, đổi encoding hoặc bị sửa khi commit/copy.
-- Các Config Server replica không dùng cùng encryption material.
+- Config Server lacks an encryption key or keystore.
+- The server is using a different key than the one that encrypted the value.
+- The private key does not match the certificate/public key used for encryption.
+- Wrong keystore password or private-key password.
+- Configured alias does not exist or points to an entry without a private key.
+- Incompatible keystore format/type.
+- Keystore file is not mounted or the process lacks read permission.
+- Ciphertext was truncated, re-encoded, or altered during commit/copy.
+- Config Server replicas do not share the same encryption material.
 
-### Dấu hiệu cần chú ý
+### Signals to Watch For
 
-Một số lỗi Java thường xuất hiện trong quá trình decrypt:
+Several Java exceptions commonly surface during decryption:
 
-| Exception/dấu hiệu | Khả năng cần kiểm tra |
+| Exception/Symptom | What to Check |
 | --- | --- |
-| `BadPaddingException` | Sai key, ciphertext bị hỏng hoặc thuật toán/padding không khớp |
-| `IllegalBlockSizeException` | Dữ liệu mã hóa không đúng block/format mong đợi hoặc bị cắt |
-| `InvalidKeyException` | Key không hợp lệ, độ dài/algorithm không được hỗ trợ hoặc key entry sai |
-| `UnrecoverableKeyException` | Không mở được private key do key password hoặc entry không phù hợp |
-| `NoSuchAlgorithmException` | Provider/JDK không hỗ trợ thuật toán được cấu hình |
-| `FileNotFoundException` hoặc `AccessDeniedException` | Keystore path sai, volume chưa mount hoặc quyền đọc file không đủ |
+| `BadPaddingException` | Wrong key, corrupted ciphertext, or algorithm/padding mismatch |
+| `IllegalBlockSizeException` | Encrypted data does not match expected block/format or was truncated |
+| `InvalidKeyException` | Invalid key, unsupported key length/algorithm, or wrong key entry |
+| `UnrecoverableKeyException` | Cannot unlock private key due to wrong key password or entry mismatch |
+| `NoSuchAlgorithmException` | Provider/JDK does not support the configured algorithm |
+| `FileNotFoundException` or `AccessDeniedException` | Wrong keystore path, unmounted volume, or insufficient file read permissions |
 
-Các exception có thể được bọc trong lỗi Spring hoặc lỗi HTTP. Hãy tìm root cause trong log server có quyền truy cập hạn chế, đồng thời redaction message nếu có đường dẫn hoặc thông tin nhạy cảm.
+Exceptions may be wrapped inside Spring or HTTP errors. Locate the root cause in restricted-access server logs, redacting messages if they include sensitive paths or details.
 
-## 5. Kiểm tra symmetric encryption key
+## 5. Check the Symmetric Encryption Key
 
-Với symmetric encryption, cùng một secret key được dùng để encrypt và decrypt. Config Server có thể nhận key qua thuộc tính `encrypt.key` hoặc biến môi trường tương ứng.
+With symmetric encryption, the same secret key is used to encrypt and decrypt. Config Server can receive the key via `encrypt.key` or the corresponding environment variable.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 encrypt:
   key: ${CONFIG_ENCRYPTION_KEY}
 ```
 
-Biến `CONFIG_ENCRYPTION_KEY` phải được cấp từ secret manager hoặc secret injection của nền tảng. Không commit key vào Git và không in biến môi trường ra log để kiểm tra.
+The `CONFIG_ENCRYPTION_KEY` variable must be supplied from a secret manager or platform secret injection. Never commit the key to Git or print environment variables to logs to inspect it.
 
 Checklist:
 
-1. Xác nhận biến được inject vào đúng Config Server process/container.
-2. Xác nhận giá trị không rỗng và đúng key đã dùng để encrypt ciphertext hiện tại.
-3. Xác nhận mọi Config Server replica dùng cùng key trong cùng giai đoạn phát hành.
-4. Kiểm tra không có whitespace/newline ngoài ý muốn do secret file hoặc environment injection.
-5. Kiểm tra key không bị thay trong một replica khi các replica khác vẫn dùng key cũ.
-6. Xác nhận thuật toán và định dạng ciphertext tương thích với phiên bản đang chạy.
+1. Confirm the variable is injected into the right Config Server process/container.
+2. Confirm the value is non-empty and matches the key used to encrypt current ciphertext.
+3. Confirm all Config Server replicas use the same key within the same release phase.
+4. Check for unintended whitespace/newlines introduced by secret files or environment injection.
+5. Verify the key was not rotated on one replica while other replicas still hold the old key.
+6. Confirm the algorithm and ciphertext format are compatible with the running version.
 
-Không in giá trị key để so sánh giữa replica. Có thể so sánh secret version/identifier do secret manager cấp hoặc kiểm tra qua một health check nội bộ không tiết lộ key.
+Never print key values to compare across replicas. Compare secret versions/identifiers provided by the secret manager or verify via an internal health check that does not expose the key.
 
-## 6. Kiểm tra RSA encryption keystore
+## 6. Check the RSA Encryption Keystore
 
-Với RSA/asymmetric encryption, public key được dùng để mã hóa và private key tương ứng được dùng để giải mã. Config Server cần truy cập đúng private-key entry.
+With RSA/asymmetric encryption, the public key is used to encrypt and the matching private key is used to decrypt. Config Server needs access to the right private-key entry.
 
-Ví dụ cấu hình keystore cho encryption:
+Example encryption keystore configuration:
 
 ```yaml
 encrypt:
@@ -150,16 +150,16 @@ encrypt:
     secret: ${CONFIG_ENCRYPTION_KEY_PASSWORD}
 ```
 
-Các thuộc tính có ý nghĩa riêng:
+Each property has a distinct purpose:
 
-- `location`: vị trí keystore.
-- `password`: password mở keystore.
-- `alias`: entry chứa key pair cần sử dụng.
-- `secret`: password bảo vệ private key entry nếu khác store password.
+- `location`: keystore location.
+- `password`: password to open the keystore.
+- `alias`: entry containing the key pair to use.
+- `secret`: password protecting the private key entry if different from the store password.
 
-Tên và cách binding thuộc tính phải khớp với phiên bản Spring Cloud Config đang dùng. Nếu sử dụng JKS thay cho PKCS12, cần bảo đảm loại store và file thực tế tương ứng.
+Property names and binding must match the Spring Cloud Config version in use. If using JKS instead of PKCS12, ensure the configured store type matches the actual file.
 
-### Liệt kê alias mà không xuất private key
+### List Aliases Without Exporting Private Keys
 
 ```bash
 keytool -list -v \
@@ -167,90 +167,90 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Lệnh yêu cầu nhập store password tương tác. Không thêm password thật vào tham số command line. Kiểm tra:
+The command prompts interactively for the store password. Never pass real passwords on command-line arguments. Check:
 
-- Alias `config-encryption` có tồn tại không.
-- Entry là `PrivateKeyEntry` nếu Config Server cần private key để decrypt.
-- Certificate chain có đúng cặp key đã dùng để encrypt không.
-- Thời hạn certificate và thuật toán/key size có phù hợp không.
+- Whether alias `config-encryption` exists.
+- Whether the entry is a `PrivateKeyEntry` when Config Server needs a private key to decrypt.
+- Whether the certificate chain matches the key pair used to encrypt.
+- Whether certificate validity dates and algorithm/key size are appropriate.
 
-`keytool -list` chỉ kiểm tra được cấu trúc và entry metadata; không chứng minh private key có thể giải mã ciphertext cụ thể. Cần một test decrypt bằng ciphertext test-only trong môi trường cô lập.
+`keytool -list` only verifies structure and entry metadata; it does not prove the private key can decrypt a specific ciphertext. Perform a decryption test using test-only ciphertext in an isolated environment.
 
-### Không nhầm encryption keystore với TLS keystore
+### Do Not Confuse Encryption Keystores With TLS Keystores
 
-Java KeyStore là định dạng chứa key/certificate, nhưng mục đích sử dụng khác nhau:
+Java KeyStore is a container format for keys/certificates, but the purposes differ:
 
-| Store | Thuộc tính ví dụ | Mục đích |
+| Store | Example Property | Purpose |
 | --- | --- | --- |
-| Encryption keystore của Config Server | `encrypt.key-store.*` | Giữ private key để giải mã cấu hình `{cipher}` |
-| TLS server keystore | `server.ssl.key-store` | Cung cấp danh tính HTTPS của Config Server |
-| TLS client keystore | `spring.cloud.config.tls.key-store` | Cung cấp client certificate khi Config Client dùng mTLS |
-| TLS truststore | `server.ssl.trust-store`, `spring.cloud.config.tls.trust-store` | Tin cậy CA/certificate của peer trong TLS handshake |
+| Config Server encryption keystore | `encrypt.key-store.*` | Holds private key to decrypt `{cipher}` configuration |
+| TLS server keystore | `server.ssl.key-store` | Provides Config Server's HTTPS identity |
+| TLS client keystore | `spring.cloud.config.tls.key-store` | Provides client certificate when Config Client uses mTLS |
+| TLS truststore | `server.ssl.trust-store`, `spring.cloud.config.tls.trust-store` | Trusts peer CAs/certificates during TLS handshakes |
 
-Không đổi `encrypt.key-store.location` để sửa lỗi HTTPS certificate. Cũng không nhập private key giải mã cấu hình vào truststore. Dùng store riêng theo mục đích giúp giảm rủi ro lẫn quyền và đơn giản hóa xoay vòng.
+Do not change `encrypt.key-store.location` to fix an HTTPS certificate error. Likewise, do not import a config-decryption private key into a truststore. Keeping separate stores per purpose reduces permission mix-ups and simplifies rotation.
 
-## 7. Lỗi sai alias, password hoặc định dạng keystore
+## 7. Wrong Alias, Password, or Keystore Format Errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| `Keystore was tampered with, or password was incorrect` | Store password sai hoặc file không phải keystore mong đợi | Kiểm tra secret version, file mount, store type và password injection |
-| `Alias ... does not identify a key entry` | Alias sai hoặc alias trỏ đến trusted certificate thay vì private key | Liệt kê alias; chọn đúng `PrivateKeyEntry` |
-| `UnrecoverableKeyException` | Private-key password sai | Kiểm tra `encrypt.key-store.secret` và password của entry |
-| `Invalid keystore format` | File JKS/PKCS12 không khớp type hoặc file hỏng | Xác nhận định dạng bằng keytool và cấu hình đúng store type |
-| Không tìm thấy file | Đường dẫn classpath/file URI sai hoặc secret volume chưa mount | Kiểm tra path trong container và mount configuration |
-| Chỉ một replica decrypt thành công | Replica dùng key version, file hoặc alias khác | So sánh secret version/metadata và rollout đồng bộ |
+| `Keystore was tampered with, or password was incorrect` | Wrong store password or file is not the expected keystore | Check secret version, file mount, store type, and password injection |
+| `Alias ... does not identify a key entry` | Wrong alias or alias points to a trusted certificate rather than a private key | List aliases; select the right `PrivateKeyEntry` |
+| `UnrecoverableKeyException` | Wrong private-key password | Check `encrypt.key-store.secret` and entry password |
+| `Invalid keystore format` | JKS/PKCS12 file does not match configured type or file is corrupted | Confirm format with `keytool` and configure matching store type |
+| File not found | Wrong classpath/file URI or secret volume not mounted | Check path inside container and mount configuration |
+| Only one replica decrypts successfully | Replicas use different key versions, files, or aliases | Compare secret versions/metadata and roll out consistently |
 
-Khi keystore được mount từ Kubernetes Secret hoặc secret manager, kiểm tra user/group và file mode của container. File tồn tại không có nghĩa tiến trình Java có quyền đọc.
+When keystores are mounted from Kubernetes Secrets or a secret manager, check container user/group and file mode. A file existing on disk does not guarantee the Java process has read permissions.
 
-## 8. Lỗi thuật toán hoặc môi trường Java
+## 8. Algorithm or Java Environment Errors
 
-Encryption algorithm phụ thuộc JDK, provider và policy bảo mật. Các hệ thống Java cũ có thể gặp `Illegal key size` khi dùng thuật toán hoặc key length không được policy cho phép.
+Encryption algorithms depend on the JDK, crypto providers, and security policies. Older Java runtimes may throw `Illegal key size` when using algorithms or key lengths disallowed by policy.
 
-Hướng xử lý:
+How to handle:
 
-- Ghi nhận JDK vendor và version của Config Server.
-- Xác định thuật toán thực tế được sử dụng, không chỉ dựa vào tên key.
-- Kiểm tra crypto provider và security policy của runtime.
-- Ưu tiên JDK còn được hỗ trợ và cấu hình thuật toán theo khuyến nghị bảo mật hiện hành.
-- Không hạ độ dài key hoặc chuyển sang thuật toán yếu chỉ để làm test pass.
-- Kiểm thử encrypt/decrypt bằng dữ liệu giả sau khi nâng cấp JDK hoặc provider.
+- Record Config Server's JDK vendor and version.
+- Identify the actual algorithm in use, not just the key name.
+- Check crypto providers and runtime security policies.
+- Prefer a supported JDK and configure algorithms aligned with current security recommendations.
+- Never shorten key lengths or downgrade to weak algorithms just to make tests pass.
+- Test encrypt/decrypt with dummy data after upgrading JDKs or providers.
 
-Nếu ciphertext được tạo bởi một phiên bản cũ, kiểm tra khả năng tương thích trước khi đổi thuật toán. Không thay key/algorithm trên production mà chưa có bản sao an toàn và kế hoạch re-encrypt dữ liệu.
+If ciphertext was produced by an older version, check compatibility before changing algorithms. Never rotate keys/algorithms in production without safe backups and a plan to re-encrypt existing data.
 
-## 9. Endpoint `/encrypt` và `/decrypt` không hoạt động
+## 9. `/encrypt` and `/decrypt` Endpoints Not Working
 
-Spring Cloud Config Server cung cấp endpoint mã hóa/giải mã khi tính năng và security configuration cho phép. Các endpoint này có thể nhận plaintext ở request body; vì vậy chúng phải được bảo vệ như một bề mặt nhạy cảm.
+Spring Cloud Config Server exposes encryption/decryption endpoints when features and security settings allow. These endpoints can accept plaintext in request bodies; therefore, they must be guarded as a sensitive surface.
 
-Các câu hỏi cần kiểm tra:
+Questions to check:
 
-- Config Server có bật và cấu hình encryption support không?
-- Request có đi đến đúng Config Server instance không?
-- HTTP method và content type có đúng không?
-- Request body có bị proxy, gateway hoặc shell biến đổi không?
-- Server có quyền truy cập encryption key/keystore không?
-- Authentication/authorization có cho phép caller sử dụng endpoint không?
-- Endpoint có bị expose ra network không tin cậy không?
+- Is encryption support enabled and configured on Config Server?
+- Do requests reach the intended Config Server instance?
+- Are HTTP method and `Content-Type` right?
+- Is a proxy, gateway, or shell altering the request body?
+- Does the server have access to the encryption key/keystore?
+- Do authentication/authorization allow the caller to invoke the endpoint?
+- Is the endpoint exposed to untrusted networks?
 
-Không thử bằng password thật trên terminal dùng chung hoặc trong CI log. Dùng một chuỗi test-only và gửi body theo cách không lưu command history. Không ghi response plaintext vào log hoặc artifact.
+Never test with real passwords on shared terminals or inside CI logs. Use a test-only string and send bodies in ways that do not persist in shell command history. Never log plaintext responses or save them in artifacts.
 
-Nếu endpoint trả 401/403, xử lý authentication/authorization của HTTP endpoint. Nếu request được chấp nhận nhưng decrypt thất bại, kiểm tra key/keystore/ciphertext. Đây là hai lớp khác nhau.
+If an endpoint returns 401/403, fix HTTP endpoint authentication/authorization. If the request is accepted yet decryption fails, inspect the key/keystore/ciphertext. Those are two separate layers.
 
-Không mở endpoint decrypt công khai chỉ để hỗ trợ vận hành. Chỉ cho phép nhóm hoặc pipeline được ủy quyền, qua TLS và network policy, đồng thời audit request mà không lưu plaintext.
+Do not expose the decrypt endpoint publicly just to aid operations. Permit only authorized groups or pipelines, over TLS and network policies, while auditing requests without logging plaintext.
 
-## 10. Certificate trust và lỗi `PKIX path building failed`
+## 10. Certificate Trust and `PKIX path building failed`
 
-Lỗi PKIX thường có nghĩa JVM không xây dựng được certificate chain từ chứng thư peer đến một trust anchor mà truststore tin cậy.
+A PKIX error usually means the JVM cannot build a certificate chain from the peer's certificate to a trust anchor trusted by the truststore.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Client truststore thiếu CA root hoặc intermediate.
-- Server không gửi đủ intermediate certificate.
-- Client dùng truststore khác với file dự kiến.
-- Certificate đã hết hạn hoặc chưa đến thời điểm hiệu lực.
-- TLS proxy trình certificate khác với Config Server backend.
-- Container không mount truststore hoặc dùng file cũ.
+- Client truststore lacks the root or intermediate CA.
+- Server does not send the full intermediate certificate chain.
+- Client is using a different truststore than expected.
+- Certificate is expired or not yet valid.
+- A TLS proxy presents a different certificate from the Config Server backend.
+- Container failed to mount the truststore or mounted an old file.
 
-### Kiểm tra server certificate chain
+### Check Server Certificate Chain
 
 ```bash
 openssl s_client \
@@ -261,18 +261,18 @@ openssl s_client \
   -verify_return_error
 ```
 
-Kiểm tra chain mà server gửi và kết quả verify. `-servername` gửi SNI theo hostname. `-CAfile` chỉ định CA dùng để xác minh. Không dùng `-verify 0` hoặc `-noverify` để coi kết nối là hợp lệ.
+Inspect the chain sent by the server and the verification result. `-servername` sends SNI for the hostname. `-CAfile` specifies the CA used for verification. Never use `-verify 0` or `-noverify` to treat a connection as valid.
 
-### Kiểm tra certificate SAN và thời hạn
+### Check Certificate SAN and Expiry
 
 ```bash
 openssl x509 -in config-server.crt \
   -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Hostname trong Config Client URI phải khớp SAN của certificate. Nếu client gọi `config.internal.example`, certificate cần có DNS SAN tương ứng. Certificate được ký bởi CA tin cậy nhưng SAN không khớp vẫn phải bị từ chối.
+The hostname in the Config Client URI must match the certificate's SAN. If the client calls `config.internal.example`, the certificate needs a matching DNS SAN. A certificate signed by a trusted CA whose SAN does not match must still be rejected.
 
-### Kiểm tra truststore
+### Check the Truststore
 
 ```bash
 keytool -list -v \
@@ -280,227 +280,227 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Xác nhận alias CA dự kiến tồn tại. Không cần đưa private key vào truststore. Nếu thêm CA, hãy xác minh nguồn certificate qua kênh tin cậy trước khi import.
+Confirm the expected CA alias exists. Private keys do not belong in a truststore. When adding a CA, verify the certificate source through a trusted channel before importing it.
 
-## 11. Lỗi hostname, expiry và mTLS
+## 11. Hostname, Expiry, and mTLS Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `No subject alternative DNS name matching ...` | URL hostname không có trong SAN | Dùng hostname đúng hoặc cấp certificate có SAN phù hợp |
-| `certificate has expired` | Certificate hết hạn | Cấp và triển khai certificate mới; kiểm tra cảnh báo expiry |
-| `NotBefore` ở tương lai | Certificate chưa hiệu lực hoặc clock lệch | Kiểm tra đồng hồ hệ thống và thời điểm cấp |
-| `certificate_required` | Server yêu cầu client certificate nhưng client không gửi | Cấu hình client keystore và mTLS đúng |
-| `bad_certificate` | Client certificate sai chain, EKU hoặc bị từ chối | Kiểm tra client certificate và server truststore |
-| TLS handshake failure | Protocol/cipher/certificate không tương thích | So sánh log TLS hai phía và policy protocol |
+| `No subject alternative DNS name matching ...` | URL hostname missing from SAN | Use the matching hostname or issue a certificate with the right SAN |
+| `certificate has expired` | Certificate expired | Issue and deploy a new certificate; check expiry alerting |
+| `NotBefore` in the future | Certificate not yet valid or clock skew | Check system clock and issuance time |
+| `certificate_required` | Server requires a client certificate but client sent none | Configure client keystore and mTLS properly |
+| `bad_certificate` | Client certificate has wrong chain, EKU, or was rejected | Check client certificate and server truststore |
+| TLS handshake failure | Incompatible protocol/cipher/certificate | Compare TLS logs on both sides and protocol policies |
 
-Với mTLS, phân biệt rõ hai chiều:
+With mTLS, distinguish the two directions clearly:
 
-- Config Client dùng truststore để xác minh Config Server.
-- Config Client dùng keystore để trình client certificate/private key.
-- Config Server dùng keystore để trình server certificate/private key.
-- Config Server dùng truststore để xác minh client certificate.
+- Config Client uses its truststore to verify Config Server.
+- Config Client uses its keystore to present its client certificate/private key.
+- Config Server uses its keystore to present its server certificate/private key.
+- Config Server uses its truststore to verify the client certificate.
 
-Nếu `server.ssl.client-auth=need`, client không có certificate hợp lệ sẽ không hoàn tất TLS handshake. Nếu client certificate được proxy xác minh, phải bảo đảm backend chỉ tin identity header từ proxy đã xác thực và không thể bị truy cập trực tiếp để giả mạo header.
+If `server.ssl.client-auth=need`, clients without a valid certificate will not complete the TLS handshake. If client certificates are terminated at a proxy, ensure the backend trusts identity headers only from the authenticated proxy and cannot be reached directly to spoof headers.
 
-Không sửa lỗi bằng cách tắt hostname verification hoặc dùng trust-all certificate manager. Cách đó loại bỏ một phần bảo vệ quan trọng của TLS.
+Never fix errors by disabling hostname verification or using a trust-all certificate manager. Doing so strips away a critical layer of TLS protection.
 
-## 12. Phân biệt authentication và authorization khi truy cập Vault
+## 12. Distinguish Authentication From Authorization When Accessing Vault
 
-Vault kiểm tra hai điều riêng:
+Vault enforces two separate checks:
 
-1. **Authentication:** request đến từ danh tính nào? Ví dụ token, AppRole, Kubernetes auth hoặc cloud IAM.
-2. **Authorization:** danh tính đó được phép thực hiện thao tác nào trên path nào? ACL policy quyết định capability.
+1. **Authentication:** which identity is making the request? E.g., token, AppRole, Kubernetes auth, or cloud IAM.
+2. **Authorization:** which operations is that identity allowed to perform on which paths? ACL policies determine capabilities.
 
-| Biểu hiện | Khả năng | Cần kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Login thất bại hoặc 400/401 | Credential sai, token hết hạn, role binding không khớp | Auth method, token TTL, AppRole Secret ID, service account/audience |
-| `permission denied` hoặc 403 | Danh tính đã xác thực nhưng thiếu capability | Policy gắn vào token và API path thực tế |
-| Secret not found hoặc 404 | Sai mount, path, namespace hoặc KV version | Mount path, `/data/` KV v2 và namespace header |
-| Chỉ một Pod lỗi | Secret injection, identity binding hoặc token renewal khác nhau | Service account, token sink, secret mount và clock của Pod |
+| Login fails or 400/401 | Wrong credentials, expired token, mismatched role binding | Auth method, token TTL, AppRole Secret ID, service account/audience |
+| `permission denied` or 403 | Identity authenticated, but lacks required capability | Policy attached to token and actual API path |
+| Secret not found or 404 | Wrong mount, path, namespace, or KV version | Mount path, KV v2 `/data/`, and namespace header |
+| Only one Pod fails | Different secret injection, identity binding, or token renewal | Service account, token sink, secret mount, and Pod clock |
 
-Không cấp root token để “thử xem có đọc được không”. Root token bỏ qua các ranh giới mà runtime cần tuân thủ và không giúp xác định policy tối thiểu cần bổ sung.
+Never grant a root token just to “test if it can read.” A root token bypasses the boundaries runtime must obey and does not identify the minimal policy needed.
 
-## 13. Kiểm tra KV v1/v2 path và ACL
+## 13. Check KV v1/v2 Paths and ACLs
 
-Giả sử mount tên `kv` và secret logic là `orders/prod`.
+Suppose the mount is named `kv` and the logical secret is `orders/prod`.
 
-| Thành phần | KV v1 | KV v2 |
+| Component | KV v1 | KV v2 |
 | --- | --- | --- |
-| ACL/API path để đọc data | `kv/orders/prod` | `kv/data/orders/prod` |
-| Metadata path | Không có lớp KV v2 | `kv/metadata/orders/prod` |
-| Capability đọc | `read` trên secret path | `read` trên `/data/` path |
-| Capability list nếu cần | `list` trên path phù hợp | `list` trên `/metadata/` path |
+| ACL/API path to read data | `kv/orders/prod` | `kv/data/orders/prod` |
+| Metadata path | No KV v2 layer | `kv/metadata/orders/prod` |
+| Read capability | `read` on secret path | `read` on `/data/` path |
+| List capability if needed | `list` on matching path | `list` on `/metadata/` path |
 
-Ví dụ kiểm tra capability của token hiện tại:
+Example checking capabilities of the current token:
 
 ```bash
 vault token capabilities kv/data/orders/prod
 ```
 
-Chạy trong đúng Vault namespace và bằng danh tính runtime của Config Server hoặc một token kiểm thử có policy tương đương. Kết quả mong đợi là `read` được phép đối với path cần thiết. Với policy orders-only, đọc `kv/data/payments/prod` phải bị từ chối.
+Run in the exact Vault namespace using Config Server's runtime identity or a test token with an equivalent policy. The expected output allows `read` on the required path. With an orders-only policy, reading `kv/data/payments/prod` must be denied.
 
-Nếu backend cần liệt kê key, chỉ cấp `list` trên metadata path hẹp. Không cấp `list` hoặc `read` wildcard trên toàn mount chỉ để làm biến mất lỗi.
+If the backend needs to list keys, grant `list` only on the narrow metadata path. Never grant wildcard `list` or `read` across the entire mount just to make an error go away.
 
-## 14. Kiểm tra Vault namespace và identity
+## 14. Check Vault Namespace and Identity
 
-Vault Enterprise namespace là context quản trị riêng. Mount `kv` trong namespace `platform/orders` có thể hoàn toàn khác mount `kv` trong `platform/payments`.
+Vault Enterprise namespaces are isolated administrative contexts. A `kv` mount in namespace `platform/orders` can be completely separate from a `kv` mount in `platform/payments`.
 
-Khi Config Server báo không tìm thấy secret hoặc `permission denied`, xác minh:
+When Config Server reports secret not found or `permission denied`, verify:
 
-- Token được cấp trong namespace nào.
-- Config Server gửi `X-Vault-Namespace` đúng chưa.
-- Mount path và KV version của namespace đó.
-- Policy có gắn vào token/role đang dùng không.
-- Config Server đang chạy bằng token cũ hay token mới.
-- Token có hết hạn hoặc renewal thất bại không.
+- Which namespace the token was issued in.
+- Whether Config Server sends the right `X-Vault-Namespace`.
+- Mount path and KV version in that namespace.
+- Whether the policy is attached to the active token/role.
+- Whether Config Server is running with an old token or the new token.
+- Whether the token expired or renewal failed.
 
-Với Kubernetes auth, kiểm tra role binding với namespace và service account, audience và thời hạn service account token. Với AppRole, kiểm tra Role ID/Secret ID qua secret manager và TTL/wrapping policy; không in Secret ID để debug.
+With Kubernetes auth, check the role binding for namespace and service account, audience, and service account token lifetime. With AppRole, verify Role ID/Secret ID via secret manager and check TTL/wrapping policies; never print Secret IDs to debug.
 
-Nếu Vault Agent cấp token qua file sink, kiểm tra quyền đọc file của process Config Server và trạng thái auto-auth/renewal. File có tồn tại nhưng process không đọc được vẫn dẫn đến authentication failure.
+If Vault Agent delivers tokens via a file sink, check file read permissions for the Config Server process and auto-auth/renewal status. A file existing on disk that the process cannot read still results in authentication failure.
 
-## 15. Lỗi quyền truy cập Git hoặc filesystem
+## 15. Git or Filesystem Access Permission Failures
 
-Không phải mọi lỗi lấy bí mật đều đến từ Vault. Config Server có thể đọc ciphertext hoặc file chứa secret từ một repository riêng.
+Not every secret-loading error comes from Vault. Config Server may read ciphertext or secret files from a separate repository.
 
-### Git qua HTTPS
+### Git Over HTTPS
 
-- HTTP 401 thường gợi ý credential không hợp lệ hoặc không được gửi.
-- HTTP 403 thường gợi ý identity đã nhận diện nhưng không có quyền repository/branch cần thiết.
-- Kiểm tra token scope, expiry, repository permission và secret injection.
-- Không nhúng token vào URL hoặc ghi remote URL có credential ra log.
+- HTTP 401 usually indicates invalid or missing credentials.
+- HTTP 403 usually indicates the identity was recognized, but lacks required repository/branch permissions.
+- Check token scopes, expiry, repository permissions, and secret injection.
+- Never embed tokens in URLs or log remote URLs containing credentials.
 
-### Git qua SSH
+### Git Over SSH
 
-- `Permission denied (publickey)` thường liên quan đến SSH private key hoặc quyền repository.
-- `Host key verification failed` liên quan đến `known_hosts`/server host key, không phải TLS truststore.
-- Kiểm tra SSH key được mount, file mode, user chạy Config Server và host key fingerprint đã xác minh.
-- Không tắt host key checking trong production để bỏ qua lỗi.
+- `Permission denied (publickey)` usually relates to the SSH private key or repository permissions.
+- `Host key verification failed` relates to `known_hosts`/server host keys, not the TLS truststore.
+- Check mounted SSH keys, file modes, the user running Config Server, and verified host key fingerprints.
+- Never disable host key checking in production to bypass errors.
 
-### File keystore hoặc secret volume
+### Keystore Files or Secret Volumes
 
-- Kiểm tra đường dẫn bên trong container, không chỉ đường dẫn trên host.
-- Kiểm tra owner, group và file permission của user chạy Java.
-- Kiểm tra secret volume đã được mount trước khi process khởi động.
-- Kiểm tra symlink hoặc file rotation có khiến path trỏ đến file cũ không.
-- Không in nội dung file keystore hoặc secret để xác minh.
+- Check paths inside the container, not just host paths.
+- Check owner, group, and file permissions for the user running Java.
+- Verify secret volumes are mounted before the process starts.
+- Check whether symlinks or file rotation left the path pointing to an old file.
+- Never print keystore or secret file contents to verify them.
 
-## 16. So sánh trạng thái giữa các Config Server replica
+## 16. Compare State Across Config Server Replicas
 
-Trong môi trường HA, các replica cần dùng encryption material và backend identity tương thích. Nếu một replica dùng key mới còn replica khác dùng key cũ, cùng một request có thể thành công hoặc thất bại tùy load balancer chọn instance nào.
+In HA deployments, replicas need compatible encryption material and backend identities. If one replica uses the new key while another uses the old key, the same request may succeed or fail depending on which instance the load balancer picks.
 
-Kiểm tra không nhạy cảm giữa các replica:
+Non-sensitive checks across replicas:
 
-| Thuộc tính | Cần nhất quán? | Cách đối chiếu an toàn |
+| Attribute | Must Be Consistent? | Safe Comparison Method |
 | --- | --- | --- |
-| Encryption key version/secret version | Có, với ciphertext cần decrypt | Secret manager version ID hoặc release metadata |
-| Keystore alias | Có | Alias và loại entry, không xuất private key |
-| Keystore file version | Có | Artifact/version ID hoặc checksum được quản lý an toàn |
-| TLS server certificate | Theo endpoint và hostname | Serial, issuer, SAN và expiry |
-| Truststore CA set | Theo policy kết nối | Alias/fingerprint CA đã xác minh |
-| Vault namespace/mount/KV version | Có | Config metadata không chứa token |
-| Vault runtime identity/policy | Theo ranh giới service | Role/policy name và audit identity |
-| Git revision/label | Cần đồng nhất trong cùng release | Commit SHA/label không nhạy cảm |
+| Encryption key version/secret version | Yes, for ciphertext to decrypt | Secret manager version ID or release metadata |
+| Keystore alias | Yes | Alias and entry type, without exporting private keys |
+| Keystore file version | Yes | Managed artifact/version ID or checksum |
+| TLS server certificate | Per endpoint and hostname | Serial, issuer, SAN, and expiry |
+| Truststore CA set | Per connection policy | Verified CA alias/fingerprint |
+| Vault namespace/mount/KV version | Yes | Config metadata without tokens |
+| Vault runtime identity/policy | Per service boundary | Role/policy name and audit identity |
+| Git revision/label | Consistent within the same release | Non-sensitive commit SHA/label |
 
-Không lấy private key hoặc token hash làm thông tin chẩn đoán phổ biến. Dùng version ID, certificate fingerprint và metadata do hệ thống quản lý cấp.
+Do not use private keys or token hashes as everyday diagnostic info. Rely on version IDs, certificate fingerprints, and metadata provided by management systems.
 
-## 17. Xoay vòng encryption key an toàn
+## 17. Rotate Encryption Keys Safely
 
-Thay encryption key trước khi re-encrypt toàn bộ ciphertext có thể khiến Config Server không còn giải mã được giá trị cũ. Hãy lập kế hoạch theo vòng đời dữ liệu.
+Changing the encryption key before re-encrypting all ciphertext can leave Config Server unable to decrypt existing values. Plan rotation around the data lifecycle.
 
-Quy trình khái quát:
+High-level procedure:
 
-1. Kiểm kê các ciphertext `{cipher}` đang được lưu trong repository hoặc backend.
-2. Xác định key/version hiện tại và nơi lưu giữ an toàn.
-3. Tạo key mới theo quy trình quản lý khóa của tổ chức.
-4. Dùng quy trình được kiểm soát để decrypt dữ liệu cũ bằng key cũ và encrypt lại bằng key mới.
-5. Review thay đổi, xác minh số lượng ciphertext và kiểm thử decrypt bằng dữ liệu test-only.
-6. Triển khai Config Server có thể decrypt ciphertext mới trên tất cả replica.
-7. Xác minh các client nhận đúng giá trị và không còn lỗi decrypt.
-8. Giữ key cũ trong thời gian rollback được phê duyệt, ở nơi bảo mật riêng.
-9. Sau khi không còn ciphertext phụ thuộc key cũ, thu hồi key cũ theo chính sách.
+1. Inventory all `{cipher}` ciphertexts stored in repositories or backends.
+2. Identify the current key/version and where it is securely stored.
+3. Generate a new key following your organization's key management procedure.
+4. Use a controlled process to decrypt old data with the old key and re-encrypt with the new key.
+5. Review changes, verify ciphertext counts, and test decryption using test-only data.
+6. Deploy Config Server capable of decrypting the new ciphertext across all replicas.
+7. Verify clients receive the right values and decryption errors disappear.
+8. Retain the old key for an approved rollback window in separate secure storage.
+9. Once no ciphertext depends on the old key, retire/revoke the old key per policy.
 
-Không giả định Spring Cloud Config tự động quản lý một key ring hoặc tự re-encrypt toàn bộ repository khi đổi `encrypt.key`. Thiết kế cơ chế chuyển đổi dựa trên tính năng thực tế của phiên bản và công cụ quản lý khóa đang dùng.
+Do not assume Spring Cloud Config automatically manages a key ring or re-encrypts an entire repository when `encrypt.key` changes. Design transition mechanics around the actual capabilities of your version and key management tooling.
 
-Nếu nghi ngờ key bị lộ, ưu tiên thu hồi/rotate theo incident procedure và đánh giá mọi ciphertext có thể đã bị truy cập. Xóa commit khỏi branch hiện tại không xóa bản sao trong Git history, clone, cache hoặc backup.
+If key compromise is suspected, prioritize revoking/rotating per incident procedures and assess every ciphertext that may have been exposed. Removing a commit from the current branch does not erase copies in Git history, clones, caches, or backups.
 
-## 18. Xoay vòng TLS certificate và Vault secret
+## 18. Rotate TLS Certificates and Vault Secrets
 
-### TLS certificate
+### TLS Certificates
 
-- Cấp certificate mới với SAN, EKU và chain phù hợp.
-- Nếu CA thay đổi, đưa CA mới vào truststore của peer trước khi chuyển certificate.
-- Trong thời gian chuyển tiếp, có thể trust đồng thời CA cũ và mới theo chính sách.
-- Triển khai certificate mới và kiểm tra từng Config Server/Client replica.
-- Sau khi mọi kết nối dùng chain mới, loại CA cũ khỏi truststore.
-- Theo dõi expiry và có rollback plan.
+- Issue new certificates with proper SAN, EKU, and chains.
+- If the CA changes, add the new CA to peer truststores before switching certificates.
+- During transition, trust both old and new CAs concurrently per policy.
+- Deploy the new certificate and verify every Config Server/Client replica.
+- After all connections use the new chain, remove the old CA from truststores.
+- Monitor expiry and maintain a rollback plan.
 
-### Vault token/secret
+### Vault Tokens/Secrets
 
-- Cấp identity/token mới với policy tối thiểu.
-- Kiểm tra token mới đọc đúng path cần thiết và không đọc được path ngoài phạm vi.
-- Cập nhật workload/secret injection theo rollout có kiểm soát.
-- Xác minh renewal và audit log bằng identity mới.
-- Thu hồi token cũ sau khi mọi replica đã chuyển.
-- Nếu secret nghiệp vụ bị lộ, rotate secret tại hệ thống đích; chỉ đổi giá trị trong Vault không tự vô hiệu credential cũ ở database/API.
+- Provision a new identity/token with minimal policy.
+- Verify the new token reads required paths and cannot read out-of-scope paths.
+- Update workloads/secret injection via a controlled rollout.
+- Verify renewal and audit logs under the new identity.
+- Revoke the old token after all replicas have switched over.
+- If a business secret is compromised, rotate the secret on the target system; changing the value in Vault alone does not automatically invalidate the old credential on the database/API.
 
-Không xoay encryption key, TLS certificate và Vault token cùng một thời điểm nếu không cần thiết. Thay từng lớp giúp xác định nguyên nhân khi một bước thất bại.
+Do not rotate encryption keys, TLS certificates, and Vault tokens simultaneously unless necessary. Changing one layer at a time makes it clear which step failed if something breaks.
 
-## 19. Xử lý sự cố nghi ngờ secret bị lộ
+## 19. Handling Suspected Secret Exposure
 
-Nếu phát hiện secret xuất hiện trong Git, log, CI artifact hoặc ticket:
+If a secret is discovered in Git, logs, CI artifacts, or tickets:
 
-1. Xác định loại credential, hệ thống đích và phạm vi thời gian có thể bị lộ.
-2. Thu hồi hoặc rotate credential ở hệ thống đích càng sớm càng tốt theo incident process.
-3. Kiểm tra audit log và truy cập bất thường bằng metadata, không copy plaintext secret.
-4. Xóa/giới hạn quyền truy cập artifact hoặc log có chứa giá trị theo quy trình lưu trữ.
-5. Nếu secret nằm trong Git history, coi như đã lộ dù đã xóa file ở commit mới; đánh giá clone, fork, cache và backup.
-6. Re-encrypt dữ liệu nếu encryption key bị ảnh hưởng.
-7. Kiểm tra mọi Config Server replica, CI runner và client instance.
-8. Ghi nhận nguyên nhân gốc và biện pháp ngăn tái diễn.
+1. Identify credential type, target system, and potential exposure window.
+2. Revoke or rotate the credential on the target system as soon as possible per incident process.
+3. Inspect audit logs and anomalous access using metadata, without copying plaintext secrets.
+4. Delete or restrict access to artifacts or logs containing the value per retention procedures.
+5. If the secret entered Git history, treat it as compromised even after removing the file in a newer commit; assess clones, forks, caches, and backups.
+6. Re-encrypt data if an encryption key was affected.
+7. Audit all Config Server replicas, CI runners, and client instances.
+8. Document root cause and preventive controls.
 
-Việc rewrite Git history có thể giảm khả năng truy cập thông thường nhưng không thay thế rotate credential. Không gửi secret thật vào cuộc hội thoại, issue hoặc log trong lúc điều tra.
+Rewriting Git history may reduce casual visibility, but it never replaces credential rotation. Never paste real secrets into chats, issues, or logs during investigation.
 
-## 20. Ma trận chẩn đoán nhanh
+## 20. Quick Diagnostic Matrix
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | Check First | How to Handle |
 | --- | --- | --- |
-| Ciphertext vẫn xuất hiện ở client | Config Server có decrypt hay không; key có được nạp không | Kiểm tra server encryption configuration và response theo đúng version |
-| `BadPaddingException` | Key/alias và ciphertext có khớp không | Dùng key đúng, xác minh ciphertext không bị sửa; test decrypt bằng fixture |
-| `UnrecoverableKeyException` | Store password và key-entry password | Kiểm tra secret injection và alias private key |
-| `Invalid keystore format` | Store type và file thực tế | Chọn đúng JKS/PKCS12 và kiểm tra file mount |
-| `PKIX path building failed` | Client truststore và server chain | Bổ sung đúng CA/intermediate đã xác minh |
-| SAN/hostname mismatch | Hostname URL so với certificate SAN | Sửa DNS/URI hoặc cấp certificate đúng hostname |
-| Certificate expired | Thời hạn và rollout | Gia hạn, triển khai certificate mới và kiểm tra replicas |
-| `certificate_required` | Client có gửi certificate không | Cấu hình client keystore và mTLS |
-| Vault 401/login failure | Token/auth method | Cấp lại credential/workload identity và kiểm tra TTL/renewal |
-| Vault `permission denied` | KV path, namespace và policy | Sửa policy tối thiểu trên đúng API path |
-| Vault secret not found | Mount, KV version và namespace | Kiểm tra path v1/v2 và namespace context |
-| Git `Permission denied (publickey)` | SSH key và repository permission | Cấp đúng key, kiểm tra file mode và repository access |
-| File access denied | Container user và mount permission | Sửa owner/group/mode hoặc secret volume |
-| Chỉ một replica lỗi | Key/certificate/identity version khác nhau | So sánh version metadata và rollout đồng bộ |
+| Ciphertext still reaches client | Whether Config Server decrypts; whether key is loaded | Check server encryption configuration and response for that version |
+| `BadPaddingException` | Whether key/alias and ciphertext match | Use the right key, verify ciphertext was not altered; test decrypt with fixture |
+| `UnrecoverableKeyException` | Store password and key-entry password | Check secret injection and private-key alias |
+| `Invalid keystore format` | Configured store type vs. actual file | Select JKS/PKCS12 properly and check mounted file |
+| `PKIX path building failed` | Client truststore and server chain | Add verified CA/intermediate certificates |
+| SAN/hostname mismatch | URL hostname vs. certificate SAN | Fix DNS/URI or issue certificate with matching hostname |
+| Certificate expired | Validity dates and rollout | Renew, deploy new certificate, and check replicas |
+| `certificate_required` | Whether client sends a certificate | Configure client keystore and mTLS |
+| Vault 401/login failure | Token/auth method | Re-issue credentials/workload identity and check TTL/renewal |
+| Vault `permission denied` | KV path, namespace, and policy | Fix minimal policy on exact API path |
+| Vault secret not found | Mount, KV version, and namespace | Check v1/v2 path and namespace context |
+| Git `Permission denied (publickey)` | SSH key and repository permissions | Supply right key, check file mode, and verify repo access |
+| File access denied | Container user and mount permissions | Fix owner/group/mode or secret volume |
+| Only one replica fails | Key/certificate/identity version drift | Compare version metadata and roll out consistently |
 
-## 21. Checklist vận hành an toàn
+## 21. Safe Operations Checklist
 
-- [ ] Đã phân loại lỗi thành decrypt, TLS, authentication, authorization hoặc filesystem.
-- [ ] Log và ticket không chứa plaintext secret, token, password hoặc private key.
-- [ ] `{cipher}` được decrypt bằng đúng key/version đã dùng để encrypt.
-- [ ] Encryption keystore được phân biệt với TLS keystore và truststore.
-- [ ] Alias trỏ đến đúng private-key entry; store/key password được kiểm tra riêng.
-- [ ] Keystore format, path, mount và OS permission đã được xác minh.
-- [ ] JDK/provider/algorithm tương thích với ciphertext hiện tại.
-- [ ] TLS chain, SAN, expiry và hostname verification đều hợp lệ.
-- [ ] mTLS có client keystore và server truststore đúng chiều.
-- [ ] Vault authentication identity và ACL authorization được kiểm tra riêng.
-- [ ] KV v1/v2 API path và namespace chính xác.
-- [ ] Không cấp root token hoặc wildcard ACL để né lỗi.
-- [ ] Git credential/SSH key và known_hosts được kiểm tra đúng lớp.
-- [ ] Các Config Server replica có encryption material và backend identity nhất quán.
-- [ ] Có quy trình rotate encryption key, certificate và secret riêng biệt.
-- [ ] Nếu secret bị lộ, đã rotate ở hệ thống đích và đánh giá Git history/log/artifact.
-- [ ] Endpoint `/encrypt` và `/decrypt` được bảo vệ, không expose công khai.
-- [ ] Có audit, alert expiry và kiểm thử khôi phục sau rotation.
+- [ ] Classified the error as decryption, TLS, authentication, authorization, or filesystem.
+- [ ] Logs and tickets contain no plaintext secrets, tokens, passwords, or private keys.
+- [ ] `{cipher}` is decrypted using the exact key/version used to encrypt it.
+- [ ] Encryption keystore is kept separate from TLS keystores and truststores.
+- [ ] Alias points to the right private-key entry; store/key passwords are checked separately.
+- [ ] Keystore format, path, mount, and OS permissions are verified.
+- [ ] JDK/provider/algorithm are compatible with existing ciphertext.
+- [ ] TLS chain, SAN, expiry, and hostname verification are all valid.
+- [ ] mTLS has client keystore and server truststore configured in the right direction.
+- [ ] Vault authentication identity and ACL authorization are verified separately.
+- [ ] KV v1/v2 API paths and namespaces are exact.
+- [ ] No root token or wildcard ACL is granted to bypass errors.
+- [ ] Git credentials/SSH keys and `known_hosts` are verified at the right layer.
+- [ ] All Config Server replicas have consistent encryption material and backend identities.
+- [ ] Separate rotation procedures exist for encryption keys, certificates, and secrets.
+- [ ] If a secret leaked, it was rotated on the target system and Git history/logs/artifacts were assessed.
+- [ ] `/encrypt` and `/decrypt` endpoints are protected and not exposed publicly.
+- [ ] Auditing, expiry alerts, and post-rotation recovery testing are in place.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Spring Cloud Config — Encryption and Decryption](https://docs.spring.io/spring-cloud-config/reference/server/encryption-and-decryption.html)
 - [Spring Cloud Config — Security](https://docs.spring.io/spring-cloud-config/reference/server/security.html)

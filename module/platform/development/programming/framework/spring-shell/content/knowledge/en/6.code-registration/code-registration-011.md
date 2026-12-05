@@ -1,43 +1,43 @@
-# Tránh đăng ký trùng tên từ nhiều nguồn cấu hình
+# Avoiding Duplicate Name Registration from Multiple Configuration Sources
 
-Một ứng dụng Spring Shell có thể khai báo command bằng annotation, tạo command bằng Java hoặc nhận command từ các module cấu hình khác nhau. Khi nhiều nguồn cùng tạo một command có cùng tên, registry không còn một định nghĩa rõ ràng cho tên lệnh đó. Người dùng có thể gọi nhầm hành vi, phần trợ giúp hiển thị thông tin không như mong đợi hoặc một command bị che khuất trong quá trình đăng ký.
+A Spring Shell application can declare commands using annotations, create commands in Java code, or receive commands from different configuration modules. When multiple sources create a command with the same name, the registry no longer has a single unambiguous definition for that command name. Users may invoke the wrong behavior, help listings may show unexpected details, or one command may shadow another during registration.
 
-Bài học thuộc chương **Đăng ký bằng mã** của Spring Shell. Nội dung tập trung vào cách nhận diện nguồn đăng ký, quản lý tên command và alias, kiểm soát cấu hình theo profile/module, cũng như kiểm tra registry để tránh xung đột.
+This lesson belongs to the **Programmatic Registration** chapter of Spring Shell. It focuses on identifying registration sources, managing command names and aliases, controlling configuration across profiles/modules, and inspecting the registry to prevent conflicts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các nguồn có thể cùng đăng ký một command.
-- Phân biệt tên command, alias và tên Spring bean.
-- Thiết kế quy tắc đặt tên để tránh xung đột giữa annotation, programmatic command và command tích hợp.
-- Kiểm tra trùng tên trước khi đưa command vào ứng dụng.
-- Hiểu khác biệt cơ bản giữa `CommandRegistry` của Spring Shell 4.x và `CommandCatalog` ở các phiên bản 3.x.
+- Identify the sources that may register the same command.
+- Distinguish command names, aliases, and Spring bean names.
+- Design naming conventions that avoid conflicts between annotations, programmatic commands, and built-in commands.
+- Check for duplicate names before shipping commands into the application.
+- Understand the basic differences between `CommandRegistry` in Spring Shell 4.x and `CommandCatalog` in 3.x versions.
 
-## Tên command là định danh trong shell
+## Command Names Are Shell Identifiers
 
-Spring Shell 4.x dùng `CommandRegistry` để quản lý các command mà ứng dụng biết đến. Mỗi command được nhận diện bằng tên. Registry cung cấp các thao tác tra cứu theo tên, tra cứu theo alias, liệt kê command và đăng ký hoặc hủy đăng ký command trong thời gian chạy.
+Spring Shell 4.x uses `CommandRegistry` to manage commands known to the application. Every command is identified by name. The registry provides lookup by name, lookup by alias, listing commands, and registering or unregistering commands at runtime.
 
-Tên command là một phần của giao diện CLI mà người dùng nhìn thấy và nhập vào terminal. Ví dụ `user list` là một tên command; `user` và `list` là các thành phần của đường dẫn lệnh. Tên bean Spring như `userCommands` hoặc `userListCommand` chỉ phục vụ container quản lý đối tượng. Hai command có bean name khác nhau vẫn có thể xung đột nếu chúng cùng khai báo tên CLI `user list`.
+A command name is part of the CLI surface that users see and type into the terminal. For example, `user list` is a command name; `user` and `list` are parts of the command path. Spring bean names like `userCommands` or `userListCommand` only serve the container's object management. Two commands with different bean names still collide if both declare the CLI name `user list`.
 
-Vì vậy, khi rà soát trùng lặp, cần kiểm tra tên command và alias thực tế, không chỉ kiểm tra tên method hoặc tên bean.
+Therefore, when auditing for duplicates, inspect actual command names and aliases—not just method names or bean names.
 
-## Những nguồn có thể tạo cùng một command
+## Sources That Can Create the Same Command
 
-Trong Spring Shell 4.x, có hai mô hình khai báo command chính:
+In Spring Shell 4.x, there are two primary command declaration models:
 
-| Nguồn | Cách khai báo | Cách Spring Shell thu nhận |
+| Source | How It Is Declared | How Spring Shell Collects It |
 | --- | --- | --- |
-| Annotation | Method trong Spring bean được đánh dấu `@Command`. | Cơ chế command scanning tạo command từ method đã khai báo. |
-| Programmatic | Bean kiểu `Command`, thường được tạo bằng `Command.builder()`. | `CommandRegistry` tự thu nhận các command bean trong application context. |
-| Command tích hợp | Các command do Spring Shell hoặc module mở rộng cung cấp. | Auto-configuration của module tương ứng đăng ký command vào ứng dụng. |
-| Đăng ký động | Mã ứng dụng gọi API đăng ký của registry trong thời gian chạy. | Command được thêm hoặc gỡ trực tiếp thông qua `CommandRegistry`. |
+| Annotation | Method on a Spring bean annotated with `@Command`. | Command scanning creates commands from declared methods. |
+| Programmatic | Bean of type `Command`, typically built with `Command.builder()`. | `CommandRegistry` automatically picks up command beans in the application context. |
+| Built-in commands | Commands provided by Spring Shell or extension modules. | The module's auto-configuration registers commands into the application. |
+| Dynamic registration | Application code calls the registry's registration API at runtime. | Commands are added or removed directly via `CommandRegistry`. |
 
-Các nguồn này có thể cùng tồn tại trong một application context. Ví dụ, một module định nghĩa `user list` bằng `@Command`, trong khi module khác tạo một bean `Command` cũng mang tên `user list`. Tên bean khác nhau không ngăn được xung đột tên command.
+These sources can coexist in the same application context. For example, one module defines `user list` using `@Command`, while another creates a `Command` bean also named `user list`. Having different bean names does not prevent a command name collision.
 
-Với Spring Shell 4.x, Spring Boot tự bật command scanning khi dùng auto-configuration. Ứng dụng Spring Framework thuần cần kích hoạt discovery bằng `@EnableCommand`. Hãy dùng đúng cơ chế theo kiểu ứng dụng; không thêm một cấu hình discovery thứ hai cho cùng các lớp command khi không có nhu cầu rõ ràng.
+With Spring Shell 4.x, Spring Boot automatically enables command scanning when using auto-configuration. Plain Spring Framework applications need to enable discovery with `@EnableCommand`. Use the proper mechanism for your application style; do not add a second discovery configuration for the same command classes unless there is an explicit need.
 
-### Ví dụ xung đột giữa annotation và programmatic command
+### Example Conflict Between Annotation and Programmatic Commands
 
-Giả sử module người dùng khai báo command bằng annotation:
+Suppose the user module declares a command with annotations:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -46,14 +46,14 @@ import org.springframework.shell.core.command.annotation.Command;
 @Component
 class UserCommands {
 
-    @Command(name = "user list", description = "Liệt kê người dùng")
+    @Command(name = "user list", description = "List users")
     public String listUsers() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 }
 ```
 
-Trong khi đó, một lớp cấu hình khác cũng tạo command cùng tên:
+Meanwhile, another configuration class creates a command with the same name:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -68,28 +68,28 @@ class LegacyUserCommandConfiguration {
         return Command.builder()
             .name("user list")
             .execute(ctx -> ctx.outputWriter().println(
-                "Danh sách người dùng từ handler cũ"));
+                "User list from legacy handler"));
     }
 }
 ```
 
-Hai định nghĩa có hai bean name khác nhau nhưng cùng command name `user list`. Ứng dụng đang có hai nơi sở hữu cùng một điểm vào CLI. Cần chọn một định nghĩa làm chủ sở hữu, sau đó xóa, đổi tên hoặc loại cấu hình còn lại khỏi application context.
+The two definitions have different bean names yet share the command name `user list`. The application now has two owners for the same CLI entry point. Choose one definition as the owner, then remove, rename, or exclude the other configuration from the application context.
 
-## Tên chính và alias đều phải duy nhất
+## Both Primary Names and Aliases Must Be Unique
 
-Một command có thể có nhiều alias để người dùng gọi nhanh hoặc duy trì tương thích với cú pháp cũ. Trong Spring Shell 4.x, annotation `@Command` có thuộc tính `alias`; command programmatic có thể khai báo alias qua builder.
+A command can have multiple aliases so users can invoke it quickly or preserve compatibility with legacy syntax. In Spring Shell 4.x, `@Command` has an `alias` attribute; programmatic commands can declare aliases via the builder.
 
 ```java
 @Command(
     name = "user list",
     alias = {"users", "user ls"},
-    description = "Liệt kê người dùng")
+    description = "List users")
 public String listUsers() {
-    return "Danh sách người dùng";
+    return "User list";
 }
 ```
 
-Command programmatic có thể khai báo cùng ý nghĩa:
+A programmatic command can declare the same intent:
 
 ```java
 @Bean
@@ -97,37 +97,37 @@ Command userListCommand() {
     return Command.builder()
         .name("user list")
         .aliases("users", "user ls")
-        .execute(ctx -> ctx.outputWriter().println("Danh sách người dùng"));
+        .execute(ctx -> ctx.outputWriter().println("User list"));
 }
 ```
 
-Khi kiểm tra xung đột, cần rà soát cả bốn trường hợp:
+When checking for conflicts, inspect all four cases:
 
-1. Tên chính của command này trùng tên chính của command khác.
-2. Tên chính của command này trùng alias của command khác.
-3. Alias của command này trùng tên chính của command khác.
-4. Alias của hai command khác nhau trùng nhau.
+1. A command's primary name collides with another command's primary name.
+2. A command's primary name collides with another command's alias.
+3. A command's alias collides with another command's primary name.
+4. Aliases of two different commands collide with each other.
 
-Ví dụ, nếu `user list` có alias `users`, command khác không nên dùng `users` làm tên chính. Tương tự, không nên để hai command khác nhau cùng khai báo alias `ls` nếu chúng nằm trong cùng phạm vi tra cứu.
+For instance, if `user list` has the alias `users`, no other command should use `users` as its primary name. Likewise, two different commands should not both declare the alias `ls` if they live in the same lookup scope.
 
-Alias là tên gọi thay thế của một command hiện có. Nếu mục đích là đổi tên command, có thể giữ tên cũ làm alias trong một giai đoạn chuyển tiếp. Không cần tạo thêm một command thứ hai chỉ để gọi lại cùng hành vi.
+An alias is an alternative name for an existing command. If the goal is to rename a command, you can keep the old name as an alias during a transition period. There is no need to create a second command just to forward to the same behavior.
 
-## Quy tắc đặt tên để giảm xung đột
+## Naming Conventions to Reduce Collisions
 
-Hãy thống nhất một quy tắc đặt tên theo miền chức năng và hành động. Với ứng dụng có nhiều module, dùng prefix giúp tên command thể hiện chủ sở hữu:
+Standardize a naming convention by functional domain and action. In multi-module applications, using prefixes makes ownership clear in command names:
 
-| Miền chức năng | Command đề xuất | Ý nghĩa |
+| Functional Domain | Suggested Commands | Meaning |
 | --- | --- | --- |
-| Người dùng | `user list`, `user create`, `user delete` | Các thao tác quản lý người dùng. |
-| Báo cáo | `report list`, `report export` | Các thao tác báo cáo. |
-| Cấu hình | `config show`, `config reload` | Các thao tác cấu hình ứng dụng. |
-| Tác vụ nền | `job list`, `job run`, `job status` | Các thao tác quản lý job. |
+| Users | `user list`, `user create`, `user delete` | User management operations. |
+| Reports | `report list`, `report export` | Reporting operations. |
+| Configuration | `config show`, `config reload` | Application configuration operations. |
+| Background jobs | `job list`, `job run`, `job status` | Job management operations. |
 
-Tên ngắn như `list`, `show`, `run` dễ bị nhiều module sử dụng cùng lúc. Đặt command theo cấu trúc `domain action` làm rõ phạm vi và giúp người dùng khám phá lệnh qua `help`.
+Short names like `list`, `show`, and `run` are easily claimed by multiple modules at once. Naming commands with a `domain action` structure clarifies scope and helps users discover commands via `help`.
 
-Nên thống nhất chữ thường và cách dùng khoảng trắng trong toàn dự án. Ví dụ dùng `user list` ở mọi nguồn thay vì trộn `User List`, `user-list` và `user  list`. Không dựa vào việc các nguồn đăng ký sẽ tự chuẩn hóa những cách viết khác nhau thành cùng một tên.
+Standardize lowercase casing and spacing across the project. For example, use `user list` across all sources rather than mixing `User List`, `user-list`, and `user  list`. Do not rely on registration sources automatically normalizing different spellings into one identical name.
 
-Spring Shell 4.x cho phép dùng `@CommandGroup` để đặt prefix chung cho một nhóm method. Ví dụ:
+Spring Shell 4.x allows `@CommandGroup` to assign a shared prefix to a group of methods. Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -136,35 +136,35 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 @CommandGroup(prefix = "user", name = "User Commands")
 class UserCommands {
 
-    @Command(name = "list", description = "Liệt kê người dùng")
+    @Command(name = "list", description = "List users")
     public String list() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 
-    @Command(name = "create", description = "Tạo người dùng")
+    @Command(name = "create", description = "Create user")
     public String create() {
-        return "Đã tạo người dùng";
+        return "User created";
     }
 }
 ```
 
-Các command trong nhóm có tên đầy đủ như `user list` và `user create`. Khi kiểm tra trùng tên, phải xét tên đầy đủ sau khi áp dụng prefix của nhóm, không chỉ xét tên method `list` hoặc `create`.
+Commands in the group receive full names such as `user list` and `user create`. When checking for duplicates, check the full name after applying the group prefix—not just the method names `list` or `create`.
 
-## Tránh đăng ký lặp qua component scanning và cấu hình
+## Avoiding Duplicate Registration via Component Scanning and Configuration
 
-Một nguyên nhân thường gặp là cùng một lớp command được đưa vào context qua nhiều cấu hình. Ví dụ, package đã nằm trong component scan nhưng một cấu hình khác lại import hoặc khai báo thêm một bean factory cho cùng lớp command.
+A common cause is bringing the same command class into the context through multiple configurations. For example, a package is already covered by component scanning while another configuration imports or declares an additional bean factory for the same command class.
 
-Hãy rà soát các điểm sau:
+Audit the following points:
 
-- Package chứa command có bị scan từ nhiều cấu hình độc lập không?
-- Một lớp có `@Command` có đồng thời được chuyển thành một command bean thủ công không?
-- Có nhiều `@Bean` tạo cùng một command name ở các module khác nhau không?
-- Một cấu hình được import nhiều lần qua các lớp `@Configuration` không?
-- Cấu hình theo profile hoặc property có thể cùng được bật trong môi trường triển khai không?
+- Is a package containing commands scanned by multiple independent configurations?
+- Is a `@Command` class also manually wrapped into a command bean?
+- Are multiple `@Bean` methods creating the same command name across different modules?
+- Is a configuration imported multiple times across `@Configuration` classes?
+- Can profile- or property-based configurations both be active in a deployment environment?
 
-### Cấu hình theo profile
+### Profile-Based Configuration
 
-Hai command cùng tên có thể được đặt trong hai cấu hình thay thế nếu ứng dụng bảo đảm chỉ một profile hoạt động trong một lần chạy:
+Two commands with the same name can live in alternative configurations if the application guarantees only one profile is active per run:
 
 ```java
 import org.springframework.context.annotation.Profile;
@@ -177,7 +177,7 @@ class LegacyUserCommands {
 
     @Command(name = "user list")
     public String list() {
-        return "Danh sách theo hệ thống cũ";
+        return "List from legacy system";
     }
 }
 
@@ -187,33 +187,33 @@ class ModernUserCommands {
 
     @Command(name = "user list")
     public String list() {
-        return "Danh sách theo hệ thống mới";
+        return "List from modern system";
     }
 }
 ```
 
-Thiết kế này chỉ an toàn khi hai profile loại trừ nhau trong mọi môi trường. Nếu môi trường vô tình bật cả `legacy-user-cli` và `modern-user-cli`, hai định nghĩa cùng được nạp. Hãy kiểm tra profile của integration test, môi trường staging và production, đồng thời kiểm tra cấu hình mặc định.
+This design is only safe when the two profiles are mutually exclusive in every environment. If an environment accidentally enables both `legacy-user-cli` and `modern-user-cli`, both definitions load together. Verify profiles for integration tests, staging, production, and default configuration.
 
-Nếu hai implementation là các lựa chọn thay thế của cùng một chức năng, nên dùng một bean điều phối hoặc một cấu hình có điều kiện rõ ràng để chọn implementation, trong khi command name chỉ được khai báo tại một nơi.
+If two implementations are alternatives for the same feature, consider using a single orchestrating bean or explicit conditional configuration to select the implementation while declaring the command name in only one place.
 
-## Không dựa vào thứ tự đăng ký để xử lý trùng tên
+## Do Not Rely on Registration Order to Resolve Name Collisions
 
-`CommandRegistry` của Spring Shell 4.x mô tả command là các đối tượng được nhận diện duy nhất bằng tên. API cung cấp các phương thức `getCommandByName`, `getCommandByAlias`, `getCommands`, `registerCommand` và `unregisterCommand`.
+Spring Shell 4.x's `CommandRegistry` describes commands as objects uniquely identified by name. The API provides `getCommandByName`, `getCommandByAlias`, `getCommands`, `registerCommand`, and `unregisterCommand`.
 
-Tài liệu API công khai không đưa ra một hợp đồng ổn định để ứng dụng dựa vào khi hai nguồn đăng ký cùng một tên, chẳng hạn luôn lấy command đầu tiên hoặc luôn ghi đè bằng command cuối cùng. Vì vậy, không thiết kế ứng dụng theo giả định thứ tự khởi tạo bean quyết định implementation nào thắng. Hãy phát hiện và xử lý xung đột trong cấu hình trước khi phát hành.
+The public API documentation does not promise a stable contract applications can rely on when two sources register the same name—such as always picking the first command or always overwriting with the last one. Therefore, do not design applications assuming bean initialization order picks the winning implementation. Detect and fix configuration conflicts before release.
 
-Đặc biệt, không dùng các cách sau làm chiến lược quản lý command:
+In particular, never use these practices as a command management strategy:
 
-- Đổi thứ tự khai báo `@Bean` với hy vọng command mong muốn được đăng ký sau cùng.
-- Dựa vào thứ tự component scan giữa các package.
-- Dựa vào thứ tự import các lớp `@Configuration`.
-- Tạo hai command cùng tên rồi kiểm tra bằng tay command nào đang chạy ở môi trường production.
+- Reordering `@Bean` declarations hoping the desired command gets registered last.
+- Relying on package component-scan ordering.
+- Relying on `@Configuration` import ordering.
+- Defining two commands with the same name and manually checking which one happens to run in production.
 
-Nếu muốn thay thế command tích hợp hoặc command cũ, hãy dùng cơ chế cấu hình chính thức của phiên bản đang chạy để loại bỏ định nghĩa cũ, hoặc chọn tên command mới. Một lần thay thế cần có kiểm thử xác nhận command cuối cùng trong registry trỏ đến implementation dự kiến.
+If you want to override a built-in or legacy command, use the official configuration mechanism of your Spring Shell version to remove the old definition, or pick a new command name. Any replacement should have a test verifying that the final command in the registry points to the intended implementation.
 
-## Kiểm tra danh sách command trong Spring Shell 4.x
+## Inspecting the Command List in Spring Shell 4.x
 
-Sau khi application context được tạo, có thể lấy `CommandRegistry` và xem danh sách command đã được nạp:
+Once the application context is created, you can retrieve `CommandRegistry` and inspect the loaded commands:
 
 ```java
 import org.springframework.shell.core.command.Command;
@@ -229,20 +229,20 @@ void printRegisteredCommands(CommandRegistry registry) {
 }
 ```
 
-Có thể tra cứu một tên cụ thể:
+You can look up a specific name:
 
 ```java
 Command command = registry.getCommandByName("user list");
 Command aliasTarget = registry.getCommandByAlias("users");
 ```
 
-Nếu kết quả là `null`, tên tương ứng không có trong registry tại thời điểm kiểm tra. Nếu có kết quả, hãy xem `getName()`, `getAliases()` và mô tả của command để xác nhận implementation được nạp đúng.
+If the result is `null`, that name is not in the registry at check time. If a result is returned, inspect `getName()`, `getAliases()`, and the command's description to confirm the expected implementation was loaded.
 
-Việc kiểm tra registry cho biết trạng thái cuối cùng mà shell đang sử dụng. Để phát hiện đầy đủ các định nghĩa trùng trước khi registry xử lý chúng, cần kiểm tra tập khai báo từ tất cả nguồn cấu hình trong bước kiểm thử hoặc bước xác thực cấu hình.
+Inspecting the registry reveals the final state the shell uses. To catch all duplicate definitions before the registry processes them, inspect the set of declarations from all configuration sources in a test or configuration validation step.
 
-### Ví dụ kiểm tra tên và alias từ tập command đầu vào
+### Example Validating Names and Aliases Across Input Commands
 
-Có thể dùng một hàm kiểm tra độc lập trước khi đưa các command vào registry. Hàm nhận toàn bộ command được thu thập từ các nguồn cấu hình và báo lỗi khi một chuỗi gọi lệnh được nhiều command khác nhau sở hữu:
+You can use a standalone check function before commands enter the registry. It accepts all commands collected from configuration sources and fails if any invocation string is owned by multiple distinct commands:
 
 ```java
 import java.util.Collection;
@@ -282,21 +282,21 @@ final class CommandNameValidator {
 }
 ```
 
-Hàm này kiểm tra cả tên chính lẫn alias. Để có giá trị, collection đầu vào phải chứa command từ mọi nguồn cần kiểm soát, bao gồm command annotation, command programmatic và command mở rộng do ứng dụng bổ sung. Không chỉ truyền một phần command của một module rồi xem kết quả đó là kiểm tra toàn hệ thống.
+This function checks both primary names and aliases. To be meaningful, the input collection must include commands from every controlled source—annotation commands, programmatic commands, and extension commands added by the application. Do not pass only a subset from one module and treat that as a system-wide check.
 
-Có thể gọi validator trong một integration test với tập command đã được lắp ghép cho profile cần kiểm tra. Nếu ứng dụng có nhiều profile hoặc tổ hợp feature flag, hãy chạy kiểm tra cho từng tổ hợp được hỗ trợ.
+You can call this validator in an integration test against the commands assembled for the target profile. If the application supports multiple profiles or feature flag combinations, run the check for every supported combination.
 
-## Kiểm thử để ngăn xung đột quay lại
+## Testing to Prevent Regressions
 
-Một kiểm thử tốt nên xác nhận cả tên và hành vi của command. Có thể tổ chức thành các lớp sau:
+A good test should verify both command names and behavior. You can structure checks in layers:
 
-1. **Kiểm tra danh mục:** tập tên chính và alias không có phần tử trùng giữa các command khác nhau.
-2. **Kiểm tra application context:** khởi tạo context với đúng profile và property của môi trường, sau đó xác nhận các command cần thiết đã được đăng ký.
-3. **Kiểm tra registry:** dùng `getCommands()` để xem danh sách command thực tế; dùng `getCommandByName()` và `getCommandByAlias()` để kiểm tra các tên quan trọng.
-4. **Kiểm tra thực thi:** gọi command có nguy cơ xung đột và xác nhận đúng handler được thực thi.
-5. **Kiểm tra tổ hợp cấu hình:** khởi tạo context cho các profile/feature flag có thể xuất hiện trong triển khai.
+1. **Catalog check:** the set of primary names and aliases contains no duplicates across different commands.
+2. **Application context check:** boot the context with environment-accurate profiles and properties, then verify required commands are registered.
+3. **Registry check:** use `getCommands()` to inspect the actual command list; use `getCommandByName()` and `getCommandByAlias()` to verify critical names.
+4. **Execution check:** invoke commands prone to collision and assert the right handler executes.
+5. **Configuration matrix check:** boot contexts for profiles/feature flags that can appear in deployment.
 
-Trong integration test đã khởi tạo application context, có thể inject toàn bộ `Command` bean để kiểm tra danh mục tên và alias:
+In an integration test that boots the application context, you can inject all `Command` beans to validate the name and alias catalog:
 
 ```java
 import java.util.List;
@@ -317,7 +317,7 @@ class UserCommandTests {
 }
 ```
 
-Danh sách `Command` cần bao gồm command được tạo từ method `@Command`, command bean programmatic và command mở rộng do ứng dụng cung cấp. Sau khi kiểm tra danh mục, có thể dùng `ShellTestClient` để xác nhận tên lệnh thực thi đúng handler:
+The `Command` list should include commands generated from `@Command` methods, programmatic command beans, and extension commands supplied by the application. After validating the catalog, you can use `ShellTestClient` to verify that invoking the command runs the intended handler:
 
 ```java
 import org.springframework.shell.test.ShellAssertions;
@@ -325,44 +325,44 @@ import org.springframework.shell.test.ShellScreen;
 import org.springframework.shell.test.ShellTestClient;
 
 ShellScreen screen = client.sendCommand("user list");
-ShellAssertions.assertThat(screen).containsText("Danh sách người dùng");
+ShellAssertions.assertThat(screen).containsText("User list");
 ```
 
-Kiểm tra danh mục phát hiện xung đột tên và alias; kiểm tra qua shell xác nhận đường đi từ tên command đến output.
+Catalog checks catch name and alias conflicts; shell tests confirm the end-to-end path from command name to output.
 
-## Lưu ý khi làm việc với Spring Shell 3.x
+## Notes When Working with Spring Shell 3.x
 
-Ở Spring Shell 3.x, API programmatic chủ yếu dùng `CommandRegistration` và `CommandCatalog`. Ứng dụng có thể khai báo `CommandRegistration` dưới dạng bean, đăng ký trực tiếp qua `CommandCatalog`, hoặc mở rộng catalog bằng `CommandCatalogCustomizer` và `CommandResolver`. Dòng 3.x cũng dùng `@EnableCommand` hoặc `@CommandScan` để bật command discovery, kể cả khi dùng Spring Boot.
+In Spring Shell 3.x, the programmatic API primarily uses `CommandRegistration` and `CommandCatalog`. Applications can declare `CommandRegistration` as beans, register directly via `CommandCatalog`, or extend the catalog with `CommandCatalogCustomizer` and `CommandResolver`. The 3.x line also uses `@EnableCommand` or `@CommandScan` to enable command discovery, even with Spring Boot.
 
-`CommandCatalog` cung cấp `register(...)`, `unregister(...)` và `getRegistrations()`. Các registration được ánh xạ theo command name. Vì vậy, nguyên tắc quản lý tên vẫn giống nhau: tập hợp tất cả nguồn registration và kiểm tra trùng tên trước khi đưa vào catalog.
+`CommandCatalog` provides `register(...)`, `unregister(...)`, and `getRegistrations()`. Registrations are mapped by command name. Thus, the same naming principles apply: gather all registration sources and check for duplicates before inserting into the catalog.
 
-Spring Shell 4.x đã thay đổi mô hình programmatic sang `Command` và `CommandRegistry`. Không trộn ví dụ `CommandRegistration`/`CommandCatalog` của 3.x với API `Command`/`CommandRegistry` của 4.x trong cùng một đoạn cấu hình nếu chưa có lớp chuyển đổi được thiết kế rõ ràng.
+Spring Shell 4.x changed the programmatic model to `Command` and `CommandRegistry`. Do not mix 3.x `CommandRegistration`/`CommandCatalog` examples with 4.x `Command`/`CommandRegistry` APIs in the same configuration without a well-designed adapter layer.
 
-## Các command tích hợp cũng thuộc phạm vi kiểm tra
+## Built-In Commands Are Also in Scope
 
-Spring Shell có các command tích hợp như `help`, `clear`, `script` và `version`; khi dùng JLine còn có thể có command `history`. Module mở rộng cũng có thể cung cấp command riêng. Khi đặt tên command ứng dụng, hãy kiểm tra các command đã được nạp bởi dependency để tránh chiếm dụng cùng tên.
+Spring Shell ships built-in commands such as `help`, `clear`, `script`, and `version`; when using JLine, `history` may also be present. Extension modules can introduce their own commands too. When naming application commands, check which commands are already loaded by dependencies so you do not shadow them.
 
-Nếu cần thay đổi hành vi của command tích hợp, trước hết kiểm tra cơ chế bật/tắt hoặc thay thế mà phiên bản Spring Shell đang sử dụng hỗ trợ. Việc thêm một command cùng tên mà không xử lý command cũ có thể tạo ra cấu hình khó dự đoán. Nếu không có nhu cầu tương thích đặc biệt, hãy chọn tên theo miền nghiệp vụ của ứng dụng.
+If you need to alter a built-in command's behavior, first check the toggle or replacement mechanism supported by your Spring Shell version. Adding a command with the same name without handling the existing one can yield unpredictable configuration. Unless compatibility specifically requires otherwise, choose names aligned with your application's business domain.
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Mỗi command có một tên chính duy nhất trong toàn bộ ứng dụng.
-- [ ] Không alias nào trùng tên chính hoặc alias của command khác.
-- [ ] Tên command đã tính đến prefix từ `@CommandGroup` hoặc cấu hình nhóm.
-- [ ] Không có cùng một chức năng được đăng ký đồng thời qua `@Command` và `Command` bean.
-- [ ] Các module được import và component scan không tạo hai nguồn đăng ký cùng tên.
-- [ ] Profile và feature flag không kích hoạt các implementation trùng tên cùng lúc.
-- [ ] Các tên không xung đột với command tích hợp hoặc command từ dependency mở rộng.
-- [ ] Integration test kiểm tra registry và thực thi đúng handler cho các command quan trọng.
-- [ ] Không dựa vào thứ tự khởi tạo hoặc thứ tự đăng ký để giải quyết xung đột.
+- [ ] Every command has a unique primary name across the entire application.
+- [ ] No alias collides with another command's primary name or alias.
+- [ ] Command names account for prefixes from `@CommandGroup` or group configuration.
+- [ ] The same feature is not registered simultaneously via `@Command` and a `Command` bean.
+- [ ] Imported modules and component scans do not create two sources registering the same name.
+- [ ] Profiles and feature flags cannot activate same-named implementations simultaneously.
+- [ ] Names do not collide with built-in commands or commands from extension dependencies.
+- [ ] Integration tests verify the registry and confirm the right handler executes for critical commands.
+- [ ] Conflict resolution never depends on initialization or registration order.
 
-Quản lý tên command tập trung giúp giao diện CLI ổn định khi ứng dụng phát triển thành nhiều module. Mỗi tên gọi có một chủ sở hữu rõ ràng, alias được kiểm soát cùng tên chính và các nguồn cấu hình được kiểm tra trước khi triển khai.
+Centralized command name management keeps the CLI surface stable as an application grows into multiple modules. Each name has a clear owner, aliases are governed alongside primary names, and configuration sources are verified before deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): hai mô hình annotation và programmatic, cùng vai trò của `CommandRegistry`.
-- [Spring Shell 4.x API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html): tra cứu command, alias, liệt kê và đăng ký/hủy đăng ký command.
-- [Spring Shell 4.x API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): tên, alias và builder của command.
-- [Spring Shell 4.x API — `@Command`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): khai báo tên, alias và nhóm cho command method.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi mô hình programmatic registration giữa Spring Shell 3.x và 4.x.
-- [Spring Shell 3.3.4 — Command Catalog](https://docs.spring.io/spring-shell/reference/3.3/appendices/techintro/commandcatalog.html): `CommandCatalog`, `CommandCatalogCustomizer` và `CommandResolver` trong dòng 3.x.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): annotation and programmatic models, and the role of `CommandRegistry`.
+- [Spring Shell 4.x API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html): looking up commands, aliases, listing, and registering/unregistering commands.
+- [Spring Shell 4.x API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): command name, aliases, and builder.
+- [Spring Shell 4.x API — `@Command`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): declaring name, aliases, and group on command methods.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): programmatic registration model changes between Spring Shell 3.x and 4.x.
+- [Spring Shell 3.3.4 — Command Catalog](https://docs.spring.io/spring-shell/reference/3.3/appendices/techintro/commandcatalog.html): `CommandCatalog`, `CommandCatalogCustomizer`, and `CommandResolver` in the 3.x line.

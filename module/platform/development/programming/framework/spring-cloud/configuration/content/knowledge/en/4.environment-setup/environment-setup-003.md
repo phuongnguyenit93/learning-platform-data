@@ -1,43 +1,43 @@
-# Thêm đúng starter cho Config Server, Config Client và Actuator
+# Adding the Right Starters for Config Server, Config Client, and Actuator
 
-Một hệ thống Spring Cloud Config thường có ít nhất hai loại ứng dụng: ứng dụng cung cấp cấu hình tập trung và các ứng dụng lấy cấu hình đó để chạy. Spring Cloud cung cấp dependency riêng cho từng vai trò. Spring Boot Actuator bổ sung các endpoint phục vụ kiểm tra sức khỏe và vận hành. Chọn đúng dependency giúp mỗi ứng dụng có đúng chức năng cần thiết, giảm phụ thuộc thừa và tránh nhầm lẫn giữa các starter.
+A Spring Cloud Config system typically has at least two types of applications: an application that serves centralized configuration and applications that consume that configuration to run. Spring Cloud provides a dedicated dependency for each role. Spring Boot Actuator adds endpoints for health checks and operations. Choosing the right dependencies ensures each application has exactly the capabilities it needs, reduces unnecessary dependencies, and avoids confusion between starters.
 
-Trong bài này, ta thiết lập ba dependency chính:
+In this lesson, we configure three main dependencies:
 
-- `spring-cloud-config-server` cho ứng dụng Config Server.
-- `spring-cloud-starter-config` cho ứng dụng Config Client.
-- `spring-boot-starter-actuator` cho ứng dụng cần endpoint quản trị và giám sát.
+- `spring-cloud-config-server` for the Config Server application.
+- `spring-cloud-starter-config` for the Config Client application.
+- `spring-boot-starter-actuator` for an application that needs management and monitoring endpoints.
 
-Actuator là dependency độc lập, có thể được thêm vào server, client hoặc cả hai tùy nhu cầu vận hành. Nó không thay thế Config Server hay Config Client.
+Actuator is an independent dependency that can be added to the server, the client, or both depending on operational needs. It does not replace Config Server or Config Client.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt dependency của Config Server, Config Client và Actuator.
-- Quản lý phiên bản Spring Cloud bằng BOM tương thích với Spring Boot.
-- Khai báo dependency trong Maven hoặc Gradle.
-- Tạo cấu hình tối thiểu để Config Server đọc kho Git và Config Client kết nối server.
-- Bật có chọn lọc các endpoint Actuator và hiểu rủi ro khi công khai endpoint quản trị.
-- Kiểm tra dependency tree để phát hiện thiếu hoặc trùng phiên bản thư viện.
+- Distinguish between the dependencies for Config Server, Config Client, and Actuator.
+- Manage Spring Cloud versions using a BOM compatible with Spring Boot.
+- Declare dependencies in Maven or Gradle.
+- Create minimal configuration so Config Server reads a Git repository and Config Client connects to the server.
+- Selectively enable Actuator endpoints and understand the risks of exposing management endpoints.
+- Inspect the dependency tree to detect missing or conflicting library versions.
 
-## Chọn đúng dependency theo vai trò
+## Choosing the Right Dependency by Role
 
-| Ứng dụng | Dependency | Chức năng |
+| Application | Dependency | Purpose |
 |---|---|---|
-| Config Server | `org.springframework.cloud:spring-cloud-config-server` | Bật API phân phối cấu hình và các backend như Git |
-| Config Client | `org.springframework.cloud:spring-cloud-starter-config` | Tích hợp client để lấy cấu hình từ Config Server |
-| Server hoặc Client cần giám sát/quản trị | `org.springframework.boot:spring-boot-starter-actuator` | Cung cấp các endpoint như health, info và những endpoint quản trị được bật |
+| Config Server | `org.springframework.cloud:spring-cloud-config-server` | Enables the configuration distribution API and backends such as Git |
+| Config Client | `org.springframework.cloud:spring-cloud-starter-config` | Client integration to fetch configuration from Config Server |
+| Server or Client needing monitoring/management | `org.springframework.boot:spring-boot-starter-actuator` | Provides endpoints such as health, info, and enabled management endpoints |
 
-Hai dependency Config có vai trò khác nhau. Server dùng artifact `spring-cloud-config-server`; client dùng starter `spring-cloud-starter-config`. Không thêm cả hai vào mọi ứng dụng theo thói quen. Chỉ ứng dụng có trách nhiệm phục vụ cấu hình mới cần dependency server; mỗi ứng dụng muốn lấy cấu hình từ xa mới cần dependency client.
+The two Config dependencies serve different roles. The server uses the `spring-cloud-config-server` artifact; the client uses the `spring-cloud-starter-config` starter. Do not add both to every application out of habit. Only the application responsible for serving configuration needs the server dependency; each application that needs to fetch remote configuration needs the client dependency.
 
-`spring-boot-starter-actuator` thuộc Spring Boot, không phải starter Config của Spring Cloud. Có thể thêm nó vào Config Server để kiểm tra sức khỏe dịch vụ trung tâm, và vào Config Client để quan sát hoặc kích hoạt những thao tác vận hành được hỗ trợ. Nếu ứng dụng không cần endpoint Actuator thì không bắt buộc phải thêm dependency này.
+`spring-boot-starter-actuator` belongs to Spring Boot, not to Spring Cloud Config starters. It can be added to Config Server to check the health of the central service, and to Config Client to observe or trigger supported operational actions. If an application does not need Actuator endpoints, adding this dependency is not required.
 
-## Quản lý phiên bản bằng Spring Cloud BOM
+## Managing Versions with the Spring Cloud BOM
 
-Các thư viện Spring Cloud được phát hành theo release train. Phiên bản release train phải tương thích với phiên bản Spring Boot đang dùng. Hãy tra bảng tương thích chính thức của Spring Cloud trước khi chọn giá trị cho `spring-cloud.version`; không tự chọn một phiên bản mới nhất riêng lẻ cho Config Server hoặc Config Client.
+Spring Cloud libraries are released in release trains. The release train version must be compatible with the Spring Boot version in use. Consult the official Spring Cloud compatibility table before choosing a value for `spring-cloud.version`; do not pick an arbitrary latest version separately for Config Server or Config Client.
 
-Với Maven, có thể import BOM ở `dependencyManagement` của project cha hoặc từng project độc lập:
+With Maven, you can import the BOM in the `dependencyManagement` section of the parent project or each standalone project:
 
 ```xml
 <properties>
@@ -57,11 +57,11 @@ Với Maven, có thể import BOM ở `dependencyManagement` của project cha h
 </dependencyManagement>
 ```
 
-`YOUR_COMPATIBLE_SPRING_CLOUD_TRAIN` là chỗ giữ chỗ: thay bằng phiên bản release train đã xác nhận tương thích với Spring Boot của dự án. Nếu project cha đã import BOM thì các module con dùng chung dependency management và không cần import lặp lại.
+`YOUR_COMPATIBLE_SPRING_CLOUD_TRAIN` is a placeholder: replace it with a release train version confirmed compatible with your project's Spring Boot version. If the parent project already imports the BOM, child modules share that dependency management and do not need to import it repeatedly.
 
-### Dependency cho Config Server
+### Dependencies for Config Server
 
-Trong module triển khai Config Server, khai báo:
+In the module implementing Config Server, declare:
 
 ```xml
 <dependencies>
@@ -77,11 +77,11 @@ Trong module triển khai Config Server, khai báo:
 </dependencies>
 ```
 
-Nếu server chỉ cần cung cấp cấu hình và chưa dùng endpoint Actuator, có thể bỏ dependency Actuator. Khi vận hành thực tế, health check của server thường hữu ích cho load balancer và hệ thống giám sát.
+If the server only needs to serve configuration and does not use Actuator endpoints yet, you can omit the Actuator dependency. In real operations, a server health check is usually useful for load balancers and monitoring systems.
 
-### Dependency cho Config Client
+### Dependencies for Config Client
 
-Trong mỗi module ứng dụng cần lấy cấu hình từ xa, khai báo:
+In each application module that needs to fetch remote configuration, declare:
 
 ```xml
 <dependencies>
@@ -97,11 +97,11 @@ Trong mỗi module ứng dụng cần lấy cấu hình từ xa, khai báo:
 </dependencies>
 ```
 
-Nếu client không cần endpoint Actuator thì có thể bỏ dependency thứ hai. Client vẫn có thể lấy cấu hình khi khởi động bằng Config Data API mà không cần Actuator.
+If the client does not need Actuator endpoints, you can omit the second dependency. The client can still fetch configuration at startup via the Config Data API without Actuator.
 
-## Khai báo dependency bằng Gradle
+## Declaring Dependencies with Gradle
 
-Với Gradle, import Spring Cloud BOM dưới dạng platform để các dependency Spring Cloud nhận phiên bản đồng bộ. Ví dụ dưới đây dùng Groovy DSL cho module Config Server:
+With Gradle, import the Spring Cloud BOM as a platform so Spring Cloud dependencies receive synchronized versions. The example below uses Groovy DSL for the Config Server module:
 
 ```groovy
 ext {
@@ -115,7 +115,7 @@ dependencies {
 }
 ```
 
-Trong module Config Client, giữ BOM và thay dependency Config Server bằng starter client:
+In the Config Client module, keep the BOM and replace the Config Server dependency with the client starter:
 
 ```groovy
 dependencies {
@@ -125,11 +125,11 @@ dependencies {
 }
 ```
 
-Thay giá trị giữ chỗ bằng release train phù hợp. Nếu dự án đã quản lý BOM ở plugin hoặc cấu hình dependency management cấp cao hơn, hãy tuân theo cách quản lý phiên bản hiện có thay vì khai báo platform nhiều lần ở từng module.
+Replace the placeholder value with the appropriate release train. If the project already manages the BOM in a plugin or higher-level dependency management configuration, follow the existing version management approach instead of declaring the platform multiple times per module.
 
-## Thiết lập ứng dụng Config Server
+## Setting Up the Config Server Application
 
-Sau khi thêm dependency server, đánh dấu lớp ứng dụng bằng `@EnableConfigServer`:
+After adding the server dependency, annotate the application class with `@EnableConfigServer`:
 
 ```java
 @SpringBootApplication
@@ -141,7 +141,7 @@ public class ConfigServerApplication {
 }
 ```
 
-Ví dụ cấu hình server dùng Git làm backend:
+Example server configuration using Git as the backend:
 
 ```yaml
 # config-server/src/main/resources/application.yml
@@ -158,13 +158,13 @@ spring:
           uri: https://git.example.com/platform/config-repo.git
 ```
 
-Config Server sẽ đọc repository được chỉ định và cung cấp cấu hình theo application, profile và label. Nếu repository riêng tư, cần cấu hình thông tin xác thực bằng secret hoặc cơ chế an toàn của môi trường triển khai. Không commit username, password, token hoặc private key vào file cấu hình công khai.
+Config Server will read the specified repository and serve configuration by application, profile, and label. If the repository is private, configure credentials using secrets or your deployment environment's secure mechanism. Do not commit usernames, passwords, tokens, or private keys to public configuration files.
 
-Dependency server chỉ cung cấp chức năng Config Server; annotation `@EnableConfigServer` bật server trong ứng dụng. Thiếu annotation thì việc thêm dependency không tự biến một ứng dụng Spring Boot thành Config Server.
+The server dependency provides Config Server capabilities; the `@EnableConfigServer` annotation activates the server in the application. Without the annotation, adding the dependency does not automatically turn a Spring Boot application into a Config Server.
 
-## Thiết lập ứng dụng Config Client
+## Setting Up the Config Client Application
 
-Sau khi thêm `spring-cloud-starter-config`, khai báo tên ứng dụng và địa chỉ Config Server trong cấu hình client. Với Spring Boot sử dụng Config Data API, dùng `spring.config.import`:
+After adding `spring-cloud-starter-config`, declare the application name and Config Server address in the client configuration. For Spring Boot using the Config Data API, use `spring.config.import`:
 
 ```yaml
 # order-service/src/main/resources/application.yml
@@ -175,17 +175,17 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-Tên `order-service` được dùng để Config Server chọn cấu hình tương ứng. Profile đang hoạt động và label có thể tiếp tục xác định biến thể môi trường và phiên bản cấu hình.
+The name `order-service` is used by Config Server to select the corresponding configuration. The active profile and label can further determine the environment variant and configuration version.
 
-Tiền tố `optional:` cho phép client tiếp tục khởi động nếu Config Server không truy cập được trong lúc nạp cấu hình. Cách này phù hợp khi cấu hình từ xa là tùy chọn hoặc ứng dụng có giá trị mặc định an toàn. Nếu ứng dụng bắt buộc phải có cấu hình trung tâm để hoạt động đúng, bỏ `optional:` để lỗi kết nối được thể hiện ngay khi khởi động.
+The `optional:` prefix allows the client to continue starting up if Config Server is unreachable when loading configuration. This is suitable when remote configuration is optional or the application has safe defaults. If the application strictly requires central configuration to function properly, omit `optional:` so connection failures surface immediately at startup.
 
-Trong các hệ thống cũ sử dụng bootstrap context, cách khai báo có thể khác và có thể cần `spring-cloud-starter-bootstrap`. Không thêm dependency bootstrap chỉ vì đang dùng Config Client theo Config Data API; hãy theo đúng cơ chế khởi tạo mà phiên bản Spring Boot/Spring Cloud của dự án hỗ trợ.
+In legacy systems using the bootstrap context, the declaration may differ and may require `spring-cloud-starter-bootstrap`. Do not add the bootstrap dependency simply because you are using Config Client with the Config Data API; follow the initialization mechanism supported by your project's Spring Boot/Spring Cloud versions.
 
-## Thêm Actuator và bật endpoint cần thiết
+## Adding Actuator and Enabling Required Endpoints
 
-Actuator cung cấp endpoint vận hành. Ví dụ, `health` giúp hệ thống giám sát kiểm tra trạng thái ứng dụng; `info` có thể hiển thị thông tin build hoặc phiên bản nếu ứng dụng đã cấu hình dữ liệu tương ứng. Khi dùng Spring Cloud Config Client, endpoint `refresh` có thể được sử dụng để yêu cầu client làm mới cấu hình trong các mô hình hỗ trợ refresh.
+Actuator provides operational endpoints. For example, `health` helps monitoring systems check application status; `info` can display build or version information if the application has configured the corresponding data. When using Spring Cloud Config Client, the `refresh` endpoint can be used to ask the client to refresh configuration in models that support refresh.
 
-Ví dụ cấu hình cơ bản:
+Example basic configuration:
 
 ```yaml
 management:
@@ -198,7 +198,7 @@ management:
       show-details: when_authorized
 ```
 
-Spring Boot chỉ công khai một tập endpoint giới hạn qua HTTP theo mặc định; hãy chủ động liệt kê endpoint thực sự cần dùng. Nếu quy trình vận hành cần gọi refresh qua HTTP, có thể thêm `refresh` vào danh sách exposure:
+Spring Boot exposes only a limited set of endpoints over HTTP by default; explicitly list the endpoints you actually need. If your operational workflow requires triggering refresh over HTTP, you can add `refresh` to the exposure list:
 
 ```yaml
 management:
@@ -208,52 +208,52 @@ management:
         include: health,info,refresh
 ```
 
-Endpoint refresh có thể làm thay đổi cấu hình đang được ứng dụng sử dụng. Bảo vệ endpoint bằng xác thực và phân quyền, giới hạn truy cập qua mạng nội bộ hoặc management port riêng, đồng thời chỉ cho phép người hoặc hệ thống vận hành được ủy quyền gọi. Không công khai rộng rãi các endpoint nhạy cảm như `env`, `configprops`, `heapdump`, `threaddump` hoặc `beans`; chúng có thể tiết lộ thông tin nội bộ hay dữ liệu cấu hình.
+The refresh endpoint can change the configuration currently used by the application. Protect the endpoint with authentication and authorization, restrict access via internal networks or a dedicated management port, and allow only authorized operators or operational systems to invoke it. Do not broadly expose sensitive endpoints such as `env`, `configprops`, `heapdump`, `threaddump`, or `beans`; they can leak internal details or configuration data.
 
-Nếu dùng Spring Cloud Bus để thông báo refresh cho nhiều instance, cần bổ sung dependency Bus tương ứng với broker (chẳng hạn AMQP hoặc Kafka) và cấu hình broker. Đó là phần mở rộng riêng; `spring-boot-starter-actuator` không tự cung cấp broker hay cơ chế broadcast.
+If using Spring Cloud Bus to broadcast refresh notifications across multiple instances, you must add the Bus dependency corresponding to your broker (such as AMQP or Kafka) and configure the broker. That is a separate extension; `spring-boot-starter-actuator` does not provide a broker or broadcast mechanism on its own.
 
-## Xác minh dependency và cấu hình
+## Verifying Dependencies and Configuration
 
-Sau khi chỉnh sửa build file, kiểm tra dependency tree để chắc chắn module đã nhận đúng artifact và không có phiên bản xung đột.
+After editing the build file, inspect the dependency tree to make sure the module received the right artifacts and has no conflicting versions.
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.cloud,org.springframework.boot:spring-boot-starter-actuator
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Các điểm cần kiểm tra:
+Checkpoints:
 
-- Module Config Server có `spring-cloud-config-server` và lớp ứng dụng có `@EnableConfigServer`.
-- Module Config Client có `spring-cloud-starter-config` và `spring.config.import` trỏ đến đúng địa chỉ server.
-- Chỉ những module cần endpoint vận hành mới thêm `spring-boot-starter-actuator`.
-- Spring Cloud BOM tương thích với Spring Boot; không khai báo version riêng lẻ gây lệch release train.
-- Config Server đọc được repository cấu hình và Config Client nhận được cấu hình theo tên ứng dụng/profile dự kiến.
-- Các endpoint Actuator cần thiết hoạt động và được bảo vệ theo chính sách truy cập.
+- The Config Server module has `spring-cloud-config-server` and the application class has `@EnableConfigServer`.
+- The Config Client module has `spring-cloud-starter-config` and `spring.config.import` pointing to the correct server address.
+- Only modules that require operational endpoints add `spring-boot-starter-actuator`.
+- The Spring Cloud BOM is compatible with Spring Boot; no individual versions are declared that cause release train drift.
+- Config Server reads the configuration repository and Config Client receives configuration for the expected application name/profile.
+- Required Actuator endpoints work and are protected according to access policy.
 
-Khi kiểm tra bằng HTTP, có thể gọi endpoint cấu hình của server, ví dụ `GET http://localhost:8888/order-service/default`. Nếu Actuator được cài và endpoint health được expose, kiểm tra `GET http://localhost:8888/actuator/health` trên server hoặc đường dẫn tương ứng trên client. Đường dẫn và quyền truy cập có thể thay đổi theo `management.server.port`, `management.endpoints.web.base-path` và cấu hình bảo mật của ứng dụng.
+When testing via HTTP, you can call the server's configuration endpoint, for example `GET http://localhost:8888/order-service/default`. If Actuator is installed and the health endpoint is exposed, check `GET http://localhost:8888/actuator/health` on the server or the corresponding path on the client. Paths and access permissions may vary based on `management.server.port`, `management.endpoints.web.base-path`, and the application's security configuration.
 
-## Những lỗi cấu hình dependency thường gặp
+## Common Dependency Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách khắc phục |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không nhận diện `@EnableConfigServer` | Thiếu `spring-cloud-config-server` hoặc BOM không đúng | Thêm dependency server và kiểm tra dependency tree |
-| Client không tải được cấu hình | Thiếu `spring-cloud-starter-config`, sai URL hoặc thiếu `spring.config.import` | Kiểm tra dependency, địa chỉ Config Server và tên ứng dụng |
-| Ứng dụng báo lỗi không tìm thấy Config Server khi khởi động | Dùng import bắt buộc nhưng server chưa sẵn sàng hoặc địa chỉ sai | Kiểm tra mạng, readiness và chính sách `optional` |
-| Không có `/actuator/health` qua HTTP | Thiếu Actuator hoặc endpoint chưa được expose/đổi base path | Thêm starter nếu cần và kiểm tra cấu hình management |
-| Không gọi được `/actuator/refresh` | Thiếu hỗ trợ refresh, endpoint chưa expose hoặc bị bảo mật chặn | Kiểm tra dependency Spring Cloud, Actuator, exposure và quyền truy cập |
-| Lỗi tương thích thư viện hoặc `NoSuchMethodError` | Spring Boot và Spring Cloud release train không tương thích hoặc dependency bị override | Dùng ma trận tương thích và bỏ override phiên bản không cần thiết |
+| `@EnableConfigServer` is not recognized | Missing `spring-cloud-config-server` or incorrect BOM | Add the server dependency and inspect the dependency tree |
+| Client fails to load configuration | Missing `spring-cloud-starter-config`, wrong URL, or missing `spring.config.import` | Check the dependency, Config Server address, and application name |
+| Application fails at startup saying Config Server cannot be found | Mandatory import used while server is not ready or address is wrong | Check network, readiness, and `optional` policy |
+| `/actuator/health` is unavailable over HTTP | Missing Actuator or endpoint is not exposed/base path changed | Add the starter if needed and check management configuration |
+| Cannot call `/actuator/refresh` | Missing refresh support, endpoint not exposed, or blocked by security | Check Spring Cloud dependency, Actuator, exposure, and access permissions |
+| Library compatibility error or `NoSuchMethodError` | Incompatible Spring Boot and Spring Cloud release train or overridden dependency | Use the compatibility matrix and remove unnecessary version overrides |
 
-Không nên giải quyết lỗi tương thích bằng cách nâng riêng một dependency Spring Cloud trong khi giữ các dependency còn lại ở release train cũ. Trước tiên hãy xác định phiên bản Spring Boot, chọn BOM tương ứng, rồi để BOM quản lý các module Spring Cloud liên quan.
+Do not resolve compatibility errors by upgrading a single Spring Cloud dependency while leaving the rest on an older release train. First identify the Spring Boot version, select the matching BOM, and let the BOM manage the related Spring Cloud modules.
 
-## Kết luận
+## Conclusion
 
-Thiết lập đúng Spring Cloud Config bắt đầu từ việc gắn đúng dependency với đúng vai trò: Config Server dùng `spring-cloud-config-server`, Config Client dùng `spring-cloud-starter-config`, còn endpoint quản trị và giám sát đến từ `spring-boot-starter-actuator`. Spring Cloud BOM giữ các dependency Cloud đồng bộ với phiên bản Spring Boot.
+Properly setting up Spring Cloud Config starts with matching the right dependency to the right role: Config Server uses `spring-cloud-config-server`, Config Client uses `spring-cloud-starter-config`, and management and monitoring endpoints come from `spring-boot-starter-actuator`. The Spring Cloud BOM keeps Cloud dependencies aligned with the Spring Boot version.
 
-Sau khi khai báo dependency, cần bật `@EnableConfigServer` ở server, khai báo `spring.config.import` ở client và chỉ expose các endpoint Actuator thật sự cần thiết. Kiểm tra dependency tree, khả năng truy cập Config Server và chính sách bảo vệ management endpoint giúp môi trường chạy ổn định và dễ vận hành.
+After declaring dependencies, enable `@EnableConfigServer` on the server, configure `spring.config.import` on the client, and expose only the Actuator endpoints that are genuinely needed. Verifying the dependency tree, Config Server reachability, and protection policies for management endpoints keeps the environment stable and easy to operate.

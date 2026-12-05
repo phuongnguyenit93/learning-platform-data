@@ -1,37 +1,37 @@
-# Telemetry làm tăng độ trễ, tốn bộ nhớ hoặc để lộ dữ liệu
+# Telemetry Increasing Latency, Consuming Memory, or Leaking Data
 
-## 1. Nhận diện đúng ba nhóm sự cố
+## 1. Identifying the Three Incident Groups Properly
 
-Telemetry giúp quan sát request, model call, retrieval, tool execution, evaluator và result store. Tuy nhiên, instrumentation và pipeline telemetry cũng có thể trở thành nguồn gây sự cố. Ba nhóm phổ biến có triệu chứng và cách xử lý khác nhau:
+Telemetry provides visibility into requests, model calls, retrieval, tool execution, evaluators, and result stores. However, instrumentation and telemetry pipelines can also become sources of incidents themselves. Three common groups exhibit distinct symptoms and remedies:
 
-- **Độ trễ tăng:** request chậm hơn sau khi bật tracing/metrics/logging; p95/p99 tăng; throughput giảm; thread bị block.
-- **Bộ nhớ tăng:** heap hoặc native memory tăng liên tục; GC thường xuyên; SDK/Collector queue phình to; process bị OOM.
-- **Dữ liệu nhạy cảm bị lộ:** prompt, completion, retrieved document, tool arguments, credential hoặc thông tin người dùng xuất hiện trong trace/log/backend không được phép.
+- **Latency increases:** requests slow down after enabling tracing/metrics/logging; p95/p99 rises; throughput drops; threads block.
+- **Memory increases:** heap or native memory climbs continuously; frequent GC; SDK/Collector queues swell; processes hit OOM.
+- **Sensitive data leaks:** prompts, completions, retrieved documents, tool arguments, credentials, or user data appear in unauthorized traces/logs/backends.
 
-Bài **“Telemetry làm tăng độ trễ, tốn bộ nhớ hoặc để lộ dữ liệu”** thuộc chương **Chẩn đoán sự cố** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **"Telemetry Increasing Latency, Consuming Memory, or Leaking Data"** belongs to the **Troubleshooting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while tracking metrics, traces, cost, and latency to pinpoint regression causes across prompt, model, and pipeline versions.
 
-Mục tiêu là khoanh vùng được chi phí telemetry trong application, SDK, Collector và backend; giảm overhead mà vẫn giữ tín hiệu điều tra cần thiết; đồng thời ngăn dữ liệu nhạy cảm rời khỏi trust boundary.
+The objective is to isolate telemetry overhead across application, SDK, Collector, and backend; reduce overhead while retaining necessary diagnostic signals; and prevent sensitive data from crossing trust boundaries.
 
-## 2. Phân biệt telemetry cost với business operation cost
+## 2. Distinguishing Telemetry Cost from Business Operation Cost
 
-Một request Spring AI có thể mất thời gian ở nhiều nơi:
+A Spring AI request can spend time in many places:
 
-| Thành phần | Chi phí nghiệp vụ | Chi phí telemetry có thể phát sinh |
+| Component | Business Cost | Potential Telemetry Cost |
 | --- | --- | --- |
-| ChatModel | Network/provider latency, token generation | Tạo model span, attributes, events, serialize usage |
-| EmbeddingModel | Provider latency và embedding compute | Span/metric cho batch và usage |
-| VectorStore | Query/index latency | Span, query metadata, document attributes |
-| Tool calling | Tool backend và orchestration | Tool spans, argument/result logging |
-| Evaluator | Judge latency và scoring | Evaluation spans, score metrics, payload capture |
-| Result store | DB transaction/commit | DB spans, SQL attributes, logs |
-| HTTP streaming | Token delivery và backpressure | Stream events, per-token spans/logs |
-| Export pipeline | Không phải business operation | Queue, batch, serialization, compression, TLS, retry |
+| `ChatModel` | Network/provider latency, token generation | Creating model spans, attributes, events, serializing usage |
+| `EmbeddingModel` | Provider latency and embedding compute | Spans/metrics for batches and usage |
+| `VectorStore` | Query/index latency | Spans, query metadata, document attributes |
+| Tool calling | Tool backends and orchestration | Tool spans, argument/result logging |
+| Evaluator | Judge latency and scoring | Evaluation spans, score metrics, payload capture |
+| Result store | DB transactions/commits | DB spans, SQL attributes, logs |
+| HTTP streaming | Token delivery and backpressure | Stream events, per-token spans/logs |
+| Export pipeline | Not a business operation | Queuing, batching, serialization, compression, TLS, retries |
 
-Khi API p95 tăng sau khi bật telemetry, chưa thể kết luận exporter là nguyên nhân. Model provider có thể đồng thời chậm, traffic có thể tăng hoặc payload có thể dài hơn. Cần tách thời gian business operation khỏi thời gian handler/export và so sánh với baseline cùng workload.
+When API p95 increases after enabling telemetry, you cannot immediately blame the exporter. The model provider may have slowed down at the same time, traffic may have increased, or payloads may have grown longer. Separate business operation duration from handler/exporter duration and compare against a baseline under identical workload.
 
-## 3. Đường đi của dữ liệu telemetry
+## 3. Path of Telemetry Data
 
-Một pipeline phổ biến:
+A common pipeline:
 
 ```mermaid
 flowchart LR
@@ -44,91 +44,91 @@ flowchart LR
     G --> H["Trace / Metrics / Log backend"]
 ```
 
-Overhead có thể xuất hiện ở từng ranh giới:
+Overhead can appear at every boundary:
 
-- Trong request thread khi tạo observation, đọc clock, gắn attribute hoặc chạy custom handler.
-- Trong SDK khi lưu span, batch và context.
-- Trong exporter worker khi serialize, nén, mã hóa TLS và gửi network.
-- Trong Collector khi xử lý transform, batching, retry và queue.
-- Trong backend khi ingest, index, lưu trữ và truy vấn dữ liệu.
+- On the request thread when creating observations, reading clocks, attaching attributes, or running custom handlers.
+- Inside the SDK when storing spans, batches, and contexts.
+- In the exporter worker when serializing, compressing, TLS-encrypting, and sending over the network.
+- Inside the Collector when running transforms, batching, retries, and queuing.
+- Inside the backend when ingesting, indexing, storing, and querying data.
 
-Cần xác định chính xác tầng nào đang tăng latency hoặc memory trước khi thay sampling hay xóa instrumentation.
+Identify the exact layer adding latency or memory before changing sampling or removing instrumentation.
 
-## 4. Bắt đầu bằng baseline và mốc thay đổi
+## 4. Start with Baselines and Change Timestamps
 
-Ghi nhận trước/sau các lần bật instrumentation hoặc nâng SDK/Collector:
+Record before and after enabling instrumentation or upgrading SDK/Collector:
 
-- application build và instrumentation version;
-- Spring Boot, Micrometer, OpenTelemetry SDK/Collector version;
-- exporter protocol, endpoint profile và batch settings;
-- sampling policy;
-- request rate, concurrency, input/output token volume;
-- spans/request, attributes/span và payload bytes;
-- API p50/p95/p99, throughput và time-to-first-token;
-- heap, RSS, allocation rate, GC pause và thread count;
-- SDK/Collector queue utilization, export failure và dropped spans;
-- metric series count và backend ingestion volume.
+- Application build and instrumentation version;
+- Spring Boot, Micrometer, and OpenTelemetry SDK/Collector versions;
+- Exporter protocol, endpoint profile, and batch settings;
+- Sampling policy;
+- Request rate, concurrency, and input/output token volume;
+- Spans/request, attributes/span, and payload bytes;
+- API p50/p95/p99, throughput, and time-to-first-token;
+- Heap, RSS, allocation rate, GC pauses, and thread count;
+- SDK/Collector queue utilization, export failures, and dropped spans;
+- Metric series count and backend ingestion volume.
 
-Ghi thời điểm deploy, config change và symptom bắt đầu. So sánh cùng operation, model profile, region và request mix. Nếu request mới có context dài hơn hoặc thêm evaluator, so p95 thô giữa hai cửa sổ có thể gây kết luận sai.
+Log timestamps of deploys, config changes, and symptom onset. Compare matching operations, model profiles, regions, and request mixes. If newer requests carry longer context or an added evaluator, raw p95 comparisons across two windows can mislead.
 
-## 5. Triệu chứng: API latency tăng sau khi bật telemetry
+## 5. Symptom: API Latency Rises After Enabling Telemetry
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Custom ObservationHandler thực hiện I/O đồng bộ.
-2. Exporter hoặc processor đồng bộ chạy trên request thread.
-3. Gọi forceFlush sau mỗi request.
-4. Tạo quá nhiều spans/events/attributes trong vòng lặp.
-5. Serialize payload lớn như prompt, completion hoặc document content.
-6. Lock contention trong custom registry/handler.
-7. Context propagation hoặc MDC copy quá nhiều dữ liệu.
-8. Backpressure do queue đầy hoặc exporter bị chậm.
-9. Logging đồng bộ ghi payload lớn ra file/network.
-10. Histogram hoặc meter registration động gây contention.
+1. Custom `ObservationHandler` performs synchronous I/O.
+2. Synchronous exporter or processor executes on the request thread.
+3. Calling `forceFlush` after every request.
+4. Creating excessive spans/events/attributes inside loops.
+5. Serializing large payloads such as prompts, completions, or document content.
+6. Lock contention inside a custom registry/handler.
+7. Context propagation or MDC copying excessive data.
+8. Backpressure from full queues or a slow exporter.
+9. Synchronous logging writing large payloads to disk/network.
+10. Dynamic histogram or meter registration causing contention.
 
-Cách khoanh vùng:
+How to isolate:
 
-- So baseline không có custom handler với local recording.
-- So local recording với async export.
-- Kiểm tra span processor và observation handlers.
-- Dùng JFR để xem CPU, allocation, lock contention và socket waits.
-- Tạm loại từng custom attribute/handler trong staging.
-- Đo p95/p99 cùng throughput, không chỉ average latency.
+- Compare a baseline without custom handlers against local recording.
+- Compare local recording against async export.
+- Inspect span processors and observation handlers.
+- Use JFR to examine CPU, allocations, lock contention, and socket waits.
+- Temporarily disable individual custom attributes/handlers in staging.
+- Measure p95/p99 alongside throughput, not average latency alone.
 
-Nếu latency tăng chỉ khi backend không khả dụng, nghi ngờ exporter đang block, retry quá nhiều hoặc queue backpressure lan tới request path.
+If latency climbs only when the backend is unavailable, suspect the exporter is blocking, retrying excessively, or propagating queue backpressure onto the request path.
 
-## 6. Tránh I/O và xử lý nặng trong request thread
+## 6. Avoiding I/O and Heavy Processing on the Request Thread
 
-Observation handlers có thể được gọi trong lifecycle của request. Không thực hiện network call, DB query, file write hoặc serialization payload lớn trực tiếp trong handler.
+Observation handlers can run inline within the request lifecycle. Never perform network calls, DB queries, file writes, or large payload serialization directly inside handlers.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
-// Anti-pattern: handler chạy trong request lifecycle.
+// Anti-pattern: handler executing on the request lifecycle.
 public void onStop(Observation.Context context) {
     auditClient.send(buildLargePayload(context));
     telemetryRepository.save(context);
 }
 ```
 
-Các thao tác này có thể kéo dài request, giữ thread và tạo thêm failure mode. Nếu cần enrich dữ liệu, chỉ đọc metadata rẻ và đã có sẵn trong context. Export nên đi qua pipeline bất đồng bộ có queue giới hạn.
+These operations lengthen requests, tie up threads, and add new failure modes. When enriching data, read only cheap metadata already present in context. Exporting must go through an async pipeline with a bounded queue.
 
-Không gọi forceFlush cho từng request. Flush liên tục làm mất lợi ích batching, tăng network calls và có thể tạo spike CPU. Flush theo lifecycle/shutdown hoặc ranh giới batch được thiết kế rõ.
+Never call `forceFlush` per request. Continuous flushing defeats batching, multiplies network calls, and can spike CPU. Flush only at lifecycle/shutdown hooks or well-designed batch boundaries.
 
-## 7. Dùng batch exporter nhưng giữ queue có giới hạn
+## 7. Using Batch Exporters While Keeping Queues Bounded
 
-Batching giảm số lần export và amortize chi phí serialization/network. Tuy nhiên, queue không được tăng vô hạn.
+Batching cuts export frequency and amortizes serialization/network overhead. However, queues must never grow unbounded.
 
-Với OpenTelemetry Java SDK, các cấu hình batch span processor thường có những tham số như:
+In the OpenTelemetry Java SDK, batch span processor settings typically expose parameters such as:
 
 - max queue size;
 - max export batch size;
 - schedule delay;
 - export timeout.
 
-Tên property/environment variable và khả năng cấu hình phụ thuộc phiên bản SDK. Xác minh theo dependency đang dùng trước khi thay đổi.
+Property/environment variable names and configurability depend on the SDK version. Verify against your dependency before changing settings.
 
-Ví dụ cấu hình minh họa qua environment:
+Illustrative environment configuration:
 
 ```yaml
 environment:
@@ -138,59 +138,59 @@ environment:
   OTEL_BSP_EXPORT_TIMEOUT: "10000"
 ```
 
-Đây là giá trị ví dụ, không phải khuyến nghị mặc định. Queue quá nhỏ làm drop span khi burst; queue quá lớn giữ nhiều object trong heap và tăng memory pressure. Batch size lớn có thể tăng throughput nhưng cũng làm payload/export spike lớn hơn.
+These are example values, not default recommendations. Queues that are too small drop spans during bursts; queues that are too large pin many objects in heap and raise memory pressure. Large batch sizes boost throughput yet create larger payload/export spikes.
 
-Chọn queue theo peak span rate, exporter throughput, outage window chấp nhận được và memory budget. Đo dropped spans sau khi thay đổi.
+Size queues for peak span rate, exporter throughput, tolerable outage windows, and memory budgets. Measure dropped spans after tuning.
 
-## 8. Triệu chứng: heap hoặc RSS tăng liên tục
+## 8. Symptom: Heap or RSS Climbs Continuously
 
-Các nguyên nhân cần kiểm tra:
+Causes to inspect:
 
-| Nguyên nhân | Dấu hiệu | Hướng xác minh |
+| Cause | Sign | Verification Direction |
 | --- | --- | --- |
-| SDK span queue quá lớn | Heap tăng khi exporter chậm | Queue utilization và heap histogram |
-| Collector queue tích tụ | Collector RSS tăng trong backend outage | Queue size, exporter failures |
-| Attribute/payload quá lớn | Span size lớn, allocation cao | JFR allocation, sampled span inspection |
-| Cardinality bùng nổ | Registry/backend series tăng | Meter count và unique label values |
-| Custom cache không giới hạn | Heap tăng theo request count | Heap dump, retained objects |
-| Log buffering | Buffer/file appender tăng | Async appender queue và blocked threads |
-| Retry giữ payload | Object sống lâu hơn dự kiến | Heap dump và retry state |
-| Native/direct buffer | RSS tăng nhưng heap ổn | Native memory/JVM NMT |
+| Oversized SDK span queue | Heap grows when exporter slows | Queue utilization and heap histogram |
+| Collector queue backlog | Collector RSS climbs during backend outages | Queue size, exporter failures |
+| Oversized attributes/payloads | Large span size, high allocation rate | JFR allocations, sampled span inspection |
+| Cardinality explosion | Registry/backend series climb | Meter count and unique label values |
+| Unbounded custom cache | Heap grows with request count | Heap dump, retained objects |
+| Log buffering | Buffer/file appenders back up | Async appender queues and blocked threads |
+| Retries retaining payloads | Objects live longer than expected | Heap dump and retry state |
+| Native/direct buffers | RSS climbs while heap stays flat | Native memory / JVM NMT |
 
-Phân biệt heap với RSS. Heap có thể ổn định trong khi direct buffer, thread stack, native TLS buffer hoặc memory của agent/Collector tăng. Đừng chỉ xem heap dashboard rồi kết luận process memory an toàn.
+Distinguish heap from RSS. Heap can remain steady while direct buffers, thread stacks, native TLS buffers, or agent/Collector memory grow. Never check a heap dashboard alone and assume process memory is safe.
 
-## 9. Dùng JFR và heap dump để tìm nguồn giữ bộ nhớ
+## 9. Using JFR and Heap Dumps to Find Memory Retainers
 
-Một quy trình điều tra:
+Investigation steps:
 
-1. Ghi baseline heap/RSS và GC trước khi tăng tải.
-2. Chạy workload ổn định, ghi JFR allocation/GC/CPU/lock events.
-3. Khi memory tăng, lấy heap histogram hoặc heap dump theo quy trình an toàn.
-4. Tìm object thuộc span, attribute map, event list, byte buffer, exporter queue, log event hoặc custom cache.
-5. Xem retaining path để xác định ai đang giữ object.
-6. Kiểm tra queue có bounded không và consumer có theo kịp producer không.
-7. So sánh số object/payload size trên mỗi request.
-8. Lặp lại sau khi giảm attribute hoặc queue.
+1. Record baseline heap/RSS and GC before ramping load.
+2. Run steady workload and record JFR allocation/GC/CPU/lock events.
+3. As memory climbs, capture a heap histogram or heap dump via a safe procedure.
+4. Search for objects belonging to spans, attribute maps, event lists, byte buffers, exporter queues, log events, or custom caches.
+5. Inspect retaining paths to identify who holds references.
+6. Check whether queues are bounded and consumers keep up with producers.
+7. Compare object counts/payload sizes per request.
+8. Re-measure after trimming attributes or queues.
 
-Heap dump có thể chứa prompt, completion, tool arguments, document text hoặc credential. Lưu dump trong vùng kiểm soát, giới hạn quyền truy cập và xóa theo retention; không upload dump vào ticket hoặc dịch vụ bên ngoài tùy tiện.
+Heap dumps can contain prompts, completions, tool arguments, document text, or credentials. Store dumps in controlled environments, restrict access, and delete per retention rules; never upload dumps arbitrarily to tickets or external services.
 
-## 10. Cardinality cao làm tốn bộ nhớ và storage
+## 10. High Cardinality Wastes Memory and Storage
 
-Metric label với giá trị gần như duy nhất trên mỗi request tạo time series liên tục.
+Metric labels with nearly unique per-request values spawn time series continuously.
 
-Không dùng các trường sau làm metric labels:
+Never use the following fields as metric labels:
 
 - request ID;
-- trace ID hoặc span ID;
+- trace ID or span ID;
 - evaluation run/job ID;
 - dataset case ID;
 - document ID;
-- raw prompt, query hoặc tool name động;
-- user ID hoặc tenant ID không được giới hạn.
+- raw prompts, queries, or dynamic tool names;
+- unbounded user IDs or tenant IDs.
 
-Dùng các dimension có tập giá trị hữu hạn như operation, evaluator type, outcome, provider hoặc model profile đã được kiểm soát. Version label chỉ nên dùng khi số version được giới hạn và có chính sách retention.
+Use dimensions with finite value sets such as `operation`, `evaluator_type`, `outcome`, `provider`, or controlled model profiles. Version labels should only be used when version counts are bounded and paired with a retention policy.
 
-Ví dụ custom Micrometer meter filter giới hạn số giá trị tag:
+Example custom Micrometer `MeterFilter` capping tag values:
 
 ```java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -211,102 +211,102 @@ public class MetricsCardinalityConfiguration {
 }
 ```
 
-Đây là ví dụ cần điều chỉnh theo naming convention và registry thực tế. Khi vượt giới hạn, meter mới bị từ chối theo filter; cần có dashboard/cảnh báo để biết dữ liệu nào không được ghi nhận. Không dùng giới hạn này để che một thiết kế label không phù hợp.
+This example must be adapted to your actual naming conventions and registry. Once the limit is exceeded, new meters are rejected by the filter; set up dashboards/alerts so you know which data went unrecorded. Never use this cap to mask poor label design.
 
-## 11. Triệu chứng: Collector memory tăng hoặc OOM
+## 11. Symptom: Collector Memory Growth or OOM
 
-Collector có thể tăng memory khi:
+Collector memory can grow when:
 
-- backend unavailable và exporter queue tích tụ;
-- batch processor giữ nhiều spans;
-- retry policy kéo dài;
-- transform processor tạo thêm attributes/payload;
-- tail sampling giữ trace trong thời gian dài;
-- memory limiter đặt quá cao hoặc không được cấu hình;
-- nhiều pipeline/receiver cùng xử lý một lượng telemetry lớn.
+- The backend is unavailable and exporter queues accumulate;
+- Batch processors hold large span volumes;
+- Retry policies stretch out;
+- Transform processors add attributes/payloads;
+- Tail sampling holds traces for long durations;
+- Memory limiters are set too high or unconfigured;
+- Multiple pipelines/receivers process high telemetry volume concurrently.
 
-Cách xử lý:
+Remediation:
 
-1. Xác định receiver accepted và exporter sent/failed.
-2. Xem queue size và queue capacity.
-3. Kiểm tra retry duration và persistent queue/disk quota nếu dùng.
-4. Kiểm tra memory limiter và batch settings.
-5. Giảm telemetry volume có kiểm soát nếu backend đang outage.
-6. Khôi phục backend hoặc chuyển exporter tới endpoint đã xác minh.
-7. Theo dõi queue drain và RSS trước khi tăng traffic.
+1. Check receiver accepted and exporter sent/failed metrics.
+2. Check queue size and queue capacity.
+3. Check retry durations and persistent queue/disk quotas if used.
+4. Check memory limiter and batch settings.
+5. Trim telemetry volume cleanly during backend outages.
+6. Restore the backend or route exporters to a verified endpoint.
+7. Watch queue drain and RSS before ramping traffic back up.
 
-Không tăng memory limit đơn thuần nếu producer tiếp tục nhanh hơn consumer. Việc đó chỉ kéo dài thời gian trước khi OOM.
+Never simply raise memory limits while producers continue outpacing consumers. That only delays the OOM.
 
-## 12. Giảm volume bằng sampling đúng mục tiêu
+## 12. Cutting Volume via Targeted Sampling
 
-Sampling trace và sampling evaluation giải quyết hai vấn đề khác nhau:
+Trace sampling and evaluation sampling solve two separate problems:
 
-- Trace sampling giảm số trace được export.
-- Evaluation sampling giảm số request/case được gửi qua judge.
+- Trace sampling cuts the volume of exported traces.
+- Evaluation sampling cuts how many requests/cases are sent to a judge.
 
-Không dùng trace sampling để bỏ evaluation job nếu yêu cầu chất lượng vẫn cần chấm. Một request có thể không có trace được lưu nhưng vẫn cần evaluation result.
+Never use trace sampling to drop evaluation jobs when quality gates still require scoring. A request can have no stored trace yet still require an evaluation result.
 
-Các cách giảm trace volume:
+Ways to reduce trace volume:
 
-- head sampling theo tỷ lệ;
-- parent-based sampling;
-- tail sampling để giữ trace lỗi/chậm nếu Collector có đủ memory;
-- loại bỏ span quá chi tiết hoặc span trùng;
-- giảm event/attribute không có giá trị điều tra.
+- Ratio-based head sampling;
+- Parent-based sampling;
+- Tail sampling to keep error/slow traces if the Collector has enough memory;
+- Removing overly granular or duplicate spans;
+- Dropping events/attributes with no diagnostic value.
 
-Sau khi thay sampling, đo coverage theo outcome/operation và ghi sampling policy version. Không giảm sampling đến mức mất toàn bộ trace của failure mode quan trọng.
+After changing sampling, measure coverage by outcome/operation and record the sampling policy version. Never cut sampling so low that traces vanish for critical failure modes.
 
-## 13. Triệu chứng: prompt hoặc dữ liệu nhạy cảm xuất hiện trong trace/log
+## 13. Symptom: Prompts or Sensitive Data Appear in Traces/Logs
 
-Telemetry có thể vô tình chứa:
+Telemetry can inadvertently capture:
 
-- system/user prompt;
-- model completion;
-- retrieved document/chunk;
-- tool arguments và tool result;
-- email, phone, account ID, access token;
+- System/user prompts;
+- Model completions;
+- Retrieved documents/chunks;
+- Tool arguments and tool results;
+- Emails, phone numbers, account IDs, access tokens;
 - HTTP headers/cookies;
-- database statement hoặc parameter;
-- exception message chứa request/payload;
-- baggage hoặc custom attributes do upstream gửi.
+- Database statements or parameters;
+- Exception messages embedding request/payload data;
+- Baggage or custom attributes sent by upstream callers.
 
-Trong hệ thống RAG, retrieved context có thể chứa dữ liệu nội bộ mà người dùng gọi API không được quyền xem. Việc gửi context vào trace backend tạo thêm một nơi lưu trữ và một trust boundary mới.
+In RAG systems, retrieved context can hold internal data the calling user is unauthorized to inspect. Sending context to a trace backend creates another storage location and a new trust boundary.
 
-Coi mọi payload từ model, tool, user và upstream là dữ liệu có thể nhạy cảm. Không bật capture toàn bộ prompt/completion chỉ để debug tiện hơn.
+Treat all payloads from models, tools, users, and upstream callers as potentially sensitive. Never enable full prompt/completion capture just for convenient debugging.
 
-## 14. Xác định đường rò rỉ dữ liệu
+## 14. Tracing Data Leak Paths
 
-Kiểm tra lần lượt các nguồn:
+Inspect sources sequentially:
 
-| Nguồn | Cách dữ liệu lọt vào telemetry | Cần kiểm tra |
+| Source | How Data Enters Telemetry | What to Check |
 | --- | --- | --- |
-| Auto instrumentation | Model observation ghi request/response content | Capture flags và convention/version |
-| Custom span attributes | Developer gắn prompt/document/tool args | Attribute allowlist |
-| Span events | Event lưu raw error hoặc tool result | Event payload |
-| Baggage | Upstream truyền user/tenant metadata | Baggage propagation policy |
-| HTTP instrumentation | Headers, URL query, cookies | Header capture allowlist |
-| Exception | Exception message có payload | Error redaction |
-| Structured logging | Log toàn request/response object | Logging configuration |
-| Collector transform | Dữ liệu bị đổi/giữ không đúng | Processor rules |
-| Backend export | Dữ liệu được gửi tới vendor/region ngoài policy | Endpoint, TLS, residency và access |
+| Auto instrumentation | Model observations record request/response content | Capture flags and convention/version |
+| Custom span attributes | Developers attach prompts/documents/tool args | Attribute allowlist |
+| Span events | Events store raw errors or tool results | Event payloads |
+| Baggage | Upstream propagates user/tenant metadata | Baggage propagation policy |
+| HTTP instrumentation | Headers, URL queries, cookies | Header capture allowlist |
+| Exceptions | Exception messages carry payloads | Error redaction |
+| Structured logging | Logging entire request/response objects | Logging configuration |
+| Collector transforms | Data altered or retained improperly | Processor rules |
+| Backend exports | Data sent to unapproved vendors/regions | Endpoints, TLS, residency, and access |
 
-Collector transform có thể là lớp phòng vệ bổ sung, nhưng nếu dữ liệu đã rời application và tới Collector thì nó đã vượt qua boundary đầu tiên. Với dữ liệu nhạy cảm, ưu tiên loại bỏ/redact trước khi export từ ứng dụng; Collector chỉ là defense in depth.
+Collector transforms add a layer of protection, yet once data leaves the application and reaches the Collector, it has already crossed the first boundary. For sensitive data, prioritize stripping/redacting before exporting from the application; Collector rules are defense in depth.
 
-## 15. Áp dụng allowlist thay vì thu thập mọi thứ
+## 15. Applying Allowlists Instead of Collecting Everything
 
-Một span cho evaluation có thể chỉ cần:
+An evaluation span may only need:
 
-- evaluator type;
-- rubric version;
-- judge model profile;
-- evaluation status;
-- score summary đã được phê duyệt;
-- duration và token usage;
-- correlation reference có kiểm soát.
+- Evaluator type;
+- Rubric version;
+- Judge model profile;
+- Evaluation status;
+- Approved score summary;
+- Duration and token usage;
+- Controlled correlation reference.
 
-Không cần raw prompt, full completion hoặc retrieved context cho mọi request.
+Raw prompts, full completions, or retrieved context are unnecessary for every request.
 
-Ví dụ custom observation chỉ ghi metadata an toàn:
+Example custom observation recording only safe metadata:
 
 ```java
 Observation observation = Observation
@@ -324,77 +324,77 @@ finally {
 }
 ```
 
-Ví dụ này chỉ an toàn nếu safeEvaluatorType và safeOutcome đã được chuẩn hóa thành tập giá trị cho phép. Run ID là high-cardinality nên chỉ dùng ở trace/span metadata khi thật sự cần; không chuyển nó thành metric tag. Không thêm input text vào observation context.
+This example is safe only if `safeEvaluatorType` and `safeOutcome` are normalized into permitted value sets. `evaluation.run_id` is high-cardinality and belongs only in trace/span metadata when genuinely needed; never promote it to a metric tag. Never attach input text to the observation context.
 
-## 16. Redaction cần diễn ra trước điểm export
+## 16. Redaction Must Happen Before Export
 
-Một chính sách bảo vệ dữ liệu nên có nhiều lớp:
+A data protection policy needs multiple layers:
 
-1. **Application allowlist:** chỉ tạo attributes đã được phê duyệt.
-2. **Redaction trước export:** xóa hoặc mask header, prompt field, tool args và exception payload trước khi rời process.
-3. **Collector defense in depth:** drop/transform field không được phép nếu lỡ lọt qua.
-4. **Backend access control:** giới hạn người có thể query trace/log.
-5. **Retention:** đặt thời gian lưu theo classification và mục đích.
-6. **Egress control:** chỉ gửi tới endpoint/region được phê duyệt.
-7. **Audit:** ghi nhận ai truy cập dữ liệu và thay đổi policy.
+1. **Application allowlist:** create only approved attributes.
+2. **Pre-export redaction:** strip or mask headers, prompt fields, tool args, and exception payloads before leaving the process.
+3. **Collector defense in depth:** drop/transform disallowed fields if any slip through.
+4. **Backend access control:** restrict who can query traces/logs.
+5. **Retention:** enforce retention periods based on classification and purpose.
+6. **Egress control:** send only to approved endpoints/regions.
+7. **Auditing:** log who accesses data and changes policies.
 
-Regex redaction có thể bỏ sót cấu trúc JSON lồng nhau hoặc dữ liệu được encode. Với payload có schema, nên dùng allowlist field và typed redaction. Với secret, tốt nhất không đưa vào telemetry ngay từ đầu.
+Regex redaction can miss nested JSON structures or encoded data. For structured payloads, use field allowlists and typed redaction. For secrets, keep them out of telemetry from the start.
 
-Hashing không tự động làm dữ liệu trở nên anonymous. Hash ổn định vẫn có thể liên kết hoạt động giữa các request hoặc bị dò ngược với tập giá trị nhỏ. Chỉ dùng pseudonymous reference khi có mục đích, access policy và retention rõ.
+Hashing does not automatically anonymize data. Stable hashes still link activity across requests or can be reversed over small value domains. Use pseudonymous references only with clear purpose, access policies, and retention limits.
 
-## 17. Kiểm tra headers, baggage và context propagation
+## 17. Checking Headers, Baggage, and Context Propagation
 
-Trace context thường cần propagate qua service, nhưng baggage có thể mang key/value tùy ý. Không forward toàn bộ baggage từ public client hoặc tenant không tin cậy.
+Trace context must generally propagate across services, whereas baggage can carry arbitrary key/value pairs. Never forward unfiltered baggage from public clients or untrusted tenants.
 
-Thực hành:
+Practices:
 
-- chỉ propagate traceparent/tracestate theo tracing contract;
-- allowlist baggage keys cần thiết;
-- không đưa token, email, account number hoặc raw tenant metadata vào baggage;
-- không capture Authorization, Cookie hoặc Set-Cookie headers;
-- không ghi URL query chứa search text hoặc secret;
-- giới hạn chiều dài attribute và số event;
-- validate request ID và correlation metadata trước khi log.
+- Propagate only `traceparent`/`tracestate` per tracing contract;
+- Allowlist essential baggage keys;
+- Never put tokens, emails, account numbers, or raw tenant metadata into baggage;
+- Never capture `Authorization`, `Cookie`, or `Set-Cookie` headers;
+- Never record URL queries containing search text or secrets;
+- Cap attribute lengths and event counts;
+- Validate request IDs and correlation metadata before logging.
 
-Nếu cần tenant dimension cho dashboard, dùng tier hoặc tenant class có cardinality giới hạn; dữ liệu tenant cụ thể lưu trong hệ thống có kiểm soát quyền.
+If dashboards need a tenant dimension, use a bounded tier or tenant class; keep tenant-specific details inside access-controlled stores.
 
-## 18. Khẩn cấp khi phát hiện dữ liệu nhạy cảm đã được export
+## 18. Emergency Response When Sensitive Data Has Already Been Exported
 
-Nếu phát hiện prompt/context/credential nhạy cảm trong backend:
+If sensitive prompts/context/credentials are found in the backend:
 
-1. Xác định loại dữ liệu, phạm vi thời gian, service và exporter liên quan.
-2. Dừng capture hoặc export field gây rò rỉ bằng config/feature flag đã kiểm chứng.
-3. Nếu cần, tạm dừng pipeline/endpoint bị ảnh hưởng theo incident procedure.
-4. Bảo toàn evidence tối thiểu cần thiết, không nhân bản payload.
-5. Xác định backend, Collector, archive và downstream sink nào đã nhận dữ liệu.
-6. Giới hạn quyền truy cập ngay và thu hồi credential nếu có secret.
-7. Theo retention/deletion process để xóa hoặc quarantine bản sao đã export nếu policy yêu cầu.
-8. Đánh giá nghĩa vụ thông báo và escalation theo quy định tổ chức.
-9. Xác minh canary trace mới không còn field nhạy cảm.
-10. Ghi incident, root cause và preventive actions.
+1. Identify data type, time range, services, and exporters involved.
+2. Stop capturing or exporting the leaking field via a verified config/feature flag.
+3. If needed, pause affected pipelines/endpoints per incident procedure.
+4. Preserve minimal necessary evidence without duplicating raw payloads.
+5. Identify every backend, Collector, archive, and downstream sink that received the data.
+6. Restrict access immediately and revoke/rotate credentials if secrets leaked.
+7. Follow retention/deletion procedures to purge or quarantine exported copies as required by policy.
+8. Assess notification and escalation obligations under organizational rules.
+9. Verify new canary traces no longer contain sensitive fields.
+10. Document the incident, root cause, and preventive actions.
 
-Không chỉ xóa dashboard panel hoặc tắt một query. Dữ liệu có thể còn trong raw storage, index, archive, replica hoặc downstream export. Việc xóa cần theo quy trình của backend và tổ chức, có xác minh phạm vi.
+Do not merely delete a dashboard panel or turn off a query. Data may still live in raw storage, indexes, archives, replicas, or downstream exports. Deletion must follow backend and organizational procedures with scope verification.
 
-## 19. Ma trận triệu chứng và hướng xử lý
+## 19. Matrix of Symptoms and Remediation Paths
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động đầu tiên |
+| Symptom | Common Cause | First Action |
 | --- | --- | --- |
-| API p95 tăng khi telemetry bật | Handler/export đồng bộ, serialize lớn | So baseline/local recording/async export |
-| API chỉ chậm khi Collector down | Export blocking hoặc retry trên request thread | Tách export async, bounded queue |
-| Heap tăng khi backend chậm | SDK queue lớn, payload retention | Đo queue, giảm payload, giới hạn queue |
-| Collector OOM | Queue/retry/tail sampling quá lớn | Kiểm queue capacity, memory limiter |
-| Prometheus series tăng nhanh | Dynamic labels/high cardinality | Tìm label có unique values cao |
-| GC tăng sau deploy | Nhiều spans/events/attributes | JFR allocation và span count |
-| Trace chứa prompt/document | Auto capture/custom attributes | Tắt capture, redact trước export |
-| Log có Authorization/Cookie | Header logging không allowlist | Mask/drop headers tại app boundary |
-| Baggage lộ tenant/user data | Propagate baggage không kiểm soát | Allowlist hoặc drop baggage |
-| Export drop tăng | Backend chậm, queue đầy | Kiểm receiver/exporter throughput |
-| Metric endpoint nặng | Registry quá nhiều meter/series | Cardinality cap và meter cleanup |
-| RSS tăng, heap ổn định | Direct/native memory hoặc thread stack | NMT, process/container metrics |
+| API p95 rises with telemetry on | Sync handler/export, heavy serialization | Compare baseline, local recording, async export |
+| API slows only when Collector down | Blocking export or retries on request thread | Move export async, bound queues |
+| Heap grows when backend slows | Oversized SDK queue, payload retention | Measure queue, trim payloads, cap queues |
+| Collector OOM | Oversized queues/retries/tail sampling | Check queue capacity and memory limiter |
+| Prometheus series climb fast | Dynamic labels/high cardinality | Find labels with high unique values |
+| GC climbs after deploy | Excessive spans/events/attributes | JFR allocations and span counts |
+| Traces hold prompts/documents | Auto capture / custom attributes | Disable capture, redact before export |
+| Logs hold `Authorization`/`Cookie` | Unfiltered header logging | Mask/drop headers at app boundary |
+| Baggage leaks tenant/user data | Uncontrolled baggage propagation | Allowlist or drop baggage |
+| Export drops rise | Slow backend, full queues | Check receiver/exporter throughput |
+| Metrics endpoint heavy | Too many meters/series in registry | Cardinality cap and meter cleanup |
+| RSS rises, heap steady | Direct/native memory or thread stacks | NMT, process/container metrics |
 
-## 20. Dùng PromQL và dashboard để khoanh vùng
+## 20. Using PromQL and Dashboards to Isolate Issues
 
-Tên metric cụ thể phụ thuộc Spring Boot, Micrometer, JVM và Collector version. Các query dưới đây là ví dụ; xác minh series thực tế trước khi đưa vào alert.
+Exact metric names depend on Spring Boot, Micrometer, JVM, and Collector versions. The queries below are examples; verify actual series before alerting.
 
 **Heap used:**
 
@@ -425,7 +425,7 @@ histogram_quantile(
 )
 ```
 
-**Exporter failure rate** (series tùy Collector version):
+**Exporter failure rate** (series depends on Collector version):
 
 ```promql
 sum(rate(otelcol_exporter_send_failed_spans[5m]))
@@ -439,103 +439,103 @@ sum(rate(app_ai_spans_created_total[5m]))
 clamp_min(sum(rate(http_server_requests_seconds_count[5m])), 1)
 ```
 
-Dashboard nên có:
-- API latency/throughput và model/retrieval/evaluator latency;
-- heap, RSS, allocation, GC và thread count;
-- spans created/exported/dropped;
+Dashboards should include:
+- API latency/throughput and model/retrieval/evaluator latency;
+- Heap, RSS, allocations, GC, and thread counts;
+- Spans created/exported/dropped;
 - SDK/Collector queue utilization;
-- metric series count;
-- trace payload size;
-- privacy canary violations hoặc count của redaction/drop rule;
-- application/instrumentation/SDK/Collector version.
+- Metric series counts;
+- Trace payload sizes;
+- Privacy canary violations or redaction/drop rule counts;
+- Application/instrumentation/SDK/Collector versions.
 
-Không đưa trace ID, request ID, prompt hash hoặc user ID làm label để xây dashboard chi tiết. Exact lookup dùng logs/traces/result store.
+Never use trace ID, request ID, prompt hash, or user ID as labels to build detailed dashboards. Use logs/traces/result stores for exact lookups.
 
-## 21. Quy trình giảm overhead mà vẫn giữ khả năng điều tra
+## 21. Workflow for Reducing Overhead While Keeping Diagnostic Value
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. Ghi baseline và xác định symptom chính.
-2. Tìm handler/attribute/span/metric gây chi phí.
-3. Bỏ span trùng và span quá nhỏ.
-4. Bỏ raw payload và attribute không được sử dụng.
-5. Chuyển I/O ra khỏi request thread.
-6. Dùng batch exporter và queue bounded.
-7. Giảm cardinality và giới hạn meter/label values.
-8. Áp dụng sampling theo mục tiêu, giữ trace lỗi/chậm quan trọng.
-9. Giới hạn retry, payload size và queue capacity.
-10. Chạy lại cùng workload và so p95/p99, throughput, CPU, allocation, memory và drop.
-11. Kiểm tra trace coverage và khả năng điều tra failure mode.
-12. Rollout canary và chuẩn bị rollback.
+1. Record baseline and identify the primary symptom.
+2. Locate the handler/attribute/span/metric driving cost.
+3. Remove duplicate spans and micro-spans.
+4. Strip raw payloads and unused attributes.
+5. Move I/O off the request thread.
+6. Use a batch exporter with bounded queues.
+7. Cut cardinality and cap meter/label values.
+8. Apply targeted sampling, keeping critical error/slow traces.
+9. Bound retries, payload sizes, and queue capacity.
+10. Re-run the same workload and compare p95/p99, throughput, CPU, allocations, memory, and drops.
+11. Verify trace coverage and ability to debug failure modes.
+12. Canary roll out and prepare rollback.
 
-Không tối ưu bằng cách tắt toàn bộ tracing/metrics trong thời gian dài nếu hệ thống cần chúng để đáp ứng SLO hoặc audit. Có thể giảm tạm volume, nhưng phải ghi sampling policy/version và theo dõi phần coverage đã mất.
+Do not optimize by disabling all tracing/metrics long-term if the system needs them for SLOs or audits. You may temporarily trim volume, while documenting sampling policy/version and watching lost coverage.
 
-## 22. Quy trình xác minh sau khi khắc phục
+## 22. Post-Fix Verification Workflow
 
-Một fix chỉ được xem là đạt khi các lớp đều được kiểm tra:
+A fix is complete only when every layer checks out:
 
-| Lớp | Kiểm tra | Điều kiện đạt |
+| Layer | Check | Pass Condition |
 | --- | --- | --- |
-| Serving | p95/p99, error rate, throughput | Trở lại trong budget |
-| JVM | Heap, RSS, allocation, GC | Ổn định dưới steady/peak load |
-| SDK | Queue, export latency, drops | Không tăng liên tục, drop trong budget |
-| Collector | Memory, queue, exporter failure | Không OOM, backlog drain được |
-| Backend | Ingest freshness và query | Có canary trace/metric mới |
-| Privacy | Prompt/secret canary scan | Không còn field cấm |
-| Correlation | Request/trace/evaluation IDs | Vẫn điều tra được theo policy |
-| Quality | Evaluation coverage/verdict | Không biến lỗi thành PASS hoặc mất case quan trọng |
+| Serving | p95/p99, error rate, throughput | Back within budget |
+| JVM | Heap, RSS, allocations, GC | Stable under steady/peak load |
+| SDK | Queues, export latency, drops | No continuous growth, drops within budget |
+| Collector | Memory, queues, exporter failures | No OOM, backlogs drain |
+| Backend | Ingest freshness and queries | New canary traces/metrics visible |
+| Privacy | Prompt/secret canary scan | Zero forbidden fields |
+| Correlation | Request/trace/evaluation IDs | Still investigable per policy |
+| Quality | Evaluation coverage/verdicts | No errors turned into PASS or lost critical cases |
 
-Chạy cả case bình thường và case lỗi: provider timeout, retrieval empty, tool error, judge failure và stream cancellation. Instrumentation phải giữ đủ thông tin phân loại lỗi nhưng không lưu payload nhạy cảm.
+Exercise both happy paths and failure cases: provider timeouts, empty retrieval, tool errors, judge failures, and stream cancellations. Instrumentation must retain enough error classification without storing sensitive payloads.
 
-## 23. Runbook xử lý nhanh
+## 23. Quick Remediation Runbook
 
-Khi alert telemetry overhead hoặc data exposure xuất hiện:
+When telemetry overhead or data exposure alerts fire:
 
-1. Xác định SEV theo tác động người dùng, data integrity và privacy.
-2. Ghi application/SDK/Collector version cùng thời điểm thay đổi.
-3. Chọn một request/trace/job đại diện đã được redact.
-4. Kiểm tra API latency, heap/RSS, queue và exporter failures.
-5. Kiểm tra spans/request, attributes/span, metric series và payload size.
-6. Với latency: tìm sync handler, lock, forceFlush hoặc serialization lớn.
-7. Với memory: kiểm queue, retained payload, cardinality và native memory.
-8. Với data exposure: xác định source attribute, baggage/header/log và sink nhận dữ liệu.
-9. Contain bằng config/feature flag đã kiểm chứng; không chỉnh nhiều lớp cùng lúc.
-10. Nếu có secret, revoke/rotate theo quy trình credential incident.
-11. Xác minh redaction tại application boundary và Collector defense-in-depth.
-12. Chạy canary, kiểm p95/memory/drop/privacy và correlation.
-13. Đối soát dữ liệu đã export, retention và downstream sinks.
-14. Ghi incident timeline, evidence, owner và follow-up actions.
+1. Assign SEV based on user impact, data integrity, and privacy.
+2. Record application/SDK/Collector versions along with change timestamps.
+3. Select a redacted representative request/trace/job.
+4. Check API latency, heap/RSS, queues, and exporter failures.
+5. Check spans/request, attributes/span, metric series, and payload size.
+6. For latency: hunt for sync handlers, locks, `forceFlush`, or large serialization.
+7. For memory: inspect queues, retained payloads, cardinality, and native memory.
+8. For data exposure: locate source attributes, baggage/headers/logs, and receiving sinks.
+9. Contain using verified configs/feature flags; do not change multiple layers at once.
+10. If secrets leaked, revoke/rotate per credential incident procedures.
+11. Verify redaction at the application boundary and Collector defense in depth.
+12. Run canaries and check p95/memory/drops/privacy and correlation.
+13. Reconcile exported data, retention, and downstream sinks.
+14. Document incident timeline, evidence, owner, and follow-up actions.
 
-Nếu chưa xác định được field nhạy cảm đã tới backend nào, giữ incident ở trạng thái investigating; không kết luận đã xử lý chỉ vì application không export thêm.
+Until you know every backend a sensitive field reached, keep the incident in investigating status; never mark it resolved merely because the application stopped exporting new copies.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-1. **Latency isolation:** API p95 tăng 12% sau khi thêm ObservationHandler. Thiết kế bốn phép đo để tìm phần chi phí.
-2. **Synchronous export:** mô phỏng Collector chậm và chứng minh request thread không bị block.
-3. **Queue sizing:** tính queue capacity từ peak span rate và outage window mục tiêu; nêu memory trade-off.
-4. **Heap growth:** heap tăng khi backend unavailable. Xác định object và retaining path cần tìm bằng JFR/heap dump.
-5. **Native memory:** RSS tăng nhưng heap ổn định. Liệt kê các nguồn native/direct memory cần kiểm tra.
-6. **Cardinality:** metric có label request_id làm series tăng theo traffic. Thiết kế lại dimensions.
-7. **Collector OOM:** queue và tail sampling cùng tăng. Đề xuất thứ tự containment.
-8. **Prompt leakage:** trace có full user prompt và retrieved context. Xác định nguồn capture và các sink đã nhận.
-9. **Header leakage:** Authorization xuất hiện trong HTTP span. Thiết kế allowlist và test regression.
-10. **Baggage:** public client truyền email trong baggage. Đặt trust boundary và propagation policy.
-11. **Redaction:** so sánh redact ở application với redact chỉ tại Collector; phân tích dữ liệu đã vượt boundary nào.
-12. **Sampling:** giảm trace sample rate nhưng giữ evaluation coverage. Thiết kế hai policy riêng.
-13. **Metric filter:** giới hạn model tag values. Cách phát hiện meter bị deny và tránh che lỗi?
-14. **Privacy incident:** viết checklist xử lý khi credential đã xuất hiện trong trace backend.
-15. **Recovery:** sau fix, chọn các canary để chứng minh latency, memory, export và privacy đều đạt.
+1. **Latency isolation:** API p95 climbed 12% after adding an `ObservationHandler`. Design four measurements to isolate where cost sits.
+2. **Synchronous export:** simulate a slow Collector and prove request threads do not block.
+3. **Queue sizing:** compute queue capacity from peak span rate and target outage window; state the memory trade-offs.
+4. **Heap growth:** heap grows when the backend is unavailable. Identify which objects and retaining paths to look for via JFR/heap dump.
+5. **Native memory:** RSS climbs while heap stays flat. List native/direct memory sources to check.
+6. **Cardinality:** a metric with a `request_id` label drives series growth with traffic. Redesign the dimensions.
+7. **Collector OOM:** queues and tail sampling grow together. Propose a containment sequence.
+8. **Prompt leakage:** traces contain full user prompts and retrieved context. Identify the capture source and all receiving sinks.
+9. **Header leakage:** `Authorization` appears inside HTTP spans. Design an allowlist and regression test.
+10. **Baggage:** public clients send emails in baggage. Define trust boundaries and propagation policies.
+11. **Redaction:** compare application-side redaction vs. Collector-only redaction; analyze which boundaries data crossed.
+12. **Sampling:** reduce trace sample rate while keeping evaluation coverage intact. Design two separate policies.
+13. **Metric filters:** cap `model` tag values. How do you detect denied meters and avoid masking errors?
+14. **Privacy incident:** write a remediation checklist when credentials have appeared in the trace backend.
+15. **Recovery:** after a fix, pick canaries proving latency, memory, export, and privacy all pass.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation, tracing và context propagation.
-- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, meter filters và metrics export.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, handlers và conventions.
-- [OpenTelemetry Java – Configuration](https://opentelemetry.io/docs/languages/java/configuration/): SDK exporter và BatchSpanProcessor configuration.
-- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queue, retry và memory limiter.
-- [OpenTelemetry Collector – Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): transform/drop attributes và payload.
-- [OpenTelemetry – Data Security](https://opentelemetry.io/docs/security/): bảo vệ dữ liệu telemetry và deployment.
-- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-api.html): CPU, allocation, GC và runtime profiling.
-- [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): metric semantics và cardinality.
+- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation, tracing, and context propagation.
+- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registries, meter filters, and metrics export.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, handlers, and conventions.
+- [OpenTelemetry Java – Configuration](https://opentelemetry.io/docs/languages/java/configuration/): SDK exporters and `BatchSpanProcessor` configuration.
+- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queues, retries, and memory limiters.
+- [OpenTelemetry Collector – Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): transforming/dropping attributes and payloads.
+- [OpenTelemetry – Data Security](https://opentelemetry.io/docs/security/): securing telemetry data and deployments.
+- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-api.html): CPU, allocation, GC, and runtime profiling.
+- [Prometheus – Metric and Label Naming](https://prometheus.io/docs/practices/naming/): metric semantics and cardinality.
 
-> **Ghi chú triển khai:** Metric names, queue settings, capture flags và ví dụ code trong bài phụ thuộc Spring Boot, Micrometer, OpenTelemetry SDK/Collector và backend version. Hãy xác minh property thực tế trước khi áp dụng; các giá trị cấu hình trong bài chỉ là ví dụ. Với dữ liệu nhạy cảm, ưu tiên allowlist và loại bỏ trước export, sau đó dùng Collector/backend controls như defense in depth. Bài viết là hướng dẫn troubleshooting, chưa phải kết quả profiling, load test hoặc privacy audit trên hệ thống thực tế.
+> **Implementation Note:** Metric names, queue settings, capture flags, and code examples in this lesson depend on Spring Boot, Micrometer, OpenTelemetry SDK/Collector, and backend versions. Verify actual properties before applying; configuration values here are illustrative examples only. For sensitive data, prioritize allowlists and stripping before export, then enforce Collector/backend controls as defense in depth. This article is a troubleshooting guide, not a profiling, load test, or privacy audit result on a live system.

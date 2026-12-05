@@ -1,58 +1,58 @@
-# Mock event publisher và giới hạn bằng chứng
+# Mocking the Event Publisher and Evidence Boundaries
 
-## 1. Một lệnh verify không chứng minh cả luồng sự kiện
+## 1. One verify Call Does Not Prove the Entire Event Flow
 
-Trong một unit test Java, ta thường gặp:
+In a Java unit test, we often see:
 
 ~~~java
 verify(publisher).publishEvent(any(OrderPlaced.class));
 ~~~
 
-Lệnh này có giá trị: nó xác nhận code đang kiểm thử đã gọi `ApplicationEventPublisher.publishEvent(...)` trên **mock** với một đối tượng kiểu `OrderPlaced`. Nhưng nó **không** tự chứng minh:
+This assertion has value: it confirms the code under test called `ApplicationEventPublisher.publishEvent(...)` on a **mock** with an `OrderPlaced` instance. However, it **does not** by itself prove that:
 
-- Spring đã phân phối sự kiện tới listener.
-- Một listener `@EventListener` hoặc `@TransactionalEventListener` đã chạy.
-- Transaction nguồn đã **commit** thay vì rollback.
-- Listener `AFTER_COMMIT` đã thực thi sau khi dữ liệu bền vững.
-- `@ApplicationModuleListener` bất đồng bộ đã hoàn tất.
-- Event Publication Registry đã lưu hoặc đánh dấu hoàn tất một publication.
-- Kafka/RabbitMQ/HTTP đã nhận integration event.
-- Hệ thống bên ngoài đã tạo đúng một side effect, không trùng khi retry.
+- Spring dispatched the event to any listener.
+- An `@EventListener` or `@TransactionalEventListener` ran.
+- The source transaction **committed** rather than rolled back.
+- An `AFTER_COMMIT` listener executed after data became durable.
+- An asynchronous `@ApplicationModuleListener` completed.
+- The Event Publication Registry recorded or marked a publication complete.
+- Kafka/RabbitMQ/HTTP received an integration event.
+- An external system produced a single side effect without duplicating on retries.
 
-Đó là **giới hạn bằng chứng** của việc mock event publisher: test chứng minh **ý định phát** ở cấp một lời gọi Java, chứ không chứng minh toàn bộ cơ chế truyền và xử lý sự kiện.
+That is the **evidence boundary** of mocking an event publisher: the test proves **publication intent** at the level of a Java method call, not the end-to-end event delivery and processing mechanism.
 
-Trong Spring Modulith, sự phân biệt này quan trọng vì một event có thể là hợp đồng giữa các application module; việc phát event thường diễn ra trong transaction, còn module nhận có thể xử lý sau commit, bất đồng bộ và có khả năng được retry. Test mock publisher chỉ quan sát được **một mắt xích**.
+In Spring Modulith, this distinction is vital because an event can serve as a contract between application modules; publishing typically occurs inside a transaction, while receiving modules may process post-commit, asynchronously, and with potential retries. A test mocking the publisher observes **only one link in the chain**.
 
-Bài thuộc chương **Mock và spy** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Học phần hướng đến kiểm chứng ranh giới kiến trúc với `ApplicationModules`, các quy tắc phụ thuộc giữa module, `@ApplicationModuleTest`, database, sự kiện và tích hợp; kết hợp chúng thành quality gate CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Mocks and Spies** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** course. The course aims to verify architectural boundaries with `ApplicationModules`, inter-module dependency rules, `@ApplicationModuleTest`, databases, events, and integrations, combining them into CI quality gates to prevent invalid dependencies and regressions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác `verify(publisher).publishEvent(...)` **có và không có** giá trị chứng minh gì.
-2. Viết unit test dùng `@Mock ApplicationEventPublisher`, `ArgumentCaptor` và Mockito verification để kiểm tra type/payload/điều kiện phát.
-3. Tránh bẫy hai overload `publishEvent(Object)` và `publishEvent(ApplicationEvent)`.
-4. Chọn `@ApplicationModuleTest` + `PublishedEvents` thay vì mock publisher khi muốn kiểm tra event được phát **qua Spring infrastructure thật**.
-5. Phân biệt event được phát, transaction commit, listener sau commit, publication registry và integration event tới broker.
-6. Thiết kế test **commit/rollback** có đối chứng và không khẳng định sai về `PublishedEvents`.
-7. Dùng `@MockitoBean` đúng ranh giới module/I/O, không mock publisher để chữa các lỗi wiring/kiến trúc.
-8. Xây dựng bộ test cho producer, receiver, contract, persistence, retry/idempotency và CI.
+1. State accurately what `verify(publisher).publishEvent(...)` **does and does not** prove.
+2. Write unit tests using `@Mock ApplicationEventPublisher`, `ArgumentCaptor`, and Mockito verification to check type/payload/publication conditions.
+3. Avoid the pitfall of the two overloads `publishEvent(Object)` and `publishEvent(ApplicationEvent)`.
+4. Choose `@ApplicationModuleTest` + `PublishedEvents` instead of mocking the publisher when verifying events emitted **through real Spring infrastructure**.
+5. Distinguish published events, transaction commits, post-commit listeners, the publication registry, and broker integration events.
+6. Design **commit/rollback** tests with proper controls and avoid false assertions on `PublishedEvents`.
+7. Use `@MockitoBean` at the right module/I/O boundaries without mocking the publisher to patch wiring/architecture issues.
+8. Build test suites covering producers, receivers, contracts, persistence, retry/idempotency, and CI.
 
-## 2. Thang bằng chứng: mỗi bài test chỉ chứng minh điều nó quan sát
+## 2. The Ladder of Evidence: Each Test Proves Only What It Observes
 
-| Mức | Công cụ/thiết lập | Điều có thể khẳng định | Điều chưa được khẳng định |
+| Level | Tool/setup | What can be claimed | What is NOT yet proven |
 | --- | --- | --- | --- |
-| **1. Method invocation** | Unit test, `@Mock ApplicationEventPublisher`, `verify`. | SUT đã gọi method của mock đúng số lần/đối số. | Spring event dispatch, DB, listener, commit. |
-| **2. Event được phát trong Spring context** | `@ApplicationModuleTest` + `PublishedEvents`. | Spring publisher thật đã nhận event phù hợp. | Transaction đã commit, listener ngoài module đã xử lý. |
-| **3. Commit/rollback của nguồn** | Spring-managed service + datasource thật, `TransactionTemplate` khi cần. | Dữ liệu nguồn commit/rollback theo kịch bản. | Listener async hoặc broker đã hoàn tất. |
-| **4. Listener theo phase** | `@TransactionalEventListener(AFTER_COMMIT)` thật và test có commit. | Listener thuộc context đã nhận sau commit; không nhận khi rollback. | External I/O thành công và durable retry. |
-| **5. Publication lifecycle** | Spring Modulith Event Publication Registry với store phù hợp. | Publication theo target được ghi nhận/chuyển trạng thái như mong đợi. | Broker/provider tạo đúng một business effect. |
-| **6. Adapter/wire integration** | Broker test, HTTP fake server, Testcontainers, contract assertions. | Payload, routing, serialization/ack trong môi trường thử nghiệm. | Toàn hệ thống phân tán luôn exactly-once. |
-| **7. Business outcome** | State bền vững, idempotency key, provider evidence. | Một invariant nghiệp vụ cụ thể được duy trì sau retry/recovery. | Mọi failure mode ngoài phạm vi test đều đã được chứng minh. |
+| **1. Method invocation** | Unit test, `@Mock ApplicationEventPublisher`, `verify`. | SUT called the mock method the expected number of times/with expected arguments. | Spring event dispatch, DB, listeners, commits. |
+| **2. Event published in Spring context** | `@ApplicationModuleTest` + `PublishedEvents`. | The real Spring publisher received the matching event. | Transaction committed, external module listeners processed it. |
+| **3. Source commit/rollback** | Spring-managed service + real datasource, `TransactionTemplate` when needed. | Source data committed/rolled back per scenario. | Async listeners or brokers finished. |
+| **4. Phased listener** | Real `@TransactionalEventListener(AFTER_COMMIT)` and a committing test. | Listener in context received event after commit; skipped on rollback. | External I/O succeeded and durable retries work. |
+| **5. Publication lifecycle** | Spring Modulith Event Publication Registry with an appropriate store. | Per-target publication recorded/transitioned as expected. | Broker/provider produced exactly one business effect. |
+| **6. Adapter/wire integration** | Test broker, fake HTTP server, Testcontainers, contract assertions. | Payload, routing, serialization/acks in the test environment. | The whole distributed system is always exactly-once. |
+| **7. Business outcome** | Durable state, idempotency keys, provider evidence. | A specific business invariant held after retries/recovery. | Every failure mode outside test scope is proven. |
 
-**Không có một annotation nào thay thế tất cả các mức.** Với một bài unit test, kiểm tra lời gọi publisher là hoàn toàn hợp lý, miễn tên test và kết luận không nói quá. Với bài module integration test cần event thật, lại phải chuyển công cụ quan sát.
+**No single annotation replaces all levels.** In a unit test, checking the publisher call is completely reasonable, provided the test name and claims do not overstate it. In a module integration test requiring real events, switch to the appropriate observation tool.
 
-### 2.1. Một chuỗi xử lý được chia thành nhiều mốc
+### 2.1. A Processing Flow Split Into Distinct Milestones
 
 ~~~mermaid
 sequenceDiagram
@@ -79,20 +79,20 @@ sequenceDiagram
     end
 ~~~
 
-Sơ đồ đơn giản hóa cơ chế Spring để làm rõ các mốc; listener đồng bộ `@EventListener` có thể chạy **ngay trong lúc `publishEvent` được gọi**. Listener `AFTER_COMMIT` lại chờ commit. Bộ quan sát `PublishedEvents` không được hiểu là chứng nhận mọi bước phía sau.
+This diagram simplifies Spring mechanics to clarify the milestones; synchronous `@EventListener` listeners can execute **immediately during `publishEvent`**. `AFTER_COMMIT` listeners wait for commit. The `PublishedEvents` observer must not be read as certifying every downstream step.
 
-## 3. Event publisher trong Spring có hai overload
+## 3. Spring's Event Publisher Has Two Overloads
 
-`ApplicationEventPublisher` công bố:
+`ApplicationEventPublisher` declares:
 
 ~~~java
 void publishEvent(ApplicationEvent event);
 void publishEvent(Object event);
 ~~~
 
-Tùy phiên bản Spring Framework, một overload có thể được cài đặt qua default method hoặc cơ chế tương đương, nhưng ở góc độ Java **đây là hai signature có thể chọn khi gọi**.
+Depending on the Spring Framework version, one overload may be implemented via a default method or equivalent mechanism, yet from Java's perspective **these are two candidate signatures at call sites**.
 
-Nếu event là record thường:
+If the event is a plain record:
 
 ~~~java
 public record OrderPlaced(UUID orderId) {}
@@ -100,39 +100,39 @@ public record OrderPlaced(UUID orderId) {}
 publisher.publishEvent(new OrderPlaced(orderId));
 ~~~
 
-Java chọn overload **`publishEvent(Object)`**, vì `OrderPlaced` không extends `ApplicationEvent`. Nếu event là subclass của `ApplicationEvent`, Java sẽ chọn overload cụ thể hơn.
+Java selects **`publishEvent(Object)`**, because `OrderPlaced` does not extend `ApplicationEvent`. If an event subclasses `ApplicationEvent`, Java picks the more specific overload.
 
-Với Mockito, tránh assertion quá mơ hồ:
+With Mockito, avoid overly ambiguous assertions:
 
 ~~~java
-// Không nên dùng khi cần biết overload chính xác.
+// Avoid when exact overload selection matters.
 verify(publisher).publishEvent(any());
 ~~~
 
-`any()` generic có thể khiến Java chọn overload phù hợp nhất theo overload resolution, không phải overload mà production đã gọi; từ đó gây lỗi “Wanted but not invoked” khó hiểu.
+Generic `any()` can cause Java to pick the most specific overload via overload resolution rather than the overload production called, leading to confusing "Wanted but not invoked" failures.
 
-Ưu tiên matcher có kiểu cụ thể:
+Prefer a typed matcher:
 
 ~~~java
 verify(publisher).publishEvent(any(OrderPlaced.class));
 ~~~
 
-Hoặc dùng `ArgumentCaptor<OrderPlaced>` và kiểm tra payload. Với một record `OrderPlaced`, kiểu được truyền vào `publishEvent` rõ ràng là `Object`. **Không dùng `any(ApplicationEvent.class)` để bắt record payload không extends `ApplicationEvent`.**
+Or use `ArgumentCaptor<OrderPlaced>` and inspect the payload. For an `OrderPlaced` record, the parameter type passed to `publishEvent` is clearly `Object`. **Never use `any(ApplicationEvent.class)` to match record payloads that do not extend `ApplicationEvent`.**
 
-### 3.1. Publisher là một abstraction của Spring, không phải broker
+### 3.1. The Publisher Is a Spring Abstraction, Not a Broker
 
-`ApplicationEventPublisher` chỉ là cổng **phát sự kiện ứng dụng** trong Spring `ApplicationContext`. Lời gọi đó tự nó không tương đương:
+`ApplicationEventPublisher` is merely Spring `ApplicationContext`'s **in-process application event publishing** interface. Calling it is not equivalent to:
 
-- Một Kafka record đã có offset.
-- Một HTTP POST tới service ngoài.
-- Một row trong outbox đã được commit.
-- Một consumer đã acknowledge.
+- A Kafka record receiving an offset.
+- An HTTP POST reaching an external service.
+- An outbox row being committed.
+- A consumer acknowledging delivery.
 
-Muốn externalize event, phải có **adapter/event externalization configuration** và một test tích hợp riêng kiểm tra transport thực hoặc test harness.
+To externalize events, you need an **adapter/event externalization configuration** and a dedicated integration test verifying real transport or a test harness.
 
-## 4. Kiến trúc ví dụ: orders phát event, notifications nhận event
+## 4. Architectural Example: orders Publishes Events, notifications Receives Them
 
-Giả sử ứng dụng Spring Boot có root package `com.example.shop`, hai application module `orders` và `notifications`:
+Suppose a Spring Boot application has root package `com.example.shop` and two application modules `orders` and `notifications`:
 
 ~~~text
 com.example.shop
@@ -152,13 +152,13 @@ com.example.shop
     └── NotificationGateway.java
 ~~~
 
-Mục tiêu thiết kế:
+Design goals:
 
-1. Module `orders` quản lý lệnh đặt hàng, persistence và phát `OrderPlaced`.
-2. Module `notifications` phụ thuộc vào **API event được công bố** bởi `orders`, không inject `OrderRepository` hoặc `OrderService` nội bộ.
-3. Module `notifications` lắng nghe event sau commit và gửi thông báo qua gateway thuộc trách nhiệm của chính nó.
-4. Unit test `OrderService` có thể mock publisher; module test `orders` **không mock publisher**.
-5. Test listener ở `notifications` hoặc integration test dùng event infrastructure thật, có thể mock **NotificationGateway** nếu chỉ cần cô lập I/O.
+1. The `orders` module handles order placement commands, persistence, and publishing `OrderPlaced`.
+2. The `notifications` module depends on the **published event API** of `orders`, without injecting `OrderRepository` or internal `OrderService`.
+3. The `notifications` module listens post-commit and sends notifications via a gateway under its own responsibility.
+4. Unit tests of `OrderService` may mock the publisher; module tests of `orders` **do not mock the publisher**.
+5. Listener tests in `notifications` or integration tests use real event infrastructure, and may mock **`NotificationGateway`** when isolating I/O.
 
 ~~~mermaid
 flowchart LR
@@ -172,7 +172,7 @@ flowchart LR
     IT --> PE["PublishedEvents"]
 ~~~
 
-## 5. Công bố event như một module API có chủ đích
+## 5. Publishing Events as an Intentional Module API
 
 File `orders/events/OrderPlaced.java`:
 
@@ -198,7 +198,7 @@ public record OrderPlaced(
 }
 ~~~
 
-Event là một record bất biến, chỉ chứa dữ liệu cần thiết. Không đưa `OrderEntity`, JPA proxy hoặc repository nội bộ vào payload của event chỉ vì unit test dễ verify.
+The event is an immutable record carrying only necessary data. Never put `OrderEntity`, JPA proxies, or internal repositories into event payloads just to make unit test verification easy.
 
 File `orders/events/package-info.java`:
 
@@ -207,7 +207,7 @@ File `orders/events/package-info.java`:
 package com.example.shop.orders.events;
 ~~~
 
-Trong ứng dụng có package module root `com.example.shop.orders`, named interface `events` công bố package event tới consumer. Nếu consumer chỉ được phụ thuộc sự kiện:
+In an application with module root package `com.example.shop.orders`, the `events` named interface exposes the event package to consumers. If consumers should depend only on events:
 
 File `notifications/package-info.java`:
 
@@ -217,11 +217,11 @@ File `notifications/package-info.java`:
 package com.example.shop.notifications;
 ~~~
 
-Như vậy `notifications` có thể nhận `OrderPlaced` qua API được công bố, nhưng không được trực tiếp dùng `orders.internal.OrderRepository`.
+Thus `notifications` can consume `OrderPlaced` via the exposed API, while being forbidden from directly using `orders.internal.OrderRepository`.
 
-**Module producer không cần phụ thuộc vào listener:** `orders` chỉ import lớp event do chính nó sở hữu và `ApplicationEventPublisher`. Test producer `STANDALONE` không cần dựng mock listener ở module nhận.
+**The producer module does not depend on listeners:** `orders` imports only the event class it owns and `ApplicationEventPublisher`. Producer `STANDALONE` tests do not need mock listeners from receiving modules.
 
-## 6. Entity và repository thật của module orders
+## 6. Real Entity and Repository of the orders Module
 
 File `orders/internal/OrderEntity.java`:
 
@@ -240,7 +240,7 @@ public class OrderEntity {
     private UUID id;
     private UUID customerId;
 
-    protected OrderEntity() {} // Cho JPA.
+    protected OrderEntity() {} // For JPA.
 
     public OrderEntity(UUID id, UUID customerId) {
         this.id = Objects.requireNonNull(id);
@@ -264,9 +264,9 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-Đây là persistence của **module `orders`**. Trong unit test thuần, ta có thể mock repository. Trong `@ApplicationModuleTest` cần xác nhận dữ liệu thật, phải dùng repository/datasource thật.
+This is the persistence layer of the **`orders` module**. In pure unit tests, we can mock the repository. In `@ApplicationModuleTest` needing real data verification, we must use the real repository/datasource.
 
-## 7. OrderService thật và hai đường đi commit/rollback
+## 7. Real OrderService and Two Paths: Commit vs. Rollback
 
 File `orders/OrderService.java`:
 
@@ -305,7 +305,7 @@ public class OrderService {
     public void placeAndFail(UUID orderId, UUID customerId) {
         saveAndPublish(orderId, customerId);
 
-        // Lỗi sau save và publish, trước khi outer transaction commit.
+        // Failure after save and publish, before the outer transaction commits.
         throw new IllegalStateException("Simulated rollback");
     }
 
@@ -321,13 +321,13 @@ public class OrderService {
 }
 ~~~
 
-**Lưu ý:** hai public methods có `@Transactional` và được gọi **qua bean Spring-managed proxy** trong module test. Helper `saveAndPublish` private được gọi khi transaction của public method đã bắt đầu. Nếu unit test dùng `new OrderService(...)`, không có proxy; annotation `@Transactional` không tự mở transaction.
+**Note:** both public methods have `@Transactional` and are invoked **through the Spring-managed proxy bean** in module tests. The private `saveAndPublish` helper executes once the public method's transaction has started. If a unit test constructs `new OrderService(...)`, there is no proxy; `@Transactional` does not start a transaction.
 
-`placeAndFail` là phương thức **chỉ phục vụ ví dụ rollback**. Trong code production, không tạo một public endpoint cố ý ném lỗi chỉ để viết test; hãy dùng tình huống thất bại thật của nghiệp vụ hoặc fixture thích hợp.
+`placeAndFail` exists **solely to illustrate rollback**. In production code, never create a public endpoint that intentionally throws just to enable tests; test genuine business failure scenarios or use appropriate fixtures.
 
-## 8. Unit test: mock publisher để xác minh ý định phát
+## 8. Unit Test: Mocking the Publisher to Verify Publication Intent
 
-Khi chỉ muốn bảo vệ orchestration của `OrderService`, unit test không cần Spring context:
+When only protecting `OrderService` orchestration, a unit test needs no Spring context:
 
 ~~~java
 package com.example.shop.orders;
@@ -363,7 +363,7 @@ class OrderPublisherUnitTests {
         ArgumentCaptor<OrderPlaced> captor =
                 ArgumentCaptor.forClass(OrderPlaced.class);
 
-        // Với OrderPlaced record, overload được chọn là publishEvent(Object).
+        // For the OrderPlaced record, Java resolves publishEvent(Object).
         verify(publisher).publishEvent(captor.capture());
 
         OrderPlaced event = captor.getValue();
@@ -375,40 +375,40 @@ class OrderPublisherUnitTests {
 }
 ~~~
 
-Test này có ý nghĩa: nếu service đổi payload sai `orderId` hoặc không gọi publisher, nó thất bại. Nhưng trong test:
+This test has value: if the service emits the wrong `orderId` or forgets to call the publisher, it fails. Yet in this test:
 
-- `OrderRepository` là mock, nên `save` không ghi JPA database.
-- `ApplicationEventPublisher` là mock, nên không có Spring event dispatch thực.
-- `@Transactional` trên service **không có tác dụng** vì tự khởi tạo bằng `new`.
-- Không có listener module ngoài, event registry hoặc broker nào được cấu hình.
+- `OrderRepository` is a mock, so `save` does not write to a JPA database.
+- `ApplicationEventPublisher` is a mock, so no real Spring event dispatch happens.
+- `@Transactional` on the service **has no effect** because it was instantiated with `new`.
+- No external module listeners, event registry, or brokers are configured.
 
-**Tên test nên nói “asksPublisherToPublish...” thay vì “deliversEventToNotifications...”** vì đó mới là điều thực sự được kiểm chứng.
+**The test name should say `asksPublisherToPublish...` rather than `deliversEventToNotifications...`** because that is all that is genuinely verified.
 
-### 8.1. Kiểm tra repository cũng được yêu cầu lưu
+### 8.1. Checking That the Repository Was Also Asked to Save
 
-Nếu unit test muốn chứng minh orchestration có cả lưu và phát:
+If the unit test wants to confirm orchestration performs both save and publish:
 
 ~~~java
 verify(repository).save(any(OrderEntity.class));
 verify(publisher).publishEvent(any(OrderPlaced.class));
 ~~~
 
-Cần import `OrderEntity` và `ArgumentMatchers.any`. Dù hai lời gọi đều xảy ra, test vẫn **không chứng minh dữ liệu đã commit**. Không dùng `InOrder(repository, publisher)` nếu thứ tự method invocation không phải hợp đồng; nếu cần chứng minh **chỉ publish sau commit**, `InOrder` trên hai mocks cũng không đủ.
+Import `OrderEntity` and `ArgumentMatchers.any`. Even when both calls occur, the test still **does not prove data committed**. Do not use `InOrder(repository, publisher)` if method call order is not contractual; and if you need to prove **publish only after commit**, `InOrder` across two mocks is not enough either.
 
-### 8.2. Đếm invocation theo phạm vi unit test
+### 8.2. Counting Invocations Within Unit Test Scope
 
 ~~~java
 verify(publisher, times(1))
         .publishEvent(any(OrderPlaced.class));
 ~~~
 
-Với Mockito, `verify(publisher).publishEvent(...)` mặc định tương đương `times(1)` đối với method/argument match. Điều này **không cấm** publisher nhận thêm loại event khác hoặc một `OrderPlaced` cho order khác nếu test không kiểm tra.
+In Mockito, `verify(publisher).publishEvent(...)` already defaults to `times(1)` for matching method/arguments. That **does not forbid** the publisher from receiving another event type or another `OrderPlaced` for a different order if unchecked.
 
-Nếu business contract yêu cầu đúng một `OrderPlaced` trong một command, dùng event captor và assertion cụ thể. Đừng suy ra “exactly-once giao message đến tất cả consumer” từ một `times(1)` trong một process.
+If the business contract requires exactly one `OrderPlaced` per command, use an event captor and specific assertions. Never infer "exactly-once message delivery to all consumers" from a `times(1)` check in one process.
 
-## 9. Unit test nhánh invalid: không phát event
+## 9. Invalid Branch Unit Test: No Event Published
 
-Vì service kiểm tra `orderId` và `customerId` trước khi lưu/phát, có thể viết:
+Because the service validates `orderId` and `customerId` before saving/publishing, you can write:
 
 ~~~java
 @Test
@@ -424,20 +424,20 @@ void invalidOrderIdDoesNotUseRepositoryOrPublisher() {
 }
 ~~~
 
-Đây là snippet thêm vào `OrderPublisherUnitTests`, với static imports:
+Add this snippet to `OrderPublisherUnitTests`, with static imports:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verifyNoInteractions;
 ~~~
 
-**Đây là negative contract thực sự:** dữ liệu không hợp lệ phải bị chặn trước mọi side effect. `verifyNoInteractions` chỉ nói không có method invocation lên **hai mock** tại thời điểm assertion; nó không nói gì về HTTP client, DB hoặc listener khác không có trong unit test.
+**This is a genuine negative contract:** invalid data must be rejected before any side effects. `verifyNoInteractions` only asserts no method invocations hit **those two mocks** at the moment of assertion; it says nothing about HTTP clients, DBs, or listeners absent from the unit test.
 
-Nếu code thay đổi để kiểm tra dữ liệu sau `repository.save`, test này phát hiện hành vi không mong muốn. Nếu contract yêu cầu validate ở API layer khác, hãy chọn test ở đúng tầng để không bắt service thực thi một trách nhiệm chưa được giao.
+If code changes to validate after `repository.save`, this test catches the unwanted behavior. If the contract places validation at an outer API layer instead, test it at the right layer so you do not force a responsibility onto the service that it was not assigned.
 
-## 10. Khi publisher mock ném exception
+## 10. When the Mock Publisher Throws an Exception
 
-`publishEvent(...)` là method `void`, nên muốn mô phỏng nó ném exception dùng `doThrow`:
+`publishEvent(...)` is a `void` method, so use `doThrow` to simulate it throwing:
 
 ~~~java
 @Test
@@ -459,24 +459,24 @@ void publisherFailurePropagatesFromService() {
 }
 ~~~
 
-Cần static import `Mockito.doThrow`, `Mockito.any`, `assertThatThrownBy` và import `OrderEntity` như trên. **Không thể** dùng `when(publisher.publishEvent(...))` vì method trả về `void`.
+Add static imports `Mockito.doThrow`, `Mockito.any`, `assertThatThrownBy`, and import `OrderEntity` as above. You **cannot** write `when(publisher.publishEvent(...))` because the method returns `void`.
 
-Những gì test chứng minh:
+What this test proves:
 
-1. Service không bắt/nuốt `IllegalStateException` từ mock publisher.
-2. Lệnh `save` trên mock repository được gọi trước khi mock publisher ném lỗi.
+1. The service does not catch/swallow `IllegalStateException` from the mock publisher.
+2. `save` on the mock repository ran before the mock publisher threw.
 
-Những gì **không chứng minh**:
+What it **does not prove**:
 
-- Database rollback khi event publish thất bại (không có database/transaction thật).
-- Một listener thật có thể ném cùng exception trong pha nào.
-- Spring đã thử ghi durable publication hoặc sẽ retry như thế nào.
+- Database rollback when event publishing fails (no real database/transaction).
+- Which phase a real listener might throw that exception in.
+- Whether Spring attempted a durable publication write or how retries behave.
 
-Trong Spring, **listener đồng bộ** `@EventListener` có thể ném exception ngay trong lúc `publishEvent` chạy; listener `AFTER_COMMIT` và `@ApplicationModuleListener` có thời điểm/lifecycle khác. Một mock ném exception ngay tại publish **không mô phỏng trung thực mọi cơ chế này**.
+In Spring, a **synchronous `@EventListener`** can throw immediately while `publishEvent` runs; `AFTER_COMMIT` listeners and `@ApplicationModuleListener`s have different timing and lifecycles. A mock throwing directly inside `publishEvent` **does not faithfully simulate all of those mechanisms**.
 
-## 11. Anti-pattern: mock publisher trong module integration test
+## 11. Anti-Pattern: Mocking the Publisher in a Module Integration Test
 
-Khi mục tiêu là chứng minh `OrderPlaced` được phát qua Spring thật, đoạn cấu hình sau là lựa chọn không phù hợp:
+When the goal is proving `OrderPlaced` is emitted through real Spring infrastructure, the following setup is an unsuitable choice:
 
 ~~~java
 @ApplicationModuleTest
@@ -495,21 +495,21 @@ class OrderEventTests {
 }
 ~~~
 
-Đây là **ví dụ anti-pattern**, không phải một module test được khuyến nghị. `@MockitoBean` thay/thêm mock trong Spring context; việc Spring giải quyết `ApplicationEventPublisher` còn liên quan tới dependency đặc biệt của `ApplicationContext`, nên không dựa vào cấu hình này như một phép kiểm chứng chung cho mọi version/context.
+This is an **anti-pattern example**, not a recommended module test. `@MockitoBean` replaces/adds a mock in the Spring context; how Spring resolves `ApplicationEventPublisher` also involves special `ApplicationContext` dependencies, so do not rely on this setup as a general verification pattern across versions/contexts.
 
-Ngay cả nếu `OrderService` inject đúng mock và test pass, nó chỉ chứng minh **bean đã gọi mock**. Event infrastructure có thể bị bypass, `PublishedEvents` không còn quan sát đúng đường phát, listener không chạy và registry không được kiểm chứng.
+Even if `OrderService` injects the mock and the test passes, it proves only that **the bean called the mock**. Event infrastructure may be bypassed, `PublishedEvents` can no longer observe the real emission path, listeners do not run, and the registry is untested.
 
-**Cách sửa:** bỏ mock publisher, chạy `OrderService` thật trong `@ApplicationModuleTest`, dùng `PublishedEvents` cho producer; mock **collaborator ngoài module hoặc cổng I/O** nếu test cần cô lập hành vi khác.
+**Fix:** remove the mock publisher, run real `OrderService` inside `@ApplicationModuleTest`, and use `PublishedEvents` for the producer; mock **cross-module collaborators or I/O ports** if the test needs to isolate other behavior.
 
-### 11.1. Không cần mock listener ở module ngoài
+### 11.1. No Need to Mock External Module Listeners
 
-`orders` chỉ phát `OrderPlaced`. Trong `@ApplicationModuleTest(STANDALONE)` thuộc package `orders`, bean listener ở `notifications` thường không được bootstrap. Do đó không có lý do khai báo `@MockitoBean NotificationListener` để “giữ test độc lập”.
+`orders` only publishes `OrderPlaced`. In `@ApplicationModuleTest(STANDALONE)` under `orders`, listener beans in `notifications` are normally not bootstrapped. Thus there is no reason to declare `@MockitoBean NotificationListener` to "keep the test independent."
 
-Khi muốn kiểm tra listener, viết **test của module `notifications`** hoặc integration test nạp cả hai module và event infrastructure thật.
+When you want to test the listener, write **tests in the `notifications` module** or an integration test loading both modules and real event infrastructure.
 
-## 12. @ApplicationModuleTest + PublishedEvents: bằng chứng mạnh hơn
+## 12. @ApplicationModuleTest + PublishedEvents: Stronger Evidence
 
-Module test cho `orders` có thể giữ service, JPA repository và publisher thật:
+A module test for `orders` can keep the service, JPA repository, and publisher real:
 
 ~~~java
 package com.example.shop.orders;
@@ -556,26 +556,26 @@ class OrderPublicationModuleTests {
 }
 ~~~
 
-Điều kiện cần: dự án đã có Spring Modulith test support, Spring Data JPA, test datasource, transaction manager và schema tương thích. Lớp test đặt trong package `orders` để Spring Modulith xác định scope. Không gắn `@Transactional` ở test class nếu cần service **commit transaction riêng** và kiểm tra thêm listener sau commit.
+Prerequisites: the project has Spring Modulith test support, Spring Data JPA, a test datasource, a transaction manager, and matching schema. Place the test class in the `orders` package so Spring Modulith determines the scope. Omit `@Transactional` on the test class if you need the service to **commit its own transaction** and also test post-commit listeners.
 
-**Bằng chứng thu được:**
+**Evidence obtained:**
 
-- `OrderService` và `OrderRepository` thật chạy bên trong Spring context hạn chế theo module.
-- Dữ liệu order có thể được truy vấn qua JPA sau lời gọi service.
-- `PublishedEvents` quan sát event đã được phát qua publisher thật.
-- Event đúng loại, đúng `orderId`/`customerId` và có metadata cần thiết.
+- Real `OrderService` and `OrderRepository` run inside a module-scoped Spring context.
+- Order data can be queried via JPA after the service call.
+- `PublishedEvents` observes the event emitted via the real publisher.
+- The event has the right type, `orderId`/`customerId`, and required metadata.
 
-**Bằng chứng chưa có:** listener `notifications` đã nhận, registry đã completed, broker đã nhận hoặc khách hàng đã nhận thông báo. `STANDALONE` thường cố ý loại các module khác khỏi context.
+**Evidence not yet obtained:** whether the `notifications` listener received it, the registry marked it completed, a broker received it, or the customer received a notification. `STANDALONE` intentionally excludes other modules from the context.
 
-### 12.1. Tránh assert mọi event của toàn context
+### 12.1. Avoid Asserting Across All Context Events
 
-Không nên:
+Avoid:
 
 ~~~java
 assertThat(events.ofType(OrderPlaced.class)).hasSize(1);
 ~~~
 
-nếu test environment có các luồng khác tạo `OrderPlaced` độc lập. Khi kiểm tra một command, lọc theo **order ID riêng**:
+if the test environment has other flows generating `OrderPlaced` independently. When testing a single command, filter by **its unique order ID**:
 
 ~~~java
 assertThat(events.ofType(OrderPlaced.class)
@@ -583,15 +583,15 @@ assertThat(events.ofType(OrderPlaced.class)
         .hasSize(1);
 ~~~
 
-Điều này giảm nhiễu từ fixture, các listener test khác hoặc sự kiện phụ trợ. Dù vậy, mỗi test vẫn phải quản lý transaction, context và dữ liệu riêng phù hợp.
+This reduces noise from fixtures, other listener tests, or auxiliary events. Still, each test must manage its own transactions, context, and data isolation properly.
 
-## 13. Trường hợp rollback: publishEvent đã gọi nhưng AFTER_COMMIT không chạy
+## 13. Rollback Case: publishEvent Was Called, Yet AFTER_COMMIT Does Not Run
 
-Một ngộ nhận nguy hiểm:
+A dangerous misconception:
 
-> “Transaction rollback thì event chưa từng được publish, nên `PublishedEvents` phải rỗng.”
+> "If a transaction rolls back, the event was never published, so `PublishedEvents` must be empty."
 
-Trong service ví dụ:
+In our example service:
 
 ~~~java
 @Transactional
@@ -601,27 +601,27 @@ public void placeAndFail(UUID orderId, UUID customerId) {
 }
 ~~~
 
-Lệnh `publisher.publishEvent(new OrderPlaced(...))` đã **được gọi trước khi exception xuất hiện**. Rollback sau đó không thể “xóa” lời gọi Java đã xảy ra. Vì vậy:
+`publisher.publishEvent(new OrderPlaced(...))` was **called before the exception was thrown**. Rolling back afterward cannot "erase" the Java call that already occurred. Thus:
 
-- Mockito mock publisher có thể ghi nhận invocation ngay cả khi transaction sẽ rollback.
-- `PublishedEvents` có thể đã ghi nhận event phát trong context.
-- Lệnh ghi database thuộc transaction nguồn được rollback (nếu không có giao tác độc lập xen vào).
-- Listener `@TransactionalEventListener(AFTER_COMMIT)` không được thực thi cho transaction đó.
-- Listener đồng bộ `@EventListener` có thể **đã chạy** trong lúc publish; nếu nó gửi HTTP/email ngay, rollback DB không thu hồi side effect ngoài.
+- A Mockito mock publisher can record an invocation even when the transaction rolls back.
+- `PublishedEvents` may already have recorded the event published in the context.
+- Database writes in the source transaction are rolled back (assuming no independent transaction intervened).
+- `@TransactionalEventListener(AFTER_COMMIT)` listeners do not execute for that transaction.
+- Synchronous `@EventListener` listeners may **already have run** during publish; if they sent HTTP requests/emails immediately, a DB rollback does not undo external side effects.
 
-### 13.1. Ba mệnh đề cần kiểm tra riêng
+### 13.1. Three Claims to Check Separately
 
-| Mệnh đề | Kịch bản rollback sau publish | Công cụ |
+| Claim | Post-publish rollback scenario | Tool |
 | --- | --- | --- |
-| `publishEvent` có từng được gọi? | **Có**, theo code ví dụ. | Unit verify hoặc `PublishedEvents` quan sát lời gọi phát. |
-| Dữ liệu order có commit không? | **Không** nếu Spring transaction rollback đúng. | Query repository/datasource sau transaction. |
-| Listener `AFTER_COMMIT` có chạy không? | **Không** cho giao tác rollback. | Listener probe/integration test với positive control commit. |
+| Was `publishEvent` ever called? | **Yes**, per the example code. | Unit `verify` or `PublishedEvents` observing the publish call. |
+| Did order data commit? | **No** if Spring transaction rollback works properly. | Query repository/datasource after transaction. |
+| Did `AFTER_COMMIT` listeners run? | **No** for the rolled-back transaction. | Listener probe/integration test with a committing positive control. |
 
-Không dùng một assertion `verify(publisher)` để suy luận cả ba mệnh đề. Đặc biệt, **không assert `PublishedEvents.isEmpty()` chỉ vì rollback** nếu code đã phát event trước khi lỗi.
+Do not use a single `verify(publisher)` assertion to infer all three claims. In particular, **never assert `PublishedEvents.isEmpty()` solely because of rollback** when the code published the event before failing.
 
-### 13.2. Test rollback với database thật
+### 13.2. Testing Rollback with a Real Database
 
-Thêm vào lớp `OrderPublicationModuleTests`:
+Add to `OrderPublicationModuleTests`:
 
 ~~~java
 @Test
@@ -637,17 +637,17 @@ void rolledBackOrderDoesNotPersist(
 
     assertThat(repository.existsById(orderId)).isFalse();
 
-    // ĐỪNG suy ra event chưa từng được phát.
-    // publishedEvents có thể vẫn thấy OrderPlaced cho orderId này.
-    // Callback AFTER_COMMIT cần được test bằng listener thật.
+    // DO NOT infer the event was never published.
+    // publishedEvents may still see OrderPlaced for this orderId.
+    // AFTER_COMMIT callbacks must be tested with a real listener.
 }
 ~~~
 
-Thêm static import `assertThatThrownBy`. Biến `publishedEvents` hiện diện để nhắc về việc quan sát event; có thể bỏ khỏi tham số test nếu không cần truy vấn. **Điểm được chứng minh trong test này chỉ là rollback của row order**.
+Add static import `assertThatThrownBy`. The `publishedEvents` parameter is shown as a reminder about event observation; it can be removed from the test signature if not queried. **The only thing proven in this test is rollback of the order row**.
 
-## 14. Kiểm tra listener AFTER_COMMIT bằng test probe thật
+## 14. Testing AFTER_COMMIT Listeners with a Real Test Probe
 
-Để có bằng chứng listener sau commit **không chạy khi rollback** và **chạy khi commit**, hãy dùng một bean test-only nhận `OrderPlaced` bằng `@TransactionalEventListener`. Đừng mock publisher.
+To prove a post-commit listener **does not run on rollback** and **does run on commit**, register a test-only bean listening to `OrderPlaced` via `@TransactionalEventListener`. Do not mock the publisher.
 
 ~~~java
 package com.example.shop.orders;
@@ -724,41 +724,41 @@ class OrderCommitProbeTests {
 }
 ~~~
 
-**Vì sao probe này có giá trị?** Nó đăng ký một **listener thật** trong test context, chỉ ghi nhận callback `AFTER_COMMIT`. Hai test đối chứng chứng minh cả điều kiện dương (commit thì callback chạy) lẫn điều kiện âm (rollback thì không). Nếu chỉ có test rollback không thấy callback, test có thể xanh vì listener chưa được đăng ký — positive control giúp bắt lỗi đó.
+**Why is this probe valuable?** It registers a **real listener** in the test context that records only `AFTER_COMMIT` callbacks. The paired control tests prove both the positive condition (callback runs on commit) and the negative condition (skipped on rollback). If you had only a rollback test expecting no callback, it could pass simply because the listener was never registered — the positive control catches that mistake.
 
-`CommitProbe` dùng `Set` thread-safe và order ID riêng để giảm nhiễu từ Spring context cache. Ví dụ giả định default `@TransactionalEventListener` đồng bộ, **không thêm `@Async`**; khi listener thật bất đồng bộ, cần chờ theo điều kiện.
+`CommitProbe` uses a thread-safe `Set` and unique order IDs to minimize interference across cached Spring contexts. The example assumes the default synchronous `@TransactionalEventListener` with **no `@Async`**; when the real listener is asynchronous, await conditionally.
 
-**Điều kiện rất quan trọng:** không bọc cả lớp test bằng `@Transactional` tự rollback cuối method, vì `OrderService` có thể join transaction test khiến callback `AFTER_COMMIT` không xảy ra giữa các assertions.
+**Crucial requirement:** do not wrap the test class in an auto-rolling-back `@Transactional`, because `OrderService` may join the test transaction and prevent `AFTER_COMMIT` callbacks from firing between assertions.
 
-### 14.1. @Transactional trên test thay đổi toàn bộ bằng chứng
+### 14.1. Class-Level @Transactional Changes All Evidence
 
-Nếu dùng:
+If you use:
 
 ~~~java
 @ApplicationModuleTest
 @Transactional
 class MisleadingCommitTest {
-    // Spring Test có thể rollback transaction test sau method.
+    // Spring Test may roll back the test transaction after the method.
 }
 ~~~
 
-thì `service.place(...)` thường tham gia outer transaction, không tự commit lúc method trả về. Một assertion listener chưa được gọi tại thời điểm đó **không chứng minh** phase được cấu hình đúng.
+`service.place(...)` usually joins the outer transaction and does not commit when the method returns. Asserting that a listener was not yet invoked at that point **does not prove** the phase is configured properly.
 
-Với test cần điều khiển mốc giao tác có thể dùng `TransactionTemplate`, `TestTransaction` hoặc service `@Transactional` qua Spring proxy mà **không có transaction test bao ngoài**.
+When tests need to control transaction boundaries, use `TransactionTemplate`, `TestTransaction`, or an `@Transactional` service called through a Spring proxy **with no enclosing test transaction**.
 
-## 15. So sánh @EventListener, @TransactionalEventListener và @ApplicationModuleListener
+## 15. Comparing @EventListener, @TransactionalEventListener, and @ApplicationModuleListener
 
-| Loại listener | Thời điểm thường gặp | Khi publish rồi rollback | Test cần gì? |
+| Listener type | Typical timing | When published then rolled back | What tests need |
 | --- | --- | --- | --- |
-| `@EventListener` đồng bộ | Ngay trong luồng publish với multicaster mặc định đồng bộ. | **Có thể đã chạy**; exception có thể truyền ngược publisher. | Spring event dispatch thật và assertion hành vi. |
-| `@TransactionalEventListener(BEFORE_COMMIT)` | Trước commit của transaction. | Có thể chạy nếu transaction đến giai đoạn before-commit; không phải AFTER_COMMIT. | Transaction thật, kiểm tra phase. |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Sau commit thành công. | Không chạy. | Commit-vs-rollback positive/negative controls. |
-| `@TransactionalEventListener(AFTER_ROLLBACK)` | Sau rollback. | Có thể chạy khi rollback. | Transaction điều khiển rõ. |
-| `@ApplicationModuleListener` | Meta-annotation của Spring Modulith cho xử lý event theo transaction, thường async và transaction mới. | Thông thường không xử lý sau rollback transaction nguồn. | Nạp receiver, commit thật, chờ callback/side effect. |
+| Synchronous `@EventListener` | Immediately in the publish call under the default synchronous multicaster. | **May already have run**; exceptions can propagate back to the publisher. | Real Spring event dispatch and behavior assertions. |
+| `@TransactionalEventListener(BEFORE_COMMIT)` | Before transaction commit. | Can run if transaction reaches before-commit; not `AFTER_COMMIT`. | Real transaction, phase checks. |
+| `@TransactionalEventListener(AFTER_COMMIT)` | After successful commit. | Does not run. | Commit-vs-rollback positive/negative controls. |
+| `@TransactionalEventListener(AFTER_ROLLBACK)` | After rollback. | Can run on rollback. | Explicitly controlled transactions. |
+| `@ApplicationModuleListener` | Spring Modulith meta-annotation for transactional event handling, typically async and in a new transaction. | Normally does not process after source transaction rollback. | Load receiver, real commit, await callbacks/side effects. |
 
-Cần tính tới cấu hình custom `ApplicationEventMulticaster`, `@Async`, `fallbackExecution` và phiên bản framework: các yếu tố ấy có thể thay đổi timing/dispatch. **Không dùng Mockito mock publisher để xác nhận các semantics này.**
+Account for custom `ApplicationEventMulticaster`, `@Async`, `fallbackExecution`, and framework version: they can alter timing and dispatch. **Never use a Mockito mock publisher to verify these semantics.**
 
-### 15.1. Receiver mẫu dùng @ApplicationModuleListener
+### 15.1. Sample Receiver Using @ApplicationModuleListener
 
 File `notifications/NotificationGateway.java`:
 
@@ -798,22 +798,22 @@ class OrderNotificationListener {
 }
 ~~~
 
-Trong test của `notifications`, có thể dùng `@MockitoBean NotificationGateway` để **không gửi email thật**, trong khi listener và cơ chế event chạy thật. Như vậy test chứng minh lời gọi của listener tới gateway trong một event flow, nhưng vẫn cần test adapter/provider riêng nếu muốn chứng minh email thực sự được gửi.
+In `notifications` tests, you can use `@MockitoBean NotificationGateway` to **avoid sending real emails**, while the listener and event mechanism execute for real. That proves the listener calls the gateway during an event flow, though you still need separate adapter/provider tests to prove emails are actually delivered.
 
-Nếu `NotificationGateway` có implementation thực, hãy bảo đảm test cô lập nó đúng theo bean name/qualifier hoặc thay tại port. Trong module test `notifications`, event nguồn có thể được kích hoạt bằng `Scenario` hoặc test fixture phát event trong transaction; **không gọi trực tiếp `listener.on(event)` rồi nói đã test `AFTER_COMMIT`**.
+If `NotificationGateway` has a real implementation, ensure tests isolate it by exact bean name/qualifier or replace it at the port. In `notifications` module tests, the source event can be triggered using `Scenario` or a test fixture publishing inside a transaction; **never call `listener.on(event)` directly and claim `AFTER_COMMIT` was tested**.
 
-## 16. Scenario/Awaitility: chờ kết quả của listener, không chỉ method call
+## 16. Scenario/Awaitility: Waiting for Listener Outcomes, Not Just Method Calls
 
-`@ApplicationModuleListener` thường chạy bất đồng bộ; một test kiểu:
+`@ApplicationModuleListener` normally runs asynchronously; a test like:
 
 ~~~java
 publisher.publishEvent(event);
 verify(gateway).sendOrderConfirmation(orderId, eventId);
 ~~~
 
-có thể fail vì listener chưa kịp xử lý, hoặc pass khi gateway đã được gọi nhưng side effect/database completion chưa xong.
+can fail because the listener has not executed yet, or pass once the gateway was called while downstream DB completion is still unfinished.
 
-Khi test receiver thật, ưu tiên chờ **trạng thái nghiệp vụ**:
+When testing the real receiver, prefer waiting on **business state**:
 
 ~~~java
 await().atMost(Duration.ofSeconds(10))
@@ -824,22 +824,22 @@ await().atMost(Duration.ofSeconds(10))
         });
 ~~~
 
-Đây là **snippet integration test**, yêu cầu repository thật, imports Awaitility/`Duration`, dữ liệu test và event đã được phát trong transaction commit. Spring Modulith cũng cung cấp `Scenario` để diễn đạt stimulate-event-and-wait trong module test.
+This is an **integration test snippet**, requiring a real repository, Awaitility/`Duration` imports, test data, and an event published in a committed transaction. Spring Modulith also provides `Scenario` to express stimulate-event-and-wait in module tests.
 
-Nếu mục tiêu chỉ là kiểm tra listener gọi gateway đúng payload, có thể dùng Mockito `verify(..., timeout(...))` ở receiver test, nhưng hãy nói chính xác rằng bằng chứng chỉ là **gateway được gọi**:
+If the goal is merely checking the listener calls the gateway with the right payload, Mockito `verify(..., timeout(...))` can work in receiver tests, provided you accurately state the evidence is only that **the gateway was called**:
 
 ~~~java
 verify(gateway, timeout(2_000))
         .sendOrderConfirmation(orderId, eventId);
 ~~~
 
-`timeout` có thể trả ngay khi invocation đầu tiên thỏa điều kiện; nó **không** chứng minh không có lời gọi trùng sau đó. Với retry/recovery, cần idempotency và integration assertions.
+`timeout` can return as soon as the first invocation satisfies the condition; it **does not** prove no duplicate call occurs afterward. For retries/recovery, idempotency and integration assertions are needed.
 
-## 17. Event Publication Registry: không xuất hiện trong publisher mock
+## 17. Event Publication Registry: Invisible to a Mock Publisher
 
-Spring Modulith có Event Publication Registry để ghi nhận những publication hướng tới các transactional event listener và theo dõi chúng đã hoàn tất hay chưa. Tùy cấu hình và event publication store đang dùng, registry có thể hỗ trợ khôi phục incomplete publications.
+Spring Modulith includes an Event Publication Registry to record publications targeting transactional event listeners and track whether they have completed. Depending on configuration and the event publication store used, the registry can support recovering incomplete publications.
 
-Khi test chỉ dùng:
+When a test only uses:
 
 ~~~java
 @Mock ApplicationEventPublisher publisher;
@@ -847,21 +847,21 @@ Khi test chỉ dùng:
 verify(publisher).publishEvent(any(OrderPlaced.class));
 ~~~
 
-không có `ApplicationContext` thực phân phối sự kiện, nên **không có bằng chứng** về:
+no real `ApplicationContext` dispatches the event, so there is **no evidence** about:
 
-- Target listener nào được phát hiện.
-- Publication record đã được tạo trong cùng transaction nguồn.
-- Rollback có xóa/không commit record liên quan hay không.
-- Listener đã được gọi và trả về thành công để đánh dấu complete.
-- Publication thất bại có còn incomplete và có được retry/recover không.
+- Which target listeners were discovered.
+- Whether a publication record was created in the same source transaction.
+- Whether rollback deleted/refrained from committing the related record.
+- Whether the listener ran and succeeded to mark completion.
+- Whether a failed publication stays incomplete and gets retried/recovered.
 
-### 17.1. Các trạng thái cần tách
+### 17.1. States to Separate
 
 ~~~mermaid
 flowchart TD
     A["ApplicationEventPublisher.publishEvent"] --> B{"Transaction outcome"}
-    B -->|"Rollback"| R["Không có AFTER_COMMIT delivery"]
-    B -->|"Commit"| C["Publication durable theo store/config"]
+    B -->|"Rollback"| R["No AFTER_COMMIT delivery"]
+    B -->|"Commit"| C["Publication durable per store/config"]
     C --> D["Target listener receives event"]
     D -->|"Success"| E["Publication marked complete"]
     D -->|"Failure"| F["Publication remains incomplete"]
@@ -869,27 +869,27 @@ flowchart TD
     G --> D
 ~~~
 
-Sơ đồ là **mô hình khái niệm**, không khẳng định mọi application luôn có durable store hoặc retry tự động. Tính bền vững phụ thuộc vào starter, registry, transaction manager, loại publication store và cấu hình resubmission của dự án.
+This diagram is a **conceptual model**, not a claim that every application automatically has a durable store or automatic retries. Durability depends on starters, the registry, the transaction manager, the publication store type, and the project's resubmission configuration.
 
-### 17.2. Bài test registry cần làm gì?
+### 17.2. What Should a Registry Test Cover?
 
-Một integration test có persistence registry thật nên có ít nhất:
+An integration test with a real persistent registry should cover at least:
 
-1. **Control commit:** phát event trong transaction commit, target được ghi nhận; listener hoàn tất thì publication được đánh dấu hoàn tất.
-2. **Listener failure:** một target listener ném lỗi; publication tương ứng còn incomplete theo contract của store/config.
-3. **Rollback nguồn:** phát event rồi transaction rollback; record cùng transaction nguồn không tồn tại bền vững nếu storage transactionally enlisted đúng.
-4. **Recovery:** kích hoạt cơ chế resubmission được cấu hình và kiểm tra completion, đồng thời xác minh side effect không nhân đôi.
-5. **Multi-target:** một event gửi tới nhiều target, trạng thái của từng target độc lập.
+1. **Commit control:** publish an event in a committing transaction, target is recorded; when the listener completes, publication is marked complete.
+2. **Listener failure:** a target listener throws; the corresponding publication remains incomplete per store/config contract.
+3. **Source rollback:** publish an event and roll back the transaction; records tied to the source transaction are not durably persisted if storage is transactionally enlisted properly.
+4. **Recovery:** trigger the configured resubmission mechanism and verify completion while confirming side effects are not duplicated.
+5. **Multi-target:** one event delivered to multiple targets tracks each target's state independently.
 
-Không giả định “một event = một publication row” khi có nhiều listener. **Publication lifecycle là theo target**, còn event ID nghiệp vụ là khóa liên kết/replay/idempotency khác.
+Do not assume "one event = one publication row" when multiple listeners exist. **Publication lifecycles are per target**, whereas the business event ID serves as another correlation/replay/idempotency key.
 
-### 17.3. Đừng tạo giả định về registry từ một test unit
+### 17.3. Do Not Infer Registry Behavior from a Unit Test
 
-Ngay cả khi `verify(publisher, times(1))` pass, registry có thể không có target nào, có nhiều target, chưa ghi vào store, hoặc listener thất bại. Những dữ liệu ấy **không thể được suy ra từ method invocation**.
+Even when `verify(publisher, times(1))` passes, the registry might have zero targets, multiple targets, fail to write to the store, or hit listener errors. Those facts **cannot be inferred from a method invocation**.
 
-## 18. Integration event: gửi ra Kafka/HTTP cần test transport riêng
+## 18. Integration Events: Sending to Kafka/HTTP Requires Dedicated Transport Tests
 
-Một application event `OrderPlaced` có thể được chuyển thành **integration event** cho một service khác thông qua adapter/event externalization:
+An application event `OrderPlaced` can be turned into an **integration event** for another service through an adapter or event externalization:
 
 ~~~mermaid
 flowchart LR
@@ -901,67 +901,67 @@ flowchart LR
     F --> G["External consumer"]
 ~~~
 
-Test mock `ApplicationEventPublisher` chặn ngay ở đầu chuỗi và **không đi tới outbound adapter**. Test `PublishedEvents` chứng minh event nội bộ có mặt, **chưa** chứng minh mapping/routing/serialization/transport.
+Tests mocking `ApplicationEventPublisher` cut off the chain at step 1 and **never reach the outbound adapter**. `PublishedEvents` tests prove the internal event exists, **not** mapping, routing, serialization, or transport.
 
-Một outbound integration test phải kiểm tra:
+An outbound integration test must verify:
 
-| Thành phần | Cần kiểm chứng |
+| Component | What to verify |
 | --- | --- |
-| **Selection** | Event nào được externalize, event nào giữ nội bộ. |
-| **Mapping** | Chuyển từ `OrderPlaced` nội bộ sang public message DTO đúng version. |
-| **Routing** | Topic/exchange/URL đúng, partition key/correlation ID phù hợp. |
-| **Serialization** | JSON/Avro/Protobuf schema, timezone/UUID/currency rõ ràng. |
-| **Transaction/commit** | Không tạo delivery bên ngoài cho nghiệp vụ rollback theo thiết kế. |
-| **Failure/retry** | Lỗi broker/network không làm mất publication cần retry. |
-| **Idempotency** | Consumer có thể xử lý duplicate với event ID ổn định. |
+| **Selection** | Which events are externalized and which remain internal. |
+| **Mapping** | Converting internal `OrderPlaced` to the right versioned public message DTO. |
+| **Routing** | Right topic/exchange/URL, right partition key/correlation ID. |
+| **Serialization** | JSON/Avro/Protobuf schema, explicit timezone/UUID/currency handling. |
+| **Transaction/commit** | No external delivery emitted for rolled-back business actions per design. |
+| **Failure/retry** | Broker/network errors do not lose publications needing retry. |
+| **Idempotency** | Consumers can handle duplicates with a stable event ID. |
 
-**Không đồng nhất** `ApplicationEventPublisher.publishEvent` với việc producer Kafka được gọi. Giữ publisher thật và dùng broker Testcontainers hoặc fake transport phù hợp; khi muốn test riêng mapper/adapter, có thể mock **gateway transport**, không thay event bus của producer.
+**Never equate** `ApplicationEventPublisher.publishEvent` with calling a Kafka producer. Keep the publisher real and use a Testcontainers broker or suitable fake transport; when testing a mapper/adapter in isolation, mock the **transport gateway**, not the producer's event bus.
 
-## 19. “Exactly once” là ba câu hỏi khác nhau
+## 19. "Exactly Once" Is Three Different Questions
 
-| Câu hỏi | Có thể kiểm tra bằng |
+| Question | Can be verified with |
 | --- | --- |
-| `OrderService` gọi publisher một lần trong unit test? | `verify(publisher, times(1))`. |
-| `OrderService` phát một `OrderPlaced` cho order ID trong module test? | `PublishedEvents.ofType(...).matching(...).hasSize(1)`. |
-| Consumer chỉ tạo một business effect dù event được giao lại? | Database unique constraint, idempotency marker, provider/reconciliation integration test. |
+| Did `OrderService` call the publisher once in a unit test? | `verify(publisher, times(1))`. |
+| Did `OrderService` emit one `OrderPlaced` for the order ID in a module test? | `PublishedEvents.ofType(...).matching(...).hasSize(1)`. |
+| Does the consumer create only one business effect even if the event is redelivered? | Database unique constraints, idempotency markers, provider/reconciliation integration tests. |
 
-Ngay cả khi producer chỉ phát **một lần**, hệ thống event-driven có thể thực hiện lại listener do:
+Even when the producer emits **once**, an event-driven system can re-run a listener because:
 
-- Transaction listener đã xử lý side effect nhưng lỗi trước khi completion được ghi.
-- Broker gửi lại message sau consumer restart.
-- Network timeout khiến sender không biết request bên ngoài đã thành công chưa.
-- Cơ chế replay/recovery của Event Publication Registry.
+- The transactional listener processed the side effect yet failed before completion was recorded.
+- The broker redelivered the message after a consumer restart.
+- A network timeout left the sender unsure whether the external request succeeded.
+- Event Publication Registry replay/recovery fired.
 
-Một event cần `eventId` ổn định qua retry/replay; consumer lưu marker hoặc sử dụng idempotency key tại provider. **Mockito verification trong một test process không bao phủ vòng đời phân tán**.
+Events need a stable `eventId` across retries/replays; consumers store markers or pass idempotency keys to providers. **Mockito verification in a single test process does not cover distributed lifecycles.**
 
-### 19.1. Khi nào nên mock gateway ở receiver?
+### 19.1. When Should You Mock the Gateway in the Receiver?
 
-Ở test riêng `notifications`, `@MockitoBean NotificationGateway` là hợp lý nếu mục tiêu là listener nhận đúng `orderId`, `eventId` và xử lý exception/retry. Nhưng nó chỉ khẳng định **ý định gửi** qua gateway Java. Muốn chứng minh gửi email/HTTP thực, phải test adapter bằng fake server hoặc provider test environment.
+In an isolated `notifications` test, `@MockitoBean NotificationGateway` makes sense when verifying the listener receives the right `orderId` and `eventId` and handles exceptions/retries. However, it only asserts **intent to send** via the Java gateway. To prove real email/HTTP delivery, test the adapter with a fake server or provider sandbox.
 
-Sự khác nhau tương tự bài học này: **mock một boundary làm bằng chứng dừng tại boundary ấy**.
+The distinction mirrors this entire lesson: **mocking a boundary stops your evidence right at that boundary**.
 
-## 20. @MockitoBean, @Mock và @MockitoSpyBean trong bài toán event
+## 20. @MockitoBean, @Mock, and @MockitoSpyBean in Event Testing
 
-| Công cụ | Phạm vi | Dùng đúng khi | Cảnh báo |
+| Tool | Scope | Right when | Warning |
 | --- | --- | --- | --- |
-| `@Mock ApplicationEventPublisher` | Unit test thuần, không Spring context. | Chỉ cần verify publish method/payload. | Không có Spring dispatch, DB/transaction. |
-| `@MockitoBean ExternalGateway` | Spring Test context. | Cô lập I/O bên ngoài ở producer/receiver test. | Không kiểm chứng implementation gateway. |
-| `@MockitoBean ApplicationEventPublisher` | Spring context. | Hiếm khi thật sự cần; không phù hợp với test sự kiện end-to-end trong Spring. | Có thể làm lệch đường phân phối event và khiến kết luận sai. |
-| `@MockitoSpyBean Listener` | Spring context có real bean. | Quan sát real listener cụ thể khi thật sự cần. | Real behavior/side effects vẫn chạy; không thay commit/registry assertions. |
-| `PublishedEvents` | Spring Modulith module test. | Quan sát event thật được phát. | Không chứng minh listener completion. |
-| `Scenario` + DB side effect | Spring Modulith module/integration test. | Chờ phản ứng event và kết quả bền vững. | Cần giao tác/fixture phù hợp. |
+| `@Mock ApplicationEventPublisher` | Pure unit test, no Spring context. | Only need to verify publish call/payload. | No Spring dispatch, DB, or transactions. |
+| `@MockitoBean ExternalGateway` | Spring Test context. | Isolating external I/O in producer/receiver tests. | Does not verify gateway implementation. |
+| `@MockitoBean ApplicationEventPublisher` | Spring context. | Rarely truly needed; unsuitable for Spring end-to-end event tests. | Can distort event routing and produce misleading conclusions. |
+| `@MockitoSpyBean Listener` | Spring context with real bean. | Observing a specific real listener when genuinely necessary. | Real behavior/side effects still run; does not replace commit/registry assertions. |
+| `PublishedEvents` | Spring Modulith module test. | Observing real emitted events. | Does not prove listener completion. |
+| `Scenario` + DB side effects | Spring Modulith module/integration test. | Awaiting event reactions and durable outcomes. | Needs proper transaction/fixture setup. |
 
-### 20.1. Spring Framework version và bean override
+### 20.1. Spring Framework Version and Bean Overrides
 
-`@MockitoBean` và `@MockitoSpyBean` thuộc Spring Framework 6.2+ (ví dụ Spring Boot 3.4+). Các dự án Spring Boot cũ có thể dùng `@MockBean`/`@SpyBean` trong package Boot test; các annotation cũ bị deprecated từ Boot 3.4 để chuyển sang API của Framework.
+`@MockitoBean` and `@MockitoSpyBean` belong to Spring Framework 6.2+ (such as Spring Boot 3.4+). Older Spring Boot projects use `@MockBean`/`@SpyBean` from Boot's test package; the legacy annotations are deprecated starting in Boot 3.4 in favor of Framework APIs.
 
-Trong `@ApplicationModuleTest(STANDALONE)`, mock public API ngoài module có thể được tạo khi implementation không được bootstrap nhờ cơ chế **REPLACE_OR_CREATE** mặc định của `@MockitoBean`. Ngược lại, `@MockitoSpyBean` cần **bean thật đã tồn tại** để wrap, không chữa được việc module ngoài không được nạp.
+In `@ApplicationModuleTest(STANDALONE)`, a cross-module public API mock can be created when its implementation is not bootstrapped thanks to `@MockitoBean`'s default **REPLACE_OR_CREATE** mechanism. Conversely, `@MockitoSpyBean` requires an **existing real bean** to wrap and cannot cure an unloaded external module.
 
-Đừng viết `@MockitoBean(enforceOverride = true)` khi chính mục tiêu là tạo mock cho bean vắng mặt do `STANDALONE`; tùy chọn này yêu cầu target bean tồn tại để thay.
+Do not write `@MockitoBean(enforceOverride = true)` when the goal is specifically creating a mock for a bean absent under `STANDALONE`; that option requires a target bean to exist to override.
 
-## 21. Kiểm chứng ranh giới kiến trúc bằng ApplicationModules
+## 21. Verifying Architectural Boundaries with ApplicationModules
 
-Mock publisher không bảo vệ được kiến trúc module. Giả sử `notifications` import `orders.internal.OrderRepository` thay vì chỉ nhận `orders.events.OrderPlaced`: một test Mockito vẫn có thể pass, nhưng module dependency bị vi phạm.
+Mocking the publisher does not protect module architecture. Suppose `notifications` imports `orders.internal.OrderRepository` instead of only consuming `orders.events.OrderPlaced`: a Mockito test could still pass, yet module dependencies are violated.
 
 Architecture gate:
 
@@ -980,11 +980,11 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`ApplicationModules.verify()` kiểm tra cycle, access tới package không được công bố và quy tắc `allowedDependencies` theo mô hình Spring Modulith. Nó **không** kiểm tra event đã publish, listener đã xử lý hoặc Kafka đã nhận. Vì thế architecture test và event behavior/integration tests phải cùng tồn tại.
+`ApplicationModules.verify()` checks cycles, access to unexposed packages, and `allowedDependencies` rules under Spring Modulith's model. It does **not** check whether events published, listeners processed, or Kafka received messages. Thus architecture tests and event behavior/integration tests must coexist.
 
-### 21.1. Không inject trực tiếp listener của module nhận để “dễ verify”
+### 21.1. Do Not Directly Inject a Receiving Module's Listener "To Verify Easily"
 
-Một producer service kiểu:
+A producer service like:
 
 ~~~java
 class OrderService {
@@ -992,112 +992,112 @@ class OrderService {
 }
 ~~~
 
-chỉ để producer có thể gọi `notifications.send(...)` rồi Mockito verify sẽ làm coupling trực tiếp tăng. Nếu nghiệp vụ chỉ cần thông báo sự kiện, công bố `OrderPlaced` là cách giảm phụ thuộc. Tránh thay đổi architecture chỉ để có một mock dễ kiểm tra.
+just so the producer can call `notifications.send(...)` and let Mockito verify it increases direct coupling. When business only needs event notification, publishing `OrderPlaced` reduces coupling. Avoid warping architecture just to get an easy-to-verify mock.
 
-## 22. Các lỗi suy luận thường gặp
+## 22. Common Fallacies
 
-### 22.1. “verify publishEvent = event đã được delivery”
+### 22.1. "verify publishEvent = event delivered"
 
 ~~~java
 verify(publisher).publishEvent(any(OrderPlaced.class));
 ~~~
 
-**Sai kết luận:** chỉ chứng minh lời gọi tới mock. Dùng `PublishedEvents`, listener/registry và broker integration test theo mức cần thiết.
+**False conclusion:** only proves a call hit the mock. Use `PublishedEvents`, listener/registry tests, and broker integration tests at the needed layers.
 
-### 22.2. “Đã gọi publisher thì chắc chắn commit”
+### 22.2. "Publisher was called, so it definitely committed"
 
-Publisher có thể được gọi **trong transaction chưa commit**. Rollback sau publish không thu hồi lời gọi Java. Assert commit bằng database và test transaction.
+The publisher can be called **inside an uncommitted transaction**. Rolling back after publish does not undo the Java call. Assert commits with a real database and transaction tests.
 
-### 22.3. “PublishedEvents rỗng nếu transaction rollback”
+### 22.3. "PublishedEvents is empty if the transaction rolled back"
 
-**Không phải quy tắc chung.** Nếu code đã publish trước rollback, `PublishedEvents` có thể quan sát event. `AFTER_COMMIT` listener không chạy mới là điều cần kiểm tra khi commit bị hủy.
+**Not a general rule.** If code published before rolling back, `PublishedEvents` can observe the event. Checking that `AFTER_COMMIT` listeners did not run is what belongs to canceled commits.
 
-### 22.4. “Producer test chứng minh consumer hoàn tất”
+### 22.4. "Producer test proves the consumer finished"
 
-`@ApplicationModuleTest(STANDALONE)` của `orders` thường không nạp `notifications`. Cần test receiver/integration.
+`orders`'s `@ApplicationModuleTest(STANDALONE)` usually does not load `notifications`. Receiver/integration tests are needed.
 
-### 22.5. “Mock publisher giúp module test đáng tin hơn”
+### 22.5. "Mocking the publisher makes module tests more reliable"
 
-Trong test cần event thật, mock publisher làm giảm phạm vi bằng chứng. Mock public dependency ngoài module nếu cần; giữ infrastructure event thật.
+In tests needing real events, mocking the publisher shrinks evidence. Mock cross-module public dependencies when needed; keep event infrastructure real.
 
-### 22.6. “verifyNoMoreInteractions chứng minh không còn event”
+### 22.6. "verifyNoMoreInteractions proves no other events exist"
 
-`verifyNoMoreInteractions(publisher)` chỉ kiểm tra interaction chưa verify **tại thời điểm hiện tại** trên mock. Không chứng minh callback async/broker không có event khác sau đó.
+`verifyNoMoreInteractions(publisher)` checks only unverified interactions **at that instant** on the mock. It proves nothing about async callbacks or brokers emitting events later.
 
-### 22.7. “InOrder save → publish chứng minh after-commit”
+### 22.7. "InOrder save → publish proves after-commit"
 
-Thứ tự method calls không bằng transaction commit. Cần listener `AFTER_COMMIT` có test dương/âm và repository thật.
+Method call order does not equal transaction commit. Use `AFTER_COMMIT` listeners with positive/negative controls and a real repository.
 
-### 22.8. “Một lần publish = một lần side effect”
+### 22.8. "Published once = one side effect"
 
-Consumer có thể retry/replay. Idempotency phải được thiết kế và kiểm tra ở nơi ghi side effect.
+Consumers can retry/replay. Idempotency must be designed and tested where side effects are written.
 
-### 22.9. “@MockitoSpyBean listener là giải pháp kiểm thử delivery”
+### 22.9. "@MockitoSpyBean listener solves delivery testing"
 
-Spy listener vẫn chạy real logic và có thể gửi I/O thật; verify invocation không chứng minh completion/registry. Dùng gateway mock ở receiver và test flow/side effect đúng tầng.
+A spy listener still runs real logic and may trigger real I/O; verifying invocations proves neither completion nor registry updates. Mock the gateway in receiver tests and test flows/side effects at the right layer.
 
-### 22.10. “Event record tự động là integration contract”
+### 22.10. "An event record is automatically an integration contract"
 
-Event nội bộ chưa chắc phù hợp làm public message. Externalization cần mapping/version/schema/transport tests.
+Internal events are not always fit as public messages. Externalization requires mapping/version/schema/transport tests.
 
-## 23. Ma trận kiểm thử cho quality gate CI
+## 23. Test Matrix for CI Quality Gates
 
-| Gate | Mục tiêu | Công cụ | Lỗi có thể phát hiện |
+| Gate | Goal | Tools | Bugs caught |
 | --- | --- | --- | --- |
-| **Unit producer** | Đúng payload và gọi publisher khi hợp lệ. | `@Mock ApplicationEventPublisher`, captor/verify. | Quên publish, truyền sai ID. |
-| **Unit negative** | Input lỗi không save/publish. | `verifyNoInteractions`, exception assertion. | Side effect trước validation. |
-| **Module producer** | Lưu order, phát event thật. | `@ApplicationModuleTest`, JPA và `PublishedEvents`. | Sai dữ liệu, thiếu event, duplicate trong phạm vi test. |
-| **Transaction rollback** | Không commit order khi lỗi. | Spring proxy và datasource thật. | Rollback không đúng. |
-| **AFTER_COMMIT phase** | Callback chạy khi commit, không chạy khi rollback. | Test-only transactional listener có positive control. | Listener phase sai hoặc transaction test không commit. |
-| **Receiver module** | Xử lý event và gọi gateway với đúng payload. | `@ApplicationModuleTest`, `Scenario`, `@MockitoBean` gateway. | Mapping sai, không xử lý event. |
-| **Publication Registry** | Publication incomplete/completed/recovery đúng. | Store JDBC/JPA thật và integration scenarios. | Lost publication, completion sai, retry lỗi. |
-| **Adapter contract** | Public message/routing/headers/schema đúng. | Mapper tests, fake server/broker Testcontainers. | Wire contract không tương thích. |
-| **Idempotency** | Replay không nhân đôi effect. | DB constraint/marker, provider sandbox. | Duplicate email/reservation/charge. |
-| **Architecture** | Producer không phụ thuộc consumer, receiver chỉ dùng event API. | `ApplicationModules.verify()`. | Import internal, cycle, allowedDependencies sai. |
-| **Boot/wiring smoke** | App có beans/registrations thật. | `DIRECT_DEPENDENCIES` hoặc `@SpringBootTest`. | Mock che thiếu bean/config runtime. |
+| **Unit producer** | Right payload and publisher call when valid. | `@Mock ApplicationEventPublisher`, captor/verify. | Missing publish, wrong IDs passed. |
+| **Unit negative** | Invalid input neither saves nor publishes. | `verifyNoInteractions`, exception assertions. | Side effects before validation. |
+| **Module producer** | Saves order, emits real event. | `@ApplicationModuleTest`, JPA, and `PublishedEvents`. | Wrong data, missing events, in-test duplicates. |
+| **Transaction rollback** | Never commits order on failure. | Spring proxy and real datasource. | Broken rollback behavior. |
+| **AFTER_COMMIT phase** | Callback runs on commit, skipped on rollback. | Test-only transactional listener with positive control. | Wrong listener phase or non-committing test transaction. |
+| **Receiver module** | Processes event and calls gateway with right payload. | `@ApplicationModuleTest`, `Scenario`, `@MockitoBean` gateway. | Mapping bugs, unhandled events. |
+| **Publication Registry** | Accurate incomplete/completed/recovery states. | Real JDBC/JPA store and integration scenarios. | Lost publications, wrong completion, broken retries. |
+| **Adapter contract** | Public message/routing/headers/schema are right. | Mapper tests, fake server/Testcontainers broker. | Incompatible wire contracts. |
+| **Idempotency** | Replays do not duplicate effects. | DB constraints/markers, provider sandbox. | Duplicate emails/reservations/charges. |
+| **Architecture** | Producer does not depend on consumer; receiver uses only event API. | `ApplicationModules.verify()`. | Internal imports, cycles, wrong `allowedDependencies`. |
+| **Boot/wiring smoke** | App has real beans/registrations. | `DIRECT_DEPENDENCIES` or `@SpringBootTest`. | Mocks hiding missing runtime beans/configs. |
 
-**Chiến lược CI:** Unit và architecture tests chạy nhanh trên pull request; module tests có database test cũng nên chạy thường xuyên nếu chi phí phù hợp. Registry, broker và external adapter tests có thể nằm ở integration stage chuyên biệt, nhưng phải là gate cho thay đổi liên quan contract, transaction và reliability.
+**CI strategy:** Fast unit and architecture tests run on every pull request; module tests with a test database should also run frequently if cost permits. Registry, broker, and external adapter tests can live in a dedicated integration stage, while serving as mandatory gates for contract, transaction, and reliability changes.
 
-### 23.1. Kết quả test âm tính cần có đối chứng
+### 23.1. Negative Test Results Need Controls
 
-Nếu test nói listener không chạy khi rollback, phải có case **listener thực sự chạy khi commit**. Nếu không, test có thể xanh vì listener chưa được đăng ký, phase chưa cấu hình hoặc context thiếu module. Đây là nguyên tắc “positive control” quan trọng khi kiểm tra **không có side effect**.
+If a test claims a listener does not run on rollback, include a case where the **listener actually runs on commit**. Otherwise, the test can pass merely because the listener was never registered, the phase was misconfigured, or the context lacked the module. This is the vital "positive control" principle when testing **absence of side effects**.
 
-### 23.2. Quy tắc chống flaky
+### 23.2. Anti-Flakiness Rules
 
-- Dùng order ID/event ID riêng trong mỗi test.
-- Không đo bằng `Thread.sleep` cố định nếu có callback async.
-- Chờ điều kiện observable bằng `Scenario` hoặc Awaitility.
-- Quản lý reset mock, dữ liệu database, event store và broker riêng; Mockito reset **không xóa state ngoài mock**.
-- Không chạy song song các test chia sẻ cùng context/mock/registry nếu chưa thiết kế isolation.
-- Không bọc test cần commit thật trong `@Transactional` rollback tự động.
+- Use distinct order IDs/event IDs in every test.
+- Never measure with fixed `Thread.sleep` when async callbacks exist.
+- Wait on observable conditions using `Scenario` or Awaitility.
+- Manage mock resets, database data, event stores, and brokers separately; Mockito resets **do not clear state outside mocks**.
+- Do not run tests in parallel if they share contexts/mocks/registries without isolation design.
+- Do not wrap tests needing real commits in auto-rollback `@Transactional`.
 
-## 24. Quy trình debug khi “event không tới listener”
+## 24. Debugging Procedure When "Events Never Reach the Listener"
 
-Một phương pháp kiểm tra tuần tự:
+A step-by-step diagnostic checklist:
 
-1. **Producer có chạy đúng nhánh không?** Unit test có thể `verify(publisher)` hoặc capture payload.
-2. **Có phát qua Spring context thật không?** Chạy `@ApplicationModuleTest` và kiểm tra `PublishedEvents`; bỏ `@MockitoBean ApplicationEventPublisher`.
-3. **Transaction có commit không?** Query database sau lời gọi và xác nhận không bị test transaction rollback.
-4. **Listener có được nạp không?** Xác định `STANDALONE`/dependencies hoặc test receiver; kiểm tra bean registration.
-5. **Phase nào?** `@EventListener` đồng bộ, `AFTER_COMMIT` hay `@ApplicationModuleListener` bất đồng bộ? Có `fallbackExecution`/custom multicaster không?
-6. **Listener có chạy và thất bại không?** Kiểm tra exception, logs/test side effect; chờ async đúng cách.
-7. **Registry có target/store không?** Xác minh cấu hình persistence và trạng thái incomplete/completed sau transaction.
-8. **External adapter có externalize không?** Kiểm tra event selection, mapping, route và wire-level send.
-9. **Consumer có xử lý trùng hoặc lỗi schema không?** Kiểm tra contract version, idempotency và recovery.
-10. **Kiến trúc có đúng không?** Chạy `ApplicationModules.verify()`, không sửa bằng mock nội bộ.
+1. **Did the producer hit the right branch?** A unit test can `verify(publisher)` or capture the payload.
+2. **Was it emitted through a real Spring context?** Run `@ApplicationModuleTest` and check `PublishedEvents`; remove `@MockitoBean ApplicationEventPublisher`.
+3. **Did the transaction commit?** Query the database afterward and confirm no test transaction rolled it back.
+4. **Is the listener loaded?** Check `STANDALONE`/dependencies or test the receiver; verify bean registration.
+5. **Which phase?** Synchronous `@EventListener`, `AFTER_COMMIT`, or async `@ApplicationModuleListener`? Any `fallbackExecution` or custom multicaster?
+6. **Did the listener run and fail?** Inspect exceptions, logs/test side effects; await async properly.
+7. **Does the Registry have the target/store?** Verify persistence configuration and incomplete/completed states post-transaction.
+8. **Did the external adapter externalize?** Check event selection, mapping, routing, and wire-level send.
+9. **Did the consumer deduplicate or hit schema errors?** Check contract version, idempotency, and recovery.
+10. **Is the architecture valid?** Run `ApplicationModules.verify()`; never fix with internal mocks.
 
-Đừng nhảy từ bước 1 tới kết luận “Kafka hỏng” hoặc “Spring Modulith làm mất event”. Mỗi tầng có một phép kiểm chứng riêng.
+Do not jump from step 1 straight to "Kafka is broken" or "Spring Modulith lost the event." Each layer has its own verification step.
 
-## 25. Bài tập thực hành
+## 25. Practical Exercise
 
-Một hệ thống Spring Modulith có:
+A Spring Modulith system has:
 
-- `checkout`: lưu `CheckoutEntity` rồi phát `CheckoutCompleted`.
-- `loyalty`: listener sau commit ghi điểm thưởng vào database.
-- `notifications`: listener async gửi email qua `EmailGateway`.
-- `integration`: externalize `CheckoutCompleted` thành message version `v1` tới broker.
+- `checkout`: saves `CheckoutEntity` then publishes `CheckoutCompleted`.
+- `loyalty`: post-commit listener crediting reward points in the database.
+- `notifications`: async listener sending email via `EmailGateway`.
+- `integration`: externalizes `CheckoutCompleted` as a `v1` message to a broker.
 
-Team đang có test:
+The team currently has this test:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -1116,68 +1116,68 @@ class CheckoutTests {
 }
 ~~~
 
-### Câu hỏi
+### Questions
 
-1. Test trên thực sự chứng minh điều gì? Tên `checkoutIsDelivered` có phù hợp không?
-2. Nếu muốn kiểm tra event payload có `checkoutId`, `amount` và `eventId` đúng, dùng Mockito thế nào?
-3. Nếu `CheckoutCompleted` là record thường, nên tránh `any()` không định kiểu vì sao?
-4. `verify(publisher, times(1))` có chứng minh loyalty points chỉ được ghi một lần không?
-5. Nếu `complete` gọi publisher rồi transaction rollback, `PublishedEvents` có nhất thiết rỗng không?
-6. Muốn biết listener `AFTER_COMMIT` không chạy khi rollback, cần test kiểu gì?
-7. Muốn biết `notifications` có gọi `EmailGateway` với dữ liệu đúng sau commit, test đặt ở đâu?
-8. Khi test module `checkout`, có nên `@MockitoBean ApplicationEventPublisher` không?
-9. Muốn chứng minh message `CheckoutCompletedV1` tới broker đúng topic/schema, test gì là phù hợp?
-10. Nếu `notifications` import `checkout.internal.CheckoutRepository`, test nào phát hiện vấn đề?
+1. What does this test actually prove? Is the name `checkoutIsDelivered` appropriate?
+2. To verify the event payload carries the exact `checkoutId`, `amount`, and `eventId`, how should Mockito be used?
+3. If `CheckoutCompleted` is a plain record, why should untyped `any()` be avoided?
+4. Does `verify(publisher, times(1))` prove loyalty points are credited only once?
+5. If `complete` calls the publisher and then the transaction rolls back, is `PublishedEvents` guaranteed to be empty?
+6. To know an `AFTER_COMMIT` listener does not run on rollback, what kind of test is needed?
+7. To know `notifications` calls `EmailGateway` with accurate data after commit, where should the test live?
+8. When testing the `checkout` module, should you declare `@MockitoBean ApplicationEventPublisher`?
+9. To prove a `CheckoutCompletedV1` message reaches the broker on the right topic/schema, what test fits?
+10. If `notifications` imports `checkout.internal.CheckoutRepository`, which test catches the issue?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. Chỉ chứng minh `CheckoutService` **gọi mock publisher** với một `CheckoutCompleted`. Tên đúng hơn là `requestsPublicationOfCheckoutCompleted`.
-2. Dùng `ArgumentCaptor<CheckoutCompleted>`, `verify(publisher).publishEvent(captor.capture())`, assert từng field; hoặc verify bằng đối tượng expected nếu immutable/equality rõ.
-3. Vì Java chọn overload `publishEvent(Object)` cho record, còn `any()` có thể chọn overload `ApplicationEvent` cụ thể hơn gây mismatch.
-4. Không. Loyalty listener có thể retry sau failure; cần idempotency và database test phía receiver.
-5. Không. `publishEvent` đã được gọi trước rollback, nên `PublishedEvents` có thể quan sát event dù không có callback sau commit.
-6. Test listener thật `@TransactionalEventListener(AFTER_COMMIT)` trong context có transaction, positive control commit và negative control rollback.
-7. Ở module `notifications` hoặc integration test nạp listener, commit event nguồn, chờ async và có thể mock **EmailGateway** tại I/O boundary.
-8. Không khi mục tiêu là event thực; giữ publisher thật, dùng `PublishedEvents`.
-9. Integration test event externalization/adapter với broker test hoặc fake transport, assert message DTO version, topic/route, key, headers và payload.
-10. `ApplicationModules.of(...).verify()` bảo vệ named interfaces/`allowedDependencies`; mock không sửa dependency sai.
+1. It proves only that `CheckoutService` **called the mock publisher** with a `CheckoutCompleted`. A more accurate name is `requestsPublicationOfCheckoutCompleted`.
+2. Use `ArgumentCaptor<CheckoutCompleted>`, `verify(publisher).publishEvent(captor.capture())`, and assert each field; or verify with an expected object if immutable with clear equality.
+3. Because Java picks `publishEvent(Object)` for records, whereas `any()` can resolve to the more specific `ApplicationEvent` overload and cause a mismatch.
+4. No. The loyalty listener could retry after failure; idempotency and database tests on the receiver side are required.
+5. No. `publishEvent` was already called before rollback, so `PublishedEvents` may observe the event even with no post-commit callback.
+6. Test a real `@TransactionalEventListener(AFTER_COMMIT)` in a transactional context with a committing positive control and a rolling-back negative control.
+7. In the `notifications` module or an integration test loading the listener, committing the source event, awaiting async execution, and optionally mocking **`EmailGateway`** at the I/O boundary.
+8. Not when real events are the goal; keep the publisher real and use `PublishedEvents`.
+9. An event externalization/adapter integration test with a test broker or fake transport, asserting DTO version, topic/route, key, headers, and payload.
+10. `ApplicationModules.of(...).verify()` protects named interfaces/`allowedDependencies`; mocks do not fix invalid dependencies.
 
-## 26. Checklist trước khi mock ApplicationEventPublisher
+## 26. Checklist Before Mocking ApplicationEventPublisher
 
-- [ ] Đã viết rõ mục tiêu: **method invocation**, Spring event publication, transaction, listener, registry hay external delivery?
-- [ ] Nếu chỉ unit test orchestration, `@Mock ApplicationEventPublisher` là lựa chọn chấp nhận được.
-- [ ] Event record được kiểm tra bằng `ArgumentCaptor`/typed matcher, không dùng `any()` gây nhầm overload.
-- [ ] Kiểm tra đúng type, `orderId`/`eventId`/payload, số invocation theo phạm vi unit test.
-- [ ] Nhánh input lỗi có negative assertion không gọi publisher khi đó là contract.
-- [ ] Không dùng mock publisher để suy ra database commit, listener execution hoặc broker delivery.
-- [ ] Nếu cần `@ApplicationModuleTest` cho producer, giữ publisher, service và repository thật.
-- [ ] Dùng `PublishedEvents` có lọc business ID riêng, không chỉ đếm mọi event của context.
-- [ ] Phân biệt **đã gọi publishEvent** với **đã commit transaction**.
-- [ ] Không assert `PublishedEvents` rỗng chỉ vì transaction rollback sau lệnh publish.
-- [ ] Có test listener `AFTER_COMMIT` với cả commit positive control và rollback negative control khi phase quan trọng.
-- [ ] Không bọc test cần commit thật trong `@Transactional` rollback mặc định.
-- [ ] Với `@ApplicationModuleListener` async, chờ theo điều kiện qua `Scenario`/Awaitility.
-- [ ] Producer `STANDALONE` không cần mock receiver listener ngoài module.
-- [ ] Receiver test giữ listener thật, có thể mock/fake **external gateway** để cô lập I/O.
-- [ ] Nếu cần reliability, test Event Publication Registry theo target, incomplete/completed/recovery và store phù hợp.
-- [ ] Nếu externalize event, test mapping/version/routing/serialization/headers với broker hoặc fake transport.
-- [ ] Không kết luận exactly-once business effect chỉ từ `times(1)`.
-- [ ] Consumer có idempotency key/unique marker và test replay/retry.
-- [ ] Public event API được công bố bằng named interface; không rò JPA entity vào payload.
-- [ ] `ApplicationModules.verify()` được đưa vào CI để bảo vệ phụ thuộc module.
-- [ ] Có provider/receiver contract và wiring integration tests không bị mocks che khuất.
-- [ ] CI quản lý dữ liệu, context cache, registry state và async isolation.
+- [ ] Clearly stated the goal: **method invocation**, Spring event publication, transaction, listener, registry, or external delivery?
+- [ ] For pure orchestration unit tests, `@Mock ApplicationEventPublisher` is an acceptable choice.
+- [ ] Event records are checked with `ArgumentCaptor`/typed matchers rather than untyped `any()` causing overload mismatches.
+- [ ] Verified exact type, `orderId`/`eventId`/payload, and invocation count within unit test scope.
+- [ ] Invalid-input branches include negative assertions forbidding publisher calls when contractual.
+- [ ] Never use a mock publisher to infer database commits, listener execution, or broker delivery.
+- [ ] When writing `@ApplicationModuleTest` for a producer, keep the publisher, service, and repository real.
+- [ ] Use `PublishedEvents` filtered by unique business IDs rather than counting all events in the context.
+- [ ] Distinguish **called publishEvent** from **committed transaction**.
+- [ ] Do not assert `PublishedEvents` is empty solely because a transaction rolled back after `publishEvent`.
+- [ ] Have `AFTER_COMMIT` listener tests with both commit positive controls and rollback negative controls when phase matters.
+- [ ] Do not wrap tests needing real commits in auto-rollback `@Transactional`.
+- [ ] For async `@ApplicationModuleListener`, await conditionally via `Scenario`/Awaitility.
+- [ ] `STANDALONE` producer tests do not need to mock cross-module receiver listeners.
+- [ ] Receiver tests keep listeners real and may mock/fake **external gateways** to isolate I/O.
+- [ ] When reliability is required, test the Event Publication Registry per target, incomplete/completed/recovery states, and the matching store.
+- [ ] When externalizing events, test mapping/version/routing/serialization/headers with a broker or fake transport.
+- [ ] Never conclude an exactly-once business effect solely from `times(1)`.
+- [ ] Consumers have idempotency keys/unique markers and replay/retry tests.
+- [ ] Public event APIs are exposed via named interfaces; no JPA entities leak into payloads.
+- [ ] `ApplicationModules.verify()` is in CI to protect module dependencies.
+- [ ] Have provider/receiver contracts and wiring integration tests unobscured by mocks.
+- [ ] CI manages data, context caching, registry state, and async isolation.
 
-**Kết luận:** Mock `ApplicationEventPublisher` hữu ích khi mục tiêu chỉ là kiểm tra **một lời gọi phát event trong unit test**. Bằng chứng dừng lại ở mock: không có Spring dispatch, không có bảo đảm commit, không có listener completion, durable publication hay external delivery. Trong Spring Modulith, hãy nâng cấp công cụ theo mục tiêu: `@ApplicationModuleTest` + `PublishedEvents` để quan sát producer thật; transaction/listener tests để kiểm chứng `AFTER_COMMIT`; registry/integration tests để bảo vệ reliability và transport; `ApplicationModules.verify()` để giữ ranh giới kiến trúc. Khi từng tầng nói đúng điều nó chứng minh, bộ test vừa nhanh, vừa tránh cảm giác an toàn giả.
+**Conclusion:** Mocking `ApplicationEventPublisher` is useful when the goal is solely checking **an event-publishing call in a unit test**. Its evidence stops at the mock: no Spring dispatch, no commit guarantee, no listener completion, durable publication, or external delivery. In Spring Modulith, upgrade your tooling to fit the goal: `@ApplicationModuleTest` + `PublishedEvents` to observe real producers; transaction/listener tests to verify `AFTER_COMMIT`; registry/integration tests to protect reliability and transport; and `ApplicationModules.verify()` to preserve architectural boundaries. When every layer claims only what it actually proves, your test suite stays fast without creating a false sense of security.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và bootstrap modes.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional module listener, event publication, registry và recovery.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module API, named interface và dependency rules.
-- [Spring Framework — ApplicationEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html): overload `publishEvent(ApplicationEvent)` và `publishEvent(Object)`.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listener phases `BEFORE_COMMIT`, `AFTER_COMMIT`, `AFTER_ROLLBACK`.
-- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean override trong Spring Test.
-- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `verify`, `ArgumentCaptor`, `any`, `doThrow` và verification modes.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and bootstrap modes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional module listeners, event publication, registry, and recovery.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module APIs, named interfaces, and dependency rules.
+- [Spring Framework — ApplicationEventPublisher API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/ApplicationEventPublisher.html): `publishEvent(ApplicationEvent)` and `publishEvent(Object)` overloads.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `BEFORE_COMMIT`, `AFTER_COMMIT`, and `AFTER_ROLLBACK` listener phases.
+- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean overrides in Spring Test.
+- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `verify`, `ArgumentCaptor`, `any`, `doThrow`, and verification modes.
 
-> Ghi chú tương thích: ví dụ giả định Spring Framework 6.2+, Spring Modulith, Spring Data JPA và JUnit 5/Mockito có cấu hình test phù hợp. Repository schema, test datasource, transaction manager, Event Publication Registry store, broker và external gateway cần được thiết lập theo dự án thực tế. Bài thuộc bước biên soạn STEP_4; chưa chạy Gradle hoặc vòng Content QA chuyên môn.
+> Compatibility note: examples assume Spring Framework 6.2+, Spring Modulith, Spring Data JPA, and JUnit 5/Mockito with compatible test configurations. Repository schemas, test datasources, transaction managers, Event Publication Registry stores, brokers, and external gateways must be configured per actual project. This lesson belongs to authoring step STEP_4; Gradle execution and specialist Content QA have not yet been performed.

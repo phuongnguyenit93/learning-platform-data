@@ -1,10 +1,10 @@
-# Thuộc tính một giá trị và nhiều giá trị
+# Single-Valued and Multivalued Attributes
 
-## 1. Vì sao cần hiểu số lượng giá trị của LDAP attribute?
+## 1. Why Understand the Value Cardinality of an LDAP Attribute?
 
-Trong **Spring Data LDAP**, ứng dụng Java quản lý người dùng, nhóm và các đối tượng trong **directory** thông qua `LdapRepository`, Object-Directory Mapping (ODM) hoặc `LdapTemplate`. Mỗi entry có **DN** (*distinguished name*), các `objectClass` và những attribute tuân theo LDAP schema. Khác với cách hình dung một cột của bảng quan hệ thường chứa một giá trị, **một LDAP attribute có thể chứa nhiều giá trị**.
+In **Spring Data LDAP**, a Java application manages users, groups, and objects in a **directory** through `LdapRepository`, Object-Directory Mapping (ODM), or `LdapTemplate`. Each entry has a **DN** (*distinguished name*), `objectClass` values, and attributes conforming to the LDAP schema. Unlike the mental model of a relational table column usually holding one value, **an LDAP attribute can hold multiple values**.
 
-Ví dụ một nhân viên có hai tên thường dùng và hai số điện thoại:
+For example, an employee has two common names and two phone numbers:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -21,57 +21,57 @@ telephoneNumber: +84 90 123 4567
 mail: linh@example.org
 ```
 
-Những dòng lặp `cn:` và `telephoneNumber:` trong LDIF là **các giá trị của cùng một attribute**, không phải hai entry và cũng không phải hai cột trùng tên. Ngược lại, một attribute được schema định nghĩa **`SINGLE-VALUE`** không được chứa hai giá trị, dù Java khai báo field dưới dạng `List`.
+The repeated `cn:` and `telephoneNumber:` lines in LDIF are **values of the same attribute**, not two entries and not two duplicate-named columns. Conversely, an attribute defined in the schema as **`SINGLE-VALUE`** cannot hold two values, even if Java declares the field as a `List`.
 
-Nếu hiểu sai, ứng dụng dễ:
+If misunderstood, an application can easily:
 
-- Đọc `getStringAttribute("cn")` rồi âm thầm bỏ mất các tên khác.
-- Dùng `REPLACE_ATTRIBUTE` khi chỉ muốn thêm một số điện thoại, làm mất các số cũ.
-- Gửi hai giá trị vào attribute đơn trị và bị server từ chối.
-- Nhầm `MUST` trong `objectClass` với `SINGLE-VALUE` trong `attributeTypes`.
-- Dùng danh sách có thứ tự cho dữ liệu LDAP vốn thường được đối xử như **tập giá trị không có thứ tự**.
-- Vô tình xóa thành viên khác khi cập nhật thuộc tính `member` của nhóm.
+- Call `getStringAttribute("cn")` and silently discard the other names.
+- Use `REPLACE_ATTRIBUTE` when only intending to add a phone number, wiping out existing numbers.
+- Send two values to a single-valued attribute and be rejected by the server.
+- Confuse `MUST` in `objectClass` with `SINGLE-VALUE` in `attributeTypes`.
+- Rely on an ordered list for LDAP data that is normally treated as an **unordered set of values**.
+- Accidentally remove other members when updating a group's `member` attribute.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể phân biệt attribute đơn trị/đa trị theo schema, tìm và đọc định nghĩa `SINGLE-VALUE` trên server, giải thích ý nghĩa `MUST`/`MAY`, ánh xạ sang Java đúng kiểu dữ liệu, dùng `ADD_ATTRIBUTE`/`REPLACE_ATTRIBUTE`/`REMOVE_ATTRIBUTE` an toàn, đọc đủ giá trị bằng Spring LDAP, viết truy vấn và kiểm thử những trường hợp vi phạm schema.
+After this lesson, you will be able to distinguish single-valued and multivalued attributes per schema, locate and read `SINGLE-VALUE` definitions on the server, explain the meaning of `MUST`/`MAY`, map to Java with appropriate data types, safely use `ADD_ATTRIBUTE`/`REPLACE_ATTRIBUTE`/`REMOVE_ATTRIBUTE`, read all values with Spring LDAP, write queries, and test schema violation cases.
 
-## 2. Hai khái niệm quan trọng: attribute type và attribute values
+## 2. Two Important Concepts: Attribute Type and Attribute Values
 
-Một **attribute type** định nghĩa đặc tính của thuộc tính: tên hoặc OID, syntax, matching rules, tính đơn trị/đa trị và các ràng buộc khác. Một **attribute instance** trong entry là giá trị cụ thể của loại thuộc tính ấy.
+An **attribute type** defines an attribute's characteristics: name or OID, syntax, matching rules, single-valued/multivalued nature, and other constraints. An **attribute instance** in an entry holds the concrete values of that attribute type.
 
 ```text
 SCHEMA
   attributeTypes
-    cn                 -> cho phép nhiều giá trị
-    telephoneNumber    -> cho phép nhiều giá trị
+    cn                 -> allows multiple values
+    telephoneNumber    -> allows multiple values
     createTimestamp    -> SINGLE-VALUE, operational
              |
              v
 ENTRY: uid=linh,ou=people,dc=example,dc=org
   cn                  = { "Linh Nguyen", "Nguyen Thu Linh" }
   telephoneNumber     = { "+84 28 ...", "+84 90 ..." }
-  createTimestamp     = "20261126091000Z" (nếu server công bố)
+  createTimestamp     = "20261126091000Z" (if published by the server)
 ```
 
-Theo **RFC 4512**, mặc định một loại thuộc tính **có thể đa trị**; nếu định nghĩa attribute type khai báo `SINGLE-VALUE` thì một instance của attribute đó trong entry bị giới hạn **tối đa một giá trị**.
+Per **RFC 4512**, an attribute type **can be multivalued** by default; if the attribute type definition declares `SINGLE-VALUE`, an instance of that attribute in an entry is limited to **at most one value**.
 
-### 2.1. Đơn trị nghĩa là gì?
+### 2.1. What Does Single-Valued Mean?
 
-Thuộc tính **đơn trị** (*single-valued*) có **tối đa một giá trị** trong một entry:
+A **single-valued** attribute has **at most one value** in an entry:
 
 ```text
 entry:
-  someSingleValue = A            -> hợp lệ, nếu schema cho phép attribute
-  someSingleValue = { A, B }     -> không hợp lệ vì vượt cardinality
-  someSingleValue vắng mặt       -> có thể hợp lệ nếu objectClass không bắt buộc
+  someSingleValue = A            -> valid, if schema permits the attribute
+  someSingleValue = { A, B }     -> invalid due to exceeding cardinality
+  someSingleValue absent         -> may be valid if not required by objectClass
 ```
 
-`SINGLE-VALUE` **không có nghĩa attribute luôn phải xuất hiện**. Muốn biết có bắt buộc hay không, phải xem `MUST`/`MAY` của `objectClass` và các quy tắc schema liên quan.
+`SINGLE-VALUE` **does not mean the attribute must always be present**. To know whether it is required, check `MUST`/`MAY` on the `objectClass` and related schema rules.
 
-### 2.2. Đa trị nghĩa là gì?
+### 2.2. What Does Multivalued Mean?
 
-Thuộc tính **đa trị** (*multi-valued*) có thể chứa nhiều giá trị trong cùng một entry:
+A **multivalued** attribute can hold multiple values in the same entry:
 
 ```text
 telephoneNumber = {
@@ -80,62 +80,62 @@ telephoneNumber = {
 }
 ```
 
-Một thuộc tính **được phép đa trị** vẫn có thể có **chỉ một giá trị** hoặc không xuất hiện nếu schema cho phép. Điều đáng chú ý là: loại thuộc tính đó có khả năng chứa hơn một giá trị, không phải bắt buộc phải có ít nhất hai.
+An attribute **allowed to be multivalued** can still have **just one value** or be absent if permitted by the schema. The key point is that the attribute type is capable of holding more than one value, not that it must have at least two.
 
-Các giá trị của một LDAP attribute thông thường được đối xử như **một tập**, không có thứ tự nghiệp vụ được bảo đảm. Vì vậy, hai kết quả có cùng tập giá trị nhưng thứ tự trả về khác nhau nên được coi tương đương ở tầng nghiệp vụ.
+The values of a typical LDAP attribute are treated as **a set**, with no guaranteed business ordering. Therefore, two results containing the same set of values in different return orders should be treated as equivalent at the business layer.
 
-### 2.3. Các giá trị trùng nhau
+### 2.3. Duplicate Values
 
-Một LDAP attribute không phải danh sách cho phép thêm bản sao tùy ý. Server đánh giá việc hai giá trị có tương đương hay không bằng **equality matching rule** được schema khai báo, khi có quy tắc này. Ví dụ, một thuộc tính dùng `caseIgnoreMatch` có thể coi `"Linh Nguyen"` và `"LINH NGUYEN"` là tương đương sau quy tắc chuẩn hóa.
+An LDAP attribute is not a list that allows arbitrary duplicates. The server evaluates whether two values are equivalent using the **equality matching rule** declared in the schema, when one exists. For example, an attribute using `caseIgnoreMatch` may treat `"Linh Nguyen"` and `"LINH NGUYEN"` as equivalent after normalization rules.
 
-Do đó:
+Therefore:
 
-- Không dùng `String.equals` của Java làm bằng chứng chắc chắn hai giá trị LDAP khác nhau.
-- `ADD_ATTRIBUTE` một giá trị tương đương với giá trị đang có có thể bị từ chối với `attributeOrValueExists`.
-- Khi schema không định nghĩa equality matching rule, những thao tác/truy vấn phụ thuộc vào so khớp giá trị có giới hạn đặc biệt theo RFC 4512; không giả định có thể xóa riêng một giá trị bằng mọi loại attribute.
-- Đừng dựa vào thứ tự từ `NamingEnumeration` hay `List` để xác định “giá trị chính” nếu schema/nghiệp vụ chưa định nghĩa quy tắc chọn.
+- Do not use Java's `String.equals` as definitive proof that two LDAP values differ.
+- `ADD_ATTRIBUTE` of a value equivalent to an existing value may be rejected with `attributeOrValueExists`.
+- When the schema does not define an equality matching rule, operations/queries relying on value matching have special restrictions under RFC 4512; do not assume you can selectively delete a single value for every attribute type.
+- Do not rely on the iteration order of `NamingEnumeration` or `List` to determine the “primary value” unless schema or business logic defines a selection rule.
 
-## 3. Ví dụ thuộc tính đơn trị và đa trị
+## 3. Examples of Single-Valued and Multivalued Attributes
 
-Danh sách dưới đây minh họa các định nghĩa chuẩn phổ biến. **Directory cụ thể có thể có schema mở rộng, subtype hoặc chính sách riêng**; cần kiểm tra định nghĩa thực tế trước khi ghi.
+The list below illustrates common standard definitions. **A specific directory may have extended schemas, subtypes, or custom policies**; inspect actual definitions before writing.
 
-| Thuộc tính | Cardinality thường gặp | Ý nghĩa | Lưu ý |
+| Attribute | Typical Cardinality | Meaning | Notes |
 | --- | --- | --- | --- |
-| `cn` (*commonName*) | **Đa trị** theo RFC 4519 | Một hoặc nhiều tên của đối tượng. | Dù `person` yêu cầu `cn`, attribute vẫn có thể có nhiều giá trị. |
-| `sn` (*surname*) | **Đa trị** theo RFC 4519 | Một hoặc nhiều họ/tên họ. | `MUST sn` không đồng nghĩa đơn trị. |
-| `telephoneNumber` | **Đa trị** theo RFC 4519 | Các số liên hệ. | Chỉ thêm một số bằng ADD, không thay toàn bộ nếu muốn giữ số cũ. |
-| `description` | **Đa trị** theo RFC 4519 | Nhiều mô tả/ghi chú. | Có thể được ứng dụng tự giới hạn một giá trị. |
-| `member` của `groupOfNames` | **Đa trị** | Các DN thành viên của nhóm. | `member` là attribute bắt buộc của objectClass này. |
-| `objectClass` | **Đa trị** | Các object class mà entry thuộc về. | Một entry thường có nhiều class theo cây kế thừa. |
-| `c` (*countryName*) | **SINGLE-VALUE** theo RFC 4519 | Mã quốc gia hai chữ cái. | Chỉ được dùng nếu schema/objectClass cho phép trên entry. |
-| `createTimestamp` | **SINGLE-VALUE**, operational | Thời điểm tạo entry. | Do server quản lý, không phải field để ứng dụng tùy ý ghi. |
-| `modifyTimestamp` | **SINGLE-VALUE**, operational | Thời điểm sửa gần nhất. | Thường chỉ đọc; cần yêu cầu operational attribute rõ ràng. |
-| `structuralObjectClass` | **SINGLE-VALUE**, operational | Structural class của entry. | Khác với attribute `objectClass` đa trị. |
-| `uidNumber` trong `posixAccount` | Thường **SINGLE-VALUE** theo schema RFC 2307 | ID số trong môi trường POSIX. | Cần schema POSIX thực tế, không mặc định mọi LDAP có attribute này. |
+| `cn` (*commonName*) | **Multivalued** per RFC 4519 | One or more names of the object. | Even though `person` requires `cn`, the attribute can still hold multiple values. |
+| `sn` (*surname*) | **Multivalued** per RFC 4519 | One or more surnames/family names. | `MUST sn` does not imply single-valued. |
+| `telephoneNumber` | **Multivalued** per RFC 4519 | Contact phone numbers. | Add a single number with ADD rather than replacing the whole set if keeping old numbers. |
+| `description` | **Multivalued** per RFC 4519 | Multiple descriptions/notes. | May be constrained to one value by the application itself. |
+| `member` of `groupOfNames` | **Multivalued** | Member DNs of the group. | `member` is a required attribute of this objectClass. |
+| `objectClass` | **Multivalued** | Object classes the entry belongs to. | An entry usually lists multiple classes along its inheritance chain. |
+| `c` (*countryName*) | **SINGLE-VALUE** per RFC 4519 | Two-letter country code. | Usable only if permitted by the entry's schema/objectClass. |
+| `createTimestamp` | **SINGLE-VALUE**, operational | Entry creation timestamp. | Server-managed, not a field for applications to write arbitrarily. |
+| `modifyTimestamp` | **SINGLE-VALUE**, operational | Last modification timestamp. | Typically read-only; operational attributes must be requested explicitly. |
+| `structuralObjectClass` | **SINGLE-VALUE**, operational | Entry's structural class. | Distinct from the multivalued `objectClass` attribute. |
+| `uidNumber` in `posixAccount` | Typically **SINGLE-VALUE** per RFC 2307 schema | Numeric ID in a POSIX environment. | Requires an actual POSIX schema; do not assume every LDAP directory has this attribute. |
 
-**Điểm dễ nhầm:** trong nhiều ứng dụng, người dùng có **một** email chính và **một** UID để đăng nhập. Đó có thể chỉ là **quy tắc nghiệp vụ**. Không nên suy ra `mail` hoặc `uid` chắc chắn có `SINGLE-VALUE` trong schema của mọi directory chỉ từ việc project Java dùng `String`.
+**Common pitfall:** in many applications, a user has **one** primary email and **one** login UID. That may simply be a **business rule**. Do not conclude that `mail` or `uid` is necessarily `SINGLE-VALUE` in every directory's schema just because the Java project uses `String`.
 
-## 4. Phân biệt MUST/MAY với SINGLE-VALUE
+## 4. Distinguishing MUST/MAY from SINGLE-VALUE
 
-LDAP schema có **hai trục độc lập**:
+An LDAP schema has **two independent axes**:
 
-1. **Tính bắt buộc:** `MUST` hay `MAY` được khai báo trong **object class**.
-2. **Số lượng giá trị tối đa:** `SINGLE-VALUE` hay cho phép nhiều giá trị, được khai báo ở **attribute type**.
+1. **Requirement:** `MUST` or `MAY`, declared in the **object class**.
+2. **Maximum value count:** `SINGLE-VALUE` or multivalued, declared on the **attribute type**.
 
-### 4.1. Ma trận 2 × 2
+### 4.1. The 2 × 2 Matrix
 
-| Attribute trong objectClass | Attribute type | Số giá trị hợp lệ trong trường hợp thông thường |
+| Attribute in objectClass | Attribute type | Valid value count in the normal case |
 | --- | --- | --- |
-| `MUST` | `SINGLE-VALUE` | **Đúng 1**; không thể thiếu hoặc có 2 giá trị. |
-| `MUST` | Đa trị | **Ít nhất 1**; có thể có nhiều giá trị. |
-| `MAY` | `SINGLE-VALUE` | **0 hoặc 1** giá trị. |
-| `MAY` | Đa trị | **0, 1 hoặc nhiều** giá trị. |
+| `MUST` | `SINGLE-VALUE` | **Exactly 1**; cannot be missing or have 2 values. |
+| `MUST` | Multivalued | **At least 1**; can have multiple values. |
+| `MAY` | `SINGLE-VALUE` | **0 or 1** value. |
+| `MAY` | Multivalued | **0, 1, or more** values. |
 
-Ma trận giả định không có ràng buộc phụ khác do subtype, DIT content rules, matching rule hoặc triển khai server. Nó mô tả **ngữ nghĩa cơ bản**, không bảo đảm mọi tập giá trị sẽ vượt qua mọi policy.
+This matrix assumes no extra constraints from subtypes, DIT content rules, matching rules, or server implementation specifics. It describes **baseline semantics**, not a guarantee that every value set passes all policies.
 
-### 4.2. Ví dụ objectClass person
+### 4.2. Example: objectClass person
 
-Theo RFC 4519, `person` là structural object class và có các thuộc tính bắt buộc `cn` và `sn`:
+Per RFC 4519, `person` is a structural object class with required attributes `cn` and `sn`:
 
 ```text
 objectClass: person
@@ -143,16 +143,16 @@ MUST: ( sn $ cn )
 MAY:  ( userPassword $ telephoneNumber $ seeAlso $ description )
 ```
 
-Điều này có nghĩa:
+This means:
 
-- Entry phải có **ít nhất một** giá trị `cn` và **ít nhất một** giá trị `sn`.
-- `cn` và `sn` vẫn có thể chứa **nhiều** giá trị vì định nghĩa attribute type của chúng cho phép đa trị.
-- `telephoneNumber` không bắt buộc theo `person`, nhưng nếu có thì có thể chứa nhiều giá trị.
-- Không thể xóa **giá trị cuối cùng** của `cn` hoặc `sn` rồi để entry `person` không hợp lệ.
+- The entry must have **at least one** `cn` value and **at least one** `sn` value.
+- `cn` and `sn` can still contain **multiple** values because their attribute type definitions permit multivaluedness.
+- `telephoneNumber` is not required by `person`, but if present it can hold multiple values.
+- You cannot remove the **last value** of `cn` or `sn` and leave a `person` entry invalid.
 
-### 4.3. Ví dụ groupOfNames
+### 4.3. Example: groupOfNames
 
-`groupOfNames` yêu cầu `cn` và `member`. `member` thường chứa nhiều DN:
+`groupOfNames` requires `cn` and `member`. `member` typically holds multiple DNs:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -163,33 +163,33 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=an,ou=people,dc=example,dc=org
 ```
 
-Lệnh gỡ riêng An có thể hợp lệ vì nhóm vẫn còn Linh. Nhưng gỡ giá trị `member` cuối cùng sẽ khiến entry thiếu một attribute `MUST`, nên directory tuân schema có thể từ chối. Nếu nghiệp vụ cần nhóm rỗng, phải kiểm tra **loại nhóm và schema** hỗ trợ điều đó; không tự đổi chính sách của mọi group.
+Removing An alone can succeed because Linh remains in the group. However, removing the last `member` value leaves the entry missing a `MUST` attribute, so a schema-enforcing directory may reject it. If the business domain needs empty groups, inspect **group types and schemas** that support them rather than trying to override policy for all groups.
 
-### 4.4. Object class không tự tạo cardinality
+### 4.4. Object Classes Do Not Create Cardinality on Their Own
 
-Chỉ vì `inetOrgPerson` cho phép `mail` không có nghĩa `mail` đã tự thành `SINGLE-VALUE`. Khi object class khai báo `MAY mail`, quy tắc cardinality vẫn đến từ định nghĩa attribute type `mail` và các ràng buộc liên quan. Tương tự, `MUST cn` chỉ buộc `cn` hiện diện; nó không chuyển `cn` thành một trường đơn trị.
+Just because `inetOrgPerson` permits `mail` does not mean `mail` becomes `SINGLE-VALUE`. When an object class declares `MAY mail`, cardinality rules still come from the `mail` attribute type definition and related constraints. Likewise, `MUST cn` only requires `cn` to be present; it does not turn `cn` into a single-valued field.
 
-## 5. Định nghĩa SINGLE-VALUE trong schema
+## 5. Defining SINGLE-VALUE in a Schema
 
-Theo RFC 4512, một attribute type có thể có mô tả dạng:
+Per RFC 4512, an attribute type can have a description of the form:
 
 ```text
 ( OID
   NAME 'attributeName'
-  DESC 'Mô tả'
+  DESC 'Description'
   EQUALITY matchingRule
   SYNTAX syntaxOid
   SINGLE-VALUE )
 ```
 
-`SINGLE-VALUE` là từ khóa **có hoặc không** trong định nghĩa attribute type; không có cú pháp `SINGLE-VALUE FALSE` theo format tiêu chuẩn này. Khi thiếu `SINGLE-VALUE`, loại attribute thường được phép đa trị.
+`SINGLE-VALUE` is a **present-or-absent** keyword in an attribute type definition; there is no `SINGLE-VALUE FALSE` syntax in this standard format. When `SINGLE-VALUE` is omitted, the attribute type is normally permitted to be multivalued.
 
-### 5.1. Hai định nghĩa minh họa
+### 5.1. Two Illustrative Definitions
 
-Các OID dưới đây là **giả lập để đọc cú pháp**. Khi thiết kế schema thật, tổ chức phải dùng nhánh OID được cấp hợp lệ; không lấy nguyên OID ví dụ này để triển khai.
+The OIDs below are **mocked for reading syntax**. When designing a real schema, an organization must use a validly assigned OID branch; do not copy these example OIDs for deployment.
 
 ```text
-# Mã nhân viên: đơn trị
+# Employee code: single-valued
 attributetype ( 1.3.6.1.4.1.55555.1.1
   NAME 'appEmployeeCode'
   DESC 'Business employee code'
@@ -197,7 +197,7 @@ attributetype ( 1.3.6.1.4.1.55555.1.1
   SYNTAX 1.3.6.1.4.1.1466.115.121.1.15
   SINGLE-VALUE )
 
-# Nhãn nghiệp vụ: đa trị (không có SINGLE-VALUE)
+# Business labels: multivalued (no SINGLE-VALUE)
 attributetype ( 1.3.6.1.4.1.55555.1.2
   NAME 'appLabel'
   DESC 'Labels associated with an entry'
@@ -205,22 +205,22 @@ attributetype ( 1.3.6.1.4.1.55555.1.2
   SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )
 ```
 
-Giải thích:
+Explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| OID | Định danh loại attribute trong schema. |
-| `NAME` | Tên thuận tiện để biểu diễn attribute. |
-| `EQUALITY` | Quy tắc so sánh bằng nhau, ảnh hưởng duplicate và filter. |
-| `SYNTAX` | Kiểu giá trị; OID `1.3.6.1.4.1.1466.115.121.1.15` là Directory String. |
-| `SINGLE-VALUE` | Giới hạn attribute trong entry tối đa một giá trị. |
+| OID | Identifies the attribute type in the schema. |
+| `NAME` | Convenient name to refer to the attribute. |
+| `EQUALITY` | Equality matching rule, affecting duplicates and filters. |
+| `SYNTAX` | Value type; OID `1.3.6.1.4.1.1466.115.121.1.15` is Directory String. |
+| `SINGLE-VALUE` | Limits the attribute in an entry to at most one value. |
 
-Một định nghĩa attribute type **không tự cấp quyền** sử dụng nó trên entry. Muốn đưa `appEmployeeCode` và `appLabel` vào entry, phải có object class hoặc schema rules cho phép, ví dụ một auxiliary class được quản trị viên cấp phát đúng cách.
+An attribute type definition **does not grant permission by itself** to use it on an entry. To place `appEmployeeCode` and `appLabel` on an entry, an object class or schema rules must permit them—for example, an auxiliary class properly provisioned by an administrator.
 
-### 5.2. Kết hợp với objectClass minh họa
+### 5.2. Combining with an Illustrative objectClass
 
 ```text
-# Chỉ minh họa ý tưởng; cú pháp cài đặt phụ thuộc directory.
+# Illustrative only; installation syntax depends on the directory.
 objectclass ( 1.3.6.1.4.1.55555.2.1
   NAME 'appEmployeeAux'
   SUP top
@@ -228,20 +228,20 @@ objectclass ( 1.3.6.1.4.1.55555.2.1
   MAY ( appEmployeeCode $ appLabel ) )
 ```
 
-Khi entry được phép dùng `appEmployeeAux`, việc `appEmployeeCode` vắng mặt có thể hợp lệ (`MAY`), nhưng nếu xuất hiện thì nó chỉ được có **một** giá trị (`SINGLE-VALUE`). `appLabel` cũng là `MAY`, nhưng nếu xuất hiện có thể có nhiều giá trị.
+When an entry is permitted to use `appEmployeeAux`, `appEmployeeCode` may be absent (`MAY`), but if present it can have only **one** value (`SINGLE-VALUE`). `appLabel` is also `MAY`, yet when present it can hold multiple values.
 
-**Không tự sửa schema production từ ứng dụng Spring Boot.** Thay đổi schema có thể tác động toàn directory, replication, chính sách ACL và hệ thống tích hợp. Hãy thử nghiệm/cấp OID/kiểm tra compatibility dưới quy trình quản trị server.
+**Do not modify a production schema from a Spring Boot application.** Schema changes can affect the entire directory, replication, ACL policies, and integrated systems. Test, allocate OIDs, and check compatibility under server administration procedures.
 
-## 6. Làm sao kiểm tra cardinality thật trên LDAP server?
+## 6. How to Check Real Cardinality on an LDAP Server?
 
-**Nguồn sự thật cuối cùng là schema của server** đang lưu entry. Spring annotation hay kiểu field Java không thay thế định nghĩa này.
+**The ultimate source of truth is the schema of the server** storing the entry. Spring annotations or Java field types do not replace this definition.
 
-### 6.1. Tìm subschemaSubentry
+### 6.1. Finding subschemaSubentry
 
-Nhiều LDAP server cung cấp attribute vận hành `subschemaSubentry`, trỏ tới entry chứa mô tả schema. Tùy server, có thể truy vấn entry hoặc Root DSE:
+Many LDAP servers expose the `subschemaSubentry` operational attribute, pointing to the entry containing schema descriptions. Depending on the server, you can query an entry or the Root DSE:
 
 ```bash
-# Kiểm tra subschemaSubentry cho một entry cụ thể:
+# Check subschemaSubentry for a specific entry:
 ldapsearch -LLL -x \
   -H "ldaps://ldap.example.org:636" \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
@@ -249,11 +249,11 @@ ldapsearch -LLL -x \
   "(objectClass=*)" subschemaSubentry
 ```
 
-Kỳ vọng một giá trị như `subschemaSubentry: cn=Subschema`, nhưng **DN thật phải lấy từ response**, không hard-code. Một số directory hạn chế đọc metadata hoặc có nhiều schema subentry, vì vậy không nhận response không có nghĩa LDAP không áp dụng schema.
+Expect a value such as `subschemaSubentry: cn=Subschema`, though **the real DN must come from the response**, not be hardcoded. Some directories restrict reading metadata or have multiple schema subentries, so receiving no response does not mean LDAP skips schema checks.
 
-### 6.2. Đọc attributeTypes và objectClasses
+### 6.2. Reading attributeTypes and objectClasses
 
-Sau khi biết DN subschema thực:
+Once you know the real subschema DN:
 
 ```bash
 ldapsearch -LLL -x \
@@ -263,17 +263,17 @@ ldapsearch -LLL -x \
   "(objectClass=subschema)" attributeTypes objectClasses
 ```
 
-Thay `cn=Subschema` bằng **DN do server trả ở bước trước**, nếu khác. `attributeTypes` và `objectClasses` thường có số lượng rất lớn; khi chẩn đoán, lọc nội dung đã lấy để tìm định nghĩa `cn`, `telephoneNumber`, `member` hoặc attribute tùy chỉnh.
+Replace `cn=Subschema` with **the DN returned by the server in the previous step**, if different. `attributeTypes` and `objectClasses` are usually very large; during diagnosis, filter the retrieved output to inspect definitions for `cn`, `telephoneNumber`, `member`, or custom attributes.
 
-Khi đọc mô tả attribute type:
+When reading an attribute type description:
 
-1. Tìm `NAME`/OID của attribute.
-2. Tìm `SINGLE-VALUE` trong chính định nghĩa đó hoặc kiểm tra inheritance khi attribute kế thừa subtype.
-3. Xác nhận `SYNTAX` và `EQUALITY`, vì loại giá trị và so khớp có thể khác Java.
-4. Tra `objectClasses` để biết entry được phép có attribute (`MAY`) hoặc bắt buộc có (`MUST`).
-5. Đối chiếu ACL của bind account; thiếu quyền đọc schema không phải bằng chứng schema không tồn tại.
+1. Find the `NAME`/OID of the attribute.
+2. Look for `SINGLE-VALUE` in that definition or check inheritance if the attribute inherits from a supertype.
+3. Verify `SYNTAX` and `EQUALITY`, as value types and matching can differ from Java.
+4. Check `objectClasses` to see whether the entry is allowed (`MAY`) or required (`MUST`) to carry the attribute.
+5. Check the bind account's ACLs; lacking permission to read the schema is not proof that no schema exists.
 
-### 6.3. So sánh với dữ liệu đang có
+### 6.3. Comparing Against Existing Data
 
 ```bash
 ldapsearch -LLL -x \
@@ -283,13 +283,13 @@ ldapsearch -LLL -x \
   "(objectClass=*)" dn cn sn telephoneNumber mail
 ```
 
-Ví dụ trả nhiều dòng `telephoneNumber:` cho cùng entry chứng tỏ entry đó đang có nhiều giá trị. Nhưng nếu kết quả chỉ có một dòng, bạn **không thể kết luận** attribute là đơn trị; cần xem schema. LDAP server cũng có thể ẩn một số giá trị do ACL.
+Seeing multiple `telephoneNumber:` lines for the same entry proves that the entry currently holds multiple values. However, if the result shows only one line, you **cannot conclude** the attribute is single-valued; check the schema. The LDAP server may also hide some values via ACLs.
 
-## 7. Đọc dữ liệu đa trị bằng JNDI
+## 7. Reading Multivalued Data with JNDI
 
-`javax.naming.directory.Attributes` ánh xạ tên attribute tới `Attribute`. `Attribute.get()` chỉ lấy một giá trị, còn `Attribute.getAll()` dùng để đọc **toàn bộ**.
+`javax.naming.directory.Attributes` maps attribute names to `Attribute`. `Attribute.get()` retrieves only one value, whereas `Attribute.getAll()` is used to read **all of them**.
 
-### 7.1. Cách đọc đầy đủ
+### 7.1. Reading All Values Completely
 
 ```java
 import java.util.LinkedHashSet;
@@ -316,7 +316,7 @@ public final class LdapAttributeValues {
                 Object value = values.next();
                 if (!(value instanceof String text)) {
                     throw new IllegalArgumentException(
-                        "Attribute không chứa String: " + name
+                        "Attribute does not contain String: " + name
                     );
                 }
                 result.add(text);
@@ -329,25 +329,25 @@ public final class LdapAttributeValues {
 }
 ```
 
-`LinkedHashSet` giúp code Java giữ thứ tự **nhận được trong lần đọc**, nhưng **LDAP không bảo đảm thứ tự đó là cố định**. Nếu API cần hiển thị nhất quán, hãy sắp xếp sau khi đọc, theo quy tắc nghiệp vụ riêng.
+`LinkedHashSet` preserves the order **received during that read**, yet **LDAP does not guarantee that order is fixed**. If the API needs consistent display order, sort after reading according to your own business rules.
 
-Với attribute binary như `jpegPhoto` hoặc `objectGUID` ở một số directory, kiểu dữ liệu có thể là `byte[]`, không phải `String`. Không ép mọi attribute vào `Set<String>` mà không xét schema.
+For binary attributes like `jpegPhoto` or `objectGUID` in some directories, the data type may be `byte[]` rather than `String`. Do not force every attribute into `Set<String>` without checking the schema.
 
-### 7.2. Tránh dùng get() khi cần nhiều giá trị
+### 7.2. Avoid `get()` When Multiple Values Are Needed
 
 ```java
-// Chỉ lấy một giá trị, không phù hợp nếu cần mọi số điện thoại.
+// Gets only one value; unsuitable if all phone numbers are needed.
 String onePhone =
     (String) attrs.get("telephoneNumber").get();
 
-// Đọc đầy đủ, có kiểm tra attribute vắng mặt:
+// Read all values, checking for absent attribute:
 Set<String> allPhones =
     LdapAttributeValues.strings(attrs, "telephoneNumber");
 ```
 
-Nếu dùng `get()` cho một attribute đa trị, giá trị được trả không được diễn giải tự động là “primary phone”. LDAP schema không định nghĩa “giá trị đầu tiên” là giá trị chính.
+If you call `get()` on a multivalued attribute, the returned value must not be interpreted automatically as the “primary phone.” The LDAP schema does not define the “first value” as primary.
 
-### 7.3. BasicAttribute có hỗ trợ nhiều giá trị
+### 7.3. BasicAttribute Supports Multiple Values
 
 ```java
 import javax.naming.directory.Attribute;
@@ -358,11 +358,11 @@ phones.add("+84 28 5555 0101");
 phones.add("+84 90 123 4567");
 ```
 
-Đây mới là **đối tượng Java**, chưa ghi vào directory. Đặc biệt, constructor `new BasicAttribute("telephoneNumber", true)` có boolean diễn đạt **thứ tự của tập Java**, **không phải** tùy chọn bật `SINGLE-VALUE` trong schema. Cardinality ở LDAP server vẫn do schema quyết định.
+This is still a **Java object**, not yet written to the directory. In particular, the constructor `new BasicAttribute("telephoneNumber", true)` takes a boolean specifying **Java collection ordering**, **not** a switch enabling `SINGLE-VALUE` in the schema. Server-side cardinality is still governed by the schema.
 
-## 8. Đọc đa trị với Spring LDAP LdapTemplate
+## 8. Reading Multivalued Data with Spring LDAP LdapTemplate
 
-Với Spring Boot có `spring-boot-starter-data-ldap`, ví dụ cấu hình:
+With Spring Boot and `spring-boot-starter-data-ldap`, example configuration:
 
 ```yaml
 spring:
@@ -373,9 +373,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Các ví dụ dùng DN **tương đối với** `ContextSource.base=dc=example,dc=org`. Không lặp lại phần `dc=example,dc=org` trong đối số của `LdapTemplate` khi base đã cấu hình.
+The examples use DNs **relative to** `ContextSource.base=dc=example,dc=org`. Do not repeat `dc=example,dc=org` in `LdapTemplate` arguments when the base is already configured.
 
-### 8.1. Tìm theo UID, trả về toàn bộ số điện thoại
+### 8.1. Searching by UID and Returning All Phone Numbers
 
 ```java
 package com.example.directory;
@@ -422,19 +422,19 @@ public class PersonPhonesQuery {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `.base("ou=people")` và `.where("uid").is(uid)` tạo query có phạm vi rõ ràng, escaping giá trị filter đúng API Spring LDAP.
-- `.attributes(...)` là projection, giúp tránh tải các thuộc tính không cần thiết.
-- Mapper gọi `getAll()` gián tiếp, không làm mất các giá trị `telephoneNumber` còn lại.
-- `Set<String>` biểu diễn hợp lý tập giá trị; có thể sắp xếp để trả về DTO ổn định.
-- Nếu thiếu quyền đọc một attribute, LDAP có thể không trả nó; `Set.of()` trong mapper lúc này biểu diễn **các giá trị quan sát được**, không chứng minh server thật sự không có attribute.
+- `.base("ou=people")` and `.where("uid").is(uid)` create a clearly scoped query, escaping filter values using the Spring LDAP API.
+- `.attributes(...)` acts as a projection, avoiding fetching unnecessary attributes.
+- The mapper calls `getAll()` indirectly, preserving all `telephoneNumber` values.
+- `Set<String>` reasonably represents the value set; it can be sorted to return a stable DTO.
+- If read permission is missing for an attribute, LDAP may omit it; `Set.of()` in the mapper then represents **the observable values**, not proof that the attribute is absent on the server.
 
-**Phân biệt kết quả:** tìm không khớp UID có thể trả danh sách rỗng, trong khi một entry phù hợp nhưng không có số điện thoại có thể cho `phoneNumbers` rỗng. Không biến lỗi kết nối hoặc lỗi ACL thành “không có số điện thoại”.
+**Distinguish outcomes:** finding no matching UID returns an empty list, whereas a matching entry without phone numbers yields an empty `phoneNumbers` set. Do not turn connection or ACL errors into “no phone numbers.”
 
-### 8.2. DirContextOperations giúp truy cập nhanh nhưng có bẫy
+### 8.2. DirContextOperations Offers Quick Access With a Trap
 
-`LdapTemplate.lookupContext(Name)` trả `DirContextOperations`. Spring LDAP hỗ trợ:
+`LdapTemplate.lookupContext(Name)` returns `DirContextOperations`. Spring LDAP provides:
 
 ```java
 import javax.naming.Name;
@@ -447,37 +447,37 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
 
 DirContextOperations entry = ldapTemplate.lookupContext(dn);
 
-// Chỉ một giá trị; không coi là giá trị "chính".
+// Only one value; do not treat as the "primary" value.
 String first = entry.getStringAttribute("telephoneNumber");
 
-// Tất cả giá trị string được directory trả.
+// All string values returned by the directory.
 String[] everyPhone =
     entry.getStringAttributes("telephoneNumber");
 ```
 
-`getStringAttribute` có thể trả một giá trị trong tập đa trị, còn `getStringAttributes` lấy các giá trị String. Khi attribute vắng mặt, kiểm tra `null`/empty theo API được dùng trước khi xử lý.
+`getStringAttribute` can return a single value from a multivalued set, while `getStringAttributes` retrieves all String values. When an attribute is absent, check for `null`/empty according to the API used before processing.
 
-## 9. Ghi dữ liệu: ADD, REPLACE và REMOVE không tương đương
+## 9. Writing Data: ADD, REPLACE, and REMOVE Are Not Equivalent
 
-Ở mức JNDI, LDAP Modify dùng `ModificationItem` với ba hằng:
+At the JNDI level, LDAP Modify uses `ModificationItem` with three constants:
 
-- `DirContext.ADD_ATTRIBUTE`: thêm giá trị, giữ các giá trị hiện tại.
-- `DirContext.REPLACE_ATTRIBUTE`: thay **toàn bộ** tập giá trị của attribute.
-- `DirContext.REMOVE_ATTRIBUTE`: xóa một số giá trị được liệt kê, hoặc xóa toàn attribute khi không liệt kê giá trị.
+- `DirContext.ADD_ATTRIBUTE`: adds values while keeping existing values.
+- `DirContext.REPLACE_ATTRIBUTE`: replaces the **entire** set of values for the attribute.
+- `DirContext.REMOVE_ATTRIBUTE`: removes specific listed values, or removes the entire attribute when no values are listed.
 
-Giả sử `telephoneNumber = {A, B}`:
+Suppose `telephoneNumber = {A, B}`:
 
-| Thao tác | Kết quả kỳ vọng |
+| Operation | Expected Result |
 | --- | --- |
-| `ADD_ATTRIBUTE` thêm C | `{A, B, C}` |
-| `REPLACE_ATTRIBUTE` bằng C | `{C}` |
-| `REMOVE_ATTRIBUTE` giá trị B | `{A}` |
-| `REMOVE_ATTRIBUTE` không chỉ định giá trị | Attribute không còn tồn tại |
-| `REPLACE_ATTRIBUTE` bằng tập rỗng | Attribute không còn tồn tại theo LDAP Modify |
+| `ADD_ATTRIBUTE` add C | `{A, B, C}` |
+| `REPLACE_ATTRIBUTE` with C | `{C}` |
+| `REMOVE_ATTRIBUTE` value B | `{A}` |
+| `REMOVE_ATTRIBUTE` with no values specified | Attribute no longer exists |
+| `REPLACE_ATTRIBUTE` with empty set | Attribute no longer exists per LDAP Modify |
 
-Lưu ý: với attribute `MUST` như `cn` hoặc `sn` trong entry `person`, xóa giá trị **cuối cùng** làm vi phạm schema và có thể bị server từ chối.
+Note: for a `MUST` attribute like `cn` or `sn` in a `person` entry, deleting the **last** value violates the schema and may be rejected by the server.
 
-### 9.1. Ví dụ service cập nhật chính xác
+### 9.1. Example of an Accurate Update Service
 
 ```java
 package com.example.directory;
@@ -537,29 +537,29 @@ public class PersonPhonesWriter {
 }
 ```
 
-Code minh họa chưa có Bean Validation và policy quyền. Khi triển khai API, phải kiểm tra định dạng số điện thoại, quyền người gọi, giới hạn số lượng, và tuyệt đối không cho HTTP client tùy ý chỉ định attribute/mã Modify. Không ghi vào LDAP production trong bài thực hành.
+The illustrative code omits Bean Validation and authorization policies. When deploying an API, validate phone number formats, caller permissions, and count limits, and never allow an HTTP client to specify arbitrary attribute names or Modify operation codes. Do not write to production LDAP in practice exercises.
 
-### 9.2. Bẫy khi thay toàn bộ tập
+### 9.2. Pitfall When Replacing the Entire Set
 
 ```text
-Ban đầu telephoneNumber = {A, B}
+Initially telephoneNumber = {A, B}
 
-Yêu cầu nghiệp vụ: thêm C
+Business request: add C
 
-ĐÚNG:  ADD_ATTRIBUTE     C   => {A, B, C}
-SAI:   REPLACE_ATTRIBUTE C   => {C}
-                                 mất A và B
+RIGHT: ADD_ATTRIBUTE     C   => {A, B, C}
+WRONG: REPLACE_ATTRIBUTE C   => {C}
+                                 loses A and B
 ```
 
-Với `member` của group, sai lầm tương tự có thể làm mất quyền truy cập của các thành viên cũ, gây ảnh hưởng lớn hơn một số điện thoại. Khi chỉ thêm một giá trị, không đọc cả tập rồi ghi REPLACE nếu không có nhu cầu thay toàn bộ.
+For group `member` values, the same mistake can revoke access for existing members, causing far greater impact than losing a phone number. When adding just one value, do not read the whole set and issue a REPLACE unless full replacement is truly required.
 
-### 9.3. Thao tác không phải luôn idempotent
+### 9.3. Operations Are Not Always Idempotent
 
-`ADD_ATTRIBUTE` một giá trị đã tồn tại có thể trả `attributeOrValueExists`, và `REMOVE_ATTRIBUTE` một giá trị không tồn tại có thể trả `noSuchAttribute`. Sau lỗi mạng, client có thể không biết server đã áp dụng Modify hay chưa; hãy đọc lại trạng thái và quyết định retry theo **kết quả nghiệp vụ mong muốn**, không lặp thao tác vô hạn.
+`ADD_ATTRIBUTE` on an existing value can return `attributeOrValueExists`, and `REMOVE_ATTRIBUTE` on a nonexistent value can return `noSuchAttribute`. After a network error, the client may not know whether the server applied the Modify; re-read the state and decide whether to retry based on the **desired business outcome**, rather than retrying blindly forever.
 
-## 10. Cập nhật đa trị bằng DirContextOperations
+## 10. Updating Multivalued Attributes with DirContextOperations
 
-Spring LDAP hỗ trợ xử lý delta trên một entry đã được đọc:
+Spring LDAP supports delta tracking on a fetched entry:
 
 ```java
 import javax.naming.Name;
@@ -567,26 +567,26 @@ import org.springframework.ldap.core.DirContextOperations;
 
 DirContextOperations entry = ldapTemplate.lookupContext(userDn);
 
-// Bổ sung một giá trị vào tập:
+// Add a value to the set:
 entry.addAttributeValue("telephoneNumber", "+84 90 123 4567");
 
-// Hoặc bỏ riêng một giá trị:
+// Or remove a single value:
 // entry.removeAttributeValue("telephoneNumber", "+84 28 5555 0101");
 
 ldapTemplate.modifyAttributes(entry);
 ```
 
-`DirContextOperations.addAttributeValue`/`removeAttributeValue` điều chỉnh dữ liệu ở object context và `modifyAttributes(entry)` phát sinh yêu cầu cập nhật. Khi dùng `addAttributeValue`, Spring LDAP có cơ chế tránh thêm bản sao giống hệt trong context; nhưng server vẫn quyết định equality/schema cuối cùng.
+`DirContextOperations.addAttributeValue`/`removeAttributeValue` update the data on the context object, and `modifyAttributes(entry)` generates the update request. When using `addAttributeValue`, Spring LDAP has a mechanism to avoid adding identical duplicates in the context, but the server still makes the final equality/schema decision.
 
-### 10.1. setAttributeValue và setAttributeValues
+### 10.1. setAttributeValue and setAttributeValues
 
 ```java
 DirContextOperations entry = ldapTemplate.lookupContext(userDn);
 
-// Đặt thuộc tính với một giá trị (không phải "thêm"):
+// Set the attribute with a single value (not "add"):
 entry.setAttributeValue("telephoneNumber", "+84 90 123 4567");
 
-// Đặt toàn bộ tập giá trị, thứ tự không có ý nghĩa mặc định:
+// Set the entire value set; order has no default significance:
 entry.setAttributeValues("telephoneNumber", new String[] {
     "+84 28 5555 0101",
     "+84 90 123 4567"
@@ -595,30 +595,30 @@ entry.setAttributeValues("telephoneNumber", new String[] {
 ldapTemplate.modifyAttributes(entry);
 ```
 
-Theo Spring LDAP API, `setAttributeValues(name, values)` bỏ qua thứ tự giá trị mặc định khi tính thay đổi. Nếu truyền mảng rỗng hoặc `null`, API này có thể **loại bỏ attribute**, chứ không tạo một attribute chứa danh sách rỗng. Đừng dùng nó với `cn`/`sn` bắt buộc nếu kết quả sẽ khiến entry thiếu thuộc tính.
+Per the Spring LDAP API, `setAttributeValues(name, values)` ignores value order by default when computing diffs. If passed an empty array or `null`, this API may **remove the attribute** rather than creating an attribute with an empty list. Do not use it with required `cn`/`sn` if the result would leave the entry missing a required attribute.
 
-**Lưu ý trong ví dụ:** hai lời gọi `setAttributeValue` và `setAttributeValues` chỉ minh họa lựa chọn API; lời gọi thứ hai quyết định tập giá trị cuối cùng. Trong code thực tế, chọn **một** ý định nghiệp vụ rõ ràng thay vì thực hiện cả hai liên tiếp.
+**Note on the example:** the two calls `setAttributeValue` and `setAttributeValues` only illustrate API choices; the second call determines the final value set. In real code, pick **one** clear business intent instead of calling both back-to-back.
 
-### 10.2. So sánh cách điều chỉnh tập
+### 10.2. Comparing Ways to Adjust a Set
 
-| Ý định | Cách dùng `DirContextOperations` |
+| Intent | `DirContextOperations` Usage |
 | --- | --- |
-| Lấy một giá trị quan sát được | `getStringAttribute(name)` |
-| Đọc toàn bộ String values | `getStringAttributes(name)` |
-| Thêm một giá trị | `addAttributeValue(name, value)` |
-| Gỡ một giá trị | `removeAttributeValue(name, value)` |
-| Thay toàn bộ tập | `setAttributeValues(name, values)` |
-| Gán một giá trị duy nhất | `setAttributeValue(name, value)` |
+| Get one observed value | `getStringAttribute(name)` |
+| Read all String values | `getStringAttributes(name)` |
+| Add a value | `addAttributeValue(name, value)` |
+| Remove a value | `removeAttributeValue(name, value)` |
+| Replace the entire set | `setAttributeValues(name, values)` |
+| Assign a single value | `setAttributeValue(name, value)` |
 
-Đối với các tình huống đồng thời, việc đọc context rồi cập nhật có thể làm phát sinh race condition; nếu yêu cầu chỉ ADD/REMOVE một giá trị, `ModificationItem[]` gửi trực tiếp đôi khi dễ kiểm soát hơn việc ghi lại cả snapshot cũ.
+For concurrent scenarios, reading a context and then updating it can cause race conditions; if the requirement is only to ADD/REMOVE a single value, sending `ModificationItem[]` directly is sometimes easier to control than rewriting an entire old snapshot.
 
-## 11. LDAP Repository và ODM: chọn String hay Collection?
+## 11. LDAP Repository and ODM: String or Collection?
 
-Spring LDAP ODM ánh xạ attribute vào field Java qua `@Attribute`, và Spring Data LDAP repository quản lý entity qua `LdapRepository`. Khi attribute đa trị, mapping nên **giữ được tất cả giá trị** cần thiết.
+Spring LDAP ODM maps attributes to Java fields via `@Attribute`, and Spring Data LDAP repositories manage entities via `LdapRepository`. When an attribute is multivalued, the mapping should **preserve all required values**.
 
-### 11.1. Người dùng với nhiều số điện thoại
+### 11.1. User With Multiple Phone Numbers
 
-Mẫu mô hình:
+Model template:
 
 ```java
 import java.util.Set;
@@ -652,17 +652,17 @@ public class DirectoryPerson {
     private Set<String> phoneNumbers;
 
     public DirectoryPerson() {}
-    // Các getter/setter thích hợp được bổ sung trong project.
+    // Appropriate getters/setters are added in the project.
 }
 ```
 
-`Set<String>` phù hợp ngữ nghĩa tập không thứ tự của `cn`/`sn`/`telephoneNumber`. ODM phiên bản thực tế cần hỗ trợ kiểu collection đã chọn; nên kiểm tra tài liệu và integration test mapping, nhất là với attribute có kiểu binary hoặc subtype đặc biệt.
+`Set<String>` matches the unordered-set semantics of `cn`/`sn`/`telephoneNumber`. The actual ODM version in use must support the chosen collection type; check the documentation and integration-test the mapping, especially for binary attributes or special subtypes.
 
-**Không ép buộc mô hình nghiệp vụ** phải hiển thị hai tên hoặc hai số điện thoại. Nếu sản phẩm muốn một `displayName` hoặc `primaryPhone`, hãy chọn giá trị theo quy tắc nghiệp vụ riêng và lưu mapping/thuộc tính bổ sung khi cần, chứ không tùy tiện chọn “phần tử đầu tiên” từ LDAP.
+**Do not force the business model** to display two names or two phone numbers. If the product wants one `displayName` or `primaryPhone`, select a value according to explicit business rules and store an additional mapping/attribute when needed, instead of arbitrarily picking the “first element” from LDAP.
 
-### 11.2. Nhóm có nhiều DN
+### 11.2. Group With Multiple DNs
 
-Một ví dụ được Spring LDAP ODM hỗ trợ là collection của `javax.naming.Name`:
+An example supported by Spring LDAP ODM is a collection of `javax.naming.Name`:
 
 ```java
 import java.util.Set;
@@ -700,11 +700,11 @@ public class DirectoryGroup {
 }
 ```
 
-`groupOfUniqueNames` và `uniqueMember` khác với `groupOfNames` và `member`, nhưng cùng giúp minh họa DN-valued multi-valued attribute. Spring LDAP ODM có hỗ trợ so sánh các giá trị kiểu `Name` theo ngữ nghĩa DN khi tính thay đổi; điều đó giúp tránh so sánh đơn giản dựa trên cách escape/viết hoa của chuỗi DN.
+`groupOfUniqueNames` and `uniqueMember` differ from `groupOfNames` and `member`, yet both illustrate DN-valued multivalued attributes. Spring LDAP ODM supports comparing `Name` values by DN semantics when computing diffs; this avoids naive comparisons based on DN string escaping or casing.
 
-Không coi `@Id` là khóa số. Kiểu DN trong ODM là `javax.naming.Name`; `@DnAttribute` giúp tính thành phần RDN, nhưng không quyết định cardinality của một attribute độc lập.
+Do not treat `@Id` as a numeric key. The DN type in ODM is `javax.naming.Name`; `@DnAttribute` helps compute RDN components, not govern the cardinality of an independent attribute.
 
-### 11.3. Repository không thay thế schema
+### 11.3. Repositories Do Not Replace the Schema
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -714,15 +714,15 @@ public interface PersonRepository
 }
 ```
 
-Repository có thể `save(entity)`, `findById(Name)` và `delete(entity)`. Nhưng `save` không được phép ghi hai giá trị vào attribute `SINGLE-VALUE` chỉ vì Java field là `Set`; server có thể từ chối.
+A repository can `save(entity)`, `findById(Name)`, and `delete(entity)`. However, `save` is not allowed to write two values into a `SINGLE-VALUE` attribute just because the Java field is a `Set`; the server may reject it.
 
-Với yêu cầu **chỉ thêm/gỡ một member** trong group, hãy xem xét `LdapTemplate.modifyAttributes` và những thao tác delta rõ ràng thay vì mặc định ghi lại toàn bộ collection khi có nhiều actor cùng sửa nhóm.
+For requirements to **add/remove a single member** in a group, consider `LdapTemplate.modifyAttributes` and explicit delta operations instead of rewriting the whole collection by default when multiple actors edit the group concurrently.
 
-## 12. Truy vấn theo một giá trị trong attribute đa trị
+## 12. Querying by One Value in a Multivalued Attribute
 
-LDAP filter theo equality có thể khớp một entry nếu **ít nhất một giá trị** của attribute thỏa điều kiện, khi attribute có equality matching rule phù hợp.
+An LDAP equality filter can match an entry if **at least one value** of the attribute satisfies the condition, when the attribute has an appropriate equality matching rule.
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -738,23 +738,23 @@ telephoneNumber: +84 28 5555 0101
 telephoneNumber: +84 90 123 4567
 ```
 
-Tìm theo một tên:
+Searching by one name:
 
 ```text
 (cn=Linh Nguyen)
 ```
 
-Entry có thể được trả về vì **một** giá trị `cn` khớp, dù attribute chứa thêm giá trị khác. Filter presence `(telephoneNumber=*)` kiểm tra sự hiện diện của attribute, **không** có nghĩa attribute chỉ chứa một giá trị.
+The entry can be returned because **one** `cn` value matches, even though the attribute holds another value as well. The presence filter `(telephoneNumber=*)` checks whether the attribute is present, **not** that it holds only one value.
 
-Với nhiều điều kiện:
+With multiple conditions:
 
 ```text
 (&(cn=Linh Nguyen)(cn=Nguyen Thu Linh))
 ```
 
-Theo semantics của AND filter, từng phép so khớp có thể được thỏa bởi **những giá trị khác nhau** trong cùng multi-valued attribute. Không hiểu điều kiện này như một giá trị phải đồng thời bằng hai chuỗi khác nhau.
+Under AND filter semantics, each assertion can be satisfied by **different values** within the same multivalued attribute. Do not misinterpret this condition as requiring a single value to equal two different strings simultaneously.
 
-### 12.1. Spring LDAP query an toàn
+### 12.1. Safe Spring LDAP Querying
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -770,27 +770,27 @@ var users = ldapTemplate.search(
 );
 ```
 
-`LdapQueryBuilder` mã hóa giá trị của filter theo quy tắc LDAP. Không nối input người dùng thành `"(telephoneNumber=" + phoneInput + ")"`, bởi các ký tự `*`, `(`, `)` và dấu gạch chéo ngược có thể thay đổi ý nghĩa filter.
+`LdapQueryBuilder` encodes filter values according to LDAP rules. Never concatenate user input as `"(telephoneNumber=" + phoneInput + ")"`, because `*`, `(`, `)`, and backslashes can alter the filter's meaning.
 
-**Filter escaping không giống DN escaping.** Nếu cần biến giá trị UID thành RDN, dùng `LdapNameBuilder.add("uid", uid)`; nếu cần tìm theo attribute, dùng query builder.
+**Filter escaping is not the same as DN escaping.** If you need to turn a UID value into an RDN, use `LdapNameBuilder.add("uid", uid)`; if you need to search by an attribute, use the query builder.
 
-### 12.2. Không nên đoán thứ tự kết quả và thuộc tính
+### 12.2. Do Not Guess Result or Attribute Ordering
 
-Ngay cả khi search trả entry theo một thứ tự nào đó, các giá trị trong `telephoneNumber` cũng không tự có thứ tự “công việc trước, di động sau”. Nếu ứng dụng cần phân biệt số chính/phụ, nên thiết kế kiểu thông tin bổ sung hoặc thuộc tính riêng được schema và nghiệp vụ hỗ trợ.
+Even if a search returns entries in some order, the values inside `telephoneNumber` have no intrinsic “work first, mobile second” order. If the application needs to distinguish primary/secondary numbers, design extra metadata or separate attributes supported by the schema and business logic.
 
-## 13. Phân biệt attribute đa trị với RDN đa thành phần
+## 13. Distinguishing a Multivalued Attribute from a Multi-Valued RDN
 
-**DN** là đường dẫn định danh entry, gồm các **RDN**. Một RDN có thể chứa **nhiều attribute-value assertions** (*multi-valued RDN*), ví dụ:
+A **DN** is an entry's identifying path, composed of **RDNs**. One RDN can contain **multiple attribute-value assertions** (*multi-valued RDN*), for example:
 
 ```text
 cn=Linh Nguyen+uid=linh,ou=people,dc=example,dc=org
 ^^^^^^^^^^^^^^^^^^^^^^^
-    cùng MỘT RDN với hai AVA
+    the SAME RDN with two AVAs
 ```
 
-Đây **không phải** ví dụ của một attribute `cn` có hai giá trị. Multi-valued RDN nói rằng **một thành phần tên** được cấu tạo bởi hai cặp attribute/value; multi-valued attribute nói rằng **một loại thuộc tính trong entry** chứa nhiều giá trị.
+This is **not** an example of a `cn` attribute having two values. A multi-valued RDN means **one naming component** is formed from two attribute/value pairs; a multivalued attribute means **one attribute type in an entry** holds multiple values.
 
-Ngược lại:
+Conversely:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -798,52 +798,52 @@ cn: Linh Nguyen
 cn: Nguyen Thu Linh
 ```
 
-cho thấy attribute `cn` đa trị nhưng RDN của entry chỉ là `uid=linh`.
+shows a multivalued `cn` attribute, while the entry's RDN is simply `uid=linh`.
 
-Để thao tác với DN chứa dấu phẩy, dấu cộng hoặc các ký tự cần escape, dùng `LdapNameBuilder` hoặc `javax.naming.ldap.LdapName`; không dùng `String.split(",")`. Khi đổi giá trị tham gia RDN, có thể cần thao tác **Modify DN/rename**, không chỉ `REPLACE_ATTRIBUTE` tùy ý.
+To handle DNs containing commas, plus signs, or escapable characters, use `LdapNameBuilder` or `javax.naming.ldap.LdapName`; never use `String.split(",")`. When changing a value participating in the RDN, you may need a **Modify DN/rename** operation rather than an arbitrary `REPLACE_ATTRIBUTE`.
 
-## 14. Lỗi schema hay gặp khi cập nhật cardinality
+## 14. Common Schema Errors When Updating Cardinality
 
-LDAP server là nơi xác nhận thay đổi cuối cùng. Một request hợp lệ về Java vẫn có thể bị từ chối bởi schema hoặc ACL.
+The LDAP server is the final authority confirming changes. A valid Java request can still be rejected by the schema or ACLs.
 
-| Trường hợp | LDAP result code thường gặp | Nguyên nhân |
+| Case | Common LDAP Result Code | Cause |
 | --- | --- | --- |
-| Thêm giá trị thứ hai vào attribute `SINGLE-VALUE` | `19 — constraintViolation` hoặc lỗi schema tùy server | Vượt giới hạn cardinality. |
-| `ADD_ATTRIBUTE` giá trị đã tồn tại/tương đương | `20 — attributeOrValueExists` | Tập giá trị không chấp nhận duplicate theo equality rule. |
-| `REMOVE_ATTRIBUTE` một giá trị không có | `16 — noSuchAttribute` | Yêu cầu xóa dữ liệu không tồn tại. |
-| Xóa giá trị cuối của `MUST cn` hoặc `MUST sn` | `65 — objectClassViolation` | Entry không còn thỏa ràng buộc bắt buộc. |
-| Attribute không có trong schema | `17 — undefinedAttributeType` | Không biết loại thuộc tính. |
-| Attribute không được object class cho phép | `65 — objectClassViolation` | Đưa attribute ngoài tập cho phép. |
-| Giá trị sai syntax | `21 — invalidAttributeSyntax` | Dữ liệu không đúng định dạng được schema khai báo. |
-| Bind account không đủ quyền ghi | `50 — insufficientAccessRights` | ACL chặn Modify. |
-| DN entry không tồn tại hoặc sai base | `32 — noSuchObject` | Đích ghi sai/đã đổi DN hoặc bị xóa. |
-| Lỗi kết nối/TLS | Có thể không có LDAP result code | Network/certificate hoặc server không sẵn sàng. |
+| Adding a second value to a `SINGLE-VALUE` attribute | `19 — constraintViolation` or server-specific schema error | Exceeds cardinality limit. |
+| `ADD_ATTRIBUTE` for an existing/equivalent value | `20 — attributeOrValueExists` | Value set disallows duplicates per equality rule. |
+| `REMOVE_ATTRIBUTE` for a nonexistent value | `16 — noSuchAttribute` | Requesting removal of data that does not exist. |
+| Deleting the last value of `MUST cn` or `MUST sn` | `65 — objectClassViolation` | Entry no longer satisfies required constraint. |
+| Attribute not in schema | `17 — undefinedAttributeType` | Unknown attribute type. |
+| Attribute not permitted by object classes | `65 — objectClassViolation` | Passing an attribute outside the allowed set. |
+| Value has invalid syntax | `21 — invalidAttributeSyntax` | Data violates format declared by schema. |
+| Bind account lacks write permission | `50 — insufficientAccessRights` | ACL blocks Modify. |
+| Entry DN does not exist or wrong base | `32 — noSuchObject` | Incorrect target/renamed DN or deleted entry. |
+| Connection/TLS error | May have no LDAP result code | Network/certificate issue or server unavailable. |
 
-Đừng xử lý lỗi cardinality bằng cách đổi sang tài khoản admin hoặc tắt schema validation. Hãy kiểm tra attribute type, `objectClass`, số giá trị hiện có, loại Modify và quyền server.
+Never resolve cardinality errors by switching to an admin account or disabling schema validation. Inspect the attribute type, `objectClass`, current value count, Modify type, and server permissions.
 
-### 14.1. Java kiểu String không làm LDAP trở thành SINGLE-VALUE
+### 14.1. Java `String` Type Does Not Make LDAP `SINGLE-VALUE`
 
 ```java
 @Attribute(name = "telephoneNumber")
 private String telephoneNumber;
 ```
 
-Một field `String` trong ODM cho thấy **ứng dụng chỉ lưu một giá trị trong model**, không sửa schema của directory. Khi LDAP có nhiều số điện thoại, mapping này có thể gây mất thông tin hoặc chọn một giá trị không có bảo đảm thứ tự. Nếu nghiệp vụ yêu cầu bảo toàn mọi số, dùng collection phù hợp và integration test.
+A `String` field in ODM indicates that **the application only stores one value in the model**, without altering the directory schema. When LDAP has multiple phone numbers, this mapping can lose information or pick one value with no ordering guarantee. If the business requires preserving every number, use an appropriate collection and integration tests.
 
-### 14.2. Java kiểu Set không biến attribute đơn trị thành đa trị
+### 14.2. Java `Set` Type Does Not Make a Single-Valued Attribute Multivalued
 
 ```java
 @Attribute(name = "appEmployeeCode")
 private Set<String> employeeCodes;
 ```
 
-Nếu schema của `appEmployeeCode` là `SINGLE-VALUE`, server vẫn từ chối hai mã khác nhau. Đúng cách là sửa model cho phù hợp schema hoặc điều chỉnh **thiết kế schema qua quy trình quản trị**, không tự bỏ qua lỗi.
+If `appEmployeeCode` is `SINGLE-VALUE` in the schema, the server will still reject two distinct codes. The right fix is aligning the model with the schema or adjusting **the schema design through administrative workflows**, not ignoring the error.
 
-## 15. Atomicity, đồng thời và rủi ro mất dữ liệu
+## 15. Atomicity, Concurrency, and Data Loss Risks
 
-### 15.1. Một LDAP ModifyRequest là nguyên tử
+### 15.1. One LDAP ModifyRequest Is Atomic
 
-Theo RFC 4511, các thay đổi nằm trong **một** ModifyRequest phải được áp dụng theo thứ tự và nguyên tử trên entry đích.
+Per RFC 4511, changes inside **a single** ModifyRequest must be applied in order and atomically on the target entry.
 
 ```java
 ModificationItem[] changes = {
@@ -860,55 +860,55 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(userDn, changes);
 ```
 
-Nếu một thay đổi trong request bị schema từ chối, server không được chỉ ghi một nửa các thay đổi của request đó. Nhưng **hai request Modify riêng biệt không mặc nhiên là một transaction ACID**, kể cả khi `@Transactional` trên service Java.
+If one change in the request is rejected by the schema, the server must not apply half of that request's changes. However, **two separate Modify requests do not form an ACID transaction by default**, even with `@Transactional` on a Java service.
 
-### 15.2. Lost update khi ghi đè toàn bộ tập
+### 15.2. Lost Update When Overwriting the Entire Set
 
 ```text
-Ban đầu member = {Linh, An}
+Initially member = {Linh, An}
 
-Client A đọc member = {Linh, An}, muốn bỏ An
-Client B thêm Minh bằng ADD_ATTRIBUTE -> {Linh, An, Minh}
-Client A REPLACE_ATTRIBUTE {Linh}      -> {Linh}
+Client A reads member = {Linh, An}, wants to remove An
+Client B adds Minh via ADD_ATTRIBUTE -> {Linh, An, Minh}
+Client A REPLACE_ATTRIBUTE {Linh}     -> {Linh}
 
-Kết quả: Minh cũng bị mất, dù A không định xóa Minh.
+Result: Minh is also lost, even though A did not intend to remove Minh.
 ```
 
-Nếu chỉ muốn xóa An, hãy dùng `REMOVE_ATTRIBUTE("member", DN_An)` thay vì đọc toàn tập rồi REPLACE. Điều này giảm rủi ro ghi đè nhưng không biến LDAP Modify thành transaction có isolation đa entry; các quy tắc đồng thời và controls phụ thuộc server vẫn cần được xem xét.
+If you only want to remove An, use `REMOVE_ATTRIBUTE("member", DN_An)` instead of reading the whole set and issuing REPLACE. This reduces overwrite risks, though it does not turn LDAP Modify into a multi-entry isolated transaction; concurrency rules and server-dependent controls must still be considered.
 
-### 15.3. Chính sách retry khi chưa biết request đã thành công
+### 15.3. Retry Policy When Request Outcome Is Unknown
 
-Sau lỗi timeout, server có thể đã thực thi ADD hoặc REMOVE nhưng client không nhận response. Gửi lại ADD có thể báo giá trị trùng; gửi lại REMOVE có thể báo giá trị không tồn tại. Vì vậy:
+After a timeout error, the server may have executed the ADD or REMOVE while the client never received the response. Retrying ADD can report a duplicate value; retrying REMOVE can report a missing attribute. Therefore:
 
-1. Xác minh trạng thái thực tế bằng một kết nối tin cậy.
-2. So sánh với **trạng thái nghiệp vụ mong muốn**.
-3. Chỉ retry khi thực sự cần, có giới hạn và ghi nhận kết quả.
-4. Không coi một giá trị bị vắng trong response là bằng chứng server đã xóa: ACL đọc có thể che giá trị.
+1. Verify actual state over a reliable connection.
+2. Compare against the **desired business state**.
+3. Retry only when truly needed, with bounded attempts and result logging.
+4. Do not treat a value's absence in a response as proof the server deleted it: read ACLs can hide values.
 
-## 16. Kiểm thử đơn trị/đa trị trên directory thực
+## 16. Testing Single-Valued/Multivalued Behavior on a Real Directory
 
-Unit test với mock kiểm tra logic Java, nhưng **không chứng minh schema thật**. Cần integration test trên directory thử nghiệm có OU `ou=people`, schema `inetOrgPerson` và tài khoản được phép CRUD. Không thực hiện thử nghiệm ADD/REMOVE/REPLACE lên dữ liệu production.
+Unit tests with mocks verify Java logic, yet **do not prove real schema behavior**. You need integration tests on a test directory with OU `ou=people`, the `inetOrgPerson` schema, and an account permitted to perform CRUD. Never run ADD/REMOVE/REPLACE experiments on production data.
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test Matrix
 
-| Test | Dữ liệu trước | Thao tác | Kỳ vọng |
+| Test | Initial Data | Operation | Expected Result |
 | --- | --- | --- | --- |
-| Tạo attribute đa trị | Không có `telephoneNumber` | ADD A | Có A. |
-| Bổ sung giá trị mới | `{A}` | ADD B | Có `{A,B}`. |
-| Đọc đầy đủ | `{A,B}` | `getAll()`/`getStringAttributes()` | Có cả A và B, không phụ thuộc thứ tự. |
-| ADD trùng | `{A,B}` | ADD A | Server có thể báo duplicate theo schema. |
-| REMOVE một giá trị | `{A,B}` | REMOVE B | Chỉ còn A. |
-| REPLACE toàn tập | `{A,B}` | REPLACE C | Chỉ còn C. |
-| Xóa toàn attribute tùy chọn | `{C}` | REMOVE không value | Không còn attribute. |
-| Xóa giá trị cuối của `cn` | `cn={A}` | REMOVE A | Bị schema từ chối. |
-| Attribute SINGLE-VALUE tùy chỉnh | `appEmployeeCode={X}` | ADD Y | Bị từ chối do cardinality. |
-| Gộp hai changes, một change lỗi | Entry hợp lệ | REPLACE mail và ADD trùng | Toàn request thất bại, mail không đổi. |
-| Group membership | `member={Linh,An}` | ADD Minh | Có cả ba DN, không mất người cũ. |
-| Nhiều tác nhân cùng sửa | `member={Linh,An}` | A/B sửa song song | Không suy luận mọi REPLACE an toàn; kiểm tra lost update. |
+| Create multivalued attribute | No `telephoneNumber` | ADD A | Has A. |
+| Add a second value | `{A}` | ADD B | Has `{A,B}`. |
+| Read all values | `{A,B}` | `getAll()`/`getStringAttributes()` | Returns both A and B, regardless of order. |
+| Duplicate ADD | `{A,B}` | ADD A | Server may report duplicate per schema. |
+| REMOVE one value | `{A,B}` | REMOVE B | Only A remains. |
+| Full-set REPLACE | `{A,B}` | REPLACE C | Only C remains. |
+| Delete entire optional attribute | `{C}` | REMOVE with no value | Attribute no longer present. |
+| Delete last value of `cn` | `cn={A}` | REMOVE A | Rejected by schema. |
+| Custom `SINGLE-VALUE` attribute | `appEmployeeCode={X}` | ADD Y | Rejected due to cardinality. |
+| Combine two changes, one invalid | Valid entry | REPLACE mail and duplicate ADD | Whole request fails; mail unchanged. |
+| Group membership | `member={Linh,An}` | ADD Minh | All three DNs present; existing members preserved. |
+| Concurrent editors | `member={Linh,An}` | A/B edit concurrently | Do not assume all REPLACEs are safe; test for lost updates. |
 
-### 16.2. Integration test Java 17 + Spring LDAP
+### 16.2. Java 17 + Spring LDAP Integration Test
 
-Ví dụ tạo entry thử nghiệm có UID ngẫu nhiên, thêm hai số điện thoại, đọc lại tập và dọn dẹp:
+Example creating a test entry with a random UID, adding two phone numbers, reading back the set, and cleaning up:
 
 ```java
 package com.example.directory;
@@ -995,79 +995,79 @@ class MultiValueAttributeIT {
 }
 ```
 
-`LdapAttributeValues` là helper ở mục 7; khi đưa vào project thực tế, import đúng package. Test giả định directory cho phép tạo/xóa `inetOrgPerson` và `telephoneNumber` theo schema, tài khoản test có quyền và URL LDAPS/StartTLS được cấu hình đúng. Nếu server mất kết nối trong `finally`, cleanup có thể thất bại: cần dọn fixture trong môi trường test.
+`LdapAttributeValues` is the helper from Section 7; when placing into a real project, import the right package. The test assumes the directory allows creating/deleting `inetOrgPerson` and `telephoneNumber` per schema, the test account has permissions, and the LDAPS/StartTLS URL is configured properly. If the server disconnects during `finally`, cleanup may fail: clean up fixtures in the test environment.
 
-### 16.3. Kiểm thử single-value thế nào cho đúng?
+### 16.3. How to Test Single-Valued Behavior Properly?
 
-Không nên dùng `createTimestamp` làm ví dụ ghi hai giá trị chỉ để chứng minh `SINGLE-VALUE`: đây là operational attribute do server quản lý, nên lỗi có thể là **NO-USER-MODIFICATION**, không phải do cardinality.
+Do not use `createTimestamp` to test writing two values just to demonstrate `SINGLE-VALUE`: it is a server-managed operational attribute, so the error may be **NO-USER-MODIFICATION** rather than cardinality.
 
-Muốn kiểm chứng cardinality một cách cô lập, sử dụng **attribute tùy chỉnh** được schema test khai báo `SINGLE-VALUE` và **cho phép ứng dụng ghi**, như `appEmployeeCode` trong mục 5. Kịch bản:
+To verify cardinality in isolation, use a **custom attribute** declared `SINGLE-VALUE` in the test schema and **writable by the application**, such as `appEmployeeCode` in Section 5. Scenario:
 
-1. Tạo entry có auxiliary object class hợp lệ và `appEmployeeCode=X`.
-2. Gửi Modify ADD `appEmployeeCode=Y`.
-3. Xác nhận server từ chối và giá trị X vẫn được giữ.
-4. Thử REPLACE thành Y, xác nhận chỉ còn Y.
-5. Không thay schema của directory dùng chung chỉ để chạy test.
+1. Create an entry with a valid auxiliary object class and `appEmployeeCode=X`.
+2. Send Modify ADD `appEmployeeCode=Y`.
+3. Confirm the server rejects it and value X is preserved.
+4. Try REPLACE with Y and confirm only Y remains.
+5. Never alter a shared directory's schema just to run a test.
 
-## 17. Thiết kế API và vận hành an toàn
+## 17. API Design and Safe Operations
 
-Một REST API quản lý người dùng nên **định nghĩa rõ chủ đích của mỗi thao tác**:
+A user-management REST API should **clearly define the intent of each operation**:
 
 ```text
-GET    /users/{uid}/phone-numbers       -> đọc tập số
-POST   /users/{uid}/phone-numbers       -> thêm đúng một số
-DELETE /users/{uid}/phone-numbers/...   -> gỡ đúng một số
-PUT    /users/{uid}/phone-numbers       -> thay toàn bộ tập (nếu được phép)
+GET    /users/{uid}/phone-numbers       -> read the set of numbers
+POST   /users/{uid}/phone-numbers       -> add exactly one number
+DELETE /users/{uid}/phone-numbers/...   -> remove exactly one number
+PUT    /users/{uid}/phone-numbers       -> replace the entire set (if allowed)
 ```
 
-Nếu có PUT thay toàn bộ, phải mô tả rõ semantics và điều kiện cập nhật đồng thời cho client; không triển khai PUT bằng cách “append thêm” khiến API khó dự đoán. Với attribute đơn trị như mã nhân viên, endpoint phải validate rằng giá trị là **một** scalar, không nhận danh sách.
+If a full-replace PUT is provided, document its semantics and concurrent update conditions clearly for clients; never implement PUT as “append” and make the API unpredictable. For single-valued attributes like employee code, endpoints must validate that the value is **a single** scalar and reject lists.
 
-### 17.1. Checklist trước khi ghi
+### 17.1. Pre-Write Checklist
 
-- [ ] Xác nhận DN đúng, base DN của `ContextSource` không bị lặp.
-- [ ] Đã xem `attributeTypes` để biết có `SINGLE-VALUE` không.
-- [ ] Đã xem `objectClasses` để biết thuộc tính là `MUST` hay `MAY`.
-- [ ] Phân biệt “được phép nhiều giá trị” với “đang có nhiều giá trị”.
-- [ ] Không giả định thứ tự LDAP values là thứ tự nghiệp vụ.
-- [ ] Không làm mất giá trị khác khi chỉ thêm/gỡ một value.
-- [ ] Không dùng `getStringAttribute` để xuất toàn bộ attribute đa trị.
-- [ ] Xử lý duplicate theo matching rule của LDAP server.
-- [ ] Validate dữ liệu, kích thước, số lượng và quyền sửa thuộc tính.
-- [ ] Dùng `LdapNameBuilder` để dựng DN, `LdapQueryBuilder` để dựng filter.
-- [ ] Có xử lý lỗi schema, ACL, network và retry không chắc trạng thái.
-- [ ] Có integration test và quy trình khôi phục trước khi sửa dữ liệu thật.
+- [ ] Confirm the DN is right and `ContextSource`'s base DN is not duplicated.
+- [ ] Check `attributeTypes` to see whether `SINGLE-VALUE` is set.
+- [ ] Check `objectClasses` to see whether the attribute is `MUST` or `MAY`.
+- [ ] Distinguish “allowed to have multiple values” from “currently has multiple values.”
+- [ ] Do not assume LDAP value order reflects business order.
+- [ ] Do not lose other values when adding or removing a single value.
+- [ ] Do not use `getStringAttribute` to export a full multivalued attribute.
+- [ ] Handle duplicates according to the LDAP server's matching rules.
+- [ ] Validate data, size, value count, and attribute modification permissions.
+- [ ] Use `LdapNameBuilder` to construct DNs and `LdapQueryBuilder` to build filters.
+- [ ] Handle schema errors, ACL errors, network errors, and uncertain-state retries.
+- [ ] Maintain integration tests and recovery procedures before modifying real data.
 
-### 17.2. Bảo mật dữ liệu
+### 17.2. Data Security
 
-Các attribute đa trị có thể chứa **DN thành viên nhóm, email, số liên lạc hoặc thông tin nhạy cảm**. Chỉ trả những field được phép qua DTO, giới hạn quyền bind account theo OU và attribute, dùng LDAPS/StartTLS với xác minh chứng chỉ và không log toàn bộ tập giá trị.
+Multivalued attributes can hold **group member DNs, emails, contact numbers, or sensitive details**. Return only authorized fields through DTOs, restrict bind account permissions by OU and attribute, use LDAPS/StartTLS with certificate verification, and avoid logging entire value sets.
 
-Đặc biệt, quyền `write member` của group có thể liên quan tới cấp quyền trong hệ thống khác; không trao cho API đọc danh bạ quyền cập nhật group chỉ vì đều sử dụng `LdapRepository`.
+In particular, `write member` permission on a group can control access grants in external systems; never grant a directory-reading API permission to update groups just because both use `LdapRepository`.
 
-## 18. Bài tập và câu hỏi tự kiểm tra
+## 18. Exercises and Self-Check Questions
 
-1. Giải thích tại sao `MUST cn` của `person` không có nghĩa `cn` là attribute đơn trị. Dự đoán kết quả khi entry có hai tên `cn`.
-2. Cho `telephoneNumber={A,B}`. Dự đoán trạng thái sau các thao tác: ADD C, REMOVE B, REPLACE X, rồi REPLACE tập rỗng; giải thích thay đổi từng bước.
-3. Một entity Java có `@Attribute(name="telephoneNumber") String phone`. Directory chứa ba số. Hãy chỉ ra nguy cơ và viết lại mapping/API đọc để giữ mọi giá trị.
-4. Cho schema `appEmployeeCode SINGLE-VALUE` và `appLabel` đa trị. Thiết kế object class `MAY` cả hai; mỗi attribute được phép có bao nhiêu giá trị?
-5. Giải thích tại sao `new BasicAttribute("cn", true)` không có nghĩa `cn` bị ép thành đơn trị. Thuộc tính nào quyết định cardinality phía server?
-6. Với `groupOfNames` chứa Linh và An, viết `ModificationItem` để thêm Minh, gỡ An và giải thích rủi ro khi REPLACE toàn `member`.
-7. Dùng `ldapsearch` tra `subschemaSubentry`, `attributeTypes` và `objectClasses` của directory test. Tìm một thuộc tính `SINGLE-VALUE` và một thuộc tính đa trị.
-8. Một lần ADD số điện thoại trả `attributeOrValueExists` dù hai chuỗi khác nhau về chữ hoa/khoảng trắng. Matching rule của server ảnh hưởng thế nào?
-9. So sánh multi-valued attribute `cn` với multi-valued RDN `cn=Linh+uid=linh`. Chúng là cùng một khái niệm không?
-10. Viết integration test chứng minh `getAll()` trả đủ hai giá trị, `get()` không bảo đảm trả “giá trị chính”, và việc REMOVE một giá trị giữ nguyên giá trị kia.
-11. Khi client A đọc rồi REPLACE toàn bộ `member` trong lúc client B ADD một member mới, dữ liệu có thể mất ra sao? Đề xuất thao tác thay thế an toàn hơn.
-12. Vì sao không thể dùng `createTimestamp` làm test ghi hai giá trị để chứng minh lỗi cardinality một cách chính xác?
+1. Explain why `MUST cn` on `person` does not mean `cn` is a single-valued attribute. Predict the result when an entry has two `cn` names.
+2. Given `telephoneNumber={A,B}`, predict the state after: ADD C, REMOVE B, REPLACE X, and then REPLACE empty set; explain each step's change.
+3. A Java entity has `@Attribute(name="telephoneNumber") String phone`. The directory stores three numbers. Identify the risk and rewrite the mapping/read API to preserve all values.
+4. Given schema `appEmployeeCode SINGLE-VALUE` and multivalued `appLabel`, design an object class with `MAY` for both; how many values are allowed for each attribute?
+5. Explain why `new BasicAttribute("cn", true)` does not force `cn` to be single-valued. What determines cardinality on the server?
+6. Given a `groupOfNames` containing Linh and An, write `ModificationItem` operations to add Minh, remove An, and explain the risk of REPLACE on the whole `member` attribute.
+7. Use `ldapsearch` to inspect `subschemaSubentry`, `attributeTypes`, and `objectClasses` on a test directory. Find one `SINGLE-VALUE` attribute and one multivalued attribute.
+8. An ADD for a phone number returns `attributeOrValueExists` even though the two strings differ in case/whitespace. How does the server's matching rule affect this?
+9. Compare the multivalued attribute `cn` with the multi-valued RDN `cn=Linh+uid=linh`. Are they the same concept?
+10. Write an integration test proving `getAll()` returns both values, `get()` does not guarantee returning the “primary value,” and REMOVE of one value keeps the other intact.
+11. When client A reads and then REPLACEs the entire `member` attribute while client B ADDs a new member, how can data be lost? Propose a safer replacement operation.
+12. Why cannot `createTimestamp` be used for a two-value write test to accurately demonstrate a cardinality error?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute type, `SINGLE-VALUE`, schema, operational attributes và ràng buộc.
-- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `cn`, `sn`, `c`, `telephoneNumber`, `person` và `groupOfNames`.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): ModifyRequest add/delete/replace và result codes.
-- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): so sánh giá trị và syntax.
-- [RFC 2307 — Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): các attribute POSIX như `uidNumber`.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute` và mapping tập `Name`.
-- [Spring LDAP API — LdapDataEntry](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/LdapDataEntry.html): `getStringAttributes`, `addAttributeValue`, `removeAttributeValue`, `setAttributeValues`.
-- [Spring LDAP — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): search, lookup và modify.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, entity mapping và CRUD.
-- [Java SE 17 — Attribute](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html) và [BasicAttribute](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/BasicAttribute.html): tập giá trị và hành vi JNDI.
-- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) và [RFC 4515 — LDAP Filters](https://www.rfc-editor.org/rfc/rfc4515): ngữ nghĩa DN/RDN và escaping filter.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute types, `SINGLE-VALUE`, schemas, operational attributes, and constraints.
+- [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `cn`, `sn`, `c`, `telephoneNumber`, `person`, and `groupOfNames`.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): ModifyRequest add/delete/replace and result codes.
+- [RFC 4517 — LDAP Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): value comparison and syntaxes.
+- [RFC 2307 — Using LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): POSIX attributes such as `uidNumber`.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, and mapping `Name` collections.
+- [Spring LDAP API — LdapDataEntry](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/LdapDataEntry.html): `getStringAttributes`, `addAttributeValue`, `removeAttributeValue`, and `setAttributeValues`.
+- [Spring LDAP — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): search, lookup, and modify.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, entity mapping, and CRUD.
+- [Java SE 17 — Attribute](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html) and [BasicAttribute](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/BasicAttribute.html): value sets and JNDI behavior.
+- [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) and [RFC 4515 — LDAP Filters](https://www.rfc-editor.org/rfc/rfc4515): DN/RDN semantics and filter escaping.

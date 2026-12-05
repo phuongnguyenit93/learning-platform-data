@@ -1,40 +1,40 @@
-# Ứng xử khi cấu hình mới không hợp lệ
+# Behavior When New Configuration Is Invalid
 
-Trong chương **Cập nhật cấu hình** của module **SPRING_CLOUD_KUBERNETES**, một thay đổi chỉ được xem là áp dụng thành công khi ứng dụng có thể sử dụng bộ cấu hình mới theo đúng hợp đồng. Việc Kubernetes chấp nhận ConfigMap, watcher gửi được thông báo hay endpoint refresh trả thành công chưa đủ để chứng minh điều đó.
+In the **Configuration Updates** chapter of the **SPRING_CLOUD_KUBERNETES** module, a change is considered successfully applied only when the application can use the new configuration set according to contract. Kubernetes accepting the ConfigMap, a watcher sending a notification, or the refresh endpoint returning success is not enough to prove that.
 
-Giả sử `orders-service` đang chạy ổn định với read timeout `2s`. Một bản cập nhật đưa vào `two-seconds`, hoặc đưa connect timeout lớn hơn giới hạn mà ứng dụng cho phép. Cần biết ứng dụng sẽ từ chối khởi động, tiếp tục dùng bộ giá trị cũ, ngừng nhận việc hay cần được khôi phục bằng rollout. Không nên để kết quả phụ thuộc tình cờ vào bean nào được tạo trước.
+Suppose `orders-service` is running stably with a `2s` read timeout. An update introduces `two-seconds`, or supplies a connect timeout exceeding the limit allowed by the application. You need to know whether the application will refuse to start, keep using the old value set, stop accepting work, or require recovery via rollout. The outcome must never depend accidentally on which bean happens to initialize first.
 
-Bài học xây dựng chính sách phản ứng và một ví dụ **kiểm tra ứng viên trước khi đổi cấu hình hiệu lực**. Các tên resource, giá trị timeout và giới hạn đều là dữ liệu minh họa. Phần tích hợp tham chiếu Spring Cloud Kubernetes và Spring Cloud Context 5.1.0; khi thực hành, dùng bộ Spring Boot, Spring Cloud và starter tương thích theo BOM dự án.
+This lesson builds a response policy and an example of **validating candidates before swapping effective configuration**. Resource names, timeout values, and limits are all illustrative data. Integration details reference Spring Cloud Kubernetes and Spring Cloud Context 5.1.0; when practicing, use compatible Spring Boot, Spring Cloud, and starter versions from your project BOM.
 
-## 1. Phân loại lỗi trước khi quyết định phản ứng
+## 1. Classify failures before deciding how to respond
 
-“Cấu hình không hợp lệ” có nhiều mức khác nhau:
+“Invalid configuration” spans multiple levels:
 
-| Loại lỗi | Ví dụ | Tầng có thể phát hiện |
+| Error category | Example | Layer where detectable |
 | --- | --- | --- |
-| Manifest/resource không hợp lệ | Sai cấu trúc trường của ConfigMap | API Kubernetes hoặc kiểm tra trước triển khai |
-| Không đọc được nguồn | Sai namespace, thiếu quyền, lỗi kết nối API | Client Kubernetes và cơ chế nạp cấu hình |
-| Không chuyển đổi được kiểu | `read-timeout=two-seconds` | Binder hoặc parser |
-| Thiếu dữ liệu bắt buộc | Không có read timeout trong một snapshot đầy đủ | Binding và validation |
-| Giá trị ngoài miền cho phép | Timeout bằng 0 hoặc âm | Validation hợp đồng |
-| Các khóa không nhất quán | Connect timeout vượt read timeout theo chính sách của ứng dụng minh họa | Kiểm tra quan hệ giữa thuộc tính |
-| Không phù hợp phiên bản | Khóa mới bị bộ đọc cũ bỏ qua hoặc từ chối | Kiểm tra tương thích ứng dụng–cấu hình |
-| Khởi tạo tài nguyên thất bại | Định dạng URL hợp lệ nhưng không dựng được client theo cấu hình đó | Bước chuẩn bị client/pool |
-| Hành vi vận hành không đạt | Timeout hợp lệ về kiểu nhưng gây nhiều lỗi dưới tải thực tế | Canary, kiểm tra hành vi và quan sát |
+| Invalid manifest/resource | Malformed field structure of ConfigMap | Kubernetes API or pre-deployment checks |
+| Source unreadable | Wrong namespace, missing permissions, API connection failure | Kubernetes client and config loading mechanism |
+| Type conversion failure | `read-timeout=two-seconds` | Binder or parser |
+| Missing required data | Missing read timeout in a complete snapshot | Binding and validation |
+| Out-of-bounds value | Zero or negative timeout | Contract validation |
+| Inconsistent keys | Connect timeout exceeds read timeout per the illustrative app's policy | Cross-property relationship check |
+| Version mismatch | New key ignored or rejected by older reader | App–configuration compatibility check |
+| Resource initialization failure | Valid URL syntax yet client construction fails under that configuration | Client/pool preparation step |
+| Failing operational behavior | Type-valid timeout causes excessive errors under real load | Canary, behavioral tests, and observability |
 
-Một ConfigMap có thể lưu chuỗi `two-seconds` hoàn toàn hợp lệ về mặt resource, trong khi binder của ứng dụng không chuyển được chuỗi đó sang `Duration`. Kubernetes không biết hợp đồng thuộc tính Java của ứng dụng. Cấu trúc ConfigMap được mô tả trong [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+A ConfigMap can store the string `two-seconds` completely validly as a Kubernetes resource, while the application's binder fails to convert that string into a `Duration`. Kubernetes has no knowledge of the application's Java property contract. ConfigMap structure is described in [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Cũng cần tách lỗi dữ liệu với lỗi phân phối. Retry có thể giúp với một sự cố mạng ngắn. Nó không làm `two-seconds` trở thành thời lượng hợp lệ, không tạo quyền RBAC đang thiếu và không bổ sung một khóa bắt buộc bị quên.
+Separate data errors from delivery errors as well. Retries can help with a brief network blip. They will not turn `two-seconds` into a valid duration, create missing RBAC permissions, or supply a forgotten required key.
 
-## 2. Chính sách phụ thuộc ứng dụng đã có cấu hình dùng được hay chưa
+## 2. Policy depends on whether the app already holds usable configuration
 
-### Khi khởi động: chưa có bộ giá trị tốt để giữ lại
+### At startup: no good value set exists yet to preserve
 
-Nếu cấu hình bắt buộc không hợp lệ và không có một nguồn dự phòng được thiết kế rõ ràng, ứng dụng nên dừng khởi tạo hoặc chưa được coi là sẵn sàng nhận việc.
+If required configuration is invalid and no explicitly designed fallback source exists, the application should stop initializing or not be considered ready to accept work.
 
-Không tự dùng những fallback như timeout bằng 0, credential rỗng hoặc endpoint local chỉ để quá trình khởi động đi tiếp. Một giá trị dự phòng chỉ có ý nghĩa khi chính nó là phần hợp đồng đã được kiểm tra.
+Do not invent ad-hoc fallbacks such as zero timeouts, empty credentials, or localhost endpoints merely to let startup proceed. A fallback value makes sense only when it is itself a validated part of the contract.
 
-Với đường nạp ConfigMap của Spring Cloud Kubernetes, có thể cấu hình:
+With Spring Cloud Kubernetes' ConfigMap loader, you can configure:
 
 ```yaml
 spring:
@@ -46,74 +46,74 @@ spring:
           enabled: false
 ```
 
-Đây chỉ là fragment cho chính sách lỗi nạp nguồn, không phải toàn bộ cấu hình tích hợp.
+This is only a fragment for the source-loading error policy, not a complete integration configuration.
 
-`fail-fast` xử lý những lỗi nạp thuộc phạm vi cơ chế đó. Nó không thay validation cho kiểu, miền giá trị hay quy tắc nghiệp vụ. Cần kiểm tra riêng hành vi khi resource không tồn tại và khi resource tồn tại nhưng thiếu khóa. Xem [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+`fail-fast` addresses loading errors within that mechanism's scope. It does not replace validation for types, value ranges, or business rules. Test separately what happens when a resource does not exist versus when the resource exists but lacks a key. See [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Đối với bean cấu hình được bind lúc startup, đăng ký `@ConfigurationProperties`, bật validation phù hợp bằng `@Validated` và khai báo ràng buộc cho những thuộc tính bắt buộc là một cách phát hiện lỗi sớm. Spring Boot trình bày cơ chế này tại [Configuration Properties Validation](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
+For configuration beans bound at startup, registering `@ConfigurationProperties`, enabling validation with `@Validated`, and declaring constraints on required properties catches errors early. Spring Boot documents this mechanism in [Configuration Properties Validation](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
 
-### Khi đang chạy: quyết định theo khả năng tiếp tục phục vụ
+### At runtime: decide based on ability to continue serving
 
-| Tình trạng | Phản ứng có thể chọn |
+| Situation | Response options |
 | --- | --- |
-| Ứng viên mới sai, cấu hình đang áp dụng vẫn hợp lệ và được phép dùng | Từ chối ứng viên; tiếp tục dùng bộ cũ; phát tín hiệu cập nhật thất bại |
-| Ứng viên mới sai, một chức năng có thể tạm ngừng độc lập | Ngừng chức năng đó theo thiết kế, giữ những phần còn hoạt động |
-| Cấu hình cũ không còn được phép sử dụng | Ngừng nhận công việc chịu ảnh hưởng hoặc đưa instance ra khỏi luồng phục vụ |
-| Target/client cũ đã bị hủy trong lúc refresh | Không giả định còn đường quay lại trong bộ nhớ; thực hiện quy trình phục hồi |
-| Giá trị mới qua validation nhưng gây suy giảm hành vi | Dừng mở rộng canary và khôi phục một bộ đã biết tốt |
+| New candidate is invalid, active config remains valid and permitted | Reject candidate; keep using old set; emit update-failure signal |
+| New candidate is invalid, one feature can pause independently | Disable that feature by design; keep remaining functions running |
+| Old config is no longer permitted for use | Stop accepting affected work or take the instance out of serving traffic |
+| Old target/client was already destroyed during refresh | Do not assume an in-memory rollback path remains; execute recovery workflow |
+| New values pass validation yet degrade behavior | Halt canary expansion and restore a known-good set |
 
-Ví dụ, giữ timeout cũ thêm vài phút có thể là chính sách chấp nhận được của một client. Giữ credential đã bị thu hồi hoặc chính sách truy cập đã bị vô hiệu hóa có thể không chấp nhận được. Quyết định giữ bộ cũ cần có giới hạn thời gian và phạm vi, không phải một fallback vô thời hạn.
+For example, keeping an old timeout for a few extra minutes may be an acceptable policy for a client. Keeping a revoked credential or a disabled access policy may be unacceptable. Any decision to retain an old set needs bounded duration and scope, not an indefinite fallback.
 
-Ở phần còn lại, ví dụ chọn chính sách: **nếu đang có cấu hình timeout hợp lệ, dữ liệu cập nhật sai không thay bộ đang được dùng**.
+In the remainder of this lesson, the example adopts this policy: **if a valid timeout configuration is already active, invalid update data does not replace the active set**.
 
-## 3. Giữ riêng dữ liệu mong muốn và dữ liệu đã áp dụng
+## 3. Keep desired data separate from applied data
 
-Một mô hình dễ quan sát gồm ba trạng thái:
+An easily observable model has three states:
 
-- **Ứng viên nhận được:** snapshot mà bên cấp cấu hình muốn ứng dụng xem xét.
-- **Kết quả kiểm tra:** đã chấp nhận, bị từ chối hay bị bỏ qua vì cũ/trùng.
-- **Bộ đang áp dụng:** đối tượng mà luồng nghiệp vụ thật sự sử dụng.
+- **Received candidate:** snapshot the config publisher wants the application to consider.
+- **Validation outcome:** accepted, rejected, or ignored as stale/duplicate.
+- **Active applied set:** the object business flows actually use.
 
 ```mermaid
 flowchart TD
-    A["Nhận một snapshot ứng viên đầy đủ"] --> B["Parse và bind vào đối tượng tách biệt"]
-    B --> C{"Đáp ứng hợp đồng?"}
-    C -->|Không| D["Ghi nhận từ chối; giữ bộ đang áp dụng"]
-    C -->|Có| E["Chuẩn bị thành phần phụ thuộc nếu cần"]
-    E --> F{"Có thể sử dụng?"}
-    F -->|Không| D
-    F -->|Có| G["Chuyển tham chiếu sang bộ mới"]
-    G --> H["Xác nhận revision và hành vi hiệu lực"]
+    A["Receive a complete candidate snapshot"] --> B["Parse and bind into a separate object"]
+    B --> C{"Meets contract?"}
+    C -->|No| D["Record rejection; retain active configuration"]
+    C -->|Yes| E["Prepare dependent components if needed"]
+    E --> F{"Usable?"}
+    F -->|No| D
+    F -->|Yes| G["Switch reference to new configuration"]
+    G --> H["Confirm revision and effective behavior"]
 ```
 
-Điều quan trọng là chưa sửa đối tượng đang phục vụ trong lúc parse hoặc validation.
+The crucial point is never mutating the serving object while parsing or validating.
 
-Không làm theo trình tự “set từng field lên bean đang chạy, kiểm tra ở cuối, nếu sai thì cố set ngược”. Reader khác có thể đã dùng những giá trị trung gian, và một số tác dụng như tạo connection mới không thể xóa bằng cách gán lại field.
+Do not follow a sequence of “set each field on the running bean, validate at the end, and try setting fields back if invalid.” Other readers may have already observed intermediate values, and side effects like opening new connections cannot be undone simply by reassigning fields.
 
-### Tại sao refresh mặc định chưa bảo đảm giữ bộ tốt cũ?
+### Why default refresh does not guarantee keeping the old good set
 
-`ContextRefresher.refresh()` của phiên bản tham chiếu cập nhật Environment rồi refresh scope. Đây không phải một giao dịch có bước tự khôi phục toàn bộ trạng thái nếu target hoặc client tạo lại thất bại. Xem [ContextRefresher 5.1.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v5.1.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
+`ContextRefresher.refresh()` in the reference version updates `Environment` and then refreshes scope. It is not a transaction with an automatic step that restores all state if target or client recreation fails. See [ContextRefresher 5.1.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v5.1.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
 
-Với `@RefreshScope`, target cũ có thể đã bị hủy và target mới chỉ được tạo khi có lần sử dụng tiếp theo. Validation hoặc khởi tạo có thể thất bại tại lần sử dụng ấy. Không suy rằng một phản hồi refresh thành công chứng minh tất cả bean đã hoạt động với dữ liệu mới. Cơ chế target được mô tả tại [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+With `@RefreshScope`, the old target may already be destroyed while the new target is created only on next access. Validation or initialization can fail on that subsequent access. Do not infer that a successful refresh response proves every bean is already working with new data. Target mechanics are described in [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Nếu yêu cầu là giữ bộ tốt cũ, cần hiện thực ranh giới kiểm tra rồi chuyển trạng thái một cách chủ động, hoặc chọn rollout với snapshot riêng.
+If preserving the previous good set is required, explicitly implement a validate-then-swap boundary, or use a rollout with separate snapshots.
 
-## 4. Định nghĩa hợp đồng cho ví dụ
+## 4. Defining the contract for the example
 
-Giả sử ứng dụng có một nhóm thuộc tính:
+Suppose the application has a property group:
 
-| Thuộc tính | Hợp đồng minh họa |
+| Property | Illustrative contract |
 | --- | --- |
-| `catalog.runtime.revision` | Mã phát hành không rỗng, dạng chữ thường/số/dấu chấm/dấu gạch nối |
-| `catalog.runtime.connect-timeout` | Từ 1 ms đến 2 s |
-| `catalog.runtime.read-timeout` | Từ 1 ms đến 10 s |
-| Quan hệ | Connect timeout không lớn hơn read timeout |
+| `catalog.runtime.revision` | Non-blank release code matching lowercase letters/digits/dots/hyphens |
+| `catalog.runtime.connect-timeout` | Between 1 ms and 2 s |
+| `catalog.runtime.read-timeout` | Between 1 ms and 10 s |
+| Relationship | Connect timeout does not exceed read timeout |
 
-Quan hệ giữa hai timeout là **chính sách riêng của ví dụ**, không phải ràng buộc phổ quát của mọi HTTP client hoặc Spring.
+The relationship between the two timeouts is a **policy specific to this example**, not a universal constraint of every HTTP client or Spring.
 
-Bên phát hành còn cung cấp một số thứ tự tăng dần gọi là `generation`. Đây là metadata của quy trình phát hành, không phải thuộc tính chuẩn của Spring Cloud Kubernetes. Nó giúp phân biệt sự kiện trùng và sự kiện cũ.
+The publisher also supplies a monotonically increasing sequence number called `generation`. This is release-workflow metadata, not a standard Spring Cloud Kubernetes property. It helps distinguish duplicate events from stale events.
 
-Một resource ban đầu có thể là:
+An initial resource might look like:
 
 ```yaml
 apiVersion: v1
@@ -129,37 +129,37 @@ data:
   catalog.runtime.read-timeout: "2s"
 ```
 
-Adapter đọc resource phải chuyển annotation generation thành số hợp lệ và chuyển `data` thành snapshot đầu vào. Tên annotation là quy ước của ví dụ; không có tự động wiring từ nó tới mã Java.
+The adapter reading the resource must parse the generation annotation into a valid number and turn `data` into the input snapshot. The annotation name is a convention of the example; there is no automatic wiring from it into Java code.
 
-Các trường hợp sau đều cần được kiểm tra:
+All of the following cases should be tested:
 
-| Ứng viên | Điều xảy ra |
+| Candidate | What happens |
 | --- | --- |
-| Read timeout là `two-seconds` | Lỗi chuyển đổi kiểu |
-| Thiếu read timeout | Lỗi bắt buộc |
-| Read timeout là `0ms` | Lỗi miền giá trị |
-| Connect timeout `1500ms`, read timeout `1s` | Lỗi quan hệ theo chính sách |
-| Đủ dữ liệu, connect `500ms`, read `3s` | Qua phần validation của ví dụ; vẫn cần kiểm tra hành vi |
+| Read timeout is `two-seconds` | Type conversion error |
+| Missing read timeout | Required field error |
+| Read timeout is `0ms` | Range validation error |
+| Connect timeout `1500ms`, read timeout `1s` | Cross-field policy violation |
+| Complete data, connect `500ms`, read `3s` | Passes example validation; behavior still needs verification |
 
-Mỗi ứng viên là một **snapshot đầy đủ** của nhóm thuộc tính. Không ghép một khóa mới với các khóa còn sót từ lần trước. Nếu hệ thống nhận bản vá thay vì snapshot, phải có quy tắc dựng snapshot hoàn chỉnh trước khi kiểm tra.
+Each candidate is a **complete snapshot** of the property group. Do not merge one new key with leftover keys from the previous round. If the system receives patches rather than snapshots, define rules to assemble a complete snapshot before validating.
 
-## 5. Ví dụ Java: bind riêng, kiểm tra rồi chuyển tham chiếu
+## 5. Java example: bind separately, validate, then swap reference
 
-Mã dưới đây tập trung vào cổng chấp nhận cấu hình. Nó không tự cài watcher, không sửa Spring Environment và không thay hành vi mặc định của `/actuator/refresh`.
+The code below focuses on the configuration acceptance gate. It does not install a watcher, does not modify Spring `Environment`, and does not alter the default behavior of `/actuator/refresh`.
 
-Đường sử dụng dự kiến là:
+Intended call path:
 
 ```text
-Adapter đọc snapshot Kubernetes
+Adapter reads Kubernetes snapshot
         → RuntimeConfigGate.applyOrKeep(...)
-        → Luồng nghiệp vụ lấy RuntimeConfigGate.current()
+        → Business flow calls RuntimeConfigGate.current()
 ```
 
-Nhóm `catalog.runtime.*` trong thiết kế này phải được tiêu thụ qua gate. Không đồng thời tự động rebind cùng nhóm vào các bean khác rồi cho rằng mọi thành phần đều được gate bảo vệ.
+The `catalog.runtime.*` group in this design must be consumed through the gate. Do not simultaneously auto-rebind the same group into other beans and assume everything is protected by the gate.
 
-Ví dụ cần Spring Boot Binder và một Jakarta Validation provider, chẳng hạn qua starter validation tương thích. `Validator` được inject hoặc cung cấp từ hạ tầng validation của ứng dụng.
+The example requires Spring Boot `Binder` and a Jakarta Validation provider, such as via the compatible validation starter. `Validator` is injected or provided by the application's validation infrastructure.
 
-Đặt mã sau trong `RuntimeConfigGate.java`, thêm package theo dự án:
+Place the following code in `RuntimeConfigGate.java`, adding your project package:
 
 ```java
 import java.time.Duration;
@@ -281,103 +281,103 @@ public final class RuntimeConfigGate {
 }
 ```
 
-### Điều ví dụ bảo đảm trong phạm vi của nó
+### What the example guarantees within its scope
 
-`Binder` chuyển snapshot thành đối tượng mới. `MapConfigurationPropertySource` tạo nguồn binding từ map đầu vào, thay vì lấy dữ liệu trực tiếp từ Environment đang phục vụ. Hai API này được mô tả tại [Binder](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/properties/bind/Binder.html) và [MapConfigurationPropertySource](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/properties/source/MapConfigurationPropertySource.html).
+`Binder` converts the snapshot into a new object. `MapConfigurationPropertySource` builds a binding source from the input map rather than pulling data directly from the live `Environment`. These two APIs are documented in [Binder](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/properties/bind/Binder.html) and [MapConfigurationPropertySource](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/properties/source/MapConfigurationPropertySource.html).
 
-Gọi Binder bằng tay không có nghĩa mọi annotation validation tự được thực thi. Mã chủ động gọi `validator.validate(candidate)`; nếu bỏ bước này, một chuỗi thời lượng parse được nhưng vi phạm giới hạn có thể đi tiếp. Cách sử dụng Validator được Spring trình bày tại [Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html).
+Calling `Binder` manually does not automatically run validation annotations. The code explicitly invokes `validator.validate(candidate)`; omitting this step would let a parseable duration string that violates bounds slip through. Spring documents `Validator` usage in [Java Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html).
 
-Chỉ có một lệnh `active.set(...)`, sau khi binding và validation đã đạt. Các nhánh từ chối không sửa đối tượng đang áp dụng. Dữ liệu `Candidate` và `Applied` là record bất biến chứa String, Duration và số generation; consumer không nhận setter để sửa từng field.
+There is only a single `active.set(...)`, after binding and validation both succeed. Rejection branches never touch the active object. `Candidate` and `Applied` are immutable records holding `String`, `Duration`, and `generation`; consumers receive no setters to mutate individual fields.
 
-Luồng nghiệp vụ lấy bộ giá trị một lần cho mỗi đơn vị công việc:
+Business flows fetch the value set once per unit of work:
 
 ```java
 RuntimeConfigGate.Applied applied = gate.current();
 Duration connectTimeout = applied.settings().connectTimeout();
 Duration readTimeout = applied.settings().readTimeout();
-// Dùng cùng applied cho toàn bộ quyết định của đơn vị công việc.
+// Use the same applied instance for the entire decision in this unit of work.
 ```
 
-Không gọi `current()` lại cho từng khóa nếu cần chúng thuộc cùng một bộ dữ liệu.
+Do not call `current()` again for individual keys if they must come from the same configuration bundle.
 
-Record trong ví dụ là đối tượng ứng viên được tạo mới qua Binder. Nó không phải record `@ConfigurationProperties` đang được yêu cầu rebind bằng refresh scope.
+The record in this example is a candidate object freshly constructed via `Binder`. It is not a `@ConfigurationProperties` record expected to rebind via refresh scope.
 
-### Giới hạn cần giữ rõ
+### Boundaries to keep clear
 
-- Map đầu vào phải không null, không có key/value null và đã được adapter tách từ một snapshot hoàn chỉnh. Lỗi lập trình hoặc lỗi adapter không được gom thành lỗi binding bằng một `catch (Exception)` tổng quát.
-- Mã kiểm tra khóa bắt buộc, kiểu, miền và quan hệ đã khai báo. Nó chưa tự từ chối mọi khóa lạ; nếu hợp đồng yêu cầu, cần bổ sung allowlist hoặc BindHandler phù hợp để bắt cả lỗi gõ sai khóa.
-- `initialize(...)` phải được gọi một lần trong đường khởi tạo bắt buộc, trước khi ứng dụng được cho phép nhận việc. Chỉ tạo gate mà không gọi initialize chưa cung cấp cấu hình ban đầu.
-- Gate chỉ quản lý nhóm dữ liệu này. Nó không tạo giao dịch cho toàn bộ Spring Environment hoặc mọi bean khác.
-- Mã chưa dựng HTTP client. Nếu client đã chép timeout vào singleton từ trước, đổi `active` không sửa client ấy.
-- Nếu cần thay client/pool, phải chuẩn bị cả thành phần mới trước khi chuyển bộ tham chiếu đang dùng và quản lý tài nguyên cũ sau đó. Không đóng client cũ trước khi biết ứng viên mới có thể hoạt động.
+- The input map must be non-null, contain no null keys or values, and be extracted by the adapter from a complete snapshot. Programming bugs or adapter bugs must not be swallowed as binding errors by a broad `catch (Exception)`.
+- The code checks declared required keys, types, ranges, and relationships. It does not reject arbitrary unknown keys automatically; if your contract demands it, add an allowlist or an appropriate `BindHandler` to catch key typos as well.
+- `initialize(...)` must be called once on the required startup path before the application is permitted to accept work. Instantiating the gate without calling `initialize` supplies no initial configuration.
+- The gate manages only this data group. It does not create a transaction for the entire Spring `Environment` or all other beans.
+- This code does not construct an HTTP client. If a client previously copied timeouts into a singleton, updating `active` will not update that client.
+- If a client/pool must be replaced, prepare the entire new component before swapping the active reference and manage retiring the old resource afterward. Never close the old client before confirming the new candidate works.
 
-Các kiểm tra gọi dịch vụ ngoài cần có timeout và chính sách riêng. Không giữ khóa `synchronized` của ví dụ trong một phép kiểm tra mạng dài; nếu bổ sung bước chuẩn bị bất đồng bộ, cần thiết kế lại điều phối và kiểm tra generation tại thời điểm commit.
+Checks involving external service calls need their own timeouts and policies. Never hold the example's `synchronized` lock across a long network check; if adding asynchronous preparation, redesign coordination and re-check `generation` at commit time.
 
-## 6. Sự kiện trùng, sai thứ tự và rollback bằng bản phát hành mới
+## 6. Duplicate events, out-of-order delivery, and rollback via new release
 
-Trong ví dụ, generation được pipeline cấp theo thứ tự tăng dần cho luồng cấu hình này. Nó không phải thời gian máy và không được suy bằng cách parse số từ tên resource hoặc từ `resourceVersion`.
+In the example, `generation` is assigned monotonically by the pipeline for this configuration stream. It is not wall-clock time and must not be inferred by parsing numbers from resource names or from `resourceVersion`.
 
-`highestSeenGeneration` được tăng trước khi kiểm tra nội dung. Vì vậy, sau khi đã nhìn thấy ứng viên 43, gate không nhận lại sự kiện 42, kể cả 43 bị từ chối. Sửa nội dung phải tạo generation mới.
+`highestSeenGeneration` advances before inspecting content. Thus, once candidate 43 has been seen, the gate will not accept event 42 again, even if 43 was rejected. Fixing content must produce a new generation.
 
-| Thứ tự nhận | Nội dung | Kết quả | Bộ đang áp dụng |
+| Receipt order | Content | Outcome | Active set |
 | --- | --- | --- | --- |
-| 42 | `500ms` / `2s`, hợp lệ | `APPLIED` | 42 |
-| 43 | Read timeout `two-seconds` | `REJECTED_BINDING` | Vẫn 42 |
-| 43 lần nữa | Nội dung đã sửa nhưng tái dùng số 43 | `IGNORED_STALE` | Vẫn 42 |
-| 44 | Bộ đầy đủ `500ms` / `3s` | `APPLIED` | 44 |
-| 42 đến muộn | Bộ cũ | `IGNORED_STALE` | Vẫn 44 |
+| 42 | `500ms` / `2s`, valid | `APPLIED` | 42 |
+| 43 | Read timeout `two-seconds` | `REJECTED_BINDING` | Still 42 |
+| 43 again | Fixed content reusing number 43 | `IGNORED_STALE` | Still 42 |
+| 44 | Complete set `500ms` / `3s` | `APPLIED` | 44 |
+| 42 arriving late | Old set | `IGNORED_STALE` | Still 44 |
 
-Tái sử dụng generation cho nội dung khác phá hợp đồng phát hành của ví dụ. Adapter và pipeline cần thống nhất quy tắc này.
+Reusing a generation number for different contents breaks the example's release contract. Adapter and pipeline must agree on this rule.
 
-Nếu muốn khôi phục giá trị của 42 sau khi 44 đã áp dụng, phát hành một ứng viên 45 chứa các giá trị tốt của 42 và một revision phục hồi rõ ràng. Đây là phát hành dữ liệu cũ bằng một thứ tự mới, giúp phân biệt rollback có chủ đích với sự kiện trễ.
+To restore 42's values after 44 has been applied, publish a candidate 45 containing 42's good values and an explicit recovery revision. That publishes old values under a new sequence number, distinguishing an intentional rollback from a delayed event.
 
-### Đây mới là thứ tự trong một tiến trình
+### This ordering exists only within one process
 
-Gate không lưu generation hoặc bộ đang áp dụng ra đĩa. Sau khi tiến trình khởi động lại, trạng thái trong bộ nhớ không còn.
+The gate does not persist `generation` or the active set to disk. After a process restarts, in-memory state is gone.
 
-Không dùng thành công của cơ chế giữ bộ cũ để che một tình huống nguy hiểm: các Pod đang chạy vẫn giữ 42, nhưng nguồn startup duy nhất đã bị sửa thành 43 sai. Khi Pod bị tạo lại hoặc autoscale, instance mới không có bộ 42 để giữ.
+Never let a successful “kept the old good set” mask a dangerous situation: running Pods still hold 42, while the sole startup source has already been overwritten with bad 43. When a Pod restarts or autoscales, the new instance has no 42 left to retain.
 
-Nếu cần khả năng khôi phục sau restart, phải giữ một nguồn khởi động hợp lệ có danh tính rõ ràng, chẳng hạn snapshot ConfigMap được ghim theo Pod template. Có thể giữ ứng viên mới tách biệt với snapshot ổn định cho tới khi được chấp nhận theo quy trình.
+If surviving restarts is required, retain a valid startup source with clear identity—such as a snapshot ConfigMap pinned by the Pod template. Keep new candidates separate from the stable snapshot until accepted by workflow checks.
 
-Ở nhiều replica, các instance có thể đang áp dụng các generation khác nhau. Gate trong một JVM không cung cấp đồng thuận hoặc commit nguyên tử cho cả cluster. Bên điều phối phải quan sát kết quả theo Pod trước khi kết luận đợt cập nhật đã hoàn tất.
+Across multiple replicas, instances may be running different generations. A gate inside one JVM does not provide consensus or an atomic commit across the cluster. Orchestrators must inspect per-Pod outcomes before declaring an update complete.
 
-## 7. Khi dùng refresh tiêu chuẩn thay cho gate riêng
+## 7. When using standard refresh instead of a custom gate
 
-Không phải ứng dụng nào cũng cần viết cổng chấp nhận cấu hình. Có thể chọn thay đổi qua rollout nếu cấu hình quan trọng hoặc khó thay tài nguyên khi đang chạy.
+Not every application needs to write a custom configuration acceptance gate. You can apply changes via rollout when configuration is critical or hard to swap at runtime.
 
-Nếu dùng ConfigMap PropertySource cùng Configuration Watcher và refresh tiêu chuẩn, cần kiểm tra hành vi lỗi thực tế của bean và phiên bản đang dùng:
+If using ConfigMap `PropertySource` with Configuration Watcher and standard refresh, test the real failure behavior of your beans and version:
 
-1. Nguồn được nạp lại có đọc đúng dữ liệu mới không?
-2. Validation có thực thi khi rebind hoặc khi target mới được tạo không?
-3. Bean cũ còn sử dụng được hay đã kết thúc vòng đời?
-4. Consumer đang giữ proxy hay giữ một bản sao/client đã khởi tạo?
-5. Sau lỗi, có thể phục hồi bằng lần refresh tiếp theo hay cần rollout?
+1. Does reloading the source read the right new data?
+2. Does validation execute during rebind or when the new target is constructed?
+3. Is the old bean still usable, or has its lifecycle ended?
+4. Do consumers hold a proxy or an already-initialized copy/client?
+5. After an error, can a subsequent refresh recover, or is a rollout required?
 
-Configuration Watcher hỗ trợ thông báo qua HTTP hoặc Spring Cloud Bus; nó không xác nhận thay ứng dụng rằng mọi nhóm thuộc tính và client đã chấp nhận revision mới. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher assists with notifications via HTTP or Spring Cloud Bus; it does not certify on the app's behalf that all property groups and clients accepted the new revision. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không thêm một listener chỉ ghi log exception rồi báo “đã dùng cấu hình cũ” nếu Environment hoặc bean thực tế đã bị thay một phần. Lời khẳng định giữ bộ cũ phải được chứng minh bằng trạng thái hiệu lực và hành vi.
+Never add a listener that merely logs an exception and claims “still using old config” if `Environment` or beans were actually partially mutated. Claims of preserving the old set must be backed by effective state and behavioral checks.
 
-Tương tự, không triển khai gate riêng song song với đường tự động cập nhật cùng nhóm thuộc tính mà không xác định đường nào có quyền quyết định. Hai đường cập nhật có thể khiến một phần ứng dụng dùng giá trị gate chấp nhận, phần khác dùng ứng viên đã bị gate từ chối.
+Similarly, never run a custom gate alongside an automatic update path for the same property group without defining which path owns the decision. Two parallel paths can leave part of the application using gate-accepted values while another part uses the candidate rejected by the gate.
 
-## 8. Readiness và liveness phải phản ánh hai câu hỏi khác nhau
+## 8. Readiness and liveness must reflect two different questions
 
-Khi một ứng viên bị từ chối, không tự động đánh đồng “cập nhật thất bại” với “tiến trình cần bị khởi động lại”.
+When a candidate is rejected, do not automatically equate “update failed” with “process needs to restart.”
 
-| Tình trạng thực tế | Readiness theo chính sách ví dụ | Liveness theo chính sách ví dụ |
+| Actual state | Readiness per example policy | Liveness per example policy |
 | --- | --- | --- |
-| Chưa có bộ cấu hình bắt buộc hợp lệ | Không nhận việc | Không dùng liveness để thay cho validation startup |
-| Ứng viên sai nhưng bộ đang áp dụng vẫn hợp lệ và được phép dùng | Có thể tiếp tục nhận việc; báo riêng việc chưa áp dụng bản mới | Tiếp tục phản ánh khả năng hoạt động của tiến trình |
-| Bộ cũ hết thời gian được phép sử dụng | Không nhận công việc chịu ảnh hưởng | Quyết định restart chỉ khi nó thực sự có thể giúp phục hồi |
-| Cấu hình đã làm ứng dụng không thể phục vụ an toàn | Đưa instance khỏi luồng phục vụ | Đánh giá khả năng phục hồi của tiến trình, tránh vòng restart vô ích |
-| Tạo target mới thất bại, không còn thành phần hoạt động | Không nhận việc cần thành phần đó | Không coi giữ bộ cũ là đang có hiệu lực nếu target cũ đã mất |
+| No valid required configuration yet | Do not accept work | Do not use liveness to substitute for startup validation |
+| Candidate invalid, active set still valid and permitted | Can keep accepting work; report failure to adopt new version separately | Continue reflecting process health |
+| Old set's permitted lifetime expired | Stop accepting affected work | Trigger restart only if restarting can genuinely aid recovery |
+| Config left app unable to serve safely | Remove instance from serving traffic | Assess process recoverability; avoid useless restart loops |
+| Creating new target failed; no working component remains | Stop accepting work needing that component | Do not pretend old set is active if old target is gone |
 
-Kubernetes dùng readiness để xác định khả năng nhận lưu lượng theo cơ chế điều phối, còn thất bại liveness có thể dẫn đến restart container. Tác dụng và ngưỡng của từng probe được mô tả tại [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Kubernetes uses readiness to determine traffic eligibility in orchestration, whereas liveness failures can restart containers. Effects and thresholds of each probe are described in [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Nếu mọi Pod bị đánh dấu liveness thất bại chỉ vì cùng nhận một ứng viên sai, chúng có thể cùng restart rồi cùng thất bại startup với nguồn sai đó. Kết quả là mất cả những instance vốn còn chạy được bằng cấu hình tốt cũ.
+If every Pod fails liveness merely because all received the same bad candidate, all Pods may restart together and fail startup on that same bad source. The result is losing even instances that could still serve safely with the previous good configuration.
 
-### Tách sức khỏe phục vụ khỏi tình trạng cập nhật
+### Separating serving health from update status
 
-Nếu ứng dụng có một HealthIndicator tên `runtimeConfig` phản ánh **bộ đang áp dụng có dùng được hay không**, có thể đưa nó vào readiness:
+If the application provides a `HealthIndicator` named `runtimeConfig` reflecting **whether the currently active set is usable**, you can include it in readiness:
 
 ```yaml
 management:
@@ -388,27 +388,27 @@ management:
           include: readinessState,runtimeConfig
 ```
 
-Fragment này chỉ có ý nghĩa sau khi ứng dụng đã hiện thực indicator đúng tên và đúng chính sách. Mã gate ở mục 5 chưa cung cấp indicator.
+This fragment is meaningful only after implementing an indicator with that exact name and policy. The gate code in Section 5 does not provide this indicator yet.
 
-Thông tin “ứng viên gần nhất bị từ chối” có thể xuất riêng qua metric, trạng thái chẩn đoán hoặc cảnh báo. Không gộp nó vào cùng một giá trị DOWN rồi vô tình làm mọi Pod mất readiness khi chúng vẫn phục vụ hợp lệ bằng bộ cũ.
+Information that “the latest candidate was rejected” can be exported separately via metrics, diagnostic endpoints, or alerts. Do not fold it into a single DOWN status and accidentally strip readiness from every Pod while they are still validly serving on the old set.
 
-Spring Boot không mặc định đưa mọi health indicator vào nhóm readiness/liveness. Cần kiểm tra health group và endpoint mà probe thật sự gọi; xem [Actuator: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot does not include every health indicator in the readiness/liveness groups by default. Check the health group and endpoint your probes actually call; see [Actuator: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Nếu giữ bộ cũ có hạn sử dụng, indicator phải xét chính hạn đó. “Có một object trong AtomicReference” không đủ chứng minh object còn được phép phục vụ mãi.
+If keeping the old set has a time limit, the indicator must enforce that expiration. “There is an object in `AtomicReference`” does not prove that object is permitted to serve forever.
 
-## 9. Báo lỗi đủ để sửa nhưng không lộ dữ liệu
+## 9. Reporting enough error detail to fix without leaking data
 
-Một bản ghi về lần từ chối nên cho biết:
+A rejection record should state:
 
-- Ứng dụng, namespace và Pod nhận ứng viên.
-- Generation/revision ứng viên, nếu metadata đã hợp lệ.
-- Nhóm thuộc tính bị lỗi.
-- Giai đoạn lỗi: đọc nguồn, binding, validation, chuẩn bị client hoặc áp dụng.
-- Mã lý do cố định và tên thuộc tính được phép hiển thị.
-- Generation/revision thực tế vẫn đang phục vụ.
-- Thời điểm phát hiện và bên chịu trách nhiệm sửa.
+- Application, namespace, and Pod that received the candidate.
+- Candidate generation/revision, if metadata was valid.
+- Property group that failed.
+- Failure stage: source read, binding, validation, client preparation, or apply.
+- Fixed reason code and display-safe property name.
+- Actual generation/revision still serving.
+- Detection timestamp and owning team responsible for fixing it.
 
-Ví dụ định dạng do ứng dụng chủ động cung cấp:
+Example format emitted proactively by the application:
 
 ```text
 event=runtime_config_rejected
@@ -420,41 +420,41 @@ reason=INVALID_DURATION
 property=catalog.runtime.read-timeout
 ```
 
-Đây không phải output tự động của Spring Cloud Kubernetes hoặc của lớp gate. Adapter và lớp quan sát cần bổ sung phần báo cáo phù hợp.
+This is not automatic output from Spring Cloud Kubernetes or from the gate class. Adapter and observability layers must implement appropriate reporting.
 
-Không log nguyên snapshot, nội dung Secret hoặc toàn bộ exception chứa rejected value mà chưa kiểm soát việc che dữ liệu. Với Bean Validation, có thể chọn tên đường dẫn thuộc tính và mã ràng buộc thay vì xuất `getInvalidValue()`.
+Never log raw snapshots, Secret contents, or full exceptions containing rejected values without controlling data masking. With Bean Validation, log the property path and constraint code rather than printing `getInvalidValue()`.
 
-### Những tín hiệu cần phân biệt
+### Signals to distinguish
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Số lần nhận ứng viên | Luồng phân phối có đang hoạt động không |
-| Số lần áp dụng thành công | Bao nhiêu ứng viên đã qua cổng chấp nhận |
-| Số lần từ chối theo giai đoạn/lý do | Lỗi tập trung ở đâu |
-| Số sự kiện cũ/trùng bị bỏ qua | Chất lượng và thứ tự luồng sự kiện |
-| Generation mong muốn và đang áp dụng | Có độ lệch cần xử lý không |
-| Thời gian từ khi xuất hiện độ lệch | Đã giữ cấu hình cũ bao lâu trong đợt cập nhật |
-| Tỷ lệ lỗi và độ trễ nghiệp vụ | Bộ được chấp nhận có tạo hành vi mong muốn không |
+| Candidate receipts count | Is the delivery pipeline active? |
+| Successful applies count | How many candidates passed the acceptance gate? |
+| Rejections count by stage/reason | Where are failures concentrated? |
+| Skipped stale/duplicate events count | Quality and ordering of the event stream |
+| Desired vs. active generation | Is there drift needing attention? |
+| Time since drift began | How long has the old config been retained during this update? |
+| Error rate and business latency | Does the accepted set produce expected behavior? |
 
-Nhãn metric nên có tập giá trị giới hạn, chẳng hạn result và reason. Tránh đưa mỗi revision, Pod UID hoặc chuỗi lỗi tùy ý thành một tập nhãn tăng không giới hạn; có thể giữ chi tiết đó ở log/sự kiện.
+Metric labels should have bounded cardinality, such as `result` and `reason`. Avoid turning every revision, Pod UID, or arbitrary error string into an unbounded label set; keep such details in logs or events.
 
-Cảnh báo cần chỉ ra ứng viên nào bị từ chối và hệ thống đang dùng bộ nào. Chỉ báo “refresh failed” khiến người trực không biết còn an toàn để phục vụ hay phải ngừng nhận việc.
+Alerts should specify which candidate was rejected and which set the system is currently running. Merely alerting “refresh failed” leaves on-call engineers unsure whether serving remains safe or traffic must stop.
 
-## 10. Quy trình phục hồi theo loại lỗi
+## 10. Recovery workflow by failure type
 
-Một quy trình xử lý thực tế có thể gồm các bước sau.
+A practical response workflow can follow these steps.
 
-### Bước 1: dừng mở rộng thay đổi
+### Step 1: halt further expansion
 
-Ngừng phát tán cùng ứng viên sang thêm Pod hoặc ứng dụng. Giữ các instance tốt nếu chúng còn được phép hoạt động.
+Stop distributing the same candidate to additional Pods or applications. Keep healthy instances running if they are still permitted to serve.
 
-Không liên tục gọi refresh hoặc restart tất cả Pod khi chưa biết dữ liệu nào đang sai. Hành động đó có thể phá bộ giá trị tốt còn nằm trong tiến trình.
+Do not repeatedly call refresh or restart all Pods before knowing which data is invalid. Doing so can wipe out good values still alive in running processes.
 
-### Bước 2: xác định trạng thái thực tế
+### Step 2: determine actual state
 
-Đối chiếu dữ liệu mong muốn, bản ứng dụng đang chạy, nguồn nạp, giá trị hiệu lực và revision đã áp dụng theo từng Pod.
+Compare desired data, running application version, loaded sources, effective values, and applied revisions per Pod.
 
-Các lệnh đọc trạng thái minh họa:
+Illustrative state-inspection commands:
 
 ```powershell
 kubectl get pods -n commerce-prod -l app=orders-service
@@ -463,93 +463,93 @@ kubectl rollout history deployment/orders-service -n commerce-prod
 kubectl describe deployment orders-service -n commerce-prod
 ```
 
-Các lệnh chưa được chạy trong bài. Chúng hỗ trợ quan sát triển khai; để biết timeout thực sự được dùng vẫn cần bằng chứng từ ứng dụng và client.
+These commands are unexecuted illustrations. They inspect deployment state; to know the timeout actually in use, you still need evidence from the application and client.
 
-### Bước 3: chọn cách sửa phù hợp
+### Step 3: choose the right fix
 
-| Lỗi | Hướng phục hồi |
+| Failure | Recovery path |
 | --- | --- |
-| Sai định dạng hoặc ngoài miền | Phát hành snapshot sửa lỗi đầy đủ bằng generation mới |
-| Thiếu khóa | Bổ sung vào snapshot theo đúng hợp đồng phiên bản |
-| Sai nguồn/namespace/quyền đọc | Sửa tham chiếu hoặc quyền cho đúng danh tính và thao tác cần thiết |
-| Sai phiên bản hợp đồng | Khôi phục cặp ứng dụng–cấu hình tương thích hoặc phát hành bộ chuyển tiếp |
-| Target/client đã hỏng sau refresh | Khôi phục nguồn hợp lệ và tạo lại theo cơ chế được hỗ trợ; rollout nếu cần |
-| Qua validation nhưng suy giảm hành vi | Quay về bộ đã kiểm tra tốt và điều tra bằng canary |
+| Bad format or out of bounds | Publish a complete corrected snapshot under a new generation |
+| Missing key | Add it to the snapshot per the version contract |
+| Wrong source/namespace/read permissions | Fix the reference or permissions for the required identity and verb |
+| Contract version mismatch | Restore a compatible app–config pair or publish a transitional set |
+| Target/client broken after refresh | Restore a valid source and recreate via a supported mechanism; roll out if needed |
+| Passed validation yet degraded behavior | Revert to a verified good set and investigate via canary |
 
-Không mở quyền đọc mọi Secret chỉ để xử lý một lỗi đọc ConfigMap. RBAC phải đáp ứng đúng yêu cầu của client ứng dụng và watcher; đây là vấn đề phân phối, không phải sửa dữ liệu timeout.
+Never open read access to all Secrets just to fix a ConfigMap read error. RBAC must match the exact needs of app clients and watchers; that is a delivery issue, not a timeout value fix.
 
-### Bước 4: sửa cả nguồn quản lý chuẩn
+### Step 4: fix the authoritative source of truth as well
 
-Nếu cấu hình được quản lý bằng GitOps hoặc pipeline, sửa nguồn chuẩn và tạo bản phát hành khôi phục ở đó. Một bản vá trực tiếp có thể bị bộ điều phối ghi đè trở lại nếu nguồn chuẩn vẫn chứa ứng viên sai.
+If configuration is managed via GitOps or a pipeline, fix the authoritative source and create the recovery release there. A direct live patch can be overwritten back by the orchestrator if the source of truth still holds the invalid candidate.
 
-Khi giữ snapshot theo tên, tham chiếu trong Pod template phải trỏ đúng bộ đã kiểm tra. Quyền đọc snapshot khôi phục cũng phải còn tồn tại.
+When keeping snapshots by name, references in the Pod template must point to the verified set. Read permissions for the recovery snapshot must also still exist.
 
-### Bước 5: xác nhận trên phạm vi nhỏ
+### Step 5: verify on a small scope
 
-Áp dụng cho một instance hoặc nhóm nhỏ. Kiểm tra:
+Apply to a single instance or small group. Verify:
 
-1. Kết quả binding và validation.
-2. Revision đã áp dụng.
-3. Khả năng sử dụng của bean/client.
-4. Hành vi nghiệp vụ.
-5. Readiness và tín hiệu từ chối đã được xử lý đúng.
+1. Binding and validation outcomes.
+2. Applied revision.
+3. Bean/client usability.
+4. Business behavior.
+5. Readiness and rejection signals behaving properly.
 
-Một instance có thể hoàn tất bước 1 nhưng thất bại bước 3. Một instance có thể qua cả ba bước đầu nhưng không đạt độ trễ dưới tải.
+An instance can pass Step 1 yet fail Step 3. An instance can pass all first three steps yet violate latency under load.
 
-### Bước 6: mở rộng và kết thúc sự cố
+### Step 6: expand and close the incident
 
-Chỉ mở rộng khi các tiêu chí đạt. Đối chiếu các Pod còn lệch revision và xác định rõ trường hợp nào được phép ở lại bộ cũ.
+Expand only when criteria pass. Reconcile Pods still lagging in revision and clarify any cases permitted to stay on the old set.
 
-Kết thúc sự cố khi nguồn chuẩn đã sửa, các instance trong phạm vi cần cập nhật đã có trạng thái chấp nhận được và bộ cấu hình khôi phục vẫn sẵn sàng nếu cần quay lại.
+Close the incident once the authoritative source is fixed, in-scope instances reach acceptable state, and a recovery configuration set remains ready if rollback is needed again.
 
-### Giới hạn của rollback Deployment
+### Limitations of Deployment rollback
 
-`kubectl rollout undo` phục hồi Pod template theo revision triển khai; nó không phục hồi nội dung lịch sử của một ConfigMap mutable đã bị sửa tại chỗ.
+`kubectl rollout undo` restores the Pod template according to Deployment revisions; it does not restore the historical contents of a mutable ConfigMap edited in place.
 
-Khi Deployment báo `ProgressDeadlineExceeded`, Kubernetes không tự rollback chỉ vì trạng thái đó. Bên điều phối cao hơn phải quyết định hành động. Xem [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+When a Deployment reports `ProgressDeadlineExceeded`, Kubernetes does not automatically roll back solely because of that status. A higher-level orchestrator must decide the action. See [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Vì vậy, không viết kế hoạch “cấu hình sai thì Kubernetes tự quay lại”. Cần biết chính xác ai phát hiện, ai quyết định và cặp image–cấu hình nào sẽ được khôi phục.
+Therefore, do not write a plan saying “if config is bad, Kubernetes automatically rolls back.” Specify exactly who detects, who decides, and which image–configuration pair gets restored.
 
-## 11. Kiểm tra những nhánh thất bại trước khi dùng ở môi trường thật
+## 11. Testing failure branches before production use
 
-Bộ kiểm tra cần chứng minh hành vi khi sai, không chỉ chứng minh ứng viên tốt được chấp nhận.
+Test suites must prove failure behavior, not just that valid candidates are accepted.
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Startup nhận bộ hợp lệ | Khởi tạo được bộ hiệu lực trước khi nhận việc |
-| Startup nhận dữ liệu sai | Không có instance được coi là sẵn sàng hợp lệ chỉ nhờ fallback ngầm |
-| Runtime nhận chuỗi sai kiểu | Từ chối ứng viên; bộ đang áp dụng không đổi |
-| Runtime thiếu một khóa bắt buộc | Không ghép ngầm với giá trị còn từ lần trước |
-| Hai timeout vi phạm quan hệ | Từ chối theo hợp đồng đã khai báo |
-| Một khóa lạ hoặc gõ sai | Được xử lý theo chính sách khóa lạ đã chọn, không tự giả định Binder kiểm tra tất cả |
-| Sự kiện bị gửi trùng | Không áp dụng lại cùng generation |
-| Sự kiện cũ đến sau bản mới | Không làm lùi cấu hình hiệu lực |
-| Ứng viên sai rồi có bản sửa hợp lệ | Phục hồi được bằng một generation mới |
-| Reader chạy đồng thời lúc chuyển bộ | Mỗi đơn vị công việc dùng một snapshot nhất quán |
-| Client mới khởi tạo thất bại | Không phá client tốt cũ trong thiết kế có chuẩn bị trước |
-| Pod restart khi nguồn mong muốn đang sai | Hành vi startup đúng với kế hoạch giữ snapshot tốt |
-| Nhiều Pod nhận kết quả khác nhau | Có thể phát hiện độ lệch theo từng instance |
-| API Kubernetes tạm thời không truy cập được | Phân biệt lỗi đọc nguồn với lỗi validation, không tự áp dụng dữ liệu rỗng |
-| Thông báo lỗi liên quan Secret | Không làm lộ giá trị trong log, endpoint hoặc metric |
+| Startup receives valid set | Initializes effective set before accepting work |
+| Startup receives invalid data | No instance becomes ready merely via an implicit fallback |
+| Runtime receives wrong-type string | Rejects candidate; active set unchanged |
+| Runtime lacks a required key | Does not implicitly merge leftover values from the prior set |
+| Two timeouts violate cross-field rule | Rejected per declared contract |
+| Unknown or misspelled key | Handled per chosen unknown-key policy; do not assume `Binder` checks all |
+| Duplicate event delivered | Does not reapply the same generation |
+| Stale event arrives after newer version | Does not regress effective configuration |
+| Invalid candidate followed by valid fix | Recovers via a new generation |
+| Concurrent reader during swap | Each unit of work uses one consistent snapshot |
+| New client initialization fails | Does not break old good client in a pre-staging design |
+| Pod restarts while desired source is invalid | Startup behavior matches the good-snapshot preservation plan |
+| Different Pods receive different outcomes | Drift detectable per individual instance |
+| Kubernetes API temporarily unreachable | Distinguishes source-read errors from validation errors; never applies empty data |
+| Error messages involving Secrets | Never leaks values in logs, endpoints, or metrics |
 
-Đây là các kịch bản đề xuất để triển khai kiểm thử, không phải kết quả đã thực thi.
+These are recommended test scenarios to implement, not executed test results.
 
-Với lớp gate minh họa, cần kiểm tra trực tiếp rằng đối tượng `Applied` đang dùng vẫn là bộ trước đó sau một lần từ chối. Với tích hợp Kubernetes, phải kiểm tra thêm nguồn đọc, RBAC, wiring adapter và các consumer thực tế.
+For the illustrative gate class, verify directly that the active `Applied` object remains the prior set after a rejection. For Kubernetes integration, also verify read sources, RBAC, adapter wiring, and real consumers.
 
-Đừng suy từ một unit test của Binder rằng Configuration Watcher đã gửi đúng mọi instance, hay một client singleton đã bắt đầu dùng timeout mới.
+Do not infer from a `Binder` unit test that Configuration Watcher delivered properly to every instance, or that a singleton client began using the new timeout.
 
-## 12. Giữ bộ tốt cũ phải là một chính sách có thể chứng minh
+## 12. Preserving the previous good set must be a provable policy
 
-Một thiết kế xử lý ứng viên sai nên giải thích được các điểm sau:
+A design handling invalid candidates should answer these points:
 
-- Điều kiện hợp lệ được viết ở đâu và có được thực thi trên đường áp dụng không.
-- Startup sẽ làm gì khi chưa có bộ dùng được.
-- Runtime sẽ giữ bộ nào, và giữ trong bao lâu.
-- Những thành phần nào có thể đã bị thay hoặc hủy trước khi lỗi được phát hiện.
-- Cách phân biệt dữ liệu mong muốn với dữ liệu thật sự phục vụ.
-- Cách khôi phục sau restart, sau sự kiện trễ và khi nhiều phiên bản cùng chạy.
-- Bằng chứng cho thấy consumer hoặc client dùng bộ giá trị đã được chấp nhận.
+- Where validity rules are defined and whether they execute on the apply path.
+- What startup does when no usable set is available yet.
+- Which set runtime keeps, and for how long.
+- Which components might already be replaced or destroyed before the error is detected.
+- How desired data is distinguished from actually serving data.
+- How recovery works after restarts, delayed events, and while multiple versions run concurrently.
+- What evidence shows consumers or clients use the accepted value set.
 
-ConfigMap, Secret và Configuration Watcher cung cấp các thành phần của đường phân phối. DiscoveryClient, Spring Cloud LoadBalancer và probe giúp khám phá, định tuyến và điều phối theo chức năng của chúng. Không thành phần nào tự quyết định thay ứng dụng rằng một timeout, credential hay chính sách mới là hợp lệ.
+ConfigMaps, Secrets, and Configuration Watcher supply components of the delivery pipeline. `DiscoveryClient`, Spring Cloud LoadBalancer, and probes assist discovery, routing, and orchestration according to their functions. None of them decides on the application's behalf whether a new timeout, credential, or policy is valid.
 
-Phản ứng đúng với cấu hình sai bắt đầu từ một ranh giới rõ ràng: **kiểm tra trước khi biến ứng viên thành trạng thái đang phục vụ; nếu không có ranh giới ấy, phải biết những gì đã thay đổi và khôi phục chúng bằng một quy trình cụ thể**.
+Responding properly to invalid configuration starts with a clear boundary: **validate before turning a candidate into serving state; without that boundary, know what already changed and restore it through an explicit procedure**.

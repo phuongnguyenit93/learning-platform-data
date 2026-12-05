@@ -1,35 +1,35 @@
-# Thiết kế ranh giới dữ liệu và kiểm tra hợp lệ ở tầng dịch vụ
+# Designing Data Boundaries and Service-Layer Validation
 
-Trong ứng dụng dùng Spring Data KeyValue, repository giúp lưu và đọc entity theo keyspace và ID. Tuy nhiên, repository không nên trở thành nơi quyết định toàn bộ dữ liệu đầu vào nào được chấp nhận. Một thiết kế rõ ràng tách dữ liệu đi qua biên ứng dụng, quy tắc nghiệp vụ và mô hình được lưu trữ.
+In an application using Spring Data KeyValue, repositories help save and read entities by keyspace and ID. However, repositories should not become the sole place deciding which input data is accepted. A clean design separates data crossing the application boundary, business rules, and the persisted model.
 
-Ví dụ với chức năng tạo sản phẩm, dữ liệu từ HTTP request hoặc một message bên ngoài nên được chuyển thành command/DTO. Tầng dịch vụ kiểm tra dữ liệu và quy tắc nghiệp vụ, sau đó tạo entity hợp lệ rồi gọi repository. Cách tổ chức này giúp cùng một quy tắc được áp dụng khi thao tác đến từ REST API, tác vụ nền, message consumer hoặc một luồng xử lý khác.
+For example, in a product-creation feature, data arriving from an HTTP request or an external message should be mapped into a command/DTO. The service layer validates the data and business rules, constructs a valid entity, and then invokes the repository. Organizing the flow this way ensures the same rules apply whether the operation comes from a REST API, a background job, a message consumer, or another execution path.
 
-## 1. Xác định các ranh giới dữ liệu
+## 1. Defining Data Boundaries
 
-Có thể chia luồng xử lý thành bốn phần:
+The processing flow can be divided into four parts:
 
-1. **Biên tiếp nhận:** nhận dữ liệu từ bên ngoài và chuyển thành command hoặc DTO. Dữ liệu này phản ánh cấu trúc giao tiếp, không nhất thiết trùng với entity.
-2. **Tầng dịch vụ:** xác thực dữ liệu đầu vào, áp dụng quy tắc nghiệp vụ, kiểm tra quyền và điều phối các thao tác cần thiết.
-3. **Entity:** biểu diễn trạng thái miền cần lưu. Entity bảo vệ các bất biến quan trọng để không thể tạo ra trạng thái vô nghĩa qua những đường gọi hợp lệ của miền.
-4. **Repository và adapter:** thực hiện lưu, tìm và xóa dữ liệu theo hợp đồng Spring Data KeyValue. Chúng là ranh giới truy cập kho lưu trữ.
+1. **Ingress boundary:** receives external data and maps it into a command or DTO. This data reflects the communication structure and does not necessarily match the entity.
+2. **Service layer:** validates input data, applies business rules, checks authorization, and orchestrates the required operations.
+3. **Entity:** represents the domain state to be persisted. The entity enforces core invariants so meaningless state cannot be constructed through valid domain entry points.
+4. **Repository and adapter:** save, find, and delete data according to the Spring Data KeyValue contract. They form the storage-access boundary.
 
 ~~~mermaid
 flowchart TD
     A[HTTP / Message / Job] --> B[Command DTO]
-    B --> C[Tầng dịch vụ]
+    B --> C[Service layer]
     C --> D[Bean Validation]
-    D --> E[Quy tắc nghiệp vụ]
-    E --> F[Entity hợp lệ]
+    D --> E[Business rules]
+    E --> F[Valid entity]
     F --> G[ProductRepository]
     G --> H[KeyValueTemplate / Adapter]
-    H --> I[(Keyspace và Map hoặc store khác)]
+    H --> I[(Keyspace and Map or other store)]
 ~~~
 
-Không nên dùng entity làm request model chỉ vì entity có các trường giống dữ liệu gửi lên. Request có thể chứa trường chỉ dành cho giao tiếp, trong khi entity có trạng thái nội bộ hoặc các thuộc tính không được phép để client điều khiển. DTO riêng giúp giới hạn dữ liệu bên ngoài có thể thay đổi.
+Do not reuse an entity as a request model merely because its fields resemble the incoming payload. Requests may carry communication-specific fields, whereas entities hold internal state or properties that clients must not control. A dedicated DTO limits which data external callers can alter.
 
-## 2. Entity KeyValue biểu diễn dữ liệu được quản lý
+## 2. KeyValue Entities Represent Managed Data
 
-Spring Data KeyValue dùng `@KeySpace` để xác định nhóm dữ liệu và `@Id` để đánh dấu định danh của entity. Cặp keyspace và ID xác định vị trí của một đối tượng trong mô hình lưu trữ.
+Spring Data KeyValue uses `@KeySpace` to identify the data group and `@Id` to mark the entity's identifier. The keyspace-and-ID pair determines an object's location in the storage model.
 
 ~~~java
 import java.math.BigDecimal;
@@ -51,13 +51,13 @@ public class Product {
 
     public Product(String id, String name, BigDecimal price) {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("ID không được để trống");
+            throw new IllegalArgumentException("ID must not be blank");
         }
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không được để trống");
+            throw new IllegalArgumentException("Product name must not be blank");
         }
         if (price == null || price.signum() <= 0) {
-            throw new IllegalArgumentException("Giá sản phẩm phải lớn hơn 0");
+            throw new IllegalArgumentException("Product price must be greater than 0");
         }
 
         this.id = id.trim();
@@ -79,11 +79,11 @@ public class Product {
 }
 ~~~
 
-Constructor kiểm tra các bất biến tối thiểu của Product. Đây là lớp bảo vệ miền: nếu một luồng code khác tạo Product mà bỏ qua command hoặc tầng dịch vụ, entity vẫn từ chối một số trạng thái không hợp lệ.
+The constructor enforces the minimum invariants of `Product`. This acts as a domain safeguard: if another code path constructs a `Product` bypassing the command or service layer, the entity still rejects invalid states.
 
-Các kiểm tra trong entity nên tập trung vào những điều kiện luôn đúng đối với chính entity, chẳng hạn ID không rỗng, tên không rỗng và giá phải dương. Quy tắc phụ thuộc vào ngữ cảnh của một use case, quyền của người gọi hoặc trạng thái của nhiều entity thường thuộc tầng dịch vụ.
+Checks inside the entity should focus on conditions that are always true for the entity itself, such as a non-blank ID, non-blank name, and positive price. Rules that depend on use-case context, caller permissions, or the state of multiple entities normally belong in the service layer.
 
-Repository có thể khai báo bằng `KeyValueRepository`:
+The repository can be declared with `KeyValueRepository`:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -93,11 +93,11 @@ public interface ProductRepository
 }
 ~~~
 
-Repository cung cấp thao tác lưu và truy xuất. Nó không tự quyết định một request có hợp lệ theo nghiệp vụ hay không.
+The repository provides save and retrieval operations. It does not decide on its own whether a request is valid under business rules.
 
-## 3. Command DTO mô tả dữ liệu đầu vào
+## 3. Command DTOs Describe Input Data
 
-Command mô tả ý định mà người gọi muốn thực hiện. Ví dụ tạo sản phẩm chỉ cần ID, tên và giá:
+A command describes the caller's intended action. For example, creating a product only needs an ID, a name, and a price:
 
 ~~~java
 import java.math.BigDecimal;
@@ -122,18 +122,18 @@ public record CreateProductCommand(
 }
 ~~~
 
-Các annotation mô tả quy tắc dữ liệu:
+The annotations describe data constraints:
 
-- `@NotBlank` yêu cầu chuỗi có ít nhất một ký tự không phải khoảng trắng.
-- `@Size(max = 120)` giới hạn độ dài tên.
-- `@NotNull` yêu cầu có giá trị.
-- `@DecimalMin("0.01")` yêu cầu giá trị thập phân tối thiểu là 0,01.
+- `@NotBlank` requires the string to contain at least one non-whitespace character.
+- `@Size(max = 120)` limits the length of the name.
+- `@NotNull` requires a non-null value.
+- `@DecimalMin("0.01")` requires a minimum decimal value of 0.01.
 
-Các annotation này là metadata cho Bean Validation. Chúng chỉ được thực thi khi có một thành phần gọi bộ máy validation, ví dụ `Validator.validate(...)`, hoặc khi một điểm tích hợp được cấu hình để kích hoạt validation. Chỉ đặt annotation lên record hoặc entity không có nghĩa mọi lần lưu repository sẽ tự động được kiểm tra.
+These annotations are metadata for Bean Validation. They are enforced only when a component invokes the validation engine, such as `Validator.validate(...)`, or when an integration point is configured to trigger validation. Simply placing annotations on a record or entity does not mean every repository save will automatically be validated.
 
-## 4. Thực hiện validation tại tầng dịch vụ
+## 4. Performing Validation in the Service Layer
 
-Tầng dịch vụ là nơi phù hợp để bảo vệ use case khỏi dữ liệu không hợp lệ từ nhiều loại caller. Ví dụ dưới đây inject Jakarta `Validator`, kiểm tra command trước khi tạo entity và lưu:
+The service layer is the right place to protect use cases from invalid inputs across different types of callers. The example below injects Jakarta `Validator`, validates the command before constructing the entity, and saves it:
 
 ~~~java
 import java.util.HashSet;
@@ -160,7 +160,7 @@ public class ProductService {
 
     public Product create(CreateProductCommand command) {
         if (command == null) {
-            throw new IllegalArgumentException("Command không được null");
+            throw new IllegalArgumentException("Command must not be null");
         }
 
         Set<ConstraintViolation<CreateProductCommand>> violations =
@@ -176,7 +176,7 @@ public class ProductService {
 
         if (products.existsById(id)) {
             throw new IllegalStateException(
-                "Sản phẩm đã tồn tại với ID: " + id);
+                "Product already exists with ID: " + id);
         }
 
         Product product = new Product(
@@ -190,35 +190,35 @@ public class ProductService {
 }
 ~~~
 
-Cần có một Bean Validation provider trên classpath và một bean `Validator` để inject. Với ứng dụng Spring Boot, có thể dùng starter validation tương ứng với phiên bản Boot đang sử dụng. Trong ứng dụng Spring thuần, hãy cấu hình provider và validator theo nền tảng Jakarta Validation của dự án.
+A Bean Validation provider must be on the classpath along with an injectable `Validator` bean. In a Spring Boot application, you can use the validation starter matching your Boot version. In a plain Spring application, configure the provider and validator according to your project's Jakarta Validation stack.
 
-Trong ví dụ, tầng dịch vụ thực hiện ba việc theo thứ tự:
+In the example, the service layer performs three steps in order:
 
-1. Từ chối command null.
-2. Chạy Bean Validation và từ chối command có constraint violation.
-3. Kiểm tra quy tắc use case là ID chưa tồn tại, sau đó tạo entity và lưu.
+1. Reject a null command.
+2. Run Bean Validation and reject commands with constraint violations.
+3. Enforce the use-case rule that the ID does not already exist, then construct and save the entity.
 
-Kiểm tra `existsById` giúp trả lỗi dễ hiểu trong trường hợp thông thường. Tuy nhiên, thao tác kiểm tra rồi lưu không tự tạo ra ràng buộc duy nhất nguyên tử. Hai request đồng thời có thể cùng thấy ID chưa tồn tại rồi cùng ghi. Nếu tính duy nhất là yêu cầu bắt buộc trong môi trường nhiều luồng hoặc nhiều instance, cần cơ chế bảo đảm nguyên tử ở kho lưu trữ hoặc cơ chế điều phối phù hợp; không dựa riêng vào bước kiểm tra này.
+Checking `existsById` produces a clear error in typical scenarios. However, a check-then-save sequence does not by itself create an atomic uniqueness constraint. Two concurrent requests may both observe that the ID does not exist and both write. If uniqueness is strictly required in a multi-threaded or multi-instance environment, use atomic guarantees from the store or an appropriate coordination mechanism; do not rely solely on this check.
 
-## 5. Phân chia loại quy tắc
+## 5. Dividing Rule Categories
 
-Không phải mọi quy tắc đều nên đặt ở cùng một chỗ. Bảng sau giúp chọn nơi kiểm tra:
+Not every rule belongs in the same place. The table below helps decide where to enforce each check:
 
-| Loại quy tắc | Ví dụ | Vị trí phù hợp |
+| Rule Type | Example | Appropriate Location |
 |---|---|---|
-| Hình thức dữ liệu | Tên không rỗng, độ dài tối đa, giá có định dạng hợp lệ | DTO/command bằng Bean Validation |
-| Quy tắc use case | ID phải chưa được sử dụng khi tạo mới | Tầng dịch vụ, phối hợp với bảo đảm nguyên tử của store nếu cần |
-| Bất biến entity | Product luôn có ID, tên và giá dương | Constructor hoặc phương thức nghiệp vụ của entity |
-| Quyền truy cập | Người gọi có quyền sửa sản phẩm trong phạm vi quản lý | Tầng dịch vụ hoặc cơ chế authorization phù hợp |
-| Ràng buộc lưu trữ | Định danh duy nhất, giao dịch, tính nguyên tử | Adapter/kho lưu trữ nếu hỗ trợ; phải kiểm tra giới hạn thực tế |
+| Data shape | Non-blank name, max length, valid price range | DTO/command via Bean Validation |
+| Use-case rule | ID must not already be in use on creation | Service layer, paired with store atomicity guarantees if needed |
+| Entity invariant | A Product always has an ID, name, and positive price | Entity constructor or domain methods |
+| Access permission | Caller is authorized to edit products in their scope | Service layer or appropriate authorization mechanism |
+| Storage constraint | Unique identifier, transactions, atomicity | Adapter/store if supported; verify actual limitations |
 
-Ví dụ, `@NotBlank` phù hợp để kiểm tra tên không rỗng trước khi thực hiện use case. Nhưng quy tắc “người dùng này chỉ được sửa sản phẩm thuộc cửa hàng của họ” cần thông tin người dùng và ngữ cảnh nghiệp vụ, vì vậy không thể chỉ diễn đạt bằng một annotation trên entity.
+For instance, `@NotBlank` is well suited to checking that a name is non-blank before running a use case. By contrast, a rule like "this user may only edit products belonging to their store" requires user context and business state, so it cannot be expressed simply as an annotation on an entity.
 
-Một số quy tắc có thể xuất hiện ở nhiều lớp với mục đích khác nhau. DTO giúp trả lỗi đầu vào sớm; entity bảo vệ bất biến ngay cả khi được tạo từ một đường code khác. Việc lặp lại có chủ đích này không nên biến thành nhiều bản sao của toàn bộ quy tắc nghiệp vụ ở controller, service và repository.
+Some rules may appear in multiple layers for different purposes. DTOs fail fast on bad inputs; entities protect invariants even when constructed via another code path. Such intentional overlap should not turn into duplicating the entire set of business rules across controllers, services, and repositories.
 
-## 6. Validation ở controller và service
+## 6. Validation in Controllers and Services
 
-Trong ứng dụng web, controller có thể dùng `@Valid` để kiểm tra request body trước khi gọi service:
+In a web application, a controller can use `@Valid` to validate a request body before calling a service:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -245,18 +245,18 @@ public class ProductController {
 }
 ~~~
 
-Validation tại controller hữu ích vì request không hợp lệ có thể bị từ chối ngay ở biên HTTP. Tuy nhiên, service cũng có thể được gọi từ message consumer, scheduler, test hoặc một service khác. Vì vậy, nếu yêu cầu use case là mọi đầu vào đều phải được kiểm tra, hãy bảo vệ tại service hoặc thiết lập một cơ chế method validation tương đương cho tất cả caller.
+Controller-level validation is helpful because invalid requests can be rejected immediately at the HTTP boundary. However, services may also be invoked by message consumers, schedulers, tests, or other services. Therefore, if a use case requires all inputs to be validated, enforce checks in the service or configure an equivalent method-validation mechanism for every caller.
 
-Hai cách gọi validation thường gặp:
+Two common ways to trigger validation:
 
-- Gọi trực tiếp `Validator.validate(command)` trong service như ví dụ trước. Cách này tường minh và không phụ thuộc proxy method validation.
-- Dùng method validation với `@Validated` trên bean và `@Valid` trên tham số, cùng hạ tầng method validation được cấu hình. Cách này thuận tiện khi muốn khai báo constraint ngay trên chữ ký phương thức, nhưng cần hiểu cách Spring proxy áp dụng validation.
+- Call `Validator.validate(command)` directly inside the service, as shown earlier. This is explicit and does not depend on method-validation proxies.
+- Use method validation with `@Validated` on the bean and `@Valid` on parameters, together with configured method-validation infrastructure. This is convenient when declaring constraints directly on method signatures, though it requires understanding how Spring proxies apply validation.
 
-Không nên giả định `@Valid` trên controller sẽ tự động chạy lại khi service được gọi từ nơi khác. Cũng không nên dựa vào annotation trên entity để kết luận `repository.save(entity)` chắc chắn đã kiểm tra Bean Validation.
+Do not assume `@Valid` on a controller automatically runs again when the service is called from elsewhere. Likewise, do not rely on annotations on an entity to conclude that `repository.save(entity)` necessarily runs Bean Validation.
 
-## 7. Ánh xạ kết quả ra khỏi entity
+## 7. Mapping Results Out of Entities
 
-Entity là mô hình lưu trữ và nghiệp vụ. Khi trả dữ liệu qua API, có thể tạo response DTO để kiểm soát trường nào được công bố:
+Entities are persistence and domain models. When returning data over an API, you can define a response DTO to control which fields are exposed:
 
 ~~~java
 import java.math.BigDecimal;
@@ -269,7 +269,7 @@ public record ProductView(
 }
 ~~~
 
-Service hoặc mapper chuyển entity thành response:
+The service or a mapper converts the entity into the response:
 
 ~~~java
 public ProductView toView(Product product) {
@@ -281,21 +281,20 @@ public ProductView toView(Product product) {
 }
 ~~~
 
-Cách này tránh để cấu trúc lưu trữ trở thành hợp đồng API ngoài ý muốn. Khi entity bổ sung trường nội bộ, API không tự động công khai trường đó. Khi API thay đổi, không nhất thiết phải đổi cách lưu trữ.
+This prevents the storage structure from unintentionally becoming the API contract. When internal fields are added to the entity, the API does not automatically expose them. When the API changes, storage layout does not necessarily have to change.
 
-Với hệ thống có dữ liệu cũ hoặc nhiều phiên bản ứng dụng cùng ghi vào một kho, cũng cần xem dữ liệu đọc lên có tuân thủ bất biến hiện tại hay không. Validation ở thời điểm nhận request không sửa được bản ghi cũ đã lưu trước đó. Có thể cần kiểm tra dữ liệu khi đọc, viết quy trình migration hoặc xử lý bản ghi lỗi theo chính sách rõ ràng.
+In systems with legacy data or multiple application versions writing to the same store, also check whether records read back conform to current invariants. Validation at request-ingress time cannot repair old records already persisted earlier. You may need read-time validation, a migration workflow, or explicit handling policies for invalid legacy records.
 
-## 8. Checklist thiết kế ranh giới dữ liệu
+## 8. Data Boundary Design Checklist
 
-- [ ] Xác định dữ liệu nào đến từ bên ngoài và tạo command/DTO riêng cho use case.
-- [ ] Dùng Bean Validation cho các điều kiện hình thức như bắt buộc, độ dài và miền giá trị.
-- [ ] Bảo vệ quy tắc nghiệp vụ và điều phối thao tác ở tầng dịch vụ.
-- [ ] Đặt bất biến luôn đúng của entity trong constructor hoặc phương thức nghiệp vụ.
-- [ ] Giữ repository tập trung vào thao tác lưu trữ theo keyspace và ID.
-- [ ] Không mặc định `repository.save()` tự chạy Bean Validation.
-- [ ] Kiểm tra giới hạn đồng thời của adapter nếu quy tắc cần bảo đảm nguyên tử.
-- [ ] Ánh xạ entity sang response DTO khi đưa dữ liệu ra ngoài.
-- [ ] Có chiến lược xử lý dữ liệu cũ không còn hợp lệ.
+- [ ] Identify external inputs and create a dedicated command/DTO for the use case.
+- [ ] Use Bean Validation for structural checks such as required fields, lengths, and value ranges.
+- [ ] Enforce business rules and orchestrate operations in the service layer.
+- [ ] Place always-true entity invariants inside constructors or domain methods.
+- [ ] Keep repositories focused on storage operations by keyspace and ID.
+- [ ] Do not assume `repository.save()` runs Bean Validation automatically.
+- [ ] Check adapter concurrency limits if rules require atomicity.
+- [ ] Map entities to response DTOs when exposing data externally.
+- [ ] Have a strategy for handling legacy records that are no longer valid.
 
-Khi ranh giới được phân chia rõ, Spring Data KeyValue đảm nhiệm việc lưu và truy xuất entity, còn tầng dịch vụ kiểm soát dữ liệu nào được phép đi vào use case. Entity giữ các bất biến cốt lõi, giúp trạng thái lưu trữ nhất quán hơn dù ứng dụng có nhiều đường tiếp nhận dữ liệu.
-
+When boundaries are clearly separated, Spring Data KeyValue handles saving and retrieving entities, while the service layer controls which inputs are permitted into each use case. Entities guard core invariants, keeping persisted state more consistent even when the application has multiple ingestion paths.

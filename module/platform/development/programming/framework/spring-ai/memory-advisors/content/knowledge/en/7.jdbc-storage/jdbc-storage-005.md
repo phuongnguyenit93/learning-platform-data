@@ -1,68 +1,68 @@
-# Đảm bảo thứ tự thông điệp khi đọc lại hội thoại
+# Ensuring Message Ordering When Reading Back Conversations
 
-Một chatbot có thể lưu được toàn bộ nội dung vào cơ sở dữ liệu nhưng khi khởi động lại lại hiển thị câu trả lời trước câu hỏi. Tình huống nghiêm trọng hơn xảy ra khi lịch sử sai thứ tự được đưa vào Prompt: mô hình có thể hiểu một yêu cầu cũ là mới nhất, bỏ qua thay đổi của người dùng hoặc hiểu sai chuỗi gọi công cụ.
+A chatbot might persist every message to a database yet display answers before questions after a restart. A more serious failure occurs when out-of-order history enters the Prompt: the model may treat an old instruction as the latest one, ignore user corrections, or misinterpret a tool-call sequence.
 
-Bài học nằm trong chương **Lưu trữ JDBC** của **SPRING_AI_MEMORY_ADVISORS**. Mục tiêu là hiểu cách bảo đảm Message được đọc lại theo đúng trình tự, từ truy vấn JDBC và cơ chế cấp số thứ tự, đến việc phối hợp với ChatMemory, ChatMemoryRepository, Advisor và ChatClient. Những kiến thức này còn liên quan trực tiếp đến cửa sổ ngữ cảnh, truy xuất Vector Store, tính nhất quán, quyền riêng tư và chi phí vận hành.
+This lesson sits in the **JDBC Storage** chapter of **SPRING_AI_MEMORY_ADVISORS**. The goal is to understand how to guarantee that Messages are read back in the proper order—from JDBC queries and sequence assignment mechanisms to coordination with ChatMemory, ChatMemoryRepository, Advisors, and ChatClient. This knowledge also ties directly into context windows, Vector Store retrieval, consistency, privacy, and operational cost.
 
-## 1. “Đúng thứ tự” thực sự có nghĩa gì?
+## 1. What Does "In the Right Order" Actually Mean?
 
-Xét một cuộc hội thoại gồm hai lượt hỏi đáp:
+Consider a conversation with two Q&A turns:
 
 ~~~text
-1. USER:      Tôi muốn các ví dụ bằng Java.
-2. ASSISTANT: Tôi sẽ dùng Java.
-3. USER:      Giải thích Memory Advisor.
-4. ASSISTANT: Memory Advisor đưa lịch sử vào yêu cầu mô hình.
+1. USER:      I want Java examples.
+2. ASSISTANT: I will use Java.
+3. USER:      Explain Memory Advisor.
+4. ASSISTANT: Memory Advisor injects history into the model request.
 ~~~
 
-Nếu ứng dụng đọc theo 3, 4, 1, 2, mô hình có thể coi lời xác nhận dùng Java là nội dung mới hơn câu hỏi về Advisor. Nếu nó đọc 1, 3, 2, 4, mối liên hệ giữa câu hỏi và câu trả lời cũng bị đứt đoạn.
+If the application reads back 3, 4, 1, 2, the model may treat the confirmation to use Java as newer than the question about Advisor. If it reads 1, 3, 2, 4, the link between questions and answers breaks as well.
 
-Cần phân biệt các khái niệm sau:
+Distinguish the following concepts:
 
-| Loại thứ tự | Ý nghĩa | Vấn đề nếu nhầm lẫn |
+| Ordering type | Meaning | Problem if confused |
 | --- | --- | --- |
-| **Thứ tự tiếp nhận** | Lượt A được ứng dụng nhận trước lượt B. | B xử lý nhanh hơn có thể được lưu trước A. |
-| **Thứ tự logic** | Trình tự lượt mà sản phẩm muốn người dùng và mô hình thấy. | Dựa vào giờ hoàn tất thay vì thứ tự tiếp nhận. |
-| **Thứ tự lưu vào DB** | Thời điểm transaction ghi/commit Message. | Các instance có thể commit đảo thứ tự. |
-| **Thứ tự đọc lại** | Thứ tự trả về cho UI hoặc Prompt. | SQL thiếu ORDER BY tạo kết quả không được bảo đảm. |
-| **Thứ tự trong lượt** | Câu hỏi, phản hồi trung gian, gọi tool và kết quả tool. | Kết quả tool có thể nằm trước lệnh gọi tương ứng. |
+| **Ingress order** | Turn A was received by the application before turn B. | B may finish faster and be persisted before A. |
+| **Logical order** | The turn sequence the product intends users and the model to see. | Relying on completion time instead of ingress order. |
+| **DB write order** | When transactions write/commit Messages. | Different instances may commit out of order. |
+| **Readback order** | The order returned to the UI or Prompt. | SQL missing ORDER BY produces unguaranteed ordering. |
+| **Intra-turn order** | Question, intermediate response, tool call, and tool result. | A tool result can appear before its corresponding call. |
 
-**Thứ tự đọc lại phải dựa trên thứ tự logic đã được ghi nhận.** Một câu lệnh SQL không thể tự khôi phục đúng thứ tự hội thoại nếu dữ liệu chưa từng ghi lại thông tin thứ tự cần thiết.
+**Readback order must rely on a recorded logical order.** A SQL query cannot reconstruct the true conversation sequence if the stored data never captured the required ordering information.
 
-### Trường hợp hai yêu cầu xử lý song song
+### Case of two requests processed in parallel
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant A as Yêu cầu A
-    participant B as Yêu cầu B
+    actor User as User
+    participant A as Request A
+    participant B as Request B
     participant DB as JDBC Database
-    User->>A: Gửi câu A trước
-    User->>B: Gửi câu B sau
-    A->>A: Mô hình xử lý chậm
-    B->>B: Mô hình xử lý nhanh
-    B->>DB: Ghi kết quả B
-    A->>DB: Ghi kết quả A
-    Note over DB: Thứ tự commit có thể là B rồi A
+    User->>A: Send prompt A first
+    User->>B: Send prompt B later
+    A->>A: Model processes slowly
+    B->>B: Model processes quickly
+    B->>DB: Write result B
+    A->>DB: Write result A
+    Note over DB: Commit order may be B then A
 ~~~
 
-Nếu yêu cầu là “phải giữ A trước B”, việc chỉ sắp xếp theo thời gian hoàn thành là chưa đủ. Ứng dụng phải xác lập thứ tự logic khi tiếp nhận, hoặc điều phối mỗi cuộc hội thoại theo một luồng xử lý tuần tự.
+If the requirement is "keep A before B," sorting solely by completion timestamp is not enough. The application must establish logical order upon ingress or serialize each conversation onto a sequential execution lane.
 
-## 2. Nguyên tắc SQL: không ORDER BY thì không có bảo đảm
+## 2. SQL Principle: Without ORDER BY There Is No Guarantee
 
-Trong SQL, thứ tự vật lý của các hàng và thứ tự INSERT không phải là hợp đồng cho thứ tự kết quả SELECT. Một truy vấn như sau không bảo đảm trả Message theo đúng cuộc hội thoại:
+In SQL, physical row order and INSERT order are not a contract for SELECT result ordering. A query like the following does not guarantee returning Messages in conversation order:
 
 ~~~sql
--- Không nên dùng để phục hồi hội thoại có thứ tự:
+-- Do not use to restore an ordered conversation:
 SELECT message_id, role, content
 FROM conversation_message
 WHERE conversation_id = 'thread-7';
 ~~~
 
-Nó có thể tình cờ trả đúng trong một lần thử, rồi thay đổi khi có chỉ mục mới, thay kế hoạch thực thi hoặc phân trang.
+It may happen to return the expected order in one test, then shift when a new index is added, execution plans change, or pagination is introduced.
 
-Nếu ứng dụng có trường seq_no ghi lại vị trí của Message, truy vấn nên xác định thứ tự tường minh:
+If the application tracks a `seq_no` column recording a Message's position, the query should specify ordering explicitly:
 
 ~~~sql
 SELECT seq_no, role, content
@@ -72,38 +72,38 @@ WHERE tenant_id = :tenantId
 ORDER BY seq_no ASC;
 ~~~
 
-Ở đây seq_no là một số tăng dần **trong phạm vi một hội thoại**. Khi dùng thiết kế này, các Message của cùng conversation ID phải không có hai vị trí seq_no giống nhau. Thứ tự phát lại được suy ra từ giá trị này, không dựa vào vị trí vật lý của hàng.
+Here `seq_no` is an ascending number **scoped to a single conversation**. Under this design, no two Messages sharing the same conversation ID may share the same `seq_no` position. Replay order is derived from this value rather than physical row placement.
 
-**Lưu ý về Spring AI:** bảng conversation_message và cột seq_no trong bài là **ví dụ thiết kế transcript riêng**, không phải tên bảng hay cột mặc định được bảo đảm của JdbcChatMemoryRepository. Khi dùng repository JDBC do Spring AI cung cấp, hãy kiểm tra khả năng lưu/đọc đúng thứ tự qua API ChatMemory và phiên bản thực tế của ứng dụng; đừng tự giả định cấu trúc bên trong framework.
+**Note on Spring AI:** the `conversation_message` table and `seq_no` column in this lesson are a **custom transcript design example**, not the guaranteed default table or column names of `JdbcChatMemoryRepository`. When using the JDBC repository provided by Spring AI, verify ordered save/read behavior through the `ChatMemory` API and your actual framework version rather than assuming internal table structure.
 
-### Vì sao created_at chưa đủ?
+### Why isn't created_at enough?
 
-Nhiều ứng dụng muốn dùng thời điểm tạo Message làm thứ tự:
+Many applications try using Message creation time as the sort order:
 
 ~~~sql
 ORDER BY created_at ASC, message_id ASC;
 ~~~
 
-Thêm message_id làm tiêu chí phụ có thể giúp kết quả **ổn định** khi timestamp trùng, nhưng chưa chắc giúp nó **đúng logic**. Hai yêu cầu có thể cùng mốc thời gian; đồng hồ giữa các instance có thể lệch; transaction có thể commit theo thứ tự khác lúc sinh timestamp. ID ngẫu nhiên cũng không mang ý nghĩa trước–sau.
+Adding `message_id` as a tie-breaker makes results **deterministic** when timestamps collide, but not necessarily **logically accurate**. Two requests can land at the exact same timestamp; clocks across instances can drift; transactions can commit in a different order than timestamp generation. Random IDs carry no before–after meaning either.
 
-Khi nghiệp vụ cần trình tự xác định, hãy lưu khóa thứ tự rõ ràng, ví dụ seq_no hoặc cặp (turn_no, position_in_turn). Timestamp có ích cho hiển thị và quan sát, không nên là cơ chế duy nhất quyết định nghĩa của cuộc trò chuyện.
+When business logic requires deterministic sequencing, persist an explicit ordering key such as `seq_no` or a `(turn_no, position_in_turn)` pair. Timestamps remain valuable for display and observability, but should not be the sole arbiter of conversational meaning.
 
-## 3. Lược đồ minh họa cho transcript có thứ tự
+## 3. Illustrative Schema for an Ordered Transcript
 
-Một hệ thống cần giữ lịch sử đầy đủ để hiển thị hoặc kiểm toán có thể thiết kế kho transcript riêng, độc lập với chính sách cửa sổ của ChatMemory.
+A system that needs to keep complete history for display or auditing can design a dedicated transcript store, independent of ChatMemory's window policy.
 
-| Trường dữ liệu | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| tenant_id | Phân vùng dữ liệu theo tenant. |
-| conversation_id | Xác định thread hội thoại. |
-| seq_no | Vị trí của Message trong luồng hội thoại. |
-| message_id | ID ổn định để phát hiện ghi trùng khi retry. |
-| role | Vai trò USER, ASSISTANT, SYSTEM hoặc TOOL theo giao thức ứng dụng. |
-| content | Nội dung hoặc tham chiếu tới payload được phép lưu. |
-| created_at | Thời gian ghi nhận, hỗ trợ giám sát và hiển thị. |
-| turn_id, tool_call_id (khi cần) | Liên kết các Message trong một lượt hoặc một lần gọi công cụ. |
+| tenant_id | Partitions data by tenant. |
+| conversation_id | Identifies the conversation thread. |
+| seq_no | Position of the Message within the conversation stream. |
+| message_id | Stable ID to detect duplicate writes during retries. |
+| role | Role USER, ASSISTANT, SYSTEM, or TOOL per application protocol. |
+| content | Text content or a reference to an authorized payload. |
+| created_at | Record creation time, supporting monitoring and display. |
+| turn_id, tool_call_id (when needed) | Links Messages within a turn or a tool invocation. |
 
-Ví dụ DDL sau dùng **PostgreSQL**. Đây là **lược đồ tùy chỉnh của ứng dụng**, không đại diện cho schema mặc định của Spring AI:
+The following DDL example uses **PostgreSQL**. This is a **custom application schema**, not Spring AI's default schema:
 
 ~~~sql
 CREATE TABLE conversation_cursor (
@@ -130,13 +130,13 @@ CREATE TABLE conversation_message (
 );
 ~~~
 
-Khóa chính ghép đảm bảo một conversation không có hai Message chiếm cùng vị trí. Ràng buộc UNIQUE cho message_id giúp phát hiện trùng lặp, nhưng **không tự xử lý idempotency** khi có timeout hoặc retry; ứng dụng vẫn phải quy định cách nhận biết một yêu cầu đã được lưu thành công.
+The composite primary key guarantees that no two Messages occupy the same slot in a conversation. A UNIQUE constraint on `message_id` helps catch duplicates, though it **does not automatically solve idempotency** on timeouts or retries; the application still needs rules to recognize when a request was already persisted.
 
-Với Message đa phương thức hoặc công cụ, chỉ có cột content dạng TEXT có thể không đủ. Khi thiết kế repository thực, cần giữ lại những metadata và mối liên kết mà ChatModel/Advisor cần để tái tạo Message hợp lệ.
+For multimodal or tool Messages, a single TEXT `content` column may be insufficient. When designing a real repository, retain the metadata and linkage fields that ChatModel/Advisor need to reconstruct valid Messages.
 
-## 4. Cấp số thứ tự an toàn khi ghi đồng thời
+## 4. Safe Sequence Allocation Under Concurrent Writes
 
-Một cách cấp vị trí thường gặp nhưng dễ lỗi là:
+A common but error-prone way to assign positions is:
 
 ~~~sql
 SELECT COALESCE(MAX(seq_no), 0) + 1
@@ -145,28 +145,28 @@ WHERE tenant_id = :tenantId
   AND conversation_id = :conversationId;
 ~~~
 
-Nếu hai transaction đọc cùng lúc, cả hai có thể nhận seq_no = 8. Chúng sẽ tranh cùng vị trí: một transaction lỗi khóa duy nhất hoặc, nếu thiếu ràng buộc, hai Message mang cùng vị trí.
+If two transactions read simultaneously, both may get `seq_no = 8`. They collide on the same position: one fails with a unique key violation or, if no constraint exists, two Messages share the same position.
 
-Để tránh lỗi này, ứng dụng cần cơ chế cấp seq_no **nguyên tử trong phạm vi conversation ID**. Một cách là dùng hàng cursor được khóa trong transaction.
+To prevent this bug, the application needs a mechanism to allocate `seq_no` **atomically within the scope of a conversation ID**. One approach is locking a cursor row inside the transaction.
 
 ~~~sql
 BEGIN;
 
--- PostgreSQL: tạo cursor của hội thoại mới, nếu chưa có.
+-- PostgreSQL: create cursor for a new conversation, if not present.
 INSERT INTO conversation_cursor (
     tenant_id, conversation_id, next_seq
 )
 VALUES (:tenantId, :conversationId, 1)
 ON CONFLICT (tenant_id, conversation_id) DO NOTHING;
 
--- Giữ khóa cursor tới cuối transaction.
+-- Hold lock on cursor until the end of the transaction.
 SELECT next_seq
 FROM conversation_cursor
 WHERE tenant_id = :tenantId
   AND conversation_id = :conversationId
 FOR UPDATE;
 
--- Lưu với giá trị next_seq vừa lấy: :reservedSeq.
+-- Save using the next_seq just fetched: :reservedSeq.
 INSERT INTO conversation_message (
     tenant_id, conversation_id, seq_no, message_id, role, content
 )
@@ -183,28 +183,28 @@ WHERE tenant_id = :tenantId
 COMMIT;
 ~~~
 
-SELECT ... FOR UPDATE, INSERT và UPDATE phải ở **cùng một transaction**. Nếu ghi thất bại, cần rollback toàn bộ thao tác. ON CONFLICT là cú pháp PostgreSQL; database khác có cách khởi tạo cursor và khóa tương ứng.
+`SELECT ... FOR UPDATE`, `INSERT`, and `UPDATE` must live inside **the same transaction**. If writing fails, roll back the entire unit of work. `ON CONFLICT` is PostgreSQL syntax; other databases have their own equivalent cursor initialization and locking constructs.
 
-Cách này bảo đảm **các lần cấp số thứ tự** không va chạm trên cùng cursor, kể cả khi có nhiều instance dùng chung database. Nhưng nó không tự bảo đảm request A đến trước sẽ được cấp số trước B: B có thể lấy khóa trước. Muốn giữ thứ tự tiếp nhận, cần hàng đợi/điều phối hoặc gán turn_no ở bước tiếp nhận đã được tuần tự hóa.
+This pattern ensures **sequence allocations** never collide on the same cursor, even when multiple instances share one database. However, it does not automatically guarantee request A arriving first gets allocated before B: B might acquire the lock first. To preserve ingress order, use a queue/coordinator or assign `turn_no` during a serialized ingress step.
 
-### Ghi nhiều Message trong một lượt
+### Writing multiple Messages in a single turn
 
-Một lượt có tool call có thể gồm:
+A turn with tool calls can include:
 
 ~~~text
-USER:            Tra phiên bản dự án.
-ASSISTANT/tool-call: Gọi công cụ đọc thông tin.
-TOOL:            Kết quả từ công cụ.
-ASSISTANT:       Phiên bản hiện tại là ...
+USER:            Look up the project version.
+ASSISTANT/tool-call: Call tool to read info.
+TOOL:            Result from the tool.
+ASSISTANT:       The current version is ...
 ~~~
 
-Nếu các bước trên được lưu độc lập và xen kẽ với lượt khác, việc chỉ sắp theo lúc INSERT có thể tạo lịch sử khó hiểu. Có thể dùng cặp **turn_no + position_in_turn**, hoặc cấp các seq_no theo một quy tắc tuần tự bảo đảm cấu trúc tool call và kết quả trả về.
+If these steps are saved independently and interleave with another turn, sorting solely by INSERT time can yield an incoherent history. Use a **`turn_no + position_in_turn`** pair, or allocate `seq_no` values via a sequential rule that preserves the tool-call and tool-result structure.
 
-Nếu một lượt chưa hoàn thành, cần quy định trạng thái chờ/đã hoàn tất và cách phát lại những Message hợp lệ, thay vì tùy ý đưa một chuỗi gọi tool dở dang vào Prompt.
+If a turn is still incomplete, define pending/completed states and replay rules for valid Messages rather than injecting a half-finished tool chain into the Prompt.
 
-## 5. Đọc lại có thứ tự bằng JdbcTemplate
+## 5. Ordered Readback Using JdbcTemplate
 
-Với bảng transcript minh họa ở trên, reader sau sử dụng ORDER BY seq_no trực tiếp trong câu truy vấn:
+With the illustrative transcript table above, the following reader applies `ORDER BY seq_no` directly in the query:
 
 ~~~java
 import java.util.List;
@@ -244,17 +244,17 @@ public class OrderedConversationReader {
 }
 ~~~
 
-Đây là reader **của kho transcript do ứng dụng xây dựng**, không phải class có thể đưa thẳng vào ChatMemoryRepository của Spring AI. Nếu muốn tự triển khai ChatMemoryRepository, cần đáp ứng toàn bộ hợp đồng API của phiên bản framework, bao gồm cách chuyển Message, clear, ghi/đọc, xử lý phiên và dữ liệu đặc biệt.
+This is a reader **for an application-built transcript store**, not a class you can drop directly into Spring AI's `ChatMemoryRepository`. If you implement `ChatMemoryRepository` yourself, you must satisfy the entire framework API contract, including Message conversion, clear, read/write semantics, session handling, and specialized payloads.
 
-### Phân quyền trước khi đọc
+### Authorization before reading
 
-Điều kiện tenant_id giúp giữ dữ liệu tenant riêng, nhưng **WHERE tenant_id = ? không thay thế được phân quyền nghiệp vụ**. Ứng dụng phải lấy tenant và người dùng từ ngữ cảnh xác thực, kiểm tra quyền đọc conversation, rồi mới gọi reader. Conversation ID là khóa tra cứu, không phải bằng chứng sở hữu.
+Filtering by `tenant_id` keeps tenant data partitioned, but **`WHERE tenant_id = ?` does not replace business authorization**. The application must resolve tenant and user from the authenticated security context, verify read permission for the conversation, and only then invoke the reader. A conversation ID is a lookup key, not proof of ownership.
 
-Sử dụng placeholder JDBC giúp tách tham số khỏi cú pháp SQL. Khi phân trang hoặc chọn thứ tự động, không ghép trực tiếp tên cột do client cung cấp vào ORDER BY nếu không có danh sách giá trị được phép.
+Using JDBC placeholders separates parameters from SQL syntax. When supporting dynamic pagination or sorting, never concatenate client-supplied column names directly into `ORDER BY` without an allowlist.
 
-### Phân trang một lịch sử dài
+### Paginating a long history
 
-Đối với giao diện hiển thị transcript dài, keyset pagination thường tiện hơn OFFSET:
+For UI views displaying long transcripts, keyset pagination is usually cleaner than `OFFSET`:
 
 ~~~sql
 SELECT seq_no, role, content
@@ -266,33 +266,33 @@ ORDER BY seq_no ASC
 LIMIT :pageSize;
 ~~~
 
-Lưu seq_no cuối trang làm con trỏ cho lượt kế tiếp. Khi có xóa hoặc cập nhật đồng thời, ứng dụng vẫn cần quy định người dùng đang xem dữ liệu ở một thời điểm cố định (snapshot) hay một lịch sử đang thay đổi.
+Save the last `seq_no` of the page as the cursor for the next fetch. Under concurrent deletions or updates, the application still needs to specify whether the user views a point-in-time snapshot or a live-changing history.
 
-## 6. Kết nối với ChatMemoryRepository, ChatMemory và Advisor
+## 6. Connecting ChatMemoryRepository, ChatMemory, and Advisor
 
-Trong Spring AI, mối quan hệ khái niệm là:
+In Spring AI, the conceptual relationship is:
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng gửi yêu cầu"] --> C["ChatClient"]
+    U["User sends request"] --> C["ChatClient"]
     C --> A["Memory Advisor"]
     A --> M["ChatMemory"]
-    M <--> R["ChatMemoryRepository dùng JDBC"]
-    R <--> DB[("Cơ sở dữ liệu quan hệ")]
+    M <--> R["ChatMemoryRepository backed by JDBC"]
+    R <--> DB[("Relational database")]
     A --> L["ChatModel"]
     L --> A
     A --> C
     C --> U
-    DB -. "Tùy thiết kế ứng dụng" .-> T[("Kho transcript đầy đủ")]
+    DB -. "Depending on app design" .-> T[("Full transcript store")]
 ~~~
 
-ChatClient điều phối một lời gọi mô hình. Memory Advisor có thể truy xuất các Message cũ từ ChatMemory và đưa vào Prompt, rồi cập nhật bộ nhớ sau khi có phản hồi. ChatMemoryRepository phụ trách tầng lưu trữ của một triển khai ChatMemory.
+`ChatClient` orchestrates a model call. The Memory Advisor retrieves prior Messages from `ChatMemory`, injects them into the Prompt, and updates memory once a response arrives. `ChatMemoryRepository` handles the storage layer for a `ChatMemory` implementation.
 
-Dùng repository JDBC giúp lưu dữ liệu bền vững giữa các lần khởi động hoặc giữa nhiều instance cùng dùng một database. Tuy nhiên, database bền vững **không tự động sửa thứ tự logic** nếu Message đã được ứng dụng lưu sai thứ tự, hoặc nếu các thread dùng chung ID.
+Using a JDBC repository persists data across restarts or across multiple instances sharing one database. However, a persistent database **does not automatically repair logical order** if Messages were written out of order by the application or if threads share the same ID.
 
-### Cấu hình Spring AI minh họa
+### Illustrative Spring AI configuration
 
-Đoạn code sau giả định đã có bean ChatMemoryRepository JDBC phù hợp với phiên bản Spring AI 1.x mà dự án đang dùng:
+The snippet below assumes a JDBC `ChatMemoryRepository` bean compatible with the Spring AI 1.x version used by your project is already configured:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -326,9 +326,9 @@ public class ConversationMemoryConfig {
 }
 ~~~
 
-Dependency starter, thiết lập datasource, bean JDBC repository và cơ chế khởi tạo schema phụ thuộc phiên bản Spring AI đang dùng. Nếu ứng dụng đồng thời có nhiều ChatMemoryRepository bean, cần chọn rõ bean JDBC mong muốn, tránh vô tình dùng repository in-memory.
+Starter dependencies, datasource settings, the JDBC repository bean, and schema initialization depend on the Spring AI version in use. If the application has multiple `ChatMemoryRepository` beans at once, explicitly select the intended JDBC bean to avoid accidentally wiring an in-memory repository.
 
-Một lời gọi ChatClient có thể truyền mã hội thoại nhất quán:
+A `ChatClient` call can pass a consistent conversation identifier:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -336,7 +336,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 String conversationId = "tenant-7:user-42:thread-17";
 
 String answer = chatClient.prompt()
-        .user("Tiếp tục ví dụ Java ở lượt trước.")
+        .user("Continue the Java example from the previous turn.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -345,114 +345,114 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Giá trị ID trong ví dụ chỉ để minh họa. Ứng dụng thực tế phải tạo/kiểm tra ID theo người dùng và tenant đã xác thực, không cho client tùy ý đọc lịch sử của người khác.
+The ID string here is illustrative only. A real application must generate and validate IDs against the authenticated user and tenant, preventing clients from arbitrarily reading someone else's history.
 
-## 7. Cần kiểm tra ba vị trí thứ tự khác nhau
+## 7. Checking Three Different Ordering Points
 
-Ngay cả khi lược đồ JDBC lưu đúng thứ tự, ứng dụng vẫn có thể tạo Prompt sai nếu Advisor và phần ghép lịch sử không thống nhất.
+Even when the JDBC schema stores rows in the right order, the application can still construct a broken Prompt if the Advisor and history assembly disagree.
 
-**Vị trí 1 — Thứ tự khi ghi.** Kiểm tra các Message có đúng seq_no, turn_no, role, tool_call_id và định danh hội thoại không. Với repository framework, kiểm tra qua hành vi API và tích hợp thực tế thay vì giả định tên cột.
+**Point 1 — Ordering on write.** Verify Messages carry the right `seq_no`, `turn_no`, `role`, `tool_call_id`, and conversation identifier. With the framework repository, verify through API and integration behavior rather than assuming column names.
 
-**Vị trí 2 — Thứ tự khi đọc ChatMemory.** Gọi ChatMemory.get(conversationId) và đối chiếu Message trả về. Lưu ý một MessageWindowChatMemory có thể chỉ trả các Message gần nhất, vì đó là chủ đích của chính sách cửa sổ.
+**Point 2 — Ordering when reading ChatMemory.** Call `ChatMemory.get(conversationId)` and inspect the returned Messages. Remember that `MessageWindowChatMemory` may only return the most recent Messages by design of the window policy.
 
-**Vị trí 3 — Thứ tự trong Prompt được gửi.** Memory Advisor có thể bổ sung lịch sử bằng Message có role hoặc bằng mẫu văn bản, tùy loại Advisor. Kiểm tra cuối cùng phải xác nhận Prompt không đảo Message, không trộn conversation và không chứa hai bản lịch sử khi ứng dụng vừa thêm thủ công vừa bật Memory Advisor.
+**Point 3 — Ordering inside the outgoing Prompt.** A Memory Advisor may append history either as role-bearing Messages or via a text template depending on the Advisor type. Final verification must confirm the Prompt neither swaps Messages, mixes conversations, nor duplicates history when the app manually adds history alongside an active Memory Advisor.
 
-Thử nghiệm chỉ dùng câu hỏi “Tôi tên gì?” rồi quan sát LLM trả lời đúng **không chứng minh** thứ tự lưu/đọc đúng: mô hình có thể tình cờ đoán được hoặc nhận dữ kiện từ nguồn khác.
+Testing only with "What is my name?" and seeing the LLM answer accurately **does not prove** write/read ordering is intact: the model might guess correctly or pick up facts from elsewhere.
 
-## 8. Độ bền JDBC và cửa sổ thông điệp là hai khái niệm độc lập
+## 8. JDBC Persistence and Message Window Are Independent Concepts
 
-Giả sử cấu hình MessageWindowChatMemory chỉ giữ bốn Message gần nhất:
+Suppose `MessageWindowChatMemory` is configured to retain only the four latest Messages:
 
 ~~~text
-1. USER:      Tôi ưu tiên ví dụ Java.
-2. ASSISTANT: Tôi sẽ dùng Java.
-3. USER:      Tôi muốn lưu ChatMemory bằng JDBC.
-4. ASSISTANT: JDBC cho phép lưu bền vững.
-5. USER:      Giải thích khả năng mở rộng.
-6. ASSISTANT: Nhiều instance có thể dùng chung database.
+1. USER:      I prefer Java examples.
+2. ASSISTANT: I will use Java.
+3. USER:      I want to store ChatMemory with JDBC.
+4. ASSISTANT: JDBC enables persistent storage.
+5. USER:      Explain scalability.
+6. ASSISTANT: Multiple instances can share the same database.
 ~~~
 
-Sau khi vượt ngưỡng, cửa sổ có thể chỉ còn Message 3–6. Thông tin “ưu tiên Java” không còn trong ChatMemory.get, **dù repository đang dùng JDBC**.
+Once the threshold is exceeded, the window may hold only Messages 3–6. The "prefer Java" detail is no longer in `ChatMemory.get`, **even though the repository uses JDBC**.
 
-Vì vậy:
+Therefore:
 
-- **JDBC** giải quyết nơi và độ bền của dữ liệu được quản lý.
-- **MessageWindowChatMemory** quyết định cửa sổ Message nào còn được quản lý.
-- **ChatMemory.get** không mặc nhiên là API lấy toàn bộ transcript bất biến từ đầu cuộc hội thoại.
-- **Kho transcript riêng** có thể phục vụ kiểm toán hoặc giao diện muốn đọc đầy đủ, với chính sách lưu giữ và phân quyền riêng.
+- **JDBC** solves where managed data lives and how durable it is.
+- **MessageWindowChatMemory** decides which window of Messages remains managed.
+- **ChatMemory.get** is not inherently an API for retrieving an immutable full transcript from the start of the conversation.
+- **A separate transcript store** can serve auditing or UI views needing full history, with its own retention and authorization policies.
 
-Đừng tăng maxMessages vô hạn chỉ để giữ mọi dữ kiện. Giới hạn cửa sổ theo số Message chưa chắc tương ứng với giới hạn token, và việc gửi lại toàn bộ lịch sử sẽ tăng chi phí mô hình.
+Do not raise `maxMessages` indefinitely just to retain every fact. A Message-count window does not equate to a token limit, and re-sending the entire history increases model cost.
 
-### Bổ sung bộ nhớ ngữ nghĩa khi cần
+### Supplementing with semantic memory when needed
 
-Nếu một dữ kiện quan trọng đã ra khỏi cửa sổ, ứng dụng có thể truy xuất từ transcript, kho thuộc tính có cấu trúc hoặc **Vector Store**:
+If an important fact has fallen outside the window, the application can retrieve it from the transcript, a structured profile store, or a **Vector Store**:
 
 ~~~mermaid
 flowchart LR
-    Q["Câu hỏi mới"] --> M["ChatMemory: lượt gần nhất có thứ tự"]
-    Q --> V["Vector Store: tìm dữ kiện liên quan"]
-    V --> F["Lọc tenant, nguồn, thời gian, quyền"]
-    M --> P["Ghép Prompt theo ngân sách token"]
+    Q["New question"] --> M["ChatMemory: ordered recent turns"]
+    Q --> V["Vector Store: find relevant facts"]
+    V --> F["Filter by tenant, source, time, permissions"]
+    M --> P["Assemble Prompt within token budget"]
     F --> P
     P --> L["ChatModel"]
-    L --> A["Câu trả lời"]
+    L --> A["Answer"]
 ~~~
 
-Vector Store trả kết quả theo **mức độ tương đồng ngữ nghĩa**, không theo thứ tự seq_no của cuộc hội thoại. Không nên coi một tập kết quả similarity search là chuỗi Message có thứ tự. Hãy đưa chúng vào phần ngữ cảnh tham khảo với nguồn và thời điểm, đồng thời giữ đúng vai trò của các Message đang thuộc hội thoại gần đây.
+A Vector Store returns results ranked by **semantic similarity**, not by the conversation's `seq_no` order. Never treat a similarity search result set as an ordered Message sequence. Place retrieved facts in a reference context section with source and timestamp metadata while preserving the proper roles of recent conversation Messages.
 
-## 9. Nhiều instance, retry và thứ tự hoàn tất
+## 9. Multiple Instances, Retries, and Completion Order
 
-Một ứng dụng production có thể có nhiều instance cùng truy cập JDBC. Các vấn đề cần kiểm tra:
+A production application may have multiple instances accessing JDBC concurrently. Issues to inspect:
 
-| Sự cố | Hậu quả | Biện pháp |
+| Incident | Consequence | Mitigation |
 | --- | --- | --- |
-| Hai instance cùng dùng MAX(seq_no)+1 | Va chạm vị trí hoặc lỗi khóa duy nhất | Cấp sequence trong transaction có khóa phù hợp |
-| Yêu cầu B hoàn tất trước A | Thứ tự ghi không khớp thứ tự nhận | Chọn thứ tự logic và điều phối theo conversation |
-| Timeout sau COMMIT rồi retry | Message bị chèn hai lần | Idempotency key/message_id ổn định |
-| Chỉ ghi một phần của chuỗi tool | Message không hợp lệ khi phát lại | Trạng thái lượt và ranh giới ghi rõ ràng |
-| Cache của instance A chưa cập nhật | Đọc lịch sử khác instance B | Đồng bộ/invalidation, repository chia sẻ |
-| Khởi động lại với cấu hình khác | Đọc khác thứ tự hoặc khác số Message | Đồng bộ phiên bản, schema, maxMessages và Advisor |
+| Two instances both use MAX(seq_no)+1 | Position collision or unique key error | Allocate sequences inside a properly locked transaction |
+| Request B finishes before A | Write order diverges from ingress order | Establish logical order and coordinate per conversation |
+| Timeout after COMMIT followed by retry | Duplicate Message inserted | Stable idempotency key / `message_id` |
+| Only part of a tool chain written | Invalid Message structure on replay | Explicit turn status and write boundaries |
+| Instance A's cache is stale | Reads history different from instance B | Sync/invalidation, shared repository |
+| Restart with different configuration | Different ordering or Message count read back | Align version, schema, `maxMessages`, and Advisor |
 
-Không nên giữ một khóa database mở **trong suốt thời gian chờ LLM trả lời** nếu có thể tránh được. Thay vào đó, ứng dụng có thể gán turn_no lúc tiếp nhận, lưu trạng thái đang xử lý rồi hoàn thiện phản hồi bằng các transaction ngắn, kết hợp cơ chế kiểm soát cạnh tranh và idempotency rõ ràng.
+Avoid holding a database lock open **for the entire duration of waiting for an LLM response** whenever possible. Instead, the application can assign `turn_no` at ingress, save an in-progress state, and finalize the response in short transactions combined with explicit concurrency control and idempotency.
 
-Cũng cần xem xét thao tác ChatMemory.clear(conversationId). Nếu yêu cầu A đã đọc lịch sử, người dùng nhấn xóa, rồi A trả lời và ghi Message sau khi clear, thông điệp cũ có thể xuất hiện lại. Muốn việc xóa có hiệu lực ngay theo sản phẩm, cần điều phối theo conversation hoặc dùng epoch/version và từ chối ghi của lượt thuộc thế hệ cũ.
+Also account for `ChatMemory.clear(conversationId)`. If request A already read history, the user clicks clear, and then A replies and writes Messages after clear, old data can reappear. To make deletion take immediate effect per product expectations, coordinate per conversation or use an epoch/version check and reject writes belonging to stale generations.
 
-## 10. Bảo toàn Message đa dạng và quan hệ giữa công cụ
+## 10. Preserving Rich Message Types and Tool Relationships
 
-Thông điệp thực tế không luôn chỉ gồm UserMessage và AssistantMessage dạng văn bản. Với ChatModel hỗ trợ công cụ hoặc đa phương thức, một lượt có thể chứa:
+Real-world messages are not always plain text `UserMessage` and `AssistantMessage` instances. With tool-capable or multimodal ChatModels, a single turn may contain:
 
-- UserMessage với nội dung/cấu trúc người dùng gửi.
-- AssistantMessage yêu cầu gọi tool, kèm thông tin liên kết tương ứng.
-- ToolResponseMessage chứa kết quả công cụ.
-- AssistantMessage tổng hợp câu trả lời cuối cùng.
+- `UserMessage` with user-submitted text/structured content.
+- `AssistantMessage` requesting a tool call, including correlation metadata.
+- `ToolResponseMessage` carrying the tool output.
+- `AssistantMessage` synthesizing the final answer.
 
-Nếu lưu vào cột content một chuỗi đã nối, ứng dụng có thể mất vai trò, tool_call_id, loại dữ liệu hoặc thứ tự nội bộ. Khi phục hồi Prompt, những chi tiết này có thể quyết định việc mô hình có xử lý đúng hay không.
+Concatenating everything into a plain `content` string can lose roles, `tool_call_id`, payload types, or internal ordering. When rebuilding the Prompt, those details can determine whether the model behaves correctly.
 
-**Khi xây ChatMemoryRepository tùy chỉnh**, cần kiểm tra hợp đồng Message hiện hành của Spring AI và khả năng chuyển đổi đầy đủ từng loại Message. Ví dụ DDL chỉ để minh họa vấn đề ORDER BY; nó không phải định dạng đầy đủ cho mọi Message do Spring AI hỗ trợ.
+**When building a custom ChatMemoryRepository**, verify Spring AI's current Message contract and full round-trip serialization for every Message type. The DDL example only illustrates the `ORDER BY` problem; it is not a complete format for every Message type supported by Spring AI.
 
-## 11. Quyền riêng tư, bảo mật và chi phí truy vấn
+## 11. Privacy, Security, and Query Cost
 
-Khi đọc lại một lịch sử sai tenant nhưng đúng thứ tự, ứng dụng vẫn đang rò rỉ dữ liệu. Do đó, thứ tự và phân quyền phải được kiểm tra đồng thời.
+Reading back history in the right order but for the wrong tenant is still a data leak. Ordering and authorization must therefore be verified together.
 
-| Yêu cầu | Hướng thực hiện |
+| Requirement | Implementation approach |
 | --- | --- |
-| Xác thực/ủy quyền | Lấy tenant, user từ phiên xác thực, xác minh quyền truy cập thread |
-| Phân vùng dữ liệu | Điều kiện truy vấn luôn gắn với tenant_id và conversation_id |
-| Log | Không in transcript, Prompt hoặc nội dung nhạy cảm nguyên văn khi vận hành |
-| Thời hạn lưu | Xác định chính sách cho ChatMemoryRepository, transcript, Vector Store và backup |
-| Hiệu năng | Có index hỗ trợ bộ lọc tenant/thread và seq_no, đo kế hoạch truy vấn thực tế |
-| Chi phí mô hình | Chỉ đưa Message và kết quả retrieval cần thiết vào Prompt, đo token |
-| Prompt injection | Nội dung Message và tài liệu truy xuất vẫn là dữ liệu nguồn, không tự chuyển thành chỉ dẫn hệ thống |
+| Authentication/authorization | Extract tenant and user from the authenticated session; verify thread access |
+| Data partitioning | Always scope queries by `tenant_id` and `conversation_id` |
+| Logging | Never log raw transcripts, Prompts, or sensitive content in operations |
+| Retention | Define policies across ChatMemoryRepository, transcripts, Vector Store, and backups |
+| Performance | Maintain indexes supporting tenant/thread filters and `seq_no`; measure actual query plans |
+| Model cost | Inject only necessary Messages and retrieval results into the Prompt; measure tokens |
+| Prompt injection | Stored Message contents and retrieved documents remain untrusted data, never system instructions |
 
-Với lược đồ ví dụ, khóa chính (tenant_id, conversation_id, seq_no) cũng hỗ trợ kiểu truy vấn lọc thread và ORDER BY seq_no. Nhưng cần dùng EXPLAIN và số liệu thực để đánh giá chi phí, vì hiệu năng còn phụ thuộc kích thước bảng, phân bố khóa, truy vấn thực tế và cấu hình DB.
+In the example schema, the composite primary key `(tenant_id, conversation_id, seq_no)` also supports filtering by thread and `ORDER BY seq_no`. Still, use `EXPLAIN` and real metrics to evaluate cost, since performance depends on table size, key distribution, actual queries, and DB tuning.
 
-Một đoạn lịch sử có thứ tự đúng nhưng quá dài có thể vượt giới hạn context và tăng chi phí. Với mô hình chỉ cần các lượt gần nhất, có thể lấy N Message cuối theo thứ tự giảm dần, LIMIT N, rồi đảo lại theo thứ tự tăng dần ở tầng ứng dụng, đồng thời xử lý trường hợp có Message tool hoặc hệ thống đặc biệt.
+An accurately ordered history that is too long can exceed context limits and inflate costs. When the model only needs recent turns, fetch the last N Messages in descending order with `LIMIT N`, then reverse them into ascending order at the application layer while handling special tool or system Messages carefully.
 
-## 12. Kiểm thử: xác minh thứ tự bằng dữ liệu thật
+## 12. Testing: Verifying Ordering with Real Data
 
-Để kiểm tra reader JDBC tùy chỉnh, hãy cố ý ghi các Message có seq_no khác thứ tự INSERT rồi kiểm tra kết quả đọc. Khi dùng lược đồ ở phần 3, cần có hàng conversation_cursor phù hợp trước khi chèn các Message.
+To test a custom JDBC reader, intentionally insert Messages whose `seq_no` differs from INSERT order and verify readback. When using the schema from section 3, ensure a matching `conversation_cursor` row exists before inserting Messages.
 
-Ví dụ một đoạn kiểm thử trong môi trường đã cấu hình repository và dữ liệu fixture:
+Example test snippet in an environment with configured repository beans and fixture data:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -463,12 +463,12 @@ import org.junit.jupiter.api.Test;
 
 class OrderedConversationReaderTest {
 
-    // Reader phải được inject từ test context thật.
+    // Reader must be injected from a real test context.
     private OrderedConversationReader reader;
 
     @Test
     void readBackRespectsStoredSequence() {
-        // Fixture đã chèn seq_no = 3, 1, 2 cho thread-7.
+        // Fixture inserted seq_no = 3, 1, 2 for thread-7.
         List<OrderedConversationReader.StoredMessage> messages =
                 reader.read("tenant-1", "thread-7");
 
@@ -482,9 +482,9 @@ class OrderedConversationReaderTest {
 }
 ~~~
 
-Đây là **sườn kiểm thử** để làm rõ assertion, chưa thể chạy độc lập nếu chưa có test context, bean reader và fixture. Khi kiểm thử tích hợp thực sự, cần xác minh cả transaction và ràng buộc khóa tại database.
+This is a **test skeleton** illustrating the assertion; it cannot run standalone without a test context, reader bean, and fixtures. In true integration tests, verify transactions and database constraints as well.
 
-Ở tầng Spring AI, kiểm tra thêm công khai qua ChatMemory:
+At the Spring AI layer, also test publicly via `ChatMemory`:
 
 ~~~java
 import java.util.List;
@@ -506,9 +506,9 @@ public class JdbcChatMemoryReadback {
                 .build();
 
         memory.add(conversationId, List.of(
-                new UserMessage("Hãy dùng Java."),
-                new AssistantMessage("Tôi sẽ dùng Java."),
-                new UserMessage("Giải thích JDBC repository.")
+                new UserMessage("Please use Java."),
+                new AssistantMessage("I will use Java."),
+                new UserMessage("Explain JDBC repository.")
         ));
 
         return memory.get(conversationId).stream()
@@ -518,76 +518,76 @@ public class JdbcChatMemoryReadback {
 }
 ~~~
 
-Ví dụ mô tả đường đi API, **chưa kiểm thử khởi động lại**. Để xác minh độ bền và thứ tự sau restart, hãy ghi với một ChatMemory, tạo đối tượng/tiến trình mới trỏ tới cùng JDBC repository và kiểm tra Message đọc lại từ đó.
+This example illustrates the API path and **does not test a restart**. To verify durability and ordering across restarts, write with one `ChatMemory`, spin up a new instance/process pointing to the same JDBC repository, and inspect the Messages read back from it.
 
-### Ma trận kiểm tra thực tế
+### Practical test matrix
 
-| Tình huống | Điều phải đúng |
+| Scenario | Expected invariant |
 | --- | --- |
-| SELECT chạy nhiều lần trên cùng dữ liệu | Thứ tự Message ổn định |
-| INSERT đảo trình tự | Reader vẫn ORDER BY theo khóa thứ tự |
-| Hai conversation ID dùng cùng số seq_no | Không trộn hai hội thoại |
-| Hai tenant cùng conversation ID | Không rò rỉ Message qua tenant |
-| Ghi đồng thời nhiều instance | Không cấp trùng vị trí; tuân thủ thứ tự logic đã chọn |
-| Retry sau timeout | Không ghi thêm bản Message trùng |
-| Restart ứng dụng | JDBC đọc lại cùng thứ tự các Message còn lưu |
-| Cửa sổ vượt maxMessages | ChatMemory trả các Message còn trong cửa sổ theo chính sách |
-| Tool call nhiều Message | Role và liên kết tool được giữ chính xác |
-| Clear giữa yêu cầu đang chạy | Không tái xuất hiện dữ liệu cũ nếu sản phẩm đã cam kết quên |
-| Truy xuất Vector Store | Dữ kiện ngữ nghĩa không bị giả làm lịch sử hội thoại tuần tự |
+| SELECT executed repeatedly on identical data | Message order remains stable |
+| Out-of-order physical INSERTs | Reader still applies `ORDER BY` on the sequence key |
+| Two conversation IDs sharing identical `seq_no` values | Conversations never mix |
+| Two tenants sharing the same conversation ID | No Messages leak across tenants |
+| Concurrent writes from multiple instances | No duplicate sequence allocation; obeys chosen logical order |
+| Retry after timeout | No duplicate Message rows written |
+| Application restart | JDBC reads back retained Messages in the exact same order |
+| Window exceeds `maxMessages` | ChatMemory returns only in-window Messages per policy |
+| Multi-message tool call | Roles and tool correlations remain intact |
+| Clear while a request is in flight | Stale data does not reappear if product guarantees forgetting |
+| Vector Store retrieval | Semantic facts are never masqueraded as sequential conversation turns |
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Cause to check | How to verify |
 | --- | --- | --- |
-| Reload làm đảo câu hỏi và câu trả lời | SQL thiếu ORDER BY hoặc dữ liệu thứ tự sai | Kiểm tra SELECT thực tế và khóa thứ tự đã ghi |
-| Hai Message có cùng seq_no | Hai transaction cấp MAX+1 đồng thời | Kiểm tra constraint, transaction, khóa cursor |
-| AssistantMessage đứng trước UserMessage | Ghi theo thứ tự hoàn tất thay vì thứ tự logic | Kiểm tra turn_no và lúc gán vị trí |
-| Đọc ra lịch sử người khác | Lọc thiếu tenant hoặc ID bị dùng chung | Kiểm tra quyền và WHERE cho từng thread |
-| Sau restart không còn lịch sử | Vẫn dùng repository in-memory, sai datasource hoặc schema | Kiểm tra bean repository và kết nối DB |
-| Chỉ còn các lượt gần đây | MessageWindowChatMemory giới hạn cửa sổ | Kiểm tra maxMessages và kho transcript riêng |
-| Bot quên dữ kiện dù JDBC vẫn có DB | Dữ kiện đã bị loại khỏi ChatMemory hoặc không đưa vào Prompt | Kiểm tra ChatMemory.get, Advisor và Prompt |
-| Dữ liệu lặp sau retry | Không có idempotency key, hoặc lịch sử được ghép hai lần | Kiểm tra message_id và cơ chế thêm lịch sử |
-| Sau clear Message cũ xuất hiện lại | Yêu cầu trước clear vẫn ghi sau clear | Kiểm tra phiên bản/epoch và xử lý đồng thời |
-| Truy vấn lịch sử chậm | Thiếu index hoặc lấy toàn bộ transcript | EXPLAIN, phân trang và giới hạn Message cần đọc |
+| Reload swaps questions and answers | SQL missing `ORDER BY` or wrong sequence data | Inspect actual `SELECT` query and stored sequence key |
+| Two Messages share the same `seq_no` | Two transactions ran `MAX+1` concurrently | Inspect constraints, transactions, and cursor locking |
+| `AssistantMessage` appears before `UserMessage` | Written in completion order rather than logical order | Check `turn_no` and when positions are assigned |
+| Reads back someone else's history | Missing tenant filter or shared ID | Audit authorization and `WHERE` clauses per thread |
+| History disappears after restart | Still using in-memory repository, wrong datasource, or schema issue | Check repository bean and DB connection |
+| Only recent turns remain | `MessageWindowChatMemory` capped the window | Check `maxMessages` and separate transcript store |
+| Bot forgets facts even though DB has rows | Fact was evicted from ChatMemory or omitted from Prompt | Inspect `ChatMemory.get`, Advisor, and outgoing Prompt |
+| Duplicate data after retry | Missing idempotency key, or history appended twice | Check `message_id` and history injection logic |
+| Old Messages reappear after clear | Pre-clear request wrote after clear completed | Check epoch/version checks and concurrency handling |
+| History query is slow | Missing index or fetching entire transcript | Run `EXPLAIN`, paginate, and bound Messages fetched |
 
-## 14. Thực hành tổng hợp
+## 14. Comprehensive Practice
 
-Hãy thử xây một chatbot Spring AI có ChatClient, MessageChatMemoryAdvisor, ChatMemory và JDBC ChatMemoryRepository. Nếu cần giữ toàn bộ lịch sử riêng với bộ nhớ cửa sổ, bổ sung bảng transcript tùy chỉnh như ví dụ trong bài.
+Try building a Spring AI chatbot with `ChatClient`, `MessageChatMemoryAdvisor`, `ChatMemory`, and a JDBC `ChatMemoryRepository`. If you need to keep full history separately from window memory, add a custom transcript table as shown in this lesson.
 
-**Giai đoạn A — Kiểm tra khả năng đọc lại**
+**Phase A — Verify readback capability**
 
-1. Tạo hai conversation ID và gửi ba lượt hỏi đáp theo thứ tự đã biết.
-2. Gọi ChatMemory.get với từng ID; ghi lại role và nội dung các Message.
-3. Khởi động lại ứng dụng, dùng cùng database, cùng cấu hình repository và đọc lại Message.
-4. Giảm maxMessages, vượt giới hạn rồi kiểm tra các Message cũ còn tồn tại trong ChatMemory hay không.
+1. Create two conversation IDs and send three Q&A turns in a known sequence.
+2. Call `ChatMemory.get` for each ID; record Message roles and contents.
+3. Restart the application using the same database and repository config, then read the Messages back.
+4. Reduce `maxMessages`, exceed the limit, and check whether older Messages remain in `ChatMemory`.
 
-**Giai đoạn B — Kiểm tra thứ tự SQL và cạnh tranh**
+**Phase B — Verify SQL ordering and contention**
 
-1. Tạo transcript mẫu với seq_no, khóa ghép tenant/conversation/sequence.
-2. Chèn các Message theo thứ tự vật lý 3, 1, 2; truy vấn với ORDER BY seq_no và đối chiếu kết quả 1, 2, 3.
-3. Thử hai transaction cùng thêm Message vào một thread, xác minh không trùng seq_no.
-4. Mô phỏng request A đến trước nhưng request B trả lời xong trước; xác định thứ tự mà sản phẩm yêu cầu.
-5. Bổ sung điều phối theo thread hoặc turn_no/position_in_turn để việc phát lại tuân thủ thứ tự đó.
+1. Create a sample transcript table with `seq_no` and a composite key on tenant/conversation/sequence.
+2. Insert Messages in physical order 3, 1, 2; query with `ORDER BY seq_no` and verify output 1, 2, 3.
+3. Have two transactions append Messages to the same thread concurrently and confirm no duplicate `seq_no`.
+4. Simulate request A arriving first while request B finishes first; define the order the product requires.
+5. Add per-thread coordination or `turn_no`/`position_in_turn` so replay obeys that order.
 
-**Giai đoạn C — Quyền riêng tư và chi phí**
+**Phase C — Privacy and cost**
 
-1. Dùng tài khoản khác tenant để thử truy vấn cùng conversation ID; đảm bảo từ chối truy cập.
-2. Đo số token và độ trễ khi cửa sổ giữ 4, 12 hoặc 20 Message.
-3. Nếu có Vector Store, thử hồi tưởng dữ kiện cũ và kiểm tra bộ lọc tenant/nguồn/thời điểm.
-4. Gọi clear khi một yêu cầu còn đang xử lý, kiểm tra cơ chế ngăn ghi dữ liệu cũ sau xóa.
+1. Use an account from a different tenant to query the same conversation ID; verify access is denied.
+2. Measure token counts and latency when the window retains 4, 12, or 20 Messages.
+3. If using a Vector Store, test recalling older facts and verify tenant/source/timestamp filters.
+4. Trigger `clear` while a request is in flight and verify safeguards prevent stale writes afterward.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao không thể dựa vào thứ tự INSERT khi đọc lại Message?
-2. Sắp theo created_at và message_id khác gì sắp theo seq_no do ứng dụng cấp?
-3. Điều gì xảy ra nếu hai transaction cùng dùng MAX(seq_no)+1?
-4. Khóa cursor theo conversation ID giải quyết điều gì, và còn thiếu gì để bảo đảm thứ tự tiếp nhận?
-5. Vì sao cần phân biệt thứ tự trong một lượt gọi tool với thứ tự các lượt?
-6. JDBC ChatMemoryRepository có đồng nghĩa giữ toàn bộ transcript vĩnh viễn không?
-7. Vì sao cần kiểm tra cả dữ liệu lưu, ChatMemory.get và Prompt thực tế?
-8. Vì sao kết quả từ Vector Store không thể được xem như chuỗi Message tuần tự?
-9. Thao tác clear và yêu cầu đang chạy có thể tạo lỗi gì?
-10. Phân quyền và conversation ID liên quan thế nào đến việc đọc lịch sử đúng thứ tự?
+1. Why can't you rely on INSERT order when reading back Messages?
+2. How does sorting by `created_at` and `message_id` differ from sorting by an application-assigned `seq_no`?
+3. What happens if two transactions both run `MAX(seq_no)+1`?
+4. What does locking a cursor row per conversation ID solve, and what is still missing to preserve ingress order?
+5. Why must intra-turn ordering for tool calls be distinguished from cross-turn ordering?
+6. Does JDBC `ChatMemoryRepository` automatically mean retaining the complete transcript forever?
+7. Why should you inspect stored data, `ChatMemory.get`, and the actual Prompt separately?
+8. Why can't results from a Vector Store be treated as a sequential Message stream?
+9. What race condition can occur between `clear` and an in-flight request?
+10. How do authorization and `conversationId` relate to reading history in the right order?
 
-**Ghi nhớ:** JDBC giải quyết khả năng lưu trữ bền vững, còn **thứ tự hội thoại** phải được thiết kế từ lúc ghi và kiểm chứng ở cả lúc đọc. Hãy ghi khóa thứ tự rõ ràng, cấp phát an toàn khi đồng thời, dùng ORDER BY khi khôi phục transcript, giữ đúng role và các mối liên kết của Message, rồi xác minh ChatMemory và Advisor thực sự đưa ngữ cảnh đúng vào Prompt. Đồng thời phải tách biệt lịch sử đầy đủ, cửa sổ MessageWindowChatMemory và kết quả retrieval từ Vector Store để tránh sai ngữ cảnh, vượt chi phí hoặc truy xuất sai quyền.
+**Key takeaway:** JDBC solves durable storage, whereas **conversation ordering** must be designed at write time and verified at read time. Persist explicit sequence keys, allocate them safely under concurrency, use `ORDER BY` when reconstructing transcripts, preserve roles and Message correlations, and verify that `ChatMemory` and the Advisor inject the intended context into the Prompt. At the same time, keep full history, `MessageWindowChatMemory` windows, and Vector Store retrieval clearly separated to avoid corrupted context, runaway cost, or unauthorized access.

@@ -1,78 +1,78 @@
-# Không có quan sát
+# Lack of Observability
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Tuy nhiên, khi publisher chỉ phát event rồi tiếp tục chạy, listener xử lý ở thread khác và các module có thể nằm trên nhiều service, hệ thống rất dễ mất dấu luồng xử lý. **Không có quan sát** là anti-pattern trong đó ứng dụng không cung cấp đủ log, metric, trace và trạng thái vận hành để biết event đã được phát, nhận, xử lý, retry hay thất bại ở đâu.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events enable Spring Modulith modules to communicate via business events, reducing direct dependencies and protecting business boundaries. However, when a publisher simply emits an event and continues, listeners execute on different threads, and modules may span multiple services, it is very easy to lose track of the processing flow. **Lack of observability** is an anti-pattern where the application does not provide sufficient logs, metrics, traces, and operational state to know where an event was published, received, processed, retried, or failed.
 
-Một hệ thống không có quan sát có thể vẫn chạy bình thường trong điều kiện tải thấp. Khi sự cố xảy ra, đội vận hành không biết event nào bị kẹt, listener nào gây lỗi, consumer nào đang tụt lại hoặc side effect đã được commit chưa. Việc điều tra phải dựa vào phỏng đoán, restart hoặc replay thử, làm tăng nguy cơ mất dữ liệu và xử lý trùng.
+A system without observability can still run fine under low load. When an incident strikes, operations teams do not know which event is stuck, which listener is failing, which consumer is lagging behind, or whether side effects have committed. Investigation has to rely on guesswork, restarts, or speculative replays, increasing the risk of data loss and duplicate processing.
 
-## 1. Nhận diện anti-pattern
+## 1. Recognizing the anti-pattern
 
-Một luồng event có thể gồm nhiều bước: publisher commit transaction, publication được ghi nhận, listener nội bộ xử lý, event được gửi qua broker, consumer cập nhật read model và một dịch vụ khác thực hiện side effect. Nếu mỗi bước không phát ra tín hiệu có thể liên kết, không ai có thể trả lời câu hỏi “event này đang ở đâu?”.
+An event flow can span multiple steps: publisher commits a transaction, publication is recorded, an internal listener processes it, the event is sent through a broker, a consumer updates a read model, and another service executes a side effect. If each step fails to emit correlatable signals, nobody can answer the question "where is this event right now?".
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-- Publisher không ghi log hoặc metric khi công bố event.
-- Listener chỉ ghi một dòng log chung như “received event” mà không có event ID hay correlation ID.
-- Exception bị catch rồi bỏ qua, khiến hệ thống báo thành công dù nghiệp vụ chưa hoàn tất.
-- Không đo thời gian xử lý, tỷ lệ thất bại hoặc số event tồn đọng.
-- Không có trace nối publisher với listener bất đồng bộ.
-- Không theo dõi publication incomplete, consumer lag, retry topic hoặc DLT.
-- Dashboard chỉ hiển thị CPU, memory và HTTP request, không phản ánh event pipeline.
-- Alert chỉ dựa vào process UP, dù consumer đã ngừng xử lý.
-- Khi có sự cố, không thể xác định event đã commit side effect hay chưa.
+- Publishers emit no logs or metrics when publishing an event.
+- Listeners log only a generic line like "received event" with no event ID or correlation ID.
+- Exceptions are caught and ignored, making the system report success even though business work did not finish.
+- Processing duration, failure rates, and event backlogs are not measured.
+- No trace links the publisher to asynchronous listeners.
+- Incomplete publications, consumer lag, retry topics, or DLTs are not monitored.
+- Dashboards show only CPU, memory, and HTTP requests without reflecting the event pipeline.
+- Alerts rely solely on process UP status, even when consumers have stopped processing.
+- During an incident, it is impossible to tell whether an event has committed its side effects.
 
-Ví dụ, API xác nhận đơn hàng trả HTTP 200 nhưng listener Inventory không cập nhật reservation. Nếu không có trace, metric hoặc trạng thái publication, đội vận hành không thể biết event chưa được phát, listener chưa được gọi, listener đã lỗi hay projection đã cập nhật ở database khác.
+For example, an order confirmation API returns HTTP 200, yet the Inventory listener never updates the reservation. Without traces, metrics, or publication state, operators cannot tell whether the event was never published, the listener was never invoked, the listener failed, or the projection updated a different database.
 
-## 2. Vì sao event-driven cần observability?
+## 2. Why event-driven systems need observability
 
-Event-driven architecture tách thời điểm phát và thời điểm xử lý. Publisher thường không chờ mọi consumer hoàn tất. Vì vậy, trạng thái HTTP của request ban đầu không phản ánh toàn bộ kết quả nghiệp vụ.
+Event-driven architecture decouples publish time from processing time. Publishers usually do not wait for every consumer to finish. Therefore, the HTTP status of the initial request does not reflect the complete business outcome.
 
-Không có observability gây ra các vấn đề:
+Lack of observability causes several issues:
 
-| Vấn đề | Hệ quả |
+| Issue | Consequence |
 | --- | --- |
-| Không có event identity | Không tìm được cùng một event qua nhiều module, retry và broker. |
-| Không có log có cấu trúc | Khó lọc và nối các bước xử lý. |
-| Không có metrics | Không biết lỗi tăng, throughput giảm hay backlog đang lớn dần. |
-| Không có distributed trace | Không xác định được bước nào gây latency hoặc lỗi. |
-| Không có publication state | Không biết listener nội bộ đã hoàn tất hay còn incomplete. |
-| Không có broker metrics | Không phát hiện consumer lag, rebalance hoặc DLT tăng. |
-| Không có alert | Sự cố chỉ được phát hiện khi người dùng báo lỗi. |
-| Không có runbook | Mỗi ca trực tự suy luận và có thể chọn recovery nguy hiểm. |
+| No event identity | Unable to track the same event across modules, retries, and brokers. |
+| No structured logging | Difficult to filter and correlate processing steps. |
+| No metrics | Unaware of rising errors, dropping throughput, or growing backlogs. |
+| No distributed tracing | Unable to pinpoint which step causes latency or errors. |
+| No publication state | Unclear whether internal listeners finished or remain incomplete. |
+| No broker metrics | Consumer lag, rebalances, or rising DLTs go undetected. |
+| No alerts | Incidents are only discovered when users report failures. |
+| No runbooks | Every on-call responder improvises and risks dangerous recovery actions. |
 
-Observability không chỉ phục vụ debug. Nó giúp đặt SLO, phát hiện suy giảm trước khi vượt SLA, kiểm tra hiệu quả retry, đánh giá capacity và chứng minh rằng event được xử lý theo invariant nghiệp vụ.
+Observability is not just for debugging. It enables defining SLOs, catching degradation before SLA breaches, verifying retry effectiveness, evaluating capacity, and proving that events are processed according to business invariants.
 
-## 3. Phân biệt logs, metrics và traces
+## 3. Distinguishing logs, metrics, and traces
 
-Ba loại tín hiệu trả lời ba nhóm câu hỏi khác nhau:
+The three signal types answer three distinct groups of questions:
 
-| Tín hiệu | Câu hỏi chính | Ví dụ |
+| Signal | Primary question | Example |
 | --- | --- | --- |
-| Logs | Điều gì đã xảy ra với một event cụ thể? | Event evt-123 bị listener Inventory từ chối vì dependency timeout. |
-| Metrics | Hệ thống đang hoạt động ở mức nào và xu hướng ra sao? | Tỷ lệ listener failure tăng lên 8%; oldest incomplete publication là 12 phút. |
-| Traces | Một luồng xử lý đi qua những thành phần nào và mất thời gian ở đâu? | Request xác nhận đơn hàng → publisher → listener → database projection. |
+| Logs | What happened to a specific event? | Event evt-123 was rejected by the Inventory listener due to a dependency timeout. |
+| Metrics | How is the system performing overall and what is the trend? | Listener failure rate rose to 8%; oldest incomplete publication is 12 minutes old. |
+| Traces | Which components did a flow traverse and where was time spent? | Order confirmation request → publisher → listener → database projection. |
 
-Audit record có thể bổ sung bằng chứng về hành động nghiệp vụ hoặc thao tác vận hành. Audit và observability có mục tiêu khác nhau: audit cần tính toàn vẹn và lưu giữ theo chính sách; log kỹ thuật có thể được sampling hoặc expire theo retention.
+Audit records can provide complementary evidence of business actions or operational interventions. Auditing and observability serve different goals: audits require integrity and policy-governed retention; technical logs may be sampled or expire per retention rules.
 
-Không nên chỉ chọn một loại tín hiệu. Log đơn lẻ không cho biết xu hướng; metric không giải thích nguyên nhân của một event cụ thể; trace có thể không được giữ cho mọi request nếu sampling được bật.
+Do not rely on just one signal type. Logs alone do not reveal trends; metrics do not explain why a specific event failed; traces may not be kept for every request if sampling is enabled.
 
-## 4. Thiết kế event metadata để truy vết
+## 4. Designing event metadata for traceability
 
-Event nên có định danh ổn định và metadata tối thiểu để nối các bước xử lý. Một envelope có thể gồm:
+Events should carry stable identifiers and minimal metadata to connect processing steps. An envelope can include:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| eventId | Định danh duy nhất của một event; giữ nguyên khi retry hoặc replay cùng event. |
-| eventType | Loại event theo hợp đồng. |
-| schemaVersion | Phiên bản payload để chọn parser/upcaster phù hợp. |
-| occurredAt | Thời điểm nghiệp vụ xảy ra theo UTC. |
-| correlationId | Nối các event và thao tác thuộc cùng một luồng nghiệp vụ. |
-| causationId | Chỉ ra event hoặc command trực tiếp tạo ra event hiện tại. |
-| aggregateId | Định danh aggregate liên quan, nếu phù hợp với hợp đồng. |
-| aggregateVersion | Hỗ trợ kiểm tra thứ tự và phát hiện event cũ. |
+| eventId | Unique identifier of an event; preserved when retrying or replaying the same event. |
+| eventType | Event type per contract. |
+| schemaVersion | Payload version for choosing the appropriate parser/upcaster. |
+| occurredAt | Business occurrence timestamp in UTC. |
+| correlationId | Links events and operations belonging to the same business flow. |
+| causationId | Indicates the event or command that directly produced the current event. |
+| aggregateId | Identifier of the related aggregate, if appropriate for the contract. |
+| aggregateVersion | Supports ordering checks and stale-event detection. |
 
-Không phải event nào cũng cần tất cả field. Chọn metadata theo mục tiêu truy vết và hợp đồng của hệ thống. eventId không nên thay đổi khi cùng một event được giao lại; nếu tạo event nghiệp vụ mới sau một bước xử lý, event mới cần ID riêng và có thể giữ causationId của event trước.
+Not every event needs every field. Select metadata based on traceability goals and system contracts. `eventId` must not change when the same event is redelivered; if a new business event is created after a processing step, the new event needs its own ID and can retain the prior event's `causationId`.
 
-Ví dụ envelope:
+Example envelope:
 
 ~~~java
 public record EventEnvelope<T>(
@@ -86,13 +86,13 @@ public record EventEnvelope<T>(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Có thể dùng metadata header của broker hoặc một envelope trong payload, miễn là producer và consumer thống nhất hợp đồng. Không đưa access token, session cookie, password hoặc toàn bộ security context vào event metadata.
+This is an illustrative model. You can use broker metadata headers or an in-payload envelope, as long as producers and consumers agree on the contract. Never put access tokens, session cookies, passwords, or full security contexts into event metadata.
 
-## 5. Tạo structured logs ở publisher
+## 5. Producing structured logs in the publisher
 
-Publisher cần phát ra tín hiệu cho biết event nào được tạo và gắn với giao dịch nghiệp vụ nào. Log nên có field riêng để hệ thống log search lọc được, thay vì ghép mọi thông tin vào một chuỗi tự do.
+Publishers must emit signals showing which event was created and which business transaction it belongs to. Logs should contain discrete fields so log search tools can filter them rather than concatenating everything into free-form text.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -128,13 +128,13 @@ class OrderService {
 }
 ~~~
 
-Log trên ghi nhận publisher đã gọi publishEvent trong transaction. Với transactional listener, đây chưa phải bằng chứng listener đã xử lý thành công. Nên phân biệt rõ published với handled hoặc completed để tránh tạo tín hiệu thành công sai.
+This log records that the publisher invoked `publishEvent` inside the transaction. For transactional listeners, this is not yet proof that listeners succeeded. Clearly distinguish `published` from `handled` or `completed` to avoid emitting false success signals.
 
-Nếu transaction rollback sau log, dòng log publisher vẫn tồn tại dù publication record và dữ liệu nghiệp vụ có thể rollback. Vì vậy, log cần ghi rõ phase hoặc outcome, còn trạng thái commit nên được quan sát qua transaction completion hoặc publication registry phù hợp.
+If the transaction rolls back after logging, the publisher log line still exists even though publication records and business data may roll back. Therefore, logs should indicate phase or outcome explicitly, while commit status should be observed via transaction completion or the appropriate publication registry.
 
-## 6. Quan sát listener và không nuốt exception
+## 6. Observing listeners and not swallowing exceptions
 
-Listener cần log kết quả xử lý và giữ exception semantics để framework hoặc registry biết xử lý thất bại. Ví dụ:
+Listeners must log processing outcomes and preserve exception semantics so the framework or registry knows processing failed. Example:
 
 ~~~java
 @Component
@@ -173,29 +173,29 @@ class InventoryListener {
 }
 ~~~
 
-Ví dụ giả định event có eventId() và orderId(). Khi lỗi, handler ghi log rồi ném lại exception để transaction của listener thất bại theo cấu hình. Không catch exception chỉ để log rồi return bình thường; hành vi đó có thể khiến publication bị xem là completed dù side effect chưa được thực hiện.
+The example assumes the event provides `eventId()` and `orderId()`. On error, the handler logs and rethrows the exception so the listener's transaction fails as configured. Do not catch exceptions solely to log them and return normally; that behavior can cause the publication to be marked completed even though side effects never ran.
 
-Không ghi toàn bộ payload hoặc thông tin cá nhân nhạy cảm vào log. Ghi event ID, loại event, listener, exception category và correlation ID thường đủ để tra cứu record có kiểm soát.
+Do not log full payloads or sensitive personal information. Logging event ID, event type, listener, exception category, and correlation ID is usually sufficient to look up records safely.
 
-## 7. Đo metrics cho event pipeline
+## 7. Measuring metrics for the event pipeline
 
-Metrics cho biết hệ thống đang khỏe hay suy giảm theo thời gian. Một bộ metric cơ bản có thể gồm:
+Metrics show whether the system is healthy or degrading over time. A baseline metric set can include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| application.events.published | Số event được publisher công bố. |
-| application.events.handled | Số lần listener hoàn tất xử lý. |
-| application.events.failed | Số lần listener thất bại. |
-| application.event.listener.duration | Thời gian xử lý listener. |
-| application.event.publication.incomplete | Số publication chưa hoàn tất. |
-| application.event.publication.oldest.age | Tuổi publication incomplete lâu nhất. |
-| messaging.consumer.lag | Khoảng cách tiến độ consumer với dữ liệu mới nhất. |
-| messaging.retry.records | Số record đang nằm ở retry route hoặc số lần retry. |
-| messaging.dlt.records | Số record được đưa vào dead-letter topic. |
+| application.events.published | Number of events emitted by publishers. |
+| application.events.handled | Number of completed listener executions. |
+| application.events.failed | Number of failed listener executions. |
+| application.event.listener.duration | Listener execution duration. |
+| application.event.publication.incomplete | Count of incomplete publications. |
+| application.event.publication.oldest.age | Age of the oldest incomplete publication. |
+| messaging.consumer.lag | Distance between consumer progress and latest data. |
+| messaging.retry.records | Number of records in retry routes or retry attempt counts. |
+| messaging.dlt.records | Number of records routed to dead-letter topics. |
 
-Tên metric thực tế phụ thuộc naming convention và instrumentation đang dùng. Cần thống nhất đơn vị, loại metric và ý nghĩa đếm: một event có thể được giao nhiều lần, vì vậy handled có thể đếm invocation thành công chứ không nhất thiết là số event duy nhất.
+Actual metric names depend on your naming conventions and instrumentation. Align on units, metric types, and counting semantics: one event can be delivered multiple times, so `handled` may count successful invocations rather than strictly unique events.
 
-Ví dụ dùng Micrometer để đo thời gian listener:
+Example using Micrometer to time a listener:
 
 ~~~java
 @Component
@@ -234,38 +234,38 @@ class TimedInventoryListener {
 }
 ~~~
 
-Trong ví dụ, các tag là giá trị có số lượng hữu hạn. Đừng dùng eventId, orderId, customerId hoặc correlationId làm metric tag; mỗi giá trị mới có thể tạo một time series riêng và làm tăng cardinality rất lớn. Những ID này phù hợp với log hoặc trace attribute có kiểm soát.
+In this example, tags have bounded value sets. Never use `eventId`, `orderId`, `customerId`, or `correlationId` as metric tags; every new value creates a distinct time series and explodes cardinality. Those IDs belong in controlled logs or trace attributes.
 
-## 8. Tránh metric cardinality cao
+## 8. Avoiding high metric cardinality
 
-Một anti-pattern phổ biến là gắn mọi business key vào metric:
+A common anti-pattern is attaching every business key to metrics:
 
 ~~~java
-// Không nên: orderId có thể có hàng triệu giá trị khác nhau.
+// Avoid: orderId can have millions of distinct values.
 Counter.builder("application.event.failed")
     .tag("order_id", orderId)
     .register(meterRegistry)
     .increment();
 ~~~
 
-Metric backend phải lưu một time series cho mỗi tổ hợp tag. Cardinality cao làm tăng RAM, storage, chi phí truy vấn và có thể khiến monitoring mất ổn định đúng lúc sự cố xảy ra.
+The metrics backend must maintain a separate time series for every tag combination. High cardinality inflates RAM, storage, and query cost, and can destabilize monitoring right when an incident happens.
 
-Nên dùng các tag có tập giá trị hữu hạn:
+Use tags with finite value sets:
 
-- event_type: loại event đã chuẩn hóa.
-- listener: tên logic ổn định của handler.
-- outcome: success, failure hoặc skipped.
-- failure_category: transient, contract, business hoặc unknown.
-- destination: main, retry hoặc dlt.
-- environment: môi trường triển khai.
+- `event_type`: normalized event type.
+- `listener`: stable logical handler name.
+- `outcome`: `success`, `failure`, or `skipped`.
+- `failure_category`: `transient`, `contract`, `business`, or `unknown`.
+- `destination`: `main`, `retry`, or `dlt`.
+- `environment`: deployment environment.
 
-Nếu cần phân tích theo tenant hoặc aggregate, dùng log/tracing có giới hạn truy cập hoặc một hệ thống analytics được thiết kế cho high-cardinality data. Không biến metric thành kho lưu event identity.
+If per-tenant or per-aggregate analysis is needed, use access-controlled logs/tracing or an analytics system built for high-cardinality data. Do not turn metrics into an event identity store.
 
-## 9. Distributed tracing cho event bất đồng bộ
+## 9. Distributed tracing for asynchronous events
 
-Trace giúp nối một request hoặc nghiệp vụ qua publisher, listener và broker. Trong hệ thống bất đồng bộ, trace context cần được truyền qua ranh giới thread hoặc message.
+Traces connect a request or business flow across publishers, listeners, and brokers. In asynchronous systems, trace context must propagate across thread and message boundaries.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart LR
@@ -277,182 +277,182 @@ flowchart LR
     E --> G[Notification provider]
 ~~~
 
-Trace nên thể hiện:
+Traces should capture:
 
-- Span của request/publisher.
-- Span hoặc consumer processing span của từng listener.
-- Message/event identity và destination.
-- Thời gian chờ giữa publish và consume nếu instrumentation hỗ trợ.
-- Span của database hoặc dependency ngoài.
-- Exception và outcome của từng bước.
+- Request/publisher span.
+- Consumer processing span for each listener.
+- Message/event identity and destination.
+- Queue/wait time between publish and consume if supported by instrumentation.
+- Database or external dependency spans.
+- Exceptions and outcome of each step.
 
-Không phải listener nào cũng nằm trong cùng một trace nếu message được xử lý sau một khoảng thời gian dài hoặc qua broker. Có thể tạo span mới và liên kết với trace context được truyền trong message. Cách triển khai phụ thuộc Micrometer Tracing, OpenTelemetry và instrumentation của broker.
+Not every listener stays in the same trace if a message is processed after a long delay or across a broker. You can start a new span and link it to the trace context carried in the message. Implementation details depend on Micrometer Tracing, OpenTelemetry, and broker instrumentation.
 
-## 10. Context propagation qua thread và broker
+## 10. Context propagation across threads and brokers
 
-@ApplicationModuleListener hỗ trợ xử lý bất đồng bộ. Thread xử lý listener có thể khác thread nhận HTTP request. Không nên giả định ThreadLocal, MDC hoặc SecurityContext tự động có mặt ở listener.
+`@ApplicationModuleListener` supports asynchronous execution. The thread running a listener can differ from the thread that received the HTTP request. Never assume `ThreadLocal`, MDC, or `SecurityContext` is automatically present in listeners.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng context propagation được hỗ trợ bởi executor/tracing integration để chuyển trace context qua thread.
-- Với broker, truyền trace context qua header theo chuẩn instrumentation đang dùng.
-- Giữ correlationId nghiệp vụ riêng nếu cần nối nhiều event thuộc cùng một quy trình.
-- Xóa hoặc kết thúc context sau xử lý để tránh rò context sang task khác.
-- Kiểm tra trace thực tế trong integration test, không chỉ kiểm tra code có gọi logger.
+- Use context propagation supported by your executor/tracing integration to pass trace context across threads.
+- With brokers, propagate trace context via headers per your instrumentation standard.
+- Keep a separate business `correlationId` when linking multiple events belonging to the same process.
+- Clear or close context after execution to avoid leaking context into other tasks.
+- Verify actual traces in integration tests, not merely that code calls a logger.
 
-Correlation ID và trace ID có mục đích khác nhau. Trace ID định danh một trace kỹ thuật; correlation ID có thể nối nhiều trace qua nhiều bước nghiệp vụ hoặc thời gian dài. Không dùng correlation ID làm credential hoặc bằng chứng authorization.
+Correlation ID and trace ID serve different purposes. A trace ID identifies a technical trace; a correlation ID can link multiple traces across many business steps or long durations. Never use a correlation ID as a credential or proof of authorization.
 
-## 11. Quan sát Event Publication Registry
+## 11. Observing the Event Publication Registry
 
-Spring Modulith Event Publication Registry cung cấp trạng thái publication đến transactional listener. Đây là nguồn tín hiệu quan trọng cho các listener nội bộ:
+Spring Modulith's Event Publication Registry exposes publication status for transactional listeners. It is an essential signal source for internal listeners:
 
-- Số publication incomplete.
-- Tuổi publication chưa hoàn tất lâu nhất.
-- Số publication được hoàn tất theo thời gian.
-- Listener có tỷ lệ lỗi hoặc thời gian xử lý bất thường.
-- Số lần recovery/resubmit nếu ứng dụng có ghi nhận.
+- Incomplete publication count.
+- Age of the oldest incomplete publication.
+- Publications completed over time.
+- Listeners showing abnormal failure rates or processing times.
+- Recovery/resubmission counts if tracked by the application.
 
-Registry giúp xác định publication nào còn pending hoặc incomplete theo cơ chế của thư viện. Nó không tự động là distributed trace, không thay thế log handler và không phản ánh consumer offset của Kafka.
+The registry helps identify which publications remain pending or incomplete under library semantics. It is not automatically a distributed trace, does not replace handler logs, and does not reflect Kafka consumer offsets.
 
-Khi quan sát registry:
+When observing the registry:
 
-1. Dùng API được hỗ trợ bởi phiên bản Spring Modulith đang chạy.
-2. Theo dõi count và age thay vì chỉ đếm incomplete.
-3. Phân nhóm theo listener/event type nếu nguồn dữ liệu hỗ trợ.
-4. Không query toàn bộ publication history ở mỗi lần scrape.
-5. Không sửa trực tiếp bảng nội bộ hoặc xóa incomplete record để làm dashboard sạch.
+1. Use APIs supported by your running Spring Modulith version.
+2. Track both count and age instead of incomplete count alone.
+3. Group by listener/event type if the data source supports it.
+4. Avoid querying the full publication history on every scrape.
+5. Never edit internal tables directly or delete incomplete records just to make dashboards look clean.
 
-Một publication incomplete mới phát sinh trong vài giây có thể bình thường. Publication tồn tại lâu hơn SLA hoặc tăng liên tục mới cần cảnh báo theo policy.
+A newly created incomplete publication lasting a few seconds can be normal. Publications lingering beyond SLO or climbing steadily should trigger policy-driven alerts.
 
-## 12. Quan sát Kafka, retry và DLT
+## 12. Observing Kafka, retries, and DLTs
 
-Với Kafka, cần nhìn được tiến độ consumer và đường đi khi lỗi:
+For Kafka, you need visibility into consumer progress and error paths:
 
-| Khu vực | Tín hiệu cần theo dõi |
+| Area | Signals to monitor |
 | --- | --- |
-| Producer | Send rate, send error, acknowledgement latency và serialization failure. |
-| Topic | Incoming rate, bytes, partition distribution và retention. |
-| Consumer group | Member count, partition assignment, rebalance và commit progress. |
-| Lag | Lag theo partition và tuổi record lâu nhất. |
-| Retry topic | Backlog, retry attempt và thời gian chờ. |
-| DLT | Record count, event type, exception category và tuổi record. |
-| Security | Authentication failure, authorization denied và ACL changes. |
+| Producer | Send rate, send errors, acknowledgement latency, and serialization failures. |
+| Topic | Incoming rate, bytes, partition distribution, and retention. |
+| Consumer group | Member count, partition assignment, rebalances, and commit progress. |
+| Lag | Per-partition lag and oldest record age. |
+| Retry topic | Backlog, retry attempts, and wait duration. |
+| DLT | Record count, event type, exception category, and record age. |
+| Security | Authentication failures, authorization denials, and ACL changes. |
 
-Consumer lag khác 0 không nhất thiết là sự cố. Cần xem xu hướng tăng, tốc độ xử lý và SLA nghiệp vụ. DLT tăng đột ngột có thể chỉ ra schema incompatibility, lỗi dữ liệu hoặc dependency outage.
+Non-zero consumer lag is not automatically an incident. Look at growth trends, processing speed, and business SLAs. A sudden spike in DLT records may indicate schema incompatibility, bad data, or a dependency outage.
 
-Với RabbitMQ hoặc broker khác, chọn metric tương ứng như ready/unacked messages, consumer count, redelivery và dead-letter queue depth. Không áp dụng tên metric Kafka cho broker khác.
+For RabbitMQ or other brokers, pick the corresponding metrics such as ready/unacked messages, consumer count, redeliveries, and dead-letter queue depth. Do not apply Kafka metric names to other brokers.
 
-## 13. Dashboard theo luồng nghiệp vụ
+## 13. Business-flow-oriented dashboards
 
-Dashboard hữu ích nên trả lời được cả câu hỏi kỹ thuật lẫn nghiệp vụ. Ví dụ dashboard cho luồng xác nhận đơn hàng:
+A useful dashboard should answer both technical and business questions. Example dashboard for an order confirmation flow:
 
-| Nhóm | Nội dung |
+| Group | Contents |
 | --- | --- |
 | Volume | Orders confirmed, events published, events handled. |
-| Reliability | Listener success/failure rate, incomplete publication, retry và DLT. |
-| Latency | Thời gian từ publish đến listener hoàn tất; p50/p95/p99. |
-| Backlog | Consumer lag, oldest event age và retry backlog. |
-| Business outcome | Reservation thành công, không đủ hàng, order còn pending quá SLA. |
-| Dependencies | Database latency, broker availability và API downstream. |
+| Reliability | Listener success/failure rate, incomplete publications, retries, and DLTs. |
+| Latency | Time from publish to listener completion; p50/p95/p99. |
+| Backlog | Consumer lag, oldest event age, and retry backlog. |
+| Business outcome | Successful reservations, insufficient stock, orders pending beyond SLA. |
+| Dependencies | Database latency, broker availability, and downstream APIs. |
 
-Đừng chỉ hiển thị tổng số event. Một event type có thể chiếm volume thấp nhưng ảnh hưởng nghiệp vụ rất lớn. Dashboard nên hỗ trợ filter theo service, event type, listener, environment và release version với tập giá trị được kiểm soát.
+Do not show only total event counts. A single event type may have low volume yet carry huge business impact. Dashboards should support filtering by service, event type, listener, environment, and release version with controlled label values.
 
-## 14. Alert theo SLO và hành vi
+## 14. SLO- and behavior-based alerting
 
-Alert cần kích hoạt khi có nguy cơ vi phạm SLO hoặc invariant nghiệp vụ, không chỉ khi một exception xuất hiện.
+Alerts should fire when SLOs or business invariants are at risk, not merely when a single exception appears.
 
-Ví dụ điều kiện cảnh báo:
+Example alert conditions:
 
-- Tỷ lệ listener failure vượt ngưỡng trong một cửa sổ thời gian.
-- Tuổi publication incomplete lâu nhất vượt SLA.
-- Consumer lag tăng liên tục hoặc oldest record age vượt giới hạn.
-- DLT có record mới thuộc event trọng yếu.
-- Retry backlog tăng nhanh hơn khả năng drain.
-- Tỷ lệ event đã publish nhưng chưa có business outcome tăng bất thường.
-- Trace/metric cho thấy thời gian xử lý vượt SLO.
+- Listener failure rate exceeds threshold over a time window.
+- Age of the oldest incomplete publication exceeds SLA.
+- Consumer lag grows continuously or oldest record age crosses a limit.
+- New records for a critical event land in the DLT.
+- Retry backlog grows faster than drain capacity.
+- Ratio of published events lacking a business outcome spikes abnormally.
+- Traces/metrics show processing duration exceeding SLO.
 
-Ngưỡng phải dựa trên baseline và yêu cầu nghiệp vụ. Dùng cửa sổ thời gian, số mẫu tối thiểu và hysteresis để tránh alert chập chờn. Một alert tốt nêu service, event type/listener, phạm vi, mức ảnh hưởng, dashboard và runbook liên quan.
+Thresholds must be grounded in baselines and business requirements. Use evaluation windows, minimum sample sizes, and hysteresis to prevent flapping alerts. A good alert states the service, event type/listener, scope, impact, dashboard link, and relevant runbook.
 
-Không gửi alert cho mọi lần retry bình thường. Retry là một cơ chế phục hồi; chỉ cảnh báo khi retry rate, age hoặc backlog cho thấy hệ thống không còn phục hồi trong giới hạn cho phép.
+Do not alert on every normal retry. Retries are a recovery mechanism; alert only when retry rates, age, or backlogs indicate the system is no longer recovering within acceptable bounds.
 
-## 15. Phân biệt health check và observability
+## 15. Distinguishing health checks from observability
 
-Health check cho biết một thành phần có đủ điều kiện phục vụ tại thời điểm kiểm tra hay không. Observability giúp giải thích tại sao thành phần suy giảm và điều gì đã xảy ra trước đó.
+Health checks tell whether a component is fit to serve at the moment of inspection. Observability explains why a component degraded and what happened beforehand.
 
-Ví dụ:
+For example:
 
-- /actuator/health/readiness có thể báo UP vì process và dependency cần thiết đang sẵn sàng.
-- Metric cho thấy listener failure rate đang tăng.
-- Trace cho thấy dependency Inventory mất 4 giây mỗi lần gọi.
-- Log theo eventId cho thấy event cụ thể đã retry hai lần.
+- `/actuator/health/readiness` may report UP because the process and required dependencies are reachable.
+- Metrics show listener failure rates climbing.
+- Traces show the Inventory dependency taking 4 seconds per call.
+- Logs filtered by `eventId` show a specific event retried twice.
 
-Một health endpoint UP không chứng minh mọi event đã được xử lý. Ngược lại, một publication incomplete đơn lẻ không nhất thiết làm toàn bộ instance readiness DOWN. Cần kết hợp health, logs, metrics và traces để đánh giá đúng.
+An UP health endpoint does not prove every event was processed. Conversely, a single incomplete publication does not necessarily require marking an entire instance readiness DOWN. Combine health, logs, metrics, and traces for an accurate assessment.
 
-## 16. Bảo mật dữ liệu quan sát
+## 16. Securing observability data
 
-Observability không được làm lộ dữ liệu nghiệp vụ hoặc bí mật:
+Observability must never leak business secrets or sensitive data:
 
-- Không log access token, password, session cookie hoặc private key.
-- Không ghi toàn bộ payload nếu có PII hoặc dữ liệu thanh toán.
-- Mask hoặc loại bỏ field nhạy cảm trước khi log.
-- Giới hạn quyền xem trace, log và health details.
-- Đặt retention phù hợp cho log và trace.
-- Không dùng event payload làm metric label.
-- Kiểm soát ai được truy vấn event theo eventId/tenant.
-- Audit các thao tác truy cập hoặc replay dữ liệu nhạy cảm.
+- Never log access tokens, passwords, session cookies, or private keys.
+- Never log full payloads if they contain PII or payment data.
+- Mask or strip sensitive fields before logging.
+- Restrict access to traces, logs, and health details.
+- Set appropriate retention for logs and traces.
+- Never use event payloads as metric labels.
+- Control who can query events by `eventId`/tenant.
+- Audit access or replay actions involving sensitive data.
 
-Event metadata nên chứa định danh kỹ thuật cần thiết, không chứa credential. Khi cần điều tra dữ liệu nhạy cảm, dùng ID để truy vấn nguồn dữ liệu có kiểm soát thay vì sao chép payload vào log.
+Event metadata should hold essential technical identifiers, not credentials. When investigating sensitive data, use IDs to query an access-controlled data source rather than copying payloads into logs.
 
-## 17. Kiểm thử observability
+## 17. Testing observability
 
-Observability cần được kiểm thử như một phần của behavior vận hành. Một số tình huống:
+Observability should be tested as part of operational behavior. Key scenarios:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Publisher phát event thành công | Có log/metric publish với event type và correlation ID. |
-| Publisher transaction rollback | Không phát tín hiệu business completion sai. |
-| Listener xử lý thành công | Có metric duration và outcome success. |
-| Listener ném exception | Có log failure, metric failure và exception vẫn được propagate theo policy. |
-| Listener chạy async | Trace/context được nối đúng hoặc có link phù hợp. |
-| Publication incomplete | Metric count/age phản ánh trạng thái. |
-| Consumer lag tăng | Dashboard/alert hiển thị theo group và partition. |
-| Retry hoặc DLT | Có attempt/destination/outcome và metadata event. |
-| Metric labels | Không có eventId/orderId/tenantId cardinality cao. |
-| Payload nhạy cảm | Log/trace không chứa secret hoặc field bị cấm. |
+| Publisher emits event successfully | Publish log/metric exists with event type and correlation ID. |
+| Publisher transaction rolls back | No false business-completion signal emitted. |
+| Listener succeeds | Duration metric and success outcome recorded. |
+| Listener throws exception | Failure log, failure metric, and exception propagates per policy. |
+| Listener runs asynchronously | Trace/context propagates properly or creates appropriate span links. |
+| Incomplete publication | Count/age metrics reflect state. |
+| Consumer lag increases | Dashboard/alert surfaces per group and partition. |
+| Retry or DLT | Attempt/destination/outcome and event metadata recorded. |
+| Metric labels | No high-cardinality `eventId`/`orderId`/`tenantId` labels. |
+| Sensitive payloads | Logs/traces contain no secrets or prohibited fields. |
 
-Có thể dùng SimpleMeterRegistry để kiểm tra metric được đăng ký trong unit test. Integration test nên xác minh log/trace context qua listener async hoặc broker thực tế khi đó là yêu cầu quan trọng. Không nên assert chính xác toàn bộ chuỗi log nếu định dạng có thể thay đổi; ưu tiên field có ý nghĩa.
+You can use `SimpleMeterRegistry` to assert metrics registered in unit tests. Integration tests should verify log/trace context across async listeners or real brokers when critical. Avoid asserting exact full log strings if formatting may evolve; assert meaningful fields instead.
 
-## 18. Runbook khi không có quan sát
+## 18. Runbook when observability is missing
 
-Nếu phát hiện event pipeline không có đủ tín hiệu trong lúc incident:
+If you discover during an incident that an event pipeline lacks sufficient signals:
 
-1. Xác định event type, producer, listener/consumer và khoảng thời gian bị ảnh hưởng.
-2. Thu thập business key, event ID nếu có, correlation ID, topic/partition/offset và release version.
-3. Kiểm tra transaction publisher đã commit hay rollback.
-4. Tra cứu Event Publication Registry bằng API được hỗ trợ nếu có.
-5. Với broker, kiểm tra consumer group, lag, retry topic và DLT.
-6. Đối chiếu database, inbox/outbox và side effect nghiệp vụ.
-7. Không replay hoặc resubmit khi chưa biết side effect đã commit hay chưa.
-8. Tạo log/metric tạm thời có phạm vi và thời hạn nếu cần để khoanh vùng.
-9. Sau khi phục hồi, bổ sung instrumentation bền vững và test cho tín hiệu còn thiếu.
+1. Identify affected event types, producers, listeners/consumers, and time window.
+2. Gather business keys, event IDs if available, correlation IDs, topic/partition/offset, and release version.
+3. Check whether the publisher transaction committed or rolled back.
+4. Query the Event Publication Registry via supported APIs if available.
+5. For brokers, inspect consumer groups, lag, retry topics, and DLTs.
+6. Reconcile database state, inbox/outbox tables, and business side effects.
+7. Do not replay or resubmit before knowing whether side effects committed.
+8. Add temporary, scoped, time-bound logs/metrics if needed to isolate the issue.
+9. After recovery, add durable instrumentation and tests for the missing signals.
 
-Nếu không có eventId hoặc correlation ID từ trước, dùng business key và timestamp để khoanh vùng nhưng ghi rõ độ tin cậy thấp. Tránh tạo một truy vấn log quá rộng hoặc export payload nhạy cảm để bù cho thiếu metadata.
+If `eventId` or `correlationId` was absent beforehand, use business keys and timestamps to narrow the scope while noting lower confidence. Avoid running overly broad log queries or dumping sensitive payloads to compensate for missing metadata.
 
-## 19. Checklist tránh anti-pattern không có quan sát
+## 19. Checklist for avoiding the lack-of-observability anti-pattern
 
-- Mỗi event có identity ổn định và metadata truy vết phù hợp.
-- Publisher phân biệt publish với transaction commit và listener completion.
-- Listener ghi outcome và không nuốt exception ngoài chủ đích.
-- Logs có cấu trúc, eventId, eventType, listener và correlation ID.
-- Metrics bao phủ volume, failure, duration, backlog, retry và DLT.
-- Metric tags có cardinality thấp; không dùng business ID làm label.
-- Trace context được truyền qua async thread và broker theo instrumentation.
-- Event Publication Registry được quan sát qua incomplete count và age.
-- Kafka/RabbitMQ có dashboard cho consumer progress và queue backlog.
-- Alert gắn với SLO và business impact.
-- Health check không bị xem là bằng chứng toàn bộ event flow đã hoàn tất.
-- Logs, traces và health details được bảo vệ khỏi dữ liệu nhạy cảm.
-- Có test cho success, failure, rollback, async context và metric labels.
-- Runbook có bước điều tra, recovery và xác minh side effect.
+- Every event has a stable identity and appropriate traceability metadata.
+- Publishers distinguish publishing from transaction commit and listener completion.
+- Listeners log outcomes and never swallow exceptions unintentionally.
+- Logs are structured and include `eventId`, `eventType`, `listener`, and correlation ID.
+- Metrics cover volume, failures, duration, backlog, retries, and DLTs.
+- Metric tags have low cardinality; business IDs are never used as labels.
+- Trace context propagates across async threads and brokers per instrumentation.
+- The Event Publication Registry is monitored via incomplete count and age.
+- Kafka/RabbitMQ dashboards track consumer progress and queue backlogs.
+- Alerts tie to SLOs and business impact.
+- Health checks are not treated as proof that the entire event flow completed.
+- Logs, traces, and health details are protected from sensitive data exposure.
+- Tests cover success, failure, rollback, async context, and metric labels.
+- Runbooks include steps for investigation, recovery, and side-effect verification.
 
-Không có observability khiến event-driven system trở thành một chuỗi xử lý mù: publisher không biết listener có hoàn tất, consumer không biết backlog đang tăng và người vận hành không thể xác định event đang dừng ở đâu. Khi kết hợp structured logs, metrics có cardinality thấp, distributed traces, publication state và broker signals, đội phát triển có thể lần theo từng event, phát hiện suy giảm theo SLO và phục hồi dựa trên bằng chứng thay vì phỏng đoán.
+Lack of observability turns an event-driven system into a blind processing chain: publishers do not know whether listeners finished, consumers do not see backlogs building up, and operators cannot tell where an event stopped. By combining structured logs, low-cardinality metrics, distributed traces, publication states, and broker signals, development teams can trace individual events, spot SLO degradation early, and recover using evidence instead of guesswork.

@@ -1,22 +1,22 @@
-# Verification mặc định và verification bổ sung
+# Default Verification and Additional Verifications
 
-Spring Modulith cung cấp các quy tắc xác minh cấu trúc application module ngay trong `ApplicationModules.verify()`. Khi ứng dụng cần thêm quy tắc riêng của tổ chức hoặc muốn điều chỉnh các kiểm tra được tự động kích hoạt theo classpath, có thể truyền `VerificationOptions` vào `verify(options)` hoặc `detectViolations(options)`.
+Spring Modulith provides application module structure verification rules right inside `ApplicationModules.verify()`. When an application needs organization-specific rules or wants to adjust checks automatically enabled based on the classpath, you can pass `VerificationOptions` to `verify(options)` or `detectViolations(options)`.
 
-Điều cần phân biệt là **verification cốt lõi của Spring Modulith** và **additional verifications**. Các quy tắc cốt lõi kiểm tra ranh giới module. Các kiểm tra bổ sung có thể đến từ tích hợp jMolecules trên classpath hoặc từ `ArchRule` do dự án tự định nghĩa.
+The key distinction is between **Spring Modulith's core verification** and **additional verifications**. Core rules check module boundaries. Additional checks can come from jMolecules integration on the classpath or from project-defined `ArchRule`s.
 
-## 1. Verification cốt lõi luôn kiểm tra điều gì?
+## 1. What Does Core Verification Always Check?
 
-Khi gọi `ApplicationModules.of(ShopApplication.class).verify()`, Spring Modulith kiểm tra các quy tắc cấu trúc module chính:
+When you call `ApplicationModules.of(ShopApplication.class).verify()`, Spring Modulith checks the main module structure rules:
 
-| Quy tắc cốt lõi | Ý nghĩa |
+| Core Rule | Meaning |
 |---|---|
-| Không có chu trình phụ thuộc giữa các module | Đồ thị phụ thuộc module phải là đồ thị có hướng không chu trình |
-| Chỉ truy cập API được công khai của module khác | Module không được tham chiếu type thuộc package nội bộ của module `CLOSED` |
-| Tuân thủ `allowedDependencies` nếu được khai báo | Module chỉ được phụ thuộc những module hoặc named interface đã cho phép |
+| No dependency cycles between modules | The module dependency graph must be a directed acyclic graph |
+| Only access exposed API of other modules | Modules must not reference types in internal packages of a `CLOSED` module |
+| Comply with `allowedDependencies` if declared | A module may only depend on the modules or named interfaces that have been allowed |
 
-Các quy tắc này thuộc quá trình xác minh module của Spring Modulith. `VerificationOptions` chủ yếu điều chỉnh những kiểm tra bổ sung chạy cùng quá trình đó; nó không phải công tắc tắt các quy tắc cấu trúc cốt lõi.
+These rules belong to Spring Modulith's module verification process. `VerificationOptions` primarily adjusts the additional checks that run alongside that process; it is not a switch to disable core structural rules.
 
-Ví dụ kiểm tra cơ bản:
+Basic verification example:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -24,15 +24,15 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Nếu không có vi phạm, lời gọi hoàn tất bình thường. Nếu có vi phạm, `verify()` ném `Violations`.
+If there are no violations, the call completes normally. If there are violations, `verify()` throws `Violations`.
 
-## 2. Additional verifications đến từ đâu?
+## 2. Where Do Additional Verifications Come From?
 
-Spring Modulith có tích hợp tùy chọn với thư viện jMolecules ArchUnit. Nếu các thư viện jMolecules phù hợp xuất hiện trên classpath, những quy tắc xác minh Domain-Driven Design và kiến trúc do tích hợp đó cung cấp sẽ được tự động chạy cùng verification.
+Spring Modulith has an optional integration with the jMolecules ArchUnit libraries. If the appropriate jMolecules libraries appear on the classpath, the Domain-Driven Design and architectural verification rules provided by that integration are automatically executed alongside verification.
 
-Điều này có nghĩa cùng một lệnh `verify()` có thể chạy số lượng quy tắc bổ sung khác nhau giữa hai dự án, tùy dependency của chúng. Một ứng dụng không dùng jMolecules vẫn nhận các quy tắc module cốt lõi của Spring Modulith.
+This means the same `verify()` call can run a different number of additional rules between two projects, depending on their dependencies. An application that does not use jMolecules still gets Spring Modulith's core module rules.
 
-`VerificationOptions` có từ Spring Modulith 1.4. `VerificationOptions.defaults()` tạo options mặc định và đưa các kiểm tra jMolecules vào nếu chúng có trên classpath:
+`VerificationOptions` has been available since Spring Modulith 1.4. `VerificationOptions.defaults()` creates the default options and includes the jMolecules checks if they are on the classpath:
 
 ```java
 import org.springframework.modulith.core.VerificationOptions;
@@ -40,11 +40,11 @@ import org.springframework.modulith.core.VerificationOptions;
 VerificationOptions options = VerificationOptions.defaults();
 ```
 
-Thông thường có thể gọi `verify()` không tham số để dùng hành vi mặc định. Tạo options tường minh hữu ích khi muốn thêm rule riêng hoặc kiểm soát các kiểm tra bổ sung.
+Normally you can call `verify()` with no arguments to use the default behavior. Creating options explicitly is useful when you want to add custom rules or control additional checks.
 
-## 3. Đăng ký một ArchRule riêng
+## 3. Registering a Custom ArchRule
 
-Giả sử kiến trúc của nhóm yêu cầu module `orders` không được phụ thuộc trực tiếp vào package `infrastructure`. Có thể biểu diễn quy tắc đó bằng ArchUnit:
+Suppose the team's architecture requires that the `orders` module must not depend directly on the `infrastructure` package. You can express that rule using ArchUnit:
 
 ```java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -57,7 +57,7 @@ ArchRule ordersMustNotDependOnInfrastructure = noClasses()
         .resideInAnyPackage("..infrastructure..");
 ```
 
-Sau đó nối rule vào các kiểm tra mặc định bằng `andAdditionalVerifications()`:
+Then append the rule to the default checks using `andAdditionalVerifications()`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -69,9 +69,9 @@ VerificationOptions options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ```
 
-`andAdditionalVerifications()` đăng ký rule mới **trên nền các additional verifications mặc định**. Nếu jMolecules có trên classpath, những kiểm tra của tích hợp đó vẫn được giữ lại cùng rule của dự án.
+`andAdditionalVerifications()` registers the new rule **on top of the default additional verifications**. If jMolecules is on the classpath, the checks from that integration are still kept alongside the project's rule.
 
-Có thể truyền nhiều rule cùng lúc:
+You can pass multiple rules at once:
 
 ```java
 VerificationOptions options = VerificationOptions.defaults()
@@ -80,32 +80,32 @@ VerificationOptions options = VerificationOptions.defaults()
                 anotherArchitectureRule);
 ```
 
-Các `ArchRule` được thực thi cùng với verification cốt lõi của Spring Modulith. Nếu một rule thất bại, vi phạm được đưa vào kết quả tổng hợp và `verify(options)` sẽ ném `Violations`.
+The `ArchRule`s are executed alongside Spring Modulith's core verification. If a rule fails, the violation is included in the combined result and `verify(options)` throws `Violations`.
 
-## 4. Phân biệt andAdditionalVerifications và withAdditionalVerifications
+## 4. Distinguishing andAdditionalVerifications and withAdditionalVerifications
 
-Hai phương thức có tên gần giống nhau nhưng hành vi khác nhau. Đây là điểm dễ gây nhầm lẫn nhất khi tùy chỉnh options:
+The two methods have similar names but different behavior. This is the most common source of confusion when customizing options:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 |---|---|
-| `andAdditionalVerifications(...)` | Thêm rule mới bên cạnh các additional verifications mặc định |
-| `withAdditionalVerifications(...)` | Đặt danh sách additional verifications cần chạy và vô hiệu hóa những rule bổ sung được đăng ký mặc định |
-| `withoutAdditionalVerifications()` | Tắt các additional verifications được đăng ký mặc định |
+| `andAdditionalVerifications(...)` | Adds new rules alongside the default additional verifications |
+| `withAdditionalVerifications(...)` | Sets the list of additional verifications to run and disables those registered by default |
+| `withoutAdditionalVerifications()` | Disables the additional verifications registered by default |
 
-Nếu mục tiêu là **bổ sung** quy tắc của nhóm mà vẫn giữ kiểm tra jMolecules tự động, dùng `andAdditionalVerifications()`.
+If your goal is to **append** the team's rules while keeping the automatic jMolecules checks, use `andAdditionalVerifications()`.
 
-Nếu chủ đích là thay thế các rule bổ sung mặc định bằng một tập rule do dự án quản lý, dùng `withAdditionalVerifications()`:
+If your intention is to replace the default additional rules with a project-managed rule set, use `withAdditionalVerifications()`:
 
 ```java
 VerificationOptions options = VerificationOptions.defaults()
         .withAdditionalVerifications(ordersMustNotDependOnInfrastructure);
 ```
 
-Lời gọi trên không có nghĩa “giữ mọi rule mặc định rồi thêm một rule”. Nó thay thế additional verifications được chạy mặc định bằng rule được truyền vào. Các quy tắc cốt lõi về chu trình, API/internal và `allowedDependencies` của Spring Modulith vẫn được thực thi.
+The call above does not mean "keep all default rules and add one rule." It replaces the additional verifications run by default with the passed-in rule. Spring Modulith's core rules regarding cycles, API/internal packages, and `allowedDependencies` are still executed.
 
-## 5. Khi nào dùng withoutAdditionalVerifications?
+## 5. When to Use withoutAdditionalVerifications?
 
-`withoutAdditionalVerifications()` tắt các additional verifications được đăng ký mặc định, ví dụ các rule jMolecules được tự động nhận diện từ classpath:
+`withoutAdditionalVerifications()` disables the additional verifications registered by default, such as the jMolecules rules automatically discovered from the classpath:
 
 ```java
 VerificationOptions options = VerificationOptions.defaults()
@@ -114,26 +114,26 @@ VerificationOptions options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ```
 
-Sau cấu hình này, Spring Modulith vẫn kiểm tra cấu trúc module cốt lõi: chu trình phụ thuộc, truy cập package nội bộ và allowlist nếu có. Chỉ nhóm kiểm tra bổ sung mặc định bị tắt.
+After this configuration, Spring Modulith still verifies the core module structure: dependency cycles, internal package access, and allowlists if present. Only the default additional check group is disabled.
 
-Đây là lựa chọn có phạm vi ảnh hưởng rộng. Nếu dự án dựa vào jMolecules để kiểm tra các quy ước DDD, việc tắt additional verifications sẽ bỏ qua các kiểm tra đó. Chỉ dùng khi đã hiểu rule nào bị loại và có kế hoạch kiểm tra thay thế phù hợp.
+This is a broad-impact choice. If the project relies on jMolecules to verify DDD conventions, disabling additional verifications skips those checks. Only use it when you understand which rules are removed and have an appropriate alternative verification plan.
 
-## 6. Chọn options theo mục tiêu
+## 6. Choosing Options by Goal
 
-| Mục tiêu | Cấu hình gợi ý |
+| Goal | Recommended Configuration |
 |---|---|
-| Dùng toàn bộ hành vi mặc định | `ApplicationModules.of(...).verify()` |
-| Tạo options mặc định để cấu hình tiếp | `VerificationOptions.defaults()` |
-| Thêm rule riêng và giữ rule mặc định | `defaults().andAdditionalVerifications(rule)` |
-| Chỉ chạy tập rule bổ sung do dự án chỉ định | `defaults().withAdditionalVerifications(rule)` |
-| Tắt các additional verifications mặc định | `defaults().withoutAdditionalVerifications()` |
-| Lấy danh sách vi phạm với options cụ thể | `modules.detectViolations(options)` |
+| Use all default behavior | `ApplicationModules.of(...).verify()` |
+| Create default options for further configuration | `VerificationOptions.defaults()` |
+| Add custom rules and keep default rules | `defaults().andAdditionalVerifications(rule)` |
+| Run only a project-specified set of additional rules | `defaults().withAdditionalVerifications(rule)` |
+| Disable default additional verifications | `defaults().withoutAdditionalVerifications()` |
+| Retrieve the list of violations with specific options | `modules.detectViolations(options)` |
 
-Một quy tắc thực tế là bắt đầu với options mặc định, sau đó chỉ thay đổi khi có yêu cầu kiến trúc cụ thể. Không nên tắt toàn bộ additional verifications chỉ vì một rule bên thứ ba tạo ra lỗi; hãy xác định chính xác rule gây lỗi và quyết định có cần điều chỉnh model hoặc thay thế riêng rule đó không.
+A practical rule of thumb is to start with the default options, then change them only when there is a specific architectural requirement. Do not disable all additional verifications just because one third-party rule produces an error; identify the exact failing rule and decide whether you need to adjust the model or replace that rule specifically.
 
-## 7. Chẩn đoán bằng detectViolations(options)
+## 7. Diagnosing with detectViolations(options)
 
-`verify(options)` ném exception khi có vi phạm. Nếu muốn xem kết quả trước khi quyết định ném, dùng `detectViolations(options)`:
+`verify(options)` throws an exception when violations exist. If you want to inspect the result before deciding to throw, use `detectViolations(options)`:
 
 ```java
 var violations = ApplicationModules.of(ShopApplication.class)
@@ -145,13 +145,13 @@ if (violations.hasViolations()) {
 }
 ```
 
-`detectViolations(options)` chạy các verification theo options được truyền và trả về `Violations`. Có thể đọc thông điệp, lọc những vi phạm đã được xử lý theo chính sách rõ ràng hoặc gọi `throwIfPresent()` để làm test thất bại.
+`detectViolations(options)` runs the verifications according to the passed options and returns `Violations`. You can read the messages, filter violations already handled under an explicit policy, or call `throwIfPresent()` to fail the test.
 
-Khác với `verify(options)`, vốn chỉ chạy nếu verification chưa được thực hiện trên instance `ApplicationModules` đó, `detectViolations(options)` luôn thực thi lại các bước kiểm tra. Khi thử nhiều bộ options trên cùng một instance, dùng `detectViolations(options)` để tránh dựa vào kết quả verification đã chạy trước đó.
+Unlike `verify(options)`, which only runs if verification has not yet been performed on that `ApplicationModules` instance, `detectViolations(options)` always re-executes the checks. When testing multiple option sets on the same instance, use `detectViolations(options)` to avoid relying on previously cached verification results.
 
-## 8. Đưa custom verification vào architecture test
+## 8. Putting Custom Verification into an Architecture Test
 
-Có thể gom việc tạo rule và chạy verification vào một test chuyên trách:
+You can group rule creation and verification execution into a dedicated test:
 
 ```java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -178,34 +178,34 @@ class ModuleArchitectureTests {
 }
 ```
 
-Ví dụ dùng API ArchUnit nên project cần ArchUnit trên test compile classpath. Spring Modulith sử dụng ArchUnit cho phân tích code và các `ArchRule`; kiểm tra dependency management của phiên bản dự án nếu import không được phân giải.
+The example uses the ArchUnit API, so the project needs ArchUnit on the test compile classpath. Spring Modulith uses ArchUnit for code analysis and `ArchRule`s; check your project version's dependency management if the imports cannot be resolved.
 
-Khi custom rule thất bại, đọc thông điệp của `Violations` để xác định class nguồn, class đích và mô tả rule. Sau đó quyết định thay đổi code hoặc sửa rule nếu phạm vi kiến trúc đã thay đổi có chủ đích. Tránh viết rule quá rộng khiến test cấm cả các phụ thuộc hợp lệ hoặc lặp lại nguyên xi quy tắc cốt lõi mà Spring Modulith đã kiểm tra.
+When a custom rule fails, read the `Violations` message to identify the source class, target class, and rule description. Then decide whether to change the code or update the rule if the architectural scope has intentionally changed. Avoid writing overly broad rules that forbid valid dependencies or verbatim duplicate core rules that Spring Modulith already checks.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-- **Nghĩ `VerificationOptions` bật/tắt toàn bộ module verification:** options điều chỉnh additional verifications; các quy tắc cấu trúc module cốt lõi vẫn chạy.
-- **Dùng `withAdditionalVerifications()` để append:** phương thức này thay thế các additional verifications mặc định. Dùng `andAdditionalVerifications()` để nối thêm.
-- **Nghĩ `defaults()` luôn chạy jMolecules:** chỉ khi các thư viện jMolecules phù hợp có trên classpath thì rule tích hợp mới được đưa vào.
-- **Nghĩ `withoutAdditionalVerifications()` tắt chu trình hoặc kiểm tra API/internal:** phương thức chỉ tắt nhóm kiểm tra bổ sung mặc định.
-- **Nghĩ custom `ArchRule` thay thế `allowedDependencies`:** rule riêng và quy tắc phụ thuộc module giải quyết các yêu cầu khác nhau; cả hai có thể chạy cùng nhau.
-- **Dùng `verify(options)` nhiều lần để thử options khác nhau trên cùng instance:** `verify()` không chạy lại nếu đã xác minh; dùng instance mới hoặc `detectViolations(options)` khi cần thực thi lại.
-- **Cho rằng custom rule tự động hiểu module boundary:** ArchUnit rule cần mô tả package/type mà nhóm muốn kiểm soát; hãy viết predicate rõ và kiểm tra thông điệp vi phạm.
+- **Thinking `VerificationOptions` toggles all module verification:** options adjust additional verifications; core module structure rules still run.
+- **Using `withAdditionalVerifications()` to append:** this method replaces the default additional verifications. Use `andAdditionalVerifications()` to append.
+- **Thinking `defaults()` always runs jMolecules:** built-in rules are only included when the appropriate jMolecules libraries are on the classpath.
+- **Thinking `withoutAdditionalVerifications()` disables cycle or API/internal checks:** the method only disables the default registered additional checks group.
+- **Thinking a custom `ArchRule` replaces `allowedDependencies`:** custom rules and module dependency rules address different requirements; both can run together.
+- **Calling `verify(options)` multiple times to test different options on the same instance:** `verify()` does not re-run if already verified; use a new instance or `detectViolations(options)` when re-execution is needed.
+- **Assuming a custom rule automatically understands module boundaries:** an ArchUnit rule must describe the packages/types the team wants to control; write clear predicates and inspect violation messages.
 
-## 10. Checklist cấu hình VerificationOptions
+## 10. VerificationOptions Configuration Checklist
 
-- [ ] Đã xác định yêu cầu thuộc quy tắc module cốt lõi hay additional verification.
-- [ ] Đã kiểm tra jMolecules có trên classpath và những rule nào được tự động chạy.
-- [ ] Đã chọn đúng `andAdditionalVerifications()` hoặc `withAdditionalVerifications()` theo mục tiêu.
-- [ ] Chỉ dùng `withoutAdditionalVerifications()` khi chấp nhận bỏ các rule bổ sung mặc định.
-- [ ] Custom `ArchRule` mô tả rõ package/type nguồn và đích.
-- [ ] Đã chạy `verify(options)` trong architecture test.
-- [ ] Đã dùng `detectViolations(options)` khi cần chạy lại hoặc chẩn đoán nhiều bộ options.
-- [ ] Đã đọc và xử lý thông điệp `Violations`, không bỏ qua lỗi để làm test xanh.
+- [ ] Identified whether the requirement belongs to core module rules or additional verifications.
+- [ ] Checked whether jMolecules is on the classpath and which rules run automatically.
+- [ ] Selected `andAdditionalVerifications()` or `withAdditionalVerifications()` appropriately according to the goal.
+- [ ] Only used `withoutAdditionalVerifications()` when dropping default additional rules is acceptable.
+- [ ] Custom `ArchRule` clearly describes source and target packages/types.
+- [ ] Ran `verify(options)` in an architecture test.
+- [ ] Used `detectViolations(options)` when re-running or diagnosing multiple option sets.
+- [ ] Read and addressed `Violations` messages instead of ignoring errors just to make tests green.
 
-`VerificationOptions` cho phép điều chỉnh mức kiểm tra kiến trúc theo nhu cầu dự án. Hiểu rõ ranh giới giữa quy tắc module cốt lõi, rule tự động từ classpath và custom ArchUnit rule giúp nhóm mở rộng verification mà không vô tình bỏ qua những kiểm tra đang bảo vệ module.
+`VerificationOptions` allows tuning the level of architectural checking to project needs. Clearly understanding the boundary between core module rules, automatic classpath rules, and custom ArchUnit rules helps the team extend verification without accidentally dropping checks that protect modules.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [VerificationOptions API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html)

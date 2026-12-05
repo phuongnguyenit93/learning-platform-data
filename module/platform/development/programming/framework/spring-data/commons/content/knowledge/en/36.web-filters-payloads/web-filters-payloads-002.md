@@ -1,86 +1,86 @@
-# QuerydslBindings và điều kiện bind mặc định
+# QuerydslBindings and Default Binding Conditions
 
-## 1. Vai trò trong chương Bộ lọc và payload web
+## 1. Role in the Web Filters and Payloads Chapter
 
-Một endpoint tìm sản phẩm có thể nhận request:
+A product search endpoint might receive a request such as:
 
 ```http
 GET /products?name=Keyboard&status=ACTIVE&status=ARCHIVED&page=0&size=20
 ```
 
-Các giá trị trong query string cần được chuyển thành điều kiện truy vấn có kiểu. Với tích hợp Querydsl của **SPRING_DATA_COMMONS**, ứng dụng có thể để Spring MVC dựng `Predicate` từ request, rồi chuyển predicate đó xuống repository hỗ trợ Querydsl.
+Values in the query string need to be converted into typed query conditions. With Querydsl integration in **SPRING_DATA_COMMONS**, an application can let Spring MVC construct a `Predicate` from the request and pass that predicate down to a Querydsl-capable repository.
 
-`QuerydslBindings` mô tả **thuộc tính nào được bind và giá trị của chúng trở thành điều kiện gì**. Nó không tự chạy truy vấn hoặc tự định nghĩa toàn bộ ngôn ngữ tìm kiếm của API.
+`QuerydslBindings` describes **which properties are bound and what conditions their values become**. It does not execute queries on its own or define the entire search language of an API.
 
-Bài này tập trung vào bind query parameter. Payload JSON trong request body là một đường binding khác, không tự được chuyển thành predicate chỉ vì có cấu hình `QuerydslBindings`.
+This lesson focuses on binding query parameters. JSON payloads in the request body use a different binding path and are not automatically converted into a predicate simply because `QuerydslBindings` is configured.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ba quy tắc bind mặc định: `eq`, `contains` trên collection và `in`.
-- Hiểu cách ghép điều kiện giữa các thuộc tính.
-- Tùy biến binding theo kiểu hoặc theo một path cụ thể.
-- Chọn `first(...)` hoặc `all(...)` theo số lượng giá trị mà API chấp nhận.
-- Giới hạn trường được phép lọc và giữ điều kiện nghiệp vụ bắt buộc ở phía server.
+- Distinguish the three default binding rules: `eq`, collection `contains`, and `in`.
+- Understand how conditions are combined across properties.
+- Customize bindings by type or by specific path.
+- Choose `first(...)` or `all(...)` based on the number of values the API accepts.
+- Restrict filterable fields and enforce mandatory business conditions on the server side.
 
-## 2. Những thành phần cùng tham gia
+## 2. Participating Components
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `@QuerydslPredicate` | Đánh dấu tham số controller cần dựng predicate từ request |
-| `QuerydslBindings` | Lưu quy tắc path, kiểu dữ liệu, alias và khả năng được bind |
-| `QuerydslBinderCustomizer<QProduct>` | Nơi ứng dụng cấu hình các quy tắc binding cho domain |
-| `QuerydslPredicateExecutor<Product>` | Hợp đồng repository để thực thi các thao tác nhận Querydsl predicate |
-| `QProduct` | Kiểu Querydsl được sinh cho domain `Product` |
-| `ConversionService` | Tham gia chuyển chuỗi HTTP sang kiểu dữ liệu của thuộc tính |
+| `@QuerydslPredicate` | Marks a controller parameter for predicate construction from the request |
+| `QuerydslBindings` | Stores rules for paths, data types, aliases, and bindability |
+| `QuerydslBinderCustomizer<QProduct>` | Where the application configures binding rules for the domain |
+| `QuerydslPredicateExecutor<Product>` | Repository contract for executing operations that accept a Querydsl predicate |
+| `QProduct` | Generated Querydsl type for the `Product` domain |
+| `ConversionService` | Converts HTTP strings into the property's data type |
 
-Luồng chính:
+Main flow:
 
 ```text
 Query string
     |
     v
-MVC nhận @QuerydslPredicate(root = Product.class)
+MVC receives @QuerydslPredicate(root = Product.class)
     |
     v
-Chọn QuerydslBindings cho Product
+Select QuerydslBindings for Product
     |
     v
-Kiểm tra path -> chuyển kiểu giá trị -> áp dụng binding
+Check path -> convert value type -> apply binding
     |
     v
-Ghép các điều kiện thành Predicate
+Combine conditions into Predicate
     |
     v
-Controller/service bổ sung phạm vi nghiệp vụ
+Controller/service adds business scope
     |
     v
-Repository hỗ trợ Querydsl thực thi truy vấn
+Querydsl-supporting repository executes query
 ```
 
-`QuerydslBindings` thuộc package `org.springframework.data.querydsl.binding`. `Predicate` dùng trong bài là `com.querydsl.core.types.Predicate`, không phải `java.util.function.Predicate`.
+`QuerydslBindings` belongs to the package `org.springframework.data.querydsl.binding`. The `Predicate` used in this lesson is `com.querydsl.core.types.Predicate`, not `java.util.function.Predicate`.
 
-Các ví dụ sử dụng Java 17, API Commons 3.5 và module dữ liệu có hỗ trợ Querydsl tương ứng. Trước khi áp dụng, ứng dụng cần có dependency tương thích, domain mapping, repository và cấu hình sinh Q-type. Việc thêm annotation không tự sinh `QProduct`.
+The examples use Java 17, Commons 3.5 APIs, and a data module with corresponding Querydsl support. Before applying them, the application needs compatible dependencies, domain mappings, a repository, and Q-type generation configured. Adding annotations alone does not generate `QProduct`.
 
-Với MVC cấu hình thủ công, `@EnableSpringDataWebSupport` có thể kích hoạt tích hợp Querydsl khi các thành phần cần thiết hiện diện trên classpath. Trong Boot, cần xác định cấu hình web tự động hoặc cấu hình chủ động đang thực sự hoạt động. Phần tích hợp và binding được mô tả trong [tài liệu web support của Commons](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/core-extensions-web.html).
+With manually configured MVC, `@EnableSpringDataWebSupport` can enable Querydsl integration when the required components are present on the classpath. In Boot, verify whether auto-configuration or explicit configuration is actually active. The integration and bindings are described in the [Commons web support documentation](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/core-extensions-web.html).
 
-Khả năng thực thi predicate nằm ở module lưu trữ. Không suy rằng mọi repository của mọi store đều hỗ trợ `QuerydslPredicateExecutor` hoặc cùng một tập phép toán.
+Predicate execution capability belongs to the storage module. Do not assume that every repository in every store supports `QuerydslPredicateExecutor` or the same set of operations.
 
-## 3. Mô hình ví dụ
+## 3. Example Model
 
-Giả sử domain `Product` có các thuộc tính:
+Suppose the `Product` domain has the following properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh sản phẩm |
-| `name` | `String` | Tên hiển thị |
-| `sku` | `String` | Mã sản phẩm |
-| `price` | `BigDecimal` | Giá |
-| `status` | `ProductStatus` | Trạng thái |
-| `tags` | `Set<String>` | Nhãn của sản phẩm |
-| `tenantId` | `Long` | Phạm vi tenant |
-| `internalNote` | `String` | Ghi chú nội bộ |
+| `id` | `Long` | Product identifier |
+| `name` | `String` | Display name |
+| `sku` | `String` | Product code |
+| `price` | `BigDecimal` | Price |
+| `status` | `ProductStatus` | Status |
+| `tags` | `Set<String>` | Product tags |
+| `tenantId` | `Long` | Tenant scope |
+| `internalNote` | `String` | Internal note |
 
-Enum minh họa:
+Illustrative enum:
 
 ```java
 package example.catalog;
@@ -91,9 +91,9 @@ public enum ProductStatus {
 }
 ```
 
-Các đoạn mã tiếp theo giả định `Product` đã được ánh xạ cho kho dữ liệu được chọn, có các getter phù hợp và đã sinh Q-type `QProduct`. Đây là ngữ cảnh của ví dụ, không phải một yêu cầu rằng Commons tự cung cấp entity hoặc mapping cho mọi store.
+The following code snippets assume `Product` is already mapped for the chosen data store, has appropriate getters, and has generated Q-type `QProduct`. This is the context of the example, not a claim that Commons automatically provides entities or mappings for every store.
 
-Repository cơ bản, trước khi thêm customizer:
+Basic repository before adding a customizer:
 
 ```java
 package example.catalog;
@@ -107,7 +107,7 @@ public interface ProductRepository
 }
 ```
 
-Lớp DTO dùng để đọc kết quả:
+DTO class used for reading results:
 
 ```java
 package example.catalog;
@@ -130,119 +130,119 @@ public record ProductView(
 }
 ```
 
-DTO phản hồi là lựa chọn của ứng dụng. Binding bộ lọc đầu vào không tự quyết định những field nào sẽ xuất hiện trong JSON kết quả.
+The response DTO is an application choice. Input filter binding does not determine which fields appear in the resulting JSON.
 
-## 4. Ba quy tắc bind mặc định
+## 4. Three Default Binding Rules
 
-Các quy tắc dưới đây áp dụng khi path được phép bind và không có binding tùy biến được chọn cho nó.
+The rules below apply when a path is allowed to be bound and no custom binding is selected for it.
 
-| Thuộc tính đích | Giá trị đầu vào | Điều kiện mặc định |
+| Target property | Input value | Default condition |
 | --- | --- | --- |
-| Thuộc tính đơn, như `name` | Một giá trị | `eq` |
-| Thuộc tính đơn, như `status` | Nhiều giá trị | `in` |
-| Thuộc tính collection, như `tags` | Giá trị phần tử | `contains` trên collection |
+| Scalar property, such as `name` | Single value | `eq` |
+| Scalar property, such as `status` | Multiple values | `in` |
+| Collection property, such as `tags` | Element value | `contains` on collection |
 
-Các quy tắc chính được liệt kê trong [tài liệu Querydsl web support](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/core-extensions-web.html); chi tiết thực thi nằm ở [QuerydslDefaultBinding 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslDefaultBinding.java).
+The main rules are listed in the [Querydsl web support documentation](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/core-extensions-web.html); implementation details are in [QuerydslDefaultBinding 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslDefaultBinding.java).
 
-### 4.1. Một giá trị trên thuộc tính đơn: eq
+### 4.1. Single Value on a Scalar Property: eq
 
 ```http
 GET /products?name=Keyboard
 ```
 
-Ý tưởng điều kiện:
+Conceptual condition:
 
 ```java
 product.name.eq("Keyboard")
 ```
 
-Binding mặc định không tự chuyển thành tìm chuỗi con. Một tên chứa chữ `Keyboard` nhưng không bằng giá trị đã yêu cầu không được coi là khớp chỉ vì có đoạn chữ đó.
+Default binding does not automatically switch to substring matching. A name containing the word `Keyboard` that does not equal the requested value will not match merely because it contains that substring.
 
-Tính phân biệt hoa/thường thực tế còn phụ thuộc phép toán, collation và store. Điều chắc chắn ở mức binding là API chọn `eq`, không tự chọn `containsIgnoreCase`.
+Actual case sensitivity also depends on the operation, collation, and store. What is guaranteed at the binding level is that the API chooses `eq`, not `containsIgnoreCase` by default.
 
-Với giá:
+For price:
 
 ```http
 GET /products?price=100.00
 ```
 
-Giá trị được chuyển sang kiểu thuộc tính phù hợp, rồi dùng điều kiện bằng. Đây không phải điều kiện giá tối thiểu.
+The value is converted to the matching property type, then compared for equality. This is not a minimum price condition.
 
-### 4.2. Nhiều giá trị trên thuộc tính đơn: in
+### 4.2. Multiple Values on a Scalar Property: in
 
 ```http
 GET /products?status=ACTIVE&status=ARCHIVED
 ```
 
-Ý tưởng điều kiện:
+Conceptual condition:
 
 ```java
 product.status.in(ProductStatus.ACTIVE, ProductStatus.ARCHIVED)
 ```
 
-Sản phẩm chỉ cần có một trong hai trạng thái. Đối với cùng thuộc tính đơn, đây là lựa chọn nhiều giá trị hợp lệ, không phải yêu cầu một bản ghi đồng thời có cả hai giá trị.
+A product only needs one of the two statuses. For the same scalar property, this represents multiple valid choices, not a requirement that one record simultaneously hold both values.
 
-Tương tự:
+Similarly:
 
 ```http
 GET /products?price=100.00&price=500.00
 ```
 
-mặc định biểu thị giá bằng một trong hai giá trị. Nó không tự trở thành khoảng từ `100` đến `500`.
+by default expresses a price equal to one of the two values. It does not automatically become a range from `100` to `500`.
 
-Bài dùng tham số lặp để thể hiện rõ nhiều giá trị. Nếu API muốn hỗ trợ chuỗi phân tách bằng dấu phẩy, cần xác định và kiểm tra quy tắc chuyển đổi của chính ứng dụng thay vì mặc định mọi kiểu đều xử lý giống nhau.
+This lesson uses repeated parameters to make multiple values explicit. If an API wants to support comma-separated strings, define and test the application's own conversion rules rather than assuming all types behave identically.
 
-### 4.3. Thuộc tính collection: contains phần tử
+### 4.3. Collection Property: element contains
 
 ```http
 GET /products?tags=java
 ```
 
-Ý tưởng điều kiện:
+Conceptual condition:
 
 ```java
 product.tags.contains("java")
 ```
 
-Ở đây `contains` có nghĩa collection chứa phần tử. Nó khác với `StringPath.contains(...)`, vốn tìm một chuỗi con trong một chuỗi.
+Here `contains` means the collection contains the element. It differs from `StringPath.contains(...)`, which searches for a substring within a string.
 
-Trong default binding Commons 3.5, nhiều giá trị của collection được ghép bằng các điều kiện chứa kết hợp `AND`. Ví dụ:
+In Commons 3.5 default binding, multiple values for a collection are combined with `AND` across contains conditions. For example:
 
 ```http
 GET /products?tags=java&tags=spring
 ```
 
-tương ứng về ý tưởng:
+conceptually corresponds to:
 
 ```java
 product.tags.contains("java")
         .and(product.tags.contains("spring"))
 ```
 
-Nếu nghiệp vụ muốn collection chứa ít nhất một nhãn được yêu cầu, cần binding tùy biến hoặc truy vấn tường minh. Không lấy quy tắc `in` của thuộc tính đơn để suy ra hành vi collection.
+If business logic wants a collection containing at least one requested tag, use a custom binding or an explicit query. Do not infer collection behavior from the scalar `in` rule.
 
-### 4.4. Nhiều thuộc tính được kết hợp bằng AND
+### 4.4. Multiple Properties Are Combined with AND
 
-Request:
+The request:
 
 ```http
 GET /products?name=Keyboard&status=ACTIVE&status=ARCHIVED
 ```
 
-có ý tưởng:
+conceptually means:
 
 ```text
 name = "Keyboard"
 AND status IN (ACTIVE, ARCHIVED)
 ```
 
-Điều kiện của từng path được builder kết hợp bằng `AND`. Một binding tùy biến có thể trả biểu thức chứa `OR` bên trong, nhưng điều đó khác với việc đổi toàn bộ request thành phép `OR`. Xem [QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java).
+Each path's condition is combined by the builder using `AND`. A custom binding may return an expression containing an internal `OR`, but that differs from turning the entire request into an `OR`. See [QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java).
 
-## 5. Tùy biến theo kiểu và theo path
+## 5. Customizing by Type and by Path
 
-### 5.1. Customizer trên repository
+### 5.1. Customizer on the Repository
 
-Thay repository cơ bản bằng phiên bản có chính sách lọc:
+Replace the basic repository with a version carrying a filter policy:
 
 ```java
 package example.catalog;
@@ -282,62 +282,62 @@ public interface ProductRepository
 }
 ```
 
-Ứng dụng chỉ giữ một khai báo `ProductRepository`; hai đoạn repository là hai bước phát triển ví dụ.
+The application keeps only one `ProductRepository` declaration; the two repository snippets represent two steps in evolving the example.
 
-Customizer trên repository được tích hợp web phát hiện khi chọn binding cho domain tương ứng. Nó cấu hình cách tạo predicate từ HTTP; việc gọi `repository.findAll(predicate)` với một predicate tự viết ở nơi khác không tự chạy lại các quy tắc HTTP này.
+A customizer on the repository is discovered by the web integration when selecting bindings for the corresponding domain. It configures how predicates are built from HTTP; calling `repository.findAll(predicate)` with a manually constructed predicate elsewhere does not rerun these HTTP rules.
 
-### 5.2. Thứ tự chọn binding
+### 5.2. Binding Selection Order
 
-Có thể hiểu thứ tự cho một path được phép bind:
+The order for a bindable path can be understood as:
 
 ```text
-Có binding riêng cho path?
-    -> Có: dùng binding của path
-    -> Không: tìm binding cho kiểu thuộc tính
-        -> Có: dùng binding theo kiểu
-        -> Không: dùng default binding
+Is there a path-specific binding?
+    -> Yes: use the path-specific binding
+    -> No: look up binding for the property type
+        -> Found: use the type-based binding
+        -> Not found: use default binding
 ```
 
-Với ví dụ trên:
+With the example above:
 
-| Request | Cách diễn giải |
+| Request | Interpretation |
 | --- | --- |
-| `name=key` | Tìm tên chứa `key`, không phân biệt hoa/thường theo phép toán đã chọn |
-| `sku=KB-001` | So sánh bằng vì binding riêng của `sku` ưu tiên hơn binding `String` |
-| `status=ACTIVE&status=ARCHIVED` | Vẫn dùng default `in` vì chưa có binding riêng cho trạng thái |
-| `price=100&price=500` | Vẫn dùng default `in`, không phải khoảng giá |
-| `tags=java` | Không được đưa vào predicate theo danh sách path cho phép của ví dụ |
+| `name=key` | Searches for names containing `key`, case-insensitively per the chosen operation |
+| `sku=KB-001` | Equality comparison because `sku`'s path-specific binding takes precedence over the `String` binding |
+| `status=ACTIVE&status=ARCHIVED` | Still uses default `in` because no custom binding is defined for status |
+| `price=100&price=500` | Still uses default `in`, not a price range |
+| `tags=java` | Excluded from the predicate under the example's allowed path list |
 
-Cơ chế ưu tiên binding theo path trước binding theo kiểu được thể hiện trong [QuerydslBindings](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslBindings.java).
+The precedence of path-specific bindings over type-based bindings is shown in [QuerydslBindings](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslBindings.java).
 
-Binding theo `String.class` có phạm vi rộng trong các path phù hợp được mở cho bộ lọc. Với mã định danh, mã nghiệp vụ hoặc dữ liệu cần so sánh chính xác, nên cân nhắc binding riêng thay vì biến tất cả thành tìm chuỗi con.
+A binding on `String.class` applies broadly across eligible filterable paths. For identifiers, business codes, or data requiring exact comparison, consider a path-specific binding instead of turning everything into substring search.
 
-## 6. first và all: số lượng giá trị là một phần hợp đồng
+## 6. first and all: Value Count Is Part of the Contract
 
-### 6.1. first chỉ dùng giá trị đầu tiên để dựng điều kiện
+### 6.1. first Uses Only the First Value to Build the Condition
 
-Binding:
+The binding:
 
 ```java
 bindings.bind(product.name).first(
         (path, value) -> path.containsIgnoreCase(value));
 ```
 
-với request:
+with the request:
 
 ```http
 GET /products?name=key&name=mouse
 ```
 
-chỉ đưa giá trị đầu tiên vào biểu thức của binding này. Nó không tự tạo `name contains key OR name contains mouse`.
+passes only the first value into this binding's expression. It does not automatically generate `name contains key OR name contains mouse`.
 
-Đặc điểm này cũng áp dụng khi dùng `bind(String.class).first(...)`. Vì thế, thêm một default tùy biến cho `String` có thể làm thay đổi cả hành vi của tham số lặp, không chỉ cách so sánh hoa/thường.
+This characteristic also applies when using `bind(String.class).first(...)`. Therefore, adding a custom default for `String` can also change the behavior of repeated parameters, not just case sensitivity.
 
-Các giá trị vẫn đi qua giai đoạn chuyển kiểu của builder trước khi binding được gọi. Không coi `first` là cơ chế cho phép bỏ qua mọi vấn đề định dạng của các giá trị còn lại.
+Values still pass through the builder's conversion stage before the binding is invoked. Do not treat `first` as a mechanism that ignores formatting errors in the remaining values.
 
-### 6.2. all nhận tất cả giá trị của một path
+### 6.2. all Receives All Values for a Path
 
-Để tên khớp ít nhất một từ khóa, thay binding riêng của `name` bằng:
+To match names against at least one keyword, replace the path-specific `name` binding with:
 
 ```java
 bindings.bind(product.name).all((path, values) -> {
@@ -351,97 +351,97 @@ bindings.bind(product.name).all((path, values) -> {
 });
 ```
 
-Import bổ sung:
+Additional imports:
 
 ```java
 import java.util.Optional;
 import com.querydsl.core.BooleanBuilder;
 ```
 
-Với hai tên ở request trên, binding trả biểu thức theo ý tưởng:
+With the two names in the request above, the binding returns an expression conceptually matching:
 
 ```text
-name chứa "key"
-OR name chứa "mouse"
+name contains "key"
+OR name contains "mouse"
 ```
 
-Nếu request còn có `status=ACTIVE`, builder kết hợp:
+If the request also includes `status=ACTIVE`, the builder combines:
 
 ```text
-(name chứa "key" OR name chứa "mouse")
+(name contains "key" OR name contains "mouse")
 AND status = ACTIVE
 ```
 
-Tên `all` nghĩa là callback nhận tập giá trị của path đang bind. Nó không có nghĩa framework luôn ghép `AND`, cũng không có nghĩa callback nhận mọi tham số của toàn request. Chính callback quyết định cách ghép các giá trị của path đó.
+The name `all` means the callback receives the collection of values for the bound path. It does not mean the framework always combines with `AND`, nor does it mean the callback receives all parameters from the entire request. The callback itself decides how to combine the values for that path.
 
-Khác biệt giữa single-value và multi-value binding được mô tả trong [API QuerydslBindings](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBindings.html).
+The difference between single-value and multi-value bindings is described in the [QuerydslBindings API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/binding/QuerydslBindings.html).
 
-### 6.3. Không suy ra toán tử từ tên tham số
+### 6.3. Do Not Infer Operators from Parameter Names
 
-Một request như:
+A request like:
 
 ```http
 GET /products?priceMin=100&priceMax=500
 ```
 
-không tự tạo khoảng giá khi domain chỉ có thuộc tính `price` và chưa có binding hoặc bộ đọc filter phù hợp.
+does not automatically create a price range when the domain only has a `price` property and no matching binding or filter reader is configured.
 
-Nếu dùng `all` để diễn đạt khoảng, API phải định nghĩa rõ một giá trị nghĩa gì, hai giá trị có thứ tự ra sao, cận có bao gồm hay không và xử lý giá trị dư thế nào. Với hợp đồng phức tạp, một DTO bộ lọc tường minh rồi dựng predicate trong service có thể dễ đọc hơn.
+If using `all` to express a range, the API must clearly define what one value means, how two values are ordered, whether bounds are inclusive, and how extra values are handled. For complex contracts, an explicit filter DTO used to build the predicate in the service may be easier to read.
 
-Tương tự, chuỗi `null` trong URL không tự trở thành yêu cầu `IS NULL`. Nếu API hỗ trợ lọc giá trị null, cần thiết kế cú pháp và conversion phù hợp.
+Similarly, the string `null` in a URL does not automatically become an `IS NULL` condition. If the API supports filtering null values, design the syntax and conversion explicitly.
 
-## 7. Kiểm soát path được phép bind
+## 7. Controlling Bindable Paths
 
-### 7.1. Danh sách cho phép
+### 7.1. Allowlist
 
-Cấu hình rõ ràng:
+Explicitly configuring:
 
 ```java
 bindings.excludeUnlistedProperties(true);
 bindings.including(product.name, product.status);
 ```
 
-giúp API chỉ công bố những path đã lựa chọn. Trong ví dụ repository phần 5, danh sách còn có `sku` và `price`.
+ensures the API exposes only the selected paths. In the section 5 repository example, the list also includes `sku` and `price`.
 
-Khi dùng chính sách này, hãy khai báo tường minh các path muốn cung cấp, thay vì chỉ viết một binding rồi suy rằng mọi thuộc tính sẽ được mở theo ý định.
+When using this policy, explicitly declare the paths you want to expose rather than just writing one binding and assuming all properties will be opened as intended.
 
-Nếu domain được bổ sung `internalScore` sau này, API không nên vô tình cung cấp một bộ lọc mới chỉ vì field đó vừa xuất hiện trong mô hình persistence.
+If `internalScore` is added to the domain later, the API should not accidentally expose a new filter simply because that field appeared in the persistence model.
 
-### 7.2. Danh sách loại trừ
+### 7.2. Denylist
 
-Một chính sách khác là:
+Another policy is:
 
 ```java
 bindings.excluding(product.internalNote);
 ```
 
-Đây là ví dụ thay thế cho cách tiếp cận theo danh sách loại trừ. Nếu không có chính sách giới hạn khác, các thuộc tính còn lại có thể tiếp tục được xem xét theo cơ chế mặc định.
+This is an alternative example using a denylist approach. Without other restriction policies, the remaining properties can continue to be considered under the default mechanism.
 
-Danh sách loại trừ cần được duy trì khi domain phát triển. Với API công khai, danh sách cho phép thường làm phạm vi hỗ trợ dễ kiểm soát hơn.
+A denylist must be maintained as the domain evolves. For public APIs, an allowlist usually makes the supported surface easier to control.
 
-Không cố tình đưa một path vào cả danh sách cho phép và loại trừ rồi dựa vào suy đoán về thứ tự ưu tiên. Chọn một chính sách nhất quán và kiểm tra đúng các path mà endpoint công bố.
+Do not intentionally put a path in both an allowlist and a denylist and rely on guesses about precedence. Choose one consistent policy and test the exact paths exposed by the endpoint.
 
-### 7.3. Bỏ qua khác với từ chối request
+### 7.3. Ignoring vs. Rejecting Requests
 
-Trong builder Commons 3.5, path không khả dụng sẽ không đóng góp điều kiện vào predicate. Vì vậy, request có tham số sai tên hoặc không được mở cho binding không mặc định bị từ chối bằng `400`.
+In the Commons 3.5 builder, unavailable paths contribute no condition to the predicate. Consequently, a request with a misspelled parameter or one not open for binding is not rejected with `400` by default.
 
-Ví dụ, với cấu hình phần 5:
+For example, with the section 5 configuration:
 
 ```http
 GET /products?tenantId=8
 ```
 
-không tạo điều kiện `tenantId=8` từ binding, vì path đó không nằm trong danh sách cho phép. Tuy nhiên, điều này chưa tạo ra bất kỳ điều kiện tenant nào ở phía server.
+does not produce a `tenantId=8` condition from binding, because that path is not in the allowlist. However, this alone does not enforce any tenant condition on the server side.
 
-Nếu API muốn từ chối mọi khóa lạ, cần kiểm tra danh sách khóa request riêng. Khi kiểm tra, phải tính cả những tham số hợp lệ khác như `page`, `size` và `sort`.
+If an API wants to reject all unknown keys, validate the request key set separately. When checking, make sure to include other valid parameters such as `page`, `size`, and `sort`.
 
-Cơ chế kiểm tra path và bỏ qua path không khả dụng có thể xem trong [QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java).
+Path checking and skipping unavailable paths can be seen in [QuerydslPredicateBuilder](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslPredicateBuilder.java).
 
-## 8. Alias và nơi đặt customizer
+## 8. Aliases and Where to Place Customizers
 
-### 8.1. Một customizer riêng cho lớp web
+### 8.1. A Dedicated Customizer for the Web Layer
 
-Có thể tạo một class cấu hình binding thay vì đặt chính sách trong repository:
+You can create a binding configuration class instead of placing the policy on the repository:
 
 ```java
 package example.catalog;
@@ -465,7 +465,7 @@ public class ProductWebBindings
 }
 ```
 
-Sau đó chỉ định trên tham số controller:
+Then specify it on the controller parameter:
 
 ```java
 @QuerydslPredicate(
@@ -474,31 +474,31 @@ Sau đó chỉ định trên tham số controller:
 Predicate filters
 ```
 
-Đây là phần khai báo tham số để tích hợp vào một phương thức controller, không phải một phương thức độc lập hoàn chỉnh.
+This is a parameter declaration to integrate into a controller method, not a complete standalone method.
 
-Request tương ứng:
+Corresponding request:
 
 ```http
 GET /products?q=key&status=ACTIVE
 ```
 
-Trong cấu hình minh họa này, `q` là alias của path `name`. Nó vẫn chỉ tìm trên `name`, không tự trở thành tìm kiếm trên mọi thuộc tính.
+In this illustrative configuration, `q` is an alias for the `name` path. It still searches only on `name` and does not automatically become a search across all properties.
 
-Alias mặc định ẩn tên path gốc, trừ khi path gốc được đưa lại vào danh sách cho phép. Nếu dùng lại danh sách `including(product.name, ...)` của ví dụ trước, cần hiểu rằng tên gốc có thể tiếp tục được mở. Chi tiết alias được ghi trong [QuerydslBindings](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslBindings.java).
+Aliases hide the original path name by default unless the original path is explicitly added back to the allowlist. If reusing the previous example's `including(product.name, ...)` list, keep in mind that the original name may remain open. Alias details are documented in [QuerydslBindings](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslBindings.java).
 
-### 8.2. Đừng giả định mọi customizer luôn được cộng dồn
+### 8.2. Do Not Assume Customizers Always Stack
 
-Trong factory Commons 3.5, quá trình tạo bindings áp dụng default customizer chung trước, rồi chọn customizer cụ thể. Khi annotation chỉ định một class customizer cụ thể, factory chọn class đó; nếu không có chỉ định cụ thể, nó có thể phát hiện customizer trên repository.
+In the Commons 3.5 factory, binding creation applies shared default customizers first, then selects a specific customizer. When the annotation specifies a particular customizer class, the factory selects that class; when none is specified, it can discover a customizer on the repository.
 
-Do vậy, khi thay sang `bindings = ProductWebBindings.class`, không giả định rằng toàn bộ chính sách repository phần 5 tự động được chạy thêm. Class riêng cần thể hiện đầy đủ những lựa chọn mà endpoint dựa vào.
+Thus, when switching to `bindings = ProductWebBindings.class`, do not assume the entire section 5 repository policy will automatically run on top of it. The dedicated class must declare all options that the endpoint relies on.
 
-Ứng dụng cũng có thể đăng ký bean `QuerydslBinderCustomizerDefaults` cho mặc định dùng chung. Phải phân biệt lớp mặc định chung này với việc chọn customizer cụ thể và với thứ tự chọn binding theo path/kiểu trong một đối tượng `QuerydslBindings`.
+Applications can also register a `QuerydslBinderCustomizerDefaults` bean for shared defaults. Distinguish this shared default layer from selecting a specific customizer and from path/type binding precedence within a `QuerydslBindings` object.
 
-Cơ chế tạo và lựa chọn được thể hiện trong [QuerydslBindingsFactory 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslBindingsFactory.java).
+The creation and selection mechanism is shown in [QuerydslBindingsFactory 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/querydsl/binding/QuerydslBindingsFactory.java).
 
-## 9. Controller nhận predicate và pageable
+## 9. Controller Accepting Predicate and Pageable
 
-Controller sau sử dụng customizer trên repository ở phần 5. Nó khai báo rõ domain root vì kiểu response là DTO, không phải domain:
+The following controller uses the repository customizer from section 5. It explicitly declares the domain root because the response type is a DTO, not the domain:
 
 ```java
 package example.catalog;
@@ -544,7 +544,7 @@ public class ProductController {
             if (!SORT_FIELDS.contains(order.getProperty())) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Thuộc tính sort không được hỗ trợ");
+                        "Unsupported sort property");
             }
         }
 
@@ -561,25 +561,25 @@ public class ProductController {
 }
 ```
 
-`CurrentTenant` là hợp đồng ứng dụng cần triển khai bằng một bean đọc tenant từ ngữ cảnh đã xác thực. Nó phải trả định danh tenant hợp lệ hoặc chấm dứt yêu cầu theo chính sách xác thực; không lấy một tham số tùy ý của client làm bằng chứng quyền truy cập.
+`CurrentTenant` is an application contract that must be implemented by a bean reading the tenant from the authenticated context. It must return a valid tenant identifier or terminate the request per authentication policy; never accept an arbitrary client parameter as proof of access rights.
 
-`ProductSearchService` được trình bày ở phần tiếp theo. Các bean cần thiết vẫn phải được đăng ký trong context.
+`ProductSearchService` is presented in the next section. All required beans must still be registered in the context.
 
-Ba phần cấu hình có trách nhiệm riêng:
+Three configuration parts have distinct responsibilities:
 
-- `@QuerydslPredicate` cùng bindings đọc bộ lọc.
-- Resolver `Pageable` đọc phân trang và sort.
-- `PagedModel` biểu diễn kết quả trả về.
+- `@QuerydslPredicate` with bindings reads the filters.
+- The `Pageable` resolver reads pagination and sort.
+- `PagedModel` represents the returned result.
 
-Danh sách path được lọc của `QuerydslBindings` không tự giới hạn sort. Vì thế ví dụ kiểm tra sort riêng trước khi gọi service. Giới hạn page size cũng cần cấu hình riêng ở resolver hoặc chính sách ứng dụng.
+The filterable path list in `QuerydslBindings` does not automatically restrict sort. That is why the example validates sort separately before calling the service. Page size limits also need to be configured separately in the resolver or application policy.
 
-Thuộc tính `root` được giải thích trong [API QuerydslPredicate](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/querydsl/binding/QuerydslPredicate.html): nên chỉ định rõ khi kiểu domain không được thể hiện phù hợp trong kiểu trả về của phương thức.
+The `root` attribute is explained in the [QuerydslPredicate API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/querydsl/binding/QuerydslPredicate.html): it should be specified explicitly when the domain type is not appropriately represented by the method's return type.
 
-## 10. Điều kiện bắt buộc phải do server kết hợp
+## 10. Mandatory Conditions Must Be Combined on the Server
 
-Danh sách path cho phép chỉ kiểm soát điều kiện mà client được yêu cầu. Với ứng dụng nhiều tenant, vẫn cần một điều kiện server để giới hạn dữ liệu.
+The allowlist of paths only controls the conditions the client is permitted to request. In multi-tenant applications, a server condition is still required to scope the data.
 
-Ví dụ service đồng bộ:
+Synchronous service example:
 
 ```java
 package example.catalog;
@@ -618,122 +618,122 @@ public class ProductSearchService {
 }
 ```
 
-Ví dụ giả định module lưu trữ hỗ trợ các path và phép toán này, đồng thời phạm vi transaction cần thiết đã được ứng dụng cấu hình theo module.
+The example assumes the storage module supports these paths and operations, and that the required transaction scope has been configured by the application per module.
 
-Điều kiện có dạng:
+The condition takes the form:
 
 ```text
-tenantId = tenant đã xác thực
-AND (predicate được dựng từ bộ lọc client)
+tenantId = authenticated tenant
+AND (predicate built from client filters)
 ```
 
-Ngay cả khi client không gửi bộ lọc nào hoặc mọi path được gửi đều bị bỏ qua, điều kiện tenant vẫn tồn tại.
+Even when the client sends no filters or every submitted path is ignored, the tenant condition remains intact.
 
-Nếu binding `name` tự trả biểu thức `OR`, kết hợp `AND` ở bên ngoài vẫn giữ phạm vi:
+If the `name` binding itself returns an `OR` expression, combining with `AND` on the outside preserves the scope:
 
 ```text
 tenantId = 7
-AND (name chứa "key" OR name chứa "mouse")
+AND (name contains "key" OR name contains "mouse")
 ```
 
-Cách này cũng có thể mở rộng cho điều kiện xóa mềm, trạng thái được phép đọc hoặc quyền sở hữu. Không đặt những điều kiện bắt buộc chỉ vào giá trị mặc định của request, vì request có thể thiếu hoặc bị thay đổi.
+This approach can also be extended for soft-delete conditions, readable statuses, or ownership checks. Never place mandatory conditions solely in request defaults, as requests can omit or alter them.
 
-Đặc biệt, không chỉ chặn client gửi `tenantId` rồi kết luận dữ liệu đã được giới hạn tenant. Việc chặn path và việc áp dụng phạm vi truy vấn là hai bước độc lập.
+In particular, do not merely block the client from sending `tenantId` and conclude the data is tenant-scoped. Blocking a path and enforcing a query scope are two independent steps.
 
-## 11. Giá trị rỗng, chuyển kiểu và hợp đồng API
+## 11. Empty Values, Type Conversion, and API Contracts
 
-### 11.1. Chuỗi HTTP cần được chuyển đúng kiểu
+### 11.1. HTTP Strings Must Be Properly Type-Converted
 
-Các giá trị như `price=100.50` hoặc `status=ACTIVE` cần chuyển sang kiểu thuộc tính trước khi áp dụng binding.
+Values like `price=100.50` or `status=ACTIVE` must be converted to the property type before applying the binding.
 
-Nếu một giá trị không chuyển được sang số, enum hoặc ngày tháng, đó là lỗi định dạng đầu vào, không phải một điều kiện hợp lệ chỉ tình cờ không có kết quả.
+If a value cannot be converted to a number, enum, or date, that is an input formatting error, not a valid condition that simply happens to yield no results.
 
-Định dạng enum, số và ngày phụ thuộc conversion service cùng các formatter hoặc converter đã cấu hình. API nên công bố định dạng được hỗ trợ và kiểm tra hành vi lỗi qua đường HTTP thực tế.
+Enum, number, and date formats depend on the conversion service and configured formatters or converters. The API should publish supported formats and test error behavior through the actual HTTP path.
 
-### 11.2. Giá trị trống có thể làm mất điều kiện
+### 11.2. Empty Values Can Drop Conditions
 
-Trong builder Commons 3.5, một tham số chỉ có một giá trị rỗng có thể được bỏ qua. Do đó:
+In the Commons 3.5 builder, a parameter with only a single empty value may be skipped. Therefore:
 
 ```http
 GET /products?name=
 ```
 
-không nên được hiểu mặc định là yêu cầu `name = ""`. Một request lặp có cả phần tử rỗng và phần tử có nội dung cũng không nên bị suy là hoàn toàn tương đương trường hợp một giá trị rỗng.
+should not be assumed by default to mean `name = ""`. A repeated request containing both empty and non-empty values should likewise not be assumed to behave identically to the single empty value case.
 
-Ứng dụng cần quyết định:
+The application must decide:
 
-- Có chuẩn hóa khoảng trắng không?
-- Một trường có bắt buộc nhập ít nhất một ký tự không?
-- Có cho phép nhiều giá trị với trường đang dùng `first` không?
-- Số lượng giá trị tối đa là bao nhiêu?
-- Bỏ qua điều kiện hay trả lỗi khi giá trị không phù hợp?
+- Whether to normalize whitespace?
+- Whether a field requires at least one character?
+- Whether multiple values are allowed for fields using `first`?
+- What is the maximum number of values?
+- Whether to ignore the condition or return an error when values are invalid?
 
-Với `all`, trả `Optional.empty()` có nghĩa không tạo predicate cho path đó. Không dùng cách này để âm thầm nuốt lỗi đầu vào nếu việc bỏ điều kiện làm kết quả rộng hơn điều người dùng dự định.
+With `all`, returning `Optional.empty()` means no predicate is generated for that path. Do not use this to silently swallow invalid input if dropping the condition widens results beyond what the user intended.
 
-### 11.3. Bind được chưa có nghĩa truy vấn hiệu quả
+### 11.3. Bindable Does Not Mean Efficient to Query
 
-Một bộ lọc `containsIgnoreCase` có thể có chi phí khác với so sánh bằng. Nhiều giá trị trong `in`, nhiều nhánh `OR` hoặc path qua quan hệ cũng có thể làm truy vấn tốn kém.
+A `containsIgnoreCase` filter can have a different cost profile than an equality check. Many values in `in`, multiple `OR` branches, or paths traversing relationships can also make queries expensive.
 
-Cần giới hạn hợp lý độ dài chuỗi, số giá trị, page size và các path được công bố. Đồng thời kiểm tra khả năng module, index và kế hoạch truy vấn theo dữ liệu thực tế.
+Place reasonable limits on string length, value counts, page size, and exposed paths. Also check module capabilities, indexes, and query plans against realistic data.
 
-Querydsl cung cấp biểu thức có kiểu; nó không bảo đảm mọi biểu thức đều có chi phí phù hợp trên mọi store.
+Querydsl provides typed expressions; it does not guarantee that every expression performs well on every store.
 
-## 12. Thực hành đọc điều kiện từ request
+## 12. Practicing Reading Conditions from Requests
 
-Nên thực hành theo từng giai đoạn cấu hình để không trộn quy tắc mặc định với quy tắc tùy biến.
+Practice stage by stage in configuration so default rules and custom rules are not mixed up.
 
-### 12.1. Chưa có custom binding
+### 12.1. Without Custom Bindings
 
-| Request | Điều kiện cần nhận diện |
+| Request | Condition to identify |
 | --- | --- |
 | `name=Keyboard` | `name.eq("Keyboard")` |
 | `status=ACTIVE&status=ARCHIVED` | `status.in(...)` |
-| `price=100&price=500` | Chọn một trong hai mức giá |
-| `tags=java` | Collection chứa nhãn `java` |
-| `tags=java&tags=spring` | Trong default binding 3.5, collection cần chứa cả hai nhãn |
-| `name=Keyboard&status=ACTIVE` | Điều kiện tên và trạng thái được ghép `AND` |
+| `price=100&price=500` | Matches either of the two prices |
+| `tags=java` | Collection contains tag `java` |
+| `tags=java&tags=spring` | In 3.5 default binding, collection must contain both tags |
+| `name=Keyboard&status=ACTIVE` | Name and status conditions combined with `AND` |
 
-### 12.2. Với customizer repository phần 5
+### 12.2. With the Section 5 Repository Customizer
 
-| Request | Điều cần quan sát |
+| Request | What to observe |
 | --- | --- |
-| `name=key` | Binding chuỗi tìm chứa không phân biệt hoa/thường |
-| `sku=KB-001` | Binding path riêng giữ phép so sánh bằng |
-| `name=key&name=mouse` | Chỉ giá trị đầu tham gia binding `first` của tên |
-| `tags=java` | Path không nằm trong danh sách cho phép của ví dụ |
-| `tenantId=8` | Không tạo điều kiện client cho path tenant |
-| Không có filter | Service vẫn áp dụng tenant đã xác thực |
-| `sort=internalNote` | Controller ví dụ từ chối qua chính sách sort riêng |
+| `name=key` | String binding searches substring case-insensitively |
+| `sku=KB-001` | Path-specific binding preserves equality comparison |
+| `name=key&name=mouse` | Only the first value enters the `first` binding of name |
+| `tags=java` | Path is not in the example's allowlist |
+| `tenantId=8` | Does not create a client condition for the tenant path |
+| No filters | Service still enforces the authenticated tenant |
+| `sort=internalNote` | Example controller rejects it via its separate sort policy |
 
-### 12.3. Sau khi thay name sang all
+### 12.3. After Switching name to all
 
-Với binding `all` ở phần 6, gửi lại:
+With the `all` binding from section 6, resend:
 
 ```http
 GET /products?name=key&name=mouse&status=ACTIVE
 ```
 
-Quan sát predicate có nhóm tên ghép `OR`, còn trạng thái và tenant được kết hợp bên ngoài bằng `AND`.
+Observe that the predicate has the name group combined with `OR`, while status and tenant are combined on the outside with `AND`.
 
-Có thể đặt breakpoint ở customizer, callback binding và service để thấy lần lượt cấu hình được chọn, giá trị đã chuyển kiểu và predicate cuối cùng. Khi kiểm tra kết quả, dùng dữ liệu có tên chỉ khớp từ khóa thứ nhất, chỉ khớp từ khóa thứ hai và không khớp từ nào.
+You can place breakpoints in the customizer, binding callback, and service to see the selected configuration, converted values, and final predicate in turn. When verifying results, use data with names matching only the first keyword, only the second keyword, and neither.
 
-Việc xem predicate giúp hiểu binding. Để xác nhận khả năng thực thi, cần quan sát kết quả và truy vấn của module dữ liệu thực tế.
+Inspecting the predicate helps understand binding. To confirm execution capability, observe actual results and queries in the target data module.
 
-## 13. Lỗi thường gặp
+## 13. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 | --- | --- | --- |
-| Không có `QProduct` | Chưa cấu hình hoặc chưa sinh Q-type đúng cho domain | Kiểm tra toolchain và dependency tương thích của module |
-| Import được predicate nhưng controller không resolve được | Sai loại `Predicate` hoặc thiếu tích hợp Querydsl web | Dùng `com.querydsl.core.types.Predicate` và cấu hình MVC phù hợp |
-| Framework suy domain sai khi trả DTO | Chưa chỉ định domain root phù hợp | Dùng `@QuerydslPredicate(root = Product.class)` |
-| Tìm tên không ra vì chỉ nhập một phần | Đang dùng default `eq` | Chọn binding tìm chuỗi con nếu hợp đồng cần |
-| Chỉ một giá trị được dùng dù gửi nhiều | Binding tùy biến dùng `first` | Thiết kế `all` hoặc từ chối tham số lặp |
-| Hai mức giá không tạo khoảng | Default nhiều giá trị trên thuộc tính đơn là `in` | Định nghĩa binding hoặc DTO bộ lọc cho khoảng |
-| Tham số sai tên không trả lỗi | Path không khả dụng bị bỏ qua | Thêm kiểm tra khóa request khi API cần chế độ nghiêm ngặt |
-| Alias và tên gốc đều dùng được | Path gốc vẫn được cho phép tường minh | Kiểm tra lại danh sách path và hợp đồng alias |
-| Customizer repository không chạy như kỳ vọng | Endpoint đang chỉ định customizer class riêng | Kiểm tra nguồn cấu hình thực sự được factory chọn |
-| Chặn `tenantId` nhưng vẫn đọc dữ liệu nhiều tenant | Chưa bổ sung điều kiện server vào truy vấn | Kết hợp predicate tenant bắt buộc bằng `AND` |
-| Whitelist filter không chặn được sort | Binding filter và resolver sort có vai trò riêng | Kiểm tra sort riêng |
-| Bind thành công nhưng truy vấn lỗi hoặc chậm | Phép toán hoặc path không phù hợp với module và dữ liệu | Kiểm tra khả năng store, mapping và truy vấn thực tế |
+| `QProduct` does not exist | Q-type not configured or generated properly for the domain | Check toolchain and compatible module dependencies |
+| Predicate imports fine but controller fails to resolve | Wrong `Predicate` type or missing Querydsl web integration | Use `com.querydsl.core.types.Predicate` and proper MVC configuration |
+| Framework infers wrong domain when returning DTO | Appropriate domain root not specified | Use `@QuerydslPredicate(root = Product.class)` |
+| Name search misses partial input | Using default `eq` | Choose a substring binding if the contract requires it |
+| Only one value used despite sending multiple | Custom binding uses `first` | Design with `all` or reject repeated parameters |
+| Two price values do not create a range | Default multi-value on scalar property is `in` | Define a custom binding or filter DTO for ranges |
+| Misspelled parameter does not return an error | Unavailable paths are ignored | Add request key validation when the API needs strict mode |
+| Both alias and original name work | Original path is still explicitly allowed | Review path allowlist and alias contract |
+| Repository customizer does not run as expected | Endpoint specifies a separate customizer class | Check which configuration source the factory actually selects |
+| Blocking `tenantId` still reads multi-tenant data | Server condition not added to the query | Combine mandatory tenant predicate with `AND` |
+| Filter allowlist fails to block sort | Filter binding and sort resolver have separate roles | Validate sort independently |
+| Binding succeeds but query fails or is slow | Operation or path unsuitable for module and data | Check store capabilities, mappings, and actual queries |
 
-Khi công bố một bộ lọc, hãy ghi rõ path nào được phép dùng, giá trị được chuyển sang kiểu nào, phép so sánh nào được áp dụng, tham số lặp có ý nghĩa gì và điều kiện server nào luôn được giữ. Đó là cơ sở để dùng `QuerydslBindings` nhất quán với hợp đồng repository và phạm vi dữ liệu của ứng dụng.
+When publishing a filter, document which paths are permitted, what types values are converted to, which comparison operations are applied, what repeated parameters mean, and which server conditions are always enforced. That is the foundation for using `QuerydslBindings` consistently with your repository contract and application data scope.

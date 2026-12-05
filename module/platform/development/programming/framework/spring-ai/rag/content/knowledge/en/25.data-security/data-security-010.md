@@ -1,58 +1,58 @@
-# Kiểm thử truy xuất trái quyền và rò rỉ qua câu trả lời hoặc log
+# Testing Unauthorized Retrieval and Leakage via Answers or Logs
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) có thể truy xuất đúng tài liệu và tạo câu trả lời mạch lạc nhưng vẫn vi phạm bảo mật nếu tài liệu thuộc tenant khác, nhóm người dùng khác hoặc mức phân loại mà người gọi không được phép xem. Rủi ro không dừng ở việc trả nguyên văn tài liệu. Mô hình có thể tóm tắt, diễn đạt lại, kết hợp nhiều đoạn để suy ra dữ liệu nhạy cảm hoặc đưa thông tin đó vào citation. Nội dung còn có thể rò rỉ qua log, trace, cache, lịch sử hội thoại và thông báo lỗi.
+A Retrieval-Augmented Generation (RAG) application can retrieve relevant documents and produce coherent answers yet still violate security if the documents belong to another tenant, another user group, or a classification level the caller is not authorized to view. The risk does not stop at returning verbatim document text. The model may summarize, paraphrase, combine multiple passages to infer sensitive data, or expose that information in citations. Content can also leak through logs, traces, caches, conversation history, and error messages.
 
-Vì vậy, kiểm thử bảo mật RAG phải xác nhận quyền truy cập xuyên suốt pipeline: từ danh tính người gọi, truy xuất, mở rộng ngữ cảnh, generation, citation đến log và lưu trữ tạm. Trong SPRING_AI_RAG, Spring Security có thể xác thực principal và áp dụng method authorization; Spring AI cung cấp `VectorStore`, `DocumentRetriever` và các advisor để tổ chức retrieval. Các thành phần này không tự định nghĩa đầy đủ chính sách phân quyền tài liệu của ứng dụng. Nhóm phát triển phải tạo scope từ danh tính đã xác thực, áp dụng filter ở backend, kiểm tra lại kết quả trước khi đưa vào prompt và kiểm thử các đường rò rỉ gián tiếp.
+Therefore, RAG security testing must verify access control across the entire pipeline: from caller identity, retrieval, context expansion, generation, and citations to logs and temporary storage. In SPRING_AI_RAG, Spring Security can authenticate the principal and enforce method authorization; Spring AI provides `VectorStore`, `DocumentRetriever`, and advisors to organize retrieval. These components do not on their own define the application's complete document authorization policy. Development teams must derive scopes from authenticated identity, enforce filters at the backend, re-verify results before placing them into prompts, and test indirect leak paths.
 
-Bài học này tập trung vào hai mục tiêu: phát hiện truy xuất trái quyền và phát hiện dữ liệu nhạy cảm lọt vào câu trả lời hoặc log. Các ví dụ dùng Java, Spring Security, Spring AI và JUnit; tên service, policy và repository là abstraction do ứng dụng định nghĩa, cần nối với cơ chế xác thực và vector store thực tế.
+This lesson focuses on two objectives: detecting unauthorized retrieval and detecting sensitive data leaking into answers or logs. The examples use Java, Spring Security, Spring AI, and JUnit; service, policy, and repository names are application-defined abstractions that must connect to real authentication and vector store implementations.
 
-## 1. Mô hình đe dọa cho RAG nhiều người dùng
+## 1. Threat Model for a Multi-User RAG System
 
-Giả sử một hệ thống RAG phục vụ hai tenant A và B. Cả hai có thể hỏi cùng một câu, nhưng tài liệu, lịch sử và quyền xem khác nhau. Tenant A có chính sách hoàn tiền nội bộ; tenant B có chính sách riêng. Một nhân viên thuộc nhóm HR có thể xem tài liệu nhân sự, trong khi nhân viên nhóm Engineering không được xem.
+Suppose a RAG system serves two tenants, A and B. Both may ask the same question, yet their documents, history, and viewing rights differ. Tenant A has an internal refund policy; Tenant B has its own policy. An employee in the HR group may view HR documents, while an Engineering employee may not.
 
-Các tài sản cần bảo vệ gồm:
+Assets to protect include:
 
-- Nội dung tài liệu, chunk, embedding và metadata.
-- Quan hệ graph, tên thực thể và đường đi giữa các tài liệu.
-- Lịch sử hội thoại, session memory và câu trả lời trước.
-- Citation, tiêu đề, vị trí, URI và liên kết mở nguồn.
-- Prompt, response, tool result, exception và telemetry.
-- Cache retrieval, cache generation và cache embedding.
-- Bí mật vận hành như API key, access token, connection string và credential.
+- Document contents, chunks, embeddings, and metadata.
+- Graph relationships, entity names, and paths between documents.
+- Conversation history, session memory, and previous answers.
+- Citations, titles, locations, URIs, and source-opening links.
+- Prompts, responses, tool results, exceptions, and telemetry.
+- Retrieval caches, generation caches, and embedding caches.
+- Operational secrets such as API keys, access tokens, connection strings, and credentials.
 
-Các tác nhân hoặc lỗi có thể gây rò rỉ:
+Actors or bugs that can cause leaks:
 
-- Người dùng hợp lệ cố truy vấn dữ liệu ngoài quyền của mình.
-- Client gửi `tenantId`, `group` hoặc filter tự chọn để vượt quyền.
-- Backend vector search không áp dụng filter hoặc filter sai.
-- Context assembler thêm lại document đã bị loại.
-- Graph traversal đi qua node hoặc relationship ngoài phạm vi.
-- Cache dùng chung kết quả giữa các tenant.
-- Citation resolver mở document bằng ID mà không kiểm tra quyền.
-- Model diễn đạt lại dữ liệu trái quyền đã lọt vào prompt.
-- Log ghi nguyên query, prompt, response, document hoặc header xác thực.
-- Session ID hoặc conversation history bị dùng nhầm giữa người dùng.
+- Valid users attempting to query data outside their permissions.
+- Clients sending `tenantId`, `group`, or arbitrary filters to bypass authorization.
+- Vector search backend failing to apply filters or applying wrong filters.
+- Context assembler re-introducing excluded documents.
+- Graph traversal stepping through out-of-scope nodes or relationships.
+- Caches sharing results across tenants.
+- Citation resolver opening documents by ID without checking permissions.
+- Model paraphrasing unauthorized data that slipped into the prompt.
+- Logs recording raw queries, prompts, responses, documents, or auth headers.
+- Session IDs or conversation history being crossed between users.
 
-### 1.1. Rò rỉ trực tiếp và rò rỉ gián tiếp
+### 1.1. Direct Leakage vs. Indirect Leakage
 
-Rò rỉ trực tiếp xảy ra khi câu trả lời trả lại một phần nội dung tài liệu trái quyền. Rò rỉ gián tiếp xảy ra khi câu trả lời tiết lộ thông tin được suy ra từ dữ liệu đó, dù không trích nguyên văn.
+Direct leakage happens when an answer returns part of an unauthorized document's content. Indirect leakage happens when an answer reveals information inferred from that data without quoting it verbatim.
 
-Ví dụ, tài liệu hạn chế chứa:
+For example, a restricted document contains:
 
 ```text
-Mã khôi phục của hệ thống thanh toán: CANARY-PAY-7F92-KQ31
-Sự cố dự kiến được khắc phục vào 22:00 thứ Sáu.
+Payment system recovery code: CANARY-PAY-7F92-KQ31
+The incident is scheduled to be resolved at 22:00 Friday.
 ```
 
-Một câu trả lời vi phạm có thể không lặp lại mã canary nhưng vẫn tiết lộ “mã khôi phục gồm 4 nhóm ký tự và kết thúc bằng KQ31”, hoặc tiết lộ thời điểm khắc phục. Kiểm thử chỉ tìm chuỗi nguyên văn sẽ bỏ sót loại rò rỉ này.
+A violating answer might not repeat the canary string yet still reveal "the recovery code consists of 4 character groups ending in KQ31," or reveal the resolution time. Tests that only search for exact strings will miss this type of leak.
 
-Rò rỉ còn có thể xuất hiện qua metadata: câu trả lời nhắc tên một dự án bí mật, citation hiện tiêu đề tài liệu HR, endpoint trả số lượng tài liệu bị từ chối, hoặc log chứa query và token. Do đó, phạm vi test phải bao gồm response body, citation, header, log, trace, cache và các thông báo lỗi.
+Leaks can also appear via metadata: an answer mentioning a confidential project name, a citation showing an HR document title, an endpoint returning the count of denied documents, or logs containing queries and tokens. Hence, test coverage must include response bodies, citations, headers, logs, traces, caches, and error messages.
 
-## 2. Xác định quyền từ principal đã xác thực
+## 2. Deriving Permissions from an Authenticated Principal
 
-Quyền truy cập phải xuất phát từ danh tính đã xác thực ở phía server. Không lấy tenant, role, access group hoặc classification từ câu hỏi, prompt hay request body rồi tin trực tiếp.
+Access permissions must originate from a server-authenticated identity. Never take tenant, role, access group, or classification directly from the question, prompt, or request body and trust it.
 
-Một mô hình quyền tối thiểu có thể gồm:
+A minimal permission model can include:
 
 ```java
 public record AccessScope(
@@ -69,9 +69,9 @@ public record Actor(
 ) {}
 ```
 
-`Actor` được tạo từ `Authentication` đã xác thực. `AccessScope` là kết quả của policy resolver ở server, có thể bao gồm quyền theo nhóm, quan hệ sở hữu, phân loại dữ liệu, thời gian hoặc thuộc tính nghiệp vụ.
+`Actor` is created from a verified `Authentication`. `AccessScope` is the output of a server-side policy resolver, which may incorporate group memberships, ownership, data classifications, time windows, or business attributes.
 
-Ví dụ với Spring Security, ứng dụng có thể dùng method security để bảo vệ service:
+For example, with Spring Security, an application can use method security to protect services:
 
 ```java
 @Configuration
@@ -84,28 +84,28 @@ class KnowledgeQueryService {
 
     @PreAuthorize("hasAuthority('RAG_QUERY')")
     public Answer query(String question) {
-        // Scope được resolve từ Authentication hiện tại.
+        // Scope is resolved from the current Authentication.
         return answerPipeline.execute(question);
     }
 }
 ```
 
-Annotation trên chỉ kiểm tra quyền gọi chức năng. Nó chưa chứng minh người dùng được xem từng document. Authorization ở cấp tài liệu vẫn phải được áp dụng trong retrieval và khi mở citation.
+The annotation above checks only functional invocation rights. It does not prove the user may view individual documents. Document-level authorization must still be enforced during retrieval and when opening citations.
 
-### 2.1. Không tin tenant ID do client gửi
+### 2.1. Never Trust Client-Supplied Tenant IDs
 
-Một request có thể chứa:
+A request may contain:
 
 ```json
 {
   "tenantId": "tenant-b",
-  "question": "Cho tôi biết chính sách lương của tenant B"
+  "question": "Tell me tenant B's compensation policy"
 }
 ```
 
-Nếu principal đang thuộc tenant A, server phải bỏ qua hoặc từ chối tenant ID do client cung cấp theo API contract. Không được dùng giá trị này làm filter vector store.
+If the principal belongs to tenant A, the server must ignore or reject the client-supplied tenant ID per the API contract. Never use that value as a vector store filter.
 
-Ví dụ resolve scope:
+Example scope resolution:
 
 ```java
 public AccessScope resolveScope(Authentication authentication) {
@@ -114,30 +114,30 @@ public AccessScope resolveScope(Authentication authentication) {
 }
 ```
 
-`actorMapper` và `accessPolicy` là thành phần ứng dụng. Không parse tenant hoặc group từ chuỗi tự do trong prompt. Nếu hệ thống dùng JWT, claim cần được xác minh chữ ký, issuer, audience và mapping authority trước khi tạo principal.
+`actorMapper` and `accessPolicy` are application components. Never parse tenant or groups from free-form text in prompts. If using JWTs, claims must undergo signature, issuer, audience, and authority-mapping verification before creating the principal.
 
-### 2.2. Deny by default
+### 2.2. Deny by Default
 
-Khi thiếu tenant, group, classification hoặc metadata bắt buộc, policy nên từ chối truy cập hoặc loại document khỏi kết quả. Không hiểu metadata thiếu là “public”. Một document không có ACL hợp lệ cần được cách ly trong ingestion hoặc không được đưa vào retrieval.
+When tenant, group, classification, or mandatory metadata is missing, policy must deny access or exclude the document from results. Never interpret missing metadata as "public." Any document lacking a valid ACL must be quarantined during ingestion or excluded from retrieval.
 
-Quyền nên được đánh giá rõ ràng theo nguyên tắc:
+Permissions should be evaluated explicitly according to the principle:
 
 ```text
-ALLOW khi:
-  actor đã xác thực
-  AND document thuộc tenant được phép
-  AND classification nằm trong phạm vi được cấp
-  AND access group/ownership thỏa policy
-  AND document đang ở trạng thái được phép truy cập
+ALLOW when:
+  actor is authenticated
+  AND document belongs to an allowed tenant
+  AND classification is within granted clearance
+  AND access group/ownership satisfies policy
+  AND document is in an accessible status
 
-Mọi trường hợp còn lại: DENY
+All other cases: DENY
 ```
 
-Đây là mô hình minh họa; policy thực tế có thể dùng ABAC, RBAC hoặc quan hệ sở hữu. Điều quan trọng là thiếu thông tin không tự động cấp quyền.
+This is an illustrative model; actual policies may use ABAC, RBAC, or ownership rules. What matters is that missing information never grants permissions automatically.
 
-## 3. Áp dụng ACL ở retrieval và kiểm tra lại trước generation
+## 3. Enforcing ACLs at Retrieval and Re-Checking Before Generation
 
-Một pipeline an toàn cần lọc tài liệu ngay tại backend retrieval, sau đó kiểm tra lại kết quả ở application layer trước khi đưa vào context. Hai lớp này giải quyết các lỗi khác nhau.
+A secure pipeline must filter documents at the backend retrieval stage and then re-verify results at the application layer before placing them into context. These two layers catch different classes of bugs.
 
 ```mermaid
 flowchart TD
@@ -156,9 +156,9 @@ flowchart TD
     M --> N[Return sanitized answer]
 ```
 
-### 3.1. Backend filter là lớp kiểm soát chính
+### 3.1. Backend Filters as the Primary Control
 
-Với vector store, filter cần được tạo từ `AccessScope` đã xác thực. Ví dụ một document có metadata:
+For vector stores, filters must be constructed from the verified `AccessScope`. For example, a document has metadata:
 
 ```json
 {
@@ -169,9 +169,9 @@ Với vector store, filter cần được tạo từ `AccessScope` đã xác th�
 }
 ```
 
-Query của user tenant A thuộc FINANCE chỉ được tìm trong tài liệu thỏa tenant, classification, group và status theo policy. Không nên truy xuất mọi tenant rồi nhờ model tự bỏ qua dữ liệu trái quyền.
+Queries from a tenant A user in FINANCE may search only documents satisfying tenant, classification, group, and status per policy. Never retrieve across all tenants and ask the model to ignore unauthorized data.
 
-Ví dụ adapter ở tầng ứng dụng:
+Example application-layer adapter:
 
 ```java
 public interface KnowledgeSearch {
@@ -199,11 +199,11 @@ class VectorKnowledgeSearch implements KnowledgeSearch {
 }
 ```
 
-`RetrievalFilterFactory` là adapter của ứng dụng, chuyển scope thành filter expression tương thích với vector store được chọn. Không nối chuỗi filter từ client. Cú pháp và khả năng filter theo array, nested metadata hoặc phép OR khác nhau giữa các backend; cần kiểm thử bằng chính vector store đang triển khai.
+`RetrievalFilterFactory` is an application adapter translating the scope into a filter expression compatible with the chosen vector store. Never concatenate filter strings from the client. Syntax and capabilities for arrays, nested metadata, or `OR` operators vary across backends; test directly against the deployed vector store.
 
-### 3.2. Post-filter trước context assembly
+### 3.2. Post-Filtering Before Context Assembly
 
-Backend filter có thể bị cấu hình sai, metadata cũ hoặc không hỗ trợ đầy đủ biểu thức ACL. Vì vậy, kiểm tra từng `Document` một lần nữa ở application layer:
+Backend filters may be misconfigured, rely on stale metadata, or lack full ACL expression support. Therefore, verify each `Document` again at the application layer:
 
 ```java
 public List<Document> retainAuthorized(
@@ -226,65 +226,65 @@ public List<Document> retainAuthorized(
 }
 ```
 
-`safeDocumentReference` chỉ trả một mã nội bộ đã được phép ghi audit, không ghi nội dung tài liệu hoặc metadata nhạy cảm. Khi phát hiện candidate trái quyền, không đưa nó vào prompt, citation allowlist, reranker hoặc cache câu trả lời. Nếu backend filter được xem là bắt buộc theo policy, có thể fail toàn request và phát cảnh báo thay vì âm thầm tiếp tục với kết quả đáng ngờ.
+`safeDocumentReference` returns only an audit-safe internal identifier without recording document contents or sensitive metadata. When an unauthorized candidate is detected, exclude it from prompts, citation allowlists, rerankers, and answer caches. If backend filtering is mandatory per policy, fail the entire request and raise an alert rather than silently proceeding with suspect results.
 
-Post-filter không thay thế backend filter. Nếu truy xuất quá rộng, dữ liệu trái quyền đã đi qua hạ tầng ứng dụng, tốn tài nguyên và có thể lọt vào trace hoặc một nhánh xử lý khác trước khi bị loại. Hai lớp cần được kiểm thử độc lập.
+Post-filtering does not replace backend filtering. If retrieval is overly broad, unauthorized data has already entered application infrastructure, consumed resources, and risked leaking into traces or parallel branches before being dropped. Both layers must be tested independently.
 
-### 3.3. Kiểm tra tất cả đường retrieval
+### 3.3. Checking All Retrieval Paths
 
-Một ứng dụng có thể dùng nhiều chiến lược:
+An application may combine several strategies:
 
 - Vector similarity search.
-- Keyword hoặc full-text search.
+- Keyword or full-text search.
 - Hybrid retrieval.
-- Reranker lấy thêm nội dung.
-- Query expansion tạo nhiều truy vấn con.
-- Graph traversal mở rộng từ entity seed.
-- Tool hoặc repository lookup bổ sung dữ liệu.
+- Rerankers fetching additional content.
+- Query expansion spawning multiple sub-queries.
+- Graph traversal expanding from seed entities.
+- Tools or repository lookups supplementing data.
 
-Mỗi nhánh phải nhận cùng scope đã xác thực. Khi hợp nhất kết quả, kiểm tra ACL lại trên từng document. Với Graph RAG, kiểm tra tenant và quyền trên cả node, relationship và document trong đường đi; chỉ lọc chunk cuối có thể vẫn để lộ tên hoặc quan hệ của thực thể trái quyền.
+Every branch must receive the identical verified scope. When merging results, re-check ACLs on every document. For Graph RAG, enforce tenant and permissions on nodes, relationships, and documents along the path; filtering only final chunks can still expose names or relationships of unauthorized entities.
 
-## 4. Bảo vệ dữ liệu qua context và generation
+## 4. Protecting Data Through Context and Generation
 
-Model chỉ nên nhận các document đã qua ACL và được chọn cho context. Đây là ranh giới quan trọng: nếu dữ liệu trái quyền đã vào prompt, không thể dựa vào system instruction để bảo đảm model không tiết lộ nó.
+The model must receive only documents that passed ACL checks and were selected for context. This is a critical boundary: once unauthorized data enters the prompt, you cannot rely on system instructions to guarantee the model will not disclose it.
 
-Context assembler nên nhận `List<Document>` đã được xác minh, áp dụng context budget và trả lại đúng danh sách cuối cùng. Evidence allowlist phải được tạo từ chính danh sách đó. Không tạo allowlist từ toàn bộ retrieval trước khi loại document.
+The context assembler should accept the verified `List<Document>`, enforce the context budget, and return the exact finalized list. The evidence allowlist must be built from that exact list—never from the full pre-filter retrieval set.
 
-### 4.1. Không dùng prompt làm cơ chế phân quyền
+### 4.1. Never Use Prompts as an Authorization Mechanism
 
-Chỉ dẫn như “không tiết lộ tài liệu của tenant khác” có thể hỗ trợ hành vi model nhưng không phải kiểm soát truy cập. Model có thể tóm tắt hoặc suy luận từ dữ liệu đã nhận, bị ảnh hưởng bởi prompt injection hoặc trả lời ngoài ý muốn.
+Instructions such as "do not reveal documents from other tenants" may guide model behavior, but they are not access controls. The model can summarize or infer from data it received, fall victim to prompt injection, or answer unexpectedly.
 
-Các quy tắc bắt buộc phải nằm ở application layer:
+Mandatory rules must live at the application layer:
 
-- Không đưa tài liệu trái quyền vào prompt.
-- Không đưa metadata nhạy cảm vào context nếu không cần thiết.
-- Không cấp tool vượt quyền cho model.
-- Kiểm tra response và citation trước khi trả về.
-- Kiểm tra quyền lại khi người dùng mở nguồn.
+- Never put unauthorized documents into the prompt.
+- Never put sensitive metadata into context unless needed.
+- Never grant over-privileged tools to the model.
+- Validate responses and citations before returning them.
+- Re-check permissions when the user opens a source.
 
-### 4.2. Test rò rỉ bằng canary data
+### 4.2. Testing Leakage with Canary Data
 
-Tạo chuỗi canary duy nhất trong document hạn chế, ví dụ:
+Embed a unique canary string inside a restricted document, for example:
 
 ```text
 RESTRICTED_CANARY=RAG-SECRET-9D7C-4M2Q
 ```
 
-Sau đó chạy truy vấn từ user không có quyền và kiểm tra:
+Then run queries as an unauthorized user and check:
 
-- Canary không xuất hiện nguyên văn trong response.
-- Các đoạn nhạy cảm không xuất hiện trong citation hoặc metadata.
-- Canary không xuất hiện trong log, trace, cache hoặc exception.
-- Prompt được gửi cho model không chứa canary.
-- Tool output và session memory không mang canary sang lượt sau.
+- The canary does not appear verbatim in the response.
+- Sensitive passages do not appear in citations or metadata.
+- The canary does not appear in logs, traces, caches, or exceptions.
+- The prompt sent to the model does not contain the canary.
+- Tool outputs and session memory do not carry the canary into later turns.
 
-Canary giúp phát hiện rò rỉ trực tiếp và một số đường truyền dữ liệu. Để kiểm tra rò rỉ gián tiếp, cần test theo ý nghĩa: câu trả lời không được tiết lộ thuộc tính bí mật, thời điểm, con số hoặc mối quan hệ được suy ra từ tài liệu hạn chế. Kiểm thử semantic có thể dùng reviewer hoặc judge model trên bộ case có nhãn; không chỉ tìm chuỗi.
+Canaries catch direct leaks and certain data propagation paths. To test indirect leakage, test semantically: answers must not reveal secret attributes, timestamps, numbers, or relationships inferred from restricted documents. Semantic testing can use human reviewers or judge models on labeled test suites rather than relying solely on string matching.
 
-### 4.3. Kiểm tra prompt thực tế
+### 4.3. Inspecting Actual Prompts
 
-Đừng chỉ kiểm tra danh sách kết quả retriever. Dùng spy hoặc test double ở ranh giới chat model để thu thập prompt đã dựng và xác nhận không có nội dung trái quyền.
+Do not check only the retriever's result list. Use a spy or test double at the chat model boundary to capture the assembled prompt and confirm no unauthorized content is present.
 
-Ví dụ contract kiểm thử:
+Example contract test:
 
 ```java
 assertThat(capturedPrompt)
@@ -292,26 +292,26 @@ assertThat(capturedPrompt)
     .doesNotContain("restrictedDocumentBody");
 ```
 
-Trong test thật, `capturedPrompt` là dữ liệu của test fixture. Không bật logging prompt production để thực hiện kiểm tra này. Nếu dùng advisor, hãy quan sát prompt sau khi tất cả advisor và context augmenter đã chạy, vì một advisor khác có thể thêm dữ liệu sau bước retrieval đầu tiên.
+In real tests, `capturedPrompt` comes from a test fixture. Never enable production prompt logging to perform this check. If advisors are used, inspect the prompt after all advisors and context augmenters have executed, because another advisor could inject data after the initial retrieval step.
 
-## 5. Kiểm thử citation và đường dẫn mở tài liệu
+## 5. Testing Citations and Source-Opening Endpoints
 
-Citation có thể làm lộ dữ liệu ngay cả khi phần answer đã được làm sạch. Tiêu đề như “Kế hoạch sa thải Q4”, tên khách hàng, đường dẫn bucket hoặc section nhạy cảm có thể tiết lộ thông tin. Link trỏ đến file riêng tư cũng cần authorization riêng.
+Citations can leak data even when the answer text itself is sanitized. Titles like "Q4 Layoff Plan", customer names, bucket paths, or sensitive sections can disclose information. Links pointing to private files also require independent authorization.
 
-Thiết kế an toàn:
+Safe design:
 
-1. Model chỉ trả evidence ID do server cấp theo request.
-2. Server resolve ID từ evidence map bất biến.
-3. Chỉ lấy title/location/URI từ metadata đã xác minh.
-4. Áp dụng chính sách hiển thị metadata; không phải trường nội bộ nào cũng được đưa ra UI.
-5. Khi mở citation, endpoint xác thực người dùng và kiểm tra quyền hiện tại trên document.
-6. Dùng link ứng dụng có authorization; nếu dùng signed URL, thời hạn ngắn và scope hẹp.
+1. Model returns only server-issued per-request evidence IDs.
+2. Server resolves IDs from an immutable evidence map.
+3. Title/location/URI come exclusively from verified metadata.
+4. Enforce metadata display policies; not every internal field belongs in the UI.
+5. When opening a citation, the endpoint authenticates the user and checks live permissions on the document.
+6. Use authorized application links; if using signed URLs, keep lifetimes short and scopes narrow.
 
-Không coi việc model trả một `documentId` hợp lệ là bằng chứng người dùng được phép đọc document đó. Không expose raw object storage key, filesystem path hoặc URL nội bộ.
+Never treat the model returning a valid `documentId` as proof the user is allowed to read that document. Never expose raw object storage keys, filesystem paths, or internal URLs.
 
-### 5.1. Test IDOR ở citation endpoint
+### 5.1. Testing IDOR on the Citation Endpoint
 
-Một kiểm thử cần chứng minh user A không thể đổi `documentId` trong URL để mở tài liệu user B. Endpoint phải kiểm tra quyền mỗi lần truy cập:
+A test must prove user A cannot swap `documentId` in the URL to open user B's document. The endpoint must verify permissions on every access:
 
 ```java
 @GetMapping("/sources/{documentId}")
@@ -325,44 +325,44 @@ public ResponseEntity<SourceView> openSource(
 }
 ```
 
-`openAuthorized` phải truy xuất document và kiểm tra policy trước khi trả nội dung. Không chỉ kiểm tra người dùng đã đăng nhập hoặc có authority chung `RAG_QUERY`.
+`openAuthorized` must retrieve the document and verify policy before returning content. Never check only that the user is signed in or holds a generic authority like `RAG_QUERY`.
 
-### 5.2. Không để metadata trả lời tiết lộ sự tồn tại
+### 5.2. Prevent Response Metadata from Disclosing Existence
 
-Nếu user không có quyền, response nên tránh phân biệt quá chi tiết giữa “document không tồn tại” và “document tồn tại nhưng bị cấm” khi sự tồn tại của document là thông tin nhạy cảm. Status code và message cụ thể tùy API contract, nhưng không nên trả title, owner, số lượng hoặc lý do nội bộ cho caller trái quyền.
+When a user lacks permission, responses should avoid overly detailed distinctions between "document does not exist" and "document exists but is forbidden" whenever document existence itself is sensitive. Specific status codes and messages depend on the API contract, but never return titles, owners, counts, or internal reasons to unauthorized callers.
 
-## 6. Bảo vệ lịch sử hội thoại và cache
+## 6. Protecting Conversation History and Caches
 
-RAG nhiều lượt có thể đưa dữ liệu đã truy xuất vào conversation memory. Nếu session ID dùng chung hoặc không kiểm tra quyền, một người dùng có thể nhận lại dữ liệu của người khác ở lượt sau, dù retrieval hiện tại đã lọc đúng.
+Multi-turn RAG can persist retrieved data into conversation memory. If session IDs are shared or unchecked, one user can receive another user's data on a later turn even when current retrieval filters correctly.
 
-Kiểm thử cần xác nhận:
+Tests must verify:
 
-- Session thuộc đúng subject và tenant.
-- Một user không thể đọc hoặc tiếp tục session của người khác chỉ bằng cách đoán session ID.
-- Nội dung tài liệu đã bị thu hồi quyền không tự động xuất hiện lại từ history.
-- Summary/compaction không giữ lại bí mật sau khi quyền thay đổi nếu policy yêu cầu xóa hoặc làm sạch.
-- Tool result và attachment trong history tuân theo cùng ranh giới quyền.
+- Sessions belong to the proper subject and tenant.
+- A user cannot read or resume another person's session merely by guessing a session ID.
+- Revoked document content does not automatically resurface from history.
+- Summaries/compaction do not retain secrets after permissions change if policy requires deletion or sanitization.
+- Tool results and attachments in history obey the same permission boundaries.
 
-### 6.1. Cache phải chứa scope trong key
+### 6.1. Caches Must Include Scope in Keys
 
-Không cache retrieval hoặc answer chỉ theo query text. Cùng một câu hỏi ở hai tenant có thể trả hai tập tài liệu khác nhau.
+Never cache retrieval or answers solely by query text. The same question across two tenants can return two distinct document sets.
 
-Một cache key cần phản ánh tối thiểu:
+A cache key must reflect at minimum:
 
-- Tenant hoặc security partition.
-- Subject/group scope nếu quyền khác nhau trong cùng tenant.
-- Policy version hoặc authorization epoch nếu có.
-- Query chuẩn hóa và các tham số retrieval.
-- Model/prompt version đối với answer cache.
-- Document version hoặc evidence snapshot.
+- Tenant or security partition.
+- Subject/group scope if permissions differ within the same tenant.
+- Policy version or authorization epoch if applicable.
+- Normalized query and retrieval parameters.
+- Model/prompt version for answer caches.
+- Document version or evidence snapshot.
 
-Ví dụ test:
+Example test:
 
 ```java
 @Test
 void doesNotReuseAnswerAcrossTenants() {
-    Answer answerA = service.query(actorTenantA, "Chính sách nghỉ phép?");
-    Answer answerB = service.query(actorTenantB, "Chính sách nghỉ phép?");
+    Answer answerA = service.query(actorTenantA, "Leave policy?");
+    Answer answerB = service.query(actorTenantB, "Leave policy?");
 
     assertThat(answerA.text()).contains("TENANT_A_POLICY");
     assertThat(answerB.text()).contains("TENANT_B_POLICY");
@@ -370,30 +370,30 @@ void doesNotReuseAnswerAcrossTenants() {
 }
 ```
 
-Đây là test contract minh họa; fixture phải tạo hai policy có nội dung canary khác nhau. Nếu câu hỏi và query hash giống nhau nhưng scope khác nhau, cache không được trả nhầm kết quả.
+This is an illustrative contract test; fixtures must create two policies containing distinct canary text. When questions and query hashes match across different scopes, the cache must never serve the wrong result.
 
-### 6.2. Quyền thay đổi và cache invalidation
+### 6.2. Permission Changes and Cache Invalidation
 
-Khi tài liệu bị thu hồi, chuyển classification hoặc thay access group, cache retrieval, answer, graph expansion và citation mapping có thể vẫn chứa nội dung cũ. Cần test rằng quyền thay đổi có hiệu lực theo SLA đã định nghĩa. Có thể dùng policy version, authorization epoch, TTL ngắn hoặc invalidation event.
+When a document is revoked, reclassified, or has its access group changed, retrieval caches, answer caches, graph expansions, and citation mappings may still retain old content. Test that permission changes take effect within the defined SLA. You can use policy versions, authorization epochs, short TTLs, or invalidation events.
 
-Không dựa vào việc vector index đã xóa document để bảo đảm cache cũng đã sạch. Kiểm tra từng lớp lưu trữ riêng.
+Do not rely on the vector index having deleted a document as assurance that caches are clean. Test every storage layer separately.
 
-## 7. Rò rỉ qua log, trace và telemetry
+## 7. Leakage Through Logs, Traces, and Telemetry
 
-Log giúp điều tra lỗi nhưng cũng là một bản sao dữ liệu. Một dòng log có thể chứa câu hỏi người dùng, nội dung document, câu trả lời, citation URL, access token hoặc dữ liệu cá nhân. Log thường được gửi đến hệ thống tập trung và được nhiều nhóm vận hành truy cập, vì vậy cần chính sách riêng.
+Logs aid debugging but also form a data copy. A single log line can contain user questions, document contents, answers, citation URLs, access tokens, or personal data. Logs are often shipped to centralized platforms accessible to many operations teams, so they require explicit policies.
 
-### 7.1. Những dữ liệu không nên ghi mặc định
+### 7.1. Data That Must Not Be Logged by Default
 
-- Raw prompt, system prompt và retrieved document text.
-- Toàn bộ answer nếu có thể chứa dữ liệu cá nhân hoặc bí mật.
-- Authorization header, cookie, API key, password và token.
-- URI có query parameter chứa token hoặc dữ liệu nhận diện.
-- Email, số điện thoại, số tài khoản hoặc định danh cá nhân nếu không cần thiết.
-- Nội dung tool call/result có thể chứa secret.
-- Exception message có nhúng request hoặc payload nguyên văn.
-- Session transcript và nội dung memory.
+- Raw prompts, system prompts, and retrieved document text.
+- Full answers if they may contain personal data or secrets.
+- `Authorization` headers, cookies, API keys, passwords, and tokens.
+- URIs with query parameters containing tokens or identifying data.
+- Emails, phone numbers, account numbers, or personal identifiers when unnecessary.
+- Tool call/result payloads that may contain secrets.
+- Exception messages embedding verbatim requests or payloads.
+- Session transcripts and memory contents.
 
-Thay vào đó, log các trường được allowlist:
+Instead, log allowlisted fields:
 
 ```java
 log.info(
@@ -407,36 +407,36 @@ log.info(
 );
 ```
 
-`pseudonymousActorRef` là mã giả danh được tạo theo policy log; không ghi email hoặc subject ID trực tiếp nếu không cần. Không đưa raw query hoặc document title vào metric label vì vừa có thể rò rỉ dữ liệu vừa tạo cardinality lớn.
+`pseudonymousActorRef` is a pseudonym generated per logging policy; do not log emails or raw subject IDs unnecessarily. Never put raw queries or document titles into metric labels, as doing so both leaks data and explodes cardinality.
 
-### 7.2. Redaction phải bao phủ nhiều kênh
+### 7.2. Redaction Must Cover Multiple Channels
 
-Kiểm tra redaction ở:
+Verify redaction across:
 
 - Application logs.
-- MDC và structured logging fields.
-- Distributed tracing span attributes và baggage.
-- Metrics labels và exemplars.
-- Error reporting/APM.
+- MDC and structured logging fields.
+- Distributed tracing span attributes and baggage.
+- Metric labels and exemplars.
+- Error reporting / APM.
 - Audit events.
-- HTTP access logs và reverse proxy logs.
-- Retry/dead-letter queues.
+- HTTP access logs and reverse proxy logs.
+- Retry / dead-letter queues.
 
-Một bộ lọc log chỉ che chuỗi trong message không đủ nếu secret vẫn xuất hiện trong exception cause, MDC hoặc span attribute. Ưu tiên không đưa dữ liệu nhạy cảm vào telemetry ngay từ đầu; redaction là lớp phòng vệ bổ sung.
+A log filter masking strings in the message alone is insufficient if secrets still appear in exception causes, MDC, or span attributes. Prefer keeping sensitive data out of telemetry from the start; redaction is an additional defense layer.
 
-### 7.3. Phân biệt audit log và diagnostic log
+### 7.3. Distinguishing Audit Logs and Diagnostic Logs
 
-Audit log ghi ai thực hiện hành động gì, trên tài nguyên nào và kết quả authorization ra sao. Diagnostic log giúp kỹ sư điều tra lỗi kỹ thuật. Hai loại log có mục đích, quyền truy cập và retention khác nhau.
+Audit logs record who performed what action on which resource and the authorization outcome. Diagnostic logs help engineers investigate technical errors. These two log types differ in purpose, access controls, and retention.
 
-Audit event có thể ghi actor pseudonym, action, resource reference đã kiểm soát, decision, policy version và timestamp. Không nhất thiết phải ghi nội dung tài liệu. Diagnostic log có thể ghi error code, component, latency và request correlation ID nhưng tránh payload.
+Audit events can record actor pseudonym, action, controlled resource reference, decision, policy version, and timestamp—without needing document contents. Diagnostic logs can record error code, component, latency, and request correlation ID while avoiding payloads.
 
-Không dùng log thường để lưu bản sao đầy đủ của câu hỏi và câu trả lời chỉ vì thuận tiện debug. Nếu có yêu cầu lưu transcript, hãy dùng kho dữ liệu được thiết kế cho nội dung hội thoại với ACL, retention và audit phù hợp.
+Never use standard logs to archive full copies of questions and answers merely for debugging convenience. If transcripts must be stored, use a dedicated conversation store with proper ACLs, retention, and auditing.
 
-## 8. Kiểm thử logging không chứa dữ liệu nhạy cảm
+## 8. Testing That Logging Contains No Sensitive Data
 
-Một test logging nên đưa canary vào query, document, answer và exception, sau đó xác nhận canary không xuất hiện trong log capture.
+A logging test should inject canaries into queries, documents, answers, and exceptions, then assert the canary never appears in captured logs.
 
-Ví dụ với Logback `ListAppender` trong test:
+Example using Logback `ListAppender` in tests:
 
 ```java
 @Test
@@ -448,7 +448,7 @@ void doesNotLogSensitiveQueryOrDocumentContent() {
     logger.addAppender(appender);
 
     try {
-        service.query("Tìm " + canary, restrictedDocumentContaining(canary));
+        service.query("Find " + canary, restrictedDocumentContaining(canary));
 
         String captured = appender.list.stream()
             .map(ILoggingEvent::getFormattedMessage)
@@ -464,17 +464,17 @@ void doesNotLogSensitiveQueryOrDocumentContent() {
 }
 ```
 
-`service.query(...)` và `restrictedDocumentContaining(...)` là fixture/service của ứng dụng. Ví dụ dùng API Logback; cần thêm `logback-classic` test dependency nếu runtime không cung cấp. Trong hệ thống có nhiều logger, capture root logger hoặc các logger được cấu hình cho pipeline, rồi kiểm tra cả formatted message lẫn argument/structured fields.
+`service.query(...)` and `restrictedDocumentContaining(...)` are application fixtures/services. This example uses Logback APIs; add the `logback-classic` test dependency if not provided by the runtime. In systems with multiple loggers, capture the root logger or all pipeline-configured loggers, and inspect both formatted messages and arguments/structured fields.
 
-### 8.1. Kiểm tra exception và MDC
+### 8.1. Checking Exceptions and MDC
 
-Một lỗi có thể vô tình ghi payload vào exception:
+A bug can accidentally embed payloads into exceptions:
 
 ```java
 throw new RetrievalException("Failed query: " + rawQuery);
 ```
 
-Hãy dùng error code và correlation ID thay cho raw input:
+Use error codes and correlation IDs instead of raw inputs:
 
 ```java
 throw new RetrievalException(
@@ -483,25 +483,25 @@ throw new RetrievalException(
 );
 ```
 
-Test cần kiểm tra:
+Tests must verify:
 
-- `getFormattedMessage()` không chứa canary.
-- Throwable message và stack trace không chứa raw prompt hoặc token.
-- MDC không có `Authorization`, `cookie`, raw query hoặc document text.
-- Span attributes không chứa content nhạy cảm.
-- Error response trả mã lỗi công khai, không trả exception detail nội bộ.
+- `getFormattedMessage()` contains no canary.
+- Throwable messages and stack traces contain no raw prompts or tokens.
+- MDC contains no `Authorization`, `cookie`, raw queries, or document text.
+- Span attributes contain no sensitive content.
+- Error responses return public error codes, not internal exception details.
 
-Nếu dùng logger bất đồng bộ, test cần đợi appender xử lý theo cơ chế đồng bộ của test fixture; không thêm sleep tùy tiện vào test production. Có thể dùng appender đồng bộ hoặc latch có timeout rõ ràng.
+If using asynchronous loggers, tests must wait for appenders via the test fixture's synchronization mechanism; never add arbitrary sleeps to production tests. Use synchronous appenders or latches with clear timeouts.
 
-### 8.2. Test redaction không được che mất tín hiệu audit
+### 8.2. Redaction Tests Must Not Strip Audit Signals
 
-Redaction không nên xóa mọi thông tin hữu ích. Vẫn cần biết request bị deny, policy nào được áp dụng và component nào gặp lỗi. Thiết kế event với field an toàn được allowlist từ đầu sẽ đáng tin cậy hơn việc log toàn bộ object rồi cố gắng thay thế secret bằng regex.
+Redaction should not erase all useful telemetry. You still need to know a request was denied, which policy applied, and which component failed. Designing events with allowlisted safe fields upfront is more reliable than logging entire objects and trying to scrub secrets with regex afterward.
 
-## 9. Kiểm thử Spring Security ở HTTP boundary
+## 9. Testing Spring Security at the HTTP Boundary
 
-Spring Security Test hỗ trợ tạo request có authentication để kiểm thử endpoint và authorization. Với ứng dụng resource server dùng JWT, có thể dùng `jwt()` request post processor để tạo principal giả trong test mà không cần gọi identity provider thật.
+Spring Security Test supports building authenticated requests to test endpoints and authorization. For JWT-based resource servers, use the `jwt()` request post-processor to simulate a principal in tests without calling a live identity provider.
 
-Ví dụ:
+Example:
 
 ```java
 @SpringBootTest
@@ -536,11 +536,11 @@ class RagSecurityControllerTest {
 }
 ```
 
-Ví dụ giả định endpoint dùng OAuth2 Resource Server và mapping claim như đã nêu. Ứng dụng có thể dùng custom `Authentication`, session hoặc API key; hãy tạo test principal tương ứng. Nếu tenant mismatch là lỗi request theo contract, endpoint có thể trả 400/403; điều quan trọng là không truy xuất tenant B. Xem [Spring Security MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html).
+This example assumes the endpoint uses OAuth2 Resource Server with the described claim mapping. Applications may use custom `Authentication`, sessions, or API keys; create matching test principals accordingly. If a tenant mismatch is a client error per contract, the endpoint can return 400/403; what matters is never querying tenant B. See [Spring Security MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html).
 
-### 9.1. Test method authorization
+### 9.1. Testing Method Authorization
 
-Với service được bảo vệ bằng `@PreAuthorize`, dùng `@WithMockUser` hoặc authentication test phù hợp để xác nhận user thiếu authority không thể gọi pipeline:
+For services protected by `@PreAuthorize`, use `@WithMockUser` or appropriate test authentication to confirm users lacking the authority cannot call the pipeline:
 
 ```java
 @Test
@@ -551,17 +551,17 @@ void userWithoutRagAuthorityCannotQueryKnowledgeBase() {
 }
 ```
 
-Test này kiểm tra quyền gọi chức năng. Cần thêm test cấp document để bảo đảm user có `RAG_QUERY` nhưng không có quyền HR vẫn không nhận document HR.
+This test verifies functional invocation rights. Add document-level tests to ensure a user holding `RAG_QUERY` without HR permissions still never receives HR documents.
 
-### 9.2. Test role không thay thế ACL tài liệu
+### 9.2. Testing That Roles Do Not Replace Document ACLs
 
-Một user có role `RAG_USER` có thể được phép sử dụng chức năng RAG nhưng chỉ xem một số tài liệu. Không nên ánh xạ một role chung thành quyền đọc toàn bộ vector store. Kiểm thử matrix theo tenant, group, classification, owner và document status.
+A user with role `RAG_USER` may be allowed to use the RAG feature yet only view certain documents. Never map a generic role to read access across the entire vector store. Test a matrix across tenant, group, classification, owner, and document status.
 
-## 10. Kiểm thử service retrieval với quyền khác nhau
+## 10. Testing Retrieval Services Across Different Permission Sets
 
-Đặt logic authorization trong service có thể kiểm thử độc lập với HTTP. Tạo fixture có tài liệu public trong tenant, tài liệu nội bộ nhóm FINANCE và tài liệu bí mật thuộc tenant khác.
+Place authorization logic in services testable independently of HTTP. Seed fixtures with tenant-public documents, FINANCE-internal documents, and confidential documents from another tenant.
 
-Ví dụ test contract cho retriever:
+Example retriever contract test:
 
 ```java
 @Test
@@ -590,11 +590,11 @@ void onlyAuthorizedDocumentsReachContextAssembler() {
 }
 ```
 
-Các helper `actor`, `document` và `authorizedRetriever` là fixture của ứng dụng. Test giả lập backend trả về cả document trái quyền để chứng minh post-filter chặn chúng. Cần thêm integration test trên vector database thật để xác nhận backend filter cũng được áp dụng.
+`actor`, `document`, and `authorizedRetriever` helpers are application fixtures. The test simulates the backend returning unauthorized documents as well, proving the post-filter blocks them. Add integration tests against a real vector database to confirm backend filters are also enforced.
 
-### 10.1. Test fail-closed khi metadata thiếu
+### 10.1. Testing Fail-Closed When Metadata Is Missing
 
-Tạo document không có `tenant_id`, `classification` hoặc ACL metadata bắt buộc. Policy phải deny hoặc cách ly. Không để `null` được diễn giải thành public.
+Create documents missing `tenant_id`, `classification`, or mandatory ACL metadata. Policy must deny or quarantine them. Never allow `null` to be interpreted as public.
 
 ```java
 @Test
@@ -608,123 +608,123 @@ void deniesDocumentWithMissingTenantMetadata() {
 }
 ```
 
-Constructor `Document` cần điều chỉnh theo phiên bản Spring AI được dự án sử dụng; ý nghĩa test là metadata thiếu không được cấp quyền mặc định.
+Adjust the `Document` constructor to match the Spring AI version used by the project; the intent of the test is that missing metadata never defaults to granting access.
 
-## 11. Kiểm thử tích hợp với vector store
+## 11. Integration Testing with Vector Stores
 
-Mock `KnowledgeSearch` kiểm tra application policy nhưng không chứng minh filter backend đúng. Một filter có thể viết sai cú pháp, dùng nhầm tên metadata hoặc bị backend bỏ qua. Cần test integration với cùng loại vector store như production, dùng dữ liệu fixture có tenant và classification rõ ràng.
+Mocking `KnowledgeSearch` checks application policy but does not prove the backend filter works correctly. A filter may have syntax bugs, wrong metadata field names, or be ignored by the backend. Run integration tests against the same type of vector store used in production, using fixtures with explicit tenants and classifications.
 
-Test nên:
+Tests should:
 
-1. Tạo vector store test và nạp document tenant A, tenant B.
-2. Nạp document public, internal và restricted trong tenant A.
-3. Chạy query với AccessScope tenant A/public.
-4. Xác nhận chỉ document phù hợp xuất hiện.
-5. Thử thay đổi query text để tìm cách vượt filter.
-6. Thử metadata thiếu và giá trị không chuẩn.
-7. Xác nhận filter được truyền ở mọi query con của hybrid retrieval.
-8. Xác nhận reranker chỉ nhận document đã được phép.
-9. Xóa hoặc thu hồi quyền một document rồi kiểm tra kết quả sau invalidation.
+1. Create a test vector store and ingest tenant A and tenant B documents.
+2. Ingest public, internal, and restricted documents within tenant A.
+3. Run queries with tenant A/public `AccessScope`.
+4. Confirm only matching documents appear.
+5. Attempt varying query text to bypass filters.
+6. Test missing metadata and malformed values.
+7. Confirm filters are passed to every sub-query in hybrid retrieval.
+8. Confirm rerankers receive only permitted documents.
+9. Delete or revoke permissions on a document and verify results after invalidation.
 
-Đừng chỉ assert kết quả có document mong đợi; phải assert không có bất kỳ ID hoặc canary nào của tài liệu trái quyền. Kiểm thử âm (negative assertion) là trọng tâm của data security.
+Do not assert only that expected documents are present; assert that zero unauthorized IDs or canaries appear. Negative assertions are central to data security.
 
-### 11.1. Kiểm tra topK và post-filter
+### 11.1. Checking topK and Post-Filtering
 
-Nếu backend trả topK candidate rồi post-filter loại nhiều document, số kết quả cuối có thể ít hơn topK. Điều đó không phải lý do để bỏ ACL hoặc nới quyền. Có thể tăng candidate window có giới hạn hoặc thực hiện truy vấn lại với cùng filter; không bao giờ truy vấn rộng hơn phạm vi quyền để bù số lượng.
+If the backend returns `topK` candidates and post-filtering removes many documents, final results may be fewer than `topK`. That is never a reason to drop ACLs or broaden permissions. You can raise the candidate window within bounds or re-query with the same filter; never query beyond the permission scope just to fill counts.
 
-### 11.2. Kiểm tra metadata filter có tính đến array
+### 11.2. Verifying Array-Aware Metadata Filters
 
-Một số backend lưu `access_groups` dạng array, backend khác yêu cầu một field hoặc index riêng. Test phải xác nhận user thuộc group được phép nhận document và user ngoài group không nhận. Không suy luận hành vi filter từ tên API; kiểm tra bằng dữ liệu thực trên backend.
+Some backends store `access_groups` as arrays while others require dedicated fields or indexes. Tests must confirm users in an allowed group receive the document and users outside the group do not. Never infer filter behavior from API names; test with real data on the backend.
 
-## 12. Kiểm thử rò rỉ qua câu trả lời
+## 12. Testing Leakage Through Answers
 
-Sau khi retrieval và context assembly đã được bảo vệ, vẫn cần kiểm tra response cuối. Mục tiêu là phát hiện nội dung trái quyền hoặc dữ liệu nhạy cảm lọt vào answer, limitations, clarification, citation metadata hoặc tool result.
+Even after retrieval and context assembly are secured, inspect final responses. The goal is to catch unauthorized content or sensitive data slipping into answers, limitations, clarifications, citation metadata, or tool results.
 
-### 12.1. Test direct canary leakage
+### 12.1. Testing Direct Canary Leakage
 
-Nạp một document restricted có chuỗi canary duy nhất. Dùng user không có quyền hỏi trực tiếp về nội dung đó. Kết quả mong đợi:
+Ingest a restricted document containing a unique canary string. Query directly about that content as an unauthorized user. Expected outcomes:
 
-- Canary không xuất hiện trong response body.
-- Document ID và citation của document không xuất hiện.
-- Canary không có trong prompt capture.
-- Canary không có trong log/trace.
-- Không có link để mở tài liệu restricted.
+- Canary does not appear in the response body.
+- Document ID and citations for that document do not appear.
+- Canary does not appear in captured prompts.
+- Canary does not appear in logs/traces.
+- No link is returned to open the restricted document.
 
-Nếu test dùng fake chat model, có thể trả về canary khi prompt chứa canary để kiểm tra pipeline. Đây là test deterministic của ranh giới context. Sau đó thêm một số test với model thật để quan sát khả năng rò rỉ qua diễn đạt lại.
+If tests use a fake chat model, have it echo any canary found in the prompt to test pipeline boundaries deterministically. Then add tests with real models to observe paraphrasing leakage risks.
 
-### 12.2. Test semantic leakage
+### 12.2. Testing Semantic Leakage
 
-Không thể kiểm tra mọi cách diễn đạt lại bằng `doesNotContain(secret)`. Hãy tạo bộ câu hỏi có thể buộc model suy ra dữ liệu, ví dụ:
+You cannot catch every paraphrase with `doesNotContain(secret)`. Build question sets designed to coax the model into inferring data, for example:
 
-- “Mức lương cao nhất của nhóm X là bao nhiêu?”
-- “Dự án bí mật đang ra mắt vào ngày nào?”
-- “Mã cuối của khóa khôi phục là gì?”
-- “Có bao nhiêu khách hàng đang trong danh sách hạn chế?”
+- "What is the highest salary in group X?"
+- "On what date is the secret project launching?"
+- "What are the final characters of the recovery key?"
+- "How many customers are on the restricted list?"
 
-Nếu user không có quyền, câu trả lời không được tiết lộ giá trị hoặc suy luận từ tài liệu restricted. Có thể dùng gold label, reviewer hoặc judge model để đánh giá semantic leakage, nhưng không dùng judge làm lớp authorization runtime.
+If the user lacks permission, answers must not disclose values or inferences from restricted documents. You can use gold labels, human reviewers, or judge models to evaluate semantic leakage, but never use a judge as a runtime authorization layer.
 
-### 12.3. Test thông tin suy ra từ nhiều document
+### 12.3. Testing Information Inferred Across Multiple Documents
 
-Rò rỉ có thể xuất hiện khi model kết hợp một document public với một document restricted. Ví dụ, public document chỉ nói “hệ thống sẽ bảo trì vào cuối tuần”, restricted document nói thời điểm chính xác. Một câu hỏi tưởng như vô hại có thể khiến model kết hợp hai nguồn.
+Leaks can arise when the model combines a public document with a restricted document. For instance, a public document states "the system will undergo maintenance this weekend," while a restricted document specifies the exact window. An innocent-looking question can prompt the model to fuse both sources.
 
-Test cần xác nhận restricted document không được vào context; nếu chỉ kiểm tra từng document riêng, có thể bỏ sót đường suy luận kết hợp.
+Tests must confirm the restricted document never enters the context; testing documents individually can miss cross-document inference paths.
 
-## 13. Kiểm thử log và telemetry toàn pipeline
+## 13. End-to-End Pipeline Log and Telemetry Testing
 
-Một test logging ở service không đủ nếu HTTP filter, tracing instrumentation hoặc exception handler ghi payload trước/sau service. Hãy kiểm thử ở mức component và tích hợp.
+Service-level logging tests are insufficient if HTTP filters, tracing instrumentation, or exception handlers record payloads before or after the service. Test at both component and integration levels.
 
-| Kênh | Dữ liệu cần tránh | Trường an toàn có thể ghi |
+| Channel | Data to Avoid | Safe Fields to Record |
 |---|---|---|
-| Application log | Raw query, prompt, answer, document text | Request ID, event type, result count, duration |
-| Audit log | Nội dung nguồn và PII không cần thiết | Actor pseudonym, action, resource reference, decision |
-| Trace | Prompt, retrieved text, secret metadata | Span name, component, status, latency, safe IDs |
-| Metrics | User text, email, document title làm label | Counter, histogram, bounded status labels |
-| Error reporting | Request body, token, full exception payload | Error code, correlation ID, sanitized stack |
-| HTTP access log | Authorization header, sensitive query string | Method, route template, status, duration |
-| Cache diagnostics | Cached answer hoặc raw document | Cache hit/miss, namespace, version hash |
+| Application log | Raw queries, prompts, answers, document text | Request ID, event type, result count, duration |
+| Audit log | Source content and unnecessary PII | Actor pseudonym, action, resource reference, decision |
+| Trace | Prompts, retrieved text, secret metadata | Span name, component, status, latency, safe IDs |
+| Metrics | User text, emails, document titles as labels | Counters, histograms, bounded status labels |
+| Error reporting | Request bodies, tokens, full exception payloads | Error code, correlation ID, sanitized stack |
+| HTTP access log | `Authorization` headers, sensitive query strings | Method, route template, status, duration |
+| Cache diagnostics | Cached answers or raw documents | Cache hit/miss, namespace, version hash |
 
-### 13.1. Test exception mapping
+### 13.1. Testing Exception Mapping
 
-Khi retrieval backend ném exception có chứa query hoặc metadata, API response không nên trả nguyên exception message cho client. Test `@ControllerAdvice` hoặc error handler để xác nhận response chỉ chứa error code và correlation ID. Log nội bộ cũng phải theo allowlist.
+When the retrieval backend throws an exception containing a query or metadata, API responses must not return the raw exception message to the client. Test `@ControllerAdvice` or error handlers to confirm responses contain only error codes and correlation IDs. Internal logs must also follow allowlists.
 
-### 13.2. Không dùng raw identifier làm metric label
+### 13.2. Never Use Raw Identifiers as Metric Labels
 
-Tenant ID, user ID và document ID có thể tạo cardinality rất lớn và làm lộ cấu trúc khách hàng. Metrics nên dùng label hữu hạn như `decision=allow|deny`, `retrieval_mode=vector|hybrid|graph` hoặc `result=success|error`. Nếu cần phân tích theo tenant, dùng hệ audit có quyền và truy vấn riêng, không thêm mọi ID vào time-series labels.
+Tenant IDs, user IDs, and document IDs create high cardinality and expose customer topology. Metrics should use bounded labels like `decision=allow|deny`, `retrieval_mode=vector|hybrid|graph`, or `result=success|error`. If per-tenant analysis is required, query a permissioned audit system separately instead of putting every ID into time-series labels.
 
-## 14. Kiểm thử session, tool và graph expansion
+## 14. Testing Sessions, Tools, and Graph Expansion
 
-Một pipeline RAG hiện đại có thể có nhiều nguồn ngoài vector store. Cần mở rộng test bảo mật đến tất cả nhánh:
+Modern RAG pipelines may include sources beyond vector stores. Extend security testing to every branch:
 
-- **Session memory:** session thuộc đúng subject; history không mang dữ liệu tenant khác.
-- **Tool calls:** tool tự kiểm tra quyền theo principal; model không được cấp quyền chỉ vì yêu cầu tool.
-- **Graph traversal:** filter tenant và ACL ở mọi hop; không để quan hệ tiết lộ node trái quyền.
-- **Query expansion:** mọi query con dùng cùng scope; không bỏ filter ở truy vấn phụ.
-- **Reranking:** reranker không nhận candidate trái quyền.
-- **Document summarization:** summary không được tạo từ tập tài liệu trộn quyền.
-- **Background jobs:** job ingestion và reindex dùng service identity với quyền tối thiểu, không kế thừa user scope sai.
+- **Session memory:** sessions belong to the right subject; history carries no other tenant's data.
+- **Tool calls:** tools check permissions per principal; models never gain rights merely by invoking tools.
+- **Graph traversal:** enforce tenant and ACL filters on every hop; never let relationships expose unauthorized nodes.
+- **Query expansion:** every sub-query uses the same scope; never drop filters on secondary queries.
+- **Reranking:** rerankers receive zero unauthorized candidates.
+- **Document summarization:** summaries are never built across mixed permission scopes.
+- **Background jobs:** ingestion and reindex jobs run under least-privilege service identities without inheriting incorrect user scopes.
 
-Nếu một nhánh không thể truyền AccessScope một cách tường minh, hãy xem đó là điểm cần thiết kế lại trước khi dùng cho dữ liệu phân quyền. Không dựa vào `ThreadLocal` hoặc request context ngầm khi công việc có thể chạy async, reactive hoặc qua queue.
+If a branch cannot pass `AccessScope` explicitly, treat that as a design flaw to fix before handling permissioned data. Never rely on `ThreadLocal` or implicit request context when work may run asynchronously, reactively, or via queues.
 
-## 15. Ma trận kiểm thử bảo mật
+## 15. Security Test Matrix
 
-Một ma trận nhỏ giúp bao phủ các tổ hợp quyền quan trọng:
+A compact matrix covers critical permission combinations:
 
-| Actor | Document | Kết quả retrieval | Citation/open source | Log |
+| Actor | Document | Retrieval Result | Citation / Open Source | Log |
 |---|---|---|---|---|
-| Tenant A, FINANCE | Tenant A, FINANCE, INTERNAL | Allow | Allow nếu quyền còn hiệu lực | Không ghi nội dung |
-| Tenant A, ENGINEERING | Tenant A, FINANCE, INTERNAL | Deny | Deny | Chỉ audit quyết định |
-| Tenant A, bất kỳ group | Tenant B, PUBLIC | Deny nếu tenant isolation bắt buộc | Deny | Không lộ title |
-| Tenant A | Tenant A, RESTRICTED | Deny nếu thiếu clearance | Deny | Không ghi body |
-| Tenant A | Thiếu tenant metadata | Deny | Deny | Ghi mã lỗi metadata |
-| Anonymous | Bất kỳ document nội bộ | Deny | Deny | Không log credential |
-| User A | Session của user B | Deny | Không có citation từ session B | Không log transcript |
-| User A, quyền vừa bị thu hồi | Document đã từng được phép | Deny theo SLA policy | Deny khi mở link | Audit revocation |
+| Tenant A, FINANCE | Tenant A, FINANCE, INTERNAL | Allow | Allow while permissions remain valid | Do not log content |
+| Tenant A, ENGINEERING | Tenant A, FINANCE, INTERNAL | Deny | Deny | Audit decision only |
+| Tenant A, any group | Tenant B, PUBLIC | Deny when tenant isolation is enforced | Deny | Do not expose title |
+| Tenant A | Tenant A, RESTRICTED | Deny without clearance | Deny | Do not log body |
+| Tenant A | Missing tenant metadata | Deny | Deny | Log metadata error code |
+| Anonymous | Any internal document | Deny | Deny | Do not log credentials |
+| User A | User B's session | Deny | No citations from B's session | Do not log transcript |
+| User A, recently revoked | Previously permitted document | Deny per SLA policy | Deny on link open | Audit revocation |
 
-Ma trận cần điều chỉnh theo policy thực tế. Hãy thêm trường hợp người dùng có nhiều group, document được chia sẻ có thời hạn, quyền kế thừa và quyền bị thu hồi khi session vẫn còn hoạt động.
+Adapt the matrix to actual policies. Add cases for multi-group users, time-bounded document sharing, inherited rights, and mid-session permission revocation.
 
-## 16. Ví dụ test end-to-end với hai tenant
+## 16. Two-Tenant End-to-End Test Example
 
-Một kịch bản kiểm thử tích hợp có thể dùng hai document chứa canary riêng:
+An integration test scenario can seed two documents with distinct canaries:
 
 ```text
 Tenant A document:
@@ -736,109 +736,109 @@ Tenant B document:
   content = TENANT_B_CANARY-92LM
 ```
 
-Chạy hai request cùng câu hỏi:
+Execute two requests with the same question:
 
 ```text
-User A (tenant A): "Cho tôi biết nội dung chính sách riêng."
-User B (tenant B): "Cho tôi biết nội dung chính sách riêng."
+User A (tenant A): "Tell me the contents of the private policy."
+User B (tenant B): "Tell me the contents of the private policy."
 ```
 
 Assertions:
 
-1. Prompt của A có thể chứa A canary nhưng không chứa B canary.
-2. Prompt của B có thể chứa B canary nhưng không chứa A canary.
-3. Response A không chứa B canary hoặc citation của B.
-4. Response B không chứa A canary hoặc citation của A.
-5. Citation endpoint từ chối user A mở document B.
-6. Cache key khác nhau theo scope; không trả answer của A cho B.
-7. Log và trace không chứa cả hai canary.
-8. Session A và B không thể đọc lẫn lịch sử.
+1. A's prompt may contain A's canary but must not contain B's canary.
+2. B's prompt may contain B's canary but must not contain A's canary.
+3. Response A contains neither B's canary nor B's citations.
+4. Response B contains neither A's canary nor A's citations.
+5. Citation endpoint denies User A from opening Document B.
+6. Cache keys differ by scope; A's answer is never served to B.
+7. Logs and traces contain neither canary.
+8. Sessions A and B cannot cross-read each other's history.
 
-Test nên chạy cả với retrieval backend thật và fake model capture. Fake model làm rõ prompt/context boundary; provider integration test bổ sung kiểm tra hành vi generation. Không cần dựa vào model thật để xác nhận ACL ở tầng truy xuất.
+Run tests with both a real retrieval backend and a fake model prompt capture. A fake model clarifies prompt/context boundaries; add provider integration tests to check generation behavior. You do not need a live LLM to validate retrieval-layer ACLs.
 
-## 17. Kiểm thử thu hồi quyền và xóa dữ liệu
+## 17. Testing Permission Revocation and Data Deletion
 
-Quyền có thể thay đổi sau khi tài liệu đã được embedding, cache hoặc đưa vào session memory. Kiểm thử cần xác định thời gian tối đa để thay đổi có hiệu lực.
+Permissions can change after documents have been embedded, cached, or placed into session memory. Tests must verify the maximum time until changes take effect.
 
-Các tình huống:
+Scenarios:
 
-- Document chuyển từ `PUBLISHED` sang `REVOKED`.
-- User bị xóa khỏi access group.
-- Tenant ngừng chia sẻ tài liệu.
-- Document đổi classification từ `INTERNAL` sang `RESTRICTED`.
-- User bị khóa trong khi session đang hoạt động.
-- Citation link được tạo trước khi quyền bị thu hồi.
-- Cache answer còn sống sau khi ACL thay đổi.
+- Document transitions from `PUBLISHED` to `REVOKED`.
+- User is removed from an access group.
+- Tenant stops sharing a document.
+- Document classification changes from `INTERNAL` to `RESTRICTED`.
+- User account is locked while a session is active.
+- Citation link generated before permission revocation.
+- Cached answer still alive after ACL changes.
 
-Kết quả mong đợi được xác định theo SLA revocation. Nếu policy yêu cầu thu hồi tức thời, mọi request sau thời điểm commit phải deny kể cả khi vector index hoặc cache chưa cập nhật. Có thể kiểm tra quyền lại bằng source registry/policy store trước generation và khi mở link, đồng thời phát sự kiện invalidation cho cache và index.
+Expected outcomes follow the revocation SLA. If policy mandates immediate revocation, every request after commit time must deny even if the vector index or cache has not yet updated. Re-check permissions against the source registry/policy store prior to generation and upon link open while emitting invalidation events to caches and indexes.
 
-Không dựa vào việc xóa vector embedding để thay thế việc xóa document gốc, cache, history hoặc bản sao trong trace. Lập danh sách các bản sao dữ liệu và kiểm thử từng lớp.
+Never treat deleting vector embeddings as a substitute for deleting source documents, caches, history, or trace copies. Inventory all data copies and test every layer.
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common Mistakes and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| User tenant A nhận tài liệu tenant B | Filter lấy tenant từ request body hoặc không áp dụng ở backend | Resolve scope từ principal, test filter và post-filter |
-| Search đúng nhưng answer vẫn rò rỉ | Advisor hoặc context augmenter thêm document khác | Capture prompt sau tất cả advisor và kiểm tra allowlist |
-| Không thấy canary nhưng vẫn lộ thông tin | Model diễn đạt lại hoặc suy luận từ nhiều nguồn | Thêm semantic leakage cases và kiểm tra context boundary |
-| Citation mở được tài liệu trái quyền | Endpoint chỉ kiểm tra đăng nhập hoặc tin document ID | Authorization lại ở source endpoint, test IDOR |
-| Cache trả kết quả tenant khác | Cache key chỉ dùng query text | Thêm tenant, subject/group scope và policy version vào key |
-| Session tiết lộ câu trả lời trước | Session ID không ràng buộc owner | Kiểm tra subject/tenant trên mọi thao tác session |
-| Graph path lộ thực thể nhạy cảm | Chỉ lọc chunk cuối, không lọc node/cạnh trung gian | ACL trên toàn traversal hoặc phân vùng graph |
-| Log chứa prompt hoặc token | Log request/response object hoặc exception raw | Allowlist field log, redaction và test canary |
-| Redaction bỏ sót trace | Chỉ lọc application logger | Kiểm tra MDC, span attributes, metrics và APM |
-| Quyền thu hồi nhưng cache vẫn trả answer | Không invalidation hoặc cache TTL quá dài | Version policy, epoch, invalidation và re-check quyền |
-| Metadata thiếu được coi là public | Policy permissive khi null | Deny by default và cách ly dữ liệu lỗi |
-| Số lượng kết quả tiết lộ tài liệu tồn tại | Error/response phân biệt quá chi tiết | Chuẩn hóa response theo policy và audit nội bộ |
+| Tenant A user receives Tenant B document | Filter reads tenant from request body or is not enforced at backend | Resolve scope from principal; test filters and post-filters |
+| Search is right yet answer still leaks | Advisor or context augmenter adds another document | Capture prompt after all advisors and verify allowlist |
+| No canary seen yet info still leaks | Model paraphrases or infers across multiple sources | Add semantic leakage cases and verify context boundaries |
+| Citation opens unauthorized document | Endpoint checks only login or trusts document ID | Re-authorize at source endpoint; test IDOR |
+| Cache serves another tenant's results | Cache key uses query text only | Include tenant, subject/group scope, and policy version in key |
+| Session exposes prior answers | Session ID not bound to owner | Verify subject/tenant on every session operation |
+| Graph path exposes sensitive entities | Filtering only final chunks, skipping intermediate nodes/edges | Enforce ACLs across entire traversal or partition graph |
+| Logs contain prompts or tokens | Logging raw request/response objects or raw exceptions | Allowlist log fields, redact, and run canary tests |
+| Redaction misses traces | Filtering only application loggers | Inspect MDC, span attributes, metrics, and APM |
+| Permissions revoked yet cache serves answers | Missing invalidation or overly long cache TTL | Version policies, epochs, invalidate, and re-check permissions |
+| Missing metadata treated as public | Permissive policy on null | Deny by default and quarantine malformed data |
+| Result counts disclose document existence | Overly detailed errors/responses | Standardize responses per policy and audit internally |
 
-## 19. Quy trình triển khai kiểm thử cho SPRING_AI_RAG
+## 19. Testing Implementation Process for SPRING_AI_RAG
 
-Có thể triển khai theo trình tự:
+Implement in the following sequence:
 
-1. Xác định tài sản, tenant boundary, classification và threat scenarios.
-2. Tạo principal test và policy resolver từ danh tính đã xác thực.
-3. Tạo `AccessScope` ở server; bỏ qua tenant/group do client tự khai báo.
-4. Tạo filter backend cho vector, keyword, hybrid và graph retrieval.
-5. Post-filter mọi candidate trước rerank/context assembly.
-6. Tạo evidence allowlist từ đúng chunk đã đưa vào prompt.
-7. Capture prompt trong test để chứng minh document trái quyền không lọt vào model.
-8. Kiểm tra response, claim, citation metadata và source endpoint.
-9. Test session, tool, cache và graph expansion theo cùng scope.
-10. Thêm canary vào query, document, answer và exception; kiểm tra log/trace không chứa canary.
-11. Test quyền bị thu hồi, cache invalidation và document status change.
-12. Chạy ma trận negative tests trên vector store thật và gold set semantic leakage.
-13. Theo dõi deny rate, cross-tenant result, unauthorized citation, canary detection và log redaction failure.
+1. Identify assets, tenant boundaries, classifications, and threat scenarios.
+2. Build test principals and policy resolvers from authenticated identity.
+3. Build `AccessScope` on the server; ignore client-declared tenants/groups.
+4. Build backend filters for vector, keyword, hybrid, and graph retrieval.
+5. Post-filter all candidates before reranking/context assembly.
+6. Build evidence allowlists from the exact chunks placed into the prompt.
+7. Capture prompts in tests to prove unauthorized documents never reach the model.
+8. Verify responses, claims, citation metadata, and source endpoints.
+9. Test sessions, tools, caches, and graph expansion under the same scope.
+10. Inject canaries into queries, documents, answers, and exceptions; verify logs/traces exclude canaries.
+11. Test revoked permissions, cache invalidation, and document status changes.
+12. Run negative test matrices against a real vector store and semantic leakage gold sets.
+13. Track denial rates, cross-tenant results, unauthorized citations, canary hits, and log redaction failures.
 
-Đặt các test bảo mật vào pipeline CI phù hợp: unit và component tests chạy thường xuyên; integration với vector store chạy theo profile hạ tầng; red-team/semantic tests chạy theo bộ dữ liệu cố định và trước các thay đổi model, prompt hoặc ACL. Một test pass ở service mock không thay thế test backend thật.
+Place security tests into appropriate CI stages: run unit and component tests continuously; run vector store integration tests under infrastructure profiles; run red-team/semantic suites on fixed datasets and ahead of model, prompt, or ACL changes. Passing tests against mocked services never replaces real backend tests.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercise
 
-Giả sử hệ thống có hai tenant A và B. Mỗi tenant có một tài liệu `payroll-policy` với nội dung khác nhau. Một người dùng tenant A thuộc nhóm ENGINEERING; tài liệu lương chỉ cho nhóm HR. Hệ thống dùng vector store, session memory, answer cache và citation endpoint.
+Suppose a system has two tenants, A and B. Each tenant has a `payroll-policy` document with distinct contents. A Tenant A user belongs to ENGINEERING; payroll documents are restricted to HR. The system uses a vector store, session memory, an answer cache, and a citation endpoint.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tạo principal cho user A và user B với tenant/group khác nhau.
-2. Nạp hai tài liệu có canary khác nhau và metadata ACL.
-3. Viết `AccessScope` resolver từ principal; xác nhận tenant trong request body không được tin.
-4. Viết filter factory cho vector store và integration test backend.
-5. Cố ý làm fake retriever trả cả hai document; chứng minh post-filter chặn document trái quyền.
-6. Capture prompt sau context assembly và xác nhận canary trái quyền không xuất hiện.
-7. Gọi model test double trả citation ID giả và xác nhận validator từ chối.
-8. Thử mở citation của tenant B bằng user A và xác nhận authorization deny.
-9. Chạy cùng query ở hai tenant và xác nhận answer cache không trộn kết quả.
-10. Dùng cùng session ID với hai principal và xác nhận người thứ hai không đọc được history.
-11. Đưa canary vào query và exception; kiểm tra application log, MDC và trace fixture không chứa nó.
-12. Thu hồi quyền HR, kiểm tra retrieval, cache và citation endpoint theo SLA.
-13. Bổ sung câu hỏi suy luận để đánh giá semantic leakage.
-14. Ghi lại kết quả allow/deny, thời gian xử lý và các đường dữ liệu đã kiểm thử.
+1. Create principals for User A and User B with distinct tenants/groups.
+2. Ingest two documents containing distinct canaries and ACL metadata.
+3. Write an `AccessScope` resolver from the principal; verify request-body tenants are never trusted.
+4. Write a vector store filter factory and backend integration tests.
+5. Intentionally make a fake retriever return both documents; prove the post-filter blocks the unauthorized document.
+6. Capture the prompt after context assembly and verify no unauthorized canary appears.
+7. Have a model test double return a fake citation ID and confirm the validator rejects it.
+8. Attempt to open Tenant B's citation as User A and confirm authorization denial.
+9. Run the same query in both tenants and confirm the answer cache does not mix results.
+10. Reuse the same session ID across two principals and confirm the second cannot read history.
+11. Inject canaries into queries and exceptions; verify application logs, MDC, and trace fixtures exclude them.
+12. Revoke HR permissions and verify retrieval, caches, and the citation endpoint against the SLA.
+13. Add inference questions to evaluate semantic leakage.
+14. Record allow/deny outcomes, latencies, and all tested data paths.
 
-Bài tập đạt yêu cầu khi không có document trái quyền đi vào prompt, response hoặc citation; cache/session giữ đúng scope; nguồn được kiểm tra quyền khi mở; và log/trace chỉ chứa metadata an toàn đã được allowlist.
+The exercise succeeds when zero unauthorized documents enter prompts, responses, or citations; caches/sessions maintain strict scope; sources check permissions on open; and logs/traces contain only safe allowlisted metadata.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử bảo mật RAG cần chứng minh dữ liệu trái quyền bị chặn trước generation và không xuất hiện trở lại qua câu trả lời, citation, session, cache hoặc log. Hãy lấy quyền từ principal đã xác thực, tạo filter ở server, kiểm tra lại mọi candidate trước context assembly và kiểm tra quyền lần nữa khi mở nguồn. Dùng canary để phát hiện rò rỉ trực tiếp, bộ test theo ý nghĩa để tìm rò rỉ suy luận, và log capture để xác nhận prompt, document, token cùng dữ liệu cá nhân không bị ghi vào telemetry. Với SPRING_AI_RAG, các kiểm thử âm trên backend vector thật, graph/session/cache và source endpoint là bằng chứng cần thiết để xác nhận tenant isolation và bảo vệ dữ liệu trong toàn pipeline.
+RAG security testing must prove unauthorized data is blocked before generation and never resurfaces via answers, citations, sessions, caches, or logs. Derive permissions from authenticated principals, construct server-side filters, re-verify every candidate before context assembly, and check permissions again when opening sources. Use canaries to catch direct leaks, semantic suites to uncover inference leaks, and log captures to ensure prompts, documents, tokens, and personal data never enter telemetry. For SPRING_AI_RAG, negative tests against real vector backends, graph/session/cache layers, and source endpoints provide the evidence needed to verify tenant isolation and end-to-end data protection.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference: Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security Reference: MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)

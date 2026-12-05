@@ -1,27 +1,27 @@
-# Quản lý lịch cập nhật và mức độ mới của kho tài liệu
+# Managing Update Schedules and Knowledge Base Freshness
 
-Trong ứng dụng **SPRING_AI_RAG**, chất lượng câu trả lời phụ thuộc vào việc kho tri thức có phản ánh đúng trạng thái hiện tại của các nguồn hay không. Một policy vừa được sửa nhưng vector store vẫn giữ revision cũ có thể khiến trợ lý trả lời sai dù retrieval và generation hoạt động bình thường. Tương tự, một tài liệu đã bị thu hồi nhưng chunk vẫn còn trong index có thể tiếp tục xuất hiện trong context.
+In a **SPRING_AI_RAG** application, answer quality depends on whether the knowledge base accurately reflects the current state of its sources. A policy that was just edited while the vector store still holds an old revision can cause the assistant to answer incorrectly even though retrieval and generation work normally. Similarly, a document that has been revoked while its chunks remain in the index can continue appearing in context.
 
-Quản lý freshness cần phối hợp lịch cập nhật, đồng bộ thay đổi, versioning, xóa dữ liệu cũ và giám sát độ trễ. Lịch chạy chỉ quyết định khi nào hệ thống kiểm tra nguồn; nó không chứng minh dữ liệu đã được cập nhật thành công. Cần lưu checkpoint, xác minh kết quả ghi index và đo khoảng thời gian từ lúc nguồn thay đổi đến lúc revision mới có thể được truy xuất.
+Managing freshness requires coordinating update schedules, change synchronization, versioning, stale data deletion, and lag monitoring. A schedule only decides when the system checks a source; it does not prove that data was successfully updated. You must persist checkpoints, verify index writes, and measure the time elapsed from when a source changes until the new revision becomes retrievable.
 
-## 1. Freshness của kho tri thức là gì?
+## 1. What Is Knowledge Base Freshness?
 
-Freshness mô tả mức độ cập nhật của nội dung trong kho tri thức so với nguồn có thẩm quyền. Một tài liệu có thể đã được ingest thành công từ lâu nhưng không còn mới nếu nguồn thay đổi sau lần đồng bộ gần nhất.
+Freshness describes how up to date content in the knowledge base is compared to the authoritative source. A document may have been ingested successfully in the past yet no longer be fresh if the source changed after the most recent sync.
 
-Phân biệt một số mốc thời gian:
+Distinguish several timestamps:
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 | --- | --- | --- |
-| `source_updated_at` | Thời điểm nguồn xác nhận nội dung thay đổi | Policy được sửa lúc 09:00 |
-| `change_detected_at` | Thời điểm connector phát hiện thay đổi | Poller thấy revision mới lúc 09:04 |
-| `ingest_started_at` | Thời điểm job bắt đầu xử lý | Worker bắt đầu lúc 09:05 |
-| `indexed_at` | Thời điểm chunk mới được ghi và xác minh trong index | Vector store sẵn sàng lúc 09:07 |
-| `activated_at` | Thời điểm revision được phép dùng trong retrieval | Catalog chuyển active lúc 09:08 |
-| `last_successful_sync_at` | Thời điểm lần đồng bộ thành công gần nhất của nguồn | Sync thành công lúc 09:08 |
+| `source_updated_at` | Time the source confirms content changed | Policy edited at 09:00 |
+| `change_detected_at` | Time the connector detects the change | Poller sees new revision at 09:04 |
+| `ingest_started_at` | Time the job starts processing | Worker starts at 09:05 |
+| `indexed_at` | Time new chunks are written and verified in the index | Vector store ready at 09:07 |
+| `activated_at` | Time the revision is allowed for use in retrieval | Catalog switches active at 09:08 |
+| `last_successful_sync_at` | Time of the source's most recent successful sync | Sync succeeds at 09:08 |
 
-Không nên dùng một field `updated_at` duy nhất cho tất cả mốc. Nếu source timestamp và indexed timestamp bị trộn lẫn, dashboard có thể báo tài liệu mới dù chunk mới chưa được kích hoạt.
+Do not use a single `updated_at` field for all milestones. If source timestamps and indexed timestamps are mixed, a dashboard might report a document as fresh even though the new chunks have not yet been activated.
 
-Hai chỉ số hữu ích:
+Two useful metrics:
 
 \[
 IngestionLag = activated\_at - source\_updated\_at
@@ -31,43 +31,43 @@ IngestionLag = activated\_at - source\_updated\_at
 FreshnessAge = now - source\_updated\_at\_of\_active\_revision
 \]
 
-`IngestionLag` đo thời gian hệ thống cần để đưa một thay đổi vào retrieval. `FreshnessAge` đo độ cũ của revision đang phục vụ truy vấn. Nếu nguồn không cung cấp `source_updated_at` đáng tin cậy, phải dùng tín hiệu thay thế như event sequence, revision ID hoặc thời điểm lần kiểm tra nguồn thành công; cần ghi rõ đó là ước lượng.
+`IngestionLag` measures how long the system takes to bring a change into retrieval. `FreshnessAge` measures how old the revision currently serving queries is. If the source does not provide a reliable `source_updated_at`, use a substitute signal such as event sequence, revision ID, or last successful source check timestamp; clearly label it as an estimate.
 
-## 2. Xác định freshness SLO theo từng loại nguồn
+## 2. Defining Freshness SLOs by Source Type
 
-Không phải mọi tài liệu đều cần đồng bộ với cùng tần suất. Một policy bảo mật, bảng giá, hướng dẫn vận hành sự cố và tài liệu tham khảo ít thay đổi có mức độ quan trọng và tốc độ thay đổi khác nhau.
+Not every document needs to be synced at the same frequency. A security policy, pricing table, incident runbook, and rarely changing reference doc differ in criticality and rate of change.
 
-Hãy xác định SLO theo ít nhất bốn yếu tố:
+Define SLOs based on at least four factors:
 
-- **Volatility**: nguồn thay đổi thường xuyên đến mức nào?
-- **Impact**: nếu dữ liệu cũ, hậu quả đối với người dùng hoặc nghiệp vụ lớn đến đâu?
-- **Change signal**: nguồn có webhook/event, modified timestamp, revision hoặc API delta không?
-- **Sync cost**: đọc, parse, embed và ghi index tốn bao nhiêu thời gian/tài nguyên?
+- **Volatility**: how frequently does the source change?
+- **Impact**: if data is stale, how severe is the consequence for users or the business?
+- **Change signal**: does the source provide webhooks/events, modified timestamps, revisions, or a delta API?
+- **Sync cost**: how much time/resources do reading, parsing, embedding, and indexing consume?
 
-Ví dụ ma trận lịch:
+Example schedule matrix:
 
-| Nhóm nguồn | Ví dụ | Cơ chế ưu tiên | Freshness SLO minh họa |
+| Source group | Examples | Preferred mechanism | Illustrative freshness SLO |
 | --- | --- | --- | --- |
-| Rất quan trọng, thay đổi nhanh | Quy định quyền truy cập, trạng thái sự cố | Event-driven + polling đối soát | 5–15 phút |
-| Quan trọng, thay đổi vừa | Policy vận hành, runbook, quy trình nội bộ | Polling định kỳ + webhook nếu có | 1 giờ |
-| Tham khảo kỹ thuật | Tài liệu API, hướng dẫn tích hợp | Polling theo lịch | 6–24 giờ |
-| Ít thay đổi | Tài liệu nền, glossary, handbook | Lịch thưa + full reconciliation | 7–30 ngày |
+| Critical, fast-changing | Access rules, incident status | Event-driven + reconciliation polling | 5–15 minutes |
+| Important, moderately changing | Operational policies, runbooks, internal procedures | Periodic polling + webhook if available | 1 hour |
+| Technical reference | API docs, integration guides | Scheduled polling | 6–24 hours |
+| Low churn | Foundational docs, glossaries, handbooks | Sparse schedule + full reconciliation | 7–30 days |
 
-Các khoảng thời gian chỉ là ví dụ. Chủ sở hữu dữ liệu và nghiệp vụ phải phê duyệt SLO. Với tài liệu có hiệu lực theo thời điểm, freshness còn phải tính cả `effective_from`, `effective_to` và trạng thái phê duyệt. Một revision mới hơn về thời gian tạo chưa chắc đã có hiệu lực để dùng.
+These intervals are examples only. Data and business owners must approve the SLOs. For time-effective documents, freshness must also account for `effective_from`, `effective_to`, and approval status. A revision with a newer creation time is not necessarily effective for use.
 
-Không đặt lịch quá dày chỉ để dashboard trông mới. Nếu nguồn không thay đổi, polling mỗi phút có thể chỉ tạo request, chi phí và log mà không cải thiện freshness. Ưu tiên webhook/change feed khi nguồn hỗ trợ, sau đó dùng polling làm cơ chế khôi phục event bị mất.
+Do not set overly aggressive schedules just to make dashboards look fresh. If a source has not changed, polling every minute may only generate requests, cost, and logs without improving freshness. Prefer webhooks/change feeds when supported by the source, and use polling as a recovery mechanism for missed events.
 
-## 3. Chọn giữa event-driven, polling và full reconciliation
+## 3. Choosing Between Event-Driven, Polling, and Full Reconciliation
 
-Ba cơ chế thường phối hợp với nhau:
+The three mechanisms commonly work together:
 
-| Cơ chế | Cách hoạt động | Ưu điểm | Hạn chế |
+| Mechanism | How it works | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Event-driven | Nguồn phát webhook/message khi tài liệu thay đổi | Độ trễ thấp, tránh đọc nguồn không đổi | Có thể mất, trùng hoặc đến sai thứ tự; phụ thuộc khả năng nguồn |
-| Scheduled polling | Định kỳ hỏi nguồn về các thay đổi từ checkpoint | Đơn giản, dễ kiểm soát và khôi phục | Có độ trễ ít nhất bằng chu kỳ poll; có thể tốn API quota |
-| Full reconciliation | Định kỳ duyệt inventory đầy đủ để so sánh nguồn và index | Phát hiện drift, event bị mất và dữ liệu mồ côi | Tốn thời gian, chi phí và cần snapshot/scan nhất quán |
+| Event-driven | Source emits a webhook/message when a document changes | Low latency, avoids reading unchanged sources | Can be lost, duplicated, or out of order; depends on source capabilities |
+| Scheduled polling | Periodically queries the source for changes since a checkpoint | Simple, easy to control and recover | Latency is at least one poll interval; may consume API quota |
+| Full reconciliation | Periodically scans the full inventory to compare source and index | Detects drift, missed events, and orphan data | Time-consuming, costly, and requires consistent snapshots/scans |
 
-Một kiến trúc thực tế thường dùng event-driven để cập nhật nhanh, scheduled polling để bắt các thay đổi bị bỏ lỡ và full reconciliation để đối soát định kỳ. Không nên coi webhook là nguồn duy nhất nếu nhà cung cấp không bảo đảm giao nhận ít nhất một lần hoặc không có API truy vấn lại sự kiện.
+A practical architecture typically uses event-driven updates for speed, scheduled polling to catch missed changes, and full reconciliation for periodic auditing. Do not rely on webhooks as the sole mechanism if the provider does not guarantee at-least-once delivery or lacks an event replay API.
 
 ```mermaid
 flowchart TD
@@ -86,35 +86,35 @@ flowchart TD
     L --> M[Freshness metrics + audit]
 ```
 
-Event và poller nên đưa thay đổi vào cùng một pipeline xử lý chuẩn hóa. Nhờ vậy, hai nguồn kích hoạt cùng một revision không tạo ra hai cách ghi index khác nhau.
+Events and pollers should feed changes into the same normalized processing pipeline. That way, two triggers for the same revision do not produce two different ways of writing to the index.
 
-## 4. Thiết kế lịch theo source registry
+## 4. Designing Schedules via a Source Registry
 
-Không nên hard-code một lịch riêng cho từng loại tài liệu trong nhiều class. Hãy lưu cấu hình đồng bộ trong source registry hoặc catalog để có thể thay đổi cadence, bật/tắt nguồn và xem trạng thái vận hành.
+Avoid hard-coding separate schedules for each document type across multiple classes. Store sync configuration in a source registry or catalog so you can change cadence, enable/disable sources, and inspect operational status.
 
-Các field thường cần:
+Commonly needed fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `source_id` | ID nguồn ổn định |
-| `tenant_id` | Phạm vi tenant do backend quản lý |
-| `connector_type` | Loại connector: Git, SharePoint, database, HTTP API... |
-| `enabled` | Nguồn có được đồng bộ không |
+| `source_id` | Stable source ID |
+| `tenant_id` | Backend-managed tenant scope |
+| `connector_type` | Connector type: Git, SharePoint, database, HTTP API... |
+| `enabled` | Whether the source is synced |
 | `sync_mode` | `EVENT`, `POLL`, `HYBRID`, `MANUAL` |
-| `poll_interval` | Chu kỳ kiểm tra nguồn |
-| `cron_expression` | Lịch theo thời điểm nếu cần |
-| `zone_id` | Múi giờ áp dụng cho lịch nghiệp vụ |
-| `freshness_slo` | Mức trễ tối đa được chấp nhận |
-| `last_successful_sync_at` | Lần sync thành công gần nhất |
-| `next_run_at` | Thời điểm đủ điều kiện chạy tiếp |
-| `checkpoint` | Cursor/watermark của nguồn |
-| `active_revision_id` | Revision đang được retrieval dùng |
-| `last_error_code` | Lỗi gần nhất theo mã ổn định |
-| `consecutive_failures` | Số lần thất bại liên tiếp |
+| `poll_interval` | Source check interval |
+| `cron_expression` | Time-of-day schedule if needed |
+| `zone_id` | Timezone applied to business schedules |
+| `freshness_slo` | Maximum acceptable lag |
+| `last_successful_sync_at` | Most recent successful sync |
+| `next_run_at` | Next eligible run time |
+| `checkpoint` | Source cursor/watermark |
+| `active_revision_id` | Revision currently used by retrieval |
+| `last_error_code` | Latest error by stable code |
+| `consecutive_failures` | Number of consecutive failures |
 
-Không lưu credential trực tiếp trong registry dạng plaintext. Registry chỉ giữ secret reference; connector lấy credential từ secret manager hoặc cơ chế bảo mật tương ứng.
+Never store plaintext credentials directly in the registry. The registry holds only a secret reference; connectors fetch credentials from a secret manager or equivalent security mechanism.
 
-Ví dụ cấu hình lịch theo nhóm nguồn:
+Example schedule configuration by source group:
 
 ```yaml
 rag:
@@ -130,23 +130,23 @@ rag:
       lease-duration: 10m
 ```
 
-Đây là cấu hình ví dụ của ứng dụng, không phải property chuẩn do Spring AI tự cung cấp. `dispatch-cron` đánh thức bộ lập lịch để tìm nguồn đến hạn; worker concurrency, batch size và lease duration cần được hiệu chỉnh theo API quota và năng lực embedding/vector store.
+This is an example application configuration, not standard properties provided by Spring AI itself. `dispatch-cron` wakes the scheduler to find due sources; worker concurrency, batch size, and lease duration must be tuned according to API quotas and embedding/vector store capacity.
 
-## 5. Dùng Spring Scheduling để kích hoạt sync
+## 5. Using Spring Scheduling to Trigger Sync
 
-Spring Framework cung cấp `@Scheduled` với `fixedDelay`, `fixedRate`, `initialDelay` và cron expression. Cần bật scheduling bằng `@EnableScheduling`.
+Spring Framework provides `@Scheduled` with `fixedDelay`, `fixedRate`, `initialDelay`, and cron expressions. Enable scheduling with `@EnableScheduling`.
 
-Phân biệt:
+Distinctions:
 
-| Thuộc tính | Ý nghĩa | Dùng khi |
+| Attribute | Meaning | When to use |
 | --- | --- | --- |
-| `fixedDelay` | Khoảng chờ tính từ lúc lần chạy trước hoàn tất | Muốn tránh kích hoạt quá dày khi tác vụ kéo dài |
-| `fixedRate` | Khoảng thời gian giữa các thời điểm bắt đầu | Muốn nhịp kích hoạt đều; cần kiểm soát overlap |
-| `initialDelay` | Trì hoãn lần chạy đầu | Chờ ứng dụng khởi động xong hoặc dependency sẵn sàng |
-| `cron` | Lịch theo biểu thức thời gian | Chạy vào giờ/ngày cụ thể |
-| `zone` | Múi giờ dùng để diễn giải cron | Lịch nghiệp vụ theo giờ địa phương |
+| `fixedDelay` | Wait interval measured from completion of the previous run | To avoid over-triggering when tasks run long |
+| `fixedRate` | Interval between invocation start times | When a steady cadence is desired; requires overlap control |
+| `initialDelay` | Delays the first execution | Wait for app startup or dependencies to become ready |
+| `cron` | Schedule via a time expression | Run at specific times/days |
+| `zone` | Timezone used to interpret cron | Business schedules in local time |
 
-Ví dụ dispatcher chỉ đưa nguồn đến hạn vào hàng đợi:
+Example dispatcher that only enqueues due sources:
 
 ```java
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -179,11 +179,11 @@ public class KnowledgeSyncScheduler {
 }
 ```
 
-Không nên thực hiện toàn bộ việc đọc file, embedding và ghi vector trực tiếp trên scheduler thread. Method được lập lịch nên nhanh chóng tìm nguồn đến hạn và enqueue job; worker pool xử lý ingestion với concurrency, retry và checkpoint riêng. Điều này giúp scheduler không bị một nguồn chậm làm nghẽn tất cả nguồn còn lại.
+Do not perform full file reading, embedding, and vector writes directly on scheduler threads. Scheduled methods should quickly find due sources and enqueue jobs; a worker pool handles ingestion with separate concurrency, retries, and checkpoints. This prevents one slow source from blocking all remaining sources on the scheduler.
 
-### Cấu hình scheduler pool
+### Configuring the Scheduler Pool
 
-Nếu ứng dụng có nhiều scheduled method, có thể cung cấp `TaskScheduler` với pool size phù hợp:
+If the application has multiple scheduled methods, you can provide a `TaskScheduler` with an appropriate pool size:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -208,52 +208,52 @@ public class SchedulingConfiguration {
 }
 ```
 
-Không tạo hai cấu hình `@EnableScheduling`/scheduler trùng nhau nếu ứng dụng đã có cấu hình chung. Pool scheduler chỉ điều khiển việc kích hoạt method; nó không thay thế worker executor cho ingestion.
+Do not create duplicate `@EnableScheduling`/scheduler configurations if the application already has a shared configuration. The scheduler pool only controls method invocation; it does not replace the worker executor for ingestion.
 
-## 6. Lịch chạy trong môi trường nhiều instance
+## 6. Scheduling in a Multi-Instance Environment
 
-`@Scheduled` chạy trong từng application instance. Khi triển khai ba replica, cả ba instance có thể cùng kích hoạt một cron. Vì vậy, không được giả định `@Scheduled` tự bảo đảm chỉ có một lần chạy trong toàn cluster.
+`@Scheduled` runs inside each application instance. When deploying three replicas, all three instances can trigger a cron simultaneously. Therefore, never assume `@Scheduled` guarantees single cluster-wide execution.
 
-Có hai lớp kiểm soát thường dùng:
+Two common layers of control:
 
-1. **Distributed lease/lock**: một instance giành quyền dispatch hoặc xử lý một source trong một khoảng thời gian; lease có owner token và thời điểm hết hạn.
-2. **Idempotency và unique job key**: database/queue từ chối enqueue trùng theo khóa `(source_id, scheduled_window)` hoặc `(source_id, change_id)`.
+1. **Distributed lease/lock**: one instance acquires the right to dispatch or process a source for a period; the lease has an owner token and an expiration time.
+2. **Idempotency and unique job keys**: the database/queue rejects duplicate enqueues keyed by `(source_id, scheduled_window)` or `(source_id, change_id)`.
 
-Lock giúp giảm công việc trùng, nhưng idempotency vẫn cần thiết vì process có thể chết sau khi thực hiện side effect nhưng trước khi release lock. Lease phải có thời hạn để worker chết không khóa nguồn vô hạn. Nếu job dài hơn lease, cần heartbeat/renewal hoặc fencing token để worker cũ không tiếp tục ghi đè sau khi lease đã được cấp cho worker mới.
+Locks reduce duplicate work, but idempotency is still required because a process can crash after performing a side effect but before releasing the lock. Leases must have an expiration so a dead worker does not lock a source indefinitely. If a job runs longer than the lease, heartbeat/renewal or fencing tokens are needed so an old worker cannot keep overwriting after the lease has been granted to a new worker.
 
-Có thể dùng Quartz cluster, ShedLock hoặc một lease service dựa trên database/Redis phù hợp với hạ tầng. Nếu không dùng thư viện distributed lock, hãy bảo đảm enqueue có unique constraint và worker claim job bằng thao tác atomic. Không chỉ dùng `synchronized` hoặc local mutex vì chúng không đồng bộ giữa các JVM.
+You can use clustered Quartz, ShedLock, or a database/Redis-based lease service suited to your infrastructure. If not using a distributed lock library, ensure enqueues have unique constraints and workers claim jobs via atomic operations. Never rely solely on `synchronized` or local mutexes because they do not coordinate across JVMs.
 
-## 7. Chọn cadence và phân tán tải
+## 7. Choosing Cadence and Spreading Load
 
-Nếu mọi nguồn đều chạy vào đầu giờ, hệ thống có thể tạo một đỉnh tải lớn lên source API, embedding provider và vector database. Nên phân tán lịch và giới hạn concurrency.
+If every source runs at the top of the hour, the system can create a massive load spike against source APIs, embedding providers, and the vector database. Stagger schedules and bound concurrency.
 
-Một số cách:
+Approaches:
 
-- Thêm jitter nhỏ vào `next_run_at` để các nguồn không chạy cùng một thời điểm.
-- Ưu tiên nguồn có freshness SLO ngắn hoặc thay đổi có tác động lớn.
-- Giới hạn số job đồng thời theo connector/provider, không chỉ giới hạn tổng worker.
-- Dùng batch size phù hợp với embedding API và vector store.
-- Tôn trọng rate limit của nguồn; không tăng polling khi đang nhận 429.
-- Tạm dừng nguồn lỗi liên tục bằng backoff và circuit breaker, nhưng vẫn phát cảnh báo theo SLO.
-- Tránh chạy full reconciliation cùng lúc với đợt re-index lớn.
+- Add small jitter to `next_run_at` so sources do not run at the exact same moment.
+- Prioritize sources with short freshness SLOs or high-impact changes.
+- Limit concurrent jobs per connector/provider, not just total workers.
+- Choose batch sizes suited to the embedding API and vector store.
+- Respect source rate limits; do not increase polling when receiving HTTP 429s.
+- Pause repeatedly failing sources with backoff and circuit breakers, while still alerting on SLO breaches.
+- Avoid running full reconciliation concurrently with large re-index batches.
 
-Ví dụ lịch phân nhóm:
+Example tiered schedule:
 
-| Nhóm | Lịch kiểm tra | Cách phân tải |
+| Group | Check schedule | Load distribution |
 | --- | --- | --- |
-| Policy quan trọng | Event ngay + poll 5 phút | Ưu tiên cao, concurrency riêng |
-| Runbook vận hành | Poll 15 phút | Chia batch theo source ID |
-| Tài liệu kỹ thuật | Poll 6 giờ | Chạy theo nhóm connector |
-| Handbook ít đổi | Poll hằng ngày | Chạy ngoài giờ cao điểm |
-| Reconciliation | Hằng đêm | Giới hạn concurrency, ưu tiên thấp |
+| Critical policies | Immediate event + 5-min poll | High priority, dedicated concurrency |
+| Operational runbooks | 15-min poll | Batched by source ID |
+| Technical documentation | 6-hour poll | Run by connector group |
+| Low-churn handbooks | Daily poll | Run off-peak |
+| Reconciliation | Nightly | Bounded concurrency, low priority |
 
-Cadence nên được cấu hình theo source registry. Các ví dụ lịch không thay thế SLO và quota thực tế.
+Cadences should be configured per the source registry. Schedule examples do not replace real SLOs and quotas.
 
-## 8. Incremental sync bằng cursor hoặc watermark
+## 8. Incremental Sync with Cursors or Watermarks
 
-Đọc lại toàn bộ nguồn ở mỗi lần chạy thường lãng phí. Nếu connector hỗ trợ change feed, modified timestamp, revision sequence hoặc pagination cursor, hãy dùng incremental sync.
+Re-reading an entire source on every run is usually wasteful. If a connector supports a change feed, modified timestamps, revision sequences, or pagination cursors, use incremental sync.
 
-Checkpoint có thể gồm:
+A checkpoint may contain:
 
 ```text
 source_id
@@ -265,64 +265,64 @@ last_change_id
 version
 ```
 
-Các loại cursor:
+Cursor types:
 
-- **Opaque cursor**: chuỗi token do source API trả về; chỉ lưu và gửi lại, không tự phân tích.
-- **Monotonic sequence**: số thứ tự tăng dần của event/change log.
-- **Timestamp watermark**: mốc `updated_at` cuối cùng đã xử lý.
-- **Compound cursor**: cặp `(updated_at, source_id)` để phân biệt các record cùng timestamp.
+- **Opaque cursor**: a token string returned by the source API; store and pass back only, do not parse it yourself.
+- **Monotonic sequence**: an increasing sequence number from an event/change log.
+- **Timestamp watermark**: the last processed `updated_at` timestamp.
+- **Compound cursor**: a `(updated_at, source_id)` pair to disambiguate records sharing the same timestamp.
 
-Timestamp watermark dễ gặp lỗi khi nhiều record có cùng thời gian, source clock lệch hoặc event đến muộn. Nếu API chỉ hỗ trợ `updated_since`, hãy đọc lùi một khoảng overlap, ví dụ từ `last_watermark - 5 minutes`, rồi deduplicate bằng source ID + revision/change ID. Khoảng overlap là tham số cần hiệu chỉnh theo độ trễ và độ chính xác timestamp của nguồn.
+Timestamp watermarks are error-prone when multiple records share the same timestamp, source clocks drift, or events arrive late. If an API only supports `updated_since`, read backward by an overlap window, e.g., from `last_watermark - 5 minutes`, and deduplicate by source ID + revision/change ID. The overlap window is a parameter tuned to source latency and timestamp granularity.
 
-### Không commit checkpoint trước khi index hoàn tất
+### Never Commit a Checkpoint Before Indexing Completes
 
-Thứ tự an toàn:
+Safe ordering:
 
-1. Đọc trang thay đổi từ checkpoint hiện tại.
-2. Chuẩn hóa event và deduplicate theo change ID/revision.
-3. Đọc nội dung nguồn, parse và chia chunk.
-4. Ghi revision vào staging index hoặc dùng upsert idempotent.
-5. Xác minh chunk count, metadata và khả năng truy xuất.
-6. Kích hoạt revision mới trong catalog.
-7. Chỉ sau khi các thay đổi trong trang đã bền vững, commit cursor tiếp theo.
+1. Read a page of changes from the current checkpoint.
+2. Normalize events and deduplicate by change ID/revision.
+3. Read source content, parse, and chunk.
+4. Write the revision to the staging index or use idempotent upserts.
+5. Verify chunk count, metadata, and retrievability.
+6. Activate the new revision in the catalog.
+7. Only after the page's changes are durable, commit the next cursor.
 
-Nếu cập nhật cursor trước khi ghi vector thành công, lần chạy sau có thể bỏ qua thay đổi bị mất. Nếu ghi vector xong nhưng commit cursor thất bại, trang có thể được đọc lại; stable ID và idempotency giúp xử lý an toàn.
+If you update the cursor before vector writes succeed, the next run may skip lost changes. If vector writes finish but committing the cursor fails, the page may be re-read; stable IDs and idempotency handle this safely.
 
-Với batch nhiều trang, có thể commit checkpoint sau từng trang đã hoàn tất thay vì đợi hết toàn bộ nguồn. Manifest phải ghi rõ trang nào đã hoàn tất để restart không bỏ qua phần chưa xử lý.
+For multi-page batches, checkpoints can be committed after each completed page instead of waiting for the entire source. The manifest must clearly record which pages completed so a restart does not skip unprocessed parts.
 
-## 9. Đồng bộ thay đổi theo revision và content hash
+## 9. Syncing Changes by Revision and Content Hash
 
-Không nên chỉ so `updated_at` của nguồn. Một số hệ thống thay timestamp dù nội dung không đổi; một số hệ thống lại không cập nhật timestamp đúng khi metadata thay đổi.
+Do not compare only the source's `updated_at`. Some systems bump timestamps even when content has not changed; others fail to update timestamps properly when metadata changes.
 
-Có thể tính content hash sau khi chuẩn hóa:
+Compute a content hash after normalization:
 
 ```text
 content_hash = SHA-256(normalized_content + relevant_metadata)
 ```
 
-Hash nên bao gồm các field ảnh hưởng retrieval như nội dung, tiêu đề, section path, ACL metadata hoặc loại tài liệu. Không đưa dữ liệu biến động không liên quan như thời điểm poll vào hash, nếu không mỗi lần poll sẽ tạo revision mới.
+The hash should include fields affecting retrieval such as content, title, section path, ACL metadata, or document type. Exclude irrelevant volatile data like poll timestamps; otherwise every poll will create a new revision.
 
-Khi nhận thay đổi:
+When receiving a change:
 
-- Nếu revision ID và content hash không đổi, ghi nhận `NO_CHANGE` và cập nhật checkpoint.
-- Nếu nội dung đổi, tạo revision mới và chunk IDs mới.
-- Nếu chỉ ACL/trạng thái thay đổi, cập nhật metadata/policy và đảm bảo dữ liệu không còn truy xuất ngoài phạm vi.
-- Nếu tài liệu bị xóa hoặc thu hồi, tạo tombstone và bắt đầu quy trình delete.
-- Nếu parser, splitter hoặc embedding profile thay đổi, xem đó là index generation mới dù nội dung nguồn không đổi.
+- If revision ID and content hash are unchanged, record `NO_CHANGE` and advance the checkpoint.
+- If content changed, create a new revision and new chunk IDs.
+- If only ACL/status changed, update metadata/policies and ensure data cannot be retrieved out of scope.
+- If the document was deleted or revoked, create a tombstone and start the delete workflow.
+- If the parser, splitter, or embedding profile changed, treat it as a new index generation even if source content is unchanged.
 
-Content hash giúp tránh embed lại tài liệu không đổi. Tuy nhiên, không được dùng hash thay cho revision/version nghiệp vụ khi nguồn có effective date hoặc approval state.
+Content hashes avoid re-embedding unchanged documents. However, never substitute hashes for business revisions/versions when a source has effective dates or approval states.
 
-## 10. Tổ chức ETL của Spring AI trong sync job
+## 10. Organizing Spring AI ETL in a Sync Job
 
-Spring AI ETL pipeline tách quá trình nạp thành ba vai trò:
+The Spring AI ETL pipeline splits ingestion into three roles:
 
-| Thành phần | Contract | Vai trò |
+| Component | Contract | Role |
 | --- | --- | --- |
-| `DocumentReader` | `Supplier<List<Document>>` | Đọc nội dung từ nguồn |
-| `DocumentTransformer` | `Function<List<Document>, List<Document>>` | Chuẩn hóa, enrich metadata, chia chunk hoặc biến đổi nội dung |
-| `DocumentWriter` | `Consumer<List<Document>>` | Ghi Document vào nơi lưu trữ; `VectorStore` là implementation thường dùng |
+| `DocumentReader` | `Supplier<List<Document>>` | Read content from a source |
+| `DocumentTransformer` | `Function<List<Document>, List<Document>>` | Normalize, enrich metadata, chunk, or transform content |
+| `DocumentWriter` | `Consumer<List<Document>>` | Write Documents to storage; `VectorStore` is the common implementation |
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 List<Document> sourceDocuments = documentReader.read();
@@ -330,29 +330,29 @@ List<Document> chunks = documentTransformer.transform(sourceDocuments);
 vectorStore.write(chunks);
 ```
 
-Trong production, sync job cần bổ sung logic quanh ETL: manifest, revision ID, stable chunk ID, checkpoint, batch handling, kiểm tra quyền và trạng thái active. Không nên xem `vectorStore.write(...)` thành toàn bộ quy trình đồng bộ nguồn.
+In production, sync jobs must wrap ETL with additional logic: manifests, revision IDs, stable chunk IDs, checkpoints, batch handling, permission checks, and active state. Do not treat `vectorStore.write(...)` as the entire source synchronization workflow.
 
-## 11. Thiết kế manifest và trạng thái sync
+## 11. Designing the Manifest and Sync States
 
-Mỗi source revision nên có manifest để biết đã tạo những chunk nào và trạng thái của chúng. Một manifest có thể lưu:
+Each source revision should have a manifest tracking which chunks were created and their status. A manifest can store:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `source_id`, `tenant_id` | Định danh nguồn và phạm vi |
-| `revision_id` | Revision nguồn |
-| `content_hash` | Hash nội dung đã chuẩn hóa |
-| `parser_version` | Phiên bản extraction |
-| `chunker_version` | Phiên bản splitter |
+| `source_id`, `tenant_id` | Source identifier and scope |
+| `revision_id` | Source revision |
+| `content_hash` | Hash of normalized content |
+| `parser_version` | Extraction version |
+| `chunker_version` | Splitter version |
 | `embedding_profile` | Model/dimension/task type |
-| `expected_chunk_count` | Số chunk dự kiến |
-| `chunk_ids` hoặc manifest reference | Danh sách chunk ID đã tạo |
-| `state` | Trạng thái ingest/activation |
-| `source_updated_at` | Timestamp nguồn |
-| `indexed_at` | Thời điểm ghi vector |
-| `activated_at` | Thời điểm revision được dùng |
-| `last_error` | Mã lỗi gần nhất |
+| `expected_chunk_count` | Expected number of chunks |
+| `chunk_ids` or manifest reference | List of created chunk IDs |
+| `state` | Ingest/activation state |
+| `source_updated_at` | Source timestamp |
+| `indexed_at` | Vector write timestamp |
+| `activated_at` | Time revision entered service |
+| `last_error` | Latest error code |
 
-Trạng thái đề xuất:
+Recommended state flow:
 
 ```text
 DISCOVERED -> READING -> TRANSFORMING -> INDEXING -> VALIDATING
@@ -362,69 +362,69 @@ Any non-terminal stage -> RETRY_WAIT -> previous stage
 Any stage -> FAILED (after retry budget exhausted)
 ```
 
-Chỉ `ACTIVE` được retrieval dùng. `STAGING`, `FAILED` và `RETRY_WAIT` không được đưa vào context. Khi revision mới active, revision cũ có thể được retire và xóa theo retention policy.
+Only `ACTIVE` is used by retrieval. `STAGING`, `FAILED`, and `RETRY_WAIT` must not enter context. Once a new revision becomes active, the old revision can be retired and deleted per the retention policy.
 
-## 12. Ghi revision mới và kích hoạt an toàn
+## 12. Writing a New Revision and Activating Safely
 
-Nếu xóa revision cũ trước rồi mới ghi revision mới, retrieval có thể tạm thời không tìm thấy tài liệu. Nếu ghi mới rồi để cả hai revision cùng truy xuất, model có thể nhận nội dung cũ và mới cùng lúc. Dùng staging và active pointer giúp tách quá trình xây index khỏi thời điểm dữ liệu được phép sử dụng.
+If you delete the old revision before writing the new one, retrieval may temporarily fail to find the document. If you write the new one and leave both revisions retrievable, the model may receive old and new content simultaneously. Using staging and an active pointer decouples index building from when data is allowed to be used.
 
-Quy trình:
+Workflow:
 
-1. Tạo revision mới với trạng thái `STAGING`.
-2. Đọc, transform, embed và ghi chunk mới bằng ID ổn định.
-3. Xác minh số chunk, metadata, tenant, ACL và retrieval smoke test.
-4. Cập nhật `active_revision_id` trong catalog bằng transaction hoặc compare-and-set.
-5. Retrieval lọc theo active revision.
-6. Đánh dấu revision cũ `RETIRED`, sau đó xóa chunk cũ theo ID/metadata filter.
+1. Create a new revision with state `STAGING`.
+2. Read, transform, embed, and write new chunks with stable IDs.
+3. Verify chunk count, metadata, tenant, ACLs, and a retrieval smoke test.
+4. Update `active_revision_id` in the catalog via transaction or compare-and-set.
+5. Retrieval filters by active revision.
+6. Mark the old revision `RETIRED`, then delete old chunks by ID/metadata filter.
 
-Spring AI `VectorStore.add(List<Document>)` tạo embedding bằng embedding model được cấu hình trong store. Hành vi khi ghi lại cùng ID phụ thuộc provider. Spring AI 2.1.0 có `upsert(List<EmbeddedDocument>)` cho vector đã tính trước; upsert replace-by-ID và phù hợp với job có stable ID, nhưng adapter phải hỗ trợ API này. Không giả định mọi vector store đều triển khai upsert.
+Spring AI's `VectorStore.add(List<Document>)` generates embeddings using the store's configured embedding model. Behavior when re-writing the same ID depends on the provider. Spring AI 2.1.0 includes `upsert(List<EmbeddedDocument>)` for pre-computed vectors; upsert replaces by ID and fits jobs with stable IDs, provided the adapter supports this API. Do not assume every vector store implements upsert.
 
-Nếu dùng `add`, có thể ghi revision mới với ID khác, xác minh rồi đổi active pointer; khi retry cần dọn staging hoặc có chiến lược duplicate phù hợp backend. Không chỉ dựa vào `chunk_index` nếu splitter có thể thay đổi.
+When using `add`, you can write the new revision with distinct IDs, verify, and then switch the active pointer; on retry, clean staging or use a duplicate-handling strategy appropriate for the backend. Do not rely solely on `chunk_index` if the splitter can change.
 
-## 13. Xử lý tài liệu bị xóa hoặc thu hồi
+## 13. Handling Deleted or Revoked Documents
 
-Nguồn có thể phát sự kiện delete, chuyển trạng thái sang withdrawn hoặc mất quyền truy cập. Việc xóa phải phản ánh trong retrieval càng sớm càng tốt theo policy.
+Sources can emit delete events, transition documents to withdrawn, or revoke access permissions. Deletions must be reflected in retrieval as quickly as policy requires.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Ghi tombstone trong catalog để chặn retrieval ngay.
-2. Ngừng enqueue các update cũ hơn cho cùng source.
-3. Xác định mọi revision, chunk ID và bản sao dẫn xuất.
-4. Xóa vector theo ID hoặc filter có `tenant_id` + `source_id`.
-5. Xóa/invalid cache, full-text index, summary và các bản sao theo retention policy.
-6. Xác minh không còn dữ liệu có thể truy xuất.
-7. Đánh dấu `DELETED` khi các bước bắt buộc hoàn tất.
+1. Write a tombstone in the catalog to block retrieval immediately.
+2. Stop enqueueing older updates for the same source.
+3. Identify all revisions, chunk IDs, and derived copies.
+4. Delete vectors by ID or a filter including `tenant_id` + `source_id`.
+5. Delete/invalidate caches, full-text indexes, summaries, and copies per retention policy.
+6. Verify no retrievable data remains.
+7. Mark `DELETED` once all required steps complete.
 
-Không suy luận tài liệu đã bị xóa chỉ vì nó không xuất hiện trong một trang API hoặc một lần scan bị lỗi. Chỉ đánh dấu delete khi nhận tombstone/change event đáng tin cậy hoặc một full inventory scan đã hoàn tất và được xác nhận đầy đủ.
+Do not infer that a document was deleted merely because it did not appear on one API page or in a failed scan. Only mark deleted upon receiving a reliable tombstone/change event or after a full inventory scan completes and is fully verified.
 
-Với ACL thay đổi, có thể cần cập nhật metadata hoặc tái lập index; trong thời gian xử lý, policy ở catalog/API phải chặn truy cập. Không chờ đến khi vector được xóa xong mới thu hồi quyền đọc.
+When ACLs change, metadata updates or re-indexing may be required; while processing, catalog/API policies must block unauthorized access. Do not wait until vector deletion finishes before revoking read permissions.
 
-## 14. Full reconciliation để phát hiện drift
+## 14. Full Reconciliation to Detect Drift
 
-Incremental sync dựa vào event và checkpoint có thể bỏ lỡ thay đổi do webhook mất, cursor hết hạn, lỗi parser hoặc thao tác thủ công trên vector store. Reconciliation định kỳ so sánh trạng thái nguồn, catalog và index.
+Incremental sync relying on events and checkpoints can miss changes due to lost webhooks, expired cursors, parser bugs, or manual edits on the vector store. Periodic reconciliation compares source, catalog, and index states.
 
-Các phép đối soát:
+Reconciliation checks:
 
-- Nguồn có tài liệu nhưng catalog không có manifest.
-- Catalog có revision active nhưng vector store thiếu chunk.
-- Vector store còn chunk của revision đã retired/deleted.
-- Chunk count thực tế khác `expected_chunk_count`.
-- Content hash nguồn khác hash của active revision.
-- ACL/status/effective date đã đổi nhưng metadata index chưa cập nhật.
-- Nguồn không còn tồn tại nhưng manifest vẫn active.
-- Embedding/chunker/parser profile của index không khớp generation được cấu hình.
+- Source has a document, but catalog has no manifest.
+- Catalog has an active revision, but vector store is missing chunks.
+- Vector store still holds chunks from retired/deleted revisions.
+- Actual chunk count differs from `expected_chunk_count`.
+- Source content hash differs from the active revision's hash.
+- ACL/status/effective date changed, but index metadata was not updated.
+- Source no longer exists, yet manifest remains active.
+- Index embedding/chunker/parser profile does not match the configured generation.
 
-Reconciliation cần chạy theo batch, có cursor riêng, rate limit và trạng thái tiến trình. Với nguồn lớn, chia theo partition hoặc source ID range để tránh scan toàn bộ trong một lần.
+Reconciliation must run in batches with its own cursor, rate limits, and progress state. For large sources, partition by segment or source ID range to avoid scanning everything in one pass.
 
-### Không xóa theo scan chưa hoàn tất
+### Never Delete Based on an Incomplete Scan
 
-Một lần full scan bị timeout giữa chừng không chứng minh các tài liệu chưa thấy là đã bị xóa. Chỉ tạo tombstone từ kết quả vắng mặt khi scan có trạng thái `COMPLETE`, cùng snapshot/cursor semantics được nguồn bảo đảm và đã xử lý đủ pagination. Nếu API không có snapshot nhất quán, cần nhiều vòng xác nhận hoặc đối chiếu trực tiếp từng resource trước khi xóa.
+A full scan that times out midway does not prove unseen documents were deleted. Only generate tombstones from absence when the scan completes with status `COMPLETE`, backed by source-guaranteed snapshot/cursor semantics and full pagination processing. If the API lacks consistent snapshots, require multiple confirmation rounds or direct per-resource checks before deleting.
 
-## 15. Checkpoint, pagination và thay đổi đến muộn
+## 15. Checkpoints, Pagination, and Late-Arriving Changes
 
-Khi đọc API theo trang, cursor phải được commit sau khi toàn bộ thay đổi trong trang đã được xử lý bền vững. Với timestamp watermark, nên dùng overlap window và deduplication để tránh bỏ sót record đến muộn.
+When reading paginated APIs, commit the cursor only after all changes in the page have been durably processed. With timestamp watermarks, use an overlap window and deduplication to avoid missing late-arriving records.
 
-Ví dụ logic:
+Example logic:
 
 ```java
 public void syncIncrementally(SourceConfig source) {
@@ -445,127 +445,127 @@ public void syncIncrementally(SourceConfig source) {
         changeProcessor.markApplied(source.id(), change.changeId());
     }
 
-    // Chỉ commit sau khi tất cả change trong trang đã được xử lý.
+    // Commit only after all changes on the page have been processed.
     checkpointRepository.advance(
             source.id(), page.nextCursor(), page.nextWatermark());
 }
 ```
 
-`SourceConfig`, `SyncCheckpoint`, `ChangePage`, `SourceChange`, `SourceConnector`, `ChangeProcessor` và repository là abstraction của ứng dụng, không phải class Spring AI. Trong triển khai thật, cập nhật manifest, mark-applied và checkpoint cần có semantics nhất quán; nếu không có transaction chung với vector store, dùng outbox/job state và idempotency để có thể reconcile khi process chết giữa các bước.
+`SourceConfig`, `SyncCheckpoint`, `ChangePage`, `SourceChange`, `SourceConnector`, `ChangeProcessor`, and the repositories are application abstractions, not Spring AI classes. In real implementations, updating the manifest, marking applied, and advancing the checkpoint need consistent semantics; without a shared transaction with the vector store, use outbox/job state and idempotency to reconcile if the process crashes between steps.
 
-Ở lần đồng bộ đầu tiên, `initialSyncFrom()` trả về mốc bắt đầu full/incremental sync do policy của source quy định. Với nguồn dùng opaque cursor, connector phải ưu tiên cursor theo contract của API; không tự diễn giải token thành timestamp. `markApplied` cần được lưu bền vững và `process` phải idempotent vì worker có thể chết sau khi ghi vector nhưng trước khi commit checkpoint.
+On the first sync, `initialSyncFrom()` returns the starting boundary for full/incremental sync defined by the source's policy. For sources using opaque cursors, the connector must prioritize the cursor per the API contract; never parse tokens as timestamps. `markApplied` must be durably persisted and `process` must be idempotent because a worker can crash after writing vectors but before committing the checkpoint.
 
-Nếu nguồn chỉ có `updated_at`, dùng compound cursor `(updated_at, stable_source_id)` khi API hỗ trợ sort ổn định. Nếu timestamp có độ chính xác thấp, overlap window phải đủ để đọc lại các record cùng thời điểm. Không tăng watermark vượt qua một trang có record lỗi chưa được xử lý, trừ khi đã chuyển record đó vào durable retry/DLQ và policy cho phép tiếp tục.
+If a source only provides `updated_at`, use a compound cursor `(updated_at, stable_source_id)` when the API supports stable sorting. If timestamp precision is coarse, the overlap window must be large enough to re-read records sharing the same timestamp. Do not advance the watermark past a page containing an unprocessed failing record unless that record has been moved to durable retry/DLQ and policy allows proceeding.
 
-## 16. Retry, backoff và Dead Letter Queue
+## 16. Retries, Backoff, and Dead Letter Queues
 
-Lỗi sync có thể đến từ rate limit, timeout, file tạm thời không truy cập được, parser lỗi hoặc metadata không hợp lệ. Cần phân loại:
+Sync errors can come from rate limits, timeouts, temporarily inaccessible files, parser failures, or invalid metadata. Classify them:
 
-| Lỗi | Cách xử lý |
+| Error | Handling |
 | --- | --- |
-| HTTP 429 / rate limit | Tôn trọng `Retry-After`, backoff và giới hạn concurrency |
-| HTTP 5xx / network timeout | Retry có giới hạn nếu operation idempotent |
-| HTTP 401/403 | Dừng retry mù; cảnh báo credential hoặc quyền nguồn |
-| HTTP 404 | Xác minh delete/tombstone theo contract nguồn |
-| File đang bị khóa hoặc tạm thời unavailable | Retry theo policy, giữ checkpoint |
-| Parser không hỗ trợ định dạng | Đưa vào quarantine/DLQ để xử lý; không retry liên tục |
-| Metadata/schema không hợp lệ | Đưa vào DLQ và cảnh báo owner |
-| Vector store ghi một phần | Đối soát manifest, retry staging batch bằng stable IDs/upsert nếu hỗ trợ |
+| HTTP 429 / rate limit | Respect `Retry-After`, back off, and cap concurrency |
+| HTTP 5xx / network timeout | Bounded retry if the operation is idempotent |
+| HTTP 401/403 | Stop blind retries; alert on credentials or source permissions |
+| HTTP 404 | Verify delete/tombstone per source contract |
+| File locked or temporarily unavailable | Retry per policy, hold checkpoint |
+| Unsupported parser format | Route to quarantine/DLQ for handling; do not retry endlessly |
+| Invalid metadata/schema | Route to DLQ and alert owner |
+| Partial vector store write | Reconcile manifest, retry staging batch with stable IDs/upsert if supported |
 
-Job thất bại sau số lần thử tối đa nên chuyển vào DLQ hoặc trạng thái `FAILED` có thể điều tra. Không bỏ qua âm thầm một tài liệu lỗi vì như vậy freshness dashboard có thể báo nguồn đã sync thành công trong khi còn revision chưa cập nhật.
+Jobs failing after maximum attempts should move to a DLQ or an investigable `FAILED` state. Never silently skip a failing document, as doing so can make a freshness dashboard report a source as synced while an outdated revision remains.
 
-Retry phải giữ nguyên source ID, revision và job idempotency key. Nếu nội dung nguồn thay đổi trong lúc retry, kiểm tra source version trước khi promote để job cũ không ghi đè revision mới hơn.
+Retries must preserve the source ID, revision, and job idempotency key. If source content changes during retry, verify the source version before promotion so an older job does not overwrite a newer revision.
 
-## 17. Quản lý freshness SLO và cảnh báo
+## 17. Managing Freshness SLOs and Alerting
 
-Đo freshness theo source và theo nhóm ưu tiên, không chỉ lấy trung bình toàn kho. Một nguồn policy quan trọng bị trễ 4 giờ không nên bị che bởi hàng nghìn tài liệu tham khảo vừa cập nhật.
+Measure freshness per source and priority tier, not just as a corpus-wide average. A critical policy source lagging by 4 hours should not be masked by thousands of recently updated reference docs.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rag.sync.last_success_timestamp` | Thời điểm sync thành công gần nhất |
-| `rag.sync.ingestion_lag` | Thời gian từ source update đến active revision |
-| `rag.sync.freshness_age` | Tuổi của active revision so với source update |
-| `rag.sync.pending_jobs` | Số job đang chờ |
-| `rag.sync.oldest_pending_age` | Tuổi job chờ lâu nhất |
-| `rag.sync.failed_jobs` | Số job lỗi theo trạng thái/mã lỗi |
-| `rag.sync.reconciliation_drift` | Số khác biệt source/catalog/index |
-| `rag.sync.chunk_count_delta` | Chênh lệch chunk count expected/actual |
-| `rag.sync.delete_lag` | Thời gian từ tombstone đến khi không còn retrieval được |
-| `rag.sync.embedding_cost` | Chi phí embed theo source/revision |
+| `rag.sync.last_success_timestamp` | Timestamp of the latest successful sync |
+| `rag.sync.ingestion_lag` | Time from source update to active revision |
+| `rag.sync.freshness_age` | Age of active revision relative to source update |
+| `rag.sync.pending_jobs` | Number of waiting jobs |
+| `rag.sync.oldest_pending_age` | Age of the oldest waiting job |
+| `rag.sync.failed_jobs` | Failed job count by state/error code |
+| `rag.sync.reconciliation_drift` | Number of source/catalog/index discrepancies |
+| `rag.sync.chunk_count_delta` | Difference between expected and actual chunk count |
+| `rag.sync.delete_lag` | Time from tombstone until no longer retrievable |
+| `rag.sync.embedding_cost` | Embedding cost per source/revision |
 
-Alert nên dựa trên SLO:
+Alerts should be SLO-driven:
 
-- Freshness age vượt ngưỡng trong một khoảng liên tục.
-- Không có lần sync thành công trong nhiều chu kỳ.
-- Job pending lâu hơn giới hạn.
-- Tỷ lệ lỗi tăng hoặc DLQ tăng.
-- Tombstone chưa được áp dụng đúng hạn.
-- Reconciliation phát hiện revision active thiếu chunk hoặc có stale chunk.
-- Nguồn quan trọng bị disabled hoặc credential hết hạn.
+- Freshness age exceeds threshold over a sustained window.
+- No successful sync across multiple cycles.
+- Jobs pending longer than allowed limits.
+- Rising failure rate or growing DLQ.
+- Tombstones not applied within deadline.
+- Reconciliation finds an active revision missing chunks or retaining stale chunks.
+- A critical source is disabled or its credentials expired.
 
-Không dùng `source_id`, `document_id` hoặc raw query làm label metric nếu tạo cardinality lớn. Dùng label theo `connector_type`, `priority`, `tenant_tier` hoặc `error_class`; chi tiết từng source lưu trong log/audit có kiểm soát.
+Do not use `source_id`, `document_id`, or raw queries as metric labels if they cause high cardinality. Use labels such as `connector_type`, `priority`, `tenant_tier`, or `error_class`; keep per-source details in controlled logs/audits.
 
-## 18. Bảo đảm quyền truy cập trong lúc đồng bộ
+## 18. Protecting Access Permissions During Sync
 
-Lịch cập nhật không được làm suy yếu ACL. Tài liệu có thể chuyển tenant, đổi nhóm quyền, bị thu hồi hoặc đổi phân loại dữ liệu.
+Update schedules must never weaken ACLs. Documents can change tenants, switch permission groups, be revoked, or change data classification.
 
-Nguyên tắc vận hành:
+Operational principles:
 
-- Mọi chunk đều có `tenant_id`, `source_id`, revision và metadata ACL cần thiết.
-- Retrieval áp dụng filter từ principal hiện tại; không tin tenant hoặc role lấy từ nội dung tài liệu.
-- Khi quyền bị thu hồi, cập nhật tombstone/ACL catalog trước để chặn retrieval ngay.
-- Nếu update vector metadata chưa hoàn tất, authorization layer vẫn phải từ chối truy cập ngoài quyền.
-- Connector dùng credential riêng cho từng nguồn với quyền đọc tối thiểu.
-- Log sync không ghi nội dung nhạy cảm, token hoặc secret.
-- Audit ai thay lịch, ai bật/tắt nguồn, ai yêu cầu full re-index và ai phê duyệt xóa.
+- Every chunk carries `tenant_id`, `source_id`, revision, and required ACL metadata.
+- Retrieval applies filters from the current principal; never trust tenant or role values extracted from document content.
+- When access is revoked, update the tombstone/ACL catalog first to block retrieval immediately.
+- If vector metadata updates have not finished, the authorization layer must still deny out-of-scope access.
+- Connectors use per-source credentials with minimum read permissions.
+- Sync logs must not record sensitive content, tokens, or secrets.
+- Audit who modifies schedules, enables/disables sources, requests full re-indexes, and approves deletions.
 
-Khi nhiều tenant dùng chung vector store, filter delete/update phải có tenant scope. Không xóa theo `source_id` đơn lẻ nếu ID logic có thể trùng giữa các tenant.
+When multiple tenants share a vector store, delete/update filters must be tenant-scoped. Never delete by `source_id` alone if logical IDs can collide across tenants.
 
-## 19. Kiểm soát chi phí và tác động của lịch cập nhật
+## 19. Controlling Cost and Operational Impact of Update Schedules
 
-Mỗi lần đồng bộ có thể phát sinh chi phí đọc nguồn, OCR/parser, embedding, lưu vector, full-text indexing và reconciliation. Cần tối ưu theo thay đổi thực tế:
+Every sync run can incur costs for source reads, OCR/parsing, embedding, vector storage, full-text indexing, and reconciliation. Optimize around actual changes:
 
-- Dùng change feed hoặc `updated_since` thay vì tải lại toàn bộ tài liệu.
-- So content hash để bỏ qua tài liệu không đổi.
-- Chỉ re-embed các chunk bị ảnh hưởng nếu pipeline hỗ trợ ánh xạ ổn định; nếu cấu trúc thay đổi rộng, cân nhắc re-index revision mới.
-- Batch embedding theo giới hạn provider và tránh gọi tuần tự từng chunk nếu API hỗ trợ batch.
-- Stagger lịch và giới hạn concurrency theo provider quota.
-- Tách incremental sync thường xuyên khỏi full reconciliation ít thường xuyên.
-- Dùng ưu tiên nguồn theo freshness SLO để phân bổ tài nguyên khi backlog tăng.
-- Ghi nhận chi phí theo source, connector, revision và embedding profile.
+- Use change feeds or `updated_since` instead of reloading all documents.
+- Compare content hashes to skip unchanged documents.
+- Only re-embed affected chunks if the pipeline supports stable mapping; if structure changes broadly, consider re-indexing a new revision.
+- Batch embeddings according to provider limits and avoid sequential per-chunk calls when the API supports batching.
+- Stagger schedules and cap concurrency based on provider quotas.
+- Separate frequent incremental syncs from less frequent full reconciliations.
+- Prioritize sources by freshness SLO to allocate capacity when backlogs grow.
+- Track costs per source, connector, revision, and embedding profile.
 
-Không giảm tần suất đồng bộ của nguồn quan trọng chỉ vì chi phí tăng mà không đánh giá ảnh hưởng đến freshness SLO. Nếu cần giảm chi phí, xem lại change detection, batch size, duplicate ingestion, parser và embedding strategy trước.
+Do not reduce the sync frequency of a critical source solely because costs rise without evaluating the impact on freshness SLOs. If cost reduction is needed, review change detection, batch sizes, duplicate ingestion, parsers, and embedding strategies first.
 
-## 20. Kiểm thử lịch và freshness
+## 20. Testing Schedules and Freshness
 
-Kiểm thử cần xác minh cả lịch kích hoạt, checkpoint, trạng thái index và kết quả retrieval sau cập nhật.
+Tests must verify trigger schedules, checkpoints, index states, and post-update retrieval results.
 
-| Ca kiểm thử | Tình huống | Kết quả mong đợi |
+| Test case | Scenario | Expected outcome |
 | --- | --- | --- |
-| Cron đúng múi giờ | Lịch chạy theo giờ nghiệp vụ | Trigger đúng `ZoneId`, không lệch do timezone server |
-| DST | Khu vực có đổi giờ mùa hè | Hành vi tại giờ bị lặp/bỏ qua được định nghĩa |
-| Fixed delay | Job dispatcher chạy lâu hơn chu kỳ | Không tạo overlap ngoài dự kiến |
-| Nhiều replica | Hai instance cùng trigger cron | Unique job key/lease ngăn xử lý trùng gây side effect |
-| Event trùng | Webhook được giao lại | Change ID dedupe, job idempotent |
-| Event sai thứ tự | Revision cũ đến sau revision mới | Không promote revision cũ |
-| Pagination | Nhiều trang thay đổi | Checkpoint chỉ tiến sau trang đã xử lý bền vững |
-| Late-arriving update | Timestamp trùng hoặc event đến muộn | Overlap window + dedupe không bỏ sót |
-| Index write lỗi | Một batch vector thất bại | Checkpoint chưa vượt qua thay đổi chưa xử lý |
-| Worker restart | Process chết giữa staging và activate | Job có thể resume/reconcile; revision cũ vẫn active |
-| Delete event | Nguồn phát tombstone | Retrieval bị chặn và vector/derivative được dọn theo policy |
-| Full scan không hoàn tất | API timeout giữa pagination | Không đánh dấu tài liệu vắng mặt là deleted |
-| ACL revoke | Quyền bị thu hồi giữa chu kỳ sync | Authorization chặn ngay, không chờ vector cleanup |
-| Freshness SLO | Source update không được index đúng hạn | Metric lag tăng và alert phát ra |
-| Content không đổi | Poll lại cùng revision/hash | Không embed lại hoặc tạo chunk duplicate |
-| Re-index profile | Splitter/embedding model thay đổi | Generation mới được kiểm tra và promote riêng |
+| Timezone-accurate cron | Schedule runs in business timezone | Triggers according to `ZoneId`, unaffected by server timezone |
+| DST | Region with daylight saving transitions | Behavior during repeated/skipped hours is well-defined |
+| Fixed delay | Dispatcher job runs longer than period | No unintended overlap |
+| Multiple replicas | Two instances trigger cron together | Unique job key/lease prevents duplicate side-effect processing |
+| Duplicate event | Webhook redelivered | Change ID deduped, job idempotent |
+| Out-of-order event | Older revision arrives after newer revision | Older revision is not promoted |
+| Pagination | Multiple pages of changes | Checkpoint advances only after durably processed page |
+| Late-arriving update | Identical timestamps or delayed events | Overlap window + dedupe prevents missed updates |
+| Index write failure | One vector batch fails | Checkpoint has not passed unprocessed changes |
+| Worker restart | Process dies between staging and activation | Job can resume/reconcile; old revision remains active |
+| Delete event | Source emits tombstone | Retrieval blocked and vectors/derivatives cleaned per policy |
+| Incomplete full scan | API times out mid-pagination | Absent documents are not marked deleted |
+| ACL revoke | Permissions revoked mid-sync cycle | Authorization blocks immediately without waiting for vector cleanup |
+| Freshness SLO | Source update not indexed on time | Lag metric rises and alert fires |
+| Unchanged content | Re-poll of same revision/hash | No re-embedding or duplicate chunks |
+| Re-index profile | Splitter/embedding model changed | New generation validated and promoted separately |
 
-### Kiểm thử bằng đồng hồ giả lập
+### Testing with a Simulated Clock
 
-Đối với logic watermark, retry và SLO, inject `Clock` vào service thay vì gọi `Instant.now()` trực tiếp ở mọi nơi. Test có thể tiến thời gian để kiểm tra `next_run_at`, overlap window, stale threshold và lease expiry mà không phải chờ thực tế.
+For watermark, retry, and SLO logic, inject `Clock` into services instead of calling `Instant.now()` directly everywhere. Tests can advance time to check `next_run_at`, overlap windows, stale thresholds, and lease expiry without waiting in real time.
 
-Ví dụ contract:
+Example contract:
 
 ```java
 import java.time.Clock;
@@ -585,47 +585,47 @@ public class FreshnessPolicy {
 }
 ```
 
-Trong production có thể inject `Clock.systemUTC()`; test dùng `Clock.fixed(...)` hoặc clock giả có thể advance. Đây là logic nghiệp vụ của ứng dụng, độc lập với `@Scheduled`.
+In production you can inject `Clock.systemUTC()`; tests use `Clock.fixed(...)` or an advanceable mock clock. This is application business logic, independent of `@Scheduled`.
 
-## 21. Runbook khi freshness bị trễ
+## 21. Runbook When Freshness Lags
 
-Khi dashboard báo một nguồn vượt SLO, vận hành viên nên đi theo thứ tự:
+When a dashboard reports a source exceeding its SLO, operators should follow this sequence:
 
-1. Kiểm tra source registry: nguồn có enabled không, lịch/zone/credential có đúng không.
-2. Kiểm tra `last_successful_sync_at`, `next_run_at`, checkpoint và source update timestamp.
-3. Xem job đang pending, running, retry hay DLQ; xác định connector, parser, embedding hay vector store gây lỗi.
-4. Kiểm tra rate limit, timeout, quota và backlog theo provider.
-5. Kiểm tra manifest: revision nào active, expected chunk count và số chunk đã ghi.
-6. Chạy lại job theo đúng source/revision với idempotency key; không reset checkpoint tùy tiện.
-7. Nếu nghi ngờ drift, enqueue reconciliation cho source hoặc partition có phạm vi giới hạn.
-8. Xác minh retrieval chỉ trả active revision và không còn stale chunk.
-9. Ghi nguyên nhân, thời gian khôi phục và tác động đến freshness SLO.
+1. Check the source registry: is the source enabled, and are its schedule/zone/credentials valid?
+2. Inspect `last_successful_sync_at`, `next_run_at`, checkpoint, and source update timestamps.
+3. Check whether jobs are pending, running, retrying, or in DLQ; identify whether the connector, parser, embedding, or vector store caused the error.
+4. Check rate limits, timeouts, quotas, and backlog per provider.
+5. Inspect the manifest: which revision is active, expected chunk count, and written chunk count.
+6. Re-run the job for the exact source/revision with an idempotency key; do not arbitrarily reset the checkpoint.
+7. If drift is suspected, enqueue reconciliation scoped to that source or partition.
+8. Verify retrieval returns only the active revision and no stale chunks remain.
+9. Record root cause, recovery time, and freshness SLO impact.
 
-Không xóa toàn bộ index hoặc đặt watermark về đầu chỉ để “chạy lại cho chắc”. Những thao tác này có thể gây tải lớn, duplicate và làm mất khả năng truy vết. Nếu cần full re-index, tạo generation mới, xác minh và chuyển active có kiểm soát.
+Do not wipe the entire index or reset watermarks to the beginning just to "re-run to be safe." Those actions can cause heavy load, duplicates, and loss of traceability. If a full re-index is required, build a new generation, verify it, and switch active pointers in a controlled way.
 
-## 22. Quy trình triển khai đề xuất
+## 22. Recommended Implementation Workflow
 
-1. Lập source registry với owner, connector, tenant, cadence, freshness SLO và secret reference.
-2. Phân loại nguồn theo volatility, impact, change signal và chi phí đồng bộ.
-3. Chọn event-driven, polling hoặc hybrid; quy định lịch full reconciliation.
-4. Dùng `@Scheduled` để dispatch nguồn đến hạn; worker xử lý ingestion bất đồng bộ.
-5. Bảo đảm multi-instance bằng distributed lease hoặc unique job key cùng idempotency.
-6. Đọc thay đổi theo cursor/watermark, pagination và overlap window; deduplicate change ID.
-7. Chạy Spring AI ETL: reader, transformer, chunking và vector writer; lưu manifest/version/hash.
-8. Ghi staging revision, xác minh chunk và metadata rồi mới cập nhật active pointer.
-9. Xử lý tombstone/delete và ACL revoke theo luồng ưu tiên cao.
-10. Commit checkpoint sau khi trang thay đổi đã được xử lý bền vững.
-11. Retry lỗi tạm thời, đưa lỗi không thể phục hồi vào DLQ và cảnh báo owner.
-12. Chạy reconciliation để phát hiện drift, stale chunks và thiếu dữ liệu.
-13. Theo dõi freshness age, ingestion lag, backlog, failure, delete lag và chi phí.
-14. Kiểm thử timezone, concurrency, event trùng/sai thứ tự, partial failure và retrieval sau update.
+1. Establish a source registry with owner, connector, tenant, cadence, freshness SLO, and secret references.
+2. Classify sources by volatility, impact, change signal, and sync cost.
+3. Choose event-driven, polling, or hybrid; define full reconciliation schedules.
+4. Use `@Scheduled` to dispatch due sources; let workers process ingestion asynchronously.
+5. Protect multi-instance execution with distributed leases or unique job keys plus idempotency.
+6. Read changes using cursors/watermarks, pagination, and overlap windows; deduplicate change IDs.
+7. Run Spring AI ETL: reader, transformer, chunking, and vector writer; persist manifests/versions/hashes.
+8. Write staging revisions, verify chunks and metadata, and then update the active pointer.
+9. Handle tombstones/deletes and ACL revocations on a high-priority path.
+10. Commit checkpoints after change pages have been durably processed.
+11. Retry transient errors, route unrecoverable errors to DLQ, and alert owners.
+12. Run reconciliation to detect drift, stale chunks, and missing data.
+13. Monitor freshness age, ingestion lag, backlog, failures, delete lag, and cost.
+14. Test timezones, concurrency, duplicate/out-of-order events, partial failures, and post-update retrieval.
 
-Quản lý lịch cập nhật và mức độ mới của kho tài liệu là một phần của vận hành RAG, không chỉ là cấu hình cron. Khi lịch phản ánh mức độ quan trọng của nguồn, thay đổi được xử lý bằng cursor và revision có thể lặp lại, checkpoint chỉ tiến sau khi index đã sẵn sàng, và reconciliation liên tục phát hiện drift, hệ thống có thể giữ bằng chứng trong retrieval gần với trạng thái nguồn mà vẫn kiểm soát được chi phí và tải vận hành.
+Managing update schedules and knowledge base freshness is part of RAG operations, not just cron configuration. When schedules reflect source criticality, changes are processed with repeatable cursors and revisions, checkpoints advance only after the index is ready, and reconciliation continuously detects drift, the system can keep retrieval evidence aligned with source state while controlling operational load and cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, `VectorStore` và luồng nạp dữ liệu.
-- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filter, cập nhật và xóa Document trong vector store.
-- [Spring AI 2.1.x API — VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): `add`, `upsert`, `delete` và semantics theo ID/filter.
-- [Spring AI 2.1.0 GA — What's New](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): `VectorStore.upsert`, stable IDs và khả năng ghi lại an toàn khi adapter hỗ trợ.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@EnableScheduling`, `@Scheduled`, fixed delay/rate, cron, zone và scheduler pool.
+- [Spring AI 2.1.0 — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, `VectorStore`, and the data ingestion flow.
+- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filters, updating, and deleting Documents in vector stores.
+- [Spring AI 2.1.x API — VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): `add`, `upsert`, `delete`, and ID/filter semantics.
+- [Spring AI 2.1.0 GA — What's New](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): `VectorStore.upsert`, stable IDs, and safe re-writes when supported by the adapter.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@EnableScheduling`, `@Scheduled`, fixed delay/rate, cron, zone, and scheduler pools.

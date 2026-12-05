@@ -1,58 +1,58 @@
-# Chọn phiên bản JDK, Spring Boot, Spring Session và thư viện kho tương thích
+# Choosing Compatible JDK, Spring Boot, Spring Session, and Repository Library Versions
 
-Spring Session giúp ứng dụng Spring quản lý phiên làm việc độc lập với một máy chủ ứng dụng. Trong môi trường nhiều instance, các instance có thể dùng chung phiên qua kho lưu trữ như Redis hoặc JDBC. Để triển khai ổn định, cần chọn một bộ phiên bản tương thích gồm JDK, Spring Boot, Spring Session, thư viện kết nối kho dữ liệu, driver và nền tảng chạy ứng dụng.
+Spring Session enables Spring applications to manage sessions independently of a single application server. In a multi-instance environment, instances can share sessions through a data store such as Redis or JDBC. For a stable deployment, you need to select a compatible set of versions across the JDK, Spring Boot, Spring Session, data store connection libraries, drivers, and the application runtime platform.
 
-Không nên chọn riêng từng thư viện theo số phiên bản mới nhất. Spring Boot quản lý một tập hợp phiên bản đã được kiểm tra cùng nhau thông qua dependency management. Hãy lấy phiên bản Spring Boot làm điểm neo, dùng các phiên bản Spring Framework, Spring Data và Spring Session mà BOM của Boot quản lý, sau đó kiểm tra phiên bản JDK, kho dữ liệu và driver theo tài liệu của chính dòng phát hành đó.
+You should not pick each library independently by its latest version number. Spring Boot manages a set of versions that have been tested together through dependency management. Use the Spring Boot version as your anchor, adopt the Spring Framework, Spring Data, and Spring Session versions managed by Boot's BOM, and then verify the JDK, data store, and driver versions against the documentation for that specific release line.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn JDK dựa trên yêu cầu của Spring Boot và môi trường build, kiểm thử, production.
-- Chọn dòng Spring Session tương thích với Spring Boot và nền tảng Servlet đang dùng.
-- Chọn đúng module Spring Session cho Redis hoặc JDBC và các thư viện kết nối tương ứng.
-- Dùng BOM của Spring Boot để tránh xung đột phiên bản thư viện.
-- Kiểm tra cây phụ thuộc, schema, serializer và khả năng tương thích khi nâng cấp.
+- Choose a JDK based on Spring Boot requirements and your build, testing, and production environments.
+- Choose a Spring Session release line compatible with your Spring Boot version and Servlet platform.
+- Select the right Spring Session module for Redis or JDBC along with the corresponding connection libraries.
+- Use the Spring Boot BOM to avoid library version conflicts.
+- Inspect the dependency tree, schemas, serializers, and upgrade compatibility.
 
-## 1. Xác định nền tảng ứng dụng trước khi chọn phiên bản
+## 1. Identify the Application Platform Before Choosing Versions
 
-Trước tiên, xác định ứng dụng chạy theo mô hình nào. Bài học này tập trung vào ứng dụng Servlet dùng `HttpSession`, thường được triển khai với Spring MVC và một Servlet container như Tomcat hoặc Jetty. Spring Session cũng hỗ trợ WebFlux, nhưng WebFlux dùng `WebSession` và các tích hợp reactive tương ứng; không thể lấy nguyên cấu hình Servlet rồi áp dụng cho ứng dụng reactive.
+First, determine which execution model the application uses. This lesson focuses on Servlet applications using `HttpSession`, typically deployed with Spring MVC and a Servlet container such as Tomcat or Jetty. Spring Session also supports WebFlux, but WebFlux uses `WebSession` and corresponding reactive integrations; you cannot copy a Servlet configuration verbatim and apply it to a reactive application.
 
-Hãy ghi lại các thông tin sau:
+Record the following details:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 |---|---|
-| JDK | JDK nào có sẵn trong CI, môi trường phát triển và production? Có thể nâng cấp đồng bộ không? |
-| Spring Boot | Ứng dụng đang dùng dòng Boot nào? Có cần nâng cấp vì tính năng, bảo mật hoặc vòng đời hỗ trợ không? |
-| Web stack | Ứng dụng dùng Spring MVC/Servlet hay WebFlux? Dùng embedded server hay triển khai lên container bên ngoài? |
-| Session repository | Cần lưu phiên trong Redis hay JDBC? Có yêu cầu dùng chung phiên giữa nhiều instance không? |
-| Hạ tầng | Phiên bản Redis, database, driver, proxy và nền tảng triển khai hiện tại là gì? |
-| Vòng đời | Hệ thống có thể nâng JDK, schema database và dịch vụ Redis cùng một đợt hay phải chuyển đổi theo giai đoạn? |
+| JDK | Which JDKs are available in CI, development, and production? Can they be upgraded in sync? |
+| Spring Boot | Which Boot release line does the application use? Is an upgrade needed for features, security, or support lifecycle? |
+| Web stack | Does the application use Spring MVC/Servlet or WebFlux? Does it use an embedded server or deploy to an external container? |
+| Session repository | Does the application need to store sessions in Redis or JDBC? Is session sharing required across multiple instances? |
+| Infrastructure | What are the current versions of Redis, the database, drivers, proxies, and the deployment platform? |
+| Lifecycle | Can the system upgrade the JDK, database schema, and Redis service together in one release, or must it transition in phases? |
 
-Các thông tin này quyết định bộ phiên bản khả thi. Ví dụ, nếu ứng dụng phải chạy trên một JDK cũ do giới hạn máy chủ, không thể chọn một dòng Spring Boot yêu cầu JDK mới hơn. Nếu hệ thống dùng Servlet API `javax.servlet`, không thể tùy ý đưa một thư viện chỉ tương thích với hệ Jakarta `jakarta.servlet` vào cùng classpath.
+These details determine the viable set of versions. For example, if the application must run on an older JDK due to server constraints, you cannot choose a Spring Boot release line that requires a newer JDK. If the system uses the `javax.servlet` Servlet API, you cannot arbitrarily put a library compatible only with the Jakarta `jakarta.servlet` ecosystem onto the same classpath.
 
-## 2. Chọn JDK theo yêu cầu của Spring Boot
+## 2. Choose the JDK According to Spring Boot Requirements
 
-Spring Boot công bố phiên bản Java tối thiểu và phạm vi JDK được hỗ trợ cho từng dòng phát hành. Đọc mục System Requirements của đúng phiên bản Boot dự định dùng trước khi cài thư viện. Không suy ra yêu cầu JDK chỉ từ phiên bản Spring Framework hoặc từ máy phát triển của một thành viên trong nhóm.
+Spring Boot publishes the minimum Java version and supported JDK range for each release line. Read the System Requirements section of the exact Boot version you plan to use before adding libraries. Do not infer JDK requirements solely from the Spring Framework version or from a single team member's development machine.
 
-Một số mốc chuyển đổi quan trọng:
+Several key transition milestones:
 
-| Dòng nền tảng | Đặc điểm cần chú ý |
+| Platform Line | Key Characteristics to Note |
 |---|---|
-| Spring Boot 2.x | Các dòng cũ có thể chạy trên Java 8 trở lên tùy bản phát hành. Cần kiểm tra chính xác patch release và các thư viện đi kèm. |
-| Spring Boot 3.x | Yêu cầu Java 17 trở lên. Nền tảng chuyển sang Spring Framework 6 và Jakarta EE; API Servlet dùng namespace `jakarta.*`. |
-| Dòng Spring Boot mới hơn | Kiểm tra yêu cầu JDK, Spring Framework, Servlet container và dependency BOM trong tài liệu của chính dòng đó. Không tự suy ra tương thích chỉ từ số major. |
+| Spring Boot 2.x | Older lines can run on Java 8 or higher depending on the release. Check the exact patch release and bundled libraries. |
+| Spring Boot 3.x | Requires Java 17 or higher. The platform moves to Spring Framework 6 and Jakarta EE; Servlet APIs use the `jakarta.*` namespace. |
+| Newer Spring Boot lines | Check the JDK, Spring Framework, Servlet container, and dependency BOM requirements in the documentation for that specific line. Do not infer compatibility from the major version number alone. |
 
-Khi đã chọn JDK, cần bảo đảm cùng một mức Java được dùng nhất quán ở các nơi:
+Once a JDK is chosen, ensure the same Java level is used consistently across all environments:
 
-- Máy phát triển và IDE.
-- CI build và chạy unit test, integration test.
-- Công cụ đóng gói container image.
-- JVM chạy ứng dụng trong staging và production.
+- Developer machines and IDEs.
+- CI builds and unit/integration test execution.
+- Container image packaging tools.
+- The JVM running the application in staging and production.
 
-Một ứng dụng có thể biên dịch thành công trên JDK mới nhưng không chạy được trên JVM cũ nếu bytecode hoặc thư viện yêu cầu API mới. Hãy đặt toolchain hoặc compiler release rõ ràng trong build để tránh phụ thuộc vào JDK mặc định trên máy.
+An application may compile successfully on a newer JDK yet fail to run on an older JVM if the bytecode or libraries require newer APIs. Explicitly configure the toolchain or compiler release in your build to avoid relying on the default JDK installed on the machine.
 
-Ví dụ Maven đặt phiên bản Java bằng thuộc tính `java.version`:
+Maven example setting the Java version via the `java.version` property:
 
 ~~~xml
 <properties>
@@ -60,9 +60,9 @@ Ví dụ Maven đặt phiên bản Java bằng thuộc tính `java.version`:
 </properties>
 ~~~
 
-Giá trị `17` chỉ là ví dụ cho một ứng dụng thuộc dòng Spring Boot yêu cầu Java 17. Hãy thay bằng phiên bản phù hợp với dòng Boot và chính sách runtime đã chọn. Không nâng `java.version` mà quên nâng JDK trong CI và image production.
+The value `17` is only an example for an application on a Spring Boot line that requires Java 17. Replace it with the version matching your chosen Boot line and runtime policy. Do not bump `java.version` while forgetting to upgrade the JDK in CI and production images.
 
-Với Gradle, có thể khai báo Java toolchain:
+With Gradle, you can declare a Java toolchain:
 
 ~~~groovy
 java {
@@ -72,87 +72,87 @@ java {
 }
 ~~~
 
-Toolchain giúp build chọn đúng JDK cho tác vụ Java. Máy chạy ứng dụng vẫn phải có runtime tương thích. Hãy kiểm tra cả `java -version` trong môi trường triển khai, không chỉ cấu hình build.
+The toolchain helps the build select the right JDK for Java tasks. The machine running the application still needs a compatible runtime. Verify `java -version` in the deployment environment as well, not only the build configuration.
 
-## 3. Chọn Spring Session theo dòng Spring Boot
+## 3. Choose Spring Session According to the Spring Boot Line
 
-Spring Boot quản lý các phiên bản Spring Framework, Spring Data và nhiều dự án Spring khác thông qua bộ dependency management. Spring Session cần tương thích với các nền tảng này, do đó nên dùng phiên bản Spring Session được BOM của Spring Boot chỉ định.
+Spring Boot manages the versions of Spring Framework, Spring Data, and many other Spring projects through its dependency management. Spring Session must be compatible with these foundations, so you should use the Spring Session version specified by the Spring Boot BOM.
 
-Quy tắc định hướng phổ biến:
+Common guiding rules:
 
-| Nền tảng | Dòng Spring Session thường tương ứng | Namespace Servlet |
+| Platform | Typical Corresponding Spring Session Line | Servlet Namespace |
 |---|---|---|
 | Spring Boot 2.x / Spring Framework 5.x | Spring Session 2.x | `javax.servlet.*` |
 | Spring Boot 3.x / Spring Framework 6.x | Spring Session 3.x | `jakarta.servlet.*` |
-| Spring Boot ở dòng mới hơn | Dòng Spring Session được BOM tương ứng quản lý | Xác minh theo nền tảng Servlet/Jakarta của dòng Boot đó |
+| Newer Spring Boot lines | The Spring Session line managed by the corresponding BOM | Verify against the Servlet/Jakarta platform of that Boot line |
 
-Bảng trên dùng để nhận biết dòng tương thích, không thay thế ma trận chính thức cho từng patch release. Một ứng dụng có thể gặp lỗi biên dịch hoặc runtime nếu trộn Spring Session 3 với nền tảng Boot 2, hoặc trộn thư viện Servlet `javax` với container chỉ cung cấp `jakarta`.
+The table above helps identify compatible lines, and does not replace the official matrix for individual patch releases. An application may suffer compile-time or runtime errors if you mix Spring Session 3 with a Boot 2 platform, or mix `javax` Servlet libraries with a container that only provides `jakarta`.
 
-Điểm chuyển từ `javax.*` sang `jakarta.*` là thay đổi lớn khi nâng từ Boot 2 lên Boot 3. Cần kiểm tra:
+The shift from `javax.*` to `jakarta.*` is a major breaking change when upgrading from Boot 2 to Boot 3. You need to inspect:
 
-- Import Servlet trong source code và thư viện nội bộ.
-- Phiên bản Servlet container, filter và listener.
-- Các thư viện bảo mật, logging, tracing và integration khác.
-- Cấu hình XML, descriptor và custom filter nếu dự án có sử dụng.
-- Các dependency nội bộ có đóng gói API `javax.servlet` hoặc `jakarta.servlet`.
+- Servlet imports in your source code and internal libraries.
+- Servlet container, filter, and listener versions.
+- Security, logging, tracing, and other integration libraries.
+- XML configurations, descriptors, and custom filters if the project uses them.
+- Internal dependencies that bundle `javax.servlet` or `jakarta.servlet` APIs.
 
-Không giải quyết lỗi namespace bằng cách thêm cả hai API Servlet vào classpath. Điều đó có thể làm dự án biên dịch nhưng không làm cho hai hệ sinh thái tương thích với nhau.
+Do not resolve namespace errors by adding both Servlet APIs to the classpath. That might allow the project to compile, but it will not make the two ecosystems compatible with each other.
 
-Nếu ứng dụng đang chạy ổn định trên Boot 2, hãy lập kế hoạch nâng cấp riêng để chuyển sang Boot 3 hoặc dòng mới hơn. Đọc migration guide, cập nhật namespace và kiểm thử toàn bộ web stack trước khi đưa thay đổi vào production. Không chỉ đổi version Spring Session rồi kỳ vọng các thư viện khác tự tương thích.
+If the application is running stably on Boot 2, create a dedicated upgrade plan to move to Boot 3 or a newer line. Read the migration guide, update namespaces, and test the entire web stack before pushing changes to production. Do not simply change the Spring Session version and expect other libraries to adapt automatically.
 
-## 4. Chọn module Spring Session theo repository
+## 4. Choose the Spring Session Module by Repository
 
-Spring Session tách phần tích hợp theo loại kho lưu trữ. Chỉ thêm module tương ứng với repository ứng dụng định dùng.
+Spring Session separates integrations by storage backend type. Only add the module corresponding to the repository your application intends to use.
 
-| Mục đích | Dependency chính | Thư viện kết nối thường đi kèm |
+| Purpose | Primary Dependency | Typical Companion Connection Library |
 |---|---|---|
-| Lưu phiên trong Redis | `org.springframework.session:spring-session-data-redis` | `org.springframework.boot:spring-boot-starter-data-redis` |
-| Lưu phiên trong JDBC | `org.springframework.session:spring-session-jdbc` | `org.springframework.boot:spring-boot-starter-jdbc` và JDBC driver của database |
-| Dùng Servlet MVC | `org.springframework.boot:spring-boot-starter-web` | Servlet container do starter hoặc môi trường triển khai cung cấp |
+| Store sessions in Redis | `org.springframework.session:spring-session-data-redis` | `org.springframework.boot:spring-boot-starter-data-redis` |
+| Store sessions in JDBC | `org.springframework.session:spring-session-jdbc` | `org.springframework.boot:spring-boot-starter-jdbc` and the database JDBC driver |
+| Use Servlet MVC | `org.springframework.boot:spring-boot-starter-web` | Servlet container provided by the starter or deployment environment |
 
-`spring-session-data-redis` cung cấp tích hợp repository Redis của Spring Session. Starter Data Redis cung cấp cấu hình và thư viện truy cập Redis của Spring Data Redis. `spring-session-jdbc` cung cấp repository JDBC; starter JDBC và driver cung cấp kết nối đến hệ quản trị cơ sở dữ liệu.
+`spring-session-data-redis` provides Spring Session's Redis repository integration. The Data Redis starter provides Spring Data Redis configuration and Redis access libraries. `spring-session-jdbc` provides the JDBC repository; the JDBC starter and driver provide connectivity to the database management system.
 
-Không thêm cả Redis và JDBC chỉ vì muốn “đủ lựa chọn”. Khi có nhiều repository trên classpath, cần cấu hình rõ repository nào là nguồn lưu phiên thực tế. Nếu ứng dụng cần chuyển đổi kho lưu trữ, hãy thực hiện như một thay đổi kiến trúc có kế hoạch, bao gồm dữ liệu phiên đang hoạt động, TTL, logout, khả năng tương thích và rollback.
+Do not add both Redis and JDBC just to "keep options open." When multiple repositories are on the classpath, you must explicitly configure which repository serves as the actual session store. If the application needs to switch storage backends, treat it as a planned architectural change covering active session data, TTL, logout, compatibility, and rollback.
 
-Với Redis, kiểm tra các yếu tố:
+For Redis, check the following factors:
 
-- Phiên bản Redis server hoặc dịch vụ Redis tương thích với thư viện client được chọn.
-- Spring Data Redis và Lettuce/Jedis được BOM quản lý tương thích.
-- TLS, xác thực, ACL, timeout, connection pool và network policy phù hợp môi trường.
-- Cấu hình serializer được thống nhất giữa các instance.
-- TTL, namespace và keyspace notifications phù hợp cách vận hành của ứng dụng.
+- Whether the Redis server or managed Redis service version is compatible with the chosen client library.
+- Whether Spring Data Redis and Lettuce/Jedis managed by the BOM are compatible.
+- Whether TLS, authentication, ACLs, timeouts, connection pools, and network policies fit the environment.
+- Whether the serializer configuration is consistent across all instances.
+- Whether TTL, namespace, and keyspace notifications match the application's operational model.
 
-Với JDBC, kiểm tra:
+For JDBC, check:
 
-- Phiên bản database và JDBC driver được hỗ trợ cùng nhau.
-- Schema Spring Session đúng với hệ quản trị cơ sở dữ liệu thực tế.
-- Quyền tạo, đọc, cập nhật và xóa các bảng cần thiết.
-- Kích thước cột, kiểu nhị phân/LOB, transaction và giới hạn connection pool.
-- Chiến lược migration schema và dọn phiên hết hạn.
+- Whether the database version and JDBC driver are supported together.
+- Whether the Spring Session schema matches the actual database management system.
+- Permissions to create, read, update, and delete the required tables.
+- Column sizes, binary/LOB types, transactions, and connection pool limits.
+- Schema migration strategy and expired session cleanup.
 
-Đừng chọn phiên bản driver chỉ theo phiên bản database ghi trên máy chủ. Hãy đọc ma trận tương thích của driver, JDK và database, rồi dùng phiên bản mà BOM quản lý nếu BOM đó đáp ứng yêu cầu vận hành.
+Do not choose a driver version based solely on the database version listed on the server. Read the compatibility matrix for the driver, JDK, and database, and use the version managed by the BOM if it satisfies operational requirements.
 
-## 5. Dùng BOM của Spring Boot để đồng bộ phiên bản
+## 5. Use the Spring Boot BOM to Align Versions
 
-BOM (Bill of Materials) là danh sách phiên bản dependency được quản lý cùng nhau. Khi dùng Spring Boot, BOM giúp tránh việc tự đặt các phiên bản Spring Framework, Spring Data, Spring Session và thư viện liên quan không cùng một bộ đã được kiểm tra.
+A BOM (Bill of Materials) is a list of dependency versions managed together. When using Spring Boot, the BOM prevents you from manually setting Spring Framework, Spring Data, Spring Session, and related library versions that were not tested as a single coherent set.
 
-Nguyên tắc thực hành:
+Best practices:
 
-1. Chọn một patch release Spring Boot phù hợp với yêu cầu JDK và chính sách hỗ trợ.
-2. Dùng Spring Boot parent hoặc import `spring-boot-dependencies` BOM.
-3. Khai báo dependency Spring Session và Spring Data mà không ghi version nếu BOM đã quản lý.
-4. Chỉ override một dependency khi có lý do kỹ thuật cụ thể, đã kiểm tra tương thích và có test xác nhận.
-5. Kiểm tra cây dependency sau khi thay đổi để phát hiện nhiều phiên bản cùng xuất hiện.
+1. Choose a Spring Boot patch release that fits your JDK requirements and support policy.
+2. Use the Spring Boot parent or import the `spring-boot-dependencies` BOM.
+3. Declare Spring Session and Spring Data dependencies without specifying versions when the BOM already manages them.
+4. Only override a dependency when there is a specific technical reason, compatibility has been verified, and tests confirm it.
+5. Inspect the dependency tree after making changes to detect multiple versions appearing simultaneously.
 
-### 5.1. Maven với Spring Boot parent
+### 5.1. Maven with the Spring Boot Parent
 
-Ví dụ sau minh họa ứng dụng Servlet dùng Redis. Thay `BOOT_VERSION_DA_CHON` bằng patch release Spring Boot đã được xác minh trong dự án. Không giữ nguyên chuỗi placeholder khi build.
+The following example illustrates a Servlet application using Redis. Replace `SELECTED_BOOT_VERSION` with the Spring Boot patch release verified for your project. Do not leave the placeholder string intact when building.
 
 ~~~xml
 <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>BOOT_VERSION_DA_CHON</version>
+    <version>SELECTED_BOOT_VERSION</version>
     <relativePath/>
 </parent>
 
@@ -178,9 +178,9 @@ Ví dụ sau minh họa ứng dụng Servlet dùng Redis. Thay `BOOT_VERSION_DA_
 </dependencies>
 ~~~
 
-Maven parent cung cấp dependency management. Vì vậy, ví dụ không khai báo version riêng cho Spring Session và Spring Data Redis. Nếu thêm version thủ công vào từng dependency, dự án có thể vô tình bỏ qua phiên bản mà Boot đã kiểm thử.
+The Maven parent provides dependency management. Therefore, the example does not declare explicit versions for Spring Session and Spring Data Redis. If you manually add versions to individual dependencies, the project may inadvertently bypass the versions tested by Boot.
 
-Với repository JDBC, thay dependency Redis bằng nhóm JDBC:
+For a JDBC repository, replace the Redis dependencies with the JDBC group:
 
 ~~~xml
 <dependencies>
@@ -199,7 +199,7 @@ Với repository JDBC, thay dependency Redis bằng nhóm JDBC:
         <artifactId>spring-boot-starter-jdbc</artifactId>
     </dependency>
 
-    <!-- Ví dụ dùng PostgreSQL; chọn driver theo database thực tế. -->
+    <!-- Example using PostgreSQL; choose the driver matching your actual database. -->
     <dependency>
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
@@ -208,21 +208,21 @@ Với repository JDBC, thay dependency Redis bằng nhóm JDBC:
 </dependencies>
 ~~~
 
-Nếu dự án không kế thừa `spring-boot-starter-parent`, có thể import `spring-boot-dependencies` trong `dependencyManagement`. Cần bảo đảm BOM được import đúng phiên bản với Spring Boot plugin/runtime mà ứng dụng sử dụng.
+If the project does not inherit from `spring-boot-starter-parent`, you can import `spring-boot-dependencies` inside `dependencyManagement`. Make sure the imported BOM matches the Spring Boot plugin/runtime version used by the application.
 
-### 5.2. Gradle dùng platform BOM
+### 5.2. Gradle Using a Platform BOM
 
-Với Gradle, có thể import BOM bằng `platform` để dependency không cần khai báo version riêng:
+With Gradle, you can import the BOM using `platform` so dependencies do not need to declare individual versions:
 
 ~~~groovy
 plugins {
     id 'java'
-    id 'org.springframework.boot' version 'BOOT_VERSION_DA_CHON'
+    id 'org.springframework.boot' version 'SELECTED_BOOT_VERSION'
 }
 
 dependencies {
     implementation platform(
-        'org.springframework.boot:spring-boot-dependencies:BOOT_VERSION_DA_CHON'
+        'org.springframework.boot:spring-boot-dependencies:SELECTED_BOOT_VERSION'
     )
 
     implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -231,43 +231,43 @@ dependencies {
 }
 ~~~
 
-Thay placeholder bằng cùng một phiên bản Boot đã chọn. Với repository JDBC, dùng `spring-session-jdbc`, `spring-boot-starter-jdbc` và driver tương ứng. Trong dự án đã dùng plugin quản lý dependency của Spring, hãy tuân theo một cách import BOM nhất quán thay vì khai báo BOM lặp lại không cần thiết.
+Replace the placeholder with the same chosen Boot version. For a JDBC repository, use `spring-session-jdbc`, `spring-boot-starter-jdbc`, and the corresponding driver. In projects already using Spring's dependency management plugin, follow one consistent BOM import approach instead of declaring duplicate BOMs unnecessarily.
 
-### 5.3. Khi không dùng Spring Boot
+### 5.3. When Not Using Spring Boot
 
-Nếu ứng dụng Spring Framework không dùng Boot, nhóm phát triển phải tự quản lý phiên bản Spring Framework, Spring Session, Spring Data, client Redis hoặc JDBC driver. Có thể dùng BOM của Spring Session và BOM của các dự án liên quan, nhưng phải kiểm tra ma trận tương thích giữa chúng. Đây là cấu hình có trách nhiệm quản lý phiên bản cao hơn; không sao chép danh sách version từ một dự án Boot khác mà chưa xác minh.
+If a Spring Framework application does not use Boot, the development team must manually manage the versions of Spring Framework, Spring Session, Spring Data, the Redis client, or the JDBC driver. You can use the Spring Session BOM and the BOMs of related projects, but you must verify the compatibility matrix across them. This setup carries higher version-management responsibility; do not copy a version list from another Boot project without verifying it.
 
-## 6. Phân biệt version của thư viện và version của dịch vụ lưu trữ
+## 6. Distinguish Library Versions from Storage Service Versions
 
-Version của `spring-session-data-redis` không phải version Redis server. Tương tự, version `spring-session-jdbc` không quyết định version PostgreSQL, MySQL, Oracle hay database khác.
+The version of `spring-session-data-redis` is not the Redis server version. Similarly, the `spring-session-jdbc` version does not dictate the version of PostgreSQL, MySQL, Oracle, or another database.
 
-Có ít nhất bốn lớp phiên bản cần xác minh:
+There are at least four version layers to verify:
 
-1. Thư viện tích hợp Spring Session.
-2. Spring Data Redis hoặc Spring JDBC cùng client/driver.
-3. Dịch vụ Redis hoặc hệ quản trị cơ sở dữ liệu.
-4. JDK và môi trường chạy ứng dụng.
+1. The Spring Session integration library.
+2. Spring Data Redis or Spring JDBC along with the client/driver.
+3. The Redis service or database management system.
+4. The JDK and application runtime environment.
 
-Ví dụ, nâng Spring Boot có thể làm BOM nâng Spring Data Redis và Redis client. Dù Redis server không đổi, cần kiểm thử kết nối, xác thực, TLS, serializer và hành vi timeout. Với JDBC, nâng driver có thể làm thay đổi TLS mặc định, xử lý kiểu dữ liệu, connection properties hoặc hành vi transaction.
+For example, upgrading Spring Boot may cause the BOM to upgrade Spring Data Redis and the Redis client. Even if the Redis server remains unchanged, you must test connectivity, authentication, TLS, serializers, and timeout behavior. With JDBC, upgrading the driver can alter default TLS behavior, data type handling, connection properties, or transaction behavior.
 
-Đối với JDBC, Spring Session cần schema phù hợp với database. Các script schema có thể khác nhau theo nhà cung cấp. Dùng đúng script hoặc migration đã điều chỉnh cho hệ quản trị cơ sở dữ liệu thực tế; kiểm tra bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`, kiểu cột và chỉ mục trước khi khởi chạy.
+For JDBC, Spring Session requires a schema tailored to the database. Schema scripts can vary by vendor. Use the exact script or a migration adapted for your actual database management system; inspect the `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` tables, column types, and indexes before startup.
 
-Trong production, nên quản lý schema bằng công cụ migration như Flyway hoặc Liquibase thay vì để nhiều instance tự chạy thay đổi schema đồng thời khi khởi động. Tài khoản runtime thường chỉ cần quyền thao tác dữ liệu; tài khoản migration có thể được cấp quyền DDL riêng.
+In production, you should manage the schema with a migration tool such as Flyway or Liquibase rather than letting multiple instances run schema changes concurrently at startup. The runtime account typically only needs data manipulation privileges; the migration account can be granted separate DDL privileges.
 
-Đối với Redis, định dạng dữ liệu được ghi bởi serializer cũng là một phần của tương thích. Nếu thay serializer hoặc kiểu class lưu trong session, dữ liệu do phiên bản cũ ghi có thể không đọc được bởi phiên bản mới. Cần có chiến lược chuyển đổi hoặc chờ phiên cũ hết TTL trước khi bỏ khả năng đọc định dạng cũ.
+For Redis, the data format written by the serializer is also part of compatibility. If you change the serializer or the class types stored in the session, data written by the older version may not be readable by the newer version. You need a transition strategy or must wait for old sessions to expire via TTL before dropping support for reading the legacy format.
 
-## 7. Kiểm tra cây dependency và phiên bản thực tế
+## 7. Inspect the Dependency Tree and Resolved Versions
 
-Sau khi khai báo dependency, đừng chỉ nhìn file `pom.xml` hoặc `build.gradle`. Hãy kiểm tra phiên bản thực tế được resolve, vì dependency bắc cầu có thể đưa vào một phiên bản khác với dự kiến.
+After declaring dependencies, do not look only at `pom.xml` or `build.gradle`. Check the actual resolved versions, because transitive dependencies can pull in a version different from what you expect.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree
 mvn help:effective-pom
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies
@@ -275,17 +275,17 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency spring-data-redis
 ~~~
 
-Hãy tìm các dấu hiệu:
+Look for warning signs:
 
-- Có nhiều phiên bản `spring-session-core` hoặc module Spring Session cùng xuất hiện không?
-- Spring Framework và Spring Data có nằm trong dòng mà Boot BOM quản lý không?
-- Có cả Servlet API `javax` và `jakarta` do dependency cũ kéo vào không?
-- Redis client hoặc JDBC driver có bị override bởi dependency khác không?
-- Có thư viện nào kéo một phiên bản Spring cũ vào classpath không?
+- Are multiple versions of `spring-session-core` or Spring Session modules appearing together?
+- Are Spring Framework and Spring Data within the lines managed by the Boot BOM?
+- Are both `javax` and `jakarta` Servlet APIs present due to an older transitive dependency?
+- Is the Redis client or JDBC driver being overridden by another dependency?
+- Is any library pulling an older Spring version onto the classpath?
 
-Khi phát hiện xung đột, truy ngược dependency đưa phiên bản đó vào. Ưu tiên nâng thư viện gốc lên phiên bản tương thích. Chỉ dùng exclusion hoặc force version khi hiểu rõ tác động và có test chứng minh; việc ép một version vào classpath không biến các API không tương thích thành tương thích.
+When a conflict is found, trace back the dependency that introduced that version. Prefer upgrading the originating library to a compatible version. Only use exclusions or forced versions when you clearly understand the impact and have tests proving it; forcing a version onto the classpath does not make incompatible APIs compatible.
 
-Có thể kiểm tra JDK và build tool bằng:
+You can check the JDK and build tools using:
 
 ~~~bash
 java -version
@@ -293,74 +293,74 @@ mvn -version
 ./gradlew --version
 ~~~
 
-Các lệnh này giúp xác nhận môi trường đang chạy build. Trong CI và container production, cần kiểm tra tương tự để tránh trường hợp máy cá nhân dùng JDK mới nhưng pipeline hoặc runtime dùng JDK khác.
+These commands confirm the environment running the build. In CI and production containers, perform similar checks to prevent situations where a developer's local machine uses a newer JDK while the pipeline or runtime uses a different JDK.
 
-## 8. Kiểm thử bộ phiên bản đã chọn
+## 8. Test the Chosen Version Set
 
-Build thành công là bước đầu. Một bộ dependency chỉ thực sự phù hợp khi ứng dụng có thể khởi động, lưu phiên, đọc lại phiên và chia sẻ phiên giữa các instance.
+A successful build is only the first step. A dependency set is truly suitable only when the application can start up, store sessions, read sessions back, and share sessions across instances.
 
-Với Redis:
+For Redis:
 
-1. Khởi động Redis đúng phiên bản hoặc dịch vụ tương đương môi trường triển khai.
-2. Xác minh kết nối, TLS, xác thực và quyền truy cập.
-3. Tạo phiên qua một request, sau đó đọc lại từ request tiếp theo.
-4. Dùng instance thứ hai đọc cùng phiên để xác nhận repository được chia sẻ.
-5. Kiểm tra TTL, logout, xóa phiên và hành vi khi Redis tạm thời không khả dụng.
-6. Kiểm tra serializer với các kiểu thuộc tính thực tế của ứng dụng.
+1. Start a Redis instance of the exact version or service equivalent to the deployment environment.
+2. Verify connectivity, TLS, authentication, and access permissions.
+3. Create a session via one request, then read it back on the next request.
+4. Use a second instance to read the same session to confirm the repository is shared.
+5. Test TTL, logout, session deletion, and behavior when Redis is temporarily unavailable.
+6. Test the serializer with the actual attribute types used by the application.
 
-Với JDBC:
+For JDBC:
 
-1. Khởi động database đúng phiên bản và áp dụng schema đã chọn.
-2. Xác minh driver, URL, TLS, tài khoản và connection pool.
-3. Tạo phiên, đọc lại và xác nhận các hàng thuộc tính được ghi đúng.
-4. Dùng instance khác đọc cùng session ID.
-5. Kiểm tra transaction, timeout, lỗi kết nối và dọn phiên hết hạn.
-6. Kiểm tra migration schema khi nâng cấp ứng dụng.
+1. Start the database at the target version and apply the chosen schema.
+2. Verify the driver, URL, TLS, credentials, and connection pool.
+3. Create a session, read it back, and verify that attribute rows are written properly.
+4. Use another instance to read the same session ID.
+5. Test transactions, timeouts, connection errors, and expired session cleanup.
+6. Test schema migrations when upgrading the application.
 
-Ngoài kiểm thử repository, hãy chạy kiểm thử tích hợp với Spring Security nếu ứng dụng có bảo vệ đăng nhập. Xác nhận đăng nhập, session fixation protection, logout và hành vi khi phiên hết hạn. Khi chạy nhiều instance, kiểm thử request đồng thời để phát hiện ghi đè dữ liệu hoặc cập nhật mất mát.
+In addition to repository testing, run integration tests with Spring Security if the application protects logins. Verify login, session fixation protection, logout, and behavior when a session expires. When running multiple instances, test concurrent requests to catch data overwrites or lost updates.
 
-## 9. Nâng cấp phiên bản có kiểm soát
+## 9. Upgrade Versions in a Controlled Manner
 
-Không nên nâng JDK, Spring Boot, Spring Session, Redis client và schema database cùng lúc nếu chưa có kiểm thử hồi quy đủ rộng. Khi có lỗi, thay đổi quá nhiều lớp sẽ làm khó xác định nguyên nhân.
+Avoid upgrading the JDK, Spring Boot, Spring Session, Redis client, and database schema all at once unless you have broad regression test coverage. When something breaks, changing too many layers makes root-cause analysis difficult.
 
-Một quy trình nâng cấp thực tế:
+A practical upgrade workflow:
 
-1. Chọn patch release Boot mục tiêu và đọc release notes, system requirements, migration guide.
-2. Xác nhận JDK, Servlet container, Redis/database và driver đáp ứng yêu cầu.
-3. Cập nhật Boot parent hoặc BOM; bỏ các version Spring Session/Spring Data bị pin riêng nếu không còn cần thiết.
-4. Xử lý thay đổi API, đặc biệt chuyển `javax.*` sang `jakarta.*` khi nâng qua ranh giới Boot 2 sang Boot 3.
-5. Kiểm tra cây dependency và giải quyết xung đột.
-6. Chạy unit test, integration test với repository thật và kiểm thử nhiều instance.
-7. Triển khai staging, quan sát lỗi serializer, lỗi kết nối, độ trễ và số phiên.
-8. Lên kế hoạch rollback có xét đến schema và định dạng session đã được ghi bởi phiên bản mới.
+1. Select the target Boot patch release and read the release notes, system requirements, and migration guide.
+2. Confirm that the JDK, Servlet container, Redis/database, and drivers meet the requirements.
+3. Update the Boot parent or BOM; remove individually pinned Spring Session/Spring Data versions if no longer needed.
+4. Address API changes, especially the `javax.*` to `jakarta.*` transition when crossing the Boot 2 to Boot 3 boundary.
+5. Inspect the dependency tree and resolve conflicts.
+6. Run unit tests, integration tests against a real repository, and multi-instance tests.
+7. Deploy to staging and observe serializer errors, connection errors, latency, and session counts.
+8. Plan rollback considering the schema and session format written by the new version.
 
-Một số thay đổi không thể rollback chỉ bằng cách đưa lại binary cũ. Ví dụ, nếu phiên bản mới ghi payload bằng serializer mà phiên bản cũ không đọc được, hoặc migration đã loại bỏ cột cũ, việc quay lại phiên bản trước có thể làm phiên bị lỗi. Hãy giữ khả năng đọc dữ liệu trong giai đoạn chuyển đổi hoặc chấp nhận chủ động cho phiên cũ hết hạn theo kế hoạch nghiệp vụ.
+Some changes cannot be rolled back simply by redeploying the old binary. For example, if the new version writes payloads using a serializer that the old version cannot read, or a migration drops an old column, reverting to the previous version can break sessions. Keep backward-compatible reading during the transition window or intentionally allow old sessions to expire according to a business plan.
 
-## 10. Những lỗi chọn phiên bản thường gặp
+## 10. Common Version Selection Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chọn Spring Session mới nhất nhưng giữ Spring Boot cũ | Lỗi class, method hoặc API không tương thích | Dùng version do BOM của Boot quản lý; chỉ nâng độc lập khi có ma trận tương thích rõ ràng |
-| Chạy Boot 3 trên JDK thấp hơn yêu cầu | Build hoặc ứng dụng không khởi động | Nâng JDK ở CI và production, đặt toolchain/compiler release rõ ràng |
-| Trộn `javax.servlet` với `jakarta.servlet` | Filter, listener hoặc class Servlet không được nhận diện | Đồng bộ toàn bộ web stack theo dòng Boot |
-| Dùng module Redis nhưng thiếu thư viện kết nối Redis | Không có client hoặc auto-configuration cần thiết | Thêm Spring Boot Data Redis starter và kiểm tra dependency tree |
-| Dùng Spring Session JDBC nhưng thiếu driver/schema | Không tạo hoặc truy cập được repository | Thêm driver phù hợp, áp dụng schema đúng database và xác minh quyền |
-| Override một dependency Spring bằng version riêng | Lỗi runtime khó truy vết | Bỏ override hoặc kiểm tra tương thích, khóa version có lý do và có test |
-| Nâng serializer mà không xét phiên đang tồn tại | Instance mới không đọc được session cũ | Thiết kế chuyển đổi, đọc tương thích hoặc chờ TTL hết trước khi loại định dạng cũ |
-| Chỉ kiểm thử trên một instance | Bỏ sót lỗi chia sẻ session và tương thích giữa các node | Chạy integration test với ít nhất hai instance dùng chung repository |
+| Choosing the latest Spring Session while keeping an older Spring Boot | Incompatible class, method, or API errors | Use the version managed by Boot's BOM; only upgrade independently with a clear compatibility matrix |
+| Running Boot 3 on a JDK lower than required | Build or application fails to start | Upgrade the JDK in CI and production, and explicitly set the toolchain/compiler release |
+| Mixing `javax.servlet` with `jakarta.servlet` | Filters, listeners, or Servlet classes are not recognized | Align the entire web stack with the Boot release line |
+| Using the Redis module without Redis connection libraries | Missing client or required auto-configuration | Add the Spring Boot Data Redis starter and inspect the dependency tree |
+| Using Spring Session JDBC without a driver or schema | Unable to create or access the repository | Add the appropriate driver, apply the database-specific schema, and verify permissions |
+| Overriding a Spring dependency with a custom version | Hard-to-trace runtime errors | Remove the override or verify compatibility, pin versions only with justification and tests |
+| Upgrading the serializer without considering active sessions | New instances cannot read old sessions | Design a transition, backward-compatible reading, or wait for TTL expiration before removing the old format |
+| Testing on only a single instance | Misses session-sharing and cross-node compatibility bugs | Run integration tests with at least two instances sharing the same repository |
 
-## 11. Checklist trước khi khóa phiên bản
+## 11. Checklist Before Locking Versions
 
-- [ ] Đã chọn dòng và patch release Spring Boot dựa trên yêu cầu sản phẩm và chính sách hỗ trợ.
-- [ ] JDK đáp ứng yêu cầu của Boot và giống môi trường CI/runtime.
-- [ ] Đã xác định ứng dụng dùng Servlet `HttpSession` hay reactive `WebSession`.
-- [ ] Spring Session nằm trong dòng tương thích và được quản lý bởi BOM phù hợp.
-- [ ] Chỉ thêm module repository cần dùng: Redis hoặc JDBC.
-- [ ] Redis client hoặc JDBC driver tương thích với JDK và dịch vụ lưu trữ.
-- [ ] Servlet container, Spring Security và các thư viện web cùng namespace `javax` hoặc `jakarta`.
-- [ ] Cây dependency không có phiên bản Spring xung đột ngoài dự kiến.
-- [ ] Schema JDBC hoặc serializer Redis đã được xác minh với phiên bản ứng dụng.
-- [ ] Đã kiểm thử tạo, đọc, cập nhật, hết hạn và xóa phiên trên nhiều instance.
-- [ ] Có kế hoạch nâng cấp, rollback và xử lý session được ghi bởi phiên bản cũ.
+- [ ] Selected the Spring Boot line and patch release based on product requirements and support policy.
+- [ ] JDK meets Boot requirements and matches CI/runtime environments.
+- [ ] Determined whether the application uses Servlet `HttpSession` or reactive `WebSession`.
+- [ ] Spring Session is on a compatible release line and managed by the appropriate BOM.
+- [ ] Only the needed repository module is added: Redis or JDBC.
+- [ ] Redis client or JDBC driver is compatible with the JDK and storage service.
+- [ ] Servlet container, Spring Security, and web libraries share the same `javax` or `jakarta` namespace.
+- [ ] Dependency tree has no unexpected conflicting Spring versions.
+- [ ] JDBC schema or Redis serializer has been verified with the application version.
+- [ ] Tested session creation, reading, updating, expiration, and deletion across multiple instances.
+- [ ] Have a plan for upgrades, rollback, and handling sessions written by older versions.
 
-Việc chọn phiên bản cho Spring Session là bài toán tương thích của toàn bộ nền tảng. Hãy neo bộ dependency vào Spring Boot BOM, xác nhận JDK và namespace Servlet, chọn module Redis hoặc JDBC theo repository thực tế, rồi kiểm tra dịch vụ lưu trữ, driver, schema, serializer và hành vi nhiều instance. Cách làm này giúp ứng dụng có một bộ phiên bản nhất quán và giảm rủi ro khi nâng cấp.
+Choosing versions for Spring Session is a platform-wide compatibility problem. Anchor your dependency set to the Spring Boot BOM, confirm the JDK and Servlet namespace, choose the Redis or JDBC module according to your actual repository, and verify the storage service, driver, schema, serializer, and multi-instance behavior. This approach gives your application a consistent set of versions and reduces risk during upgrades.

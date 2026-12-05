@@ -1,99 +1,99 @@
-# script-src, style-src và mã inline
+# script-src, style-src, and Inline Code
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet và Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bối cảnh: tại sao JavaScript và CSS cần quy tắc riêng?
+## 1. Context: Why Do JavaScript and CSS Need Separate Rules?
 
-Trong một website, JavaScript có thể đọc hoặc sửa DOM, tương tác với trạng thái giao diện và gọi API; CSS điều khiển cách hiển thị, tải thêm ảnh/font và có thể làm nội dung khó đọc hoặc tạo giao diện gây hiểu lầm. Nếu ứng dụng chèn trực tiếp HTML do người dùng kiểm soát vào trang, kẻ tấn công có thể cố đưa script, thuộc tính xử lý sự kiện hoặc style trái ý muốn vào đó.
+On a website, JavaScript can read or modify the DOM, interact with UI state, and call APIs; CSS controls visual layout, loads additional images/fonts, and can obscure content or craft misleading interfaces. If an application inserts user-controlled HTML directly into a page, an attacker can try injecting unwanted scripts, event handler attributes, or styles.
 
-**Content Security Policy (CSP)** là lớp phòng vệ do **trình duyệt** áp dụng dựa trên HTTP response header mà ứng dụng cung cấp. Hai directive quan trọng:
+**Content Security Policy (CSP)** is a defense layer applied by the **browser** based on HTTP response headers provided by the application. Two critical directives:
 
-- `script-src`: đặt nguồn và một số điều kiện cho phép thực thi JavaScript.
-- `style-src`: đặt nguồn và một số điều kiện cho phép áp dụng CSS.
+- `script-src`: sets sources and specific conditions allowing JavaScript execution.
+- `style-src`: sets sources and specific conditions allowing CSS application.
 
-Điểm khó không nằm ở việc viết tên directive, mà là phân biệt **tệp ngoài** với **mã nội tuyến (inline)**. Cùng một policy có thể cho phép `/js/app.js` nhưng từ chối `<script>alert(1)</script>`, hoặc cho phép `/css/main.css` nhưng từ chối `style="color:red"`.
+The tricky part is not writing the directive names, but distinguishing **external files** from **inline code**. The exact same policy can allow `/js/app.js` while rejecting `<script>alert(1)</script>`, or allow `/css/main.css` while rejecting `style="color:red"`.
 
-Ví dụ:
+Example:
 
 ~~~html
-<!-- File JS/CSS từ URL -->
+<!-- JS/CSS files from URLs -->
 <script src="/js/app.js"></script>
 <link rel="stylesheet" href="/css/app.css">
 
-<!-- Mã inline nằm trực tiếp trong HTML -->
+<!-- Inline code placed directly inside HTML -->
 <script>initPage();</script>
-<button onclick="submitForm()">Gửi</button>
+<button onclick="submitForm()">Submit</button>
 <style>.banner { color: navy; }</style>
-<p style="color: red;">Cảnh báo</p>
+<p style="color: red;">Warning</p>
 ~~~
 
-Với chính sách:
+With the policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 ~~~
 
-hai tệp cùng origin thường được phép tải, nhưng những đoạn script/style nội tuyến ở ví dụ trên bị từ chối nếu không có cách cấp phép inline thích hợp.
+the two same-origin files are generally allowed to load, whereas the inline script/style snippets above are rejected without a suitable inline allowance mechanism.
 
-**Mục tiêu bài học:** giải thích chính xác hành vi của `script-src`, `style-src` và các directive chi tiết; xử lý mã inline bằng cách tái cấu trúc, nonce hoặc hash; cấu hình tương ứng trong Spring Security Servlet và WebFlux; xác minh chính sách trong trình duyệt thay vì chỉ nhìn header.
+**Lesson objective:** accurately explain the behavior of `script-src`, `style-src`, and granular directives; handle inline code via refactoring, nonces, or hashes; configure equivalents in Spring Security Servlet and WebFlux; verify the policy in the browser rather than merely checking headers.
 
-## 2. Đọc source list: cùng origin không có nghĩa là inline
+## 2. Reading a Source List: Same Origin Does Not Mean Inline
 
-Mỗi directive thường gồm tên và một hoặc nhiều *source expression*:
+Each directive typically consists of a name and one or more *source expressions*:
 
 ~~~http
 Content-Security-Policy: script-src 'self' https://static.example.net; style-src 'self' https://styles.example.net
 ~~~
 
-| Biểu thức | Ý nghĩa thực tế |
+| Expression | Practical Meaning |
 |---|---|
-| `'self'` | Nguồn từ cùng origin với tài liệu: scheme, host và port phù hợp |
-| `'none'` | Không có nguồn nào được phép; sử dụng riêng trong source list |
-| `https://static.example.net` | Cho phép nguồn phù hợp với origin/URL được chỉ định theo quy tắc CSP |
-| `https:` | Mở rộng cho các nguồn HTTPS, thường quá rộng đối với script |
-| `'unsafe-inline'` | Cho phép nhiều dạng script/style inline; gây giảm bảo vệ nếu dùng thiếu kiểm soát |
-| `'unsafe-eval'` | Cho phép những cơ chế biên dịch chuỗi thành code của JavaScript trong phạm vi CSP tương ứng |
-| `'nonce-...'` | Cho phép một số thẻ script/style inline có thuộc tính nonce khớp |
-| `'sha256-...'`, `'sha384-...'`, `'sha512-...'` | Cho phép mã inline có nội dung khớp giá trị hash; còn phụ thuộc loại mã và directive |
+| `'self'` | Same origin as the document: matching scheme, host, and port |
+| `'none'` | No sources allowed; used alone in a source list |
+| `https://static.example.net` | Allows a source matching the specified origin/URL per CSP rules |
+| `https:` | Broad allowance for HTTPS sources, usually too permissive for scripts |
+| `'unsafe-inline'` | Allows broad forms of inline scripts/styles; weakens protection if used indiscriminately |
+| `'unsafe-eval'` | Allows JavaScript string-to-code compilation mechanisms within the corresponding CSP scope |
+| `'nonce-...'` | Allows specific inline script/style elements with a matching `nonce` attribute |
+| `'sha256-...'`, `'sha384-...'`, `'sha512-...'` | Allows inline code whose content matches the hash value; also depends on code type and directive |
 
-`'self'` không bao gồm mọi subdomain. Nếu trang chạy trên `https://app.example.com`, script từ `https://cdn.example.com` là **khác origin** và không tự được cho phép. Ngược lại, `'self'` cũng không phải cấp phép cho mọi đoạn JavaScript viết ngay trong HTML.
+`'self'` does not include all subdomains. If a page runs on `https://app.example.com`, a script from `https://cdn.example.com` is **cross-origin** and is not automatically allowed. Conversely, `'self'` also does not grant permission for JavaScript written directly inside HTML.
 
-Khi **không khai báo** `script-src` hoặc `style-src`, trình duyệt có thể dùng `default-src` theo chuỗi fallback tương ứng. Khi directive chuyên biệt đã có, danh sách nguồn của nó **không tự cộng thêm** nguồn từ `default-src`.
+When `script-src` or `style-src` is **omitted**, the browser can fall back to `default-src` along the corresponding fallback chain. When a specialized directive is present, its source list **does not automatically inherit** sources from `default-src`.
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src https://scripts.example.net
 ~~~
 
-Trong ví dụ này, script từ chính origin có thể bị từ chối vì `script-src` chỉ khai báo nguồn script ngoài. Muốn cho phép cả hai:
+In this example, scripts from the page's own origin can be denied because `script-src` only lists the external script source. To allow both:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://scripts.example.net
 ~~~
 
-## 3. script-src kiểm soát những hình thức thực thi nào?
+## 3. Which Execution Forms Does script-src Control?
 
-Script có thể được đưa vào trang bằng nhiều đường:
+Scripts can enter a page through several paths:
 
 ~~~html
-<!-- A. Script ngoài -->
+<!-- A. External script -->
 <script src="/js/main.js"></script>
 
-<!-- B. Script inline -->
+<!-- B. Inline script -->
 <script>
   console.log("ready");
 </script>
 
 <!-- C. Inline event handler -->
-<button onclick="saveDraft()">Lưu</button>
+<button onclick="saveDraft()">Save</button>
 
 <!-- D. JavaScript URL -->
-<a href="javascript:alert('demo')">Thử</a>
+<a href="javascript:alert('demo')">Test</a>
 ~~~
 
-Với `script-src 'self'` và không có cấp phép inline, trường hợp A được phép tải nếu URL cùng origin; B và C thường bị chặn khi trình duyệt cố thực thi. JavaScript URL trong trường hợp D cũng thuộc những dạng script nội tuyến mà CSP có thể chặn.
+With `script-src 'self'` and no inline allowance, case A is allowed to load if the URL is same-origin; B and C are generally blocked when the browser attempts execution. The JavaScript URL in case D also belongs to inline script forms that CSP can block.
 
-Một ví dụ dữ liệu không đáng tin cậy:
+An example with untrusted data:
 
 ~~~html
 <div class="comment">
@@ -101,111 +101,111 @@ Một ví dụ dữ liệu không đáng tin cậy:
 </div>
 ~~~
 
-Nếu bình luận bị đưa vào DOM như HTML có khả năng thực thi, `onerror` có thể chạy. `script-src 'self'` tạo thêm hàng rào chặn handler nội tuyến. Tuy vậy, việc CSP chặn handler **không sửa lỗi đưa dữ liệu người dùng vào HTML**, và một phần nội dung giả mạo vẫn có thể hiển thị. Ứng dụng vẫn phải escape đúng ngữ cảnh và sanitize nếu thật sự cho người dùng nhập HTML.
+If the comment is inserted into the DOM as executable HTML, `onerror` can run. `script-src 'self'` adds a barrier blocking inline handlers. However, CSP blocking the handler **does not fix the bug of inserting user data as HTML**, and spoofed content may still render. The application must still perform context-aware escaping and sanitize if users are genuinely allowed to input HTML.
 
-### Vì sao script từ nguồn được phép vẫn có rủi ro?
+### Why Do Scripts from Allowed Sources Still Carry Risk?
 
-Một script từ origin trong danh sách `script-src` có thể được tải dù mã bên trong nguy hiểm. Những tình huống cần xem xét gồm hệ thống upload cho phép phục vụ JavaScript từ cùng origin, CDN bị chiếm quyền hoặc thư viện thứ ba có hành vi không mong muốn. CSP dựa trên nguồn **không thay thế** kiểm soát nguồn code, bảo vệ đường upload, đánh giá dependency hay tránh DOM XSS.
+A script from an origin in the `script-src` allowlist can still load even if its code is malicious. Scenarios to consider include file upload systems that serve JavaScript from the same origin, compromised CDNs, or third-party libraries exhibiting unwanted behavior. Source-based CSP **does not replace** source code governance, upload path security, dependency auditing, or DOM XSS avoidance.
 
-## 4. script-src-elem và script-src-attr trong CSP Level 3
+## 4. script-src-elem and script-src-attr in CSP Level 3
 
-CSP Level 3 cho phép tách chi tiết hơn:
+CSP Level 3 provides finer separation:
 
-- `script-src-elem`: quy tắc dành cho thẻ `<script>`, gồm việc tải script ngoài và script inline nằm trong thẻ đó.
-- `script-src-attr`: quy tắc dành cho JavaScript trong thuộc tính xử lý sự kiện, chẳng hạn `onclick` hoặc `onerror`.
-- `script-src`: quy tắc chung cho những hành vi script nằm trong phạm vi của nó và là nguồn fallback cho các directive chi tiết khi vắng mặt.
+- `script-src-elem`: rules for `<script>` elements, including external script loads and inline scripts inside those tags.
+- `script-src-attr`: rules for JavaScript in event handler attributes such as `onclick` or `onerror`.
+- `script-src`: general rules for script behaviors within its scope, and the fallback source for the granular directives when omitted.
 
-Khi kiểm tra một script element, trình duyệt tìm `script-src-elem` trước; nếu không có, dùng `script-src`, rồi `default-src`. Với inline event handler, quy tắc ưu tiên `script-src-attr`, sau đó `script-src`, cuối cùng `default-src`.
+When checking a script element, the browser checks `script-src-elem` first; if absent, it uses `script-src`, then `default-src`. For inline event handlers, precedence is `script-src-attr`, then `script-src`, and finally `default-src`.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; script-src-attr 'none'; object-src 'none'
 ~~~
 
-Script ngoài cùng origin vẫn có thể tải. Event handler trong thuộc tính bị chặn rõ ràng bởi `script-src-attr 'none'`; đối với trình duyệt chưa hỗ trợ directive này, `script-src 'self'` vẫn không cho phép handler inline thông thường.
+Same-origin external scripts can still load. Event handlers in attributes are explicitly blocked by `script-src-attr 'none'`; in browsers not supporting this directive yet, `script-src 'self'` still disallows regular inline handlers.
 
-**Cạm bẫy fallback:**
+**Fallback pitfall:**
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; script-src-elem https://static.example.net; script-src-attr 'none'
 ~~~
 
-Ở trình duyệt có hỗ trợ `script-src-elem`, script từ `/js/app.js` **không tự được phép** chỉ vì `script-src 'self'` có mặt: nguồn script element đã được quy định riêng là `https://static.example.net`. Muốn cho cả hai:
+In browsers supporting `script-src-elem`, a script from `/js/app.js` **is not automatically allowed** just because `script-src 'self'` is present: script element sources were explicitly set to `https://static.example.net`. To allow both:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; script-src-elem 'self' https://static.example.net; script-src-attr 'none'
 ~~~
 
-| Loại script | Directive ưu tiên | Khi directive ưu tiên vắng mặt |
+| Script Type | Priority Directive | When Priority Directive Is Absent |
 |---|---|---|
 | `<script src="...">` | `script-src-elem` | `script-src` → `default-src` |
 | `<script>...</script>` | `script-src-elem` | `script-src` → `default-src` |
 | `onclick`, `onerror` | `script-src-attr` | `script-src` → `default-src` |
-| Các hành vi script khác, ví dụ các phép đánh giá chuỗi thành code | `script-src` và từ khóa tương ứng | `default-src` theo quy tắc của loại hành vi |
+| Other script behaviors, e.g., string-to-code evaluation | `script-src` and matching keywords | `default-src` per the behavior's rules |
 
-Hỗ trợ chi tiết giữa các phiên bản trình duyệt có thể khác nhau; chính sách triển khai cần được kiểm tra trên browser mà người dùng thực tế sử dụng.
+Granular support can vary across browser versions; deployed policies should be verified on the browsers actual users run.
 
-## 5. style-src: stylesheet ngoài, style block và style attribute
+## 5. style-src: External Stylesheets, Style Blocks, and Style Attributes
 
-CSS cũng có nhiều đường đưa vào trang:
+CSS also has multiple ways into a page:
 
 ~~~html
-<!-- A. Stylesheet ngoài -->
+<!-- A. External stylesheet -->
 <link rel="stylesheet" href="/css/layout.css">
 
-<!-- B. Style block inline -->
+<!-- B. Inline style block -->
 <style>
   .notice { color: darkred; }
 </style>
 
-<!-- C. Style attribute inline -->
-<div style="font-weight: bold">Thông báo</div>
+<!-- C. Inline style attribute -->
+<div style="font-weight: bold">Notice</div>
 ~~~
 
-Với:
+With:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; style-src 'self'
 ~~~
 
-stylesheet A cùng origin được phép, còn B và C không được cấp quyền inline theo policy này. Điều đó dễ ảnh hưởng đến thư viện UI tạo thẻ `<style>` động hoặc template sử dụng nhiều thuộc tính `style`.
+same-origin stylesheet A is allowed, while B and C lack inline permission under this policy. This easily affects UI libraries that generate dynamic `<style>` tags or templates heavily using `style` attributes.
 
-CSP Level 3 có thêm:
+CSP Level 3 adds:
 
-- `style-src-elem`: quy tắc cho stylesheet liên quan đến thẻ `<link rel="stylesheet">` và `<style>`.
-- `style-src-attr`: quy tắc áp dụng cho thuộc tính HTML `style="..."`.
+- `style-src-elem`: rules for stylesheets associated with `<link rel="stylesheet">` and `<style>` tags.
+- `style-src-attr`: rules applying to HTML `style="..."` attributes.
 
-Tương tự script, fallback là:
+Like scripts, the fallback is:
 
-| Loại CSS | Directive ưu tiên | Fallback |
+| CSS Type | Priority Directive | Fallback |
 |---|---|---|
 | `<link rel="stylesheet">` | `style-src-elem` | `style-src` → `default-src` |
 | `<style>...</style>` | `style-src-elem` | `style-src` → `default-src` |
 | `style="..."` | `style-src-attr` | `style-src` → `default-src` |
 
-Ví dụ tách giới hạn:
+Example splitting restrictions:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; style-src 'self'; style-src-elem 'self'; style-src-attr 'none'
 ~~~
 
-Chính sách này chủ đích cho stylesheet cùng origin nhưng cấm các thuộc tính `style` inline. Nếu bỏ `style-src-elem` và `style-src-attr`, browser quay về `style-src 'self'` theo quy tắc fallback thích hợp.
+This policy intentionally allows same-origin stylesheets while forbidding inline `style` attributes. If `style-src-elem` and `style-src-attr` are removed, the browser falls back to `style-src 'self'` per the appropriate fallback rule.
 
-**Phân biệt URL được tải từ bên trong CSS:** `style-src` kiểm soát stylesheet, còn URL ảnh ở `background-image: url(...)` thường được kiểm soát thêm bởi `img-src` và font được kiểm soát bởi `font-src`. Một stylesheet có thể tải thành công mà hình nền/font vẫn bị từ chối.
+**Distinguishing URLs loaded from inside CSS:** `style-src` controls stylesheets, whereas image URLs in `background-image: url(...)` are additionally governed by `img-src` and fonts are governed by `font-src`. A stylesheet may load successfully while background images or fonts are still refused.
 
-**Giới hạn đánh giá:** một số thao tác CSSOM từ JavaScript (ví dụ cập nhật thuộc tính style bằng API DOM) có cách xử lý khác việc chèn trực tiếp `style="..."` vào HTML. Hãy kiểm thử đúng luồng cập nhật giao diện mà ứng dụng sử dụng; không suy rằng `style-src` sẽ ngăn mọi thay đổi hình thức từ script đã được phép chạy.
+**Evaluation boundary:** certain CSSOM operations from JavaScript (such as updating style properties via DOM APIs) behave differently from injecting `style="..."` directly into HTML. Test the exact UI update flows your application uses; do not assume `style-src` stops every visual change made by scripts already permitted to run.
 
-## 6. Hai lựa chọn ưu tiên khi phải xử lý mã inline
+## 6. Two Preferred Options When Handling Inline Code
 
-Đối với cả JavaScript và CSS, cách triển khai dễ kiểm soát nhất thường là **chuyển nội dung ra file riêng** hoặc **cho phép có kiểm soát bằng nonce/hash**.
+For both JavaScript and CSS, the easiest-to-control approaches are usually **moving content to separate files** or **allowing it selectively with nonces/hashes**.
 
-### 6.1. Chuyển JavaScript inline thành file
+### 6.1. Moving Inline JavaScript to a File
 
-Trước khi sửa:
+Before refactoring:
 
 ~~~html
-<button id="save" onclick="saveDraft()">Lưu</button>
+<button id="save" onclick="saveDraft()">Save</button>
 <script>
   function saveDraft() {
     console.log("saved");
@@ -213,35 +213,35 @@ Trước khi sửa:
 </script>
 ~~~
 
-Sau khi sửa:
+After refactoring:
 
 ~~~html
-<button id="save" type="button">Lưu</button>
+<button id="save" type="button">Save</button>
 <script src="/js/draft.js" defer></script>
 ~~~
 
 ~~~javascript
-// /js/draft.js — file được phục vụ từ cùng origin
+// /js/draft.js — file served from the same origin
 document.getElementById("save").addEventListener("click", () => {
   console.log("saved");
 });
 ~~~
 
-Với `script-src 'self'`, file `/js/draft.js` được phép tải theo CSP, trong khi cách viết handler trực tiếp trong thuộc tính không còn cần thiết.
+With `script-src 'self'`, `/js/draft.js` is permitted to load under CSP, while writing handlers directly in attributes is no longer necessary.
 
-### 6.2. Chuyển CSS inline thành stylesheet
+### 6.2. Moving Inline CSS to a Stylesheet
 
-Trước:
+Before:
 
 ~~~html
-<p style="color: darkred; font-weight: bold">Có lỗi</p>
+<p style="color: darkred; font-weight: bold">Error occurred</p>
 ~~~
 
-Sau:
+After:
 
 ~~~html
 <link rel="stylesheet" href="/css/site.css">
-<p class="error-message">Có lỗi</p>
+<p class="error-message">Error occurred</p>
 ~~~
 
 ~~~css
@@ -252,21 +252,21 @@ Sau:
 }
 ~~~
 
-Với `style-src 'self'`, stylesheet được phép tải; trang không còn phụ thuộc vào thuộc tính style inline.
+With `style-src 'self'`, the stylesheet is permitted to load; the page no longer relies on inline style attributes.
 
-**Vì sao nên ưu tiên cách này?** Script/CSS ở file có URL rõ ràng, dễ kiểm kê và dễ kiểm thử. Tuy nhiên, cách này không tự bảo đảm code an toàn: phải kiểm soát nội dung tệp, origin và luồng deploy.
+**Why prefer this approach?** Scripts/CSS in files have clear URLs, are easy to inventory, and are easy to test. However, this does not automatically guarantee code safety: file contents, origins, and deployment pipelines must still be secured.
 
-## 7. Nonce: cho phép đúng thẻ script và style được tin cậy
+## 7. Nonce: Allowing Exact Trusted Script and Style Elements
 
-**Nonce** là giá trị khó đoán, mới cho mỗi response HTML. Server cấp phép cho một số thẻ `<script>` hoặc `<style>` bằng cách gắn giá trị nonce vào cả CSP header lẫn thuộc tính `nonce` của thẻ tin cậy.
+A **nonce** is an unpredictable value generated fresh for each HTML response. The server authorizes specific `<script>` or `<style>` elements by placing the nonce value in both the CSP header and the `nonce` attribute of trusted elements.
 
-Giả sử server tạo nonce `DEMO_RANDOM_VALUE_PER_RESPONSE`, chỉ dùng để minh họa cú pháp:
+Suppose the server generates nonce `DEMO_RANDOM_VALUE_PER_RESPONSE`, used here only to illustrate syntax:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-DEMO_RANDOM_VALUE_PER_RESPONSE'; style-src 'self' 'nonce-DEMO_RANDOM_VALUE_PER_RESPONSE'; object-src 'none'; base-uri 'self'
 ~~~
 
-Trong HTML của **chính response đó**:
+In the HTML of **that exact response**:
 
 ~~~html
 <script nonce="DEMO_RANDOM_VALUE_PER_RESPONSE">
@@ -278,22 +278,22 @@ Trong HTML của **chính response đó**:
 </style>
 ~~~
 
-Trình duyệt hỗ trợ nonce có thể cho phép các khối script/style trên, trong khi những khối inline không có nonce hợp lệ vẫn bị từ chối. Điều này **không** đồng nghĩa mọi inline handler hoặc inline style attribute có cùng chuỗi ký tự được cấp phép: nonce là cơ chế gắn với những phần tử được hỗ trợ (đáng chú ý `<script>` và `<style>`), không phải cách thêm `nonce` vào `onclick` hoặc `style="..."`.
+Nonce-supporting browsers can allow the script/style blocks above, while inline blocks lacking a valid nonce remain rejected. This does **not** mean every inline handler or inline style attribute with the same string is allowed: nonces are a mechanism tied to supported elements (notably `<script>` and `<style>`), not a way to add `nonce` to `onclick` or `style="..."`.
 
-### Những yêu cầu bắt buộc khi dùng nonce
+### Mandatory Requirements When Using Nonces
 
-1. Tạo nonce bằng bộ sinh số ngẫu nhiên **mật mã học**, không dùng chuỗi cố định, timestamp, số tăng dần hoặc giá trị dự đoán được.
-2. Tạo giá trị **mới cho từng response HTML**, gắn cùng giá trị vào CSP header và những thẻ tin cậy trên response đó.
-3. Đảm bảo dữ liệu do người dùng kiểm soát không có quyền lấy nonce rồi gắn nó vào script bị chèn. Nếu một ứng dụng cho phép kẻ tấn công sửa markup của thẻ script được gắn nonce, CSP không thể bảo đảm an toàn.
-4. Phối hợp với bộ render template và cache: header và HTML phải có nonce khớp; cache không được vô tình biến nonce thành một giá trị lâu dài dùng lại cho nhiều người.
-5. Tránh đặt CSP nonce trong string hằng của cấu hình Spring Security. `policyDirectives("script-src 'nonce-fixed'")` chỉ ghi chuỗi cố định, không tạo nonce động.
-6. Không coi nonce là secret ứng dụng dùng để xác thực người dùng; đó là giá trị CSP theo response, có thể được trình duyệt dùng trong quá trình xử lý tài liệu.
+1. Generate nonces using a **cryptographically secure** random generator—never fixed strings, timestamps, sequential numbers, or predictable values.
+2. Generate a **fresh value for every HTML response**, placing the same value in the CSP header and trusted elements of that response.
+3. Ensure user-controlled data cannot obtain the nonce or attach it to injected scripts. If an application lets an attacker alter markup of a nonced script element, CSP cannot guarantee safety.
+4. Coordinate with template rendering and caching: headers and HTML must share the matching nonce; caching must never accidentally turn a nonce into a long-lived value reused across users.
+5. Avoid putting a CSP nonce inside a constant string in Spring Security config. `policyDirectives("script-src 'nonce-fixed'")` only writes a static string; it does not generate dynamic nonces.
+6. Do not treat the nonce as an application secret for user authentication; it is a per-response CSP token used by the browser during document processing.
 
-**Không dùng nonce để sửa mọi vi phạm một cách tự động.** Một trang đã có script bên thứ ba hay inline handler không đáng tin thì việc thêm nonce cho chúng chỉ cấp quyền thực thi thêm. Phải xác định mã nào thực sự đáng tin.
+**Do not use nonces to auto-fix every violation.** If a page already contains untrusted third-party scripts or handlers, adding nonces to them simply grants more execution power. You must determine which code is genuinely trusted.
 
-## 8. Hash: cấp phép theo nội dung chính xác
+## 8. Hash: Allowing by Exact Content
 
-Một lựa chọn khác là khai báo hash của đoạn mã inline tin cậy:
+Another option is declaring the hash of a trusted inline snippet:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'sha256-BASE64_HASH_OF_INLINE_SCRIPT'; object-src 'none'
@@ -303,21 +303,21 @@ Content-Security-Policy: script-src 'self' 'sha256-BASE64_HASH_OF_INLINE_SCRIPT'
 <script>initializeApp();</script>
 ~~~
 
-Trong ví dụ, `BASE64_HASH_OF_INLINE_SCRIPT` là **ký hiệu thay thế**, không phải hash hợp lệ. Muốn dùng thật, server phải tính SHA-256 trên **đúng chuỗi byte/nội dung script** theo quy tắc CSP và mã hóa Base64. Nội dung thay đổi một ký tự, dấu cách hay xuống dòng có thể làm hash không còn khớp. Không đưa các thẻ `<script>` vào phần nội dung cần hash.
+In the example, `BASE64_HASH_OF_INLINE_SCRIPT` is a **placeholder**, not a valid hash. In real usage, the server must compute SHA-256 over the **exact script byte/character content** per CSP rules and Base64-encode it. Changing a single character, space, or newline can invalidate the hash. Do not include the `<script>` tags themselves in the hashed content.
 
-Ví dụ lệnh trong môi trường có OpenSSL để lấy hash của **chính xác** chuỗi `initializeApp();` (không có newline):
+Example command in an environment with OpenSSL to obtain the hash of the **exact** string `initializeApp();` (without a trailing newline):
 
 ~~~bash
 printf %s 'initializeApp();' | openssl dgst -sha256 -binary | openssl base64 -A
 ~~~
 
-Sau đó thêm kết quả vào directive dạng `'sha256-<giá-trị-Base64>'`. Với script inline có xuống dòng hoặc indent, cần tính hash đúng toàn bộ nội dung giữa hai thẻ. Trong nhiều trình duyệt, thông báo vi phạm ở DevTools có thể gợi ý hash cho chính đoạn script bị chặn; vẫn cần xác minh đó là nội dung tin cậy trước khi cấp quyền.
+Then add the result to the directive as `'sha256-<Base64-value>'`. For multiline or indented inline scripts, compute the hash over the exact content between the opening and closing tags. In many browsers, DevTools violation messages suggest the hash of the blocked snippet; still verify it is trusted content before allowing it.
 
-Hash có thể phù hợp với script/style inline nhỏ, **ổn định**. Với đoạn mã nội tuyến thay đổi theo người dùng hoặc phiên, nonce động theo response thường dễ quản lý hơn. Các thuật toán `sha256`, `sha384` và `sha512` là những lựa chọn được CSP hỗ trợ; không tự chế format hoặc dùng hash không đúng encoding.
+Hashes fit small, **stable** inline scripts/styles well. For inline code that varies per user or session, per-response dynamic nonces are usually easier to manage. `sha256`, `sha384`, and `sha512` are supported CSP algorithms; do not invent formats or use wrong encodings.
 
-### Hash cho style block
+### Hash for Style Blocks
 
-Cơ chế tương tự áp dụng cho một thẻ `<style>` tin cậy:
+The same mechanism applies to a trusted `<style>` tag:
 
 ~~~http
 Content-Security-Policy: style-src 'self' 'sha256-BASE64_HASH_OF_STYLE_BLOCK'
@@ -327,101 +327,101 @@ Content-Security-Policy: style-src 'self' 'sha256-BASE64_HASH_OF_STYLE_BLOCK'
 <style>.notice { color: darkred; }</style>
 ~~~
 
-Vẫn phải tính hash trên **nội dung chính xác** của khối style. Nếu formatter thay đổi whitespace của CSS inline, hash cần được tạo lại.
+The hash must still be computed over the **exact content** of the style block. If a formatter alters whitespace inside the inline CSS, the hash must be regenerated.
 
-### Inline attribute không giống inline element
+### Inline Attributes Differ from Inline Elements
 
-Hash được dùng trực tiếp cho `<script>...</script>` hoặc `<style>...</style>` **không tự động** mở quyền cho event handler như `onclick="..."` hoặc thuộc tính `style="..."`. Một số trường hợp CSP hỗ trợ `'unsafe-hashes'` kết hợp hash để cho phép những nội dung inline attribute có hash khớp.
+Hashes used directly for `<script>...</script>` or `<style>...</style>` **do not automatically** permit event handlers like `onclick="..."` or `style="..."` attributes. In some cases CSP supports `'unsafe-hashes'` combined with a hash to allow inline attribute contents whose hash matches.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax example:
 
 ~~~http
 Content-Security-Policy: script-src 'self'; script-src-attr 'unsafe-hashes' 'sha256-BASE64_HASH_OF_HANDLER'
 ~~~
 
-Không dùng placeholder này trong sản xuất. `'unsafe-hashes'` có rủi ro cấp quyền cho đúng chuỗi handler nếu chuỗi đó xuất hiện ở vị trí khác do kẻ tấn công chèn; mức hỗ trợ/diễn giải cũng phụ thuộc trình duyệt. **Ưu tiên chuyển event handler thành `addEventListener` và thuộc tính style thành CSS class.** Chỉ sử dụng hash cho attribute khi đã đánh giá kỹ yêu cầu tương thích và rủi ro.
+Do not use this placeholder in production. `'unsafe-hashes'` risks authorizing that exact handler string if it appears elsewhere via attacker injection; support/interpretation also depends on the browser. **Prefer refactoring event handlers to `addEventListener` and style attributes to CSS classes.** Use attribute hashes only after carefully evaluating compatibility and risk.
 
-## 9. unsafe-inline, unsafe-eval và strict-dynamic: hiểu trước khi dùng
+## 9. unsafe-inline, unsafe-eval, and strict-dynamic: Understand Before Using
 
-Ba từ khóa này thường xuất hiện khi sửa lỗi giao diện hoặc cập nhật framework, nhưng tác động rất khác nhau.
+These three keywords often show up when fixing UI bugs or upgrading frameworks, yet their effects are very different.
 
-| Từ khóa | Dùng với | Tác động và lưu ý |
+| Keyword | Used With | Impact and Notes |
 |---|---|---|
-| `'unsafe-inline'` | Script/style directive tương ứng | Cho phép những hình thức mã inline rộng; làm giảm khả năng chặn nội dung bị chèn |
-| `'unsafe-eval'` | Các quy tắc thực thi script | Nới hạn chế đối với những API chuyển chuỗi thành JavaScript như `eval`/`Function`; không giống cấp phép inline handler |
-| `'strict-dynamic'` | `script-src` | Chuyển một phần mô hình tin cậy sang script đã được cấp phép bằng nonce/hash; ảnh hưởng cách script tin cậy nạp tiếp script |
+| `'unsafe-inline'` | Corresponding script/style directive | Allows broad forms of inline code; diminishes blocking of injected content |
+| `'unsafe-eval'` | Script execution rules | Relaxes restrictions on APIs turning strings into JavaScript such as `eval`/`Function`; not the same as allowing inline handlers |
+| `'strict-dynamic'` | `script-src` | Delegates part of the trust model to scripts authorized by nonce/hash; alters how trusted scripts load subsequent scripts |
 
-### 9.1. Vì sao unsafe-inline nguy hiểm?
+### 9.1. Why Is unsafe-inline Dangerous?
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'unsafe-inline'
 ~~~
 
-Trong cấu hình này, nhiều đoạn script inline và handler được phép chạy. Nếu ứng dụng còn lỗi HTML injection, giá trị phòng vệ trước các payload inline giảm đáng kể. Với `style-src 'unsafe-inline'`, các giới hạn đối với inline CSS cũng bị nới lỏng. Một số tương tác giữa `'unsafe-inline'` và nonce/hash có khác biệt theo phiên bản CSP/browser; điều đó không biến việc thêm `'unsafe-inline'` thành phương án sửa lỗi mặc định an toàn.
+In this configuration, many inline scripts and handlers are allowed to run. If the application still has an HTML injection bug, defense against inline payloads drops sharply. With `style-src 'unsafe-inline'`, restrictions on inline CSS are likewise relaxed. Certain interactions between `'unsafe-inline'` and nonces/hashes differ across CSP/browser versions; that does not make adding `'unsafe-inline'` a safe default fix.
 
-### 9.2. unsafe-eval không giải quyết cùng lỗi với unsafe-inline
+### 9.2. unsafe-eval Does Not Solve the Same Error as unsafe-inline
 
-Một số thư viện có thể dùng:
+Some libraries may use:
 
 ~~~javascript
 const fn = new Function("return 2 + 2");
 const result = fn();
 ~~~
 
-Với chính sách script không cho `'unsafe-eval'`, trình duyệt có thể từ chối thao tác biên dịch chuỗi như trên. Hướng xử lý ưu tiên là thay thư viện hoặc dùng bản build không yêu cầu đánh giá chuỗi thành code; chỉ cấp phép `'unsafe-eval'` khi đã cân nhắc rủi ro và có căn cứ cụ thể. Nếu ứng dụng dùng WebAssembly, còn có các quy tắc liên quan như `'wasm-unsafe-eval'` mà cần xem xét riêng theo trình duyệt hỗ trợ.
+With a script policy disallowing `'unsafe-eval'`, the browser may refuse string-compilation calls like the one above. The preferred remedy is replacing the library or using a build that does not require evaluating strings as code; grant `'unsafe-eval'` only after weighing risks with concrete justification. If the application uses WebAssembly, related rules such as `'wasm-unsafe-eval'` exist and should be evaluated separately per supported browser.
 
-### 9.3. strict-dynamic dành cho thiết kế nâng cao
+### 9.3. strict-dynamic Is for Advanced Designs
 
-Ví dụ một policy có nonce:
+Example policy with a nonce:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-NONCE_PER_RESPONSE' 'strict-dynamic'; object-src 'none'; base-uri 'none'
 ~~~
 
-Ở trình duyệt hỗ trợ, `'strict-dynamic'` cho phép sự tin cậy từ script được xác thực bằng nonce/hash lan sang những script mà nó tải động theo các điều kiện của CSP; đồng thời có thể khiến host allowlist/`'self'` bị bỏ qua cho kiểm tra script tương ứng. **Đừng thêm `'strict-dynamic'` khi chưa hiểu cách frontend nạp script**, đặc biệt khi ứng dụng đang dựa vào allowlist nguồn.
+In supporting browsers, `'strict-dynamic'` allows trust from a nonce/hash-verified script to propagate to scripts it dynamically loads under CSP rules; simultaneously, it can cause host allowlists/`'self'` to be ignored for corresponding script checks. **Do not add `'strict-dynamic'` without understanding how the frontend loads scripts**, especially when the application relies on source allowlists.
 
-Để giữ tương thích với trình duyệt khác phiên bản, có thể cần thiết kế fallback phù hợp và kiểm thử trên browser mục tiêu. Đây là chủ đề mở rộng; với ứng dụng server-rendered đơn giản, chuyển script ra file cùng origin hoặc dùng nonce/hash đúng cách thường dễ vận hành hơn.
+To preserve compatibility across browser versions, appropriate fallbacks and target-browser testing may be required. This is an advanced topic; for straightforward server-rendered applications, moving scripts to same-origin files or using nonces/hashes properly is usually simpler to operate.
 
-## 10. Thiết kế CSP thực tế cho ứng dụng có script và style
+## 10. Practical CSP Design for an Application with Scripts and Styles
 
-Giả sử dashboard chạy ở `https://app.example.com`, phục vụ file JS/CSS cùng origin, hiển thị ảnh từ chính origin, gọi API tại `https://api.example.com` và không cho trang khác nhúng dashboard.
+Suppose a dashboard runs at `https://app.example.com`, serves JS/CSS files from the same origin, displays same-origin images, calls an API at `https://api.example.com`, and disallows framing by other pages.
 
-Một chính sách khởi đầu:
+A starting policy:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-**Những điều chính sách này cho phép hoặc chặn:**
+**What this policy allows or blocks:**
 
-| Hành vi | Dự đoán theo CSP | Chỉ thị |
+| Behavior | Prediction Under CSP | Directive |
 |---|---|---|
-| Nạp `/js/app.js` | Cho phép | `script-src 'self'` |
-| Nạp `https://unknown.example/x.js` | Chặn | `script-src` |
-| `<script>alert(1)</script>` không nonce/hash | Chặn | `script-src` |
-| `onclick="..."` | Chặn | `script-src-attr 'none'` hoặc fallback |
-| Nạp `/css/app.css` | Cho phép | `style-src 'self'` |
-| `<style>...</style>` không nonce/hash | Chặn | `style-src` |
-| `style="color:red"` | Chặn | `style-src-attr 'none'` hoặc fallback |
-| Gọi `fetch("https://api.example.com/profile")` | Được phép theo CSP; còn phụ thuộc CORS của API | `connect-src` |
-| Nạp ảnh cùng origin | Cho phép | `img-src 'self'` |
-| Website khác nhúng dashboard bằng iframe | Chặn | `frame-ancestors 'none'` |
+| Loading `/js/app.js` | Allowed | `script-src 'self'` |
+| Loading `https://unknown.example/x.js` | Blocked | `script-src` |
+| `<script>alert(1)</script>` without nonce/hash | Blocked | `script-src` |
+| `onclick="..."` | Blocked | `script-src-attr 'none'` or fallback |
+| Loading `/css/app.css` | Allowed | `style-src 'self'` |
+| `<style>...</style>` without nonce/hash | Blocked | `style-src` |
+| `style="color:red"` | Blocked | `style-src-attr 'none'` or fallback |
+| Calling `fetch("https://api.example.com/profile")` | Allowed by CSP; still depends on API CORS | `connect-src` |
+| Loading same-origin images | Allowed | `img-src 'self'` |
+| Another website embedding the dashboard in an iframe | Blocked | `frame-ancestors 'none'` |
 
-“Cho phép” trong bảng là **không bị policy CSP này từ chối**. Các chính sách bảo mật khác, CORS, kết nối mạng, server 404/500 hoặc những CSP thực thi khác vẫn có thể tác động.
+"Allowed" in the table means **not rejected by this CSP policy**. Other security policies, CORS, network connectivity, server 404/500 responses, or other enforcing CSPs can still affect the outcome.
 
-### Nếu buộc phải dùng một số inline block
+### When Some Inline Blocks Are Unavoidable
 
-Ứng dụng có thể giữ chính sách tệp cùng origin và bổ sung nonce **động**:
+The application can keep its same-origin file policy and add a **dynamic** nonce:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-VALUE_PER_RESPONSE'; script-src-attr 'none'; style-src 'self' 'nonce-VALUE_PER_RESPONSE'; style-src-attr 'none'; img-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Script và style block có nonce khớp được cho phép; inline handler và style attribute vẫn bị từ chối theo các directive dành cho attribute. Chính sách minh họa chưa mở `connect-src`, `font-src` hay các nguồn khác; khi dùng thật phải bổ sung đúng nhu cầu ứng dụng.
+Script and style blocks with matching nonces are allowed; inline handlers and style attributes remain denied by the attribute directives. This illustrative policy has not yet opened `connect-src`, `font-src`, or other sources; add them to match real application needs when deploying.
 
-## 11. Cấu hình Spring Security Servlet với policy tĩnh
+## 11. Spring Security Servlet Configuration with a Static Policy
 
-Trong ứng dụng Spring MVC trên Servlet stack, sử dụng `SecurityFilterChain` và DSL dành cho headers:
+In a Spring MVC application on the Servlet stack, use `SecurityFilterChain` and the headers DSL:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -457,13 +457,13 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Spring Security đưa chuỗi directive do ứng dụng cung cấp vào header `Content-Security-Policy` trên những response đi qua chain áp dụng. Cấu hình này **không tự tạo nonce hoặc hash**. Với Servlet, cũng có thể dùng `ContentSecurityPolicyHeaderWriter` nếu dự án đăng ký header writers trực tiếp, nhưng hai cách không cần được chồng lên nhau cho cùng một policy.
+Spring Security places the application-provided directive string into the `Content-Security-Policy` header on responses traversing the applicable chain. This configuration **does not generate nonces or hashes automatically**. On Servlet, you can also use `ContentSecurityPolicyHeaderWriter` if the project registers header writers directly, though the two approaches should not overlap for the same policy.
 
-### Khi nào cần policy theo từng response?
+### When Is a Per-Response Policy Needed?
 
-Nếu template HTML chứa script/style inline hợp lệ và dùng nonce, giá trị CSP phải thay đổi theo **mỗi response**. Không tạo nonce ở cấp hằng `static final` hoặc cấu hình `application.yml`. Cần thiết kế thành phần tạo nonce trước khi render view, truyền vào template model/request và ghi header khớp với nonce đó trước khi response được commit.
+If HTML templates contain legitimate inline scripts/styles and use nonces, the CSP value must change for **each response**. Never generate a nonce as a `static final` constant or inside `application.yml`. Design a component that generates the nonce before view rendering, passes it into the template model/request, and writes the header matching that nonce before the response commits.
 
-Đây là một ví dụ **Servlet filter minh họa** cho luồng tạo nonce và gắn header (cần đăng ký đúng một lần trong dự án):
+Here is an **illustrative Servlet filter example** showing the flow of generating a nonce and attaching the header (register it only once in the project):
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -489,7 +489,7 @@ public final class CspNonceFilter extends OncePerRequestFilter {
         secureRandom.nextBytes(randomBytes);
         String nonce = Base64.getEncoder().encodeToString(randomBytes);
 
-        // View/template cần đọc đúng thuộc tính này từ request.
+        // View/template must read this exact attribute from the request.
         request.setAttribute("cspNonce", nonce);
 
         response.setHeader(
@@ -505,12 +505,12 @@ public final class CspNonceFilter extends OncePerRequestFilter {
 }
 ~~~
 
-**Đây là đoạn minh họa cơ chế, chưa phải cấu hình production hoàn chỉnh.** Cần xác định URL nào thực sự trả HTML, vị trí đăng ký và thứ tự filter, cách template nhận nonce, hành vi redirect/error/cache và những security header còn lại. Nếu đã có `http.headers().contentSecurityPolicy(...)` cho cùng response, không để cấu hình đó vô tình ghi đè policy nonce; hãy có một chủ thể rõ ràng chịu trách nhiệm header cuối cùng.
+**This snippet only illustrates the mechanism; it is not a complete production configuration.** Determine which URLs actually return HTML, filter registration placement and ordering, how templates receive the nonce, redirect/error/caching behavior, and remaining security headers. If `http.headers().contentSecurityPolicy(...)` is already active for the same responses, do not let it accidentally overwrite the nonce policy; keep one clear owner responsible for the final header.
 
-Với Thymeleaf, có thể truyền nonce từ request/model đến thẻ được tin cậy:
+With Thymeleaf, you can pass the nonce from request/model to trusted tags:
 
 ~~~html
-<!-- Ví dụ template khi cspNonce đã được cung cấp trong request/model -->
+<!-- Template example when cspNonce has been provided in request/model -->
 <script th:attr="nonce=${cspNonce}">
   initializeApp();
 </script>
@@ -519,11 +519,11 @@ Với Thymeleaf, có thể truyền nonce từ request/model đến thẻ đư�
 </style>
 ~~~
 
-Khi HTML đã được render, cả hai thuộc tính nonce phải nhận **đúng giá trị** xuất hiện trong CSP header của response đó. Không gắn nonce vào markup do người dùng kiểm soát.
+Once rendered into HTML, both `nonce` attributes must receive the **exact value** appearing in that response's CSP header. Never attach a nonce to user-controlled markup.
 
-## 12. Cấu hình Spring Security Reactive/WebFlux
+## 12. Spring Security Reactive/WebFlux Configuration
 
-Với WebFlux, dùng `ServerHttpSecurity` và `SecurityWebFilterChain`. Chính sách tĩnh về script/style giữ nguyên ý nghĩa:
+With WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain`. The static script/style policy retains the exact same meaning:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -559,15 +559,15 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Nếu WebFlux server-rendered frontend cần nonce động, nguyên tắc vẫn giống Servlet: một WebFilter/chuỗi xử lý request tạo nonce, cung cấp nonce cho renderer và đặt header tương ứng trên HTTP response trước khi commit. Không bê nguyên `HttpServletRequest`, `OncePerRequestFilter` hoặc `ContentSecurityPolicyHeaderWriter` của Servlet sang reactive chain; đây là hai API khác nhau.
+If a WebFlux server-rendered frontend requires dynamic nonces, the principle stays the same as Servlet: a `WebFilter`/request handler generates the nonce, supplies it to the renderer, and sets the corresponding header on the HTTP response before committing. Do not copy Servlet's `HttpServletRequest`, `OncePerRequestFilter`, or `ContentSecurityPolicyHeaderWriter` directly into a reactive chain; they are different APIs.
 
-Trong kiến trúc frontend tách khỏi backend (ví dụ HTML/JavaScript được phát từ CDN, Spring WebFlux chỉ trả JSON), **CSP của tài liệu HTML phải xuất từ hệ thống phục vụ HTML**. Một CSP gắn lên response API không tự trở thành chính sách của trang được phát từ origin khác.
+In architectures where the frontend is decoupled from the backend (e.g., HTML/JavaScript served from a CDN and Spring WebFlux returns only JSON), **the HTML document's CSP must be emitted by the system serving HTML**. Attaching CSP to API responses does not automatically become the policy of a page served from another origin.
 
-## 13. Kiểm thử header và hành vi của trình duyệt
+## 13. Testing Headers and Browser Behavior
 
-### 13.1. Kiểm thử response của Servlet
+### 13.1. Testing Servlet Responses
 
-Với Spring Security filters được bật và một route HTML hợp lệ như `/dashboard`, có thể dùng MockMvc:
+With Spring Security filters enabled and a valid HTML route like `/dashboard`, MockMvc can be used:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -585,12 +585,12 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-Test trên chỉ chứng minh **server xuất header**, không chứng minh inline code đã bị chặn. Với filter nonce động, test cần kiểm tra nonce trong header khác nhau giữa các response và khớp nonce trong HTML của **chính response đó**, nhưng không nên kiểm tra bằng một nonce được hard-code.
+The test above only proves **the server emits the header**, not that inline code was blocked. For a dynamic nonce filter, tests should verify that the nonce in the header differs across responses and matches the nonce in **that response's HTML**, without asserting against a hard-coded nonce.
 
-### 13.2. Kiểm thử WebFlux
+### 13.2. Testing WebFlux
 
 ~~~java
-// Trong lớp test có WebTestClient và route /dashboard.
+// Inside a test class with WebTestClient and the /dashboard route.
 webTestClient.get()
     .uri("/dashboard")
     .exchange()
@@ -601,85 +601,85 @@ webTestClient.get()
     );
 ~~~
 
-### 13.3. Ma trận hành vi trên browser
+### 13.3. Browser Behavior Matrix
 
-Trên trang demo có CSP `script-src 'self'; style-src 'self'`, không có nonce/hash và không khai báo chỉ thị chi tiết nới lỏng:
+On a demo page with CSP `script-src 'self'; style-src 'self'`, no nonce/hash, and no relaxing granular directives:
 
-| Tình huống | Kết quả dự kiến về CSP |
+| Scenario | Expected CSP Outcome |
 |---|---|
-| Tải `/js/app.js` từ cùng origin | Được phép |
-| Tải script từ origin không nằm trong policy | Bị chặn |
-| `<script>console.log(1)</script>` | Bị chặn |
-| `onclick="alert(1)"` | Bị chặn |
-| `href="javascript:alert(1)"` | Bị chặn khi cố thực thi |
-| Tải `/css/app.css` từ cùng origin | Được phép |
-| `<style>.x{color:red}</style>` | Bị chặn |
-| `style="color:red"` | Bị chặn |
-| Thẻ script/style inline có nonce hợp lệ trong policy tương ứng | Được phép theo điều kiện nonce |
-| Thẻ inline với nonce không khớp, không có hash phù hợp | Bị chặn |
+| Load `/js/app.js` from same origin | Allowed |
+| Load script from an origin outside policy | Blocked |
+| `<script>console.log(1)</script>` | Blocked |
+| `onclick="alert(1)"` | Blocked |
+| `href="javascript:alert(1)"` | Blocked when attempting execution |
+| Load `/css/app.css` from same origin | Allowed |
+| `<style>.x{color:red}</style>` | Blocked |
+| `style="color:red"` | Blocked |
+| Inline script/style tag with a valid nonce in the corresponding policy | Allowed per nonce condition |
+| Inline tag with mismatched nonce and no matching hash | Blocked |
 
-Quy trình kiểm chứng:
+Verification steps:
 
-1. Trong Network của DevTools, chọn request **tài liệu HTML**; xem header CSP thực tế.
-2. Thử từng trường hợp bằng một trang kiểm thử do bạn kiểm soát, quan sát Console/Issues để đọc directive gây chặn.
-3. Khi thẻ script/style hợp lệ dùng nonce/hash, kiểm tra nonce được gắn vào đúng thẻ và CSP header của đúng response.
-4. Phân biệt báo cáo của `Content-Security-Policy-Report-Only` với chặn do `Content-Security-Policy`. Report-Only tự nó **không chặn** hành vi mà chỉ ghi nhận vi phạm.
-5. Kiểm thử trong những trình duyệt mục tiêu, nhất là khi dùng `script-src-elem`/`script-src-attr`, `style-src-elem`/`style-src-attr` hoặc `'strict-dynamic'`.
+1. In DevTools Network, select the **HTML document** request; inspect the actual CSP header.
+2. Test each case on a page you control, watching Console/Issues to identify the blocking directive.
+3. When legitimate script/style elements use nonces/hashes, confirm the nonce appears on the right elements and in the same response's CSP header.
+4. Distinguish `Content-Security-Policy-Report-Only` reports from blocking caused by `Content-Security-Policy`. Report-Only by itself **does not block** actions; it only records violations.
+5. Test across target browsers, especially when using `script-src-elem`/`script-src-attr`, `style-src-elem`/`style-src-attr`, or `'strict-dynamic'`.
 
-Đừng chỉ chạy `alert(1)` trong DevTools Console rồi kết luận CSP có hoặc không bảo vệ trang. Mã chạy từ Console có thể chịu điều kiện khác với HTML/DOM được phân tích từ trang. Cần thử đúng điểm chèn và đường thực thi của ứng dụng.
+Do not simply execute `alert(1)` in the DevTools Console and conclude whether CSP protects the page. Code run from the Console can face different conditions from HTML/DOM parsed on the page. Always test the application's actual injection point and execution path.
 
-## 14. Chẩn đoán xung đột triển khai
+## 14. Diagnosing Deployment Conflicts
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| Bấm nút không có tác dụng | Handler `onclick` nội tuyến bị `script-src` hoặc `script-src-attr` chặn | Chuyển sang `addEventListener` trong file JS tin cậy |
-| Trang báo lỗi khi chạy script ở template | `<script>` inline không có nonce/hash được phép | Chuyển ra file hoặc phát nonce/hash đúng cơ chế |
-| CDN script bị chặn nhưng script nội bộ hoạt động | `script-src`/`script-src-elem` không cho CDN | Cân nhắc tự phục vụ hoặc thêm chính xác nguồn đã đánh giá |
-| JS từ `'self'` vẫn bị chặn | Có `script-src-elem` chuyên biệt hoặc nhiều CSP thực thi khác | Đọc đầy đủ header và chuỗi fallback |
-| CSS biến mất sau khi bật CSP | Stylesheet ngoài không nằm trong `style-src`/`style-src-elem` | Khai báo đúng nguồn CSS |
-| CSS-in-JS hoặc component library bị mất style | Thẻ `<style>` động hoặc thuộc tính style bị hạn chế | Chọn cách render/style tương thích; đánh giá nonce/hash |
-| Hash script không khớp sau deploy | Whitespace/build output thay đổi | Tính lại hash từ nội dung được trình duyệt nhận |
-| Nonce xuất hiện trong header nhưng script vẫn bị chặn | Nonce trong HTML khác header, thẻ không được cấp nonce hoặc policy khác chặn | Kiểm tra response HTML và tất cả CSP header |
-| Nonce cố định giữa nhiều response | Dùng hằng hoặc cache không đúng | Thiết kế phát nonce theo response và điều chỉnh cache |
-| `new Function(...)` bị chặn | Policy hạn chế đánh giá code từ chuỗi | Loại bỏ nhu cầu `eval`/`Function` hoặc đánh giá `'unsafe-eval'` rất thận trọng |
-| Script không lỗi CSP nhưng fetch thất bại | `connect-src` hoặc CORS của API có thể chặn ở bước khác | Tách phân tích CSP kết nối và response CORS |
-| Header CSP có trong API nhưng trang thiếu | Frontend HTML do server/CDN khác trả | Đặt policy ở response HTML thực tế |
+| Clicking button has no effect | Inline `onclick` handler blocked by `script-src` or `script-src-attr` | Move to `addEventListener` in a trusted JS file |
+| Page errors running template scripts | Inline `<script>` lacks an allowed nonce/hash | Move to a file or issue nonce/hash properly |
+| CDN script blocked while internal scripts work | `script-src`/`script-src-elem` omits the CDN | Consider self-hosting or adding the exact vetted source |
+| JS from `'self'` is still blocked | A specialized `script-src-elem` or another enforcing CSP is present | Read all headers and the fallback chain |
+| CSS disappears after enabling CSP | External stylesheet is missing from `style-src`/`style-src-elem` | Declare the exact CSS source |
+| CSS-in-JS or component library loses styling | Dynamic `<style>` tags or style attributes are restricted | Choose a compatible rendering/styling method; evaluate nonce/hash |
+| Script hash mismatches after deployment | Whitespace/build output changed | Recompute hash from the exact content received by the browser |
+| Nonce appears in header yet script is blocked | HTML nonce differs from header, tag lacks nonce, or another policy blocks it | Inspect HTML response and all CSP headers |
+| Nonce stays identical across responses | Constant used or improper caching | Generate nonce per response and adjust caching |
+| `new Function(...)` is blocked | Policy restricts string-to-code evaluation | Remove `eval`/`Function` usage or evaluate `'unsafe-eval'` very cautiously |
+| No CSP error on script, yet `fetch` fails | `connect-src` or API CORS may block at another step | Separate connection CSP analysis from CORS response checks |
+| CSP header is on API but missing on page | Frontend HTML served by another server/CDN | Place policy on actual HTML responses |
 
-### Các nguyên tắc khi sửa lỗi
+### Troubleshooting Principles
 
-- Đọc **tên directive hiệu lực** mà DevTools thông báo; đừng nới `default-src` nếu lỗi chỉ ở script hoặc style.
-- Nếu `script-src-elem` hoặc `style-src-elem` đã khai báo, đừng kỳ vọng `script-src`/`style-src` tự mở rộng quyền cho phần tử.
-- Không thêm `'unsafe-inline'` hoặc `'unsafe-eval'` chỉ để làm cảnh báo biến mất.
-- Tránh ghép các giá trị từ request, hostname tùy ý hay input người dùng vào CSP header; chính sách phải xuất phát từ cấu hình tin cậy.
-- Xác định response nào do Spring Security chain phục vụ và response nào bị reverse proxy/CDN chỉnh sửa. Khi có nhiều CSP thực thi, trình duyệt áp dụng **tất cả** chính sách chứ không lấy chính sách cuối cùng làm giá trị duy nhất.
-- Khi triển khai policy chặt lên sản phẩm đang chạy, có thể dùng header `Content-Security-Policy-Report-Only` để quan sát trước, rồi chuyển sang header thực thi sau khi xử lý những vi phạm hợp lệ.
+- Read the **effective directive name** reported by DevTools; do not loosen `default-src` if the error is solely in scripts or styles.
+- If `script-src-elem` or `style-src-elem` is declared, do not expect `script-src`/`style-src` to automatically grant element permissions.
+- Never add `'unsafe-inline'` or `'unsafe-eval'` just to make warnings vanish.
+- Avoid concatenating request values, arbitrary hostnames, or user input into CSP headers; policies must come from trusted configuration.
+- Identify which responses are served by the Spring Security chain and which are altered by a reverse proxy/CDN. When multiple enforcing CSPs exist, the browser enforces **all** policies rather than treating the last one as the sole policy.
+- When rolling out a strict policy onto a live product, use `Content-Security-Policy-Report-Only` to observe first, then transition to the enforcing header once legitimate violations are resolved.
 
-## 15. Bài thực hành tổng hợp
+## 15. Capstone Practice Exercise
 
-**Tình huống:** Một dashboard Spring MVC có file JS và CSS cùng origin, một widget dùng inline handler và một component dùng style block tạo lúc render. Nhóm phát triển muốn chặn mã chèn nhưng giữ chức năng của dashboard.
+**Scenario:** A Spring MVC dashboard has same-origin JS and CSS files, one widget using an inline handler, and one component rendering a style block at render time. The team wants to block injected code while preserving dashboard functionality.
 
-1. Thiết lập CSP với `script-src 'self'; style-src 'self'` và kiểm tra response HTML trong DevTools.
-2. Thử `<script>console.log('test')</script>`, thuộc tính `onclick="alert('test')"` và `<style>.test{color:red}</style>` trong môi trường kiểm thử; ghi lại directive chặn từng trường hợp.
-3. Chuyển handler `onclick` sang `addEventListener` trong file `/js/app.js`; chuyển style attribute sang CSS class. Xác nhận tính năng vẫn hoạt động mà không cần `'unsafe-inline'`.
-4. Với một script/style block hợp lệ cần giữ inline, thiết kế nonce ngẫu nhiên theo response. Kiểm tra nonce khớp CSP header và HTML; xác minh một khối inline không được cấp nonce vẫn bị chặn.
-5. Nếu script/style ổn định, thử hash và ghi nhận ảnh hưởng của việc thay một ký tự hoặc thêm newline.
-6. Bổ sung `script-src-attr 'none'` và `style-src-attr 'none'` rồi kiểm tra cách trình duyệt xử lý thuộc tính inline. Ghi rõ kết quả ở từng browser mục tiêu.
-7. Dùng `Content-Security-Policy-Report-Only` để đánh giá policy mới trên một trang mẫu trước khi chuyển sang chế độ thực thi.
-8. Tái hiện cấu hình tương tự ở một ứng dụng WebFlux; đối chiếu tên header và hành vi browser, không chỉ kiểm tra code server.
+1. Configure CSP with `script-src 'self'; style-src 'self'` and inspect the HTML response in DevTools.
+2. Test `<script>console.log('test')</script>`, `onclick="alert('test')"`, and `<style>.test{color:red}</style>` in a test environment; record the directive blocking each case.
+3. Move the `onclick` handler to `addEventListener` inside `/js/app.js`; move the style attribute to a CSS class. Verify functionality still works without `'unsafe-inline'`.
+4. For a legitimate script/style block that must stay inline, design a per-response random nonce. Verify the nonce matches between the CSP header and HTML; verify an un-nonced inline block remains blocked.
+5. If the script/style is stable, try a hash and observe the effect of changing one character or adding a newline.
+6. Add `script-src-attr 'none'` and `style-src-attr 'none'` and observe how browsers handle inline attributes. Record results per target browser.
+7. Use `Content-Security-Policy-Report-Only` to evaluate the new policy on a sample page before switching to enforcing mode.
+8. Reproduce the same configuration in a WebFlux application; verify header names and browser behavior rather than checking only server code.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao `script-src 'self'` không cấp quyền cho `<script>...</script>`?
-2. `script-src-elem` và `script-src-attr` khác nhau ở những điểm nào? Khi thiếu chúng, trình duyệt dùng fallback nào?
-3. Vì sao `style-src 'self'` vẫn có thể chặn một thuộc tính `style="..."`?
-4. Sự khác nhau giữa nonce cho thẻ `<script>` và hash cho mã inline là gì? Khi nào chọn mỗi cơ chế?
-5. Vì sao nonce cần thay đổi theo response và phải đồng bộ giữa header với HTML?
-6. Tại sao một hash cho thẻ script không tự cấp phép cho `onclick` có cùng nội dung?
-7. `'unsafe-inline'` và `'unsafe-eval'` điều khiển những nguy cơ khác nhau như thế nào?
-8. Nếu JavaScript hợp lệ được tải từ CDN nhưng `fetch` vẫn lỗi, nên kiểm tra thêm directive và cơ chế nào?
+1. Why does `script-src 'self'` not grant permission for `<script>...</script>`?
+2. How do `script-src-elem` and `script-src-attr` differ? When they are absent, which fallback does the browser use?
+3. Why can `style-src 'self'` still block a `style="..."` attribute?
+4. What is the difference between a nonce for `<script>` tags and a hash for inline code? When should each be chosen?
+5. Why must a nonce vary per response and stay synchronized between headers and HTML?
+6. Why does a hash for a script tag not automatically authorize an `onclick` attribute with identical content?
+7. How do `'unsafe-inline'` and `'unsafe-eval'` govern different risks?
+8. If legitimate JavaScript loads from a CDN yet `fetch` still fails, which additional directive and mechanism should be inspected?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`script-src` và `style-src` là hai directive cốt lõi của CSP để giới hạn **JavaScript** và **CSS**. Cho phép file từ `'self'` không đồng nghĩa cho phép nội dung inline. Khi dùng CSP Level 3, `script-src-elem`/`script-src-attr` và `style-src-elem`/`style-src-attr` giúp chỉ rõ quy tắc cho phần tử và thuộc tính, nhưng cũng làm thay đổi chuỗi fallback cần kiểm thử.
+`script-src` and `style-src` are two core CSP directives for constraining **JavaScript** and **CSS**. Allowing files from `'self'` does not mean allowing inline content. When using CSP Level 3, `script-src-elem`/`script-src-attr` and `style-src-elem`/`style-src-attr` specify rules for elements and attributes, while also altering the fallback chain that must be tested.
 
-Với nội dung inline hợp lệ, hãy ưu tiên chuyển sang file an toàn; khi cần thiết, dùng nonce ngẫu nhiên theo response hoặc hash đúng nội dung, tránh mở `'unsafe-inline'`/`'unsafe-eval'` tùy tiện. Trong Spring Security Servlet hoặc WebFlux, ứng dụng cung cấp chuỗi directive và trả header trên **tài liệu HTML thực sự**; trình duyệt quyết định hành vi bị chặn. CSP chỉ là một lớp phòng vệ bên cạnh escape/sanitize, CSRF, CORS, HSTS, HTTP firewall và bảo vệ session.
+For legitimate inline content, prefer refactoring into secure external files; when necessary, use per-response random nonces or exact-content hashes, avoiding arbitrary `'unsafe-inline'`/`'unsafe-eval'`. In Spring Security Servlet or WebFlux, the application supplies the directive string and emits the header on **actual HTML documents**; the browser decides what gets blocked. CSP is only one defense layer alongside escaping/sanitization, CSRF, CORS, HSTS, HTTP firewall, and session protection.

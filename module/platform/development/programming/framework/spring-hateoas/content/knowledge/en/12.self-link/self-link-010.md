@@ -1,14 +1,14 @@
-# Quy ước self relation
+# The self Relation Convention
 
-Trong hypermedia, **`self` relation** là quan hệ liên kết dùng để trỏ tới chính tài nguyên đang được biểu diễn. Khi một REST API trả về đơn hàng `/orders/42`, representation có thể chứa link `self` với `href` trỏ tới URI của đơn hàng đó. Client có thể dùng link này để truy cập lại tài nguyên mà không phải tự ghép URL từ mã đơn hoặc ghi nhớ cấu trúc route.
+In hypermedia, the **`self` relation** is the link relation used to point to the resource currently being represented. When a REST API returns order `/orders/42`, the representation can include a `self` link whose `href` points to that order's URI. Clients can use this link to re-access the resource without assembling URLs from order IDs or memorizing route structures.
 
-Spring HATEOAS cung cấp `withSelfRel()` và hằng `IanaLinkRelations.SELF` để tạo link theo quy ước này. Link `self` là một phần của hợp đồng hypermedia: nó giúp client nhận biết URI của tài nguyên hiện tại, trong khi server vẫn có thể thay đổi cấu trúc URL nội bộ và cập nhật `href` tương ứng.
+Spring HATEOAS provides `withSelfRel()` and the `IanaLinkRelations.SELF` constant to create links following this convention. The `self` link is part of the hypermedia contract: it lets clients discover the URI of the current resource while allowing the server to change internal URL structures and update `href` accordingly.
 
-## Ý nghĩa của self relation
+## Meaning of the self relation
 
-Relation `self` là một link relation chuẩn được đăng ký trong IANA Link Relation Type Registry. Nó biểu thị một liên kết tới chính tài nguyên đang được đề cập. Trong HAL JSON, link này thường nằm dưới `_links.self`.
+The `self` relation is a standard link relation registered in the IANA Link Relation Type Registry. It denotes a link to the exact resource in question. In HAL JSON, this link typically lives under `_links.self`.
 
-Ví dụ representation đơn hàng:
+Example order representation:
 
 ```json
 {
@@ -23,30 +23,30 @@ Ví dụ representation đơn hàng:
 }
 ```
 
-`href` là URI để client truy cập lại đơn hàng; `self` là ý nghĩa của link. Client nên đọc relation thay vì suy ra URL từ trường `id` hoặc một quy tắc ghép đường dẫn được viết cứng.
+`href` is the URI for clients to re-access the order; `self` is the meaning of the link. Clients should read the relation instead of deriving URLs from the `id` field or a hardcoded path-concatenation rule.
 
-Self link nhận diện tài nguyên trong ngữ cảnh API. Nó không phải cơ chế xác thực hoặc phân quyền, cũng không đảm bảo người gọi nào cũng có thể truy cập URI. Endpoint đích vẫn phải kiểm tra danh tính, quyền truy cập và trạng thái nghiệp vụ như bình thường.
+A self link identifies the resource within the API context. It is not an authentication or authorization mechanism, nor does it guarantee that every caller can access the URI. The target endpoint must still check identity, permissions, and business state as usual.
 
-## Self link không phải link hành động
+## A self link is not an action link
 
-`self` và các relation hành động có mục đích khác nhau:
+`self` and action relations serve different purposes:
 
-| Relation | Ý nghĩa | Ví dụ đích |
+| Relation | Meaning | Example target |
 | --- | --- | --- |
-| `self` | Chính tài nguyên hiện tại | `/orders/42` |
-| `collection` | Collection chứa tài nguyên hoặc nhóm tài nguyên liên quan | `/orders` |
-| `customer` | Khách hàng liên quan tới đơn hàng | `/customers/7` |
-| `cancel` | Điểm vào thao tác hủy do API định nghĩa | `/orders/42/cancellation` |
+| `self` | The current resource itself | `/orders/42` |
+| `collection` | Collection containing the resource or group of related resources | `/orders` |
+| `customer` | Customer related to the order | `/customers/7` |
+| `cancel` | Entry point for the cancel operation defined by the API | `/orders/42/cancellation` |
 
-Một đơn hàng có thể đồng thời có link `self`, `customer` và `cancel`. Link `self` cho phép client lấy lại đơn hàng; link `cancel` biểu thị một tương tác khác. Không dùng `self` để thay cho link thao tác cập nhật, hủy hoặc thanh toán.
+An order can carry `self`, `customer`, and `cancel` links simultaneously. The `self` link lets the client re-fetch the order; the `cancel` link represents a different interaction. Never use `self` in place of update, cancel, or payment action links.
 
-Link `self` cũng không mô tả đầy đủ HTTP method hoặc request body. Nếu cần mô tả thao tác, hãy công bố relation riêng và cân nhắc affordance với media type hỗ trợ, chẳng hạn HAL-FORMS.
+The `self` link also does not fully describe the HTTP method or request body. When operations need to be described, publish dedicated relations and consider affordances with a supporting media type such as HAL-FORMS.
 
-## Tạo self link bằng Spring HATEOAS
+## Creating a self link with Spring HATEOAS
 
-`WebMvcLinkBuilder` giúp xây dựng URI từ mapping của controller. `linkTo(...)` chọn controller hoặc phương thức đích; `methodOn(...)` tạo lời gọi mô phỏng để Spring HATEOAS đọc mapping và tham số. Lời gọi mô phỏng này không thực thi logic của phương thức controller.
+`WebMvcLinkBuilder` constructs URIs from controller mappings. `linkTo(...)` selects the target controller or method; `methodOn(...)` creates a simulated invocation so Spring HATEOAS can inspect the mapping and parameters. This simulated call does not execute controller method logic.
 
-Ví dụ DTO biểu diễn đơn hàng:
+Example DTO representing an order:
 
 ```java
 import java.math.BigDecimal;
@@ -58,7 +58,7 @@ public record OrderRepresentation(
 ) {}
 ```
 
-Assembler chuyển domain object thành `EntityModel` và gắn self link:
+The assembler converts the domain object into an `EntityModel` and attaches a self link:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -87,9 +87,9 @@ class OrderModelAssembler implements
 }
 ```
 
-`Order` và `OrderController` là các kiểu thuộc ứng dụng minh họa. `withSelfRel()` tạo link có relation `self`. Cách dựng URI từ mapping giúp link đồng bộ với route controller và giảm việc nối chuỗi thủ công.
+`Order` and `OrderController` are illustrative application types. `withSelfRel()` creates a link with the `self` relation. Deriving URIs from mappings keeps links synchronized with controller routes and reduces manual string concatenation.
 
-Controller có thể trả model do assembler tạo:
+The controller can return the model created by the assembler:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -119,11 +119,11 @@ class OrderController {
 }
 ```
 
-`OrderRepository` và `OrderNotFoundException` là thành phần của ứng dụng. Controller tập trung lấy tài nguyên và trả model; assembler chịu trách nhiệm chuyển đổi dữ liệu và gắn self link. Cách tổ chức này giúp quy tắc biểu diễn được dùng lại ở nhiều endpoint.
+`OrderRepository` and `OrderNotFoundException` are application components. The controller focuses on fetching the resource and returning the model; the assembler handles data conversion and attaching the self link. This organization allows representation rules to be reused across multiple endpoints.
 
-## Dùng IanaLinkRelations.SELF
+## Using IanaLinkRelations.SELF
 
-Ngoài `withSelfRel()`, có thể tạo link bằng relation chuẩn `IanaLinkRelations.SELF`:
+Besides `withSelfRel()`, you can create a link using the standard relation `IanaLinkRelations.SELF`:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -133,11 +133,11 @@ Link self = Link.of("https://api.example.com/orders/42",
     IanaLinkRelations.SELF);
 ```
 
-Hai cách thể hiện cùng một relation. Trong phần lớn trường hợp, `withSelfRel()` trên link builder dễ đọc hơn vì nêu rõ ý định ngay tại nơi dựng URI. `IanaLinkRelations.SELF` hữu ích khi tạo `Link` từ một URI đã có hoặc khi cần truyền relation như một giá trị riêng.
+Both approaches express the exact same relation. In most cases, `withSelfRel()` on the link builder is easier to read because it states intent right where the URI is constructed. `IanaLinkRelations.SELF` is useful when building a `Link` from an existing URI or when passing the relation as a standalone value.
 
-## Self link cho collection và trang hiện tại
+## Self links for collections and the current page
 
-Self link không chỉ dùng cho tài nguyên đơn lẻ. Collection cũng là một tài nguyên và representation collection có thể có link `self` trỏ tới chính collection đó.
+Self links are not only for single resources. A collection is also a resource, and a collection representation can carry a `self` link pointing to that collection itself.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -151,20 +151,20 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
         linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ```
 
-Với collection có lọc hoặc phân trang, self link nên nhận diện đúng view hiện tại, bao gồm những query parameter làm thay đổi kết quả. Ví dụ `/orders?status=PENDING&page=1&size=20` là một view cụ thể của collection. Link `self` nên đưa client trở lại đúng view đó.
+For filtered or paginated collections, the self link should identify the exact current view, including query parameters that affect the result. For example, `/orders?status=PENDING&page=1&size=20` is a specific view of the collection. The `self` link should bring the client back to that exact view.
 
-Nếu controller nhận các tham số lọc và phân trang, có thể đưa chúng vào lời gọi mô phỏng:
+If the controller accepts filtering and pagination parameters, you can pass them into the simulated call:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
     .list("PENDING", 1, 20)).withSelfRel();
 ```
 
-Ví dụ giả định `list(status, page, size)` là mapping GET của collection. Với endpoint phân trang Spring Data, `PagedResourcesAssembler` có thể tạo `PagedModel` và các link `self`, `first`, `prev`, `next`, `last` dựa trên `Page` và request hiện tại. Tránh thêm một self link thứ hai nếu assembler đã tạo link đó.
+This example assumes `list(status, page, size)` is the collection's GET mapping. For Spring Data paginated endpoints, `PagedResourcesAssembler` can generate `PagedModel` along with `self`, `first`, `prev`, `next`, and `last` links from the `Page` and current request. Avoid adding a second self link if the assembler has already created one.
 
-## Self link và URI của request hiện tại
+## Self links and the current request URI
 
-Đôi khi ứng dụng muốn dùng chính URI của request hiện tại làm self link, chẳng hạn khi endpoint có query parameter động. Spring cung cấp `ServletUriComponentsBuilder` để đọc URI từ request đang được xử lý:
+Sometimes an application wants to use the current request's exact URI as the self link, such as when an endpoint accepts dynamic query parameters. Spring provides `ServletUriComponentsBuilder` to read the URI from the request being processed:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -179,21 +179,21 @@ String currentUri = ServletUriComponentsBuilder
 Link self = Link.of(currentUri, IanaLinkRelations.SELF);
 ```
 
-Cách này lấy URI request hiện tại, bao gồm query string hiện tại. Nó hữu ích khi cần phản ánh chính xác filter hoặc tham số đã gửi. Tuy nhiên, chỉ dùng khi URI request thực sự là URI mà API muốn công bố cho tài nguyên. Nếu request có tham số tạm thời, tracking parameter hoặc các tham số không thuộc định danh representation, cần cân nhắc loại bỏ chúng.
+This captures the current request URI, including its query string. It is helpful when you need to mirror the exact filter or parameters submitted. However, use this only when the request URI is truly the URI the API intends to publish for the resource. If the request carries temporary parameters, tracking parameters, or parameters outside the representation's identity, consider stripping them.
 
-Khi dùng `linkTo(methodOn(...))`, URI được suy ra từ mapping controller và các đối số cụ thể. Cách này thường phù hợp khi muốn công bố URI ổn định theo route của tài nguyên. Không nên tạo self link bằng cách nối chuỗi từ host hoặc path thủ công vì dễ sai khi ứng dụng đổi context path, chạy sau reverse proxy hoặc thay đổi mapping.
+When using `linkTo(methodOn(...))`, the URI is derived from the controller mapping and concrete arguments. This approach generally fits when you want to publish a stable URI aligned with the resource's route. Avoid building self links by manually concatenating strings with hosts or paths, because they break easily when the application changes its context path, runs behind a reverse proxy, or updates mappings.
 
-## Self link, canonical URI và content negotiation
+## Self links, canonical URIs, and content negotiation
 
-Self link là URI tham chiếu tới tài nguyên trong hợp đồng hypermedia. Trong nhiều API, đó cũng là URI ổn định để truy cập tài nguyên. Tuy nhiên, cần phân biệt self relation với khái niệm canonical URL trong SEO hoặc với một snapshot bất biến của representation.
+A self link is a reference URI to a resource in the hypermedia contract. In many APIs, it is also a stable URI for accessing the resource. However, distinguish the `self` relation from the SEO concept of a canonical URL or from an immutable snapshot of a representation.
 
-Cùng một URI có thể trả về các representation khác nhau tùy `Accept`, quyền của người gọi hoặc trạng thái hiện tại của tài nguyên. Ví dụ client có thể yêu cầu `application/hal+json` hoặc một media type khác mà server hỗ trợ. Self link vẫn nhận diện tài nguyên; media type và content negotiation quyết định dạng biểu diễn được trả về.
+The same URI can return different representations depending on `Accept`, caller permissions, or the resource's current state. For example, a client can request `application/hal+json` or another media type supported by the server. The self link still identifies the resource; the media type and content negotiation determine the returned representation format.
 
-Với tài nguyên đơn lẻ, thường nên dùng URI định danh ổn định như `/orders/42`. Với collection có filter hoặc phân trang, self link thường bao gồm query parameter xác định view hiện tại. Hãy xác định rõ API đang coi các tham số nào là một phần của view để tránh self link không thể tái tạo response mong muốn.
+For single resources, it is usually best to use a stable identifying URI such as `/orders/42`. For filtered or paginated collections, the self link typically includes the query parameters defining the current view. Clarify which parameters the API considers part of the view so the self link reliably reproduces the intended response.
 
-## Self link trong HAL JSON
+## Self links in HAL JSON
 
-Khi representation được serialize theo HAL JSON, self link nằm trong `_links.self`:
+When a representation is serialized as HAL JSON, the self link resides inside `_links.self`:
 
 ```json
 {
@@ -210,11 +210,11 @@ Khi representation được serialize theo HAL JSON, self link nằm trong `_lin
 }
 ```
 
-Client có thể tìm `_links.self.href` để truy cập lại đơn hàng. Nếu có nhiều link cùng một relation, HAL có thể biểu diễn chúng dưới dạng danh sách; với self link của một tài nguyên, thông thường chỉ công bố một đích self rõ ràng để tránh client phải lựa chọn giữa nhiều URI không phân biệt.
+Clients can look up `_links.self.href` to re-access the order. If multiple links share a relation, HAL can represent them as a list; for a resource's self link, it is standard practice to publish a single unambiguous self target so clients do not have to choose among indistinguishable URIs.
 
-## Kiểm thử self relation
+## Testing the self relation
 
-Nên kiểm tra self link trong response HTTP cuối cùng để xác nhận assembler đã được gọi, link được tạo đúng và serializer xuất relation đúng định dạng. Ví dụ với MockMvc:
+Verify the self link in the final HTTP response to confirm the assembler ran, the link was constructed accurately, and the serializer rendered the relation in the expected format. Example with MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -228,15 +228,15 @@ mockMvc.perform(get("/orders/42").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Test có thể kiểm tra thêm `href` kết thúc bằng `/orders/42` theo cấu hình ứng dụng, hoặc dùng matcher để xác nhận toàn bộ URI mong muốn. Với collection, kiểm tra self link giữ lại filter và tham số trang hiện tại. Nếu ứng dụng chạy sau reverse proxy hoặc có context path, nên kiểm thử URI được tạo trong cấu hình triển khai tương ứng.
+Tests can additionally check that `href` ends with `/orders/42` per application configuration, or use matchers to assert the full expected URI. For collections, verify that the self link preserves current filter and page parameters. If the application runs behind a reverse proxy or uses a context path, test the generated URIs under the corresponding deployment configuration.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- **Self link trỏ sai tài nguyên:** dùng nhầm mapping collection hoặc truyền sai ID vào `methodOn(...)`.
-- **Tự nối URI:** làm mất context path, scheme hoặc host đúng khi chạy sau proxy.
-- **Mất query parameter:** self link của collection không tái tạo được filter/sort/page hiện tại.
-- **Thêm trùng self link:** assembler và controller cùng gắn relation `self`, khiến response có nhiều link không cần thiết.
-- **Nhầm self với quyền truy cập:** có link không có nghĩa người gọi chắc chắn được phép truy cập endpoint.
-- **Nhầm self với affordance:** self chỉ định danh tài nguyên, không mô tả thao tác cập nhật hoặc hủy.
+- **Self link points to the wrong resource:** using the collection mapping by mistake or passing the wrong ID to `methodOn(...)`.
+- **Concatenating URIs manually:** dropping the context path, scheme, or proper host when running behind a proxy.
+- **Losing query parameters:** the collection's self link fails to reproduce the current filter, sort, or page.
+- **Adding duplicate self links:** both the assembler and controller attach the `self` relation, resulting in unnecessary extra links in the response.
+- **Confusing `self` with access permissions:** having a link does not mean the caller is guaranteed permission to access the endpoint.
+- **Confusing `self` with affordances:** `self` only identifies the resource; it does not describe update or cancel operations.
 
-Quy ước self relation giúp client nhận biết URI của tài nguyên hoặc view collection hiện tại qua hypermedia. Khi tạo link từ mapping bằng Spring HATEOAS, giữ query parameter có ý nghĩa, tránh link trùng và kiểm thử response HAL, API có thể thay đổi route nội bộ mà client vẫn điều hướng dựa trên relation ổn định.
+The `self` relation convention lets clients identify the URI of the current resource or collection view through hypermedia. When links are built from mappings with Spring HATEOAS, meaningful query parameters are preserved, duplicate links are avoided, and HAL responses are tested, the API can evolve internal routes while clients keep navigating reliably via stable relations.

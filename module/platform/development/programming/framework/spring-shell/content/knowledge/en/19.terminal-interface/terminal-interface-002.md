@@ -1,41 +1,41 @@
-# Tùy biến prompt bằng điểm mở rộng của phiên bản
+# Customizing the Prompt with Version-Specific Extension Points
 
-Prompt là phần hiển thị trước vị trí người dùng nhập command, ví dụ `shell:>`. Một prompt phù hợp có thể cho biết tên ứng dụng, môi trường đang kết nối hoặc trạng thái làm việc hiện tại. Spring Shell cung cấp điểm mở rộng `PromptProvider` để ứng dụng tự quyết định nội dung và kiểu hiển thị của prompt.
+The prompt is what appears before the position where the user enters a command, such as `shell:>`. A well-chosen prompt can show the application name, the currently connected environment, or the current working state. Spring Shell provides the `PromptProvider` extension point so applications can determine the content and display style of the prompt.
 
-Trong Spring Shell 3.4.x và 4.x, điểm mở rộng chính vẫn là interface `PromptProvider` trong package `org.springframework.shell.jline`. Interface có phương thức `getPrompt()` trả về `AttributedString` của JLine và được gọi ở mỗi chu kỳ REPL. Khác biệt giữa hai nhánh chủ yếu nằm ở cách tổ chức auto-configuration và package của một số extension point liên quan, chẳng hạn `TerminalCustomizer`.
+In Spring Shell 3.4.x and 4.x, the primary extension point remains the `PromptProvider` interface in the `org.springframework.shell.jline` package. The interface has the `getPrompt()` method, which returns a JLine `AttributedString` and is called on every REPL cycle. The differences between the two branches mainly lie in how auto-configuration is organized and the packages of several related extension points, such as `TerminalCustomizer`.
 
-## Prompt được tạo ở đâu trong vòng lặp shell?
+## Where Is the Prompt Created in the Shell Loop?
 
-Khi dùng JLine-based shell với Spring Boot, Spring Shell yêu cầu `PromptProvider` tạo prompt trước mỗi lần chờ người dùng nhập command. Vì vậy, prompt có thể được tính động từ trạng thái hiện tại của ứng dụng.
+When using a JLine-based shell with Spring Boot, Spring Shell asks `PromptProvider` to create the prompt before each time it waits for the user to enter a command. Therefore, the prompt can be dynamically computed from the current state of the application.
 
 ```mermaid
 flowchart TD
-    A[Shell hoàn tất một command] --> B[REPL chuẩn bị đọc dòng tiếp theo]
+    A[Shell completes a command] --> B[REPL prepares to read the next line]
     B --> C[PromptProvider.getPrompt()]
-    C --> D[Trả về JLine AttributedString]
-    D --> E[JLine hiển thị prompt]
-    E --> F[Người dùng nhập command]
-    F --> G[Shell phân tích và thực thi]
+    C --> D[Returns JLine AttributedString]
+    D --> E[JLine displays the prompt]
+    E --> F[User enters a command]
+    F --> G[Shell parses and executes]
     G --> A
 ```
 
-`PromptProvider` chỉ quyết định phần prompt ở REPL tương tác. Nó không thay đổi cú pháp command, không thêm option, không xác thực quyền và không thay thế nội dung output của command. Khi ứng dụng chạy một command đơn hoặc script ở chế độ non-interactive, không có chu kỳ chờ nhập lệnh nên prompt thường không được hiển thị.
+`PromptProvider` only determines the prompt in the interactive REPL. It does not change command syntax, add options, verify permissions, or replace command output content. When the application runs a single command or script in non-interactive mode, there is no command-waiting cycle, so the prompt is typically not displayed.
 
-## `PromptProvider` trong Spring Shell 3.4.x
+## `PromptProvider` in Spring Shell 3.4.x
 
-Trong nhánh 3.4.x, interface nằm tại:
+In the 3.4.x branch, the interface is located at:
 
 ```java
 org.springframework.shell.jline.PromptProvider
 ```
 
-Phương thức cần triển khai:
+Method to implement:
 
 ```java
 AttributedString getPrompt();
 ```
 
-`AttributedString` và `AttributedStyle` đến từ JLine. `AttributedString` chứa văn bản cùng thông tin style như màu foreground hoặc kiểu chữ. Ví dụ sau thay prompt mặc định bằng `inventory:>` màu xanh lá:
+`AttributedString` and `AttributedStyle` come from JLine. `AttributedString` contains text along with styling information such as foreground color or font style. The following example replaces the default prompt with a green `inventory:>`:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -55,9 +55,9 @@ public class InventoryPromptProvider implements PromptProvider {
 }
 ```
 
-Spring Boot component scan phát hiện bean này. Auto-configuration của Spring Shell 3.4.x chỉ tạo `PromptProvider` mặc định khi chưa có bean cùng kiểu, nên implementation tùy chỉnh sẽ thay thế prompt mặc định.
+Spring Boot component scanning detects this bean. Spring Shell 3.4.x auto-configuration only creates the default `PromptProvider` when no bean of the same type exists, so the custom implementation replaces the default prompt.
 
-Nếu muốn khai báo bằng Java configuration, có thể trả về một bean `PromptProvider`:
+If you want to declare it using Java configuration, you can return a `PromptProvider` bean:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -78,11 +78,11 @@ public class ShellPromptConfiguration {
 }
 ```
 
-Vì `PromptProvider` chỉ có một phương thức trừu tượng, có thể dùng lambda thay cho lớp triển khai riêng.
+Because `PromptProvider` only has a single abstract method, you can use a lambda instead of a separate implementation class.
 
-## `PromptProvider` trong Spring Shell 4.x
+## `PromptProvider` in Spring Shell 4.x
 
-Trong 4.x, `PromptProvider` vẫn thuộc package `org.springframework.shell.jline`, vẫn trả về `org.jline.utils.AttributedString` qua `getPrompt()` và vẫn được gọi ở mỗi chu kỳ REPL. Ví dụ cấu hình bean:
+In 4.x, `PromptProvider` still belongs to the `org.springframework.shell.jline` package, still returns `org.jline.utils.AttributedString` via `getPrompt()`, and is still called on every REPL cycle. Bean configuration example:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -103,31 +103,31 @@ public class ShellPromptConfiguration {
 }
 ```
 
-Đây là cách được tài liệu Spring Shell 4.x minh họa. Khi bean tùy chỉnh được đăng ký, auto-configuration không tạo prompt provider mặc định vì phương thức mặc định có điều kiện `@ConditionalOnMissingBean(PromptProvider.class)`.
+This is the approach illustrated in the Spring Shell 4.x documentation. When a custom bean is registered, auto-configuration does not create the default prompt provider because the default method has the `@ConditionalOnMissingBean(PromptProvider.class)` condition.
 
-Có thể dùng lớp `@Component` triển khai `PromptProvider` như ở 3.4.x; hợp đồng interface không đổi. Dùng `@Bean` phù hợp khi muốn tập trung cấu hình shell, còn `@Component` phù hợp khi prompt có trạng thái hoặc phụ thuộc riêng và cần inject các service.
+You can use a `@Component` class implementing `PromptProvider` just like in 3.4.x; the interface contract is unchanged. Using `@Bean` is suitable when you want to centralize shell configuration, while `@Component` is suitable when the prompt has its own state or dependencies and needs services injected.
 
-## Đối chiếu điểm mở rộng giữa 3.4.x và 4.x
+## Comparing Extension Points Between 3.4.x and 4.x
 
-| Thành phần | Spring Shell 3.4.x | Spring Shell 4.x |
+| Component | Spring Shell 3.4.x | Spring Shell 4.x |
 | --- | --- | --- |
-| Interface prompt | `org.springframework.shell.jline.PromptProvider` | `org.springframework.shell.jline.PromptProvider` |
-| Phương thức | `getPrompt()` | `getPrompt()` |
-| Kiểu trả về | `org.jline.utils.AttributedString` | `org.jline.utils.AttributedString` |
-| Cách đăng ký | Spring bean, thường dùng `@Component` hoặc `@Bean` | Spring bean, thường dùng `@Component` hoặc `@Bean` |
-| Auto-configuration JLine | `org.springframework.shell.boot.JLineShellAutoConfiguration` | `org.springframework.shell.core.autoconfigure.JLineShellAutoConfiguration` |
+| Prompt interface | `org.springframework.shell.jline.PromptProvider` | `org.springframework.shell.jline.PromptProvider` |
+| Method | `getPrompt()` | `getPrompt()` |
+| Return type | `org.jline.utils.AttributedString` | `org.jline.utils.AttributedString` |
+| Registration | Spring bean, usually using `@Component` or `@Bean` | Spring bean, usually using `@Component` or `@Bean` |
+| JLine auto-configuration | `org.springframework.shell.boot.JLineShellAutoConfiguration` | `org.springframework.shell.core.autoconfigure.JLineShellAutoConfiguration` |
 | `TerminalCustomizer` | `org.springframework.shell.boot.TerminalCustomizer` | `org.springframework.shell.core.autoconfigure.TerminalCustomizer` |
 
-Điểm cần chú ý khi migration là import của auto-configuration và `TerminalCustomizer` thay đổi package. `PromptProvider` vẫn giữ package cũ. Vì vậy, code triển khai prompt thường có thể dùng lại gần như nguyên vẹn khi nâng cấp 3.4.x lên 4.x; kiểm tra lại dependency JLine và các import liên quan nếu dự án có cấu hình terminal tùy chỉnh.
+The point to watch out for during migration is that the imports for auto-configuration and `TerminalCustomizer` change packages. `PromptProvider` keeps its old package. Therefore, prompt implementation code can usually be reused almost verbatim when upgrading from 3.4.x to 4.x; double-check JLine dependencies and related imports if the project has custom terminal configuration.
 
-## Phân biệt `PromptProvider` và `TerminalCustomizer`
+## Distinguishing `PromptProvider` and `TerminalCustomizer`
 
-Hai extension point này tác động vào hai lớp khác nhau:
+These two extension points operate on two different layers:
 
-- `PromptProvider` tạo nội dung và style của chuỗi prompt được hiển thị trước dòng nhập.
-- `TerminalCustomizer` nhận `TerminalBuilder` để tùy chỉnh cách JLine tạo terminal, chẳng hạn cấu hình terminal ở mức builder.
+- `PromptProvider` creates the text and style of the prompt string displayed before the input line.
+- `TerminalCustomizer` receives a `TerminalBuilder` to customize how JLine creates the terminal, such as configuring the terminal at the builder level.
 
-Ví dụ đăng ký `TerminalCustomizer` trong Spring Shell 4.x:
+Example of registering `TerminalCustomizer` in Spring Shell 4.x:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -144,13 +144,13 @@ public class TerminalConfiguration {
 }
 ```
 
-Ví dụ này chỉ minh họa vị trí đăng ký callback. Hãy chọn thuộc tính của `TerminalBuilder` theo môi trường triển khai và nhu cầu thực tế. Nếu mục tiêu chỉ là đổi `shell:>` thành `myapp:>`, không cần tùy chỉnh terminal builder; hãy dùng `PromptProvider`.
+This example only illustrates where to register the callback. Choose `TerminalBuilder` properties based on the deployment environment and actual requirements. If the goal is simply to change `shell:>` to `myapp:>`, there is no need to customize the terminal builder; use `PromptProvider`.
 
-Trong Spring Shell 3.4.x, `TerminalCustomizer` nằm trong package `org.springframework.shell.boot`. Trong 4.x, interface chuyển sang `org.springframework.shell.core.autoconfigure`. Đừng nhầm thay đổi package này với `PromptProvider`, vốn không đổi package giữa hai nhánh.
+In Spring Shell 3.4.x, `TerminalCustomizer` is in the `org.springframework.shell.boot` package. In 4.x, the interface moves to `org.springframework.shell.core.autoconfigure`. Do not confuse this package change with `PromptProvider`, which does not change packages between the two branches.
 
-## Tạo prompt có tên ứng dụng và môi trường
+## Creating a Prompt with the Application Name and Environment
 
-Một prompt có thể cho người dùng biết họ đang thao tác trên môi trường nào. Ví dụ:
+A prompt can let users know which environment they are operating on. For example:
 
 ```text
 shop[development]> 
@@ -158,7 +158,7 @@ shop[staging]>
 shop[production]> 
 ```
 
-Lớp triển khai có thể đọc trạng thái từ một service đã được inject:
+The implementation class can read state from an injected service:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -189,13 +189,13 @@ public class EnvironmentPromptProvider implements PromptProvider {
 }
 ```
 
-Prompt hiển thị màu đỏ khi ứng dụng đang ở production và màu xanh lá ở môi trường còn lại. Màu sắc chỉ là dấu hiệu bổ sung; tên môi trường vẫn phải hiển thị bằng chữ để người dùng không phụ thuộc hoàn toàn vào màu terminal.
+The prompt displays in red when the application is in production and green in the remaining environments. Color is only a supplementary indicator; the environment name must still be displayed in text so users do not rely solely on terminal colors.
 
-Nếu service cần gọi mạng hoặc truy vấn dữ liệu để xác định môi trường, không nên thực hiện công việc đó bên trong `getPrompt()`. Phương thức này được gọi ở mỗi chu kỳ REPL; một thao tác chậm sẽ làm prompt xuất hiện trễ sau mỗi command. Hãy đọc trạng thái đã được cache trong service hoặc cập nhật trạng thái bằng event khi kết nối thay đổi.
+If the service needs to make network calls or query data to determine the environment, you should not perform that work inside `getPrompt()`. This method is called on every REPL cycle; a slow operation will delay the prompt from appearing after each command. Read cached state in the service or update the state using events when the connection changes.
 
-## Cập nhật prompt theo event
+## Updating the Prompt via Events
 
-Prompt động có thể thay đổi sau khi ứng dụng kết nối đến một máy chủ hoặc chuyển môi trường. Dùng event để cập nhật trạng thái, sau đó `getPrompt()` chỉ đọc giá trị hiện tại.
+A dynamic prompt can change after the application connects to a server or switches environments. Use events to update the state, and then have `getPrompt()` only read the current value.
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -229,13 +229,13 @@ public class ConnectionPromptProvider implements PromptProvider {
 }
 ```
 
-`AtomicReference` giúp việc cập nhật từ event thread và đọc ở REPL thread có tính an toàn luồng. `getPrompt()` chỉ đọc trạng thái đã có, không chờ event hoặc gọi dịch vụ bên ngoài. `ConnectionChangedEvent` là event của ứng dụng; có thể thay bằng event hoặc state holder mà dự án đang sử dụng.
+`AtomicReference` ensures thread-safe updates from the event thread and reads on the REPL thread. `getPrompt()` only reads existing state without waiting for events or calling external services. `ConnectionChangedEvent` is an application event; you can replace it with whatever event or state holder the project is using.
 
-Không đưa mật khẩu, access token, chuỗi kết nối hoặc dữ liệu cá nhân vào prompt. Prompt xuất hiện lặp lại trên màn hình và có thể được lưu trong bản ghi terminal hoặc ảnh chụp màn hình.
+Do not put passwords, access tokens, connection strings, or personal data into the prompt. Prompts appear repeatedly on screen and may be saved in terminal recordings or screenshots.
 
-## Màu sắc và kiểu chữ với `AttributedString`
+## Colors and Text Styles with `AttributedString`
 
-JLine `AttributedString` cho phép kết hợp nội dung và `AttributedStyle`. Một số màu cơ bản có thể dùng qua `AttributedStyle`:
+JLine `AttributedString` allows combining text content and `AttributedStyle`. Some basic colors can be used via `AttributedStyle`:
 
 ```java
 AttributedStyle.DEFAULT.foreground(AttributedStyle.GREEN)
@@ -243,7 +243,7 @@ AttributedStyle.DEFAULT.foreground(AttributedStyle.YELLOW)
 AttributedStyle.DEFAULT.foreground(AttributedStyle.RED)
 ```
 
-Ví dụ tạo prompt có phần tên ứng dụng màu xanh và môi trường màu vàng:
+Example of creating a prompt with the application name and environment in yellow:
 
 ```java
 AttributedString prompt = new AttributedString(
@@ -253,63 +253,63 @@ AttributedString prompt = new AttributedString(
                 .bold());
 ```
 
-Nếu muốn nhiều đoạn có style khác nhau, dùng `AttributedStringBuilder` của JLine để nối các phần đã gắn style, thay vì tự ghép mã ANSI vào chuỗi. Cách này giúp JLine quản lý thuộc tính hiển thị và độ dài văn bản tốt hơn.
+If you want multiple segments with different styles, use JLine's `AttributedStringBuilder` to concatenate styled parts instead of manually concatenating ANSI codes into strings. This helps JLine manage display attributes and text length better.
 
-Không nên dùng quá nhiều màu hoặc biểu tượng trong prompt. Prompt được lặp lại sau mỗi command; một chuỗi ngắn và dễ đọc giúp người dùng tập trung vào dữ liệu nhập.
+You should avoid using too many colors or symbols in the prompt. The prompt is repeated after every command; a short and readable string helps users focus on input.
 
-## Prompt trong interactive và non-interactive mode
+## Prompt in Interactive and Non-Interactive Modes
 
-Prompt là thành phần của vòng lặp nhập lệnh tương tác. Khi shell chạy ở chế độ interactive với JLine, `PromptProvider` được hỏi ở mỗi chu kỳ để hiển thị prompt mới.
+The prompt is part of the interactive command input loop. When the shell runs in interactive mode with JLine, `PromptProvider` is queried on every cycle to display the new prompt.
 
-Trong chế độ non-interactive, runner đọc command hoặc script mà không chờ người dùng nhập từng dòng. Vì không có REPL prompt, không nên dựa vào `PromptProvider` để in thông tin trạng thái của một batch job. Hãy dùng logger, output của command hoặc thông báo kết quả phù hợp với chế độ chạy.
+In non-interactive mode, the runner reads a command or script without waiting for the user to enter lines one by one. Because there is no REPL prompt, you should not rely on `PromptProvider` to print status information for a batch job. Use a logger, command output, or result messages suited to the execution mode.
 
-Nếu cùng một ứng dụng hỗ trợ cả hai chế độ, hãy kiểm tra prompt khi chạy JAR trong terminal thật và kiểm tra riêng output của script. Đừng coi việc không nhìn thấy prompt trong CI là lỗi của `PromptProvider` nếu ứng dụng đang chạy non-interactive.
+If the same application supports both modes, test the prompt when running the JAR in a real terminal and test script output separately. Do not treat the absence of a prompt in CI as a `PromptProvider` bug if the application is running in non-interactive mode.
 
-## Kiểm thử prompt provider
+## Testing the Prompt Provider
 
-Có thể kiểm thử `PromptProvider` như một bean thông thường, sau đó kiểm thử tích hợp với JLine để xác nhận Spring Shell sử dụng đúng bean.
+You can test `PromptProvider` like a regular bean, then run integration tests with JLine to confirm Spring Shell uses the right bean.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Prompt tĩnh | Nội dung trả về đúng tên ứng dụng và dấu kết thúc |
-| Prompt có style | Màu/style được tạo bằng `AttributedStyle` đúng mong muốn |
-| Prompt theo môi trường | Đổi trạng thái service làm nội dung prompt thay đổi ở chu kỳ tiếp theo |
-| Prompt theo event | Event kết nối/ngắt kết nối cập nhật trạng thái hiển thị |
-| Nhiều bean `PromptProvider` | Chỉ có một bean được inject cho JLine hoặc có lựa chọn rõ ràng |
-| Terminal không hỗ trợ màu | Nội dung vẫn đọc được khi màu không được hiển thị |
-| Interactive mode | Prompt xuất hiện sau khi shell khởi động và sau mỗi command |
-| Non-interactive mode | Script chạy không phụ thuộc vào prompt |
-| Hiệu năng | `getPrompt()` không gọi dịch vụ mạng hoặc truy vấn chậm |
-| Bảo mật | Không có mật khẩu, token hoặc dữ liệu nhạy cảm trong prompt |
+| Static prompt | Returned content has the right application name and ending delimiter |
+| Styled prompt | Colors/styles created with `AttributedStyle` match expectations |
+| Environment-based prompt | Changing service state updates the prompt content in the next cycle |
+| Event-based prompt | Connect/disconnect events update the displayed state |
+| Multiple `PromptProvider` beans | Only one bean is injected for JLine or there is an explicit selection |
+| Terminal without color support | Content remains readable when colors are not displayed |
+| Interactive mode | Prompt appears after the shell starts and after every command |
+| Non-interactive mode | Script runs independently of the prompt |
+| Performance | `getPrompt()` does not call network services or slow queries |
+| Security | No passwords, tokens, or sensitive data in the prompt |
 
-Khi kiểm thử tích hợp, hãy chạy ứng dụng với terminal JLine hoặc test harness tương ứng. Unit test gọi `getPrompt()` chỉ xác minh logic tạo chuỗi; nó không chứng minh auto-configuration đã chọn đúng bean hoặc prompt được hiển thị trong REPL.
+When integration testing, run the application with a JLine terminal or corresponding test harness. A unit test calling `getPrompt()` only verifies string construction logic; it does not prove that auto-configuration chose the right bean or that the prompt is displayed in the REPL.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| Dùng `TerminalCustomizer` để đổi chữ prompt | Tùy chỉnh terminal builder không trực tiếp tạo prompt | Dùng `PromptProvider` |
-| Import `PromptProvider` từ package khác | Không biên dịch hoặc không được JLine nhận diện | Dùng `org.springframework.shell.jline.PromptProvider` ở cả 3.x và 4.x |
-| Dùng package `TerminalCustomizer` của 3.x trong 4.x | Không tìm thấy interface | Dùng `org.springframework.shell.core.autoconfigure.TerminalCustomizer` trong 4.x |
-| Có nhiều bean `PromptProvider` | Spring có thể không chọn được bean để inject | Giữ một bean hoặc chỉ định bean chính rõ ràng |
-| Truy vấn mạng trong `getPrompt()` | Mỗi vòng REPL có thể bị chậm | Đọc state đã cache và cập nhật bằng event |
-| Tự ghép mã ANSI | Có thể hiển thị sai hoặc tính độ dài chuỗi không đúng | Dùng `AttributedString` và `AttributedStyle` |
-| Hiển thị bí mật trong prompt | Thông tin có thể lộ qua terminal history hoặc bản ghi màn hình | Chỉ hiển thị trạng thái không nhạy cảm |
-| Mong prompt xuất hiện khi chạy script | Non-interactive runner không có chu kỳ nhập REPL | In trạng thái qua output/log riêng |
+| Using `TerminalCustomizer` to change prompt text | Customizing the terminal builder does not directly create the prompt | Use `PromptProvider` |
+| Importing `PromptProvider` from another package | Fails to compile or is not recognized by JLine | Use `org.springframework.shell.jline.PromptProvider` in both 3.x and 4.x |
+| Using the 3.x `TerminalCustomizer` package in 4.x | Interface not found | Use `org.springframework.shell.core.autoconfigure.TerminalCustomizer` in 4.x |
+| Multiple `PromptProvider` beans | Spring may fail to choose a bean to inject | Keep a single bean or explicitly designate a primary bean |
+| Making network queries in `getPrompt()` | Every REPL cycle may become slow | Read cached state and update via events |
+| Manually concatenating ANSI codes | May display incorrectly or miscalculate string length | Use `AttributedString` and `AttributedStyle` |
+| Displaying secrets in the prompt | Information may leak via terminal history or screen recordings | Only display non-sensitive state |
+| Expecting a prompt when running a script | Non-interactive runner has no REPL input cycle | Print status via separate output/logs |
 
-## Quy trình tùy biến prompt
+## Workflow for Customizing the Prompt
 
-1. Xác định phiên bản Spring Shell và xác nhận ứng dụng đang dùng JLine-based interactive shell.
-2. Tạo một bean `PromptProvider` trong package `org.springframework.shell.jline`.
-3. Trả về `AttributedString` từ `getPrompt()`; dùng `AttributedStyle` để thêm màu nếu cần.
-4. Nếu prompt phụ thuộc trạng thái, inject state holder hoặc cập nhật cache qua event.
-5. Giữ `getPrompt()` nhanh, không gọi I/O hoặc truy vấn mạng.
-6. Kiểm tra chỉ có một `PromptProvider` được chọn trong Spring context.
-7. Chạy thử interactive REPL, non-interactive script và terminal không hỗ trợ màu.
+1. Identify the Spring Shell version and confirm the application uses a JLine-based interactive shell.
+2. Create a `PromptProvider` bean from the `org.springframework.shell.jline` package.
+3. Return an `AttributedString` from `getPrompt()`; use `AttributedStyle` to add color if needed.
+4. If the prompt depends on state, inject a state holder or update a cache via events.
+5. Keep `getPrompt()` fast, with no I/O or network queries.
+6. Verify only one `PromptProvider` is selected in the Spring context.
+7. Test the interactive REPL, non-interactive scripts, and terminals without color support.
 
-Trong Spring Shell 3.4.x và 4.x, `PromptProvider` vẫn là điểm mở rộng để kiểm soát prompt. Khi nâng cấp, phần triển khai prompt thường không cần đổi; hãy chú ý package auto-configuration và `TerminalCustomizer` nếu ứng dụng có tùy biến terminal ở mức thấp hơn. Một prompt ngắn, có trạng thái hữu ích và được cập nhật nhanh giúp người dùng nhận biết môi trường làm việc mà không làm thay đổi hợp đồng command.
+In Spring Shell 3.4.x and 4.x, `PromptProvider` remains the extension point for controlling the prompt. When upgrading, the prompt implementation usually does not need changes; pay attention to the auto-configuration and `TerminalCustomizer` packages if the application customizes the terminal at a lower level. A short prompt with useful status that updates quickly helps users recognize their working environment without changing the command contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Custom Prompt – Spring Shell 4.0.2](https://docs.spring.io/spring-shell/reference/customization/custom-prompt.html)
 - [PromptProvider API – Spring Shell 4.0.2](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/PromptProvider.html)

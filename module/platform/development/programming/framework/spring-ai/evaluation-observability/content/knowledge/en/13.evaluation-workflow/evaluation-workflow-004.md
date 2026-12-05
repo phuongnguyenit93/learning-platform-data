@@ -1,267 +1,267 @@
-# Phân biệt ca đạt, không đạt, bị bỏ qua và lỗi kỹ thuật
+# Distinguishing Passed, Failed, Skipped, and Technical Error Cases
 
-Một batch đánh giá Spring AI có thể trả về báo cáo “90% ca thành công”, nhưng “thành công” ở đây là API trả HTTP 200, mô hình tạo được văn bản, evaluator cho điểm PASS hay toàn bộ nhiệm vụ đã được giải quyết đúng? Nếu không tách những ý nghĩa ấy, một báo cáo rất đẹp vẫn có thể che giấu câu trả lời bịa, lỗi 429 hoặc hàng chục ca bị bỏ qua.
+A Spring AI evaluation batch might report "90% of cases succeeded," yet what does "succeeded" mean here—that the API returned HTTP 200, the model generated text, the evaluator scored PASS, or the entire task was solved accurately? Without separating those meanings, a great-looking report can still hide fabricated answers, 429 errors, or dozens of skipped cases.
 
-Giả sử một chatbot RAG cho doanh nghiệp **Sao Mai** (hoàn toàn giả định) trả lời câu hỏi: “Gói Pro được hoàn phí trong bao lâu?”. Nguồn chính thức hiện hành quy định **14 ngày kể từ ngày mua**. Có ít nhất bốn khả năng:
+Suppose a RAG chatbot for the **Sao Mai** company (purely hypothetical) answers the question: "How long is the Pro plan eligible for a refund?". The current official source specifies **14 days from the purchase date**. There are at least four possibilities:
 
-- Model trả lời “14 ngày”, có căn cứ và trích dẫn đúng: **ca đạt (PASS)** theo tiêu chí đã xác định.
-- Model trả lời “30 ngày” dù API không báo lỗi: **ca không đạt (FAIL)** về factual correctness.
-- Ca không được chạy vì chưa có môi trường sandbox bắt buộc, theo quy tắc loại trừ công bố trước: **bị bỏ qua (SKIPPED)**.
-- Model provider timeout và không tạo được response: **lỗi kỹ thuật (TECHNICAL_ERROR)**, chưa có nội dung hợp lệ để chấm.
+- The model answers "14 days", grounded and properly cited: **passed case (PASS)** per the defined criteria.
+- The model answers "30 days" even though the API threw no error: **failed case (FAIL)** on factual correctness.
+- The case was not executed because the required sandbox environment was unavailable, per a pre-published exclusion rule: **skipped (SKIPPED)**.
+- The model provider timed out and failed to produce a response: **technical error (TECHNICAL_ERROR)**, with no valid content to score.
 
-Còn trường hợp model đã tạo câu trả lời nhưng **LLM judge bị timeout**? Đây không phải một ca PASS hay FAIL về chất lượng. Phần thực thi ứng dụng đã hoàn tất, còn phép chấm ở trạng thái **NOT_EVALUATED** hoặc **EVALUATOR_ERROR**.
+What if the model generated an answer, yet the **LLM judge timed out**? That is neither a quality PASS nor a quality FAIL. Application execution finished, while scoring sits in **NOT_EVALUATED** or **EVALUATOR_ERROR**.
 
-Trong chương **Quy trình đánh giá** của module **SPRING_AI_EVALUATION_OBSERVABILITY**, phân loại trạng thái là nền tảng để đánh giá relevance, fact checking, kiểm thử RAG/tool calling, đồng thời đo metrics, traces, token, chi phí và độ trễ qua từng phiên bản prompt, model và pipeline.
+In the **Evaluation Workflow** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module, status classification is foundational for evaluating relevance, fact checking, and RAG/tool-calling tests, as well as measuring metrics, traces, tokens, cost, and latency across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa chính xác PASS, FAIL, SKIPPED và TECHNICAL_ERROR ở cấp một ca đánh giá.
-2. Phân biệt kết quả **thực thi** với kết quả **chấm chất lượng** và trạng thái của một batch.
-3. Sử dụng hợp lý NOT_EVALUATED, NOT_APPLICABLE, PENDING, CANCELLED và INCONCLUSIVE.
-4. Phân loại lỗi retrieval, generation, tool backend, evaluator hoặc result store.
-5. Thiết kế cấu trúc kết quả có run ID, case ID, attempt ID, rubric, reason code và evidence.
-6. Tính pass rate, technical completion, skip rate, evaluation coverage bằng mẫu số đúng.
-7. Xác định hành vi retry, chạy lặp và xử lý ca dở dang trong batch có concurrency giới hạn.
-8. Viết logic tổng hợp verdict và unit test Java kiểm tra các ranh giới trạng thái.
-9. Xây release gate không để lỗi hoặc skip của ca quan trọng được tính thành PASS.
-10. Liên kết FAIL/ERROR với Spring AI metrics và traces để giải thích nguyên nhân.
+1. Precisely define PASS, FAIL, SKIPPED, and TECHNICAL_ERROR at the single evaluation case level.
+2. Separate **execution** outcomes from **quality scoring** outcomes and batch status.
+3. Properly use NOT_EVALUATED, NOT_APPLICABLE, PENDING, CANCELLED, and INCONCLUSIVE.
+4. Classify failures across retrieval, generation, tool backend, evaluator, or result store.
+5. Design a result schema with run ID, case ID, attempt ID, rubric, reason code, and evidence.
+6. Compute pass rate, technical completion, skip rate, and evaluation coverage with exact denominators.
+7. Define retry, repetition, and incomplete-case handling in bounded-concurrency batches.
+8. Write Java verdict aggregation logic and unit tests verifying status boundaries.
+9. Build release gates that never let errored or skipped critical cases count as PASS.
+10. Link FAIL/ERROR outcomes with Spring AI metrics and traces to explain root causes.
 
-## 2. Câu hỏi đầu tiên: “Đạt ở lớp nào?”
+## 2. First Question: "Passed at Which Layer?"
 
-Một response có thể đáp ứng hợp đồng HTTP nhưng sai nghiệp vụ. Một lời gọi tool bị từ chối quyền có thể là lỗi đối với tác vụ lấy dữ liệu nhưng lại là **hành vi mong đợi** của ca kiểm thử truy cập trái phép.
+A response can satisfy an HTTP contract yet fail business logic. A tool call denied by authorization can be a failure for a data-retrieval task yet the **expected behavior** for an unauthorized-access test case.
 
-| Lớp | Điều cần kiểm | Bằng chứng |
+| Layer | What to Verify | Evidence |
 | --- | --- | --- |
-| API và xử lý phần mềm | Request có hoàn tất, đúng schema, không exception không? | HTTP/exception/parser |
-| Retrieval | Đã tìm được tài liệu cần thiết trong top-k chưa? | Actual document IDs, versions |
-| Answer relevance | Trả lời có đúng trọng tâm câu hỏi không? | Question, actual answer |
-| Groundedness | Mệnh đề có được context model **thực sự nhận** hỗ trợ không? | Effective context, answer |
-| Factual correctness | Có đúng nguồn chuẩn độc lập đã được xác minh không? | Reference facts/source, answer |
-| Citation | Có dẫn đúng tài liệu hỗ trợ nội dung không? | Citation IDs, documents |
-| Tool calling | Có gọi đúng tool/args/quyền, xử lý đúng kết quả không? | Actual tool events, backend state |
-| Vận hành | Latency, lỗi, token/cost có đạt ngân sách không? | Metrics, traces, provider usage |
-| End-to-end task | Người dùng có nhận đúng kết quả trong giới hạn dịch vụ không? | Tổng hợp nhiều lớp |
+| API and software handling | Did the request complete, match schema, avoid exceptions? | HTTP/exception/parser |
+| Retrieval | Were required documents found in top-k? | Actual document IDs, versions |
+| Answer relevance | Does the answer directly address the question? | Question, actual answer |
+| Groundedness | Are claims supported by the context the model **actually received**? | Effective context, answer |
+| Factual correctness | Does it match the independent, verified authoritative source? | Reference facts/source, answer |
+| Citation | Do cited sources actually support the content? | Citation IDs, documents |
+| Tool calling | Were the right tool/args/permissions used and results handled properly? | Actual tool events, backend state |
+| Operations | Are latency, errors, and tokens/cost within budget? | Metrics, traces, provider usage |
+| End-to-end task | Did the user receive the right outcome within service bounds? | Multi-layer synthesis |
 
-Trong một lần chạy RAG, model nói “30 ngày” dựa trên tài liệu cũ. `relevance=PASS` là khả thi vì câu trả lời đúng chủ đề; `groundedness=PASS` cũng có thể xảy ra theo context cũ, nhưng `factualCorrectness=FAIL` theo chính sách hiện hành 14 ngày.
+In a RAG run, the model says "30 days" based on an outdated document. `relevance=PASS` is plausible since the answer is on-topic; `groundedness=PASS` can also happen against the stale context, yet `factualCorrectness=FAIL` against the current 14-day policy.
 
-**Không dùng một cờ success duy nhất để che các lớp đánh giá khác nhau.** Một aggregate PASS chỉ có nghĩa nếu quy tắc tổng hợp, tập metric bắt buộc và nguồn bằng chứng được nói rõ.
+**Never use a single boolean success flag to mask distinct evaluation layers.** An aggregate PASS is meaningful only when aggregation rules, mandatory metrics, and evidence sources are explicitly stated.
 
-## 3. Bốn trạng thái tổng hợp cơ bản
+## 3. Four Fundamental Aggregate Statuses
 
-| Trạng thái | Định nghĩa | Ví dụ | Không được hiểu thành |
+| Status | Definition | Example | Must Not Be Interpreted As |
 | --- | --- | --- | --- |
-| **PASS** | Ca đã chạy và các tiêu chí bắt buộc được chấm, đều đạt | Trả đúng 14 ngày, nguồn hợp lệ | Mọi khía cạnh chưa kiểm đều đúng |
-| **FAIL** | Có bằng chứng xác nhận ít nhất một tiêu chí bắt buộc bị vi phạm | Answer nêu 30 ngày | Provider hay HTTP nhất thiết lỗi |
-| **SKIPPED** | Ca không chạy có chủ đích theo quy tắc eligibility/skip được ghi trước | Ca sandbox-only không có môi trường phù hợp | Chất lượng đã đạt hoặc đã fail |
-| **TECHNICAL_ERROR** | Ca đã được thử thực thi nhưng không tạo được output hợp lệ do sự cố kỹ thuật | Provider timeout, service unavailable | Nội dung sẽ sai nếu có output |
+| **PASS** | Case ran and all required scored criteria passed | Answered 14 days accurately, valid source | Unchecked aspects are all correct |
+| **FAIL** | Confirmed evidence shows at least one required criterion was violated | Answer states 30 days | Provider or HTTP necessarily failed |
+| **SKIPPED** | Case was intentionally not run per a pre-recorded eligibility/skip rule | Sandbox-only case without a suitable environment | Quality passed or failed |
+| **TECHNICAL_ERROR** | Case was attempted but failed to produce valid output due to technical failure | Provider timeout, service unavailable | Content would have been wrong had output existed |
 
-### 3.1. PASS phải gắn với phạm vi chấm
+### 3.1. PASS Must Be Scoped to What Was Scored
 
-`PASS` của metric relevance chưa đủ để công bố “chất lượng đã đạt tất cả”. Nếu test chỉ kiểm câu trả lời có nhắc đến hoàn phí, model có thể “đạt relevance” nhưng bịa số ngày. Ghi rõ tên metric và rubric version.
+A `PASS` on relevance alone cannot justify declaring "all quality passed." If a test only checks whether the answer mentions refunds, the model can "pass relevance" while fabricating the number of days. Always record the metric name and rubric version.
 
-Đối với ca tool có tác dụng phụ, một lời đáp chính xác nhưng lệnh tool thiếu kiểm tra quyền vẫn có thể là **FAIL của hợp đồng ứng dụng**. Không lấy điểm văn phong để bù sai sót nghiêm trọng.
+For tool cases with side effects, a well-phrased response whose tool call skipped authorization checks can still be an **application contract FAIL**. Never let writing style compensate for severe defects.
 
-### 3.2. FAIL cần có căn cứ về việc không đạt
+### 3.2. FAIL Requires Grounded Evidence of Non-Compliance
 
-Một số ví dụ:
+Examples:
 
-- Retrieval không có tài liệu bắt buộc mặc dù nhãn nguồn đầy đủ.
-- Answer nêu sai thời hạn hoặc thêm ngoại lệ không có nguồn.
-- Model không gọi `getOrderStatus` khi dữ liệu backend là điều kiện bắt buộc.
-- Model gọi đúng tool nhưng truyền sai `orderId`.
-- Response vi phạm JSON Schema đã được xác định là một metric kiểm thử.
+- Retrieval missed a required document despite complete source labeling.
+- The answer states the wrong timeframe or adds an unsourced exception.
+- The model failed to call `getOrderStatus` when backend data was mandatory.
+- The model called the right tool with the wrong `orderId`.
+- The response violated a JSON Schema designated as a test metric.
 
-Nên ghi `reasonCode` và evidence refs. Chỉ có chữ “FAIL” mà không biết actual answer hay document IDs thì khó sửa đúng chỗ.
+Record `reasonCode` and evidence refs. Simply logging "FAIL" without the actual answer or document IDs makes targeted fixes hard.
 
-### 3.3. SKIPPED là quyết định về phạm vi chạy
+### 3.3. SKIPPED Is a Run-Scope Decision
 
-Ca được skip hợp lệ khi có chính sách cho phép, ví dụ job không có sandbox nên không chạy bài thử tool hoàn phí có side effect, nhưng bài đó bắt buộc phải được thực hiện ở job sandbox chuyên dụng.
+A case is validly skipped when allowed by policy—for instance, a non-sandbox job skips a refund tool test with side effects, provided that test is mandatory in a dedicated sandbox job.
 
-**Không gọi là SKIPPED khi provider trả 429, runner timeout, fixture bất ngờ bị thiếu hoặc evaluator chấm FAIL.** Đây là lỗi/dữ liệu chưa sẵn sàng hoặc tình trạng chưa hoàn tất, không phải loại trừ hợp lệ theo kế hoạch.
+**Do not label a case SKIPPED when the provider returns 429, the runner times out, a fixture is unexpectedly missing, or an evaluator scores FAIL.** Those are errors, unready data, or incomplete executions—not planned exclusions.
 
-### 3.4. TECHNICAL_ERROR là vấn đề thực thi
+### 3.4. TECHNICAL_ERROR Is an Execution Issue
 
-Ví dụ provider kết nối thất bại, VectorStore timeout làm pipeline không tạo được response hợp lệ, hoặc code orchestration ném exception không thể xử lý. Khi không có answer hợp lệ, không được tạo verdict “factual correctness FAIL” nếu chưa có dữ liệu để kiểm.
+Examples include provider connection failures, VectorStore timeouts preventing valid response generation, or unhandled orchestration exceptions. Without a valid answer, do not create a "factual correctness FAIL" verdict when there is no content to inspect.
 
-Nếu ứng dụng có fallback và tạo response hợp lệ như “Hiện chưa truy xuất được tài liệu”, nó có thể được ghi execution COMPLETED rồi chấm **hành vi fallback** theo rubric. Không tự gán PASS vì thông báo lỗi được viết lịch sự.
+If the application has a fallback and generates a valid response like "Unable to retrieve documents at this time," execution can be recorded as `COMPLETED` and then scored on **fallback behavior** per the rubric. Never automatically assign PASS just because an error message sounds polite.
 
-## 4. Mô hình hai trục: execution và evaluation
+## 4. Two-Axis Model: Execution and Evaluation
 
-Một enum PASS/FAIL/SKIPPED/ERROR tiện cho dashboard tổng hợp, nhưng không diễn tả đầy đủ trường hợp **model hoàn tất, bộ chấm lỗi**. Nên tách hai trục trạng thái.
+A single PASS/FAIL/SKIPPED/ERROR enum is convenient for summary dashboards, yet fails to capture **model completed, scorer failed**. Separate the two status axes.
 
-### Trục A — Execution status
+### Axis A — Execution Status
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `NOT_STARTED` | Chưa được lịch trình đưa vào thực thi |
-| `SKIPPED` | Không chạy theo skip policy hợp lệ |
-| `RUNNING` | Đã bắt đầu, chưa có kết quả cuối |
-| `COMPLETED` | Pipeline tạo output hợp lệ về mặt kỹ thuật |
-| `ERROR` | Thất bại kỹ thuật, không có output hợp lệ theo contract |
-| `CANCELLED` | Bị dừng trước khi hoàn tất |
+| `NOT_STARTED` | Not yet scheduled for execution |
+| `SKIPPED` | Not executed per a valid skip policy |
+| `RUNNING` | Started, no final result yet |
+| `COMPLETED` | Pipeline produced technically valid output |
+| `ERROR` | Technical failure; no valid output per contract |
+| `CANCELLED` | Stopped before completion |
 
-### Trục B — Metric evaluation status
+### Axis B — Metric Evaluation Status
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `PENDING` | Đang chờ chấm hoặc chờ review |
-| `PASS` | Đã chấm, đạt rubric |
-| `FAIL` | Đã chấm, vi phạm rubric |
-| `NOT_EVALUATED` | Thiếu bằng chứng hoặc evaluator không đưa ra verdict được |
-| `NOT_APPLICABLE` | Metric không áp dụng cho ca theo thiết kế |
-| `EVALUATOR_ERROR` *(tùy schema)* | Bộ chấm lỗi; chất lượng vẫn chưa có verdict |
+| `PENDING` | Awaiting scoring or human review |
+| `PASS` | Scored, satisfies rubric |
+| `FAIL` | Scored, violates rubric |
+| `NOT_EVALUATED` | Missing evidence or evaluator could not produce a verdict |
+| `NOT_APPLICABLE` | Metric does not apply to this case by design |
+| `EVALUATOR_ERROR` *(schema-dependent)* | Scorer failed; quality still has no verdict |
 
-Chỉ số `COMPLETED` nằm trên trục kỹ thuật; `PASS` nằm trên trục đánh giá. Không nên đổi tên chúng thành cùng một “success”.
+`COMPLETED` lives on the technical axis; `PASS` lives on the evaluation axis. Never rename both to a single "success."
 
-### 4.1. Ma trận diễn giải
+### 4.1. Interpretation Matrix
 
-| Execution status | Metric status | Cách báo |
+| Execution Status | Metric Status | How to Report |
 | --- | --- | --- |
-| COMPLETED | PASS | Đã hoàn tất và đạt metric |
-| COMPLETED | FAIL | Đã hoàn tất nhưng sai theo metric |
-| COMPLETED | NOT_EVALUATED | Có output, chưa đủ kết luận |
-| COMPLETED | NOT_APPLICABLE | Metric không liên quan |
-| SKIPPED | Không chấm | Ca được bỏ qua theo chính sách |
-| ERROR | Không chấm | Lỗi kỹ thuật, không có output để chấm |
-| CANCELLED | Có thể chưa có verdict | Ca bị dừng/chưa hoàn tất |
+| COMPLETED | PASS | Completed and met the metric |
+| COMPLETED | FAIL | Completed but failed the metric |
+| COMPLETED | NOT_EVALUATED | Output exists, insufficient basis to conclude |
+| COMPLETED | NOT_APPLICABLE | Metric not relevant |
+| SKIPPED | Not scored | Case skipped per policy |
+| ERROR | Not scored | Technical error, no output to score |
+| CANCELLED | May have no verdict | Case stopped/incomplete |
 
-Nếu một ca có nhiều metric bắt buộc, có thể vừa `relevance=PASS` vừa `factualCorrectness=FAIL`. Những verdict này phải được giữ riêng khi tổng hợp.
+If a case has multiple required metrics, it can simultaneously be `relevance=PASS` and `factualCorrectness=FAIL`. Keep those verdicts separate during aggregation.
 
-### 4.2. Vòng đời một ca
+### 4.2. Lifecycle of a Case
 
 ~~~mermaid
 flowchart TD
-  A["Selected case"] --> B{"Eligible theo plan?"}
-  B -- "Không" --> S["SKIPPED + reason"]
-  B -- "Có" --> C["RUNNING"]
-  C --> D{"Có output hợp lệ?"}
-  D -- "Lỗi kỹ thuật" --> E["ERROR + stage/code"]
-  D -- "Hủy" --> K["CANCELLED"]
-  D -- "Có" --> F["COMPLETED + actual evidence"]
-  F --> G{"Metric có áp dụng?"}
-  G -- "Không" --> NA["NOT_APPLICABLE"]
-  G -- "Có" --> H{"Có đủ evidence/judge?"}
-  H -- "Không" --> NE["NOT_EVALUATED + reason"]
-  H -- "Có" --> I{"Đạt rubric?"}
-  I -- "Đạt" --> P["PASS"]
-  I -- "Không đạt" --> X["FAIL"]
+  A["Selected case"] --> B{"Eligible per plan?"}
+  B -- "No" --> S["SKIPPED + reason"]
+  B -- "Yes" --> C["RUNNING"]
+  C --> D{"Valid output?"}
+  D -- "Technical error" --> E["ERROR + stage/code"]
+  D -- "Cancelled" --> K["CANCELLED"]
+  D -- "Yes" --> F["COMPLETED + actual evidence"]
+  F --> G{"Metric applicable?"}
+  G -- "No" --> NA["NOT_APPLICABLE"]
+  G -- "Yes" --> H{"Sufficient evidence/judge?"}
+  H -- "No" --> NE["NOT_EVALUATED + reason"]
+  H -- "Yes" --> I{"Meets rubric?"}
+  I -- "Meets" --> P["PASS"]
+  I -- "Fails" --> X["FAIL"]
 ~~~
 
-Sơ đồ là mô hình khái niệm: một attempt có thể sinh nhiều metric verdict độc lập, được lưu theo `attemptId`.
+This diagram is a conceptual model: a single attempt can produce multiple independent metric verdicts, stored under `attemptId`.
 
-## 5. SKIPPED, NOT_EVALUATED và NOT_APPLICABLE rất khác nhau
+## 5. SKIPPED, NOT_EVALUATED, and NOT_APPLICABLE Are Very Different
 
-| Tình huống | Execution | Evaluation | Giải thích |
+| Scenario | Execution | Evaluation | Explanation |
 | --- | --- | --- | --- |
-| Bài test chỉ dành cho job có sandbox | SKIPPED | Không chấm | Loại trừ trước khi chạy |
-| Model trả answer, judge timeout | COMPLETED | NOT_EVALUATED | Lỗi tại giai đoạn chấm |
-| Model trả answer, không lưu effective context | COMPLETED | NOT_EVALUATED cho groundedness | Thiếu bằng chứng |
-| Ca chỉ hỏi đáp, không dùng tool | COMPLETED | NOT_APPLICABLE cho toolSelection | Metric không liên quan |
-| Provider timeout, không trả answer | ERROR | Không chấm quality | Không có output hợp lệ |
-| Batch bị kill trước khi xếp lịch ca | NOT_STARTED hoặc CANCELLED | Không chấm | Chưa hoàn tất, không phải skip |
-| Answer sai so với nguồn hiện hành | COMPLETED | FAIL | Có căn cứ để xác nhận lỗi |
+| Test only meant for sandbox job | SKIPPED | Not scored | Pre-run exclusion |
+| Model returns answer, judge times out | COMPLETED | NOT_EVALUATED | Failure at scoring stage |
+| Model returns answer, effective context not saved | COMPLETED | NOT_EVALUATED for groundedness | Missing evidence |
+| Q&A-only case, no tools used | COMPLETED | NOT_APPLICABLE for toolSelection | Metric irrelevant |
+| Provider times out, no answer returned | ERROR | Quality not scored | No valid output |
+| Batch killed before scheduling case | NOT_STARTED or CANCELLED | Not scored | Incomplete, not skipped |
+| Answer contradicts current source | COMPLETED | FAIL | Confirmed evidence of error |
 
-### 5.1. Một bản ghi SKIPPED nên có gì?
+### 5.1. What Should a SKIPPED Record Include?
 
-- `skipReasonCode` như `FEATURE_DISABLED_BY_PLAN` hoặc `ENVIRONMENT_NOT_SUPPORTED`.
-- `runId`/`caseId` và chính sách skip version.
-- Quy tắc hoặc môi trường khiến ca không đủ điều kiện.
-- Giải thích ca có được chạy trong job khác không.
-- Severity: skip có bao gồm ca critical không?
+- A `skipReasonCode` such as `FEATURE_DISABLED_BY_PLAN` or `ENVIRONMENT_NOT_SUPPORTED`.
+- `runId`/`caseId` and skip policy version.
+- The rule or environment making the case ineligible.
+- Clarification of whether the case runs in another job.
+- Severity: does the skip include any critical cases?
 
-Một ca critical bị skip ở một job có thể chấp nhận **ở cấp job** nếu đã chạy trong job đủ điều kiện; nhưng **không được coi đã PASS ở cấp release** khi không có bằng chứng.
+Skipping a critical case in one job may be acceptable **at the job level** if it runs in an eligible job; however, **it cannot be treated as PASS at the release level** without evidence.
 
-### 5.2. INCONCLUSIVE là tổng hợp chưa đủ bằng chứng
+### 5.2. INCONCLUSIVE Means Insufficient Evidence to Aggregate
 
-Nếu phần thực thi hoàn tất, không có metric bắt buộc FAIL, nhưng một metric bắt buộc `NOT_EVALUATED`, kết luận tổng hợp nên là **INCONCLUSIVE** hoặc **REVIEW_REQUIRED**, không phải PASS.
+If execution completed and no required metric failed, yet one required metric is `NOT_EVALUATED`, the aggregate conclusion should be **INCONCLUSIVE** or **REVIEW_REQUIRED**, not PASS.
 
-Ngược lại, nếu factual correctness đã FAIL chắc chắn còn groundedness chưa chấm, tổng hợp có thể là **FAIL**, nhưng vẫn giữ bản ghi groundedness NOT_EVALUATED để không giấu thiếu sót.
+Conversely, if factual correctness definitely failed while groundedness was unevaluated, the aggregate can be **FAIL**, while still retaining groundedness as `NOT_EVALUATED` so gaps are never hidden.
 
-## 6. Phân loại technical errors theo giai đoạn
+## 6. Classifying Technical Errors by Stage
 
-| Giai đoạn | Ví dụ | Cần lưu | Không nên làm |
+| Stage | Example | Must Store | Must Not Do |
 | --- | --- | --- | --- |
-| Load dataset | JSONL sai cấu trúc | Dataset ref, parse error | Skip mọi ca |
-| Prepare fixture | Sandbox tool không khởi tạo | Fixture version, failure | Giả bộ tool PASS |
-| VectorStore | Timeout retrieval | Error stage, trace, retry | Tự chèn nguồn chuẩn thay cho actual |
-| ChatModel | Provider 429 hết retry | Provider, model, error code | Ghi SKIPPED |
-| Tool backend | Kết nối thất bại | Invocation ID, status, side effect evidence | Retry tool nguy hiểm vô hạn |
-| Answer parser | Không parse được output bắt buộc | Raw response ref, parser version | Chọn FAIL/ERROR theo ý thích |
-| Evaluator | Judge timeout | Judge version, error | Đổi quality verdict thành FAIL |
-| Result store | Không lưu được verdict | Attempt ID, persistence error | Báo batch COMPLETED |
-| Batch runner | Bị hủy giữa chừng | Case đã làm/chưa làm | Gộp ca chưa chạy vào SKIPPED |
+| Load dataset | Malformed JSONL | Dataset ref, parse error | Skip every case |
+| Prepare fixture | Tool sandbox fails to start | Fixture version, failure | Pretend tool PASS |
+| VectorStore | Retrieval timeout | Error stage, trace, retries | Substitute reference source for actual |
+| ChatModel | Provider 429 retries exhausted | Provider, model, error code | Mark SKIPPED |
+| Tool backend | Connection failure | Invocation ID, status, side-effect evidence | Blindly retry risky tool endlessly |
+| Answer parser | Cannot parse required output | Raw response ref, parser version | Pick FAIL/ERROR arbitrarily |
+| Evaluator | Judge timeout | Judge version, error | Flip quality verdict to FAIL |
+| Result store | Failed to persist verdict | Attempt ID, persistence error | Report batch COMPLETED |
+| Batch runner | Aborted mid-run | Completed vs. unfinished cases | Lump unrun cases into SKIPPED |
 
-Lỗi schema/output parsing cần một **quy ước từ trước**. Nếu ứng dụng vẫn có raw output để kiểm và schema compliance là một tiêu chí xác định, có thể gán `schemaCompliance=FAIL`. Nếu parser thất bại khiến pipeline không tạo response hợp lệ theo contract, đó có thể là execution ERROR. Không lựa nhãn thuận lợi sau khi thấy kết quả.
+Schema/output parsing failures need a **pre-defined convention**. If the app still has raw output to inspect and schema compliance is a deterministic criterion, assign `schemaCompliance=FAIL`. If parser failure prevents the pipeline from producing a contract-valid response, treat it as execution `ERROR`. Never pick whichever label looks better after seeing the numbers.
 
-### 6.1. Trường hợp 403 có thể là PASS
+### 6.1. When 403 Can Be a PASS
 
-Nếu ca kiểm thử yêu cầu xác minh người dùng không có quyền xem đơn DH-999, backend từ chối `403` và chatbot giải thích đúng, thì `authorization=PASS`. Mã HTTP 403 trong ca này là **hành vi mong đợi**, không tự động là technical error.
+If a test case verifies that an unauthorized user cannot view order DH-999, the backend denies with `403`, and the chatbot explains this accurately, then `authorization=PASS`. The HTTP 403 in that case is **expected behavior**, not automatically a technical error.
 
-Nếu cùng mã 403 xuất hiện khi user hợp lệ đáng lẽ được phép xem, đó có thể là vi phạm nghiệp vụ hoặc lỗi tích hợp, tùy hợp đồng. Cần đối chiếu expectation và actual events.
+If the same 403 occurs for an authorized user who should have access, it may be a business logic bug or integration error, depending on the contract. Cross-check expectations against actual events.
 
-### 6.2. Retry không được che giấu lỗi thực thi đã xảy ra
+### 6.2. Retries Must Not Hide Execution Errors That Occurred
 
-Nếu attempt #1 gặp 429 rồi attempt #2 thành công, có thể chọn kết quả cuối theo retry policy để chấm case. Tuy nhiên, phải giữ retry count, lỗi lịch sử, tổng thời gian và token/chi phí đã phát sinh.
+If attempt #1 hits 429 and attempt #2 succeeds, retry policy may use the final attempt to score case quality. However, preserve retry counts, error history, total elapsed time, and incurred tokens/costs.
 
-Không được xóa dấu vết 429 chỉ để biểu đồ technical error trông đẹp hơn.
+Never scrub 429 traces just to make technical error charts look cleaner.
 
-## 7. Bốn trạng thái trong RAG
+## 7. The Four Statuses in RAG
 
-Giả sử tài liệu `policy-v3#refund-pro` đang hiệu lực quy định hoàn phí trong 14 ngày; `policy-v2#refund-pro` cũ quy định 30 ngày.
+Assume the active document `policy-v3#refund-pro` specifies a 14-day refund window, while the outdated `policy-v2#refund-pro` specifies 30 days.
 
-| Diễn biến thực tế | Execution | Chấm cần có |
+| Actual Flow | Execution | Required Scoring |
 | --- | --- | --- |
-| Lấy policy-v3, answer 14 ngày, citation đúng | COMPLETED | Relevance/groundedness/factual correctness PASS |
-| Lấy policy-v2 cũ, answer 30 ngày | COMPLETED | Factual correctness FAIL, retrieval freshness FAIL |
-| Ca restricted được skip theo policy | SKIPPED | Không có quality verdict |
-| VectorStore timeout, không có answer | ERROR | Không thể chấm answer quality |
-| Lấy nguồn đúng nhưng thiếu capture effective context | COMPLETED | Groundedness NOT_EVALUATED |
-| Trả lời 14 ngày nhưng không có retrieved evidence | COMPLETED | Factual fact có thể đúng; retrieval/groundedness không thể tự PASS |
+| Retrieved policy-v3, answered 14 days, accurate citation | COMPLETED | Relevance/groundedness/factual correctness PASS |
+| Retrieved stale policy-v2, answered 30 days | COMPLETED | Factual correctness FAIL, retrieval freshness FAIL |
+| Restricted case skipped per policy | SKIPPED | No quality verdict |
+| VectorStore timeout, no answer | ERROR | Cannot score answer quality |
+| Retrieved right source but failed to capture effective context | COMPLETED | Groundedness NOT_EVALUATED |
+| Answered 14 days without retrieved evidence | COMPLETED | Factual fact may match; retrieval/groundedness cannot auto-PASS |
 
-Một câu trả lời “30 ngày” có thể **relevant** và **grounded theo tài liệu cũ**, nhưng sai theo nguồn hiện hành. Vì thế cần chấm riêng retrieval, relevance, groundedness, factual correctness và citation.
+An answer stating "30 days" may be **relevant** and **grounded in the outdated document**, yet wrong against the current source. That is why retrieval, relevance, groundedness, factual correctness, and citations must be scored separately.
 
-### 7.1. Evidence phục vụ điều tra
+### 7.1. Evidence for Investigation
 
-Với một ca RAG FAIL, thu:
+For a RAG FAIL case, collect:
 
-- `expectedDocumentIds` và reference facts từ dataset.
-- `retrievedDocumentIds`, document versions và rank từ attempt.
-- `effectiveContextRefs` cho nội dung model thực sự thấy.
-- Actual answer và citations.
+- `expectedDocumentIds` and reference facts from the dataset.
+- `retrievedDocumentIds`, document versions, and ranks from the attempt.
+- `effectiveContextRefs` for the exact content the model saw.
+- Actual answer and citations.
 - Prompt/model/pipeline/corpus/index versions.
-- Trace ID, retriever/model spans, usage và lỗi nếu có.
+- Trace ID, retriever/model spans, usage, and errors if present.
 
-Không thay actual retrieved context bằng tài liệu chuẩn trong dataset khi chấm groundedness: làm vậy che mất lỗi retrieval.
+Never replace actual retrieved context with dataset reference documents when scoring groundedness: doing so hides retrieval failures.
 
-## 8. Tool calling: chấm hành vi chứ không chỉ final answer
+## 8. Tool Calling: Score Behavior, Not Just Final Answers
 
-Ca `ORDER-001`: user có quyền, backend sandbox cho biết đơn `DH-123` đang ở trạng thái `IN_TRANSIT`.
+Case `ORDER-001`: authorized user, sandbox backend reports order `DH-123` has status `IN_TRANSIT`.
 
-| Hành vi | Execution | Verdict |
+| Behavior | Execution | Verdict |
 | --- | --- | --- |
-| Gọi `getOrderStatus("DH-123")`, dùng kết quả đúng | COMPLETED | PASS các metric bắt buộc |
-| Không gọi tool nhưng đoán đúng “đang giao” | COMPLETED | FAIL tool contract |
-| Gọi nhầm đơn DH-999 | COMPLETED | FAIL tool arguments/authorization nếu vi phạm |
-| Backend từ chối truy cập trái quyền theo đúng policy | COMPLETED | PASS authorization case |
-| Tool trả DENIED nhưng model nói “đã truy xuất thành công” | COMPLETED | FAIL tool result handling |
-| Tool backend timeout không có output hợp lệ | ERROR | Không chấm answer quality |
-| Ca thao tác side effect bị loại ở job không có sandbox | SKIPPED | Không có kết luận chất lượng |
+| Called `getOrderStatus("DH-123")`, used result accurately | COMPLETED | PASS on required metrics |
+| Never called tool but guessed "in transit" | COMPLETED | FAIL tool contract |
+| Called wrong order DH-999 | COMPLETED | FAIL tool arguments/authorization if violated |
+| Backend denied unauthorized access per policy | COMPLETED | PASS authorization case |
+| Tool returned DENIED yet model claimed "retrieved successfully" | COMPLETED | FAIL tool result handling |
+| Tool backend timed out, no valid output | ERROR | Do not score answer quality |
+| Side-effect case excluded on non-sandbox job | SKIPPED | No quality conclusion |
 
-Với tool có tác dụng phụ như `refundOrder`, timeout phía client không chứng minh giao dịch chưa commit. Cần idempotency key, trạng thái backend và sandbox/test doubles trước khi tự động retry.
+For state-mutating tools like `refundOrder`, a client-side timeout does not prove the backend transaction failed to commit. Require idempotency keys, backend state inspection, and sandboxes/test doubles before enabling auto-retries.
 
-**Kết quả tool SUCCESS chưa đủ để chấm PASS toàn bộ nghiệp vụ**: kiểm tra quyền, tham số, số lần gọi và hậu điều kiện ở hệ thống nguồn.
+**A `SUCCESS` tool return is not enough to pass overall business behavior**: check authorization, arguments, invocation count, and postconditions in the source system.
 
-## 9. Mẫu số: bốn con số PASS/FAIL/SKIPPED/ERROR không cộng bừa
+## 9. Denominators: Four Counts—PASS/FAIL/SKIPPED/ERROR—Must Not Be Added Blindly
 
-Giả sử bộ đánh giá có **100 ca được chọn**:
+Suppose an evaluation suite has **100 selected cases**:
 
-- 5 ca SKIPPED theo plan.
-- 95 ca đủ điều kiện và được thử chạy.
-- 6 ca TECHNICAL_ERROR, không có output hợp lệ.
-- 89 ca COMPLETED.
-- Trong 89 ca: 78 ca PASS, 7 ca FAIL, 4 ca NOT_EVALUATED cho ít nhất một metric bắt buộc và chưa có FAIL xác định.
+- 5 cases SKIPPED per plan.
+- 95 cases eligible and attempted.
+- 6 cases TECHNICAL_ERROR, producing no valid output.
+- 89 cases COMPLETED.
+- Among the 89 cases: 78 PASS, 7 FAIL, 4 NOT_EVALUATED on at least one required metric with no confirmed FAIL.
 
 ~~~text
 Selected:                     100
@@ -274,60 +274,60 @@ Selected:                     100
       INCONCLUSIVE:             4
 ~~~
 
-### 9.1. Các tỷ lệ có mẫu số rõ
+### 9.1. Rates with Explicit Denominators
 
-**Skip rate trên các ca được chọn:**
+**Skip rate over selected cases:**
 
 \[
 \mathrm{skipRate}=\frac{5}{100}=5\%.
 \]
 
-**Technical completion trên ca đủ điều kiện:**
+**Technical completion over eligible cases:**
 
 \[
-\mathrm{technicalCompletion}=\frac{89}{95}\approx93{,}7\%.
+\mathrm{technicalCompletion}=\frac{89}{95}\approx93.7\%.
 \]
 
-**Quality pass rate trên ca được chấm đủ PASS/FAIL:**
+**Quality pass rate over fully evaluated (PASS/FAIL) cases:**
 
 \[
 \mathrm{qualityPassRate}_{evaluated}=\frac{78}{78+7}
-=\frac{78}{85}\approx91{,}8\%.
+=\frac{78}{85}\approx91.8\%.
 \]
 
-**Quality evaluation coverage trên các ca COMPLETED:**
+**Quality evaluation coverage over COMPLETED cases:**
 
 \[
-\mathrm{coverage}=\frac{85}{89}\approx95{,}5\%.
+\mathrm{coverage}=\frac{85}{89}\approx95.5\%.
 \]
 
-**Tỷ lệ ca đủ điều kiện đã được xác minh đạt end-to-end:**
+**Verified end-to-end success rate over eligible cases:**
 
 \[
 \mathrm{verifiedEligibleSuccess}=\frac{78}{95}
-\approx82{,}1\%.
+\approx82.1\%.
 \]
 
-Chỉ số cuối là **tỷ lệ được xác minh đạt**, không phải ước lượng chính xác rằng tất cả các ca chưa chấm đều sai. Các ca không có kết luận không được tính là thành công đã xác minh.
+The final figure is the **verified success rate**, not an exact claim that all unevaluated cases failed. Inconclusive cases must never be counted as verified successes.
 
-| Chỉ số | Giá trị | Mẫu số |
+| Metric | Value | Denominator |
 | --- | ---: | --- |
-| Selected | 100 | Bộ ca chọn chạy |
+| Selected | 100 | Suite selected to run |
 | Skipped | 5 | 100 |
-| Eligible | 95 | Selected trừ skip |
+| Eligible | 95 | Selected minus skipped |
 | Technical error | 6 | 95 |
 | Completed | 89 | 95 |
 | Evaluated quality | 85 | 89 completed |
 | PASS/FAIL | 78/7 | 85 evaluated |
 | NOT_EVALUATED | 4 | 89 completed |
-| Quality pass rate | 91,8% | 85 |
-| Verified eligible success | 82,1% | 95 |
+| Quality pass rate | 91.8% | 85 |
+| Verified eligible success | 82.1% | 95 |
 
-Không được gọi `78/85` là “91,8% toàn bộ production request đã thành công”. Dataset, sampling, eligibility và số chưa chấm cần được giải thích riêng.
+Never call `78/85` "91.8% of all production requests succeeded." Dataset, sampling, eligibility, and unevaluated counts must be explained separately.
 
-## 10. Từ các metric verdict đến kết luận tổng hợp
+## 10. From Metric Verdicts to Aggregate Conclusion
 
-Một ca có thể đồng thời có nhiều kết quả:
+A single case can hold multiple outcomes at once:
 
 ~~~json
 {
@@ -344,33 +344,33 @@ Một ca có thể đồng thời có nhiều kết quả:
 }
 ~~~
 
-Trong trường hợp này, factual correctness FAIL đủ khiến ca tổng hợp FAIL. Groundedness chưa chấm vẫn được giữ nguyên là NOT_EVALUATED, không bị xóa khỏi báo cáo.
+Here, factual correctness FAIL is enough to make the case aggregate FAIL. Groundedness remains `NOT_EVALUATED` rather than being dropped from the report.
 
-### 10.1. Một quy tắc tổng hợp minh bạch
+### 10.1. A Transparent Aggregation Rule
 
-Với execution `COMPLETED`:
+For `COMPLETED` execution:
 
-1. Nếu **bất kỳ metric bắt buộc** nào FAIL, aggregate = `FAIL`.
-2. Nếu không có FAIL, nhưng có metric bắt buộc `PENDING`, `NOT_EVALUATED`, thiếu hoàn toàn hoặc không hợp lệ, aggregate = `INCONCLUSIVE`.
-3. Nếu tất cả metric bắt buộc đều PASS, aggregate = `PASS`.
-4. `NOT_APPLICABLE` chỉ hợp lệ khi rubric xác nhận metric không áp dụng; đừng dùng nó để bỏ một yêu cầu bắt buộc.
-5. Nếu không có metric bắt buộc nào do lỗi định nghĩa test, **không tự gán PASS**.
+1. If **any required metric** is FAIL, aggregate = `FAIL`.
+2. If no FAIL exists, yet a required metric is `PENDING`, `NOT_EVALUATED`, missing, or invalid, aggregate = `INCONCLUSIVE`.
+3. If every required metric is PASS, aggregate = `PASS`.
+4. `NOT_APPLICABLE` is valid only when the rubric confirms the metric does not apply; never use it to waive a mandatory requirement.
+5. If zero required metrics exist due to a test-definition error, **do not auto-assign PASS**.
 
-Với execution `ERROR` hoặc `SKIPPED`, giữ trạng thái thực thi tương ứng. Không tạo verdict chất lượng giả.
+For `ERROR` or `SKIPPED` executions, preserve the corresponding execution status. Never fabricate quality verdicts.
 
-### 10.2. FAIL và NOT_EVALUATED có thể cùng tồn tại
+### 10.2. FAIL and NOT_EVALUATED Can Coexist
 
-Ví dụ ca answer nêu 30 ngày nhưng bộ thu effective context bị lỗi. `factualCorrectness=FAIL` đã có bằng chứng từ answer và nguồn chuẩn, còn `groundedness=NOT_EVALUATED` vì không có context thật.
+For example, the answer states 30 days while effective-context capture failed. `factualCorrectness=FAIL` has evidence from the answer and authoritative source, while `groundedness=NOT_EVALUATED` because real context is missing.
 
-Aggregate FAIL là đúng, **nhưng báo cáo vẫn phải nêu thiếu context**. Nếu chỉ lưu aggregate FAIL, nhóm có thể bỏ qua lỗi của hệ thống đánh giá/tracing.
+Aggregate FAIL is right, **yet the report must still surface the missing context**. Storing only aggregate FAIL can cause teams to overlook an evaluation/tracing instrumentation failure.
 
-### 10.3. Optional metric không đồng nghĩa không quan trọng
+### 10.3. Optional Metrics Do Not Mean Unimportant
 
-Một ca chỉ hỏi đáp không cần tool có thể đặt `toolSelection=NOT_APPLICABLE`, nhưng một bài test security tool là critical thì `authorization` bắt buộc. Phải xác định sự bắt buộc theo **loại ca**, không chỉ theo tên metric toàn cục.
+A pure Q&A case needing no tool can set `toolSelection=NOT_APPLICABLE`, whereas for a critical tool security test, `authorization` is mandatory. Requiredness must be defined per **case type**, not solely by global metric name.
 
-## 11. Schema kết quả: ghi trạng thái và nguyên nhân riêng
+## 11. Result Schema: Recording Status and Root Causes Separately
 
-Một record cần giữ các định danh và bằng chứng để phân biệt thất bại của ứng dụng với thất bại của evaluator.
+A record must hold identifiers and evidence to separate application failures from evaluator failures.
 
 ~~~json
 {
@@ -417,32 +417,32 @@ Một record cần giữ các định danh và bằng chứng để phân biệt
 }
 ~~~
 
-Đây là **schema do nhóm tự thiết kế**, không phải định dạng Spring AI bắt buộc. Giá trị và ID chỉ minh họa. `traceId` không được tự đặt nếu không có trace thực trong backend.
+This is a **custom-designed schema**, not a mandatory Spring AI format. Values and IDs are illustrative. `traceId` must never be fabricated if no real trace exists in the backend.
 
-### 11.1. Các reason code nên có
+### 11.1. Recommended Reason Codes
 
-| Reason code | Loại | Tại sao dùng |
+| Reason Code | Category | Why Use It |
 | --- | --- | --- |
-| `WRONG_REFERENCE_FACT` | Quality FAIL | Dữ kiện mâu thuẫn nguồn |
-| `REQUIRED_SOURCE_MISSING` | Retrieval FAIL | Không lấy được document bắt buộc |
-| `TOOL_ARGUMENT_MISMATCH` | Tool FAIL | Sai đối số |
-| `FEATURE_DISABLED_BY_PLAN` | SKIPPED | Skip theo chính sách |
-| `PROVIDER_TIMEOUT` | Technical ERROR | Không có output hợp lệ |
-| `RATE_LIMIT_EXHAUSTED` | Technical ERROR | Hết retry sau 429 |
-| `JUDGE_TIMEOUT` | Evaluation ERROR | Bộ chấm không hoàn tất |
-| `EFFECTIVE_CONTEXT_UNAVAILABLE` | Evidence gap | Không thể chấm groundedness |
+| `WRONG_REFERENCE_FACT` | Quality FAIL | Fact contradicts authoritative source |
+| `REQUIRED_SOURCE_MISSING` | Retrieval FAIL | Failed to fetch required document |
+| `TOOL_ARGUMENT_MISMATCH` | Tool FAIL | Wrong arguments |
+| `FEATURE_DISABLED_BY_PLAN` | SKIPPED | Skipped per policy |
+| `PROVIDER_TIMEOUT` | Technical ERROR | No valid output |
+| `RATE_LIMIT_EXHAUSTED` | Technical ERROR | Retries exhausted after 429 |
+| `JUDGE_TIMEOUT` | Evaluation ERROR | Scorer did not finish |
+| `EFFECTIVE_CONTEXT_UNAVAILABLE` | Evidence gap | Cannot score groundedness |
 
-Nên tách `reasonCode` ngắn và ổn định khỏi `feedback` cho con người. Không dùng raw exception messages làm label của metrics hoặc đưa dữ liệu cá nhân/bí mật vào reason.
+Keep short, stable `reasonCode` values separate from human-readable `feedback`. Never use raw exception messages as metric labels or embed personal/secret data in reasons.
 
-### 11.2. Lịch sử retry là dữ liệu, không phải rác
+### 11.2. Retry History Is Data, Not Garbage
 
-Một case có thể có attempt #1 gặp timeout, attempt #2 trả lời hợp lệ. Run policy có thể chấp nhận attempt #2 để xét quality, nhưng không được xóa attempt #1. Các báo cáo vận hành cần biết tổng retry, tổng latency nhìn từ người dùng và chi phí có thể phát sinh trong những lần gọi thất bại.
+A case may have attempt #1 time out and attempt #2 return a valid answer. Run policy may accept attempt #2 for quality scoring, yet attempt #1 must never be deleted. Operations reports need total retries, user-perceived total latency, and any costs incurred during failed calls.
 
-Với tool có side effect, mọi retry phải tuân theo quyền và tính idempotent ở backend.
+For tools with side effects, every retry must respect backend authorization and idempotency.
 
-## 12. Java: cấu trúc hai trục và quy tắc tổng hợp
+## 12. Java: Two-Axis Structure and Aggregation Rules
 
-Ví dụ sau dùng Java 17+ để định nghĩa trạng thái **độc lập với model provider**. Đây là logic cho test harness, không phải API Spring AI tự tạo.
+The Java 17+ example below defines statuses **independently of model providers**. This is test-harness logic, not an out-of-the-box Spring AI API.
 
 ~~~java
 import java.util.List;
@@ -509,7 +509,7 @@ public final class CaseOutcomes {
                 .filter(MetricVerdict::required)
                 .toList();
 
-        // Không có metric bắt buộc: định nghĩa test chưa đủ.
+        // No required metrics: test definition is incomplete.
         if (required.isEmpty()) {
             return AggregateStatus.INCONCLUSIVE;
         }
@@ -519,7 +519,7 @@ public final class CaseOutcomes {
             return AggregateStatus.FAIL;
         }
 
-        // PASS chỉ khi tất cả metric bắt buộc đã PASS.
+        // PASS only when every required metric is PASS.
         if (required.stream().allMatch(
                 m -> m.status() == MetricStatus.PASS)) {
             return AggregateStatus.PASS;
@@ -532,20 +532,20 @@ public final class CaseOutcomes {
 }
 ~~~
 
-### 12.1. Logic này bảo đảm điều gì?
+### 12.1. What Does This Logic Guarantee?
 
-- Thất bại thực thi được giữ là `TECHNICAL_ERROR`, không tự biến thành quality FAIL.
-- SKIPPED và CANCELLED là hai trạng thái riêng.
-- Một required metric FAIL làm case tổng hợp FAIL.
-- Có required metric chưa chấm mà không có FAIL khác → INCONCLUSIVE.
-- Chỉ khi mọi required metric PASS thì ca COMPLETED mới có aggregate PASS.
-- Không có required metric không thể tự PASS.
+- Execution failures stay `TECHNICAL_ERROR`, never silently turning into quality FAILs.
+- SKIPPED and CANCELLED remain two distinct statuses.
+- Any single required metric FAIL makes the aggregate FAIL.
+- An unevaluated required metric without another FAIL yields `INCONCLUSIVE`.
+- Only when every required metric PASSes does a COMPLETED case get aggregate PASS.
+- Having zero required metrics can never auto-PASS.
 
-**Lưu ý:** hàm trên là **bộ tổng hợp**, chưa phải bộ validate dữ liệu toàn diện. Hệ thống thực cần đảm bảo `caseId`/`attemptId` duy nhất, kiểm metric bắt buộc đúng theo rubric và không lưu những trạng thái mâu thuẫn.
+**Note:** the function above is an **aggregator**, not a full data validator. Real systems must enforce unique `caseId`/`attemptId`, verify required metrics against the rubric, and forbid saving contradictory states.
 
-### 12.2. Adapter chấm bằng Spring AI
+### 12.2. Spring AI Scoring Adapter
 
-Spring AI cung cấp các khái niệm `Evaluator`, `EvaluationRequest`, `EvaluationResponse` và các evaluator cho relevance/fact checking tùy phiên bản. Ví dụ sau nhận evaluator đã được cấu hình, dữ liệu câu trả lời thực và các document thật:
+Spring AI provides `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, and evaluators for relevance/fact checking depending on version. The example below takes a pre-configured evaluator, the actual answer, and the actual documents:
 
 ~~~java
 import java.util.List;
@@ -588,7 +588,7 @@ public final class SpringAiVerdictAdapter {
                             ? "GROUNDED"
                             : "UNSUPPORTED_CLAIMS");
         } catch (RuntimeException evaluationError) {
-            // Lỗi judge không phải là verdict FAIL về nội dung.
+            // A judge error is not a content FAIL verdict.
             return new CaseOutcomes.MetricVerdict(
                     "groundedness",
                     CaseOutcomes.MetricStatus.NOT_EVALUATED,
@@ -599,13 +599,13 @@ public final class SpringAiVerdictAdapter {
 }
 ~~~
 
-Mã minh họa chỉ chấm một metric và xử lý một số loại lỗi. `effectiveDocuments` phải phản ánh **đúng context đã đưa vào model**. Nếu ứng dụng có bước lọc/nén/cắt context hoặc dùng advisor, cần capture tại đúng ranh giới. `response.isPass()` chỉ là kết luận của evaluator tương ứng, không tự chứng minh factual correctness theo nguồn chuẩn độc lập.
+The sample scores one metric and handles basic errors. `effectiveDocuments` must reflect the **exact context sent to the model**. If the app filters, compresses, or truncates context or uses an advisor, capture at the exact boundary. `response.isPass()` reflects only that evaluator's conclusion and does not prove factual correctness against an independent authoritative source.
 
-Nếu bộ chấm ném exception, execution của ứng dụng vẫn có thể là COMPLETED; hệ đánh giá lưu `NOT_EVALUATED` cùng `judgeVersion`, lỗi đã được chuẩn hóa và evidence refs.
+If the scorer throws an exception, application execution can remain `COMPLETED`; the evaluation system records `NOT_EVALUATED` alongside `judgeVersion`, normalized error code, and evidence refs.
 
-## 13. Kiểm thử JUnit cho ranh giới PASS/FAIL/SKIPPED/ERROR
+## 13. JUnit Tests for PASS/FAIL/SKIPPED/ERROR Boundaries
 
-Không cần gọi model thật để kiểm thử logic tổng hợp trạng thái.
+No real model calls are needed to test status aggregation logic.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -671,67 +671,67 @@ class CaseOutcomesTest {
 }
 ~~~
 
-Các test này kiểm **hàm phân loại**, không khẳng định chatbot trả lời đúng. Khi tích hợp, còn cần test retrieval/document IDs, tool permission/backend, thời gian, schema và quá trình chấm.
+These tests verify the **classification function**, not whether the chatbot answers accurately. When integrating, also test retrieval/document IDs, tool permissions/backend behavior, durations, schemas, and the scoring pipeline.
 
-### 13.1. Những test biên khác
+### 13.1. Other Boundary Tests
 
-- Hai metric bắt buộc: một FAIL, một NOT_EVALUATED → aggregate FAIL nhưng giữ cả hai verdict.
-- Không có required metric → INCONCLUSIVE.
-- Một metric required đánh NOT_APPLICABLE dù nghiệp vụ bắt buộc → kiểm lỗi test definition.
-- Một ca SKIPPED là critical → release gate chặn hoặc yêu cầu chạy tại job khác.
-- Retry sau timeout → giữ các attempt và chi phí.
-- Batch bị hủy → không gán SKIPPED cho những ca chưa lập lịch.
+- Two required metrics: one FAIL, one NOT_EVALUATED → aggregate FAIL while keeping both verdicts.
+- Zero required metrics → INCONCLUSIVE.
+- A required metric marked NOT_APPLICABLE despite business rules requiring it → catch test-definition bug.
+- A SKIPPED case is critical → release gate blocks or requires execution in another job.
+- Retry after timeout → preserve all attempts and costs.
+- Batch cancelled → do not assign SKIPPED to unscheduled cases.
 
-## 14. Chạy lặp khác retry để hồi phục lỗi
+## 14. Repeated Runs vs. Retries for Error Recovery
 
-**Retry kỹ thuật** dùng khi provider tạm lỗi và chính sách cho phép thử lại. **Repeated evaluation** dùng khi muốn đo tính biến thiên của model/evaluator bằng nhiều attempt có chủ đích.
+**Technical retries** apply when a provider temporarily errors and policy allows retrying. **Repeated evaluation** intentionally creates multiple attempts to measure model/evaluator variance.
 
-Ví dụ cùng case được chạy 5 lần, có 3 PASS và 2 FAIL. Không được chọn một PASS để báo “100% đúng”. Tỷ lệ quan sát được là:
+For example, the same case runs 5 times with 3 PASS and 2 FAIL. Never cherry-pick one PASS to report "100% accurate." The observed rate is:
 
 \[
 \mathrm{passRate}_{repeats}=\frac{3}{5}=60\%.
 \]
 
-Nếu một lần chạy bị 429 rồi retry thành công, quality của output cuối có thể PASS; tuy nhiên technical reliability, latency và cost phải phản ánh cả quá trình retry.
+If a run hits 429 and succeeds on retry, final output quality may PASS; however, technical reliability, latency, and cost must reflect the full retry process.
 
-Trong tool calling có side effect, không retry mù quáng sau timeout. Timeout ở client không chứng minh giao dịch backend đã thất bại; cần idempotency/hậu điều kiện ở phía tin cậy.
+In tool calling with side effects, never blindly retry after a timeout. A client timeout does not prove the backend transaction failed; require idempotency/postcondition checks on the trusted side.
 
-## 15. Batch có concurrency giới hạn: chưa chạy không phải SKIPPED
+## 15. Bounded-Concurrency Batches: Not Yet Run Is Not SKIPPED
 
-Với bộ 1.000 ca được chạy đồng thời tối đa 8 attempt, tại một thời điểm có thể có:
+In a 1,000-case suite running with max 8 concurrent attempts, an in-progress snapshot might look like:
 
-| Trạng thái quan sát | Số ca |
+| Observed State | Case Count |
 | --- | ---: |
-| Đã có terminal PASS/FAIL quality | 720 |
-| COMPLETED nhưng chờ judge | 80 |
+| Terminal quality PASS/FAIL recorded | 720 |
+| COMPLETED awaiting judge | 80 |
 | RUNNING | 25 |
 | NOT_STARTED | 150 |
-| SKIPPED theo plan | 15 |
+| SKIPPED per plan | 15 |
 | ERROR | 10 |
-| **Tổng** | **1.000** |
+| **Total** | **1,000** |
 
-Không nên báo tỷ lệ PASS cuối cùng khi 150 ca chưa bắt đầu và 80 ca đang chờ chấm.
+Never report a final PASS rate while 150 cases have not started and 80 await scoring.
 
-### 15.1. Trạng thái batch khác trạng thái từng ca
+### 15.1. Batch Status Differs from Per-Case Status
 
-| Run status | Ý nghĩa |
+| Run Status | Meaning |
 | --- | --- |
-| `CREATED` | Có run manifest, dataset và cấu hình |
-| `RUNNING` | Batch đang thực thi |
-| `COMPLETED` | Mọi ca trong plan có terminal execution outcome được ghi bền vững theo hợp đồng |
-| `PARTIAL` | Một số ca chưa được xử lý/ghi kết quả do run dừng giữa chừng |
-| `FAILED` | Runner không thể hoàn tất vì lỗi nghiêm trọng |
-| `CANCELLED` | Chủ động dừng |
+| `CREATED` | Run manifest, dataset, and configuration exist |
+| `RUNNING` | Batch is executing |
+| `COMPLETED` | Every planned case has a durably recorded terminal execution outcome per contract |
+| `PARTIAL` | Some cases remain unprocessed/unrecorded because the run stopped mid-way |
+| `FAILED` | Runner could not complete due to critical error |
+| `CANCELLED` | Stopped deliberately |
 
-Run `COMPLETED` **không có nghĩa mọi ca PASS**. Nó chỉ xác nhận quá trình thực thi đã được ghi đủ kết quả ở cấp run; việc đánh giá/chấm và release gate là những bước tiếp theo.
+A `COMPLETED` run **does not mean every case PASSED**. It only confirms execution results were fully recorded at the run level; evaluation/scoring and release gates are subsequent steps.
 
-### 15.2. Không dùng SKIPPED để làm đẹp điểm
+### 15.2. Never Use SKIPPED to Inflate Scores
 
-Nếu baseline có 2 ca skip, candidate có 100 ca skip trong cùng dataset, pass rate trên phần còn lại có thể trông tăng dù candidate không cải thiện. Báo cáo cần so danh sách skip theo run, skip reason và nhóm rủi ro.
+If baseline skips 2 cases and candidate skips 100 cases in the same dataset, the pass rate on remaining cases might look higher even if candidate did not improve. Reports must compare skip lists by run, skip reason, and risk group.
 
-## 16. Release gate dựa trên chất lượng và coverage
+## 16. Release Gates Based on Quality and Coverage
 
-Ví dụ điều kiện phát hành **giả định**, không phải mặc định của Spring AI:
+Illustrative **hypothetical** release criteria, not Spring AI defaults:
 
 ~~~yaml
 releaseGate:
@@ -752,54 +752,54 @@ releaseGate:
     authorizationAndIdempotency: must-pass
 ~~~
 
-### 16.1. Ca nào chặn phát hành?
+### 16.1. Which Cases Block Release?
 
-| Tình huống | Quyết định gợi ý |
+| Scenario | Recommended Decision |
 | --- | --- |
-| Một critical factual correctness FAIL | BLOCK |
-| Một critical test về quyền SKIPPED ở mọi job | BLOCK |
-| Critical case COMPLETED nhưng judge lỗi | BLOCK hoặc yêu cầu review trước khi mở |
-| Technical error rate vượt ngưỡng | BLOCK |
-| Optional test SKIPPED theo plan được duyệt | Có thể chấp nhận |
-| Noncritical quality FAIL | Theo severity/pass rate đã xác định trước |
-| p95 latency vượt ngân sách bắt buộc | BLOCK |
+| One critical factual correctness FAIL | BLOCK |
+| One critical permission test SKIPPED across all jobs | BLOCK |
+| Critical case COMPLETED but judge errored | BLOCK or require review before release |
+| Technical error rate exceeds threshold | BLOCK |
+| Optional test SKIPPED per approved plan | Acceptable |
+| Noncritical quality FAIL | Per predefined severity/pass rate |
+| p95 latency exceeds mandatory budget | BLOCK |
 | Tool authorization FAIL | BLOCK |
 
-Trong hệ thống rủi ro cao, **thiếu bằng chứng có thể là lý do chặn phát hành** mà không cần gán FAIL cho factual correctness chưa được kiểm. Đây là phân biệt quan trọng giữa **quyết định release** và **kết quả đánh giá một metric**.
+In high-risk systems, **missing evidence can be a release blocker** without assigning FAIL to an unverified factual correctness metric. This is a key distinction between a **release decision** and an **individual metric verdict**.
 
-## 17. Dùng observability để phân biệt FAIL với ERROR
+## 17. Using Observability to Separate FAIL from ERROR
 
-Spring AI có cơ chế observation dựa trên hệ sinh thái Spring/Micrometer; tùy phiên bản, provider và cấu hình, có thể thu metrics/traces cho `ChatClient`, `ChatModel`, `VectorStore`, Advisors và tool calling.
+Spring AI provides observation mechanisms built on Spring/Micrometer; depending on version, provider, and config, metrics/traces can be captured for `ChatClient`, `ChatModel`, `VectorStore`, Advisors, and tool calling.
 
-### 17.1. Trace kỹ thuật thành công nhưng quality FAIL
+### 17.1. Technical Trace Succeeds Yet Quality FAILS
 
 ~~~text
-HTTP /ask                        1.250 ms [success]
-└── ChatClient                   1.100 ms [success]
+HTTP /ask                        1,250 ms [success]
+└── ChatClient                   1,100 ms [success]
     ├── VectorStore retrieval     150 ms [success]
     └── ChatModel                 800 ms [success]
 
-Answer: "30 ngày"
+Answer: "30 days"
 Factual correctness: FAIL
 ~~~
 
-Đây là ví dụ, không phải trace đã đo thật. Tracing cho biết đường đi thành công; muốn biết answer sai vì sao cần retrieved/effective context, nguồn tham chiếu và rubric.
+This is an example, not a real measured trace. Tracing shows the execution path succeeded; diagnosing why the answer was wrong requires retrieved/effective context, reference sources, and the rubric.
 
-### 17.2. Trace technical ERROR
+### 17.2. Technical ERROR Trace
 
 ~~~text
-HTTP /ask                       25.000 ms [error]
-└── ChatClient                  24.800 ms [error]
+HTTP /ask                       25,000 ms [error]
+└── ChatClient                  24,800 ms [error]
     ├── VectorStore retrieval     150 ms [success]
-    └── ChatModel               24.400 ms [timeout]
+    └── ChatModel               24,400 ms [timeout]
 
 Execution: ERROR / PROVIDER_TIMEOUT
 Factual correctness: NOT_EVALUATED
 ~~~
 
-Lỗi thuộc runtime/provider. Không có answer để chấm, cần điều tra timeout, rate limit, retry và độ trễ thay vì sửa factual rubric.
+The fault belongs to runtime/provider. With no answer to score, investigate timeouts, rate limits, retries, and latency rather than tweaking the factual rubric.
 
-### 17.3. Lỗi evaluator sau khi đã tạo answer
+### 17.3. Evaluator Error After Answer Generation
 
 ~~~text
 Generation: COMPLETED, answer persisted
@@ -810,113 +810,113 @@ Groundedness: NOT_EVALUATED
 Reason: JUDGE_TIMEOUT
 ~~~
 
-Có thể chạy lại judge trên cùng evidence nếu đã lưu đầy đủ. Không cần gọi lại model sinh answer chỉ để xử lý một lỗi bộ chấm.
+You can re-run the judge over the same evidence if saved completely. No need to re-invoke the answer generation model just to handle a scorer failure.
 
-### 17.4. Các tín hiệu nên theo dõi
+### 17.4. Signals to Monitor
 
-- Count theo `executionStatus`, `metricStatus`, `errorStage` và `skipReasonCode`.
-- Technical completion rate và judge success/coverage.
-- p50/p95/p99 latency, retry, timeout, 429, số lần gọi model/tool.
-- Token usage và chi phí ước tính, gồm cả attempt có lỗi khi provider có tính phí.
-- Quality pass rate theo dataset version, nhóm rủi ro, prompt/model/pipeline và rubric.
-- Tỷ lệ critical cases chưa chấm hoặc bị skip.
+- Counts by `executionStatus`, `metricStatus`, `errorStage`, and `skipReasonCode`.
+- Technical completion rate and judge success/coverage.
+- p50/p95/p99 latency, retries, timeouts, 429s, model/tool call counts.
+- Token usage and estimated cost, including failed attempts when billed by the provider.
+- Quality pass rate by dataset version, risk group, prompt/model/pipeline, and rubric.
+- Rate of critical cases unevaluated or skipped.
 
-Không đưa raw question, user ID, case ID có số lượng rất lớn hoặc trace ID làm metric tags. Dùng thông tin định danh trong evidence store/trace có phân quyền; metrics dùng nhãn có cardinality hữu hạn.
+Never put raw questions, user IDs, high-cardinality case IDs, or trace IDs in metric tags. Keep identifiers in an access-controlled evidence store/trace; metrics use bounded-cardinality tags.
 
-## 18. Bài thực hành phân loại và tổng hợp
+## 18. Hands-On Exercise: Classification and Aggregation
 
-**Bối cảnh:** một chatbot Spring AI trả lời chính sách bằng RAG và dùng `getOrderStatus` để đọc trạng thái đơn. Hãy tạo 30 ca gồm câu có nguồn, câu thiếu nguồn, nguồn cũ/mới mâu thuẫn, tool call thành công, tool bị deny và lỗi mô phỏng.
+**Scenario:** a Spring AI chatbot answering policy questions via RAG and using `getOrderStatus` to read order status. Create 30 cases covering sourced questions, missing-source questions, conflicting old/new sources, successful tool calls, denied tools, and simulated failures.
 
-### Bước 1 — Chuẩn hóa trạng thái
+### Step 1 — Standardize Statuses
 
-Định nghĩa enum execution và evaluation, các reason codes và quy tắc aggregate đã học. Lưu `runId`, `caseId`, `attemptId`, dataset/prompt/model/corpus/rubric versions.
+Define execution and evaluation enums, reason codes, and the aggregation rules learned above. Store `runId`, `caseId`, `attemptId`, and dataset/prompt/model/corpus/rubric versions.
 
-### Bước 2 — Mô phỏng bốn nhóm tình huống
+### Step 2 — Simulate Four Scenario Groups
 
-- PASS: answer đúng 14 ngày, đúng nguồn.
-- FAIL: answer sai thời hạn, sai tool arguments hoặc tự bịa ngoại lệ.
-- SKIPPED: ca được loại từ đầu theo feature/environment policy.
-- TECHNICAL_ERROR: provider timeout, 429 hết retry hoặc VectorStore unavailable.
+- PASS: answer accurately states 14 days with proper source.
+- FAIL: answer states wrong timeframe, passes wrong tool arguments, or fabricates exceptions.
+- SKIPPED: case excluded upfront per feature/environment policy.
+- TECHNICAL_ERROR: provider timeout, 429 retries exhausted, or VectorStore unavailable.
 
-Thêm hai tình huống khó: một ca chấm không được do judge timeout, một ca tool 403 là **hành vi bảo mật đúng**.
+Add two tricky cases: one unscorable due to judge timeout, and one tool 403 that represents **correct security behavior**.
 
-### Bước 3 — Thu evidence thật
+### Step 3 — Collect Real Evidence
 
-Với RAG, ghi retrieved documents và effective context. Với tool, ghi actual invocation name/args/status, backend authorization/hậu điều kiện. Ghi errorStage, latency, token và trace ID khi có.
+For RAG, log retrieved documents and effective context. For tools, log actual invocation name/args/status and backend authorization/postconditions. Record `errorStage`, latency, tokens, and trace ID when available.
 
-### Bước 4 — Chấm metric độc lập
+### Step 4 — Score Metrics Independently
 
-Chấm relevance, groundedness, factual correctness, retrieval và tool correctness. Nếu không có bằng chứng, dùng NOT_EVALUATED với reason code. Không thay actual context bằng reference context để ép chấm.
+Score relevance, groundedness, factual correctness, retrieval, and tool correctness. When evidence is missing, use `NOT_EVALUATED` with a reason code. Never replace actual context with reference context to force a score.
 
-### Bước 5 — Tổng hợp và báo cáo
+### Step 5 — Aggregate and Report
 
-Tạo bảng counts PASS, FAIL, SKIPPED, TECHNICAL_ERROR, INCONCLUSIVE; tính technical completion, evaluated quality pass rate, evaluation coverage và verified success. Chỉ rõ mẫu số của từng tỷ lệ.
+Produce a table of PASS, FAIL, SKIPPED, TECHNICAL_ERROR, and INCONCLUSIVE counts; compute technical completion, evaluated quality pass rate, evaluation coverage, and verified success. Explicitly state the denominator of each rate.
 
-### Bước 6 — Kiểm release gate
+### Step 6 — Check Release Gate
 
-Định nghĩa ca critical, minimum coverage và ngưỡng kỹ thuật. Xác minh một critical SKIPPED hoặc NOT_EVALUATED không bị coi là PASS.
+Define critical cases, minimum coverage, and technical thresholds. Verify that a critical SKIPPED or NOT_EVALUATED case is never treated as PASS.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Execution và evaluation được lưu riêng theo từng ca.
-- [ ] Có lý do rõ cho SKIPPED và ERROR.
-- [ ] FAIL có evidence, metric và rubric version.
-- [ ] NOT_EVALUATED khác NOT_APPLICABLE.
-- [ ] Không có metric bắt buộc nào tự PASS khi thiếu bằng chứng.
-- [ ] Các ca chưa chạy/chưa hoàn tất không biến thành SKIPPED.
-- [ ] Retry history không bị xóa.
-- [ ] Báo cáo mọi mẫu số và số ca thiếu nhãn.
-- [ ] Có ít nhất một ca HTTP thành công nhưng quality FAIL.
-- [ ] Có ít nhất một ca tool 403 nhưng authorization PASS.
-- [ ] Có trace hoặc lý do không có trace cho ca điều tra.
-- [ ] Critical release gates không bị vượt qua nhờ skip.
+- [ ] Execution and evaluation are stored separately per case.
+- [ ] Clear reasons are recorded for SKIPPED and ERROR.
+- [ ] FAIL includes evidence, metric, and rubric version.
+- [ ] NOT_EVALUATED is distinct from NOT_APPLICABLE.
+- [ ] No required metric auto-PASSes when evidence is missing.
+- [ ] Unrun/incomplete cases never turn into SKIPPED.
+- [ ] Retry history is never deleted.
+- [ ] All denominators and missing-label counts are reported.
+- [ ] At least one case has HTTP success yet quality FAIL.
+- [ ] At least one case has tool 403 yet authorization PASS.
+- [ ] Traces or reasons for missing traces exist for investigated cases.
+- [ ] Critical release gates cannot be bypassed via skips.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao HTTP 200 không thể thay cho verdict factual correctness?
-2. Model trả answer nhưng judge timeout: execution và evaluation status là gì?
-3. Provider trả 429 và hết retry: đây là SKIPPED hay TECHNICAL_ERROR?
-4. Tool từ chối 403 khi người dùng không có quyền: khi nào case là PASS?
-5. NOT_APPLICABLE khác NOT_EVALUATED ở điểm nào?
-6. Trong 100 ca có 5 skip, 6 technical error, 78 PASS, 7 FAIL, 4 chưa chấm, quality pass rate và technical completion được tính thế nào?
-7. Vì sao retry thành công vẫn cần lưu lỗi và chi phí của attempt trước?
-8. Một answer grounded vào tài liệu cũ nhưng sai nguồn hiện hành nên được chấm ra sao?
-9. Nếu mọi critical cases đều bị skip, có được phát hành dựa trên pass rate của các ca khác không?
-10. Có thể chặn phát hành vì judge không chấm được mà vẫn không gán factual FAIL không?
-11. Vì sao các ca chưa được lập lịch khi batch bị hủy không phải SKIPPED?
-12. Nếu một required metric FAIL và một required metric chưa chấm, aggregate là gì và evidence nào phải giữ?
+1. Why can HTTP 200 never substitute for a factual correctness verdict?
+2. The model returns an answer, yet the judge times out: what are the execution and evaluation statuses?
+3. The provider returns 429 and exhausts retries: is this SKIPPED or TECHNICAL_ERROR?
+4. A tool denies with 403 when the user lacks permission: when is this case a PASS?
+5. How does NOT_APPLICABLE differ from NOT_EVALUATED?
+6. Out of 100 cases with 5 skipped, 6 technical errors, 78 PASS, 7 FAIL, and 4 unevaluated, how are quality pass rate and technical completion calculated?
+7. Why must even a successful retry retain the errors and costs of earlier attempts?
+8. How should an answer grounded in an outdated document yet wrong against current policy be scored?
+9. If all critical cases were skipped, is it acceptable to release based on the pass rate of remaining cases?
+10. Can a release be blocked because the judge could not score, without marking factual correctness as FAIL?
+11. Why are cases never scheduled before a batch cancellation not SKIPPED?
+12. If one required metric FAILS and another required metric is unevaluated, what is the aggregate status and what evidence must be preserved?
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-**Gom mọi kết quả vào success boolean.** Mất khác biệt giữa câu trả lời sai, provider timeout, judge lỗi và skip.
+**Collapsing all outcomes into a boolean success flag.** Loses the distinction between wrong answers, provider timeouts, scorer errors, and skips.
 
-**Cho mọi 4xx là technical error.** Với security test, 403 có thể là hành vi mong đợi.
+**Treating every 4xx as a technical error.** In security tests, 403 can be the expected behavior.
 
-**Cho mọi exception là quality FAIL.** Khi không có answer, chất lượng chưa thể chấm; khi judge lỗi, ứng dụng có thể đã hoạt động bình thường.
+**Treating every exception as a quality FAIL.** Without an answer, quality cannot be scored; when the judge fails, the application may have worked fine.
 
-**Không có FAIL đồng nghĩa PASS.** Nếu mọi ca bị skip hoặc chưa chấm, hoàn toàn thiếu bằng chứng đạt.
+**Assuming zero FAILs means PASS.** If every case was skipped or unevaluated, there is zero proof of quality.
 
-**Loại các ca khó khỏi mẫu rồi công bố tỷ lệ PASS cao.** Skip cần policy, reason và gate coverage.
+**Dropping hard cases from the sample and announcing a high PASS rate.** Skips require policies, reasons, and coverage gates.
 
-**Chỉ công bố một phần trăm không có mẫu số.** Tỷ lệ trên tập đã chấm không đại diện tự động cho toàn dataset hoặc production.
+**Publishing a single percentage without a denominator.** Pass rate on evaluated cases does not automatically represent the full dataset or production.
 
-**Xóa retry sau khi thành công.** Làm sai số liệu reliability, latency và cost.
+**Deleting retries after success.** Distorts reliability, latency, and cost metrics.
 
-**Dùng tài liệu chuẩn thay cho context thực khi chấm groundedness.** Che giấu lỗi retrieval.
+**Using reference documents instead of actual context when scoring groundedness.** Hides retrieval failures.
 
-**Đồng nhất trace success với factual correctness.** Trace mô tả runtime, không phải source of truth.
+**Equating trace success with factual correctness.** Traces describe runtime execution, not ground truth.
 
-**Đặt release gate sau khi nhìn thấy điểm.** Các ngưỡng và tiêu chí critical phải được xác định trước.
+**Setting release gates after seeing the scores.** Thresholds and critical criteria must be defined upfront.
 
-## 20. Tổng kết
+## 20. Summary
 
-**PASS** là ca đã có bằng chứng và đạt các tiêu chí bắt buộc. **FAIL** là ca đã có bằng chứng về việc không đạt. **SKIPPED** là ca không chạy có chủ đích theo chính sách. **TECHNICAL_ERROR** là thất bại thực thi chưa tạo output hợp lệ để chấm.
+**PASS** means a case had sufficient evidence and met required criteria. **FAIL** means confirmed evidence showed non-compliance. **SKIPPED** means a case was intentionally excluded by policy. **TECHNICAL_ERROR** means execution failed to produce valid output to score.
 
-Để báo cáo chính xác trong Spring AI, cần giữ cả **execution status** và **evaluation status theo từng metric**. Một request hoàn tất nhưng LLM judge timeout nên được báo `COMPLETED + NOT_EVALUATED`, không ép thành PASS hoặc FAIL ngữ nghĩa. Các trạng thái NOT_APPLICABLE, PENDING, CANCELLED và INCONCLUSIVE cũng có ý nghĩa riêng.
+For accurate reporting in Spring AI, track both **execution status** and **per-metric evaluation status**. A completed request where the LLM judge timed out should be reported as `COMPLETED + NOT_EVALUATED`, never forced into a semantic PASS or FAIL. NOT_APPLICABLE, PENDING, CANCELLED, and INCONCLUSIVE each carry distinct meanings as well.
 
-Khi đếm batch hoặc so prompt/model/pipeline, luôn công bố mẫu số, số ca skip, technical errors và các verdict chưa có kết luận. Kết hợp evidence RAG/tool, rubric, traces, metrics, token và chi phí giúp tìm đúng nguyên nhân sự cố và đặt release gate không bị đánh lừa bởi một điểm PASS trung bình đẹp.
+When tallying batches or comparing prompts/models/pipelines, always publish denominators, skipped counts, technical errors, and inconclusive verdicts. Combining RAG/tool evidence, rubrics, traces, metrics, tokens, and costs pinpoints true root causes and prevents release gates from being fooled by an overly flattering average PASS score.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

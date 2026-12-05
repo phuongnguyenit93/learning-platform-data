@@ -1,24 +1,24 @@
-# Listener và transaction mới trong Spring Modulith
+# Listeners and New Transactions in Spring Modulith
 
-## 1. Vấn đề: nhận event sau commit, ghi dữ liệu bằng giao dịch nào?
+## 1. The problem: receiving an event after commit—which transaction writes data?
 
-Trong một ứng dụng Spring Modulith, module `order` nhận đơn hàng và công bố `OrderPlaced`. Module `inventory` cần giữ hàng; `notification` cần gửi thông báo đã tiếp nhận. Các module phản ứng trước một **sự thật nghiệp vụ đã xảy ra** mà không yêu cầu `order` import repository hoặc service nội bộ của bên nhận.
+In a Spring Modulith application, the `order` module accepts an order and publishes `OrderPlaced`. The `inventory` module needs to reserve stock; `notification` needs to send an acknowledgment notification. Modules react to a **business fact that has already happened** without requiring `order` to import internal repositories or services of the receivers.
 
-Một câu hỏi quyết định tính đúng đắn là: **listener được kích hoạt sau khi transaction tạo đơn commit thì phần ghi dữ liệu của listener nằm trong transaction nào?** Việc chạy *sau commit* chỉ trả lời **thời điểm** thực thi; nó không tự tạo một transaction mới có khả năng commit dữ liệu của module nhận.
+A decisive question for correctness is: **when a listener is triggered after the order-creation transaction commits, which transaction contains the listener's data writes?** Running *after commit* only answers **when** execution occurs; it does not automatically create a new transaction capable of committing the receiving module's data.
 
-Bài **Listener và transaction mới** thuộc chương **Transactional listener** của **SPRING_MODULITH_APPLICATION_EVENTS**. Toàn bộ module học tập trung vào giao tiếp giữa các Spring Modulith application module qua application events, giữ ranh giới nghiệp vụ, thực hành publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát sự kiện đáng tin cậy.
+This lesson, **Listeners and New Transactions**, belongs to the **Transactional listener** chapter of **SPRING_MODULITH_APPLICATION_EVENTS**. The whole learning module focuses on communicating between Spring Modulith application modules via application events, preserving business boundaries, practicing publishers, listeners, post-commit processing, the Event Publication Registry, retries, testing, and observing reliable event delivery.
 
-Học xong, bạn có thể:
+Upon completing it, you will be able to:
 
-1. Giải thích rõ khác biệt giữa **transaction nguồn** và **transaction của listener**.
-2. Nêu lý do `AFTER_COMMIT` thường phải kết hợp `REQUIRES_NEW` khi listener ghi database.
-3. Dùng `@ApplicationModuleListener` hoặc tổ hợp annotation Spring phù hợp.
-4. Phân tích rollback, lỗi sau commit, retry và idempotency mà không nhầm thành một transaction phân tán.
-5. Thiết kế kiểm thử xác nhận **dữ liệu đã commit**, không chỉ kiểm tra method được gọi.
+1. Clearly explain the difference between **the source transaction** and **the listener's transaction**.
+2. State why `AFTER_COMMIT` typically must be paired with `REQUIRES_NEW` when a listener writes to the database.
+3. Use `@ApplicationModuleListener` or an appropriate combination of Spring annotations.
+4. Analyze rollbacks, post-commit failures, retries, and idempotency without mistaking them for a distributed transaction.
+5. Design tests verifying **committed data**, not merely checking that a method was called.
 
-## 2. Hai transaction độc lập trong một luồng nghiệp vụ
+## 2. Two independent transactions in one business flow
 
-Xét yêu cầu đặt hàng với trạng thái ban đầu `PENDING_STOCK`:
+Consider an order placement request with initial status `PENDING_STOCK`:
 
 ```mermaid
 sequenceDiagram
@@ -27,49 +27,49 @@ sequenceDiagram
     participant DB as Database
     participant I as Inventory listener
     C->>O: placeOrder()
-    O->>DB: Transaction A: lưu Order(PENDING_STOCK)
+    O->>DB: Transaction A: save Order(PENDING_STOCK)
     O->>O: publishEvent(OrderPlaced)
     DB-->>O: COMMIT A
-    O-->>C: Trả orderId
-    Note over O,I: Phát tới listener sau commit
+    O-->>C: Return orderId
+    Note over O,I: Dispatch to listener after commit
     O-->>I: OrderPlaced
     I->>DB: Transaction B: reserve stock
-    alt Giữ hàng hợp lệ
+    alt Valid reservation
         DB-->>I: COMMIT B
-    else Lỗi kỹ thuật
+    else Technical error
         DB-->>I: ROLLBACK B
     end
 ```
 
-**Transaction A** thuộc module `order`: ghi đơn và hoàn tất việc tiếp nhận. **Transaction B** thuộc module `inventory`: ghi reservation sau khi đơn đã commit. Nếu B rollback thì A **vẫn đã commit**; một listener không thể quay ngược thời gian để rollback giao dịch nguồn đã kết thúc.
+**Transaction A** belongs to the `order` module: saving the order and finishing acceptance. **Transaction B** belongs to the `inventory` module: recording the reservation after the order has committed. If B rolls back, A **remains committed**; a listener cannot turn back time to roll back a finished source transaction.
 
-| Đặc tính | Transaction A: publisher | Transaction B: listener |
+| Property | Transaction A: publisher | Transaction B: listener |
 | --- | --- | --- |
-| Bắt đầu từ | Use case đặt hàng (`placeOrder`) | Handler xử lý `OrderPlaced` |
-| Module chịu trách nhiệm | `order` | `inventory` |
-| Dữ liệu sở hữu | Đơn, trạng thái đơn | Tồn kho, reservation |
-| Thời điểm | Trước khi event được xử lý sau commit | Sau khi transaction A commit |
-| Kết quả commit | Lưu đơn thành công | Giữ hàng thành công |
-| Rollback | Đơn không được commit | Reservation không được commit, **đơn vẫn tồn tại** |
-| Cách phục hồi | Tùy use case đặt hàng | Retry/idempotency và xử lý kết quả nghiệp vụ |
+| Starts from | Order placement use case (`placeOrder`) | Handler processing `OrderPlaced` |
+| Responsible module | `order` | `inventory` |
+| Owned data | Orders, order status | Stock levels, reservations |
+| Timing | Before event is processed post-commit | After transaction A commits |
+| Commit result | Order saved successfully | Stock reserved successfully |
+| Rollback | Order is not committed | Reservation is not committed, **order still exists** |
+| Recovery path | Depends on placement use case | Retries/idempotency and business outcome handling |
 
-Một hệ thống dùng cùng database cho hai module vẫn có thể có **hai transaction độc lập**. Không phải vì các bảng nằm trong cùng cơ sở dữ liệu mà `@ApplicationModuleListener` có thể tham gia lại transaction nguồn đã commit.
+A system sharing the same database across two modules can still have **two independent transactions**. Simply having tables in the same database does not mean `@ApplicationModuleListener` can rejoin the already-committed source transaction.
 
-### 2.1. Sự khác biệt giữa “thời điểm” và “transaction”
+### 2.1. Difference between "timing" and "transaction"
 
-- **`AFTER_COMMIT`**: một listener được gọi khi transaction nguồn đã commit thành công.
-- **`REQUIRES_NEW`**: Spring transaction interceptor tạo transaction độc lập mới cho phạm vi thực thi được áp dụng.
-- **`@Async`**: bố trí xử lý bất đồng bộ qua executor được cấu hình; không phải lệnh mở database transaction.
+- **`AFTER_COMMIT`**: a listener is invoked once the source transaction commits successfully.
+- **`REQUIRES_NEW`**: Spring's transaction interceptor creates a new independent transaction for the applied execution scope.
+- **`@Async`**: schedules asynchronous execution via a configured executor; it is not a command to open a database transaction.
 
-Ba ý nghĩa này không thay thế nhau. Một listener có thể chạy sau commit nhưng không có transaction mới; cũng có thể mở transaction mới mà không có callback `AFTER_COMMIT`; hoặc chạy bất đồng bộ trong một transaction khác.
+These three concepts do not substitute for one another. A listener can run after commit without a new transaction; it can also open a new transaction without an `AFTER_COMMIT` callback; or run asynchronously inside another transaction.
 
-## 3. Vì sao `AFTER_COMMIT` đơn lẻ chưa đủ để ghi dữ liệu?
+## 3. Why is `AFTER_COMMIT` alone insufficient for writing data?
 
-Với Spring Framework, callback sau commit được kích hoạt **khi transaction gốc đã commit**. Tuy nhiên, ở thời điểm callback này được gọi, một số tài nguyên giao dịch như connection hoặc entity manager có thể vẫn còn gắn với thread trước khi hoàn tất cleanup. Vì thế code truy cập database trong callback có thể vẫn thấy tài nguyên giao dịch cũ.
+In Spring Framework, a post-commit callback triggers **when the original transaction has committed**. However, at the moment this callback runs, transactional resources such as the connection or entity manager may still be bound to the thread prior to final cleanup. Hence database-access code inside the callback can still encounter the old transactional resource.
 
-Hệ quả quan trọng: **không có một lượt commit tiếp theo của transaction nguồn** cho những thay đổi mới được thực hiện trong callback. Do vậy, tài liệu về transactional event listener của Spring khuyến nghị dùng **`PROPAGATION_REQUIRES_NEW`** cho thao tác transactional cần ghi dữ liệu ở giai đoạn sau commit.
+The crucial consequence: **there is no subsequent commit of the source transaction** for new changes made inside the callback. Consequently, Spring's transactional event listener documentation recommends **`PROPAGATION_REQUIRES_NEW`** for transactional operations that must write data in the post-commit phase.
 
-Ví dụ dễ gây hiểu nhầm:
+Misleading example:
 
 ```java
 @Component
@@ -83,15 +83,15 @@ class OrderPlacedListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(OrderPlaced event) {
-        // Không được mặc nhiên coi save() ở đây sẽ có commit mới.
+        // Do not assume save() here gets a new commit.
         // inventory.save(...);
     }
 }
 ```
 
-`InventoryRepository` và dữ liệu ghi là thành phần minh họa. Vấn đề không nằm ở tên `save`, mà ở việc **không có transaction mới được xác lập rõ ràng** cho phần công việc sau commit.
+`InventoryRepository` and the written data are illustrative components. The issue is not the `save` method name, but the fact that **no new transaction has been explicitly established** for post-commit work.
 
-### 3.1. Cách chủ động mở transaction mới
+### 3.1. Actively opening a new transaction
 
 ```java
 import org.springframework.stereotype.Component;
@@ -117,25 +117,25 @@ class OrderPlacedListener {
 }
 ```
 
-`StockReservationService` là kiểu do ứng dụng tự xây dựng. Đoạn ví dụ minh họa phối hợp `@TransactionalEventListener` với `@Transactional(propagation = REQUIRES_NEW)` trên phương thức callback. Tùy cách tổ chức bean, cũng có thể đặt transaction mới ở **service khác** được listener gọi qua Spring proxy, giúp phân tách điều phối event và xử lý nghiệp vụ.
+`StockReservationService` is an application-defined type. The snippet illustrates combining `@TransactionalEventListener` with `@Transactional(propagation = REQUIRES_NEW)` on the callback method. Depending on bean organization, you can also place the new transaction on **another service** called by the listener through a Spring proxy, separating event orchestration from business processing.
 
-Điều kiện quan trọng là lời gọi được **Spring intercept đúng cách**, với transaction manager có quyền điều khiển tài nguyên cần ghi; nếu dùng các loại proxy/cấu hình khác nhau, cần kiểm thử việc commit chứ không chỉ nhìn annotation.
+The critical requirement is that the call is **properly intercepted by Spring**, with a transaction manager governing the target resources; with different proxy types or configurations, verify actual commits rather than merely inspecting annotations.
 
-### 3.2. Không dùng `REQUIRED` chỉ vì nó là mặc định
+### 3.2. Do not use `REQUIRED` just because it is the default
 
-Nếu một method sử dụng `@Transactional` với propagation mặc định `REQUIRED`, Spring sẽ tham gia transaction hiện có **nếu có**; khi được gọi ở thời điểm sau commit, trạng thái tài nguyên có thể chưa được cleanup như bình thường. Vì thế không nên dựa vào `REQUIRED` một cách mơ hồ để đảm bảo ghi dữ liệu bền vững từ callback `AFTER_COMMIT`.
+If a method uses `@Transactional` with the default `REQUIRED` propagation, Spring joins an existing transaction **if one is present**; when called post-commit, resource state may not be cleaned up as normal. Therefore, do not vaguely rely on `REQUIRED` to guarantee durable writes from an `AFTER_COMMIT` callback.
 
-**`REQUIRES_NEW` thể hiện ý định rõ hơn:** phần việc của consumer cần transaction độc lập, commit hoặc rollback riêng. Điều này càng quan trọng khi thay đổi annotation, executor hoặc cách gọi service trong tương lai.
+**`REQUIRES_NEW` expresses intent more clearly:** the consumer's work requires an independent transaction that commits or rolls back on its own. That matters even more when annotations, executors, or service call paths evolve later.
 
-## 4. `@ApplicationModuleListener` kết hợp các ý nghĩa ra sao?
+## 4. How does `@ApplicationModuleListener` combine these semantics?
 
-Spring Modulith cung cấp `org.springframework.modulith.events.ApplicationModuleListener`, một annotation tiện ích cho giao tiếp giữa các application module. Trong cấu hình Spring Modulith thông dụng, nó tổng hợp:
+Spring Modulith provides `org.springframework.modulith.events.ApplicationModuleListener`, a convenience annotation for communication between application modules. In standard Spring Modulith configurations, it combines:
 
-- `@TransactionalEventListener`: phản ứng theo transaction phase, mặc định sau commit.
-- `@Async`: thực hiện handler bất đồng bộ theo executor.
-- `@Transactional(propagation = REQUIRES_NEW)`: chạy công việc listener trong transaction mới.
+- `@TransactionalEventListener`: reacts by transaction phase, defaulting to post-commit.
+- `@Async`: runs the handler asynchronously via an executor.
+- `@Transactional(propagation = REQUIRES_NEW)`: runs listener work in a new transaction.
 
-Do đó:
+Therefore:
 
 ```java
 @Component
@@ -154,51 +154,51 @@ class ReserveStockWhenOrderPlaced {
 }
 ```
 
-là một cách thể hiện ý định **nhận sự kiện sau commit, xử lý độc lập và có transaction mới** mà không phải tự lặp cả ba annotation. Ví dụ thiếu phần khai báo import để tập trung vào semantics; khi triển khai cần import `org.springframework.modulith.events.ApplicationModuleListener` và các kiểu của ứng dụng.
+expresses the intent to **receive events after commit, process independently, and use a new transaction** without repeating all three annotations. The example omits imports to focus on semantics; in implementation, import `org.springframework.modulith.events.ApplicationModuleListener` and your application types.
 
-### 4.1. Bảng so sánh các cơ chế phổ biến
+### 4.1. Comparison table of common mechanisms
 
-| Cơ chế | Gắn phase commit? | Bất đồng bộ mặc định? | Mở transaction mới mặc định? | Dùng khi |
+| Mechanism | Bound to commit phase? | Async by default? | Opens new transaction by default? | When to use |
 | --- | --- | --- | --- | --- |
-| `@EventListener` | Không | Không | Không | Phản ứng đồng bộ hoặc xử lý nội bộ có chủ đích |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Có | Không | Không | Chỉ cần chạy sau commit, hoặc tự cấu hình transaction |
-| `@TransactionalEventListener` + `@Transactional(REQUIRES_NEW)` | Có | Không | Có, khi interceptor áp dụng | Muốn xử lý đồng bộ sau commit nhưng commit dữ liệu listener độc lập |
-| `@ApplicationModuleListener` | Có (sau commit) | Có | Có | Consumer module khác làm việc độc lập sau commit |
+| `@EventListener` | No | No | No | Synchronous reaction or intentional in-flow processing |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Yes | No | No | Only need post-commit timing, or custom transaction management |
+| `@TransactionalEventListener` + `@Transactional(REQUIRES_NEW)` | Yes | No | Yes, when interceptor applies | Need synchronous post-commit handling with independent listener commit |
+| `@ApplicationModuleListener` | Yes (after commit) | Yes | Yes | Another module's consumer doing independent post-commit work |
 
-**Lưu ý:** `@TransactionalEventListener` thông thường không tự biến method thành async. Việc bật custom multicaster hoặc `@Async` có thể thay đổi đường thực thi, vì vậy kiểm thử phải dùng đúng cấu hình. Với `@ApplicationModuleListener`, khả năng chạy async và transaction mới phụ thuộc hạ tầng Spring cần thiết được bật và quản lý đúng.
+**Note:** plain `@TransactionalEventListener` does not automatically turn a method async. Enabling a custom multicaster or `@Async` can change the execution path, so tests must run under the real configuration. With `@ApplicationModuleListener`, async execution and new transactions depend on the required Spring infrastructure being enabled and properly managed.
 
-### 4.2. Mặc định không có transaction nguồn thì sao?
+### 4.2. What if there is no source transaction by default?
 
-Transactional event listener được đăng ký để phản ứng theo transaction. Khi event được publish **ngoài transaction phù hợp**, listener transactional mặc định không thực thi callback. Một số annotation/configuration cho phép `fallbackExecution = true`, nhưng khi fallback xảy ra thì **không có commit nguồn để đợi**; cách xử lý đó khác về hợp đồng.
+Transactional event listeners are registered to react to transactions. When an event is published **outside an eligible transaction**, transactional listeners do not execute callbacks by default. Some annotations/configurations allow `fallbackExecution = true`, yet when fallback occurs **there is no source commit to wait on**; its contract differs.
 
-Đừng bật fallback chỉ để integration test trông có vẻ PASS. Nếu contract của `OrderPlaced` yêu cầu được phát trong transaction tạo đơn, test cần bắt đầu và commit transaction thật, rồi chứng minh listener xử lý. Nếu ứng dụng hỗ trợ phát ngoài transaction, cần mô tả và kiểm thử ngữ nghĩa ấy riêng.
+Do not enable fallback just to make an integration test appear to PASS. If `OrderPlaced`'s contract requires publishing inside the order-creation transaction, tests must start and commit a real transaction, then prove the listener processes it. If the application supports non-transactional publishing, document and test those semantics separately.
 
-### 4.3. Kiểu API công khai và trạng thái nguồn
+### 4.3. Public API types and source state
 
-Đặt event ở API công khai của module sở hữu sự thật. Listener `inventory` chỉ import kiểu `order.OrderPlaced`, không import `order.internal.OrderRepository`; event nên mang dữ liệu snapshot cần thiết thay vì entity JPA. Điều này giúp tránh lazy loading ngoài transaction và giúp transaction B không phải đọc trực tiếp dữ liệu riêng của transaction A.
+Place the event in the public API of the module owning the fact. The `inventory` listener imports only `order.OrderPlaced`, not `order.internal.OrderRepository`; the event should carry necessary snapshot data instead of JPA entities. This avoids lazy loading outside a transaction and keeps transaction B from directly reading transaction A's private data.
 
-## 5. Ví dụ từ publisher đến transaction mới của consumer
+## 5. End-to-end example: from publisher to consumer's new transaction
 
-Hãy thiết kế rõ hai ranh giới:
+Design two clear boundaries:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── order/
-│   ├── OrderPlaced.java                   # Event contract công khai
+│   ├── OrderPlaced.java                   # Public event contract
 │   └── internal/
 │       ├── PlaceOrderService.java          # Publisher, transaction A
 │       └── OrderRepository.java
 └── inventory/
     └── internal/
         ├── ReserveStockOnOrderPlaced.java # Listener, transaction B
-        ├── StockReservationService.java   # Nghiệp vụ giữ hàng
+        ├── StockReservationService.java   # Reservation business logic
         └── ReservationRepository.java
 ```
 
-Theo cấu trúc module Spring Modulith mặc định, package con trực tiếp dưới package ứng dụng thường là application module. Chỉ `OrderPlaced` nằm ở bề mặt công khai của `order`; các repository nằm trong `internal`. Điều này cho phép `inventory` phản ứng qua event mà vẫn giữ ranh giới trách nhiệm.
+Under Spring Modulith's default module layout, direct subpackages under the application package are typically application modules. Only `OrderPlaced` sits on `order`'s public surface; repositories stay inside `internal`. This lets `inventory` react via events while preserving responsibility boundaries.
 
-### 5.1. Contract sự kiện bất biến
+### 5.1. Immutable event contract
 
 ```java
 // com/example/shop/order/OrderPlaced.java
@@ -236,12 +236,12 @@ public record OrderPlaced(
 }
 ```
 
-`eventId` định danh một sự kiện đã công bố; `orderId` định danh đơn; `occurredAt` là mốc nghiệp vụ xảy ra, không phải mốc listener bắt đầu. Khi cùng publication được xử lý lại, phải giữ các giá trị gốc, không tạo `eventId` hay timestamp mới.
+`eventId` identifies one published event; `orderId` identifies the order; `occurredAt` is when the business fact occurred, not when the listener started. When the same publication is reprocessed, preserve the original values rather than generating a new `eventId` or timestamp.
 
-### 5.2. Publisher sở hữu transaction A
+### 5.2. Publisher owns transaction A
 
 ```java
-// Trích đoạn thuộc com.example.shop.order.internal.PlaceOrderService
+// Excerpt from com.example.shop.order.internal.PlaceOrderService
 @Service
 class PlaceOrderService {
     private final OrderRepository orders;
@@ -273,11 +273,11 @@ class PlaceOrderService {
 }
 ```
 
-`OrderRepository`, `Order`, `PlaceOrderCommand` là các kiểu do ứng dụng định nghĩa; đây là trích đoạn tập trung vào ranh giới transaction và event, không phải dự án đủ các class/import để biên dịch độc lập. `events` là `ApplicationEventPublisher`, còn `clock` là `java.time.Clock` được inject (ví dụ với bean `Clock.systemUTC()`).
+`OrderRepository`, `Order`, and `PlaceOrderCommand` are application-defined types; this is an excerpt focusing on transaction and event boundaries, not a standalone compilable project. `events` is `ApplicationEventPublisher`, and `clock` is an injected `java.time.Clock` (for instance a `Clock.systemUTC()` bean).
 
-Khi Spring transaction interceptor quản lý đúng đường gọi `place(...)`, việc `publishEvent` diễn ra **trong transaction A**, trước khi commit. Nếu A rollback, sự thật “đơn đã được ghi nhận thành công” chưa trở thành bền vững; listener sau commit không được tiếp tục xử lý nó như một đơn đã lưu.
+When Spring's transaction interceptor properly wraps `place(...)`, `publishEvent` occurs **inside transaction A**, before commit. If A rolls back, the fact "the order was successfully saved" never became durable; post-commit listeners must not process it as a saved order.
 
-### 5.3. Consumer sở hữu transaction B
+### 5.3. Consumer owns transaction B
 
 ```java
 // com/example/shop/inventory/internal/ReserveStockOnOrderPlaced.java
@@ -307,13 +307,13 @@ class ReserveStockOnOrderPlaced {
 }
 ```
 
-`StockReservationService` và `ReservationLine` thuộc `inventory.internal`, tự kiểm tra số lượng tồn và lưu reservation. `ReserveStockOnOrderPlaced` là **adapter nhận sự kiện**: nó không tự quyết định validation, dữ liệu hay transaction của `order`.
+`StockReservationService` and `ReservationLine` live in `inventory.internal`, checking available stock and saving reservations. `ReserveStockOnOrderPlaced` is an **event-receiving adapter**: it does not own `order`'s validation, data, or transaction.
 
-Trong ví dụ này, listener nằm trong transaction B do `@ApplicationModuleListener` cung cấp. Nếu `reserveOnce` dùng repository tham gia cùng transaction manager, các thay đổi dữ liệu của `inventory` được commit/rollback trong B. Nếu code gọi nhiều database/transaction manager hoặc hệ thống ngoài, không thể tự suy ra mọi thay đổi đều nguyên tử: phải xác định resource nào thuộc transaction B.
+In this example, the listener runs inside transaction B provided by `@ApplicationModuleListener`. If `reserveOnce` uses a repository participating in the same transaction manager, `inventory`'s data changes commit/roll back in B. If code touches multiple databases/transaction managers or external systems, you cannot assume all changes are atomic: identify which resources belong to transaction B.
 
-### 5.4. Nếu muốn service nội bộ tự khai báo transaction?
+### 5.4. What if the internal service itself declares a transaction?
 
-Có thể chuyển ranh giới transaction tới service được Spring quản lý:
+You can move the transaction boundary onto a Spring-managed service:
 
 ```java
 @Service
@@ -326,23 +326,23 @@ class StockReservationService {
 }
 ```
 
-Khi lời gọi **đi qua Spring proxy của bean này**, transaction interceptor có thể mở một transaction mới cho use case. Nếu adapter vốn đã được bao bởi `@ApplicationModuleListener` với `REQUIRES_NEW`, thêm `REQUIRES_NEW` ở service **có thể tạo transaction B2 lồng về mặt lời gọi nhưng độc lập với B**, thay vì chỉ bảo vệ cùng transaction B. Đây không phải lúc nào cũng mong muốn.
+When the call **passes through this bean's Spring proxy**, the transaction interceptor can open a new transaction for the use case. If the adapter is already wrapped by `@ApplicationModuleListener` with `REQUIRES_NEW`, adding `REQUIRES_NEW` on the service **can create a transaction B2 nested in call order yet independent of B**, instead of simply guarding B itself. That is not always desirable.
 
-**Quyết định rõ transaction nằm ở đâu.** Nếu service dùng `@Transactional(REQUIRED)` và được gọi trong B của listener thì nó có thể tham gia B; nếu service thực sự cần một ranh giới B2 độc lập, chỉ khi đó mới chọn `REQUIRES_NEW` ở service. Tránh gắn annotation transaction trùng lặp mà không hiểu propagation.
+**Decide clearly where the transaction lives.** If the service uses `@Transactional(REQUIRED)` and is called inside the listener's B, it joins B; only if the service truly needs an independent B2 boundary should you choose `REQUIRES_NEW` on the service. Avoid stacking duplicate transaction annotations without understanding propagation.
 
-## 6. So sánh `REQUIRED`, `REQUIRES_NEW` và `NESTED`
+## 6. Comparing `REQUIRED`, `REQUIRES_NEW`, and `NESTED`
 
-Ba propagation này có tên dễ nhầm nhưng semantics rất khác:
+These three propagation modes have easily confused names yet very different semantics:
 
-| Propagation | Khi có transaction hiện tại | Khi không có transaction | Dùng trong listener |
+| Propagation | When a current transaction exists | When no transaction exists | Use in listeners |
 | --- | --- | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện có | Mở transaction mới | Hợp lý cho service nội bộ tham gia B đã mở |
-| `REQUIRES_NEW` | Tạm gác transaction hiện có, mở một transaction độc lập | Mở transaction mới | Bắt buộc cân nhắc khi ghi dữ liệu trong callback sau commit; dùng để tách B khỏi A |
-| `NESTED` | Dùng savepoint nếu transaction manager hỗ trợ | Có thể hoạt động như `REQUIRED` tùy cấu hình | Không thay thế transaction B độc lập; vẫn phụ thuộc transaction ngoài |
+| `REQUIRED` | Joins existing transaction | Opens a new transaction | Reasonable for internal services joining an already-opened B |
+| `REQUIRES_NEW` | Suspends existing transaction, opens an independent one | Opens a new transaction | Must be considered when writing data in post-commit callbacks; isolates B from A |
+| `NESTED` | Uses a savepoint if supported by transaction manager | May act like `REQUIRED` per config | Does not replace an independent B; still tied to outer transaction |
 
-`REQUIRES_NEW` không đồng nghĩa một lời gọi chạy trên thread khác. Nó mô tả **ranh giới transaction**. Trong khi đó, `@Async` nói về **đường thực thi bất đồng bộ**; executor tạo hoặc sử dụng thread khác, và transaction context dạng thread-local không tự chuyển theo.
+`REQUIRES_NEW` does not mean running on another thread. It describes a **transaction boundary**. Meanwhile, `@Async` describes **asynchronous execution**: an executor creates or reuses another thread, and thread-local transaction context does not transfer automatically.
 
-### 6.1. Self-invocation: annotation có nhưng interceptor không chạy
+### 6.1. Self-invocation: annotation present yet interceptor doesn't run
 
 ```java
 @Service
@@ -354,14 +354,14 @@ class InventoryService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reserveInNewTransaction(UUID orderId) {
-        // Ghi database.
+        // Write to database.
     }
 }
 ```
 
-Nếu `react()` gọi `reserveInNewTransaction()` trực tiếp **trong cùng object** bằng cơ chế gọi nội bộ thông thường, lời gọi có thể bỏ qua Spring AOP proxy. Khi đó annotation không tạo transaction B mới như người viết kỳ vọng. Một cách an toàn là đặt method transactional trên **bean khác** rồi gọi qua bean được Spring inject; hoặc chọn transaction programmatic với `TransactionTemplate` khi cần kiểm soát ranh giới rõ.
+If `react()` calls `reserveInNewTransaction()` directly **on the same object** via a standard internal call, the call can bypass Spring's AOP proxy. The annotation then fails to open a new transaction B as expected. A safer approach is placing the transactional method on **another bean** and calling through the Spring-injected bean; or choosing programmatic transactions with `TransactionTemplate` when explicit boundary control is needed.
 
-### 6.2. TransactionTemplate là lựa chọn tường minh
+### 6.2. `TransactionTemplate` as an explicit option
 
 ```java
 @Component
@@ -389,9 +389,9 @@ class ReserveStockOnOrderPlaced {
 }
 ```
 
-Đây là **phác thảo** để thấy chỗ bắt đầu transaction; `StockReservationService`, `ReservationLine` và các import tương ứng do ứng dụng định nghĩa. Trong thực tế bean `TransactionTemplate` inject vào đây **phải được cấu hình `PROPAGATION_REQUIRES_NEW`** cho callback sau commit; đồng thời phải chọn đúng transaction manager. Dùng template mặc định `REQUIRED` ở after-commit **không giải quyết rõ ràng** vấn đề tài nguyên transaction nguồn còn gắn với thread.
+This is a **sketch** showing where a transaction begins; `StockReservationService`, `ReservationLine`, and imports are application-defined. In practice, the `TransactionTemplate` bean injected here **must be configured with `PROPAGATION_REQUIRES_NEW`** for post-commit callbacks, and must select the right transaction manager. Using a default `REQUIRED` template after commit **does not cleanly resolve** lingering source-transaction resources bound to the thread.
 
-Ví dụ cấu hình ý tưởng:
+Conceptual configuration example:
 
 ```java
 TransactionTemplate newTransaction = new TransactionTemplate(transactionManager);
@@ -399,83 +399,83 @@ newTransaction.setPropagationBehavior(
         TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 ```
 
-`transactionManager` phải là manager điều phối đúng database mà listener sẽ ghi. Cấu hình trong code thực tế nên có bean hoặc factory rõ, không tạo template mới tùy tiện trong mỗi callback.
+`transactionManager` must govern the exact database the listener writes to. Production code should define clear beans or factories rather than instantiating new templates ad hoc inside every callback.
 
-### 6.3. Tài nguyên và connection pool
+### 6.3. Resources and connection pools
 
-`REQUIRES_NEW` có thể cần connection độc lập khi một transaction ngoài vẫn giữ tài nguyên. Nếu nhiều luồng hoặc nhiều transaction lồng nhau cùng giữ connection, pool quá nhỏ có thể gây chờ hoặc cạn connection. Với listener bất đồng bộ có thread pool, hãy cân đối kích thước executor, pool kết nối và giới hạn concurrency; không phải cứ tăng số listener thread là cải thiện hiệu năng.
+`REQUIRES_NEW` can require an independent connection while an outer transaction still holds resources. If many threads or nested transactions hold connections concurrently, an undersized pool can stall or exhaust connections. For async listeners with a thread pool, balance executor size, connection pool size, and concurrency limits; blindly increasing listener threads does not automatically improve throughput.
 
-Đừng dựa vào `@Async` để sửa vấn đề transaction propagation: chạy trên thread mới có thể tránh gắn tài nguyên transaction nguồn, nhưng nếu method cần ghi dữ liệu bền vững thì **vẫn cần transaction được quản lý rõ**.
+Do not rely on `@Async` to fix transaction propagation issues: running on a fresh thread avoids lingering source-transaction resources, yet if the method must persist durable data, **an explicitly managed transaction is still required**.
 
-## 7. Rollback của hai transaction có tác động thế nào?
+## 7. How do rollbacks across the two transactions interact?
 
-Một cơ chế test hoặc debug tốt phải chỉ rõ vị trí lỗi và transaction nào đã commit:
+Good testing or debugging must pinpoint where a failure occurred and which transaction committed:
 
-| Tình huống | Transaction A của order | Transaction B của inventory | Hệ quả |
+| Scenario | Order's transaction A | Inventory's transaction B | Consequence |
 | --- | --- | --- | --- |
-| Validation thất bại trước khi phát event | Rollback/không tạo đơn | Không chạy | Không có đơn đã lưu |
-| Phát event rồi A rollback | Rollback | Listener after-commit không chạy cho A | Không được giữ hàng theo đơn chưa commit |
-| A commit, listener đợi trong executor | Commit | Chưa bắt đầu | Đơn ở `PENDING_STOCK`, chờ consumer |
-| A commit, B ghi reservation thành công | Commit | Commit | Đơn tồn tại, reservation đã lưu |
-| A commit, B ném exception trước commit | Commit | Rollback | Reservation chưa hoàn tất, cần xử lý lại |
-| A commit, B commit nhưng đánh dấu publication hoàn tất lỗi | Commit | Có thể đã commit | Retry phải chống giữ hàng trùng |
-| A commit, `inventory` hết hàng | Commit | Có thể commit kết quả từ chối | Không tự động retry lỗi nghiệp vụ cố định |
-| A commit, `notification` thất bại sau B thành công | Commit | Inventory đã commit | Tách trạng thái các consumer; không rollback ngược B |
+| Validation fails before publishing event | Rolls back / no order created | Does not run | No saved order |
+| Event published, then A rolls back | Rolls back | Post-commit listener does not run for A | Must not reserve stock for uncommitted order |
+| A commits, listener queued in executor | Commits | Not started yet | Order in `PENDING_STOCK`, awaiting consumer |
+| A commits, B saves reservation successfully | Commits | Commits | Order exists, reservation saved |
+| A commits, B throws exception before commit | Commits | Rolls back | Reservation incomplete, requires reprocessing |
+| A commits, B commits, yet marking publication complete fails | Commits | May already have committed | Retries must prevent duplicate reservation |
+| A commits, `inventory` out of stock | Commits | May commit rejection result | Do not infinitely retry deterministic business rejections |
+| A commits, `notification` fails after B succeeded | Commits | Inventory committed | Consumer states are independent; do not retroactively roll back B |
 
-Nếu một callback `AFTER_COMMIT` **đồng bộ** ném exception khiến caller cuối cùng nhận HTTP 500, vẫn có khả năng **transaction A đã commit xong**. Vì vậy không được suy luận “HTTP lỗi thì đơn chắc chắn chưa tồn tại” nếu exception phát sinh sau commit. Đối với `@ApplicationModuleListener` bất đồng bộ, lỗi của consumer thường được xử lý qua executor và hạ tầng event, không tự biến thành rollback của request tạo đơn.
+If a **synchronous** `AFTER_COMMIT` callback throws an exception causing the caller to receive HTTP 500, **transaction A may still have committed**. Therefore, never infer "HTTP error means the order definitely doesn't exist" if the exception occurred after commit. For asynchronous `@ApplicationModuleListener`, consumer errors are handled through the executor and event infrastructure, rather than rolling back the order-creation request.
 
-### 7.1. Thiết kế trạng thái thay vì kỳ vọng một transaction khổng lồ
+### 7.1. Designing explicit states instead of expecting one giant transaction
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_STOCK: OrderPlaced đã commit
-    PENDING_STOCK --> CONFIRMED: Giữ hàng thành công và cập nhật trạng thái hợp lệ
-    PENDING_STOCK --> REJECTED: Không đủ hàng
-    PENDING_STOCK --> NEEDS_ATTENTION: Thất bại kéo dài, hết thời hạn xử lý
+    [*] --> PENDING_STOCK: OrderPlaced committed
+    PENDING_STOCK --> CONFIRMED: Stock reserved and state validly updated
+    PENDING_STOCK --> REJECTED: Insufficient stock
+    PENDING_STOCK --> NEEDS_ATTENTION: Prolonged failure, processing deadline expired
 ```
 
-`PENDING_STOCK` là trạng thái có ý nghĩa nghiệp vụ vì B có thể chưa xảy ra khi A đã commit. Khi B kết thúc, module sở hữu trạng thái đơn hoặc một module điều phối được phép cập nhật theo hợp đồng công khai; `inventory` không nên sửa bảng/entity riêng của `order`.
+`PENDING_STOCK` is a meaningful business state because B may not have happened yet when A commits. Once B finishes, the module owning order state—or an authorized coordinator module—updates state via a public contract; `inventory` must not directly mutate `order`'s private tables or entities.
 
-## 8. Event Publication Registry: lỗi sau commit không được làm mất công việc
+## 8. Event Publication Registry: post-commit errors must not lose work
 
-Listener bất đồng bộ sau commit đem lại ranh giới rõ nhưng cũng tạo một **khoảng thời gian dễ gặp lỗi**: transaction A đã commit, trong khi B chưa bắt đầu hoặc chưa hoàn tất. Ứng dụng có thể bị dừng, executor quá tải hoặc listener ném exception.
+Post-commit asynchronous listeners establish crisp boundaries, yet introduce a **vulnerable time window**: transaction A has committed while B has not started or finished yet. The application might stop, the executor might overload, or the listener might throw an exception.
 
-Spring Modulith có **Event Publication Registry** để theo dõi việc phát tới những transactional listener đủ điều kiện, khi ứng dụng đã cấu hình phần lưu trữ tương ứng. Registry hỗ trợ biết publication nào chưa được ghi nhận hoàn tất và cung cấp nền tảng cho cơ chế khôi phục phù hợp phiên bản/cấu hình.
+Spring Modulith provides the **Event Publication Registry** to track deliveries to eligible transactional listeners when the application configures a corresponding store. The registry identifies which publications have not been recorded as complete and lays the groundwork for recovery mechanisms suited to your version and configuration.
 
 ```mermaid
 flowchart TD
-    A["Transaction A publish OrderPlaced"] --> R["Registry ghi nhận publication theo listener"]
+    A["Transaction A publishes OrderPlaced"] --> R["Registry records publication per listener"]
     R --> C{"Transaction A?"}
-    C -->|Rollback| X["Không có nghiệp vụ nguồn đã commit"]
-    C -->|Commit| L["Listener chạy transaction B"]
-    L --> O{"Transaction B và callback thành công?"}
-    O -->|Có| D["Publication được ghi nhận hoàn tất"]
-    O -->|Không| P["Publication chưa hoàn tất, cần quan sát / phục hồi"]
+    C -->|Rollback| X["No committed source business state"]
+    C -->|Commit| L["Listener runs transaction B"]
+    L --> O{"Transaction B and callback succeed?"}
+    O -->|Yes| D["Publication recorded as completed"]
+    O -->|No| P["Publication incomplete, needs observation / recovery"]
 ```
 
-Sơ đồ là mô hình khái niệm: cách registry ghi, truy vấn, đánh dấu hoàn tất hay dọn publication phụ thuộc loại repository và phiên bản Spring Modulith. **Không mặc định** mọi ứng dụng có registry bền vững chỉ vì đã dùng `@ApplicationModuleListener`; cần kiểm chứng dependency, cấu hình lưu trữ và luồng phục hồi thực tế.
+This diagram is a conceptual model: how the registry writes, queries, marks complete, or purges publications depends on the repository type and Spring Modulith version. **Never assume** every app has a durable registry merely because `@ApplicationModuleListener` is used; verify dependencies, storage config, and actual recovery flows.
 
-### 8.1. Hoàn tất listener và hoàn tất nghiệp vụ không đồng nghĩa
+### 8.1. Listener completion and business completion are not identical
 
-Nếu transaction B commit reservation và listener trả về thành công, publication đến `inventory` có thể được đánh dấu hoàn tất. Nhưng nếu `notification` vẫn gửi email thất bại, publication của `notification` có thể còn chưa hoàn tất.
+If transaction B commits the reservation and the listener returns normally, `inventory`'s publication can be marked complete. Yet if `notification` fails to send an email, `notification`'s publication can remain incomplete.
 
-Mặt khác, callback `inventory` có thể trả về bình thường sau khi **chỉ khởi chạy một tác vụ bên ngoài chưa được lưu bền vững**. Khi đó completion mới phản ánh callback kết thúc, chưa chứng minh nghiệp vụ đã hoàn thành.
+Conversely, `inventory`'s callback might return normally after **merely kicking off an unpersisted external call**. Completion then reflects only that the callback returned, without proving the business outcome completed.
 
-Nên định nghĩa rõ hợp đồng từng listener: **thành công là ghi kết quả nghiệp vụ, hay ghi một yêu cầu outbox bền vững để hệ thống khác xử lý tiếp?** Chỉ ghi “listener hoàn tất” là chưa đủ.
+Define each listener's contract clearly: **does success mean persisting the business outcome, or persisting a durable outbox command for another system to process next?** Saying "the listener completed" alone is not enough.
 
-### 8.2. Khoảng lỗi sau khi B commit nhưng trước khi registry ghi completion
+### 8.2. Failure window after B commits but before registry marks completion
 
 ```text
-T1. OrderPlaced(eventId=E1, orderId=O42) được giao tới inventory.
-T2. Transaction B commit Reservation(orderId=O42).
-T3. Ứng dụng hoặc kết nối gặp lỗi trước khi ghi nhận completion.
-T4. Registry vẫn có thể xem publication E1 là chưa hoàn tất.
-T5. Khi phục hồi, handler nhận lại chính event E1.
+T1. OrderPlaced(eventId=E1, orderId=O42) is delivered to inventory.
+T2. Transaction B commits Reservation(orderId=O42).
+T3. Application or connection fails before recording completion.
+T4. Registry may still view publication E1 as incomplete.
+T5. On recovery, handler receives the exact same event E1 again.
 ```
 
-Nếu `reserveOnce` trừ tồn kho lần hai, hệ thống sai dữ liệu dù logic phục hồi đang cố thực hiện đúng mục tiêu: **hoàn thành publication chưa được xác nhận**. Vì vậy transaction mới và Event Publication Registry phải đi kèm **idempotency**; không nên hứa hẹn “exactly-once side effects” chỉ dựa vào hai cơ chế này.
+If `reserveOnce` deducts inventory a second time, data becomes corrupted even though the recovery logic is doing its exact job: **finishing an unconfirmed publication**. Hence new transactions and the Event Publication Registry must be paired with **idempotency**; do not promise "exactly-once side effects" from those two mechanisms alone.
 
-### 8.3. Không nuốt exception nếu công việc chưa hoàn tất
+### 8.3. Do not swallow exceptions when work is incomplete
 
 ```java
 @ApplicationModuleListener
@@ -484,112 +484,112 @@ void on(OrderPlaced event) {
         reservations.reserveOnce(event.orderId());
     } catch (RuntimeException exception) {
         log.warn("Reservation failed", exception);
-        // Nuốt exception và trả về bình thường.
+        // Swallows exception and returns normally.
     }
 }
 ```
 
-Đây là ví dụ **anti-pattern**; `reservations` và `log` là field giả định. Nếu database không commit được reservation nhưng listener không báo lỗi, hạ tầng có thể coi callback hoàn tất và publication có thể được đánh dấu thành công. Chỉ ghi log không làm callback trở thành một xử lý thất bại trong mắt cơ chế theo dõi.
+This is an **anti-pattern**; `reservations` and `log` are hypothetical fields. If the database fails to commit the reservation yet the listener does not report an error, the infrastructure may consider the callback complete and mark the publication successful. Logging alone does not signal a failed execution to the tracking mechanism.
 
-Lỗi kỹ thuật cần retry nên được phản ánh đúng vào cơ chế lỗi. Ngược lại, tình huống **không đủ hàng** có thể là một **kết quả nghiệp vụ hợp lệ**: listener ghi kết quả `REJECTED_OUT_OF_STOCK` một cách bền vững rồi kết thúc thành công; không được coi đó là database timeout để retry vô hạn.
+Technical errors requiring retries should propagate properly into the error path. Conversely, **insufficient stock** can be a **valid business outcome**: the listener durably records `REJECTED_OUT_OF_STOCK` and returns successfully; it must not be treated like a database timeout to be retried endlessly.
 
-## 9. Idempotency phải nằm trong transaction của consumer
+## 9. Idempotency must live inside the consumer's transaction
 
-Với reservation, bất biến thường là: **không giữ hàng hai lần cho cùng đơn và cùng mục đích reservation**. Định danh `eventId` giúp phát hiện lặp một event; `(orderId, purpose)` là một ví dụ về khóa nghiệp vụ chống lặp tác dụng phụ.
+For reservations, a common invariant is: **never reserve stock twice for the same order and the same reservation purpose**. `eventId` helps detect a replayed event; `(orderId, purpose)` is an example business key preventing duplicate side effects.
 
 ```text
-Nhận E1/O42 lần đầu:
+Receive E1/O42 first time:
     INSERT reservation(orderId=O42, purpose=INITIAL_HOLD)
-    Giảm tồn khả dụng theo quy tắc tồn kho
+    Decrease available stock per inventory rules
     COMMIT B
 
-Nhận lại E1/O42:
-    Phát hiện reservation hợp lệ đã tồn tại
-    Không giảm tồn lần thứ hai
-    Trả kết quả đã xử lý
+Receive E1/O42 again:
+    Detect valid reservation already exists
+    Do not decrease stock a second time
+    Return already-processed outcome
 ```
 
-### 9.1. Ràng buộc dữ liệu mới giúp chống xử lý đồng thời
+### 9.1. Only data constraints protect against concurrent processing
 
-Một kiểu repository có thể kiểm tra `existsByOrderIdAndPurpose`, nhưng kiểm tra rồi mới insert **không tự bảo đảm** tránh cạnh tranh:
+A repository might check `existsByOrderIdAndPurpose`, yet check-then-insert **does not prevent races**:
 
 ```text
-Listener 1: SELECT chưa có reservation
-Listener 2: SELECT chưa có reservation
+Listener 1: SELECT no reservation yet
+Listener 2: SELECT no reservation yet
 Listener 1: INSERT reservation
 Listener 2: INSERT reservation
 ```
 
-Phải thiết kế cùng transaction B với **unique constraint** trên khóa nghiệp vụ phù hợp, locking và điều kiện cập nhật tồn có tính nguyên tử. Một phương án có thể là `UNIQUE(order_id, purpose)`, song schema thực tế phụ thuộc mô hình reservation; không lấy ví dụ này làm quy tắc bất biến cho mọi hệ thống.
+Design transaction B with a **unique constraint** on the appropriate business key, locking, and atomic stock-update conditions. One option is `UNIQUE(order_id, purpose)`, though the actual schema depends on the reservation model; do not treat this example as a universal invariant for all systems.
 
-Khi gặp conflict unique, đừng nuốt mọi `DataIntegrityViolationException`: cần đọc bản ghi đã tồn tại và xác minh cùng ý nghĩa/yêu cầu hay không. Dữ liệu từ hai event khác nhau có cùng order ID nhưng payload khác biệt phải được phân biệt với một lần xử lý lặp hợp lệ.
+When hitting a unique conflict, do not swallow every `DataIntegrityViolationException`: read the existing record and verify whether it carries the same intent/request. Data from two distinct events sharing an order ID yet differing in payload must be distinguished from a valid duplicate replay.
 
-### 9.2. Event ID, aggregate version và thứ tự
+### 9.2. Event ID, aggregate version, and ordering
 
-Ngay cả khi mỗi `OrderPlaced` mang `occurredAt`, nó **không bảo đảm thứ tự xử lý**. Hai listener chạy async có thể nhận event sau một event được phát muộn hơn; retry càng làm thời điểm xử lý lệch khỏi thời điểm tạo.
+Even when every `OrderPlaced` carries `occurredAt`, that **does not guarantee processing order**. Two async listeners may process an older event after a newer one; retries further drift processing time away from creation time.
 
-Nếu một aggregate có các sự kiện `OrderPlaced`, `OrderCancelled`, hãy cân nhắc thêm **aggregate version** do module sở hữu sinh ra và trạng thái hợp lệ để không xử lý `OrderPlaced` cũ làm sống lại reservation đã hủy. Đồng hồ và thứ tự callback không thay thế được quy tắc chuyển trạng thái nghiệp vụ.
+If an aggregate emits `OrderPlaced` and `OrderCancelled`, consider adding an **aggregate version** generated by the owning module and valid state checks so a stale `OrderPlaced` cannot resurrect a cancelled reservation. Clocks and callback order cannot replace business state-transition rules.
 
-## 10. Side effect ngoài transaction B: email, REST và outbox
+## 10. Side effects outside transaction B: email, REST, and outbox
 
-Một transaction mới chỉ quản lý những resource mà transaction manager kiểm soát. Gửi email hoặc gọi payment provider thường **không được rollback** khi database transaction B thất bại.
+A new transaction only manages resources controlled by its transaction manager. Sending emails or calling payment providers typically **cannot roll back** if database transaction B fails.
 
-Ví dụ với module `notification`:
+Example with the `notification` module:
 
 ```text
-Transaction A (order): commit đơn.
-Notification listener bắt đầu.
-Email provider chấp nhận email.
-Ứng dụng crash trước khi ghi trạng thái đã gửi/completion.
-Publication cần retry.
-Lần retry có thể gửi email thêm lần nữa.
+Transaction A (order): commits order.
+Notification listener starts.
+Email provider accepts email.
+Application crashes before saving sent/completion state.
+Publication needs retry.
+Retry may send the email a second time.
 ```
 
-Không giải quyết được rủi ro này chỉ bằng `@Transactional(REQUIRES_NEW)` quanh lệnh `mailGateway.send(...)`. Muốn có đường ghi nhận bền vững, hãy cân nhắc **transactional outbox**:
+You cannot eliminate this risk merely by putting `@Transactional(REQUIRES_NEW)` around `mailGateway.send(...)`. To achieve durable recording, consider a **transactional outbox**:
 
 ```mermaid
 flowchart LR
-    A["OrderPlaced sau commit"] --> L["Notification listener"]
-    L --> B["Transaction B: lưu outbox command"]
+    A["OrderPlaced after commit"] --> L["Notification listener"]
+    L --> B["Transaction B: persist outbox command"]
     B --> C["Outbox worker"]
     C --> D["Email / external API"]
-    C --> E["Theo dõi gửi, retry và deduplication"]
+    C --> E["Track delivery, retry, and deduplication"]
 ```
 
-Khi listener chỉ ghi outbox trong transaction B, **publication của listener hoàn tất ở thời điểm yêu cầu gửi đã được lưu bền vững**, còn việc thực sự gửi thành công thuộc vòng đời riêng của outbox worker. Không gọi trạng thái này là “khách đã nhận email”.
+When the listener only persists an outbox entry inside transaction B, **the listener's publication completes once the send request is durably stored**, while actual delivery belongs to the outbox worker's separate lifecycle. Do not label this state "customer received the email."
 
-| Công việc | Kết quả có thể bảo vệ trong B? | Cần bổ sung |
+| Task | Can outcome be protected inside B? | What else is needed |
 | --- | --- | --- |
-| Tạo reservation trong database của inventory | Có, với transaction/lock/constraint phù hợp | Idempotency khi replay publication |
-| Ghi outbox command trong cùng database | Có, nếu cùng transaction manager | Worker xử lý outbox và chống gửi trùng |
-| Gửi email trực tiếp | Không bảo đảm atomic với B | Deduplication, đối soát và/hoặc outbox |
-| Gọi payment gateway | Không mặc nhiên atomic với B | Idempotency key phía provider, truy vấn trạng thái/bù |
-| Ghi vào database khác với transaction manager riêng | Không mặc nhiên atomic với B | Quy trình phối hợp, sự kiện kết quả và nhất quán cuối cùng |
+| Create reservation in inventory database | Yes, with proper transaction/locks/constraints | Idempotency on publication replay |
+| Write outbox command in same database | Yes, if sharing transaction manager | Outbox worker and duplicate-send protection |
+| Send email directly | Not atomic with B | Deduplication, reconciliation, and/or outbox |
+| Call payment gateway | Not atomic with B by default | Provider idempotency key, status queries/compensation |
+| Write to another database with separate transaction manager | Not atomic with B by default | Coordination workflow, result events, and eventual consistency |
 
-## 11. Giới hạn hiệu năng và concurrency của transaction mới
+## 11. Performance and concurrency limits of new transactions
 
-Sự tách biệt giữa A và B rất hữu ích nhưng không có nghĩa có thể chạy vô hạn listener cùng lúc. Một ứng dụng nhiều event cần xem xét:
+Separating A and B is valuable, yet it does not mean unlimited listeners can run simultaneously. Event-heavy applications must consider:
 
-1. **Executor bất đồng bộ:** số worker thread, queue, chính sách quá tải và shutdown ảnh hưởng thời điểm B được chạy.
-2. **Connection pool:** mỗi transaction B cần connection và có thể chờ lock trên cùng bản ghi tồn kho.
-3. **Transaction duration:** listener giữ transaction quá lâu gây cạnh tranh tài nguyên; tránh gọi HTTP chậm trong transaction database nếu không thực sự cần.
-4. **Concurrency theo khóa nghiệp vụ:** hai event cho cùng SKU hoặc order có thể chạy đồng thời; locking hoặc optimistic versioning cần được kiểm thử.
-5. **Thứ tự và nhận lặp:** không suy ra executor xử lý từng order theo thứ tự tuyệt đối nếu không có cơ chế điều phối tương ứng.
-6. **Backpressure:** khi tốc độ phát event vượt năng lực xử lý của consumer, publication chưa hoàn tất có thể tăng. Cần chỉ số và chính sách xử lý tồn đọng.
+1. **Async executor:** worker thread count, queue size, overload rejection policy, and shutdown affect when B executes.
+2. **Connection pool:** each transaction B needs a connection and may wait on locks for the same inventory rows.
+3. **Transaction duration:** listeners holding transactions too long cause resource contention; avoid slow HTTP calls inside database transactions unless truly necessary.
+4. **Business-key concurrency:** two events for the same SKU or order may run concurrently; locking or optimistic versioning must be tested.
+5. **Ordering and redelivery:** do not assume an executor processes orders in strict order without a dedicated ordering mechanism.
+6. **Backpressure:** when publishing outpaces consumer throughput, incomplete publications grow. Metrics and backlog-handling policies are required.
 
-**Một transaction mới không tự khiến listener trở nên đáng tin cậy hơn nếu quá trình thực thi có thể bị mất trước khi bắt đầu.** Độ tin cậy cần kết hợp persistence publication, idempotency và giám sát.
+**A new transaction does not make a listener more reliable if execution can be lost before starting.** Reliability requires combining publication persistence, idempotency, and monitoring.
 
-## 12. Kiểm thử transaction mới thực sự đã commit
+## 12. Testing that the new transaction truly committed
 
-Một unit test gọi trực tiếp `listener.on(event)` chỉ kiểm tra logic Java và mapping payload; nó **không chứng minh** listener được Spring đăng ký đúng phase, transaction A đã commit, hay B được mở bởi transaction interceptor. Cần kết hợp unit test với integration test dùng Spring context và database phù hợp.
+A unit test calling `listener.on(event)` directly only tests Java logic and payload mapping; it **does not prove** Spring registered the listener for the right phase, transaction A committed, or B was opened by the transaction interceptor. Combine unit tests with integration tests using a Spring context and a real database.
 
-### 12.1. Kiểm thử sau commit và rollback bằng transaction rõ ràng
+### 12.1. Testing post-commit and rollback with explicit transactions
 
-Với `@TransactionalEventListener(AFTER_COMMIT)` đồng bộ, có thể dùng `TransactionTemplate` để tạo ranh giới A và một test fixture nhận event. Ví dụ:
+With synchronous `@TransactionalEventListener(AFTER_COMMIT)`, you can use `TransactionTemplate` to create boundary A and a test fixture receiving the event. Example:
 
 ```java
-// Test trong Spring context, dùng các bean transactionTemplate,
-// publisher và probe được inject từ fixture.
+// Test in Spring context using transactionTemplate,
+// publisher, and probe beans injected from fixture.
 @Test
 void notifiesAfterCommitButNotBefore() {
     UUID orderId = UUID.randomUUID();
@@ -604,9 +604,9 @@ void notifiesAfterCommitButNotBefore() {
 }
 ```
 
-`probe` trong ví dụ là **listener test đồng bộ** được đăng ký với `@TransactionalEventListener(phase = AFTER_COMMIT)`. `testOrderPlaced(...)` là factory event trong test. Không dùng assertion ngay sau transaction cho `@ApplicationModuleListener` bất đồng bộ vì thread xử lý có thể chưa hoàn tất.
+`probe` in the example is a **synchronous test listener** registered with `@TransactionalEventListener(phase = AFTER_COMMIT)`. `testOrderPlaced(...)` is a test event factory. Do not assert immediately after the transaction for an asynchronous `@ApplicationModuleListener`, as the worker thread may not have finished yet.
 
-Rollback test tương ứng:
+Corresponding rollback test:
 
 ```java
 @Test
@@ -623,22 +623,22 @@ void doesNotNotifyAfterSourceRollback() {
 }
 ```
 
-Các test này cần fixture tách biệt, dữ liệu/probe được reset giữa các test và một transaction manager thật. Đừng gắn `@Transactional` lên cả method test rồi giả định có commit: nhiều Spring test mặc định rollback khi method kết thúc, nên callback `AFTER_COMMIT` có thể không chạy.
+These tests need isolated fixtures, data/probes reset between tests, and a real transaction manager. Do not put `@Transactional` on the entire test method assuming it commits: many Spring tests roll back by default when the method ends, so `AFTER_COMMIT` callbacks may never run.
 
-### 12.2. Kiểm tra transaction B bằng dữ liệu bền vững
+### 12.2. Verifying transaction B via durable data
 
-Để chứng minh `@ApplicationModuleListener` thực sự commit B:
+To prove `@ApplicationModuleListener` actually commits B:
 
-1. Gọi use case `order.place(...)` qua Spring-managed bean với transaction A thật.
-2. Đợi transaction A commit và có `orderId`.
-3. Đợi một điều kiện database bền vững trong `inventory`, ví dụ `Reservation` đã được ghi, thay vì chỉ đợi method callback được gọi.
-4. Đọc reservation bằng transaction hoặc entity manager mới để loại trừ dữ liệu chỉ còn trong persistence context cũ.
-5. Xác nhận một rollback có chủ đích trong transaction B **không xóa** `Order` đã commit ở A.
+1. Invoke `order.place(...)` through a Spring-managed bean with a real transaction A.
+2. Wait for transaction A to commit and return `orderId`.
+3. Wait for a durable database condition in `inventory`, such as the `Reservation` row appearing, instead of merely waiting for the callback method to be entered.
+4. Read the reservation in a fresh transaction or entity manager to exclude data sitting only in an old persistence context.
+5. Verify an intentional rollback in transaction B **does not delete** the `Order` committed in A.
 
-Ví dụ dùng Awaitility nếu dự án có dependency test này:
+Awaitility example if the project includes this test dependency:
 
 ```java
-UUID orderId = orderService.place(command); // Transaction A kết thúc qua proxy.
+UUID orderId = orderService.place(command); // Transaction A finishes via proxy.
 
 await().atMost(Duration.ofSeconds(10))
        .untilAsserted(() ->
@@ -647,24 +647,24 @@ await().atMost(Duration.ofSeconds(10))
        );
 ```
 
-`orderService`, `command`, `reservationQueries` là test fixture do ứng dụng định nghĩa; `await()` thuộc Awaitility, không phải API mặc định của Spring Modulith. Test phải bảo đảm `orderService.place(...)` đã thực sự được gọi qua transactional proxy và không còn transaction bao ngoài đang mở. Thời hạn chờ nên có giới hạn và kết quả phải được khẳng định từ **nguồn dữ liệu bền vững**.
+`orderService`, `command`, and `reservationQueries` are application-defined test fixtures; `await()` comes from Awaitility, not a built-in Spring Modulith API. Tests must ensure `orderService.place(...)` was actually invoked through its transactional proxy with no outer transaction still open. Wait durations must be bounded, and results must be asserted from **durable storage**.
 
-### 12.3. Kiểm thử thất bại và replay
+### 12.3. Testing failures and replays
 
-Hãy chủ động gây lỗi trong `inventory` lần đầu, rồi xác nhận:
+Intentionally fail in `inventory` on the first attempt, then verify:
 
 ```text
-1. Order đã commit: truy vấn vẫn thấy trạng thái PENDING_STOCK.
-2. Inventory transaction B rollback: không có reservation commit.
-3. Khi registry được cấu hình, publication cần phục hồi còn nhận diện được.
-4. Sau khi sửa lỗi, chạy lại đúng publication / listener theo API phù hợp.
-5. Inventory commit reservation; publication có thể được đánh dấu hoàn tất.
-6. Retry thêm cùng event không làm giảm tồn hoặc thêm reservation lần nữa.
+1. Order committed: queries still see PENDING_STOCK status.
+2. Inventory transaction B rolled back: no committed reservation exists.
+3. With registry configured, the publication needing recovery remains identifiable.
+4. After fixing the fault, rerun the publication / listener via the appropriate API.
+5. Inventory commits the reservation; publication can be marked complete.
+6. Retrying the same event again does not deduct stock or insert another reservation.
 ```
 
-Trường hợp **B commit nhưng đánh dấu completion thất bại** quan trọng hơn một lỗi trước khi xử lý vì nó kiểm chứng idempotency thực sự. Cần có kiểm thử repository/database cho unique constraint trong điều kiện cạnh tranh và không chỉ dựa vào mock.
+The case where **B commits yet marking completion fails** is even more important than a pre-processing failure because it tests true idempotency. Repository/database tests for unique constraints under concurrency are required rather than relying solely on mocks.
 
-### 12.4. Kiểm tra ranh giới module
+### 12.4. Verifying module boundaries
 
 ```java
 package com.example.shop;
@@ -681,38 +681,38 @@ class ModularityTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` giả định ở package gốc. Phép `verify()` giúp phát hiện phụ thuộc vòng và tham chiếu không hợp lệ vào implementation của module khác. Nó **không kiểm chứng** transaction B có thật hay không; cần integration test riêng.
+`ShopApplication` is a hypothetical `@SpringBootApplication` class in the root package. `verify()` detects cyclic dependencies and illegal references to another module's internals. It **does not verify** whether transaction B actually exists; separate integration tests are needed.
 
-### 12.5. Ma trận xác minh tối thiểu
+### 12.5. Minimal verification matrix
 
-| Test | Điều chứng minh | Lỗi có thể phát hiện |
+| Test | What it proves | Bugs it catches |
 | --- | --- | --- |
-| A commit, B thành công | Cả đơn và reservation được commit | Listener không mở/commit B |
-| A rollback | Không có tác dụng sau commit | Dùng `@EventListener` đồng bộ sai mục đích |
-| A commit, B ném lỗi | Đơn vẫn tồn tại, reservation không commit | Hiểu nhầm rollback liên module |
-| B thành công, completion thất bại, replay | Reservation vẫn chỉ một | Thiếu idempotency |
-| Hai replay cùng order đồng thời | Ràng buộc dữ liệu bảo vệ bất biến | Race condition check-then-insert |
-| Listener nuốt exception | Phát hiện callback báo thành công giả | Registry ghi nhận completion không đúng thực tế |
-| Consumer ghi outbox | Outbox được commit độc lập với email | Nhầm hoàn tất listener với email đã giao |
-| Tăng concurrency | Không cạn pool/deadlock kéo dài | Pool kết nối và executor cấu hình thiếu |
+| A commits, B succeeds | Both order and reservation commit | Listener failed to open/commit B |
+| A rolls back | No post-commit side effects | Misused synchronous `@EventListener` |
+| A commits, B throws error | Order stays persisted, reservation does not commit | Cross-module rollback misconception |
+| B succeeds, completion fails, replay | Still only one reservation | Missing idempotency |
+| Two concurrent replays for same order | Data constraint preserves invariant | Check-then-insert race condition |
+| Listener swallows exception | Detects callback reporting false success | Registry falsely marking completion |
+| Consumer writes outbox | Outbox commits independently of email | Confusing listener completion with delivered email |
+| Increased concurrency | No pool exhaustion or prolonged deadlocks | Undersized connection pool or executor |
 
-## 13. Quan sát transaction B và publication đang chờ
+## 13. Observing transaction B and pending publications
 
-Trong vận hành, số HTTP request tạo đơn thành công **không nói lên** bao nhiêu listener đã hoàn tất. Một dashboard chỉ đếm `OrderPlaced` đã phát cũng không phản ánh tình trạng giữ hàng.
+In operations, the count of successful order HTTP requests **does not indicate** how many listeners have completed. A dashboard counting only emitted `OrderPlaced` events does not reflect reservation status either.
 
-Các thông tin nên thu thập (tên field là **quy ước minh họa của ứng dụng**, không phải schema bắt buộc của Spring Modulith):
+Information worth collecting (field names are **illustrative application conventions**, not a mandatory Spring Modulith schema):
 
-| Thuộc tính | Dùng để |
+| Property | Used for |
 | --- | --- |
-| `eventId`, `orderId` | Kết nối log của publisher và các consumer |
-| `listener`/`consumerModule` | Biết chính xác publication đích nào còn lỗi |
-| `occurredAt`, `receivedAt` | Ước tính độ trễ phát đến nhận; phân biệt timestamp nguồn |
-| `transactionOutcome` | Phân biệt commit B, rollback B và kết quả nghiệp vụ |
-| `attempt`, `failureCategory` | Theo dõi số lần retry và nhóm lỗi |
-| `publicationStatus` | Xác định publication đã hoàn tất hoặc còn chờ, khi registry được cấu hình |
-| `reservationStatus` | Biết ý nghĩa nghiệp vụ, không chỉ trạng thái hạ tầng |
+| `eventId`, `orderId` | Correlating publisher and consumer logs |
+| `listener`/`consumerModule` | Pinpointing exactly which target publication is failing |
+| `occurredAt`, `receivedAt` | Estimating publish-to-receive latency; distinguishing source timestamp |
+| `transactionOutcome` | Distinguishing B commit, B rollback, and business outcome |
+| `attempt`, `failureCategory` | Tracking retry counts and error classes |
+| `publicationStatus` | Determining whether publication is complete or pending when registry is configured |
+| `reservationStatus` | Knowing business meaning, not just infrastructure status |
 
-Ví dụ log cấu trúc ở consumer:
+Example structured log at the consumer:
 
 ```text
 eventType=OrderPlaced
@@ -725,94 +725,94 @@ failureCategory=TRANSIENT_DATABASE_ERROR
 publicationStatus=INCOMPLETE
 ```
 
-Log này chỉ là **ví dụ**, các trường cần lấy từ telemetry thực tế chứ không đoán trạng thái publication. Không ghi mật khẩu hoặc dữ liệu cá nhân không cần thiết trong log. ID của từng đơn phù hợp với log/trace, **không nên dùng làm metric label có cardinality rất cao**.
+This log is strictly an **example**; populate fields from real telemetry rather than guessing publication state. Never log passwords or unnecessary personal data. Individual order IDs belong in logs/traces, **not as high-cardinality metric labels**.
 
-Các chỉ số nên theo dõi là số publication chưa hoàn tất theo listener, tuổi publication lâu nhất, tỷ lệ callback lỗi, thời gian B xử lý, số lần idempotency chặn trùng, số đơn kẹt `PENDING_STOCK` và mức sử dụng connection pool/executor.
+Key metrics to watch: incomplete publications per listener, oldest publication age, callback failure rate, transaction B duration, idempotency deduplication hits, orders stuck in `PENDING_STOCK`, and connection pool/executor saturation.
 
-## 14. Những hiểu nhầm cần tránh
+## 14. Misconceptions to avoid
 
-| Hiểu nhầm | Điều đúng cần ghi nhớ |
+| Misconception | Correct fact to remember |
 | --- | --- |
-| “AFTER_COMMIT nghĩa là tự có transaction mới.” | Phase của listener và propagation là hai khía cạnh khác nhau. |
-| “`@Transactional` với mặc định REQUIRED luôn an toàn sau commit.” | Cần nhận diện tài nguyên còn gắn với thread; dùng `REQUIRES_NEW` khi cần một transaction độc lập. |
-| “Chỉ cần dùng `@Async` là có transaction riêng.” | `@Async` chỉ đổi đường thực thi; transaction phải được khai báo/quản lý. |
-| “`REQUIRES_NEW` làm cả A và B commit/rollback chung.” | B độc lập; không rollback ngược A đã commit. |
-| “Gọi method `@Transactional` bằng `this.method()` luôn kích hoạt transaction.” | Với proxy AOP thông thường, self-invocation có thể bỏ qua interceptor. |
-| “Mọi repository trong callback dùng cùng transaction B.” | Cần xem transaction manager, data source, propagation và tài nguyên thật sự. |
-| “Đã có Event Publication Registry thì không nhận trùng.” | Publication có thể replay; consumer cần idempotency. |
-| “Listener trả về bình thường chắc chắn nghiệp vụ xong.” | Có thể nuốt lỗi hoặc chỉ khởi chạy công việc ngoài transaction. |
-| “Tăng executor thread giúp listener chạy nhanh vô hạn.” | Có thể làm cạn pool kết nối, tăng contention và thời gian retry. |
-| “Sau commit là chắc chắn email đã được gửi.” | Listener có thể chưa chạy; gửi email còn là side effect ngoài transaction. |
-| “Gọi trực tiếp listener trong unit test là đã test transaction.” | Cần Spring context, transaction thực và trạng thái bền vững. |
+| "AFTER_COMMIT means a new transaction automatically." | Listener phase and transaction propagation are two separate concerns. |
+| "`@Transactional` with default REQUIRED is always safe after commit." | Watch for resources still bound to the thread; use `REQUIRES_NEW` when an independent transaction is needed. |
+| "Just adding `@Async` creates a separate transaction." | `@Async` only changes execution path; transactions must be declared/managed explicitly. |
+| "`REQUIRES_NEW` makes both A and B commit/roll back together." | B is independent; it never rolls back an already-committed A. |
+| "Calling a `@Transactional` method via `this.method()` always activates a transaction." | Under standard AOP proxies, self-invocation bypasses the interceptor. |
+| "Every repository in the callback shares transaction B." | Check transaction managers, data sources, propagation, and actual resources. |
+| "Having the Event Publication Registry prevents duplicate delivery." | Publications can replay; consumers need idempotency. |
+| "Listener returning normally means the business work is done." | Errors may have been swallowed or non-transactional work only kicked off. |
+| "Increasing executor threads makes listeners infinitely faster." | Can exhaust connection pools, increase contention, and amplify retries. |
+| "After commit means the email was definitely sent." | Listener may not have run yet; sending email is an external side effect. |
+| "Calling the listener directly in a unit test tests transactions." | You need a Spring context, real transactions, and durable state assertions. |
 
-## 15. Bài tập thực hành: Transaction mới cho một listener giữ hàng
+## 15. Hands-on exercise: new transaction for a stock-reservation listener
 
-**Bối cảnh:** Một modular monolith có module `order`, `inventory` và `notification`. Khi đơn được tiếp nhận, `order` ghi `PENDING_STOCK` và phát `OrderPlaced`. `inventory` giữ hàng sau commit; `notification` gửi thông báo tiếp nhận bằng quy trình riêng.
+**Scenario:** a modular monolith has `order`, `inventory`, and `notification` modules. When an order is accepted, `order` saves `PENDING_STOCK` and publishes `OrderPlaced`. `inventory` reserves stock after commit; `notification` sends an acknowledgment through its own flow.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Tạo `OrderPlaced(eventId, orderId, occurredAt, lines)` dưới API công khai của `order`, bảo đảm payload là snapshot và validation số lượng dương.
-2. Tạo `PlaceOrderService.place(...)` với `@Transactional`, lưu đơn và gọi `ApplicationEventPublisher.publishEvent(...)` trong transaction A.
-3. Tạo `ReserveStockOnOrderPlaced` ở `inventory.internal` với `@ApplicationModuleListener`; xác định transaction B bao quanh công việc nào và vì sao B độc lập A.
-4. Thử dùng `@TransactionalEventListener(AFTER_COMMIT)` **không khai báo transaction mới** cho thao tác ghi, so sánh bằng integration test với phương án dùng `REQUIRES_NEW`.
-5. Tạo lỗi trước khi A commit: chứng minh listener after-commit không ghi reservation của đơn đã rollback.
-6. Tạo lỗi trong B: chứng minh A vẫn commit, B rollback và đơn vẫn ở trạng thái chờ.
-7. Thêm khóa idempotency `(orderId, INITIAL_HOLD)` và unique constraint; nhận lại cùng event hai lần chỉ giữ hàng một lần.
-8. Thử hai lượt retry chạy đồng thời để kiểm tra race condition; không chỉ dùng mock repository trong bộ nhớ.
-9. Cấu hình Event Publication Registry bằng store phù hợp của dự án; quan sát publication còn incomplete khi B lỗi và cách phục hồi theo API của phiên bản hiện dùng.
-10. Cho B commit rồi giả lập lỗi trước khi ghi nhận publication hoàn tất; chạy replay và chứng minh không tạo tác dụng phụ trùng.
-11. Với notification, thay việc gọi email trực tiếp bằng ghi outbox trong transaction B; diễn giải “listener hoàn tất” khác “email đã được giao” như thế nào.
-12. Bổ sung integration test với `TransactionTemplate` cho ranh giới A, cơ chế chờ có timeout cho listener async, kiểm tra dữ liệu bền vững và chạy `ApplicationModules.verify()`.
+1. Create `OrderPlaced(eventId, orderId, occurredAt, lines)` under `order`'s public API, ensuring the payload is a snapshot and validates positive quantities.
+2. Create `PlaceOrderService.place(...)` with `@Transactional`, saving the order and calling `ApplicationEventPublisher.publishEvent(...)` inside transaction A.
+3. Create `ReserveStockOnOrderPlaced` in `inventory.internal` with `@ApplicationModuleListener`; identify which work transaction B wraps and why B is independent of A.
+4. Try using `@TransactionalEventListener(AFTER_COMMIT)` **without declaring a new transaction** for writes, and compare via integration test with the `REQUIRES_NEW` approach.
+5. Induce an error before A commits: prove the post-commit listener records no reservation for the rolled-back order.
+6. Induce an error inside B: prove A still commits, B rolls back, and the order stays in waiting status.
+7. Add idempotency key `(orderId, INITIAL_HOLD)` and a unique constraint; receiving the same event twice reserves stock only once.
+8. Trigger two concurrent retries to test race conditions; do not rely solely on an in-memory mock repository.
+9. Configure the Event Publication Registry with a suitable store for your project; observe incomplete publications when B fails and how recovery works in your version's API.
+10. Let B commit, then simulate a failure before recording publication completion; run replay and prove no duplicate side effects occur.
+11. For `notification`, replace direct email sending with persisting an outbox entry inside transaction B; explain how "listener completed" differs from "email delivered."
+12. Add integration tests using `TransactionTemplate` for boundary A, timeout-bounded waiting for async listeners, durable data checks, and run `ApplicationModules.verify()`.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Transaction B rollback thì có thể ném exception để rollback lại transaction A không?
+**Question 1.** If transaction B rolls back, can throwing an exception roll back transaction A?
 
-**Trả lời:** Không nếu A đã commit. B có thể truyền thông tin thất bại tới quy trình nghiệp vụ và cần cơ chế retry hoặc xử lý bù, nhưng không khôi phục transaction A đã hoàn tất.
+**Answer:** Not if A has already committed. B can communicate failure back to the business workflow and rely on retries or compensation, but cannot revert a completed transaction A.
 
-**Câu 2.** Có thể đặt `@Transactional(REQUIRES_NEW)` lên service mà listener gọi nội bộ trong cùng object rồi kết luận đã mở B không?
+**Question 2.** Can you put `@Transactional(REQUIRES_NEW)` on a service method called internally within the same object by the listener and conclude B was opened?
 
-**Trả lời:** Không thể kết luận chỉ từ annotation; self-invocation qua proxy AOP thông thường không được intercept. Nên gọi một bean transactional khác hoặc dùng transaction programmatic và test commit.
+**Answer:** You cannot conclude that from the annotation alone; self-invocation via standard AOP proxies is not intercepted. Call a separate transactional bean or use programmatic transactions and test actual commits.
 
-**Câu 3.** Vì sao sau khi B commit thành công vẫn có thể cần idempotency?
+**Question 3.** Why is idempotency still needed after B commits successfully?
 
-**Trả lời:** B có thể commit trước khi Event Publication Registry ghi nhận hoàn tất. Khi replay publication chưa hoàn tất, cùng event có thể được giao lại. Service giữ hàng phải bảo vệ bất biến.
+**Answer:** B can commit before the Event Publication Registry records completion. When replaying incomplete publications, the same event may be redelivered. The reservation service must protect its invariant.
 
-**Câu 4.** `@ApplicationModuleListener` có phải giải pháp phù hợp khi `order` bắt buộc phải biết kết quả giữ hàng trước khi trả HTTP 200?
+**Question 4.** Is `@ApplicationModuleListener` suitable when `order` must know the reservation result before returning HTTP 200?
 
-**Trả lời:** Không phải mặc định. Listener sau commit bất đồng bộ không cung cấp kết quả đồng bộ cho use case nguồn. Có thể cần API đồng bộ, orchestration và trạng thái trả về khác tùy yêu cầu nghiệp vụ.
+**Answer:** Not by default. Asynchronous post-commit listeners do not return synchronous results to the source use case. You may need a synchronous API, orchestration, and different response states depending on business requirements.
 
-**Câu 5.** Callback trả về thành công sau khi ghi outbox, nhưng email provider chưa nhận yêu cầu. Publication đã “xong” nghĩa là gì?
+**Question 5.** The callback returns successfully after writing to the outbox, yet the email provider has not received the request yet. What does "publication completed" mean?
 
-**Trả lời:** Nghĩa là nhiệm vụ **ghi outbox bền vững** của callback đã hoàn tất theo hợp đồng; việc gửi email thành công là công việc và trạng thái khác cần được theo dõi riêng.
+**Answer:** It means the callback's **durable outbox-persistence** job completed per contract; actual email delivery is a separate task and status tracked independently.
 
-## 16. Checklist lựa chọn transaction cho listener
+## 16. Checklist for choosing listener transactions
 
-Trước khi triển khai, hãy trả lời theo thứ tự:
+Before implementing, answer in order:
 
-1. Event được phát trong transaction nào và **đã commit** khi consumer bắt đầu hay chưa?
-2. Handler đang dùng `@EventListener`, `@TransactionalEventListener` hay `@ApplicationModuleListener`?
-3. Handler cần chạy đồng bộ hay bất đồng bộ, ở phase nào?
-4. Listener có ghi database hay chỉ đọc/quan sát? Nếu ghi, **transaction mới được mở ở đâu**?
-5. Propagation thực tế là `REQUIRED` hay `REQUIRES_NEW`? Lời gọi đã đi qua Spring proxy chưa?
-6. Transaction manager nào điều khiển đúng tài nguyên database mà consumer ghi?
-7. Nếu B rollback sau A commit, trạng thái nghiệp vụ và đường phục hồi là gì?
-8. Có publication được lưu bền vững và cơ chế replay đã được cấu hình, kiểm thử hay chưa?
-9. Khóa idempotency, ràng buộc unique và chính sách concurrent delivery là gì?
-10. Callback có side effect ra email, broker hoặc API ngoài không; nếu có cần outbox/đối soát không?
-11. Test có chứng minh **commit thực sự**, rollback đúng phạm vi và replay không trùng không?
-12. Metrics/log có phân biệt trạng thái transaction B, publication và kết quả nghiệp vụ không?
+1. In which transaction is the event published, and has it **committed** before the consumer starts?
+2. Is the handler using `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener`?
+3. Should the handler run synchronously or asynchronously, and in which phase?
+4. Does the listener write to the database or only read/observe? If writing, **where is the new transaction opened**?
+5. Is the effective propagation `REQUIRED` or `REQUIRES_NEW`? Does the call pass through a Spring proxy?
+6. Which transaction manager governs the exact database resource the consumer writes to?
+7. If B rolls back after A commits, what are the business state and recovery path?
+8. Is the publication durably stored, and is the replay mechanism configured and tested?
+9. What are the idempotency key, unique constraint, and concurrent delivery policy?
+10. Does the callback have side effects on email, brokers, or external APIs; if so, is an outbox/reconciliation needed?
+11. Do tests prove **real commits**, properly scoped rollbacks, and duplicate-free replays?
+12. Do metrics/logs distinguish transaction B outcome, publication status, and business result?
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-**Listener và transaction mới** là hai quyết định phải đi cùng nhau: **chạy sau commit** bảo đảm consumer chỉ phản ứng trước giao dịch nguồn đã thành công; **transaction độc lập** bảo đảm các thay đổi dữ liệu của consumer có điểm commit/rollback riêng.
+**Listeners and new transactions** are two decisions that must go together: **running after commit** ensures consumers only react to succeeded source transactions; **an independent transaction** ensures consumer data changes have their own commit/rollback boundary.
 
-- `@TransactionalEventListener(AFTER_COMMIT)` quy định phase, không tự mở transaction mới.
-- `REQUIRES_NEW` là propagation dành cho trường hợp cần transaction mới thực sự; `REQUIRED` có semantics khác và self-invocation có thể bỏ qua Spring AOP proxy.
-- `@ApplicationModuleListener` của Spring Modulith là cách thuận tiện kết hợp listener sau commit, bất đồng bộ và transaction riêng trong ứng dụng theo module.
-- Khi A đã commit, B thất bại **không rollback ngược** A. Hãy dùng trạng thái chờ, phản hồi nghiệp vụ, phục hồi và idempotency.
-- Event Publication Registry giúp theo dõi publication, nhưng không tự loại bỏ lỗi giữa commit B và đánh dấu hoàn tất.
-- External side effects cần cơ chế riêng như outbox, deduplication hoặc đối soát; không mặc nhiên nằm trong transaction database.
-- Chỉ kiểm thử gọi listener là chưa đủ: cần chứng minh transaction thật, dữ liệu bền vững, xử lý đồng thời và replay an toàn.
+- `@TransactionalEventListener(AFTER_COMMIT)` specifies the phase; it does not automatically open a new transaction.
+- `REQUIRES_NEW` is the propagation for cases genuinely needing a new transaction; `REQUIRED` has different semantics and self-invocation can bypass Spring's AOP proxy.
+- Spring Modulith's `@ApplicationModuleListener` is a convenient way to combine post-commit, async, and separate-transaction execution in a modular application.
+- Once A commits, B failing **does not roll back** A. Use pending states, business feedback, recovery, and idempotency.
+- The Event Publication Registry helps track publications, yet does not eliminate failures between B committing and completion being marked.
+- External side effects need dedicated mechanisms such as an outbox, deduplication, or reconciliation; they do not automatically participate in database transactions.
+- Merely testing that a listener is called is insufficient: prove real transactions, durable data, concurrent handling, and safe replays.
 
-Nắm rõ ranh giới giữa transaction của publisher và transaction mới của listener giúp Spring Modulith duy trì giao tiếp giảm phụ thuộc giữa các module mà vẫn kiểm soát được lỗi, dữ liệu và tính đáng tin cậy của luồng application events.
+Understanding the boundary between the publisher's transaction and the listener's new transaction helps Spring Modulith maintain low coupling between modules while keeping errors, data consistency, and application-event flow reliability under control.

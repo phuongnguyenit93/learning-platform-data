@@ -1,25 +1,25 @@
-# Thực hành tổng hợp: Cấu hình ContextSource với base DN và bind account
+# Integrated Practice: Configuring ContextSource with Base DN and Bind Account
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một ứng dụng Spring Boot cần đọc thông tin nhân viên từ LDAP directory nhưng không được truy cập bằng tài khoản quản trị. Nhóm phát triển tạo một **bind account** chỉ có quyền tìm kiếm và đọc những thuộc tính cần thiết, cấu hình **base DN** cho vùng dữ liệu ứng dụng, rồi sử dụng **Spring LDAP** để tìm entry theo `uid`.
+A Spring Boot application needs to read employee information from an LDAP directory, but it must not access the directory using an administrator account. The development team creates a **bind account** with permission only to search and read the required attributes, configures the **base DN** for the application's data scope, and then uses **Spring LDAP** to look up entries by `uid`.
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_LDAP**, bài này kết hợp kiến thức DN, schema, LDAP filter, `LdapTemplate`, `LdapClient`, ODM, `ContextSource`, xác thực, TLS, xử lý lỗi và kiểm thử an toàn. Trọng tâm trực tiếp là **cấu hình `LdapContextSource` với base DN và service bind account**, sau đó chứng minh bằng truy vấn thực tế rằng hệ thống dùng đúng server, đúng danh tính và đúng phạm vi tìm kiếm.
+In the **Integrated Practice** chapter of the **SPRING_LDAP** module, this lab combines knowledge of DNs, schemas, LDAP filters, `LdapTemplate`, `LdapClient`, ODM, `ContextSource`, authentication, TLS, error handling, and safe testing. The direct focus is **configuring `LdapContextSource` with a base DN and a service bind account**, and then proving with real queries that the system uses the right server, the right identity, and the right search scope.
 
-**Sau bài học, người học cần:**
+**After this lesson, learners should be able to:**
 
-1. Giải thích được sự khác biệt giữa `ContextSource.setBase(...)`, `setUserDn(...)` và DN của entry tìm kiếm.
-2. Tạo Spring-managed bean `LdapContextSource` kết nối LDAPS bằng bind account; không hard-code mật khẩu.
-3. Cấu hình `LdapTemplate` trên context đó và viết search có filter an toàn, scope phù hợp, chỉ lấy attribute cần thiết.
-4. Kiểm thử thành công/không tìm thấy, base sai, bind sai, ACL thiếu, TLS không hợp lệ và lỗi kết nối.
-5. Phân biệt service bind dùng để đọc directory với user bind dùng để xác thực mật khẩu.
-6. Nộp bằng chứng kiểm thử đã ẩn thông tin nhạy cảm và checklist trước khi vận hành.
+1. Explain the difference between `ContextSource.setBase(...)`, `setUserDn(...)`, and the DN of a searched entry.
+2. Create a Spring-managed `LdapContextSource` bean that connects over LDAPS using a bind account without hard-coding the password.
+3. Configure `LdapTemplate` on that context and write a search with a safe filter, an appropriate scope, and only the required attributes.
+4. Test success/not-found cases, wrong base, wrong bind, missing ACLs, invalid TLS, and connection failures.
+5. Distinguish a service bind used to read the directory from a user bind used to verify a password.
+6. Submit redacted test evidence and a pre-operation checklist.
 
-**Công nghệ minh họa:** Java 17+, Spring Boot 3.x, Spring LDAP 3.x, JNDI `javax.naming`, một LDAP server thử nghiệm. Tên package/method và cấu hình cụ thể cần được đối chiếu với phiên bản thực tế khi tích hợp. Bài viết là hướng dẫn và ví dụ, **không tuyên bố code đã chạy trên một server thật**.
+**Demonstrated technologies:** Java 17+, Spring Boot 3.x, Spring LDAP 3.x, JNDI `javax.naming`, and a test LDAP server. Specific package/method names and configuration must be checked against the actual version during integration. This article provides guidance and examples; **it does not claim that the code has been run against a live server**.
 
-## 2. Sơ đồ thư mục và thông số lab
+## 2. Directory Tree and Lab Parameters
 
-Giả sử DIT (*Directory Information Tree*) của môi trường thử nghiệm như sau:
+Suppose the DIT (*Directory Information Tree*) of the test environment is as follows:
 
 ```text
 dc=example,dc=org
@@ -40,33 +40,33 @@ dc=example,dc=org
     └── cn=svc-reader
 ```
 
-Đây là **cây minh họa**, không phải dữ liệu LDAP/LDIF hoàn chỉnh. DN đầy đủ của các entry mẫu được nối từ RDN của entry và những cấp cha. Ví dụ:
+This is an **illustrative tree**, not complete LDAP/LDIF data. The full DN of sample entries is formed by combining the entry's RDN with its parent levels. For example:
 
-| Khái niệm | Giá trị mẫu | Vai trò |
+| Concept | Sample Value | Role |
 | --- | --- | --- |
-| Server URL | `ldaps://directory.example.org:636` | Endpoint LDAP bảo vệ bằng TLS |
-| Context base DN | `dc=example,dc=org` | Suffix được cấu hình trong `LdapContextSource` |
-| Service bind DN | `cn=svc-reader,ou=system,dc=example,dc=org` | Danh tính kỹ thuật dùng cho search |
-| Search base tương đối | `ou=people` | Vùng tìm kiếm từ context base |
-| Base DN search đầy đủ | `ou=people,dc=example,dc=org` | Base server nhận khi dùng query mẫu |
-| DN của Linh | `uid=linh,ou=people,dc=example,dc=org` | Entry trực tiếp trong `ou=people` |
-| DN của An | `uid=an,ou=engineering,ou=people,dc=example,dc=org` | Entry ở OU lồng nhau |
-| LDAP filter | `(&(objectClass=inetOrgPerson)(uid=linh))` | Điều kiện tìm đúng loại entry và uid |
-| Returning attributes | `uid`, `cn`, `mail` | Trường cần hiển thị |
+| Server URL | `ldaps://directory.example.org:636` | TLS-protected LDAP endpoint |
+| Context base DN | `dc=example,dc=org` | Suffix configured in `LdapContextSource` |
+| Service bind DN | `cn=svc-reader,ou=system,dc=example,dc=org` | Technical identity used for searching |
+| Relative search base | `ou=people` | Search area relative to the context base |
+| Full search base DN | `ou=people,dc=example,dc=org` | Base received by the server for the sample query |
+| Linh's DN | `uid=linh,ou=people,dc=example,dc=org` | Direct entry under `ou=people` |
+| An's DN | `uid=an,ou=engineering,ou=people,dc=example,dc=org` | Entry in a nested OU |
+| LDAP filter | `(&(objectClass=inetOrgPerson)(uid=linh))` | Condition matching the entry type and uid |
+| Returning attributes | `uid`, `cn`, `mail` | Fields to display |
 
-**Phân biệt ba loại DN:**
+**Distinguishing the three types of DNs:**
 
-- **Base DN**: vùng gốc của những thao tác tương đối với `ContextSource`; nó **không phải tài khoản đăng nhập**.
-- **Bind DN**: danh tính của account kết nối vào LDAP server; quyền truy cập được kiểm soát bởi ACL/chính sách server.
-- **Entry DN**: tên duy nhất của một entry trong DIT; có thể được tìm thấy sau search hoặc dùng để lookup trực tiếp.
+- **Base DN**: root area for operations relative to `ContextSource`; it is **not a login account**.
+- **Bind DN**: identity of the account connecting to the LDAP server; access rights are controlled by server ACLs/policies.
+- **Entry DN**: unique name of an entry in the DIT; it can be found via a search or used for a direct lookup.
 
-Nếu directory thật dùng `dc=corp,dc=example,dc=org` hoặc schema Active Directory khác, cần thay toàn bộ tham số tương ứng. Không suy rằng `uid`, `inetOrgPerson` hoặc `ou=people` có sẵn trong mọi hệ thống.
+If a real directory uses `dc=corp,dc=example,dc=org` or a different Active Directory schema, replace all parameters accordingly. Do not assume `uid`, `inetOrgPerson`, or `ou=people` exist in every system.
 
-### Kiến trúc request cần hoàn thành
+### Request Architecture to Implement
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng / bài test"] --> B["DirectoryPeopleService"]
+    A["Application / Test"] --> B["DirectoryPeopleService"]
     B --> C["LdapTemplate"]
     C --> D["LdapContextSource"]
     D -->|"LDAPS + bind svc-reader"| E["LDAP directory"]
@@ -75,36 +75,36 @@ flowchart LR
     B --> F["PersonSummary"]
 ```
 
-`ContextSource` quản lý cách tạo context; `LdapTemplate` quản lý thao tác search/lookup và vòng đời context. `LdapClient` là API fluent ở phiên bản hỗ trợ, còn ODM ánh xạ LDAP entry thành object. Các API đó **không tự tạo service account hoặc ACL trên server**.
+`ContextSource` manages how contexts are created; `LdapTemplate` manages search/lookup operations and context lifecycle. `LdapClient` is a fluent API in supported versions, and ODM maps LDAP entries to objects. Those APIs **do not automatically create service accounts or ACLs on the server**.
 
-## 3. Điều kiện chuẩn bị trước khi lập trình
+## 3. Prerequisites Before Coding
 
-Cần có một server **lab/test** mà bạn được phép kết nối, không tự ý sử dụng directory production cho thử nghiệm phá kết nối hoặc sai mật khẩu.
+You need a **lab/test** server that you are authorized to connect to; do not arbitrarily use a production directory for connection-breaking or bad-password tests.
 
-**Đầu vào cần xin từ người quản trị LDAP:**
+**Inputs to request from the LDAP administrator:**
 
-- FQDN, port và phương thức TLS chính thức của server.
-- Naming context/base DN thực tế.
-- Service bind DN có quyền search subtree `ou=people` và đọc `uid`, `cn`, `mail`.
-- Secret tương ứng, được cấp qua kênh bảo mật.
-- Một `uid` thử nghiệm có thật và một `uid` xác nhận không tồn tại.
-- Thông tin schema/matching rule, nhóm/OU con và ACL cần kiểm thử.
-- CA certificate hoặc truststore tin cậy cho LDAP server.
+- Official FQDN, port, and TLS method of the server.
+- Actual naming context/base DN.
+- Service bind DN with permission to search the `ou=people` subtree and read `uid`, `cn`, and `mail`.
+- Corresponding secret, delivered via a secure channel.
+- One real test `uid` and one `uid` confirmed not to exist.
+- Schema/matching rule details, child groups/OUs, and ACLs to test.
+- Trusted CA certificate or truststore for the LDAP server.
 
-Không dùng `rootdn` hoặc domain admin thay service account chỉ vì tiện; ưu tiên quyền **đọc tối thiểu** và khả năng thu hồi/rotate mật khẩu.
+Do not use `rootdn` or domain admin in place of a service account just for convenience; prefer **least-privilege read access** and password revocation/rotation capability.
 
-### Kiểm tra server bằng CLI khi được cho phép
+### Verifying the Server via CLI When Permitted
 
-Trên máy có OpenLDAP client và CA trust đã được thiết lập, có thể dùng:
+On a machine with the OpenLDAP client and CA trust configured, you can run:
 
 ```bash
-# -W: nhập mật khẩu ở lời nhắc; không đặt mật khẩu vào -w/command line.
+# -W: prompt for the password; do not pass the password in -w/command line.
 ldapwhoami -x \
   -H ldaps://directory.example.org:636 \
   -D "cn=svc-reader,ou=system,dc=example,dc=org" \
   -W
 
-# Với ldapsearch CLI, -b nhận base DN ĐẦY ĐỦ.
+# With the ldapsearch CLI, -b accepts the FULL base DN.
 ldapsearch -LLL -x \
   -H ldaps://directory.example.org:636 \
   -D "cn=svc-reader,ou=system,dc=example,dc=org" \
@@ -114,17 +114,17 @@ ldapsearch -LLL -x \
   uid cn mail
 ```
 
-Kết quả mong đợi khi dữ liệu mẫu tồn tại là entry có `uid=linh` cùng các field được phép đọc. Lỗi `invalidCredentials`, `noSuchObject` và lỗi chứng chỉ cần được xử lý theo nguyên nhân, không dùng tùy chọn bỏ xác minh TLS.
+The expected result when the sample data exists is an entry with `uid=linh` and the permitted fields. `invalidCredentials`, `noSuchObject`, and certificate errors must be diagnosed by root cause; do not use options that disable TLS verification.
 
-**Lưu ý:** CLI OpenLDAP có cấu hình CA riêng (ví dụ `LDAPTLS_CACERT`), trong khi Java dùng truststore/provider TLS của JVM. CLI chạy được không tự chứng minh JVM đã được cấu hình trust đúng.
+**Note:** The OpenLDAP CLI has its own CA configuration (e.g., `LDAPTLS_CACERT`), whereas Java uses the JVM's truststore/TLS provider. A working CLI call does not by itself prove the JVM truststore is configured properly.
 
-## 4. Tạo Spring Boot project
+## 4. Creating the Spring Boot Project
 
-Có thể dùng một project Spring Boot Java 17+ đã có plugin quản lý dependency, thêm các dependency tối thiểu trong Gradle:
+You can use a Java 17+ Spring Boot project that already has dependency management configured, adding the minimal dependencies in Gradle:
 
 ```groovy
-// Phần dependencies của build.gradle; project cần sẵn plugin Spring Boot
-// và dependency management/BOM phiên bản tương thích.
+// dependencies block of build.gradle; the project needs the Spring Boot plugin
+// and a compatible dependency management/BOM version.
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter'
     implementation 'org.springframework.ldap:spring-ldap-core'
@@ -133,9 +133,9 @@ dependencies {
 }
 ```
 
-Không cần tạo REST endpoint chỉ để kiểm thử connection. Nếu dự án có `spring-boot-starter-data-ldap` và tự cấu hình `spring.ldap.*`, hãy kiểm tra các bean đã tồn tại để tránh tạo `LdapTemplate` hoặc `ContextSource` trùng nhau. Lab này dùng bean **cấu hình thủ công** với prefix `practice.ldap`.
+There is no need to create a REST endpoint just to test the connection. If the project includes `spring-boot-starter-data-ldap` and configures `spring.ldap.*`, check existing beans to avoid creating duplicate `LdapTemplate` or `ContextSource` beans. This lab uses **manually configured** beans with the `practice.ldap` prefix.
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ```text
 src/main/java/org/example/ldappractice/
@@ -148,7 +148,7 @@ src/test/java/org/example/ldappractice/
 └── DirectoryPeopleIntegrationTest.java
 ```
 
-Lớp khởi động:
+Startup class:
 
 ```java
 package org.example.ldappractice;
@@ -164,9 +164,9 @@ public class LdapPracticeApplication {
 }
 ```
 
-## 5. Cấu hình thuộc tính và secret
+## 5. Configuring Properties and Secrets
 
-Trong `application.yml`, khai báo:
+In `application.yml`, declare:
 
 ```yaml
 practice:
@@ -178,34 +178,34 @@ practice:
     people-base: ${APP_LDAP_PEOPLE_BASE:ou=people}
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `APP_LDAP_URL`: endpoint thật, dùng LDAPS với hostname khớp certificate.
-- `APP_LDAP_BASE_DN`: naming context chung, ví dụ `dc=example,dc=org`.
-- `APP_LDAP_BIND_DN`: DN đầy đủ của **service account**, không phải DN người dùng đang đăng nhập.
-- `APP_LDAP_BIND_PASSWORD`: secret bắt buộc, không có fallback mặc định trong lab.
-- `APP_LDAP_PEOPLE_BASE`: OU tương đối với context base để tìm người dùng.
+- `APP_LDAP_URL`: real endpoint, using LDAPS with a hostname matching the certificate.
+- `APP_LDAP_BASE_DN`: shared naming context, e.g., `dc=example,dc=org`.
+- `APP_LDAP_BIND_DN`: full DN of the **service account**, not the DN of the user logging in.
+- `APP_LDAP_BIND_PASSWORD`: required secret, with no default fallback in the lab.
+- `APP_LDAP_PEOPLE_BASE`: OU relative to the context base for searching users.
 
-Không đưa password thật vào `application.yml`, source control, log hoặc ảnh chụp màn hình. Trong production, ưu tiên secret manager và cơ chế rotate. Không sử dụng password rỗng: tùy server/JNDI, credential rỗng có thể dẫn tới hành vi anonymous bind ngoài chủ đích.
+Never put real passwords in `application.yml`, source control, logs, or screenshots. In production, prefer a secret manager and rotation mechanism. Do not use an empty password: depending on the server/JNDI, empty credentials can lead to unintended anonymous bind behavior.
 
-**Ví dụ cách phân biệt hai base:**
+**Example of distinguishing the two bases:**
 
 ```text
 ContextSource.setBase("dc=example,dc=org")
 LdapQueryBuilder.base("ou=people")
 
-=> Search base tương ứng:
+=> Corresponding search base:
    ou=people,dc=example,dc=org
 
-Không ghi lại suffix trong query base:
+Do not repeat the suffix in the query base:
    ou=people,dc=example,dc=org
-vì có nguy cơ thành DN lặp:
+because it risks producing a duplicated DN:
    ou=people,dc=example,dc=org,dc=example,dc=org
 ```
 
-## 6. Khởi tạo `LdapContextSource` và `LdapTemplate`
+## 6. Initializing `LdapContextSource` and `LdapTemplate`
 
-Tạo `DirectoryLdapConfiguration.java`:
+Create `DirectoryLdapConfiguration.java`:
 
 ```java
 package org.example.ldappractice;
@@ -231,28 +231,28 @@ public class DirectoryLdapConfiguration {
 
         if (url == null || !url.startsWith("ldaps://")) {
             throw new IllegalArgumentException(
-                "Lab yêu cầu ldaps:// với certificate hợp lệ");
+                "Lab requires ldaps:// with a valid certificate");
         }
         if (baseDn == null || baseDn.isBlank()
                 || bindDn == null || bindDn.isBlank()
                 || bindPassword == null || bindPassword.isEmpty()) {
             throw new IllegalArgumentException(
-                "Cần base DN, bind DN và bind password không rỗng");
+                "Non-empty base DN, bind DN, and bind password are required");
         }
 
         LdapContextSource source = new LdapContextSource();
         source.setUrl(url);
         source.setBase(baseDn);
-        source.setUserDn(bindDn);    // Service DN đầy đủ.
+        source.setUserDn(bindDn);    // Full service DN.
         source.setPassword(bindPassword);
-        source.setPooled(false);    // Baseline: chưa bật JNDI native pooling.
+        source.setPooled(false);    // Baseline: JNDI native pooling is not enabled yet.
 
         Map<String, Object> environment = new HashMap<>();
         environment.put("com.sun.jndi.ldap.connect.timeout", "3000");
         environment.put("com.sun.jndi.ldap.read.timeout", "5000");
         source.setBaseEnvironmentProperties(environment);
 
-        // Spring sẽ gọi afterPropertiesSet() trong lifecycle của bean.
+        // Spring calls afterPropertiesSet() during the bean lifecycle.
         return source;
     }
 
@@ -264,31 +264,31 @@ public class DirectoryLdapConfiguration {
 }
 ```
 
-### 6.1. Đọc các dòng quan trọng
+### 6.1. Reading the Key Lines
 
-| Cấu hình | Tác dụng | Khi cấu hình sai |
+| Configuration | Effect | When Misconfigured |
 | --- | --- | --- |
-| `source.setUrl(url)` | Xác định máy chủ, giao thức, cổng | DNS, connection, TLS handshake thất bại |
-| `source.setBase(baseDn)` | Đặt suffix cho thao tác DN tương đối | Query có thể tìm sai subtree |
-| `source.setUserDn(bindDn)` | Định danh service account được dùng để bind | LDAP bind bị từ chối hoặc sai quyền |
-| `source.setPassword(...)` | Credential của service bind | `invalidCredentials`/account policy |
-| `source.setPooled(false)` | Loại trừ native JNDI pooling khỏi baseline | Khi bật pooling phải quản lý danh tính và validation |
-| `setBaseEnvironmentProperties` | Timeout JNDI connect/read | Không có kiểm soát thời gian mạng thích hợp |
-| `new LdapTemplate(source)` | API tìm kiếm, đọc, ghi dùng nguồn trên | Inject nhầm bean có thể đọc sai directory |
+| `source.setUrl(url)` | Specifies server, protocol, and port | DNS, connection, or TLS handshake failure |
+| `source.setBase(baseDn)` | Sets the suffix for relative DN operations | Queries may search the wrong subtree |
+| `source.setUserDn(bindDn)` | Identifies the service account used to bind | LDAP bind rejected or wrong permissions |
+| `source.setPassword(...)` | Service bind credential | `invalidCredentials`/account policy |
+| `source.setPooled(false)` | Excludes native JNDI pooling from the baseline | When enabling pooling, identity and validation must be managed |
+| `setBaseEnvironmentProperties` | JNDI connect/read timeouts | Lack of proper network time control |
+| `new LdapTemplate(source)` | Search, read, and write API using the above source | Injecting the wrong bean may read the wrong directory |
 
-Các giá trị timeout là **ví dụ**; phải điều chỉnh theo SLO/độ trễ mạng và cấu hình server. `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` là thuộc tính của JNDI provider, khác với LDAP search time limit.
+The timeout values are **examples**; adjust them to your SLO/network latency and server configuration. `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` are JNDI provider properties, distinct from the LDAP search time limit.
 
-**Không gọi `afterPropertiesSet()` thủ công** trong bean `@Configuration`: Spring quản lý lifecycle của đối tượng. Nếu tự tạo `LdapContextSource` ngoài container thì quy trình khởi tạo có thể khác.
+**Do not call `afterPropertiesSet()` manually** inside a `@Configuration` bean: Spring manages the object's lifecycle. If you instantiate `LdapContextSource` manually outside the container, initialization steps may differ.
 
-### 6.2. Tại sao một bean được dùng chung nhưng không dùng chung một `DirContext`?
+### 6.2. Why a Bean Is Shared Without Sharing a Single `DirContext`
 
-`LdapTemplate` có thể là singleton phục vụ nhiều request. Tuy nhiên, đó **không có nghĩa mọi request dùng một `DirContext` mutable duy nhất**. Template thực thi thao tác và quản lý cấp/đóng/trả context. Không cất một `DirContext` lấy từ `ContextSource` vào static field hay truyền sang thread khác để gọi đồng thời.
+`LdapTemplate` can be a singleton serving many requests. However, that **does not mean every request uses a single mutable `DirContext`**. The template executes operations and manages acquiring/closing/returning contexts. Do not store a `DirContext` obtained from `ContextSource` in a static field or pass it across threads for concurrent calls.
 
-Pooling sẽ được cân nhắc khi đã biết kết nối/bind đúng và có benchmark; không bật một pool trộn danh tính service account với người dùng đang đăng nhập.
+Pooling should be considered once connection/bind correctness is verified and benchmarks are available; never enable a pool that mixes service account identities with logged-in user identities.
 
-## 7. Viết service tra cứu user
+## 7. Writing the User Lookup Service
 
-Tạo `DirectoryPeopleService.java`:
+Create `DirectoryPeopleService.java`:
 
 ```java
 package org.example.ldappractice;
@@ -322,7 +322,7 @@ public class DirectoryPeopleService {
 
     public List<PersonSummary> findByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -354,7 +354,7 @@ public class DirectoryPeopleService {
 }
 ```
 
-Khi `uid=linh`, Spring LDAP gửi truy vấn tương đương:
+When `uid=linh`, Spring LDAP sends an equivalent query:
 
 ```text
 Base:   ou=people,dc=example,dc=org
@@ -363,50 +363,50 @@ Filter: (&(objectClass=inetOrgPerson)(uid=linh))
 Attrs:  uid, cn, mail
 ```
 
-Với `SUBTREE`, user ở `ou=engineering,ou=people` cũng có thể được tìm thấy. Nếu chỉ dùng `ONELEVEL` ở `ou=people` thì user ở OU con không xuất hiện; đó là thay đổi **ngữ nghĩa search**, không phải tối ưu miễn phí.
+With `SUBTREE`, a user under `ou=engineering,ou=people` can also be found. If you use only `ONELEVEL` at `ou=people`, users in child OUs will not appear; that is a change in **search semantics**, not a free optimization.
 
-### 7.1. Những quyết định thiết kế trong query
+### 7.1. Design Decisions in the Query
 
-- `.where("uid").is(uid)` biểu diễn **equality filter** và xử lý escape của giá trị theo LDAP filter; không ghép chuỗi filter với input chưa kiểm soát.
-- `.attributes("uid","cn","mail")` tránh lấy `jpegPhoto`, certificate, `memberOf` hay thuộc tính lớn không dùng.
-- `.countLimit(3)` có thể giữ kết quả nhỏ cho tra cứu định danh, nhưng khi chạm server limit có thể gây exception; **không được coi kết quả một phần là đầy đủ**.
-- `.timeLimit(2000)` giới hạn thời gian xử lý search theo API, không thay cho connect/read timeout.
-- `firstString` kiểm tra attribute có tồn tại; `null` có thể do attribute không có giá trị hoặc ACL không cấp quyền đọc.
-- `LdapTemplate.search` trả `List<PersonSummary>`: với yêu cầu tra một user, ứng dụng cần phân biệt 0, 1 và nhiều kết quả thay vì tùy tiện chọn phần tử đầu tiên.
+- `.where("uid").is(uid)` expresses an **equality filter** and handles LDAP filter value escaping; never concatenate unvalidated input into filter strings.
+- `.attributes("uid","cn","mail")` avoids fetching `jpegPhoto`, certificates, `memberOf`, or large unused attributes.
+- `.countLimit(3)` keeps results small for identity lookups, but hitting the server limit can throw an exception; **never treat a partial result as complete**.
+- `.timeLimit(2000)` limits the API search processing time and does not replace connect/read timeouts.
+- `firstString` checks whether an attribute exists; `null` may mean the attribute has no value or the ACL does not grant read access.
+- `LdapTemplate.search` returns `List<PersonSummary>`: for a single-user lookup, the application must distinguish 0, 1, and multiple results instead of arbitrarily picking the first element.
 
-Ví dụ xử lý kết quả sau khi search hoàn tất thành công:
+Example of handling results after a search completes successfully:
 
 ```java
 List<PersonSummary> matches = service.findByUid("linh");
 
 if (matches.isEmpty()) {
-    // Không có entry nhìn thấy/khớp ở phạm vi được phép.
+    // No visible/matching entry within the permitted scope.
 } else if (matches.size() == 1) {
     PersonSummary person = matches.get(0);
-    // Tiếp tục nghiệp vụ đã được ủy quyền.
+    // Continue with the authorized business logic.
 } else {
-    throw new IllegalStateException("UID không duy nhất trong phạm vi search");
+    throw new IllegalStateException("UID is not unique within the search scope");
 }
 ```
 
-Đoạn code trên không thay cho xử lý exception `sizeLimitExceeded`/`timeLimitExceeded`. Các ngoại lệ này phải được coi là **query không hoàn tất**, không phải một danh sách hoàn chỉnh.
+This snippet does not replace handling `sizeLimitExceeded`/`timeLimitExceeded` exceptions. Those exceptions must be treated as an **incomplete query**, not as a full list.
 
-### 7.2. Escaping filter khác escaping DN
+### 7.2. Filter Escaping vs. DN Escaping
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// KHÔNG dùng: có nguy cơ LDAP injection.
+// DO NOT use: risk of LDAP injection.
 String filter = "(uid=" + uid + ")";
 ```
 
-Nếu người dùng nhập `linh*)(objectClass=*)`, việc ghép chuỗi có thể thay đổi cấu trúc filter. `LdapQueryBuilder` hoặc `EqualsFilter` đảm bảo giá trị được escape theo RFC 4515. Khi xây **DN/RDN** từ input, dùng `LdapName` hoặc `LdapNameBuilder` theo quy tắc RFC 4514; escaping filter và DN **không được dùng thay thế nhau**.
+If a user inputs `linh*)(objectClass=*)`, string concatenation can alter the filter structure. `LdapQueryBuilder` or `EqualsFilter` ensures values are escaped according to RFC 4515. When building a **DN/RDN** from input, use `LdapName` or `LdapNameBuilder` per RFC 4514 rules; filter escaping and DN escaping **must not be used interchangeably**.
 
-## 8. Kiểm thử tích hợp trên LDAP test server
+## 8. Integration Testing Against an LDAP Test Server
 
-Một unit test với mapper giả lập không thể chứng minh bind, base DN, TLS hoặc ACL thật. Bài này yêu cầu **integration test có chủ đích**, chỉ chạy khi môi trường test được bật.
+A unit test with a mocked mapper cannot prove real bind, base DN, TLS, or ACL behavior. This lab requires **intentional integration tests** that only run when the test environment is enabled.
 
-Tạo `DirectoryPeopleIntegrationTest.java`:
+Create `DirectoryPeopleIntegrationTest.java`:
 
 ```java
 package org.example.ldappractice;
@@ -429,7 +429,7 @@ class DirectoryPeopleIntegrationTest {
     @Test
     void findsKnownTestUser() {
         String uid = System.getenv("APP_LDAP_TEST_UID");
-        assertNotNull(uid, "Cần APP_LDAP_TEST_UID cho môi trường test");
+        assertNotNull(uid, "APP_LDAP_TEST_UID is required for the test environment");
 
         List<PersonSummary> rows = directory.findByUid(uid);
 
@@ -444,60 +444,60 @@ class DirectoryPeopleIntegrationTest {
 
         List<PersonSummary> rows = directory.findByUid(suspicious);
 
-        // Thường không có user tên này; nếu có thì chỉ được trả UID nguyên văn.
+        // Usually no user has this name; if one exists, only the literal UID may be returned.
         assertTrue(rows.stream().allMatch(
             row -> suspicious.equals(row.uid())));
     }
 }
 ```
 
-**Điều kiện chạy:** cung cấp các biến `APP_LDAP_URL`, `APP_LDAP_BASE_DN`, `APP_LDAP_BIND_DN`, `APP_LDAP_BIND_PASSWORD`, `APP_LDAP_PEOPLE_BASE` và `APP_LDAP_TEST_UID` phù hợp; đặt `RUN_LDAP_IT=true`. Biến `APP_LDAP_TEST_UID` phải là một entry test đã được người quản trị cho phép dùng. Trước khi bật, xác minh môi trường thực sự là server test, không phải production.
+**Run conditions:** supply appropriate `APP_LDAP_URL`, `APP_LDAP_BASE_DN`, `APP_LDAP_BIND_DN`, `APP_LDAP_BIND_PASSWORD`, `APP_LDAP_PEOPLE_BASE`, and `APP_LDAP_TEST_UID` variables; set `RUN_LDAP_IT=true`. `APP_LDAP_TEST_UID` must be a test entry approved by the administrator. Before enabling, verify the target is genuinely a test server, not production.
 
-### Ma trận test bắt buộc
+### Required Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T01 | URL, TLS và service bind hợp lệ | Search một user test thành công |
-| T02 | User nằm trực tiếp dưới `ou=people` | Search `SUBTREE` trả đúng entry |
-| T03 | User nằm ở OU con `ou=engineering` | `SUBTREE` vẫn tìm thấy; `ONELEVEL` có thể không thấy |
-| T04 | UID không tồn tại | Không trả nhầm entry; kết quả 0 theo hợp đồng |
-| T05 | UID chứa ký tự filter đặc biệt | Không thể sửa cấu trúc filter, không mở rộng kết quả |
-| T06 | Bind password sai trong môi trường lab | Server từ chối bind; không fallback anonymous |
-| T07 | Base DN không tồn tại | Lỗi noSuchObject hoặc kết quả được phân loại rõ |
-| T08 | Service account không được đọc `mail` | Không tự nâng quyền; xử lý field thiếu theo thiết kế |
-| T09 | JVM không tin CA hoặc hostname không khớp | TLS handshake thất bại |
-| T10 | Server down hoặc kết nối bị chặn | Thất bại hữu hạn theo timeout, báo lỗi hạ tầng |
-| T11 | Directory có UID trùng trong phạm vi | Ứng dụng không chọn entry đầu tùy tiện |
-| T12 | Không cấp bind password | Fail fast, không thử anonymous bind |
+| T01 | Valid URL, TLS, and service bind | Searching a test user succeeds |
+| T02 | User directly under `ou=people` | `SUBTREE` search returns the exact entry |
+| T03 | User in child OU `ou=engineering` | `SUBTREE` still finds it; `ONELEVEL` may miss it |
+| T04 | Non-existent UID | Does not return the wrong entry; 0 results per contract |
+| T05 | UID with special filter characters | Cannot alter filter structure or broaden results |
+| T06 | Wrong bind password in lab | Server rejects bind; no anonymous fallback |
+| T07 | Non-existent Base DN | `noSuchObject` error or clearly classified result |
+| T08 | Service account cannot read `mail` | Does not elevate privileges; handles missing field by design |
+| T09 | JVM does not trust CA or hostname mismatch | TLS handshake fails |
+| T10 | Server down or connection blocked | Fails within finite timeout, reports infrastructure error |
+| T11 | Directory has duplicate UID in scope | Application does not arbitrarily pick the first entry |
+| T12 | Bind password omitted | Fails fast, does not attempt anonymous bind |
 
-Các test thay password, sửa ACL hoặc ngắt kết nối phải thực hiện **chỉ trong lab được quản lý**, không chạy các phép thử gây gián đoạn trên directory dùng chung.
+Tests involving password changes, ACL edits, or connection drops must run **only in a managed lab**; never run disruptive tests against a shared directory.
 
-### Tách kiểm thử cấu hình và kiểm thử nghiệp vụ
+### Separating Configuration Testing from Business Logic Testing
 
-**Kiểm thử cấu hình:** bean được tạo, URL/base/bind DN thực sự được áp dụng, TLS được tin cậy, bind thành công và service account có quyền đọc tối thiểu.
+**Configuration testing:** beans are created, URL/base/bind DN are actually applied, TLS is trusted, bind succeeds, and the service account has least-privilege read access.
 
-**Kiểm thử nghiệp vụ:** filter tìm đúng UID, xử lý 0/1/nhiều kết quả, dữ liệu có và thiếu attribute, OU lồng nhau, giới hạn số entry và lỗi LDAP đúng cách.
+**Business logic testing:** filter matches the right UID, handles 0/1/many results, handles present and missing attributes, nested OUs, entry limits, and LDAP errors properly.
 
-Việc ứng dụng khởi động thành công **không tự chứng minh LDAP connect được**, vì provider có thể thiết lập kết nối vào thời điểm gọi search. Phải chạy ít nhất một operation thực tế.
+Successful application startup **does not by itself prove LDAP connectivity**, because the provider may establish connections only when a search is invoked. At least one real operation must be executed.
 
-## 9. Xác thực: service bind không phải user bind
+## 9. Authentication: Service Bind Is Not User Bind
 
-Một account dịch vụ thường dùng để **tìm DN** hoặc đọc thuộc tính theo quyền được cấp. Khi đăng nhập, người dùng nhập username/password; ứng dụng phải kiểm tra thông tin đó theo cơ chế xác thực LDAP phù hợp, thay vì dùng kết nối service account như một bằng chứng "mật khẩu đúng".
+A service account is typically used to **look up a DN** or read attributes according to granted permissions. During login, the user enters a username/password; the application must verify those credentials using the appropriate LDAP authentication mechanism rather than treating a service account connection as proof of a "correct password".
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant App as Ứng dụng
-    participant LDAP as Directory qua Spring LDAP
-    U->>App: UID + mật khẩu
-    App->>LDAP: Service search tìm DN theo UID
-    LDAP-->>App: Entry/DN phù hợp nếu được phép
-    App->>LDAP: User bind bằng DN + mật khẩu vừa nhập
-    LDAP-->>App: Kết quả user authentication
-    App-->>U: Chấp nhận hoặc từ chối theo chính sách
+    participant U as User
+    participant App as Application
+    participant LDAP as Directory via Spring LDAP
+    U->>App: UID + password
+    App->>LDAP: Service search to find DN by UID
+    LDAP-->>App: Matching entry/DN if permitted
+    App->>LDAP: User bind with DN + entered password
+    LDAP-->>App: User authentication result
+    App-->>U: Accept or reject per policy
 ```
 
-Một API có thể dùng khi mở rộng bài lab:
+An API you can use when extending the lab:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -526,70 +526,70 @@ class LoginCheck {
 }
 ```
 
-Đây là **ví dụ mở rộng**, không phải lời khuyên dùng user bind cho mọi use case. Cần xử lý phân biệt mật khẩu sai, user không tồn tại, trùng UID, account locked, không kết nối được server hoặc service account thiếu quyền tra DN. Lỗi hạ tầng **không được** chuyển một cách im lặng thành "mật khẩu sai" trong monitor nội bộ.
+This is an **extension example**, not a recommendation to use user bind for every use case. You must distinguish wrong password, non-existent user, duplicate UID, locked account, unreachable server, or a service account lacking permission to look up the DN. Infrastructure errors **must not** be silently turned into "wrong password" in internal monitoring.
 
-**Không gộp context của user bind động vào pool service account dùng chung.** Principal khác nhau có quyền khác nhau, và reuse sai kết nối có thể làm sai cả ACL lẫn xác thực khi mật khẩu thay đổi.
+**Do not merge dynamic user bind contexts into a shared service account pool.** Different principals have different permissions, and reusing the wrong connection can break both ACLs and authentication when passwords change.
 
-## 10. TLS, truststore, quyền và logging
+## 10. TLS, Truststore, Permissions, and Logging
 
-Bài lab dùng `ldaps://...:636`. Một kết nối chỉ thực sự an toàn nếu:
+The lab uses `ldaps://...:636`. A connection is genuinely secure only if:
 
-1. Hostname DNS khớp SAN của certificate phía server.
-2. Certificate chain được ký bởi CA mà JVM tin cậy theo chính sách tổ chức.
-3. Không cài `TrustManager` chấp nhận mọi certificate hoặc tắt hostname verification.
-4. Không chuyển ngược sang `ldap://` không TLS để tránh lỗi chứng chỉ.
-5. Secret bind account không bị ghi vào log, command line, source control hoặc exception payload trả cho user.
+1. The DNS hostname matches a SAN in the server certificate.
+2. The certificate chain is signed by a CA trusted by the JVM per organizational policy.
+3. No `TrustManager` accepting all certificates is installed and hostname verification is not disabled.
+4. You do not fall back to unencrypted `ldap://` to avoid certificate errors.
+5. The bind account secret is never written to logs, command lines, source control, or exception payloads returned to users.
 
-Ví dụ JVM options cho truststore được quản trị đúng cách:
+Example JVM options for a properly managed truststore:
 
 ```text
 -Djavax.net.ssl.trustStore=/secure/config/directory-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ```
 
-Đường dẫn chỉ là ví dụ. Nếu truststore có mật khẩu, cấp nó bằng cơ chế secret an toàn, tránh đặt mật khẩu thẳng trong shell command hoặc public file. **LDAPS** và **StartTLS** là các cách bảo vệ kết nối khác nhau; đổi URL thành `ldap://` **không tự đàm phán StartTLS**. Với StartTLS, phải chọn chiến lược và lifecycle phù hợp cho phiên bản Spring LDAP.
+The path is only an example. If the truststore has a password, supply it via a secure secret mechanism rather than placing the password directly in shell commands or public files. **LDAPS** and **StartTLS** protect connections differently; changing the URL to `ldap://` **does not automatically negotiate StartTLS**. For StartTLS, you must choose a strategy and lifecycle appropriate for your Spring LDAP version.
 
-### Quyền tối thiểu của service bind
+### Least-Privilege Permissions for the Service Bind
 
-Service account cho bài lab chỉ cần:
+The service account for this lab only needs:
 
-- Quyền bind/search trong nhánh người dùng hợp lệ.
-- Quyền đọc `uid`, `cn` và `mail` theo mục đích nghiệp vụ.
-- Không cần quyền `add`, `modify`, `delete` hoặc đọc `userPassword`.
-- Không cần vai trò quản trị directory.
+- Bind/search permission within the valid user branch.
+- Read permission on `uid`, `cn`, and `mail` for the business purpose.
+- No `add`, `modify`, `delete`, or `userPassword` read permissions.
+- No directory administrator roles.
 
-Nếu ứng dụng đa tenant, chỉ thu hẹp base trong query **không thay thế ACL và authorization**. Account có quyền rộng hơn người gọi phải được tầng ứng dụng kiểm soát dữ liệu trả về; không trả toàn bộ entry/attributes để client tự lọc.
+In a multi-tenant application, narrowing the base in the query **does not replace ACLs and authorization**. An account with broader permissions than the caller must have returned data controlled by the application layer; never return full entries/attributes for the client to filter.
 
-### Không ghi dữ liệu nhạy cảm khi debug
+### Never Log Sensitive Data When Debugging
 
-Có thể ghi `operation=searchByUid`, duration, kết quả success/not-found/error và nhóm lỗi có cardinality thấp. Không log mật khẩu, raw input, full DN mang thông tin cá nhân, filter chứa định danh, ảnh, certificate hoặc toàn bộ `Attributes`. Khi exception chứa server URL hoặc DN, cần cân nhắc mức log và quyền truy cập hệ thống quan sát.
+You may log `operation=searchByUid`, duration, success/not-found/error outcome, and low-cardinality error categories. Do not log passwords, raw inputs, full DNs containing personal data, filters containing identifiers, photos, certificates, or entire `Attributes`. When an exception contains a server URL or DN, consider the log level and access controls of your observability system.
 
-## 11. Chẩn đoán theo từng lớp
+## 11. Layer-by-Layer Diagnostics
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Không mở kết nối được | DNS, port, firewall, server down | Endpoint/mạng từ nơi app thực thi |
-| `SSLHandshakeException`/`PKIX path building failed` | JVM truststore, certificate chain hoặc hostname | CA, SAN, truststore được phê duyệt |
-| LDAP 49 / `AuthenticationException` | Bind DN hoặc credential sai; account policy | Xác minh bind trên server test, không log password |
-| LDAP 32 / `NameNotFoundException` | Base không tồn tại, suffix bị lặp hoặc sai OU | So context base với query base |
-| Search trả rỗng dù đã bind | Filter/schema sai, user không tồn tại, scope sai hoặc ACL ẩn entry | Đối chiếu DIT, user test, scope, ACL |
-| `mail` là null | Không tồn tại, không được cấp ACL, không được yêu cầu | Kiểm tra projection và quyền đọc |
-| LDAP 50 / insufficient access | Account thiếu quyền | Làm việc với admin để cấp quyền tối thiểu |
-| LDAP filter invalid | Ghép input thô hoặc syntax không hợp lệ | Dùng `LdapQueryBuilder`/`EqualsFilter` |
-| Lúc nhanh lúc timeout | Server, mạng, DNS/TLS handshake, pooling | Đo connect/read/search time riêng |
-| User ở OU con không tìm thấy | `ONELEVEL` trong khi entry nằm sâu hơn | Chuyển `SUBTREE` nếu nghiệp vụ cần |
-| Service không hoạt động sau rotate secret | Secret cũ, connection cũ, cập nhật không đồng bộ | Quy trình rotation và recycle context an toàn |
-| Kết quả thiếu dù đã có một số entry | `sizeLimitExceeded` hoặc `timeLimitExceeded` | Không nuốt lỗi/không báo kết quả đầy đủ |
+| Cannot open connection | DNS, port, firewall, server down | Endpoint/network from where the app runs |
+| `SSLHandshakeException`/`PKIX path building failed` | JVM truststore, certificate chain, or hostname | Approved CA, SAN, and truststore |
+| LDAP 49 / `AuthenticationException` | Wrong bind DN or credentials; account policy | Verify bind on test server, do not log password |
+| LDAP 32 / `NameNotFoundException` | Non-existent base, duplicated suffix, or wrong OU | Compare context base against query base |
+| Search returns empty despite successful bind | Wrong filter/schema, user missing, wrong scope, or ACL hides entry | Check DIT, test user, scope, and ACLs |
+| `mail` is null | Missing value, no ACL grant, or not requested | Check attribute projection and read permissions |
+| LDAP 50 / insufficient access | Account lacks permissions | Work with admin to grant least privilege |
+| Invalid LDAP filter | Raw input concatenation or invalid syntax | Use `LdapQueryBuilder`/`EqualsFilter` |
+| Intermittent timeouts | Server, network, DNS/TLS handshake, pooling | Measure connect/read/search times separately |
+| User in child OU not found | `ONELEVEL` when entry is deeper | Switch to `SUBTREE` if business logic requires it |
+| Service fails after secret rotation | Stale secret, stale connection, out-of-sync update | Safe rotation procedure and context recycling |
+| Partial results despite returning some entries | `sizeLimitExceeded` or `timeLimitExceeded` | Do not swallow errors or report complete results |
 
-Các Java exception và LDAP result code có thể được Spring LDAP/JNDI ánh xạ khác nhau tùy provider. Bảng là **định hướng chẩn đoán**, không bảo đảm mỗi server phát cùng một exception.
+Java exceptions and LDAP result codes may be mapped differently by Spring LDAP/JNDI depending on the provider. This table is a **diagnostic guide**, not a guarantee that every server throws the exact same exception.
 
-**Phân biệt đúng:** bind sai là vấn đề danh tính/credential; base sai là vùng tìm kiếm; filter sai là điều kiện chọn entry; ACL là quyền nhìn thấy dữ liệu. Thay toàn bộ bằng tài khoản admin hoặc filter `(objectClass=*)` ở root có thể che lỗi và tăng rủi ro bảo mật.
+**Distinguish accurately:** a wrong bind is an identity/credential issue; a wrong base is a search area issue; a wrong filter is an entry selection condition issue; an ACL is data visibility permission. Replacing everything with an admin account or `(objectClass=*)` at the root masks errors and increases security risk.
 
-## 12. Ba bài tập mở rộng có kiểm soát
+## 12. Three Controlled Extension Exercises
 
-### Bài A — Trả DN bên cạnh attribute
+### Exercise A — Returning the DN Alongside Attributes
 
-Nếu cần DN để đọc entry khác, dùng `ContextMapper` với `DirContextOperations` thay vì tìm thuộc tính `dn` bằng `attrs.get("dn")`:
+If you need the DN to read another entry, use `ContextMapper` with `DirContextOperations` instead of looking up a `dn` attribute via `attrs.get("dn")`:
 
 ```java
 import java.util.List;
@@ -620,77 +620,76 @@ class DnLookup {
 }
 ```
 
-`getDn()` có thể trả DN tương đối với context base. Nếu cần DN đầy đủ, hãy dùng API `LdapName` theo đúng quy tắc kết hợp/escape; không ghép chuỗi từ input người dùng.
+`getDn()` may return a DN relative to the context base. If you need the full DN, use the `LdapName` API with proper composition/escaping rules; never concatenate strings from user input.
 
-### Bài B — Thử cấu hình `spring.ldap.*` của Spring Boot
+### Exercise B — Trying Spring Boot's `spring.ldap.*` Configuration
 
-Một số project có thể dùng `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, `spring.ldap.password` để Spring Boot tự tạo bean khi điều kiện auto-config phù hợp. So sánh với cấu hình thủ công:
+Some projects can use `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, and `spring.ldap.password` so Spring Boot auto-creates the beans when auto-configuration conditions apply. Compare with manual configuration:
 
-- Source thực tế dùng URL/base/bind DN nào?
-- Service có inject đúng `LdapTemplate` hay không?
-- Có hai bean `ContextSource` khiến kết nối nhầm directory không?
-- Sau khi chuyển cấu hình, các integration test có còn chạy đúng quyền không?
+- Which URL/base/bind DN does the source actually use?
+- Does the service inject the right `LdapTemplate`?
+- Are there two `ContextSource` beans causing connections to the wrong directory?
+- After switching configurations, do integration tests still run with the right permissions?
 
-Chọn **một** mô hình cấu hình làm nguồn sự thật. Không để auto-config và bean thủ công vô tình trỏ hai server khác nhau.
+Choose **one** configuration model as the source of truth. Do not let auto-configuration and manual beans accidentally point to two different servers.
 
-### Bài C — Đo trước khi bật pooling
+### Exercise C — Measuring Before Enabling Pooling
 
-Thực hiện cùng một tra cứu hợp lệ dưới tải nhẹ và vừa; ghi p50/p95, connect/bind error và tài nguyên server. Khi bật pooling được hỗ trợ theo phiên bản Spring LDAP/JNDI, đo lại với **cùng base, filter, scope, ACL và TLS**. Đảm bảo service bind và user bind vẫn phân biệt; không dùng native JNDI pooling bừa bãi cho kết nối StartTLS có trạng thái.
+Run the same valid lookup under light and moderate load; record p50/p95, connect/bind errors, and server resource usage. When enabling pooling supported by your Spring LDAP/JNDI version, measure again with the **same base, filter, scope, ACLs, and TLS**. Keep service bind and user bind separate; do not blindly use native JNDI pooling for stateful StartTLS connections.
 
-## 13. Nhiệm vụ nộp bài và cách chấm
+## 13. Deliverables and Grading Rubric
 
-**Sản phẩm học viên cần nộp:**
+**Learner deliverables:**
 
-1. Cấu hình `application.yml` có placeholder cho biến môi trường, tuyệt đối không chứa password thật.
-2. `DirectoryLdapConfiguration` thể hiện rõ URL, base DN, bind account, connect/read timeout và `LdapTemplate`.
-3. `DirectoryPeopleService` tìm `uid` bằng filter an toàn, đúng scope và chỉ lấy attribute cần dùng.
-4. Bảng kết quả test T01–T12 trên môi trường lab; các lỗi dự kiến được ghi rõ và output đã ẩn định danh nhạy cảm.
-5. Một đoạn giải thích phân biệt base DN, bind DN, entry DN, service bind và user bind.
-6. Checklist bảo mật TLS, ACL và bí mật; không phải dump LDAP hay mật khẩu.
+1. `application.yml` configuration using environment variable placeholders, strictly containing no real passwords.
+2. `DirectoryLdapConfiguration` clearly specifying URL, base DN, bind account, connect/read timeouts, and `LdapTemplate`.
+3. `DirectoryPeopleService` looking up `uid` with a safe filter, proper scope, and only required attributes.
+4. Test result table for T01–T12 in the lab environment; expected errors clearly noted and outputs redacted of sensitive identifiers.
+5. A written explanation distinguishing base DN, bind DN, entry DN, service bind, and user bind.
+6. A security checklist covering TLS, ACLs, and secrets; not an LDAP dump or passwords.
 
-| Tiêu chí | Tỷ trọng gợi ý | Điều kiện đạt |
+| Criterion | Suggested Weight | Passing Standard |
 | --- | ---: | --- |
-| ContextSource đúng naming context và bind identity | 25% | Không ghép base sai; account có DN đúng |
-| TLS, secret và quyền tối thiểu | 25% | Không hard-code secret, không bypass TLS, không dùng admin |
-| Query Spring LDAP đúng chức năng | 20% | Scope/filter/projection đúng, xử lý 0/1/nhiều |
-| Kiểm thử, phân loại lỗi | 20% | Có happy path và các test âm thực tế |
-| Giải thích và trình bày bằng chứng | 10% | Có sơ đồ, kết quả đã ẩn thông tin và lập luận rõ |
+| `ContextSource` with correct naming context and bind identity | 25% | No wrong base concatenation; account has correct DN |
+| TLS, secrets, and least privilege | 25% | No hard-coded secrets, no TLS bypass, no admin account |
+| Functional Spring LDAP query | 20% | Correct scope/filter/projection; handles 0/1/many |
+| Testing and error classification | 20% | Includes happy path and realistic negative tests |
+| Explanation and evidence presentation | 10% | Includes diagram, redacted results, and clear reasoning |
 
-**Câu hỏi bảo vệ ngắn:**
+**Short defense questions:**
 
-- `setBase("dc=example,dc=org")` có phải tên đăng nhập không? **Không**, đó là suffix của context.
-- Vì sao query dùng `.base("ou=people")`? **Vì context đã có suffix**, nên query dùng base tương đối.
-- Bind thành công nhưng `mail` không được trả là lỗi mạng? **Không nhất thiết**; có thể do ACL, schema hoặc entry không có field.
-- Tại sao không dùng service account để xác nhận password người dùng? **Vì bind service và bind user có danh tính/chức năng khác nhau**.
-- Tại sao không tắt TLS verification để chạy nhanh? **Vì làm mất xác thực máy chủ và mở đường cho MITM**.
-- Vì sao `SUBTREE` phù hợp với cây mẫu? **Vì có entry người dùng trong OU con**.
-- Vì sao không coi một list kết quả bị `sizeLimitExceeded` là thành công? **Vì search có thể chưa hoàn tất**.
+- Is `setBase("dc=example,dc=org")` a login username? **No**, it is the context suffix.
+- Why does the query use `.base("ou=people")`? **Because the context already has the suffix**, so the query uses a relative base.
+- If bind succeeds but `mail` is not returned, is it a network error? **Not necessarily**; it could be due to ACLs, schema, or the entry lacking the field.
+- Why not use the service account to verify a user's password? **Because service bind and user bind have different identities and purposes**.
+- Why not disable TLS verification to get running faster? **Because it removes server authentication and opens the door to MITM attacks**.
+- Why is `SUBTREE` suitable for the sample tree? **Because there are user entries in child OUs**.
+- Why should a result list interrupted by `sizeLimitExceeded` not be treated as success? **Because the search may be incomplete**.
 
-## 14. Checklist hoàn thành lab
+## 14. Lab Completion Checklist
 
-- [ ] Có server lab và user test được phép sử dụng.
-- [ ] Biết đúng naming context, base DN và bind DN đầy đủ.
-- [ ] Cấu hình `LdapContextSource` dùng endpoint LDAPS hợp lệ.
-- [ ] Mật khẩu bind account được cấp qua secret/env, không hard-code.
-- [ ] JVM trust CA và xác minh hostname của directory server.
-- [ ] Không tự ý thay chứng chỉ, ACL hoặc tài khoản production.
-- [ ] `LdapTemplate` dùng đúng `ContextSource` được cấu hình.
-- [ ] Query base tương đối không lặp suffix.
-- [ ] Filter dùng builder/escaping, scope phù hợp và projection gọn.
-- [ ] Phân biệt kết quả 0, 1, nhiều entry và lỗi search chưa hoàn tất.
-- [ ] Có test user ở OU con, user không tồn tại và input đặc biệt.
-- [ ] Kiểm tra sai password/bind DN, truststore, base DN và quyền đọc trong lab.
-- [ ] Service bind không thay thế user bind trong flow đăng nhập.
-- [ ] Có timeout, log an toàn và hướng chẩn đoán rõ ràng.
-- [ ] Báo cáo đã ẩn bí mật và không chứa dữ liệu nhân viên không cần thiết.
+- [ ] Authorized lab server and test user available.
+- [ ] Exact naming context, base DN, and full bind DN known.
+- [ ] `LdapContextSource` configured with a valid LDAPS endpoint.
+- [ ] Bind account password provided via secret/env, never hard-coded.
+- [ ] JVM trusts the CA and verifies the directory server's hostname.
+- [ ] No unauthorized changes to production certificates, ACLs, or accounts.
+- [ ] `LdapTemplate` uses the configured `ContextSource`.
+- [ ] Relative query base does not duplicate the suffix.
+- [ ] Filter uses builder/escaping, appropriate scope, and minimal projection.
+- [ ] Distinguishes 0, 1, multiple entries, and incomplete search errors.
+- [ ] Tests cover child OU users, non-existent users, and special-character inputs.
+- [ ] Wrong password/bind DN, truststore, base DN, and read permissions tested in lab.
+- [ ] Service bind does not replace user bind in the login flow.
+- [ ] Timeouts, safe logging, and clear diagnostic guidance in place.
+- [ ] Report redacts secrets and omits unnecessary employee data.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, `LdapClient`, ODM và các API truy cập directory.
-- [Spring LDAP – Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): cấu hình context source, URL, base, account và kết nối.
-- [Spring LDAP – Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): `LdapTemplate`, search/lookup và mapping.
-- [Spring LDAP – Building Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, scope, filter và returning attributes.
-- [RFC 4511 – LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): bind/search, kết quả và error codes.
-- [RFC 4514 – String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn DN và escaping.
-- [RFC 4515 – String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): escaping giá trị filter.
-
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, `LdapClient`, ODM, and directory access APIs.
+- [Spring LDAP – Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): configuring context source, URL, base, account, and connections.
+- [Spring LDAP – Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): `LdapTemplate`, search/lookup, and mapping.
+- [Spring LDAP – Building Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `LdapQueryBuilder`, scope, filter, and returning attributes.
+- [RFC 4511 – LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): bind/search, results, and error codes.
+- [RFC 4514 – String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [RFC 4515 – String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter value escaping.

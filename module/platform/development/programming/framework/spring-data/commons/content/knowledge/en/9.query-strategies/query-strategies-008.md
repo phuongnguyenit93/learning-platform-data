@@ -1,37 +1,37 @@
-# Thời điểm phát hiện phương thức không hợp lệ hoặc thiếu truy vấn
+# When Invalid Methods or Missing Queries Are Detected
 
-Một ứng dụng biên dịch thành công vẫn có thể không khởi động được vì tên phương thức repository tham chiếu thuộc tính không tồn tại. Ngược lại, ứng dụng khởi động thành công vẫn có thể gặp lỗi khi lần đầu chạy SQL, hoặc khi đăng ký nhận kết quả reactive. Hai hiện tượng này không mâu thuẫn: mỗi tầng chỉ kiểm tra được những điều kiện mà nó có đủ thông tin để xác nhận.
+An application that compiles cleanly can still fail to start because a repository method name references a nonexistent property. Conversely, an application that starts cleanly can still fail the first time SQL runs, or when subscribing to reactive results. These two behaviors do not contradict each other: each layer can only validate the conditions it has enough information to verify.
 
-Trong chương **Chiến lược truy vấn** của **SPRING_DATA_COMMONS**, bài này giúp xác định **lỗi nào được phát hiện ở giai đoạn nào**, giải thích ảnh hưởng của query lookup strategy, và chọn kiểm tra phù hợp để không nhầm “context đã chạy” với “truy vấn đã đúng”. Phạm vi gồm các abstraction repository dùng chung; những cơ chế riêng như JPQL và bootstrap mode được chỉ rõ là ví dụ Spring Data JPA.
+In the **Query Strategies** chapter of **SPRING_DATA_COMMONS**, this lesson helps you identify **which errors are detected at which stage**, explains the impact of the query lookup strategy, and guides you in choosing checks so you do not confuse "the context started" with "the query is right". Scope covers shared repository abstractions; store-specific mechanisms such as JPQL and bootstrap modes are explicitly noted as Spring Data JPA examples.
 
-## 1. Không có một thời điểm phát hiện lỗi chung cho mọi truy vấn
+## 1. There Is No Single Error-Detection Moment for All Queries
 
-Cần phân biệt ít nhất năm mốc:
+Distinguish at least five milestones:
 
-| Mốc | Việc có thể được kiểm tra | Điều mốc này chưa chứng minh |
+| Milestone | What Can Be Checked | What This Milestone Does Not Prove |
 | --- | --- | --- |
-| Biên dịch Java | Cú pháp Java, kiểu dữ liệu trong chữ ký, import và lời gọi phương thức | Tên derived query có trỏ đến thuộc tính hợp lệ hay không; chuỗi truy vấn có đúng ngữ nghĩa hay không |
-| Khám phá và đăng ký repository | Package được quét, interface nào tham gia cấu hình, module và hạ tầng tương ứng | Mọi repository đã được khởi tạo đầy đủ hoặc mọi truy vấn đã chạy |
-| Khởi tạo repository và phân giải truy vấn | Metadata phương thức, phân tích tên, tìm khai báo, một số bước tạo và kiểm tra đối tượng truy vấn | Cơ sở dữ liệu sẽ chấp nhận mọi câu lệnh; dữ liệu trả về luôn phù hợp |
-| Gọi phương thức và thực thi truy vấn | Binding tham số thực tế, kết nối, cú pháp được kho dữ liệu xử lý, quyền truy cập | Toàn bộ kết quả đã được đọc và chuyển đổi thành công |
-| Đọc hết kết quả hoặc tiêu thụ publisher/stream | Chuyển đổi dữ liệu, đọc các phần tiếp theo, lỗi khi thực thi trì hoãn | Kết quả đã thỏa mọi quy tắc nghiệp vụ nếu chưa có kiểm tra hành vi |
+| Java compilation | Java syntax, types in signatures, imports, and method calls | Whether a derived query name points to a valid property; whether a query string is semantically valid |
+| Repository discovery and registration | Which packages are scanned, which interfaces join configuration, matching module and infrastructure | That every repository has been fully initialized or every query has run |
+| Repository initialization and query resolution | Method metadata, name parsing, declaration lookup, certain query-object creation and validation steps | That the database will accept every statement; that returned data is always right |
+| Method invocation and query execution | Actual parameter binding, connectivity, syntax handled by the data store, permissions | That all results have been read and converted successfully |
+| Reading all results or consuming publisher/stream | Data conversion, reading subsequent chunks, errors from deferred execution | That results satisfy all business rules without behavioral verification |
 
-Đây là các mốc khái niệm. Một module có thể gộp nhiều bước; một provider có thể hoãn một phần kiểm tra. Việc named query của JPA bị lỗi khi tạo `EntityManagerFactory`, chẳng hạn, có thể xảy ra trước lúc Spring Data phân giải phương thức repository liên quan.
+These are conceptual milestones. A module may combine several steps; a provider may defer part of validation. A broken JPA named query failing during `EntityManagerFactory` creation, for instance, can happen before Spring Data resolves the related repository method.
 
-Vì vậy, câu trả lời đúng không phải “repository sai luôn lỗi lúc startup” hoặc “chỉ gọi mới biết sai”. Cần biết **module nào**, **loại truy vấn nào**, **repository đã thật sự khởi tạo chưa** và **kết quả đã được thực thi, tiêu thụ đến đâu**.
+Therefore, the right answer is neither "a broken repository always fails at startup" nor "you only find out when calling it". You must know **which module**, **which query type**, **whether the repository has actually initialized**, and **how far execution and consumption have progressed**.
 
-## 2. Vì sao Java compiler không bắt được tên derived query sai?
+## 2. Why Does the Java Compiler Not Catch Invalid Derived Query Names?
 
-Giả sử mô hình domain `PurchaseOrder` có các thuộc tính:
+Assume the `PurchaseOrder` domain model has these properties:
 
-| Thuộc tính Java | Kiểu | Vai trò |
+| Java Property | Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh |
-| `status` | `OrderStatus` | Trạng thái đơn hàng |
-| `createdAt` | `Instant` | Thời điểm tạo |
-| `customerEmail` | `String` | Email khách hàng |
+| `id` | `Long` | Identifier |
+| `status` | `OrderStatus` | Order status |
+| `createdAt` | `Instant` | Creation timestamp |
+| `customerEmail` | `String` | Customer email |
 
-Ví dụ interface sau **cố ý đặt sai tên thuộc tính**:
+The following interface **deliberately misspells a property name**:
 
 ```java
 import java.util.List;
@@ -44,149 +44,149 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`findByStatuz` vẫn là tên phương thức Java hợp lệ. Compiler không biết quy ước “phần sau `By` phải trỏ tới một thuộc tính domain”, nên không tự đối chiếu `Statuz` với `status`.
+`findByStatuz` is still a valid Java method name. The compiler does not know the convention "the segment after `By` must point to a domain property", so it does not check `Statuz` against `status`.
 
-Khi Spring Data thực hiện suy diễn truy vấn, nó mới phân tích tên và thử giải quyết đường dẫn thuộc tính. Với domain không có `statuz`, bước này thường thất bại bằng lỗi phân giải thuộc tính, có thể xuất hiện trong cause chain dưới dạng `PropertyReferenceException`.
+Only when Spring Data performs query derivation does it parse the name and attempt to resolve property paths. On a domain lacking `statuz`, that step typically fails with a property resolution error, which may appear in the cause chain as `PropertyReferenceException`.
 
-Cách sửa trong ví dụ là:
+The fix in this example is:
 
 ```java
 List<PurchaseOrder> findByStatus(OrderStatus status);
 ```
 
-Không đổi thành tên cột SQL như `findByOrderStatus` chỉ vì trong cơ sở dữ liệu cột được đặt tên `order_status`. Tên derived query dựa trên thuộc tính Java được mô hình ánh xạ nhận diện, không dựa trực tiếp trên tên cột vật lý.
+Do not change it to a SQL column name like `findByOrderStatus` just because the database column is named `order_status`. Derived query names rely on Java properties recognized by the mapping model, not directly on physical column names.
 
-### Những thay đổi dễ làm xuất hiện lỗi kiểu này
+### Changes That Easily Trigger This Class of Errors
 
-- Đổi tên thuộc tính domain nhưng quên đổi các phương thức suy diễn liên quan.
-- Viết sai đường dẫn thuộc tính lồng nhau.
-- Dùng keyword mà module lưu trữ không hỗ trợ cho trường hợp đó.
-- Dùng một toán tử với số lượng hoặc kiểu tham số không phù hợp.
-- Tưởng tên nghiệp vụ tự do như `findOrdersForManualReview` sẽ tự trở thành điều kiện lọc.
+- Renaming a domain property while forgetting to update related derived methods.
+- Misspelling a nested property path.
+- Using a keyword unsupported by the store module for that case.
+- Using an operator with an incompatible parameter count or type.
+- Assuming a free-form business name like `findOrdersForManualReview` automatically becomes a filter condition.
 
-Không phải mọi lỗi trong danh sách đều tạo ra cùng một exception hay cùng một thời điểm phát hiện. Điểm chung là compiler Java không phải bộ kiểm tra đầy đủ của hợp đồng truy vấn Spring Data.
+Not every error in this list throws the exact same exception or surfaces at the same moment. What they share is that the Java compiler is not a complete validator of the Spring Data query contract.
 
-## 3. Khởi tạo repository là mốc quan trọng, nhưng không luôn trùng startup
+## 3. Repository Initialization Is a Key Milestone, Though Not Always at Startup
 
-Với cách khởi tạo repository thông thường, Spring Data tạo implementation/proxy cho interface, xác định các phương thức cần được giải quyết như truy vấn và sử dụng cơ chế query lookup của module để tạo đối tượng truy vấn tương ứng.
+Under standard repository initialization, Spring Data creates an implementation/proxy for the interface, identifies methods needing query resolution, and uses the module's query lookup mechanism to build the corresponding query objects.
 
-Một derived query sai thuộc tính thường bị phát hiện trong quá trình này. Nếu repository là bean được khởi tạo sớm, lỗi thường khiến quá trình tạo application context thất bại dù ứng dụng chưa nhận request nào.
+A derived query with an invalid property is usually caught during this process. If the repository bean initializes eagerly, the error typically fails application context creation before any request arrives.
 
 ```text
-Ứng dụng bắt đầu tạo context
+Application starts creating context
              |
              v
-Khám phá repository
+Discover repositories
              |
              v
-Khởi tạo repository thực
+Initialize actual repository
              |
              v
-Phân giải findByStatuz(...)
+Resolve findByStatuz(...)
              |
              v
-Không có thuộc tính statuz
+No statuz property exists
              |
              v
-Không tạo được repository / context thất bại
+Failed to create repository / context fails
 ```
 
-Nhưng nếu việc khởi tạo repository thực bị trì hoãn, cùng lỗi đó có thể xuất hiện khi một tác vụ đầu tiên cần sử dụng repository. Nguyên nhân vẫn là metadata truy vấn sai; chỉ có thời điểm kích hoạt việc kiểm tra đã thay đổi.
+Yet if actual repository initialization is deferred, the same error may appear only when an initial task tries to use the repository. The cause is still invalid query metadata; only the trigger time for checking changed.
 
-### 3.1. Được inject chưa chắc đã được kiểm tra đầy đủ
+### 3.1. Being Injected Does Not Mean Fully Validated
 
-Một field repository không `null` có thể chỉ đang giữ một proxy trì hoãn khởi tạo. Vì vậy các nhận định sau không tương đương:
+A non-`null` repository field may simply hold a lazily initialized proxy. Consequently, these statements are not equivalent:
 
-1. Spring đã đăng ký bean repository.
-2. Spring đã inject một tham chiếu repository.
-3. Repository đích đã được khởi tạo và các phương thức truy vấn đã được phân giải.
-4. Một truy vấn cụ thể đã được thực thi thành công.
-5. Kết quả truy vấn đã được đọc và xác nhận đúng nghiệp vụ.
+1. Spring registered a repository bean.
+2. Spring injected a repository reference.
+3. The target repository initialized and query methods were resolved.
+4. A concrete query executed successfully.
+5. Query results were read and verified to be business-correct.
 
-Không nên dùng riêng kiểm tra “bean tồn tại” để kết luận phương thức truy vấn đã hợp lệ.
+Do not rely solely on a "bean exists" check to conclude query methods are valid.
 
-### 3.2. Không phải mọi phương thức đều đi qua suy diễn tên
+### 3.2. Not Every Method Goes Through Name Derivation
 
-Các phương thức đã có implementation từ repository cơ sở, chẳng hạn các thao tác CRUD được kế thừa, không phải những tên tùy ý để parser diễn giải lại. Repository fragment hoặc implementation tùy biến cũng có đường thực thi riêng.
+Methods already implemented by the base repository, such as inherited CRUD operations, are not arbitrary names for the parser to reinterpret. Repository fragments or custom implementations also have their own execution paths.
 
-Trước khi chẩn đoán “tên phương thức sai nhưng không thấy lỗi”, cần xác nhận framework có thực sự xem phương thức đó là một phương thức truy vấn cần phân giải hay không. Một implementation tùy biến có thể hoàn toàn không dùng cơ chế suy diễn tên.
+Before diagnosing "the method name is wrong yet no error appeared", confirm whether the framework actually treats that method as a query method needing resolution. A custom implementation may bypass name derivation entirely.
 
-## 4. Query lookup strategy quyết định thiếu truy vấn có phải lỗi hay không
+## 4. Query Lookup Strategy Decides Whether a Missing Query Is an Error
 
-Commons định nghĩa các khóa chiến lược trong `QueryLookupStrategy.Key`. Module lưu trữ triển khai chiến lược và quyết định khả năng hỗ trợ cụ thể.
+Commons defines the strategy keys in `QueryLookupStrategy.Key`. The store module implements the strategies and decides concrete support.
 
-| Chiến lược | Cách tìm truy vấn | Hệ quả khi không có khai báo |
+| Strategy | How Queries Are Looked Up | Consequence When No Declaration Exists |
 | --- | --- | --- |
-| `CREATE` | Tạo truy vấn từ tên phương thức | Không coi khai báo là nguồn cần tìm trước; tên phải suy diễn được |
-| `USE_DECLARED_QUERY` | Chỉ tìm truy vấn đã khai báo theo cơ chế module hỗ trợ | Thiếu khai báo dẫn tới lỗi phân giải |
-| `CREATE_IF_NOT_FOUND` | Tìm khai báo trước; nếu không có thì tạo từ tên | Thiếu khai báo có thể không gây lỗi nếu suy diễn thành công |
+| `CREATE` | Creates query from method name | Does not treat declarations as a prior source to search; the name must be derivable |
+| `USE_DECLARED_QUERY` | Searches only for queries declared via module-supported mechanisms | Missing declaration leads to a resolution error |
+| `CREATE_IF_NOT_FOUND` | Looks up declaration first; if absent, creates from name | Missing declaration may not fail if derivation succeeds |
 
-Trong Spring Data JPA, `CREATE_IF_NOT_FOUND` là lựa chọn mặc định khi không cấu hình khác. Không áp đặt mặc định hoặc mức hỗ trợ này cho mọi module Spring Data.
+In Spring Data JPA, `CREATE_IF_NOT_FOUND` is the default when nothing else is configured. Do not impose this default or level of support onto every Spring Data module.
 
-### 4.1. Cùng một phương thức, ba kết quả khác nhau
+### 4.1. One Method, Three Different Outcomes
 
-Xét phương thức không có implementation riêng:
+Consider a method with no custom implementation:
 
 ```java
 List<PurchaseOrder> findByStatus(OrderStatus status);
 ```
 
-Giả sử không có annotation truy vấn trực tiếp hoặc named query tương ứng:
+Assume there is no direct query annotation or matching named query:
 
-- Với `CREATE`, module cố tạo truy vấn từ tên; nếu thuộc tính và toán tử được hỗ trợ, phương thức có thể hợp lệ.
-- Với `USE_DECLARED_QUERY`, thiếu khai báo là lỗi, dù tên phương thức có thể suy diễn được.
-- Với `CREATE_IF_NOT_FOUND`, module có thể chuyển sang suy diễn và tiếp tục hoạt động.
+- With `CREATE`, the module attempts to derive from the name; if properties and operators are supported, the method can be valid.
+- With `USE_DECLARED_QUERY`, a missing declaration is an error, even though the method name is derivable.
+- With `CREATE_IF_NOT_FOUND`, the module can fall back to derivation and keep working.
 
-Do đó, “thiếu truy vấn khai báo” không đồng nghĩa “repository chắc chắn không khởi tạo được”. Cần đọc chiến lược đang có hiệu lực.
+Therefore, "missing declared query" does not equal "the repository definitely cannot initialize". Read the active strategy.
 
-### 4.2. Tên nghiệp vụ tự do không phải một fallback hợp lệ
+### 4.2. A Free-Form Business Name Is Not a Valid Fallback
 
-Xét ví dụ **Spring Data JPA** dự định dùng named query:
+Consider a **Spring Data JPA** example intended to use a named query:
 
 ```java
 List<PurchaseOrder> findForManualReview(OrderStatus status);
 ```
 
-Theo quy ước tra cứu thông thường, Spring Data JPA tìm tên:
+Under standard lookup convention, Spring Data JPA looks for the name:
 
 ```text
 PurchaseOrder.findForManualReview
 ```
 
-Nếu khai báo đó không tồn tại hoặc không được nạp:
+If that declaration does not exist or was not loaded:
 
-- `USE_DECLARED_QUERY` không có nguồn truy vấn để sử dụng.
-- `CREATE_IF_NOT_FOUND` có thể chuyển sang suy diễn, nhưng tên `findForManualReview` không mô tả điều kiện hợp lệ trên domain đã cho.
+- `USE_DECLARED_QUERY` has no query source to use.
+- `CREATE_IF_NOT_FOUND` can fall back to derivation, but `findForManualReview` does not describe valid conditions on the given domain.
 
-Framework không suy ra được “manual review” phải tương ứng với trạng thái nào, khoảng thời gian nào hay điều kiện gì. Thiếu named query trong trường hợp này có thể dẫn tới lỗi phân tích tên ở bước fallback, khiến thông báo ngoài cùng trông giống một derived query sai thuộc tính.
+The framework cannot infer what status, time range, or condition "manual review" corresponds to. A missing named query in this case can cause a name-parsing error during fallback, making the outermost message look like a derived query with a bad property.
 
-Đây là lý do cần xem **toàn bộ đường phân giải truy vấn**, thay vì chỉ sửa tên thuộc tính theo gợi ý trong một thông báo lỗi rồi làm thay đổi ý định ban đầu.
+This is why you must inspect the **entire query resolution path**, rather than just renaming a property to match a suggestion in an error message and changing the original intent.
 
-### 4.3. Khai báo thiếu có thể tạo ra lỗi nghiệp vụ âm thầm
+### 4.3. A Missing Declaration Can Cause Silent Business Bugs
 
-Giả sử named query dự định cho `findByStatus` còn chứa điều kiện loại trừ những đơn hàng không được phép hiển thị. Nếu khai báo bị thiếu nhưng tên phương thức suy diễn được, fallback có thể chỉ giữ điều kiện `status = ...`.
+Suppose the named query intended for `findByStatus` also excludes orders that must not be displayed. If the declaration goes missing while the method name is derivable, fallback may keep only the `status = ...` filter.
 
-Ứng dụng lúc đó có thể:
+At that point, the application can:
 
-1. Khởi tạo repository thành công.
-2. Thực thi truy vấn thành công.
-3. Trả kết quả sai yêu cầu vì thiếu một điều kiện bắt buộc.
+1. Initialize the repository successfully.
+2. Execute the query successfully.
+3. Return wrong results because a mandatory condition was omitted.
 
-Không có exception không đồng nghĩa truy vấn đúng. Nếu một nhóm repository bắt buộc có khai báo, có thể xem xét `USE_DECLARED_QUERY` cho phạm vi phù hợp. Đồng thời cần kiểm thử điều kiện nghiệp vụ, vì chiến lược tra cứu không xác nhận nội dung khai báo có đúng ý định hay không.
+No exception does not mean the query is right. If a repository group requires declarations, consider `USE_DECLARED_QUERY` for the appropriate scope. Also write tests for business conditions, since lookup strategies do not verify whether declared content matches business intent.
 
-### 4.4. Không tìm thấy khác với tìm thấy nhưng sai
+### 4.4. Not Found Differs from Found but Invalid
 
-`CREATE_IF_NOT_FOUND` là fallback khi không tìm được một nguồn truy vấn khai báo phù hợp. Nó không phải cơ chế bỏ qua mọi khai báo lỗi.
+`CREATE_IF_NOT_FOUND` falls back when no matching declared query source is found. It is not a mechanism that ignores any broken declaration.
 
-Ví dụ, một truy vấn đã được chọn nhưng có JPQL sai không nên được kỳ vọng sẽ bị bỏ qua để chạy derived query thay thế. Nếu không phân biệt hai tình huống này, người bảo trì có thể sửa một lỗi binding hoặc cú pháp bằng cách thay chiến lược, trong khi nguyên nhân thật vẫn còn.
+For example, a query that was found yet has broken JPQL should not be expected to be skipped in favor of running a derived query instead. Failing to distinguish these two situations leads maintainers to "fix" a binding or syntax error by switching strategies while the real cause remains.
 
-## 5. Truy vấn khai báo: điều gì có thể kiểm tra sớm?
+## 5. Declared Queries: What Can Be Checked Early?
 
-Ví dụ phần này dùng **Spring Data JPA**. Domain có entity name `PurchaseOrder`, thuộc tính `status`, và bảng vật lý `purchase_orders`.
+Examples in this section use **Spring Data JPA**. The domain has entity name `PurchaseOrder`, property `status`, and physical table `purchase_orders`.
 
-### 5.1. JPQL sai thuộc tính thường có thể bị phát hiện lúc tạo truy vấn
+### 5.1. JPQL with an Invalid Property Is Often Caught at Query Creation
 
-Ví dụ **cố ý sai**:
+**Deliberately broken** example:
 
 ```java
 import java.util.List;
@@ -207,41 +207,41 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Provider JPA có metadata entity nên có thể nhận ra `o.statuz` không tồn tại khi tạo hoặc kiểm tra đối tượng JPQL. Với quá trình khởi tạo repository sớm, lỗi loại này thường làm ứng dụng không khởi động được.
+The JPA provider has entity metadata, so it can recognize that `o.statuz` does not exist when creating or validating the JPQL query object. With eager repository initialization, this class of error typically prevents the application from starting.
 
-Tuy nhiên, không nâng nhận xét đó thành một cam kết rằng mọi phần ngữ nghĩa của mọi JPQL đều được xác minh xong trước khi gọi phương thức. Provider, hàm mở rộng, kiểu truy vấn và cách thực thi có thể ảnh hưởng thời điểm phát hiện.
+However, do not elevate that observation into a guarantee that every semantic detail of every JPQL statement is fully verified before method invocation. The provider, extension functions, query type, and execution path can affect when errors surface.
 
-### 5.2. Named query có thể được kiểm tra từ lúc khởi tạo hạ tầng JPA
+### 5.2. Named Queries Can Be Checked When JPA Infrastructure Initializes
 
-Một named query khai báo trong entity hoặc mapping XML được nạp theo cơ chế của persistence unit. Provider có thể kiểm tra nó khi tạo `EntityManagerFactory`.
+A named query declared on an entity or XML mapping is loaded through the persistence unit mechanism. The provider can validate it while building the `EntityManagerFactory`.
 
-Điều này tạo ra hai nhóm lỗi khác nhau:
+This creates two distinct error categories:
 
-| Tình huống | Nơi cần xem xét |
+| Situation | Where to Look |
 | --- | --- |
-| Khai báo named query có tồn tại nhưng JPQL sai | Lỗi có thể phát sinh khi provider nạp và kiểm tra metadata của persistence unit |
-| Named query mà phương thức repository trông đợi không tồn tại | Lỗi hoặc fallback được quyết định trong cơ chế query lookup của repository |
+| Named query declaration exists, but JPQL is invalid | Error may occur when the provider loads and validates persistence unit metadata |
+| Named query expected by a repository method does not exist | Error or fallback is governed by the repository's query lookup mechanism |
 
-Đổi bootstrap mode của repository không nhất thiết trì hoãn được một lỗi mà provider đã phát hiện khi tạo `EntityManagerFactory`. Cần xác định bean hoặc thành phần nào thực sự phát sinh nguyên nhân gốc.
+Changing the repository's bootstrap mode does not necessarily defer an error the provider already detects when building `EntityManagerFactory`. Identify which bean or component actually throws the root cause.
 
-Nếu có cả `@Query` trực tiếp lẫn named query tương ứng, trong Spring Data JPA chuỗi truy vấn trực tiếp trên phương thức được ưu tiên. Kiểm thử phương thức đó thành công chưa chắc đã chứng minh named query được dùng; ngoài ra provider vẫn có thể kiểm tra một khai báo named query khác trong lúc khởi tạo persistence unit.
+When both a direct `@Query` and a matching named query exist, Spring Data JPA gives precedence to the direct query string on the method. A passing test on that method does not prove the named query was used; furthermore, the provider can still validate another named query declaration when initializing the persistence unit.
 
-### 5.3. Binding và kiểu kết quả có thể được kiểm tra ở nhiều mốc
+### 5.3. Binding and Result Types Can Be Checked at Multiple Milestones
 
-Một số lỗi có thể nhận diện từ metadata:
+Some errors can be identified from metadata:
 
-- Placeholder có tên không khớp với tên tham số được khai báo.
-- Số lượng tham số không phù hợp với toán tử suy diễn.
-- Kiểu trả về hoặc loại tham số không được module hỗ trợ.
-- Cấu trúc projection không phù hợp với cách dựng truy vấn.
+- A named placeholder does not match any declared parameter name.
+- Parameter count does not match the derived operator.
+- Return type or parameter type is unsupported by the module.
+- Projection structure does not fit how the query is constructed.
 
-Nhưng không phải mọi trường hợp đều được phát hiện sớm. Binding còn phụ thuộc giá trị thực tế, còn ánh xạ kết quả còn phụ thuộc dữ liệu thực tế hoặc metadata do kho dữ liệu trả về. Do đó cần phân biệt “có thể kiểm tra từ chữ ký” với “module/provider cụ thể đã kiểm tra ở mốc nào”.
+Still, not every case is caught early. Binding also depends on runtime values, while result mapping also depends on actual data or metadata returned by the data store. Thus, distinguish "checkable from the signature" from "which milestone a specific module/provider checks it at".
 
-Ví dụ một JPQL trả entity nhưng phương thức khai báo một kiểu kết quả không tương thích có thể thất bại khi tạo truy vấn có kiểu hoặc khi chuyển đổi kết quả. Không nên mặc định một thời điểm duy nhất cho mọi dạng mismatch.
+For instance, JPQL returning an entity while the method declares an incompatible result type may fail when constructing a typed query or when converting results. Do not assume a single detection point for every kind of mismatch.
 
-## 6. Vì sao SQL native thường cần được chạy mới xác nhận được?
+## 6. Why Does Native SQL Usually Need Execution to Confirm?
 
-Ví dụ **Spring Data JPA**, câu SQL dưới đây cố ý dùng cột không tồn tại:
+**Spring Data JPA** example—the SQL below deliberately uses a nonexistent column:
 
 ```java
 @Query(
@@ -255,37 +255,37 @@ Ví dụ **Spring Data JPA**, câu SQL dưới đây cố ý dùng cột không 
 List<PurchaseOrder> loadUsingSql(@Param("status") String status);
 ```
 
-Java compiler không hiểu chuỗi SQL. Metadata entity cũng không đủ để JPA kiểm tra toàn bộ cú pháp SQL, sự tồn tại của bảng/cột, quyền truy cập và các hàm đặc thù của mọi cơ sở dữ liệu.
+The Java compiler does not understand SQL strings. Entity metadata is also insufficient for JPA to verify full SQL syntax, table/column existence, permissions, and dialect functions across every database.
 
-Framework hoặc provider có thể thực hiện một phần phân tích trước khi chạy, nhưng điều đó không tương đương việc cơ sở dữ liệu đã chấp nhận câu lệnh. Cột `statuz` không tồn tại thường chỉ bị hệ quản trị từ chối khi câu lệnh được gửi để chuẩn bị hoặc thực thi.
+The framework or provider may do partial parsing beforehand, yet that does not equate to the database accepting the statement. A nonexistent column `statuz` is typically rejected by the database engine only when the statement is sent for preparation or execution.
 
-Ngay cả khi thay thành cột đúng, truy vấn vẫn có thể lỗi do:
+Even after fixing the column name, the query can still fail because:
 
-- Migration của môi trường chạy chưa tạo bảng hoặc cột cần thiết.
-- Tài khoản kết nối thiếu quyền.
-- Cú pháp hoặc hàm SQL không được hệ quản trị mục tiêu hỗ trợ.
-- Kiểu dữ liệu của tham số không phù hợp với toán tử phía cơ sở dữ liệu.
-- Cột, alias hoặc kiểu kết quả không phù hợp với entity/projection được yêu cầu.
+- Environment migrations have not created the required table or column yet.
+- The connection account lacks permissions.
+- SQL syntax or functions are unsupported by the target database engine.
+- Parameter data types do not match database-side operators.
+- Columns, aliases, or result types do not match the requested entity/projection.
 
-Một repository khởi tạo thành công không chứng minh SQL native đã được kiểm tra trên schema thực tế.
+A repository initializing cleanly does not prove native SQL has been verified against the real schema.
 
-### Liên hệ với phân trang
+### Connection to Pagination
 
-Truy vấn trả `Page<T>` có thể liên quan cả truy vấn lấy dữ liệu và truy vấn đếm. Một trang chạy được chưa chắc đã chứng minh mọi đường chạy của count query đều được thực hiện; framework có thể suy ra tổng trong một số trường hợp mà không cần gọi đếm.
+A query returning `Page<T>` can involve both a data query and a count query. One page running cleanly does not guarantee every count-query path executed; the framework can infer the total in some cases without calling count.
 
-Nếu count query bị sai, lỗi có thể chỉ xuất hiện khi gặp trường hợp cần thực thi nó. Kiểm tra phân trang phải bao gồm cả nội dung trang lẫn tổng số, với dữ liệu đủ để kích hoạt đường chạy cần kiểm tra. Đối với SQL native hoặc truy vấn phức tạp, càng không nên suy luận tính đúng của count query chỉ từ việc trang đầu có vài phần tử.
+If the count query is broken, the failure may appear only when a case actually triggers it. Pagination testing must cover both page content and total count, with enough data to exercise the relevant paths. For native SQL or complex queries, avoid inferring count-query correctness merely from a first page containing a few items.
 
-## 7. Bootstrap mode trong Spring Data JPA dịch chuyển mốc kiểm tra như thế nào?
+## 7. How Does Bootstrap Mode in Spring Data JPA Shift Detection Milestones?
 
-Phần này là cơ chế riêng của **Spring Data JPA**, không phải một lựa chọn được cam kết cho mọi kho dữ liệu.
+This section describes a mechanism specific to **Spring Data JPA**, not an option guaranteed across all data stores.
 
-| Chế độ JPA | Ý nghĩa khái quát | Tác động thường thấy đối với lỗi truy vấn phát hiện khi khởi tạo repository |
+| JPA Mode | General Meaning | Typical Effect on Query Errors Caught During Repository Initialization |
 | --- | --- | --- |
-| `DEFAULT` | Repository thường được khởi tạo sớm, trừ khi có cấu hình trì hoãn thích hợp | Lỗi thường xuất hiện trong lúc tạo application context |
-| `LAZY` | Sử dụng cơ chế trì hoãn, repository đích được khởi tạo khi có tương tác cần đến nó | Lỗi có thể chuyển tới lần tương tác đầu tiên, kể cả tương tác từ một bean lúc startup |
-| `DEFERRED` | Trì hoãn trước, sau đó kích hoạt khởi tạo repository gắn với `ContextRefreshedEvent` | Hướng tới việc kiểm tra repository trong giai đoạn hoàn tất refresh context thay vì chờ một request đầu tiên |
+| `DEFAULT` | Repositories usually initialize eagerly unless deferred config applies | Errors typically surface during application context creation |
+| `LAZY` | Uses lazy initialization; target repository initializes on first interaction needing it | Errors may shift to the first interaction, including startup beans interacting with it |
+| `DEFERRED` | Defers initially, then triggers repository initialization bound to `ContextRefreshedEvent` | Aims to check repositories as context refresh finishes instead of waiting for a first request |
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -301,213 +301,213 @@ public class OrderRepositoryConfiguration {
 }
 ```
 
-Ứng dụng vẫn cần cấu hình hạ tầng JPA phù hợp. Ví dụ chỉ thể hiện lựa chọn bootstrap của repository trong package được quét; nó không định nghĩa chiến lược query lookup và không thực thi mọi truy vấn.
+The application still needs proper JPA infrastructure configuration. This example only shows selecting repository bootstrap mode within the scanned package; it does not define a query lookup strategy or execute queries.
 
-### 7.1. Lazy không có nghĩa chắc chắn lỗi ở request đầu tiên
+### 7.1. Lazy Does Not Guarantee Failing Only on the First Request
 
-Nếu một bean khởi động gọi repository, repository lazy có thể bị khởi tạo ngay trong startup. Nếu một tác vụ nền sử dụng trước request HTTP, lỗi có thể xuất hiện ở tác vụ nền. Nếu chưa có tương tác cần khởi tạo đích, lỗi có thể tiếp tục bị hoãn.
+If a startup bean calls the repository, a lazy repository can still initialize during startup. If a background job uses it before any HTTP request arrives, the error can appear in the background job. If no interaction triggers initialization yet, the error remains deferred.
 
-Vì thế, thay vì viết “LAZY làm lỗi xảy ra khi người dùng gọi API”, hãy mô tả chính xác hơn: **LAZY có thể dời lỗi khởi tạo đến lần tương tác kích hoạt repository thực**.
+So instead of saying "LAZY makes errors happen when users call the API", state it accurately: **LAZY can defer initialization errors until the interaction that triggers the actual repository**.
 
-### 7.2. Deferred không chạy thử tất cả câu truy vấn
+### 7.2. Deferred Does Not Test-Run All Queries
 
-Khởi tạo deferred giúp đưa việc phân giải repository vào quá trình hoàn tất refresh context, nhưng không tự tạo dữ liệu, gửi mọi SQL native hay kiểm tra mọi tổ hợp tham số.
+Deferred initialization moves repository resolution to the end of context refresh, but it does not fabricate data, send every native SQL statement, or test every parameter combination.
 
-Nó cũng không thay thế tiêu chí readiness của một ứng dụng. Các kiểm tra khởi tạo repository, tình trạng kết nối và khả năng thực hiện tác vụ nghiệp vụ là những bằng chứng khác nhau, cần được thiết kế theo nhu cầu vận hành cụ thể.
+Nor does it replace an application's readiness criteria. Repository initialization checks, connection health, and business task execution are different pieces of evidence, designed per operational need.
 
-### 7.3. Không áp dụng nhầm enum cho module khác
+### 7.3. Do Not Misapply This Enum to Other Modules
 
-Sự tồn tại của `BootstrapMode` trong package Commons không chứng minh mọi annotation cấu hình repository đều có thuộc tính `bootstrapMode` với cùng hành vi. Khả năng sử dụng enum và thời điểm kiểm tra thực tế do module tích hợp quyết định.
+The presence of `BootstrapMode` in a Commons package does not prove every repository configuration annotation exposes a `bootstrapMode` attribute with identical behavior. Support for the enum and actual check timing are decided by the integrating module.
 
-## 8. Lỗi lúc gọi phương thức và lúc đọc kết quả
+## 8. Errors at Method Invocation and Result Reading Time
 
-Một truy vấn có metadata hợp lệ vẫn có thể thất bại vì tình trạng kho dữ liệu hoặc giá trị cụ thể trong lần gọi.
+A query with valid metadata can still fail due to the state of the data store or specific runtime values.
 
-### 8.1. Cardinality chỉ được xác nhận khi có kết quả thực tế
+### 8.1. Cardinality Is Only Verified Against Real Results
 
-Ví dụ:
+For example:
 
 ```java
 Optional<PurchaseOrder> findByCustomerEmail(String email);
 ```
 
-Giả sử chữ ký này được module hỗ trợ. Ý định là không có hoặc có một kết quả. Nếu cùng email có nhiều đơn hàng, truy vấn có thể thất bại vì số lượng kết quả vượt kỳ vọng.
+Assume this signature is supported by the module. The intent is zero or one result. If multiple orders share the same email, the query can fail because the result count exceeds expectations.
 
-Đây không phải lỗi tên phương thức hay thiếu truy vấn. Metadata có thể hoàn toàn hợp lệ; dữ liệu thực tế mới làm lộ ra việc hợp đồng cardinality không phù hợp với mô hình nghiệp vụ.
+This is not a bad method name or a missing query. Metadata can be completely valid; real data reveals that the cardinality contract does not match the domain reality.
 
-Nếu cần nhiều đơn hàng, nên chọn kiểu tập hợp. Nếu cần một đơn mới nhất, phải diễn đạt giới hạn và thứ tự theo cơ chế được module hỗ trợ. Nếu cần tính duy nhất thực sự, phải thiết kế ràng buộc dữ liệu thích hợp, không trông chờ `Optional` tự tạo ràng buộc.
+If multiple orders are expected, choose a collection return type. If you want one newest order, express the limit and ordering through a module-supported mechanism. If true uniqueness is required, design an appropriate data constraint rather than expecting `Optional` to enforce uniqueness.
 
-### 8.2. Kiểu projection và dữ liệu có thể làm phát sinh lỗi muộn
+### 8.2. Projection Types and Data Can Trigger Late Errors
 
-Một truy vấn có thể được chấp nhận nhưng trả một giá trị không chuyển được sang kiểu projection dự kiến, thiếu alias cần thiết hoặc trả `null` vào vị trí không chấp nhận `null`. Thời điểm lỗi có thể là lúc materialize kết quả, lúc chuyển đổi, hoặc khi truy cập một thành phần của projection.
+A query may be accepted yet return a value that cannot convert to the expected projection type, lack a required alias, or return `null` where `null` is disallowed. Errors can surface when materializing results, converting values, or accessing a projection component.
 
-Auditing cũng không giải quyết vấn đề này: metadata thời điểm tạo/người tạo không tự làm truy vấn hợp lệ, không sửa kiểu kết quả và không bảo đảm một bộ lọc bắt buộc đã được áp dụng.
+Auditing does not solve this either: creation timestamp or creator metadata does not make a query valid, fix result types, or ensure a mandatory filter was applied.
 
-### 8.3. Stream không đồng nghĩa đã đọc hết dữ liệu
+### 8.3. Returning a `Stream` Does Not Mean All Data Was Read
 
-Một API trả `Stream<T>` có thể thực hiện một phần công việc khi gọi phương thức, còn việc đọc và chuyển đổi thêm dữ liệu diễn ra khi duyệt stream. Tùy module/provider, một lỗi có thể chỉ xuất hiện ở quá trình đó.
+An API returning `Stream<T>` may perform part of the work when the method is called, while reading and converting further rows happens while iterating the stream. Depending on the module/provider, an error may appear only during traversal.
 
-Khi kiểm thử, chỉ nhận được đối tượng stream chưa đủ; cần tiêu thụ phần kết quả liên quan và quản lý vòng đời tài nguyên theo yêu cầu của module. Điều này khác với việc yêu cầu mọi lỗi phải chờ đến lúc duyệt: một số lỗi vẫn có thể xảy ra ngay khi mở truy vấn.
+In tests, obtaining the stream object alone is not enough; consume the relevant results and manage resource lifecycles as required by the module. That is not the same as claiming every error waits until iteration: some errors can still occur immediately upon opening the query.
 
-## 9. Repository reactive: subscription là một mốc bổ sung
+## 9. Reactive Repositories: Subscription Is an Additional Milestone
 
-Với repository reactive, cần tách **phân giải phương thức truy vấn** khỏi **thực thi một publisher**.
+With reactive repositories, separate **resolving the query method** from **executing a publisher**.
 
 ```java
 Flux<PurchaseOrder> orders = repository.findByStatus(OrderStatus.PAID);
 ```
 
-Dòng này có thể trả một publisher mô tả công việc sẽ thực hiện. Với các thao tác có publisher dạng cold thường gặp, công việc truy cập dữ liệu diễn ra khi có subscription, rồi lỗi có thể được phát dưới dạng tín hiệu `onError`.
+This line may return a publisher describing work to be performed. With common cold-publisher operations, data access work happens upon subscription, and errors may be emitted as an `onError` signal.
 
-Tuy nhiên, không được kết luận rằng mọi lỗi đều chờ subscription:
+However, do not conclude that every error waits for subscription:
 
-- Lỗi tên phương thức có thể đã được phát hiện khi repository khởi tạo.
-- Việc khởi tạo lazy hoặc kiểm tra đối số có thể ném lỗi trước khi trả publisher.
-- Lỗi kết nối, thực thi và chuyển đổi dữ liệu có thể xuất hiện trong chuỗi reactive sau subscription.
-
-```text
-Khởi tạo repository
-      |
-      +--> Có thể lỗi metadata / phân giải truy vấn
-      |
-Gọi phương thức
-      |
-      +--> Có thể lỗi đồng bộ trước khi trả publisher
-      |
-Nhận publisher
-      |
-Đăng ký và tiêu thụ
-      |
-      +--> Có thể nhận onError từ thực thi / đọc dữ liệu
-```
-
-Một kiểm thử chỉ tạo publisher mà không subscribe không chứng minh truy vấn đã thực thi. Khi kiểm thử hành vi reactive, cần đăng ký, xác nhận phần tử hoặc tín hiệu hoàn tất/lỗi, và chờ kiểm chứng đó kết thúc bằng công cụ kiểm thử phù hợp với stack.
-
-Không suy từ subscription của reactive repository sang hành vi JPA đồng bộ. Cũng không dùng `try/catch` quanh duy nhất dòng tạo publisher rồi kết luận đã bắt được toàn bộ lỗi có thể xuất hiện về sau trong pipeline.
-
-## 10. Đọc exception theo nguyên nhân gốc và giai đoạn
-
-Khi lỗi xảy ra lúc tạo repository, exception ngoài cùng thường phản ánh việc Spring không tạo được một bean hoặc không inject được dependency. Nó không nhất thiết là thông tin cụ thể nhất về truy vấn.
-
-Cause chain minh họa, không phải định dạng cố định:
+- Method-name errors may already have been caught at repository initialization.
+- Lazy initialization or argument checks may throw synchronously before returning a publisher.
+- Connection, execution, and data-conversion errors can occur inside the reactive pipeline after subscription.
 
 ```text
-Không tạo được service phụ thuộc repository
-  -> Không tạo được bean repository
-     -> Không tạo được truy vấn cho phương thức
-        -> Không tìm thấy thuộc tính statuz trên PurchaseOrder
+Repository initialization
+      |
+      +--> May fail on metadata / query resolution
+      |
+Invoke method
+      |
+      +--> May fail synchronously before returning publisher
+      |
+Receive publisher
+      |
+Subscribe and consume
+      |
+      +--> May emit onError from execution / data reading
 ```
 
-Các tên thường gặp như `BeanCreationException`, `QueryCreationException` hoặc `PropertyReferenceException` có thể giúp định hướng. Nhưng lớp wrapper, thứ tự bọc lỗi và thông điệp phụ thuộc module, provider, phiên bản và ngữ cảnh gọi. Không viết chẩn đoán chỉ dựa trên một chuỗi thông báo ngoài cùng.
+A test that merely creates a publisher without subscribing does not prove the query executed. When testing reactive behavior, subscribe, assert elements or completion/error signals, and wait for verification to finish using tools appropriate for the reactive stack.
 
-### Quy trình chẩn đoán
+Do not extrapolate reactive repository subscription behavior onto synchronous JPA. Likewise, do not wrap only the publisher-creation line in `try/catch` and assume you caught every error that can happen later in the pipeline.
 
-1. **Xác định mốc phát sinh:** tạo context, tạo `EntityManagerFactory`, khởi tạo repository lazy, gọi phương thức hay tiêu thụ kết quả.
-2. **Tìm phương thức và domain:** đọc tên phương thức, kiểu repository và kiểu domain trong cause chain.
-3. **Xác định nguồn truy vấn thực sự:** suy diễn, annotation trực tiếp, named query hay implementation tùy biến.
-4. **Đối chiếu query lookup strategy:** thiếu khai báo có làm fallback chạy hay không.
-5. **Đối chiếu metadata đúng tầng:** thuộc tính Java cho derived query, entity cho JPQL, schema vật lý cho SQL.
-6. **Xem nguyên nhân gốc:** lỗi thuộc tính, binding, provider, cơ sở dữ liệu, cardinality hay chuyển đổi kết quả.
-7. **Xác nhận bằng kiểm tra nhỏ nhất có ý nghĩa:** khởi tạo repository cho lỗi metadata; thực thi trên kho dữ liệu phù hợp cho lỗi SQL/dữ liệu; tiêu thụ pipeline cho lỗi reactive.
+## 10. Reading Exceptions by Root Cause and Phase
 
-Nếu lỗi chỉ xuất hiện ở một môi trường, cần so sánh cấu hình repository, nguồn named query được nạp, migration/schema và công nghệ lưu trữ thực tế. Không vội coi lazy initialization là nguyên nhân nghiệp vụ chỉ vì nó làm lỗi xuất hiện muộn hơn.
+When an error happens during repository creation, the outermost exception usually reflects Spring failing to create a bean or inject a dependency. It is not necessarily the most specific detail about the query.
 
-## 11. Thiết kế kiểm tra để phát hiện lỗi ở đúng tầng
+Illustrative cause chain, not a fixed format:
 
-### 11.1. Kiểm tra khởi tạo có mục tiêu gì?
+```text
+Failed to create service depending on repository
+  -> Failed to create repository bean
+     -> Failed to create query for method
+        -> No property statuz found for type PurchaseOrder
+```
 
-Một kiểm tra tạo context có thể hữu ích để phát hiện:
+Common names like `BeanCreationException`, `QueryCreationException`, or `PropertyReferenceException` help orient you. Yet wrapper classes, nesting order, and messages depend on the module, provider, version, and call context. Never diagnose from an outermost message string alone.
 
-- Derived query sai tên thuộc tính khi repository thật được khởi tạo.
-- Thiếu khai báo với `USE_DECLARED_QUERY`.
-- Một số lỗi JPQL hoặc metadata named query mà provider kiểm tra sớm.
-- Cấu hình repository hoặc hạ tầng liên quan không hợp lệ.
+### Diagnostic Workflow
 
-Để kiểm tra có ý nghĩa, cần bảo đảm repository cần kiểm tra được quét và khởi tạo trong cấu hình thử nghiệm. Một context thành công vì package không được quét, bean bị mock hoặc chỉ tạo proxy lazy là một kết quả không đủ sức chứng minh truy vấn hợp lệ.
+1. **Identify the milestone where it happened:** context creation, `EntityManagerFactory` creation, lazy repository initialization, method call, or result consumption.
+2. **Locate the method and domain:** read the method name, repository type, and domain type in the cause chain.
+3. **Identify the real query source:** derived, direct annotation, named query, or custom implementation.
+4. **Cross-check the query lookup strategy:** did a missing declaration trigger fallback?
+5. **Check metadata at the right layer:** Java properties for derived queries, entities for JPQL, physical schema for SQL.
+6. **Inspect the root cause:** property error, binding, provider, database, cardinality, or result conversion.
+7. **Verify with the smallest meaningful test:** initialize the repository for metadata bugs; execute against an appropriate store for SQL/data bugs; consume the pipeline for reactive bugs.
 
-### 11.2. Kiểm tra thực thi cần xác nhận điều gì?
+If an error appears in only one environment, compare repository configuration, loaded named-query sources, migrations/schema, and the actual storage engine. Do not rush to blame lazy initialization as a business root cause just because it delayed when the error surfaced.
 
-Với truy vấn được khai báo hoặc có logic nghiệp vụ quan trọng, kiểm tra tích hợp nên chuẩn bị dữ liệu phân biệt được các nhánh điều kiện rồi gọi phương thức thật.
+## 11. Designing Checks to Catch Errors at the Right Layer
 
-Ví dụ yêu cầu là lọc trạng thái `PAID` từ một mốc thời gian:
+### 11.1. What Is an Initialization Test Good For?
 
-| Dữ liệu thử | Kết quả mong đợi |
+A context-creation test is useful for catching:
+
+- Derived queries with invalid property names when the real repository initializes.
+- Missing declarations under `USE_DECLARED_QUERY`.
+- Certain JPQL or named-query metadata errors checked early by the provider.
+- Invalid repository or related infrastructure configuration.
+
+For the check to mean something, make sure the repository under test is scanned and initialized in the test configuration. A context passing because the package wasn't scanned, the bean was mocked, or only a lazy proxy was created is insufficient evidence that queries are valid.
+
+### 11.2. What Should Execution Tests Verify?
+
+For declared queries or queries carrying important business logic, integration tests should prepare data distinguishing each condition branch and invoke the real method.
+
+Suppose the requirement filters status `PAID` from a timestamp onward:
+
+| Test Data | Expected Result |
 | --- | --- |
-| `PAID`, thời điểm sau mốc | Được lấy |
-| `PAID`, thời điểm đúng mốc với điều kiện `>=` | Được lấy |
-| `PAID`, thời điểm trước mốc | Bị loại |
-| `CANCELLED`, thời điểm sau mốc | Bị loại |
-| Không có hàng phù hợp | Kết quả rỗng hợp lệ, không phải lỗi thiếu truy vấn |
+| `PAID`, timestamp after cutoff | Included |
+| `PAID`, timestamp equal to cutoff under `>=` | Included |
+| `PAID`, timestamp before cutoff | Excluded |
+| `CANCELLED`, timestamp after cutoff | Excluded |
+| No matching rows | Valid empty result, not a missing-query error |
 
-Nếu named query có điều kiện bổ sung so với tên phương thức, dữ liệu thử phải có một hàng chỉ bị loại bởi điều kiện bổ sung đó. Nếu thiếu hàng này, kiểm thử có thể vẫn pass khi repository âm thầm dùng derived fallback.
+If a named query has an extra condition beyond the method name, test data must include a row excluded solely by that extra condition. Without such a row, tests can stay green while the repository silently runs a derived fallback.
 
-### 11.3. SQL đặc thù cần môi trường kiểm tra phù hợp
+### 11.3. Dialect-Specific SQL Needs an Appropriate Test Environment
 
-Một cơ sở dữ liệu thay thế trong test có thể khác hệ quản trị mục tiêu về cú pháp, hàm, kiểu dữ liệu và collation. Vì vậy, test trên môi trường thay thế có giá trị trong phạm vi nó kiểm chứng, nhưng không chứng minh toàn bộ SQL native sẽ chạy đúng trên môi trường triển khai.
+A substitute database in tests may differ from the target engine in syntax, functions, data types, and collations. Therefore, tests on a substitute engine are valuable within what they verify, but do not prove all native SQL works in deployment.
 
-Ngược lại, một test schema trống chỉ tạo context cũng chưa xác nhận câu truy vấn đọc được bảng/cột thực tế. Chọn mức tích hợp dựa trên loại lỗi muốn phát hiện, thay vì chỉ tăng số lượng kiểm thử không chạm đến đường chạy liên quan.
+Conversely, an empty schema test that only boots the context does not confirm a query can read real tables and columns. Choose integration depth based on the class of error you want to detect, rather than piling up tests that never touch the relevant execution path.
 
-### 11.4. Không kiểm tra lỗi dữ liệu bằng cách trông chờ startup thất bại
+### 11.4. Do Not Test Data Errors by Hoping Startup Will Fail
 
-Các trường hợp như nhiều hàng cho kiểu trả về một kết quả, lỗi chuyển đổi một giá trị đặc biệt, mất kết nối giữa chừng hoặc count query chỉ chạy ở một nhánh phân trang cần được kích hoạt bằng dữ liệu và thao tác thích hợp.
+Cases like multiple rows for a single-result return type, conversion errors on a particular value, mid-operation connection drops, or a count query triggered only on certain pagination branches must be exercised with appropriate data and actions.
 
-Không thể chứng minh chúng không xảy ra chỉ bằng một lần ứng dụng khởi động thành công. Tương tự, publisher reactive cần được tiêu thụ, stream cần được duyệt và một đường phân trang cụ thể cần thật sự được đi qua.
+You cannot prove they do not happen simply because the application starts once. Likewise, reactive publishers must be subscribed to, streams must be iterated, and specific pagination paths must actually be traversed.
 
-## 12. Những ngộ nhận dễ gây sửa sai chỗ
+## 12. Common Misconceptions That Lead to Fixing the Wrong Thing
 
-| Nhận định | Cách hiểu chính xác hơn |
+| Claim | More Accurate Understanding |
 | --- | --- |
-| “Java compile được thì tên truy vấn chắc đúng” | Compiler không phân tích ngữ nghĩa derived query hoặc chuỗi JPQL/SQL |
-| “Không gọi phương thức thì nó không thể làm startup lỗi” | Repository khởi tạo sớm có thể phân giải các phương thức truy vấn trước lần gọi |
-| “Đã inject repository nên tất cả truy vấn đã được kiểm tra” | Tham chiếu được inject có thể là proxy trì hoãn |
-| “Thiếu named query luôn gây lỗi” | Fallback có thể suy diễn thành công tùy chiến lược |
-| “`CREATE_IF_NOT_FOUND` chữa được mọi `@Query` lỗi” | Fallback do thiếu khai báo khác với bỏ qua một khai báo đã chọn nhưng sai |
-| “Dùng lazy là đã sửa lỗi repository” | Lazy có thể chỉ dời thời điểm phát hiện |
-| “Deferred chạy thử hết các câu truy vấn” | Khởi tạo và phân giải không đồng nghĩa thực thi mọi truy vấn với dữ liệu thật |
-| “Context chạy được thì SQL native chắc đúng schema” | Nhiều kiểm tra SQL/schema chỉ xảy ra khi cơ sở dữ liệu xử lý câu lệnh |
-| “Nhận được Flux nghĩa là truy vấn thành công” | Nhiều thao tác chỉ thực thi sau subscription và có thể phát `onError` |
-| “Danh sách rỗng là thiếu truy vấn” | Truy vấn hợp lệ có thể không tìm thấy bản ghi; thiếu nguồn truy vấn là vấn đề khác |
+| "If Java compiles, the query name must be right" | The compiler does not check derived-query semantics or JPQL/SQL strings |
+| "If a method isn't called, it can't break startup" | Eager repository initialization can resolve query methods before any call |
+| "Repository was injected, so all queries are checked" | The injected reference may be a lazy proxy |
+| "Missing a named query always throws an error" | Fallback may succeed in deriving depending on strategy |
+| "`CREATE_IF_NOT_FOUND` recovers from broken `@Query` annotations" | Falling back on missing declaration differs from ignoring a selected-but-broken one |
+| "Switching to lazy fixed the repository error" | Lazy may only postpone when the error is detected |
+| "Deferred runs every query as a test" | Initialization and resolution do not mean executing every query against real data |
+| "If the context starts, native SQL matches the schema" | Many SQL/schema checks happen only when the database processes the statement |
+| "Receiving a Flux means the query succeeded" | Many operations execute only upon subscription and can emit `onError` |
+| "An empty list means the query is missing" | A valid query can simply find no records; a missing query source is a separate issue |
 
-## 13. Bài tập phân tích tình huống
+## 13. Case Analysis Exercises
 
-### Tình huống 1: Đổi tên thuộc tính nhưng ứng dụng vẫn biên dịch
+### Scenario 1: Property Renamed, Yet Application Still Compiles
 
-Domain đổi `createdAt` thành `submittedAt`, nhưng repository vẫn có `findByCreatedAtAfter(...)`. Ứng dụng JPA dùng repository khởi tạo sớm.
+The domain renames `createdAt` to `submittedAt`, while the repository still has `findByCreatedAtAfter(...)`. The JPA application initializes repositories eagerly.
 
-**Phân tích:** tên phương thức vẫn hợp lệ trong Java nên compile có thể thành công. Nếu không có nguồn khai báo khác được chọn và framework suy diễn từ tên, việc phân giải `createdAt` thường thất bại khi repository khởi tạo. Cần cập nhật phương thức và các caller theo ý nghĩa mới của thuộc tính.
+**Analysis:** the method name stays valid Java, so compilation can succeed. If no other declaration source is chosen and the framework derives from the name, resolving `createdAt` typically fails during repository initialization. Update the method and callers to reflect the property's new meaning.
 
-Nếu đổi sang lazy, lỗi không tự biến mất; nó có thể chờ tới lần tương tác khởi tạo repository thực.
+Switching to lazy does not make the error vanish; it may wait until the interaction that initializes the real repository.
 
-### Tình huống 2: Named query bị xóa nhưng test context vẫn xanh
+### Scenario 2: Named Query Deleted, Yet Context Tests Stay Green
 
-Phương thức `findByStatus(...)` dự định dùng named query chứa thêm một điều kiện nghiệp vụ. Named query bị xóa, chiến lược là `CREATE_IF_NOT_FOUND`.
+`findByStatus(...)` was meant to use a named query containing an extra business condition. The named query was deleted, and the strategy is `CREATE_IF_NOT_FOUND`.
 
-**Phân tích:** tên phương thức vẫn suy diễn được nên khởi tạo context có thể thành công. Cần kiểm tra nguồn truy vấn được chọn và thêm dữ liệu thử phân biệt điều kiện nghiệp vụ bổ sung. Có thể xem xét `USE_DECLARED_QUERY` nếu toàn bộ phạm vi repository cần bắt buộc dùng khai báo.
+**Analysis:** the method name is still derivable, so context startup can succeed. Check which query source was selected and add test data distinguishing the extra business condition. Consider `USE_DECLARED_QUERY` if the whole repository scope must enforce explicit declarations.
 
-Không nên sửa test bằng cách chỉ yêu cầu bean repository khác `null`; điều đó không kiểm chứng được hành vi bị mất.
+Do not "fix" the test merely by asserting the repository bean is non-`null`; that does not verify the lost behavior.
 
-### Tình huống 3: Đã đổi sang deferred nhưng named query vẫn làm startup lỗi
+### Scenario 3: Switched to Deferred, Yet a Named Query Still Breaks Startup
 
-Provider báo JPQL sai khi tạo `EntityManagerFactory`, dù repository JPA dùng `BootstrapMode.DEFERRED`.
+The provider reports invalid JPQL while building `EntityManagerFactory`, even though the JPA repository uses `BootstrapMode.DEFERRED`.
 
-**Phân tích:** lỗi phát sinh khi provider nạp metadata của persistence unit, không cần chờ repository phân giải phương thức. Deferred không cam kết dời mọi loại kiểm tra JPA. Cần sửa khai báo sai và xác nhận đúng nguyên nhân gốc, thay vì tiếp tục đổi bootstrap mode.
+**Analysis:** the error occurs when the provider loads persistence unit metadata, without waiting for repository method resolution. Deferred does not promise to postpone every kind of JPA check. Fix the broken declaration and verify the real root cause instead of tweaking bootstrap modes further.
 
-### Tình huống 4: SQL native chỉ lỗi ở lần gọi đầu
+### Scenario 4: Native SQL Fails Only on the First Call
 
-Context khởi tạo bình thường nhưng phương thức native query báo cột không tồn tại khi chạy.
+Context startup succeeds normally, yet a native query method reports a nonexistent column at runtime.
 
-**Phân tích:** truy vấn có thể chưa được hệ quản trị kiểm tra trên schema thật tại startup. Cần đối chiếu SQL với migration/schema và thực thi kiểm tra tích hợp phù hợp. Việc thêm một test chỉ tạo repository không thay thế được đường chạy SQL đang lỗi.
+**Analysis:** the query was likely not checked by the database engine against the real schema at startup. Cross-check the SQL with migrations/schema and run an appropriate integration test. Adding a test that only creates the repository will not exercise the broken SQL path.
 
-### Tình huống 5: Test reactive không nhận lỗi dù cơ sở dữ liệu không truy cập được
+### Scenario 5: Reactive Test Reports No Error Even Though Database Is Unreachable
 
-Test chỉ gọi phương thức để lấy `Flux`, rồi kết thúc mà không subscribe.
+The test only invokes the method to obtain a `Flux`, then finishes without subscribing.
 
-**Phân tích:** publisher có thể chưa thực hiện thao tác dữ liệu. Cần tiêu thụ publisher và xác nhận tín hiệu lỗi bằng công cụ kiểm thử reactive phù hợp. Đồng thời nhớ rằng lỗi metadata vẫn có thể xảy ra sớm ở giai đoạn khởi tạo repository, độc lập với subscription.
+**Analysis:** the publisher may not have performed any data operation yet. Consume the publisher and assert error signals using reactive testing tools. Also remember metadata errors can still happen early during repository initialization, independently of subscription.
 
-## 14. Các điểm cần nhớ
+## 14. Key Takeaways
 
-- Thời điểm phát hiện phụ thuộc nơi có đủ thông tin để kiểm tra: compiler, metadata repository, provider, kho dữ liệu hoặc bước tiêu thụ kết quả.
-- Nhiều lỗi tên derived query và thiếu khai báo được phát hiện khi repository thực khởi tạo, nhưng khởi tạo repository không luôn trùng thời điểm ứng dụng bắt đầu chạy.
-- Query lookup strategy quyết định việc thiếu khai báo gây lỗi hay dẫn tới suy diễn; fallback thành công vẫn có thể sai yêu cầu nghiệp vụ.
-- JPQL, named query JPA, SQL native, bootstrap mode và reactive execution có các mốc kiểm tra khác nhau; không áp dụng một quy tắc chung cho mọi module.
-- Kiểm tra khởi tạo, thực thi và hành vi bổ sung bằng chứng cho nhau. Mỗi kiểm tra cần thật sự đi qua giai đoạn mà loại lỗi cần phát hiện có thể xuất hiện.
+- Detection timing depends on where enough information exists to check: compiler, repository metadata, provider, data store, or result consumption step.
+- Many derived-query naming errors and missing declarations surface when the real repository initializes, though repository initialization does not always coincide with application startup.
+- The query lookup strategy decides whether a missing declaration causes an error or triggers derivation; a successful fallback can still violate business requirements.
+- JPQL, JPA named queries, native SQL, bootstrap modes, and reactive execution have distinct validation milestones; do not apply one blanket rule across every module.
+- Initialization, execution, and behavioral tests supply complementary evidence. Each test must actually reach the phase where the target class of errors can occur.

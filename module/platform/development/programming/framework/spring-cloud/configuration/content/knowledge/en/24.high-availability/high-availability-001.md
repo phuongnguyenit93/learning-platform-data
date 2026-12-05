@@ -1,12 +1,12 @@
-# Chạy nhiều Config Server cùng nguồn cấu hình
+# Running Multiple Config Servers with the Same Configuration Source
 
-Config Server là thành phần trung tâm cung cấp Environment cho các ứng dụng Spring Boot. Nếu chỉ chạy một instance, lỗi tiến trình, máy chủ, mạng hoặc kết nối backend có thể khiến nhiều Config Client không thể khởi động hay làm mới cấu hình. Có thể tăng tính sẵn sàng bằng cách chạy nhiều Config Server instance cùng phục vụ một nguồn cấu hình và đặt chúng sau load balancer hoặc service discovery.
+Config Server is the central component that serves the Environment to Spring Boot applications. Running only a single instance means a process, host, network, or backend connection failure can prevent many Config Clients from starting up or refreshing their configuration. Availability can be increased by running multiple Config Server instances serving the same configuration source behind a load balancer or service discovery.
 
-Các instance phải có cấu hình vận hành tương đương: cùng backend, repository/ref, search paths, chính sách giải mã, bảo mật và broker nếu dùng Spring Cloud Bus. Với Git backend, mỗi Config Server thường giữ bản clone/cache cục bộ riêng, vì vậy cùng trỏ tới một remote repository chưa đủ để bảo đảm mọi request tức thời trả cùng commit. Cần quản lý label bất biến, theo dõi trạng thái từng replica và kiểm tra kết quả trực tiếp trước khi đưa node vào pool.
+All instances must have equivalent operational configuration: the same backend, repository/ref, search paths, decryption policy, security, and broker if Spring Cloud Bus is used. With a Git backend, each Config Server typically maintains its own local clone/cache, so simply pointing to the same remote repository does not guarantee that every request will immediately return the same commit. You need to manage immutable labels, monitor the state of each replica, and verify responses directly before adding a node to the pool.
 
-## 1. Kiến trúc nhiều Config Server
+## 1. Multi-Config Server Architecture
 
-Mô hình cơ bản có nhiều Config Server instance nằm sau một địa chỉ ổn định:
+The basic model places multiple Config Server instances behind a stable address:
 
 ~~~mermaid
 flowchart TD
@@ -21,24 +21,24 @@ flowchart TD
     S3 --> R
 ~~~
 
-Mỗi replica nhận request HTTP từ load balancer, đọc cùng nguồn cấu hình và trả Environment. Khi một replica ngừng hoạt động, load balancer loại node đó khỏi pool và chuyển request sang các node khỏe còn lại.
+Each replica receives HTTP requests from the load balancer, reads from the same configuration source, and returns the Environment. When a replica stops working, the load balancer removes that node from the pool and routes requests to the remaining healthy nodes.
 
-Các thành phần:
+Components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Config Client | Yêu cầu cấu hình theo application, profile và label |
-| Load balancer | Phân phối request tới Config Server replica đang sẵn sàng |
-| Config Server replicas | Cung cấp cùng API và cùng chính sách đọc cấu hình |
-| Configuration backend | Nguồn dữ liệu chung như Git, JDBC, Vault hoặc filesystem được chia sẻ |
-| Health/readiness checks | Phát hiện instance không thể phục vụ request an toàn |
-| Spring Cloud Bus (nếu dùng) | Phân phối sự kiện refresh đến các ứng dụng tham gia |
+| Config Client | Requests configuration by application, profile, and label |
+| Load balancer | Distributes requests to available Config Server replicas |
+| Config Server replicas | Provide the same API and the same configuration reading policy |
+| Configuration backend | Shared data source such as Git, JDBC, Vault, or a shared filesystem |
+| Health/readiness checks | Detect instances that cannot safely serve requests |
+| Spring Cloud Bus (if used) | Distributes refresh events to participating applications |
 
-Config Server API chủ yếu xử lý request đọc nên thường không cần session affinity. Tuy nhiên, cần bảo đảm TLS, authentication và routing hoạt động nhất quán trên mọi node.
+The Config Server API primarily handles read requests, so session affinity is usually not required. However, TLS, authentication, and routing must operate consistently across all nodes.
 
-## 2. Chạy nhiều replica với cùng Git repository
+## 2. Running Multiple Replicas with the Same Git Repository
 
-Với Git backend, mỗi Config Server clone repository về filesystem của chính instance. Các replica có thể dùng cùng URI remote nhưng clone/cache độc lập:
+With a Git backend, each Config Server clones the repository to its own instance filesystem. Replicas can use the same remote URI while maintaining independent clones/caches:
 
 ~~~yaml
 server:
@@ -59,33 +59,33 @@ spring:
             - shared
 ~~~
 
-Đưa cấu hình tương đương vào mọi Config Server replica. Mỗi instance cần:
+Apply equivalent configuration to every Config Server replica. Each instance needs:
 
-- Truy cập được cùng Git remote qua DNS, firewall và TLS.
-- Có credential đọc repository hợp lệ.
-- Dùng cùng default label và search paths.
-- Có đủ quyền ghi vào thư mục clone cục bộ của chính nó.
-- Có dung lượng filesystem và quyền sở hữu thư mục phù hợp.
-- Có chính sách cập nhật clone/cache tương thích với yêu cầu nhất quán.
+- Access to the same Git remote over DNS, firewall, and TLS.
+- Valid repository read credentials.
+- The same default label and search paths.
+- Sufficient write permissions to its own local clone directory.
+- Adequate filesystem space and appropriate directory ownership.
+- A clone/cache update policy compatible with consistency requirements.
 
-`clone-on-start: true` giúp phát hiện sớm lỗi clone trong quá trình khởi động. Nó không có nghĩa mọi replica sẽ luôn giữ cùng commit sau đó; từng node vẫn có thể cập nhật clone vào các thời điểm khác nhau theo cơ chế refresh của Git backend.
+`clone-on-start: true` helps detect clone errors early during startup. It does not mean all replicas will always stay on the same commit afterward; individual nodes can still update their clones at different times according to the Git backend refresh mechanism.
 
-Không nên để nhiều Config Server ghi vào cùng một thư mục clone cục bộ dùng chung qua filesystem mạng nếu chưa có thiết kế khóa và đồng bộ được hỗ trợ. Mô hình thông thường là mỗi replica có working copy riêng và cùng fetch từ một remote Git repository.
+You should avoid having multiple Config Servers write to the same shared local clone directory over a network filesystem unless a supported locking and synchronization design is in place. The standard pattern is for each replica to maintain its own working copy and fetch from the same remote Git repository.
 
-## 3. Giữ kết quả nhất quán giữa các replica
+## 3. Keeping Results Consistent Across Replicas
 
-Hai replica cùng URI vẫn có thể trả kết quả khác nhau trong một khoảng thời gian nếu local clone của chúng đang ở các commit khác nhau. Ví dụ node A đã fetch commit mới nhưng node B vẫn đang phục vụ commit trước.
+Two replicas with the same URI can still return different results for a period of time if their local clones are at different commits. For example, node A has already fetched a new commit while node B is still serving the previous commit.
 
-Để giảm rủi ro:
+To reduce this risk:
 
-1. Dùng Git tag hoặc commit SHA bất biến cho các bản phát hành cần tái lập.
-2. Tránh để production phụ thuộc vào branch di chuyển liên tục nếu yêu cầu mọi instance cùng trả một cấu hình tại cùng thời điểm.
-3. Khi phát hành label mới, kiểm tra tất cả Config Server replica đã đọc được ref đó.
-4. So sánh `version` trong Environment response giữa các node.
-5. Chỉ chuyển client hoặc load balancer sang label mới sau khi backend sẵn sàng trên toàn pool.
-6. Ghi lại label/commit được sử dụng để hỗ trợ rollback và điều tra.
+1. Use immutable Git tags or commit SHAs for releases that require reproducibility.
+2. Avoid relying on a continuously moving branch in production if all instances must return the exact same configuration at the same time.
+3. When releasing a new label, verify that all Config Server replicas can read that ref.
+4. Compare `version` in the Environment response across nodes.
+5. Only switch clients or the load balancer to the new label after the backend is ready across the entire pool.
+6. Record the label/commit used to support rollback and investigation.
 
-Ví dụ gọi cùng endpoint trực tiếp tới từng replica:
+Example of calling the same endpoint directly against each replica:
 
 ~~~bash
 curl --fail "https://config-1.internal:8888/orders-service/prod/release-2026.11"
@@ -93,28 +93,28 @@ curl --fail "https://config-2.internal:8888/orders-service/prod/release-2026.11"
 curl --fail "https://config-3.internal:8888/orders-service/prod/release-2026.11"
 ~~~
 
-So sánh các trường `name`, `profiles`, `label`, `version` và các key quan trọng trong `propertySources`. Nếu `version` khác nhau, chưa nên xem pool là đồng nhất cho label đó.
+Compare the `name`, `profiles`, `label`, and `version` fields as well as key entries in `propertySources`. If `version` differs, the pool should not yet be considered consistent for that label.
 
-Nếu sử dụng branch label như `main`, các replica có thể fetch ở thời điểm khác nhau. Trong trường hợp này cần xác định rõ độ trễ chấp nhận được, cơ chế refresh repository và cách rollout; không giả định load balancer tự đồng bộ Git clone.
+If using a branch label such as `main`, replicas may fetch at different times. In this case, clearly define the acceptable lag, repository refresh mechanism, and rollout approach; do not assume the load balancer automatically synchronizes Git clones.
 
-## 4. Dùng chung backend không phải lúc nào cũng là dùng chung cache
+## 4. Sharing a Backend Does Not Always Mean Sharing a Cache
 
-Mỗi backend có đặc tính khác nhau:
+Each backend has different characteristics:
 
-| Backend | Cách các replica chia sẻ dữ liệu | Điểm cần kiểm soát |
+| Backend | How replicas share data | Points to control |
 |---|---|---|
-| Git | Cùng remote repository, mỗi replica có clone riêng | Fetch/refresh timing, label, commit và credentials |
-| JDBC | Cùng database hoặc cụm database phục vụ cùng dữ liệu | Read consistency, schema, quyền SELECT và replica lag |
-| Vault | Cùng Vault cluster, mỗi replica xác thực bằng identity phù hợp | Policy, auth method, token/lease và secret path |
-| Native filesystem | Cùng nội dung được mount hoặc triển khai đồng bộ tới mọi node | Đồng bộ file, atomic deployment và quyền đọc |
+| Git | Same remote repository, each replica has its own clone | Fetch/refresh timing, label, commit, and credentials |
+| JDBC | Same database or database cluster serving the same data | Read consistency, schema, SELECT permissions, and replica lag |
+| Vault | Same Vault cluster, each replica authenticates with an appropriate identity | Policy, auth method, token/lease, and secret path |
+| Native filesystem | Same content mounted or deployed synchronously to all nodes | File synchronization, atomic deployment, and read permissions |
 
-Với JDBC, nếu dùng read replicas của database, cần xem độ trễ replication. Một Config Server có thể đọc dữ liệu mới trong khi node khác đọc từ replica chưa đồng bộ. Với Vault, các node cần cùng policy và khả năng truy cập secret path; không chia sẻ token quản trị rộng rãi chỉ để làm đơn giản cấu hình.
+With JDBC, if database read replicas are used, replication lag must be considered. One Config Server may read new data while another reads from a replica that has not yet synchronized. With Vault, nodes need the same policies and access to secret paths; do not broadly share an administrative token just to simplify configuration.
 
-Với native filesystem, không nên để mỗi container có một thư mục cấu hình local khác nhau mà vẫn coi chúng là cùng nguồn. Nếu mount volume chung, cần bảo đảm cách cập nhật file atomic và mọi node nhìn thấy cùng phiên bản.
+With a native filesystem, do not give each container a different local configuration directory while still treating them as the same source. If mounting a shared volume, ensure file updates are atomic and all nodes see the same version.
 
-## 5. Cấu hình client gọi địa chỉ ổn định
+## 5. Configuring Clients to Call a Stable Address
 
-Config Client nên gọi một địa chỉ logic ổn định của load balancer thay vì gắn cứng vào một Config Server instance:
+Config Clients should call a stable logical load balancer address instead of hardcoding a single Config Server instance:
 
 ~~~yaml
 spring:
@@ -129,33 +129,33 @@ spring:
       label: release-2026.11
 ~~~
 
-`config.internal` trỏ tới load balancer hoặc ingress phân phối request tới các replica. Khi một node bị loại khỏi pool, client tiếp tục dùng cùng URL và không cần biết topology nội bộ đã thay đổi.
+`config.internal` points to the load balancer or ingress that distributes requests to the replicas. When a node is removed from the pool, the client continues using the same URL without needing to know that the internal topology has changed.
 
-Đảm bảo load balancer:
+Ensure the load balancer:
 
-- Chỉ chuyển request tới node đã sẵn sàng.
-- Dùng HTTPS và kiểm tra chứng chỉ đúng hostname.
-- Có timeout hợp lý cho request đọc cấu hình.
-- Không retry vô hạn khi backend đang lỗi.
-- Không cache response của endpoint Environment theo cách làm client nhận cấu hình cũ ngoài dự kiến.
-- Hỗ trợ kết nối từ mọi mạng chạy Config Client.
+- Only forwards requests to ready nodes.
+- Uses HTTPS and validates certificates against the correct hostname.
+- Has reasonable timeouts for configuration read requests.
+- Does not retry indefinitely when the backend is failing.
+- Does not cache Environment endpoint responses in a way that causes clients to unexpectedly receive stale configuration.
+- Supports connectivity from all networks running Config Clients.
 
-Nếu dùng discovery-first lookup thay cho địa chỉ load balancer, client cần service discovery và service ID của Config Server được cấu hình thống nhất. Đây là một lựa chọn triển khai khác; không nên đồng thời cấu hình nhiều cơ chế định tuyến mà chưa xác định rõ thứ tự và hành vi failover của phiên bản Spring Cloud đang dùng.
+If using discovery-first lookup instead of a load balancer address, clients need service discovery and the Config Server service ID configured consistently. This is an alternative deployment option; do not configure multiple routing mechanisms simultaneously without clearly determining the precedence and failover behavior of your Spring Cloud version.
 
-## 6. Load balancing và failover
+## 6. Load Balancing and Failover
 
-Load balancer có thể hoạt động ở tầng hạ tầng (L4/L7), ingress hoặc gateway. Với Config Server, điều quan trọng là health check phải loại node không thể cung cấp cấu hình đúng, chứ không chỉ node bị tắt process.
+A load balancer can operate at the infrastructure layer (L4/L7), ingress, or gateway. For Config Server, it is critical that health checks remove nodes that cannot serve valid configuration, not just nodes whose process has terminated.
 
-Các quyết định cần xác định:
+Decisions to define:
 
-- **Health check path:** endpoint kiểm tra trạng thái ứng dụng, thường dựa trên Actuator health.
-- **Readiness:** node đã khởi tạo backend và có thể phục vụ request.
-- **Liveness:** process còn sống và không bị treo nghiêm trọng.
-- **Connection draining:** khi triển khai hoặc dừng node, ngừng nhận request mới và cho request đang chạy hoàn tất.
-- **Timeout/retry:** giới hạn thời gian kết nối và số lần retry ở load balancer/client.
-- **Capacity:** còn đủ replica khỏe để chịu tải khi một node hoặc một zone gặp sự cố.
+- **Health check path:** the endpoint used to check application health, usually based on Actuator health.
+- **Readiness:** the node has initialized the backend and can serve requests.
+- **Liveness:** the process is alive and not severely hung.
+- **Connection draining:** when deploying or stopping a node, stop accepting new requests and allow in-flight requests to complete.
+- **Timeout/retry:** limits on connection time and retry attempts at the load balancer/client.
+- **Capacity:** sufficient healthy replicas remain to handle load when a node or zone fails.
 
-Ví dụ bật health probes trong Spring Boot:
+Example of enabling health probes in Spring Boot:
 
 ~~~yaml
 management:
@@ -169,45 +169,45 @@ management:
         enabled: true
 ~~~
 
-Các endpoint readiness và liveness thường có dạng `/actuator/health/readiness` và `/actuator/health/liveness` khi health probes được bật. Cấu hình cụ thể phụ thuộc phiên bản Spring Boot và nền tảng triển khai.
+The readiness and liveness endpoints typically take the form `/actuator/health/readiness` and `/actuator/health/liveness` when health probes are enabled. Exact configuration depends on the Spring Boot version and deployment platform.
 
-Không dùng liveness để kiểm tra mọi phụ thuộc từ xa. Nếu Git hoặc database tạm thời không truy cập được, restart liên tục tất cả Config Server có thể làm sự cố nặng hơn. Readiness có thể xét khả năng phục vụ backend theo chính sách; liveness nên tập trung vào tình trạng process.
+Do not use liveness to check all remote dependencies. If Git or the database becomes temporarily unreachable, repeatedly restarting all Config Servers can make the outage worse. Readiness can evaluate backend serving capability according to policy; liveness should focus on process health.
 
-## 7. Kiểm tra backend trong readiness
+## 7. Checking the Backend in Readiness
 
-Một Config Server process có thể trả health UP nhưng không thể đọc repository hoặc database cần thiết. Với môi trường production, cần quyết định health/readiness phản ánh những điều kiện nào:
+A Config Server process may report health UP while still being unable to read the required repository or database. In production environments, you need to decide which conditions health/readiness should reflect:
 
-- Kết nối Git remote và ref cần thiết có thể được đọc.
-- Database query cần thiết thành công và trả dữ liệu hợp lệ.
-- Vault có thể được truy cập bằng identity của server.
-- Các file cấu hình trên filesystem đã được mount.
-- Keystore và khóa giải mã cần thiết đã sẵn sàng.
+- Connection to the Git remote and readability of the required ref.
+- Required database queries succeed and return valid data.
+- Vault is reachable using the server's identity.
+- Configuration files on the filesystem are mounted.
+- Required keystores and decryption keys are ready.
 
-Spring Cloud Config có health indicator cho repository trong các cấu hình được hỗ trợ. Có thể cấu hình kiểm tra repository và label cụ thể theo phiên bản; nếu health mặc định chưa phản ánh đúng yêu cầu, bổ sung readiness check ở tầng triển khai hoặc custom health indicator.
+Spring Cloud Config provides a repository health indicator in supported configurations. Specific repositories and labels can be configured for health checks depending on the version; if default health does not accurately reflect requirements, add a readiness check at the deployment layer or a custom health indicator.
 
-Không đánh dấu node ready chỉ vì HTTP `/actuator/health` trả 200 nếu backend bắt buộc đang lỗi. Ngược lại, cũng không nên làm readiness phụ thuộc vào mọi dịch vụ không liên quan đến việc đọc cấu hình.
+Do not mark a node ready solely because HTTP `/actuator/health` returns 200 if a mandatory backend is failing. Conversely, avoid making readiness depend on services unrelated to reading configuration.
 
-## 8. Đồng bộ cấu hình vận hành giữa các Config Server
+## 8. Synchronizing Operational Configuration Across Config Servers
 
-Ngoài backend URI, các replica cần cùng chính sách:
+Beyond the backend URI, replicas need identical policies:
 
-| Nhóm | Cần đồng nhất |
+| Group | Must be consistent |
 |---|---|
-| Server runtime | Spring Boot/Spring Cloud compatible versions, active profiles và port/context path |
-| Repository | Git URI, default label, search paths, clone behavior hoặc database schema |
-| Security | Authentication, authorization, TLS, CORS và trusted proxy settings |
-| Encryption | Keystore/alias hoặc encrypt.key tương thích trên mọi node |
-| Bus | Binder, broker, destination và quyền publish/consume |
-| Actuator | Endpoint exposure, health checks và management port |
-| Deployment | Resource limits, filesystem permissions, environment variables và secret mounts |
+| Server runtime | Compatible Spring Boot/Spring Cloud versions, active profiles, and port/context path |
+| Repository | Git URI, default label, search paths, clone behavior, or database schema |
+| Security | Authentication, authorization, TLS, CORS, and trusted proxy settings |
+| Encryption | Compatible keystore/alias or encrypt.key across all nodes |
+| Bus | Binder, broker, destination, and publish/consume permissions |
+| Actuator | Endpoint exposure, health checks, and management port |
+| Deployment | Resource limits, filesystem permissions, environment variables, and secret mounts |
 
-Đặc biệt, nếu Config Server giải mã ciphertext trước khi trả về client, mọi replica phải có khả năng giải mã cùng các giá trị mà backend chứa. Nếu một node thiếu alias hoặc keystore version, request có thể thành công qua node này nhưng lỗi qua node khác, tạo ra lỗi ngẫu nhiên theo load balancing.
+In particular, if Config Server decrypts ciphertext before returning it to clients, every replica must be able to decrypt the same values stored in the backend. If one node lacks an alias or keystore version, requests may succeed through one node and fail through another, causing intermittent failures depending on load balancing.
 
-Với key rotation, triển khai key ring/keystore theo giai đoạn để tất cả node đều đọc được ciphertext đang hỗ trợ. Chỉ đổi alias mặc định hoặc thu hồi khóa cũ sau khi mọi replica đã có key material phù hợp và dữ liệu đã được chuyển đổi theo kế hoạch.
+For key rotation, roll out the key ring/keystore in phases so all nodes can read all supported ciphertext. Only switch the default alias or revoke the old key after all replicas have the appropriate key material and data has been migrated as planned.
 
-## 9. Kết hợp nhiều Config Server với Spring Cloud Bus
+## 9. Combining Multiple Config Servers with Spring Cloud Bus
 
-Trong hệ thống nhiều Config Server, Bus giúp phân phối sự kiện refresh đến các Config Client. Config Server replicas và các client cần tham gia cùng broker/destination theo cấu hình:
+In a multi-Config Server system, Bus helps distribute refresh events to Config Clients. Config Server replicas and clients must join the same broker/destination as configured:
 
 ~~~yaml
 spring:
@@ -216,7 +216,7 @@ spring:
       destination: config-events
 ~~~
 
-Ví dụ endpoint phát refresh trên Config Server:
+Example of exposing the refresh endpoint on Config Server:
 
 ~~~yaml
 management:
@@ -226,94 +226,94 @@ management:
         include: health,info,busrefresh
 ~~~
 
-Gửi POST đến địa chỉ load balancer:
+Send a POST request to the load balancer address:
 
 ~~~bash
 curl -i -X POST "https://config.internal/actuator/busrefresh"
 ~~~
 
-Replica nhận request sẽ phát sự kiện qua broker. Các client nhận sự kiện tự gọi lại Config Server để lấy cấu hình. Broker và destination phải nhất quán giữa các thành phần tham gia; mỗi client cũng cần truy cập được địa chỉ Config Server ổn định.
+The replica receiving the request publishes the event through the broker. Clients receiving the event call Config Server to fetch configuration. The broker and destination must be consistent across participating components; each client must also be able to reach the stable Config Server address.
 
-Không nhầm lẫn ba việc:
+Do not confuse these three things:
 
-1. Git/JDBC/Vault đã có dữ liệu mới.
-2. Config Server replicas có thể đọc dữ liệu mới.
-3. Config Clients đã nhận sự kiện và áp dụng cấu hình mới.
+1. Git/JDBC/Vault already has the new data.
+2. Config Server replicas can read the new data.
+3. Config Clients have received the event and applied the new configuration.
 
-Bus chỉ hỗ trợ phân phối tín hiệu. Nó không bảo đảm mọi bean có thể cập nhật nóng hoặc mọi client đã hoàn tất refresh. Cần quan sát client và xác minh hành vi sau sự kiện.
+Bus only assists with signal distribution. It does not guarantee that every bean supports hot updates or that every client has completed refreshing. You need to observe clients and verify behavior after the event.
 
-## 10. Triển khai rolling update
+## 10. Rolling Update Deployment
 
-Khi nâng cấp Config Server, nên thay node từng phần để luôn còn đủ capacity phục vụ client:
+When upgrading Config Server, replace nodes incrementally so sufficient capacity always remains to serve clients:
 
-1. Chuẩn bị artifact và cấu hình phiên bản mới.
-2. Kiểm tra tương thích Spring Boot/Spring Cloud, backend, encryption và Bus.
-3. Khởi động một replica mới ngoài pool hoặc ở trạng thái chưa nhận traffic.
-4. Kiểm tra health, readiness, repository response, label/version và giải mã property.
-5. Đưa replica vào pool và theo dõi lỗi, latency, backend access.
-6. Drain một replica cũ, chờ request đang xử lý hoàn tất rồi dừng node.
-7. Lặp lại cho đến khi toàn bộ pool chạy phiên bản mới.
-8. Kiểm tra lại kết quả qua load balancer và trực tiếp trên từng replica.
+1. Prepare the new version's artifact and configuration.
+2. Verify compatibility across Spring Boot/Spring Cloud, backend, encryption, and Bus.
+3. Start a new replica outside the pool or in a state not yet receiving traffic.
+4. Check health, readiness, repository response, label/version, and property decryption.
+5. Add the replica to the pool and monitor errors, latency, and backend access.
+6. Drain an old replica, wait for in-flight requests to finish, and stop the node.
+7. Repeat until the entire pool is running the new version.
+8. Re-verify responses through the load balancer and directly against each replica.
 
-Không rollout tất cả Config Server cùng lúc nếu client phụ thuộc vào dịch vụ này để khởi động hoặc refresh. Giữ đủ capacity trong suốt quá trình và có thể rollback artifact/cấu hình nếu health hoặc response không đạt yêu cầu.
+Do not roll out all Config Servers at once if clients depend on this service for startup or refresh. Maintain adequate capacity throughout the process and keep the ability to roll back the artifact/configuration if health or responses do not meet expectations.
 
-## 11. Kiểm thử failover
+## 11. Failover Testing
 
-Kiểm thử HA phải chứng minh client vẫn lấy được cấu hình khi một replica lỗi. Một kịch bản staging:
+HA testing must prove that clients can still retrieve configuration when a replica fails. A staging scenario:
 
-1. Khởi động tối thiểu hai Config Server replica cùng backend.
-2. Gọi endpoint Environment qua load balancer và xác nhận response hợp lệ.
-3. Tạm dừng hoặc drain một replica.
-4. Gọi lại endpoint nhiều lần qua load balancer.
-5. Xác nhận request chỉ tới replica còn khỏe và vẫn trả cùng application/profile/label/version.
-6. Khởi động lại node đã dừng và kiểm tra node đồng bộ lại backend trước khi vào pool.
-7. Thử backend tạm thời không khả dụng để quan sát readiness và hành vi client.
-8. Thử refresh event qua Bus nếu hệ thống sử dụng Bus.
+1. Start at least two Config Server replicas with the same backend.
+2. Call the Environment endpoint through the load balancer and verify a valid response.
+3. Pause or drain one replica.
+4. Call the endpoint multiple times through the load balancer.
+5. Confirm requests only go to the healthy replica and still return the same application/profile/label/version.
+6. Restart the stopped node and verify it re-synchronizes with the backend before joining the pool.
+7. Simulate temporary backend unavailability to observe readiness and client behavior.
+8. Test refresh events via Bus if the system uses Bus.
 
-Không chỉ kiểm tra HTTP 200. So sánh metadata `name`, `profiles`, `label`, `version`, property source names và một số key không nhạy cảm để phát hiện node trả cấu hình lệch.
+Do not check only for HTTP 200. Compare metadata `name`, `profiles`, `label`, `version`, property source names, and selected non-sensitive keys to detect nodes returning divergent configuration.
 
-## 12. Giám sát hệ thống nhiều replica
+## 12. Monitoring a Multi-Replica System
 
-Theo dõi tối thiểu:
+Track at a minimum:
 
-- Số replica đang ready và số lần node bị loại khỏi load balancer.
-- HTTP request rate, latency, timeout và tỷ lệ lỗi theo status code.
-- Lỗi kết nối backend, Git fetch/clone, JDBC query hoặc Vault authentication.
-- Commit/version được trả bởi từng replica.
-- Lỗi decrypt và tình trạng keystore/alias.
-- Broker connection, event publish/consume và client refresh failures.
-- CPU, memory, filesystem và connection pool.
+- Number of ready replicas and how often nodes are removed from the load balancer.
+- HTTP request rate, latency, timeouts, and error rates by status code.
+- Backend connection errors, Git fetch/clone, JDBC queries, or Vault authentication failures.
+- Commit/version returned by each replica.
+- Decryption errors and keystore/alias status.
+- Broker connections, event publish/consume, and client refresh failures.
+- CPU, memory, filesystem, and connection pools.
 
-Nên gắn log với instance ID để biết request được xử lý bởi replica nào. Tránh ghi secret hoặc toàn bộ Environment vào log. Khi cần so sánh các node, dùng metadata commit/label và property key không nhạy cảm.
+Tag logs with the instance ID to identify which replica handled each request. Avoid logging secrets or the entire Environment. When comparing nodes, use commit/label metadata and non-sensitive property keys.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Client thỉnh thoảng nhận cấu hình cũ | Git clone/cache của các replica chưa cùng commit | Gọi trực tiếp từng node, so sánh `version` và label |
-| Một số request lỗi 5xx | Node chưa ready, backend lỗi hoặc credential khác nhau | Kiểm tra load balancer target health và log từng replica |
-| Replica mới khởi động nhưng không clone được Git | Network, credential, TLS hoặc quyền filesystem sai | Kiểm tra remote từ node và clone-on-start logs |
-| Node UP nhưng không đọc được repository | Health check chưa bao gồm backend readiness | Kiểm tra repository health và readiness policy |
-| Decrypt lỗi ngẫu nhiên | Keystore/alias hoặc encrypt.key không đồng nhất | So sánh key material/alias trên từng replica |
-| JDBC replica trả dữ liệu cũ | Database read replica có replication lag | Kiểm tra read consistency và database topology |
-| Bus refresh chỉ tới một số client | Broker, destination, ACL hoặc consumer binding không đồng nhất | Kiểm tra connection và event consumption từng client |
-| Rolling update làm client mất cấu hình | Drain hoặc dừng quá nhiều node cùng lúc | Kiểm tra capacity, readiness và deployment strategy |
-| TLS lỗi sau khi thêm node | Certificate/SAN hoặc trust store không đồng nhất | Kiểm tra hostname, chain và secret mount trên node mới |
+| Clients occasionally receive stale configuration | Replicas' Git clones/caches are not on the same commit | Call each node directly, compare `version` and label |
+| Some requests fail with 5xx | Node not ready, backend failure, or mismatched credentials | Check load balancer target health and each replica's logs |
+| New replica starts but fails to clone Git | Incorrect network, credentials, TLS, or filesystem permissions | Test remote connectivity from the node and check clone-on-start logs |
+| Node is UP but cannot read the repository | Health check does not include backend readiness | Check repository health and readiness policy |
+| Intermittent decryption errors | Inconsistent keystore/alias or encrypt.key | Compare key material/aliases across replicas |
+| JDBC replica returns stale data | Database read replica has replication lag | Check read consistency and database topology |
+| Bus refresh reaches only some clients | Inconsistent broker, destination, ACLs, or consumer bindings | Check connections and event consumption per client |
+| Rolling update causes clients to lose configuration | Draining or stopping too many nodes simultaneously | Check capacity, readiness, and deployment strategy |
+| TLS fails after adding a node | Inconsistent certificate/SAN or trust store | Check hostname, certificate chain, and secret mounts on the new node |
 
-## 14. Checklist triển khai HA
+## 14. HA Deployment Checklist
 
-- [ ] Có ít nhất hai Config Server replica ở failure domain phù hợp.
-- [ ] Tất cả replica dùng cùng backend và quy ước application/profile/label.
-- [ ] Git clone/cache độc lập, được kiểm tra đồng bộ theo commit/ref.
-- [ ] Credential và quyền truy cập backend giống nhau về phạm vi cần thiết.
-- [ ] Keystore/alias hoặc khóa mã hóa tương thích trên tất cả replica.
-- [ ] Config Client gọi địa chỉ load balancer hoặc discovery endpoint ổn định.
-- [ ] Load balancer chỉ gửi traffic tới node ready.
-- [ ] Health/readiness có xét các dependency cần thiết để phục vụ cấu hình.
-- [ ] Timeout, retry, connection draining và capacity được xác định.
-- [ ] Bus destination/broker đồng nhất nếu dùng refresh events.
-- [ ] Đã thử failover khi một replica dừng.
-- [ ] Đã so sánh version và property sources trên từng replica.
-- [ ] Có giám sát, audit và quy trình rolling update/rollback.
+- [ ] At least two Config Server replicas across appropriate failure domains.
+- [ ] All replicas use the same backend and application/profile/label conventions.
+- [ ] Independent Git clones/caches verified for commit/ref synchronization.
+- [ ] Credentials and backend access permissions match within the required scope.
+- [ ] Keystore/alias or encryption key is compatible across all replicas.
+- [ ] Config Clients call a stable load balancer or discovery endpoint address.
+- [ ] Load balancer only sends traffic to ready nodes.
+- [ ] Health/readiness evaluates dependencies required to serve configuration.
+- [ ] Timeouts, retries, connection draining, and capacity are defined.
+- [ ] Bus destination/broker is consistent if using refresh events.
+- [ ] Failover tested when a replica stops.
+- [ ] Version and property sources compared across each replica.
+- [ ] Monitoring, auditing, and rolling update/rollback procedures are in place.
 
-Chạy nhiều Config Server cùng một nguồn cấu hình giúp loại bỏ điểm lỗi đơn ở tầng cung cấp Environment. Độ sẵn sàng thực tế phụ thuộc vào cả load balancer, backend, key material, broker và khả năng đồng bộ phiên bản giữa các replica. Khi mỗi node chỉ nhận traffic sau khi sẵn sàng, client dùng một địa chỉ ổn định và đội vận hành kiểm tra version trên từng replica, hệ thống có thể chịu lỗi node mà vẫn cung cấp cấu hình nhất quán.
+Running multiple Config Servers with the same configuration source eliminates the single point of failure at the Environment serving layer. Real-world availability depends on the load balancer, backend, key material, broker, and version synchronization across replicas. When each node receives traffic only after becoming ready, clients use a stable address, and operators verify versions on every replica, the system can tolerate node failures while continuing to deliver consistent configuration.

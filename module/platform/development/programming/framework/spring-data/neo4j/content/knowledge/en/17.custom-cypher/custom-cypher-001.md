@@ -1,27 +1,27 @@
-# Khai báo @Query từ package Spring Data Neo4j hiện đại
+# Declaring @Query from the Modern Spring Data Neo4j Package
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định đúng package của annotation @Query trong Spring Data Neo4j (SDN) hiện đại.
-- Khai báo custom Cypher query trên phương thức repository.
-- Truyền tham số bằng cú pháp $name và @Param.
-- Chọn kiểu kết quả phù hợp: domain entity, projection hoặc DTO.
-- Trả về dữ liệu quan hệ theo định dạng mà SDN có thể ánh xạ chính xác.
-- Khai báo phân trang, dùng SpEL cho cấu trúc truy vấn và tránh các lỗi thường gặp.
+- Identify the correct package of the @Query annotation in modern Spring Data Neo4j (SDN).
+- Declare custom Cypher queries on repository methods.
+- Pass parameters using the $name syntax and @Param.
+- Choose the appropriate return type: domain entity, projection, or DTO.
+- Return relationship data in a format that SDN can map accurately.
+- Declare pagination, use SpEL for query structure, and avoid common pitfalls.
 
-## 1. @Query dùng để làm gì?
+## 1. What is @Query Used For?
 
-Spring Data Neo4j hỗ trợ derived query, tức là tạo truy vấn từ tên phương thức repository. Cách này tiện cho các điều kiện tìm kiếm phổ biến. Khi cần mô tả chính xác đường đi trong đồ thị, kết hợp nhiều relationship, dùng hàm Cypher hoặc trả về dữ liệu tổng hợp, ta có thể viết truy vấn trực tiếp bằng Cypher qua annotation @Query.
+Spring Data Neo4j supports derived queries, meaning queries generated from repository method names. This approach is convenient for common search conditions. When you need to describe exact graph paths, combine multiple relationships, use Cypher functions, or return aggregated data, you can write queries directly in Cypher via the @Query annotation.
 
-Trong SDN hiện đại, annotation này nằm ở package:
+In modern SDN, this annotation resides in the package:
 
 ~~~java
 import org.springframework.data.neo4j.repository.query.Query;
 ~~~
 
-Một repository thường đồng thời dùng Neo4jRepository và @Query:
+A repository often uses both Neo4jRepository and @Query:
 
 ~~~java
 import java.util.List;
@@ -48,20 +48,20 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ~~~
 
-@Query được đặt trên phương thức repository. Chuỗi bên trong annotation là câu Cypher được gửi đến Neo4j. SDN dùng kiểu trả về của phương thức cùng metadata domain để ánh xạ record thành đối tượng Java.
+@Query is placed on a repository method. The string inside the annotation is the Cypher statement sent to Neo4j. SDN uses the method's return type together with domain metadata to map records into Java objects.
 
-Đừng nhầm import hiện đại với các ví dụ cũ từ tài liệu Spring Data Neo4j dựa trên Neo4j-OGM hoặc với annotation @Query của module Spring Data khác. Hãy dùng đúng package của dependency SDN mà dự án đang sử dụng.
+Do not confuse the modern import with older examples from Spring Data Neo4j documentation based on Neo4j-OGM or with the @Query annotation from another Spring Data module. Use the exact package from the SDN dependency that the project is using.
 
-## 2. Viết Cypher trong annotation
+## 2. Writing Cypher Inside the Annotation
 
-Có thể truyền query bằng chuỗi thông thường:
+You can pass a query using a regular string:
 
 ~~~java
 @Query("MATCH (p:Person) RETURN p")
 List<Person> findAllPeople();
 ~~~
 
-Với truy vấn dài, Java text block giúp giữ định dạng Cypher dễ đọc hơn:
+For longer queries, Java text blocks help keep Cypher formatting more readable:
 
 ~~~java
 @Query("""
@@ -73,21 +73,21 @@ Với truy vấn dài, Java text block giúp giữ định dạng Cypher dễ đ
 List<Person> searchByName(@Param("keyword") String keyword);
 ~~~
 
-Text block chỉ là cú pháp Java để viết chuỗi nhiều dòng. Khi chạy, SDN vẫn gửi một câu Cypher đến database.
+A text block is just Java syntax for writing multiline strings. At runtime, SDN still sends a single Cypher statement to the database.
 
-Nên giữ câu truy vấn đủ rõ để người đọc nhận ra:
+Keep the query clear enough so readers can immediately identify:
 
-- Node gốc mà repository cần trả về.
-- Relationship được duyệt và hướng duyệt.
-- Điều kiện lọc.
-- Các biến được trả về trong RETURN.
-- Cách kết quả được nhóm nếu có nhiều nhánh quan hệ.
+- The root node that the repository needs to return.
+- The relationships being traversed and their traversal directions.
+- The filter conditions.
+- The variables returned in RETURN.
+- How results are grouped if there are multiple relationship branches.
 
-Một query custom không tự động được sửa theo tên field Java. Nhãn, kiểu relationship và property trong Cypher phải khớp với mô hình dữ liệu Neo4j.
+A custom query is not automatically rewritten to match Java field names. Labels, relationship types, and properties in Cypher must match the Neo4j data model.
 
-## 3. Truyền tham số bằng $name và @Param
+## 3. Passing Parameters with $name and @Param
 
-Tham số Cypher dùng cú pháp $parameterName, giống cách chạy truy vấn trong Neo4j Browser hoặc Cypher Shell:
+Cypher parameters use the $parameterName syntax, similar to running queries in Neo4j Browser or Cypher Shell:
 
 ~~~java
 @Query("""
@@ -97,9 +97,9 @@ Tham số Cypher dùng cú pháp $parameterName, giống cách chạy truy vấn
 Optional<Person> findPerson(@Param("personId") String id);
 ~~~
 
-@Param("personId") liên kết tham số Java id với tham số Cypher $personId. Tên trong @Param phải khớp với tên được tham chiếu trong query.
+@Param("personId") binds the Java parameter id to the Cypher parameter $personId. The name inside @Param must match the name referenced in the query.
 
-Có thể bỏ @Param nếu dự án được biên dịch với tùy chọn giữ tên tham số (-parameters) để Spring đọc được tên tham số Java:
+You can omit @Param if the project is compiled with the option to preserve parameter names (-parameters) so that Spring can read Java parameter names:
 
 ~~~java
 @Query("""
@@ -109,9 +109,9 @@ Có thể bỏ @Param nếu dự án được biên dịch với tùy chọn gi�
 Optional<Person> findPerson(String personId);
 ~~~
 
-Các plugin Maven và Gradle của Spring Boot thường cấu hình tùy chọn này. Tuy nhiên, dùng @Param tường minh giúp phương thức dễ hiểu và không phụ thuộc vào cách biên dịch.
+Spring Boot's Maven and Gradle plugins typically configure this option. However, using @Param explicitly makes the method easier to understand and independent of compilation settings.
 
-SDN cũng hỗ trợ tham chiếu tham số theo vị trí như $0, nhưng tên có ý nghĩa thường dễ bảo trì hơn:
+SDN also supports positional parameter references such as $0, though meaningful names are usually easier to maintain:
 
 ~~~java
 @Query("""
@@ -122,18 +122,18 @@ SDN cũng hỗ trợ tham chiếu tham số theo vị trí như $0, nhưng tên 
 List<Movie> findReleasedSince(int year);
 ~~~
 
-### Không nối chuỗi dữ liệu đầu vào vào Cypher
+### Do Not Concatenate Input Data into Cypher
 
-Không tạo query bằng cách ghép chuỗi từ giá trị người dùng:
+Do not build queries by concatenating user-supplied values as strings:
 
 ~~~java
-// Không nên: ghép trực tiếp dữ liệu đầu vào vào câu query.
+// Avoid: concatenating input data directly into the query string.
 String query = "MATCH (p:Person {fullName: '" + name + "'}) RETURN p";
 ~~~
 
-Cách này có thể làm hỏng cú pháp khi dữ liệu chứa dấu nháy và mở ra nguy cơ Cypher injection.
+This approach can break query syntax when data contains quotes and opens up the risk of Cypher injection.
 
-Hãy dùng tham số:
+Use parameters instead:
 
 ~~~java
 @Query("""
@@ -143,13 +143,13 @@ Hãy dùng tham số:
 List<Person> findByFullName(@Param("name") String name);
 ~~~
 
-Tham số phù hợp cho giá trị property, số, ngày tháng và danh sách giá trị. Trong Cypher, tên label và relationship type là thành phần cấu trúc của câu truy vấn, không thể thay bằng tham số giá trị thông thường. Phần tiếp theo trình bày cách xử lý trường hợp đó.
+Parameters are suitable for property values, numbers, dates, and lists of values. In Cypher, label names and relationship types are structural parts of the query and cannot be replaced with regular value parameters. The next section explains how to handle that case.
 
-## 4. Khi cần label hoặc relationship type động
+## 4. When Dynamic Labels or Relationship Types Are Needed
 
-Ví dụ muốn tìm node theo label do cấu hình quyết định. Không thể viết MATCH (n:$label) và mong Cypher xem $label như một label động. Tham số Cypher chỉ đại diện cho giá trị.
+Suppose you want to find nodes by a label determined by configuration. You cannot write MATCH (n:$label) and expect Cypher to treat $label as a dynamic label. Cypher parameters only represent values.
 
-SDN cung cấp SpEL và literal extension cho những vị trí cấu trúc mà Cypher không nhận tham số:
+SDN provides SpEL and the literal extension for structural positions where Cypher does not accept parameters:
 
 ~~~java
 @Query("""
@@ -159,13 +159,13 @@ SDN cung cấp SpEL và literal extension cho những vị trí cấu trúc mà 
 List<Person> findByDynamicLabel(@Param("label") String label);
 ~~~
 
-literal(#label) chèn giá trị dưới dạng literal Cypher. Có thể áp dụng ý tưởng tương tự khi cần relationship type động.
+literal(#label) inserts the value as a Cypher literal. A similar idea can be applied when dynamic relationship types are needed.
 
-Hãy chỉ cho phép những label hoặc relationship type nằm trong danh sách được ứng dụng kiểm soát. Không xem dữ liệu tùy ý từ request là một phần cấu trúc truy vấn hợp lệ. Trong đa số trường hợp, tham số $name thông thường vẫn là lựa chọn phù hợp hơn.
+Only allow labels or relationship types from a list controlled by the application. Do not treat arbitrary data from a request as a valid part of the query structure. In most cases, regular $name parameters remain the better choice.
 
-### SpEL cho giá trị tham số
+### SpEL for Parameter Values
 
-SpEL có thể tạo giá trị tham số trong biểu thức :#{...}:
+SpEL can produce parameter values inside :#{...} expressions:
 
 ~~~java
 @Query("""
@@ -179,15 +179,15 @@ Optional<Person> findByFullNameParts(
 );
 ~~~
 
-Biểu thức SpEL được đánh giá trong Spring, sau đó giá trị được truyền vào query. Đừng nhầm :#{...} của SpEL với cú pháp tham số Cypher $name. Khi không cần biểu thức động, nên dùng tham số Cypher trực tiếp để query đơn giản hơn.
+The SpEL expression is evaluated in Spring, and the resulting value is passed into the query. Do not confuse SpEL's :#{...} with Cypher's $name parameter syntax. When dynamic expressions are unnecessary, use Cypher parameters directly to keep queries simpler.
 
-## 5. Chọn kiểu kết quả của phương thức @Query
+## 5. Choosing the Return Type of a @Query Method
 
-Kiểu trả về quyết định cách SDN xử lý record. Hãy bảo đảm phần RETURN tương ứng với kiểu Java.
+The return type determines how SDN processes each record. Ensure the RETURN clause corresponds to the Java type.
 
-### Trả về domain entity
+### Returning a Domain Entity
 
-Khi muốn đọc một Movie, trả về node Movie:
+When you want to read a Movie, return the Movie node:
 
 ~~~java
 @Query("""
@@ -197,15 +197,15 @@ Khi muốn đọc một Movie, trả về node Movie:
 Optional<Movie> findMovie(@Param("title") String title);
 ~~~
 
-Với nhiều node cùng kiểu, có thể trả về List<Movie> hoặc kiểu collection phù hợp. Với kết quả có thể không có bản ghi, Optional<Movie> thể hiện rõ trường hợp không tìm thấy.
+For multiple nodes of the same type, you can return List<Movie> or an appropriate collection type. When a result may have no matching record, Optional<Movie> clearly expresses the not-found case.
 
-Không nên trả về riêng một property như m.title rồi khai báo kiểu trả về là Movie. Nếu chỉ cần title, hãy trả về String hoặc projection phù hợp.
+Do not return only a single property such as m.title while declaring the return type as Movie. If you only need the title, return String or an appropriate projection.
 
-### Trả về projection hoặc DTO
+### Returning a Projection or DTO
 
-Nếu API cần một hình dạng dữ liệu khác domain entity, có thể dùng interface projection hoặc DTO.
+If an API needs a data shape different from the domain entity, you can use an interface projection or a DTO.
 
-Ví dụ DTO tổng hợp:
+Example of an aggregated DTO:
 
 ~~~java
 public record MovieSummary(
@@ -227,13 +227,13 @@ Repository:
 Optional<MovieSummary> findSummary(@Param("title") String title);
 ~~~
 
-Tên alias trong RETURN như title và actorCount cần khớp với thuộc tính hoặc accessor mà DTO cung cấp. DTO projection hữu ích khi query trả về dữ liệu tổng hợp mà domain entity không có, chẳng hạn số lượng, điểm xếp hạng hoặc trạng thái tính toán.
+The alias names in RETURN such as title and actorCount must match the properties or accessors provided by the DTO. DTO projections are useful when a query returns aggregated data that the domain entity does not have, such as counts, ratings, or computed statuses.
 
-Interface projection phù hợp khi cần một góc nhìn giới hạn trên các property và relationship đã được mô tả trong domain model. Không nên dùng projection như một domain entity đầy đủ để ghi lại dữ liệu nếu projection chỉ chứa một phần graph.
+Interface projections are suitable when you need a restricted view over properties and relationships already described in the domain model. Do not use a projection as a full domain entity to write data back if the projection only contains part of the graph.
 
-### Trả về giá trị đơn
+### Returning a Single Scalar Value
 
-Nếu truy vấn chỉ cần một con số, có thể trả về kiểu đơn:
+If the query only needs a single number, you can return a scalar type:
 
 ~~~java
 @Query("""
@@ -243,13 +243,13 @@ Nếu truy vấn chỉ cần một con số, có thể trả về kiểu đơn:
 long countMoviesWithCypher();
 ~~~
 
-Trong trường hợp này, query trả về một giá trị số chứ không phải node. Chọn kiểu Java tương thích với kiểu dữ liệu được Neo4j trả về.
+In this case, the query returns a numeric value rather than a node. Choose a Java type compatible with the data type returned by Neo4j.
 
-## 6. Trả về entity có relationship
+## 6. Returning Entities with Relationships
 
-Khi query cần hydrate một Movie cùng các diễn viên và relationship ACTED_IN, chỉ trả về node Movie có thể chưa cung cấp đầy đủ dữ liệu cho các relationship mà domain model khai báo.
+When a query needs to hydrate a Movie along with its actors and ACTED_IN relationships, returning only the Movie node may not provide enough data for the relationships declared by the domain model.
 
-Giả sử domain model có dạng:
+Suppose the domain model looks like this:
 
 ~~~java
 @Node("Movie")
@@ -278,7 +278,7 @@ public class ActingCredit {
 }
 ~~~
 
-Custom query nên trả về node gốc, các relationship và các node liên quan:
+The custom query should return the root node, the relationships, and the related nodes:
 
 ~~~java
 @Query("""
@@ -289,11 +289,11 @@ Custom query nên trả về node gốc, các relationship và các node liên q
 Optional<Movie> findMovieWithActors(@Param("title") String title);
 ~~~
 
-Các collection được gom lại để tạo một record cho Movie gốc. SDN có thể dùng record này để gắn từng relationship và node đích vào đúng entity.
+The collections are aggregated to produce a single record for the root Movie. SDN can use this record to attach each relationship and target node to the right entity.
 
-### Tránh nhiều record cho cùng một root
+### Avoiding Multiple Records for the Same Root
 
-Giả sử một Movie có 5 diễn viên. Query sau trả về 5 record, mỗi record lặp lại node Movie:
+Suppose a Movie has 5 actors. The following query returns 5 records, each repeating the Movie node:
 
 ~~~cypher
 MATCH (m:Movie {title: $title})
@@ -301,9 +301,9 @@ MATCH (m)<-[r:ACTED_IN]-(p:Person)
 RETURN m, r, p
 ~~~
 
-Khi SDN ánh xạ kết quả, Movie có thể xuất hiện lặp lại và các relationship không được gom thành một graph hoàn chỉnh như mong muốn.
+When SDN maps the result, Movie may appear repeatedly and relationships may not be gathered into a complete graph as expected.
 
-Với một root entity có nhiều relationship, hãy gom các relationship và node đích:
+For a root entity with multiple relationships, collect the relationships and target nodes:
 
 ~~~cypher
 MATCH (m:Movie {title: $title})
@@ -311,21 +311,21 @@ OPTIONAL MATCH (m)<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r), collect(p)
 ~~~
 
-Nếu query mở rộng nhiều nhánh độc lập, các nhánh có thể tạo Cartesian product. Khi đó hãy gom từng nhánh trước khi kết hợp chúng, hoặc dùng subquery để giữ số record phù hợp. Quy tắc quan trọng là một entity gốc cần được trả về trong một record chứa đủ dữ liệu để hydrate các relationship cần thiết.
+If a query expands multiple independent branches, those branches can produce a Cartesian product. In that case, collect each branch before combining them, or use subqueries to preserve the proper record count. The key rule is that a root entity should be returned in a record containing sufficient data to hydrate the required relationships.
 
-SDN làm việc theo record; framework không tự đoán rằng nhiều record lặp cùng một root phải được hợp nhất thành một aggregate tùy ý.
+SDN operates record by record; the framework does not assume that multiple records repeating the same root should be merged into an arbitrary aggregate.
 
-### Lưu ý khi trả về path
+### Notes When Returning Paths
 
-Cypher có thể trả về một path đã đặt tên. SDN hỗ trợ một số cách ánh xạ path thành các entity trên đường đi. Tuy nhiên, nếu mục tiêu là hydrate một root entity cùng các nhánh quan hệ của nó, cần kiểm tra cấu trúc record và bảo đảm các node/relationship cần thiết đều được trả về.
+Cypher can return a named path. SDN supports certain ways of mapping a path into the entities along the path. However, if the goal is to hydrate a root entity together with its relationship branches, you must inspect the record structure and ensure all required nodes and relationships are returned.
 
-Đối với query xây dựng graph cho một root, cách dễ kiểm soát thường là trả về root node cùng collection node và relationship. Không mặc định rằng một biến path đơn lẻ sẽ thay thế được mọi cấu trúc kết quả mà domain mapping cần.
+For queries that construct a graph for a single root, the most controllable approach is usually returning the root node along with collections of nodes and relationships. Do not assume that a single path variable can replace every result structure needed by domain mapping.
 
-## 7. Phân trang với @Query
+## 7. Pagination with @Query
 
-Derived query có thể xử lý Pageable tự động. Với custom query, câu Cypher phải xử lý tham số phân trang.
+Derived queries can handle Pageable automatically. With custom queries, the Cypher statement must handle pagination parameters.
 
-Ví dụ trả về Page<Movie>:
+Example returning Page<Movie>:
 
 ~~~java
 @Query(
@@ -349,19 +349,19 @@ Page<Movie> findMoviePage(
 );
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Custom query cần sử dụng $skip và $limit để áp dụng phân trang.
-- Page<T> cần countQuery riêng để tính tổng số phần tử.
-- Slice<T> không cần biết tổng số trang nên không cần count query.
-- Cung cấp thứ tự ổn định, ví dụ ORDER BY m.title.
-- Với custom query, không dựa vào Sort trong Pageable để tự thay đổi thứ tự Cypher; hãy khai báo thứ tự cần dùng trong query và truyền Pageable không có sort.
+- Custom queries need to use $skip and $limit to apply pagination.
+- Page<T> requires a separate countQuery to compute the total number of elements.
+- Slice<T> does not need to know the total number of pages, so it does not require a count query.
+- Provide a stable ordering, such as ORDER BY m.title.
+- With custom queries, do not rely on Sort inside Pageable to automatically alter the Cypher ordering; declare the required order in the query and pass an unsorted Pageable.
 
-Nếu không có SKIP và LIMIT trong query, kết quả có thể không tuân theo phân trang như người gọi mong đợi.
+Without SKIP and LIMIT in the query, results may not follow pagination as the caller expects.
 
-## 8. Query có thể thực hiện ghi dữ liệu
+## 8. Queries Can Perform Data Writes
 
-@Query có thể chứa câu Cypher đọc hoặc ghi. Ví dụ cập nhật tên một Person và trả về node đã cập nhật:
+@Query can contain either read or write Cypher statements. For example, updating a Person's name and returning the updated node:
 
 ~~~java
 @Query("""
@@ -375,7 +375,7 @@ Optional<Person> rename(
 );
 ~~~
 
-Nếu nghiệp vụ gồm nhiều thao tác cần cùng thành công hoặc rollback, đặt ranh giới transaction ở service:
+If a business operation consists of multiple steps that must succeed or roll back together, place the transaction boundary in the service layer:
 
 ~~~java
 @Service
@@ -397,39 +397,39 @@ public class PersonService {
 }
 ~~~
 
-Không dùng custom query chỉ đọc một phần graph rồi lấy entity đó ghi lại như thể nó chứa đầy đủ dữ liệu. Nếu query không trả về các relationship đang tồn tại, thao tác ghi sau đó có thể làm mất hoặc thay đổi dữ liệu mà query không hề tải.
+Do not use a custom query that reads only part of the graph and then save that entity back as if it contained the full data. If the query did not return existing relationships, a subsequent write operation can lose or alter data that the query never loaded.
 
-Với dữ liệu trả về chỉ phục vụ màn hình hoặc báo cáo, hãy ưu tiên projection hoặc DTO. Nếu cần thay đổi một phần graph, thiết kế query và thao tác ghi sao cho phạm vi cập nhật được xác định rõ.
+For data returned solely for screens or reports, prefer projections or DTOs. If you need to modify part of the graph, design the query and write operation so that the scope of updates is clearly defined.
 
-## 9. Khi nào nên dùng @Query?
+## 9. When Should You Use @Query?
 
-Dùng @Query khi:
+Use @Query when:
 
-- Finder method không thể diễn đạt rõ đường đi hoặc điều kiện Cypher cần thiết.
-- Cần gọi hàm Cypher, subquery, aggregation hoặc xử lý nhiều nhánh.
-- Cần projection/DTO với dữ liệu tổng hợp bổ sung.
-- Cần kiểm soát chính xác record trả về để SDN ánh xạ graph.
+- Finder methods cannot clearly express the required Cypher paths or conditions.
+- You need to call Cypher functions, subqueries, aggregations, or handle multiple branches.
+- You need a projection/DTO with additional aggregated data.
+- You need precise control over the returned records for SDN graph mapping.
 
-Nếu chỉ cần lọc theo property đơn giản, derived query thường ngắn gọn hơn. Nếu cần query động phức tạp, nhiều cấu trúc truy vấn khác nhau hoặc mapping tùy chỉnh, hãy cân nhắc repository fragment, Neo4jClient, Neo4jTemplate hoặc Cypher-DSL thay vì nhồi toàn bộ logic vào một chuỗi annotation dài.
+If you only need simple property filtering, derived queries are usually more concise. If you need complex dynamic queries, varying query structures, or custom mapping, consider repository fragments, Neo4jClient, Neo4jTemplate, or Cypher-DSL instead of cramming all logic into a single long annotation string.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không tìm thấy annotation khi import | Dùng package từ ví dụ SDN cũ hoặc module Spring Data khác | Dùng org.springframework.data.neo4j.repository.query.Query |
-| Không bind được tham số | Tên $parameter không khớp @Param | Đối chiếu tên trong query và annotation |
-| Query lỗi cú pháp khi dữ liệu có dấu nháy | Ghép chuỗi đầu vào trực tiếp vào Cypher | Dùng $parameter |
-| Không tìm được label động | Cố dùng $label như một label Cypher | Dùng literal extension với giá trị đã được allowlist |
-| Entity trả về thiếu relationship | Query chỉ trả root node hoặc thiếu relationship/node liên quan | Trả về các collection relationship và node cần hydrate |
-| Entity gốc bị lặp | Một root tạo nhiều record do nhiều nhánh MATCH | Gom từng nhánh bằng collect và kiểm tra Cartesian product |
-| DTO có giá trị null | Alias của RETURN không khớp tên property DTO | Dùng alias chính xác |
-| Page có tổng số phần tử sai | Thiếu hoặc viết sai countQuery | Tạo count query có cùng điều kiện lọc |
-| Page/Slice không giới hạn kết quả | Custom query thiếu $skip hoặc $limit | Thêm hai tham số phân trang vào Cypher |
-| Dữ liệu mất sau khi save entity đọc từ custom query | Entity được hydrate một phần nhưng lại dùng để ghi như graph đầy đủ | Dùng projection/DTO cho đọc hoặc tải đầy đủ phần cần ghi |
+| Annotation not found on import | Using a package from older SDN examples or another Spring Data module | Use org.springframework.data.neo4j.repository.query.Query |
+| Parameter cannot be bound | $parameter name does not match @Param | Match the names in the query and annotation |
+| Query syntax error when data has quotes | Concatenating input strings directly into Cypher | Use $parameter |
+| Cannot match dynamic label | Attempting to use $label as a Cypher label | Use the literal extension with allowlisted values |
+| Returned entity is missing relationships | Query only returns root node or misses related relationships/nodes | Return the collections of relationships and nodes needed for hydration |
+| Root entity is duplicated | One root produces multiple records due to multiple MATCH branches | Aggregate each branch with collect and check for Cartesian products |
+| DTO has null values | RETURN aliases do not match DTO property names | Use exact aliases |
+| Page has wrong total element count | Missing or incorrect countQuery | Create a count query with the same filter conditions |
+| Page/Slice does not limit results | Custom query is missing $skip or $limit | Add both pagination parameters to Cypher |
+| Data lost after saving an entity read from a custom query | Partially hydrated entity was used for writing as a full graph | Use projections/DTOs for reads or load the full scope needed for writes |
 
-## 11. Thực hành: tạo repository dùng @Query
+## 11. Practice: Creating a Repository Using @Query
 
-Giả sử ứng dụng quản lý Movie và Person. Tạo repository:
+Suppose the application manages Movie and Person. Create the repository:
 
 ~~~java
 import java.util.List;
@@ -464,16 +464,16 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ~~~
 
-Thử các thao tác:
+Try these exercises:
 
-1. Gọi findMovie với tiêu đề tồn tại và tiêu đề không tồn tại.
-2. Gọi findReleasedAfter với các năm khác nhau.
-3. Gọi findMovieWithActors và kiểm tra collection actors được ánh xạ đúng.
-4. Thử thay collect(r), collect(p) bằng r, p, quan sát số record trả về khi phim có nhiều diễn viên.
-5. Tạo DTO MovieSummary có thuộc tính title và actorCount, sau đó viết query trả về alias trùng tên hai thuộc tính.
-6. Thử thêm Pageable và countQuery cho danh sách phim.
+1. Call findMovie with an existing title and a non-existent title.
+2. Call findReleasedAfter with different years.
+3. Call findMovieWithActors and verify the actors collection is mapped properly.
+4. Try replacing collect(r), collect(p) with r, p and observe the number of records returned when a movie has multiple actors.
+5. Create a MovieSummary DTO with properties title and actorCount, then write a query returning aliases matching those two property names.
+6. Try adding Pageable and countQuery for the movie list.
 
-Truy vấn có thể kiểm tra trực tiếp trong Neo4j Browser trước khi đưa vào annotation:
+Queries can be tested directly in Neo4j Browser before placing them into the annotation:
 
 ~~~cypher
 MATCH (m:Movie {title: $title})
@@ -481,16 +481,16 @@ OPTIONAL MATCH (m)<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r), collect(p)
 ~~~
 
-Khi truy vấn đã chạy đúng với dữ liệu mẫu, đặt cùng câu Cypher vào @Query, khai báo tham số và kiểu trả về tương ứng.
+Once the query runs properly on sample data, place the same Cypher statement into @Query and declare the corresponding parameters and return type.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Neo4j hiện đại, annotation @Query được import từ org.springframework.data.neo4j.repository.query.Query và đặt trên phương thức repository để khai báo custom Cypher. Dùng $name cho tham số giá trị, @Param để liên kết tên rõ ràng, và chọn kiểu trả về phù hợp với record mà query tạo ra.
+In modern Spring Data Neo4j, the @Query annotation is imported from org.springframework.data.neo4j.repository.query.Query and placed on repository methods to declare custom Cypher. Use $name for value parameters, @Param for explicit name binding, and choose a return type that matches the records produced by the query.
 
-Khi trả về entity có relationship, hãy bảo đảm query cung cấp đủ node và relationship cần hydrate, thường bằng cách gom các nhánh trong một record cho mỗi root. Với DTO, dùng alias khớp tên thuộc tính; với Page hoặc Slice, khai báo phân trang ngay trong Cypher. Hãy dùng SpEL literal có kiểm soát cho thành phần cấu trúc như label hoặc relationship type, còn giá trị dữ liệu nên được bind thành tham số Cypher.
+When returning entities with relationships, ensure the query provides all nodes and relationships needed for hydration, typically by collecting branches into one record per root. For DTOs, use aliases matching property names; for Page or Slice, declare pagination directly in Cypher. Use controlled SpEL literals for structural elements such as labels or relationship types, while binding data values as Cypher parameters.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2: Custom queries](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
-- [Spring Data Neo4j: FAQ về Page, Slice và custom query](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j: FAQ on Page, Slice, and custom queries](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j: Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)

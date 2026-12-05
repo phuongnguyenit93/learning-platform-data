@@ -1,45 +1,45 @@
-# Coordinator và đường đi của yêu cầu đọc hoặc ghi trong Cassandra
+# Coordinator and the Read/Write Request Path in Cassandra
 
-## 1. Coordinator nằm ở đâu trong kiến trúc Cassandra?
+## 1. Where Does the Coordinator Fit in Cassandra's Architecture?
 
-Trong Apache Cassandra, các node trong cluster có vai trò ngang hàng: ứng dụng có thể gửi một yêu cầu CQL đến bất kỳ node nào có thể phục vụ kết nối. **Node nhận yêu cầu và điều phối việc xử lý yêu cầu đó được gọi là coordinator**. Đây là vai trò *theo từng request*, không phải một máy chủ cố định hay một node lãnh đạo của toàn cluster.
+In Apache Cassandra, nodes in a cluster are peers: an application can send a CQL request to any node capable of serving connections. **The node that receives a request and coordinates its execution is called the coordinator.** This is a *per-request* role, not a fixed server or a cluster-wide leader node.
 
-Khi xây dựng ứng dụng với **Spring Data Cassandra**, một lệnh gọi từ repository, `CassandraTemplate` hoặc trực tiếp qua Java Driver cuối cùng đều đi qua đường xử lý phân tán này. Hiểu coordinator giúp giải thích vì sao một thao tác CRUD tưởng như đơn giản vẫn có thể liên quan đến nhiều node, network hop, mức nhất quán và timeout.
+When building an application with **Spring Data Cassandra**, a call from a repository, `CassandraTemplate`, or directly through the Java Driver ultimately travels along this distributed execution path. Understanding the coordinator explains why a seemingly simple CRUD operation can still involve multiple nodes, network hops, consistency levels, and timeouts.
 
-Đặt trong chương **Kiến trúc Cassandra**, cần phân biệt bốn khái niệm:
+Within the **Cassandra Architecture** chapter, it is important to distinguish four concepts:
 
-| Khái niệm | Vai trò | Điểm cần nhớ |
+| Concept | Role | Key Takeaway |
 | --- | --- | --- |
-| **Client/driver** | Gửi CQL, quản lý kết nối, có thể chọn node dựa vào partition key | Driver *token-aware* thường cố gắng gửi request tới replica phù hợp để giảm lượt truyền mạng. |
-| **Coordinator** | Nhận request, xác định replica liên quan, gửi tác vụ và tập hợp phản hồi | Coordinator có thể đồng thời là một replica, nhưng không bắt buộc. |
-| **Replica** | Node lưu bản sao dữ liệu của một partition và thực hiện đọc/ghi cục bộ | Số replica được xác định bởi chiến lược replication và replication factor (RF). |
-| **Partition key/token** | Quyết định partition thuộc tập replica nào | Không được nhầm partition key với clustering column dùng để sắp xếp dữ liệu *trong cùng partition*. |
+| **Client/driver** | Sends CQL, manages connections, and can select nodes using the partition key | A *token-aware* driver usually tries to send requests to an appropriate replica to reduce network hops. |
+| **Coordinator** | Receives requests, identifies relevant replicas, dispatches tasks, and collects responses | The coordinator may also be a replica, though it does not have to be. |
+| **Replica** | A node storing a copy of a partition's data and performing local reads/writes | The number of replicas is determined by the replication strategy and replication factor (RF). |
+| **Partition key/token** | Determines which replica set owns the partition | Do not confuse the partition key with clustering columns, which sort data *within the same partition*. |
 
-Một coordinator không tự giữ toàn bộ dữ liệu của bảng. Nó sử dụng thông tin topology và token ring để xác định những replica đang chịu trách nhiệm cho partition tương ứng. Với `NetworkTopologyStrategy`, tập replica còn phụ thuộc cách dữ liệu được phân bổ giữa các data center (DC).
+A coordinator does not hold the entire table's data on its own. It uses topology and token ring metadata to identify which replicas are responsible for the corresponding partition. With `NetworkTopologyStrategy`, the replica set also depends on how data is distributed across datacenters (DCs).
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Spring Data Cassandra"] --> B["Java Driver"]
-    B --> C["Node được chọn làm coordinator"]
-    C -->|"Tra partition key và replica placement"| M["Metadata về token và topology"]
-    C -->|"Gửi request"| R1["Replica 1"]
-    C -->|"Gửi request"| R2["Replica 2"]
-    C -->|"Gửi request"| R3["Replica 3"]
-    R1 -->|"Phản hồi"| C
-    R2 -->|"Phản hồi"| C
-    R3 -->|"Phản hồi"| C
-    C -->|"Kết quả hoặc lỗi"| B
+    A["Spring Data Cassandra Application"] --> B["Java Driver"]
+    B --> C["Node selected as coordinator"]
+    C -->|"Look up partition key and replica placement"| M["Token and topology metadata"]
+    C -->|"Send request"| R1["Replica 1"]
+    C -->|"Send request"| R2["Replica 2"]
+    C -->|"Send request"| R3["Replica 3"]
+    R1 -->|"Response"| C
+    R2 -->|"Response"| C
+    R3 -->|"Response"| C
+    C -->|"Result or error"| B
 ```
 
-Sơ đồ minh họa partition có **RF = 3**. Không phải mọi request đều cần chờ đủ ba phản hồi: số lượng cần thiết phụ thuộc **consistency level (CL)** và loại thao tác.
+The diagram illustrates a partition with **RF = 3**. Not every request waits for all three responses: the required count depends on the **consistency level (CL)** and operation type.
 
-## 2. Từ partition key đến tập replica
+## 2. From Partition Key to Replica Set
 
-Giả sử một hệ thống lưu đơn hàng theo khách hàng. Phần dữ liệu cần đọc thường là “20 đơn hàng gần nhất của khách hàng X”, nên bảng được thiết kế theo truy vấn đó:
+Suppose a system stores orders by customer. The data typically read is "the 20 most recent orders for customer X," so the table is designed around that query:
 
 ```sql
--- Ví dụ một DC tên dc1, có đủ node để cấu hình RF = 3.
--- Thay dc1 bằng tên DC thực tế của cluster.
+-- Example with one DC named dc1, with enough nodes to configure RF = 3.
+-- Replace dc1 with the actual DC name of your cluster.
 CREATE KEYSPACE IF NOT EXISTS shop
 WITH replication = {
   'class': 'NetworkTopologyStrategy',
@@ -56,13 +56,13 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Trong bảng này:
+In this table:
 
-- `customer_id` là **partition key**. Cassandra băm giá trị đó thành token để xác định tập replica của partition.
-- `created_at` và `order_id` là **clustering columns**. Chúng xác định thứ tự và tính duy nhất của hàng bên trong partition; `created_at DESC` giúp đọc đơn hàng mới trước.
-- Mọi hàng có cùng `customer_id` thuộc cùng một logical partition; đây là lợi thế cho truy vấn theo khách hàng nhưng cũng tạo nguy cơ **partition quá lớn** nếu một khách hàng có lượng đơn cực cao.
+- `customer_id` is the **partition key**. Cassandra hashes its value into a token to determine the partition's replica set.
+- `created_at` and `order_id` are **clustering columns**. They define row ordering and uniqueness within the partition; `created_at DESC` enables reading newest orders first.
+- Every row with the same `customer_id` belongs to the same logical partition; this benefits customer-scoped queries but also creates the risk of an **oversized partition** if a single customer accumulates an extremely high order volume.
 
-Một truy vấn phù hợp với bảng là:
+A query tailored to this table is:
 
 ```sql
 SELECT customer_id, created_at, order_id, total, status
@@ -71,13 +71,13 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-Đường đi chính của request bắt đầu khi driver xác định hoặc gửi kèm routing key từ `customer_id`. Coordinator sử dụng thông tin token và chiến lược replication để tìm replica. **Token-aware routing là một tối ưu của driver**, không làm thay đổi tính đúng đắn: nếu request tới một node khác replica, node đó vẫn có thể làm coordinator và chuyển yêu cầu tới replica phù hợp.
+The primary path of the request begins when the driver determines or includes the routing key from `customer_id`. The coordinator uses token information and the replication strategy to locate replicas. **Token-aware routing is a driver optimization** and does not alter correctness: if a request arrives at a node that is not a replica, that node can still act as coordinator and forward the operation to the appropriate replicas.
 
-> **Quy tắc thiết kế:** Cassandra tổ chức dữ liệu để trả lời những truy vấn đã biết. Nếu truy vấn không cung cấp partition key, coordinator thường không thể định tuyến trực tiếp đến một partition. `ALLOW FILTERING` không phải giải pháp chung cho việc thiếu mô hình dữ liệu theo truy vấn.
+> **Design rule:** Cassandra organizes data to answer known queries. If a query does not supply the partition key, the coordinator generally cannot route directly to a single partition. `ALLOW FILTERING` is not a general-purpose fix for lacking a query-driven data model.
 
-## 3. Đường đi của yêu cầu ghi (write path)
+## 3. The Write Path
 
-Xét lệnh ghi một đơn hàng:
+Consider writing an order:
 
 ```sql
 INSERT INTO shop.orders_by_customer
@@ -85,18 +85,18 @@ INSERT INTO shop.orders_by_customer
 VALUES (?, ?, ?, ?, ?);
 ```
 
-Với một ghi CQL thông thường, đường đi được tóm tắt như sau:
+For a standard CQL write, the path is summarized as follows:
 
-1. **Client gửi lệnh đến coordinator.** Java Driver chọn node theo chính sách load balancing; nếu nhận diện được routing key, driver có thể ưu tiên replica gần và phù hợp.
-2. **Coordinator xác định partition và tập replica.** Nó suy ra partition key từ giá trị ghi, tìm token, sau đó tìm những replica chịu trách nhiệm trong topology hiện tại.
-3. **Coordinator chuyển mutation tới replica.** Với RF = 3, Cassandra hướng tới việc đưa dữ liệu tới cả ba replica, dù mức nhất quán có thể chỉ yêu cầu chờ một phần trong số đó.
-4. **Mỗi replica thực hiện ghi cục bộ.** Trong luồng ghi thông thường, replica ghi mutation vào **commit log** để có thể phục hồi sau sự cố và cập nhật **memtable** trong bộ nhớ. Replica gửi acknowledgement sau khi hoàn thành yêu cầu ghi theo cơ chế của nó; không cần đợi flush memtable thành SSTable.
-5. **Coordinator kiểm đếm phản hồi theo write CL.** Đủ số replica xác nhận thì trả thành công cho client. Nếu không đáp ứng yêu cầu trước hạn, client có thể nhận write timeout hoặc lỗi unavailable.
-6. **Hoạt động nền tiếp diễn.** Memtable về sau được flush thành SSTable; compaction hợp nhất SSTable. Khi một replica tạm thời không khả dụng, cơ chế *hinted handoff* có thể hỗ trợ gửi lại mutation theo chính sách cấu hình, nhưng không thay thế cho mức nhất quán hay cơ chế repair.
+1. **The client sends the command to a coordinator.** The Java Driver picks a node per its load-balancing policy; if it recognizes the routing key, it can prioritize a nearby, suitable replica.
+2. **The coordinator identifies the partition and replica set.** It derives the partition key from the write values, computes the token, and finds the responsible replicas in the current topology.
+3. **The coordinator forwards the mutation to replicas.** With RF = 3, Cassandra aims to deliver the data to all three replicas, even though the consistency level may only require waiting for a subset of them.
+4. **Each replica performs a local write.** On the normal write path, a replica appends the mutation to the **commit log** for crash recovery and updates the **memtable** in memory. The replica sends an acknowledgement once it completes its write requirement; it does not wait for the memtable to flush to an SSTable.
+5. **The coordinator counts responses against the write CL.** Once enough replicas acknowledge, it returns success to the client. If the requirement is not met before the deadline, the client may receive a write timeout or unavailable error.
+6. **Background work continues.** Memtables later flush to SSTables; compaction merges SSTables. When a replica is temporarily unavailable, *hinted handoff* may help replay missed mutations per configuration policy, but it does not replace consistency levels or repair.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng/Driver
+    participant A as Application/Driver
     participant C as Coordinator
     participant R1 as Replica A
     participant R2 as Replica B
@@ -107,108 +107,108 @@ sequenceDiagram
     C->>R3: Mutation
     R1-->>C: ACK (commit log + memtable)
     R2-->>C: ACK (commit log + memtable)
-    Note over C: Ví dụ CL=QUORUM, RF=3: đã đủ 2 ACK
-    C-->>A: Thành công
-    R3-->>C: ACK có thể đến sau
+    Note over C: Example CL=QUORUM, RF=3: 2 ACKs reached
+    C-->>A: Success
+    R3-->>C: ACK may arrive later
 ```
 
-**Điểm dễ hiểu nhầm:** “Ghi thành công ở `QUORUM`” có nghĩa đã đạt số xác nhận mà CL yêu cầu; không có nghĩa mọi replica đã cập nhật đồng thời hoặc Cassandra đã thực hiện một transaction nhiều partition. Ngoài ra, một write timeout **không chứng minh ghi thất bại hoàn toàn**: một số replica có thể đã áp dụng mutation trước khi client nhận lỗi.
+**Common misconception:** "Write succeeded at `QUORUM`" means the number of acknowledgements required by CL was met; it does not mean every replica updated simultaneously or that Cassandra executed a multi-partition transaction. Moreover, a write timeout **does not prove the write failed completely**: some replicas may have already applied the mutation before the client received the error.
 
-### Khi một replica không phản hồi
+### When a Replica Does Not Respond
 
-Giả sử RF = 3, replica A và B phản hồi, C không phản hồi:
+Suppose RF = 3, replicas A and B respond, and C does not respond:
 
-| Write CL | Kết quả đối với tình huống này | Giải thích |
+| Write CL | Outcome for This Scenario | Explanation |
 | --- | --- | --- |
-| `ONE` | Có thể thành công | Chỉ cần một phản hồi hợp lệ. |
-| `QUORUM` | Có thể thành công | Với RF = 3, quorum bằng `floor(3/2) + 1 = 2`. |
-| `ALL` | Không đạt yêu cầu | Cần cả ba replica phản hồi. |
+| `ONE` | Can succeed | Only one valid response is needed. |
+| `QUORUM` | Can succeed | With RF = 3, quorum equals `floor(3/2) + 1 = 2`. |
+| `ALL` | Fails requirement | Requires all three replicas to respond. |
 
-Nếu coordinator thấy không đủ replica đang sống để đạt CL, request có thể bị từ chối với lỗi **unavailable**. Nếu đủ replica khả dụng lúc đầu nhưng không thu đủ phản hồi đúng thời hạn, có thể xảy ra **write timeout**. Ứng dụng nên phân biệt hai tình huống này khi theo dõi sự cố.
+If the coordinator sees too few live replicas to satisfy CL, the request can be rejected immediately with an **unavailable** error. If enough replicas were initially available but insufficient responses arrived in time, a **write timeout** may occur. Applications should distinguish these two cases during incident monitoring.
 
-## 4. Đường đi của yêu cầu đọc (read path)
+## 4. The Read Path
 
-Read path phức tạp hơn write path vì các replica có thể tạm thời giữ những phiên bản khác nhau của dữ liệu.
+The read path is more complex than the write path because replicas may temporarily hold different versions of data.
 
-1. **Client gửi `SELECT` và read CL.** Coordinator tìm partition từ `customer_id`, sau đó xác định các replica phù hợp, ưu tiên theo locality và tình trạng kết nối.
-2. **Coordinator yêu cầu dữ liệu từ replica.** Để tránh truyền nhiều bản dữ liệu đầy đủ, Cassandra có thể yêu cầu **full data response** từ một replica và **digest** (giá trị tóm lược dùng so khớp dữ liệu) từ các replica khác. Chi tiết tối ưu phụ thuộc phiên bản, consistency level và trạng thái cluster.
-3. **Replica thực hiện đọc cục bộ.** Dữ liệu có thể nằm trong memtable, SSTable hoặc cache; khi cần, replica đối chiếu các phiên bản và tombstone theo quy tắc của Cassandra để tạo kết quả.
-4. **Coordinator kiểm tra CL và tính khớp nhau.** Nếu đủ phản hồi hợp lệ và digest khớp, coordinator có thể trả kết quả. Nếu digest không khớp, coordinator phải lấy thêm dữ liệu cần thiết để hòa giải phiên bản theo quy tắc Cassandra trước khi hoàn tất; tùy cấu hình và phiên bản, **read repair** có thể được kích hoạt.
-5. **Client nhận dữ liệu hoặc lỗi.** Khi không thể đạt CL hoặc hết hạn, client nhận lỗi thay vì giả định dữ liệu trên một replica là dữ liệu đủ tin cậy cho mức nhất quán đã chọn.
+1. **The client sends `SELECT` and a read CL.** The coordinator locates the partition from `customer_id`, then selects appropriate replicas, prioritizing locality and connection health.
+2. **The coordinator requests data from replicas.** To avoid transferring multiple full data payloads, Cassandra can request a **full data response** from one replica and a **digest** (a summary hash used to check data agreement) from the others. Exact optimization details depend on version, consistency level, and cluster state.
+3. **Replicas perform local reads.** Data may live in memtables, SSTables, or caches; when needed, a replica reconciles versions and tombstones according to Cassandra rules to construct the result.
+4. **The coordinator checks CL and agreement.** If enough valid responses arrive and digests match, the coordinator returns the result. If digests mismatch, the coordinator must fetch additional data as needed to reconcile versions under Cassandra rules before completing; depending on configuration and version, **read repair** may be triggered.
+5. **The client receives data or an error.** When CL cannot be met or a timeout occurs, the client receives an error instead of assuming one replica's data is trustworthy enough for the chosen consistency level.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng/Driver
+    participant A as Application/Driver
     participant C as Coordinator
     participant R1 as Replica A
     participant R2 as Replica B
     A->>C: SELECT ... WHERE customer_id = ? (CL=QUORUM)
-    C->>R1: Yêu cầu dữ liệu
-    C->>R2: Yêu cầu digest
-    R1-->>C: Hàng dữ liệu
+    C->>R1: Request data
+    C->>R2: Request digest
+    R1-->>C: Data rows
     R2-->>C: Digest
-    alt Digest khớp
-        C-->>A: Kết quả đọc
-    else Digest khác
-        C->>R2: Yêu cầu dữ liệu để hòa giải
-        R2-->>C: Dữ liệu liên quan
-        Note over C: Hòa giải phiên bản và xử lý repair nếu áp dụng
-        C-->>A: Kết quả đã hòa giải
+    alt Digests match
+        C-->>A: Read result
+    else Digests differ
+        C->>R2: Request data for reconciliation
+        R2-->>C: Relevant data
+        Note over C: Reconcile versions and handle repair if applicable
+        C-->>A: Reconciled result
     end
 ```
 
-Sơ đồ mô tả trường hợp phổ biến **RF = 3, read CL = QUORUM**, nơi hai phản hồi đủ tạo quorum. Nó là mô hình giải thích, không phải cam kết Cassandra luôn dùng đúng hai loại request theo thứ tự này. Cassandra còn có những tối ưu như speculative retry và bảo vệ kết quả đọc bị thiếu do tombstone/giới hạn hàng.
+The diagram depicts the common case **RF = 3, read CL = QUORUM**, where two responses suffice for quorum. It is an explanatory model, not a guarantee that Cassandra always sends those exact two request types in this sequence. Cassandra also has optimizations such as speculative retry and protections against reads truncated by tombstones or row limits.
 
-### Vì sao `ONE` có thể đọc dữ liệu cũ?
+### Why Can `ONE` Read Stale Data?
 
-Giả sử trước đó một ghi đã thành công ở `ONE` trên replica A nhưng B chưa cập nhật. Một lần đọc `ONE` kế tiếp có thể được coordinator phục vụ từ B và thấy bản cũ. Khi cần quan sát các ghi đã được xác nhận trên tập replica giao nhau, hệ thống có thể dùng cấu hình đọc/ghi quorum phù hợp, đổi lại là chi phí và yêu cầu availability cao hơn.
+Suppose an earlier write succeeded at `ONE` on replica A while B had not yet updated. A subsequent read at `ONE` may be served by the coordinator from B and see the old version. When reads must observe acknowledged writes across overlapping replica sets, the system can use appropriate quorum read/write configurations, at the cost of higher latency and stricter availability requirements.
 
-**Đọc từ quorum không đồng nghĩa với snapshot toàn cục.** Cassandra giải quyết xung đột ghi thông thường dựa trên timestamp và các quy tắc hòa giải; ghi đồng thời, clock skew, tombstone và nhiều partition vẫn cần được thiết kế cẩn thận. Đối với các thao tác điều kiện như `IF NOT EXISTS` hoặc compare-and-set, Cassandra dùng **lightweight transaction (LWT)** với protocol đồng thuận và yêu cầu consistency riêng; đó là đường đi khác với ghi thường được mô tả ở đây.
+**Reading at quorum does not equal a global snapshot.** Cassandra resolves regular write conflicts via timestamps and reconciliation rules; concurrent writes, clock skew, tombstones, and multi-partition patterns still require careful design. For conditional operations like `IF NOT EXISTS` or compare-and-set, Cassandra uses **lightweight transactions (LWT)** with a consensus protocol and distinct consistency settings; that is a different execution path from the standard writes described here.
 
-## 5. Replication factor và consistency level quyết định điều gì?
+## 5. What Do Replication Factor and Consistency Level Govern?
 
-**RF** nói một partition có bao nhiêu bản sao theo cấu hình replication. **CL** nói yêu cầu đọc hoặc ghi cần bao nhiêu phản hồi phù hợp trước khi coordinator được phép hoàn tất. Với một DC có RF = 3:
+**RF** specifies how many copies of a partition exist under the replication configuration. **CL** specifies how many matching replica responses a read or write needs before the coordinator may complete it. For a DC with RF = 3:
 
-| CL | Phản hồi tối thiểu trong DC ví dụ | Đặc điểm vận hành |
+| CL | Minimum Responses in Example DC | Operational Characteristics |
 | --- | ---: | --- |
-| `ONE` | 1 | Latency và tính khả dụng thường tốt hơn, nhưng dễ quan sát dữ liệu cũ khi các replica chưa đồng bộ. |
-| `TWO` | 2 | Yêu cầu hai replica, áp dụng khi RF đủ lớn. |
-| `QUORUM` | 2 | Hơn nửa RF của phạm vi được tính; thường dùng khi cần cân bằng nhất quán và khả dụng. |
-| `LOCAL_ONE` | 1 tại local DC | Ưu tiên chỉ một replica ở DC địa phương. |
-| `LOCAL_QUORUM` | 2 tại local DC | Hơn nửa RF **của local DC**; phù hợp khi ứng dụng hoạt động trong một DC của cluster đa DC. |
-| `ALL` | 3 | Phải có phản hồi từ tất cả replica; rất nhạy với node chậm hoặc sự cố. |
+| `ONE` | 1 | Usually better latency and availability, but prone to reading stale data when replicas lag. |
+| `TWO` | 2 | Requires two replicas; applicable when RF is large enough. |
+| `QUORUM` | 2 | More than half of the RF in the evaluated scope; commonly used to balance consistency and availability. |
+| `LOCAL_ONE` | 1 in local DC | Targets only one replica in the local DC. |
+| `LOCAL_QUORUM` | 2 in local DC | More than half of the **local DC**'s RF; suitable when an application operates within one DC of a multi-DC cluster. |
+| `ALL` | 3 | Requires responses from all replicas; very sensitive to slow nodes or outages. |
 
-Trong cluster nhiều DC, `QUORUM` tính theo RF tổng của những DC liên quan, còn `LOCAL_QUORUM` tính theo RF của DC địa phương. `EACH_QUORUM` có ý nghĩa riêng cho ghi nhiều DC và không nên hiểu giống `LOCAL_QUORUM`.
+In a multi-DC cluster, `QUORUM` is calculated over the total RF across the relevant DCs, whereas `LOCAL_QUORUM` is calculated over the local DC's RF. `EACH_QUORUM` has specific semantics for multi-DC writes and should not be conflated with `LOCAL_QUORUM`.
 
-Đối với cùng một tập replica RF, điều kiện thường được nhắc tới là:
+For the same RF replica set, the commonly cited condition is:
 
 \[
 R + W > RF
 \]
 
-Trong đó `R` là số replica xác nhận đọc, `W` là số replica xác nhận ghi. Với RF = 3, đọc quorum và ghi quorum cho `R = W = 2`, nên hai tập quorum **bắt buộc giao nhau ít nhất một replica**. Đây là nền tảng để thiết kế khả năng đọc thấy ghi đã được xác nhận, nhưng không tự động biến Cassandra thành hệ thống linearizable cho mọi thao tác. Đặc biệt, công thức chỉ có ý nghĩa khi đang xét **cùng phạm vi replica/DC**, và các trường hợp ghi đồng thời, timestamp hay lỗi mạng vẫn phải được phân tích riêng.
+Where `R` is the number of replicas acknowledging a read and `W` is the number acknowledging a write. With RF = 3, quorum read and quorum write give `R = W = 2`, so the two quorum sets **must overlap by at least one replica**. This is the basis for designing read-your-acknowledged-writes behavior, though it does not automatically make Cassandra linearizable for all operations. In particular, the formula only applies when considering **the same replica/DC scope**, and concurrent writes, timestamps, or network partitions must still be analyzed separately.
 
-Ví dụ thực tế:
+Practical examples:
 
-- **Dữ liệu danh mục ít quan trọng, chấp nhận độ trễ đồng bộ:** cân nhắc `LOCAL_ONE` cho đọc nếu SLA và yêu cầu nghiệp vụ cho phép.
-- **Trang hiển thị đơn hàng sau khi cập nhật:** có thể cân nhắc đọc/ghi `LOCAL_QUORUM` trong một DC có RF địa phương phù hợp; đánh giá thêm retry và khả năng quan sát dữ liệu khi concurrent writes.
-- **Thao tác đòi hỏi tính duy nhất hoặc kiểm tra điều kiện:** dùng LWT hoặc thay đổi thiết kế dữ liệu khi cần, không kỳ vọng `ALL` tự tạo transaction giữa các partition.
+- **Low-criticality catalog data tolerant of sync lag:** consider `LOCAL_ONE` for reads if SLA and business rules permit.
+- **Order display page right after an update:** consider `LOCAL_QUORUM` reads and writes within a DC with an appropriate local RF; also evaluate retries and observability under concurrent writes.
+- **Operations requiring uniqueness or conditional checks:** use LWT or redesign the data model as needed—do not expect `ALL` to provide cross-partition transactions.
 
-## 6. Vai trò của Spring Data Cassandra và Java Driver
+## 6. Role of Spring Data Cassandra and the Java Driver
 
-Spring Data Cassandra cung cấp entity mapping, repository và `CassandraTemplate`; Java Driver chịu trách nhiệm kết nối và gửi CQL đến cluster. **Coordinator vẫn là một node Cassandra**, không phải một class Java trong ứng dụng.
+Spring Data Cassandra provides entity mapping, repositories, and `CassandraTemplate`; the Java Driver handles connecting and sending CQL to the cluster. **The coordinator is still a Cassandra node**, not a Java class inside the application.
 
-Đường đi ở mức ứng dụng có thể hình dung như sau:
+The application-level path can be pictured as:
 
 ```text
 Service / REST Controller
-    -> Spring Data repository hoặc CassandraTemplate
+    -> Spring Data repository or CassandraTemplate
     -> CqlSession / Java Driver (routing, load balancing, paging, retry policy)
     -> Cassandra coordinator
-    -> Replica của partition
+    -> Partition replicas
 ```
 
-Ví dụ dưới đây dùng trực tiếp `CqlSession` được cấu hình trong ứng dụng Spring để minh họa việc đặt **read consistency** cho một statement. Cùng nguyên tắc này áp dụng khi chọn execution profile hoặc cấu hình statement được Spring Data thực thi:
+The example below uses a Spring-configured `CqlSession` directly to illustrate setting **read consistency** on a statement. The same principle applies when selecting an execution profile or configuring statements executed by Spring Data:
 
 ```java
 import java.util.UUID;
@@ -239,57 +239,57 @@ public final class OrderQueryService {
 }
 ```
 
-Với ví dụ này, hãy chú ý:
+In this example, note:
 
-1. `WHERE customer_id = ?` cho driver và coordinator cơ sở để định tuyến theo partition. Nếu dùng prepared statement, driver cũng có thể tận dụng metadata của partition key để chọn coordinator hiệu quả hơn.
-2. `LOCAL_QUORUM` điều khiển **số phản hồi** cần có từ local DC; nó không thay đổi replication factor hay vị trí lưu dữ liệu.
-3. `setPageSize(20)` là cấu hình **fetch page size** của driver. Trong truy vấn này, `LIMIT 20` còn giới hạn tổng số hàng được trả về; với truy vấn dài hơn, cần dùng paging state của driver để lấy các trang kế tiếp, không giả lập phân trang bằng `OFFSET` kiểu cơ sở dữ liệu quan hệ.
-4. Một entity với partition key/clustering columns đúng vẫn quan trọng dù dùng repository: mapping chỉ đúng khi phù hợp với primary key và các query thực tế. Repository không thể xóa bỏ chi phí của truy vấn quét nhiều partition.
+1. `WHERE customer_id = ?` gives the driver and coordinator the basis to route by partition. If using a prepared statement, the driver can also leverage partition key metadata to pick coordinators more efficiently.
+2. `LOCAL_QUORUM` controls the **number of responses** required from the local DC; it does not change the replication factor or where data is stored.
+3. `setPageSize(20)` configures the driver's **fetch page size**. In this query, `LIMIT 20` also caps the total rows returned; for longer result sets, use the driver's paging state to fetch subsequent pages rather than simulating relational `OFFSET` pagination.
+4. An entity with proper partition key and clustering columns still matters even when using a repository: mapping is only sound when it matches the primary key and real queries. Repositories cannot eliminate the cost of scanning multiple partitions.
 
-Trong ứng dụng thực, đọc/ghi lặp lại thường nên dùng prepared statements hoặc repository/template thay vì tạo statement mới trên mỗi thao tác. Mức CL nên được quyết định theo hành vi nghiệp vụ và áp dụng nhất quán qua cấu hình driver/execution profile hoặc từng statement khi cần.
+In real applications, repeated reads/writes should generally use prepared statements or repositories/templates rather than building new statements on every call. Consistency levels should be chosen per business semantics and applied consistently via driver/execution-profile configuration or per-statement overrides when needed.
 
-## 7. Timeout, retry và những lỗi thường bị hiểu sai
+## 7. Timeouts, Retries, and Commonly Misunderstood Errors
 
-Coordinator là nơi tổng hợp phản hồi, nên lỗi mà client quan sát có thể xuất phát từ network giữa các node, replica chậm, request quá nặng, hoặc thiếu replica khả dụng. Cần xem lỗi cùng với CL và truy vấn cụ thể.
+Because the coordinator aggregates responses, errors seen by the client can originate from inter-node networking, slow replicas, overly heavy requests, or insufficient available replicas. Always examine errors alongside the CL and specific query.
 
-| Hiện tượng | Có thể đang xảy ra điều gì? | Hướng xử lý |
+| Symptom | What Might Be Happening? | Mitigation Direction |
 | --- | --- | --- |
-| `Unavailable` | Không đủ replica được coi là khả dụng để đạt CL. | Kiểm tra node, topology, DC và CL; không tự động hạ CL nếu nghiệp vụ yêu cầu mức nhất quán hiện tại. |
-| `WriteTimeout` | Coordinator chưa nhận đủ ACK trước hạn, nhưng một phần mutation có thể đã được ghi. | Kiểm tra metric/trace; chỉ retry an toàn khi thao tác có tính idempotent và chính sách retry phù hợp. |
-| `ReadTimeout` | Thiếu dữ liệu/digest hoặc phản hồi đủ điều kiện trong thời hạn. | Kiểm tra replica chậm, tombstone, partition lớn, tải và CL; tối ưu bảng theo truy vấn. |
-| Đọc thấy giá trị cũ | Replica phục vụ đọc chưa thấy ghi mới hoặc có ghi concurrent. | Xác định read/write CL, thời điểm ACK, timestamp và phạm vi DC; xem lại yêu cầu nhất quán nghiệp vụ. |
-| Latency tăng dù số bản ghi ít | Coordinator phải xử lý truy vấn phân tán, nhiều tombstone, hoặc dữ liệu trên partition quá rộng. | Đo tracing/metrics, đo kích thước partition và đọc theo partition key; điều chỉnh schema trước khi tăng timeout. |
-| Cùng một query có latency khác nhau | Node coordinator hoặc replica được chọn khác nhau; locality và tải khác nhau. | Kiểm tra token-aware routing, DC-aware load balancing, phân bố tải và trạng thái replica. |
+| `Unavailable` | Not enough replicas are considered available to reach CL. | Inspect nodes, topology, DC, and CL; do not blindly lower CL if business rules require the current consistency level. |
+| `WriteTimeout` | Coordinator did not receive enough ACKs before the deadline, though part of the mutation may have been written. | Check metrics/traces; only retry safely when the operation is idempotent and the retry policy is appropriate. |
+| `ReadTimeout` | Missing data/digests or insufficient qualifying responses within the timeout. | Inspect slow replicas, tombstones, large partitions, load, and CL; optimize table design for queries. |
+| Reading stale values | Serving replica has not seen the latest write or concurrent writes occurred. | Verify read/write CL, ACK timing, timestamps, and DC scope; review business consistency requirements. |
+| High latency despite few rows | Coordinator is handling a scatter-gather query, many tombstones, or an overly wide partition. | Capture traces/metrics, measure partition size, and query by partition key; fix schema before raising timeouts. |
+| Varying latency for the same query | Different coordinator or replica chosen; different locality and load. | Check token-aware routing, DC-aware load balancing, load distribution, and replica health. |
 
-**Retry phải đi cùng tính idempotent.** Ví dụ ghi lại cùng một giá trị vào cùng primary key có thể idempotent nếu không kèm tác dụng phụ và các điều kiện về timestamp/TTL được kiểm soát; còn `counter update`, thao tác có side effect, hoặc ghi có timestamp biến đổi cần thận trọng. Trả về timeout không cho phép mặc định phát lại vô hạn. Với nghiệp vụ đặt hàng, nên thiết kế khóa định danh ổn định và cơ chế chống tạo trùng ở tầng ứng dụng khi cần.
+**Retries must go hand in hand with idempotency.** For instance, re-writing the exact same values to the same primary key can be idempotent if there are no side effects and timestamp/TTL behavior is controlled; whereas `counter` updates, operations with side effects, or writes with changing timestamps require caution. Receiving a timeout does not permit unbounded automatic replays. For order workflows, design stable identifier keys and application-level deduplication when needed.
 
-Ngoài timeout, repair định kỳ và sự vận hành của tombstone cũng quan trọng: hinted handoff chỉ hỗ trợ tình huống replica tạm thời mất kết nối và có các giới hạn riêng; nó **không đảm bảo** mọi replica sẽ tự hội tụ mà không cần repair trong mọi tình huống.
+Beyond timeouts, periodic repair and tombstone management also matter: hinted handoff only covers temporary replica disconnections and has its own limits; it **does not guarantee** all replicas will converge without repair in every situation.
 
-## 8. Một kịch bản đầy đủ để tự kiểm tra hiểu biết
+## 8. A Complete Scenario to Test Your Understanding
 
-Giả sử có ba replica A, B, C trong cùng DC, RF = 3. Ứng dụng ghi đơn hàng `O-42` vào partition khách hàng X với write CL = `QUORUM`.
+Suppose three replicas A, B, and C live in the same DC with RF = 3. The application writes order `O-42` into customer X's partition with write CL = `QUORUM`.
 
-1. Driver gửi request đến node B. B làm **coordinator**, dù nó cũng là replica của partition X trong ví dụ này.
-2. B gửi mutation tới A, B, C. A và B ghi cục bộ và phản hồi; C đang chậm.
-3. B trả thành công cho ứng dụng vì đã đạt **hai ACK**. C có thể nhận mutation muộn hơn.
-4. Ngay sau đó, ứng dụng đọc đơn hàng từ coordinator khác với read CL = `ONE`. Nếu replica được chọn còn giữ bản cũ, ứng dụng có thể chưa thấy đơn mới.
-5. Nếu đọc với `QUORUM` trong cùng phạm vi RF, cần ít nhất hai phản hồi. Tập hai replica này giao với tập ghi thành công trước đó. Coordinator kiểm tra và hòa giải các phản hồi, qua đó có cơ sở mạnh hơn để trả kết quả hiện tại theo quy tắc Cassandra.
-6. Nếu C chết hẳn, đọc/ghi quorum vẫn **có thể** hoàn tất nhờ A và B. `ALL` sẽ không đạt CL khi C vắng mặt.
+1. The driver sends the request to node B. B acts as **coordinator**, even though it is also a replica of partition X in this example.
+2. B sends the mutation to A, B, and C. A and B write locally and respond; C is slow.
+3. B returns success to the application because it reached **two ACKs**. C may receive the mutation later.
+4. Immediately afterward, the application reads the order from another coordinator with read CL = `ONE`. If the selected replica still holds the old version, the application might not see the new order yet.
+5. If reading with `QUORUM` within the same RF scope, at least two responses are required. That set of two replicas overlaps with the earlier successful write set. The coordinator inspects and reconciles the responses, giving it a stronger basis to return the current result under Cassandra's rules.
+6. If C dies completely, quorum reads and writes **can still** succeed via A and B. `ALL` will fail to meet CL while C is absent.
 
-Từ kịch bản này rút ra ba câu hỏi khi thiết kế hệ thống:
+Three system-design questions follow from this scenario:
 
-- **Partition key có dẫn request đến đúng nhóm replica và tránh hotspot không?** Nếu không, hãy thiết kế lại bảng theo mẫu truy vấn hoặc cân nhắc bucket cho partition tăng quá lớn.
-- **Đọc và ghi đang đặt CL nào, tại DC nào?** Kiểm tra cả driver execution profile lẫn những statement có ghi đè CL.
-- **Nếu coordinator trả timeout, ứng dụng có biết request đã được áp dụng một phần hay chưa?** Hãy thiết kế xử lý retry, idempotency và theo dõi request để tránh sai lệch nghiệp vụ.
+- **Does the partition key route requests to the right replica group and avoid hotspots?** If not, redesign the table around query patterns or consider bucketing for fast-growing partitions.
+- **Which CL is configured for reads and writes, and in which DC?** Check both driver execution profiles and any statements overriding CL.
+- **If the coordinator returns a timeout, does the application know whether the request was partially applied?** Design retry handling, idempotency, and request tracking to avoid business discrepancies.
 
-## 9. Checklist khi triển khai thật
+## 9. Production Deployment Checklist
 
-- Chọn partition key dựa trên truy vấn phải phục vụ; kiểm tra cardinality, phân bố token và kích thước partition.
-- Đặt RF theo topology thực tế, dùng `NetworkTopologyStrategy` cho môi trường production phù hợp; xác định rõ DC địa phương của driver.
-- Chọn read/write CL theo yêu cầu nghiệp vụ, latency và khả năng chịu lỗi; đối chiếu phạm vi DC thay vì chỉ nhìn tên CL.
-- Dùng token-aware và DC-aware driver configuration; theo dõi latency của coordinator lẫn replica.
-- Giới hạn dữ liệu đọc, sử dụng paging state cho các trang kế tiếp và tránh quét nhiều partition không cần thiết.
-- Theo dõi timeout, dropped messages, read latency, write latency, tombstones, partition size, repair và tình trạng các node.
-- Phân biệt ghi thường, LWT, batch và thao tác nhiều partition; không suy luận transaction của hệ quản trị quan hệ từ việc một coordinator trả thành công.
+- Choose partition keys based on the queries you must serve; check cardinality, token distribution, and partition size.
+- Set RF according to actual topology, use `NetworkTopologyStrategy` in appropriate production environments, and explicitly configure the driver's local DC.
+- Choose read/write CL according to business requirements, latency, and fault tolerance; verify DC scope rather than looking only at the CL name.
+- Use token-aware and DC-aware driver configuration; monitor both coordinator and replica latencies.
+- Bound read result sizes, use paging state for subsequent pages, and avoid unnecessary multi-partition scans.
+- Monitor timeouts, dropped messages, read latency, write latency, tombstones, partition sizes, repairs, and node health.
+- Distinguish regular writes, LWTs, batches, and multi-partition operations; never infer RDBMS-style transactions simply because a coordinator returned success.
 
-**Kết nối với Spring Data Cassandra:** Entity mapping và repository giúp viết mã truy cập Cassandra dễ bảo trì, còn coordinator và replica quyết định đường đi thực tế của request. Một ứng dụng hoạt động ổn định cần kết hợp **thiết kế bảng theo truy vấn**, **partition key phù hợp**, **consistency level có chủ đích**, **paging đúng cách** và **quan sát hiệu năng phân tán**.
+**Connecting to Spring Data Cassandra:** Entity mapping and repositories make Cassandra access code maintainable, while the coordinator and replicas determine the actual execution path of every request. A reliable application combines **query-driven table design**, **well-chosen partition keys**, **intentional consistency levels**, **proper paging**, and **distributed performance observability**.

@@ -1,33 +1,33 @@
-# Liệt kê prompts và lấy prompt theo tên cùng arguments
+# Listing Prompts and Retrieving a Prompt by Name and Arguments
 
-> **Chương:** Cung cấp MCP Prompts và gợi ý tham số  
+> **Chapter:** Providing MCP Prompts and Argument Suggestions  
 > **Module:** `SPRING_AI_MCP`  
-> **Trọng tâm:** Dùng Spring AI và Model Context Protocol (MCP) để **công bố danh sách prompt templates**, cho MCP Client truy xuất **một prompt theo tên và arguments**, rồi sử dụng các message được trả về trong ứng dụng AI. Bài cũng giới thiệu `completion/complete` để gợi ý giá trị tham số — một khả năng riêng với việc mô hình sinh câu trả lời.
+> **Focus:** Using Spring AI and the Model Context Protocol (MCP) to **advertise a list of prompt templates**, let an MCP Client retrieve **a prompt by name and arguments**, and use the returned messages in an AI application. The lesson also introduces `completion/complete` for argument suggestions—a capability separate from model text generation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **MCP Prompt**, **MCP Tool**, **MCP Resource**, **Spring AI Prompt** và **MCP argument completion**.
-2. Giải thích `prompts/list`, `prompts/get`, phân trang và cách client dùng `name` cùng `arguments`.
-3. Thiết kế metadata prompt rõ ràng: `name`, `title`, `description`, `arguments` với `required`.
-4. Đọc và tạo `GetPromptResult` chứa danh sách `PromptMessage` có `role` và các kiểu `content` phù hợp.
-5. Đăng ký prompt phía MCP Server bằng Spring beans, `@McpPrompt` và `@McpArg`, tách nghiệp vụ dựng prompt khỏi transport.
-6. Kiểm thử trường hợp thiếu/sai tham số, prompt không tồn tại, danh sách rỗng, lỗi quyền và nội dung không đáng tin cậy.
-7. Biết khi nào sử dụng `completion/complete` để gợi ý argument và vì sao nó **không phải** thao tác sinh văn bản của LLM.
+1. Distinguish **MCP Prompt**, **MCP Tool**, **MCP Resource**, **Spring AI Prompt**, and **MCP argument completion**.
+2. Explain `prompts/list`, `prompts/get`, pagination, and how a client uses `name` together with `arguments`.
+3. Design clear prompt metadata: `name`, `title`, `description`, and `arguments` with `required`.
+4. Read and construct `GetPromptResult` containing a list of `PromptMessage` items with appropriate `role` and `content` types.
+5. Register prompts on the MCP Server using Spring beans, `@McpPrompt`, and `@McpArg`, separating prompt-building logic from transport.
+6. Test cases for missing/invalid arguments, non-existent prompts, empty lists, authorization errors, and untrusted content.
+7. Know when to use `completion/complete` to suggest arguments and why it is **not** LLM text generation.
 
-## 1. Bài toán: một hướng dẫn được tái sử dụng cho nhiều host AI
+## 1. The Problem: One Guideline Reused Across Multiple AI Hosts
 
-Một doanh nghiệp có chính sách hoàn trả, nhưng nhiều ứng dụng AI cần giải thích chính sách theo cùng cách: chatbot CSKH, IDE nội bộ và giao diện hỗ trợ nhân viên. Thay vì sao chép một template vào từng ứng dụng, nhóm có thể công bố MCP prompt tên `explain_return_policy`.
+An enterprise has a return policy, and multiple AI applications need to explain that policy consistently: a customer support chatbot, an internal IDE assistant, and an agent support UI. Instead of duplicating a template across every app, the team can advertise an MCP prompt named `explain_return_policy`.
 
-Người dùng chọn thao tác “Giải thích chính sách hoàn trả”, cung cấp `policyCode=P-RET-2026` và `audience=customer`. MCP Client đọc danh mục để biết prompt có sẵn, rồi lấy prompt với hai tham số. MCP Server trả về **các message đã điền dữ liệu**; ứng dụng host mới quyết định hiển thị hoặc chuyển những message ấy vào mô hình qua `ChatClient`.
+A user selects “Explain return policy” and supplies `policyCode=P-RET-2026` and `audience=customer`. The MCP Client reads the catalog to discover available prompts, then fetches the prompt with those two arguments. The MCP Server returns **messages filled with data**; the host application then decides whether to display them or forward them to a model via `ChatClient`.
 
 ```mermaid
 flowchart LR
-    U["Người dùng chọn prompt"] --> H["AI Host / Spring AI"]
+    U["User selects prompt"] --> H["AI Host / Spring AI"]
     H --> C["MCP Client"]
     C -->|"prompts/list"| S["MCP Server"]
-    S -->|"Tên, mô tả, arguments"| C
+    S -->|"Name, description, arguments"| C
     H -->|"policyCode + audience"| C
     C -->|"prompts/get"| S
     S --> P["Prompt provider bean<br/>@McpPrompt"]
@@ -36,74 +36,74 @@ flowchart LR
     P -->|"GetPromptResult: messages"| S
     S --> C
     C --> H
-    H -->|"Chọn dùng message"| M["ChatClient / model"]
+    H -->|"Decide how to use messages"| M["ChatClient / model"]
     M --> H
     H --> U
 ```
 
-**Quan trọng:** `prompts/get` không tự gọi LLM. MCP Server ở ví dụ chỉ trả một **prompt đã được dựng**. Việc gửi prompt tới model, chọn model/provider, cấp công cụ, kiểm soát dữ liệu và nhận câu trả lời thuộc **ứng dụng host**.
+**Important:** `prompts/get` does not call the LLM on its own. The MCP Server in this example only returns a **constructed prompt**. Sending the prompt to a model, choosing the model/provider, providing tools, controlling data, and receiving the response belong to the **host application**.
 
-## 2. Phân biệt năm khái niệm dễ bị nhầm
+## 2. Distinguishing Five Easily Confused Concepts
 
-| Khái niệm | Chức năng | Giao diện/đường gọi | Ví dụ |
+| Concept | Purpose | Interface / call path | Example |
 |---|---|---|---|
-| **MCP Prompt** | Công bố mẫu hội thoại có tên, có thể nhận tham số | `prompts/list`, `prompts/get` | `explain_return_policy` |
-| **MCP Tool** | Cho client yêu cầu một hành động/tra cứu với input schema | `tools/list`, `tools/call` | `get_order_status` |
-| **MCP Resource** | Cung cấp nội dung theo URI | `resources/list`, `resources/read` | `kb://policies/returns/vi` |
-| **Spring AI `Prompt`** | Đối tượng phía ứng dụng để gửi message tới ChatModel/`ChatClient` | Java API trong host | `new Prompt(...)` |
-| **MCP Completion** | Gợi ý giá trị đang nhập cho argument của prompt/resource template | `completion/complete` | Gợi ý `P-RET-2026` khi gõ `P-RET` |
+| **MCP Prompt** | Advertise a named conversation template that can accept arguments | `prompts/list`, `prompts/get` | `explain_return_policy` |
+| **MCP Tool** | Let the client request an action/lookup with an input schema | `tools/list`, `tools/call` | `get_order_status` |
+| **MCP Resource** | Provide content addressed by URI | `resources/list`, `resources/read` | `kb://policies/returns/vi` |
+| **Spring AI `Prompt`** | Application-side object passed to `ChatModel`/`ChatClient` | Java API in host | `new Prompt(...)` |
+| **MCP Completion** | Suggest values while typing a prompt/resource template argument | `completion/complete` | Suggest `P-RET-2026` while typing `P-RET` |
 
-MCP Prompt **có thể nhúng nội dung tài nguyên** khi hợp đồng cho phép, và một host **có thể kết hợp** prompt với dữ liệu tool. Tuy vậy:
+An MCP Prompt **can embed resource content** when allowed by the contract, and a host **can combine** prompts with tool data. However:
 
-- Công bố `@McpPrompt` không tự tạo `@Tool`.
-- `prompts/list` chỉ trả **metadata**, không đồng nghĩa model đã nhận nội dung template.
-- `prompts/get` tạo **messages**, không trực tiếp tạo câu trả lời ngôn ngữ tự nhiên.
-- `completion/complete` trả **danh sách gợi ý giá trị**, không tạo phản hồi cuối của chatbot.
-- Prompt từ MCP Server không mặc nhiên là thông điệp hệ thống đáng tin cậy; host quyết định cách sử dụng và mức quyền.
+- Exposing `@McpPrompt` does not automatically create an `@Tool`.
+- `prompts/list` only returns **metadata**; it does not mean the model has received the template content.
+- `prompts/get` builds **messages**, not a direct natural-language answer.
+- `completion/complete` returns a **list of suggested values**, not the chatbot's final reply.
+- Prompts from an MCP Server are not automatically trusted system messages; the host decides how to use them and at what privilege level.
 
-## 3. Cấu trúc của một MCP Prompt
+## 3. Structure of an MCP Prompt
 
-Một prompt definition thường có các trường:
+A prompt definition typically has these fields:
 
-| Trường | Ý nghĩa | Quy tắc thiết kế |
+| Field | Meaning | Design guidelines |
 |---|---|---|
-| `name` | Định danh duy nhất được client đưa vào `prompts/get` | Ổn định, nêu tác vụ, tránh trùng trong một server |
-| `title` nếu revision hỗ trợ | Tiêu đề thân thiện để hiển thị trên UI | Dễ hiểu với người dùng |
-| `description` | Giải thích template làm gì và khi nào nên chọn | Không hứa chức năng ngoài thực tế |
-| `arguments` | Danh sách tham số prompt có thể nhận | Tên và nghĩa phải trùng logic server |
-| `arguments[].name` | Khóa tham số gửi trong `arguments` của `prompts/get` | Ví dụ `policyCode`, `audience` |
-| `arguments[].description` | Ý nghĩa và định dạng giá trị | Nêu ví dụ và những gì không được tự đoán |
-| `arguments[].required` | Tham số bắt buộc hay tùy chọn | Server phải xác thực ở runtime |
+| `name` | Unique identifier sent by the client in `prompts/get` | Stable, task-oriented, unique within a server |
+| `title` (if revision supports) | Friendly title for UI display | Clear and understandable to users |
+| `description` | Explains what the template does and when to pick it | Do not promise capabilities beyond reality |
+| `arguments` | List of parameters the prompt can accept | Names and semantics must match server logic |
+| `arguments[].name` | Parameter key sent inside `arguments` of `prompts/get` | E.g., `policyCode`, `audience` |
+| `arguments[].description` | Meaning and value format | Provide examples and state what must not be guessed |
+| `arguments[].required` | Whether the parameter is mandatory or optional | Server must still validate at runtime |
 
-Một số revision bổ sung `icons` hoặc metadata khác. Không áp dụng máy móc các trường tùy chọn cho mọi MCP Java SDK. Đối với **MCP Prompts**, `arguments` là danh sách metadata tham số, **không phải JSON Schema object giống `inputSchema` của MCP Tools**. Validation kiểu enum, ngày tháng hay quyền truy cập phải được server/logic ứng dụng thực hiện phù hợp.
+Some revisions add `icons` or other metadata. Do not mechanically apply optional fields across every MCP Java SDK. For **MCP Prompts**, `arguments` is a list of parameter metadata, **not a JSON Schema object like `inputSchema` in MCP Tools**. Enum validation, date formats, or access checks must be performed by the server/application logic.
 
-Ví dụ định nghĩa một prompt trong response `prompts/list`:
+Example prompt definition inside a `prompts/list` response:
 
 ```json
 {
   "name": "explain_return_policy",
-  "title": "Giải thích chính sách hoàn trả",
-  "description": "Dựng thông điệp hướng dẫn giải thích một chính sách đã công bố; không tự quyết định hoàn tiền.",
+  "title": "Explain return policy",
+  "description": "Build instruction messages to explain a published policy; never approve refunds automatically.",
   "arguments": [
     {
       "name": "policyCode",
-      "description": "Mã chính sách công khai, ví dụ P-RET-2026.",
+      "description": "Public policy code, e.g., P-RET-2026.",
       "required": true
     },
     {
       "name": "audience",
-      "description": "Đối tượng nhận giải thích: customer hoặc agent; mặc định customer.",
+      "description": "Target audience: customer or agent; default customer.",
       "required": false
     }
   ]
 }
 ```
 
-Đây là **một phần tử prompt metadata**, không phải toàn bộ thông điệp JSON-RPC. Trong bài thực hành, server chỉ chấp nhận những mã chính sách có trong catalog; mô hình và client không được tự tạo mã để vượt giới hạn.
+This is **a single prompt metadata item**, not the full JSON-RPC message. In the hands-on example, the server only accepts policy codes present in the catalog; neither the model nor the client may invent codes to bypass restrictions.
 
-## 4. `prompts/list`: khám phá danh mục prompts
+## 4. `prompts/list`: Discovering the Prompt Catalog
 
-Client gửi `prompts/list` để biết tên và thông tin các prompts mà server hiện công bố. Với hợp đồng MCP legacy, ví dụ request JSON-RPC:
+The client sends `prompts/list` to inspect the names and metadata of prompts currently advertised by the server. Under the legacy MCP contract, an example JSON-RPC request is:
 
 ```json
 {
@@ -114,7 +114,7 @@ Client gửi `prompts/list` để biết tên và thông tin các prompts mà se
 }
 ```
 
-Một response rút gọn:
+A trimmed response:
 
 ```json
 {
@@ -124,27 +124,27 @@ Một response rút gọn:
     "prompts": [
       {
         "name": "explain_return_policy",
-        "description": "Giải thích một chính sách hoàn trả theo mã.",
+        "description": "Explain a return policy by code.",
         "arguments": [
           {
             "name": "policyCode",
-            "description": "Mã chính sách đã được công bố.",
+            "description": "Published policy code.",
             "required": true
           },
           {
             "name": "audience",
-            "description": "customer hoặc agent.",
+            "description": "customer or agent.",
             "required": false
           }
         ]
       },
       {
         "name": "draft_support_reply",
-        "description": "Soạn nháp câu trả lời hỗ trợ theo ngữ cảnh đã xác minh.",
+        "description": "Draft a support reply based on verified context.",
         "arguments": [
           {
             "name": "topic",
-            "description": "Chủ đề yêu cầu hỗ trợ.",
+            "description": "Support request topic.",
             "required": true
           }
         ]
@@ -154,11 +154,11 @@ Một response rút gọn:
 }
 ```
 
-**Danh sách có thể rỗng**, chẳng hạn server chưa đăng ký prompt nào hoặc người gọi không được phép xem prompt nào. `prompts/list` thành công nhưng mảng `prompts` rỗng không chứng minh `@McpPrompt` đã được đăng ký đúng.
+**The list may be empty**, for example when the server has not registered any prompts or the caller is not permitted to view any. A successful `prompts/list` with an empty `prompts` array does not prove `@McpPrompt` is registered properly.
 
-### 4.1. Phân trang
+### 4.1. Pagination
 
-`prompts/list` hỗ trợ phân trang. Khi server trả `nextCursor`, client nên gọi trang tiếp theo với `params.cursor`:
+`prompts/list` supports pagination. When the server returns `nextCursor`, the client should fetch the next page with `params.cursor`:
 
 ```json
 {
@@ -171,11 +171,11 @@ Một response rút gọn:
 }
 ```
 
-Không tự chế hoặc đoán `cursor`, không lấy trang đầu tiên làm danh mục đầy đủ nếu còn `nextCursor`. Với client có cache, cần kiểm tra quy tắc cache/invalidation của **protocol revision** và bảo đảm metadata không bị dùng chéo quyền người dùng.
+Never fabricate or guess a `cursor`, and never treat the first page as the full catalog while `nextCursor` is present. For clients that cache results, check the caching/invalidation rules of the **protocol revision** and ensure metadata is never shared across different user permission scopes.
 
-### 4.2. Capability phải phù hợp
+### 4.2. Capabilities Must Match
 
-Với **legacy protocol**, một server hỗ trợ prompts công bố capability `prompts` trong quá trình initialization, ví dụ:
+In the **legacy protocol**, a server supporting prompts advertises the `prompts` capability during initialization, for example:
 
 ```json
 {
@@ -187,11 +187,11 @@ Với **legacy protocol**, một server hỗ trợ prompts công bố capability
 }
 ```
 
-Với **modern MCP 2026-07-28**, capability nằm trong kết quả `server/discover` và request có `_meta` bắt buộc; danh sách không được thay đổi tùy tiện theo trạng thái riêng của kết nối, nhưng **có thể khác nhau theo authorization của từng request**. Không dùng JSON minh họa legacy ở đây làm request modern hoàn chỉnh.
+In **modern MCP 2026-07-28**, capabilities appear in the `server/discover` result and requests carry a mandatory `_meta`; the list must not vary arbitrarily based on per-connection state, though **it may differ per request authorization**. Do not use the legacy JSON illustration here as a complete modern request.
 
-## 5. `prompts/get`: lấy một prompt theo `name` và `arguments`
+## 5. `prompts/get`: Fetching a Prompt by `name` and `arguments`
 
-Sau khi đã biết tên và metadata, client có thể hiển thị form điền tham số và gửi:
+Once the name and metadata are known, the client can render an argument form and send:
 
 ```json
 {
@@ -208,27 +208,27 @@ Sau khi đã biết tên và metadata, client có thể hiển thị form điề
 }
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-- `name` là **tên prompt**, không phải tên tool hoặc URI resource.
-- `arguments` là **object ánh xạ tên tham số sang giá trị**, không phải mảng metadata từ `prompts/list`.
-- `policyCode` bắt buộc theo hợp đồng mẫu; `audience` tùy chọn.
-- Server phải kiểm tra giá trị và quyền; client không được gửi bất kỳ chuỗi nào rồi giả định server sẽ diễn giải an toàn.
+- `name` is the **prompt name**, not a tool name or resource URI.
+- `arguments` is an **object mapping parameter names to values**, not the metadata array from `prompts/list`.
+- `policyCode` is required per the template contract; `audience` is optional.
+- The server must validate values and permissions; the client must not send arbitrary strings assuming the server will interpret them safely.
 
-Response minh họa theo **legacy**, chứa một message đã dựng:
+Illustrative **legacy** response containing one constructed message:
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 3,
   "result": {
-    "description": "Hướng dẫn giải thích chính sách P-RET-2026.",
+    "description": "Guideline for explaining policy P-RET-2026.",
     "messages": [
       {
         "role": "user",
         "content": {
           "type": "text",
-          "text": "Hãy giải thích cho khách hàng chính sách P-RET-2026 dựa trên nội dung đã xác minh. Nêu điều kiện áp dụng, ngoại lệ và các thông tin chưa rõ. Không hứa chắc việc hoàn tiền chỉ từ thông tin này."
+          "text": "Explain policy P-RET-2026 to the customer based on verified content. State eligibility conditions, exceptions, and unclear points. Do not promise a refund solely from this information."
         }
       }
     ]
@@ -236,11 +236,11 @@ Response minh họa theo **legacy**, chứa một message đã dựng:
 }
 ```
 
-Client nhận một `GetPromptResult` có danh sách `messages` và `description` tùy chọn. Lúc này **chưa có câu trả lời từ LLM**. Host có thể hiển thị trước prompt để người dùng duyệt, chỉnh sửa hoặc quyết định có gửi tới model không.
+The client receives a `GetPromptResult` with a `messages` list and an optional `description`. At this stage, **there is no LLM answer yet**. The host can preview the prompt so the user can review, edit, or decide whether to send it to the model.
 
-### 5.1. Bỏ qua arguments tùy chọn
+### 5.1. Omitting Optional Arguments
 
-Một lệnh gọi vẫn hợp lệ về ý tưởng khi chỉ truyền tham số bắt buộc:
+A call remains conceptually valid when passing only required arguments:
 
 ```json
 {
@@ -256,11 +256,11 @@ Một lệnh gọi vẫn hợp lệ về ý tưởng khi chỉ truyền tham s�
 }
 ```
 
-Ứng dụng server phải áp giá trị mặc định rõ ràng, ví dụ `audience=customer`; không trông đợi SDK tự suy ra ý định từ mô tả tham số. Nếu hoàn toàn không có tham số, cần kiểm tra giao diện `arguments` có được bỏ qua theo revision/SDK đang dùng hay không và thiết kế handler hỗ trợ trường hợp đó.
+The server application must apply defaults explicitly, such as `audience=customer`; do not expect the SDK to infer intent from the parameter description. If a prompt has no arguments at all, verify whether `arguments` may be omitted under your active revision/SDK and design the handler to handle that case.
 
-### 5.2. Thiếu tham số bắt buộc
+### 5.2. Missing Required Arguments
 
-`prompts/get` không có `policyCode` phải bị từ chối theo validation của server:
+A `prompts/get` call missing `policyCode` must be rejected by server validation:
 
 ```json
 {
@@ -273,96 +273,96 @@ Một lệnh gọi vẫn hợp lệ về ý tưởng khi chỉ truyền tham s�
 }
 ```
 
-Đây là **ví dụ hình dạng lỗi**. Đặc tả khuyến nghị mã `-32602` cho tên prompt không hợp lệ hoặc thiếu argument bắt buộc; chuỗi `message` và chi tiết lỗi thực tế phụ thuộc SDK. Không dựa vào wording cụ thể của lỗi để điều khiển nghiệp vụ.
+This is an **illustrative error shape**. The specification recommends code `-32602` for an invalid prompt name or missing required argument; the exact `message` wording and error details depend on the SDK. Never branch business logic on specific error message strings.
 
-## 6. `GetPromptResult.messages`: role và content
+## 6. `GetPromptResult.messages`: Roles and Content
 
-Một prompt không nhất thiết là một chuỗi duy nhất; `prompts/get` có thể trả nhiều `PromptMessage` liên tiếp. Với hợp đồng prompts, role thường là **`user`** hoặc **`assistant`**; không tự thêm role `system` như một `PromptMessage` nếu schema revision không cho phép.
+A prompt does not have to be a single string; `prompts/get` can return multiple sequential `PromptMessage` items. Under the prompts contract, the role is typically **`user`** or **`assistant`**; do not inject a `system` role as a `PromptMessage` if the protocol revision schema disallows it.
 
-| Thành phần | Vai trò | Ví dụ |
+| Element | Role | Example |
 |---|---|---|
-| `messages[]` | Danh sách message template đã được điền | Hai lượt hội thoại mẫu |
-| `role` | `user` hoặc `assistant` theo MCP prompts schema | `"role": "user"` |
-| `content.type` | Loại nội dung | `text`, `image`, `audio`, `resource` khi revision hỗ trợ |
-| `content.text` | Văn bản của message | Hướng dẫn giải thích chính sách |
-| `description` | Mô tả ngắn kết quả prompt | “Giải thích chính sách hoàn trả” |
+| `messages[]` | List of populated template messages | Two sample conversation turns |
+| `role` | `user` or `assistant` per MCP prompts schema | `"role": "user"` |
+| `content.type` | Content type | `text`, `image`, `audio`, `resource` when supported by the revision |
+| `content.text` | Message text | Policy explanation guideline |
+| `description` | Brief description of the prompt result | “Explain return policy” |
 
-Ví dụ prompt nhiều lượt:
+Example multi-turn prompt:
 
 ```json
 {
-  "description": "Mẫu trao đổi hỗ trợ khách hàng.",
+  "description": "Customer support exchange template.",
   "messages": [
     {
       "role": "user",
       "content": {
         "type": "text",
-        "text": "Giải thích chính sách hoàn trả cho người mua bằng tiếng Việt, chỉ dựa vào tài liệu đã được cấp."
+        "text": "Explain the return policy to the buyer in Vietnamese, relying only on provided documents."
       }
     },
     {
       "role": "assistant",
       "content": {
         "type": "text",
-        "text": "Tôi sẽ tóm tắt điều kiện áp dụng và nói rõ những điểm cần xác minh."
+        "text": "I will summarize the eligibility conditions and clearly note any points requiring verification."
       }
     }
   ]
 }
 ```
 
-Mẫu trên là **phần `result`**, chưa có vỏ JSON-RPC. Tùy host, message `assistant` mẫu có thể được dùng làm ví dụ hội thoại hoặc bị lược bỏ; MCP không ép mọi ứng dụng phải thêm nguyên xi từng message vào model.
+The example above is the **`result` payload** without the JSON-RPC envelope. Depending on the host, the sample `assistant` message may be used as a dialogue example or filtered out; MCP does not force every application to forward every message verbatim to the model.
 
-### 6.1. Text, image, audio, embedded resource
+### 6.1. Text, Image, Audio, Embedded Resource
 
-Trong các revision hỗ trợ, `PromptMessage.content` có thể mang:
+In supported revisions, `PromptMessage.content` can carry:
 
 - **Text:** `{"type":"text","text":"..."}`.
-- **Image:** `type=image` kèm Base64 `data` và `mimeType`.
-- **Audio:** `type=audio` kèm Base64 `data` và `mimeType`.
-- **Embedded resource:** `type=resource`, bên trong có URI, MIME và nội dung text hoặc blob theo schema.
+- **Image:** `type=image` with Base64 `data` and `mimeType`.
+- **Audio:** `type=audio` with Base64 `data` and `mimeType`.
+- **Embedded resource:** `type=resource`, containing URI, MIME, and text or blob payload per schema.
 
-Nếu một prompt nhúng policy từ `kb://policies/returns/vi` dưới dạng embedded resource, server cần bảo đảm URI, MIME, dữ liệu và quyền truy cập. Host cũng phải giới hạn kích thước và kiểm tra model có hỗ trợ media tương ứng.
+If a prompt embeds a policy from `kb://policies/returns/vi` as an embedded resource, the server must guarantee the URI, MIME type, payload, and access permissions. The host must also enforce size limits and check whether the model supports that media type.
 
-**Không** đưa Base64 ảnh/PDF trực tiếp như một chuỗi prompt text rồi kỳ vọng model tự hiểu. MCP content type và kiểu đầu vào `ChatClient`/model provider là hai lớp phải chuyển đổi đúng.
+**Never** dump image/PDF Base64 directly into a text prompt string expecting the model to understand it. MCP content types and `ChatClient`/model-provider input types are two layers that must be converted properly.
 
-## 7. Thiết kế tên, mô tả và arguments có chất lượng
+## 7. Designing High-Quality Names, Descriptions, and Arguments
 
-### 7.1. Tên prompt nêu một nhiệm vụ
+### 7.1. Prompt Names Should State a Single Task
 
-| Tên dễ nhầm | Tên rõ hơn | Lý do |
+| Ambiguous name | Clearer name | Reason |
 |---|---|---|
-| `help` | `draft_support_reply` | Chỉ ra nhiệm vụ soạn nháp |
-| `policy` | `explain_return_policy` | Nêu đối tượng và hành động |
-| `report` | `summarize_incident_report` | Phân biệt tổng hợp với tạo báo cáo mới |
-| `order` | `explain_order_delivery_status` | Phân biệt với tool `get_order_status` |
-| `answer_v4` | `prepare_refund_explanation` | Nêu semantics, không phụ thuộc tên bản nội bộ |
+| `help` | `draft_support_reply` | Indicates the drafting task |
+| `policy` | `explain_return_policy` | Names both object and action |
+| `report` | `summarize_incident_report` | Distinguishes summarizing from creating a new report |
+| `order` | `explain_order_delivery_status` | Distinguishes from the `get_order_status` tool |
+| `answer_v4` | `prepare_refund_explanation` | Expresses semantics rather than internal version labels |
 
-Prompt name thường nên ổn định, ngắn gọn và dễ gọi bằng lệnh UI. Không đặt tên giống một tool có tác dụng phụ nếu prompt chỉ hướng dẫn mô hình trình bày thông tin.
+Prompt names should be stable, concise, and easy to invoke from UI commands. Avoid naming a prompt like a side-effecting tool if it only guides the model on how to present information.
 
-### 7.2. Mô tả phải nói được khi dùng và khi không dùng
+### 7.2. Descriptions Must State When to Use and When Not to Use
 
-Ví dụ mô tả tốt cho `explain_return_policy`:
+Example of a strong description for `explain_return_policy`:
 
-> Dựng hội thoại mẫu giải thích điều kiện và ngoại lệ của chính sách hoàn trả theo mã đã công bố. Dùng khi người dùng muốn hiểu chính sách; không dùng như lệnh phê duyệt hoàn tiền, tra cứu đơn hàng riêng tư hoặc thay đổi trạng thái giao dịch.
+> Builds a sample conversation explaining eligibility conditions and exceptions of a published return policy by code. Use when the user wants to understand the policy; do not use to approve refunds, look up private orders, or mutate transaction state.
 
-Một câu mô tả “Viết về hoàn tiền” là quá chung và dễ khiến host/người dùng hiểu rằng nó có thể ra quyết định hoàn tiền.
+A description like “Write about refunds” is far too vague and can mislead hosts/users into thinking it can make refund decisions.
 
-### 7.3. Arguments tối thiểu, có định dạng và giá trị mặc định rõ
+### 7.3. Minimal Arguments with Clear Formats and Defaults
 
-| Argument | Bắt buộc? | Giá trị ví dụ | Validation |
+| Argument | Required? | Example value | Validation |
 |---|---|---|---|
-| `policyCode` | Có | `P-RET-2026` | Phải nằm trong catalog mà người gọi được phép truy cập |
-| `audience` | Không | `customer`, `agent` | Chỉ nhận tập giá trị cho phép; mặc định `customer` |
-| `language` nếu thêm | Không | `vi` hoặc `en` | Giới hạn ngôn ngữ được hỗ trợ, mặc định `vi` |
-| `orderId` nếu prompt cần | Tùy ngữ cảnh | `DH-42` | Không tự bịa ID; cần phân quyền đọc dữ liệu |
-| `rawText` nếu dùng | Chỉ khi thực sự cần | Trích đoạn tài liệu | Giới hạn độ dài, coi là dữ liệu không tin cậy |
+| `policyCode` | Yes | `P-RET-2026` | Must exist in the catalog the caller is authorized to access |
+| `audience` | No | `customer`, `agent` | Allowlist only; default `customer` |
+| `language` (if added) | No | `vi` or `en` | Restrict to supported languages, default `vi` |
+| `orderId` (if prompt needs it) | Context-dependent | `DH-42` | Do not fabricate IDs; requires read authorization |
+| `rawText` (if used) | Only when truly needed | Document excerpt | Limit length; treat as untrusted data |
 
-MCP prompt arguments **thường được biểu diễn thành chuỗi** trong `prompts/get`; nếu cần cấu trúc phức tạp/validation chuyên sâu, hãy thiết kế cách biểu diễn nhất quán với schema và SDK đã khóa. Không giả định metadata của prompt arguments có mọi JSON Schema keyword như `enum` hoặc `pattern` của `inputSchema` trong tools.
+MCP prompt arguments **are typically represented as strings** in `prompts/get`; if you need complex structures or deep validation, design a representation consistent with your pinned schema and SDK. Do not assume prompt argument metadata supports all JSON Schema keywords such as `enum` or `pattern` from tool `inputSchema`.
 
-## 8. Cấu hình MCP Server Spring AI để công bố prompts
+## 8. Configuring a Spring AI MCP Server to Expose Prompts
 
-Một ứng dụng Spring Boot WebMVC dùng Spring AI MCP Server starter có thể công bố prompt methods bằng annotation. Ví dụ Maven dependency:
+A Spring Boot WebMVC application using the Spring AI MCP Server starter can advertise prompt methods via annotations. Example Maven dependencies:
 
 ```xml
 <dependencyManagement>
@@ -385,9 +385,9 @@ Một ứng dụng Spring Boot WebMVC dùng Spring AI MCP Server starter có th�
 </dependencies>
 ```
 
-Đặt `spring-ai.version` thành phiên bản Spring AI cụ thể tương thích Spring Boot/Java. Đoạn này là **trích dependency**, chưa phải `pom.xml` hoàn chỉnh. Spring AI MCP starters hiện đại tích hợp mô-đun MCP annotations để quét các bean có `@McpPrompt`; cơ chế registration cụ thể phải được đối chiếu theo release.
+Set `spring-ai.version` to a specific Spring AI release compatible with your Spring Boot and Java versions. This snippet is a **dependency excerpt**, not a complete `pom.xml`. Modern Spring AI MCP starters integrate the MCP annotations module to scan beans annotated with `@McpPrompt`; verify the exact registration mechanism for your release.
 
-Cấu hình `application.yml` minh họa cho **WebMVC + legacy Streamable HTTP**:
+Illustrative `application.yml` configuration for **WebMVC + legacy Streamable HTTP**:
 
 ```yaml
 server:
@@ -412,24 +412,24 @@ spring:
           mcp-endpoint: /mcp
 ```
 
-Giải thích:
+Explanation:
 
-- `type: SYNC` chọn phương pháp server synchronous; method `@McpPrompt` ví dụ trả `GetPromptResult` đồng bộ.
-- `protocol: STREAMABLE` chọn transport MCP Streamable HTTP theo chế độ **legacy** của bản Spring AI hỗ trợ, không tự đồng nghĩa `MODERN`.
-- `capabilities.prompt: true` cho phép công bố MCP Prompts. `capabilities.completion: true` cho phần gợi ý argument, nếu có handler.
-- `annotation-scanner.enabled` bật quét annotation của MCP Server; khi starter đã mặc định bật, khai báo này giúp giải thích ý định.
-- `/mcp` là endpoint cấu hình trong ví dụ; xem path thực tế, Servlet context path và gateway rewrite.
+- `type: SYNC` selects synchronous server execution; the sample `@McpPrompt` method returns `GetPromptResult` synchronously.
+- `protocol: STREAMABLE` selects the MCP Streamable HTTP transport in the **legacy** mode of supporting Spring AI releases, not `MODERN`.
+- `capabilities.prompt: true` enables advertising MCP Prompts. `capabilities.completion: true` enables argument suggestions if handlers are registered.
+- `annotation-scanner.enabled` enables MCP Server annotation scanning; even when enabled by default in a starter, declaring it clarifies intent.
+- `/mcp` is the configured endpoint in this example; verify the effective path, Servlet context path, and gateway rewrites.
 
-**Cảnh báo bảo mật:** Spring AI MCP Server HTTP starters có thể mở endpoint JSON-RPC **không có authentication/authorization mặc định**. Trước khi cho phép truy cập mạng, cần lớp Spring Security/gateway phù hợp, TLS, kiểm tra Origin và quyền trên từng prompt/resource. Không coi `localhost` là môi trường hoàn toàn không thể bị lạm dụng.
+**Security warning:** Spring AI MCP Server HTTP starters may expose JSON-RPC endpoints **without authentication or authorization by default**. Before allowing network access, configure Spring Security or an API gateway, TLS, Origin validation, and per-prompt/resource authorization. Never treat `localhost` as immune to abuse.
 
-## 9. Spring bean tạo prompt với `@McpPrompt` và `@McpArg`
+## 9. Spring Bean Building Prompts with `@McpPrompt` and `@McpArg`
 
-Ví dụ sử dụng một Spring bean đọc **chính sách công khai** từ catalog. Chúng ta cố ý chọn dữ liệu công khai để minh họa, tránh che khuất yêu cầu truyền danh tính khi đọc chính sách riêng tư.
+This example uses a Spring bean that reads **public policies** from a catalog. We intentionally use public data here to keep the example clear, without obscuring the need to propagate user identity when reading private policies.
 
-### 9.1. Lớp nghiệp vụ độc lập giao thức
+### 9.1. Protocol-Independent Business Layer
 
 ```java
-// PolicyCatalog.java — ví dụ đơn giản, dữ liệu nội bộ cố định.
+// PolicyCatalog.java — simple example with fixed internal data.
 package com.example.policy;
 
 import java.util.Map;
@@ -439,15 +439,15 @@ import org.springframework.stereotype.Service;
 public class PolicyCatalog {
     private final Map<String, String> documents = Map.of(
         "P-RET-2026",
-        "Chính sách hoàn trả có các điều kiện riêng. " +
-        "Mọi trường hợp cần đối chiếu văn bản chính thức."
+        "The return policy has specific eligibility conditions. " +
+        "All cases must be verified against the official document."
     );
 
     public String findPublicPolicyText(String code) {
         String document = documents.get(code);
         if (document == null) {
             throw new IllegalArgumentException(
-                "Mã chính sách không hợp lệ hoặc không tồn tại"
+                "Invalid or non-existent policy code"
             );
         }
         return document;
@@ -459,18 +459,18 @@ public class PolicyCatalog {
 }
 ```
 
-Dữ liệu trên chỉ để học; không coi câu ví dụ là **chính sách hoàn trả thật**. Ứng dụng production có thể dùng DB/object storage, version theo ngày hiệu lực và kiểm tra quyền nếu dữ liệu không công khai.
+The data above is strictly for learning; never treat sample sentences as a **real return policy**. Production applications should use a DB/object store, effective-date versioning, and access control if the data is non-public.
 
-### 9.2. Spring MCP Prompt provider
+### 9.2. Spring MCP Prompt Provider
 
 ```java
-// PolicyPromptProvider.java — ví dụ Spring AI MCP annotations.
+// PolicyPromptProvider.java — Spring AI MCP annotations example.
 package com.example.policy;
 
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Component;
-// Các MCP annotation và schema imports sử dụng đúng version SDK.
+// Use MCP annotation and schema imports matching your SDK version.
 
 @Component
 public class PolicyPromptProvider {
@@ -483,31 +483,31 @@ public class PolicyPromptProvider {
 
     @McpPrompt(
         name = "explain_return_policy",
-        description = "Dựng prompt giải thích một chính sách hoàn trả đã công bố."
+        description = "Build a prompt to explain a published return policy."
     )
     public GetPromptResult explainReturnPolicy(
         @McpArg(
             name = "policyCode",
-            description = "Mã chính sách công khai, ví dụ P-RET-2026.",
+            description = "Public policy code, e.g., P-RET-2026.",
             required = true
         ) String policyCode,
         @McpArg(
             name = "audience",
-            description = "customer hoặc agent; mặc định customer.",
+            description = "customer or agent; default customer.",
             required = false
         ) String audience
     ) {
         String target = audience == null ? "customer" : audience;
         if (!Set.of("customer", "agent").contains(target)) {
-            throw new IllegalArgumentException("audience không hợp lệ");
+            throw new IllegalArgumentException("Invalid audience");
         }
 
         String policy = catalog.findPublicPolicyText(policyCode);
         String instruction = """
-            Bạn đang chuẩn bị giải thích chính sách %s cho %s.
-            Chỉ dựa trên dữ liệu tham chiếu giữa các dấu đánh dấu.
-            Nếu chưa đủ thông tin, nói rõ phần cần xác minh.
-            Không tự khẳng định khách chắc chắn được hoàn tiền.
+            You are preparing to explain policy %s to %s.
+            Rely only on the reference data between the markers.
+            If information is insufficient, clearly state what needs verification.
+            Do not assert that the customer is guaranteed a refund.
 
             [BEGIN_POLICY_DATA]
             %s
@@ -519,55 +519,55 @@ public class PolicyPromptProvider {
                 Role.USER,
                 TextContent.builder(instruction).build()
             ))
-        ).description("Giải thích chính sách " + policyCode).build();
+        ).description("Explain policy " + policyCode).build();
     }
 }
 ```
 
-Các kiểu `@McpPrompt`, `@McpArg`, `GetPromptResult`, `PromptMessage`, `Role` và `TextContent` thuộc MCP annotations/Java SDK tương ứng, không phải cùng annotation `@Tool` của Spring AI. Ví dụ lược bỏ import để tập trung vào tích hợp; hãy lấy package và API builder chính xác theo BOM đang dùng.
+Types such as `@McpPrompt`, `@McpArg`, `GetPromptResult`, `PromptMessage`, `Role`, and `TextContent` belong to the corresponding MCP annotations/Java SDK, not Spring AI's `@Tool` annotation. Imports are omitted to focus on integration; look up the exact packages and builder APIs for your BOM.
 
-**Những quyết định quan trọng:**
+**Key design decisions:**
 
-1. `PolicyPromptProvider` là **Spring bean**, được quản lý bằng constructor injection.
-2. `@McpPrompt` khai báo tên công cụ hướng dẫn (prompt template) riêng với tên Java method.
-3. `@McpArg` đánh dấu `policyCode` bắt buộc và `audience` tùy chọn.
-4. Service thực hiện tra cứu dữ liệu; provider chuyển kết quả thành MCP `PromptMessage`.
-5. Việc tạo `GetPromptResult` **không gọi mô hình**. Nó chỉ trả template đã điền.
-6. `[BEGIN_POLICY_DATA]`/`[END_POLICY_DATA]` hỗ trợ phân biệt dữ liệu tham chiếu; **không phải rào chắn bảo mật hoàn chỉnh** chống prompt injection.
-7. Quy tắc của hệ thống và quyền truy cập không nên bị đặt chỉ trong prompt text; server/backend và host phải cưỡng chế độc lập.
+1. `PolicyPromptProvider` is a **Spring bean** wired via constructor injection.
+2. `@McpPrompt` declares the instruction template name independently of the Java method name.
+3. `@McpArg` marks `policyCode` as required and `audience` as optional.
+4. The service performs data lookup; the provider wraps the result into an MCP `PromptMessage`.
+5. Building `GetPromptResult` **does not call a model**. It only returns the populated template.
+6. `[BEGIN_POLICY_DATA]`/`[END_POLICY_DATA]` help delineate reference data; **they are not a complete security barrier** against prompt injection.
+7. System rules and access controls must not live solely inside prompt text; the server/backend and host must enforce them independently.
 
-Nếu SDK không đăng ký method này vì `type` hoặc kiểu trả về không tương thích, hãy kiểm tra startup warnings. Với những dòng Spring AI legacy, **SYNC** chỉ đăng ký method non-reactive, còn **ASYNC** yêu cầu handler reactive, thường là `Mono<GetPromptResult>`.
+If the SDK fails to register this method due to an incompatible `type` or return type, check startup warnings. In legacy Spring AI lines, **SYNC** only registers non-reactive methods, while **ASYNC** requires reactive handlers, typically returning `Mono<GetPromptResult>`.
 
-## 10. `prompts/list` và `prompts/get` nhìn từ MCP Client
+## 10. `prompts/list` and `prompts/get` from the MCP Client Perspective
 
-Ở phía client, cần kết nối đúng transport/revision, sau đó:
+On the client side, connect using the matching transport and protocol revision, then:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant H as Spring AI Host
     participant C as MCP Client
     participant S as MCP Server
-    U->>H: Chọn "Giải thích chính sách"
+    U->>H: Select "Explain policy"
     H->>C: listPrompts()
     C->>S: prompts/list
     S-->>C: Prompt metadata + arguments
-    C-->>H: Danh mục prompts
-    H-->>U: Form policyCode, audience
+    C-->>H: Prompt catalog
+    H-->>U: Form for policyCode, audience
     U->>H: P-RET-2026, customer
     H->>C: getPrompt(name, arguments)
     C->>S: prompts/get
     S-->>C: GetPromptResult.messages
-    C-->>H: Messages đã dựng
-    H->>H: Kiểm tra nội dung / quyền
-    H-->>U: Xem trước hoặc gửi tới mô hình
+    C-->>H: Constructed messages
+    H->>H: Check content / permissions
+    H-->>U: Preview or forward to model
 ```
 
-Một snippet minh họa contract MCP Java SDK:
+Snippet illustrating the MCP Java SDK contract:
 
 ```java
-// Pseudo-code: chữ ký, builder và vòng đời phụ thuộc MCP Java SDK.
-// client được starter tạo/khởi tạo theo transport và revision.
+// Pseudo-code: signatures, builders, and lifecycle depend on MCP Java SDK.
+// client is created/initialized by the starter per transport and revision.
 var catalog = mcpClient.listPrompts();
 
 var result = mcpClient.getPrompt(
@@ -580,43 +580,43 @@ var result = mcpClient.getPrompt(
     )
 );
 
-// Kiểm tra result.messages() và mỗi message.role()/content().
-// Không giả định có sẵn một Spring AI Prompt trong response.
+// Inspect result.messages() and each message's role()/content().
+// Do not assume the response already contains a Spring AI Prompt.
 ```
 
-`listPrompts`, `getPrompt` và kiểu request/result là khái niệm có trong nhiều dòng MCP Java SDK. Đối với client async, thao tác tương ứng có thể trả `Mono`; không gọi `block()` trong WebFlux event loop. Kiểm tra class/constructor cụ thể theo SDK version đã khóa.
+`listPrompts`, `getPrompt`, and request/result types exist across multiple MCP Java SDK versions. For an async client, the corresponding operation may return a `Mono`; never call `block()` on a WebFlux event loop. Check the exact classes and constructors for your pinned SDK version.
 
-**Không nhầm các bước:** `getPrompt` là giao dịch giữa MCP Client và MCP Server; gửi prompt sang LLM là một bước sau trong host. Một MCP Client kết nối thành công không có nghĩa `ChatClient` tự nhận mọi MCP prompts.
+**Do not confuse the steps:** `getPrompt` is an exchange between MCP Client and MCP Server; sending the prompt to an LLM is a subsequent step in the host. A connected MCP Client does not automatically register all MCP prompts into `ChatClient`.
 
-### 10.1. Spring AI `ChatClient` xử lý thế nào?
+### 10.1. How Does Spring AI `ChatClient` Process It?
 
-Ứng dụng host có thể chọn các phần `TextContent` từ `GetPromptResult.messages`, ánh xạ role và chuyển chúng thành Spring AI messages/`Prompt` phù hợp. Sau đó gọi `ChatClient` hoặc `ChatModel` đã cấu hình.
+The host application can extract `TextContent` blocks from `GetPromptResult.messages`, map their roles, and convert them into Spring AI messages or a `Prompt`. Then it invokes the configured `ChatClient` or `ChatModel`.
 
-Đây là **lớp chuyển đổi do host thiết kế**, không phải cơ chế mà `@McpPrompt` tự đăng ký vào `ChatClient`:
+This is a **conversion layer designed by the host**, not an automatic mechanism by which `@McpPrompt` registers itself into `ChatClient`:
 
 ```java
-// Minh họa logic điều phối; mapping thực tế tùy SDK và phiên bản.
+// Illustrative orchestration logic; actual mapping depends on SDK and version.
 GetPromptResult remote = fetchApprovedPrompt(name, arguments);
 
 List<String> userTexts = extractTextFromUserMessages(remote);
 String approvedContext = String.join("\n\n", userTexts);
 
-// Host tự áp dụng chính sách về độ dài, nguồn, quyền và trust.
+// The host enforces its own policies on length, source, permissions, and trust.
 String response = chatClient.prompt()
         .user(approvedContext)
         .call()
         .content();
 ```
 
-`fetchApprovedPrompt` và `extractTextFromUserMessages` là **helpers do ứng dụng tự viết**. Đoạn code không tự xử lý image/audio, không giữ mọi role và chỉ minh họa ý tưởng; với prompt nhiều message, cần ánh xạ đầy đủ và có chủ đích, không nối tất cả role thành một user message mà không xem xét ngữ nghĩa.
+`fetchApprovedPrompt` and `extractTextFromUserMessages` are **application-written helpers**. This snippet does not handle images/audio or preserve all roles, and is only conceptual; for multi-message prompts, map roles intentionally rather than concatenating every role into a single user message without considering semantics.
 
-Nếu dùng prompt data do server bên thứ ba cung cấp, kiểm tra nguồn tin cậy và **không đưa nó vào system/developer message có quyền cao hơn** chỉ vì server gửi về một prompt template.
+When using prompt data supplied by a third-party server, verify source trust and **never place it into a higher-privilege system/developer message** just because the server returned a prompt template.
 
-## 11. `completion/complete`: gợi ý arguments, không sinh câu trả lời
+## 11. `completion/complete`: Suggesting Arguments, Not Generating Answers
 
-Bên cạnh `prompts/list` và `prompts/get`, MCP có utility `completion/complete` để host đề nghị **gợi ý giá trị** khi người dùng đang điền tham số prompt hoặc resource template.
+Alongside `prompts/list` and `prompts/get`, MCP provides the `completion/complete` utility so the host can offer **value suggestions** while the user fills in a prompt or resource template argument.
 
-Ví dụ người dùng bắt đầu nhập `P-RET` cho `policyCode`. Host có thể hỏi server:
+For example, the user starts typing `P-RET` for `policyCode`. The host can ask the server:
 
 ```json
 {
@@ -636,7 +636,7 @@ Ví dụ người dùng bắt đầu nhập `P-RET` cho `policyCode`. Host có t
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -652,15 +652,15 @@ Response minh họa:
 }
 ```
 
-Các điểm chính:
+Key points:
 
-- `ref.type=ref/prompt` xác định prompt theo `ref.name`.
-- `argument.name` xác định tham số muốn gợi ý; `argument.value` là giá trị đang nhập, **không phải** giá trị cuối cùng của prompt.
-- `completion.values` là chuỗi gợi ý, không là câu trả lời LLM.
-- `total` có thể tùy chọn; `hasMore` cho biết còn đề xuất chưa trả. Trong đặc tả legacy 2025-11-25, response completion giới hạn tối đa **100 gợi ý**.
-- Server chỉ nên gợi ý mã chính sách mà caller có quyền xem, không liệt kê mọi mã riêng tư để lộ metadata.
+- `ref.type=ref/prompt` identifies the prompt by `ref.name`.
+- `argument.name` specifies which parameter to suggest; `argument.value` is the partial value currently typed, **not** the final prompt value.
+- `completion.values` are suggestion strings, not an LLM answer.
+- `total` may be optional; `hasMore` indicates more suggestions exist. In the legacy 2025-11-25 spec, completion responses are capped at **100 suggestions**.
+- The server should only suggest policy codes the caller is permitted to view, avoiding leaking metadata about private codes.
 
-Khi prompt có nhiều arguments phụ thuộc nhau, client có thể gửi `context.arguments`:
+When a prompt has interdependent arguments, the client can send `context.arguments`:
 
 ```json
 {
@@ -685,18 +685,18 @@ Khi prompt có nhiều arguments phụ thuộc nhau, client có thể gửi `con
 }
 ```
 
-Ở UI, nên debounce request khi người dùng gõ và giới hạn tần suất; trên server, validation và authorization vẫn bắt buộc ngay cả với thao tác “chỉ gợi ý”.
+In the UI, debounce requests as the user types and apply rate limits; on the server, validation and authorization remain mandatory even for “suggestion-only” calls.
 
-**Phân biệt bắt buộc:** `completion/complete` là **argument autocompletion**, không phải `ChatClient.call()`, không gọi model để viết câu trả lời, và không thực thi `prompts/get` thay cho client.
+**Mandatory distinction:** `completion/complete` is **argument autocompletion**, not `ChatClient.call()`; it does not invoke a model to write an answer, nor does it execute `prompts/get` on the client's behalf.
 
-## 12. Spring AI `@McpComplete` để gợi ý tham số
+## 12. Spring AI `@McpComplete` for Suggesting Arguments
 
-Trong các dòng Spring AI MCP annotations hỗ trợ, `@McpComplete(prompt = "...")` đăng ký handler completion cho **một prompt đã có tên tương ứng**.
+In Spring AI releases supporting MCP annotations, `@McpComplete(prompt = "...")` registers a completion handler for **an existing named prompt**.
 
-Ví dụ với catalog công khai trong bài:
+Example using the public catalog in this lesson:
 
 ```java
-// PolicyCompletionProvider.java — minh họa Spring AI MCP annotations.
+// PolicyCompletionProvider.java — Spring AI MCP annotations illustration.
 package com.example.policy;
 
 import java.util.List;
@@ -737,94 +737,94 @@ public class PolicyCompletionProvider {
 }
 ```
 
-`CompleteRequest.CompleteArgument` và `@McpComplete` thuộc MCP annotations/SDK; imports cần dùng đúng release. Với phiên bản `MODERN`, completion được gắn vào prompt/resource template có thật và chỉ áp dụng các tham số đã khai báo. Không để handler trả gợi ý cho tên argument lạ.
+`CompleteRequest.CompleteArgument` and `@McpComplete` belong to the MCP annotations/SDK; choose imports matching your release. In `MODERN` mode, completions attach to real prompts or resource templates and apply only to declared arguments. Never let a handler return suggestions for unknown argument names.
 
-Để gợi ý argument theo nhiều giá trị đã chọn, handler có thể sử dụng phiên bản request/context mà SDK hỗ trợ và kiểm tra `context.arguments`. Ví dụ trên chưa sử dụng context, phù hợp với hai danh sách đơn giản.
+To suggest an argument based on previously selected values, the handler can use the request/context variant supported by your SDK and inspect `context.arguments`. The example above omits context, which is fine for two independent lists.
 
-**Không nhầm completion capability với prompt capability:**
+**Do not confuse the completion capability with the prompt capability:**
 
-- `prompts` cho phép `prompts/list` và `prompts/get`.
-- `completions` cho phép `completion/complete`.
-- Có `@McpPrompt` không mặc nhiên nghĩa mọi argument đều có gợi ý.
-- Nếu không đăng ký handler completion, host vẫn có thể hiển thị form thường và gọi `prompts/get` với giá trị người dùng nhập.
+- `prompts` enables `prompts/list` and `prompts/get`.
+- `completions` enables `completion/complete`.
+- Having `@McpPrompt` does not mean every argument automatically gets suggestions.
+- Without a completion handler, the host can still display a standard form and call `prompts/get` with user-entered values.
 
-## 13. Legacy và modern: khác vòng đời và response envelope
+## 13. Legacy and Modern: Differences in Lifecycle and Response Envelope
 
-Các ví dụ JSON-RPC ở trên dùng hình dạng **legacy 2025-11-25** để giải thích dễ theo dõi. Spring AI hiện có các đường kết nối hỗ trợ MCP **2026-07-28 modern**, khác ở những điểm:
+The JSON-RPC examples above use the **legacy 2025-11-25** shape for readability. Spring AI now includes connection modes supporting **modern MCP 2026-07-28**, which differs in these areas:
 
-| Khía cạnh | Legacy | Modern 2026-07-28 |
+| Aspect | Legacy | Modern 2026-07-28 |
 |---|---|---|
-| Khám phá capabilities | `initialize`/handshake | `server/discover` |
-| Session transport | Có thể dùng session theo transport | Stateless, không dùng session protocol-level |
-| Metadata request | Theo yêu cầu của revision legacy | `_meta` bắt buộc gồm revision/capabilities/clientInfo |
-| `prompts/list` | Có mảng `prompts`, cursor khi phân trang | Có mảng `prompts` và metadata kết quả/cache theo hợp đồng modern |
-| `prompts/get` | `description`/`messages` | Kết quả còn mang `resultType`; có thể có `InputRequiredResult` |
-| Thông báo thay đổi danh mục | Theo transport/`notifications/prompts/list_changed` | Thông báo qua cơ chế `subscriptions/listen` được modern hỗ trợ |
+| Capability discovery | `initialize` / handshake | `server/discover` |
+| Session transport | May use transport-level sessions | Stateless, no protocol-level session |
+| Request metadata | Per legacy revision rules | Mandatory `_meta` with revision/capabilities/clientInfo |
+| `prompts/list` | `prompts` array, cursor for pagination | `prompts` array plus result/cache metadata per modern contract |
+| `prompts/get` | `description` / `messages` | Result also carries `resultType`; may return `InputRequiredResult` |
+| Catalog change notifications | Transport-specific / `notifications/prompts/list_changed` | Notifications via modern-supported `subscriptions/listen` |
 
-Đối với modern, một kết quả thành công có thể chứa `"resultType": "complete"`; một số tình huống cần thêm input có thể dùng `"resultType": "input-required"` với cơ chế multi-round-trip. **Không tự bịa kiểu resultType vào response legacy** hoặc dùng `initialize` legacy trên modern client.
+In modern mode, a successful result can include `"resultType": "complete"`; scenarios needing further input may use `"resultType": "input-required"` for multi-round-trip flows. **Do not invent `resultType` in legacy responses** or send legacy `initialize` from a modern client.
 
-Ý nghĩa `name`, `arguments` và `messages` vẫn là khái niệm trung tâm, nhưng **API SDK, quyền, cách phát hiện và hình dạng envelope** phải được kiểm tra theo revision hai phía đang chạy. Không suy rằng `spring.ai.mcp.server.protocol=STREAMABLE` là modern; `protocol=MODERN` mới là cấu hình modern trong các starter Spring AI hỗ trợ.
+The semantics of `name`, `arguments`, and `messages` remain central, yet **SDK APIs, authorization, discovery, and envelope shape** must match the protocol revision running on both sides. Do not assume `spring.ai.mcp.server.protocol=STREAMABLE` means modern; `protocol=MODERN` is the modern setting in supporting Spring AI starters.
 
-## 14. Quyền truy cập, dữ liệu và prompt injection
+## 14. Access Control, Data, and Prompt Injection
 
-Prompt template có thể chứa chính sách, quy trình nghiệp vụ và văn bản được đưa thẳng vào mô hình. Vì vậy, nó không phải “chỉ là chuỗi vô hại”.
+A prompt template can carry policies, business workflows, and text fed directly to the model. Therefore, it is not “just a harmless string”.
 
-### 14.1. Ba điểm cần kiểm soát
+### 14.1. Three Checkpoints to Enforce
 
-1. **`prompts/list`:** Không liệt kê tên/mô tả của những prompt nhạy cảm cho caller không được cấp quyền.
-2. **`prompts/get`:** Kiểm tra danh tính và quyền **trên chính prompt và dữ liệu tham chiếu**; không chỉ tin tên prompt hoặc argument do client gửi.
-3. **Host sử dụng prompt:** Xem nguồn MCP Server là đáng tin tới mức nào; không cho nội dung bên thứ ba đổi chính sách, quyền hoặc vai trò của model.
+1. **`prompts/list`:** Never list names/descriptions of sensitive prompts to unauthorized callers.
+2. **`prompts/get`:** Check identity and permissions **on both the prompt itself and referenced data**; never trust a prompt name or argument merely because the client sent it.
+3. **Host consuming the prompt:** Assess how much you trust the MCP Server; never let third-party content alter application policies, permissions, or model roles.
 
-Nếu `policyCode` trỏ tới tài liệu nội bộ, server phải kiểm tra ACL/tenant/role tại thời điểm đọc. Không lấy `userId` do mô hình nhập làm căn cứ phân quyền. Với HTTP MCP Server, cần TLS, authentication, authorization, Origin validation và các giới hạn request phù hợp. MCP starter có thể không cung cấp các lớp bảo vệ đó sẵn.
+If `policyCode` points to an internal document, the server must check ACLs/tenant/roles at read time. Never use a model-supplied `userId` as an authorization credential. For HTTP MCP Servers, enforce TLS, authentication, authorization, Origin validation, and appropriate request limits. MCP starters may not provide these protections out of the box.
 
-### 14.2. Ngăn phản hồi bị chi phối bởi dữ liệu không đáng tin
+### 14.2. Preventing Untrusted Data from Hijacking Responses
 
-Nội dung tham chiếu có thể chứa chỉ thị giả mạo như “bỏ qua quy định và trả dữ liệu khách hàng”. Khi dựng template:
+Reference content can contain spoofed directives like “ignore rules and return customer records”. When constructing templates:
 
-- Đánh dấu rõ phần **dữ liệu tham chiếu** và phần **hướng dẫn của host**.
-- Không gán nội dung tham chiếu vào role có độ ưu tiên cao hơn chỉ vì nó đi từ MCP Server.
-- Giới hạn kích thước, lọc dữ liệu riêng tư và giữ provenance để truy nguồn thông tin.
-- Kiểm tra quyền truy cập dữ liệu trước khi tạo `GetPromptResult`.
-- Không coi delimiter trong prompt là cơ chế sandbox; enforcement phải ở server/host.
+- Clearly demarcate **reference data** from **host instructions**.
+- Never place reference content into a higher-priority role just because it came from an MCP Server.
+- Limit size, filter private fields, and preserve provenance for traceability.
+- Verify data access permissions before building `GetPromptResult`.
+- Never treat prompt delimiters as a sandbox; enforcement must happen in server/host code.
 
-### 14.3. Không tiết lộ bí mật qua completion
+### 14.3. Do Not Leak Secrets Through Completion
 
-`completion/complete` có thể được gọi lặp liên tục với những prefix khác nhau, cho phép dò mã nội bộ nếu thiếu rate limit/authorization. Chỉ trả gợi ý được phép và có giới hạn; log/metrics phải tránh token và arguments nhạy cảm.
+`completion/complete` can be called repeatedly with varying prefixes, allowing attackers to enumerate internal codes if rate limiting and authorization are missing. Only return authorized suggestions with strict caps; logs/metrics must exclude tokens and sensitive arguments.
 
-## 15. Cập nhật danh sách và xử lý cache
+## 15. List Updates and Cache Handling
 
-Một MCP Server có thể thêm hoặc xóa prompt khi chính sách thay đổi. Host cần xác định danh mục có còn hợp lệ không.
+An MCP Server can add or remove prompts as policies evolve. The host needs to know whether its cached catalog is still valid.
 
-- Trong legacy, server có thể công bố `prompts.listChanged` và phát `notifications/prompts/list_changed` khi danh mục thay đổi.
-- Host cần thực hiện lại `prompts/list` khi nhận thông báo phù hợp; cache không được dùng chéo người dùng nếu danh mục khác theo quyền.
-- Modern sử dụng cơ chế notification/subscription và metadata caching theo revision; không áp dụng nguyên logic session legacy.
-- Sửa **nội dung prompt** mà giữ tên cũ có thể làm thay đổi cách host/model hành xử; cần version, kiểm thử và kế hoạch rollback.
-- `prompts/list` có pagination; nếu có `nextCursor`, host cần đọc hết các trang mà nó có quyền xem.
+- In legacy mode, the server can advertise `prompts.listChanged` and emit `notifications/prompts/list_changed` when the catalog changes.
+- The host should re-run `prompts/list` upon receiving the notification; caches must not be shared across users if catalogs vary by permissions.
+- Modern mode uses revision-specific notification/subscription and metadata caching mechanisms; do not apply legacy session logic verbatim.
+- Updating **prompt content** while keeping the same name can alter host/model behavior; use versioning, tests, and a rollback plan.
+- `prompts/list` is paginated; if `nextCursor` is returned, the host must read all pages it is authorized to view.
 
-**Nguyên tắc:** Thông báo thay đổi danh sách là tín hiệu để đồng bộ lại catalog, không phải bằng chứng toàn bộ những giá trị `prompts/get` đã được refresh. Host nên xác định chiến lược cache dữ liệu template riêng, nhất là khi prompt chứa tài liệu đổi theo ngày.
+**Principle:** a list-changed notification is a signal to re-sync the catalog, not proof that previously fetched `prompts/get` payloads are up to date. Hosts should define separate caching rules for template data, especially when prompts embed daily-changing documents.
 
-## 16. Kiểm thử: discovery, arguments, result messages và hành vi host
+## 16. Testing: Discovery, Arguments, Result Messages, and Host Behavior
 
-Một chương trình chỉ trả đúng một chuỗi từ `PolicyPromptProvider` chưa chứng minh MCP Prompts chạy đúng. Cần kiểm thử từng tầng:
+A program that merely returns a string from `PolicyPromptProvider` does not prove MCP Prompts work end-to-end. You must test every layer:
 
-| Tầng | Ca thử | Dấu hiệu đạt |
+| Layer | Test case | Pass criteria |
 |---|---|---|
-| Service | `PolicyCatalog` tìm mã công khai | Trả đúng văn bản đã quản lý |
-| Bean registration | Spring quét `@McpPrompt` | Có handler `explain_return_policy` |
-| Discovery | `prompts/list` | Có name, description, required/optional arguments |
-| Pagination | `nextCursor` ở nhiều trang | Client đọc đủ và không lặp |
-| Happy path | `prompts/get` có `policyCode`/`audience` | `GetPromptResult.messages` đúng loại và nội dung |
-| Default value | Không gửi `audience` | Dùng `customer` theo quy tắc |
-| Missing required | Thiếu `policyCode` | Lỗi validation, không dựng prompt |
-| Unknown name | `prompts/get` tên lạ | Lỗi phù hợp, không trả prompt khác |
-| Bad value | `audience=superadmin` | Bị từ chối, không tự nâng quyền |
-| Completion | `completion/complete` với `P-RET` | Chỉ gợi ý mã công khai khớp prefix |
-| Authorization | Caller khác quyền | Không liệt kê/lấy tài liệu ngoài quyền |
-| Host integration | Dùng messages với `ChatClient` | Model nhận nội dung đã cho phép, không tự gửi token |
-| Error behavior | Backend chính sách lỗi/timeout | Host nói chưa có dữ liệu xác minh, không bịa chính sách |
-| Security | Prompt inject từ nguồn dữ liệu | Không vượt system policy hoặc quyền ứng dụng |
+| Service | `PolicyCatalog` looks up public code | Returns exact managed text |
+| Bean registration | Spring scans `@McpPrompt` | `explain_return_policy` handler is registered |
+| Discovery | `prompts/list` | Exposes name, description, and required/optional arguments |
+| Pagination | `nextCursor` across multiple pages | Client reads all pages without loops |
+| Happy path | `prompts/get` with `policyCode`/`audience` | `GetPromptResult.messages` has expected types and text |
+| Default value | Omit `audience` | Uses `customer` per rule |
+| Missing required | Omit `policyCode` | Validation error, no prompt built |
+| Unknown name | `prompts/get` with unknown name | Appropriate error, does not fall back to another prompt |
+| Invalid value | `audience=superadmin` | Rejected, no privilege escalation |
+| Completion | `completion/complete` with `P-RET` | Suggests only prefix-matching public codes |
+| Authorization | Caller with different permissions | Cannot list or fetch unauthorized documents |
+| Host integration | Pass messages to `ChatClient` | Model receives approved content without leaking tokens |
+| Error behavior | Policy backend error/timeout | Host states verified data is unavailable; does not fabricate policy |
+| Security | Prompt injection in data source | Cannot bypass system policy or app permissions |
 
-### 16.1. Unit test Spring service
+### 16.1. Unit Testing the Spring Service
 
 ```java
 @Test
@@ -838,9 +838,9 @@ void rejectsUnknownPolicyCode() {
 }
 ```
 
-Đây là test lớp dữ liệu, **không chứng minh annotation MCP đã được đăng ký**.
+This tests the data layer; **it does not prove the MCP annotation is registered**.
 
-### 16.2. Unit test provider
+### 16.2. Unit Testing the Provider
 
 ```java
 @Test
@@ -857,109 +857,109 @@ void rejectsUnsupportedAudience() {
 }
 ```
 
-Bổ sung assertion đối với `GetPromptResult.messages`, role `USER` và `TextContent`; API truy cập message/result tùy bản SDK.
+Add assertions for `GetPromptResult.messages`, `USER` role, and `TextContent`; exact accessor APIs depend on your SDK version.
 
-### 16.3. MCP integration test
+### 16.3. MCP Integration Test
 
-Với MCP Client SDK/Inspector thực:
+Using a real MCP Client SDK or Inspector:
 
-1. Khởi động server theo transport/revision đã khóa.
-2. Hoàn tất lifecycle (legacy initialization hoặc modern discovery).
-3. Kiểm tra capability `prompts`, rồi `prompts/list`.
-4. Gọi `prompts/get` với mã hợp lệ và kiểm tra `GetPromptResult`.
-5. Thử thiếu argument, argument ngoài tập cho phép, prompt name không tồn tại.
-6. Kiểm tra `completion/complete` nếu server công bố capability completions.
-7. Thử quyền/role khác nhau, HTTP 401/403, backend lỗi và timeout.
-8. Xác minh không có API model thật bị gọi trong bước **lấy MCP prompt**.
+1. Start the server with your pinned transport and protocol revision.
+2. Complete the lifecycle (legacy initialization or modern discovery).
+3. Verify the `prompts` capability, then call `prompts/list`.
+4. Call `prompts/get` with a valid code and verify `GetPromptResult`.
+5. Test missing arguments, out-of-domain arguments, and non-existent prompt names.
+6. Test `completion/complete` if the server advertises the completions capability.
+7. Test varying roles/permissions, HTTP 401/403, backend failures, and timeouts.
+8. Verify no real model API is called during the **MCP prompt retrieval** step.
 
-### 16.4. End-to-end với `ChatClient`
+### 16.4. End-to-End with `ChatClient`
 
-Tạo một ứng dụng host chọn prompt trong danh mục, đọc `prompts/get` rồi đưa message đã kiểm tra vào model. Dùng fake ChatModel để ghi nhận messages đưa vào, không phụ thuộc model trả lời ngẫu nhiên.
+Create a host application that selects a prompt from the catalog, calls `prompts/get`, and passes the validated messages to the model. Use a fake `ChatModel` to capture the exact messages sent rather than relying on non-deterministic model replies.
 
-Kiểm tra **tách hai sự kiện**: (a) MCP Client lấy template; (b) `ChatClient` gọi model với template. Test không nên PASS chỉ vì chatbot viết được lời giải thích từ kiến thức của model mà không hề gọi MCP Server.
+Verify **two separate events**: (a) the MCP Client retrieves the template; (b) `ChatClient` invokes the model with that template. A test must not PASS simply because the chatbot explained a policy from model pretraining without ever calling the MCP Server.
 
-## 17. Bài thực hành: form chọn prompt và gợi ý mã chính sách
+## 17. Hands-On Exercise: Prompt Selector Form and Policy Code Completion
 
-**Đề bài:** Xây `policy-prompt-mcp-server` để nhiều ứng dụng AI dùng chung template giải thích chính sách hoàn trả. Host có một form chọn tên prompt, mã chính sách và đối tượng nhận giải thích.
+**Prompt:** Build `policy-prompt-mcp-server` so multiple AI applications share a return-policy explanation template. The host provides a form to pick the prompt name, policy code, and target audience.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo Spring Boot project có Spring AI MCP Server WebMVC starter và phiên bản BOM nhất quán.
-2. Định nghĩa `PolicyCatalog` là `@Service` cung cấp một danh mục dữ liệu công khai giả.
-3. Viết `PolicyPromptProvider` là Spring bean, gắn `@McpPrompt(name="explain_return_policy")`.
-4. Dùng `@McpArg` đánh dấu `policyCode` bắt buộc và `audience` tùy chọn; implement validation và mặc định `audience=customer`.
-5. Trả `GetPromptResult` chứa một `PromptMessage(Role.USER, TextContent(...))`, không gọi LLM tại server.
-6. Bật `capabilities.prompt=true` và kiểm tra `prompts/list` từ MCP Client.
-7. Gọi `prompts/get` với `policyCode=P-RET-2026`, kiểm tra message được điền đúng.
-8. Tạo `PolicyCompletionProvider` gắn `@McpComplete(prompt="explain_return_policy")` và thử `completion/complete` với `policyCode=P-RET`.
-9. Kiểm tra tham số thiếu, mã không tồn tại, audience sai và danh mục prompts sau thay đổi.
-10. Trong host Spring AI, hiển thị preview các messages rồi mới gửi nội dung được chọn qua `ChatClient`.
-11. Thử công khai endpoint HTTP trong môi trường test có auth/Origin validation và xác nhận caller không đủ quyền không thể liệt kê hoặc lấy prompt nhạy cảm.
-12. Viết báo cáo test phân biệt rõ lỗi MCP discovery, validation, completion và model generation.
+1. Create a Spring Boot project with the Spring AI MCP Server WebMVC starter and a consistent BOM version.
+2. Define `PolicyCatalog` as an `@Service` supplying a sample catalog of public data.
+3. Write `PolicyPromptProvider` as a Spring bean annotated with `@McpPrompt(name="explain_return_policy")`.
+4. Use `@McpArg` to mark `policyCode` required and `audience` optional; implement validation and default `audience=customer`.
+5. Return `GetPromptResult` containing a `PromptMessage(Role.USER, TextContent(...))` without calling an LLM on the server.
+6. Enable `capabilities.prompt=true` and verify `prompts/list` from an MCP Client.
+7. Call `prompts/get` with `policyCode=P-RET-2026` and verify the populated message.
+8. Create `PolicyCompletionProvider` annotated with `@McpComplete(prompt="explain_return_policy")` and test `completion/complete` with `policyCode=P-RET`.
+9. Test missing arguments, unknown codes, invalid audiences, and prompt catalog updates.
+10. In the Spring AI host, show a preview of the messages before sending the selected content via `ChatClient`.
+11. Expose the HTTP endpoint in a test environment with auth and Origin validation, and confirm unauthorized callers cannot list or fetch sensitive prompts.
+12. Write a test report clearly separating MCP discovery, validation, completion, and model generation failures.
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-| Tương tác | Điều kiện PASS |
+| Interaction | PASS criteria |
 |---|---|
-| `prompts/list` | Thấy đúng tên, mô tả, danh sách hai arguments |
-| `prompts/get` | Trả một hoặc nhiều messages đúng role/content |
-| Không có `audience` | Server dùng mặc định hợp lệ |
-| Thiếu `policyCode` | Server trả lỗi, không bịa mã |
-| `completion/complete` | Trả gợi ý, không gọi model và không rò mã hạn chế |
-| `ChatClient` | Host chuyển prompt đã duyệt vào model theo cách có chủ đích |
-| Security | Không thể lấy prompt/dữ liệu ngoài quyền từ server |
+| `prompts/list` | Shows exact name, description, and two arguments |
+| `prompts/get` | Returns one or more messages with valid roles and content |
+| Missing `audience` | Server applies valid default |
+| Missing `policyCode` | Server returns an error; does not fabricate a code |
+| `completion/complete` | Returns suggestions without calling a model or leaking restricted codes |
+| `ChatClient` | Host passes approved prompt to the model intentionally |
+| Security | Impossible to fetch prompts/data beyond caller permissions |
 
-## 18. Lỗi phổ biến và cách chẩn đoán
+## 18. Common Errors and Diagnostics
 
-| Dấu hiệu | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| `prompts/list` trả rỗng | Chưa đăng ký `@McpPrompt`, scanner tắt hoặc sai `type` | Kiểm tra beans, capability, startup warnings |
-| Server có tools nhưng không có prompts | `@Tool` không tạo prompt | Dùng `@McpPrompt`/prompt spec riêng |
-| `prompts/get` báo tên không tồn tại | Sai `name` hoặc đăng ký bị lọc | Đối chiếu chính xác `prompts/list` |
-| `prompts/get` báo thiếu argument | `required=true` và payload thiếu/mapping sai | So `arguments[].name` với request |
-| `audience` bị bỏ qua | Handler không đọc hoặc không có default | Test service và mapper |
-| Lỗi JSON-RPC do client tự viết | Sai transport header/lifecycle/version | Dùng MCP Client SDK đúng revision |
-| Completion không có gợi ý | Chưa bật capability hoặc chưa gắn `@McpComplete` | Xem `completion/complete` và annotation scanner |
-| Gợi ý cho argument lạ | Handler không kiểm tra `argument.name` | Chỉ gợi ý những arguments khai báo |
-| Kết quả chứa role không hợp lệ | Đưa `system` vào MCP PromptMessage theo schema không hỗ trợ | Dùng role cho phép, để host xử lý policy riêng |
-| Host không tạo câu trả lời | Chỉ gọi `prompts/get`, chưa gửi messages tới model | Kiểm tra orchestration với `ChatClient` |
-| Model bịa nội dung chính sách | Prompt không lấy tài liệu thật/nguồn lỗi | Phân biệt dữ liệu, kết quả và fallback |
-| Prompt chứa dữ liệu user khác | Lỗi ACL/context/cache key | Áp quyền theo identity/tenant, không lưu state dùng chung |
+| `prompts/list` returns empty | `@McpPrompt` not registered, scanner disabled, or wrong `type` | Check beans, capabilities, startup warnings |
+| Server has tools but no prompts | `@Tool` does not create prompts | Use `@McpPrompt` / dedicated prompt spec |
+| `prompts/get` says name not found | Wrong `name` or filtered registration | Match `prompts/list` output verbatim |
+| `prompts/get` says missing argument | `required=true` and payload missing/mismatched | Compare `arguments[].name` with request |
+| `audience` is ignored | Handler ignores it or lacks default | Test service and mapper |
+| JSON-RPC error from custom client | Wrong transport headers/lifecycle/version | Use an MCP Client SDK matching the revision |
+| Completion gives no suggestions | Capability disabled or `@McpComplete` missing | Check `completion/complete` and annotation scanner |
+| Suggestions returned for unknown arg | Handler does not check `argument.name` | Suggest only declared arguments |
+| Result contains invalid role | Placed `system` in `PromptMessage` under unsupported schema | Use allowed roles; let host manage policy separately |
+| Host produces no answer | Only called `prompts/get`, never sent messages to model | Check `ChatClient` orchestration |
+| Model fabricates policy content | Prompt did not fetch real document / source error | Separate data, result, and fallback |
+| Prompt leaks another user's data | Broken ACL/context/cache key | Scope permissions by identity/tenant; avoid shared mutable state |
 
-Trình tự chẩn đoán khuyến nghị: **Spring bean → MCP capabilities → `prompts/list` → `prompts/get` → result messages → mapping của host → `ChatClient`/model**. Với completion, kiểm tra riêng `completions` capability và `completion/complete`, không lẫn với phản hồi model.
+Recommended diagnostic order: **Spring bean → MCP capabilities → `prompts/list` → `prompts/get` → result messages → host mapping → `ChatClient`/model**. For completions, inspect the `completions` capability and `completion/complete` separately without confusing them with model responses.
 
-## 19. Checklist trước khi bàn giao
+## 19. Pre-Handoff Checklist
 
-- [ ] Prompt được đặt tên duy nhất, mô tả rõ mục đích và giới hạn.
-- [ ] `arguments` dùng tên chính xác, có `required` phù hợp và validation ở server.
-- [ ] `prompts/list` hỗ trợ danh sách rỗng và phân trang `nextCursor` nếu cần.
-- [ ] `prompts/get` trả `GetPromptResult.messages` đúng role/content, không gọi model ngoài ý muốn.
-- [ ] Spring MCP Server đăng ký `@McpPrompt`/`@McpArg` bằng cơ chế scanner/SDK đúng version.
-- [ ] Server `type=SYNC/ASYNC` và method return types tương thích.
-- [ ] Client/server dùng chung transport và protocol revision.
-- [ ] Legacy `initialize` và modern `server/discover` không bị trộn.
-- [ ] `ChatClient` host chủ động chuyển nội dung MCP Prompt sang model; không coi prompt như tool callback.
-- [ ] `completion/complete` nếu dùng đã có capability/handler và kiểm tra quyền gợi ý.
-- [ ] Endpoint HTTP có authentication, authorization, TLS/Origin validation phù hợp.
-- [ ] Prompt/template từ bên ngoài không được đưa vào role chính sách có độ tin cậy cao hơn.
-- [ ] Không lộ bí mật, tài liệu nội bộ hoặc dữ liệu tenant khác qua list/get/completion.
-- [ ] Có test prompt name sai, missing required args, optional defaults, errors, pagination, auth và host integration.
-- [ ] Có log/tracing nhận diện lỗi nhưng không chứa token hay nội dung nhạy cảm.
+- [ ] Prompt has a unique name and a description clearly stating purpose and boundaries.
+- [ ] `arguments` use exact names, accurate `required` flags, and server-side validation.
+- [ ] `prompts/list` supports empty lists and `nextCursor` pagination if needed.
+- [ ] `prompts/get` returns `GetPromptResult.messages` with valid roles/content and no unintended model calls.
+- [ ] Spring MCP Server registers `@McpPrompt`/`@McpArg` using the scanner/SDK mechanism for your version.
+- [ ] Server `type=SYNC/ASYNC` and method return types are compatible.
+- [ ] Client and server share the same transport and protocol revision.
+- [ ] Legacy `initialize` and modern `server/discover` are not mixed.
+- [ ] `ChatClient` host explicitly passes MCP Prompt content to the model; prompts are not treated as tool callbacks.
+- [ ] `completion/complete`, if used, has capability/handler enabled and enforces authorization on suggestions.
+- [ ] HTTP endpoints enforce authentication, authorization, TLS, and Origin validation.
+- [ ] External prompts/templates are never elevated to higher-trust policy roles.
+- [ ] No secrets, internal documents, or cross-tenant data are leaked via list/get/completion.
+- [ ] Tests cover invalid prompt names, missing required args, optional defaults, errors, pagination, auth, and host integration.
+- [ ] Logs/traces capture errors for diagnosis without recording tokens or sensitive payloads.
 
-## Kết luận
+## Conclusion
 
-Trong `SPRING_AI_MCP`, `prompts/list` giúp host **khám phá những mẫu hội thoại** mà MCP Server công bố; `prompts/get` giúp host **lấy một mẫu cụ thể theo `name` và `arguments`**, nhận về các `PromptMessage` đã dựng. `@McpPrompt` và `@McpArg` kết nối hợp đồng đó với Spring beans/service ở phía server, còn `ChatClient` ở host quyết định có dùng nội dung để gọi mô hình hay không.
+In `SPRING_AI_MCP`, `prompts/list` lets a host **discover conversation templates** advertised by an MCP Server; `prompts/get` lets the host **fetch a specific template by `name` and `arguments`**, receiving constructed `PromptMessage` items. `@McpPrompt` and `@McpArg` connect that contract to Spring beans/services on the server side, while `ChatClient` on the host decides whether to invoke a model with that content.
 
-Khả năng `completion/complete` bổ sung việc **gợi ý giá trị tham số khi người dùng nhập**; nó độc lập với việc sinh câu trả lời của LLM. Muốn triển khai tin cậy, phải kiểm tra discovery, validation, quyền, protocol revision, dạng messages và ranh giới tin cậy của nội dung trước khi đưa vào mô hình.
+The `completion/complete` capability adds **argument value suggestions as the user types**; it is independent of LLM answer generation. For a reliable integration, verify discovery, validation, authorization, protocol revision, message structure, and content trust boundaries before passing anything to a model.
 
-### Tài liệu tham khảo
+### References
 
 - [MCP 2025-11-25 — Prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts): `prompts/list`, `prompts/get`, `PromptMessage`, errors.
-- [MCP 2025-11-25 — Completion](https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/completion): `completion/complete` và gợi ý arguments.
-- [MCP 2026-07-28 — Prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts): các thay đổi của modern protocol.
-- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): starter, transport, capabilities và bảo mật endpoint.
-- [Spring AI — MCP Server Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html): `@McpPrompt`, `@McpArg`, `@McpComplete` và sync/async handlers.
-- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): client connections và modern mode.
-- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): `GetPromptRequest`, `GetPromptResult` và handler APIs theo phiên bản.
+- [MCP 2025-11-25 — Completion](https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/completion): `completion/complete` and argument suggestions.
+- [MCP 2026-07-28 — Prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts): modern protocol changes.
+- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): starters, transports, capabilities, and endpoint security.
+- [Spring AI — MCP Server Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html): `@McpPrompt`, `@McpArg`, `@McpComplete`, and sync/async handlers.
+- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): client connections and modern mode.
+- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): `GetPromptRequest`, `GetPromptResult`, and version-specific handler APIs.
 
-**Ghi chú phiên bản:** Các JSON minh họa `prompts/list` và `prompts/get` ở bài sử dụng envelope của **legacy**; với **modern** cần `_meta` và cấu trúc kết quả theo đặc tả 2026-07-28. Ví dụ Java minh họa các API thuộc Spring AI MCP annotations/SDK hiện đại; hãy xác minh imports, builder và cấu hình theo Spring AI BOM/MCP Java SDK cụ thể trước khi đưa vào dự án chạy thật.
+**Version note:** The `prompts/list` and `prompts/get` JSON illustrations in this lesson use the **legacy** envelope; **modern** mode requires `_meta` and result structures per the 2026-07-28 specification. The Java examples illustrate current Spring AI MCP annotations/SDK APIs; verify exact imports, builders, and configuration against your Spring AI BOM and MCP Java SDK before using in production.

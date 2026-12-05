@@ -1,40 +1,40 @@
-# Tự triển khai DocumentTransformer hoặc BatchingStrategy cho dữ liệu đặc thù
+# Implementing a Custom DocumentTransformer or BatchingStrategy for Specialized Data
 
-Trong pipeline ingestion của Spring AI, dữ liệu thường cần được chuẩn hóa trước khi tạo embedding và lưu vào VectorStore. Một số nguồn có cấu trúc riêng, nhiều trường metadata, nội dung không đồng nhất hoặc chứa thông tin không nên đưa vào embedding. Một số embedding provider lại giới hạn đồng thời số Document, tổng token và kích thước payload cho mỗi request. Hai điểm mở rộng phù hợp cho các tình huống này là `DocumentTransformer` và `BatchingStrategy`.
+In a Spring AI ingestion pipeline, data often needs normalization before generating embeddings and storing it in a `VectorStore`. Some sources have custom schemas, numerous metadata fields, heterogeneous content, or information that should not be included in embeddings. Meanwhile, some embedding providers simultaneously limit the number of `Document`s, total tokens, and payload size per request. Two appropriate extension points for these scenarios are `DocumentTransformer` and `BatchingStrategy`.
 
-`DocumentTransformer` thay đổi danh sách `Document` trong giai đoạn transform của ETL: chuẩn hóa văn bản, xây dựng embedding text theo nghiệp vụ, thêm metadata, loại bỏ bản ghi không hợp lệ hoặc tách một Document thành nhiều Document nhỏ hơn. `BatchingStrategy` quyết định cách gom các Document thành những request embedding nhỏ hơn để tuân thủ giới hạn của provider hoặc tối ưu payload.
+`DocumentTransformer` modifies a list of `Document`s during the transform stage of ETL: normalizing text, constructing domain-specific embedding text, adding metadata, filtering out invalid records, or splitting one `Document` into multiple smaller `Document`s. `BatchingStrategy` decides how `Document`s are grouped into smaller embedding requests to respect provider limits or optimize payloads.
 
-Bài viết trình bày cách chọn đúng extension point, thiết kế transformer cho dữ liệu đặc thù, triển khai batching theo token/số lượng/kích thước byte, đăng ký với Spring Boot hoặc VectorStore builder, kiểm tra thứ tự kết quả, xử lý dữ liệu quá lớn và vận hành pipeline có thể retry. Ví dụ dùng API Spring AI 2.1.0; hãy kiểm tra BOM và tài liệu của đúng phiên bản trong dự án trước khi áp dụng.
+This article covers choosing the right extension point, designing transformers for specialized data, implementing batching by tokens/count/byte size, registering them with Spring Boot or `VectorStore` builders, verifying result ordering, handling oversized data, and operating retryable pipelines. Examples use Spring AI 2.1.0 APIs; verify the BOM and documentation for your exact project version before applying.
 
-## 1. Vị trí của hai extension point trong ETL
+## 1. Where the two extension points sit in ETL
 
-Spring AI mô hình hóa ingestion theo ba thành phần:
+Spring AI models ingestion around three components:
 
-- `DocumentReader`: đọc nguồn và tạo `List<Document>`.
-- `DocumentTransformer`: biến đổi danh sách Document trước khi ghi.
-- `DocumentWriter`: ghi danh sách Document vào đích, thường là VectorStore.
+- `DocumentReader`: reads a source and produces `List<Document>`.
+- `DocumentTransformer`: transforms the list of `Document`s before writing.
+- `DocumentWriter`: writes the list of `Document`s to a target, typically a `VectorStore`.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~text
-Nguồn dữ liệu đặc thù
+Custom data source
         |
         v
    DocumentReader
         |
         v
- List<Document> thô
+ Raw List<Document>
         |
         v
  DocumentTransformer
         |
-        +--> chuẩn hóa nội dung
-        +--> lọc / kiểm tra dữ liệu
-        +--> bổ sung metadata
-        +--> chia thành child documents
+        +--> normalize content
+        +--> filter / validate data
+        +--> enrich metadata
+        +--> split into child documents
         |
         v
- List<Document> sẵn sàng embedding
+ Embedding-ready List<Document>
         |
         v
      VectorStore
@@ -50,22 +50,22 @@ Nguồn dữ liệu đặc thù
  Vector database
 ~~~
 
-Hai extension point nằm ở hai giai đoạn khác nhau:
+The two extension points operate at different stages:
 
-| Extension point | Quyết định | Ví dụ |
+| Extension point | Decision | Example |
 |---|---|---|
-| DocumentTransformer | Document nào được ghi và nội dung nào sẽ được embed | Chuẩn hóa ticket, loại PII, tạo chunk theo cấu trúc log |
-| BatchingStrategy | Các Document được gom vào request embedding như thế nào | Giới hạn 32 item, 6.000 token và 512 KB mỗi request |
+| DocumentTransformer | Which Documents are written and what content gets embedded | Normalize support tickets, strip PII, create chunks by log structure |
+| BatchingStrategy | How Documents are grouped into embedding requests | Limit to 32 items, 6,000 tokens, and 512 KB per request |
 
-Transformer có thể thay đổi số lượng Document và nội dung của chúng. BatchingStrategy phải giữ nguyên từng Document và thứ tự tương đối của chúng; nó chỉ phân chia danh sách thành các nhóm.
+A transformer may change the number of `Document`s and their content. `BatchingStrategy` must preserve every `Document` and their relative order; it only partitions the list into groups.
 
-## 2. Hợp đồng API trong Spring AI 2.1.0
+## 2. API contracts in Spring AI 2.1.0
 
 ### 2.1. DocumentTransformer
 
-`DocumentTransformer` nằm trong package `org.springframework.ai.document` và mở rộng `Function<List<Document>, List<Document>>`.
+`DocumentTransformer` resides in `org.springframework.ai.document` and extends `Function<List<Document>, List<Document>>`.
 
-Hợp đồng rút gọn:
+Abbreviated contract:
 
 ~~~java
 public interface DocumentTransformer
@@ -77,21 +77,21 @@ public interface DocumentTransformer
 }
 ~~~
 
-Một implementation thường ghi đè `apply()`. Phương thức `transform()` là tên gọi theo ngôn ngữ ETL, còn `apply()` đến từ `Function`.
+Implementations typically override `apply()`. The `transform()` method reflects ETL terminology, while `apply()` comes from `Function`.
 
-Transformer có thể:
+A transformer can:
 
-- Trả lại cùng số Document nhưng nội dung/metadata đã thay đổi.
-- Loại Document không hợp lệ theo policy.
-- Tạo nhiều child Document từ một parent Document.
-- Kết hợp nhiều Document nếu nghiệp vụ cho phép.
-- Giữ nguyên Document nếu loại nội dung không thuộc phạm vi xử lý.
+- Return the same number of `Document`s with modified content or metadata.
+- Filter out `Document`s that fail policy checks.
+- Produce multiple child `Document`s from a single parent `Document`.
+- Combine multiple `Document`s if domain logic allows.
+- Leave a `Document` unchanged if its content type is out of scope.
 
-Khi transformer tạo Document mới, cần quản lý ID, metadata, source reference và version có chủ đích. Không tạo ID ngẫu nhiên mỗi lần chạy nếu pipeline cần retry idempotent.
+When a transformer creates new `Document`s, intentionally manage IDs, metadata, source references, and versions. Never generate random IDs on every run if the pipeline requires idempotent retries.
 
 ### 2.2. BatchingStrategy
 
-`BatchingStrategy` nằm trong package `org.springframework.ai.embedding` và có một phương thức:
+`BatchingStrategy` resides in `org.springframework.ai.embedding` and has a single method:
 
 ~~~java
 public interface BatchingStrategy {
@@ -100,15 +100,15 @@ public interface BatchingStrategy {
 }
 ~~~
 
-Một danh sách đầu vào được chia thành danh sách các batch. Contract của Spring AI yêu cầu **giữ nguyên thứ tự Document** vì embedding trả về được ánh xạ với Document theo vị trí trong danh sách.
+An input list is partitioned into a list of batches. Spring AI's contract requires **preserving `Document` order** because returned embeddings are mapped back to `Document`s by list position.
 
-Ví dụ đầu vào:
+Example input:
 
 ~~~text
 [A, B, C, D, E, F]
 ~~~
 
-Một cách chia hợp lệ:
+A valid partitioning:
 
 ~~~text
 Batch 1: [A, B]
@@ -116,7 +116,7 @@ Batch 2: [C, D, E]
 Batch 3: [F]
 ~~~
 
-Một cách chia không hợp lệ nếu thứ tự đầu vào cần được giữ:
+An invalid partitioning when input order must be preserved:
 
 ~~~text
 Batch 1: [A, C]
@@ -124,59 +124,59 @@ Batch 2: [B, D]
 Batch 3: [E, F]
 ~~~
 
-Việc gom các Document theo thứ tự khác có thể làm vector được ghép với sai Document, dẫn đến nội dung và embedding không còn tương ứng. Nếu cần phân loại theo model, tenant hoặc vùng dữ liệu, hãy phân tách pipeline trước khi gọi embedding hoặc bảo đảm strategy vẫn giữ thứ tự trong danh sách mà nó nhận.
+Grouping `Document`s out of order can pair vectors with the wrong `Document`, causing content and embeddings to no longer match. If you need to segregate by model, tenant, or data region, split the pipeline before calling embedding, or ensure the strategy preserves order within the list it receives.
 
-## 3. Khi nào cần tự triển khai?
+## 3. When do you need a custom implementation?
 
-Không nên tạo custom extension chỉ vì muốn thay một vài con số đã có sẵn trong Spring AI. Hãy bắt đầu từ implementation mặc định và chỉ mở rộng khi có yêu cầu mà cấu hình sẵn không đáp ứng.
+Do not build a custom extension just to tweak a few numbers already supported by Spring AI. Start with built-in implementations and extend only when existing configuration cannot satisfy the requirement.
 
-### 3.1. Nên dùng DocumentTransformer khi
+### 3.1. Use DocumentTransformer when
 
-- Nguồn dữ liệu có schema riêng, cần map thành văn bản có ngữ nghĩa.
-- Nội dung chứa boilerplate, header/footer hoặc trường kỹ thuật không hữu ích cho semantic search.
-- Cần chuẩn hóa Unicode, đơn vị đo, timestamp hoặc thuật ngữ.
-- Cần redaction dữ liệu nhạy cảm trước khi gửi sang embedding provider.
-- Cần thêm metadata chuẩn hóa như sourceType, product, locale, documentVersion.
-- Một record cần tách thành nhiều Document theo event, section hoặc entity.
-- Cần tạo nội dung embedding khác với nội dung hiển thị/citation.
-- Cần loại record không đủ dữ liệu hoặc đưa record lỗi vào quy trình quarantine.
+- The data source has a custom schema that must be mapped into semantic text.
+- Content contains boilerplate, headers/footers, or technical fields unhelpful for semantic search.
+- You need to normalize Unicode, units of measurement, timestamps, or terminology.
+- You need to redact sensitive data before sending it to an embedding provider.
+- You need to add standardized metadata such as `sourceType`, `product`, `locale`, `documentVersion`.
+- One record must be split into multiple `Document`s by event, section, or entity.
+- Embedding content needs to differ from display/citation content.
+- Incomplete records must be dropped or routed to a quarantine workflow.
 
-### 3.2. Nên dùng BatchingStrategy khi
+### 3.2. Use BatchingStrategy when
 
-- Provider giới hạn số input item trong một request.
-- Provider giới hạn tổng token của một request.
-- Provider giới hạn kích thước payload theo byte.
-- Dữ liệu có độ dài rất khác nhau và cần tránh một batch quá lớn.
-- Một endpoint có quota theo request hoặc chi phí vận hành khác nhau theo payload.
-- Cần giữ các request trong ngưỡng phù hợp với network gateway hoặc proxy.
-- Token estimator mặc định không phù hợp với cách nội dung được format trong ứng dụng.
+- The provider limits the number of input items per request.
+- The provider limits total tokens per request.
+- The provider limits payload size in bytes.
+- Data lengths vary widely and an oversized batch must be avoided.
+- An endpoint has request-based quotas or payload-dependent operational costs.
+- Requests must stay within thresholds enforced by a network gateway or proxy.
+- The default token estimator does not match how content is formatted in your application.
 
-### 3.3. Không dùng sai extension point
+### 3.3. Do not use the wrong extension point
 
-| Nhu cầu | Nơi xử lý phù hợp |
+| Requirement | Appropriate place to handle |
 |---|---|
-| Chia PDF thành đoạn theo token/heading | DocumentTransformer |
-| Thêm metadata category hoặc tenant | DocumentTransformer |
-| Redact email/secret trước embedding | DocumentTransformer hoặc bước security preprocessing |
-| Giới hạn tối đa 50 Document/request embedding | BatchingStrategy |
-| Giới hạn tổng token/request | BatchingStrategy |
-| Giới hạn byte payload/request | BatchingStrategy |
-| Retry HTTP 429 và exponential backoff | Retry/resilience layer của provider/client |
-| Giới hạn số request đồng thời | Job scheduler, executor hoặc rate limiter |
-| Giới hạn số row trong một transaction database | VectorStore/database write configuration |
-| Chọn model hoặc endpoint khác theo tenant | Router/pipeline/model selection trước EmbeddingModel |
+| Splitting PDFs into chunks by token/heading | DocumentTransformer |
+| Adding category or tenant metadata | DocumentTransformer |
+| Redacting emails/secrets before embedding | DocumentTransformer or a security preprocessing step |
+| Limiting to at most 50 Documents per embedding request | BatchingStrategy |
+| Limiting total tokens per request | BatchingStrategy |
+| Limiting payload bytes per request | BatchingStrategy |
+| Retrying HTTP 429 with exponential backoff | Provider/client retry/resilience layer |
+| Limiting concurrent requests | Job scheduler, executor, or rate limiter |
+| Limiting row count per database transaction | VectorStore/database write configuration |
+| Choosing a different model or endpoint per tenant | Router/pipeline/model selection before EmbeddingModel |
 
-BatchingStrategy chỉ chia danh sách cho embedding path. Nó không tự điều phối retry, rate limit, concurrency hoặc batch insert của database. DocumentTransformer cũng không nên trở thành nơi quản lý mọi chính sách vận hành của pipeline.
+`BatchingStrategy` only splits the list for the embedding path. It does not orchestrate retries, rate limits, concurrency, or database batch inserts. Similarly, `DocumentTransformer` should not become the place managing every operational policy of the pipeline.
 
-## 4. Thiết kế transformer cho dữ liệu đặc thù
+## 4. Designing transformers for specialized data
 
-Một transformer tốt cần có hợp đồng dữ liệu rõ ràng trước khi viết code.
+A well-designed transformer needs a clear data contract before writing code.
 
-### 4.1. Xác định nội dung sẽ được embed
+### 4.1. Define what content gets embedded
 
-Không nên ghép toàn bộ metadata vào text. Hãy chọn các trường có ý nghĩa với truy vấn.
+Avoid concatenating all metadata into the text. Select fields meaningful for queries.
 
-Ví dụ một ticket hỗ trợ có dữ liệu:
+Suppose a support ticket has the following data:
 
 ~~~json
 {
@@ -187,71 +187,71 @@ Ví dụ một ticket hỗ trợ có dữ liệu:
   "locale": "vi",
   "priority": "high",
   "traceId": "8f12...",
-  "description": "Truy vấn tăng độ trễ sau khi tăng số lượng chunk."
+  "description": "Query latency increased after increasing the chunk count."
 }
 ~~~
 
-Embedding text có thể là:
+The embedding text could be:
 
 ~~~text
-Sản phẩm: vector-search
-Danh mục: latency
-Ngôn ngữ: vi
-Mức ưu tiên: high
-Mô tả:
-Truy vấn tăng độ trễ sau khi tăng số lượng chunk.
+Product: vector-search
+Category: latency
+Language: vi
+Priority: high
+Description:
+Query latency increased after increasing the chunk count.
 ~~~
 
-Các trường `ticketId`, `customerId` và `traceId` thường nên ở metadata hoặc hệ thống quản trị. Chúng không giúp semantic matching và có thể làm embedding nhiễu. ID truy vết có thể có cardinality rất cao; không đưa chúng vào embedding text chỉ để tiện debug.
+Fields like `ticketId`, `customerId`, and `traceId` usually belong in metadata or a management store. They do not help semantic matching and can add noise to embeddings. Trace IDs can have very high cardinality; do not put them into embedding text merely for debugging convenience.
 
-### 4.2. Tách embedding text khỏi metadata
+### 4.2. Separate embedding text from metadata
 
-Một số trường dùng để tìm kiếm theo ngữ nghĩa; một số trường dùng để lọc chính xác.
+Some fields serve semantic search; others serve exact filtering.
 
-| Loại trường | Ví dụ | Cách lưu |
+| Field type | Examples | How to store |
 |---|---|---|
-| Nội dung ngữ nghĩa | Description, symptom, resolution | Embedding text |
-| Phân loại | Product, category, locale | Metadata filter; có thể đưa vào text nếu cần ngữ nghĩa |
-| Định danh | Ticket ID, source ID | Metadata |
-| Truy vết | Trace ID, request ID | Metadata/log riêng |
-| Thông tin nhạy cảm | Email, phone, access token | Redact hoặc loại trước khi embed |
-| Phiên bản | Source version, transformer version | Metadata |
+| Semantic content | Description, symptom, resolution | Embedding text |
+| Classification | Product, category, locale | Metadata filter; optionally in text if semantically useful |
+| Identifiers | Ticket ID, source ID | Metadata |
+| Tracing | Trace ID, request ID | Metadata / separate logs |
+| Sensitive data | Email, phone, access token | Redact or remove before embedding |
+| Versioning | Source version, transformer version | Metadata |
 
-Không dùng metadata thay cho authorization. Filter theo tenant hoặc ACL phải được xây dựng từ security context đáng tin cậy và kiểm tra ở tầng truy cập dữ liệu.
+Never use metadata as a substitute for authorization. Tenant or ACL filters must be constructed from a trusted security context and enforced at the data access layer.
 
-### 4.3. Chuẩn hóa có tính xác định
+### 4.3. Deterministic normalization
 
-Với cùng một Document và cùng một transformer version, kết quả nên giống nhau. Các bước thường dùng:
+Given the same `Document` and the same transformer version, the output should be identical. Common steps include:
 
-1. Chuẩn hóa Unicode về NFC nếu nguồn có thể dùng nhiều dạng mã hóa.
-2. Chuẩn hóa newline và khoảng trắng.
-3. Loại boilerplate đã được xác định.
-4. Chuẩn hóa alias hoặc thuật ngữ theo dictionary có version.
-5. Chuẩn hóa đơn vị theo quy ước nghiệp vụ.
-6. Redact trường nhạy cảm theo policy.
-7. Tạo nội dung theo template ổn định.
-8. Thêm metadata version của transformer.
+1. Normalize Unicode to NFC if sources may use multiple encodings.
+2. Normalize newlines and whitespace.
+3. Strip known boilerplate.
+4. Normalize aliases or terminology using a versioned dictionary.
+5. Standardize units according to domain conventions.
+6. Redact sensitive fields per policy.
+7. Build content using a stable template.
+8. Add the transformer's version metadata.
 
-Không tùy tiện viết thường toàn bộ nội dung, bỏ dấu tiếng Việt hoặc xóa dấu câu. Các thao tác này có thể làm mất ý nghĩa, mã định danh hoặc cú pháp kỹ thuật.
+Do not arbitrarily lowercase all content, strip Vietnamese diacritics, or remove punctuation. These operations can destroy meaning, identifiers, or technical syntax.
 
-### 4.4. Giữ lại nguồn gốc
+### 4.4. Preserve provenance
 
-Transformer có thể thay đổi nội dung dùng để embedding. Nếu ứng dụng cần hiển thị nội dung gốc hoặc tạo citation chính xác, hãy giữ source reference, source version và offsets trong metadata hoặc kho nội dung riêng.
+A transformer may alter the text used for embedding. If the application needs to display original content or produce accurate citations, keep source references, source versions, and offsets in metadata or a separate content store.
 
-Một chiến lược an toàn là:
+A safe strategy is:
 
-- VectorStore lưu embedding text đã chuẩn hóa và metadata.
-- Source repository lưu nội dung gốc bất biến theo version.
-- Metadata giữ sourceId, sourceVersion và transformerVersion.
-- Khi hiển thị kết quả, ứng dụng fetch source theo ID/version và kiểm tra quyền.
+- `VectorStore` stores normalized embedding text and metadata.
+- The source repository stores immutable original content by version.
+- Metadata retains `sourceId`, `sourceVersion`, and `transformerVersion`.
+- When displaying results, the application fetches the source by ID/version and verifies permissions.
 
-Nếu chỉ ghi đè text gốc bằng text đã redaction/normalization mà không lưu source, ứng dụng có thể mất khả năng tái dựng nội dung ban đầu.
+If you simply overwrite original text with redacted/normalized text without keeping the source, the application may lose the ability to reconstruct the original content.
 
-## 5. Ví dụ DocumentTransformer: chuẩn hóa ticket hỗ trợ
+## 5. DocumentTransformer example: normalizing support tickets
 
-Ví dụ dưới đây chuyển một ticket thành embedding text có cấu trúc. Transformer giữ ID và metadata ban đầu, thêm version của quy tắc chuyển đổi, và dùng một redactor được inject để xử lý thông tin nhạy cảm.
+The example below converts a ticket into structured embedding text. The transformer preserves the original ID and metadata, adds the transformation rule version, and uses an injected redactor to sanitize sensitive information.
 
-Interface redaction:
+Redaction interface:
 
 ~~~java
 public interface SensitiveTextRedactor {
@@ -317,12 +317,12 @@ public class SupportTicketTransformer implements DocumentTransformer {
 
         StringBuilder embeddingText = new StringBuilder();
 
-        appendField(embeddingText, "Sản phẩm", product);
-        appendField(embeddingText, "Danh mục", category);
-        appendField(embeddingText, "Ngôn ngữ", locale);
-        appendField(embeddingText, "Mức ưu tiên", priority);
+        appendField(embeddingText, "Product", product);
+        appendField(embeddingText, "Category", category);
+        appendField(embeddingText, "Language", locale);
+        appendField(embeddingText, "Priority", priority);
 
-        embeddingText.append("Mô tả sự cố:\n")
+        embeddingText.append("Issue description:\n")
             .append(safeDescription.strip());
 
         return source.mutate()
@@ -359,20 +359,20 @@ public class SupportTicketTransformer implements DocumentTransformer {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- `DocumentTransformer` xử lý cả danh sách Document, không chỉ một record.
-- `Document.mutate()` tạo builder từ Document hiện tại, giúp giữ ID, metadata, score và content formatter khi chỉ thay text.
-- Transformer chỉ đưa các metadata field đã allowlist vào embedding text.
-- `SensitiveTextRedactor` là dependency riêng để policy redaction có thể được kiểm thử và thay đổi.
-- `transformerVersion` giúp truy vết dữ liệu đã được tạo bằng quy tắc nào.
-- Ví dụ fail-fast khi gặp Document không phải text hoặc nội dung rỗng. Pipeline thực tế có thể validate và đưa record lỗi vào quarantine trước transformer để một record xấu không làm dừng toàn bộ batch.
+- `DocumentTransformer` processes an entire list of `Document`s, not just a single record.
+- `Document.mutate()` creates a builder from the existing `Document`, preserving ID, metadata, score, and content formatter when changing only the text.
+- The transformer includes only allowlisted metadata fields in the embedding text.
+- `SensitiveTextRedactor` is a separate dependency so redaction policies can be tested and evolved independently.
+- `transformerVersion` helps trace which rules produced the data.
+- The example fails fast on non-text or blank `Document`s. Production pipelines can validate and quarantine bad records before the transformer so a single bad record does not halt the entire batch.
 
-Không đưa customer ID, email, phone, token hoặc trace ID vào text embedding. Nếu các giá trị này cần filter hoặc audit, giữ chúng trong metadata/kho quản trị theo chính sách dữ liệu.
+Never put customer IDs, emails, phone numbers, tokens, or trace IDs into embedding text. If those values are needed for filtering or auditing, store them in metadata or governance stores per data policy.
 
-## 6. Kết hợp transformer với ETL pipeline
+## 6. Combining transformers with an ETL pipeline
 
-Spring AI cho phép nối reader, transformer và writer:
+Spring AI lets you wire readers, transformers, and writers together:
 
 ~~~java
 import java.util.List;
@@ -412,9 +412,9 @@ public class SupportTicketIngestionService {
 }
 ~~~
 
-Trong ví dụ này, `DocumentReader` và `DocumentTransformer` được inject theo interface. Nếu ứng dụng có nhiều bean cùng loại, dùng `@Qualifier` hoặc inject bean theo tên để chọn đúng pipeline.
+In this example, `DocumentReader` and `DocumentTransformer` are injected by interface. If the application has multiple beans of the same type, use `@Qualifier` or inject by bean name to select the right pipeline.
 
-Có thể tách các transformer thành nhiều bước:
+Transformers can be split into multiple stages:
 
 ~~~text
 Reader
@@ -438,42 +438,42 @@ Metadata enrichment
 VectorStore
 ~~~
 
-Mỗi bước nên có một trách nhiệm dễ kiểm tra. Khi pipeline có nhiều bước, có thể tạo một `CompositeDocumentTransformer` do ứng dụng định nghĩa để gọi tuần tự từng transformer. Không nhầm composite này với một class có sẵn trong Spring AI.
+Each step should have a single, easily testable responsibility. When a pipeline has multiple stages, you can create an application-defined `CompositeDocumentTransformer` to invoke each transformer sequentially. Do not mistake this composite for a built-in Spring AI class.
 
-## 7. Transformer có thể tạo nhiều Document
+## 7. A transformer can produce multiple Documents
 
-Một trường hợp phổ biến là một record chứa nhiều sự kiện. Thay vì embedding toàn bộ payload như một khối, transformer có thể tạo một Document cho từng event.
+A common case is a single record containing multiple events. Instead of embedding the entire payload as one block, the transformer can emit one `Document` per event.
 
-Ví dụ:
+Example:
 
 ~~~text
-Một thiết bị gửi 3 sự kiện:
-  - nhiệt độ vượt ngưỡng
-  - kết nối bị gián đoạn
-  - thiết bị tự khởi động lại
+A device emits 3 events:
+  - temperature threshold exceeded
+  - connection interrupted
+  - device automatically restarted
 
-Transformer tạo:
+Transformer produces:
   - device-17-event-001
   - device-17-event-002
   - device-17-event-003
 ~~~
 
-Khi tách một Document thành nhiều Document:
+When splitting one `Document` into multiple `Document`s:
 
-- ID của child phải ổn định theo source ID, version và event index.
-- Metadata cần giữ parent ID và source version.
-- Không dùng cùng ID cho nhiều child.
-- Mỗi child phải đủ ngữ cảnh để có thể hiểu độc lập.
-- Nếu child quá ngắn, ghép thêm loại thiết bị, loại sự kiện hoặc tên field có ý nghĩa.
-- Ghi nhận số child được tạo để đối chiếu với số vector thực tế.
+- Child IDs must be deterministic from source ID, version, and event index.
+- Metadata must retain the parent ID and source version.
+- Never reuse the same ID across multiple children.
+- Each child must contain enough context to be understood independently.
+- If a child is too short, prepend the device type, event type, or meaningful field names.
+- Record the number of children created to reconcile against the actual vector count.
 
-Một transformer có thể trả về nhiều Document cho một đầu vào, nhưng phải bảo đảm ID và metadata không làm lẫn nguồn. Nếu tài liệu dài cần chunking, có thể dùng `TokenTextSplitter` hoặc custom splitter trước/sau transformer tùy thứ tự nghiệp vụ.
+A transformer may return multiple `Document`s for a single input, but it must ensure IDs and metadata do not mix up sources. If long documents require chunking, you can use `TokenTextSplitter` or a custom splitter before or after the transformer depending on business order.
 
-## 8. Khi nào nên dùng TokenTextSplitter trước custom transformer?
+## 8. When to run TokenTextSplitter before a custom transformer?
 
-`TokenTextSplitter` đã là một `DocumentTransformer` có sẵn. Nó chia văn bản theo token và cho phép cấu hình chunk size, overlap, punctuation, min chunk length và max chunks.
+`TokenTextSplitter` is already a built-in `DocumentTransformer`. It splits text by tokens and lets you configure chunk size, overlap, punctuation, minimum chunk length, and maximum chunks.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
@@ -488,28 +488,28 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.apply(documents);
 ~~~
 
-Chọn thứ tự theo nội dung:
+Choose the order based on your content:
 
-- Chuẩn hóa trước rồi split nếu cần loại boilerplate hoặc chuẩn hóa newline.
-- Split trước rồi enrich nếu metadata enrichment áp dụng riêng cho từng chunk.
-- Redact trước khi split nếu thông tin nhạy cảm có thể bị sao chép vào nhiều chunk.
-- Với dữ liệu có cấu trúc, split theo record/section trước rồi dùng TokenTextSplitter như lớp giới hạn token cuối cùng.
+- Normalize first and then split if you need to strip boilerplate or standardize newlines.
+- Split first and then enrich if metadata enrichment applies per chunk.
+- Redact before splitting if sensitive data might otherwise be duplicated across multiple chunks.
+- For structured data, split by record/section first and then use `TokenTextSplitter` as a final token-bounding layer.
 
-Overlap làm tăng số token được embed vì nội dung ở ranh giới xuất hiện trong nhiều chunk. Cần đo lợi ích retrieval so với chi phí embedding và storage.
+Overlap increases the total tokens embedded because boundary content appears in multiple chunks. Measure retrieval gains against embedding and storage costs.
 
-## 9. Batching mặc định của Spring AI
+## 9. Spring AI's default batching
 
-Spring AI cung cấp `BatchingStrategy` để chia danh sách Document thành các request embedding nhỏ hơn. Implementation mặc định là `TokenCountBatchingStrategy`.
+Spring AI provides `BatchingStrategy` to partition a `Document` list into smaller embedding requests. The default implementation is `TokenCountBatchingStrategy`.
 
-Đặc điểm của strategy mặc định:
+Characteristics of the default strategy:
 
-- Ước lượng token count cho nội dung Document.
-- Gom Document thành batch không vượt ngưỡng token được cấu hình.
-- Có reserve percentage để tạo khoảng đệm.
-- Từ chối một Document đơn lẻ vượt ngưỡng thay vì tự cắt nội dung.
-- Giữ nguyên thứ tự Document qua các batch.
+- Estimates token counts for `Document` content.
+- Groups `Document`s into batches not exceeding the configured token threshold.
+- Supports a reserve percentage for headroom.
+- Rejects a single `Document` exceeding the threshold rather than silently truncating content.
+- Preserves `Document` order across batches.
 
-Ví dụ cấu hình `TokenCountBatchingStrategy`:
+Example configuring `TokenCountBatchingStrategy`:
 
 ~~~java
 import com.knuddels.jtokkit.api.EncodingType;
@@ -533,24 +533,24 @@ public class EmbeddingConfiguration {
 }
 ~~~
 
-`8000` là giới hạn đầu vào ban đầu trong ví dụ; reserve 10% làm ngưỡng sử dụng thực tế thấp hơn. Giá trị đúng phải dựa trên giới hạn model/provider đang dùng, không lấy mặc định của một model áp dụng cho mọi provider.
+`8000` is the initial input limit in the example; a 10% reserve lowers the effective utilization threshold. The right value must be based on the active model/provider limit—never apply one model's defaults blindly across all providers.
 
-Nếu tokenizer của model khác với encoding được chọn, token estimate có thể sai. Dùng estimator phù hợp hoặc chọn ngưỡng bảo thủ, sau đó kiểm tra bằng request thực tế.
+If the model's tokenizer differs from the selected encoding, token estimates may be inaccurate. Use a matching estimator or pick a conservative threshold, then verify with real requests.
 
-## 10. TokenCountBatchingStrategy có thể tùy chỉnh đến đâu?
+## 10. How customizable is TokenCountBatchingStrategy?
 
-`TokenCountBatchingStrategy` hỗ trợ:
+`TokenCountBatchingStrategy` supports:
 
 - Encoding type.
 - Maximum input token count.
 - Reserve percentage.
-- ContentFormatter.
-- MetadataMode.
+- `ContentFormatter`.
+- `MetadataMode`.
 - Custom `TokenCountEstimator`.
 
-Nếu dữ liệu đặc thù chỉ cần thay token limit hoặc tokenizer, hãy cấu hình strategy sẵn có trước khi viết implementation mới.
+If specialized data only needs a different token limit or tokenizer, configure the built-in strategy before writing a new implementation.
 
-Ví dụ dùng estimator tùy chỉnh:
+Example using a custom estimator:
 
 ~~~java
 import org.springframework.ai.document.Document;
@@ -569,21 +569,21 @@ TokenCountBatchingStrategy strategy = new TokenCountBatchingStrategy(
 );
 ~~~
 
-`YourDomainTokenCountEstimator` là implementation do ứng dụng cung cấp. Estimator phải ước lượng chính nội dung mà EmbeddingModel gửi đi. Nếu model đưa metadata vào embedding text nhưng estimator chỉ đếm `getText()`, giới hạn thực tế có thể bị vượt.
+`YourDomainTokenCountEstimator` is an application-provided implementation. The estimator must measure the exact content sent by `EmbeddingModel`. If the model embeds metadata into the input text while the estimator only counts `getText()`, actual provider limits could be exceeded.
 
-Không nên tăng token limit lên rất cao chỉ để tránh exception. Với model không hỗ trợ auto-truncation, request vẫn có thể thất bại. Với model có auto-truncation, nội dung cuối có thể bị cắt âm thầm và embedding mất thông tin quan trọng.
+Do not raise the token limit excessively just to avoid exceptions. On models without auto-truncation, requests will still fail. On models with auto-truncation, trailing content gets silently cut off and embeddings lose critical information.
 
-## 11. Khi nào cần BatchingStrategy riêng?
+## 11. When do you need a custom BatchingStrategy?
 
-Giả sử một embedding endpoint có các giới hạn:
+Suppose an embedding endpoint has these limits:
 
-- Tối đa 32 input item mỗi request.
-- Tổng token không quá 6.000.
-- Payload UTF-8 không quá 512 KB.
+- At most 32 input items per request.
+- At most 6,000 total tokens.
+- At most 512 KB UTF-8 payload.
 
-`TokenCountBatchingStrategy` giải quyết giới hạn token, nhưng không trực tiếp biểu diễn đồng thời giới hạn số item và byte payload. Một custom strategy có thể áp dụng cả ba điều kiện.
+`TokenCountBatchingStrategy` handles token limits, but does not directly enforce item count and payload byte limits simultaneously. A custom strategy can enforce all three conditions.
 
-Một batch hợp lệ phải thỏa:
+A valid batch must satisfy:
 
 ~~~text
 documentCount <= maxDocuments
@@ -591,13 +591,13 @@ sum(tokenCount(document)) <= maxTokens
 sum(utf8Bytes(document)) <= maxPayloadBytes
 ~~~
 
-Nếu thêm một Document khiến bất kỳ điều kiện nào vượt ngưỡng, đóng batch hiện tại và bắt đầu batch tiếp theo.
+If adding a `Document` pushes any condition over the threshold, close the current batch and start the next one.
 
-Giới hạn trên là ví dụ cho một endpoint cụ thể. Hãy đọc tài liệu provider và đo payload thực tế; không coi 32, 6.000 hoặc 512 KB là mặc định chung.
+The limits above are examples for a specific endpoint. Read your provider documentation and measure actual payloads; do not treat 32, 6,000, or 512 KB as universal defaults.
 
-## 12. Triển khai PayloadBoundBatchingStrategy
+## 12. Implementing PayloadBoundBatchingStrategy
 
-Implementation sau giới hạn đồng thời token, số Document và tổng kích thước UTF-8. Nó giữ nguyên thứ tự input và từ chối Document đơn lẻ vượt giới hạn.
+The following implementation bounds tokens, `Document` count, and total UTF-8 size simultaneously. It preserves input order and rejects single `Document`s that exceed limits.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -700,22 +700,22 @@ public final class PayloadBoundBatchingStrategy
 }
 ~~~
 
-Implementation này có một số đặc điểm quan trọng:
+This implementation has several important characteristics:
 
-1. Không sắp xếp lại Document theo token count hoặc byte size.
-2. Chỉ đóng batch khi thêm Document tiếp theo làm vượt một giới hạn.
-3. Không trả inner batch rỗng.
-4. Trả `List.copyOf()` để caller không vô tình sửa cấu trúc batch.
-5. Document đơn lẻ quá lớn sẽ phát sinh exception.
-6. Strategy không tự cắt, bỏ hoặc ghi đè nội dung.
+1. Never reorders `Document`s by token count or byte size.
+2. Closes a batch only when adding the next `Document` would exceed a limit.
+3. Never returns empty inner batches.
+4. Returns `List.copyOf()` so callers cannot accidentally mutate batch structures.
+5. An oversized single `Document` throws an exception.
+6. The strategy never truncates, drops, or overwrites content.
 
-Ví dụ dùng `MetadataMode.NONE` giả định embedding path cũng chỉ dùng text. Nếu EmbeddingModel format metadata vào input, hãy dùng cùng ContentFormatter và MetadataMode khi ước lượng; nếu không, token count và payload byte count sẽ không phản ánh request thực.
+The example uses `MetadataMode.NONE`, assuming the embedding path also uses text only. If `EmbeddingModel` formats metadata into the input, use the same `ContentFormatter` and `MetadataMode` during estimation; otherwise, token counts and payload byte counts will not reflect the actual request.
 
-Ví dụ này chỉ xử lý text Document. Nếu ứng dụng embed media, cần strategy ước lượng payload media theo quy tắc provider hoặc tách media sang pipeline riêng.
+This example handles text `Document`s only. If your application embeds media, you need a strategy that estimates media payloads per provider rules or routes media to a separate pipeline.
 
-## 13. Đăng ký custom BatchingStrategy với Spring Boot
+## 13. Registering a custom BatchingStrategy with Spring Boot
 
-Có thể đăng ký một bean để auto-configuration của VectorStore sử dụng:
+You can register a bean for `VectorStore` auto-configuration to pick up:
 
 ~~~java
 import com.knuddels.jtokkit.api.EncodingType;
@@ -748,13 +748,13 @@ public class DomainEmbeddingBatchConfiguration {
 }
 ~~~
 
-Khi có custom `BatchingStrategy` bean, các VectorStore auto-configured dùng strategy này thay cho strategy mặc định. Điều đó có nghĩa một bean global có thể ảnh hưởng nhiều VectorStore trong cùng application context.
+When a custom `BatchingStrategy` bean exists, auto-configured `VectorStore` beans use it instead of the default strategy. That means a global bean can affect multiple `VectorStore`s in the same application context.
 
-Nếu ứng dụng có nhiều provider với giới hạn khác nhau, không nên dùng một global strategy quá chặt hoặc quá lỏng cho tất cả. Hãy xây từng VectorStore bằng builder và truyền strategy riêng nếu builder/provider hỗ trợ.
+If an application uses multiple providers with different limits, avoid a single global strategy that is too strict or too loose for all of them. Build each `VectorStore` via its builder and pass a dedicated strategy if the builder/provider supports it.
 
-## 14. Truyền strategy trực tiếp vào VectorStore builder
+## 14. Passing the strategy directly to a VectorStore builder
 
-Khi tự tạo VectorStore, có thể truyền strategy vào builder:
+When constructing a `VectorStore` manually, pass the strategy into the builder:
 
 ~~~java
 @Bean
@@ -765,26 +765,26 @@ VectorStore vectorStore(
 
     return PgVectorStore.builder(jdbcTemplate, embeddingModel)
         .batchingStrategy(batchingStrategy)
-        // Các tùy chọn table, schema và index khác
+        // Other table, schema, and index options
         .build();
 }
 ~~~
 
-Cách này giúp cấu hình rõ ràng ở cấp store. Nếu có nhiều VectorStore, có thể tạo nhiều strategy bean với qualifier hoặc đặt tên bean riêng.
+This makes configuration explicit at the store level. If there are multiple `VectorStore`s, create multiple strategy beans with qualifiers or distinct bean names.
 
-Lưu ý: batching strategy điều khiển cách EmbeddingModel nhận Document để tạo vector. Các giới hạn batch ghi row vào PostgreSQL, Chroma, Qdrant hoặc provider khác có thể có cấu hình riêng.
+Note: `BatchingStrategy` controls how `EmbeddingModel` receives `Document`s to produce vectors. Row-writing batch limits in PostgreSQL, Chroma, Qdrant, or other providers may have separate configuration.
 
-## 15. Ví dụ tính batch
+## 15. Batch calculation example
 
-Giả sử giới hạn:
+Suppose the limits are:
 
-- Tối đa 4 Document.
-- Tối đa 1.000 token.
-- Tối đa 20 KB payload.
+- Maximum 4 `Document`s.
+- Maximum 1,000 tokens.
+- Maximum 20 KB payload.
 
-Danh sách đầu vào có:
+The input list contains:
 
-| Document | Token ước lượng | Payload |
+| Document | Estimated tokens | Payload |
 |---|---:|---:|
 | A | 250 | 4 KB |
 | B | 300 | 5 KB |
@@ -793,13 +793,13 @@ Danh sách đầu vào có:
 | E | 150 | 2 KB |
 | F | 200 | 4 KB |
 
-Batching theo thứ tự:
+Ordered batching:
 
-- A + B + C = 730 token, 12 KB, 3 Document.
-- Thêm D sẽ thành 1.130 token và 19 KB, vượt token limit; đóng batch 1.
-- D + E + F = 750 token, 13 KB, 3 Document.
+- A + B + C = 730 tokens, 12 KB, 3 `Document`s.
+- Adding D would reach 1,130 tokens and 19 KB, exceeding the token limit; close batch 1.
+- D + E + F = 750 tokens, 13 KB, 3 `Document`s.
 
-Kết quả:
+Result:
 
 ~~~text
 Input:  A, B, C, D, E, F
@@ -810,27 +810,27 @@ Batch 2: D, E, F
 Flatten(Batch 1..n) == Input
 ~~~
 
-Ví dụ này cho thấy batch không nhất thiết có cùng số Document. Batch size cần thích nghi với độ dài nội dung. Nếu chỉ giới hạn số item, một batch có 32 tài liệu ngắn có thể an toàn nhưng 32 tài liệu rất dài có thể vượt token/payload limit.
+This example shows batches do not need equal `Document` counts. Batch size adapts to content length. If you limit item count alone, a batch of 32 short documents might be safe while 32 very long documents could exceed token/payload limits.
 
-## 16. Xử lý Document vượt ngưỡng
+## 16. Handling Documents that exceed thresholds
 
-Nếu một Document đơn lẻ vượt `maxTokens` hoặc `maxPayloadBytes`, batching strategy không thể chia nội dung đó thành các Document con một cách an toàn vì nhiệm vụ của nó là gom batch, không phải transform nội dung.
+If a single `Document` exceeds `maxTokens` or `maxPayloadBytes`, the batching strategy cannot safely split it into sub-`Document`s because its responsibility is batching, not content transformation.
 
-Có ba hướng xử lý:
+Three approaches exist:
 
-1. **Chunk upstream:** dùng TokenTextSplitter hoặc custom DocumentTransformer để chia Document lớn thành các phần nhỏ hơn.
-2. **Quarantine/DLQ:** đưa record không thể xử lý vào hàng đợi lỗi để kiểm tra.
-3. **Overflow pipeline:** xử lý loại dữ liệu đặc biệt bằng model/provider hoặc endpoint có giới hạn khác.
+1. **Chunk upstream:** use `TokenTextSplitter` or a custom `DocumentTransformer` to split large `Document`s into smaller pieces.
+2. **Quarantine/DLQ:** route unprocessable records to an error queue for inspection.
+3. **Overflow pipeline:** process special data types using a model/provider or endpoint with different limits.
 
-Không âm thầm bỏ Document hoặc tự cắt text trong BatchingStrategy. Cắt nội dung làm mất bằng chứng ở cuối tài liệu và khiến kết quả embedding khó giải thích.
+Never silently drop a `Document` or truncate text inside `BatchingStrategy`. Truncating content loses evidence at the end of a document and makes embedding behavior hard to explain.
 
-Nếu dùng auto-truncation của provider, phải hiểu rõ phần nội dung bị cắt và đo ảnh hưởng retrieval. Auto-truncation là quyết định của model/provider, không phải một cách thay thế tổng quát cho chunking.
+If relying on provider auto-truncation, understand what gets cut and measure its impact on retrieval. Auto-truncation is a model/provider behavior, not a general replacement for chunking.
 
-## 17. Batching và retry
+## 17. Batching and retries
 
-BatchingStrategy không chịu trách nhiệm retry. Retry phải được đặt ở tầng gọi provider hoặc job orchestration.
+`BatchingStrategy` is not responsible for retries. Retries must sit at the provider call layer or job orchestration layer.
 
-Một luồng vận hành có thể là:
+An operational flow might look like:
 
 ~~~text
 Document batch
@@ -859,79 +859,79 @@ Embedding request
                  DLQ
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Retry chỉ lỗi tạm thời như timeout, 429 hoặc 5xx theo policy của provider.
-- Dùng exponential backoff và jitter.
-- Tôn trọng Retry-After nếu provider gửi header.
-- Không retry vô hạn lỗi input vượt token limit hoặc payload sai schema.
-- Ghi lại batch ID, source IDs và số lần retry.
-- Đảm bảo write vào VectorStore có chiến lược idempotent.
-- Nếu batch retry, giữ nguyên thứ tự Document và ánh xạ vector.
+- Retry only transient errors such as timeouts, 429, or 5xx according to provider policy.
+- Use exponential backoff and jitter.
+- Honor `Retry-After` if the provider sends the header.
+- Never infinitely retry inputs exceeding token limits or invalid payload schemas.
+- Record batch ID, source IDs, and retry counts.
+- Ensure `VectorStore` writes use an idempotent strategy.
+- When retrying a batch, preserve `Document` order and vector mapping.
 
-Nếu provider trả vector theo index, hãy kiểm tra response count và index mapping trước khi ghi. Không ghép theo vị trí nếu response thiếu hoặc thứ tự không được đảm bảo bởi API provider.
+If the provider returns vectors with an `index`, verify response counts and index mappings before writing. Never pair by position if a response is missing items or ordering is not guaranteed by the provider API.
 
-## 18. Batching không đồng nghĩa với concurrency
+## 18. Batching does not mean concurrency
 
-Một chiến lược chia 1.000 Document thành 20 batch không có nghĩa nên gửi 20 request đồng thời.
+A strategy that splits 1,000 `Document`s into 20 batches does not mean you should send 20 concurrent requests.
 
-| Khái niệm | Điều khiển |
+| Concept | Controls |
 |---|---|
-| BatchingStrategy | Số Document và kích thước mỗi request |
-| Concurrency limit | Số request đang chạy đồng thời |
-| Rate limiter | Số request/token trong một khoảng thời gian |
-| Retry policy | Cách xử lý request thất bại |
-| VectorStore write batch | Số row được ghi trong một lần thao tác/transaction |
-| Queue capacity | Số công việc chờ xử lý |
+| BatchingStrategy | Document count and size per request |
+| Concurrency limit | Number of requests running simultaneously |
+| Rate limiter | Number of requests/tokens per time window |
+| Retry policy | How failed requests are handled |
+| VectorStore write batch | Number of rows written per operation/transaction |
+| Queue capacity | Number of jobs waiting to be processed |
 
-Nếu mỗi batch 6.000 token và chạy 20 batch song song, ứng dụng có thể tạo ra 120.000 token in-flight cùng lúc. Điều này có thể vượt quota hoặc làm cạn connection pool.
+If each batch has 6,000 tokens and 20 batches run in parallel, the application could create 120,000 in-flight tokens simultaneously. This can blow past quotas or exhaust connection pools.
 
-Concurrency cần được điều chỉnh theo quota provider, latency, số worker, database capacity và memory. BatchingStrategy chỉ là một phần của kiểm soát tải.
+Concurrency must be tuned according to provider quotas, latency, worker count, database capacity, and memory. `BatchingStrategy` is only one part of load control.
 
-## 19. Quan sát transformer và batching
+## 19. Observing transformers and batching
 
-Nên đo riêng các giai đoạn:
+Each stage should be measured separately:
 
 ### Transformer metrics
 
-- Số Document đầu vào.
-- Số Document đầu ra.
-- Số record bị reject/quarantine.
-- Số child chunk được tạo.
-- Thời gian transform.
-- Số nội dung được redaction.
-- Tỷ lệ nội dung rỗng.
-- Số Document theo source type.
+- Input `Document` count.
+- Output `Document` count.
+- Rejected/quarantined record count.
+- Child chunks created.
+- Transform duration.
+- Number of redacted items.
+- Empty content rate.
+- `Document` count by `sourceType`.
 
 ### Batching metrics
 
-- Số batch tạo ra.
-- Số Document mỗi batch.
-- Token count mỗi batch.
-- Payload bytes mỗi batch.
-- Batch bị từ chối do một Document quá lớn.
-- Số request embedding thành công/thất bại.
-- Thời gian embedding.
-- Retry count và retry delay.
+- Batches created.
+- `Document`s per batch.
+- Token count per batch.
+- Payload bytes per batch.
+- Batches rejected due to an oversized single `Document`.
+- Successful/failed embedding requests.
+- Embedding duration.
+- Retry count and retry delay.
 
-Không đưa raw Document ID, customer ID hoặc query text vào metric label. Dùng các nhãn có cardinality thấp như provider, sourceType, operation và outcome. ID chi tiết nên nằm trong structured log hoặc trace có kiểm soát.
+Do not place raw Document IDs, customer IDs, or query text into metric labels. Use low-cardinality labels such as `provider`, `sourceType`, `operation`, and `outcome`. Detailed IDs belong in controlled structured logs or traces.
 
-## 20. Kiểm thử DocumentTransformer
+## 20. Testing DocumentTransformer
 
-Transformer nên được kiểm thử độc lập với model và vector database. Các trường hợp cần có:
+Transformers should be tested independently of models and vector databases. Required test cases include:
 
-- Văn bản bình thường được chuẩn hóa đúng.
-- Unicode tiếng Việt giữ nguyên dấu.
-- Newline và khoảng trắng được chuẩn hóa theo policy.
-- Metadata allowlist được đưa vào embedding text đúng cách.
-- PII được redaction trước khi tạo output.
-- ID gốc được giữ nguyên khi chỉ thay nội dung.
-- Metadata gốc không bị mất.
-- Transformer version được thêm đúng.
-- Document rỗng hoặc media được xử lý theo policy.
-- Một record lỗi không bị âm thầm bỏ qua.
+- Normal text is normalized properly.
+- Vietnamese Unicode preserves diacritics.
+- Newlines and whitespace are normalized per policy.
+- Allowlisted metadata is included in embedding text properly.
+- PII is redacted before producing output.
+- Original IDs are preserved when modifying only content.
+- Original metadata is not lost.
+- `transformerVersion` is added accurately.
+- Empty or media `Document`s are handled per policy.
+- An invalid record is not silently skipped.
 
-Ví dụ test đơn giản:
+Simple test example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -948,7 +948,7 @@ class SupportTicketTransformerTest {
     void keepsIdAndMetadataWhileNormalizingText() {
         Document input = new Document(
             "ticket-42",
-            "  Lỗi   tìm kiếm\r\nkhông ổn định. ",
+            "  Unstable   search\r\nerror. ",
             Map.of(
                 "product", "vector-search",
                 "category", "retrieval"
@@ -967,28 +967,28 @@ class SupportTicketTransformerTest {
             .containsEntry("transformerVersion", "support-ticket-v2");
 
         assertThat(output.getText())
-            .contains("Sản phẩm: vector-search")
-            .contains("Lỗi tìm kiếm không ổn định.");
+            .contains("Product: vector-search")
+            .contains("Unstable search error.");
     }
 }
 ~~~
 
-## 21. Kiểm thử BatchingStrategy
+## 21. Testing BatchingStrategy
 
-BatchingStrategy cần được kiểm tra bằng các invariant:
+`BatchingStrategy` should be tested using invariants:
 
-1. Flatten các batch phải bằng danh sách input theo đúng thứ tự.
-2. Không batch nào rỗng.
-3. Mỗi batch không vượt maxDocuments.
-4. Tổng token mỗi batch không vượt maxTokens.
-5. Tổng byte mỗi batch không vượt maxPayloadBytes.
-6. Document đơn lẻ vượt giới hạn phải bị từ chối.
-7. Danh sách rỗng trả về danh sách batch rỗng.
-8. Không có Document bị nhân đôi hoặc mất.
-9. Không có thứ tự thay đổi khi hai Document có cùng token count.
-10. Một batch cuối chưa đầy vẫn được trả về.
+1. Flattening all batches must equal the input list in exact order.
+2. No batch is empty.
+3. No batch exceeds `maxDocuments`.
+4. Total tokens per batch do not exceed `maxTokens`.
+5. Total bytes per batch do not exceed `maxPayloadBytes`.
+6. Any single `Document` exceeding limits is rejected.
+7. An empty list returns an empty batch list.
+8. No `Document` is duplicated or lost.
+9. Ordering does not change when two `Document`s have identical token counts.
+10. A partially filled final batch is still returned.
 
-Ví dụ kiểm tra thứ tự:
+Example checking order preservation:
 
 ~~~java
 List<Document> input = List.of(
@@ -1009,132 +1009,132 @@ assertThat(flattened)
     .containsExactly("A", "B", "C", "D");
 ~~~
 
-Ngoài unit test, nên chạy integration test với embedding provider mock hoặc test server để xác nhận strategy thực sự được dùng trong đường gọi `VectorStore.add()`. Kiểm tra số request, kích thước payload và thứ tự embedding output.
+Beyond unit tests, run integration tests with a mock embedding provider or test server to verify the strategy is actually used along the `VectorStore.add()` path. Check request counts, payload sizes, and embedding output ordering.
 
-## 22. Thay đổi transformer có thể yêu cầu re-index
+## 22. Transformer changes may require re-indexing
 
-Nếu transformer thay đổi embedding text, vector cũ có thể không còn đại diện cho cùng nội dung.
+If a transformer changes the embedding text, old vectors may no longer represent the same content.
 
-Ví dụ:
+Example:
 
-- Version 1 embed description.
-- Version 2 thêm product/category/title vào embedding text.
-- Cùng source nhưng embedding vector đã thay đổi.
+- Version 1 embeds `description`.
+- Version 2 adds `product`/`category`/`title` to embedding text.
+- Same source, yet the embedding vector has changed.
 
-Cần có chiến lược version:
+A versioning strategy is needed:
 
-- Ghi transformerVersion vào metadata hoặc ingestion manifest.
-- Tạo ID có version nếu muốn giữ dữ liệu cũ trong giai đoạn chuyển đổi.
-- Re-transform và re-embed từ nguồn gốc.
-- So sánh retrieval quality trước/sau.
-- Chuyển read path sang version mới sau khi backfill thành công.
-- Retire dữ liệu cũ theo retention policy.
+- Record `transformerVersion` in metadata or ingestion manifests.
+- Generate versioned IDs if keeping old data during transition.
+- Re-transform and re-embed from original sources.
+- Compare retrieval quality before and after.
+- Switch the read path to the new version after backfill succeeds.
+- Retire old data per retention policy.
 
-Không chỉ đổi code rồi kỳ vọng VectorStore tự cập nhật mọi vector hiện có. Transformer chạy ở ingestion path; nó không tự chạy lại trên dữ liệu đã lưu.
+Do not simply change code and expect `VectorStore` to automatically update all existing vectors. Transformers run on the ingestion path; they do not automatically rerun over already stored data.
 
-Thay đổi BatchingStrategy thường không làm thay đổi embedding text, nên không cần re-embed chỉ vì cách chia batch thay đổi. Tuy nhiên, cần xác nhận strategy mới không làm mất hoặc đảo thứ tự Document.
+Changing `BatchingStrategy` usually does not alter embedding text, so changing how batches are split does not require re-embedding. Still, verify the new strategy neither drops nor reorders `Document`s.
 
-## 23. Những lỗi thường gặp
+## 23. Common mistakes
 
-### 23.1. Transformer tạo Document mới nhưng quên ID
+### 23.1. Transformer creates new Documents without stable IDs
 
-Spring AI có thể tạo ID mới theo generator. Nếu mỗi lần ingestion tạo ID khác nhau, dữ liệu trùng có thể tích lũy. Giữ ID ổn định hoặc tạo ID child theo source/version/index.
+Spring AI may generate new IDs via a generator. If each ingestion run creates different IDs, duplicate data can accumulate. Keep stable IDs or derive child IDs from source/version/index.
 
-### 23.2. Transformer thay text nhưng làm mất metadata
+### 23.2. Transformer changes text but loses metadata
 
-Dùng `Document.mutate()` để tạo builder từ Document hiện tại, hoặc copy metadata có chủ đích. Kiểm tra cả ID, score và content formatter nếu pipeline cần giữ chúng.
+Use `Document.mutate()` to create a builder from the existing `Document`, or copy metadata intentionally. Check ID, score, and content formatter too if the pipeline needs them preserved.
 
-### 23.3. Đưa toàn bộ metadata vào embedding text
+### 23.3. Putting all metadata into embedding text
 
-ID, trace ID và thông tin kỹ thuật có thể làm nhiễu semantic similarity. Chỉ đưa trường có ý nghĩa ngữ nghĩa vào text.
+IDs, trace IDs, and technical metadata can add noise to semantic similarity. Only include semantically meaningful fields in text.
 
-### 23.4. Dùng token estimate không khớp model
+### 23.4. Using a token estimator that does not match the model
 
-Encoding khác nhau hoặc metadata formatting khác nhau có thể khiến request vượt giới hạn. Dùng tokenizer gần với provider và giữ reserve percentage.
+Mismatched encodings or metadata formatting can cause requests to exceed limits. Use a tokenizer close to the provider's and keep a reserve percentage.
 
-### 23.5. Custom batching làm đảo thứ tự
+### 23.5. Custom batching reorders inputs
 
-Sắp xếp Document theo kích thước để tối ưu batch có thể phá mapping giữa vector và Document. Giữ thứ tự input hoặc thực hiện re-map bằng ID/index trong một adapter có kiểm chứng.
+Sorting `Document`s by size to optimize batches can break the mapping between vectors and `Document`s. Preserve input order, or perform verified ID/index remapping inside a dedicated adapter.
 
-### 23.6. Một Document vượt ngưỡng làm hỏng cả job
+### 23.6. One oversized Document breaks the entire job
 
-Xử lý oversized Document ở bước validation/chunking hoặc quarantine. Không bỏ qua exception và không tự cắt nội dung mà không ghi nhận.
+Handle oversized `Document`s in validation/chunking or quarantine steps. Do not ignore exceptions or silently truncate content without tracking.
 
-### 23.7. Một bean BatchingStrategy ảnh hưởng tất cả VectorStore
+### 23.7. One BatchingStrategy bean affects every VectorStore
 
-Custom bean trong Spring context có thể thay default strategy của các store auto-configured. Dùng builder strategy riêng nếu provider có giới hạn khác nhau.
+A custom bean in the Spring context can override the default strategy of auto-configured stores. Pass dedicated strategies via builders if providers have different limits.
 
-### 23.8. Nghĩ batching giải quyết rate limit
+### 23.8. Thinking batching solves rate limits
 
-Batch nhỏ không bảo đảm request rate thấp nếu ứng dụng gửi nhiều batch đồng thời. Cần rate limiter và concurrency control riêng.
+Small batches do not guarantee a low request rate if the application fires many batches concurrently. Separate rate limiters and concurrency controls are still needed.
 
-### 23.9. Nhầm embedding batch với database write batch
+### 23.9. Confusing embedding batches with database write batches
 
-Embedding API và database có giới hạn khác nhau. Tối ưu một loại batch không tự tối ưu loại còn lại.
+Embedding APIs and databases have different limits. Optimizing one batch type does not automatically optimize the other.
 
-### 23.10. Dùng auto-truncation thay cho chunking
+### 23.10. Using auto-truncation instead of chunking
 
-Auto-truncation có thể bỏ phần cuối văn bản. Với tài liệu cần đầy đủ nội dung, chia chunk upstream và kiểm tra số token trước khi embed.
+Auto-truncation can drop the end of a document. For documents requiring complete coverage, chunk upstream and validate token counts before embedding.
 
-## 24. Quy trình triển khai theo từng bước
+## 24. Step-by-step implementation workflow
 
-1. Thu thập giới hạn của embedding provider: token, item count, payload byte và rate limit.
-2. Xác định cấu trúc dữ liệu nguồn và các field cần semantic search.
-3. Thiết kế embedding text, metadata và source reference.
-4. Viết DocumentTransformer nhỏ, xác định rõ hành vi với text, media và dữ liệu lỗi.
-5. Kiểm thử transformer bằng dữ liệu đại diện, bao gồm tiếng Việt và ký tự đặc biệt.
-6. Đo token và payload distribution trên corpus pilot.
-7. Thử TokenCountBatchingStrategy mặc định hoặc cấu hình lại nếu đủ đáp ứng.
-8. Chỉ viết BatchingStrategy riêng khi cần thêm ràng buộc như max item hoặc max bytes.
-9. Kiểm thử flatten order và tất cả batch limits.
-10. Đăng ký strategy đúng phạm vi: global bean hoặc builder riêng cho từng store.
-11. Chạy ingestion pilot và đo request count, latency, error, retry và write throughput.
-12. Kiểm tra số Document đầu vào/đầu ra, số embedding thành công và số row được ghi.
-13. Đánh giá retrieval quality trước khi mở rộng tải.
-14. Version hóa transformer và chuẩn bị re-index nếu embedding text thay đổi.
+1. Gather embedding provider limits: tokens, item count, payload bytes, and rate limits.
+2. Identify the source data structure and fields needed for semantic search.
+3. Design embedding text, metadata, and source references.
+4. Write a focused `DocumentTransformer`, defining explicit behavior for text, media, and malformed data.
+5. Test the transformer with representative data, including Vietnamese and special characters.
+6. Measure token and payload distributions across a pilot corpus.
+7. Try the default `TokenCountBatchingStrategy` or reconfigure it if sufficient.
+8. Write a custom `BatchingStrategy` only when extra constraints such as max items or max bytes are required.
+9. Test flattened ordering and all batch limits.
+10. Register the strategy at the right scope: global bean or store-specific builder.
+11. Run a pilot ingestion and measure request count, latency, errors, retries, and write throughput.
+12. Verify input/output `Document` counts, successful embeddings, and written row counts.
+13. Evaluate retrieval quality before scaling load.
+14. Version the transformer and prepare re-indexing if embedding text changes.
 
-## 25. Checklist production
+## 25. Production checklist
 
-- [ ] Đã xác định rõ dữ liệu đặc thù và mục tiêu của transformer.
-- [ ] Embedding text chỉ chứa field có giá trị ngữ nghĩa.
-- [ ] Metadata định danh và trace không bị đưa vào embedding text không cần thiết.
-- [ ] Có redaction policy trước khi gọi embedding provider.
-- [ ] Transformer giữ ID và metadata hoặc tạo child ID ổn định.
-- [ ] Có transformerVersion để truy vết cách tạo embedding text.
-- [ ] Document media và text được xử lý theo policy riêng.
-- [ ] Record rỗng/sai schema có quy trình reject hoặc quarantine.
-- [ ] Đã kiểm tra Unicode, newline, đơn vị và locale.
-- [ ] Đã xác định token estimator phù hợp với embedding model.
-- [ ] Có reserve percentage cho sai số ước lượng.
-- [ ] BatchingStrategy giữ nguyên thứ tự input.
-- [ ] Flatten các batch cho kết quả đúng bằng input list.
-- [ ] Mỗi batch tuân thủ token, item và byte limits.
-- [ ] Document đơn lẻ quá lớn được xử lý upstream hoặc quarantine.
-- [ ] Không silent truncate hoặc silent drop Document.
-- [ ] Đã xác định custom bean ảnh hưởng những VectorStore nào.
-- [ ] Đã tách batching khỏi rate limit, concurrency và database write batch.
-- [ ] Retry chỉ áp dụng cho lỗi transient và có backoff/jitter.
-- [ ] Có metrics cho transformer, batch size, payload, latency và lỗi.
-- [ ] Có integration test xác nhận batching strategy được sử dụng thực tế.
-- [ ] Có kế hoạch re-index khi transformer làm thay đổi embedding text.
-- [ ] Đã benchmark retrieval quality và chi phí trước khi mở rộng toàn corpus.
+- [ ] Specialized data and transformer goals are clearly defined.
+- [ ] Embedding text contains only semantically valuable fields.
+- [ ] Identifying and trace metadata are not unnecessarily put into embedding text.
+- [ ] A redaction policy runs before calling the embedding provider.
+- [ ] The transformer preserves IDs and metadata or generates stable child IDs.
+- [ ] `transformerVersion` is recorded to trace how embedding text was generated.
+- [ ] Media and text `Document`s follow separate policies.
+- [ ] Empty or malformed records have a reject or quarantine workflow.
+- [ ] Unicode, newlines, units, and locales have been tested.
+- [ ] An appropriate token estimator for the embedding model is selected.
+- [ ] A reserve percentage accounts for estimation error.
+- [ ] `BatchingStrategy` preserves input order.
+- [ ] Flattening batches produces the exact input list.
+- [ ] Every batch obeys token, item, and byte limits.
+- [ ] Oversized single `Document`s are handled upstream or quarantined.
+- [ ] No silent truncation or silent dropping of `Document`s occurs.
+- [ ] Identified which `VectorStore`s are affected by custom beans.
+- [ ] Batching is separated from rate limits, concurrency, and database write batches.
+- [ ] Retries apply only to transient errors with backoff/jitter.
+- [ ] Metrics cover transformer throughput, batch size, payload, latency, and errors.
+- [ ] Integration tests verify that the batching strategy is actually used.
+- [ ] Re-index plan exists whenever transformer changes modify embedding text.
+- [ ] Retrieval quality and cost were benchmarked before scaling to the full corpus.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-- `DocumentTransformer` triển khai `Function<List<Document>, List<Document>>` và xử lý danh sách Document trong ETL.
-- `BatchingStrategy` triển khai `List<List<Document>> batch(List<Document>)` để chia input embedding thành các request nhỏ hơn.
-- Transformer có thể thay đổi nội dung, metadata và số lượng Document; batching chỉ phân nhóm Document.
-- Dùng `Document.mutate()` khi cần thay text mà vẫn giữ ID, metadata và các thuộc tính liên quan.
-- Chỉ đưa field có giá trị ngữ nghĩa vào embedding text; giữ ID, trace và thông tin nhạy cảm trong metadata hoặc kho quản trị phù hợp.
-- BatchingStrategy phải giữ nguyên thứ tự Document vì vector output được ánh xạ theo thứ tự input.
-- TokenCountBatchingStrategy là lựa chọn mặc định; custom strategy phù hợp khi cần thêm max item hoặc payload byte.
-- Một Document vượt ngưỡng cần được chunk hoặc quarantine; không silent drop hay truncate.
-- Batching không thay thế retry, rate limiter, concurrency limit hoặc database write batch.
-- Custom BatchingStrategy bean có thể thay default strategy cho nhiều auto-configured VectorStore; dùng builder riêng khi cần cấu hình riêng từng store.
-- Thay đổi transformer làm thay embedding text có thể yêu cầu re-embedding và re-index.
-- Kiểm thử transformer, batch limits, thứ tự và retrieval quality trước khi ingest quy mô lớn.
+- `DocumentTransformer` implements `Function<List<Document>, List<Document>>` and processes `Document` lists in ETL.
+- `BatchingStrategy` implements `List<List<Document>> batch(List<Document>)` to split embedding inputs into smaller requests.
+- Transformers can alter content, metadata, and `Document` counts; batching only groups `Document`s.
+- Use `Document.mutate()` when updating text while preserving IDs, metadata, and related attributes.
+- Put only semantically valuable fields into embedding text; keep IDs, trace fields, and sensitive data in metadata or appropriate governance stores.
+- `BatchingStrategy` must preserve `Document` order because vector outputs are mapped by input order.
+- `TokenCountBatchingStrategy` is the default choice; custom strategies fit cases needing extra constraints like max items or payload bytes.
+- Oversized `Document`s must be chunked or quarantined; never silently drop or truncate them.
+- Batching does not replace retries, rate limiters, concurrency limits, or database write batching.
+- A custom `BatchingStrategy` bean can override defaults for multiple auto-configured `VectorStore`s; use dedicated builders when per-store configuration is needed.
+- Transformer changes that modify embedding text may require re-embedding and re-indexing.
+- Test transformers, batch limits, ordering, and retrieval quality before large-scale ingestion.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI Reference – Batching and Schema Initialization](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/batching.html)
@@ -1146,5 +1146,4 @@ Auto-truncation có thể bỏ phần cuối văn bản. Với tài liệu cần
 - [Spring AI API – TokenCountEstimator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tokenizer/TokenCountEstimator.html)
 - [Spring AI 2.1.0 GA Release](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
 
-Spring AI 2.1.0 được xây dựng trên Spring Boot 4.2. Các API và cách auto-configuration có thể thay đổi giữa major/minor release; hãy dùng BOM đồng bộ, kiểm tra giới hạn thực tế của embedding provider và xác minh builder/bean strategy trên đúng phiên bản của dự án.
-
+Spring AI 2.1.0 is built on Spring Boot 4.2. APIs and auto-configuration mechanisms may change across major/minor releases; use a synchronized BOM, verify actual limits of your embedding provider, and validate builder/bean strategies on your project's exact version.

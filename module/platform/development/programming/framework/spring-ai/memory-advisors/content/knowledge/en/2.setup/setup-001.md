@@ -1,82 +1,82 @@
-# Chọn phiên bản Spring AI và kiểm tra tương thích Java, Spring Boot
+# Choosing a Spring AI Version and Checking Java and Spring Boot Compatibility
 
-> **Chương:** Thiết lập  
-> **Phạm vi:** Spring AI Memory Advisors — `ChatMemory`, `ChatMemoryRepository`, các Advisor gắn với `ChatClient` và bộ nhớ ngữ nghĩa từ `VectorStore`.  
-> **Mốc đối chiếu phiên bản:** 28/11/2026. Khi thực hành ở thời điểm khác, hãy kiểm tra bản vá và tài liệu chính thức trước khi nâng cấp.
+> **Chapter:** Setup  
+> **Scope:** Spring AI Memory Advisors — `ChatMemory`, `ChatMemoryRepository`, advisors attached to `ChatClient`, and semantic memory from `VectorStore`.  
+> **Version reference date:** November 28, 2026. When practicing at a different time, check patches and official documentation before upgrading.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Kết thúc bài học, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Chọn nhánh **Spring AI** tương thích với **Spring Boot** và **Java**.
-- Phân biệt cách quản lý dependency của Spring Boot với **Spring AI BOM**.
-- Tạo cấu hình Maven hoặc Gradle có thể tái lập; kiểm tra runtime JDK và dependency thực tế.
-- Nhận biết các thay đổi trong API **chat memory** để chọn phiên bản phù hợp với nội dung đang học.
+- Choose a **Spring AI** branch compatible with **Spring Boot** and **Java**.
+- Distinguish how Spring Boot manages dependencies from the **Spring AI BOM**.
+- Create a reproducible Maven or Gradle configuration; verify the runtime JDK and resolved dependencies.
+- Recognize changes in the **chat memory** API to select the right version for what you are learning.
 
-Trong module này, `ChatMemory` quyết định những thông điệp được giữ để đưa lại vào prompt; `ChatMemoryRepository` đảm nhận việc lưu/truy xuất thông điệp theo mã hội thoại; `MessageChatMemoryAdvisor` kết nối memory với `ChatClient`. `VectorStoreChatMemoryAdvisor` có thể truy hồi ký ức liên quan theo ngữ nghĩa từ `VectorStore`. Nếu sử dụng tài liệu hoặc dependency sai nhánh, lập trình viên dễ gặp lỗi thiếu class, thay đổi phương thức hoặc khác biệt hành vi.
+In this module, `ChatMemory` decides which messages are kept to feed back into the prompt; `ChatMemoryRepository` handles storing/retrieving messages by conversation ID; `MessageChatMemoryAdvisor` connects memory to `ChatClient`. `VectorStoreChatMemoryAdvisor` can semantically retrieve relevant memories from a `VectorStore`. If you use documentation or dependencies from the wrong branch, developers easily run into missing classes, changed methods, or behavioral differences.
 
-## 2. Bảng tương thích Spring AI — Spring Boot — Java
+## 2. Spring AI — Spring Boot — Java Compatibility Matrix
 
-Theo tài liệu và thông báo phát hành chính thức tại ngày 28/11/2026:
+According to official documentation and release announcements as of November 28, 2026:
 
-| Nhánh Spring AI | Spring Boot tương thích | Java tối thiểu | Ý nghĩa với bài học Memory Advisors |
+| Spring AI Branch | Compatible Spring Boot | Minimum Java | Significance for Memory Advisors Lessons |
 | --- | --- | --- | --- |
-| **1.1.x** | **3.5.x** | 17 | Phù hợp nếu dự án đang ở Spring Boot 3.5 |
-| **2.0.x** | **4.0.x hoặc 4.1.x** | 17 | **Khuyến nghị cho các ví dụ `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor`** |
-| **2.1.x** | **4.2.x** | 17 | `ChatMemory`, repository liên quan và `MessageChatMemoryAdvisor` đã **deprecated** từ 2.1.0; ứng dụng mới nên xem xét Session Memory |
+| **1.1.x** | **3.5.x** | 17 | Suitable if the project is already on Spring Boot 3.5 |
+| **2.0.x** | **4.0.x or 4.1.x** | 17 | **Recommended for `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` examples** |
+| **2.1.x** | **4.2.x** | 17 | `ChatMemory`, related repositories, and `MessageChatMemoryAdvisor` are **deprecated** as of 2.1.0; new applications should consider Session Memory |
 
-Spring công bố **Spring AI 2.1.0 GA** cùng **2.0.3 GA** vào ngày 20/11/2026. Phiên bản 2.1.0 được xây dựng trên Spring Boot 4.2. Trong 2.1.0, các API `ChatMemory` cũ vẫn chạy nhưng đã được thông báo sẽ loại bỏ ở **3.0.0**; `VectorStoreChatMemoryAdvisor` không bị deprecated. Vì mục tiêu của module là thực hành trực tiếp `ChatMemory` và `ChatMemoryRepository`, **bài này chọn nhánh 2.0.x**.
+Spring announced **Spring AI 2.1.0 GA** alongside **2.0.3 GA** on November 20, 2026. Version 2.1.0 is built on Spring Boot 4.2. In 2.1.0, the legacy `ChatMemory` APIs still run, but they have been announced for removal in **3.0.0**; `VectorStoreChatMemoryAdvisor` is not deprecated. Because this module aims to practice `ChatMemory` and `ChatMemoryRepository` directly, **this lesson chooses the 2.0.x branch**.
 
-### Bộ phiên bản cụ thể để thực hành
+### Specific Version Stack for Practice
 
-| Thành phần | Phiên bản đề xuất | Giải thích |
+| Component | Recommended Version | Explanation |
 | --- | --- | --- |
-| **JDK** | **21** | Java LTS, đáp ứng mức Java 17+ của framework |
-| **Spring Boot** | **4.1.3** | Bản vá của nhánh 4.1.x tương thích với Spring AI 2.0.x |
-| **Spring AI** | **2.0.3** | Bản phát hành GA của nhánh 2.0.x, phù hợp với API memory trong bài |
-| **Maven** | **3.6.3+** | Mức tối thiểu do Spring Boot 4.1 công bố |
-| **Gradle** | **8.14+ thuộc 8.x, hoặc 9.x** | Các dòng Gradle Spring Boot 4.1 hỗ trợ |
+| **JDK** | **21** | Java LTS, satisfies the framework's Java 17+ baseline |
+| **Spring Boot** | **4.1.3** | Patch release of the 4.1.x branch compatible with Spring AI 2.0.x |
+| **Spring AI** | **2.0.3** | GA release of the 2.0.x branch, matching the memory APIs in this lesson |
+| **Maven** | **3.6.3+** | Minimum version published by Spring Boot 4.1 |
+| **Gradle** | **8.14+ in 8.x, or 9.x** | Gradle lines supported by Spring Boot 4.1 |
 
-> Java **21** là lựa chọn thực hành, **không phải yêu cầu tối thiểu**: Spring Boot 4.1.3 hỗ trợ từ Java 17. Trong dự án thực tế, còn phải kiểm tra JDK được hỗ trợ bởi driver, plugin build, SDK của model và môi trường triển khai.
+> Java **21** is a practical choice, **not a minimum requirement**: Spring Boot 4.1.3 supports Java 17 and above. In real projects, you also need to check the JDK supported by drivers, build plugins, model SDKs, and the deployment environment.
 
-### Chọn nhánh phù hợp trong ba tình huống
+### Choosing the Right Branch in Three Scenarios
 
-1. **Ứng dụng Spring Boot 3.5 đã hoạt động:** giữ Spring AI 1.1.x tương thích, lập kế hoạch nâng cấp riêng nếu cần.
-2. **Đang học `ChatMemory`, `MessageWindowChatMemory` và các advisor:** sử dụng **Spring Boot 4.1.x + Spring AI 2.0.x** để ví dụ tập trung đúng API.
-3. **Khởi tạo ứng dụng mới trên Spring Boot 4.2:** dùng **Spring AI 2.1.x** và nghiên cứu `SessionService`, `SessionRepository`, `SessionAdvisors`. Spring AI 2.1.x vẫn có thể chạy mã `ChatMemory` cũ, nhưng mã đó đã deprecated.
+1. **Existing Spring Boot 3.5 application:** keep the compatible Spring AI 1.1.x branch and plan a separate upgrade if needed.
+2. **Learning `ChatMemory`, `MessageWindowChatMemory`, and the advisors:** use **Spring Boot 4.1.x + Spring AI 2.0.x** so examples focus on the intended APIs.
+3. **Starting a new application on Spring Boot 4.2:** use **Spring AI 2.1.x** and explore `SessionService`, `SessionRepository`, and `SessionAdvisors`. Spring AI 2.1.x can still run legacy `ChatMemory` code, though that code is deprecated.
 
-Những giá trị `-SNAPSHOT`, `-M*`, `-RC*` biểu thị phiên bản phát triển hoặc trước GA. Với bài thực hành cần kết quả tái lập, dùng **bản GA được ghim chính xác** và chỉ thử preview khi có mục tiêu nghiên cứu cụ thể.
+Values such as `-SNAPSHOT`, `-M*`, and `-RC*` indicate development or pre-GA releases. For hands-on exercises requiring reproducible results, use **an exact pinned GA release** and try preview versions only when you have a specific research goal.
 
-## 3. Kiểm tra JDK và build tool
+## 3. Verifying the JDK and Build Tool
 
-Tại terminal của dự án, chạy:
+In your project terminal, run:
 
 ```bash
 java -version
 javac -version
 ```
 
-Cả hai nên báo **21** nếu làm theo bộ phiên bản đề xuất. `java` cho biết phiên bản chạy chương trình, `javac` là trình biên dịch. Kiểm tra thêm công cụ build đang chạy trên JDK nào:
+Both should report **21** if you are following the recommended version stack. `java` shows the runtime version, while `javac` is the compiler. Also check which JDK the build tool is running on:
 
 ```bash
-# Dự án Maven
+# Maven project
 ./mvnw -version
 
-# Hoặc dự án Gradle
+# Or Gradle project
 ./gradlew --version
 ```
 
-Trong **Windows PowerShell**, thay tương ứng bằng `.\mvnw.cmd -version` hoặc `.\gradlew.bat --version`. Nếu chưa có wrapper, có thể dùng `mvn -version` hoặc `gradle --version` đã cài. Chỉ dùng **một** công cụ build phù hợp với dự án.
+In **Windows PowerShell**, replace those with `.\mvnw.cmd -version` or `.\gradlew.bat --version`, respectively. If you do not have a wrapper yet, you can use an installed `mvn -version` or `gradle --version`. Use only **one** build tool appropriate for the project.
 
-Nếu `java -version` báo 21 nhưng Maven/Gradle lại báo 17 hoặc một JDK khác, kiểm tra `JAVA_HOME`, cấu hình IDE, Gradle JVM và Maven runner. Việc terminal có đúng JDK chưa bảo đảm tiến trình build đang dùng đúng JDK.
+If `java -version` reports 21 while Maven/Gradle reports 17 or another JDK, check `JAVA_HOME`, IDE settings, the Gradle JVM, and the Maven runner. Having the right JDK in your terminal does not guarantee the build process uses that same JDK.
 
-## 4. Thêm dependency theo đúng nhánh
+## 4. Adding Dependencies for the Right Branch
 
-Có thể tạo project tại [Spring Initializr](https://start.spring.io/), chọn **Java, Spring Boot 4.1.x, Java 21, Spring Web** và Maven hoặc Gradle. Spring AI cần một **model starter** để cung cấp `ChatModel`/`ChatClient.Builder`. Bài này dùng OpenAI làm ví dụ artifact; có thể thay bằng model starter phù hợp khác.
+You can generate a project at [Spring Initializr](https://start.spring.io/) by selecting **Java, Spring Boot 4.1.x, Java 21, Spring Web**, and Maven or Gradle. Spring AI requires a **model starter** to provide `ChatModel`/`ChatClient.Builder`. This lesson uses OpenAI as an example artifact; you can substitute another suitable model starter.
 
-### 4.1. Maven: Spring Boot parent và Spring AI BOM
+### 4.1. Maven: Spring Boot Parent and Spring AI BOM
 
-Ví dụ `pom.xml` tối thiểu:
+Minimal `pom.xml` example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -126,16 +126,16 @@ Ví dụ `pom.xml` tối thiểu:
 </project>
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `spring-boot-starter-parent` quản lý phiên bản thư viện Spring Boot/Spring Framework và cấu hình Maven mặc định.
-- `spring-ai-bom` quản lý các module do **Spring AI** phát hành. Nhờ vậy dependency `spring-ai-starter-model-openai` không phải tự khai báo version.
-- **Spring AI BOM không tự thiết lập Spring Boot**; hai version vẫn phải được chọn theo bảng tương thích.
-- Với bản **GA**, Maven Central là repository cần thiết và thường đã được Maven cấu hình mặc định. Không cần thêm kho snapshot.
+- `spring-boot-starter-parent` manages Spring Boot/Spring Framework library versions and default Maven configuration.
+- `spring-ai-bom` manages the modules published by **Spring AI**. Consequently, the `spring-ai-starter-model-openai` dependency does not need to declare its own version.
+- **The Spring AI BOM does not set the Spring Boot version**; both versions still have to be selected according to the compatibility matrix.
+- For **GA** releases, Maven Central is the required repository and is usually configured by Maven by default. No snapshot repository is needed.
 
-### 4.2. Gradle Groovy DSL: import hai BOM bằng `platform`
+### 4.2. Gradle Groovy DSL: Importing Both BOMs with `platform`
 
-Nếu project dùng `build.gradle`, có thể dùng cấu hình:
+If the project uses `build.gradle`, you can use this configuration:
 
 ```groovy
 plugins {
@@ -165,13 +165,13 @@ dependencies {
 }
 ```
 
-Ở đây `platform('org.springframework.boot:spring-boot-dependencies:4.1.3')` quản lý version cho Spring Boot, còn `platform('org.springframework.ai:spring-ai-bom:2.0.3')` quản lý version cho Spring AI. Với Gradle, nếu project đã áp dụng plugin `io.spring.dependency-management` do Initializr tạo, hãy duy trì cách quản lý dependency nhất quán thay vì thêm các override trùng lặp.
+Here, `platform('org.springframework.boot:spring-boot-dependencies:4.1.3')` manages versions for Spring Boot, while `platform('org.springframework.ai:spring-ai-bom:2.0.3')` manages versions for Spring AI. With Gradle, if the project already applies the `io.spring.dependency-management` plugin generated by Initializr, maintain a consistent dependency management approach rather than adding duplicate overrides.
 
-> **Không đưa API key vào `pom.xml`, `build.gradle` hoặc Git.** Khi cần gọi OpenAI thật, cấp `OPENAI_API_KEY` qua môi trường/cơ chế quản lý secret theo hướng dẫn nhà cung cấp. Chạy lệnh phân giải dependency và biên dịch **không cần phát sinh request tính phí** tới mô hình.
+> **Do not commit API keys to `pom.xml`, `build.gradle`, or Git.** When making real OpenAI calls, provide `OPENAI_API_KEY` via environment variables or a secret management mechanism per the provider's guidance. Running dependency resolution and compilation **does not trigger billable requests** to the model.
 
-## 5. Kiểm tra đúng API Memory Advisors
+## 5. Verifying the Right Memory Advisors API
 
-Trong Spring AI 2.0.x, `MessageWindowChatMemory` giữ một cửa sổ thông điệp gần đây. `ChatMemoryRepository` đảm nhiệm lưu trữ, còn `MessageChatMemoryAdvisor` làm cầu nối đưa memory vào `ChatClient`. Ví dụ cấu hình Java:
+In Spring AI 2.0.x, `MessageWindowChatMemory` retains a window of recent messages. `ChatMemoryRepository` handles storage, while `MessageChatMemoryAdvisor` acts as the bridge feeding memory into `ChatClient`. Java configuration example:
 
 ```java
 package com.example.memory;
@@ -205,31 +205,31 @@ public class MemoryConfiguration {
 }
 ```
 
-Khi ứng dụng dùng model starter và chưa định nghĩa repository khác, Spring AI có thể tự cấu hình `InMemoryChatMemoryRepository` cho `ChatMemoryRepository`. `maxMessages(10)` giới hạn **số thông điệp**, không phải 10 lượt hỏi đáp hay 10 token. Đây là bộ nhớ ngữ cảnh phục vụ prompt, **không thay thế một kho lịch sử chat đầy đủ để audit**.
+When an application uses a model starter and has not defined another repository, Spring AI can auto-configure `InMemoryChatMemoryRepository` as the `ChatMemoryRepository`. `maxMessages(10)` limits **the number of messages**, not 10 Q&A turns or 10 tokens. This is context memory for building prompts, **not a replacement for a full chat history store for auditing**.
 
-Ví dụ một lời gọi `ChatClient` có conversation ID:
+Example of a `ChatClient` call with a conversation ID:
 
 ```java
 String conversationId = "demo-conversation-001";
 
 String reply = chatClient.prompt()
-        .user("Tôi đang học Spring AI Memory Advisors.")
+        .user("I am learning Spring AI Memory Advisors.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Lần gọi kế tiếp với **cùng conversation ID** có thể lấy lại ngữ cảnh đó. Dùng ID khác sẽ đọc memory của cuộc hội thoại khác. Đối với các memory advisor của Spring AI 2.0.x, **conversation ID là tham số bắt buộc**; thiếu tham số có thể phát sinh `IllegalArgumentException`.
+A subsequent call with the **same conversation ID** can retrieve that context. Using a different ID reads the memory of a different conversation. For Spring AI 2.0.x memory advisors, **conversation ID is a required parameter**; omitting it can throw an `IllegalArgumentException`.
 
-### Chọn repository khi cần lưu dữ liệu lâu dài
+### Choosing a Repository When Long-Term Storage Is Needed
 
-| Repository | Đặc điểm | Phù hợp |
+| Repository | Characteristics | Best Fit |
 | --- | --- | --- |
-| `InMemoryChatMemoryRepository` | Lưu trong RAM của tiến trình, mất khi ứng dụng dừng | Demo, phát triển cục bộ |
-| `JdbcChatMemoryRepository` | Lưu trong cơ sở dữ liệu quan hệ; cần DataSource và schema | Ứng dụng có yêu cầu lưu memory qua restart |
-| Vector store + `VectorStoreChatMemoryAdvisor` | Tra cứu theo độ tương đồng ngữ nghĩa, cần embedding model | Truy hồi thông điệp cũ liên quan chủ đề |
+| `InMemoryChatMemoryRepository` | Stored in process RAM, lost when the application stops | Demos, local development |
+| `JdbcChatMemoryRepository` | Stored in a relational database; requires a DataSource and schema | Applications that must retain memory across restarts |
+| Vector store + `VectorStoreChatMemoryAdvisor` | Looks up by semantic similarity, requires an embedding model | Retrieving older topic-relevant messages |
 
-Nếu thực hành JDBC trên nhánh 2.0.x, bổ sung dependency sau vào **Maven `<dependencies>`** hoặc thay bằng khai báo tương đương trong Gradle:
+If practicing JDBC on the 2.0.x branch, add the following dependency to **Maven `<dependencies>`** or replace it with the equivalent declaration in Gradle:
 
 ```xml
 <dependency>
@@ -238,9 +238,9 @@ Nếu thực hành JDBC trên nhánh 2.0.x, bổ sung dependency sau vào **Mave
 </dependency>
 ```
 
-Dependency JDBC cũng cần driver, DataSource và kế hoạch migration schema phù hợp; chỉ thêm starter không làm ứng dụng tự có cơ sở dữ liệu. `VectorStoreChatMemoryAdvisor` cần module advisor vector store và một `VectorStore` hoạt động; không nên nhầm với repository lưu danh sách thông điệp.
+The JDBC dependency also requires a driver, DataSource, and an appropriate schema migration plan; adding the starter alone does not give the application a database. `VectorStoreChatMemoryAdvisor` requires the vector store advisor module and a working `VectorStore`; it should not be confused with a repository that stores a message list.
 
-## 6. Kiểm tra dependency thực tế và biên dịch
+## 6. Checking Resolved Dependencies and Compiling
 
 ### Maven
 
@@ -259,18 +259,18 @@ Dependency JDBC cũng cần driver, DataSource và kế hoạch migration schema
 ./gradlew compileJava
 ```
 
-Trên Windows, thay `./mvnw` bằng `.\mvnw.cmd` và `./gradlew` bằng `.\gradlew.bat`. Chạy đúng công cụ của project, không cần cả Maven lẫn Gradle.
+On Windows, replace `./mvnw` with `.\mvnw.cmd` and `./gradlew` with `.\gradlew.bat`. Run the tool used by your project; you do not need both Maven and Gradle.
 
-Một cấu hình đạt yêu cầu phải cho thấy:
+A valid configuration must show that:
 
-1. Maven/Gradle đang chạy trên JDK hợp lệ, không chỉ shell báo đúng Java.
-2. Các module Spring AI được chọn từ **một nhánh 2.0.3**, không lẫn `1.1.x`, `2.1.x` hay `-SNAPSHOT` ngoài ý muốn.
-3. Các module Spring Boot/Spring Framework theo bộ dependency do **Spring Boot 4.1.x** quản lý, không bị ép các version khác.
-4. Class cấu hình memory dùng `ChatMemory` và `MessageChatMemoryAdvisor` biên dịch thành công.
+1. Maven/Gradle is running on a valid JDK, not just that the shell reports the right Java version.
+2. Spring AI modules are resolved from **a single 2.0.3 branch**, without unintended mixing of `1.1.x`, `2.1.x`, or `-SNAPSHOT` versions.
+3. Spring Boot/Spring Framework modules follow the dependency set managed by **Spring Boot 4.1.x**, without forced version overrides.
+4. The memory configuration class using `ChatMemory` and `MessageChatMemoryAdvisor` compiles cleanly.
 
-**BUILD SUCCESS** chỉ xác nhận build/dependency. Để xác nhận thực sự có memory, cần chạy thêm thử nghiệm với model provider đã cấu hình và kiểm tra kết quả/lưu trữ; các request gọi mô hình có thể phát sinh chi phí.
+**BUILD SUCCESS** only confirms the build and dependencies. To confirm that memory actually works, you need to run additional tests with a configured model provider and inspect the results/storage; requests sent to a model may incur costs.
 
-## 7. Sơ đồ quan hệ các thành phần
+## 7. Component Relationship Diagram
 
 ```mermaid
 flowchart TD
@@ -281,52 +281,52 @@ flowchart TD
     ADVISOR --> MEMORY["MessageWindowChatMemory"]
     MEMORY --> REPO["ChatMemoryRepository"]
     REPO --> INMEMORY["InMemory: demo"]
-    REPO --> JDBC["JDBC: lưu qua restart"]
+    REPO --> JDBC["JDBC: persist across restarts"]
     AI -.-> SEMANTIC["VectorStoreChatMemoryAdvisor"]
     SEMANTIC --> STORE["VectorStore + EmbeddingModel"]
 ```
 
-Trong luồng truyền thống, **advisor** đọc/ghi memory theo conversation ID, **memory** áp dụng chính sách cửa sổ, còn **repository** lưu thông điệp. Nhánh `VectorStore` là cách truy hồi ngữ nghĩa riêng, phải được cấu hình rõ ràng.
+In the traditional flow, the **advisor** reads/writes memory by conversation ID, **memory** applies the windowing policy, and the **repository** stores messages. The `VectorStore` branch is a separate semantic retrieval approach and must be configured explicitly.
 
-## 8. Xử lý lỗi thường gặp
+## 8. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` / `invalid target release` | JDK chạy ứng dụng hoặc build thấp hơn mức yêu cầu | Kiểm tra `java`, `javac`, `mvnw/gradlew`, `JAVA_HOME`, IDE và Gradle JVM |
-| Không tìm thấy artifact của Spring AI | Thiếu BOM, sai tên starter hoặc dùng repository không phù hợp | Import BOM, tra artifact của **đúng nhánh**, dùng Maven Central cho GA |
-| `NoSuchMethodError` / `ClassNotFoundException` | Nhiều nhánh thư viện không tương thích cùng nằm trên classpath | Đọc dependency tree/insight, bỏ version override gây xung đột và xem Upgrade Notes |
-| `MessageChatMemoryAdvisor` bị deprecated | Dự án đã nâng lên **Spring AI 2.1.x** | Với bài học API cũ, chọn 2.0.x; với hệ thống mới, tìm hiểu `SessionAdvisors` |
-| Thiếu `ChatClient.Builder` / `ChatModel` bean | Thiếu model starter hoặc auto-configuration chưa thỏa | Kiểm tra starter và thiết lập provider |
-| Lỗi thiếu conversation ID | Không truyền `ChatMemory.CONVERSATION_ID` cho request | Truyền conversation ID hợp lệ, có phạm vi người dùng/cuộc hội thoại |
-| Hội thoại mất khi restart | Dùng repository in-memory | Dùng repository lưu bền vững, định nghĩa schema, migration và chính sách dữ liệu |
-| Không đọc lại đủ tool-call trung gian | Một số repository/advisor truyền thống không ghi toàn bộ vòng tool-call | Kiểm tra giới hạn của đúng phiên bản; dùng Session Memory khi cần lưu/replay đầy đủ |
+| `UnsupportedClassVersionError` / `invalid target release` | Runtime or build JDK is lower than required | Check `java`, `javac`, `mvnw/gradlew`, `JAVA_HOME`, IDE, and Gradle JVM |
+| Spring AI artifact not found | Missing BOM, wrong starter name, or wrong repository | Import the BOM, verify artifact names for the **right branch**, use Maven Central for GA |
+| `NoSuchMethodError` / `ClassNotFoundException` | Incompatible library branches on the classpath | Inspect dependency tree/insight, remove conflicting version overrides, and review Upgrade Notes |
+| `MessageChatMemoryAdvisor` is deprecated | Project has been upgraded to **Spring AI 2.1.x** | For legacy API lessons, choose 2.0.x; for new systems, explore `SessionAdvisors` |
+| Missing `ChatClient.Builder` / `ChatModel` bean | Missing model starter or auto-configuration conditions not met | Check the starter and provider configuration |
+| Missing conversation ID error | `ChatMemory.CONVERSATION_ID` not passed in the request | Pass a valid conversation ID scoped to the user/conversation |
+| Conversation lost on restart | Using the in-memory repository | Use a persistent repository, define schema, migrations, and data policies |
+| Incomplete intermediate tool-call replay | Some traditional repositories/advisors do not persist the full tool-call loop | Check version-specific limitations; use Session Memory when full persistence/replay is needed |
 
-### Những điều phải thiết kế trước khi triển khai memory thực tế
+### Things to Design Before Deploying Memory in Production
 
-- **Quyền riêng tư:** xác thực quyền sở hữu conversation ID ở backend; không để người dùng tự đọc lại hội thoại của người khác bằng cách đổi ID. Cần có chính sách xóa, TTL, phân quyền và mã hóa.
-- **Giới hạn ngữ cảnh và chi phí:** `maxMessages` là giới hạn số message, không phải token; theo dõi độ dài prompt và chi phí gọi mô hình. Với vector store, cần thêm giới hạn kết quả truy hồi và chi phí embedding.
-- **Tính nhất quán:** kho memory trong RAM của từng instance không cung cấp lịch sử chung cho ứng dụng chạy nhiều instance. Chọn kho lưu trữ chia sẻ và cân nhắc thứ tự/đồng thời ghi thông điệp.
-- **Dữ liệu nhạy cảm:** tránh in toàn bộ prompt hoặc memory vào log; chính sách bảo vệ phải áp dụng cả với bản ghi vector hóa và metadata.
+- **Privacy:** verify conversation ID ownership on the backend; do not let users read another user's conversation simply by changing the ID. Deletion policies, TTL, authorization, and encryption are required.
+- **Context limits and cost:** `maxMessages` limits message count, not tokens; monitor prompt length and model call costs. For a vector store, also set retrieval result limits and watch embedding costs.
+- **Consistency:** in-RAM memory on each instance does not provide shared history across multi-instance applications. Choose a shared store and consider message write ordering and concurrency.
+- **Sensitive data:** avoid printing full prompts or memory to logs; protection policies must also apply to vectorized records and metadata.
 
-## 9. Bài thực hành
+## 9. Hands-on Exercise
 
-**Tình huống:** Tạo trợ lý học tập dùng Spring Boot **4.1.3**, Spring AI **2.0.3**, JDK **21**, lưu tối đa **10 message** gần nhất.
+**Scenario:** Build a study assistant using Spring Boot **4.1.3**, Spring AI **2.0.3**, and JDK **21** that retains up to the **10 most recent messages**.
 
-1. Tạo project bằng Maven hoặc Gradle, import đúng các BOM và model starter; chạy lệnh kiểm tra JDK và dependency.
-2. Định nghĩa `MessageWindowChatMemory` với `maxMessages(10)` và gắn `MessageChatMemoryAdvisor` vào `ChatClient`.
-3. Gửi câu hỏi “Tôi học Spring AI Memory Advisors” với ID `student-a-thread-1`; gửi tiếp câu “Tôi đang học gì?” với **cùng ID** rồi quan sát ngữ cảnh được tái sử dụng.
-4. Gửi câu hỏi với ID `student-b-thread-1` và xác minh memory giữa hai ID không bị trộn. Với môi trường nhiều người dùng, ID phải được gắn với người dùng đã xác thực.
-5. Khởi động lại ứng dụng dùng memory in-memory: giải thích vì sao lịch sử biến mất. Nêu thay đổi cần thiết khi chuyển sang JDBC và khi chuyển từ Spring AI 2.0.x lên 2.1.x.
+1. Create a project with Maven or Gradle, import the proper BOMs and model starter, and run the JDK and dependency verification commands.
+2. Define `MessageWindowChatMemory` with `maxMessages(10)` and attach `MessageChatMemoryAdvisor` to `ChatClient`.
+3. Send the prompt “I am learning Spring AI Memory Advisors” with ID `student-a-thread-1`; then send “What am I learning?” with the **same ID** and observe the context being reused.
+4. Send a prompt with ID `student-b-thread-1` and verify that memory between the two IDs is not mixed. In multi-user environments, IDs must be bound to an authenticated user.
+5. Restart the application using in-memory storage: explain why history disappears. State the changes required when switching to JDBC and when upgrading from Spring AI 2.0.x to 2.1.x.
 
-**Tiêu chí hoàn thành:** giải thích được quan hệ **Java → Spring Boot → Spring AI**, quản lý đúng phiên bản bằng BOM, biên dịch được cấu hình memory, phân biệt memory in-memory/JDBC/vector và chỉ ra rủi ro conversation ID cùng chi phí context.
+**Completion criteria:** explain the **Java → Spring Boot → Spring AI** relationship, manage versions properly with BOMs, compile the memory configuration, distinguish in-memory/JDBC/vector memory, and identify conversation ID risks and context costs.
 
-## 10. Nguồn tài liệu chính thức
+## 10. Official Documentation Sources
 
-- [Spring AI — Getting Started (BOM và Spring Boot compatibility)](https://docs.spring.io/spring-ai/reference/getting-started.html)
+- [Spring AI — Getting Started (BOM and Spring Boot compatibility)](https://docs.spring.io/spring-ai/reference/getting-started.html)
 - [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html)
 - [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 - [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html)
-- [Spring AI 2.1.0 GA và 2.0.3 GA — thông báo 20/11/2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
+- [Spring AI 2.1.0 GA and 2.0.3 GA — November 20, 2026 announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
 - [Spring Boot 4.1 — System Requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html)
 - [Spring AI — GitHub Releases](https://github.com/spring-projects/spring-ai/releases)

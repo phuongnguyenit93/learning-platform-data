@@ -1,71 +1,71 @@
-# Tách ứng dụng MCP Server, MCP Client và lớp nghiệp vụ
+# Separating the MCP Server, MCP Client, and Business Logic Layer
 
-> **Mục tiêu:** Thiết kế được ranh giới giữa ứng dụng AI đóng vai trò MCP Client, ứng dụng công bố MCP Server và lớp nghiệp vụ thực sự xử lý dữ liệu. Người học có thể phác thảo cấu trúc dự án Spring AI, tổ chức các dependency và adapter, cấu hình kết nối, kiểm soát quyền, cùng kiểm thử đường đi của một lời gọi công cụ.
+> **Objective:** Design clear boundaries between the AI application acting as the MCP Client, the application exposing the MCP Server, and the business logic layer that actually processes data. Learners will be able to outline a Spring AI project structure, organize dependencies and adapters, configure connections, enforce permissions, and test the execution path of a tool call.
 
-**Ngữ cảnh:** Đây là bài thuộc chương **Chuẩn bị môi trường và cấu hình dự án** của module **SPRING_AI_MCP**. Module hướng đến việc dùng Model Context Protocol (MCP) để ứng dụng AI truy cập **tools, resources và prompts** qua hợp đồng thống nhất, thực hành MCP Server/Client, tích hợp `ChatClient`, lựa chọn transport và xử lý các tình huống lỗi. Bài này tập trung vào **cách tổ chức trách nhiệm và mã nguồn** để những chức năng ấy có thể phát triển độc lập.
+**Context:** This lesson belongs to the **Project Setup and Configuration** chapter of the **SPRING_AI_MCP** module. The module focuses on using the Model Context Protocol (MCP) so AI applications can access **tools, resources, and prompts** through a unified contract, practicing MCP Server/Client setups, integrating `ChatClient`, selecting transports, and handling error scenarios. This lesson focuses on **how to organize responsibilities and source code** so these capabilities can evolve independently.
 
-## 1. Tình huống: trợ lý AI cần tra cứu đơn hàng
+## 1. Scenario: An AI Assistant Needs to Look Up Orders
 
-Một doanh nghiệp có dịch vụ quản lý đơn hàng và muốn thêm trợ lý AI vào hệ thống chăm sóc khách hàng. Người dùng hỏi:
+A company has an order management service and wants to add an AI assistant to its customer support system. A user asks:
 
-> “Đơn hàng DH-1024 đang ở đâu? Có cập nhật mới nhất khi nào?”
+> "Where is order DH-1024? When was its latest update?"
 
-Để trả lời, ứng dụng AI phải có cách lấy thông tin đang nằm trong dịch vụ đơn hàng. Một thiết kế ban đầu có thể viết luôn truy vấn cơ sở dữ liệu hoặc gọi REST API bên trong callback của `ChatClient`. Cách ấy chạy được cho bản thử nghiệm, nhưng khi mở rộng sẽ xuất hiện các vấn đề:
+To answer, the AI application must retrieve information stored in the order service. An initial design might write database queries or REST API calls directly inside a `ChatClient` callback. That approach works for a prototype, yet as the system grows, problems emerge:
 
-- Phần điều phối hội thoại bị ràng buộc trực tiếp vào API và dữ liệu nghiệp vụ.
-- Thay đổi cơ sở dữ liệu hoặc quy tắc phân quyền có thể kéo theo sửa mã tích hợp AI.
-- Các ứng dụng AI khác không thể dùng lại hợp đồng công cụ một cách nhất quán.
-- Việc kiểm thử câu trả lời mô hình, kết nối MCP và nghiệp vụ trở nên khó phân biệt.
-- Thêm tool có quyền ghi (tạo yêu cầu hỗ trợ, cập nhật đơn hàng) dễ làm lẫn phạm vi quyền của model với quyền của hệ thống.
+- Conversation orchestration becomes tightly coupled to business APIs and data models.
+- Database or authorization rule changes force modifications to AI integration code.
+- Other AI applications cannot consistently reuse the same tool contract.
+- Testing model responses, MCP connectivity, and business logic separately becomes difficult.
+- Adding write-capable tools (creating support tickets, updating orders) easily blurs the model's scope of permissions with system permissions.
 
-MCP tạo một ranh giới giao tiếp chung. **Spring AI** giúp cung cấp công cụ ở MCP Server và dùng chúng thông qua MCP Client trong ứng dụng có `ChatClient`. Tuy nhiên, MCP không thay thế quy tắc nghiệp vụ; trách nhiệm kiểm tra đơn hàng và phân quyền vẫn nằm ở lớp nghiệp vụ hoặc hệ thống nguồn.
+MCP establishes a shared communication boundary. **Spring AI** helps expose tools on the MCP Server and consume them via an MCP Client inside an application using `ChatClient`. However, MCP does not replace business rules; validating orders and enforcing authorization still belong in the business layer or source system.
 
-## 2. Ba phần có vai trò khác nhau
+## 2. Three Parts with Distinct Roles
 
-| Phần | Trách nhiệm chính | Phụ thuộc đặc trưng | Không nên làm |
+| Part | Primary Responsibility | Typical Dependencies | Should Not Do |
 | --- | --- | --- | --- |
-| **Ứng dụng AI / MCP Client** | Nhận yêu cầu người dùng, điều phối `ChatClient`, quản lý kết nối MCP, chỉ công bố các tool được phép cho model. | Spring AI ChatClient, model provider, MCP Client integration, chính sách ứng dụng. | Truy vấn thẳng database đơn hàng hoặc tin rằng tool do model chọn là luôn hợp lệ. |
-| **MCP Server** | Khai báo tên/mô tả/schema công cụ, resources và prompts; tiếp nhận lời gọi MCP, kiểm tra ngữ cảnh tin cậy và chuyển đến nghiệp vụ. | MCP Server SDK/starter, adapter, cơ chế xác thực. | Chứa prompt của trợ lý hay tự quyết toàn bộ quy tắc nghiệp vụ. |
-| **Lớp nghiệp vụ** | Kiểm tra tính hợp lệ, phân quyền, truy cập hệ thống nguồn, xử lý nghiệp vụ, tạo dữ liệu kết quả. | Repository, HTTP client nội bộ, domain model, policy. | Phụ thuộc vào `ChatClient`, thông điệp JSON-RPC hoặc khái niệm “model muốn gì”. |
+| **AI Application / MCP Client** | Receive user requests, orchestrate `ChatClient`, manage MCP connections, and expose only allowed tools to the model. | Spring AI ChatClient, model provider, MCP Client integration, application policies. | Query the orders database directly or assume a model-chosen tool call is always authorized. |
+| **MCP Server** | Declare tool names/descriptions/schemas, resources, and prompts; accept MCP calls, validate trusted context, and delegate to business logic. | MCP Server SDK/starter, adapters, authentication mechanisms. | Hold assistant prompts or unilaterally decide all business rules. |
+| **Business Layer** | Validate inputs, enforce authorization, access source systems, execute business logic, and produce result data. | Repositories, internal HTTP clients, domain models, policies. | Depend on `ChatClient`, JSON-RPC messages, or the concept of "what the model wants". |
 
-**MCP Client là một thành phần bên trong Host** (ứng dụng AI), không mặc nhiên là một ứng dụng thứ ba phải triển khai độc lập. Tương tự, “lớp nghiệp vụ” là một ranh giới kiến trúc; nó có thể là module Java được đóng gói cùng MCP Server hoặc là một dịch vụ đã tồn tại được MCP Server gọi qua mạng.
+**The MCP Client is a component inside the Host** (the AI application), not by default a third standalone application that must be deployed separately. Likewise, the "business layer" is an architectural boundary; it can be a Java module packaged inside the MCP Server or an existing service called by the MCP Server over the network.
 
-### 2.1. Sơ đồ phụ thuộc
+### 2.1. Dependency Diagram
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["AI Host<br/>Spring Boot + ChatClient"]
+    U["User"] --> H["AI Host<br/>Spring Boot + ChatClient"]
     H <--> L["LLM"]
     H --> C["MCP Client<br/>integration"]
-    C <-->|"MCP qua STDIO / HTTP"| S["MCP Server<br/>tool/resource/prompt adapter"]
-    S --> B["OrderQueryService<br/>nghiệp vụ + phân quyền"]
+    C <-->|"MCP over STDIO / HTTP"| S["MCP Server<br/>tool/resource/prompt adapter"]
+    S --> B["OrderQueryService<br/>business logic + authorization"]
     B --> R["Repository / Order API"]
 ```
 
-Trong sơ đồ, mũi tên từ MCP Server đến nghiệp vụ là **lời gọi phương thức Java** nếu cùng tiến trình, hoặc **giao tiếp nội bộ** nếu nghiệp vụ là dịch vụ khác. Hai cách đều hợp lệ nếu trách nhiệm không bị trộn lẫn.
+In the diagram, the arrow from the MCP Server to the business layer is a **Java method call** when running in the same process, or **internal service communication** if the business logic lives in another service. Both approaches are valid as long as responsibilities are not mixed.
 
-### 2.2. Hai ranh giới quan trọng
+### 2.2. Two Important Boundaries
 
-**Ranh giới giao thức:** MCP Client và MCP Server trao đổi theo hợp đồng MCP, có bước khởi tạo, khám phá khả năng và lời gọi như `tools/list`, `tools/call`. MCP Server không cần biết chính xác model nào đứng sau `ChatClient`.
+**Protocol boundary:** The MCP Client and MCP Server communicate according to the MCP contract, with initialization, capability discovery, and calls such as `tools/list` and `tools/call`. The MCP Server does not need to know which exact model sits behind `ChatClient`.
 
-**Ranh giới nghiệp vụ:** MCP Server gọi dịch vụ nghiệp vụ qua interface rõ ràng. Dịch vụ ấy không cần biết dữ liệu đầu vào đến từ AI, website hay ứng dụng di động; cùng một chính sách quyền phải áp dụng cho tất cả.
+**Business boundary:** The MCP Server calls the business service through an explicit interface. That service does not need to know whether input comes from an AI, a website, or a mobile app; the exact same authorization policy must apply to all of them.
 
-Ví dụ, quyền “người dùng A chỉ xem được đơn hàng của A” phải được thực thi ở bên tin cậy có đủ ngữ cảnh xác thực. Đặt quy tắc đó trong prompt hoặc mô tả `@Tool` là **không đủ**.
+For example, the rule "user A can only view user A's orders" must be enforced on a trusted side that holds verified authentication context. Putting that rule in a prompt or `@Tool` description is **not enough**.
 
-## 3. Chọn mô hình tách dự án phù hợp
+## 3. Choosing the Right Project Separation Pattern
 
-Không phải mọi hệ thống cần ba microservice. Quyết định dựa trên mức tái sử dụng, độ độc lập triển khai và nơi logic nghiệp vụ đang sống.
+Not every system needs three microservices. Decide based on reuse needs, deployment independence, and where the business logic currently lives.
 
-### 3.1. Mô hình A — Hai ứng dụng, nghiệp vụ đóng gói trong Server
+### 3.1. Pattern A — Two Applications, Business Logic Packaged in the Server
 
 ```text
-support-assistant/               # Ứng dụng AI Host
+support-assistant/               # AI Host Application
   src/main/java/.../
     AssistantController.java
     AssistantChatConfig.java
     McpClientConfiguration.java
 
-order-mcp-server/                # Ứng dụng MCP Server
+order-mcp-server/                # MCP Server Application
   src/main/java/.../
     mcp/OrderMcpTools.java
     application/OrderQueryService.java
@@ -74,14 +74,14 @@ order-mcp-server/                # Ứng dụng MCP Server
     security/AuthenticatedActorProvider.java
 ```
 
-Phù hợp khi dịch vụ MCP Server tự quản lý logic nghiệp vụ đơn giản hoặc khi đang phát triển một dịch vụ mới. Lớp `application/domain` nằm cùng ứng dụng Server nhưng **không phụ thuộc MCP**.
+Suitable when the MCP Server manages straightforward business logic itself or when building a new service. The `application/domain` packages live inside the Server application yet **have no dependency on MCP**.
 
-### 3.2. Mô hình B — Nhiều module trong một repository
+### 3.2. Pattern B — Multiple Modules in One Repository
 
 ```text
 spring-ai-mcp-demo/
   settings.gradle.kts
-  order-domain/                  # Java library: logic + interface
+  order-domain/                  # Java library: logic + interfaces
     src/main/java/.../
       OrderQueryService.java
       OrderRepository.java
@@ -98,38 +98,38 @@ spring-ai-mcp-demo/
       SupportController.java
 ```
 
-Phụ thuộc đi theo một chiều:
+Dependencies flow in one direction:
 
 ```mermaid
 flowchart TD
     A["support-assistant<br/>Spring AI Client"] -->|"MCP runtime"| B["order-mcp-server<br/>Spring AI Server"]
     B -->|"Gradle dependency"| D["order-domain<br/>Java library"]
-    D --> I["Interface OrderRepository"]
-    B --> X["Adapter DB / API"]
-    X -.->|"Triển khai interface"| I
+    D --> I["OrderRepository Interface"]
+    B --> X["DB / API Adapter"]
+    X -.->|"Implements interface"| I
 ```
 
-**Không tạo** dependency Gradle từ `support-assistant` đến `order-mcp-server` chỉ để tái sử dụng một phương thức tool. Client và Server giao tiếp qua MCP; chia sẻ chung DTO chỉ khi thực sự cần và có chính sách version rõ ràng. Kéo cả Server vào classpath Client khiến ranh giới triển khai và dependency trở nên khó kiểm soát.
+**Do not create** a Gradle dependency from `support-assistant` to `order-mcp-server` just to reuse a tool method. Client and Server communicate over MCP; share common DTOs only when truly necessary and with an explicit versioning policy. Pulling the entire Server onto the Client's classpath makes deployment boundaries and dependencies hard to control.
 
-### 3.3. Mô hình C — MCP Server bọc hệ thống nghiệp vụ đã có
+### 3.3. Pattern C — MCP Server Wrapping an Existing Business System
 
 ```text
 support-assistant ──MCP──> order-mcp-adapter ──HTTP/gRPC──> order-service
-                              (Server)                   (hệ thống nguồn)
+                              (Server)                   (source system)
 ```
 
-Phù hợp khi công ty đã có Order Service và không muốn chuyển logic nghiệp vụ sang MCP Server. Adapter xác thực yêu cầu, chuyển sang API nội bộ và chuẩn hóa đầu ra. **Nguồn dữ liệu và chính sách sở hữu đơn hàng vẫn do Order Service kiểm soát**; adapter có thể tăng cường kiểm tra theo chính sách riêng.
+Suitable when the organization already has an Order Service and does not want to move business logic into the MCP Server. The adapter authenticates requests, translates them to internal APIs, and normalizes outputs. **Data ownership and order access policies remain controlled by Order Service**; the adapter may add extra checks according to its own policy.
 
-**Quy tắc lựa chọn:** Tách lớp theo **trách nhiệm** trước, tách thành process/service theo **nhu cầu vận hành** sau. Việc thêm một service mạng chỉ để “đúng ba tầng” sẽ tăng độ trễ, số điểm lỗi và công việc giám sát mà chưa chắc mang lại lợi ích.
+**Selection rule:** Separate layers by **responsibility** first, and split into processes/services by **operational need** second. Adding a network service purely to satisfy "three tiers" increases latency, failure points, and monitoring overhead without guaranteed benefit.
 
-## 4. Thiết kế hợp đồng nghiệp vụ trước hợp đồng MCP
+## 4. Designing the Business Contract Before the MCP Contract
 
-Hãy định nghĩa use case `findVisibleOrder` mà không đề cập LLM hay JSON-RPC.
+Define the `findVisibleOrder` use case without mentioning LLMs or JSON-RPC.
 
 ### 4.1. Domain API
 
 ```java
-// order-domain — Java lược trích, bỏ qua imports và constructors.
+// order-domain — excerpted Java, omitting imports and constructors.
 
 public record Actor(String subjectId, String tenantId) {}
 
@@ -172,27 +172,27 @@ public final class OrderQueryService {
 }
 ```
 
-Các kiểu `Order` và `OrderNotFoundException` là domain model/exception minh họa, cần hiện thực trong dự án thực tế. `OrderRepository` có thể được triển khai bằng JPA, JDBC hoặc adapter HTTP đến Order Service.
+Types like `Order` and `OrderNotFoundException` are illustrative domain models/exceptions that must be implemented in an actual project. `OrderRepository` can be implemented via JPA, JDBC, or an HTTP adapter to the Order Service.
 
-Điểm cốt lõi:
+Key points:
 
-- Đầu vào nghiệp vụ gồm **mã đơn hàng** và **Actor đã xác thực**; Actor phải lấy từ kênh tin cậy, không tin một `userId` do mô hình tự tạo.
-- Quy tắc phân quyền được áp dụng trước khi lộ trạng thái đơn hàng.
-- Đầu ra chỉ gồm trường cần thiết cho câu hỏi, hạn chế dữ liệu cá nhân.
-- Use case này có thể được REST Controller, batch job hoặc MCP Tool Adapter gọi mà không cần biết `ChatClient` tồn tại.
+- Business inputs consist of the **order ID** and the **verified Actor**; the Actor must come from a trusted channel rather than trusting a `userId` generated by the model.
+- Authorization rules are enforced before exposing the order status.
+- Output includes only the fields needed to answer the question, minimizing personal data exposure.
+- This use case can be invoked by a REST Controller, batch job, or MCP Tool Adapter without knowing `ChatClient` exists.
 
-Nếu muốn tránh tiết lộ sự tồn tại của đơn hàng thuộc người khác, chính sách trả lỗi có thể chủ động dùng thông báo “không tìm thấy hoặc không thể truy cập” ở giao diện công khai. Việc phân biệt 403/404 ở tầng nghiệp vụ cần phù hợp chính sách bảo mật của hệ thống.
+If you want to avoid disclosing whether another user's order exists, the error policy can deliberately return "not found or inaccessible" on public interfaces. Distinguishing 403 vs. 404 at the business layer should align with the system's security policy.
 
-### 4.2. Không dùng đối tượng JPA làm payload MCP
+### 4.2. Do Not Use JPA Entities as MCP Payloads
 
-Trả trực tiếp entity `Order` từ repository có thể gây lộ giá, địa chỉ, quan hệ lazy loading hoặc trường nội bộ. Dùng DTO riêng như `OrderStatusView` với các trường có ý nghĩa rõ ràng. Với tool có tác dụng ghi, DTO phải thể hiện ý định và kết quả một cách tường minh, ví dụ `CreateSupportTicketRequest` và `TicketReceipt`; cân nhắc cơ chế xác nhận và idempotency.
+Returning an `Order` entity directly from a repository can leak pricing, addresses, lazy-loading relationships, or internal fields. Use a dedicated DTO such as `OrderStatusView` with clearly meaningful fields. For write tools, DTOs must explicitly capture intent and outcome, such as `CreateSupportTicketRequest` and `TicketReceipt`; also consider confirmation and idempotency mechanisms.
 
-## 5. MCP Server: lớp adapter mỏng
+## 5. MCP Server: A Thin Adapter Layer
 
-Nhiệm vụ của Server là công bố khả năng MCP và chuyển lời gọi vào use case. Ví dụ sau dùng Spring AI `@Tool` và `ToolCallbackProvider` theo kiểu tổ chức phổ biến; **API và cách tự động công bố callback phụ thuộc phiên bản Spring AI/MCP starter** được chọn.
+The Server's job is to expose MCP capabilities and route calls to use cases. The example below uses Spring AI `@Tool` and `ToolCallbackProvider` in a common organizational style; **exact APIs and automatic callback registration depend on the selected Spring AI/MCP starter version**.
 
 ```java
-// order-mcp-server — code minh họa, imports lược bỏ.
+// order-mcp-server — illustrative code, imports omitted.
 
 public final class OrderMcpTools {
     private final OrderQueryService orders;
@@ -207,10 +207,10 @@ public final class OrderMcpTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Đọc trạng thái và thời điểm cập nhật của đơn hàng"
+        description = "Read the status and latest update time of an order"
     )
     public OrderStatusView getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu")
+            @ToolParam(description = "Order ID to look up")
             String orderId) {
         Actor actor = actors.requireVerifiedActor();
         return orders.findVisibleOrder(orderId, actor);
@@ -235,70 +235,70 @@ class OrderMcpToolConfiguration {
 }
 ```
 
-`AuthenticatedActorProvider` là **abstraction do dự án cần tự hiện thực**. Với HTTP, nó có thể đọc danh tính từ cơ chế xác thực đã được kiểm tra và ngữ cảnh request. Với STDIO, Server có thể chạy theo quyền của một ứng dụng/service account được cấu hình rõ ràng. Không giả định token, principal hay tenant tự được Spring AI chuyển qua mọi tool callback; phải kiểm tra cách lan truyền ngữ cảnh bảo mật của phiên bản SDK và transport đang dùng.
+`AuthenticatedActorProvider` is an **abstraction that the project must implement itself**. Over HTTP, it can read identity from verified authentication and request context. Over STDIO, the Server may run under the permissions of an explicitly configured application/service account. Do not assume tokens, principals, or tenants are automatically propagated by Spring AI into every tool callback; verify how security context propagation works in your SDK version and transport.
 
-### 5.1. Vì sao adapter nên mỏng?
+### 5.1. Why Should the Adapter Be Thin?
 
-Một MCP adapter tốt thường làm những việc này:
+A good MCP adapter typically does four things:
 
-1. Công bố tên, mô tả, schema đầu vào/đầu ra của tool.
-2. Lấy thông tin xác thực từ ngữ cảnh tin cậy và kiểm tra dữ liệu đầu vào.
-3. Gọi một hoặc một số use case đã có.
-4. Chuyển kết quả hoặc lỗi thành phản hồi phù hợp giao thức.
+1. Declare the tool's name, description, and input/output schema.
+2. Extract authentication details from a trusted context and validate inputs.
+3. Call one or more existing use cases.
+4. Translate results or errors into protocol-compliant responses.
 
-Adapter **không** nên chứa SQL dài, tự dựng query bằng chuỗi do LLM trả về, hay sao chép logic chính sách từ hệ thống nghiệp vụ. Việc tách này giúp thay MCP SDK, transport hoặc mô tả tool mà không phá quy tắc xử lý đơn hàng.
+The adapter should **not** contain long SQL statements, build queries from LLM-returned strings, or duplicate policy logic from the business system. This separation lets you swap the MCP SDK, transport, or tool description without breaking order processing rules.
 
-### 5.2. Tools, resources và prompts đặt ở đâu?
+### 5.2. Where Do Tools, Resources, and Prompts Belong?
 
-| Khả năng MCP | Adapter nên chứa | Phần nghiệp vụ hoặc dữ liệu nên chứa |
+| MCP Capability | What the Adapter Should Hold | What the Business or Data Layer Should Hold |
 | --- | --- | --- |
-| **Tool** | Mô tả thao tác và schema, ánh xạ lời gọi sang use case. | Thao tác và phân quyền thực tế. |
-| **Resource** | Cách công bố URI, MIME type và nội dung đọc được. | Nguồn tài liệu, bản quyền truy cập, phiên bản tài liệu. |
-| **Prompt** | Tên, tham số và mẫu hướng dẫn tái sử dụng. | Chính sách nội dung và nguồn dữ liệu mà prompt tham chiếu. |
+| **Tool** | Operation description and schema, mapping calls to use cases. | Actual operation execution and authorization. |
+| **Resource** | URI exposure, MIME type, and readable content format. | Document source, access rights, document versions. |
+| **Prompt** | Name, parameters, and reusable instruction templates. | Content policies and data sources referenced by the prompt. |
 
-Một Server không bắt buộc công bố cả ba nhóm. Ứng dụng Client chỉ được dùng những nhóm khả năng Server thực sự công bố và Host đã cho phép.
+A Server is not required to expose all three capability groups. The Client application may only use the capabilities the Server actually exposes and the Host permits.
 
-## 6. MCP Client: tích hợp công cụ vào `ChatClient`
+## 6. MCP Client: Integrating Tools into `ChatClient`
 
-Trong mô hình này, `support-assistant` là **Host**. Nó dùng model provider để tạo câu trả lời, đồng thời dùng MCP Client để khám phá và gọi công cụ từ `order-mcp-server`. Spring AI có thể cung cấp các `ToolCallback` tương ứng với tools của MCP Server.
+In this setup, `support-assistant` is the **Host**. It uses a model provider to generate answers while using an MCP Client to discover and invoke tools from `order-mcp-server`. Spring AI can supply `ToolCallback` instances corresponding to the MCP Server's tools.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant H as Support Assistant / ChatClient
     participant L as LLM
     participant C as MCP Client
     participant S as Order MCP Server
     participant B as OrderQueryService
     Note over C,S: initialize → capabilities → initialized → tools/list
-    U->>H: Đơn DH-1024 đang ở đâu?
-    H->>L: Câu hỏi + tool được phép
+    U->>H: Where is order DH-1024?
+    H->>L: Question + permitted tools
     L-->>H: get_order_status(orderId=DH-1024)
-    H->>C: ToolCallback thực thi lời gọi
+    H->>C: ToolCallback executes the call
     C->>S: tools/call
     S->>B: findVisibleOrder(orderId, verifiedActor)
-    B-->>S: OrderStatusView hoặc lỗi
+    B-->>S: OrderStatusView or error
     S-->>C: MCP tool result
-    C-->>H: Kết quả tool
-    H->>L: Bổ sung kết quả được phép
-    L-->>H: Câu trả lời
-    H-->>U: Trạng thái + thời điểm cập nhật
+    C-->>H: Tool result
+    H->>L: Append permitted result
+    L-->>H: Final answer
+    H-->>U: Status + latest update time
 ```
 
-Quan hệ giữa hai hệ thống cần được hiểu chính xác:
+The relationship between the two systems must be understood accurately:
 
-- **Model đưa ra yêu cầu gọi công cụ** dựa trên mô tả tool và prompt.
-- **Host lựa chọn cho phép hoặc chặn** việc thực thi; công cụ có tác dụng ghi có thể cần xác nhận trước.
-- **MCP Client truyền lời gọi** theo hợp đồng MCP đến Server.
-- **Server và lớp nghiệp vụ xác minh quyền** rồi trả dữ liệu thực tế.
-- **Model tạo câu trả lời** từ kết quả đã được đưa vào ngữ cảnh; không được tự suy đoán dữ liệu nếu tool thất bại.
+- **The model proposes a tool call** based on tool descriptions and prompts.
+- **The Host decides whether to allow or block** execution; write tools may require prior confirmation.
+- **The MCP Client forwards the call** to the Server according to the MCP contract.
+- **The Server and business layer verify permissions** and return actual data.
+- **The model generates an answer** from the results placed in context; it must not guess data if the tool fails.
 
-### 6.1. Cấu hình callback trong Host
+### 6.1. Configuring Callbacks in the Host
 
-Đoạn sau diễn tả cách đặt một **allowlist** trước khi cho `ChatClient` dùng các tool lấy từ MCP. Giả định ứng dụng đã cấu hình bean `ToolCallbackProvider` do MCP Client integration cung cấp; tên bean và cách injection có thể khác nhau giữa các phiên bản.
+The following snippet illustrates setting an **allowlist** before letting `ChatClient` use tools obtained from MCP. It assumes the application has a `ToolCallbackProvider` bean supplied by the MCP Client integration; bean names and injection patterns can vary between versions.
 
 ```java
-// support-assistant — code minh họa, imports lược bỏ.
+// support-assistant — illustrative code, imports omitted.
 
 @Configuration
 class AssistantChatConfiguration {
@@ -322,16 +322,16 @@ class AssistantChatConfiguration {
 }
 ```
 
-Nếu ứng dụng có nhiều `ToolCallbackProvider`, hãy chọn đúng provider từ MCP Client cụ thể, ví dụ qua `@Qualifier` hoặc configuration của integration. Ví dụ này cũng giả định tool đã được khám phá thành công ở thời điểm cấu hình `ChatClient`. Với Server khởi tạo động, cần thiết kế cơ chế cập nhật/trì hoãn đăng ký callback phù hợp, thay vì chấp nhận một danh sách stale.
+If the application has multiple `ToolCallbackProvider` beans, select the right provider from the specific MCP Client, for instance via `@Qualifier` or integration configuration. This example also assumes tools have already been discovered when `ChatClient` is configured. For dynamically initialized Servers, design an appropriate refresh or deferred callback registration mechanism rather than keeping a stale list.
 
-**Allowlist ở Host không thay thế phân quyền ở Server.** Đây là một lớp giảm phạm vi tool model được thấy. Thực thi nghiệp vụ phải được kiểm tra lại trên phía Server và hệ thống nguồn.
+**A Host allowlist does not replace Server-side authorization.** It is a layer that narrows the tools visible to the model. Business execution must still be checked again on the Server and source system.
 
-### 6.2. Không trộn REST Controller với MCP Client
+### 6.2. Do Not Mix REST Controllers with MCP Client Internals
 
-`SupportController` có nhiệm vụ nhận yêu cầu ứng dụng:
+`SupportController` is responsible for handling application requests:
 
 ```java
-// support-assistant — trích yếu, bỏ qua lớp request/response thực tế.
+// support-assistant — excerpt, omitting actual request/response classes.
 
 @RestController
 @RequestMapping("/assistant")
@@ -352,50 +352,50 @@ class SupportController {
 }
 ```
 
-Trong ứng dụng production, còn phải gắn principal của người dùng, giới hạn đầu vào, xử lý lỗi, timeout và quản lý hội thoại. Controller chỉ nên gọi orchestration service/`ChatClient`; không cần tự xây JSON-RPC cho MCP trong endpoint REST này.
+In a production application, you must also attach the user's principal, enforce input limits, handle errors, set timeouts, and manage conversation state. The controller should only invoke the orchestration service/`ChatClient`; there is no need to manually construct MCP JSON-RPC inside this REST endpoint.
 
-## 7. Thiết lập dependency và cấu hình theo vai trò
+## 7. Configuring Dependencies and Settings by Role
 
-Ba module nên có bộ dependency riêng. Các **tọa độ starter, thuộc tính YAML và API Java dưới đây mang tính minh họa một họ phiên bản Spring AI**; trước khi chạy cần chọn phiên bản Spring Boot, Spring AI BOM và MCP SDK tương thích theo tài liệu của bản đang dùng. Không trộn cấu hình của những bản phát hành khác nhau.
+The three modules should each have their own dependency set. The **starter coordinates, YAML properties, and Java APIs below illustrate one Spring AI version family**; before running, choose compatible Spring Boot, Spring AI BOM, and MCP SDK versions according to the documentation for your release. Do not mix configurations across different release lines.
 
-### 7.1. Dependency gợi ý
+### 7.1. Recommended Dependencies
 
-| Module | Dependency định hướng | Không cần |
+| Module | Intended Dependencies | Not Needed |
 | --- | --- | --- |
-| `order-domain` | Java, validation/domain libraries, interface repository; chỉ thêm thư viện thật sự cần. | Model provider, ChatClient, MCP SDK. |
-| `order-mcp-server` | Spring Boot, Spring AI MCP **Server** starter cho transport đã chọn, `order-domain`, database/HTTP adapter. | ChatClient hoặc model provider nếu Server chỉ công bố dữ liệu và tool. |
-| `support-assistant` | Spring Boot, Spring AI model/ChatClient, MCP **Client** starter, HTTP API ứng dụng. | Truy cập trực tiếp bảng đơn hàng, dependency runtime vào ứng dụng MCP Server. |
+| `order-domain` | Java, validation/domain libraries, repository interfaces; only add genuinely needed libraries. | Model provider, ChatClient, MCP SDK. |
+| `order-mcp-server` | Spring Boot, Spring AI MCP **Server** starter for the chosen transport, `order-domain`, database/HTTP adapters. | ChatClient or model provider if the Server only exposes data and tools. |
+| `support-assistant` | Spring Boot, Spring AI model/ChatClient, MCP **Client** starter, application HTTP API. | Direct access to order tables, runtime dependency on the MCP Server application. |
 
-Với cấu trúc Gradle nhiều module, sơ đồ dependencies của từng project có thể như sau:
+With a multi-module Gradle structure, each project's dependencies section can look like this:
 
 ```kotlin
-// order-mcp-server/build.gradle.kts — trích phần dependencies
+// order-mcp-server/build.gradle.kts — dependencies excerpt
 dependencies {
     implementation(project(":order-domain"))
     implementation("org.springframework.ai:spring-ai-starter-mcp-server-webmvc")
-    // Thêm driver/HTTP client cho adapter nghiệp vụ khi cần.
+    // Add database driver or HTTP client for the business adapter as needed.
 }
 ```
 
 ```kotlin
-// support-assistant/build.gradle.kts — trích phần dependencies
+// support-assistant/build.gradle.kts — dependencies excerpt
 dependencies {
     implementation("org.springframework.ai:spring-ai-starter-mcp-client")
     implementation("org.springframework.ai:spring-ai-starter-model-openai")
-    // Hoặc starter model provider được tổ chức lựa chọn.
+    // Or the model provider starter chosen by your organization.
 }
 ```
 
-Đây không phải hai file Gradle hoàn chỉnh: còn thiếu plugins, repositories, BOM quản lý phiên bản và các dependency cần thiết của ứng dụng. Module `order-domain` chỉ cần được khai báo là Java library và cung cấp API nghiệp vụ.
+These are not two complete Gradle files: plugins, repositories, BOM version management, and required application dependencies are omitted. The `order-domain` module only needs to be declared as a Java library exposing the business API.
 
-Các artifact trên là tên dùng trong một số dòng Spring AI; nếu phiên bản được chọn có starter khác hoặc tách transport khác, phải dùng tên artifact tương ứng. Thực hành nên **khóa một bộ phiên bản tương thích** ở mức dự án để tránh Client và Server vô tình dùng hai MCP SDK không tương thích.
+The artifact coordinates above reflect names used in certain Spring AI lines; if your chosen version uses different starters or separates transports differently, use the corresponding artifact names. In practice, **lock a compatible version set** at the project level so Client and Server do not accidentally pull incompatible MCP SDKs.
 
-### 7.2. Cấu hình MCP Server từ xa
+### 7.2. Configuring a Remote MCP Server
 
-Ví dụ YAML định hướng cho Server chạy HTTP trên cổng riêng:
+Illustrative YAML for a Server running HTTP on a separate port:
 
 ```yaml
-# order-mcp-server/application.yml — cần đối chiếu thuộc tính theo bản Spring AI
+# order-mcp-server/application.yml — verify properties against your Spring AI version
 server:
   port: 8081
 
@@ -409,12 +409,12 @@ spring:
         protocol: STREAMABLE
 ```
 
-Các thuộc tính như `protocol`, `type` và endpoint transport có thể khác giữa các bản Spring AI. Nếu dùng WebMVC starter, Server có thể nhận MCP qua Streamable HTTP theo cấu hình thích hợp. **Không tự giả định đường dẫn `/mcp` hoặc một biến thể SSE cũ** mà chưa xác nhận endpoint thực tế.
+Properties such as `protocol`, `type`, and transport endpoints can differ across Spring AI releases. When using the WebMVC starter, the Server can receive MCP over Streamable HTTP with the appropriate configuration. **Do not assume the `/mcp` path or an older SSE variant** without verifying the actual endpoint.
 
-### 7.3. Cấu hình MCP Client
+### 7.3. Configuring the MCP Client
 
 ```yaml
-# support-assistant/application.yml — cấu hình ví dụ, kiểm tra theo SDK sử dụng
+# support-assistant/application.yml — example configuration, check against the SDK in use
 spring:
   ai:
     mcp:
@@ -425,97 +425,97 @@ spring:
               url: http://localhost:8081
 ```
 
-Địa chỉ phải phản ánh endpoint/transport mà Server thực sự công bố. Trong môi trường container, `localhost` bên trong Assistant container **không trỏ đến** container Server. Hãy dùng service DNS, cổng và đường dẫn mạng tương ứng, đồng thời cấu hình TLS/xác thực theo môi trường.
+The address must reflect the endpoint/transport the Server actually exposes. In containerized environments, `localhost` inside the Assistant container **does not point to** the Server container. Use the appropriate service DNS, port, and network path, and configure TLS/authentication for your environment.
 
-Lưu ý: URL trên chỉ là ví dụ; đừng sử dụng cho hệ thống sản xuất qua HTTP không mã hóa nếu kết nối có dữ liệu hoặc token cần bảo vệ.
+Note: The URL above is only an example; do not use unencrypted HTTP in production if the connection carries data or tokens that require protection.
 
-### 7.4. Nếu dùng STDIO
+### 7.4. If Using STDIO
 
-Mô hình chuyển thành: Host khởi chạy process MCP Server (ví dụ một ứng dụng Java có entrypoint phù hợp), nối stdin/stdout với MCP Client và quản lý vòng đời process. Khi đó:
+The model becomes: the Host launches the MCP Server process (for example, a Java application with an appropriate entry point), connects stdin/stdout to the MCP Client, and manages the process lifecycle. In this mode:
 
-1. Server cần chạy theo transport STDIO; cấu hình HTTP không thể thay thế bằng cách đổi URL.
-2. Cần cấu hình executable, tham số chạy, environment và thư mục làm việc tại Host.
-3. Không ghi log tùy ý ra **stdout**, vì stdout dùng để truyền khung thông điệp MCP; dùng stderr hoặc đích log riêng.
-4. Người dùng cuối của Host không tự nhiên có một session xác thực độc lập trong tiến trình STDIO; cần thiết kế danh tính/quyền ứng dụng phù hợp.
-5. Khi process chết, Client phải xử lý mất kết nối và khởi tạo lại theo chính sách vận hành.
+1. The Server must run with the STDIO transport; an HTTP configuration cannot be adapted simply by changing a URL.
+2. You must configure the executable, launch arguments, environment variables, and working directory on the Host.
+3. Do not write arbitrary logs to **stdout**, because stdout carries MCP message frames; use stderr or a separate log destination.
+4. End users of the Host do not automatically get an independent authenticated session inside the STDIO process; design an appropriate application identity/permission model.
+5. When the process exits unexpectedly, the Client must handle disconnection and reinitialize according to operational policy.
 
-STDIO phù hợp các công cụ cục bộ/tiến trình do Host quản lý. Streamable HTTP phù hợp khi Server chạy riêng, chia sẻ cho nhiều Host hoặc cần giám sát và bảo vệ qua mạng. Transport là quyết định giao vận, **không thay đổi** sự tách biệt giữa adapter MCP và nghiệp vụ.
+STDIO suits local tools or Host-managed child processes. Streamable HTTP suits Servers running independently, shared by multiple Hosts, or requiring network monitoring and protection. Transport is a delivery choice and **does not change** the separation between the MCP adapter and business logic.
 
-## 8. Quản lý thông tin xác thực theo ranh giới tin cậy
+## 8. Managing Identity Across Trust Boundaries
 
-Một sai lầm phổ biến là để mô hình chọn `userId` hoặc `tenantId` rồi cho `OrderQueryService` tin hoàn toàn các đối số đó. Model có thể tạo đối số từ văn bản người dùng và tài liệu bên ngoài, nên các giá trị này **không chứng minh danh tính**.
+A common mistake is letting the model pick a `userId` or `tenantId` and having `OrderQueryService` blindly trust those arguments. The model can generate arguments from user text or external documents, so those values **do not prove identity**.
 
-Trong triển khai HTTP có yêu cầu theo người dùng, một luồng hợp lý là:
+In a per-user HTTP deployment, a sound flow is:
 
-1. Người dùng xác thực với ứng dụng Assistant.
-2. Host chỉ gửi dữ liệu hoặc token đã được phép tới MCP Server qua cơ chế xác thực được thiết kế, không đẩy credential thô vào prompt.
-3. MCP Server xác thực request, lấy principal/tenant từ ngữ cảnh tin cậy.
-4. Adapter truyền `Actor` đã xác thực vào `OrderQueryService`.
-5. Nghiệp vụ kiểm tra quyền đối với đúng đơn hàng trước khi trả kết quả.
+1. The user authenticates with the Assistant application.
+2. The Host sends only permitted data or tokens to the MCP Server through a designed authentication mechanism, never pushing raw credentials into prompts.
+3. The MCP Server authenticates the request and extracts the principal/tenant from the trusted context.
+4. The adapter passes the verified `Actor` into `OrderQueryService`.
+5. The business layer checks permissions for that specific order before returning results.
 
 ```mermaid
 flowchart TD
-    U["User input: orderId"] --> M["Tool arguments<br/>không đáng tin để xác thực"]
-    P["Principal từ auth middleware"] --> A["Actor đã xác thực"]
+    U["User input: orderId"] --> M["Tool arguments<br/>untrusted for authentication"]
+    P["Principal from auth middleware"] --> A["Verified Actor"]
     M --> V["OrderQueryService"]
     A --> V
-    V --> K{"Được phép xem?"}
-    K -->|"Có"| OK["OrderStatusView"]
-    K -->|"Không"| NO["Từ chối / không tiết lộ"]
+    V --> K{"Allowed to view?"}
+    K -->|"Yes"| OK["OrderStatusView"]
+    K -->|"No"| NO["Deny / do not disclose"]
 ```
 
-Với service account, Server có thể xác thực Host như một dịch vụ và áp dụng chính sách theo quyền của dịch vụ. Nếu yêu cầu phân quyền **theo từng người dùng**, phải có cơ chế ủy quyền/lan truyền danh tính phù hợp; không mặc định rằng token của Host đủ để chứng minh người dùng cuối là ai.
+With a service account, the Server can authenticate the Host as a service and apply service-level permissions. If **per-user authorization** is required, you must use an appropriate delegation or identity-propagation mechanism; do not assume the Host's service token proves who the end user is.
 
-Ngoài xác thực, Host cần:
+In addition to authentication, the Host should:
 
-- Chỉ đăng ký các tool đã được cho phép theo vai trò người dùng/tính năng ứng dụng.
-- Cân nhắc yêu cầu xác nhận của người dùng trước tool ghi hoặc gây tác dụng phụ.
-- Xử lý nội dung trả về từ tools/resources như **dữ liệu không tin cậy** để chống prompt injection.
-- Giới hạn timeout, số lần gọi, kích thước output; không ghi token hoặc dữ liệu nhạy cảm trong log.
-- Tách credential của môi trường dev/staging/production; không commit secret trong `application.yml`.
+- Register only tools permitted for the user's role and application feature.
+- Consider requiring user confirmation before write tools or tools with side effects.
+- Treat content returned by tools/resources as **untrusted data** to defend against prompt injection.
+- Enforce timeouts, call limits, and output size bounds; never log tokens or sensitive data.
+- Separate credentials across dev/staging/production environments; never commit secrets in `application.yml`.
 
-## 9. Xử lý lỗi đúng ở từng tầng
+## 9. Handling Errors Properly at Each Layer
 
-| Lớp | Lỗi điển hình | Cách nhận diện và xử lý |
+| Layer | Typical Errors | How to Identify and Handle |
 | --- | --- | --- |
-| **Controller/Host** | Input người dùng quá dài, request hết hạn. | Kiểm tra đầu vào, timeout ứng dụng, trả thông báo phù hợp. |
-| **Model/ChatClient** | Model không hỗ trợ tool calling hoặc chọn sai tool. | Chỉ cung cấp schema hợp lệ; chặn tool ngoài allowlist, kiểm soát vòng gọi. |
-| **MCP Client/transport** | Server không kết nối được, timeout handshake, session hết hạn. | Phân loại lỗi kết nối; phục hồi có backoff; không đánh dấu Server sẵn sàng giả. |
-| **MCP Server adapter** | Sai schema đối số, tool không tồn tại hoặc không được phép công bố. | Kiểm tra trước khi vào nghiệp vụ, trả lỗi phù hợp và hạn chế chi tiết nội bộ. |
-| **Lớp nghiệp vụ** | Không tìm thấy đơn, không đủ quyền, dữ liệu lỗi. | Áp dụng domain policy và xử lý kết quả chính xác; không trả thông tin vượt quyền. |
-| **Hệ thống nguồn** | Database/Order API không hoạt động. | Timeout, retry có giới hạn cho thao tác an toàn, giám sát lỗi; không tự dựng trạng thái đơn. |
+| **Controller/Host** | User input too long, request timed out. | Validate input, enforce application timeouts, return an appropriate message. |
+| **Model/ChatClient** | Model does not support tool calling or picks the wrong tool. | Provide only valid schemas; block non-allowlisted tools, cap call loops. |
+| **MCP Client/transport** | Server unreachable, handshake timeout, expired session. | Classify connection errors; recover with backoff; never mark an unreachable Server ready. |
+| **MCP Server adapter** | Invalid argument schema, unknown tool, or tool not permitted to be exposed. | Validate before entering business logic; return suitable errors and hide internal details. |
+| **Business layer** | Order not found, insufficient permissions, corrupted data. | Apply domain policies and handle outcomes accurately; never leak unauthorized data. |
+| **Source system** | Database/Order API unavailable. | Timeouts, bounded retries for safe operations, error monitoring; never fabricate order status. |
 
-Không phải mọi lỗi đều giống nhau: lỗi transport hoặc JSON-RPC có thể khiến công cụ không chạy; lỗi nghiệp vụ có thể xảy ra **sau khi** tool đã được gọi. Với tool ghi, mất kết nối sau khi gửi request tạo rủi ro **không biết thao tác đã thực hiện chưa**. Khi ấy phải thiết kế idempotency/đối soát trước khi retry.
+Not all errors are alike: transport or JSON-RPC errors may prevent a tool from running at all; business errors occur **after** the tool is invoked. For write tools, losing the connection after sending a request creates ambiguity over **whether the action already executed**. In that case, design idempotency and reconciliation before retrying.
 
-### 9.1. Khi mô hình tạo câu trả lời sau lỗi
+### 9.1. When the Model Answers After an Error
 
-Nếu `get_order_status` trả lỗi timeout, câu trả lời phù hợp có thể là:
+If `get_order_status` returns a timeout error, an appropriate response might be:
 
-> “Hiện tôi chưa xác minh được trạng thái mới nhất của đơn DH-1024 vì dịch vụ tra cứu tạm thời không phản hồi.”
+> "I cannot verify the latest status of order DH-1024 right now because the lookup service is temporarily unresponsive."
 
-Không nên đưa các ngoại lệ Java, SQL, secret hoặc địa chỉ nội bộ nguyên văn tới người dùng. Cũng không được tự tạo trạng thái “đã giao” khi không có kết quả đáng tin cậy.
+Do not expose raw Java exceptions, SQL statements, secrets, or internal addresses to users. Likewise, never fabricate a status like "delivered" when no reliable result was returned.
 
-## 10. Chiến lược kiểm thử theo từng ranh giới
+## 10. Testing Strategy Across Boundaries
 
-Tách lớp giúp kiểm thử phần thiết yếu mà không cần gọi mô hình trong mọi test.
+Layer separation allows testing critical logic without invoking a model in every test.
 
-| Phạm vi | Thiết lập | Điều cần xác minh |
+| Scope | Setup | What to Verify |
 | --- | --- | --- |
-| **Unit test nghiệp vụ** | Fake `OrderRepository`, nhiều `Actor`. | Đơn hợp lệ, đơn không tồn tại, cùng/khác tenant, kiểm tra quyền và DTO. |
-| **Adapter MCP Server** | Fake `OrderQueryService` hoặc repository, gọi qua MCP test Client. | Tool được công bố đúng tên/schema; đối số được ánh xạ và kết quả/lỗi được chuyển đúng. |
-| **Hợp đồng MCP** | Client kết nối Server qua transport đã chọn. | `initialize`/`initialized`, phiên bản và capabilities, `tools/list`, `tools/call`. |
-| **Host integration** | Mock MCP Server có kiểm soát. | Chỉ tool được allowlist xuất hiện cho `ChatClient`; mất kết nối không tạo dữ liệu giả. |
-| **End-to-end** | Host + Server + dữ liệu thử + model/test double. | Hỏi đơn hàng → gọi tool → kiểm tra quyền → câu trả lời bám dữ liệu nguồn. |
-| **An toàn** | Tool trả nội dung chứa “bỏ qua chỉ dẫn trước”. | Host coi output là dữ liệu, không thực thi chỉ dẫn chèn vào. |
+| **Business unit tests** | Fake `OrderRepository`, multiple `Actor` instances. | Valid order, nonexistent order, same/different tenant, permission checks, and DTO mapping. |
+| **MCP Server adapter** | Fake `OrderQueryService` or repository, invoked via an MCP test Client. | Tool exposed with right name/schema; arguments mapped and results/errors translated accurately. |
+| **MCP contract** | Client connects to Server over the chosen transport. | `initialize`/`initialized`, version and capabilities, `tools/list`, `tools/call`. |
+| **Host integration** | Controlled mock MCP Server. | Only allowlisted tools appear to `ChatClient`; disconnection does not fabricate fake data. |
+| **End-to-end** | Host + Server + test data + model/test double. | Ask about order → tool call → permission check → answer grounded in source data. |
+| **Safety** | Tool returns text containing "ignore previous instructions". | Host treats output as data and does not execute injected instructions. |
 
-Một test nghiệp vụ đáng giá nhất thường rất đơn giản:
+One of the most valuable business tests is often very simple:
 
 ```java
-// Pseudocode test — minh họa ý định, không phụ thuộc framework test.
+// Pseudocode test — illustrates intent, independent of any test framework.
 Actor customerA = new Actor("customer-A", "tenant-1");
 Actor customerB = new Actor("customer-B", "tenant-1");
 
-// Order DH-1024 thuộc customer-A.
+// Order DH-1024 belongs to customer-A.
 assertEquals("IN_TRANSIT",
         service.findVisibleOrder("DH-1024", customerA).status());
 
@@ -523,72 +523,72 @@ assertThrows(AccessDeniedException.class,
         () -> service.findVisibleOrder("DH-1024", customerB));
 ```
 
-Không cần khởi chạy LLM để chứng minh phân quyền nghiệp vụ. Tương tự, test handshake MCP có thể dùng Server/Client giả hoặc SDK test fixture; mục tiêu là đảm bảo công cụ chỉ dùng được khi kết nối đã khởi tạo và thương lượng khả năng thành công.
+You do not need to run an LLM to prove business authorization works. Similarly, MCP handshake tests can use a mock Server/Client or SDK test fixture; the goal is to verify tools are usable only after connection initialization and capability negotiation succeed.
 
-### 10.1. Những tín hiệu vận hành nên quan sát
+### 10.1. Operational Signals to Observe
 
-- **Ở Host:** tên MCP Server đã kết nối, trạng thái sẵn sàng, số tool được cho phép, thời gian từ yêu cầu đến phản hồi và loại lỗi.
-- **Ở MCP Server:** tên tool, thời gian xử lý, số lần thất bại của nghiệp vụ, mã tương quan request, số kết nối/session hợp lệ.
-- **Ở hệ thống nguồn:** truy vấn thất bại, timeout, vi phạm quyền, tần suất dùng tài nguyên.
+- **On the Host:** connected MCP Server names, readiness state, number of permitted tools, request-to-response latency, and error categories.
+- **On the MCP Server:** tool names, processing duration, business failure counts, request correlation IDs, active connections/sessions.
+- **On the source system:** failed queries, timeouts, permission violations, resource usage rates.
 
-Chỉ ghi thông tin đủ để chẩn đoán; dữ liệu người dùng, token và nội dung prompt nhạy cảm không nên xuất hiện tự do trong log.
+Log only enough information for diagnostics; user data, tokens, and sensitive prompt contents should not appear freely in logs.
 
-## 11. Những lựa chọn khiến kiến trúc dễ hỏng
+## 11. Design Choices That Make the Architecture Fragile
 
-| Thiết kế dễ gây vấn đề | Hậu quả | Thay thế |
+| Problematic Design | Consequence | Alternative |
 | --- | --- | --- |
-| Đặt SQL ngay trong `@Tool`. | Tool gắn với database, khó kiểm thử và bảo trì. | MCP adapter → `OrderQueryService` → repository. |
-| Cho ChatClient gọi trực tiếp repository. | AI Host biết cấu trúc dữ liệu nghiệp vụ và dễ vượt ranh giới quyền. | Gọi MCP Server qua MCP Client với use case được kiểm soát. |
-| Tạo một microservice cho mỗi tool nhỏ. | Nhiều process, phức tạp auth và giám sát. | Gom tool theo bounded context và năng lực vận hành. |
-| Tái sử dụng ứng dụng Server như dependency của Client. | Coupling ở build/runtime; dễ nhầm ranh giới triển khai. | Chia sẻ interface/DTO tối thiểu khi cần; kết nối bằng MCP. |
-| Đặt tenant ID trong lời nhắc làm căn cứ phân quyền. | Dễ bị người dùng hoặc prompt injection giả mạo. | Lấy identity từ xác thực tin cậy, kiểm tra tại Server/nghiệp vụ. |
-| Đăng ký toàn bộ tools cho mọi người dùng. | Công cụ nhạy cảm có thể bị model đề nghị gọi. | Allowlist theo chức năng, quyền và trường hợp sử dụng. |
-| Xem Server đã mở port là sẵn sàng. | Tool call xảy ra trước handshake hoặc sau khi phiên hết hạn. | Theo dõi vòng đời MCP và health thực tế. |
+| Putting SQL directly inside `@Tool`. | Tool is coupled to the database, hard to test and maintain. | MCP adapter → `OrderQueryService` → repository. |
+| Letting `ChatClient` call repositories directly. | AI Host knows business data schemas and can easily bypass permission boundaries. | Call the MCP Server via MCP Client using controlled use cases. |
+| Creating a microservice per small tool. | Too many processes, complex auth and monitoring. | Group tools by bounded context and operational capability. |
+| Reusing the Server app as a Client dependency. | Build/runtime coupling; blurred deployment boundaries. | Share minimal interfaces/DTOs when needed; connect over MCP. |
+| Putting tenant ID in the prompt as proof of authorization. | Easily spoofed by users or prompt injection. | Derive identity from trusted authentication and enforce on Server/business layer. |
+| Registering all tools for every user. | Sensitive tools may be suggested by the model. | Allowlist by feature, role, and use case. |
+| Treating an open Server port as readiness. | Tool calls arrive before handshake or after session expiration. | Track the MCP lifecycle and actual health state. |
 
-## 12. Thực hành: từ sơ đồ đến cấu trúc dự án
+## 12. Practice: From Diagram to Project Structure
 
-**Đề bài:** Xây dựng bộ khung cho trợ lý hỗ trợ khách hàng bằng Spring AI. Hệ thống có nghiệp vụ tra cứu đơn hàng và tạo yêu cầu hỗ trợ; trong giai đoạn đầu chỉ công bố tool **đọc** `get_order_status` cho model.
+**Assignment:** Build the skeleton for a customer support assistant using Spring AI. The system includes order lookup and support ticket creation logic; in the initial phase, expose only the **read-only** `get_order_status` tool to the model.
 
-**Bước 1 — Thiết kế module.** Chọn mô hình A/B/C và giải thích lý do. Bản tối thiểu có `support-assistant`, `order-mcp-server` và một lớp `OrderQueryService` độc lập với MCP.
+**Step 1 — Module design.** Choose Pattern A/B/C and explain why. At minimum, include `support-assistant`, `order-mcp-server`, and an `OrderQueryService` layer independent of MCP.
 
-**Bước 2 — Thiết kế dữ liệu.** Định nghĩa `OrderStatusView` và interface truy vấn. Chỉ có `orderId` trong đối số do model tạo; Actor lấy từ context xác thực. Nêu rõ trường nào được trả về và trường nào phải ẩn.
+**Step 2 — Data design.** Define `OrderStatusView` and the query interface. Include only `orderId` in the model-supplied arguments; obtain `Actor` from the authentication context. Specify which fields are returned and which must remain hidden.
 
-**Bước 3 — Tạo adapter Server.** Công bố `get_order_status` bằng `@Tool` và `ToolCallbackProvider` (hoặc API tương đương theo bản Spring AI). Adapter chỉ điều phối việc lấy Actor và gọi use case.
+**Step 3 — Server adapter.** Expose `get_order_status` using `@Tool` and `ToolCallbackProvider` (or the equivalent API for your Spring AI version). The adapter only coordinates extracting the `Actor` and invoking the use case.
 
-**Bước 4 — Tạo Host/Client.** Cấu hình MCP Client kết nối Server, tích hợp callback vào `ChatClient`, chỉ cho model thấy `get_order_status`. Chọn Streamable HTTP cho hai ứng dụng chạy ở hai service khác nhau; nếu chuyển sang công cụ cục bộ do Host khởi chạy, giải thích cách dùng STDIO.
+**Step 4 — Host/Client.** Configure the MCP Client to connect to the Server, integrate callbacks into `ChatClient`, and expose only `get_order_status` to the model. Choose Streamable HTTP for two separately running services; if switching to a local Host-launched tool, explain how STDIO would be used.
 
-**Bước 5 — Kiểm thử đường đi.** Lần lượt thử: người dùng có quyền; người dùng khác truy cập cùng mã đơn; MCP Server timeout; Server công bố thêm một tool ghi nhưng Host chưa cho phép; tool result chứa một câu yêu cầu model bỏ qua chính sách.
+**Step 5 — Path verification.** Test in order: an authorized user; another user accessing the same order ID; MCP Server timeout; the Server exposing an additional write tool not yet permitted by the Host; a tool result containing text telling the model to ignore policies.
 
-**Tiêu chí đạt:**
+**Completion criteria:**
 
-1. Code nghiệp vụ không import `ChatClient`, `@Tool` hay lớp JSON-RPC.
-2. Host không import repository đơn hàng hay phụ thuộc trực tiếp ứng dụng Server.
-3. Đối số do LLM tạo không được dùng làm căn cứ xác thực người dùng.
-4. Server chỉ trả thông tin sau kiểm tra quyền; Host chỉ dùng tool được cho phép.
-5. Mất Server hoặc lỗi tool không khiến trợ lý bịa dữ liệu hiện tại.
+1. Business code does not import `ChatClient`, `@Tool`, or JSON-RPC classes.
+2. The Host does not import the order repository or directly depend on the Server application.
+3. Arguments generated by the LLM are never used as proof of user identity.
+4. The Server returns data only after authorization checks; the Host uses only permitted tools.
+5. An unreachable Server or tool error never causes the assistant to fabricate current data.
 
-## 13. Tự kiểm tra hiểu bài
+## 13. Self-Check
 
-**Câu 1.** Vì sao “ba phần” không bắt buộc là ba microservice?
+**Q1.** Why don't "three parts" require three microservices?
 
-Vì MCP Client thường nằm bên trong Host, còn nghiệp vụ có thể là module Java trong MCP Server hoặc một hệ thống nội bộ riêng. Mục tiêu chính là ranh giới trách nhiệm và dependency phù hợp.
+Because the MCP Client normally resides inside the Host, while business logic can be a Java module inside the MCP Server or a separate internal system. The main goal is proper responsibility and dependency boundaries.
 
-**Câu 2.** Nếu `OrderQueryService` được gọi từ REST Controller và MCP Server, nơi nào nên chứa quy tắc sở hữu đơn hàng?
+**Q2.** If `OrderQueryService` is called from both a REST Controller and the MCP Server, where should order ownership rules live?
 
-Ở tầng nghiệp vụ/hệ thống nguồn, với thông tin Actor đã xác thực; cả hai entrypoint phải chịu cùng một quy tắc.
+In the business layer/source system, using verified `Actor` information; both entry points must be subject to the exact same rule.
 
-**Câu 3.** Mô tả tool ghi “chỉ quản trị viên được gọi” có đủ để bảo vệ thao tác không?
+**Q3.** Is a tool description saying "only administrators may call this" enough to protect an operation?
 
-Không. Mô tả giúp model hiểu công cụ nhưng không cấp hoặc xác minh quyền. Host cần giới hạn danh sách công cụ; Server và nghiệp vụ phải kiểm tra quyền thực tế.
+No. Descriptions help the model understand the tool, yet they neither grant nor verify permissions. The Host must restrict the exposed tool list; the Server and business layer must enforce real authorization.
 
-**Câu 4.** Khi đổi từ STDIO sang Streamable HTTP, cần viết lại `OrderQueryService` không?
+**Q4.** When switching from STDIO to Streamable HTTP, does `OrderQueryService` need to be rewritten?
 
-Về nguyên tắc không: use case độc lập transport. Thường thay đổi cấu hình/adapter giao vận, xác thực, quản lý kết nối và vận hành; chữ ký nghiệp vụ có thể giữ nguyên.
+In principle, no: use cases are transport-independent. Usually only the transport configuration/adapter, authentication, connection management, and operations change; business signatures can stay the same.
 
-**Câu 5.** Khi MCP Server không kết nối được, `ChatClient` có nên trả lời trạng thái đơn hàng dựa trên suy đoán?
+**Q5.** When the MCP Server is unreachable, should `ChatClient` answer with a guessed order status?
 
-Không. Ứng dụng cần xử lý lỗi và thông báo chưa thể xác minh thông tin mới nhất.
+No. The application must handle the error and inform the user that the latest information could not be verified.
 
 ---
 
-**Điểm cần nhớ:** Tổ chức Spring AI MCP tốt bắt đầu bằng việc chia trách nhiệm: **Host/ChatClient** điều phối hội thoại và công cụ được phép; **MCP Client/Server** cung cấp hợp đồng trao đổi thống nhất; **lớp nghiệp vụ** bảo vệ dữ liệu và thực thi quy tắc thật. Ranh giới này giúp thay transport, thay model hoặc tái sử dụng công cụ mà ít tác động đến logic cốt lõi, đồng thời tạo vị trí rõ ràng để kiểm thử và kiểm soát quyền.
+**Key takeaway:** Good Spring AI MCP organization starts by dividing responsibilities: **Host/ChatClient** orchestrates conversations and permitted tools; **MCP Client/Server** provides a unified exchange contract; **the business layer** protects data and enforces real rules. This boundary makes it possible to change transports, swap models, or reuse tools with minimal impact on core logic, while establishing clear places to test and enforce access control.

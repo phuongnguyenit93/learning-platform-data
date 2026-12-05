@@ -1,45 +1,45 @@
-# Retry sau network timeout trong Spring Batch
+# Retrying After Network Timeouts in Spring Batch
 
-> **Chương:** Retry  
-> **Mục tiêu:** Phân biệt timeout kết nối, timeout khi gửi/nhận phản hồi và timeout quanh thời điểm commit; quyết định khi nào Spring Batch được retry, khi nào phải đối soát trạng thái; kết hợp `retryLimit`, backoff, timeout, idempotency, transaction và restart khi workload được xử lý bằng multi-threaded step, partitioning hoặc remote workers. Các ví dụ hướng đến **Spring Batch 5.2.x**, Java 17, Spring Retry 2.x và PostgreSQL.
+> **Chapter:** Retry  
+> **Goal:** Distinguish connection timeouts, send/response timeouts, and commit-boundary timeouts; decide when Spring Batch may retry vs. when status must be reconciled; and combine `retryLimit`, backoff, timeouts, idempotency, transactions, and restarts when workloads run across multi-threaded steps, partitioning, or remote workers. Examples target **Spring Batch 5.2.x**, Java 17, Spring Retry 2.x, and PostgreSQL.
 
-## 1. Bài toán: Timeout không chứng minh thao tác đã thất bại
+## 1. The Problem: A Timeout Does Not Prove the Operation Failed
 
-Một job xử lý 5 triệu hóa đơn. Trong pha `ItemProcessor`, job gọi dịch vụ tỷ giá qua HTTP; trong pha `ItemWriter`, worker ghi dữ liệu xuống database. Một số worker gặp `HttpTimeoutException`, `SocketTimeoutException` hoặc lỗi mất kết nối JDBC.
+A job processes 5 million invoices. In `ItemProcessor`, it calls an exchange-rate service over HTTP; in `ItemWriter`, the worker writes data to the database. Some workers encounter `HttpTimeoutException`, `SocketTimeoutException`, or JDBC connection drops.
 
-Lần gọi HTTP hết thời gian chờ. Client không nhận được response, nhưng điều gì đã xảy ra ở server?
+The HTTP call timed out. The client received no response, yet what happened on the server?
 
-- Yêu cầu có thể **chưa bao giờ tới** server.
-- Yêu cầu đã tới, nhưng **server chưa xử lý xong**.
-- Server đã **xử lý thành công**, chỉ có response bị mất.
-- Server đã ghi một phần tác dụng bên ngoài transaction mà client không biết.
-- Thao tác database có thể đã **commit thành công** nhưng kết nối đứt trước khi client nhận xác nhận.
+- The request may **never have reached** the server.
+- The request arrived, yet **the server has not finished processing**.
+- The server **succeeded**, and only the response was lost.
+- The server wrote partial side effects outside a transaction unknown to the client.
+- The database operation may have **committed successfully**, yet the connection dropped before the client received acknowledgment.
 
-Đó là sự khác biệt giữa **request outcome** và **client observation**. Lỗi timeout là một bằng chứng về **việc client không nhận kết quả đúng hạn**, không tự chứng minh kết quả nghiệp vụ là thất bại.
+That is the gap between **request outcome** and **client observation**. A timeout proves only that **the client did not receive a result in time**, not that the business outcome failed.
 
 ```text
-Client nhìn thấy:    network timeout
-Server thực tế:      chưa nhận / đang xử lý / đã thành công / đã rollback
-Kết luận an toàn:    kết quả có thể chưa xác định
-Hành động tiếp:     phân loại operation + xác minh side effect + quyết định retry
+Client sees:         network timeout
+Actual server state: never received / still processing / succeeded / rolled back
+Safe conclusion:     outcome may be indeterminate
+Next action:         classify operation + verify side effects + decide retry
 ```
 
-**Thông điệp chính:** **Không đặt `retry(SocketTimeoutException.class)` cho mọi thao tác một cách mù quáng.** Retry sau network timeout chỉ an toàn khi thao tác là **idempotent**, hoặc có idempotency key/transaction/reconciliation đủ để xử lý kết quả không chắc chắn.
+**Core message:** **Never blindly set `retry(SocketTimeoutException.class)` for all operations.** Retrying after a network timeout is safe only when the operation is **idempotent**, or when an idempotency key, transaction, or reconciliation handles the indeterminate outcome.
 
-## 2. Có nhiều loại timeout, không phải một lỗi duy nhất
+## 2. There Are Many Types of Timeouts, Not One Single Failure
 
-| Loại timeout / mất kết nối | Xảy ra ở đâu? | Có thể kết luận gì? | Hướng xử lý |
+| Timeout / Disconnect Type | Where It Occurs | What Can Be Concluded | Handling Approach |
 | --- | --- | --- | --- |
-| **Connect timeout** | Tạo kết nối TCP/TLS/qua proxy | Client không thiết lập kết nối đúng hạn; thường chưa gửi request ứng dụng qua kết nối đó | Có thể retry có hạn mức nếu nguồn/endpoint phù hợp |
-| **Connection refused** | Không mở được TCP session | Endpoint không chấp nhận kết nối tại thời điểm đó | Retry có backoff nếu sự cố dự kiến tạm thời |
-| **Write/send timeout** | Khi truyền headers/body | Không chắc server đã nhận một phần/toàn bộ request | Đánh giá idempotency trước retry |
-| **Read/response timeout** | Chờ status/body từ server | Server **có thể đã xử lý xong** | Với lệnh có side effect: tra cứu/dedup trước khi resend |
-| **Request deadline** | Tổng thời gian một lời gọi HTTP | Lời gọi vượt ngân sách thời gian cục bộ | Không có nghĩa server đã hủy công việc |
-| **JDBC query timeout** | Chờ truy vấn | Có thể đã phát câu SQL; transaction còn hay đã fail tùy driver/DB | Đánh giá transaction state và rollback |
-| **JDBC COMMIT timeout / connection lost** | Ngay khi commit | **Có thể không biết DB đã commit hay chưa** | Reconcile theo business key; không retry mù |
-| **Broker ACK / reply timeout** | Worker/manager với middleware | Message/DB effect có thể đã hoàn tất dù reply chưa tới | At-least-once + idempotent worker và correlation |
+| **Connect timeout** | Establishing TCP/TLS/proxy connection | Client failed to connect in time; normally no application request was sent over that socket | May retry within limits if source/endpoint suits |
+| **Connection refused** | Cannot open TCP session | Endpoint is refusing connections at that instant | Retry with backoff if outage is expected to be brief |
+| **Write/send timeout** | Transmitting headers/body | Uncertain whether server received partial or full request | Evaluate idempotency before retrying |
+| **Read/response timeout** | Waiting for status/body from server | Server **may already have finished processing** | For side-effecting calls: lookup/dedup before resending |
+| **Request deadline** | Total duration of an HTTP call | Call exceeded local time budget | Does not mean server canceled work |
+| **JDBC query timeout** | Waiting on a query | SQL may have executed; transaction state depends on driver/DB | Evaluate transaction state and rollback |
+| **JDBC COMMIT timeout / connection lost** | Right at commit | **May not know whether DB committed** | Reconcile by business key; never retry blindly |
+| **Broker ACK / reply timeout** | Worker/manager with middleware | Message/DB effect may be done even if reply never arrived | At-least-once + idempotent worker and correlation |
 
-### Connect timeout không giống response timeout
+### Connect Timeouts Differ from Response Timeouts
 
 ```mermaid
 sequenceDiagram
@@ -49,83 +49,83 @@ sequenceDiagram
     C->>N: Establish connection
     alt Connection unavailable
         N--xC: Connect timeout/refused
-        Note over C: Thường chưa gửi request ứng dụng
+        Note over C: Normally no app request sent yet
     else Connected
         C->>S: POST /payments (body)
         S->>S: Commit payment
         S--xC: Response lost / read timeout
-        Note over C,S: Client thấy timeout, server có thể đã commit
+        Note over C,S: Client sees timeout; server may have committed
     end
 ```
 
-Các ranh giới này là **mô hình suy luận**, không phải cam kết rằng mọi proxy, load balancer, TLS handshake hoặc HTTP client phơi bày các lỗi với cùng exception class. Khi có retry tự động ở tầng client/proxy, số lần request thực đến server còn có thể lớn hơn số lần application gọi method.
+These boundaries are **reasoning models**, not guarantees that every proxy, load balancer, TLS handshake, or HTTP client surfaces errors with the exact same exception class. When client/proxy auto-retries exist, real requests hitting the server can exceed application method calls.
 
-## 3. Idempotent operation quyết định an toàn retry
+## 3. Idempotent Operations Determine Retry Safety
 
-Một thao tác **idempotent** cho cùng định danh và cùng ý nghĩa có thể được lặp lại mà không làm thay đổi kết quả cuối ngoài lần áp dụng hợp lệ đầu tiên.
+An **idempotent** operation for a given identifier and intent can be repeated without changing the final outcome beyond the first valid application.
 
-| Thao tác | Có thể retry khi timeout? | Điều kiện quan trọng |
+| Operation | Retryable on Timeout? | Crucial Condition |
 | --- | --- | --- |
-| HTTP `GET` tra cứu tỷ giá bất biến tại một snapshot/date | Thường có thể | Endpoint read-only, version dữ liệu cố định, limit/backoff |
-| HTTP `HEAD` kiểm tra metadata nguồn | Thường có thể | Không gây side effect nghiệp vụ |
-| HTTP `PUT` đặt trạng thái tuyệt đối với resource ID | Có thể nếu API thực sự idempotent | Cùng payload, ETag/version, không đếm effect ở server |
-| HTTP `DELETE` một resource | Thường idempotent về **intended effect** | Có thể trả 404 khi gọi lại; xử lý theo contract |
-| HTTP `POST` tạo invoice với server-generated ID mỗi lần | **Không retry mù** | Cần idempotency key ổn định/server dedup |
-| HTTP `POST` charge payment | **Không retry mù** | Provider hỗ trợ idempotency key, status lookup/reconciliation |
-| SQL `INSERT` với ID tự sinh mỗi attempt | Có thể sinh row trùng | Unique business key hoặc ledger |
-| SQL `UPDATE balance = balance + amount` | Không idempotent | Unique event ID + effect chung transaction |
-| SQL `UPSERT` theo business ID/version | Có thể | So sánh payload/version, đảm bảo ordering |
-| Gửi email/SMS | Có thể phát trùng | Delivery ID, outbox và provider semantics |
+| HTTP `GET` looking up immutable exchange rate at a snapshot/date | Usually yes | Read-only endpoint, fixed data version, limits/backoff |
+| HTTP `HEAD` checking source metadata | Usually yes | Causes no business side effects |
+| HTTP `PUT` setting absolute state by resource ID | Yes if API is genuinely idempotent | Same payload, ETag/version, no server-side effect counting |
+| HTTP `DELETE` on a resource | Usually idempotent in **intended effect** | May return 404 on repeat; handle per contract |
+| HTTP `POST` creating invoice with server-generated ID each call | **Never retry blindly** | Needs stable idempotency key / server dedup |
+| HTTP `POST` charging payment | **Never retry blindly** | Provider supports idempotency key, status lookup/reconciliation |
+| SQL `INSERT` with auto-generated ID per attempt | Can create duplicate rows | Unique business key or ledger |
+| SQL `UPDATE balance = balance + amount` | Not idempotent | Unique event ID + effect in same transaction |
+| SQL `UPSERT` by business ID/version | Possible | Compare payload/version, enforce ordering |
+| Sending email/SMS | Can double-send | Delivery ID, outbox, and provider semantics |
 
-**Đừng suy chỉ từ HTTP method.** Một endpoint `GET` triển khai sai có thể vẫn có side effect. Ngược lại, một `POST` có idempotency key được server lưu bền vững có thể được retry có kiểm soát. **Hợp đồng thực tế của API** quan trọng hơn tên method.
+**Never infer solely from the HTTP method.** A poorly implemented `GET` endpoint can still cause side effects. Conversely, a `POST` with a durably persisted server idempotency key can be retried safely under control. **The API's real contract** matters more than the method verb.
 
-### Idempotency key phải tồn tại xuyên mọi lần thử
+### The Idempotency Key Must Persist Across All Attempts
 
-Giả sử payment event có `tenantId=acme` và `paymentRequestId=PAY-00042`. Dùng:
+Suppose a payment event has `tenantId=acme` and `paymentRequestId=PAY-00042`. Use:
 
 ```text
 Idempotency-Key = acme:PAY-00042
 ```
 
-Mọi attempt, retry, broker redelivery và job restart của **cùng một yêu cầu thanh toán** phải mang đúng key đó. **Không tạo UUID mới cho từng attempt**.
+Every attempt, retry, broker redelivery, and job restart for **that same payment request** must carry that exact key. **Never generate a fresh UUID per attempt.**
 
-Server cần:
+The server must:
 
-1. Xác định phạm vi unique của key theo tenant/operation.
-2. Lưu trạng thái và fingerprint payload có cùng key.
-3. Nếu key trùng, trả kết quả đã biết hoặc trạng thái đang xử lý.
-4. Nếu key trùng **nhưng payload khác**, báo conflict có kiểm soát.
-5. Giữ key đủ lâu so với retry/replay window thực tế.
+1. Scope key uniqueness by tenant/operation.
+2. Store status and payload fingerprint alongside the key.
+3. On duplicate key, return the known outcome or in-progress status.
+4. On duplicate key **with differing payload**, raise a controlled conflict.
+5. Retain the key longer than the real retry/replay window.
 
-Client chỉ gửi key **không tự bảo đảm** server thực thi dedup; phải xác minh contract và SLA giữ idempotency key của nhà cung cấp.
+Merely sending a header from the client **does not guarantee** the server enforces deduplication; verify the provider's contract and key-retention SLA.
 
-## 4. Ba trạng thái outcome cần phân biệt
+## 4. Three Outcome States to Distinguish
 
-Tại thời điểm một attempt gặp lỗi network, có thể chia kết quả thành ba nhóm:
+When an attempt hits a network error, classify outcomes into three groups:
 
 ```mermaid
 flowchart TD
-    E["Timeout / connection loss"] --> O{"Có biết outcome<br/>của lần trước?"}
-    O -->|Chưa gửi request / chưa có effect với bằng chứng đáng tin| NONE["No effect established"]
-    O -->|Server/DB đã xác nhận commit| DONE["Effect committed"]
-    O -->|Không xác minh được| UNKNOWN["Outcome uncertain"]
-    NONE --> SAFE{"Operation được phép retry?"}
-    DONE --> EXIT["Không áp effect thêm; trả kết quả/reconcile"]
-    UNKNOWN --> IDEM{"Có idempotency key và cơ chế<br/>dedup/status lookup thực sự?"}
-    IDEM -->|Có| LOOKUP["Tra cứu kết quả / retry cùng key theo contract"]
-    IDEM -->|Không| STOP["Fail/pending reconciliation; không gửi lại mù"]
+    E["Timeout / connection loss"] --> O{"Is previous outcome<br/>known?"}
+    O -->|Not sent / no effect with reliable proof| NONE["No effect established"]
+    O -->|Server/DB confirmed commit| DONE["Effect committed"]
+    O -->|Cannot verify| UNKNOWN["Outcome uncertain"]
+    NONE --> SAFE{"Operation permitted to retry?"}
+    DONE --> EXIT["Do not reapply effect; return result/reconcile"]
+    UNKNOWN --> IDEM{"Real idempotency key and<br/>dedup/status lookup available?"}
+    IDEM -->|Yes| LOOKUP["Query result / retry same key per contract"]
+    IDEM -->|No| STOP["Fail/pending reconciliation; never resend blindly"]
     LOOKUP --> SAFE
-    SAFE -->|Có, còn budget| WAIT["Backoff + retry"]
-    SAFE -->|Không| STOP
+    SAFE -->|Yes, budget left| WAIT["Backoff + retry"]
+    SAFE -->|No| STOP
 ```
 
-Đặc biệt, **“không nhận phản hồi” không đồng nghĩa “chưa commit”**. Với một lệnh đọc thuần, không biết server đã xử lý hay chưa thường ít rủi ro side effect. Với chuyển tiền, gửi email hoặc ghi database, sự bất định có thể dẫn tới tổn thất nếu retry tạo tác dụng lần hai.
+Specifically, **"no response received" does not equal "not committed."** For a pure read, uncertainty carries low side-effect risk. For money transfers, emails, or DB writes, uncertainty can cause harm if a retry applies effects a second time.
 
-Khi không có status lookup/idempotency, trạng thái an toàn có thể là **`PENDING_RECONCILIATION` ở tầng workflow** và dừng job có kiểm soát. Không tự ý ép `BatchStatus.COMPLETED` hoặc mark item thành công chỉ vì client timeout.
+Without status lookup or idempotency, the safe state may be **`PENDING_RECONCILIATION` at the workflow layer** with a controlled job stop. Never force `BatchStatus.COMPLETED` or mark an item successful just because the client timed out.
 
-## 5. Spring Batch retry hoạt động ở pha nào?
+## 5. Which Phase Does Spring Batch Retry Operate In?
 
-Trong một step hướng chunk:
+In a chunk-oriented step:
 
 ```text
 ItemReader.read() → ItemProcessor.process(item) → ItemWriter.write(Chunk)
@@ -133,64 +133,64 @@ ItemReader.read() → ItemProcessor.process(item) → ItemWriter.write(Chunk)
                          read-only HTTP GET          DB/remote side effect
 ```
 
-Một network timeout có thể xuất hiện ở:
+A network timeout can occur in:
 
-- **Reader:** Đọc HTTP/page/file từ network; cursor/offset có thể bị mất.
-- **Processor:** Enrich item bằng API đọc; thường dễ retry nếu không có side effect.
-- **Writer:** Ghi API/DB; dễ gặp tình huống **effect đã commit nhưng response mất**.
-- **Middleware:** Manager/worker trao đổi chunk request/reply; không phải cùng retry context với step.
-- **Job control:** Remote job launch hoặc poll status; không nhất thiết thuộc retry policy của ItemProcessor/ItemWriter.
+- **Reader:** Reading HTTP/pages/files over the network; cursor/offset can be lost.
+- **Processor:** Enriching items via read APIs; usually easier to retry if side-effect-free.
+- **Writer:** Writing to APIs/DB; prone to **effect committed yet response lost**.
+- **Middleware:** Manager/worker exchanging chunk requests/replies; separate retry context from the step.
+- **Job control:** Remote job launch or status polling; not necessarily inside `ItemProcessor`/`ItemWriter` retry policy.
 
-**Điều cần quyết định đầu tiên:** Ai sở hữu retry — HTTP client, Spring Batch step, broker hay job scheduler? Chồng nhiều retry policy lên nhau có thể làm số request tăng theo cấp số nhân.
+**First decision:** Who owns retry—HTTP client, Spring Batch step, broker, or job scheduler? Stacking retry policies across layers can multiply requests exponentially.
 
-### Trong chunk, lỗi writer có thể rollback toàn transaction
+### In a Chunk, a Writer Failure Can Roll Back the Entire Transaction
 
-Nếu chunk `[A, B, C, D]` ghi vào DB và C gặp network timeout:
+If chunk `[A, B, C, D]` writes to DB and C hits a network timeout:
 
-1. Writer có thể đã chạy câu SQL cho A và B.
-2. Transaction của chunk có thể bị rollback nếu DB/driver xác nhận chưa commit.
-3. Spring Batch quyết định retry/recovery theo policy.
-4. A và B có thể được writer gọi lại, dù không phải item bị lỗi.
-5. Nếu DB đã commit nhưng response bị mất hoặc metadata nằm ngoài transaction, restart có thể phát lại dữ liệu đã ghi.
+1. The writer may already have run SQL for A and B.
+2. The chunk transaction can roll back if the DB/driver confirms it did not commit.
+3. Spring Batch applies retry/recovery per policy.
+4. A and B may be passed to the writer again, even though neither caused the error.
+5. If the DB committed yet the response was lost or metadata sits in a separate transaction, a restart can replay already-written data.
 
-Vì vậy `retryLimit(3)` không có nghĩa cả chunk có tối đa ba lời gọi `write()`, và `rollbackCount` không phải số attempts chính xác.
+Thus `retryLimit(3)` does not mean the whole chunk gets at most three `write()` calls, and `rollbackCount` is not the exact attempt count.
 
-## 6. Exception class không đủ để quyết định retry
+## 6. Exception Class Alone Is Not Enough to Decide Retry
 
-Java 17 có những exception liên quan network như:
+Java 17 has network-related exceptions such as:
 
-- `java.net.http.HttpTimeoutException` và `HttpConnectTimeoutException` của `HttpClient`.
-- `java.net.ConnectException` khi kết nối không thiết lập được.
-- `java.net.SocketTimeoutException` ở nhiều HTTP/JDBC clients khác.
-- `java.net.SocketException` cho các sự cố socket.
-- `java.net.UnknownHostException` khi không phân giải tên.
-- `javax.net.ssl.SSLHandshakeException` do lỗi TLS/certificate.
-- `java.io.IOException` bao quát nhiều lỗi rất khác nhau.
-- `InterruptedException` khi task bị yêu cầu ngắt.
+- `java.net.http.HttpTimeoutException` and `HttpConnectTimeoutException` from `HttpClient`.
+- `java.net.ConnectException` when connections cannot be established.
+- `java.net.SocketTimeoutException` in many other HTTP/JDBC clients.
+- `java.net.SocketException` for socket failures.
+- `java.net.UnknownHostException` on name resolution failures.
+- `javax.net.ssl.SSLHandshakeException` for TLS/certificate failures.
+- `java.io.IOException` covering vastly different failures.
+- `InterruptedException` when a task is asked to stop.
 
-**Không retry mọi `IOException`** nếu ở đường xử lý có payment, request không idempotent, lỗi xác thực TLS hoặc bug serialization. Một `SocketTimeoutException` ở pha **đọc phản hồi** có mức rủi ro khác timeout **trước khi gửi request**.
+**Never retry all `IOException`s** if the path involves payments, non-idempotent requests, TLS validation errors, or serialization bugs. A `SocketTimeoutException` during **response reading** carries very different risk from a timeout **before sending the request**.
 
-### Dùng domain exception tại ranh giới HTTP
+### Use Domain Exceptions at the HTTP Boundary
 
-Một chiến lược rõ ràng là tạo các loại exception thể hiện **ngữ nghĩa hoạt động**:
+A clean strategy is defining exceptions expressing **operational semantics**:
 
-| Domain exception | Ý nghĩa | Chính sách |
+| Domain Exception | Meaning | Policy |
 | --- | --- | --- |
-| `RetryableReadTimeoutException` | Timeout của thao tác GET/read-only đã được xác minh an toàn lặp | Retry hữu hạn |
-| `RetryableServiceUnavailableException` | GET 503/429 hoặc API trả tín hiệu tạm thời theo contract | Retry + backoff, có deadline |
-| `PermanentRemoteDataException` | 400/422/schema sai, dữ liệu không thể dùng | Fail/quarantine; không retry |
-| `OutcomeUnknownException` | Side effect có thể đã commit nhưng mất response | Reconcile/idempotency; không retry như lỗi đọc |
-| `DownstreamConfigurationException` | DNS/TLS/auth sai cấu hình dài hạn | Fail nhanh, cảnh báo hạ tầng |
+| `RetryableReadTimeoutException` | Timeout on a GET/read-only call verified safe to repeat | Bounded retry |
+| `RetryableServiceUnavailableException` | GET 503/429 or API signaling temporary outage per contract | Retry + backoff, with deadline |
+| `PermanentRemoteDataException` | 400/422/bad schema; unusable data | Fail/quarantine; no retry |
+| `OutcomeUnknownException` | Side effect may have committed yet response lost | Reconcile/idempotency; never retry like a read |
+| `DownstreamConfigurationException` | Persistent DNS/TLS/auth misconfiguration | Fail fast, alert infrastructure |
 
-Không giả định đây là những class Spring Batch có sẵn; **đó là exception do ứng dụng tự định nghĩa**. Mapper phải xét cả HTTP method, endpoint, idempotency contract và tình huống runtime.
+Do not assume these are built-in Spring Batch classes; **they are application-defined exceptions**. Your mapper must consider HTTP method, endpoint, idempotency contract, and runtime context.
 
-### Không coi 404 luôn là lỗi non-retryable
+### Do Not Always Treat 404 as Non-Retryable
 
-Nếu một file/object vừa được publish trên hạ tầng có eventual consistency, 404 tạm thời có thể xảy ra theo contract cụ thể. Nhưng 404 của `GET /invoice/{id}` với nguồn chuẩn thường là dữ liệu không tồn tại. Chính sách phải theo nguồn và nghiệp vụ, không áp một bảng HTTP status duy nhất cho mọi hệ thống.
+If a file/object was just published on eventually consistent storage, a transient 404 may occur under a specific contract. Yet a 404 on `GET /invoice/{id}` from an authoritative store normally means the record does not exist. Policies must reflect the source and business domain rather than one rigid HTTP status table across all systems.
 
-## 7. Ví dụ Java 17: HTTP GET có timeout và domain exception
+## 7. Java 17 Example: HTTP GET with Timeouts and Domain Exceptions
 
-Ví dụ an toàn hơn để bắt đầu là **tra cứu tỷ giá theo snapshot bất biến**, vì thao tác chỉ đọc. API demo trả về body một số decimal, ví dụ `1.2345`, không phải JSON.
+A safer starting example is **looking up exchange rates from an immutable snapshot**, since it is read-only. The demo API returns a single decimal body like `1.2345`, not JSON.
 
 ```java
 package com.example.batch.networkretry;
@@ -258,8 +258,8 @@ public class RateLookupConfig {
             HttpClient rateHttpClient) {
 
         return invoice -> {
-            // API demo: path version hóa và đã URL-safe.
-            // Production cần encode/validate mọi path component.
+            // Demo API: versioned and already URL-safe path.
+            // Production must encode/validate all path components.
             URI uri = URI.create(
                     "https://rates.example.invalid/v1/snapshots/"
                     + invoice.rateSnapshotId()
@@ -275,7 +275,7 @@ public class RateLookupConfig {
                 response = rateHttpClient.send(
                         request, HttpResponse.BodyHandlers.ofString());
             } catch (HttpTimeoutException | SocketException ex) {
-                // CHỈ vì endpoint này là read-only + immutable snapshot.
+                // ONLY because this endpoint is read-only + immutable snapshot.
                 throw new RetryableRateLookupException(
                         "Temporary timeout during rate GET", ex);
             } catch (InterruptedException ex) {
@@ -283,8 +283,8 @@ public class RateLookupConfig {
                 throw new PermanentRateLookupException(
                         "Worker interrupted; stop processing", ex);
             } catch (IOException ex) {
-                // DNS/TLS và nhiều loại IOException cần điều tra.
-                // Không retry rộng chỉ vì cùng superclass IOException.
+                // DNS/TLS and many IOExceptions need investigation.
+                // Do not retry broadly just for sharing superclass IOException.
                 throw new PermanentRateLookupException(
                         "Unexpected I/O failure during rate GET", ex);
             }
@@ -315,21 +315,21 @@ public class RateLookupConfig {
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-1. `rates.example.invalid` là **địa chỉ placeholder không truy cập được**. Cần thay bằng API thật và hợp đồng response được xác minh.
-2. Snapshot ID/currency cần validate và URL-encode đúng; không ghép chuỗi URL từ input tùy ý ở production.
-3. `HttpClient.connectTimeout` quản lý thời gian thiết lập kết nối; `HttpRequest.timeout` đặt giới hạn cho lời gọi request của client. Hai timeout **không thay thế** deadline tổng retry của step.
-4. Endpoint được giả định **read-only và version bất biến**. Nếu tỷ giá có thể thay đổi giữa attempts, retry có thể tạo kết quả không tái lập dù không ghi trùng.
-5. HTTP 429 có thể kèm `Retry-After`. Chính sách backoff cố định trong step **không tự đọc và tôn trọng header**; phải xây policy/orchestrator phù hợp với server contract.
-6. `InterruptedException` phải được xử lý bằng cách khôi phục cờ interrupt; **không retry** vô hạn một worker đang bị yêu cầu stop.
-7. Mọi lỗi `IOException` còn lại không được tự cho phép retry. Ứng dụng thực tế có thể đưa thêm nhóm lỗi mạng đã được kiểm chứng vào whitelist.
-8. Không đặt logic gửi payment ở processor này rồi giữ nguyên classifier GET; POST có side effect cần hợp đồng khác.
-9. `EnrichedInvoice` giữ `eventId` ổn định để writer về sau dùng business key chống trùng.
+1. `rates.example.invalid` is an **unreachable placeholder address**. Replace it with a real API and verified response contract.
+2. Snapshot ID/currency must be validated and URL-encoded properly; never concatenate raw input strings into URLs in production.
+3. `HttpClient.connectTimeout` bounds connection establishment; `HttpRequest.timeout` bounds the client's request call. Neither timeout **replaces** the step's total retry deadline.
+4. The endpoint is assumed **read-only and version-immutable**. If rates can change between attempts, retries can produce non-reproducible results even without duplicate writes.
+5. HTTP 429 may include `Retry-After`. Standard step backoff policies **do not read and honor that header automatically**; build a policy/orchestrator aligned with the server contract.
+6. `InterruptedException` must restore the interrupt flag; **never retry** indefinitely on a worker asked to stop.
+7. All remaining `IOException`s are not auto-retried. Real apps can add verified transient network errors to the whitelist.
+8. Never drop payment-sending logic into this processor while keeping the GET classifier; side-effecting POSTs need a different contract.
+9. `EnrichedInvoice` preserves a stable `eventId` so the downstream writer can deduplicate by business key.
 
-## 8. Cấu hình Spring Batch 5.2: Retry read-only timeout có giới hạn
+## 8. Spring Batch 5.2 Config: Bounded Retry for Read-Only Timeouts
 
-Mẫu `StepBuilder` dùng processor ở phần trước và writer JDBC. Chỉ retry **domain exception có ngữ nghĩa an toàn** thay vì toàn bộ `SocketTimeoutException` ở mọi pha.
+`StepBuilder` template using the processor above and a JDBC writer. Retries only the **safe-semantics domain exception** instead of every `SocketTimeoutException` across all phases.
 
 ```java
 package com.example.batch.networkretry;
@@ -383,18 +383,18 @@ public class RateEnrichmentStepConfig {
 }
 ```
 
-Diễn giải:
+Explanation:
 
-- `retry(RetryableRateLookupException.class)` chỉ kích hoạt với lỗi đã được mapper xác định là an toàn retry.
-- `retryLimit(3)` nghĩa là **tối đa ba attempts cho một retry context/item, gồm lần đầu**; không phải ba lần retry bổ sung.
-- `backOffPolicy(backoff)` tạo độ trễ với jitter giúp giảm request đồng thời từ các workers.
-- Khi lỗi processor không thuộc nhóm retry, step sẽ đi theo cơ chế failure mặc định nếu không có skip thích hợp.
-- `chunk(100, transactionManager)` quản lý giao dịch chunk; không có giao dịch HTTP thống nhất với DB. Lời gọi GET có thể xảy ra khi chunk transaction đang hoạt động và giữ worker thread chờ.
-- `writer` cần idempotent vì chunk có thể rollback/retry và job có thể restart.
+- `retry(RetryableRateLookupException.class)` activates only for errors mapped as safe to retry.
+- `retryLimit(3)` means **at most three attempts per retry context/item, including the first attempt**; not three additional retries.
+- `backOffPolicy(backoff)` introduces jittered delays reducing synchronized bursts from workers.
+- When processor errors fall outside the retry list, the step follows default failure behavior unless a matching skip exists.
+- `chunk(100, transactionManager)` manages chunk transactions; there is no unified transaction spanning HTTP and DB. GET calls can occur while the chunk transaction is open, holding worker threads.
+- `writer` must be idempotent because chunks can roll back/retry and jobs can restart.
 
-**Chú ý cấu hình nâng cao:** Theo Javadoc `FaultTolerantStepBuilder` 5.2, nếu cung cấp `retryPolicy(customPolicy)` tường minh, `retryLimit(...)` và `backOffPolicy(...)` ở builder có thể **bị bỏ qua**. Không ghép chúng rồi cho rằng mọi lựa chọn tự được kết hợp.
+**Advanced configuration note:** Per the Spring Batch 5.2 `FaultTolerantStepBuilder` Javadoc, supplying an explicit `retryPolicy(customPolicy)` can cause builder-level `retryLimit(...)` and `backOffPolicy(...)` to be **ignored**. Never combine them assuming all options merge automatically.
 
-### Một writer DB có business key
+### A DB Writer with a Business Key
 
 ```java
 @Bean
@@ -414,15 +414,15 @@ ItemWriter<RateLookupConfig.EnrichedInvoice> invoiceWriter(
                 item.rate(), item.rateSnapshotId());
 
             if (inserted == 0) {
-                // Production: xác minh lại stored payload/hash/version
-                // để không che sự khác nhau giữa hai lần replay.
+                // Production: re-verify stored payload/hash/version
+                // so differences between replays are never masked.
             }
         }
     };
 }
 ```
 
-Bảng tương ứng (PostgreSQL):
+Corresponding table (PostgreSQL):
 
 ```sql
 CREATE TABLE imported_invoice_rate (
@@ -433,130 +433,130 @@ CREATE TABLE imported_invoice_rate (
 );
 ```
 
-Mẫu `ON CONFLICT DO NOTHING` chỉ chống **insert trùng event ID**, không chứng minh output tương đương. Với nghiệp vụ tài chính, phải kiểm tra fingerprint/version, hoặc dùng ledger và báo lỗi conflict khi cùng ID nhưng payload khác. Mã là ví dụ tích hợp cần hoàn thiện nguồn reader/job, test DB và validation; không phải ứng dụng có thể chạy nguyên trạng.
+`ON CONFLICT DO NOTHING` only prevents **duplicate event ID inserts**; it does not prove equivalent output. For financial workflows, compare fingerprints/versions or use a ledger and raise conflict errors when matching IDs carry differing payloads. Code is an integration example requiring reader/job wiring, DB tests, and validation—not an app ready to run as-is.
 
-## 9. Vì sao retryLimit không phải giới hạn tất cả network requests?
+## 9. Why Does retryLimit Not Bound All Network Requests?
 
-Một retry policy của Spring Batch chỉ áp dụng cho **retry context của step ở vị trí được cấu hình**. Có thể tồn tại những tầng retry khác:
+A Spring Batch retry policy applies only to **the step's retry context where it is configured**. Other retry layers can exist:
 
 ```text
-Client SDK HTTP retry tối đa 2 attempts
+HTTP client SDK retries up to 2 attempts
     × Spring Batch retryLimit(3)
-    × Broker redelivery tối đa 4 lượt
-    × Job restart nếu FAILED
+    × Broker redelivery up to 4 deliveries
+    × Job restart if FAILED
 ```
 
-Trong một đường lỗi kéo dài, một operation có thể được gọi **nhiều hơn** `3` lần, thậm chí nhiều hơn `2×3×4` tùy số item/chunk, skip scan và restart. `retryLimit(3)` không phải quota toàn job, toàn cluster hay hạn mức bền vững qua các lần restart.
+Along a prolonged failure path, one operation can be called **more than** `3` times, or even more than `2×3×4` depending on items/chunks, skip scans, and restarts. `retryLimit(3)` is not a job-wide, cluster-wide, or cross-restart durable quota.
 
-Hãy xác định **tầng sở hữu retry**:
+Assign **the retry-owning layer**:
 
-| Tầng | Có thể điều khiển | Không tự điều khiển |
+| Layer | What It Can Control | What It Does Not Automatically Control |
 | --- | --- | --- |
-| Java HttpClient / HTTP client SDK | Socket/request timeout, SDK retry nếu có | Spring Batch checkpoint |
-| Spring Batch `FaultTolerantStepBuilder` | Retry theo item/exception trong step | Broker delivery và Job restart |
-| JMS/AMQP broker | Consumer redelivery/TTL/DLQ theo broker | Business idempotency |
-| Scheduler/JobOperator | Restart/khởi chạy execution | Atomic commit của hệ thống ngoài DB |
-| Remote API | Server idempotency key và status lookup | Retry budget của client |
+| Java `HttpClient` / HTTP client SDK | Socket/request timeouts, SDK retries if enabled | Spring Batch checkpoints |
+| Spring Batch `FaultTolerantStepBuilder` | Per-item/exception retries inside the step | Broker delivery and job restarts |
+| JMS/AMQP broker | Consumer redelivery/TTL/DLQ per broker | Business idempotency |
+| Scheduler/`JobOperator` | Restarting/launching executions | Atomic commits across external non-DB systems |
+| Remote API | Server idempotency keys and status lookup | Client retry budget |
 
-**Kế hoạch vận hành tốt** cần giới hạn tổng số attempt, độ dài hàng đợi, worker concurrency và thời gian job, thay vì chỉ chỉnh một tham số.
+**A sound operational plan** bounds total attempts, queue depths, worker concurrency, and job duration rather than tweaking one knob.
 
-## 10. Network timeout trong ItemReader: Cẩn thận mất dòng và cursor
+## 10. Network Timeouts in ItemReader: Beware of Dropped Rows and Cursors
 
-Lỗi HTTP read có thể xảy ra trong `ItemReader.read()`. Khác processor, reader phải bảo toàn vị trí nguồn khi đọc thất bại.
+HTTP read failures can occur in `ItemReader.read()`. Unlike processors, readers must preserve source position when reads fail.
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: item đã bị consume trước khi request lỗi.
-Invoice item = delegate.read();       // đã advance nguồn
+// ANTI-PATTERN: item already consumed before request fails.
+Invoice item = delegate.read();       // already advanced source
 validateOrFetchRemoteData(item);       // network timeout
 return item;
 ```
 
-Nếu retry `read()` lập tức, lần kế tiếp có thể lấy **item kế tiếp** và bỏ mất item vừa consume. Điều này đặc biệt nguy hiểm với file stream, cursor, paging không có stable sort hoặc nguồn remote có offset.
+If `read()` retries immediately, the next call may fetch **the next item**, silently dropping the consumed item. This is especially hazardous for file streams, cursors, paging without deterministic sorting, or offset-based remote feeds.
 
-Các điều kiện cần:
+Necessary conditions:
 
-1. Nguồn dữ liệu hoặc snapshot phải đủ bất biến để restart.
-2. Reader phải có `ItemStream` checkpoint hoặc cơ chế replay/seek đúng vị trí.
-3. Nếu đọc page từ API, dùng stable sort/continuation token và xác minh token bền vững; page mới có thể thay đổi khi nguồn cập nhật.
-4. Nếu reader ném exception sau khi đã advance, phải thiết kế buffering hoặc rollback position chứ không trông chờ retry tự sửa.
-5. Cùng reader trong multi-threaded step phải thread-safe; network retry không giải quyết race của cursor.
-6. Mất kết nối ở JDBC cursor có thể yêu cầu mở lại reader/transaction, không chỉ gọi lại `read()` trên handle hỏng.
+1. Data sources or snapshots must remain sufficiently immutable for restarts.
+2. Readers must implement `ItemStream` checkpoints or reliable seek/replay positioning.
+3. When paging an API, use deterministic sorting / continuation tokens and verify token durability; pages can shift as upstream updates.
+4. If a reader throws after advancing, design buffering or position rollback rather than expecting retries to fix it.
+5. Shared readers in multi-threaded steps must be thread-safe; network retries never fix cursor races.
+6. Dropped JDBC cursor connections may require reopening the reader/transaction, not merely calling `read()` on a broken handle.
 
-**Không bắt timeout rồi trả `null` từ `ItemReader`.** Trong Spring Batch, `null` nghĩa là đã hết input; việc đó có thể khiến step hoàn thành sớm mà thiếu dữ liệu.
+**Never catch a timeout and return `null` from `ItemReader`.** In Spring Batch, `null` signals end of input, causing the step to finish early with missing data.
 
-## 11. Timeout trong ItemProcessor: Read-only và thay đổi dữ liệu nguồn
+## 11. Timeouts in ItemProcessor: Read-Only vs. Mutating Source Data
 
-Processor gọi HTTP GET thường dễ retry hơn writer gọi POST, nhưng vẫn có một vấn đề: **tính tái lập của kết quả**.
+Processors calling HTTP GET are usually easier to retry than writers calling POST, yet one issue remains: **result reproducibility**.
 
-Giả sử hệ thống tra tỷ giá:
+Suppose a rate lookup service does:
 
 ```text
-Attempt #1: GET /rate/USD → server lấy rate 1.1000
+Attempt #1: GET /rate/USD → server fetches rate 1.1000
 Response timeout
-Attempt #2: GET /rate/USD → rate mới 1.1200
-Step hoàn thành với rate 1.1200
+Attempt #2: GET /rate/USD → new rate 1.1200
+Step finishes with rate 1.1200
 ```
 
-Không có duplicate effect tại HTTP server, nhưng kết quả batch phụ thuộc thời điểm retry. Nếu job restart sau vài giờ, cùng invoice có thể nhận rate khác.
+No duplicate effect occurred on the HTTP server, yet batch results depend on retry timing. If the job restarts hours later, the same invoice can receive a different rate.
 
-Giải pháp:
+Solutions:
 
-- Dùng endpoint **có snapshot/date/version** thay vì “latest rate”.
-- Ghi `rateSnapshotId` vào `JobParameters`/`ExecutionContext` hoặc manifest bất biến.
-- Cache kết quả một cách có kiểm soát theo business key/snapshot.
-- Kiểm tra tính hợp lệ của response trước khi ghi.
-- Nếu snapshot không tồn tại, fail/quarantine thay vì tự động chuyển sang dữ liệu mới hơn.
+- Call endpoints **keyed by snapshot/date/version** instead of "latest rate."
+- Record `rateSnapshotId` in `JobParameters`/`ExecutionContext` or an immutable manifest.
+- Cache results cleanly by business key/snapshot.
+- Validate response integrity before writing.
+- If the snapshot is missing, fail/quarantine rather than silently falling back to newer data.
 
-Với HTTP GET trả dữ liệu nhất quán theo snapshot, timeout có thể được retry bằng `RetryableRateLookupException`. Với GET không có snapshot nhưng business yêu cầu exact reproducibility, cần thay kiến trúc nguồn trước khi scale workers.
+For HTTP GET returning snapshot-consistent data, timeouts can retry via `RetryableRateLookupException`. For non-snapshot GETs where business rules require exact reproducibility, fix source architecture before scaling workers.
 
-## 12. Timeout trong ItemWriter: Khi nào phải đối soát thay vì retry?
+## 12. Timeouts in ItemWriter: When to Reconcile Instead of Retry?
 
-Writer thường là nơi có **side effect** lớn nhất: insert DB, cập nhật số dư, gọi API tạo đơn hàng, phát event.
+The writer is usually where the largest **side effects** live: DB inserts, balance updates, order-creation APIs, or event publishing.
 
-### Trường hợp A — JDBC update thất bại và transaction chắc chắn rollback
+### Case A — JDBC Update Failed and Transaction Definitely Rolled Back
 
-Nếu driver/transaction manager xác nhận chunk transaction đã rollback, một lần retry trên **transaction mới hợp lệ** có thể được cân nhắc khi lỗi tạm thời và writer idempotent. Không tiếp tục chạy SQL trên transaction PostgreSQL đã aborted.
+If the driver/transaction manager confirms the chunk transaction rolled back, retrying in a **fresh valid transaction** can be considered for transient errors with an idempotent writer. Never keep issuing SQL on an aborted PostgreSQL transaction.
 
-### Trường hợp B — Mất phản hồi ngay sau DB COMMIT
+### Case B — Lost Response Right After DB COMMIT
 
 ```mermaid
 sequenceDiagram
     participant B as Batch worker
     participant D as PostgreSQL
     participant R as JobRepository
-    B->>D: Business writes trong chunk
+    B->>D: Business writes in chunk
     B->>D: COMMIT
-    D->>D: Commit thành công
-    D--xB: ACK commit mất do network timeout
-    Note over B: Không biết commit đã thành công chưa
-    B->>R: Step báo lỗi / metadata có thể chưa cập nhật
-    Note over B,R: Restart có thể đọc lại cùng event
+    D->>D: Commit succeeded
+    D--xB: Commit ACK lost due to network timeout
+    Note over B: Unknown whether commit succeeded
+    B->>R: Step reports error / metadata may be un-updated
+    Note over B,R: Restart may re-read the same event
 ```
 
-Đây là ví dụ **hai hệ thống/ranh giới commit có thể khác nhau**, không phải một chuỗi transaction duy nhất của mọi JobRepository và DB configuration. Khi business DB và JobRepository cùng resource, failure semantics khác; vẫn phải kiểm tra bằng integration test.
+This illustrates **where two systems/commit boundaries can differ**, not a single universal transaction sequence for all `JobRepository` and DB configs. When business DB and `JobRepository` share a resource, failure semantics differ; always verify with integration tests.
 
-Với outcome uncertain, lần retry nên **tra cứu business event ID/unique key** và xử lý idempotent:
+With uncertain outcomes, retries should **look up the business event ID / unique key** and behave idempotently:
 
-- Nếu effect đã commit với cùng payload: coi việc ghi là đã áp dụng, không thực hiện lần hai.
-- Nếu chưa có effect: thực hiện lại theo business contract.
-- Nếu key đã tồn tại nhưng payload khác: báo conflict, không tự chèn hay ghi đè.
-- Nếu không thể tra cứu nhất quán: dừng/đưa trạng thái reconcile, không tự suy đoán.
+- If the effect already committed with the same payload: treat the write as applied; do not run twice.
+- If no effect exists: execute per business contract.
+- If the key exists with a different payload: raise a conflict; never silently insert or overwrite.
+- If consistent lookup is impossible: stop / move to reconciliation state without guessing.
 
-### Trường hợp C — HTTP POST có side effect
+### Case C — Side-Effecting HTTP POST
 
-Một request `POST /payments` có thể đã trừ tiền ở server. Nếu client timeout trước response, **retry POST bằng request ID mới có thể thu tiền hai lần**.
+A `POST /payments` request may already have debited funds on the server. If the client times out before receiving the response, **retrying POST with a new request ID can charge twice**.
 
-Cần idempotency key bền vững và status lookup hoặc giao thức retry cùng key đã được provider chứng minh. Nếu provider không hỗ trợ, workflow phải lưu trạng thái chưa rõ và đối soát thủ công/qua API riêng.
+You need a durable idempotency key and status lookup or provider-verified same-key retry protocol. If the provider lacks support, the workflow must persist an unknown state and reconcile manually or via a dedicated API.
 
-### Không nên bọc mỗi write bằng REQUIRES_NEW
+### Never Wrap Every Write in REQUIRES_NEW
 
-`@Transactional(propagation = REQUIRES_NEW)` trên từng lệnh ghi có thể commit business data trước khi chunk transaction/reader checkpoint commit. Sau crash, Batch phát lại item và tạo side effect lặp. Chỉ dùng transaction độc lập với hợp đồng rõ; không dùng nó như “thuốc chữa” network timeout.
+`@Transactional(propagation = REQUIRES_NEW)` per write can commit business data before the chunk transaction/reader checkpoint commits. After a crash, Batch replays items and duplicates side effects. Use independent transactions only under explicit contracts—never as a "cure" for network timeouts.
 
-## 13. Mẫu xử lý POST có idempotency key: Không retry mù
+## 13. Pattern for POST with Idempotency Keys: Never Retry Blindly
 
-Ví dụ Java 17 minh họa **một request có side effect**, khác hẳn read-only GET ở phần 7.
+Java 17 example illustrating a **side-effecting request**, completely distinct from the read-only GET in section 7.
 
 ```java
 package com.example.batch.networkretry;
@@ -569,7 +569,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 
-// Chỉ là ví dụ boundary của HTTP client; không phải ItemWriter hoàn chỉnh.
+// HTTP client boundary example only; not a complete ItemWriter.
 public final class PaymentApiClient {
 
     public static class PaymentOutcomeUnknownException
@@ -604,26 +604,26 @@ public final class PaymentApiClient {
             HttpResponse<String> response = client.send(
                     request, HttpResponse.BodyHandlers.ofString());
 
-            // Tùy API: 200/201/202 có hợp đồng khác nhau.
+            // API-dependent: 200/201/202 carry distinct contracts.
             if (response.statusCode() == 200
                     || response.statusCode() == 201) {
                 return response.body();
             }
             if (response.statusCode() == 202) {
-                // Đã chấp nhận nhưng chưa chắc xử lý xong.
+                // Accepted, not necessarily finished processing.
                 throw new PaymentOutcomeUnknownException(
                         stablePaymentKey, null);
             }
-            // 409 hay 5xx cũng phải xét API contract trước khi resend.
+            // 409 or 5xx also requires checking API contract before resending.
             throw new IllegalStateException(
                     "Payment response requires explicit handling: "
                     + response.statusCode());
         } catch (HttpTimeoutException ex) {
-            // Không tự gửi POST lần nữa trong catch này.
+            // Do not resend POST inside this catch block.
             throw new PaymentOutcomeUnknownException(
                     stablePaymentKey, ex);
         } catch (IOException ex) {
-            // Có thể đã gửi request; fail về trạng thái chưa rõ.
+            // Request may already have been sent; fail to unknown state.
             throw new PaymentOutcomeUnknownException(
                     stablePaymentKey, ex);
         } catch (InterruptedException ex) {
@@ -635,92 +635,92 @@ public final class PaymentApiClient {
 }
 ```
 
-**Đây là đoạn code mô tả ranh giới rủi ro, chưa phải production payment client:**
+**This snippet illustrates risk boundaries, not a production payment client:**
 
-1. `payments.example.invalid` chỉ là placeholder; API thật phải có hợp đồng idempotency được kiểm chứng.
-2. Không log nguyên payment key nếu nó chứa PII/secret; ví dụ đưa key vào exception để dễ giảng giải, production nên log hash/correlation có phân quyền.
-3. Trạng thái 202 `Accepted` **không phải thành công cuối cùng**; phải theo dõi async job/payment status.
-4. Với `409`/`5xx`, không mặc định kết quả thất bại; tham khảo hợp đồng của provider để biết có nên lookup/retry cùng key.
-5. Catch `IOException` ở đây **không retry**, vì ngay cả socket reset cũng có thể xảy ra sau khi server commit.
-6. Khi timeout, cần **tra cứu trạng thái qua key** (ví dụ GET status endpoint được provider hỗ trợ), hoặc đưa request vào durable reconciliation workflow.
-7. Idempotency key phải được lưu lâu dài và tái sử dụng khi JobExecution thay đổi.
-8. Provider phải dedup theo key **và** payload; nếu cùng key nhưng payload khác, không chấp nhận kết quả như thể retry tương đương.
-9. Không đặt `.retry(PaymentOutcomeUnknownException.class)` trong Batch Step trừ khi đã có một chính sách reconciliation/idempotent replay hợp lệ.
-10. Side effect thanh toán không nên nằm trực tiếp trong chunk writer nếu có thể thiết kế outbox + worker chuyên trách.
+1. `payments.example.invalid` is merely a placeholder; a real API must have a verified idempotency contract.
+2. Never log raw payment keys if they contain PII/secrets; the example puts the key in the exception for clarity, while production should log hashed/correlated IDs with access controls.
+3. Status 202 `Accepted` **is not final success**; you must track async job/payment completion.
+4. For `409`/`5xx`, do not assume failure; consult the provider contract to know whether to look up or retry with the same key.
+5. Catching `IOException` here **does not retry**, because even a socket reset can happen after the server commits.
+6. On timeout, **query status by key** (e.g., provider-supported GET status endpoint) or route the request to a durable reconciliation workflow.
+7. Idempotency keys must persist long-term and be reused when `JobExecution` changes.
+8. Providers must deduplicate by key **and** payload; if the same key carries a different payload, never accept the prior result as an equivalent retry.
+9. Never configure `.retry(PaymentOutcomeUnknownException.class)` in a Batch Step unless a valid reconciliation/idempotent replay policy is already in place.
+10. Payment side effects should avoid living directly inside a chunk writer when an outbox + dedicated worker can isolate them.
 
-## 14. Transactional outbox: Tránh mất hoặc lặp side effect giữa DB và HTTP
+## 14. Transactional Outbox: Avoiding Lost or Duplicate Side Effects Between DB and HTTP
 
-Nếu business transaction cần vừa lưu invoice vừa kích hoạt payment hoặc notification, DB transaction **không bao trùm** HTTP server. Mẫu *transactional outbox* giúp ghi bền vững ý định gửi yêu cầu:
+If a business transaction must both save an invoice and trigger a payment or notification, the DB transaction **does not span** the HTTP server. The *transactional outbox* pattern durably records the intent to send:
 
 ```mermaid
 flowchart TD
-    B["Spring Batch chunk TX"] --> T["Một business DB transaction"]
+    B["Spring Batch chunk TX"] --> T["Single business DB transaction"]
     T --> D[("invoice_import")]
     T --> O[("outbox_payment_request<br/>UNIQUE(paymentKey)")]
     O --> P["Outbox publisher / payment worker"]
-    P --> API["External payment API<br/>Idempotency-Key cố định"]
-    API --> ACK{"Nhận response?"}
-    ACK -->|Thành công cuối| DONE["Persist status APPLIED"]
-    ACK -->|Timeout/202| RECON["Lookup trạng thái / reconciliation"]
+    P --> API["External payment API<br/>Fixed Idempotency-Key"]
+    API --> ACK{"Response received?"}
+    ACK -->|Final success| DONE["Persist status APPLIED"]
+    ACK -->|Timeout/202| RECON["Lookup status / reconciliation"]
     ACK -->|Permanent failure| FAIL["FAILED + alert / compensation"]
 ```
 
-- Invoice data và outbox event được commit **cùng DB transaction**.
-- Publisher đọc outbox sau commit, gọi API với **stable idempotency key**.
-- Nếu publisher crash sau khi API xử lý nhưng trước khi đánh dấu outbox done, publisher có thể gửi lại **cùng key**; provider phải thực sự dedup.
-- Khi API không cung cấp idempotency, cần trạng thái `PENDING_RECONCILIATION` và cơ chế đối soát/compensation; outbox một mình không tạo exactly-once ở server ngoài.
-- Không chuyển `ChunkResponse` của remote chunking thành outbox tùy ý nếu chưa đảm bảo correlation và tổng hợp step contributions của Spring Batch Integration.
+- Invoice data and the outbox event commit in **the same DB transaction**.
+- A publisher reads the outbox post-commit and calls the API with a **stable idempotency key**.
+- If the publisher crashes after the API succeeds yet before marking the outbox done, the publisher can resend **the same key**; the provider must genuinely deduplicate.
+- When an API offers no idempotency, maintain `PENDING_RECONCILIATION` state plus reconciliation/compensation; an outbox alone does not create exactly-once semantics on an external server.
+- Never turn remote chunking `ChunkResponse` into an ad-hoc outbox without preserving Spring Batch Integration correlation and step contribution aggregation.
 
-Outbox giúp tách lỗi mạng dài hạn khỏi chunk transaction đang giữ lock/connection. Nó là **một lựa chọn kiến trúc**, không phải tính năng tự bật bằng `.faultTolerant()`.
+An outbox decouples prolonged network outages from chunk transactions holding locks/connections. It is an **architectural choice**, not a feature enabled automatically by `.faultTolerant()`.
 
-## 15. Backoff, timeout và deadline: Thiết kế cùng một ngân sách
+## 15. Backoff, Timeouts, and Deadlines: Budgeting Together
 
-Retry không chỉ quyết định **bao nhiêu attempts**, mà còn tổng thời gian worker chiếm tài nguyên.
+Retries determine not only **how many attempts**, but also total duration workers hold resources.
 
-Giả sử:
+Suppose:
 
-- Mỗi HTTP request có timeout 3 giây.
-- `retryLimit(3)`: tối đa ba attempts tính cả lần đầu.
-- Exponential backoff có các delay **dự kiến** 200 ms, 400 ms (không jitter).
-- Xử lý/rollback/chunk overhead khoảng 300 ms tổng.
+- Each HTTP request has a 3-second timeout.
+- `retryLimit(3)`: max three attempts including the first.
+- Exponential backoff has **planned** delays of 200 ms, 400 ms (no jitter).
+- Processing/rollback/chunk overhead is roughly 300 ms total.
 
-Nếu cả ba attempts đều timeout:
+If all three attempts time out:
 
 ```text
-Request timeouts = 3 × 3.000 ms = 9.000 ms
+Request timeouts = 3 × 3,000 ms = 9,000 ms
 Backoff          = 200 + 400 ms =   600 ms
-Overhead         =                 300 ms (giả định)
+Overhead         =                 300 ms (assumed)
 --------------------------------------------------
-Tổng ước lượng   =               9.900 ms
+Estimated total  =               9,900 ms
 ```
 
-**Đó chưa phải giới hạn cứng**: scheduling, connection acquisition, queue wait, reader reprocessing và server behavior có thể làm wall-clock khác giả định.
+**This is not a hard upper bound**: scheduling, connection acquisition, queue waits, reader reprocessing, and server behavior can make wall-clock duration differ.
 
-### Bảng các giới hạn khác nhau
+### Table of Distinct Limits
 
-| Thông số | Kiểm soát | Không kiểm soát |
+| Parameter | Controls | Does Not Control |
 | --- | --- | --- |
-| Connect timeout | Thời gian thiết lập kết nối | Server processing sau khi kết nối |
-| Request/read timeout | Thời gian chờ request/response theo HTTP client | Số attempts trên toàn job |
-| `retryLimit` | Attempts cho retry context/item của Step | Tổng attempts qua client/broker/restart |
-| `backOffPolicy` | Delay trước retry ở Step | Timeout một request đang treo |
-| Chunk transaction timeout | Thời lượng transaction theo transaction manager | Response/commit ở remote API khác |
-| Overall deadline | Thời gian nghiệp vụ cho toàn operation | Tự ngăn side effect nếu không có cancellation/idempotency |
-| Broker redelivery delay | Thời gian giao lại message | Retry trong Batch processor |
+| Connect timeout | Connection establishment time | Server processing after connect |
+| Request/read timeout | Request/response wait in HTTP client | Total attempts across the job |
+| `retryLimit` | Attempts in Step's retry context/item | Total attempts across client/broker/restarts |
+| `backOffPolicy` | Delay before Step retries | A hung in-flight request timeout |
+| Chunk transaction timeout | Transaction duration per transaction manager | Responses/commits in external remote APIs |
+| Overall deadline | Business time budget for whole operation | Side effects without cancellation/idempotency |
+| Broker redelivery delay | Message redelivery delay | Retries inside Batch processor |
 
-Một yêu cầu SLA 5 giây sẽ **không phù hợp** với cấu hình có thể mất gần 10 giây chỉ riêng HTTP và backoff. Cần giảm attempts/timeout hoặc chuyển sang durable async/reconciliation thay vì giữ worker chờ lâu.
+A 5-second SLA requirement **will not fit** a configuration that can spend nearly 10 seconds on HTTP and backoff alone. Reduce attempts/timeouts or move to durable async/reconciliation instead of keeping workers waiting.
 
-### Backoff với jitter
+### Backoff with Jitter
 
-`ExponentialRandomBackOffPolicy` (Spring Retry 2.x) phân tán delay giữa worker. Với nhiều partition cùng gặp 503, jitter giảm *thundering herd*. Nhưng jitter không phải deadline và không tự đọc `Retry-After`; muốn tuân thủ rate-limit chính xác phải tích hợp policy theo server hint.
+`ExponentialRandomBackOffPolicy` (Spring Retry 2.x) spreads delays across workers. When many partitions hit 503 simultaneously, jitter reduces *thundering herds*. However, jitter is neither a deadline nor an automatic `Retry-After` parser; exact rate-limit compliance requires integrating a server-hint policy.
 
-### Tránh giữ transaction DB quá lâu
+### Avoid Holding DB Transactions Open Too Long
 
-Nếu `ItemProcessor` gọi API có timeout 30 giây **bên trong chunk transaction**, worker có thể giữ connection/transaction lâu hơn dự kiến tùy wiring. Với workload dữ liệu lớn, cân nhắc prefetch/enrich theo batch, snapshot nguồn, hoặc tách luồng để giảm thời gian transaction không cần thiết.
+If `ItemProcessor` calls an API with a 30-second timeout **inside a chunk transaction**, workers may hold connections/transactions far longer than expected depending on wiring. For large workloads, consider batch prefetching/enrichment, source snapshots, or splitting stages to eliminate needless transaction hold times.
 
-## 16. Retry sau timeout khi multi-threaded step
+## 16. Retrying After Timeouts in Multi-Threaded Steps
 
-Khi `TaskExecutor` chạy nhiều chunk song song:
+When `TaskExecutor` runs multiple chunks in parallel:
 
 ```mermaid
 flowchart LR
@@ -738,39 +738,39 @@ flowchart LR
     C --> RET2["Backoff + retry context C"]
 ```
 
-- Một chunk retry không đồng nghĩa các chunk khác bị rollback.
-- Nếu cả 20 workers cùng timeout lúc API down, tổng retry request có thể khiến API vừa hồi phục **bị quá tải lần hai**.
-- `RetryContextCache` trong worker JVM không phải bộ đếm attempts bền vững qua restart.
-- `HttpClient` của Java có thể dùng chung để tận dụng pooling nếu cấu hình an toàn, còn state của từng request/idempotency key phải giữ độc lập.
-- Reader dùng chung phải thread-safe, tránh race khi checkpoint; network retry không sửa được lỗi reader.
-- Worker thread có thể bị chiếm trong lúc backoff hoặc chờ HTTP, làm giảm throughput hữu ích.
-- Hạn chế concurrency trước khi tăng timeout/retry budget; đo DB pool, executor queue và downstream p95 latency.
+- One chunk retrying does not roll back other chunks.
+- If all 20 workers time out together during an API outage, combined retries can **overload the recovering API a second time**.
+- `RetryContextCache` inside worker JVM memory is not a durable attempt counter across restarts.
+- Java's `HttpClient` can be shared to leverage connection pooling if configured safely, while per-request state and idempotency keys remain independent.
+- Shared readers must be thread-safe to avoid checkpoint races; network retries cannot fix reader bugs.
+- Worker threads stay occupied during backoff or HTTP waits, reducing useful throughput.
+- Cap concurrency before raising timeouts/retry budgets; monitor DB pools, executor queues, and downstream P95 latency.
 
-### Vì sao tăng số workers chưa chắc cải thiện?
+### Why Adding Workers Does Not Guarantee Improvement?
 
-Nếu API giới hạn 50 requests/giây, tăng từ 10 lên 100 worker có thể tăng rate-limit/timeouts. Mỗi worker lại retry, tạo thêm traffic. Cách sửa thường là **rate limiting toàn cluster**, queue/backpressure, fixed snapshot/cache và circuit breaker, không chỉ mở rộng thread pool.
+If an API caps traffic at 50 requests/second, scaling from 10 to 100 workers increases rate limits and timeouts. Each worker then retries, generating even more traffic. The fix is normally **cluster-wide rate limiting**, queues/backpressure, fixed snapshots/caches, and circuit breakers—not widening the thread pool.
 
-## 17. Partitioning và retry: Tách lỗi của worker và trạng thái job
+## 17. Partitioning and Retry: Separating Worker Failures from Job State
 
-Với partitioning, mỗi partition có `StepExecution` riêng. Khi partition 3 gặp timeout:
+With partitioning, each partition gets its own `StepExecution`. When partition 3 times out:
 
-- Partition 3 retry theo policy của worker step.
-- Partition 1/2/4 có thể đã commit và hoàn thành.
-- Manager cần tổng hợp trạng thái; một partition fail có thể làm step/job fail theo flow đã cấu hình.
-- Restart theo tên partition và `ExecutionContext` ổn định; output phải idempotent nếu partition được xử lý lại.
-- Nếu timeout xảy ra sau business commit nhưng metadata partition chưa cập nhật, có thể cần reconciliation trước replay.
+- Partition 3 retries per its worker step policy.
+- Partitions 1/2/4 may already have committed and completed.
+- The manager aggregates statuses; one failed partition can fail the step/job per configured flow.
+- Restarts rely on stable partition names and `ExecutionContext`; outputs must be idempotent if a partition re-runs.
+- If a timeout occurs after business commit yet before partition metadata updates, reconciliation may be needed before replay.
 
-**Không dùng `stepExecutionId` làm idempotency key cho từng event**: execution mới sau restart có thể thay ID. Dùng `sourceSystem + sourceEventId + businessVersion` phù hợp hợp đồng.
+**Never use `stepExecutionId` as an event idempotency key**: a new execution after restart changes the ID. Use `sourceSystem + sourceEventId + businessVersion` matching your contract.
 
-### Remote partitioning
+### Remote Partitioning
 
-Manager có thể timeout khi chờ kết quả worker cũ. Nếu manager giao lại partition trong khi worker cũ **vẫn đang chạy**, có thể có hai worker cạnh tranh cùng dữ liệu, metadata và side effect. Phải có ownership/lease/fencing hoặc dispatcher contract phù hợp, cùng writer idempotent.
+The manager can time out waiting for an old worker's result. If the manager re-dispatches the partition while the old worker **is still running**, two workers can race on the same data, metadata, and side effects. Enforce proper ownership/leases/fencing or dispatcher contracts alongside idempotent writers.
 
-Một lỗi `OptimisticLockingFailureException` ở JobRepository không tự được giải quyết bằng retry HTTP hay tăng retryLimit. Nó có thể báo cập nhật cùng `StepExecution` từ hai tiến trình; cần tìm nguyên nhân điều phối.
+An `OptimisticLockingFailureException` in `JobRepository` is never fixed by HTTP retries or raising `retryLimit`. It can signal two processes updating the same `StepExecution`; trace the orchestration root cause.
 
-## 18. Remote chunking: Network timeout không phải bằng chứng chunk chưa ghi
+## 18. Remote Chunking: Network Timeout Does Not Prove Unwritten Chunks
 
-Manager gửi `ChunkRequest` qua broker. Worker nhận request, xử lý và ghi database, rồi phát `ChunkResponse`/ACK theo transport.
+The manager sends `ChunkRequest`s via a broker. Workers receive requests, process and write to the database, then emit `ChunkResponse`/ACK per transport.
 
 ```mermaid
 sequenceDiagram
@@ -784,45 +784,45 @@ sequenceDiagram
     W1->>D: Write and COMMIT
     D-->>W1: Commit OK
     Note over W1: Crash / lost network before reply
-    Q->>W2: Redeliver #42 nếu broker policy cho phép
+    Q->>W2: Redeliver #42 if broker policy permits
     W2->>D: Same business item keys
     D-->>W2: Idempotent no-op / verified effects
-    W2-->>Q: ChunkResponse / ACK theo hợp đồng transport
+    W2-->>Q: ChunkResponse / ACK per transport contract
     Q-->>M: Correlated result
 ```
 
-Ba loại “thử lại” khác nhau:
+Three distinct types of "retries":
 
-1. **Item retry:** Spring Batch/Spring Retry trong luồng xử lý worker/step khi được cấu hình.
-2. **Broker redelivery:** Middleware giao lại message chưa được xác nhận theo ACK/transaction policy.
-3. **Job restart:** `JobRepository` tạo một lượt `JobExecution` mới cho JobInstance còn có thể restart.
+1. **Item retry:** Spring Batch/Spring Retry inside worker/step processing when configured.
+2. **Broker redelivery:** Middleware redelivering unacknowledged messages per ACK/transaction policy.
+3. **Job restart:** `JobRepository` launching a new `JobExecution` for a restartable `JobInstance`.
 
-`retryLimit(3)` trong một worker **không tự giới hạn** số lần broker redelivery hay Job restart. Cần giới hạn từng tầng và giám sát tổng tải.
+`retryLimit(3)` inside a worker **does not limit** broker redeliveries or job restarts. Bound each layer and monitor aggregate load.
 
-### Đừng ACK sớm
+### Never ACK Early
 
-Nếu broker request được ACK trước khi business write commit/reply được bảo đảm, worker chết có thể khiến request **không được giao lại**, làm mất chunk. Nhưng ACK muộn sau DB commit lại có thể gây duplicate khi worker chết. Đây là lý do thiết kế phổ biến là **at-least-once delivery + idempotent effect**, thay vì giả định messaging và database tự commit nguyên tử.
+If a broker request is ACKed before the business write commits and reply delivery is ensured, a worker crash can prevent redelivery and **drop the chunk**. Conversely, late ACK after DB commit can duplicate work on worker crash. This is why standard designs rely on **at-least-once delivery + idempotent effects**, rather than assuming messaging and database commit atomically together.
 
-### DLQ không tự làm job thành công
+### DLQ Does Not Make the Job Succeed
 
-Poison chunk chứa lỗi vĩnh viễn nên có max delivery attempts và DLQ/quarantine. Tuy nhiên khi request sang DLQ, manager vẫn cần tín hiệu thất bại/recovery; không im lặng coi chunk đã xử lý xong. Phải kiểm tra reply correlation, transaction và trạng thái StepExecution theo phiên bản Spring Batch Integration đang dùng.
+Poison chunks with permanent errors need max delivery attempts and DLQ/quarantine. However, when a request lands in a DLQ, the manager still needs failure/recovery signaling; never silently treat the chunk as completed. Verify reply correlation, transactions, and `StepExecution` status for your Spring Batch Integration version.
 
-## 19. Database commit outcome uncertain: Kịch bản nghiêm trọng nhất
+## 19. Uncertain Database Commit Outcomes: The Most Severe Scenario
 
-Một transaction có thể đi qua các mốc:
+A transaction can pass through these timestamps:
 
 ```text
 t0  BEGIN
-t1  INSERT/UPDATE nghiệp vụ
-t2  COMMIT được gửi từ client
-t3  Database có thể commit
-t4  Connection mất trước khi client nhận acknowledgement
-t5  Batch ghi nhận lỗi, nhưng outcome tại DB có thể đã là COMMITTED
+t1  Business INSERT/UPDATE
+t2  COMMIT sent from client
+t3  Database may commit
+t4  Connection drops before client receives acknowledgment
+t5  Batch logs an error, yet DB outcome may already be COMMITTED
 ```
 
-Khi đó **retry SQL ở transaction mới không đủ** vì một lần commit đã có thể xảy ra.
+In this case, **retrying SQL in a new transaction is not enough** because a commit may already have happened.
 
-### Thiết kế database bảo vệ replay
+### Database Design Protecting Replays
 
 ```sql
 CREATE TABLE applied_payment_event (
@@ -834,7 +834,7 @@ CREATE TABLE applied_payment_event (
 );
 ```
 
-Transaction nghiệp vụ cần gắn **marker/event unique key** với effect bằng cùng transaction:
+The business transaction must tie a **marker/event unique key** to its effect in the exact same transaction:
 
 ```text
 BEGIN;
@@ -842,51 +842,51 @@ BEGIN;
     ON CONFLICT DO NOTHING
 
   IF key newly inserted:
-      perform business write trong CÙNG transaction
+      perform business write inside SAME transaction
   ELSE:
       compare stored hash
-      nếu cùng hash → no-op / return previous outcome
-      nếu khác hash → FAIL conflict
+      if same hash → no-op / return previous outcome
+      if different hash → FAIL conflict
 COMMIT;
 ```
 
-Đây là **pseudocode**, không phải cú pháp PL/pgSQL runnable. Cần xử lý unique-key race, transaction isolation và hash tương đương; nếu marker commit riêng trước business effect thì replay có thể bỏ sót effect.
+This is **pseudocode**, not runnable PL/pgSQL syntax. Handle unique-key races, transaction isolation, and hash equivalence; if the marker commits separately before the business effect, replays can drop the effect.
 
-Nếu phải ghi sang nhiều database/API, cần outbox, saga hoặc endpoint idempotency. Một unique key trong một database không làm atomic commit với hệ thống khác.
+If writing across multiple databases/APIs, use outboxes, sagas, or endpoint idempotency. A unique key in one database cannot make commits atomic across external systems.
 
-## 20. Phân loại network timeout theo rủi ro side effect
+## 20. Classifying Network Timeouts by Side-Effect Risk
 
-| Tín hiệu lỗi | Read-only GET/snapshot | DB business write | HTTP POST payment |
+| Error Signal | Read-Only GET / Snapshot | DB Business Write | HTTP POST Payment |
 | --- | --- | --- | --- |
-| Connect timeout trước request theo bằng chứng client | Retry có hạn mức | Chỉ retry sau khi xác minh transaction/resource | Có thể retry cùng key theo provider contract |
-| Read timeout sau khi gửi | Retry GET nếu dữ liệu nhất quán | Outcome có thể chưa rõ | **Outcome uncertain**, tra cứu/dedup |
-| HTTP 429 | Retry sau `Retry-After`/quota | Tùy service nghiệp vụ | Chỉ khi idempotent và provider cho phép |
-| HTTP 503/504 | Retry GET nếu read-only | Không mặc định chứng minh rollback | Kiểm tra key/status trước resend |
-| HTTP 400/422 | Thường non-retryable | Sửa payload/schema | Thường non-retryable |
-| TLS certificate/hostname lỗi | Fail cấu hình | Fail cấu hình | Fail cấu hình |
-| DNS lỗi kéo dài | Điều tra hạ tầng, tránh storm | Điều tra hạ tầng | Không retry POST mù |
-| Thread interrupted / job STOP | Dừng có kiểm soát | Transaction rollback nếu phù hợp | Reconcile in-flight request |
-| Lost DB COMMIT ACK | Không áp dụng | **Tra cứu theo business ID** | Tương tự nếu payment API xác nhận mơ hồ |
-| Reply của remote worker bị mất | Không áp dụng | Idempotent effect + correlated reply recovery | Không đánh đồng với Step retry |
+| Connect timeout before request per client proof | Bounded retry | Retry only after verifying transaction/resource | May retry same key per provider contract |
+| Read timeout after sending | Retry GET if data is consistent | Outcome may be unclear | **Outcome uncertain**, lookup/dedup |
+| HTTP 429 | Retry after `Retry-After`/quota | Depends on business service | Only if idempotent and provider allows |
+| HTTP 503/504 | Retry GET if read-only | Does not prove rollback by default | Check key/status before resending |
+| HTTP 400/422 | Usually non-retryable | Fix payload/schema | Usually non-retryable |
+| TLS certificate/hostname error | Fail configuration | Fail configuration | Fail configuration |
+| Prolonged DNS failure | Investigate infra; avoid storm | Investigate infra | Never retry POST blindly |
+| Thread interrupted / job STOP | Controlled stop | Transaction rolls back if applicable | Reconcile in-flight requests |
+| Lost DB COMMIT ACK | N/A | **Lookup by business ID** | Same if payment API confirmation is ambiguous |
+| Lost remote worker reply | N/A | Idempotent effect + correlated reply recovery | Do not equate with Step retry |
 
-**Quan trọng:** `503` không tự bảo đảm server chưa xử lý request; nó chỉ là tín hiệu HTTP. Với một side effect, phải dùng API contract/idempotency, không quy kết từ status code đơn lẻ.
+**Important:** `503` does not guarantee the server skipped the request; it is merely an HTTP signal. For side effects, rely on API contracts/idempotency, not isolated status codes.
 
-## 21. Observability: Log đủ để biết nên retry hay reconcile
+## 21. Observability: Log Enough to Know Whether to Retry or Reconcile
 
-Một log hữu ích cho network timeout nên chứa:
+Useful logs for network timeouts should include:
 
 - `jobName`, `stepName`, `jobExecutionId`, `stepExecutionId`.
 - `phase=READ/PROCESS/WRITE/MESSAGING`.
 - `operation=RATE_LOOKUP/PAYMENT/DB_COMMIT`.
-- `eventKeyHash` hoặc idempotency correlation thay vì raw PII.
-- `requestAttempt` và `retryLayer` (http-client, batch-step, broker, scheduler).
-- `exceptionFamily`, HTTP status/SQLSTATE nếu có.
+- `eventKeyHash` or idempotency correlation instead of raw PII.
+- `requestAttempt` and `retryLayer` (http-client, batch-step, broker, scheduler).
+- `exceptionFamily`, HTTP status/SQLSTATE if available.
 - `connectTimeoutMs`, `requestTimeoutMs`, `elapsedMs`.
-- `outcome=NO_EFFECT/COMMITTED/UNKNOWN` **chỉ khi có chứng cứ phù hợp**.
+- `outcome=NO_EFFECT/COMMITTED/UNKNOWN` **only when supported by evidence**.
 - `decision=RETRY/NO_RETRY/RECONCILE/FAIL/DLQ`.
-- `workerId`/host/partition và `correlationId` với remote chunking.
+- `workerId`/host/partition, plus `correlationId` for remote chunking.
 
-Ví dụ structured logs ứng dụng:
+Example application structured logs:
 
 ```text
 WARN job=invoiceImport step=rateEnrichment phase=PROCESS
@@ -902,103 +902,103 @@ INFO job=paymentStep phase=WRITE operation=PAYMENT_RECONCILE
      eventKeyHash=... outcome=ALREADY_APPLIED decision=NOOP
 ```
 
-Các field trên là **ví dụ instrumentation**, không phải format do Spring Batch sinh mặc định.
+These fields are **instrumentation examples**, not formats emitted automatically by Spring Batch.
 
-### Metrics có giá trị
+### Valuable Metrics
 
-| Metric | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| `network_timeout_total` theo operation/phase | Phân biệt API đọc và API ghi |
-| `retry_attempt_total` theo layer | Phát hiện retry amplification |
-| `retry_exhausted_total` | Quá giới hạn retry |
-| `outcome_uncertain_total` | Các lần cần đối soát |
-| `reconcile_success_total` / backlog | Khả năng giải quyết trạng thái chưa rõ |
-| `http_client_latency_p95/p99` | Điều chỉnh timeout và deadline |
-| `chunk_duration_p95` | Tác động của retry/backoff tới transaction |
-| `db_pool_pending`, `db_lock_wait` | Nút thắt DB khi scale |
-| `broker_redelivery_total`, `dlq_depth` | Lỗi messaging, không trộn với Step retry |
-| `duplicate_effect_conflict_total` | Phát hiện idempotency key bị tái sử dụng sai |
+| `network_timeout_total` by operation/phase | Separates read APIs from write APIs |
+| `retry_attempt_total` by layer | Detects retry amplification |
+| `retry_exhausted_total` | Retry budget exhausted |
+| `outcome_uncertain_total` | Cases needing reconciliation |
+| `reconcile_success_total` / backlog | Ability to resolve indeterminate states |
+| `http_client_latency_p95/p99` | Tunes timeouts and deadlines |
+| `chunk_duration_p95` | Impact of retries/backoff on transactions |
+| `db_pool_pending`, `db_lock_wait` | DB bottlenecks under scale |
+| `broker_redelivery_total`, `dlq_depth` | Messaging failures, kept separate from Step retries |
+| `duplicate_effect_conflict_total` | Detects improper reuse of idempotency keys |
 
-Không gắn `eventId`, `jobExecutionId`, `stepExecutionId` hoặc idempotency key từng request vào Prometheus metric labels vì cardinality rất cao. Giữ chúng trong structured logs/traces có phân quyền.
+Never attach `eventId`, `jobExecutionId`, `stepExecutionId`, or per-request idempotency keys as Prometheus metric labels due to extreme cardinality. Store them in access-controlled structured logs/traces.
 
-**Không coi `rollbackCount` bằng số lần network retry.** Rollback có thể do retry, skip scan hoặc lỗi khác; HTTP client/broker cũng có retries độc lập.
+**Never treat `rollbackCount` as equal to network retries.** Rollbacks can come from retries, skip scans, or other errors; HTTP clients/brokers also have independent retries.
 
-## 22. Runbook xử lý network timeout trong job đang chạy
+## 22. Runbook for Handling Network Timeouts in a Running Job
 
-Một quy trình vận hành đề xuất:
+Recommended operational procedure:
 
-1. **Xác định thao tác:** GET/read-only, DB writer, POST payment hay broker ACK/reply?
-2. **Xác định thời điểm lỗi:** Connect, send, response, DB COMMIT hay message reply?
-3. **Thu thập bằng chứng:** Stack trace, cause, HTTP status/SQLSTATE, correlation key, trạng thái DB/API và log server nếu có.
-4. **Xác định side effect:** Chắc chắn chưa xảy ra, đã commit, hay **không thể kết luận**?
-5. **Phân loại:** Retryable idempotent, permanent failure hoặc outcome uncertain cần reconciliation.
-6. **Kiểm tra quota:** RetryLimit, backoff, HTTP client retries, broker redelivery, concurrency, overall deadline.
-7. **Kiểm tra idempotency:** Business key có ổn định qua restart không, server có hỗ trợ key bền vững không?
-8. **Quyết định:** Retry trong transaction hợp lệ, trả kết quả đã áp dụng, quarantine/fail hoặc đưa vào durable reconciliation workflow.
-9. **Đối soát:** Source snapshot vs business DB rows, các side effect ngoài DB, metadata `StepExecution` và pending messages.
-10. **Phòng ngừa tái diễn:** Cải thiện timeouts, rate limit, concurrency, circuit breaker, alert và fault-injection tests.
+1. **Identify the operation:** Read-only GET, DB writer, payment POST, or broker ACK/reply?
+2. **Pinpoint failure timing:** Connect, send, response, DB COMMIT, or message reply?
+3. **Gather evidence:** Stack trace, root cause, HTTP status/SQLSTATE, correlation key, DB/API state, and server logs if available.
+4. **Determine side-effect status:** Definitely did not occur, definitely committed, or **indeterminate**?
+5. **Classify:** Retryable idempotent, permanent failure, or uncertain outcome requiring reconciliation.
+6. **Inspect quotas:** `retryLimit`, backoff, HTTP client retries, broker redeliveries, concurrency, overall deadline.
+7. **Verify idempotency:** Are business keys stable across restarts, and does the server durably enforce keys?
+8. **Decide action:** Retry in a valid transaction, reuse already-applied result, quarantine/fail, or enter a durable reconciliation workflow.
+9. **Reconcile:** Source snapshot vs. business DB rows, external non-DB side effects, `StepExecution` metadata, and pending messages.
+10. **Prevent recurrence:** Tune timeouts, rate limits, concurrency, circuit breakers, alerts, and fault-injection tests.
 
-Không **xóa JobRepository metadata**, sửa `VERSION` hoặc ép `COMPLETED` để bỏ qua trạng thái chưa rõ. Không xóa message còn pending nếu chưa đối chiếu DB effect.
+Never **delete `JobRepository` metadata**, alter `VERSION`, or force `COMPLETED` to bypass indeterminate states. Never purge pending messages before reconciling DB effects.
 
-### Một tình huống minh họa
+### An Illustrative Scenario
 
 ```text
-Sự cố: POST /payments nhận read timeout sau 5 giây
+Incident: POST /payments hits read timeout after 5 seconds
 Log: paymentRequestId=PAY-42
-API provider: GET status by idempotency key → COMPLETED
-Database địa phương: outbox vẫn PENDING
-Hành động: Ghi nhận provider outcome, đánh dấu outbox APPLIED
-           theo transaction nội bộ, không POST lần hai
+Provider API: GET status by idempotency key → COMPLETED
+Local database: outbox still PENDING
+Action: Record provider outcome, mark outbox APPLIED
+        in an internal transaction; do NOT POST a second time
 ```
 
-Nếu provider chỉ trả trạng thái `PROCESSING`, chưa thể coi payment hoàn tất. Cần tiếp tục theo dõi hoặc cảnh báo theo timeout/SLA, không phát lại với ID mới.
+If the provider only returns `PROCESSING`, the payment cannot yet be considered complete. Keep polling or alert per timeout/SLA—never resend under a new ID.
 
-## 23. Kiểm thử lỗi có kiểm soát
+## 23. Controlled Failure Testing
 
-**Bài A — Connect timeout.** Chọn endpoint test cố tình không kết nối được. Cấu hình `HttpClient.connectTimeout` và `HttpRequest.timeout`, xác nhận exception thực tế trên JDK/OS; không mặc định luôn nhận cùng class ở mọi môi trường.
+**Lab A — Connect timeout.** Point to an intentionally unreachable test endpoint. Configure `HttpClient.connectTimeout` and `HttpRequest.timeout`, verifying actual exceptions thrown on your JDK/OS rather than assuming identical classes across all environments.
 
-**Bài B — Read timeout cho GET an toàn.** Dùng mock HTTP server nhận request, ngủ lâu hơn request timeout nhưng không có side effect. Cho retry limit 3, fixed/exponential backoff; xác nhận có tối đa ba attempts theo Step policy và writer chỉ commit output một lần.
+**Lab B — Read timeout for safe GET.** Use a mock HTTP server that accepts requests and sleeps past the request timeout without side effects. Set `retryLimit(3)` and fixed/exponential backoff; confirm at most three attempts per Step policy and the writer commits output only once.
 
-**Bài C — RetryLimit và budget.** Dùng request timeout 3 giây, limit 3, backoff 200/400 ms. Tính planned delay và đo thời gian step thực tế. Điều chỉnh để không vượt SLA.
+**Lab C — RetryLimit and budget.** Use a 3-second request timeout, limit 3, and 200/400 ms backoff. Compute planned delay and measure actual step duration. Tune so SLAs are respected.
 
-**Bài D — HTTP 429/503.** Cho test server trả `429 Retry-After: 2` và `503` theo kịch bản. Chứng minh `backOffPolicy` cơ bản không tự đọc header; xây policy tôn trọng server hint hoặc chuyển việc retry tới tầng client/workflow thích hợp.
+**Lab D — HTTP 429/503.** Have a test server return `429 Retry-After: 2` and `503` on schedule. Prove standard `backOffPolicy` does not read the header automatically; build a server-hint-aware policy or move retry to the proper client/workflow layer.
 
-**Bài E — POST thành công nhưng response mất.** Mock payment server ghi effect rồi đóng kết nối trước response. Không retry POST mù; dùng stable key và status lookup để nhận ra `ALREADY_APPLIED`.
+**Lab E — POST succeeds yet response is lost.** Mock a payment server writing the effect and closing the socket before responding. Do not blindly retry POST; use stable keys and status lookup to detect `ALREADY_APPLIED`.
 
-**Bài F — POST cùng key nhưng payload khác.** Gửi cùng `Idempotency-Key` với amount mới. Server/mock phải báo conflict; client/Batch không được coi đây là một retry tương đương.
+**Lab F — POST same key with different payload.** Resend the same `Idempotency-Key` with a new amount. Server/mock must raise a conflict; client/Batch must never treat this as an equivalent retry.
 
-**Bài G — JDBC COMMIT ambiguous.** Trong môi trường test cô lập, giả lập mất kết nối quanh thời điểm commit. Sau khi client thấy lỗi, truy vấn DB theo business event key để xác minh đã commit hay rollback; writer phải chịu replay an toàn.
+**Lab G — Ambiguous JDBC COMMIT.** In an isolated test environment, simulate connection loss around commit time. After the client sees the failure, query DB by business event key to verify commit vs. rollback; the writer must handle replay safely.
 
-**Bài H — Reader advancement.** Viết custom reader consume item rồi ném timeout. Quan sát item bị mất nếu retry lại `read()` không reset cursor. Sửa bằng snapshot/offset và kiểm tra restart.
+**Lab H — Reader advancement.** Write a custom reader consuming an item then throwing a timeout. Observe the dropped item if `read()` retries without resetting the cursor. Fix with snapshots/offsets and test restarts.
 
-**Bài I — Source version cố định.** Cho GET trả rate thay đổi khi retry. Xác minh output không nhất quán; chuyển sang endpoint có `snapshotId` và đối chiếu dữ liệu qua restart.
+**Lab I — Fixed source version.** Have GET return changing rates across retries. Observe inconsistent output; switch to a `snapshotId` endpoint and reconcile across restarts.
 
-**Bài J — Parallel workers và rate limit.** Dùng 1/4/8/16 worker, giả lập API quota. So sánh fixed vs jitter, đo `429`, timeout, throughput hữu ích, số requests thực và queue depth.
+**Lab J — Parallel workers and rate limits.** Run 1/4/8/16 workers against a simulated API quota. Compare fixed vs. jitter; measure `429`s, timeouts, useful throughput, real request counts, and queue depth.
 
-**Bài K — Remote chunking lost reply.** Worker commit DB, chết trước ACK/reply. Broker redeliver; output không trùng nhờ idempotent writer, manager khôi phục reply theo hợp đồng.
+**Lab K — Remote chunking lost reply.** Worker commits DB and crashes before ACK/reply. Broker redelivers; outputs remain deduplicated via idempotent writer, and manager recovers replies per contract.
 
-**Bài L — Nhiều tầng retry.** Bật client retries 2, Spring Batch attempts 3 và broker redelivery test. Ghi số request thực tới downstream; đề xuất tầng sở hữu retry và giới hạn tải tổng.
+**Lab L — Stacked retry layers.** Enable 2 client retries, 3 Spring Batch attempts, and broker redelivery tests. Record real downstream request counts; designate one retry-owning layer and cap total load.
 
-**Bài M — Restart sau lỗi không rõ outcome.** Cho job `FAILED` khi business output đã commit một số item. Restart cùng JobInstance với snapshot bất biến; đối soát event key, bảo đảm không thiếu hoặc nhân đôi data.
+**Lab M — Restart after unclear outcome.** Force job `FAILED` after business outputs committed some items. Restart the same `JobInstance` on an immutable snapshot; reconcile event keys ensuring zero missing or duplicate data.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Phân biệt **connect**, **send**, **read/response** và **commit/reply** timeout.
-- [ ] Không suy “timeout = server chưa commit”.
-- [ ] HTTP GET được retry chỉ khi thao tác thật sự read-only và dữ liệu đủ ổn định.
-- [ ] POST có side effect phải có stable idempotency key và provider contract được kiểm chứng.
-- [ ] Có reconciliation/status lookup cho outcome uncertain.
-- [ ] Retry whitelist dùng domain exception theo operation, không bắt mọi IOException rồi retry.
-- [ ] `retryLimit`, backoff, connect/request timeout và overall deadline thống nhất.
-- [ ] Không chồng retry vô kiểm soát giữa client, Spring Batch, broker và scheduler.
-- [ ] Reader bảo toàn vị trí khi lỗi và restart; input snapshot bất biến.
-- [ ] Writer có unique business key/hash, không che payload conflict.
-- [ ] Transaction DB và side effect ngoài DB được phân tách bằng outbox/idempotency khi cần.
-- [ ] Có giới hạn worker concurrency và rate limit toàn cluster.
-- [ ] Đã test lost response sau commit, crash/restart, broker redelivery và quality gate.
-- [ ] Metrics/logs cho timeout, attempts, unknown outcome và reconciliation.
+- [ ] Distinguished **connect**, **send**, **read/response**, and **commit/reply** timeouts.
+- [ ] Never assumed "timeout = server did not commit."
+- [ ] HTTP GET retried only when genuinely read-only and source data is sufficiently stable.
+- [ ] Side-effecting POSTs carry stable idempotency keys with verified provider contracts.
+- [ ] Reconciliation/status lookup exists for uncertain outcomes.
+- [ ] Retry whitelist uses operation-specific domain exceptions rather than catching and retrying all `IOException`s.
+- [ ] `retryLimit`, backoff, connect/request timeouts, and overall deadlines align.
+- [ ] No uncontrolled retry stacking across client, Spring Batch, broker, and scheduler.
+- [ ] Reader preserves position across failures and restarts; input snapshots are immutable.
+- [ ] Writer enforces unique business keys/hashes without masking payload conflicts.
+- [ ] DB transactions and external non-DB side effects are separated via outboxes/idempotency where needed.
+- [ ] Worker concurrency caps and cluster-wide rate limits are enforced.
+- [ ] Tested lost responses after commit, crash/restart, broker redelivery, and quality gates.
+- [ ] Metrics/logs track timeouts, attempts, unknown outcomes, and reconciliation.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
 - [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html)
 - [Spring Batch 5.2 — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html)
@@ -1015,6 +1015,6 @@ Nếu provider chỉ trả trạng thái `PROCESSING`, chưa thể coi payment h
 - [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 - [PostgreSQL — INSERT ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html)
 
-> **Giới hạn phiên bản và phạm vi:** Code dùng **Spring Batch 5.2.x**, Spring Retry 2.x và Java 17 `HttpClient`. Các ví dụ HTTP sử dụng domain exception/placeholder URL, cần thay bằng hợp đồng endpoint thật, xử lý TLS/auth/serialization/URL encoding và kiểm thử với datasource, transaction manager, broker, HTTP client library đúng phiên bản. Cơ chế timeout/automatic retry có thể khác giữa clients/proxies; không copy exception mapping cho một API thanh toán khi chưa xác minh semantics của provider. Những bảng số liệu/thời gian và kịch bản lỗi là minh họa thiết kế, **không phải benchmark đã đo**.
+> **Version & Scope Note:** Code uses **Spring Batch 5.2.x**, Spring Retry 2.x, and Java 17 `HttpClient`. HTTP examples use domain exceptions/placeholder URLs that must be replaced with real endpoint contracts, proper TLS/auth/serialization/URL encoding, and testing against version-matched datasources, transaction managers, brokers, and HTTP client libraries. Timeout/auto-retry mechanics vary across clients/proxies; never copy an exception mapping into a payment API without verifying provider semantics. Numerical/timing tables and failure scenarios illustrate design concepts, **not measured benchmarks**.
 
-**Ghi nhớ:** **Network timeout chỉ nói rằng client không nhận được kết quả đúng hạn; không chứng minh server chưa xử lý hoặc chưa commit.** Với thao tác đọc thuần và snapshot bất biến, có thể retry hữu hạn bằng `retryLimit` + backoff + deadline. Với DB commit hoặc HTTP POST có side effect, phải xác minh outcome và dùng **business idempotency key/unique constraint, reconciliation hoặc outbox** trước khi replay. Khi mở rộng Spring Batch qua nhiều thread, partition và remote workers, phải kiểm soát **tổng các tầng retry** chứ không chỉ một exception class.
+**Remember:** **A network timeout only means the client did not receive a result on time; it never proves the server did not process or commit.** For pure reads against immutable snapshots, bounded retries via `retryLimit` + backoff + deadline work well. For DB commits or side-effecting HTTP POSTs, verify the outcome and enforce **business idempotency keys/unique constraints, reconciliation, or outboxes** before replaying. When scaling Spring Batch across threads, partitions, and remote workers, bound **all stacked retry layers**, not just a single exception class.

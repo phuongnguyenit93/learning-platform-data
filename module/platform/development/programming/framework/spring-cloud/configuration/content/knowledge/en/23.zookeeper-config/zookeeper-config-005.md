@@ -1,27 +1,27 @@
-# Theo dõi namespace cấu hình và kích hoạt quá trình làm mới
+# Watching Configuration Namespaces and Triggering Refresh
 
-Spring Cloud Zookeeper Config đọc cấu hình từ cây dữ liệu phân cấp của Apache ZooKeeper và đưa các giá trị vào Spring `Environment`. Khi một key trong namespace cấu hình thay đổi, ứng dụng cần nạp lại dữ liệu để các bean sử dụng giá trị mới. Có hai cách kích hoạt: gửi yêu cầu refresh thủ công qua Actuator hoặc dùng watcher của Spring Cloud Zookeeper để phát hiện thay đổi trong các context đã đăng ký.
+Spring Cloud Zookeeper Config reads configuration from Apache ZooKeeper's hierarchical data tree and populates values into the Spring `Environment`. When a key in the configuration namespace changes, the application must reload data so beans use the new value. There are two ways to trigger this: sending a manual refresh request via Actuator, or using the Spring Cloud Zookeeper watcher to detect changes across registered contexts.
 
-Watcher giúp mỗi instance theo dõi namespace cấu hình mà nó sử dụng. Khi có node được tạo, cập nhật hoặc xóa, watcher phát một sự kiện refresh trong chính ứng dụng đó. Việc phát hiện thay đổi và việc áp dụng giá trị mới là hai bước liên quan nhưng khác nhau: watcher chỉ kích hoạt quy trình; `Environment`, `@ConfigurationProperties`, `@RefreshScope` và các bean phụ thuộc vẫn phải tuân theo cơ chế refresh của Spring Cloud.
+The watcher allows each instance to monitor the configuration namespace it uses. When a node is created, updated, or deleted, the watcher publishes a refresh event inside that application instance. Detecting a change and applying the new value are two related but distinct steps: the watcher only triggers the workflow; `Environment`, `@ConfigurationProperties`, `@RefreshScope`, and dependent beans must still follow Spring Cloud's refresh mechanism.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích namespace và context mà Spring Cloud Zookeeper Config theo dõi.
-- Phân biệt watcher cấu hình với Dependency Watcher của Spring Cloud Zookeeper Discovery.
-- Cấu hình `spring.cloud.zookeeper.config.watcher.enabled` theo phiên bản.
-- Mô tả cách Curator `TreeCache` phát hiện node được thêm, sửa hoặc xóa.
-- Phân biệt refresh tự động qua watcher với refresh thủ công bằng `/actuator/refresh`.
-- Xác minh thay đổi đã đến từng instance và đã được áp dụng vào bean.
-- Xử lý các tình huống mất kết nối ZooKeeper, context chưa tồn tại và thay đổi nhiều key.
-- Bảo vệ quyền đọc namespace và endpoint refresh trong môi trường production.
+- Explain the namespaces and contexts that Spring Cloud Zookeeper Config watches.
+- Distinguish the config watcher from the Spring Cloud Zookeeper Discovery Dependency Watcher.
+- Configure `spring.cloud.zookeeper.config.watcher.enabled` by version.
+- Describe how Curator `TreeCache` detects added, updated, or removed nodes.
+- Distinguish automatic refresh via watcher from manual refresh via `/actuator/refresh`.
+- Verify that changes reach each instance and are applied to beans.
+- Handle ZooKeeper disconnects, nonexistent contexts, and multi-key updates.
+- Protect namespace read permissions and the refresh endpoint in production.
 
-## Namespace cấu hình là gì?
+## What Is a Configuration Namespace?
 
-ZooKeeper lưu dữ liệu dưới dạng cây znode. Mỗi znode có một đường dẫn, có thể chứa dữ liệu và các znode con. Spring Cloud Zookeeper Config dùng một nhánh của cây này làm namespace cấu hình. Mặc định, root là `/config`.
+ZooKeeper stores data as a tree of znodes. Each znode has a path and can hold data and child znodes. Spring Cloud Zookeeper Config uses one branch of this tree as its configuration namespace. By default, the root is `/config`.
 
-Với ứng dụng `order-service` đang chạy profile `prod`, các context tự động thường tương ứng với:
+For an `order-service` application running with the `prod` profile, automatic contexts typically correspond to:
 
 ```text
 /config/order-service,prod
@@ -30,9 +30,9 @@ Với ứng dụng `order-service` đang chạy profile `prod`, các context t�
 /config/application
 ```
 
-Context cụ thể nhất nằm ở đầu danh sách. Context dùng chung `application` áp dụng cho nhiều ứng dụng; context `order-service` chỉ dành cho ứng dụng có tên tương ứng. Dấu phẩy là profile separator mặc định. Có thể thay đổi root, default context và profile separator bằng cấu hình `spring.cloud.zookeeper.config`.
+The most specific context sits at the top of the list. The shared `application` context applies across multiple applications; the `order-service` context applies only to the application with that name. A comma is the default profile separator. You can customize the root, default context, and profile separator using `spring.cloud.zookeeper.config` properties.
 
-Ví dụ cấu trúc ZooKeeper KV:
+Example ZooKeeper KV structure:
 
 ```text
 /config
@@ -53,11 +53,11 @@ Ví dụ cấu trúc ZooKeeper KV:
         /connect-timeout     = 4s
 ```
 
-Các đường dẫn con được ánh xạ thành property key có dấu chấm. Ví dụ `/config/order-service/payment/gateway/connect-timeout` tương ứng với `payment.gateway.connect-timeout` trong ứng dụng.
+Nested paths are mapped to dot-separated property keys. For example, `/config/order-service/payment/gateway/connect-timeout` corresponds to `payment.gateway.connect-timeout` in the application.
 
-## Kết nối Config Client với ZooKeeper
+## Connecting the Config Client to ZooKeeper
 
-Ứng dụng cần dependency `spring-cloud-starter-zookeeper-config`:
+The application requires the `spring-cloud-starter-zookeeper-config` dependency:
 
 ```xml
 <dependency>
@@ -66,7 +66,7 @@ Các đường dẫn con được ánh xạ thành property key có dấu chấm
 </dependency>
 ```
 
-Với Spring Boot 2.4 trở lên, Config Data import là cách mặc định để nạp cấu hình:
+With Spring Boot 2.4 and later, Config Data import is the default way to load configuration:
 
 ```yaml
 spring:
@@ -82,40 +82,40 @@ spring:
         enabled: true
 ```
 
-Nếu dùng ZooKeeper local mặc định, có thể viết `optional:zookeeper:` để kết nối `localhost:2181`. Bỏ `optional:` nếu ứng dụng phải dừng khởi động khi không đọc được cấu hình. Địa chỉ trong `spring.config.import` có độ ưu tiên cao hơn `spring.cloud.zookeeper.connect-string`.
+If using default local ZooKeeper, you can write `optional:zookeeper:` to connect to `localhost:2181`. Omit `optional:` if the application must fail startup when configuration cannot be read. An address in `spring.config.import` takes higher precedence than `spring.cloud.zookeeper.connect-string`.
 
-Với Config Data import, không cần `bootstrap.yml`. Nếu dự án vẫn dùng bootstrap legacy, `spring-cloud-starter-bootstrap` hoặc `spring.config.use-legacy-processing=true`, các thuộc tính ZooKeeper Config cần được đặt trong `bootstrap.yml` theo tài liệu của release train đang sử dụng.
+With Config Data import, `bootstrap.yml` is not required. If a project still uses legacy bootstrap, `spring-cloud-starter-bootstrap`, or `spring.config.use-legacy-processing=true`, Zookeeper Config properties must be placed in `bootstrap.yml` according to the documentation of the release train in use.
 
-## Watcher cấu hình hoạt động như thế nào?
+## How Does the Configuration Watcher Work?
 
-Spring Cloud Zookeeper dùng Apache Curator để làm việc với ZooKeeper. Trong implementation hiện hành, `ConfigWatcher` tạo một `TreeCache` cho mỗi context được cấu hình. `TreeCache` theo dõi cây node bên dưới context và nhận các sự kiện:
+Spring Cloud Zookeeper uses Apache Curator to interact with ZooKeeper. In the current implementation, `ConfigWatcher` creates a `TreeCache` for each configured context. `TreeCache` monitors the node tree beneath the context and receives events:
 
-- `NODE_ADDED`: một znode được tạo.
-- `NODE_UPDATED`: dữ liệu hoặc trạng thái node được cập nhật.
-- `NODE_REMOVED`: một znode bị xóa.
+- `NODE_ADDED`: a znode is created.
+- `NODE_UPDATED`: node data or state is updated.
+- `NODE_REMOVED`: a znode is deleted.
 
-Khi nhận một trong các sự kiện trên, watcher phát `RefreshEvent` vào Spring Application Context. Hạ tầng refresh của Spring Cloud nhận sự kiện và chạy quy trình làm mới cấu hình. Mục đích là để instance đọc lại các property source từ ZooKeeper mà không cần người vận hành gọi HTTP thủ công.
+Upon receiving any of these events, the watcher publishes a `RefreshEvent` to the Spring Application Context. Spring Cloud's refresh infrastructure picks up the event and runs the configuration refresh workflow. The goal is for the instance to reload property sources from ZooKeeper without an operator issuing a manual HTTP request.
 
 ```mermaid
 flowchart TD
-    A[Operator cập nhật znode trong ZooKeeper] --> B[ZooKeeper phát watch notification]
-    B --> C[Curator TreeCache của ConfigWatcher]
+    A[Operator updates znode in ZooKeeper] --> B[ZooKeeper emits watch notification]
+    B --> C[ConfigWatcher Curator TreeCache]
     C --> D{Node added / updated / removed?}
-    D -->|Có| E[Phát RefreshEvent trong ứng dụng]
+    D -->|Yes| E[Publish RefreshEvent in application]
     E --> F[Spring Cloud Context refresher]
-    F --> G[Đọc lại các context ZooKeeper]
-    G --> H[Cập nhật Environment]
+    F --> G[Reload ZooKeeper contexts]
+    G --> H[Update Environment]
     H --> I[Rebind @ConfigurationProperties]
-    H --> J[Xóa cache target RefreshScope]
-    I --> K[Ứng dụng dùng cấu hình mới]
+    H --> J[Evict RefreshScope target cache]
+    I --> K[Application uses new configuration]
     J --> K
 ```
 
-Watcher theo dõi context cấu hình của ứng dụng, không theo dõi toàn bộ cây ZooKeeper. Với Config Data import tự động, các context được tính từ application name và active profiles. Với import chỉ định đường dẫn, watcher sử dụng các context được resolve từ import đó.
+The watcher monitors the application's configuration contexts, not the entire ZooKeeper tree. With automatic Config Data import, contexts are computed from the application name and active profiles. With path-explicit imports, the watcher uses the contexts resolved from that import.
 
-## Bật hoặc tắt watcher
+## Enabling or Disabling the Watcher
 
-Thuộc tính điều khiển watcher là:
+The property controlling the watcher is:
 
 ```yaml
 spring:
@@ -126,7 +126,7 @@ spring:
           enabled: true
 ```
 
-Trong implementation hiện hành, watcher được bật mặc định khi lớp `RefreshEndpoint` có trên classpath và `spring.cloud.zookeeper.config.enabled` đang bật. Có thể đặt `false` nếu muốn chỉ refresh theo lệnh vận hành:
+In the current implementation, the watcher is enabled by default when `RefreshEndpoint` is on the classpath and `spring.cloud.zookeeper.config.enabled` is enabled. You can set it to `false` if you only want refreshes triggered by operational commands:
 
 ```yaml
 spring:
@@ -137,15 +137,15 @@ spring:
           enabled: false
 ```
 
-Tài liệu Spring Cloud Zookeeper 4.1.3 và 5.0.2 mô tả việc theo dõi namespace cấu hình là có sẵn. Một số tài liệu cũ, chẳng hạn tài liệu 3.0.0-M3 và tài liệu Spring Cloud 2023.0.0-SNAPSHOT, ghi rõ tính năng watch chưa được triển khai. Vì vậy, không nên suy ra tính năng có mặt chỉ từ tên starter; hãy đối chiếu tài liệu và dependency version thực tế của ứng dụng.
+The Spring Cloud Zookeeper 4.1.3 and 5.0.2 documentation describes configuration namespace watching as available. Some older docs, such as 3.0.0-M3 and Spring Cloud 2023.0.0-SNAPSHOT docs, explicitly note that watch support was not yet implemented. Therefore, do not assume the feature is present solely from the starter name; cross-check the actual documentation and dependency versions used by your application.
 
-Trong source hiện hành, auto-configuration còn yêu cầu `RefreshEndpoint` trên classpath. Nếu muốn dùng endpoint HTTP thủ công, thêm Spring Boot Actuator và expose endpoint `refresh` có chủ đích. Việc watcher tự phát sự kiện và việc endpoint HTTP được expose là hai vấn đề riêng.
+In the current source, auto-configuration also requires `RefreshEndpoint` on the classpath. If you want to use the manual HTTP endpoint, add Spring Boot Actuator and intentionally expose the `refresh` endpoint. Whether the watcher emits events automatically and whether the HTTP endpoint is exposed are two separate concerns.
 
-## Theo dõi context tự động và context tùy chỉnh
+## Watching Automatic Contexts vs. Custom Contexts
 
-### Context tự động
+### Automatic Contexts
 
-Giả sử:
+Suppose:
 
 ```yaml
 spring:
@@ -157,11 +157,11 @@ spring:
     import: "zookeeper:zk-1.internal:2181"
 ```
 
-Config Data resolver tạo các context theo application name, default context và profile. Watcher sử dụng danh sách context đã resolve để tạo `TreeCache`. Khi một key ở `/config/order-service,prod` thay đổi, instance đang theo dõi context đó nhận sự kiện và kích hoạt refresh.
+The Config Data resolver creates contexts from the application name, default context, and profiles. The watcher uses the resolved context list to create `TreeCache` instances. When a key under `/config/order-service,prod` changes, instances watching that context receive the event and trigger a refresh.
 
-### Context tùy chỉnh trong import
+### Custom Contexts in Import
 
-Có thể chỉ định rõ các context cần đọc:
+You can explicitly specify which contexts to read:
 
 ```yaml
 spring:
@@ -169,15 +169,15 @@ spring:
     import: "optional:zookeeper:zk-1.internal:2181/platform/shared;/teams/commerce"
 ```
 
-Trong ví dụ này, ứng dụng yêu cầu đọc `/platform/shared` và `/teams/commerce`. Với Config Data implementation hiện hành, các context đã resolve cũng được cung cấp cho watcher; watcher theo dõi những đường dẫn này thay vì tự suy ra bốn context mặc định.
+In this example, the application requests reading `/platform/shared` and `/teams/commerce`. In the current Config Data implementation, the resolved contexts are also passed to the watcher; the watcher monitors those paths instead of deriving the four default contexts.
 
-Không nên cấu hình import tùy chỉnh mà quên điều chỉnh quyền ACL cho các path tương ứng. Ứng dụng cần quyền đọc cả dữ liệu và quyền theo dõi các node mà Curator phải đăng ký watch.
+Do not configure custom imports while forgetting to update ACL permissions for the corresponding paths. The application needs read access to both the data and the nodes where Curator must register watches.
 
-## Refresh thủ công bằng Actuator
+## Manual Refresh via Actuator
 
-Nếu phiên bản đang dùng chưa hỗ trợ watcher, watcher bị tắt hoặc cần kích hoạt refresh theo một quy trình vận hành có kiểm soát, có thể gọi endpoint Actuator.
+If your running version does not support watchers, the watcher is disabled, or you need to trigger refresh under a controlled operational workflow, you can invoke the Actuator endpoint.
 
-Thêm dependency Actuator nếu ứng dụng chưa có:
+Add the Actuator dependency if the application does not already include it:
 
 ```xml
 <dependency>
@@ -186,7 +186,7 @@ Thêm dependency Actuator nếu ứng dụng chưa có:
 </dependency>
 ```
 
-Expose endpoint `refresh`:
+Expose the `refresh` endpoint:
 
 ```yaml
 management:
@@ -196,37 +196,37 @@ management:
         include: health,refresh
 ```
 
-Gửi HTTP POST đến endpoint. Với base path mặc định `/actuator`:
+Send an HTTP POST to the endpoint. With the default `/actuator` base path:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Nếu `management.endpoints.web.base-path` đã được đổi, URL sẽ thay đổi theo. Phản hồi trả về các key được nhận diện là đã thay đổi trong Environment. Gọi `/refresh` trên một instance chỉ làm mới instance đó; nó không tự gửi lệnh đến tất cả replica.
+If `management.endpoints.web.base-path` has been changed, the URL changes accordingly. The response returns the keys detected as changed in the `Environment`. Calling `/refresh` on one instance refreshes only that instance; it does not broadcast commands to all replicas.
 
-Trong môi trường nhiều instance, có thể dùng watcher để mỗi instance tự theo dõi ZooKeeper, hoặc dùng hệ thống điều phối gọi refresh trên từng instance. Không giả định một lệnh HTTP vào một pod sẽ refresh các pod còn lại.
+In multi-instance environments, you can use the watcher so each instance monitors ZooKeeper independently, or use an orchestration system to call refresh on each instance. Do not assume an HTTP call to one pod refreshes the remaining pods.
 
-## Watcher và refresh khác nhau ở đâu?
+## How Do Watcher and Refresh Differ?
 
-| Cơ chế | Điều gì kích hoạt? | Phạm vi tác động | Phù hợp khi |
+| Mechanism | What triggers it? | Scope of impact | Best suited when |
 |---|---|---|---|
-| ZooKeeper Config Watcher | Znode được thêm, cập nhật hoặc xóa trong context đang theo dõi | Instance có watcher trên context đó | Muốn mỗi instance tự phát hiện thay đổi |
-| `POST /actuator/refresh` | Người vận hành hoặc automation gửi HTTP POST | Instance nhận request | Cần refresh thủ công, kiểm thử hoặc dùng release không có watcher |
-| Spring Cloud Bus | Một instance phát refresh event qua broker | Các instance nhận event theo Bus destination | Muốn phân phối refresh qua message broker giữa nhiều dịch vụ |
-| Restart ứng dụng | Orchestrator hoặc người vận hành khởi động lại process | Instance được restart | Bean/tài nguyên không thể refresh an toàn hoặc cần nạp lại toàn bộ context |
+| ZooKeeper Config Watcher | A znode is added, updated, or deleted in a watched context | Instances watching that context | Each instance should detect changes automatically |
+| `POST /actuator/refresh` | An operator or automation sends an HTTP POST | The instance receiving the request | Manual refresh, testing, or releases without watcher support |
+| Spring Cloud Bus | One instance broadcasts a refresh event via broker | Instances subscribed to the Bus destination | Distributing refreshes across multiple services via a message broker |
+| Application restart | Orchestrator or operator restarts the process | The restarted instance | Beans/resources cannot refresh safely or full context reload is required |
 
-Watcher không phải Spring Cloud Zookeeper Dependency Watcher. Dependency Watcher theo dõi trạng thái service dependency `CONNECTED`/`DISCONNECTED` và gọi listener nghiệp vụ; Config Watcher theo dõi znode trong namespace cấu hình và phát `RefreshEvent`.
+This watcher is not the Spring Cloud Zookeeper Dependency Watcher. The Dependency Watcher monitors service dependency `CONNECTED`/`DISCONNECTED` states and invokes business listeners; the Config Watcher monitors znodes in the configuration namespace and publishes `RefreshEvent`.
 
-## Cấu hình mới được áp dụng vào bean như thế nào?
+## How Are New Configuration Values Applied to Beans?
 
-Refresh làm mới `Environment`, nhưng không đảm bảo mọi object trong JVM đều tự thay đổi. Cần hiểu cách bean tiêu thụ cấu hình:
+Refresh updates `Environment`, but does not guarantee that every object in the JVM changes automatically. Understand how beans consume configuration:
 
-- Bean `@ConfigurationProperties` được Spring Cloud hỗ trợ rebind trong quy trình refresh.
-- Bean `@RefreshScope` được quản lý bằng proxy; refresh xóa target đã cache, target mới được tạo khi proxy được gọi tiếp.
-- Singleton tự lưu giá trị cấu hình trong constructor hoặc `@PostConstruct` có thể tiếp tục giữ snapshot cũ.
-- HTTP client, connection pool hoặc SDK client được tạo từ URL/credential cũ không tự được xây dựng lại chỉ vì Environment đổi.
+- `@ConfigurationProperties` beans are rebound by Spring Cloud during the refresh workflow.
+- `@RefreshScope` beans are managed via proxy; refresh evicts the cached target, and a new target is created on the next proxy invocation.
+- Singletons that capture configuration values in constructors or `@PostConstruct` may retain the old snapshot.
+- HTTP clients, connection pools, or SDK clients built from old URLs/credentials are not automatically reconstructed simply because `Environment` changed.
 
-Ví dụ bean cấu hình:
+Example configuration properties bean:
 
 ```java
 @ConfigurationProperties(prefix = "payment.gateway")
@@ -252,7 +252,7 @@ public class PaymentGatewayProperties {
 }
 ```
 
-Ví dụ bean phụ thuộc cần tạo lại client khi endpoint thay đổi:
+Example dependent bean that needs to recreate the client when the endpoint changes:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -268,103 +268,103 @@ public class PaymentClientConfiguration {
 }
 ```
 
-Trong ứng dụng thực tế, `baseUrl` nên đến từ một thuộc tính đã bind. Ví dụ rút gọn này minh họa rằng bean tạo client cần có vòng đời refresh nếu client phụ thuộc vào cấu hình thay đổi. Hãy tránh lưu snapshot trong singleton khác và kiểm thử việc đóng tài nguyên cũ, request đang chạy cùng trạng thái sau refresh.
+In a real application, `baseUrl` should come from a bound property. This concise example shows that a bean creating a client needs a refresh lifecycle if the client depends on changing configuration. Avoid storing snapshots in other singletons, and test closing old resources, handling in-flight requests, and verifying post-refresh state.
 
-## Quy trình kiểm chứng end-to-end
+## End-to-End Verification Workflow
 
-Giả sử `order-service` đang đọc timeout từ ZooKeeper:
+Suppose `order-service` reads a timeout from ZooKeeper:
 
 ```text
 /config/order-service/payment/gateway/connect-timeout = 2s
 ```
 
-Thực hiện kiểm thử trong môi trường development:
+Run tests in a development environment:
 
-1. Khởi động ZooKeeper và xác nhận ứng dụng kết nối được đến `zk-1.internal:2181`.
-2. Khởi động hai instance `order-service` và xác nhận cả hai đọc giá trị `2s`.
-3. Dùng `zkCli.sh` hoặc công cụ quản trị được phê duyệt để đọc znode hiện tại:
+1. Start ZooKeeper and confirm the application can connect to `zk-1.internal:2181`.
+2. Start two `order-service` instances and confirm both read the value `2s`.
+3. Use `zkCli.sh` or an approved admin tool to read the current znode:
 
 ```text
 get /config/order-service/payment/gateway/connect-timeout
 ```
 
-4. Cập nhật znode:
+4. Update the znode:
 
 ```text
 set /config/order-service/payment/gateway/connect-timeout 4s
 ```
 
-5. Nếu watcher được hỗ trợ và bật, quan sát log/event của cả hai instance để xác nhận mỗi instance nhận refresh event.
-6. Kiểm tra giá trị trong `Environment` hoặc bean `@ConfigurationProperties` trên từng instance.
-7. Gọi chức năng sử dụng timeout và xác nhận client/tài nguyên liên quan đã dùng giá trị mới.
-8. Nếu watcher bị tắt, gửi `POST /actuator/refresh` riêng đến từng instance rồi lặp lại bước kiểm tra.
-9. Khởi động lại một instance và xác nhận nó nạp giá trị hiện tại từ ZooKeeper.
+5. If the watcher is supported and enabled, inspect logs/events on both instances to confirm each receives a refresh event.
+6. Check the value in `Environment` or the `@ConfigurationProperties` bean on each instance.
+7. Invoke the feature using the timeout and confirm the client/related resource uses the new value.
+8. If the watcher is disabled, send `POST /actuator/refresh` individually to each instance and repeat verification.
+9. Restart one instance and confirm it loads the current value from ZooKeeper.
 
-Với `zkCli.sh`, znode cha phải tồn tại trước khi tạo node con. Có thể tạo từng cấp bằng `create`, rồi dùng `set`, `get`, `ls` và `stat` để kiểm tra. Không dùng lệnh `deleteall` hoặc thao tác xóa rộng trên root cấu hình trong môi trường dùng chung.
+With `zkCli.sh`, parent znodes must exist before creating child nodes. You can create each level using `create`, then inspect with `set`, `get`, `ls`, and `stat`. Do not run `deleteall` or broad delete operations on the configuration root in shared environments.
 
-## Lưu ý về nhiều instance và sự kiện thay đổi hàng loạt
+## Notes on Multiple Instances and Bulk Change Events
 
-Mỗi instance chạy Config Client có Curator client và watcher riêng. Khi cùng theo dõi một context, các instance có thể nhận thông báo thay đổi và tự refresh. Đây là cách khác với Spring Cloud Bus: không cần một broker trung tâm để phát refresh event giữa các ứng dụng.
+Each Config Client instance runs its own Curator client and watcher. When watching the same context, instances can receive change notifications and refresh independently. This differs from Spring Cloud Bus: no central broker is needed to broadcast refresh events across applications.
 
-Một lần phát hành cấu hình có thể tạo nhiều sự kiện nếu quy trình ghi cập nhật từng znode riêng lẻ. Implementation watcher phát `RefreshEvent` khi nhận node added, updated hoặc removed; không nên giả định mọi bản cập nhật hàng loạt được gộp thành đúng một refresh. Hãy kiểm thử tải và hành vi refresh khi cập nhật nhiều key liên tiếp. Nếu muốn thay đổi có tính nhất quán, thiết kế quy trình ghi theo transaction/multi operation của ZooKeeper hoặc lưu một tài liệu cấu hình trong một znode thay vì cập nhật rời rạc nhiều key.
+A single configuration release can generate multiple events if the write workflow updates individual znodes one by one. The watcher implementation publishes a `RefreshEvent` upon receiving node added, updated, or removed notifications; do not assume bulk updates are coalesced into a single refresh. Load-test and inspect refresh behavior when updating multiple keys consecutively. If atomic consistency is desired, design the write workflow using ZooKeeper transaction/multi operations or store a configuration document in a single znode rather than scattering updates across many keys.
 
-ZooKeeper watch là cơ chế thông báo thay đổi, không phải message log bền vững để replay mọi event. Khi client mất kết nối hoặc session được thiết lập lại, cần xác minh watcher đã hoạt động trở lại và Environment đã được nạp theo trạng thái hiện tại của ZooKeeper. Đừng dựa vào số lượng event để chứng minh mọi instance đã đồng bộ; hãy đọc giá trị hiệu lực sau refresh.
+ZooKeeper watches are change notifications, not a durable message log for replaying all events. When a client loses its connection or re-establishes a session, verify that the watcher resumes and `Environment` reflects ZooKeeper's current state. Do not rely on event counts to prove all instances are synchronized; read the effective value after refresh.
 
-Một lưu ý từ implementation hiện hành: khi watcher khởi tạo `TreeCache` cho một context không tồn tại và nhận `NoNodeException`, context đó được bỏ qua trong lần khởi tạo. Vì vậy, hãy tạo root/context cần theo dõi trước khi ứng dụng khởi động, hoặc kiểm thử riêng việc tạo context mới sau startup trên đúng release train. Không giả định mọi path được tạo muộn đều tự động được watcher phát hiện.
+One note from the current implementation: when the watcher initializes `TreeCache` for a nonexistent context and receives `NoNodeException`, that context is skipped during initialization. Therefore, create the root/contexts to watch before the application starts, or explicitly test creating new contexts post-startup on your exact release train. Do not assume late-created paths are automatically detected by the watcher.
 
-## Bảo vệ namespace và endpoint refresh
+## Securing Namespaces and the Refresh Endpoint
 
-Watcher cần quyền đọc các context được theo dõi. Quyền ghi nên giới hạn theo team hoặc service, tránh để một ứng dụng sửa cấu hình dùng chung ngoài phạm vi trách nhiệm. Với ZooKeeper ACL, cấp quyền đọc cho Config Client trên các path cần thiết và quyền ghi chỉ cho pipeline hoặc operator được ủy quyền.
+The watcher requires read access to the watched contexts. Write permissions should be restricted by team or service to prevent one application from altering shared configuration outside its scope. With ZooKeeper ACLs, grant Config Clients read permission on required paths and write permission only to authorized pipelines or operators.
 
-Nếu dùng digest ACL, Spring Cloud Zookeeper cho phép cấp thông tin xác thực cho `CuratorFramework` thông qua `addAuthInfo`. Ví dụ trong tài liệu Spring Cloud Zookeeper sử dụng bootstrap configuration để đăng ký Curator bean. Với Config Data import, cần kiểm tra cách cung cấp Curator customizer/credential theo đúng phiên bản, không sao chép nguyên cấu hình bootstrap legacy vào application config.
+If using digest ACLs, Spring Cloud Zookeeper allows providing authentication info to `CuratorFramework` via `addAuthInfo`. Examples in the Spring Cloud Zookeeper docs use bootstrap configuration to register the Curator bean. With Config Data import, check how to supply the Curator customizer/credentials for your exact version rather than copying legacy bootstrap configuration verbatim into application config.
 
-Endpoint `/actuator/refresh` có thể thay đổi hành vi ứng dụng, do đó:
+The `/actuator/refresh` endpoint can change application behavior, so:
 
-- Chỉ expose endpoint `refresh` khi có nhu cầu vận hành.
-- Bảo vệ bằng Spring Security, mTLS hoặc gateway quản trị.
-- Giới hạn truy cập theo mạng và danh tính automation.
-- Ghi audit người gọi, thời điểm, instance và kết quả.
-- Không expose endpoint management trực tiếp ra Internet.
-- Không ghi secret hoặc toàn bộ Environment vào log khi chẩn đoán.
+- Expose the `refresh` endpoint only when operationally required.
+- Protect it with Spring Security, mTLS, or an administrative gateway.
+- Restrict access by network and automation identity.
+- Audit callers, timestamps, instances, and outcomes.
+- Never expose management endpoints directly to the public Internet.
+- Never write secrets or the entire `Environment` into diagnostic logs.
 
-Nếu watcher tự động đáp ứng nhu cầu, có thể không expose endpoint HTTP refresh cho người dùng cuối. Dù vậy, phải có một quy trình dự phòng cho tình huống watcher bị tắt hoặc không thể kết nối ZooKeeper.
+If the automatic watcher meets your requirements, you can omit exposing the HTTP refresh endpoint altogether. Even so, maintain a fallback procedure for cases where the watcher is disabled or ZooKeeper is unreachable.
 
-## Xử lý lỗi thường gặp
+## Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Thay đổi znode nhưng ứng dụng không refresh | Watcher không có trong release train, bị tắt hoặc thiếu `RefreshEndpoint` class | Kiểm tra version, `spring.cloud.zookeeper.config.watcher.enabled` và dependency graph |
-| Chỉ một instance nhận thay đổi | Instance khác mất kết nối, không theo dõi context đó hoặc ACL không đủ | Kiểm tra Curator connection, context list và quyền đọc trên từng instance |
-| `/actuator/refresh` trả 404 | Chưa có Actuator, endpoint chưa expose hoặc base path khác | Thêm Actuator, expose `refresh` và kiểm tra management base path |
-| POST refresh thành công nhưng bean vẫn dùng giá trị cũ | Bean giữ snapshot hoặc tài nguyên không thuộc refresh scope | Kiểm tra `@ConfigurationProperties`, `@RefreshScope` và cách tạo client |
-| Context tùy chỉnh không được theo dõi | Import path khác với path thực tế hoặc resolver không cung cấp context như mong đợi | Kiểm tra URI import, property source và version Config Data |
-| Context được tạo sau startup không kích hoạt watcher | Watcher không đăng ký được TreeCache khi path chưa tồn tại lúc khởi tạo | Tạo context trước startup hoặc xác minh hành vi phiên bản đang dùng |
-| Nhiều lần refresh khi ghi nhiều key | Mỗi node change tạo một RefreshEvent | Kiểm soát quy trình phát hành và kiểm thử batch update |
-| Refresh không hoạt động sau khi ZooKeeper reconnect | Session/cache chưa phục hồi hoặc watcher không theo dõi lại context | Kiểm tra log Curator, trạng thái kết nối và giá trị Environment; restart instance nếu cần |
-| Key bị xóa nhưng logic vẫn dùng giá trị cũ | Property source khác hoặc bean đã cache giá trị | Kiểm tra fallback, property source precedence và trạng thái bean sau refresh |
+| Znode changed but application did not refresh | Watcher absent in release train, disabled, or `RefreshEndpoint` class missing | Check version, `spring.cloud.zookeeper.config.watcher.enabled`, and dependency graph |
+| Only one instance received the change | Other instances disconnected, not watching that context, or insufficient ACLs | Check Curator connections, context list, and read permissions on each instance |
+| `/actuator/refresh` returns 404 | Actuator missing, endpoint not exposed, or different base path | Add Actuator, expose `refresh`, and verify management base path |
+| POST refresh succeeded but bean still uses old value | Bean holds a snapshot or resource is outside refresh scope | Check `@ConfigurationProperties`, `@RefreshScope`, and how the client is constructed |
+| Custom context is not watched | Import path differs from actual path or resolver does not provide expected context | Check import URI, property sources, and Config Data version |
+| Context created after startup does not trigger watcher | Watcher failed to register `TreeCache` when path did not exist at init | Create context before startup or verify behavior on your running version |
+| Multiple refreshes when writing multiple keys | Each node change produces a `RefreshEvent` | Control the release workflow and test batch updates |
+| Refresh stops working after ZooKeeper reconnect | Session/cache not recovered or watcher stopped watching context | Check Curator logs, connection state, and `Environment` values; restart instance if needed |
+| Key deleted but logic still uses old value | Another property source provides it or bean cached the value | Check fallbacks, property source precedence, and bean state after refresh |
 
-## Checklist vận hành
+## Operational Checklist
 
-- [ ] Phiên bản Spring Cloud Zookeeper đang dùng có hỗ trợ Config Watcher.
-- [ ] `spring-cloud-starter-zookeeper-config` và Curator client tương thích.
-- [ ] `spring.cloud.zookeeper.config.watcher.enabled` được đặt theo chính sách.
-- [ ] Root và các context cần theo dõi tồn tại trước khi ứng dụng khởi động.
-- [ ] `spring.application.name`, active profiles, root và profile separator đúng.
-- [ ] Mỗi instance có thể kết nối ZooKeeper và đọc đúng namespace bằng ACL của nó.
-- [ ] Thay đổi node added/updated/removed kích hoạt refresh trên từng instance.
-- [ ] `@ConfigurationProperties` và bean `@RefreshScope` nhận giá trị mới.
-- [ ] Singleton giữ snapshot và tài nguyên dẫn xuất đã có chiến lược cập nhật.
-- [ ] Endpoint `/actuator/refresh` chỉ expose khi cần và được bảo vệ.
-- [ ] Đã kiểm thử nhiều key thay đổi liên tiếp, mất kết nối, reconnect và context bị xóa.
-- [ ] Có log/audit và cách xác minh giá trị cuối cùng trên từng instance.
+- [ ] Running Spring Cloud Zookeeper version supports Config Watcher.
+- [ ] `spring-cloud-starter-zookeeper-config` and Curator client are compatible.
+- [ ] `spring.cloud.zookeeper.config.watcher.enabled` is set per policy.
+- [ ] Root and watched contexts exist before application startup.
+- [ ] `spring.application.name`, active profiles, root, and profile separator are accurate.
+- [ ] Each instance can connect to ZooKeeper and read its namespace with its ACLs.
+- [ ] Node added/updated/removed events trigger refresh on each instance.
+- [ ] `@ConfigurationProperties` and `@RefreshScope` beans receive new values.
+- [ ] Singletons holding snapshots and derived resources have an update strategy.
+- [ ] `/actuator/refresh` endpoint is exposed only when needed and is secured.
+- [ ] Tested consecutive multi-key changes, disconnects, reconnects, and deleted contexts.
+- [ ] Logging/auditing and a method to verify final values on each instance are in place.
 
-## Kết luận
+## Conclusion
 
-Spring Cloud Zookeeper Config có thể theo dõi các context cấu hình trong ZooKeeper và kích hoạt refresh khi znode được thêm, cập nhật hoặc xóa. Trong implementation hiện hành, `ConfigWatcher` dùng Curator `TreeCache` cho từng context và phát `RefreshEvent`; watcher được điều khiển bằng `spring.cloud.zookeeper.config.watcher.enabled`. Các tài liệu 4.1.3 và 5.0.2 mô tả tính năng watch có sẵn, trong khi một số dòng cũ chưa hỗ trợ, vì vậy phải xác nhận release train trước khi dựa vào cơ chế tự động.
+Spring Cloud Zookeeper Config can watch configuration contexts in ZooKeeper and trigger refreshes when znodes are added, updated, or removed. In the current implementation, `ConfigWatcher` uses a Curator `TreeCache` per context and publishes `RefreshEvent`; the watcher is controlled via `spring.cloud.zookeeper.config.watcher.enabled`. The 4.1.3 and 5.0.2 documentation describes watch support as available, whereas some older release lines did not support it, so always verify your release train before relying on automatic behavior.
 
-Khi không dùng watcher, có thể gửi `POST /actuator/refresh` đến từng instance. Dù refresh được kích hoạt tự động hay thủ công, vẫn cần kiểm tra `Environment`, `@ConfigurationProperties`, `@RefreshScope` và các tài nguyên do bean singleton tạo ra. Mỗi instance phải được xác minh độc lập; sự kiện refresh không phải bằng chứng rằng mọi node đã áp dụng cấu hình mới.
+When not using the watcher, you can send `POST /actuator/refresh` to each instance. Whether refresh is triggered automatically or manually, verify `Environment`, `@ConfigurationProperties`, `@RefreshScope`, and resources created by singleton beans. Every instance must be verified independently; a refresh event alone is not proof that all nodes have applied the new configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Zookeeper 5.0.2 – Distributed Configuration with Zookeeper](https://docs.spring.io/spring-cloud-zookeeper/reference/config.html)
 - [Spring Cloud Zookeeper 4.1.3 – Distributed Configuration with Zookeeper](https://docs.spring.io/spring-cloud-zookeeper/reference/4.1/config.html)

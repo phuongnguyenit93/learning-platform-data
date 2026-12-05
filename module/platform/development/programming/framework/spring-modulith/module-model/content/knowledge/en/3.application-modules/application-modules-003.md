@@ -1,12 +1,12 @@
-# Khởi tạo theo tên package gốc
+# Initializing by Base Package Name
 
-Để Spring Modulith phân tích cấu trúc một ứng dụng, trước hết ta cần cho nó biết **package gốc** (base package) của ứng dụng nằm ở đâu. Từ package gốc này, Spring Modulith tìm các application module và xây dựng mô hình về những module cùng các quan hệ phụ thuộc giữa chúng.
+For Spring Modulith to analyze an application's structure, you first need to tell it where the application's **base package** is located. From this base package, Spring Modulith finds the application modules and builds a model of those modules along with the dependency relationships between them.
 
-Lớp khởi động Spring Boot thường là điểm neo thuận tiện nhất. Nếu lớp `ShopApplication` nằm trong package `com.example.shop`, ta có thể khởi tạo mô hình bằng `ApplicationModules.of(ShopApplication.class)`. Spring Modulith lấy package của lớp được truyền vào làm package gốc để khám phá các module bên dưới.
+The Spring Boot bootstrap class is usually the most convenient anchor point. If the `ShopApplication` class resides in the `com.example.shop` package, you can initialize the model using `ApplicationModules.of(ShopApplication.class)`. Spring Modulith takes the package of the passed class as the base package to discover the modules beneath it.
 
-## 1. Package gốc xác định phạm vi khám phá
+## 1. The Base Package Defines the Discovery Scope
 
-Giả sử ứng dụng bán hàng có cấu trúc như sau:
+Suppose a sales application has the following structure:
 
 ```text
 com.example.shop
@@ -26,17 +26,17 @@ com.example.shop
         └── StockRepository.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `com.example.shop` là package gốc của ứng dụng.
-- `com.example.shop.catalog`, `com.example.shop.orders` và `com.example.shop.inventory` là các package con trực tiếp, tương ứng với ba application module theo chiến lược phát hiện mặc định.
-- Các package sâu hơn như `catalog.internal` và `orders.internal` thuộc phạm vi của module cha; chúng thường chứa phần triển khai nội bộ.
+- `com.example.shop` is the base package of the application.
+- `com.example.shop.catalog`, `com.example.shop.orders`, and `com.example.shop.inventory` are direct sub-packages, corresponding to three application modules under the default detection strategy.
+- Deeper packages such as `catalog.internal` and `orders.internal` belong to the parent module's scope; they typically contain internal implementation code.
 
-Package gốc đóng vai trò mốc để Spring Modulith bắt đầu phân tích. Nó không phải là một application module nghiệp vụ bổ sung. Vì vậy, chọn đúng package gốc sẽ quyết định những package nào được đưa vào mô hình kiến trúc.
+The base package serves as the reference point where Spring Modulith begins analysis. It is not an additional business application module. Therefore, choosing the right base package determines which packages are included in the architectural model.
 
-## 2. Khởi tạo bằng lớp nằm trong package gốc
+## 2. Initializing with a Class Located in the Base Package
 
-Trong ứng dụng Spring Boot, lớp có `@SpringBootApplication` thường được đặt ở package cao nhất chứa các package nghiệp vụ:
+In a Spring Boot application, the class annotated with `@SpringBootApplication` is usually placed in the highest-level package containing the business packages:
 
 ```java
 package com.example.shop;
@@ -53,7 +53,7 @@ public class ShopApplication {
 }
 ```
 
-Ta truyền lớp này cho `ApplicationModules.of`:
+You pass this class to `ApplicationModules.of`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -61,19 +61,19 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-`ApplicationModules.of(ShopApplication.class)` sử dụng package của `ShopApplication` — tức `com.example.shop` — làm package gốc. Từ đó, Spring Modulith khám phá các application module bên dưới package này theo chiến lược phát hiện đang được áp dụng.
+`ApplicationModules.of(ShopApplication.class)` uses the package of `ShopApplication` — namely `com.example.shop` — as the base package. From there, Spring Modulith discovers the application modules beneath this package according to the active detection strategy.
 
-Cách khởi tạo bằng `Class` thường được ưu tiên vì IDE và trình biên dịch có thể theo dõi lớp được tham chiếu. Khi đổi tên package hoặc di chuyển lớp khởi động, ta có thể dùng các công cụ refactor của IDE để cập nhật tham chiếu.
+Initializing with a `Class` is generally preferred because the IDE and compiler can track the referenced class. When renaming a package or moving the bootstrap class, you can use IDE refactoring tools to update references.
 
-## 3. Khởi tạo trực tiếp bằng tên package
+## 3. Initializing Directly with a Package Name
 
-Khi không muốn truyền một lớp làm điểm neo, ta có thể chỉ định package gốc bằng chuỗi tên package:
+When you do not want to pass a class as an anchor point, you can specify the base package using a package name string:
 
 ```java
 ApplicationModules modules = ApplicationModules.of("com.example.shop");
 ```
 
-Hai cách khởi tạo trên thể hiện cùng một ý định nếu lớp `ShopApplication` thực sự nằm trong `com.example.shop`:
+The two initialization approaches express the same intent if the `ShopApplication` class actually resides in `com.example.shop`:
 
 ```java
 ApplicationModules fromApplicationClass =
@@ -83,11 +83,11 @@ ApplicationModules fromPackageName =
         ApplicationModules.of("com.example.shop");
 ```
 
-Với cách dùng chuỗi, tên package phải chính xác và phải là package chung chứa các module cần phân tích. Nếu đổi cấu trúc package mà quên cập nhật chuỗi, mô hình có thể phân tích sai phạm vi hoặc không tìm thấy những module mong muốn. Vì vậy, trong mã kiểm thử của ứng dụng, cách truyền lớp gốc thường dễ bảo trì hơn.
+With the string approach, the package name must be exact and must be the common package containing the modules to analyze. If you change the package structure and forget to update the string, the model may analyze the wrong scope or fail to find the desired modules. Therefore, in application test code, passing the root class is usually easier to maintain.
 
-## 4. Đưa việc khởi tạo vào kiểm thử kiến trúc
+## 4. Putting Initialization into Architecture Tests
 
-Sau khi tạo mô hình, ta có thể yêu cầu Spring Modulith kiểm tra các quy tắc kiến trúc bằng `verify()`:
+After creating the model, you can instruct Spring Modulith to verify architectural rules using `verify()`:
 
 ```java
 package com.example.shop;
@@ -104,47 +104,47 @@ class ModularityTests {
 }
 ```
 
-Kiểm thử này không cần khởi động toàn bộ Spring Application Context. `ApplicationModules` phân tích cấu trúc các lớp trên classpath dựa vào package gốc, sau đó `verify()` kiểm tra những quy tắc module mà Spring Modulith áp dụng, chẳng hạn chu trình phụ thuộc và việc truy cập package nội bộ trái quy ước.
+This test does not need to start the entire Spring Application Context. `ApplicationModules` analyzes the structure of classes on the classpath based on the base package, and `verify()` then checks the module rules enforced by Spring Modulith, such as dependency cycles and non-compliant internal package access.
 
-Khi kiểm thử thành công, ta có thêm một bước bảo vệ ranh giới module trong quy trình build. Nếu một thay đổi làm `orders` phụ thuộc trực tiếp vào package nội bộ của `catalog`, hoặc tạo ra chu trình phụ thuộc giữa các module, kiểm thử có thể phát hiện vi phạm và trả về lỗi để nhóm xử lý.
+When the test succeeds, you gain an extra safeguard for module boundaries in your build pipeline. If a change causes `orders` to depend directly on an internal package of `catalog`, or introduces a dependency cycle between modules, the test can detect the violation and report an error for the team to fix.
 
-## 5. Chọn package gốc đúng cách
+## 5. Choosing the Base Package Properly
 
-Khi đặt lớp khởi động hoặc chọn tên package, hãy bảo đảm package gốc là tổ tiên chung của các application module cần phân tích.
+When placing the bootstrap class or choosing a package name, ensure the base package is a common ancestor of the application modules to analyze.
 
-Ví dụ, nếu lớp được truyền vào nằm trong `com.example.shop.orders`, Spring Modulith sẽ lấy package đó làm điểm bắt đầu. Khi ấy, `catalog` và `inventory` nằm bên ngoài phạm vi package này, nên chúng không được khám phá như những module ngang hàng của ứng dụng. Đây là lý do không nên đặt lớp neo trong một package nghiệp vụ con nếu mục tiêu là phân tích toàn bộ ứng dụng.
+For example, if the passed class resides in `com.example.shop.orders`, Spring Modulith will use that package as its starting point. In that case, `catalog` and `inventory` fall outside this package scope, so they will not be discovered as sibling modules of the application. This is why you should not place the anchor class inside a business sub-package if the goal is to analyze the entire application.
 
-Một số lỗi thường gặp:
+Some common mistakes:
 
-| Cấu hình | Hệ quả có thể gặp | Cách xử lý |
+| Configuration | Possible Consequence | Resolution |
 |---|---|---|
-| Truyền lớp nằm trong package con như `com.example.shop.orders` | Phạm vi khám phá bị thu hẹp vào package đó | Truyền lớp khởi động hoặc lớp neo nằm trong `com.example.shop` |
-| Dùng chuỗi package cũ sau khi đổi cấu trúc mã nguồn | Không tìm thấy hoặc bỏ sót module | Cập nhật tên package; cân nhắc dùng tham chiếu `Class` |
-| Đặt module ở các package không cùng nằm dưới package gốc đã chọn | Một số module không thuộc phạm vi phân tích | Tổ chức các module dưới một package chung hoặc chọn package gốc bao quát chúng |
-| Hiểu package lồng sâu là module ngang hàng | Phân chia module sai với cấu trúc dự kiến | Xác định module ở package con trực tiếp; giữ package triển khai sâu bên trong module cha |
+| Passing a class located in a sub-package such as `com.example.shop.orders` | The discovery scope is narrowed to that package | Pass the bootstrap class or an anchor class located in `com.example.shop` |
+| Using an outdated package string after restructuring source code | Modules are not found or are missed | Update the package name; consider using a `Class` reference |
+| Placing modules in packages that do not share the chosen base package | Some modules fall outside the analysis scope | Organize modules under a common package or choose a base package that encompasses them |
+| Treating deeply nested packages as sibling modules | Module breakdown differs from the intended structure | Place modules in direct sub-packages; keep deeper implementation packages inside the parent module |
 
-Nếu ứng dụng có nhiều package gốc độc lập, hãy xem lại cách tổ chức package để có một package chung phù hợp với ranh giới ứng dụng. Đồng thời, cần bảo đảm cấu hình component scan của Spring Boot bao quát các thành phần cần chạy; phạm vi khám phá của Spring Modulith và phạm vi component scan có liên quan đến cách tổ chức package nhưng phục vụ hai mục đích khác nhau.
+If an application has multiple independent root packages, review your package organization to establish a common package that aligns with the application boundary. At the same time, ensure Spring Boot's component scan configuration covers all components that need to run; Spring Modulith's discovery scope and component scan scope both relate to package organization, but they serve two different purposes.
 
-## 6. Tách biệt khởi tạo mô hình và kiểm tra quy tắc
+## 6. Separating Model Initialization and Rule Verification
 
-`ApplicationModules.of(...)` tạo mô hình module từ package gốc. Bản thân lời gọi này chưa thay thế bước kiểm tra kiến trúc. Để kiểm chứng các quy tắc, hãy gọi `verify()` như trong ví dụ kiểm thử.
+`ApplicationModules.of(...)` creates the module model from the base package. This call alone does not replace the architectural verification step. To verify the rules, call `verify()` as shown in the test example.
 
-Ta có thể ghi nhớ trình tự sau:
+You can keep the following sequence in mind:
 
 ```text
-Chọn package gốc
+Choose base package
         |
         v
 ApplicationModules.of(...)
         |
         v
-Khám phá application module
+Discover application modules
         |
         v
 ApplicationModules.verify()
         |
         v
-Kiểm tra quy tắc phụ thuộc và ranh giới module
+Check dependency rules and module boundaries
 ```
 
-Trong thực tế, hãy bắt đầu bằng cách đặt lớp `@SpringBootApplication` ở package gốc của ứng dụng, sau đó dùng `ApplicationModules.of(ShopApplication.class).verify()` trong một bài kiểm thử kiến trúc. Khi cấu trúc package thay đổi, kiểm thử này giúp phát hiện sớm việc chọn sai package gốc hoặc những thay đổi làm vi phạm ranh giới module.
+In practice, start by placing the `@SpringBootApplication` class in the application's base package, then use `ApplicationModules.of(ShopApplication.class).verify()` in an architecture test. When the package structure changes, this test helps detect choosing the wrong base package or changes that violate module boundaries early.

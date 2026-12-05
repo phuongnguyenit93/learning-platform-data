@@ -1,63 +1,63 @@
-# Xử lý lỗi
+# Error Handling
 
-## Cấu hình thời gian chờ kết nối, đọc dữ liệu và toàn tác vụ
+## Configuring Connection, Read, and Whole-Task Timeouts
 
-Một request đến model có thể mất thời gian ở nhiều giai đoạn: chờ một kết nối HTTP khả dụng, phân giải DNS và thiết lập TCP/TLS, gửi prompt, chờ byte phản hồi đầu tiên, đọc dữ liệu tiếp theo hoặc nhận các chunk streaming. Với một use-case gồm nhiều bước như STT → ChatModel → TTS, tổng thời gian còn bao gồm cả các lần gọi model, retry và backoff giữa các bước.
+A request to a model can spend time across multiple stages: waiting for an available HTTP connection, resolving DNS and establishing TCP/TLS, sending the prompt, waiting for the first response byte, reading subsequent data, or receiving streaming chunks. For a multi-step use case like STT → ChatModel → TTS, total time also includes each model call, retries, and backoff between steps.
 
-Nếu chỉ cấu hình một timeout chung mà không hiểu nó đo khoảng thời gian nào, ứng dụng có thể ngắt request quá sớm hoặc giữ tài nguyên quá lâu. Spring AI sử dụng nhiều loại HTTP client tùy provider: OpenAI và Anthropic dùng SDK cùng HTTP client riêng; một số tích hợp như Ollama và Mistral dùng `RestClient` cho lời gọi đồng bộ và `WebClient` cho streaming. Vì vậy, cần xác định đúng tầng thực thi trước khi đặt timeout.
+If you configure only a single generic timeout without understanding which interval it measures, the application may terminate requests too early or hold resources too long. Spring AI uses different HTTP clients depending on the provider: OpenAI and Anthropic use their own SDKs and HTTP clients; some integrations like Ollama and Mistral use `RestClient` for synchronous calls and `WebClient` for streaming. Therefore, you must identify the right execution layer before setting timeouts.
 
 ```mermaid
 flowchart TD
-    A[Business request] --> B[Task deadline bắt đầu]
-    B --> C[Chờ connection pool]
+    A[Business request] --> B[Task deadline starts]
+    B --> C[Wait for connection pool]
     C --> D[Connect timeout]
-    D --> E[Gửi request]
-    E --> F[Chờ byte phản hồi đầu tiên]
+    D --> E[Send request]
+    E --> F[Wait for first response byte]
     F --> G[Read / response inactivity timeout]
-    G --> H[Đọc body hoặc stream chunks]
-    H --> I{Hoàn tất?}
-    I -->|Chưa| G
-    I -->|Có| J[Trả kết quả]
-    B -. Giới hạn tổng thời gian .-> K[Task deadline hết hạn]
-    K --> L[Hủy tác vụ / trả timeout]
+    G --> H[Read body or stream chunks]
+    H --> I{Completed?}
+    I -->|Not yet| G
+    I -->|Yes| J[Return result]
+    B -. Overall time limit .-> K[Task deadline expires]
+    K --> L[Cancel task / return timeout]
 ```
 
-### 1. Phân biệt ba loại timeout
+### 1. Distinguishing Three Types of Timeouts
 
-| Loại timeout | Đo khoảng thời gian nào? | Lỗi thường gặp khi hết hạn |
+| Timeout Type | What Interval Does It Measure? | Common Errors on Expiration |
 | --- | --- | --- |
-| Connection timeout | Thời gian thiết lập kết nối đến máy chủ, thường gồm giai đoạn kết nối socket theo transport | DNS/connect failure, connection timeout |
-| Read/response timeout | Thời gian chờ dữ liệu phản hồi hoặc khoảng thời gian không nhận được dữ liệu tiếp theo | Read timeout, response timeout, socket timeout |
-| Whole-task timeout / deadline | Tổng thời gian cho toàn bộ use-case, từ lúc bắt đầu đến lúc có kết quả cuối | Task deadline exceeded, request deadline exceeded |
+| Connection timeout | Time to establish a connection to the server, typically including socket connection phase per transport | DNS/connect failure, connection timeout |
+| Read/response timeout | Time waiting for response data or inactivity interval without receiving subsequent data | Read timeout, response timeout, socket timeout |
+| Whole-task timeout / deadline | Total time for the entire use case, from start until final result | Task deadline exceeded, request deadline exceeded |
 
-Ví dụ, kết nối có thể được thiết lập trong 200 ms, nhưng model mất 35 giây mới tạo xong phản hồi. Khi đó connect timeout 3 giây không có tác dụng giới hạn thời gian sinh; read/request timeout và task deadline mới quyết định request có được chờ tiếp hay không.
+For example, a connection might be established in 200 ms, while the model takes 35 seconds to finish generating a response. In that case, a 3-second connect timeout does nothing to bound generation time; the read/request timeout and task deadline determine whether the request keeps waiting.
 
-Một số HTTP client còn có các giới hạn riêng:
+Some HTTP clients also have additional limits:
 
-- **Connection-pool acquisition timeout:** thời gian chờ một kết nối rảnh từ pool. Request có thể chưa bắt đầu kết nối mạng nhưng đã tiêu tốn thời gian ở đây.
-- **Write timeout:** giới hạn thời gian ghi request body hoặc dữ liệu ra socket.
-- **Call/request timeout:** giới hạn tổng thời gian của một HTTP call theo định nghĩa của client/SDK, thường bao gồm nhiều giai đoạn mạng.
-- **Idle timeout:** giới hạn thời gian kết nối không có hoạt động. Đây thường là chính sách của proxy, load balancer hoặc server.
+- **Connection-pool acquisition timeout:** time spent waiting for an idle connection from the pool. A request may not have started a network connection yet while already consuming time here.
+- **Write timeout:** limit on writing the request body or data to the socket.
+- **Call/request timeout:** limit on the total duration of a single HTTP call as defined by the client/SDK, often spanning multiple network phases.
+- **Idle timeout:** limit on how long a connection can remain idle. This is typically a proxy, load balancer, or server policy.
 
-Tên gọi và ngữ nghĩa chính xác tùy thư viện. Đừng mặc định `readTimeout`, `responseTimeout` và `callTimeout` là cùng một đại lượng.
+Exact names and semantics depend on the library. Never assume `readTimeout`, `responseTimeout`, and `callTimeout` measure the exact same thing.
 
-### 2. Chọn timeout theo đặc điểm tác vụ
+### 2. Choosing Timeouts Based on Task Characteristics
 
-Không nên đặt mọi request cùng một timeout. Một câu hỏi ngắn, tác vụ phân tích dài, xử lý ảnh và stream audio có phân bố thời gian khác nhau.
+Do not apply the same timeout to every request. A short question, a long analysis task, image processing, and audio streaming have different latency distributions.
 
-| Loại tác vụ | Connect timeout gợi ý | Read/response timeout gợi ý | Task deadline gợi ý |
+| Task Type | Suggested Connect Timeout | Suggested Read/Response Timeout | Suggested Task Deadline |
 | --- | ---: | ---: | ---: |
-| Phân loại hoặc hỏi đáp ngắn | 2–3 giây | 15–30 giây | 20–35 giây |
-| Tóm tắt tài liệu vừa | 2–3 giây | 30–60 giây | 45–75 giây |
-| Phân tích dài hoặc structured output lớn | 2–3 giây | 60–120 giây | 75–150 giây |
-| Voice pipeline STT → LLM → TTS | 2–3 giây mỗi kết nối | Theo từng bước | 60–120 giây cho toàn pipeline |
-| Streaming dài | 2–3 giây | Giới hạn khoảng im lặng giữa các chunk | Theo giới hạn thời lượng sản phẩm |
+| Classification or short Q&A | 2–3 seconds | 15–30 seconds | 20–35 seconds |
+| Medium document summarization | 2–3 seconds | 30–60 seconds | 45–75 seconds |
+| Long analysis or large structured output | 2–3 seconds | 60–120 seconds | 75–150 seconds |
+| Voice pipeline STT → LLM → TTS | 2–3 seconds per connection | Per step | 60–120 seconds for the full pipeline |
+| Long streaming | 2–3 seconds | Cap inactivity gap between chunks | Per product duration limit |
 
-Các con số trên chỉ là điểm bắt đầu để thử nghiệm, không phải giá trị mặc định của Spring AI hay cam kết của provider. Hãy đo p50, p95, p99, thời gian đến byte đầu tiên, thời gian giữa các chunk và thời gian hoàn tất trong môi trường thật rồi điều chỉnh.
+These numbers are only starting points for experimentation, not Spring AI defaults or provider guarantees. Measure p50, p95, p99, time to first byte, inter-chunk intervals, and total completion times in a real environment, then tune accordingly.
 
-### 3. Cấu hình timeout chung cho HTTP client trong Spring Boot 4
+### 3. General HTTP Client Timeout Configuration in Spring Boot 4
 
-Spring Boot 4 cung cấp các thuộc tính `spring.http.clients.connect-timeout` và `spring.http.clients.read-timeout` cho các HTTP client được auto-configure. Đây là cấu hình chung cho các client dùng hạ tầng HTTP của Spring Boot, không tự áp dụng cho mọi SDK riêng của nhà cung cấp AI.
+Spring Boot 4 provides `spring.http.clients.connect-timeout` and `spring.http.clients.read-timeout` for auto-configured HTTP clients. This is a shared configuration for clients using Spring Boot's HTTP infrastructure and does not automatically apply to every AI provider's proprietary SDK.
 
 ```yaml
 spring:
@@ -67,13 +67,13 @@ spring:
       read-timeout: 25s
 ```
 
-Với các tích hợp Spring AI sử dụng `RestClient` và `WebClient`, cấu hình này là điểm khởi đầu để kiểm soát thời gian kết nối và đọc. Phạm vi ảnh hưởng có thể gồm cả HTTP client khác trong ứng dụng; nếu một client cần chính sách khác, hãy dùng builder hoặc customizer riêng thay vì áp dụng toàn cục.
+For Spring AI integrations using `RestClient` and `WebClient`, this configuration is a starting point to control connect and read durations. Its scope may include other HTTP clients in the application; if one client needs a different policy, use a dedicated builder or customizer rather than applying it globally.
 
-Trong Spring AI 2.1.0, tài liệu nêu rõ Ollama và Mistral sử dụng `RestClient` cho lời gọi đồng bộ và `WebClient` cho streaming. Nếu tùy chỉnh HTTP client cho những tích hợp này, hãy cấu hình cả hai đường đi. Những provider dựa trên SDK như OpenAI, Anthropic và Google GenAI sử dụng HTTP client của SDK, không dùng `RestClient`/`WebClient` của Spring cho các request đó.
+In Spring AI 2.1.0, documentation states that Ollama and Mistral use `RestClient` for synchronous calls and `WebClient` for streaming. When customizing HTTP clients for these integrations, configure both paths. SDK-based providers such as OpenAI, Anthropic, and Google GenAI use their SDK's HTTP client, not Spring's `RestClient`/`WebClient`, for those requests.
 
-### 4. Cấu hình timeout riêng cho OpenAI
+### 4. Timeout Configuration Specific to OpenAI
 
-Spring AI OpenAI dùng SDK `openai-java` với HTTP transport OkHttp. Thuộc tính `spring.ai.openai.timeout` là request timeout của OpenAI client; tài liệu Spring AI 2.1.0 ghi giá trị mặc định là 60 giây. Có thể đặt số lần retry riêng cho SDK bằng `spring.ai.openai.max-retries`.
+Spring AI OpenAI uses the `openai-java` SDK with the OkHttp transport. The `spring.ai.openai.timeout` property is the request timeout of the OpenAI client; Spring AI 2.1.0 documentation lists the default as 60 seconds. You can configure SDK retries separately via `spring.ai.openai.max-retries`.
 
 ```yaml
 spring:
@@ -87,7 +87,7 @@ spring:
           model: gpt-4.1-mini
 ```
 
-`spring.ai.openai.timeout` giới hạn request ở client SDK; nó không phải một bộ ba property độc lập cho connect, read và whole-task. Nếu cần timeout khác nhau cho từng use-case, `OpenAiChatOptions` có `timeout(Duration)` để ghi đè timeout client cho request cụ thể:
+`spring.ai.openai.timeout` bounds requests at the SDK client; it is not an independent trio of properties for connect, read, and whole-task timeouts. If different use cases need different timeouts, `OpenAiChatOptions` provides `timeout(Duration)` to override the client timeout for a specific request:
 
 ```java
 import java.time.Duration;
@@ -105,11 +105,11 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Timeout theo request hữu ích khi cùng một client phục vụ cả câu hỏi nhanh và tác vụ dài. Hãy đảm bảo `ChatClient` đang gắn với OpenAI model; options của provider khác không thể thay thế cấu hình HTTP client của OpenAI.
+Per-request timeouts are useful when a single client serves both fast queries and long-running tasks. Ensure `ChatClient` is bound to an OpenAI model; another provider's options cannot override OpenAI's HTTP client configuration.
 
-### 5. Cấu hình timeout riêng cho Anthropic
+### 5. Timeout Configuration Specific to Anthropic
 
-Anthropic cũng dùng SDK Java và HTTP client riêng. `spring.ai.anthropic.timeout` là timeout mặc định được đưa vào HTTP client dùng chung khi model được khởi tạo; tài liệu Spring AI 2.1.0 ghi mặc định 60 giây. Có thể ghi đè theo từng lời gọi bằng `AnthropicChatOptions.timeout()`.
+Anthropic also uses its own Java SDK and HTTP client. `spring.ai.anthropic.timeout` is the default timeout passed into the shared HTTP client when the model is initialized; Spring AI 2.1.0 documentation lists the default as 60 seconds. It can be overridden per call using `AnthropicChatOptions.timeout()`.
 
 ```yaml
 spring:
@@ -123,7 +123,7 @@ spring:
         max-tokens: 2048
 ```
 
-Ví dụ ghi đè timeout cho một request:
+Example overriding the timeout for a single request:
 
 ```java
 import java.time.Duration;
@@ -141,20 +141,20 @@ String answer = anthropicChatClient.prompt()
     .content();
 ```
 
-Đặt timeout mặc định ở cấu hình model giúp kiểm soát toàn bộ request qua client. Timeout theo request phù hợp khi use-case có SLA khác nhau. Timeout này vẫn là giới hạn ở SDK/client, không thay thế deadline của toàn bộ quy trình ứng dụng.
+Setting a default timeout in the model configuration governs all requests through the client. Per-request timeouts fit use cases with differing SLAs. This timeout still acts at the SDK/client boundary and does not replace an overall application workflow deadline.
 
-### 6. Provider dùng RestClient/WebClient cần cấu hình cả hai
+### 6. Providers Using RestClient/WebClient Must Configure Both
 
-Với provider tích hợp qua Spring HTTP client, lời gọi đồng bộ và streaming có thể đi qua hai client khác nhau. Spring AI 2.1.0 mô tả:
+For providers integrated via Spring HTTP clients, synchronous and streaming calls may travel through two different clients. Spring AI 2.1.0 notes:
 
-| Đường gọi | HTTP client | Timeout cần quan tâm |
+| Call Path | HTTP Client | Timeouts to Address |
 | --- | --- | --- |
-| `.call()` | `RestClient` | Connect, read và giới hạn request của request factory |
-| `.stream()` | `WebClient` | Connect, response/read inactivity và giới hạn thời lượng stream ở tầng ứng dụng |
+| `.call()` | `RestClient` | Connect, read, and request limits on the request factory |
+| `.stream()` | `WebClient` | Connect, response/read inactivity, and application-level stream duration limit |
 
-Nếu chỉ cấu hình `RestClient`, request đồng bộ có thể hoạt động đúng nhưng stream vẫn có thể chờ vô hạn hoặc dùng timeout khác. Ngược lại, chỉ cấu hình `WebClient` không giới hạn các lời gọi đồng bộ.
+If you configure only `RestClient`, synchronous requests may behave properly while streams still wait indefinitely or use a different timeout. Conversely, configuring only `WebClient` leaves synchronous calls unbounded.
 
-Với Spring Boot 4, `WebClientCustomizer` có thể cấu hình Reactor Netty connector cho các `WebClient.Builder` được auto-configure:
+With Spring Boot 4, a `WebClientCustomizer` can configure a Reactor Netty connector for auto-configured `WebClient.Builder` instances:
 
 ```java
 import java.time.Duration;
@@ -186,11 +186,11 @@ public class AiWebClientTimeoutConfiguration {
 }
 ```
 
-`CONNECT_TIMEOUT_MILLIS` giới hạn giai đoạn thiết lập kết nối theo Reactor Netty. `responseTimeout` giới hạn khoảng chờ giữa các lần đọc dữ liệu ở tầng mạng; nó không phải deadline cố định cho toàn bộ stream. `WebClientCustomizer` có phạm vi toàn ứng dụng đối với các builder được auto-configure, nên hãy cân nhắc ảnh hưởng tới những HTTP client khác.
+`CONNECT_TIMEOUT_MILLIS` bounds the connection establishment phase in Reactor Netty. `responseTimeout` bounds the wait interval between data reads at the network layer; it is not a fixed deadline for the entire stream. `WebClientCustomizer` applies application-wide to auto-configured builders, so consider its impact on other HTTP clients.
 
-Đối với `RestClient`, dùng `RestClientCustomizer` hoặc cấu hình `ClientHttpRequestFactory` với connect/read timeout phù hợp. Spring Boot 4 cũng cung cấp `spring.http.clients.*` để đặt chính sách chung; chỉ tạo request factory riêng khi cần một chính sách khác cho client cụ thể.
+For `RestClient`, use a `RestClientCustomizer` or configure a `ClientHttpRequestFactory` with suitable connect/read timeouts. Spring Boot 4 also provides `spring.http.clients.*` for a shared policy; create a separate request factory only when a specific client needs a distinct policy.
 
-Ví dụ tạo request factory với hai giới hạn riêng:
+Example creating a request factory with two separate limits:
 
 ```java
 import java.time.Duration;
@@ -218,35 +218,35 @@ public class AiRestClientTimeoutConfiguration {
 }
 ```
 
-`RestClientCustomizer` cũng áp dụng cho các builder được auto-configure trong phạm vi ứng dụng. Nếu chỉ một provider cần timeout riêng, hãy dùng cấu hình theo phạm vi hẹp hơn hoặc builder riêng, tránh thay đổi ngoài ý muốn các HTTP client không liên quan.
+`RestClientCustomizer` also applies to auto-configured builders across the application. If only one provider needs custom timeouts, use narrower scoping or a dedicated builder to avoid unintentionally changing unrelated HTTP clients.
 
-### 7. Tùy chỉnh HTTP client của SDK provider
+### 7. Customizing Provider SDK HTTP Clients
 
-Không phải mọi provider đều dùng HTTP client của Spring Boot. OpenAI và Anthropic tích hợp các hook riêng để tùy chỉnh HTTP client SDK:
+Not every provider uses Spring Boot's HTTP clients. OpenAI and Anthropic integrations expose dedicated hooks to customize the SDK HTTP client:
 
-| Provider | Hook trong Spring AI 2.1.0 | Hạ tầng |
+| Provider | Hook in Spring AI 2.1.0 | Infrastructure |
 | --- | --- | --- |
-| OpenAI | `OpenAiHttpClientBuilderCustomizer` | SDK `openai-java`, OkHttp |
-| Anthropic | `AnthropicHttpClientBuilderCustomizer` | SDK `anthropic-java`, OkHttp |
+| OpenAI | `OpenAiHttpClientBuilderCustomizer` | `openai-java` SDK, OkHttp |
+| Anthropic | `AnthropicHttpClientBuilderCustomizer` | `anthropic-java` SDK, OkHttp |
 
-Các hook này hữu ích khi cần tùy chỉnh connection pool, proxy, SSL, hostname verification, interceptor hoặc dispatcher. Timeout request tổng thể nên ưu tiên property/options mà Spring AI công bố (`spring.ai.openai.timeout`, `OpenAiChatOptions.timeout`, `spring.ai.anthropic.timeout`, `AnthropicChatOptions.timeout`). Nếu cần kiểm soát connect/read timeout riêng ở OkHttp, hãy kiểm tra API của builder và SDK đúng release trước khi cấu hình; không giả định `spring.http.clients.*` sẽ thay đổi OkHttp.
+These hooks are useful when customizing connection pools, proxies, SSL, hostname verification, interceptors, or dispatchers. Overall request timeouts should prefer the properties/options published by Spring AI (`spring.ai.openai.timeout`, `OpenAiChatOptions.timeout`, `spring.ai.anthropic.timeout`, `AnthropicChatOptions.timeout`). If you need separate connect/read timeout control on OkHttp, check the builder and SDK API for your exact release before configuring; do not assume `spring.http.clients.*` changes OkHttp.
 
-Với các provider SDK khác, tra tài liệu tích hợp của provider để biết cách đặt timeout. Một property timeout của SDK không tự động được ánh xạ thành `RestClient` hoặc `WebClient` timeout.
+For other SDK-based providers, check that provider's integration documentation on how to set timeouts. An SDK timeout property does not automatically map to `RestClient` or `WebClient` timeouts.
 
-### 8. Timeout cho từng request và toàn bộ tác vụ
+### 8. Per-Request Timeouts vs. Whole-Task Deadlines
 
-Một request AI có thể chỉ là một bước trong use-case. Ví dụ voice assistant có ba bước: nhận dạng audio, tạo câu trả lời và tổng hợp giọng nói. Nếu mỗi bước được phép mất 45 giây, toàn tác vụ có thể kéo dài hơn hai phút kể cả khi không có bước nào vượt timeout riêng.
+An AI request may be only one step in a use case. For instance, a voice assistant has three steps: audio transcription, answer generation, and speech synthesis. If each step is allowed 45 seconds, the whole task can run over two minutes even though no single step exceeded its own timeout.
 
-**Request timeout** giới hạn một lần gọi provider. **Task deadline** giới hạn toàn bộ use-case và phải tính cả:
+A **request timeout** bounds a single provider call. A **task deadline** bounds the entire use case and must account for:
 
-- Thời gian xếp hàng trong ứng dụng hoặc connection pool.
-- Các bước chuẩn bị dữ liệu và truy xuất tài liệu.
-- Mỗi lần gọi model/provider.
-- Retry và backoff.
-- Chuyển đổi dữ liệu, parse và validation.
-- Các bước tiếp theo như TTS hoặc ghi kết quả.
+- Queuing time in the application or connection pool.
+- Data preparation and document retrieval steps.
+- Each model/provider call.
+- Retries and backoff.
+- Data conversion, parsing, and validation.
+- Subsequent steps such as TTS or saving results.
 
-Hãy đặt task deadline ở tầng application service hoặc gateway. Trước mỗi bước, tính thời gian còn lại và không bắt đầu request mới nếu ngân sách đã hết.
+Enforce the task deadline in the application service or gateway layer. Before each step, compute the remaining time and avoid starting a new request if the budget is exhausted.
 
 ```java
 import java.time.Duration;
@@ -257,7 +257,7 @@ Instant deadline = Instant.now().plus(Duration.ofSeconds(90));
 
 Duration remaining = Duration.between(Instant.now(), deadline);
 if (remaining.isNegative() || remaining.isZero()) {
-    throw new TimeoutException("Đã hết thời gian xử lý tác vụ.");
+    throw new TimeoutException("Task processing deadline exceeded.");
 }
 
 Duration maxProviderWait = Duration.ofSeconds(40);
@@ -266,11 +266,11 @@ Duration requestBudget = remaining.compareTo(maxProviderWait) < 0
     : maxProviderWait;
 ```
 
-Đoạn mã tính ngân sách còn lại trước khi gọi provider. Truyền `requestBudget` vào options của provider hỗ trợ timeout theo request. Sau khi bước đó hoàn tất, tính lại `remaining`; không tái sử dụng giá trị cũ vì thời gian đã trôi qua.
+This snippet computes the remaining budget before calling the provider. Pass `requestBudget` into options for providers that support per-request timeouts. After that step finishes, recompute `remaining`; never reuse the stale value because time has elapsed.
 
-### 9. Áp dụng deadline cho lời gọi đồng bộ
+### 9. Applying Deadlines to Synchronous Calls
 
-`ChatClient.call()` là lời gọi đồng bộ. Nếu ứng dụng cần chạy nó trong một luồng reactive, có thể bọc thao tác blocking bằng `Mono.fromCallable()` và chuyển sang scheduler phù hợp:
+`ChatClient.call()` is a synchronous call. If the application needs to run it inside a reactive pipeline, wrap the blocking operation with `Mono.fromCallable()` and offload it to an appropriate scheduler:
 
 ```java
 import java.time.Duration;
@@ -286,20 +286,20 @@ Mono<String> answer = Mono.fromCallable(() -> chatClient.prompt()
     .timeout(Duration.ofSeconds(50));
 ```
 
-`Mono.timeout(...)` tạo giới hạn thời gian chờ ở tầng Reactor cho kết quả của một tác vụ đơn. Đặt timeout của HTTP client/SDK ngắn hơn hoặc bằng ngân sách này để giới hạn request thực tế. Việc hủy subscription không bảo đảm mọi SDK hoặc HTTP client dừng ngay một I/O blocking đang chạy; cần kiểm thử cancellation của transport đang dùng.
+`Mono.timeout(...)` imposes a Reactor-level wait limit on the result of a single operation. Set the HTTP client/SDK timeout shorter than or equal to this budget to bound the actual underlying request. Canceling the subscription does not guarantee every SDK or HTTP client immediately aborts in-flight blocking I/O; test cancellation behavior with your specific transport.
 
-Không gọi `.block()` trên event-loop của WebFlux. Nếu ứng dụng dùng MVC và service đồng bộ, có thể gọi `ChatClient.call()` trực tiếp nhưng vẫn phải cấu hình timeout tại SDK/HTTP client và deadline của request nghiệp vụ.
+Never call `.block()` on WebFlux event-loop threads. If the application uses MVC with synchronous services, you can call `ChatClient.call()` directly while still configuring timeouts on the SDK/HTTP client and enforcing the business request deadline.
 
-### 10. Timeout cho streaming khác với timeout của một response hoàn chỉnh
+### 10. Streaming Timeouts Differ from Complete-Response Timeouts
 
-Một stream có thể kéo dài nhiều phút nhưng vẫn hợp lệ nếu model tiếp tục gửi chunk. Vì vậy cần phân biệt:
+A stream can run for several minutes and remain valid as long as the model keeps sending chunks. Therefore, distinguish:
 
-- **First-byte/first-chunk timeout:** giới hạn thời gian chờ chunk đầu tiên.
-- **Inter-chunk/read inactivity timeout:** giới hạn khoảng im lặng giữa hai chunk liên tiếp.
-- **Maximum stream duration:** giới hạn tổng thời lượng của stream, bất kể có chunk mới hay không.
-- **Client disconnect:** người dùng đóng kết nối; ứng dụng cần hủy subscription nếu có thể.
+- **First-byte/first-chunk timeout:** bounds the wait for the very first chunk.
+- **Inter-chunk/read inactivity timeout:** bounds the silence gap between two consecutive chunks.
+- **Maximum stream duration:** bounds the total duration of the stream regardless of whether new chunks keep arriving.
+- **Client disconnect:** the user closes the connection; the application should cancel the subscription if possible.
 
-Ví dụ dùng `.timeout(Duration)` trên `Flux`:
+Example using `.timeout(Duration)` on a `Flux`:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
@@ -309,29 +309,29 @@ Flux<String> chunks = chatClient.prompt()
     .timeout(Duration.ofSeconds(15));
 ```
 
-Với `Flux`, timeout theo `Duration` được áp dụng cho thời gian chờ tín hiệu tiếp theo; khi có chunk, bộ đếm cho tín hiệu tiếp theo được đặt lại. Do đó đây là giới hạn khoảng im lặng giữa các chunk, không phải tổng thời lượng stream.
+On a `Flux`, a `Duration`-based timeout applies to the wait for the next signal; whenever a chunk arrives, the timer for the next signal resets. Consequently, this acts as an inter-chunk silence limit, not a total stream duration limit.
 
-Muốn giới hạn tổng thời lượng stream, dùng một deadline tuyệt đối được tính từ lúc bắt đầu. `take(Duration)` có thể cắt stream sau thời lượng quy định và hoàn tất luồng; nếu sản phẩm cần phân biệt rõ “model hoàn tất” với “ứng dụng cắt do deadline”, hãy ghi trạng thái deadline riêng trước khi kết thúc stream. Đừng dùng inter-chunk timeout thay cho maximum duration.
+To bound total stream duration, use an absolute deadline computed from the start. `take(Duration)` can cut off the stream after the specified duration and complete it; if the product needs to distinguish "model completed" from "application cut off due to deadline," record a separate deadline status before ending the stream. Do not use an inter-chunk timeout in place of a maximum duration.
 
-### 11. Kết hợp timeout với retry
+### 11. Combining Timeouts with Retries
 
-Timeout và retry phải được thiết kế cùng nhau. Nếu mỗi attempt có timeout 30 giây, ứng dụng cho phép ba lần thử và backoff 2 giây giữa các lần, tổng thời gian có thể vượt 90 giây. Khi deadline của request chỉ là 60 giây, các attempt cuối không còn ngân sách.
+Timeouts and retries must be designed together. If each attempt has a 30-second timeout, the application allows three attempts, and backoff is 2 seconds between attempts, total elapsed time can exceed 90 seconds. When the request deadline is only 60 seconds, later attempts lack budget.
 
-Spring AI không dùng một cơ chế retry thống nhất cho mọi provider:
+Spring AI does not use a single uniform retry mechanism across all providers:
 
-| Provider/tích hợp | Cơ chế retry | Cấu hình chính |
+| Provider/Integration | Retry Mechanism | Primary Configuration |
 | --- | --- | --- |
-| OpenAI | Retry của OpenAI Java SDK | `spring.ai.openai.max-retries` hoặc cấu hình theo model |
-| Anthropic | Retry của Anthropic Java SDK | `spring.ai.anthropic.max-retries` |
-| Ollama, Mistral và một số tích hợp dùng Spring HTTP client | `RetryTemplate` và `ResponseErrorHandler` của Spring AI | `spring.ai.retry.*` |
-| Google GenAI | Có `RetryTemplate`, nhưng lỗi SDK không được ánh xạ thành các exception mà template retry | Không giả định lỗi SDK sẽ được retry; kiểm tra hành vi của release/provider |
-| Amazon Bedrock | Retry strategy của AWS SDK | Cấu hình AWS SDK |
+| OpenAI | OpenAI Java SDK retries | `spring.ai.openai.max-retries` or per-model config |
+| Anthropic | Anthropic Java SDK retries | `spring.ai.anthropic.max-retries` |
+| Ollama, Mistral, and some Spring HTTP client integrations | Spring AI `RetryTemplate` and `ResponseErrorHandler` | `spring.ai.retry.*` |
+| Google GenAI | Has `RetryTemplate`, but SDK errors are not mapped into exceptions the template retries | Do not assume SDK errors will be retried; verify release/provider behavior |
+| Amazon Bedrock | AWS SDK retry strategy | AWS SDK configuration |
 
-Tài liệu Spring AI 2.1.0 ghi `spring.ai.retry.max-attempts` là số lần retry sau lần gọi đầu; giá trị mặc định 10 có thể dẫn đến tối đa 11 lần gọi. OpenAI và Anthropic dùng retry của SDK riêng, vì vậy không giả định `spring.ai.retry.*` điều khiển chúng.
+Spring AI 2.1.0 documentation notes `spring.ai.retry.max-attempts` as the number of retries after the first call; a default value of 10 can result in up to 11 calls. OpenAI and Anthropic use their own SDK retries, so do not assume `spring.ai.retry.*` governs them.
 
-Google GenAI là một trường hợp cần chú ý: tích hợp dùng Google SDK và có `RetryTemplate`, nhưng lỗi do SDK ném ra không được chuyển thành các exception mà template mặc định nhận diện. Vì vậy, không nên dựa vào `spring.ai.retry.*` để khẳng định một lỗi gọi Google SDK sẽ được thử lại.
+Google GenAI deserves special attention: the integration uses the Google SDK and includes a `RetryTemplate`, yet exceptions thrown by the SDK are not converted into the exception types recognized by the default template. Therefore, do not rely on `spring.ai.retry.*` to assume a Google SDK call failure will be retried.
 
-Ví dụ giới hạn retry cho những tích hợp dùng Spring AI `RetryTemplate`:
+Example bounding retries for integrations that use Spring AI `RetryTemplate`:
 
 ```yaml
 spring:
@@ -344,144 +344,144 @@ spring:
         max-interval: 2s
 ```
 
-Với OpenAI/Anthropic, đặt `max-retries` trong cấu hình provider. Tính tổng thời gian xấu nhất của attempt timeout và backoff để không vượt deadline của use-case. Tránh lồng retry ở gateway, SDK, Spring AI và service mà không có ngân sách chung, vì số lần gọi thực tế có thể nhân lên.
+For OpenAI/Anthropic, set `max-retries` in the provider configuration. Calculate worst-case total time across attempt timeouts and backoff so you do not breach the use-case deadline. Avoid stacking retries across gateway, SDK, Spring AI, and service layers without a shared budget, as actual call counts can multiply.
 
-### 12. Chỉ retry lỗi có khả năng phục hồi
+### 12. Only Retry Recoverable Errors
 
-Retry phù hợp với lỗi tạm thời như rate limit có thời gian hồi phục, gateway 502/503/504 hoặc lỗi I/O chập chờn. Không nên retry vô hạn với:
+Retries suit transient failures such as recoverable rate limits, `502`/`503`/`504` gateway errors, or intermittent I/O failures. Do not retry indefinitely on:
 
-- API key sai hoặc thiếu quyền (401/403).
-- Model ID/deployment không tồn tại.
-- Prompt hoặc schema không hợp lệ (400).
-- Request vượt giới hạn kích thước hoặc context window.
-- Người dùng không có quyền truy cập dữ liệu.
-- Task deadline đã hết.
+- Invalid API keys or missing permissions (401/403).
+- Non-existent model ID/deployment.
+- Invalid prompt or schema (400).
+- Request exceeding size limits or context window.
+- User lacking access permission to data.
+- Expired task deadline.
 
-Một số tích hợp Spring AI dùng `TransientAiException` và `ResourceAccessException` để quyết định retry. `ResourceAccessException` có thể xuất hiện khi kết nối bị từ chối hoặc đọc dữ liệu timeout. Lỗi không thể phục hồi như `NonTransientAiException` sẽ kết thúc ngay trong cơ chế này. Tuy nhiên, các SDK vendor có phân loại lỗi riêng; hãy đọc hành vi retry của provider đang sử dụng.
+Some Spring AI integrations use `TransientAiException` and `ResourceAccessException` to decide whether to retry. `ResourceAccessException` can appear on connection refusals or read timeouts. Non-recoverable errors like `NonTransientAiException` terminate immediately under this mechanism. However, vendor SDKs maintain their own error classifications; read the retry behavior for the provider you use.
 
-Đặc biệt với streaming, nếu stream đã phát một phần nội dung rồi lỗi, retry toàn request có thể tạo một câu trả lời khác từ đầu, phát lặp nội dung hoặc tăng chi phí. Chỉ retry khi client có thể xử lý rõ ràng việc stream bị hủy và bắt đầu lại.
+Especially with streaming, if the stream has already emitted partial content before failing, retrying the entire request can generate a different answer from scratch, emit duplicate content, or increase cost. Only retry when the client can cleanly handle aborting the prior stream and starting over.
 
-### 13. Kết hợp timeout, token limit và giới hạn tài nguyên
+### 13. Combining Timeouts, Token Limits, and Resource Limits
 
-Timeout không phải biện pháp duy nhất để giới hạn request. Một model có thể sinh quá lâu vì output token không giới hạn hoặc prompt chứa lượng dữ liệu quá lớn. Hãy kết hợp:
+Timeouts are not the only safeguard to bound requests. A model can generate too long because output tokens are uncapped or the prompt carries excessive data. Combine:
 
-- Giới hạn độ dài prompt và context window.
-- Đặt giới hạn output token phù hợp với use-case.
-- Giới hạn số candidate hoặc số tool-calling rounds.
-- Giới hạn concurrency theo provider và tenant.
-- Giới hạn số request đang chờ trong queue.
-- Giới hạn kích thước media và thời lượng audio/video.
-- Dùng circuit breaker hoặc bulkhead nếu hệ thống cần cách ly sự cố provider.
+- Prompt length and context window limits.
+- Output token limits tailored to the use case.
+- Candidate count or tool-calling round limits.
+- Concurrency limits per provider and tenant.
+- Queue depth limits for pending requests.
+- Media file size and audio/video duration limits.
+- Circuit breakers or bulkheads when the system needs to isolate provider incidents.
 
-Timeout quá thấp có thể cắt các tác vụ hợp lệ; timeout quá cao có thể giữ thread, connection và bộ nhớ trong lúc provider chậm. Hãy đặt giới hạn dựa trên phân bố latency quan sát được và SLA sản phẩm.
+Timeouts set too low can cut off legitimate tasks; timeouts set too high can tie up threads, connections, and memory while a provider is sluggish. Choose limits based on observed latency distributions and product SLAs.
 
-### 14. Timeout ở tầng controller, proxy và gateway
+### 14. Timeouts at the Controller, Proxy, and Gateway Layers
 
-Timeout của outbound HTTP client không giống timeout của request từ trình duyệt đến Spring Boot. Một request có thể đi qua nhiều tầng:
+Outbound HTTP client timeouts differ from the request timeout between the browser and Spring Boot. A request can traverse multiple layers:
 
 ```text
 Browser
   -> CDN / API Gateway
   -> Load Balancer / Ingress
-  -> Spring MVC hoặc WebFlux
+  -> Spring MVC or WebFlux
   -> Spring AI ChatClient
-  -> Provider SDK hoặc RestClient/WebClient
+  -> Provider SDK or RestClient/WebClient
   -> AI Provider
 ```
 
-Mỗi tầng có thể có connection timeout, idle timeout hoặc maximum request duration riêng. Nếu gateway đóng kết nối sau 60 giây nhưng provider client chờ 90 giây, ứng dụng có thể tiếp tục xử lý trong khi client đã rời đi. Ngược lại, nếu HTTP client timeout sau 20 giây nhưng sản phẩm cho phép 60 giây, request bị cắt trước khi hết ngân sách.
+Each layer may enforce its own connection timeout, idle timeout, or maximum request duration. If the gateway closes the connection after 60 seconds while the provider client waits 90 seconds, the application may continue processing after the client has already disconnected. Conversely, if the HTTP client times out after 20 seconds while the product allows 60 seconds, requests are aborted prematurely before using their budget.
 
-Hãy đồng bộ timeout theo thứ tự hợp lý: deadline nghiệp vụ là giới hạn cao nhất; timeout của từng provider call và proxy phải nằm trong phần ngân sách còn lại; idle timeout của hạ tầng phải đủ dài cho khoảng thời gian không có dữ liệu hợp lệ. Với SSE, proxy cần được cấu hình để không buffer chunk và không đóng kết nối chỉ vì stream không phát dữ liệu trong một khoảng quá ngắn.
+Align timeouts in a logical hierarchy: the business deadline is the highest ceiling; individual provider call and proxy timeouts fit within the remaining budget; infrastructure idle timeouts must exceed valid periods of silence. For SSE, proxies must be configured not to buffer chunks and not to close connections solely because a stream pauses briefly between events.
 
-### 15. Xử lý lỗi timeout trong ứng dụng
+### 15. Handling Timeout Errors in the Application
 
-Không nên trả nguyên stack trace hoặc thông báo lỗi SDK cho người dùng. Hãy phân loại lỗi theo tầng và ánh xạ sang lỗi ứng dụng:
+Never return raw stack traces or SDK error messages to users. Classify errors by layer and map them to application errors:
 
-| Lỗi kỹ thuật | Mã lỗi ứng dụng gợi ý | Hành vi |
+| Technical Error | Suggested Application Error Code | Behavior |
 | --- | --- | --- |
-| Connect timeout | `AI_PROVIDER_UNREACHABLE` | Có thể thử lại có giới hạn nếu lỗi tạm thời |
-| Read/response timeout | `AI_PROVIDER_SLOW` | Kết thúc request hoặc chuyển sang luồng xử lý nền |
-| Task deadline hết hạn | `AI_TASK_DEADLINE_EXCEEDED` | Không bắt đầu thêm bước hoặc retry |
-| Provider rate limit | `AI_PROVIDER_RATE_LIMITED` | Tôn trọng retry-after/backoff nếu có |
-| Client hủy stream | `AI_REQUEST_CANCELLED` | Hủy subscription và giải phóng tài nguyên |
-| Cấu hình timeout không hợp lệ | `AI_CONFIGURATION_ERROR` | Báo lỗi vận hành, không retry request |
+| Connect timeout | `AI_PROVIDER_UNREACHABLE` | May perform bounded retry if transient |
+| Read/response timeout | `AI_PROVIDER_SLOW` | Terminate request or move to background processing |
+| Task deadline expired | `AI_TASK_DEADLINE_EXCEEDED` | Do not start further steps or retries |
+| Provider rate limit | `AI_PROVIDER_RATE_LIMITED` | Honor retry-after/backoff if available |
+| Client cancels stream | `AI_REQUEST_CANCELLED` | Cancel subscription and release resources |
+| Invalid timeout configuration | `AI_CONFIGURATION_ERROR` | Alert operations; do not retry request |
 
-Log nên có correlation ID, provider/model, loại timeout, thời gian đã trôi qua, số attempt và trạng thái cancellation. Không ghi API key, toàn bộ prompt hoặc nội dung nhạy cảm chỉ để chẩn đoán timeout.
+Logs should include correlation ID, provider/model, timeout type, elapsed time, attempt number, and cancellation state. Do not log API keys, full prompts, or sensitive content solely to diagnose timeouts.
 
-### 16. Đo lường timeout và độ trễ
+### 16. Measuring Timeouts and Latency
 
-Một metric `request.duration` duy nhất không đủ để biết vấn đề nằm ở kết nối hay thời gian model sinh. Nên theo dõi:
+A single `request.duration` metric is insufficient to pinpoint whether a bottleneck is connection setup or model generation time. Track:
 
-- Connection pool pending/acquire time nếu client cung cấp.
-- Connect time và lỗi DNS/TCP/TLS.
-- Time to first byte hoặc first token/chunk.
-- Thời gian giữa các chunk của streaming.
-- Tổng thời gian provider request.
-- Tổng thời gian task và từng bước trong pipeline.
-- Số lần retry, thời gian backoff và attempt cuối cùng.
-- Số stream bị cancel hoặc kết thúc do timeout.
-- Token usage và chi phí nếu provider trả metadata.
+- Connection pool pending/acquire time if exposed by the client.
+- Connect time and DNS/TCP/TLS errors.
+- Time to first byte or first token/chunk.
+- Inter-chunk interval during streaming.
+- Total provider request duration.
+- Total task duration and per-step pipeline timings.
+- Retry count, backoff duration, and final attempt outcome.
+- Streams canceled or terminated due to timeout.
+- Token usage and cost if returned in provider metadata.
 
-Spring AI 2.1.0 có quan sát ở tầng model; một số SDK provider còn phát observation ở tầng HTTP. Dùng Actuator và Micrometer tracing để liên kết các span theo correlation/trace ID. Không gộp thời gian retry vào một con số mà không ghi số attempt, vì request 5 giây với ba lần retry khác hẳn một request model 15 giây.
+Spring AI 2.1.0 includes model-level observations; some provider SDKs also emit HTTP-level observations. Use Actuator and Micrometer tracing to link spans by correlation/trace ID. Do not collapse retry durations into one aggregate figure without recording attempt counts, because a 5-second request with three retries behaves very differently from a 15-second model call.
 
-### 17. Kiểm thử timeout một cách có chủ đích
+### 17. Testing Timeouts Intentionally
 
-Không cần gọi model thật để kiểm thử mọi tình huống. Dùng mock HTTP server hoặc test server có thể điều khiển độ trễ để tái tạo các lỗi:
+You do not need to call a real model to test every scenario. Use a mock HTTP server or configurable-latency test server to reproduce failures:
 
-| Kịch bản | Cách mô phỏng | Điều cần xác minh |
+| Scenario | How to Simulate | What to Verify |
 | --- | --- | --- |
-| Không thể kết nối | Đóng port hoặc từ chối kết nối | Connect timeout/connection refused được phân loại đúng |
-| Kết nối thành công nhưng không trả header | Server chấp nhận socket rồi chờ | Request/read timeout kết thúc theo cấu hình |
-| Trả header rồi dừng body | Server gửi một phần response rồi giữ kết nối | Read inactivity timeout hoạt động |
-| Stream phát chunk chậm | Gửi chunk cách nhau lâu hơn giới hạn | Inter-chunk timeout kích hoạt |
-| Stream liên tục nhưng quá dài | Gửi chunk đều đặn | Maximum stream duration vẫn được áp dụng |
-| Retry nhiều lần | Trả 503 hoặc lỗi I/O theo số lần | Số attempt và backoff không vượt policy |
-| Task gồm nhiều bước | Làm chậm từng bước STT/LLM/TTS | Deadline chung dừng các bước tiếp theo |
-| Client hủy request | Đóng kết nối hoặc cancel subscription | Upstream cancellation và cleanup được quan sát |
+| Cannot connect | Closed port or connection refused | Connect timeout/connection refused is classified accurately |
+| Connects but sends no headers | Server accepts socket then stalls | Request/read timeout terminates per config |
+| Sends headers then stops body | Server sends partial response then holds socket | Read inactivity timeout triggers |
+| Stream emits chunks slowly | Send chunks spaced longer than limit | Inter-chunk timeout activates |
+| Continuous stream runs too long | Send chunks steadily | Maximum stream duration is still enforced |
+| Multiple retries | Return 503 or I/O error N times | Attempt count and backoff obey policy |
+| Multi-step task | Slow down each STT/LLM/TTS step | Overall deadline stops subsequent steps |
+| Client cancels request | Close connection or cancel subscription | Upstream cancellation and cleanup are observed |
 
-Với unit test service, mock `ChatClient` để kiểm tra deadline và cách ánh xạ lỗi. Với integration test HTTP, dùng mock server để kiểm tra timeout của transport. Với provider thật, chỉ cần một số smoke test có timeout và ngân sách thấp; không dùng API tính phí để mô phỏng mọi lỗi mạng.
+For service unit tests, mock `ChatClient` to verify deadlines and error mapping. For HTTP integration tests, use a mock server to validate transport timeouts. Against real providers, run only targeted smoke tests with short timeouts and low budgets; do not burn paid API calls to simulate every network failure.
 
-### 18. Ví dụ thiết kế timeout cho một use-case
+### 18. Example Timeout Design for a Use Case
 
-Giả sử endpoint hỏi đáp có SLA 40 giây. Có thể phân bổ ngân sách:
+Suppose a Q&A endpoint has a 40-second SLA. You can allocate the budget as follows:
 
-| Thành phần | Ngân sách |
+| Component | Budget |
 | --- | ---: |
-| Validate và tải dữ liệu | 2 giây |
-| Chờ kết nối và thiết lập HTTP | 3 giây |
-| Model request | 28 giây |
-| Parse, validate và tạo response | 3 giây |
-| Dự phòng điều phối | 4 giây |
-| **Tổng** | **40 giây** |
+| Validation and data loading | 2 seconds |
+| Connection wait and HTTP setup | 3 seconds |
+| Model request | 28 seconds |
+| Parsing, validation, and response creation | 3 seconds |
+| Orchestration buffer | 4 seconds |
+| **Total** | **40 seconds** |
 
-Phân bổ này là deadline cho use-case, không phải cấu hình mọi tầng cùng 40 giây. Connect timeout phải ngắn để phát hiện endpoint không thể truy cập; model request có ngân sách lớn hơn; service dừng toàn bộ quy trình khi deadline 40 giây đã hết. Nếu dùng retry, phải trừ thời gian attempt và backoff khỏi ngân sách còn lại.
+This allocation is the deadline for the use case, not a setting of 40 seconds on every layer. Connect timeout must stay short to detect unreachable endpoints quickly; the model request gets a larger budget; the service halts the entire workflow once the 40-second deadline expires. If retries are enabled, attempt durations and backoff must be subtracted from the remaining budget.
 
-### 19. Checklist trước khi phát hành
+### 19. Pre-Release Checklist
 
-- [ ] Đã xác định provider dùng SDK riêng hay `RestClient`/`WebClient`.
-- [ ] Đã cấu hình connect timeout và read/response timeout ở đúng HTTP client.
-- [ ] Với OpenAI/Anthropic, đã đặt request timeout qua property hoặc provider options.
-- [ ] Với provider dùng `RestClient` và `WebClient`, đã cấu hình cả lời gọi đồng bộ lẫn streaming.
-- [ ] Đã phân biệt inter-chunk inactivity timeout với maximum stream duration.
-- [ ] Có deadline toàn tác vụ ở application service hoặc gateway.
-- [ ] Timeout của mỗi bước không vượt thời gian còn lại của task deadline.
-- [ ] Retry được giới hạn, chỉ áp dụng cho lỗi có khả năng phục hồi và không nhân tầng vô hạn.
-- [ ] Đã tính tổng thời gian attempt cộng backoff trong ngân sách.
-- [ ] Có giới hạn token, concurrency, queue và tài nguyên.
-- [ ] Proxy/load balancer/server timeout phù hợp với timeout của ứng dụng.
-- [ ] Có metric cho connect time, first chunk, read gap, total duration, retries và cancellation.
-- [ ] Đã kiểm thử connection refusal, delayed response, slow stream, task deadline và client cancellation.
+- [ ] Identified whether the provider uses a proprietary SDK or `RestClient`/`WebClient`.
+- [ ] Configured connect timeout and read/response timeout on the appropriate HTTP client.
+- [ ] For OpenAI/Anthropic, configured request timeout via properties or provider options.
+- [ ] For providers using `RestClient` and `WebClient`, configured both synchronous calls and streaming.
+- [ ] Distinguished inter-chunk inactivity timeout from maximum stream duration.
+- [ ] Enforced a whole-task deadline in the application service or gateway.
+- [ ] Ensured each step's timeout does not exceed the remaining task deadline.
+- [ ] Bounded retries, applied them only to recoverable errors, and avoided unbounded multi-layer stacking.
+- [ ] Accounted for total attempt durations plus backoff within the budget.
+- [ ] Configured token, concurrency, queue, and resource limits.
+- [ ] Aligned proxy/load balancer/server timeouts with application timeouts.
+- [ ] Added metrics for connect time, first chunk, read gaps, total duration, retries, and cancellations.
+- [ ] Tested connection refusal, delayed responses, slow streams, task deadlines, and client cancellations.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html)
 - [Spring AI 2.1.0 — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html)
-- [Spring AI 2.1.0 — ChatClient API và Implementation Notes](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI 2.1.0 — ChatClient API and Implementation Notes](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI 2.1.0 — Retry](https://docs.spring.io/spring-ai/reference/resilience/retry.html)
 - [Spring AI 2.1.0 — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html)
 - [Spring AI 2.1.0 — Mistral AI Chat](https://docs.spring.io/spring-ai/reference/api/chat/mistralai-chat.html)
 - [Spring Boot 4.0 — Calling REST Services](https://docs.spring.io/spring-boot/4.0/reference/io/rest-client.html)
 
-### Tóm tắt
+### Summary
 
-Connection timeout giới hạn thời gian thiết lập kết nối; read/response timeout giới hạn thời gian chờ dữ liệu hoặc khoảng im lặng giữa các lần đọc; task deadline giới hạn toàn bộ use-case. Trong Spring AI 2.1.0, OpenAI và Anthropic có timeout riêng của SDK, còn các tích hợp dùng `RestClient`/`WebClient` cần cấu hình đúng transport cho cả call và streaming. Retry phải được tính vào ngân sách tổng, còn cancellation ở tầng ứng dụng cần được kiểm tra với HTTP client thực tế. Phân chia timeout theo từng tầng, quan sát latency và kiểm thử các tình huống mạng giúp ứng dụng tránh chờ vô hạn mà vẫn cho phép tác vụ AI hợp lệ hoàn tất.
+Connection timeout bounds connection establishment; read/response timeout bounds waiting for data or silence gaps between reads; task deadline bounds the whole use case. In Spring AI 2.1.0, OpenAI and Anthropic have SDK-specific timeouts, while integrations using `RestClient`/`WebClient` require configuring the right transport for both synchronous calls and streaming. Retries must fit within the overall budget, and application-level cancellation should be tested with the actual HTTP client. Layering timeouts properly, observing latency, and testing network scenarios keep applications from hanging indefinitely while letting legitimate AI tasks complete.

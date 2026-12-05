@@ -1,35 +1,35 @@
-# Quy tắc kết hợp cấu hình mặc định và cấu hình theo profile
+# Rules for Merging Default Configuration and Profile-Specific Configuration
 
-Một ứng dụng Spring Boot thường cần hai nhóm thiết lập: giá trị nền có thể dùng trong nhiều môi trường và giá trị thay đổi theo môi trường chạy. Spring Cloud Config hỗ trợ cách tổ chức này bằng các tài liệu cấu hình dùng chung, tài liệu riêng cho từng ứng dụng và các file theo profile. Khi client yêu cầu cấu hình, Config Server tìm những nguồn phù hợp rồi trả về một `Environment` chứa danh sách `PropertySource`.
+A Spring Boot application usually needs two groups of settings: baseline values usable across many environments and values that vary by runtime environment. Spring Cloud Config supports this organization with shared configuration documents, application-specific documents, and profile-specific files. When a client requests configuration, Config Server finds the matching sources and returns an `Environment` containing a list of `PropertySource` entries.
 
-Hiểu cách các nguồn được kết hợp giúp đội ngũ tránh sao chép toàn bộ cấu hình cho từng môi trường, xác định nơi nên đặt một thuộc tính và giải thích vì sao một giá trị đang thắng giá trị khác.
+Understanding how sources are combined helps teams avoid duplicating entire configurations for each environment, decide where a property should live, and explain why one value is winning over another.
 
-## 1. Cấu hình mặc định và cấu hình theo profile
+## 1. Default Configuration and Profile-Specific Configuration
 
-**Cấu hình mặc định** chứa những giá trị ứng dụng có thể sử dụng khi không có điều chỉnh theo profile. Ví dụ: thời gian chờ cơ sở, số lần retry mặc định, tên vùng hoặc các cờ chức năng an toàn.
+**Default configuration** contains values the application can use when no profile adjustment applies. Examples include baseline timeouts, default retry counts, region names, or safe feature flags.
 
-**Cấu hình theo profile** điều chỉnh một phần các giá trị đó cho một môi trường hoặc mục đích chạy cụ thể, chẳng hạn `dev`, `test`, `staging` hay `prod`.
+**Profile-specific configuration** adjusts a subset of those values for a specific environment or execution purpose, such as `dev`, `test`, `staging`, or `prod`.
 
-Với Spring Cloud Config, bốn mẫu file YAML thường được sử dụng:
+With Spring Cloud Config, four YAML filename patterns are commonly used:
 
-| Mẫu tên | Phạm vi | Ví dụ |
+| Filename Pattern | Scope | Example |
 |---|---|---|
-| `application.yml` | Mặc định dùng chung cho các ứng dụng | `application.yml` |
-| `application-{profile}.yml` | Dùng chung theo profile | `application-prod.yml` |
-| `{application}.yml` | Mặc định riêng của một ứng dụng | `orders-service.yml` |
-| `{application}-{profile}.yml` | Riêng ứng dụng theo profile | `orders-service-prod.yml` |
+| `application.yml` | Shared defaults across applications | `application.yml` |
+| `application-{profile}.yml` | Shared per profile | `application-prod.yml` |
+| `{application}.yml` | Application-specific defaults | `orders-service.yml` |
+| `{application}-{profile}.yml` | Application-specific per profile | `orders-service-prod.yml` |
 
-Với ứng dụng `orders-service` chạy profile `prod`, Config Server có thể lấy cả bốn file tương ứng từ repository Git. Những file không chứa khóa nào đó không làm mất giá trị của khóa ấy ở nguồn khác. Khi nhiều nguồn có cùng một khóa, nguồn có độ ưu tiên cao hơn quyết định giá trị được sử dụng.
+For the `orders-service` application running with the `prod` profile, Config Server can fetch all four matching files from the Git repository. Files that do not contain a given key do not erase that key's value from another source. When multiple sources contain the same key, the higher-precedence source determines the value used.
 
-## 2. Application, profile và label xác định tập nguồn
+## 2. Application, Profile, and Label Determine the Source Set
 
-Config Server cần ba thông tin để tìm cấu hình:
+Config Server needs three pieces of information to look up configuration:
 
-- **Application** là tên ứng dụng, mặc định lấy từ `spring.application.name` của client. Có thể chỉ định tên yêu cầu riêng bằng `spring.cloud.config.name`.
-- **Profile** là profile hoặc danh sách profile client yêu cầu, thường được thiết lập bằng `spring.profiles.active`.
-- **Label** chọn phiên bản trong backend. Với Git, label thường là branch, tag hoặc commit.
+- **Application** is the application name, defaulting to the client's `spring.application.name`. A separate request name can be specified with `spring.cloud.config.name`.
+- **Profile** is the profile or list of profiles requested by the client, typically configured via `spring.profiles.active`.
+- **Label** selects the version in the backend. With Git, a label is usually a branch, tag, or commit.
 
-Ví dụ, client có thể khai báo tên và Config Data import như sau:
+For example, a client can declare its name and Config Data import as follows:
 
 ```yaml
 spring:
@@ -42,19 +42,19 @@ spring:
       label: main
 ```
 
-Khi triển khai, profile `prod` có thể được kích hoạt từ môi trường:
+At deployment time, the `prod` profile can be activated from the environment:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod
 ```
 
-Yêu cầu khi đó tương ứng với application `orders-service`, profile `prod` và label `main`. Label không phải là profile: profile chọn tập cấu hình theo môi trường, còn label chọn phiên bản của kho cấu hình.
+The request then corresponds to application `orders-service`, profile `prod`, and label `main`. A label is not a profile: the profile selects the environment-based configuration set, whereas the label selects the version of the configuration repository.
 
-Nếu không kích hoạt profile tường minh, Spring Boot sử dụng profile mặc định `default`. Khi chẩn đoán, hãy xem profile thực tế mà client gửi tới Config Server thay vì suy ra từ tên máy chủ hoặc môi trường triển khai.
+If no profile is activated explicitly, Spring Boot uses the default profile `default`. When diagnosing issues, inspect the actual profile sent by the client to Config Server rather than inferring it from a hostname or deployment environment.
 
-## 3. Cách các file mặc định và file profile bổ sung cho nhau
+## 3. How Default Files and Profile Files Complement Each Other
 
-Giả sử repository có cấu trúc phẳng:
+Suppose the repository has a flat structure:
 
 ```text
 config-repo/
@@ -64,7 +64,7 @@ config-repo/
 └── orders-service-prod.yml
 ```
 
-`application.yml` chứa các giá trị cơ sở dùng chung:
+`application.yml` holds shared baseline values:
 
 ```yaml
 app:
@@ -78,7 +78,7 @@ app:
     mode: sandbox
 ```
 
-`application-prod.yml` điều chỉnh những giá trị dùng chung khi chạy production:
+`application-prod.yml` adjusts shared values when running in production:
 
 ```yaml
 app:
@@ -90,7 +90,7 @@ logging:
     root: INFO
 ```
 
-`orders-service.yml` khai báo các thiết lập riêng cho ứng dụng orders:
+`orders-service.yml` declares settings specific to the orders application:
 
 ```yaml
 server:
@@ -103,7 +103,7 @@ app:
     mode: sandbox
 ```
 
-Cuối cùng, `orders-service-prod.yml` điều chỉnh cấu hình đặc thù của orders trong production:
+Finally, `orders-service-prod.yml` tunes settings specific to orders in production:
 
 ```yaml
 app:
@@ -113,16 +113,16 @@ app:
     mode: live
 ```
 
-Mô hình ưu tiên dự kiến là từ tổng quát đến cụ thể:
+The expected precedence model goes from general to specific:
 
-1. `application.yml`: mặc định chung.
-2. `application-prod.yml`: điều chỉnh chung cho profile `prod`.
-3. `orders-service.yml`: điều chỉnh riêng cho `orders-service`.
-4. `orders-service-prod.yml`: điều chỉnh cụ thể nhất cho ứng dụng và profile đó.
+1. `application.yml`: shared defaults.
+2. `application-prod.yml`: shared adjustments for the `prod` profile.
+3. `orders-service.yml`: adjustments specific to `orders-service`.
+4. `orders-service-prod.yml`: most specific adjustments for that application and profile.
 
-Trong ví dụ này, các giá trị kết quả mong đợi ở phía client là:
+In this example, the expected resulting values on the client side are:
 
-| Thuộc tính | Giá trị | Nguồn quyết định |
+| Property | Value | Deciding Source |
 |---|---|---|
 | `app.region` | `ap-southeast-1` | `application.yml` |
 | `app.connect-timeout` | `1s` | `application-prod.yml` |
@@ -133,15 +133,15 @@ Trong ví dụ này, các giá trị kết quả mong đợi ở phía client l�
 | `server.port` | `8081` | `orders-service.yml` |
 | `logging.level.root` | `INFO` | `application-prod.yml` |
 
-Điểm quan trọng là cấu hình được kết hợp theo khóa. Một file profile chỉ cần khai báo những giá trị khác với mặc định; các khóa không xuất hiện trong file đó vẫn có thể lấy từ nguồn có độ ưu tiên thấp hơn.
+The key point is that configuration is merged key by key. A profile file only needs to declare values that differ from defaults; keys omitted from that file can still come from lower-precedence sources.
 
-Thứ tự trên mô tả cách tổ chức mong muốn cho bốn loại file. Khi repository có nhiều profile, nhiều search path hoặc composite repository, hãy xác nhận thứ tự `PropertySource` thực tế từ phản hồi Config Server. Danh sách nguồn trong `Environment` là bằng chứng trực tiếp về thứ tự server trả cấu hình; đừng chỉ dựa vào tên file để kết luận.
+The order above describes the intended organization for the four file types. When a repository uses multiple profiles, multiple search paths, or composite repositories, verify the actual `PropertySource` order from the Config Server response. The list of sources in `Environment` is direct evidence of the order in which the server returns configuration; do not draw conclusions from filenames alone.
 
-## 4. Phân biệt hợp nhất thuộc tính với ghi đè giá trị
+## 4. Distinguishing Property Merging from Value Overriding
 
-Việc kết hợp các file không có nghĩa là Config Server nối nguyên văn các file YAML thành một file duy nhất. Server tạo các `PropertySource`; Spring phân giải giá trị dựa trên khóa và độ ưu tiên của nguồn.
+Combining files does not mean Config Server concatenates YAML files verbatim into a single file. The server constructs `PropertySource` entries; Spring resolves values based on key names and source precedence.
 
-Ví dụ, cấu hình mặc định có:
+For example, the default configuration has:
 
 ```yaml
 app:
@@ -150,7 +150,7 @@ app:
     backoff: 200ms
 ```
 
-File production chỉ khai báo:
+The production file declares only:
 
 ```yaml
 app:
@@ -158,116 +158,116 @@ app:
     max-attempts: 2
 ```
 
-Khi được bind thành các thuộc tính, `max-attempts` nhận giá trị `2`, còn `backoff` vẫn có thể nhận `200ms` từ nguồn mặc định vì profile không cung cấp khóa này.
+When bound into properties, `max-attempts` receives `2`, while `backoff` can still receive `200ms` from the default source because the profile does not provide that key.
 
-Với `@ConfigurationProperties`, cần lưu ý cách Binder xử lý cấu trúc dữ liệu. Các thuộc tính map có thể nhận các khóa từ nhiều nguồn; list thường được thay thế theo nguồn có độ ưu tiên cao hơn thay vì ghép từng phần tử. Ví dụ, nếu mặc định có ba URL trong một list và profile chỉ khai báo một URL, ứng dụng có thể nhận list một phần tử từ profile. Nếu muốn bổ sung phần tử, hãy thiết kế cấu hình theo map có khóa rõ ràng hoặc kiểm tra kết quả binding trong phiên bản Spring Boot đang sử dụng.
+With `@ConfigurationProperties`, pay attention to how the Binder handles data structures. Map properties can receive keys from multiple sources; lists are typically replaced wholesale by the higher-precedence source rather than merged element by element. For instance, if the default defines three URLs in a list and the profile declares only one URL, the application may receive a single-element list from the profile. If you want to append entries, design the configuration as a map with explicit keys or test the binding result in the Spring Boot version you use.
 
-Không nên dùng cùng một khóa cho các ý nghĩa khác nhau ở các file. Khi ghi đè là chủ đích, hãy giữ nguyên ý nghĩa, kiểu dữ liệu và đơn vị của thuộc tính. Ví dụ, `app.read-timeout` nên luôn biểu diễn thời gian, không phải lúc là mili giây, lúc là số lần retry.
+Do not use the same key for different meanings across files. When an override is intentional, preserve the property's semantics, data type, and units. For example, `app.read-timeout` should always represent duration, not milliseconds in one file and retry count in another.
 
-## 5. Nhiều profile đang hoạt động
+## 5. Multiple Active Profiles
 
-Một ứng dụng có thể kích hoạt nhiều profile, ví dụ:
+An application can activate multiple profiles, for example:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod,region-apac
 ```
 
-Trong trường hợp này, client gửi danh sách profile đến Config Server. Repository có thể tìm các file dùng chung và file riêng phù hợp với những profile được yêu cầu. Cách các nguồn được sắp xếp phụ thuộc vào thứ tự profile và cách Spring Cloud Config xử lý yêu cầu.
+In this case, the client sends the profile list to Config Server. The repository can look up shared and application-specific files matching those requested profiles. How sources are ordered depends on profile order and how Spring Cloud Config processes the request.
 
-Có thể dùng profile để tách các chiều cấu hình khác nhau:
+Profiles can be used to separate distinct configuration dimensions:
 
-- `prod` mô tả môi trường triển khai.
-- `region-apac` mô tả vùng triển khai.
-- `blue` hoặc `green` có thể biểu diễn một nhóm triển khai nếu quy trình phát hành cần cấu hình riêng.
+- `prod` describes the deployment environment.
+- `region-apac` describes the deployment region.
+- `blue` or `green` can represent a deployment group if the release workflow needs separate settings.
 
-Tuy nhiên, mỗi profile nên có một mục đích dễ hiểu. Nếu tạo profile cho mọi tổ hợp môi trường, vùng, tenant và phiên bản ứng dụng, số lượng file sẽ tăng nhanh và khó xác định nguồn nào đang ghi đè khóa. Hãy ưu tiên cấu hình chung cho giá trị giống nhau và chỉ tạo profile bổ sung khi nó đại diện cho một chiều cấu hình thực sự cần tách.
+However, each profile should have a clear purpose. If you create profiles for every combination of environment, region, tenant, and application version, the number of files grows rapidly and it becomes hard to tell which source overrides a key. Prefer shared configuration for identical values and create extra profiles only when they represent a configuration dimension that genuinely needs separation.
 
-Để biết profile nào thực sự được dùng, kiểm tra trường `profiles` trong phản hồi Environment. Đối với thuộc tính bị ghi đè khi có nhiều profile, xem thứ tự `propertySources` và kiểm tra giá trị cuối trong `Environment` của client.
+To see which profiles are actually in effect, check the `profiles` field in the Environment response. For properties overridden when multiple profiles are present, inspect the order of `propertySources` and check the final value in the client's `Environment`.
 
-## 6. Dùng profile an toàn trong Spring Boot
+## 6. Using Profiles Safely in Spring Boot
 
-Profile thường được kích hoạt từ môi trường chạy, tham số dòng lệnh hoặc cấu hình bootstrap phù hợp. Ví dụ:
+Profiles are typically activated from the runtime environment, command-line arguments, or appropriate bootstrap configuration. For example:
 
 ```bash
 java -jar orders-service.jar --spring.profiles.active=prod
 ```
 
-Hoặc đặt biến môi trường `SPRING_PROFILES_ACTIVE=prod` trong manifest triển khai. Việc kích hoạt profile phải diễn ra đủ sớm để client yêu cầu đúng cấu hình từ xa.
+Or by setting the environment variable `SPRING_PROFILES_ACTIVE=prod` in the deployment manifest. Profile activation must happen early enough for the client to request the right remote configuration.
 
-Spring Boot có quy tắc riêng cho thuộc tính điều khiển profile. Không đặt `spring.profiles.active` hoặc `spring.profiles.default` trong tài liệu cấu hình chỉ được kích hoạt bởi profile; các thuộc tính này cần được xác định ở nguồn không phụ thuộc profile. Điều này tránh vòng phụ thuộc khi Spring phải biết profile nào hoạt động trước khi chọn tài liệu profile.
+Spring Boot has specific rules for properties that control profiles. Do not place `spring.profiles.active` or `spring.profiles.default` inside a configuration document that is only activated by a profile; these properties must be defined in a profile-independent source. This avoids a circular dependency where Spring must know which profiles are active before choosing profile documents.
 
-Với YAML nhiều tài liệu, Spring Boot cũng hỗ trợ điều kiện `spring.config.activate.on-profile` để chỉ áp dụng một tài liệu khi profile phù hợp đang hoạt động. Đây là một cách tổ chức khác với việc tách thành file `application-prod.yml`. Chỉ nên dùng khi nhóm cấu hình nhỏ và việc chia tài liệu giúp dễ đọc; với kho cấu hình nhiều ứng dụng, các file riêng theo quy ước thường dễ review và truy vết hơn.
+With multi-document YAML, Spring Boot also supports the `spring.config.activate.on-profile` condition so a document applies only when a matching profile is active. This is an alternative organization style to splitting into `application-prod.yml`. Use it only when configuration blocks are small and grouping documents improves readability; for multi-application configuration repositories, separate files following naming conventions are usually easier to review and trace.
 
-## 7. Cấu hình từ xa và cấu hình cục bộ của client
+## 7. Remote Configuration and Client Local Configuration
 
-Config Server trả về các property source từ xa, nhưng `Environment` phía client còn có thể chứa:
+Config Server returns remote property sources, while the client's `Environment` may also contain:
 
-- File `application.yml` và file theo profile được đóng gói trong ứng dụng.
-- Biến môi trường và thuộc tính JVM.
-- Tham số dòng lệnh.
-- Các nguồn cấu hình khác do nền tảng hoặc ứng dụng cung cấp.
+- `application.yml` and profile-specific files packaged inside the application.
+- Environment variables and JVM properties.
+- Command-line arguments.
+- Other configuration sources supplied by the platform or application.
 
-Do đó, có hai bước cần phân biệt khi điều tra giá trị:
+Consequently, there are two steps to distinguish when investigating a value:
 
-1. **Phía server:** Config Server đã tìm đúng application, profile, label và trả các property source theo thứ tự nào?
-2. **Phía client:** sau khi tích hợp cấu hình từ xa với nguồn cục bộ và áp dụng chính sách override, ứng dụng đang dùng giá trị nào?
+1. **Server side:** Did Config Server locate the right application, profile, and label, and in what order did it return the property sources?
+2. **Client side:** After integrating remote configuration with local sources and applying the override policy, which value is the application using?
 
-Spring Cloud Config có các tùy chọn kiểm soát việc cấu hình từ xa có thể bị ghi đè bởi nguồn cục bộ, như `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone` và `spring.cloud.config.overrideSystemProperties`. Các tùy chọn này phải được đặt ở nơi phù hợp với phiên bản Spring Cloud Config đang dùng; không giả định rằng thêm chúng vào file cục bộ luôn thay đổi được chính sách. Hãy xác định chính sách override rõ ràng và kiểm tra hành vi thực tế của client.
+Spring Cloud Config provides options that control whether remote configuration can be overridden by local sources, such as `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone`, and `spring.cloud.config.overrideSystemProperties`. These options must be placed where appropriate for the Spring Cloud Config version in use; do not assume adding them to a local file always changes the policy. Define the override policy explicitly and verify actual client behavior.
 
-Nếu cấu hình tập trung là bắt buộc, tránh dùng `optional:configserver:` một cách tùy tiện. Tiền tố `optional:` cho phép client tiếp tục khởi động khi Config Server không truy cập được; điều này có thể khiến ứng dụng chạy với cấu hình cũ hoặc cấu hình cục bộ không đầy đủ. Với dịch vụ cần cấu hình từ xa để hoạt động an toàn, hãy để lỗi kết nối được phát hiện khi khởi động.
+If centralized configuration is mandatory, avoid using `optional:configserver:` casually. The `optional:` prefix allows the client to continue starting up when Config Server is unreachable; this can cause the application to run with stale or incomplete local configuration. For services that require remote configuration to operate safely, let connection failures surface at startup.
 
-## 8. Kiểm tra thứ tự nguồn và giá trị thực tế
+## 8. Inspecting Source Order and Actual Values
 
-Với Config Server chạy ở cổng `8888`, có thể kiểm tra phản hồi Environment bằng:
+With Config Server running on port `8888`, you can inspect the Environment response using:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main
 ```
 
-Kiểm tra các trường:
+Inspect these fields:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to Answer |
 |---|---|
-| `name` | Server đang trả cấu hình cho đúng application chưa? |
-| `profiles` | Profile yêu cầu có đúng môi trường không? |
-| `label` | Server đang đọc đúng branch, tag hoặc commit không? |
-| `version` | Có thể truy vết cấu hình về đúng phiên bản nguồn không? |
-| `propertySources` | Những file nào được tìm thấy, và thứ tự của chúng ra sao? |
+| `name` | Is the server returning configuration for the right application? |
+| `profiles` | Do the requested profiles match the target environment? |
+| `label` | Is the server reading the right branch, tag, or commit? |
+| `version` | Can the configuration be traced back to the exact source version? |
+| `propertySources` | Which files were found, and in what order? |
 
-Nếu `app.retry.max-attempts` có giá trị bất ngờ, hãy tìm khóa này trong từng `propertySources`, ghi lại tên file chứa nó và xem nguồn nào có độ ưu tiên cao nhất. Sau đó kiểm tra client để xác định có biến môi trường, JVM property hoặc tham số dòng lệnh đang ghi đè hay không.
+If `app.retry.max-attempts` has an unexpected value, search for this key in each entry of `propertySources`, note the filename containing it, and check which source has the highest precedence. Then inspect the client to determine whether an environment variable, JVM property, or command-line argument is overriding it.
 
-Một số tình huống phổ biến:
+Common situations:
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Không nhận giá trị production | Profile `prod` chưa được kích hoạt hoặc client gửi profile khác. |
-| Giá trị chung thắng giá trị riêng | File riêng chưa được tìm thấy, tên application sai hoặc thứ tự nguồn không như dự kiến. |
-| Một thuộc tính còn mặc định dù profile đã hoạt động | File profile không khai báo đúng khóa hoặc YAML dùng sai cấu trúc phân cấp. |
-| Danh sách cấu hình bị mất phần tử | Binder thay thế list bằng list từ nguồn ưu tiên cao hơn. |
-| Server trả đúng nhưng client dùng giá trị khác | Nguồn cục bộ hoặc chính sách override phía client đang tác động. |
-| Cấu hình vừa thay đổi chưa có hiệu lực | Client chưa lấy lại cấu hình hoặc chưa nhận sự kiện refresh. |
+| Production values not received | The `prod` profile is not active or the client sent a different profile. |
+| Shared value wins over specific value | The specific file was not found, the application name is wrong, or source ordering differs from expectations. |
+| A property remains default even though the profile is active | The profile file does not declare the right key or the YAML hierarchy is incorrect. |
+| Configuration list loses elements | The Binder replaces the list with the list from a higher-precedence source. |
+| Server returns the right value but client uses a different one | A local source or client-side override policy is taking effect. |
+| Recently changed configuration has not taken effect | The client has not re-fetched configuration or has not received a refresh event. |
 
-## 9. Quản trị thay đổi theo profile
+## 9. Governing Profile-Based Changes
 
-Thay đổi cấu hình production có thể ảnh hưởng đến nhiều ứng dụng cùng lúc nếu thuộc tính nằm trong `application-prod.yml`. Vì vậy, thay đổi file dùng chung cần được review theo phạm vi ảnh hưởng rộng hơn file riêng của một dịch vụ.
+A production configuration change can affect multiple applications at once if the property resides in `application-prod.yml`. Therefore, changes to shared files must be reviewed with a broader impact scope than changes to a single service's file.
 
-Nên áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-- Thay đổi giá trị mặc định chung phải kiểm tra các ứng dụng đang kế thừa giá trị đó.
-- Thay đổi file profile chung phải đánh giá tất cả dịch vụ đang chạy profile tương ứng.
-- Thay đổi file riêng chỉ cần tập trung vào ứng dụng liên quan, nhưng vẫn phải kiểm tra các thành phần phụ thuộc.
-- Ghi nhận label và commit đã triển khai để có thể truy vết hoặc quay lại phiên bản cấu hình đã biết.
-- Không lưu bí mật dạng rõ trong file mặc định hoặc file profile; lấy chúng từ secret manager hoặc cơ chế quản lý bí mật của nền tảng.
-- Sau khi cập nhật Git, thực hiện quy trình refresh phù hợp. Commit mới không tự động cập nhật các bean đang chạy trong mọi client.
+- Changes to shared default values must be checked across applications inheriting those values.
+- Changes to shared profile files must evaluate all services running with the corresponding profile.
+- Changes to application-specific files can focus on the relevant application, though dependent components still need verification.
+- Record the deployed label and commit so configuration can be traced or rolled back to a known version.
+- Do not store plaintext secrets in default or profile files; retrieve them from a secret manager or the platform's secret management mechanism.
+- After updating Git, execute the appropriate refresh workflow. A new commit does not automatically update running beans across every client.
 
-Nếu dùng Spring Cloud Bus, một sự kiện refresh có thể được phân phối đến nhiều instance. Các bean cần nhận giá trị mới phải hỗ trợ refresh theo cơ chế phù hợp, ví dụ `@RefreshScope`. Endpoint quản trị và kênh truyền sự kiện cần được bảo vệ bằng xác thực, phân quyền và giới hạn truy cập mạng.
+If using Spring Cloud Bus, a refresh event can be distributed to multiple instances. Beans that need to receive new values must support refresh through an appropriate mechanism, such as `@RefreshScope`. Management endpoints and event transport channels must be protected with authentication, authorization, and network access restrictions.
 
-## 10. Tổng kết
+## 10. Summary
 
-- Cấu hình mặc định cung cấp giá trị nền; cấu hình profile điều chỉnh những khóa cần thay đổi theo môi trường.
-- Bốn mẫu file chính là `application.yml`, `application-{profile}.yml`, `{application}.yml` và `{application}-{profile}.yml`.
-- Application xác định dịch vụ, profile xác định môi trường hoặc nhóm cấu hình, label xác định phiên bản của kho cấu hình.
-- Các nguồn được kết hợp theo từng khóa; khóa không bị ghi đè có thể tiếp tục lấy giá trị từ nguồn mặc định.
-- Không suy đoán thứ tự ưu tiên trong repository phức tạp; kiểm tra `propertySources` từ Config Server và `Environment` phía client.
-- Nhiều profile, list binding và nguồn cục bộ có thể làm kết quả khác dự kiến; cần kiểm tra profile thực tế và giá trị sau binding.
-- Review thay đổi theo phạm vi ảnh hưởng, bảo vệ bí mật và thực hiện refresh để cấu hình được phân phối nhất quán.
+- Default configuration provides baseline values; profile configuration adjusts keys that must change per environment.
+- The four primary file patterns are `application.yml`, `application-{profile}.yml`, `{application}.yml`, and `{application}-{profile}.yml`.
+- Application identifies the service, profile identifies the environment or configuration group, and label identifies the version of the configuration repository.
+- Sources are combined key by key; keys that are not overridden can continue taking values from default sources.
+- Do not guess precedence order in complex repositories; inspect `propertySources` from Config Server and `Environment` on the client.
+- Multiple profiles, list binding, and local sources can cause results to differ from expectations; verify active profiles and post-binding values.
+- Review changes according to their blast radius, protect secrets, and perform refreshes so configuration is distributed consistently.

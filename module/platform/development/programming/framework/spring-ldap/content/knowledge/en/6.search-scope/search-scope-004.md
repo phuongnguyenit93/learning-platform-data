@@ -1,12 +1,12 @@
-# Search base tương đối với ContextSource trong Spring LDAP
+# Search base relative to ContextSource in Spring LDAP
 
-Khi tìm kiếm LDAP bằng Spring LDAP, một lỗi rất thường gặp là **truy vấn đúng filter nhưng đặt sai search base**. Nguyên nhân nằm ở chỗ ứng dụng có thể cấu hình **base DN ở `ContextSource`**, rồi tiếp tục truyền **search base riêng cho mỗi truy vấn**. Trong cách dùng chuẩn của `LdapTemplate`, search base được hiểu **tương đối với base DN đã cấu hình ở `ContextSource`**.
+When searching LDAP with Spring LDAP, a very common mistake is **having the right filter but setting the wrong search base**. The reason lies in the fact that an application can configure a **base DN on `ContextSource`**, and then pass a **separate search base for each query**. In standard `LdapTemplate` usage, the search base is interpreted **relative to the base DN configured on `ContextSource`**.
 
-Bài học thuộc chương **Search scope** của SPRING_LDAP. Mục tiêu là xác định chính xác vùng tên mà một truy vấn truy cập, phân biệt base với filter và scope, tránh lặp DN, và áp dụng tư duy đó khi làm việc với `LdapTemplate`, `LdapClient` hoặc ODM. Các ví dụ sử dụng thư mục LDAP nhân sự; cấu hình TLS, xác thực, pooling, phân quyền và kiểm thử cũng được đặt vào đúng vị trí trong luồng truy cập.
+This lesson belongs to the **Search scope** chapter of SPRING_LDAP. Its goal is to pinpoint the exact namespace a query targets, distinguish base from filter and scope, avoid DN duplication, and apply that mindset when working with `LdapTemplate`, `LdapClient`, or ODM. The examples use an HR LDAP directory; TLS configuration, authentication, pooling, authorization, and testing are also placed in their proper spots in the access flow.
 
-## 1. Ba loại “base” hoặc “gốc” dễ nhầm lẫn
+## 1. Three easily confused kinds of "base" or "root"
 
-Giả sử LDAP server phục vụ cây thư mục sau:
+Suppose the LDAP server serves the following directory tree:
 
 ~~~text
 dc=example,dc=org
@@ -22,68 +22,68 @@ dc=example,dc=org
     └── cn=ldap-reader
 ~~~
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Khái niệm | Ví dụ | Được dùng vào việc gì? |
+| Concept | Example | What is it used for? |
 | --- | --- | --- |
-| **Naming context** | `dc=example,dc=org` | Vùng tên mà LDAP server phục vụ, được quản trị trên server |
-| **Base DN của `ContextSource`** | `dc=example,dc=org` | Gốc làm việc mà Spring LDAP dùng khi phân giải DN của thao tác |
-| **Search base của truy vấn** | `ou=people` | Entry bắt đầu tìm kiếm, tương đối với base của `ContextSource` |
-| **Search scope** | `SUBTREE_SCOPE` | Độ sâu tìm kiếm: base, con trực tiếp hoặc toàn bộ cây con |
-| **Search filter** | `(objectClass=inetOrgPerson)` | Điều kiện chọn những entry khớp trong phạm vi tìm kiếm |
+| **Naming context** | `dc=example,dc=org` | The namespace served by the LDAP server, administered on the server |
+| **`ContextSource` base DN** | `dc=example,dc=org` | The working root Spring LDAP uses when resolving operation DNs |
+| **Query search base** | `ou=people` | The entry where the search starts, relative to the `ContextSource` base |
+| **Search scope** | `SUBTREE_SCOPE` | Search depth: base, direct children, or whole subtree |
+| **Search filter** | `(objectClass=inetOrgPerson)` | Condition selecting matching entries within the search scope |
 
-**Naming context do server công bố và base do client cấu hình không phải lúc nào cũng trùng nhau.** Ví dụ ứng dụng chỉ cần nhân sự có thể cấu hình base `ou=people,dc=example,dc=org`, dù server còn có nhánh nhóm và tài khoản dịch vụ.
+**The naming context published by the server and the base configured on the client do not always match.** For example, an application that only needs personnel can configure the base `ou=people,dc=example,dc=org`, even though the server also hosts groups and service accounts.
 
-DN (*Distinguished Name*) gồm các RDN (*Relative Distinguished Name*) từ entry cụ thể tới gốc. Entry An có DN đầy đủ:
+A DN (*Distinguished Name*) consists of RDNs (*Relative Distinguished Names*) from a specific entry up to the root. Entry An has the full DN:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Nếu một DN được viết **tương đối với** `dc=example,dc=org`, nó có thể được biểu diễn là `uid=an,ou=people`. Từ “tương đối” ở đây nói về **phần hậu tố DN được xem là gốc đã biết**; nó không có nghĩa LDAP server sẽ tự suy luận mọi phần còn lại của tên.
+If a DN is written **relative to** `dc=example,dc=org`, it can be represented as `uid=an,ou=people`. The word "relative" here refers to **the DN suffix treated as a known root**; it does not mean the LDAP server will automatically infer every remaining part of the name.
 
-## 2. Quy tắc giải quyết search base
+## 2. Search base resolution rule
 
-Trong các thao tác tìm kiếm qua `LdapTemplate`, có thể hình dung việc phân giải như sau:
+In search operations via `LdapTemplate`, resolution can be visualized as follows:
 
 ~~~text
-Base của ContextSource:  dc=example,dc=org
-Search base do code gửi: ou=people
+ContextSource base:       dc=example,dc=org
+Search base sent by code: ou=people
 
-Base thực tế trên server:
+Actual base on the server:
 ou=people,dc=example,dc=org
 ~~~
 
-Quy tắc tư duy:
+Mental rule:
 
-> **DN base hiệu lực = search base tương đối + base DN của ContextSource**.
+> **Effective base DN = relative search base + ContextSource base DN**.
 
-Đây là cách diễn giải tên trong phạm vi ứng dụng, **không phải phép cộng chuỗi tùy tiện**. DN là một cấu trúc có cú pháp escape và thứ tự RDN, nên khi dựng tên động hãy dùng API hiểu DN như `LdapNameBuilder` thay vì nối chuỗi bằng tay.
+This is name interpretation within the application's scope, **not arbitrary string concatenation**. A DN is a structured format with escaping syntax and RDN ordering, so when building names dynamically, use a DN-aware API like `LdapNameBuilder` instead of manual string concatenation.
 
-Bảng sau minh họa khi `ContextSource` có base `dc=example,dc=org`:
+The following table illustrates this when `ContextSource` has base `dc=example,dc=org`:
 
-| Search base truyền vào `LdapTemplate` | Base hiệu lực trên LDAP server | Ý nghĩa |
+| Search base passed to `LdapTemplate` | Effective base on the LDAP server | Meaning |
 | --- | --- | --- |
-| `""` (rỗng) | `dc=example,dc=org` | Tìm từ gốc đã cấu hình |
-| `ou=people` | `ou=people,dc=example,dc=org` | Tìm nhánh nhân sự |
-| `ou=contractors,ou=people` | `ou=contractors,ou=people,dc=example,dc=org` | Tìm nhánh nhân sự hợp đồng |
-| `ou=groups` | `ou=groups,dc=example,dc=org` | Tìm nhóm |
-| `uid=an,ou=people` | `uid=an,ou=people,dc=example,dc=org` | Bắt đầu từ entry An nếu entry tồn tại |
-| `ou=people,dc=example,dc=org` | Có thể bị diễn giải thành `ou=people,dc=example,dc=org,dc=example,dc=org` | **Sai**: lặp suffix base |
+| `""` (empty) | `dc=example,dc=org` | Search from the configured root |
+| `ou=people` | `ou=people,dc=example,dc=org` | Search the personnel branch |
+| `ou=contractors,ou=people` | `ou=contractors,ou=people,dc=example,dc=org` | Search the contractors branch |
+| `ou=groups` | `ou=groups,dc=example,dc=org` | Search groups |
+| `uid=an,ou=people` | `uid=an,ou=people,dc=example,dc=org` | Start from entry An if the entry exists |
+| `ou=people,dc=example,dc=org` | May be interpreted as `ou=people,dc=example,dc=org,dc=example,dc=org` | **Wrong**: duplicated base suffix |
 
-Điểm quan trọng: API làm việc tương đối với `ContextSource` **không tự nhận ra rằng một chuỗi DN trông có vẻ đầy đủ và bỏ phần suffix trùng nhau**. Khi đã thiết lập base, đừng đưa lại cùng suffix đó vào search base của thao tác thông thường.
+Key point: APIs working relative to `ContextSource` **do not automatically detect that a DN string looks full and strip the duplicate suffix**. Once a base is configured, do not include that same suffix again in the search base of regular operations.
 
-### Trường hợp `ContextSource` không thiết lập base
+### When `ContextSource` has no base configured
 
-Nếu base DN của `ContextSource` là rỗng, search base như `ou=people,dc=example,dc=org` có thể được dùng để chỉ nhánh đầy đủ trong naming context mà server phục vụ. Nhưng đây là **cấu hình khác**, nên không được sao chép nguyên search base từ hệ thống này sang hệ thống khác mà không kiểm tra base của `ContextSource`.
+If the `ContextSource` base DN is empty, a search base like `ou=people,dc=example,dc=org` can be used to specify the full branch within a naming context served by the server. However, this is a **different configuration**, so do not copy a search base verbatim from one system to another without checking the `ContextSource` base.
 
-Cũng đừng đồng nhất search base rỗng dưới một `ContextSource` có base với **Root DSE** của LDAP. Với base đã cấu hình, `""` chỉ gốc đó; Root DSE là entry đặc biệt ở DN rỗng phía server, được truy cập qua ngữ cảnh/thao tác phù hợp riêng.
+Also, do not equate an empty search base under a `ContextSource` that has a base configured with the LDAP **Root DSE**. With a configured base, `""` points to that root; the Root DSE is a special entry at the server's empty DN, accessed through its own dedicated context/operation.
 
-## 3. Cấu hình `ContextSource`: một gốc dùng chung
+## 3. Configuring `ContextSource`: one shared root
 
-`ContextSource` là tầng cung cấp ngữ cảnh JNDI để truy cập LDAP. `LdapContextSource` là một triển khai thường dùng. Nó mang URL server, base DN, thông tin bind và các thiết lập môi trường liên quan.
+`ContextSource` is the layer that supplies JNDI contexts for accessing LDAP. `LdapContextSource` is a commonly used implementation. It holds the server URL, base DN, bind credentials, and related environment settings.
 
-Trong ứng dụng Spring Boot có hỗ trợ auto-configuration Spring LDAP, có thể sử dụng:
+In a Spring Boot application with Spring LDAP auto-configuration support, you can use:
 
 ~~~yaml
 spring:
@@ -94,16 +94,16 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Đây là cấu hình minh họa. Mật khẩu được lấy từ biến môi trường hoặc kho bí mật; không đưa mật khẩu thật vào mã nguồn. Để kết nối an toàn, server phải có chứng chỉ hợp lệ và client phải tin cậy CA phù hợp. Nếu dùng StartTLS thay cho LDAPS, cần cấu hình và kiểm chứng phiên TLS theo cơ chế được stack LDAP hỗ trợ.
+This is an illustrative configuration. The password is read from an environment variable or secret store; do not place real passwords in source code. For secure connections, the server must have a valid certificate and the client must trust the appropriate CA. If using StartTLS instead of LDAPS, configure and verify the TLS session according to the mechanism supported by the LDAP stack.
 
-Hai giá trị trong cấu hình rất khác nhau:
+Two values in the configuration are very different:
 
-- `base` là **gốc dùng để phân giải tên cho thao tác LDAP của ứng dụng**.
-- `username` là **DN tài khoản dùng để bind**, thường được khai báo dưới dạng DN đầy đủ, ví dụ `cn=ldap-reader,ou=services,dc=example,dc=org`.
+- `base` is **the root used to resolve names for the application's LDAP operations**.
+- `username` is **the account DN used to bind**, usually declared as a full DN, e.g., `cn=ldap-reader,ou=services,dc=example,dc=org`.
 
-Không dùng quy tắc search base tương đối để tự động cắt suffix của bind DN. Cách Spring LDAP cấu hình danh tính bind và cách `LdapTemplate` phân giải DN tìm kiếm là **hai quan tâm khác nhau**.
+Do not apply the relative search base rule to automatically strip the suffix of the bind DN. How Spring LDAP configures the bind identity and how `LdapTemplate` resolves search DNs are **two separate concerns**.
 
-Nếu cấu hình bằng Java thay vì Spring Boot:
+If configuring in Java instead of Spring Boot:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -121,7 +121,7 @@ public class LdapConfiguration {
         source.setUrl("ldaps://ldap.example.org:636");
         source.setBase("dc=example,dc=org");
         source.setUserDn("cn=ldap-reader,ou=services,dc=example,dc=org");
-        // Truyền mật khẩu từ Secret Manager/environment trong hệ thống thật.
+        // Pass password from Secret Manager/environment in a real system.
         // source.setPassword(...);
         return source;
     }
@@ -133,13 +133,13 @@ public class LdapConfiguration {
 }
 ~~~
 
-Ví dụ Java làm rõ vị trí của `setBase(...)`; **chưa phải cấu hình kết nối hoàn chỉnh để chạy thực tế** vì mật khẩu cần được nạp an toàn. Trong dự án Spring Boot, nên chọn nhất quán auto-configuration hoặc bean tùy biến để tránh hai `ContextSource` trùng vai trò.
+The Java example clarifies where `setBase(...)` goes; it is **not yet a complete connection configuration for production** because the password must be loaded securely. In a Spring Boot project, consistently choose either auto-configuration or a custom bean to avoid two `ContextSource` beans duplicating the same role.
 
-Base DN cố định giúp giảm lượng DN lặp lại ở service và repository, nhưng **không phải ranh giới bảo mật tuyệt đối**. Server vẫn kiểm soát các quyền thực tế bằng ACL và danh tính bind.
+A fixed base DN reduces repeated DN strings across services and repositories, but it is **not an absolute security boundary**. The server still enforces actual permissions using ACLs and the bind identity.
 
-## 4. Một query hoàn chỉnh gồm base, scope và filter
+## 4. A complete query consists of base, scope, and filter
 
-Muốn tìm tất cả nhân viên dưới `ou=people` kể cả nhánh hợp đồng, ba thành phần được phối hợp như sau:
+To find all employees under `ou=people` including the contractors branch, the three components work together as follows:
 
 ~~~text
 ContextSource base: dc=example,dc=org
@@ -147,35 +147,35 @@ Query search base:  ou=people
 Scope:              subtree
 Filter:             (objectClass=inetOrgPerson)
 
-Server tìm từ:
+Server searches from:
 ou=people,dc=example,dc=org
 
-Rồi lọc theo objectClass trên tập entry trong subtree đó.
+Then filters by objectClass over the entries in that subtree.
 ~~~
 
-**Base xác định vị trí**, **scope xác định độ sâu**, còn **filter xác định điều kiện**. Không thể sửa một base bị sai chỉ bằng việc đổi filter. Nếu base trỏ sang nhánh không tồn tại, filter hoàn toàn hợp lệ vẫn không trả dữ liệu.
+**Base determines location**, **scope determines depth**, and **filter determines condition**. You cannot fix a wrong base merely by changing the filter. If the base points to a nonexistent branch, a completely valid filter still returns no data.
 
-### Ba giá trị scope
+### Three scope values
 
-| Search scope (JNDI) | Vùng entry được xét từ search base | Với search base `ou=people` |
+| Search scope (JNDI) | Entry region evaluated from search base | With search base `ou=people` |
 | --- | --- | --- |
-| `OBJECT_SCOPE` | Chỉ entry ngay tại base | Chỉ `ou=people` |
-| `ONELEVEL_SCOPE` | Các entry con trực tiếp, **không** gồm base | `uid=an`, `uid=binh`, `ou=contractors` |
-| `SUBTREE_SCOPE` | Base và tất cả descendant ở mọi độ sâu | `ou=people`, An, Bình, `ou=contractors`, Chi |
+| `OBJECT_SCOPE` | Only the entry right at the base | Only `ou=people` |
+| `ONELEVEL_SCOPE` | Direct child entries, **excluding** the base | `uid=an`, `uid=binh`, `ou=contractors` |
+| `SUBTREE_SCOPE` | The base and all descendants at every depth | `ou=people`, An, Binh, `ou=contractors`, Chi |
 
-Một query dùng filter `(objectClass=inetOrgPerson)` sẽ còn loại bỏ những OU không mang class này. Vì vậy:
+A query using the filter `(objectClass=inetOrgPerson)` also excludes OUs that do not carry this class. Therefore:
 
-| Scope | Kết quả với filter người dùng từ `ou=people` |
+| Scope | Result with user filter from `ou=people` |
 | --- | --- |
-| Object | 0 người dùng |
-| One level | An và Bình |
-| Subtree | An, Bình và Chi |
+| Object | 0 users |
+| One level | An and Binh |
+| Subtree | An, Binh, and Chi |
 
-Như vậy, **không thấy Chi ở one level là hành vi đúng**, vì Chi nằm hai cấp dưới `ou=people`. Trường hợp này không liên quan escaping filter hay lỗi `ContextSource`.
+Thus, **not seeing Chi at one-level is expected behavior**, because Chi is two levels beneath `ou=people`. This case is unrelated to filter escaping or a `ContextSource` error.
 
-## 5. Ví dụ Spring LDAP với `LdapQueryBuilder`
+## 5. Spring LDAP example with `LdapQueryBuilder`
 
-Giả sử ứng dụng cần tìm một `uid` trong toàn bộ cây người dùng, gồm các OU lồng nhau. `LdapQueryBuilder` cho phép thể hiện base, scope và filter độc lập:
+Suppose the application needs to search for a `uid` across the entire user tree, including nested OUs. `LdapQueryBuilder` lets you express base, scope, and filter independently:
 
 ~~~java
 import java.util.List;
@@ -220,21 +220,21 @@ public class PeopleDirectory {
 }
 ~~~
 
-Khi `ContextSource` có base `dc=example,dc=org`, phương thức này tìm từ **`ou=people,dc=example,dc=org`**. Nó không tìm trong `ou=groups` hoặc `ou=services` vì hai nhánh đó nằm ngoài subtree bắt đầu tại `ou=people`.
+When `ContextSource` has base `dc=example,dc=org`, this method searches starting from **`ou=people,dc=example,dc=org`**. It does not search inside `ou=groups` or `ou=services` because those two branches lie outside the subtree rooted at `ou=people`.
 
-Một số chi tiết triển khai:
+Some implementation details:
 
-1. `.base("ou=people")` chỉ khai báo **phần tương đối** với ContextSource base, không cần thêm `dc=example,dc=org`.
-2. `.searchScope(SearchControls.SUBTREE_SCOPE)` cho phép tìm trong `ou=contractors` và các cấp sâu hơn.
-3. `.where(...).is(uid)` để filter builder xử lý escaping của giá trị do người dùng nhập; không nối chuỗi filter thủ công.
-4. `AttributesMapper` chỉ nhận attributes. `mail` được xử lý như thuộc tính có thể vắng mặt.
-5. Danh sách kết quả có thể có 0, 1 hoặc nhiều entry; uniqueness của `uid` trên nhiều OU phải được xác định theo chính sách thư mục, không đoán từ tên thuộc tính.
+1. `.base("ou=people")` declares only the **part relative** to the `ContextSource` base; there is no need to append `dc=example,dc=org`.
+2. `.searchScope(SearchControls.SUBTREE_SCOPE)` allows searching inside `ou=contractors` and deeper levels.
+3. `.where(...).is(uid)` lets the filter builder handle escaping of user-supplied values; do not concatenate filter strings manually.
+4. `AttributesMapper` receives only attributes. `mail` is handled as an attribute that may be absent.
+5. The result list may contain 0, 1, or multiple entries; `uid` uniqueness across multiple OUs must be determined by directory policy, not assumed from the attribute name.
 
-Nếu lớp nghiệp vụ còn cần DN của entry, sử dụng `ContextMapper` hoặc ODM thích hợp. Cần hiểu tên mà mapper trả về tương đối với ngữ cảnh nào trước khi lưu hoặc truyền tên đó sang API khác.
+If the business layer also needs the entry's DN, use `ContextMapper` or ODM as appropriate. Understand which context the returned name is relative to before storing it or passing it to another API.
 
-### Chỉ tìm con trực tiếp của OU
+### Searching only direct children of an OU
 
-Nếu nghiệp vụ chỉ quản lý nhân viên trực tiếp dưới `ou=people`, thay phần cấu hình query:
+If business logic only manages employees directly under `ou=people`, change the query configuration:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -243,11 +243,11 @@ LdapQuery query = LdapQueryBuilder.query()
         .where("objectClass").is("inetOrgPerson");
 ~~~
 
-Trong cây ví dụ, An và Bình sẽ được xét, còn Chi dưới `ou=contractors` không được xét. **Không cần thay ContextSource** để đổi search scope hay search base cho một chức năng.
+In the example tree, An and Binh will be evaluated, while Chi under `ou=contractors` will not. **You do not need to change `ContextSource`** to change the search scope or search base for a feature.
 
-## 6. Search base rỗng có ý nghĩa gì?
+## 6. What does an empty search base mean?
 
-Một search base rỗng thường dùng khi muốn tìm từ chính gốc đã khai báo trong `ContextSource`. Ví dụ:
+An empty search base is typically used when you want to search from the exact root declared in `ContextSource`. For example:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
@@ -256,15 +256,15 @@ LdapQuery query = LdapQueryBuilder.query()
         .where("objectClass").is("organizationalUnit");
 ~~~
 
-Với `ContextSource.base = dc=example,dc=org`, query tìm các OU **trực tiếp** dưới `dc=example,dc=org`: `ou=people`, `ou=groups` và `ou=services`, giả sử server cho phép đọc những entry này.
+With `ContextSource.base = dc=example,dc=org`, the query searches for OUs **directly** beneath `dc=example,dc=org`: `ou=people`, `ou=groups`, and `ou=services`, assuming the server allows reading these entries.
 
-Cũng dùng `.base("")` nhưng đổi sang `SUBTREE_SCOPE` sẽ tìm trên toàn bộ nhánh `dc=example,dc=org`, có thể rất lớn. Base rỗng không mặc nhiên là “không tìm gì”; ý nghĩa phụ thuộc vào base cấu hình và scope.
+Still using `.base("")` but switching to `SUBTREE_SCOPE` searches across the entire `dc=example,dc=org` branch, which can be very large. An empty base does not automatically mean "search nothing"; its meaning depends on the configured base and scope.
 
-Ví dụ cần tìm duy nhất entry ở gốc ContextSource, dùng `OBJECT_SCOPE`. Khi truy vấn các metadata ở **Root DSE** (DN rỗng của LDAP server), không nên áp dụng máy móc kỹ thuật này nếu `ContextSource` đã được cấu hình base khác rỗng.
+For instance, to look up only the entry at the `ContextSource` root, use `OBJECT_SCOPE`. When querying metadata on the **Root DSE** (the LDAP server's empty DN), do not mechanically apply this technique if `ContextSource` already has a non-empty base configured.
 
-## 7. Chuyện gì xảy ra khi base của ContextSource đặt ở một OU?
+## 7. What happens when `ContextSource` base is set to an OU?
 
-Giả sử dự án khác chỉ được phép thao tác dữ liệu nhân sự và cấu hình:
+Suppose another project is only allowed to operate on personnel data and configures:
 
 ~~~yaml
 spring:
@@ -275,32 +275,32 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các search base lúc này có ý nghĩa khác:
+Search bases now have different meanings:
 
-| Search base trong service | Search base thực tế | Kết quả dự kiến |
+| Search base in service | Effective search base | Expected outcome |
 | --- | --- | --- |
-| `""` | `ou=people,dc=example,dc=org` | Bắt đầu từ OU people |
-| `ou=contractors` | `ou=contractors,ou=people,dc=example,dc=org` | Nhánh nhân sự hợp đồng |
+| `""` | `ou=people,dc=example,dc=org` | Starts at the people OU |
+| `ou=contractors` | `ou=contractors,ou=people,dc=example,dc=org` | Contractors branch |
 | `uid=an` | `uid=an,ou=people,dc=example,dc=org` | Entry An |
-| `ou=people` | `ou=people,ou=people,dc=example,dc=org` | Sai: lặp OU people |
-| `ou=groups` | `ou=groups,ou=people,dc=example,dc=org` | Sai vị trí: không phải nhánh groups cạnh people |
+| `ou=people` | `ou=people,ou=people,dc=example,dc=org` | Wrong: duplicated people OU |
+| `ou=groups` | `ou=groups,ou=people,dc=example,dc=org` | Wrong location: not the groups branch beside people |
 
-Một đoạn code `.base("ou=people")` có thể chạy đúng trong môi trường A (ContextSource base là `dc=example,dc=org`) nhưng thất bại trong môi trường B (ContextSource base đã là `ou=people,dc=example,dc=org`).
+A snippet `.base("ou=people")` might work properly in environment A (`ContextSource` base is `dc=example,dc=org`) yet fail in environment B (`ContextSource` base is already `ou=people,dc=example,dc=org`).
 
-Do đó **search base không phải hằng số độc lập với cấu hình nguồn kết nối**. Khi triển khai nhiều môi trường, phải kiểm thử cặp **ContextSource base + query base** cùng nhau.
+Therefore, **the search base is not a constant independent of connection source configuration**. When deploying across multiple environments, test the **ContextSource base + query base** pair together.
 
-### Có nên đặt ContextSource base tại naming context hay OU chức năng?
+### Should `ContextSource` base be at the naming context or a functional OU?
 
-Cả hai đều có thể phù hợp:
+Either can be appropriate:
 
-- Base tại `dc=example,dc=org`: linh hoạt truy vấn các nhánh `ou=people`, `ou=groups`, `ou=services`; các service cần chọn search base cụ thể.
-- Base tại `ou=people,dc=example,dc=org`: các thao tác trong vùng nhân sự ngắn gọn; muốn truy cập nhánh `ou=groups` nằm ngoài base này thì cần cấu hình truy cập khác phù hợp.
+- Base at `dc=example,dc=org`: flexible for querying `ou=people`, `ou=groups`, `ou=services`; services must choose specific search bases.
+- Base at `ou=people,dc=example,dc=org`: operations within the personnel area are concise; accessing `ou=groups` outside this base requires another appropriate access configuration.
 
-Lựa chọn dựa trên phạm vi nghiệp vụ và cấu trúc thư mục. Dù base chỉ ra một OU, **quyền truy cập vẫn phải do LDAP ACL thực thi**; không coi base của client là biện pháp phân quyền thay thế ACL.
+The choice depends on business scope and directory structure. Even if the base points to a single OU, **access permissions must still be enforced by LDAP ACLs**; do not treat the client's base as an authorization mechanism replacing ACLs.
 
-## 8. DN tương đối của entry kết quả khác search base
+## 8. A result entry's relative DN differs from the search base
 
-Search base là điểm bắt đầu truy vấn; **DN của một entry kết quả** chỉ ra entry đó nằm ở đâu trong DIT. Ví dụ:
+The search base is the starting point of the query; **a result entry's DN** indicates where that entry resides in the DIT. For example:
 
 ~~~text
 ContextSource base:
@@ -309,36 +309,36 @@ dc=example,dc=org
 Query search base:
 ou=people
 
-Entry khớp:
+Matching entry:
 uid=chi,ou=contractors,ou=people,dc=example,dc=org
 ~~~
 
-Trong API Spring LDAP, dữ liệu ngữ cảnh trả về có thể cung cấp DN ở dạng **tương đối với base của ContextSource**; trong khi kết quả JNDI thô của một thao tác search có thể biểu diễn tên **tương đối với search base**. Vì vậy không được mặc định mọi API trả DN theo cùng một gốc.
+In Spring LDAP APIs, returned context data may provide the DN **relative to the ContextSource base**, whereas raw JNDI search results may represent the name **relative to the search base**. Therefore, never assume every API returns DNs anchored to the same root.
 
-Chẳng hạn `DirContextOperations.getDn()` trong luồng mapping của `LdapTemplate` thường được dùng để lấy DN của entry theo ngữ cảnh `ContextSource`, còn tên mà `SearchResult.getName()` của JNDI thô biểu diễn cần được diễn giải theo phạm vi search đang thực hiện.
+For example, `DirContextOperations.getDn()` inside an `LdapTemplate` mapping flow is commonly used to obtain an entry's DN in the `ContextSource` context, whereas the name represented by raw JNDI `SearchResult.getName()` must be interpreted relative to the active search scope.
 
-Để tránh lỗi:
+To prevent bugs:
 
-- Khi log phục vụ điều tra, xác định rõ đang hiển thị **full DN**, **DN tương đối với ContextSource** hay **tên tương đối với search base**.
-- Không tự động thêm `ou=people` vào một DN kết quả đã có suffix đó.
-- Không tự động thêm `dc=example,dc=org` vào một full DN đã có suffix này.
-- Dùng API biểu diễn `Name`/`LdapName` khi cần thao tác RDN hoặc kết hợp DN, thay vì cắt và ghép chuỗi bằng `split(",")`.
-- Khi truyền DN từ service sang service có `ContextSource` base khác, xác định lại hệ quy chiếu tên; tốt nhất truyền định danh và ngữ cảnh đầy đủ theo hợp đồng API.
+- When logging for investigation, explicitly note whether you are printing the **full DN**, **DN relative to ContextSource**, or **name relative to search base**.
+- Do not blindly prepend or append `ou=people` to a result DN that already includes that suffix.
+- Do not blindly append `dc=example,dc=org` to a full DN that already carries this suffix.
+- Use `Name`/`LdapName` APIs when manipulating RDNs or combining DNs, instead of splitting and joining strings with `split(",")`.
+- When passing a DN from one service to another service with a different `ContextSource` base, re-establish the naming reference frame; ideally pass the identifier and full context according to the API contract.
 
-Tên tương đối không phải tên “không hoàn chỉnh” theo nghĩa lỗi: nó chỉ hoàn chỉnh **trong ngữ cảnh một base đã được xác định rõ**. Sai sót thường xuất hiện khi chuyển tên giữa các ngữ cảnh mà bỏ qua base.
+A relative name is not an "incomplete" name in the sense of an error: it is complete **within the context of a clearly defined base**. Mistakes usually happen when transferring names between contexts while ignoring the base.
 
-## 9. Dựng search base động theo OU
+## 9. Building a dynamic search base by OU
 
-Có trường hợp API cho người dùng chọn phòng ban để tìm nhân viên. Ví dụ người dùng chọn `contractors` để tìm dưới `ou=contractors,ou=people`.
+There are cases where an API lets users pick a department to search for employees. For example, the user selects `contractors` to search under `ou=contractors,ou=people`.
 
-Không nên tạo search base bằng cách nối chuỗi tùy tiện:
+Do not construct a search base with arbitrary string concatenation:
 
 ~~~java
-// Rủi ro sai cú pháp DN khi organizationUnit chứa ký tự đặc biệt.
+// Risk of invalid DN syntax when organizationUnit contains special characters.
 String relativeSearchBase = "ou=" + organizationUnit + ",ou=people";
 ~~~
 
-Dùng builder hỗ trợ DN:
+Use a DN-aware builder:
 
 ~~~java
 import javax.naming.Name;
@@ -353,11 +353,11 @@ Name relativeSearchBase = LdapNameBuilder.newInstance("ou=people")
 // ou=contractors,ou=people
 ~~~
 
-`LdapNameBuilder` xử lý escape các ký tự đặc biệt trong giá trị RDN theo cú pháp DN. Việc escape không thay cho **kiểm tra OU có nằm trong tập được phép**: ứng dụng nên đối chiếu danh sách nhánh mà nghiệp vụ cho phép, thay vì cho người dùng chỉ định một DN tùy ý.
+`LdapNameBuilder` handles escaping special characters in RDN values according to DN syntax. Escaping does not replace **validating whether the OU belongs to an allowed set**: the application should check against an allowlist of branches permitted by business rules, rather than letting users specify an arbitrary DN.
 
-Nếu dùng `LdapTemplate` với một overload nhận `Name` cho search base, có thể truyền trực tiếp `relativeSearchBase`. Nếu dùng một API chỉ nhận chuỗi, chuyển từ `Name` đã dựng hợp lệ sang dạng chuỗi bằng `toString()`. Cần kiểm tra overload cụ thể của phiên bản Spring LDAP dự án đang sử dụng.
+If using `LdapTemplate` with an overload accepting `Name` for the search base, you can pass `relativeSearchBase` directly. If using an API that accepts only strings, convert the validly constructed `Name` to a string with `toString()`. Verify the exact overloads for the Spring LDAP version your project uses.
 
-Ví dụ dùng overload của `LdapTemplate` với `SearchControls` và `AttributesMapper`:
+Example using an `LdapTemplate` overload with `SearchControls` and `AttributesMapper`:
 
 ~~~java
 import java.util.List;
@@ -381,43 +381,43 @@ public List<String> findDirectUserNames(
 }
 ~~~
 
-Ở đây, base đã được dựng dưới `ou=people` nên không cần (và không nên) nối thêm base DN `dc=example,dc=org` một lần nữa. Filter trong ví dụ là chuỗi **cố định do ứng dụng định nghĩa**; khi đưa đầu vào người dùng vào giá trị filter, hãy dùng `LdapQueryBuilder` hoặc filter builder có escaping thay vì nối string.
+Here, the base is already built under `ou=people`, so there is no need (and you must not) append the base DN `dc=example,dc=org` again. The filter in the example is a **constant string defined by the application**; when putting user input into filter values, use `LdapQueryBuilder` or an escaping filter builder instead of string concatenation.
 
-## 10. Các lỗi khi cấu hình sai search base
+## 10. Errors when misconfiguring the search base
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| Không có kết quả dù entry tồn tại | Base đặt sai OU hoặc scope không đủ sâu | Kiểm tra full DN của entry, ContextSource base, query base và scope |
-| `NameNotFoundException` / LDAP `noSuchObject (32)` | Search base hiệu lực không tồn tại, thường do lặp suffix | Ghi lại hai thành phần base (không lộ bí mật) và phân giải full DN dự kiến |
-| Tìm được ở môi trường A nhưng không ở B | Khác cấu hình `spring.ldap.base` | So sánh base của từng môi trường trước khi sửa filter |
-| Search base rỗng trả rất nhiều kết quả | Đang tìm tại gốc ContextSource với `SUBTREE_SCOPE` | Giới hạn search base, scope và size/time limit |
-| Tìm thấy An/Bình nhưng không thấy Chi | `ONELEVEL_SCOPE` không đi vào `ou=contractors` | Chuyển sang `SUBTREE_SCOPE` nếu nghiệp vụ cần |
-| Có kết quả không mong muốn | Search base quá cao hoặc filter quá rộng | Thu hẹp OU, filter, thuộc tính trả về và quyền truy cập |
-| Lỗi DN syntax | RDN được nối chuỗi có dấu phẩy, dấu bằng hoặc ký tự đặc biệt | Dùng `LdapNameBuilder` và xác định DN tương đối/đầy đủ |
-| Tìm được nhánh nhưng không thể đọc mọi entry | ACL, referral, size/time limit hoặc chính sách server | Kiểm tra bind identity và phản hồi LDAP cụ thể |
-| Tìm được người dùng nhưng cập nhật thất bại | Quyền ghi hoặc ràng buộc schema, không nhất thiết do search base | Phân biệt thao tác search với modify/bind |
+| No results even though entry exists | Base points to wrong OU or scope is not deep enough | Check the entry's full DN, `ContextSource` base, query base, and scope |
+| `NameNotFoundException` / LDAP `noSuchObject (32)` | Effective search base does not exist, often due to duplicated suffix | Log both base components (without exposing secrets) and resolve the expected full DN |
+| Works in environment A but not in B | Different `spring.ldap.base` configuration | Compare bases across environments before modifying the filter |
+| Empty search base returns way too many results | Searching at the `ContextSource` root with `SUBTREE_SCOPE` | Restrict search base, scope, and size/time limits |
+| Finds An/Binh but misses Chi | `ONELEVEL_SCOPE` does not descend into `ou=contractors` | Switch to `SUBTREE_SCOPE` if business requirements need it |
+| Unexpected results appear | Search base is too high or filter is too broad | Narrow the OU, filter, returned attributes, and access permissions |
+| DN syntax error | RDN concatenated with commas, equals signs, or special characters | Use `LdapNameBuilder` and clarify relative vs. full DN |
+| Finds branch but cannot read all entries | ACLs, referrals, size/time limits, or server policy | Check bind identity and specific LDAP responses |
+| Finds user but update fails | Write permissions or schema constraints, not necessarily the search base | Distinguish search operations from modify/bind operations |
 
-Cần lưu ý một search base hợp lệ về cú pháp vẫn có thể không tồn tại trên server. Khi truy vấn thất bại, đừng vội thay đổi filter hoặc tự mở rộng search từ gốc. Hãy xác minh vị trí entry và phạm vi cho phép.
+Keep in mind that a syntactically valid search base may still not exist on the server. When a query fails, do not rush to change the filter or widen the search from the root. Verify the entry's location and permitted range first.
 
-### Cách chẩn đoán có hệ thống
+### Systematic diagnostic approach
 
-Với câu hỏi “tại sao không tìm thấy `uid=chi`?”, theo thứ tự:
+For the question "why wasn't `uid=chi` found?", follow in order:
 
-1. Xác nhận DN thật của Chi là `uid=chi,ou=contractors,ou=people,dc=example,dc=org`.
-2. Đọc cấu hình `ContextSource.base` thực tế đang dùng (tránh suy đoán từ cấu hình môi trường khác).
-3. Đọc search base trong query và phân giải ra DN hiệu lực.
-4. Kiểm tra `searchScope` có bao phủ lớp `ou=contractors` không.
-5. Kiểm tra filter `(uid=chi)` và `(objectClass=inetOrgPerson)` có phù hợp schema/entry không.
-6. Kiểm tra ACL của bind identity, referral và các giới hạn từ server.
-7. Nếu vẫn sai, dùng một LDAP client kiểm thử có quyền phù hợp để so sánh cùng **base DN, scope và filter**, trên kết nối TLS đã xác minh.
+1. Confirm Chi's actual DN is `uid=chi,ou=contractors,ou=people,dc=example,dc=org`.
+2. Read the actual `ContextSource.base` configuration in use (avoid guessing from another environment's config).
+3. Read the search base in the query and resolve the effective DN.
+4. Check whether `searchScope` covers the `ou=contractors` level.
+5. Check whether the filters `(uid=chi)` and `(objectClass=inetOrgPerson)` match the schema/entry.
+6. Check the bind identity's ACLs, referrals, and server limits.
+7. If still wrong, use a test LDAP client with appropriate permissions to compare the same **base DN, scope, and filter** over a verified TLS connection.
 
-Quy trình này giúp tách biệt lỗi vị trí, độ sâu, cú pháp filter, quyền truy cập và sự cố kết nối.
+This workflow isolates location errors, depth errors, filter syntax errors, permission issues, and connection failures.
 
-## 11. Kiểm thử hai cấu hình ContextSource
+## 11. Testing two ContextSource configurations
 
-Để chắc chắn service không phụ thuộc nhầm vào base DN, thử cùng một cây LDAP với hai cấu hình:
+To ensure the service does not accidentally depend on a specific base DN, test the same LDAP tree with two configurations:
 
-**Cấu hình A:**
+**Configuration A:**
 
 ~~~text
 ContextSource base: dc=example,dc=org
@@ -428,7 +428,7 @@ Filter:             (objectClass=inetOrgPerson)
 Expected:           An, Binh, Chi
 ~~~
 
-**Cấu hình B:**
+**Configuration B:**
 
 ~~~text
 ContextSource base: ou=people,dc=example,dc=org
@@ -439,26 +439,26 @@ Filter:             (objectClass=inetOrgPerson)
 Expected:           An, Binh, Chi
 ~~~
 
-Hai cấu hình có thể nhắm cùng một vùng tìm kiếm, dù giá trị **query base** khác nhau. Đây là cách kiểm chứng trực quan mối quan hệ tương đối.
+Both configurations can target the same search region even though the **query base** value differs. This provides a direct visual verification of the relative relationship.
 
-Trong kiểm thử tích hợp, nên bổ sung các trường hợp:
+In integration tests, include the following cases:
 
-| Trường hợp | Base/Scope | Điều cần chứng minh |
+| Case | Base/Scope | What to prove |
 | --- | --- | --- |
-| Base đúng, one level | `ou=people` + one level ở cấu hình A | Chỉ An/Bình, không có Chi |
-| Base đúng, subtree | `ou=people` + subtree ở cấu hình A | Bao gồm cả Chi |
-| Base lặp suffix | `ou=people,dc=example,dc=org` ở cấu hình A | Truy vấn không trỏ tới nhánh people dự định |
-| Base rỗng | `""` + subtree ở cấu hình B | Tìm từ `ou=people`, không phải Root DSE |
-| Base nhánh không tồn tại | `ou=unknown` ở cấu hình B | Nhận kết quả/lỗi phù hợp với server; không âm thầm chuyển sang nhánh khác |
-| Filter chứa ký tự đặc biệt | UID như `a*b` dùng filter builder | Ký tự `*` được xử lý như giá trị khi tìm chính xác |
+| Right base, one level | `ou=people` + one level in config A | Only An/Binh, excludes Chi |
+| Right base, subtree | `ou=people` + subtree in config A | Includes Chi |
+| Base with duplicated suffix | `ou=people,dc=example,dc=org` in config A | Query does not target the intended people branch |
+| Empty base | `""` + subtree in config B | Searches from `ou=people`, not Root DSE |
+| Nonexistent branch base | `ou=unknown` in config B | Receives server-appropriate result/error; does not silently fall back to another branch |
+| Filter with special characters | UID like `a*b` via filter builder | `*` character is treated as a literal value during exact match |
 
-Không cần đưa thông tin tài khoản hay mật khẩu thật vào báo cáo test. Sử dụng thư mục thử nghiệm có dữ liệu chủ động tạo, không thử search rộng tùy ý trên hệ thống sản xuất.
+Never include real account details or passwords in test reports. Use a test directory with purposefully created data, and avoid running arbitrary broad searches on production systems.
 
-## 12. Thực hành: giải thích đường đi của truy vấn
+## 12. Practice: tracing query resolution
 
-Giả sử server có DIT của mục 1 và `ContextSource.base` bằng `dc=example,dc=org`. Với mỗi cấu hình dưới đây, hãy xác định **base hiệu lực** và **tập entry có thể được xét**, trước khi xét filter.
+Suppose the server has the DIT from section 1 and `ContextSource.base` equals `dc=example,dc=org`. For each configuration below, determine the **effective base** and **the set of candidate entries** before applying the filter.
 
-| Bài | Search base | Scope | Filter |
+| Exercise | Search base | Scope | Filter |
 | --- | --- | --- | --- |
 | A | `ou=people` | OBJECT | `(objectClass=*)` |
 | B | `ou=people` | ONELEVEL | `(objectClass=inetOrgPerson)` |
@@ -467,29 +467,29 @@ Giả sử server có DIT của mục 1 và `ContextSource.base` bằng `dc=exam
 | E | `""` | ONELEVEL | `(objectClass=organizationalUnit)` |
 | F | `ou=people,dc=example,dc=org` | SUBTREE | `(uid=an)` |
 
-### Đáp án có giải thích
+### Answers with explanations
 
-| Bài | Base hiệu lực | Kết quả dự kiến với DIT minh họa |
+| Exercise | Effective base | Expected result with illustrative DIT |
 | --- | --- | --- |
-| A | `ou=people,dc=example,dc=org` | Entry `ou=people`, do OBJECT chỉ xét chính base |
-| B | `ou=people,dc=example,dc=org` | An và Bình; Chi nằm sâu hơn |
-| C | `ou=people,dc=example,dc=org` | An, Bình và Chi |
+| A | `ou=people,dc=example,dc=org` | The `ou=people` entry, because OBJECT evaluates only the base itself |
+| B | `ou=people,dc=example,dc=org` | An and Binh; Chi lies deeper |
+| C | `ou=people,dc=example,dc=org` | An, Binh, and Chi |
 | D | `ou=contractors,ou=people,dc=example,dc=org` | Chi |
-| E | `dc=example,dc=org` | Các OU `people`, `groups`, `services` ở mức con trực tiếp |
-| F | Có thể thành `ou=people,dc=example,dc=org,dc=example,dc=org` | Sai base do lặp suffix; không phải nhánh `ou=people` dự định |
+| E | `dc=example,dc=org` | OUs `people`, `groups`, `services` at the direct child level |
+| F | May become `ou=people,dc=example,dc=org,dc=example,dc=org` | Wrong base due to duplicated suffix; not the intended `ou=people` branch |
 
-Kết quả giả định entry tồn tại, class phù hợp, server cho phép đọc và không bị giới hạn số kết quả. Ở bài F, hình thức lỗi cụ thể do server quyết định; điều cần nhận ra là **cách cấu hình tên đã sai**.
+Results assume entries exist, classes match, the server grants read access, and no result limits interfere. In exercise F, the exact error form is determined by the server; the key takeaway is that **the naming configuration is wrong**.
 
-### Bài mở rộng
+### Extension exercise
 
-Cho `ContextSource.base` đổi thành `ou=people,dc=example,dc=org`. Hãy sửa các bài B, C, D để vẫn tìm đúng vùng trước đó. Đáp án: base của B và C thành `""`, base của D thành `ou=contractors`; scope và filter giữ nguyên. Đây là ví dụ cho thấy search base trong code phải được xem trong quan hệ với `ContextSource` chứ không thể hiểu độc lập.
+Suppose `ContextSource.base` changes to `ou=people,dc=example,dc=org`. Adjust exercises B, C, and D so they still search the same target areas as before. Answer: change the base of B and C to `""`, and the base of D to `ou=contractors`; keep scope and filter unchanged. This illustrates that the search base in code must be read in relation to `ContextSource`, not in isolation.
 
-## 13. Những nguyên tắc cần ghi nhớ
+## 13. Key principles to remember
 
-- **Search base của `LdapTemplate` được diễn giải tương đối với base DN của `ContextSource`** trong cách sử dụng chuẩn; tránh lặp suffix của base đã cấu hình.
-- **ContextSource base** là gốc cho thao tác; **search base** xác định nhánh cần tìm; **search scope** quyết định độ sâu; **filter** quyết định entry nào khớp.
-- Với base `dc=example,dc=org`, search base `ou=people` trỏ tới `ou=people,dc=example,dc=org`. Với base `ou=people,dc=example,dc=org`, search base `""` cũng trỏ đến entry đó.
-- Search base rỗng ở `ContextSource` có base khác rỗng **không phải Root DSE**.
-- Khi tạo OU/DN động, dùng `LdapNameBuilder`; khi tạo filter chứa input, dùng `LdapQueryBuilder` hoặc API filter có escaping. Hai loại escaping **khác nhau**.
-- Giới hạn base, scope, thuộc tính trả về và số kết quả để tránh truy vấn quá rộng. Dùng tài khoản có ACL tối thiểu và kết nối LDAPS/StartTLS được cấu hình, kiểm thử phù hợp.
-- Trước khi sửa code vì “không thấy dữ liệu”, kiểm tra **cặp ContextSource base + query base** cùng scope và filter. Đây là cách nhanh nhất để phân biệt lỗi vị trí với lỗi truy vấn.
+- **The search base of `LdapTemplate` is interpreted relative to the `ContextSource` base DN** in standard usage; avoid repeating the configured base suffix.
+- **`ContextSource` base** is the root for operations; **search base** identifies the branch to search; **search scope** determines depth; **filter** determines which entries match.
+- With base `dc=example,dc=org`, search base `ou=people` points to `ou=people,dc=example,dc=org`. With base `ou=people,dc=example,dc=org`, search base `""` also points to that entry.
+- An empty search base on a `ContextSource` with a non-empty base **is not the Root DSE**.
+- When building dynamic OUs/DNs, use `LdapNameBuilder`; when building filters containing input, use `LdapQueryBuilder` or an escaping filter API. The two kinds of escaping **are different**.
+- Constrain base, scope, returning attributes, and result counts to avoid overly broad queries. Use an account with minimal ACLs and properly configured, tested LDAPS/StartTLS connections.
+- Before changing code because "no data was returned," check the **`ContextSource` base + query base** pair together with scope and filter. That is the fastest way to separate location mistakes from query bugs.

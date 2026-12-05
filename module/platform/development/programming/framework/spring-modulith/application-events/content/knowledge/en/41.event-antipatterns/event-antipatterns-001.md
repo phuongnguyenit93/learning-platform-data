@@ -1,123 +1,123 @@
-# Event cho mọi thao tác
+# Events for Every Operation
 
-Application event giúp các module Spring Modulith thông báo một sự thật nghiệp vụ đã xảy ra mà không cần gọi trực tiếp từng consumer. Tuy nhiên, việc biến mọi thao tác thành event là một anti-pattern. Nếu mỗi lần đọc, ghi, đổi một field hoặc gọi một method đều phát event, hệ thống sẽ có nhiều thông điệp hơn nhưng không nhất thiết có thêm giá trị nghiệp vụ. Các module khó hiểu ai chịu trách nhiệm, consumer phải xử lý quá nhiều chi tiết và việc theo dõi một quy trình trở nên phức tạp.
+Application events help Spring Modulith modules announce that a business fact has occurred without directly calling every consumer. However, turning every operation into an event is an anti-pattern. If every read, write, field update, or method call publishes an event, the system produces more messages without necessarily adding business value. It becomes hard to tell which module owns responsibility, consumers have to deal with excessive detail, and tracing a workflow grows complex.
 
-Event nên được dùng khi một fact có ý nghĩa với domain đã xảy ra và có thể có những thành phần khác cần phản ứng độc lập. Command dùng để yêu cầu một hành động. Query dùng để đọc dữ liệu. Lời gọi method trong cùng một module vẫn là cách phù hợp cho các bước triển khai nội bộ. Chọn đúng cơ chế giao tiếp giúp giữ ranh giới module rõ ràng và giảm số luồng bất đồng bộ không cần thiết.
+Events should be used when a domain-meaningful fact has occurred and other components may need to react independently. Commands are used to request an action. Queries are used to read data. Method calls within the same module remain the right choice for internal implementation steps. Choosing the right communication mechanism keeps module boundaries clear and reduces unnecessary asynchronous flows.
 
-## 1. Anti-pattern là gì?
+## 1. What is the anti-pattern?
 
-“Event cho mọi thao tác” xuất hiện khi nhóm phát event cho gần như mọi hoạt động của ứng dụng, bất kể hoạt động đó có ý nghĩa nghiệp vụ hay không. Ví dụ:
+"Events for every operation" occurs when a team publishes events for nearly every application activity, regardless of whether that activity has business meaning. Examples include:
 
-- Phát `OrderEntityLoaded` mỗi khi repository đọc một đơn hàng.
-- Phát `OrderFieldChanged` cho từng field được cập nhật, kể cả field kỹ thuật.
-- Phát `OrderSaveStarted`, `OrderSaveFinished` và `OrderRepositoryCalled` cho luồng CRUD thông thường.
-- Dùng event để yêu cầu một module khác thực hiện ngay một hành động cần kết quả đồng bộ.
-- Tạo event riêng cho mỗi method nội bộ chỉ để tránh một lời gọi method trực tiếp.
-- Phát event cho các thay đổi trung gian chưa được commit hoặc chưa trở thành fact nghiệp vụ.
+- Publishing `OrderEntityLoaded` every time a repository reads an order.
+- Publishing `OrderFieldChanged` for each updated field, including technical fields.
+- Publishing `OrderSaveStarted`, `OrderSaveFinished`, and `OrderRepositoryCalled` for ordinary CRUD flows.
+- Using an event to ask another module to immediately perform an action that requires a synchronous result.
+- Creating a separate event for every internal method just to avoid a direct method call.
+- Publishing events for intermediate changes that have not been committed or have not become a business fact.
 
-Những event này làm tăng số lượng hợp đồng phải duy trì, tăng số listener và tạo thêm các điểm lỗi. Một thao tác đơn giản có thể sinh ra chuỗi event khó lần theo, trong khi consumer không biết event nào biểu diễn kết quả nghiệp vụ thực sự.
+These events increase the number of contracts to maintain, multiply listeners, and introduce extra failure points. A simple operation can emit a chain of events that is hard to trace, while consumers do not know which event represents the actual business outcome.
 
-## 2. Phân biệt command, event và lời gọi nội bộ
+## 2. Distinguishing commands, events, and internal calls
 
-Ba cách giao tiếp có vai trò khác nhau:
+These communication mechanisms serve different roles:
 
-| Cơ chế | Ý nghĩa | Câu hỏi nó trả lời | Ví dụ |
+| Mechanism | Meaning | Question it answers | Example |
 | --- | --- | --- | --- |
-| Method call | Một thành phần yêu cầu thành phần khác trong cùng luồng thực thi làm việc. | “Hãy chạy bước này và trả kết quả cho tôi.” | `inventory.reserve(orderId)` |
-| Command | Một yêu cầu có chủ đích để một thành phần sở hữu xử lý. | “Hãy thực hiện hành động này.” | `ReserveInventory` |
-| Event | Một fact đã xảy ra và được công bố cho các consumer quan tâm. | “Điều gì đã xảy ra?” | `InventoryReserved` |
-| Query | Yêu cầu lấy dữ liệu mà không chủ đích thay đổi trạng thái. | “Dữ liệu hiện tại là gì?” | `FindAvailableInventory` |
+| Method call | One component asks another component in the same execution flow to do work. | "Run this step and return the result to me." | `inventory.reserve(orderId)` |
+| Command | An intentional request for an owning component to handle. | "Perform this action." | `ReserveInventory` |
+| Event | A fact that has occurred and is announced to interested consumers. | "What happened?" | `InventoryReserved` |
+| Query | A request to retrieve data without intending to change state. | "What is the current data?" | `FindAvailableInventory` |
 
-Ví dụ luồng đặt hàng:
+Example order placement flow:
 
 ```text
 PlaceOrder (command)
-    -> OrderManagement kiểm tra và lưu đơn
+    -> OrderManagement validates and saves the order
     -> OrderPlaced (event)
-    -> Inventory listener giữ hàng
-    -> Notification listener gửi xác nhận
+    -> Inventory listener reserves stock
+    -> Notification listener sends confirmation
 ```
 
-`PlaceOrder` yêu cầu tạo đơn. `OrderPlaced` chỉ được phát khi đơn thực sự đã được tạo thành công theo transaction nghiệp vụ. `ReserveInventory` nếu cần một yêu cầu có đích nhận rõ ràng thì là command; `InventoryReserved` là fact được phát sau khi việc giữ hàng thành công.
+`PlaceOrder` requests creating an order. `OrderPlaced` is published only when the order has actually been created successfully within the business transaction. `ReserveInventory`, if an explicitly targeted request is needed, is a command; `InventoryReserved` is the fact published after stock reservation succeeds.
 
-Không dùng event để thay thế method call hoặc command chỉ vì event có vẻ làm các module ít phụ thuộc hơn. Nếu caller cần biết kết quả ngay để quyết định bước tiếp theo, một API hoặc command có phản hồi rõ ràng thường phù hợp hơn.
+Do not use events to replace method calls or commands just because events appear to make modules more loosely coupled. If the caller needs the result immediately to decide the next step, an API or command with an explicit response is usually more appropriate.
 
-## 3. Dấu hiệu nhận biết event đang bị lạm dụng
+## 3. Signs that events are being overused
 
-Một số dấu hiệu có thể quan sát trong codebase:
+Several observable signs in a codebase:
 
-- Tên event kết thúc bằng `Started`, `Called`, `Loaded`, `Saved` hoặc `Updated` nhưng không mô tả fact domain rõ ràng.
-- Mỗi repository method hoặc setter đều phát event.
-- Một event chỉ có một listener duy nhất và listener đó luôn được gọi như một bước bắt buộc, đồng bộ trong mọi luồng.
-- Consumer phải gọi ngược producer để hỏi event có nghĩa gì hoặc tải lại toàn bộ trạng thái chỉ vì payload quá nghèo nàn.
-- Một thao tác nghiệp vụ đơn giản tạo ra nhiều event trung gian không có consumer độc lập.
-- Các listener phát event tiếp nối chỉ để gọi lại đúng module nguồn hoặc chuyển tiếp một method call.
-- Người vận hành khó xác định event nào là kết quả nghiệp vụ, event nào chỉ là log hoặc thông báo kỹ thuật.
-- Test cần chờ nhiều event không mang ý nghĩa để xác minh một use case đơn giản.
+- Event names end in `Started`, `Called`, `Loaded`, `Saved`, or `Updated` without describing a clear domain fact.
+- Every repository method or setter publishes an event.
+- An event has only a single listener, and that listener is always invoked as a mandatory, synchronous step in every flow.
+- Consumers have to call back to the producer to ask what an event means or reload the entire state because the payload is too sparse.
+- A simple business operation produces multiple intermediate events with no independent consumers.
+- Listeners publish follow-up events merely to call back into the source module or forward a method call.
+- Operators struggle to tell which events represent business outcomes and which are just logs or technical notifications.
+- Tests have to wait on multiple meaningless events to verify a simple use case.
 
-Không phải mọi dấu hiệu đều chứng minh thiết kế sai. Một event có một consumer vẫn có thể có ý nghĩa nếu consumer thuộc module khác và producer không cần biết consumer đó. Ngược lại, nhiều listener không làm một event trở nên đúng nếu event chỉ mô tả một thay đổi kỹ thuật không có giá trị với domain.
+Not every sign proves a bad design. An event with a single consumer can still be meaningful if the consumer belongs to another module and the producer does not need to know about it. Conversely, having multiple listeners does not make an event right if it only describes a technical change with no domain value.
 
-## 4. Vì sao phát event cho mọi thao tác gây hại?
+## 4. Why publishing events for every operation is harmful
 
-### Tăng coupling qua hợp đồng
+### Increasing coupling through contracts
 
-Mỗi event là một hợp đồng mà producer và consumer phải hiểu. Khi event mô tả chi tiết nội bộ như `OrderFieldChanged`, consumer có thể bắt đầu phụ thuộc vào tên field, cấu trúc entity hoặc cách lưu dữ liệu. Producer khó refactor vì mọi thay đổi nội bộ có thể trở thành thay đổi contract.
+Every event is a contract that producers and consumers must understand. When an event exposes internal details such as `OrderFieldChanged`, consumers can start depending on field names, entity structure, or storage layout. Producers become hard to refactor because any internal change can turn into a contract change.
 
-### Tăng số lượng luồng bất đồng bộ
+### Increasing the number of asynchronous flows
 
-Mỗi listener thêm một điểm thực thi, transaction, retry và khả năng thất bại. Khi một thao tác đơn giản phát nhiều event, hệ thống phải quản lý nhiều publication hơn, tăng backlog và chi phí quan sát.
+Every listener adds an execution point, transaction, retry path, and potential point of failure. When a simple operation emits many events, the system must manage more publications, increasing backlog and observability overhead.
 
-### Khó bảo đảm thứ tự và nhất quán
+### Making ordering and consistency harder to guarantee
 
-Event listener có thể chạy sau commit và bất đồng bộ. Nếu mỗi field change tạo một event, consumer có thể nhận các thay đổi theo thứ tự khác nhau hoặc chỉ nhận một phần khi có lỗi. Consumer phải tự dựng lại trạng thái trung gian mà domain không hề muốn công bố.
+Event listeners may run after commit and asynchronously. If every field change creates an event, consumers can receive changes out of order or only partially when an error occurs. Consumers end up reconstructing intermediate states that the domain never intended to publish.
 
-### Khó xử lý duplicate và retry
+### Complicating duplicate and retry handling
 
-Số lượng event lớn làm tăng số publication có thể được giao lại. Nếu mỗi event gây tác dụng phụ, consumer phải có idempotency và versioning cho nhiều luồng nhỏ không cần thiết.
+A high volume of events increases the number of publications that may be redelivered. If each event triggers side effects, consumers must implement idempotency and versioning for many unnecessary fine-grained flows.
 
-### Khó quan sát và kiểm thử
+### Making observability and testing harder
 
-Log, trace, metric và test phải xử lý nhiều event hơn. Một test tạo đơn có thể phải chờ `OrderCreated`, `OrderSaved`, `OrderStatusChanged`, `OrderAuditUpdated` và `OrderRepositoryCompleted` dù chỉ cần xác minh một fact `OrderPlaced`.
+Logs, traces, metrics, and tests have to handle more events. A test for creating an order might have to wait for `OrderCreated`, `OrderSaved`, `OrderStatusChanged`, `OrderAuditUpdated`, and `OrderRepositoryCompleted` when it only needs to verify a single `OrderPlaced` fact.
 
-### Tạo chi phí vận hành không tương xứng
+### Creating disproportionate operational cost
 
-Event registry, broker, topic, schema, retention, retry và DLT đều có chi phí. Tăng số event làm tăng dung lượng, số consumer, quyền truy cập và số tình huống cần xử lý khi deploy.
+Event registries, brokers, topics, schemas, retention, retries, and DLTs all carry cost. Increasing the number of events increases storage volume, consumer count, access permissions, and deployment scenarios to manage.
 
-## 5. Chỉ phát event cho fact có ý nghĩa nghiệp vụ
+## 5. Only publish events for business-meaningful facts
 
-Một event phù hợp thường đáp ứng các câu hỏi:
+An appropriate event usually answers these questions:
 
-1. Có điều gì có ý nghĩa trong domain đã xảy ra không?
-2. Fact này có thể được module khác hoặc hệ thống ngoài quan tâm độc lập không?
-3. Consumer có thể phản ứng dựa trên hợp đồng ổn định mà không cần biết chi tiết nội bộ producer không?
-4. Fact có ranh giới rõ, thời điểm xảy ra rõ và dữ liệu cần thiết để diễn giải không?
-5. Nếu không có consumer hôm nay, event vẫn có ý nghĩa trong domain hoặc có khả năng mở rộng hợp lý không?
+1. Has something meaningful in the domain happened?
+2. Could another module or external system be independently interested in this fact?
+3. Can consumers react based on a stable contract without knowing the producer's internal details?
+4. Does the fact have a clear boundary, a clear point in time, and the data needed to interpret it?
+5. Even if there is no consumer today, does the event still have domain meaning or reasonable extensibility?
 
-Ví dụ event có ý nghĩa:
+Examples of meaningful events:
 
-| Event | Fact được mô tả |
+| Event | Fact described |
 | --- | --- |
-| `OrderPlaced` | Đơn hàng đã được đặt và chấp nhận. |
-| `PaymentCaptured` | Khoản thanh toán đã được thu thành công. |
-| `ShipmentDispatched` | Hàng đã được bàn giao cho đơn vị vận chuyển. |
-| `SubscriptionCancelled` | Đăng ký đã được hủy hợp lệ. |
-| `InventoryReserved` | Số lượng hàng đã được giữ cho một yêu cầu cụ thể. |
+| `OrderPlaced` | An order has been placed and accepted. |
+| `PaymentCaptured` | A payment has been successfully captured. |
+| `ShipmentDispatched` | Goods have been handed over to the carrier. |
+| `SubscriptionCancelled` | A subscription has been validly cancelled. |
+| `InventoryReserved` | Stock quantity has been reserved for a specific request. |
 
-Ví dụ thường không nên công bố như domain event:
+Examples that generally should not be published as domain events:
 
-| Tên | Vì sao không phù hợp |
+| Name | Why it is unsuitable |
 | --- | --- |
-| `OrderEntityLoaded` | Chi tiết đọc dữ liệu nội bộ, không phải fact nghiệp vụ. |
-| `OrderRepositorySaved` | Lộ implementation persistence. |
-| `OrderNameFieldSet` | Thay đổi một field không nhất thiết có ý nghĩa độc lập. |
-| `OrderHandlerStarted` | Mốc thực thi kỹ thuật; phù hợp với log/trace. |
-| `OrderMapperInvoked` | Chi tiết triển khai không nên trở thành contract. |
+| `OrderEntityLoaded` | Internal data-reading detail, not a business fact. |
+| `OrderRepositorySaved` | Exposes persistence implementation. |
+| `OrderNameFieldSet` | Changing a single field does not necessarily have independent meaning. |
+| `OrderHandlerStarted` | Technical execution milestone; belongs in logs/traces. |
+| `OrderMapperInvoked` | Implementation detail that should not become a contract. |
 
-Mốc kỹ thuật vẫn có thể được quan sát bằng log, metric hoặc trace. Không cần biến mọi mốc quan sát thành application event.
+Technical milestones can still be observed through logs, metrics, or traces. There is no need to turn every observation point into an application event.
 
-## 6. Ví dụ anti-pattern: event hóa từng thao tác CRUD
+## 6. Anti-pattern example: turning every CRUD step into an event
 
-Giả sử module `orders` có use case đổi địa chỉ giao hàng. Một thiết kế quá chi tiết có thể phát event ở từng bước:
+Suppose the `orders` module has a use case for changing a shipping address. An overly granular design might publish an event at every step:
 
 ```java
 @Transactional
@@ -136,9 +136,9 @@ public void changeShippingAddress(UUID orderId, Address address) {
 }
 ```
 
-Các event trên mô tả tiến trình triển khai, không phải tất cả đều là fact mà module khác cần. Consumer có thể vô tình phụ thuộc vào trình tự repository load/save và cấu trúc entity.
+These events describe implementation progress; not all of them are facts that other modules need. Consumers can inadvertently depend on repository load/save sequencing and entity structure.
 
-Một thiết kế rõ hơn:
+A clearer design:
 
 ```java
 @Transactional
@@ -154,34 +154,34 @@ public void changeShippingAddress(UUID orderId, Address address) {
 }
 ```
 
-`OrderShippingAddressChanged` là event nếu việc đổi địa chỉ là fact nghiệp vụ mà consumer cần quan tâm, chẳng hạn module vận chuyển cập nhật thông tin giao hàng hoặc module audit nghiệp vụ ghi nhận thay đổi. Nếu không có consumer độc lập và thay đổi chỉ là một bước nội bộ, có thể không cần phát event.
+`OrderShippingAddressChanged` is an event if changing the address is a business fact that consumers care about, such as a shipping module updating delivery details or a business audit module recording the change. If there is no independent consumer and the change is purely an internal step, publishing an event may not be needed at all.
 
-Việc lưu entity không tự động có nghĩa phải phát `OrderSaved`. Hãy phát event theo hành vi domain, không theo từng thao tác persistence.
+Saving an entity does not automatically mean you must publish `OrderSaved`. Publish events based on domain behavior, not individual persistence operations.
 
-## 7. Ví dụ anti-pattern: dùng event như lời gọi method từ xa
+## 7. Anti-pattern example: using events as remote method calls
 
-Một luồng thường gặp là phát event `CalculateShippingCost` rồi chờ listener trả `ShippingCostCalculated` để tiếp tục tạo đơn. Nếu caller cần kết quả ngay và không có workflow bất đồng bộ, đây có thể là một lời gọi API bị biến thành event một cách không cần thiết.
+A common flow is publishing a `CalculateShippingCost` event and then waiting for a listener to return `ShippingCostCalculated` before continuing order creation. If the caller needs the result immediately and there is no asynchronous workflow, this may be an API call unnecessarily turned into an event.
 
 ```java
-// Thiết kế dễ gây phức tạp nếu caller luôn phải chờ phản hồi ngay.
+// Design prone to unnecessary complexity if the caller always needs an immediate response.
 events.publishEvent(new CalculateShippingCost(orderId));
-// Sau đó chờ một event phản hồi để tiếp tục cùng request.
+// Then waiting for a response event to continue the same request.
 ```
 
-Nếu module cần tính phí và phải có kết quả trước khi tạo đơn, hãy gọi API công khai của module tính phí hoặc một domain service phù hợp:
+If a module needs to calculate fees and must have the result before creating the order, call the pricing module's public API or an appropriate domain service:
 
 ```java
 ShippingQuote quote = shippingPricing.calculateQuote(request);
 Order order = orderManagement.placeOrder(command, quote);
 ```
 
-Event phù hợp hơn khi việc tính toán hoặc phản ứng có thể diễn ra độc lập sau một fact đã xảy ra, và caller không cần kết quả đó để hoàn tất transaction hiện tại.
+An event is more appropriate when the calculation or reaction can happen independently after a fact has occurred, and the caller does not need that result to complete the current transaction.
 
-Có những workflow bất đồng bộ thực sự cần command/message và phản hồi tương quan. Khi đó, hãy thiết kế rõ command ID, correlation ID, trạng thái workflow, timeout và compensation. Đừng giả vờ đó là một domain event thông thường.
+There are genuine asynchronous workflows that require commands/messages and correlated responses. In those cases, explicitly design command IDs, correlation IDs, workflow state, timeouts, and compensation. Do not pretend it is an ordinary domain event.
 
-## 8. Đừng phát event cho trạng thái trung gian chưa commit
+## 8. Do not publish events for uncommitted intermediate states
 
-Nếu transaction nguồn rollback, event mô tả fact chưa thực sự xảy ra không nên được consumer xử lý như một thay đổi đã hoàn tất. Với Spring Modulith, listener cần chạy sau commit có thể dùng `@ApplicationModuleListener`.
+If the source transaction rolls back, an event describing a fact that never actually happened should not be processed by consumers as a completed change. In Spring Modulith, listeners that need to run after commit can use `@ApplicationModuleListener`.
 
 ```java
 @Transactional
@@ -197,117 +197,117 @@ void on(OrderPlaced event) {
 }
 ```
 
-Ví dụ minh họa: event được phát trong transaction nguồn, listener được xử lý sau commit theo semantics của `@ApplicationModuleListener`. Nếu transaction nguồn rollback, publication được đăng ký trong transaction đó không trở thành công việc đã commit để listener xử lý.
+Illustrative example: the event is published inside the source transaction, and the listener is processed after commit according to `@ApplicationModuleListener` semantics. If the source transaction rolls back, the publication registered in that transaction does not become committed work for the listener to process.
 
-Không phát `OrderPlaced` ngay khi bắt đầu xử lý command rồi sau đó mới kiểm tra tồn kho hoặc điều kiện nghiệp vụ. Chỉ phát fact khi điều kiện để tuyên bố fact đó đã xảy ra được đáp ứng.
+Do not publish `OrderPlaced` right when command handling starts and only later check inventory or business conditions. Only publish a fact when the conditions required to declare that fact have been satisfied.
 
-## 9. Chọn mức độ chi tiết phù hợp cho event
+## 9. Choosing the right granularity for events
 
-Event không nên quá rộng đến mức consumer không biết điều gì thay đổi, nhưng cũng không nên quá nhỏ đến mức mỗi field tạo một hợp đồng riêng.
+An event should not be so broad that consumers cannot tell what changed, nor so fine-grained that every field creates a separate contract.
 
-Ví dụ với đơn hàng:
+Example with orders:
 
-| Thay đổi | Event phù hợp khi có ý nghĩa độc lập |
+| Change | Appropriate event when independently meaningful |
 | --- | --- |
-| Đơn hàng được tạo | `OrderPlaced` |
-| Địa chỉ giao hàng đổi | `OrderShippingAddressChanged` |
-| Thanh toán được thu | `PaymentCaptured` |
-| Đơn hàng bị hủy | `OrderCancelled` |
-| Field ghi chú nội bộ đổi | Có thể chỉ là thay đổi nội bộ, không cần event. |
-| Cột `updated_at` được cập nhật | Không phải fact nghiệp vụ độc lập. |
+| Order is created | `OrderPlaced` |
+| Shipping address changes | `OrderShippingAddressChanged` |
+| Payment is captured | `PaymentCaptured` |
+| Order is cancelled | `OrderCancelled` |
+| Internal note field changes | Likely an internal change only; no event needed. |
+| `updated_at` column is updated | Not an independent business fact. |
 
-Hãy chọn granularity dựa trên consumer và ý nghĩa domain. Nếu một event tổng quát `OrderUpdated` buộc consumer tải lại toàn bộ đơn để đoán thay đổi gì, event có thể quá rộng. Nếu mỗi field đều có event riêng nhưng không có consumer độc lập, event có thể quá nhỏ.
+Choose granularity based on consumers and domain meaning. If a generic `OrderUpdated` event forces consumers to reload the entire order to guess what changed, the event may be too broad. If every field has its own event with no independent consumer, the events may be too fine-grained.
 
-Một event có thể mang snapshot đủ để consumer thực hiện phản ứng mà không phải truy cập entity nội bộ. Tuy nhiên, không cần đưa toàn bộ aggregate vào payload nếu consumer chỉ cần một số trường ổn định.
+An event can carry enough of a snapshot for consumers to react without accessing internal entities. However, do not include the entire aggregate in the payload if consumers only need a few stable fields.
 
-## 10. Không biến event thành thông báo log/audit cho mọi dòng code
+## 10. Do not turn events into log/audit notifications for every line of code
 
-Audit nghiệp vụ và log kỹ thuật có mục tiêu khác nhau:
+Business auditing and technical logging have different goals:
 
-- Log ghi nhận mốc thực thi, exception, latency, trace và thông tin chẩn đoán.
-- Audit record lưu ai đã thực hiện hành động nào, khi nào và dữ liệu nào thay đổi theo yêu cầu kiểm toán.
-- Domain event mô tả fact nghiệp vụ mà các consumer có thể phản ứng.
+- Logs record execution milestones, exceptions, latency, traces, and diagnostic information.
+- Audit records capture who performed what action, when, and what data changed according to compliance/auditing requirements.
+- Domain events describe business facts that consumers can react to.
 
-Không cần phát application event cho `RepositoryMethodEntered` hoặc `MapperCompleted` chỉ để có log. Dùng structured logging và tracing để quan sát các bước kỹ thuật. Nếu cần audit, thiết kế audit record với retention, quyền truy cập và tính toàn vẹn phù hợp.
+There is no need to publish application events for `RepositoryMethodEntered` or `MapperCompleted` just to get logs. Use structured logging and tracing to observe technical steps. If auditing is needed, design audit records with appropriate retention, access controls, and integrity.
 
-Một domain event có thể đồng thời được lưu làm audit history nếu semantics và chính sách lưu trữ phù hợp, nhưng không nên mặc định mọi log đều phải trở thành event hoặc mọi event đều là audit record đầy đủ.
+A domain event can simultaneously be stored as audit history if the semantics and storage policies fit, but you should not assume every log must become an event or every event is a complete audit record.
 
-## 11. Event nhiều listener không có nghĩa là phải phát event cho mọi thay đổi
+## 11. Multiple listeners do not mean every change must be an event
 
-Một event có nhiều consumer độc lập là trường hợp sử dụng tự nhiên của event-driven design. Ví dụ, `OrderPlaced` có thể được inventory, billing, notification và analytics lắng nghe. Producer không cần biết các listener này.
+A single event with multiple independent consumers is a natural use case of event-driven design. For example, `OrderPlaced` can be listened to by inventory, billing, notification, and analytics. The producer does not need to know about these listeners.
 
-Tuy nhiên, không nên tạo event chỉ để có thể nói rằng hệ thống “event-driven”. Nếu không có consumer độc lập, event không biểu diễn một fact có ý nghĩa và caller cần phản hồi ngay, method call hoặc command có thể đơn giản hơn.
+However, do not create events just so you can say the system is "event-driven." If there are no independent consumers, the event does not represent a meaningful fact, and the caller needs an immediate response, a method call or command may be simpler.
 
-Một listener duy nhất cũng không tự động là sai. Listener có thể thuộc module khác, có vòng đời độc lập hoặc cần xử lý sau commit. Câu hỏi quan trọng là ranh giới và semantics, không phải số lượng listener.
+Having a single listener is also not automatically wrong. The listener may live in another module, have an independent lifecycle, or require post-commit processing. What matters is boundaries and semantics, not listener count.
 
-## 12. Hệ quả lên Event Publication Registry và retry
+## 12. Impact on the Event Publication Registry and retries
 
-Spring Modulith có thể theo dõi publication tới transactional listener bằng Event Publication Registry. Mỗi listener được theo dõi có thể có publication riêng. Khi số event tăng vì mọi thao tác đều được event hóa, registry phải quản lý nhiều publication hơn và các trạng thái pending/retry cũng tăng.
+Spring Modulith can track publications to transactional listeners using the Event Publication Registry. Each tracked listener can have its own publication. When the number of events grows because every operation is turned into an event, the registry has to manage more publications, and pending/retry states also increase.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Nhiều publication record hơn và tăng chi phí lưu trữ.
-- Nhiều listener execution và transaction hơn.
-- Tăng số publication có thể thất bại hoặc cần resubmit.
-- Backlog khó ưu tiên nếu phần lớn event chỉ mô tả thao tác kỹ thuật.
-- Khó phân biệt lỗi nghiệp vụ quan trọng với lỗi của event không có giá trị.
+- More publication records and higher storage costs.
+- More listener executions and transactions.
+- More publications that can fail or require resubmission.
+- Backlogs that are harder to prioritize when most events merely describe technical operations.
+- Difficulty distinguishing critical business failures from failures of low-value events.
 
-Giảm event không cần thiết giúp registry tập trung vào các fact và phản ứng thực sự quan trọng. Với event vẫn cần giữ, listener cần idempotent vì publication có thể được xử lý lại.
+Reducing unnecessary events lets the registry focus on facts and reactions that truly matter. For events that are kept, listeners must be idempotent because publications can be reprocessed.
 
-Không dùng registry như một queue tùy ý cho mọi lệnh. Registry theo dõi việc giao event tới transactional listener; nó không thay thế command queue, workflow engine hoặc event store.
+Do not use the registry as an arbitrary queue for every command. The registry tracks event delivery to transactional listeners; it does not replace a command queue, workflow engine, or event store.
 
-## 13. Tác động tới schema và khả năng tương thích
+## 13. Impact on schemas and compatibility
 
-Mỗi event được công bố có thể trở thành contract mà consumer phải hỗ trợ qua nhiều phiên bản ứng dụng. Nếu phát event cho từng field hoặc chi tiết persistence, một thay đổi schema database có thể buộc producer phải thay đổi nhiều event và consumer.
+Every published event can become a contract that consumers must support across multiple application versions. If you publish events for individual fields or persistence details, a database schema change can force the producer to change multiple events and consumers.
 
-Để giảm coupling:
+To reduce coupling:
 
-- Đặt tên theo fact nghiệp vụ, không theo tên cột hoặc entity.
-- Dùng payload DTO bất biến, không truyền JPA entity.
-- Chỉ đưa field consumer cần và có ý nghĩa ổn định.
-- Giữ event type độc lập với Java package và broker topic.
-- Version schema khi thay đổi không tương thích.
-- Có kế hoạch upcast/replay nếu cần đọc event lịch sử.
+- Name events after business facts, not column or entity names.
+- Use immutable DTO payloads; do not pass JPA entities.
+- Include only fields that consumers need and that have stable meaning.
+- Keep event types independent of Java packages and broker topics.
+- Version schemas when making incompatible changes.
+- Plan for upcasting/replay if historical events need to be read.
 
-Không tăng schema version chỉ vì refactor nội bộ. Ngược lại, thay đổi ý nghĩa field dù giữ nguyên tên cũng có thể là breaking change. Contract cần được đánh giá theo semantics chứ không chỉ theo kiểu dữ liệu.
+Do not bump a schema version just for an internal refactor. Conversely, changing a field's meaning while keeping the same name can still be a breaking change. Contracts must be evaluated by semantics, not just data types.
 
-## 14. Chọn giao tiếp phù hợp trong Spring Modulith
+## 14. Choosing the right communication in Spring Modulith
 
-Một số câu hỏi giúp chọn đúng cơ chế:
+A few questions help select the right mechanism:
 
-| Nhu cầu | Cơ chế phù hợp thường gặp |
+| Need | Common suitable mechanism |
 | --- | --- |
-| Gọi logic trong cùng module và cần kết quả ngay | Method call/service nội bộ. |
-| Gọi API module khác và cần kết quả ngay | Public API của module. |
-| Yêu cầu module khác thực hiện một hành động có đích nhận rõ | Command/API hoặc workflow phù hợp. |
-| Thông báo một fact đã xảy ra cho các module độc lập | Application event. |
-| Xử lý sau commit và theo dõi publication | `@ApplicationModuleListener` cùng Event Publication Registry. |
-| Đưa fact ra hệ thống ngoài | Event externalization, ví dụ `@Externalized` với adapter đã cấu hình. |
-| Ghi log/trace thao tác kỹ thuật | Logging, metrics và tracing. |
-| Lưu lịch sử audit có yêu cầu riêng | Audit model/store được thiết kế rõ. |
+| Call logic in the same module and need an immediate result | Internal method call/service. |
+| Call another module's API and need an immediate result | Module's public API. |
+| Ask another module to perform an action with an explicit target | Command/API or appropriate workflow. |
+| Announce a fact that occurred to independent modules | Application event. |
+| Process after commit and track publication | `@ApplicationModuleListener` with Event Publication Registry. |
+| Send facts to external systems | Event externalization, e.g., `@Externalized` with a configured adapter. |
+| Log/trace technical operations | Logging, metrics, and tracing. |
+| Store audit history with dedicated requirements | Explicitly designed audit model/store. |
 
-Không có một cơ chế duy nhất phù hợp cho mọi giao tiếp. Chọn dựa trên nhu cầu phản hồi, quyền sở hữu dữ liệu, transaction, delivery semantics và mức độ độc lập của consumer.
+No single mechanism fits all communication. Choose based on response needs, data ownership, transactions, delivery semantics, and consumer independence.
 
-## 15. Cách refactor khi hệ thống đã có quá nhiều event
+## 15. How to refactor when the system already has too many events
 
-Không nên xóa hàng loạt event mà chưa kiểm kê consumer. Một event có thể đã trở thành contract ngoài ứng dụng hoặc được dùng trong replay.
+Do not delete events in bulk without inventorying consumers first. An event may have already become an external contract or be used in replay.
 
-Một quy trình refactor có kiểm soát:
+A controlled refactoring process:
 
-1. Liệt kê event type, producer, listener, consumer bên ngoài và mục đích của từng event.
-2. Phân loại event thành domain fact, integration event, command bị đặt nhầm tên, audit hoặc telemetry.
-3. Xác định event trùng nghĩa, event không có consumer và event chỉ mô tả chi tiết triển khai.
-4. Kiểm tra event nào đã được externalize, lưu lịch sử hoặc có publication pending.
-5. Gộp hoặc thay event chỉ khi có contract thay thế rõ ràng và consumer đã được chuyển đổi.
-6. Dùng compatibility window để hỗ trợ consumer cũ nếu wire contract thay đổi.
-7. Ngừng phát event cũ sau khi đã xác nhận không còn consumer/replay cần nó.
-8. Xóa code và schema cũ sau khi hết thời hạn tương thích và rollback.
+1. List event types, producers, listeners, external consumers, and the purpose of each event.
+2. Classify events into domain facts, integration events, misnamed commands, audits, or telemetry.
+3. Identify redundant events, events with no consumers, and events that only describe implementation details.
+4. Check which events are externalized, stored historically, or have pending publications.
+5. Merge or replace events only when a clear replacement contract exists and consumers have migrated.
+6. Use a compatibility window to support old consumers if the wire contract changes.
+7. Stop publishing the old event after confirming no consumers or replays still require it.
+8. Remove old code and schemas after the compatibility and rollback window expires.
 
-Với event nội bộ chưa được sử dụng bên ngoài, refactor có thể đơn giản hơn nhưng vẫn cần kiểm tra listener và test. Với event đã phát ra broker, phải xem xét retention, retry topic, DLT và dữ liệu lịch sử trước khi ngừng hỗ trợ.
+For internal events not used externally, refactoring can be simpler, though listeners and tests still need checking. For events already published to a broker, retention, retry topics, DLTs, and historical data must be reviewed before dropping support.
 
-## 16. Ví dụ thiết kế cân bằng
+## 16. Balanced design example
 
-Use case thay đổi địa chỉ giao hàng có thể được triển khai như sau:
+The shipping address change use case can be implemented as follows:
 
 ```java
 public record OrderShippingAddressChanged(
@@ -344,57 +344,57 @@ class ShippingAddressProjection {
 
     @ApplicationModuleListener
     void on(OrderShippingAddressChanged event) {
-        // Cập nhật read model mà module này sở hữu.
+        // Update the read model owned by this module.
     }
 }
 ```
 
-Đây là ví dụ minh họa. Chỉ phát `OrderShippingAddressChanged` nếu module khác thực sự cần phản ứng với thay đổi này. Nếu địa chỉ chỉ được sửa như một chi tiết nội bộ không có consumer độc lập, bỏ event và giữ thao tác trong module `orders`.
+This is an illustrative example. Only publish `OrderShippingAddressChanged` if another module genuinely needs to react to this change. If the address is merely updated as an internal detail with no independent consumer, omit the event and keep the operation inside the `orders` module.
 
-Khi phát event, payload chỉ chứa snapshot cần thiết, có event ID và aggregate version. Listener chạy sau commit theo semantics của `@ApplicationModuleListener`; consumer cần idempotency và xử lý version nếu có thể nhận duplicate hoặc event sai thứ tự.
+When publishing an event, the payload carries only the necessary snapshot, along with an event ID and aggregate version. The listener runs after commit according to `@ApplicationModuleListener` semantics; the consumer needs idempotency and version handling if it can receive duplicates or out-of-order events.
 
-## 17. Câu hỏi review trước khi thêm event
+## 17. Review questions before adding an event
 
-Trước khi thêm một event mới, reviewer có thể hỏi:
+Before adding a new event, reviewers can ask:
 
-- Tên event đang mô tả fact nào đã xảy ra?
-- Fact có ý nghĩa với domain hay chỉ là một bước kỹ thuật?
-- Module nào sở hữu fact và contract?
-- Consumer cần nhận thông tin này để làm gì?
-- Consumer có thể xử lý độc lập sau commit không?
-- Caller có thực sự cần kết quả đồng bộ không?
-- Payload có đủ dữ liệu nhưng không lộ entity nội bộ không?
-- Event có cần externalize hoặc lưu lịch sử không?
-- Có quy tắc idempotency, ordering, retry và versioning phù hợp không?
-- Nếu không phát event, một method call hoặc log có giải quyết đơn giản hơn không?
+- What fact that has occurred does the event name describe?
+- Is the fact meaningful to the domain, or is it just a technical step?
+- Which module owns the fact and contract?
+- What do consumers need this information for?
+- Can consumers process it independently after commit?
+- Does the caller actually need a synchronous result?
+- Does the payload carry enough data without exposing internal entities?
+- Does the event need to be externalized or stored historically?
+- Are appropriate idempotency, ordering, retry, and versioning rules in place?
+- Without publishing an event, would a method call or log solve this more simply?
 
-Nếu không thể trả lời rõ event biểu diễn fact nào hoặc consumer cần phản ứng gì, hãy xem lại thiết kế trước khi thêm contract mới.
+If you cannot clearly answer what fact the event represents or what reaction consumers need, revisit the design before introducing a new contract.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-- Phát event cho mọi lần đọc/ghi repository.
-- Tạo event cho từng field hoặc setter dù không có ý nghĩa nghiệp vụ độc lập.
-- Dùng event để gọi một module và chờ kết quả ngay trong cùng request.
-- Phát event cho trạng thái trung gian trước khi transaction commit.
-- Đặt tên event theo class, table, method hoặc công nghệ vận chuyển.
-- Dùng event làm log kỹ thuật hoặc audit mà không có yêu cầu contract tương ứng.
-- Gộp nhiều command vào một event chung chung để giảm số type.
-- Cho rằng một listener nghĩa là event không cần thiết hoặc nhiều listener nghĩa là event luôn đúng.
-- Không tính đến duplicate, retry, ordering và schema compatibility.
-- Xóa event đã externalize mà không kiểm tra consumer, retention và replay.
+- Publishing events for every repository read/write.
+- Creating events for individual fields or setters without independent business meaning.
+- Using an event to call a module and wait for an immediate result in the same request.
+- Publishing events for intermediate states before the transaction commits.
+- Naming events after classes, tables, methods, or transport technologies.
+- Using events as technical logs or audits without corresponding contract requirements.
+- Merging multiple commands into one generic event just to reduce the number of types.
+- Assuming one listener means an event is unnecessary or multiple listeners mean an event is always right.
+- Ignoring duplicates, retries, ordering, and schema compatibility.
+- Removing externalized events without checking consumers, retention, and replay.
 
-## Checklist tránh event cho mọi thao tác
+## Checklist for avoiding events for every operation
 
-- [ ] Event mô tả fact nghiệp vụ đã xảy ra, không mô tả method/repository call.
-- [ ] Command, query và event được phân biệt rõ.
-- [ ] Caller dùng method/API khi cần kết quả đồng bộ.
-- [ ] Chỉ phát event khi có consumer hoặc giá trị domain rõ ràng.
-- [ ] Event không phản ánh từng field/persistence detail không cần thiết.
-- [ ] Event được phát ở ranh giới transaction phù hợp.
-- [ ] Payload là contract ổn định, không chứa entity nội bộ.
-- [ ] Consumer có idempotency và quy tắc version/order khi cần.
-- [ ] Log, metric và trace được dùng cho mốc kỹ thuật thay vì phát event cho mọi bước.
-- [ ] Event externalized có schema, compatibility và lifecycle được tài liệu hóa.
-- [ ] Refactor event cũ có kiểm kê consumer, pending publication và dữ liệu lịch sử.
+- [ ] Events describe a business fact that has occurred, not a method/repository call.
+- [ ] Commands, queries, and events are clearly distinguished.
+- [ ] Callers use methods/APIs when a synchronous result is required.
+- [ ] Events are published only when there are consumers or clear domain value.
+- [ ] Events do not mirror unnecessary per-field/persistence details.
+- [ ] Events are published at appropriate transaction boundaries.
+- [ ] Payloads are stable contracts and do not contain internal entities.
+- [ ] Consumers implement idempotency and version/ordering rules where needed.
+- [ ] Logs, metrics, and traces are used for technical milestones instead of publishing events for every step.
+- [ ] Externalized events have documented schemas, compatibility, and lifecycles.
+- [ ] Refactoring legacy events includes inventorying consumers, pending publications, and historical data.
 
-Application event tạo giá trị khi nó công bố một fact nghiệp vụ có ý nghĩa và cho phép consumer phản ứng độc lập. Giữ event ở đúng ranh giới đó giúp Spring Modulith duy trì module ít phụ thuộc, giảm số publication phải vận hành và làm cho contract dễ hiểu, dễ kiểm thử và dễ thay đổi hơn.
+Application events deliver value when they publish a meaningful business fact and allow consumers to react independently. Keeping events at that boundary helps Spring Modulith maintain loosely coupled modules, reduces the number of publications to operate, and makes contracts easier to understand, test, and evolve.

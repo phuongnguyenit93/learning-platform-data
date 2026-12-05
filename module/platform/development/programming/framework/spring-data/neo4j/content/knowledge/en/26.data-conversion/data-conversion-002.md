@@ -1,21 +1,21 @@
-# Converter đọc và ghi giữa kiểu miền với Neo4j Value
+# Read and Write Converters Between Domain Types and Neo4j Value
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Entity Java thường chứa kiểu dữ liệu theo ngôn ngữ nghiệp vụ, trong khi Neo4j lưu property bằng các kiểu giá trị mà Cypher và Neo4j Java Driver hỗ trợ. Một kiểu miền như `Money`, `EmailAddress` hoặc `ProductCode` có thể cần được chuyển thành chuỗi, số hoặc kiểu giá trị khác khi ghi xuống graph, rồi khôi phục thành object Java khi đọc.
+Java entities often contain data types expressed in business domain language, whereas Neo4j stores properties using value types supported by Cypher and the Neo4j Java Driver. A domain type such as `Money`, `EmailAddress`, or `ProductCode` may need to be converted into a string, number, or another value type when writing to the graph, and then restored into a Java object when reading.
 
-Spring Data Neo4j (SDN) hỗ trợ các kiểu chuyển đổi mặc định và cho phép bổ sung converter tùy chỉnh. Bài học này giải thích hai phạm vi chính:
+Spring Data Neo4j (SDN) supports default conversions and allows you to add custom converters. This lesson explains two main scopes:
 
-- **Converter toàn cục:** đăng ký với `Neo4jConversions`, áp dụng theo cặp kiểu nguồn/đích trong ứng dụng.
-- **Converter cho một property:** dùng `@ConvertWith` để chỉ định cách chuyển đổi riêng cho một thuộc tính của node hoặc relationship properties.
+- **Global converter:** registered with `Neo4jConversions`, applied by source/target type pair across the application.
+- **Per-property converter:** uses `@ConvertWith` to specify custom conversion logic for a single attribute on a node or relationship properties class.
 
-Bạn sẽ triển khai chiều ghi từ kiểu miền sang Neo4j Driver `Value`, chiều đọc ngược lại, đăng ký converter, xử lý null, và kiểm thử việc lưu/đọc để bảo đảm dữ liệu không bị sai lệch.
+You will implement the write direction from a domain type to Neo4j Driver `Value`, the reverse read direction, converter registration, null handling, and persistence/retrieval testing to ensure data integrity.
 
-## 1. Vì sao cần converter?
+## 1. Why Do You Need a Converter?
 
-SDN đã hỗ trợ nhiều kiểu Java phổ biến mà không cần converter tự viết. Ví dụ:
+SDN already supports many common Java types out of the box without custom converters. For example:
 
-| Kiểu Java | Kiểu Cypher thường dùng |
+| Java Type | Commonly Used Cypher Type |
 |---|---|
 | `String` | `STRING` |
 | `Boolean` | `BOOLEAN` |
@@ -30,21 +30,21 @@ SDN đã hỗ trợ nhiều kiểu Java phổ biến mà không cần converter 
 | `Enum` | `STRING` |
 | `BigDecimal`, `BigInteger` | `STRING` |
 
-Danh sách kiểu được hỗ trợ và cách ánh xạ có thể thay đổi theo phiên bản SDN. Hãy kiểm tra bảng conversion của đúng phiên bản mà dự án sử dụng trước khi tự viết converter cho một kiểu đã được hỗ trợ.
+The list of supported types and mapping behavior can vary across SDN versions. Check the conversion table for the exact version your project uses before writing a converter for an already supported type.
 
-Converter tùy chỉnh hữu ích khi:
+Custom converters are useful when:
 
-- Domain model dùng value object thay vì kiểu primitive.
-- Dữ liệu cần chuẩn hóa trước khi lưu, ví dụ mã sản phẩm hoặc địa chỉ email.
-- Một kiểu Java cần được biểu diễn bằng định dạng riêng trong graph.
-- Repository method cần chuyển tham số nghiệp vụ thành kiểu Neo4j Driver có thể ghi.
-- Một property cần cách lưu khác với những property cùng kiểu ở nơi khác.
+- The domain model uses value objects instead of primitive types.
+- Data needs normalization before saving, such as product codes or email addresses.
+- A Java type needs to be represented in a custom format in the graph.
+- A repository method needs to convert domain parameters into types the Neo4j Driver can write.
+- One property requires a different storage format than other properties of the same type elsewhere.
 
-Ví dụ, domain model dùng `Money` gồm số tiền và đơn vị tiền tệ. Neo4j không lưu trực tiếp object Java `Money` như một property. Ta có thể mã hóa object thành chuỗi `VND|125000.00`, lưu chuỗi đó, rồi phân tích lại khi đọc.
+For example, a domain model uses `Money` containing an amount and a currency unit. Neo4j does not directly store a Java `Money` object as a property. We can encode the object into the string `VND|125000.00`, store that string, and parse it back when reading.
 
-## 2. Luồng chuyển đổi giữa Java và Neo4j Value
+## 2. Conversion Flow Between Java and Neo4j Value
 
-Trong SDN, Neo4j Java Driver biểu diễn giá trị property bằng `org.neo4j.driver.Value`. Converter tạo cầu nối giữa kiểu miền và kiểu này.
+In SDN, the Neo4j Java Driver represents property values using `org.neo4j.driver.Value`. Converters bridge the gap between the domain type and this type.
 
 ```mermaid
 flowchart LR
@@ -54,18 +54,18 @@ flowchart LR
     D -->|read converter| E[Java domain value]
 ```
 
-Hai chiều có ý nghĩa riêng:
+Both directions have distinct meanings:
 
-- **Write:** chuyển object Java thành một `Value` mà driver có thể ghi thành property.
-- **Read:** đọc một `Value` từ record/node rồi khôi phục object Java.
+- **Write:** converts a Java object into a `Value` that the driver can write as a property.
+- **Read:** reads a `Value` from a record/node and reconstructs the Java object.
 
-Với property entity, thường cần cả hai chiều để SDN có thể lưu và đọc entity. Nếu converter chỉ dùng để chuyển tham số đầu vào của custom repository query thành giá trị Cypher, chiều ghi từ Java sang `Value` có thể là đủ.
+For entity properties, both directions are usually required so SDN can save and load the entity. If a converter is only used to convert input parameters of a custom repository query into Cypher values, the write direction from Java to `Value` may suffice.
 
-Không nên nhầm converter property với entity mapping. Converter xử lý một giá trị thuộc tính; SDN vẫn chịu trách nhiệm ánh xạ node, label, ID và relationship.
+Do not confuse property converters with entity mapping. A converter handles a single property value; SDN remains responsible for mapping nodes, labels, IDs, and relationships.
 
-## 3. Xây dựng kiểu miền Money
+## 3. Building the `Money` Domain Type
 
-Dùng một value object để minh họa. `Money` giữ số tiền dưới dạng `BigDecimal` và đơn vị tiền tệ dưới dạng `Currency`:
+Let's use a value object for illustration. `Money` holds the amount as a `BigDecimal` and the currency unit as a `Currency`:
 
 ```java
 import java.math.BigDecimal;
@@ -101,27 +101,27 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Định dạng lưu trữ có cấu trúc `MÃ_TIỀN_TỆ|SỐ_TIỀN`. Ví dụ:
+The storage format follows the structure `CURRENCY_CODE|AMOUNT`. For example:
 
-| Object Java | Chuỗi lưu trong Neo4j |
+| Java Object | String Stored in Neo4j |
 |---|---|
 | `Money(125000.00, VND)` | `VND|125000.00` |
 | `Money(19.95, USD)` | `USD|19.95` |
 
-Định dạng này chỉ là một lựa chọn minh họa. Khi chọn định dạng lưu trữ, cần bảo đảm:
+This format is merely an illustrative choice. When choosing a storage format, ensure that:
 
-- Có thể phân tích ngược một cách nhất quán.
-- Có quy tắc rõ ràng cho scale, rounding và đơn vị tiền tệ.
-- Dữ liệu cũ vẫn đọc được khi định dạng thay đổi.
-- Không đưa dữ liệu không tin cậy vào parser mà không kiểm tra.
+- It can be parsed back consistently.
+- There are clear rules for scale, rounding, and currency units.
+- Legacy data remains readable when the format evolves.
+- Untrusted data is not passed to the parser without validation.
 
-Trong ứng dụng thực tế, có thể thêm version vào chuỗi nếu định dạng sẽ phát triển, ví dụ `v1|VND|125000.00`. Nếu cần lọc hoặc sắp xếp theo số tiền trong Cypher, lưu toàn bộ object thành một chuỗi có thể không phù hợp vì database không thể so sánh phần số như một property số. Khi đó nên chọn mô hình property phù hợp hơn, chẳng hạn lưu amount và currency thành hai property riêng.
+In a real-world application, you can add a version prefix to the string if the format will evolve, such as `v1|VND|125000.00`. If you need to filter or sort by amount in Cypher, storing the whole object as one string may be unsuitable because the database cannot compare the numeric part as a numeric property. In that case, choose a better property model, such as storing amount and currency as two separate properties.
 
-## 4. Converter toàn cục bằng GenericConverter
+## 4. Global Converter Using GenericConverter
 
-Khi cùng một kiểu miền được dùng ở nhiều entity hoặc nhiều repository method, có thể đăng ký converter toàn cục. SDN sử dụng `org.springframework.core.convert.converter.GenericConverter` để khai báo rõ các cặp kiểu có thể chuyển đổi.
+When the same domain type is used across multiple entities or multiple repository methods, you can register a global converter. SDN uses `org.springframework.core.convert.converter.GenericConverter` to explicitly declare convertible type pairs.
 
-Ví dụ converter hai chiều cho `Money` và Neo4j Driver `Value`:
+Example of a bidirectional converter for `Money` and Neo4j Driver `Value`:
 
 ```java
 import java.util.Set;
@@ -173,18 +173,18 @@ public class MoneyValueConverter implements GenericConverter {
 }
 ```
 
-Hai `ConvertiblePair` khai báo:
+The two `ConvertiblePair` entries declare:
 
-- `Money.class -> Value.class`: dùng khi ghi object miền thành property.
-- `Value.class -> Money.class`: dùng khi đọc property thành object miền.
+- `Money.class -> Value.class`: used when writing a domain object to a property.
+- `Value.class -> Money.class`: used when reading a property back into a domain object.
 
-Trong chiều ghi, `Values.value(...)` tạo một driver `Value` chứa chuỗi. Trong chiều đọc, converter kiểm tra giá trị null rồi lấy chuỗi bằng `asString()` để tạo lại `Money`.
+On the write side, `Values.value(...)` creates a driver `Value` containing a string. On the read side, the converter checks for null and extracts the string via `asString()` to recreate `Money`.
 
-Nếu converter chỉ phục vụ tham số của custom query và không dùng để hydrate property entity, có thể chỉ đăng ký cặp `Money.class -> Value.class`. Khi cần đọc kiểu miền từ property entity, phải có chiều ngược lại.
+If a converter only serves custom query parameters and is not used to hydrate entity properties, you can register only the `Money.class -> Value.class` pair. When reading the domain type from an entity property is needed, the reverse direction must be present.
 
-## 5. Đăng ký converter trong Neo4jConversions
+## 5. Registering the Converter in Neo4jConversions
 
-Converter toàn cục cần được đăng ký để SDN biết cách sử dụng. Khai báo bean `Neo4jConversions`:
+A global converter needs to be registered so SDN knows how to use it. Declare a `Neo4jConversions` bean:
 
 ```java
 import java.util.Set;
@@ -205,15 +205,15 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-`Neo4jConversions` quản lý các conversion mặc định của SDN và tập converter bổ sung do ứng dụng cung cấp. Có thể đăng ký nhiều converter trong collection truyền vào constructor.
+`Neo4jConversions` manages SDN's default conversions and the additional set of converters provided by the application. You can register multiple converters in the collection passed to the constructor.
 
-Nếu không cung cấp bean này, SDN sẽ tạo bộ conversion mặc định của nó và converter tùy chỉnh chưa đăng ký sẽ không được dùng. Vì vậy, khi kiểm thử converter mà kết quả không được áp dụng, hãy xác nhận application context thực sự dùng bean `Neo4jConversions` có converter đó.
+If you do not provide this bean, SDN creates its default conversion set and unregistered custom converters will not be used. Therefore, when testing a converter and finding that it is not applied, verify that the application context actually uses the `Neo4jConversions` bean containing that converter.
 
-Một converter toàn cục ảnh hưởng đến mọi property hoặc tham số có cặp kiểu tương ứng. Hãy khai báo các cặp kiểu đủ cụ thể, tránh đăng ký nhiều converter chồng lấn cho cùng một cặp khiến lựa chọn converter khó dự đoán.
+A global converter affects every property or parameter with the corresponding type pair. Declare type pairs specifically enough, and avoid registering multiple overlapping converters for the same pair that could make converter selection unpredictable.
 
-## 6. Sử dụng converter toàn cục trong entity
+## 6. Using the Global Converter in an Entity
 
-Sau khi đăng ký, entity có thể dùng trực tiếp kiểu `Money`:
+Once registered, the entity can use the `Money` type directly:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -229,16 +229,16 @@ public class Product {
 
     private Money price;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Khi lưu:
+When saving:
 
 ```java
 Product product = new Product(
         "P-100",
-        "Bàn phím",
+        "Keyboard",
         new Money(new BigDecimal("125000.00"),
                   Currency.getInstance("VND"))
 );
@@ -246,33 +246,33 @@ Product product = new Product(
 productRepository.save(product);
 ```
 
-SDN chuyển `price` qua converter đã đăng ký. Neo4j lưu property `price` dưới dạng chuỗi. Khi đọc lại entity, SDN nhận `Value` của property và gọi converter theo chiều ngược để tạo `Money`.
+SDN converts `price` through the registered converter. Neo4j stores the `price` property as a string. When reading the entity back, SDN receives the property's `Value` and invokes the converter in reverse to construct `Money`.
 
-Cypher kiểm tra giá trị lưu trữ:
+Cypher to inspect the stored value:
 
 ```cypher
 MATCH (p:Product {id: 'P-100'})
 RETURN p.price AS storedPrice
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 VND|125000.00
 ```
 
-Nếu converter chỉ dùng cho entity property, hãy kiểm tra cả vòng đời save và read. Kiểm tra riêng chuỗi Cypher trả về chỉ chứng minh chiều ghi; nó chưa chứng minh chiều đọc khôi phục đúng object miền.
+If the converter is used for an entity property, test the full save-and-read lifecycle. Checking only the returned Cypher string proves the write direction; it does not prove the read direction correctly restores the domain object.
 
-## 7. Converter cho một property bằng @ConvertWith
+## 7. Per-Property Converter Using @ConvertWith
 
-Không phải lúc nào cũng muốn áp dụng conversion cho mọi property cùng kiểu. Nếu một trường cần cách lưu riêng, SDN cung cấp `@ConvertWith`.
+You do not always want to apply conversion to every property of the same type. If a single field needs a custom storage format, SDN provides `@ConvertWith`.
 
-Converter cho property cần triển khai `Neo4jPersistentPropertyConverter<T>`. Interface có hai phương thức:
+A property-level converter must implement `Neo4jPersistentPropertyConverter<T>`. The interface has two methods:
 
-- `write(T source)`: chuyển kiểu Java thành driver `Value`.
-- `read(Value source)`: chuyển driver `Value` về kiểu Java.
+- `write(T source)`: converts the Java type to a driver `Value`.
+- `read(Value source)`: converts a driver `Value` back to the Java type.
 
-Ví dụ:
+Example:
 
 ```java
 import org.neo4j.driver.Value;
@@ -302,7 +302,7 @@ public class MoneyPropertyConverter
 }
 ```
 
-Gắn converter vào đúng trường:
+Attach the converter to the specific field:
 
 ```java
 @Node("Product")
@@ -316,23 +316,23 @@ public class Product {
     @ConvertWith(converter = MoneyPropertyConverter.class)
     private Money price;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Import annotation:
+Import the annotation:
 
 ```java
 import org.springframework.data.neo4j.core.convert.ConvertWith;
 ```
 
-Cách này phù hợp khi chỉ `Product.price` cần định dạng đặc biệt. Một property `Money` ở entity khác vẫn có thể dùng conversion toàn cục hoặc cách mapping khác.
+This approach is suitable when only `Product.price` requires a special format. A `Money` property on another entity can still use global conversion or a different mapping approach.
 
-Khi `write()` cần biểu diễn null, trả về `Values.NULL` thay vì trả về Java `null`. Khi đọc, converter có thể trả về `null` nếu driver value là null. Hãy thống nhất cách xử lý null với quy tắc domain của ứng dụng.
+When `write()` needs to represent null, return `Values.NULL` instead of returning Java `null`. When reading, the converter can return `null` if the driver value is null. Keep null-handling behavior consistent with your application's domain rules.
 
-## 8. Dùng converterRef khi converter là Spring bean
+## 8. Using converterRef When the Converter Is a Spring Bean
 
-Nếu converter cần dependency được Spring quản lý, có thể đăng ký nó thành bean rồi tham chiếu bằng `converterRef`. Đây là một cách triển khai thay thế cho converter class có constructor mặc định ở phần trước. Trong một property, hãy chọn cách tạo converter phù hợp với nhu cầu dependency; không cần khai báo đồng thời hai converter khác nhau cho cùng một trường.
+If the converter needs dependencies managed by Spring, you can register it as a bean and reference it via `converterRef`. This is an alternative implementation to the converter class with a default constructor from the previous section. For a single property, choose the converter instantiation method that matches its dependency needs; do not declare two different converters simultaneously for the same field.
 
 ```java
 @Component("moneyPropertyConverter")
@@ -365,20 +365,20 @@ public class MoneyPropertyConverter
 }
 ```
 
-Property tham chiếu bean:
+Property referencing the bean:
 
 ```java
 @ConvertWith(converterRef = "moneyPropertyConverter")
 private Money price;
 ```
 
-Bean được tham chiếu phải tồn tại trong application context và triển khai `Neo4jPersistentPropertyConverter`. Khi `converterRef` được đặt, SDN ưu tiên bean có tên đó hơn class được chỉ định qua thuộc tính `converter`.
+The referenced bean must exist in the application context and implement `Neo4jPersistentPropertyConverter`. When `converterRef` is set, SDN prioritizes the bean with that name over the class specified via the `converter` attribute.
 
-Dùng `converter = SomeConverter.class` khi converter có thể được tạo bằng constructor mặc định và không cần dependency. Dùng `converterRef` khi cần constructor injection, cấu hình hoặc dịch vụ hỗ trợ.
+Use `converter = SomeConverter.class` when the converter can be instantiated with a default constructor and requires no dependencies. Use `converterRef` when constructor injection, configuration, or supporting services are needed.
 
-## 9. Áp dụng cho relationship properties
+## 9. Applying to Relationship Properties
 
-Converter theo property không chỉ dùng cho trường của node entity. Nó cũng có thể dùng cho thuộc tính bên trong class được đánh dấu `@RelationshipProperties`.
+Per-property converters are not limited to fields on node entities. They can also be used for attributes inside classes annotated with `@RelationshipProperties`.
 
 ```java
 @RelationshipProperties
@@ -393,17 +393,17 @@ public class Membership {
     @TargetNode
     private Group group;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ví dụ này dùng `Money` để biểu diễn phí thành viên trên relationship. Converter chỉ kiểm soát cách lưu/đọc `monthlyFee`; SDN vẫn quản lý identity của relationship, kiểu cạnh và node đích theo mapping đã khai báo.
+This example uses `Money` to represent a membership fee on the relationship. The converter only controls how `monthlyFee` is stored/read; SDN still manages the relationship's identity, edge type, and target node according to the declared mapping.
 
-Nếu cùng một kiểu `Money` xuất hiện ở nhiều nơi và cùng quy tắc lưu, converter toàn cục có thể giảm cấu hình lặp. Nếu từng property có quy tắc khác nhau, `@ConvertWith` giúp giới hạn phạm vi tác động.
+If the same `Money` type appears in multiple places with identical storage rules, a global converter can reduce repetitive configuration. If individual properties have different rules, `@ConvertWith` helps narrow the scope of impact.
 
-## 10. Converter cho tham số repository query
+## 10. Converters for Repository Query Parameters
 
-Custom converter cũng hữu ích khi một repository method nhận kiểu miền làm tham số:
+Custom converters are also useful when a repository method accepts a domain type as a parameter:
 
 ```java
 @Query("MATCH (p:Product) " +
@@ -412,56 +412,56 @@ Custom converter cũng hữu ích khi một repository method nhận kiểu mi�
 List<Product> findProductsByPrice(@Param("price") Money price);
 ```
 
-Nếu SDN cần chuyển `Money` thành giá trị Cypher cho tham số `$price`, converter toàn cục có cặp `Money -> Value` cho phép chuyển đổi một chiều. Nếu query cũng trả về entity có property `Money`, cần có chiều đọc tương ứng cho property đó.
+If SDN needs to convert `Money` into a Cypher value for the `$price` parameter, a global converter with the `Money -> Value` pair enables one-way conversion. If the query also returns an entity containing a `Money` property, the corresponding read direction is required for that property.
 
-Với converter riêng gắn bằng `@ConvertWith`, conversion được áp dụng cho property và tham số repository method ánh xạ tới property đó trong derived queries và Query by Example. Cơ chế này không áp dụng theo cùng cách cho tham số của string-based query như `@Query`; với custom Cypher dạng chuỗi, hãy dùng converter toàn cục phù hợp hoặc tự chuyển tham số sang giá trị driver trước khi bind.
+For a dedicated converter attached via `@ConvertWith`, conversion is applied to the property and to repository method parameters mapped to that property in derived queries and Query by Example. This mechanism does not apply in the same way to parameters of string-based queries such as `@Query`; for custom string-based Cypher queries, use an appropriate global converter or manually convert the parameter to a driver value before binding.
 
-Không nên giả định converter cho entity property tự động chuyển mọi object lồng nhau trong bất kỳ câu Cypher tùy chỉnh nào. Hãy kiểm tra rõ kiểu tham số, đường thực thi query và test với đúng loại repository method.
+Do not assume an entity property converter automatically converts every nested object in arbitrary custom Cypher queries. Explicitly verify parameter types, query execution paths, and test with the exact repository method type.
 
-## 11. Chọn converter toàn cục hay converter theo property?
+## 11. Choosing Between Global Converter and Per-Property Converter
 
-| Tiêu chí | `Neo4jConversions` + `GenericConverter` | `@ConvertWith` |
+| Criterion | `Neo4jConversions` + `GenericConverter` | `@ConvertWith` |
 |---|---|---|
-| Phạm vi | Theo cặp kiểu trong toàn ứng dụng | Một property cụ thể |
+| Scope | By type pair across the entire application | A single specific property |
 | Interface | `GenericConverter` | `Neo4jPersistentPropertyConverter<T>` |
-| Chiều chuyển đổi | Khai báo qua `ConvertiblePair` | Phương thức `write` và `read` |
-| Đăng ký | Bean `Neo4jConversions` | Annotation trên property |
-| Dependency injection | Converter có thể được quản lý như bean nếu cấu hình phù hợp | Dùng `converterRef` |
-| Dùng cho custom query parameter | Có thể đăng ký cặp ghi `DomainType -> Value` | Không áp dụng cho string-based `@Query` theo cùng cơ chế |
-| Trường hợp phù hợp | Một kiểu miền có quy tắc lưu thống nhất | Một trường cần quy tắc lưu riêng |
+| Conversion direction | Declared via `ConvertiblePair` | `write` and `read` methods |
+| Registration | `Neo4jConversions` bean | Annotation on the property |
+| Dependency injection | Converter can be managed as a bean if configured appropriately | Uses `converterRef` |
+| Use for custom query parameters | Can register a write pair `DomainType -> Value` | Does not apply to string-based `@Query` via the same mechanism |
+| Best fit | A domain type with uniform storage rules | A single field requiring custom storage rules |
 
-Quy tắc chọn:
+Selection rules:
 
-- Dùng converter toàn cục nếu mọi property kiểu `Money` đều cần cùng định dạng.
-- Dùng `@ConvertWith` nếu chỉ một trường cần định dạng đặc biệt.
-- Dùng `converterRef` khi cần dependency từ Spring.
-- Không viết converter nếu SDN đã hỗ trợ kiểu đó trực tiếp và quy tắc mặc định đáp ứng nhu cầu.
+- Use a global converter if all properties of type `Money` require the same format.
+- Use `@ConvertWith` if only one field needs a special format.
+- Use `converterRef` when dependencies from Spring are needed.
+- Do not write a converter if SDN already supports the type directly and the default rules meet your needs.
 
-## 12. Null, dữ liệu sai định dạng và khả năng tương thích
+## 12. Nulls, Malformed Data, and Compatibility
 
-Converter là ranh giới giữa dữ liệu miền và dữ liệu lưu trữ. Cần quyết định rõ cách xử lý các trường hợp biên.
+Converters form the boundary between domain data and stored data. Edge cases must be handled explicitly.
 
-**Null:** Một property không có giá trị có thể được biểu diễn bằng null/không có property trong graph. Với `Neo4jPersistentPropertyConverter`, trả `Values.NULL` ở chiều ghi và trả null ở chiều đọc khi nguồn null. Đừng biến null thành chuỗi `"null"` trừ khi đó là quy ước dữ liệu có chủ đích.
+**Null:** A property without a value can be represented by null/absence of the property in the graph. With `Neo4jPersistentPropertyConverter`, return `Values.NULL` on write and return null on read when the source is null. Do not turn null into the string `"null"` unless that is an intentional data convention.
 
-**Dữ liệu sai định dạng:** Nếu chuỗi không thể phân tích thành `Money`, hãy ném lỗi có thông tin đủ để xác định property và định dạng không hợp lệ. Không âm thầm trả về số tiền 0 hoặc một đơn vị tiền tệ mặc định vì sẽ che giấu dữ liệu hỏng.
+**Malformed data:** If a string cannot be parsed into `Money`, throw an error with enough context to identify the property and invalid format. Do not silently return a zero amount or a default currency, as doing so masks corrupted data.
 
-**Độ chính xác:** Dùng `BigDecimal` cho tiền tệ. Không chuyển qua `double` nếu nghiệp vụ yêu cầu độ chính xác thập phân.
+**Precision:** Use `BigDecimal` for monetary values. Do not convert through `double` if the business domain requires decimal precision.
 
-**Thay đổi định dạng:** Khi đổi từ `VND|125000.00` sang định dạng mới, phải có chiến lược đọc dữ liệu cũ hoặc migration graph. Converter mới chỉ được triển khai sau khi xác định cách xử lý những node đã lưu theo định dạng trước.
+**Format changes:** When migrating from `VND|125000.00` to a new format, have a strategy to read legacy data or migrate the graph. A new converter should only be deployed after defining how nodes saved in the previous format are handled.
 
-**Tính truy vấn:** Nếu dữ liệu được mã hóa thành một chuỗi, Cypher chỉ có thể lọc/sắp xếp theo chuỗi đó. Nếu nghiệp vụ cần lọc theo amount hoặc currency riêng, hãy cân nhắc lưu thành các property riêng bằng mô hình mapping phù hợp thay vì mã hóa tất cả vào một property.
+**Queryability:** If data is encoded into a single string, Cypher can only filter/sort by that string. If the business logic needs to filter by amount or currency separately, consider storing them as separate properties using an appropriate mapping model instead of encoding everything into one property.
 
-**Kiểm tra kiểu:** Converter phải trả về kiểu driver có thể ghi thành property Neo4j. Neo4j không cho lưu tùy ý một object Java hoặc cấu trúc lồng nhau không được hỗ trợ như một property đơn.
+**Type safety:** A converter must return a driver type that can be written as a Neo4j property. Neo4j does not allow storing an arbitrary Java object or unsupported nested structure as a single property.
 
-Nếu một object miền cần được tách thành nhiều property riêng trên node hoặc relationship, converter một property sang một `Value` có thể không phải mô hình phù hợp. SDN có `@CompositeProperty` cho map và cho phép cung cấp `Neo4jPersistentPropertyToMapConverter` để phân rã một kiểu miền thành map rồi tái tạo object từ map. Các entry được lưu thành property riêng trên node/relationship, thay vì lưu cả map lồng nhau như một property đơn.
+If a domain object needs to be split into multiple separate properties on a node or relationship, a single-property converter to one `Value` may not be the right model. SDN offers `@CompositeProperty` for maps and lets you provide a `Neo4jPersistentPropertyToMapConverter` to decompose a domain type into a map and reassemble the object from the map. Entries are stored as separate properties on the node/relationship rather than storing the entire nested map as a single property.
 
-## 13. Kiểm thử converter và vòng đời entity
+## 13. Testing Converters and Entity Lifecycle
 
-Nên kiểm thử converter ở hai cấp độ.
+Converters should be tested at two levels.
 
-### Unit test cho quy tắc chuyển đổi
+### Unit Tests for Conversion Rules
 
-Kiểm tra round-trip:
+Verify round-trip conversion:
 
 ```java
 class MoneyPropertyConverterTest {
@@ -490,11 +490,11 @@ class MoneyPropertyConverterTest {
 }
 ```
 
-Test round-trip giúp phát hiện trường hợp write tạo định dạng mà read không phân tích được. Cần bổ sung trường hợp số âm, scale thập phân, mã tiền tệ không hợp lệ và chuỗi bị thiếu dấu phân cách nếu các trường hợp đó có thể xuất hiện.
+Round-trip tests help catch cases where `write` produces a format that `read` cannot parse. Add cases for negative numbers, decimal scales, invalid currency codes, and strings missing delimiters if those situations can occur.
 
-### Integration test với Neo4j
+### Integration Tests with Neo4j
 
-Unit test không chứng minh SDN đã đăng ký và sử dụng converter. Cần kiểm tra qua repository:
+Unit tests do not prove SDN has registered and used the converter. Verify through the repository:
 
 ```java
 @DataNeo4jTest
@@ -510,7 +510,7 @@ class ProductMoneyConversionTest {
                 Currency.getInstance("VND")
         );
 
-        Product product = new Product("P-100", "Bàn phím", price);
+        Product product = new Product("P-100", "Keyboard", price);
         productRepository.save(product);
 
         Product loaded = productRepository.findById("P-100")
@@ -521,50 +521,50 @@ class ProductMoneyConversionTest {
 }
 ```
 
-Nếu dùng converter toàn cục, test cần khởi tạo application context có bean `Neo4jConversions` chứa converter. Nếu dùng `@ConvertWith`, kiểm tra annotation và bean reference nếu có.
+If using a global converter, the test must initialize an application context with the `Neo4jConversions` bean containing the converter. If using `@ConvertWith`, verify the annotation and bean reference if applicable.
 
-Bộ test nên bao gồm:
+The test suite should cover:
 
-1. Lưu entity có property kiểu miền.
-2. Đọc entity và xác nhận object miền khôi phục chính xác.
-3. Kiểm tra giá trị property thực tế trong Neo4j bằng Cypher.
-4. Lưu và đọc giá trị null.
-5. Kiểm tra dữ liệu sai định dạng.
-6. Kiểm tra repository method nhận kiểu miền làm tham số.
-7. Kiểm tra property trên `@RelationshipProperties` nếu có dùng.
-8. Xác nhận các converter không làm thay đổi property cùng kiểu nhưng không nằm trong phạm vi cấu hình riêng.
+1. Saving an entity with a domain-typed property.
+2. Reading the entity and verifying the domain object is accurately restored.
+3. Inspecting the actual property value in Neo4j using Cypher.
+4. Saving and reading null values.
+5. Testing malformed data.
+6. Testing repository methods that accept the domain type as a parameter.
+7. Testing properties on `@RelationshipProperties` if used.
+8. Confirming converters do not alter properties of the same type outside their custom configuration scope.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Entity ghi được nhưng đọc không được | Chỉ đăng ký converter chiều `DomainType -> Value` | Thêm chiều `Value -> DomainType` |
-| Converter không được SDN gọi | Chưa đăng ký vào `Neo4jConversions` hoặc annotation sai property | Kiểm tra bean và cấu hình `@ConvertWith` |
-| Giá trị lưu thành chuỗi không đúng định dạng | Write và read dùng quy tắc khác nhau | Tập trung định dạng vào một hàm dùng chung và test round-trip |
-| Null gây lỗi khi lưu | Converter trả Java null thay vì driver null value | Dùng `Values.NULL` trong property converter |
-| Property sai kiểu khi đọc | Cypher property không khớp kiểu mà converter mong đợi | Kiểm tra kiểu thực tế và accessor của `Value` |
-| Converter áp dụng rộng hơn mong muốn | Đăng ký converter toàn cục cho một kiểu dùng ở nhiều nơi | Dùng `@ConvertWith` cho property cần quy tắc riêng |
-| ConverterRef không được tìm thấy | Bean name sai hoặc bean không triển khai đúng interface | Kiểm tra tên bean và kiểu `Neo4jPersistentPropertyConverter` |
-| Custom `@Query` không chuyển tham số như kỳ vọng | Nhầm conversion theo property với string-based query parameter conversion | Đăng ký converter toàn cục hoặc chuyển giá trị rõ ràng trước khi bind |
-| Đổi định dạng làm dữ liệu cũ không đọc được | Không có chiến lược tương thích/migration | Hỗ trợ đọc nhiều version hoặc migrate dữ liệu trước |
-| Mã hóa nhiều trường vào một chuỗi khiến khó lọc | Biểu diễn lưu trữ không phù hợp truy vấn | Lưu thành property riêng hoặc dùng composite mapping |
+| Entity writes succeed, but reads fail | Only the `DomainType -> Value` direction was registered | Add the `Value -> DomainType` direction |
+| Converter is never invoked by SDN | Not registered in `Neo4jConversions` or wrong property annotation | Check the bean and `@ConvertWith` configuration |
+| Stored value is formatted inconsistently | Write and read use different rules | Centralize formatting in a shared function and write round-trip tests |
+| Null causes errors on save | Converter returns Java null instead of driver null value | Use `Values.NULL` in property converters |
+| Wrong property type when reading | Cypher property does not match the type expected by the converter | Check the actual type and `Value` accessor |
+| Converter applies more broadly than intended | Global converter registered for a type used in multiple places | Use `@ConvertWith` for the property needing custom rules |
+| `converterRef` cannot be found | Incorrect bean name or bean does not implement the right interface | Check bean name and `Neo4jPersistentPropertyConverter` type |
+| Custom `@Query` does not convert parameters as expected | Confusing per-property conversion with string-based query parameter conversion | Register a global converter or convert the value explicitly before binding |
+| Format change breaks loading of legacy data | No compatibility/migration strategy | Support reading multiple versions or migrate data first |
+| Encoding multiple fields into one string makes filtering hard | Storage representation is unsuitable for querying | Store as separate properties or use composite mapping |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao một kiểu miền như `Money` cần converter trước khi lưu thành Neo4j property?
-2. `GenericConverter` khai báo những cặp kiểu nào cho chuyển đổi hai chiều?
-3. Vì sao converter dùng cho entity property cần cả chiều ghi và chiều đọc?
-4. `Neo4jConversions` có vai trò gì trong việc đăng ký converter toàn cục?
-5. Khác biệt giữa converter toàn cục và `@ConvertWith` là gì?
-6. `Neo4jPersistentPropertyConverter<T>` cần triển khai hai phương thức nào?
-7. Khi nào nên dùng `converterRef` thay cho `converter = SomeClass.class`?
-8. Vì sao custom query parameter có thể chỉ cần conversion một chiều?
-9. Vì sao `@ConvertWith` không tự áp dụng cho string-based `@Query`?
-10. Cần kiểm thử điều gì ngoài unit test để xác nhận SDN thật sự sử dụng converter?
+1. Why does a domain type like `Money` require a converter before being stored as a Neo4j property?
+2. Which type pairs does `GenericConverter` declare for bidirectional conversion?
+3. Why does a converter used for entity properties need both write and read directions?
+4. What role does `Neo4jConversions` play in registering global converters?
+5. What is the difference between a global converter and `@ConvertWith`?
+6. Which two methods must `Neo4jPersistentPropertyConverter<T>` implement?
+7. When should you use `converterRef` instead of `converter = SomeClass.class`?
+8. Why might a custom query parameter only require one-way conversion?
+9. Why does `@ConvertWith` not automatically apply to string-based `@Query` methods?
+10. What should you test besides unit tests to confirm SDN actually uses the converter?
 
-Hãy triển khai `Money` và một converter chuyển đổi sang chuỗi Neo4j. Đăng ký một lần bằng `Neo4jConversions`, lưu và đọc entity qua repository, rồi kiểm tra giá trị lưu trong graph. Sau đó tạo một property khác dùng `@ConvertWith` để thấy cách giới hạn converter theo trường. Cuối cùng kiểm thử null, dữ liệu sai định dạng và repository method nhận `Money` làm tham số.
+Implement `Money` and a converter that serializes it to a Neo4j string. Register it once using `Neo4jConversions`, save and read an entity through a repository, and inspect the stored value in the graph. Then create another property using `@ConvertWith` to observe how conversion can be scoped to a single field. Finally, test null handling, malformed data, and a repository method accepting `Money` as a parameter.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Conversions](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
 - [Spring Data Neo4j — Neo4jConversions API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/convert/Neo4jConversions.html)

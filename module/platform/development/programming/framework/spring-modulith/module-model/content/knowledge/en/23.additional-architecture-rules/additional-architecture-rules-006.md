@@ -1,24 +1,24 @@
-# Đọc lỗi do rule bổ sung gây ra
+# Reading Errors Caused by Additional Rules
 
-Ngoài các quy tắc cốt lõi về module graph, API công khai và dependency được phép, một dự án có thể bổ sung các quy tắc kiến trúc riêng. Ví dụ, nhóm có thể yêu cầu mô-đun tuân theo kiến trúc hexagonal, giới hạn package nào được phép gọi package khác hoặc kiểm tra vị trí của các thành phần domain. Những quy tắc bổ sung này thường được biểu diễn bằng ArchUnit và có thể được chạy cùng `ApplicationModules.verify()`.
+In addition to core rules on the module graph, public APIs, and allowed dependencies, a project can add its own architecture rules. For example, a team might require modules to follow hexagonal architecture, restrict which packages may call other packages, or check the placement of domain components. These additional rules are usually expressed with ArchUnit and can be run alongside `ApplicationModules.verify()`.
 
-Khi một rule bổ sung thất bại, thông báo lỗi thường cho biết rule nào bị vi phạm và lớp hoặc thành viên mã nguồn nào tạo ra vi phạm. Đọc đúng thông tin đó giúp xác định lỗi nằm ở thiết kế ứng dụng, phạm vi áp dụng của rule hay chính cách viết rule.
+When an additional rule fails, the error message typically states which rule was violated and which class or source member caused the violation. Reading that information properly helps determine whether the error lies in the application design, the scope applied by the rule, or the way the rule itself is written.
 
-## 1. Phân biệt lỗi cốt lõi và lỗi từ rule bổ sung
+## 1. Distinguish core errors from additional rule errors
 
-`ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc cốt lõi của Spring Modulith, bao gồm:
+`ApplicationModules.verify()` checks Spring Modulith's core architecture rules, including:
 
-- Module graph không có chu trình.
-- Một mô-đun chỉ truy cập API công khai của mô-đun khác.
-- Dependency phải được khai báo trong `allowedDependencies` nếu mô-đun sử dụng allow-list.
+- The module graph has no cycles.
+- A module only accesses the public API of another module.
+- Dependencies must be declared in `allowedDependencies` if the module uses an allow-list.
 
-Ngoài ra, Spring Modulith có thể chạy các verification bổ sung được cấu hình trong `VerificationOptions`. Một số integration, chẳng hạn jMolecules ArchUnit khi có trên classpath, có thể đóng góp các rule bổ sung. Dự án cũng có thể đăng ký ArchUnit rule riêng.
+Additionally, Spring Modulith can run additional verifications configured in `VerificationOptions`. Some integrations, such as jMolecules ArchUnit when present on the classpath, can contribute additional rules. Projects can also register their own ArchUnit rules.
 
-Hai nhóm lỗi có ý nghĩa khác nhau. Nếu lỗi thuộc quy tắc cốt lõi, hãy kiểm tra module boundary, package API và dependency graph. Nếu lỗi thuộc rule bổ sung, hãy đọc mô tả rule và điều kiện mà rule đang áp dụng. Không nên sửa `allowedDependencies` để xử lý một vi phạm về kiến trúc hexagonal, cũng không nên tắt toàn bộ verification chỉ vì một rule bổ sung đang báo lỗi.
+The two error groups carry different meanings. If an error belongs to a core rule, inspect module boundaries, API packages, and the dependency graph. If an error belongs to an additional rule, read the rule description and the condition it enforces. Do not modify `allowedDependencies` to fix a hexagonal architecture violation, and do not disable all verifications just because an additional rule reports an error.
 
-## 2. Một rule bổ sung được chạy cùng ApplicationModules
+## 2. An additional rule run alongside ApplicationModules
 
-Ví dụ, nhóm muốn kiểm tra kiến trúc hexagonal bằng jMolecules. Có thể tạo rule và truyền vào `VerificationOptions`:
+For instance, a team wants to verify hexagonal architecture with jMolecules. You can create the rule and pass it into `VerificationOptions`:
 
 ```java
 package com.acme.shop;
@@ -45,9 +45,9 @@ class ModularityTests {
 }
 ```
 
-Ví dụ cần dependency jMolecules ArchUnit tương ứng trong test runtime. `andAdditionalVerifications(…)` giữ các verification bổ sung mặc định và thêm rule hexagonal. Nếu dùng `withAdditionalVerifications(…)`, nhóm verification bổ sung mặc định sẽ được thay bằng nhóm được cung cấp. Các quy tắc cốt lõi của Spring Modulith vẫn được thực hiện.
+This example requires the corresponding jMolecules ArchUnit dependency in the test runtime. `andAdditionalVerifications(…)` retains the default additional verifications and adds the hexagonal rule. If using `withAdditionalVerifications(…)`, the default additional verification group is replaced by the provided group. Spring Modulith's core rules are still executed.
 
-Một dự án cũng có thể tự viết rule ArchUnit. Ví dụ sau yêu cầu các lớp trong `orders` không phụ thuộc trực tiếp vào package triển khai `inventory.internal`:
+A project can also write its own ArchUnit rule. The following example requires classes in `orders` not to depend directly on the implementation package `inventory.internal`:
 
 ```java
 import com.tngtech.archunit.lang.ArchRule;
@@ -61,7 +61,7 @@ ArchRule ordersMustUseInventoryApi = noClasses()
         .because("orders must use the public inventory API");
 ```
 
-Đăng ký rule trong options:
+Register the rule in options:
 
 ```java
 var options = VerificationOptions.defaults()
@@ -70,22 +70,22 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ```
 
-Rule trên bổ sung một chính sách cụ thể cho dự án. Nó không thay thế việc kiểm tra package nội bộ của Spring Modulith; nó giúp diễn đạt rõ một điều kiện kiến trúc mà nhóm muốn kiểm soát.
+The rule above adds a project-specific policy. It does not replace Spring Modulith's internal package checks; it helps explicitly express an architectural condition the team wants to enforce.
 
-## 3. Đọc cấu trúc của thông báo vi phạm
+## 3. Reading the structure of a violation message
 
-Thông báo từ ArchUnit thường có các phần mang ý nghĩa sau. Cách trình bày chính xác có thể khác theo phiên bản và loại rule, nhưng hãy tìm những thành phần tương đương:
+Messages from ArchUnit usually contain sections with the following meanings. Exact formatting can vary by version and rule type, so look for the equivalent parts:
 
-| Thành phần | Cần tìm | Cách sử dụng |
+| Component | What to look for | How to use |
 |---|---|---|
-| Rule description | Tên rule hoặc mệnh đề `should` | Biết điều kiện kiến trúc nào đã thất bại |
-| Số lượng vi phạm | Tổng số violation được tìm thấy | Ước lượng phạm vi ảnh hưởng và xác định lỗi lặp lại |
-| Source class/member | Lớp, field, constructor hoặc method khởi tạo dependency | Xác định nơi cần bắt đầu điều tra |
-| Target class/member | Kiểu hoặc thành viên mà source đang tham chiếu | Xác định package hoặc lớp đích không phù hợp |
-| Source location | File và dòng mã nếu được cung cấp | Mở đúng vị trí để kiểm tra import, chữ ký hoặc lời gọi |
-| Rule reason | Nội dung mô tả hoặc `because(…)` | Hiểu lý do nhóm đặt ra quy tắc |
+| Rule description | Rule name or `should` clause | Know which architectural condition failed |
+| Violation count | Total number of violations found | Estimate impact scope and identify recurring errors |
+| Source class/member | Class, field, constructor, or method initiating the dependency | Identify where to start investigating |
+| Target class/member | Type or member referenced by the source | Identify the inappropriate target package or class |
+| Source location | File and line number if provided | Open the exact spot to inspect imports, signatures, or calls |
+| Rule reason | Description content or `because(…)` | Understand why the team established the rule |
 
-Ví dụ minh họa một kết quả có thể có:
+Illustrative example of a possible output:
 
 ```text
 Architecture Violation
@@ -103,25 +103,25 @@ Reason:
   orders must use the public inventory API
 ```
 
-Đây là ví dụ rút gọn để minh họa cách đọc, không phải nguyên văn output cố định của ArchUnit. Từ thông tin đó, có thể kết luận lớp `OrderService` tạo dependency tới `StockRepository` trong package nội bộ. Bước tiếp theo là kiểm tra chữ ký constructor, import và luồng nghiệp vụ để chuyển sang API công khai phù hợp.
+This is a condensed example to illustrate how to read it, not a verbatim fixed ArchUnit output. From this information, we can conclude that `OrderService` creates a dependency on `StockRepository` in an internal package. The next step is inspecting constructor signatures, imports, and business flow to switch to the appropriate public API.
 
-## 4. Lần từ rule tới nguyên nhân trong mã nguồn
+## 4. Tracing from the rule to the root cause in source code
 
-Khi đọc một lỗi rule bổ sung, hãy điều tra theo thứ tự:
+When reading an additional rule error, investigate in order:
 
-1. **Đọc tên và điều kiện của rule.** Xác định rule đang kiểm tra package, annotation, stereotype, layer hay quan hệ dependency nào.
-2. **Xác định phạm vi đầu vào.** Kiểm tra rule áp dụng cho toàn bộ application classes, một package hay một nhóm lớp được chọn bằng predicate.
-3. **Tìm source và target.** Xác định lớp nguồn tạo dependency và lớp đích bị tham chiếu. Đọc cả hai phía để hiểu ý nghĩa nghiệp vụ.
-4. **Lần về quan hệ cụ thể.** Kiểm tra import, field, constructor parameter, method parameter, return type, annotation hoặc lời gọi method tạo ra vi phạm.
-5. **So sánh với ý định kiến trúc.** Xác định mã nguồn đang sai hay rule đang mô tả sai chính sách mà nhóm muốn áp dụng.
-6. **Chọn cách sửa nhỏ nhất.** Sửa dependency, di chuyển abstraction, thay đổi package hoặc thu hẹp rule nếu phạm vi hiện tại không đúng.
-7. **Chạy lại verification.** Xác nhận rule vừa sửa đã qua và các quy tắc cốt lõi của Spring Modulith vẫn được thực hiện.
+1. **Read the rule name and condition.** Identify which package, annotation, stereotype, layer, or dependency relationship the rule checks.
+2. **Determine the input scope.** Check whether the rule applies to all application classes, a package, or a group of classes selected by a predicate.
+3. **Find the source and target.** Identify the source class creating the dependency and the target class being referenced. Read both sides to understand the business meaning.
+4. **Trace down to the specific relationship.** Inspect the import, field, constructor parameter, method parameter, return type, annotation, or method call causing the violation.
+5. **Compare against architectural intent.** Determine whether the source code is wrong or the rule misstates the policy the team wants to enforce.
+6. **Choose the smallest fix.** Fix the dependency, move the abstraction, change the package, or narrow the rule if the current scope is wrong.
+7. **Re-run verification.** Confirm the fixed rule passes and Spring Modulith's core rules still execute.
 
-Đừng chỉ nhìn vào dòng import đầu tiên. Một dependency có thể xuất hiện qua kiểu generic, kiểu trả về, kiểu tham số, annotation hoặc thành viên được gọi. Hãy đọc đúng quan hệ mà ArchUnit chỉ ra.
+Do not look only at the first import line. A dependency can appear via a generic type, return type, parameter type, annotation, or accessed member. Read the exact relationship pointed out by ArchUnit.
 
-## 5. Ví dụ: lỗi do quy tắc layer hoặc hexagonal architecture
+## 5. Example: error caused by a layer or hexagonal architecture rule
 
-Giả sử nhóm tổ chức mã nguồn theo các layer `domain`, `application` và `infrastructure`. Theo thiết kế, domain không được phụ thuộc vào infrastructure. Một rule bổ sung có thể kiểm tra điều kiện này:
+Suppose the team organizes source code into `domain`, `application`, and `infrastructure` layers. By design, domain must not depend on infrastructure. An additional rule can check this condition:
 
 ```java
 import com.tngtech.archunit.lang.ArchRule;
@@ -134,7 +134,7 @@ ArchRule domainMustNotDependOnInfrastructure = noClasses()
         .resideInAPackage("..infrastructure..");
 ```
 
-Nếu thông báo cho biết `Order` trong package domain phụ thuộc vào `JpaOrderRepository` trong infrastructure, hãy xem lại abstraction. Domain có thể khai báo một repository port mà nó sở hữu; adapter JPA ở infrastructure triển khai port đó. Khi đó, mã domain chỉ phụ thuộc vào abstraction thuộc domain.
+If the message reports that `Order` in the domain package depends on `JpaOrderRepository` in infrastructure, revisit the abstraction. Domain can declare a repository port that it owns; the JPA adapter in infrastructure implements that port. Then domain code only depends on an abstraction belonging to domain.
 
 ```java
 package com.acme.shop.orders.domain;
@@ -148,7 +148,7 @@ public interface OrderRepository {
 }
 ```
 
-Adapter nằm ở infrastructure:
+The adapter resides in infrastructure:
 
 ```java
 package com.acme.shop.orders.infrastructure;
@@ -165,75 +165,75 @@ class JpaOrderRepository implements OrderRepository {
 
     @Override
     public Optional<Order> findById(UUID id) {
-        // Dùng Spring Data repository và chuyển đổi entity sang domain model.
+        // Use the Spring Data repository and convert the entity to the domain model.
         return Optional.empty();
     }
 }
 ```
 
-Ví dụ adapter chỉ phác thảo vị trí của implementation; trong ứng dụng thực tế cần khai báo dependency Spring Data repository và mapping phù hợp. Điều quan trọng là domain không import kiểu hoặc repository implementation thuộc infrastructure.
+The adapter example only outlines where the implementation belongs; a real application must declare the Spring Data repository dependency and appropriate mapping. What matters is that domain does not import types or repository implementations belonging to infrastructure.
 
-## 6. Phân biệt lỗi thật và rule áp dụng quá rộng
+## 6. Distinguishing real errors from overly broad rules
 
-Không phải mọi violation đều có nghĩa mã nguồn cần thay đổi. Một rule có thể áp dụng nhầm vào lớp được sinh tự động, lớp cấu hình hoặc package nằm ngoài phạm vi mà nhóm muốn kiểm tra. Trước khi miễn trừ, hãy xác nhận:
+Not every violation means the source code must change. A rule might accidentally apply to generated classes, configuration classes, or packages outside the scope the team wants to check. Before exempting anything, verify:
 
-- Predicate chọn lớp nguồn có đúng package và đúng loại lớp không?
-- Package pattern có dùng `..` khiến phạm vi match rộng hơn dự kiến không?
-- Rule có vô tình áp dụng vào generated code hoặc test fixture không?
-- Một abstraction có thực sự thuộc layer khác hay chỉ được đặt sai package?
-- Rule có thể diễn đạt rõ hơn bằng annotation hoặc naming convention ổn định không?
+- Does the source class selector predicate match the right package and class kinds?
+- Does the package pattern use `..`, causing the scope to match more broadly than intended?
+- Does the rule inadvertently apply to generated code or test fixtures?
+- Does an abstraction genuinely belong to another layer, or was it simply placed in the wrong package?
+- Could the rule be expressed more clearly with annotations or a stable naming convention?
 
-Nếu rule áp dụng quá rộng, hãy sửa predicate hoặc phạm vi của rule. Nếu một lớp kỹ thuật thật sự nằm ngoài inspection, có thể loại trừ có chủ đích với phạm vi hẹp. Không thêm exclusion rộng để che một vi phạm do code nghiệp vụ gây ra.
+If a rule applies too broadly, fix the predicate or scope of the rule. If a technical class genuinely falls outside inspection, an intentional narrow exclusion can be added. Never add broad exclusions to hide violations caused by business code.
 
-## 7. Xử lý nhiều vi phạm cùng một rule
+## 7. Handling multiple violations of the same rule
 
-Một rule có thể báo nhiều dependency vi phạm cùng lúc. Ví dụ, nhiều service trong `orders` đều tham chiếu repository nội bộ của `inventory`. Khi đó, hãy nhóm các vi phạm theo source package, target package hoặc loại quan hệ:
+One rule can report multiple violating dependencies at once. For example, several services in `orders` all reference an internal repository of `inventory`. In that case, group violations by source package, target package, or relationship type:
 
-| Nhóm vi phạm | Hướng xử lý |
+| Violation group | Resolution |
 |---|---|
-| Nhiều lớp cùng truy cập một repository nội bộ | Thiết kế API hoặc Named Interface phù hợp để consumer sử dụng |
-| Nhiều lớp domain phụ thuộc vào framework infrastructure | Đưa abstraction về domain và để adapter triển khai |
-| Chỉ một nhóm generated class bị báo lỗi | Kiểm tra phạm vi rule và cấu hình loại trừ hẹp nếu có lý do |
-| Nhiều package vi phạm cùng một quy ước | Sửa theo một pattern thống nhất, sau đó chạy lại rule |
+| Multiple classes accessing the same internal repository | Design an appropriate API or Named Interface for consumers to use |
+| Multiple domain classes depending on infrastructure frameworks | Move abstractions into domain and have adapters implement them |
+| Only a group of generated classes flagged as errors | Check rule scope and configure a narrow exclusion if justified |
+| Multiple packages violating the same convention | Fix using a consistent pattern, then re-run the rule |
 
-Sửa theo nhóm giúp xử lý nguyên nhân chung. Tuy nhiên, hãy giữ danh sách vi phạm cụ thể để chắc chắn không bỏ sót một dependency có ý nghĩa khác với các trường hợp còn lại.
+Fixing in groups addresses shared root causes. However, keep the specific list of violations to ensure you do not overlook a dependency that has a different meaning from the rest.
 
-## 8. Khi nào nên điều chỉnh rule hoặc VerificationOptions?
+## 8. When should you adjust the rule or VerificationOptions?
 
-Hãy điều chỉnh mã nguồn khi rule mô tả đúng kiến trúc và dependency thực sự vi phạm. Hãy điều chỉnh rule khi điều kiện match hoặc phạm vi áp dụng không còn phản ánh ý định của nhóm. Chỉ thay đổi nhóm verification bổ sung khi chính sách kiểm tra đã thay đổi và có lý do rõ ràng.
+Adjust source code when the rule accurately describes the architecture and the dependency genuinely violates it. Adjust the rule when its matching condition or applied scope no longer reflects the team's intent. Only change the additional verification group when verification policy has changed for a clear reason.
 
-Spring Modulith cung cấp các phương thức trong `VerificationOptions` để quản lý verification bổ sung:
+Spring Modulith provides methods in `VerificationOptions` to manage additional verifications:
 
-| Phương thức | Tác dụng | Khi dùng |
+| Method | Effect | When to use |
 |---|---|---|
-| `andAdditionalVerifications(…)` | Giữ nhóm bổ sung hiện có và thêm rule | Khi mở rộng chính sách kiến trúc |
-| `withAdditionalVerifications(…)` | Thay nhóm bổ sung hiện có bằng nhóm mới | Khi muốn thay thế tập rule bổ sung |
-| `withoutAdditionalVerifications()` | Tắt nhóm verification bổ sung mặc định | Khi không muốn chạy nhóm bổ sung đó; các quy tắc cốt lõi Modulith vẫn chạy |
+| `andAdditionalVerifications(…)` | Keeps the existing additional group and adds rules | When extending architectural policy |
+| `withAdditionalVerifications(…)` | Replaces the existing additional group with a new group | When wanting to replace the additional rule set |
+| `withoutAdditionalVerifications()` | Disables the default additional verification group | When not wanting to run that additional group; core Modulith rules still run |
 
-Nếu cần miễn trừ một vi phạm đã biết trong giai đoạn chuyển tiếp, có thể dùng `detectViolations()` để lấy danh sách, lọc theo điều kiện cụ thể và gọi `throwIfPresent()` với những vi phạm còn lại. Mỗi ngoại lệ nên có người phụ trách, lý do và thời hạn xóa bỏ. Không lọc theo chuỗi thông báo chung chung hoặc loại bỏ toàn bộ vi phạm chỉ để CI chuyển xanh.
+If you need to exempt a known violation during a transition period, you can use `detectViolations()` to retrieve the list, filter by specific conditions, and call `throwIfPresent()` on the remaining violations. Each exception should have an owner, a reason, and a removal deadline. Do not filter by generic message strings or discard all violations just to make CI green.
 
-## 9. Quy trình xử lý lỗi trong CI
+## 9. Error handling workflow in CI
 
-Khi CI thất bại do rule bổ sung, hãy lưu lại log đầy đủ và xử lý theo các bước:
+When CI fails due to an additional rule, save the full log and follow these steps:
 
-1. Xác định test gọi `ApplicationModules.verify()` và `VerificationOptions` đang dùng.
-2. Phân biệt lỗi cốt lõi của Spring Modulith với lỗi từ ArchUnit hoặc integration bổ sung.
-3. Đọc mô tả rule, source class, target class và vị trí mã nguồn.
-4. Phân loại lỗi thành vi phạm thiết kế, sai phạm vi rule hoặc ngoại lệ đã được phê duyệt.
-5. Sửa code hoặc rule theo đúng nguyên nhân; ghi rõ lý do nếu phải thêm ngoại lệ tạm thời.
-6. Chạy lại architecture test và kiểm tra log không còn vi phạm ngoài dự kiến.
+1. Identify the test calling `ApplicationModules.verify()` and the `VerificationOptions` in use.
+2. Distinguish Spring Modulith core errors from errors coming from ArchUnit or additional integrations.
+3. Read the rule description, source class, target class, and source code location.
+4. Classify the error as a design violation, incorrect rule scope, or an approved exception.
+5. Fix the code or rule according to the actual cause; document the reason clearly if a temporary exception is needed.
+6. Re-run the architecture test and verify the log contains no unexpected violations.
 
-Không nên bỏ architecture test khỏi pipeline chỉ vì rule bổ sung báo lỗi. Một rule tốt giúp phát hiện sớm sự lệch khỏi kiến trúc đã thống nhất; log của nó là thông tin để sửa thiết kế hoặc tinh chỉnh chính sách một cách có kiểm soát.
+Do not remove architecture tests from the pipeline merely because an additional rule reports errors. A good rule detects drift from the agreed architecture early; its logs provide the signal needed to fix designs or refine policies in a controlled manner.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercise
 
-Với rule `orders must use the public inventory API`, hãy đọc các trường hợp sau:
+For the rule `orders must use the public inventory API`, read the following cases:
 
-| Dependency trong mã nguồn | Kết quả theo rule | Cách xử lý |
+| Dependency in source code | Result under the rule | How to handle |
 |---|---|---|
-| `OrderService` tham chiếu `inventory.Inventory` trong package API | Hợp lệ | Giữ dependency qua public API |
-| `OrderService` tham chiếu `inventory.internal.StockRepository` | Vi phạm | Dùng API công khai hoặc Named Interface phù hợp |
-| Một generated class trong package `orders.generated` bị rule chọn | Cần xem lại phạm vi | Điều chỉnh predicate nếu generated code nằm ngoài chính sách |
-| Domain gọi trực tiếp `JpaOrderRepository` | Vi phạm layer | Đưa repository port về domain và để adapter triển khai |
+| `OrderService` references `inventory.Inventory` in the API package | Valid | Keep dependency through public API |
+| `OrderService` references `inventory.internal.StockRepository` | Violation | Use public API or an appropriate Named Interface |
+| A generated class in package `orders.generated` is selected by the rule | Needs scope review | Adjust the predicate if generated code is outside policy |
+| Domain directly calls `JpaOrderRepository` | Layer violation | Move repository port to domain and have adapter implement it |
 
-Hãy thử thêm một ArchUnit rule vào `VerificationOptions`, cố ý tạo một dependency vi phạm trong nhánh thử nghiệm và chạy architecture test. Đọc rule description, source, target và vị trí mã nguồn trong output. Sau đó sửa dependency hoặc phạm vi rule, chạy lại test và xác nhận các quy tắc cốt lõi của Spring Modulith vẫn được kiểm tra.
+Try adding an ArchUnit rule to `VerificationOptions`, intentionally introduce a violating dependency in an experimental branch, and run the architecture test. Read the rule description, source, target, and source location in the output. Then fix the dependency or rule scope, re-run the test, and confirm Spring Modulith's core rules are still verified.

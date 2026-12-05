@@ -1,31 +1,31 @@
-# Kiểm thử giao dịch bù trừ và cập nhật đồng thời
+# Testing Compensating Transactions and Concurrent Updates
 
-Ứng dụng dùng **Spring Data LDAP** có thể thực hiện nhiều thay đổi liên quan trong directory và các hệ thống khác: tạo entry người dùng, thêm group membership, cấp tài khoản trên identity provider hoặc cập nhật dữ liệu nghiệp vụ. Khi một bước thất bại sau khi bước trước đã thành công, ứng dụng cần chạy hành động bù trừ (compensation). Khi nhiều request cùng cập nhật một entry hoặc một tập giá trị, ứng dụng còn phải tránh ghi đè thay đổi của nhau.
+Applications built with **Spring Data LDAP** often perform multiple coordinated mutations across the directory and external systems: creating a user entry, adding group memberships, provisioning an account in an identity provider, or updating business records. When one step fails after an earlier step succeeded, the application must execute a compensating action. When multiple requests update the same entry or value set concurrently, the application must also avoid overwriting each other's changes.
 
-Hai nhóm lỗi này thường không xuất hiện trong happy path. Chúng chỉ lộ ra khi network timeout, worker crash, request bị gửi lặp, hai thread cùng đọc/ghi hoặc directory replica chưa hội tụ. Vì vậy, kiểm thử cần chủ động tạo lỗi ở từng ranh giới, quan sát trạng thái LDAP thực tế và xác minh rằng compensation chỉ hoàn tác phần thay đổi do đúng workflow sở hữu.
+Both bug classes rarely appear on happy paths. They surface during network timeouts, worker crashes, duplicated requests, concurrent thread reads/writes, or lagging directory replicas. Therefore, tests must actively inject failures at every boundary, observe real LDAP state, and verify that compensation reverts only the changes owned by that workflow.
 
-Bài học hướng dẫn xây dựng test strategy cho **giao dịch bù trừ và cập nhật đồng thời** với Spring Data LDAP: kiểm thử unit cho orchestration, integration test với LDAP thật, failure injection, idempotency, race condition, optimistic concurrency, replica lag và kiểm tra sau compensation.
+This lesson guides you in building a test strategy for **compensating transactions and concurrent updates** with Spring Data LDAP: unit tests for orchestration, integration tests against real LDAP, failure injection, idempotency, race conditions, optimistic concurrency, replica lag, and post-compensation checks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt transaction cục bộ của Spring với workflow nhiều hệ thống cần compensation.
-- Xây dựng test fixture LDAP cô lập và dọn dữ liệu sau mỗi test.
-- Kiểm thử compensation khi một bước provisioning thất bại.
-- Xác minh compensation không xóa entry hoặc membership đã tồn tại trước workflow.
-- Kiểm thử retry, duplicate request và timeout sau khi server đã thực hiện thao tác.
-- Phân biệt cập nhật attribute nguyên tử trên một entry với read-modify-write có race condition.
-- Tạo kiểm thử đồng thời có thể tái lập bằng `CountDownLatch` hoặc barrier.
-- Kiểm thử optimistic locking, LDAP Assertion Control và conflict handling khi server hỗ trợ.
-- Kiểm thử consistency khi đọc từ replica trễ.
-- Thiết kế test matrix, quan sát kết quả và tránh test flaky.
+- Distinguish local Spring transactions from multi-system workflows requiring compensation.
+- Build isolated LDAP test fixtures and clean up data after every test.
+- Test compensation when a provisioning step fails.
+- Verify compensation never removes entries or memberships that existed before the workflow.
+- Test retries, duplicate requests, and timeouts after the server already applied an operation.
+- Distinguish atomic attribute updates on one entry from racy read-modify-write patterns.
+- Write reproducible concurrency tests using `CountDownLatch` or barriers.
+- Test optimistic locking, LDAP Assertion Control, and conflict handling when supported by the server.
+- Test consistency when reading from a lagging replica.
+- Design a test matrix, inspect outcomes, and avoid flaky tests.
 
-## 2. Ranh giới cần kiểm thử
+## 2. Boundaries to Test
 
-Khi phối hợp Spring Data LDAP với SQL, REST service và message broker, không có một `@Transactional` thông thường tự động rollback tất cả resource.
+When coordinating Spring Data LDAP with SQL, REST services, and message brokers, a plain `@Transactional` annotation does not automatically roll back all resources.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -36,76 +36,76 @@ public void onboard(Employee employee) {
 }
 ```
 
-Nếu LDAP đã ghi entry rồi REST call thất bại, rollback database không tự xóa entry LDAP. Test chỉ kiểm tra transaction database rollback sẽ bỏ sót side effect này.
+If LDAP already wrote the entry and the REST call then fails, rolling back the database does not automatically delete the LDAP entry. A test checking only database transaction rollback misses this side effect.
 
-### 2.1. Phân biệt ba loại transaction
+### 2.1. Distinguishing Three Transaction Scopes
 
-| Phạm vi | Cơ chế | Cách kiểm thử |
+| Scope | Mechanism | How to test |
 | --- | --- | --- |
-| Một database transaction | Spring transaction manager/JDBC/JPA | Kiểm tra commit/rollback trên database. |
-| Một LDAP Modify request | LDAP protocol áp dụng các modification cho một entry | Kiểm tra toàn bộ thay đổi của entry sau success/failure. |
-| Một workflow nhiều hệ thống | Saga, compensation và reconciliation | Kiểm tra từng bước, trạng thái bền vững, retry và hành động bù trừ. |
+| Single database transaction | Spring transaction manager / JDBC / JPA | Verify commit/rollback on the database. |
+| Single LDAP Modify request | LDAP protocol applies modifications to one entry | Inspect all entry changes after success/failure. |
+| Multi-system workflow | Saga, compensation, and reconciliation | Test each step, durable state, retries, and compensating actions. |
 
-LDAP Modify request có semantics nguyên tử trong phạm vi một entry theo giao thức; điều đó không tạo transaction chung giữa nhiều DN, nhiều LDAP server hoặc LDAP với database/HTTP. Không thiết kế test như thể nhiều lần gọi `modifyAttributes` được commit/rollback cùng nhau.
+An LDAP Modify request has atomic semantics within a single entry per protocol; that does not create a shared transaction across multiple DNs, multiple LDAP servers, or LDAP combined with databases/HTTP. Never design tests assuming multiple `modifyAttributes` calls commit or roll back together.
 
-### 2.2. Bảng các bất biến cần bảo vệ
+### 2.2. Table of Invariants to Protect
 
-Trước khi viết test, xác định invariant của nghiệp vụ:
+Before writing tests, define your business invariants:
 
-| Invariant | Ví dụ |
+| Invariant | Example |
 | --- | --- |
-| Không tạo trùng identity | Một `employeeId` chỉ ánh xạ tới một entry provisioning đang hoạt động. |
-| Không xóa tài nguyên có trước | Membership đã tồn tại trước workflow phải còn sau compensation. |
-| Không mất cập nhật đồng thời | Hai request thêm hai member khác nhau thì cả hai member phải còn. |
-| Không đánh dấu hoàn tất sớm | Workflow chỉ `COMPLETED` khi các bước bắt buộc đã được xác minh. |
-| Retry an toàn | Cùng operation ID chạy lại không tạo thêm account hoặc membership. |
-| Compensation có ownership | Chỉ hoàn tác side effect mà workflow hiện tại đã tạo. |
-| Không kết luận sai do replica lag | Read từ replica stale không kích hoạt xóa hoặc tạo lại dữ liệu mù quáng. |
-| Có thể tiếp tục sau crash | Worker mới tiếp tục từ trạng thái bền vững và xác minh side effect chưa được ghi nhận. |
+| No duplicate identities | One `employeeId` maps to at most one active provisioned entry. |
+| Never delete pre-existing resources | Memberships existing prior to the workflow remain intact after compensation. |
+| No lost concurrent updates | Two requests adding two different members leave both members present. |
+| Never mark complete prematurely | Workflow becomes `COMPLETED` only once all required steps are verified. |
+| Safe retries | Re-running the same operation ID creates no extra accounts or memberships. |
+| Scoped compensation ownership | Only side effects created by the current workflow are reverted. |
+| No false conclusions from replica lag | Stale replica reads do not trigger blind deletions or re-creations. |
+| Resumable after crash | A new worker resumes from durable state and reconciles unrecorded side effects. |
 
-Test nên kiểm tra invariant, không chỉ kiểm tra một method đã được gọi.
+Tests should assert invariants, not merely that a method was invoked.
 
-## 3. Chiến lược kiểm thử theo tầng
+## 3. Layered Testing Strategy
 
-Một chiến lược cân bằng có nhiều tầng:
+A balanced strategy spans multiple layers:
 
-| Tầng | Phụ thuộc | Nội dung |
+| Layer | Dependencies | Focus |
 | --- | --- | --- |
-| Unit test | JUnit, Mockito/fake | Quyết định bước tiếp theo, retry policy, compensation order và state transition. |
-| LDAP adapter test | LDAP test server | DN, schema, attribute, add/remove/replace và result code. |
-| Workflow integration test | Workflow DB + LDAP test server + stub HTTP | Side effect thật ở LDAP, state bền vững và compensation. |
-| Concurrency test | Một LDAP server dùng chung cho nhiều client | Race condition, lost update, duplicate add và conflict. |
-| Contract test | Stub/server test theo API đối tác | Idempotency key, timeout semantics và lỗi nghiệp vụ. |
-| Resilience test | Fault injection/proxy hoặc stub điều khiển được | Mất response, connection reset, retry và recovery. |
+| Unit test | JUnit, Mockito/fakes | Next-step decisions, retry policies, compensation ordering, and state transitions. |
+| LDAP adapter test | Test LDAP server | DNs, schemas, attributes, add/remove/replace, and result codes. |
+| Workflow integration test | Workflow DB + test LDAP server + HTTP stubs | Real LDAP side effects, durable state, and compensation. |
+| Concurrency test | Single test LDAP server shared across threads/clients | Race conditions, lost updates, duplicate adds, and conflicts. |
+| Contract test | Partner API stubs/sandboxes | Idempotency keys, timeout semantics, and business errors. |
+| Resilience test | Fault injection / controllable proxies or stubs | Lost responses, connection resets, retries, and recovery. |
 
-Không cần chạy toàn bộ ma trận trên mọi commit. Unit test nên chạy thường xuyên; integration/concurrency suite có thể chạy trong pipeline phù hợp hoặc trước release.
+You do not need to run the entire matrix on every commit. Unit tests run continuously; integration/concurrency suites run in appropriate CI pipelines or pre-release gates.
 
-### 3.1. Unit test không chứng minh semantics của LDAP
+### 3.1. Unit Tests Do Not Prove LDAP Semantics
 
-Mockito có thể xác minh service gọi `modifyAttributes`, nhưng không chứng minh:
+Mockito can confirm a service called `modifyAttributes`, yet cannot prove:
 
-- Server chấp nhận object class và attribute theo schema.
-- `ADD_ATTRIBUTE` trả lỗi gì khi giá trị đã tồn tại.
-- `REMOVE_ATTRIBUTE` có bị schema từ chối khi xóa giá trị cuối cùng không.
-- DN equality được xử lý đúng.
-- LDAP Modify request có atomic behavior như mong đợi.
-- JNDI provider và server thực tế có cùng behavior với fake.
+- That the server accepts the object class and attributes per schema.
+- What error `ADD_ATTRIBUTE` returns when a value already exists.
+- Whether `REMOVE_ATTRIBUTE` is rejected by schema when removing the last value.
+- That DN equality is handled accurately.
+- That an LDAP Modify request behaves atomically as expected.
+- That the real JNDI provider and server match your fake's behavior.
 
-Vì vậy, các invariant liên quan đến directory phải có integration test.
+Therefore, directory-related invariants require integration tests.
 
-## 4. Tạo LDAP test environment cô lập
+## 4. Creating an Isolated LDAP Test Environment
 
-Integration test nên kết nối tới directory dùng riêng cho test. Có thể dùng:
+Integration tests must connect to a test-only directory. You can use:
 
-- OpenLDAP chạy trong container.
-- ApacheDS hoặc embedded LDAP server phù hợp với dependency đang dùng.
-- Directory test chuyên dụng đã reset dữ liệu theo mỗi test run.
+- OpenLDAP running in a container.
+- ApacheDS or an embedded LDAP server compatible with your dependencies.
+- A dedicated test directory reset before every test run.
 
-Chọn server gần với môi trường production. Nếu production dùng Active Directory và test chỉ chạy OpenLDAP, cần có bộ kiểm thử bổ sung cho các semantics riêng của AD như ranged retrieval, matching rule và control.
+Pick a server close to production. If production uses Active Directory while tests run only on OpenLDAP, maintain an additional test suite for AD-specific semantics like ranged retrieval, matching rules, and controls.
 
-### 4.1. Dependency test
+### 4.1. Test Dependencies
 
-Ví dụ với Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -114,11 +114,11 @@ dependencies {
 }
 ```
 
-Đây là dependency test chung. Thêm module/container LDAP tương ứng với image và phiên bản server mà dự án chọn; không giả định một image hoặc embedded server thay thế được mọi vendor.
+These are general test dependencies. Add the LDAP module/container matching the server image and version your project uses; never assume a single image or embedded server substitutes for every vendor.
 
-### 4.2. Tách cấu hình test khỏi production
+### 4.2. Separating Test Config from Production
 
-Dùng profile riêng:
+Use a dedicated profile:
 
 ```yaml
 spring:
@@ -134,11 +134,11 @@ app:
       max-attempts: 2
 ```
 
-Thông tin trên chỉ dùng trong môi trường test cô lập. Không dùng credential này trên directory thật. Với Testcontainers, port thường được cấp động; nên lấy endpoint từ container runtime rồi inject vào cấu hình test thay vì cố định port nếu nhiều test run có thể chạy song song.
+These details are strictly for an isolated test environment. Never use these credentials against a real directory. With Testcontainers, ports are usually assigned dynamically; inject the runtime endpoint into test config rather than fixing a port when test runs execute in parallel.
 
-### 4.3. Seed dữ liệu có định danh riêng
+### 4.3. Seeding Data with Isolated Identifiers
 
-Fixture nên dùng một base DN riêng, ví dụ:
+Fixtures should use a dedicated base DN, e.g.:
 
 ```ldif
 dn: ou=testing,dc=example,dc=org
@@ -157,15 +157,15 @@ objectClass: organizationalUnit
 ou: groups
 ```
 
-Tạo entry người dùng và group trong phạm vi này. Mỗi test nên có suffix hoặc employee ID riêng để không xung đột khi chạy song song.
+Create user and group entries within this scope. Each test should use its own unique suffix or employee ID to avoid collisions during parallel runs.
 
-### 4.4. Dọn dữ liệu sau test
+### 4.4. Cleaning Up Data After Tests
 
-`@Transactional` trên test không tự rollback thay đổi LDAP. Dọn entry bằng `LdapTemplate.unbind(...)` hoặc helper xóa test fixture theo DN. Nếu entry có con, xóa child trước parent hoặc dùng helper recursive được giới hạn trong base DN test.
+`@Transactional` on tests does not automatically roll back LDAP mutations. Clean up entries with `LdapTemplate.unbind(...)` or a fixture-cleanup helper keyed by DN. If an entry has children, delete children before parents or use a recursive helper restricted to the test base DN.
 
-Không dùng thao tác cleanup rộng trên base DN dùng chung. Cleanup cần kiểm tra DN nằm trong namespace test và chỉ xóa entry do test tạo.
+Never run broad cleanup sweeps on a shared base DN. Cleanup must verify DNs fall inside the test namespace and delete only test-created entries.
 
-Ví dụ:
+Example:
 
 ```java
 import javax.naming.Name;
@@ -184,25 +184,25 @@ final class LdapFixtureCleaner {
 }
 ```
 
-Ví dụ chỉ xóa một leaf entry. Với cây fixture, hãy lưu danh sách DN đã tạo và dọn theo thứ tự child-first. Tránh dựa vào wildcard DN hoặc search toàn directory để xóa dữ liệu test.
+This example deletes only a leaf entry. For fixture trees, track the list of created DNs and delete in child-first order. Avoid wildcard DNs or directory-wide searches to wipe test data.
 
-## 5. Thiết kế workflow testable
+## 5. Designing a Testable Workflow
 
-Tách coordinator khỏi adapter giúp mô phỏng lỗi mà không cần giả lập LDAP ở mọi test.
+Decoupling the coordinator from adapters lets you simulate failures without faking LDAP in every test.
 
-Một cấu trúc có thể gồm:
+A clean structure can include:
 
-- `ProvisioningCoordinator`: điều phối workflow.
-- `DirectoryProvisioningPort`: tạo, cập nhật, kích hoạt và bù trừ entry LDAP.
-- `IdentityProviderPort`: tạo/disable tài khoản ngoài.
-- `WorkflowStore`: lưu operation ID, trạng thái và step đã hoàn tất.
-- `CompensationWorker`: tiếp tục các hành động bù trừ.
+- `ProvisioningCoordinator`: orchestrates the workflow.
+- `DirectoryProvisioningPort`: creates, updates, activates, and compensates LDAP entries.
+- `IdentityProviderPort`: creates/disables external accounts.
+- `WorkflowStore`: persists operation ID, state, and completed steps.
+- `CompensationWorker`: drives compensating actions.
 
-Coordinator chỉ nên quyết định trạng thái và thứ tự bước. Adapter chịu trách nhiệm idempotency và xác minh kết quả trên hệ thống đích.
+The coordinator should decide only state and step ordering. Adapters handle idempotency and verifying outcomes on target systems.
 
-### 5.1. Unit test bằng failure injection
+### 5.1. Unit Testing via Failure Injection
 
-Ví dụ: directory đã tạo pending entry, identity provider thất bại vĩnh viễn. Coordinator phải chuyển workflow sang trạng thái compensation:
+Example: the directory created a pending entry, then the identity provider fails permanently. The coordinator must transition the workflow into compensation:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -253,13 +253,13 @@ class ProvisioningCoordinatorTest {
 }
 ```
 
-`ProvisioningWorkflow`, `EmployeeIdentity` và exception trong ví dụ là kiểu dữ liệu của ứng dụng. Test xác minh coordinator dừng đúng bước và ghi trạng thái compensation; nó chưa chứng minh entry LDAP thật đã được xử lý bù trừ.
+`ProvisioningWorkflow`, `EmployeeIdentity`, and the exception in this example are application types. The test proves the coordinator halts at the right step and records compensating status; it does not yet prove a real LDAP entry was compensated.
 
-### 5.2. Kiểm thử thứ tự compensation
+### 5.2. Testing Compensation Order
 
-Nếu các bước tạo theo thứ tự LDAP → identity provider → mailbox → group membership, compensation thường cần xử lý các dependency theo chiều ngược. Tuy nhiên, thứ tự thực tế phụ thuộc chính sách và ownership.
+If creation proceeds in the order LDAP → identity provider → mailbox → group memberships, compensation typically unwinds dependencies in reverse. Actual ordering depends on policy and ownership.
 
-Dùng `InOrder` để kiểm tra khi thứ tự là một invariant:
+Use `InOrder` when ordering is a real invariant:
 
 ```java
 import static org.mockito.Mockito.*;
@@ -275,35 +275,35 @@ order.verify(identity).disableIfProvisionedBy(operationId, "E-10042");
 order.verify(directory).quarantineIfOwned(operationId, "E-10042");
 ```
 
-Chỉ kiểm tra thứ tự khi nghiệp vụ thực sự yêu cầu. Một số compensation có thể chạy độc lập hoặc song song; không ép mọi workflow vào một thứ tự cố định nếu không có dependency.
+Only assert ordering when business requirements truly mandate it. Some compensations can run independently or concurrently; avoid locking every workflow into a rigid sequence without real dependencies.
 
-## 6. Kiểm thử compensation không xóa dữ liệu có trước
+## 6. Testing That Compensation Preserves Pre-Existing Data
 
-Đây là một trong những test quan trọng nhất khi cập nhật LDAP. Compensation phải biết workflow đã tạo thay đổi nào.
+This is one of the most critical tests when mutating LDAP. Compensation must know which changes the workflow actually created.
 
-Ví dụ group `cn=engineering` đã có Alice trước khi workflow bắt đầu. Workflow mới yêu cầu thêm Alice nhưng thực tế membership đã tồn tại. Nếu một bước sau thất bại, compensation không được xóa membership có trước đó.
+For example, group `cn=engineering` already contained Alice before the workflow began. A new workflow attempts to add Alice, yet the membership already exists. If a later step fails, compensation must not remove that pre-existing membership.
 
-### 6.1. Lưu ownership của từng thay đổi
+### 6.1. Persisting Ownership of Each Mutation
 
-Khi add membership:
+When adding membership:
 
-1. Đọc trạng thái hiện tại.
-2. Nếu member đã có, ghi nhận `addedByOperation=false`.
-3. Nếu chưa có, gửi `ADD_ATTRIBUTE`.
-4. Nếu server trả duplicate do race, đọc lại và ghi nhận workflow không sở hữu thay đổi đó.
-5. Chỉ ghi nhận `addedByOperation=true` khi thao tác add của workflow đã thành công.
+1. Read current state.
+2. If the member is already present, record `addedByOperation=false`.
+3. If absent, send `ADD_ATTRIBUTE`.
+4. If the server returns duplicate due to a race, re-read and record that this workflow does not own the change.
+5. Record `addedByOperation=true` only when this workflow's add succeeded.
 
-Bản ghi workflow có thể lưu:
+The workflow record can store:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| `operationId` | ID của saga. |
-| `groupDn` | DN của group được cập nhật. |
-| `memberDn` | DN của người dùng. |
-| `addedByOperation` | Workflow có tạo membership này hay không. |
+| `operationId` | Saga ID. |
+| `groupDn` | DN of the updated group. |
+| `memberDn` | User's DN. |
+| `addedByOperation` | Whether this workflow created the membership. |
 | `stepState` | `APPLIED`, `SKIPPED_EXISTING`, `COMPENSATED`. |
 
-### 6.2. Test compensation giữ membership có trước
+### 6.2. Testing That Compensation Keeps Pre-Existing Memberships
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -338,9 +338,9 @@ class MembershipCompensationIT {
 }
 ```
 
-Test này cần fixture directory thật. `ensureMember` trả ownership result; compensation chỉ remove nếu `addedByOperation=true`.
+This test requires a real directory fixture. `ensureMember` returns ownership info; compensation removes the member only if `addedByOperation=true`.
 
-### 6.3. Test compensation chỉ xóa membership do workflow thêm
+### 6.3. Testing That Compensation Removes Only Workflow-Added Memberships
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -363,13 +363,13 @@ void removesMembershipCreatedByThisOperation() {
 }
 ```
 
-Không xóa thành viên cuối cùng nếu object class yêu cầu tối thiểu một giá trị `member` hoặc `uniqueMember`. Fixture nên có một member nền để test chỉ xóa member do operation thêm.
+Never delete the last member if the object class requires at least one `member` or `uniqueMember` value. Fixtures should keep a baseline member so the test deletes only the operation-added member.
 
-## 7. Kiểm thử idempotency và retry
+## 7. Testing Idempotency and Retries
 
-Một workflow có thể chạy lại sau crash hoặc message delivery lặp. Test cần xác minh cùng operation ID không tạo thêm side effect.
+A workflow may re-run after a crash or duplicate message delivery. Tests must prove re-running the same operation ID creates no extra side effects.
 
-### 7.1. Chạy cùng command hai lần
+### 7.1. Running the Same Command Twice
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -389,20 +389,20 @@ void repeatedProvisioningCommandCreatesOneDirectoryEntry() {
 }
 ```
 
-Đây là integration-level assertion: đếm entry thực tế theo operation ID. Không chỉ verify mock `createPending` được gọi một lần, vì adapter có thể được gọi lại nhưng phải xử lý idempotently.
+This is an integration-level assertion: counting real entries matching the operation ID. Do not merely verify a mock `createPending` was called once, since the adapter may be called again and must handle repeats idempotently.
 
-### 7.2. Timeout sau khi LDAP đã commit
+### 7.2. Timeout After LDAP Already Committed
 
-Mô phỏng tình huống:
+Simulate this scenario:
 
-1. Adapter gửi create.
-2. LDAP server ghi entry thành công.
-3. Adapter giả lập mất response và ném timeout.
-4. Workflow retry.
-5. Adapter đọc lại entry theo business key/operation ID.
-6. Workflow nhận ra thao tác đã thành công và tiếp tục.
+1. Adapter sends create.
+2. LDAP server writes the entry successfully.
+3. Adapter simulates lost response and throws timeout.
+4. Workflow retries.
+5. Adapter reads back the entry by business key/operation ID.
+6. Workflow recognizes the step succeeded and proceeds.
 
-Test phải xác minh không có entry trùng và state cuối cùng là đúng. Có thể dùng decorator/fake adapter để ném timeout sau khi delegate thực hiện thao tác thật:
+Tests must verify zero duplicate entries and accurate final state. You can use a decorator/fake adapter that throws a timeout after the delegate performs the real operation:
 
 ```java
 public final class CommitThenTimeoutDirectoryPort
@@ -443,51 +443,51 @@ public final class CommitThenTimeoutDirectoryPort
 }
 ```
 
-Ví dụ decorator chỉ minh họa failure injection; state `failAfterFirstCreate` cần được bảo vệ nếu test gọi từ nhiều thread. Production adapter không nên dựa vào biến trong bộ nhớ để bảo đảm idempotency.
+This decorator illustrates failure injection only; guard `failAfterFirstCreate` if tests call it from multiple threads. Production adapters must never rely on in-memory fields for idempotency.
 
-### 7.3. Phân loại retry
+### 7.3. Retry Classification
 
-| Lỗi | Kết quả mong đợi |
+| Error | Expected outcome |
 | --- | --- |
-| Connection reset trước khi request tới server | Retry theo backoff. |
-| Timeout sau khi server đã commit | Đọc trạng thái rồi mới retry. |
-| `entryAlreadyExists` và operation ID khớp | Coi là đã đạt trạng thái mong muốn. |
-| `entryAlreadyExists` nhưng owner khác | Conflict/manual review. |
-| `objectClassViolation` | Không retry mù; báo lỗi schema/dữ liệu. |
-| Insufficient access rights | Không retry liên tục; cảnh báo quyền. |
-| Server busy/unavailable | Retry có giới hạn. |
-| Compensation timeout | Ghi compensation pending và retry riêng. |
+| Connection reset before request reaches server | Retry with backoff. |
+| Timeout after server committed | Read state before retrying. |
+| `entryAlreadyExists` with matching operation ID | Treat desired state as reached. |
+| `entryAlreadyExists` with different owner | Conflict / manual review. |
+| `objectClassViolation` | Do not retry blindly; report schema/data error. |
+| Insufficient access rights | Do not retry continuously; alert on permissions. |
+| Server busy/unavailable | Bounded retries. |
+| Compensation timeout | Persist compensation pending and retry separately. |
 
-Không gom mọi `NamingException` vào một retry policy. Adapter cần phân loại LDAP result code và nguyên nhân transport.
+Never lump all `NamingException` subtypes into a single retry policy. Adapters must classify LDAP result codes and transport causes.
 
-## 8. Kiểm thử cập nhật đồng thời
+## 8. Testing Concurrent Updates
 
-Concurrent update có thể gây:
+Concurrent updates can cause:
 
-- Lost update khi hai writer cùng replace toàn bộ tập attribute.
-- Duplicate operation khi hai worker cùng tạo entry.
-- Compensation xóa nhầm thay đổi của workflow khác.
-- State transition bị worker cũ ghi đè.
-- Search trả kết quả stale do replication.
+- Lost updates when two writers replace the entire attribute value set.
+- Duplicate operations when two workers create the same entry.
+- Compensation accidentally deleting another workflow's change.
+- State transitions overwritten by a stale worker.
+- Searches returning stale results due to replication.
 
-Test phải tạo overlap thực sự giữa các thao tác. Chỉ chạy hai test tuần tự không thể chứng minh xử lý đồng thời.
+Tests must create genuine overlap between operations. Running two tests sequentially cannot prove concurrent safety.
 
-### 8.1. Phân biệt ADD với read-modify-write
+### 8.1. Distinguishing `ADD` from Read-Modify-Write
 
-Giả sử một group có member A. Hai worker muốn thêm B và C.
+Suppose a group has member A. Two workers want to add B and C.
 
-**Cách có nguy cơ mất cập nhật:**
+**Approach risking lost updates:**
 
-1. Worker 1 đọc `{A}`.
-2. Worker 2 đọc `{A}`.
-3. Worker 1 replace thành `{A, B}`.
-4. Worker 2 replace thành `{A, C}`.
+1. Worker 1 reads `{A}`.
+2. Worker 2 reads `{A}`.
+3. Worker 1 replaces with `{A, B}`.
+4. Worker 2 replaces with `{A, C}`.
 
-Kết quả cuối có thể là `{A, C}`; member B bị mất.
+Final state can end up `{A, C}`; member B is lost.
 
-**Cách phù hợp hơn khi chỉ thêm từng giá trị:** mỗi worker gửi `ADD_ATTRIBUTE` cho đúng member của mình. LDAP server xử lý từng Modify request trên entry; hai giá trị khác nhau có thể được giữ lại mà không cần client replace snapshot cũ.
+**Better approach when adding individual values:** each worker sends `ADD_ATTRIBUTE` for its own member. The LDAP server processes each Modify request on the entry; both distinct values are preserved without clients replacing stale snapshots.
 
-### 8.2. Integration test hai writer thêm hai member khác nhau
+### 8.2. Integration Test: Two Writers Adding Two Different Members
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -542,13 +542,13 @@ class ConcurrentMembershipIT {
 }
 ```
 
-Đoạn test giả định `membershipService.addMember` gửi `ADD_ATTRIBUTE` cho một giá trị, không đọc rồi replace toàn bộ collection. `CountDownLatch` tạo điểm bắt đầu chung để tăng khả năng hai thao tác overlap; không dùng `Thread.sleep` để cố tạo race.
+This test assumes `membershipService.addMember` sends `ADD_ATTRIBUTE` for one value rather than reading and replacing the full collection. `CountDownLatch` aligns both workers at a shared starting gate to maximize overlap; never use `Thread.sleep` to try creating races.
 
-Nếu test chạy song song với test khác, mỗi test phải dùng group DN riêng. Cần đặt timeout cho `ready.await()`/`Future.get()` trong suite thực tế để test không treo vô hạn.
+If tests run in parallel with others, each test must use its own group DN. Always enforce timeouts on `ready.await()` and `Future.get()` so tests never hang indefinitely.
 
-### 8.3. Test phát hiện lost update
+### 8.3. Test Exposing Lost Updates
 
-Để chứng minh một implementation read-modify-write không an toàn, chèn barrier ngay sau khi cả hai worker đã đọc cùng snapshot:
+To demonstrate an unsafe read-modify-write implementation, insert a barrier right after both workers read the same snapshot:
 
 ```java
 Set<Name> snapshot = membershipService.readMembers(groupDn);
@@ -560,27 +560,27 @@ replacement.add(myMember);
 membershipService.replaceMembers(groupDn, replacement);
 ```
 
-Test điều khiển hai worker cùng đọc `{A}`, sau đó cho lần lượt replace `{A, B}` và `{A, C}`. Cuối test, nếu chỉ còn một trong hai member mới, test đã tái hiện lost update.
+The test coordinates two workers reading `{A}` together, then sequentially replacing with `{A, B}` and `{A, C}`. At the end, if only one of the two new members remains, the test reproduced a lost update.
 
-Test kiểu này có ích khi kiểm chứng một implementation cũ hoặc regression. Sau khi chuyển sang `ADD_ATTRIBUTE` hoặc concurrency control, test acceptance phải xác minh cả B và C đều tồn tại.
+Such tests are valuable for verifying legacy implementations or regressions. After switching to `ADD_ATTRIBUTE` or concurrency control, acceptance tests must confirm both B and C persist.
 
-## 9. Kiểm thử cập nhật cùng một giá trị
+## 9. Testing Concurrent Updates to the Same Value
 
-Hai worker có thể đồng thời thêm cùng một member:
+Two workers may concurrently add the same member:
 
-- Worker đầu tiên add thành công.
-- Worker thứ hai có thể nhận LDAP result `attributeOrValueExists`.
+- The first worker adds successfully.
+- The second worker may receive LDAP result `attributeOrValueExists`.
 
-Đây không nhất thiết là lỗi nghiệp vụ. Adapter cần đọc lại entry và xác minh member đã tồn tại; nếu đúng, trả kết quả idempotent. Nếu lỗi thuộc attribute khác hoặc DN khác, không được bỏ qua.
+This is not necessarily a business error. The adapter should re-read the entry and verify the member is present; if so, return an idempotent result. If the error applies to another attribute or DN, never ignore it.
 
-Test cần xác minh:
+Tests must verify:
 
-1. Chỉ có một giá trị member trong directory.
-2. Cả hai workflow đều nhận kết quả cuối là member đã tồn tại.
-3. Ownership được ghi chính xác: workflow thực sự add thành công mới sở hữu side effect; workflow gặp duplicate không được tự nhận ownership.
-4. Compensation của workflow thứ hai không xóa member do workflow thứ nhất thêm.
+1. Only one member value exists in the directory.
+2. Both workflows observe a final result confirming membership exists.
+3. Ownership is recorded accurately: only the workflow that actually added the value owns the side effect; the workflow seeing a duplicate must not claim ownership.
+4. Compensation on the second workflow does not remove the member added by the first workflow.
 
-### 9.1. Ví dụ kiểm tra duplicate add
+### 9.1. Duplicate Add Test Example
 
 ```java
 @Test
@@ -600,19 +600,19 @@ void concurrentDuplicateAddsDoNotCreateDuplicateMembership() throws Exception {
 }
 ```
 
-Helper `runConcurrently` cần đồng bộ start bằng latch và lấy kết quả của cả hai future. Với LDAP attribute semantics, giá trị trùng không được lưu như hai phần tử độc lập; nhưng response của request thứ hai vẫn có thể là duplicate-value error.
+The `runConcurrently` helper synchronizes startup via latches and awaits both futures. Under LDAP attribute semantics, duplicate values are never stored twice; however, the second request's response may still report a duplicate-value error.
 
-## 10. Kiểm thử optimistic concurrency
+## 10. Testing Optimistic Concurrency
 
-Nếu ứng dụng lưu workflow state trong SQL, dùng version để ngăn worker cũ ghi đè state mới. Test cần có hai transaction cùng đọc một version:
+When storing workflow state in SQL, use a version column to prevent stale workers from overwriting newer state. Tests should start two transactions reading the same version:
 
-1. Worker A đọc version 4.
-2. Worker B đọc version 4.
-3. Worker A cập nhật state và version thành 5.
-4. Worker B cập nhật với expected version 4.
-5. Update của B phải thất bại vì không còn version phù hợp.
+1. Worker A reads version 4.
+2. Worker B reads version 4.
+3. Worker A updates state and bumps version to 5.
+4. Worker B updates with expected version 4.
+5. Worker B's update must fail because the version no longer matches.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 UPDATE provisioning_workflow
@@ -622,33 +622,33 @@ WHERE operation_id = :operationId
   AND version = :expectedVersion;
 ```
 
-Test assert đúng một worker update thành công và worker còn lại phải reload state hoặc chuyển conflict handling. Không để worker B tiếp tục side effect LDAP dựa trên snapshot cũ.
+Tests assert exactly one worker succeeds and the other reloads state or enters conflict handling. Never allow Worker B to continue issuing LDAP side effects from a stale snapshot.
 
 ### 10.1. LDAP Assertion Control
 
-LDAP Assertion Control (RFC 4528) cho phép client yêu cầu server chỉ thực hiện operation nếu một filter assertion vẫn đúng tại thời điểm xử lý. Server phải hỗ trợ control này; client cũng cần gửi control đúng cách.
+The LDAP Assertion Control (RFC 4528) lets a client ask the server to perform an operation only if a filter assertion holds at processing time. The server must support this control and the client must attach it properly.
 
-Ví dụ điều kiện khái niệm:
+Conceptual assertion:
 
 `(&(employeeId=E-10042)(appVersion=7))`
 
-Chỉ update entry khi employee ID và version vẫn khớp. Nếu một writer khác đã tăng version, server trả lỗi assertion failed thay vì âm thầm ghi đè.
+Update the entry only if employee ID and version still match. If another writer incremented the version, the server returns an assertion-failed error instead of overwriting silently.
 
-Không giả định mọi directory hỗ trợ Assertion Control hoặc `LdapTemplate` tự bật control. Khi dùng control, test cần:
+Never assume every directory supports Assertion Control or that `LdapTemplate` enables it automatically. When using this control, tests should:
 
-- Kiểm tra Root DSE/capability hoặc tài liệu server để xác nhận support.
-- Gửi control qua API phù hợp với provider.
-- Xác minh request thành công khi assertion đúng.
-- Xác minh request thất bại và dữ liệu không đổi khi assertion sai.
-- Kiểm tra behavior trên đúng vendor/version production.
+- Inspect Root DSE capabilities or server docs to confirm support.
+- Send the control via the provider's supported API.
+- Verify the request succeeds when the assertion holds.
+- Verify the request fails and leaves data unchanged when the assertion fails.
+- Verify behavior on the production vendor/version.
 
-Nếu server không hỗ trợ, dùng coordinator/lock hoặc giảm số writer cùng sở hữu dữ liệu.
+If the server lacks support, use a coordinator/lock or reduce concurrent writers owning the same record.
 
-## 11. Kiểm thử nhiều LDAP operation và giới hạn atomicity
+## 11. Testing Multiple LDAP Operations and Atomicity Limits
 
-Một LDAP Modify request có thể gồm nhiều `ModificationItem`. Nếu request thất bại do schema hoặc constraint, test nên xác minh server không để entry ở trạng thái chỉ áp dụng một phần các modification trong request.
+A single LDAP Modify request can carry multiple `ModificationItem` entries. If the request fails due to schema or constraints, tests should verify the server does not leave the entry with only part of the request applied.
 
-Ví dụ request cùng cập nhật hai attribute:
+Example request updating two attributes together:
 
 ```java
 ModificationItem[] changes = {
@@ -663,42 +663,42 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(personDn, changes);
 ```
 
-Đây là một request trên một entry. Nếu ứng dụng gọi hai lần `modifyAttributes` trên hai DN, hai request đó không tạo một transaction chung.
+This is a single request on one entry. If the app calls `modifyAttributes` twice across two DNs, those two requests do not form a shared transaction.
 
-### 11.1. Test atomicity trong một entry
+### 11.1. Testing Single-Entry Atomicity
 
-Thiết kế fixture sao cho modification thứ hai vi phạm schema hoặc constraint. Gửi một Modify request chứa cả hai thay đổi, sau đó đọc lại entry và xác minh thay đổi đầu tiên cũng không bị áp dụng nếu server tuân thủ atomic semantics của LDAP Modify.
+Construct a fixture where the second modification violates schema or constraints. Send one Modify request carrying both changes, then re-read the entry and confirm the first change was not applied either when the server follows LDAP Modify atomicity.
 
-Không dùng một fixture gây lỗi không xác định; hãy chọn constraint đã biết trên directory test và kiểm tra result code cụ thể theo server.
+Avoid fixtures producing unpredictable errors; pick a known constraint on the test directory and assert the server-specific result code.
 
-### 11.2. Test workflow nhiều entry
+### 11.2. Testing Multi-Entry Workflows
 
-Nếu workflow cập nhật group A rồi group B:
+If a workflow updates Group A then Group B:
 
-- Cho A thành công.
-- Làm B thất bại.
-- Xác minh workflow state ghi nhận A đã hoàn tất.
-- Chạy compensation cho A theo ownership.
-- Xác minh B không bị đánh dấu thành công.
-- Chạy lại workflow và xác minh không tạo side effect trùng.
+- Let A succeed.
+- Force B to fail.
+- Verify workflow state records A as applied.
+- Run compensation on A per ownership.
+- Verify B is not marked applied.
+- Re-run the workflow and verify zero duplicate side effects.
 
-Đây là test saga, không phải test LDAP transaction.
+This is saga testing, not LDAP transaction testing.
 
-## 12. Kiểm thử replication lag và consistency
+## 12. Testing Replication Lag and Consistency
 
-Trong topology có nhiều LDAP node, một write thành công trên writer không bảo đảm replica đọc thấy ngay.
+In multi-node LDAP topologies, a successful write on the writer does not guarantee replicas immediately reflect it.
 
-Test cần phân biệt:
+Tests must distinguish:
 
-- Writer chưa commit.
-- Writer commit nhưng response bị mất.
-- Writer commit và replica chưa replicate.
-- Replica đã replicate nhưng client đang đọc nhầm search base/endpoint.
-- ACL hoặc referral khiến search không trả entry.
+- Writer has not committed yet.
+- Writer committed, response was lost.
+- Writer committed, replica has not replicated yet.
+- Replica replicated, client is reading the wrong search base/endpoint.
+- ACLs or referrals prevented the search from returning the entry.
 
-### 12.1. Không dùng sleep để đợi replication
+### 12.1. Never Use Fixed Sleep to Wait for Replication
 
-Thay vì `Thread.sleep(5000)` cố định, dùng polling có deadline và điều kiện rõ ràng:
+Instead of a hardcoded `Thread.sleep(5000)`, poll with an explicit deadline and predicate:
 
 ```java
 public void awaitVisible(
@@ -722,29 +722,29 @@ public void awaitVisible(
 }
 ```
 
-Đây là polling có deadline, không phải bảo đảm replication. Trong test thực tế, `exists` cần đọc đúng replica cần kiểm tra; interval/timeout phải phù hợp môi trường. Với test unit, thay clock/scheduler bằng abstraction để không chờ thời gian thật.
+This is deadline-bounded polling, not a replication guarantee. In real tests, `exists` must query the target replica; interval and timeout must fit the environment. In unit tests, abstract clock/scheduler dependencies so tests never wait on wall-clock time.
 
-### 12.2. Kiểm thử không compensation nhầm do replica stale
+### 12.2. Testing That Stale Replicas Do Not Trigger Wrong Compensation
 
-1. Tạo entry trên writer.
-2. Làm read replica trả kết quả stale hoặc dùng stub reader mô phỏng lag.
-3. Chạy reconciliation.
-4. Xác minh workflow chuyển `VERIFY_PENDING`/retry thay vì xóa hoặc tạo lại entry.
-5. Cho replica thấy entry.
-6. Chạy lại reconciliation và xác minh workflow hoàn tất.
+1. Create entry on writer.
+2. Have the read replica return stale state or use a stub reader simulating lag.
+3. Run reconciliation.
+4. Verify workflow enters `VERIFY_PENDING`/retry rather than deleting or recreating the entry.
+5. Make the entry visible on the replica.
+6. Re-run reconciliation and verify the workflow completes.
 
-Không cần ép một LDAP test container đơn lẻ mô phỏng replication. Có thể kiểm thử logic workflow bằng fake replica reader, sau đó có bộ test topology thật nếu production yêu cầu bảo đảm vendor-specific.
+You do not need to force a single LDAP test container to simulate replication. Test workflow logic using a fake stale replica reader, backed by a real-topology suite when production requires vendor-specific guarantees.
 
-## 13. Kiểm thử outbox, inbox và duplicate event
+## 13. Testing Outbox, Inbox, and Duplicate Events
 
-Nếu workflow ghi trạng thái và event vào outbox cùng một database transaction, test cần xác minh:
+When a workflow writes state and an outbox event in the same database transaction, tests should confirm:
 
-- Khi transaction rollback, cả workflow update và outbox row đều không tồn tại.
-- Khi transaction commit, cả hai cùng tồn tại.
-- Publisher crash sau khi gửi nhưng trước khi mark sent có thể gửi event lại.
-- Consumer dedupe theo event ID và chỉ áp dụng business change một lần.
+- On transaction rollback, neither workflow update nor outbox row exists.
+- On transaction commit, both exist together.
+- A publisher crashing after sending yet before marking sent may redeliver the event.
+- Consumers deduplicate by event ID and apply business effects only once.
 
-### 13.1. Test consumer nhận event trùng
+### 13.1. Testing Duplicate Event Delivery at Consumers
 
 ```java
 @Test
@@ -761,204 +761,204 @@ void duplicateEventIsAppliedOnlyOnce() {
 }
 ```
 
-Hai lần gọi consumer phải tạo cùng kết quả cuối như một lần gọi. Nếu consumer gọi LDAP, test phải xác minh trạng thái LDAP cuối cùng thay vì chỉ đếm số lần mock được gọi.
+Invoking the consumer twice must yield the same final state as invoking it once. If the consumer calls LDAP, assert final LDAP state rather than merely counting mock invocations.
 
-## 14. Kiểm thử Spring transaction không rollback LDAP
+## 14. Testing That Spring Transactions Do Not Roll Back LDAP
 
-Một test dễ gây hiểu nhầm là:
+A misleading test pattern looks like:
 
 ```java
 @Test
 @Transactional
 void databaseRollbackDoesNotUndoLdapWrite() {
-    // Ghi một entry LDAP.
-    // Gây lỗi để transaction database rollback.
+    // Write an LDAP entry.
+    // Throw an error so the database transaction rolls back.
 }
 ```
 
-Khi test method kết thúc, transaction manager có thể rollback database test data nhưng LDAP entry vẫn tồn tại. Vì thế:
+When the test method finishes, the transaction manager may roll back database test data while the LDAP entry stays behind. Therefore:
 
-- Cleanup LDAP phải tường minh.
-- Không dựa vào `@Rollback` để xóa LDAP fixture.
-- Nếu test dùng nhiều transaction manager, khai báo rõ manager được áp dụng.
-- Kiểm tra cả database và directory sau failure.
+- LDAP cleanup must be explicit.
+- Never rely on `@Rollback` to delete LDAP fixtures.
+- When tests use multiple transaction managers, declare explicitly which manager applies.
+- Inspect both database and directory after failures.
 
-Một test tốt chứng minh rằng workflow gọi compensation hoặc reconciliation để xử lý LDAP side effect, chứ không kỳ vọng database rollback tự làm điều đó.
+A good test demonstrates that the workflow invokes compensation or reconciliation to clean up LDAP side effects, rather than expecting database rollback to do it.
 
-## 15. Tránh test flaky và race không tái lập
+## 15. Avoiding Flaky Tests and Unreproducible Races
 
-Concurrency test thường thất bại ngẫu nhiên nếu thiếu điều khiển thời điểm.
+Concurrency tests fail intermittently without timing control.
 
-Thực hành:
+Practices:
 
-- Dùng `CountDownLatch`, `CyclicBarrier` hoặc test hook để đồng bộ điểm bắt đầu.
-- Không dựa vào `Thread.sleep` để tạo race.
-- Đặt timeout cho mọi `await`, `Future.get` và test method.
-- Dùng DN/operation ID riêng cho từng test.
-- Dùng một LDAP server ổn định trong cùng test run; tránh restart server khi worker còn hoạt động.
-- Đóng executor trong `finally`.
-- Đọc lại trạng thái directory sau khi tất cả future hoàn tất.
-- Chạy lặp concurrency test nhiều lần trong pipeline phù hợp để phát hiện race hiếm.
-- Ghi lại operation ID và DN test khi thất bại, nhưng không log secret.
+- Use `CountDownLatch`, `CyclicBarrier`, or test hooks to align starting gates.
+- Never rely on `Thread.sleep` to trigger races.
+- Put timeouts on all `await`, `Future.get`, and test methods.
+- Give every test its own DN/operation ID.
+- Keep one stable LDAP server per test run; avoid restarting the server while workers are active.
+- Shut down executors inside `finally`.
+- Re-read directory state after all futures finish.
+- Run concurrency suites multiple times in an appropriate pipeline to surface rare races.
+- Log operation ID and test DN on failures, without logging secrets.
 
-Nếu test chỉ thất bại khi chạy song song với test khác, kiểm tra fixture dùng chung, cleanup quá rộng và shared mutable state trong test support.
+If a test fails only when run in parallel with others, audit shared fixtures, overly broad cleanups, and shared mutable state in test helpers.
 
-## 16. Ma trận kiểm thử đầy đủ
+## 16. Comprehensive Test Matrix
 
-| Nhóm | Trường hợp | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Compensation | Bước identity thất bại sau LDAP create | Workflow chuyển compensating và entry được quarantine/xóa theo ownership. |
-| Compensation | Membership đã tồn tại trước workflow | Compensation không xóa membership đó. |
-| Compensation | Membership do workflow thêm | Compensation chỉ xóa đúng membership đó. |
-| Compensation | Compensation timeout | Trạng thái bù trừ được lưu và retry được. |
-| Idempotency | Cùng operation ID chạy hai lần | Không tạo thêm entry/account/membership. |
-| Idempotency | Timeout sau LDAP commit | Adapter đọc lại trạng thái trước khi retry. |
-| Idempotency | Duplicate add cùng member | Một giá trị tồn tại; ownership chính xác. |
-| Concurrency | Hai writer add hai member khác nhau | Cả hai member đều còn. |
-| Concurrency | Hai writer add cùng member | Không có side effect trùng; duplicate được phân loại. |
-| Concurrency | Hai writer replace cùng snapshot | Test phát hiện lost update. |
-| Concurrency | Optimistic version cũ | Chỉ một update thành công. |
-| LDAP protocol | Một Modify request có nhiều changes | Không có partial apply khi request bị từ chối theo semantics server. |
-| Workflow | Bước LDAP A thành công, LDAP B thất bại | A được compensation hoặc workflow resume đúng. |
-| Replication | Replica chưa thấy entry | Không kết luận write thất bại hoặc compensation nhầm. |
-| Outbox | DB transaction rollback | Workflow và outbox cùng rollback. |
-| Inbox | Event được giao hai lần | Consumer áp dụng nghiệp vụ một lần. |
-| Cleanup | Test kết thúc | Chỉ fixture trong namespace test bị xóa. |
+| Compensation | Identity step fails after LDAP create | Workflow enters compensating state; entry is quarantined/deleted per ownership. |
+| Compensation | Membership existed before workflow | Compensation leaves that membership intact. |
+| Compensation | Membership added by workflow | Compensation removes only that membership. |
+| Compensation | Compensation timeout | Compensating state is persisted and retryable. |
+| Idempotency | Same operation ID executed twice | No extra entries, accounts, or memberships created. |
+| Idempotency | Timeout after LDAP commit | Adapter reads state before retrying. |
+| Idempotency | Duplicate add of same member | Single value present; ownership accurate. |
+| Concurrency | Two writers add two different members | Both members remain present. |
+| Concurrency | Two writers add the same member | No duplicate side effects; duplicate classified properly. |
+| Concurrency | Two writers replace same snapshot | Test detects lost update. |
+| Concurrency | Stale optimistic version | Only one update succeeds. |
+| LDAP protocol | One Modify request with multiple changes | No partial apply when rejected per server semantics. |
+| Workflow | LDAP step A succeeds, LDAP step B fails | A is compensated or workflow resumes accurately. |
+| Replication | Replica has not seen entry yet | Does not conclude write failed or compensate erroneously. |
+| Outbox | DB transaction rollback | Both workflow and outbox roll back together. |
+| Inbox | Event delivered twice | Consumer applies business logic once. |
+| Cleanup | Test finishes | Only fixtures in test namespace are deleted. |
 
-## 17. Quan sát kết quả và chẩn đoán
+## 17. Observing Results and Diagnosing Failures
 
-Khi một concurrency test thất bại, cần đủ dữ liệu để tái dựng lịch thực thi:
+When a concurrency test fails, collect enough context to reconstruct the execution timeline:
 
-- Operation ID của mỗi workflow.
-- DN của entry/group liên quan.
+- Operation ID of each workflow.
+- DN of affected entries/groups.
 - Worker/thread ID.
-- Thời điểm bắt đầu/kết thúc từng LDAP operation.
-- LDAP result code và loại exception.
-- Version/state trước và sau update.
-- Ownership marker của side effect.
-- Endpoint/replica được đọc hoặc ghi.
-- Trạng thái outbox/inbox nếu có.
+- Start/end timestamps of each LDAP operation.
+- LDAP result code and exception class.
+- Version/state before and after updates.
+- Side-effect ownership markers.
+- Endpoint/replica read or written.
+- Outbox/inbox state if applicable.
 
-Không ghi password, bind credential, access token, private key hoặc binary payload. Dùng DN/employee ID giả lập trong test và che dữ liệu cá nhân trong log.
+Never log passwords, bind credentials, access tokens, private keys, or binary payloads. Use synthetic DNs/employee IDs in tests and mask personal data in logs.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Điều cần phát hiện |
+| Metric | What it catches |
 | --- | --- |
-| Compensation success/failure | Side effect nào khó thu hồi. |
-| Retry count theo LDAP result code | Lỗi tạm thời hay lỗi schema/quyền bị retry sai. |
-| Duplicate operation count | Request/event lặp hoặc idempotency chưa đúng. |
-| Optimistic lock conflict | Workflow đang bị nhiều worker xử lý. |
-| LDAP modify latency | Directory chậm hoặc quá tải. |
-| Reconciliation mismatch | Dữ liệu giữa các hệ thống đang lệch. |
-| Replica visibility delay | Read-after-write chưa đạt yêu cầu. |
+| Compensation success/failure | Which side effects are hard to undo. |
+| Retry count by LDAP result code | Transient errors vs. schema/permission errors wrongly retried. |
+| Duplicate operation count | Repeated requests/events or flawed idempotency. |
+| Optimistic lock conflicts | Multiple workers contending on the same workflow. |
+| LDAP modify latency | Slow or overloaded directory. |
+| Reconciliation mismatches | Drift between systems. |
+| Replica visibility delay | Read-after-write SLAs missed. |
 
-## 18. Lỗi kiểm thử thường gặp
+## 18. Common Testing Mistakes
 
-| Cách kiểm thử sai | Vì sao không đủ | Cách cải thiện |
+| Mistake | Why it is insufficient | How to improve |
 | --- | --- | --- |
-| Chỉ verify `modifyAttributes` được gọi | Không biết server đã ghi đúng hay chưa. | Đọc lại entry từ LDAP test server. |
-| Dùng `@Transactional` để rollback LDAP fixture | LDAP không tham gia transaction manager JDBC mặc định. | Cleanup LDAP tường minh. |
-| Chỉ test happy path | Không phát hiện side effect dở dang. | Inject failure sau mỗi bước. |
-| Compensation luôn unbind DN | Có thể xóa entry có trước hoặc do actor khác sở hữu. | Lưu ownership và kiểm tra trước khi xóa. |
-| Retry mọi `NamingException` | Lặp cả lỗi schema/quyền/conflict. | Phân loại result code và transport failure. |
-| Hai thread chạy gần nhau bằng sleep | Không tái lập được race. | Dùng latch/barrier tại điểm đọc/ghi. |
-| Test replace tập membership nhưng không kiểm tra concurrent update | Bỏ sót lost update. | Cho hai worker cùng đọc snapshot rồi xác minh cả hai thay đổi. |
-| Đọc từ một replica rồi kết luận dữ liệu mất | Có thể replication lag hoặc ACL. | Kiểm tra authoritative endpoint và trạng thái hội tụ. |
-| Chỉ kiểm tra số lần mock được gọi | Không xác minh kết quả cuối trong directory. | Assert entry, attribute và workflow state thực tế. |
-| Cleanup toàn OU dùng chung | Có thể xóa dữ liệu test khác hoặc dữ liệu ngoài test. | DN namespace riêng và cleanup theo danh sách fixture. |
+| Asserting only that `modifyAttributes` was called | Cannot tell if the server persisted changes properly. | Re-read entry from the test LDAP server. |
+| Using `@Transactional` to roll back LDAP fixtures | LDAP does not participate in standard JDBC transaction managers. | Perform explicit LDAP cleanup. |
+| Testing only happy paths | Misses partial side effects. | Inject failures after every step. |
+| Always unbinding DN during compensation | May delete pre-existing entries or entries owned by another actor. | Track ownership and verify before deleting. |
+| Retrying every `NamingException` | Retries schema, permission, and conflict errors needlessly. | Classify result codes and transport failures. |
+| Running two threads near each other via `sleep` | Cannot reliably reproduce races. | Use latches/barriers at read/write points. |
+| Testing membership replacement without concurrent overlap | Misses lost updates. | Have two workers read the same snapshot and verify both changes survive. |
+| Reading one replica and concluding data was lost | May be replication lag or ACLs. | Query authoritative endpoint and check convergence state. |
+| Asserting only mock invocation counts | Fails to check final directory state. | Assert real entries, attributes, and workflow state. |
+| Wiping a shared OU during cleanup | Risks deleting other tests' or non-test data. | Isolate DN namespaces and clean up by tracked fixture list. |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-**Bài 1.** LDAP đã tạo entry nhưng identity provider trả timeout. Test nên xác minh điều gì trước khi retry?
+**Exercise 1.** LDAP created the entry, then the identity provider timed out. What should the test verify before retrying?
 
-**Đáp án:** Đọc entry theo business key/operation ID và query trạng thái identity provider nếu API hỗ trợ idempotency key. Timeout không chứng minh thao tác chưa commit.
+**Answer:** Look up the entry by business key/operation ID and query identity provider state if the API supports idempotency keys. A timeout does not prove an operation failed to commit.
 
-**Bài 2.** Một membership đã tồn tại trước workflow. Compensation có được remove member đó không?
+**Exercise 2.** A membership existed before the workflow started. Should compensation remove that member?
 
-**Đáp án:** Không. Workflow không sở hữu thay đổi này; cần lưu `addedByOperation=false` và giữ membership sau compensation.
+**Answer:** No. The workflow does not own that change; persist `addedByOperation=false` and preserve the membership during compensation.
 
-**Bài 3.** Hai worker cùng đọc `{A}` rồi replace lần lượt `{A,B}` và `{A,C}`. Kết quả nào cho thấy lost update?
+**Exercise 3.** Two workers both read `{A}`, then replace with `{A,B}` and `{A,C}`. Which outcome reveals a lost update?
 
-**Đáp án:** Tập cuối chỉ còn `{A,B}` hoặc `{A,C}` thay vì giữ cả B và C. Test cần đồng bộ hai worker sau khi đọc snapshot để tái hiện race.
+**Answer:** The final set contains only `{A,B}` or `{A,C}` instead of preserving both B and C. Tests must synchronize both workers after reading the snapshot to reproduce the race.
 
-**Bài 4.** Hai worker cùng add một member. Vì sao một worker có thể nhận `attributeOrValueExists`?
+**Exercise 4.** Two workers concurrently add the same member. Why might one receive `attributeOrValueExists`?
 
-**Đáp án:** Worker còn lại đã add giá trị trước. Adapter cần đọc lại và coi là trạng thái đã đạt nếu đúng member/group; worker không thực sự tạo membership không được nhận ownership.
+**Answer:** The other worker added the value first. The adapter must re-read and treat it as desired state reached for the matching member/group; the worker that did not actually create the membership must not claim ownership.
 
-**Bài 5.** Một test có `@Transactional` rollback database nhưng LDAP entry vẫn còn. Đây có phải lỗi Spring không?
+**Exercise 5.** A test has `@Transactional` roll back the database, yet the LDAP entry remains. Is that a Spring bug?
 
-**Đáp án:** Không. LDAP là resource ngoài transaction manager JDBC thông thường. Test phải cleanup LDAP hoặc kiểm tra compensation riêng.
+**Answer:** No. LDAP is a resource outside standard JDBC transaction managers. Tests must clean up LDAP explicitly or test dedicated compensation.
 
-**Bài 6.** Vì sao cần test `ADD_ATTRIBUTE` và `REPLACE_ATTRIBUTE` riêng?
+**Exercise 6.** Why test `ADD_ATTRIBUTE` and `REPLACE_ATTRIBUTE` separately?
 
-**Đáp án:** Add chỉ thêm giá trị cụ thể; replace thay toàn bộ tập. Replace dựa trên snapshot cũ có thể xóa cập nhật của writer khác.
+**Answer:** Add appends only the specified value; replace overwrites the whole set. Replacing from a stale snapshot can wipe another writer's updates.
 
-**Bài 7.** Có thể dùng LDAP Assertion Control cho mọi server không?
+**Exercise 7.** Can LDAP Assertion Control be used on every server?
 
-**Đáp án:** Không. Cần xác minh server hỗ trợ control và client gửi đúng request control; test cả assertion đúng và sai trên đúng vendor/version.
+**Answer:** No. Verify server support for the control and ensure the client sends the request control properly; test both passing and failing assertions on your target vendor/version.
 
-**Bài 8.** Reconciliation đọc replica chưa thấy entry vừa ghi. Có nên chạy compensation xóa workflow không?
+**Exercise 8.** Reconciliation reads a replica that has not yet received a newly written entry. Should compensation delete the workflow?
 
-**Đáp án:** Không. Trước hết xác minh writer, ACL và replication lag; có thể chờ hội tụ rồi đọc lại.
+**Answer:** No. First check the writer, ACLs, and replication lag; wait for convergence and re-read if appropriate.
 
-## 20. Checklist trước khi merge
+## 20. Pre-Merge Checklist
 
-### Fixture và môi trường
+### Fixtures and Environment
 
-- [ ] Test dùng LDAP server cô lập, không dùng directory production.
-- [ ] Schema và object class test tương thích môi trường mục tiêu.
-- [ ] DN/operation ID riêng cho từng test.
-- [ ] Cleanup chỉ xóa fixture do test tạo.
-- [ ] Binary/credential không xuất hiện trong log.
+- [ ] Tests use an isolated LDAP server, never production directories.
+- [ ] Test schema and object classes match the target environment.
+- [ ] Each test uses unique DNs/operation IDs.
+- [ ] Cleanup removes only test-created fixtures.
+- [ ] Binaries/credentials never appear in logs.
 
-### Compensation và retry
+### Compensation and Retries
 
-- [ ] Test lỗi sau từng side effect.
-- [ ] Test compensation của thay đổi do workflow tạo.
-- [ ] Test bảo toàn dữ liệu có trước workflow.
-- [ ] Test compensation retry và failure state.
-- [ ] Test timeout sau commit và duplicate command.
-- [ ] Test phân loại lỗi schema, quyền và lỗi tạm thời.
+- [ ] Failures injected after every side effect.
+- [ ] Compensation tested for workflow-owned changes.
+- [ ] Pre-workflow data verified preserved after compensation.
+- [ ] Compensation retries and failure states tested.
+- [ ] Post-commit timeouts and duplicate commands tested.
+- [ ] Schema, permission, and transient error classification tested.
 
 ### Concurrency
 
-- [ ] Test hai writer cập nhật hai giá trị khác nhau.
-- [ ] Test duplicate add cùng giá trị.
-- [ ] Test lost update với read-modify-write.
-- [ ] Test optimistic version/Assertion Control nếu được sử dụng.
-- [ ] Test worker cũ không ghi đè workflow state mới.
-- [ ] Test dùng latch/barrier và timeout, không phụ thuộc sleep.
+- [ ] Two writers adding two distinct values tested.
+- [ ] Duplicate concurrent adds of the same value tested.
+- [ ] Lost updates demonstrated/prevented against read-modify-write.
+- [ ] Optimistic versions / Assertion Control tested if used.
+- [ ] Stale workers verified unable to overwrite newer workflow state.
+- [ ] Tests use latches/barriers and timeouts rather than sleeping.
 
-### Consistency và tích hợp
+### Consistency and Integration
 
-- [ ] Test read-after-write trên endpoint đúng vai trò.
-- [ ] Test replica lag hoặc fake stale reader.
-- [ ] Test outbox rollback cùng business transaction.
-- [ ] Test consumer nhận event trùng.
-- [ ] Test reconciliation không sửa/xóa khi chưa xác minh ownership.
-- [ ] Test kết quả cuối trong LDAP, workflow DB và hệ thống downstream.
+- [ ] Read-after-write tested against role-appropriate endpoints.
+- [ ] Replica lag or fake stale readers tested.
+- [ ] Outbox rollback tested alongside business transactions.
+- [ ] Duplicate event delivery at consumers tested.
+- [ ] Reconciliation verified not to mutate/delete without ownership checks.
+- [ ] Final outcomes verified across LDAP, workflow DB, and downstream systems.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Transaction database, LDAP Modify request và workflow nhiều hệ thống có phạm vi nguyên tử khác nhau.
-- Unit test kiểm tra quyết định orchestration; integration test phải xác minh dữ liệu thật trên LDAP test server.
-- Compensation cần lưu ownership của từng side effect để không xóa membership hoặc entry có trước workflow.
-- Timeout sau commit là kết quả chưa xác định; test phải xác minh trạng thái trước khi retry.
-- `ADD_ATTRIBUTE` cho từng giá trị thường tránh lost update tốt hơn read-modify-write rồi replace toàn bộ collection.
-- Dùng latch/barrier để tạo race condition tái lập; luôn đọc lại trạng thái cuối sau khi các worker kết thúc.
-- Optimistic locking bảo vệ workflow store; LDAP Assertion Control chỉ dùng khi server hỗ trợ và đã được kiểm thử.
-- Replica lag có thể tạo false mismatch; không chạy compensation chỉ dựa trên một lần đọc từ replica stale.
-- `@Transactional` của JDBC không tự rollback side effect LDAP; cleanup và compensation phải được kiểm thử riêng.
-- Test suite cần bao gồm compensation, retry, idempotency, duplicate event, concurrency, replication và cleanup.
+- Database transactions, LDAP Modify requests, and multi-system workflows have distinct atomicity boundaries.
+- Unit tests verify orchestration decisions; integration tests must verify real data on a test LDAP server.
+- Compensation must persist per-side-effect ownership so it never deletes pre-existing memberships or entries.
+- A post-commit timeout is an indeterminate outcome; tests must verify state before retrying.
+- `ADD_ATTRIBUTE` per value generally prevents lost updates far better than read-modify-write replacing the entire collection.
+- Use latches/barriers to reproduce race conditions deterministically; always re-read final state after workers finish.
+- Optimistic locking protects the workflow store; use LDAP Assertion Control only when supported by the server and verified by tests.
+- Replica lag can create false mismatches; never trigger compensation from a single stale replica read.
+- JDBC `@Transactional` does not roll back LDAP side effects; cleanup and compensation must be tested explicitly.
+- A thorough test suite covers compensation, retries, idempotency, duplicate events, concurrency, replication, and cleanup.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): semantics của LDAP Modify request và result code.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): điều kiện assertion cho cập nhật có kiểm soát đồng thời.
-- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805.html): transaction extension tùy chọn của LDAP và giới hạn phạm vi.
-- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): hỗ trợ kiểm thử Spring LDAP và test context.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): lookup, modify, bind và unbind.
-- [Spring Framework — Testing](https://docs.spring.io/spring-framework/reference/testing.html): tích hợp Spring TestContext và quản lý test application context.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): test lifecycle, assertions và parallel execution.
-- [Testcontainers for Java](https://java.testcontainers.org/): chạy service phụ thuộc trong container phục vụ integration test.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): semantics of LDAP Modify requests and result codes.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html): assertion conditions for concurrency-controlled updates.
+- [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805.html): optional LDAP transaction extension and scope limits.
+- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): Spring LDAP test support and test context management.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): lookup, modify, bind, and unbind.
+- [Spring Framework — Testing](https://docs.spring.io/spring-framework/reference/testing.html): Spring TestContext integration and test application context management.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): test lifecycle, assertions, and parallel execution.
+- [Testcontainers for Java](https://java.testcontainers.org/): running dependent services in containers for integration tests.

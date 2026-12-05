@@ -1,8 +1,8 @@
-# Pragma, Expires và tương thích với hệ thống cũ
+# Pragma, Expires, and Legacy Compatibility
 
-## Bối cảnh: vì sao một response có ba loại header chống cache?
+## Context: Why Does One Response Have Three Types of Anti-Cache Headers?
 
-Trong một hệ thống có đăng nhập, phản hồi HTTP chứa số dư tài khoản hoặc hồ sơ khách hàng có thể đi qua trình duyệt, proxy doanh nghiệp và CDN trước khi người dùng nhìn thấy. Không phải mọi thành phần đều hỗ trợ cùng một thế hệ giao thức và cùng các chỉ thị cache. Do đó, một response do Spring Security bảo vệ thường chứa đồng thời:
+In a system with authentication, an HTTP response containing an account balance or customer profile can travel through the browser, corporate proxy, and CDN before reaching the user. Not every component supports the same protocol generation or the same cache directives. Consequently, a response protected by Spring Security often contains all three simultaneously:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -10,66 +10,66 @@ Pragma: no-cache
 Expires: 0
 ```
 
-Những dòng này có mục đích **liên quan nhưng không đồng nghĩa**. `Cache-Control` là cơ chế điều khiển cache chính theo HTTP hiện đại; `Pragma` xuất phát từ yêu cầu tương thích ngược trong HTTP/1.0; `Expires` cung cấp thời điểm hết hạn theo lịch. Nếu hiểu chúng như ba cách viết của cùng một lệnh “không lưu” thì rất dễ cấu hình sai, nhất là khi bật cache cho tài nguyên tĩnh hoặc đi qua gateway/CDN.
+These lines have **related but not identical** purposes. `Cache-Control` is the primary cache control mechanism in modern HTTP; `Pragma` originates from HTTP/1.0 backward compatibility; `Expires` provides a calendar-based expiration timestamp. Treating them as three ways of writing the same "do not store" command easily leads to misconfigurations, especially when enabling caching for static resources or passing through a gateway/CDN.
 
-Bài này nằm trong chương **Bộ nhớ đệm và MIME** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mục tiêu là dùng đúng các header HTTP trong các lớp phòng vệ của Spring Security, áp dụng được với **Servlet** và **Reactive**, đồng thời kiểm thử nguy cơ lộ dữ liệu và chẩn đoán xung đột giữa ứng dụng, trình duyệt và hệ thống trung gian. Đây là phần bảo vệ cache: các cơ chế CSRF, CORS, CSP, HSTS, HTTP firewall và kiểm tra MIME vẫn có mục đích riêng.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The goal is to properly use HTTP headers within Spring Security's defense layers, apply them to both **Servlet** and **Reactive**, test for data leakage risks, and diagnose conflicts between the application, browser, and intermediaries. This covers cache protection: CSRF, CORS, CSP, HSTS, HTTP firewall, and MIME checks still serve their own distinct purposes.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích nguồn gốc và giới hạn của `Pragma: no-cache`, đặc biệt sự khác biệt giữa **request** và **response**.
-- Đọc `Expires` theo HTTP-date, xác định response còn fresh hay đã stale và giải thích `Expires: 0`.
-- Xác định thứ tự áp dụng các chỉ thị khi có cả `Cache-Control`, `Expires` và `Pragma`.
-- Hiểu vì sao Spring Security vẫn gửi bộ header chống cache tương thích với thành phần cũ.
-- Đặt header có chủ đích cho endpoint nhạy cảm và tài nguyên tĩnh ở Spring MVC/WebFlux, rồi kiểm tra trên đường đi thực.
+- Explain the origin and limitations of `Pragma: no-cache`, especially the difference between **request** and **response**.
+- Read `Expires` as an HTTP-date, determine whether a response is fresh or stale, and explain `Expires: 0`.
+- Determine precedence rules when `Cache-Control`, `Expires`, and `Pragma` appear together.
+- Understand why Spring Security still sends legacy-compatible anti-cache headers.
+- Deliberately set headers for sensitive endpoints and static resources in Spring MVC/WebFlux, then verify along the actual delivery path.
 
-## 1. Lịch sử ngắn của HTTP caching
+## 1. A Brief History of HTTP Caching
 
-Ở những phiên bản HTTP cũ, cache thường dựa vào các header như `Date`, `Expires` và `Last-Modified`. Khi HTTP/1.1 bổ sung `Cache-Control`, ứng dụng có thể diễn đạt chính xác hơn việc **có được lưu response không**, **được lưu ở cache nào**, **bao lâu còn tươi** và **khi nào phải xác thực lại với máy chủ**.
+In older HTTP versions, caching relied primarily on headers like `Date`, `Expires`, and `Last-Modified`. When HTTP/1.1 added `Cache-Control`, applications could express much more precisely **whether a response may be stored**, **which caches may store it**, **how long it remains fresh**, and **when it must be revalidated with the server**.
 
-Trong thực tế, một proxy cũ có thể hiểu `Expires` nhưng bỏ qua một số directive mới của `Cache-Control`. Một ứng dụng bảo vệ dữ liệu nhạy cảm vì thế có thể phát cả header hiện đại lẫn header mang tính tương thích. Tuy nhiên, **header tương thích không biến thành phần lỗi thời thành an toàn tuyệt đối**: nếu proxy bỏ qua tất cả chính sách cần thiết, phải sửa cấu hình mạng hoặc tránh cho proxy cache nội dung đó.
+In practice, an older proxy might understand `Expires` while ignoring newer `Cache-Control` directives. An application protecting sensitive data may therefore emit both modern headers and compatibility headers. However, **compatibility headers do not make obsolete components completely safe**: if a proxy ignores all required policies, you must fix the network configuration or keep that proxy from caching the content.
 
-| Header | Xuất hiện ở đâu? | Ý nghĩa cốt lõi | Lưu ý về tương thích |
+| Header | Where does it appear? | Core meaning | Compatibility notes |
 | --- | --- | --- | --- |
-| `Cache-Control` | Request và response | Điều khiển lưu, dùng lại, freshness, revalidation; các directive có ngữ nghĩa tùy chiều truyền | Cơ chế ưu tiên trên HTTP hiện đại |
-| `Pragma: no-cache` | **Request** có ngữ nghĩa chuẩn; response chỉ là thực hành lịch sử | Trong request, yêu cầu cache xác thực lại trước khi dùng bản lưu | Tồn tại cho cache HTTP/1.0; **không phải** lệnh response chuẩn để cấm lưu |
-| `Expires` | Response | Thời điểm tuyệt đối mà response được xem là hết độ tươi | Hữu ích với cache cũ; **không** cấm lưu body |
-| `Date` | Response | Thời điểm origin tạo message | Giúp tính freshness với `Expires` và `Age` |
-| `Age` | Response do cache gửi (khi áp dụng) | Ước lượng thời gian response đã tồn tại từ lúc được tạo hoặc xác thực tại origin | Giúp đánh giá độ tuổi của bản lưu ở proxy/CDN |
+| `Cache-Control` | Request and response | Controls storage, reuse, freshness, revalidation; directives have direction-specific semantics | Preferred mechanism in modern HTTP |
+| `Pragma: no-cache` | **Request** has standard semantics; response is only historical practice | In a request, requires caches to revalidate before using a stored entry | Exists for HTTP/1.0 caches; **not** a standard response directive to forbid storing |
+| `Expires` | Response | Absolute timestamp when the response is considered no longer fresh | Useful for legacy caches; **does not** forbid storing the body |
+| `Date` | Response | Timestamp when the origin generated the message | Helps calculate freshness alongside `Expires` and `Age` |
+| `Age` | Response sent by a cache (when applicable) | Estimated time the response has existed since generation or validation at origin | Helps assess age of a stored copy at proxy/CDN |
 
-Các khái niệm **fresh** (bản lưu còn thời gian dùng được), **stale** (đã hết độ tươi) và **revalidation** (hỏi origin xem bản lưu có còn hợp lệ) phải được phân biệt với việc **xác thực danh tính** của người dùng. Một cache có thể có bản lưu hợp lệ về nội dung nhưng người dùng hiện tại đã mất quyền xem.
+The concepts **fresh** (the stored copy still has valid lifetime), **stale** (freshness has expired), and **revalidation** (asking the origin whether the stored copy is still valid) must be distinguished from **user authentication**. A cache may hold a valid copy with respect to content while the current user has already lost permission to view it.
 
-## 2. `Pragma: no-cache`: giá trị chuẩn nằm ở request
+## 2. `Pragma: no-cache`: Its Standard Role Is in Requests
 
-### 2.1. Cách hoạt động của request Pragma
+### 2.1. How Request Pragma Works
 
-HTTP/1.0 không có `Cache-Control` như HTTP/1.1. Để một client tương tác với các proxy cache cũ, HTTP quy định:
+HTTP/1.0 lacked `Cache-Control` as found in HTTP/1.1. For a client to interact with legacy proxy caches, HTTP defined:
 
 ```http
 GET /reports/summary HTTP/1.0
 Pragma: no-cache
 ```
 
-Theo RFC 9111, request `Pragma: no-cache` được xử lý tương đương yêu cầu `Cache-Control: no-cache` **khi request không có `Cache-Control`**. Điều đó có nghĩa cache **không được sử dụng bản lưu để đáp ứng request đó trước khi xác thực lại thành công** với origin. Nó **không có nghĩa cache không được lưu** request hoặc response.
+According to RFC 9111, a request `Pragma: no-cache` is treated identically to `Cache-Control: no-cache` **when the request has no `Cache-Control`**. This means the cache **must not use a stored entry to satisfy that request before successfully revalidating** with the origin. It **does not mean the cache cannot store** the request or response.
 
-Client hiện đại thường có thể gửi:
+Modern clients typically send:
 
 ```http
 GET /reports/summary HTTP/1.1
 Cache-Control: no-cache
 ```
 
-Cách này diễn đạt trực tiếp mong muốn revalidate. Khi phải đi qua hệ thống cũ, một số client còn gửi đồng thời hai dòng:
+This directly expresses the intent to revalidate. When traversing legacy systems, some clients also send both lines together:
 
 ```http
 Cache-Control: no-cache
 Pragma: no-cache
 ```
 
-Không nên cho rằng chỉ thêm `Pragma` sẽ luôn buộc proxy cũ hoặc CDN bỏ qua cache. Bất kỳ thành phần không tuân thủ HTTP nào cũng cần được kiểm tra trên đường mạng thực tế.
+Do not assume that merely adding `Pragma` will always force a legacy proxy or CDN to bypass its cache. Any non-HTTP-compliant component must be verified on the actual network path.
 
-### 2.2. `Pragma` trong response: có thể gặp, nhưng không được chuẩn hóa
+### 2.2. `Pragma` in Responses: Common in Practice, Not Standardized
 
-Ví dụ Spring Security thường trả:
+For example, Spring Security commonly returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -78,20 +78,20 @@ Pragma: no-cache
 Expires: 0
 ```
 
-`Pragma: no-cache` ở **response** là thực hành tương thích đã được triển khai rộng rãi. Tuy nhiên, RFC 9111 chỉ định ngữ nghĩa chuẩn cho `Pragma` **trong request**; ý nghĩa response `Pragma: no-cache` **không được định nghĩa để thay thế response `Cache-Control`**.
+`Pragma: no-cache` on a **response** is a widely deployed compatibility convention. However, RFC 9111 defines standard semantics for `Pragma` **only in requests**; response `Pragma: no-cache` **is not defined to replace response `Cache-Control`**.
 
-Vì vậy:
+Therefore:
 
-- **Không sử dụng chỉ `Pragma: no-cache`** để bảo vệ dữ liệu cá nhân hoặc bí mật.
-- Nếu mục tiêu là ngăn HTTP cache lưu response, header chính phải là `Cache-Control: no-store`.
-- Nếu mục tiêu là được lưu nhưng luôn phải hỏi origin trước khi dùng lại, dùng `Cache-Control: no-cache`; với dữ liệu theo người dùng có thể thêm `private` để cấm cache dùng chung lưu.
-- Không suy luận một browser đã “không lưu” chỉ vì trong response có `Pragma`.
+- **Do not use `Pragma: no-cache` alone** to protect personal or confidential data.
+- If the goal is to stop HTTP caches from storing the response, the primary header must be `Cache-Control: no-store`.
+- If the goal is to allow storage while always checking the origin before reuse, use `Cache-Control: no-cache`; for user-specific data, add `private` to forbid shared caches from storing it.
+- Do not infer that a browser "did not store it" solely because the response contains `Pragma`.
 
-Cũng không nhầm `Pragma: no-cache` với `Clear-Site-Data` hay thao tác xóa bộ nhớ ứng dụng: nó **không dọn dữ liệu đã tồn tại trên thiết bị**.
+Also do not confuse `Pragma: no-cache` with `Clear-Site-Data` or application storage cleanup: it **does not purge data already present on the device**.
 
-## 3. `Expires`: thời điểm hết độ tươi theo lịch
+## 3. `Expires`: Calendar-Based Freshness Expiration
 
-`Expires` là header response có giá trị **thời gian tuyệt đối**, dùng định dạng HTTP-date. Một response ví dụ:
+`Expires` is a response header holding an **absolute timestamp** in HTTP-date format. Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -100,84 +100,84 @@ Expires: Thu, 26 Nov 2026 04:05:00 GMT
 Content-Type: text/css
 ```
 
-Khi không có chỉ thị freshness tương ứng ưu tiên hơn, cache có thể suy ra thời hạn tươi danh nghĩa là khoảng **5 phút** kể từ thời điểm response được tạo. Khi phản hồi đi qua proxy, các yếu tố như `Age` và thời gian truyền ảnh hưởng đến độ tươi còn lại; không đơn giản lấy đồng hồ người dùng trừ `Expires`.
+When no higher-precedence freshness directive is present, a cache can derive a nominal freshness lifetime of about **5 minutes** from the time the response was generated. When a response traverses proxies, factors such as `Age` and transmission delay affect remaining freshness; you cannot simply subtract `Expires` from the user's local clock.
 
-Đây là công cụ cache hiệu năng: **`Expires` tương lai cho phép giữ response**, nên không phù hợp để vô tư dùng cho nội dung tài khoản.
+This is a performance caching tool: **a future `Expires` allows retaining the response**, so it is unsuitable to use carelessly for account content.
 
-### 3.1. Định dạng ngày hợp lệ
+### 3.1. Valid Date Format
 
-Ví dụ ngày theo dạng IMF-fixdate, dùng `GMT`:
+Example date in IMF-fixdate format, using `GMT`:
 
 ```http
 Expires: Thu, 26 Nov 2026 04:05:00 GMT
 ```
 
-Hãy tránh gửi chuỗi theo định dạng địa phương như `26/11/2026 11:05` hoặc Unix timestamp số nguyên dưới dạng `Expires`: chúng không phải HTTP-date hợp lệ.
+Avoid sending localized strings like `26/11/2026 11:05` or integer Unix timestamps as `Expires`: they are not valid HTTP-dates.
 
-### 3.2. `Expires: 0` nghĩa là gì?
+### 3.2. What Does `Expires: 0` Mean?
 
-Spring Security thường dùng:
+Spring Security commonly emits:
 
 ```http
 Expires: 0
 ```
 
-`0` **không phải một HTTP-date hợp lệ**. Theo quy tắc HTTP caching, cache phải coi giá trị ngày không hợp lệ (đặc biệt `0`) là **một thời điểm trong quá khứ**, tức phản hồi đã stale.
+`0` **is not a valid HTTP-date**. Under HTTP caching rules, a cache must treat an invalid date value (notably `0`) as **a time in the past**, meaning the response is already stale.
 
-Hai hệ quả quan trọng:
+Two important consequences:
 
-1. `Expires: 0` **không cấm lưu response**; nó chỉ góp phần khiến cache phải xử lý response như đã hết độ tươi.
-2. Nếu mục tiêu là **không lưu** body nhạy cảm, `Cache-Control: no-store` mới là directive cần có.
+1. `Expires: 0` **does not forbid storing the response**; it only contributes to making caches treat the response as already expired.
+2. If the goal is **not to store** a sensitive body, `Cache-Control: no-store` is the directive you need.
 
-Một số ứng dụng sử dụng ngày quá khứ hợp lệ thay vì `0`:
+Some applications use a valid past date instead of `0`:
 
 ```http
 Expires: Wed, 21 Oct 2015 07:28:00 GMT
 ```
 
-Nó cũng thể hiện thời điểm đã qua. Tuy vậy, với HTTP hiện đại, **nên dùng `Cache-Control` để thể hiện chính sách chính**, thay vì chỉ dựa vào `Expires`.
+It likewise represents a time in the past. Still, in modern HTTP, **`Cache-Control` should be used to express the primary policy**, rather than relying solely on `Expires`.
 
-### 3.3. `Date` và `Age` ảnh hưởng thế nào?
+### 3.3. How Do `Date` and `Age` Affect It?
 
-Giả sử response từ origin:
+Suppose a response from the origin has:
 
 ```http
 Date: Thu, 26 Nov 2026 04:00:00 GMT
 Expires: Thu, 26 Nov 2026 04:10:00 GMT
 ```
 
-Bản gốc có thời hạn tươi khoảng 10 phút. Nếu CDN trả lại với `Age: 360`, nó cho biết ước lượng tuổi của response đã đạt khoảng 6 phút. Vì vậy thời gian tươi **còn lại** có thể chỉ còn khoảng 4 phút, không phải 10 phút từ lúc browser vừa nhận.
+The original copy had a freshness lifetime of about 10 minutes. If a CDN returns it with `Age: 360`, that indicates the response's estimated age has reached roughly 6 minutes. Thus, the **remaining** freshness time may be only about 4 minutes, not 10 minutes from when the browser received it.
 
-Trong thực hành, các thuật toán xác định response age/freshness còn xét độ trễ mạng, `Date`, tuổi hiệu chỉnh và chỉ thị cache khác. Đừng dùng một phép trừ đơn giản để thay thế đánh giá theo RFC 9111.
+In practice, algorithms computing response age/freshness also account for network latency, `Date`, corrected age, and other cache directives. Do not use simple subtraction as a substitute for RFC 9111 evaluation.
 
-## 4. Quy tắc ưu tiên khi nhiều header xuất hiện cùng lúc
+## 4. Precedence Rules When Multiple Headers Appear Together
 
-HTTP caching không hoạt động theo kiểu “header nào đứng sau thì thắng”. Cache tuân thủ chuẩn diễn giải ý nghĩa từng chỉ thị theo RFC.
+HTTP caching does not work on a "last header wins" basis. Compliant caches interpret each directive according to the RFC.
 
-| Response mẫu | Cache hiện đại được hiểu như thế nào? |
+| Sample response | How modern caches interpret it |
 | --- | --- |
-| `Cache-Control: no-store` + `Expires` tương lai | `no-store` cấm HTTP cache lưu; ngày tương lai không mở lại quyền lưu. |
-| `Cache-Control: no-cache` + `Expires` tương lai | Có thể lưu, nhưng mỗi lần dùng lại phải xác thực thành công; không được dùng “còn tươi” để bỏ revalidation. |
-| `Cache-Control: max-age=60` + `Expires` tương lai hơn nhiều | Với cache hiểu HTTP/1.1+, `max-age` xác định freshness và **ưu tiên** hơn `Expires`. |
-| `Cache-Control: s-maxage=30` + `Expires` tương lai | Với shared cache, `s-maxage` có quyền ưu tiên tương ứng khi tính freshness. |
-| Chỉ `Expires` tương lai | Cache có thể dùng ngày đó làm thời điểm hết tươi nếu response đủ điều kiện lưu. |
-| Chỉ `Expires: 0` | Được xem đã stale; không đồng nghĩa cấm lưu. |
-| Chỉ `Pragma: no-cache` trong response | Không có ngữ nghĩa response chuẩn đủ để khẳng định cấm lưu hoặc luôn revalidate. |
+| `Cache-Control: no-store` + future `Expires` | `no-store` forbids HTTP caches from storing; a future date does not re-enable storage. |
+| `Cache-Control: no-cache` + future `Expires` | May be stored, but every reuse must revalidate successfully; "still fresh" cannot skip revalidation. |
+| `Cache-Control: max-age=60` + much farther future `Expires` | For HTTP/1.1+-aware caches, `max-age` determines freshness and **takes precedence** over `Expires`. |
+| `Cache-Control: s-maxage=30` + future `Expires` | For shared caches, `s-maxage` takes corresponding precedence when computing freshness. |
+| Only future `Expires` | Cache may use that date as freshness expiration if the response is otherwise storable. |
+| Only `Expires: 0` | Treated as already stale; does not mean do not store. |
+| Only `Pragma: no-cache` in response | No standard response semantics sufficient to guarantee no-store or mandatory revalidation. |
 
-**Ưu tiên cụ thể:** Khi response có `Cache-Control` với directive `max-age` hoặc `s-maxage` thích hợp, RFC 9111 yêu cầu cache bỏ qua `Expires` để xác định thời gian tươi. Với `no-store` và `no-cache`, các ràng buộc **không lưu** hoặc **phải revalidate trước khi dùng lại** vẫn chi phối hành vi, bất kể `Expires` cho biết thời điểm nào.
+**Specific precedence:** When a response includes `Cache-Control` with an applicable `max-age` or `s-maxage` directive, RFC 9111 requires caches to ignore `Expires` when determining freshness lifetime. With `no-store` and `no-cache`, the constraints **do not store** or **must revalidate before reuse** continue to govern behavior regardless of what time `Expires` indicates.
 
-Không phát header mâu thuẫn rồi hy vọng cache “chọn cái an toàn hơn”. Ví dụ:
+Do not emit conflicting headers hoping the cache will "pick the safer one." For example:
 
 ```http
 Cache-Control: public, max-age=3600
 Cache-Control: no-store
 ```
 
-Các lớp proxy hoặc thư viện có thể hợp nhất trường, diễn giải hoặc ghi đè khác nhau; hai chính sách này không nên được cấu hình đồng thời. Hãy để **một tầng sở hữu chính sách cuối cùng** cho mỗi nhóm response, rồi kiểm tra header ở origin và edge. Với hai trường `Cache-Control` có cùng directive freshness khác giá trị, một số tổ hợp trở thành không hợp lệ và cache phải xử lý theo quy tắc tương ứng, không tùy tiện chọn tuổi lớn nhất.
+Proxies or libraries may fold fields, interpret, or override them differently; these two policies should not be configured together. Let **one layer own the final policy** for each group of responses, then inspect headers at origin and edge. With two `Cache-Control` fields carrying different values for the same freshness directive, certain combinations become invalid and caches must handle them per spec rather than arbitrarily picking the largest age.
 
-## 5. Bộ header mặc định của Spring Security
+## 5. Spring Security's Default Header Set
 
-Khi **security headers mặc định** được bật trong ứng dụng Servlet hoặc Reactive, Spring Security cung cấp các header chống cache:
+When **default security headers** are enabled in a Servlet or Reactive application, Spring Security supplies anti-cache headers:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -185,44 +185,44 @@ Pragma: no-cache
 Expires: 0
 ```
 
-Ý nghĩa của từng phần:
+Meaning of each part:
 
-| Phần | Tại sao có? |
+| Part | Why is it included? |
 | --- | --- |
-| `no-store` | Ngăn HTTP cache tuân thủ chuẩn lưu phản hồi nhạy cảm. |
-| `no-cache` | Nếu có bản lưu hợp lệ theo điều kiện khác, yêu cầu revalidate trước khi dùng lại; ở đây đi cùng `no-store` để tăng tính phòng vệ/tương thích. |
-| `max-age=0` | Không cấp khoảng freshness dương. |
-| `must-revalidate` | Với bản lưu stale, ràng buộc việc phải xác thực lại thành công trước khi dùng; không thay `no-store`. |
-| `Pragma: no-cache` | Hỗ trợ tương thích với cách triển khai cache/trình duyệt cũ. |
-| `Expires: 0` | Diễn đạt response đã hết độ tươi, hỗ trợ các cache cũ quan tâm `Expires`. |
+| `no-store` | Prevents compliant HTTP caches from storing sensitive responses. |
+| `no-cache` | If an entry were stored under other conditions, requires revalidation before reuse; paired here with `no-store` for defense-in-depth/compatibility. |
+| `max-age=0` | Grants zero positive freshness interval. |
+| `must-revalidate` | For stale entries, enforces successful revalidation before use; does not replace `no-store`. |
+| `Pragma: no-cache` | Supports compatibility with legacy cache/browser implementations. |
+| `Expires: 0` | Signals the response is already expired, assisting legacy caches that inspect `Expires`. |
 
-Spring Security không mặc nhiên ghi đè một chính sách cache đã được ứng dụng chủ động đặt. Vì thế, một controller trả `Cache-Control: public` hoặc một gateway thêm cache header có thể làm thay đổi kết quả cuối cùng. Khi không rõ thứ tự áp dụng, hãy **đo response cuối**, thay vì chỉ nhìn cấu hình filter chain.
+Spring Security does not automatically overwrite a cache policy explicitly set by the application. Thus, a controller returning `Cache-Control: public` or a gateway adding cache headers can change the final result. When order of application is unclear, **measure the final response** rather than looking only at filter chain configuration.
 
-Điều quan trọng: **việc có cả ba header không bảo đảm chống mọi cache bị cấu hình sai**. Cookie, bearer token, `Vary`, CORS và HTTP security headers không thay thế việc vô hiệu cache dùng chung cho endpoint cá nhân hóa.
+Crucially: **having all three headers does not guarantee protection against every misconfigured cache**. Cookies, bearer tokens, `Vary`, CORS, and HTTP security headers do not replace disabling shared caching for personalized endpoints.
 
-### Có nên tắt cache headers mặc định?
+### Should You Disable Default Cache Headers?
 
-Thông thường **giữ mặc định** và đặt chính sách riêng cho tài nguyên công khai nếu cần. API tắt riêng cache header writer tồn tại ở hai DSL:
+Normally, **keep the defaults** and set specific policies for public resources if needed. APIs to disable only the cache header writer exist in both DSLs:
 
 ```java
-// Servlet: cấu hình HttpSecurity
+// Servlet: HttpSecurity configuration
 http.headers(headers -> headers
     .cacheControl(cache -> cache.disable())
 );
 
-// WebFlux: cấu hình ServerHttpSecurity
+// WebFlux: ServerHttpSecurity configuration
 http.headers(headers -> headers
     .cache(cache -> cache.disable())
 );
 ```
 
-Đây là ví dụ để nhận diện cấu hình, **không phải khuyến nghị tắt**. Khi chủ động tắt, ứng dụng phải tự quản lý header thích hợp cho response thành công, lỗi, redirect, HTML và các nhánh xử lý khác; đừng mặc nhiên cho rằng controller nào cũng được chạy trước khi response trả về.
+This example is for recognizing configurations, **not a recommendation to disable it**. When explicitly disabled, the application must manage appropriate headers for success responses, errors, redirects, HTML, and all other response paths; never assume every response passes through a controller before being returned.
 
-## 6. Cấu hình rõ ràng trong Spring MVC (Servlet)
+## 6. Explicit Configuration in Spring MVC (Servlet)
 
-Ví dụ một API thông tin tài khoản cần chống lưu ở cả cache hiện đại lẫn các hệ thống cũ còn đọc `Pragma`/`Expires`.
+Example of an account details API that needs to prevent storage in both modern caches and legacy systems that still read `Pragma`/`Expires`.
 
-### 6.1. Bảo vệ endpoint trước khi tạo response
+### 6.1. Protecting the Endpoint Before Generating the Response
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -238,15 +238,15 @@ class ServletSecurityConfig {
         http.authorizeHttpRequests(auth -> auth
             .requestMatchers("/api/account/**").authenticated()
             .anyRequest().permitAll());
-        // Giữ nguyên security headers mặc định của Spring Security.
+        // Keep Spring Security's default security headers.
         return http.build();
     }
 }
 ```
 
-Authentication và authorization là lớp kiểm soát **ai được xem dữ liệu**. Header cache điều khiển **nơi nào có thể giữ và phát lại response**. Hai lớp bảo vệ bổ trợ nhau.
+Authentication and authorization control **who may view the data**. Cache headers control **where the response may be kept and replayed**. Both protection layers complement each other.
 
-### 6.2. Chủ động phát bộ header cho dữ liệu nhạy cảm
+### 6.2. Explicitly Emitting the Header Set for Sensitive Data
 
 ```java
 import java.util.Map;
@@ -272,13 +272,13 @@ class AccountServletController {
 }
 ```
 
-Bộ header trên được viết rõ để minh họa cách giữ khả năng tương thích, nhưng **nếu không có yêu cầu riêng**, các security headers mặc định của Spring Security thường đã đáp ứng mục tiêu này. Không cần lặp lại chúng ở từng controller nếu filter chain đang áp dụng chính sách phù hợp và không có tầng nào ghi đè.
+The headers above are written explicitly to illustrate maintaining compatibility, but **unless there is a specific requirement**, Spring Security's default security headers already satisfy this goal. There is no need to repeat them in every controller if the filter chain applies the right policy and no layer overrides it.
 
-Với nhiều endpoint, cách an toàn hơn là có một chính sách chung tại tầng đáp ứng nhất quán cho nội dung nhạy cảm, đồng thời kiểm thử cả response lỗi. Nếu dùng một filter riêng, phải cẩn thận thứ tự trước/sau security filter, việc response đã commit và khả năng trùng lặp header.
+Across many endpoints, a safer approach is a consistent response-layer policy for sensitive content while also testing error responses. If using a custom filter, be careful with ordering relative to the security filter, whether the response is already committed, and duplicate headers.
 
-### 6.3. Tài nguyên công khai: dùng `Cache-Control` và `Expires` nhất quán
+### 6.3. Public Resources: Using `Cache-Control` and `Expires` Consistently
 
-Ví dụ CSS/JS có tên file chứa hash (như `main.f4c2d8.js`) có thể có cache dài hạn:
+For example, CSS/JS with content-hashed filenames (like `main.f4c2d8.js`) can use long-term caching:
 
 ```http
 HTTP/1.1 200 OK
@@ -288,9 +288,9 @@ Expires: Fri, 26 Nov 2027 04:00:00 GMT
 Content-Type: application/javascript
 ```
 
-Đây là **ví dụ minh họa một năm**, không phải header sinh tự động. Nếu phát `Expires` để tương thích cache cũ, hãy cho thời gian tương ứng với `max-age` ở cùng mốc. Không gửi `Pragma: no-cache` cho asset muốn cache lâu, vì các hệ thống cũ có thể diễn giải không thống nhất.
+This is a **one-year illustrative example**, not an auto-generated header. If emitting `Expires` for legacy cache compatibility, align its timestamp with `max-age` from the same baseline. Do not send `Pragma: no-cache` for assets intended to be cached long-term, as legacy systems may interpret it inconsistently.
 
-Với Spring MVC, cấu hình cache cho resource handler có thể như sau:
+With Spring MVC, resource handler caching can be configured as follows:
 
 ```java
 import java.time.Duration;
@@ -313,11 +313,11 @@ class PublicAssetConfig implements WebMvcConfigurer {
 }
 ```
 
-`setCacheControl` thiết lập chính sách HTTP hiện đại. Đoạn code **không tự cam kết tạo `Expires`**; nếu kiến trúc thực sự cần header này cho cache cũ, cấu hình thêm ở tầng resource response hoặc gateway theo cách bảo đảm thời hạn nhất quán. Chỉ áp dụng cache dài hạn cho asset bất biến, cập nhật bằng đường dẫn hoặc tên file mới.
+`setCacheControl` establishes the modern HTTP policy. This snippet **does not automatically generate `Expires`**; if your architecture truly needs that header for legacy caches, configure it at the resource response layer or gateway consistently with the freshness duration. Only apply long-term caching to immutable assets updated via new paths or filenames.
 
-## 7. Áp dụng trong Spring WebFlux (Reactive)
+## 7. Applying in Spring WebFlux (Reactive)
 
-WebFlux dùng cùng HTTP headers. Ví dụ với `ServerHttpSecurity` và annotated controller:
+WebFlux uses the same HTTP headers. Example with `ServerHttpSecurity` and an annotated controller:
 
 ```java
 import java.security.Principal;
@@ -363,55 +363,55 @@ class AccountReactiveController {
 }
 ```
 
-Đây là **phương án thay thế** ví dụ Servlet, không đăng ký đồng thời cả hai controller trên cùng một đường dẫn. `Mono` không làm thay đổi ý nghĩa của `Cache-Control`, `Pragma` hay `Expires`.
+This is an **alternative** to the Servlet example; do not register both controllers on the same route simultaneously. `Mono` does not alter the meaning of `Cache-Control`, `Pragma`, or `Expires`.
 
-Khi sử dụng functional endpoints, header có thể đặt trên `ServerResponse`. Khi viết trực tiếp vào `ServerHttpResponse`, phải đặt header **trước khi response được commit**. Dù dùng cách nào, quyền truy cập phải được xử lý trước khi tạo response nhạy cảm.
+When using functional endpoints, headers can be set on `ServerResponse`. When writing directly to `ServerHttpResponse`, headers must be set **before the response is committed**. Regardless of approach, access control must run before generating sensitive responses.
 
-## 8. Tương thích hệ thống cũ: nhận biết chính xác giới hạn
+## 8. Legacy Compatibility: Recognizing Exact Limits
 
-### 8.1. Ma trận client/cache
+### 8.1. Client/Cache Matrix
 
-| Thành phần | Chủ yếu hiểu gì? | Hướng triển khai |
+| Component | Primarily understands? | Implementation guidance |
 | --- | --- | --- |
-| Browser và proxy hỗ trợ HTTP/1.1 hiện đại | `Cache-Control`; validator, freshness và `Expires` khi phù hợp | Dùng `Cache-Control` làm chính sách chính; kiểm thử browser thật. |
-| Proxy/cache đời cũ chỉ hiểu `Expires` | Thời điểm hết độ tươi | Phát `Expires` quá khứ/`0` để tránh response còn fresh, nhưng **không dựa vào nó để cấm lưu**. |
-| Client HTTP/1.0 cần yêu cầu revalidation | `Pragma: no-cache` ở **request** | Gửi request directive tương thích khi thật sự cần hỗ trợ hệ thống cũ. |
-| Cache xử lý `Pragma` ở response theo hành vi lịch sử | Khả năng không nhất quán, ngoài ngữ nghĩa response chuẩn | Giữ `Pragma` như phụ trợ; chính sách dựa vào `Cache-Control` và cấu hình cache. |
-| CDN/gateway có quy tắc ép cache riêng | Có thể ghi đè/loại bỏ headers hoặc bắt cache theo URL | Cấu hình bypass cho endpoint nhạy cảm; đối chiếu response origin với response edge. |
-| Cache nội bộ ứng dụng, Redis, PWA `CacheStorage` | Quy tắc lưu do ứng dụng viết | Kiểm soát riêng bằng khóa cache, vòng đời dữ liệu, phân quyền và xử lý logout. |
+| Modern HTTP/1.1-capable browsers and proxies | `Cache-Control`; validators, freshness, and `Expires` when applicable | Use `Cache-Control` as primary policy; test in real browsers. |
+| Legacy proxies/caches understanding only `Expires` | Freshness expiration timestamp | Emit past `Expires`/`0` to keep responses from appearing fresh, but **do not rely on it to forbid storing**. |
+| HTTP/1.0 clients needing to request revalidation | `Pragma: no-cache` in **requests** | Send compatible request directives only when legacy support is truly needed. |
+| Caches handling response `Pragma` historically | Potentially inconsistent behavior outside standard response semantics | Keep `Pragma` as auxiliary; base policy on `Cache-Control` and cache configuration. |
+| CDNs/gateways with custom forced-cache rules | May override/strip headers or force-cache by URL | Configure bypass for sensitive endpoints; compare origin and edge responses. |
+| Application internal caches, Redis, PWA `CacheStorage` | Application-written storage rules | Control separately with cache keys, data lifecycle, authorization, and logout cleanup. |
 
-### 8.2. `Vary` và `Cookie` không phải phương án bảo vệ thay thế
+### 8.2. `Vary` and `Cookie` Are Not Substitute Protections
 
-Giả sử cùng URL:
+Suppose the same URL:
 
 ```http
 GET /api/account/me HTTP/1.1
 Cookie: SESSION=alice
 ```
 
-và
+and
 
 ```http
 GET /api/account/me HTTP/1.1
 Cookie: SESSION=bob
 ```
 
-có hai body khác nhau. Dù ứng dụng trả `Vary: Cookie`, điều đó chỉ hướng dẫn cache chọn biến thể theo request header, **không đảm bảo mọi proxy tuân thủ, không cấm lưu trên browser và không thực thi phân quyền**. Với dữ liệu nhạy cảm, `Cache-Control: no-store` và chính sách bypass tại CDN vẫn là lựa chọn phù hợp.
+have two different bodies. Even if the application returns `Vary: Cookie`, that only instructs caches on variant selection by request header; **it does not guarantee every proxy obeys it, does not forbid browser storage, and does not enforce authorization**. For sensitive data, `Cache-Control: no-store` and CDN bypass rules remain the right choices.
 
-Yêu cầu có `Authorization` chịu quy tắc lưu riêng ở shared cache theo RFC 9111. Tuy vậy, một số directive response như `public`, `s-maxage` hoặc `must-revalidate` có thể mở ngoại lệ cho shared cache nếu đáp ứng điều kiện tương ứng. Đừng cho rằng việc có bearer token luôn loại bỏ toàn bộ rủi ro cache; không phát chính sách công khai cho response theo tài khoản.
+Requests with `Authorization` follow specific shared-cache storage rules under RFC 9111. However, certain response directives like `public`, `s-maxage`, or `must-revalidate` can open exceptions for shared caches when corresponding conditions are met. Do not assume having a bearer token eliminates all cache risk; never emit public policies for account-specific responses.
 
-### 8.3. Không nhầm những lớp bảo vệ khác
+### 8.3. Do Not Confuse Other Protection Layers
 
-- **CORS** quy định việc JavaScript ở origin khác có được đọc response hay không; nó không ngăn một proxy phát sai response giữa hai người dùng.
-- **CSRF** bảo vệ những thao tác dựa vào credential trình duyệt; không phải chính sách lưu response.
-- **CSP, HSTS và `X-Content-Type-Options: nosniff`** giúp giảm rủi ro script injection, kết nối không an toàn hoặc MIME sniffing; chúng không thay `Cache-Control`.
-- **Security headers** vẫn cần đi cùng xác thực, phân quyền, session invalidation và bảo vệ tại reverse proxy/gateway.
+- **CORS** governs whether JavaScript on another origin can read the response; it does not stop a proxy from serving the wrong response between two users.
+- **CSRF** protects actions relying on browser credentials; it is not a response storage policy.
+- **CSP, HSTS, and `X-Content-Type-Options: nosniff`** mitigate script injection, insecure connections, or MIME sniffing; they do not replace `Cache-Control`.
+- **Security headers** still need authentication, authorization, session invalidation, and reverse proxy/gateway protections.
 
-## 9. Kiểm thử bằng HTTP và Spring Security
+## 9. Testing with HTTP and Spring Security
 
-### 9.1. Quan sát response từ origin và từ CDN
+### 9.1. Observing Responses from Origin and CDN
 
-Với credential của **môi trường thử nghiệm**, gọi endpoint nhạy cảm:
+Using **test environment** credentials, call the sensitive endpoint:
 
 ```bash
 curl -sS -i \
@@ -419,9 +419,9 @@ curl -sS -i \
   'https://app.example.com/api/account/me'
 ```
 
-Kiểm tra có các header chính sách mong đợi; trong bài này, ví dụ trả đầy đủ `Cache-Control`, `Pragma` và `Expires`. Không dùng token thật trong báo cáo/log công khai.
+Verify that the expected policy headers are present; in this lesson, the example returns `Cache-Control`, `Pragma`, and `Expires` in full. Never use real tokens in public reports or logs.
 
-Kiểm tra cách server xử lý **request** yêu cầu revalidation:
+Check how the server handles a **request** demanding revalidation:
 
 ```bash
 curl -sS -i \
@@ -430,11 +430,11 @@ curl -sS -i \
   'https://app.example.com/assets/catalog.json'
 ```
 
-`curl` ở đây chỉ gửi các header; nó **không tự mô phỏng** thuật toán của browser cache. Nếu muốn khảo sát HTTP/1.0, `curl --http1.0` có thể thay đổi phiên bản request nhưng **không mô phỏng được proxy HTTP/1.0**. Cần kiểm thử thật với hệ thống trung gian mà sản phẩm hỗ trợ.
+Here `curl` only sends the headers; it **does not simulate** a browser cache's algorithm. To inspect HTTP/1.0, `curl --http1.0` changes the request version, yet **cannot simulate an HTTP/1.0 proxy**. You must test against the actual intermediary systems your product supports.
 
-### 9.2. Kiểm thử tích hợp Servlet bằng MockMvc
+### 9.2. Servlet Integration Testing with MockMvc
 
-Ví dụ này dùng `spring-security-test` và MockMvc đã được cấu hình cùng Spring Security; nó kiểm tra **header ở lớp ứng dụng**:
+This example uses `spring-security-test` and MockMvc configured with Spring Security; it checks **headers at the application layer**:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -450,7 +450,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
 
 class AccountHeaderAssertions {
-    MockMvc mvc; // Khởi tạo với WebApplicationContext và springSecurity()
+    MockMvc mvc; // Initialized with WebApplicationContext and springSecurity()
 
     @Test
     void personalResponseHasLegacyAndModernHeaders() throws Exception {
@@ -464,17 +464,17 @@ class AccountHeaderAssertions {
 }
 ```
 
-Đây là **trích đoạn kiểm thử**: trong dự án thật cần khởi tạo MockMvc với `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()` hoặc bộ test tương đương; không thể chạy lớp này nguyên trạng khi biến `mvc` chưa được khởi tạo.
+This is a **test snippet**: in a real project you must initialize `MockMvc` via `MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build()` or an equivalent test setup; this class cannot run as-is while `mvc` is uninitialized.
 
-### 9.3. Kiểm thử Reactive bằng WebTestClient
+### 9.3. Reactive Testing with WebTestClient
 
-`WebTestClient` đã bind application context và áp dụng Spring Security test support có thể kiểm tra tương tự:
+A `WebTestClient` bound to the application context with Spring Security test support can verify the same thing:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockUser;
 
-// client đã tạo từ WebTestClient.bindToApplicationContext(context)
+// client created from WebTestClient.bindToApplicationContext(context)
 //          .apply(springSecurity()).configureClient().build()
 client.mutateWith(mockUser("alice"))
     .get().uri("/api/account/me")
@@ -485,61 +485,61 @@ client.mutateWith(mockUser("alice"))
     .expectHeader().valueEquals("Expires", "0");
 ```
 
-Đây cũng là **trích đoạn test**. Cần các dependency `spring-test`, `spring-security-test` và setup ứng dụng WebFlux tương ứng. Các kiểm thử này không chứng minh một CDN bên ngoài đã tuân thủ header.
+This is also a **test snippet**. It requires `spring-test`, `spring-security-test`, and the corresponding WebFlux application setup. These tests do not prove that an external CDN honors the headers.
 
-### 9.4. Thử kịch bản rò rỉ qua cache dùng chung
+### 9.4. Testing Shared-Cache Leakage Scenarios
 
-Thiết kế thử nghiệm với hai tài khoản có response khác nhau:
+Design a test with two accounts that have distinct responses:
 
-1. Alice đăng nhập, gọi `GET /api/account/me` qua CDN và xác nhận body chứa dữ liệu Alice.
-2. Bob đăng nhập riêng, gọi **cùng URL** qua cùng CDN; body chỉ được chứa dữ liệu Bob.
-3. Đăng xuất Alice, lặp lại request cũ không có credential hoặc với session hết hiệu lực; server phải xử lý như người chưa đăng nhập, không trả lại body cũ từ cache.
-4. Thử điều hướng Back/Forward, refresh, tab khác và service worker (nếu có). Kiểm tra cả state client; header HTTP một mình không đảm bảo xóa toàn bộ bản sao cũ.
-5. So sánh `Cache-Control`, `Expires`, `Pragma`, `Age`, `Via` hoặc `X-Cache` (nếu hạ tầng cung cấp) tại origin và edge.
+1. Alice logs in, calls `GET /api/account/me` through the CDN, and confirms the body contains Alice's data.
+2. Bob logs in separately, calls the **same URL** through the same CDN; the body must contain only Bob's data.
+3. Log Alice out, repeat the old request without credentials or with an invalidated session; the server must treat it as unauthenticated and never return the old body from cache.
+4. Test Back/Forward navigation, refresh, another tab, and service worker (if present). Inspect client state as well; HTTP headers alone do not guarantee removing all old copies.
+5. Compare `Cache-Control`, `Expires`, `Pragma`, `Age`, `Via`, or `X-Cache` (if provided by infrastructure) at both origin and edge.
 
-Nếu response cá nhân hóa bị phát lại giữa tài khoản, cần khắc phục cache key/bypass và xử lý các bản lưu bị ảnh hưởng; đây không chỉ là lỗi hiển thị.
+If a personalized response is replayed across accounts, fix the cache key/bypass rules and purge affected entries; this is not merely a UI glitch.
 
-## 10. Chẩn đoán xung đột trong triển khai
+## 10. Diagnosing Deployment Conflicts
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng điều tra và xử lý |
+| Symptom | Common cause | Investigation and resolution |
 | --- | --- | --- |
-| Có `Pragma: no-cache` mà trình duyệt vẫn lưu response | Response `Pragma` không có nghĩa “cấm lưu” theo chuẩn | Thêm chính sách `Cache-Control: no-store` cho dữ liệu nhạy cảm. |
-| Có `Expires: 0` mà vẫn thấy phản hồi được giữ | `Expires: 0` khiến stale, không cấm store | Dùng `no-store`; xác nhận proxy/CDN tuân thủ. |
-| `Expires` nằm trong tương lai nhưng trình duyệt revalidate sớm | `Cache-Control: no-cache` hoặc `max-age` ngắn hơn chi phối | Đọc toàn bộ response, kể cả `Age` và `Cache-Control`. |
-| `max-age` khác `Expires` | Tầng ứng dụng và gateway đặt thời hạn không khớp | Đồng bộ chính sách; với cache hiện đại, `max-age` ưu tiên khi tính freshness. |
-| Controller trả `no-store`, CDN trả `public, max-age=600` | Gateway/CDN ghi đè hoặc ép cache | Sửa edge rules, loại route cá nhân hóa khỏi cache, đo lại sau sửa. |
-| JavaScript/css bị tải lại liên tục sau khi bật Spring Security | Cache headers mặc định cũng tác động lên tài nguyên tĩnh | Cache dài hạn riêng cho asset có hash, tránh áp dụng chính sách đó cho HTML/API riêng. |
-| Trang đã logout vẫn xuất hiện khi Back | Bản cũ, bfcache, state SPA hoặc service worker | Đảm bảo logout server, dọn state nhạy cảm, kiểm thử từng trình duyệt. |
-| Chỉ request HTTP/1.0 có hành vi khác | Cache trung gian thiếu hỗ trợ directive mới, hoặc request/response header bị biến đổi | Kiểm tra theo đường thực tế; đừng xem `curl --http1.0` là đủ để tái hiện proxy cũ. |
-| Response có nhiều dòng `Cache-Control` mâu thuẫn | Nhiều filter hoặc gateway cùng sở hữu chính sách | Gỡ trùng lặp, xác lập một nơi chịu trách nhiệm chính và kiểm tra response cuối. |
+| `Pragma: no-cache` present yet browser still stores response | Response `Pragma` does not mean "do not store" by spec | Add `Cache-Control: no-store` policy for sensitive data. |
+| `Expires: 0` present yet response is still retained | `Expires: 0` marks stale, does not forbid store | Use `no-store`; verify proxy/CDN compliance. |
+| `Expires` is in the future yet browser revalidates early | `Cache-Control: no-cache` or shorter `max-age` governs | Inspect the full response, including `Age` and `Cache-Control`. |
+| `max-age` differs from `Expires` | Application and gateway set mismatched lifetimes | Align policies; for modern caches, `max-age` takes precedence for freshness. |
+| Controller returns `no-store`, CDN returns `public, max-age=600` | Gateway/CDN overrides or force-caches | Fix edge rules, exclude personalized routes from cache, re-measure after fixing. |
+| JS/CSS reloaded constantly after enabling Spring Security | Default anti-cache headers also affect static resources | Configure long-term caching specifically for hashed assets, keeping it off private HTML/APIs. |
+| Logged-out page still appears on Back | Cached copy, bfcache, SPA state, or service worker | Ensure server logout, clear sensitive state, test across browsers. |
+| Only HTTP/1.0 requests behave differently | Intermediary cache lacks support for newer directives, or request/response headers are transformed | Test along the real path; do not treat `curl --http1.0` as sufficient to reproduce a legacy proxy. |
+| Response has multiple conflicting `Cache-Control` lines | Multiple filters or gateways independently assert policy | Remove duplication, establish one authoritative owner, and check the final response. |
 
-**Kỹ thuật khoanh vùng:** so sánh response trực tiếp từ origin với response sau proxy/CDN cùng request/danh tính thử nghiệm. Ghi lại status, `Date`, `Age`, `Cache-Control`, `Expires`, `Pragma`, `Vary`, `ETag` và các header liên quan. Sau đó xác định lớp nào thêm/bỏ/ghi đè header. Đừng ghi token hoặc cookie thật vào tài liệu điều tra.
+**Isolation technique:** compare the response directly from origin with the response after proxy/CDN using the same request and test identity. Record status, `Date`, `Age`, `Cache-Control`, `Expires`, `Pragma`, `Vary`, `ETag`, and related headers. Then pinpoint which layer adds, drops, or overrides headers. Never include real tokens or cookies in investigation notes.
 
-## 11. Bài thực hành: phân biệt tương thích ngược và bảo mật
+## 11. Hands-on Exercise: Distinguishing Backward Compatibility from Security
 
-Một hệ thống quản trị chạy Spring Security có ba đường dẫn:
+An admin system running Spring Security has three routes:
 
-- `GET /api/payroll/me` chứa lương của người đang đăng nhập.
-- `GET /api/settings/theme` chứa tùy chọn giao diện cá nhân, cho phép browser lưu nếu luôn revalidate.
-- `GET /assets/site.a18d3f.css` là CSS công khai có hash nội dung.
+- `GET /api/payroll/me` contains the logged-in user's salary.
+- `GET /api/settings/theme` contains personal UI preferences, allowed to be cached by the browser if always revalidated.
+- `GET /assets/site.a18d3f.css` is public CSS with a content hash.
 
-Reverse proxy cũ có thể chỉ quan tâm `Expires`, còn CDN mới hiểu `Cache-Control`.
+An older reverse proxy may only inspect `Expires`, while a newer CDN understands `Cache-Control`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đặt response policy cho ba đường dẫn. Chỉ ra lúc nào nên phát thêm `Pragma`/`Expires`.
-2. Giải thích vì sao `Expires: 0` hoặc chỉ `Pragma: no-cache` không đủ để ngăn lưu dữ liệu lương.
-3. Nếu `/api/settings/theme` trả `Cache-Control: private, no-cache` và ETag, mô tả cách browser tái xác thực và điều kiện để origin trả `304`.
-4. Nếu CDN ép `public, max-age=600` cho mọi GET, chỉ ra hậu quả có thể xảy ra với endpoint cá nhân và cách xác minh đã sửa.
-5. Khi một proxy HTTP/1.0 không hiểu `Cache-Control`, giải thích vì sao không thể chỉ dựa vào việc thêm `Expires` để bảo đảm toàn bộ môi trường an toàn.
+1. Define response policies for all three routes. Indicate when `Pragma`/`Expires` should also be emitted.
+2. Explain why `Expires: 0` or `Pragma: no-cache` alone is insufficient to prevent storing salary data.
+3. If `/api/settings/theme` returns `Cache-Control: private, no-cache` and an ETag, describe how the browser revalidates and under what conditions the origin returns `304`.
+4. If the CDN forces `public, max-age=600` on all GETs, point out the potential impact on personal endpoints and how to verify the fix.
+5. When an HTTP/1.0 proxy does not understand `Cache-Control`, explain why adding `Expires` alone cannot guarantee the whole environment is safe.
 
-**Định hướng đáp án:** Đường lương dùng `Cache-Control: no-store`, có thể đi cùng `Pragma: no-cache`/`Expires: 0` để hỗ trợ hệ thống cũ; đường theme có thể dùng `private, no-cache` nếu chấp nhận lưu cục bộ và luôn phân quyền trước khi trả `304`; CSS hash dùng `public` với `max-age` dài, có thể phát `Expires` tương ứng khi cần. CDN phải bypass các route cá nhân hóa; thử hai người dùng qua cùng URL để bảo đảm không tái sử dụng body sai. Với proxy lỗi thời không tôn trọng chính sách cần thiết, biện pháp là thay đổi cấu hình/đường đi hoặc không cho cache tài nguyên nhạy cảm, thay vì tin một header cũ có thể ngăn mọi rò rỉ.
+**Solution guide:** The payroll route uses `Cache-Control: no-store`, optionally paired with `Pragma: no-cache`/`Expires: 0` for legacy systems; the theme route can use `private, no-cache` if local storage is acceptable and permissions are always checked before returning `304`; hashed CSS uses `public` with a long `max-age`, optionally emitting a matching `Expires` when needed. The CDN must bypass personalized routes; test with two users on the same URL to ensure wrong bodies are never replayed. For obsolete proxies that ignore required policies, the remedy is reconfiguring/routing around them or keeping sensitive resources uncached, rather than trusting a legacy header to prevent every leak.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Pragma`, `Expires`, `Cache-Control`, freshness và revalidation.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): định dạng ngày HTTP, `Date`, validator và phản hồi `304`.
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): bộ header bảo vệ mặc định.
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cấu hình security headers cho Servlet.
-- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cấu hình security headers cho WebFlux.
-- [Spring Framework — HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): cấu hình HTTP caching trong MVC.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Pragma`, `Expires`, `Cache-Control`, freshness, and revalidation.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP date formats, `Date`, validators, and `304` responses.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): default protective header set.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): security header configuration for Servlet.
+- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): security header configuration for WebFlux.
+- [Spring Framework — HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): configuring HTTP caching in MVC.

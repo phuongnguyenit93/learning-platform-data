@@ -1,29 +1,29 @@
-# Kết nối cơ sở dữ liệu và đóng tài nguyên sau khi xử lý
+# Connecting to Databases and Closing Resources After Processing
 
-Một ứng dụng Spring Shell có thể cung cấp command để tra cứu, tạo hoặc cập nhật dữ liệu trong cơ sở dữ liệu. Command là giao diện cho người vận hành; việc kết nối database, chạy SQL và quản lý transaction nên nằm ở các bean nghiệp vụ của Spring.
+A Spring Shell application can provide commands to query, create, or update data in a database. Commands are the interface for operators; connecting to the database, running SQL, and managing transactions should reside in Spring business beans.
 
-Spring Boot tự cấu hình **DataSource** từ các thuộc tính kết nối và có thể cung cấp **JdbcTemplate**, **NamedParameterJdbcTemplate** hoặc **JdbcClient** để truy cập dữ liệu. Các abstraction này quản lý việc lấy và giải phóng tài nguyên JDBC, giúp command không phải tự mở rồi đóng connection trong mỗi lần chạy.
+Spring Boot auto-configures a **DataSource** from connection properties and can provide **JdbcTemplate**, **NamedParameterJdbcTemplate**, or **JdbcClient** for data access. These abstractions manage acquiring and releasing JDBC resources, relieving commands from manually opening and closing connections on every invocation.
 
-Khi cần dùng JDBC trực tiếp, ứng dụng phải đóng **ResultSet** và **Statement** sau khi xử lý. Connection cần được trả về pool đúng cách; nếu đang tham gia transaction do Spring quản lý, phải dùng cơ chế giải phóng tương thích transaction. Bài này kết hợp Spring Shell 4, Spring Boot 4 và Spring JDBC để trình bày các quy tắc đó.
+When direct JDBC is needed, the application must close **ResultSet** and **Statement** after processing. Connections must be returned to the pool properly; if participating in a Spring-managed transaction, a transaction-aware release mechanism must be used. This lesson combines Spring Shell 4, Spring Boot 4, and Spring JDBC to illustrate these rules.
 
-## 1. Kiến trúc kết nối từ command đến database
+## 1. Connection architecture from command to database
 
-Một thiết kế dễ bảo trì tách trách nhiệm thành các lớp:
+A maintainable design separates responsibilities into layers:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Spring Shell command | Nhận option/argument, gọi service và trình bày kết quả |
-| Application service | Điều phối nghiệp vụ và xác định ranh giới transaction |
-| Repository/DAO | Chạy truy vấn SQL và ánh xạ kết quả |
-| JdbcTemplate/JdbcClient | Quản lý JDBC resource, thực thi SQL và chuyển đổi lỗi |
-| DataSource | Cung cấp connection từ connection pool |
-| JDBC driver | Giao tiếp với hệ quản trị cơ sở dữ liệu |
+| Spring Shell command | Receive options/arguments, call service, and present results |
+| Application service | Coordinate business logic and define transaction boundaries |
+| Repository/DAO | Run SQL queries and map results |
+| JdbcTemplate/JdbcClient | Manage JDBC resources, execute SQL, and translate errors |
+| DataSource | Provide connections from the connection pool |
+| JDBC driver | Communicate with the database management system |
 
-Luồng gọi điển hình:
+Typical call flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gọi command"] --> B["Spring Shell @Command"]
+    A["User invokes command"] --> B["Spring Shell @Command"]
     B --> C["Application service"]
     C --> D["Repository"]
     D --> E["JdbcTemplate / JdbcClient"]
@@ -36,14 +36,14 @@ flowchart TD
     E --> D
     D --> C
     C --> B
-    B --> I["Hiển thị kết quả"]
+    B --> I["Display result"]
 ~~~
 
-Command không nên giữ **Connection**, **PreparedStatement** hoặc **ResultSet** trong field. Những đối tượng này đại diện cho tài nguyên có vòng đời ngắn và không phù hợp với bean command singleton được Spring quản lý.
+Commands should not hold **Connection**, **PreparedStatement**, or **ResultSet** in fields. Those objects represent short-lived resources unsuitable for Spring-managed singleton command beans.
 
-## 2. Thêm dependency JDBC và driver
+## 2. Adding JDBC and driver dependencies
 
-Với Spring Boot 4 và Spring Shell 4, có thể khai báo các dependency bằng Gradle:
+With Spring Boot 4 and Spring Shell 4, dependencies can be declared with Gradle:
 
 ~~~gradle
 dependencies {
@@ -53,25 +53,25 @@ dependencies {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **spring-shell-starter** cung cấp nền tảng Spring Shell.
-- **spring-boot-starter-jdbc** cung cấp Spring JDBC và các thành phần auto-configuration cho JDBC.
-- **postgresql** là JDBC driver cho PostgreSQL và chỉ cần ở runtime.
+- **spring-shell-starter** provides the Spring Shell foundation.
+- **spring-boot-starter-jdbc** provides Spring JDBC and JDBC auto-configuration components.
+- **postgresql** is the JDBC driver for PostgreSQL and is only needed at runtime.
 
-Nếu dùng MySQL, thay driver bằng dependency phù hợp:
+If using MySQL, replace the driver with the corresponding dependency:
 
 ~~~gradle
 runtimeOnly("com.mysql:mysql-connector-j")
 ~~~
 
-Dùng Spring Boot dependency management và Spring Shell BOM hoặc dependency management của Spring Initializr để giữ các phiên bản tương thích. Spring Shell 4 yêu cầu nền tảng Spring Boot 4 và Spring Framework 7.
+Use Spring Boot dependency management and the Spring Shell BOM or Spring Initializr's dependency management to keep versions compatible. Spring Shell 4 requires Spring Boot 4 and Spring Framework 7.
 
-Spring Boot ưu tiên HikariCP khi có trên classpath. Khi dùng **spring-boot-starter-jdbc**, HikariCP được đưa vào như dependency mặc định của connection pool. Không cần tự tạo pool bằng code cho trường hợp thông thường.
+Spring Boot prefers HikariCP when available on the classpath. When using **spring-boot-starter-jdbc**, HikariCP is included as the default connection pool dependency. There is no need to create a pool manually in code for typical cases.
 
-## 3. Cấu hình DataSource bằng application.yml
+## 3. Configuring DataSource via application.yml
 
-Spring Boot đọc cấu hình kết nối từ prefix **spring.datasource**. Ví dụ với PostgreSQL:
+Spring Boot reads connection configuration under the **spring.datasource** prefix. Example for PostgreSQL:
 
 ~~~yaml
 spring:
@@ -86,26 +86,26 @@ spring:
       idle-timeout: 600000
 ~~~
 
-Các biến môi trường giữ thông tin môi trường triển khai bên ngoài mã nguồn. Không commit mật khẩu database thật vào Git hoặc đóng gói nó trong file cấu hình phân phối.
+Environment variables keep deployment environment details outside source code. Never commit real database passwords to Git or package them in distributed configuration files.
 
-Spring Boot thường suy ra JDBC driver từ URL. Nếu URL là PostgreSQL, driver PostgreSQL phải có trên runtime classpath. Chỉ đặt **driver-class-name** khi cần ghi đè cách suy luận mặc định.
+Spring Boot usually infers the JDBC driver from the URL. If the URL is PostgreSQL, the PostgreSQL driver must be on the runtime classpath. Set **driver-class-name** only when overriding default inference is necessary.
 
-Một số thuộc tính pool thường dùng:
+Commonly used pool properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| **maximum-pool-size** | Số connection tối đa trong pool |
-| **minimum-idle** | Số connection nhàn rỗi tối thiểu mà pool cố duy trì |
-| **connection-timeout** | Thời gian tối đa chờ lấy connection từ pool |
-| **idle-timeout** | Thời gian connection nhàn rỗi có thể được giữ trong pool |
+| **maximum-pool-size** | Maximum number of connections in the pool |
+| **minimum-idle** | Minimum number of idle connections the pool tries to maintain |
+| **connection-timeout** | Maximum time to wait for a connection from the pool |
+| **idle-timeout** | Duration an idle connection can remain in the pool |
 
-Không tăng pool size tùy tiện. Tổng số connection từ tất cả instance của ứng dụng phải nằm trong giới hạn database cho phép. Khi pool cạn, command mới có thể phải chờ hoặc nhận timeout.
+Do not increase pool size arbitrarily. Total connections across all application instances must stay within database limits. When the pool is exhausted, new commands may wait or time out.
 
-## 4. Spring Boot tự cấu hình DataSource và JdbcTemplate
+## 4. Spring Boot auto-configures DataSource and JdbcTemplate
 
-Khi có JDBC starter, driver và cấu hình phù hợp, Spring Boot có thể tạo bean **DataSource**. Ứng dụng inject bean này vào thành phần cần kết nối.
+When the JDBC starter, driver, and appropriate configuration are present, Spring Boot creates a **DataSource** bean. The application injects this bean into components needing database connectivity.
 
-Spring Boot cũng auto-configure **JdbcTemplate** và **NamedParameterJdbcTemplate**. Có thể inject trực tiếp qua constructor:
+Spring Boot also auto-configures **JdbcTemplate** and **NamedParameterJdbcTemplate**. You can inject them directly via constructor:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -126,22 +126,22 @@ public class DatabaseHealthRepository {
 }
 ~~~
 
-Không cần tạo mới **JdbcTemplate** trong mỗi command. Hãy inject bean đã được cấu hình để dùng chung DataSource và các thiết lập Spring JDBC.
+There is no need to instantiate a new **JdbcTemplate** in every command. Inject the configured bean to share the DataSource and Spring JDBC settings.
 
-Nếu ứng dụng khai báo bean **DataSource** riêng, auto-configuration tạo DataSource mặc định sẽ không còn áp dụng. Spring Boot vẫn có thể cấu hình các thành phần JDBC dựa trên DataSource đó nếu các điều kiện tương ứng được đáp ứng. Hãy kiểm tra pool, transaction manager và vòng đời bean khi thay thế cấu hình mặc định.
+If the application declares its own **DataSource** bean, the default DataSource auto-configuration no longer applies. Spring Boot can still configure JDBC components based on that DataSource if matching conditions are met. Verify the pool, transaction manager, and bean lifecycle when replacing default configuration.
 
-## 5. Dùng JdbcTemplate để truy vấn và cập nhật
+## 5. Using JdbcTemplate to query and update
 
-**JdbcTemplate** quản lý các bước JDBC lặp lại:
+**JdbcTemplate** manages repetitive JDBC steps:
 
-- Lấy connection từ DataSource.
-- Tạo và thực thi statement.
-- Duyệt ResultSet hoặc chuyển kết quả qua callback.
-- Đóng statement và result set.
-- Giải phóng connection đúng cách.
-- Chuyển SQLException sang hệ thống exception của Spring DAO.
+- Acquiring a connection from the DataSource.
+- Creating and executing statements.
+- Iterating the ResultSet or passing results through callbacks.
+- Closing statements and result sets.
+- Releasing the connection properly.
+- Translating SQLException into Spring DAO's exception hierarchy.
 
-Ví dụ repository đọc danh sách công việc:
+Example repository reading a list of tasks:
 
 ~~~java
 import java.util.List;
@@ -185,7 +185,7 @@ public class TaskRepository {
 }
 ~~~
 
-DTO kết quả:
+Result DTO:
 
 ~~~java
 public record TaskSummary(
@@ -195,13 +195,13 @@ public record TaskSummary(
 }
 ~~~
 
-Dấu **?** là placeholder của PreparedStatement. Giá trị người dùng nhập được truyền riêng qua tham số, không nối trực tiếp vào câu SQL. Điều này giúp tránh SQL injection và xử lý đúng việc quote giá trị.
+The **?** mark is a PreparedStatement placeholder. User-supplied values are passed separately as parameters rather than concatenated into the SQL string. This prevents SQL injection and ensures proper value quoting.
 
-Callback **RowMapper** chỉ đọc dữ liệu từ hàng hiện tại và tạo object. Không đóng ResultSet hoặc Connection trong callback vì JdbcTemplate đang quản lý vòng đời của chúng.
+The **RowMapper** callback should only read data from the current row and build an object. Do not close the ResultSet or Connection inside the callback because JdbcTemplate manages their lifecycle.
 
-## 6. Dùng NamedParameterJdbcTemplate hoặc JdbcClient
+## 6. Using NamedParameterJdbcTemplate or JdbcClient
 
-Khi câu SQL có nhiều tham số, tên tham số giúp câu truy vấn dễ đọc hơn:
+When a SQL statement has many parameters, named parameters make the query easier to read:
 
 ~~~java
 import java.util.List;
@@ -238,9 +238,9 @@ public class NamedTaskRepository {
 }
 ~~~
 
-Spring Boot auto-configure **NamedParameterJdbcTemplate** dựa trên JdbcTemplate. Nó dùng lại JdbcTemplate bên dưới để thực thi và quản lý tài nguyên.
+Spring Boot auto-configures **NamedParameterJdbcTemplate** on top of JdbcTemplate. It delegates to JdbcTemplate underneath for execution and resource management.
 
-Spring Framework cũng cung cấp **JdbcClient** để viết truy vấn theo API fluent. Spring Boot auto-configure JdbcClient khi có NamedParameterJdbcTemplate. Có thể dùng nó nếu muốn API gọn hơn; quy tắc quản lý connection vẫn do Spring JDBC đảm nhiệm.
+Spring Framework also provides **JdbcClient** for writing queries with a fluent API. Spring Boot auto-configures JdbcClient when NamedParameterJdbcTemplate is present. Use it if you prefer a cleaner API; connection management rules are still handled by Spring JDBC.
 
 ~~~java
 import java.util.List;
@@ -275,11 +275,11 @@ public class JdbcClientTaskRepository {
 }
 ~~~
 
-Chọn một abstraction phù hợp với dự án và dùng nhất quán. Không cần trộn nhiều kiểu truy cập chỉ cho một truy vấn đơn giản.
+Choose an abstraction that fits the project and use it consistently. Avoid mixing multiple access styles just for a simple query.
 
-## 7. Đặt transaction ở application service
+## 7. Placing transactions on the application service
 
-Một command có thể gọi nhiều thao tác repository. Nếu các thao tác phải thành công hoặc thất bại cùng nhau, đặt transaction ở phương thức service:
+A command might invoke multiple repository operations. If the operations must succeed or fail together, place the transaction on the service method:
 
 ~~~java
 import java.util.List;
@@ -304,24 +304,24 @@ public class TaskService {
     @Transactional
     public void create(String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tên công việc không được để trống.");
+            throw new IllegalArgumentException("Task title must not be blank.");
         }
         taskRepository.insert(title.strip());
     }
 }
 ~~~
 
-**@Transactional(readOnly = true)** thể hiện một transaction chỉ đọc. **@Transactional** trên phương thức ghi dữ liệu cho phép Spring commit khi thành công và rollback khi có exception phù hợp với quy tắc rollback.
+**@Transactional(readOnly = true)** indicates a read-only transaction. **@Transactional** on write methods lets Spring commit on success and roll back when an exception matches rollback rules.
 
-JdbcTemplate sử dụng **DataSourceUtils** để lấy connection. Nếu có transaction đang hoạt động, nó sử dụng connection được gắn với transaction đó. Vì vậy, nhiều thao tác JdbcTemplate trong cùng một transaction có thể dùng chung connection và được commit/rollback cùng nhau.
+JdbcTemplate uses **DataSourceUtils** to acquire connections. If a transaction is active, it uses the connection bound to that transaction. Consequently, multiple JdbcTemplate operations inside the same transaction share the connection and commit or roll back together.
 
-Đặt ranh giới transaction ở service thay vì command. Đặc biệt với shell tương tác, không mở transaction trước khi hỏi người dùng hoặc giữ connection trong lúc người dùng suy nghĩ. Chỉ bắt đầu transaction khi đã có đủ input và sẵn sàng thực thi nghiệp vụ.
+Place transaction boundaries on the service instead of the command. Especially in an interactive shell, never open a transaction before prompting the user or hold a connection while the user is thinking. Only start a transaction once all input has been collected and business execution is ready.
 
-## 8. Tích hợp command Spring Shell 4 với service
+## 8. Integrating Spring Shell 4 commands with services
 
-Trong Spring Shell 4, command annotation được đặt trên method của một Spring bean. Khi chạy cùng Spring Boot, command scanning được auto-configure; không cần dùng các annotation legacy **@ShellComponent** và **@ShellMethod** của Spring Shell 3.
+In Spring Shell 4, command annotations are placed on methods of a Spring bean. When running with Spring Boot, command scanning is auto-configured; there is no need for Spring Shell 3's legacy **@ShellComponent** and **@ShellMethod** annotations.
 
-Ví dụ command gọi service:
+Example command calling a service:
 
 ~~~java
 import java.io.PrintWriter;
@@ -344,7 +344,7 @@ public class TaskCommands {
 
     @Command(
             name = {"task", "list"},
-            description = "Liệt kê công việc theo trạng thái."
+            description = "List tasks by status."
     )
     public void list(
             @Option(longName = "status", defaultValue = "OPEN") String status,
@@ -354,7 +354,7 @@ public class TaskCommands {
         PrintWriter out = context.outputWriter();
 
         if (tasks.isEmpty()) {
-            out.println("Không có công việc phù hợp.");
+            out.println("No matching tasks.");
         }
         else {
             for (TaskSummary task : tasks) {
@@ -372,25 +372,25 @@ public class TaskCommands {
 
     @Command(
             name = {"task", "create"},
-            description = "Tạo công việc mới."
+            description = "Create a new task."
     )
     public String create(
-            @Argument(index = 0, description = "Tên công việc") String title) {
+            @Argument(index = 0, description = "Task title") String title) {
         taskService.create(title);
-        return "Đã tạo công việc.";
+        return "Task created.";
     }
 }
 ~~~
 
-Command chỉ chuyển input đến service và trình bày kết quả. Nó không biết cách mở connection, tạo PreparedStatement hoặc đóng ResultSet.
+The command only forwards input to the service and presents the result. It does not know how to open connections, create PreparedStatements, or close ResultSets.
 
-Không giữ **TaskService**, **JdbcTemplate** hoặc repository trong một biến tĩnh. Hãy để Spring inject các bean qua constructor để container quản lý dependency và transaction proxy.
+Do not hold **TaskService**, **JdbcTemplate**, or repositories in static variables. Let Spring inject beans via constructor so the container manages dependencies and transaction proxies.
 
-## 9. Đóng resource khi dùng JdbcTemplate
+## 9. Closing resources when using JdbcTemplate
 
-Với JdbcTemplate, thông thường không cần tự viết **finally** hoặc **try-with-resources** cho connection, statement và result set do template tạo ra.
+With JdbcTemplate, you normally do not need to write **finally** or **try-with-resources** blocks for connections, statements, and result sets created by the template.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<TaskSummary> tasks = jdbcTemplate.query(
@@ -400,13 +400,13 @@ List<TaskSummary> tasks = jdbcTemplate.query(
 );
 ~~~
 
-Sau khi query hoàn tất, JdbcTemplate đóng ResultSet và Statement, rồi giải phóng connection. Nếu connection thuộc transaction đang hoạt động, Spring giữ connection đó cho đến khi transaction kết thúc; nếu không, connection được trả về DataSource/pool.
+After the query completes, JdbcTemplate closes the ResultSet and Statement, then releases the connection. If the connection belongs to an active transaction, Spring retains it until the transaction ends; otherwise, the connection is returned to the DataSource/pool.
 
-Không gọi **connection.close()** hoặc **dataSource.close()** từ command khi sử dụng JdbcTemplate. Bạn không sở hữu connection nội bộ mà template đang dùng. DataSource và pool là bean do Spring quản lý.
+Do not call **connection.close()** or **dataSource.close()** from a command when using JdbcTemplate. You do not own the internal connection the template uses. The DataSource and pool are beans managed by Spring.
 
-## 10. Đóng resource khi dùng JDBC thuần
+## 10. Closing resources when using raw JDBC
 
-Đôi khi cần dùng API JDBC trực tiếp vì thư viện bên thứ ba yêu cầu Connection hoặc truy vấn có xử lý đặc biệt. Khi tự lấy connection ngoài transaction Spring, dùng **try-with-resources**:
+Occasionally direct JDBC APIs are needed because a third-party library requires a Connection or a query needs custom handling. When acquiring a connection outside a Spring transaction, use **try-with-resources**:
 
 ~~~java
 import java.sql.Connection;
@@ -452,21 +452,21 @@ public class RawJdbcTaskReader {
 }
 ~~~
 
-Các resource được đóng theo thứ tự ngược với thứ tự mở:
+Resources are closed in reverse order of acquisition:
 
-1. **ResultSet** đóng trước.
-2. **PreparedStatement** đóng tiếp theo.
-3. **Connection** được đóng cuối cùng.
+1. **ResultSet** closes first.
+2. **PreparedStatement** closes next.
+3. **Connection** is closed last.
 
-Nếu có exception ở giữa vòng lặp, Java vẫn thực hiện đóng các resource. Với connection lấy từ pool, gọi **close()** thường có nghĩa là trả connection về pool để tái sử dụng, không nhất thiết đóng socket vật lý đến database.
+If an exception occurs mid-loop, Java still closes all resources. For connections borrowed from a pool, calling **close()** typically returns the connection to the pool for reuse rather than closing the physical database socket.
 
-Không lưu Connection hoặc Statement trong field để dùng cho command lần sau. Mỗi thao tác cần lấy và giải phóng tài nguyên trong cùng phạm vi xử lý.
+Do not store Connections or Statements in fields to reuse in a subsequent command. Each operation must acquire and release resources within its own execution scope.
 
-## 11. JDBC thuần bên trong transaction Spring
+## 11. Raw JDBC inside a Spring transaction
 
-Ví dụ ở phần trước dùng **DataSource.getConnection()** và **try-with-resources** cho một thao tác JDBC độc lập. Nếu phương thức đang chạy trong transaction do Spring quản lý, lấy connection trực tiếp bằng DataSource có thể không tham gia connection đã gắn với transaction.
+The previous example used **DataSource.getConnection()** and **try-with-resources** for a standalone JDBC operation. If a method is executing inside a Spring-managed transaction, acquiring a connection directly from the DataSource may fail to participate in the transaction-bound connection.
 
-Khi cần JDBC thuần nhưng vẫn muốn tham gia transaction Spring, dùng **DataSourceUtils**:
+When raw JDBC is required while still participating in a Spring transaction, use **DataSourceUtils**:
 
 ~~~java
 import java.sql.Connection;
@@ -510,11 +510,11 @@ public class TransactionAwareTaskReader {
 }
 ~~~
 
-Ở đây, **ResultSet** và **PreparedStatement** vẫn được đóng bằng try-with-resources. Connection được giải phóng bằng **DataSourceUtils.releaseConnection()** thay vì đóng trực tiếp trong try-with-resources.
+Here, **ResultSet** and **PreparedStatement** are still closed via try-with-resources. The connection is released via **DataSourceUtils.releaseConnection()** instead of closing directly in try-with-resources.
 
-Nếu connection đang được transaction manager gắn với thread hiện tại, **releaseConnection()** không đóng connection đó ngay. Transaction manager sẽ giải phóng connection khi transaction hoàn tất. Nếu không có transaction gắn với connection, helper sẽ đóng hoặc trả connection về pool.
+If the connection is currently bound to the thread by the transaction manager, **releaseConnection()** does not close it immediately. The transaction manager releases the connection when the transaction completes. If no transaction is bound to the connection, the helper closes or returns it to the pool.
 
-Không viết như sau khi connection lấy từ DataSourceUtils:
+Do not write the following when obtaining a connection from DataSourceUtils:
 
 ~~~java
 try (Connection connection = DataSourceUtils.getConnection(dataSource)) {
@@ -522,71 +522,71 @@ try (Connection connection = DataSourceUtils.getConnection(dataSource)) {
 }
 ~~~
 
-Try-with-resources sẽ gọi close ngay khi block kết thúc. Điều này có thể đóng connection đang được transaction quản lý trước khi transaction hoàn tất. Hãy dùng cặp **getConnection()** và **releaseConnection()** của DataSourceUtils.
+Try-with-resources calls close as soon as the block exits. That can close a transaction-managed connection before the transaction finishes. Use DataSourceUtils's **getConnection()** and **releaseConnection()** pair.
 
-Nếu code cũ bắt buộc nhận một DataSource chuẩn và tự gọi **getConnection()**, có thể cân nhắc **TransactionAwareDataSourceProxy**. Với code mới, ưu tiên JdbcTemplate hoặc DataSourceUtils.
+If legacy code requires a standard DataSource and calls **getConnection()** itself, consider **TransactionAwareDataSourceProxy**. For new code, prefer JdbcTemplate or DataSourceUtils.
 
-## 12. Phân biệt Connection, DataSource và connection pool
+## 12. Distinguishing Connection, DataSource, and connection pool
 
-Ba đối tượng có vòng đời khác nhau:
+The three objects have different lifecycles:
 
-| Đối tượng | Vòng đời | Ai quản lý |
+| Object | Lifecycle | Managed by |
 |---|---|---|
-| **DataSource** | Tồn tại trong application context | Spring container |
-| **Connection pool** | Tồn tại cùng DataSource | Spring container và pool implementation |
-| **Connection** | Mượn trong một thao tác hoặc transaction | JdbcTemplate, DataSourceUtils hoặc code JDBC |
-| **PreparedStatement** | Trong một truy vấn/cập nhật | Template hoặc try-with-resources |
-| **ResultSet** | Trong lúc đọc kết quả | Template hoặc try-with-resources |
+| **DataSource** | Lives in the application context | Spring container |
+| **Connection pool** | Lives alongside the DataSource | Spring container and pool implementation |
+| **Connection** | Borrowed for one operation or transaction | JdbcTemplate, DataSourceUtils, or JDBC code |
+| **PreparedStatement** | Within a single query/update | Template or try-with-resources |
+| **ResultSet** | While reading query results | Template or try-with-resources |
 
-Không đóng DataSource sau mỗi command. Khi ứng dụng Spring Boot tắt, application context hủy bean DataSource và pool có thể đóng các kết nối vật lý của nó. Việc đóng pool thuộc vòng đời ứng dụng, không thuộc vòng đời của một truy vấn.
+Do not close the DataSource after each command. When the Spring Boot application shuts down, the application context destroys the DataSource bean and the pool closes its physical connections. Closing the pool belongs to application lifecycle, not a single query's lifecycle.
 
-Với pool như HikariCP, **Connection.close()** trên connection mượn từ pool trả connection về pool. Nếu quên gọi close/release, connection có thể bị giữ đến khi pool cạn và các command khác phải chờ.
+With a pool like HikariCP, **Connection.close()** on a pooled connection returns it to the pool. Forgetting to close/release leaks connections until the pool is exhausted and other commands block.
 
-## 13. Không giữ connection khi chờ người dùng nhập
+## 13. Do not hold connections while waiting for user input
 
-Một shell tương tác có thể chờ người vận hành trong nhiều phút. Không mở transaction hoặc mượn connection trước khi hiển thị prompt.
+An interactive shell may wait on an operator for several minutes. Never open a transaction or borrow a connection before displaying a prompt.
 
-Ví dụ luồng không nên dùng:
+Flow to avoid:
 
-1. Command lấy connection.
-2. Command mở transaction.
-3. Shell hỏi người dùng tên dự án và môi trường.
-4. Người dùng đọc hướng dẫn hoặc rời máy.
-5. Command mới chạy SQL và đóng connection.
+1. Command acquires a connection.
+2. Command opens a transaction.
+3. Shell prompts the user for project name and environment.
+4. User reads instructions or steps away from the terminal.
+5. Only later does the command run SQL and close the connection.
 
-Trong khoảng thời gian chờ, connection và transaction bị giữ dù database không được sử dụng. Điều này có thể làm pool cạn, giữ lock hoặc khiến transaction timeout.
+During the wait, the connection and transaction stay held even though the database is idle. This can exhaust the pool, hold locks, or trigger transaction timeouts.
 
-Luồng nên dùng:
+Recommended flow:
 
-1. Thu thập input trong shell.
-2. Kiểm tra input và trình bày bản xem trước nếu cần.
-3. Người dùng xác nhận.
-4. Gọi application service.
-5. Service mở transaction, thực hiện truy vấn và kết thúc transaction.
-6. Spring giải phóng connection.
+1. Collect input in the shell.
+2. Validate input and present a preview if needed.
+3. User confirms.
+4. Call the application service.
+5. Service opens a transaction, executes queries, and finishes the transaction.
+6. Spring releases the connection.
 
-Đây cũng là lý do không đặt **@Transactional** trên toàn bộ command nếu method có thể chờ input tương tác.
+This is also why you should not place **@Transactional** on an entire command method if it may wait for interactive input.
 
-## 14. Xử lý lỗi database và bảo vệ thông tin kết nối
+## 14. Handling database errors and protecting connection details
 
-Spring JDBC chuyển nhiều lỗi SQLException sang hệ thống **DataAccessException**. Có thể bắt các loại lỗi phù hợp với nghiệp vụ, nhưng không nên nuốt mọi exception rồi trả thông báo thành công.
+Spring JDBC translates many SQLException errors into the **DataAccessException** hierarchy. You can catch error types relevant to business logic, but do not swallow every exception and return a success message.
 
-Ví dụ command chỉ hiển thị thông báo an toàn:
+Example command showing only a safe message:
 
 ~~~java
 try {
     taskService.create(title);
-    return "Đã tạo công việc.";
+    return "Task created.";
 }
 catch (DataAccessException ex) {
-    logger.error("Không thể lưu công việc vào database.", ex);
-    return "Không thể lưu dữ liệu. Hãy kiểm tra kết nối hoặc thử lại.";
+    logger.error("Failed to save task to the database.", ex);
+    return "Unable to save data. Check the connection or try again.";
 }
 ~~~
 
-Không in JDBC URL có credential, password, access token hoặc toàn bộ SQL parameter nhạy cảm ra terminal. Khi ghi log, chỉ ghi thông tin cần thiết để chẩn đoán và áp dụng chính sách bảo vệ log của hệ thống.
+Do not print JDBC URLs containing credentials, passwords, access tokens, or sensitive SQL parameters to the terminal. When logging, record only details necessary for diagnosis and apply the system's log-redaction policy.
 
-Với truy vấn có dữ liệu người dùng, luôn dùng parameter binding:
+For queries involving user data, always use parameter binding:
 
 ~~~java
 jdbcTemplate.update(
@@ -596,22 +596,22 @@ jdbcTemplate.update(
 );
 ~~~
 
-Không nối trực tiếp input vào SQL:
+Never concatenate user input directly into SQL:
 
 ~~~java
-// Không dùng
+// Do not use
 String sql = "select * from task where title = '" + title + "'";
 ~~~
 
-Nếu command có thể chạy lại sau lỗi mạng hoặc timeout không rõ kết quả, cần xem xét idempotency để tránh tạo dữ liệu trùng.
+If a command might be retried after a network error or ambiguous timeout, consider idempotency to avoid creating duplicate data.
 
-## 15. Tạo schema và quản lý thay đổi database
+## 15. Creating schemas and managing database changes
 
-Không nên tạo bảng hoặc thay đổi schema trong mỗi lần command chạy. Schema là một phần của vòng đời ứng dụng và nên được quản lý bằng công cụ migration như Flyway hoặc Liquibase.
+Do not create tables or alter schemas every time a command runs. Schema belongs to application lifecycle and should be managed by a migration tool such as Flyway or Liquibase.
 
-Trong môi trường phát triển nhỏ, có thể dùng **schema.sql** hoặc **data.sql** để khởi tạo. Với môi trường triển khai lâu dài, migration có version giúp theo dõi thay đổi, kiểm tra thứ tự áp dụng và hỗ trợ rollback theo quy trình.
+In small development environments, **schema.sql** or **data.sql** can initialize the database. For long-lived deployments, versioned migrations track changes, enforce execution order, and support structured rollbacks.
 
-Ví dụ schema PostgreSQL:
+Example PostgreSQL schema:
 
 ~~~sql
 create table if not exists task (
@@ -622,77 +622,77 @@ create table if not exists task (
 );
 ~~~
 
-Repository và service giả định bảng đã được tạo trước khi command chạy. Nếu schema không tồn tại, hãy sửa migration hoặc cấu hình khởi tạo thay vì để mỗi command tự tạo bảng.
+Repositories and services assume tables already exist before commands run. If the schema is missing, fix migrations or initialization config rather than having each command create tables.
 
-## 16. Kiểm thử kết nối và vòng đời resource
+## 16. Testing connections and resource lifecycle
 
-Kiểm thử nên xác nhận cả kết quả truy vấn và việc giải phóng tài nguyên:
+Tests should verify both query results and resource release:
 
-| Ca kiểm thử | Kết quả cần xác nhận |
+| Test case | Expected outcome |
 |---|---|
-| Cấu hình DataSource hợp lệ | Spring context khởi tạo được DataSource |
-| Sai URL hoặc credential | Ứng dụng báo lỗi kết nối rõ ràng, không lộ password |
-| Query có kết quả | Repository ánh xạ đúng các cột |
-| Query không có kết quả | Trả danh sách rỗng hoặc trạng thái phù hợp |
-| Insert thành công | Dữ liệu được lưu và có thể truy vấn lại |
-| SQL lỗi | Exception được chuyển thành DataAccessException |
-| Transaction rollback | Các thay đổi trong transaction bị rollback khi có lỗi |
-| Nhiều command liên tiếp | Connection được trả về pool sau từng thao tác |
-| Lỗi trong lúc đọc ResultSet | ResultSet, Statement và Connection vẫn được giải phóng |
-| Ứng dụng shutdown | Pool được Spring đóng theo vòng đời bean |
-| Pool cạn | Timeout và thông báo lỗi có thể chẩn đoán |
-| Interactive prompt lâu | Không có connection hoặc transaction bị giữ trong lúc chờ |
+| Valid DataSource config | Spring context initializes DataSource |
+| Invalid URL or credentials | Application reports clear connection error without leaking password |
+| Query with results | Repository maps columns accurately |
+| Query with no results | Returns empty list or appropriate state |
+| Successful insert | Data is persisted and queryable afterward |
+| Invalid SQL | Exception translated to DataAccessException |
+| Transaction rollback | Changes inside transaction are rolled back on failure |
+| Multiple sequential commands | Connections return to pool after each operation |
+| Error while reading ResultSet | ResultSet, Statement, and Connection are still released |
+| Application shutdown | Pool is closed by Spring along with bean lifecycle |
+| Pool exhausted | Timeout and diagnosable error message |
+| Long interactive prompt | No connection or transaction is held while waiting |
 
-Có thể dùng H2 cho kiểm thử nhanh hoặc Testcontainers để kiểm thử với loại database gần môi trường triển khai. Test tích hợp cần kiểm tra cả transaction và cách Spring quản lý connection.
+Use H2 for fast tests or Testcontainers to test against a database matching deployment. Integration tests must check both transactions and how Spring manages connections.
 
-Với JDBC thuần, có thể dùng mock hoặc proxy DataSource để xác nhận **close()** được gọi trong trường hợp độc lập và **DataSourceUtils.releaseConnection()** được dùng khi transaction Spring quản lý connection. Không nên chỉ kiểm tra rằng method trả về kết quả đúng; cần xác nhận đường đi giải phóng tài nguyên.
+For raw JDBC, use a mock or proxy DataSource to verify **close()** is called in standalone mode and **DataSourceUtils.releaseConnection()** is used when a Spring transaction manages the connection. Do not only verify that the method returns the right value; verify the resource release path.
 
-## 17. Lỗi thường gặp
+## 17. Common issues
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Không tạo được DataSource | Thiếu URL, driver hoặc credential | Kiểm tra spring.datasource.* và runtime driver |
-| Không inject được JdbcTemplate | Thiếu spring-boot-starter-jdbc hoặc cấu hình DataSource lỗi | Kiểm tra dependency và auto-configuration |
-| Connection pool cạn | Connection bị quên release hoặc transaction kéo dài | Dùng JdbcTemplate, try-with-resources hoặc DataSourceUtils đúng cách |
-| Command chờ lâu rồi timeout | Đang giữ connection khi prompt người dùng | Chỉ gọi service sau khi thu thập input |
-| Transaction không rollback cùng truy vấn | Code dùng connection không gắn với transaction | Dùng JdbcTemplate hoặc DataSourceUtils |
-| ResultSet bị đóng quá sớm | Đóng ResultSet trước khi xử lý xong | Giữ việc đọc trong callback hoặc try-with-resources |
-| SQL injection | Nối input trực tiếp vào SQL | Dùng placeholder và parameter binding |
-| Mật khẩu database xuất hiện trong log | Log cấu hình hoặc exception không được lọc | Ẩn credential và giảm thông tin nhạy cảm trong log |
-| Đóng DataSource sau mỗi command | Nhầm vòng đời pool với connection mượn | Để Spring container quản lý DataSource |
-| Kết nối bị giữ sau khi command kết thúc | Quên close/release connection | Kiểm tra mọi đường return và exception |
-| Dữ liệu bị ghi một phần | Transaction không bao trùm các thao tác cần nguyên tử | Đặt @Transactional ở application service |
-| Tạo bảng lặp lại trong command | Trộn schema lifecycle vào command nghiệp vụ | Dùng Flyway, Liquibase hoặc script khởi tạo |
+| Cannot create DataSource | Missing URL, driver, or credentials | Check spring.datasource.* and runtime driver |
+| Cannot inject JdbcTemplate | Missing spring-boot-starter-jdbc or faulty DataSource config | Check dependencies and auto-configuration |
+| Connection pool exhausted | Connection not released or long-running transactions | Use JdbcTemplate, try-with-resources, or DataSourceUtils properly |
+| Command hangs then times out | Holding connection during user prompt | Only call service after collecting input |
+| Transaction does not roll back query | Code uses a connection not bound to the transaction | Use JdbcTemplate or DataSourceUtils |
+| ResultSet closed too early | Closed ResultSet before finishing reads | Keep reads inside callback or try-with-resources |
+| SQL injection | Concatenating input directly into SQL | Use placeholders and parameter binding |
+| Database password appears in logs | Configuration or exception logs are unfiltered | Mask credentials and minimize sensitive log details |
+| Closing DataSource after every command | Confused pool lifecycle with borrowed connection | Let Spring container manage DataSource |
+| Connection held after command ends | Forgot to close/release connection | Audit all return and exception paths |
+| Data partially written | Transaction does not span atomic operations | Place @Transactional on the application service |
+| Table creation repeated inside command | Mixing schema lifecycle into business commands | Use Flyway, Liquibase, or init scripts |
 
-## 18. Checklist tích hợp Spring Shell với database
+## 18. Checklist for integrating Spring Shell with a database
 
-- [ ] Đã thêm spring-boot-starter-jdbc và JDBC driver đúng hệ quản trị.
-- [ ] Đã cấu hình DataSource qua biến môi trường hoặc secret store.
-- [ ] Đã kiểm tra connection pool và giới hạn kết nối phù hợp.
-- [ ] DataSource được Spring container quản lý.
-- [ ] Repository dùng JdbcTemplate, NamedParameterJdbcTemplate hoặc JdbcClient.
-- [ ] SQL dùng parameter binding, không nối chuỗi input.
-- [ ] Command chỉ nhận input và gọi application service.
-- [ ] Transaction được đặt ở ranh giới nghiệp vụ.
-- [ ] Không giữ connection hoặc transaction trong lúc chờ prompt.
-- [ ] JDBC thuần dùng try-with-resources cho Statement và ResultSet.
-- [ ] JDBC thuần trong transaction dùng DataSourceUtils.getConnection/releaseConnection.
-- [ ] Không đóng DataSource hoặc connection của template bằng tay.
-- [ ] Không log credential hoặc dữ liệu nhạy cảm.
-- [ ] Schema được quản lý bằng migration.
-- [ ] Có test cho rollback, lỗi truy vấn và giải phóng tài nguyên.
+- [ ] Added spring-boot-starter-jdbc and the right JDBC driver for the database.
+- [ ] Configured DataSource via environment variables or secret store.
+- [ ] Checked connection pool settings and appropriate connection limits.
+- [ ] DataSource is managed by the Spring container.
+- [ ] Repositories use JdbcTemplate, NamedParameterJdbcTemplate, or JdbcClient.
+- [ ] SQL uses parameter binding rather than concatenating input strings.
+- [ ] Commands only receive input and invoke application services.
+- [ ] Transactions are placed at business boundaries.
+- [ ] Connections or transactions are never held while waiting on prompts.
+- [ ] Raw JDBC uses try-with-resources for Statement and ResultSet.
+- [ ] Raw JDBC inside transactions uses DataSourceUtils.getConnection/releaseConnection.
+- [ ] Never manually close the DataSource or a template-managed connection.
+- [ ] Credentials and sensitive data are not logged.
+- [ ] Schema is managed by migrations.
+- [ ] Tests exist for rollback, query errors, and resource release.
 
-Khi command Spring Shell chỉ đóng vai trò giao diện, còn service và repository quản lý truy vấn, transaction và tài nguyên, ứng dụng có thể tái sử dụng nghiệp vụ từ các kênh khác và tránh giữ connection ngoài thời gian cần thiết. Hãy ưu tiên Spring JDBC abstraction; chỉ dùng JDBC thuần khi có lý do rõ ràng và luôn giải phóng resource theo đúng cơ chế transaction đang hoạt động.
+When Spring Shell commands act purely as the interface while services and repositories manage queries, transactions, and resources, the application can reuse business logic across other channels and avoid holding connections longer than necessary. Prefer Spring JDBC abstractions; use raw JDBC only for clear reasons and always release resources in line with the active transaction mechanism.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 4 — SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html) — cấu hình DataSource, connection pool, JdbcTemplate, NamedParameterJdbcTemplate và JdbcClient.
-- [Spring Boot 4 — Data Access How-to](https://docs.spring.io/spring-boot/how-to/data-access.html) — cấu hình và tùy chỉnh DataSource.
-- [Spring Framework 7 — JDBC Core](https://docs.spring.io/spring-framework/reference/data-access/jdbc/core.html) — JdbcTemplate, query, update, callback và xử lý lỗi.
-- [Spring Framework 7 — Controlling Database Connections](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html) — DataSourceUtils và connection gắn với transaction.
-- [Spring Framework 7 API — DataSourceUtils](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/DataSourceUtils.html) — getConnection, releaseConnection và nhận diện connection transactional.
-- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — khai báo command trong Spring-managed bean và đăng ký tự động với Spring Boot.
-- [Spring Shell 4 API — Argument](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html) — khai báo positional argument cho command.
-- [Spring Shell 4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — khai báo option, tên dài, giá trị mặc định và trạng thái bắt buộc.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — thay đổi annotation command và cách tích hợp với Spring Boot 4.
-- [Java SE — AutoCloseable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html) — hợp đồng đóng tài nguyên và try-with-resources.
+- [Spring Boot 4 — SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html) — DataSource configuration, connection pools, JdbcTemplate, NamedParameterJdbcTemplate, and JdbcClient.
+- [Spring Boot 4 — Data Access How-to](https://docs.spring.io/spring-boot/how-to/data-access.html) — configuring and customizing DataSource.
+- [Spring Framework 7 — JDBC Core](https://docs.spring.io/spring-framework/reference/data-access/jdbc/core.html) — JdbcTemplate, queries, updates, callbacks, and error handling.
+- [Spring Framework 7 — Controlling Database Connections](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html) — DataSourceUtils and transaction-bound connections.
+- [Spring Framework 7 API — DataSourceUtils](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/DataSourceUtils.html) — getConnection, releaseConnection, and identifying transactional connections.
+- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — declaring commands on Spring-managed beans and automatic registration with Spring Boot.
+- [Spring Shell 4 API — Argument](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html) — declaring positional arguments for commands.
+- [Spring Shell 4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — declaring options, long names, default values, and required flags.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — command annotation changes and Spring Boot 4 integration.
+- [Java SE — AutoCloseable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/AutoCloseable.html) — resource closing contract and try-with-resources.

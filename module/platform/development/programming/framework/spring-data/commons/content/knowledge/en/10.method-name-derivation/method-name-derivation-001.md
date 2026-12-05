@@ -1,52 +1,52 @@
-# Tách phần chủ thể và điều kiện tại từ khóa By
+# Splitting Subject and Condition at the By Keyword
 
-Trong chương **Suy diễn tên phương thức** của Spring Data Commons (`SPRING_DATA_COMMONS`), bước đầu tiên khi đọc một derived query là xác định tên phương thức chia thành những phần nào. Nếu đặt sai ranh giới, người đọc có thể nhầm một từ mô tả thành điều kiện lọc, hoặc nhầm thông tin sắp xếp thành một tham số nghiệp vụ.
+In the **Method Name Derivation** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), the first step when reading a derived query is determining how the method name is divided into parts. If the boundary is placed incorrectly, a reader might mistake a descriptive word for a filter condition, or mistake sorting information for a business parameter.
 
-Bài này dùng các abstraction repository của Commons để giải thích quy tắc phân tích tên. Việc chuyển cấu trúc đó thành truy vấn cụ thể, hỗ trợ toán tử, projection và kiểu kết quả thuộc module kho dữ liệu. Các ví dụ giả định module đang dùng hỗ trợ những dạng derived query được minh họa.
+This lesson uses the repository abstractions of Commons to explain the name-parsing rules. Translating that structure into a concrete query, operator support, projections, and return types belong to the data store module. The examples assume that the module in use supports the illustrated derived query forms.
 
-## 1. Mô hình đọc tên: chủ thể, By và phần phía sau
+## 1. Name Reading Model: Subject, By, and What Follows
 
-Xét tên phương thức:
+Consider the method name:
 
 ```text
 findTicketsByStatusAndQueueCodeOrderByCreatedAtDesc
 ```
 
-Có thể đánh dấu:
+It can be marked as:
 
 ```text
 findTickets | By | StatusAndQueueCodeOrderByCreatedAtDesc
      │        │                    │
-  chủ thể  ranh giới        phần predicate
+  subject  delimiter        predicate part
 ```
 
-Trong cách trình bày của bài, cột **chủ thể** không viết kèm dấu phân cách `By`, để nhìn rõ vị trí tách. Tài liệu Spring Data cũng thường mô tả phần mở đầu dưới dạng `find…By`, `exists…By`.
+In this lesson's presentation, the **subject** column does not include the `By` delimiter, so the split position is easy to see. Spring Data documentation also often describes the opening part in forms like `find…By`, `exists…By`.
 
-Ba phần có vai trò:
+The three parts have distinct roles:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Chủ thể, hay subject | Đây là thao tác tìm, đếm, kiểm tra tồn tại hay xóa? Có cờ hoặc giới hạn kết quả nào được hỗ trợ không? |
-| `By` phân cách | Từ đâu bắt đầu phần diễn đạt điều kiện? |
-| Phần phía sau, hay predicate | Thuộc tính nào tham gia điều kiện, dùng toán tử gì, có sắp xếp tĩnh không? |
+| Subject | Is this a find, count, existence check, or delete operation? Are any supported flags or result limits present? |
+| `By` delimiter | Where does the condition expression begin? |
+| Following part, or predicate | Which properties participate in conditions, which operators are used, and is there static sorting? |
 
-Trong ví dụ, `findTickets` mở đầu một thao tác tìm. `StatusAndQueueCode` diễn đạt điều kiện trên hai thuộc tính. `OrderByCreatedAtDesc` diễn đạt sắp xếp tĩnh, không phải một điều kiện so sánh.
+In the example, `findTickets` opens a find operation. `StatusAndQueueCode` expresses conditions on two properties. `OrderByCreatedAtDesc` expresses static sorting, not a comparison condition.
 
-Với mẫu derived query có tiền tố hợp lệ, `By` đầu tiên làm dấu phân cách để bắt đầu phần tiêu chí. Quy tắc subject/predicate được mô tả trong [Spring Data Commons — Query Creation](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-methods.query-creation).
+For derived query patterns with a valid prefix, the first `By` serves as the delimiter starting the criteria part. The subject/predicate rule is described in [Spring Data Commons — Query Creation](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-methods.query-creation).
 
-## 2. Mô hình dữ liệu dùng trong các ví dụ
+## 2. Data Model Used in the Examples
 
-Giả sử `Ticket` đã được ánh xạ theo module kho dữ liệu, có các thuộc tính Java:
+Suppose `Ticket` is mapped according to the data store module, with the following Java properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh ticket. |
-| `status` | `TicketStatus` | Ví dụ `OPEN`, `CLOSED`. |
-| `queueCode` | `String` | Mã hàng đợi xử lý. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
-| `archived` | `boolean` | Ticket đã được lưu trữ hay chưa. |
+| `id` | `Long` | Ticket identifier. |
+| `status` | `TicketStatus` | For example `OPEN`, `CLOSED`. |
+| `queueCode` | `String` | Processing queue code. |
+| `createdAt` | `Instant` | Creation timestamp. |
+| `archived` | `boolean` | Whether the ticket has been archived. |
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -68,26 +68,26 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Đây là hợp đồng repository, chưa phải toàn bộ ứng dụng chạy độc lập. Mapping của `Ticket`, enum `TicketStatus` và cấu hình kết nối thuộc phần thiết lập module.
+This is a repository contract, not a complete standalone application. The mapping of `Ticket`, the `TicketStatus` enum, and connection configuration belong to module setup.
 
-Các tên `Status`, `QueueCode` trong predicate được phân giải từ thuộc tính của mô hình. Không mặc nhiên dùng tên cột SQL như `queue_code` để đặt derived method.
+The names `Status` and `QueueCode` in the predicate are resolved from properties of the model. Do not default to using SQL column names like `queue_code` when naming derived methods.
 
-Domain type ở đây đến từ `CrudRepository<Ticket, Long>`. Từ `Tickets` trong `findTicketsByStatus` không phải cơ chế để chọn bảng hoặc collection.
+The domain type here comes from `CrudRepository<Ticket, Long>`. The word `Tickets` in `findTicketsByStatus` is not a mechanism for selecting a table or collection.
 
-## 3. Chủ thể bắt đầu bằng loại thao tác
+## 3. The Subject Starts with the Operation Kind
 
-Các dạng tiền tố thường gặp có thể đọc như sau:
+Common prefix forms can be read as follows:
 
-| Dạng tên | Ý định ở mức phân tích tên |
+| Name Pattern | Intent at the Name-Parsing Level |
 | --- | --- |
-| `find…By`, `read…By`, `get…By`, `query…By`, `search…By`, `stream…By` | Nhóm thao tác truy vấn dữ liệu. |
-| `count…By` | Đếm kết quả phù hợp. |
-| `exists…By` | Kiểm tra có kết quả phù hợp hay không. |
-| `delete…By`, `remove…By` | Xóa theo điều kiện. |
+| `find…By`, `read…By`, `get…By`, `query…By`, `search…By`, `stream…By` | Query operation group for retrieving data. |
+| `count…By` | Count matching results. |
+| `exists…By` | Check whether matching results exist. |
+| `delete…By`, `remove…By` | Delete by condition. |
 
-Không suy từ bảng rằng mọi tiền tố chấp nhận mọi kiểu trả về trên mọi module. Chẳng hạn, hỗ trợ kết quả streaming và cách thực thi xóa cần tuân theo hợp đồng của module.
+Do not infer from the table that every prefix accepts every return type across every module. For instance, streaming result support and how deletion executes must follow the module's contract.
 
-So sánh:
+Compare:
 
 ```java
 List<Ticket> findByStatus(TicketStatus status);
@@ -97,39 +97,39 @@ long countByStatus(TicketStatus status);
 boolean existsByStatus(TicketStatus status);
 ```
 
-Cả ba có cùng phần `Status` sau `By`, nhưng không có cùng kết quả:
+All three share the same `Status` part after `By`, yet they do not produce the same result:
 
-- Method đầu yêu cầu các ticket phù hợp.
-- Method thứ hai yêu cầu số lượng phù hợp.
-- Method thứ ba chỉ yêu cầu biết có ít nhất một ticket phù hợp hay không.
+- The first method requests the matching tickets.
+- The second method requests the matching count.
+- The third method only asks whether at least one matching ticket exists.
 
-Không đọc toàn bộ tên như một điều kiện duy nhất. `count` và `exists` không phải thuộc tính của `Ticket` trong các chữ ký này.
+Do not read the entire name as a single condition. `count` and `exists` are not properties of `Ticket` in these signatures.
 
-Tương tự, một derived method bắt đầu bằng `delete` là thao tác thay đổi dữ liệu. Không đổi `find` thành `delete` như một cách đổi cách diễn đạt mà vẫn kỳ vọng chỉ đọc dữ liệu.
+Similarly, a derived method starting with `delete` is a data-modifying operation. Do not change `find` to `delete` as a mere phrasing change while still expecting a read-only operation.
 
-## 4. Văn bản mô tả trong chủ thể không tự tạo điều kiện
+## 4. Descriptive Text in the Subject Does Not Generate Conditions
 
-Một nhầm lẫn dễ xảy ra:
+An easy mistake to make:
 
 ```java
 List<Ticket> findOpenTicketsByQueueCode(String queueCode);
 ```
 
-Người đọc có thể hiểu thành “tìm ticket đang mở theo hàng đợi”. Nhưng phép tách là:
+A reader might interpret this as "find open tickets by queue." However, the split is:
 
 ```text
 findOpenTickets | By | QueueCode
 ```
 
-`OpenTickets` nằm trong phần chủ thể. Với tên này, nó là văn bản mô tả, không tự sinh điều kiện `status = OPEN`.
+`OpenTickets` lies in the subject part. With this name, it is descriptive text and does not automatically generate a `status = OPEN` condition.
 
-Trong ví dụ, chữ ký trên không diễn đạt thêm điều kiện trạng thái so với:
+In the example, the signature above expresses no additional status condition compared to:
 
 ```java
 List<Ticket> findTicketsByQueueCode(String queueCode);
 ```
 
-Nếu cần lọc trạng thái, đưa thuộc tính đó vào phần điều kiện:
+If you need to filter by status, put that property into the condition part:
 
 ```java
 List<Ticket> findByStatusAndQueueCode(
@@ -138,7 +138,7 @@ List<Ticket> findByStatusAndQueueCode(
 );
 ```
 
-Sau đó gọi:
+Then call:
 
 ```java
 List<Ticket> tickets = repository.findByStatusAndQueueCode(
@@ -147,39 +147,39 @@ List<Ticket> tickets = repository.findByStatusAndQueueCode(
 );
 ```
 
-Điều kiện `OPEN` lúc này được biểu đạt bằng thuộc tính `status` và giá trị truyền vào. Không có bước dịch tự động từ từ tiếng Anh `Open` trong chủ thể sang một giá trị enum.
+The `OPEN` condition is now expressed via the `status` property and the passed value. There is no automatic translation from the English word `Open` in the subject into an enum value.
 
-Cùng nguyên tắc ấy, tên:
+By the same principle, the name:
 
 ```text
 findQueueCodeByStatus
 ```
 
-không tự yêu cầu chỉ chọn cột hay thuộc tính `queueCode`. Văn bản `QueueCode` trước `By` không thay thế cơ chế projection. Nếu cần kết quả projection, phải khai báo kiểu trả về và áp dụng khả năng projection đúng với module.
+does not automatically request selecting only the `queueCode` column or property. The text `QueueCode` before `By` does not replace the projection mechanism. If you need projected results, you must declare the return type and apply projection capabilities appropriate to the module.
 
-Một phần mô tả có thể giúp tên rõ nghĩa; nó không phải một ngôn ngữ nghiệp vụ tự do mà parser sẽ hiểu theo ý người viết.
+A descriptive segment can make the name clearer; it is not a free-form business language that the parser will interpret according to the author's intent.
 
-## 5. Một số thành phần trong chủ thể có ý nghĩa đặc biệt
+## 5. Some Elements in the Subject Have Special Meaning
 
-Không phải mọi nội dung trước `By` đều chỉ để mô tả. Những từ khóa như `Distinct`, `Top`, `First` có vai trò riêng khi được đặt theo mẫu được hỗ trợ.
+Not everything before `By` is purely descriptive. Keywords such as `Distinct`, `Top`, and `First` have dedicated roles when placed in a supported pattern.
 
-### 5.1. Distinct là một cờ truy vấn
+### 5.1. Distinct Is a Query Flag
 
 ```java
 List<Ticket> findDistinctByStatus(TicketStatus status);
 ```
 
-Cách tách:
+The split:
 
 ```text
 findDistinct | By | Status
 ```
 
-`Distinct` thuộc chủ thể và yêu cầu ngữ nghĩa distinct theo module. `Status` vẫn là phần điều kiện.
+`Distinct` belongs to the subject and requests distinct semantics according to the module. `Status` remains the condition part.
 
-Không đọc `Distinct` như một thuộc tính tên `distinct`, cũng không coi nó là lời hứa luôn loại trùng theo một thuộc tính tùy ý. Hiệu quả thực tế còn phụ thuộc truy vấn và dạng kết quả được chọn.
+Do not read `Distinct` as a property named `distinct`, nor treat it as a guarantee to always deduplicate by an arbitrary property. Actual behavior also depends on the query and the chosen result type.
 
-### 5.2. Top hoặc First giới hạn số kết quả
+### 5.2. Top or First Limits the Number of Results
 
 ```java
 List<Ticket> findTop3ByStatusOrderByCreatedAtDescIdDesc(
@@ -187,17 +187,17 @@ List<Ticket> findTop3ByStatusOrderByCreatedAtDescIdDesc(
 );
 ```
 
-Có thể đọc:
+This can be read as:
 
 ```text
-Chủ thể:       findTop3
-Điều kiện:     Status
-Sắp xếp tĩnh:  CreatedAt giảm dần, rồi id giảm dần
+Subject:         findTop3
+Condition:       Status
+Static sorting:  CreatedAt descending, then id descending
 ```
 
-Ở đây, `3` là giới hạn tối đa của kết quả; nó không phải một tham số cần truyền cho điều kiện `status`.
+Here, `3` is the maximum result limit; it is not a parameter to be passed for the `status` condition.
 
-Một ví dụ lấy tối đa một kết quả:
+An example fetching at most one result:
 
 ```java
 Optional<Ticket> findFirstByStatusOrderByCreatedAtAscIdAsc(
@@ -205,44 +205,44 @@ Optional<Ticket> findFirstByStatusOrderByCreatedAtAscIdAsc(
 );
 ```
 
-`Optional` trong ví dụ là `java.util.Optional`. Với dạng giới hạn được hỗ trợ, bỏ con số sau `First` hoặc `Top` biểu đạt giới hạn một kết quả.
+`Optional` in the example is `java.util.Optional`. For supported limiting forms, omitting the number after `First` or `Top` expresses a limit of one result.
 
-Nếu nghiệp vụ hỏi ticket “mới nhất” hay “sớm nhất”, cần biểu đạt thứ tự tương ứng. Chỉ giới hạn số lượng không định nghĩa ticket nào đứng đầu.
+If the requirement asks for the "newest" or "earliest" ticket, the corresponding order must be expressed. Limiting the count alone does not define which ticket comes first.
 
-### 5.3. Đặt từ khóa đúng cấu trúc
+### 5.3. Place Keywords in the Right Structure
 
-Đọc `Top3` hoặc `Distinct` theo ngữ pháp đặt tên được hỗ trợ, không coi chúng là các từ có thể đặt tùy ý ở mọi vị trí.
+Read `Top3` or `Distinct` according to the supported naming grammar; do not treat them as words that can be placed arbitrarily anywhere.
 
-Ví dụ:
+For example:
 
 ```text
 findTop3ByStatus
 ```
 
-đặt giới hạn trong chủ thể, còn:
+places the limit in the subject, whereas:
 
 ```text
 findByTop3Status
 ```
 
-đặt `Top3Status` sang phía predicate. Tên thứ hai không phải cách khác để yêu cầu ba ticket theo trạng thái; trong mô hình đã nêu, nó không chỉ tới một thuộc tính phù hợp.
+places `Top3Status` on the predicate side. The second name is not an alternative way to request three tickets by status; in the stated model, it does not point to a valid property.
 
-## 6. Phần sau By cần được đọc tiếp thành cấu trúc
+## 6. The Part After By Must Be Parsed Further into Structure
 
-Với:
+For:
 
 ```text
 findByStatusAndQueueCodeOrderByCreatedAtDesc
 ```
 
-bước tách tại `By` mới chỉ cho ra:
+splitting at `By` only yields:
 
 ```text
-Chủ thể:          find
-Phần phía sau:   StatusAndQueueCodeOrderByCreatedAtDesc
+Subject:         find
+Following part:  StatusAndQueueCodeOrderByCreatedAtDesc
 ```
 
-Sau đó tiếp tục phân tích:
+Then continue parsing:
 
 ```text
 Status
@@ -253,22 +253,22 @@ OrderBy
   CreatedAt Desc
 ```
 
-Trong mô hình đang dùng:
+In the model being used:
 
-- `Status` và `QueueCode` là hai biểu thức thuộc tính với phép so sánh bằng mặc định.
-- `And` kết hợp hai điều kiện.
-- `OrderBy` bắt đầu phần sắp xếp tĩnh.
-- `CreatedAt` là thuộc tính dùng để sắp xếp; `Desc` là hướng giảm dần.
+- `Status` and `QueueCode` are two property expressions with the default equality comparison.
+- `And` combines the two conditions.
+- `OrderBy` starts the static sorting section.
+- `CreatedAt` is the property used for sorting; `Desc` is the descending direction.
 
-`OrderBy` không yêu cầu thêm một giá trị `createdAt` để bind. Nếu cần lọc thời điểm, phải có biểu thức điều kiện riêng cho thời điểm đó.
+`OrderBy` does not require passing an extra `createdAt` value to bind. If you need to filter by timestamp, there must be a separate condition expression for that timestamp.
 
-Commons có lớp `PartTree` để biểu diễn thông tin phân tích như các phần điều kiện, sort, cờ count/exists và giới hạn. API này cũng nhận domain class để kiểm tra biểu thức thuộc tính. Xem [API PartTree](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/parser/PartTree.html).
+Commons has the `PartTree` class to represent parsed information such as condition parts, sort, count/exists flags, and limits. This API also takes the domain class to validate property expressions. See the [PartTree API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/parser/PartTree.html).
 
-Mô hình tư duy hữu ích là một cấu trúc truy vấn, không phải thao tác lấy tên Java rồi thay vài chữ thành SQL bằng chuỗi.
+A useful mental model is a query structure, not taking a Java name and string-replacing a few words into SQL.
 
-## 7. Số tham số không bằng số từ sau By
+## 7. Parameter Count Does Not Equal Word Count After By
 
-Xét các ví dụ độc lập:
+Consider these independent examples:
 
 ```java
 List<Ticket> findByStatusAndQueueCode(
@@ -288,18 +288,18 @@ List<Ticket> findByStatusOrderByCreatedAtDesc(
 );
 ```
 
-Với các toán tử được module hỗ trợ:
+With operators supported by the module:
 
-| Phần predicate | Giá trị nghiệp vụ cần truyền trong ví dụ |
+| Predicate Part | Business Values to Pass in the Example |
 | --- | --- |
-| `StatusAndQueueCode` | Hai giá trị: trạng thái và mã hàng đợi. |
-| `ArchivedFalse` | Không có giá trị: phép kiểm tra false đã nằm trong tên. |
-| `CreatedAtBetween` | Hai giá trị: hai đầu của khoảng. |
-| `StatusOrderByCreatedAtDesc` | Một giá trị trạng thái; sort không nhận thêm giá trị. |
+| `StatusAndQueueCode` | Two values: status and queue code. |
+| `ArchivedFalse` | No values: the false check is already in the name. |
+| `CreatedAtBetween` | Two values: both ends of the range. |
+| `StatusOrderByCreatedAtDesc` | One status value; sorting takes no additional value. |
 
-`Instant` trong chữ ký là `java.time.Instant`. Không thể đếm các đoạn camel case rồi suy ra số đối số.
+`Instant` in the signature is `java.time.Instant`. You cannot count camel-case segments to deduce the number of arguments.
 
-Một method còn có thể nhận tham số đặc biệt:
+A method can also accept special parameters:
 
 ```java
 Page<Ticket> findByStatus(
@@ -308,13 +308,13 @@ Page<Ticket> findByStatus(
 );
 ```
 
-Trong chữ ký này, `Page` và `Pageable` thuộc `org.springframework.data.domain`. `Pageable` điều khiển việc lấy kết quả; nó không tương ứng với điều kiện thứ hai sau `Status`.
+In this signature, `Page` and `Pageable` belong to `org.springframework.data.domain`. `Pageable` controls result retrieval; it does not correspond to a second condition after `Status`.
 
-Vì vậy, khi xem chữ ký, cần đối chiếu cả tên, toán tử, kiểu và vai trò của từng tham số. Bản thân ranh giới `By` không cung cấp toàn bộ thông tin bind.
+Therefore, when examining a signature, you must cross-check the name, operators, types, and the role of each parameter. The `By` boundary alone does not supply all binding information.
 
-## 8. Phân tích trọn vẹn một method thực tế
+## 8. Complete Walkthrough of a Real-World Method
 
-Xét hợp đồng:
+Consider the contract:
 
 ```java
 List<Ticket> findTop3ByStatusAndQueueCodeOrderByCreatedAtDescIdDesc(
@@ -323,16 +323,16 @@ List<Ticket> findTop3ByStatusAndQueueCodeOrderByCreatedAtDescIdDesc(
 );
 ```
 
-Đọc lần lượt:
+Read step by step:
 
-1. `find`: đây là truy vấn lấy dữ liệu.
-2. `Top3`: yêu cầu tối đa ba kết quả.
-3. `By`: kết thúc phần chủ thể.
-4. `StatusAndQueueCode`: yêu cầu khớp cả trạng thái lẫn hàng đợi.
-5. `OrderByCreatedAtDescIdDesc`: sắp xếp thời điểm giảm dần, rồi định danh giảm dần.
-6. `List<Ticket>`: dạng kết quả nhiều ticket, chịu giới hạn đã nêu.
+1. `find`: this is a data-retrieval query.
+2. `Top3`: requests at most three results.
+3. `By`: ends the subject part.
+4. `StatusAndQueueCode`: requires matching both status and queue.
+5. `OrderByCreatedAtDescIdDesc`: sorts by timestamp descending, then identifier descending.
+6. `List<Ticket>`: a multi-ticket result type, subject to the stated limit.
 
-Giả sử dữ liệu cố định như sau; thời điểm cùng ngày, cùng múi giờ:
+Assume the following fixed data; timestamps are on the same day in the same time zone:
 
 | id | status | queueCode | createdAt |
 | --- | --- | --- | --- |
@@ -343,7 +343,7 @@ Giả sử dữ liệu cố định như sau; thời điểm cùng ngày, cùng 
 | 101 | OPEN | SUPPORT | 10:01 |
 | 100 | OPEN | SUPPORT | 10:00 |
 
-Gọi:
+Call:
 
 ```java
 List<Ticket> tickets =
@@ -353,85 +353,85 @@ List<Ticket> tickets =
     );
 ```
 
-Tập khớp điều kiện gồm 105, 102, 101, 100. Sau sắp xếp và giới hạn, kết quả là 105, 102, 101.
+The matching set consists of 105, 102, 101, 100. After sorting and limiting, the result is 105, 102, 101.
 
-Những quan sát cần tách rõ:
+Observations to separate clearly:
 
-- Ticket 104 bị loại do trạng thái, dù thuộc đúng hàng đợi.
-- Ticket 103 bị loại do hàng đợi, dù có đúng trạng thái.
-- Ticket 100 thỏa điều kiện nhưng nằm ngoài giới hạn ba kết quả.
-- Nếu chỉ có hai ticket phù hợp, kết quả có hai phần tử; `Top3` không tạo thêm dữ liệu.
+- Ticket 104 is excluded due to status, even though it belongs to the right queue.
+- Ticket 103 is excluded due to queue, even though it has the right status.
+- Ticket 100 satisfies the condition but falls outside the three-result limit.
+- If only two tickets match, the result has two elements; `Top3` does not fabricate extra data.
 
-Nếu thay chủ thể bằng `findOpenTickets` nhưng bỏ `Status` khỏi predicate, ticket đóng có thể tham gia kết quả. Một tên nghe hợp lý về ngôn ngữ tự nhiên vẫn có thể diễn đạt sai ý định nghiệp vụ.
+If you replace the subject with `findOpenTickets` while omitting `Status` from the predicate, closed tickets can appear in the result. A name that sounds natural in plain language can still express the wrong business intent.
 
-## 9. Hai lần xuất hiện By không có cùng vai trò
+## 9. Two Occurrences of By Do Not Share the Same Role
 
-Tên:
+The name:
 
 ```text
 findByStatusOrderByCreatedAtDesc
 ```
 
-chứa chữ `By` ở hai vị trí:
+contains the word `By` in two places:
 
 ```text
 find | By | Status OrderBy CreatedAt Desc
        ↑              ↑
-  ranh giới      một phần của từ khóa OrderBy
+  delimiter      part of the OrderBy keyword
 ```
 
-Không dùng ý tưởng “cứ gặp chuỗi By là tách thành một query khác”. Trong tên này chỉ có một phần chủ thể; `OrderBy` nằm trong phần còn lại để mô tả sort.
+Do not apply the idea "whenever you see the substring `By`, split into another query." In this name there is only one subject; `OrderBy` sits inside the remainder to describe sorting.
 
-Tương tự:
+Similarly:
 
 ```java
 List<Ticket> findAllByOrderByCreatedAtDescIdDesc();
 ```
 
-Tên được đọc là:
+The name is read as:
 
 ```text
-Chủ thể:        findAll
-Điều kiện lọc:  không có
-Sắp xếp tĩnh:   createdAt DESC, id DESC
+Subject:         findAll
+Filter condition: none
+Static sorting:  createdAt DESC, id DESC
 ```
 
-Một dạng khác:
+Another form:
 
 ```java
 List<Ticket> findTop3ByOrderByCreatedAtDescIdDesc();
 ```
 
-Ở đây có giới hạn ba kết quả và sắp xếp, nhưng không có điều kiện lọc nghiệp vụ. Cụm `ByOrderBy` không phải lỗi chỉ vì hai đoạn `By` đứng gần nhau.
+Here there is a limit of three results and sorting, but no business filter condition. The sequence `ByOrderBy` is not an error simply because two `By` segments appear close together.
 
-Chi tiết parser phân biệt phần tiền tố, phần predicate và `OrderBy` có thể xem trong [mã nguồn PartTree của Spring Data Commons](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/query/parser/PartTree.java).
+Details on how the parser distinguishes the prefix, predicate, and `OrderBy` can be viewed in the [Spring Data Commons PartTree source code](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/query/parser/PartTree.java).
 
-### Viết đúng chữ hoa và cấu trúc
+### Use Exact Capitalization and Structure
 
-Tên derived query dùng các keyword có cách viết cụ thể:
+Derived query names use keywords with specific spellings:
 
 ```text
 findByStatus
 ```
 
-Không thay thành:
+Do not change it to:
 
 ```text
 findbyStatus
 ```
 
-rồi kỳ vọng tiền tố vẫn được phân tích như cũ. Việc Java cho phép khai báo một tên method không có nghĩa tên ấy diễn đạt được cấu trúc derived query dự định.
+and expect the prefix to still be parsed the same way. Just because Java allows declaring a method name does not mean that name expresses the intended derived query structure.
 
-## 10. Ngoại lệ quan trọng: chữ ký CRUD đã được dành riêng
+## 10. Important Exception: Reserved CRUD Signatures
 
-Quy tắc đọc derived query không thay thế hợp đồng của những method cơ sở như `findById`.
+Rules for reading derived queries do not override the contract of base methods such as `findById`.
 
-Giả sử một mô hình khác, `LegacyTicket`, được mapping như sau:
+Suppose another model, `LegacyTicket`, is mapped as follows:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| `pk` kiểu `Long` | Được module nhận diện là định danh kỹ thuật. |
-| `id` kiểu `Long` | Một thuộc tính nghiệp vụ thông thường. |
+| `pk` of type `Long` | Recognized by the module as the technical identifier. |
+| `id` of type `Long` | A regular business property. |
 
 Repository:
 
@@ -449,94 +449,94 @@ public interface LegacyTicketRepository
 }
 ```
 
-Khi đó:
+Then:
 
 ```java
 repository.findById(10L);
 ```
 
-là lời gọi CRUD cơ sở theo định danh kỹ thuật, tức `pk` trong mapping giả định.
+is a base CRUD call by the technical identifier, namely `pk` in the assumed mapping.
 
-Còn:
+Whereas:
 
 ```java
 repository.findLegacyTicketById(10L);
 ```
 
-là derived query có văn bản mô tả `LegacyTicket` trong chủ thể, tránh trùng tên dành riêng; phần `Id` được phân giải về thuộc tính nghiệp vụ `id`.
+is a derived query with descriptive text `LegacyTicket` in the subject, avoiding collision with the reserved name; the `Id` part resolves to the business property `id`.
 
-Việc thêm văn bản mô tả ở đây có ích cho việc phân biệt tên method, dù văn bản đó không sinh thêm điều kiện. Những chữ ký dành riêng theo ID còn có `existsById`, `deleteById`; không suy rằng chúng luôn nhắm vào thuộc tính có tên Java đúng bằng `id`.
+Adding descriptive text here is useful for disambiguating method names, even though that text does not generate any extra condition. Other reserved ID-based signatures include `existsById` and `deleteById`; do not assume they always target a property whose Java name is literally `id`.
 
-## 11. Đừng áp quy tắc By cho mọi đường thực thi repository
+## 11. Do Not Apply the By Rule to Every Repository Execution Path
 
-Trước khi phân tích một tên, xác định method thuộc đường thực thi nào:
+Before analyzing a name, determine which execution path the method belongs to:
 
-| Loại method | Cách đọc phù hợp |
+| Method Type | Appropriate Way to Read |
 | --- | --- |
-| Method CRUD cơ sở | Đọc hợp đồng của repository cơ sở. |
-| Query method thực sự được suy từ tên | Áp dụng quy tắc subject, `By`, predicate. |
-| Method dùng declared query có hiệu lực | Đọc định nghĩa truy vấn được module chọn. |
-| Default method hoặc custom fragment có triển khai | Đọc phần thân hoặc phần triển khai tương ứng. |
+| Base CRUD method | Read the base repository contract. |
+| Query method actually derived from name | Apply subject, `By`, predicate rules. |
+| Method with an active declared query | Read the query definition chosen by the module. |
+| Default method or custom fragment with implementation | Read the corresponding method body or implementation. |
 
-Ví dụ `findAll()` được kế thừa từ `CrudRepository` không cần có `By` để hoạt động. Không dùng điều đó làm bằng chứng rằng mọi tên bắt đầu bằng `find` đều có thể bỏ `By`.
+For example, `findAll()` inherited from `CrudRepository` does not need `By` to work. Do not use that as evidence that every name starting with `find` can omit `By`.
 
-Trong mô hình `Ticket` đã nêu, tên tự đặt:
+In the `Ticket` model above, a custom-made name:
 
 ```java
 List<Ticket> findTicketsForQueue(String queueCode);
 ```
 
-không diễn đạt điều kiện `queueCode` theo quy tắc derived query đang học. Parser không tự dịch cụm `ForQueue` sang `ByQueueCode`. Nếu không có khai báo hoặc triển khai phù hợp, tên như vậy có thể không được giải quyết thành truy vấn mong muốn.
+does not express a `queueCode` condition under the derived query rules being studied. The parser does not automatically translate `ForQueue` into `ByQueueCode`. Without an appropriate declaration or implementation, such a name may fail to resolve into the desired query.
 
-Chiến lược query lookup có thể chọn một declared query thay vì suy từ tên. Vì thế, khi điều tra hành vi thực tế, việc thấy một tên “trông như derived query” chưa đủ để kết luận truy vấn đang chạy được tạo từ tên đó.
+The query lookup strategy may select a declared query instead of deriving from the name. Therefore, when investigating actual behavior, seeing a name that "looks like a derived query" is not enough to conclude that the executed query was generated from that name.
 
-## 12. Cách tự kiểm tra một tên phương thức
+## 12. How to Self-Check a Method Name
 
-Khi thêm query method, có thể kiểm tra hợp đồng bằng chuỗi câu hỏi sau:
+When adding a query method, you can verify the contract with the following checklist of questions:
 
-1. Method có thực sự dùng name derivation hay được xử lý bởi một đường khác?
-2. Tiền tố mở đầu có phù hợp với loại thao tác mong muốn không?
-3. Ranh giới `By` nằm ở đâu?
-4. Văn bản trước ranh giới chỉ để mô tả hay có keyword đặc biệt?
-5. Các thuộc tính sau ranh giới có tồn tại trong domain model không?
-6. `OrderBy` đã được tách khỏi điều kiện lọc chưa?
-7. Số và kiểu tham số nghiệp vụ có khớp các toán tử không?
-8. Kiểu kết quả và những tham số đặc biệt có được module hỗ trợ không?
+1. Does the method actually use name derivation, or is it handled by another path?
+2. Does the opening prefix match the intended operation type?
+3. Where is the `By` boundary located?
+4. Is text before the boundary purely descriptive, or does it contain special keywords?
+5. Do the properties after the boundary exist in the domain model?
+6. Has `OrderBy` been separated from the filter conditions?
+7. Do the number and types of business parameters match the operators?
+8. Are the return type and special parameters supported by the module?
 
-Các lỗi có biểu hiện khác nhau:
+Errors show up in different ways:
 
-| Biểu hiện | Hướng xem xét |
+| Symptom | Where to Investigate |
 | --- | --- |
-| Không phân giải được thuộc tính | Kiểm tra predicate, chính tả thuộc tính và mapping mô hình. |
-| Query chạy nhưng thiếu điều kiện | Kiểm tra điều kiện có bị đặt vào phần mô tả trước `By` không. |
-| Số đối số không khớp | Tách toán tử điều kiện, sort và tham số đặc biệt trước khi đếm. |
-| Tìm nhầm ID | Kiểm tra chữ ký dành riêng và thuộc tính được mapping làm identifier. |
-| Đổi phần mô tả nhưng kết quả không đổi | Xác định phần vừa đổi có thực sự tham gia điều kiện hay không. |
+| Cannot resolve property | Check the predicate, property spelling, and model mapping. |
+| Query runs but misses a condition | Check whether the condition was placed in the descriptive part before `By`. |
+| Argument count mismatch | Separate condition operators, sorting, and special parameters before counting. |
+| Queries the wrong ID | Check reserved signatures and which property is mapped as the identifier. |
+| Changing descriptive text does not change results | Determine whether the changed part actually participates in conditions. |
 
-Không phải mọi sai lệch đều gây lỗi khi tạo repository. `findOpenTicketsByQueueCode` có thể là một derived query hợp lệ nhưng thiếu điều kiện trạng thái mà người viết mong muốn. Vì vậy, đọc đúng ngữ pháp chỉ là một phần; cần đối chiếu cả ý định nghiệp vụ.
+Not every discrepancy causes an error when creating the repository. `findOpenTicketsByQueueCode` can be a valid derived query yet lack the status condition the author intended. Thus, reading the grammar accurately is only part of the job; you also need to check against business intent.
 
-## 13. Thực hành tách tên
+## 13. Practice Splitting Names
 
-Với mô hình `Ticket` của bài, hãy tự đánh dấu chủ thể, điều kiện và sort trước khi đọc bảng giải thích:
+Using the lesson's `Ticket` model, mark the subject, condition, and sort yourself before reading the explanation table:
 
-| Tên method | Chủ thể | Điều kiện | Sắp xếp tĩnh |
+| Method Name | Subject | Condition | Static Sorting |
 | --- | --- | --- | --- |
-| `findTicketsByStatus` | `findTickets` | `status` bằng giá trị truyền vào. | Không có. |
-| `countByQueueCode` | `count` | `queueCode` bằng giá trị truyền vào. | Không có. |
-| `existsByStatusAndQueueCode` | `exists` | Cả trạng thái và hàng đợi cùng khớp. | Không có. |
-| `findTop3ByStatusOrderByCreatedAtDescIdDesc` | `findTop3` | Trạng thái khớp. | `createdAt DESC, id DESC`. |
-| `findOpenTicketsByQueueCode` | `findOpenTickets` | Chỉ mã hàng đợi khớp. | Không có. |
-| `findAllByOrderByCreatedAtDesc` | `findAll` | Không có điều kiện lọc. | `createdAt DESC`. |
+| `findTicketsByStatus` | `findTickets` | `status` equals the passed value. | None. |
+| `countByQueueCode` | `count` | `queueCode` equals the passed value. | None. |
+| `existsByStatusAndQueueCode` | `exists` | Both status and queue match. | None. |
+| `findTop3ByStatusOrderByCreatedAtDescIdDesc` | `findTop3` | Status matches. | `createdAt DESC, id DESC`. |
+| `findOpenTicketsByQueueCode` | `findOpenTickets` | Only queue code matches. | None. |
+| `findAllByOrderByCreatedAtDesc` | `findAll` | No filter condition. | `createdAt DESC`. |
 
-Cuối cùng, đối chiếu hai yêu cầu:
+Finally, compare two requirements:
 
-**Yêu cầu A:** lấy ticket của hàng đợi `SUPPORT`, không ràng buộc trạng thái.
+**Requirement A:** retrieve tickets in the `SUPPORT` queue, with no status constraint.
 
 ```java
 List<Ticket> findTicketsByQueueCode(String queueCode);
 ```
 
-**Yêu cầu B:** chỉ lấy ticket đang mở của hàng đợi `SUPPORT`.
+**Requirement B:** retrieve only open tickets in the `SUPPORT` queue.
 
 ```java
 List<Ticket> findByStatusAndQueueCode(
@@ -545,4 +545,4 @@ List<Ticket> findByStatusAndQueueCode(
 );
 ```
 
-Với B, phía gọi truyền `TicketStatus.OPEN`. Sự khác biệt nghiệp vụ được đặt trong predicate và giá trị tham số, nên có thể đọc và kiểm chứng trực tiếp từ hợp đồng repository.
+For B, the caller passes `TicketStatus.OPEN`. The business difference is placed in the predicate and parameter values, so it can be read and verified directly from the repository contract.

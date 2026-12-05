@@ -1,17 +1,17 @@
-# Tích hợp Jackson
+# Jackson Integration
 
-Spring HATEOAS dùng Jackson để chuyển representation thành JSON. Khi response có hypermedia, việc serialize còn phải giữ đúng cấu trúc của định dạng được chọn: HAL đặt link trong `_links`, tài nguyên nhúng trong `_embedded`, và mỗi link được trình bày theo relation của nó. Vì vậy, tích hợp Jackson trong ứng dụng HATEOAS không chỉ là chuyển một DTO thành JSON; ứng dụng cần dùng cấu hình hypermedia và message converter tương ứng để client nhận được representation đúng hợp đồng.
+Spring HATEOAS uses Jackson to convert representations into JSON. When a response includes hypermedia, serialization must also preserve the structure of the chosen format: HAL places links under `_links`, embedded resources under `_embedded`, and renders each link by its relation. Therefore, integrating Jackson in a HATEOAS application is not just converting a DTO into JSON; the application needs the corresponding hypermedia configuration and message converters so clients receive representations matching the contract.
 
-Trong phạm vi Spring HATEOAS, Jackson đảm nhiệm hai phần liên quan nhưng khác nhau:
+Within Spring HATEOAS, Jackson handles two related yet distinct concerns:
 
-- Serialize dữ liệu nghiệp vụ như mã đơn hàng, trạng thái, số tiền và thời gian.
-- Serialize cấu trúc hypermedia như `Link`, relation, URI template và các tài nguyên được nhúng.
+- Serializing business data such as order IDs, statuses, amounts, and timestamps.
+- Serializing hypermedia structures such as `Link`, relations, URI templates, and embedded resources.
 
-Các annotation Jackson điều khiển phần dữ liệu của representation. Spring HATEOAS bổ sung module và cơ chế chuyển đổi để xử lý phần hypermedia. Giữ rõ hai trách nhiệm này giúp tránh tự tạo JSON link bằng tay hoặc vô tình làm mất metadata khi tùy biến `ObjectMapper`.
+Jackson annotations control the data portion of a representation. Spring HATEOAS adds modules and conversion mechanisms to handle the hypermedia portion. Keeping these two responsibilities distinct helps avoid manually crafting link JSON or accidentally losing metadata when customizing `ObjectMapper`.
 
-## Jackson và cấu trúc HAL
+## Jackson and HAL Structure
 
-Một representation HAL thường có dữ liệu tài nguyên ở cấp ngoài cùng, link trong `_links`, và các tài nguyên liên quan được nhúng trong `_embedded`:
+A HAL representation typically has resource data at the top level, links under `_links`, and related resources embedded under `_embedded`:
 
 ```json
 {
@@ -29,15 +29,15 @@ Một representation HAL thường có dữ liệu tài nguyên ở cấp ngoài
 }
 ```
 
-Jackson thông thường biết cách serialize các thuộc tính `id`, `status` và `total_amount`. Spring HATEOAS cung cấp hỗ trợ Jackson dành cho hypermedia để biểu diễn `Link` thành cấu trúc HAL, đặt các quan hệ dưới `_links` và xử lý `_embedded`. Relation là tên khóa bên trong `_links`; nó không phải một thuộc tính tùy ý của DTO.
+Standard Jackson knows how to serialize properties such as `id`, `status`, and `total_amount`. Spring HATEOAS provides Jackson support for hypermedia to render `Link` instances as HAL structures, place relations under `_links`, and handle `_embedded`. A relation is a key name inside `_links`; it is not an arbitrary DTO property.
 
-Với HAL, Spring HATEOAS cung cấp `Jackson2HalModule`; với HAL-FORMS, thư viện có module Jackson tương ứng `Jackson2HalFormsModule`. Các module này bổ sung cách xử lý cấu trúc hypermedia cho Jackson. Cấu hình hypermedia của Spring kết nối module với message converter và media type tương ứng, để controller không phải tự gọi serializer cho từng link.
+For HAL, Spring HATEOAS provides `Jackson2HalModule`; for HAL-FORMS, the library provides the corresponding Jackson module `Jackson2HalFormsModule`. These modules add hypermedia-structure handling to Jackson. Spring's hypermedia configuration wires the modules into the corresponding message converters and media types so controllers do not have to invoke serializers manually for each link.
 
-Ví dụ, relation `self` có thể trỏ đến chính tài nguyên, `orders` đến collection đơn hàng và `customer` đến tài nguyên khách hàng liên quan. Khi có nhiều link cùng relation, serializer HAL biểu diễn chúng theo quy tắc của HAL. Client cần tìm link theo relation và đọc `href`, không phụ thuộc thứ tự các thuộc tính JSON.
+For example, the `self` relation can point to the resource itself, `orders` to the order collection, and `customer` to the related customer resource. When multiple links share the same relation, the HAL serializer renders them according to HAL rules. Clients should look up links by relation and read `href` without depending on JSON property ordering.
 
-## Cấu hình hỗ trợ hypermedia
+## Configuring Hypermedia Support
 
-Với ứng dụng Spring Boot, thêm starter HATEOAS để nhận các tích hợp cần thiết:
+In a Spring Boot application, add the HATEOAS starter to receive the required integrations:
 
 ```kotlin
 dependencies {
@@ -45,9 +45,9 @@ dependencies {
 }
 ```
 
-Starter đưa Spring HATEOAS và tích hợp hypermedia vào ứng dụng Boot. Cấu hình tự động của Boot phối hợp Jackson với message converter phù hợp để trả về các representation HATEOAS. Trong ứng dụng thông thường, controller chỉ cần trả về `RepresentationModel`, `EntityModel` hoặc `CollectionModel`; không cần tự tạo `ObjectMapper` mới rồi tự serialize link.
+The starter brings Spring HATEOAS and hypermedia integration into the Boot application. Boot's auto-configuration coordinates Jackson with the appropriate message converters to return HATEOAS representations. In a typical application, the controller simply returns `RepresentationModel`, `EntityModel`, or `CollectionModel`; there is no need to instantiate a new `ObjectMapper` and serialize links manually.
 
-Nếu ứng dụng dùng Spring Framework mà không dựa vào auto-configuration của Boot, có thể bật hỗ trợ HAL trong cấu hình MVC:
+If an application uses Spring Framework without relying on Boot's auto-configuration, HAL support can be enabled in the MVC configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -60,29 +60,29 @@ class HypermediaConfiguration {
 }
 ```
 
-`@EnableHypermediaSupport` đăng ký hạ tầng cần thiết cho định dạng hypermedia được chọn, bao gồm tích hợp với cơ chế chuyển đổi HTTP. Hãy chọn cách cấu hình phù hợp với kiểu ứng dụng. Trong ứng dụng Boot đã dùng starter HATEOAS, không cần thêm cấu hình thủ công trùng lặp chỉ để bật HAL.
+`@EnableHypermediaSupport` registers the infrastructure required for the selected hypermedia format, including integration with HTTP message conversion. Choose the configuration approach suited to the application type. In a Boot application already using the HATEOAS starter, no duplicate manual configuration is needed just to enable HAL.
 
-Client có thể yêu cầu HAL bằng header:
+Clients can request HAL using a header:
 
 ```http
 GET /api/orders/7d3d5f70-8fcb-4d5d-9b3c-7c52b2a10042 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Server trả về representation với media type `application/hal+json`. Nếu endpoint công bố nhiều định dạng, Spring MVC và các message converter dùng content negotiation để chọn định dạng phù hợp với header `Accept`. Nếu endpoint chỉ hỗ trợ HAL, có thể khai báo `produces = MediaTypes.HAL_JSON_VALUE` trên mapping để hợp đồng media type được thể hiện rõ.
+The server returns the representation with the `application/hal+json` media type. If an endpoint advertises multiple formats, Spring MVC and its message converters use content negotiation to select the format matching the `Accept` header. If an endpoint supports only HAL, you can declare `produces = MediaTypes.HAL_JSON_VALUE` on the mapping so the media type contract is explicit.
 
-## Dùng model HATEOAS trong controller
+## Using HATEOAS Models in Controllers
 
-Spring HATEOAS cung cấp các kiểu model để gắn link vào nội dung trước khi Jackson serialize:
+Spring HATEOAS provides model types to attach links to content before Jackson serializes it:
 
-| Kiểu | Cách dùng |
+| Type | Usage |
 | --- | --- |
-| `RepresentationModel<T>` | Lớp cơ sở cho model tự định nghĩa có thể chứa link. |
-| `EntityModel<T>` | Bọc một DTO hoặc đối tượng nội dung cùng các link. |
-| `CollectionModel<T>` | Bọc tập hợp model và các link của collection. |
-| `PagedModel<T>` | Biểu diễn collection có thông tin phân trang. |
+| `RepresentationModel<T>` | Base class for custom models that can contain links. |
+| `EntityModel<T>` | Wraps a DTO or content object together with links. |
+| `CollectionModel<T>` | Wraps a collection of models and collection-level links. |
+| `PagedModel<T>` | Represents a collection with pagination metadata. |
 
-Ví dụ sau dùng model riêng cho đơn hàng. `@Relation` xác định tên relation khi model được nhúng vào collection; các link được thêm bằng API Spring HATEOAS.
+The following example uses a dedicated model for an order. `@Relation` defines the relation names when the model is embedded in a collection; links are added using the Spring HATEOAS API.
 
 ```java
 import java.math.BigDecimal;
@@ -118,7 +118,7 @@ public class OrderRepresentation extends RepresentationModel<OrderRepresentation
 }
 ```
 
-Assembler chuyển đối tượng nghiệp vụ thành model có dữ liệu và link:
+The assembler converts the business object into a model containing data and links:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -146,7 +146,7 @@ class OrderModelAssembler
 }
 ```
 
-Controller trả về model thay vì tự dựng JSON:
+The controller returns the model rather than assembling JSON manually:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -191,11 +191,11 @@ class OrderController {
 }
 ```
 
-Các lớp `Order`, `OrderService` và tầng lưu trữ là thành phần nghiệp vụ của ứng dụng. Khi controller trả về `OrderRepresentation` hoặc `CollectionModel<OrderRepresentation>`, message converter HAL dùng Jackson đã được tích hợp để tạo JSON hypermedia. Relation `orders` của collection được lấy từ `@Relation`; relation `self` của từng phần tử được tạo trong assembler.
+The `Order`, `OrderService`, and persistence classes are business components of the application. When the controller returns `OrderRepresentation` or `CollectionModel<OrderRepresentation>`, the configured HAL message converter uses Jackson with the integrated modules to produce hypermedia JSON. The collection's `orders` relation comes from `@Relation`; each element's `self` relation is created in the assembler.
 
-## Tùy biến tên thuộc tính bằng Jackson
+## Customizing Property Names with Jackson
 
-Các annotation Jackson vẫn có tác dụng với phần dữ liệu của model. Ví dụ, API có thể dùng tên trường `total_amount` trong JSON dù Java dùng tên `totalAmount`:
+Jackson annotations still apply to the data portion of the model. For example, an API can use the field name `total_amount` in JSON even when Java uses `totalAmount`:
 
 ```java
 import java.math.BigDecimal;
@@ -214,11 +214,11 @@ public record OrderPayload(
 }
 ```
 
-`@JsonProperty` định nghĩa tên thuộc tính JSON; `@JsonInclude` điều khiển việc đưa giá trị null vào JSON. Có thể dùng thêm `@JsonIgnore` để loại một thuộc tính nội bộ khỏi representation, hoặc `@JsonFormat` để quy định định dạng ngày giờ khi hợp đồng yêu cầu. Những annotation này điều khiển dữ liệu của tài nguyên, không đổi relation của link.
+`@JsonProperty` defines the JSON property name; `@JsonInclude` controls whether null values are included in JSON. You can also use `@JsonIgnore` to exclude an internal property from the representation, or `@JsonFormat` to specify date-time formatting when required by the contract. These annotations govern resource data and do not alter link relations.
 
-Đối với relation của tài nguyên nhúng, dùng `@Relation` trên kiểu model. Ví dụ `itemRelation = "order"` và `collectionRelation = "orders"` giúp HAL có tên relation dễ hiểu cho từng phần tử và collection. Nhờ đó, tên trường JSON và tên relation hypermedia được cấu hình ở đúng lớp trách nhiệm.
+For embedded resource relations, use `@Relation` on the model type. For example, `itemRelation = "order"` and `collectionRelation = "orders"` give HAL clear relation names for individual items and collections. This ensures JSON field names and hypermedia relation names are configured at their proper responsibility layers.
 
-Một response collection có thể có cấu trúc khái quát như sau:
+A collection response may have an overall structure like the following:
 
 ```json
 {
@@ -244,13 +244,13 @@ Một response collection có thể có cấu trúc khái quát như sau:
 }
 ```
 
-Tên `orders` dưới `_embedded` đến từ relation collection. Nếu relation này bị đổi, client đang tìm `_embedded.orders` có thể bị ảnh hưởng; vì vậy hãy xem tên relation là một phần hợp đồng và kiểm thử nó như các link khác.
+The `orders` name under `_embedded` comes from the collection relation. If this relation is changed, clients looking up `_embedded.orders` can break; therefore, treat relation names as part of the contract and test them just like other links.
 
-## Tùy biến ObjectMapper mà không làm mất HAL
+## Customizing ObjectMapper Without Breaking HAL
 
-`ObjectMapper` quản lý cách Jackson đọc và ghi JSON. Ứng dụng thường cần tùy biến cách xử lý ngày giờ, số, enum hoặc serializer riêng cho kiểu dữ liệu nghiệp vụ. Tuy nhiên, một mapper được tạo thủ công bằng `new ObjectMapper()` không tự có mọi module và cấu hình mà Spring Boot hoặc Spring HATEOAS đã đăng ký. Nếu thay mapper của message converter bằng mapper mới, ứng dụng có thể mất hỗ trợ serialize `Link`, `_links` hoặc `_embedded` theo HAL.
+`ObjectMapper` manages how Jackson reads and writes JSON. Applications often need to customize how dates, numbers, enums, or business types are serialized. However, a mapper created manually with `new ObjectMapper()` does not automatically contain all the modules and settings registered by Spring Boot or Spring HATEOAS. Replacing the message converter's mapper with a fresh instance can break HAL serialization of `Link`, `_links`, or `_embedded`.
 
-Trong ứng dụng Boot, hãy ưu tiên tùy biến builder hoặc đăng ký Jackson `Module` theo cơ chế cấu hình của Boot. Ví dụ, một `Jackson2ObjectMapperBuilderCustomizer` có thể điều chỉnh cách ghi ngày giờ mà vẫn giữ cấu hình module do ứng dụng tự động đăng ký:
+In a Boot application, prefer customizing the builder or registering a Jackson `Module` via Boot's configuration mechanism. For example, a `Jackson2ObjectMapperBuilderCustomizer` can adjust date serialization while preserving the modules automatically registered by the application:
 
 ```java
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -269,13 +269,13 @@ class JacksonConfiguration {
 }
 ```
 
-Nếu cần serializer riêng, có thể đóng gói serializer trong một Jackson `Module` và đăng ký module theo cơ chế của framework. Hãy bảo đảm mapper được message converter hypermedia sử dụng cũng nhận được cấu hình đó. Tránh tự serialize `Link` thành chuỗi hoặc tự tạo thuộc tính `_links` trong DTO: cách làm này bỏ qua relation, metadata và quy tắc định dạng mà Spring HATEOAS cung cấp.
+If custom serializers are needed, package them in a Jackson `Module` and register the module through the framework's configuration mechanism. Ensure the mapper used by the hypermedia message converter also receives that configuration. Avoid manually serializing `Link` objects as strings or building `_links` properties directly inside DTOs: doing so bypasses the relations, metadata, and formatting rules provided by Spring HATEOAS.
 
-Với ứng dụng Spring MVC không dùng Boot, hãy giữ cấu hình Jackson và message converter HAL do `@EnableHypermediaSupport` thiết lập. Chỉ thay thế converter hoặc mapper khi có yêu cầu cụ thể và đã cấu hình đầy đủ module hypermedia tương ứng với phiên bản Spring HATEOAS đang dùng. Cách tích hợp thủ công phụ thuộc phiên bản thư viện; không nên sao chép cấu hình `ObjectMapper` từ một ví dụ khác mà chưa xác minh các module và handler cần thiết.
+In a Spring MVC application not using Boot, keep the Jackson configuration and HAL message converters set up by `@EnableHypermediaSupport`. Only replace converters or mappers when there is a specific requirement and all hypermedia modules matching your Spring HATEOAS version are configured. Manual integration depends on library versions; do not copy an `ObjectMapper` configuration from another example without verifying the required modules and handlers.
 
-## Kiểm thử kết quả serialize
+## Testing Serialization Results
 
-Kiểm thử qua HTTP giúp xác minh cả Jackson, message converter, content negotiation và cấu trúc HAL. Với MockMvc, có thể kiểm tra media type, dữ liệu tài nguyên và các relation:
+Testing over HTTP verifies Jackson, message converters, content negotiation, and HAL structure together. With MockMvc, you can verify media types, resource data, and relations:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -321,28 +321,28 @@ class OrderSerializationTest {
 }
 ```
 
-Ví dụ giả định dữ liệu kiểm thử có đơn hàng với UUID đã nêu và collection có thể truy cập. Nếu ứng dụng có nhiều kiểu response, hãy bổ sung kiểm thử cho từng relation quan trọng, trường JSON được đổi tên, trường null và media type được công bố. Khi dùng custom serializer, cần kiểm tra rằng phần dữ liệu được chuyển đổi đúng mà `_links` và `_embedded` vẫn còn nguyên cấu trúc.
+The example assumes test data contains an order with the given UUID and the collection is accessible. If the application has multiple response types, add tests for every important relation, renamed JSON field, null field, and advertised media type. When using custom serializers, verify that data is transformed properly while `_links` and `_embedded` retain their structure.
 
-Một số lỗi thường gặp khi tích hợp Jackson với Spring HATEOAS:
+Common issues when integrating Jackson with Spring HATEOAS:
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Response có dữ liệu nhưng không có `_links` | Controller trả DTO thuần hoặc message converter không được cấu hình cho hypermedia. | Trả về model HATEOAS và kiểm tra starter hoặc `@EnableHypermediaSupport`. |
-| `Link` không được serialize theo HAL | Mapper/converter đang dùng thiếu cấu hình module hypermedia. | Dùng mapper và converter do tích hợp Spring HATEOAS thiết lập; rà soát cấu hình mapper tùy chỉnh. |
-| Tên trong `_embedded` không như mong đợi | Relation của kiểu model chưa được xác định hoặc tên mặc định khác dự kiến. | Khai báo `@Relation` và kiểm tra JSON thực tế. |
-| Trường dữ liệu bị đổi tên hoặc biến mất | Annotation Jackson, visibility hoặc custom serializer thay đổi schema. | Kiểm tra DTO và serializer; thêm assertion JSON path cho trường thuộc hợp đồng. |
-| Client nhận sai định dạng | Header `Accept`, `produces` hoặc message converter không khớp. | Kiểm tra content negotiation và `Content-Type` trong response. |
+| Response has data but no `_links` | Controller returns a plain DTO or message converter is not configured for hypermedia. | Return a HATEOAS model and check the starter or `@EnableHypermediaSupport`. |
+| `Link` is not serialized as HAL | The mapper/converter in use is missing hypermedia module configuration. | Use the mapper and converter set up by Spring HATEOAS integration; review custom mapper configuration. |
+| Name inside `_embedded` is unexpected | Model relation is undefined or default naming differs from expectations. | Declare `@Relation` and inspect the actual JSON. |
+| Data fields are renamed or missing | Jackson annotations, visibility, or custom serializers alter the schema. | Inspect the DTO and serializer; add JSONPath assertions for contracted fields. |
+| Client receives the wrong format | `Accept` header, `produces`, or message converters do not match. | Check content negotiation and response `Content-Type`. |
 
-## Giữ hợp đồng JSON và hypermedia ổn định
+## Keeping JSON and Hypermedia Contracts Stable
 
-Khi thay đổi cấu hình Jackson, hãy đánh giá tác động lên cả dữ liệu và hypermedia. Đổi `totalAmount` thành `total_amount` là thay đổi tên thuộc tính JSON. Đổi relation `orders` thành `purchases` là thay đổi hợp đồng hypermedia. Đổi `application/hal+json` thành media type khác là thay đổi cách client diễn giải toàn bộ representation. Ba loại thay đổi này có phạm vi ảnh hưởng khác nhau và cần được kiểm thử riêng.
+When changing Jackson configuration, evaluate its impact on both data and hypermedia. Changing `totalAmount` to `total_amount` is a JSON property-name change. Changing the `orders` relation to `purchases` is a hypermedia contract change. Changing `application/hal+json` to another media type changes how clients interpret the entire representation. These three kinds of changes have different blast radii and should be tested separately.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Dùng model HATEOAS và message converter hypermedia để Spring HATEOAS quản lý cấu trúc link.
-- Dùng annotation Jackson cho thuộc tính dữ liệu, và `@Relation` cho tên relation của tài nguyên nhúng.
-- Tạo link bằng API Spring HATEOAS; không ghép URL hay tự dựng `_links` trong DTO.
-- Tùy biến mapper thông qua cơ chế cấu hình của Spring Boot hoặc Spring MVC để giữ các module hypermedia.
-- Kiểm thử response qua HTTP với đúng `Accept` header, `Content-Type`, trường dữ liệu, `_links` và `_embedded`.
+- Use HATEOAS models and hypermedia message converters so Spring HATEOAS manages link structure.
+- Use Jackson annotations for data properties, and `@Relation` for embedded resource relation names.
+- Create links with the Spring HATEOAS API; do not concatenate URLs or build `_links` manually in DTOs.
+- Customize mappers through Spring Boot or Spring MVC configuration mechanisms so hypermedia modules are preserved.
+- Test responses over HTTP with the proper `Accept` header, `Content-Type`, data fields, `_links`, and `_embedded`.
 
-Khi Jackson và Spring HATEOAS được tích hợp đúng, ứng dụng vẫn tận dụng được khả năng serialize dữ liệu của Jackson, đồng thời công bố link và tài nguyên nhúng theo định dạng hypermedia. Client nhận được một representation nhất quán để vừa đọc dữ liệu, vừa khám phá các quan hệ mà server cung cấp.
+When Jackson and Spring HATEOAS are properly integrated, the application still leverages Jackson's data-serialization capabilities while publishing links and embedded resources in a hypermedia format. Clients receive a consistent representation both to read data and to discover the relations provided by the server.

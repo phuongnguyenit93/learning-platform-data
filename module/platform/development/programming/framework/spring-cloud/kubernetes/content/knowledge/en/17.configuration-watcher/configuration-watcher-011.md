@@ -1,117 +1,117 @@
-# Xử lý thông báo lỗi, trùng hoặc đến liên tiếp
+# Handling Failed, Duplicate, or Rapidly Arriving Notifications
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương Configuration Watcher của module Spring Cloud Kubernetes, bài này giải quyết một tình huống vận hành cụ thể: ConfigMap hoặc Secret đã thay đổi nhưng quá trình thông báo và áp dụng cấu hình không diễn ra đồng đều trên các Pod.
+In the Configuration Watcher chapter of the Spring Cloud Kubernetes module, this lesson addresses a concrete operational scenario: a ConfigMap or Secret changed, yet notification delivery and configuration application did not occur uniformly across Pods.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi theo dõi tài nguyên, lỗi chuyển thông báo và lỗi áp dụng cấu hình.
-- Chọn retry có giới hạn, loại bỏ thông báo trùng và xử lý có tính lũy đẳng.
-- Gộp các cập nhật dồn dập mà vẫn bảo đảm cấu hình mới nhất được áp dụng.
-- Xác nhận kết quả trên từng Pod, xử lý trạng thái thành công một phần và phục hồi sau khi mất thông báo.
+- Distinguish resource-watch failures, notification-delivery failures, and configuration-application failures.
+- Choose bounded retries, deduplication, and idempotent handling.
+- Coalesce bursty updates while ensuring the latest configuration is applied.
+- Verify results per Pod, handle partial-success states, and recover after missed notifications.
 
-Các cấu hình Watcher minh họa dưới đây tham chiếu dòng Spring Cloud Kubernetes 3.3. Khi triển khai, đối chiếu tài liệu đúng phiên bản image, Spring Boot và Spring Cloud BOM của hệ thống. Những thuật toán điều phối được ghi rõ là thiết kế bổ sung; không mặc định Watcher có sẵn mọi cơ chế được đề xuất trong bài.
+The Watcher configurations illustrated below reference the Spring Cloud Kubernetes 3.3 line. When deploying, consult the documentation matching your exact image, Spring Boot, and Spring Cloud BOM versions. Orchestration algorithms explicitly noted as custom extensions are not built-in features to assume present in Watcher out of the box.
 
-## 1. Bài toán là sự hội tụ của các Pod
+## 1. The Problem Is Pod Convergence
 
-Giả sử `pricing-service` có ba Pod. Cấu hình đang dùng là bản `cfg-a`; người vận hành cập nhật nguồn cấu hình thành `cfg-b`.
+Suppose `pricing-service` has three Pods. The active configuration is `cfg-a`; an operator updates the configuration source to `cfg-b`.
 
-| Pod | Kết quả thông báo | Trạng thái ứng dụng sau đó |
+| Pod | Notification Result | Subsequent Application State |
 | --- | --- | --- |
-| `pricing-a` | HTTP thành công | Đã sử dụng `cfg-b` |
-| `pricing-b` | Watcher hết thời gian chờ | Chưa biết: có thể đã áp dụng hoặc vẫn đang xử lý |
-| `pricing-c` | Kết nối bị từ chối | Cần kiểm tra Pod và thử lại khi phù hợp |
+| `pricing-a` | HTTP success | Actively using `cfg-b` |
+| `pricing-b` | Watcher timed out | Unknown: may have applied or still processing |
+| `pricing-c` | Connection refused | Must inspect Pod and retry when appropriate |
 
-Nếu chỉ ghi một dòng `refresh sent`, hệ thống chưa biết cả ba Pod đã hội tụ hay chưa. Nếu gửi lại cho tất cả Pod sau mỗi lỗi, hai Pod khỏe có thể liên tục bị refresh dù chỉ một đích gặp sự cố.
+Logging a single line `refresh sent` does not tell the system whether all three Pods converged. Re-notifying all Pods on every error can repeatedly refresh the two healthy Pods even when only one target failed.
 
-Trong bài này, mục tiêu vận hành là: sau khi các thay đổi tạm lắng và các thành phần cần thiết hoạt động trở lại, mọi Pod đang phục vụ phải áp dụng cùng cấu hình hợp lệ mong muốn, trong một khoảng thời gian đã quy định.
+In this lesson, the operational objective is: once changes settle and required components recover, every serving Pod must apply the same desired valid configuration within a defined time window.
 
-Đây là mục tiêu thiết kế của ứng dụng và quy trình vận hành. Không nên suy ra bảo đảm giao nhận chính xác một lần từ việc sử dụng Kubernetes watch, HTTP hay một broker.
+This is a design goal for applications and operational procedures. Do not infer exactly-once delivery guarantees from using Kubernetes watch, HTTP, or a broker.
 
-## 2. Xác định thông báo đang thất bại ở đâu
+## 2. Identifying Where Notifications Are Failing
 
-### 2.1. Tách các chặng của quá trình
+### 2.1. Separating the Stages of the Flow
 
-Watcher dùng HTTP hoặc Spring Cloud Bus. Với HTTP, nó tìm instance qua DiscoveryClient rồi gọi `/actuator/refresh` theo mặc định. Ví dụ chọn nguồn và ứng dụng đích nằm trong bài thực hành. [Tài liệu Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+Watcher uses HTTP or Spring Cloud Bus. With HTTP, it locates instances via DiscoveryClient and calls `/actuator/refresh` by default. Source and target application selection examples appear in the hands-on lessons. [Configuration Watcher 3.3 Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
 ```mermaid
 flowchart TD
-    A[ConfigMap hoặc Secret thay đổi] --> B[Watcher quan sát thay đổi]
-    B --> C[Xác định ứng dụng và các instance đích]
-    C --> D[HTTP refresh hoặc sự kiện qua Bus]
-    D --> E[Ứng dụng đọc lại nguồn cấu hình]
-    E --> F[Bind, kiểm tra và áp dụng cấu hình]
-    F --> G[Kiểm chứng phiên bản và hành vi trên từng Pod]
+    A[ConfigMap or Secret changes] --> B[Watcher observes change]
+    B --> C[Identify target app and instances]
+    C --> D[HTTP refresh or Bus event]
+    D --> E[Application reloads configuration sources]
+    E --> F[Bind, validate, and apply configuration]
+    F --> G[Verify version and behavior on each Pod]
 ```
 
-Ở mỗi chặng, cần đặt một câu hỏi khác nhau:
+At each stage, ask a different question:
 
-1. **Quan sát:** Watcher có quyền và có nhận ra nguồn đã thay đổi không?
-2. **Định tuyến:** Danh sách đích có đúng namespace, ứng dụng, cổng và đường dẫn không?
-3. **Giao nhận:** Thông báo có đến đích, hoặc broker có chấp nhận bản tin không?
-4. **Áp dụng:** Ứng dụng có đọc được dữ liệu mới và tạo được cấu hình hợp lệ không?
-5. **Kiểm chứng:** Hành vi đang phục vụ có phản ánh cấu hình mong muốn không?
+1. **Observation:** Does the Watcher have permissions and did it notice the source changed?
+2. **Routing:** Does the target list match the right namespace, application, port, and path?
+3. **Delivery:** Did the notification reach the target, or did the broker accept the message?
+4. **Application:** Could the application read the new data and produce a valid configuration?
+5. **Verification:** Does live serving behavior reflect the desired configuration?
 
-Không dùng kết quả ở chặng trước để thay cho bằng chứng của chặng sau. Đặc biệt, lỗi timeout là một kết quả chưa xác định, còn HTTP thành công cũng cần được đối chiếu với trạng thái thực tế của ứng dụng.
+Never use an earlier stage's outcome in place of evidence from a later stage. In particular, a timeout is an indeterminate outcome, and even HTTP success must be cross-checked against actual application state.
 
-### 2.2. Bảng phân loại để chọn cách xử lý
+### 2.2. Classification Table for Choosing Actions
 
-Bảng sau là chính sách xử lý đề xuất cho một hệ thống có lớp điều phối hoặc công cụ vận hành bổ sung.
+The table below proposes a handling policy for a system with an orchestration layer or supplementary operational tooling.
 
-| Dấu hiệu | Cách hiểu ban đầu | Hành động hợp lý |
+| Symptom | Initial Interpretation | Reasonable Action |
 | --- | --- | --- |
-| API Kubernetes trả `403` khi đọc ConfigMap | ServiceAccount thiếu quyền hoặc sai namespace | Kiểm tra RBAC; sửa nguyên nhân trước khi thử lại |
-| Watch mất kết nối | Kênh quan sát bị gián đoạn | Theo dõi khả năng kết nối lại và đối soát nguồn hiện tại |
-| Discovery không tìm được instance | Sai định tuyến, Service hoặc chưa có instance phù hợp | Kiểm tra selector, endpoints và readiness; không đánh dấu đã hội tụ |
-| Gọi refresh trả `401` hoặc `403` | Thiếu xác thực, sai phân quyền, hoặc chính sách HTTP như CSRF chặn yêu cầu | Kiểm tra lớp bảo vệ endpoint; không mở công khai để chữa lỗi |
-| Gọi refresh trả `404` | Sai path, base path hoặc endpoint chưa khả dụng | Kiểm tra Actuator, dependency và cổng quản trị |
-| Gọi refresh trả `405` | Sai phương thức HTTP | Kiểm tra yêu cầu POST và proxy trung gian |
-| Gọi refresh trả `429` | Đích hoặc proxy đang giới hạn tốc độ | Tôn trọng `Retry-After` hợp lệ và giới hạn ngân sách retry |
-| Timeout, reset kết nối, một số `502/503/504` | Có thể là lỗi tạm thời, kết quả áp dụng có thể chưa rõ | Kiểm chứng trạng thái đích rồi retry có giới hạn |
-| `500` lặp lại kèm lỗi bind hoặc validation | Cấu hình hoặc mã ứng dụng có vấn đề | Cô lập bản lỗi, sửa hoặc rollback nguồn; không retry vô hạn |
-| HTTP thành công nhưng phiên bản vẫn cũ | Nguồn chưa cập nhật, sai thứ tự ưu tiên hoặc bean chưa dùng giá trị mới | Kiểm tra đường đọc cấu hình và hành vi thực tế |
+| Kubernetes API returns `403` reading ConfigMap | ServiceAccount lacks permissions or wrong namespace | Check RBAC; fix root cause before retrying |
+| Watch disconnects | Observation stream interrupted | Monitor reconnection and reconcile current sources |
+| Discovery finds no instances | Wrong routing, Service, or no eligible instances | Check selector, endpoints, and readiness; do not mark converged |
+| Refresh call returns `401` or `403` | Unauthenticated, unauthorized, or HTTP policy such as CSRF blocked request | Inspect endpoint protection layer; never open publicly as a fix |
+| Refresh call returns `404` | Wrong path, base path, or endpoint unavailable | Check Actuator, dependencies, and management port |
+| Refresh call returns `405` | Wrong HTTP method | Check POST requirement and intermediate proxies |
+| Refresh call returns `429` | Target or proxy is rate-limiting | Honor valid `Retry-After` and bounded retry budget |
+| Timeout, connection reset, some `502/503/504` | Potentially transient failure; apply outcome unknown | Verify target state then retry within budget |
+| Repeated `500` with binding or validation errors | Broken configuration or application code | Isolate bad revision, fix or roll back source; do not retry forever |
+| HTTP succeeds yet version stays stale | Source not updated, precedence override, or bean keeps old value | Check configuration load path and actual behavior |
 
-Không coi mọi mã `5xx` là lỗi mạng có thể chữa bằng retry. Cùng một mã phản hồi có thể đến từ proxy hoặc từ lỗi tái tạo bean; log phía ứng dụng quyết định bước xử lý tiếp theo.
+Do not treat every `5xx` code as a network glitch solvable by retrying. The same status code can originate from a proxy or from bean recreation failures; application logs govern the next step.
 
-RBAC cho phép truy cập tài nguyên của Kubernetes; nó không tự cấp quyền gọi Actuator. Ví dụ, quyền `get/list/watch` ConfigMap của Watcher và quyền HTTP POST đến ứng dụng là hai lớp kiểm soát riêng. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+RBAC grants access to Kubernetes resources; it does not grant permission to call Actuator. For example, the Watcher's `get/list/watch` permission on ConfigMaps and HTTP `POST` authorization on the application are two distinct control layers. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
-## 3. Retry thông báo thất bại mà không tạo thêm quá tải
+## 3. Retrying Failed Notifications Without Adding Overload
 
-### 3.1. Đặt timeout và ngân sách tổng
+### 3.1. Setting Timeouts and Total Budget
 
-Một chính sách minh họa cho môi trường thử nghiệm:
+An illustrative policy for a test environment:
 
-- Timeout kết nối: 1 giây; timeout phản hồi: 4 giây.
-- Tối đa 4 lần gọi, tính cả lần đầu.
-- Backoff cơ sở 500 mili giây, trần 5 giây.
-- Thời hạn cho một đợt xử lý trên một đích: 30 giây.
-- Giới hạn đồng thời theo ứng dụng và toàn hệ thống.
+- Connection timeout: 1 second; response timeout: 4 seconds.
+- Maximum 4 attempts, including the initial call.
+- Base backoff 500 milliseconds, capped at 5 seconds.
+- Total deadline for one processing wave on one target: 30 seconds.
+- Concurrency limits per application and system-wide.
 
-Đây là tham số thiết kế, không phải giá trị mặc định hoặc tên property của Configuration Watcher. Thời gian thực tế phải dựa trên độ trễ quan sát được và khả năng chịu tải của ứng dụng.
+These are design parameters, not defaults or property names of Configuration Watcher. Actual timings must reflect observed latency and application load tolerance.
 
-Công thức full jitter có thể dùng cho lần chờ thứ `k`, bắt đầu từ `k = 0`:
+Full jitter formula for the `k`-th wait starting from `k = 0`:
 
 ```text
-upperBound(k) = min(5 giây, 500 mili giây × 2^k)
-wait(k)       = random trong khoảng [0, upperBound(k)]
+upperBound(k) = min(5 seconds, 500 ms * 2^k)
+wait(k)       = random in range [0, upperBound(k)]
 ```
 
-Jitter phân tán thời điểm thử lại của nhiều đích. Nếu tất cả Pod retry đúng sau một giây, sự cố nhỏ dễ biến thành một đợt yêu cầu đồng loạt.
+Jitter spreads out retry timing across multiple targets. If every Pod retries at exactly one second, a minor hiccup easily amplifies into a synchronized request spike.
 
-Trước mỗi lần gọi, kiểm tra thời hạn còn lại. Thời gian chờ và timeout của lần tiếp theo phải nằm trong ngân sách còn lại. Khi đã hết ngân sách, chuyển sang cảnh báo và đối soát sau; không tự bắt đầu ngay một vòng retry mới.
+Before every attempt, check remaining deadline budget. Wait time plus the next call's timeout must fit inside remaining budget. Once budget expires, escalate to alerting and later reconciliation; do not immediately start a fresh retry loop.
 
-Nếu có nhiều tầng retry ở HTTP client, proxy và lớp điều phối, hãy tính số lần gọi tổng. Ba lần ở mỗi tầng của ba tầng có thể khuếch đại thành 27 lần gọi tới đích.
+When multiple retry layers exist across HTTP client, proxy, and orchestrator, compute total call multiplication. Three retries at each of three layers can amplify into 27 calls hitting the target.
 
-### 3.2. Theo dõi riêng từng instance
+### 3.2. Tracking Each Instance Individually
 
-Nên lưu kết quả theo bộ khóa tương đương:
+Store outcomes keyed by the equivalent of:
 
 ```text
 application + targetPodUid + desiredConfigId
 ```
 
-Ví dụ:
+Example:
 
 ```text
 pricing-service / pod-a-uid / cfg-b -> APPLIED
@@ -119,88 +119,88 @@ pricing-service / pod-b-uid / cfg-b -> VERIFY_PENDING
 pricing-service / pod-c-uid / cfg-b -> RETRY_PENDING
 ```
 
-Các trạng thái trên là mô hình đề xuất cho lớp giám sát hoặc điều phối của hệ thống, không phải status mà Watcher mặc định ghi vào Kubernetes.
+These states are a proposed model for your monitoring or orchestration layer, not statuses written into Kubernetes by the default Watcher.
 
-Chỉ retry các đích còn thiếu bằng chứng thành công. Nếu dùng một địa chỉ Service được cân bằng tải cho các lần POST thủ công, nhiều lần gọi có thể đều vào cùng Pod; số lần gọi không chứng minh đã bao phủ mọi replica. Công cụ phục hồi cần biết chính xác instance nào đang được xử lý.
+Retry only targets still lacking success evidence. Sending manual POSTs to a load-balanced Service address can hit the same Pod repeatedly; call count does not prove all replicas were covered. Remediation tooling must know the exact instance being targeted.
 
-Pod bị thay thế cần được nhận diện lại qua discovery. Không tiếp tục gọi vô hạn vào địa chỉ cũ; cũng không chuyển bản ghi thành công của Pod cũ sang Pod mới chỉ vì tên ứng dụng giống nhau. Pod mới phải đọc cấu hình khi khởi động và được kiểm chứng trong tập đích hiện hành.
+Replaced Pods must be re-identified through discovery. Never keep calling an old address indefinitely, nor carry over the old Pod's success record to a new Pod simply because the application name matches. A new Pod must load configuration at startup and be verified in the active target set.
 
-### 3.3. Timeout không chứng minh refresh chưa chạy
+### 3.3. Timeout Does Not Prove Refresh Did Not Run
 
-Giả sử ứng dụng hoàn thành refresh sau 3 giây nhưng phản hồi bị mất. Watcher thấy timeout; ứng dụng đã thay đổi trạng thái.
+Suppose an application finishes refreshing in 3 seconds, yet the response drops. The Watcher sees a timeout; the application already changed state.
 
-Vì vậy, khi kết quả chưa rõ:
+Therefore, when the outcome is unclear:
 
-1. Kiểm tra phiên bản thực tế hoặc hành vi đích nếu có kênh quan sát.
-2. Nếu đã hội tụ, kết thúc công việc cho đích đó.
-3. Nếu chưa hội tụ hoặc chưa có đủ bằng chứng, thử lại trong ngân sách.
-4. Bảo đảm việc thực hiện lại không sinh thêm tác dụng phụ nghiệp vụ.
+1. Check the actual version or target behavior if an observation channel exists.
+2. If already converged, mark work complete for that target.
+3. If not converged or evidence is insufficient, retry within budget.
+4. Ensure re-execution produces no extra business side effects.
 
-Retry giúp tăng khả năng hoàn tất. Tính lũy đẳng giúp retry trở nên an toàn. Hai cơ chế này cần đi cùng nhau.
+Retries increase the chance of completion. Idempotency makes retries safe. Both mechanisms belong together.
 
-## 4. Xử lý thông báo trùng bằng hai lớp bảo vệ
+## 4. Handling Duplicate Notifications With Two Layers of Defense
 
-### 4.1. Phân biệt trùng tín hiệu và trùng hiệu ứng
+### 4.1. Distinguishing Duplicate Signals From Duplicate Effects
 
-Một đợt cập nhật có thể tạo nhiều lần kích hoạt do công cụ phục hồi gửi lại, nhiều Watcher cùng hoạt động, hoặc cơ chế giao nhận của hạ tầng. Thiết kế nên chịu được tình huống này mà không giả định mọi bản tin đều có định danh cấu hình toàn cục.
+An update cycle can produce multiple triggers from recovery tools re-sending, multiple active Watchers, or infrastructure delivery behavior. Designs should tolerate this without assuming every message carries a global configuration ID.
 
-**Deduplication** nhận ra công việc đã được xếp hàng hoặc đã hoàn tất để giảm xử lý thừa. **Idempotency** bảo đảm thực hiện lại cùng trạng thái mong muốn vẫn cho kết quả an toàn.
+**Deduplication** recognizes work already queued or completed to cut redundant processing. **Idempotency** ensures re-applying the same desired state remains safe.
 
-Ví dụ hiệu ứng lũy đẳng:
-
-```text
-Đặt giới hạn retry nghiệp vụ thành 3.
-Thực hiện lại vẫn giữ giới hạn là 3.
-```
-
-Ví dụ hiệu ứng không lũy đẳng:
+Example of an idempotent effect:
 
 ```text
-Mỗi lần nhận sự kiện refresh thì tăng giới hạn lên 1.
-Mỗi lần refresh thì gửi email hoặc phát sinh giao dịch.
+Set business retry limit to 3.
+Re-executing still keeps the limit at 3.
 ```
 
-Không gắn tác dụng phụ nghiệp vụ trực tiếp với số lần nhận thông báo cấu hình. Nếu một thay đổi thật sự cần migration, dùng quy trình migration riêng với định danh và kiểm soát thực thi phù hợp.
+Example of a non-idempotent effect:
 
-### 4.2. Chọn khóa nhận diện đúng phạm vi
+```text
+Each refresh event increments the limit by 1.
+Each refresh sends an email or creates a transaction.
+```
 
-Với lớp nhận sự kiện tài nguyên do bạn tự xây dựng, một khóa nhận diện thay đổi có thể bao gồm:
+Never tie business side effects directly to how many configuration notifications arrived. If a change genuinely requires a migration, run a dedicated migration workflow with proper identity and execution guards.
+
+### 4.2. Choosing a Properly Scoped Identification Key
+
+For a custom resource-event receiver you build, a change identification key might include:
 
 ```text
 clusterId / namespace / kind / name / uid / resourceVersion
 ```
 
-Trong đó, `uid` phân biệt đối tượng bị xóa rồi tạo lại cùng tên. Khi tạo công việc gửi tới ứng dụng, bổ sung danh tính instance đích; một Pod đã xử lý không có nghĩa các Pod còn lại đã xử lý.
+Here, `uid` distinguishes an object deleted and recreated with the same name. When generating dispatch jobs for applications, include target instance identity; one Pod completing does not mean remaining Pods completed.
 
-`resourceVersion` cần được giữ như giá trị định danh phiên bản do API cung cấp. Không dùng phép cộng, so sánh số hoặc so sánh chuỗi tùy tiện để tạo thứ tự cập nhật nghiệp vụ giữa các nguồn. Kubernetes client cũng cần xử lý trường hợp watch lịch sử hết hiệu lực, chẳng hạn `410 Gone`, bằng cách lấy lại trạng thái và thiết lập watch phù hợp. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)
+Keep `resourceVersion` as an API-provided version identifier. Never apply addition, numeric comparisons, or arbitrary string comparisons to derive business update ordering across sources. Kubernetes clients must also handle expired watch history such as `410 Gone` by re-listing state and establishing a fresh watch. [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/)
 
-Nếu đích HTTP chỉ nhận yêu cầu refresh thông thường, đừng giả định nó có sẵn `uid/resourceVersion` của ConfigMap gây ra yêu cầu. Khóa trên thuộc lớp quan sát hoặc điều phối; ứng dụng có thể cần một `configId` không bí mật nằm trong dữ liệu cấu hình để báo cáo bản đã áp dụng.
+If an HTTP target receives only standard refresh requests, do not assume it knows the `uid/resourceVersion` of the triggering ConfigMap. That key belongs to the observer or orchestrator layer; the application may need a non-sensitive `configId` inside configuration data to report what it applied.
 
-Với nhiều ConfigMap và Secret cùng tạo nên cấu hình, một resourceVersion đơn lẻ không mô tả toàn bộ trạng thái hiệu lực. Có thể dùng một mã phát hành chung hoặc một tập định danh nguồn được kiểm tra tính tương thích trước khi công bố.
+When multiple ConfigMaps and Secrets together form a configuration, a single `resourceVersion` does not describe the entire effective state. Use a shared release code or a source-identifier bundle validated for compatibility before publication.
 
-### 4.3. Phân biệt đã nhìn thấy, đang xử lý và đã áp dụng
+### 4.3. Distinguishing Seen, In-Flight, and Applied
 
-Một lỗi phổ biến là ghi khóa vào bộ nhớ `seen` ngay khi nhận được thông báo, sau đó bỏ mọi lần gặp lại. Nếu lần đầu bị timeout hoặc tiến trình dừng trước khi áp dụng, hệ thống có thể tự loại bỏ cơ hội phục hồi.
+A common bug is recording a key into an in-memory `seen` set immediately upon receiving a notification and dropping all repeats. If the first attempt timed out or the process crashed before applying, the system discards its own chance to recover.
 
-Nên phân biệt:
+Distinguish states clearly:
 
-| Trạng thái trong lớp bổ sung | Ý nghĩa | Cách xử lý thông báo trùng |
+| State in Custom Layer | Meaning | How to Handle Duplicate Notifications |
 | --- | --- | --- |
-| `PENDING` | Đã xếp công việc nhưng chưa hoàn tất | Gộp vào công việc còn chờ |
-| `IN_FLIGHT` | Đang có một lần xử lý | Không mở thêm một lần song song cho cùng đích |
-| `RETRY_PENDING` | Lần trước chưa thành công chắc chắn | Giữ cơ hội thử lại |
-| `APPLIED` | Đích đã được kiểm chứng dùng cấu hình mong muốn | Bỏ công việc thừa trong thời gian lưu dấu |
-| `REJECTED` | Bản cấu hình bị xác định không hợp lệ | Chờ bản sửa, rollback hoặc can thiệp có kiểm soát |
+| `PENDING` | Work queued but not yet completed | Coalesce into pending work |
+| `IN_FLIGHT` | Execution currently underway | Do not start a second concurrent run for the same target |
+| `RETRY_PENDING` | Previous attempt lacked confirmed success | Preserve retry opportunity |
+| `APPLIED` | Target verified running desired config | Skip redundant work during retention window |
+| `REJECTED` | Configuration candidate determined invalid | Wait for fix, rollback, or controlled intervention |
 
-Bộ nhớ dedup cần có TTL và giới hạn kích thước. TTL nên bao phủ cửa sổ retry dự kiến. Khi tiến trình khởi động lại hoặc TTL hết, tính lũy đẳng ở ứng dụng vẫn phải bảo vệ hệ thống.
+Deduplication memory needs a TTL and a size bound. The TTL should span the expected retry window. When processes restart or TTLs expire, application-side idempotency must still protect the system.
 
-Nếu có nhiều tiến trình điều phối, khóa trong bộ nhớ của từng tiến trình không tạo ra đồng bộ toàn hệ thống. Cần phân vùng quyền xử lý hoặc cơ chế phối hợp có thời hạn và phục hồi khi chủ sở hữu mất kết nối. Chỉ tăng số replica Watcher không tự chứng minh đã giải quyết trùng thông báo.
+With multiple orchestrator processes, in-memory keys per process do not provide cluster-wide coordination. Partition ownership or use lease-based coordination with recovery when an owner disconnects. Simply increasing Watcher replicas does not solve duplicate notifications on its own.
 
-## 5. Thông báo đến liên tiếp: gộp công việc và bảo vệ trạng thái mới
+## 5. Rapidly Arriving Notifications: Coalescing Work and Protecting Fresh State
 
-### 5.1. Debounce có giới hạn chờ tối đa
+### 5.1. Bounded-Wait Debouncing
 
-Giả sử công cụ triển khai ghi ba lần liên tiếp:
+Suppose a deployment tool writes three times in quick succession:
 
 ```text
 t = 0 ms     cfg-a -> cfg-b
@@ -208,59 +208,59 @@ t = 120 ms   cfg-b -> cfg-c
 t = 300 ms   cfg-c -> cfg-d
 ```
 
-Với cấu hình mô tả trạng thái hiện tại, ứng dụng thường chỉ cần hội tụ về `cfg-d`. Không nhất thiết tái tạo bean cho mọi trạng thái trung gian.
+When configuration describes current desired state, applications typically only need to converge to `cfg-d`. Recreating beans for every intermediate state is unnecessary.
 
-Một lớp điều phối bổ sung có thể dùng debounce cuối đợt:
+A supplementary orchestration layer can apply trailing-edge debouncing:
 
-1. Nhận thay đổi thì đánh dấu ứng dụng cần đối soát.
-2. Chờ một khoảng yên lặng, ví dụ 500 mili giây.
-3. Nếu có thay đổi mới, dời lịch nhưng không quá giới hạn chờ tối đa, ví dụ 3 giây kể từ thay đổi đầu đợt.
-4. Đến hạn thì đọc trạng thái nguồn hiện tại và xử lý đích.
-5. Thay đổi xuất hiện trong lúc đang xử lý sẽ tạo lượt đối soát tiếp theo.
+1. On change, mark the application as needing reconciliation.
+2. Wait for a quiet window, e.g., 500 milliseconds.
+3. If another change arrives, push back the schedule, up to a max wait cap—e.g., 3 seconds from the first change in the burst.
+4. When due, read the current source state and process targets.
+5. Changes arriving while running trigger a follow-up reconciliation pass.
 
-Trong ví dụ không có cập nhật nào nữa, một lượt xử lý có thể bắt đầu khoảng `t = 800 ms`. Nếu cập nhật kéo dài liên tục, giới hạn 3 giây ngăn việc chờ yên lặng mãi mãi.
+In the example with no further updates, one run starts around `t = 800 ms`. Under sustained edits, the 3-second cap prevents waiting for quiet forever.
 
-Debounce chỉ phù hợp khi các bản trung gian được phép bỏ qua. Nếu nghiệp vụ yêu cầu thi hành từng thay đổi theo thứ tự, cần một luồng lệnh hoặc sự kiện nghiệp vụ có nhật ký và xác nhận riêng; ConfigMap không thay thế luồng đó.
+Debouncing only works when intermediate revisions may be skipped. If business rules require executing every single change in order, use a dedicated command or business event stream with its own log and acks; ConfigMaps do not replace that stream.
 
-### 5.2. `refreshDelay` có mục đích khác debounce
+### 5.2. `refreshDelay` Serves a Different Purpose From Debouncing
 
-Với nguồn mount thành tệp, dòng 3.3 hỗ trợ trì hoãn thông báo:
+For volume-mounted sources, the 3.3 line supports delaying notifications:
 
 ```yaml
-# Trích phần env của container Configuration Watcher.
+# Excerpt of the Configuration Watcher container's env.
 env:
   - name: SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY
     value: "10000"
 ```
 
-Đơn vị là mili giây. Delay phục vụ độ trễ cập nhật nguồn; không bảo đảm loại trùng, gộp sự kiện hoặc chờ đủ cho mọi cluster. [Watcher: refresh delay](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+The unit is milliseconds. Delay accommodates source update propagation latency; it does not guarantee deduplication, event coalescing, or waiting long enough on every cluster. [Watcher: refresh delay](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
-Cần kiểm tra cách ứng dụng tiêu thụ cấu hình: dữ liệu từ ConfigMap mount theo volume được cập nhật với độ trễ; biến môi trường lấy từ ConfigMap không tự đổi trong container đang chạy; mount bằng `subPath` không nhận cập nhật ConfigMap. Chỉ tăng delay sẽ không sửa được hai trường hợp sau. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
+Verify how the application consumes configuration: ConfigMap data mounted as a directory volume updates with latency; environment variables populated from a ConfigMap do not change in a running container; `subPath` mounts do not receive ConfigMap updates. Raising the delay cannot fix the latter two cases. [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
 
-Với Secret, cũng phải xác minh đường đọc đang dùng và tránh in giá trị ra log để đo độ trễ. Ưu tiên mã phát hành công khai riêng hoặc trạng thái kiểm tra kết nối thay cho nội dung bí mật.
+For Secrets as well, verify the active read path and avoid printing values in logs to measure delay. Prefer a separate public release ID or connection health status instead of secret contents.
 
-### 5.3. Ngăn công việc cũ ghi đè kết quả mới
+### 5.3. Preventing Stale Work From Overwriting Fresh Results
 
-Xét hai công việc: một lượt retry xuất phát từ `cfg-b` đang chờ, trong khi `cfg-d` đã trở thành trạng thái mong muốn.
+Consider two tasks: a retry originating from `cfg-b` is still pending, while `cfg-d` has already become the desired state.
 
-Đối với yêu cầu refresh thông thường, thông báo chủ yếu yêu cầu đọc lại nguồn; không nên coi mỗi yêu cầu là một gói dữ liệu cấu hình bất biến. Tuy nhiên, nếu bạn xây thêm lớp đọc, chuẩn bị và công bố cấu hình bất đồng bộ, một công việc cũ có thể hoàn thành muộn và ghi đè snapshot mới.
+For standard refresh requests, notifications mainly tell the app to reload sources; do not treat each request as an immutable configuration payload. However, if you build an asynchronous read, prepare, and publish layer, an older job can finish late and overwrite a newer snapshot.
 
-Chính sách đề xuất:
+Recommended policy:
 
-- Mỗi ứng dụng ở lớp điều phối có một bộ đếm thế hệ nội bộ, tăng khi cần đối soát lại.
-- Bộ đếm này được tạo dưới quyền điều phối rõ ràng; nó không phải phép chuyển `resourceVersion` thành số.
-- Trước khi bắt đầu retry, bỏ công việc đã bị thay thế hoặc chuyển nó sang đối soát trạng thái mới nhất.
-- Tại một instance ứng dụng, chỉ có một chu trình đọc, kiểm tra và công bố snapshot tại một thời điểm.
-- Nếu chuẩn bị cấu hình ngoài khóa, phải kiểm tra thế hệ ngay trước lúc công bố, dưới cùng khóa bảo vệ cập nhật.
+- Maintain an internal generation counter per application in the orchestrator layer, incremented whenever re-reconciliation is needed.
+- This counter is managed under explicit orchestrator ownership; it is not casting `resourceVersion` to an integer.
+- Before starting a retry, discard superseded jobs or transition them to reconcile the latest state.
+- On a single application instance, run only one read, validate, and snapshot-publish cycle at a time.
+- If preparing configuration outside the lock, re-check generation right before publishing under the same update-guarding lock.
 
-Không chỉ kiểm tra thế hệ trước lúc gửi rồi bỏ kiểm tra ở lúc công bố; khoảng thời gian giữa hai bước vẫn có thể xuất hiện cập nhật mới.
+Do not check generation only before dispatch and skip checking at publish time; new updates can still arrive during the interval between those two steps.
 
-## 6. Mô hình điều phối bổ sung để tránh mất cập nhật
+## 6. Supplementary Orchestration Model to Avoid Lost Updates
 
-Mã giả dưới đây mô tả một controller hoặc lớp mở rộng do đội phát triển sở hữu. Đây không phải API, class hay property có sẵn của Spring Cloud Kubernetes.
+The pseudocode below describes a controller or extension layer owned by your engineering team. It is not a built-in API, class, or property of Spring Cloud Kubernetes.
 
 ```text
-State theo application:
+State per application:
   generation
   dirty
   running
@@ -268,18 +268,18 @@ State theo application:
   dueAt
 
 onRelevantChange(application):
-  dưới khóa của application:
+  under application lock:
     generation = generation + 1
     dirty = true
-    nếu firstPendingAt chưa có:
+    if firstPendingAt is unset:
       firstPendingAt = now
     dueAt = min(now + quietWindow, firstPendingAt + maxWait)
-    bảo đảm scheduler có lịch đánh thức
+    ensure scheduler has a wakeup scheduled
 
 onDue(application):
-  dưới cùng khóa:
-    nếu running hoặc không dirty: return
-    nếu now < dueAt: hẹn lại và return
+  under the same lock:
+    if running or not dirty: return
+    if now < dueAt: reschedule and return
     running = true
     dirty = false
     firstPendingAt = empty
@@ -290,35 +290,35 @@ onDue(application):
     validateDesired(desired)
     targets = discoverCurrentInstances(application)
 
-    với mỗi target, trong giới hạn đồng thời:
-      nếu đã kiểm chứng target dùng desired: continue
+    for each target, within concurrency limit:
+      if target is already verified using desired: continue
       notifyAndVerifyWithBoundedRetry(target, desired, runGeneration)
 
-    ghi nhận kết quả riêng từng target
+    record results per target
   finally:
-    dưới cùng khóa:
+    under the same lock:
       running = false
-      nếu generation khác runGeneration: dirty = true
-      nếu dirty: bảo đảm scheduler có lịch xử lý tiếp
+      if generation != runGeneration: dirty = true
+      if dirty: ensure scheduler has next run scheduled
 ```
 
-Những chi tiết cần hoàn thiện khi hiện thực:
+Implementation details to finalize:
 
-- Lỗi đọc nguồn hoặc validation phải có trạng thái và hành động rõ ràng; không được nuốt ngoại lệ rồi coi như đã hoàn tất.
-- Khi đã hết retry, lưu danh sách đích chưa hội tụ để công việc đối soát hoặc người vận hành xử lý tiếp.
-- Scheduler phải đánh thức lại sau khi `running` kết thúc nếu còn `dirty`; cờ `dirty` riêng lẻ không tự tạo công việc.
-- Danh sách instance có thể thay đổi trong lượt xử lý. Lượt đối soát tiếp theo cập nhật tập đích hiện hành.
-- Nếu cần phục hồi công việc sau khi controller dừng, dùng lưu trữ bền hoặc tái dựng công việc từ nguồn hiện tại khi khởi động.
+- Source-read or validation errors must produce clear statuses and actions; never swallow exceptions and mark complete.
+- Once retries exhaust, record the list of unconverged targets for periodic reconciliation or operator follow-up.
+- The scheduler must re-trigger after `running` finishes if `dirty` remains true; the `dirty` flag alone does not spawn work.
+- The instance list may change mid-run. The next reconciliation pass picks up the active target set.
+- If recovery across controller restarts is needed, persist state or rebuild jobs from current sources on startup.
 
-Đối soát định kỳ nên được xem là một lớp phục hồi độc lập: đọc trạng thái mong muốn, so với từng Pod rồi chỉ sửa phần còn lệch. Nó khắc phục trường hợp mất tín hiệu; bộ nhớ dedup đơn thuần không làm được việc đó.
+Periodic reconciliation should be treated as an independent recovery layer: read desired state, compare against each Pod, and fix only drifted instances. It recovers missed signals; simple deduplication memory cannot do that.
 
-## 7. Ứng dụng phải áp dụng lại cấu hình một cách an toàn
+## 7. Applications Must Reapply Configuration Safely
 
-### 7.1. HTTP thành công chưa đủ để chứng minh hành vi đã đổi
+### 7.1. HTTP Success Is Not Enough to Prove Behavior Changed
 
-`@RefreshScope` dùng proxy và tái tạo đối tượng khi được sử dụng sau khi làm mất hiệu lực cache. Vì vậy, kết quả endpoint refresh cần được kết hợp với một phép đọc hoặc kiểm tra hành vi thực sự của thành phần liên quan. Không giả định mọi singleton đều tự cập nhật hoặc việc xóa một property luôn khôi phục đúng giá trị cũ. [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
+`@RefreshScope` uses proxies and recreates objects on next access after invalidating the cache. Therefore, refresh endpoint results must be paired with a read or functional check of the affected component. Never assume every singleton updates automatically or that deleting a property always restores its old value. [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 
-Để theo dõi, có thể xây một endpoint nội bộ do ứng dụng sở hữu, chẳng hạn `GET /internal/config-state`, trả thông tin đã được lọc:
+For visibility, build an internal app-owned endpoint such as `GET /internal/config-state` returning sanitized status:
 
 ```json
 {
@@ -329,84 +329,84 @@ Những chi tiết cần hoàn thiện khi hiện thực:
 }
 ```
 
-Endpoint này là ví dụ thiết kế, không được Spring tự sinh. `appliedConfigId` phải lấy từ trạng thái ứng dụng đã công bố sau kiểm tra, không chỉ sao chép giá trị vừa đọc từ Environment.
+This endpoint is a design example, not generated automatically by Spring. `appliedConfigId` must come from application state published after validation, not merely copied directly from `Environment`.
 
-Nếu dùng mã `cfg-d`, pipeline phát hành phải bảo đảm mã đó gắn với đúng tập dữ liệu. Nếu cần phát hiện thay đổi nội dung, tính fingerprint trên biểu diễn chuẩn hóa của dữ liệu thực sự có hiệu lực; không chỉ băm metadata của tài nguyên.
+When using an ID like `cfg-d`, the release pipeline must ensure that ID uniquely identifies the exact dataset. When content-change detection is needed, compute a fingerprint over a canonical representation of the effective configuration data—not merely hashing resource metadata.
 
-Không đưa Secret hoặc hash của Secret ít entropy vào API công khai, nhãn metric hay log. Hash không mặc nhiên biến dữ liệu bí mật thành dữ liệu an toàn để công bố.
+Never expose Secrets or low-entropy Secret hashes in public APIs, metric labels, or logs. Hashing does not automatically make secret data safe for disclosure.
 
-### 7.2. Đọc, kiểm tra, rồi công bố một snapshot
+### 7.2. Read, Validate, Then Publish an Immutable Snapshot
 
-Với cấu hình nghiệp vụ có yêu cầu nhất quán cao, nên thiết kế một cổng áp dụng riêng:
+For business configuration with strict consistency requirements, design a dedicated apply gate:
 
 ```text
-candidate = đọc đủ các nguồn cấu hình hiện tại
+candidate = read all current configuration sources
 validate(candidate)
-prepare(candidate)                    # Không làm thay đổi trạng thái đang phục vụ
+prepare(candidate)                    # Does not alter serving state
 
-dưới khóa áp dụng của instance:
-  kiểm tra candidate chưa bị thay thế
-  nếu nội dung hiệu lực giống snapshot đang dùng:
-    ghi nhận đã hội tụ; bỏ tác vụ tốn kém
-  nếu khác:
-    công bố snapshot bất biến bằng một thao tác nguyên tử
-    cập nhật appliedConfigId và thời điểm thành công
+under instance apply lock:
+  verify candidate has not been superseded
+  if effective content matches active snapshot:
+    record converged; skip expensive work
+  else:
+    publish immutable snapshot via an atomic operation
+    update appliedConfigId and success timestamp
 ```
 
-Đoạn này mô tả thiết kế ứng dụng. Gọi `/actuator/refresh` mặc định không tự cung cấp một giao dịch rollback nguyên tử cho toàn bộ đồ thị bean.
+This describes application design. Calling default `/actuator/refresh` does not automatically provide an atomic rollback transaction across the entire bean graph.
 
-Ví dụ hai thuộc tính `min-price` và `max-price` cần thỏa `0 <= min-price <= max-price`. Nếu cập nhật từng trường trực tiếp trên đối tượng đang phục vụ, một request có thể gặp tổ hợp cũ/mới không hợp lệ. Chuẩn bị một snapshot hoàn chỉnh rồi công bố giúp tránh trạng thái trung gian trong phạm vi đã thiết kế.
+For example, `min-price` and `max-price` must satisfy `0 <= min-price <= max-price`. Updating fields directly on a live serving object lets concurrent requests observe an invalid mix of old and new values. Preparing a complete snapshot and swapping atomically avoids intermediate inconsistent states within designed boundaries.
 
-Khi candidate không hợp lệ, cổng áp dụng riêng có thể giữ snapshot hợp lệ trước đó và báo `REJECTED`. Nếu ứng dụng đang dùng refresh chuẩn, phải kiểm chứng riêng hành vi khi bind hoặc tạo bean thất bại; không mặc định snapshot cũ vẫn nguyên vẹn.
+When a candidate is invalid, a custom apply gate can retain the previous valid snapshot and report `REJECTED`. If the app uses standard refresh, test binding/bean-creation failure behavior explicitly; never assume the prior snapshot automatically stays intact.
 
-Với tài nguyên như pool kết nối, cần thêm vòng đời đóng/mở và xử lý request đang chạy. Không hủy tài nguyên cũ ngay khi còn request cần sử dụng nó.
+For resources like connection pools, add proper drain/close lifecycles for in-flight requests. Never destroy old resources while requests still need them.
 
-### 7.3. Thay đổi nhiều nguồn không tạo giao dịch tự động
+### 7.3. Multi-Source Edits Do Not Create Automatic Transactions
 
-Một Secret và một ConfigMap được cập nhật bằng hai yêu cầu API có thể được quan sát ở hai thời điểm khác nhau. Gộp thông báo theo cửa sổ thời gian không tạo ra giao dịch xuyên hai tài nguyên.
+A Secret and a ConfigMap updated via two API requests can be observed at two different times. Coalescing notifications within a time window does not create a cross-resource transaction.
 
-Nếu hai nguồn phải tương thích:
+When two sources must stay compatible:
 
-1. Gắn một mã phát hành không bí mật cho bộ cấu hình.
-2. Chỉ chấp nhận candidate khi các thành phần đạt điều kiện tương thích.
-3. Khi chưa đầy đủ, chờ hoặc đối soát lại trong ngân sách.
-4. Khi rollback, phát hành lại bộ dữ liệu tương thích bằng một thay đổi mới có thể truy vết.
+1. Attach a non-sensitive release identifier to the configuration bundle.
+2. Accept a candidate only when all parts pass compatibility checks.
+3. While incomplete, wait or re-reconcile within budget.
+4. To roll back, publish a compatible dataset under a fresh traceable change.
 
-Đặc biệt với xoay vòng thông tin xác thực, cần xem xét khoảng chuyển tiếp mà phía cung cấp dịch vụ chấp nhận cả thông tin cũ và mới. Retry thông báo không giải quyết được một quy trình xoay vòng làm mất khả năng kết nối ngay lập tức.
+Especially during credential rotation, maintain a transition overlap where the service provider accepts both old and new credentials. Notification retries cannot rescue a rotation workflow that breaks connectivity immediately.
 
-## 8. Nếu dùng Spring Cloud Bus
+## 8. When Using Spring Cloud Bus
 
-Spring Cloud Bus liên kết các instance thông qua broker để lan truyền thay đổi trạng thái hoặc lệnh quản trị. Nó bổ sung một đường vận chuyển; việc dùng broker vẫn cần được gắn với cách kiểm chứng áp dụng của ứng dụng. [Spring Cloud Bus](https://docs.spring.io/spring-cloud-bus/reference/4.3/)
+Spring Cloud Bus connects instances through a broker to propagate state changes or management commands. It adds a transport path; using a broker still must be paired with application-side verification of applied configuration. [Spring Cloud Bus](https://docs.spring.io/spring-cloud-bus/reference/4.3/)
 
-Trong thiết kế vận hành, hãy tách ba bằng chứng:
+In operational design, separate three pieces of evidence:
 
-| Bằng chứng | Kết luận có thể đưa ra | Điều chưa được chứng minh |
+| Evidence | Valid Conclusion | What Remains Unproven |
 | --- | --- | --- |
-| Producer gửi được bản tin | Chặng phát thông báo đã tiến triển | Mọi consumer đã xử lý |
-| Consumer hoặc binder xác nhận nhận/xử lý theo cấu hình transport | Một chặng giao nhận đã hoàn thành | Hành vi nghiệp vụ đã dùng đúng cấu hình |
-| Từng Pod báo trạng thái đã áp dụng và qua kiểm tra hành vi | Có bằng chứng hội tụ ở các Pod đã kiểm tra | Các Pod khác hoặc Pod mới cũng đã hội tụ |
+| Producer sends message | Notification emission stage progressed | All consumers processed it |
+| Consumer or binder acks receipt/handling per transport config | A delivery stage completed | Business behavior uses the right config |
+| Each Pod reports applied status and passes behavioral check | Convergence proven for checked Pods | Other Pods or new Pods also converged |
 
-Retry, redelivery, acknowledgment và dead-letter phụ thuộc binder, broker và cấu hình cụ thể. Nếu thêm hàng đợi lỗi, cần có quy trình xem nguyên nhân và phát lại có kiểm soát; không giả định dead-letter đã tồn tại chỉ vì bật profile Bus.
+Retries, redelivery, acknowledgments, and dead-lettering depend on binder, broker, and concrete configuration. If adding a dead-letter queue, establish a procedure to inspect root causes and replay under control; never assume dead-letter queues exist merely because a Bus profile is enabled.
 
-Không tạo một consumer group dùng chung theo kiểu chia việc nếu yêu cầu là mọi instance đều nhận tín hiệu. Hãy kiểm tra semantics fan-out của cấu hình Bus/binder đang dùng. Một bản tin được một consumer xử lý không đồng nghĩa cả ứng dụng đã được refresh.
+Do not place instances into a shared work-stealing consumer group when every instance must receive the signal. Verify fan-out semantics of your Bus/binder setup. One consumer processing a message does not mean the entire application refreshed.
 
-Chỉ nên dùng Bus khi mô hình vận hành cần đường thông báo đó và đội ngũ có khả năng vận hành broker. Nếu bài toán chỉ là vài ứng dụng trong cluster, bổ sung broker riêng có thể tăng số điểm cần xử lý lỗi.
+Use Bus only when operations needs that notification channel and the team can operate the broker. For just a few apps in a cluster, adding a dedicated broker can introduce more failure points.
 
-## 9. Bài thực hành: quan sát trùng, cập nhật dồn và lỗi một phần
+## 9. Hands-On Exercise: Observing Duplicates, Burst Edits, and Partial Failures
 
-### 9.1. Điều kiện và cấu hình minh họa
+### 9.1. Prerequisites and Illustrative Configuration
 
-Thực hiện trong namespace thử nghiệm `config-lab`, không chạy các tình huống gây lỗi trên môi trường đang phục vụ người dùng.
+Run in test namespace `config-lab`; never execute fault-injection scenarios in production serving live users.
 
-Chuẩn bị:
+Preparation:
 
-- Ứng dụng `pricing-service` có ba replica, một Service được DiscoveryClient nhận diện và Actuator refresh được bảo vệ phù hợp.
-- Ứng dụng có dependency Spring Cloud tương thích và đường đọc cấu hình đã được kiểm chứng có thể đọc lại khi refresh.
-- Bean hoặc thành phần sử dụng cấu hình có cơ chế cập nhật tương ứng; API kiểm tra trả giá trị thực đang sử dụng.
-- Watcher đã được triển khai, có quyền cần thiết trong namespace và tìm được các instance.
-- Một kênh quản trị nội bộ được phép gọi refresh; không công khai endpoint ra Internet.
+- `pricing-service` with three replicas, a Service discovered by DiscoveryClient, and an appropriately protected Actuator refresh endpoint.
+- Application has compatible Spring Cloud dependencies and a verified configuration load path capable of reloading on refresh.
+- Configuration-consuming beans/components support updates; the check API returns live values actually in use.
+- Watcher deployed with required permissions in the namespace and discovering instances.
+- An authorized internal management channel to invoke refresh; do not expose the endpoint to the Internet.
 
-Các đoạn YAML sau là trích đoạn phục vụ bài thực hành, không phải bộ manifest triển khai hoàn chỉnh.
+The YAML snippets below are excerpts for the exercise, not complete deployment manifests.
 
 ```yaml
 apiVersion: v1
@@ -425,7 +425,7 @@ data:
       max-retries: 2
 ```
 
-Trong ứng dụng, phần exposure tối thiểu để thực hành có thể là:
+Inside the application, minimal exposure for the exercise can be:
 
 ```yaml
 management:
@@ -435,23 +435,23 @@ management:
         include: health,info,refresh
 ```
 
-Exposure là một điều kiện truy cập endpoint; cấu hình bảo vệ và dependency vẫn phải phù hợp. Không cần mở toàn bộ `/env` hoặc `/configprops` để xử lý bài này. [Spring Boot Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+Exposure is one condition for endpoint access; protection rules and dependencies must still align. There is no need to expose `/env` or `/configprops` broadly for this exercise. [Spring Boot Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 
-### 9.2. Gửi lặp cùng một yêu cầu
+### 9.2. Sending Duplicate Requests
 
-Chọn một Pod cụ thể và dùng kênh quản trị để chuyển tiếp cổng. Giả sử ứng dụng dùng cổng 8080; nếu management port khác, thay cổng tương ứng.
+Pick a specific Pod and use your management channel to port-forward. Assume port 8080; if using a different management port, substitute accordingly.
 
 ```powershell
-# Terminal 1: chọn Pod thực tế từ danh sách.
+# Terminal 1: pick an actual Pod from the list.
 kubectl -n config-lab get pods -l app=pricing-service
-$pricingPod = 'TEN_POD_CAN_KIEM_TRA'
+$pricingPod = 'POD_NAME_TO_INSPECT'
 kubectl -n config-lab port-forward "pod/$pricingPod" 18080:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
-# Biến môi trường chứa token hợp lệ cho bài thực hành, không ghi token vào lịch sử.
+# Environment variable holding a valid token for the exercise; avoid recording token in history.
 $pricingHeaders = @{ Authorization = "Bearer $env:CONFIG_LAB_TOKEN" }
 1..3 | ForEach-Object {
     Invoke-RestMethod -Method Post `
@@ -460,15 +460,15 @@ $pricingHeaders = @{ Authorization = "Bearer $env:CONFIG_LAB_TOKEN" }
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình nhận Bearer token. Nếu dùng cơ chế khác, thay phần xác thực bằng cơ chế đã được cấp cho môi trường thử nghiệm.
+The example assumes the application accepts a Bearer token. If using another auth mechanism, substitute credentials provisioned for your test environment.
 
-Quan sát trạng thái cấu hình và API nghiệp vụ của đúng Pod. Nếu đã xây `/internal/config-state`, đọc endpoint đó bằng cùng kênh xác thực. Kỳ vọng giá trị đang dùng không bị tăng dần hoặc phát sinh tác dụng phụ chỉ vì có ba lần gọi.
+Observe configuration state and business APIs on that exact Pod. If you built `/internal/config-state`, read it over the same authenticated channel. Expect active values not to increment or trigger unintended side effects from three calls.
 
-Lặp lại việc kiểm chứng trên từng replica. Một Service trả dữ liệu đúng trong một lần gọi chưa chứng minh các Pod còn lại cũng đúng.
+Repeat verification on every replica. A single Service call returning right data does not prove remaining Pods match.
 
-### 9.3. Tạo một đợt cập nhật liên tiếp
+### 9.3. Generating a Burst of Consecutive Updates
 
-Đoạn sau dùng PowerShell 7.3 trở lên với cơ chế truyền đối số native mặc định, sửa cùng một key cấu hình bằng ba lần patch và không lưu tệp trung gian.
+The snippet below uses PowerShell 7.3+ with default native argument passing, patching the same configuration key three times without temporary files.
 
 ```powershell
 $pricingChanges = @(
@@ -486,37 +486,37 @@ foreach ($pricingChange in $pricingChanges) {
 }
 ```
 
-Kỳ vọng cuối cùng trên cả ba Pod là `config-id=cfg-d` và `max-retries=5`. Không đặt tiêu chí đúng là phải có chính xác ba hoặc chính xác một lần refresh: số lần kích hoạt phụ thuộc đường thông báo và cơ chế gộp thực sự đã hiện thực.
+Final expectation across all three Pods is `config-id=cfg-d` and `max-retries=5`. Do not set a pass criterion requiring exactly three or exactly one refresh: trigger count depends on the notification path and actual coalescing implemented.
 
-Nếu dùng nguồn mount, ghi nhận thời điểm thay đổi API, thời điểm dữ liệu mount đổi và thời điểm ứng dụng áp dụng. Đây là ba mốc khác nhau.
+When using mounted sources, record API change timestamp, mount file update timestamp, and application apply timestamp. Those are three distinct milestones.
 
-### 9.4. Tạo lỗi một phần và phục hồi
+### 9.4. Inducing a Partial Failure and Recovering
 
-Trong môi trường lab, dùng proxy thử nghiệm hoặc chính sách mạng đã chuẩn bị để tạm ngắt đường quản trị tới đúng một Pod, trong khi hai Pod còn lại vẫn có thể được refresh. Lưu cấu hình trước khi gây lỗi để khôi phục chính xác.
+In the lab, use a test proxy or prepared network policy to temporarily block the management path to exactly one Pod while leaving the other two Pods reachable for refresh. Save baseline configuration before injecting the fault so you can restore cleanly.
 
-Sau đó cập nhật sang một mã mới, quan sát lỗi và khôi phục kết nối. Nếu bản Watcher đang dùng không cung cấp retry hoặc đối soát như mong muốn, chạy công cụ phục hồi có kiểm soát hoặc gửi refresh tới đích còn lệch rồi kiểm chứng lại.
+Then update to a new config ID, observe the error, and restore connectivity. If your Watcher version lacks the desired retry or reconciliation, run a controlled recovery tool or send refresh to the drifted target and re-verify.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Hai Pod khỏe không bị refresh dồn dập vô hạn.
-- Pod bị lỗi được nhận diện riêng, có nguyên nhân và số lần thử rõ ràng.
-- Sau khi phục hồi và chạy cơ chế đối soát đã chọn, cả ba Pod hội tụ trong ngân sách thời gian.
-- Không đánh dấu thành công chỉ vì đã hết số lần retry.
+- The two healthy Pods are not hammered with endless refreshes.
+- The failed Pod is identified individually with clear cause and attempt count.
+- After recovery and running the chosen reconciliation mechanism, all three Pods converge within the time budget.
+- Never mark success merely because retry attempts ran out.
 
-### 9.5. Ma trận mở rộng
+### 9.5. Extended Test Matrix
 
-| Tình huống thử | Điều cần quan sát | Tiêu chí đạt |
+| Test Scenario | What to Observe | Pass Criterion |
 | --- | --- | --- |
-| Timeout sau khi ứng dụng đã áp dụng | Mã cấu hình thực tế và tác dụng phụ | Gửi lại an toàn, không làm thay đổi nghiệp vụ ngoài ý muốn |
-| Cấu hình không hợp lệ, ví dụ retry âm | Lỗi validation và trạng thái đang phục vụ | Bản lỗi được báo rõ; hành vi giữ bản tốt chỉ được công nhận nếu cơ chế đó đã được hiện thực |
-| Pod bị thay thế trong lúc retry | UID và danh sách đích mới | Không theo địa chỉ cũ mãi; Pod mới được kiểm chứng |
-| Watcher dừng trong khi ConfigMap thay đổi | Cơ chế đối soát khi khởi động lại | Hội tụ từ nguồn hiện tại, không phụ thuộc duy nhất vào một tín hiệu quá khứ |
-| Cập nhật liên tục vượt cửa sổ debounce | Độ trễ lớn nhất tới một lượt xử lý | Có lượt xử lý theo giới hạn chờ tối đa của cơ chế bổ sung |
-| Retry cũ chạy khi đã có bản mới | Thế hệ công việc và snapshot công bố | Không công bố snapshot cũ đè trạng thái mới |
+| Timeout after app already applied | Actual config ID and side effects | Re-sending is safe with no unintended business changes |
+| Invalid config, e.g., negative retries | Validation error and active serving state | Error clearly reported; retaining good config is credited only if actually implemented |
+| Pod replaced during retries | New UID and updated target list | Does not poll old address forever; new Pod verified |
+| Watcher stops while ConfigMap changes | Reconciliation on restart | Converges from current source without relying solely on a past signal |
+| Continuous edits exceed debounce window | Max latency to a processing run | Processing executes per custom mechanism's max wait cap |
+| Stale retry runs after new revision arrives | Job generation and published snapshot | Stale snapshot never overwrites fresh state |
 
-## 10. Quan sát, cảnh báo và quyết định phục hồi
+## 10. Observability, Alerting, and Recovery Decisions
 
-Nên ghi log có cấu trúc tại nơi thực sự xử lý công việc:
+Emit structured logs wherever work actually executes:
 
 ```json
 {
@@ -533,41 +533,41 @@ Nên ghi log có cấu trúc tại nơi thực sự xử lý công việc:
 }
 ```
 
-Chỉ ghi trường mà thành phần đó thực sự biết. Một endpoint refresh thông thường không nhất thiết biết ConfigMap nào gây ra yêu cầu; nếu không có thông tin nguồn thì để trống hoặc bỏ trường.
+Log only fields that component genuinely knows. A generic refresh endpoint does not necessarily know which ConfigMap triggered the call; omit or leave source fields empty if unavailable.
 
-Các metric sau là gợi ý tự xây dựng, không phải danh sách metric có sẵn của Watcher:
+The following metrics are custom suggestions, not built-in Watcher metrics:
 
-- Số lần thông báo theo kết quả và nhóm lỗi.
-- Số lần retry, thời gian chờ và số đích chưa hội tụ.
-- Số lần gộp công việc hoặc bỏ công việc đã bị thay thế.
-- Độ trễ từ khi thay đổi được chấp nhận tới lúc tập Pod hiện hành hội tụ.
-- Tuổi của công việc đang chờ và thời gian kể từ lần đối soát thành công gần nhất.
+- Notification counts by outcome and error category.
+- Retry counts, wait duration, and count of unconverged targets.
+- Counts of coalesced jobs or discarded superseded jobs.
+- Latency from accepted change until the active Pod set converges.
+- Age of pending jobs and time since last successful reconciliation.
 
-Giữ nhãn metric có số lượng giá trị hữu hạn. UID, resourceVersion, configId từng đợt và thông báo ngoại lệ đầy đủ phù hợp hơn với log có kiểm soát; không đưa toàn bộ chúng vào nhãn time series.
+Keep metric labels bounded in cardinality. Per-run UIDs, `resourceVersion`s, `configId`s, and full exception messages belong in controlled logs rather than time-series labels.
 
-Ví dụ chính sách cảnh báo: phát hiện một ứng dụng còn Pod chưa hội tụ sau 60 giây, kèm số đích và nguyên nhân gần nhất. Đây là ngưỡng minh họa; ngân sách thực tế phải phù hợp đường truyền cấu hình và yêu cầu nghiệp vụ.
+Example alerting policy: detect an application still having unconverged Pods after 60 seconds, including target count and latest reason. This threshold is illustrative; real budgets must fit your config pipeline and business SLAs.
 
-Khi cấu hình hợp lệ cũ vẫn phục vụ an toàn, có thể giữ khả năng phục vụ và báo trạng thái suy giảm. Với thay đổi bắt buộc vì an toàn hoặc tương thích, readiness có thể cần phản ánh việc chưa sẵn sàng theo chính sách riêng. Tránh biến một lần mất kết nối tạm thời tới Watcher thành nguyên nhân liveness thất bại trên mọi Pod: readiness ảnh hưởng khả năng nhận traffic, còn liveness thất bại có thể dẫn tới khởi động lại container. [Kubernetes probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
+When the prior valid configuration still serves safely, keep serving and report degraded config status. For changes mandatory due to safety or compatibility, readiness may need to reflect unready state per dedicated policy. Avoid turning a transient Watcher disconnect into a liveness failure across all Pods: readiness controls traffic routing, whereas liveness failures trigger container restarts. [Kubernetes probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 
-Quy trình phục hồi nên bắt đầu từ nguyên nhân và tập đích còn lệch:
+Recovery procedures should start from root cause and the drifted target set:
 
-1. Xác định lỗi thuộc quan sát, định tuyến, giao nhận hay áp dụng.
-2. Đối chiếu trạng thái nguồn mong muốn với trạng thái từng Pod.
-3. Sửa quyền, endpoint, đường mạng hoặc dữ liệu cấu hình tương ứng.
-4. Đối soát và chỉ kích hoạt lại các công việc cần thiết.
-5. Nếu phải rollback, ghi một thay đổi nguồn có thể truy vết; nếu phải rolling restart, đánh giá readiness và khả năng cập nhật dần.
-6. Kết thúc khi có bằng chứng các Pod đang phục vụ đã hội tụ.
+1. Identify whether the fault is observation, routing, delivery, or application.
+2. Compare desired source state with each Pod's state.
+3. Fix permissions, endpoints, networking, or configuration data accordingly.
+4. Reconcile and re-trigger only the necessary targets.
+5. If rolling back, commit a traceable source change; if rolling restarts are needed, evaluate readiness and gradual rollout capacity.
+6. Close out only with evidence that serving Pods converged.
 
-Chọn mức cơ chế phù hợp: ít ứng dụng có thể bắt đầu bằng một Watcher, endpoint được bảo vệ và quy trình phục hồi rõ ràng. Khi yêu cầu cao hơn, bổ sung retry có giới hạn, đo trạng thái đã áp dụng và đối soát. Chỉ thêm điều phối phân tán, lưu trữ bền hoặc broker khi yêu cầu thực tế cần đến chúng.
+Pick the right level of machinery: a small app set can start with one Watcher, protected endpoints, and a clear recovery procedure. As requirements scale, add bounded retries, applied-state tracking, and reconciliation. Introduce distributed coordination, durable queues, or brokers only when concrete requirements justify them.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. **Một Pod trả timeout sau POST refresh. Có thể kết luận nó chưa cập nhật không?** Không. Cần kiểm chứng trạng thái; retry phải an toàn khi lần trước đã áp dụng.
-2. **Pod A đã áp dụng `cfg-d`. Có được bỏ thông báo cho Pod B không?** Không. Kết quả phải gắn với instance đích.
-3. **Tăng `refreshDelay` có loại bỏ mọi thông báo trùng không?** Không. Delay chờ nguồn và cơ chế dedup/debounce có mục đích khác nhau.
-4. **Đã gửi sự kiện qua Bus thành công thì cả ba Pod đã hội tụ chưa?** Chưa có đủ bằng chứng. Cần quan sát việc áp dụng tại từng Pod.
-5. **Đổi ConfigMap thành biến môi trường rồi gọi refresh có bảo đảm biến môi trường trong container đổi không?** Không. Cần chọn lại cách tiêu thụ hoặc thực hiện cập nhật Pod phù hợp.
-6. **Vì sao phải đối soát lại sau khi mất watch?** Vì mục tiêu là trạng thái hiện tại đúng, kể cả khi không còn nhận được một thông báo lịch sử.
-7. **Có được đánh dấu `APPLIED` ngay lúc nhận sự kiện không?** Không. Đó mới là lúc bắt đầu công việc; phải hoàn tất kiểm chứng trước khi ghi thành công.
+1. **A Pod returns timeout after `POST refresh`. Can you conclude it did not update?** No. Verify actual state; retries must be safe even if the prior attempt already applied.
+2. **Pod A applied `cfg-d`. Can you skip notifying Pod B?** No. Outcomes must be tracked per target instance.
+3. **Does raising `refreshDelay` eliminate duplicate notifications?** No. Source-wait delay and deduplication/debouncing serve different purposes.
+4. **If an event published cleanly via Bus, have all three Pods converged?** Insufficient evidence. Observe application state on every Pod.
+5. **If you update a ConfigMap mapped as environment variables and call refresh, will container env vars update?** No. Switch consumption style or perform an appropriate Pod update.
+6. **Why must you reconcile after losing a watch?** Because the goal is accurate current state, even when historical notifications were missed.
+7. **Should you mark `APPLIED` as soon as an event arrives?** No. That is only the start of the job; finish verification before recording success.
 
-Bài học cốt lõi: coi thông báo là tín hiệu cần kiểm tra lại trạng thái. Thiết kế để việc lặp lại an toàn, công việc cũ không ghi đè bản mới và từng Pod đều có bằng chứng đã áp dụng cấu hình mong muốn.
+Core takeaway: treat notifications as signals to re-check state. Design so repeats are safe, stale jobs never overwrite fresh state, and every Pod provides evidence it applied the desired configuration.

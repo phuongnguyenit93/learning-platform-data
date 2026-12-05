@@ -1,14 +1,14 @@
-# Cho phép module khác truy cập package được expose
+# Allowing Other Modules to Access Exposed Packages
 
-Theo quy ước mặc định của Spring Modulith, package gốc của một application module là API package mà module khác được phép tham chiếu. Các package con như `internal`, `spi` hoặc `reporting` được xem là nội bộ, trừ khi module chủ động công bố chúng. Khi cần chia sẻ một package con với module khác, bạn có thể đánh dấu package đó bằng `@NamedInterface` để tạo một **named interface**.
+Under Spring Modulith's default conventions, the root package of an application module is the API package that other modules are allowed to reference. Sub-packages such as `internal`, `spi`, or `reporting` are treated as internal unless the module explicitly exposes them. When you need to share a sub-package with other modules, you can mark that package with `@NamedInterface` to create a **named interface**.
 
-Named interface giúp module công bố thêm một phần API có tên và mục đích rõ ràng. Module sử dụng có thể khai báo dependency tới đúng named interface đó bằng cú pháp `module::named-interface` trong `allowedDependencies`. Nhờ vậy, nhóm phát triển kiểm soát được package nào được phép truy cập và tránh mở toàn bộ phần triển khai bên trong module.
+A named interface lets a module expose an additional API slice with a clear name and purpose. Consuming modules can declare a dependency on that exact named interface using the `module::named-interface` syntax in `allowedDependencies`. This allows the development team to control which packages are accessible and avoid opening up the module's entire internal implementation.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, named interface là cơ chế quan trọng để xác định API công khai và quản lý phụ thuộc giữa các package. Bài học này tập trung vào cách expose một package, cách module khác khai báo quyền sử dụng và cách kiểm chứng ranh giới đó.
+In `SPRING_MODULITH_MODULE_MODEL`, named interfaces are a key mechanism for defining public APIs and managing dependencies between packages. This lesson focuses on how to expose a package, how other modules declare access permissions, and how to verify those boundaries.
 
-## 1. Vì sao cần expose một package?
+## 1. Why expose a package?
 
-Giả sử module `order` có cấu trúc:
+Suppose the `order` module has the following structure:
 
 ```text
 com.example.shop.order
@@ -21,28 +21,28 @@ com.example.shop.order
     └── OrderRepository.java
 ```
 
-Theo quy ước mặc định:
+By default convention:
 
-- `com.example.shop.order` là package API gốc. Module khác có thể tham chiếu `OrderManagement`.
-- `com.example.shop.order.internal` là package nội bộ. Module khác không được tham chiếu `OrderManagementImpl` hoặc `OrderRepository`.
-- `com.example.shop.order.spi` cũng là package nội bộ cho đến khi được công bố tường minh.
+- `com.example.shop.order` is the root API package. Other modules can reference `OrderManagement`.
+- `com.example.shop.order.internal` is an internal package. Other modules must not reference `OrderManagementImpl` or `OrderRepository`.
+- `com.example.shop.order.spi` is also an internal package until explicitly exposed.
 
-Giả sử module `billing` cần sử dụng `OrderLookup` trong `order.spi`. Nếu chỉ import lớp này mà không công bố package, Spring Modulith sẽ xem đó là truy cập package nội bộ và báo vi phạm khi kiểm tra kiến trúc.
+Suppose the `billing` module needs to use `OrderLookup` in `order.spi`. If it simply imports this class without the package being exposed, Spring Modulith treats that as accessing an internal package and reports a violation during architecture verification.
 
-Named interface giải quyết trường hợp này bằng cách công bố `order.spi` như một hợp đồng có tên, ví dụ `spi`. Module `billing` có thể dùng hợp đồng đó mà không cần truy cập `order.internal`.
+A named interface solves this by exposing `order.spi` as a named contract, such as `spi`. The `billing` module can use that contract without accessing `order.internal`.
 
-## 2. Đánh dấu package bằng `@NamedInterface`
+## 2. Marking a package with `@NamedInterface`
 
-Để expose package `com.example.shop.order.spi`, tạo hoặc cập nhật file `package-info.java` ngay trong package đó:
+To expose the `com.example.shop.order.spi` package, create or update the `package-info.java` file directly in that package:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.example.shop.order.spi;
 ```
 
-Annotation gắn tên `spi` cho package. Các kiểu nằm trong package được đánh dấu sẽ thuộc named interface `spi` của module `order`.
+The annotation assigns the name `spi` to the package. Types inside the marked package belong to the `spi` named interface of the `order` module.
 
-Ví dụ, hợp đồng được công bố:
+For example, the exposed contract:
 
 ```java
 package com.example.shop.order.spi;
@@ -53,13 +53,13 @@ public interface OrderLookup {
 }
 ```
 
-Các module khác có thể tham chiếu `OrderLookup` vì package `order.spi` đã được expose. Tên `spi` mô tả vai trò của nhóm hợp đồng: Service Provider Interface, tức giao diện dành cho tích hợp hoặc mở rộng.
+Other modules can reference `OrderLookup` because the `order.spi` package has been exposed. The name `spi` describes the role of the contract group: Service Provider Interface, meaning an interface intended for integration or extension.
 
-Bạn có thể chọn tên khác tùy mục đích, chẳng hạn `reporting`, `integration` hoặc `events`. Tên nên thể hiện rõ nhóm API mà package cung cấp. Mỗi package cần expose phải được đánh dấu có chủ đích; chỉ đặt tên folder là `api` hoặc `spi` không tự làm package trở thành public interface.
+You can choose other names depending on the purpose, such as `reporting`, `integration`, or `events`. The name should clearly convey the API group the package provides. Each package to expose must be marked intentionally; merely naming a folder `api` or `spi` does not automatically turn the package into a public interface.
 
-## 3. Khai báo dependency từ module sử dụng
+## 3. Declaring dependencies from the consuming module
 
-Sau khi `order.spi` được expose, module `billing` có thể khai báo dependency tới named interface đó trong `package-info.java` của module:
+Once `order.spi` is exposed, the `billing` module can declare a dependency on that named interface in its module `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -68,12 +68,12 @@ Sau khi `order.spi` được expose, module `billing` có thể khai báo depend
 package com.example.shop.billing;
 ```
 
-Cú pháp `order::spi` gồm hai phần:
+The `order::spi` syntax consists of two parts:
 
-- `order`: logical name của application module cung cấp.
-- `spi`: tên named interface được công bố bên trong module đó.
+- `order`: logical name of the providing application module.
+- `spi`: name of the named interface exposed inside that module.
 
-Khi khai báo như trên, mã trong module `billing` được phép tham chiếu các kiểu thuộc `order.spi`. Ví dụ:
+With this declaration, code inside the `billing` module is permitted to reference types in `order.spi`. For example:
 
 ```java
 package com.example.shop.billing.internal;
@@ -96,23 +96,23 @@ class BillingService {
 }
 ```
 
-`billing` phụ thuộc vào hợp đồng `OrderLookup`, không phụ thuộc vào repository hoặc lớp triển khai nội bộ của `order`. Module `order` có thể thay đổi cách tìm đơn hàng mà không buộc `billing` biết chi tiết lưu trữ.
+`billing` depends on the `OrderLookup` contract, not on repositories or internal implementation classes of `order`. The `order` module can change how it looks up orders without forcing `billing` to know about storage details.
 
-`@NamedInterface` chỉ công bố package trong mô hình module. Annotation này không tự tạo Spring bean, không cấu hình component scan và không tự inject implementation. Nếu kiểu được công bố là Spring bean, module sở hữu nó vẫn phải đăng ký bean bằng stereotype hoặc `@Bean` như bình thường.
+`@NamedInterface` only exposes the package in the module model. This annotation does not create Spring beans, configure component scanning, or inject implementations on its own. If an exposed type is a Spring bean, the owning module must still register the bean using stereotype annotations or `@Bean` as usual.
 
-## 4. Hiểu rõ phạm vi của `allowedDependencies`
+## 4. Understanding the scope of `allowedDependencies`
 
-Khi một module khai báo `allowedDependencies`, danh sách này xác định các module hoặc named interface mà module đó được phép tham chiếu. Vì vậy, cần chọn đúng phạm vi API mà bên sử dụng thực sự cần.
+When a module declares `allowedDependencies`, that list defines the modules or named interfaces it is permitted to reference. Therefore, choose the exact API scope that the consumer genuinely needs.
 
-| Khai báo | Phạm vi được phép từ module `order` |
+| Declaration | Permitted scope from the `order` module |
 |---|---|
-| `"order::spi"` | Chỉ named interface `spi`; không cho phép package API gốc `order` |
-| `"order"` | Package API gốc của module `order` |
-| `{ "order", "order::spi" }` | Package API gốc và named interface `spi` |
-| `"order::*"` | Tất cả named interface được khai báo tường minh; không bao gồm package API gốc |
-| `"order::**"` | Package API gốc và tất cả named interface được khai báo tường minh |
+| `"order::spi"` | Only the `spi` named interface; does not permit the root API package `order` |
+| `"order"` | The root API package of the `order` module |
+| `{ "order", "order::spi" }` | The root API package and the `spi` named interface |
+| `"order::*"` | All explicitly declared named interfaces; excludes the root API package |
+| `"order::**"` | The root API package and all explicitly declared named interfaces |
 
-Ví dụ, nếu `billing` cần cả `OrderManagement` ở package gốc và `OrderLookup` trong `order.spi`, có thể khai báo:
+For example, if `billing` needs both `OrderManagement` in the root package and `OrderLookup` in `order.spi`, you can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -121,7 +121,7 @@ Ví dụ, nếu `billing` cần cả `OrderManagement` ở package gốc và `Or
 package com.example.shop.billing;
 ```
 
-Hoặc nếu thực sự muốn cho phép dùng tất cả API được expose của `order`:
+Or if you genuinely want to allow access to all exposed APIs of `order`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -130,13 +130,13 @@ Hoặc nếu thực sự muốn cho phép dùng tất cả API được expose c
 package com.example.shop.billing;
 ```
 
-`*` và `**` có phạm vi khác nhau: `*` chỉ bao phủ các named interface có tên; `**` bao phủ cả package gốc và mọi named interface. Hãy dùng phạm vi nhỏ nhất đáp ứng nhu cầu của module tiêu thụ để giữ hợp đồng phụ thuộc dễ hiểu.
+`*` and `**` have different scopes: `*` covers only named interfaces; `**` covers both the root package and all named interfaces. Use the narrowest scope that satisfies the consuming module's needs to keep dependency contracts easy to understand.
 
-Nếu module không khai báo danh sách `allowedDependencies` tường minh, các quy tắc mặc định cho phép truy cập package API gốc và các named interface được công bố của module được tham chiếu. Khi đã khai báo danh sách cho phép, hãy liệt kê đúng các package hoặc named interface cần thiết.
+If a module does not declare an explicit `allowedDependencies` list, default rules allow accessing the root API package and exposed named interfaces of referenced modules. Once you declare an allowlist, list all the packages or named interfaces that are actually needed.
 
-## 5. Một module có thể expose nhiều package
+## 5. A module can expose multiple packages
 
-Một module có thể công bố nhiều nhóm API với mục đích khác nhau. Ví dụ:
+A module can publish multiple API groups with different purposes. For example:
 
 ```text
 com.example.shop.order
@@ -152,7 +152,7 @@ com.example.shop.order
     └── OrderRepository.java
 ```
 
-Các file metadata có thể khai báo như sau:
+The metadata files can be declared as follows:
 
 `order/spi/package-info.java`:
 
@@ -168,7 +168,7 @@ package com.example.shop.order.spi;
 package com.example.shop.order.reporting;
 ```
 
-Khi đó, module tiêu thụ có thể chỉ phụ thuộc vào một nhóm API:
+Then a consuming module can depend on just one API group:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -177,45 +177,45 @@ Khi đó, module tiêu thụ có thể chỉ phụ thuộc vào một nhóm API:
 package com.example.shop.analytics;
 ```
 
-Module `analytics` được phép dùng các kiểu trong `order.reporting`. Module khác có thể chỉ được phép dùng `order::spi`. Các nhóm API này được quản lý độc lập, giúp mỗi module tiêu thụ chỉ nhận quyền truy cập cần thiết.
+The `analytics` module is permitted to use types in `order.reporting`. Another module might only be permitted to use `order::spi`. These API groups are managed independently, ensuring each consuming module receives only the access it needs.
 
-## 6. Named interface không biến package thành module mới
+## 6. Named interfaces do not turn packages into new modules
 
-Một named interface vẫn thuộc application module sở hữu package đó. Ví dụ, `com.example.shop.order.spi` vẫn là một phần của module `order`; tên `spi` chỉ là nhãn của một nhóm API được công bố.
+A named interface still belongs to the application module that owns that package. For example, `com.example.shop.order.spi` remains part of the `order` module; the name `spi` is merely the label of an exposed API group.
 
-Điều này khác với nested application module:
+This differs from a nested application module:
 
 | Named interface | Nested application module |
 |---|---|
-| Expose package con như một nhóm API của module cha | Tạo một ranh giới module riêng bên trong cấu trúc module cha theo cơ chế hỗ trợ |
-| Dùng `@NamedInterface("spi")` | Dùng `@ApplicationModule` trên package con theo quy tắc nested module của phiên bản tương ứng |
-| Dependency tham chiếu `order::spi` | Dependency tham chiếu module theo logical module identifier của nó |
-| Không tạo module độc lập | Được mô hình hóa như module lồng nhau |
+| Exposes a sub-package as an API group of the parent module | Creates a separate module boundary inside the parent module structure via the supported mechanism |
+| Uses `@NamedInterface("spi")` | Uses `@ApplicationModule` on a sub-package according to the nested module rules of that version |
+| Dependency references `order::spi` | Dependency references the module by its logical module identifier |
+| Does not create an independent module | Modeled as a nested module |
 
-Nếu package chỉ cần chia sẻ một số interface hoặc DTO, named interface thường là lựa chọn phù hợp. Nếu package đã có trách nhiệm nghiệp vụ, quy tắc phụ thuộc và vòng đời riêng, hãy đánh giá liệu nó nên trở thành nested module.
+If a package only needs to share a few interfaces or DTOs, a named interface is usually the right choice. If a package has its own business responsibilities, dependency rules, and lifecycle, evaluate whether it should become a nested module.
 
-## 7. Giữ phần nội bộ ở trạng thái encapsulated
+## 7. Keeping internals encapsulated
 
-Sau khi expose `order.spi`, các package khác của module `order` vẫn được giữ kín theo quy ước:
+After exposing `order.spi`, the other packages of the `order` module remain hidden by convention:
 
 ```text
 com.example.shop.order
-├── OrderManagement.java       // API mặc định
-├── spi                        // named interface được expose
+├── OrderManagement.java       // default API
+├── spi                        // exposed named interface
 │   ├── package-info.java
 │   └── OrderLookup.java
-└── internal                   // vẫn là nội bộ
+└── internal                   // still internal
     ├── OrderManagementImpl.java
     └── OrderRepository.java
 ```
 
-Module `billing` được phép import `OrderLookup` nếu đã khai báo `order::spi`. Nó không được import `OrderRepository` hoặc `OrderManagementImpl` chỉ vì các lớp đó có modifier `public`.
+The `billing` module is allowed to import `OrderLookup` if it has declared `order::spi`. It is not allowed to import `OrderRepository` or `OrderManagementImpl` merely because those classes have the `public` modifier.
 
-Không nên đánh dấu toàn bộ package `internal` thành named interface để giải quyết nhanh lỗi truy cập. Làm như vậy sẽ công bố cả chi tiết triển khai mà module khác không cần biết. Hãy đưa đúng hợp đồng cần chia sẻ vào package API riêng, giữ repository và implementation bên trong module sở hữu.
+Do not mark an entire `internal` package as a named interface as a quick fix for access errors. Doing so exposes implementation details that other modules do not need to know about. Put only the contracts that need to be shared into a dedicated API package, and keep repositories and implementations inside the owning module.
 
-## 8. Kiểm chứng named interface và dependency
+## 8. Verifying named interfaces and dependencies
 
-Spring Modulith có thể kiểm tra các quan hệ module bằng `ApplicationModules.verify()`:
+Spring Modulith can verify module relationships using `ApplicationModules.verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -230,57 +230,57 @@ class NamedInterfaceTests {
 }
 ```
 
-Với cấu trúc ví dụ, kiểm tra sẽ chấp nhận việc `billing` sử dụng `OrderLookup` khi `order.spi` được expose và `billing` khai báo dependency `order::spi`. Nếu `billing` chỉ được phép dùng `order::spi` nhưng lại tham chiếu `OrderManagement` ở package gốc, kiểm tra sẽ báo dependency không được cho phép.
+With the example structure, verification accepts `billing` using `OrderLookup` when `order.spi` is exposed and `billing` declares the `order::spi` dependency. If `billing` is only permitted to use `order::spi` yet references `OrderManagement` in the root package, verification reports a disallowed dependency.
 
-Khi kiểm tra thất bại, hãy xác định:
+When verification fails, check:
 
-1. Package chứa kiểu được module tiêu thụ tham chiếu đã được đánh dấu `@NamedInterface` chưa?
-2. Tên trong `@NamedInterface` có trùng với phần sau `::` trong `allowedDependencies` không?
-3. Logical module name ở phần trước `::` có đúng không?
-4. Module tiêu thụ có khai báo đủ package API gốc nếu nó cũng cần dùng API mặc định không?
-5. Kiểu đang được tham chiếu có thực sự là hợp đồng cần công bố, hay nên được giữ nội bộ?
+1. Is the package containing the type referenced by the consuming module marked with `@NamedInterface`?
+2. Does the name in `@NamedInterface` match the part after `::` in `allowedDependencies`?
+3. Is the logical module name before `::` accurate?
+4. Did the consuming module also declare the root API package if it needs the default API?
+5. Is the referenced type genuinely a contract that should be exposed, or should it remain internal?
 
-Bạn cũng có thể quan sát mô hình module bằng:
+You can also inspect the module model using:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Đầu ra giúp kiểm tra module, base package và các thành phần được công bố. Kết hợp quan sát với `verify()` để phát hiện cả cấu trúc expose sai và dependency không phù hợp.
+The output helps inspect modules, base packages, and exposed components. Combine inspection with `verify()` to catch both misconfigured exposures and inappropriate dependencies.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Chỉ cần tạo package tên `spi` là package được expose | Cần đánh dấu package bằng `@NamedInterface` hoặc cơ chế khai báo tương ứng. |
-| `@NamedInterface` tạo một application module mới | Named interface chỉ là nhóm API được công bố bên trong module sở hữu package. |
-| `allowedDependencies = "order::spi"` cho phép dùng mọi API của `order` | Khai báo này chỉ cho phép named interface `spi`, không bao gồm package API gốc. |
-| `order::*` và `order::**` giống nhau | `*` chỉ bao gồm named interfaces; `**` bao gồm cả package gốc và named interfaces. |
-| Expose package đồng nghĩa với đăng ký Spring bean | `@NamedInterface` mô tả ranh giới kiến trúc; bean vẫn cần được Spring cấu hình riêng. |
-| Lớp `public` ở package nội bộ có thể được import tự do | Java cho phép import nhưng Spring Modulith vẫn có thể phát hiện vi phạm ranh giới module. |
-| Có thể expose toàn bộ `internal` để sửa lỗi verify | Chỉ nên công bố các hợp đồng thực sự cần chia sẻ, giữ implementation và repository nội bộ. |
+| Simply creating a package named `spi` exposes it | The package must be marked with `@NamedInterface` or the equivalent declaration mechanism. |
+| `@NamedInterface` creates a new application module | A named interface is only an exposed API group inside the module owning the package. |
+| `allowedDependencies = "order::spi"` grants access to all APIs of `order` | This declaration only permits the `spi` named interface, excluding the root API package. |
+| `order::*` and `order::**` are identical | `*` includes only named interfaces; `**` includes both the root package and named interfaces. |
+| Exposing a package automatically registers Spring beans | `@NamedInterface` describes architectural boundaries; beans still need to be configured separately in Spring. |
+| `public` classes in internal packages can be imported freely | Java permits the import, but Spring Modulith can still detect a module boundary violation. |
+| Exposing the whole `internal` package is a valid way to fix verify errors | Only contracts that truly need sharing should be exposed; keep implementations and repositories internal. |
 
-## 10. Checklist expose package
+## 10. Package exposure checklist
 
-- [ ] Xác định package con nào thực sự cần được module khác sử dụng.
-- [ ] Tạo `package-info.java` trong package cần expose.
-- [ ] Đánh dấu package bằng `@NamedInterface("ten-giao-dien")`.
-- [ ] Đặt các interface, DTO hoặc hợp đồng cần chia sẻ trong package đó.
-- [ ] Giữ repository và implementation trong package nội bộ.
-- [ ] Ở module tiêu thụ, khai báo `allowedDependencies = "module::named-interface"` nếu dùng whitelist.
-- [ ] Thêm dependency tới package API gốc nếu module tiêu thụ cũng cần API mặc định.
-- [ ] Chọn `*` hoặc `**` chỉ khi phạm vi truy cập rộng hơn thực sự cần thiết.
-- [ ] Chạy `ApplicationModules.verify()` để kiểm tra ranh giới.
-- [ ] Quan sát mô hình để xác nhận named interface được nhận diện đúng.
+- [ ] Identify which sub-package genuinely needs to be used by other modules.
+- [ ] Create `package-info.java` inside the package to expose.
+- [ ] Mark the package with `@NamedInterface("interface-name")`.
+- [ ] Place the interfaces, DTOs, or contracts to share inside that package.
+- [ ] Keep repositories and implementations in internal packages.
+- [ ] In the consuming module, declare `allowedDependencies = "module::named-interface"` when using an allowlist.
+- [ ] Add a dependency on the root API package if the consuming module also needs the default API.
+- [ ] Choose `*` or `**` only when broader access scope is genuinely necessary.
+- [ ] Run `ApplicationModules.verify()` to check boundaries.
+- [ ] Inspect the model to confirm the named interface is recognized as expected.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`@NamedInterface` cho phép một application module expose thêm package con như một nhóm API có tên. Module khác tham chiếu nhóm API đó bằng cú pháp `module::named-interface` trong `allowedDependencies`. Cách này mở rộng bề mặt API theo từng phần, đồng thời giữ các package nội bộ khác ở trạng thái encapsulated.
+`@NamedInterface` lets an application module expose an additional sub-package as a named API group. Other modules reference that API group using the `module::named-interface` syntax in `allowedDependencies`. This extends the API surface incrementally while keeping other internal packages encapsulated.
 
-Khi expose package, hãy chọn đúng hợp đồng cần chia sẻ, đặt metadata trong `package-info.java`, khai báo dependency rõ ràng ở phía sử dụng và kiểm chứng bằng `ApplicationModules.verify()`. Named interface giúp các module phối hợp qua những hợp đồng ổn định mà không phải phụ thuộc vào chi tiết triển khai của nhau.
+When exposing a package, select the right contracts to share, place metadata in `package-info.java`, declare dependencies explicitly on the consuming side, and verify with `ApplicationModules.verify()`. Named interfaces help modules collaborate through stable contracts without depending on each other's implementation details.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith 1.2 — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/1.2/fundamentals.html)

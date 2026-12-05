@@ -1,12 +1,12 @@
-# Lưu các node dùng chung mà không tạo bản sao ngoài ý muốn
+# Saving Shared Nodes Without Creating Unintended Duplicates
 
-Trong một đồ thị Neo4j, nhiều thực thể có thể cùng tham chiếu đến một node. Ví dụ, nhiều đơn hàng có thể chứa cùng một sản phẩm; nhiều bài viết có thể cùng tham chiếu đến một tác giả; nhiều nhân viên có thể cùng làm việc trong một phòng ban. Khi lưu một phần graph bằng Spring Data Neo4j (SDN), ứng dụng cần giữ đúng danh tính của node dùng chung để các relationship mới trỏ về node hiện có thay vì tạo thêm bản sao.
+In a Neo4j graph, multiple entities can reference the same node. For example, multiple orders can contain the same product; multiple articles can reference the same author; multiple employees can work in the same department. When persisting part of a graph with Spring Data Neo4j (SDN), the application must preserve the identity of shared nodes so that new relationships point to the existing node instead of creating duplicate copies.
 
-Điều quan trọng là phân biệt **node được chia sẻ** với **relationship riêng của từng liên kết**. Sản phẩm là một node dùng chung, còn số lượng và đơn giá chốt cho từng đơn hàng thường thuộc relationship `CONTAINS`. Thiết kế định danh rõ ràng, nạp node đã tồn tại trước khi liên kết và dùng constraint cùng `MERGE` khi ghi bằng Cypher giúp bảo vệ tính nhất quán của graph.
+It is important to distinguish a **shared node** from a **link-specific relationship**. A product is a shared node, whereas the quantity and locked-in unit price for each order typically belong on the `CONTAINS` relationship. Designing clear identifiers, loading existing nodes before linking, and using constraints together with `MERGE` when writing via Cypher protect graph consistency.
 
-## 1. Node dùng chung trong đồ thị
+## 1. Shared Nodes in the Graph
 
-Giả sử hai đơn hàng khác nhau cùng chứa một sản phẩm `PRD-01`. Mô hình mong muốn là một node `Product` duy nhất được nối với hai node `PurchaseOrder`:
+Suppose two different orders both contain the product `PRD-01`. The desired model is a single `Product` node connected to two `PurchaseOrder` nodes:
 
 ```mermaid
 graph LR
@@ -14,19 +14,19 @@ graph LR
     O2[PurchaseOrder ORD-02] -->|CONTAINS: quantity 1| P
 ```
 
-Nếu mỗi lần tạo đơn hàng, ứng dụng lại tạo một node `Product` mới dù cùng là `PRD-01`, graph sẽ xuất hiện các bản sao biểu diễn cùng một sản phẩm. Khi cập nhật tên hoặc trạng thái sản phẩm, các bản sao có thể lệch dữ liệu. Truy vấn thống kê cũng có thể đếm cùng một sản phẩm thành nhiều thực thể.
+If the application creates a new `Product` node on every order even when it has the same `PRD-01`, the graph will accumulate duplicate nodes representing the same product. When updating the product's name or status, those copies can diverge. Reporting queries can also count the same product as multiple distinct entities.
 
-Hãy phân chia dữ liệu theo ý nghĩa:
+Separate data by meaning:
 
-- `Product` chứa thông tin dùng chung như mã SKU, tên và thuộc tính mô tả sản phẩm.
-- `PurchaseOrder` chứa thông tin riêng của đơn hàng.
-- Relationship `CONTAINS` chứa dữ liệu riêng cho lần đặt hàng như số lượng và đơn giá tại thời điểm mua.
+- `Product` holds shared information such as SKU, name, and product description attributes.
+- `PurchaseOrder` holds order-specific information.
+- The `CONTAINS` relationship holds data specific to that order line, such as quantity and unit price at the time of purchase.
 
-Không sao chép property dùng chung vào mọi đơn hàng nếu dữ liệu đó cần được quản lý tập trung. Ngược lại, dữ liệu lịch sử như đơn giá đã chốt nên được lưu trên relationship hoặc một dòng hàng riêng để việc thay đổi giá hiện tại của sản phẩm không làm thay đổi lịch sử đơn hàng.
+Do not copy shared properties into every order if that data needs to be managed centrally. Conversely, historical data such as the finalized unit price should be stored on the relationship or a separate line-item node so that changing the product's current price does not alter past order history.
 
-## 2. Định danh ổn định cho node được chia sẻ
+## 2. Stable Identity for Shared Nodes
 
-SDN cần một định danh để nhận diện entity. Với dữ liệu nghiệp vụ như sản phẩm, có thể dùng khóa do ứng dụng cấp, chẳng hạn `sku`, làm `@Id`:
+SDN needs an identifier to recognize an entity. For business data such as products, an application-assigned key such as `sku` can be used as `@Id`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -62,9 +62,9 @@ public class Product {
 }
 ```
 
-`sku` là định danh nghiệp vụ được ứng dụng kiểm soát. `@Version` hỗ trợ optimistic locking và cũng giúp Spring Data nhận biết trạng thái mới/cũ của entity khi dùng ID được gán từ bên ngoài: entity mới có version chưa được thiết lập; entity đã được nạp có version hiện tại. Không tự đặt version cho một entity mới.
+`sku` is a business identifier controlled by the application. `@Version` supports optimistic locking and also helps Spring Data distinguish new vs. existing entity state when using externally assigned IDs: a new entity has an unset version; a loaded entity carries the current version. Do not manually set a version on a new entity.
 
-Database cần bảo đảm `sku` là duy nhất. Có thể tạo uniqueness constraint:
+The database should ensure that `sku` is unique. You can create a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -72,13 +72,13 @@ FOR (p:Product)
 REQUIRE p.sku IS UNIQUE;
 ```
 
-Constraint bảo vệ dữ liệu ngay tại Neo4j, kể cả khi có nhiều instance ứng dụng cùng ghi. Chỉ khai báo `@Id` trong Java không tự tạo uniqueness constraint ở database; hãy quản lý constraint bằng migration hoặc quy trình triển khai schema của dự án.
+The constraint protects data directly in Neo4j, even when multiple application instances write concurrently. Simply declaring `@Id` in Java does not automatically create a uniqueness constraint in the database; manage constraints through migrations or your project's schema deployment workflow.
 
-Một lựa chọn khác là dùng internal ID do Neo4j sinh với `@Id @GeneratedValue`, đồng thời lưu `sku` như property nghiệp vụ và đặt uniqueness constraint cho `sku`. Khi đó, entity đại diện cho node hiện có phải giữ internal ID đã được SDN nạp. Không tạo một entity mới có internal ID null rồi kỳ vọng SDN tự hiểu nó là node sản phẩm cũ chỉ vì `sku` giống nhau.
+Another option is to use a Neo4j-generated internal ID with `@Id @GeneratedValue`, while storing `sku` as a business property with a uniqueness constraint on `sku`. In that case, an entity representing an existing node must retain the internal ID loaded by SDN. Do not create a new entity with a null internal ID and expect SDN to automatically recognize it as the existing product node just because `sku` matches.
 
-## 3. Ánh xạ relationship riêng đến node dùng chung
+## 3. Mapping Individual Relationships to a Shared Node
 
-Mỗi đơn hàng có thể chứa nhiều dòng hàng. Relationship `CONTAINS` nối đơn hàng với sản phẩm, còn các property của relationship mô tả dòng hàng trong đơn đó:
+Each order can contain multiple line items. The `CONTAINS` relationship connects the order to the product, while the relationship properties describe that specific line item in the order:
 
 ```cypher
 CREATE (o:PurchaseOrder {orderId: 'ORD-01'})
@@ -90,7 +90,7 @@ CREATE (o)-[:CONTAINS {
 }]->(p);
 ```
 
-Trong SDN, ánh xạ relationship có property bằng `@RelationshipProperties` và `@TargetNode`:
+In SDN, map relationships with properties using `@RelationshipProperties` and `@TargetNode`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -123,9 +123,9 @@ public class OrderLine {
 }
 ```
 
-`@RelationshipId` là định danh kỹ thuật của relationship do SDN quản lý. `lineId` là mã dòng hàng nghiệp vụ, còn `product` là tham chiếu đến node `Product` dùng chung. Mỗi đơn hàng có thể có một `OrderLine` khác nhau trỏ đến cùng một `Product`.
+`@RelationshipId` is the technical identifier of the relationship managed by SDN. `lineId` is the business line-item code, while `product` is the reference to the shared `Product` node. Different orders can each have their own `OrderLine` pointing to the same `Product`.
 
-Entity đơn hàng khai báo collection relationship:
+The order entity declares the relationship collection:
 
 ```java
 import java.util.ArrayList;
@@ -162,11 +162,11 @@ public class PurchaseOrder {
 }
 ```
 
-Trong ví dụ, `PurchaseOrder` là node root, `OrderLine` mô tả relationship và `Product` là node đích dùng chung. Các dòng hàng của hai đơn khác nhau có thể cùng tham chiếu đến một đối tượng sản phẩm theo định danh `sku`.
+In this example, `PurchaseOrder` is the root node, `OrderLine` models the relationship, and `Product` is the shared target node. Line items from two different orders can reference the same product object identified by `sku`.
 
-## 4. Nạp node dùng chung trước khi tạo liên kết
+## 4. Load the Shared Node Before Creating the Link
 
-Khi tạo đơn hàng mới, hãy tìm sản phẩm bằng định danh ổn định qua repository. Nếu sản phẩm không tồn tại, xử lý theo quy tắc nghiệp vụ: báo lỗi hoặc tạo sản phẩm mới qua use case quản lý catalog. Sau đó gắn entity đã nạp vào relationship của đơn hàng.
+When creating or updating an order, look up the product by its stable identifier through the repository. If the product does not exist, handle it according to business rules: fail with an error or create the new product through a catalog management use case. Then attach the loaded entity to the order's relationship.
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -179,7 +179,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Service điều phối việc tạo đơn:
+The service coordinates order updates:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -214,19 +214,19 @@ public class OrderService {
 }
 ```
 
-Điểm quan trọng là `product` được nạp từ repository và mang định danh cùng version của node đã tồn tại. Khi lưu đơn hàng, SDN có thể nhận diện node đích đó là entity hiện hữu và duy trì relationship đến đúng node. Nếu tạo `new Product(sku, name)` trong mỗi lần thêm dòng hàng, ứng dụng đang tạo một entity mới với version chưa có; điều này không tương đương với việc tham chiếu node đã tồn tại.
+The key point is that `product` is loaded from the repository and carries the identifier and version of the existing node. When saving the order, SDN can recognize that target node as an existing entity and maintain the relationship to the right node. If you instantiate `new Product(sku, name)` every time you add a line item, the application creates a new entity with an unset version, which is not equivalent to referencing an existing node.
 
-Trong ví dụ, `order` được truyền vào service để tập trung vào thao tác thêm dòng hàng. Trong ứng dụng thực tế, service thường tải `PurchaseOrder` bằng `orders.findById(orderId)` bên trong transaction rồi cập nhật root đó. Hãy bảo đảm root và các relationship cần ghi được nạp đầy đủ trước khi gọi `save`.
+In this example, `order` is passed into the service to focus on adding a line item. In a real application, the service typically loads `PurchaseOrder` via `orders.findById(orderId)` inside the transaction and updates that root. Ensure the root and the relationships to be saved are fully loaded before calling `save`.
 
-## 5. Phân biệt node dùng chung và relationship mới
+## 5. Distinguishing the Shared Node from New Relationships
 
-Khi một sản phẩm được thêm vào hai đơn hàng, điều mong muốn là:
+When one product is added to two orders, the expected structure is:
 
-- Chỉ có một node `Product` cho `sku` đó.
-- Mỗi đơn hàng có relationship `CONTAINS` riêng đến node sản phẩm.
-- `quantity`, `unitPriceMinor` và `lineId` thuộc từng dòng hàng, không ghi đè thông tin của đơn hàng khác.
+- Only one `Product` node exists for that `sku`.
+- Each order has its own `CONTAINS` relationship to the product node.
+- `quantity`, `unitPriceMinor`, and `lineId` belong to each individual line item and do not overwrite data in other orders.
 
-Ví dụ graph sau khi tạo hai đơn:
+Example graph after creating two orders:
 
 ```cypher
 MATCH (p:Product {sku: 'PRD-01'})
@@ -240,13 +240,13 @@ CREATE (o2)-[:CONTAINS {
 }]->(p);
 ```
 
-Không tạo bản sao `Product` cho từng đơn. Nếu giá sản phẩm hiện tại thay đổi, các dòng hàng cũ vẫn giữ `unitPriceMinor` đã chốt. Đây là ví dụ về việc dùng chung node nhưng giữ dữ liệu riêng trên relationship.
+Do not create a copy of `Product` per order. If the current product price changes, older order lines still retain their locked-in `unitPriceMinor`. This illustrates sharing a node while keeping per-link data on the relationship.
 
-Nếu nghiệp vụ cho phép một sản phẩm xuất hiện nhiều lần trong cùng đơn, mỗi dòng hàng cần một khóa `lineId` riêng. Không giả định cặp `orderId` và `sku` luôn duy nhất nếu mô hình cho phép nhiều dòng cùng sản phẩm với mức giá, lô hàng hoặc điều kiện khác nhau.
+If the domain allows the same product to appear multiple times within a single order, each line item needs its own `lineId` key. Do not assume the pair `orderId` and `sku` is always unique if the model allows multiple lines for the same product with different prices, batches, or conditions.
 
-## 6. Dùng MERGE và uniqueness constraint khi ghi bằng Cypher
+## 6. Using MERGE and Uniqueness Constraints When Writing with Cypher
 
-Với lệnh ghi trực tiếp bằng Cypher, `MERGE` giúp tìm node theo khóa hoặc tạo node khi chưa có. Kết hợp với uniqueness constraint để bảo vệ khóa dùng chung:
+For direct Cypher write statements, `MERGE` finds a node by key or creates it when absent. Combine it with uniqueness constraints to protect shared keys:
 
 ```cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -258,7 +258,7 @@ FOR (o:PurchaseOrder)
 REQUIRE o.orderId IS UNIQUE;
 ```
 
-Sau đó có thể tạo hoặc tìm node theo khóa nghiệp vụ:
+You can then match or create nodes by their business keys:
 
 ```cypher
 MERGE (p:Product {sku: $sku})
@@ -272,25 +272,25 @@ SET line.quantity = $quantity,
 RETURN p, o, line;
 ```
 
-`ON CREATE SET` chỉ khởi tạo thuộc tính sản phẩm khi node mới được tạo. Khi sản phẩm đã tồn tại, câu lệnh không ghi đè `p.name` bằng giá trị đầu vào có thể đã cũ. Nếu use case có quyền cập nhật thông tin catalog, hãy thực hiện thay đổi đó qua lệnh nghiệp vụ riêng.
+`ON CREATE SET` only initializes product properties when a new node is created. When the product already exists, the statement does not overwrite `p.name` with an input value that might be stale. If a use case has authority to update catalog information, perform that change in a dedicated business command.
 
-`MERGE` trên relationship cùng `lineId` giúp tránh tạo lại cùng dòng hàng khi lệnh được chạy lặp với cùng các khóa và endpoints. Nếu nghiệp vụ có quy tắc duy nhất khác, hãy điều chỉnh pattern theo khóa thực tế. Uniqueness constraint trên `Product.sku` và `PurchaseOrder.orderId` bảo vệ tính duy nhất của node; không dựa riêng vào `MERGE` khi có ghi đồng thời.
+`MERGE` on the relationship with `lineId` prevents recreating the same line item when the command is re-run with identical keys and endpoints. If the business logic has a different uniqueness rule, adjust the pattern to match the actual key. Uniqueness constraints on `Product.sku` and `PurchaseOrder.orderId` protect node uniqueness; do not rely on `MERGE` alone under concurrent writes.
 
-## 7. Tránh các cách tạo bản sao ngoài ý muốn
+## 7. Avoiding Patterns That Create Unintended Duplicates
 
-Một số tình huống dễ làm graph xuất hiện node trùng:
+Several common pitfalls cause duplicate nodes to appear in the graph:
 
-1. **Tạo entity mới mỗi lần tham chiếu:** `new Product(...)` với định danh chưa được SDN nhận diện là node hiện hữu.
-2. **Dùng tên thay cho khóa:** hai sản phẩm có thể cùng tên hoặc tên có thể thay đổi.
-3. **Không có uniqueness constraint:** hai request đồng thời có thể cùng kiểm tra chưa tồn tại rồi tạo node cùng khóa nghiệp vụ.
-4. **Không nạp node dùng chung:** object graph được tạo từ dữ liệu đầu vào không có đủ thông tin định danh hoặc version để SDN nhận diện entity cũ.
-5. **Dùng nhầm ID kỹ thuật:** internal ID và khóa nghiệp vụ có vòng đời, mục đích khác nhau.
+1. **Creating a new entity on every reference:** `new Product(...)` with an identity state that SDN does not recognize as an existing node.
+2. **Using a name instead of a key:** two products can share a name, or a name can change.
+3. **Missing uniqueness constraints:** two concurrent requests can both check that a node does not exist and then create nodes with the same business key.
+4. **Not loading the shared node:** an object graph constructed from input payloads lacks sufficient identity or version information for SDN to recognize the existing entity.
+5. **Misusing technical IDs:** internal IDs and business keys have different lifecycles and purposes.
 
-Hãy dùng khóa ổn định, uniqueness constraint, và nạp entity hiện hữu từ repository trước khi liên kết. Nếu dùng generated internal ID, giữ ID đã nạp; nếu dùng ID do ứng dụng cấp, cân nhắc `@Version` để quản lý newness và optimistic locking.
+Use stable keys, enforce uniqueness constraints, and load existing entities from the repository before linking them. If using a generated internal ID, preserve the loaded ID; if using an application-assigned ID, consider `@Version` to manage newness and optimistic locking.
 
-## 8. Đọc dữ liệu mà không cần lưu toàn bộ object graph
+## 8. Reading Data Without Saving the Entire Object Graph
 
-Không phải use case nào cũng cần nạp entity rồi gọi `save`. Nếu chỉ cần hiển thị đơn hàng cùng sản phẩm, có thể dùng Cypher projection để đọc các trường cần thiết:
+Not every use case needs to load entities and call `save`. If you only need to display orders alongside products, use a Cypher projection to read the required fields:
 
 ```java
 public interface OrderProductView {
@@ -327,11 +327,11 @@ public interface OrderReadRepository
 }
 ```
 
-Projection chỉ đọc dữ liệu từ graph, không tạo entity `Product` mới và không yêu cầu lưu lại object graph. Đây thường là lựa chọn phù hợp cho màn hình hoặc báo cáo chỉ cần một số trường.
+Projections only read data from the graph; they do not instantiate new `Product` entities and do not require saving the object graph back. This is typically the right choice for screens or reports that only need a subset of fields.
 
-## 9. Kiểm tra node dùng chung sau khi ghi
+## 9. Verifying Shared Nodes After Writing
 
-Sau khi tạo nhiều đơn hàng, có thể kiểm tra số node sản phẩm mang cùng SKU:
+After creating multiple orders, you can verify the number of product nodes sharing the same SKU:
 
 ```cypher
 MATCH (p:Product {sku: 'PRD-01'})
@@ -342,7 +342,7 @@ RETURN count(DISTINCT p) AS productCount,
                 quantity: line.quantity}) AS orderLines;
 ```
 
-Với dữ liệu ví dụ, `productCount` phải là `1`, còn `lineCount` bằng số dòng hàng tham chiếu đến sản phẩm. Nếu `productCount` lớn hơn một, hãy tìm các node trùng theo SKU:
+With the example data, `productCount` must be `1`, and `lineCount` equals the number of order lines referencing the product. If `productCount` is greater than one, locate duplicate nodes by SKU:
 
 ```cypher
 MATCH (p:Product)
@@ -352,24 +352,24 @@ RETURN sku, copies, nodeIds
 ORDER BY copies DESC;
 ```
 
-Truy vấn kiểm tra giúp phát hiện dữ liệu trùng đã tồn tại. Trước khi hợp nhất node trùng, cần xác định node chuẩn, chuyển các relationship sang node chuẩn và giải quyết xung đột property theo quy tắc nghiệp vụ. Không xóa node trùng trước khi xử lý các relationship đang tham chiếu đến chúng.
+Verification queries help detect existing duplicate data. Before merging duplicate nodes, identify the canonical node, move relationships over to the canonical node, and resolve property conflicts according to business rules. Never delete duplicate nodes before handling the relationships still referencing them.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tạo `new Product(...)` mỗi lần thêm vào đơn | Có thể tạo node sản phẩm mới thay vì tham chiếu node hiện có | Nạp sản phẩm bằng repository theo định danh ổn định |
-| Chỉ dựa vào tên sản phẩm | Tên không bảo đảm duy nhất và có thể đổi | Dùng SKU hoặc khóa nghiệp vụ ổn định |
-| Không đặt uniqueness constraint | Dữ liệu trùng có thể xuất hiện khi ghi đồng thời | Tạo constraint cho khóa nghiệp vụ |
-| Đặt số lượng và đơn giá của đơn trên node Product | Đơn hàng này có thể ghi đè dữ liệu của đơn hàng khác | Lưu dữ liệu theo từng dòng trên relationship hoặc node OrderLine |
-| Thay relationship collection bằng danh sách thiếu phần tử | Khi đồng bộ, relationship không còn trong object graph có thể bị loại bỏ | Nạp đủ collection cần quản lý trước khi lưu hoặc dùng lệnh ghi hẹp |
-| Dùng `MERGE` mà không xác định khóa relationship | Có thể gộp các dòng hàng vốn là hai nghiệp vụ riêng | Xác định `lineId` hoặc khóa dòng hàng phù hợp |
-| Dùng `ON MATCH SET` để cập nhật mọi thuộc tính dùng chung | Dữ liệu đầu vào cũ có thể ghi đè node đang được nhiều nơi dùng | Chỉ cập nhật property dùng chung qua use case có quyền sở hữu rõ ràng |
-| Cho rằng `@Id` tự tạo constraint | Database vẫn có thể nhận node trùng nếu không có constraint | Quản lý uniqueness constraint ở Neo4j |
+| Creating `new Product(...)` every time an item is added to an order | May create a new product node instead of referencing the existing one | Load the product via repository using a stable identifier |
+| Relying solely on product name | Names are not guaranteed unique and can change | Use SKU or a stable business key |
+| Omitting uniqueness constraints | Duplicate data can appear under concurrent writes | Create constraints for business keys |
+| Placing order quantity and unit price on the Product node | One order can overwrite another order's data | Store per-line data on the relationship or an OrderLine node |
+| Replacing a relationship collection with a partial list | During synchronization, relationships absent from the object graph may be removed | Load the full managed collection before saving or use a scoped write query |
+| Using `MERGE` without specifying a relationship key | May merge distinct business order lines into one | Specify `lineId` or an appropriate line-item key |
+| Using `ON MATCH SET` to update all shared properties | Stale input data can overwrite a node shared across many places | Update shared properties only through a use case with clear ownership |
+| Assuming `@Id` automatically creates a constraint | The database can still accept duplicate nodes without a constraint | Manage uniqueness constraints in Neo4j |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-Tạo một sản phẩm dùng chung và hai đơn hàng:
+Create one shared product and two orders:
 
 ```cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -382,18 +382,18 @@ CREATE (:PurchaseOrder {orderId: 'ORD-100'});
 CREATE (:PurchaseOrder {orderId: 'ORD-200'});
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết entity `Product` với `sku` làm `@Id` và trường `@Version`.
-2. Viết `OrderLine` bằng `@RelationshipProperties`, có `@RelationshipId`, `lineId`, `quantity`, `unitPriceMinor` và `@TargetNode Product`.
-3. Viết entity `PurchaseOrder` với collection `List<OrderLine>`.
-4. Dùng service tải cùng một sản phẩm `PRD-100` qua `ProductRepository`, rồi thêm sản phẩm đó vào cả hai đơn hàng.
-5. Lưu hai đơn và truy vấn xác nhận chỉ có một node `Product` nhưng có hai relationship `CONTAINS`.
-6. Thử tạo product entity mới chỉ có cùng SKU và quan sát vai trò của version cùng uniqueness constraint.
-7. Viết một truy vấn `MERGE` để thêm dòng hàng theo `lineId`, sau đó chạy lại với cùng khóa và kiểm tra không phát sinh dòng trùng.
+1. Write the `Product` entity with `sku` as `@Id` and a `@Version` field.
+2. Write `OrderLine` using `@RelationshipProperties`, with `@RelationshipId`, `lineId`, `quantity`, `unitPriceMinor`, and `@TargetNode Product`.
+3. Write the `PurchaseOrder` entity with a `List<OrderLine>` collection.
+4. Use a service to load the same `PRD-100` product via `ProductRepository`, then add that product to both orders.
+5. Save both orders and query the database to confirm there is only one `Product` node but two `CONTAINS` relationships.
+6. Try creating a new product entity with only the same SKU and observe the role of version and the uniqueness constraint.
+7. Write a `MERGE` query to add an order line by `lineId`, then re-run it with the same key and verify no duplicate line is created.
 
-Sau bài tập, cần giải thích được vì sao node sản phẩm được dùng chung, dữ liệu dòng hàng thuộc relationship, cách SDN nhận diện entity hiện hữu và vai trò của uniqueness constraint khi có nhiều request ghi đồng thời.
+After completing the exercises, you should be able to explain why the product node is shared, why line-item data belongs on the relationship, how SDN recognizes existing entities, and the role of uniqueness constraints under concurrent writes.
 
-## Kết luận
+## Conclusion
 
-Để lưu các node dùng chung mà không tạo bản sao, hãy nhận diện node bằng khóa ổn định, đặt uniqueness constraint ở Neo4j và nạp entity hiện hữu trước khi gắn nó vào relationship của aggregate khác. Với SDN, `@Id` cùng `@Version` hoặc generated ID đã được nạp giúp xác định entity mới và cũ; `@RelationshipProperties` giữ dữ liệu riêng của từng liên kết. Khi ghi bằng Cypher, dùng `MERGE` theo khóa nghiệp vụ và kiểm soát `ON CREATE`/`ON MATCH` có chủ đích. Cách thiết kế này giữ một node dùng chung cho nhiều aggregate, đồng thời bảo toàn dữ liệu riêng của từng relationship.
+To save shared nodes without creating duplicates, identify nodes with stable keys, enforce uniqueness constraints in Neo4j, and load existing entities before attaching them to another aggregate's relationships. In SDN, `@Id` combined with `@Version` or a loaded generated ID distinguishes new from existing entities, while `@RelationshipProperties` holds link-specific data. When writing with Cypher, use `MERGE` on business keys and deliberately control `ON CREATE`/`ON MATCH`. This design maintains a single shared node across multiple aggregates while preserving per-relationship data.

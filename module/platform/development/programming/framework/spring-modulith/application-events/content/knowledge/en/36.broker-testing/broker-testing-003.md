@@ -1,33 +1,33 @@
-# Kiểm thử topic
+# Topic Testing
 
-Kafka topic là nơi lưu trữ các record mà producer gửi và consumer đọc. Một topic có tên, số partition, replication factor và các cấu hình lưu trữ riêng. Kiểm thử topic cần xác minh cả cấu trúc broker lẫn hành vi thực tế của producer và consumer: topic có tồn tại, record được ghi đúng, key được định tuyến đúng, payload được deserialize đúng và consumer xử lý theo semantics đã thiết kế.
+A Kafka topic is where producers send records and consumers read them. A topic has a name, a partition count, a replication factor, and its own storage configurations. Topic testing must verify both the broker structure and the actual behavior of producers and consumers: whether the topic exists, records are written properly, keys are routed accurately, payloads deserialize properly, and consumers process according to the designed semantics.
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application event có thể được externalize tới Kafka thông qua integration tương ứng. Kiểm thử cần đi qua đúng đường mapping từ event hoặc logical target tới topic vật lý. Chỉ kiểm tra annotation hoặc mock lời gọi producer chưa chứng minh record đã được broker nhận và consumer đọc được.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events can be externalized to Kafka through the corresponding integration. Testing needs to go through the exact mapping path from an event or logical target to a physical topic. Checking annotations alone or mocking producer calls does not prove that the record was received by the broker or readable by consumers.
 
-## 1. Xác định điều cần kiểm thử
+## 1. Identifying what to test
 
-Một topic có nhiều khía cạnh. Trước khi viết test, xác định contract và các thuộc tính cần xác minh:
+A topic has many aspects. Before writing tests, identify the contract and the properties that need to be verified:
 
-| Phạm vi | Nội dung cần kiểm tra |
+| Scope | What to verify |
 |---|---|
-| Topic lifecycle | Topic được tạo, tồn tại và có thể được mô tả |
-| Topic configuration | Partition, replication, retention, cleanup policy và các config quan trọng |
-| Producer | Record được gửi đúng topic, key, value và headers |
-| Consumer | Consumer group nhận record và deserialize đúng |
-| Partitioning | Key được ánh xạ tới partition theo mong đợi |
-| Ordering | Record cùng key giữ thứ tự trong cùng partition |
-| Delivery | Acknowledgment, retry, redelivery và offset hoạt động đúng |
-| Schema | Payload tương thích với contract và consumer |
-| Failure handling | Broker unavailable, serialization failure, timeout và dead-letter |
-| Externalization | Spring Modulith target được ánh xạ tới topic đúng và publication lifecycle được theo dõi |
+| Topic lifecycle | The topic is created, exists, and can be described |
+| Topic configuration | Partitions, replication, retention, cleanup policy, and critical configs |
+| Producer | Records are sent to the right topic, key, value, and headers |
+| Consumer | Consumer group receives records and deserializes them properly |
+| Partitioning | Keys are mapped to partitions as expected |
+| Ordering | Records with the same key preserve order within the same partition |
+| Delivery | Acknowledgement, retry, redelivery, and offsets work properly |
+| Schema | Payloads are compatible with the contract and consumers |
+| Failure handling | Broker unavailable, serialization failure, timeout, and dead-letter |
+| Externalization | Spring Modulith target maps to the right topic and publication lifecycle is tracked |
 
-Không phải test nào cũng cần kiểm tra mọi cấu hình. Chọn các thuộc tính ảnh hưởng trực tiếp đến contract hoặc SLA. Ví dụ, test partitioning quan trọng khi thứ tự theo aggregate là yêu cầu; test retention quan trọng khi consumer cần replay trong một khoảng thời gian xác định.
+Not every test needs to check every configuration. Choose the attributes that directly affect the contract or SLA. For example, partitioning tests matter when per-aggregate ordering is required; retention tests matter when consumers need to replay within a defined window.
 
-## 2. Dùng broker riêng cho mỗi test suite
+## 2. Using a dedicated broker per test suite
 
-Kiểm thử tích hợp nên dùng broker cô lập, thường thông qua Testcontainers. Broker riêng giúp test không phụ thuộc vào topic, offset hoặc consumer group của môi trường phát triển và production.
+Integration tests should use an isolated broker, typically via Testcontainers. A dedicated broker prevents tests from depending on topics, offsets, or consumer groups from development or production environments.
 
-Một cấu hình Spring Boot test minh họa:
+An illustrative Spring Boot test configuration:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -59,22 +59,22 @@ class StockReservedTopicIT {
 
     @Test
     void applicationContextStartsWithTestBroker() {
-        // Spring context sử dụng broker Testcontainers.
+        // Spring context uses the Testcontainers broker.
     }
 }
 ~~~
 
-Ví dụ minh họa với Testcontainers Kafka và Spring Boot. Package, image và constructor của KafkaContainer có thể khác theo phiên bản Testcontainers; hãy dùng API đúng với dependency đã chọn và ghim image version rõ ràng. Testcontainers cần Docker hoặc runtime container tương thích.
+This example uses Testcontainers Kafka and Spring Boot. The package, image, and constructor of KafkaContainer may differ by Testcontainers version; use the API matching your selected dependency and pin the image version explicitly. Testcontainers requires Docker or a compatible container runtime.
 
-Dùng một container tĩnh cho test class hoặc suite để tránh khởi động broker cho từng test method. Nếu test chạy song song, mỗi test nên có topic và consumer group riêng hoặc dùng namespace duy nhất để tránh đọc nhầm record của nhau.
+Use a static container per test class or suite to avoid starting a broker for each test method. If tests run in parallel, each test should have its own topic and consumer group or use a unique namespace to avoid reading each other's records.
 
-Không trỏ integration test vào Kafka production hoặc một cluster dùng chung có dữ liệu quan trọng. Test tạo/xóa topic, thay config hoặc reset offset có thể ảnh hưởng consumer khác.
+Do not point integration tests at production Kafka or a shared cluster with important data. Tests that create/delete topics, change configs, or reset offsets can affect other consumers.
 
-## 3. Tạo topic và xác minh topic tồn tại
+## 3. Creating topics and verifying topic existence
 
-Có thể tạo topic bằng NewTopic bean qua KafkaAdmin hoặc tạo trực tiếp bằng AdminClient trong test. Nếu ứng dụng quản lý topic bằng bean, test nên xác minh chính cấu hình đó được broker áp dụng.
+Topics can be created via a NewTopic bean through KafkaAdmin or created directly using AdminClient in tests. If the application manages topics with beans, tests should verify that this exact configuration is applied on the broker.
 
-Ví dụ khai báo topic:
+Example topic declaration:
 
 ~~~java
 @Bean
@@ -86,9 +86,9 @@ NewTopic stockReservedTopic() {
 }
 ~~~
 
-Ví dụ dùng Spring Kafka. KafkaAdmin có thể tạo topic từ NewTopic bean khi ứng dụng khởi động, tùy cấu hình admin và hành vi của phiên bản đang dùng. Không giả định topic đã được tạo chỉ vì bean tồn tại; hãy truy vấn broker để xác minh.
+This example uses Spring Kafka. KafkaAdmin may create topics from NewTopic beans at application startup, depending on admin configuration and version behavior. Do not assume a topic was created merely because the bean exists; query the broker to verify.
 
-Có thể dùng AdminClient để mô tả topic:
+You can use AdminClient to describe a topic:
 
 ~~~java
 try (Admin admin = Admin.create(
@@ -113,38 +113,38 @@ try (Admin admin = Admin.create(
 }
 ~~~
 
-Đây là ví dụ Kafka Admin API. Nếu topic đã tồn tại, createTopics có thể trả về lỗi TopicExistsException; test có thể xử lý trường hợp này hoặc tạo topic với tên duy nhất cho từng test. Không nuốt mọi exception vì lỗi quyền, cấu hình hoặc broker cũng cần làm test thất bại.
+This is a Kafka Admin API example. If the topic already exists, createTopics may throw TopicExistsException; tests can handle that case or create uniquely named topics per test. Do not swallow all exceptions, because permission, configuration, or broker errors must still fail the test.
 
-## 4. Kiểm tra partition và replication factor
+## 4. Verifying partitions and replication factor
 
-Số partition ảnh hưởng đến khả năng song song của consumer group và cách record được phân phối. Test nên xác minh số partition thực tế thay vì chỉ kiểm tra property trong application config.
+Partition count affects consumer group parallelism and how records are distributed. Tests should verify the actual partition count rather than only checking properties in application config.
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- Topic có đúng số partition theo contract.
-- Partition ID hợp lệ nằm trong khoảng từ 0 tới partition count trừ 1.
-- Record có cùng key được định tuyến theo partitioner đã cấu hình.
-- Consumer group có thể xử lý song song tối đa theo số partition được gán.
-- Việc tăng partition có thể thay đổi mapping key sang partition và phải được xem là thay đổi vận hành.
+- The topic has the exact partition count specified by the contract.
+- Valid partition IDs fall within 0 to partition count minus 1.
+- Records with the same key are routed according to the configured partitioner.
+- A consumer group can process in parallel up to the number of assigned partitions.
+- Increasing partitions can alter key-to-partition mapping and must be treated as an operational change.
 
-Replication factor xác định số replica của mỗi partition. Một broker test đơn lẻ thường chỉ hỗ trợ replication factor 1. Không thể dùng broker đơn để chứng minh hành vi failover hoặc replication factor lớn hơn 1. Muốn kiểm tra ISR, leader election hoặc broker failure, cần cluster test có nhiều broker và cấu hình replica phù hợp.
+Replication factor determines how many replicas each partition has. A single test broker typically only supports a replication factor of 1. You cannot use a single broker to prove failover behavior or a replication factor greater than 1. To test ISR, leader election, or broker failure, you need a multi-broker test cluster with matching replica configuration.
 
-Nếu môi trường test chỉ có một broker, hãy kiểm tra replication factor tương thích với broker đó và tách các kiểm thử HA thành một suite riêng.
+If the test environment only has one broker, test a replication factor compatible with that broker and move HA checks into a separate suite.
 
-## 5. Kiểm tra topic configuration
+## 5. Verifying topic configuration
 
-Topic có thể có các config ảnh hưởng trực tiếp đến khả năng phục hồi:
+A topic may have configs that directly affect resilience:
 
-| Config | Ý nghĩa | Cách kiểm tra |
+| Config | Meaning | How to verify |
 |---|---|---|
-| retention.ms | Thời gian giữ record | Describe topic config |
-| retention.bytes | Giới hạn dung lượng giữ lại | Describe topic config |
-| cleanup.policy | delete, compact hoặc kết hợp | Xác minh giá trị config |
-| min.insync.replicas | Số replica tối thiểu trong ISR cho mức acknowledgment phù hợp | Kiểm tra cùng replication factor |
-| segment.bytes | Kích thước segment log | Xác minh nếu ứng dụng phụ thuộc |
-| max.message.bytes | Kích thước record tối đa được topic chấp nhận | Kiểm tra giới hạn payload |
+| retention.ms | Record retention duration | Describe topic config |
+| retention.bytes | Retained storage size limit | Describe topic config |
+| cleanup.policy | delete, compact, or combined | Verify config value |
+| min.insync.replicas | Minimum replicas in ISR for the matching acknowledgement level | Verify alongside replication factor |
+| segment.bytes | Log segment size | Verify if the application depends on it |
+| max.message.bytes | Maximum record size accepted by the topic | Verify payload limit |
 
-Ví dụ đọc topic config bằng AdminClient:
+Example reading topic config with AdminClient:
 
 ~~~java
 ConfigResource resource = new ConfigResource(
@@ -161,13 +161,13 @@ assertThat(Long.parseLong(retention.value()))
     .isEqualTo(expectedRetentionMs);
 ~~~
 
-Một số config có thể được kế thừa từ broker default và không xuất hiện như override riêng của topic. Khi kiểm tra, phân biệt cấu hình effective với cấu hình được đặt trực tiếp trên topic. Nếu contract yêu cầu giá trị hiệu lực, cần đọc cả default broker hoặc API/configuration phù hợp.
+Some configs may be inherited from broker defaults and not appear as topic-level overrides. When checking, distinguish effective configuration from configuration set directly on the topic. If the contract requires an effective value, read broker defaults or the appropriate API/configuration as well.
 
-Không test việc record bị xóa đúng ngay sau một khoảng retention ngắn bằng sleep cố định. Kafka xóa segment theo chu kỳ và điều kiện log retention; kiểm tra config thường ổn định hơn. Nếu cần kiểm thử hành vi cleanup, dùng test riêng với thời gian, segment và log cleaner được kiểm soát.
+Do not test that records are deleted immediately after a short retention period using a fixed sleep. Kafka deletes segments periodically based on log retention conditions; checking the config is usually far more stable. If you need to test cleanup behavior, use a dedicated test with controlled timing, segments, and log cleaner settings.
 
-## 6. Kiểm thử producer gửi record
+## 6. Testing producer record publishing
 
-Producer test cần xác minh broker thực sự nhận record. Với Spring Kafka, KafkaTemplate.send() trả về kết quả bất đồng bộ; chờ future hoàn tất giúp test kiểm tra metadata từ broker.
+Producer tests must verify that the broker actually receives the record. With Spring Kafka, KafkaTemplate.send() returns an asynchronous result; awaiting the future allows the test to inspect metadata from the broker.
 
 ~~~java
 @Test
@@ -190,17 +190,17 @@ void publishesRecordToExpectedTopic() throws Exception {
 }
 ~~~
 
-Ví dụ dùng Spring Kafka 3.x, nơi send trả về CompletableFuture. Kiểu trả về và overload có thể khác ở phiên bản cũ. Test cần cấu hình key/value serializer giống ứng dụng thực tế.
+This example uses Spring Kafka 3.x, where send returns a CompletableFuture. Return types and overloads may differ in older versions. The test must configure key/value serializers matching the real application.
 
-Kết quả send thành công xác nhận broker đã acknowledge record theo cấu hình producer. Nó không chứng minh consumer đã xử lý nghiệp vụ. Hai điều kiện này phải được kiểm tra riêng.
+A successful send result confirms that the broker acknowledged the record under the producer configuration. It does not prove that a consumer processed the business logic. These two conditions must be verified separately.
 
-Với producer bất đồng bộ, test phải chờ future hoặc callback hoàn tất. Không chỉ verify rằng KafkaTemplate.send() đã được gọi, vì lỗi serialization, timeout hoặc broker rejection có thể xảy ra sau lời gọi đó.
+With an asynchronous producer, the test must wait for the future or callback to complete. Do not merely verify that KafkaTemplate.send() was called, because serialization errors, timeouts, or broker rejections can occur after the call.
 
-## 7. Kiểm tra key và partition routing
+## 7. Verifying key and partition routing
 
-Kafka thường dùng key để định tuyến record tới partition. Nếu event cùng aggregate cần giữ thứ tự, test phải xác minh cùng key được gửi tới cùng partition theo partitioner đang dùng.
+Kafka commonly uses keys to route records to partitions. If events for the same aggregate must preserve order, tests must verify that the same key goes to the same partition under the active partitioner.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -220,15 +220,15 @@ void recordsWithSameAggregateKeyUseSamePartition() throws Exception {
 }
 ~~~
 
-Ví dụ giả định cả hai record được gửi trong cùng topic và cùng producer configuration. Không khẳng định offset của các partition khác nhau có thể so sánh để suy ra thứ tự toàn cục. Kafka bảo đảm thứ tự trong một partition.
+This example assumes both records are sent to the same topic with the same producer configuration. Do not assert that offsets across different partitions can be compared to infer global ordering. Kafka guarantees ordering within a single partition.
 
-Nếu dùng custom partitioner, test cần xác minh quy tắc thực tế của partitioner đó. Khi tăng số partition, cùng key có thể được ánh xạ sang partition khác so với trước; không dùng test cố định một partition ID nếu contract chỉ yêu cầu cùng key giữ cùng partition trong cùng cấu hình.
+If using a custom partitioner, tests must verify the actual rules of that partitioner. When partition count increases, the same key may map to a different partition than before; do not hardcode a fixed partition ID in tests if the contract only requires the same key to stay on the same partition under the same configuration.
 
-## 8. Kiểm thử consumer nhận record
+## 8. Testing consumer record consumption
 
-Consumer integration test cần xác minh record được nhận và chuyển đổi đúng kiểu. Với KafkaListener, có thể đưa record vào một queue kiểm thử hoặc kiểm tra side effect bền vững của consumer.
+Consumer integration tests need to verify that records are received and converted to the expected type. With KafkaListener, you can push received records into a test queue or assert durable side effects of the consumer.
 
-Ví dụ listener đưa event nhận được vào queue:
+Example listener putting received events into a queue:
 
 ~~~java
 @Component
@@ -252,7 +252,7 @@ class TestStockReservedListener {
 }
 ~~~
 
-Test có thể gửi record rồi chờ:
+A test can send a record and wait:
 
 ~~~java
 @Test
@@ -269,65 +269,65 @@ void consumerReceivesDeserializedEvent() throws Exception {
 }
 ~~~
 
-Ví dụ cần cấu hình test listener bean, topic property và JSON deserializer phù hợp. Trong test production-like, nên xác minh side effect của consumer ở database thay vì chỉ kiểm tra queue nhận event.
+This example requires configuring the test listener bean, topic property, and appropriate JSON deserializer. In production-like tests, verify consumer side effects in the database rather than only checking an in-memory event-receiving queue.
 
-Dùng consumer group riêng cho từng test hoặc từng suite. Nếu tái sử dụng group ID và offset cũ, consumer có thể bắt đầu ở vị trí không mong muốn hoặc nhận record từ test trước.
+Use a dedicated consumer group per test or suite. Reusing an old group ID and offset may cause a consumer to start at an unintended position or receive records from a prior test.
 
-## 9. Kiểm tra consumer group và offset
+## 9. Verifying consumer groups and offsets
 
-Consumer group xác định cách các instance chia partition và duy trì offset. Một số kịch bản cần kiểm tra:
+A consumer group determines how instances share partitions and maintain offsets. Scenarios to verify:
 
-- Hai instance cùng group chia nhau partition thay vì mỗi instance nhận toàn bộ record.
-- Hai group độc lập đều có thể đọc cùng một topic.
-- Consumer mới bắt đầu từ offset theo auto.offset.reset khi chưa có committed offset.
-- Sau khi xử lý thành công, offset được commit theo acknowledgment policy.
-- Khi process dừng trước commit, record có thể được giao lại.
-- Rebalance không làm mất dữ liệu đã được ghi bền vững.
+- Two instances in the same group split partitions instead of each instance receiving all records.
+- Two independent groups can both read the same topic.
+- A new consumer starts from the offset defined by auto.offset.reset when no committed offset exists.
+- After successful processing, offsets are committed according to the acknowledgement policy.
+- When a process stops before committing, records may be redelivered.
+- Rebalancing does not lose durably stored data.
 
-Không dùng một group ID cố định cho nhiều test song song. Dùng suffix duy nhất hoặc cấu hình group cho mỗi test để tránh offset và partition assignment can thiệp lẫn nhau.
+Do not share one fixed group ID across multiple parallel tests. Use a unique suffix or per-test group configuration to avoid offsets and partition assignments interfering with one another.
 
-Nếu kiểm thử redelivery, cố ý tạo cửa sổ giữa xử lý nghiệp vụ và commit offset. Xác minh inbox/idempotency ngăn side effect trùng. Không chỉ kiểm tra listener được gọi hai lần; điều quan trọng là trạng thái nghiệp vụ cuối cùng chỉ phản ánh một lần xử lý.
+When testing redelivery, intentionally create a window between business processing and offset commit. Verify that inbox/idempotency prevents duplicate side effects. Do not only check that the listener was called twice; what matters is that the final business state reflects only a single processing.
 
-## 10. Kiểm tra serialization và headers
+## 10. Verifying serialization and headers
 
-Topic lưu byte, do đó producer và consumer phải thống nhất serializer/deserializer. Kiểm thử payload cần bao gồm:
+Topics store bytes, so producers and consumers must agree on serializers/deserializers. Payload testing should cover:
 
-- Tên và kiểu trường theo contract.
-- Timestamp ISO-8601 hoặc epoch với đơn vị đã xác định.
-- Decimal và currency theo biểu diễn chính xác.
-- Enum và trường nullable.
-- Event type và schema version nếu topic chứa nhiều loại event.
-- Event ID, correlation ID và trace context nếu cần.
+- Field names and types per contract.
+- ISO-8601 timestamps or epochs with defined units.
+- Decimals and currencies in exact representations.
+- Enums and nullable fields.
+- Event type and schema version if a topic carries multiple event types.
+- Event ID, correlation ID, and trace context if required.
 
-Ngoài value, kiểm tra Kafka headers:
+Beyond the value, verify Kafka headers:
 
-- Content type hoặc schema identifier.
+- Content type or schema identifier.
 - Event type/version.
-- Correlation ID và causation ID.
-- W3C traceparent/tracestate khi tracing được bật.
-- Header định tuyến do integration sử dụng.
+- Correlation ID and causation ID.
+- W3C traceparent/tracestate when tracing is enabled.
+- Routing headers used by the integration.
 
-Không để header mang secret hoặc payload nhạy cảm. Test nên xác minh header được inject/extract đúng nhưng không phụ thuộc vào thứ tự header nếu contract không yêu cầu.
+Do not let headers carry secrets or sensitive payloads. Tests should verify headers are injected/extracted properly without depending on header order unless the contract requires it.
 
-Nếu dùng Schema Registry, kiểm tra schema được đăng ký, compatibility mode và consumer đọc được payload theo phiên bản schema đã công bố. Test chỉ deserialize bằng cùng class Java ở producer và consumer có thể bỏ sót lỗi tương thích với hệ thống khác ngôn ngữ.
+If using Schema Registry, verify schema registration, compatibility mode, and that consumers can read payloads under published schema versions. Tests that only deserialize with the same Java class on both producer and consumer can miss compatibility issues with systems in other languages.
 
-## 11. Kiểm tra retention và compaction
+## 11. Verifying retention and compaction
 
-Retention và compaction ảnh hưởng tới khả năng replay:
+Retention and compaction affect replay capability:
 
-- Với cleanup policy delete, record được giữ theo retention time/size rồi đủ điều kiện xóa.
-- Với cleanup policy compact, Kafka giữ giá trị mới nhất theo key theo quá trình compaction.
-- Với compact,delete, cả compaction và retention có thể tác động theo cấu hình.
+- With cleanup policy delete, records are kept according to retention time/size and then become eligible for deletion.
+- With cleanup policy compact, Kafka keeps the latest value per key during compaction.
+- With compact,delete, both compaction and retention can take effect according to configuration.
 
-Kiểm tra config bằng AdminClient là cách xác minh contract nhanh và ổn định. Nếu cần kiểm tra hành vi, phải hiểu compaction là tác vụ nền và không diễn ra ngay sau khi gửi record. Test cần cấu hình segment/cleanup phù hợp, chờ điều kiện quan sát được và có timeout hữu hạn.
+Checking config with AdminClient is a fast, stable way to verify the contract. If you need to verify behavior, understand that compaction is a background task and does not run immediately after sending records. Tests must configure appropriate segment/cleanup settings, wait for observable conditions, and use a finite timeout.
 
-Tombstone có value null có ý nghĩa đặc biệt với compacted topic. Test cần xác minh consumer hiểu tombstone là xóa trạng thái theo contract, không coi nó như payload JSON rỗng hoặc event bị lỗi deserialize.
+Tombstones with a null value have special meaning in compacted topics. Tests must verify that consumers interpret tombstones as state deletions per contract, rather than treating them as empty JSON payloads or deserialization errors.
 
-Không dùng compacted topic như kho lưu toàn bộ lịch sử event. Nếu cần replay mọi thay đổi, cần topic/log có retention phù hợp hoặc archive/event store riêng.
+Do not treat a compacted topic as a complete historical event store. If you need to replay every change, use a topic/log with appropriate retention or a separate archive/event store.
 
-## 12. Kiểm thử Spring Modulith externalization tới topic
+## 12. Testing Spring Modulith externalization to a topic
 
-Với Spring Modulith, event có thể dùng @Externalized để khai báo logical target:
+With Spring Modulith, events can use @Externalized to declare a logical target:
 
 ~~~java
 @Externalized("inventory.stock-reserved.v1")
@@ -339,114 +339,113 @@ public record StockReserved(
 ) {}
 ~~~
 
-Target trong annotation là định danh externalization logic. Integration đang dùng quyết định target được ánh xạ tới topic vật lý như thế nào. Không mặc định @Externalized tự tạo Kafka topic hoặc tự cấu hình broker.
+The target in the annotation is a logical externalization identifier. The active integration determines how the target maps to a physical topic. Do not assume @Externalized automatically creates the Kafka topic or configures the broker.
 
-Một integration test xuyên suốt nên:
+An end-to-end integration test should:
 
-1. Phát event trong transaction nghiệp vụ.
-2. Commit transaction.
-3. Xác minh externalization listener được gọi theo cấu hình.
-4. Xác minh target được ánh xạ tới đúng topic.
-5. Đọc record từ broker và kiểm tra key, payload, headers.
-6. Xác minh publication lifecycle theo acknowledgment semantics của adapter.
-7. Mô phỏng lỗi gửi để kiểm tra publication còn khả năng phục hồi.
-8. Resubmit publication và xác minh consumer xử lý redelivery idempotent.
+1. Publish the event inside a business transaction.
+2. Commit the transaction.
+3. Verify the externalization listener is invoked according to configuration.
+4. Verify the target is mapped to the right topic.
+5. Read the record from the broker and verify key, payload, and headers.
+6. Verify the publication lifecycle under the adapter's acknowledgement semantics.
+7. Simulate a send failure to verify the publication remains recoverable.
+8. Resubmit the publication and verify the consumer handles redelivery idempotently.
 
-Event Publication Registry theo dõi publication tới listener ở phía ứng dụng. Nó không phải Kafka consumer offset và không chứng minh consumer downstream đã hoàn tất nghiệp vụ. Test cần tách rõ broker acknowledgment, publication completion và consumer processing.
+The Event Publication Registry tracks publications to application-side listeners. It is not a Kafka consumer offset and does not prove downstream consumers have completed business processing. Tests must separate broker acknowledgement, publication completion, and consumer processing.
 
-## 13. Kiểm thử topic không tồn tại hoặc cấu hình sai
+## 13. Testing missing or misconfigured topics
 
-Một số lỗi cần chủ động tạo:
+Failures to actively induce:
 
-- Producer gửi tới topic không tồn tại khi broker không bật auto topic creation.
-- Producer thiếu quyền ghi topic.
-- Consumer thiếu quyền đọc topic hoặc join group.
-- Topic có partition count thấp hơn cấu hình mong đợi.
-- Value serializer không tương thích với consumer deserializer.
-- Message vượt max.message.bytes.
-- Topic retention hoặc cleanup policy không đáp ứng yêu cầu replay.
+- Producer sends to a non-existent topic when auto topic creation is disabled on the broker.
+- Producer lacks permission to write to the topic.
+- Consumer lacks permission to read the topic or join the group.
+- Topic has a lower partition count than expected by configuration.
+- Value serializer is incompatible with consumer deserializer.
+- Message exceeds max.message.bytes.
+- Topic retention or cleanup policy fails to meet replay requirements.
 
-Kết quả mong đợi phụ thuộc policy: producer nhận lỗi rõ, listener publication không bị đánh dấu hoàn tất giả, consumer không âm thầm bỏ record và hệ thống phát metric/cảnh báo phù hợp.
+Expected outcomes depend on policy: the producer receives a clear error, listener publications are not falsely marked complete, consumers do not silently drop records, and the system emits appropriate metrics/alerts.
 
-Nếu broker tự động tạo topic, test có thể vô tình pass với topic được tạo theo default partition/config sai. Trong test kiểm tra topic provisioning, nên tắt auto topic creation hoặc xác minh config thực tế sau khi topic xuất hiện.
+If the broker auto-creates topics, tests might accidentally pass with a topic created using wrong default partitions/configs. In tests verifying topic provisioning, disable auto topic creation or verify the actual config once the topic appears.
 
-## 14. Kiểm thử retry và dead-letter
+## 14. Testing retry and dead-letter
 
-Khi consumer xử lý record thất bại, kiểm tra chính sách retry và dead-letter:
+When a consumer fails to process a record, test the retry and dead-letter policy:
 
-- Lỗi tạm thời được retry theo backoff.
-- Lỗi vĩnh viễn hoặc hết retry được chuyển sang DLT theo policy.
-- Record DLT giữ key, payload, headers cần thiết và metadata nguồn.
-- Offset của record gốc chỉ được commit sau khi DLT ghi thành công.
-- Replay từ DLT giữ event ID và không tạo side effect trùng.
-- Retry topic không phá ordering nếu nghiệp vụ cần thứ tự theo key.
+- Transient errors are retried with backoff.
+- Permanent errors or exhausted retries are routed to the DLT per policy.
+- DLT records preserve keys, payloads, required headers, and source metadata.
+- The original record's offset is committed only after the DLT write succeeds.
+- Replaying from the DLT preserves the event ID and does not cause duplicate side effects.
+- Retry topics do not break ordering if business logic requires per-key ordering.
 
-Có thể kiểm tra DLT bằng consumer group riêng và chờ record với event ID mong đợi. Không chỉ kiểm tra method recoverer được gọi; cần xác minh broker thực sự lưu record lỗi.
+You can test the DLT using a dedicated consumer group and waiting for a record with the expected event ID. Do not merely check that the recoverer method was called; verify the broker actually stored the failed record.
 
-## 15. Cô lập test và dọn dẹp topic
+## 15. Isolating tests and cleaning up topics
 
-Test topic thường thất bại ngẫu nhiên khi dùng chung tên topic hoặc group ID. Một số nguyên tắc:
+Topic tests often fail intermittently when sharing topic names or group IDs. Some principles:
 
-- Dùng topic name có namespace của test suite hoặc test case.
-- Dùng consumer group riêng.
-- Chỉ tạo topic trong broker test riêng.
-- Dọn resource sau test khi cần, nhưng không xóa topic dùng chung trước khi consumer khác hoàn tất.
-- Không dựa vào thứ tự chạy test.
-- Đặt timeout hữu hạn cho send, receive và AdminClient.
-- Chờ điều kiện cụ thể thay vì Thread.sleep() cố định.
-- Giữ log broker và record metadata khi test thất bại.
+- Use topic names namespaced by test suite or test case.
+- Use dedicated consumer groups.
+- Only create topics in a dedicated test broker.
+- Clean up resources after tests when needed, without deleting shared topics before other consumers finish.
+- Do not rely on test execution order.
+- Set finite timeouts on send, receive, and AdminClient calls.
+- Wait for specific conditions instead of fixed Thread.sleep().
+- Retain broker logs and record metadata when tests fail.
 
-Nếu test chạy song song, có thể tạo topic một lần cho suite và phân chia theo test ID. Tránh tạo quá nhiều topic không cần thiết vì broker cũng có chi phí metadata và partition.
+If tests run in parallel, you can create a topic once per suite and partition by test ID. Avoid creating excessive unnecessary topics because brokers incur metadata and partition overhead.
 
-## 16. Đọc kết quả khi topic test thất bại
+## 16. Interpreting results when topic tests fail
 
-Khi test thất bại, phân loại theo giai đoạn:
+When a test fails, categorize by stage:
 
-| Dấu hiệu | Nguyên nhân có thể | Nơi kiểm tra |
+| Symptom | Possible cause | Where to check |
 |---|---|---|
-| Topic not found | Topic chưa được provision hoặc sai tên | AdminClient, KafkaAdmin, target mapping |
-| Timeout khi send | Broker chưa sẵn sàng, metadata hoặc network lỗi | Bootstrap servers, broker log, producer future |
-| SerializationException | Serializer hoặc payload không khớp | Producer config, schema, DTO |
-| Consumer không nhận record | Group offset, subscription, deserializer hoặc listener lỗi | Consumer log, group ID, topic/partition |
-| Sai partition | Key hoặc partitioner không như dự kiến | Producer key, partition count, custom partitioner |
-| Record bị xử lý lặp | Offset commit, retry hoặc consumer restart | Inbox, idempotency, acknowledgment |
-| Retention test không ổn định | Cleanup là tác vụ nền | Topic config, segment và log cleaner |
-| AuthorizationException | ACL hoặc credential thiếu quyền | Principal và topic/group ACL |
+| Topic not found | Topic not provisioned or wrong name | AdminClient, KafkaAdmin, target mapping |
+| Send timeout | Broker not ready, metadata, or network failure | Bootstrap servers, broker logs, producer future |
+| SerializationException | Serializer or payload mismatch | Producer config, schema, DTO |
+| Consumer receives no records | Group offset, subscription, deserializer, or listener error | Consumer logs, group ID, topic/partition |
+| Wrong partition | Key or partitioner differs from expectation | Producer key, partition count, custom partitioner |
+| Record processed multiple times | Offset commit, retry, or consumer restart | Inbox, idempotency, acknowledgement |
+| Flaky retention test | Cleanup is a background task | Topic config, segments, and log cleaner |
+| AuthorizationException | ACL or credentials lack permission | Principal and topic/group ACLs |
 
-Đọc exception gốc và record metadata trước khi tăng timeout. Một test consumer không nhận được record có thể do offset đang ở cuối log hoặc group đã commit offset từ test trước, không nhất thiết do producer gửi thất bại.
+Read the root exception and record metadata before increasing timeouts. A consumer test not receiving records may be caused by the offset sitting at the end of the log or the group having committed offsets from an earlier test, not necessarily a producer send failure.
 
-## 17. Kiểm thử trong CI
+## 17. Testing in CI
 
-CI cần chạy broker test với phiên bản tương thích với production. Cần kiểm soát:
+CI needs to run broker tests with a version compatible with production. Control:
 
-- Docker/runtime container có sẵn và đủ tài nguyên.
-- Image broker được ghim version.
-- Topic và group được tạo cô lập.
-- Port và bootstrap endpoint được lấy từ container động, không hard-code.
-- Test có timeout phù hợp với CI.
-- Container được đóng sau suite.
-- Test song song không chia sẻ topic hoặc offset ngoài ý muốn.
-- Log broker và report test được lưu khi failure.
+- Docker/container runtime is available with sufficient resources.
+- Broker image version is pinned.
+- Topics and groups are created in isolation.
+- Ports and bootstrap endpoints come dynamically from the container, never hardcoded.
+- Tests have CI-appropriate timeouts.
+- Containers are shut down after the suite.
+- Parallel tests do not accidentally share topics or offsets.
+- Broker logs and test reports are archived on failure.
 
-Nếu môi trường CI không hỗ trợ Docker, có thể dùng broker test thay thế hoặc một test profile riêng, nhưng cần ghi rõ giới hạn. Mock producer/consumer chỉ phù hợp cho unit test; nó không thay thế integration test với broker thật cho những contract về topic, partition, offset và acknowledgment.
+If the CI environment does not support Docker, you can use an alternative test broker or a separate test profile, while clearly documenting the limitations. Mock producers/consumers are only appropriate for unit tests; they do not replace integration tests with a real broker for contracts covering topics, partitions, offsets, and acknowledgements.
 
-## 18. Checklist kiểm thử topic
+## 18. Topic testing checklist
 
-Trước khi xem topic đã được kiểm thử đầy đủ, xác nhận:
+Before considering a topic thoroughly tested, confirm:
 
-- Topic được tạo hoặc provision theo cách ứng dụng dự kiến.
-- Tên topic và mapping từ logical target đã đúng.
-- Partition count và replication factor phù hợp môi trường test.
-- Các config retention, cleanup, message size và ISR được xác minh.
-- Producer nhận broker acknowledgment và metadata đúng.
-- Consumer đọc được record và deserialize đúng contract.
-- Key và ordering được kiểm tra trong phạm vi một partition.
-- Consumer group và offset được cô lập giữa các test.
-- Headers, event ID, correlation ID và trace context được truyền đúng.
-- Externalization publication lifecycle được kiểm tra riêng với consumer offset.
-- Retry, DLT, replay và idempotency có test cho các failure case quan trọng.
-- Test có timeout, cleanup và không phụ thuộc vào thứ tự chạy.
-- CI dùng broker image tương thích và lưu đủ log khi thất bại.
+- The topic is created or provisioned the way the application expects.
+- Topic names and mappings from logical targets are accurate.
+- Partition count and replication factor fit the test environment.
+- Retention, cleanup, message size, and ISR configs are verified.
+- Producers receive proper broker acknowledgements and metadata.
+- Consumers read records and deserialize according to contract.
+- Keys and ordering are tested within a single partition scope.
+- Consumer groups and offsets are isolated across tests.
+- Headers, event IDs, correlation IDs, and trace contexts are propagated accurately.
+- Externalization publication lifecycle is tested separately from consumer offsets.
+- Retries, DLT, replay, and idempotency have tests for critical failure cases.
+- Tests have timeouts, cleanup, and do not depend on execution order.
+- CI uses a compatible broker image and preserves enough logs on failure.
 
-Kiểm thử topic phải đi xa hơn việc xác nhận topic tồn tại. Khi xác minh cấu hình broker, record metadata, partition key, serialization, consumer offset và failure handling bằng broker cô lập, nhóm phát triển có bằng chứng rằng application events được chuyển qua Kafka đúng contract và có thể phục hồi khi gặp sự cố.
-
+Topic testing must go beyond confirming that a topic exists. By verifying broker configuration, record metadata, partition keys, serialization, consumer offsets, and failure handling against an isolated broker, the development team gains evidence that application events move through Kafka according to contract and can recover when faults occur.

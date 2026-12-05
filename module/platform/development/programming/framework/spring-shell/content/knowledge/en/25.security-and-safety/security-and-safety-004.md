@@ -1,58 +1,58 @@
-# Tránh đưa mật khẩu hoặc token vào đối số lộ qua lịch sử và danh sách tiến trình
+# Avoid Passing Passwords or Tokens in Arguments Exposed via History and Process Lists
 
-Không truyền mật khẩu, API token, access key hoặc private key trực tiếp trong command line. Một lệnh như `login --password=...` có thể để lộ bí mật trong lịch sử shell, danh sách tiến trình, log của CI/CD, script wrapper hoặc bản ghi hỗ trợ vận hành. Dùng dấu nháy, biến môi trường trong câu lệnh hay tham số JVM `-D` không làm cho giá trị trở thành bí mật.
+Never pass passwords, API tokens, access keys, or private keys directly on the command line. A command like `login --password=...` can expose secrets in shell history, process lists, CI/CD logs, wrapper scripts, or operational support transcripts. Adding quotes, inline environment variables in the command, or `-D` JVM flags does not keep the value secret.
 
-Với Spring Shell 3.x, hãy tách dữ liệu định danh có thể công khai khỏi thông tin xác thực. Người dùng có thể nhập bí mật qua component được che ký tự khi chạy terminal tương tác; script và CI nên lấy bí mật từ secret manager hoặc file secret được mount với quyền truy cập giới hạn. Mọi đường nhập đều phải tránh in, ghi log hoặc đưa giá trị bí mật trở lại command history.
+With Spring Shell 3.x, separate public identifying data from authentication credentials. Users can enter secrets through a character-masked component in an interactive terminal; scripts and CI should retrieve secrets from a secret manager or a mounted secret file with restricted access permissions. Every input path must avoid printing, logging, or writing secret values back into command history.
 
-## Vì sao đối số command line làm lộ bí mật?
+## Why do command-line arguments expose secrets?
 
-Khi người dùng gõ:
+When a user types:
 
 ```text
 login --username alice --password P@ssw0rd!
 ```
 
-giá trị password nằm ngay trong dòng lệnh. Nó có thể bị lưu ở nhiều nơi:
+the password value sits right on the command line. It can be recorded in many places:
 
-- **Shell history:** shell có thể ghi lại dòng lệnh để người dùng gọi lại sau này.
-- **Process list:** hệ điều hành và công cụ giám sát có thể hiển thị command line của tiến trình đang chạy; quyền quan sát phụ thuộc hệ điều hành và cấu hình.
-- **CI/CD log:** runner có thể ghi lệnh đã thực thi, trace shell, debug output hoặc tham số khi khởi chạy job.
-- **Script và cấu hình:** dòng lệnh có thể được commit vào Git, lưu trong ticket, wiki, pipeline definition hoặc file cấu hình.
-- **Telemetry và crash report:** wrapper, process supervisor hoặc hệ thống chẩn đoán có thể thu thập command line.
+- **Shell history:** the shell may save the command line so the user can recall it later.
+- **Process list:** the operating system and monitoring tools can display the command line of running processes; visibility depends on the OS and configuration.
+- **CI/CD logs:** runners may record executed commands, shell traces, debug output, or job launch arguments.
+- **Scripts and configuration:** the command line may be committed to Git, saved in tickets, wikis, pipeline definitions, or configuration files.
+- **Telemetry and crash reports:** wrappers, process supervisors, or diagnostic systems may collect command lines.
 
-Đặt bí mật trong dấu nháy không thay đổi điều này:
+Wrapping the secret in quotes does not change this:
 
 ```bash
-# Không an toàn: shell vẫn nhận giá trị bí mật trong dòng lệnh.
+# Insecure: the shell still receives the secret value on the command line.
 java -jar customer-cli.jar login --token "eyJhbGciOi..."
 ```
 
-Các dạng sau cũng là đối số khởi chạy có thể bị quan sát:
+The following forms are also observable launch arguments:
 
 ```text
 java -Dapp.api-token=eyJhbGciOi... -jar customer-cli.jar
 java -jar customer-cli.jar --app.api-token=eyJhbGciOi...
 ```
 
-Spring Boot tự động thêm command-line options vào `Environment`; chúng có độ ưu tiên cao hơn file cấu hình. Vì vậy, không dùng command-line property để truyền password hoặc token chỉ vì ứng dụng có thể bind nó bằng `@Value` hay `@ConfigurationProperties`.
+Spring Boot automatically adds command-line options to the `Environment`; they take higher precedence than configuration files. Therefore, do not use command-line properties to pass passwords or tokens just because the application can bind them with `@Value` or `@ConfigurationProperties`.
 
-## Shell history có thể lưu những gì?
+## What can shell history store?
 
-History thường lưu câu lệnh đã nhập, không chỉ những command đã chạy thành công. Ví dụ PowerShell với PSReadLine duy trì history file chứa các lệnh và dữ liệu đã nhập. PSReadLine có heuristic lọc một số dòng chứa từ như `password`, `token`, `secret` hoặc `apikey`, nhưng hành vi phụ thuộc phiên bản, cú pháp và cấu hình. Không dựa vào bộ lọc đó để bảo vệ bí mật.
+History usually records what was typed, not only commands that succeeded. For example, PowerShell with PSReadLine maintains a history file containing entered commands and data. PSReadLine has heuristics to filter out certain lines containing words like `password`, `token`, `secret`, or `apikey`, but that behavior depends on version, syntax, and configuration. Never rely on that filter to protect secrets.
 
-Các shell khác cũng có cơ chế history riêng. Một command có thể được lưu bởi shell cục bộ trước khi Spring Shell hoặc ứng dụng Java nhận được đối số. Vì vậy, ứng dụng không thể sửa rủi ro history bằng cách chỉ che output sau khi khởi động.
+Other shells have their own history mechanisms as well. A command can be saved by the local shell before Spring Shell or the Java application even receives the arguments. Hence, the application cannot fix history exposure simply by masking output after startup.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Không gõ giá trị bí mật trực tiếp sau tên option hoặc vị trí tham số.
-- Không dán bí mật vào command line rồi xóa dòng sau khi chạy; history hoặc log có thể đã ghi.
-- Không bật shell tracing như `set -x` quanh bước có secret.
-- Không giả định một từ khóa như `--token` luôn được shell history filter nhận diện.
-- Nếu bí mật đã xuất hiện trong history hoặc log, xử lý như một lần lộ bí mật: thu hồi/rotate và làm sạch nơi lưu theo quy trình vận hành.
+- Never type secret values directly after an option name or positional parameter.
+- Never paste a secret into the command line and erase the line after running; history or logs may already have captured it.
+- Never enable shell tracing such as `set -x` around steps handling secrets.
+- Never assume a keyword like `--token` will always be caught by a shell history filter.
+- If a secret has already appeared in history or logs, treat it as a secret exposure: revoke/rotate it and clean up the storage location per operational procedures.
 
-## Nhập bí mật có che ký tự trong Spring Shell 3.x
+## Masked secret input in Spring Shell 3.x
 
-Trong Spring Shell 3.x, `ComponentFlow` có thể ghép nhiều input component thành wizard. `StringInputSpec.maskCharacter('*')` đặt ký tự hiển thị thay cho ký tự người dùng đang nhập. Đây là cách phù hợp để hỏi password hoặc token trong phiên terminal tương tác.
+In Spring Shell 3.x, `ComponentFlow` can compose multiple input components into a wizard. `StringInputSpec.maskCharacter('*')` configures a display character to substitute for characters as the user types. This is an appropriate way to prompt for a password or token in an interactive terminal session.
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -81,13 +81,13 @@ class CredentialPrompt {
 }
 ```
 
-Builder được clone và reset để mỗi lần hỏi tạo một flow mới. `ComponentFlowResult.getContext()` trả context kết quả; `get("apiToken", String.class)` lấy giá trị thật để chuyển cho service xác thực.
+The builder is cloned and reset so each prompt creates a fresh flow. `ComponentFlowResult.getContext()` returns the result context; `get("apiToken", String.class)` retrieves the actual value to pass to the authentication service.
 
-Không dùng `getMaskedResultValue()` làm credential gửi tới server. Giá trị đó phục vụ hiển thị đã che. Không in `result`, `ComponentContext`, `StringInputContext` hoặc giá trị trả về trong log/debug; context có thể chứa dữ liệu đầu vào gốc.
+Do not use `getMaskedResultValue()` as the credential sent to the server. That value is for masked display. Never print `result`, `ComponentContext`, `StringInputContext`, or the returned value in logs/debug output; the context may contain the raw input data.
 
-### Dùng prompt trong command
+### Using the prompt inside a command
 
-Không khai báo password hoặc token thành `@ShellOption`/tham số command. Command chỉ gọi prompt rồi chuyển giá trị cho service:
+Do not declare passwords or tokens as `@ShellOption` or command parameters. The command simply calls the prompt and forwards the value to the service:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -106,47 +106,47 @@ class LoginCommands {
         this.authenticationService = authenticationService;
     }
 
-    @ShellMethod(key = "login", value = "Xác thực với dịch vụ")
+    @ShellMethod(key = "login", value = "Authenticate with the service")
     public String login() {
         String token = credentialPrompt.readApiToken();
         authenticationService.authenticate(token);
-        return "Đã xác thực thành công.";
+        return "Authenticated successfully.";
     }
 }
 ```
 
-Output chỉ thông báo kết quả, không trả token hoặc một phần token. Nếu xác thực thất bại, exception message cũng không được chứa request header, credential hoặc payload nhạy cảm.
+The output reports only the outcome, never returning the token or any part of it. If authentication fails, exception messages must also avoid containing request headers, credentials, or sensitive payloads.
 
-### Che ký tự không phải mã hóa
+### Masking characters is not encryption
 
-`maskCharacter('*')` chỉ kiểm soát cách input được render trong terminal. Nó không mã hóa secret, không bảo vệ khỏi keylogger, screen recording, debugger hoặc tiến trình có quyền đọc bộ nhớ. Cũng không được coi masking là cơ chế loại bỏ secret khỏi mọi history/log. Hãy kiểm tra hành vi của terminal provider đang dùng và vẫn tuân thủ nguyên tắc không ghi bí mật.
+`maskCharacter('*')` only controls how input is rendered in the terminal. It does not encrypt the secret, nor does it protect against keyloggers, screen recordings, debuggers, or processes with memory-read permissions. Neither should masking be treated as a guarantee that secrets stay out of every history or log. Verify the behavior of your terminal provider and still adhere to no-secret-logging rules.
 
-Trong ví dụ trên, `ComponentFlow` trả về `String`. Java `String` là immutable nên ứng dụng không thể chủ động ghi đè nội dung của đối tượng sau khi dùng. Giữ phạm vi sử dụng ngắn, không lưu vào singleton/cache/session lâu dài và không tạo thêm bản sao không cần thiết. Với yêu cầu bảo vệ bộ nhớ nghiêm ngặt, cân nhắc API đọc password trả về `char[]` hoặc một input adapter tự quản lý buffer; xóa mảng bằng `Arrays.fill(chars, '\0')` trong `finally` sau khi service hoàn tất. Việc xóa mảng giảm thời gian lưu plaintext nhưng không bảo đảm mọi bản sao nội bộ đã biến mất.
+In the example above, `ComponentFlow` returns a `String`. Because Java `String` is immutable, the application cannot actively overwrite the object's contents after use. Keep its lifetime short, do not store it in long-lived singletons, caches, or sessions, and avoid creating unnecessary copies. For strict memory-protection requirements, consider password-reading APIs returning `char[]` or an input adapter managing its own buffer; wipe the array with `Arrays.fill(chars, '\0')` in `finally` after the service finishes. Clearing the array reduces plaintext retention time in memory, though it does not guarantee all internal copies are gone.
 
-## Những cách truyền secret nên dùng
+## Recommended ways to supply secrets
 
-Ưu tiên theo thứ tự phù hợp với môi trường:
+Prioritize approaches suited to the environment:
 
-| Cách | Khi phù hợp | Điểm cần kiểm soát |
+| Method | When appropriate | Controls needed |
 |---|---|---|
-| Secret manager và workload identity | CI/CD, container, máy chủ hoặc cloud có danh tính workload | Cấp quyền tối thiểu, lấy secret ngắn hạn, không in giá trị khi truy vấn |
-| File secret được orchestrator mount | Docker/Kubernetes hoặc máy chủ có cơ chế mount secret | File không nằm trong image/repository; quyền đọc giới hạn; mount đúng thời gian chạy |
-| Prompt che ký tự | Người vận hành đang dùng terminal tương tác | Không bật trong batch; không echo/log; xử lý hủy và lỗi |
-| Standard input chuyên biệt | Wrapper cần chuyển secret mà không đưa vào argv/history | Chỉ đọc từ stdin khi caller chọn rõ; không echo; tránh xung đột với stdin dùng cho script |
-| Environment variable được inject lúc chạy | Nền tảng CI/container chỉ hỗ trợ cách này | Không hardcode; giới hạn scope/process; không dump environment; rotate khi lộ |
+| Secret manager and workload identity | CI/CD, containers, servers, or cloud with workload identity | Least privilege, short-lived secrets, do not print value on retrieval |
+| Orchestrator-mounted secret file | Docker/Kubernetes or servers supporting secret mounts | File not baked into image/repository; restricted read permissions; mounted only at runtime |
+| Masked interactive prompt | Operators using an interactive terminal | Disable in batch mode; do not echo/log; handle cancellation and errors |
+| Dedicated standard input | Wrappers needing to pass secrets without argv/history | Read from stdin only when explicitly selected by caller; do not echo; avoid conflicting with scripted stdin |
+| Runtime-injected environment variable | CI/container platforms supporting only this approach | Never hardcode; limit scope/process; never dump environment; rotate on exposure |
 
-Environment variable tránh việc ghi giá trị trực tiếp trong command line, nhưng không phải secret store. OWASP lưu ý biến môi trường thường có thể được tiến trình khác truy cập và có thể xuất hiện trong log hoặc system dump. Không đưa secret vào Dockerfile `ENV` hoặc `ARG`; dùng orchestrator/secret manager để inject khi chạy nếu chưa thể dùng file mount hoặc fetch in-memory.
+Environment variables avoid placing values directly on the command line, but they are not a secret store. OWASP notes that environment variables are often accessible to other processes and can appear in logs or system dumps. Never put secrets in Dockerfile `ENV` or `ARG`; use an orchestrator/secret manager to inject them at runtime if mounted files or in-memory retrieval cannot be used yet.
 
-## Dùng configuration tree để đọc file secret
+## Using configuration tree to read mounted secret files
 
-Spring Boot 3.4 hỗ trợ `configtree:` để biến file trong một thư mục được mount thành property. Ví dụ orchestrator mount file secret tại `/run/secrets/app.api-token`:
+Spring Boot 3.4 supports `configtree:` to turn files in a mounted directory into properties. For example, an orchestrator mounts a secret file at `/run/secrets/app.api-token`:
 
 ```text
 /run/secrets/
-└── app.api-token    # nội dung file là token, không phải tên file
+└── app.api-token    # file content is the token, not the filename
 ```
 
-Khai báo import trong `application.yml`:
+Declare the import in `application.yml`:
 
 ```yaml
 spring:
@@ -154,7 +154,7 @@ spring:
     import: "optional:configtree:/run/secrets/"
 ```
 
-File `app.api-token` tạo property `app.api-token`. Có thể bind vào cấu hình ứng dụng:
+The file `app.api-token` produces the property `app.api-token`. It can be bound into application configuration:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -174,7 +174,7 @@ public class AppCredentialProperties {
 }
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(AppCredentialProperties.class)`. Service đọc giá trị từ properties nhưng không đưa nó vào output:
+Register the properties using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(AppCredentialProperties.class)`. The service reads the value from properties without ever emitting it to output:
 
 ```java
 @Service
@@ -188,155 +188,155 @@ class RemoteApiClient {
 
     void callApi() {
         String token = credentials.getApiToken();
-        // Gắn token vào Authorization header của HTTP client.
-        // Không ghi header hoặc token vào log.
+        // Attach token to the HTTP client's Authorization header.
+        // Do not write the header or token to logs.
     }
 }
 ```
 
-File secret phải được orchestrator mount ở runtime, có owner và permission phù hợp. Không copy file secret vào source tree, image layer, artifact hoặc thư mục log. `optional:` cho phép ứng dụng khởi động khi thư mục không tồn tại; nếu secret bắt buộc, bỏ `optional:` hoặc kiểm tra property bắt buộc khi khởi động để fail fast.
+Secret files must be mounted by the orchestrator at runtime with proper ownership and permissions. Never copy secret files into the source tree, image layers, build artifacts, or log directories. `optional:` allows the application to start if the directory does not exist; if the secret is mandatory, omit `optional:` or validate the required property on startup to fail fast.
 
-## Environment variable: phương án dự phòng có giới hạn
+## Environment variables: a limited fallback
 
-Nếu nền tảng chỉ cung cấp secret dưới dạng environment variable, hãy inject từ secret store lúc tạo process thay vì ghi giá trị vào script hoặc file cấu hình. Ví dụ shell chỉ lưu tên secret và lệnh lấy secret trong history:
+If the platform only supplies secrets as environment variables, inject them from a secret store when spawning the process instead of writing values into scripts or config files. For example, the shell records only the secret name and fetch command in history:
 
 ```bash
 APP_API_TOKEN="$(secret-manager read customer-cli/api-token)" \
   java -jar customer-cli.jar sync
 ```
 
-Không bật `set -x` trong đoạn này và không chạy `env`, `printenv` hoặc lệnh debug dump toàn bộ environment. Secret vẫn có mặt trong environment của process và bộ nhớ của JVM; giới hạn quyền đọc process, tránh dump môi trường và rotate token theo vòng đời ngắn.
+Do not enable `set -x` around this snippet, and do not run `env`, `printenv`, or debug commands that dump the entire environment. The secret still resides in the process environment and JVM memory; restrict process-read permissions, avoid environment dumps, and rotate tokens on short lifecycles.
 
-Không dùng cách sau trong Dockerfile:
+Do not do this in a Dockerfile:
 
 ```dockerfile
-# Không an toàn: secret có thể bị lưu trong image metadata/layer.
+# Insecure: the secret can be stored in image metadata/layers.
 ENV APP_API_TOKEN=eyJhbGciOi...
 ARG APP_API_TOKEN=eyJhbGciOi...
 ```
 
-Tên biến có thể nằm trong cấu hình triển khai, nhưng giá trị phải được cấp bởi secret store/orchestrator khi chạy và không được commit.
+Variable names may live in deployment configuration, but their values must be supplied at runtime by a secret store/orchestrator and never committed.
 
-## Standard input cho automation
+## Standard input for automation
 
-Một CLI có thể định nghĩa option không chứa bí mật để báo rằng secret sẽ đến từ stdin:
+A CLI can define a non-secret option indicating that the secret will arrive on stdin:
 
 ```text
 java -jar customer-cli.jar login --token-stdin
 ```
 
-Wrapper đọc secret từ secret manager rồi chuyển trực tiếp vào stdin của process, không đưa giá trị vào argument vector. Ứng dụng cần đọc đúng một secret, không echo lại, không trộn nó vào output và đóng luồng sau khi đọc.
+A wrapper reads the secret from a secret manager and pipes it directly to the process's stdin without placing the value in the argument vector. The application must read exactly one secret, avoid echoing it back, avoid mixing it into output, and close the stream after reading.
 
-Ví dụ luồng dữ liệu ở mức khái niệm:
+Conceptual data flow example:
 
 ```text
 Secret manager
       |
-      | secret qua pipe
+      | secret via pipe
       v
 customer-cli.jar login --token-stdin
       |
       +--> AuthenticationService
 ```
 
-Nếu Spring Shell đang dùng stdin để đọc command hoặc file script, cần thiết kế một kênh riêng cho secret hoặc dùng file mount/config tree. Không giả định stdin luôn rảnh trong mọi runner. Không ghi nội dung pipe ra file tạm nếu không có yêu cầu và biện pháp bảo vệ rõ ràng.
+If Spring Shell is already using stdin to read commands or script files, design a separate channel for secrets or use file mounts/config tree. Do not assume stdin is always free across all runners. Do not write piped contents to temporary files without explicit justification and safeguards.
 
-## Những nơi không được ghi secret
+## Places secrets must never be written
 
-Không ghi credential vào:
+Never write credentials to:
 
-- `System.out`, `System.err`, `CommandContext.outputWriter()` hoặc kết quả command.
-- `log.info`, `log.debug`, exception message, stack context hoặc structured logging fields.
-- `toString()` của object chứa credential; record Java tự sinh `toString()` có thể in mọi field.
-- HTTP request/response dump, wire log, header debug hoặc tracing span attributes.
-- Spring Boot Actuator `env`/`configprops` hoặc endpoint chẩn đoán không được bảo vệ.
-- File cấu hình mẫu, README, Dockerfile, compose file, test snapshot hoặc fixture đã commit.
+- `System.out`, `System.err`, `CommandContext.outputWriter()`, or command return values.
+- `log.info`, `log.debug`, exception messages, stack context, or structured logging fields.
+- `toString()` on objects holding credentials; Java records auto-generate `toString()` that can print every field.
+- HTTP request/response dumps, wire logs, header debugging, or tracing span attributes.
+- Unprotected Spring Boot Actuator `env`/`configprops` or diagnostic endpoints.
+- Committed sample config files, READMEs, Dockerfiles, compose files, test snapshots, or fixtures.
 
-Khi cần audit, ghi ai đã yêu cầu secret, secret identifier nào được truy cập, mục đích, thời điểm, kết quả allow/deny và workload identity. Không ghi giá trị secret. Nếu cần tương quan request, dùng secret ID/version hoặc fingerprint có thiết kế phù hợp, không dùng chính token làm correlation ID.
+When auditing is needed, log who requested the secret, which secret identifier was accessed, the purpose, timestamp, allow/deny result, and workload identity. Never log the secret value. If request correlation is needed, use an appropriately designed secret ID/version or fingerprint rather than using the token itself as a correlation ID.
 
-### Redact dữ liệu trước khi log
+### Redacting data before logging
 
-Nếu một request object chứa token, tránh log toàn bộ object:
+If a request object contains a token, avoid logging the entire object:
 
 ```java
-// Không nên: toString() có thể đưa credential vào log.
+// Avoid: toString() may write credentials into logs.
 log.debug("Authentication request: {}", request);
 
-// Nên: chỉ ghi metadata không nhạy cảm.
+// Better: log only non-sensitive metadata.
 log.debug("Authenticating accountId={} credentialType={}",
         request.accountId(), request.credentialType());
 ```
 
-Đừng chỉ dựa vào regex che chuỗi `password=` sau khi log đã được tạo. Cách an toàn hơn là không đưa secret vào log event ngay từ đầu.
+Do not rely solely on regexes masking `password=` after a log line is already constructed. The safer approach is never putting secrets into log events in the first place.
 
-## Xử lý secret nếu đã bị lộ
+## Handling an already-exposed secret
 
-Nếu password/token đã được nhập vào command line, commit vào Git hoặc xuất hiện trong log:
+If a password/token has been entered on the command line, committed to Git, or logged:
 
-1. Thu hồi hoặc rotate credential ngay theo quy trình của hệ thống đích.
-2. Kiểm tra thời điểm, phạm vi và các hệ thống có thể đã nhận bản sao.
-3. Hạn chế quyền truy cập vào log/history/artifact liên quan.
-4. Xóa hoặc redact bản sao theo chính sách lưu trữ và bảo toàn audit.
-5. Kiểm tra truy cập bất thường bằng audit log của secret manager và dịch vụ đích.
-6. Cập nhật script/pipeline để lần chạy sau không tái sử dụng cách truyền cũ.
+1. Revoke or rotate the credential immediately following the target system's procedure.
+2. Check the time window, scope, and systems that may have received a copy.
+3. Restrict access to affected logs, history, and artifacts.
+4. Delete or redact copies in accordance with retention and audit preservation policies.
+5. Inspect secret manager and target service audit logs for anomalous access.
+6. Update scripts/pipelines so future runs do not reuse the insecure delivery method.
 
-Xóa dòng khỏi history không làm token cũ mất hiệu lực. Hãy rotate/revoke trước, sau đó xử lý các bản sao còn lại.
+Deleting a line from history does not invalidate an old token. Always rotate/revoke first, then clean up remaining copies.
 
-## Kiểm thử việc không làm lộ bí mật
+## Testing that secrets are never leaked
 
-Kiểm thử cả giao diện và các đường chạy tự động:
+Test both interactive interfaces and automated paths:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Nhập token bằng `ComponentFlow` | Terminal chỉ hiển thị ký tự mask, không hiện token rõ |
-| Hoàn tất prompt | Command output không chứa token hoặc một phần token |
-| Xác thực thất bại | Exception và log không chứa request header hoặc token |
-| Gọi command với `--password`/`--token` | Cú pháp không được hỗ trợ hoặc bị từ chối; secret không nằm trong argv |
-| CI lấy secret từ manager | Log pipeline chỉ có tên secret/metadata, không có giá trị |
-| Dùng config tree | JVM đọc đúng file mount; file không nằm trong source/image |
-| Environment variable fallback | Không có `set -x`, `env` dump hoặc log environment |
-| Standard input | Secret không được echo hoặc ghi vào output/file tạm |
-| Debug/toString | DTO, exception, tracing và HTTP logging không lộ field bí mật |
-| Rotation | Credential cũ bị từ chối sau khi thu hồi/rotate |
+| Entering token via `ComponentFlow` | Terminal displays only mask characters, never the plaintext token |
+| Completing the prompt | Command output contains neither the token nor any substring of it |
+| Failed authentication | Exceptions and logs contain no request headers or tokens |
+| Invoking command with `--password`/`--token` | Syntax is unsupported or rejected; secret never appears in argv |
+| CI fetching secret from manager | Pipeline logs show only secret name/metadata, never the value |
+| Using config tree | JVM reads the mounted file properly; file is absent from source/image |
+| Environment variable fallback | No `set -x`, `env` dump, or environment logging |
+| Standard input | Secret is not echoed or written to output/temp files |
+| Debug/toString | DTOs, exceptions, tracing, and HTTP logging do not expose secret fields |
+| Rotation | Old credential is rejected after revocation/rotation |
 
-Trong test, dùng một chuỗi sentinel giả như `test-secret-do-not-print` rồi kiểm tra output và log capture không chứa chuỗi đó. Không dùng credential thật trong unit test, screenshot, snapshot hoặc báo cáo test.
+In tests, use a dummy sentinel string like `test-secret-do-not-print` and assert that captured output and logs do not contain it. Never use real credentials in unit tests, screenshots, snapshots, or test reports.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Token xuất hiện trong `ps` hoặc process monitor | Token được truyền qua option, positional argument hoặc `-D` | Bỏ secret khỏi argv; dùng secret manager, file mount, prompt hoặc stdin |
-| Password xuất hiện khi nhấn mũi tên lên | Shell history đã lưu command có secret | Không nhập secret trên command line; rotate nếu đã lộ |
-| Input được che nhưng log vẫn có token | Mask chỉ tác động render; code log context/giá trị thật | Không log context, request object hoặc raw value |
-| CI log có secret dù command không in | Shell tracing, wrapper hoặc action ghi tham số | Tắt tracing quanh secret, dùng masking của CI như lớp bổ sung và sửa nguồn log |
-| Secret nằm trong Docker image | Dùng Dockerfile `ENV`/`ARG` hoặc copy file secret vào image | Inject bằng orchestrator khi runtime hoặc fetch từ secret manager |
-| Environment variable bị lộ trong dump | Xem env var như secret store lâu dài | Ưu tiên secret manager/file mount; giới hạn dump/process access và thời gian sống |
-| Secret bị in bởi DTO | `toString()`/record chứa field credential | Tách metadata khỏi secret; dùng log allowlist |
-| Ứng dụng khởi động dù secret bắt buộc bị thiếu | Dùng `optional:configtree:` mà không validate | Bỏ `optional:` hoặc validate property khi startup |
-| ComponentFlow không hỏi password | Builder không đặt `maskCharacter` | Cấu hình `.maskCharacter('*')` và kiểm thử trên terminal mục tiêu |
+| Token appears in `ps` or process monitor | Token passed via option, positional argument, or `-D` | Remove secrets from argv; use secret manager, file mount, prompt, or stdin |
+| Password reappears when pressing Up arrow | Shell history recorded the command containing the secret | Stop passing secrets on the command line; rotate if exposed |
+| Input is masked yet logs still show the token | Masking only affects rendering; code logged the context/raw value | Stop logging contexts, request objects, or raw values |
+| CI logs show secret even though command didn't print it | Shell tracing, wrapper, or action logged parameters | Disable tracing around secrets, use CI masking as a secondary layer, and fix the log source |
+| Secret ends up inside Docker image | Used Dockerfile `ENV`/`ARG` or copied secret file into image | Inject via orchestrator at runtime or fetch from secret manager |
+| Environment variable exposed in dumps | Treated env vars as a long-term secret store | Prefer secret manager/file mounts; restrict dumps/process access and shorten lifetime |
+| Secret printed by DTO | `toString()`/record includes credential field | Separate metadata from secrets; use a logging allowlist |
+| App boots even though required secret is missing | Used `optional:configtree:` without validation | Drop `optional:` or validate the property at startup |
+| ComponentFlow does not mask password | Builder omitted `maskCharacter` | Configure `.maskCharacter('*')` and test on target terminal |
 
-## Quy trình thiết kế command nhận credential
+## Workflow for designing commands that accept credentials
 
-1. Xác định secret nào thật sự cần thiết và phạm vi quyền tối thiểu của nó.
-2. Không khai báo password/token thành command option hoặc positional argument.
-3. Với terminal tương tác, dùng `StringInputSpec.maskCharacter(...)` hoặc input reader có masking.
-4. Với CI/container, ưu tiên workload identity và secret manager; dùng file mount/config tree nếu phù hợp.
-5. Chỉ dùng environment variable khi nền tảng không hỗ trợ cách tốt hơn; inject lúc chạy và giới hạn phạm vi process.
-6. Nếu dùng stdin, tạo option không chứa secret để chọn kênh đọc và bảo đảm ứng dụng không echo.
-7. Không ghi secret vào output, log, exception, `toString()`, history hoặc tracing.
-8. Giữ secret trong bộ nhớ thời gian ngắn; dùng `char[]`/`byte[]` khi API và threat model cho phép.
-9. Cấp credential ngắn hạn, quyền tối thiểu và có quy trình rotate/revoke.
-10. Kiểm thử bằng sentinel giả trên terminal, CI log capture, process launch và file mount.
+1. Determine which secrets are genuinely required and their minimal permission scope.
+2. Never declare passwords/tokens as command options or positional arguments.
+3. For interactive terminals, use `StringInputSpec.maskCharacter(...)` or a masking input reader.
+4. For CI/containers, prefer workload identity and a secret manager; use file mounts/config tree where appropriate.
+5. Use environment variables only when the platform offers no better option; inject at launch and restrict process visibility.
+6. If using stdin, define a non-secret option to select the input channel and ensure the app does not echo.
+7. Never write secrets into output, logs, exceptions, `toString()`, history, or tracing.
+8. Keep secrets in memory briefly; use `char[]`/`byte[]` when APIs and threat models allow.
+9. Issue short-lived, least-privilege credentials with a rotation/revocation process.
+10. Test with a dummy sentinel across terminal UI, CI log capture, process launch, and file mounts.
 
-Một CLI an toàn không yêu cầu người dùng nhớ cách che giấu password trong command line. Nó cung cấp kênh nhập phù hợp với từng môi trường và giữ secret tách khỏi command syntax, output, log và lịch sử thao tác.
+A secure CLI does not expect users to remember how to hide passwords on the command line. It provides environment-appropriate input channels and keeps secrets out of command syntax, output, logs, and operational history.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.4 — Flow Components](https://docs.spring.io/spring-shell/reference/3.4/components/ui/): component input và `ComponentFlow` để xây dựng luồng nhập tương tác.
-- [Spring Shell 3.4 API — BaseStringInput](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/BaseStringInput.html): `StringInputSpec.maskCharacter(Character)` và các thuộc tính input.
-- [Spring Shell 3.4.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.Builder.html): builder cho string input và các component flow.
-- [Spring Shell 3.4.3 API — ComponentFlowResult](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html): lấy context kết quả từ flow.
-- [JLine 3 — Line Reading](https://jline.org/versions/3.x/docs/line-reader/): `LineReader.readLine(...)` hỗ trợ mask character cho input nhạy cảm.
-- [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html): thứ tự property sources, command-line precedence và configuration tree `configtree:` cho file secret.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret manager, mounted files, environment-variable risks, xử lý secret trong memory và lifecycle.
-- [Microsoft Learn — about_PSReadLine](https://learn.microsoft.com/powershell/module/psreadline/about/about_psreadline?view=powershell-7.4): PSReadLine history file và cơ chế lọc một số command có nội dung nhạy cảm.
+- [Spring Shell 3.4 — Flow Components](https://docs.spring.io/spring-shell/reference/3.4/components/ui/): input components and `ComponentFlow` for building interactive input flows.
+- [Spring Shell 3.4 API — BaseStringInput](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/BaseStringInput.html): `StringInputSpec.maskCharacter(Character)` and input properties.
+- [Spring Shell 3.4.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.Builder.html): builder for string inputs and component flows.
+- [Spring Shell 3.4.3 API — ComponentFlowResult](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html): retrieving the result context from a flow.
+- [JLine 3 — Line Reading](https://jline.org/versions/3.x/docs/line-reader/): `LineReader.readLine(...)` supporting mask characters for sensitive input.
+- [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html): property source precedence, command-line precedence, and `configtree:` configuration trees for secret files.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret managers, mounted files, environment-variable risks, in-memory secret handling, and lifecycle.
+- [Microsoft Learn — about_PSReadLine](https://learn.microsoft.com/powershell/module/psreadline/about/about_psreadline?view=powershell-7.4): PSReadLine history file and filtering of certain commands with sensitive content.

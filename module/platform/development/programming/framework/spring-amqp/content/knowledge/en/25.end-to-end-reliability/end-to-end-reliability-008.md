@@ -1,58 +1,58 @@
-# Xử lý sự kiện trùng, đến muộn hoặc không còn phù hợp trong Spring AMQP
+# Handling Duplicate, Late, or Obsolete Events in Spring AMQP
 
-## 1. Vì sao message hợp lệ vẫn có thể gây sai dữ liệu?
+## 1. Why Can a Valid Message Still Corrupt Data?
 
-Ứng dụng **Spring AMQP** thường dùng `RabbitTemplate` để publish sự kiện và `@RabbitListener` để xử lý message từ RabbitMQ. Exchange, queue và binding giúp định tuyến; acknowledgment, retry và dead-letter giúp khôi phục khi có lỗi. Tuy nhiên, **message được giao thành công không có nghĩa sự kiện đó còn nên được áp dụng vào trạng thái hiện tại**.
+A **Spring AMQP** application typically uses `RabbitTemplate` to publish events and `@RabbitListener` to consume messages from RabbitMQ. Exchanges, queues, and bindings handle routing; acknowledgements, retries, and dead-lettering handle error recovery. However, **a successfully delivered message does not mean the event should still be applied to current state**.
 
-Xét dịch vụ xây dựng trạng thái đơn hàng từ các sự kiện:
+Consider a service building order state from events:
 
-1. `OrderConfirmed` phiên bản 1 xác nhận đơn `ORDER-1001`.
-2. `OrderCancelled` phiên bản 2 hủy đơn.
-3. Một bản sao của `OrderConfirmed` phiên bản 1 đến lại do consumer mất kết nối trước khi broker nhận ack.
-4. Một sự kiện `OrderConfirmed` phiên bản 3 tới sau khi đơn đã hủy; dù mới về phiên bản, hành động **xác nhận lại** không còn hợp lệ theo quy tắc nghiệp vụ.
+1. `OrderConfirmed` version 1 confirms order `ORDER-1001`.
+2. `OrderCancelled` version 2 cancels the order.
+3. A duplicate of `OrderConfirmed` version 1 arrives again because the consumer lost connection before the broker received the ack.
+4. An `OrderConfirmed` version 3 event arrives after the order was already cancelled; even though its version is newer, **re-confirming** is no longer valid under business rules.
 
-Nếu listener chỉ đọc payload rồi thực hiện `UPDATE orders SET state = ...`, trạng thái cuối có thể bị sửa ngược từ `CANCELLED` thành `CONFIRMED`.
+If the listener blindly reads the payload and executes `UPDATE orders SET state = ...`, the final state can be flipped backward from `CANCELLED` to `CONFIRMED`.
 
-Bài học này tập trung vào ba tình huống:
+This lesson focuses on three situations:
 
-| Tình huống | Dấu hiệu | Cách xử lý mong muốn |
+| Situation | Symptoms | Desired handling |
 | --- | --- | --- |
-| **Sự kiện trùng (duplicate)** | Cùng `eventId` được giao nhiều lần. | Không thực hiện lại tác dụng phụ; xác nhận (ack) message sau khi kiểm tra an toàn. |
-| **Sự kiện đến muộn/sai thứ tự (late/out-of-order)** | `aggregateVersion` thấp hơn, bằng hoặc vượt xa phiên bản hiện tại. | Bỏ qua phiên bản cũ; với khoảng trống phiên bản, chờ/khôi phục sự kiện trước hoặc tái đồng bộ từ nguồn. |
-| **Sự kiện không còn phù hợp (obsolete/expired)** | Đơn hàng đã ở trạng thái kết thúc, hoặc event đã vượt thời hạn nghiệp vụ. | Ghi nhận quyết định bỏ qua, không gây hiệu ứng trái quy tắc; tùy chính sách có thể cập nhật phiên bản đã quan sát. |
+| **Duplicate event** | Same `eventId` delivered multiple times. | Do not repeat side effects; acknowledge (ack) the message after safe checks. |
+| **Late / out-of-order event** | `aggregateVersion` is lower than, equal to, or far ahead of current version. | Ignore older versions; for version gaps, wait/recover missing prior events or resync from source. |
+| **Obsolete / expired event** | Order is already in a terminal state, or event exceeded its business validity window. | Record the skip decision without breaking invariants; optionally update observed version depending on policy. |
 
-**Mục tiêu:** triển khai một consumer có khả năng quyết định **apply / duplicate / stale / obsolete / expired / retry / dead-letter** rõ ràng, kể cả khi có nhiều instance xử lý đồng thời. Đây là phần cốt lõi của **độ tin cậy đầu cuối** bên cạnh retry, DLQ, giao dịch và quan sát hệ thống.
+**Goal:** implement a consumer capable of making explicit **apply / duplicate / stale / obsolete / expired / retry / dead-letter** decisions, even with multiple instances running concurrently. This is a core pillar of **end-to-end reliability** alongside retries, DLQs, transactions, and system observability.
 
-## 2. Đừng nhầm ba dạng “trùng” và “muộn”
+## 2. Do Not Confuse the Three Forms of "Duplicate" and "Late"
 
-### 2.1. Duplicate: cùng một sự kiện được giao lại
+### 2.1. Duplicate: the same event delivered again
 
-RabbitMQ với manual acknowledgments hỗ trợ cơ chế xử lý theo hướng **at-least-once** trong các tình huống redelivery. Consumer có thể đã commit DB nhưng bị ngắt kết nối trước khi ack tới broker; khi đó broker có thể giao lại **cùng message**. Producer cũng có thể retry publish sau khi không nhận được publisher confirm, tạo thêm bản sao.
+RabbitMQ with manual acknowledgements supports **at-least-once** processing during redeliveries. A consumer may commit to the DB and disconnect before its ack reaches the broker; the broker can then redeliver **the same message**. A producer can also retry publishing after missing a publisher confirm, creating an extra copy.
 
-Không dùng `deliveryTag` làm khóa chống trùng: tag chỉ có ý nghĩa trong phạm vi channel. Cờ `redelivered` hữu ích để chẩn đoán nhưng **không đủ** để chứng minh message chưa từng được xử lý hoặc có cùng ý nghĩa nghiệp vụ. Cần một khóa ổn định từ producer, thường là `eventId`.
+Do not use `deliveryTag` as a dedup key: the tag is only meaningful within a channel. The `redelivered` flag is useful for diagnostics, yet **insufficient** to prove a message was never processed or carries the same business meaning. You need a stable key from the producer, typically `eventId`.
 
-### 2.2. Late: sự kiện phát sinh trước nhưng được thấy sau
+### 2.2. Late: an event emitted earlier but observed later
 
-RabbitMQ có quy tắc thứ tự giao nhận trong phạm vi cụ thể, nhưng nhiều consumer, requeue, retry queue và nhiều luồng publish có thể khiến **thứ tự hoàn tất nghiệp vụ** không còn trùng với thứ tự sự kiện tại nguồn. Không nên giả định toàn hệ thống có một thứ tự tuyệt đối.
+RabbitMQ preserves delivery ordering only within specific scopes, so multiple consumers, requeues, retry queues, and concurrent publish streams can cause **business completion order** to diverge from source event order. Never assume system-wide strict ordering.
 
-Ví dụ:
+Example:
 
 ```text
-Nguồn phát:      ORDER-1001 v1 (confirmed) -> v2 (cancelled)
-Consumer thấy:  ORDER-1001 v2              -> v1
+Source emits:      ORDER-1001 v1 (confirmed) -> v2 (cancelled)
+Consumer observes: ORDER-1001 v2              -> v1
 ```
 
-Nếu event là **delta** (“tăng 1”, “trừ 50”, “chuyển từ NEW sang CONFIRMED”), áp dụng v2 trước v1 có thể sai hoặc thiếu điều kiện. Nếu event là **snapshot trạng thái đầy đủ** từ nguồn đáng tin, ứng dụng có thể thiết kế chính sách “phiên bản cao hơn thắng” mà không cần đủ mọi phiên bản trung gian. Phải chọn chính sách theo **ngữ nghĩa event**, không chỉ theo timestamp.
+If events are **deltas** ("increment by 1", "subtract 50", "transition NEW to CONFIRMED"), applying v2 before v1 can produce wrong results or fail preconditions. If events are **full state snapshots** from a trusted source, the application can adopt a "higher version wins" policy without needing every intermediate version. Choose the policy based on **event semantics**, not timestamps alone.
 
-### 2.3. Obsolete: sự kiện có thể mới nhưng hiệu lực đã hết
+### 2.3. Obsolete: an event may be newer yet no longer valid
 
-Một event `OrderConfirmed` version 3 được tạo sau `OrderCancelled` version 2 vẫn có thể không hợp lệ vì đơn đã ở trạng thái terminal. Đây là kiểm tra **business invariant** khác với so sánh phiên bản.
+An `OrderConfirmed` version 3 event generated after `OrderCancelled` version 2 can still be invalid because the order is already in a terminal state. This is a **business invariant** check, distinct from version comparison.
 
-Một chương trình khuyến mãi có thể gửi event `ApplyDiscount` kèm `expiresAt`. Khi consumer nhận sau thời hạn, event đã quá hạn, dù chưa từng được xử lý. RabbitMQ **message TTL** và thời hạn hiệu lực **nghiệp vụ** không giống nhau: TTL quyết định message sống bao lâu trong queue; `expiresAt` quyết định consumer còn được phép áp dụng tác vụ không.
+A promotion engine might send an `ApplyDiscount` event with `expiresAt`. When the consumer receives it past the deadline, the event has expired even if it was never processed before. RabbitMQ **message TTL** and **business validity expiration** are not the same: TTL controls how long a message stays in a queue; `expiresAt` controls whether the consumer is still permitted to apply the action.
 
-## 3. Thiết kế hợp đồng sự kiện
+## 3. Designing the Event Contract
 
-Ví dụ JSON dành cho một projection đơn hàng:
+Example JSON for an order projection:
 
 ```json
 {
@@ -65,41 +65,41 @@ Ví dụ JSON dành cho một projection đơn hàng:
 }
 ```
 
-Ý nghĩa từng trường:
+Field meanings:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| `eventId` | Định danh bất biến của **một sự kiện logic**. | Producer retry phải giữ nguyên event ID; đừng tạo ID mới cho mỗi lần gửi lại. |
-| `orderId` | Aggregate/business key, cho phép gom các event của cùng đơn. | Dùng để khóa/cập nhật projection; không dùng một counter toàn cục cho mọi đơn. |
-| `version` | Số thứ tự tăng đơn điệu **theo từng aggregate**. | Phải được cấp ở nguồn có quy tắc nhất quán; nếu không có version đáng tin, cần phương án khác. |
-| `type` | Hành động nghiệp vụ, ví dụ `ORDER_CONFIRMED`/`ORDER_CANCELLED`. | Consumer phải công bố chính sách cho type không hỗ trợ. |
-| `occurredAt` | Thời điểm sự kiện phát sinh ở nguồn. | Dùng để quan sát/đối chiếu, không làm khóa thứ tự duy nhất nếu clock có thể lệch. |
-| `expiresAt` | Hạn cuối cho phép áp dụng theo nghiệp vụ. | Optional; phải định nghĩa timezone, cách xử lý biên và sai lệch clock. |
+| `eventId` | Immutable identifier of **one logical event**. | Producer retries must keep the same event ID; never generate a new ID on resend. |
+| `orderId` | Aggregate/business key grouping events for the same order. | Used to lock/update projection; do not use one global counter across all orders. |
+| `version` | Monotonically increasing sequence **per aggregate**. | Must be assigned at the source under consistent rules; without reliable versions, use another strategy. |
+| `type` | Business action, e.g., `ORDER_CONFIRMED`/`ORDER_CANCELLED`. | Consumer must define a clear policy for unsupported types. |
+| `occurredAt` | Timestamp when event occurred at source. | Used for observability/investigation, not as sole ordering key when clocks can skew. |
+| `expiresAt` | Business deadline for applying the event. | Optional; define timezone, boundary behavior, and clock skew tolerances. |
 
-Đối với payload thật, nên bổ sung `schemaVersion`, `producer`, `correlationId`/`causationId` và tenant ID nếu hệ thống đa tenant. Những trường này hỗ trợ migration, truy vết và tránh nhầm event ID của các nguồn độc lập.
+For production payloads, add `schemaVersion`, `producer`, `correlationId`/`causationId`, and tenant ID in multi-tenant systems. These fields aid migrations, tracing, and avoiding event ID collisions across independent sources.
 
-**Điều kiện tiên quyết:** ví dụ bên dưới giả định producer phát `version = 1, 2, 3, ...` liên tục theo từng đơn; sự kiện không bị “đánh số lại”; và một sự kiện mới hơn có thể được xác định bằng version đáng tin. Nếu nguồn không bảo đảm điều này, không được tự dùng phép so sánh phiên bản dưới đây như một sự thật nghiệp vụ.
+**Prerequisite:** the examples below assume the producer emits `version = 1, 2, 3, ...` sequentially per order; events are never "renumbered"; and newer events can be identified by a trustworthy version. If the source does not guarantee this, do not rely on the version comparisons below as business truth.
 
-## 4. Bảng quyết định trước khi đụng vào dữ liệu
+## 4. Decision Table Before Touching Data
 
-Giả sử DB lưu `last_version` là phiên bản mới nhất consumer đã quyết định cho từng đơn.
+Suppose the DB stores `last_version` as the latest version the consumer has decided on for each order.
 
-| Kiểm tra | Quyết định | Ack/retry? |
+| Check | Decision | Ack / retry? |
 | --- | --- | --- |
-| `eventId` đã có trong bảng dấu vết xử lý của **consumer này**. | `DUPLICATE`; bỏ qua side effect. | Ack. |
-| `event.version <= last_version`, `eventId` chưa có. | `STALE`; sự kiện cũ hoặc bản phát lại có ID khác. | Ghi nhận và ack. |
-| `event.version > last_version + 1` với luồng **delta yêu cầu liên tục**. | `GAP`; thiếu một hay nhiều event trước. | Không ack như thành công; park hoặc retry có delay và giới hạn. |
-| `event.version == last_version + 1` nhưng quá `expiresAt`. | `EXPIRED`; không áp dụng nghiệp vụ. | Ghi nhận, tùy domain cập nhật last_version, ack. |
-| `event.version == last_version + 1` nhưng vi phạm invariant trạng thái. | `OBSOLETE`; không áp dụng tác vụ. | Ghi nhận, tùy domain cập nhật last_version, ack. |
-| `event.version == last_version + 1`, còn hiệu lực, chuyển trạng thái hợp lệ. | `APPLIED`. | Commit DB rồi ack. |
-| Payload vô nghĩa/không thể giải mã hoặc type không hỗ trợ. | `INVALID`. | Reject không requeue → DLQ để điều tra. |
-| DB/network lỗi tạm thời. | `RETRYABLE_ERROR`. | Rollback, retry có backoff/giới hạn; DLQ khi hết cơ hội. |
+| `eventId` already exists in **this consumer's** processed markers table. | `DUPLICATE`; skip side effect. | Ack. |
+| `event.version <= last_version`, `eventId` not yet recorded. | `STALE`; old event or replay with a different ID. | Record and ack. |
+| `event.version > last_version + 1` on a **contiguous delta** stream. | `GAP`; one or more preceding events missing. | Do not ack as success; park or retry with delay and limit. |
+| `event.version == last_version + 1` but past `expiresAt`. | `EXPIRED`; do not apply business logic. | Record, optionally update `last_version` per domain, ack. |
+| `event.version == last_version + 1` but violates state invariant. | `OBSOLETE`; do not apply action. | Record, optionally update `last_version` per domain, ack. |
+| `event.version == last_version + 1`, still valid, valid state transition. | `APPLIED`. | Commit DB then ack. |
+| Unparseable/corrupt payload or unsupported type. | `INVALID`. | Reject without requeue → DLQ for investigation. |
+| Transient DB/network error. | `RETRYABLE_ERROR`. | Roll back, retry with backoff/cap; DLQ when budget exhausted. |
 
-**Thứ tự kiểm tra quan trọng:** kiểm tra `eventId` và version, rồi mới chạy hành động nghiệp vụ. Không đánh đồng “sự kiện cũ” với “sự kiện sai”: event đã cũ thường nên được **ack** vì retry không thể làm nó mới trở lại.
+**Check order matters:** verify `eventId` and version before executing business actions. Never conflate "old event" with "bad event": stale events should usually be **acked** because retrying cannot make them new again.
 
-Với ví dụ này, ngay cả khi bỏ qua event version mới vì đã quá hạn hoặc không còn hợp lệ, ta vẫn cập nhật `last_version`: đó là **last decided version**, không chỉ là “last applied version”. Nhờ vậy version tiếp theo không bị kẹt ở một khoảng trống đã được consumer xử lý hợp lệ. Chính sách này chỉ đúng khi nguồn version liên tục, đáng tin và quy tắc projection cho phép bỏ qua hiệu ứng của event; nếu mỗi delta đều bắt buộc để tính toán, phải giải quyết thiếu dữ liệu trước.
+In this example, even when skipping a newer-version event because it is expired or obsolete, we still update `last_version`: it tracks the **last decided version**, not merely "last applied version." That way subsequent versions do not get stuck on a gap for an event the consumer already validly evaluated. This policy only holds when source versions are contiguous and trustworthy and projection rules permit skipping the event's effect; if every delta is strictly required to compute state, resolve the missing data first.
 
-## 5. Kiến trúc triển khai với Spring AMQP
+## 5. Implementation Architecture with Spring AMQP
 
 ```mermaid
 flowchart LR
@@ -107,22 +107,22 @@ flowchart LR
     E --> L["@RabbitListener"]
     L --> D{"DB transaction<br/>eventId + version"}
     D -->|"APPLIED"| A["Update state + marker"]
-    D -->|"DUPLICATE / STALE /<br/>OBSOLETE / EXPIRED"| S["Lưu quyết định / no-op"]
-    D -->|"GAP / lỗi tạm thời"| R["Delay retry / parking"]
-    D -->|"Payload hỏng"| X["DLX → DLQ"]
+    D -->|"DUPLICATE / STALE /<br/>OBSOLETE / EXPIRED"| S["Record decision / no-op"]
+    D -->|"GAP / transient error"| R["Delayed retry / parking"]
+    D -->|"Malformed payload"| X["DLX → DLQ"]
     A --> K["Commit DB → Ack"]
     S --> K
 ```
 
-Nguyên tắc:
+Principles:
 
-1. **Ràng buộc unique trong DB** bảo vệ chống trùng dưới tải đồng thời; kiểm tra bằng bộ nhớ hoặc cache đơn độc không đủ.
-2. **Row lock hoặc optimistic locking** giúp nhiều instance không áp dụng version cho cùng `orderId` cùng lúc.
-3. **Transaction DB** chứa cả marker `processed_events` và cập nhật projection, tránh “đã đánh dấu xử lý nhưng chưa cập nhật dữ liệu”.
-4. Dùng `AcknowledgeMode.AUTO` của Spring AMQP để container ack sau khi listener trả về bình thường; exception sẽ kích hoạt reject/nack theo cấu hình. `AUTO` ở đây **không phải** RabbitMQ auto-ack (`AcknowledgeMode.NONE`).
-5. Vẫn tồn tại khoảng hở giữa **DB commit** và **broker nhận ack**: redelivery có thể xảy ra, nên mọi đường xử lý phải idempotent.
+1. **Unique constraint in the DB** guards against duplicates under concurrent load; in-memory or standalone cache checks are not enough.
+2. **Row locks or optimistic locking** prevent multiple instances from applying versions to the same `orderId` concurrently.
+3. **DB transaction** wraps both the `processed_events` marker and the projection update, preventing "marked processed without updating data."
+4. Use Spring AMQP's `AcknowledgeMode.AUTO` so the container acks after the listener returns normally; exceptions trigger reject/nack per configuration. `AUTO` here is **not** RabbitMQ auto-ack (`AcknowledgeMode.NONE`).
+5. The gap between **DB commit** and **broker receiving ack** still exists: redelivery can happen, so every code path must be idempotent.
 
-### 5.1. Topology mẫu
+### 5.1. Sample topology
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -153,9 +153,9 @@ public class ProjectionTopology {
 }
 ```
 
-Để dễ thực hành, producer có thể gửi vào **default exchange** `""` với routing key `orders.projection.q`. Trong production, nên có exchange nghiệp vụ và binding phù hợp. Queue đã tồn tại với x-arguments khác có thể từ chối redeclare; khi cần điều chỉnh DLX động, cân nhắc policy RabbitMQ.
+For easy hands-on testing, the producer can send to the **default exchange** `""` with routing key `orders.projection.q`. In production, use domain exchanges and explicit bindings. An existing queue with differing x-arguments will reject redeclaration; when DLX settings need dynamic updates, consider RabbitMQ policies.
 
-Ví dụ dưới đây dùng cấu hình:
+The examples below use this configuration:
 
 ```yaml
 spring:
@@ -168,9 +168,9 @@ spring:
         concurrency: 2
 ```
 
-`default-requeue-rejected: false` giúp **demo** đưa lỗi chưa xử lý được vào DLQ, không tạo vòng requeue nóng. Điều này cũng áp dụng cho lỗi tạm thời và **GAP**, nên muốn tự retry có delay trong production cần thêm retry policy/queue riêng. Chính sách này không tự biến việc DLQ thành bảo đảm giao nhận tuyệt đối; exchange và binding đích phải tồn tại và được giám sát.
+`default-requeue-rejected: false` lets the **demo** send unhandled errors to the DLQ instead of creating a hot requeue loop. Because this also affects transient errors and **GAPs**, production needs a dedicated retry policy or delayed retry queues. This setting alone does not turn the DLQ into an absolute delivery guarantee; the target exchange and binding must exist and be monitored.
 
-## 6. Lưu trữ phiên bản và dấu vết xử lý trong PostgreSQL
+## 6. Storing Versions and Processing Markers in PostgreSQL
 
 ```sql
 CREATE TABLE order_projection (
@@ -189,21 +189,21 @@ CREATE TABLE consumed_events (
     PRIMARY KEY (consumer_name, event_id)
 );
 
--- Đã tạo projection ban đầu bằng quy trình bootstrap đáng tin.
+-- Initial projection seeded via a reliable bootstrap process.
 INSERT INTO order_projection (order_id, state, last_version)
 VALUES ('ORDER-1001', 'NEW', 0),
        ('ORDER-2001', 'NEW', 0);
 ```
 
-Khóa chính `(consumer_name, event_id)` có chủ đích: **hai nhóm consumer khác nhau** có thể cần xử lý cùng sự kiện độc lập. Nếu có nhiều tenant hoặc namespace producer, hãy đặt chúng vào khóa/định danh phù hợp. Không xóa marker ngay khi nghiệp vụ vừa kết thúc nếu sự kiện vẫn có thể bị replay; thời hạn giữ marker phải dựa trên cửa sổ replay thực tế.
+The composite primary key `(consumer_name, event_id)` is intentional: **two different consumer groups** may need to process the same event independently. If you have multiple tenants or producer namespaces, include them in the key/identifier accordingly. Never delete markers immediately after business completion if events can still be replayed; marker retention must match the actual replay window.
 
-Ví dụ giả định projection của đơn hàng đã được bootstrap. Event đầu tiên tạo một aggregate mới cần có quy trình `INSERT ... ON CONFLICT` hoặc consumer khởi tạo projection từ event `ORDER_CREATED`; **không tự ý coi thiếu projection là một sự kiện đã xử lý thành công**.
+The example assumes order projections were bootstrapped. The initial event creating a new aggregate needs an `INSERT ... ON CONFLICT` flow or an `ORDER_CREATED` handler initializing the projection; **never treat a missing projection row as a successfully processed event**.
 
-## 7. Code ứng dụng: kiểm tra trùng và thứ tự trong một DB transaction
+## 7. Application Code: Checking Duplicates and Ordering in One DB Transaction
 
-Các ví dụ Java sau tương ứng Spring Boot có `spring-boot-starter-amqp`, `spring-boot-starter-jdbc`, Jackson và PostgreSQL JDBC. Schema ở mục 6 là điều kiện chạy thử. Cần cấu hình `spring.datasource.*`, `spring.rabbitmq.*` theo môi trường.
+The Java examples below target Spring Boot with `spring-boot-starter-amqp`, `spring-boot-starter-jdbc`, Jackson, and PostgreSQL JDBC. The schema in section 6 is a prerequisite to run them. Configure `spring.datasource.*` and `spring.rabbitmq.*` for your environment.
 
-### 7.1. Contract và kết quả xử lý
+### 7.1. Contract and processing outcomes
 
 ```java
 package example.orders;
@@ -228,9 +228,9 @@ public enum Outcome {
 }
 ```
 
-Một event được coi là `EXPIRED` khi `expiresAt` không null và đã đến/vượt thời hạn tại thời điểm xử lý. `occurredAt` chỉ dùng trong quan sát và điều tra, không tự quyết định version.
+An event is `EXPIRED` when `expiresAt` is non-null and has reached/passed its deadline at processing time. `occurredAt` is used only for observability and investigation, not to determine version ordering.
 
-### 7.2. Service có idempotency và row locking
+### 7.2. Service with idempotency and row locking
 
 ```java
 package example.orders;
@@ -258,7 +258,7 @@ public class OrderProjectionService {
 
     @Transactional
     public Outcome apply(OrderEvent event) {
-        // 1. Claim eventId có unique constraint trong cùng transaction.
+        // 1. Claim eventId with unique constraint in the same transaction.
         int claimed = jdbc.update("""
             INSERT INTO consumed_events(consumer_name, event_id, order_id, outcome)
             VALUES (?, ?, ?, 'IN_PROGRESS')
@@ -269,7 +269,7 @@ public class OrderProjectionService {
             return Outcome.DUPLICATE;
         }
 
-        // 2. Khóa aggregate để serialize các sự kiện khác ID cùng order.
+        // 2. Lock aggregate row to serialize different-ID events for the same order.
         List<CurrentOrder> rows = jdbc.query("""
             SELECT state, last_version
               FROM order_projection
@@ -280,29 +280,29 @@ public class OrderProjectionService {
                 event.orderId());
 
         if (rows.isEmpty()) {
-            // Rollback marker: cần sự kiện tạo order hoặc đồng bộ lại nguồn.
+            // Roll back marker: requires order creation event or source resync.
             throw new IllegalStateException(
-                    "Chưa tồn tại projection: " + event.orderId());
+                    "Projection does not exist yet: " + event.orderId());
         }
 
         CurrentOrder current = rows.get(0);
         Outcome result;
         String nextState = current.state();
 
-        // 3. Stale: version đã có quyết định, kể cả event ID khác.
+        // 3. Stale: version already decided, even with a different event ID.
         if (event.version() <= current.version()) {
             result = Outcome.STALE;
         } else {
-            // Đây là stream delta yêu cầu liên tục từng version.
+            // Contiguous delta stream requiring every sequential version.
             if (event.version() != current.version() + 1) {
-                // Exception rollback marker: không ghi nhận là đã xử lý.
+                // Exception rolls back marker: do not record as processed.
                 throw new IllegalStateException(
-                        "Thiếu version trước " + event.version()
-                        + " cho " + event.orderId()
-                        + ", hiện tại " + current.version());
+                        "Missing version prior to " + event.version()
+                        + " for " + event.orderId()
+                        + ", current " + current.version());
             }
 
-            // 4. Hết hạn hoặc không còn phù hợp với state hiện tại.
+            // 4. Expired or incompatible with current state.
             if (event.expiresAt() != null
                     && !event.expiresAt().isAfter(Instant.now(clock))) {
                 result = Outcome.EXPIRED;
@@ -322,12 +322,12 @@ public class OrderProjectionService {
                     result = Outcome.OBSOLETE;
                 }
             } else {
-                // Không ack một type chưa biết như thể xử lý thành công.
+                // Do not ack an unknown type as if processed successfully.
                 throw new IllegalArgumentException(
-                        "Event type không hỗ trợ: " + event.type());
+                        "Unsupported event type: " + event.type());
             }
 
-            // 5. Version phản ánh event đã được quyết định, dù no-op.
+            // 5. Version reflects the decided event, even when no-op.
             jdbc.update("""
                 UPDATE order_projection
                    SET state = ?, last_version = ?, updated_at = now()
@@ -335,7 +335,7 @@ public class OrderProjectionService {
                 """, nextState, event.version(), event.orderId());
         }
 
-        // 6. Chỉ commit marker khi transaction và các bước trên thành công.
+        // 6. Commit marker only when the transaction and steps above succeed.
         jdbc.update("""
             UPDATE consumed_events
                SET outcome = ?, decided_at = now()
@@ -347,7 +347,7 @@ public class OrderProjectionService {
 }
 ```
 
-Spring Boot có thể đăng ký clock để dễ kiểm thử thời hạn:
+Spring Boot can register a clock bean for deterministic deadline testing:
 
 ```java
 import java.time.Clock;
@@ -363,13 +363,13 @@ class TimeConfig {
 }
 ```
 
-**Tại sao dùng cả unique key lẫn `SELECT ... FOR UPDATE`?** Unique key ngăn hai thread áp dụng **cùng eventId**. Row lock đảm bảo hai event **khác eventId nhưng cùng orderId** không đồng thời đọc cùng `last_version` rồi ghi đè nhau. Khi instance A giữ transaction và instance B chạm cùng key, DB sẽ phối hợp lock/unique conflict, cho phép B nhìn thấy kết quả đã commit hoặc phải thử lại khi có deadlock/timeout.
+**Why use both a unique key and `SELECT ... FOR UPDATE`?** The unique key prevents two threads from applying **the same `eventId`**. The row lock ensures two events with **different `eventId`s for the same `orderId`** do not concurrently read the same `last_version` and overwrite each other. When instance A holds the transaction and instance B touches the same key, the DB coordinates locks/unique conflicts, allowing B to see committed results or retry on deadlock/timeout.
 
-`IN_PROGRESS` chỉ được insert **bên trong** transaction, sau đó cập nhật thành outcome trước commit. Nếu bất kỳ bước nào ném RuntimeException, cả marker lẫn projection rollback. Không triển khai marker kiểu “ghi `processed=true` trước rồi xử lý DB ở một transaction khác” vì khi tiến trình chết giữa chừng, redelivery sẽ bị bỏ qua sai.
+`IN_PROGRESS` is inserted **inside** the transaction and updated to the outcome before commit. If any step throws a `RuntimeException`, both the marker and projection roll back. Never implement markers as "write `processed=true` first, then update DB in a separate transaction," because if the process dies midway, redeliveries would be wrongly skipped.
 
-**Giới hạn của ví dụ:** khi message cùng `eventId` nhưng payload khác, unique key sẽ coi là duplicate. Hợp đồng producer phải đảm bảo `eventId` bất biến; hệ thống quan trọng nên lưu thêm hash/producer và phát cảnh báo khi phát hiện cùng ID nhưng dữ liệu không nhất quán.
+**Limitation of this example:** if two messages share the same `eventId` with different payloads, the unique key treats the second as a duplicate. The producer contract must guarantee `eventId` immutability; critical systems should also store a payload hash/producer ID and alert when identical IDs carry inconsistent data.
 
-### 7.3. Listener: ack các trường hợp no-op, reject lỗi thật
+### 7.3. Listener: ack no-op cases, reject real errors
 
 ```java
 package example.orders;
@@ -398,7 +398,7 @@ public class OrderProjectionListener {
             event = mapper.readValue(json, OrderEvent.class);
         } catch (JsonProcessingException ex) {
             throw new AmqpRejectAndDontRequeueException(
-                    "JSON message không hợp lệ", ex);
+                    "Invalid JSON message", ex);
         }
 
         if (event.eventId() == null || event.eventId().isBlank()
@@ -407,11 +407,11 @@ public class OrderProjectionListener {
                 || !("ORDER_CONFIRMED".equals(event.type())
                         || "ORDER_CANCELLED".equals(event.type()))) {
             throw new AmqpRejectAndDontRequeueException(
-                    "Thiếu field hoặc event type không hỗ trợ");
+                    "Missing field or unsupported event type");
         }
 
-        // Kết quả APPLIED, DUPLICATE, STALE, EXPIRED, OBSOLETE
-        // đều là quyết định nghiệp vụ đã hoàn tất -> trả về bình thường.
+        // Outcomes APPLIED, DUPLICATE, STALE, EXPIRED, OBSOLETE
+        // are all completed business decisions -> return normally.
         Outcome outcome = service.apply(event);
         System.out.printf("event=%s order=%s outcome=%s%n",
                 event.eventId(), event.orderId(), outcome);
@@ -419,145 +419,145 @@ public class OrderProjectionListener {
 }
 ```
 
-Với listener container `AcknowledgeMode.AUTO`, nếu `service.apply(...)` **trả về bình thường sau DB commit**, Spring AMQP ack message. Nếu method ném exception, container reject/nack theo chính sách `defaultRequeueRejected` và error handler; ví dụ cấu hình `false` đưa message thất bại đến DLQ nếu đã có route.
+With an `AcknowledgeMode.AUTO` listener container, if `service.apply(...)` **returns normally after DB commit**, Spring AMQP acks the message. If the method throws an exception, the container rejects/nacks according to `defaultRequeueRejected` and its error handler; setting `false` routes failed messages to the DLQ if configured.
 
-Trong ví dụ, **GAP**, thiếu projection hoặc lỗi database đều ném exception và đi vào DLQ để chờ kiểm tra/phát lại có kiểm soát. Đây là quy tắc demo nhằm tránh vòng requeue nóng; production nên phân biệt **khoảng trống có thể khôi phục** với **message poison**, dùng delayed retry/parking queue riêng và giới hạn số lần thử. Không được nhầm DLQ với “đã xử lý thành công”.
+In this example, a **GAP**, missing projection, or database error throws an exception and goes to the DLQ for controlled inspection/replay. This is a demo choice to prevent hot requeue loops; production should separate **recoverable gaps** from **poison messages**, using a dedicated delayed-retry/parking queue and capped attempts. Never confuse a DLQ with "processed successfully."
 
-## 8. Kiểm thử các tình huống theo thứ tự
+## 8. Testing Sequential Scenarios
 
-Sử dụng `RabbitTemplate` hoặc Management UI để publish JSON tới default exchange với routing key `orders.projection.q`:
+Use `RabbitTemplate` or the Management UI to publish JSON to the default exchange with routing key `orders.projection.q`:
 
 ```java
-// Trong service/test runner có inject RabbitTemplate:
+// Inside a service/test runner with injected RabbitTemplate:
 rabbitTemplate.convertAndSend("", "orders.projection.q", json);
 ```
 
-### 8.1. Apply rồi nhận bản sao
+### 8.1. Apply then receive duplicate
 
-Gửi event v1:
+Send event v1:
 
 ```json
 {"eventId":"evt-101","orderId":"ORDER-1001","version":1,
  "type":"ORDER_CONFIRMED","occurredAt":"2026-11-26T01:00:00Z","expiresAt":null}
 ```
 
-DB: `ORDER-1001 → CONFIRMED, last_version=1`; marker `evt-101 → APPLIED`. Gửi lại **nguyên JSON đó**: unique key làm service trả `DUPLICATE`, không cập nhật đơn lần nữa và listener ack.
+DB: `ORDER-1001 → CONFIRMED, last_version=1`; marker `evt-101 → APPLIED`. Resend the **exact same JSON**: the unique key causes the service to return `DUPLICATE`, skips updating the order again, and the listener acks.
 
-### 8.2. Đơn bị hủy rồi nhận event cũ
+### 8.2. Order cancelled then old event arrives
 
-Gửi `evt-102` version 2, type `ORDER_CANCELLED`: `ORDER-1001 → CANCELLED, last_version=2`.
+Send `evt-102` version 2, type `ORDER_CANCELLED`: `ORDER-1001 → CANCELLED, last_version=2`.
 
-Tiếp tục gửi event khác ID nhưng version 1:
+Next send an event with a different ID but version 1:
 
 ```json
 {"eventId":"evt-101-republished","orderId":"ORDER-1001","version":1,
  "type":"ORDER_CONFIRMED","occurredAt":"2026-11-26T01:00:00Z","expiresAt":null}
 ```
 
-Kết quả `STALE`; trạng thái vẫn `CANCELLED`. Đây là lớp bảo vệ thứ hai khi producer vô tình phát một sự kiện logic với **ID mới** nhưng version cũ.
+Result is `STALE`; state stays `CANCELLED`. This is the second line of defense when a producer accidentally emits a logical event with a **new ID** and an older version.
 
-### 8.3. Sự kiện mới nhưng không còn phù hợp
+### 8.3. Newer event that is no longer valid
 
-Gửi version 3 với type `ORDER_CONFIRMED`, eventId `evt-103`. Vì đơn đã `CANCELLED`, kết quả `OBSOLETE`, trạng thái giữ `CANCELLED`, nhưng `last_version=3` để tránh kẹt các event phiên bản tiếp theo.
+Send version 3 with type `ORDER_CONFIRMED`, `eventId` `evt-103`. Since the order is already `CANCELLED`, the outcome is `OBSOLETE`, state stays `CANCELLED`, yet `last_version=3` so subsequent event versions do not stall.
 
-### 8.4. Sự kiện quá hạn
+### 8.4. Expired event
 
-Gửi version 4, eventId `evt-104`, type `ORDER_CONFIRMED`, `expiresAt` là thời điểm trong quá khứ. Kết quả `EXPIRED` và `last_version=4`; không mở lại đơn. Dùng clock cố định trong automated test thay vì phụ thuộc thời gian chạy thực tế.
+Send version 4, `eventId` `evt-104`, type `ORDER_CONFIRMED`, with `expiresAt` in the past. Outcome is `EXPIRED` and `last_version=4`; the order is not reopened. Use a fixed clock in automated tests instead of depending on wall-clock execution time.
 
-### 8.5. Sự kiện đến trước phiên bản cần thiết
+### 8.5. Event arriving before a required prior version
 
-Với `ORDER-2001` đang có `last_version=0`, gửi **v2 trước v1**:
+With `ORDER-2001` at `last_version=0`, send **v2 before v1**:
 
 ```json
 {"eventId":"evt-202","orderId":"ORDER-2001","version":2,
  "type":"ORDER_CANCELLED","occurredAt":"2026-11-26T02:02:00Z","expiresAt":null}
 ```
 
-Service ném exception báo thiếu version 1; transaction rollback nên **không lưu marker evt-202**. Với cấu hình demo, message đi vào `orders.projection.dlq`. Sau đó gửi `evt-201` version 1 type `ORDER_CONFIRMED`, chờ apply thành công; lúc này mới **replay có kiểm soát** `evt-202` từ DLQ. Kết quả cuối: `CANCELLED, last_version=2`.
+The service throws an exception reporting missing version 1; the transaction rolls back so **no `evt-202` marker is saved**. Under the demo configuration, the message goes to `orders.projection.dlq`. Next send `evt-201` version 1 type `ORDER_CONFIRMED`, wait for it to apply; only then perform a **controlled replay** of `evt-202` from the DLQ. Final result: `CANCELLED, last_version=2`.
 
-Nếu consumer tự ack `evt-202` trước khi v1 đến, business delta có thể bị mất. Nếu consumer lập tức requeue v2 vô hạn, queue và worker có thể rơi vào vòng lặp nóng. Chính sách delay/parking cần rõ ràng.
+If the consumer blindly acked `evt-202` before v1 arrived, a business delta could be lost. If the consumer immediately requeued v2 endlessly, the queue and worker would enter a hot loop. A clear delay/parking policy is essential.
 
-## 9. Thiết kế retry, DLQ và xử lý sự kiện lâu ngày
+## 9. Designing Retries, DLQs, and Handling Late-Arriving Events
 
-| Loại lỗi | Thao tác phù hợp | Không nên |
+| Error type | Appropriate action | What NOT to do |
 | --- | --- | --- |
-| Duplicate/stale | Commit no-op + ack; ghi metric. | Nack/requeue vì không có gì mới để retry. |
-| Obsolete/expired theo quy tắc rõ ràng | Ghi outcome, commit + ack; lưu audit nếu cần. | Cố áp dụng lại cho đến khi side effect xảy ra. |
-| Thiếu version trước | Đưa vào **parking queue** hoặc delayed retry có giới hạn; đồng bộ lại nguồn nếu thiếu lâu. | Requeue tức thì mãi mãi. |
-| DB lỗi tạm thời | Rollback, exponential backoff, retry giới hạn; DLQ khi vượt ngân sách. | Ack trước khi DB commit hoặc gửi lỗi mất dấu. |
-| Payload không thể hiểu / schema sai | Reject không requeue, DLQ và cảnh báo. | Retry vô hạn cùng một payload không thay đổi. |
-| Business invariant vi phạm bất ngờ | Phân biệt **expected obsolete** với lỗi dữ liệu cần điều tra. | Gộp mọi ngoại lệ vào “bỏ qua thành công”. |
+| Duplicate / stale | Commit no-op + ack; record metric. | Nack/requeue when there is nothing new to retry. |
+| Obsolete / expired per explicit rule | Record outcome, commit + ack; store audit if needed. | Keep retrying until a side effect occurs. |
+| Missing prior version | Move to **parking queue** or bounded delayed retry; resync from source if missing long-term. | Immediate infinite requeue. |
+| Transient DB failure | Roll back, exponential backoff, bounded retry; DLQ when budget exhausted. | Ack before DB commit or drop errors silently. |
+| Unparseable payload / invalid schema | Reject without requeue, DLQ, and alert. | Retry the unchanged broken payload forever. |
+| Unexpected business invariant violation | Distinguish **expected obsolete** from data corruption needing investigation. | Lump all exceptions into "ignore as success." |
 
-DLQ và retry queue phục vụ **hai mục đích khác nhau**. Retry queue chứa message đang có kế hoạch thử lại; DLQ giữ message cần xử lý ngoại lệ hoặc điều tra. Một cách phổ biến là retry queue có TTL và DLX trả về work queue, nhưng phải lưu **retry count** theo hợp đồng rõ ràng, tránh vòng lặp vĩnh viễn; với nhiều cấp delay, thiết kế nhiều queue/policy tương ứng. Lưu ý RabbitMQ có hành vi/quy định riêng đối với quorum queue và giới hạn số lần delivery, có thể thay đổi theo phiên bản broker; không dựa duy nhất vào header `redelivered` hay số lần nack để làm retry counter.
+DLQs and retry queues serve **two different purposes**. A retry queue holds messages scheduled for another attempt; a DLQ holds messages needing exception handling or investigation. A common pattern is a retry queue with TTL and a DLX routing back to the work queue, while tracking an explicit **retry count** to avoid infinite loops; for tiered delays, design matching queues/policies. Note that RabbitMQ has specific behaviors/rules for quorum queues and delivery limits that vary by broker version; never rely solely on the `redelivered` header or nack count as a retry counter.
 
-Đối với event “đến quá muộn”, quy tắc còn phụ thuộc **retention window**:
+For "very late" events, rules also depend on the **retention window**:
 
-- Nếu nguồn lưu event và hỗ trợ replay: giữ `processed_events` đủ lâu so với khoảng thời gian replay tối đa, hoặc dùng version/watermark để bảo vệ.
-- Nếu sự kiện liên quan đến tổng tiền hay hành động có tính pháp lý: đừng tự ý xóa dấu vết hoặc bỏ qua vì `occurredAt` “quá cũ”; quyết định phải bám quy tắc nghiệp vụ.
-- Nếu event ID bị phát lại với payload khác: cảnh báo producer vi phạm hợp đồng, không coi như duplicate bình thường.
-- Nếu số version “nhảy cóc” do nguồn hợp lệ gửi snapshot: thay đổi thuật toán để kiểm tra snapshot/version và áp dụng **chính sách được xác nhận**; không dùng quy tắc `version == last+1` của delta stream.
+- If the source stores events and supports replay: keep `processed_events` at least as long as the maximum replay horizon, or use versions/watermarks for protection.
+- If the event involves monetary totals or legal obligations: never arbitrarily drop markers or skip events just because `occurredAt` looks "too old"; follow business rules.
+- If an event ID is replayed with a different payload: alert on a producer contract violation rather than treating it as a normal duplicate.
+- If version numbers "jump" because a valid source emits snapshots: update the algorithm to inspect snapshots/versions and apply an **explicitly approved policy** instead of the delta stream's `version == last+1` rule.
 
-## 10. Đảm bảo đầu cuối: ack, transaction, publisher confirms và outbox
+## 10. End-to-End Guarantees: Ack, Transactions, Publisher Confirms, and Outbox
 
-Hai tình huống hỏng phổ biến:
+Two common failure scenarios:
 
 ```text
 Consumer:
-  Nhận event -> cập nhật DB COMMIT -> đứt kết nối trước ACK
-  => Broker có thể redeliver: eventId + version giúp xử lý idempotent.
+  Receive event -> DB update COMMIT -> disconnect before ACK
+  => Broker may redeliver: eventId + version keep processing idempotent.
 
 Producer:
-  Gửi message -> broker nhận nhưng producer mất confirm -> retry publish
-  => Broker có thể chứa nhiều bản sao logic: consumer vẫn phải idempotent.
+  Send message -> broker accepts but producer loses confirm -> retry publish
+  => Broker may hold multiple logical copies: consumer must still be idempotent.
 ```
 
-`@Transactional` bao quanh service bảo đảm **marker và projection** commit/rollback trong một transaction DB; nó **không cung cấp distributed transaction** giữa PostgreSQL và RabbitMQ. Dùng `channelTransacted`/transaction synchronization có thể cải thiện phối hợp nhưng vẫn không đạt exactly-once xuyên hai hệ thống khi xảy ra lỗi giữa các bước commit.
+`@Transactional` around the service guarantees **marker and projection** commit/roll back in one DB transaction; it **does not provide a distributed transaction** across PostgreSQL and RabbitMQ. Using `channelTransacted`/transaction synchronization can improve coordination, yet still cannot achieve cross-system exactly-once when failures strike between commit steps.
 
-Nếu consumer sau khi xử lý còn phải publish sự kiện mới, hãy cân nhắc **Transactional Outbox**: trong một transaction DB, cập nhật projection, marker và chèn `outbox_events`; một publisher riêng phát các outbox event với publisher confirms và retry. Publisher vẫn có thể gửi trùng khi mất confirm, vì thế **downstream consumer cũng cần idempotency**.
+If the consumer must also emit a new event after processing, consider a **Transactional Outbox**: in a single DB transaction, update the projection, write the marker, and insert into `outbox_events`; a separate publisher dispatches outbox events using publisher confirms and retries. The publisher can still send duplicates if confirms are lost, so **downstream consumers need idempotency too**.
 
-Các yêu cầu độ tin cậy khác:
+Other reliability requirements:
 
-- **Ordering:** nếu business logic thực sự đòi thứ tự, nên phân vùng theo `aggregateId` hoặc dùng cơ chế ordering/sequencing ở consumer. Chỉ tăng `prefetch`, tạo thêm consumer hoặc chuyển sang quorum queue không tự bảo đảm xử lý nghiệp vụ theo đúng thứ tự mọi lúc.
-- **Concurrency:** row lock hoặc optimistic update `WHERE last_version = ?` bảo vệ khỏi hai event khác nhau cùng sửa trạng thái; xử lý deadlock/lock timeout với retry có giới hạn.
-- **Observability:** log `eventId`, `orderId`, `version`, `outcome`, `correlationId`; metric đếm duplicate/stale/obsolete/expired/gap, độ trễ từ `occurredAt` đến lúc xử lý, DLQ depth, unacked, thời gian DB transaction. Không dùng eventId/orderId làm **metric label** có cardinality cao.
-- **Replay:** phát lại từ DLQ cần quyền vận hành, giới hạn tốc độ, giám sát và quy tắc tránh tái thực hiện tác vụ không hồi phục.
+- **Ordering:** if business logic truly requires ordering, partition by `aggregateId` or implement consumer-side ordering/sequencing. Increasing `prefetch`, adding consumers, or switching to quorum queues does not by itself guarantee in-order business processing.
+- **Concurrency:** row locks or optimistic updates (`WHERE last_version = ?`) protect against two distinct events mutating state simultaneously; handle deadlocks/lock timeouts with bounded retries.
+- **Observability:** log `eventId`, `orderId`, `version`, `outcome`, and `correlationId`; emit metrics counting duplicate/stale/obsolete/expired/gap outcomes, latency from `occurredAt` to processing, DLQ depth, unacked counts, and DB transaction duration. Never use `eventId`/`orderId` as high-cardinality **metric labels**.
+- **Replay:** replaying from a DLQ requires operational authorization, rate limits, monitoring, and safeguards against re-running irreversible actions.
 
-## 11. Lỗi thiết kế thường gặp và cách sửa
+## 11. Common Design Mistakes and How to Fix Them
 
-### Sai: kiểm tra trùng bằng cách SELECT rồi INSERT riêng rẽ
+### Wrong: checking duplicates via separate SELECT then INSERT
 
 ```java
-// Không an toàn khi có hai consumer cùng xử lý một event.
+// Unsafe when two consumers process an event concurrently.
 if (!repository.existsByEventId(eventId)) {
     chargePayment();
     repository.save(new ProcessedEvent(eventId));
 }
 ```
 
-Hai consumer có thể đều nhìn thấy `false` trước khi bên nào insert. Cần **unique constraint** trên event ID và bao bọc thao tác nghiệp vụ trong transaction phù hợp. Với hiệu ứng ngoài DB như gửi email hoặc gọi cổng thanh toán, cần idempotency key ở **hệ thống đích** hoặc một workflow durable/outbox; unique marker nội bộ không thể rollback một giao dịch thanh toán bên ngoài đã xảy ra.
+Two consumers can both observe `false` before either inserts. Use a **unique constraint** on event ID and wrap the business work in an appropriate transaction. For non-DB side effects like sending emails or calling payment gateways, use an idempotency key at the **target system** or a durable workflow/outbox; an internal unique marker cannot roll back an external payment transaction that already occurred.
 
-### Sai: quyết định “mới nhất” chỉ bằng thời gian
+### Wrong: determining "latest" solely by timestamp
 
 ```java
-// Không nên coi timestamp cao hơn luôn là version nghiệp vụ mới hơn.
+// Never treat a newer timestamp as always meaning a newer business version.
 if (event.occurredAt().isAfter(current.updatedAt())) {
     apply(event);
 }
 ```
 
-Clock của các producer có thể lệch, sự kiện có thể được nhập lại từ quá khứ, còn `updatedAt` của projection có thể thay đổi chỉ vì replay/maintenance. Ưu tiên **monotonic version/sequence** do nguồn nghiệp vụ cấp. Khi chỉ có timestamp, cần xác định rõ conflict resolution theo domain.
+Producer clocks can skew, historical events can be re-ingested, and projection `updatedAt` can change during replays/maintenance. Prefer a **monotonic version/sequence** assigned by the business source. When only timestamps exist, define explicit domain conflict-resolution rules.
 
-### Sai: mọi event cũ đều vào DLQ
+### Wrong: sending every old event to the DLQ
 
-`STALE` và `DUPLICATE` thường là kết quả **đúng như dự kiến** trong hệ thống at-least-once. Nếu đưa hết vào DLQ, hệ thống sẽ tạo nhiễu và tăng khối lượng xử lý thủ công. Chỉ đưa vào DLQ những trường hợp chưa xử lý được an toàn hoặc cần điều tra.
+`STALE` and `DUPLICATE` are usually **expected outcomes** in an at-least-once system. Routing all of them to a DLQ creates alert noise and manual toil. Only send cases to the DLQ that cannot be safely handled or require investigation.
 
-### Sai: tự `basicAck` trước khi commit DB
+### Wrong: calling `basicAck` manually before DB commit
 
-Nếu listener ack trước rồi DB rollback, message có thể biến mất dù cập nhật không thành công. Với `@RabbitListener` đồng bộ và `AcknowledgeMode.AUTO`, hãy để listener trả về sau khi transaction service đã hoàn tất. Nếu chuyển sang `MANUAL` hoặc listener trả `Mono`, phải thiết kế lại rõ ràng thời điểm ack/nack; các chế độ đó có ngữ nghĩa khác.
+If the listener acks first and the DB rolls back, the message can vanish even though the update failed. With synchronous `@RabbitListener` and `AcknowledgeMode.AUTO`, let the listener return only after the service transaction completes. If switching to `MANUAL` or returning `Mono`, explicitly redesign ack/nack timing; those modes carry different semantics.
 
-## 12. Bài thực hành và câu hỏi tự đánh giá
+## 12. Hands-On Lab and Self-Check Questions
 
-**Bài thực hành:** chạy cùng topology và schema ở trên, gửi các event theo mục 8 rồi xác minh bằng:
+**Lab:** run with the topology and schema above, send the events from section 8, and verify using:
 
 ```sql
 SELECT order_id, state, last_version
@@ -571,31 +571,31 @@ FROM consumed_events ORDER BY decided_at, event_id;
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged
 ```
 
-Kết quả dự kiến đối với `ORDER-1001` sau v1, v2, bản cũ, v3 obsolete và v4 expired: `state=CANCELLED`, `last_version=4`, không có side effect lặp. `ORDER-2001` khi nhận v2 trước v1 phải để v2 chờ xử lý lại; sau khi apply v1 và replay v2, `state=CANCELLED` và `last_version=2`.
+Expected results for `ORDER-1001` after v1, v2, stale copy, obsolete v3, and expired v4: `state=CANCELLED`, `last_version=4`, no duplicate side effects. For `ORDER-2001`, receiving v2 before v1 must hold v2 for retry; after applying v1 and replaying v2, `state=CANCELLED` and `last_version=2`.
 
-Câu hỏi:
+Questions:
 
-1. Vì sao `deliveryTag` và cờ `redelivered` không thay thế được `eventId`?
-2. Khi `eventId` mới nhưng `version` nhỏ hơn phiên bản đã quyết định, nên ack hay retry? Vì sao?
-3. Khi event version 8 đến trong lúc projection đang ở version 5, cách xử lý khác nhau thế nào giữa **delta event** và **snapshot event**?
-4. Vì sao một event không còn phù hợp vẫn có thể cần cập nhật `last_version`?
-5. DB đã commit, broker chưa nhận ack rồi consumer bị dừng. Cơ chế nào ngăn side effect lặp khi chạy lại?
-6. Khi consumer phát thêm message mới sau khi ghi DB, vì sao outbox và publisher confirm chưa loại bỏ nhu cầu idempotency?
+1. Why can `deliveryTag` and the `redelivered` flag not replace `eventId`?
+2. When `eventId` is new but `version` is lower than the already-decided version, should you ack or retry? Why?
+3. When event version 8 arrives while the projection is at version 5, how does handling differ between a **delta event** and a **snapshot event**?
+4. Why might an obsolete event still need to update `last_version`?
+5. The DB committed, the broker did not receive ack, and the consumer stopped. Which mechanism prevents duplicate side effects upon restart?
+6. When a consumer emits a new message after writing to the DB, why do outbox and publisher confirms not eliminate the need for idempotency?
 
-**Gợi ý đáp án:** (1) Delivery tag là định danh theo channel còn cờ redelivered không chứng minh hiệu ứng nghiệp vụ; (2) thường commit no-op + ack vì event đã cũ; (3) delta cần xử lý/khôi phục khoảng trống, snapshot đầy đủ có thể cho phép bỏ qua khoảng trống theo chính sách; (4) để các phiên bản sau không bị coi là thiếu event đã có quyết định; (5) unique eventId cùng transaction DB và version/state guard; (6) publisher có thể retry sau khi broker đã nhận event nhưng confirm bị mất, nên downstream vẫn gặp bản sao.
+**Suggested answers:** (1) `deliveryTag` is channel-scoped and `redelivered` does not prove business effects; (2) usually commit a no-op + ack since the event is already stale; (3) deltas need gap recovery/waiting, whereas full snapshots can allow skipping gaps per policy; (4) so subsequent versions are not treated as missing an already-decided event; (5) unique `eventId` within the DB transaction plus version/state guards; (6) the publisher can retry after the broker accepted the event if the confirm was lost, so downstream still sees duplicates.
 
-## 13. Tóm tắt
+## 13. Summary
 
-Consumer Spring AMQP đáng tin cậy **không chỉ xử lý message nhận được**, mà phải **quyết định có nên áp dụng sự kiện vào trạng thái hiện tại hay không**. Sử dụng khóa `eventId` và unique constraint để chống duplicate; `aggregateVersion` cùng row lock để xử lý late/out-of-order; invariant trạng thái và `expiresAt` để bỏ qua event obsolete/expired. Các kết quả bỏ qua hợp lệ vẫn cần được commit/ack; lỗi tạm thời hoặc khoảng trống phiên bản cần retry/parking có kiểm soát, còn lỗi dữ liệu đi DLQ để điều tra.
+A reliable Spring AMQP consumer **does not merely process incoming messages**—it must **decide whether an event should still be applied to current state**. Use `eventId` keys with unique constraints against duplicates; `aggregateVersion` with row locks for late/out-of-order events; and state invariants plus `expiresAt` to skip obsolete/expired events. Valid skip outcomes must still be committed/acked; transient errors or version gaps require controlled retries/parking, while malformed data goes to a DLQ for investigation.
 
-Kết hợp nguyên tắc này với `RabbitTemplate`, `@RabbitListener`, publisher confirms, transaction DB, retry, DLQ, outbox và quan sát sẽ giúp hệ thống xử lý bất đồng bộ duy trì **at-least-once nhưng idempotent**, thay vì dựa vào một giả định “message luôn đến đúng một lần và đúng thứ tự”.
+Combining these rules with `RabbitTemplate`, `@RabbitListener`, publisher confirms, DB transactions, retries, DLQs, outboxes, and observability keeps asynchronous pipelines **at-least-once yet idempotent**, rather than relying on the false assumption that "messages always arrive once and in order."
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack, redelivery, requeue và publisher confirms.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): giới hạn bảo đảm ordering trong các cấu hình consumer/requeue khác nhau.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): điều kiện dead-letter, DLX và routing.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limit, redelivery và at-least-once dead-lettering.
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, retry và error handling.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): acknowledge mode, prefetch, concurrency và requeue policy.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): ranh giới transaction và rollback trong Spring.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack, redelivery, requeue, and publisher confirms.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): ordering guarantee limits across different consumer/requeue setups.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering conditions, DLX, and routing.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits, redelivery, and at-least-once dead-lettering.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, retries, and error handling.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): acknowledge modes, prefetch, concurrency, and requeue policies.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction boundaries and rollback in Spring.

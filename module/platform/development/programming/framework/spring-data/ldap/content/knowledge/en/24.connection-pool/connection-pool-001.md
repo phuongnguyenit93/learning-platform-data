@@ -1,85 +1,85 @@
-# Chi phí tạo LDAP context và mục đích của pool
+# Cost of Creating an LDAP Context and the Purpose of Pooling
 
-Trong **Spring Data LDAP**, ứng dụng Java có thể truy vấn dịch vụ thư mục LDAP bằng `LdapRepository` hoặc `LdapTemplate`, ánh xạ entry trong cây DN thành đối tượng Java và thực hiện các thao tác đọc/ghi. Tuy nhiên, trước khi server xử lý một filter như `(&(objectClass=inetOrgPerson)(uid=lan))`, phía ứng dụng cần có một **LDAP context** thích hợp để giao tiếp với directory. Việc tạo và hủy context liên tục có thể trở thành chi phí đáng kể khi nhiều request cùng truy cập LDAP.
+In **Spring Data LDAP**, a Java application can query an LDAP directory service using `LdapRepository` or `LdapTemplate`, map entries in the DN tree to Java objects, and perform read/write operations. However, before the server processes a filter such as `(&(objectClass=inetOrgPerson)(uid=lan))`, the application side needs an appropriate **LDAP context** to communicate with the directory. Continuously creating and destroying contexts can become a significant overhead when many requests access LDAP concurrently.
 
-**Connection pool** giữ lại các context/kết nối có thể tái sử dụng để giảm chi phí thiết lập lặp đi lặp lại, giới hạn số tài nguyên được sử dụng đồng thời và quản lý tình trạng kết nối. Bài học giải thích vì sao tạo context có thể tốn thời gian, pool hoạt động thế nào, lúc nào nên dùng và những điều kiện cần kiểm soát.
+A **connection pool** retains reusable contexts/connections to reduce repeated setup costs, limit the number of resources used concurrently, and manage connection health. This lesson explains why creating a context can be time-consuming, how a pool works, when to use it, and what conditions need to be controlled.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `DirContext`, `ContextSource`, kết nối LDAP bên dưới và entry có DN trong thư mục.
-- Phân tích chi phí của TCP, TLS, LDAP bind và các thao tác khởi tạo trong mỗi lượt truy cập.
-- Mô tả vòng đời **borrow → use → close/return → reuse** và lợi ích của pool khi nhiều request đọc LDAP.
-- Nhận biết giới hạn của pool, tình huống kết nối lỗi/hết hạn, pool cạn và nguy cơ khi tái sử dụng phiên có danh tính người dùng thay đổi.
-- Hiểu cách cấu hình một pool cho `LdapTemplate` và các repository Spring Data LDAP dùng chung một `ContextSource`.
+- Distinguish between `DirContext`, `ContextSource`, the underlying LDAP connection, and an entry with a DN in the directory.
+- Analyze the cost of TCP, TLS, LDAP bind, and initialization operations on each access.
+- Describe the **borrow → use → close/return → reuse** lifecycle and the benefits of pooling when many requests read from LDAP.
+- Recognize the limitations of pooling, scenarios with broken/expired connections, pool exhaustion, and the risks of reusing sessions when user identities change.
+- Understand how to configure a pool for `LdapTemplate` and Spring Data LDAP repositories sharing a single `ContextSource`.
 
-## 1. LDAP context là gì?
+## 1. What is an LDAP context?
 
-Trong Java, thư viện **JNDI** cung cấp giao diện `javax.naming.directory.DirContext` cho các thao tác thư mục như `search`, `lookup`, `bind`, `modifyAttributes` và `unbind`. Một `DirContext` mang theo ngữ cảnh truy cập LDAP: máy chủ, thông tin xác thực, cấu hình kết nối và điểm xuất phát để thực hiện các thao tác.
+In Java, the **JNDI** library provides the `javax.naming.directory.DirContext` interface for directory operations such as `search`, `lookup`, `bind`, `modifyAttributes`, and `unbind`. A `DirContext` carries the LDAP access context: the server, authentication credentials, connection configuration, and the starting point for executing operations.
 
-Spring LDAP xây dựng các tầng trừu tượng trên JNDI:
+Spring LDAP builds abstraction layers on top of JNDI:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **LDAP server** | Lưu entry, quản lý DN, `objectClass`, schema, quyền truy cập và thực thi truy vấn |
-| **LDAP connection** | Kênh giao tiếp tới server, thường qua TCP và có thể được bảo vệ bằng TLS |
-| **`DirContext`** | Đối tượng JNDI để gửi thao tác LDAP trong một ngữ cảnh cấu hình/xác thực |
-| **`ContextSource`** | Thành phần Spring LDAP cấp phát `DirContext` để dùng cho đọc, ghi hoặc xác thực |
-| **`LdapTemplate` / `LdapClient`** | Tầng gọi LDAP và quản lý phần lớn vòng đời context cho từng thao tác |
-| **Spring Data LDAP repository** | Tầng truy vấn/lưu entity được ánh xạ từ entry LDAP; phụ thuộc vào hạ tầng LDAP bên dưới |
+| **LDAP server** | Stores entries, manages DNs, `objectClass`, schema, access permissions, and executes queries |
+| **LDAP connection** | Communication channel to the server, usually over TCP and optionally secured with TLS |
+| **`DirContext`** | JNDI object used to send LDAP operations within a configured/authenticated context |
+| **`ContextSource`** | Spring LDAP component that allocates `DirContext` instances for reading, writing, or authentication |
+| **`LdapTemplate` / `LdapClient`** | Layer that invokes LDAP and manages most of the context lifecycle for each operation |
+| **Spring Data LDAP repository** | Layer that queries/persists entities mapped from LDAP entries; depends on the underlying LDAP infrastructure |
 
-**Không nên đồng nhất một đối tượng `DirContext` với một socket TCP độc lập.** Tùy JNDI provider, một context có thể tham chiếu tới kết nối được dùng chung hoặc tái sử dụng; việc kết nối thực tế đôi khi diễn ra khi tạo context, đôi khi chỉ khi thao tác đầu tiên cần liên lạc server. Pool của Spring LDAP quản lý việc mượn/trả các context đủ điều kiện sử dụng, còn provider và cấu hình quyết định cách socket được cấp phát.
+**Do not equate a `DirContext` object with an independent TCP socket.** Depending on the JNDI provider, a context may reference a shared or reused connection; actual connection establishment sometimes occurs when the context is created, and sometimes only when the first operation needs to contact the server. Spring LDAP's pool manages borrowing and returning eligible contexts, while the provider and configuration determine how sockets are allocated.
 
-Ví dụ, DN `uid=lan,ou=people,dc=example,dc=org` định danh một entry. Filter `(uid=lan)` xác định điều kiện tìm. `DirContext` là phương tiện để gửi yêu cầu tìm entry đó trong phạm vi search base/scope thích hợp; nó **không phải** entry hay DN.
+For example, the DN `uid=lan,ou=people,dc=example,dc=org` identifies an entry. The filter `(uid=lan)` specifies the search condition. `DirContext` is the means to send the request to find that entry within the appropriate search base/scope; it is **not** the entry or the DN.
 
-## 2. Vì sao tạo LDAP context có chi phí?
+## 2. Why is creating an LDAP context expensive?
 
-Khi ứng dụng lấy một context mới mà không có kết nối sẵn để tái sử dụng, các bước sau có thể phát sinh:
+When an application acquires a new context without an existing reusable connection available, the following steps may occur:
 
-1. **Định vị server:** phân giải tên miền qua DNS hoặc chọn một LDAP URL trong cấu hình; có thể có DNS cache hoặc danh sách server dự phòng.
-2. **Thiết lập kết nối mạng:** tạo TCP connection đến LDAP server, chịu độ trễ mạng, giới hạn socket và khả năng chấp nhận kết nối của server.
-3. **Thiết lập kênh bảo mật:** nếu dùng LDAPS hoặc StartTLS, thực hiện đàm phán TLS, trao đổi chứng chỉ, xác minh danh tính server và thiết lập khóa phiên; có thể có cơ chế tái sử dụng phiên TLS tùy stack.
-4. **Xác thực LDAP (bind):** gửi thông tin principal/credentials hoặc thực hiện cơ chế xác thực được cấu hình. Bind có thể yêu cầu nhiều lượt trao đổi hơn với các cơ chế phức tạp.
-5. **Khởi tạo trạng thái ngữ cảnh:** tạo đối tượng JNDI, chuẩn bị các thuộc tính môi trường và thực hiện những thao tác khởi tạo/kiểm tra cần thiết của ứng dụng.
-6. **Thực thi thao tác:** sau khi có context thích hợp mới gửi LDAP search, kiểm tra filter, quyền truy cập, tra cứu entry và giải mã kết quả.
+1. **Locating the server:** resolving the domain name via DNS or selecting an LDAP URL from configuration; there may be DNS caching or a list of fallback servers.
+2. **Establishing the network connection:** creating a TCP connection to the LDAP server, subject to network latency, socket limits, and the server's ability to accept connections.
+3. **Establishing a secure channel:** if using LDAPS or StartTLS, performing the TLS handshake, exchanging certificates, verifying the server's identity, and establishing session keys; TLS session resumption mechanisms may exist depending on the stack.
+4. **LDAP authentication (bind):** sending principal/credentials or executing the configured authentication mechanism. Binding may require multiple round trips for complex mechanisms.
+5. **Initializing context state:** instantiating the JNDI object, preparing environment properties, and performing any initialization/validation operations required by the application.
+6. **Executing the operation:** only after obtaining a suitable context is the LDAP search sent, the filter evaluated, access permissions checked, entries looked up, and results decoded.
 
-Không phải mọi bước đều xảy ra ở mỗi lần gọi, và thứ tự chính xác tùy JNDI provider, LDAP server và cấu hình. Một phần thời gian có thể phát sinh ở **lần dùng đầu tiên** thay vì ngay tại constructor của `DirContext`.
+Not every step occurs on every call, and the exact order depends on the JNDI provider, LDAP server, and configuration. Part of the time cost may occur on **first use** rather than inside the `DirContext` constructor itself.
 
-Có thể mô hình hóa để suy nghĩ về độ trễ:
+We can model this to reason about latency:
 
 ```text
-T_khong_pool ≈ T_chuan_bi_ket_noi + T_thao_tac_LDAP + T_xu_ly_ket_qua
+T_no_pool   ≈ T_connection_setup + T_LDAP_operation + T_result_processing
 
-T_co_pool    ≈ T_muon_context + T_kiem_tra_neu_bat
-             + T_thao_tac_LDAP + T_xu_ly_ket_qua + T_tra_context
+T_with_pool ≈ T_borrow_context + T_validation_if_enabled
+            + T_LDAP_operation + T_result_processing + T_return_context
 ```
 
-Trong đó `T_chuan_bi_ket_noi` có thể bao gồm DNS, TCP, TLS, bind. Khi pool không có context phù hợp, vẫn có thể phải trả chi phí tạo mới; do đó **pool không loại bỏ hoàn toàn việc mở kết nối**.
+Where `T_connection_setup` may include DNS, TCP, TLS, and bind. When the pool has no suitable context available, the cost of creating a new one may still be incurred; therefore, **a pool does not completely eliminate opening connections**.
 
-### Ví dụ độ trễ giả định
+### Hypothetical latency example
 
-Một dịch vụ tra cứu hồ sơ theo `uid` nhận nhiều request liên tiếp. Giả sử trong một môi trường kiểm thử, việc chuẩn bị kết nối và bind mất **40 ms**, còn search và ánh xạ kết quả mất **8 ms**:
+A service that looks up profiles by `uid` receives many consecutive requests. Suppose in a test environment, setting up the connection and binding takes **40 ms**, while searching and mapping the result takes **8 ms**:
 
-| Trạng thái | Chi phí minh họa | Tổng độ trễ gần đúng |
+| State | Illustrative cost | Approximate total latency |
 | --- | --- | --- |
-| Mỗi request phải mở và bind mới | 40 ms + 8 ms | 48 ms |
-| Mượn được context đã sẵn sàng trong pool | 1 ms + 8 ms | 9 ms |
-| Pool chưa có context hoặc context bị loại do lỗi | 40 ms + 8 ms + chi phí quản lý | Có thể tương đương hoặc cao hơn không dùng pool |
+| Each request must open and bind a new connection | 40 ms + 8 ms | 48 ms |
+| Borrowed a ready context from the pool | 1 ms + 8 ms | 9 ms |
+| Pool has no context yet or context evicted due to error | 40 ms + 8 ms + management overhead | May be equal to or higher than without pooling |
 
-**Các con số hoàn toàn giả định**, dùng để minh họa khoản thời gian có thể tiết kiệm, không phải benchmark hay cam kết hiệu năng của Spring LDAP. Với directory rất gần ứng dụng, tần suất truy cập thấp hoặc server phản hồi chậm vì truy vấn phức tạp, lợi ích thực tế có thể nhỏ hơn nhiều.
+**These numbers are purely hypothetical**, used to illustrate the potential time saved, not a benchmark or performance guarantee of Spring LDAP. With a directory very close to the application, low access frequency, or a server that responds slowly due to complex queries, the actual benefit may be much smaller.
 
-## 3. Vòng đời khi không có pool và khi có pool
+## 3. Lifecycle without a pool and with a pool
 
-### Không có pool dành riêng ở tầng ứng dụng
+### Without an application-level pool
 
 ```text
-Request A -> xin DirContext -> chuẩn bị kết nối/bind -> search -> close
-Request B -> xin DirContext -> chuẩn bị kết nối/bind -> search -> close
-Request C -> xin DirContext -> chuẩn bị kết nối/bind -> search -> close
+Request A -> request DirContext -> setup connection/bind -> search -> close
+Request B -> request DirContext -> setup connection/bind -> search -> close
+Request C -> request DirContext -> setup connection/bind -> search -> close
 ```
 
-Nếu JNDI provider không tự chia sẻ/tái sử dụng kết nối cho các context này, chi phí kết nối có thể lặp lại ở từng request. Việc gọi `close()` giải phóng tài nguyên của context; cách quản lý socket cụ thể còn phụ thuộc provider.
+If the JNDI provider does not automatically share/reuse connections for these contexts, connection costs may repeat on every request. Calling `close()` releases the context's resources; how the underlying socket is managed still depends on the provider.
 
-### Có pool của Spring LDAP
+### With a Spring LDAP pool
 
 ```text
                   ┌───────────────────────────┐
@@ -89,56 +89,56 @@ Request A ------> │      Context pool         │
                   └────────────┬──────────────┘
                                │ borrow ctx-1
                                v
-                       search với ctx-1
-                               │ close (trả về)
+                       search with ctx-1
+                               │ close (return)
                                v
-                  pool giữ ctx-1 để tái sử dụng
-                               │ borrow lần sau
+                  pool retains ctx-1 for reuse
+                               │ next borrow
                                v
-                     Request B dùng ctx-1
+                     Request B uses ctx-1
 ```
 
-Pool thực hiện các bước chính:
+The pool performs these main steps:
 
-- **Borrow:** cung cấp context nhàn rỗi phù hợp. Nếu chưa có, pool có thể tạo mới trong giới hạn đã cấu hình; nếu đạt giới hạn, caller có thể phải chờ hoặc nhận lỗi.
-- **Use:** `LdapTemplate` hoặc repository thực hiện search/CRUD bằng context được mượn. Entry trả về vẫn được xử lý theo schema, `objectClass`, DN và filter như bình thường.
-- **Return:** sau khi thao tác kết thúc và context được đóng qua lớp bọc của pool, tài nguyên hợp lệ được trả về danh sách nhàn rỗi. *Đóng context mượn từ pool* thường là thao tác trả về pool, không đồng nghĩa luôn đóng ngay TCP socket.
-- **Validate/evict:** tùy cấu hình, pool kiểm tra context trước khi cấp phát, khi trả lại hoặc trong thời gian nhàn rỗi; context lỗi có thể bị loại và thay thế khi cần.
-- **Shutdown:** khi ứng dụng dừng, pool giải phóng các tài nguyên mà nó quản lý.
+- **Borrow:** provides a suitable idle context. If none is available, the pool may create a new one within configured limits; if the limit is reached, the caller may have to wait or receive an error.
+- **Use:** `LdapTemplate` or the repository executes search/CRUD operations using the borrowed context. Returned entries are still processed according to schema, `objectClass`, DN, and filters as usual.
+- **Return:** after the operation finishes and the context is closed through the pool's wrapper, valid resources are returned to the idle list. *Closing a context borrowed from the pool* is usually a return-to-pool operation and does not necessarily mean immediately closing the TCP socket.
+- **Validate/evict:** depending on configuration, the pool checks contexts before lending, upon return, or while idle; broken contexts can be evicted and replaced when needed.
+- **Shutdown:** when the application stops, the pool releases the resources it manages.
 
-**Quan trọng:** một context đang được mượn không nên bị dùng đồng thời tùy tiện từ nhiều thread. Một request hoàn tất phải trả context; giữ context lâu hoặc quên `close()` làm pool nhanh chóng cạn tài nguyên.
+**Important:** a currently borrowed context must not be used concurrently by multiple threads arbitrarily. A completed request must return the context; holding onto a context for too long or forgetting to call `close()` will quickly exhaust the pool's resources.
 
-## 4. Pool giải quyết vấn đề gì và không giải quyết vấn đề gì?
+## 4. What problems does a pool solve and what does it not solve?
 
-| Vấn đề | Pool có giúp? | Giải thích |
+| Problem | Does pooling help? | Explanation |
 | --- | --- | --- |
-| Thiết lập TCP/TLS và LDAP bind lặp lại | **Có, khi tái sử dụng thành công** | Có thể tránh tạo lại kênh và phiên xác thực cho mỗi lần đọc/ghi |
-| Quá nhiều kết nối mở đồng thời | **Có** | Giới hạn số context active/idle và điều phối request chờ mượn |
-| Đột biến tải trong thời gian ngắn | **Có điều kiện** | Context sẵn có giúp giảm chi phí khởi tạo; pool cạn vẫn tạo hàng đợi |
-| Socket bị server/firewall đóng khi idle | **Có điều kiện** | Validation và loại context hỏng giúp giảm lỗi khi tái sử dụng |
-| Filter LDAP viết sai, sai search base hoặc schema | **Không** | Pool không thay đổi ngữ nghĩa truy vấn |
-| Search chậm vì thiếu index/quyền/schema | **Không** | Cần tối ưu truy vấn và cấu hình directory |
-| Mật khẩu sai, chứng chỉ TLS không tin cậy | **Không** | Cần sửa xác thực hoặc cấu hình TLS |
-| Lỗi mạng/LDAP server ngừng hoạt động | **Không loại bỏ được** | Có thể phát hiện context hỏng, nhưng không khiến server sẵn sàng trở lại |
+| Repeated TCP/TLS setup and LDAP bind | **Yes, when reuse succeeds** | Can avoid recreating the channel and authenticated session for each read/write |
+| Too many concurrently open connections | **Yes** | Limits active/idle contexts and coordinates requests waiting to borrow |
+| Short-term traffic spikes | **Conditionally** | Available contexts reduce initialization cost; an exhausted pool still queues requests |
+| Sockets closed by server/firewall while idle | **Conditionally** | Validation and eviction of broken contexts help reduce errors upon reuse |
+| Incorrect LDAP filter, wrong search base, or schema mismatch | **No** | Pooling does not change query semantics |
+| Slow searches due to missing indexes/permissions/schema | **No** | Requires query optimization and directory configuration |
+| Wrong password, untrusted TLS certificate | **No** | Requires fixing authentication or TLS configuration |
+| Network outage / LDAP server down | **Cannot eliminate** | Can detect broken contexts, but cannot bring the server back online |
 
-Pool là một cách **tiết kiệm chi phí khởi tạo và quản lý tài nguyên**, không phải cache kết quả search. Nếu entry `uid=lan` thay đổi, một lần search sau vẫn phải gửi yêu cầu LDAP tới server; pool không giữ bản sao entry để trả trực tiếp.
+A pool is a way to **save initialization overhead and manage resources**, not a search result cache. If the entry `uid=lan` changes, a subsequent search still sends an LDAP request to the server; the pool does not keep a copy of the entry to return directly.
 
-## 5. Spring Data LDAP dùng pool ở tầng nào?
+## 5. At what layer does Spring Data LDAP use pooling?
 
-Spring Data LDAP dựa vào hạ tầng Spring LDAP. `LdapRepository` và `LdapTemplate` thao tác qua **`ContextSource`**; pool phù hợp được đặt tại tầng cấp `DirContext` đó. Khi repository dùng chung một `ContextSource` đã cấu hình pooling, các thao tác tìm kiếm và CRUD của nó có thể nhận lợi ích tương tự thao tác gọi trực tiếp từ `LdapTemplate`.
+Spring Data LDAP relies on the Spring LDAP infrastructure. `LdapRepository` and `LdapTemplate` operate through **`ContextSource`**; the appropriate pool is placed at that `DirContext`-providing layer. When repositories share a `ContextSource` configured with pooling, their search and CRUD operations can receive the same benefits as direct calls from `LdapTemplate`.
 
-Hai lựa chọn thường gặp:
+Two common options:
 
-| Cách pooling | Đặc điểm |
+| Pooling approach | Characteristics |
 | --- | --- |
-| **JNDI native pooling** | Provider Java quản lý pool ở mức runtime; Spring LDAP có cờ `LdapContextSource#setPooled(true)`, mặc định tắt; cấu hình phần lớn qua system properties và có hạn chế về kiểm tra connection |
-| **Spring LDAP pooling** | Wrapper `ContextSource`, hỗ trợ cấu hình giới hạn theo pool, kiểm tra `DirContext` và xử lý context lỗi; có triển khai dựa trên Apache Commons Pool/Pool2 |
+| **JNDI native pooling** | The Java provider manages the pool at runtime level; Spring LDAP has the `LdapContextSource#setPooled(true)` flag, disabled by default; configured largely via system properties and has limitations regarding connection validation |
+| **Spring LDAP pooling** | A `ContextSource` wrapper supporting pool-level limits, `DirContext` validation, and handling of broken contexts; has an implementation based on Apache Commons Pool/Pool2 |
 
-Không nên bật hai cơ chế một cách máy móc. Trong ví dụ dưới đây, **native pooling được tắt**, còn pool được quản lý ở tầng Spring LDAP.
+You should not enable both mechanisms blindly. In the example below, **native pooling is disabled**, and the pool is managed at the Spring LDAP layer.
 
-### 5.1. Ví dụ cấu hình Spring LDAP pool bằng Java
+### 5.1. Java configuration example for a Spring LDAP pool
 
-Ví dụ sau minh họa `org.springframework.ldap.pool2.factory.PooledContextSource` và `PoolConfig` (dựa trên Spring LDAP có hỗ trợ module pool2). Ứng dụng cần dependency tương ứng với phiên bản Spring LDAP/Spring Data LDAP đang dùng, cùng thư viện Apache Commons Pool2 khi cần. Các giá trị cấu hình chỉ là **điểm khởi đầu để thử nghiệm**, không phải kích thước tối ưu cho mọi môi trường.
+The following example illustrates `org.springframework.ldap.pool2.factory.PooledContextSource` and `PoolConfig` (based on Spring LDAP with pool2 module support). The application needs the dependencies matching the Spring LDAP/Spring Data LDAP version in use, along with the Apache Commons Pool2 library when required. The configuration values are only a **starting point for experimentation**, not optimal sizes for every environment.
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -160,11 +160,11 @@ public class LdapPoolConfiguration {
             @Value("${app.ldap.bind-password}") String password) {
 
         LdapContextSource source = new LdapContextSource();
-        source.setUrl(url); // Ví dụ: ldaps://directory.example.org:636
+        source.setUrl(url); // Example: ldaps://directory.example.org:636
         source.setBase("dc=example,dc=org");
-        source.setUserDn(bindDn);  // Tài khoản dịch vụ có quyền tối thiểu
+        source.setUserDn(bindDn);  // Service account with least privilege
         source.setPassword(password);
-        source.setPooled(false); // Tắt native JNDI pooling
+        source.setPooled(false); // Disable native JNDI pooling
         return source;
     }
 
@@ -173,11 +173,11 @@ public class LdapPoolConfiguration {
             LdapContextSource ldapContextSource) {
 
         PoolConfig options = new PoolConfig();
-        options.setMaxTotal(12);        // Toàn pool tối đa 12 context
-        options.setMaxTotalPerKey(8);  // Giới hạn cho từng loại context
-        options.setMaxIdlePerKey(4);   // Giữ tối đa 4 context idle mỗi loại
-        options.setMaxWaitMillis(2000); // Chờ mượn tối đa 2 giây
-        options.setTestOnBorrow(true); // Kiểm tra trước khi dùng
+        options.setMaxTotal(12);        // Maximum 12 contexts across the entire pool
+        options.setMaxTotalPerKey(8);  // Limit per context type
+        options.setMaxIdlePerKey(4);   // Keep at most 4 idle contexts per type
+        options.setMaxWaitMillis(2000); // Wait at most 2 seconds to borrow
+        options.setTestOnBorrow(true); // Validate before use
 
         PooledContextSource pooled = new PooledContextSource(options);
         pooled.setContextSource(ldapContextSource);
@@ -192,11 +192,11 @@ public class LdapPoolConfiguration {
 }
 ```
 
-Các thuộc tính `app.ldap.url`, `app.ldap.bind-dn`, `app.ldap.bind-password` là ví dụ cấu hình của ứng dụng, **không phải** thuộc tính Spring Boot mặc định. Mật khẩu nên được nạp từ nơi quản lý secret hoặc biến môi trường bảo vệ, không ghi trực tiếp trong mã nguồn. Với LDAPS, cần cấu hình truststore và xác minh chứng chỉ server đúng cách.
+The properties `app.ldap.url`, `app.ldap.bind-dn`, and `app.ldap.bind-password` are application configuration examples, **not** default Spring Boot properties. Passwords should be loaded from a secret manager or protected environment variables, not hardcoded in source code. With LDAPS, ensure the truststore and server certificate verification are configured properly.
 
-Trong một ứng dụng có nhiều bean `ContextSource`, cần bảo đảm repository hoặc cơ chế tự cấu hình nhận **bean pool mong muốn** (chẳng hạn bằng cấu hình `LdapTemplate`/qualifier rõ ràng). Đối chiếu API và dependency với phiên bản đang dùng trước khi đưa đoạn code vào dự án; các lớp `PoolingContextSource` (Commons Pool cũ) và `PooledContextSource` (Pool2) có tên, tham số khác nhau.
+In an application with multiple `ContextSource` beans, make sure repositories or auto-configuration receive **the desired pool bean** (for example, via explicit `LdapTemplate` configuration/qualifier). Verify the API and dependencies against your version before adding the snippet to a project; `PoolingContextSource` (legacy Commons Pool) and `PooledContextSource` (Pool2) have different names and parameters.
 
-### 5.2. Đọc LDAP với `LdapTemplate` sau khi có pool
+### 5.2. Reading LDAP with `LdapTemplate` after pooling is enabled
 
 ```java
 import java.util.List;
@@ -223,89 +223,89 @@ public class PersonLookupService {
 }
 ```
 
-Ngữ nghĩa filter `(uid=...)` và DN của entry **không đổi** khi bật pool. `LdapTemplate` giúp quản lý ngữ cảnh theo lượt thao tác; application service không cần tự mở và giữ `DirContext` giữa các HTTP request. Trong trường hợp làm việc trực tiếp với `ContextSource#getReadOnlyContext()`, lập trình viên phải đóng context sau khi dùng, kể cả khi có exception:
+The semantics of the `(uid=...)` filter and entry DNs **do not change** when pooling is enabled. `LdapTemplate` helps manage the context per operation; the application service does not need to manually open and hold a `DirContext` across HTTP requests. When working directly with `ContextSource#getReadOnlyContext()`, developers must close the context after use, even when an exception occurs:
 
 ```java
 DirContext ctx = contextSource.getReadOnlyContext();
 try {
-    // Thực hiện thao tác trên ctx.
+    // Perform operations on ctx.
 } finally {
-    ctx.close(); // Trả lại pool nếu ctx được cấp phát qua pool.
+    ctx.close(); // Return to the pool if ctx was allocated via the pool.
 }
 ```
 
-Đoạn thứ hai minh họa **quản lý vòng đời**. Trong Java thực tế cần khai báo `ctx`, `contextSource` và xử lý `NamingException` tại vị trí sử dụng.
+The second snippet illustrates **lifecycle management**. In real Java code, you must declare `ctx` and `contextSource` and handle `NamingException` at the call site.
 
-## 6. Các thông số ảnh hưởng đến hiệu quả pool
+## 6. Parameters that affect pool effectiveness
 
-| Thông số / hành vi | Ý nghĩa vận hành | Nếu cấu hình không phù hợp |
+| Parameter / behavior | Operational meaning | If misconfigured |
 | --- | --- | --- |
-| `maxTotal`, `maxTotalPerKey` | Giới hạn tổng và theo loại context của pool2 | Quá thấp gây chờ; quá cao có thể gây quá tải directory |
-| `maxIdlePerKey`, `minIdlePerKey` | Số context nhàn rỗi giữ lại hoặc cố duy trì | Nhiều idle lãng phí tài nguyên; quá ít có thể tăng lần tạo mới |
-| `maxWaitMillis` | Thời gian chờ mượn khi pool cạn | Chờ vô hạn làm request treo lâu; quá ngắn gây lỗi khi tải tăng |
-| `testOnBorrow` | Kiểm tra context ngay trước khi giao cho request | Giảm dùng context chết nhưng thêm một thao tác LDAP |
-| `testWhileIdle` / eviction | Kiểm tra/loại context trong thời gian nhàn rỗi | Nếu không có kiểm tra, context idle có thể bị đóng từ phía network/server |
-| Timeout kết nối/đọc LDAP | Giới hạn thời gian giao tiếp mạng thực tế | Pool timeout **không thay thế** timeout TCP và timeout thao tác LDAP |
+| `maxTotal`, `maxTotalPerKey` | Pool2 total and per-context-type limits | Too low causes waiting; too high can overload the directory |
+| `maxIdlePerKey`, `minIdlePerKey` | Number of idle contexts retained or maintained | Too many idle contexts waste resources; too few can increase new creations |
+| `maxWaitMillis` | Wait time to borrow when the pool is exhausted | Infinite wait causes requests to hang; too short causes errors under load spikes |
+| `testOnBorrow` | Validates the context right before handing it to a request | Reduces use of dead contexts but adds an LDAP operation |
+| `testWhileIdle` / eviction | Validates/evicts contexts while idle | Without checks, idle contexts may be closed by the network/server |
+| LDAP connect/read timeouts | Limits actual network communication duration | Pool timeout **does not replace** TCP timeouts and LDAP operation timeouts |
 
-Với triển khai pool2, pool có thể phân loại context theo read-only/read-write, vì vậy cần hiểu giới hạn **theo loại** và giới hạn **tổng**. Khi giới hạn được sử dụng hết, không có nghĩa pool tự động mở thêm kết nối vô hạn. Chính sách chờ/cấp phát sẽ quyết định kết quả của request tiếp theo.
+With the pool2 implementation, the pool can categorize contexts by read-only/read-write, so you need to understand both **per-type** limits and **total** limits. When limits are exhausted, the pool does not automatically open unlimited additional connections. The waiting/allocation policy determines the outcome of the next request.
 
-**Kiểm tra kết nối cũng có chi phí.** Nếu `testOnBorrow=true`, mỗi lần mượn có thể phát sinh một truy vấn xác nhận context còn hoạt động. Cần cân nhắc giữa độ ổn định và độ trễ; nếu server/network thường ngắt idle connection, validation mang lại lợi ích rõ hơn.
+**Connection validation also has a cost.** If `testOnBorrow=true`, every borrow may trigger a query confirming the context is still alive. You must balance stability against latency; if the server or network frequently drops idle connections, validation brings clearer benefits.
 
-## 7. Khi nào nên và không nên dùng pool?
+## 7. When should and shouldn't a pool be used?
 
-Pool thường phù hợp khi ứng dụng có **lưu lượng tìm kiếm lặp lại**, nhiều request dùng cùng tài khoản dịch vụ, và chi phí TCP/TLS/bind đáng kể so với search. Ví dụ, API lấy tên/đơn vị của người dùng qua `uid`, hoặc dịch vụ đọc group membership định kỳ, có thể tái sử dụng những context xác thực bằng **cùng service account**.
+Pooling is usually suitable when the application has **repetitive search traffic**, many requests share the same service account, and TCP/TLS/bind overhead is significant relative to the search itself. For example, an API fetching a user's name/department by `uid`, or a service periodically reading group memberships, can reuse contexts authenticated with **the same service account**.
 
-Ngược lại, cần cân nhắc hoặc tránh pooling khi:
+Conversely, reconsider or avoid pooling when:
 
-- Hệ thống chỉ truy cập LDAP rất ít; chi phí giữ socket và vận hành pool có thể lớn hơn lợi ích.
-- Context được tạo theo **tài khoản của từng người dùng** hoặc danh tính xác thực thay đổi theo request. Pool dùng chung context mà không tách danh tính có thể khiến thao tác chạy với quyền của người dùng khác.
-- Ứng dụng thay đổi trạng thái bảo mật của context sau khi tạo, chẳng hạn thay principal, security protocol hoặc dùng StartTLS theo cách không được cơ chế pooling hỗ trợ an toàn.
-- Chưa có chính sách timeout, giới hạn số context, thu hồi context lỗi và xử lý shutdown phù hợp.
+- The system rarely accesses LDAP; the cost of keeping sockets open and operating the pool may outweigh the benefits.
+- Contexts are created per **individual user account** or the authenticated identity changes per request. A shared pool without identity separation can cause operations to execute with another user's permissions.
+- The application mutates a context's security state after creation, such as changing the principal, security protocol, or using StartTLS in a way not safely supported by the pooling mechanism.
+- Proper timeout policies, context limits, broken-context eviction, and shutdown handling are not in place.
 
-Đặc biệt, tài liệu Spring LDAP lưu ý `PoolingContextSource` giả định các context read-only có cùng môi trường xác thực, tương tự cho read-write. Không bọc trực tiếp `LdapContextSource` sử dụng `AuthenticationSource` lấy credential khác nhau theo thread để chia sẻ một pool thông thường: context được tạo bằng credential của người dùng trước có nguy cơ bị mượn lại ở request sau. Việc kiểm tra password người dùng qua `ContextSource#getContext(principal, credentials)` phải tuân theo ngữ nghĩa xác thực riêng; Spring LDAP không sử dụng **native JNDI pooling** cho lời gọi này để password đổi có hiệu lực nhanh.
+Specifically, the Spring LDAP documentation notes that `PoolingContextSource` assumes read-only contexts share the same authentication environment, and likewise for read-write contexts. Do not directly wrap an `LdapContextSource` that uses an `AuthenticationSource` returning different per-thread credentials to share a standard pool: a context created with a previous user's credentials risks being borrowed by a subsequent request. Checking a user's password via `ContextSource#getContext(principal, credentials)` must follow separate authentication semantics; Spring LDAP does not use **native JNDI pooling** for this call so that password changes take effect promptly.
 
-Pooling không làm dữ liệu tự động an toàn. Dù dùng kết nối sẵn có, vẫn phải dùng LDAPS/TLS hợp lệ, kiểm soát quyền service account, escape giá trị filter để tránh LDAP injection và giới hạn dữ liệu nhạy cảm ghi vào log.
+Pooling does not make data automatically secure. Even with pooled connections, you must still use valid LDAPS/TLS, enforce least-privilege permissions on the service account, escape filter values to prevent LDAP injection, and limit sensitive data written to logs.
 
-## 8. Kiểm chứng lợi ích trong môi trường thử nghiệm
+## 8. Verifying benefits in a test environment
 
-Để đánh giá có nên bật pool cho ứng dụng Spring Data LDAP, thực hiện trong directory test (hoặc môi trường tương đương production có dữ liệu giả):
+To evaluate whether to enable pooling for a Spring Data LDAP application, test in a test directory (or a production-like environment with synthetic data):
 
-1. **Đo đường cơ sở:** chạy cùng một tập search bằng `LdapTemplate`/repository với pooling tắt; thu thập thông lượng và latency ở các phân vị (ví dụ p50, p95, p99).
-2. **Bật pool:** giữ nguyên query, search base, số thread và dataset; khởi động đủ để phân biệt thời gian làm nóng pool với trạng thái ổn định.
-3. **Đo tài nguyên:** quan sát số context active/idle, số request đang chờ, số kết nối phía server và mức sử dụng CPU. `PooledContextSource` pool2 có các accessor như `getNumActive()`, `getNumIdle()` và `getNumWaiters()` để hỗ trợ quan sát.
-4. **Thử tải tăng:** dùng nhiều request đồng thời hơn giới hạn pool; kiểm tra request chờ bao lâu và lỗi được báo ra sao khi hết `maxWaitMillis`.
-5. **Thử kết nối chết:** để context idle qua khoảng thời gian server/firewall có thể ngắt, hoặc dừng rồi khôi phục directory test; quan sát hành vi validation, loại context lỗi và kết quả ở request sau.
-6. **Thử thay đổi credential:** bảo đảm cơ chế xác thực người dùng không vô tình mượn phiên gắn với quyền của tài khoản khác; kiểm tra quy trình đổi/thu hồi mật khẩu service account và làm mới các context đã xác thực.
+1. **Measure the baseline:** run the same set of searches using `LdapTemplate`/repositories with pooling disabled; collect throughput and latency percentiles (e.g., p50, p95, p99).
+2. **Enable pooling:** keep the same queries, search bases, thread counts, and dataset; warm up sufficiently to separate pool warm-up time from steady state.
+3. **Measure resources:** observe active/idle context counts, waiting requests, server-side connections, and CPU usage. Pool2 `PooledContextSource` provides accessors such as `getNumActive()`, `getNumIdle()`, and `getNumWaiters()` to aid observation.
+4. **Test higher load:** send more concurrent requests than the pool limit; inspect how long requests wait and how errors are reported when `maxWaitMillis` expires.
+5. **Test dead connections:** leave contexts idle past the duration where a server/firewall might drop them, or stop and restart the test directory; observe validation behavior, broken-context eviction, and subsequent request outcomes.
+6. **Test credential changes:** ensure user authentication flows never accidentally borrow a session tied to another account's permissions; verify service account password rotation/revocation procedures and refreshing of authenticated contexts.
 
-Đọc số liệu cùng bối cảnh: độ trễ do server tìm kiếm, thiếu index hoặc trả về rất nhiều entry sẽ không biến mất vì có pool. Cần tách riêng phần **chờ pool**, **thiết lập kết nối** và **thời gian thao tác LDAP** nếu công cụ đo cho phép.
+Interpret metrics in context: latency from server-side search execution, missing indexes, or returning large numbers of entries will not disappear because of a pool. Separate **pool wait time**, **connection setup**, and **LDAP operation time** if your profiling tools allow it.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-**Câu 1.** Vì sao việc tạo `DirContext` mới có thể chậm ngay cả khi filter `(uid=lan)` rất đơn giản?
+**Question 1.** Why can creating a new `DirContext` be slow even when the filter `(uid=lan)` is very simple?
 
-*Gợi ý:* Thời gian kết nối, TLS và bind có thể lớn hơn thời gian server xử lý filter. Một số chi phí chỉ xuất hiện ở lần thao tác đầu tiên.
+*Hint:* Connection setup, TLS, and bind time can exceed the time the server spends evaluating the filter. Some costs only appear on the first operation.
 
-**Câu 2.** Pool có 8 context đang được mượn và không còn context nhàn rỗi; request thứ chín sẽ thế nào?
+**Question 2.** A pool has 8 contexts currently borrowed and no idle contexts left; what happens to the ninth request?
 
-*Gợi ý:* Tùy `maxTotal`, `maxTotalPerKey` và chính sách cạn pool, request có thể được cấp mới, phải chờ hoặc thất bại. Không thể khẳng định chỉ từ con số 8.
+*Hint:* Depending on `maxTotal`, `maxTotalPerKey`, and the pool exhaustion policy, the request may be allocated a new context, wait, or fail. You cannot tell from the number 8 alone.
 
-**Câu 3.** Tại sao không nên chia sẻ một pool service account với các context gắn danh tính từng người dùng?
+**Question 3.** Why shouldn't a service account pool be shared with contexts bound to individual user identities?
 
-*Gợi ý:* Một context có quyền truy cập của người này không được phép phục vụ request dưới danh tính người khác; đó là lỗi cách ly thông tin xác thực.
+*Hint:* A context with one user's access permissions must not serve a request under another user's identity; that is an authentication isolation failure.
 
-**Câu 4.** Bật `testOnBorrow` có luôn làm LDAP nhanh hơn không?
+**Question 4.** Does enabling `testOnBorrow` always make LDAP faster?
 
-*Gợi ý:* Không. Nó có thể tăng một khoản chi phí kiểm tra cho mỗi lần mượn, đổi lại giảm xác suất sử dụng context không còn hợp lệ.
+*Hint:* No. It can add a validation cost on every borrow, in exchange for reducing the probability of using an invalid context.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Chi phí **tạo và xác thực** LDAP context có thể bao gồm DNS, TCP, TLS, bind và khởi tạo; tác động đáng kể khi lặp lại ở tải cao.
-- Pool cho phép **mượn, sử dụng, trả lại và tái sử dụng** các context phù hợp, đồng thời kiểm soát số tài nguyên active/idle và thời gian chờ.
-- Pool hoạt động ở **tầng `ContextSource`**, nên `LdapTemplate` và Spring Data LDAP repository có thể dùng chung hạ tầng pooling; pool không cache entry hoặc tăng tốc bản thân LDAP filter.
-- Cần cấu hình giới hạn, timeout, kiểm tra kết nối, theo dõi tải và tránh chia sẻ context giữa những danh tính xác thực khác nhau.
-- Chỉ kết luận pool có lợi khi đã đo trên workload và directory đại diện cho hệ thống thật.
+- The cost of **creating and authenticating** an LDAP context can include DNS, TCP, TLS, bind, and initialization; the impact is significant when repeated under high load.
+- A pool allows **borrowing, using, returning, and reusing** eligible contexts, while controlling active/idle resource counts and wait times.
+- Pooling operates at the **`ContextSource` layer**, so `LdapTemplate` and Spring Data LDAP repositories can share the same pooling infrastructure; pooling does not cache entries or speed up the LDAP filter itself.
+- You must configure limits, timeouts, connection validation, load monitoring, and avoid sharing contexts across different authentication identities.
+- Only conclude that pooling is beneficial after measuring on workloads and a directory representative of the real system.
 
-**Tài liệu tham khảo:**
+**References:**
 
 - [Spring LDAP Reference — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
 - [Spring LDAP Reference — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html)

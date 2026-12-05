@@ -1,14 +1,14 @@
-# ApplicationModuleDetectionStrategy giải quyết bài toán nào?
+# What problem does `ApplicationModuleDetectionStrategy` solve?
 
-Bài này thuộc chương **Custom detection** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith mô hình hóa một ứng dụng Spring Boot thành các application module để làm rõ ranh giới nghiệp vụ, API công khai và quan hệ phụ thuộc giữa các package. Để tạo mô hình đó, framework phải biết package nào là điểm bắt đầu của từng module.
+This lesson belongs to the **Custom detection** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith models a Spring Boot application as application modules to clarify business boundaries, public APIs, and dependency relationships between packages. To build that model, the framework must know which packages are the starting points of each module.
 
-Chiến lược mặc định phù hợp khi các module là package con trực tiếp của application base package. Nhưng ứng dụng legacy hoặc codebase có quy ước package đặc thù có thể tổ chức module ở vị trí khác. **`ApplicationModuleDetectionStrategy` cho phép thay đổi cách Spring Modulith chọn module base package**, để mô hình phát hiện phù hợp với cấu trúc thực tế của ứng dụng.
+The default strategy fits well when modules are direct subpackages of the application base package. However, legacy applications or codebases with specific package conventions may organize modules elsewhere. **`ApplicationModuleDetectionStrategy` lets you customize how Spring Modulith selects module base packages**, so the detected model matches the actual structure of the application.
 
-## 1. Bài toán: package hiện tại không khớp chiến lược mặc định
+## 1. The problem: current packages do not match the default strategy
 
-Theo chiến lược mặc định, Spring Modulith lấy các package con trực tiếp của application base package làm application module.
+Under the default strategy, Spring Modulith treats direct subpackages of the application base package as application modules.
 
-Ví dụ, nếu lớp `@SpringBootApplication` nằm trong `com.acme.shop`:
+For example, if the `@SpringBootApplication` class resides in `com.acme.shop`:
 
 ~~~text
 com.acme.shop
@@ -18,9 +18,9 @@ com.acme.shop
 └── shipping
 ~~~
 
-Các package `order`, `inventory` và `shipping` là module cấp cao theo quy ước mặc định.
+The `order`, `inventory`, and `shipping` packages are top-level modules under the default convention.
 
-Tuy nhiên, một ứng dụng legacy có thể được tổ chức như sau:
+However, a legacy application might be organized like this:
 
 ~~~text
 com.acme.shop
@@ -35,25 +35,25 @@ com.acme.shop
 └── shared
 ~~~
 
-Với cấu trúc này, các package con trực tiếp của `com.acme.shop` là `features`, `integrations` và `shared`. Nhưng các capability mà nhóm muốn mô hình hóa lại nằm sâu hơn, chẳng hạn `features.order` hoặc `integrations.payment`.
+With this structure, the direct subpackages of `com.acme.shop` are `features`, `integrations`, and `shared`. Yet the capabilities the team wants to model sit deeper, such as `features.order` or `integrations.payment`.
 
-Nếu giữ chiến lược mặc định, mô hình module có thể không trùng với ranh giới logic mà nhóm mong muốn. Nhóm có thể tổ chức lại package để đưa capability lên cấp trực tiếp, hoặc định nghĩa chiến lược phát hiện phù hợp với quy ước hiện có.
+If you keep the default strategy, the module model may not align with the logical boundaries the team expects. The team can either reorganize packages to bring capabilities to the direct subpackage level, or define a detection strategy that matches the existing convention.
 
-## 2. ApplicationModuleDetectionStrategy làm nhiệm vụ gì?
+## 2. What does `ApplicationModuleDetectionStrategy` do?
 
-`ApplicationModuleDetectionStrategy` là một SPI (Service Provider Interface) cho phép xác định **những package nào được chọn làm module base package** bên dưới application base package.
+`ApplicationModuleDetectionStrategy` is an SPI (Service Provider Interface) that determines **which packages are selected as module base packages** underneath the application base package.
 
-Nó tập trung trả lời một câu hỏi:
+It focuses on answering a single question:
 
-> Với package gốc của ứng dụng này, những package nào cần được xem là điểm bắt đầu của application module?
+> Given this root application package, which packages should be considered the starting points of application modules?
 
-Chiến lược này không tự thiết kế capability, không quyết định API nào được công khai và cũng không khai báo các dependency được phép. Nó chỉ quyết định cách tìm ra package gốc của từng module.
+This strategy does not design capabilities on its own, does not decide which APIs are public, and does not declare allowed dependencies. It only determines how to locate the root package of each module.
 
-Sau khi module được phát hiện, các quy tắc khác của Spring Modulith tiếp tục áp dụng: package gốc module là API mặc định, package con thường là nội bộ, named interface xác định phần API được công khai thêm và dependency rules kiểm soát hướng phụ thuộc.
+Once modules are detected, the remaining Spring Modulith rules continue to apply: a module's root package is its default API, subpackages are typically internal, named interfaces define additional exposed APIs, and dependency rules control dependency direction.
 
-## 3. Khi nào chiến lược mặc định là đủ?
+## 3. When is the default strategy enough?
 
-Nếu ứng dụng đã tổ chức package theo capability ngay dưới application base package, chiến lược mặc định thường là lựa chọn đơn giản nhất:
+If the application already organizes packages by capability directly under the application base package, the default strategy is usually the simplest choice:
 
 ~~~text
 com.acme.shop
@@ -64,29 +64,29 @@ com.acme.shop
 └── payment
 ~~~
 
-Không cần viết một chiến lược tùy chỉnh chỉ để lặp lại quy tắc package con trực tiếp. Dùng mặc định giúp cấu trúc dễ dự đoán và giảm cấu hình riêng.
+There is no need to write a custom strategy just to repeat the direct-subpackage rule. Using the default keeps the structure predictable and reduces custom configuration.
 
-Spring Modulith cũng có chiến lược phát hiện dựa trên annotation `@ApplicationModule` hoặc annotation module của jMolecules. Chiến lược này phù hợp khi nhóm muốn đánh dấu rõ các package module thay vì dựa hoàn toàn vào vị trí package.
+Spring Modulith also provides a detection strategy based on the `@ApplicationModule` annotation or jMolecules module annotations. This strategy fits when the team wants to explicitly mark module packages rather than rely solely on package location.
 
-Chỉ nên tạo custom strategy khi quy tắc mặc định hoặc chiến lược đánh dấu tường minh có sẵn không thể mô tả hợp lý cấu trúc module của ứng dụng.
+You should only create a custom strategy when neither the default rule nor the built-in explicit annotation strategy can reasonably describe the application's module structure.
 
-## 4. Những tình huống custom strategy hữu ích
+## 4. Situations where a custom strategy is useful
 
-Một chiến lược tùy chỉnh có thể phù hợp trong các trường hợp:
+A custom strategy can be a good fit in the following cases:
 
-- **Legacy có một package trung gian:** module nằm dưới `features/*`, `domains/*` hoặc một package phân nhóm tương tự.
-- **Nhiều nhóm package có quy ước khác nhau:** một phần module nằm dưới `features`, phần khác nằm dưới `integrations`.
-- **Tổ chức mã nguồn theo convention riêng:** nhóm đã có quy tắc ổn định để xác định module base package và muốn Spring Modulith áp dụng đúng quy tắc đó.
-- **Migration theo giai đoạn:** nhóm cần giữ cấu trúc hiện tại trong khi từng bước chuyển module về package layout chuẩn hơn.
-- **Chỉ chọn một tập package nhất định:** không phải mọi package con trực tiếp đều đại diện cho capability cần kiểm tra.
+- **Legacy codebases with an intermediate package:** modules sit under `features/*`, `domains/*`, or a similar grouping package.
+- **Multiple package groups with different conventions:** some modules sit under `features`, while others sit under `integrations`.
+- **Codebases following an internal convention:** the team already has a stable rule for identifying module base packages and wants Spring Modulith to enforce that exact rule.
+- **Phased migration:** the team needs to preserve the current structure while incrementally moving modules toward a more standard package layout.
+- **Selecting only a specific subset of packages:** not every direct subpackage represents a capability that should be verified.
 
-Ví dụ, nếu nhóm muốn xem các package con của `features` là module, một custom strategy có thể chọn các package đó thay vì chọn chính `features`.
+For example, if the team wants to treat the subpackages of `features` as modules, a custom strategy can select those subpackages instead of selecting `features` itself.
 
-## 5. Cách viết một chiến lược tùy chỉnh
+## 5. How to write a custom strategy
 
-`ApplicationModuleDetectionStrategy` cung cấp phương thức `getModuleBasePackages(` để nhận package gốc ứng dụng và trả về luồng các package được chọn làm module base package.
+`ApplicationModuleDetectionStrategy` provides the `getModuleBasePackages(` method to receive the application root package and return a stream of packages selected as module base packages.
 
-Ví dụ, chọn các package con trực tiếp bên dưới package `features`:
+For example, selecting direct subpackages underneath the `features` package:
 
 ~~~java
 package com.acme.shop.architecture;
@@ -109,79 +109,79 @@ public class FeaturesModuleDetectionStrategy
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `basePackage` là package gốc ứng dụng mà Spring Modulith đang khám phá.
-2. `getSubpackages()` lấy các package con trực tiếp của package đó.
-3. `filter(...)` chọn package trung gian có tên kết thúc bằng `.features`.
-4. `flatMap(JavaPackage::getSubpackages)` lấy các package con của `features`, chẳng hạn `features.order`, `features.inventory`.
+1. `basePackage` is the application root package that Spring Modulith is exploring.
+2. `getSubpackages()` retrieves the direct subpackages of that package.
+3. `filter(...)` selects the intermediate package whose name ends with `.features`.
+4. `flatMap(JavaPackage::getSubpackages)` retrieves the subpackages of `features`, such as `features.order` and `features.inventory`.
 
-Với cây package ví dụ, chiến lược trả về các module base package tương ứng với order, inventory và shipping nằm dưới features.
+For the example package tree, the strategy returns the module base packages corresponding to order, inventory, and shipping under features.
 
-Đây là ví dụ theo một convention cụ thể. Nếu ứng dụng có nhiều package trung gian hoặc nhiều cấp lồng nhau, hãy viết điều kiện chọn rõ ràng để không vô tình đưa package tiện ích, package cấu hình hoặc package kỹ thuật thành module.
+This is an example for one specific convention. If the application has multiple intermediate packages or multiple levels of nesting, write clear selection criteria so you do not accidentally turn utility, configuration, or technical packages into modules.
 
-## 6. Đăng ký custom strategy
+## 6. Registering a custom strategy
 
-Sau khi triển khai lớp chiến lược, đăng ký nó qua cơ chế Spring factories.
+After implementing the strategy class, register it through the Spring factories mechanism.
 
-Tạo file:
+Create the file:
 
 `src/main/resources/META-INF/spring.factories`
 
-với nội dung:
+with the following content:
 
 ~~~properties
 org.springframework.modulith.core.ApplicationModuleDetectionStrategy=\
 com.acme.shop.architecture.FeaturesModuleDetectionStrategy
 ~~~
 
-Tên lớp ở vế phải phải là tên đầy đủ của implementation thực tế. Khi Spring Modulith tải chiến lược, implementation đã đăng ký sẽ được dùng để xác định module base package.
+The class name on the right-hand side must be the fully qualified name of the actual implementation. When Spring Modulith loads the strategy, the registered implementation will be used to determine the module base packages.
 
-Giữ lớp strategy ở package cấu hình kiến trúc riêng, có tên dễ hiểu và có tài liệu mô tả quy ước mà nó thực thi. Nếu dự án có nhiều module build độc lập hoặc nhiều file metadata, hãy bảo đảm registration nằm trong artifact được đưa vào classpath khi xây dựng mô hình.
+Keep the strategy class in a dedicated architecture configuration package, give it a clear name, and document the convention it enforces. If the project has multiple independently built modules or multiple metadata files, ensure the registration resides in an artifact that is on the classpath when the model is built.
 
-## 7. So sánh các lựa chọn phát hiện module
+## 7. Comparing module detection options
 
-| Lựa chọn | Cách chọn module base package | Khi phù hợp |
+| Option | How module base packages are selected | When appropriate |
 |---|---|---|
-| Chiến lược mặc định | Chọn package con trực tiếp của application base package. | Package đã được tổ chức theo capability. |
-| Phát hiện tường minh | Chọn package được đánh dấu bằng `@ApplicationModule` hoặc `@Module`. | Nhóm muốn đánh dấu module rõ ràng trong code. |
-| Custom strategy | Chọn package theo quy tắc do nhóm triển khai. | Cấu trúc legacy hoặc convention riêng không khớp hai lựa chọn trên. |
+| Default strategy | Selects direct subpackages of the application base package. | Packages are already organized by capability. |
+| Explicit detection | Selects packages annotated with `@ApplicationModule` or `@Module`. | The team wants to explicitly mark modules in code. |
+| Custom strategy | Selects packages according to a rule implemented by the team. | Legacy structures or custom conventions do not match the two options above. |
 
-Custom strategy đem lại tính linh hoạt, nhưng cũng thêm một quy tắc riêng mà nhóm phải duy trì. Nếu có thể đạt cùng mục tiêu bằng cách tổ chức lại package hoặc dùng chiến lược phát hiện tường minh, hãy cân nhắc các cách đó trước.
+A custom strategy provides flexibility, but it also introduces a custom rule that the team must maintain. If you can achieve the same goal by reorganizing packages or using the explicit detection strategy, consider those approaches first.
 
-## 8. Thiết kế custom strategy có kiểm soát
+## 8. Designing a controlled custom strategy
 
-Một custom strategy tốt cần có các đặc điểm:
+A good custom strategy should have the following characteristics:
 
-- **Xác định rõ đầu vào:** hiểu package gốc mà Spring Modulith truyền vào.
-- **Trả về đúng module base package:** mỗi phần tử trong kết quả phải thực sự là gốc của một application module.
-- **Có tính xác định:** cùng một cấu trúc package phải cho cùng một tập module, không phụ thuộc thứ tự file hoặc trạng thái runtime.
-- **Không chọn package quá rộng:** tránh trả về package chứa nhiều capability không liên quan chỉ vì nó nằm trong nhánh phù hợp.
-- **Không bỏ sót module:** mọi capability cần được kiểm tra phải được phát hiện.
-- **Có thể giải thích:** thành viên nhóm có thể hiểu vì sao một package được chọn làm module.
+- **Clearly defined input:** understand the root package that Spring Modulith passes in.
+- **Returns true module base packages:** each element in the result must genuinely be the root of an application module.
+- **Deterministic:** the same package structure must produce the same set of modules, independent of file ordering or runtime state.
+- **Avoids overly broad packages:** do not return packages containing multiple unrelated capabilities just because they sit in a matching branch.
+- **Does not miss modules:** every capability that needs verification must be detected.
+- **Explainable:** team members can understand why a package was selected as a module.
 
-Tránh dùng quy tắc quá phụ thuộc vào tên lớp, suffix kỹ thuật hoặc các điều kiện thay đổi thường xuyên. Ví dụ, chọn mọi package kết thúc bằng `.service` có thể khiến module được phát hiện theo technical layer thay vì theo nghiệp vụ.
+Avoid rules that rely heavily on class names, technical suffixes, or frequently changing conditions. For example, selecting every package ending in `.service` can cause modules to be detected by technical layer rather than by business domain.
 
-Nếu chiến lược chọn package từ nhiều nhánh, hãy biểu diễn rõ từng nhánh trong code và ghi lại ý nghĩa của chúng. Khi convention thay đổi, strategy và các bài kiểm tra kiến trúc cần được cập nhật cùng nhau.
+If the strategy selects packages from multiple branches, express each branch clearly in code and document its meaning. When the convention changes, update the strategy and architecture tests together.
 
-## 9. Những giới hạn cần hiểu đúng
+## 9. Limitations to keep in mind
 
-`ApplicationModuleDetectionStrategy` chỉ quyết định cách phát hiện module. Nó không thay thế những quyết định kiến trúc khác.
+`ApplicationModuleDetectionStrategy` only determines how modules are detected. It does not replace other architectural decisions.
 
-| Vấn đề | Cơ chế liên quan |
+| Concern | Related mechanism |
 |---|---|
-| Package nào là module? | `ApplicationModuleDetectionStrategy`. |
-| Package nào là API mặc định? | Quy ước package của application module. |
-| Package con nào được công khai? | `@NamedInterface`. |
-| Module được phép phụ thuộc vào đâu? | `@ApplicationModule(allowedDependencies = ...)`. |
-| Module có phụ thuộc vi phạm hay không? | `ApplicationModules.verify()`. |
-| Capability được chia có đúng nghiệp vụ không? | Phân tích miền và quyết định của nhóm. |
+| Which packages are modules? | `ApplicationModuleDetectionStrategy`. |
+| Which package is the default API? | Application module package convention. |
+| Which subpackages are exposed? | `@NamedInterface`. |
+| What is a module allowed to depend on? | `@ApplicationModule(allowedDependencies = ...)`. |
+| Does a module have dependency violations? | `ApplicationModules.verify()`. |
+| Are capabilities split cleanly along business lines? | Domain analysis and team decisions. |
 
-Một strategy có thể giúp framework nhận diện `features.order` là module. Nhưng strategy không tự xác định order cần công khai hợp đồng nào, có nên phụ thuộc vào inventory hay dữ liệu nào thuộc quyền sở hữu của order. Những câu hỏi đó vẫn cần được xử lý trong thiết kế module.
+A strategy can help the framework recognize `features.order` as a module. However, the strategy does not determine which contracts `order` should expose, whether it should depend on `inventory`, or which data `order` owns. Those questions still need to be addressed in module design.
 
-## 10. Kiểm chứng kết quả phát hiện
+## 10. Verifying the detection result
 
-Sau khi đăng ký strategy, tạo mô hình ứng dụng và chạy kiểm tra kiến trúc:
+After registering the strategy, build the application model and run architecture verification:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -196,34 +196,34 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm tra này giúp phát hiện các vấn đề trong mô hình module đã tạo, chẳng hạn dependency vào package nội bộ, dependency không được phép hoặc vòng phụ thuộc.
+This check helps uncover issues in the constructed module model, such as dependencies on internal packages, disallowed dependencies, or dependency cycles.
 
-Khi kết quả không như mong muốn, kiểm tra theo thứ tự:
+When the result is not what you expect, check in order:
 
-1. Package của lớp ứng dụng có đúng là application base package dự kiến không?
-2. Custom strategy có lọc đúng package trung gian không?
-3. Strategy có trả về package gốc của từng capability không?
-4. Có package nào bị chọn nhầm hoặc bị bỏ sót không?
-5. Các package nội bộ và API công khai có được tổ chức đúng sau khi module được phát hiện không?
-6. Các dependency rules có phản ánh đúng hướng phụ thuộc đã thống nhất không?
+1. Is the application class's package actually the expected application base package?
+2. Does the custom strategy filter the right intermediate package?
+3. Does the strategy return the root package of each capability?
+4. Are any packages mistakenly included or omitted?
+5. Are internal packages and public APIs structured properly once modules are detected?
+6. Do the dependency rules accurately reflect the agreed dependency directions?
 
-Nên đưa kiểm tra kiến trúc vào test suite và CI để thay đổi package hoặc strategy được phát hiện sớm. Với custom strategy, hãy bổ sung test tập trung cho quy tắc chọn package nếu logic lọc có nhiều nhánh hoặc điều kiện.
+Include architecture verification in your test suite and CI so package or strategy changes are caught early. For a custom strategy, add focused unit tests for the package-selection rule if the filtering logic has multiple branches or conditions.
 
-## 11. Quy trình quyết định có cần custom strategy
+## 11. Decision workflow for whether a custom strategy is needed
 
-1. **Xác định application base package.** Chọn package chứa lớp ứng dụng Spring Boot.
-2. **Quan sát cấu trúc hiện tại.** Liệt kê package con trực tiếp và các package lồng bên dưới.
-3. **So sánh với capability mong muốn.** Kiểm tra kết quả mặc định có trùng với ranh giới module nghiệp vụ không.
-4. **Thử chiến lược có sẵn.** Nếu muốn đánh dấu rõ module, cân nhắc chiến lược explicitly annotated.
-5. **Chỉ viết custom strategy khi cần.** Mô tả quy tắc chọn module base package bằng code dễ đọc và xác định.
-6. **Đăng ký strategy.** Đưa implementation vào Spring factories metadata theo cơ chế của Spring Modulith.
-7. **Kiểm tra mô hình.** Chạy `ApplicationModules.verify()` và xem lại tập module được phát hiện.
-8. **Duy trì convention.** Khi package layout thay đổi, cập nhật strategy và kiểm tra kiến trúc tương ứng.
+1. **Identify the application base package.** Locate the package containing the Spring Boot application class.
+2. **Inspect the current structure.** List direct subpackages and nested packages underneath.
+3. **Compare against desired capabilities.** Check whether the default result matches business module boundaries.
+4. **Try built-in strategies.** If you want to mark modules explicitly, consider the explicitly annotated strategy.
+5. **Write a custom strategy only when needed.** Express the module base package selection rule in readable, deterministic code.
+6. **Register the strategy.** Add the implementation to Spring factories metadata following Spring Modulith's mechanism.
+7. **Verify the model.** Run `ApplicationModules.verify()` and review the detected set of modules.
+8. **Maintain the convention.** When the package layout changes, update the strategy and architecture tests accordingly.
 
-Đừng tạo custom strategy chỉ để tránh sửa một cấu trúc package chưa hợp lý. Một strategy riêng nên giải quyết một quy ước có chủ đích, tồn tại ổn định và được nhóm hiểu rõ.
+Do not create a custom strategy merely to avoid fixing a poorly structured package layout. A dedicated strategy should support a deliberate, stable convention that the team clearly understands.
 
-## Ghi nhớ
+## Key Takeaways
 
-`ApplicationModuleDetectionStrategy` giải quyết bài toán **chọn module base package theo cấu trúc thực tế của ứng dụng**. Nó hữu ích khi package layout legacy hoặc convention riêng không phù hợp với chiến lược mặc định dựa trên package con trực tiếp hay chiến lược đánh dấu tường minh.
+`ApplicationModuleDetectionStrategy` solves the problem of **selecting module base packages according to the application's actual structure**. It is useful when a legacy package layout or custom convention does not fit the default direct-subpackage strategy or the explicit annotation strategy.
 
-Hãy dùng custom strategy để biểu diễn một quy tắc phát hiện rõ ràng, xác định và dễ duy trì. Sau khi module được nhận diện, tiếp tục kiểm soát API, named interface và dependency bằng các cơ chế tương ứng của Spring Modulith, rồi xác minh toàn bộ mô hình bằng `ApplicationModules.verify()`.
+Use a custom strategy to express a clear, deterministic, and maintainable detection rule. Once modules are identified, continue governing APIs, named interfaces, and dependencies using the corresponding Spring Modulith mechanisms, and verify the entire model with `ApplicationModules.verify()`.

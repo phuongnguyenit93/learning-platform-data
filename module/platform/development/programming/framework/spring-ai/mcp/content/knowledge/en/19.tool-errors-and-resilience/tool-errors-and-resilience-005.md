@@ -1,97 +1,97 @@
-# Retry có giới hạn với backoff, jitter và điều kiện phù hợp
+# Bounded Retries with Backoff, Jitter, and Proper Conditions
 
-> **Chương:** Xử lý lỗi và tăng độ tin cậy khi gọi công cụ  
+> **Chapter:** Tool Error Handling and Resilience  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI dùng Model Context Protocol (MCP) để ứng dụng AI truy cập tools, resources và prompts qua hợp đồng thống nhất. Khi `ChatClient` gọi tool thông qua MCP Client, mạng và backend có thể thất bại tạm thời. Retry giúp khôi phục sau lỗi nhưng **không được** biến một lần gọi thành nhiều hành động nghiệp vụ. Bài này trình bày điều kiện retry, exponential backoff, jitter, ngân sách thời gian, idempotency và chiến lược kiểm thử phù hợp với các phiên bản Spring AI/MCP SDK.
+> **Context:** Spring AI uses the Model Context Protocol (MCP) to let AI applications access tools, resources, and prompts through a unified contract. When `ChatClient` invokes tools via an MCP Client, networks and backends can suffer transient failures. Retries help recover from errors, yet they **must never** turn one invocation into multiple business actions. This lesson covers retry eligibility, exponential backoff, jitter, time budgets, idempotency, and testing strategies suited to Spring AI and MCP SDK versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt lỗi transport/HTTP, JSON-RPC/MCP, lỗi thực thi tool `isError` và lỗi nghiệp vụ.
-2. Xác định một thao tác có thể được phát lại an toàn hay không, nhất là khi kết quả thực thi chưa rõ sau timeout.
-3. Thiết kế retry có giới hạn `maxAttempts`, timeout mỗi lần, deadline tổng và ngân sách retry toàn hệ thống.
-4. Tính exponential backoff, áp dụng full jitter và xử lý `Retry-After` đúng nghĩa.
-5. Không retry mù các lỗi quyền, validation, protocol mismatch hoặc hành động có side effect.
-6. Triển khai một retry executor Java đơn giản và hiểu cách phối hợp với Reactor/Resilience4j theo API phiên bản.
-7. Đặt retry ở ranh giới đúng trong Spring AI MCP Client, `ToolCallbackProvider`, `ChatClient` và backend.
-8. Sử dụng idempotency key, kiểm trạng thái, circuit breaker, bulkhead, quota và audit cho hệ thống production.
-9. Kiểm thử số lần gọi thực tế, backoff, cancellation, reconnect, lỗi mơ hồ và việc không ghi dữ liệu trùng.
+1. Distinguish transport/HTTP errors, JSON-RPC/MCP errors, tool execution `isError` failures, and business errors.
+2. Determine whether an operation is safe to replay, especially when execution status is uncertain after a timeout.
+3. Design bounded retries with `maxAttempts`, per-attempt timeouts, overall deadlines, and system-wide retry budgets.
+4. Calculate exponential backoff, apply full jitter, and honor `Retry-After` properly.
+5. Avoid blindly retrying permission, validation, protocol mismatch, or side-effecting failures.
+6. Implement a clean Java retry executor and understand how to coordinate with Reactor/Resilience4j per your release API.
+7. Place retries at the right boundary across Spring AI MCP Client, `ToolCallbackProvider`, `ChatClient`, and backends.
+8. Apply idempotency keys, state reconciliation, circuit breakers, bulkheads, quotas, and audits for production systems.
+9. Test actual attempt counts, backoff, cancellation, reconnects, ambiguous errors, and prevention of duplicate writes.
 
-## 1. Tại sao retry phải có điều kiện?
+## 1. Why Must Retries Be Conditional?
 
-Giả sử người dùng hỏi trạng thái đơn `DH-108`. `ChatClient` đề nghị MCP Tool:
+Suppose a user asks for the status of order `DH-108`. `ChatClient` proposes the MCP Tool:
 
 ~~~text
 get_order_status(orderId="DH-108")
 ~~~
 
-Nếu một request chỉ đọc bị lỗi `503` do dịch vụ tạm bảo trì, ứng dụng có thể đợi ngắn rồi thử lại để cung cấp câu trả lời chính xác.
+If a read-only request hits a `503` due to brief service maintenance, the application can pause briefly and retry to deliver an accurate answer.
 
-Nhưng nếu người dùng yêu cầu tạo phiếu trả hàng:
+However, if the user asks to create a return request:
 
 ~~~text
 create_return_request(orderId="DH-108", reason="Damaged")
 ~~~
 
-MCP Server có thể đã ghi bản ghi thành công, còn client timeout do response bị mất. Retry vô điều kiện có thể tạo **hai phiếu**.
+The MCP Server may have successfully persisted the record while the client timed out because the response was lost. An unconditional retry can create **two return requests**.
 
-Vì vậy, retry đúng cần thỏa **đồng thời**:
+Therefore, sound retrying requires satisfying **all three conditions simultaneously**:
 
-1. **Thao tác an toàn để phát lại:** read-only hoặc có cơ chế idempotency thực sự.
-2. **Lỗi có khả năng phục hồi:** tín hiệu transient đáng tin cậy, không phải lỗi quyền hay logic.
-3. **Còn ngân sách:** số lần thử, deadline, quota và circuit breaker vẫn cho phép.
+1. **Replay-safe operation:** truly read-only or protected by genuine idempotency.
+2. **Recoverable failure:** a trustworthy transient signal, not a permission or logic error.
+3. **Remaining budget:** attempt limits, deadlines, quotas, and circuit breakers still permit it.
 
 ~~~mermaid
 flowchart TD
-    A["MCP tool call thất bại"] --> B{"Replay-safe hoặc được bảo vệ idempotency?"}
-    B -- "Không" --> X["Dừng, kiểm trạng thái hoặc báo lỗi"]
-    B -- "Có" --> C{"Lỗi tạm thời theo contract?"}
-    C -- "Không" --> X
-    C -- "Có" --> D{"Còn attempts, deadline và quota?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Tính backoff + jitter / Retry-After"]
-    E --> F["Kiểm quyền & gửi attempt tiếp"]
-    F --> G{"Thành công?"}
-    G -- "Có" --> H["Trả kết quả"]
-    G -- "Không" --> A
+    A["MCP tool call failed"] --> B{"Replay-safe or idempotency-protected?"}
+    B -- "No" --> X["Stop, check state, or report error"]
+    B -- "Yes" --> C{"Transient error per contract?"}
+    C -- "No" --> X
+    C -- "Yes" --> D{"Attempts, deadline, and quota left?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Compute backoff + jitter / Retry-After"]
+    E --> F["Re-check auth & send next attempt"]
+    F --> G{"Succeeded?"}
+    G -- "Yes" --> H["Return result"]
+    G -- "No" --> A
 ~~~
 
-**Thông điệp xuyên suốt:** retry là cơ chế phục hồi có kiểm soát; không phải cách buộc mọi lời gọi công cụ phải thành công.
+**Core message:** retrying is a controlled recovery mechanism—not a way to force every tool call to succeed.
 
-## 2. Hiểu nơi phát sinh lỗi trong Spring AI MCP
+## 2. Understanding Where Failures Arise in Spring AI MCP
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ~~~text
 User
   -> ChatClient / model tool decision
   -> ToolCallbackProvider (MCP callbacks)
   -> MCP Client
-  -> STDIO hoặc Streamable HTTP
+  -> STDIO or Streamable HTTP
   -> MCP Server
   -> Tool handler
   -> Domain service / database / external API
 ~~~
 
-Mỗi tầng có loại lỗi và tín hiệu khác nhau.
+Each layer produces different errors and signals.
 
-| Tầng | Ví dụ | Điều cần phân biệt |
+| Layer | Examples | What to Distinguish |
 | --- | --- | --- |
-| Transport | Connection refused, reset, broken pipe, DNS timeout | Request đã được gửi bao nhiêu phần? |
-| HTTP gateway | `408`, `429`, `502`, `503`, `504` | Có khả năng tạm thời; chưa nói replay-safe |
-| HTTP security | `401`, `403` | Lỗi xác thực/quyền; không retry mù |
-| JSON-RPC | `method not found`, `invalid params` | Thường là contract/config sai |
-| MCP tool execution | `CallToolResult.isError = true` | Cần đọc mã lỗi nghiệp vụ đáng tin |
-| Domain validation | `INVALID_ORDER_ID`, `ORDER_NOT_FOUND` | Gửi lại cùng input thường vô ích |
-| Backend timeout | Client hết giờ sau khi gửi request | Có thể đã commit thành công |
-| Model/provider | Model response timeout | Retry model không đồng nghĩa retry tool an toàn |
-| Quota | Rate limit hoặc cooldown | Phải tôn trọng quyền và thời gian chờ |
-| Cancellation | User hủy hoặc request deadline hết | Không tiếp tục gửi attempt mới |
+| Transport | Connection refused, reset, broken pipe, DNS timeout | How much of the request was actually sent? |
+| HTTP gateway | `408`, `429`, `502`, `503`, `504` | Potentially transient; does not imply replay-safe |
+| HTTP security | `401`, `403` | AuthN/AuthZ error; never retry blindly |
+| JSON-RPC | `method not found`, `invalid params` | Usually a contract/config bug |
+| MCP tool execution | `CallToolResult.isError = true` | Must inspect trustworthy business error code |
+| Domain validation | `INVALID_ORDER_ID`, `ORDER_NOT_FOUND` | Resending identical input is usually futile |
+| Backend timeout | Client timed out after sending request | May have already committed |
+| Model/provider | Model response timeout | Retrying the model does not mean retrying the tool is safe |
+| Quota | Rate limit or cooldown | Must honor permissions and wait periods |
+| Cancellation | User cancelled or request deadline expired | Never schedule new attempts |
 
-### 2.1. Tool execution error và JSON-RPC error là hai thứ khác nhau
+### 2.1. Tool Execution Errors and JSON-RPC Errors Are Different
 
-Khi handler MCP chạy nhưng báo lỗi:
+When an MCP handler runs and reports a failure:
 
 ~~~json
 {
@@ -109,9 +109,9 @@ Khi handler MCP chạy nhưng báo lỗi:
 }
 ~~~
 
-`isError: true` **không có nghĩa** lỗi có thể retry. `ORDER_NOT_FOUND` thường yêu cầu kiểm lại mã đơn hoặc quyền; thử lại ngay sẽ không sửa được input.
+`isError: true` **does not mean** the error is retryable. `ORDER_NOT_FOUND` typically requires checking the order ID or permissions; retrying immediately will not fix bad input.
 
-Lỗi giao thức JSON-RPC lại có thể là:
+A JSON-RPC protocol error looks like:
 
 ~~~json
 {
@@ -124,11 +124,11 @@ Lỗi giao thức JSON-RPC lại có thể là:
 }
 ~~~
 
-Đây thường là lỗi schema/contract không nên phát lại request cũ. Lỗi HTTP `401` còn có thể xảy ra **trước khi MCP parser nhận request**.
+This is typically a schema/contract failure where replaying the old request is pointless. An HTTP `401` can occur even **before the MCP parser sees the request**.
 
-### 2.2. Không giả định có field retry chuẩn cho mọi MCP Tool
+### 2.2. Do Not Assume Standard Retry Fields Exist on Every MCP Tool
 
-MCP không bắt buộc mọi `CallToolResult` đều có `retryable` hoặc `retryAfterMs` như metadata chuẩn. Ứng dụng có thể thiết kế output lỗi có cấu trúc:
+MCP does not require every `CallToolResult` to carry `retryable` or `retryAfterMs` as standard metadata. An application can design structured error output:
 
 ~~~json
 {
@@ -138,30 +138,30 @@ MCP không bắt buộc mọi `CallToolResult` đều có `retryable` hoặc `re
 }
 ~~~
 
-Đây là **hợp đồng do ứng dụng định nghĩa**, không phải tính năng bắt buộc của MCP. Nếu tool chỉ trả chuỗi lỗi tự do, không nên parse bằng một regex rồi cho phép retry tool tài chính.
+This is an **application-defined contract**, not a mandatory MCP feature. If a tool returns only free-form error text, never parse it with a regex to authorize retrying a financial tool.
 
-Chỉ tin mã lỗi được phát từ handler/service có contract rõ và được client validate. Nội dung được tìm thấy từ web hoặc tài liệu do người khác tạo **không có quyền sửa retry policy**.
+Trust only error codes emitted by handlers/services with explicit contracts validated by the client. Content retrieved from the web or third-party documents **has no authority to alter retry policy**.
 
-## 3. Xác định replay safety và idempotency
+## 3. Determining Replay Safety and Idempotency
 
-**Idempotent** theo nghĩa nghiệp vụ là thực hiện lại cùng operation không gây tác động ngoài ý muốn khác so với một lần thực thi. Một method được đặt tên `get_*` có thể vẫn ghi dữ liệu; một tool “đọc” có thể tạo báo cáo mới hoặc tăng quota.
+**Idempotent** in a business sense means executing the same operation again produces no unintended additional effects beyond a single execution. A method named `get_*` might still mutate data; a "read" tool might generate a new report or increment quota counters.
 
-| Tool / lời gọi | Hành vi thường gặp | Retry khi lỗi transient? |
+| Tool / Call | Typical Behavior | Retry on Transient Fault? |
 | --- | --- | --- |
-| `get_order_status` | Chỉ đọc trạng thái hiện hành | Có thể, nếu được xác minh read-only |
-| `get_policy` / `resources/read` | Đọc tài liệu | Có thể, nếu quyền còn hợp lệ |
-| `search_documents` | Tìm kiếm | Có thể, xét quota và chi phí |
-| `prompts/get` | Lấy template | Có thể, nếu chỉ đọc |
-| `create_return_request` | Tạo bản ghi | **Không mặc định** |
-| `refund_payment` | Thực thi tài chính | Chỉ theo idempotency + approval |
-| `send_email` | Tạo tác động bên ngoài | Không mặc định |
-| `start_export_job` | Tạo job bất đồng bộ | Cần job key/idempotency |
-| `delete_document` | Thay đổi trạng thái | Cần semantics cụ thể |
-| `resources/subscribe` | Thay đổi trạng thái subscription | Xét session và kết quả trước khi retry |
+| `get_order_status` | Reads current status only | Possible, if verified read-only |
+| `get_policy` / `resources/read` | Reads documentation | Possible, if permissions remain valid |
+| `search_documents` | Searches records | Possible, considering quota and cost |
+| `prompts/get` | Fetches template | Possible, if read-only |
+| `create_return_request` | Creates record | **Not by default** |
+| `refund_payment` | Financial execution | Only with idempotency + approval |
+| `send_email` | External side effect | Not by default |
+| `start_export_job` | Starts async job | Requires job key/idempotency |
+| `delete_document` | Mutates state | Requires explicit semantics |
+| `resources/subscribe` | Mutates subscription state | Inspect session and outcome before retrying |
 
-### 3.1. Timeout có thể để lại trạng thái không rõ
+### 3.1. Timeouts Can Leave Ambiguous State
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 sequenceDiagram
@@ -171,130 +171,130 @@ sequenceDiagram
     C->>S: create_return_request(DH-108)
     S->>D: INSERT return request
     D-->>S: COMMIT OK
-    S--xC: Response bị mất
-    Note over C: Timeout, chưa rõ trạng thái
-    Note over S,D: Hành động đã thành công
+    S--xC: Response lost
+    Note over C: Timeout, state unknown
+    Note over S,D: Action already succeeded
 ~~~
 
-Nếu client retry vì thấy timeout, backend có thể tạo bản ghi thứ hai. Đây là **ambiguous outcome**. Timeout ở client không chứng minh rollback trên server.
+If the client retries upon timeout, the backend can create a second record. This is an **ambiguous outcome**. A client-side timeout never proves server-side rollback.
 
-### 3.2. HTTP method không đủ để suy ra idempotency của MCP tool
+### 3.2. HTTP Method Alone Does Not Imply MCP Tool Idempotency
 
-Trong Streamable HTTP, nhiều request `tools/call` đều đi qua `POST /mcp`, kể cả tool đọc. HTTP client không tự biết một `POST` chứa tool read-only hay tool ghi. Vì vậy không dựa **riêng** vào HTTP method để phân loại có thể retry.
+In Streamable HTTP, many `tools/call` requests—even read-only tools—go over `POST /mcp`. An HTTP client cannot automatically tell whether a `POST` carries a read-only or write tool. Therefore, never classify retryability based **solely** on the HTTP method.
 
-Với STDIO cũng tương tự: cùng message `tools/call` có thể là đọc hoặc ghi, nên cần policy theo **tên tool và hợp đồng nghiệp vụ**.
+The same applies to STDIO: identical `tools/call` messages can be reads or writes, so policies must key off **tool name and business contract**.
 
-### 3.3. JSON-RPC id không phải business idempotency key
+### 3.3. JSON-RPC `id` Is Not a Business Idempotency Key
 
-`id` của JSON-RPC dùng ghép request và response. Nó không tự có các đảm bảo:
+JSON-RPC `id` correlates requests and responses. It does not inherently guarantee:
 
-- Bền vững qua khởi động lại.
-- Scope theo tenant, user và operation.
-- Unique trong database.
-- Phát hiện cùng key nhưng payload thay đổi.
-- Trả kết quả đã commit cho lần gọi lại.
+- Persistence across restarts.
+- Scoping by tenant, user, and operation.
+- Database uniqueness.
+- Detecting payload tampering under the same key.
+- Returning the committed outcome on replay.
 
-Muốn chống trùng cần **idempotency key và lưu trạng thái ở domain service**, không chỉ giữ `id` hoặc MCP session ID.
+Preventing duplicates requires an **idempotency key and state store in the domain service**, not merely reusing JSON-RPC `id` or an MCP session ID.
 
-## 4. Giới hạn số lần retry: attempts không phải retries
+## 4. Bounding Attempts: Attempts Are Not Retries
 
-Một retry policy nên xác định:
+A retry policy should specify:
 
-- `maxAttempts`: **tổng số calls**, gồm lần đầu.
-- `maxRetries`: **số lần bổ sung** sau lần đầu nếu thư viện dùng thuật ngữ này.
-- `perAttemptTimeout`: giới hạn một request không phản hồi.
-- `totalBudget`: thời gian tối đa cho toàn bộ operation, gồm attempts và các lần nghỉ.
-- `retryableFailure`: bộ phân loại lỗi.
-- `retryableTool`: whitelist tool replay-safe.
-- `retryBudget`: tổng nguồn lực dành cho retries ở hệ thống.
+- `maxAttempts`: **total calls**, including the initial attempt.
+- `maxRetries`: **additional attempts** after the first one, if a library uses that term.
+- `perAttemptTimeout`: limit for a single unresponsive call.
+- `totalBudget`: maximum wall-clock duration for the entire operation, including attempts and sleeps.
+- `retryableFailure`: failure classifier.
+- `retryableTool`: allowlist of replay-safe tools.
+- `retryBudget`: total capacity allocated to retries system-wide.
 
-Ví dụ cho một tool đọc:
+Example for a read tool:
 
-| Tham số | Giá trị minh họa | Ý nghĩa |
+| Parameter | Illustrative Value | Meaning |
 | --- | --- | --- |
-| `maxAttempts` | 4 | 1 lần đầu, tối đa 3 retries |
-| `baseDelay` | 200 ms | Backoff sau lỗi đầu tiên |
-| `maxDelay` | 2 s | Cap thời gian nghỉ |
-| `perAttemptTimeout` | 2 s | Timeout mỗi call |
-| `totalBudget` | 8 s | Giới hạn cho toàn bộ tool operation |
-| `jitter` | Full jitter | Ngẫu nhiên hóa delay |
-| `allowedFailures` | Lỗi transport transient, `503`, `429` có cooldown | Không retry lỗi vĩnh viễn |
+| `maxAttempts` | 4 | 1 initial call + at most 3 retries |
+| `baseDelay` | 200 ms | Backoff after first failure |
+| `maxDelay` | 2 s | Cap on sleep duration |
+| `perAttemptTimeout` | 2 s | Timeout per call |
+| `totalBudget` | 8 s | Cap for the entire tool operation |
+| `jitter` | Full jitter | Randomizes delay |
+| `allowedFailures` | Transient transport faults, `503`, `429` with cooldown | Never retry permanent errors |
 
-**Các con số là lựa chọn minh họa, không phải mặc định Spring AI.** Cần điều chỉnh bằng latency thực tế, SLA của chat, số upstream và khả năng xử lý của server.
+**These numbers are illustrative choices, not Spring AI defaults.** Tune them using observed latencies, chat SLAs, upstream counts, and server capacity.
 
-### 4.1. Không cộng dồn các timeout tùy tiện
+### 4.1. Do Not Stack Timeouts Arbitrarily
 
-Giả sử SLA user là 20 giây:
+Suppose the user SLA is 20 seconds:
 
 ~~~text
-Auth và validation:                  1s
-MCP tool gồm các attempts/backoff:   8s
-Sanitize/cấu trúc ngữ cảnh:          1s
-Model generation:                   8s
-Dự phòng response:                  2s
-TOTAL:                             20s
+Auth and validation:                  1s
+MCP tool incl. attempts/backoff:      8s
+Sanitize/structure context:           1s
+Model generation:                     8s
+Response buffer:                      2s
+TOTAL:                               20s
 ~~~
 
-Nếu toàn bộ vòng tool đã dùng gần hết 8 giây, không thêm một vòng retries mới ở service. Mỗi tầng cần biết **deadline chung**.
+If the tool loop already spent nearly 8 seconds, do not start another full retry loop inside a downstream service. Every layer must respect the **shared deadline**.
 
-### 4.2. Retry budget ngăn khuếch đại traffic
+### 4.2. Retry Budgets Prevent Traffic Amplification
 
-100 operations/giây với mỗi operation tối đa 4 attempts có thể tạo tới 400 lời gọi/giây khi sự cố diện rộng. Thêm retry ở HTTP client hoặc downstream có thể tăng tiếp.
+100 operations/second with up to 4 attempts each can amplify into 400 calls/second during a widespread outage. Adding retries in HTTP clients or downstream services multiplies that further.
 
-Nên giới hạn:
+Limit:
 
-- Phần trăm/tỷ lệ retries so với operations ban đầu.
-- Tổng in-flight retries.
-- Quota theo tool, tenant và upstream.
-- Circuit breaker mở khi dependency quá tải.
-- Số attempts xuyên các tầng, không chỉ trong một wrapper.
+- Ratio/percentage of retries relative to initial operations.
+- Total in-flight retries.
+- Quotas per tool, tenant, and upstream.
+- Circuit breakers opening when dependencies overload.
+- Total attempts across layers, not just inside one wrapper.
 
-## 5. Exponential backoff
+## 5. Exponential Backoff
 
-Backoff theo hàm mũ tăng khoảng nghỉ sau mỗi thất bại. Gọi `n` là **số lần thất bại đã xảy ra**, bắt đầu từ 1:
+Exponential backoff widens the pause after each failure. Let `n` be the **number of failures so far**, starting at 1:
 
 \[
 B_n = \min(B_{\max}, B_{\text{base}}\times 2^{n-1})
 \]
 
-Với `B_base = 200 ms`, `B_max = 2.000 ms`:
+With `B_base = 200 ms`, `B_max = 2,000 ms`:
 
-| Sau lần lỗi thứ `n` | Capped exponential backoff |
+| After `n`-th Failure | Capped Exponential Backoff |
 | --- | ---: |
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
-| 5 | 2.000 ms |
-| 6+ | 2.000 ms |
+| 4 | 1,600 ms |
+| 5 | 2,000 ms |
+| 6+ | 2,000 ms |
 
-Đây là **delay giữa attempts**, không phải thời hạn của từng attempt.
+This is the **delay between attempts**, not the timeout of each attempt.
 
-### 5.1. Vì sao fixed delay gây vấn đề?
+### 5.1. Why Fixed Delays Cause Problems
 
-Nếu 1.000 MCP Clients cùng nhận `503` và cùng retry sau đúng 1 giây, chúng có thể tạo một **đỉnh tải** vào thời điểm server vừa phục hồi. Backoff giảm tần suất nhưng những client cùng lịch vẫn có thể đồng bộ. Cần thêm jitter.
+If 1,000 MCP Clients receive `503` together and all retry exactly 1 second later, they create a **thundering herd spike** right as the server recovers. Backoff lowers frequency, yet clients on identical schedules still synchronize. Add jitter to break synchronization.
 
-## 6. Jitter phân tán retries
+## 6. Jitter Spreads Out Retries
 
-**Full jitter** chọn ngẫu nhiên một delay trong khoảng từ 0 đến capped exponential backoff:
+**Full jitter** picks a random delay between 0 and the capped exponential backoff:
 
 \[
 W_n \sim \mathrm{Uniform}(0,B_n)
 \]
 
-Nếu `B_n = 800 ms`, ba client có thể chọn 90 ms, 350 ms và 720 ms. Những số này chỉ để minh họa, không cố định.
+If `B_n = 800 ms`, three clients might pick 90 ms, 350 ms, and 720 ms. These numbers are illustrative, not fixed.
 
-| Cách chọn delay | Ưu điểm | Nhược điểm |
+| Delay Strategy | Pros | Cons |
 | --- | --- | --- |
-| Fixed 1 giây | Dễ hiểu | Dễ retry storm |
-| Exponential không jitter | Giảm số lần thử nhanh | Vẫn đồng bộ theo lịch |
-| **Full jitter** | Phân tán tải rộng, đơn giản | Có thể chọn delay gần 0 |
-| Equal jitter | Giữ mức nghỉ tối thiểu lớn hơn | Ít phân tán ở khoảng ngắn |
-| Decorrelated jitter | Giảm tương quan giữa các lần | Khó dự đoán/test hơn |
+| Fixed 1 second | Easy to understand | Triggers retry storms |
+| Exponential without jitter | Slows fast retries | Clients stay synchronized |
+| **Full jitter** | Broad load spread, simple | Can pick delays near 0 |
+| Equal jitter | Keeps higher minimum pause | Less spread in short intervals |
+| Decorrelated jitter | Reduces cross-attempt correlation | Harder to predict/test |
 
-**Full jitter thường là lựa chọn tốt để bắt đầu**, nhưng cần kết hợp retry budget, deadline và hints từ server. Không để random delay = 0 dẫn đến vòng loop nóng không giới hạn.
+**Full jitter is usually a strong starting choice**, combined with retry budgets, deadlines, and server hints. Avoid allowing random delay = 0 to turn into an unbounded hot spin loop.
 
-### 6.1. Cách tính đơn giản
+### 6.1. Simple Formula
 
 ~~~text
 afterFailureN:
@@ -303,39 +303,39 @@ afterFailureN:
   wait = jitter
 ~~~
 
-Với `maxAttempts = 4` chỉ có tối đa **3 khoảng nghỉ**; lần thứ tư thất bại thì trả lỗi chứ không tính chờ thứ tư.
+With `maxAttempts = 4`, there are at most **3 sleep intervals**; after the fourth failure, throw/return the error rather than computing a fourth wait.
 
-### 6.2. Không hiểu jitter là phép bỏ qua chính sách server
+### 6.2. Jitter Does Not Override Server Cooldown Policies
 
-Nếu upstream yêu cầu đợi **ít nhất 5 giây**, full jitter từ 0–5 giây không được phép khiến client thử lại sau 100 ms. Phải tôn trọng `Retry-After` hoặc cooldown server có hợp đồng đáng tin.
+If an upstream asks to wait **at least 5 seconds**, full jitter across 0–5 seconds must not allow a client to retry after 100 ms. Honor `Retry-After` or trusted server cooldowns.
 
-## 7. Retry-After: tín hiệu về thời gian chờ tối thiểu
+## 7. `Retry-After`: Minimum Wait Signal
 
-HTTP `Retry-After` thường xuất hiện với `429 Too Many Requests` hoặc `503 Service Unavailable`. Nó có thể chứa số giây:
+HTTP `Retry-After` often accompanies `429 Too Many Requests` or `503 Service Unavailable`. It can specify integer seconds:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 3
 ~~~
 
-hoặc HTTP-date:
+or an HTTP-date:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
 Retry-After: Sun, 29 Nov 2026 09:00:00 GMT
 ~~~
 
-Một HTTP adapter nên:
+An HTTP adapter should:
 
-1. Parse số giây hoặc RFC 1123 HTTP-date bằng thư viện phù hợp.
-2. Tính thời điểm sớm nhất được retry, xét sai lệch đồng hồ khi cần.
-3. Kiểm giá trị âm/quá lớn/sai format và không tin thời gian không được kiểm.
-4. Chỉ retry nếu tool replay-safe và lỗi thuộc danh sách cho phép.
-5. Kết hợp cooldown với backoff/jitter mà **không thử trước thời điểm server chỉ định**.
-6. Nếu thời gian chờ vượt `totalBudget`, **dừng**, không cắt ngắn rồi thử trước.
-7. Không để server ngoài ý muốn giữ client treo vô hạn bằng giá trị cực lớn.
+1. Parse integer seconds or RFC 1123 HTTP-date using a standard library.
+2. Compute the earliest allowed retry time, accounting for clock skew when needed.
+3. Validate against negative, absurdly large, or malformed values rather than trusting unvalidated durations.
+4. Retry only if the tool is replay-safe and the error is allowlisted.
+5. Combine cooldown with backoff/jitter without **retrying earlier than the server requested**.
+6. If waiting exceeds `totalBudget`, **stop**—never truncate the cooldown and retry early.
+7. Protect against malicious/buggy servers hanging clients indefinitely with huge delays.
 
-Một policy có thể tính:
+A policy might compute:
 
 ~~~text
 jitterDelay = randomUniform(0, cappedBackoff)
@@ -343,68 +343,68 @@ minimumServerWait = parsedRetryAfterOrZero
 wait = max(jitterDelay, minimumServerWait)
 ~~~
 
-Nếu muốn phân tán các client ngay sau cooldown, có thể cộng thêm một khoảng jitter nhỏ **sau** `minimumServerWait`, nhưng vẫn phải nằm trong deadline.
+To spread clients right after a cooldown expires, you can add a small jitter **on top of** `minimumServerWait`, provided the total remains inside the deadline.
 
-**Retry-After không bắt buộc phải retry**. Nó chỉ quy định cách đợi nếu retry đã được phép.
+**`Retry-After` does not mandate retrying.** It only dictates how long to wait if retrying is already permitted.
 
-## 8. Phân loại mã lỗi để retry đúng
+## 8. Classifying Error Codes for Accurate Retries
 
-### 8.1. HTTP và transport
+### 8.1. HTTP and Transport
 
-| Mã/tín hiệu | Tool đọc replay-safe | Tool ghi chưa có idempotency | Lý do |
+| Code / Signal | Replay-Safe Read Tool | Non-Idempotent Write Tool | Reason |
 | --- | --- | --- | --- |
-| Kết nối bị từ chối trước khi gửi | Có thể retry | Chỉ khi chắc chưa gửi và policy cho phép | Server có thể tạm chưa sẵn sàng |
-| Reset/EOF sau khi gửi | Có thể retry | **Không tự retry** | Không biết server đã commit chưa |
-| `408` | Có thể retry | Không mặc định | Request timeout có thể mơ hồ |
-| `429` | Tôn trọng cooldown | Chỉ khi idempotent | Server đang giới hạn |
-| `502` | Có thể retry | Không mặc định | Gateway có thể lỗi sau xử lý |
-| `503` | Có thể retry | Không mặc định | Tạm không khả dụng |
-| `504` | Có thể retry | Không mặc định | Backend có thể vẫn chạy |
-| `500` | Chỉ khi có contract transient rõ | Không mặc định | Có thể là bug vĩnh viễn |
-| `400`/`422` | Không | Không | Sai input |
-| `401` | Không retry mù | Không | Cần xử lý auth |
-| `403` | Không | Không | Thiếu quyền |
-| `404` | Không mặc định | Không | Sai đường dẫn/tài nguyên |
-| `409` | Chỉ theo contract cụ thể | Không mặc định | Conflict nghiệp vụ |
+| Connection refused before sending | May retry | Only if proven unsent and policy allows | Server may be temporarily unreachable |
+| Reset/EOF after sending | May retry | **Never auto-retry** | Unclear whether server committed |
+| `408` | May retry | Not by default | Request timeout may be ambiguous |
+| `429` | Honor cooldown | Only if idempotent | Server is rate-limiting |
+| `502` | May retry | Not by default | Gateway may fail post-processing |
+| `503` | May retry | Not by default | Temporarily unavailable |
+| `504` | May retry | Not by default | Backend may still be executing |
+| `500` | Only with clear transient contract | Not by default | May be a deterministic bug |
+| `400`/`422` | No | No | Invalid input |
+| `401` | No blind retry | No | Requires auth handling |
+| `403` | No | No | Missing permission |
+| `404` | Not by default | No | Wrong route/resource |
+| `409` | Only per explicit contract | Not by default | Business conflict |
 
-### 8.2. HTTP 401 khác OAuth refresh
+### 8.2. HTTP `401` Differs from OAuth Refresh
 
-Token hết hạn có thể khiến client thực hiện **refresh theo OAuth flow hợp lệ**, rồi phát lại một lần khi operation được phép replay. Không thiết kế vòng exponential retry cho mọi `401`. `403` tuyệt đối không phải tín hiệu “cứ thử với quyền cao hơn”.
+An expired token can prompt the client to run a **valid OAuth refresh flow**, then replay once if the operation is replay-safe. Do not run an exponential retry loop for every `401`. `403` is never a signal to "try again with higher privileges".
 
-Không đặt access token trong prompt, tool arguments hoặc query URL để “khắc phục nhanh” lỗi xác thực.
+Never embed access tokens inside prompts, tool arguments, or query URLs to "quick-fix" auth errors.
 
-### 8.3. Lỗi tool và protocol
+### 8.3. Tool and Protocol Errors
 
-| Lỗi/mã ứng dụng | Retry? |
+| Application Error / Code | Retry? |
 | --- | --- |
-| `INVALID_PARAMS`, JSON-RPC `-32602` | Không |
-| `METHOD_NOT_FOUND` hoặc capability không hỗ trợ | Không |
-| `ORDER_NOT_FOUND` | Không mặc định |
-| `ACCESS_DENIED` | Không |
-| `APPROVAL_REQUIRED` | Không; cần phê duyệt |
-| `BUSINESS_RULE_VIOLATION` | Không |
-| `UPSTREAM_TEMPORARILY_UNAVAILABLE` | Có thể với tool read-only |
-| `RATE_LIMITED` với cooldown hợp lệ | Có thể với replay-safe operation |
-| `UNKNOWN_WRITE_OUTCOME` | **Không tự retry**; kiểm trạng thái |
-| `ALREADY_PROCESSED` | Không gửi action mới; lấy kết quả |
+| `INVALID_PARAMS`, JSON-RPC `-32602` | No |
+| `METHOD_NOT_FOUND` or unsupported capability | No |
+| `ORDER_NOT_FOUND` | Not by default |
+| `ACCESS_DENIED` | No |
+| `APPROVAL_REQUIRED` | No; requires approval |
+| `BUSINESS_RULE_VIOLATION` | No |
+| `UPSTREAM_TEMPORARILY_UNAVAILABLE` | Possible for read-only tools |
+| `RATE_LIMITED` with valid cooldown | Possible for replay-safe operations |
+| `UNKNOWN_WRITE_OUTCOME` | **Never auto-retry**; reconcile status |
+| `ALREADY_PROCESSED` | Do not send new action; fetch stored outcome |
 
-Những mã như `UPSTREAM_TEMPORARILY_UNAVAILABLE` là **minh họa contract do ứng dụng thiết kế**, không phải enum chuẩn luôn có trong MCP Java SDK.
+Codes like `UPSTREAM_TEMPORARILY_UNAVAILABLE` are **illustrative application contracts**, not standard enums guaranteed inside the MCP Java SDK.
 
-### 8.4. Không retry mọi exception
+### 8.4. Never Retry Every Exception
 
-Nếu cấu hình bắt `Exception.class` và retry tất cả, policy có thể lặp:
+Catching `Exception.class` and retrying everything can accidentally replay:
 
-- `NullPointerException` do bug.
-- Validation hoặc authorization exception.
-- Mã lỗi HTTP bị adapter gộp vào một exception chung.
-- Cancellation hoặc interruption.
-- Lỗi thao tác ghi mà trạng thái chưa biết.
+- `NullPointerException` caused by bugs.
+- Validation or authorization exceptions.
+- HTTP status codes collapsed by an adapter into a generic exception.
+- Cancellation or thread interruption.
+- Write failures whose completion state is unknown.
 
-Cần chuyển lỗi ở lớp transport/MCP thành **phân loại ứng dụng có ngữ nghĩa rõ**, không dựa trên chuỗi thông báo lỗi hoặc regex tự do.
+Translate transport/MCP errors into **semantically typed application classifications**, not arbitrary message string matching or loose regexes.
 
-## 9. Java: retry executor có giới hạn và full jitter
+## 9. Java: Bounded Retry Executor with Full Jitter
 
-Đây là ví dụ **Java thuần**, không dựa vào một method nội bộ chưa xác minh của MCP SDK. Nó phù hợp để bọc một operation **read-only và blocking**. Cần cấu hình timeout cho HTTP/MCP Client riêng: executor này không tự ngắt một lời gọi I/O bị treo.
+This is a **pure Java** example that does not rely on unverified internal MCP SDK methods. It suits wrapping **read-only, blocking** operations. Configure timeouts separately on the HTTP/MCP Client: this executor cannot interrupt a hung I/O call by itself.
 
 ~~~java
 import java.time.Duration;
@@ -459,7 +459,7 @@ final class RetryExecutor {
         final long started = System.nanoTime();
 
         for (int attempt = 1; ; attempt++) {
-            // Timeout cho mỗi attempt phải nằm ở transport adapter.
+            // Per-attempt timeout must be enforced in the transport adapter.
             try {
                 return operation.call();
             } catch (Exception failed) {
@@ -478,13 +478,13 @@ final class RetryExecutor {
                 long cap = policy.maxDelay().toMillis();
                 long backoff = policy.baseDelay().toMillis();
 
-                // attempt = 1 -> backoff base, attempt = 2 -> 2*base.
+                // attempt = 1 -> base backoff, attempt = 2 -> 2*base.
                 for (int i = 1; i < attempt; i++) {
                     backoff = backoff > cap / 2
                             ? cap : Math.min(cap, backoff * 2);
                 }
 
-                // Giữ tối thiểu 1 ms tránh loop nóng.
+                // Enforce at least 1 ms to prevent a hot spin loop.
                 long jitter = Math.max(
                         1L, (long) (random.nextDouble() * backoff));
 
@@ -504,7 +504,7 @@ final class RetryExecutor {
 }
 ~~~
 
-Cách dùng minh họa:
+Illustrative usage:
 
 ~~~java
 RetryPolicy policy = new RetryPolicy(
@@ -518,31 +518,31 @@ RetryExecutor executor = new RetryExecutor(
         duration -> Thread.sleep(duration.toMillis()),
         () -> ThreadLocalRandom.current().nextDouble());
 
-// TransientReadFailure và callMcpReadTool là API ứng dụng.
+// TransientReadFailure and callMcpReadTool are application APIs.
 String result = executor.execute(
         () -> callMcpReadTool("DH-108"),
         failure -> failure instanceof TransientReadFailure);
 ~~~
 
-`TransientReadFailure` và `callMcpReadTool` **không phải API có sẵn của Spring AI/MCP SDK**. Ứng dụng phải tự định nghĩa adapter lỗi, xác định chính xác loại tool có thể replay và giữ context xác thực đúng.
+`TransientReadFailure` and `callMcpReadTool` are **not built-in Spring AI / MCP SDK APIs**. Applications must build their own error adapters, define exactly which tools are replay-safe, and preserve valid auth contexts.
 
-### 9.1. Giới hạn của mã mẫu
+### 9.1. Limitations of the Sample Code
 
-Ví dụ giải thích thuật toán, chưa là thư viện production:
+This snippet illustrates the algorithm, not a full production library:
 
-- `RandomSource` phải cung cấp số hợp lệ trong [0,1); không đưa random không kiểm soát.
-- `baseDelay` và `maxDelay` cần giới hạn để tránh overflow/độ phân giải bất thường.
-- `System.nanoTime()` đo elapsed monotonic; **không tự hủy operation.call()` đang chạy quá deadline**.
-- Cần per-attempt timeout ở transport, deadline ở tầng điều phối và cancellation propagation.
-- Chưa có `Retry-After`, circuit breaker, distributed retry budget hay tracing; tích hợp tại adapter.
-- `Thread.sleep` chặn thread; **không dùng trong WebFlux event loop**.
-- Không dùng executor trên cho tool ghi khi chưa chứng minh idempotency và kiểm trạng thái.
-- Khi phép phân loại lỗi không đáng tin, ưu tiên dừng.
-- Max attempts **bao gồm lần đầu**; đừng nhầm với `maxRetries` của thư viện khác.
+- `RandomSource` must return valid numbers in `[0, 1)`; never plug in unchecked randomness.
+- `baseDelay` and `maxDelay` must be bounded to prevent overflow or odd clock granularity.
+- `System.nanoTime()` measures monotonic elapsed time; **it does not abort an `operation.call()` running past the deadline**.
+- Pair with transport-level per-attempt timeouts, orchestrator deadlines, and cancellation propagation.
+- Omits `Retry-After`, circuit breakers, distributed retry budgets, and tracing; integrate those at the adapter.
+- `Thread.sleep` blocks threads; **never use it on a WebFlux event loop**.
+- Never use this executor on write tools without proven idempotency and state checks.
+- When error classification is uncertain, prefer stopping.
+- `maxAttempts` **includes the first call**; do not confuse it with `maxRetries` in other libraries.
 
-### 9.2. Bounded retry không đảm bảo end-to-end deadline
+### 9.2. Bounded Retries Do Not Guarantee an End-to-End Deadline
 
-Nếu operation đang bị treo, tính remaining sau khi exception xuất hiện là chưa đủ. Production phải cấu hình:
+If an operation hangs, checking remaining time only after an exception is thrown is insufficient. Production requires:
 
 ~~~text
 totalDeadline = min(userSlaBudget, callerRemainingBudget)
@@ -551,17 +551,17 @@ retryDelay < remainingTotalBudget
 no new attempt when deadline/cancelled
 ~~~
 
-Timeout và cancellation không đồng nghĩa rollback một transaction đã commit.
+Timeouts and cancellations do not roll back an already-committed transaction.
 
-## 10. Reactor, Spring Retry và Resilience4j
+## 10. Reactor, Spring Retry, and Resilience4j
 
-Trong Spring Boot, bạn có thể dùng thư viện retry thay vì vòng lặp thủ công. Quan trọng là **semantics của configuration** chứ không phải chọn một annotation bất kỳ.
+In Spring Boot, you can adopt a resilience library instead of writing manual loops. What matters is **configuration semantics**, not picking an annotation at random.
 
-### 10.1. Reactor: retry nonblocking
+### 10.1. Reactor: Non-Blocking Retries
 
-Với MCP Client asynchronous/reactive, dùng cơ chế lên lịch thay vì `Thread.sleep`.
+For asynchronous/reactive MCP Clients, schedule delays reactively instead of `Thread.sleep`.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 Mono.defer(() -> invokeReplaySafeMcpRead())
@@ -575,17 +575,17 @@ Mono.defer(() -> invokeReplaySafeMcpRead())
     .timeout(totalBudget)
 ~~~
 
-`Retry.backoff`, `maxBackoff`, `jitter`, `filter` là API thuộc một số dòng Reactor; cần đối chiếu chính xác phiên bản dependency. `maxRetries` thường đếm các lần retry, không tính lần đầu. `timeout(totalBudget)` ngoài pipeline bảo vệ tổng thời gian. Với tình huống thực, cần xác minh timeout mỗi subscription/attempt và dữ liệu context không mất khi đổi scheduler.
+`Retry.backoff`, `maxBackoff`, `jitter`, and `filter` belong to specific Reactor releases; verify exact dependency Javadocs. `maxRetries` typically counts retries excluding the first call. An outer `timeout(totalBudget)` caps overall duration. Verify per-subscription/attempt timeouts and ensure context propagates safely across scheduler hops.
 
-**Cancellation chỉ dừng subscription/attempt theo khả năng client**; không mặc định làm giao dịch đã commit biến mất.
+**Cancellation stops only client-side subscriptions/attempts**; it does not undo committed backend transactions.
 
-### 10.2. Resilience4j và Spring Retry
+### 10.2. Resilience4j and Spring Retry
 
-Một cấu hình mô tả mong muốn:
+A declarative policy sketch:
 
 ~~~yaml
-# YAML MÔ TẢ policy của ứng dụng, không phải properties
-# mặc định có thể copy nguyên sang Resilience4j.
+# ILLUSTRATIVE YAML describing application policy, NOT properties
+# to copy-paste verbatim into Resilience4j.
 mcpRetry:
   readOnly:
     maxAttempts: 4
@@ -604,23 +604,23 @@ mcpRetry:
       - UNKNOWN_WRITE_OUTCOME
 ~~~
 
-Khi dùng `RetryConfig`, `IntervalFunction`, event listeners hoặc Spring Retry, kiểm Javadoc của **version đang dùng**. Không tự kết luận mọi phiên bản thư viện hỗ trợ `Retry-After`, retry budget và full jitter mà không cần custom logic.
+When using `RetryConfig`, `IntervalFunction`, event listeners, or Spring Retry, check the Javadoc for **your exact version**. Never assume every version supports `Retry-After`, retry budgets, and full jitter out of the box without custom code.
 
-### 10.3. Chỉ nên có một retry owner
+### 10.3. Designate Only One Retry Owner
 
-Một dự án có thể bật retry ở:
+A project may have retry toggles in:
 
-- HTTP client bên dưới MCP transport.
-- MCP Client adapter.
-- Tool callback wrapper.
-- ChatClient/model adapter.
-- Business service/downstream HTTP client.
+- The HTTP client underneath the MCP transport.
+- The MCP Client adapter.
+- The tool callback wrapper.
+- The `ChatClient`/model adapter.
+- The business service or downstream HTTP client.
 
-Nếu các tầng cùng retry độc lập, attempts **nhân lên**, không chỉ cộng lại. Chọn layer có đủ thông tin về tool name, trạng thái và idempotency để làm **retry owner**, rồi giảm/disable retries không cần ở những tầng khác.
+When layers retry independently, attempts **multiply**, rather than add. Pick the single layer with full visibility into tool name, state, and idempotency as the **retry owner**, and disable or minimize redundant retries elsewhere.
 
-## 11. Tích hợp Spring AI MCP ToolCallbackProvider
+## 11. Integrating Spring AI MCP `ToolCallbackProvider`
 
-Spring AI cho phép cấu hình các MCP tools vào `ChatClient` theo API phiên bản:
+Spring AI wires MCP tools into `ChatClient` via version-specific APIs:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -636,9 +636,9 @@ public ChatClient buildClient(
 }
 ~~~
 
-`defaultToolCallbacks(mcpTools)` không tự chứng minh mọi tool đều replay-safe. Có thể xây wrapper/policy adapter tại thời điểm callback được resolve; method chính xác phụ thuộc Spring AI BOM và MCP Java SDK.
+`defaultToolCallbacks(mcpTools)` does not prove every tool is replay-safe. Wrap or apply a policy adapter when callbacks are resolved; exact methods depend on your Spring AI BOM and MCP Java SDK.
 
-Ví dụ **pseudocode**, không phải interface Java SDK:
+Illustrative **pseudocode**, not a Java SDK interface:
 
 ~~~text
 callback = approvedMcpProvider.resolve(toolName, trustedCaller)
@@ -660,35 +660,35 @@ executeTool(arguments, invocationContext):
     validate and sanitize result before model
 ~~~
 
-### 11.1. Không retry toàn bộ ChatClient lượt gọi một cách mù quáng
+### 11.1. Never Blindly Retry an Entire `ChatClient` Turn
 
-Ví dụ anti-pattern:
+Anti-pattern:
 
 ~~~text
 retry(() -> chatClient.prompt(userQuestion).call())
 ~~~
 
-Một lần gọi model mới có thể đề nghị lại tool `refund_payment` hoặc `send_email`. Retry **cả lượt chat** có thể phát lại side effects mà client không kiểm soát.
+A fresh model call could re-propose `refund_payment` or `send_email`. Retrying **the entire chat turn** can replay side effects outside client control.
 
-Với hành động có tác dụng phụ, nên tách:
+For side-effecting actions, separate:
 
-1. Model đề nghị thao tác.
-2. Ứng dụng kiểm dữ liệu và quyền; lấy approval nếu cần.
-3. Backend dùng operation ID/idempotency để thực thi tối đa một kết quả nghiệp vụ.
-4. Ứng dụng lấy lại trạng thái chắc chắn.
-5. Model chỉ dùng kết quả đã xác nhận để giải thích cho người dùng.
+1. Model proposes the action.
+2. Application validates inputs and permissions; obtains approval if needed.
+3. Backend uses an operation ID / idempotency to execute at most one business effect.
+4. Application retrieves the authoritative state.
+5. Model uses only the verified outcome to explain to the user.
 
-### 11.2. Quyền có thể thay đổi giữa attempts
+### 11.2. Permissions Can Change Between Attempts
 
-Nếu một user mất quyền giữa lần đầu và lần retry, server **phải kiểm quyền tại attempt sau**. Không cache mutable `currentTenant` toàn cục và không gắn callback của user A cho user B khi ứng dụng xử lý đồng thời. Nếu cần refresh token, sử dụng credential đúng caller và đúng MCP Server audience, không tự đổi sang token admin.
+If a user loses permissions between the first attempt and a retry, the server **must enforce permissions again on the retry**. Never cache a mutable global `currentTenant` or bind user A's callback to user B under concurrent traffic. When refreshing a token, use credentials for the exact caller and MCP Server audience—never swap to an admin token.
 
-## 12. Tool ghi dữ liệu: idempotency và reconciliation
+## 12. Write Tools: Idempotency and Reconciliation
 
-Trong MCP, không có bảo đảm chung rằng `tools/call` thực thi đúng một lần đối với mọi backend. Muốn retry tool ghi, hệ thống nghiệp vụ cần hợp đồng cụ thể.
+In MCP, there is no universal guarantee that `tools/call` executes exactly once against every backend. To safely retry write tools, the business system needs an explicit contract.
 
-### 12.1. Thiết kế khóa thao tác
+### 12.1. Designing an Operation Key
 
-Ví dụ:
+Example:
 
 ~~~text
 tenantId = tenant-a
@@ -699,84 +699,84 @@ orderId = DH-108
 requestFingerprint = hash(canonicalBusinessPayload)
 ~~~
 
-Các giá trị là minh họa, không phải MCP fields mặc định. `operationId` phải được workflow/ứng dụng đáng tin cậy quản lý, gắn với identity và target; không coi `id` JSON-RPC hay một Boolean do model gửi là đủ.
+These values are illustrative, not default MCP fields. `operationId` must be managed by a trusted workflow/application bound to identity and target; never treat JSON-RPC `id` or a model-provided boolean as sufficient.
 
-Backend lưu bản ghi idempotency, có unique key theo phạm vi và trạng thái:
+The backend persists an idempotency record with a scoped unique key and state:
 
-| Trạng thái | Hành vi khi nhận lại cùng key |
+| State | Behavior When Receiving the Same Key |
 | --- | --- |
-| Chưa tồn tại | Kiểm quyền và tạo operation atomically |
-| `IN_PROGRESS` | Trả trạng thái đang xử lý, không tạo hành động thứ hai |
-| `SUCCEEDED` | Trả kết quả đã lưu |
-| `FAILED_FINAL` | Trả lỗi đã xác định |
-| Cùng key nhưng khác fingerprint | Từ chối conflict |
-| Không biết trạng thái | Reconcile; không replay bừa |
-| Quyền/approval hết hạn | Từ chối theo chính sách hiện tại |
+| Does not exist | Authorize and create operation atomically |
+| `IN_PROGRESS` | Return in-progress status; do not create a second action |
+| `SUCCEEDED` | Return stored outcome |
+| `FAILED_FINAL` | Return deterministic failure |
+| Same key, different fingerprint | Reject as conflict |
+| State unknown | Reconcile; do not replay recklessly |
+| Permissions/approval expired | Reject under current policy |
 
-### 12.2. Những bất biến cần có
+### 12.2. Required Invariants
 
-- Unique key/transaction đảm bảo hai requests đồng thời không cùng tạo action.
-- Scope của key phải có tenant, operation và caller/workflow theo policy.
-- Cùng key + payload khác **không** thực hiện một hành động mới.
-- Có retention dài đủ cho cửa sổ retry/replay; không xóa record quá sớm.
-- Approval gắn chính xác với amount, recipient, target và người phê duyệt, không dùng `approved=true` do model tự khai.
-- Nếu downstream payment/email API có cơ chế idempotency riêng, sử dụng đúng cách.
-- Audit ghi business operation ID và outcome, không ghi credential hoặc PII không cần.
+- A unique key/transaction guarantees two concurrent requests cannot both create the action.
+- Key scope includes tenant, operation, and caller/workflow per policy.
+- Reusing a key with a modified payload **must never** execute a new action.
+- Retention covers the full retry/replay window; never purge records too early.
+- Approvals bind strictly to amount, recipient, target, and approver—never trust `approved=true` generated by the model.
+- When downstream payment/email APIs offer native idempotency, wire it properly.
+- Audits record the business operation ID and outcome without storing unnecessary credentials or PII.
 
-**Idempotency không tự cấp quyền**. Dù request có key hợp lệ, caller vẫn phải được xác thực và được phép thao tác.
+**Idempotency does not grant authorization.** Even with a valid key, the caller must still be authenticated and permitted to execute the operation.
 
-### 12.3. Ambiguous outcome: phải kiểm trạng thái
+### 12.3. Ambiguous Outcomes Require State Checks
 
 ~~~text
-Client gửi create_return_request(opId=X)
-  -> Server commit thành công
-  -> Response mất
-  -> Client timeout
+Client sends create_return_request(opId=X)
+  -> Server commits successfully
+  -> Response lost
+  -> Client times out
 
-Xử lý:
-  1. Không tự tạo opId=Y và gọi lại ngay.
-  2. Tra trạng thái theo X qua API được phép.
-  3. Nếu SUCCEEDED: lấy kết quả trước đó.
-  4. Nếu IN_PROGRESS: chờ/poll có giới hạn.
-  5. Nếu FAILED_FINAL: trả lỗi đúng.
-  6. Nếu không thể xác minh: báo trạng thái chưa rõ,
-     không tự tuyên bố thành công/thất bại.
+Handling:
+  1. Never invent opId=Y and call immediately again.
+  2. Query status by X through an authorized API.
+  3. If SUCCEEDED: retrieve prior result.
+  4. If IN_PROGRESS: wait/poll within limits.
+  5. If FAILED_FINAL: return exact error.
+  6. If unverifiable: report unknown state;
+     never guess success or failure.
 ~~~
 
-Không hứa **exactly-once effects** xuyên qua nhiều backend chỉ nhờ MCP transport. Phải kiểm từng ranh giới: database, queue, payment provider và notification.
+Never promise **exactly-once effects** across multiple backends purely from MCP transport. Verify every boundary: databases, queues, payment providers, and notifications.
 
-## 13. Kết nối lại MCP khác việc retry lời gọi tool
+## 13. Reconnecting MCP Differs from Retrying a Tool Call
 
-Một MCP Client dùng Streamable HTTP/SSE hoặc STDIO có thể bị ngắt và cần khôi phục.
+An MCP Client using Streamable HTTP/SSE or STDIO can drop and need recovery.
 
-Phân biệt:
+Distinguish:
 
-| Việc | Mục đích | Có được tự phát lại tool ghi? |
+| Action | Purpose | Safe to Auto-Replay a Write Tool? |
 | --- | --- | --- |
-| Reconnect transport/session | Khôi phục kênh giao tiếp | **Không** |
-| Thực hiện handshake khi protocol yêu cầu | Khôi phục trạng thái kết nối | Không |
-| Retry `resources/read` | Đọc lại dữ liệu | Có thể nếu replay-safe |
-| Retry `prompts/get` | Lấy template | Có thể nếu chỉ đọc |
-| Resubscribe `resources/subscribe` | Khôi phục đăng ký khi hỗ trợ | Cần xét session/capability/trạng thái |
-| Replay `tools/call` có side effect | Phát lại hành động nghiệp vụ | Chỉ khi có hợp đồng idempotency |
+| Transport/session reconnect | Restore communication channel | **No** |
+| Handshake when required by protocol | Restore session state | No |
+| Retry `resources/read` | Re-read data | Possible if replay-safe |
+| Retry `prompts/get` | Fetch template | Possible if read-only |
+| Resubscribe `resources/subscribe` | Restore subscription if supported | Verify session/capability/state first |
+| Replay side-effecting `tools/call` | Re-run business action | Only with an idempotency contract |
 
-### 13.1. Lifecycle phụ thuộc protocol và SDK
+### 13.1. Lifecycle Depends on Protocol and SDK
 
-Với những phiên bản MCP cần `initialize`, client phải hoàn tất bắt tay trước khi thực hiện các lời gọi tiếp. Dòng legacy và modern của MCP Java SDK/Spring AI có thể khác về khởi tạo/lazy connection và handling server unavailable.
+In MCP versions requiring `initialize`, the client must finish handshaking before issuing follow-up calls. Legacy and modern Spring AI / MCP Java SDK releases may differ in eager/lazy initialization and handling server unavailability.
 
-**Không retry một protocol mismatch hoặc capability unsupported vô hạn**. Nếu server không hỗ trợ subscription, sampling hay một method khác, đó không phải transient outage chỉ vì client chưa nhận được dữ liệu mong muốn.
+**Never infinitely retry a protocol mismatch or unsupported capability.** If the server does not support subscriptions, sampling, or a method, that is not a transient outage merely because the client did not get the data it wanted.
 
-### 13.2. Subscription notification không phải cơ chế đảm bảo delivery
+### 13.2. Subscription Notifications Do Not Guarantee Delivery
 
-Khi có `notifications/resources/updated` hoặc thay đổi catalog, reconnect có thể làm mất thông báo. Ứng dụng cần reconcile/read lại theo quyền và phiên bản; không mặc nhiên tin server replay đầy đủ mọi event. Không nhân bản subscriber chỉ vì reconnect.
+With `notifications/resources/updated` or catalog changes, reconnects can drop notifications. Applications should reconcile/re-read per permissions and version rather than assuming the server replays every event. Never duplicate subscribers on reconnect.
 
-### 13.3. SSE reconnect và OAuth
+### 13.3. SSE Reconnect and OAuth
 
-Kết nối stream mới vẫn cần xác thực theo kiến trúc HTTP. `401` có thể yêu cầu token refresh hợp lệ; `403` không phải lý do thử bằng credential quyền cao hơn. `Mcp-Session-Id` không phải bearer token và không được dùng như bằng chứng quyền truy cập.
+New stream connections still require HTTP authentication. `401` may trigger a valid token refresh; `403` is never a reason to try higher-privileged credentials. `Mcp-Session-Id` is not a bearer token and must never serve as proof of access.
 
-## 14. Circuit breaker, bulkhead, rate limit và load shedding
+## 14. Circuit Breakers, Bulkheads, Rate Limits, and Load Shedding
 
-Retry hữu ích khi một số lỗi là tạm thời; nó nguy hiểm khi upstream đã quá tải.
+Retries help when faults are isolated and transient; they are dangerous when an upstream is already overloaded.
 
 ~~~mermaid
 flowchart LR
@@ -788,72 +788,72 @@ flowchart LR
     F --> G["Domain service"]
 ~~~
 
-### 14.1. Circuit breaker
+### 14.1. Circuit Breakers
 
-Một circuit breaker theo dõi lỗi/latency, có thể:
+A circuit breaker tracks failures/latency using states:
 
-- `CLOSED`: cho phép requests bình thường.
-- `OPEN`: từ chối nhanh trong một khoảng thời gian khi upstream liên tục lỗi.
-- `HALF_OPEN`: cho một lượng nhỏ attempts kiểm tra phục hồi.
+- `CLOSED`: allows requests normally.
+- `OPEN`: fails fast for a cooldown window when the upstream fails repeatedly.
+- `HALF_OPEN`: admits a small probe volume to check recovery.
 
-Đừng để wrapper retry bỏ qua circuit breaker đang OPEN. Cần quyết định rõ thứ tự lồng các decorators theo mục tiêu: circuit breaker có đếm mỗi attempt hay cả operation, retry nằm trong hay ngoài breaker, và quota có tính attempts lại hay không.
+Never let a retry wrapper bypass an `OPEN` circuit breaker. Decide decorator ordering explicitly: whether the breaker counts per attempt or per operation, whether retries sit inside or outside the breaker, and whether quotas count retried attempts.
 
-### 14.2. Bulkhead và rate limit
+### 14.2. Bulkheads and Rate Limits
 
-Bulkhead giới hạn số operations/attempts đồng thời. Rate limiter có thể giữ quota riêng cho tenant/tool/upstream. Retry sau `429` phải tính vào budget; không cho client gây tắc nghẽn cả hệ thống khi một tenant tải lớn.
+Bulkheads cap concurrent operations/attempts. Rate limiters enforce quotas per tenant/tool/upstream. Retries after `429` must count against budgets; never allow one noisy tenant to starve the entire system.
 
-### 14.3. Retry nhiều tầng có thể nhân số lần gọi
+### 14.3. Multi-Layer Retries Multiply Call Volume
 
-Ví dụ:
+Example:
 
 ~~~text
-ChatClient retry toàn lượt:       3 attempts
+ChatClient full-turn retry:       3 attempts
 MCP adapter retry:                3 attempts
 HTTP client retry:                2 attempts
 Downstream service retry:         3 attempts
 
-Worst-case: 3 x 3 x 2 x 3 = 54 calls ở tầng sâu
+Worst-case: 3 x 3 x 2 x 3 = 54 calls at the deepest layer
 ~~~
 
-Chỉ một hành động của người dùng có thể tạo **54 lần** ở downstream nếu nhiều policy xếp chồng. Cần một **retry owner** và budget thống nhất.
+A single user action can trigger **54 downstream calls** when policies stack. Enforce one **retry owner** and a unified budget.
 
-## 15. Timeout, cancellation và fallback an toàn
+## 15. Timeouts, Cancellation, and Safe Fallbacks
 
-### 15.1. Nhiều loại timeout
+### 15.1. Types of Timeouts
 
-| Timeout | Vấn đề giải quyết | Giới hạn |
+| Timeout | Problem Solved | Limitation |
 | --- | --- | --- |
-| Connection timeout | Không kết nối được TCP/TLS | Không quyết định action đã commit |
-| Per-request/response timeout | Không nhận kết quả đúng lúc | Outcome có thể chưa rõ |
-| Per-attempt timeout | Một lần thử không treo vô hạn | Cần cấu hình ở transport |
-| Overall deadline | Tất cả attempts + backoffs | Không tự rollback backend |
-| Server execution timeout | Giới hạn xử lý phía server | Có thể job vẫn commit từng phần |
-| Model generation timeout | LLM quá chậm | Không tự replay tool ghi |
+| Connection timeout | Fails fast on unreachable TCP/TLS | Does not determine whether action committed |
+| Per-request/response timeout | Caps wait for a reply | Outcome may be indeterminate |
+| Per-attempt timeout | Prevents a single try from hanging | Must be configured at transport |
+| Overall deadline | Caps all attempts + backoffs | Does not auto-rollback backend |
+| Server execution timeout | Bounds server-side work | Jobs may still partially commit |
+| Model generation timeout | Stops slow LLMs | Never auto-replays write tools |
 
-### 15.2. Cancellation phải dừng retry mới
+### 15.2. Cancellation Must Halt New Retries
 
-Nếu người dùng hủy lượt chat hoặc request mất hiệu lực:
+If the user cancels the chat turn or the request expires:
 
-- Không lên lịch attempt tiếp.
-- Hủy timers/subscriptions khi framework hỗ trợ.
-- Không biến interruption/cancellation thành lỗi transient để retry.
-- Dọn các tài nguyên local như stream/connection.
-- Nếu tool ghi đã bắt đầu, truy vấn trạng thái theo idempotency key khi cần.
-- Không tuyên bố “đã hủy giao dịch” trừ khi backend xác minh.
+- Do not schedule another attempt.
+- Cancel timers/subscriptions where the framework supports it.
+- Never classify interruption/cancellation as a transient error to retry.
+- Clean up local resources like streams/connections.
+- If a write tool already started, reconcile status via its idempotency key as needed.
+- Never claim `"transaction cancelled"` unless the backend confirms it.
 
-### 15.3. Fallback không được bịa kết quả
+### 15.3. Fallbacks Must Never Fabricate Outcomes
 
-Khi không tra được trạng thái đơn, thông báo phù hợp:
+When order status cannot be queried, an honest reply is:
 
-> Hiện chưa thể xác minh trạng thái đơn hàng từ hệ thống. Vui lòng thử lại sau hoặc kiểm tra trong ứng dụng quản lý đơn.
+> I am currently unable to verify the order status from the system. Please try again shortly or check directly in the order management portal.
 
-Không biến lỗi upstream thành “Đã giao thành công” hay “Không tìm thấy đơn” nếu không có bằng chứng.
+Never turn an upstream failure into `"Delivered successfully"` or `"Order not found"` without proof.
 
-Nếu có cache, chỉ dùng dữ liệu stale khi chính sách **cho phép độ cũ đó**, caller còn quyền và câu trả lời nêu rõ thời điểm cập nhật nếu quan trọng.
+If caching exists, serve stale data only when policy **permits that staleness**, the caller remains authorized, and the reply states the timestamp when relevant.
 
-## 16. Logging, metrics và dữ liệu nhạy cảm
+## 16. Logging, Metrics, and Sensitive Data
 
-Để chẩn đoán retry, cần biết **một operation có bao nhiêu attempts**. Một log cấu trúc do ứng dụng định nghĩa:
+To diagnose retries, track **how many attempts an operation took**. An application-defined structured log:
 
 ~~~json
 {
@@ -868,75 +868,75 @@ Nếu có cache, chỉ dùng dữ liệu stale khi chính sách **cho phép đ�
 }
 ~~~
 
-Không log bearer token, raw tool arguments chứa PII, đầy đủ tool result, SQL hoặc stack trace hạ tầng nhạy cảm.
+Never log bearer tokens, raw tool arguments containing PII, full tool results, SQL queries, or sensitive infrastructure stack traces.
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `mcp_tool_attempts_total` | Tổng số attempts |
-| `mcp_tool_retries_total` | Số retries thực tế |
-| `mcp_tool_retry_exhausted_total` | Operations hết attempts |
-| `mcp_tool_retry_suppressed_total` | Retry bị chặn bởi policy |
-| `mcp_tool_retry_delay_seconds` | Phân phối thời gian backoff |
-| `mcp_tool_duration_seconds` | Latency gồm mọi attempts |
-| `mcp_tool_attempt_duration_seconds` | Latency mỗi attempt |
-| `mcp_tool_ambiguous_outcome_total` | Tool ghi có outcome chưa rõ |
-| `mcp_tool_idempotency_replayed_total` | Request dùng lại kết quả cũ |
-| `mcp_tool_circuit_open_total` | Calls bị breaker từ chối |
-| `mcp_tool_rate_limited_total` | Lần gặp quota/cooldown |
+| `mcp_tool_attempts_total` | Total attempts |
+| `mcp_tool_retries_total` | Actual retries |
+| `mcp_tool_retry_exhausted_total` | Operations that exhausted attempts |
+| `mcp_tool_retry_suppressed_total` | Retries blocked by policy |
+| `mcp_tool_retry_delay_seconds` | Backoff delay distribution |
+| `mcp_tool_duration_seconds` | Latency across all attempts |
+| `mcp_tool_attempt_duration_seconds` | Latency per attempt |
+| `mcp_tool_ambiguous_outcome_total` | Write tools with uncertain outcomes |
+| `mcp_tool_idempotency_replayed_total` | Requests served from stored results |
+| `mcp_tool_circuit_open_total` | Calls rejected by open breakers |
+| `mcp_tool_rate_limited_total` | Rate-limit / cooldown hits |
 
-Đây là tên metrics **đề xuất cho ứng dụng**, không phải lời khẳng định Spring AI/MCP SDK tự phát sẵn. Labels nên có cardinality thấp như tool name, outcome và policy version; không dùng `orderId`/token/email làm label.
+These are **suggested application metric names**, not claims of built-in Spring AI / MCP SDK metrics. Keep label cardinality low (tool name, outcome, policy version); never use `orderId`, tokens, or emails as labels.
 
-### 16.1. Một dashboard nên trả lời
+### 16.1. Questions a Dashboard Should Answer
 
-1. Retry success rate cao hơn bao nhiêu so với không retry?
-2. Bao nhiêu lần thành công ở attempt 2, 3, 4?
-3. Bao nhiêu operations bị dừng vì `Retry-After` quá dài hoặc total deadline?
-4. Có tool ghi nào được thực thi hai lần sau timeout không?
-5. Có circuit breaker OPEN hoặc tenant nào gây retry storm không?
-6. Có attempts tiếp tục chạy sau cancellation không?
-7. Error classifier có vô tình retry `401`/`403`/validation không?
-8. Sau nâng Spring AI/MCP SDK, số attempts và phân loại lỗi có thay đổi không?
+1. How much higher is the retry success rate compared to zero retries?
+2. How many calls succeed on attempt 2, 3, or 4?
+3. How many operations stopped because `Retry-After` or the total deadline expired?
+4. Did any write tool execute twice after a timeout?
+5. Is any circuit breaker `OPEN` or is a tenant causing a retry storm?
+6. Are attempts continuing after cancellation?
+7. Did the error classifier accidentally retry `401`/`403`/validation errors?
+8. After upgrading Spring AI / MCP SDK, did attempt counts or error classifications drift?
 
-## 17. Ma trận kiểm thử retry
+## 17. Retry Test Matrix
 
-Dùng fake MCP Server, fault injection, business recorder và virtual time/fake sleeper để đo hiệu ứng thật.
+Use a mock MCP Server, fault injection, a business recorder, and virtual time / fake sleepers to verify real behavior.
 
-| Mã | Trường hợp | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| R1 | Read tool thành công lần đầu | Một attempt, không sleep |
-| R2 | Read tool lỗi tạm thời rồi thành công | Retry có giới hạn |
-| R3 | Tool đọc lỗi liên tục với `maxAttempts=4` | Chính xác bốn calls |
-| R4 | JSON-RPC `invalid params` | Không retry |
-| R5 | `isError=true` vì `INVALID_ORDER_ID` | Không retry |
-| R6 | `isError=true` với mã transient đáng tin | Retry nếu replay-safe |
-| R7 | HTTP `429` + `Retry-After: 3` | Không retry trước 3 giây |
-| R8 | `Retry-After` vượt deadline | Dừng, không retry sớm |
-| R9 | `503` với tool đọc | Backoff + jitter |
-| R10 | HTTP `403` | Không retry |
-| R11 | HTTP `401` token hết hạn | Chỉ OAuth refresh hợp lệ và replay-safe |
-| R12 | `500` chưa xác định lỗi tạm thời | Không tự retry |
-| R13 | Tool ghi timeout sau DB commit | Không tạo side effect thứ hai |
-| R14 | Cùng idempotency key/cùng payload | Trả kết quả cũ |
-| R15 | Cùng key khác payload | Conflict, không thực thi |
-| R16 | Hai requests đồng thời cùng key | Một business commit |
-| R17 | Fake random xác định | Jitter nằm trong giới hạn |
-| R18 | Backoff tăng đến cap | Không vượt maxDelay |
-| R19 | Overall budget hết | Không có attempt tiếp |
-| R20 | Per-attempt timeout | Không treo vô hạn |
-| R21 | User cancellation | Không retry mới |
-| R22 | Breaker OPEN | Không gây traffic tới upstream |
-| R23 | Tenant A retry quá nhiều | Tenant B không bị chiếm mọi tài nguyên |
-| R24 | HTTP + MCP + model retries cùng bật | Số attempts không nhân ngoài dự kiến |
-| R25 | SSE reconnect | Không replay tool ghi |
-| R26 | Capability không hỗ trợ | Không retry yêu cầu unsupported |
-| R27 | Error có credential/stack trace | Không log/gửi secret tới model |
-| R28 | Model bị gọi lại sau lỗi | Không lặp hành động tài chính |
-| R29 | Thu hồi quyền giữa attempts | Attempt sau bị từ chối |
-| R30 | Nâng Spring AI/MCP Java SDK | Phân loại lỗi và behavior giữ đúng |
+| R1 | Read tool succeeds on first try | One attempt, zero sleep |
+| R2 | Read tool fails transiently then succeeds | Bounded retries |
+| R3 | Read tool fails continuously with `maxAttempts=4` | Exactly four calls |
+| R4 | JSON-RPC `invalid params` | No retry |
+| R5 | `isError=true` for `INVALID_ORDER_ID` | No retry |
+| R6 | `isError=true` with trusted transient code | Retried if replay-safe |
+| R7 | HTTP `429` + `Retry-After: 3` | No retry before 3 seconds |
+| R8 | `Retry-After` exceeds deadline | Stops; does not retry early |
+| R9 | `503` on read tool | Backoff + jitter |
+| R10 | HTTP `403` | No retry |
+| R11 | HTTP `401` expired token | Valid OAuth refresh and replay-safe only |
+| R12 | `500` not confirmed transient | No auto-retry |
+| R13 | Write tool times out after DB commit | Zero duplicate side effects |
+| R14 | Same idempotency key / same payload | Returns stored outcome |
+| R15 | Same key, different payload | Conflict; no execution |
+| R16 | Two concurrent requests with same key | Exactly one business commit |
+| R17 | Deterministic fake random | Jitter within bounds |
+| R18 | Backoff reaches cap | Never exceeds `maxDelay` |
+| R19 | Overall budget expires | No further attempts |
+| R20 | Per-attempt timeout | Does not hang indefinitely |
+| R21 | User cancellation | No new retries |
+| R22 | Breaker `OPEN` | Zero traffic sent upstream |
+| R23 | Tenant A retries heavily | Tenant B is not starved |
+| R24 | HTTP + MCP + model retries enabled | Attempts do not multiply unexpectedly |
+| R25 | SSE reconnect | Write tools never replayed |
+| R26 | Unsupported capability | Never retries unsupported request |
+| R27 | Error contains credentials/stack trace | Secrets never logged or sent to model |
+| R28 | Model re-invoked after error | Financial action never duplicated |
+| R29 | Permission revoked between attempts | Later attempt rejected |
+| R30 | Spring AI / MCP Java SDK upgrade | Error classification and behavior remain intact |
 
-### 17.1. Test số calls chứ không chỉ câu trả lời
+### 17.1. Assert Call Counts, Not Just Final Answers
 
-Fake MCP Server:
+Mock MCP Server:
 
 ~~~text
 Attempt 1: HTTP 503
@@ -944,107 +944,107 @@ Attempt 2: HTTP 503
 Attempt 3: success
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Ba calls tới server, hai delays đã được ghi nhận.
-- Không attempt sau khi deadline hết.
-- Chỉ một tool result cuối được đưa vào model.
-- Không có credential hoặc PII nhạy cảm trong trace.
-- Độ trễ tính **cả** retry, không chỉ attempt cuối.
+- Three server calls and two recorded delays.
+- Zero attempts after deadline expires.
+- Only one final tool result passed to the model.
+- Zero credentials or sensitive PII in traces.
+- Latency includes **all** retries, not just the final attempt.
 
-Một câu trả lời đúng của `ChatClient` không chứng minh server chỉ nhận đúng số calls.
+A correct prose answer from `ChatClient` does not prove the server received the exact right number of calls.
 
-### 17.2. Test ambiguous outcome
+### 17.2. Testing Ambiguous Outcomes
 
 ~~~text
-1. Client gọi create_return_request(opId=X).
-2. Backend INSERT + COMMIT xong.
-3. Fake transport cắt response.
-4. Client nhận timeout.
-5. Assert client không tự tạo opId mới và gọi lặp.
-6. Reconcile theo opId=X hoặc retry cùng key nếu contract cho phép.
-7. Assert business table có đúng một return request.
-8. Gửi cùng X nhưng payload khác -> conflict.
+1. Client calls create_return_request(opId=X).
+2. Backend finishes INSERT + COMMIT.
+3. Mock transport drops response.
+4. Client receives timeout.
+5. Assert client never invents a new opId and loops.
+6. Reconcile by opId=X or retry same key if contract permits.
+7. Assert business table contains exactly one return request.
+8. Send same X with different payload -> conflict.
 ~~~
 
-### 17.3. Test backoff không ngủ thật
+### 17.3. Testing Backoff Without Real Sleeps
 
-Dùng `RandomSource` và `Sleeper` giả từ Java demo:
+Using fake `RandomSource` and `Sleeper` from the Java demo:
 
-1. Cho random trả `0.25`.
-2. Operation lỗi lần một, lỗi lần hai, thành công lần ba.
-3. Sleeper chỉ ghi các `Duration` vào một danh sách.
-4. Assert lần một nghỉ trong 0…200ms, lần hai trong 0…400ms.
-5. Tạo clock/remaining-budget giả nếu cần test chính xác deadline.
-6. Với Reactor, dùng virtual time/StepVerifier khi phiên bản hỗ trợ.
+1. Stub random to return `0.25`.
+2. Fail attempt 1, fail attempt 2, succeed on attempt 3.
+3. Have `Sleeper` append each `Duration` to a list.
+4. Assert sleep 1 is within `0…200ms` and sleep 2 is within `0…400ms`.
+5. Inject a fake clock/remaining budget to test exact deadline cutoffs.
+6. With Reactor, use virtual time / `StepVerifier` when supported by your version.
 
-Đừng dựa vào wall-clock trong CI để xác nhận jitter chính xác đến từng millisecond; jitter phải có nguồn random thay thế trong test.
+Never rely on wall-clock timing in CI to verify millisecond-exact jitter; jitter must inject a deterministic random source in tests.
 
-## 18. Bài thực hành: MCP Client ổn định, không lặp hành động
+## 18. Hands-On Lab: Resilient MCP Client Without Duplicate Actions
 
-**Bối cảnh:** Spring Boot application tích hợp Spring AI `ChatClient` và MCP Client; MCP Server cung cấp:
+**Context:** a Spring Boot application integrates Spring AI `ChatClient` and an MCP Client; the MCP Server exposes:
 
-- `get_order_status(orderId)`: chỉ đọc.
-- `create_return_request(orderId, reason)`: ghi dữ liệu.
+- `get_order_status(orderId)`: read-only.
+- `create_return_request(orderId, reason)`: writes data.
 
-**Yêu cầu thực hiện:**
+**Implementation tasks:**
 
-1. Xác định Spring AI BOM/MCP Java SDK/transport thực tế và điểm nào đang tự retry.
-2. Lập bảng phân loại lỗi HTTP, JSON-RPC và `CallToolResult.isError`; không suy rằng mọi `isError` được retry.
-3. Với `get_order_status`, cấu hình tối đa bốn attempts, base 200ms, max delay 2s, full jitter, total budget 8s.
-4. Đặt per-attempt timeout riêng tại MCP/HTTP client và overall deadline ở tầng điều phối.
-5. Xử lý `Retry-After` cho `429`/`503` mà không retry trước thời gian server yêu cầu.
-6. Không dùng blocking sleep trên WebFlux/reactive event loop.
-7. Tạo operation ID và cơ chế idempotency atomic cho `create_return_request`.
-8. Giả lập server commit rồi mất response; kiểm reconciliation và database không tạo trùng.
-9. Thêm circuit breaker, giới hạn in-flight và retry budget theo tool/tenant.
-10. Chỉ cho `ChatClient` dùng callbacks theo quyền caller; backend vẫn phải cưỡng chế ACL mỗi attempt.
-11. Không retry toàn bộ lời gọi `chatClient.prompt(...).call()` khi nó có thể chứa tool có side effect.
-12. Ghi metrics số attempts, retry suppressed, backoff, ambiguous outcomes và latency; log không chứa token/PII.
-13. Kiểm thử R1–R30 bằng fake server, fake clock và test database.
-14. Thử hai tenant đồng thời, quyền bị thu hồi và SSE reconnect.
-15. Cung cấp phản hồi fallback trung thực khi nguồn không thể xác minh dữ liệu.
+1. Identify your actual Spring AI BOM / MCP Java SDK / transport and check which layers already retry by default.
+2. Build a classification table for HTTP, JSON-RPC, and `CallToolResult.isError`; never assume every `isError` is retryable.
+3. For `get_order_status`, configure max 4 attempts, 200ms base, 2s max delay, full jitter, and an 8s total budget.
+4. Set per-attempt timeouts at the MCP/HTTP client and an overall deadline at the orchestrator layer.
+5. Handle `Retry-After` for `429`/`503` without retrying before the server-requested wait.
+6. Never use blocking sleeps on a WebFlux/reactive event loop.
+7. Generate an operation ID and atomic idempotency store for `create_return_request`.
+8. Simulate server commit followed by a lost response; verify reconciliation and zero duplicates in the DB.
+9. Add circuit breakers, in-flight limits, and per-tool/per-tenant retry budgets.
+10. Expose callbacks to `ChatClient` per caller permissions; enforce ACLs in the backend on every attempt.
+11. Never wrap `chatClient.prompt(...).call()` in a retry when side-effecting tools may run.
+12. Record metrics for attempts, suppressed retries, backoff, ambiguous outcomes, and latency; redact tokens/PII from logs.
+13. Execute tests R1–R30 using a mock server, fake clock, and test database.
+14. Test concurrent tenants, mid-flight permission revocation, and SSE reconnects.
+15. Provide truthful fallback replies when data sources cannot be verified.
 
-**Tiêu chí hoàn thành:** retry chỉ diễn ra cho lỗi tạm thời và tool replay-safe; không vượt attempt/deadline; jitter và server cooldown được áp đúng; không có thao tác ghi trùng; metric/log minh bạch và model không bịa dữ liệu khi công cụ thất bại.
+**Completion criteria:** retries occur only for transient errors on replay-safe tools; attempt/deadline budgets are never exceeded; jitter and server cooldowns are respected; zero duplicate writes occur; metrics/logs stay transparent; and the model never fabricates data on tool failure.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Vì sao `CallToolResult.isError=true` không tự có nghĩa nên retry?  
-**Đáp án:** Tool execution error có thể là sai input, thiếu quyền hoặc lỗi nghiệp vụ. Cần error contract và policy theo tool.
+**Q1.** Why does `CallToolResult.isError=true` not automatically mean retry?  
+**Answer:** A tool execution error can be bad input, missing permission, or a business rule failure. Enforce an error contract and per-tool retry policy.
 
-**Câu 2.** `maxAttempts=4` trong bài nghĩa là bốn retries sau lần đầu?  
-**Đáp án:** Không. Tổng bốn attempts gồm lần đầu, có tối đa ba retries.
+**Q2.** Does `maxAttempts=4` mean four retries after the first attempt?  
+**Answer:** No. Four total attempts including the initial call means at most three retries.
 
-**Câu 3.** Exponential backoff và jitter giải quyết hai vấn đề nào?  
-**Đáp án:** Backoff làm giảm tần suất retry sau lỗi lặp; jitter phân tán lịch để tránh các client đồng bộ gây đỉnh tải.
+**Q3.** What distinct problems do exponential backoff and jitter solve?  
+**Answer:** Backoff reduces attempt frequency under repeated errors; jitter desynchronizes clients to prevent load spikes.
 
-**Câu 4.** HTTP `Retry-After: 5`, có thể dùng full jitter để thử lại sau 100ms?  
-**Đáp án:** Không. Phải đợi ít nhất thời gian server chỉ định nếu quyết định retry; deadline không đủ thì dừng.
+**Q4.** HTTP returns `Retry-After: 5`. Can full jitter let the client retry after 100ms?  
+**Answer:** No. Wait at least as long as the server specified if retrying is allowed; if the deadline cannot accommodate it, stop.
 
-**Câu 5.** `create_return_request` timeout có chắc server chưa ghi bản ghi?  
-**Đáp án:** Không. Server có thể đã commit trước khi response mất. Cần idempotency/reconciliation.
+**Q5.** If `create_return_request` times out, is it guaranteed the server never saved the record?  
+**Answer:** No. The server may have committed before the response was lost. Use idempotency and reconciliation.
 
-**Câu 6.** Có thể dùng `id` JSON-RPC làm business idempotency key không?  
-**Đáp án:** Không mặc nhiên. `id` chỉ ghép request/response, không tự quản lý state hoặc unique transaction.
+**Q6.** Can JSON-RPC `id` serve as a business idempotency key?  
+**Answer:** Not by default. `id` only correlates request/response frames and does not manage persistent state or transactional uniqueness.
 
-**Câu 7.** Vì sao không retry toàn bộ `ChatClient.prompt().call()` khi có tool ghi?  
-**Đáp án:** Model có thể quyết định gọi lại tool, gây side effect trùng.
+**Q7.** Why should you avoid retrying an entire `ChatClient.prompt().call()` when write tools exist?  
+**Answer:** The model may choose to invoke the tool again, causing duplicate side effects.
 
-**Câu 8.** HTTP `401`/`403` có phù hợp exponential retry không?  
-**Đáp án:** Không. 401 có thể xử lý credential/refresh qua OAuth hợp lệ; 403 là thiếu quyền, không được thử nâng quyền.
+**Q8.** Are HTTP `401`/`403` suitable for exponential retries?  
+**Answer:** No. `401` may use a legitimate OAuth credential/refresh flow; `403` means insufficient permissions and must never trigger privilege escalation.
 
-**Câu 9.** Vì sao có `maxAttempts` vẫn cần `overallDeadline`?  
-**Đáp án:** Mỗi attempt và khoảng nghỉ có thể kéo dài quá SLA; deadline tổng ngăn request giữ tài nguyên vô hạn.
+**Q9.** Why is an `overallDeadline` still required even with `maxAttempts`?  
+**Answer:** Slow attempts plus backoffs can still exceed the user SLA; an overall deadline prevents holding resources indefinitely.
 
-**Câu 10.** Reconnect SSE có đồng nghĩa phải replay `refund_payment`?  
-**Đáp án:** Không. Khôi phục transport khác với tái thực hiện business action.
+**Q10.** Does an SSE reconnect mean `refund_payment` must be replayed?  
+**Answer:** No. Transport recovery is separate from re-executing a business action.
 
-**Câu 11.** Retry ở HTTP client, MCP adapter, ChatClient và downstream cùng lúc nguy hiểm thế nào?  
-**Đáp án:** Attempts có thể nhân nhau, gây retry storm và tăng rủi ro side effect trùng.
+**Q11.** Why is retrying simultaneously in the HTTP client, MCP adapter, `ChatClient`, and downstream dangerous?  
+**Answer:** Attempts multiply across layers, triggering retry storms and raising duplicate side-effect risks.
 
-**Câu 12.** Nếu tool đọc hết attempts và không có nguồn chắc chắn, model nên trả gì?  
-**Đáp án:** Nêu rõ hiện chưa thể xác minh dữ liệu và cách kiểm tra lại, không bịa kết quả nghiệp vụ.
+**Q12.** If a read tool exhausts all attempts with no verified result, how should the model reply?  
+**Answer:** State clearly that the data could not be verified and how to check again, without fabricating business results.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong Spring AI MCP, retry chỉ hợp lý khi **lỗi tạm thời, thao tác có thể phát lại an toàn và vẫn còn giới hạn về attempts/deadline/quota**. Exponential backoff kết hợp jitter giúp giảm retry storm; `Retry-After` phải được tôn trọng và không dùng để hợp thức hóa retry sai quyền. Tool ghi có thể đã commit dù client timeout: cần **idempotency, approval và reconciliation** thay vì gửi lại vô điều kiện. Không nhầm reconnect transport với replay `tools/call`, không retry mù cả lượt `ChatClient` và không để nhiều tầng nhân attempts. Một hệ thống đáng tin cậy không phải hệ thống thử mãi cho đến khi thành công, mà là hệ thống **biết khi nào được phép thử lại và khi nào bắt buộc dừng**.
+In Spring AI MCP, retries make sense only when **the failure is transient, the operation is replay-safe, and attempt/deadline/quota budgets still allow it**. Exponential backoff paired with jitter dampens retry storms; `Retry-After` must be honored and never used to legitimize unauthorized retries. Write tools may commit even when the client times out: rely on **idempotency, approvals, and reconciliation** instead of blind resubmission. Never confuse transport reconnects with replaying `tools/call`, never blindly retry entire `ChatClient` turns, and never let multiple layers multiply attempt counts. A reliable system is not one that keeps retrying until something sticks—it is one that **knows when retrying is safe and when to stop**.

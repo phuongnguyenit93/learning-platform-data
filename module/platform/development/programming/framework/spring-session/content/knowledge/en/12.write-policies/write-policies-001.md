@@ -1,65 +1,65 @@
-﻿# Phân biệt thời điểm lưu với phạm vi dữ liệu được lưu
+﻿# Distinguishing When Data Is Saved from Which Data Is Saved
 
-Khi dùng Spring Session, việc ghi một phiên xuống Redis hoặc JDBC có hai câu hỏi độc lập:
+When using Spring Session, persisting a session to Redis or JDBC raises two independent questions:
 
-1. **Khi nào** thay đổi được ghi xuống repository?
-2. **Những thuộc tính nào** của phiên được đưa vào lần ghi đó?
+1. **When** are changes written to the repository?
+2. **Which attributes** of the session are included in that write?
 
-Spring Session có hai nhóm chính sách tương ứng: FlushMode điều khiển thời điểm flush dữ liệu; SaveMode điều khiển phạm vi thuộc tính phiên được lưu. Hai chính sách phối hợp với nhau nhưng không thay thế nhau. Chọn đúng giúp giảm số lần I/O, tránh bỏ sót thay đổi trong đối tượng mutable và kiểm soát chi phí serialization khi ứng dụng chạy trên nhiều instance.
+Spring Session has two corresponding policy groups: FlushMode controls when data is flushed; SaveMode controls the scope of session attributes that are saved. These two policies work together, not as replacements for each other. Choosing them properly reduces I/O operations, avoids missing updates in mutable objects, and controls serialization overhead when running across multiple instances.
 
-Bài học đặt trong bối cảnh ứng dụng Servlet dùng Spring Session với kho phiên chia sẻ như Redis hoặc JDBC. Ứng dụng vẫn thao tác qua HttpSession; Spring Session quản lý việc đồng bộ phiên với repository. Tên thuộc tính cấu hình và mức hỗ trợ có thể thay đổi theo phiên bản Spring Boot, Spring Session và repository, vì vậy cần đối chiếu phiên bản thực tế của dự án.
+This lesson is framed around a Servlet application using Spring Session with a shared session store such as Redis or JDBC. The application still interacts through HttpSession; Spring Session manages synchronizing the session with the repository. Configuration property names and support levels may vary depending on the Spring Boot, Spring Session, and repository versions, so always check against your project's actual version.
 
-## 1. Hai câu hỏi khác nhau trong một lần lưu
+## 1. Two Different Questions in a Single Save
 
-Một phiên có thể chứa nhiều thuộc tính:
+A session can hold multiple attributes:
 
-- Thông tin giỏ hàng.
-- Tùy chọn giao diện hoặc ngôn ngữ.
-- Trạng thái của quy trình nhiều bước.
-- SecurityContext trong cấu hình Spring Security stateful.
-- Một số metadata do Servlet/Spring Session quản lý như thời gian truy cập và thời hạn không hoạt động.
+- Shopping cart information.
+- UI or language preferences.
+- State of a multi-step workflow.
+- SecurityContext in a stateful Spring Security configuration.
+- Metadata managed by Servlet/Spring Session such as last accessed time and max inactive interval.
 
-Giả sử controller đọc giỏ hàng, thêm sản phẩm rồi trả response. Spring Session cần xác định lúc nào ghi thay đổi và thuộc tính nào cần ghi. FlushMode trả lời câu hỏi về thời điểm. SaveMode trả lời câu hỏi về tập thuộc tính.
+Suppose a controller reads the shopping cart, adds a product, and returns a response. Spring Session needs to determine when to write the changes and which attributes need to be written. FlushMode answers the question of timing. SaveMode answers the question of the attribute set.
 
-| Chính sách | Câu hỏi | Ví dụ |
+| Policy | Question | Example |
 |---|---|---|
-| FlushMode | Khi nào đẩy thay đổi xuống repository? | Ghi ngay khi có thay đổi hay gom đến lúc request được lưu |
-| SaveMode | Những thuộc tính nào cần được ghi trong lần save? | Chỉ thuộc tính được set, thuộc tính đã đọc hoặc toàn bộ thuộc tính |
+| FlushMode | When are changes pushed to the repository? | Write immediately when a change occurs or batch until the request is saved |
+| SaveMode | Which attributes need to be written during the save? | Only attributes that were set, attributes that were read, or all attributes |
 
-Có thể hình dung như sau:
+You can visualize it as follows:
 
-    Request thay đổi HttpSession
+    Request modifies HttpSession
               |
               v
-       Theo dõi thuộc tính
+       Track attributes
               |
-              | SaveMode xác định phạm vi
+              | SaveMode determines scope
               v
-       Tập thuộc tính cần lưu
+       Attributes to save
               |
-              | FlushMode xác định thời điểm
+              | FlushMode determines timing
               v
        SessionRepository
               |
               v
         Redis / JDBC
 
-SaveMode không chọn kho dữ liệu và cũng không quyết định thời điểm ghi. FlushMode không quyết định thuộc tính nào được xem là đã thay đổi. Nếu nhầm hai khái niệm này, cấu hình có thể giảm số lần ghi nhưng vẫn lưu sai tập thuộc tính, hoặc theo dõi đúng thuộc tính nhưng tạo quá nhiều thao tác I/O.
+SaveMode does not choose the data store and does not decide when writes happen. FlushMode does not decide which attributes are considered modified. Confusing these two concepts can lead to a configuration that reduces write count while saving the wrong set of attributes, or tracks the right attributes while generating excessive I/O operations.
 
-## 2. FlushMode: thời điểm thay đổi được ghi
+## 2. FlushMode: When Changes Are Written
 
-FlushMode quy định khi nào repository nhận các thay đổi của phiên. Hai chế độ thường gặp là ON_SAVE và IMMEDIATE.
+FlushMode specifies when the repository receives session changes. The two common modes are ON_SAVE and IMMEDIATE.
 
-| Chế độ | Hành vi | Đặc điểm |
+| Mode | Behavior | Characteristics |
 |---|---|---|
-| ON_SAVE | Gom thay đổi rồi ghi khi repository được yêu cầu save phiên | Thường giảm số lần ghi trong một request |
-| IMMEDIATE | Đẩy thay đổi xuống repository sớm nhất có thể khi thay đổi được ghi nhận | Thay đổi có thể xuất hiện ở kho dữ liệu sớm hơn, đổi lại có thể tăng I/O |
+| ON_SAVE | Batches changes and writes when the repository is asked to save the session | Typically reduces the number of writes within a single request |
+| IMMEDIATE | Pushes changes to the repository as early as possible when a change is recorded | Changes can appear in the data store sooner, at the cost of potentially higher I/O |
 
 ### 2.1. ON_SAVE
 
-Với ON_SAVE, Spring Session theo dõi thay đổi trong suốt request. Khi request hoàn tất hoặc response sắp commit, SessionRepositoryFilter gọi cơ chế lưu phiên và repository ghi các thay đổi được đánh dấu.
+With ON_SAVE, Spring Session tracks changes throughout the request. When the request completes or the response is about to commit, SessionRepositoryFilter invokes the session-saving mechanism and the repository writes the marked changes.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/cart/items")
@@ -78,54 +78,54 @@ public String addItem(HttpServletRequest request) {
 }
 ~~~
 
-Trong luồng trên, ON_SAVE cho phép gom cập nhật phiên trong request. Trước khi redirect được commit, Spring Session lưu các thay đổi cần thiết và cập nhật session ID/cookie nếu có. Request GET tiếp theo có thể khôi phục giỏ hàng mới từ repository.
+In the flow above, ON_SAVE allows batching session updates within the request. Before the redirect is committed, Spring Session saves the necessary changes and updates the session ID/cookie if applicable. The subsequent GET request can restore the updated cart from the repository.
 
-ON_SAVE thường là lựa chọn phù hợp cho request Servlet thông thường vì một request có thể gọi setAttribute nhiều lần. Việc gom thay đổi giúp giảm số lần ghi Redis hoặc JDBC. Tuy nhiên, dữ liệu chỉ được ghi khi điểm save được thực hiện; nếu tiến trình chết trước đó, các thay đổi chưa được flush có thể chưa tồn tại ở repository.
+ON_SAVE is usually the right choice for typical Servlet requests because a single request may call setAttribute multiple times. Batching changes helps reduce the number of writes to Redis or JDBC. However, data is only written when the save point executes; if the process crashes before then, unflushed changes may not yet exist in the repository.
 
 ### 2.2. IMMEDIATE
 
-Với IMMEDIATE, thay đổi được đẩy xuống repository sớm hơn thay vì chờ điểm save cuối request. Chế độ này có thể hữu ích nếu ứng dụng cần giảm khoảng thời gian mà thay đổi chỉ tồn tại trong trạng thái đang xử lý của request.
+With IMMEDIATE, changes are pushed to the repository earlier rather than waiting for the save point at the end of the request. This mode can be useful if the application needs to minimize the window during which changes exist only in the in-flight request state.
 
-Đổi lại, một request cập nhật nhiều thuộc tính có thể tạo nhiều thao tác ghi hơn. Nếu mỗi thao tác gây serialization hoặc round trip mạng, chi phí có thể tăng rõ rệt.
+In return, a request that updates multiple attributes can trigger more write operations. If each operation causes serialization or a network round trip, the cost can increase noticeably.
 
-IMMEDIATE không phải transaction bao trùm request. Nếu request cập nhật một thuộc tính, sau đó phát sinh lỗi nghiệp vụ, lần ghi đã thực hiện không tự động bị rollback chỉ vì response cuối cùng là lỗi. Ứng dụng cần tự thiết kế tính nhất quán cho các thao tác nghiệp vụ liên quan.
+IMMEDIATE is not a transaction spanning the entire request. If a request updates an attribute and later hits a business error, the write that already occurred is not automatically rolled back just because the final response is an error. The application must design consistency for related business operations itself.
 
-### 2.3. FlushMode không phải cam kết transaction
+### 2.3. FlushMode Is Not a Transaction Guarantee
 
-Không nên hiểu IMMEDIATE là bảo đảm mọi thay đổi đã được commit bền vững vào mọi replica hoặc mọi node ngay tức thì. Nó chỉ điều khiển thời điểm Spring Session đẩy thay đổi qua repository theo khả năng của implementation.
+IMMEDIATE should not be understood as guaranteeing that every change is durably committed to every replica or every node instantaneously. It only controls when Spring Session pushes changes through the repository according to the implementation's capabilities.
 
-Tương tự, ON_SAVE không có nghĩa toàn bộ request và mọi thao tác cơ sở dữ liệu nằm trong cùng một transaction. Session repository có thể dùng cơ chế kết nối và transaction riêng. Nếu nghiệp vụ cần cập nhật đơn hàng, số dư hoặc tồn kho nguyên tử, hãy dùng transaction và mô hình dữ liệu nghiệp vụ phù hợp thay vì dựa vào FlushMode.
+Similarly, ON_SAVE does not mean the entire request and all database operations run inside a single transaction. The session repository may use its own connection and transaction mechanism. If business logic requires atomic updates to orders, balances, or inventory, use proper business transactions and data models instead of relying on FlushMode.
 
-## 3. SaveMode: phạm vi thuộc tính được ghi
+## 3. SaveMode: Scope of Attributes Written
 
-SaveMode quyết định tập thuộc tính session được đưa vào thao tác lưu. Các chế độ phổ biến là ON_SET_ATTRIBUTE, ON_GET_ATTRIBUTE và ALWAYS.
+SaveMode determines which set of session attributes is included in a save operation. The common modes are ON_SET_ATTRIBUTE, ON_GET_ATTRIBUTE, and ALWAYS.
 
-| Chế độ | Thuộc tính được đưa vào lần save | Khi nào hữu ích |
+| Mode | Attributes included in the save | When it is useful |
 |---|---|---|
-| ON_SET_ATTRIBUTE | Thuộc tính được đặt hoặc cập nhật qua setAttribute trong request | Khi ứng dụng thay thế/đặt lại thuộc tính rõ ràng |
-| ON_GET_ATTRIBUTE | Thuộc tính đã được đọc qua getAttribute và thuộc tính được đặt | Khi ứng dụng đọc rồi sửa đối tượng mutable trong phiên |
-| ALWAYS | Tất cả thuộc tính của phiên | Khi cần cách lưu đơn giản, ưu tiên tính bao quát hơn chi phí ghi |
+| ON_SET_ATTRIBUTE | Attributes set or updated via setAttribute during the request | When the application explicitly replaces/re-sets attributes |
+| ON_GET_ATTRIBUTE | Attributes read via getAttribute as well as attributes that are set | When the application reads and mutates mutable objects in the session |
+| ALWAYS | All attributes of the session | When a simple saving approach is needed, prioritizing coverage over write cost |
 
-SaveMode chủ yếu liên quan đến các thuộc tính của phiên. Nó không quyết định một phiên có tồn tại hay bị invalidate, cũng không thay thế việc lưu metadata phiên như thời gian truy cập hoặc thời hạn. Các thao tác tạo, xóa và cập nhật vòng đời phiên vẫn được repository xử lý theo hợp đồng riêng.
+SaveMode primarily applies to session attributes. It does not determine whether a session exists or is invalidated, nor does it replace saving session metadata such as last accessed time or expiration. Session creation, deletion, and lifecycle updates are still handled by the repository according to its own contract.
 
-Một điểm dễ nhầm: ON_SET_ATTRIBUTE không có nghĩa những thuộc tính khác trong phiên bị xóa. Nó có nghĩa lần lưu hiện tại chỉ cần ghi các thuộc tính được đánh dấu theo chính sách đó. Những thuộc tính đã lưu từ request trước vẫn tồn tại trong repository nếu không bị xóa hoặc thay thế.
+A common point of confusion: ON_SET_ATTRIBUTE does not mean other attributes in the session are deleted. It means the current save only needs to write the attributes marked under that policy. Attributes saved in previous requests still remain in the repository unless removed or replaced.
 
-## 4. Vì sao ON_SET_ATTRIBUTE cần chú ý với đối tượng mutable?
+## 4. Why ON_SET_ATTRIBUTE Requires Care with Mutable Objects
 
-Giả sử phiên chứa một đối tượng Cart. Controller đọc đối tượng đó rồi sửa trực tiếp danh sách sản phẩm:
+Suppose a session holds a Cart object. A controller reads that object and directly modifies its list of items:
 
 ~~~java
 Cart cart = (Cart) session.getAttribute("cart");
 cart.add("BOOK-02");
 ~~~
 
-Lời gọi getAttribute trả về tham chiếu đến đối tượng Cart trong phiên. Lệnh cart.add() thay đổi trạng thái bên trong đối tượng, nhưng không gọi HttpSession.setAttribute(). Nếu SaveMode chỉ theo dõi các thuộc tính được đặt, repository có thể không đánh dấu thuộc tính cart là cần ghi.
+The getAttribute call returns a reference to the Cart object in the session. The cart.add() call mutates the internal state of the object without calling HttpSession.setAttribute(). If SaveMode only tracks attributes that were set, the repository may not mark the cart attribute as needing to be written.
 
-Kết quả là request hiện tại nhìn thấy giỏ hàng mới trong bộ nhớ, nhưng request tiếp theo tải từ Redis/JDBC có thể vẫn thấy dữ liệu cũ.
+As a result, the current request sees the updated cart in memory, while the next request loading from Redis/JDBC may still see the old data.
 
-Có hai cách xử lý phổ biến.
+There are two common ways to handle this.
 
-**Cách 1: đặt lại thuộc tính sau khi sửa.**
+**Approach 1: Re-set the attribute after modifying it.**
 
 ~~~java
 Cart cart = (Cart) session.getAttribute("cart");
@@ -133,51 +133,51 @@ cart.add("BOOK-02");
 session.setAttribute("cart", cart);
 ~~~
 
-Việc gọi setAttribute báo cho Spring Session biết thuộc tính đã thay đổi. Đây thường là cách dễ đọc và dễ kiểm tra nhất khi dùng ON_SET_ATTRIBUTE.
+Calling setAttribute informs Spring Session that the attribute has changed. This is usually the easiest approach to read and verify when using ON_SET_ATTRIBUTE.
 
-**Cách 2: dùng ON_GET_ATTRIBUTE nếu mô hình truy cập phù hợp.**
+**Approach 2: Use ON_GET_ATTRIBUTE if the access pattern fits.**
 
-Với ON_GET_ATTRIBUTE, thuộc tính được đọc qua getAttribute cũng được đánh dấu để ghi trong lần save. Vì vậy, thay đổi bên trong đối tượng mutable được đọc trong request có thể được lưu dù code không gọi setAttribute lần nữa.
+With ON_GET_ATTRIBUTE, attributes read via getAttribute are also marked for writing during the save. Therefore, internal mutations on a mutable object read during the request can be saved even if the code does not call setAttribute again.
 
-Cách này có thể phù hợp với codebase có nhiều thao tác đọc rồi sửa đối tượng trong session. Tuy nhiên, nếu request chỉ đọc một thuộc tính mà không sửa nó, thuộc tính vẫn có thể được ghi lại, làm tăng serialization và I/O. Vì vậy, ON_GET_ATTRIBUTE cần được chọn dựa trên cách ứng dụng sử dụng session, không phải mặc định xem là an toàn hơn.
+This approach can fit a codebase with many patterns that read and mutate session objects. However, if a request only reads an attribute without modifying it, the attribute may still be rewritten, increasing serialization and I/O. Thus, ON_GET_ATTRIBUTE should be chosen based on how the application uses the session, not assumed by default to be safer.
 
-## 5. ALWAYS và chi phí ghi toàn bộ thuộc tính
+## 5. ALWAYS and the Cost of Writing All Attributes
 
-ALWAYS yêu cầu repository ghi tất cả thuộc tính phiên trong lần save. Điều này có thể hữu ích khi ứng dụng có mô hình cập nhật khó theo dõi hoặc muốn ưu tiên đơn giản hóa việc phát hiện thay đổi.
+ALWAYS instructs the repository to write all session attributes during a save. This can be useful when the application has update patterns that are hard to track or wants to prioritize simplifying change detection.
 
-Ví dụ một phiên có:
+For example, a session might contain:
 
-- Cart gồm nhiều dòng sản phẩm.
-- UserPreferences gồm các tùy chọn giao diện.
-- WizardState lưu tiến độ biểu mẫu.
-- SecurityContext lưu Authentication.
+- Cart with many line items.
+- UserPreferences containing UI settings.
+- WizardState storing form progress.
+- SecurityContext storing Authentication.
 
-Nếu mỗi request chỉ thay đổi WizardState nhưng ALWAYS ghi lại tất cả, repository có thể phải serialize cả Cart, UserPreferences và SecurityContext. Với đối tượng lớn hoặc có serialization tốn kém, điều này làm tăng CPU, băng thông và độ trễ.
+If each request only changes WizardState while ALWAYS rewrites everything, the repository may have to serialize Cart, UserPreferences, and SecurityContext as well. With large objects or expensive serialization, this increases CPU usage, bandwidth, and latency.
 
-ALWAYS cũng không giải quyết các lỗi thiết kế như lưu đối tượng không phù hợp vào session, cập nhật đồng thời bị ghi đè hoặc dùng session làm kho dữ liệu nghiệp vụ lâu dài. Nó chỉ mở rộng tập thuộc tính được ghi trong mỗi lần save.
+ALWAYS also does not solve design flaws such as storing inappropriate objects in the session, concurrent updates overwriting each other, or using the session as a long-term business data store. It only broadens the set of attributes written on each save.
 
-Một nguyên tắc thực tế là giữ session nhỏ, chỉ lưu dữ liệu cần thiết giữa các request và chọn SaveMode phù hợp với cách cập nhật thuộc tính.
+A practical rule is to keep the session small, store only data needed across requests, and choose a SaveMode aligned with how attributes are updated.
 
-## 6. Kết hợp FlushMode và SaveMode
+## 6. Combining FlushMode and SaveMode
 
-Hai chính sách phối hợp theo hai trục độc lập. Ví dụ:
+The two policies combine along two independent axes. For example:
 
-| FlushMode | SaveMode | Ý nghĩa |
+| FlushMode | SaveMode | Meaning |
 |---|---|---|
-| ON_SAVE | ON_SET_ATTRIBUTE | Gom đến điểm save, chỉ ghi thuộc tính được set/cập nhật |
-| ON_SAVE | ON_GET_ATTRIBUTE | Gom đến điểm save, ghi cả thuộc tính đã được đọc |
-| ON_SAVE | ALWAYS | Gom đến điểm save, ghi toàn bộ thuộc tính |
-| IMMEDIATE | ON_SET_ATTRIBUTE | Ghi sớm các thay đổi thuộc tính được đánh dấu |
-| IMMEDIATE | ON_GET_ATTRIBUTE | Ghi sớm theo các thay đổi được đánh dấu, kể cả thuộc tính đã đọc |
-| IMMEDIATE | ALWAYS | Phạm vi dữ liệu rộng, thời điểm ghi sớm; cần cân nhắc kỹ chi phí |
+| ON_SAVE | ON_SET_ATTRIBUTE | Batch until the save point, write only attributes that were set/updated |
+| ON_SAVE | ON_GET_ATTRIBUTE | Batch until the save point, also write attributes that were read |
+| ON_SAVE | ALWAYS | Batch until the save point, write all attributes |
+| IMMEDIATE | ON_SET_ATTRIBUTE | Write marked attribute changes early |
+| IMMEDIATE | ON_GET_ATTRIBUTE | Write marked changes early, including attributes that were read |
+| IMMEDIATE | ALWAYS | Broad data scope, early write timing; weigh the cost carefully |
 
-Bảng thể hiện nguyên tắc kết hợp; hành vi chi tiết còn phụ thuộc repository và phiên bản. Đặc biệt, IMMEDIATE không có nghĩa repository luôn ghi toàn bộ session sau mọi lần đọc. SaveMode vẫn là chính sách xác định thuộc tính nào được đánh dấu cho thao tác lưu.
+The table shows the principle of how they combine; exact behavior also depends on the repository and version. In particular, IMMEDIATE does not mean the repository always writes the entire session after every read. SaveMode remains the policy that determines which attributes are marked for the save operation.
 
-Một lựa chọn thường hợp lý cho ứng dụng web là ON_SAVE kết hợp ON_SET_ATTRIBUTE, đồng thời code gọi setAttribute sau khi sửa đối tượng mutable. Cấu hình này làm rõ điểm ghi và làm rõ thuộc tính thay đổi. Nếu codebase có nhiều đoạn đọc rồi sửa đối tượng mà không set lại, có thể cân nhắc ON_GET_ATTRIBUTE hoặc refactor cách cập nhật để đánh dấu thay đổi rõ ràng.
+A commonly sensible choice for web applications is ON_SAVE combined with ON_SET_ATTRIBUTE, while code calls setAttribute after mutating mutable objects. This configuration makes both the write point and the changed attributes explicit. If a codebase has many places that read and mutate objects without re-setting them, consider ON_GET_ATTRIBUTE or refactoring updates to mark changes explicitly.
 
-## 7. Ví dụ cấu hình Redis trong Spring Boot
+## 7. Redis Configuration Example in Spring Boot
 
-Với module Spring Session Redis, cấu hình có thể đặt trong application.yml:
+With the Spring Session Redis module, configuration can be placed in application.yml:
 
 ~~~yaml
 spring:
@@ -190,17 +190,17 @@ spring:
       namespace: shop:session
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- store-type chọn repository Redis.
-- timeout đặt thời gian không hoạt động tối đa của phiên.
-- flush-mode chọn thời điểm ghi.
-- save-mode chọn tập thuộc tính được lưu.
-- namespace phân vùng key của ứng dụng trong Redis.
+- store-type selects the Redis repository.
+- timeout sets the maximum inactive interval of the session.
+- flush-mode selects when writes occur.
+- save-mode selects the set of attributes saved.
+- namespace partitions the application's keys in Redis.
 
-Tên prefix và các giá trị hợp lệ phụ thuộc phiên bản Spring Boot/Spring Session. Hãy kiểm tra metadata cấu hình và tài liệu của phiên bản dự án trước khi áp dụng.
+Property prefixes and valid values depend on the Spring Boot/Spring Session version. Check the configuration metadata and documentation for your project's version before applying.
 
-Nếu dùng cấu hình Java thủ công, các thuộc tính tương ứng có thể được thiết lập qua cấu hình repository hoặc annotation bật repository, tùy phiên bản:
+If using manual Java configuration, the corresponding properties can be configured via repository configuration or the annotation that enables the repository, depending on the version:
 
 ~~~java
 @Configuration
@@ -213,46 +213,46 @@ class SessionConfiguration {
 }
 ~~~
 
-Nếu ứng dụng đang dùng auto-configuration của Spring Boot, hãy ưu tiên thuộc tính Boot đã hỗ trợ. Tránh vừa bật repository thủ công vừa để auto-configuration tạo một cấu hình cạnh tranh.
+If the application uses Spring Boot auto-configuration, prefer the properties supported by Boot. Avoid both enabling the repository manually and letting auto-configuration create a competing configuration.
 
-Với JDBC, hãy xác minh repository và phiên bản đang dùng hỗ trợ những chính sách nào, cũng như prefix thuộc tính tương ứng. Không sao chép cấu hình spring.session.redis.* sang JDBC. Dù repository khác nhau, cần giữ rõ hai câu hỏi về thời điểm lưu và phạm vi thuộc tính được lưu.
+For JDBC, verify which policies the repository and version in use support, as well as the corresponding property prefix. Do not copy spring.session.redis.* configuration to JDBC. Regardless of the repository, keep clear the two questions of when data is saved and which attributes are saved.
 
-## 8. Những gì SaveMode không kiểm soát
+## 8. What SaveMode Does Not Control
 
-SaveMode chỉ là một phần của cơ chế ghi session. Nó không phải bộ lọc dữ liệu tổng quát và không quyết định dữ liệu nào được phép tồn tại trong ứng dụng.
+SaveMode is only one part of the session writing mechanism. It is not a general data filter and does not decide what data is allowed to exist in the application.
 
-Các trường hợp sau nằm ngoài ý nghĩa trực tiếp của SaveMode:
+The following fall outside the direct scope of SaveMode:
 
-- Dữ liệu trong database nghiệp vụ như đơn hàng hoặc hồ sơ.
-- Cache độc lập không lưu trong HttpSession.
-- File upload hoặc dữ liệu trên object storage.
-- Việc invalidate session và thu hồi session ID.
-- Chính sách xác thực và phân quyền.
-- Transaction nghiệp vụ giữa nhiều repository.
-- Quy tắc retention hoặc xóa dữ liệu theo yêu cầu pháp lý.
+- Data in business databases such as orders or user profiles.
+- Standalone caches not stored in HttpSession.
+- Uploaded files or data on object storage.
+- Session invalidation and session ID revocation.
+- Authentication and authorization policies.
+- Business transactions across multiple repositories.
+- Data retention or deletion rules required by regulations.
 
-Ví dụ, gọi session.invalidate() yêu cầu repository xóa phiên theo hợp đồng vòng đời. Đây không phải thao tác chỉ lưu một tập thuộc tính theo SaveMode. Tương tự, thay đổi TTL hoặc last accessed time thuộc metadata vòng đời phiên và được xử lý theo cơ chế repository.
+For example, calling session.invalidate() instructs the repository to delete the session per its lifecycle contract. That is not an operation that saves only a subset of attributes under SaveMode. Similarly, updating TTL or last accessed time belongs to session lifecycle metadata and is handled by the repository mechanism.
 
-Không nên cố dùng SaveMode để bảo đảm một thuộc tính nhạy cảm bị loại bỏ. Nếu cần xóa dữ liệu, hãy gọi removeAttribute hoặc invalidate session theo đúng nghiệp vụ, sau đó kiểm thử rằng repository đã phản ánh việc xóa.
+Do not try to use SaveMode to ensure a sensitive attribute is removed. If data needs to be deleted, call removeAttribute or invalidate the session according to your business rules, then test that the repository reflects the deletion.
 
-## 9. Thay đổi thuộc tính, xóa thuộc tính và đối tượng lồng nhau
+## 9. Modifying Attributes, Removing Attributes, and Nested Objects
 
-Cần hiểu rõ ba kiểu thao tác:
+It is important to understand three types of operations:
 
 ~~~java
-// Đặt một thuộc tính mới hoặc thay thế giá trị
+// Set a new attribute or replace its value
 session.setAttribute("theme", "dark");
 
-// Đọc một thuộc tính
+// Read an attribute
 Object cart = session.getAttribute("cart");
 
-// Xóa một thuộc tính
+// Remove an attribute
 session.removeAttribute("wizardState");
 ~~~
 
-setAttribute và removeAttribute là những thao tác thay đổi rõ ràng mà Spring Session có thể theo dõi. getAttribute chỉ là đọc; với ON_SET_ATTRIBUTE, đọc đơn thuần không làm thuộc tính trở thành thuộc tính cần ghi. Với ON_GET_ATTRIBUTE, thuộc tính đã đọc được đánh dấu theo chính sách.
+setAttribute and removeAttribute are explicit mutating operations that Spring Session can track. getAttribute is only a read; with ON_SET_ATTRIBUTE, merely reading does not make the attribute require writing. With ON_GET_ATTRIBUTE, the read attribute is marked according to the policy.
 
-Đối tượng lồng nhau cũng cần được lưu ý. Nếu session lưu một Map chứa Cart, rồi code thay đổi một list bên trong Map mà không gọi setAttribute, thay đổi có thể không được phát hiện theo ON_SET_ATTRIBUTE. Cách an toàn là tạo trạng thái mới hoặc đặt lại thuộc tính sau khi sửa:
+Nested objects also need attention. If a session stores a Map containing a Cart, and code mutates a list inside the Map without calling setAttribute, the change may not be detected under ON_SET_ATTRIBUTE. The safe approach is to create a new state or re-set the attribute after modifying it:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -263,43 +263,43 @@ state.put("step", "PAYMENT");
 session.setAttribute("state", state);
 ~~~
 
-Trong code nghiệp vụ, nên đóng gói thao tác cập nhật vào service thay vì để nhiều controller sửa đối tượng mutable tùy ý. Điều này giúp xác định nơi nào cần đánh dấu thuộc tính đã thay đổi và dễ kiểm thử hơn.
+In business code, encapsulate update operations inside a service rather than letting multiple controllers freely mutate mutable objects. This makes it clear where an attribute needs to be marked as changed and makes testing easier.
 
-## 10. Ảnh hưởng đến hiệu năng và khả năng mở rộng
+## 10. Impact on Performance and Scalability
 
-Chính sách ghi ảnh hưởng đến CPU, mạng và tải của kho dữ liệu.
+Write policies affect CPU, network, and data store load.
 
-| Lựa chọn | Chi phí có thể phát sinh | Rủi ro cần quan sát |
+| Choice | Potential cost | Risks to watch |
 |---|---|---|
-| ON_SAVE | Ít lần ghi hơn trong một request thông thường | Thay đổi chưa flush nếu tiến trình dừng trước điểm save |
-| IMMEDIATE | Nhiều lần round trip hơn khi có nhiều thay đổi | Tăng tải Redis/JDBC và có trạng thái trung gian |
-| ON_SET_ATTRIBUTE | Chỉ serialize thuộc tính được đánh dấu | Bỏ sót sửa đổi bên trong đối tượng nếu không set lại |
-| ON_GET_ATTRIBUTE | Nhiều thuộc tính được đọc có thể bị ghi lại | Tăng serialization dù một số request chỉ đọc |
-| ALWAYS | Có thể serialize toàn bộ thuộc tính phiên | Tăng CPU, băng thông và độ trễ khi session lớn |
+| ON_SAVE | Fewer writes in a typical request | Unflushed changes if the process stops before the save point |
+| IMMEDIATE | More round trips when multiple changes occur | Increased Redis/JDBC load and intermediate states |
+| ON_SET_ATTRIBUTE | Serializes only marked attributes | Missed internal object mutations if not re-set |
+| ON_GET_ATTRIBUTE | Many read attributes may be rewritten | Increased serialization even when some requests only read |
+| ALWAYS | May serialize all session attributes | Higher CPU, bandwidth, and latency when sessions are large |
 
-Để đánh giá, không chỉ đo số lệnh ghi. Hãy quan sát kích thước session, thời gian serialize/deserialize, độ trễ repository, số lần ghi trên mỗi request và tỷ lệ lỗi lưu. Với JDBC, cần xem thêm tải connection pool, transaction và truy vấn cập nhật. Với Redis, cần xem latency, network throughput và mức tiêu thụ bộ nhớ.
+To evaluate impact, do not measure only the number of write commands. Observe session size, serialization/deserialization time, repository latency, writes per request, and save error rates. For JDBC, also watch connection pool load, transactions, and update queries. For Redis, watch latency, network throughput, and memory consumption.
 
-Không nên tối ưu bằng cách chọn chế độ ít ghi nhất rồi bỏ qua tính đúng đắn. Nếu một thay đổi quan trọng không được lưu, request kế tiếp có thể xử lý trên trạng thái cũ. Ngược lại, ghi mọi thuộc tính trong mọi request có thể làm kho phiên thành điểm nghẽn.
+Do not optimize by picking the mode with the fewest writes while ignoring correctness. If an important change is not saved, the next request may process stale state. Conversely, writing every attribute on every request can turn the session store into a bottleneck.
 
-## 11. Request đồng thời và giới hạn của chính sách ghi
+## 11. Concurrent Requests and Limits of Write Policies
 
-Giả sử hai request cùng dùng một session. Request A tải giỏ hàng có hai sản phẩm. Request B cũng tải cùng snapshot. A thêm sản phẩm thứ ba rồi lưu; B thay đổi tùy chọn giao diện rồi lưu snapshot mà nó đang giữ.
+Suppose two requests share the same session. Request A loads a cart with two items. Request B also loads the same snapshot. A adds a third item and saves; B changes a UI preference and saves the snapshot it is holding.
 
-Dù SaveMode là ON_SET_ATTRIBUTE hay ALWAYS, việc ghi các thuộc tính vẫn có thể gặp cạnh tranh. Nếu cả hai request lưu một đối tượng session hoặc một thuộc tính có trạng thái cũ, cập nhật của request sau có thể ghi đè thay đổi trước. FlushMode IMMEDIATE cũng không tự biến chuỗi thao tác thành cập nhật nguyên tử.
+Whether SaveMode is ON_SET_ATTRIBUTE or ALWAYS, writing attributes can still suffer from race conditions. If both requests save a session object or an attribute carrying stale state, the later request's update can overwrite the earlier change. FlushMode IMMEDIATE also does not turn a sequence of operations into an atomic update.
 
-Để xử lý:
+To handle this:
 
-- Tránh dùng một thuộc tính session làm bộ đếm hoặc trạng thái có nhiều request đồng thời sửa.
-- Giữ các cập nhật trong session nhỏ và ít tranh chấp.
-- Dùng câu lệnh cập nhật nguyên tử, transaction hoặc optimistic locking trong database nghiệp vụ khi cần.
-- Với thao tác quan trọng, đọc trạng thái mới nhất trong service và kiểm tra điều kiện trước khi ghi.
-- Kiểm thử nhiều request song song cùng cookie, bao gồm trường hợp sửa cùng thuộc tính và hai thuộc tính khác nhau.
+- Avoid using a session attribute as a counter or state modified concurrently by multiple requests.
+- Keep session updates small and low-contention.
+- Use atomic update statements, transactions, or optimistic locking in the business database when needed.
+- For critical operations, read the latest state in a service and validate conditions before writing.
+- Test multiple concurrent requests with the same cookie, including cases that modify the same attribute and cases that modify different attributes.
 
-Session phù hợp để giữ ngữ cảnh tương tác ngắn hạn. Nó không thay thế kho dữ liệu giao dịch cần bảo đảm tính nguyên tử hoặc nhất quán mạnh.
+Sessions are suited for holding short-lived interaction context. They do not replace a transactional data store that requires atomicity or strong consistency.
 
-## 12. Ví dụ kiểm tra khác biệt giữa hai chính sách
+## 12. Example of Testing Differences Between Policies
 
-Có thể dùng một bài kiểm thử đơn giản để quan sát SaveMode:
+A simple test can be used to observe SaveMode:
 
 ~~~java
 @Test
@@ -318,54 +318,54 @@ void updatesMutableAttribute() throws Exception {
 }
 ~~~
 
-Đây là minh họa cho logic kiểm thử; MockHttpSession của Spring Test không tự xác minh Redis/JDBC repository thực tế. Để kiểm tra SaveMode và FlushMode, cần chạy ứng dụng với Spring Session repository tương ứng và gửi request qua SessionRepositoryFilter.
+This illustrates the test logic; Spring Test's MockHttpSession does not itself verify an actual Redis/JDBC repository. To test SaveMode and FlushMode, run the application with the corresponding Spring Session repository and send requests through SessionRepositoryFilter.
 
-Một bộ kiểm thử tích hợp nên có:
+An integration test suite should cover:
 
-1. Tạo phiên và lưu thuộc tính mới bằng setAttribute.
-2. Gửi request sau để xác nhận thuộc tính tồn tại.
-3. Đọc rồi sửa một đối tượng mutable mà không gọi setAttribute, so sánh hành vi ON_SET_ATTRIBUTE và ON_GET_ATTRIBUTE.
-4. Sửa cùng đối tượng rồi gọi setAttribute, xác nhận ON_SET_ATTRIBUTE lưu được thay đổi.
-5. Xóa thuộc tính bằng removeAttribute và xác nhận request sau không còn giá trị đó.
-6. Với ALWAYS, kiểm tra thuộc tính không được đọc trong request nhưng vẫn được lưu theo chính sách.
-7. Với ON_SAVE, xác nhận thay đổi xuất hiện sau điểm save của request.
-8. Với IMMEDIATE, quan sát thời điểm ghi theo repository và xác nhận không nhầm nó với transaction nghiệp vụ.
-9. Gửi redirect sau khi sửa session để xác nhận phiên được lưu trước response commit.
-10. Gửi nhiều request đồng thời để kiểm tra cập nhật bị ghi đè.
+1. Creating a session and storing a new attribute with setAttribute.
+2. Sending a subsequent request to confirm the attribute exists.
+3. Reading and mutating a mutable object without calling setAttribute, comparing ON_SET_ATTRIBUTE and ON_GET_ATTRIBUTE behavior.
+4. Mutating the same object and then calling setAttribute, confirming ON_SET_ATTRIBUTE persists the change.
+5. Removing an attribute with removeAttribute and confirming subsequent requests no longer see that value.
+6. With ALWAYS, checking that an attribute not read during the request is still saved per the policy.
+7. With ON_SAVE, confirming changes appear after the request's save point.
+8. With IMMEDIATE, observing write timing against the repository and confirming it is not confused with a business transaction.
+9. Issuing a redirect after modifying the session to confirm the session is saved before the response commits.
+10. Sending multiple concurrent requests to check for overwritten updates.
 
-Đối với Redis/JDBC, dùng kho dữ liệu thật hoặc môi trường tích hợp tương thích để xác nhận serialization, TTL, flush và save behavior. Một unit test với mock không chứng minh repository đã ghi đúng dữ liệu.
+For Redis/JDBC, use a real data store or a compatible integration environment to verify serialization, TTL, flush, and save behavior. A unit test with mocks does not prove that the repository persisted the data correctly.
 
-## 13. Chọn chính sách theo cách ứng dụng sử dụng session
+## 13. Choosing Policies Based on How the Application Uses Sessions
 
-Có thể dùng các gợi ý sau làm điểm xuất phát:
+The following guidelines can serve as a starting point:
 
-| Cách ứng dụng cập nhật session | Gợi ý |
+| How the application updates the session | Suggestion |
 |---|---|
-| Luôn gọi setAttribute sau khi thay đổi | ON_SET_ATTRIBUTE thường phù hợp |
-| Thường đọc rồi sửa đối tượng mutable mà không set lại | Cân nhắc ON_GET_ATTRIBUTE hoặc refactor để set lại |
-| Muốn mọi thuộc tính được ghi trong mỗi lần save | ALWAYS, sau khi đo chi phí |
-| Request có nhiều lần thay đổi session và muốn gom ghi | ON_SAVE |
-| Có lý do rõ ràng cần đẩy thay đổi sớm hơn | Cân nhắc IMMEDIATE và kiểm tra tải kho dữ liệu |
-| Session lớn, request chỉ sửa một vài thuộc tính | ON_SET_ATTRIBUTE kết hợp ON_SAVE thường giảm công việc ghi |
+| Always calls setAttribute after making changes | ON_SET_ATTRIBUTE is usually appropriate |
+| Often reads and mutates mutable objects without re-setting them | Consider ON_GET_ATTRIBUTE or refactor to re-set |
+| Wants every attribute written on every save | ALWAYS, after measuring overhead |
+| Requests make multiple session changes and should batch writes | ON_SAVE |
+| Clear reason to push changes earlier | Consider IMMEDIATE and check data store load |
+| Large session where requests modify only a few attributes | ON_SET_ATTRIBUTE combined with ON_SAVE usually reduces write work |
 
-Đừng chọn chính sách chỉ dựa trên tên chế độ. Hãy kiểm tra pattern truy cập thực tế: controller có sửa object mutable không, service có thay thế thuộc tính không, session có SecurityContext hoặc object lớn không, và request có thể kết thúc bằng redirect/error/streaming không.
+Do not choose policies based only on mode names. Inspect actual access patterns: do controllers mutate mutable objects, do services replace attributes, does the session hold SecurityContext or large objects, and can requests end with redirects, errors, or streaming?
 
-## 14. Quy trình cấu hình và vận hành
+## 14. Configuration and Operations Workflow
 
-Một quy trình triển khai an toàn có thể gồm:
+A safe rollout workflow can include:
 
-1. Xác định repository và phiên bản Spring Session đang dùng.
-2. Liệt kê các thuộc tính thực sự cần lưu trong HttpSession.
-3. Kiểm tra code có gọi setAttribute sau khi sửa object mutable không.
-4. Chọn SaveMode theo cách thuộc tính được truy cập và cập nhật.
-5. Chọn FlushMode theo thời điểm ghi mong muốn và chi phí I/O.
-6. Xác nhận cấu hình được nạp đúng profile và không bị bean tùy chỉnh thay thế.
-7. Kiểm thử request bình thường, redirect, lỗi, logout và request đồng thời.
-8. Đo kích thước session, số lần ghi, latency và serialization cost.
-9. Khi nâng cấp Spring Boot/Spring Session, xác minh lại giá trị mặc định và thuộc tính cấu hình.
+1. Identify the repository and Spring Session version in use.
+2. List the attributes that truly need to be stored in HttpSession.
+3. Check whether the code calls setAttribute after mutating mutable objects.
+4. Choose SaveMode based on how attributes are accessed and updated.
+5. Choose FlushMode based on desired write timing and I/O cost.
+6. Confirm the configuration is loaded under the right profile and not overridden by custom beans.
+7. Test normal requests, redirects, errors, logout, and concurrent requests.
+8. Measure session size, write count, latency, and serialization cost.
+9. When upgrading Spring Boot/Spring Session, re-verify defaults and configuration properties.
 
-Trong hệ thống nhiều instance, các node cần dùng cấu hình tương thích về repository, serializer, namespace và chính sách ghi. Nếu một instance dùng SaveMode khác hoặc phiên bản khác, các request được định tuyến luân phiên có thể có hành vi lưu không nhất quán. Quản lý cấu hình tập trung và rollout phiên bản có kiểm soát giúp tránh tình trạng đó.
+In multi-instance systems, nodes need compatible configurations for repository, serializer, namespace, and write policies. If one instance uses a different SaveMode or version, alternating routed requests can exhibit inconsistent persistence behavior. Centralized configuration management and controlled version rollouts help prevent this.
 
-## Kết luận
+## Conclusion
 
-FlushMode và SaveMode điều khiển hai khía cạnh riêng của việc lưu phiên. FlushMode quyết định thời điểm thay đổi được đẩy xuống repository; SaveMode quyết định tập thuộc tính được đưa vào lần lưu. ON_SAVE thường gom ghi đến cuối request hoặc trước response commit, còn IMMEDIATE đẩy thay đổi sớm hơn. ON_SET_ATTRIBUTE theo dõi thuộc tính được đặt, ON_GET_ATTRIBUTE mở rộng sang thuộc tính được đọc, và ALWAYS ghi toàn bộ thuộc tính. Hãy chọn chúng dựa trên cách ứng dụng cập nhật session, đặc biệt là đối tượng mutable, rồi xác minh bằng kiểm thử tích hợp với Redis/JDBC và request đồng thời.
+FlushMode and SaveMode control two distinct aspects of session persistence. FlushMode decides when changes are pushed to the repository; SaveMode decides which attributes are included in the save. ON_SAVE typically batches writes until the end of the request or before the response commits, while IMMEDIATE pushes changes earlier. ON_SET_ATTRIBUTE tracks attributes that are set, ON_GET_ATTRIBUTE extends to attributes that are read, and ALWAYS writes all attributes. Choose them based on how your application updates sessions—especially mutable objects—and verify with integration tests against Redis/JDBC and concurrent requests.

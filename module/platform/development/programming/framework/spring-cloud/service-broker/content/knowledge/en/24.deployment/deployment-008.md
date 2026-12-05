@@ -1,47 +1,47 @@
-# Giới hạn tài nguyên, kết nối và năng lực xử lý theo tải
+# Resource Limits, Connections, and Load-Based Capacity Planning
 
-## Vì sao service broker cần kế hoạch năng lực?
+## Why Does a Service Broker Need Capacity Planning?
 
-Service broker nằm giữa platform và các hệ thống cung cấp dịch vụ. Một request OSB API có thể tạo ra nhiều công việc phía sau: ghi operation, gửi message vào queue, gọi provider API, tạo database hoặc credential, cập nhật trạng thái và thực hiện reconciliation. Khi tải tăng, nút thắt có thể xuất hiện ở CPU, memory, connection pool, database, worker concurrency, provider quota hoặc hàng đợi.
+A service broker sits between the platform and service-provisioning systems. A single OSB API request can generate substantial downstream work: persisting an operation, publishing a message to a queue, calling a provider API, creating a database or credentials, updating state, and performing reconciliation. As load increases, bottlenecks can emerge in CPU, memory, connection pools, the database, worker concurrency, provider quotas, or queues.
 
-Nếu chỉ tăng số replica của ứng dụng, broker có thể tạo ra nhiều kết nối và request đồng thời hơn mức database/provider cho phép. Nếu chỉ tăng CPU/memory, worker vẫn có thể bị giới hạn bởi quota API phía sau. Ngược lại, giới hạn quá thấp làm operation nằm chờ lâu, platform polling nhiều lần và thời gian hoàn tất vượt SLA.
+Merely increasing application replicas can cause the broker to open more connections and concurrent requests than the database or provider permits. Merely adding CPU/memory still leaves workers constrained by downstream API quotas. Conversely, setting limits too low leaves operations waiting in queues, triggers repeated platform polling, and pushes completion times past SLAs.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, năng lực cần được tính cho cả hai đường xử lý:
+With `SPRING_CLOUD_SERVICE_BROKER`, capacity must be planned across both processing paths:
 
-- **Đường API:** nhận request từ Cloud Foundry/Kubernetes hoặc platform OSB, xác thực, validate, đọc/ghi metadata và trả response.
-- **Đường worker:** xử lý operation bất đồng bộ, gọi provider, retry, cleanup và reconciliation.
+- **API path:** receives requests from Cloud Foundry/Kubernetes or an OSB platform, authenticates, validates, reads/writes metadata, and returns responses.
+- **Worker path:** processes asynchronous operations, calls providers, retries, cleans up, and reconciles.
 
-Hai đường có đặc tính tải khác nhau. API cần latency ổn định và khả năng nhận request; worker cần concurrency được kiểm soát, queue có giới hạn và khả năng tiếp tục sau restart. Thiết kế triển khai phải giữ được các giới hạn này khi chạy một replica lẫn nhiều replica.
+The two paths have distinct load profiles. The API path needs stable latency and request-acceptance capacity; the worker path needs controlled concurrency, bounded queues, and resumability across restarts. The deployment design must enforce these limits whether running a single replica or many replicas.
 
-## Xác định các tài nguyên cần giới hạn
+## Identifying Resources to Constrain
 
-| Tài nguyên | Nơi tiêu thụ | Rủi ro khi thiếu giới hạn |
+| Resource | Where Consumed | Risk Without Limits |
 |---|---|---|
-| CPU | HTTP handler, JSON validation, serialization, worker và encryption. | CPU throttling, tăng latency, queue xử lý chậm. |
-| Memory | JVM heap, direct buffer, thread stack, cache, request/response và queue in-memory. | GC kéo dài, OOMKill, restart liên tục. |
-| HTTP connections | Kết nối từ broker đến provider và từ platform vào broker. | Cạn socket, pool chờ lâu hoặc provider bị quá tải. |
-| Database connections | Đọc/ghi instance, binding, operation, outbox và audit. | Hết connection, transaction chờ và làm nghẽn cả API lẫn worker. |
-| Worker concurrency | Số operation đang được xử lý. | Quá nhiều side effect đồng thời hoặc quá ít throughput. |
-| Queue capacity | Operation đang chờ worker. | Backlog tăng vô hạn, thời gian chờ dài và thiếu bộ nhớ/storage. |
-| Provider quota | Request theo account, project, endpoint hoặc tenant. | HTTP 429, throttling hoặc khóa account. |
-| File descriptors và thread | Socket, file, thread pool và runtime. | Không tạo thêm kết nối/thread hoặc tăng context switching. |
+| CPU | HTTP handlers, JSON validation, serialization, workers, and encryption. | CPU throttling, higher latency, slow queue processing. |
+| Memory | JVM heap, direct buffers, thread stacks, caches, request/response payloads, and in-memory queues. | Prolonged GC, OOMKill, continuous restarts. |
+| HTTP connections | Connections from the broker to providers and from the platform into the broker. | Socket exhaustion, long pool waits, or provider overload. |
+| Database connections | Reading/writing instances, bindings, operations, outbox, and audit records. | Connection exhaustion, blocked transactions, stalling both API and workers. |
+| Worker concurrency | Number of operations actively in flight. | Excessive concurrent side effects or insufficient throughput. |
+| Queue capacity | Operations waiting for a worker. | Unbounded backlog growth, long wait times, and memory/storage exhaustion. |
+| Provider quotas | Requests per account, project, endpoint, or tenant. | HTTP 429, throttling, or account lockouts. |
+| File descriptors and threads | Sockets, files, thread pools, and runtime. | Inability to open new connections/threads or high context switching. |
 
-Mỗi giới hạn nên có một chủ sở hữu và metric theo dõi. Ví dụ, connection pool giới hạn số socket, bulkhead giới hạn số lời gọi đang chạy, còn rate limiter giới hạn tốc độ gửi request. Không dùng một con số duy nhất để thay thế tất cả.
+Each limit should have a clear owner and tracking metric. For instance, a connection pool limits open sockets, a bulkhead caps concurrent in-flight calls, and a rate limiter caps request rate. Never rely on a single number to cover all of them.
 
-## Tách API workload và worker workload
+## Separating API Workloads and Worker Workloads
 
-Với broker có operation bất đồng bộ, nên cân nhắc tách tiến trình API và worker thành hai Deployment hoặc hai nhóm process. Cả hai có thể dùng chung codebase và domain service, nhưng profile/entrypoint và resource allocation khác nhau.
+For a broker with asynchronous operations, consider separating the API process and the worker process into two Deployments or two process groups. Both can share the same codebase and domain services while using different profiles/entrypoints and resource allocations.
 
-| Thành phần | Công việc chính | Đặc điểm tải |
+| Component | Primary Work | Load Characteristics |
 |---|---|---|
-| Broker API | Catalog, provision/update/bind request, last_operation và validation. | Nhiều request ngắn, cần latency và availability tốt. |
-| Operation worker | Gọi provider, theo dõi job, retry và compensation. | Ít request HTTP hơn nhưng mỗi job có thể kéo dài và chiếm tài nguyên lâu. |
-| Reconciliation worker | Đối soát operation quá hạn, orphan và trạng thái provider. | Chạy nền, cần giới hạn tốc độ để không cạnh tranh với operation mới. |
-| Scheduler/maintenance | Dọn dữ liệu hết hạn, audit retention và cập nhật cache. | Tải định kỳ, cần tránh chạy đồng loạt trên mọi replica. |
+| Broker API | Catalog, provision/update/bind requests, last_operation, and validation. | Many short requests requiring low latency and high availability. |
+| Operation worker | Provider calls, job polling, retries, and compensation. | Fewer HTTP requests, yet each job can run long and hold resources. |
+| Reconciliation worker | Reconciling overdue operations, orphans, and provider state. | Background execution; rate-limited so it does not starve new operations. |
+| Scheduler/maintenance | Cleaning expired records, audit retention, and cache refreshes. | Periodic load; must avoid running concurrently across all replicas. |
 
-Tách workload giúp scale API theo request rate và worker theo queue depth/age. Nếu chạy chung một Deployment, phải bảo đảm số thread, connection pool và CPU không để job dài chiếm hết năng lực xử lý request OSB.
+Separating workloads lets you scale the API by request rate and workers by queue depth/age. If running together in a single Deployment, ensure thread counts, connection pools, and CPU prevent long jobs from starving OSB request handling.
 
-Ví dụ topology:
+Example topology:
 
 ```mermaid
 flowchart TD
@@ -56,58 +56,58 @@ flowchart TD
     S --> PR
 ```
 
-Queue/outbox và operation database phải dùng storage dùng chung, bền vững giữa các replica. Không lưu trạng thái operation duy nhất trong memory của một Pod; Pod có thể bị reschedule bất kỳ lúc nào.
+The queue/outbox and operation database must use shared durable storage across replicas. Never store unique operation state in a single Pod's memory; a Pod can be rescheduled at any time.
 
-## Ước lượng throughput và concurrency
+## Estimating Throughput and Concurrency
 
-Trước khi chọn số replica, hãy xác định tải dự kiến:
+Before choosing replica counts, characterize expected load:
 
-- Request rate đến OSB API (request/giây).
-- Tỷ lệ request đồng bộ và bất đồng bộ.
-- Số provider call trung bình cho mỗi operation.
-- Thời gian xử lý trung bình và phân vị p95/p99.
-- Tỷ lệ retry, lỗi provider và reconciliation.
-- Quota của provider, database và queue.
+- Incoming OSB API request rate (requests/second).
+- Ratio of synchronous to asynchronous requests.
+- Average number of provider calls per operation.
+- Average and p95/p99 processing durations.
+- Retry, provider error, and reconciliation rates.
+- Provider, database, and queue quotas.
 
-Định luật Little cung cấp một cách ước lượng số công việc đồng thời:
+Little's Law provides an estimate of concurrent work in flight:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số operation trung bình đang ở trong hệ thống.
-- `λ` là tốc độ operation đến (operation/giây).
-- `W` là thời gian trung bình từ lúc nhận đến khi hoàn tất (giây).
+- `L` is the average number of operations currently in the system.
+- `λ` is the arrival rate of operations (operations/second).
+- `W` is the average time from acceptance to completion (seconds).
 
-Ví dụ broker nhận trung bình 2 operation/giây và mỗi operation mất 20 giây, hệ thống có khoảng 40 operation đang chạy hoặc chờ tại một thời điểm. Nếu chỉ cho phép 10 worker xử lý đồng thời, queue sẽ tăng khi arrival rate vượt khả năng hoàn tất của worker.
+For example, if a broker receives an average of 2 operations/second and each takes 20 seconds, roughly 40 operations are running or waiting at any given moment. If only 10 workers can execute concurrently, the queue grows whenever the arrival rate exceeds worker completion capacity.
 
-Giới hạn throughput của worker có thể ước lượng gần đúng:
+Worker throughput is roughly bounded by:
 
 \[
 Throughput_{worker} \leq \frac{C}{S}
 \]
 
-`C` là số operation đồng thời và `S` là thời gian worker chiếm slot cho một operation. Đây là giới hạn lý thuyết đơn giản; thực tế còn phụ thuộc số provider call, thời gian chờ I/O, retry và quota.
+Here `C` is concurrent operations and `S` is the duration a worker slot is occupied per operation. This is a simplified theoretical bound; real throughput also depends on provider call counts, I/O wait times, retries, and quotas.
 
-Throughput thực tế bị chặn bởi nút thắt nhỏ nhất:
+Actual throughput is capped by the tightest bottleneck:
 
 \[
 Throughput \leq \min(WorkerCapacity, ProviderQuota, DatabaseCapacity, QueueCapacity)
 \]
 
-Không tăng concurrency vượt quá quota provider chỉ để làm queue ngắn hơn. Làm vậy thường chỉ chuyển backlog thành HTTP 429 và retry, khiến tổng thời gian hoàn tất còn dài hơn.
+Do not raise concurrency past provider quotas just to shorten the queue. Doing so usually converts backlog into HTTP 429s and retries, lengthening total completion time.
 
-## Cấu hình CPU và memory cho JVM trong container
+## Configuring CPU and Memory for a Containerized JVM
 
-Khi chạy Spring Boot trong Kubernetes, cần đặt `requests` và `limits` phù hợp với mức tiêu thụ thực tế.
+When running Spring Boot in Kubernetes, set `requests` and `limits` based on measured consumption.
 
-- `requests.cpu` và `requests.memory` là cơ sở Kubernetes dùng để lập lịch Pod và tính một số chính sách cấp phát.
-- `limits.cpu` giới hạn CPU mà container được sử dụng; khi chạm limit, container có thể bị throttling.
-- `limits.memory` là giới hạn cứng; nếu vượt, container có thể bị OOMKilled.
+- `requests.cpu` and `requests.memory` are used by Kubernetes for Pod scheduling and certain allocation policies.
+- `limits.cpu` caps CPU usage for the container; hitting the limit causes CPU throttling.
+- `limits.memory` is a hard cap; exceeding it can trigger OOMKill.
 
-Ví dụ khởi điểm để đo tải, không phải cấu hình tối ưu chung:
+A starting point for load measurement, not a universal optimum:
 
 ```yaml
 resources:
@@ -119,13 +119,13 @@ resources:
     memory: "1536Mi"
 ```
 
-Chọn requests từ mức tiêu thụ ổn định và nhu cầu khi tải bình thường; chọn limits từ peak đã đo, khả năng của node và chính sách cluster. Nếu CPU limit quá sát mức cần thiết, JVM có thể bị throttling ngay cả khi node còn CPU rảnh. Nếu memory limit thấp hơn heap cộng native/direct memory, thread stack và metaspace, container có thể bị OOM dù heap chưa đầy.
+Choose requests from steady-state consumption under normal load; choose limits from measured peaks, node capacity, and cluster policy. If the CPU limit is set too tight, the JVM can experience throttling even when the node has spare CPU. If the memory limit is below heap plus native/direct memory, thread stacks, and metaspace, the container can be OOMKilled before the heap is full.
 
-### Tính heap trong giới hạn container
+### Sizing Heap Within Container Limits
 
-Memory của JVM không chỉ gồm heap. Tổng sử dụng còn có metaspace, code cache, direct buffers, thread stacks, native library và các vùng runtime khác. Không đặt `-Xmx` bằng toàn bộ `limits.memory`.
+JVM memory is more than just the heap. Total consumption includes metaspace, code cache, direct buffers, thread stacks, native libraries, and other runtime regions. Never set `-Xmx` equal to the entire `limits.memory`.
 
-Có thể dùng container-aware JVM và `MaxRAMPercentage` để tính heap tối đa theo memory limit:
+You can use a container-aware JVM and `MaxRAMPercentage` to size maximum heap relative to the memory limit:
 
 ```yaml
 env:
@@ -133,31 +133,31 @@ env:
     value: "-XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError"
 ```
 
-Giá trị 65% chỉ là ví dụ khởi điểm. Cần đo heap peak, direct memory, số thread và GC ở tải thực tế rồi điều chỉnh. Nếu đặt `-Xmx` tường minh, kiểm tra nó không vượt ngân sách container. Giữ phần dự phòng cho native memory, agent, TLS buffer và tăng tải đột biến.
+65% is only a starting point. Measure peak heap, direct memory, thread count, and GC behavior under realistic load and tune accordingly. If setting `-Xmx` explicitly, confirm it fits within the container budget. Leave headroom for native memory, agents, TLS buffers, and load spikes.
 
-### Theo dõi CPU throttling và GC
+### Monitoring CPU Throttling and GC
 
-Metric hữu ích:
+Useful metrics:
 
-- CPU usage và CPU throttled time.
-- Heap used/committed, allocation rate và GC pause.
-- Container working set và OOMKilled/restart count.
-- Số thread, blocked thread và thread pool queue.
-- Direct buffer usage nếu ứng dụng dùng Netty/WebFlux.
+- CPU usage and CPU throttled time.
+- Heap used/committed, allocation rate, and GC pauses.
+- Container working set and OOMKilled/restart counts.
+- Thread counts, blocked threads, and thread pool queues.
+- Direct buffer usage when running Netty/WebFlux.
 
-Nếu CPU throttling tăng cùng latency, kiểm tra CPU limit và request trước khi tăng replica. Nếu memory tăng theo số operation chờ, có thể queue đang giữ payload trong memory; chuyển sang durable queue và giới hạn số message prefetch/in-flight.
+If CPU throttling rises alongside latency, inspect CPU limits and requests before adding replicas. If memory climbs with the number of queued operations, the queue may be buffering payloads in memory; switch to a durable queue and bound prefetch/in-flight message counts.
 
-## Giới hạn database connection pool
+## Limiting Database Connection Pools
 
-Database broker thường lưu service instance, binding, operation, outbox, idempotency key và audit. Mỗi replica có thể tạo một connection pool riêng. Do đó tổng số connection tăng theo số replica:
+The broker database typically stores service instances, bindings, operations, outbox records, idempotency keys, and audit logs. Each replica creates its own connection pool, so total connections grow with replica count:
 
 \[
 Connections_{total} = Replicas \times PoolSize_{perPod}
 \]
 
-Ví dụ 6 replica, mỗi replica `maximumPoolSize=15` có thể mở tối đa 90 connection. Nếu database chỉ cấp 100 connection cho toàn ứng dụng, cần giữ phần dự phòng cho migration, monitoring, admin và các ứng dụng khác.
+For example, 6 replicas with `maximumPoolSize=15` each can open up to 90 connections. If the database allows 100 connections total for the application, headroom must be reserved for migrations, monitoring, admin access, and other apps.
 
-Một công thức ngân sách:
+A budgeting formula:
 
 \[
 PoolBudget = DBMaxConnections - ReservedConnections - OtherWorkloads
@@ -167,9 +167,9 @@ PoolBudget = DBMaxConnections - ReservedConnections - OtherWorkloads
 PoolPerPod \leq \frac{PoolBudget}{MaxReplicas}
 \]
 
-Hãy tính theo `maxReplicas` của autoscaler, không phải số replica hiện tại. Nếu HPA tăng từ 2 lên 10 Pod nhưng mỗi Pod vẫn có pool 30 connection, tổng connection tiềm năng tăng từ 60 lên 300.
+Calculate using the autoscaler's `maxReplicas`, not the current replica count. If HPA scales from 2 to 10 Pods while each Pod keeps a 30-connection pool, potential connections jump from 60 to 300.
 
-Ví dụ cấu hình HikariCP:
+Example HikariCP configuration:
 
 ```yaml
 spring:
@@ -183,15 +183,15 @@ spring:
       idle-timeout: 5m
 ```
 
-Các giá trị trên chỉ minh họa. `maximum-pool-size` phải được tính cùng max replica và connection budget. `connection-timeout` giới hạn thời gian chờ lấy connection, không phải query timeout. Cấu hình `max-lifetime` nên phù hợp timeout của database/proxy và được đặt thấp hơn giới hạn đóng connection từ phía hạ tầng khi cần.
+These values are illustrative only. `maximum-pool-size` must be sized alongside max replicas and the connection budget. `connection-timeout` caps the wait to borrow a connection, not query execution time. `max-lifetime` should match database/proxy timeouts and sit below infrastructure connection-closure thresholds where needed.
 
-Không tăng pool size vô hạn để xử lý backlog. Khi database đã bão hòa, thêm connection thường làm context switching, lock contention và latency xấu hơn. Theo dõi active, idle, pending connection, acquisition time, transaction duration và query latency.
+Do not increase pool size indefinitely to clear backlogs. Once the database is saturated, extra connections usually worsen context switching, lock contention, and latency. Track active, idle, and pending connections, acquisition times, transaction durations, and query latencies.
 
-## Giới hạn outbound HTTP connections đến provider
+## Limiting Outbound HTTP Connections to Providers
 
-Broker thường gọi nhiều provider khác nhau. Mỗi provider có thể có giới hạn connection và quota riêng. Nếu dùng Reactor Netty WebClient, cấu hình connection pool theo dependency thay vì một pool không giới hạn.
+Brokers often call multiple providers, each with its own connection limits and quotas. When using Reactor Netty WebClient, configure per-dependency connection pools rather than an unbounded pool.
 
-Ví dụ:
+Example:
 
 ```java
 ConnectionProvider providerPool = ConnectionProvider.builder("database-provider")
@@ -209,74 +209,74 @@ WebClient providerClient = WebClient.builder()
         .build();
 ```
 
-Đây là cấu hình minh họa cho một provider adapter. Nếu có 5 replica, mỗi replica cho phép 30 connection thì tổng lý thuyết là 150 connection. Cần so sánh với quota provider và cân nhắc bulkhead/rate limiter dùng chung giữa các replica.
+This is an illustrative configuration for one provider adapter. With 5 replicas each allowing 30 connections, the theoretical total is 150 connections. Compare this against provider quotas and consider a shared cross-replica bulkhead/rate limiter.
 
-`maxConnections` giới hạn connection trong pool; `pendingAcquireMaxCount` giới hạn số request chờ lấy connection. Không nên đặt pending queue quá lớn vì request chờ vẫn giữ memory và làm tăng latency. Khi queue đầy hoặc chờ quá lâu, trả lỗi nội bộ có kiểm soát hoặc để operation retry theo chính sách, không giữ request vô thời hạn.
+`maxConnections` caps connections in the pool; `pendingAcquireMaxCount` caps requests waiting to acquire a connection. Do not set the pending queue too high because waiting requests retain memory and increase latency. When the queue fills or waits too long, return a controlled internal error or let the operation retry per policy rather than holding requests indefinitely.
 
-## Concurrency và quota theo provider
+## Per-Provider Concurrency and Quotas
 
-Provider quota thường được tính theo API key, account, project, region hoặc endpoint. Một semaphore nằm trong memory của mỗi Pod chỉ giới hạn concurrency cục bộ. Nếu có 5 Pod, mỗi Pod cho phép 10 lời gọi đồng thời, tổng có thể lên 50.
+Provider quotas are typically enforced per API key, account, project, region, or endpoint. An in-memory semaphore per Pod only limits local concurrency. With 5 Pods each permitting 10 concurrent calls, the global total can reach 50.
 
-Phân biệt:
+Distinguish between:
 
-| Giới hạn | Phạm vi | Khi scale nhiều replica |
+| Limit | Scope | Under Multi-Replica Scaling |
 |---|---|---|
-| Local semaphore/bulkhead | Một process/Pod | Tổng concurrency tăng theo số Pod. |
-| Shared/distributed semaphore | Nhiều Pod cùng provider scope | Giữ giới hạn tổng nếu cơ chế cấp permit có tính atomic. |
-| Local token bucket | Một process/Pod | Tổng rate có thể tăng theo số Pod. |
-| Distributed rate limiter | Provider account/API key dùng chung | Kiểm soát tốc độ toàn hệ thống. |
-| Connection pool | Một HTTP client trong một Pod | Tổng connection là tổng các pool của mọi replica. |
+| Local semaphore/bulkhead | Single process/Pod | Total concurrency scales with Pod count. |
+| Shared/distributed semaphore | Multiple Pods sharing a provider scope | Enforces a global cap if permit issuance is atomic. |
+| Local token bucket | Single process/Pod | Total rate can grow with Pod count. |
+| Distributed rate limiter | Shared provider account/API key | Controls system-wide request rate. |
+| Connection pool | One HTTP client inside one Pod | Total connections equal the sum of pools across all replicas. |
 
-Với quota toàn account, dùng Redis, database atomic counter hoặc một admission service để chia sẻ token/permit. Phải xác định key đúng phạm vi quota: nếu provider tính riêng từng project hoặc endpoint, limiter key cũng cần phân biệt các scope đó.
+For account-wide quotas, use Redis, database atomic counters, or an admission service to share tokens/permits. Key limiters accurately to the quota scope: if the provider enforces limits per project or endpoint, limiter keys must distinguish those scopes.
 
-Giới hạn theo tenant giúp một khách hàng không chiếm hết capacity của provider. Có thể kết hợp:
+Per-tenant limits keep one customer from consuming the entire provider capacity. You can combine:
 
-- Global limit theo provider account.
-- Limit theo API class (create, update, read, delete).
-- Limit theo tenant hoặc org.
-- Limit riêng cho reconciliation để cleanup không cạnh tranh hoàn toàn với operation mới.
+- Global limits per provider account.
+- Limits by API class (create, update, read, delete).
+- Limits per tenant or org.
+- Dedicated limits for reconciliation so cleanup never completely starves new operations.
 
-Không đặt concurrency của worker cao hơn khả năng xử lý của database và provider. Ví dụ 40 worker cùng ghi operation vào một database đã gần hết connection sẽ làm tăng lock và pool wait, không nhất thiết tăng throughput.
+Never configure worker concurrency higher than database and provider capacity. Having 40 workers writing operations concurrently into a nearly saturated database increases lock contention and pool wait times without necessarily increasing throughput.
 
-## Queue capacity, backpressure và backlog
+## Queue Capacity, Backpressure, and Backlogs
 
-Nếu broker trả `202 Accepted`, operation/job phải được ghi bền vững trước khi xác nhận đã tiếp nhận. Queue cần có giới hạn dung lượng và chính sách khi đầy.
+When the broker returns `202 Accepted`, the operation/job must be durably persisted before acknowledging acceptance. Queues need capacity bounds and an overflow policy.
 
-Các metric quan trọng:
+Key metrics:
 
-- `queue_depth`: số operation đang chờ.
-- `oldest_message_age`: tuổi message chờ lâu nhất.
-- `in_flight`: số job worker đang xử lý.
-- `completion_rate`: số operation hoàn tất mỗi giây.
-- `retry_rate`: tỷ lệ job được retry.
-- `dead_letter_count`: số job chuyển sang dead-letter/reconciliation queue.
+- `queue_depth`: number of queued operations.
+- `oldest_message_age`: age of the longest-waiting message.
+- `in_flight`: number of jobs actively held by workers.
+- `completion_rate`: completed operations per second.
+- `retry_rate`: rate of retried jobs.
+- `dead_letter_count`: jobs moved to dead-letter/reconciliation queues.
 
-Nếu arrival rate lớn hơn completion rate trong thời gian dài, backlog tăng. Ước lượng thời gian drain:
+If the arrival rate exceeds the completion rate for a sustained period, backlogs grow. Approximate drain time:
 
 \[
 DrainTime \approx \frac{QueueDepth}{CompletionRate - ArrivalRate}
 \]
 
-Công thức chỉ có ý nghĩa khi completion rate lớn hơn arrival rate và tải tương đối ổn định. Nếu `CompletionRate <= ArrivalRate`, queue không thể tự drain; cần giảm admission, tăng capacity an toàn hoặc xử lý bottleneck.
+This formula applies only when completion rate exceeds arrival rate and load is relatively steady. If `CompletionRate <= ArrivalRate`, the queue cannot drain on its own; apply admission throttling, safely add capacity, or resolve the bottleneck.
 
-Không giữ toàn bộ operation payload trong memory queue không giới hạn. Durable queue/outbox phải có retention, retry policy, dead-letter policy và cách replay có idempotency. Giới hạn prefetch để worker không nhận nhiều message hơn số slot có thể xử lý.
+Do not hold entire operation payloads in an unbounded in-memory queue. Durable queues/outboxes need retention rules, retry policies, dead-letter policies, and idempotent replay mechanisms. Bound prefetch so workers do not pull more messages than they have active slots to process.
 
-Khi queue đầy, broker có thể từ chối request mới bằng response tạm thời phù hợp trước khi tạo operation, hoặc áp dụng admission control. Không trả `202 Accepted` nếu operation/job chưa được lưu bền vững hoặc không có khả năng được worker nhận xử lý.
+When the queue is full, the broker can reject new requests with an appropriate transient response before creating an operation, or enforce admission control. Never return `202 Accepted` if the operation/job was not durably persisted or has no viable path to be picked up by a worker.
 
-## Autoscaling theo loại tải
+## Autoscaling by Workload Type
 
-Kubernetes HPA có thể scale Deployment dựa trên CPU/memory hoặc custom/external metrics. Với broker, CPU đơn thuần không phản ánh hết tình trạng worker: worker có thể chờ provider I/O trong khi queue tăng, CPU vẫn thấp.
+Kubernetes HPA can scale Deployments on CPU/memory or custom/external metrics. For a broker, CPU alone does not reflect worker state: workers may be waiting on provider I/O while the queue grows and CPU stays low.
 
 ### API Deployment
 
-Các tín hiệu phù hợp:
+Appropriate signals:
 
 - CPU utilization.
-- Request rate và p95/p99 latency.
-- Số request đang xử lý.
-- HTTP 5xx/429 và connection pool wait.
+- Request rate and p95/p99 latency.
+- In-flight request count.
+- HTTP 5xx/429 rates and connection pool wait time.
 
-Ví dụ HPA dựa trên CPU:
+Example CPU-based HPA:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -300,29 +300,29 @@ spec:
           averageUtilization: 65
 ```
 
-Ngưỡng 65% chỉ là ví dụ. Cần kiểm tra CPU requests, latency và khả năng của downstream. `maxReplicas` cũng là một giới hạn bảo vệ: scale API lên quá nhiều Pod có thể làm tăng tổng DB pool và outbound connection.
+The 65% threshold is only an example. Verify CPU requests, latencies, and downstream capacity. `maxReplicas` also acts as a guardrail: scaling API Pods too high increases total DB pool and outbound connection footprints.
 
 ### Worker Deployment
 
-Worker nên scale theo queue depth, oldest message age hoặc số operation chờ trên mỗi worker. Ví dụ nếu mục tiêu là tối đa 20 message chờ trên mỗi worker:
+Workers should scale by queue depth, oldest message age, or queued operations per worker. For example, targeting at most 20 queued messages per worker:
 
 \[
 DesiredReplicas = \left\lceil \frac{QueueDepth}{TargetQueuePerWorker} \right\rceil
 \]
 
-Giới hạn kết quả trong `minReplicas` và `maxReplicas`, sau đó điều chỉnh theo provider quota. Có thể dùng custom metrics adapter hoặc KEDA nếu queue backend được hỗ trợ.
+Clamp the result between `minReplicas` and `maxReplicas`, then cap against provider quotas. Custom metrics adapters or KEDA can be used when supported by the queue backend.
 
-Không scale worker vô hạn theo queue depth. Khi provider đã chạm quota, thêm worker chỉ làm tăng `429` và retry. Đặt `maxReplicas` sao cho:
+Never scale workers unboundedly on queue depth. Once a provider hits quota, adding workers only generates more `429` responses and retries. Set `maxReplicas` such that:
 
 \[
 MaxReplicas \times ConcurrencyPerPod \leq ProviderConcurrencyBudget
 \]
 
-Nếu provider quota là global, concurrency/rate limiter phân tán vẫn cần thiết vì số replica có thể thay đổi trong lúc scale.
+If provider quotas are global, distributed concurrency/rate limiters remain necessary because replica counts fluctuate during scaling.
 
-## Kubernetes Deployment và probe
+## Kubernetes Deployment and Probes
 
-Một Deployment API minh họa:
+An illustrative API Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -370,15 +370,15 @@ spec:
             failureThreshold: 3
 ```
 
-Probe path cần khớp với Spring Boot Actuator health group đã bật. Không nên để liveness probe phụ thuộc trực tiếp vào provider API hoặc database chập chờn nếu điều đó khiến Kubernetes restart mọi Pod liên tục. Liveness nên phát hiện process không còn hoạt động đúng; readiness xác định Pod có thể nhận traffic mới.
+Probe paths must match enabled Spring Boot Actuator health groups. Do not tie the liveness probe directly to provider APIs or a flaky database if doing so makes Kubernetes restart every Pod repeatedly. Liveness should detect a broken process; readiness determines whether the Pod can receive new traffic.
 
-Với broker async, readiness có thể cần kiểm tra database/queue thiết yếu để tiếp nhận operation an toàn. Tuy nhiên provider tạm thời lỗi không nhất thiết đồng nghĩa API không thể nhận request: nếu broker có thể lưu operation bền vững và trả lỗi/tiến độ đúng, việc đưa mọi API Pod khỏi Service có thể làm gián đoạn toàn bộ broker. Hãy xác định dependency nào thực sự bắt buộc cho khả năng phục vụ request.
+For an async broker, readiness may need to check essential database/queue access for accepting operations safely. However, a transient provider failure does not necessarily mean the API cannot accept requests: if the broker can durably persist operations and report errors/progress properly, ejecting every API Pod from the Service can cause a full broker outage. Identify which dependencies are genuinely mandatory for request acceptance.
 
-## Graceful shutdown và rolling deployment
+## Graceful Shutdown and Rolling Deployments
 
-Khi Kubernetes terminate Pod, broker cần dừng nhận traffic mới và cho request/job đang chạy đủ thời gian kết thúc hoặc nhường quyền xử lý cho worker khác.
+When Kubernetes terminates a Pod, the broker must stop accepting new traffic and allow in-flight requests/jobs time to finish or hand off to another worker.
 
-Với Spring Boot:
+With Spring Boot:
 
 ```yaml
 server:
@@ -389,17 +389,17 @@ spring:
     timeout-per-shutdown-phase: 45s
 ```
 
-Kubernetes `terminationGracePeriodSeconds` phải dài hơn thời gian graceful shutdown dự kiến và bao gồm thời gian cần thiết cho preStop hook nếu có. Các con số ví dụ phải được điều chỉnh theo thời gian drain và quy trình deploy.
+Kubernetes `terminationGracePeriodSeconds` must exceed the expected graceful shutdown window plus any preStop hook duration. Adjust example values for actual drain times and deployment procedures.
 
-Với worker:
+For workers:
 
-1. Ngừng nhận message mới khi nhận SIGTERM.
-2. Hoàn tất job hiện tại nếu còn đủ thời gian và provider call có thể kết thúc an toàn.
-3. Nếu không thể hoàn tất, không ack message; giải phóng lease hoặc để lease hết hạn để worker khác nhận lại.
-4. Đảm bảo operation record/checkpoint đã lưu bền vững trước khi process thoát.
-5. Khi worker mới nhận lại, tiếp tục bằng idempotency key và reconciliation, không tạo side effect trùng.
+1. Stop pulling new messages upon receiving SIGTERM.
+2. Finish the current job if enough time remains and the provider call can complete safely.
+3. If unable to finish, do not ack the message; release the lease or let it expire so another worker reclaims it.
+4. Ensure operation records/checkpoints are durably persisted before the process exits.
+5. When a new worker reclaims the job, resume with the idempotency key and reconciliation without creating duplicate side effects.
 
-PodDisruptionBudget giúp giới hạn số Pod bị voluntary disruption cùng lúc, ví dụ khi drain node:
+A PodDisruptionBudget limits concurrent voluntary disruptions, such as node drains:
 
 ```yaml
 apiVersion: policy/v1
@@ -414,96 +414,96 @@ spec:
       app: broker-api
 ```
 
-PDB không thay thế readiness, replica count hoặc graceful shutdown. Nó cũng không bảo đảm Pod không bị mất do node failure/OOM. Với worker, PDB cần phối hợp lease và queue redelivery; không thể chỉ dựa vào việc giữ Pod sống.
+A PDB does not replace readiness, replica counts, or graceful shutdown. Nor does it protect Pods from node failures or OOMs. For workers, PDBs must pair with leases and queue redelivery rather than relying solely on keeping Pods alive.
 
-## Hạn chế retry storm và provider overload
+## Preventing Retry Storms and Provider Overload
 
-Khi provider chậm hoặc trả `429`, nhiều worker có thể cùng retry. Nếu mọi worker dùng cùng delay cố định, chúng sẽ gọi lại đồng thời và tạo retry storm.
+When a provider slows down or returns `429`, many workers may retry simultaneously. If all workers use the same fixed delay, they call back in lockstep and trigger a retry storm.
 
-Nên kết hợp:
+Combine:
 
-- Exponential backoff và jitter.
-- Retry budget theo operation và provider.
-- Rate limiter theo quota scope.
-- Bulkhead/concurrency limit.
-- Circuit breaker khi provider liên tục lỗi.
-- Deadline tổng của operation.
-- Dead-letter/reconciliation queue cho kết quả chưa xác định.
+- Exponential backoff with jitter.
+- Retry budgets per operation and per provider.
+- Rate limiters scoped to quota boundaries.
+- Bulkheads/concurrency caps.
+- Circuit breakers when a provider fails continuously.
+- Overall operation deadlines.
+- Dead-letter/reconciliation queues for indeterminate outcomes.
 
-Với mỗi operation, ghi rõ attempt count, lần retry kế tiếp và provider request ID. Không retry vô hạn các lỗi validation hoặc authorization. Với lỗi timeout sau side effect không rõ, tra cứu bằng idempotency key hoặc resource marker trước khi gọi lại.
+For every operation, record attempt count, next retry timestamp, and provider request ID. Never retry validation or authorization errors indefinitely. For timeouts after an uncertain side effect, look up state via idempotency keys or resource markers before retrying.
 
-## Kiểm thử tải và xác định giới hạn thực tế
+## Load Testing and Determining Real Limits
 
-Capacity planning cần được xác minh bằng tải đại diện. Nên kiểm tra nhiều kiểu workload:
+Capacity planning must be validated with representative load. Test multiple workload patterns:
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Nhiều request catalog | CPU, cache hit, response latency và DB query. |
-| Burst provision async | Queue depth, admission, worker throughput và provider quota. |
-| Nhiều bind đồng thời trên một instance | DB locking, idempotency conflict và provider role/credential quota. |
-| Update/deprovision hỗn hợp | Fairness, concurrency guard và thời gian operation. |
-| Provider chậm hoặc trả 429 | Backoff, retry budget, queue growth và circuit breaker. |
-| Worker restart trong lúc xử lý | Lease expiry, redelivery, duplicate side effect và reconciliation. |
-| HPA scale out/in | Tổng DB connections, provider calls và thời gian drain Pod. |
-| Rolling deployment | Request lỗi, operation bị gián đoạn và thời gian phục hồi. |
+| High catalog request volume | CPU, cache hits, response latency, and DB queries. |
+| Async provision bursts | Queue depth, admission behavior, worker throughput, and provider quotas. |
+| Concurrent bindings on one instance | DB locking, idempotency conflicts, and provider role/credential quotas. |
+| Mixed update/deprovision | Fairness, concurrency guards, and operation duration. |
+| Slow provider or `429` responses | Backoff, retry budgets, queue growth, and circuit breakers. |
+| Worker restart mid-processing | Lease expiry, redelivery, duplicate side effects, and reconciliation. |
+| HPA scale-out/scale-in | Total DB connections, provider calls, and Pod drain duration. |
+| Rolling deployment | Error rates, interrupted operations, and recovery time. |
 
-Đo ít nhất:
+Measure at least:
 
-- Request rate, p50/p95/p99 latency và HTTP status distribution.
-- CPU usage/throttling, memory working set, heap và GC pause.
-- DB pool active/idle/pending, query latency và transaction duration.
-- Outbound connection pool active/pending và response time provider.
-- Worker active count, queue depth, oldest message age và completion rate.
-- Provider 429/5xx, retry count, circuit state và quota consumption.
-- Operation duration từ lúc nhận request đến terminal state.
-- Pod restart, OOMKilled, readiness failure và termination duration.
+- Request rate, p50/p95/p99 latencies, and HTTP status distribution.
+- CPU usage/throttling, memory working set, heap, and GC pauses.
+- DB pool active/idle/pending counts, query latency, and transaction duration.
+- Outbound connection pool active/pending counts and provider response times.
+- Active worker count, queue depth, oldest message age, and completion rate.
+- Provider 429/5xx counts, retry counts, circuit state, and quota consumption.
+- End-to-end operation duration from request acceptance to terminal state.
+- Pod restarts, OOMKilled events, readiness failures, and termination durations.
 
-Kiểm thử cả steady-state, burst và soak test. Một hệ thống vượt qua burst ngắn nhưng queue tăng liên tục trong soak test vẫn chưa có capacity ổn định. Xác định ngưỡng admission trước khi provider/database quá tải, không chỉ đo điểm tối đa mà hệ thống có thể chịu trong vài giây.
+Run steady-state, burst, and soak tests. A system that survives a short burst yet steadily accumulates queue backlog in a soak test lacks sustainable capacity. Identify admission thresholds before the provider/database overloads, not just the peak the system survives for a few seconds.
 
-## Ví dụ tính ngân sách cho một triển khai
+## Example Capacity Budget for a Deployment
 
-Giả sử môi trường production dự kiến có:
+Suppose a target production environment has:
 
-| Thông số | Giá trị giả định |
+| Parameter | Assumed Value |
 |---|---:|
 | API replicas | 2–8 |
 | Worker replicas | 2–6 |
-| Worker concurrency mỗi Pod | 4 operation |
-| Provider concurrency budget | 24 call |
-| Database connection budget dành cho broker | 100 connection |
-| DB pool mỗi API Pod | 6 connection |
-| DB pool mỗi worker Pod | 8 connection |
+| Worker concurrency per Pod | 4 operations |
+| Provider concurrency budget | 24 calls |
+| Database connection budget for broker | 100 connections |
+| DB pool per API Pod | 6 connections |
+| DB pool per worker Pod | 8 connections |
 
-Ở max scale, tổng connection database là:
+At maximum scale, total database connections equal:
 
 \[
 8 \times 6 + 6 \times 8 = 96
 \]
 
-96 connection đã gần chạm ngân sách 100, nên phải giữ pool nhỏ hoặc dành thêm phần dự phòng cho migration/monitoring. Tổng worker concurrency là `6 × 4 = 24`, bằng provider concurrency budget giả định. Nếu có nhiều provider với quota riêng, cần phân chia 24 slot theo dependency thay vì dùng một con số chung.
+96 connections already approaches the 100-connection budget, so pools must stay small or additional headroom must be reserved for migrations/monitoring. Total worker concurrency is `6 × 4 = 24`, matching the assumed provider concurrency budget. If multiple providers have separate quotas, partition those 24 slots per dependency rather than sharing one pool-wide number.
 
-Khi scale worker lên 8 Pod, concurrency lý thuyết thành 32 và vượt quota provider. Do đó `maxReplicas` cần bị giới hạn hoặc distributed bulkhead phải giữ tổng provider calls không vượt 24. Đây là lý do HPA, pool size và provider quota phải được tính cùng nhau.
+Scaling workers to 8 Pods would raise theoretical concurrency to 32, exceeding the provider quota. Therefore `maxReplicas` must be capped or a distributed bulkhead must keep total provider calls at or below 24. This is why HPA limits, pool sizes, and provider quotas must be calculated together.
 
-Các giá trị trong ví dụ chỉ minh họa phương pháp tính. Số production phải dựa trên benchmark, quota hợp đồng, DB max connections và mục tiêu SLA của tổ chức.
+Numbers in this example only illustrate the calculation method. Production values must come from benchmarks, contracted quotas, DB max connections, and organizational SLAs.
 
-## Checklist triển khai
+## Deployment Checklist
 
-1. Tách hoặc cô lập API, worker và reconciliation workload theo đặc tính tải.
-2. Đặt CPU/memory requests và limits dựa trên measurement, có dự phòng native memory.
-3. Cấu hình JVM heap phù hợp container limit, không dùng hết memory cho heap.
-4. Tính tổng DB pool theo `maxReplicas`, không theo replica hiện tại.
-5. Giới hạn outbound HTTP connection và pending acquire cho từng provider.
-6. Đặt bulkhead/concurrency và distributed rate limit theo quota thật của provider.
-7. Giới hạn queue depth, prefetch, retry và dead-letter; có backpressure khi quá tải.
-8. Scale worker theo queue depth/age nhưng giới hạn bởi provider quota.
-9. Scale API theo latency/request rate và theo dõi downstream connection budget.
-10. Readiness/liveness phản ánh đúng khả năng phục vụ, tránh restart loop khi provider tạm lỗi.
-11. Bật graceful shutdown, worker lease/fencing và queue redelivery.
-12. Cấu hình PDB phù hợp với số replica và maintenance window.
-13. Có metric cho CPU throttling, GC, pool wait, queue age, provider 429 và operation duration.
-14. Chạy load, burst, soak và failure test trước khi chốt capacity.
-15. Kiểm tra rolling deployment không làm mất operation hoặc tạo side effect trùng.
+1. Separate or isolate API, worker, and reconciliation workloads by load profile.
+2. Set CPU/memory requests and limits from measurements, leaving native memory headroom.
+3. Size JVM heap within container limits without allocating all memory to heap.
+4. Size total DB pools using `maxReplicas`, not current replica count.
+5. Cap outbound HTTP connections and pending acquires per provider.
+6. Configure bulkheads/concurrency and distributed rate limits to match real provider quotas.
+7. Bound queue depth, prefetch, retries, and dead-lettering; enforce backpressure under overload.
+8. Scale workers on queue depth/age while capping against provider quotas.
+9. Scale the API on latency/request rate while monitoring downstream connection budgets.
+10. Keep readiness/liveness aligned with serving capability to avoid restart loops during transient provider errors.
+11. Enable graceful shutdown, worker leases/fencing, and queue redelivery.
+12. Configure PDBs aligned with replica counts and maintenance windows.
+13. Collect metrics for CPU throttling, GC, pool waits, queue age, provider 429s, and operation durations.
+14. Run load, burst, soak, and failure tests before finalizing capacity numbers.
+15. Verify rolling deployments never drop operations or trigger duplicate side effects.
 
-## Kết luận
+## Conclusion
 
-Năng lực của service broker bị giới hạn bởi toàn bộ chuỗi từ API, JVM, database, queue, worker đến provider. Tăng replica chỉ có ích khi connection pool, concurrency và rate quota được tính lại theo tổng số Pod. Với Spring Cloud Service Broker, hãy tách đường API và worker khi cần, lưu operation bền vững, giới hạn queue, tính DB pool theo `maxReplicas`, kiểm soát provider calls bằng bulkhead/rate limiter và scale worker theo backlog trong giới hạn downstream. Cuối cùng, load test và graceful shutdown xác nhận broker vẫn xử lý đúng operation khi tải tăng, Pod scale hoặc deployment diễn ra.
+A service broker's capacity is bounded by the entire chain from API, JVM, database, queue, and workers to providers. Adding replicas helps only when connection pools, concurrency, and rate quotas are recalculated across total Pods. With Spring Cloud Service Broker, separate the API and worker paths when needed, persist operations durably, bound queues, size DB pools by `maxReplicas`, guard provider calls with bulkheads/rate limiters, and scale workers by backlog within downstream limits. Finally, load testing and graceful shutdown confirm the broker continues handling operations accurately under rising load, Pod scaling, and deployments.

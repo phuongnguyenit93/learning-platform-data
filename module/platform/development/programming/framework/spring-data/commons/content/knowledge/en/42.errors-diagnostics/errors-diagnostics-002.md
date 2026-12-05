@@ -1,67 +1,67 @@
-# Không xác định được store trong chế độ nhiều mô-đun
+# Unable to identify store in multi-module mode
 
-## 1. Đọc đúng ý nghĩa của thông báo store assignment
+## 1. Read the store assignment message accurately
 
-Trong chương **Lỗi và chẩn đoán** của module **SPRING_DATA_COMMONS**, một lỗi thường gặp xuất hiện khi ứng dụng có nhiều module Spring Data nhưng repository không thể hiện đủ rõ nó thuộc công nghệ lưu trữ nào.
+In the **Errors and diagnostics** chapter of the **SPRING_DATA_COMMONS** module, a common error appears when an application has multiple Spring Data modules, yet a repository does not clearly indicate which storage technology it belongs to.
 
-Một thông báo điển hình chứa đoạn:
+A typical message contains the fragment:
 
 ~~~text
 Could not safely identify store assignment for repository candidate ...
 ~~~
 
-Thông báo gắn với việc một module đánh giá một repository candidate. Nó không tự có nghĩa database mất kết nối, query sai cú pháp hoặc mọi repository trong ứng dụng đều không được tạo.
+This message relates to a module evaluating a repository candidate. By itself, it does not mean the database lost connection, a query has invalid syntax, or every repository in the application failed to be created.
 
-Cần trả lời ba câu hỏi trước khi sửa:
+Three questions need to be answered before fixing:
 
-1. Module nào đang phát thông báo?
-2. Repository nào đang được đánh giá?
-3. Repository đó có được module đúng nhận và tạo bean hay không?
+1. Which module is emitting the message?
+2. Which repository is being evaluated?
+3. Is that repository being claimed and created as a bean by the right module?
 
-Ví dụ MongoDB không nhận một repository JPA có thể chỉ là hệ quả phạm vi quét quá rộng. Nếu JPA đã tạo đúng bean và ứng dụng hoạt động, không nên thêm annotation MongoDB vào entity JPA chỉ để dòng log biến mất.
+For example, MongoDB rejecting a JPA repository may simply be a consequence of an overly broad scan scope. If JPA has already created the right bean and the application works, do not add a MongoDB annotation to the JPA entity just to make the log line disappear.
 
-Bài dùng **Java 17, Spring Boot 3.5, Spring Data Commons/JPA 3.5 và Spring Data MongoDB 4.5** để minh họa. Cần đối chiếu API và cấu hình tương ứng nếu ứng dụng dùng dòng phiên bản khác.
+This lesson uses **Java 17, Spring Boot 3.5, Spring Data Commons/JPA 3.5, and Spring Data MongoDB 4.5** for illustration. Cross-check the corresponding APIs and configuration if the application uses a different version line.
 
-## 2. Vì sao Spring Data chuyển sang strict configuration?
+## 2. Why does Spring Data switch to strict configuration?
 
-Khi chỉ có một module repository trong ứng dụng, việc gắn một repository chung vào module đó thường đơn giản.
+When there is only one repository module in an application, associating a general repository with that module is usually straightforward.
 
-Khi phát hiện nhiều repository factory trên classpath, Spring Data chuyển sang **strict repository configuration mode**. Mỗi module phải có cơ sở để nhận diện repository phù hợp.
+When multiple repository factories are detected on the classpath, Spring Data switches to **strict repository configuration mode**. Each module must have a basis to identify eligible repositories.
 
-Hai tín hiệu phổ biến là:
+Two common signals are:
 
-- Type hierarchy chứa repository interface đặc thù của module.
-- Domain type có annotation mà module nhận diện.
+- A type hierarchy containing a module-specific repository interface.
+- A domain type carrying an annotation recognized by the module.
 
-Ví dụ:
+For example:
 
-| Module | Interface đặc thù trong ví dụ | Annotation domain |
+| Module | Module-specific interface in example | Domain annotation |
 | --- | --- | --- |
 | JPA | `JpaRepository` | `jakarta.persistence.Entity` |
 | MongoDB | `MongoRepository` | `org.springframework.data.mongodb.core.mapping.Document` |
 
-Cơ chế và các ví dụ nhiều module được mô tả trong [Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/definition.html#repositories.multiple-modules).
+This mechanism and multi-module examples are described in [Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/3.5/repositories/definition.html#repositories.multiple-modules).
 
-Không nên hiểu đây là một thuật toán chung luôn “chọn interface trước, bỏ qua mọi annotation sau”. Mỗi module đánh giá candidate theo các tín hiệu của nó; metadata mâu thuẫn có thể khiến nhiều module cùng thấy một candidate phù hợp.
+Do not treat this as a universal algorithm that always "picks the interface first and ignores all annotations afterward." Each module evaluates candidates by its own signals; conflicting metadata can cause multiple modules to view the same candidate as eligible.
 
-### Những thứ không tự chọn store
+### Things that do not automatically select a store
 
-| Dấu hiệu | Vì sao chưa đủ |
+| Signal | Why it is insufficient |
 | --- | --- |
-| Tên CustomerJpaRepository | Tên tự đặt không thay cho type hierarchy hoặc cấu hình |
-| ID là Long | Nhiều store hỗ trợ ID số |
-| ID là String | Không chỉ MongoDB mới có ID chuỗi |
-| Interface nằm trong folder có chữ mongo | Phải có cấu hình quét package tương ứng |
-| Có `@Repository` | Stereotype không phải selector công nghệ lưu trữ |
-| Có URL database trong cấu hình | Kết nối và nhận diện repository là hai bước khác nhau |
-| Method trả `Page` hoặc projection | Đây là abstraction kết quả, không chỉ định module |
-| Gắn `@Transactional` | Metadata giao dịch không chọn repository factory |
+| Name `CustomerJpaRepository` | Custom names do not replace type hierarchy or configuration |
+| ID is `Long` | Many stores support numeric IDs |
+| ID is `String` | Not only MongoDB has string IDs |
+| Interface sits in a folder named `mongo` | There must be a corresponding package scan configuration |
+| Has `@Repository` | A stereotype is not a storage technology selector |
+| Has a database URL in config | Connection and repository identification are two different steps |
+| Method returns `Page` or projection | These are result abstractions, not module selectors |
+| Annotated with `@Transactional` | Transaction metadata does not select a repository factory |
 
-Tên package có tác dụng khi được dùng làm phạm vi scanning. Nó không tự mang ý nghĩa routing chỉ vì cách đặt tên.
+Package names matter when used as a scanning scope. They do not carry routing semantics just because of how they are named.
 
-## 3. Ví dụ mơ hồ: chỉ kế thừa abstraction chung
+## 3. Ambiguous example: extending only a common abstraction
 
-Giả sử có một domain không có metadata lưu trữ:
+Suppose there is a domain class without storage metadata:
 
 ~~~java
 public class Customer {
@@ -81,9 +81,9 @@ public interface CustomerRepository
 }
 ~~~
 
-`CrudRepository` thuộc Commons và được nhiều module sử dụng. Khi cả JPA và MongoDB cùng tham gia repository configuration, riêng khai báo này chưa nói CustomerRepository cần factory nào.
+`CrudRepository` belongs to Commons and is used by multiple modules. When both JPA and MongoDB participate in repository configuration, this declaration alone does not say which factory `CustomerRepository` needs.
 
-Thêm một generic base không tự làm thông tin rõ hơn:
+Adding a generic base does not automatically make the information clearer:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -101,30 +101,30 @@ public interface CustomerRepository
 }
 ~~~
 
-Ở concrete repository, type hierarchy vẫn chỉ cho thấy abstraction chung. Nếu domain và cấu hình không bổ sung thông tin cần thiết, candidate vẫn có thể bị bỏ qua trong strict mode.
+On the concrete repository, the type hierarchy still shows only the common abstraction. If the domain and configuration do not supply the needed information, the candidate can still be skipped in strict mode.
 
-Không sửa bằng cách chọn ngẫu nhiên `@Entity` hoặc `@Document`. Trước tiên phải xác định dữ liệu đó thực sự thuộc store nào.
+Do not fix this by randomly picking `@Entity` or `@Document`. First determine which store that data actually belongs to.
 
-## 4. Metadata domain đúng và metadata mâu thuẫn
+## 4. Valid domain metadata vs. conflicting metadata
 
-### 4.1. Annotation có thể cung cấp tín hiệu nhận diện
+### 4.1. Annotations can provide identification signals
 
-Nếu Customer là entity JPA, dùng đúng annotation JPA và bảo đảm entity được persistence unit quản lý.
+If `Customer` is a JPA entity, use the proper JPA annotation and ensure the entity is managed by the persistence unit.
 
-Nếu Customer là MongoDB document, dùng annotation MongoDB tương ứng và mapping phù hợp.
+If `Customer` is a MongoDB document, use the corresponding MongoDB annotation and appropriate mapping.
 
-Kiểm tra **đầy đủ package import**, không chỉ tên ngắn:
+Check the **full package import**, not just the short name:
 
 ~~~java
 import jakarta.persistence.Entity;
 import org.springframework.data.mongodb.core.mapping.Document;
 ~~~
 
-Một annotation có cùng tên ngắn từ thư viện khác không nhất thiết được module đang dùng nhận diện. Với ví dụ Boot 3/JPA 3.5, không lấy annotation `javax.persistence.Entity` của một nền tảng cũ thay cho `jakarta.persistence.Entity`.
+An annotation with the same simple name from another library will not necessarily be recognized by the active module. In the Boot 3/JPA 3.5 example, do not take `javax.persistence.Entity` from an older platform instead of `jakarta.persistence.Entity`.
 
-### 4.2. Không gắn cả hai annotation chỉ để dập thông báo
+### 4.2. Do not attach both annotations just to silence the message
 
-Ví dụ dễ gây mâu thuẫn:
+An example prone to conflict:
 
 ~~~java
 @jakarta.persistence.Entity
@@ -134,73 +134,73 @@ public class Customer {
 }
 ~~~
 
-Nếu nhiều scanner cùng nhìn thấy các repository generic của domain này, metadata có thể không còn phân biệt được module duy nhất.
+If multiple scanners see generic repositories for this domain, metadata may no longer distinguish a single module.
 
-Dùng chung một kiểu cho nhiều công nghệ là một lựa chọn kiến trúc cần cấu hình có chủ đích. Không nên biến nó thành cách chữa lỗi mặc định.
+Sharing a single type across multiple technologies is an architectural choice requiring deliberate configuration. It should not become the default error-fixing reflex.
 
-Với phần lớn ví dụ cần ranh giới rõ, tách `JpaCustomer` và `MongoCustomer`, rồi chuyển đổi qua model ứng dụng nếu cần, sẽ làm mapping và chẩn đoán dễ hiểu hơn.
+For most examples needing clear boundaries, separating `JpaCustomer` and `MongoCustomer`, then converting through an application model if needed, makes mapping and diagnostics easier to understand.
 
-### 4.3. Được nhận diện chưa có nghĩa mapping đã hợp lệ
+### 4.3. Being identified does not mean the mapping is valid
 
-Một interface kế thừa JpaRepository có thể được nhận là candidate JPA, nhưng sau đó vẫn lỗi vì domain không thuộc persistence unit.
+An interface extending `JpaRepository` can be recognized as a JPA candidate, yet still fail afterward because the domain does not belong to the persistence unit.
 
-Đây là bước khác với không nhận diện được store:
-
-~~~text
-Nhận diện repository thuộc JPA
-              |
-              v
-Tạo factory và kiểm tra metadata entity
-              |
-              v
-Có thể lỗi: domain chưa được JPA quản lý
-~~~
-
-Vì vậy, “Not a managed type” không được xử lý bằng cách bỏ qua store assignment rồi thêm qualifier vào điểm inject.
-
-## 5. Phân biệt các giai đoạn và triệu chứng
-
-Một luồng chẩn đoán hữu ích:
+This is a different step from failing to identify the store:
 
 ~~~text
-Classpath có những module repository nào?
-                  |
-                  v
-Module nào đang quét package nào?
-                  |
-                  v
-Candidate có được module đó nhận diện không?
-                  |
-                  v
-Factory có đủ metadata và tài nguyên để tạo proxy không?
-                  |
-                  v
-Bean có được đăng ký đúng tên/type không?
-                  |
-                  v
-Ứng dụng có inject và gọi đúng bean không?
+Identify repository as belonging to JPA
+              |
+              v
+Create factory and check entity metadata
+              |
+              v
+Possible error: domain is not yet managed by JPA
 ~~~
 
-| Triệu chứng | Giai đoạn cần xem trước |
+Therefore, "Not a managed type" is not fixed by ignoring store assignment and adding a qualifier at the injection point.
+
+## 5. Distinguish stages and symptoms
+
+A useful diagnostic flow:
+
+~~~text
+Which repository modules are on the classpath?
+                  |
+                  v
+Which module is scanning which package?
+                  |
+                  v
+Is the candidate recognized by that module?
+                  |
+                  v
+Does the factory have enough metadata and resources to create a proxy?
+                  |
+                  v
+Is the bean registered with the right name/type?
+                  |
+                  v
+Does the application inject and invoke the right bean?
+~~~
+
+| Symptom | Stage to inspect first |
 | --- | --- |
-| Không xác định store assignment | Nhận diện candidate trong module đang quét |
-| Không có bean repository để inject | Candidate có được quét, nhận và tạo bean không |
-| Trùng bean definition | Phạm vi quét chồng nhau hoặc tên bean trùng |
-| Có nhiều bean phù hợp dependency | Điểm inject và các implementation đã được đăng ký |
-| Not a managed type | Metadata JPA và phạm vi entity scanning |
-| Không tìm thấy template hoặc factory nguồn dữ liệu | Tham chiếu tài nguyên của repository factory |
-| Query method không hợp lệ | Candidate đã đi xa hơn bước nhận diện, cần xem tạo query |
-| Connection timeout | Kết nối backend, sau khi phân biệt với lỗi scanning |
+| Unable to determine store assignment | Candidate identification in the scanning module |
+| No repository bean to inject | Whether the candidate was scanned, recognized, and created as a bean |
+| Duplicate bean definition | Overlapping scan scopes or duplicate bean names |
+| Multiple beans match dependency | Injection point and registered implementations |
+| Not a managed type | JPA metadata and entity scanning scope |
+| Template or datasource factory not found | Resource references of the repository factory |
+| Invalid query method | Candidate has moved past identification; inspect query creation |
+| Connection timeout | Backend connectivity, after separating from scanning errors |
 
-Một dòng thông báo “không nhận candidate” không nhất thiết là exception làm ứng dụng dừng. Cần đọc tiếp kết quả đăng ký của module đúng và exception chain nếu có.
+A log message saying "candidate rejected" is not necessarily an exception that halts the application. Check the registration outcome of the right module and the exception chain, if any.
 
-Trong implementation Commons 3.5, logic nhận diện và thông báo candidate bị loại có thể đối chiếu tại [RepositoryConfigurationExtensionSupport](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/config/RepositoryConfigurationExtensionSupport.java).
+In the Commons 3.5 implementation, candidate identification logic and rejection messages can be checked in [RepositoryConfigurationExtensionSupport](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/config/RepositoryConfigurationExtensionSupport.java).
 
-Nếu bean thiếu, hãy tìm lỗi tạo bean xảy ra trước đó. Exception tại service có thể chỉ là hậu quả của một repository factory đã thất bại.
+If a bean is missing, look for an earlier bean creation error. An exception at the service layer may simply be the consequence of a failed repository factory.
 
-## 6. Ví dụ cấu hình rõ ràng cho JPA và MongoDB
+## 6. Example of clear configuration for JPA and MongoDB
 
-Các public type đặt trong các file Java riêng. Ví dụ dùng cấu trúc package:
+Public types are placed in separate Java files. The example uses the following package structure:
 
 ~~~text
 example.multistore
@@ -216,9 +216,9 @@ example.multistore
         MongoCustomerRepository
 ~~~
 
-Ứng dụng cần các dependency JPA, MongoDB, driver và cấu hình kết nối phù hợp. Các cấu hình repository dưới đây không tự tạo database hoặc thay toàn bộ cấu hình kết nối.
+The application requires JPA and MongoDB dependencies, drivers, and suitable connection settings. The repository configurations below do not create databases by themselves or replace all connection settings.
 
-### 6.1. Domain và repository JPA
+### 6.1. JPA domain and repository
 
 ~~~java
 package example.multistore.persistence.jpa;
@@ -271,7 +271,7 @@ public interface JpaCustomerRepository
 }
 ~~~
 
-### 6.2. Domain và repository MongoDB
+### 6.2. MongoDB domain and repository
 
 ~~~java
 package example.multistore.persistence.mongo;
@@ -300,9 +300,9 @@ public interface MongoCustomerRepository
 }
 ~~~
 
-Hai repository có tên riêng, type hierarchy riêng và domain metadata riêng. Không yêu cầu một interface cùng kế thừa cả JpaRepository và MongoRepository.
+The two repositories have separate names, separate type hierarchies, and separate domain metadata. One interface is not required to extend both `JpaRepository` and `MongoRepository`.
 
-### 6.3. Giới hạn phạm vi repository scanning
+### 6.3. Restrict repository scanning scope
 
 ~~~java
 package example.multistore.config;
@@ -337,13 +337,13 @@ public class MongoStoreConfiguration {
 }
 ~~~
 
-`basePackageClasses` chọn package của class/interface được tham chiếu, không có nghĩa chỉ quét đúng một repository đó. Hãy giữ ranh giới package tương ứng với phạm vi mong muốn.
+`basePackageClasses` selects the package of the referenced class or interface; it does not mean scanning only that single repository. Keep package boundaries aligned with the desired scope.
 
-`@EntityScan` dành cho phần domain JPA trong ví dụ. Nó không thay cho cấu hình quét repository.
+`@EntityScan` targets the JPA domain part in the example. It does not replace repository scan configuration.
 
-Các thuộc tính phạm vi và tài nguyên của hai annotation được mô tả trong [EnableJpaRepositories](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html) và [EnableMongoRepositories](https://docs.spring.io/spring-data/mongodb/docs/4.5.x/api/org/springframework/data/mongodb/repository/config/EnableMongoRepositories.html).
+The scope and resource attributes of both annotations are documented in [EnableJpaRepositories](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html) and [EnableMongoRepositories](https://docs.spring.io/spring-data/mongodb/docs/4.5.x/api/org/springframework/data/mongodb/repository/config/EnableMongoRepositories.html).
 
-### 6.4. Ứng dụng gốc
+### 6.4. Root application
 
 ~~~java
 package example.multistore;
@@ -362,29 +362,29 @@ public class MultiStoreApplication {
 }
 ~~~
 
-Ứng dụng gốc nằm trên các package cấu hình nên chúng được component scanning phát hiện.
+The root application sits above the configuration packages so component scanning detects them.
 
-Trong dự án đã có cấu hình repository, cần điều chỉnh phạm vi đang dùng. Không cộng thêm nhiều annotation enable cùng quét một vùng rồi kỳ vọng strict mode tự giải quyết việc đăng ký trùng.
+In a project that already has repository configuration, adjust the active scope. Do not pile on multiple enable annotations scanning the same region and expect strict mode to resolve duplicate registrations automatically.
 
-## 7. Chọn module khác với chọn nguồn dữ liệu trong module
+## 7. Selecting a module differs from selecting a datasource within a module
 
-Khi repository đã thuộc JPA, ứng dụng vẫn có thể có nhiều persistence unit. Khi repository đã thuộc MongoDB, ứng dụng vẫn có thể có nhiều MongoTemplate.
+Once a repository belongs to JPA, the application may still have multiple persistence units. Once a repository belongs to MongoDB, the application may still have multiple `MongoTemplate`s.
 
-Đây là lớp cấu hình tiếp theo:
+This is the next layer of configuration:
 
 ~~~text
-Repository thuộc module nào?
+Which module does the repository belong to?
             |
             v
-Factory đó dùng EntityManagerFactory / MongoTemplate nào?
+Which EntityManagerFactory / MongoTemplate does that factory use?
             |
             v
-Tài nguyên ấy kết nối đến backend nào?
+Which backend does that resource connect to?
 ~~~
 
-### 7.1. Nhiều persistence unit JPA
+### 7.1. Multiple JPA persistence units
 
-Một biến thể cấu hình:
+A configuration variant:
 
 ~~~java
 @EnableJpaRepositories(
@@ -393,13 +393,13 @@ Một biến thể cấu hình:
         transactionManagerRef = "customerTransactionManager")
 ~~~
 
-Các tên trên phải trỏ đến bean đã được cấu hình tương ứng. Đoạn annotation không tự định nghĩa các bean đó.
+The names above must point to beans that have been configured accordingly. The annotation snippet does not define those beans itself.
 
-Sai `entityManagerFactoryRef` có thể làm repository dùng persistence unit không quản lý JpaCustomer, dù module JPA đã được nhận diện đúng.
+A wrong `entityManagerFactoryRef` can make the repository use a persistence unit that does not manage `JpaCustomer`, even when the JPA module was identified correctly.
 
-### 7.2. Nhiều MongoTemplate
+### 7.2. Multiple MongoTemplates
 
-Biến thể tương ứng:
+The corresponding variant:
 
 ~~~java
 @EnableMongoRepositories(
@@ -407,23 +407,23 @@ Biến thể tương ứng:
         mongoTemplateRef = "customerMongoTemplate")
 ~~~
 
-Template được tham chiếu phải có mapping, database factory và cấu hình phù hợp với nhóm repository này.
+The referenced template must have the mapping, database factory, and configuration suited for this group of repositories.
 
-Không dùng qualifier ở service như cách thay thế cho việc chọn template trong cấu hình repository.
+Do not use a qualifier on the service as a substitute for selecting the template in repository configuration.
 
-### 7.3. Phân biệt với lỗi inject nhiều bean
+### 7.3. Distinguish from multiple-bean injection errors
 
-`@Qualifier` hoặc `@Primary` có thể giúp chọn giữa các bean đã tồn tại cho một dependency. Chúng không làm một repository candidate thiếu metadata tự được nhận diện và tạo bean.
+`@Qualifier` or `@Primary` can help choose among already-existing beans for a dependency. They do not cause a repository candidate lacking metadata to be automatically recognized and created as a bean.
 
-Ví dụ nếu một application port có hai implementation hợp lệ, chọn implementation tại điểm inject là quyết định của ứng dụng. Nếu không có implementation vì repository bị loại lúc scanning, thêm qualifier không tạo ra implementation bị thiếu.
+For example, if an application port has two valid implementations, choosing an implementation at the injection point is an application decision. If no implementation exists because the repository was excluded during scanning, adding a qualifier will not conjure up the missing implementation.
 
-## 8. Dùng @NoRepositoryBean đúng mục đích
+## 8. Use `@NoRepositoryBean` for its intended purpose
 
-`@NoRepositoryBean` loại interface trung gian khỏi việc được tạo thành repository bean. Nó hữu ích khi interface còn các type variable chưa được ràng buộc.
+`@NoRepositoryBean` excludes an intermediate interface from being instantiated as a repository bean. It is useful when an interface still has unbound type variables.
 
-Xem [API NoRepositoryBean](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/NoRepositoryBean.html).
+See [NoRepositoryBean API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/repository/NoRepositoryBean.html).
 
-### 8.1. Base chung không phải store selector
+### 8.1. A common base is not a store selector
 
 ~~~java
 @NoRepositoryBean
@@ -432,13 +432,13 @@ public interface ApplicationRepository<T, ID>
 }
 ~~~
 
-Annotation ngăn tạo bean cho ApplicationRepository. Concrete repository kế thừa nó vẫn cần đủ metadata để thuộc module mong muốn.
+The annotation prevents creating a bean for `ApplicationRepository`. Concrete repositories extending it still need enough metadata to belong to the desired module.
 
-Không gắn `@NoRepositoryBean` vào repository concrete đang cần inject chỉ để thông báo biến mất. Khi đó có thể đã chủ động loại chính bean ứng dụng cần dùng.
+Do not place `@NoRepositoryBean` on a concrete repository that needs to be injected just to make the message disappear. Doing so may intentionally exclude the very bean the application needs.
 
-### 8.2. Base riêng cho module giữ tín hiệu trong hierarchy
+### 8.2. A module-specific base keeps the signal in the hierarchy
 
-Ví dụ một lựa chọn thay cho việc concrete repository kế thừa JpaRepository trực tiếp:
+Example of an alternative to concrete repositories extending `JpaRepository` directly:
 
 ~~~java
 package example.multistore.persistence.jpa;
@@ -452,61 +452,61 @@ public interface JpaApplicationRepository<T, ID>
 }
 ~~~
 
-Concrete repository có thể kế thừa `JpaApplicationRepository<JpaCustomer, Long>`. Type hierarchy vẫn chứa interface đặc thù JPA.
+A concrete repository can extend `JpaApplicationRepository<JpaCustomer, Long>`. The type hierarchy still includes a JPA-specific interface.
 
-Nếu muốn có abstraction nghiệp vụ dùng chung giữa các store, có thể tách application port khỏi repository interface rồi viết adapter cho từng store. Không nhất thiết buộc mọi persistence repository đi qua cùng một base generic thiếu thông tin.
+If you want a shared business abstraction across stores, you can separate an application port from the repository interface and write adapters for each store. You do not have to force every persistence repository through the same under-specified generic base.
 
-### 8.3. @RepositoryDefinition cũng cần được phân biệt module
+### 8.3. `@RepositoryDefinition` also needs module distinction
 
-`@RepositoryDefinition` có thể mô tả domain và ID cho một interface không kế thừa Repository theo cách thông thường. Nó không phải annotation chọn riêng JPA hoặc MongoDB.
+`@RepositoryDefinition` can describe the domain and ID for an interface that does not extend `Repository` in the usual way. It is not an annotation that specifically selects JPA or MongoDB.
 
-Khi dùng nhiều module, vẫn phải xem domain metadata, cấu hình và cách module nhận diện candidate đó.
+When using multiple modules, you still must inspect domain metadata, configuration, and how modules recognize that candidate.
 
-## 9. Module có mặt nhưng không cần repository
+## 9. Module is present but does not need repositories
 
-Một ứng dụng có thể dùng JPA để lưu nghiệp vụ và Redis chỉ làm cache. Việc có dependency Redis không có nghĩa mọi repository JPA phải trở thành Redis repository.
+An application might use JPA for business persistence and Redis solely as a cache. Having the Redis dependency does not mean every JPA repository must become a Redis repository.
 
-Nếu log cho thấy một module không cần repository đang quét các candidate của module khác, cần xem lại phạm vi và cơ chế bật repository của module đó.
+If logs show a module that needs no repositories is scanning candidates belonging to another module, review the scan scope and repository enablement mechanism of that module.
 
-Với **Spring Boot 3.5**, nếu ứng dụng thực sự không dùng Redis repositories, có thể tắt phần repository auto-configuration bằng:
+With **Spring Boot 3.5**, if the application truly does not use Redis repositories, you can disable repository auto-configuration with:
 
 ~~~properties
 spring.data.redis.repositories.enabled=false
 ~~~
 
-Thuộc tính này được liệt kê trong [Common Application Properties của Spring Boot](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+This property is listed in [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-Nó không mang nghĩa tắt toàn bộ khả năng Redis hoặc sửa mọi cấu hình thủ công. Nếu ứng dụng có `@EnableRedisRepositories` riêng, cần xử lý cấu hình đó theo ý định thực tế.
+It does not mean disabling all Redis capabilities or overriding every manual configuration. If the application has its own `@EnableRedisRepositories`, handle that configuration according to actual intent.
 
-Không áp dụng thuộc tính của Redis cho module khác theo cách đoán tên. Các module có thể cung cấp thuộc tính và kiểu cấu hình khác nhau.
+Do not apply Redis properties to other modules by guessing names. Modules may provide different properties and configuration styles.
 
-Nếu module được kéo vào ngoài ý định và hoàn toàn không sử dụng, xem lại dependency thực tế cùng dependency bắc cầu. Nếu module vẫn cần cho template/client, chỉ giới hạn phần repository cần thiết.
+If a module was pulled in unintentionally and is completely unused, review direct and transitive dependencies. If the module is still needed for a template or client, restrict only the repository part as needed.
 
-### Repository imperative và reactive cũng phải khớp
+### Imperative and reactive repositories must also match
 
-Dùng MongoRepository và ReactiveMongoRepository là hai lựa chọn hạ tầng khác nhau. Cấu hình enable/scanning cần phù hợp với loại repository mà ứng dụng sử dụng.
+Using `MongoRepository` and `ReactiveMongoRepository` are two different infrastructure choices. Enable/scanning configuration must match the repository style the application uses.
 
-Một interface reactive chung của Commons không tự chỉ ra mọi store có hỗ trợ cách thực thi đó. Đừng sửa lỗi nhận diện bằng cách đổi return type tùy tiện rồi để factory không phù hợp xử lý.
+A generic reactive interface from Commons does not automatically imply every store supports that execution model. Do not fix an identification error by arbitrarily changing return types and letting an unsuitable factory handle it.
 
-## 10. Xác minh sau sửa bằng context có đủ module
+## 10. Verify after fixing using a context with all relevant modules
 
-### 10.1. Xác minh metadata và bean trước
+### 10.1. Verify metadata and beans first
 
-Sau khi sửa, cần kiểm tra:
+After fixing, check:
 
-- Repository cần dùng có đúng một bean theo type mong muốn.
-- Factory tạo repository thuộc module dự định.
-- Domain JPA được persistence unit tương ứng quản lý.
-- Repository MongoDB dùng template đúng.
-- Query thật có thể thực thi trên backend được cấu hình.
+- The required repository has exactly one bean of the expected type.
+- The factory creating the repository belongs to the intended module.
+- The JPA domain is managed by the corresponding persistence unit.
+- The MongoDB repository uses the right template.
+- A real query can execute against the configured backend.
 
-Không chỉ nhìn việc thông báo cũ đã biến mất. Nó có thể biến mất vì repository không còn được quét.
+Do not just observe that the old message disappeared. It might have disappeared because the repository is no longer scanned.
 
-Một slice chỉ bật JPA có thể chạy tốt nhưng chưa kiểm chứng tình huống đồng thời có MongoDB. Cần một test context đại diện cho cấu hình nhiều module thực tế.
+A slice enabling only JPA may pass without verifying the simultaneous presence of MongoDB. You need a test context representative of the actual multi-module configuration.
 
-### 10.2. Kiểm tra factory trong ví dụ dùng mặc định
+### 10.2. Verify factories in the default configuration example
 
-Ví dụ dưới đây giả định backend test đã sẵn sàng, schema JPA đã tồn tại và fixture không có email dùng để kiểm tra kết quả rỗng.
+The example below assumes the test backend is ready, the JPA schema exists, and a fixture with no matching email is used to verify an empty result.
 
 ~~~java
 package example.multistore;
@@ -571,75 +571,75 @@ class StoreBindingTest {
 }
 ~~~
 
-Trong cơ chế FactoryBean của Spring, tên bean thông thường trả sản phẩm; tiền tố `&` truy xuất chính factory. Với cấu hình mặc định của ví dụ, kiểm tra factory giúp tránh suy đoán từ tên class proxy.
+In Spring's `FactoryBean` mechanism, the normal bean name returns the product; the `&` prefix retrieves the factory itself. Under the example's default configuration, checking the factory avoids guessing from proxy class names.
 
-Hai factory được mô tả trong [JpaRepositoryFactoryBean](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/support/JpaRepositoryFactoryBean.html) và [MongoRepositoryFactoryBean](https://docs.spring.io/spring-data/mongodb/docs/4.5.x/api/org/springframework/data/mongodb/repository/support/MongoRepositoryFactoryBean.html).
+Both factories are documented in [JpaRepositoryFactoryBean](https://docs.spring.io/spring-data/jpa/docs/3.5.x/api/org/springframework/data/jpa/repository/support/JpaRepositoryFactoryBean.html) and [MongoRepositoryFactoryBean](https://docs.spring.io/spring-data/mongodb/docs/4.5.x/api/org/springframework/data/mongodb/repository/support/MongoRepositoryFactoryBean.html).
 
-Nếu dự án chủ ý đổi tên bean hoặc dùng factory tùy chỉnh, điều chỉnh test theo cấu hình đã công bố. Không dùng các tên mặc định trên như quy tắc bắt buộc cho mọi ứng dụng.
+If the project intentionally renames beans or uses custom factories, adjust the test to match the declared configuration. Do not treat these default names as mandatory rules for every application.
 
-### 10.3. Hiểu kết quả test đúng phạm vi
+### 10.3. Interpret test results within their proper scope
 
-Test factory xác minh việc đăng ký và lựa chọn module. Test query rỗng xác minh một đường query có thể thực thi, không phải toàn bộ hợp đồng nghiệp vụ.
+Factory tests verify registration and module selection. Empty query tests verify that one query path can execute, not the entire business contract.
 
-Nếu test query lỗi vì thiếu bảng hoặc backend không sẵn sàng, cần xử lý vấn đề đó riêng. Không quay lại đổi annotation store khi factory đã được chứng minh đúng.
+If a query test fails due to a missing table or unavailable backend, address that issue separately. Do not go back and alter store annotations once the factory has been proven right.
 
-Nếu thay repository bằng mock trong test context, test không còn kiểm chứng factory persistence thật của repository đó. Một test service dùng mock phù hợp cho logic service nhưng không chứng minh store binding.
+If a repository is replaced with a mock in the test context, the test no longer verifies the real persistence factory for that repository. A service test using mocks is appropriate for service logic, but does not prove store binding.
 
-## 11. Thu thập bằng chứng chẩn đoán vừa đủ
+## 11. Gather just enough diagnostic evidence
 
-Có thể bật log tập trung cho cấu hình repository:
+You can enable focused logging for repository configuration:
 
 ~~~properties
 logging.level.org.springframework.data.repository.config=DEBUG
 ~~~
 
-Trong ứng dụng Boot, condition evaluation report còn giúp xem repository auto-configuration nào có hoặc không có hiệu lực. Kết hợp nó với cấu hình enable thủ công; không chỉ xem một nguồn riêng lẻ.
+In a Boot application, the condition evaluation report also helps inspect which repository auto-configurations are active or inactive. Combine it with manual enable configurations rather than looking at only a single source.
 
-Một bản ghi chẩn đoán hữu ích có:
+A useful diagnostic record includes:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Các module repository thực sự có trên runtime classpath | Giải thích vì sao xuất hiện strict mode |
-| Tên đầy đủ repository candidate | Tránh nhầm interface cùng tên ở package khác |
-| Module phát thông báo | Biết candidate bị module nào từ chối |
-| Type hierarchy của repository | Tìm interface đặc thù hoặc base generic |
-| Domain type và package annotation | Kiểm tra tín hiệu nhận diện thật |
-| Phạm vi quét của từng cấu hình | Phát hiện quét chồng hoặc bỏ sót |
-| Kết quả đăng ký bean/factory | Xác minh module đúng đã nhận candidate |
-| Exception chain đầu tiên có ý nghĩa | Phân biệt nguyên nhân với lỗi inject theo sau |
-| EntityManagerFactory/MongoTemplate được tham chiếu | Phân biệt chọn module với chọn tài nguyên |
+| Repository modules actually on the runtime classpath | Explains why strict mode is active |
+| Full name of the repository candidate | Avoids confusing same-named interfaces in different packages |
+| Module emitting the message | Shows which module rejected the candidate |
+| Type hierarchy of the repository | Finds module-specific interfaces or generic bases |
+| Domain type and annotation packages | Checks actual identification signals |
+| Scan scope of each configuration | Detects overlapping or missed scans |
+| Bean/factory registration outcome | Verifies the right module claimed the candidate |
+| First meaningful exception chain | Separates root cause from downstream injection errors |
+| Referenced `EntityManagerFactory`/`MongoTemplate` | Separates module selection from resource selection |
 
-Khi chia sẻ chẩn đoán, tên bean, type và package thường có ích hơn việc đưa toàn bộ chuỗi kết nối hoặc dữ liệu nghiệp vụ vào log.
+When sharing diagnostics, bean names, types, and packages are usually more helpful than pasting full connection strings or business data into logs.
 
-### Các cách sửa thường không đúng nguyên nhân
+### Fixes that usually miss the root cause
 
-| Cách làm | Vì sao có thể không giải quyết |
+| Approach | Why it may fail to solve the issue |
 | --- | --- |
-| Thêm @Repository vào mọi interface | Không chỉ định module lưu trữ |
-| Đổi Long sang String | ID type không phải selector store |
-| Thêm @Primary ở service | Không tạo repository bị thiếu |
-| Gắn @NoRepositoryBean lên concrete repository | Có thể loại bean cần dùng |
-| Gắn cả @Entity và @Document lên domain | Có thể tạo tín hiệu mâu thuẫn |
-| Đổi tên folder nhưng giữ scanning cũ | Phạm vi quét thực tế chưa đổi theo ý định |
-| Bật bean definition overriding | Có thể che đăng ký trùng hoặc sai factory |
-| Tắt log | Chỉ làm mất triệu chứng quan sát được |
-| Loại mọi module ngoài JPA | Có thể làm mất khả năng MongoDB/cache thực sự cần |
-| Chỉ chạy một test slice | Có thể bỏ qua đúng tình huống nhiều module |
+| Adding `@Repository` to every interface | Does not specify a storage module |
+| Changing `Long` to `String` | ID type is not a store selector |
+| Adding `@Primary` on the service | Does not create the missing repository |
+| Putting `@NoRepositoryBean` on a concrete repository | May exclude the needed bean |
+| Putting both `@Entity` and `@Document` on the domain | May create conflicting signals |
+| Renaming folders while keeping old scanning | Actual scan scope did not change as intended |
+| Enabling bean definition overriding | May mask duplicate registration or the wrong factory |
+| Silencing logs | Only removes the observable symptom |
+| Removing all modules except JPA | May drop MongoDB/cache capabilities actually needed |
+| Running only a single test slice | May miss the exact multi-module scenario |
 
-Hai interface có cùng tên ngắn nhưng ở package khác cũng có thể gặp vấn đề tên bean với chiến lược đặt tên đang dùng. Đó là lỗi đăng ký bean cần xem riêng; đổi tên hoặc cấu hình tên phù hợp không thay thế việc xác định store.
+Two interfaces with the same short name in different packages can also hit bean naming conflicts under the active naming strategy. That is a bean registration error to inspect separately; renaming or configuring suitable names does not replace identifying the store.
 
-## 12. Quy trình xử lý theo thứ tự
+## 12. Ordered troubleshooting workflow
 
-1. Xác định ứng dụng thật sự cần những store và loại repository nào.
-2. Đọc module phát thông báo cùng tên đầy đủ của candidate.
-3. Kiểm tra type hierarchy, domain metadata và import annotation.
-4. Kiểm tra phạm vi scanning, generic base và annotation loại trừ.
-5. Tách metadata mâu thuẫn hoặc cấu hình ranh giới store rõ ràng.
-6. Đối chiếu factory cùng tài nguyên được tham chiếu.
-7. Xác minh context nhiều module tạo đủ bean và chạy được query thật.
+1. Determine which stores and repository types the application actually needs.
+2. Read the module emitting the message along with the full name of the candidate.
+3. Inspect the type hierarchy, domain metadata, and annotation imports.
+4. Inspect scanning scope, generic bases, and exclusion annotations.
+5. Separate conflicting metadata or configure clear store boundaries.
+6. Cross-check factories and their referenced resources.
+7. Verify that a multi-module context creates all beans and can run a real query.
 
-Nếu chỉ module không liên quan từ chối một candidate đã được module đúng quản lý, hướng sửa thường nằm ở phạm vi quét hoặc việc bật repository không cần thiết.
+If only an unrelated module rejects a candidate already managed by the right module, the fix usually lies in scan scope or unnecessary repository enablement.
 
-Nếu không module nào nhận repository cần dùng, bổ sung tín hiệu đúng với công nghệ dự định và kiểm tra cấu hình quét. Nếu nhiều module cùng nhận hoặc cùng đăng ký một candidate, thu hẹp ranh giới và loại metadata/cấu hình chồng lấn.
+If no module claims a required repository, add signals matching the intended technology and check scan configuration. If multiple modules claim or register the same candidate, narrow boundaries and remove overlapping metadata or configuration.
 
-Repository abstraction dùng chung cho phép ứng dụng làm việc với nhiều store. Khi có nhiều module, chính sự rõ ràng của type, mapping và phạm vi cấu hình giúp các abstraction đó được gắn với đúng implementation.
+Shared repository abstractions let an application work across multiple stores. When multiple modules are present, clarity in types, mappings, and configuration scopes ensures those abstractions bind to the right implementations.

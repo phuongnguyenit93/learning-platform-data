@@ -1,12 +1,12 @@
-# Chẩn đoán entry không tìm thấy do base hoặc scope
+# Diagnosing Missing Entries Caused by Base or Scope
 
-Khi ứng dụng **Spring LDAP** trả về danh sách rỗng dù người quản trị nhìn thấy entry trong thư mục, nguyên nhân có thể nằm ở **base DN** (điểm bắt đầu tìm kiếm) hoặc **search scope** (phạm vi tìm kiếm). Truy vấn hoàn toàn hợp lệ vẫn có thể không chạm tới entry cần tìm. Đây là một tình huống debugging điển hình trong quá trình dùng `LdapTemplate`, `LdapClient` hoặc ODM, đặc biệt khi `ContextSource` đã khai báo sẵn một base DN.
+When a **Spring LDAP** application returns an empty list even though an administrator can see the entry in the directory, the cause may lie in the **base DN** (the search starting point) or the **search scope** (the search depth). A completely valid query can still miss the target entry. This is a classic debugging scenario when working with `LdapTemplate`, `LdapClient`, or ODM, especially when `ContextSource` already declares a base DN.
 
-Bài học hướng dẫn xác định **DN đầy đủ của entry**, phân biệt base của `LdapContextSource` với base của truy vấn, kiểm tra `OBJECT_SCOPE`, `ONELEVEL_SCOPE` và `SUBTREE_SCOPE`, sau đó xác nhận chẩn đoán bằng integration test có LDAP server thực sự xử lý truy vấn. Đồng thời, ta sẽ tách lỗi vị trí tìm kiếm khỏi những nguyên nhân khác như filter, schema, quyền đọc, kết nối TLS, pooling hoặc lỗi mapping. Mục tiêu là sửa **đúng base/scope gây ra vấn đề** thay vì tùy tiện mở rộng mọi truy vấn ra toàn bộ thư mục.
+This lesson explains how to determine the **entry's full DN**, distinguish the `LdapContextSource` base from the query base, test `OBJECT_SCOPE`, `ONELEVEL_SCOPE`, and `SUBTREE_SCOPE`, and then confirm the diagnosis with an integration test running a real LDAP server. At the same time, we will separate search-location bugs from other causes such as filters, schemas, read permissions, TLS connections, pooling, or mapping errors. The goal is to fix the **exact base/scope causing the issue** rather than arbitrarily widening every query to the entire directory.
 
-## 1. Nhận biết: không có kết quả khác với base không tồn tại
+## 1. Recognizing: No Results Differs from Non-Existent Base
 
-Xét một tình huống: ứng dụng cần tìm tài khoản `uid=external`, nhưng đoạn code sau trả danh sách rỗng:
+Consider a scenario: the application needs to find account `uid=external`, yet the following code returns an empty list:
 
 ```java
 List<String> found = ldapTemplate.search(
@@ -19,21 +19,21 @@ List<String> found = ldapTemplate.search(
 );
 ```
 
-Nếu `external` nằm dưới `ou=contractors,ou=people`, nó **không phải con trực tiếp** của `ou=people`. Server có thể trả trạng thái tìm kiếm thành công với **0 entry**: không có lỗi kết nối, nhưng scope đã loại entry ra khỏi vùng xét.
+If `external` resides under `ou=contractors,ou=people`, it is **not a direct child** of `ou=people`. The server can return a successful search status with **0 entries**: no connection error occurred, yet the scope excluded the entry from evaluation.
 
-Cần phân biệt ba hiện tượng:
+Distinguish three observable behaviors:
 
-| Hiện tượng quan sát | Giải thích có thể | Hướng kiểm tra tiếp |
+| Observed Behavior | Possible Explanation | Next Investigation Step |
 | --- | --- | --- |
-| Search thành công, trả `[]` | Base tồn tại nhưng không có entry phù hợp trong phạm vi, filter không khớp hoặc quyền đọc bị giới hạn | Xác minh DN đầy đủ, scope, filter và danh tính bind |
-| Search/lookup báo `NameNotFoundException` hoặc LDAP `noSuchObject (32)` | Base/DN không tồn tại hoặc không nhìn thấy theo hành vi server | Kiểm tra suffix, OU cha, cách ghép DN và quyền |
-| Search trả entry nhưng DTO trống/sai | Entry có thể đã được tìm thấy; lỗi ở phần mapper hoặc các attribute được trả về | Kiểm tra `AttributesMapper`/`ContextMapper` và danh sách thuộc tính yêu cầu |
+| Search succeeds, returns `[]` | Base exists, but no matching entry is in scope, filter does not match, or read permission is restricted | Verify full DN, scope, filter, and bind identity |
+| Search/lookup throws `NameNotFoundException` or LDAP `noSuchObject (32)` | Base/DN does not exist or is invisible per server behavior | Check suffix, parent OU, DN construction, and permissions |
+| Search returns entry, but DTO is empty/wrong | The entry may have been found; error is in the mapper or returned attributes | Check `AttributesMapper`/`ContextMapper` and requested attributes list |
 
-**Lưu ý:** cách Spring LDAP xử lý `NameNotFoundException` có thể chịu ảnh hưởng từ cấu hình phiên bản/thuộc tính bỏ qua lỗi và hành vi server. Một server có ACL cũng có thể cố ý che giấu sự tồn tại của entry. Đừng dùng riêng việc “có exception” hay “không có exception” để kết luận nguyên nhân khi chưa xem DN, scope và tài khoản đang bind.
+**Note:** How Spring LDAP handles `NameNotFoundException` can be influenced by version/error-ignoring configuration and server behavior. A server with ACLs can also intentionally hide an entry's existence. Do not rely solely on "exception thrown" vs. "no exception thrown" to conclude the cause before inspecting DN, scope, and the bound account.
 
-## 2. Xác định đúng DN đầy đủ trong DIT
+## 2. Determining the Exact Full DN in the DIT
 
-**DIT** (*Directory Information Tree*) là cây các entry LDAP. Mỗi entry có một **DN** (*Distinguished Name*) xác định vị trí của nó trong cây. Giả sử thư mục test có cấu trúc:
+The **DIT** (*Directory Information Tree*) is the tree of LDAP entries. Each entry has a **DN** (*Distinguished Name*) identifying its location in the tree. Suppose a test directory has the structure:
 
 ```text
 dc=example,dc=org
@@ -46,28 +46,28 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-DN đầy đủ của người dùng ngoài là:
+The full DN of the external user is:
 
 ```text
 uid=external,ou=contractors,ou=people,dc=example,dc=org
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component has a distinct role:
 
-| Thành phần DN | Ý nghĩa |
+| DN Component | Meaning |
 | --- | --- |
-| `uid=external` | RDN của entry người dùng |
-| `ou=contractors` | OU trực tiếp chứa entry |
-| `ou=people` | OU cha cao hơn |
-| `dc=example,dc=org` | Naming context/suffix của thư mục mẫu |
+| `uid=external` | RDN of the user entry |
+| `ou=contractors` | Direct OU containing the entry |
+| `ou=people` | Higher parent OU |
+| `dc=example,dc=org` | Naming context/suffix of the sample directory |
 
-Nếu chỉ dựa trên giá trị `uid=external` mà không xác minh OU cha, người phát triển rất dễ tìm nhầm dưới `ou=people` với phạm vi một cấp.
+If you rely solely on `uid=external` without verifying the parent OU, it is very easy to search mistakenly under `ou=people` with a one-level scope.
 
-**Cách thu thập chứng cứ:** sử dụng công cụ quản trị LDAP hoặc một LDAP client có quyền phù hợp để tra cứu entry, ghi lại DN đầy đủ và đối chiếu với DIT thực tế. Với dữ liệu người dùng, chỉ lưu DN hoặc thuộc tính tối thiểu cần thiết để chẩn đoán; không trích xuất mật khẩu, dữ liệu nhạy cảm hoặc toàn bộ thư mục vào log.
+**How to gather evidence:** use an LDAP admin tool or an appropriately privileged LDAP client to look up the entry, record its full DN, and compare it against the actual DIT. With user data, record only the DN or minimal attributes needed for diagnosis; do not dump passwords, sensitive data, or the entire directory into logs.
 
-## 3. Phân biệt ContextSource base và search base
+## 3. Distinguishing `ContextSource` Base and Search Base
 
-Trong Spring LDAP, `LdapContextSource` có thể khai báo một base DN dùng chung:
+In Spring LDAP, `LdapContextSource` can declare a shared base DN:
 
 ```java
 LdapContextSource contextSource = new LdapContextSource();
@@ -80,110 +80,110 @@ contextSource.afterPropertiesSet();
 LdapTemplate ldapTemplate = new LdapTemplate(contextSource);
 ```
 
-Đoạn này minh họa cấu hình với **địa chỉ và credential giả của môi trường test**. Với các API `LdapTemplate` sử dụng context trên, DN hoặc search base mà code ứng dụng truyền vào thông thường là **DN tương đối với** `dc=example,dc=org`.
+This snippet illustrates configuration with **synthetic test-environment addresses and credentials**. For `LdapTemplate` APIs using the context above, the DN or search base passed by application code is normally a **DN relative to** `dc=example,dc=org`.
 
-Ví dụ:
+Examples:
 
-| Cấu hình `ContextSource.setBase(...)` | Base truyền cho `query().base(...)` | Base DN hiệu dụng trong thư mục |
+| `ContextSource.setBase(...)` Setting | Base passed to `query().base(...)` | Effective Base DN in Directory |
 | --- | --- | --- |
 | `dc=example,dc=org` | `ou=people` | `ou=people,dc=example,dc=org` |
 | `dc=example,dc=org` | `ou=contractors,ou=people` | `ou=contractors,ou=people,dc=example,dc=org` |
-| `dc=example,dc=org` | DN tương đối rỗng | `dc=example,dc=org` |
-| `dc=example,dc=org` | `ou=people,dc=example,dc=org` | Có nguy cơ ghép **lặp suffix**, dẫn tới DN không tồn tại |
-| Base rỗng | `ou=people,dc=example,dc=org` | Chính DN đầy đủ đó, nếu server cho phép |
+| `dc=example,dc=org` | Empty relative DN | `dc=example,dc=org` |
+| `dc=example,dc=org` | `ou=people,dc=example,dc=org` | Risk of **duplicate suffix**, leading to a non-existent DN |
+| Empty base | `ou=people,dc=example,dc=org` | That full DN itself, if permitted by the server |
 
-Một lỗi thường gặp là lấy nguyên DN đầy đủ từ công cụ LDAP và đặt thẳng vào `query().base(...)` trong khi `ContextSource` đã mang cùng suffix. Kết quả có thể tương đương:
+A common mistake is copying the full DN straight from an LDAP tool into `query().base(...)` when `ContextSource` already carries the same suffix. The result can be equivalent to:
 
 ```text
 ou=people,dc=example,dc=org,dc=example,dc=org
 ```
 
-DN này không trỏ tới OU mong muốn.
+This DN does not point to the intended OU.
 
-**Quy tắc khi debug:** xác định base đang cấu hình tại `ContextSource` trước; sau đó mới kết luận chuỗi base tại repository là tương đối hay đầy đủ. Không tự nối hay cắt DN bằng `String.split(",")`, vì dấu phẩy có thể xuất hiện trong giá trị RDN đã được escape. Dùng `LdapName` và `LdapNameBuilder` hoặc API dựng DN thích hợp.
+**Debugging rule:** determine the base configured on `ContextSource` first; only then decide whether the base string in the repository is relative or full. Never concatenate or split DNs using `String.split(",")`, because commas can appear in escaped RDN values. Use `LdapName`, `LdapNameBuilder`, or an appropriate DN-building API.
 
-## 4. Ba search scope và vị trí chúng thực sự xét
+## 4. The Three Search Scopes and Where They Actually Evaluate
 
-JNDI `SearchControls` định nghĩa ba mức scope:
+JNDI `SearchControls` defines three scope levels:
 
-| Scope | Đánh giá entry nào? | Bao gồm chính base? | Bao gồm cháu/chắt? |
+| Scope | Which entries are evaluated? | Includes the base itself? | Includes grandchildren/descendants? |
 | --- | --- | --- | --- |
-| `OBJECT_SCOPE` | Chỉ một entry tại base | Có | Không |
-| `ONELEVEL_SCOPE` | Chỉ các con **trực tiếp** của base | Không | Không |
-| `SUBTREE_SCOPE` | Base và mọi hậu duệ của base | Có | Có |
+| `OBJECT_SCOPE` | Only the single entry at the base | Yes | No |
+| `ONELEVEL_SCOPE` | Only **direct** children of the base | No | No |
+| `SUBTREE_SCOPE` | The base and all descendants of the base | Yes | Yes |
 
-Giả sử base là `ou=people,dc=example,dc=org` và filter là `(objectClass=inetOrgPerson)`. Theo DIT ở phần 2:
+Suppose the base is `ou=people,dc=example,dc=org` and the filter is `(objectClass=inetOrgPerson)`. According to the DIT in section 2:
 
-| Scope | UID dự kiến |
+| Scope | Expected UIDs |
 | --- | --- |
-| `OBJECT_SCOPE` | Không có: bản thân `ou=people` là một `organizationalUnit` |
+| `OBJECT_SCOPE` | None: `ou=people` itself is an `organizationalUnit` |
 | `ONELEVEL_SCOPE` | `an`, `binh` |
 | `SUBTREE_SCOPE` | `an`, `binh`, `external` |
 
-Nếu đổi **base** thành `uid=an,ou=people,dc=example,dc=org` và filter thành `(uid=an)`, `OBJECT_SCOPE` lại trả về chính entry `an`. Vì vậy luôn phải xem **base + scope + filter** như một bộ tham số thống nhất.
+If you change the **base** to `uid=an,ou=people,dc=example,dc=org` and the filter to `(uid=an)`, `OBJECT_SCOPE` returns the `an` entry itself. Therefore, always view **base + scope + filter** as a unified parameter set.
 
-### Dấu hiệu phân biệt lỗi scope
+### Signs That Distinguish Scope Bugs
 
-Khi tìm `external` với base `ou=people`:
+When searching for `external` with base `ou=people`:
 
 ```text
 ONELEVEL_SCOPE
 ou=people
-├── uid=an       ← Được xét
-├── uid=binh     ← Được xét
-└── ou=contractors  ← Được xét như entry con,
-    └── uid=external  ← KHÔNG được xét
+├── uid=an       ← Evaluated
+├── uid=binh     ← Evaluated
+└── ou=contractors  ← Evaluated as a child entry,
+    └── uid=external  ← NOT evaluated
 
 
 SUBTREE_SCOPE
 ou=people
-├── uid=an       ← Được xét
-├── uid=binh     ← Được xét
-└── ou=contractors  ← Được xét
-    └── uid=external  ← Được xét
+├── uid=an       ← Evaluated
+├── uid=binh     ← Evaluated
+└── ou=contractors  ← Evaluated
+    └── uid=external  ← Evaluated
 ```
 
-Tìm với `(uid=external)` dưới `ONELEVEL_SCOPE` trả 0 entry hoàn toàn phù hợp với LDAP. Chuyển sang `SUBTREE_SCOPE` có thể sửa được truy vấn, **nếu yêu cầu nghiệp vụ thật sự cần tìm sâu**. Nếu nghiệp vụ chỉ cho phép người dùng trực thuộc một OU, việc mở rộng scope có thể vô tình trả những người dùng không nên xuất hiện. Một lựa chọn khác là đổi base thành đúng nhánh `ou=contractors,ou=people` và giữ `ONELEVEL_SCOPE`.
+Searching with `(uid=external)` under `ONELEVEL_SCOPE` returning 0 entries is completely consistent with LDAP. Switching to `SUBTREE_SCOPE` can fix the query **if business requirements genuinely call for deep search**. If the business rule only allows users directly under an OU, widening the scope could accidentally return users who should not appear. Another option is changing the base to the exact `ou=contractors,ou=people` branch and keeping `ONELEVEL_SCOPE`.
 
-## 5. Quy trình chẩn đoán có thể lặp lại
+## 5. A Repeatable Diagnostic Workflow
 
-Khi nhận báo cáo “entry có trên LDAP nhưng ứng dụng không tìm thấy”, hãy thực hiện các bước theo thứ tự dưới đây. Mỗi bước cần một bằng chứng cụ thể thay vì thay đổi nhiều thuộc tính cùng lúc.
+When receiving a report that "the entry exists in LDAP, yet the application cannot find it", execute the steps below in order. Each step requires concrete evidence rather than changing multiple settings at once.
 
-1. **Ghi nhận yêu cầu thực tế:** truy vấn được gọi từ chức năng nào, UID/nhóm cần tìm là gì, thời điểm và môi trường nào đang chạy. Không ghi mật khẩu hoặc token.
-2. **Đo DN đầy đủ của entry mục tiêu:** dùng client quản trị LDAP với thông tin kết nối đúng môi trường. Kiểm tra OU cha, RDN và suffix.
-3. **Kiểm tra `ContextSource`:** xác nhận LDAP URL, `setBase(...)`, danh tính bind và cấu hình có thể bị profile/environment override.
-4. **Tính base hiệu dụng:** đối chiếu `query().base(...)` hoặc base trong `LdapTemplate.search(...)` với base của `ContextSource`. Phát hiện suffix bị ghép hai lần hoặc OU sai.
-5. **Kiểm tra scope:** entry nằm ngay base, là con trực tiếp hay hậu duệ sâu hơn? So sánh với `OBJECT_SCOPE`, `ONELEVEL_SCOPE`, `SUBTREE_SCOPE`.
-6. **Tạm kiểm tra bằng filter đủ rộng nhưng có giới hạn:** trong môi trường kiểm thử, dùng `(objectClass=inetOrgPerson)` hoặc một filter đáng tin cậy để xác định có entry nào nằm trong vùng tìm kiếm hay không. Luôn giữ base/scope nhỏ, không trích xuất toàn thư mục production.
-7. **Kiểm tra filter nghiệp vụ:** dùng `LdapQueryBuilder` và kiểm tra tên thuộc tính, kiểu giá trị, escape, schema và matching rule. Nếu chỉ một UID không ra kết quả, vấn đề có thể không nằm ở base/scope.
-8. **Xác minh quyền và mapping:** bind bằng đúng tài khoản ứng dụng; một ACL có thể lọc ẩn entry/thuộc tính. Nếu search đã tìm thấy entry mà DTO bị trống, xem lại mapper.
-9. **Thay đổi đúng một biến và chạy lại test:** sửa base hoặc scope theo cấu trúc DN và yêu cầu nghiệp vụ; thêm regression test để tránh tái phát.
+1. **Record the actual request:** which feature invoked the query, what UID/group is being searched, the timestamp, and which environment is running. Do not log passwords or tokens.
+2. **Measure the target entry's full DN:** use an LDAP admin client with connection details for the target environment. Check parent OUs, RDN, and suffix.
+3. **Inspect `ContextSource`:** confirm LDAP URL, `setBase(...)`, bind identity, and any profile/environment overrides.
+4. **Compute the effective base:** compare `query().base(...)` or the base in `LdapTemplate.search(...)` with `ContextSource`'s base. Spot doubled suffixes or wrong OUs.
+5. **Inspect the scope:** is the entry at the base itself, a direct child, or a deeper descendant? Compare against `OBJECT_SCOPE`, `ONELEVEL_SCOPE`, and `SUBTREE_SCOPE`.
+6. **Temporarily check with a broader yet bounded filter:** in a test environment, use `(objectClass=inetOrgPerson)` or a reliable filter to determine whether any entries exist in the search area. Always keep base/scope small, and avoid scanning an entire production directory.
+7. **Inspect the business filter:** use `LdapQueryBuilder` and check attribute names, value types, escaping, schema, and matching rules. If only a single UID yields no results, the issue may not be base/scope.
+8. **Verify permissions and mapping:** bind using the exact application account; an ACL can hide entries/attributes. If the search found entries yet the DTO is empty, inspect the mapper.
+9. **Change only one variable and re-run tests:** fix the base or scope to match the DN structure and business requirements; add a regression test to prevent recurrence.
 
-Có thể diễn đạt cây quyết định:
+This decision tree can be expressed as:
 
 ```mermaid
 flowchart TD
-    A["Search không thấy entry"] --> B{"Biết DN đầy đủ của entry?"}
-    B -- "Chưa" --> C["Tra DN bằng client LDAP có quyền phù hợp"]
-    C --> D["Đối chiếu ContextSource base + query base"]
-    B -- "Có" --> D
-    D --> E{"Base hiệu dụng chứa entry?"}
-    E -- "Không" --> F["Sửa base tương đối hoặc OU / suffix"]
-    E -- "Có" --> G{"Scope có xét vị trí entry?"}
-    G -- "Không" --> H["Chọn scope hoặc base đúng theo nghiệp vụ"]
-    G -- "Có" --> I["Kiểm tra filter, quyền đọc và mapper"]
+    A["Search does not find entry"] --> B{"Know the entry's full DN?"}
+    B -- "No" --> C["Look up DN with a properly privileged LDAP client"]
+    C --> D["Compare ContextSource base + query base"]
+    B -- "Yes" --> D
+    D --> E{"Does effective base contain entry?"}
+    E -- "No" --> F["Fix relative base or OU / suffix"]
+    E -- "Yes" --> G{"Does scope cover entry location?"}
+    G -- "No" --> H["Choose scope or base matching business requirements"]
+    G -- "Yes" --> I["Check filter, read permissions, and mapper"]
     F --> J["Integration test + regression test"]
     H --> J
     I --> J
 ```
 
-Nếu môi trường có replication, referral hoặc search limit, một entry cũng có thể không xuất hiện do **điểm kết nối** hoặc chính sách server. Cây trên nhằm khoanh vùng base/scope trước, không khẳng định mọi trường hợp không thấy entry đều do hai yếu tố này.
+In environments with replication, referrals, or search limits, an entry can also fail to appear due to the **target connection endpoint** or server policy. The tree above isolates base/scope first; it does not claim every missing-entry case is caused solely by those two factors.
 
-## 6. Ví dụ JUnit 5: tái hiện và sửa lỗi base/scope trên LDAP server thật
+## 6. JUnit 5 Example: Reproducing and Fixing Base/Scope Bugs Against a Real LDAP Server
 
-Integration test nên dùng **server LDAP thực sự thực thi search**. Ví dụ này sử dụng UnboundID In-Memory Directory Server, `LdapContextSource` và `LdapTemplate` thật; không mock `DirContext`. Mỗi test có server riêng để không phụ thuộc dữ liệu test khác.
+Integration tests should use an **LDAP server that actually executes searches**. This example uses UnboundID In-Memory Directory Server, a real `LdapContextSource`, and a real `LdapTemplate`; it does not mock `DirContext`. Each test gets its own server so it does not depend on other test data.
 
-Yêu cầu: Java 17+, Spring LDAP Core, JUnit Jupiter và UnboundID LDAP SDK. Với dự án đã có BOM hoặc dependency management:
+Requirements: Java 17+, Spring LDAP Core, JUnit Jupiter, and UnboundID LDAP SDK. For a project with a BOM or dependency management:
 
 ```groovy
 dependencies {
@@ -197,7 +197,7 @@ tasks.named('test') {
 }
 ```
 
-Nếu dự án không quản lý version tập trung, hãy khai báo phiên bản tương thích cho từng dependency. Tạo file `src/test/java/com/example/ldap/LdapBaseScopeDebugTest.java`:
+If the project does not manage versions centrally, declare compatible versions for each dependency. Create `src/test/java/com/example/ldap/LdapBaseScopeDebugTest.java`:
 
 ```java
 package com.example.ldap;
@@ -264,7 +264,7 @@ class LdapBaseScopeDebugTest {
         try {
             server.startListening();
 
-            // Fixture DIT có con trực tiếp và một người ở nhánh sâu hơn.
+            // DIT fixture with direct children and one user in a deeper branch.
             server.addEntries(
                     new Entry(SUFFIX,
                             new Attribute("objectClass", "top", "domain"),
@@ -383,28 +383,28 @@ class LdapBaseScopeDebugTest {
 }
 ```
 
-### Cách đọc kết quả các test
+### Interpreting the Test Results
 
-| Test | Mô phỏng nguyên nhân | Kết luận |
+| Test | Simulated Cause | Conclusion |
 | --- | --- | --- |
-| `oneLevelFromPeopleDoesNotReachNestedUser` | Base đúng nhánh tổng nhưng scope quá hẹp | Chỉ thấy hai user con trực tiếp |
-| `subtreeFromPeopleIncludesNestedUser` | Giữ base, đổi scope thành subtree | Thấy cả user lồng sâu |
-| `oneLevelFromCorrectNestedBaseFindsExternalUser` | Giữ scope một cấp, đổi sang base của entry cần tìm | Chỉ thấy `external` |
-| `anExistingButWrongBaseReturnsNoUserEntries` | Base trỏ sang OU có thật nhưng không có user | Search hợp lệ vẫn trả rỗng |
-| `objectScopeCanLocateAnExactUserDn` | Dùng base là DN của entry | Chỉ xét entry đó |
-| `lookupOfMissingExactDnFails` | Lookup DN chính xác không tồn tại | Phát hiện lỗi địa chỉ khác với tập kết quả rỗng |
+| `oneLevelFromPeopleDoesNotReachNestedUser` | Base points to the right parent branch, but scope is too narrow | Sees only the two direct child users |
+| `subtreeFromPeopleIncludesNestedUser` | Keep base, change scope to subtree | Sees nested users as well |
+| `oneLevelFromCorrectNestedBaseFindsExternalUser` | Keep one-level scope, change to the target entry's base | Sees only `external` |
+| `anExistingButWrongBaseReturnsNoUserEntries` | Base points to a real OU that contains no users | Valid search still returns empty |
+| `objectScopeCanLocateAnExactUserDn` | Use the entry's DN as the base | Evaluates only that entry |
+| `lookupOfMissingExactDnFails` | Lookup of a non-existent exact DN | Detects an address error distinct from an empty result set |
 
-Quan trọng nhất là **không có một “scope đúng” cho tất cả nghiệp vụ**. Nếu chỉ được tìm người dùng trực thuộc OU, `ONELEVEL_SCOPE` là chủ ý đúng; để tìm cộng tác viên thuộc OU con, đổi base sang `ou=contractors,ou=people` có thể phù hợp hơn mở toàn bộ subtree.
+Most importantly, **there is no single "right scope" for all business cases**. If only users directly inside an OU should be found, `ONELEVEL_SCOPE` is intentionally right; to find contractors in a child OU, changing the base to `ou=contractors,ou=people` may be more appropriate than opening up the entire subtree.
 
-Ngoài ra, kiểm thử này xác minh hành vi của **UnboundID với fixture hiện tại**. ACL, referral, schema, matching rule và hành vi search trên server sản xuất có thể khác; muốn bảo đảm với Active Directory hoặc OpenLDAP có cấu hình đặc thù, cần thử lại trên môi trường tương thích.
+In addition, this test verifies the behavior of **UnboundID with the current fixture**. ACLs, referrals, schemas, matching rules, and search behavior on a production server can differ; to be confident with Active Directory or a custom-configured OpenLDAP instance, re-verify in a compatible environment.
 
-## 7. Tách base/scope khỏi filter, quyền đọc và mapping
+## 7. Separating Base/Scope from Filter, Read Permissions, and Mapping
 
-Sau khi chứng minh entry nằm trong phạm vi, vẫn có những nguyên nhân khiến kết quả không như mong đợi.
+Even after proving an entry lies within scope, other causes can keep results from matching expectations.
 
-### 7.1 Filter đúng cú pháp nhưng không khớp dữ liệu
+### 7.1 Syntactically Valid Filter That Does Not Match Data
 
-Ví dụ:
+For example:
 
 ```java
 ldapTemplate.search(
@@ -417,31 +417,31 @@ ldapTemplate.search(
 );
 ```
 
-Nếu test bằng `(objectClass=inetOrgPerson)` tìm thấy user nhưng filter `(uid=external)` không tìm thấy, hãy kiểm tra tên thuộc tính, giá trị và matching rule. Dùng `LdapQueryBuilder` để escape ký tự đặc biệt trong input; không ghép filter trực tiếp từ chuỗi do người dùng nhập.
+If testing with `(objectClass=inetOrgPerson)` finds the user yet `(uid=external)` does not, check attribute names, values, and matching rules. Use `LdapQueryBuilder` to escape special characters in input; do not build filters directly from user-entered strings.
 
-Một phép kiểm tra filter có ích là so sánh: cùng base và cùng scope, thử một filter chắc chắn khớp với entry test (chẳng hạn `(objectClass=inetOrgPerson)`) rồi thử filter nghiệp vụ. Chỉ chạy phép kiểm tra rộng này trong **vùng dữ liệu test được giới hạn**, tránh quét LDAP production trên diện rộng.
+A useful filter check is comparison: with the exact same base and scope, try a filter guaranteed to match the test entry (such as `(objectClass=inetOrgPerson)`) and then try the business filter. Run this broad check only in a **bounded test dataset**, avoiding wide scans against production LDAP.
 
-### 7.2 Không nhìn thấy entry do ACL
+### 7.2 Entry Invisible Due to ACLs
 
-Server có thể áp dụng quyền search/read theo **DN của tài khoản bind**. Account quản trị có thể tìm thấy một entry, nhưng service account lại không thấy hoặc chỉ đọc được một số thuộc tính. Đừng tự ý đổi sang admin credential để “sửa lỗi” production. Hãy chạy test với **cùng danh tính mà ứng dụng sử dụng**, kiểm tra ACL của môi trường test hoặc nhờ người quản trị xác minh quyền tối thiểu cần thiết.
+The server can enforce search/read permissions based on the **bind account's DN**. An admin account may find an entry while a service account sees nothing or can read only certain attributes. Never switch to admin credentials in production to "fix the bug". Run tests using **the same identity the application uses**, inspect test-environment ACLs, or ask an administrator to verify minimum required permissions.
 
-Kết quả rỗng có thể là tác dụng của ACL; tùy server và policy, lỗi quyền cũng có thể xuất hiện dưới dạng exception. Chỉ test base/scope trên account quản trị không chứng minh app account có đủ quyền.
+An empty result can be the effect of an ACL; depending on the server and policy, permission errors may also surface as exceptions. Testing base/scope solely under an admin account does not prove the app account has sufficient permissions.
 
-### 7.3 Mapper hoặc danh sách thuộc tính trả về có vấn đề
+### 7.3 Issues in Mapper or Returned Attributes List
 
-Có trường hợp server đã trả entry nhưng mã Java đọc sai trường. Ví dụ mapper giả định entry nào cũng có `uid`, trong khi search scope bao gồm cả entry `ou=people` (không có `uid`) khi filter quá rộng.
+Sometimes the server returns the entry, yet Java code reads the wrong field. For instance, the mapper assumes every entry has `uid`, while the search scope also includes the `ou=people` entry (which lacks `uid`) when the filter is too broad.
 
-Tách lớp kiểm thử:
+Separate test layers:
 
-- Unit test `AttributesMapper` với `BasicAttributes` cho trường hợp thiếu/đa giá trị.
-- Integration test filter/scope trả đúng **tập DN/UID** trên LDAP server.
-- Test service xác nhận DTO cuối cùng được xây dựng đúng từ kết quả mapper.
+- Unit test `AttributesMapper` with `BasicAttributes` for missing/multi-valued cases.
+- Integration test filter/scope returning the exact **set of DNs/UIDs** on the LDAP server.
+- Service test confirming the final DTO is built properly from mapper results.
 
-Nếu dùng `ContextMapper` hoặc ODM, kiểm tra thêm DN tương đối và annotation `@Id`, `@Entry`, `@Attribute`. ODM mapping đúng chưa bảo đảm một search base khác vẫn tìm được entry.
+If using `ContextMapper` or ODM, also inspect relative DNs and `@Id`, `@Entry`, `@Attribute` annotations. Correct ODM mapping does not guarantee a different search base will still find the entry.
 
-## 8. Logging và quan sát khi debug
+## 8. Logging and Observability When Debugging
 
-Bật log ở mức phù hợp trên **môi trường kiểm thử** có thể giúp kiểm tra cấu hình `ContextSource`, truy vấn và lỗi:
+Enabling an appropriate log level in a **test environment** can help inspect `ContextSource` configuration, queries, and errors:
 
 ```yaml
 logging:
@@ -449,9 +449,9 @@ logging:
     org.springframework.ldap: DEBUG
 ```
 
-Đây là cấu hình **Spring Boot**, áp dụng khi ứng dụng thực sự dùng Spring Boot logging. Các phiên bản Spring LDAP và logger backend khác nhau có thể ghi mức chi tiết khác nhau; không nên mặc định DEBUG luôn in đầy đủ filter hoặc search base. Nếu chưa có đủ thông tin, thêm log **do ứng dụng kiểm soát** ở lớp repository, chỉ ghi các trường được phép.
+This is a **Spring Boot** configuration, applicable when the application actually uses Spring Boot logging. Different Spring LDAP versions and logger backends can record varying levels of detail; do not assume `DEBUG` always prints full filters or search bases. If information is still insufficient, add **application-controlled** logging in the repository layer, logging only allowlisted fields.
 
-Một bản ghi chẩn đoán có thể gồm:
+A diagnostic log entry might include:
 
 ```text
 requestId=ldap-debug-42
@@ -463,33 +463,32 @@ resultCount=0
 bindIdentity=service-reader
 ```
 
-**Không ghi** password, token, thông tin bind bí mật, thuộc tính nhạy cảm hoặc filter chứa dữ liệu cá nhân chưa được xử lý. Nếu cần so sánh UID, dùng mã định danh test hoặc giá trị được che/ẩn theo quy định của hệ thống. Cũng không giả định rằng JNDI/Spring LDAP sẽ ghi đúng các trường trên tự động; mẫu này minh họa **dạng log mong muốn** khi ứng dụng bổ sung instrumentation thích hợp.
+**Do not log** passwords, tokens, secret bind credentials, sensitive attributes, or filters containing unprocessed personal data. If UIDs need to be compared, use test identifiers or masked/redacted values per system policy. Also do not assume JNDI/Spring LDAP automatically logs the exact fields above; this example illustrates the **desired log shape** when the application adds appropriate instrumentation.
 
-### Bảng tra cứu nhanh các biểu hiện
+### Quick Symptom Lookup Table
 
-| Biểu hiện | Hướng điều tra đầu tiên |
+| Symptom | First Investigation Direction |
 | --- | --- |
-| Search dưới `ou=groups` trả 0 user nhưng dưới `ou=people` có | Sai base |
-| ONELEVEL không tìm thấy user ở `ou=contractors` | Scope một cấp quá hẹp cho entry lồng sâu |
-| OBJECT_SCOPE ở `ou=people` không trả user | Scope chỉ xét chính OU |
-| `noSuchObject (32)` sau khi chuyển DN từ công cụ admin vào code | ContextSource có thể đã gắn suffix, hoặc thiếu OU cha |
-| Search theo objectClass ra kết quả nhưng filter UID không ra | Filter, attribute, schema/matching rule |
-| Admin tìm thấy, service account không tìm thấy | ACL/search permission |
-| Search trả entry nhưng mapper lỗi | Dữ liệu attribute hoặc mapping |
-| Chỉ production sai, embedded LDAP đúng | Khác suffix, data, ACL, referral, schema hoặc cấu hình environment |
+| Search under `ou=groups` returns 0 users, yet `ou=people` has them | Wrong base |
+| `ONELEVEL` does not find user in `ou=contractors` | One-level scope too narrow for nested entry |
+| `OBJECT_SCOPE` on `ou=people` returns no users | Scope evaluates only the OU itself |
+| `noSuchObject (32)` after copying DN from admin tool into code | `ContextSource` may have appended suffix, or missing parent OU |
+| Search by `objectClass` yields results, yet UID filter yields none | Filter, attribute, schema/matching rule |
+| Admin finds entry, service account does not | ACL / search permission |
+| Search returns entry, yet mapper throws error | Attribute data or mapping |
+| Fails only in production, embedded LDAP passes | Differing suffix, data, ACLs, referrals, schema, or environment config |
 
-Khi chẩn đoán hệ thống nhiều LDAP server hoặc có replication, hãy ghi nhận **endpoint thực tế** mà ứng dụng truy cập. Một entry mới tạo có thể chưa được đồng bộ tới node đang nhận search; đây là vấn đề khác với scope. Với referral hoặc giới hạn search, cần hiểu chính sách thực thi truy vấn của server thay vì suy mọi kết quả rỗng thành sai base.
+When diagnosing a system with multiple LDAP servers or replication, record the **actual endpoint** accessed by the application. A newly created entry may not have replicated yet to the node receiving the search; that is a different issue from scope. For referrals or search limits, understand the server's query execution policy rather than attributing every empty result to a wrong base.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-1. Tạo DIT gồm `ou=people`, `ou=contractors,ou=people` và `ou=groups`. Seed ít nhất hai người dùng con trực tiếp và một người dùng thuộc OU lồng sâu.
-2. Viết test so sánh chính xác tập UID trả về từ `ONELEVEL_SCOPE` và `SUBTREE_SCOPE` khi base là `ou=people`.
-3. Đổi base sang `ou=contractors,ou=people` nhưng giữ `ONELEVEL_SCOPE`. Giải thích vì sao entry `external` xuất hiện.
-4. Đặt `ContextSource.setBase("dc=example,dc=org")`. Thử đưa DN đầy đủ vào `query().base(...)` trong **server test** để quan sát vấn đề gắn suffix, rồi sửa lại bằng DN tương đối.
-5. Dùng `OBJECT_SCOPE` với base là DN của một người dùng và với base là một OU, so sánh kết quả dưới filter `(uid=an)`.
-6. Giữ nguyên base/scope, lần lượt dùng filter `(objectClass=inetOrgPerson)` và filter theo UID; lập luận khi nào cần điều tra filter thay vì phạm vi tìm kiếm.
-7. Chạy cùng phép tìm kiếm bằng account test có quyền hạn khác nhau trên server có ACL; so sánh kết quả và phân biệt thiếu quyền đọc với sai base.
-8. Viết một log chẩn đoán chỉ gồm context base, query base, scope, dạng filter đã che giá trị và số kết quả. Không ghi mật khẩu hoặc dữ liệu nhạy cảm.
+1. Create a DIT containing `ou=people`, `ou=contractors,ou=people`, and `ou=groups`. Seed at least two direct child users and one user inside the nested OU.
+2. Write a test comparing the exact set of UIDs returned from `ONELEVEL_SCOPE` and `SUBTREE_SCOPE` when the base is `ou=people`.
+3. Change the base to `ou=contractors,ou=people` while keeping `ONELEVEL_SCOPE`. Explain why the `external` entry appears.
+4. Set `ContextSource.setBase("dc=example,dc=org")`. Try passing the full DN into `query().base(...)` against a **test server** to observe the suffix-duplication issue, then fix it with a relative DN.
+5. Use `OBJECT_SCOPE` with the base set to a user's DN and with the base set to an OU, comparing results under the `(uid=an)` filter.
+6. Keeping base/scope fixed, run `(objectClass=inetOrgPerson)` and then a UID filter; explain when to investigate the filter instead of the search scope.
+7. Run the same search using test accounts with different privileges on an ACL-enabled server; compare results and distinguish missing read permissions from a wrong base.
+8. Write a diagnostic log containing only context base, query base, scope, a value-redacted filter shape, and result count. Do not log passwords or sensitive data.
 
-**Tiêu chí hoàn thành:** người học có thể dựng lại DN đầy đủ từ DIT, tính đúng base hiệu dụng khi có `LdapContextSource.setBase(...)`, phân biệt `OBJECT_SCOPE`/`ONELEVEL_SCOPE`/`SUBTREE_SCOPE`, tái hiện trường hợp “entry có thật nhưng không thấy” bằng JUnit 5 và LDAP server test, chứng minh một cách sửa base/scope phù hợp với nghiệp vụ, và biết khi nào phải chuyển hướng điều tra sang filter, ACL hoặc mapping.
-
+**Completion criteria:** learners can reconstruct a full DN from the DIT, compute the effective base correctly when `LdapContextSource.setBase(...)` is set, distinguish `OBJECT_SCOPE`/`ONELEVEL_SCOPE`/`SUBTREE_SCOPE`, reproduce the "entry exists but is not found" case using JUnit 5 and an LDAP test server, demonstrate a base/scope fix aligned with business requirements, and know when to pivot investigation to filters, ACLs, or mapping.

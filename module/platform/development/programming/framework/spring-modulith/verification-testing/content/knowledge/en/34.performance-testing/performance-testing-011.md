@@ -1,38 +1,38 @@
-# Tối ưu test mà vẫn giữ bằng chứng cần thiết
+# Optimizing Tests While Preserving Required Evidence
 
-Một bộ kiểm thử Spring Modulith tốt cần chạy đủ nhanh để xuất hiện trên mỗi pull request, nhưng phải giữ được **bằng chứng về ranh giới module, sự kiện được phát, phản ứng của module nhận và trạng thái dữ liệu đã commit**. Nếu tối ưu chỉ bằng cách bỏ test chậm, nhóm phát triển dễ mất tín hiệu về hồi quy. Nếu kiểm tra mọi chi tiết ở mọi tầng, suite trở nên tốn tài nguyên và khó xác định lỗi.
+A good Spring Modulith test suite must run fast enough to appear on every pull request while still retaining **evidence of module boundaries, published events, receiving module reactions, and committed data state**. Optimizing simply by dropping slow tests makes teams lose regression signals. Checking every detail at every tier makes suites resource-heavy and hard to debug.
 
-Bài thuộc chương **Performance tests** của `SPRING_MODULITH_VERIFICATION_TESTING`. Trọng tâm là giảm chi phí chạy, dữ liệu setup và số context phải khởi tạo **theo phạm vi bằng chứng**, kết hợp `ApplicationModules.verify()`, `@ApplicationModuleTest`, JUnit 5 và cơ sở dữ liệu thực khi cần. Không đặt mục tiêu làm phép benchmark tải cao; ở đây “hiệu năng” là thời gian và độ ổn định của **chính bộ kiểm thử**.
+This lesson belongs to the **Performance tests** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The focus is cutting execution cost, fixture setup, and context initializations **according to evidence scope**, combining `ApplicationModules.verify()`, `@ApplicationModuleTest`, JUnit 5, and real databases where needed. The goal is not high-load benchmarking; here “performance” means the speed and stability of **the test suite itself**.
 
-## 1. Định nghĩa “tối ưu” bằng thời gian chạy và rủi ro bỏ sót
+## 1. Defining “Optimization” Through Runtime and Omission Risk
 
-Giả sử bộ test kiểm tra luồng `checkout → inventory`: `checkout` phát `CheckoutPlaced`; `inventory` nhận sự kiện và ghi một reservation. Có thể chạy cả ứng dụng với `@SpringBootTest` cho mọi assertion, nhưng việc đó thường tạo context rộng, nhiều bean và phụ thuộc ngoài không cần thiết.
+Suppose a suite tests the `checkout → inventory` flow: `checkout` publishes `CheckoutPlaced`; `inventory` receives the event and records a reservation. You could boot the entire application with `@SpringBootTest` for every assertion, but that typically creates a wide context with many unnecessary beans and external dependencies.
 
-Ba câu hỏi phải được trả lời **trước khi xóa hoặc gộp test**:
+Three questions must be answered **before deleting or merging any test**:
 
-1. **Nếu phụ thuộc module bị đảo chiều**, test nào thất bại?
-2. **Nếu producer không phát sự kiện hoặc phát sai ID**, test nào thất bại?
-3. **Nếu consumer nhận sự kiện nhưng ghi sai dữ liệu hoặc rollback**, test nào thất bại?
+1. **If a module dependency reverses direction**, which test fails?
+2. **If the producer skips an event or emits the wrong ID**, which test fails?
+3. **If the consumer receives the event yet writes wrong data or rolls back**, which test fails?
 
-Một tối ưu có giá trị khi giảm thời gian/độ dao động mà cả ba câu hỏi vẫn có câu trả lời có thể chạy lại. Đo `wall-clock duration`, số lần bootstrap application context, số truy vấn setup, số container được tạo và tần suất timeout trước/sau thay đổi; không tự nhận “nhanh hơn” nếu chưa có số đo từ runner tương đương.
+An optimization is valuable when it cuts runtime or variance while all three questions still have repeatable answers. Measure `wall-clock duration`, application context bootstraps, setup queries, container creations, and timeout rates before and after changes; never claim “faster” without numbers from a comparable runner.
 
-## 2. Lập ma trận bằng chứng tối thiểu
+## 2. Building a Minimal Evidence Matrix
 
-Mỗi rủi ro chỉ cần một **điểm chứng minh chính** ở tầng thấp nhất đủ tin cậy; chỉ tăng cấp test khi ranh giới kỹ thuật đòi hỏi.
+Each risk needs only one **primary proof point** at the lowest trustworthy tier; escalate to a broader test tier only when technical boundaries require it.
 
-| Rủi ro hồi quy | Bằng chứng cần giữ | Test/đối tượng rẻ nhất phù hợp | Khi nào cần tầng rộng hơn |
+| Regression risk | Evidence to preserve | Cheapest suitable test/construct | When a broader tier is needed |
 | --- | --- | --- | --- |
-| Phụ thuộc sai giữa module | `ApplicationModules.verify()` không ném lỗi | JUnit thuần, không khởi động Spring | Khi cần kiểm tra wiring hoặc runtime riêng |
-| Producer đổi payload/số lần phát | `PublishedEvents` có đúng một `CheckoutPlaced` với correlation ID | `@ApplicationModuleTest` cho `checkout` | Khi serialization hoặc message broker là hợp đồng |
-| Consumer bỏ qua sự kiện | Có event kết quả của đúng ID | `@ApplicationModuleTest` cho `inventory` với dependency trực tiếp | Khi event đi qua broker ngoài tiến trình |
-| Listener ghi sai hoặc rollback | DB chứa đúng một reservation đã commit | Module integration test + DB query độc lập | Khi SQL/transaction phụ thuộc engine production |
-| Adapter HTTP/API bị sai | Request/response, auth, mapping đúng | Web slice hoặc một integration test API | Khi chuỗi đầy đủ qua gateway, broker, DB là yêu cầu |
+| Invalid cross-module dependency | `ApplicationModules.verify()` throws no error | Pure JUnit, no Spring startup | When verifying specific wiring or runtime behavior |
+| Producer alters payload/emission count | `PublishedEvents` has one `CheckoutPlaced` with correlation ID | `@ApplicationModuleTest` on `checkout` | When serialization or a message broker is part of the contract |
+| Consumer drops event | Outcome event exists for the matching ID | `@ApplicationModuleTest` on `inventory` with direct dependencies | When events cross an out-of-process broker |
+| Listener writes wrong data or rolls back | DB holds one committed reservation | Module integration test + independent DB query | When SQL/transactions rely on the production engine |
+| Broken HTTP/API adapter | Correct request/response, auth, mapping | Web slice or an API integration test | When the full chain across gateway, broker, and DB is required |
 
-Ma trận này không có nghĩa “mỗi dòng bắt buộc một class riêng”. Một test consumer có thể xác nhận cả event kết quả và state đã commit. Tuy nhiên, **hai assertion phải có lý do riêng**: event chỉ cho thấy listener đi đến điểm phát; DB query mới chứng minh dữ liệu sau commit. Tránh nhiều test chỉ gọi cùng một phương thức rồi lặp lại cùng một `assertThat(...)`.
+This matrix does not mean “each row requires its own class.” A single consumer test can verify both the outcome event and committed state. Still, **the two assertions have distinct purposes**: the event only shows the listener reached publication; the DB query proves post-commit persistence. Avoid multiple tests calling the exact same method and repeating the exact same `assertThat(...)`.
 
-## 3. Chọn phạm vi bootstrap của `@ApplicationModuleTest`
+## 3. Selecting the Bootstrap Scope of `@ApplicationModuleTest`
 
-Spring Modulith cho phép giới hạn Spring context theo module đang kiểm tra. Ví dụ tổ chức package:
+Spring Modulith lets you scope the Spring context to the module under test. Example package layout:
 
 ```text
 demo.store
@@ -45,21 +45,21 @@ demo.store
     └── StockReserved.java
 ```
 
-`checkout` là module phát sự kiện. `inventory` phụ thuộc API công khai `checkout.CheckoutPlaced`, vì vậy **hướng phụ thuộc** là `inventory → checkout`, không phải ngược lại. Mỗi class `public` trong ví dụ đặt trong file `.java` riêng.
+`checkout` is the event-publishing module. `inventory` depends on the public API `checkout.CheckoutPlaced`, so **the dependency direction** is `inventory → checkout`, not the reverse. Each `public` class in the example belongs in its own `.java` file.
 
-| Chế độ | Phạm vi | Áp dụng |
+| Mode | Scope | Applies to |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | Module đang test | Producer và luật nghiệp vụ nội bộ |
-| `DIRECT_DEPENDENCIES` | Module và dependency trực tiếp | Test listener `inventory` cần `CheckoutService` của `checkout` |
-| `ALL_DEPENDENCIES` | Module và toàn bộ dependency bắc cầu | Khi fixture thật sự cần một nhánh phụ thuộc nhiều cấp |
+| `STANDALONE` (default) | Module under test | Producers and internal business rules |
+| `DIRECT_DEPENDENCIES` | Module and direct dependencies | Testing `inventory` listener needing `checkout`'s `CheckoutService` |
+| `ALL_DEPENDENCIES` | Module and all transitive dependencies | When fixtures genuinely require a multi-hop dependency branch |
 
-Khai báo hai test theo đúng nơi chúng được đặt:
+Declare both tests in their respective module packages:
 
 ```java
 // package demo.store.checkout;
 @ApplicationModuleTest
 class CheckoutPublicationTest {
-    // Chỉ cần checkout và hạ tầng được module này sử dụng.
+    // Needs only checkout and infrastructure used by this module.
 }
 
 // package demo.store.inventory;
@@ -67,15 +67,15 @@ class CheckoutPublicationTest {
     mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES
 )
 class ReservationFlowTest {
-    // Cần inventory và dependency trực tiếp checkout.
+    // Needs inventory and its direct dependency checkout.
 }
 ```
 
-Import `ApplicationModuleTest` từ `org.springframework.modulith.test`. Đặt class trong đúng package module và xác nhận configuration của datasource/transaction manager khả dụng. Nếu một test chỉ có thể pass với `@SpringBootTest` vì đã lỡ dùng bean nội bộ module khác, hãy kiểm tra lại phụ thuộc và boundary; không tự động mở rộng toàn bộ context để che vấn đề thiết kế.
+Import `ApplicationModuleTest` from `org.springframework.modulith.test`. Place each class in the proper module package and ensure datasource/transaction manager configurations are available. If a test only passes with `@SpringBootTest` because it accidentally used another module's internal bean, fix the dependency and boundary rather than widening the entire context to mask a design flaw.
 
-## 4. Giữ một kiểm chứng kiến trúc chạy nhanh
+## 4. Keeping One Fast Architecture Verification
 
-`ApplicationModules` kiểm tra cấu trúc package, quan hệ phụ thuộc và những quy tắc module khai báo mà không cần khởi động Spring application context. Đây là gate nên chạy trên mọi thay đổi có ảnh hưởng tới code module:
+`ApplicationModules` verifies package structure, dependency relationships, and declared module rules without starting a Spring application context. This gate should run on every change touching module code:
 
 ```java
 package demo.store;
@@ -92,13 +92,13 @@ class ModuleBoundaryTest {
 }
 ```
 
-`StoreApplication` là class `@SpringBootApplication` đặt tại `demo.store`. Test sẽ phát hiện các vi phạm mà Spring Modulith hỗ trợ như truy cập kiểu nội bộ không được expose hoặc chu trình phụ thuộc module. Trường hợp dự án dùng `@ApplicationModule(allowedDependencies = ...)`, giữ khai báo này cập nhật với hợp đồng kiến trúc.
+`StoreApplication` is the `@SpringBootApplication` class in `demo.store`. This test catches violations supported by Spring Modulith, such as accessing unexposed internal types or module dependency cycles. When the project uses `@ApplicationModule(allowedDependencies = ...)`, keep those declarations aligned with the architectural contract.
 
-Đừng thay test kiến trúc bằng “ứng dụng khởi động được”: một ứng dụng có thể chạy dù module A truy cập sai tầng nội bộ của module B. Ngược lại, không yêu cầu cùng một phép `verify()` chạy thêm ở hàng chục class có Spring context; một test JUnit độc lập là đủ để cung cấp bằng chứng này trên CI.
+Never replace architecture verification with “the application boots”: an app can start cleanly even when module A accesses module B's internal layer illegally. Conversely, do not require the same `verify()` call to run inside dozens of Spring-context classes; one standalone JUnit test suffices to deliver that evidence in CI.
 
-## 5. Dựng fixture nghiệp vụ nhỏ, có correlation ID
+## 5. Creating Small Business Fixtures with Correlation IDs
 
-Ví dụ dùng bảng đơn giản để test có thể truy cập dữ liệu sau commit (SQL phù hợp PostgreSQL hoặc H2 hỗ trợ kiểu `uuid`):
+The example uses simple tables so tests can query post-commit data (SQL compatible with PostgreSQL or H2 with `uuid` support):
 
 ```sql
 create table checkouts (
@@ -114,14 +114,14 @@ create table reservations (
 );
 ```
 
-Sự kiện là API công khai của module `checkout`:
+The event belongs to `checkout`'s public API:
 
 ```java
 // package demo.store.checkout;
 public record CheckoutPlaced(UUID checkoutId, String sku, int quantity) {}
 ```
 
-Producer cần một transaction thực để listener sau commit hoạt động:
+The producer needs a real transaction so post-commit listeners fire:
 
 ```java
 // package demo.store.checkout;
@@ -149,7 +149,7 @@ public class CheckoutService {
 }
 ```
 
-Trong module `inventory`, một listener ghi reservation và phát kết quả:
+In `inventory`, a listener records the reservation and emits an outcome event:
 
 ```java
 // package demo.store.inventory;
@@ -178,13 +178,13 @@ public class InventoryListener {
 }
 ```
 
-Trong mã thực, thêm các import tương ứng: `UUID`, `JdbcTemplate`, `ApplicationEventPublisher`, `@Service`, `@Component`, `@Transactional`, `@ApplicationModuleListener` và `CheckoutPlaced` từ module `checkout`. `@ApplicationModuleListener` vận hành sau commit trong transaction riêng và hỗ trợ xử lý bất đồng bộ; ứng dụng cần cấu hình asynchronous execution phù hợp. Sự kiện `StockReserved` được phát **trong thân listener**, có thể tới observer trước khi transaction ghi reservation commit.
+In real code, add the appropriate imports: `UUID`, `JdbcTemplate`, `ApplicationEventPublisher`, `@Service`, `@Component`, `@Transactional`, `@ApplicationModuleListener`, and `CheckoutPlaced` from `checkout`. `@ApplicationModuleListener` executes post-commit in its own transaction and supports asynchronous processing; the application must configure async execution appropriately. `StockReserved` is published **inside the listener body** and can reach observers before the reservation-writing transaction commits.
 
-Fixture mỗi test chỉ cần một `UUID` mới, một SKU và `quantity = 1`, thay vì nạp toàn bộ catalog. Chỉ thêm dữ liệu nếu luật nghiệp vụ/khóa ngoại bắt buộc. Tối ưu fixture là **giảm chi phí không liên quan**, không vô hiệu hóa constraint, trigger hoặc transaction cần kiểm chứng.
+Each test fixture needs only one fresh `UUID`, one SKU, and `quantity = 1`, rather than loading the entire catalog. Add more rows only if business rules or foreign keys demand them. Fixture optimization means **eliminating unrelated overhead**, not disabling constraints, triggers, or transactions under test.
 
-## 6. Dùng `PublishedEvents` giữ bằng chứng phát sự kiện
+## 6. Using `PublishedEvents` to Preserve Event-Publication Evidence
 
-Test đầu tiên đặt tại `demo.store.checkout`. Nó không cần khởi động module `inventory` để chứng minh producer tạo đúng **một sự kiện** cho checkout mới:
+Place the first test in `demo.store.checkout`. It does not need to boot `inventory` to prove the producer emits exactly **one event** for a new checkout:
 
 ```java
 package demo.store.checkout;
@@ -215,13 +215,13 @@ class CheckoutPublicationTest {
 }
 ```
 
-`PublishedEvents` xác minh hợp đồng **phát event**, không chứng minh consumer đã hoàn tất. Correlation ID ngăn test khớp nhầm event từ lượt trước hoặc tác vụ nền. Nếu `CheckoutService` phát trùng sự kiện, số lượng khác 1 và test thất bại; nếu bị bỏ lời gọi `publishEvent`, kết quả là 0.
+`PublishedEvents` verifies the **event-emission** contract, not consumer completion. The correlation ID keeps the test from matching events emitted by earlier runs or background tasks. If `CheckoutService` publishes duplicate events, the count differs from 1 and the test fails; if `publishEvent` is omitted, the count is 0.
 
-Không thêm nhiều assertion về từng field của cùng event trừ khi những field đó là hợp đồng công khai có nguy cơ bị thay đổi. Nếu payload phải giữ chính xác `sku`/`quantity`, assert các field này trong cùng test; không cần thêm một test Spring context mới chỉ để kiểm tra một getter.
+Avoid adding repetitive tests asserting individual fields of the same event unless those fields belong to a public contract at risk of regression. If the payload must carry exact `sku`/`quantity` values, assert them inside this same test; never spin up another Spring context test just to verify a getter.
 
-## 7. Một integration test chứng minh kết quả đã commit
+## 7. An Integration Test Proving Committed State
 
-Test thứ hai đặt tại `demo.store.inventory`, cần `checkout` là dependency trực tiếp. `Scenario` chờ đúng sự kiện kết quả; JDBC/Awaitility kiểm chứng **dữ liệu mà giao dịch khác có thể đọc được**:
+Place the second test in `demo.store.inventory`, which requires `checkout` as a direct dependency. `Scenario` awaits the matching outcome event; JDBC/Awaitility verifies **data readable by another transaction**:
 
 ```java
 package demo.store.inventory;
@@ -270,24 +270,24 @@ class ReservationFlowTest {
 }
 ```
 
-Hai điều kiện **không trùng nhau**: `Scenario` chứng minh listener đã đi đến mốc phát `StockReserved`, còn query sau commit chứng minh đúng một hàng với dữ liệu mong đợi. Không đặt `@Transactional` trên test event flow: transaction bao quanh test có thể chưa commit khi listener `AFTER_COMMIT` cần chạy. Không dùng `Thread.sleep(1000)`; chờ trạng thái với timeout xác định giúp fail đúng nếu consumer bị kẹt hoặc rollback.
+These two checks **do not overlap**: `Scenario` proves the listener reached `StockReserved` publication, whereas the post-commit query proves one row exists with the expected values. Never put `@Transactional` on the event-flow test: a wrapping test transaction may remain uncommitted when the `AFTER_COMMIT` listener needs to run. Never use `Thread.sleep(1000)`; polling state with a bounded timeout fails accurately if the consumer hangs or rolls back.
 
-Nếu ứng dụng thực tế không có event kết quả, có thể dùng `Scenario` để chờ **state change** thay thế, miễn là assertion cuối vẫn kiểm tra dữ liệu đã commit. Chỉ bổ sung test tích hợp toàn ứng dụng nếu flow còn đi qua HTTP, security filter, Kafka hoặc thành phần mà module slice hiện tại không khởi động.
+If the real application emits no outcome event, `Scenario` can wait on a **state change** instead, provided the final assertion checks committed data. Add a full-application integration test only when the flow also traverses HTTP, security filters, Kafka, or components excluded from the current module slice.
 
-## 8. Tối ưu database, context và việc dọn dữ liệu
+## 8. Optimizing Databases, Contexts, and Data Cleanup
 
-Những thay đổi dưới đây thường giảm thời gian suite mà không làm mất bằng chứng:
+These improvements generally trim suite duration without sacrificing evidence:
 
-| Chi phí đang cao | Cải tiến phù hợp | Giữ lại điều gì? |
+| High cost area | Appropriate improvement | What is preserved? |
 | --- | --- | --- |
-| Bootstrap Spring context nhiều lần | Giữ cấu hình test nhất quán để Spring Test Context Cache tái dùng; tránh `@DirtiesContext` tràn lan | Cùng bean thật và cùng module boundary |
-| Fixture nặng | Chỉ seed hàng bắt buộc, `UUID` riêng từng lượt, cleanup sau test | Constraint và dữ liệu cần cho nhánh nghiệp vụ |
-| Mở container cho từng method | Với Testcontainers, dùng container có scope class hoặc chung job khi isolation cho phép | Cùng engine/SQL semantics nếu đó là rủi ro cần kiểm tra |
-| Chạy H2 cho SQL đặc thù PostgreSQL | Chọn PostgreSQL Testcontainers cho các test SQL/transaction quan trọng | Hợp đồng database production |
-| Chờ bằng thời gian cố định | Dùng `Scenario`/Awaitility chờ điều kiện cụ thể | Bằng chứng sự kiện hoặc state đã xảy ra |
-| Context rộng cho từng service | Dùng `@ApplicationModuleTest` hoặc JUnit thuần cho luật không cần Spring | Phụ thuộc runtime thật ở ranh giới cần kiểm tra |
+| Repeated Spring context bootstraps | Keep test configs uniform for Spring Test Context Cache reuse; avoid rampant `@DirtiesContext` | Same real beans and module boundaries |
+| Heavy fixtures | Seed only required rows, unique `UUID` per run, post-test cleanup | Constraints and data needed by business branches |
+| Starting a container per method | With Testcontainers, scope containers per class or job when isolation allows | Identical engine/SQL semantics when under test |
+| Running H2 for PostgreSQL-specific SQL | Use PostgreSQL Testcontainers for critical SQL/transaction tests | Production database contract |
+| Fixed sleep waits | Use `Scenario`/Awaitility waiting on explicit conditions | Proof the event or state occurred |
+| Wide context per service | Use `@ApplicationModuleTest` or plain JUnit for Spring-free rules | Real runtime dependencies at verified boundaries |
 
-Không dùng H2 để tuyên bố đã kiểm chứng hành vi PostgreSQL-specific (isolation, lock, type, SQL dialect). Một cấu hình PostgreSQL Testcontainers minh họa cho **test tích hợp cần engine thật** với Spring Boot hỗ trợ `@ServiceConnection`:
+Never claim H2 validates PostgreSQL-specific behavior (isolation, locks, types, SQL dialects). Illustrative PostgreSQL Testcontainers configuration for **integration tests needing the real engine** using Spring Boot's `@ServiceConnection`:
 
 ```java
 @Testcontainers
@@ -301,30 +301,30 @@ class ReservationPostgresIT {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Các test dựa trên datasource được Boot nối tới container này.
+    // Tests rely on the datasource wired by Boot to this container.
 }
 ```
 
-Cấu hình này cần dependency `spring-boot-testcontainers`, Testcontainers PostgreSQL và JUnit Jupiter. Trong một project, chọn **một chính sách vòng đời container** phù hợp pipeline và tránh thay đổi property/profile tùy tiện giữa class vì có thể làm context cache không tái sử dụng.
+This configuration requires `spring-boot-testcontainers`, Testcontainers PostgreSQL, and JUnit Jupiter. Within a project, choose **one container lifecycle policy** suited to the pipeline and avoid arbitrary property/profile differences across classes that break context-cache reuse.
 
-Giữ trạng thái dữ liệu sạch giữa test; với event xử lý bất đồng bộ, không dựa vào rollback của transaction ở thread JUnit để dọn những thay đổi đã commit ở thread listener. Dùng ID riêng và cleanup sau khi listener kết thúc hoặc tạo database/schema riêng cho test.
+Keep data state clean between tests; with async event handling, never rely on rolling back the JUnit thread's transaction to clean up rows committed on the listener thread. Use unique IDs and clean up after the listener completes, or isolate tests into dedicated databases/schemas.
 
-## 9. Chia quality gate theo chi phí và đo hiệu quả tối ưu
+## 9. Tiering Quality Gates by Cost and Measuring Optimization Impact
 
-Một pipeline hợp lý có hai tầng bằng chứng:
+A sensible pipeline has two tiers of evidence:
 
 ```mermaid
 flowchart TD
-    A["Pull request"] --> B["JUnit kiến trúc: ApplicationModules.verify()"]
+    A["Pull request"] --> B["Architecture JUnit: ApplicationModules.verify()"]
     B --> C["Module tests: PublishedEvents + Scenario/state"]
-    C --> D{"Đủ bằng chứng bắt buộc?"}
-    D -->|Không| E["Fail gate và lưu log/assertion"]
-    D -->|Có| F["Cho phép review/merge"]
-    F --> G["Job tích hợp rộng/định kỳ khi cần"]
-    G --> H["DB thật, broker, concurrency, báo cáo xu hướng"]
+    C --> D{"Required evidence met?"}
+    D -->|No| E["Fail gate and capture logs/assertions"]
+    D -->|Yes| F["Allow review/merge"]
+    F --> G["Broader / scheduled integration job as needed"]
+    G --> H["Real DB, broker, concurrency, trend reports"]
 ```
 
-Lệnh minh họa nếu project dùng Gradle và ba test đều thuộc task `test`:
+Illustrative command if the project uses Gradle and all three tests belong to the `test` task:
 
 ```bash
 ./gradlew test --tests '*ModuleBoundaryTest' \
@@ -332,25 +332,25 @@ Lệnh minh họa nếu project dùng Gradle và ba test đều thuộc task `te
   --tests '*ReservationFlowTest'
 ```
 
-Trên Windows PowerShell, viết lệnh một dòng nếu không dùng Bash. Nếu project tách các test tích hợp sang task `integrationTest`, cấu hình CI chạy đúng task thực tế; ví dụ trên **không tự tạo** một task. PR phải giữ gate kiến trúc và outcome quan trọng; job mở rộng chạy khi đổi transaction, SQL, hạ tầng sự kiện, hoặc theo lịch nếu quá tốn chi phí.
+On Windows PowerShell, write the command on one line if not using Bash. If the project splits integration tests into an `integrationTest` task, configure CI to run the actual tasks used; the example above **does not create** a task automatically. Pull requests must retain the architecture gate and core outcomes; broader jobs run when transactions, SQL, or event infrastructure change—or on a schedule if very expensive.
 
-Lưu duration theo class, số lần tạo context, số container khởi động, timeout và số lần fail ngẫu nhiên của cùng revision. So sánh ở cùng runner/JVM/database, ưu tiên cải thiện tốc độ và độ ổn định của percentile thời gian **toàn suite**. Không giảm timeout xuống rất thấp chỉ để “làm test nhanh”: cách đó biến nhiễu lịch chạy CI thành lỗi giả.
+Record per-class duration, context creations, container startups, timeouts, and intermittent failures for the same revision. Compare across identical runner/JVM/database environments, prioritizing speed and stability of **full-suite** duration percentiles. Never slash timeouts to absurdly low values just to “make tests faster”: that turns CI scheduling jitter into false failures.
 
-## 10. Checklist kiểm chứng sau tối ưu
+## 10. Post-Optimization Verification Checklist
 
-Sau khi rút gọn suite, dùng bảng sau để duyệt thay đổi:
+After streamlining the suite, review changes against this table:
 
-| Kiểm tra thực hành | Điều kiện đạt | Tình huống cố ý làm hỏng để xác minh assertion |
+| Practical check | Pass criterion | Intentional breakage to verify assertions |
 | --- | --- | --- |
-| Ranh giới module | `ApplicationModules.verify()` pass | Thêm một import trái quy tắc từ module nội bộ; gate phải fail |
-| Event producer | Có đúng một `CheckoutPlaced` với ID mới | Bỏ `publishEvent`; test producer phải fail |
-| Event consumer | `StockReserved` đúng correlation ID | Vô hiệu listener; test consumer phải timeout/fail |
-| State đã commit | Một reservation đúng SKU, quantity, ID | Bỏ `jdbc.update` hoặc gây rollback; query phải fail |
-| Fixture | Mỗi test có ID riêng, không phụ thuộc thứ tự | Chạy test lặp/thay thứ tự vẫn cho cùng kết quả |
-| Module bootstrap | Chỉ mở rộng module khi có dependency thật | Thử mode gọn hơn; test phải fail rõ nếu thiếu bean hợp lệ |
-| Database | Đúng engine khi kiểm chứng SQL/transaction đặc thù | Không coi kết quả H2 là bằng chứng cho PostgreSQL |
-| Vận hành CI | Log, test report và bằng chứng lỗi dễ truy tìm | Cố ý làm một assertion fail, kiểm tra report chỉ ra ID và điều kiện |
+| Module boundaries | `ApplicationModules.verify()` passes | Add an illegal internal-module import; gate must fail |
+| Event producer | One `CheckoutPlaced` with fresh ID | Remove `publishEvent`; producer test must fail |
+| Event consumer | `StockReserved` matches correlation ID | Disable listener; consumer test must time out/fail |
+| Committed state | One reservation matching SKU, quantity, ID | Remove `jdbc.update` or force rollback; query must fail |
+| Fixtures | Unique ID per test, order-independent | Repeat/reorder tests; results remain identical |
+| Module bootstrap | Expand scope only for real dependencies | Try a narrower mode; test must fail clearly if real beans are missing |
+| Database | Right engine when testing vendor SQL/transactions | Never treat H2 passes as PostgreSQL proof |
+| CI operations | Logs, reports, and failure evidence are traceable | Intentionally break an assertion; verify report shows ID and condition |
 
-Khi thử “cố ý làm hỏng”, thực hiện trong một thay đổi tạm rồi **hoàn nguyên** trước khi commit; đây là kiểm tra chất lượng assertion, không phải yêu cầu đưa lỗi vào code chính. Nếu hai test thất bại vì cùng một nguyên nhân nhưng kiểm tra cùng một bất biến, cân nhắc hợp nhất. Nếu chúng thất bại vì **hai hợp đồng khác nhau**, giữ cả hai dù có thêm một ít chi phí.
+When testing “intentional breakage,” do so in a temporary edit and **revert** before committing; this audits assertion quality, not a request to introduce bugs. If two tests fail for the exact same reason while verifying the exact same invariant, consider merging them. If they fail for **two different contracts**, keep both even if that costs a little extra runtime.
 
-Kết quả mong đợi của bài: bộ kiểm thử gọn hơn ở số context, fixture và thao tác chờ; vẫn có bằng chứng độc lập về **kiến trúc hợp lệ, sự kiện phát đúng và trạng thái nghiệp vụ đã commit**. Chỉ đánh dấu tối ưu hoàn thành khi cả ba bằng chứng còn chạy được trong quality gate CI và số liệu thời gian suite được đo lại.
+Expected outcome of this lesson: a test suite leaner in context count, fixtures, and waits, while preserving independent evidence of **valid architecture, accurate event publication, and committed business state**. Mark optimization complete only once all three forms of evidence still run inside CI quality gates and suite timings have been re-measured.

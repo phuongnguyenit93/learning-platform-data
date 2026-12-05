@@ -1,59 +1,59 @@
-# Viết test hypermedia cho Spring HATEOAS
+# Writing Hypermedia Tests for Spring HATEOAS
 
-Một API có thể trả HTTP 200 và JSON hợp lệ nhưng vẫn phá vỡ hợp đồng hypermedia: thiếu link `self`, relation đổi tên ngoài ý muốn, action vẫn xuất hiện sau khi đơn hàng đã bị hủy, hoặc link `next` dẫn tới trang không tồn tại. Test chỉ kiểm tra status code và vài field dữ liệu sẽ không phát hiện được những lỗi này.
+An API can return HTTP 200 and valid JSON while still breaking its hypermedia contract: a missing `self` link, an accidentally renamed relation, an action still appearing after an order is cancelled, or a `next` link leading to a non-existent page. Tests that only check status codes and a few data fields will not catch these bugs.
 
-Dự án này yêu cầu xây dựng bộ kiểm thử cho một Orders API dùng Spring HATEOAS và HAL. Bạn sẽ kiểm tra relation, href, điều kiện xuất hiện action, collection và pagination links, content negotiation, lỗi Problem Details, đồng thời theo link do server trả về để đi tiếp trong workflow.
+This project asks you to build a test suite for an Orders API using Spring HATEOAS and HAL. You will test relations, hrefs, action visibility conditions, collection and pagination links, content negotiation, Problem Details errors, and follow links returned by the server to advance through workflows.
 
-Mục tiêu là tạo một bộ test mô tả được cách client khám phá và sử dụng API. Khi route nội bộ thay đổi nhưng relation và hành vi điều hướng vẫn đúng, test vẫn phải tiếp tục thành công.
+The goal is to create a test suite that describes how clients discover and use the API. When internal routes change while relations and navigation behavior stay valid, tests should continue to pass.
 
-## 1. Mục tiêu dự án
+## 1. Project Goals
 
-Xây dựng test suite cho API quản lý đơn hàng với các khả năng sau:
+Build a test suite for the order management API with the following capabilities:
 
-- Client bắt đầu từ API root và khám phá collection đơn hàng.
-- Client mở một đơn hàng thông qua link được cung cấp.
-- Representation của đơn hàng có `self`, link về collection và các quan hệ phù hợp.
-- Link action chỉ xuất hiện khi trạng thái và quyền cho phép.
-- Client theo link action để thực hiện thao tác hủy đơn.
-- Collection có pagination links đúng với trang hiện tại.
-- API trả representation HAL khi client yêu cầu media type tương ứng.
-- Lỗi nghiệp vụ trả Problem Details có type URI ổn định.
-- Test lấy href từ response và theo link đó thay vì tự ghép route.
+- Clients start from the API root and discover the orders collection.
+- Clients open an order through the provided link.
+- Order representations include `self`, a link back to the collection, and appropriate relationships.
+- Action links only appear when state and permissions allow.
+- Clients follow the action link to execute order cancellation.
+- Collections include pagination links accurate for the current page.
+- The API returns HAL representations when clients request the matching media type.
+- Business errors return Problem Details with a stable `type` URI.
+- Tests extract hrefs from responses and follow those links rather than constructing routes manually.
 
-Sau khi hoàn thành, một thay đổi URL như `/orders/{id}` thành `/api/orders/{id}` không nên buộc bạn sửa mọi test chỉ vì chuỗi URL đã đổi. Test cần tập trung vào relation và hành vi của link.
+Once complete, a URL change such as `/orders/{id}` to `/api/orders/{id}` should not force you to fix every test simply because the URL string changed. Tests should focus on relations and link behavior.
 
-## 2. Bối cảnh nghiệp vụ
+## 2. Business Context
 
-API quản lý đơn hàng có các trạng thái:
+The order management API has the following states:
 
-| Trạng thái | Ý nghĩa | Action có thể xuất hiện |
+| State | Meaning | Action that may appear |
 |---|---|---|
-| `NEW` | Đơn vừa được tạo | `cancel` |
-| `AWAITING_PAYMENT` | Chờ thanh toán | `pay`, có thể `cancel` |
-| `PAID` | Đã thanh toán | `ship` |
-| `SHIPPED` | Đang giao | `track`, `confirm-delivery` |
-| `DELIVERED` | Đã giao | `request-return`, `invoice` |
-| `CANCELLED` | Đã hủy | Không còn action hủy |
+| `NEW` | Order was just created | `cancel` |
+| `AWAITING_PAYMENT` | Awaiting payment | `pay`, optionally `cancel` |
+| `PAID` | Paid | `ship` |
+| `SHIPPED` | In transit | `track`, `confirm-delivery` |
+| `DELIVERED` | Delivered | `request-return`, `invoice` |
+| `CANCELLED` | Cancelled | No cancel action |
 
-Đây là workflow mẫu để làm bài. Quy tắc thực tế phải được xác định từ domain policy của ứng dụng.
+This is a sample workflow for the exercise. Real rules must be determined from your application's domain policy.
 
-Các endpoint được dùng trong dự án:
+Endpoints used in the project:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 |---|---|
-| `GET /api` | Entry point của API |
-| `GET /api/orders` | Danh sách đơn hàng có phân trang |
-| `GET /api/orders/{id}` | Representation của một đơn hàng |
-| `POST /api/orders/{id}/cancel` | Hủy đơn nếu điều kiện cho phép |
-| `GET /api/orders/{id}/invoice` | Xem hóa đơn khi khả dụng |
+| `GET /api` | API entry point |
+| `GET /api/orders` | Paginated list of orders |
+| `GET /api/orders/{id}` | Single order representation |
+| `POST /api/orders/{id}/cancel` | Cancel an order if conditions allow |
+| `GET /api/orders/{id}/invoice` | View invoice when available |
 
-Test không được coi những route trên là kiến thức client phải tự biết. Chúng là mapping phía server để tạo link. Client bắt đầu từ `/api`, đọc relation, sau đó sử dụng href được trả về.
+Tests must not treat those routes as knowledge clients have to know beforehand. They are server-side mappings used to generate links. Clients start from `/api`, read relations, and then use the returned hrefs.
 
-## 3. Hợp đồng hypermedia cần kiểm thử
+## 3. Hypermedia Contract to Test
 
-### 3.1. API root
+### 3.1. API Root
 
-API root công bố link tới collection:
+The API root exposes a link to the collection:
 
 ~~~json
 {
@@ -68,9 +68,9 @@ API root công bố link tới collection:
 }
 ~~~
 
-`https://api.example.test/rels/orders` là extension relation mà client sử dụng để khám phá collection. Ứng dụng cần công bố ý nghĩa của relation này trong tài liệu API hoặc tại URI relation.
+`https://api.example.test/rels/orders` is an extension relation that clients use to discover the collection. The application should document the meaning of this relation in API documentation or at the relation URI itself.
 
-API root phải dùng cùng relation constant với assembler để tránh hai entry point công bố hai tên khác nhau:
+The API root must use the same relation constant as the assembler so two entry points do not advertise two different names:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -96,9 +96,9 @@ class ApiRootController {
 }
 ~~~
 
-### 3.2. Order representation
+### 3.2. Order Representation
 
-Đơn hàng ở trạng thái `NEW` và actor có quyền hủy có thể trả:
+An order in `NEW` state where the actor has cancellation permission may return:
 
 ~~~json
 {
@@ -119,7 +119,7 @@ class ApiRootController {
 }
 ~~~
 
-Đơn hàng ở trạng thái `DELIVERED` không được công bố link hủy:
+An order in `DELIVERED` state must not expose the cancellation link:
 
 ~~~json
 {
@@ -140,11 +140,11 @@ class ApiRootController {
 }
 ~~~
 
-Test cần xác nhận link `order-cancellation` vắng mặt ở trạng thái không cho phép. Chỉ kiểm tra link xuất hiện ở trạng thái `NEW` là chưa đủ; cần test cả trường hợp phủ định.
+Tests must assert that the `order-cancellation` link is absent in disallowed states. Testing only that the link appears in `NEW` state is insufficient; negative cases must also be tested.
 
-### 3.3. Collection representation
+### 3.3. Collection Representation
 
-Collection có link điều hướng và embedded items:
+The collection includes navigation links and embedded items:
 
 ~~~json
 {
@@ -181,11 +181,11 @@ Collection có link điều hướng và embedded items:
 }
 ~~~
 
-Test phải kiểm tra relation `next` xuất hiện khi còn trang tiếp theo, không xuất hiện ở trang cuối và href giữ lại các bộ lọc có ảnh hưởng tới kết quả.
+Tests must verify that the `next` relation appears when another page exists, does not appear on the last page, and its href preserves filters affecting the result.
 
-### 3.4. Action thành công và lỗi nghiệp vụ
+### 3.4. Successful Actions and Business Errors
 
-Khi hủy đơn thành công, response phản ánh trạng thái mới. Link hủy không còn xuất hiện:
+When order cancellation succeeds, the response reflects the new state. The cancellation link no longer appears:
 
 ~~~json
 {
@@ -203,7 +203,7 @@ Khi hủy đơn thành công, response phản ánh trạng thái mới. Link h�
 }
 ~~~
 
-Nếu client cố hủy đơn đã giao, API trả Problem Details:
+If a client attempts to cancel an already delivered order, the API returns Problem Details:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -219,13 +219,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Test kiểm tra `type` vì đây là định danh problem type ổn định. Không kiểm tra toàn bộ câu `detail` nếu nội dung đó có thể được dịch hoặc cải thiện mà không thay đổi semantics.
+Tests check `type` because it is the stable problem type identifier. Do not assert the entire `detail` sentence if that text may be translated or refined without changing semantics.
 
-## 4. Chuẩn bị test dependencies
+## 4. Preparing Test Dependencies
 
-Dự án cần Spring Boot test support, Spring MVC Test và Spring Security Test nếu action phụ thuộc quyền.
+The project needs Spring Boot test support, Spring MVC Test, and Spring Security Test if actions depend on permissions.
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 dependencies {
@@ -234,15 +234,15 @@ dependencies {
 }
 ~~~
 
-Nếu ứng dụng dùng Spring Boot 3.4 trở lên, có thể dùng `@MockitoBean` để thay bean bằng mock trong test context. Với phiên bản cũ hơn, dùng `@MockBean` tương ứng.
+If the application uses Spring Boot 3.4 or later, you can use `@MockitoBean` to replace beans with mocks in the test context. For older versions, use `@MockBean` accordingly.
 
-Không cần database thật cho các contract test ở web slice nếu query service đã được mock. Có thể bổ sung integration test với database test riêng khi cần xác nhận query, transaction hoặc mapping persistence.
+No real database is needed for web-slice contract tests when the query service is mocked. You can add separate integration tests with a test database when verifying queries, transactions, or persistence mappings.
 
-## 5. Chuẩn bị representation và assembler
+## 5. Preparing Representations and Assembler
 
-Test phải kiểm tra một contract có ý nghĩa. Trước hết, tạo model và assembler có relation ổn định.
+Tests must verify a meaningful contract. First, create models and an assembler with stable relations.
 
-Ví dụ view model:
+Example view model:
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -256,7 +256,7 @@ public record OrderView(
 ) {}
 ~~~
 
-Assembler tạo self link, collection link và action link theo policy:
+The assembler creates `self` links, collection links, and policy-driven action links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -326,9 +326,9 @@ class OrderModelAssembler
 }
 ~~~
 
-`OrderActionPolicy` nên trả lời liệu actor hiện tại có thể thực hiện action trong trạng thái hiện tại hay không. Endpoint `POST /cancel` vẫn phải kiểm tra authorization và trạng thái khi nhận request. Việc không công bố link không thay thế kiểm soát truy cập.
+`OrderActionPolicy` should answer whether the current actor can perform an action in the current state. The `POST /cancel` endpoint must still check authorization and state when receiving a request. Omitting a link does not replace access control.
 
-Ví dụ policy nhỏ cho bài thực hành:
+Small example policy for this hands-on exercise:
 
 ~~~java
 @Component
@@ -347,11 +347,11 @@ class OrderActionPolicy {
 }
 ~~~
 
-## 6. Tổ chức test slice bằng MockMvc
+## 6. Organizing Web Slice Tests with MockMvc
 
-Dùng `@WebMvcTest` để kiểm thử controller, assembler, serialization và HTTP response mà không khởi động toàn bộ ứng dụng.
+Use `@WebMvcTest` to test controllers, assemblers, serialization, and HTTP responses without booting the entire application.
 
-Ví dụ khung test:
+Example test skeleton:
 
 ~~~java
 import static org.mockito.BDDMockito.given;
@@ -426,13 +426,13 @@ class OrderHypermediaContractTest {
 }
 ~~~
 
-Tùy cấu hình ứng dụng, test slice có thể cần import security configuration, controller advice hoặc hypermedia configuration riêng. Chỉ import những thành phần cần thiết để kiểm thử contract; không biến test slice thành một bản sao của toàn bộ application context.
+Depending on application setup, the test slice may need to import security configuration, controller advice, or custom hypermedia configuration. Import only the components needed to test the contract; do not turn a test slice into a replica of the full application context.
 
-Nếu dự án đang dùng Spring Framework trước khi có `@MockitoBean`, thay bằng `@MockBean` và import annotation tương ứng.
+If the project uses a Spring Framework version prior to `@MockitoBean`, replace it with `@MockBean` and import the corresponding annotation.
 
-## 7. Test entry point và điều hướng tới collection
+## 7. Testing the Entry Point and Navigating to the Collection
 
-Test đầu tiên xác nhận API root trả HAL và có relation `orders`.
+The first test verifies that the API root returns HAL and contains the `orders` relation.
 
 ~~~java
 @Test
@@ -449,7 +449,7 @@ void rootExposesOrdersRelation() throws Exception {
 }
 ~~~
 
-Tiếp theo, không hard-code collection path trong bước điều hướng. Đọc href từ response root rồi gọi link đó:
+Next, do not hardcode the collection path in the navigation step. Read the href from the root response and call that link:
 
 ~~~java
 import java.net.URI;
@@ -484,13 +484,13 @@ void followsOrdersLinkFromApiRoot() throws Exception {
 }
 ~~~
 
-MockMvc hỗ trợ request builder nhận `URI`. Khi dùng href tuyệt đối do link builder tạo, test có thể theo chính URI đó. Nếu ứng dụng có context path hoặc reverse proxy, hãy cấu hình test request tương ứng.
+MockMvc supports request builders accepting a `URI`. When using absolute hrefs generated by the link builder, tests can follow that exact URI. If the application has a context path or reverse proxy, configure test requests accordingly.
 
-Test này kiểm tra khả năng khám phá: client biết collection thông qua root relation. Nếu server đổi mapping và link builder tạo href mới, test vẫn theo link được công bố.
+This test checks discoverability: clients learn about the collection through the root relation. If the server changes mappings and the link builder emits a new href, the test still follows the published link.
 
-## 8. Test item representation và relation bắt buộc
+## 8. Testing Item Representation and Required Relations
 
-Tạo fixture cho một đơn hàng `NEW`:
+Create a fixture for a `NEW` order:
 
 ~~~java
 @Test
@@ -522,18 +522,18 @@ void orderRepresentationContainsRequiredLinks() throws Exception {
 }
 ~~~
 
-Ngoài sự tồn tại, hãy kiểm tra href trỏ tới đúng resource. Dùng matcher kiểm tra suffix path hoặc parse URI để kiểm tra path:
+Beyond existence, verify that the href points to the right resource. Use a path-suffix matcher or parse the URI to inspect the path:
 
 ~~~java
 .andExpect(jsonPath("$._links.self.href")
     .value(org.hamcrest.Matchers.endsWith("/api/orders/42")));
 ~~~
 
-Không nên kiểm tra cả host `localhost` hoặc port ngẫu nhiên nếu môi trường test không cố định các giá trị đó. Nếu host là một phần của contract sau reverse proxy, hãy viết test riêng cho forwarded headers và cấu hình proxy.
+Avoid checking full `localhost` hosts or random ports if the test environment does not fix those values. If host handling behind a reverse proxy is part of the contract, write dedicated tests for forwarded headers and proxy configuration.
 
-## 9. Test action link theo trạng thái
+## 9. Testing Action Links by State
 
-Đơn hàng mới có thể hủy:
+A new order can be cancelled:
 
 ~~~java
 @Test
@@ -561,7 +561,7 @@ void exposesCancelRelationWhenOrderCanBeCancelled() throws Exception {
 }
 ~~~
 
-Đơn hàng đã giao không thể hủy:
+A delivered order cannot be cancelled:
 
 ~~~java
 @Test
@@ -590,11 +590,11 @@ void doesNotExposeCancelRelationForDeliveredOrder() throws Exception {
 }
 ~~~
 
-Nếu relation được rút gọn bằng CURIE, JSON key thực tế có thể là tên CURIE thay vì URI đầy đủ. Test phải dùng đúng representation đã cấu hình và cần có test xác nhận CURIE declaration được công bố.
+If relations are shortened using CURIEs, the actual JSON key may be the CURIE name instead of the full URI. Tests must match the configured representation and include a test verifying the CURIE declaration is published.
 
-Không chỉ kiểm tra `cancel` xuất hiện. Test phủ định bảo vệ contract khỏi việc vô tình công bố action trong trạng thái không hợp lệ.
+Do not only assert that `cancel` appears. Negative tests protect the contract against accidentally exposing actions in invalid states.
 
-Thêm test actor không có quyền. Ví dụ method-level `@WithMockUser` ghi đè authority ở class-level:
+Add a test for an unauthorized actor. For example, method-level `@WithMockUser` overrides class-level authorities:
 
 ~~~java
 @Test
@@ -617,9 +617,9 @@ void doesNotExposeCancelRelationForReadOnlyActor() throws Exception {
 }
 ~~~
 
-## 10. Test theo action link để thực hiện workflow
+## 10. Testing Workflow Execution by Following Action Links
 
-Một test tốt không tự tạo URL action. Nó đọc link từ representation, rồi gọi URI đó.
+A good test does not construct the action URL itself. It reads the link from the representation and calls that URI.
 
 ~~~java
 import java.net.URI;
@@ -678,9 +678,9 @@ void followsCancelLinkAndReceivesUpdatedRepresentation() throws Exception {
 }
 ~~~
 
-Trong test class, `@WithMockUser` tạo principal đã xác thực; `.with(csrf())` gắn CSRF token cho POST. Nếu ứng dụng dùng cơ chế xác thực khác, hãy thay annotation hoặc request post-processor cho phù hợp.
+In the test class, `@WithMockUser` establishes an authenticated principal; `.with(csrf())` attaches a CSRF token for POST. If the application uses another authentication mechanism, adjust the annotation or request post-processor accordingly.
 
-Thêm một test gọi thẳng action bằng actor thiếu quyền và xác nhận server từ chối request. Test này chứng minh endpoint được bảo vệ độc lập với việc assembler có công bố link hay không.
+Add a test calling the action directly with an actor lacking permission and verify the server rejects the request. This test proves the endpoint is protected independently of whether the assembler advertises the link.
 
 ~~~java
 import static org.mockito.Mockito.never;
@@ -701,11 +701,11 @@ void cancelEndpointRejectsReadOnlyActor() throws Exception {
 }
 ~~~
 
-HAL link thông thường không tự mô tả HTTP method hoặc request body. Test dùng POST vì contract của action endpoint quy định như vậy. Nếu client cần khám phá method và input schema từ representation, hãy kiểm thử affordance hoặc media type như HAL-FORMS; đừng suy luận method chỉ từ tên relation.
+A plain HAL link does not self-describe the HTTP method or request body. The test uses POST because the action endpoint contract specifies it. If clients need to discover methods and input schemas from the representation, test affordances or a media type like HAL-FORMS; do not infer methods solely from relation names.
 
-## 11. Test collection và embedded relation
+## 11. Testing Collections and Embedded Relations
 
-Khi API trả collection, cần kiểm tra cả relation collection và self link của từng item.
+When the API returns a collection, test both the collection relation and each item's `self` link.
 
 ~~~java
 @Test
@@ -728,9 +728,9 @@ void collectionEmbedsOrdersAndEachOrderHasSelfLink() throws Exception {
 }
 ~~~
 
-Relation `orders` trong `_embedded` phụ thuộc relation provider và cấu hình `@Relation` của type được serialize. Nếu test nhận `orderViews` hoặc một tên khác ngoài ý muốn, hãy sửa cấu hình relation thay vì sửa test để chấp nhận tên ngẫu nhiên.
+The `orders` relation inside `_embedded` depends on the relation provider and `@Relation` configuration on the serialized type. If the test receives `orderViews` or another unexpected name, fix the relation configuration instead of editing the test to accept an arbitrary name.
 
-Cần có test collection rỗng:
+Include an empty collection test:
 
 ~~~java
 @Test
@@ -747,19 +747,19 @@ void emptyCollectionStillExposesNavigationLinks() throws Exception {
 }
 ~~~
 
-Collection rỗng vẫn cần link self và link điều hướng phù hợp. Client phải có thể tiếp tục khám phá API dù chưa có item nào.
+An empty collection still needs a `self` link and appropriate navigation links. Clients must be able to keep exploring the API even when no items exist yet.
 
-## 12. Test pagination links
+## 12. Testing Pagination Links
 
-Với endpoint phân trang, nên kiểm tra ít nhất ba tình huống:
+For paginated endpoints, test at least three scenarios:
 
-| Tình huống | Relation cần kiểm tra |
+| Scenario | Relations to check |
 |---|---|
-| Trang đầu và còn trang sau | `self`, `next`, `last`; thường có `first` |
-| Trang giữa | `self`, `prev`, `next`, `first`, `last` |
-| Trang cuối | `self`, `prev`, `first`, không có `next` |
+| First page with more pages | `self`, `next`, `last`; usually `first` |
+| Middle page | `self`, `prev`, `next`, `first`, `last` |
+| Last page | `self`, `prev`, `first`, no `next` |
 
-Ví dụ trang đầu:
+First page example:
 
 ~~~java
 @Test
@@ -781,7 +781,7 @@ void firstPageContainsNextLink() throws Exception {
 }
 ~~~
 
-Trang cuối không có next:
+Last page has no next:
 
 ~~~java
 @Test
@@ -803,7 +803,7 @@ void lastPageDoesNotContainNextLink() throws Exception {
 }
 ~~~
 
-Trang giữa cần cả prev và next:
+Middle page needs both prev and next:
 
 ~~~java
 @Test
@@ -826,20 +826,20 @@ void middlePageContainsPreviousAndNextLinks() throws Exception {
 }
 ~~~
 
-Trong ví dụ, `pageOfOrders(...)` là fixture helper tạo một `Page<OrderView>` có metadata tương ứng. Hãy dùng `PageImpl` hoặc factory của dự án để tạo page có `totalElements`, `totalPages` và `number` đúng.
+In the examples, `pageOfOrders(...)` is a fixture helper creating a `Page<OrderView>` with the matching metadata. Use `PageImpl` or your project's factory to create a page with accurate `totalElements`, `totalPages`, and `number`.
 
-Nếu endpoint hỗ trợ filter như `status=PAID`, test href của `next` phải giữ filter:
+If the endpoint supports filters such as `status=PAID`, test that the `next` href preserves the filter:
 
 ~~~java
 .andExpect(jsonPath("$._links.next.href")
     .value(org.hamcrest.Matchers.containsString("status=PAID")));
 ~~~
 
-Không kiểm tra toàn bộ query string theo thứ tự cố định nếu thứ tự parameter không thuộc contract. Có thể parse URI và kiểm tra từng query parameter.
+Do not assert the entire query string in a fixed order unless parameter ordering is part of the contract. You can parse the URI and assert individual query parameters.
 
-## 13. Test content negotiation
+## 13. Testing Content Negotiation
 
-API cần trả HAL khi client yêu cầu:
+The API must return HAL when requested by clients:
 
 ~~~java
 @Test
@@ -856,7 +856,7 @@ void returnsHalWhenClientAcceptsHalJson() throws Exception {
 }
 ~~~
 
-Nếu API chỉ hỗ trợ HAL và không hỗ trợ XML, hãy kiểm tra request yêu cầu XML bị từ chối:
+If the API only supports HAL and does not support XML, verify that requests asking for XML are rejected:
 
 ~~~java
 @Test
@@ -870,13 +870,13 @@ void rejectsUnsupportedRepresentationType() throws Exception {
 }
 ~~~
 
-Kết quả phụ thuộc các message converter được cài đặt. Nếu ứng dụng chủ động hỗ trợ XML, không áp dụng kỳ vọng 406 này. Test phải phản ánh media type thực sự được công bố trong contract.
+The result depends on the installed message converters. If the application intentionally supports XML, do not enforce this 406 expectation. Tests must reflect the media types actually advertised in the contract.
 
-Ngoài ra, nên kiểm tra response có `Content-Type` phù hợp và các relation vẫn được serialize trong HAL. Một JSON bình thường với status 200 chưa chứng minh response là HAL.
+In addition, verify that the response has the matching `Content-Type` and that relations are serialized in HAL. Plain JSON with status 200 does not prove a response is HAL.
 
-## 14. Test Problem Details và error links
+## 14. Testing Problem Details and Error Links
 
-Khi action không hợp lệ theo trạng thái, test phải kiểm tra HTTP status và problem type:
+When an action is invalid for the state, tests must check both the HTTP status and the problem type:
 
 ~~~java
 @Test
@@ -901,7 +901,7 @@ void cancellingDeliveredOrderReturnsProblemDetails() throws Exception {
 }
 ~~~
 
-Nếu API công bố link tài liệu qua HTTP `Link` header, kiểm tra relation `describedby`:
+If the API exposes documentation links via the HTTP `Link` header, check the `describedby` relation:
 
 ~~~java
 .andExpect(header().string(
@@ -910,26 +910,26 @@ Nếu API công bố link tài liệu qua HTTP `Link` header, kiểm tra relatio
 ));
 ~~~
 
-Test nên phân biệt lỗi validation, lỗi xác thực, lỗi authorization và xung đột trạng thái. Không gom mọi lỗi thành cùng một problem type nếu client cần hành vi xử lý khác nhau.
+Tests should distinguish validation errors, authentication errors, authorization errors, and state conflicts. Do not lump all errors into the same problem type if clients need different handling behavior.
 
-## 15. Test relation không bị phụ thuộc vào thứ tự JSON
+## 15. Testing Relations Without Depending on JSON Key Order
 
-Một response có thể serialize link theo thứ tự khác nhau sau khi đổi implementation. Thứ tự phần tử trong `_links` không nên là tiêu chí kiểm thử trừ khi contract của ứng dụng có quy định riêng.
+A response may serialize links in a different order after implementation changes. Element ordering inside `_links` should not be a test assertion unless the application contract explicitly mandates it.
 
-Không nên viết assertion theo kiểu:
+Avoid writing assertions like:
 
 ~~~java
 .andExpect(jsonPath("$._links[0].rel").value("self"));
 ~~~
 
-HAL biểu diễn `_links` dưới dạng object được đánh chỉ mục bằng relation. Hãy kiểm tra trực tiếp relation:
+HAL represents `_links` as an object indexed by relation. Assert relations directly:
 
 ~~~java
 .andExpect(jsonPath("$._links.self.href").exists())
 .andExpect(jsonPath("$._links.next.href").exists());
 ~~~
 
-Với extension relation URI có ký tự đặc biệt, dùng JSONPath bracket notation:
+For extension relation URIs containing special characters, use JSONPath bracket notation:
 
 ~~~java
 .andExpect(jsonPath(
@@ -937,11 +937,11 @@ Với extension relation URI có ký tự đặc biệt, dùng JSONPath bracket 
 ).exists());
 ~~~
 
-Không so sánh toàn bộ JSON bằng một chuỗi literal lớn nếu chỉ một vài relation là contract quan trọng. So sánh field có chọn lọc giúp test chịu được thay đổi thứ tự property và các field không liên quan.
+Do not compare the entire JSON against a large literal string when only a few relations are key contract elements. Selective field assertions make tests resilient to property reordering and unrelated fields.
 
-## 16. Tạo helper để test dễ đọc
+## 16. Writing Helpers to Keep Tests Readable
 
-Nếu nhiều test cùng cần lấy href, có thể tạo helper:
+If multiple tests extract hrefs, create a helper:
 
 ~~~java
 private String linkHref(
@@ -955,7 +955,7 @@ private String linkHref(
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 MvcResult result = mockMvc.perform(
@@ -970,9 +970,9 @@ String ordersHref = linkHref(
 );
 ~~~
 
-Helper chỉ nên loại bỏ boilerplate. Không tạo một DSL kiểm thử quá tổng quát khiến người đọc khó thấy test đang kiểm tra relation nào.
+Helpers should only eliminate boilerplate. Do not create an overly abstract test DSL that obscures which relation a test is checking.
 
-Có thể thêm helper để parse URI:
+You can add a helper to parse URIs:
 
 ~~~java
 private URI linkUri(MvcResult result, String relationPath)
@@ -982,22 +982,22 @@ private URI linkUri(MvcResult result, String relationPath)
 }
 ~~~
 
-Từ URI đó, test có thể gọi endpoint bằng request builder tương ứng.
+From that URI, tests can call the endpoint with the matching request builder.
 
-## 17. Test client traversal qua nhiều bước
+## 17. Testing Multi-Step Client Traversal
 
-Một client HATEOAS không nên biết trước mọi route. Test traversal mô phỏng cách client sử dụng API:
+A HATEOAS client should not know every route upfront. Traversal tests simulate how a client uses the API:
 
-1. Gọi API root.
-2. Đọc relation `orders`.
-3. Gọi collection href.
-4. Chọn một order trong `_embedded`.
-5. Đọc relation `self` của item.
-6. Gọi self href để lấy representation chi tiết.
-7. Nếu có relation `order-cancellation`, theo href đó để hủy.
-8. Đọc response sau hủy và xác nhận relation không còn.
+1. Call the API root.
+2. Read the `orders` relation.
+3. Call the collection href.
+4. Pick an order inside `_embedded`.
+5. Read the item's `self` relation.
+6. Call the self href to fetch the detailed representation.
+7. If the `order-cancellation` relation exists, follow that href to cancel.
+8. Read the post-cancellation response and verify the relation is gone.
 
-Ví dụ phần traversal:
+Traversal snippet example:
 
 ~~~java
 given(currentActor.hasAuthority("order:cancel")).willReturn(true);
@@ -1050,152 +1050,152 @@ mockMvc.perform(
     ).doesNotExist());
 ~~~
 
-Sau bước này, test đọc action link từ `detail` và gọi đúng href. Test không tự ghép `/api/orders/42` từ ID.
+At the final step, the test reads the action link from `detail` and calls that exact href. The test does not assemble `/api/orders/42` from the ID.
 
-Đây là test tích hợp ở tầng HTTP. Nó kiểm tra nhiều phần cùng lúc: controller, assembler, relation provider, serialization và khả năng điều hướng. Khi thất bại, hãy giữ thêm các test nhỏ cho từng contract để xác định nguyên nhân dễ hơn.
+This is an HTTP-layer integration test. It exercises multiple components at once: controller, assembler, relation provider, serialization, and navigation. When it fails, keep smaller focused tests for each contract aspect to pinpoint the cause faster.
 
-## 18. Phân biệt unit test, web slice và integration test
+## 18. Distinguishing Unit Tests, Web Slices, and Integration Tests
 
-Không cần dùng một loại test cho mọi mục tiêu.
+You do not need one test type for every goal.
 
-| Loại test | Nên kiểm tra | Không nên dùng để |
+| Test type | Should verify | Should not be used to |
 |---|---|---|
-| Unit test policy | Trạng thái và quyền có cho phép action không | Kiểm tra URI hoặc serialization HAL |
-| Unit test assembler | Relation và link được tạo theo dữ liệu đầu vào | Kiểm tra HTTP content negotiation |
-| `@WebMvcTest` + MockMvc | Status, headers, HAL JSON, relation, href, error response | Xác nhận database query thật |
-| `@SpringBootTest` | Luồng end-to-end và cấu hình tích hợp | Thay thế toàn bộ test nhỏ |
-| Client traversal test | Client có thể khám phá và theo link | Kiểm tra mọi chi tiết implementation |
+| Policy unit test | Whether state and permissions allow an action | Verify URIs or HAL serialization |
+| Assembler unit test | Relations and links generated from input data | Verify HTTP content negotiation |
+| `@WebMvcTest` + MockMvc | Status, headers, HAL JSON, relations, hrefs, error responses | Verify real database queries |
+| `@SpringBootTest` | End-to-end flows and integrated configuration | Replace all focused tests |
+| Client traversal test | Clients can discover and follow links | Check every implementation detail |
 
-`WebMvcLinkBuilder` cần request context khi tạo một số URI. Nếu gọi assembler trực tiếp trong unit test mà không có servlet request attributes, test có thể thất bại dù assembler hoạt động đúng trong request thật. Có thể gắn `MockHttpServletRequest` vào `RequestContextHolder`, hoặc kiểm tra assembler thông qua MockMvc để có request context tự nhiên.
+`WebMvcLinkBuilder` requires a request context when building certain URIs. If you call an assembler directly in a unit test without servlet request attributes, the test may fail even though the assembler works in real requests. You can bind a `MockHttpServletRequest` to `RequestContextHolder`, or test the assembler through MockMvc to get a natural request context.
 
-Đừng biến mọi assembler test thành Spring context test. Dùng unit test cho policy và mapping thuần, còn test HTTP để xác nhận link thực tế.
+Do not turn every assembler test into a full Spring context test. Use unit tests for policies and pure mapping, and HTTP tests to verify real links.
 
-## 19. Ma trận test tối thiểu
+## 19. Minimum Test Matrix
 
-Trước khi hoàn thành, bộ test cần bao phủ ít nhất các trường hợp sau:
+Before finishing, the test suite must cover at least the following cases:
 
-| Nhóm | Trường hợp | Kỳ vọng |
+| Group | Case | Expectation |
 |---|---|---|
-| Entry point | `GET /api` | Có `self` và extension relation orders |
-| Traversal | Theo orders href | Collection trả 200 |
-| Item | Order tồn tại | Có `self` và collection relation |
-| Conditional link | Order `NEW` | Có cancellation relation khi actor đủ quyền |
-| Conditional link | Order `DELIVERED` | Không có cancellation relation |
-| Action | Theo cancellation href | Order chuyển sang `CANCELLED` |
-| Action | Hủy order đã giao | 409 Problem Details |
-| Collection | Có items | Embedded relation đúng |
-| Collection | Không có items | Vẫn có self link |
-| Pagination | Trang đầu | Có next nếu còn trang |
-| Pagination | Trang cuối | Không có next |
-| Filter | Có query filter | Next link giữ filter |
+| Entry point | `GET /api` | Has `self` and the orders extension relation |
+| Traversal | Follow orders href | Collection returns 200 |
+| Item | Existing order | Has `self` and collection relation |
+| Conditional link | Order `NEW` | Has cancellation relation when actor is authorized |
+| Conditional link | Order `DELIVERED` | Does not have cancellation relation |
+| Action | Follow cancellation href | Order transitions to `CANCELLED` |
+| Action | Cancel delivered order | 409 Problem Details |
+| Collection | With items | Embedded relation is correct |
+| Collection | Empty | Still has self link |
+| Pagination | First page | Has next if more pages exist |
+| Pagination | Last page | Does not have next |
+| Filter | With query filter | Next link preserves filter |
 | Media type | Accept HAL | Content-Type HAL |
-| Media type | Accept XML không hỗ trợ | 406 |
-| Error | Conflict | Type URI đúng và ổn định |
-| Link integrity | Theo self href | Resource đích tồn tại |
+| Media type | Unsupported Accept XML | 406 |
+| Error | Conflict | Correct and stable type URI |
+| Link integrity | Follow self href | Target resource exists |
 
-Một bài thực hành đạt yêu cầu phải có cả test positive và negative. Test chỉ kiểm tra link xuất hiện sẽ bỏ qua lỗi phổ biến là action vẫn còn sau khi trạng thái thay đổi.
+A passing exercise must include both positive and negative tests. Tests that only assert link presence miss the common bug where an action remains after state transitions.
 
-## 20. Bài tập mở rộng
+## 20. Extension Exercises
 
-Sau khi hoàn thành bộ test tối thiểu, thực hiện thêm các yêu cầu sau:
+After completing the minimum test suite, implement the following additions:
 
-**A. Kiểm tra quyền theo actor**
+**A. Checking permissions per actor**
 
-- Actor có `order:cancel` nhìn thấy cancellation link khi trạng thái cho phép.
-- Actor chỉ có quyền đọc không nhìn thấy action link.
-- Gọi POST action bằng actor thiếu quyền vẫn bị từ chối.
-- Dù client giữ link cũ, server vẫn kiểm tra quyền tại thời điểm thực thi.
+- An actor with `order:cancel` sees the cancellation link when state permits.
+- A read-only actor does not see action links.
+- Calling the POST action with an unauthorized actor is still rejected.
+- Even if a client holds an old link, the server checks permissions at execution time.
 
-**B. Kiểm tra link và pagination**
+**B. Checking links and pagination**
 
-- Thay đổi page size.
-- Dùng filter status.
-- Theo `next` link và xác nhận số trang tăng.
-- Ở trang cuối, xác nhận không có `next`.
-- Theo `prev` link và xác nhận quay lại đúng trang.
+- Change page size.
+- Use a status filter.
+- Follow the `next` link and verify page number increases.
+- On the last page, verify `next` is absent.
+- Follow the `prev` link and verify returning to the previous page.
 
-**C. Kiểm tra URI sau khi đổi mapping**
+**C. Checking URIs after changing mappings**
 
-Thay đổi base mapping của controller từ `/api/orders` thành `/api/v2/orders`. Các test traversal không được phải sửa URL collection hoặc item bằng tay. Test chỉ được thay đổi nếu relation hoặc hành vi contract thay đổi có chủ đích.
+Change the controller's base mapping from `/api/orders` to `/api/v2/orders`. Traversal tests must not require manual edits to collection or item URLs. Tests should only change if relations or contract behavior intentionally change.
 
-**D. Kiểm tra CURIE**
+**D. Checking CURIEs**
 
-Nếu API dùng CURIE cho extension relation:
+If the API uses CURIEs for extension relations:
 
-- Kiểm tra `_links.curies` được công bố.
-- Kiểm tra relation rút gọn xuất hiện đúng tên.
-- Kiểm tra href CURIE mở rộng thành URI relation đúng.
-- Không để client phụ thuộc vào thứ tự CURIE trong JSON.
+- Verify `_links.curies` is advertised.
+- Verify shortened relations appear with expected names.
+- Verify the CURIE href expands to the right relation URI.
+- Do not let clients depend on CURIE order in JSON.
 
-**E. Kiểm tra affordance**
+**E. Checking affordances**
 
-Nếu API công bố HAL-FORMS:
+If the API exposes HAL-FORMS:
 
-- Kiểm tra action affordance có method đúng.
-- Kiểm tra template hoặc input property được công bố.
-- Kiểm tra action không khả dụng không xuất hiện.
-- Gửi request theo form metadata và xác nhận server xử lý đúng.
+- Verify action affordances have the right method.
+- Verify templates or input properties are advertised.
+- Verify unavailable actions do not appear.
+- Send requests matching form metadata and verify server handling.
 
-## 21. Tiêu chí đánh giá sản phẩm
+## 21. Grading Rubric
 
-Chấm bài theo các tiêu chí sau:
+Evaluate work using the following criteria:
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Entry point và relation traversal hoạt động | 15 |
-| Test item/collection và embedded relation | 15 |
-| Conditional action có test positive và negative | 20 |
-| Pagination links và filter được kiểm tra | 15 |
-| Content negotiation và Problem Details | 10 |
-| Client traversal dùng href thực tế | 15 |
-| Test dễ đọc, ít phụ thuộc implementation | 10 |
-| **Tổng** | **100** |
+| Entry point and relation traversal work | 15 |
+| Item/collection and embedded relation tests | 15 |
+| Conditional actions have positive and negative tests | 20 |
+| Pagination links and filters are tested | 15 |
+| Content negotiation and Problem Details | 10 |
+| Client traversal uses real hrefs | 15 |
+| Readable tests with low implementation coupling | 10 |
+| **Total** | **100** |
 
-Bộ test được xem là đạt khi:
+The test suite passes when:
 
-- Tất cả test bắt buộc chạy thành công.
-- Không có test phải tự ghép route để đi tiếp qua API.
-- Action link phản ánh đúng trạng thái và quyền.
-- Test xác nhận cả link hiện diện và link vắng mặt.
-- Test collection rỗng và pagination không làm mất đường điều hướng.
-- Test lỗi xác nhận problem type ổn định.
-- Thay đổi mapping nội bộ không làm vỡ test traversal nếu contract không đổi.
+- All mandatory tests run and succeed.
+- No test manually constructs routes to traverse the API.
+- Action links accurately reflect state and permissions.
+- Tests verify both link presence and link absence.
+- Empty collection and pagination tests preserve navigation paths.
+- Error tests verify stable problem types.
+- Internal mapping changes do not break traversal tests as long as the contract holds.
 
-## 22. Deliverables cần nộp
+## 22. Deliverables
 
-Hoàn thiện và lưu các thành phần sau trong project:
+Complete and store the following components in the project:
 
-1. `OrderHypermediaContractTest` kiểm tra root, item, collection và action.
-2. Test pagination links cho trang đầu, giữa và cuối.
-3. Test content negotiation cho HAL và media type không hỗ trợ.
-4. Test Problem Details cho lỗi xung đột trạng thái.
-5. Một test traversal theo link từ root đến action.
-6. Fixture hoặc factory tạo Order ở các trạng thái khác nhau.
-7. Báo cáo ngắn ghi rõ relation được kiểm tra và các trường hợp positive/negative.
-8. Kết quả chạy test suite.
+1. `OrderHypermediaContractTest` testing root, item, collection, and action.
+2. Pagination link tests for first, middle, and last pages.
+3. Content negotiation tests for HAL and unsupported media types.
+4. Problem Details tests for state conflict errors.
+5. A traversal test following links from root through action.
+6. Fixtures or factories creating Orders in various states.
+7. A short report listing tested relations and positive/negative cases.
+8. Test suite execution results.
 
-Trong báo cáo, ghi lại một lỗi hypermedia mà test phát hiện được, nguyên nhân và cách sửa. Ví dụ: cancellation link vẫn xuất hiện sau khi order chuyển sang `CANCELLED`, collection relation serialize thành tên không mong muốn, hoặc pagination next link làm mất filter.
+In your report, document one hypermedia bug discovered by the tests, its root cause, and how it was fixed. Examples: a cancellation link still appearing after an order transitions to `CANCELLED`, a collection relation serializing under an unintended name, or a pagination `next` link dropping filters.
 
-## 23. Quy trình thực hiện
+## 23. Execution Workflow
 
-Thực hiện dự án theo thứ tự để mỗi lớp contract được xác nhận trước khi thêm tình huống phức tạp:
+Work through the project in order so each contract layer is verified before adding complex scenarios:
 
-1. Tạo fixture cho `NEW`, `AWAITING_PAYMENT`, `DELIVERED` và `CANCELLED`.
-2. Tạo web test slice với MockMvc.
-3. Kiểm tra API root và relation tới collection.
-4. Kiểm tra item representation, self link và các relation cơ bản.
-5. Kiểm tra action link theo state và actor.
-6. Theo href action để thực hiện workflow.
-7. Kiểm tra collection, embedded relation và collection rỗng.
-8. Kiểm tra pagination links và giữ filter.
-9. Kiểm tra HAL content negotiation.
-10. Kiểm tra Problem Details và error type URI.
-11. Viết traversal test từ root đến action.
-12. Chạy toàn bộ test suite và ghi lại lỗi contract đã phát hiện.
+1. Create fixtures for `NEW`, `AWAITING_PAYMENT`, `DELIVERED`, and `CANCELLED`.
+2. Create the web test slice with MockMvc.
+3. Test the API root and relation to the collection.
+4. Test item representations, self links, and basic relations.
+5. Test action links by state and actor.
+6. Follow action hrefs to execute workflows.
+7. Test collections, embedded relations, and empty collections.
+8. Test pagination links and filter preservation.
+9. Test HAL content negotiation.
+10. Test Problem Details and error type URIs.
+11. Write a traversal test from root to action.
+12. Run the full test suite and document contract bugs found.
 
-Test hypermedia tốt mô tả cách client sử dụng API qua relation và href. Nó bảo vệ semantics của relation, điều kiện khả dụng của action, pagination, media type và error representation. Khi test theo link mà server thực sự công bố, đội phát triển có thể thay đổi route và tổ chức controller mà vẫn giữ contract điều hướng ổn định cho client.
+Good hypermedia tests describe how clients use the API through relations and hrefs. They protect relation semantics, action availability rules, pagination, media types, and error representations. When tests follow links the server actually advertises, the development team can refactor routes and controller organization while keeping the navigation contract stable for clients.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API — MediaTypes](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html)

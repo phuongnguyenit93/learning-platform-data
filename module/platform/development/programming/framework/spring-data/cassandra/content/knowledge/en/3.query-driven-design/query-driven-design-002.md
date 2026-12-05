@@ -1,68 +1,68 @@
-# Thiết kế một hoặc nhiều bảng phục vụ từng mẫu truy vấn trong Cassandra
+# Designing One or Multiple Tables to Serve Each Query Pattern in Cassandra
 
-Khi xây dựng ứng dụng bằng **Spring Data Cassandra**, cách thiết kế bảng cần bắt đầu từ **những truy vấn ứng dụng thực sự sẽ thực hiện**. Trong cơ sở dữ liệu quan hệ, ta thường chuẩn hóa dữ liệu thành các bảng thực thể, rồi dùng `JOIN`, `GROUP BY` và nhiều kiểu lọc để đáp ứng những nhu cầu đọc mới. Apache Cassandra ưu tiên mô hình phân tán: truy vấn hiệu quả thường xác định được **partition key**, đọc một phạm vi dữ liệu có thứ tự theo **clustering columns** và tránh quét dữ liệu trên nhiều node.
+When building applications with **Spring Data Cassandra**, table design should start from **the queries the application will actually execute**. In a relational database, we typically normalize data into entity tables and then use `JOIN`, `GROUP BY`, and arbitrary filters to satisfy new read requirements. Apache Cassandra prioritizes a distributed model: efficient queries usually identify the **partition key**, read a range of rows ordered by **clustering columns**, and avoid scanning data across many nodes.
 
-Vì thế, một thực thể nghiệp vụ như **đơn hàng** có thể được lưu trong **một bảng tra cứu theo ID**, đồng thời được sao chép có chủ đích sang **một hoặc nhiều bảng phục vụ danh sách**. Cách tổ chức này thường gọi là *query-driven data modeling*: thiết kế bảng theo mẫu truy vấn, chấp nhận phi chuẩn hóa để đánh đổi dung lượng và chi phí đồng bộ lấy đường đọc dự đoán được.
+For this reason, a business entity such as an **order** can be stored in **an ID-lookup table** while also being deliberately duplicated into **one or more list-serving tables**. This organization is commonly called *query-driven data modeling*: designing tables around query patterns, accepting denormalization to trade storage space and synchronization cost for predictable read paths.
 
-Bài học này thuộc chương **Thiết kế theo truy vấn** của `SPRING_DATA_CASSANDRA`. Trọng tâm là chuyển yêu cầu truy vấn thành schema CQL, nhận biết khi nào cần nhiều bảng, bảo đảm việc ghi vào các bản sao dữ liệu, và ánh xạ chúng bằng entity/repository/CassandraTemplate trong Spring Data Cassandra.
+This lesson belongs to the **Query-Driven Design** chapter of `SPRING_DATA_CASSANDRA`. Its focus is translating query requirements into CQL schemas, recognizing when multiple tables are needed, ensuring writes to data copies, and mapping them using entities, repositories, and `CassandraTemplate` in Spring Data Cassandra.
 
-## 1. Trước khi viết CQL: liệt kê chính xác các mẫu truy vấn
+## 1. Before writing CQL: list exact query patterns
 
-Giả sử hệ thống nhận đơn hàng với những trường: `order_id`, `customer_id`, `created_at`, `status`, `total_amount`. Nhóm sản phẩm đề xuất ba màn hình:
+Suppose a system receives orders with these fields: `order_id`, `customer_id`, `created_at`, `status`, `total_amount`. The product team proposes three screens:
 
-| Mã | Mẫu truy vấn ứng dụng | Điều kiện đầu vào | Thứ tự/kích thước kết quả | Tính chất tải |
+| ID | Application query pattern | Input conditions | Order/result size | Load profile |
 |---|---|---|---|---|
-| Q1 | Xem chi tiết một đơn hàng | `order_id` | Đúng một đơn | Gọi thường xuyên, ưu tiên độ trễ thấp |
-| Q2 | Xem các đơn gần đây của một khách | `customer_id` và tháng được chọn | Mới nhất trước, mỗi lần 20–50 đơn | Phân trang, khách có lượng đơn khác nhau |
-| Q3 | Xem đơn đang ở một trạng thái để nhân viên xử lý | `status` và ngày, có thể nhiều shard | Cũ nhất trước, theo từng đợt | Khối lượng có thể lớn, `status` ít giá trị khác nhau |
+| Q1 | View details of a single order | `order_id` | Exactly one order | Frequently called, low latency prioritized |
+| Q2 | View recent orders of a customer | `customer_id` and selected month | Newest first, 20–50 orders per fetch | Paginated, customers have varying order volumes |
+| Q3 | View orders in a given status for staff processing | `status` and day, possibly multiple shards | Oldest first, in batches | Volume can be large, `status` has low cardinality |
 
-Một yêu cầu mơ hồ như “tìm đơn hàng” chưa đủ để thiết kế bảng. Cần bổ sung: khóa nào luôn có sẵn, có lọc theo khoảng thời gian không, sắp xếp theo trường nào, giới hạn bao nhiêu hàng, tần suất truy vấn và mục tiêu độ trễ.
+A vague requirement like "find orders" is not enough to design a table. You must add: which keys are always available, whether a time-range filter is needed, which field to sort by, how many rows are capped, query frequency, and latency targets.
 
-Ví dụ, “xem đơn của khách” có thể là **20 đơn gần nhất trong một tháng** hoặc **toàn bộ lịch sử 10 năm**. Hai yêu cầu này dẫn đến cách chia partition và chiến lược paging rất khác nhau.
+For example, "view customer orders" could mean **the 20 most recent orders in a month** or **the entire 10-year history**. Those two requirements lead to very different partitioning and paging strategies.
 
-### Mô hình tư duy
+### Mental model
 
 ```mermaid
 flowchart TD
-    A["Liệt kê mẫu truy vấn"] --> B["Xác định điều kiện bắt buộc"]
-    B --> C["Chọn partition key"]
-    C --> D["Chọn clustering columns và thứ tự"]
-    D --> E["Ước lượng partition size và độ lệch tải"]
-    E --> F{"Một schema phục vụ được các truy vấn?"}
-    F -->|Có| G["Dùng lại bảng"]
-    F -->|Không| H["Tạo bảng đọc bổ sung"]
-    G --> I["Thiết kế ghi, TTL, consistency, paging"]
+    A["List query patterns"] --> B["Identify required conditions"]
+    B --> C["Choose partition key"]
+    C --> D["Choose clustering columns and order"]
+    D --> E["Estimate partition size and load skew"]
+    E --> F{"Does one schema serve the queries?"}
+    F -->|Yes| G["Reuse the table"]
+    F -->|No| H["Create an additional read table"]
+    G --> I["Design writes, TTL, consistency, paging"]
     H --> I
-    I --> J["Kiểm thử bằng truy vấn CQL thật"]
+    I --> J["Validate with real CQL queries"]
 ```
 
-**Không cần mặc định mỗi câu truy vấn đều có một bảng.** Nếu nhiều truy vấn dùng cùng partition key, cùng thứ tự clustering và khác nhau chủ yếu ở giới hạn kết quả, chúng có thể chia sẻ một bảng. Chỉ thêm bảng khi một mẫu truy vấn quan trọng không thể được đáp ứng hiệu quả bằng schema hiện có.
+**You do not need one table per query by default.** If multiple queries share the same partition key, share the same clustering order, and differ mainly in result limit, they can share one table. Only add a table when an important query pattern cannot be served efficiently by the existing schema.
 
-## 2. Nắm ba quyết định cấu thành primary key Cassandra
+## 2. Mastering the three decisions that form a Cassandra primary key
 
-Primary key Cassandra thường có dạng:
+A Cassandra primary key typically has the form:
 
 ```sql
 PRIMARY KEY ((partition_key_1, partition_key_2), clustering_1, clustering_2)
 ```
 
-- **Partition key** xác định partition dữ liệu và tập replica lưu nó. Một khóa phân phối không đều có thể tạo *hot partition* và quá tải tại một nhóm node.
-- **Clustering columns** xác định thứ tự hàng **bên trong mỗi partition**; chúng hỗ trợ đọc theo tiền tố clustering key, phạm vi và `LIMIT`.
-- **Khóa tổng hợp** cho phép dùng nhiều cột làm một partition key hoặc thêm cột clustering để phân biệt các hàng.
+- **Partition key** determines the data partition and the replica set storing it. An unevenly distributed key can create a *hot partition* and overload a subset of nodes.
+- **Clustering columns** determine row order **within each partition**; they support clustering-key prefix reads, ranges, and `LIMIT`.
+- **Composite keys** allow using multiple columns as one partition key or adding clustering columns to distinguish rows.
 
-Với bảng:
+With the table:
 
 ```sql
 PRIMARY KEY ((customer_id, bucket_month), created_at, order_id)
 ```
 
-`customer_id` và `bucket_month` **cùng nhau** tạo partition key. Không thể coi `customer_id` một mình là partition key đầy đủ. `created_at` và `order_id` quyết định thứ tự và tính duy nhất của hàng trong partition. Nếu hai đơn có cùng thời điểm tạo, `order_id` giúp chúng vẫn là hai hàng riêng.
+`customer_id` and `bucket_month` **together** form the partition key. You cannot treat `customer_id` alone as a complete partition key. `created_at` and `order_id` determine row ordering and uniqueness within the partition. If two orders share the exact same creation timestamp, `order_id` ensures they remain two separate rows.
 
-Cassandra có các cơ chế lập chỉ mục phụ, trong đó có Storage-Attached Index (SAI) ở những phiên bản phù hợp, nhưng chúng không làm biến mất yêu cầu đánh giá tính chọn lọc, phân phối tải và chi phí của truy vấn. Với các đường đọc lõi cần phục vụ ổn định ở quy mô lớn, thiết kế theo partition key vẫn là điểm xuất phát dễ dự đoán nhất.
+Cassandra has secondary indexing mechanisms, including Storage-Attached Index (SAI) in supported versions, but they do not eliminate the need to evaluate selectivity, load distribution, and query cost. For core read paths that must perform predictably at scale, partition-key-driven design remains the most predictable starting point.
 
-## 3. Bảng thứ nhất: tra cứu chính xác theo `order_id` (Q1)
+## 3. First table: exact lookup by `order_id` (Q1)
 
-Q1 đã có khóa xác định đơn duy nhất, nên bảng đơn giản là phù hợp:
+Q1 already has a key identifying a unique order, so a simple table fits well:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -74,7 +74,7 @@ CREATE TABLE orders_by_id (
 );
 ```
 
-Truy vấn tương ứng:
+Corresponding query:
 
 ```sql
 SELECT order_id, customer_id, created_at, status, total_amount
@@ -82,24 +82,24 @@ FROM orders_by_id
 WHERE order_id = ?;
 ```
 
-Ở đây, mỗi `order_id` là một partition key độc lập. Nếu ID được tạo đủ phân tán (chẳng hạn UUID ngẫu nhiên), tải thường phân bố tốt hơn so với partition key có rất ít giá trị như `status`.
+Here, each `order_id` is an independent partition key. If IDs are generated with sufficient spread (such as random UUIDs), load is generally distributed better than with a low-cardinality partition key like `status`.
 
-Bảng này thích hợp làm **nguồn tham chiếu trạng thái hiện hành của một đơn** ở tầng ứng dụng. Tuy nhiên, câu hỏi “cho tôi 20 đơn gần nhất của khách X” không thể được trả lời hiệu quả bằng cách chỉ có bảng `orders_by_id`, vì `customer_id` không phải khóa truy vấn của bảng.
+This table works well as the **reference source for an order's current state** at the application layer. However, the question "give me customer X's 20 most recent orders" cannot be answered efficiently using `orders_by_id` alone, because `customer_id` is not the table's query key.
 
-Ví dụ sau cần tránh coi là giải pháp chung:
+The following example should not be treated as a general solution:
 
 ```sql
--- Không nên dùng để thay cho thiết kế bảng theo khách.
+-- Should not be used as a substitute for a customer-keyed table design.
 SELECT * FROM orders_by_id
 WHERE customer_id = ?
 ALLOW FILTERING;
 ```
 
-`ALLOW FILTERING` không tạo ra một access path có thể dự đoán được; chi phí có thể lớn và biến động khi dữ liệu tăng. Việc câu lệnh chạy được trên bộ dữ liệu phát triển nhỏ không chứng minh nó sẽ đáp ứng SLA ở production.
+`ALLOW FILTERING` does not create a predictable access path; its cost can be large and volatile as data grows. The fact that the statement runs on a small development dataset does not prove it will meet production SLAs.
 
-## 4. Bảng thứ hai: danh sách đơn gần đây theo khách và tháng (Q2)
+## 4. Second table: recent orders by customer and month (Q2)
 
-Với Q2, ứng dụng luôn biết khách cần tìm và chọn một tháng dữ liệu. Một bảng đọc được thiết kế riêng:
+For Q2, the application always knows which customer to look up and selects a data month. A dedicated read table is designed:
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -113,9 +113,9 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Quy ước `bucket_month` là **ngày đầu tháng** theo múi giờ nghiệp vụ đã thống nhất, chẳng hạn `2026-11-01` đại diện cho tháng 11/2026. Ứng dụng phải suy ra giá trị này khi ghi và khi đọc; Cassandra không tự sinh bucket từ `created_at`.
+Adopt the convention that `bucket_month` is the **first day of the month** in an agreed business timezone, such as `2026-11-01` representing November 2026. The application must derive this value on both write and read; Cassandra does not auto-generate buckets from `created_at`.
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT order_id, created_at, status, total_amount
@@ -125,14 +125,14 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-Tại sao chọn schema này?
+Why choose this schema?
 
-1. `customer_id + bucket_month` giới hạn dữ liệu vào **một partition** có thể dự đoán.
-2. `created_at DESC` làm các đơn mới nhất xuất hiện đầu tiên mà không cần sắp xếp toàn bộ dữ liệu phía ứng dụng.
-3. `order_id` bổ sung tính duy nhất và thứ tự ổn định khi nhiều đơn cùng timestamp.
-4. Bản ghi cần cho màn hình danh sách đã nằm trong bảng, giảm nhu cầu đọc thêm từng `order_id`.
+1. `customer_id + bucket_month` scopes data to **one predictable partition**.
+2. `created_at DESC` places the newest orders first without sorting the entire dataset in the application.
+3. `order_id` adds uniqueness and deterministic ordering when multiple orders share a timestamp.
+4. Records needed for the list screen are already in the table, reducing the need for extra lookups per `order_id`.
 
-Một cách hình dung cấu trúc:
+A conceptual visualization of the structure:
 
 ```text
 Partition (customer_id = C01, bucket_month = 2026-11-01)
@@ -145,30 +145,30 @@ Partition (customer_id = C01, bucket_month = 2026-10-01)
   └─ ...
 ```
 
-Đây là hình minh họa logic; UUID, timestamp và cấu trúc tệp vật lý thực tế có biểu diễn khác.
+This is a logical illustration; actual UUIDs, timestamps, and physical file structures are represented differently.
 
-### Đọc lịch sử qua nhiều tháng
+### Reading history across multiple months
 
-Cassandra không tự động nối và sắp xếp toàn bộ các partition của nhiều tháng như một truy vấn SQL quan hệ. Nếu người dùng mở “toàn bộ lịch sử”, ứng dụng có thể:
+Cassandra does not automatically join and sort partitions across multiple months like a relational SQL query. If a user opens "full history," the application can:
 
-- Đọc tháng hiện tại, dùng paging state để lấy các trang tiếp theo **trong cùng mẫu truy vấn**.
-- Khi hết dữ liệu tháng đó, chuyển sang bucket tháng trước.
-- Dừng khi đạt đủ số hàng cần hiển thị; xác định ranh giới tháng rõ ràng để tránh thiếu hoặc lặp bản ghi.
+- Read the current month, using paging state to fetch subsequent pages **within the same query pattern**.
+- Once that month's data is exhausted, move to the previous month's bucket.
+- Stop once enough rows are collected for display; define clear month boundaries to avoid missing or duplicate records.
 
-**Paging state** do Cassandra driver cung cấp là con trỏ opaque gắn với ngữ cảnh truy vấn. Không coi nó là số trang hoặc dùng lại tùy ý cho một truy vấn khác. Tránh mô hình `OFFSET 100000`: Cassandra không được thiết kế để bỏ qua một số lượng hàng khổng lồ bằng offset như một số hệ SQL.
+The **paging state** provided by the Cassandra driver is an opaque cursor tied to a query context. Do not treat it as a page number or reuse it arbitrarily for another query. Avoid `OFFSET 100000` patterns: Cassandra is not designed to skip huge numbers of rows by offset like some SQL engines.
 
-## 5. Bảng thứ ba: hàng đợi theo trạng thái và ngày (Q3)
+## 5. Third table: queue by status and day (Q3)
 
-Một mô hình ngây thơ là:
+A naive model is:
 
 ```sql
--- Ví dụ cần cân nhắc: ít trạng thái làm partition dễ nóng/lớn.
+-- Example requiring caution: few statuses make partitions prone to hotspots/growth.
 PRIMARY KEY (status, created_at, order_id)
 ```
 
-Vì `status` thường chỉ có vài giá trị như `NEW`, `PAID`, `SHIPPED`, mọi đơn cùng trạng thái có thể đổ vào một partition khổng lồ; nhiều node khác trong cluster không chia đều được cùng một partition ấy.
+Because `status` typically has only a few values like `NEW`, `PAID`, `SHIPPED`, all orders with the same status can pour into one giant partition; other nodes in the cluster cannot evenly split that single partition.
 
-Giải pháp điển hình là **chia theo ngày và shard**, nếu Q3 có tải lớn:
+A typical solution is **splitting by day and shard**, if Q3 handles heavy load:
 
 ```sql
 CREATE TABLE orders_by_status_day (
@@ -183,7 +183,7 @@ CREATE TABLE orders_by_status_day (
 ) WITH CLUSTERING ORDER BY (created_at ASC, order_id ASC);
 ```
 
-Để đọc danh sách cần xử lý ở một shard:
+To read the list to process in one shard:
 
 ```sql
 SELECT order_id, customer_id, created_at, total_amount
@@ -194,91 +194,91 @@ WHERE status = ?
 LIMIT 50;
 ```
 
-Ở thời điểm ghi, có thể tính `shard = positiveHash(order_id) % shardCount` theo một thuật toán ổn định và lưu/quản lý `shardCount` theo cách có thể truy xuất khi đọc. `bucket_day` được tính từ `created_at` theo múi giờ nhất quán. Nếu hệ thống có 16 shard cho một ngày, màn hình tổng hợp phải đọc các shard cần thiết rồi **merge theo `created_at`**, giữ con trỏ phân trang cho từng shard nếu muốn tiếp tục đọc.
+At write time, you can compute `shard = positiveHash(order_id) % shardCount` using a deterministic algorithm and store/manage `shardCount` in a way that is retrievable at read time. `bucket_day` is derived from `created_at` using a consistent timezone. If the system uses 16 shards for a day, an aggregate screen must read the necessary shards and then **merge by `created_at`**, maintaining a pagination cursor per shard if continuing to read.
 
-Bảng thứ ba minh họa một đánh đổi thực tế:
+The third table illustrates a practical trade-off:
 
-| Lựa chọn | Lợi ích | Chi phí |
+| Option | Benefit | Cost |
 |---|---|---|
-| Chỉ có `status` làm partition key | Truy vấn rất đơn giản | Rủi ro partition nóng và không giới hạn theo thời gian |
-| `(status, bucket_day)` | Giới hạn khối lượng theo ngày | Một trạng thái/ngày vẫn có thể nhận lưu lượng rất lớn |
-| `(status, bucket_day, shard)` | Phân tán ghi và kích thước partition tốt hơn | Cần fan-out và hợp nhất kết quả khi đọc toàn bộ trạng thái |
+| Only `status` as partition key | Very simple query | Risk of hot partition and unbounded growth over time |
+| `(status, bucket_day)` | Bounds volume by day | A single status/day can still receive very heavy traffic |
+| `(status, bucket_day, shard)` | Better write distribution and partition sizing | Requires fan-out and result merging when reading the whole status |
 
-**Sharding không miễn phí.** Chọn số shard dựa trên tốc độ ghi cao điểm, kích thước hàng, kích thước partition, mức độ đồng thời đọc và năng lực node. Nếu đổi số shard theo thời gian, ứng dụng cần biết cấu hình từng bucket để không bỏ sót dữ liệu cũ. Không có một con số shard tối ưu dùng cho mọi workload.
+**Sharding is not free.** Choose the shard count based on peak write rate, row size, partition size, read concurrency, and node capacity. If you change the shard count over time, the application must know the configuration per bucket so older data is not missed. There is no single optimal shard count for every workload.
 
-### Đặc biệt: `status` có thể thay đổi
+### Special note: `status` can change
 
-Nếu đơn chuyển từ `NEW` sang `PAID`, hàng trong `orders_by_status_day` có `status` nằm trong **partition key**, nên không thể chỉ `UPDATE status` để chuyển nó sang partition khác. Ứng dụng cần:
+If an order transitions from `NEW` to `PAID`, the row in `orders_by_status_day` has `status` inside its **partition key**, so you cannot simply `UPDATE status` to move it to another partition. The application needs to:
 
-1. Ghi/điều kiện hóa trạng thái mới trong `orders_by_id`.
-2. **Xóa** hàng khỏi bảng chỉ mục theo trạng thái cũ bằng **đầy đủ primary key cũ**.
-3. **Chèn** hàng vào partition của trạng thái mới với `bucket_day`, `shard`, `created_at` và `order_id` tương ứng.
-4. Cập nhật trường `status` trong bảng `orders_by_customer_month` nếu danh sách khách cần hiển thị trạng thái hiện tại.
+1. Write/conditionally transition the new status in `orders_by_id`.
+2. **Delete** the row from the old status index table using the **complete old primary key**.
+3. **Insert** the row into the new status partition with the corresponding `bucket_day`, `shard`, `created_at`, and `order_id`.
+4. Update the `status` field in `orders_by_customer_month` if the customer list needs to display the current status.
 
-Các bước này có thể thất bại hoặc bị quan sát giữa chừng. Chúng không tự tạo thành một giao dịch nhiều bảng với tính cô lập như RDBMS. Nếu nghiệp vụ cần hàng đợi xử lý chính xác, một bảng projection theo trạng thái có thể cần **bộ đồng bộ có retry, idempotency, reconciliation và quy tắc xử lý sự kiện đảo thứ tự**. Trong một số hệ thống, hàng đợi chuyên dụng phù hợp hơn việc coi bảng Cassandra này là hàng đợi công việc có bảo đảm giao nhận.
+These steps can fail or be observed mid-flight. They do not automatically form a multi-table transaction with RDBMS-style isolation. If the business requires an exact processing queue, a status-based projection table may need a **synchronizer with retries, idempotency, reconciliation, and out-of-order event handling rules**. In some systems, a dedicated message queue is more suitable than treating this Cassandra table as a delivery-guaranteed job queue.
 
-## 6. So sánh “một bảng” và “nhiều bảng” bằng chi phí đọc–ghi
+## 6. Comparing "one table" vs "multiple tables" via read–write cost
 
-Với ba truy vấn ở trên, ánh xạ thiết kế là:
+For the three queries above, the design mapping is:
 
-| Truy vấn | Bảng phục vụ | Khóa lọc bắt buộc | Phạm vi đọc |
+| Query | Serving table | Required filter keys | Read scope |
 |---|---|---|---|
-| Q1: Chi tiết đơn | `orders_by_id` | `order_id` | Một partition nhỏ |
-| Q2: Đơn của khách theo tháng | `orders_by_customer_month` | `customer_id`, `bucket_month` | Một partition có thứ tự gần nhất trước |
-| Q3: Đơn theo trạng thái/ngày | `orders_by_status_day` | `status`, `bucket_day`, `shard` | Một partition/shard; fan-out nếu đọc nhiều shard |
+| Q1: Order details | `orders_by_id` | `order_id` | One small partition |
+| Q2: Customer orders by month | `orders_by_customer_month` | `customer_id`, `bucket_month` | One partition ordered newest first |
+| Q3: Orders by status/day | `orders_by_status_day` | `status`, `bucket_day`, `shard` | One partition/shard; fan-out if reading multiple shards |
 
-Ba bảng không có nghĩa là ba loại thực thể độc lập. Chúng là **ba cách bố trí cùng một phần dữ liệu** cho ba đường đọc khác nhau:
+Three tables do not mean three independent entity types. They are **three layouts of the same slice of data** for three different read paths:
 
 ```mermaid
 flowchart LR
-    O["Đơn hàng nghiệp vụ"] --> A["orders_by_id<br/>Tra cứu bằng ID"]
-    O --> B["orders_by_customer_month<br/>Danh sách của khách"]
-    O --> C["orders_by_status_day<br/>Danh sách theo trạng thái"]
+    O["Business order"] --> A["orders_by_id<br/>Lookup by ID"]
+    O --> B["orders_by_customer_month<br/>Customer list"]
+    O --> C["orders_by_status_day<br/>List by status"]
     A --> Q1["Q1"]
     B --> Q2["Q2"]
     C --> Q3["Q3"]
 ```
 
-Đánh đổi chính:
+Key trade-offs:
 
-- **Đọc nhanh hơn:** dữ liệu phục vụ mỗi màn hình đã được nhóm, sắp thứ tự và chọn cột cần thiết.
-- **Ghi tốn hơn:** tạo một đơn cần thêm mutation ở các bảng liên quan; update/delete phải quản lý các bản sao.
-- **Tốn dung lượng hơn:** các cột dùng chung được lưu nhiều lần, và phát sinh thêm SSTable/compaction.
-- **Nhất quán ứng dụng khó hơn:** một projection có thể bị chậm hoặc lệch khi ghi một phần thất bại.
-- **Đổi yêu cầu đọc đòi hỏi thiết kế:** một mẫu truy vấn hoàn toàn mới có thể cần bảng mới và backfill.
+- **Faster reads:** data for each screen is already grouped, ordered, and narrowed to needed columns.
+- **More expensive writes:** creating one order requires additional mutations on related tables; updates/deletes must manage replicas.
+- **Higher storage usage:** shared columns are stored multiple times, generating additional SSTables/compaction.
+- **Harder application consistency:** one projection may lag or drift when partial writes fail.
+- **Changing read requirements requires design:** an entirely new query pattern may need a new table and backfill.
 
-Do đó, chỉ sao chép **những cột thực sự cần cho truy vấn**. Ví dụ, danh sách Q2 không cần chứa toàn bộ địa chỉ giao hàng hoặc nội dung JSON lớn nếu màn hình chỉ hiện ID, thời điểm, trạng thái và tổng tiền.
+Therefore, replicate only **the columns actually needed for the query**. For instance, the Q2 list does not need full shipping addresses or large JSON payloads if the screen only shows ID, timestamp, status, and total amount.
 
-## 7. Quy trình ghi nhiều bảng: xác định hợp đồng nhất quán
+## 7. Multi-table write flow: defining the consistency contract
 
-Giả sử người dùng tạo đơn `O104`. Một luồng xử lý minh họa:
+Suppose a user creates order `O104`. An illustrative processing flow:
 
 ```text
-1. Sinh order_id và created_at ổn định cho yêu cầu.
-2. Tính bucket_month, bucket_day và shard bằng hàm xác định.
-3. Ghi orders_by_id.
-4. Ghi orders_by_customer_month.
-5. Ghi orders_by_status_day.
-6. Xác nhận kết quả theo hợp đồng nghiệp vụ;
-   theo dõi và sửa các projection bị thiếu/thất bại.
+1. Generate deterministic order_id and created_at for the request.
+2. Compute bucket_month, bucket_day, and shard using a deterministic function.
+3. Write orders_by_id.
+4. Write orders_by_customer_month.
+5. Write orders_by_status_day.
+6. Confirm result according to the business contract;
+   monitor and repair missing/failed projections.
 ```
 
-Các bước 3–5 là các mutation khác partition. Cassandra không cung cấp giao dịch ACID đa bảng/đa partition với tính cô lập hoàn toàn giống hệ quan hệ. **Logged batch** có vai trò và chi phí riêng, hỗ trợ tính nguyên tử ở mức batch được Cassandra bảo đảm, nhưng không biến thao tác này thành một transaction nhiều bảng có khả năng đọc nhất quán tức thì mọi bản sao. Không nên dùng batch chỉ với kỳ vọng mọi ghi sẽ nhanh hơn.
+Steps 3–5 are cross-partition mutations. Cassandra does not provide multi-table/multi-partition ACID transactions with full isolation like a relational system. A **logged batch** has its own role and overhead, providing batch-level atomicity guaranteed by Cassandra, but it does not turn this operation into a multi-table transaction with instantaneous consistent reads across all replicas. Do not use batches solely expecting all writes to become faster.
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-| Chiến lược | Khi phù hợp | Điều cần giải quyết |
+| Strategy | When appropriate | What must be addressed |
 |---|---|---|
-| **Cập nhật projection đồng bộ trong luồng request** | Các danh sách cần xuất hiện nhanh; số projection ít | Ghi chậm hơn; khi timeout/phần ghi thất bại phải retry và đối soát |
-| **Cập nhật projection bất đồng bộ từ luồng sự kiện/CDC** | Chấp nhận độ trễ hiển thị; nhiều mẫu truy vấn cần dữ liệu riêng | Đảm bảo phát lại sự kiện, idempotency, theo dõi lag và khôi phục projection |
+| **Synchronous projection updates in request flow** | Lists must appear quickly; few projections | Slower writes; on timeout/partial failure must retry and reconcile |
+| **Asynchronous projection updates from event stream/CDC** | Display lag acceptable; many query patterns need their own data | Ensure event replay, idempotency, lag monitoring, and projection recovery |
 
-Không có “chế độ đúng” chung: phải thống nhất trước SLA về độ mới dữ liệu. Ví dụ, trang chi tiết Q1 cần thấy trạng thái mới ngay sau khi ứng dụng xác nhận thành công, còn màn hình lịch sử Q2 chấp nhận trễ vài giây thì có thể coi Q1 là đường ghi chính và Q2 là projection cập nhật sau.
+There is no universal "correct mode": data freshness SLAs must be agreed upon upfront. For example, if the Q1 detail page must show the new status immediately after confirmation while the Q2 history screen tolerates a few seconds of lag, Q1 can serve as the primary write path and Q2 as a projection updated afterward.
 
-### Idempotency khi timeout và retry
+### Idempotency on timeouts and retries
 
-Một lời gọi qua driver bị timeout **không chứng minh mutation chưa được áp dụng**. Hãy giữ `order_id`, `created_at` và các khóa projection ổn định khi retry cùng một yêu cầu nghiệp vụ; nếu tạo UUID mới cho mỗi lần thử, mỗi retry có thể tạo thêm hàng mới.
+A driver call timing out **does not prove the mutation was not applied**. Keep `order_id`, `created_at`, and projection keys deterministic across retries of the same business request; generating a new UUID on each attempt can create extra duplicate rows on retry.
 
-Với cập nhật trạng thái có cạnh tranh, ví dụ “chỉ chuyển `NEW` thành `PAID` đúng một lần”, có thể dùng **lightweight transaction (LWT)**:
+For contended state updates, such as "transition `NEW` to `PAID` exactly once," you can use a **lightweight transaction (LWT)**:
 
 ```sql
 UPDATE orders_by_id
@@ -287,48 +287,48 @@ WHERE order_id = ?
 IF status = 'NEW';
 ```
 
-Đây là điều kiện trên **hàng/partition trong bảng đó**, có chi phí đồng thuận riêng; nó **không tự đồng bộ các bảng projection**. Phần phản ánh sự kiện đã thành công sang Q2/Q3 vẫn cần xử lý riêng. Muốn tránh sự kiện cũ cập nhật đè trạng thái mới trong projection, có thể dùng phiên bản nghiệp vụ hoặc thứ tự sự kiện được kiểm soát; chỉ dựa vào timestamp tự sinh ở các node khác nhau không đủ để bảo đảm thứ tự nghiệp vụ.
+This is a condition on **a row/partition within that table**, carrying its own consensus cost; it **does not automatically synchronize projection tables**. Reflecting the succeeded event into Q2/Q3 still needs separate handling. To prevent older events from overwriting newer status in projections, use business versioning or controlled event ordering; relying solely on timestamps auto-generated on different nodes is insufficient to guarantee business ordering.
 
-### Consistency level không đồng nghĩa transaction
+### Consistency level does not equal transaction
 
-Tùy replication factor, topology và mục tiêu chịu lỗi, ứng dụng chọn `LOCAL_ONE`, `LOCAL_QUORUM` hoặc mức phù hợp. `LOCAL_QUORUM` giúp mỗi mutation có mức xác nhận cao hơn trong datacenter cục bộ, nhưng các mutation vào **ba partition/bảng khác nhau** vẫn có thể được quan sát tại những thời điểm khác nhau. Phải phân biệt:
+Depending on replication factor, topology, and fault-tolerance goals, the application chooses `LOCAL_ONE`, `LOCAL_QUORUM`, or an appropriate level. `LOCAL_QUORUM` gives each mutation stronger acknowledgment within the local datacenter, but mutations into **three different partitions/tables** can still become visible at different moments. Distinguish between:
 
-- **Consistency của từng truy vấn/mutation giữa replica.**
-- **Tính nhất quán của các bản sao nghiệp vụ giữa những bảng denormalized.**
+- **Per-query/mutation consistency across replicas.**
+- **Consistency of business copies across denormalized tables.**
 
-Hai vấn đề này cần hai lớp thiết kế khác nhau.
+These two concerns require two different layers of design.
 
-## 8. Khi nào không nên thêm một bảng mới?
+## 8. When should you NOT add a new table?
 
-Không phải yêu cầu đọc nào cũng đủ quan trọng để tăng chi phí vận hành.
+Not every read requirement justifies increasing operational cost.
 
-**Có thể dùng lại bảng** khi truy vấn mới có cùng đầy đủ partition key và điều kiện clustering phù hợp. Ví dụ Q2 có thể phục vụ cả “10 đơn gần nhất” và “50 đơn gần nhất của khách trong tháng” bằng thay đổi `LIMIT`.
+**You can reuse a table** when the new query shares the exact full partition key and compatible clustering conditions. For instance, Q2 can serve both "10 most recent orders" and "50 most recent customer orders in the month" by changing `LIMIT`, without needing a new table.
 
-**Có thể cân nhắc chỉ mục phù hợp** khi cần thêm một điều kiện lọc có tính chọn lọc tốt, phiên bản Cassandra hỗ trợ tính năng đó, và độ trễ đã được đo trên dữ liệu đại diện. Không dùng chỉ mục như một lối tắt để bỏ qua đánh giá cardinality, phân phối partition hoặc giới hạn của engine.
+**You can consider a suitable index** when an additional filter condition with good selectivity is needed, the Cassandra version supports that feature, and latency has been measured on representative data. Do not use indexes as a shortcut to skip evaluating cardinality, partition distribution, or engine limitations.
 
-**Có thể dùng hệ thống tìm kiếm/phân tích riêng** nếu sản phẩm cần truy vấn tùy ý trên nhiều trường, `LIKE` phức tạp, thống kê `GROUP BY` toàn dữ liệu hoặc tìm kiếm văn bản toàn văn. Cassandra tối ưu cho những mô hình truy cập có thể dự kiến trước; không nên kỳ vọng một bảng Cassandra sẽ đóng vai trò data warehouse tổng quát.
+**You can use a dedicated search/analytics engine** if the product needs ad-hoc queries across many fields, complex `LIKE`, full-dataset `GROUP BY` statistics, or full-text search. Cassandra is optimized for predictable access patterns; do not expect a Cassandra table to act as a general-purpose data warehouse.
 
-**Có thể thay đổi yêu cầu UI** khi thao tác “xem tất cả không giới hạn” gây fan-out quá lớn. Ví dụ, bắt người dùng chọn khoảng ngày, chỉ hiện cửa sổ thời gian gần nhất hoặc dùng báo cáo offline đôi khi hợp lý hơn tạo hàng chục bảng projection.
+**You can adjust UI requirements** when "view all without limits" causes excessive fan-out. For example, requiring users to pick a date range, showing only a recent time window, or using offline reports is sometimes more sensible than creating dozens of projection tables.
 
-## 9. Tối ưu partition size, bucketing và fan-out
+## 9. Optimizing partition size, bucketing, and fan-out
 
-Chọn partition key không chỉ là câu hỏi “truy vấn có chạy không?”. Cần ước lượng:
+Choosing a partition key is not just "will the query run?" You need to estimate:
 
-- **Số hàng trong một partition:** ví dụ số đơn của khách mỗi tháng hoặc số đơn ở một status/ngày/shard.
-- **Kích thước trung bình mỗi hàng:** cột được lặp lại, metadata và chi phí lưu trữ thực tế.
-- **Số mutation/giây đổ vào một partition:** cho biết nguy cơ hot partition, ngay cả khi dung lượng tổng chưa lớn.
-- **Phần dữ liệu bị xóa/TTL:** ảnh hưởng tombstone và compaction.
-- **Số partition phải đọc cho một màn hình:** fan-out tăng áp lực network và merge phía client.
+- **Rows per partition:** e.g., orders per customer per month, or orders per status/day/shard.
+- **Average row size:** duplicated columns, metadata, and actual storage overhead.
+- **Mutations/second hitting a partition:** indicates hot partition risk even before total storage grows large.
+- **Deleted/TTL portions:** affects tombstones and compaction.
+- **Number of partitions read for one screen:** fan-out increases network pressure and client-side merging.
 
-Ví dụ Q3 có 240.000 đơn mới trong một ngày ở cùng trạng thái và 16 shard; trung bình khoảng 15.000 hàng/shard/ngày trước khi tính phân bố thực tế. Nếu mỗi hàng khoảng 1 KiB, dữ liệu thô là khoảng 15 MiB cho một partition, chưa tính overhead, replication, compaction và mức độ lệch shard. Con số này dùng để **ước lượng khởi đầu**, không phải ngưỡng cấu hình cố định. Cần đo bằng dữ liệu và tải đại diện.
+For example, if Q3 sees 240,000 new orders in one day in the same status across 16 shards, the average is roughly 15,000 rows/shard/day before accounting for real skew. If each row is about 1 KiB, raw data is roughly 15 MiB per partition, excluding overhead, replication, compaction, and shard imbalance. This figure is for **initial estimation**, not a fixed configuration threshold. Measure with representative data and load.
 
-Không nên nghĩ bucket càng nhỏ càng tốt. Bucket quá nhỏ khiến truy vấn lịch sử phải duyệt nhiều partition; bucket quá lớn gây partition rộng. Cần chọn dựa trên mẫu đọc chủ đạo và tốc độ tăng trưởng. Nên chuẩn hóa timezone khi tính bucket: timestamp lưu UTC, nhưng ngày/tháng nghiệp vụ có thể theo múi giờ được sản phẩm quy định; ghi và đọc phải cùng quy tắc.
+Do not assume smaller buckets are always better. Overly small buckets force history queries to traverse many partitions; overly large buckets produce wide partitions. Choose based on the dominant read pattern and growth rate. Standardize timezones when computing buckets: store timestamps in UTC, while business day/month boundaries may follow a product-defined timezone; writes and reads must follow the exact same rule.
 
-## 10. Ánh xạ những bảng đọc bằng Spring Data Cassandra
+## 10. Mapping read tables with Spring Data Cassandra
 
-Spring Data Cassandra cung cấp **entity mapping**, **repository**, **CassandraTemplate** và khả năng chạy CQL khi cần kiểm soát truy vấn. Mỗi bảng projection nên có mapping rõ ràng theo đúng primary key CQL; không nên cố ép một entity thành đại diện tự động cho mọi bảng denormalized.
+Spring Data Cassandra provides **entity mapping**, **repositories**, **`CassandraTemplate`**, and direct CQL execution when query control is needed. Each projection table should have an explicit mapping matching its CQL primary key; do not try to force a single entity to automatically represent every denormalized table.
 
-Ví dụ mapping rút gọn cho Q1:
+Condensed mapping example for Q1:
 
 ```java
 import java.math.BigDecimal;
@@ -355,7 +355,7 @@ public class OrderById {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 
 public interface OrderByIdRepository
@@ -363,7 +363,7 @@ public interface OrderByIdRepository
 }
 ```
 
-Với Q2, primary key phức hợp phải được ánh xạ đủ **partitioned** và **clustered**:
+For Q2, the composite primary key must fully map **partitioned** and **clustered** columns:
 
 ```java
 import java.io.Serializable;
@@ -394,7 +394,7 @@ public class CustomerMonthOrderKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // Constructor, getter/setter, equals và hashCode.
+    // Constructor, getters/setters, equals, and hashCode.
 }
 ```
 
@@ -415,7 +415,7 @@ public class OrderByCustomerMonth {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 
 public interface OrdersByCustomerMonthRepository
@@ -423,20 +423,20 @@ public interface OrdersByCustomerMonthRepository
 }
 ```
 
-Các đoạn Java minh họa mapping; trong dự án thật, mỗi lớp/interface `public` thường ở tệp riêng, cần bổ sung constructor, getter/setter, `equals/hashCode` của khóa và cấu hình kết nối. Các kiểu `UUID`, `Instant`, `LocalDate`, `BigDecimal` tương ứng với những kiểu CQL đã dùng.
+These Java snippets illustrate the mapping; in a real project, each `public` class/interface typically resides in its own file, with constructors, getters/setters, key `equals/hashCode`, and connection configuration added. The `UUID`, `Instant`, `LocalDate`, and `BigDecimal` types correspond to the CQL types used.
 
-Lời gọi:
+The calls:
 
 ```java
 orderByIdRepository.save(orderById);
 ordersByCustomerMonthRepository.save(orderByCustomerMonth);
 ```
 
-sẽ phát sinh thao tác ghi đến **hai bảng tương ứng**; repository không tự nhân bản dữ liệu từ `orders_by_id` sang `orders_by_customer_month`. Ứng dụng phải chủ động duy trì projection hoặc tổ chức pipeline cập nhật riêng.
+issue write operations to the **two corresponding tables**; repositories do not automatically replicate data from `orders_by_id` to `orders_by_customer_month`. The application must actively maintain projections or organize a separate update pipeline.
 
-### Dùng CQL và CassandraTemplate đúng vai trò
+### Using CQL and CassandraTemplate in their proper roles
 
-Với những truy vấn khó diễn đạt bằng derived method name, có thể dùng `@Query`, CassandraTemplate hoặc thao tác prepared statement của driver. Ví dụ repository cho một partition Q2:
+For queries hard to express via derived method names, you can use `@Query`, `CassandraTemplate`, or driver prepared statements. Repository example for a Q2 partition:
 
 ```java
 import java.time.LocalDate;
@@ -454,50 +454,50 @@ public interface OrdersByCustomerMonthQueryRepository
 }
 ```
 
-Trong trường hợp số hàng lớn, nên khai thác cơ chế phân trang của Spring Data Cassandra/driver thay vì trả `List` không giới hạn. Với logic paging state, consistency, fetch size hoặc truy vấn từ nhiều shard, tầng `CassandraTemplate` và driver giúp kiểm soát cụ thể hơn. Phiên bản dependency quyết định API và tùy chọn cấu hình chi tiết.
+When row counts are large, leverage Spring Data Cassandra / driver pagination mechanisms instead of returning an unbounded `List`. For paging state logic, consistency, fetch size, or multi-shard queries, `CassandraTemplate` and the driver layer offer finer control. The dependency version determines exact APIs and configuration options.
 
-**Điều không đổi:** repository hay CassandraTemplate không biến `WHERE customer_id = ?` trên bảng chỉ có partition key `order_id` thành truy vấn hiệu quả. Schema phải xuất phát từ access pattern.
+**What remains unchanged:** neither repositories nor `CassandraTemplate` turn `WHERE customer_id = ?` on a table keyed only by `order_id` into an efficient query. The schema must derive from the access pattern.
 
-## 11. Kiểm thử một thiết kế trước khi vận hành
+## 11. Testing a design before production
 
-Một bảng “đúng về cú pháp” chưa chắc đáp ứng hiệu năng. Với mỗi Q1–Q3, nên kiểm tra những mặt sau:
+A "syntactically valid" table is not guaranteed to meet performance goals. For each of Q1–Q3, check the following areas:
 
-| Kiểm thử | Mục tiêu | Câu hỏi kiểm chứng |
+| Test | Objective | Verification question |
 |---|---|---|
-| **Đúng dữ liệu** | Đủ và đúng thứ tự hàng | Hai đơn có cùng `created_at` có bị gộp mất không? |
-| **Phạm vi đọc** | Truy vấn đi theo khóa | Điều kiện có chỉ rõ partition key? Có dùng filtering rộng? |
-| **Kích thước partition** | Không phình theo thời gian | Đã tính trường hợp khách có nhiều đơn hoặc ngày cao điểm? |
-| **Độ trễ và tải** | Đáp ứng mục tiêu p95/p99 | Khi tăng dữ liệu và số người dùng, coordinator/replica có nghẽn? |
-| **Đồng bộ projection** | Không mất bản ghi khi ghi một phần lỗi | Có thử timeout, duplicate event, retry và thứ tự đảo ngược? |
-| **Chuyển trạng thái** | Không còn hàng cũ ở Q3 | Xóa đúng primary key cũ và chèn đúng key mới? |
-| **Paging** | Không nhân bản hoặc bỏ qua hàng | Có giữ đúng cursor của từng partition/shard? |
-| **Vận hành** | Chi phí ghi và đọc được kiểm soát | Theo dõi tombstone, compaction, SSTable, repair, latency? |
+| **Data correctness** | Complete and properly ordered rows | Do two orders with the same `created_at` collapse into one? |
+| **Read scope** | Queries follow the key | Does the condition specify the full partition key? Is broad filtering used? |
+| **Partition size** | Does not bloat over time | Are high-volume customers or peak days accounted for? |
+| **Latency and load** | Meets p95/p99 targets | As data and users grow, do coordinators/replicas bottleneck? |
+| **Projection sync** | No lost records on partial write failures | Were timeouts, duplicate events, retries, and out-of-order events tested? |
+| **Status transition** | No stale row left in Q3 | Is the old primary key deleted and the new key inserted accurately? |
+| **Paging** | No duplicate or skipped rows | Is each partition/shard cursor preserved accurately? |
+| **Operations** | Read and write costs stay controlled | Are tombstones, compaction, SSTables, repair, and latency monitored? |
 
-Có thể dùng truy vấn CQL thật với dữ liệu mô phỏng phân bố tương tự production, kết hợp tracing/metrics để quan sát số partition chạm tới, lưu lượng đĩa và độ trễ. Không kết luận từ vài chục hàng trong môi trường local, bởi vấn đề thiết kế theo truy vấn thường xuất hiện khi dữ liệu và sự phân bố khóa thay đổi.
+Use real CQL queries against data simulating production-like distribution, combined with tracing/metrics to observe touched partitions, disk I/O, and latency. Do not draw conclusions from a few dozen rows in a local environment, because query-driven design issues usually surface when data volume and key distribution shift.
 
-## 12. Bài tập thiết kế: cùng một dữ liệu, thêm một yêu cầu mới
+## 12. Design exercise: same data, one new requirement
 
-Nhóm sản phẩm thêm yêu cầu **Q4: “Xem 30 đơn gần nhất của một khách, bất kể trạng thái, trong tháng hiện tại.”**
+The product team adds requirement **Q4: "View the 30 most recent orders of a customer, regardless of status, in the current month."**
 
-**Cách giải:** dùng lại `orders_by_customer_month`. Bảng này đã có đầy đủ partition key `customer_id + bucket_month` và thứ tự `created_at DESC`. Chỉ thay `LIMIT 20` thành `LIMIT 30`, không cần một bảng mới.
+**Solution:** reuse `orders_by_customer_month`. This table already has the complete `customer_id + bucket_month` partition key and `created_at DESC` ordering. Simply change `LIMIT 20` to `LIMIT 30`; no new table is needed.
 
-Tiếp theo, họ yêu cầu **Q5: “Tìm tất cả đơn có `total_amount > 1.000.000` trong toàn bộ hệ thống và sắp theo số tiền giảm dần.”**
+Next, they ask for **Q5: "Find all orders with `total_amount > 1,000,000` across the entire system and sort by descending amount."**
 
-**Phân tích:** ba bảng hiện tại không được tổ chức theo `total_amount` trên quy mô toàn hệ thống. Thêm `ALLOW FILTERING` hoặc quét hết mọi partition là tín hiệu cần thiết kế lại yêu cầu. Nếu Q5 là tính năng thiết yếu và có giới hạn theo ngày/nhóm khách phù hợp, có thể thiết kế một bảng đọc theo bucket có khóa đáp ứng truy vấn. Nếu đây là báo cáo phân tích linh hoạt, nên cân nhắc hệ thống analytical/search chuyên biệt hoặc quy trình tổng hợp định kỳ.
+**Analysis:** the three current tables are not organized by `total_amount` at a system-wide scale. Adding `ALLOW FILTERING` or scanning every partition is a signal that the requirement needs redesign. If Q5 is a core feature and can be bounded appropriately by day/customer group, you can design a bucketed read table keyed to serve the query. If it is a flexible analytical report, consider a dedicated analytics/search engine or periodic aggregation pipeline.
 
-Bài tập cho thấy tiêu chí quan trọng không phải “bao nhiêu bảng là đẹp”, mà là **mỗi truy vấn quan trọng có đường đọc rõ ràng, giới hạn được chi phí và có quy trình duy trì dữ liệu**.
+This exercise shows the crucial criterion is not "how many tables look clean," but that **every critical query has a clear read path, bounded cost, and defined data maintenance workflow**.
 
-## 13. Checklist trước khi chốt một bảng Cassandra mới
+## 13. Checklist before finalizing a new Cassandra table
 
-1. **Mẫu truy vấn:** biết đầu vào bắt buộc, thứ tự, số hàng và SLA; có minh họa CQL thực tế.
-2. **Partition key:** điều kiện truy vấn cung cấp đủ khóa; phân phối tải và kích thước partition đã ước lượng.
-3. **Clustering:** cột nào sắp xếp, cột nào cần unique trong partition, có truy vấn phạm vi nào không.
-4. **Bucketing/sharding:** có lý do theo lưu lượng, kích thước và số partition fan-out; có quy tắc đổi bucket khi đọc.
-5. **Số bảng:** kiểm tra có thể tái sử dụng schema hiện tại trước khi thêm projection.
-6. **Dữ liệu trùng lặp:** mỗi bảng giữ đúng cột cần đọc; xác định bảng tham chiếu và hợp đồng về độ mới dữ liệu.
-7. **Ghi và cập nhật:** xử lý retry, tính idempotent, cập nhật primary key, delete/tombstone và reconciliation.
-8. **Nhất quán:** thống nhất RF, consistency level và phân biệt CL của mutation với tính đồng bộ nhiều projection.
-9. **Paging và lỗi:** có chiến lược tiếp tục đọc, xử lý timeout và trả kết quả một phần.
-10. **Đo thực tế:** thử data volume, hot partition, p95/p99, compaction và các tình huống hỏng node.
+1. **Query pattern:** required inputs, ordering, row count, and SLA are known; real CQL examples exist.
+2. **Partition key:** query conditions supply the full key; load distribution and partition size are estimated.
+3. **Clustering:** which columns sort, which guarantee uniqueness within a partition, and whether range queries exist.
+4. **Bucketing/sharding:** justified by traffic, size, and partition fan-out; rules exist for switching buckets when reading.
+5. **Table count:** checked whether existing schemas can be reused before adding a projection.
+6. **Duplicated data:** each table keeps only the columns needed for reading; reference table and freshness contract are defined.
+7. **Writes and updates:** handles retries, idempotency, primary key updates, deletes/tombstones, and reconciliation.
+8. **Consistency:** agreed on RF, consistency level, and distinguished per-mutation CL from multi-projection synchronization.
+9. **Paging and errors:** strategy for continuing reads, handling timeouts, and returning partial results.
+10. **Real measurement:** tested data volume, hot partitions, p95/p99, compaction, and node failure scenarios.
 
-Một thiết kế Cassandra tốt không được quyết định bằng cách đếm số bảng. Nó được đánh giá bằng việc **mỗi đường đọc có thể xác định partition cần tìm**, dữ liệu được xếp đúng thứ tự để phục vụ truy vấn, và đội ngũ hiểu rõ chi phí ghi, đồng bộ và vận hành của những bản sao được tạo ra. Với Spring Data Cassandra, entity mapping và repository giúp viết code gọn hơn, còn chất lượng hệ thống vẫn bắt đầu từ những quyết định thiết kế bảng CQL theo truy vấn.
+A good Cassandra design is not judged by counting tables. It is judged by whether **every read path can pinpoint the partition to look up**, data is laid out in the right order to serve the query, and the team clearly understands the write, synchronization, and operational costs of the replicas created. With Spring Data Cassandra, entity mapping and repositories keep code concise, while system quality still starts from query-driven CQL table design decisions.

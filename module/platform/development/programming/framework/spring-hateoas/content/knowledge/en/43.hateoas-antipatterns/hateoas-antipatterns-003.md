@@ -1,19 +1,19 @@
-# Lạm dụng link
+# Overlinking
 
-Hypermedia links giúp client khám phá tài nguyên liên quan và các bước tiếp theo mà server đang công bố. Tuy nhiên, thêm càng nhiều link không có nghĩa API càng RESTful hoặc càng dễ dùng. Khi representation chứa hàng chục link trùng ý nghĩa, link tới mọi field nội bộ hoặc các thao tác không thể thực hiện trong trạng thái hiện tại, client phải xử lý nhiều lựa chọn không hữu ích và response trở nên nặng hơn.
+Hypermedia links help clients discover related resources and the next steps advertised by the server. However, adding more links does not mean an API is more RESTful or easier to use. When a representation contains dozens of redundant links, links to every internal field, or actions that cannot be executed in the current state, clients must process unhelpful options and responses grow heavier.
 
-Trong Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel` cho phép bổ sung nhiều `Link`. Việc thêm link rất dễ về mặt kỹ thuật; khó hơn là quyết định link nào thật sự thuộc về representation, quan hệ của nó có ý nghĩa gì và client có thể sử dụng nó trong ngữ cảnh hiện tại hay không.
+In Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel` allow adding multiple `Link` instances. Adding links is technically easy; what is harder is deciding which links genuinely belong in the representation, what their relations mean, and whether the client can actually use them in the current context.
 
-Lạm dụng link là anti-pattern khi số lượng hoặc ngữ nghĩa link vượt quá nhu cầu điều hướng của client: link không phục vụ một quan hệ tài nguyên hoặc capability rõ ràng, lặp lại cùng một lựa chọn, làm lộ cấu trúc nội bộ hoặc gây hiểu nhầm về khả năng thực thi. Mục tiêu là cung cấp đủ đường đi cho workflow mà API hỗ trợ, giữ relation ổn định và tránh biến `_links` thành danh sách endpoint.
+Overlinking is an anti-pattern when the number or semantics of links go beyond the client's navigation needs: links do not serve a clear resource relationship or capability, duplicate the same option, expose internal structure, or mislead clients about what can be executed. The goal is to provide enough paths for the workflows the API supports, keep relations stable, and avoid turning `_links` into an endpoint dump.
 
-## Link có vai trò gì trong HATEOAS?
+## What role do links play in HATEOAS?
 
-Một link có hai thành phần cốt lõi:
+A link has two core components:
 
-- `href`: URI hoặc URI template của tài nguyên đích.
-- `rel`: link relation mô tả quan hệ giữa representation hiện tại và đích.
+- `href`: the URI or URI template of the target resource.
+- `rel`: the link relation describing the relationship between the current representation and the target.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -33,30 +33,30 @@ Ví dụ:
 }
 ```
 
-`self` nhận diện chính resource; `customer` cho biết quan hệ tới khách hàng; `cancel` mô tả capability hủy đơn được công bố trong ngữ cảnh này. Client có thể theo link mà không phải tự ghép URI theo quy tắc nội bộ của server.
+`self` identifies the resource itself; `customer` indicates the relationship to the customer; `cancel` describes the order cancellation capability published in this context. The client can follow links without assembling URIs according to internal server rules.
 
-Spring HATEOAS biểu diễn link bằng `Link` và relation bằng `LinkRelation`. `RepresentationModel` là container cho các link; media type như HAL quyết định cách serialize chúng, ví dụ dưới `_links`. Link relation mang semantics, không đơn thuần là nhãn trang trí cho một URL. Vì vậy, một link chỉ hữu ích khi client có thể hiểu quan hệ của đích và quyết định có nên theo nó hay không.
+Spring HATEOAS represents a link with `Link` and a relation with `LinkRelation`. `RepresentationModel` is the container for links; media types such as HAL determine how they are serialized, for example under `_links`. A link relation carries semantics, not merely a decorative label for a URL. Therefore, a link is useful only when the client can understand the target's relationship and decide whether to follow it.
 
-## Khi nào số lượng link trở thành vấn đề?
+## When does the number of links become a problem?
 
-Không có một con số cố định để kết luận response đã có quá nhiều link. Một tài nguyên quy trình phức tạp có thể cần nhiều relation hơn một tài nguyên tra cứu đơn giản. Vấn đề xuất hiện khi link không bổ sung khả năng điều hướng có ý nghĩa hoặc khiến client phải lọc nhiều lựa chọn không phù hợp.
+There is no fixed number that determines when a response has too many links. A complex workflow resource may need more relations than a simple lookup resource. The problem appears when links add no meaningful navigation capability or force clients to filter through many irrelevant options.
 
-Một response bị lạm dụng link thường có một hay nhiều dấu hiệu:
+An overlinked response typically exhibits one or more of these signs:
 
-1. Có link tới mọi field, getter hoặc thuộc tính của entity, dù client không cần điều hướng tới từng field.
-2. Có nhiều relation khác tên nhưng cùng dẫn tới một URI và cùng biểu đạt một ý nghĩa.
-3. Công bố mọi thao tác có thể tưởng tượng ra, bất kể trạng thái resource hoặc quyền hiện tại.
-4. Lặp lại link collection, search, export, audit và endpoint quản trị trên từng item dù workflow không cần chúng ở mọi item.
-5. Dùng relation theo tên method/controller hoặc tên implementation, khiến client phụ thuộc cấu trúc code.
-6. Tạo nhiều URI template với các tham số ít khi dùng hoặc không liên quan tới resource.
-7. Vừa embed một object lớn vừa cung cấp nhiều link tới cùng dữ liệu mà không có nhu cầu tải độc lập.
-8. Dùng `RepresentationModelProcessor` toàn cục để thêm link không điều kiện vào mọi representation phù hợp kiểu, dù link chỉ hợp lệ trong một số trạng thái.
+1. Links to every field, getter, or entity attribute, even when clients do not need to navigate to individual fields.
+2. Multiple differently named relations pointing to the same URI and expressing the same meaning.
+3. Publishing every conceivable operation regardless of resource state or current permissions.
+4. Repeating collection, search, export, audit, and admin endpoint links on every item even though the workflow does not need them on every item.
+5. Naming relations after controller/method names or implementation names, coupling clients to code structure.
+6. Generating numerous URI templates with rarely used or resource-irrelevant parameters.
+7. Embedding a large object while also providing multiple links to the same data when there is no need for independent loading.
+8. Using a global `RepresentationModelProcessor` to unconditionally add links to every matching model type, even when a link is valid only in certain states.
 
-Link count tăng có thể làm JSON lớn hơn, tăng thời gian tạo representation và serialization, tăng bytes truyền qua mạng, đồng thời làm client phải duyệt nhiều lựa chọn. Với collection có `N` item và mỗi item có `L` link, số link trong body tăng theo `N × L`, chưa tính link cấp collection và metadata khác. Đây là lý do nên xem xét cả link ở cấp collection lẫn link ở từng item.
+Higher link counts can enlarge JSON payloads, increase representation construction and serialization time, add network transfer bytes, and force clients to scan more choices. For a collection of `N` items where each item has `L` links, the number of links in the body scales by `N × L`, not counting collection-level links and other metadata. This is why you should evaluate links at both the collection level and the per-item level.
 
-## Anti-pattern 1: Biến _links thành danh sách endpoint
+## Anti-pattern 1: Turning _links into an endpoint directory
 
-Một số API thêm link cho mọi thao tác của controller chỉ vì endpoint tồn tại:
+Some APIs add links for every controller operation simply because the endpoint exists:
 
 ```java
 EntityModel<OrderView> model = EntityModel.of(OrderView.from(order));
@@ -79,13 +79,13 @@ model.add(linkTo(methodOn(OrderController.class).export(order.getId()))
         .withRel("export"));
 ```
 
-Đoạn code trên công bố toàn bộ endpoint mà controller có, nhưng không xét đơn hàng hiện đang ở trạng thái nào. Một đơn đã hủy vẫn có thể nhận link `cancel`; một đơn chưa được thanh toán vẫn có thể nhận `refund`; một người dùng không có quyền duyệt vẫn nhìn thấy `approve`.
+This code exposes every endpoint the controller has, without considering the order's current state. A cancelled order may still receive a `cancel` link; an unpaid order may still receive `refund`; a user without approval rights still sees `approve`.
 
-Hệ quả là client không biết link nào thật sự có thể sử dụng. Client có thể gọi một thao tác chắc chắn bị từ chối, hoặc phải tự xây logic nghiệp vụ để lọc link. Khi đó, API đã đẩy quyết định mà hypermedia nên hỗ trợ trở lại phía client.
+As a result, the client cannot tell which links are actually usable. The client may invoke an operation guaranteed to be rejected, or have to implement business logic itself to filter links. When that happens, the API has pushed decisions back onto the client that hypermedia is meant to support.
 
-### Cách làm tốt hơn: chỉ công bố capability phù hợp
+### Better approach: advertise only valid capabilities
 
-Tạo representation với link `self` và chỉ thêm các thao tác hợp lệ trong trạng thái hiện tại:
+Build the representation with a `self` link and add only operations valid in the current state:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -134,17 +134,17 @@ public class OrderModelAssembler implements
 }
 ```
 
-`Order`, `OrderView`, `OrderPolicy` và các method controller là kiểu nghiệp vụ của ví dụ. `isCancellable()`, `canApprove(...)` và `hasInvoice()` phải phản ánh quy tắc nghiệp vụ thực tế. `addIf(condition, supplier)` chỉ tạo và thêm link khi điều kiện đúng; API này có trong `RepresentationModel` của Spring HATEOAS.
+`Order`, `OrderView`, `OrderPolicy`, and the controller methods are example domain types. `isCancellable()`, `canApprove(...)`, and `hasInvoice()` should reflect actual business rules. `addIf(condition, supplier)` constructs and adds the link only when the condition holds; this API is available on Spring HATEOAS `RepresentationModel`.
 
-Các relation trong đoạn code là custom relation URI do API sở hữu. Nếu muốn dùng tên ngắn như `cancel` hoặc `approve` trong HAL, hãy khai báo CURIE mapping tương ứng; không để client phải đoán một relation tùy ý không được định nghĩa.
+The relations in the snippet are custom relation URIs owned by the API. If you want short names like `cancel` or `approve` in HAL, configure an appropriate CURIE mapping; do not force clients to guess undefined arbitrary relations.
 
-Nếu đơn hàng đang `OPEN`, người dùng có quyền duyệt và hóa đơn chưa được phát hành, representation có thể công bố `cancel` và `approve`. Khi đơn đã `PAID`, link `cancel` có thể biến mất; khi hóa đơn đã phát hành, link `invoice` có thể xuất hiện. Client đọc capability từ response thay vì tự suy luận toàn bộ state machine.
+If the order is `OPEN`, the user has approval rights, and no invoice has been issued yet, the representation can advertise `cancel` and `approve`. Once the order is `PAID`, the `cancel` link may disappear; once the invoice is issued, the `invoice` link may appear. The client reads capabilities from the response instead of inferring the entire state machine itself.
 
-Điều kiện link nên dùng cùng policy với endpoint thực thi. Link chỉ là chỉ dẫn về khả năng hiện tại, không phải cơ chế bảo mật. Controller/service vẫn phải kiểm tra quyền và trạng thái khi request thao tác được gửi đến, vì client có thể gọi URI đã biết, dùng response cache cũ hoặc bỏ qua giao diện.
+Link conditions should use the same policy as the executing endpoint. A link is only an indicator of current capability, not a security mechanism. The controller/service must still validate permissions and state when an operation request arrives, because clients can call a known URI, use a stale cached response, or bypass the UI.
 
-## Anti-pattern 2: Thêm link cho mọi field hoặc thuộc tính nội bộ
+## Anti-pattern 2: Adding links for every field or internal attribute
 
-Một resource `Order` có các field như `id`, `status`, `createdAt`, `total`, `internalVersion` và `riskScore`. Không nên tự động tạo link riêng cho từng field:
+An `Order` resource has fields such as `id`, `status`, `createdAt`, `total`, `internalVersion`, and `riskScore`. You should not automatically generate separate links for each field:
 
 ```json
 {
@@ -162,20 +162,20 @@ Một resource `Order` có các field như `id`, `status`, `createdAt`, `total`,
 }
 ```
 
-Các link này biến cấu trúc dữ liệu nội bộ thành một tập endpoint công khai. Client phải thực hiện thêm request để đọc field vốn có thể được trả trong representation; server phải duy trì nhiều endpoint nhỏ; API dễ lộ thông tin implementation không cần thiết.
+These links turn internal data structures into a set of public endpoints. Clients must make extra requests to read fields that could already be returned in the representation; the server must maintain many tiny endpoints; and the API risks exposing unnecessary implementation details.
 
-Hãy phân biệt **field dữ liệu** với **resource có vòng đời hoặc quan hệ độc lập**:
+Distinguish **data fields** from **resources with an independent lifecycle or relationship**:
 
-- `status` thường là field của đơn hàng; client không cần link tới `/status` nếu không có một resource trạng thái độc lập với hành vi riêng.
-- `customer` có thể là resource liên quan có URI và vòng đời riêng; link `customer` là hợp lý.
-- `invoice` có thể là tài liệu riêng được tải hoặc xem độc lập; link `invoice` có ý nghĩa.
-- `audit-history` chỉ nên công bố khi client cụ thể có nhu cầu xem lịch sử và được phép truy cập.
+- `status` is usually a field on the order; clients do not need a link to `/status` unless there is an independent status resource with its own behavior.
+- `customer` can be a related resource with its own URI and lifecycle; a `customer` link is reasonable.
+- `invoice` can be a separate document downloaded or viewed independently; an `invoice` link makes sense.
+- `audit-history` should be advertised only when specific clients need to view history and are authorized to access it.
 
-Nếu client cần thay đổi một phần dữ liệu, hãy mô tả capability cập nhật phù hợp (chẳng hạn affordance/form hoặc endpoint hành động) thay vì tạo link GET cho từng property chỉ để phản ánh cấu trúc object.
+If a client needs to modify part of the data, describe the appropriate update capability (such as an affordance/form or action endpoint) instead of creating GET links for every property just to mirror object structure.
 
-## Anti-pattern 3: Công bố link không phù hợp với trạng thái
+## Anti-pattern 3: Publishing links inconsistent with state
 
-Một link hành động chỉ hữu ích khi hành động có ý nghĩa ở thời điểm response được tạo. Ví dụ state machine của đơn hàng:
+An action link is useful only when the action makes sense at the moment the response is produced. Consider an order state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -191,37 +191,37 @@ stateDiagram-v2
     REFUNDED --> [*]
 ```
 
-Nếu representation `FULFILLED` vẫn chứa link `approve`, `cancel`, `pay` và `ship`, client phải biết các link đó vô nghĩa trong trạng thái này. Đó là dấu hiệu server đang công bố toàn bộ sơ đồ endpoint thay vì capability có thể dùng từ trạng thái hiện tại.
+If a `FULFILLED` representation still includes `approve`, `cancel`, `pay`, and `ship` links, the client would have to know those links are meaningless in that state. That indicates the server is exposing the entire endpoint diagram rather than capabilities usable from the current state.
 
-Một bảng capability có thể giúp xác định link nào nên xuất hiện:
+A capability table can help decide which links should appear:
 
-| Trạng thái hiện tại | Capability có thể công bố | Capability không nên công bố |
+| Current state | Capabilities that may be advertised | Capabilities that should not be advertised |
 |---|---|---|
 | `DRAFT` | `submit`, `edit`, `delete` | `ship`, `refund` |
 | `OPEN` | `approve`, `cancel` | `ship`, `refund` |
-| `APPROVED` | `pay`, `cancel` nếu policy cho phép | `approve`, `refund` |
-| `PAID` | `ship`, `invoice`, `refund` nếu policy cho phép | `pay`, `approve`, `cancel` |
+| `APPROVED` | `pay`, `cancel` if policy permits | `approve`, `refund` |
+| `PAID` | `ship`, `invoice`, `refund` if policy permits | `pay`, `approve`, `cancel` |
 | `FULFILLED` | `invoice`, `tracking` | `ship`, `cancel` |
 | `CANCELLED` | `self`, `collection` | `approve`, `pay`, `ship` |
 
-Bảng chỉ là ví dụ. Quy tắc thực tế phụ thuộc domain và policy. Không cần đưa link cho mọi chuyển trạng thái có thể có trong mô hình nếu client không cần biết hoặc không thể thực hiện chúng.
+This table is only an example. Actual rules depend on the domain and policy. You do not need to include links for every possible state transition in the model if clients do not need to know about them or cannot perform them.
 
-## Anti-pattern 4: Nhầm link với authorization
+## Anti-pattern 4: Confusing links with authorization
 
-Ẩn link `delete` với người dùng không có quyền xóa giúp giao diện không hiển thị một hành động không khả dụng. Nhưng điều đó không ngăn người dùng gửi `DELETE` trực tiếp tới URI đã biết.
+Hiding the `delete` link from a user without delete permission prevents the UI from showing an unavailable action. However, it does not stop a user from sending `DELETE` directly to a known URI.
 
-Thiết kế sai thường có suy nghĩ: “Nếu không trả link thì người dùng không thể gọi endpoint”. Đây là giả định bảo mật không đúng.
+Flawed designs often assume: "If we don't return the link, the user can't call the endpoint." This is an invalid security assumption.
 
-Thiết kế đúng có hai lớp:
+A sound design has two layers:
 
-1. **Hypermedia capability:** chỉ công bố link/affordance phù hợp với trạng thái và quyền mà server nhận biết trong request hiện tại.
-2. **Authorization tại endpoint:** mỗi request vẫn xác thực principal, quyền, tenant, ownership và trạng thái resource trước khi thực hiện thao tác.
+1. **Hypermedia capability:** advertise only links/affordances appropriate to the state and permissions the server knows for the current request.
+2. **Endpoint authorization:** every request still verifies the principal, permissions, tenant, ownership, and resource state before executing the operation.
 
-Nếu permission service tốn kém, tránh gọi lặp lại cùng một policy cho từng link. Có thể tính một `OrderCapabilities`/policy result trong một lần, rồi dùng kết quả đó để thêm các link liên quan. Tuy nhiên, không cache quyền qua nhiều người dùng hoặc nhiều request nếu ngữ cảnh bảo mật có thể thay đổi.
+If permission checks are expensive, avoid calling the same policy repeatedly for each individual link. You can compute an `OrderCapabilities` or policy result once, then use that result to add related links. However, do not cache permissions across users or across requests when security context may change.
 
-## Anti-pattern 5: Trùng link và relation không nhất quán
+## Anti-pattern 5: Duplicate links and inconsistent relations
 
-Ví dụ một response công bố nhiều relation khác tên nhưng cùng chỉ tới một thao tác:
+Consider a response publishing multiple differently named relations that all point to the same operation:
 
 ```json
 {
@@ -234,21 +234,21 @@ Ví dụ một response công bố nhiều relation khác tên nhưng cùng ch�
 }
 ```
 
-Client không biết relation nào là hợp đồng chính. Nếu các relation chỉ là alias do server thêm để phục vụ nhiều nhóm client, mỗi alias sẽ trở thành một cam kết cần duy trì và kiểm thử.
+The client does not know which relation represents the primary contract. If those relations are aliases added by the server to accommodate different client teams, each alias becomes a commitment that must be maintained and tested.
 
-Hãy chọn một relation có semantics rõ ràng. Dùng relation chuẩn IANA khi ngữ nghĩa phù hợp; nếu cần relation riêng, định nghĩa một custom relation ổn định, tốt nhất bằng URI do API kiểm soát và có tài liệu. Không tạo relation mới chỉ vì tên method controller khác nhau.
+Choose a single relation with clear semantics. Use a standard IANA relation when its meaning matches; if you need a custom relation, define a stable custom relation, preferably using a documented URI controlled by the API. Do not introduce new relations merely because controller method names differ.
 
-### Nhiều link cùng relation không phải lúc nào cũng là trùng lặp
+### Multiple links with the same relation are not always duplication
 
-HAL cho phép một relation chứa nhiều link khi chúng thực sự trỏ tới nhiều đích cùng quan hệ. Ví dụ một giỏ hàng có nhiều `item` link. Spring HATEOAS có thể serialize các link cùng relation thành array theo quy tắc HAL.
+HAL allows a single relation to hold multiple links when they genuinely point to multiple targets under the same relationship. For example, a shopping cart can have multiple `item` links. Spring HATEOAS can serialize links sharing a relation as an array according to HAL rules.
 
-Điều cần tránh là lặp cùng một cặp `rel`/`href` hoặc dùng nhiều relation làm alias cho cùng capability mà không có lý do. Không gộp các đích khác nhau thành một link chỉ để giảm số lượng; điều đó có thể làm mất khả năng điều hướng.
+What you should avoid is repeating the same `rel`/`href` pair or adding multiple relations as aliases for the same capability without reason. Do not merge distinct targets into a single link just to reduce link count; doing so can break navigation.
 
-## Anti-pattern 6: Nhân bản link collection trên mọi item
+## Anti-pattern 6: Duplicating collection links on every item
 
-Một collection response có thể có link `self`, `next`, `prev`, `search` ở cấp collection. Nếu mọi item đều lặp lại những link giống hệt nhau tới collection hoặc search endpoint, response sẽ phình ra mà không cung cấp thêm ngữ cảnh.
+A collection response can carry `self`, `next`, `prev`, and `search` links at the collection level. If every item repeats identical links to the collection or search endpoint, the response bloats without adding useful context.
 
-Ví dụ không cần thiết:
+Unnecessary example:
 
 ```json
 {
@@ -279,20 +279,20 @@ Ví dụ không cần thiết:
 }
 ```
 
-Link `orders` và `search` ở cấp collection đã đủ cho client bắt đầu một truy vấn mới. Trong mỗi item, link `self` và các capability riêng của item thường có giá trị hơn.
+The `orders` and `search` links at the collection level are already sufficient for the client to initiate a new query. Inside each item, `self` and item-specific capabilities are usually far more valuable.
 
-Tuy nhiên, không loại bỏ mọi link collection khỏi item theo một quy tắc máy móc. Nếu một item được gửi riêng qua endpoint detail, link quay lại collection có thể giúp client điều hướng. Quyết định dựa trên workflow và context của representation.
+However, do not strip all collection links from items mechanically. When an item is returned individually from a detail endpoint, a link back to the collection can help the client navigate. Base the decision on the workflow and representation context.
 
-## Anti-pattern 7: Embed tất cả và vẫn thêm link tới mọi thứ
+## Anti-pattern 7: Embedding everything while still linking to everything
 
-`_embedded` và `_links` giải quyết nhu cầu khác nhau:
+`_embedded` and `_links` solve different problems:
 
-- Embed dữ liệu khi client thường xuyên cần nó cùng representation hiện tại và chi phí tải kèm chấp nhận được.
-- Dùng link khi tài nguyên liên quan có thể được tải riêng, có vòng đời độc lập, có thể lớn hoặc chỉ được một số client cần.
+- Embed data when clients routinely need it alongside the current representation and the additional payload cost is acceptable.
+- Use links when related resources can be fetched separately, have independent lifecycles, may be large, or are needed only by some clients.
 
-Embed toàn bộ customer, invoice, shipment, payment, audit log và product detail vào mỗi order khiến response trở thành object graph lớn. Nếu đồng thời tạo thêm link cho từng embedded object, client phải chọn giữa dữ liệu đã có và một endpoint khác trả cùng nội dung.
+Embedding the full customer, invoice, shipment, payment, audit log, and product details inside every order turns the response into a massive object graph. If you also include links to each embedded object, the client must choose between data it already received and another endpoint returning the same content.
 
-Ví dụ, order detail có thể embed summary của customer nhưng cung cấp link tới customer resource đầy đủ:
+For instance, an order detail representation can embed a customer summary while providing a link to the full customer resource:
 
 ```json
 {
@@ -307,13 +307,13 @@ Ví dụ, order detail có thể embed summary của customer nhưng cung cấp 
 }
 ```
 
-Client có đủ dữ liệu hiển thị thường dùng và vẫn có thể theo link khi cần chi tiết khách hàng. Cách tổ chức embed/link phải nhất quán với media type và hợp đồng API; không cần embed toàn bộ resource chỉ để giảm số link.
+The client receives the commonly displayed data and can still follow the link when full customer details are needed. How embedding and linking are organized must stay consistent with the media type and API contract; do not embed entire resources just to reduce link count.
 
-## Anti-pattern 8: Tạo URI template cho mọi bộ lọc có thể có
+## Anti-pattern 8: Creating URI templates for every possible filter
 
-URI template giúp client khám phá tên biến mà không phải biết cấu trúc URI. Tuy nhiên, một template với hàng chục tham số không liên quan tới use case hiện tại sẽ gây khó hiểu và làm contract phức tạp.
+URI templates help clients discover variable names without knowing the URI structure. However, a template containing dozens of parameters unrelated to the current use case causes confusion and complicates the contract.
 
-Ví dụ template quá rộng:
+Overly broad template example:
 
 ```json
 {
@@ -326,49 +326,49 @@ Ví dụ template quá rộng:
 }
 ```
 
-Không công bố tham số nội bộ như `debug` hoặc `internalFlag` cho client công khai. Chỉ đưa vào template các tham số mà API thực sự hỗ trợ và có semantics ổn định. Có thể tách các use case rõ ràng thành link riêng, ví dụ `search` và `by-customer`, thay vì một template tổng hợp khó sử dụng.
+Do not expose internal parameters such as `debug` or `internalFlag` to public clients. Include in the template only parameters that the API genuinely supports and that have stable semantics. You can split distinct use cases into separate links, such as `search` and `by-customer`, rather than one unwieldy catch-all template.
 
-## Chọn link theo workflow, không theo số lượng endpoint
+## Choosing links by workflow, not endpoint count
 
-Trước khi thêm link, hãy trả lời các câu hỏi:
+Before adding a link, answer these questions:
 
-1. Client cần điều hướng tới một resource khác hay cần thực hiện một capability?
-2. Relation này có ý nghĩa ổn định và client có thể hiểu mà không biết tên controller không?
-3. Link có hợp lệ trong trạng thái resource và ngữ cảnh quyền hiện tại không?
-4. Link có trùng ý nghĩa với một relation đã có không?
-5. Link nên nằm ở cấp resource, item hay collection?
-6. Client có thực sự cần dữ liệu ngay trong response, hay chỉ cần link để tải khi cần?
-7. Link có làm lộ endpoint nội bộ hoặc chi tiết triển khai không?
-8. Khi link biến mất hoặc target thay đổi, client có thể xử lý theo semantics đã công bố không?
+1. Does the client need to navigate to another resource or invoke a capability?
+2. Does this relation have stable semantics that the client can understand without knowing controller names?
+3. Is the link valid given the current resource state and authorization context?
+4. Does the link duplicate the meaning of an existing relation?
+5. Should the link sit at the resource, item, or collection level?
+6. Does the client genuinely need the data inline in the response, or just a link to fetch on demand?
+7. Does the link expose internal endpoints or implementation details?
+8. When the link disappears or its target changes, can the client handle it according to documented semantics?
 
-Một quy tắc thực tế là ưu tiên:
+A practical rule of thumb is to prioritize:
 
-- `self` cho chính resource.
-- Link tới resource liên quan có ý nghĩa với client.
-- Link collection hoặc điều hướng phân trang ở đúng cấp.
-- Link search/template khi client cần khám phá cách truy vấn.
-- Link capability khi hành động hợp lệ trong trạng thái và ngữ cảnh hiện tại.
-- Affordance khi client cần mô tả method, input hoặc form của thao tác.
+- `self` for the resource itself.
+- Links to related resources meaningful to the client.
+- Collection or pagination navigation links at the appropriate level.
+- Search/template links when clients need to discover query parameters.
+- Capability links when an action is valid in the current state and context.
+- Affordances when clients need descriptions of an operation's method, inputs, or form.
 
-Không cần tạo link chỉ để phản chiếu mọi method trong controller, mọi field trong entity hoặc mọi route nội bộ.
+There is no need to create links just to mirror every controller method, every entity field, or every internal route.
 
-## Tổ chức link trong Spring HATEOAS
+## Organizing links in Spring HATEOAS
 
-### Để assembler chịu trách nhiệm representation của resource
+### Let the assembler own the resource representation
 
-`RepresentationModelAssembler` là nơi phù hợp để ánh xạ domain object thành representation và thêm các link gắn với resource đó. Cách này giúp link được tạo nhất quán khi resource xuất hiện trong detail endpoint hoặc collection.
+`RepresentationModelAssembler` is the right place to map a domain object into a representation and attach the links belonging to that resource. This ensures links are produced consistently whether the resource appears in a detail endpoint or inside a collection.
 
-Không nên tạo link rải rác trong controller, service và serializer khiến cùng một resource có tập relation khác nhau mà không có lý do. Tách policy tính capability ra thành service/domain policy nếu logic trạng thái hoặc quyền phức tạp; assembler dùng kết quả đó để xây link.
+Avoid scattering link construction across controllers, services, and serializers, which can cause the same resource to expose different relation sets without reason. Extract capability calculation into a service or domain policy if state or permission rules are complex; the assembler uses that result to construct links.
 
-### Dùng RepresentationModelProcessor cho concern xuyên suốt có giới hạn
+### Use RepresentationModelProcessor for scoped cross-cutting concerns
 
-`RepresentationModelProcessor` hữu ích khi một nhóm resource cần bổ sung link từ concern khác, ví dụ payment link vào order representation. Nhưng processor chạy trên mọi model khớp kiểu đã khai báo. Nếu processor thêm link không điều kiện, nó có thể tạo ra overlinking trên mọi resource, kể cả resource không ở trạng thái phù hợp.
+`RepresentationModelProcessor` is useful when a family of resources needs links added from another concern, such as adding a payment link to order representations. However, a processor runs on every model matching its declared type. If a processor adds links unconditionally, it can create overlinking on every resource, including resources not in an eligible state.
 
-Hãy giới hạn processor theo kiểu model và điều kiện nghiệp vụ. Nếu link chỉ liên quan tới một endpoint hoặc một workflow cụ thể, assembler của resource đó có thể rõ ràng hơn. Không dùng processor toàn cục như nơi tập hợp tất cả endpoint của ứng dụng.
+Scope processors by model type and business conditions. If a link applies only to a single endpoint or workflow, keeping it in that resource's assembler may be clearer. Do not use a global processor as a dumping ground for every endpoint in the application.
 
-### Dùng addIf để thể hiện capability có điều kiện
+### Use addIf to express conditional capabilities
 
-Spring HATEOAS cung cấp `RepresentationModel.addIf(boolean, Supplier<Link>)` và `addAllIf(...)`. Supplier chỉ được gọi khi điều kiện đúng, nên có thể tránh tạo URI không cần thiết:
+Spring HATEOAS provides `RepresentationModel.addIf(boolean, Supplier<Link>)` and `addAllIf(...)`. The supplier is invoked only when the condition is true, avoiding unnecessary URI construction:
 
 ```java
 model.addIf(order.isCancellable(), () ->
@@ -376,7 +376,7 @@ model.addIf(order.isCancellable(), () ->
                 .withRel("cancel"));
 ```
 
-Nếu nhiều link phụ thuộc cùng một permission, tính policy một lần:
+If multiple links depend on the same permission check, evaluate the policy once:
 
 ```java
 OrderCapabilities capabilities = policy.capabilitiesFor(order);
@@ -386,20 +386,20 @@ model.addIf(capabilities.canApprove(), () -> approveLink(order));
 model.addIf(capabilities.canRefund(), () -> refundLink(order));
 ```
 
-`OrderCapabilities` là kiểu ứng dụng tự định nghĩa. Việc gom kết quả policy giúp tránh gọi lặp cùng một permission check và làm rõ các capability mà representation sẽ công bố.
+`OrderCapabilities` is an application-defined type. Grouping policy outcomes avoids repeated permission checks and makes clear which capabilities the representation will advertise.
 
-## Chọn relation có ngữ nghĩa ổn định
+## Choosing relations with stable semantics
 
-Relation là hợp đồng giữa server và client. Một số nguyên tắc:
+A relation is a contract between server and client. Key principles:
 
-- Dùng IANA link relation khi relation chuẩn diễn đạt đúng quan hệ.
-- Dùng custom relation khi domain cần semantics riêng; công bố tài liệu hoặc URI relation ổn định.
-- Không đặt relation theo tên class, tên method Java, tên database table hoặc đường dẫn controller.
-- Không dùng nhiều relation đồng nghĩa chỉ để hỗ trợ các cách đặt tên khác nhau.
-- Không đổi relation chỉ vì URI endpoint được refactor nếu semantics không thay đổi.
-- Không tái sử dụng một relation cho hai hành vi khác nhau chỉ vì chúng tình cờ cùng trỏ tới một URI.
+- Use an IANA link relation when a standard relation accurately expresses the relationship.
+- Use a custom relation when the domain needs specific semantics; publish documentation or a stable relation URI.
+- Do not name relations after Java class names, method names, database tables, or controller paths.
+- Do not keep multiple synonymous relations just to support different naming preferences.
+- Do not change a relation merely because an endpoint URI was refactored if semantics have not changed.
+- Do not reuse one relation for two different behaviors simply because they happen to point to the same URI.
 
-Ví dụ tạo link relation chuẩn bằng `IanaLinkRelations`:
+Example of creating standard link relations with `IanaLinkRelations`:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -409,7 +409,7 @@ Link self = Link.of("/api/orders/ORD-1001", IanaLinkRelations.SELF);
 Link next = Link.of("/api/orders?page=2", IanaLinkRelations.NEXT);
 ```
 
-Với relation riêng, có thể dùng URI relation do API sở hữu:
+For custom relations, you can use an API-owned relation URI:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -421,30 +421,30 @@ Link cancel = Link.of(
 );
 ```
 
-URI relation cần được duy trì ổn định và tài liệu tại URI nên giải thích semantics của quan hệ. Client không nên phải đoán `cancel`, `cancelOrder` và `remove` có giống nhau hay không.
+The relation URI should remain stable, and documentation at that URI should explain the relationship's semantics. Clients should never have to guess whether `cancel`, `cancelOrder`, and `remove` mean the same thing.
 
-## Đo tác động của link count
+## Measuring the impact of link count
 
-Khi nghi ngờ overlinking, hãy đo response thực tế thay vì dựa vào cảm giác. Một số chỉ số hữu ích:
+When you suspect overlinking, measure actual responses rather than relying on intuition. Useful metrics include:
 
-| Chỉ số | Cách dùng |
+| Metric | How to use it |
 |---|---|
-| Tổng link trên representation | Phát hiện response có nhiều relation bất thường |
-| Số link theo từng item | Nhận diện link collection bị lặp trên mọi phần tử |
-| Payload bytes | Đánh giá ảnh hưởng tới truyền tải và cache |
-| Serialization duration | Xem chi phí Jackson/HAL tăng theo số link hay không |
-| Số relation duy nhất | Phát hiện relation proliferation |
-| Tỷ lệ link được client theo | Tìm link ít được sử dụng, nếu có telemetry phù hợp |
+| Total links per representation | Spot responses with an unusually high number of relations |
+| Links per item | Detect collection links duplicated on every element |
+| Payload bytes | Evaluate impact on network transfer and caching |
+| Serialization duration | Check whether Jackson/HAL overhead grows with link count |
+| Unique relation count | Detect relation proliferation |
+| Link follow-through rate | Identify rarely used links when appropriate telemetry is available |
 
-Không loại bỏ link chỉ vì tỷ lệ theo thấp trong một khoảng thời gian ngắn. Một link có thể cần cho workflow hiếm nhưng quan trọng. Dữ liệu sử dụng nên kết hợp với yêu cầu nghiệp vụ, compatibility và vai trò của client.
+Do not remove a link solely because its follow-through rate is low over a short window. A link may be essential for a rare but critical workflow. Usage data should be weighed alongside business requirements, compatibility, and client roles.
 
-Với collection, đo cả số item và số link/item. Nếu page size tăng từ 20 lên 100, mỗi item có thêm 8 link giống nhau, payload có thể tăng đáng kể. Có thể giảm lặp bằng cách chuyển link dùng chung lên collection level, hoặc giảm page size nếu response thực sự quá lớn.
+For collections, measure both item count and links per item. If page size increases from 20 to 100 and each item carries 8 identical links, payload size can grow noticeably. You can reduce duplication by moving shared links to the collection level, or lower page size if responses become genuinely too large.
 
-## Kiểm thử để ngăn overlinking quay trở lại
+## Testing to prevent overlinking regressions
 
-Test nên kiểm tra link bắt buộc xuất hiện, link có điều kiện chỉ xuất hiện trong trạng thái phù hợp và link nội bộ không bị công bố.
+Tests should assert that required links appear, conditional links appear only in appropriate states, and internal links are not exposed.
 
-Ví dụ MockMvc cho một đơn hàng đang mở:
+MockMvc example for an open order:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -464,7 +464,7 @@ mockMvc.perform(get("/api/orders/ORD-1001")
     .andExpect(jsonPath("$._links.internal-debug").doesNotExist());
 ```
 
-Với đơn hàng đã thanh toán hoặc đã hủy, kiểm tra capability tương ứng không còn được công bố:
+For a paid or cancelled order, verify that the corresponding capabilities are no longer advertised:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1002")
@@ -477,9 +477,9 @@ mockMvc.perform(get("/api/orders/ORD-1002")
             "$._links['https://api.example.com/rels/approve-order']").doesNotExist());
 ```
 
-Các đoạn assertion giả định `mockMvc` đã được inject và ID trong ví dụ được tạo bởi fixture tương ứng với trạng thái. Nếu API cho phép nhiều link cùng relation, test nên kiểm tra đúng tập target mong muốn thay vì giả định mọi relation chỉ có một link.
+These snippets assume `mockMvc` is injected and the IDs in the example are backed by fixtures in the corresponding states. If the API allows multiple links under the same relation, tests should verify the expected set of targets rather than assuming every relation has only one link.
 
-Ở unit test assembler, có thể kiểm tra số link của một relation khi contract yêu cầu một link duy nhất:
+In an assembler unit test, you can verify the link count for a relation when the contract requires a single link:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -494,49 +494,49 @@ assertThat(model.getLinks(
 assertThat(model.getLinks("internal-debug")).isEmpty();
 ```
 
-Nếu một relation được phép có nhiều đích, kiểm tra danh sách `href` và relation thay vì chỉ kiểm tra số lượng.
+If a relation is allowed to have multiple targets, assert the list of `href` values and relations rather than checking only the count.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Anti-pattern | Hệ quả | Hướng xử lý |
+| Anti-pattern | Consequence | Resolution |
 |---|---|---|
-| Thêm link cho mọi endpoint | Client nhận danh sách thao tác không phù hợp | Chỉ công bố capability liên quan đến workflow |
-| Thêm link cho mọi field | Lộ cấu trúc entity và tăng request không cần thiết | Phân biệt field với resource độc lập |
-| Link hành động không xét state | Client thử thao tác chắc chắn thất bại | Dùng policy để thêm link có điều kiện |
-| Coi link ẩn là bảo mật | Endpoint vẫn có thể bị gọi trực tiếp | Authorization tại endpoint luôn bắt buộc |
-| Nhiều relation alias cho cùng URI | Contract khó hiểu và khó duy trì | Chọn relation ổn định, có semantics |
-| Lặp link collection trên từng item | Payload lớn và nhiều lựa chọn lặp | Đặt link dùng chung ở cấp collection khi phù hợp |
-| Embed toàn bộ object graph | Response nặng và khó cache | Embed phần client cần ngay, link phần tải riêng |
-| Template chứa mọi query parameter | Client khó biết tham số nào có ý nghĩa | Chỉ công bố biến được hỗ trợ cho use case |
-| Processor thêm link vô điều kiện | Link xuất hiện trên mọi model cùng kiểu | Giới hạn processor theo state và policy |
-| Tạo custom relation theo tên method | Client phụ thuộc implementation | Đặt relation theo semantics domain ổn định |
-| Xóa link chỉ để giảm payload | Workflow client bị phá vỡ | Đo và tối ưu link dư thừa, giữ link có giá trị |
+| Adding links for every endpoint | Client receives a list of inapplicable operations | Advertise only workflow-relevant capabilities |
+| Adding links for every field | Exposes entity structure and causes extra requests | Distinguish fields from independent resources |
+| Action links ignoring state | Clients attempt operations guaranteed to fail | Use policy checks to add links conditionally |
+| Treating hidden links as security | Endpoints can still be called directly | Endpoint authorization is always mandatory |
+| Multiple alias relations for the same URI | Contract is hard to understand and maintain | Choose one stable relation with clear semantics |
+| Repeating collection links on every item | Bloated payloads and redundant choices | Place shared links at the collection level when appropriate |
+| Embedding the entire object graph | Heavy responses that are hard to cache | Embed what clients need immediately; link separately fetched resources |
+| Templates containing every query parameter | Clients struggle to tell which parameters matter | Advertise only parameters supported for the use case |
+| Processor adding links unconditionally | Links appear on every model of that type | Scope processors by state and policy |
+| Naming custom relations after method names | Clients become coupled to implementation | Name relations after stable domain semantics |
+| Stripping links solely to shrink payloads | Breaks client workflows | Measure and trim redundant links while preserving valuable ones |
 
-## Checklist thiết kế link vừa đủ
+## Just-enough link design checklist
 
-1. Mỗi link có `rel` diễn đạt một quan hệ hoặc capability mà client hiểu được.
-2. Giữ link `self` và các link điều hướng cốt lõi của resource.
-3. Chỉ thêm link tới resource liên quan mà client có lý do để khám phá.
-4. Chỉ công bố action link khi trạng thái và policy hiện tại cho phép.
-5. Không dùng link thay cho authorization hoặc validation tại endpoint.
-6. Tránh relation alias và URI trùng lặp không có mục đích.
-7. Đặt link collection/search/pagination ở đúng cấp representation.
-8. Chọn embed hoặc link theo nhu cầu tải dữ liệu của client.
-9. Giới hạn URI template vào tham số công khai và có semantics ổn định.
-10. Dùng assembler hoặc processor có phạm vi rõ ràng để quản lý link.
-11. Đo link count, payload size và serialization time khi response lớn.
-12. Kiểm thử cả link phải có và link phải vắng theo trạng thái resource.
+1. Each link has a `rel` expressing a relationship or capability the client understands.
+2. Retain the `self` link and core navigation links of the resource.
+3. Add links to related resources only when the client has a reason to discover them.
+4. Advertise action links only when current state and policy permit them.
+5. Never use links as a substitute for authorization or validation at the endpoint.
+6. Avoid relation aliases and purposeless duplicate URIs.
+7. Place collection/search/pagination links at the proper representation level.
+8. Choose between embedding and linking based on client data-fetching needs.
+9. Restrict URI templates to public parameters with stable semantics.
+10. Use assemblers or clearly scoped processors to manage links.
+11. Measure link count, payload size, and serialization time when responses grow large.
+12. Test both required links and links that must be absent based on resource state.
 
-## Kết luận
+## Conclusion
 
-Lạm dụng link biến hypermedia thành danh sách endpoint dài, trùng lặp và khó hiểu. Một representation tốt cung cấp đủ link để client khám phá resource liên quan và capability hợp lệ trong trạng thái hiện tại. Spring HATEOAS hỗ trợ tổ chức việc này qua `RepresentationModel`, `RepresentationModelAssembler`, `RepresentationModelProcessor` và `addIf(...)`. Hãy giữ relation có semantics ổn định, đặt link ở đúng cấp, chỉ embed dữ liệu client cần ngay và luôn kiểm tra authorization tại endpoint. Khi đánh giá link theo workflow, trạng thái, payload và khả năng sử dụng của client, API vừa dễ điều hướng vừa tránh chi phí do link dư thừa.
+Overlinking turns hypermedia into a long, redundant, and confusing directory of endpoints. A well-designed representation provides enough links for clients to discover related resources and valid capabilities in the current state. Spring HATEOAS supports organizing this cleanly through `RepresentationModel`, `RepresentationModelAssembler`, `RepresentationModelProcessor`, and `addIf(...)`. Keep relations semantically stable, place links at the right level, embed only what clients need immediately, and always enforce authorization at the endpoint. When links are evaluated against workflows, state, payload size, and client usability, the API stays easy to navigate while avoiding the overhead of unnecessary links.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links): cấu trúc link, URI template và link relation.
-- [Spring HATEOAS Reference – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models): `RepresentationModel`, `EntityModel` và `CollectionModel`.
-- [Spring HATEOAS Reference – Representation Model Assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-assembler): tập trung mapping entity sang representation.
-- [Spring HATEOAS Reference – Representation Model Processors](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-processors): bổ sung link sau khi assemble và xử lý concern xuyên suốt.
-- [Spring HATEOAS – RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html): `addIf`, `addAllIf`, truy vấn và quản lý links.
-- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): link relation và semantics của Web Linking.
-- [Microsoft Azure Architecture Center – Web API Design Best Practices](https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design#implement-hateoas): mục tiêu discoverability và điều hướng tài nguyên qua hyperlink.
+- [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links): link structure, URI templates, and link relations.
+- [Spring HATEOAS Reference – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models): `RepresentationModel`, `EntityModel`, and `CollectionModel`.
+- [Spring HATEOAS Reference – Representation Model Assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-assembler): centralizing entity-to-representation mapping.
+- [Spring HATEOAS Reference – Representation Model Processors](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-processors): adding links after assembly and handling cross-cutting concerns.
+- [Spring HATEOAS – RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html): `addIf`, `addAllIf`, link querying, and management.
+- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): link relations and Web Linking semantics.
+- [Microsoft Azure Architecture Center – Web API Design Best Practices](https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design#implement-hateoas): discoverability goals and resource navigation via hyperlinks.

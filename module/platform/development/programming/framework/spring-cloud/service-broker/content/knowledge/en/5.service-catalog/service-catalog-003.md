@@ -1,16 +1,16 @@
-# Công bố danh mục qua GET /v2/catalog
+# Publishing a catalog via GET /v2/catalog
 
-## 1. Vai trò của catalog trong service broker
+## 1. Role of the catalog in a service broker
 
-Catalog là bản mô tả những dịch vụ mà một service broker có thể cung cấp cho nền tảng. Trước khi người dùng yêu cầu tạo tài nguyên, nền tảng cần biết broker có những loại service nào, mỗi service có các plan nào và những khả năng vòng đời nào được hỗ trợ. Open Service Broker API (OSB API) chuẩn hóa việc trao đổi thông tin đó qua endpoint `GET /v2/catalog`.
+The catalog is the description of the services that a service broker can provide to a platform. Before users request resource creation, the platform needs to know what types of services the broker has, what plans each service offers, and which lifecycle capabilities are supported. The Open Service Broker API (OSB API) standardizes this exchange through the `GET /v2/catalog` endpoint.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, Spring Cloud Open Service Broker cung cấp hạ tầng để xây dựng broker tương thích OSB API. Ứng dụng định nghĩa catalog và các quy tắc nghiệp vụ của từng service. Khi nền tảng gọi `GET /v2/catalog`, broker trả về danh sách service definition cùng các plan mà broker công bố.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, Spring Cloud Open Service Broker provides the infrastructure to build an OSB API-compliant broker. The application defines the catalog and the business rules for each service. When the platform calls `GET /v2/catalog`, the broker returns the list of service definitions along with the plans published by the broker.
 
-Catalog trả lời câu hỏi **broker có thể cung cấp những gì**. Nó không phải danh sách instance đang chạy, không tạo tài nguyên và không cấp credential cho ứng dụng. Những việc đó thuộc các thao tác service instance và service binding ở những endpoint khác.
+The catalog answers the question of **what the broker can provide**. It is not a list of running instances, it does not create resources, and it does not issue credentials to applications. Those tasks belong to service instance and service binding operations at other endpoints.
 
 ```mermaid
 flowchart LR
-    Platform[Nền tảng triển khai]
+    Platform[Deployment Platform]
     Request[GET /v2/catalog]
     Broker[Service Broker]
     Catalog[Catalog]
@@ -22,11 +22,11 @@ flowchart LR
     Catalog --> Platform
 ```
 
-Nền tảng có thể dùng catalog để hiển thị lựa chọn cho người dùng, cho phép quản trị viên bật những plan được cung cấp và xác định những thao tác nào có thể thực hiện với service. Vì vậy, catalog là một phần của hợp đồng vận hành giữa broker và nền tảng, không chỉ là dữ liệu mô tả để hiển thị giao diện.
+The platform can use the catalog to display choices to users, allow administrators to enable offered plans, and determine which operations can be performed on a service. Therefore, the catalog is part of the operational contract between the broker and the platform, not merely descriptive data for UI display.
 
-## 2. Gọi endpoint GET /v2/catalog
+## 2. Calling the GET /v2/catalog endpoint
 
-Endpoint catalog dùng HTTP `GET` và không nhận request body. Đường dẫn được tính tương đối với broker base URL.
+The catalog endpoint uses HTTP `GET` and takes no request body. The path is relative to the broker base URL.
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -36,14 +36,14 @@ X-Broker-API-Version: 2.17
 Accept: application/json
 ```
 
-Các thành phần cần chú ý:
+Key elements to note:
 
-- `GET` là thao tác đọc catalog, không tạo hoặc thay đổi service instance.
-- `Authorization` mang thông tin xác thực broker client theo cấu hình của nền tảng; broker phải xác thực request trước khi trả dữ liệu.
-- `X-Broker-API-Version` cho biết phiên bản OSB API mà client sử dụng. Broker cần kiểm tra phiên bản này và xử lý phiên bản không được hỗ trợ theo hợp đồng, thường bằng HTTP `412 Precondition Failed`.
-- `Accept: application/json` thể hiện định dạng response mà client mong muốn.
+- `GET` is a read operation for the catalog and does not create or modify service instances.
+- `Authorization` carries the broker client credentials according to the platform's configuration; the broker must authenticate the request before returning data.
+- `X-Broker-API-Version` indicates the OSB API version used by the client. The broker must verify this version and handle unsupported versions per the contract, typically with HTTP `412 Precondition Failed`.
+- `Accept: application/json` specifies the response format expected by the client.
 
-Ví dụ gọi bằng curl:
+Example call with curl:
 
 ```bash
 curl --user "$BROKER_USERNAME:$BROKER_PASSWORD" \
@@ -52,9 +52,9 @@ curl --user "$BROKER_USERNAME:$BROKER_PASSWORD" \
   https://broker.example.com/v2/catalog
 ```
 
-Thông tin xác thực trong ví dụ được lấy từ môi trường để tránh ghi trực tiếp vào lệnh hoặc mã nguồn. Trong production, cần dùng secret store và cơ chế cấp quyền phù hợp; không đưa password vào log của pipeline.
+Credentials in the example are taken from environment variables to avoid hardcoding them into commands or source code. In production, use a secret store and appropriate access-granting mechanisms; do not log passwords in pipeline logs.
 
-Response thành công có cấu trúc cấp cao là một object JSON chứa mảng `services`:
+A successful response has a top-level structure consisting of a JSON object containing a `services` array:
 
 ```json
 {
@@ -62,13 +62,13 @@ Response thành công có cấu trúc cấp cao là một object JSON chứa m�
     {
       "id": "managed-postgresql",
       "name": "Managed PostgreSQL",
-      "description": "Cơ sở dữ liệu PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL database",
       "bindable": true,
       "plans": [
         {
           "id": "starter",
           "name": "Starter",
-          "description": "Gói dùng thử cho ứng dụng nhỏ",
+          "description": "Trial plan for small applications",
           "free": true
         }
       ]
@@ -77,86 +77,86 @@ Response thành công có cấu trúc cấp cao là một object JSON chứa m�
 }
 ```
 
-Ví dụ đã lược bỏ các trường tùy chọn để làm rõ cấu trúc. Trong response thực tế, broker có thể công bố metadata, tags, yêu cầu bổ sung, schema tham số và các cờ năng lực. Nếu broker chưa cung cấp service nào, `services` vẫn là một mảng rỗng; response không nên thiếu trường này.
+The example omits optional fields to clarify the structure. In a real response, the broker may publish metadata, tags, additional requirements, parameter schemas, and capability flags. If the broker does not yet provide any services, `services` is still an empty array; the response should not omit this field.
 
-## 3. Service definition: mô tả một loại dịch vụ
+## 3. Service definition: describing a type of service
 
-Mỗi phần tử trong `services` là một service definition. Nó mô tả một loại dịch vụ mà broker quản lý, chẳng hạn PostgreSQL, Redis, object storage, message queue hoặc một dịch vụ nội bộ.
+Each element in `services` is a service definition. It describes a type of service managed by the broker, such as PostgreSQL, Redis, object storage, a message queue, or an internal service.
 
-Các trường quan trọng gồm:
+Important fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `id` | Định danh duy nhất và ổn định của service trong broker. Nền tảng dùng ID này trong request provisioning, update và deprovisioning. |
-| `name` | Tên service hiển thị cho người dùng hoặc quản trị viên. |
-| `description` | Mô tả mục đích và đặc điểm của service. |
-| `bindable` | Cho biết service instance có hỗ trợ binding hay không. |
-| `plans` | Danh sách plan mà service cung cấp. |
-| `tags` | Các nhãn phân loại để nền tảng tìm kiếm hoặc hiển thị service. |
-| `requires` | Những khả năng hoặc loại tích hợp mà service yêu cầu từ nền tảng. |
-| `metadata` | Thông tin bổ sung phục vụ giao diện hoặc tích hợp. |
-| `dashboard_client` | Thông tin client dùng cho tích hợp dashboard/SSO khi broker hỗ trợ. |
+| `id` | Unique and stable identifier of the service within the broker. The platform uses this ID in provisioning, update, and deprovisioning requests. |
+| `name` | Service name displayed to users or administrators. |
+| `description` | Description of the service's purpose and characteristics. |
+| `bindable` | Indicates whether service instances support binding. |
+| `plans` | List of plans offered by the service. |
+| `tags` | Classification labels for the platform to search or display the service. |
+| `requires` | Capabilities or integration types that the service requires from the platform. |
+| `metadata` | Supplementary information for display or integration. |
+| `dashboard_client` | Client information for dashboard/SSO integration when supported by the broker. |
 
-`id` phải ổn định. Ví dụ, nếu service có ID `managed-postgresql`, các instance được tạo theo ID này sẽ tiếp tục tham chiếu tới nó trong suốt vòng đời. Đổi ID thành `postgres-service` sau khi đã có instance có thể khiến broker không nhận diện được request xóa hoặc cập nhật cũ. Nếu muốn đổi tên hiển thị, có thể thay `name` trong khi giữ nguyên ID.
+`id` must be stable. For instance, if a service has ID `managed-postgresql`, instances created under this ID will continue referencing it throughout their lifecycle. Changing the ID to `postgres-service` after instances already exist can prevent the broker from recognizing old delete or update requests. If you want to change the display name, you can change `name` while keeping the ID unchanged.
 
-`bindable` là cờ ở cấp service. Nếu là `true`, broker cho phép tạo binding cho các instance của service đó và phải có khả năng xử lý endpoint service bindings. Nếu là `false`, nền tảng không nên đưa ra thao tác binding cho service. Không được đặt `bindable: true` chỉ để giao diện hiển thị nút kết nối khi broker chưa thể cấp và thu hồi credential.
+`bindable` is a service-level flag. When `true`, the broker allows creating bindings for instances of that service and must be able to handle service binding endpoints. When `false`, the platform should not offer binding operations for the service. Do not set `bindable: true` just so the UI shows a connect button when the broker cannot issue and revoke credentials yet.
 
-### 3.1. Tags, requires và metadata
+### 3.1. Tags, requires, and metadata
 
-`tags` là danh sách chuỗi giúp nền tảng phân loại service. Ví dụ:
+`tags` is a list of strings helping the platform categorize the service. For example:
 
 ```json
 "tags": ["database", "relational", "postgresql"]
 ```
 
-Tags nên ngắn gọn, có ý nghĩa và nhất quán giữa các service. Chúng hỗ trợ tìm kiếm hoặc hiển thị nhưng không thay thế `id` và không quyết định quyền truy cập.
+Tags should be concise, meaningful, and consistent across services. They aid search or display but do not replace `id` and do not govern access permissions.
 
-`requires` mô tả những khả năng nền tảng cần có để sử dụng service. Các giá trị được OSB API định nghĩa cho một số tích hợp có thể bao gồm `syslog_drain`, `route_forwarding` và `volume_mount`. Broker chỉ nên công bố yêu cầu mà service thực sự cần. Nền tảng có thể dựa vào trường này để xác định service có phù hợp với môi trường triển khai hay không.
+`requires` describes platform capabilities needed to use the service. Values defined by the OSB API for certain integrations may include `syslog_drain`, `route_forwarding`, and `volume_mount`. The broker should publish only requirements the service genuinely needs. The platform may rely on this field to determine whether the service fits the deployment environment.
 
-`metadata` là object mở rộng. Các key thường được dùng cho thông tin hiển thị như `displayName`, `imageUrl`, `longDescription`, `providerDisplayName`, `documentationUrl` hoặc `supportUrl`. Đây là metadata chứ không phải nguồn dữ liệu có thẩm quyền cho nghiệp vụ. Không nên nhét password, token, thông tin kết nối riêng của instance hoặc dữ liệu cá nhân vào metadata catalog.
+`metadata` is an extensible object. Common keys for display information include `displayName`, `imageUrl`, `longDescription`, `providerDisplayName`, `documentationUrl`, or `supportUrl`. This is metadata, not an authoritative source for business logic. Never put passwords, tokens, instance-specific connection details, or personal data into catalog metadata.
 
-`dashboard_client` có thể mô tả thông tin tích hợp giữa nền tảng và dashboard của broker, chẳng hạn client ID, secret và redirect URI theo hợp đồng. Chỉ công bố khi broker thực sự hỗ trợ luồng dashboard tương ứng; quản lý giá trị nhạy cảm theo chính sách bảo mật và không ghi chúng vào log.
+`dashboard_client` can describe integration details between the platform and the broker's dashboard, such as client ID, secret, and redirect URI per the contract. Publish this only when the broker actually supports the corresponding dashboard flow; manage sensitive values according to security policies and never log them.
 
-## 4. Service plan: các lựa chọn trong một service
+## 4. Service plan: options within a service
 
-Một service definition thường có nhiều plan. Plan mô tả cấp tài nguyên hoặc cấu hình cụ thể mà consumer có thể chọn, ví dụ dung lượng lưu trữ, số kết nối tối đa, mức hiệu năng, thời gian lưu dữ liệu hoặc tính năng sao lưu.
+A service definition typically has multiple plans. A plan describes a specific resource tier or configuration that consumers can select, such as storage capacity, maximum connections, performance tier, data retention period, or backup features.
 
-Các trường thường gặp của một plan:
+Common fields of a plan:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `id` | Định danh ổn định của plan trong service. |
-| `name` | Tên plan hiển thị. |
-| `description` | Mô tả tài nguyên và giới hạn của plan. |
-| `free` | Cho biết plan có miễn phí hay không, nếu được khai báo. |
-| `metadata` | Thông tin hiển thị bổ sung như thông số, chi phí hoặc nhãn. |
-| `schemas` | JSON Schema mô tả tham số hợp lệ cho các thao tác được hỗ trợ. |
+| `id` | Stable identifier of the plan within the service. |
+| `name` | Displayed plan name. |
+| `description` | Description of the plan's resources and limits. |
+| `free` | Indicates whether the plan is free, if declared. |
+| `metadata` | Additional display details such as specs, costs, or labels. |
+| `schemas` | JSON Schema describing valid parameters for supported operations. |
 
-ID plan thường được hiểu trong phạm vi service. Ví dụ service `managed-postgresql` có thể có `starter`, `standard` và `high-availability`. Broker phải giữ khả năng nhận diện các ID đã được sử dụng bởi instance hiện hữu, kể cả khi một plan ngừng được cung cấp cho instance mới.
+Plan IDs are typically understood within the service scope. For example, the `managed-postgresql` service might have `starter`, `standard`, and `high-availability`. The broker must retain the ability to recognize IDs already used by existing instances, even if a plan stops being offered for new instances.
 
-Ví dụ ba plan với đặc điểm khác nhau:
+Example of three plans with different characteristics:
 
-| Plan | Tài nguyên minh họa | Mục đích |
+| Plan | Illustrative resources | Purpose |
 |---|---|---|
-| `starter` | 1 vCPU, 1 GB RAM, 10 GB storage | Thử nghiệm và ứng dụng nhỏ. |
-| `standard` | 2 vCPU, 4 GB RAM, 100 GB storage | Ứng dụng production quy mô vừa. |
-| `high-availability` | 4 vCPU, 8 GB RAM, 250 GB storage, replica | Ứng dụng cần tính sẵn sàng cao. |
+| `starter` | 1 vCPU, 1 GB RAM, 10 GB storage | Testing and small applications. |
+| `standard` | 2 vCPU, 4 GB RAM, 100 GB storage | Medium-scale production applications. |
+| `high-availability` | 4 vCPU, 8 GB RAM, 250 GB storage, replicas | Applications requiring high availability. |
 
-Thông số trong bảng chỉ là ví dụ thiết kế. Broker phải bảo đảm mô tả plan khớp với cấu hình thực tế mà adapter hạ tầng tạo ra. Nếu mô tả ghi 100 GB nhưng provision chỉ cấp 50 GB, nền tảng và người dùng sẽ đưa ra quyết định dựa trên thông tin sai.
+The specifications in the table are design examples only. The broker must ensure the plan description matches the actual configuration created by the infrastructure adapter. If the description states 100 GB but provisioning allocates only 50 GB, the platform and users will make decisions based on inaccurate information.
 
-`free` chỉ thể hiện plan miễn phí theo nghĩa của catalog. Nó không thay thế chính sách billing hoặc quota của nền tảng. Plan có thể miễn phí với một môi trường nhưng vẫn bị giới hạn số lượng hoặc tài nguyên.
+`free` only indicates whether a plan is free in the catalog sense. It does not replace the platform's billing or quota policies. A plan may be free in an environment while still subject to instance count or resource quotas.
 
-### 4.1. Schema tham số của plan
+### 4.1. Plan parameter schemas
 
-Trường `schemas` cho phép broker mô tả cấu trúc `parameters` được chấp nhận trong các thao tác. Nền tảng có thể dùng schema để hỗ trợ tạo biểu mẫu cấu hình và kiểm tra dữ liệu trước khi gửi request. Broker vẫn phải tự xác thực ở phía server vì client có thể bỏ qua hoặc diễn giải schema khác nhau.
+The `schemas` field lets the broker describe the structure of `parameters` accepted in operations. The platform can use schemas to help generate configuration forms and validate input before sending requests. The broker must still validate on the server side because clients may bypass or interpret schemas differently.
 
-Các nhánh schema thường gặp gồm:
+Common schema branches include:
 
-- `service_instance.create.parameters`: tham số khi provision instance.
-- `service_instance.update.parameters`: tham số khi cập nhật instance.
-- `service_binding.create.parameters`: tham số khi tạo binding.
+- `service_instance.create.parameters`: parameters when provisioning an instance.
+- `service_instance.update.parameters`: parameters when updating an instance.
+- `service_binding.create.parameters`: parameters when creating a binding.
 
-Ví dụ schema rút gọn:
+Condensed schema example:
 
 ```json
 {
@@ -211,58 +211,58 @@ Ví dụ schema rút gọn:
 }
 ```
 
-Schema phải phản ánh đúng tham số mà implementation chấp nhận. Không công bố thuộc tính `storage_gb` nếu adapter không thể áp dụng thay đổi đó. Khi thay đổi schema, cần xem xét tương thích ngược với các ứng dụng và công cụ đã lưu cấu hình cũ.
+Schemas must accurately reflect the parameters accepted by the implementation. Do not advertise a `storage_gb` property if the adapter cannot apply that change. When changing schemas, consider backward compatibility with applications and tools that have saved older configurations.
 
-## 5. Các cờ năng lực ở cấp service
+## 5. Service-level capability flags
 
-Catalog không chỉ mô tả tên và plan. Các cờ năng lực cho nền tảng biết broker có hỗ trợ một số thao tác vòng đời hay không.
+The catalog does not only describe names and plans. Capability flags tell the platform whether the broker supports certain lifecycle operations.
 
-| Cờ | Ý nghĩa và hệ quả |
+| Flag | Meaning and consequence |
 |---|---|
-| `bindable` | Instance có thể được binding. Nếu `true`, broker cần triển khai cấp và thu hồi binding theo hợp đồng. |
-| `plan_updateable` | Instance có thể được chuyển sang plan khác bằng thao tác update theo các giới hạn của broker. |
-| `instances_retrievable` | Broker hỗ trợ đọc lại thông tin instance theo endpoint retrieve. |
-| `bindings_retrievable` | Broker hỗ trợ đọc lại thông tin binding theo endpoint retrieve. |
-| `allow_context_updates` | Broker hỗ trợ cập nhật context của instance theo cơ chế update của API. |
+| `bindable` | Instances can be bound. If `true`, the broker must implement issuing and revoking bindings per the contract. |
+| `plan_updateable` | Instances can be switched to another plan via update operations within the broker's constraints. |
+| `instances_retrievable` | The broker supports reading back instance details via the retrieve endpoint. |
+| `bindings_retrievable` | The broker supports reading back binding details via the retrieve endpoint. |
+| `allow_context_updates` | The broker supports updating instance context via the API update mechanism. |
 
-Các cờ tùy chọn cần được đặt có chủ đích và phù hợp với phiên bản OSB API mà broker hỗ trợ. Nếu một cờ không được khai báo, client có thể hiểu theo giá trị mặc định của đặc tả phiên bản đó. Khi cần tắt một khả năng, hãy biểu diễn theo quy tắc của đặc tả thay vì dựa vào cách một nền tảng cụ thể tình cờ xử lý trường bị thiếu.
+Optional flags should be set deliberately and match the OSB API version supported by the broker. If a flag is omitted, clients may interpret it using the default value specified by that API version. When a capability needs to be disabled, express it according to the specification's rules rather than relying on how a particular platform happens to treat a missing field.
 
-`plan_updateable` là khả năng ở cấp service, không có nghĩa mọi cặp plan đều chuyển đổi được. Broker vẫn phải kiểm tra plan đích, trạng thái instance, giới hạn tài nguyên và khả năng chuyển đổi cụ thể khi nhận request update. Tương tự, `bindable: true` không có nghĩa mọi loại consumer đều được cấp quyền; tầng nghiệp vụ vẫn phải kiểm tra quyền và tham số binding.
+`plan_updateable` is a service-level capability; it does not mean every pair of plans can be transitioned. The broker must still validate the target plan, instance state, resource limits, and specific transition eligibility when receiving an update request. Similarly, `bindable: true` does not mean every consumer is authorized; the business layer must still validate permissions and binding parameters.
 
-## 6. Thiết kế catalog đúng với vòng đời service
+## 6. Designing the catalog in alignment with the service lifecycle
 
-Catalog thường được nền tảng đọc khi đăng ký broker hoặc khi làm mới danh sách dịch vụ. Một số nền tảng lưu cache và quản trị viên có thể cần thao tác refresh để thấy thay đổi. Vì vậy, broker nên thiết kế catalog ổn định và có chiến lược thay đổi có kiểm soát.
+The catalog is usually read by the platform when registering the broker or refreshing the service list. Some platforms cache it and administrators may need a refresh action to see changes. Therefore, the broker should design a stable catalog and follow a controlled change strategy.
 
-### 6.1. Giữ ổn định ID và tương thích plan
+### 6.1. Preserving ID stability and plan compatibility
 
-`service.id` và `plan.id` được lưu trong các instance do nền tảng tạo. Khi thay đổi tên hoặc mô tả, có thể cập nhật trường hiển thị nhưng nên giữ ID. Nếu cần ngừng cung cấp một plan, phải xác định cách tiếp tục xử lý instance hiện hữu: broker vẫn cần hiểu plan cũ khi update hoặc deprovision nếu API yêu cầu các ID đó.
+`service.id` and `plan.id` are persisted in instances created by the platform. When changing names or descriptions, display fields may be updated while IDs should remain unchanged. If a plan needs to be discontinued, you must decide how to keep handling existing instances: the broker still needs to understand the old plan during update or deprovision if the API requires those IDs.
 
-Không tái sử dụng ID của plan cũ cho một cấu hình có ý nghĩa khác. Nếu `standard` từng có 100 GB storage nhưng sau đó được đổi thành 500 GB, những instance đã provision theo định nghĩa cũ có thể bị hiểu sai khi deprovision hoặc kiểm tra trạng thái. Tạo ID plan mới thường an toàn hơn khi ý nghĩa và đặc tính tài nguyên thay đổi không tương thích.
+Do not reuse an old plan's ID for a configuration with a different meaning. If `standard` previously had 100 GB of storage and is later changed to 500 GB, instances provisioned under the old definition could be misinterpreted during deprovisioning or status checks. Creating a new plan ID is usually safer when meaning and resource characteristics change incompatibly.
 
-### 6.2. Catalog và implementation phải nhất quán
+### 6.2. Catalog and implementation must stay consistent
 
-Mỗi thông tin được công bố cần có đường đi thực thi tương ứng:
+Every published detail must have a corresponding execution path:
 
-- `bindable: true` phải đi cùng khả năng tạo và xóa binding.
-- `plan_updateable: true` phải đi cùng logic update và kiểm tra chuyển đổi plan.
-- `instances_retrievable: true` phải đi cùng endpoint retrieve instance.
-- `bindings_retrievable: true` phải đi cùng endpoint retrieve binding.
-- Schema tham số phải khớp validation và adapter.
-- `requires` phải khớp khả năng nền tảng cần có để chạy service.
+- `bindable: true` must be paired with the ability to create and delete bindings.
+- `plan_updateable: true` must be paired with update logic and plan transition checks.
+- `instances_retrievable: true` must be paired with the retrieve instance endpoint.
+- `bindings_retrievable: true` must be paired with the retrieve binding endpoint.
+- Parameter schemas must match validation and the adapter.
+- `requires` must match the platform capabilities required to run the service.
 
-Nếu catalog hứa một tính năng mà broker không thực hiện, nền tảng có thể hiển thị lựa chọn không dùng được hoặc gửi request thất bại. Ngược lại, không công bố khả năng mà broker đã hỗ trợ có thể làm nền tảng không khai thác được tính năng đó.
+If the catalog promises a feature that the broker does not implement, the platform may show an unusable option or send requests that fail. Conversely, failing to advertise a capability the broker already supports can prevent the platform from utilizing that feature.
 
-### 6.3. Phân biệt catalog với trạng thái instance
+### 6.3. Separating the catalog from instance state
 
-Catalog là mô tả ở cấp sản phẩm: service nào và plan nào có thể được chọn. Trạng thái instance là dữ liệu ở cấp tài nguyên: instance nào đang provisioning, active, updating hoặc deprovisioning. Không nên đưa thông tin như password, hostname riêng của instance hoặc danh sách consumer vào catalog. Những thông tin đó thuộc response của binding hoặc endpoint retrieve được bảo vệ.
+The catalog is a product-level description: which services and plans can be chosen. Instance state is resource-level data: which instances are currently provisioning, active, updating, or deprovisioning. Do not place information such as passwords, instance-specific hostnames, or consumer lists into the catalog. Such details belong in binding responses or protected retrieve endpoints.
 
-Nếu catalog được sinh động từ database cấu hình, cần tránh để request GET làm thay đổi trạng thái nghiệp vụ. Việc đọc catalog nên an toàn, có thể lặp lại và không kích hoạt provisioning. Nếu catalog phụ thuộc cấu hình từ nhiều nguồn, nên kiểm tra và chuẩn hóa dữ liệu trước khi công bố để tránh trả về một nửa catalog hoặc các ID không nhất quán.
+If the catalog is dynamically generated from a configuration database, avoid letting GET requests mutate business state. Reading the catalog should be safe, repeatable, and must not trigger provisioning. If the catalog depends on configuration from multiple sources, validate and normalize the data before publishing to avoid returning a partial catalog or inconsistent IDs.
 
-## 7. Cung cấp catalog bằng Spring Cloud Open Service Broker
+## 7. Providing the catalog with Spring Cloud Open Service Broker
 
-Trong ứng dụng Spring Boot, Spring Cloud Open Service Broker cung cấp các thành phần web xử lý OSB API và gọi service interface do ứng dụng cung cấp. Với catalog, ứng dụng triển khai `CatalogService`. Framework sử dụng bean này để phục vụ `GET /v2/catalog`; thông thường không cần tự tạo một controller khác cho cùng endpoint.
+In a Spring Boot application, Spring Cloud Open Service Broker provides web components that handle the OSB API and invoke service interfaces supplied by the application. For the catalog, the application implements `CatalogService`. The framework uses this bean to serve `GET /v2/catalog`; normally there is no need to write another controller for the same endpoint.
 
-Ví dụ minh họa một catalog tĩnh:
+Example illustrating a static catalog:
 
 ```java
 @Service
@@ -273,14 +273,14 @@ public class ExampleCatalogService implements CatalogService {
         Plan starter = Plan.builder()
                 .id("starter")
                 .name("Starter")
-                .description("Gói dùng thử")
+                .description("Trial plan")
                 .free(true)
                 .build();
 
         ServiceDefinition postgres = ServiceDefinition.builder()
                 .id("managed-postgresql")
                 .name("Managed PostgreSQL")
-                .description("Cơ sở dữ liệu PostgreSQL được quản lý")
+                .description("Managed PostgreSQL database")
                 .bindable(true)
                 .plans(List.of(starter))
                 .build();
@@ -292,9 +292,9 @@ public class ExampleCatalogService implements CatalogService {
 }
 ```
 
-Đây là ví dụ rút gọn; import và chữ ký chính xác cần khớp phiên bản Spring Cloud Open Service Broker trong dependency của ứng dụng. Các lớp model thường dùng để mô tả catalog gồm `Catalog`, `ServiceDefinition` và `Plan`. Khi catalog được lưu trong database hoặc file cấu hình, implementation có thể đọc dữ liệu từ repository rồi chuyển thành các model tương ứng.
+This is a condensed example; exact imports and signatures must match the Spring Cloud Open Service Broker version in your application's dependencies. Common model classes used to describe the catalog include `Catalog`, `ServiceDefinition`, and `Plan`. When the catalog is stored in a database or configuration files, the implementation can read data from a repository and map it to the corresponding models.
 
-Với catalog động, nên tách nguồn dữ liệu và quá trình chuyển đổi khỏi service interface:
+For a dynamic catalog, separate the data source and mapping process from the service interface:
 
 ```mermaid
 flowchart LR
@@ -310,28 +310,28 @@ flowchart LR
     Model --> Controller
 ```
 
-Repository quản lý dữ liệu service/plan đã cấu hình; mapper chuyển dữ liệu nội bộ sang model của OSB API. Cách tổ chức này giúp thay đổi cách lưu catalog mà không buộc controller hoặc hợp đồng HTTP thay đổi. Nên validate catalog khi khởi động hoặc trước khi publish cấu hình mới để phát hiện ID trùng, plan thiếu trường bắt buộc và schema không hợp lệ.
+The repository manages configured service/plan data; the mapper converts internal data into OSB API models. This organization makes it possible to change how the catalog is stored without forcing changes to the controller or HTTP contract. Validate the catalog at startup or before publishing new configurations to catch duplicate IDs, plans missing required fields, and invalid schemas.
 
-Không nên tạo nhiều bean `CatalogService` cùng cạnh tranh cho một broker nếu chưa có cơ chế định tuyến rõ ràng. Nếu broker cung cấp nhiều nhóm dịch vụ, có thể tổng hợp chúng trong một catalog service duy nhất hoặc dùng một repository/registry thống nhất để trả về tất cả service definition.
+Do not create multiple `CatalogService` beans competing for the same broker without a clear routing mechanism. If the broker provides multiple service groups, aggregate them into a single catalog service or use a unified repository/registry to return all service definitions.
 
-## 8. Kiểm thử endpoint catalog
+## 8. Testing the catalog endpoint
 
-Kiểm thử catalog cần xác minh cả cấu trúc giao thức lẫn ý nghĩa nghiệp vụ của dữ liệu.
+Catalog testing must verify both the protocol structure and the business meaning of the data.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Đọc catalog thành công | HTTP status thành công, JSON có `services` và tất cả service definition hợp lệ. |
-| Catalog rỗng | Trả `services: []`, không trả body sai cấu trúc hoặc null ngoài hợp đồng. |
-| Thiếu xác thực | Request bị từ chối theo chính sách bảo mật. |
-| Sai thông tin xác thực | Không tiết lộ nội dung catalog cho client không được phép. |
-| Phiên bản API không hỗ trợ | Trả lỗi phiên bản phù hợp, thường là `412 Precondition Failed`. |
-| Service ID trùng | Validation phát hiện cấu hình catalog không hợp lệ trước khi công bố. |
-| Plan không thuộc đúng service | Catalog không chứa quan hệ service-plan sai. |
-| Cờ năng lực sai | Các cờ bindable/updateable/retrievable khớp với endpoint thực tế. |
-| Schema tham số sai | Nền tảng nhận schema đúng với tham số broker thực sự chấp nhận. |
-| Thay đổi catalog | ID cũ vẫn xử lý được với instance đã tồn tại; thay đổi mới được công bố có kiểm soát. |
+| Successful catalog read | Success HTTP status, JSON contains `services`, and all service definitions are valid. |
+| Empty catalog | Returns `services: []`, does not return malformed body or out-of-contract null. |
+| Missing authentication | Request is rejected according to security policy. |
+| Invalid credentials | Does not disclose catalog contents to unauthorized clients. |
+| Unsupported API version | Returns an appropriate version error, typically `412 Precondition Failed`. |
+| Duplicate service IDs | Validation catches invalid catalog configuration before publishing. |
+| Plan assigned to wrong service | Catalog does not contain incorrect service-plan relationships. |
+| Incorrect capability flags | Bindable/updateable/retrievable flags match actual endpoints. |
+| Incorrect parameter schemas | The platform receives schemas matching the parameters the broker actually accepts. |
+| Catalog changes | Old IDs still work for existing instances; new changes are published in a controlled manner. |
 
-Ví dụ kiểm tra ở mức API:
+Example API-level check:
 
 ```bash
 curl --silent --show-error \
@@ -342,27 +342,27 @@ curl --silent --show-error \
   https://broker.example.com/v2/catalog
 ```
 
-Trong automated test, có thể gọi `CatalogService` trực tiếp để kiểm tra dữ liệu model, đồng thời dùng integration test để xác minh endpoint thực sự được framework đăng ký, header phiên bản được xử lý và response JSON đúng cấu trúc. Hai lớp kiểm thử này bổ sung cho nhau: test service không chứng minh route HTTP đã hoạt động, còn test HTTP đơn lẻ có thể không phát hiện catalog sai về mặt nghiệp vụ.
+In automated tests, you can call `CatalogService` directly to verify model data, alongside integration tests to verify that the endpoint is properly registered by the framework, version headers are handled, and the JSON response has the right structure. These two testing layers complement each other: service tests do not prove the HTTP route works, while standalone HTTP tests might miss business-level catalog mistakes.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-- **ID thay đổi theo tên hiển thị:** đổi tên service dẫn đến ID thay đổi, khiến instance cũ khó được nhận diện. Hãy dùng ID ổn định và tách khỏi tên hiển thị.
-- **Công bố quá nhiều khả năng:** đặt `bindable` hoặc `plan_updateable` thành `true` dù chưa triển khai endpoint tương ứng. Catalog phải phản ánh khả năng thật.
-- **Plan mô tả không khớp tài nguyên:** người dùng chọn plan theo thông số nhưng adapter cấp cấu hình khác. Hãy dùng một nguồn cấu hình thống nhất cho mô tả và provisioning.
-- **Schema không được kiểm tra ở server:** chỉ dựa vào giao diện nền tảng để validate parameters. Broker vẫn phải kiểm tra mọi request ở backend.
-- **Đưa bí mật vào metadata:** catalog có thể được đọc bởi thành phần quản trị nền tảng. Chỉ công bố thông tin mô tả, không công bố credential của instance.
-- **Catalog phụ thuộc trạng thái cục bộ:** một replica trả catalog khác replica còn lại. Các replica cần dùng chung nguồn cấu hình hoặc cùng phiên bản catalog.
-- **Xóa plan đang được sử dụng:** broker không còn hiểu ID plan cũ khi xử lý instance đã tồn tại. Cần duy trì khả năng tương thích cho vòng đời tài nguyên cũ.
+- **IDs changing with display names:** renaming a service causes its ID to change, making old instances hard to recognize. Use stable IDs separated from display names.
+- **Over-advertising capabilities:** setting `bindable` or `plan_updateable` to `true` even though the corresponding endpoints are not implemented. The catalog must reflect real capabilities.
+- **Plan descriptions not matching resources:** users choose a plan based on specs, but the adapter provisions a different configuration. Use a single unified configuration source for both descriptions and provisioning.
+- **Schemas not validated on the server:** relying solely on the platform UI to validate parameters. The broker must still validate every request on the backend.
+- **Putting secrets into metadata:** the catalog may be read by platform management components. Publish only descriptive information, never instance credentials.
+- **Catalog depending on local state:** one replica returns a different catalog from another. Replicas must share the same configuration source or catalog version.
+- **Deleting a plan currently in use:** the broker can no longer recognize the old plan ID when handling existing instances. Maintain compatibility for old resource lifecycles.
 
-## 10. Nguyên tắc cần ghi nhớ
+## 10. Key principles to remember
 
-1. `GET /v2/catalog` là endpoint đọc để nền tảng khám phá service definition và plan.
-2. Response có object gốc chứa mảng `services`; mỗi service chứa các plan của nó.
-3. `service.id` và `plan.id` phải ổn định để các thao tác vòng đời sau này tham chiếu chính xác.
-4. `bindable`, `plan_updateable`, `instances_retrievable` và `bindings_retrievable` là những cam kết về năng lực của broker.
-5. Tags, requires, metadata và schemas giúp nền tảng hiểu cách phân loại, yêu cầu tích hợp, thông tin hiển thị và tham số hợp lệ.
-6. Catalog không chứa trạng thái hoặc credential riêng của từng instance.
-7. Trong Spring Cloud Open Service Broker, cung cấp catalog qua `CatalogService` và để framework ánh xạ service đó vào endpoint OSB.
-8. Kiểm thử cả response HTTP, cấu trúc model, tính ổn định của ID và sự nhất quán giữa catalog với implementation.
+1. `GET /v2/catalog` is the read endpoint for the platform to discover service definitions and plans.
+2. The response has a root object containing the `services` array; each service contains its plans.
+3. `service.id` and `plan.id` must be stable so subsequent lifecycle operations reference them accurately.
+4. `bindable`, `plan_updateable`, `instances_retrievable`, and `bindings_retrievable` are commitments regarding the broker's capabilities.
+5. Tags, requires, metadata, and schemas help the platform understand categorization, integration requirements, display information, and valid parameters.
+6. The catalog does not contain instance-specific state or credentials.
+7. In Spring Cloud Open Service Broker, provide the catalog via `CatalogService` and let the framework map that service to the OSB endpoint.
+8. Verify the HTTP response, model structure, ID stability, and consistency between the catalog and the implementation.
 
-Khi catalog mô tả chính xác service, plan và năng lực thực tế, nền tảng có thể đưa ra lựa chọn đúng cho người dùng và gửi các request vòng đời phù hợp. Đây là bước đầu tiên để một service broker Spring Cloud cung cấp dịch vụ một cách nhất quán và có thể vận hành lâu dài.
+When the catalog accurately describes services, plans, and actual capabilities, the platform can present the right choices to users and send appropriate lifecycle requests. This is the first step for a Spring Cloud service broker to provide services consistently and remain operable over the long term.

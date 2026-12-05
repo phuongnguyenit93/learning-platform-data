@@ -1,48 +1,48 @@
-# Backfill dữ liệu theo ngày trong Spring Batch
+# Daily Data Backfill in Spring Batch
 
-Một hệ thống thanh toán không chạy được batch tổng hợp trong sáu ngày vì downstream database quá tải. Sau sự cố, đội vận hành cần bù các ngày **18–23/11/2026**, nhưng daily job của hôm nay vẫn phải giữ SLA. Một yêu cầu tưởng đơn giản như “chạy lại sáu ngày” đặt ra nhiều câu hỏi khó: ngày được tính theo UTC hay giờ nghiệp vụ, late events có được tính, ngày đã hoàn thành có chạy lại không, hai người vận hành cùng submit có gây trùng, và khi một ngày thất bại thì xử lý tiếp như thế nào?
+A payment system missed six days of batch aggregation because the downstream database was overloaded. Once recovered, operations needs to backfill **Nov 18–23, 2026**, while today's daily job must still meet its SLA. An apparently simple request—"re-run six days"—raises tough questions: are dates computed in UTC or business timezone, should late events be included, should already-completed days re-run, will two operators submitting together cause duplicates, and what happens if one day fails?
 
-**Backfill dữ liệu theo ngày** là một workflow có kiểm soát để xử lý những ngày bị thiếu, bị trễ hoặc cần tính lại. Nó không đồng nghĩa thêm một cron trigger, không đồng nghĩa restart toàn bộ JobInstance, và càng không thể chỉ lặp qua danh sách `LocalDate` rồi gọi `JobLauncher.run`.
+**Daily data backfill** is a controlled workflow for processing missing, delayed, or recomputed days. It does not mean firing a cron trigger six times, restarting every `JobInstance`, or looping over a list of `LocalDate`s and calling `JobLauncher.run`.
 
-Bài **“Backfill dữ liệu theo ngày”** thuộc chương **Scheduling** trong module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning, xử lý phân tán, đo nút thắt, thread safety, retry/restart và vận hành dựa trên tài nguyên thực.
+This lesson, **"Daily Data Backfill"**, belongs to the **Scheduling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, distributed processing, bottleneck measurement, thread safety, retry/restart, and resource-aware operations.
 
-Các ví dụ dùng **Spring Batch 5.2.x, Spring Framework 6.x, Java 17+ và PostgreSQL**. Code là các mảnh tham khảo có ghi rõ bean/kiểu ứng dụng cần cung cấp; các ngày, quota và số liệu là giả định học tập, không phải dữ liệu production.
+Examples use **Spring Batch 5.2.x, Spring Framework 6.x, Java 17+, and PostgreSQL**. Code snippets are reference fragments noting application beans/types you must supply; dates, quotas, and figures are educational assumptions rather than production data.
 
-**Luận điểm chính:** lịch sử xử lý phải gắn với **ngày nghiệp vụ + snapshot đầu vào + phiên bản logic**, và mỗi lần công bố kết quả phải qua **quality gate**. Scheduler, JobRepository, dữ liệu nghiệp vụ và hệ thống publish là các tầng có trách nhiệm khác nhau.
+**Core thesis:** processing history must be anchored to **business date + input snapshot + logic version**, and every publication must pass a **quality gate**. The scheduler, `JobRepository`, business data, and publishing layer have distinct responsibilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt daily scheduled run, catch-up, backfill, restart và correction/reprocess.
-2. Tính cửa sổ ngày `[startInclusive,endExclusive)` bằng `LocalDate` và `ZoneId`, kể cả ngày có DST.
-3. Phân biệt `event_time`, `ingested_at`, watermark, freeze cutoff và immutable snapshot.
-4. Xây dựng durable backfill plan và ledger theo ngày có audit, revision, dependencies và lease.
-5. Chọn identifying `JobParameters` để Spring Batch quản lý đúng JobInstance và restart.
-6. Dùng scheduler để **enqueue công việc**, không coi cron là hệ thống lưu trạng thái bền vững.
-7. Chặn hai schedulers/worker generations cùng xử lý một logical work mà vẫn bảo vệ restart.
-8. Thiết kế `@StepScope` reader và idempotent writer theo ngày, snapshot, version.
-9. Chọn chạy tuần tự, song song theo ngày hoặc partition trong một ngày theo dependency/resource budget.
-10. Phân biệt xử lý xong và **publish revision** sau khi đối soát dữ liệu.
-11. Thiết lập quota DB/API/broker, timeout, retry, SLA/backpressure cho backfill lớn.
-12. Viết fault-injection tests, metrics và runbook khôi phục các ngày thất bại.
+1. Distinguish daily scheduled runs, catch-up, backfill, restart, and correction/reprocessing.
+2. Compute day windows `[startInclusive,endExclusive)` using `LocalDate` and `ZoneId`, including DST transition days.
+3. Distinguish `event_time`, `ingested_at`, watermarks, freeze cutoffs, and immutable snapshots.
+4. Build a durable per-day backfill plan and ledger with auditing, revisions, dependencies, and leases.
+5. Select identifying `JobParameters` so Spring Batch manages `JobInstance`s and restarts properly.
+6. Use the scheduler to **enqueue work**, without treating cron as durable state storage.
+7. Block two schedulers or worker generations from processing the same logical work while preserving restarts.
+8. Design `@StepScope` readers and idempotent writers keyed by date, snapshot, and version.
+9. Choose sequential execution, cross-day parallelism, or intra-day partitioning based on dependencies and resource budgets.
+10. Separate technical completion from **publishing a revision** after data reconciliation.
+11. Configure DB/API/broker quotas, timeouts, retries, and SLA/backpressure controls for large backfills.
+12. Write fault-injection tests, metrics, and recovery runbooks for failed days.
 
-## 2. Daily schedule, backfill và restart là các tầng khác nhau
+## 2. Daily Schedule, Backfill, and Restart Are Separate Layers
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Daily run | Kích hoạt công việc ngày thường theo lịch | 02:15 lập kế hoạch cho ngày hôm qua |
-| Catch-up | Bù những kỳ đã lỡ do scheduler/worker outage | Ngày 18, 19 không có JobExecution |
-| Backfill | Xử lý quá khứ theo khoảng ngày đã yêu cầu | Lập plan 18–23/11 |
-| Restart | Tạo **JobExecution mới trong cùng JobInstance** bị FAILED/STOPPED | Tiếp tục ngày 20 từ checkpoint |
-| Reprocess/correction | Tính lại kết quả một ngày đã COMPLETED theo input/logic revision mới | Late events của ngày 20, revision v2 |
-| Replay | Một item/chunk được xử lý lại | Crash sau business commit trước checkpoint |
-| Partitioning | Tách một Step thành worker StepExecutions | Ngày 20 chia thành 32 file/range |
-| Publish | Cho người dùng nhìn thấy output revision đạt validation | Pointer ngày 20 trỏ sang v2 |
+| Daily run | Regular scheduled job trigger | 02:15 plans yesterday's run |
+| Catch-up | Making up missed periods after scheduler/worker outages | Nov 18, 19 have no `JobExecution` |
+| Backfill | Processing historical dates over a requested range | Plan created for Nov 18–23 |
+| Restart | Creating a **new `JobExecution` inside the same `JobInstance`** after `FAILED`/`STOPPED` | Resuming Nov 20 from checkpoint |
+| Reprocess/correction | Recomputing a `COMPLETED` day under a new input/logic revision | Late events for Nov 20, revision v2 |
+| Replay | Re-processing an item/chunk | Crash after business commit before checkpoint |
+| Partitioning | Splitting one `Step` into worker `StepExecution`s | Nov 20 split into 32 files/ranges |
+| Publish | Exposing a validated output revision to consumers | Nov 20 pointer switches to v2 |
 
-**Không có transaction toàn ngày** trong một chunk-oriented step thông thường. Mỗi chunk có ranh giới transaction; nếu chunk thứ 501 rollback, 500 chunks trước có thể đã commit.
+**There is no full-day transaction** in a standard chunk-oriented step. Each chunk defines a transaction boundary; if chunk 501 rolls back, the prior 500 chunks remain committed.
 
-### 2.1. Ba vòng đời độc lập
+### 2.1. Three Independent Lifecycles
 
 ~~~mermaid
 flowchart LR
@@ -55,34 +55,34 @@ flowchart LR
     V --> PUB["Publish revision pointer"]
 ~~~
 
-Scheduler tạo **ý định xử lý**. `JobRepository` ghi **lịch sử thực thi**. Business database lưu **kết quả đã commit**. Publish gate quyết định **revision nào được công bố**. Các tầng này có thể ở các database/resource khác nhau nên không tự commit atomic.
+The scheduler creates **processing intent**. `JobRepository` records **execution history**. The business database holds **committed results**. The publish gate decides **which revision becomes visible**. These layers often live in separate databases or resources and do not commit atomically together.
 
-### 2.2. Một ngày đã COMPLETED khác một ngày chưa từng chạy
+### 2.2. A `COMPLETED` Day Differs from an Unrun Day
 
-- **Chưa chạy:** tạo JobInstance mới với identifying params cố định.
-- **FAILED/STOPPED:** sửa nguyên nhân, restart **cùng JobInstance** bằng `JobOperator.restart(failedExecutionId)` nếu đủ điều kiện.
-- **COMPLETED:** chạy lại cùng identifying params thường bị từ chối (`JobInstanceAlreadyCompleteException`). Nếu cần correction, tạo **revision có chủ đích** và JobInstance mới, không chỉnh trạng thái metadata bằng SQL.
-- **STARTED nhưng không thấy worker:** kiểm tra liveness, JobRepository, leases và side effects trước re-dispatch.
+- **Never run:** create a new `JobInstance` with fixed identifying params.
+- **`FAILED`/`STOPPED`:** fix root cause and restart **the same `JobInstance`** via `JobOperator.restart(failedExecutionId)` when eligible.
+- **`COMPLETED`:** launching again with identical identifying params is normally rejected (`JobInstanceAlreadyCompleteException`). If correction is needed, create an **intentional revision** and a new `JobInstance`—never alter metadata status via SQL.
+- **`STARTED` with no visible worker:** check liveness, `JobRepository`, leases, and side effects before re-dispatching.
 
-## 3. Ngày nghiệp vụ khác “24 giờ tính từ một timestamp”
+## 3. A Business Day Is Not "24 Hours From Any Timestamp"
 
-Một ngày có thể được định nghĩa theo múi giờ `Asia/Ho_Chi_Minh`, theo từng tenant, hoặc theo giờ cutover (ví dụ 05:00 sáng theo hợp đồng). Không dùng timezone mặc định của container để tính ngày nghiệp vụ.
+A day may be defined in `Asia/Ho_Chi_Minh`, per tenant, or by a contractual cutover hour (e.g., 05:00 AM). Never rely on the container's default timezone to determine business dates.
 
-Với ngày D và zone Z, cửa sổ lịch chuẩn là:
+For day D and zone Z, the standard calendar window is:
 
 \[
 W(D,Z)=[\operatorname{startOfDay}(D,Z),\operatorname{startOfDay}(D+1,Z)).
 \]
 
-Item có event-time t thuộc D nếu:
+An item with event time t belongs to D if:
 
 \[
 t\ge t_{\mathrm{from}}\quad\land\quad t<t_{\mathrm{to}}.
 \]
 
-Đây là **half-open interval**: bao gồm đầu, không bao gồm cuối. Các ngày liền kề sẽ không trùng mốc ranh giới.
+This is a **half-open interval**: inclusive start, exclusive end. Adjacent days never collide on boundary timestamps.
 
-### 3.1. Java 17: tính Instant chính xác theo ZoneId
+### 3.1. Java 17: Computing Exact `Instant`s from `ZoneId`
 
 ~~~java
 import java.time.Instant;
@@ -106,7 +106,7 @@ record DayWindow(
 }
 ~~~
 
-Sử dụng trong method/test:
+Usage in methods or tests:
 
 ~~~java
 DayWindow w = DayWindow.of(
@@ -114,14 +114,14 @@ DayWindow w = DayWindow.of(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Ở vùng có **daylight saving time (DST)**, ngày dân sự có thể dài **23 hoặc 25 giờ**. Không tính end bằng `start.plusSeconds(86400)` nếu contract là “ngày theo lịch tại ZoneId”. Tính `day.plusDays(1).atStartOfDay(zone)` như trên, hoặc tính theo business cutover rule đã chốt.
+In regions with **daylight saving time (DST)**, a civil day can be **23 or 25 hours** long. Never compute the end via `start.plusSeconds(86400)` if the contract specifies "calendar day in `ZoneId`". Compute `day.plusDays(1).atStartOfDay(zone)` as above, or apply the agreed business cutover rule.
 
-Nếu muốn tái lập backfill nhiều năm sau, nên lưu **startInstant/endInstant đã chốt** và zone/tzdata policy trong immutable manifest; không phụ thuộc timezone database của JVM luôn giữ cùng quy tắc lịch sử.
+To reproduce a backfill years later, store the **resolved `startInstant`/`endInstant`** and zone/tzdata policy in the immutable manifest rather than assuming future JVM tzdata preserves identical historical rules.
 
-### 3.2. SQL không trùng boundary
+### 3.2. SQL Without Boundary Overlap
 
 ~~~sql
--- :startUtc và :endUtc là bound Instant/TIMESTAMPTZ.
+-- :startUtc and :endUtc are Instant/TIMESTAMPTZ bounds.
 SELECT event_id, event_time_utc, amount
 FROM payment_event
 WHERE event_time_utc >= :startUtc
@@ -129,33 +129,33 @@ WHERE event_time_utc >= :startUtc
 ORDER BY event_time_utc, event_id;
 ~~~
 
-Index tham khảo:
+Reference index:
 
 ~~~sql
 CREATE INDEX idx_payment_event_time_id
     ON payment_event(event_time_utc, event_id);
 ~~~
 
-Tránh `BETWEEN start AND end` cho các ngày liên tiếp vì nó thường bao gồm cả cuối. Tránh bọc cột bởi `DATE(event_time_utc AT TIME ZONE ...)` nếu predicate range có thể dùng index/partition pruning; cần xác minh kế hoạch truy vấn bằng `EXPLAIN ANALYZE`.
+Avoid `BETWEEN start AND end` for consecutive days because both bounds are inclusive. Avoid wrapping the column in `DATE(event_time_utc AT TIME ZONE ...)` when range predicates can leverage index scans or partition pruning; verify execution plans via `EXPLAIN ANALYZE`.
 
-## 4. Event time, ingestion time, watermark và dữ liệu đến muộn
+## 4. Event Time, Ingestion Time, Watermarks, and Late Data
 
-Một sự kiện xảy ra lúc 23:59 ngày D nhưng đến nguồn lúc 02:00 ngày D+2 cần thuộc **ngày D** nếu nghiệp vụ phân ngày theo event time. Chỉ lọc `ingested_at` theo ngày chạy sẽ sai.
+An event occurring at 23:59 on day D that arrives at 02:00 on day D+2 belongs to **day D** if business rules bucket by event time. Filtering purely by `ingested_at` on the run date would misclassify it.
 
-| Trường | Ý nghĩa | Vai trò |
+| Field | Meaning | Role |
 | --- | --- | --- |
-| `event_time` | Sự kiện nghiệp vụ xảy ra | Chọn business day |
-| `ingested_at` | Hệ thống nhận event | Theo dõi lateness và cutoff |
-| `businessDate` | Ngày theo business timezone/cutover | Key kế hoạch và output |
-| `sourceWatermark` | Mốc hoàn tất theo cam kết upstream | Điều kiện ngày READY |
-| `freezeCutoff` | Mốc ingest/snapshot đã chốt | Tái lập nguồn |
-| `snapshotId` | Định danh manifest/tập nguồn bất biến | Restart cùng input |
-| `pipelineVersion` | Phiên bản quy tắc chuyển đổi | Identity/correction |
-| `outputRevision` | Phiên bản kết quả có thể publish | Supersede và rollback pointer |
+| `event_time` | When the business event occurred | Determines business day |
+| `ingested_at` | When the system received the event | Tracks lateness and cutoffs |
+| `businessDate` | Date in business timezone/cutover | Key for plans and outputs |
+| `sourceWatermark` | Upstream completeness guarantee timestamp | Marks a day READY |
+| `freezeCutoff` | Sealed ingestion/snapshot cutoff | Enables source reproducibility |
+| `snapshotId` | Immutable manifest/dataset identifier | Guarantees same-input restarts |
+| `pipelineVersion` | Version of transformation logic | Identity and corrections |
+| `outputRevision` | Publishable output version | Supersession and rollback pointer |
 
-### 4.1. Allowed lateness là policy, không phải chứng minh đầy đủ
+### 4.1. Allowed Lateness Is a Policy, Not Proof of Completeness
 
-Giả sử chờ thêm 48 giờ sau cuối ngày:
+Suppose you wait 48 hours after day end:
 
 \[
 \operatorname{eligible}(D)
@@ -163,9 +163,9 @@ Giả sử chờ thêm 48 giờ sau cuối ngày:
 t_{\mathrm{now}}\ge \operatorname{endOfDay}(D,Z)+48h.
 \]
 
-Đây chỉ là chính sách chờ, **không chứng minh** upstream sẽ không xuất hiện sự kiện muộn hơn SLA. Một nguồn có watermark/snapshot hoàn tất đáng tin là điều kiện mạnh hơn; nếu quá hạn vẫn có late events, cần **correction revision** thay vì mutate input của JobInstance cũ.
+This is only a waiting policy; it **does not prove** upstream will never deliver events later than the SLA. A reliable upstream watermark/finalized snapshot is a stronger gate; if late events still arrive after cutoff, issue a **correction revision** instead of mutating the old `JobInstance`'s input.
 
-### 4.2. Immutable snapshot manifest
+### 4.2. Immutable Snapshot Manifest
 
 ~~~text
 snapshotId        = payments-2026-11-20-r3
@@ -182,26 +182,26 @@ sourceWatermark   = <verified-value>
 immutable         = true
 ~~~
 
-Các giá trị `sourceChecksum`/`sourceCount` ở production phải được **đo**, không điền ví dụ thành dữ liệu thật. `latest` URI hoặc query bảng source mutable không đủ cho restart.
+Production `sourceChecksum`/`sourceCount` values must be **measured**, never copied from sample values. `latest` URIs or queries against mutable source tables are insufficient for safe restarts.
 
-**Cảnh báo:** `WHERE ingested_at <= :cutoff` không tự tạo snapshot bất biến nếu rows cũ vẫn được UPDATE/DELETE sau cutoff. Cần immutable event store, frozen staging, versioned file manifest, CDC offsets/LSNs hoặc snapshot đã materialize.
+**Warning:** `WHERE ingested_at <= :cutoff` does not create an immutable snapshot if old rows can still be `UPDATE`d or `DELETE`d after the cutoff. Use an immutable event store, frozen staging tables, versioned file manifests, CDC offsets/LSNs, or materialized snapshots.
 
-### 4.3. Late correction sau publish
+### 4.3. Late Correction After Publication
 
-Khi daily output v1 đã publish mà late events đến:
+When daily output v1 is already published and late events arrive:
 
-1. Chốt source snapshot v2.
-2. Tạo **JobInstance mới theo input revision v2**.
-3. Tính kết quả v2 trong staging/versioned tables.
-4. So với v1 và expected source keys, xác minh số lượng/tổng tiền.
-5. Đổi publication pointer sang v2 chỉ khi validation đạt.
-6. Giữ audit/rollback pointer về v1 nếu v2 có sự cố.
+1. Seal source snapshot v2.
+2. Create a **new `JobInstance` for input revision v2**.
+3. Compute v2 outputs into staging/versioned tables.
+4. Compare against v1 and expected source keys; verify counts and monetary totals.
+5. Flip the publication pointer to v2 only after validation passes.
+6. Retain an audit/rollback pointer to v1 in case v2 exhibits issues.
 
-Không “restart” một `COMPLETED` JobInstance v1 với nguồn thay đổi.
+Never "restart" a `COMPLETED` v1 `JobInstance` against mutated inputs.
 
-## 5. Durable backfill plan: không giữ tiến độ trong vòng for RAM
+## 5. Durable Backfill Plan: Never Keep Progress in an In-Memory `for` Loop
 
-Một request backfill tốt lưu:
+A solid backfill request persists:
 
 ~~~text
 planId               = payments-backfill-202611-A
@@ -218,9 +218,9 @@ reason               = scheduler-outage
 state                = PLANNED
 ~~~
 
-Nếu UI nói “18 đến hết 23”, chuyển thành `[18,24)` **một lần tại boundary**. Nếu process crash sau ngày thứ ba, planner vẫn phải biết từng ngày `READY`/`RUNNING`/`FAILED`/`SUCCEEDED` để resume.
+If the UI says "18 through 23 inclusive", convert it to `[18,24)` **once at the boundary**. If the process crashes after day 3, the planner still knows each day's `READY`/`RUNNING`/`FAILED`/`SUCCEEDED` state to resume cleanly.
 
-### 5.1. Schema PostgreSQL minh họa
+### 5.1. Illustrative PostgreSQL Schema
 
 ~~~sql
 CREATE TABLE backfill_plan (
@@ -261,20 +261,20 @@ CREATE INDEX idx_backfill_day_claim
     ON backfill_day(state, next_attempt_at, updated_at);
 ~~~
 
-Đây là schema **planner của ứng dụng**, không phải Spring Batch metadata tables. `PRIMARY KEY(plan_id,business_date)` **không** chặn hai plan khác nhau cùng xử lý một businessDate/snapshot và ghi một output key. Cần thêm unique logical work key, owner registry hoặc output-level guard theo yêu cầu.
+This is an **application planner schema**, not Spring Batch metadata tables. `PRIMARY KEY(plan_id,business_date)` does **not** prevent two distinct plans from processing the same `businessDate`/snapshot and writing the same output key. Add a shared unique logical work key, owner registry, or output-level guard as required.
 
-### 5.2. Vì sao tách planner và JobRepository?
+### 5.2. Why Separate the Planner from `JobRepository`?
 
-- Planner quyết định **ngày nào eligible**, resource admission, priority, dependencies, validation và publish.
-- JobRepository quyết định **JobInstance/JobExecution/StepExecution**, checkpoints và restart.
-- Business database lưu **output** và commit evidence.
-- Các transitions như `PLANNED`, `READY`, `CLAIMED`, `PUBLISHED` là **trạng thái ứng dụng**, không phải `BatchStatus`.
+- The planner decides **which days are eligible**, resource admission, priorities, dependencies, validation, and publication.
+- `JobRepository` manages **`JobInstance`/`JobExecution`/`StepExecution`**, checkpoints, and restarts.
+- The business database stores **outputs** and commit evidence.
+- Transitions such as `PLANNED`, `READY`, `CLAIMED`, and `PUBLISHED` are **application states**, not `BatchStatus` values.
 
-Không đánh dấu planner `SUCCEEDED` ngay khi `JobLauncher.run` trả về: có launcher bất đồng bộ; ngay cả Job `COMPLETED` cũng cần quality gate trước publish.
+Never mark a planner row `SUCCEEDED` immediately when `JobLauncher.run` returns: launchers can be async, and even a `COMPLETED` job still requires a quality gate before publication.
 
-## 6. JobInstance = ngày + snapshot + phiên bản logic
+## 6. `JobInstance` = Date + Snapshot + Logic Version
 
-Spring Batch định danh JobInstance bằng **job name + identifying JobParameters**. Một JobInstance có thể có nhiều JobExecutions khi restart.
+Spring Batch identifies a `JobInstance` by **job name + identifying `JobParameters`**. One `JobInstance` can have multiple `JobExecution`s across restarts.
 
 ~~~text
 Job name        = dailyPaymentProjection
@@ -286,9 +286,9 @@ planId          = payments-backfill-A non-identifying, audit only
 requestedBy     = approved-operator   non-identifying, audit only
 ~~~
 
-`planId` là non-identifying chỉ khi cùng ngày/snapshot/logic từ hai plans **thực sự được coi là một logical work**. Nếu một plan đòi độc lập về output, hãy dùng revision có nghĩa nghiệp vụ và unique logical key, không thêm `run.id` ngẫu nhiên để lách trạng thái COMPLETED.
+Keep `planId` non-identifying only when the same date/snapshot/logic across two plans **genuinely represents one logical work item**. If a plan requires isolated output, use a meaningful revision and a unique logical key—never add a random `run.id` to bypass `COMPLETED`.
 
-### 6.1. Java Spring Batch 5.2: JobParametersBuilder
+### 6.1. Java Spring Batch 5.2: `JobParametersBuilder`
 
 ~~~java
 import java.time.LocalDate;
@@ -316,46 +316,46 @@ final class DailyParameters {
 }
 ~~~
 
-API `addString(name,value,identifying)` được hỗ trợ trong Spring Batch 5.2. Phải chốt cả **những thông số ảnh hưởng output** trong identifying params hoặc immutable manifest do identifying key trỏ tới; non-identifying audit fields không được làm thay đổi tập dữ liệu.
+`addString(name,value,identifying)` is supported in Spring Batch 5.2. Lock down **every parameter affecting output** in identifying params or inside the immutable manifest pointed to by an identifying key; non-identifying audit fields must never alter datasets.
 
-### 6.2. Khi nào launch, restart hoặc correction?
+### 6.2. When to Launch, Restart, or Correct?
 
-| Trạng thái logic | Quyết định |
+| Logical State | Decision |
 | --- | --- |
-| Chưa có JobInstance | Launch Job với identifying params đã chốt |
-| `STARTED` | Không tạo thêm execution đang chạy cho cùng instance |
-| `FAILED`/`STOPPED` | Sau recovery check, `JobOperator.restart(executionId)` |
-| `COMPLETED` | Không chạy lại cùng params theo mặc định; muốn correction tạo revision mới |
-| `UNKNOWN`/stale STARTED | Điều tra worker liveness và metadata, không sửa BATCH_* mù |
+| No `JobInstance` yet | Launch job with sealed identifying params |
+| `STARTED` | Do not spawn another active execution for the same instance |
+| `FAILED`/`STOPPED` | After recovery checks, `JobOperator.restart(executionId)` |
+| `COMPLETED` | Do not re-run same params by default; create a new revision for corrections |
+| `UNKNOWN`/stale `STARTED` | Investigate worker liveness and metadata; never blindly edit `BATCH_*` |
 
-`JobOperator.startNextInstance`/`RunIdIncrementer` không phải lệnh “resume đúng instance”: chúng có thể tạo **JobInstance mới**. Nếu cùng ngày đã completed nhưng dữ liệu mới đến, dùng source revision mới và publish workflow phù hợp.
+`JobOperator.startNextInstance`/`RunIdIncrementer` do not "resume the right instance": they can create a **new `JobInstance`**. If a day already completed yet new data arrived, use a new source revision and appropriate publication workflow.
 
-### 6.3. Hai schedulers cùng launch: TOCTOU
+### 6.3. Two Schedulers Launching Together: TOCTOU
 
-Hai pods có thể cùng gọi `JobExplorer.findRunningJobExecutions(jobName)`, cùng thấy “không chạy”, rồi cùng launch. Pre-check không là distributed lock. Cần:
+Two pods can both call `JobExplorer.findRunningJobExecutions(jobName)`, both see "none running", and both launch. Pre-checking is not a distributed lock. You need:
 
-- Atomic claim/admission trong durable planner, có lease/fencing.
-- JDBC JobRepository với constraints/isolation được cấu hình đúng.
-- Catch `JobExecutionAlreadyRunningException`, `JobInstanceAlreadyCompleteException` và `JobRestartException`.
-- Đối chiếu JobInstance bằng identifying params nếu claim bị mất sau crash.
-- Không cho hai revisions cùng ghi đè output không versioned.
+- Atomic claim/admission in the durable planner with leases and fencing.
+- A JDBC `JobRepository` with proper constraints and transaction isolation.
+- Handling for `JobExecutionAlreadyRunningException`, `JobInstanceAlreadyCompleteException`, and `JobRestartException`.
+- Lookup of `JobInstance` by identifying params if a claim was lost after a crash.
+- Prevention of two revisions overwriting unversioned outputs.
 
-JobRepository bảo vệ lịch sử trong **cùng repository**, không tự khóa mọi external API side effect hoặc mọi planner không dùng cùng identity.
+`JobRepository` protects history inside **the same repository**, not external API side effects or separate planners using inconsistent identities.
 
-## 7. Scheduler chỉ kích hoạt, không thay durable work state
+## 7. Scheduler Only Triggers; It Does Not Replace Durable Work State
 
-| Giải pháp | Phù hợp khi | Giới hạn cần xử lý |
+| Solution | Good When | Limitations to Address |
 | --- | --- | --- |
-| Spring `@Scheduled` | Lịch đơn giản trong application | Replicas kích hoạt trùng; missed fires không tự replay bền |
-| Quartz JDBC clustered | Lịch có state, misfires, cluster | JobStore/cluster config/ownership |
-| Kubernetes CronJob | Launch workloads trong K8s | Missed schedules, `concurrencyPolicy`, timezone và job lifecycle |
-| Airflow/Dagster | Backfill DAG/dependencies, UI/audit | Vẫn cần Spring Batch idempotency |
-| Durable DB planner | Per-day priority/retry/lease/revision | Cần transaction/claim/fencing/reconciliation |
-| Cloud scheduler + queue | Trigger ngoài JVM và workers độc lập | At-least-once/deduplication, quota |
+| Spring `@Scheduled` | Simple in-app schedules | Replicas fire duplicates; missed triggers do not persist across downtime |
+| Quartz JDBC clustered | Stateful schedules, misfires, clusters | JobStore, cluster config, ownership |
+| Kubernetes CronJob | Running workloads in K8s | Missed schedules, `concurrencyPolicy`, timezones, job lifecycle |
+| Airflow/Dagster | Backfill DAGs/dependencies, UI/audit | Still needs Spring Batch idempotency |
+| Durable DB planner | Per-day priority, retries, leases, revisions | Requires transactions, claims, fencing, reconciliation |
+| Cloud scheduler + queue | Out-of-JVM triggers and independent workers | At-least-once/deduplication, quotas |
 
-**Spring Batch không phải cron scheduler**: `JobLauncher` chạy batch; JobRepository lưu executions; scheduler/planner quản lý kỳ lịch, missed days, holiday calendar, readiness và resource budgets.
+**Spring Batch is not a cron scheduler**: `JobLauncher` runs batches; `JobRepository` stores executions; the scheduler/planner owns calendars, missed days, holidays, readiness, and resource budgets.
 
-### 7.1. @Scheduled enqueue thay vì chạy vòng backfill trong callback
+### 7.1. `@Scheduled` Enqueues Instead of Running a Backfill Loop Inside the Callback
 
 ~~~java
 import java.time.LocalDate;
@@ -384,13 +384,13 @@ public class DailyScheduleTrigger {
 }
 ~~~
 
-`DailyPlanService` là service ứng dụng tự xây dựng. Spring cron có **6 trường** second/minute/hour/day/month/day-of-week; `0 15 2 * * *` là 02:15 trong zone chỉ định. Hàm không chạy Job nặng trong scheduler thread; nó yêu cầu planner lưu một work item idempotently **nếu ngày đã sẵn sàng**.
+`DailyPlanService` is an application-provided service. Spring cron uses **6 fields** (second/minute/hour/day/month/day-of-week); `0 15 2 * * *` is 02:15 in the given zone. This method does not run heavy jobs on the scheduler thread; it asks the planner to idempotently persist a work item **if the day is eligible**.
 
-Nếu ứng dụng có 4 replicas, có thể có 4 triggers; `requestIfEligible` phải atomic dedupe hoặc chỉ leader lập kế hoạch. Nếu cluster downtime lúc 02:15, fire bị bỏ lỡ không tự replay chỉ vì `@Scheduled`; cần reconciler quét missing days.
+With 4 replicas, all 4 may fire; `requestIfEligible` must atomically deduplicate or restrict planning to a leader. If the cluster is down at 02:15, missed fires will not replay via `@Scheduled` alone; run a reconciler scanning missing days.
 
-### 7.2. Catch-up scanner khôi phục missed schedules
+### 7.2. Catch-Up Scanner Recovering Missed Schedules
 
-Một reconciler có thể chạy định kỳ:
+A reconciler can run periodically:
 
 ~~~text
 expected = allEligibleDates(calendarStart, latestReadyDay)
@@ -402,26 +402,26 @@ for each day in missing:
     enqueueIfAbsent(day, immutableSnapshotId, pipelineVersion)
 ~~~
 
-Cần giới hạn quãng tìm, phân biệt holiday/closed business day, watermark và retention. Không enqueue vô hạn mọi ngày lịch sử khi nguồn chưa ready.
+Bound the lookback window and account for holidays/closed business days, watermarks, and retention. Never enqueue infinite historical dates when upstream sources are not ready.
 
-### 7.3. Quartz, Kubernetes, DAG scheduler không thay business lock
+### 7.3. Quartz, Kubernetes, and DAG Schedulers Do Not Replace Business Locks
 
-- Kubernetes `CronJob.concurrencyPolicy=Forbid` áp dụng cho các Jobs thuộc **một CronJob resource**, không khóa các manual backfill khác.
-- Quartz `@DisallowConcurrentExecution` ngăn overlap theo cùng `JobDetail/JobKey` trong scheduler cluster cấu hình đúng, không khóa ứng dụng ngoài Quartz.
-- Airflow catch-up/backfill có data intervals và max-active-runs riêng; phải truyền đúng business date, snapshot/revision và không ghi output mù.
+- Kubernetes `CronJob.concurrencyPolicy=Forbid` applies to Jobs of **one CronJob resource**, not separate manual backfills.
+- Quartz `@DisallowConcurrentExecution` prevents overlap per `JobDetail/JobKey` in a properly configured cluster, not external apps outside Quartz.
+- Airflow catch-up/backfill uses its own data intervals and max-active-runs; pass exact business dates, snapshots/revisions, and avoid unguarded overwrites.
 
-Mọi nguồn khởi động phải chia sẻ **logical work identity** hoặc có transaction-level output protection.
+Every launch entry point must share **a logical work identity** or enforce transaction-level output protection.
 
-## 8. Quyết định song song theo ngày dựa trên dependency
+## 8. Deciding Cross-Day Parallelism by Dependencies
 
-| Loại workload | Có thể chạy ngày D và D+1 song song? | Điều kiện |
+| Workload Type | Can Day D and D+1 Run in Parallel? | Condition |
 | --- | --- | --- |
-| Aggregate events độc lập từng ngày | Thường có | Output keys theo ngày/version |
-| Settlement đối soát riêng ngày | Có điều kiện | Số liệu upstream mỗi ngày đã frozen |
-| Số dư lũy kế, carry-forward balance | Không được chạy bừa | D+1 cần output đã publish của D |
-| Rolling 7-day feature | Có điều kiện | Bảy ngày input versioned, dependency rõ |
-| Global deduplication qua history | Có điều kiện | Shared deterministic dedupe state |
-| Bảng single-row “latest total” | Không an toàn nếu không versioned | Ngày cũ có thể ghi đè ngày mới |
+| Independent daily event aggregation | Usually yes | Output keys partitioned by date/version |
+| Per-day reconciliation settlement | Conditionally | Each day's upstream inputs are frozen |
+| Cumulative balances / carry-forward | Never blindly | D+1 requires D's published closing output |
+| Rolling 7-day features | Conditionally | Seven days of frozen versioned inputs, explicit DAG |
+| Global history deduplication | Conditionally | Shared deterministic deduplication state |
+| Single-row "latest total" table | Unsafe if unversioned | Older day could overwrite newer day |
 
 ~~~mermaid
 flowchart LR
@@ -433,23 +433,23 @@ flowchart LR
     F --> V["Reconcile/publish"]
 ~~~
 
-Với balance có dependency xuyên ngày, phải tuân DAG; `maxConcurrentDays=2` không có nghĩa có thể chạy hai ngày bất kỳ. Với daily aggregates độc lập, có thể chạy nhiều ngày cùng lúc nhưng phải bảo đảm **cùng một output revision không có hai writers**.
+For cross-day dependent balances, follow the DAG; `maxConcurrentDays=2` does not mean running any two arbitrary days. For independent daily aggregates, multiple days may run concurrently, provided **the same output revision never has two concurrent writers**.
 
-### 8.1. Một JobInstance mỗi ngày hay một JobInstance toàn khoảng?
+### 8.1. One `JobInstance` per Day vs. One `JobInstance` for the Whole Range?
 
-| Tiêu chí | Job mỗi ngày | Job toàn khoảng, partition theo ngày |
+| Criterion | One Job per Day | Whole-Range Job Partitioned by Day |
 | --- | --- | --- |
-| SLA/status theo ngày | Tự nhiên | Cần custom state theo partition |
-| Restart một ngày | Restart JobInstance ngày đó | Restart worker StepExecution failed |
-| Correction late events | Revision theo ngày rõ | Thường phải quản lý revision của cả plan |
-| Dependencies xuyên ngày | DAG planner | Không nên parallel partition phụ thuộc |
-| Partition manifest | Riêng mỗi ngày | Tên/ranges toàn Job phải cố định |
-| Resource quota theo ngày | Admission ở planner | Handler/step-level admission |
-| Metadata overhead | Nhiều JobInstances | Nhiều partition StepExecutions |
+| Per-day SLA/status | Natural | Requires custom per-partition tracking |
+| Restarting one day | Restart that day's `JobInstance` | Restart failed worker `StepExecution` |
+| Late-event corrections | Clean per-day revision | Often forces whole-plan revisioning |
+| Cross-day dependencies | Planner DAG | Dependent partitions must not run in parallel |
+| Partition manifest | Isolated per day | Whole-job names/ranges must remain fixed |
+| Per-day resource quotas | Planner admission | Handler/step-level admission |
+| Metadata overhead | More `JobInstance`s | More partition `StepExecution`s |
 
-**Gợi ý:** với backfill lịch sử có publish/SLA riêng từng ngày, **JobInstance theo ngày + partition trong ngày nếu lớn** là thiết kế dễ vận hành. Nếu cả khoảng chỉ được publish cùng nhau và plan bất biến, có thể partition theo ngày trong một JobInstance.
+**Recommendation:** for historical backfills with per-day publishing or SLAs, **one `JobInstance` per day + intra-day partitioning if large** is simplest to operate. If the entire range publishes atomically under an immutable plan, partitioning by day inside one `JobInstance` can fit.
 
-### 8.2. Partition trong một ngày lớn
+### 8.2. Partitioning Within a Large Day
 
 ~~~text
 jobName=dailyPaymentProjection
@@ -462,12 +462,11 @@ dailyWorker:shard-001 => event_id [250001,500001)
 dailyWorker:shard-031 => ...
 ~~~
 
-`Partitioner` tạo stable names và `ExecutionContext` theo immutable manifest. `gridSize` không phải số threads; không phân chia lại ranges hoặc đặt random partition name khi restart cùng JobInstance.
+`Partitioner` produces stable names and `ExecutionContext`s tied to the immutable manifest. `gridSize` is not the thread count; never re-split ranges or randomize partition names when restarting the same `JobInstance`.
 
+## 9. Preventing Two Schedulers from Claiming the Same Day
 
-## 9. Chống hai schedulers claim cùng ngày
-
-Backfill planner nhiều replicas cần một **atomic claim** trước khi launch JobExecution. Ví dụ PostgreSQL, trong một transaction ngắn:
+A multi-replica backfill planner needs an **atomic claim** before launching a `JobExecution`. PostgreSQL example in a short transaction:
 
 ~~~sql
 WITH candidate AS (
@@ -492,24 +491,24 @@ RETURNING d.plan_id, d.business_date,
           d.snapshot_id, d.lease_token;
 ~~~
 
-Câu lệnh này khóa một **planner row**. Hai plans có cùng ngày/snapshot/logic version nhưng khác `plan_id` vẫn có thể claim riêng. Để bảo vệ output thật, cần **unique logical work key** dùng chung giữa mọi plans (job name + date + snapshot + pipeline version + zone) hoặc một output-generation lock/fencing. Không cho hai writers cùng ghi một revision chỉ vì cả hai schedulers đều được phép chạy.
+This locks a **planner row**. Two plans sharing a date/snapshot/logic version with different `plan_id`s could still claim separately. To protect real outputs, add a **shared unique logical work key** across all plans (job name + date + snapshot + pipeline version + zone) or an output-generation lock/fencing token. Never let two writers update the same revision merely because two schedulers were permitted to run.
 
-### 9.1. Một claim không phải transaction kéo dài cả Job
+### 9.1. A Claim Is Not a Job-Long Transaction
 
-Quy trình an toàn:
+Safe sequence:
 
-1. Claim row trong DB transaction ngắn và commit.
-2. Xác minh snapshot checksum, identifying `JobParameters` và dependencies.
-3. Tra lịch sử trong `JobRepository` theo **job name + identifying params**.
-4. Launch JobInstance mới hoặc restart execution cũ theo state/policy.
-5. Persist `JobInstanceId`, `JobExecutionId` vào planner cùng owner/lease heartbeat.
-6. Theo dõi StepExecutions, output và quality gate tới khi hoàn tất.
-7. Đánh dấu ledger `SUCCEEDED` chỉ khi Job `COMPLETED` **và** validation đạt.
-8. Publish revision hoặc đưa item vào `FAILED/RETRY_WAIT` với audit.
+1. Claim the row in a short DB transaction and commit.
+2. Verify snapshot checksum, identifying `JobParameters`, and dependencies.
+3. Query `JobRepository` by **job name + identifying params**.
+4. Launch a new `JobInstance` or restart an old execution per state/policy.
+5. Persist `JobInstanceId` and `JobExecutionId` into the planner with owner/lease heartbeats.
+6. Monitor `StepExecution`s, outputs, and quality gates until completion.
+7. Mark the ledger `SUCCEEDED` only when the job is `COMPLETED` **and** validation passes.
+8. Publish the revision or move the item to `FAILED/RETRY_WAIT` with auditing.
 
-**Crash window:** worker/planner có thể chết sau `JobLauncher.run` nhưng trước khi lưu execution ID vào planner. Khi lease hết hạn, claimant mới phải **lookup JobRepository**, không tạo Job mới mù. Lease hết hạn **không chứng minh remote worker cũ đã dừng**; cần liveness/fencing và idempotency.
+**Crash window:** the worker/planner can die after `JobLauncher.run` before persisting the execution ID into the planner. Once the lease expires, the next claimant must **look up `JobRepository`** instead of blindly launching a fresh job. Lease expiration **never proves an old remote worker stopped**; enforce liveness/fencing and idempotency.
 
-### 9.2. Giới hạn độ dài range
+### 9.2. Bounding Date Range Length
 
 ~~~java
 import java.time.LocalDate;
@@ -529,11 +528,11 @@ final class BackfillDateRange {
 }
 ~~~
 
-Giới hạn 366 là **policy ví dụ**. Cần kiểm soát ngày tối thiểu/tối đa, quota và retention; không tạo hàng trăm JobExecutions đồng thời chỉ vì range đã hợp lệ.
+The 366-day cap is an **example policy**. Enforce min/max date bounds, quotas, and retention; never launch hundreds of concurrent `JobExecution`s just because a range passed validation.
 
-## 10. Đóng băng dữ liệu từng ngày
+## 10. Freezing Each Day's Input Data
 
-Nếu backfill một ngày lịch sử mất vài giờ, input không được đổi khi retry/restart. Có thể tạo staging table chỉ được ghi trước khi manifest READY:
+If backfilling a historical day takes hours, inputs must not change across retries/restarts. Staging tables can be populated strictly before the manifest turns `READY`:
 
 ~~~sql
 CREATE TABLE frozen_payment_event (
@@ -550,11 +549,11 @@ CREATE INDEX idx_frozen_payment_day
     ON frozen_payment_event(snapshot_id, business_date, event_id);
 ~~~
 
-Một `snapshotId` có thể chứa dữ liệu một ngày hoặc nhiều ngày, nhưng phải có contract rõ; `business_date` không được tự tính lại khác nhau giữa hai lần JobExecution. Sau khi snapshot READY, bảo vệ khỏi UPDATE/DELETE; late data sẽ tạo revision mới.
+A `snapshotId` can cover one day or multiple days, provided the contract is explicit; `business_date` must never be recomputed differently between two `JobExecution`s. Once a snapshot is `READY`, protect it from `UPDATE`/`DELETE`; late arrivals create a new revision.
 
-**Không** dùng pagination OFFSET trên bảng nguồn mutable rồi coi đó là restart checkpoint an toàn. Dùng immutable rows và deterministic ordering hoặc keyset paging.
+**Never** use `OFFSET` pagination on a mutable source table and treat it as a safe restart checkpoint. Use immutable rows with deterministic ordering or keyset paging.
 
-## 11. Java Spring Batch 5.2: reader theo ngày, snapshot và checkpoint
+## 11. Java Spring Batch 5.2: Reader by Date, Snapshot, and Checkpoint
 
 ~~~java
 import java.time.LocalDate;
@@ -602,29 +601,29 @@ public JdbcCursorItemReader<PaymentSnapshotRow> dailySnapshotReader(
 }
 ~~~
 
-Code là bean method để đặt trong class `@Configuration`; record/beans hạ tầng của ứng dụng cần được khai báo ở file đúng. Các API `preparedStatementSetter`, `name` và `saveState` thuộc Spring Batch 5.2. Với `@StepScope`, reader được tạo theo `StepExecution` của worker, **không** theo từng thread nếu một multi-threaded step chia sẻ StepExecution.
+This is a `@Bean` method meant for a `@Configuration` class; infrastructure records/beans must live in appropriate files. `preparedStatementSetter`, `name`, and `saveState` are Spring Batch 5.2 APIs. With `@StepScope`, the reader is created per worker `StepExecution`—**not** per thread if a multi-threaded step shares one `StepExecution`.
 
-Các điều kiện restart:
+Restart requirements:
 
-- `event_id` là unique trong snapshot, làm `ORDER BY event_id` xác định.
-- `snapshotId`, `businessDate` và source data bất biến qua restart.
-- `ItemStream` lifecycle được framework quản lý, checkpoint được persist.
-- Nếu nguồn từ connection riêng, source có cursor/resource budget riêng.
-- Nếu worker crash sau business commit nhưng trước checkpoint, reader có thể replay; writer cần idempotency.
-- Nếu checkpoint tiến nhưng business output chưa ghi, idempotency **không tự khôi phục missing row**; cần transaction coordination hoặc reconciliation.
+- `event_id` is unique within the snapshot, making `ORDER BY event_id` deterministic.
+- `snapshotId`, `businessDate`, and source rows remain immutable across restarts.
+- `ItemStream` lifecycle is managed by the framework and checkpoints persist properly.
+- When reading from a separate connection, the source DB has its own cursor/resource budget.
+- If a worker crashes after business commit but before checkpointing, the reader may replay; writers must be idempotent.
+- If the checkpoint advances while business outputs failed to commit, idempotency **cannot recover missing rows**—transaction coordination or reconciliation is required.
 
-## 12. Writer idempotent theo business key và revision
+## 12. Idempotent Writers Keyed by Business Key and Revision
 
-Không viết một incremental counter kiểu:
+Never write non-idempotent incremental counters like:
 
 ~~~sql
--- KHÔNG idempotent khi replay:
+-- NOT idempotent on replay:
 UPDATE customer_balance
 SET balance = balance + :amount
 WHERE customer_id = :customerId;
 ~~~
 
-Khi chunk replay, balance có thể cộng lại. Với normalized facts, lưu một record cho mỗi event + immutable revision:
+When a chunk replays, balances get added twice. For normalized facts, store one row per event + immutable revision:
 
 ~~~sql
 CREATE TABLE daily_payment_fact (
@@ -637,7 +636,7 @@ CREATE TABLE daily_payment_fact (
     PRIMARY KEY(business_date, output_revision, event_id)
 );
 
--- Dùng trong JDBC chunk transaction:
+-- Used inside the JDBC chunk transaction:
 INSERT INTO daily_payment_fact(
     business_date, output_revision, event_id,
     source_version, amount, payload_hash)
@@ -648,9 +647,9 @@ ON CONFLICT (business_date, output_revision, event_id)
 DO NOTHING;
 ~~~
 
-`output_revision` phải ổn định cho cả JobInstance. Khi cùng key đã tồn tại, `DO NOTHING` có thể tạo update count 0; đây là hành vi replay hợp lệ, nhưng **nếu payload_hash/source_version/amount khác** thì hệ thống phải phát hiện conflict và fail. Unique key **không** tự chứng minh hai payload giống nhau.
+`output_revision` must stay constant across the entire `JobInstance`. When the same key already exists, `DO NOTHING` produces update count 0; that is valid replay behavior, **provided differing `payload_hash`/`source_version`/`amount` values trigger conflict detection and failure**. A unique key alone **does not** prove two payloads match.
 
-### 12.1. Spring JdbcBatchItemWriter minh họa
+### 12.1. Illustrative Spring `JdbcBatchItemWriter`
 
 ~~~java
 import java.time.LocalDate;
@@ -695,9 +694,9 @@ public JdbcBatchItemWriter<DailyFact> dailyFactWriter(
 }
 ~~~
 
-`DailyFact` phải được tạo bởi processor xác định date/revision từ identifying params hoặc manifest; không tạo ngẫu nhiên khi retry. `assertUpdates(false)` chấp nhận upsert/no-op hợp lệ, **không được bỏ bước kiểm tra conflict payload**.
+`DailyFact` must be constructed deterministically by the processor from identifying params or the manifest—never randomized on retries. `assertUpdates(false)` permits valid upsert no-ops, **without skipping payload-conflict checks**.
 
-### 12.2. Worker Step transaction
+### 12.2. Worker Step Transaction
 
 ~~~java
 @Bean("dailyWorkerStep")
@@ -718,9 +717,9 @@ public Step dailyWorkerStep(
 }
 ~~~
 
-Imports Spring Batch `Step`, `StepBuilder`, `JobRepository`, `ItemReader/Processor/Writer` và `PlatformTransactionManager` cần bổ sung trong class `@Configuration`. Writer phải tham gia **business datasource transaction** đúng manager. Nếu repository checkpoint ở datasource khác, two-local-commit failure window vẫn có.
+Add Spring Batch imports (`Step`, `StepBuilder`, `JobRepository`, `ItemReader/Processor/Writer`, `PlatformTransactionManager`) in the `@Configuration` class. The writer must participate in the **business datasource's transaction manager**. If repository checkpoints live on another datasource, the two-local-commit failure window still exists.
 
-### 12.3. Recompute aggregate theo revision
+### 12.3. Recomputing Aggregates per Revision
 
 ~~~sql
 SELECT business_date, output_revision,
@@ -732,20 +731,20 @@ WHERE business_date = :businessDate
 GROUP BY business_date, output_revision;
 ~~~
 
-Tránh `total = total + delta` khi retry không có idempotent event ledger. Recompute từ immutable facts của một revision để dễ validation và correction.
+Avoid `total = total + delta` on retries without an idempotent event ledger. Recompute from immutable per-revision facts to simplify validation and corrections.
 
-## 13. Stage → validate → publish, không để người dùng đọc partial output
+## 13. Stage → Validate → Publish: Never Expose Partial Output
 
-Một JobExecution `COMPLETED` chỉ nói framework hoàn tất kỹ thuật. Trước khi publish:
+A `COMPLETED` `JobExecution` only signals technical completion. Before publishing:
 
-1. So expected/actual **unique business keys** từ snapshot.
-2. Kiểm tra source version, amount, payload hash, duplicates/conflicts.
-3. Đối chiếu tổng tiền, null/negative rules và business invariants.
-4. Xác minh mọi worker/StepExecutions trong ngày đã hoàn tất.
-5. Ghi evidence validation (count, checksum, code version, timestamps).
-6. Chuyển publication pointer tới revision đã được nghiệm thu.
+1. Compare expected vs. actual **unique business keys** from the snapshot.
+2. Verify source versions, amounts, payload hashes, and duplicates/conflicts.
+3. Reconcile monetary totals, null/negative rules, and business invariants.
+4. Confirm every worker/`StepExecution` for the day finished.
+5. Persist validation evidence (counts, checksums, code version, timestamps).
+6. Switch the publication pointer to the approved revision.
 
-### 13.1. Publication pointer và optimistic guard
+### 13.1. Publication Pointer and Optimistic Guard
 
 ~~~sql
 CREATE TABLE daily_publication (
@@ -763,29 +762,29 @@ WHERE business_date = :day
   AND generation = :expectedGeneration;
 ~~~
 
-Nếu UPDATE count 0, phân biệt ngày chưa có pointer với generation conflict. Với ngày đầu tiên dùng `INSERT` dưới unique key và kiểm tra race. Consumer/dashboard phải chỉ đọc revision mà pointer trỏ tới, không tự query tất cả rows staging.
+If update count is 0, distinguish a day with no pointer yet from a generation conflict. For the initial day, use `INSERT` with a unique constraint and handle races. Consumers and dashboards must read only the revision referenced by the pointer, never querying raw staging tables directly.
 
-- **Publish từng ngày** nếu downstream chấp nhận các ngày có revision khác nhau.
-- **Publish cả range** sau khi tất cả 18–23 validated nếu báo cáo đòi consistency một lần phát hành. Nếu pointers trong cùng DB, có thể cập nhật trong một transaction ngắn; với nhiều stores cần versioned manifest/release protocol.
+- **Publish per day** if downstream accepts days at independent revisions.
+- **Publish the entire range** once all of Nov 18–23 validate if reports require atomic cross-day consistency. If pointers live in one DB, update them in one short transaction; across multiple stores, use a versioned manifest/release protocol.
 
-**Business DB và object storage không tự atomic**: nếu output là file/object, cần temporary output + checksum + commit marker/manifest pointer, không giả sử JDBC rollback xóa file.
+**Business DB and object storage are not jointly atomic**: for file/object outputs, write to staging paths + checksums + commit markers/manifest pointers rather than assuming JDBC rollbacks delete files.
 
-## 14. Backfill không được tranh hết tài nguyên của daily SLA
+## 14. Backfill Must Not Starve the Daily SLA
 
-| Tài nguyên | Dự trữ daily (ví dụ) | Backfill (ví dụ) |
+| Resource | Reserved for Daily (Example) | Backfill (Example) |
 | --- | ---: | ---: |
 | Business DB connections | 30 | 12 |
-| JobRepository connections | 8 | 4 |
+| `JobRepository` connections | 8 | 4 |
 | HTTP requests/s | 60 | 20 |
 | Active worker partitions | 12 | 6 |
 | Concurrent backfill days | N/A | 2 |
-| CPU/heap/IOPS | Theo benchmark | Chỉ dùng phần được cấp |
+| CPU/heap/IOPS | Per benchmark | Stay within assigned slice |
 
-Nếu 2 ngày backfill, mỗi ngày cấu hình 6 worker partitions, có thể yêu cầu 12 workers, nhưng nếu dùng shared executor 6 threads thì chỉ tối đa 6 active. `gridSize`, executor core/max/queue, JDBC pool, remote workers và API quota **không là cùng một chỉ số**.
+Running 2 backfill days with 6 partitions each requests 12 workers, yet a shared 6-thread executor limits active execution to 6. `gridSize`, executor core/max/queue, JDBC pools, remote workers, and API quotas **are not the same number**.
 
-### 14.1. SLA sizing với committed throughput
+### 14.1. SLA Sizing with Committed Throughput
 
-Giả định backlog 7.200.000 items và cửa sổ xử lý 4 giờ:
+Assume a 7,200,000-item backlog and a 4-hour processing window:
 
 \[
 R_{\mathrm{required}}=
@@ -793,59 +792,58 @@ R_{\mathrm{required}}=
 =500\ \mathrm{committed\ items/s}.
 \]
 
-Một worker đo được 110 items/s khi chạy một mình cho số lý tưởng:
+A single worker measured at 110 items/s gives an ideal count of:
 
 \[
 C_{\mathrm{ideal}}=
 \left\lceil500/110\right\rceil=5.
 \]
 
-Nhưng `5×110` không phải bảo đảm: contention DB, data skew, retries và GC làm throughput không tuyến tính. Benchmark tại concurrency 1,2,4,6,8,... dưới ngân sách toàn cluster, đo **committed throughput và output correctness**.
+However, `5×110` is not guaranteed: DB contention, data skew, retries, and GC make scaling non-linear. Benchmark at concurrency 1, 2, 4, 6, 8… under cluster-wide budgets, measuring **committed throughput and output correctness**.
 
-### 14.2. Downstream quá tải: giảm admission trước
+### 14.2. Downstream Overloaded: Throttle Admission First
 
-Nếu Hikari pending, DB lock waits, HTTP 429/503 hoặc broker lag tăng:
+If Hikari pending connections, DB lock waits, HTTP 429/503s, or broker lag climb:
 
-- Dừng nhận thêm **ngày mới** hoặc giảm worker concurrency.
-- Bounded retry/backoff+jitter, tôn trọng `Retry-After`.
-- Không `Thread.sleep` lâu trong chunk transaction đang giữ JDBC resource.
-- Với finite Job phải dừng, `JobOperator.stop` là cooperative; đợi `STOPPED` rồi restart đúng instance.
-- Giữ backlog trong durable ledger, không ACK/drop work chưa hoàn tất.
-- Khi khỏe lại, ramp capacity theo p95/p99 và committed throughput, không xả toàn bộ backlog.
+- Stop admitting **new days** or lower worker concurrency.
+- Use bounded retries/backoff+jitter, honoring `Retry-After`.
+- Never hold JDBC resources with long `Thread.sleep` calls inside chunk transactions.
+- When a running finite job must stop, `JobOperator.stop` is cooperative; wait for `STOPPED` before restarting the same instance.
+- Keep the backlog in the durable ledger; never ACK/drop unfinished work.
+- Once healthy, ramp concurrency gradually using p95/p99 and committed throughput instead of unleashing the whole backlog at once.
 
-## 15. Dependencies xuyên ngày và business calendar
+## 15. Cross-Day Dependencies and Business Calendars
 
-Một số workloads không thể chạy song song theo ngày:
+Some workloads cannot run days in parallel:
 
-- **Balance carry-forward:** openingBalance(D)=closingBalance(D-1).
-- **Cumulative unique count:** D cần state đã kiểm chứng của D-1.
-- **Rolling 7 days:** tính D phụ thuộc các version đã freeze của D-6..D.
-- **Late correction ở ngày cũ:** các ngày sau đang dựa vào revision trước có thể cần rebuild.
+- **Balance carry-forward:** `openingBalance(D) = closingBalance(D-1)`.
+- **Cumulative unique counts:** D requires D-1's validated state.
+- **Rolling 7 days:** computing D depends on frozen versions of D-6..D.
+- **Late correction on an earlier day:** subsequent days built on the old revision may need rebuilding.
 
-### 15.1. Dependency invalidation
+### 15.1. Dependency Invalidation
 
-Nếu ngày 20 chuyển revision r1 → r2 mà ngày 21 tính từ số dư r1, planner phải:
+If Nov 20 moves from revision r1 → r2 while Nov 21 depended on r1's closing balance, the planner must:
 
-1. Xác định revisions downstream phụ thuộc ngày 20 r1.
-2. Đánh dấu **STALE/NEEDS_REBUILD** trong ledger (ứng dụng tự định nghĩa).
-3. Tạo plan tái tính theo DAG tới ngày bị ảnh hưởng cuối.
-4. Ghi output versions mới song song với versions cũ.
-5. Validation và publish theo thứ tự/manifest phù hợp.
+1. Identify downstream revisions derived from Nov 20 r1.
+2. Mark them **`STALE`/`NEEDS_REBUILD`** in the application ledger.
+3. Generate a DAG-ordered rebuild plan through the final affected day.
+4. Write new output versions alongside old versions.
+5. Validate and publish in dependency order via manifests.
 
-Không chỉ kiểm tra `JobExecution.COMPLETED` của ngày 20 rồi bỏ qua downstream dependencies.
+Never just check `JobExecution.COMPLETED` for Nov 20 and ignore downstream dependencies.
 
-### 15.2. Holiday calendar và cutover
+### 15.2. Holiday Calendars and Cutovers
 
-`LocalDate.minusDays(1)` là ngày lịch trước, không chắc là **business day trước** khi gặp cuối tuần/ngày nghỉ. Với settlement, cần calendar versioned theo market/tenant, quy tắc holiday và cutover giờ. Backfill plan nên chốt calendar version để restart không tự thêm/bớt kỳ khi lịch thay đổi.
+`LocalDate.minusDays(1)` gives the previous calendar day, not necessarily the **previous business day** across weekends and holidays. For settlements, use versioned calendars per market/tenant with explicit holiday and cutover rules. Pin the calendar version in the backfill plan so restarts never add or drop dates if calendars change.
 
-**Câu hỏi thiết kế:** “ngày” của hệ thống là civil date, trading day, bank posting date hay accounting period? Scheduler và reconciliation đều phải dùng cùng định nghĩa.
+**Design question:** is a system "day" a civil date, trading day, bank posting date, or accounting period? Both the scheduler and reconciliation must share the exact same definition.
 
+## 16. Intra-Day Partitioning and Avoiding Worker Skew
 
-## 16. Partition trong một ngày và tránh worker skew
+A single `JobInstance`/day can still split its daily workload into multiple partitions by file, tenant, or ID range. Use a `Partitioner` for stable names and per-worker `ExecutionContext`s, with a `PartitionHandler` on a `TaskExecutor` or remote workers.
 
-Một JobInstance/ngày vẫn có thể chia workload của ngày đó thành nhiều partitions theo file, tenant hoặc ID range. Dùng `Partitioner` để tạo tên ổn định, `ExecutionContext` theo worker, và `PartitionHandler` chạy trên `TaskExecutor` hoặc remote workers.
-
-### 16.1. Spring Batch 5.2 local partition manager
+### 16.1. Spring Batch 5.2 Local Partition Manager
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -872,9 +870,9 @@ public Step dailyPartitionManager(
 }
 ~~~
 
-Đây là bean method trong `@Configuration`; cần cung cấp `immutableDayPartitioner` và bounded executor. `gridSize(8)` là input/hint để chia/dispatch, **không phải luôn có tám threads**. `Partitioner.partition(...)` phải trả tên partition duy nhất gắn với frozen manifest; nếu hỗ trợ `PartitionNameProvider` thì tập tên từ `getPartitionNames(...)` phải khớp kế hoạch gốc khi restart.
+This is a `@Bean` method inside a `@Configuration` class; provide `immutableDayPartitioner` and a bounded executor. `gridSize(8)` is a split/dispatch hint, **not always eight concurrent threads**. `Partitioner.partition(...)` must return unique partition names tied to the frozen manifest; if `PartitionNameProvider` is implemented, `getPartitionNames(...)` must match the original plan on restart.
 
-### 16.2. Partition key và reader context
+### 16.2. Partition Keys and Reader Context
 
 ~~~text
 JobInstance: dailyPaymentProjection(date=2026-11-20,snapshot=r3)
@@ -889,28 +887,28 @@ dailyWorkerStep:file-001
   fileHash   = sha256:...
 ~~~
 
-Không thay file list, shard ranges, tên partitions hoặc `gridSize`-dependent plan giữa restart cùng JobInstance. Worker `@StepScope` lấy `stepExecutionContext` tương ứng. Nếu dùng một query cursor reader thay vì file reader, nên partition theo disjoint key ranges và sort deterministic.
+Never change file lists, shard ranges, partition names, or `gridSize`-dependent plans across restarts of the same `JobInstance`. `@StepScope` workers read their assigned `stepExecutionContext`. When using SQL cursor readers instead of file readers, partition by disjoint key ranges with deterministic sorting.
 
-### 16.3. Skew ảnh hưởng SLA
+### 16.3. How Skew Impacts SLAs
 
-Giả sử 8 partitions, 7 partitions chạy 3 phút, riêng partition thứ 8 chạy 40 phút do quá nhiều events. Tổng job không xong trong 3 phút dù có tám threads. Giải pháp là cải thiện split dựa trên **ước lượng cardinality/bytes/cost**, không thay partition plan khi đang restart. Nếu phải tạo split mới, thực hiện qua **một JobInstance/revision mới** có chiến lược supersession và checkpoint/data migration rõ.
+Suppose out of 8 partitions, 7 finish in 3 minutes while partition 8 takes 40 minutes due to data skew. The job cannot finish in 3 minutes even with eight threads. Fix the split using **estimated cardinality/bytes/cost**—never alter the partition plan mid-restart. If a new split is unavoidable, launch **a new `JobInstance`/revision** with explicit supersession and checkpoint/data migration rules.
 
-## 17. Retry và restart theo ngày không làm mất lịch sử các ngày khác
+## 17. Per-Day Retry and Restart Without Losing Other Days' Progress
 
-Giả sử plan gồm sáu ngày:
+Consider a six-day plan:
 
-| Ngày | Kết quả lần đầu | Hành động |
+| Day | First-Attempt Outcome | Action |
 | --- | --- | --- |
-| 18/11 | `COMPLETED` + validated | Giữ output, không chạy lại |
-| 19/11 | `COMPLETED` + validated | Giữ output, không chạy lại |
-| 20/11 | `FAILED` ở chunk thứ 150 | Restart JobInstance của ngày 20 |
-| 21/11 | `READY`, chưa claim | Chờ admission/dependency |
-| 22/11 | `BLOCKED` vì watermark | Chờ snapshot READY |
-| 23/11 | `CLAIMED` nhưng mất worker | Reconcile lease/JobRepository trước dispatch |
+| 18/11 | `COMPLETED` + validated | Keep output; do not re-run |
+| 19/11 | `COMPLETED` + validated | Keep output; do not re-run |
+| 20/11 | `FAILED` at chunk 150 | Restart Nov 20's `JobInstance` |
+| 21/11 | `READY`, unclaimed | Wait for admission/dependencies |
+| 22/11 | `BLOCKED` on watermark | Wait for `READY` snapshot |
+| 23/11 | `CLAIMED` but worker lost | Reconcile lease/`JobRepository` before dispatch |
 
-Không xóa tất cả output sáu ngày chỉ vì ngày 20 bị lỗi. Nếu ngày 20 đã commit 149 chunks, **chúng vẫn tồn tại**; restart phải dùng checkpoint và writer replay-safe.
+Never wipe outputs for all six days just because Nov 20 failed. If Nov 20 already committed 149 chunks, **they remain committed**; restarts rely on checkpoints and replay-safe writers.
 
-### 17.1. JobOperator.restart đúng cách
+### 17.1. Proper `JobOperator.restart`
 
 ~~~java
 import org.springframework.batch.core.launch.JobOperator;
@@ -926,45 +924,45 @@ public class BackfillRecoveryService {
 
     public long restartAfterValidation(long failedExecutionId)
             throws Exception {
-        // Caller đã kiểm tra status, input snapshot,
-        // worker liveness, admission và business reconciliation.
+        // Caller already verified status, input snapshot,
+        // worker liveness, admission, and business reconciliation.
         return operator.restart(failedExecutionId);
     }
 }
 ~~~
 
-`restart` của Spring Batch 5.2 nhận JobExecution ID đã failed/stopped, không phải JobInstance ID. Nó không phải cách chạy lại JobInstance đã `COMPLETED`. Production cần xử lý `JobInstanceAlreadyCompleteException`, `NoSuchJobExecutionException`, `JobRestartException`, audit và authorization riêng.
+Spring Batch 5.2 `restart` takes a failed/stopped `JobExecution` ID, not a `JobInstance` ID. It is not meant to re-run `COMPLETED` `JobInstance`s. Production code must handle `JobInstanceAlreadyCompleteException`, `NoSuchJobExecutionException`, `JobRestartException`, auditing, and authorization.
 
-### 17.2. Multi-day retry budget phải bền
+### 17.2. Multi-Day Retry Budgets Must Be Durable
 
-`retryLimit(3)` ở `FaultTolerantStepBuilder` là policy retry trong worker execution, **không phải global cap cho cùng event xuyên mọi JobExecutions**. Nếu scheduler cứ restart một ngày failed mỗi 5 phút suốt ba ngày, tổng attempts có thể rất lớn.
+`retryLimit(3)` on `FaultTolerantStepBuilder` caps retries within a worker execution, **not globally for the same event across multiple `JobExecution`s**. If a scheduler restarts a failed day every 5 minutes for three days, total attempts explode.
 
-Backfill ledger nên có:
+The backfill ledger should track:
 
-- `attempt_count` bền vững theo logical day/revision.
-- `next_attempt_at` với exponential backoff/jitter/Retry-After.
-- `error_code` phân loại transient/permanent/data poison.
-- Maximum restarts/daily work theo policy.
-- Thời điểm chuyển `QUARANTINED/MANUAL_REVIEW` nếu lỗi không thể tự phục hồi.
-- Audit operation IDs dùng cùng idempotency key cho external effects.
+- Durable `attempt_count` per logical day/revision.
+- `next_attempt_at` with exponential backoff, jitter, and `Retry-After`.
+- `error_code` classifying transient, permanent, and poison-data failures.
+- Maximum restarts/daily work per policy.
+- Transition threshold to `QUARANTINED`/`MANUAL_REVIEW` for non-self-healing failures.
+- Audit operation IDs using stable idempotency keys for external side effects.
 
-Tránh dùng `skip` chỉ để job báo xanh nếu dữ liệu tài chính bắt buộc không được bỏ qua.
+Avoid using `skip` just to turn a job green when financial data must never be dropped.
 
-### 17.3. JobRepository và business DB có hai loại transaction
+### 17.3. `JobRepository` and Business DB Have Two Transactions
 
-Nếu chunk business writer dùng manager A nhưng repository lưu `ExecutionContext` trên DB B, checkpoint và data **không tự atomic**. Crash có thể dẫn tới:
+If chunk writers use transaction manager A while `JobRepository` stores `ExecutionContext` on DB B, checkpoints and data **do not commit atomically**. Crashes can cause:
 
-- Business commit nhưng checkpoint cũ → item replay; writer phải idempotent.
-- Checkpoint tiến mà business output chưa commit → item có thể bị bỏ sót; cần reconciliation/repair.
+- Business commit succeeded while checkpoint lagged → item replay; writers must be idempotent.
+- Checkpoint advanced while business output failed to commit → items risk being skipped; reconciliation/repair is required.
 
-Đối với một ngày lớn, lỗi thứ hai đặc biệt khó phát hiện chỉ qua `writeCount`. So tập event IDs/hash với snapshot expected trước publish, không chỉ dựa vào JobExecution `COMPLETED`.
+For large days, the second failure is especially hard to spot from `writeCount` alone. Reconcile event IDs/hashes against expected snapshots before publishing rather than trusting `JobExecution` `COMPLETED`.
 
-## 18. SQL đối soát ngày, revision và metadata
+## 18. SQL for Reconciling Days, Revisions, and Metadata
 
-### 18.1. Chứng minh output chứa đủ event IDs
+### 18.1. Proving Output Contains All Event IDs
 
 ~~~sql
--- Những source events chưa có kết quả cùng ngày/revision/version.
+-- Source events missing matching output for the same day/revision/version.
 SELECT s.event_id, s.source_version, s.payload_hash
 FROM frozen_payment_event s
 LEFT JOIN daily_payment_fact f
@@ -978,9 +976,9 @@ WHERE s.snapshot_id = :snapshotId
   AND f.event_id IS NULL;
 ~~~
 
-Query trả những events thiếu **hoặc không khớp version/hash**. Kết quả phải rỗng với contract one-to-one. Bổ sung query tìm **extra** output rows không thuộc snapshot (ngoài source) và duplicate logical keys nếu unique constraint không đủ theo business rules.
+This query catches missing events **as well as version/hash mismatches**. Under a one-to-one contract, it must return zero rows. Pair it with queries checking for **extra** output rows absent from the snapshot and duplicate logical keys if constraints alone are insufficient.
 
-### 18.2. Đối chiếu counts và totals
+### 18.2. Reconciling Counts and Totals
 
 ~~~sql
 SELECT COUNT(*) AS expected_count,
@@ -996,9 +994,9 @@ WHERE business_date = :businessDate
   AND output_revision = :revision;
 ~~~
 
-Một count bằng nhau có thể che một record thiếu và một record thừa; số tiền bằng nhau cũng có thể do các sai lệch triệt tiêu. **So khóa/version/hash là bắt buộc** bên cạnh counts/totals.
+Matching counts can hide one missing row plus one extra row; matching sums can hide offsetting discrepancies. **Comparing keys, versions, and hashes is mandatory** alongside counts and totals.
 
-### 18.3. Lịch sử Spring Batch JobInstance
+### 18.3. Spring Batch `JobInstance` History
 
 ~~~sql
 SELECT
@@ -1023,11 +1021,11 @@ WHERE ji.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY je.JOB_EXECUTION_ID, se.STEP_EXECUTION_ID;
 ~~~
 
-Query chỉ đọc, giúp phát hiện StepExecution nào đã `COMPLETED`, ngày bị restart mấy lần và rollback counts. `READ_COUNT` là thống kê kỹ thuật, **không phải số unique business records** qua các retries/executions.
+This read-only query reveals which `StepExecution`s are `COMPLETED`, how many times a day restarted, and rollback counts. `READ_COUNT` is a technical counter, **not a count of unique business records** across retries and executions.
 
-### 18.4. Kiểm tra khoảng ngày thiếu
+### 18.4. Detecting Missing Date Gaps
 
-Một bảng `daily_publication` cho phép tra ngày chưa có revision published. Ví dụ PostgreSQL:
+A `daily_publication` table lets you find dates without published revisions. PostgreSQL example:
 
 ~~~sql
 SELECT d::date AS missing_day
@@ -1041,30 +1039,30 @@ WHERE p.business_date IS NULL
 ORDER BY missing_day;
 ~~~
 
-Trong môi trường có **non-business days**, cần join lịch nghiệp vụ thay vì coi mọi calendar day đều bắt buộc. Đừng dùng kết quả query này để auto-backfill mọi ngày thiếu nếu upstream watermark/snapshot chưa đủ.
+In environments with **non-business days**, join against the business calendar instead of assuming every calendar day is required. Never feed this query straight into auto-backfill when upstream watermarks/snapshots are not ready.
 
-## 19. Observability và SLA của backfill
+## 19. Backfill Observability and SLAs
 
-Một dashboard hữu ích phải phân biệt *ngày được lập kế hoạch*, *ngày hoàn tất kỹ thuật* và *ngày đã publish*.
+A useful dashboard distinguishes *planned days*, *technically completed days*, and *published days*.
 
-| Nhóm | Metric/field đề xuất | Câu hỏi |
+| Category | Suggested Metrics / Fields | Question Answered |
 | --- | --- | --- |
-| Planner | planned/ready/claimed/running/blocked/failed days | Backlog ở state nào? |
-| Eligibility | watermark delay, snapshot age, manifest failures | Ngày bị kẹt do nguồn hay do capacity? |
-| Scheduler | last trigger, missed expected days, claim conflicts | Có bỏ lỡ ngày không? |
-| Batch | JobExecution/StepExecution status, chunk commits, rollback | Chunk có tiến bền không? |
-| Resource | active partitions, Hikari active/pending, CPU, heap | Có tranh daily SLA không? |
-| HTTP/broker | 429/503, rate, in-flight, retries, unacked/lag | Downstream có quá tải? |
-| Correctness | expected/actual keys, hash mismatch, total amount | Có missing/duplicate không? |
-| Publish | revision age, pointer generation, validation state | Người dùng đã nhìn thấy revision mới? |
-| SLA | committed items/s, ETA, plan deadline, recovery buffer | Có kịp hết backlog? |
-| Drift | snapshot/partition manifest mismatch | Restart có an toàn? |
+| Planner | planned/ready/claimed/running/blocked/failed days | Where is the backlog sitting? |
+| Eligibility | watermark delay, snapshot age, manifest failures | Blocked by upstream or capacity? |
+| Scheduler | last trigger, missed expected days, claim conflicts | Were any days missed? |
+| Batch | `JobExecution`/`StepExecution` status, chunk commits, rollbacks | Are chunks progressing steadily? |
+| Resource | active partitions, Hikari active/pending, CPU, heap | Threatening daily SLA? |
+| HTTP/broker | 429/503s, rates, in-flight, retries, unacked/lag | Is downstream overloaded? |
+| Correctness | expected/actual keys, hash mismatches, total amounts | Any missing or duplicate records? |
+| Publish | revision age, pointer generation, validation state | Can users see the new revision? |
+| SLA | committed items/s, ETA, plan deadline, recovery buffer | Will the backlog finish on time? |
+| Drift | snapshot/partition manifest mismatches | Is restart safe? |
 
-Tên metric là **đề xuất**, tùy Spring Batch/Micrometer/instrumentation thực tế. Tránh đưa `event_id` và hàng triệu `businessDate+tenantId+revision` combinations vào metric labels; dùng logs/traces/ledger có retention phù hợp.
+Metric names are **suggestions**, depending on your Spring Batch/Micrometer setup. Keep `event_id` and millions of `businessDate+tenantId+revision` combinations out of metric labels; store them in structured logs/traces/ledgers with appropriate retention.
 
-### 19.1. ETA theo ngày, không chỉ theo số records
+### 19.1. Per-Day ETA, Not Just Record Counts
 
-Nếu các ngày có skew lớn, ETA phải tính cả thời gian ngày chậm nhất, dependencies và publish. Với serial DAG:
+With severe per-day skew, ETA must account for the slowest day, dependencies, and publishing. For a serial DAG:
 
 \[
 T_{\mathrm{total}}
@@ -1074,7 +1072,7 @@ T_{\mathrm{total}}
 +T_{\mathrm{recovery}}.
 \]
 
-Với các ngày độc lập chạy song song có giới hạn C, thời gian lý tưởng không thấp hơn cả:
+For independent days running in parallel with cap C, ideal duration cannot be faster than:
 
 \[
 T_{\mathrm{parallel}}
@@ -1084,224 +1082,224 @@ T_{\mathrm{parallel}}
 \right)
 \]
 
-trong mô hình đơn giản chưa tính shared-resource contention. **Nút thắt downstream**, không phải số ngày, có thể quyết định thời gian thực.
+even in a simplified model ignoring shared-resource contention. **Downstream bottlenecks**, not day counts, often dictate wall-clock runtime.
 
-### 19.2. Backfill impact budget
+### 19.2. Backfill Impact Budget
 
-Theo dõi thêm daily production metrics khi chạy backfill: p99 của daily job, number of missed deadlines, DB lock waits, read replicas lag, HTTP quota và queue age. Nếu backfill throughput tăng nhưng daily SLA giảm mạnh, cần giảm admission backfill hoặc đổi giờ chạy.
+Monitor daily production metrics during backfill: daily job p99, missed deadlines, DB lock waits, read-replica lag, HTTP quotas, and queue age. If backfill throughput grows while daily SLAs degrade, throttle backfill admission or reschedule to off-peak hours.
 
-## 20. Fault-injection: kiểm thử từng ngày và toàn kế hoạch
+## 20. Fault Injection: Testing Individual Days and Full Plans
 
-| Tình huống | Cách thử | Kết quả đúng |
+| Scenario | Test Method | Expected Result |
 | --- | --- | --- |
-| Scheduler outage | Tắt tất cả replicas qua thời điểm cron | Reconciler phát hiện missing day |
-| Duplicate trigger | Hai pods cùng enqueue ngày D | Một logical work được nhận |
-| Lost planner lease | Kill process sau claim trước launch | Work được claim lại sau liveness check |
-| Crash sau JobLauncher.run | Kill trước persist JobExecution ID | Tra JobRepository, không tạo duplicate work |
-| Business commit trước checkpoint | Kill ở crash window | Replay idempotent |
-| Checkpoint trước business commit | Fault injection khi metadata/data tách DB | Reconciliation phát hiện missing keys |
-| Worker fail sau 150 chunks | Ném lỗi ở một partition | Chunks trước vẫn có, restart phần chưa xong |
-| Source snapshot drift | Thay hash/files khi restart | Fail closed, không xử lý nguồn khác |
-| Partition plan drift | Đổi shard names/ranges | Phát hiện, không silently repartition |
-| Late event sau publish | Đưa event D vào sau cutoff | Revision mới, supersede có validation |
-| Cumulative dependency fail | D-1 FAILED, D vẫn READY | Planner BLOCKED D, không chạy sai |
-| Two plans same day | Cùng date/snapshot/logic khác planId | Global logical key ngăn duplicate writer |
-| Publish pointer race | Hai revisions cùng publish | Generation guard phát hiện conflict |
-| API rate limited | Fake 429/503 với Retry-After | Backpressure, không retry storm |
-| DB saturation | Giảm pool/tăng contention | Bounded concurrency/retry, không mất work |
-| Remote worker crash | Kill sau commit trước reply | Liveness/fencing và writer idempotency |
-| Operator cancel/stop | Stop giữa chunk rồi restart | Checkpoint và output đúng |
-| SQL aggregate mismatch | Inject missing/extra row | Quality gate FAIL, không publish |
-| Rolling update surge | Chạy old+new workers | Cluster quotas vẫn trong budget |
-| Calendar version đổi | Sửa holiday/cutover policy | Existing plan vẫn dùng version cũ |
+| Scheduler outage | Shut down all replicas across cron time | Reconciler detects the missing day |
+| Duplicate trigger | Two pods enqueue day D concurrently | Only one logical work item accepted |
+| Lost planner lease | Kill process after claim before launch | Work reclaimed safely after liveness check |
+| Crash after `JobLauncher.run` | Kill before saving `JobExecution` ID | Queries `JobRepository`, zero duplicate work |
+| Business commit before checkpoint | Kill inside crash window | Idempotent replay |
+| Checkpoint before business commit | Inject fault with split metadata/data DBs | Reconciliation catches missing keys |
+| Worker fails after 150 chunks | Throw error in one partition | Prior chunks intact; restarts remaining slice |
+| Source snapshot drift | Swap hash/files before restart | Fails closed without mixing sources |
+| Partition plan drift | Alter shard names/ranges | Detected; never silently repartitions |
+| Late event after publish | Deliver event for D post-cutoff | New revision supersedes after validation |
+| Cumulative dependency fails | D-1 `FAILED`, D shows `READY` | Planner keeps D `BLOCKED` |
+| Two plans for same day | Same date/snapshot/logic, different `planId` | Global logical key blocks duplicate writers |
+| Publish pointer race | Two revisions publish together | Generation guard detects conflict |
+| API rate limited | Stub 429/503 with `Retry-After` | Backpressure; no retry storm |
+| DB saturation | Shrink pool / increase contention | Bounded concurrency/retries; no lost work |
+| Remote worker crash | Kill after commit before reply | Liveness/fencing and writer idempotency |
+| Operator cancel/stop | Stop mid-chunk then restart | Checkpoints and outputs stay consistent |
+| SQL aggregate mismatch | Inject missing/extra row | Quality gate fails; blocks publication |
+| Rolling update surge | Mix old and new workers | Cluster quotas stay within budget |
+| Calendar version change | Modify holiday/cutover policy | Existing plan honors pinned version |
 
-### 20.1. Integration test một ngày FAILED rồi restart
+### 20.1. Integration Test: One `FAILED` Day Followed by Restart
 
 ~~~text
 Given:
-  ngày D có 1.000 source events trong immutable snapshot;
-  chunk size 100, output revision r3 rỗng.
+  day D has 1,000 source events in an immutable snapshot;
+  chunk size 100, output revision r3 empty.
 
 When:
-  chunk 1–4 COMMIT;
-  chunk 5 ném RuntimeException trước commit;
-  retry budget hết; JobExecution FAILED.
+  chunks 1–4 COMMIT;
+  chunk 5 throws RuntimeException before commit;
+  retry budget exhausted; JobExecution FAILED.
 
 Then:
-  400 events đầu đã commit còn trong output;
-  chunk 5 không có partial writes nếu đúng DB TX;
-  không publish r3.
+  first 400 committed events remain in output;
+  chunk 5 leaves zero partial writes under proper DB TX;
+  r3 is not published.
 
 When:
-  sửa dependency và restart JobExecution cũ;
-  reader phục hồi checkpoint, writer replay-safe.
+  fix dependency and restart old JobExecution;
+  reader restores checkpoint, writer is replay-safe.
 
 Then:
-  output r3 có đúng 1.000 unique event keys/version/hash;
-  daily publication pointer chỉ chuyển sang r3 sau validation;
-  không có duplicate side effects.
+  output r3 holds exact 1,000 unique event keys/versions/hashes;
+  daily publication pointer moves to r3 only after validation;
+  zero duplicate side effects.
 ~~~
 
-### 20.2. Test nhiều ngày với dependencies
+### 20.2. Testing Multiple Days with Dependencies
 
 ~~~text
 Given:
   Plan 18..23, cumulative balance;
-  D=20 bị FAILED và D=21..23 chưa được thực hiện.
+  D=20 FAILED and D=21..23 not yet run.
 
 When:
-  backfill scheduler chạy với maxConcurrentDays=3.
+  backfill scheduler runs with maxConcurrentDays=3.
 
 Then:
-  D=21 không được start trước D=20 validated/published;
-  các ngày 18,19 vẫn giữ COMPLETED output;
-  restart D=20 rồi mới unlock D=21;
+  D=21 cannot start before D=20 is validated/published;
+  days 18, 19 preserve COMPLETED outputs;
+  restarting D=20 unlocks D=21 onward;
   final cumulative balance == clean reference run.
 ~~~
 
-Không chỉ assert `BatchStatus.COMPLETED`; so actual business keys, versions, totals, publication revisions và outbox/external effects.
+Do not assert only `BatchStatus.COMPLETED`; verify actual business keys, versions, totals, publication revisions, and outbox/external side effects.
 
-## 21. Runbook backfill lịch sử
+## 21. Historical Backfill Runbook
 
-### 21.1. Trước khi chạy
+### 21.1. Before Running
 
-1. Ghi incident/change ID, người yêu cầu và phê duyệt phạm vi dữ liệu.
-2. Xác định **business calendar, zone/cutover**, from inclusive/to exclusive.
-3. Xác định ngày missing, failed, blocked và completed từ ledger/JobRepository.
-4. Xác minh allowed lateness, watermark và source completeness.
-5. Freeze immutable snapshot/manifest cho từng ngày, ghi counts/checksums/schema.
-6. Chốt pipeline version, output revision và identifying JobParameters.
-7. Xác định dependencies, những ngày cần chạy tuần tự.
-8. Chọn admission budget sau khi bảo vệ daily SLA và online traffic.
-9. Ước lượng throughput/ETA, timeout, retry/backoff và SLA headroom.
-10. Thử dry run/validation query trên mẫu đại diện trước production.
+1. Record incident/change ID, requester, and approved data scope.
+2. Confirm **business calendar, zone/cutover**, inclusive start, and exclusive end.
+3. Identify missing, failed, blocked, and completed days from ledger and `JobRepository`.
+4. Verify allowed lateness, watermarks, and source completeness.
+5. Freeze immutable per-day snapshots/manifests with counts, checksums, and schemas.
+6. Lock pipeline version, output revision, and identifying `JobParameters`.
+7. Map dependencies and days requiring sequential execution.
+8. Set admission budgets after reserving capacity for daily SLAs and online traffic.
+9. Estimate throughput/ETA, timeouts, retry/backoff, and SLA headroom.
+10. Run dry-run/validation queries on a representative sample before production.
 
-### 21.2. Trong khi chạy
+### 21.2. While Running
 
-11. Enqueue durable plan và để planner atomic claim work, không manual loop launch vô kiểm soát.
-12. Theo dõi JobInstance/JobExecution identity, active StepExecutions và partition names.
-13. Phân biệt `READY` vì nguồn đủ với `RUNNING` vì đã có worker slot.
-14. Đo committed throughput, Hikari pending, DB locks, HTTP quota, consumer lag.
-15. Với ngày FAILED, phân loại transient/permanent/data poison, không restart vô hạn.
-16. Với `STARTED` stale, xác minh worker cũ đã dừng trước khi phát lại.
-17. Không sửa `BATCH_*` statuses để “cho xanh”, không tạo `run.id` tùy ý.
-18. Nếu downstream quá tải, giảm admission ngày mới, giữ durable backlog.
+11. Enqueue the durable plan and let the planner claim work atomically—no uncontrolled manual launch loops.
+12. Monitor `JobInstance`/`JobExecution` identities, active `StepExecution`s, and partition names.
+13. Distinguish `READY` (sources sufficient) from `RUNNING` (worker slot acquired).
+14. Watch committed throughput, Hikari pending, DB locks, HTTP quotas, and consumer lag.
+15. For `FAILED` days, classify transient/permanent/poison errors—never loop restarts infinitely.
+16. For stale `STARTED`, prove old workers stopped before re-dispatching.
+17. Never edit `BATCH_*` statuses to "make them green" or mint arbitrary `run.id`s.
+18. If downstream overloads, throttle new-day admission while preserving the durable backlog.
 
-### 21.3. Trước và sau publish
+### 21.3. Before and After Publishing
 
-19. So từng ngày expected/actual keyset, versions, hashes, totals.
-20. Đánh dấu validation PASS/FAIL cùng evidence và audit.
-21. Kiểm tra các phụ thuộc xuyên ngày đã dùng đúng revision upstream.
-22. Publish per-day hoặc all-range qua pointer/manifest atomic phù hợp.
-23. Theo dõi dashboard downstream để chắc kết quả revision đã được đọc đúng.
-24. Khi có late correction, tạo revision mới, không mutate source của JobInstance cũ.
-25. Lưu kết quả, SLA miss/recovery overhead, thay đổi capacity và nguyên nhân sự cố.
+19. Compare per-day expected vs. actual keysets, versions, hashes, and totals.
+20. Record validation `PASS`/`FAIL` with evidence and audit trails.
+21. Verify cross-day dependencies consumed the right upstream revisions.
+22. Publish per-day or full-range via atomic pointers/manifests.
+23. Monitor downstream dashboards to confirm the published revision was consumed cleanly.
+24. For late corrections, create a new revision without mutating the old `JobInstance`'s source.
+25. Archive outcomes, SLA miss/recovery overhead, capacity adjustments, and root causes.
 
-## 22. Những hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Reality |
 | --- | --- |
-| “Backfill là gọi cron sáu lần.” | Cần kế hoạch bền, snapshots, versions, admission và quality gate. |
-| “Một ngày luôn dài 24 giờ.” | Ngày theo ZoneId có thể 23/25 giờ do DST. |
-| “`LocalDate.now()` của pod xác định business day.” | Phải chọn business timezone/cutover rõ. |
-| “`BETWEEN` không trùng ngày.” | Hai biên inclusive có thể nhân đôi item ở ranh giới. |
-| “Source có cutoff là bất biến.” | UPDATE/DELETE sau cutoff có thể thay input. |
-| “Lịch đã trigger nên ngày có dữ liệu.” | Scheduler success khác snapshot completeness/output. |
-| “`@Scheduled` trên 4 pods chạy đúng một lần.” | Mỗi replica có thể fire, cần dedupe/leader. |
-| “`findRunningJobExecutions` là distributed lock.” | Kiểm tra-đến-launch vẫn có race. |
-| “Job COMPLETED có thể restart để sửa dữ liệu.” | Correction phải có revision/JobInstance được quản lý. |
-| “Thêm run.id là restart an toàn.” | Tạo JobInstance mới, có thể chạy lại toàn input. |
-| “One planId key chặn plans khác chạy trùng ngày.” | Cần logical work identity chung giữa mọi plans. |
-| “Lease hết hạn nghĩa worker đã chết.” | Có thể worker vẫn commit; cần liveness/fencing. |
-| “GridSize là max worker threads.” | Partition hint khác executor/pod capacity. |
-| “Một chunk FAILED làm rollback cả ngày.” | Chunks đã commit trước đó vẫn còn. |
-| “DO NOTHING đủ chứng minh same payload.” | Phải kiểm tra hash/version conflict. |
-| “Idempotent upsert chữa checkpoint ahead.” | Item bị bỏ qua cần reconciliation/repair. |
-| “Ngày độc lập có thể ghi chung latest output.” | Cần versioned keys/publish pointer. |
-| “D+1 có thể chạy dù D chưa xong số dư.” | Cumulative dependencies phải được tôn trọng. |
-| “Daily job khỏe thì backfill không ảnh hưởng.” | Chia sẻ DB/CPU/API pool có thể gây miss SLA. |
-| “Count bằng nhau là dữ liệu đúng.” | Cần so business keyset, versions, hashes, totals. |
-| “Job COMPLETED nghĩa đã publish.” | Validation và publication là bước riêng. |
-| “Kubernetes Forbid chặn mọi backfill khác.” | Chỉ cùng CronJob resource; cần global work dedupe. |
+| "Backfill just means firing cron six times." | Requires durable plans, snapshots, versions, admission, and quality gates. |
+| "Every day is 24 hours long." | Calendar days in a `ZoneId` can be 23 or 25 hours due to DST. |
+| "A pod's `LocalDate.now()` defines the business day." | Must use an explicit business timezone and cutover. |
+| "`BETWEEN` avoids cross-day duplicates." | Two inclusive bounds can duplicate boundary items. |
+| "A cutoff timestamp guarantees an immutable source." | Post-cutoff `UPDATE`/`DELETE` statements can still alter rows. |
+| "Cron fired, so the day has data." | Scheduler firing differs from snapshot completeness and outputs. |
+| "`@Scheduled` across 4 pods runs once." | Every replica can fire; requires deduplication/leader election. |
+| "`findRunningJobExecutions` is a distributed lock." | Check-then-launch still suffers races. |
+| "A `COMPLETED` job can restart to fix bad data." | Corrections require a governed revision and new `JobInstance`. |
+| "Adding `run.id` is a safe restart." | Creates a brand-new `JobInstance`, risking full-input reprocessing. |
+| "One `planId` key stops other plans from duplicating a day." | Requires a global logical work identity across all plans. |
+| "Expired lease means the worker died." | The old worker may still commit; enforce liveness and fencing. |
+| "`gridSize` equals max worker threads." | Partition count hint differs from executor/pod concurrency. |
+| "One `FAILED` chunk rolls back the whole day." | Previously committed chunks remain persisted. |
+| "`DO NOTHING` proves payloads match." | Must check hash/version conflicts explicitly. |
+| "Idempotent upserts fix an ahead checkpoint." | Skipped items require reconciliation and repair. |
+| "Independent days can write to the same unversioned output." | Requires versioned keys and publication pointers. |
+| "D+1 can run before D finishes balances." | Cumulative dependencies must be respected. |
+| "If the daily job is healthy, backfill won't hurt it." | Shared DB/CPU/API pools can still cause SLA breaches. |
+| "Matching row counts prove data correctness." | Must verify business keysets, versions, hashes, and totals. |
+| "Job `COMPLETED` means published." | Validation and publication are separate stages. |
+| "Kubernetes `Forbid` blocks other backfills." | Scoped per CronJob resource; global work deduplication is still needed. |
 
-## 23. Checklist trước production
+## 23. Pre-Production Checklist
 
-- [ ] Ngày nghiệp vụ, zone/cutover và business calendar được định nghĩa/versioned.
-- [ ] Backfill range dùng `[fromInclusive,toExclusive)` nhất quán.
-- [ ] Các ngày được quét thiếu qua ledger, không chỉ tin cron fire history.
-- [ ] Dữ liệu source theo ngày có snapshot/version/checksum bất biến.
-- [ ] Watermark/allowed lateness và late correction policy rõ ràng.
-- [ ] Backfill plan và từng daily item được lưu bền vững.
-- [ ] Identifying JobParameters phản ánh date/snapshot/pipeline/zone.
-- [ ] Non-identifying audit fields không làm đổi input/output.
-- [ ] Đồng thời nhiều schedulers dùng atomic claim + global logical work key.
-- [ ] Lease TTL/heartbeat/fencing có quy trình khi worker còn STARTED.
-- [ ] Planner tra JobRepository sau crash giữa launch và persist execution ID.
-- [ ] Restart FAILED/STOPPED cùng JobInstance; không đổi run.id mù.
-- [ ] Correction COMPLETED dùng revision riêng và publish có kiểm soát.
-- [ ] Reader `@StepScope` có deterministic order và ItemStream checkpoint.
-- [ ] Writer dùng đúng transaction manager và idempotent business keys.
-- [ ] Payload conflict cùng key/version được phát hiện, không chỉ DO NOTHING.
-- [ ] Partition plan/worker names ổn định khi restart.
-- [ ] DAG dependencies xuyên ngày được enforce, không chỉ max concurrency.
-- [ ] Daily SLA được reserve connections/threads/API quotas trước backfill.
-- [ ] Hikari pools tính tổng qua mọi pods, kể cả rolling update surge.
-- [ ] Retry budgets, backoff, timeouts và admission control có giới hạn.
-- [ ] JobRepository metadata và business output được đối soát khi tách DB.
-- [ ] Quality gate kiểm tra missing/extra keys, versions, hashes và totals.
-- [ ] Publication pointer chỉ đổi khi revision đã validate; có audit/rollback.
-- [ ] Fault tests bao gồm scheduler outage, duplicate launch, source drift và commit/reply crash.
-- [ ] Runbook hỗ trợ manual hold, repair, reprocess và SLA miss reporting.
+- [ ] Business date, zone/cutover, and business calendar defined and versioned.
+- [ ] Backfill ranges consistently use `[fromInclusive,toExclusive)`.
+- [ ] Missing days scanned via a ledger rather than trusting cron fire history alone.
+- [ ] Per-day source data has immutable snapshots, versions, and checksums.
+- [ ] Watermark, allowed lateness, and late-correction policies documented.
+- [ ] Backfill plans and daily items persisted durably.
+- [ ] Identifying `JobParameters` capture date, snapshot, pipeline version, and zone.
+- [ ] Non-identifying audit fields never alter inputs or outputs.
+- [ ] Multi-scheduler setups use atomic claims + global logical work keys.
+- [ ] Lease TTLs, heartbeats, and fencing handle workers stuck `STARTED`.
+- [ ] Planner queries `JobRepository` after crashes between launch and execution-ID persistence.
+- [ ] Restarts of `FAILED`/`STOPPED` stay on the same `JobInstance` without blind `run.id` changes.
+- [ ] Corrections on `COMPLETED` days use dedicated revisions and controlled publication.
+- [ ] `@StepScope` readers enforce deterministic ordering and `ItemStream` checkpoints.
+- [ ] Writers use the right transaction manager and idempotent business keys.
+- [ ] Payload conflicts on matching keys/versions are detected rather than silenced with `DO NOTHING`.
+- [ ] Partition plans and worker names stay deterministic across restarts.
+- [ ] Cross-day DAG dependencies enforced beyond a simple max-concurrency cap.
+- [ ] Daily SLA connections, threads, and API quotas reserved ahead of backfill.
+- [ ] Hikari pools summed across all pods, including rolling-update surges.
+- [ ] Retry budgets, backoff, timeouts, and admission control bounded.
+- [ ] `JobRepository` metadata and business outputs reconciled when using separate DBs.
+- [ ] Quality gates verify missing/extra keys, versions, hashes, and totals.
+- [ ] Publication pointers flip only after validation, with audit and rollback support.
+- [ ] Fault tests cover scheduler outages, duplicate launches, source drift, and commit/reply crashes.
+- [ ] Runbooks cover manual holds, repairs, reprocessing, and SLA-miss reporting.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Backfill theo ngày khác restart cùng JobInstance như thế nào?
-2. Vì sao ngày trong ZoneId có thể không dài đúng 24 giờ?
-3. Điều kiện SQL nào tránh trùng record tại ranh giới hai ngày?
-4. `event_time` khác `ingested_at`; late events nên xếp vào ngày nào?
-5. Watermark và freeze cutoff đóng vai trò gì?
-6. Vì sao `WHERE ingested_at <= cutoff` chưa chắc tạo immutable snapshot?
-7. Những trường nào nên identifying trong `JobParameters` cho backfill?
-8. Vì sao `run.id` ngẫu nhiên có thể phá restart semantics?
-9. Nếu hai Spring `@Scheduled` chạy trên hai pods, chặn enqueue trùng thế nào?
-10. Vì sao pre-check `findRunningJobExecutions` chưa đủ làm lock?
-11. Crash sau `JobLauncher.run` nhưng trước khi planner lưu execution ID cần xử lý sao?
-12. Lease hết hạn có đảm bảo worker cũ đã dừng không?
-13. Hai plans khác nhau cùng ngày có thể cùng claim không nếu key là `(planId,date)`?
-14. `gridSize` có luôn là số active worker threads không?
-15. Vì sao `@StepScope` reader quan trọng khi partitioning?
-16. Nếu business commit nhưng JobRepository checkpoint cũ, restart có nguy cơ gì?
-17. Nếu checkpoint tiến còn business output chưa commit, upsert idempotent có tự sửa không?
-18. Vì sao writer `total=total+amount` nguy hiểm khi replay?
-19. `ON CONFLICT DO NOTHING` có chứng minh payload hash giống nhau không?
-20. Tại sao ngày 21 tính cumulative balance không nên chạy trước ngày 20?
-21. Late correction ngày 20 có thể ảnh hưởng ngày 21–23 bằng cách nào?
-22. Khi một ngày đã COMPLETED nhưng cần tính lại, cần đổi những gì?
-23. Làm sao ngăn backfill dùng hết JDBC connections của daily job?
-24. `BatchStatus.COMPLETED` có đồng nghĩa output đã được publish không?
-25. Những kiểm chứng nào quan trọng hơn việc count output bằng expected?
-26. Nếu backlog 7.200.000 records, 4 giờ xử lý, cần throughput trung bình bao nhiêu?
-27. Một worker đạt 110 items/s khi chạy đơn lẻ: vì sao không thể tự nhân số đó với 16 workers?
-28. Scheduler outage qua một ngày cron có thể được phát hiện bằng cơ chế nào?
-29. Lý do phải dùng generation guard khi hai revisions cố publish cùng một ngày?
-30. Khi restart backfill một ngày, điều gì tuyệt đối không được mutate?
+1. How does a daily backfill differ from restarting the same `JobInstance`?
+2. Why might a calendar day in a `ZoneId` not be exactly 24 hours long?
+3. Which SQL predicate avoids duplicating records on day boundaries?
+4. `event_time` differs from `ingested_at`; which day should late events belong to?
+5. What roles do watermarks and freeze cutoffs play?
+6. Why does `WHERE ingested_at <= cutoff` not guarantee an immutable snapshot?
+7. Which fields should be identifying in backfill `JobParameters`?
+8. Why can a random `run.id` break restart semantics?
+9. If two Spring `@Scheduled` methods run on two pods, how do you prevent duplicate enqueues?
+10. Why is pre-checking `findRunningJobExecutions` insufficient as a lock?
+11. How do you handle a crash after `JobLauncher.run` before the planner saves the execution ID?
+12. Does an expired lease guarantee the old worker stopped?
+13. Can two different plans claim the same day if the key is `(planId,date)`?
+14. Does `gridSize` always equal the number of active worker threads?
+15. Why are `@StepScope` readers important when partitioning?
+16. If business data commits while `JobRepository` checkpoints lag, what risk does restart introduce?
+17. If the checkpoint advances while business output did not commit, will idempotent upserts fix it automatically?
+18. Why is a writer doing `total=total+amount` dangerous on replay?
+19. Does `ON CONFLICT DO NOTHING` prove payload hashes match?
+20. Why must day 21 computing cumulative balances not run before day 20?
+21. How can a late correction on day 20 affect days 21–23?
+22. When a `COMPLETED` day must be recomputed, what must change?
+23. How do you stop backfill from exhausting the daily job's JDBC connections?
+24. Does `BatchStatus.COMPLETED` mean outputs are published?
+25. Which verifications matter more than matching output row counts to expected counts?
+26. With a 7,200,000-record backlog and a 4-hour window, what average throughput is needed?
+27. One worker reaches 110 items/s solo: why can't you simply multiply by 16 workers?
+28. How can a scheduler outage spanning a cron run be detected?
+29. Why use a generation guard when two revisions attempt to publish the same day?
+30. When restarting a backfill day, what must never be mutated?
 
-**Gợi ý:** (1) Backfill lên kế hoạch kỳ lịch sử; restart tiếp tục JobInstance chưa hoàn tất. (2) DST/cutover. (3) `>= start AND < end`. (4) Event time theo business contract. (5) Readiness và snapshot version. (6) Source rows vẫn có thể UPDATE/DELETE. (7) Date, snapshot, pipeline, zone và mọi input-affecting params. (8) Tạo instance mới. (9) Atomic dedupe/lease. (10) Race giữa check và launch. (11) Lookup repository bằng identifying params. (12) Không. (13) Có. (14) Không. (15) Context/checkpoint theo worker. (16) Replay, cần idempotency. (17) Không, cần reconciliation. (18) Cộng trùng. (19) Không. (20) Phụ thuộc số dư ngày 20. (21) Derived outputs bị stale. (22) Source/output revision mới, JobInstance/validation/publish contract. (23) Shared admission, quota và connection budgets. (24) Không. (25) Keyset/hash/version/amount invariants. (26) 500 committed items/s. (27) Contention, skew, quotas. (28) Periodic catch-up reconciler. (29) Ngăn lost update/double publish. (30) Frozen snapshot, partition plan, identifying parameters.
+**Hints:** (1) Backfill schedules historical periods; restart resumes an incomplete `JobInstance`. (2) DST/cutovers. (3) `>= start AND < end`. (4) `event_time` per business contract. (5) Readiness and snapshot versioning. (6) Source rows may still be `UPDATE`d/`DELETE`d. (7) Date, snapshot, pipeline, zone, and any input-affecting params. (8) Creates a new instance. (9) Atomic deduplication/leases. (10) Race between check and launch. (11) Look up repository by identifying params. (12) No. (13) Yes. (14) No. (15) Per-worker context/checkpoints. (16) Replay; needs idempotency. (17) No; needs reconciliation. (18) Double counting. (19) No. (20) Depends on day 20's balance. (21) Derived outputs become stale. (22) New source/output revision, `JobInstance`/validation/publish contract. (23) Shared admission, quotas, and connection budgets. (24) No. (25) Keyset/hash/version/amount invariants. (26) 500 committed items/s. (27) Contention, skew, quotas. (28) Periodic catch-up reconciler. (29) Prevents lost updates / double publishing. (30) Frozen snapshot, partition plan, identifying parameters.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Configuring a Job](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html): restartability và JobInstance/JobExecution semantics.
-- [Spring Batch 5.2 — Job Parameters](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): metadata/identifying parameters và JobOperator.
+- [Spring Batch 5.2 — Configuring a Job](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html): restartability and `JobInstance`/`JobExecution` semantics.
+- [Spring Batch 5.2 — Job Parameters](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): metadata/identifying parameters and `JobOperator`.
 - [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ExecutionContext`, `ItemStream`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partitioning, `gridSize`, TaskExecutor/remote work.
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): repository transaction/metadata, isolation khi tạo instance.
-- [Spring Batch 5.2 API — JobParametersBuilder](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/JobParametersBuilder.html): identifying và non-identifying parameters.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partitioning, `gridSize`, `TaskExecutor`/remote work.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): repository transactions/metadata and isolation during instance creation.
+- [Spring Batch 5.2 API — JobParametersBuilder](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/JobParametersBuilder.html): identifying and non-identifying parameters.
 - [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/launch/JobOperator.html): `restart(long executionId)`.
 - [Spring Batch 5.2 API — JdbcCursorItemReaderBuilder](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/item/database/builder/JdbcCursorItemReaderBuilder.html): `saveState`, `preparedStatementSetter`.
-- [Spring Framework 6.2 — @Scheduled API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/annotation/Scheduled.html): six-field cron và zone.
+- [Spring Framework 6.2 — @Scheduled API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/annotation/Scheduled.html): six-field cron and zone.
 - [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/6.2/integration/scheduling.html): scheduler/cron.
-- [Kubernetes — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): timeZone, concurrencyPolicy, missed schedules.
+- [Kubernetes — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): `timeZone`, `concurrencyPolicy`, missed schedules.
 - [Quartz — JobStore and Clustering](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/configuration/ConfigJobStoreTX.html): JDBC scheduler storage.
-- [PostgreSQL — SELECT/Locking](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` và cạnh tranh claim.
+- [PostgreSQL — SELECT/Locking](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` and claim contention.
 
-**Điểm cốt lõi:** Backfill dữ liệu theo ngày phải là **một workflow có trạng thái bền**, không chỉ một vòng lặp cron. Mỗi ngày cần **business window chính xác, immutable snapshot và identifying JobParameters cố định**; các ngày được scheduler claim theo resource budget và dependency, các worker ghi **versioned idempotent output**, JobRepository hỗ trợ restart những phần failed, và **reconciliation/publish pointer** quyết định khi nào dữ liệu mới được công bố. Scale chỉ có giá trị khi giữ đúng dữ liệu, không tranh SLA daily job và phục hồi an toàn qua scheduler/worker/DB crashes.
+**Core Takeaway:** Daily data backfill must be **a durable stateful workflow**, not merely a cron loop. Each day needs **an exact business window, an immutable snapshot, and fixed identifying `JobParameters`**; days are claimed by the scheduler within resource budgets and dependencies, workers write **versioned idempotent outputs**, `JobRepository` supports restarting failed slices, and **reconciliation/publication pointers** decide when new data becomes visible. Scaling only matters when data stays accurate, daily job SLAs are protected, and recovery survives scheduler, worker, and DB crashes safely.

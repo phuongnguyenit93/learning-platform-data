@@ -1,27 +1,27 @@
-# Chẩn đoán khi save tạo entry mới hoặc cập nhật khác dự kiến trong Spring Data LDAP
+# Diagnosing Why `save` Creates a New Entry or Updates Unexpectedly in Spring Data LDAP
 
-Một lỗi khó phát hiện khi học Spring Data LDAP là gọi `personRepository.save(person)` với mục đích **tạo một nhân viên mới**, nhưng chương trình lại chạy nhánh **cập nhật** và báo không tìm thấy DN. Ngược lại, một thao tác tưởng như **chỉnh sửa nhân viên hiện có** có thể đi theo nhánh **tạo entry mới**, rồi báo DN đã tồn tại hoặc vô tình tạo một entry tại vị trí khác.
+A subtle bug when learning Spring Data LDAP is calling `personRepository.save(person)` to **create a new employee**, only for the program to take the **update** branch and fail reporting the DN was not found. Conversely, an operation intended to **edit an existing employee** can take the **create new entry** branch, then fail with entry-already-exists or silently create an entry in a different location.
 
-Nguyên nhân thường không nằm ở riêng phương thức `save`, mà ở cách Spring Data LDAP xác định entity **mới hay đã tồn tại**, cách ánh xạ `@Id` thành Distinguished Name (DN), cách tính DN từ `@DnAttribute`, cũng như schema, ACL và trạng thái thực tế của directory.
+The root cause rarely lies in the `save` method itself; instead, it stems from how Spring Data LDAP determines whether an entity is **new or existing**, how `@Id` maps to a Distinguished Name (DN), how DN computation from `@DnAttribute` works, as well as schema, ACLs, and actual directory state.
 
-Bài thuộc chương **Chẩn đoán** của module `SPRING_DATA_LDAP`: truy cập LDAP bằng repository và `LdapTemplate`, ánh xạ entry phân cấp thành Java object, thực hiện CRUD, tìm kiếm an toàn và kiểm thử directory. Nội dung tập trung vào cách tìm đúng nguyên nhân khi **`save` tạo hoặc cập nhật không như dự kiến**, thay vì thử sửa dữ liệu hoặc retry một cách mù quáng.
+This lesson belongs to the **Diagnostics** chapter of the `SPRING_DATA_LDAP` module: accessing LDAP via repositories and `LdapTemplate`, mapping hierarchical entries into Java objects, performing CRUD, safe searching, and directory testing. It focuses on pinpointing the true cause when **`save` creates or updates unexpectedly**, rather than blindly modifying data or retrying.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích con đường `LdapRepository.save(...)` chọn **`create` hay `update`** theo trạng thái của entity.
-- Phân biệt **DN của entry** với thuộc tính nghiệp vụ như `uid`, `cn`, `mail` và với base DN của `ContextSource`.
-- Hiểu vai trò của `@Entry`, `@Id`, `@DnAttribute`, `@Attribute` và `@Transient` trong LDAP Object-Directory Mapping (ODM).
-- Nhận biết các triệu chứng: tạo mới nhưng bị update; update nhưng bị create; DN bị đổi/move; thuộc tính cập nhật sai hoặc không đổi.
-- Đọc exception và LDAP result code theo lớp nguyên nhân: DN không có, DN trùng, schema vi phạm, quyền không đủ, bind/TLS gặp lỗi.
-- Sử dụng `LdapTemplate.create(...)` và `LdapTemplate.update(...)` khi cần thể hiện **ý định thao tác tường minh**.
-- Viết unit test và integration test xác nhận cả **đường create/update** lẫn **trạng thái entry trên directory**.
-- Tránh thiết kế `save` như một “upsert không điều kiện” hoặc một transaction ACID có thể tự bảo vệ khỏi race.
+- Explain how `LdapRepository.save(...)` chooses **`create` or `update`** based on entity state.
+- Distinguish an **entry's DN** from domain attributes like `uid`, `cn`, `mail` and from the `ContextSource` base DN.
+- Understand the roles of `@Entry`, `@Id`, `@DnAttribute`, `@Attribute`, and `@Transient` in LDAP Object-Directory Mapping (ODM).
+- Recognize symptoms: create intent triggering update; update intent triggering create; unintended DN rename/move; wrong or unchanged attributes on update.
+- Interpret exceptions and LDAP result codes by root-cause category: missing DN, duplicate DN, schema violation, insufficient rights, or bind/TLS errors.
+- Use `LdapTemplate.create(...)` and `LdapTemplate.update(...)` when **explicit operational intent** is needed.
+- Write unit tests and integration tests verifying both **the create/update path** and **actual entry state in the directory**.
+- Avoid designing `save` as an "unconditional upsert" or assuming an ACID transaction protects against races.
 
-## 2. Một cây LDAP để phân tích kết quả save
+## 2. An LDAP Tree for Analyzing `save` Outcomes
 
-Dữ liệu minh họa được lưu dưới naming context `dc=example,dc=org`:
+Sample data resides under naming context `dc=example,dc=org`:
 
 ```text
 dc=example,dc=org
@@ -32,7 +32,7 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Entry người Lan:
+Entry for Lan:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -46,18 +46,18 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Có bốn khái niệm dễ bị lẫn:
+Four concepts are easily confused:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **DN đầy đủ** | `uid=lan,ou=people,dc=example,dc=org` | Vị trí và định danh của entry tại thời điểm hiện tại. |
-| **RDN** | `uid=lan` | Phần tên phân biệt entry với anh em cùng parent. |
-| **Connection base** | `dc=example,dc=org` | Gốc thao tác do Spring LDAP `ContextSource` cấu hình. |
-| **Thuộc tính nghiệp vụ** | `uid=lan`, `cn=Lan Nguyen` | Các giá trị trong entry, dùng cho tìm kiếm và ứng dụng. |
+| **Full DN** | `uid=lan,ou=people,dc=example,dc=org` | Current location and identifier of the entry. |
+| **RDN** | `uid=lan` | Name segment distinguishing an entry from siblings under the same parent. |
+| **Connection base** | `dc=example,dc=org` | Operational root configured on Spring LDAP `ContextSource`. |
+| **Domain attributes** | `uid=lan`, `cn=Lan Nguyen` | Values stored inside the entry, used for searches and application logic. |
 
-Trong Spring LDAP, `@Id` thường ánh xạ **DN** qua một field kiểu `javax.naming.Name`, chứ không phải chỉ là `uid` hoặc một khóa số tự tăng kiểu cơ sở dữ liệu quan hệ.
+In Spring LDAP, `@Id` typically maps the **DN** via a field of type `javax.naming.Name`, rather than just `uid` or an auto-incrementing numeric key as in relational databases.
 
-Ví dụ một ứng dụng cấu hình:
+Example application configuration:
 
 ```yaml
 spring:
@@ -68,31 +68,31 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Với connection base đó, DN tương đối của Lan thường là `uid=lan,ou=people`. Khi đọc và sửa bằng `LdapTemplate`, phải nhất quán hệ quy chiếu DN với cách `ContextSource` xử lý base. Không tự ghép lặp `dc=example,dc=org` vào một DN đã được định nghĩa tương đối với connection base.
+With that connection base, Lan's relative DN is typically `uid=lan,ou=people`. When reading and modifying via `LdapTemplate`, keep your DN frame of reference consistent with how `ContextSource` handles the base. Never prepend/append `dc=example,dc=org` twice onto a DN already defined relative to the connection base.
 
-**Lưu ý:** DN có thể thay đổi khi entry bị đổi RDN hoặc move sang OU khác. Nó không có cùng ý nghĩa với một khóa bất biến tự động của JPA.
+**Note:** A DN can change when an entry's RDN is renamed or moved to another OU. It does not share the same semantics as an immutable surrogate key in JPA.
 
-## 3. Luồng kỹ thuật từ save đến LDAP server
+## 3. Technical Flow from `save` to the LDAP Server
 
-Một lời gọi repository đi qua các tầng:
+A repository call traverses several layers:
 
 ```mermaid
 flowchart LR
     A["Application service"] --> B["PersonRepository.save(entity)"]
     B --> C["Spring Data LDAP repository implementation"]
-    C --> D{"Entity được xem là mới?"}
-    D -->|Có| E["LdapOperations.create(entity)"]
-    D -->|Không| F["LdapOperations.update(entity)"]
+    C --> D{"Is entity considered new?"}
+    D -->|Yes| E["LdapOperations.create(entity)"]
+    D -->|No| F["LdapOperations.update(entity)"]
     E --> G["ODM: DN + attributes"]
     F --> G
     G --> H["JNDI / DirContext"]
     H --> I[("LDAP server: schema, ACL, DN")]
 ```
 
-Với **`SimpleLdapRepository` mặc định**, ý tưởng cốt lõi của `save` là:
+In the **default `SimpleLdapRepository`**, the core idea behind `save` is:
 
 ```java
-// Pseudocode diễn giải cơ chế, không phải mã nguồn nguyên văn.
+// Pseudocode explaining the mechanism, not verbatim source code.
 public <S extends T> S save(S entity) {
     Name id = odm.getId(entity);
 
@@ -110,22 +110,22 @@ public <S extends T> S save(S entity) {
 }
 ```
 
-Đoạn này mô tả cách phân nhánh phổ biến của `SimpleLdapRepository`. **Mã thực tế phải đối chiếu phiên bản Spring Data LDAP, các repository fragment tùy chỉnh và cách entity implements `Persistable`**. Nó không phải cam kết cho mọi repository có cùng tên `save`.
+This illustrates the common branching behavior of `SimpleLdapRepository`. **Actual behavior must be verified against your Spring Data LDAP version, any custom repository fragments, and whether the entity implements `Persistable`**. It is not a guarantee for every repository method named `save`.
 
-### 3.1. Ma trận quyết định
+### 3.1. Decision Matrix
 
-| Trạng thái entity khi gọi save | Cách phân nhánh thường gặp | Tác động nếu trạng thái thực tế không khớp |
+| Entity State When Calling `save` | Typical Branch Taken | Impact If Actual Directory State Differs |
 |---|---|---|
-| `@Id dn == null`, không dùng `Persistable` | `create` | Nếu DN được tính ra đã tồn tại → lỗi trùng DN. |
-| `@Id dn != null`, không dùng `Persistable` | `update` | Nếu DN đó chưa tồn tại → lỗi không tìm thấy entry. |
-| `Persistable.isNew() == true` | `create` theo logic tùy chỉnh | Dù DN đã có, vẫn có thể đi vào create và gặp trùng. |
-| `Persistable.isNew() == false` | `update` theo logic tùy chỉnh | Dù entry chưa tồn tại, vẫn có thể cập nhật vào DN không có. |
+| `@Id dn == null`, not `Persistable` | `create` | If computed DN already exists → duplicate DN error. |
+| `@Id dn != null`, not `Persistable` | `update` | If that DN does not exist → entry not found error. |
+| `Persistable.isNew() == true` | `create` per custom logic | Even if DN exists, still attempts create and fails on duplicate. |
+| `Persistable.isNew() == false` | `update` per custom logic | Even if entry does not exist, attempts update on missing DN. |
 
-**Chốt:** `save` không tự search theo `uid`, `mail` hoặc `cn` để suy ra người đó đã tồn tại. Cũng không nên mặc định `save` là “upsert an toàn” kiểu *nếu chưa có thì insert, có rồi thì update*.
+**Key takeaway:** `save` does not search by `uid`, `mail`, or `cn` to infer whether a person already exists. Nor should `save` be assumed to act as a "safe upsert" (*insert if absent, update if present*).
 
-### 3.2. `@Id` không phải `@Attribute(name="uid")`
+### 3.2. `@Id` Is Not `@Attribute(name="uid")`
 
-Nếu entity có:
+If an entity has:
 
 ```java
 @Id
@@ -135,13 +135,13 @@ private Name dn;
 private String uid;
 ```
 
-thì `dn` dùng cho định danh entry và trạng thái mới; `uid` là thuộc tính dữ liệu. Điền `uid="lan"` nhưng quên DN **không** khiến Spring Data LDAP tự nhận diện “đang cập nhật Lan”. Ngược lại, điền một DN mới khác null vào entity chưa từng được lưu có thể khiến `save` chọn `update`.
+then `dn` identifies the entry and newness; `uid` is a data attribute. Setting `uid="lan"` while leaving DN null **does not** tell Spring Data LDAP "update Lan". Conversely, setting a non-null new DN on an unsaved entity causes `save` to pick `update`.
 
-Spring Data LDAP ODM yêu cầu sử dụng `org.springframework.ldap.odm.annotations.Id`, **không phải** `org.springframework.data.annotation.Id`. Cần kiểm tra import khi ánh xạ không hoạt động.
+Spring Data LDAP ODM requires `org.springframework.ldap.odm.annotations.Id`, **not** `org.springframework.data.annotation.Id`. Always verify imports when mapping fails.
 
-## 4. Ví dụ entity ODM đúng cơ sở để chẩn đoán
+## 4. A Sound Baseline ODM Entity for Diagnostics
 
-Entity sau cho phép tạo DN từ giá trị `uid` khi chưa cung cấp DN tường minh:
+The following entity allows computing the DN from `uid` when an explicit DN is not supplied:
 
 ```java
 import javax.naming.Name;
@@ -238,32 +238,32 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Đọc đúng các annotation:
+Reading the annotations carefully:
 
-- `@Entry` nêu các `objectClass` của entity và nhánh tương đối `ou=people`.
-- `@Id` ánh xạ **DN hiện tại**; field phải có kiểu là `Name` hoặc kiểu tương thích mà ODM yêu cầu.
-- `@DnAttribute(value="uid", index=0)` giúp lấy `uid` từ thành phần DN và **tính DN cho create/update** dựa trên field theo quy tắc ODM. Tác dụng chính xác của index và các thành phần DN phụ thuộc cấu hình `@Entry`/base.
-- `@Attribute(name="uid")` bảo đảm `uid` cũng được ánh xạ thành thuộc tính entry, không chỉ được xem là thành phần tên.
-- `@Attribute(name="cn")` và `@Attribute(name="sn")` ánh xạ thuộc tính schema bắt buộc của `person`.
-- `email` ánh xạ `mail`; đổi tên property Java không đổi tên attribute trên LDAP server.
+- `@Entry` declares the entity's `objectClass` values and relative branch `ou=people`.
+- `@Id` maps the **current DN**; the field must be `Name` or a compatible type expected by ODM.
+- `@DnAttribute(value="uid", index=0)` extracts `uid` from the DN component and **computes the DN for create/update** from the field according to ODM rules. The exact effect of index and DN components depends on `@Entry`/base configuration.
+- `@Attribute(name="uid")` ensures `uid` is also mapped as an entry attribute, not solely treated as a naming component.
+- `@Attribute(name="cn")` and `@Attribute(name="sn")` map required schema attributes of `person`.
+- `email` maps to `mail`; renaming the Java property does not rename the attribute on the LDAP server.
 
-**Quan trọng:** `@DnAttribute` có thể dẫn đến **đổi vị trí entry** khi field tham gia DN bị thay đổi ở đường update. Đừng dùng nó tùy tiện cho trường mà nghiệp vụ muốn thay đổi mà không đổi DN.
+**Important:** `@DnAttribute` can cause the **entry location to move** if a DN-participating field is modified during an update. Never use it casually on a field that business logic allows changing without changing the DN.
 
-### 4.1. Spring LDAP ODM và Spring Data repository phối hợp thế nào?
+### 4.1. How Spring LDAP ODM and Spring Data Repositories Cooperate
 
-ODM cung cấp khả năng tính DN và ánh xạ Java fields ↔ LDAP attributes. Repository sử dụng ODM và các `LdapOperations` để thực hiện create/update. Ba câu hỏi khác nhau cần trả lời:
+ODM handles DN computation and Java field ↔ LDAP attribute mapping. The repository uses ODM and `LdapOperations` to execute create/update. Three separate questions must be answered:
 
-1. **Chọn nhánh nào?** Repository quyết định entity là mới hay cũ.
-2. **Định danh entry nào?** ODM xác định DN từ `@Id` hoặc `@DnAttribute`.
-3. **Thao tác có hợp lệ không?** LDAP server kiểm tra DN, parent, schema, quyền và trạng thái hiện có.
+1. **Which branch?** The repository decides whether the entity is new or existing.
+2. **Which entry identifier?** ODM resolves the DN from `@Id` or `@DnAttribute`.
+3. **Is the operation valid?** The LDAP server checks the DN, parent, schema, permissions, and existing state.
 
-Nhầm một trong ba tầng sẽ khiến `save` có vẻ “hành động bất thường”, dù mỗi tầng đang làm đúng logic riêng.
+Conflating any of these three layers makes `save` look as if it is "acting strangely", even when each layer is executing its own logic faithfully.
 
-## 5. Trường hợp A: muốn tạo mới nhưng save lại cập nhật
+## 5. Case A: Intending to Create, but `save` Updates Instead
 
-### 5.1. Tình huống
+### 5.1. Scenario
 
-Ứng dụng tạo object Lan mới và tự gắn DN ngay trước khi lưu:
+The application constructs a new Lan object and manually assigns a DN right before saving:
 
 ```java
 import javax.naming.Name;
@@ -277,63 +277,63 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
     .add("uid", "lan")
     .build();
 
-person.setDn(dn);               // DN không null
-personRepository.save(person);  // Thường đi nhánh UPDATE
+person.setDn(dn);               // Non-null DN
+personRepository.save(person);  // Typically takes the UPDATE branch
 ```
 
-Nếu DN `uid=lan,ou=people` **chưa tồn tại**, kết quả thường là lỗi `NameNotFoundException` hoặc LDAP result code **32 (noSuchObject)**, chứ không tự động tạo entry.
+If DN `uid=lan,ou=people` **does not exist yet**, the outcome is usually `NameNotFoundException` or LDAP result code **32 (noSuchObject)** rather than automatically creating the entry.
 
-Căn nguyên: `@Id dn` đã khác `null`, nên repository mặc định hiểu entity **không mới**. Việc ứng dụng chủ động gán DN là một quyết định về **trạng thái entity**, không chỉ là bổ sung dữ liệu.
+Root cause: `@Id dn` is already non-null, so the default repository treats the entity as **not new**. Proactively assigning a DN is a statement about **entity state**, not merely filling in data.
 
-### 5.2. Khắc phục khi DN có thể tính được từ @DnAttribute
+### 5.2. Fix When the DN Can Be Computed from `@DnAttribute`
 
-Nếu entity mapping hỗ trợ tính DN từ `uid` như ở mục 4, khi tạo mới hãy để `@Id` là `null`:
+If entity mapping supports computing the DN from `uid` as shown in section 4, leave `@Id` as `null` when creating:
 
 ```java
 PersonEntry fresh = new PersonEntry(
     "it-lan", "Lan Nguyen", "Nguyen", "lan@example.org"
 );
 
-assert fresh.getDn() == null;   // Trạng thái trước create.
+assert fresh.getDn() == null;   // State before create.
 
 PersonEntry created = personRepository.save(fresh);
 
-// ODM có thể tính và gán DN cho entity khi create.
+// ODM can compute and populate DN on the entity upon create.
 Name createdDn = created.getDn();
 ```
 
-Cách làm này chỉ đúng khi có đủ trường `@DnAttribute`/`@Entry` cần thiết và parent `ou=people` tồn tại. Nếu ODM **không thể tính được DN** từ mapping, create sẽ thất bại trước hoặc trong lúc xử lý request; không được khắc phục bằng cách tùy ý gán non-null DN rồi gọi `save` như một update.
+This works only when all required `@DnAttribute`/`@Entry` fields are provided and the parent `ou=people` exists. If ODM **cannot compute the DN** from the mapping, create fails before or while sending the request; never work around it by setting a non-null DN and calling `save` as an update.
 
-Nếu buộc phải tạo mới với DN đã biết, cân nhắc `LdapTemplate.create(entity)` hoặc thiết kế `Persistable` chính xác, thay vì trông chờ `save` tự suy luận ý định.
+If you must create with an explicit prebuilt DN, consider `LdapTemplate.create(entity)` or implementing `Persistable` properly instead of expecting `save` to guess intent.
 
-### 5.3. Nếu DN đã tồn tại thì sao?
+### 5.3. What If the DN Already Exists?
 
-Khi entity được xem là mới, nhánh create sẽ cố tạo entry tại DN được tính ra. Nếu DN đã tồn tại, LDAP thường trả mã **68 (entryAlreadyExists)** và Spring LDAP có thể chuyển thành `NameAlreadyBoundException`.
+When the entity is treated as new, the create branch attempts to create the entry at the computed DN. If the DN already exists, LDAP typically returns code **68 (entryAlreadyExists)** and Spring LDAP translates it to `NameAlreadyBoundException`.
 
-Đây là **đụng độ định danh**, không phải tín hiệu để lập tức đổi sang update. Cần xem liệu request là create thật, retry từ client đã tạo trước đó, hay cùng `uid` được gửi đồng thời từ nhiều nguồn. Không nên tự ghi đè entry cũ khi chưa kiểm tra quyền và nội dung.
+This is an **identity collision**, not a signal to immediately switch to update. Determine whether the request is a genuine create, a retry from an earlier creation, or the same `uid` submitted concurrently by two sources. Never overwrite an existing entry without verifying permissions and contents.
 
-## 6. Trường hợp B: muốn cập nhật nhưng save lại tạo mới
+## 6. Case B: Intending to Update, but `save` Creates Instead
 
-### 6.1. Tình huống
+### 6.1. Scenario
 
-Một API đọc dữ liệu từ JSON rồi tự dựng một entity mới:
+An API parses JSON input and constructs a fresh entity instance:
 
 ```java
-// Lấy từ request PATCH /people/lan, nhưng object mới chưa có DN.
+// Taken from PATCH /people/lan request, but new object has no DN yet.
 PersonEntry incoming = new PersonEntry(
     "lan", "Lan Nguyen", "Nguyen", "new@example.org"
 );
 
-personRepository.save(incoming); // DN null: nhánh CREATE
+personRepository.save(incoming); // Null DN: CREATE branch
 ```
 
-Nếu `uid=lan` đã tồn tại dưới `ou=people`, nhánh create có thể trả `NameAlreadyBoundException`. Nếu request vô tình đổi `uid` hoặc base/mapping thay đổi, ứng dụng có thể tạo **một entry mới ở DN khác**, khiến người học tưởng thao tác “sửa mail” lại “tạo thêm người”.
+If `uid=lan` already exists under `ou=people`, the create branch throws `NameAlreadyBoundException`. If the request happens to alter `uid` or base/mapping differs, the application can create **a second entry at a different DN**, making it appear as though "edit email" somehow "created a new person".
 
-**Sai lầm:** cho rằng chỉ cần payload chứa `uid=lan` thì repository hiểu đang chỉnh sửa Lan. `uid` là thuộc tính nghiệp vụ; `save` mặc định không dùng `uid` như một khóa tìm trước khi quyết định.
+**Misconception:** assuming that having `uid=lan` in the payload tells the repository to edit Lan. `uid` is a domain attribute; `save` does not query by `uid` before choosing create vs. update.
 
-### 6.2. Cách an toàn: tải entry hiện có theo DN rồi sửa
+### 6.2. Safe Pattern: Load Existing Entry by DN Then Modify
 
-Nếu nghiệp vụ là cập nhật **một người đã tồn tại**, lấy entity bằng DN đáng tin cậy:
+When the business goal is updating **an existing person**, fetch the entity using a trusted DN:
 
 ```java
 import javax.naming.Name;
@@ -349,43 +349,43 @@ PersonEntry existing = personRepository.findById(existingDn)
     ));
 
 existing.setEmail("new@example.org");
-personRepository.save(existing); // @Id DN đã có: nhánh UPDATE
+personRepository.save(existing); // @Id DN present: UPDATE branch
 ```
 
-Trong trường hợp này:
+In this flow:
 
-- `findById` xác minh entry cụ thể mà service định sửa (cùng connection base/nguồn dữ liệu).
-- Entity được load có `@Id` phù hợp nên repository đi đường update.
-- Chỉ thay `email`, không vô tình thay `uid`/RDN.
-- LDAP update vẫn phải được server chấp nhận theo schema và ACL.
+- `findById` verifies the exact entry the service intends to modify (with the same connection base and data source).
+- The loaded entity has a populated `@Id`, so the repository takes the update path.
+- Only `email` changes, without accidentally altering `uid`/RDN.
+- The LDAP update must still satisfy server schema and ACLs.
 
-**Lưu ý đồng thời:** `findById → save` là hai thao tác tách rời. Writer khác có thể thay đổi hoặc xóa entry giữa chúng. Đây không phải compare-and-set hay transaction ACID tự động.
+**Concurrency note:** `findById → save` are two separate operations. Another writer may modify or delete the entry in between. This is neither compare-and-set nor an automatic ACID transaction.
 
-### 6.3. Đặt DN tường minh cho update có hợp lý không?
+### 6.3. Is Explicitly Setting a DN for Update Valid?
 
-Có thể, khi DN mục tiêu đã được xác minh, thay vì dùng một object “giả định tồn tại”. Nhưng không nên thiết kế một update API cho phép người dùng tự gửi DN tùy ý rồi `setDn` mà không kiểm soát quyền. Nên lấy DN từ đường dẫn và dữ liệu mapping đáng tin, kiểm tra nó thuộc OU/bộ phận được phép, và áp dụng authorization riêng.
+Yes, once the target DN has been verified, rather than building an object that merely "assumes existence". However, never design an update API that lets users submit arbitrary DNs directly into `setDn` without authorization checks. Derive the DN from trusted paths and validated mappings, verify it belongs under an allowed OU/department, and enforce authorization separately.
 
-Khi chỉ thay một thuộc tính, `LdapTemplate.modifyAttributes(...)` có thể giúp biểu đạt một update chọn lọc rõ ràng hơn so với tạo lại toàn bộ entity từ payload.
+When changing only a single attribute, `LdapTemplate.modifyAttributes(...)` expresses a selective update more clearly than reconstructing the entire entity from a payload.
 
-## 7. Trường hợp C: save làm đổi DN hoặc chuyển entry sang nhánh khác
+## 7. Case C: `save` Changes the DN or Moves the Entry to Another Branch
 
-Một loại sự cố nguy hiểm hơn là **entry dường như biến mất khỏi DN cũ sau update**.
+A more dangerous failure mode occurs when **an entry appears to vanish from its old DN after an update**.
 
-Ví dụ entity được ánh xạ:
+Suppose the entity maps:
 
 ```java
 @DnAttribute(value = "uid", index = 0)
 private String uid;
 ```
 
-Giả sử ứng dụng tải Lan:
+Suppose the application loads Lan:
 
 ```text
 @id: uid=lan,ou=people,dc=example,dc=org
 uid: lan
 ```
 
-Sau đó cập nhật cả field tham gia DN:
+And then updates the DN-participating field:
 
 ```java
 PersonEntry existing = personRepository.findById(existingDn)
@@ -395,173 +395,173 @@ existing.setUid("lan-new");
 personRepository.save(existing);
 ```
 
-Với ODM có `@DnAttribute(index=...)`, API `LdapOperations.update(entity)` có thể phát hiện **DN tính từ các field không còn bằng DN trong `@Id`** và thực hiện di chuyển/đổi tên entry. Javadoc Spring LDAP mô tả một đường xử lý có thể dùng **unbind/bind** thay vì chỉ `modifyAttributes`.
+With ODM `@DnAttribute(index=...)`, `LdapOperations.update(entity)` detects that **the DN computed from fields no longer equals the DN in `@Id`** and performs a move/rename of the entry. Spring LDAP Javadoc notes an execution path that may perform **unbind/bind** rather than just `modifyAttributes`.
 
-Hệ quả cần kiểm tra:
+Consequences to inspect:
 
-- Entry không còn tại `uid=lan,ou=people`; có thể tồn tại tại `uid=lan-new,ou=people`.
-- Field `@Id` của entity có thể được cập nhật thành DN mới.
-- Các entry khác lưu `manager` hoặc `member` tham chiếu DN cũ **không mặc nhiên được cập nhật trên mọi LDAP server**.
-- Thao tác đổi DN có thể thất bại do ACL, parent không tồn tại, schema, DN mới trùng, hoặc restriction của server.
-- Với luồng triển khai gồm nhiều LDAP operations, không được suy ra toàn bộ quá trình là atomic như một câu SQL UPDATE.
+- The entry is no longer at `uid=lan,ou=people`; it may now exist at `uid=lan-new,ou=people`.
+- The entity's `@Id` field may be updated to the new DN.
+- Other entries storing `manager` or `member` references to the old DN **are not automatically updated on every LDAP server**.
+- The DN change itself can fail due to ACLs, missing parent, schema, colliding target DN, or server restrictions.
+- With an implementation spanning multiple LDAP operations, you must not assume the process is atomic like a SQL UPDATE statement.
 
-### 7.1. Tại sao đây không chỉ là sửa thuộc tính?
+### 7.1. Why Is This More Than Just Editing an Attribute?
 
-DN là **định danh theo vị trí trong cây**. Trong directory, đổi RDN hoặc move entry không tương đương sửa thuộc tính văn bản tùy ý. Do đó, nếu nghiệp vụ xem `uid` là bất biến, cần **không cho phép đổi `uid`** trong API cập nhật hồ sơ.
+A DN is a **location-based identifier in the tree**. In a directory, changing an RDN or moving an entry is not equivalent to editing an arbitrary text attribute. Therefore, if business rules treat `uid` as immutable, **disallow changing `uid`** in profile update APIs.
 
-Nếu nghiệp vụ thực sự cần rename/move:
+If business workflows genuinely require rename/move:
 
-1. Xác định rõ DN cũ, DN mới và lý do thay đổi.
-2. Kiểm tra ACL và schema của vị trí đích.
-3. Kiểm tra quan hệ DN như group `member`, `manager`, `owner`.
-4. Xác nhận directory có hỗ trợ referential integrity/link maintenance hay không.
-5. Dùng một workflow rename được kiểm thử, có audit/khả năng đối soát; không “lén” đổi field tham gia DN trong một update email.
+1. Clearly identify the old DN, new DN, and reason for change.
+2. Verify ACLs and schema at the destination location.
+3. Audit DN references such as group `member`, `manager`, and `owner`.
+4. Confirm whether the directory supports referential integrity / link maintenance.
+5. Use a tested rename workflow with auditing and reconciliation; never "sneak" a DN-field edit inside an email update.
 
-### 7.2. Khi @DnAttribute không đủ để tính DN
+### 7.2. When `@DnAttribute` Is Insufficient to Compute the DN
 
-Ví dụ entity khai báo `@Id` nhưng không có `@DnAttribute` phù hợp với RDN và vị trí cần tính:
+Suppose an entity declares `@Id` without matching `@DnAttribute` metadata for its RDN and target location:
 
-- Với entity mới `dn=null`, ODM không có đủ thông tin để tạo tên entry.
-- Đường create có thể ném `IllegalArgumentException` về DN không xác định, trước khi gửi LDAP request.
-- Nếu lập trình viên “sửa nhanh” bằng `setDn(...)` rồi gọi `save`, repository chuyển sang **update**, có thể sinh lỗi khác.
+- For a new entity with `dn=null`, ODM lacks enough metadata to build the entry name.
+- The create path may throw `IllegalArgumentException` regarding an indeterminate DN before sending an LDAP request.
+- If a developer "quick-fixes" it by calling `setDn(...)` before `save`, the repository switches to **update**, triggering a different failure.
 
-Cách xử lý: hoàn thiện mô hình DN rõ ràng, chỉ định `@Entry(base)`, các thành phần `@DnAttribute` thích hợp, và kiểm thử tên tạo ra. Nếu cần DN gán thủ công, chọn API `create` tường minh.
+Resolution: complete the DN model cleanly by specifying `@Entry(base)` and proper `@DnAttribute` components, and test the generated names. If manually assigned DNs are required, call the explicit `create` API.
 
-## 8. Trường hợp D: update thành công nhưng thuộc tính không đúng mong đợi
+## 8. Case D: Update Succeeds but Attributes Do Not Match Expectations
 
-Đôi khi `save` không báo lỗi và entry vẫn ở đúng DN, nhưng mail, tên, nhóm hoặc những thuộc tính khác có giá trị sai.
+Sometimes `save` reports no error and the entry stays at the right DN, yet email, name, groups, or other attributes hold unexpected values.
 
-### 8.1. Sai tên LDAP attribute trong mapping
+### 8.1. Wrong LDAP Attribute Name in Mapping
 
-Ví dụ:
+Example:
 
 ```java
-// Sai nếu directory thực sự dùng thuộc tính "sn":
+// Wrong if the directory actually uses the "sn" attribute:
 @Attribute(name = "surname")
 private String surname;
 ```
 
-Khi schema định nghĩa `sn` thay vì `surname`, mapping không nhắm vào dữ liệu cần sửa. Nó có thể gây lỗi schema hoặc tạo một thuộc tính khác nếu server cho phép, không phải “đã sửa họ như mong muốn”.
+When the schema defines `sn` rather than `surname`, the mapping misses the target attribute. It can trigger a schema error or write a separate attribute if the server permits, instead of "updating the surname as intended".
 
-Đúng với fixture:
+Correct for the fixture:
 
 ```java
 @Attribute(name = "sn")
 private String surname;
 ```
 
-### 8.2. @Transient và field không được quản lý
+### 8.2. `@Transient` and Unmanaged Fields
 
-`org.springframework.ldap.odm.annotations.Transient` cho biết một field **không được ODM persist**. Nếu field mong muốn sửa bị đánh dấu `@Transient`, thay đổi Java field đó không trở thành LDAP attribute update.
+`org.springframework.ldap.odm.annotations.Transient` indicates a field **is not persisted by ODM**. If the field you intended to update is marked `@Transient`, changing that Java field produces no LDAP attribute update.
 
-Ngược lại, một field **không có `@Attribute`** cũng không nhất thiết bị bỏ qua: ODM có thể map mặc định theo tên field. Khi entity có helper field không nên lưu, cần đánh dấu `@Transient` thích hợp.
+Conversely, a field **without `@Attribute`** is not automatically ignored: ODM can map it by default using the Java field name. When an entity contains helper fields that should not be persisted, annotate them with `@Transient`.
 
-### 8.3. Thuộc tính vắng mặt không phải lúc nào là “giá trị null”
+### 8.3. Absent Attributes Are Not Always "Null Values"
 
-Một entity load về có thể thiếu `mail` vì:
+A loaded entity may lack `mail` because:
 
-- Dữ liệu LDAP chưa có `mail`.
-- Account bind không được đọc `mail` theo ACL.
-- Cách query hoặc mapper chỉ chọn một tập thuộc tính trả về.
-- Schema/thuộc tính sử dụng ở server khác với dự kiến.
+- The LDAP entry does not currently have `mail`.
+- The bind account lacks ACL permission to read `mail`.
+- The query or mapper selected only a subset of returning attributes.
+- The server uses a different schema/attribute than expected.
 
-Nếu lưu lại một entity có field `mail=null` mà không hiểu nguồn gốc, ứng dụng có thể tạo tác dụng phụ không mong muốn tùy thuật toán diff/update và mapping. Cần kiểm tra dữ liệu thật trước khi cho phép ghi hàng loạt từ object thiếu thông tin.
+Saving an entity with `mail=null` without understanding why it was absent can cause unintended side effects depending on the diff/update strategy and mapping. Inspect actual directory data before allowing broad writes from partially populated objects.
 
-### 8.4. Update ODM có thể dùng read/diff thay vì sửa một field “mù”
+### 8.4. ODM Updates May Use Read/Diff Instead of "Blind" Single-Field Edits
 
-Javadoc của `LdapOperations.update(Object)` mô tả: nếu DN không cần thay đổi, framework đọc trạng thái hiện tại và tính các `ModificationItem` cần thiết từ sự khác biệt giữa entity và entry hiện hữu, rồi thực hiện `modifyAttributes`.
+Javadoc for `LdapOperations.update(Object)` explains that when the DN does not need to change, the framework reads the current state, computes the required `ModificationItem` entries from differences between the entity and the existing entry, and calls `modifyAttributes`.
 
-Do đó, không nên nhầm:
+Therefore, do not confuse:
 
 ```java
 personRepository.save(existing);
 ```
 
-với:
+with:
 
 ```java
-// Chỉ thay đúng attribute mail của đúng DN.
+// Replaces only the mail attribute of the exact DN.
 ldapTemplate.modifyAttributes(dn, oneModification);
 ```
 
-Đường ORM/ODM update có thể quản lý **nhiều field được ánh xạ**, phụ thuộc dữ liệu trong entity. Khi chỉ muốn thay một giá trị `member` đa trị hoặc một thuộc tính nhạy cảm, thao tác modify chọn lọc thường rõ ý định hơn và giảm nguy cơ ghi đè từ snapshot cũ.
+The ORM/ODM update path manages **all mapped fields** based on entity state. When you only intend to replace a single multi-valued `member` entry or a sensitive attribute, a targeted modify operation states intent more clearly and reduces the risk of overwriting from a stale snapshot.
 
-## 9. Các mã LDAP và exception thường gặp khi save
+## 9. Common LDAP Codes and Exceptions During `save`
 
-Bảng sau giúp tách lỗi **chọn nhánh create/update**, **tính DN**, **schema/quyền** và **giao tiếp**:
+The table below separates errors in **create/update branch selection**, **DN computation**, **schema/permissions**, and **communication**:
 
-| Triệu chứng / LDAP code | Ý nghĩa thường gặp | Hướng điều tra |
+| Symptom / LDAP Code | Common Meaning | Investigation Path |
 |---|---|---|
-| **32 – noSuchObject** / `NameNotFoundException` | Update hoặc thao tác dưới DN không tồn tại; đôi khi parent DN sai | In DN đã chuẩn hóa an toàn, kiểm tra base/parent, tồn tại tại node ghi |
-| **68 – entryAlreadyExists** / `NameAlreadyBoundException` | Create nhắm DN đã có | Kiểm tra `@Id`, `isNew`, RDN, request trùng |
-| **34 – invalidDNSyntax** / `InvalidNameException` | DN sai cú pháp | Dùng `LdapNameBuilder`; không nối RDN tùy ý |
-| **65 – objectClassViolation** / `SchemaViolationException` | Thiếu thuộc tính bắt buộc hoặc thao tác vi phạm schema | Đối chiếu `objectClass`, `cn`, `sn`, thuộc tính được phép |
-| **50 – insufficientAccessRights** / `NoPermissionException` | Bind account không có quyền tạo/sửa ở DN/attribute | Kiểm tra ACL của OU, entry và thuộc tính |
-| **49 – invalidCredentials** / `AuthenticationException` | Service account không bind được | Kiểm tra bind DN, secret và trạng thái account |
-| Mất TCP / TLS / timeout | Không thể đến bước create/update hoặc không nhận response | Phân tích `CommunicationException` và root cause TLS/socket |
-| Không xác định được DN tại ODM | `@Id=null` và thiếu cấu hình tính RDN hợp lệ | Kiểm tra `@DnAttribute`, `@Entry(base)`, fields cần thiết |
-| Không tìm thấy attribute sau update | Mapping, ACL, schema, search base hoặc replica trễ | Lookup theo đúng DN ở writable node và inspect attribute |
+| **32 – noSuchObject** / `NameNotFoundException` | Update or operation targeting a non-existent DN; sometimes wrong parent DN | Log safely normalized DN, verify base/parent, confirm existence on write node |
+| **68 – entryAlreadyExists** / `NameAlreadyBoundException` | Create targeting an existing DN | Check `@Id`, `isNew`, RDN, duplicate requests |
+| **34 – invalidDNSyntax** / `InvalidNameException` | Malformed DN syntax | Use `LdapNameBuilder`; never concatenate RDNs manually |
+| **65 – objectClassViolation** / `SchemaViolationException` | Missing required attribute or schema violation | Check `objectClass`, `cn`, `sn`, allowed attributes |
+| **50 – insufficientAccessRights** / `NoPermissionException` | Bind account lacks create/modify rights on DN/attribute | Check ACLs on OU, entry, and attributes |
+| **49 – invalidCredentials** / `AuthenticationException` | Service account failed to bind | Check bind DN, secret, and account status |
+| TCP drop / TLS failure / timeout | Never reached create/update or lost response | Inspect `CommunicationException` and TLS/socket root cause |
+| ODM cannot determine DN | `@Id=null` and missing valid RDN calculation metadata | Check `@DnAttribute`, `@Entry(base)`, required fields |
+| Attribute missing after update | Mapping, ACL, schema, search base, or replica lag | Lookup exact DN on writable node and inspect attributes |
 
-Tên exception trên là **mapping thường gặp**, không phải bảo đảm mọi LDAP server, JDK và phiên bản Spring LDAP luôn có cùng lớp exception bên ngoài. Đọc cả **root cause, LDAP result code và giai đoạn thao tác**.
+These exception names are **common mappings**, not a guarantee that every LDAP server, JDK, and Spring LDAP version raises the exact same outer exception class. Inspect **the root cause, LDAP result code, and operation phase**.
 
-**Không xem mọi `NameNotFoundException` là “người dùng chưa tồn tại nên tạo ngay”.** Base hoặc parent OU có thể sai, account có thể nhìn thấy dữ liệu khác theo ACL, hoặc ứng dụng đang kết nối nhầm directory.
+**Do not treat every `NameNotFoundException` as "user does not exist yet, so call create".** The base or parent OU may be wrong, the account may see a restricted view under ACLs, or the app may be pointing at the wrong directory.
 
-### 9.1. Chẩn đoán lỗi 32 và lỗi 68 khác nhau
+### 9.1. Diagnosing Code 32 vs. Code 68 Differently
 
-Ví dụ sau khi gọi `save`:
+Examples after calling `save`:
 
 ```text
 Case A:
   entity.@Id = uid=lan,ou=people
-  repository chọn UPDATE
+  repository picks UPDATE
   LDAP code 32
-  -> kiểm tra entry DN đó có thật không
+  -> check whether that entry DN actually exists
 
 Case B:
   entity.@Id = null
-  @DnAttribute tính DN uid=lan,ou=people
-  repository chọn CREATE
+  @DnAttribute computes DN uid=lan,ou=people
+  repository picks CREATE
   LDAP code 68
-  -> kiểm tra DN đã có, request trùng hoặc isNew sai
+  -> check existing DN, duplicate requests, or wrong isNew
 ```
 
-Nhìn mã lỗi để khoanh vùng, nhưng vẫn cần xác nhận **chính xác nhánh repository đã chọn**. Một class exception duy nhất không đủ để khẳng định phần ứng dụng có lỗi ở đâu.
+Use the error code to narrow the search, but still verify **the exact branch chosen by the repository**. A single exception class alone is not enough to pinpoint which part of the application is wrong.
 
-## 10. Quy trình chẩn đoán từ request đến LDAP entry
+## 10. Diagnostic Workflow from Request to LDAP Entry
 
 ```mermaid
 flowchart TD
-    A["save(entity) không như dự kiến"] --> B["Xác định ý định CREATE hay UPDATE"]
+    A["save(entity) behaves unexpectedly"] --> B["Determine intent: CREATE or UPDATE"]
     B --> C{"@Id DN null / isNew?"}
-    C -->|Mới| D["Nhánh CREATE"]
-    C -->|Cũ| E["Nhánh UPDATE"]
-    D --> F{"Tính được DN?"}
-    F -->|Không| G["@DnAttribute / base / RDN"]
-    F -->|Có| H{"DN đã tồn tại?"}
-    H -->|Có| I["Xem lỗi 68, kiểm tra request trùng"]
-    H -->|Không| J["Kiểm tra parent/schema/ACL"]
-    E --> K{"DN mục tiêu tồn tại?"}
-    K -->|Không| L["Xem lỗi 32, base hoặc DN sai"]
-    K -->|Có| M["Kiểm tra field mapping / rename / ACL"]
-    J --> N["Đọc lại entry trên node phù hợp"]
+    C -->|New| D["CREATE branch"]
+    C -->|Existing| E["UPDATE branch"]
+    D --> F{"Can DN be computed?"}
+    F -->|No| G["@DnAttribute / base / RDN"]
+    F -->|Yes| H{"Does DN already exist?"}
+    H -->|Yes| I["Check code 68, duplicate requests"]
+    H -->|No| J["Check parent/schema/ACL"]
+    E --> K{"Does target DN exist?"}
+    K -->|No| L["Check code 32, wrong base or DN"]
+    K -->|Yes| M["Check field mapping / rename / ACL"]
+    J --> N["Re-read entry on appropriate node"]
     M --> N
 ```
 
-Các bước thực tế:
+Practical steps:
 
-1. **Ghi nhận ý định:** API đang thực hiện create hay update? Một tên method `save` chung không nói lên ý định nghiệp vụ.
-2. **Ghi nhận entity state trước lời gọi:** `getDn()==null` hay không; có implements `Persistable` và `isNew()` là gì?
-3. **Tính DN mục tiêu:** đối chiếu `ContextSource.base`, `@Entry.base` và các `@DnAttribute`. Không ghi credential vào log.
-4. **Kiểm tra route:** repository có thật là `SimpleLdapRepository` mặc định? Có custom repository fragment override `save` không?
-5. **Kiểm tra directory:** dùng lookup/findById ở **đúng endpoint và DN**, đồng thời kiểm tra parent OU.
-6. **Đọc exception chain:** LDAP result code, tên attribute/entry và lỗi nguồn.
-7. **Kiểm tra mapping:** các field được lưu, `@Transient`, `objectClass` và DN field có bị thay đổi không.
-8. **Đọc lại trạng thái sau thao tác:** ưu tiên writable server hoặc node có cơ chế read-after-write phù hợp; không kết luận từ replica còn trễ.
-9. **Viết integration test tái hiện:** test cả nhánh thành công và nhánh sai trước khi sửa code.
+1. **Identify intent:** is the API performing a create or an update? A generic `save` name does not capture business intent.
+2. **Inspect entity state before the call:** is `getDn()==null`? Does it implement `Persistable`, and what does `isNew()` return?
+3. **Compute the target DN:** compare `ContextSource.base`, `@Entry.base`, and `@DnAttribute` fields. Never log credentials.
+4. **Verify routing:** is the repository truly the default `SimpleLdapRepository`? Does any custom fragment override `save`?
+5. **Inspect the directory:** run `lookup`/`findById` on the **exact endpoint and DN**, and check the parent OU.
+6. **Read the exception chain:** LDAP result code, entry/attribute names, and root cause.
+7. **Inspect mapping:** persisted fields, `@Transient`, `objectClass`, and whether DN fields changed.
+8. **Re-read state after the operation:** prefer a writable server or a node with suitable read-after-write semantics; do not draw conclusions from a lagging replica.
+9. **Write a reproducing integration test:** cover both the success path and the failure path before changing production code.
 
-### 10.1. Log nào nên bổ sung?
+### 10.1. What Logs Should Be Added?
 
-Một log vận hành an toàn có thể chứa:
+A safe operational log might include:
 
 ```text
 level=INFO operation=ldap.person.save
@@ -571,29 +571,29 @@ targetOu=people expectedUid=lan
 outcome=FAILED reason=entry_not_found
 ```
 
-Không ghi password bind, toàn bộ payload nhân sự, raw TLS secret hay diagnostic nhạy cảm. DN hoặc `uid` vẫn có thể là dữ liệu cá nhân; chỉ log khi chính sách cho phép và hạn chế thời gian lưu, quyền truy cập.
+Never log bind passwords, full employee payloads, raw TLS secrets, or sensitive diagnostics. DNs or `uid` values may still constitute personal data; log them only when policy permits and restrict retention and access.
 
-Với môi trường kiểm thử, có thể tạm bật log ở các package `org.springframework.data.ldap` và `org.springframework.ldap` hoặc quan sát thao tác LDAP bằng test double/instrumentation. Không nên phụ thuộc **một câu log ở một version** để quyết định nhánh; xác minh từ hành vi và API.
+In test environments, you can temporarily enable logging for `org.springframework.data.ldap` and `org.springframework.ldap` or observe LDAP calls via test doubles/instrumentation. Do not rely on **one log line in a single version** to infer branching; verify from actual behavior and APIs.
 
-## 11. Khi cần thao tác rõ ý định: LdapTemplate.create và update
+## 11. When Clear Operational Intent Is Needed: `LdapTemplate.create` and `update`
 
-Nếu API của hệ thống phân biệt rất rõ `POST /employees` và `PATCH /employees/{uid}`, cách an toàn là gọi **API tường minh** thay vì để `save` suy ra từ trạng thái object nhập vào.
+If your system API clearly distinguishes `POST /employees` from `PATCH /employees/{uid}`, the safest pattern is calling **explicit APIs** rather than letting `save` guess from incoming object state.
 
-`LdapTemplate` có các phương thức ODM:
+`LdapTemplate` provides ODM methods:
 
 ```java
-ldapTemplate.create(entity);  // Bắt buộc tạo entry mới.
-ldapTemplate.update(entity);  // Bắt buộc cập nhật entry đã tồn tại.
+ldapTemplate.create(entity);  // Forces creating a new entry.
+ldapTemplate.update(entity);  // Forces updating an existing entry.
 ```
 
-Chúng có quy tắc rõ hơn:
+Their contracts are much clearer:
 
-- `create` yêu cầu entry chưa tồn tại; nếu field `@Id` được gán thì dùng DN đó, nếu chưa được gán có thể tính DN từ `@DnAttribute` khi metadata đủ.
-- `update` yêu cầu entry đã tồn tại; nếu DN được tính ra thay đổi theo `@DnAttribute`, có thể dẫn đến move/rename theo mô hình ODM.
-- Không có API nào tự biến LDAP thành transaction ACID hoặc bỏ qua schema/ACL.
-- Với thay đổi chọn lọc một thuộc tính hay một giá trị đa trị, cân nhắc `modifyAttributes`.
+- `create` requires the entry not to exist; if `@Id` is set it uses that DN, otherwise it computes the DN from `@DnAttribute` when metadata suffices.
+- `update` requires the entry to exist; if the computed DN changes via `@DnAttribute`, it can trigger an ODM move/rename.
+- Neither API turns LDAP into an ACID transaction or bypasses schema/ACLs.
+- For selective edits to one attribute or multi-valued item, consider `modifyAttributes`.
 
-### 11.1. Service với hai method có hợp đồng rõ ràng
+### 11.1. Service with Two Methods Having Clear Contracts
 
 ```java
 import javax.naming.Name;
@@ -625,8 +625,8 @@ public class PersonDirectoryService {
             uid, fullName, surname, email
         );
 
-        // DN sẽ được ODM tính từ @DnAttribute + @Entry.
-        // Không tự đánh dấu đã tồn tại bằng một @Id giả.
+        // DN will be computed by ODM from @DnAttribute + @Entry.
+        // Do not artificially mark as existing with a synthetic @Id.
         ldapTemplate.create(person);
     }
 
@@ -653,11 +653,11 @@ class PersonMissingException extends RuntimeException {
 }
 ```
 
-Mã là ví dụ về **điều phối create/update**, không phải endpoint production hoàn chỉnh. Cần validate `uid`/email, giới hạn OU, phân quyền người gọi, có chính sách trường bất biến và xử lý duplicate/race.
+This code demonstrates **create/update orchestration**, not a complete production endpoint. You still need `uid`/email validation, OU restrictions, caller authorization, immutable-field policies, and duplicate/race handling.
 
-**DN builder** bảo vệ cấu trúc DN khỏi chuỗi RDN sai cú pháp. Nhưng một UID hợp lệ về cú pháp vẫn có thể không được phép tạo/sửa theo nghiệp vụ. Không cho phép người dùng tùy ý chọn DN của entry khác.
+**DN builders** protect DN structure against syntactically invalid RDN strings. However, a syntactically valid UID may still be unauthorized for create/modify under business rules. Never allow users to arbitrarily pick another entry's DN.
 
-### 11.2. Khi chỉ cập nhật mail, dùng ModificationItem có thể rõ hơn
+### 11.2. When Updating Only `mail`, `ModificationItem` Can Be Clearer
 
 ```java
 import javax.naming.Name;
@@ -683,11 +683,11 @@ public void replaceEmail(
 }
 ```
 
-Method này gửi thao tác thay đúng thuộc tính `mail`, không xây lại toàn bộ entity và không động tới `uid`/DN. Tuy nhiên, **đây vẫn là một LDAP Modify request có thể lỗi**, và không ngăn một writer khác sửa mail ngay trước/sau nó. Nếu yêu cầu update có điều kiện phiên bản, cần cơ chế kiểm tra tại server như LDAP Assertion Control khi hỗ trợ.
+This method sends an operation replacing only the `mail` attribute without rebuilding the whole entity or touching `uid`/DN. However, **this is still an LDAP Modify request that can fail**, and it does not block another writer from editing `mail` right before or after it. If conditional versioned updates are required, use a server-side check such as the LDAP Assertion Control where supported.
 
-## 12. Không dùng read-before-save như upsert nguyên tử
+## 12. Never Use Read-Before-Save as an Atomic Upsert
 
-Một cách xử lý tưởng hợp lý:
+A seemingly reasonable pattern:
 
 ```java
 if (repository.existsById(dn)) {
@@ -697,7 +697,7 @@ if (repository.existsById(dn)) {
 }
 ```
 
-Tuy nhiên, **kiểm tra tồn tại** và **save** là hai thao tác độc lập:
+However, **checking existence** and **saving** are two independent operations:
 
 ```mermaid
 sequenceDiagram
@@ -711,42 +711,42 @@ sequenceDiagram
     D-->>A: entryAlreadyExists (68)
 ```
 
-Do đó, `existsById` có thể giúp trả lỗi nghiệp vụ dễ hiểu, nhưng **không khóa DN**. LDAP server mới là nơi quyết định request tạo có hợp lệ không. Khi hai writer cùng create:
+Thus, `existsById` can help return friendlier domain errors, but **it does not lock the DN**. Only the LDAP server decides whether a create request succeeds. When two writers create concurrently:
 
-- Một request có thể thành công.
-- Request còn lại nhận lỗi trùng DN.
-- Không nên tự động chuyển lỗi trùng thành overwrite nếu chưa có chính sách rõ.
+- One request may succeed.
+- The other receives a duplicate-DN error.
+- Never automatically convert duplicate errors into overwrites without an explicit policy.
 
-Nếu mục tiêu là “đảm bảo entry có trạng thái X”, cần thiết kế quy tắc đối soát, retry có giới hạn và kiểm tra xung đột. Với nghiệp vụ đòi điều kiện chặt, LDAP Assertion Control (RFC 4528) có thể áp dụng cho một số operation nếu directory hỗ trợ; nó không phải transaction đa entry.
+If the goal is "ensure the entry reaches state X", design reconciliation rules, bounded retries, and conflict checks. For workflows requiring strict preconditions, LDAP Assertion Control (RFC 4528) applies to individual operations if supported by the directory; it is not a multi-entry transaction.
 
-## 13. Concurrency và stale entity khi update
+## 13. Concurrency and Stale Entities on Update
 
-Giả sử hai dịch vụ đọc Lan:
+Suppose two services read Lan:
 
 ```text
-Ban đầu:
+Initial state:
   mail = lan@example.org
   description = Developer
 ```
 
-Writer A đổi `mail`, writer B đổi `description` dựa trên snapshot trước đó. Nếu hai bên cùng lưu entity với các field được quản lý theo dữ liệu cũ, tùy chiến lược diff và trạng thái LDAP, một cập nhật có thể làm mất kết quả của cập nhật kia.
+Writer A changes `mail` while Writer B changes `description` based on the earlier snapshot. If both save entities managing fields from stale state, depending on the diff strategy and LDAP state, one update can silently clobber the other.
 
-Không thể mặc định `save` tự bảo vệ khỏi **lost update** như một câu update có điều kiện version. LDAP không tự có optimistic locking giống JPA chỉ vì Spring Data có cùng interface repository.
+You cannot assume `save` protects against **lost updates** like a version-checked SQL update. LDAP does not automatically acquire JPA-style optimistic locking simply because Spring Data exposes a similar repository interface.
 
-Các cách giảm rủi ro:
+Ways to reduce risk:
 
-- **Tối thiểu hóa phạm vi update:** dùng `modifyAttributes` cho đúng attribute hoặc giá trị.
-- **Thiết kế field tham gia DN là bất biến** khi không có workflow rename.
-- **Dùng điều kiện tại server** nếu LDAP hỗ trợ Assertion Control (RFC 4528).
-- **Giới hạn writer và xác định conflict policy**, đặc biệt với nhóm và thuộc tính đa trị.
-- **Đọc lại sau update** từ node phù hợp và có đối soát khi request mất response.
-- **Không retry write vô hạn** khi chưa biết server đã áp dụng request hay chưa.
+- **Minimize update scope:** use `modifyAttributes` for the exact attribute or value.
+- **Make DN-participating fields immutable** outside dedicated rename workflows.
+- **Use server-side preconditions** if LDAP supports Assertion Control (RFC 4528).
+- **Restrict writers and define conflict policies**, especially for groups and multi-valued attributes.
+- **Re-read after update** from an appropriate node and reconcile when a response is lost.
+- **Never retry writes indefinitely** without knowing whether the server already applied the request.
 
-Một transaction bù trừ Spring LDAP cũng không đem lại snapshot isolation hay ACID xuyên nhiều entry. Kết quả sau lỗi mạng có thể chưa xác định với client.
+A compensating Spring LDAP transaction does not provide snapshot isolation or multi-entry ACID semantics either. Outcomes after a network failure remain indeterminate to the client.
 
-## 14. Kiểm thử unit: chứng minh ý định service
+## 14. Unit Testing: Proving Service Intent
 
-Unit test phù hợp để chứng minh **service gọi đúng API** và không chọn nhánh do payload tự đoán. Ví dụ với Mockito:
+Unit tests are useful to prove **the service invokes the right API** rather than guessing paths from payloads. Example with Mockito:
 
 ```java
 import static org.mockito.Mockito.*;
@@ -781,15 +781,15 @@ class PersonDirectoryServiceTest {
 }
 ```
 
-Test này chứng minh luồng service **có gọi `LdapTemplate.create`**, nhưng **không kiểm tra** DN ODM tạo ra có đúng, schema có chấp nhận entry, hoặc server có thật sự tạo entry hay không.
+This test proves the service flow **calls `LdapTemplate.create`**, but **does not verify** whether the ODM-computed DN is right, whether the schema accepts the entry, or whether the server creates the entry.
 
-Để kiểm tra `changeEmail`, có thể mock `findById` trả về entity có `dn`, rồi verify `template.update` và email mới. Tuy nhiên, thử nghiệm nhánh create/update của **`SimpleLdapRepository.save`** cần kiểm thử repository với cấu hình thật, không chỉ mock chính repository.
+To test `changeEmail`, you can mock `findById` returning an entity with a `dn`, then verify `template.update` and the updated email. However, testing the create/update branching of **`SimpleLdapRepository.save`** requires testing the real configured repository, not mocking the repository itself.
 
-## 15. Kiểm thử tích hợp: phân biệt create/update và kiểm tra entry thật
+## 15. Integration Testing: Distinguishing Create/Update and Verifying Real Entries
 
-Một integration test nên dùng LDAP server riêng (nhúng hoặc container), schema chấp nhận `inetOrgPerson`, account test có quyền CRUD và dữ liệu tách khỏi production.
+An integration test should use a dedicated LDAP server (embedded or containerized) with a schema accepting `inetOrgPerson`, a test account with CRUD permissions, and data isolated from production.
 
-### 15.1. Fixture LDIF
+### 15.1. LDIF Fixture
 
 ```ldif
 dn: dc=example,dc=org
@@ -813,9 +813,9 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Nếu test directory đã có base DN hoặc OU tương ứng, không nạp trùng. Mỗi test tạo thêm entry với UID **duy nhất** để tránh tác động lẫn nhau và dọn entry sau khi test.
+If the test directory already contains the base DN or OU, do not load duplicates. Have each test create entries with a **unique** UID to prevent cross-test interference and clean up entries afterward.
 
-### 15.2. Test create khi DN ban đầu null
+### 15.2. Testing Create When Initial DN Is Null
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -863,11 +863,11 @@ class PersonSaveIntegrationTest {
 }
 ```
 
-Bài test xác nhận **kết quả thực tế** thay vì chỉ xem `save` không ném exception. Với Spring Data LDAP/ODM phù hợp, `@DnAttribute` giúp tính DN khi create; `@Id` được gán sau khi tạo. Test cần profile `ldap-test` đúng endpoint, schema và bean repository.
+This test verifies **actual persisted results** rather than only checking that `save` throws no exception. With matching Spring Data LDAP/ODM setup, `@DnAttribute` computes the DN on create and `@Id` is populated afterward. The test requires the `ldap-test` profile with the right endpoint, schema, and repository beans.
 
-### 15.3. Test update từ entry đã được load
+### 15.3. Testing Update on an Already-Loaded Entry
 
-Có thể bổ sung trong cùng test class một phương thức:
+You can add another test method to the same test class:
 
 ```java
 @Test
@@ -895,32 +895,32 @@ void loadedEntryIsUpdatedRatherThanCreatedAgain() {
 }
 ```
 
-Ở đây, load từ directory bảo đảm entity có DN. Test cho thấy trường hợp **update thuộc tính nhưng giữ nguyên DN**. Muốn kiểm tra rename, cần tạo test riêng thay đổi `uid` và quan sát cả DN cũ/mới.
+Here, loading from the directory ensures the entity carries its DN. The test demonstrates **updating an attribute while keeping the DN unchanged**. To test renaming, write a separate test modifying `uid` and observing both old and new DNs.
 
-**Điều kiện:** hai test được đặt trong cùng class `PersonSaveIntegrationTest`, sử dụng cùng field `repository`. Chỉ dùng thư mục test riêng; không chạy thao tác tạo/xóa trên directory production.
+**Preconditions:** both tests belong in the same `PersonSaveIntegrationTest` class sharing the `repository` field. Use only a dedicated test directory; never execute create/delete operations on a production directory.
 
-### 15.4. Các ca âm bản không được bỏ qua
+### 15.4. Negative Cases You Must Not Skip
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expectation |
 |---|---|---|
-| Non-null DN nhưng entry chưa tồn tại | Gán DN của `it-unknown` rồi `save` | Nhánh update; lỗi không tìm thấy theo triển khai. |
-| Null DN nhưng UID đã có | Dựng entity mới với UID trùng `lan` | Nhánh create; lỗi trùng DN (thường mã 68). |
-| Không có cấu hình tính DN | `dn=null`, `@DnAttribute` thiếu hoặc sai | Không thể tạo tên entry; exception mapping/argument. |
-| Thay field tham gia DN | Tải entry rồi đổi `uid` | Kiểm tra có move/rename, DN cũ/mới và tham chiếu. |
-| Schema thiếu `sn` | Create `inetOrgPerson` không có required attribute | Server từ chối do schema (thường mã 65). |
-| Reader account thử modify | Account chỉ có quyền đọc | Server từ chối theo ACL (thường mã 50). |
-| Wrong base DN | Cấu hình base và `@Entry(base)` không khớp | Không tạo/cập nhật đúng cây hoặc báo DN không tồn tại. |
-| Mất kết nối sau khi gửi create/update | Mô phỏng network fault trên directory test | Outcome có thể chưa rõ; đọc lại trước khi retry. |
-| Dữ liệu không có `mail` | Mapper/ACL không trả thuộc tính | Không tự coi thành công là đã có email đúng. |
-| Hai request cùng create một UID | Gửi đồng thời tới cùng directory | Chỉ một DN có thể tồn tại; xác minh cách xử lý lỗi trùng. |
+| Non-null DN when entry does not exist | Set DN of `it-unknown` and call `save` | Update branch; entry-not-found error per implementation. |
+| Null DN when UID already exists | Build new entity with UID colliding with `lan` | Create branch; duplicate DN error (usually code 68). |
+| Missing DN calculation metadata | `dn=null`, missing or wrong `@DnAttribute` | Cannot build entry name; mapping/argument exception. |
+| Modifying a DN-participating field | Load entry and change `uid` | Verify whether move/rename happens, old/new DNs, and references. |
+| Schema missing `sn` | Create `inetOrgPerson` without required attribute | Server rejects due to schema (usually code 65). |
+| Reader account attempts modify | Read-only account | Server rejects per ACL (usually code 50). |
+| Wrong base DN | Mismatched connection base and `@Entry(base)` | Fails to create/update in the right tree or reports missing DN. |
+| Connection drop after sending create/update | Simulate network fault on test directory | Outcome may be unknown; re-read before retrying. |
+| Missing `mail` in data | Mapper/ACL withholds attribute | Do not treat success as proof that email matched. |
+| Two requests concurrently creating one UID | Send concurrently to the same directory | Only one DN can exist; verify duplicate error handling. |
 
-**Test kết nối/credential/sửa entry phải chạy trong môi trường cô lập.** Không dùng directory production để tạo entry có UID thử nghiệm hoặc mô phỏng race.
+**Connectivity, credential, and entry-modification tests must run in isolated environments.** Never use a production directory to create test-UID entries or simulate races.
 
-## 16. Case study: API “cập nhật email” lại tạo người khác
+## 16. Case Study: "Update Email" API Creates Another Person Instead
 
-### 16.1. Mô tả sự cố
+### 16.1. Incident Description
 
-API nhận JSON:
+The API receives JSON:
 
 ```json
 {
@@ -929,103 +929,103 @@ API nhận JSON:
 }
 ```
 
-Nhưng nghiệp vụ nói “cập nhật email của Lan” tại DN `uid=lan,ou=people`. Service sai thiết kế dựng một `PersonEntry` mới từ JSON, để `dn=null` và gọi `repository.save(incoming)`.
+Yet the business requirement is "update Lan's email" at DN `uid=lan,ou=people`. A poorly designed service instantiates a fresh `PersonEntry` from the JSON, leaves `dn=null`, and calls `repository.save(incoming)`.
 
-Nếu mapping tính DN từ `uid=lan-new`, repository xem entity **mới** và có thể **tạo entry mới** ở `uid=lan-new,ou=people` — miễn là schema, các required attributes và ACL cho phép.
+If the mapping computes the DN from `uid=lan-new`, the repository treats the entity as **new** and **creates a new entry** at `uid=lan-new,ou=people` — as long as schema, required attributes, and ACLs allow it.
 
-Vấn đề không phải “save tự nhân bản người”; vấn đề là service đã **mất DN của resource mục tiêu** và cho phép input ngoài thay đổi thuộc tính tạo DN.
+The issue is not that "`save` clones people"; the issue is that the service **lost the target resource's DN** and allowed external input to alter the DN-forming attribute.
 
-### 16.2. Thiết kế sửa
+### 16.2. Fix Design
 
-- Lấy `uid` mục tiêu từ đường dẫn/identity đã xác minh, không dùng field định danh tùy ý trong PATCH body.
-- Dựng DN mục tiêu an toàn bằng `LdapNameBuilder`, hoặc lookup theo danh tính thật được ứng dụng kiểm soát.
-- Dùng `repository.findById(dn)` rồi chỉ cập nhật `mail`; hoặc dùng `modifyAttributes` trên đúng DN.
-- Khóa khả năng đổi `uid` trong endpoint sửa email. Nếu cần rename, thiết kế một nghiệp vụ độc lập có kiểm soát liên kết group/manager.
-- Ghi audit `intent=UPDATE_MAIL`, DN mục tiêu theo chính sách log và kết quả xác minh.
-- Viết regression test xác nhận **không có entry mới** và chỉ `mail` của Lan đổi.
+- Obtain the target `uid` from the verified URL path or authenticated identity, not from an arbitrary identifier field in the PATCH body.
+- Build the target DN safely with `LdapNameBuilder`, or look up by a controlled identity managed by the application.
+- Call `repository.findById(dn)` and update only `mail`; or call `modifyAttributes` on the exact DN.
+- Lock down `uid` changes on the email-update endpoint. If renames are required, design a separate workflow that manages group/manager links.
+- Emit an audit record with `intent=UPDATE_MAIL`, policy-compliant target DN, and verification outcome.
+- Write a regression test proving **no new entry is created** and only Lan's `mail` changes.
 
-Trường hợp này minh họa rõ rằng lỗi “create thay vì update” thường xuất phát từ **hợp đồng API và mapping entity**, không chỉ từ framework.
+This case clearly shows that "create instead of update" bugs usually originate in **API contracts and entity mapping**, not solely in the framework.
 
-## 17. Những nhận định sai thường gặp
+## 17. Common Misconceptions
 
-**“`save` là upsert nên ID có hay không không quan trọng.”** Sai. Repository có logic xác định entity mới; create và update có yêu cầu khác nhau.
+**"`save` is an upsert, so whether ID is set does not matter."** False. The repository decides whether an entity is new; create and update have different preconditions.
 
-**“Đã có `uid` thì Spring biết entry tồn tại.”** Sai. `uid` là LDAP attribute, còn `@Id` ánh xạ DN. Nếu không có cơ chế tìm/đối chiếu riêng, `save` không tự tra `uid`.
+**"Because `uid` is populated, Spring knows the entry already exists."** False. `uid` is an LDAP attribute, whereas `@Id` maps the DN. Without explicit lookup/reconciliation logic, `save` never queries by `uid`.
 
-**“Gán DN cho entity mới giúp create an toàn hơn.”** Chưa chắc. Với repository mặc định, DN khác null có thể khiến `save` đi nhánh update.
+**"Setting a DN on a new entity makes create safer."** Not necessarily. On default repositories, a non-null DN causes `save` to take the update branch.
 
-**“Không gán DN khi update thì framework biết người theo uid.”** Sai. Entity mới với DN null có thể bị tạo tại DN tính được, rồi gặp trùng hoặc tạo entry khác.
+**"Omitting the DN on update lets the framework identify the person by uid."** False. A new entity with a null DN may be created at the computed DN, triggering a collision or creating another entry.
 
-**“`@DnAttribute` chỉ là tiện ích đọc tên.”** Không đầy đủ. Với `index` thích hợp, nó còn tham gia tính DN và có thể làm update đổi vị trí entry.
+**"`@DnAttribute` is only a convenience for reading the name."** Incomplete. With a suitable `index`, it also computes DNs and can cause updates to move entries.
 
-**“Thay email bằng repository.save chắc chắn chỉ gửi một ModificationItem mail.”** Không thể bảo đảm như vậy cho mọi entity; ODM update có thể đọc/diff nhiều thuộc tính mapping.
+**"Updating email via `repository.save` guarantees only one `mail` `ModificationItem` is sent."** Cannot be assumed for every entity; ODM updates may read/diff multiple mapped attributes.
 
-**“Update trả thành công nghĩa là mọi replica đã thấy ngay.”** Sai. Replication lag và cache có thể khiến search sau đó đọc dữ liệu cũ.
+**"A successful update means every replica sees it immediately."** False. Replication lag and caches can cause subsequent searches to read stale data.
 
-**“Exception 32 nghĩa là người không tồn tại nên gọi create.”** Không đủ căn cứ. DN/base/parent hoặc endpoint có thể sai.
+**"Exception 32 means the person does not exist, so call create immediately."** Unjustified. Base DN, parent OU, or target endpoint may be wrong.
 
-**“Gặp exception mạng thì cứ gọi lại save.”** Nguy hiểm. Request trước có thể đã được áp dụng; retry cần xác định trạng thái sau lỗi.
+**"If a network exception happens, just call `save` again."** Dangerous. The prior request may already have applied; retries must verify state after the error.
 
-**“@Transactional giúp rollback mọi thao tác LDAP như JPA.”** Sai. Spring LDAP có cơ chế giao dịch bù trừ với giới hạn riêng, không phải transaction ACID đa entry.
+**"`@Transactional` rolls back all LDAP operations just like JPA."** False. Spring LDAP provides compensating transactions with distinct limitations, not multi-entry ACID transactions.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 – Dự đoán nhánh save
+### Exercise 1 – Predicting `save` Branching
 
-Với `SimpleLdapRepository` mặc định và entity không implement `Persistable`, hãy dự đoán create hay update cho bốn tình huống: `dn=null`/`uid=lan`; `dn=uid=lan,ou=people`/entry không tồn tại; `dn` có nhưng entry thực tế tồn tại; `dn=null`/`uid` trùng DN đã có. Nêu LDAP error code có thể gặp.
+With default `SimpleLdapRepository` and an entity not implementing `Persistable`, predict create vs. update for four cases: `dn=null`/`uid=lan`; `dn=uid=lan,ou=people`/entry does not exist; `dn` present and entry actually exists; `dn=null`/`uid` colliding with an existing DN. List the LDAP error codes that may occur.
 
-### Bài 2 – Sửa entity ODM
+### Exercise 2 – Fixing an ODM Entity
 
-Một entity có `@Id Name dn` và `@Attribute(name="uid") String uid`, nhưng `save` với `dn=null` báo không tính được DN. Hãy bổ sung `@DnAttribute` phù hợp với `@Entry(base="ou=people")` và giải thích cách tính tên cho một entry mới.
+An entity has `@Id Name dn` and `@Attribute(name="uid") String uid`, but `save` with `dn=null` fails saying the DN cannot be computed. Add `@DnAttribute` consistent with `@Entry(base="ou=people")` and explain how the name is computed for a new entry.
 
-### Bài 3 – Chẩn đoán rename ngoài ý muốn
+### Exercise 3 – Diagnosing an Accidental Rename
 
-Một service load Lan, thay cả `uid` và `mail`, rồi `save`. Sau đó tìm `uid=lan` tại DN cũ không thấy. Hãy giải thích vai trò của `@DnAttribute(index=...)`, cách tìm DN mới, và tại sao group `member=LanDNCũ` cần được kiểm tra.
+A service loads Lan, changes both `uid` and `mail`, and calls `save`. Afterward, looking up `uid=lan` at the old DN finds nothing. Explain the role of `@DnAttribute(index=...)`, how to find the new DN, and why group `member=OldLanDN` references must be audited.
 
-### Bài 4 – Phân biệt create/update tường minh
+### Exercise 4 – Explicit Create/Update Separation
 
-Thiết kế `POST /employees` và `PATCH /employees/{uid}/email` dùng `LdapTemplate.create`, `LdapTemplate.update` hoặc `modifyAttributes` phù hợp. Nêu các validation và authorization bắt buộc.
+Design `POST /employees` and `PATCH /employees/{uid}/email` using `LdapTemplate.create`, `LdapTemplate.update`, or `modifyAttributes` appropriately. State the required validations and authorization checks.
 
-### Bài 5 – Kiểm thử trạng thái thực
+### Exercise 5 – Testing Real Directory State
 
-Viết hai integration test: tạo entry mới từ `dn=null` với UID duy nhất và xác minh DN được gán; load entry đó, đổi `mail`, `save` và xác minh DN không đổi. Bổ sung test lỗi duplicate và non-null DN không tồn tại.
+Write two integration tests: create a new entry from `dn=null` with a unique UID and verify the assigned DN; load that entry, update `mail`, call `save`, and verify the DN stays unchanged. Add negative tests for duplicates and non-existent non-null DNs.
 
-### Bài 6 – Tình huống đồng thời
+### Exercise 6 – Concurrency Scenario
 
-Hai request cùng tạo `uid=hoa` trên một directory. Vì sao `existsById` trước `save` không đủ? Cần xử lý response nào từ LDAP server, và khi nào có thể coi request thứ hai đã đạt trạng thái mong muốn?
+Two requests concurrently create `uid=hoa` on one directory. Why is `existsById` before `save` insufficient? Which LDAP server response must be handled, and when can the second request consider the desired state achieved?
 
-### Bài 7 – Sửa API tạo entry ngoài ý muốn
+### Exercise 7 – Fixing an Endpoint That Creates Entries Unexpectedly
 
-Một PATCH body có cả `uid` và `email`; service dựng một entity mới, không gán DN, gọi `save`. Hãy đề xuất luồng dùng DN từ path và một chiến lược ngăn chỉnh sửa field RDN không mong muốn.
+A PATCH body includes both `uid` and `email`; the service constructs a new entity without setting DN and calls `save`. Propose a flow using the DN from the URL path and a strategy to prevent unwanted RDN field edits.
 
-## 19. Checklist nhanh khi debug save
+## 19. Quick Checklist When Debugging `save`
 
-| Kiểm tra | Đã xác minh điều gì? |
+| Check | What Did It Verify? |
 |---|---|
-| Ý định API là CREATE hay UPDATE? | Không để tên `save` che mất nghiệp vụ. |
-| Entity có implements `Persistable`? | Nếu có, kiểm tra `isNew()` và cách quản lý trạng thái. |
-| `@Id` có null hay không trước khi save? | Gợi ý nhánh create/update. |
-| Đúng annotation `org.springframework.ldap.odm.annotations.Id`? | Tránh import nhầm annotation Spring Data/JPA. |
-| `@Entry(base)` và `ContextSource.base` khớp? | DN mục tiêu không lệch nhánh. |
-| `@DnAttribute(index)` có phù hợp? | DN tính ra đúng RDN/OU, không move ngoài ý muốn. |
-| `objectClass`, `cn`, `sn` hợp schema? | Create/update được server chấp nhận. |
-| Account bind có quyền tương ứng? | ACL có thể khác nhau cho add/modify/rename. |
-| Có dùng endpoint LDAP đúng không? | Tránh đọc replica khác hoặc nhầm môi trường. |
-| Có custom repository fragment override save không? | Không giả định repository luôn là bản mặc định. |
-| Có thao tác với field đa trị không? | Tránh thay cả tập khi chỉ cần sửa một giá trị. |
-| Có reader/writer khác cập nhật đồng thời? | Không bỏ qua race và mất response. |
-| Có integration test đọc lại bằng DN thật? | Xác minh trạng thái directory thay vì tin object Java. |
-| Log không lộ credential và dữ liệu nhạy cảm? | Đáp ứng yêu cầu bảo mật. |
+| Is API intent CREATE or UPDATE? | Do not let the name `save` obscure business semantics. |
+| Does the entity implement `Persistable`? | If so, inspect `isNew()` and state management. |
+| Is `@Id` null or non-null before `save`? | Indicates create vs. update branch. |
+| Using `org.springframework.ldap.odm.annotations.Id`? | Avoids accidentally importing Spring Data/JPA `@Id`. |
+| Do `@Entry(base)` and `ContextSource.base` align? | Ensures target DN does not hit the wrong branch. |
+| Are `@DnAttribute(index)` annotations right? | Computed DN matches RDN/OU without unintended moves. |
+| Do `objectClass`, `cn`, `sn` satisfy the schema? | Server accepts create/update. |
+| Does the bind account have matching rights? | ACLs may differ for add/modify/rename. |
+| Using the right LDAP endpoint? | Avoids reading stale replicas or the wrong environment. |
+| Does a custom repository fragment override `save`? | Do not assume the repository is always default. |
+| Touching multi-valued fields? | Avoid replacing the entire set when editing one value. |
+| Are other readers/writers updating concurrently? | Account for races and lost responses. |
+| Integration test re-reading by real DN? | Proves directory state instead of trusting Java objects. |
+| Do logs exclude credentials and sensitive data? | Meets security requirements. |
 
-## 20. Kết luận và tài liệu tham khảo
+## 20. Conclusion and References
 
-Điểm mấu chốt khi chẩn đoán **`save` tạo entry mới hoặc cập nhật khác dự kiến** là tách ba quyết định: **repository chọn create hay update**, **ODM xác định DN từ `@Id`/`@DnAttribute`**, và **LDAP server chấp nhận hay từ chối thao tác** dựa trên tồn tại, schema và ACL.
+The key when diagnosing **`save` creating new entries or updating unexpectedly** is separating three decisions: **the repository choosing create vs. update**, **ODM resolving the DN from `@Id`/`@DnAttribute`**, and **the LDAP server accepting or rejecting the operation** based on existence, schema, and ACLs.
 
-Với repository LDAP mặc định, DN null thường khiến `save` đi nhánh create, DN khác null thường khiến đi nhánh update, trừ khi logic xác định entity mới được tùy chỉnh (ví dụ `Persistable.isNew()`). `save` không tự trở thành upsert theo `uid`. Khi ý định nghiệp vụ rõ ràng, dùng `LdapTemplate.create`, `update` hoặc `modifyAttributes` có thể giảm nhầm lẫn; luôn kiểm thử trạng thái thật trên directory và có quy trình xử lý lỗi DN/trùng/sửa ngoài ý muốn.
+With default LDAP repositories, a null DN sends `save` down the create branch and a non-null DN sends it down the update branch, unless new-entity detection is customized (e.g., `Persistable.isNew()`). `save` never automatically becomes an upsert by `uid`. When business intent is explicit, using `LdapTemplate.create`, `update`, or `modifyAttributes` reduces ambiguity; always test real state against a directory and maintain clear handling for DN, duplicate, and unintended-edit errors.
 
-Tài liệu đối chiếu theo phiên bản:
+Version-specific reference documentation:
 
-- [Spring Data LDAP – Repositories và cấu hình](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
+- [Spring Data LDAP – Repositories and Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
 - [Spring Data LDAP – SimpleLdapRepository API](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html)
 - [Spring Data Commons – Entity State Detection Strategies](https://docs.spring.io/spring-data/ldap/reference/data-commons/is-new-state-detection.html)
 - [Spring LDAP – Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html)

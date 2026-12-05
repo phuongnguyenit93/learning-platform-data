@@ -1,26 +1,26 @@
-# Vai trò của Spring Modulith trong kiến trúc ứng dụng Spring Boot
+# The Role of Spring Modulith in Spring Boot Application Architecture
 
-Spring Boot giúp lập trình viên xây dựng và vận hành ứng dụng Java dựa trên Spring một cách thuận tiện: tự cấu hình nhiều thành phần, quản lý bean qua `ApplicationContext`, cung cấp nền tảng phát triển Web, dữ liệu, bảo mật và tích hợp. Nhưng khi ứng dụng lớn dần, **Spring Boot không tự quyết định ranh giới giữa các nghiệp vụ**. Những package nhìn có vẻ tách biệt vẫn có thể phụ thuộc chéo, truy cập repository của nhau hoặc hình thành vòng phụ thuộc mà hệ thống vẫn biên dịch và chạy được.
+Spring Boot makes it convenient for developers to build and operate Spring-based Java applications: auto-configuring components, managing beans through `ApplicationContext`, and providing a foundation for web, data, security, and integration. Yet as an application grows, **Spring Boot does not automatically enforce boundaries between business domains**. Packages that appear separate can still cross-call, access one another's repositories, or form dependency cycles while the system continues compiling and running.
 
-**Spring Modulith** bổ sung một cách nhìn và bộ công cụ dành cho **modular monolith**: vẫn triển khai một ứng dụng Spring Boot, nhưng chia mã nguồn thành các **application module** có ranh giới, API và quy tắc phụ thuộc có thể diễn đạt và kiểm chứng. Bên cạnh kiểm chứng kiến trúc, Spring Modulith hỗ trợ kiểm thử theo module, giao tiếp bằng sự kiện, quan sát sự kiện và tài liệu hóa cấu trúc để nhóm phát triển duy trì thiết kế khi ứng dụng thay đổi.
+**Spring Modulith** adds a perspective and toolkit built for the **modular monolith**: still deploying one Spring Boot application, while organizing source code into **application modules** whose boundaries, APIs, and dependency rules can be expressed and verified. Alongside architectural verification, Spring Modulith supports module-scoped testing, event communication, event observation, and structural documentation so teams can preserve design integrity as the application evolves.
 
-Bài thuộc chương **Nhập môn** của **SPRING_MODULITH_VERIFICATION_TESTING**. Phạm vi học tập nhấn mạnh kiểm chứng ranh giới bằng `ApplicationModules` và quy tắc dependency, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và tạo **quality gate trong CI** nhằm phát hiện phụ thuộc sai và hồi quy.
+This lesson belongs to the **Introduction** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The learning scope emphasizes boundary verification via `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event, database, and integration testing, and establishing a **CI quality gate** to catch invalid dependencies and regressions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vấn đề kiến trúc mà Spring Modulith giải quyết trong một ứng dụng Spring Boot phát triển lâu dài.
-2. Phân biệt **Spring Boot**, **Spring Modulith**, **application module**, **Spring bean** và **Spring `ApplicationContext`**.
-3. Mô tả cách phân chia ứng dụng theo năng lực nghiệp vụ, xác định API công khai và package nội bộ của module.
-4. Dùng `@ApplicationModule`, `allowedDependencies` và `@NamedInterface` để diễn đạt các hợp đồng kiến trúc khi cần.
-5. Nhận biết vai trò của `ApplicationModules.verify()`, `@ApplicationModuleTest`, `PublishedEvents` và các bài kiểm thử tích hợp.
-6. Giải thích vì sao event giúp giảm kết nối trực tiếp giữa producer và consumer nhưng vẫn đòi hỏi hợp đồng, transaction và xử lý lỗi rõ ràng.
-7. Chọn những phép kiểm tra phù hợp để đưa vào CI, đồng thời nêu được giới hạn của Spring Modulith.
+1. Explain the architectural problem Spring Modulith solves in a long-lived Spring Boot application.
+2. Distinguish **Spring Boot**, **Spring Modulith**, **application modules**, **Spring beans**, and **Spring `ApplicationContext`**.
+3. Describe how to organize an application by business capability and identify a module's public API and internal packages.
+4. Use `@ApplicationModule`, `allowedDependencies`, and `@NamedInterface` to express architectural contracts when needed.
+5. Recognize the roles of `ApplicationModules.verify()`, `@ApplicationModuleTest`, `PublishedEvents`, and integration tests.
+6. Explain why events reduce direct coupling between producers and consumers yet still demand explicit contracts, transactions, and error handling.
+7. Select appropriate checks for CI while recognizing Spring Modulith's limitations.
 
-## 2. Vấn đề của ứng dụng Spring Boot khi mở rộng
+## 2. The Challenge of Scaling a Spring Boot Application
 
-Một ứng dụng ban đầu có vài controller, service và repository thường dễ hiểu. Sau nhiều năm, số lượng nghiệp vụ và người tham gia phát triển tăng lên. Nếu chỉ tổ chức mã theo loại kỹ thuật, cấu trúc có thể như sau:
+An early application with a few controllers, services, and repositories is usually easy to understand. Over several years, business domains and team size grow. When code is organized solely by technical layer, the structure might look like:
 
 ```text
 com.example.shop
@@ -42,44 +42,44 @@ com.example.shop
     └── Payment.java
 ```
 
-Đây là **cách chia package theo lớp kỹ thuật**. Nó không luôn sai: với ứng dụng nhỏ, đơn giản, cấu trúc này có thể đủ. Vấn đề xuất hiện khi nghiệp vụ mở rộng nhưng không còn ranh giới rõ giữa các phần. Một thay đổi ở xử lý đơn hàng có thể gọi trực tiếp `StockRepository` rồi ghi `Payment` vì mọi type đều dễ truy cập.
+This is **packaging by technical layer**. It is not always wrong: for small, straightforward applications, this layout can suffice. Problems arise when business logic expands without clear boundaries between domains. A change in order handling can directly call `StockRepository` and write a `Payment` because every type is readily accessible.
 
-Những dấu hiệu thường gặp:
+Common warning signs include:
 
-- **Phụ thuộc lan rộng:** module đơn hàng biết quá nhiều về entity, repository và bảng dữ liệu của kho.
-- **Chuỗi sửa đổi dài:** đổi một quy tắc thanh toán khiến nhiều phần không liên quan phải được cập nhật.
-- **Phụ thuộc vòng:** đặt hàng gọi kho, kho lại gọi đặt hàng để lấy trạng thái.
-- **Kiểm thử khó khoanh vùng:** muốn kiểm tra một use case phải dựng gần như toàn bộ ứng dụng.
-- **Quy ước chỉ tồn tại trong đầu người:** nhóm nói “không gọi sang package nội bộ” nhưng CI không kiểm tra điều đó.
-- **Hồi quy kiến trúc im lặng:** unit test vẫn xanh vì chúng chỉ xác nhận kết quả các hàm trong những tình huống được viết.
+- **Spreading dependencies:** the order module knows far too much about inventory entities, repositories, and tables.
+- **Long change ripples:** changing one payment rule forces updates across unrelated areas.
+- **Cyclic dependencies:** orders call inventory, and inventory calls back into orders for order status.
+- **Hard-to-isolate tests:** testing one use case requires booting nearly the entire application.
+- **Conventions living only in people's heads:** the team says "don't call internal packages," yet CI never checks it.
+- **Silent architectural regressions:** unit tests stay green because they only verify function outputs in written scenarios.
 
-Spring Modulith tập trung vào việc khiến **ranh giới nghiệp vụ trở thành cấu trúc có thể kiểm chứng trong một ứng dụng Spring Boot**. Nó không bắt buộc ứng dụng phải chuyển thành nhiều microservice để có tính module.
+Spring Modulith focuses on making **business boundaries verifiable structures inside a Spring Boot application**. It does not force an application to split into multiple microservices to achieve modularity.
 
-## 3. Spring Modulith đứng ở đâu trong hệ sinh thái Spring?
+## 3. Where Does Spring Modulith Sit in the Spring Ecosystem?
 
-| Thành phần | Vai trò chính | Không tự bảo đảm |
+| Component | Primary role | Does not guarantee on its own |
 |---|---|---|
-| **Spring Framework** | IoC container, dependency injection, transaction, event và nhiều cơ chế nền tảng | Một cách phân ranh nghiệp vụ duy nhất cho mọi ứng dụng |
-| **Spring Boot** | Cấu hình và khởi chạy ứng dụng Spring, tích hợp Web, dữ liệu và hạ tầng | Module nào được phép phụ thuộc module nào |
-| **Spring Modulith** | Mô hình application module, kiểm chứng dependency, hỗ trợ test, sự kiện và tài liệu hóa module | Tất cả quy tắc nghiệp vụ, giao dịch và vận hành đều đúng |
-| **JUnit, Spring Test, Testcontainers và các công cụ kiểm thử** | Thực thi những phép kiểm tra có assertion và môi trường phù hợp | Tự suy ra mọi hợp đồng cần kiểm tra nếu nhóm chưa mô tả |
+| **Spring Framework** | IoC container, dependency injection, transactions, events, and core mechanisms | A single domain-boundary model for every application |
+| **Spring Boot** | Configures and runs Spring apps; integrates web, data, and infrastructure | Which module may depend on which |
+| **Spring Modulith** | Application module model, dependency verification, test support, events, and module docs | That all business rules, transactions, and operations are right |
+| **JUnit, Spring Test, Testcontainers, and test tools** | Execute checks with assertions and appropriate environments | Inferring contracts the team has not specified |
 
-Cách hiểu thực dụng là: **Spring Boot chạy ứng dụng; Spring Modulith giúp giữ ứng dụng đó có cấu trúc module rõ ràng theo thời gian**.
+A practical mental model is: **Spring Boot runs the application; Spring Modulith helps keep that application modular over time**.
 
-Spring Modulith không mặc định:
+Spring Modulith does not by default:
 
-- tạo một process hay một Spring `ApplicationContext` riêng cho mỗi application module;
-- biến các module thành service có thể deploy độc lập;
-- tạo database hay schema riêng cho mỗi module;
-- tự ngăn mọi trường hợp module truy cập dữ liệu của nhau qua SQL;
-- thay thế việc thiết kế domain, API, transaction hoặc chính sách xử lý lỗi;
-- bảo đảm event được xử lý đúng một lần chỉ nhờ dùng một annotation.
+- create a separate process or separate Spring `ApplicationContext` per application module;
+- turn modules into independently deployable services;
+- create a separate database or schema per module;
+- prevent every instance of modules touching each other's data via SQL;
+- replace designing domain models, APIs, transactions, or error-handling policies;
+- guarantee exactly-once event processing just by adding an annotation.
 
-Trong modular monolith thông thường, các application module **cùng chạy trong một ứng dụng Spring Boot và chia sẻ JVM, context**. Việc tổ chức module giúp trách nhiệm rõ hơn và có thể tạo thuận lợi nếu sau này cần tách một số phần; không nên coi chuyển sang microservices là mục tiêu bắt buộc.
+In a typical modular monolith, application modules **run together inside one Spring Boot application sharing a JVM and context**. Modular structure clarifies ownership and can ease future extraction if needed; migrating to microservices should not be treated as a mandatory goal.
 
-## 4. Tổ chức ứng dụng theo module nghiệp vụ
+## 4. Organizing Applications by Business Module
 
-Thay vì chỉ nhóm các file theo controller/service/repository ở cấp toàn hệ thống, ta có thể nhóm theo **năng lực nghiệp vụ**:
+Instead of grouping files globally by controller/service/repository, organize them by **business capability**:
 
 ```text
 com.example.shop
@@ -104,50 +104,50 @@ com.example.shop
         └── PaymentRepository.java
 ```
 
-Ở mỗi module vẫn có thể tồn tại controller, service, repository và những lớp khác. Điều thay đổi là **địa điểm sở hữu**: repository của `inventory` nằm trong phần triển khai của nghiệp vụ kho, thay vì được xem như tài nguyên chung cho mọi service.
+Inside each module, controllers, services, repositories, and other classes can still exist. What changes is **ownership placement**: `inventory`'s repository sits inside the inventory domain's implementation rather than acting as a shared resource for every service.
 
-Với cách nhận diện **mặc định** của Spring Modulith, các package con trực tiếp dưới package gốc ứng dụng thường được nhận diện thành application module. Trong ví dụ này là `orders`, `inventory` và `payments`. Spring Modulith cũng hỗ trợ cấu hình cách xác định module khi cấu trúc dự án cần khác.
+With Spring Modulith's **default** detection, direct subpackages beneath the application's root package are typically detected as application modules. In this example, those are `orders`, `inventory`, and `payments`. Spring Modulith also supports custom module detection when project structure differs.
 
-### 4.1. Ranh giới module gồm những gì?
+### 4.1. What Comprises a Module Boundary?
 
-Một module cần có câu trả lời cho các câu hỏi:
+Each module needs clear answers to these questions:
 
-- Nghiệp vụ và dữ liệu nào thuộc trách nhiệm của module?
-- API công khai nào module khác được dùng?
-- Các chi tiết triển khai nào phải là nội bộ?
-- Module được phép phụ thuộc vào những module hoặc giao diện nào?
-- Khi giao tiếp bằng sự kiện, producer và consumer cam kết điều gì?
+- Which business rules and data belong to this module's responsibility?
+- Which public APIs may other modules use?
+- Which implementation details must stay internal?
+- Which other modules or interfaces is this module allowed to depend on?
+- When communicating via events, what do producer and consumer commit to?
 
-Theo mô hình mặc định, các type nằm ở package gốc của module có thể thuộc **API công khai của module**. Type trong package con như `inventory.internal.StockRepository` được coi là **nội bộ** nếu không được công bố có chủ đích.
+In the default model, types in a module's root package can belong to the **module's public API**. Types inside subpackages like `inventory.internal.StockRepository` are treated as **internal** unless intentionally exposed.
 
-Điều này khác với Java visibility. Một type `public` về mặt Java nhưng nằm trong package nội bộ vẫn có thể bị Spring Modulith coi là **không được phép dùng từ module khác**.
+This differs from Java visibility. A type that is `public` in Java yet located inside an internal package can still be deemed **disallowed for external modules** by Spring Modulith.
 
-### 4.2. Mô hình module và Spring ApplicationContext
+### 4.2. Module Model and Spring ApplicationContext
 
-`ApplicationModules` mô hình hóa cấu trúc package, API và dependency. `ApplicationContext` của Spring quản lý bean, configuration, wiring và lifecycle khi chạy.
+`ApplicationModules` models package structure, APIs, and dependencies. Spring's `ApplicationContext` manages beans, configuration, wiring, and runtime lifecycle.
 
 ```mermaid
 flowchart TB
-    App["Một ứng dụng Spring Boot"]
-    App --> Graph["Mô hình ApplicationModules<br/>orders, inventory, payments"]
-    App --> Context["Một Spring ApplicationContext<br/>OrderService, listener, repository beans"]
-    Graph --> Rules["Ranh giới và quy tắc phụ thuộc"]
-    Context --> Runtime["Bean wiring và hành vi runtime"]
+    App["One Spring Boot application"]
+    App --> Graph["ApplicationModules model<br/>orders, inventory, payments"]
+    App --> Context["One Spring ApplicationContext<br/>OrderService, listener, repository beans"]
+    Graph --> Rules["Boundaries and dependency rules"]
+    Context --> Runtime["Bean wiring and runtime behavior"]
 ```
 
-Hai mô hình bổ trợ nhau:
+Both models complement each other:
 
-- Module dependency có thể **sai kiến trúc** dù Spring vẫn inject bean thành công.
-- Dependency có thể **hợp lệ về kiến trúc** nhưng Spring context vẫn lỗi nếu thiếu bean hoặc cấu hình.
-- Cả hai có thể đạt mà nghiệp vụ vẫn sai, ví dụ event chứa số lượng không đúng.
+- Module dependencies can be **architecturally invalid** even when Spring injects beans cleanly.
+- Dependencies can be **architecturally valid** while the Spring context still fails due to a missing bean or config.
+- Both can pass while business behavior is still wrong, e.g., an event carrying an inaccurate quantity.
 
-Vì vậy phải kiểm chứng **cấu trúc, khả năng khởi tạo và hành vi** theo mục tiêu tương ứng.
+Therefore you must verify **structure, bootability, and behavior** according to their respective goals.
 
-## 5. Spring Modulith giúp diễn đạt hợp đồng phụ thuộc như thế nào?
+## 5. How Does Spring Modulith Express Dependency Contracts?
 
-### 5.1. Công bố API hẹp, giữ implementation nội bộ
+### 5.1. Expose Narrow APIs, Keep Implementations Internal
 
-Một ví dụ hợp đồng công khai của `inventory`:
+An example public contract for `inventory`:
 
 ```java
 package com.example.shop.inventory;
@@ -159,13 +159,13 @@ public interface InventoryAvailability {
 }
 ```
 
-Bên trong `inventory.internal`, module có thể triển khai interface đó bằng repository hoặc cơ chế dữ liệu tùy ý. Module khác chỉ nên phụ thuộc vào `InventoryAvailability` khi việc gọi API kho được thiết kế là hợp lệ.
+Inside `inventory.internal`, the module can implement that interface using whatever repository or storage mechanism it chooses. Other modules should depend only on `InventoryAvailability` when calling inventory's API is architecturally permitted.
 
-Việc truy cập trực tiếp `inventory.internal.StockRepository` có thể biên dịch nếu type có modifier `public`, nhưng tạo ra phụ thuộc vào **chi tiết triển khai**. Một thay đổi persistence của kho khi đó sẽ buộc nghiệp vụ khác sửa mã.
+Accessing `inventory.internal.StockRepository` directly may compile if the type is `public`, yet creates coupling to **implementation details**. Changing inventory persistence would then force code changes in other domains.
 
-### 5.2. Giới hạn module được phép phụ thuộc
+### 5.2. Restrict Allowed Module Dependencies
 
-Spring Modulith cung cấp `@ApplicationModule` với `allowedDependencies` để làm rõ hướng phụ thuộc. Ví dụ nếu module `inventory` chỉ được dùng hợp đồng sự kiện của `orders`, file `inventory/package-info.java` có thể là:
+Spring Modulith provides `@ApplicationModule` with `allowedDependencies` to clarify dependency direction. For example, if `inventory` may only use `orders`'s event contract, `inventory/package-info.java` can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -174,39 +174,39 @@ Spring Modulith cung cấp `@ApplicationModule` với `allowedDependencies` đ�
 package com.example.shop.inventory;
 ```
 
-Ký hiệu `orders::events` nói rằng `inventory` được dùng **named interface** tên `events` do module `orders` công bố. Để công bố, đặt annotation trong file `orders/events/package-info.java`:
+The notation `orders::events` states that `inventory` may use the **named interface** `events` exposed by `orders`. To expose it, annotate `orders/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ```
 
-Nhờ đó, module kho có thể tham chiếu hợp đồng sự kiện trong package `orders.events`, nhưng không vì thế được truy cập `orders.internal.OrderRepository`.
+As a result, inventory can reference event contracts in `orders.events`, yet cannot access `orders.internal.OrderRepository`.
 
-Cần phân biệt hai điều kiện:
+Distinguish two conditions:
 
-1. **Phạm vi API:** type được công bố như một phần interface hợp lệ của module đích hay không.
-2. **Quyền phụ thuộc:** module nguồn có được phép sử dụng module hoặc named interface đích hay không.
+1. **API scope:** whether the type is exposed as part of a valid interface on the target module.
+2. **Dependency permission:** whether the source module is allowed to use the target module or named interface.
 
-Một public API chưa chắc được một module cụ thể phép sử dụng nếu `allowedDependencies` giới hạn tập dependency. Ngược lại, tên module đích trong `allowedDependencies` không tự làm toàn bộ implementation nội bộ của module đích trở nên công khai.
+A public API is not necessarily usable by a given module if `allowedDependencies` restricts its allowed set. Conversely, listing a target module in `allowedDependencies` does not expose all internal implementations of that target module.
 
-### 5.3. Phụ thuộc vòng làm hỏng ranh giới
+### 5.3. Cyclic Dependencies Break Boundaries
 
-Giả sử `orders` cần hỏi `inventory` số lượng tồn kho qua API đồng bộ, nên có dependency `orders -> inventory`. Đồng thời `inventory` tham chiếu `OrderSubmitted` do `orders` sở hữu nên có dependency `inventory -> orders`. Cả hai phía có thể dùng type công khai nhưng tổng thể lại tạo **vòng dependency giữa module**.
+Suppose `orders` queries `inventory` stock synchronously via a public API, creating `orders -> inventory`. Meanwhile `inventory` references `OrderSubmitted` owned by `orders`, creating `inventory -> orders`. Both sides may use public types yet together form a **module dependency cycle**.
 
 ```mermaid
 flowchart LR
-    Orders["orders"] -->|"Gọi API kho"| Inventory["inventory"]
-    Inventory -->|"Dùng type sự kiện"| Orders
+    Orders["orders"] -->|"Calls inventory API"| Inventory["inventory"]
+    Inventory -->|"Uses event type"| Orders
 ```
 
-Những lựa chọn giải quyết có thể gồm thiết kế lại trách nhiệm orchestration, thay đổi luồng giao tiếp, hoặc tách một hợp đồng chung phù hợp. Không nên chỉ di chuyển class qua package khác để làm phép kiểm chứng xanh. Chọn quan hệ đồng bộ hay sự kiện dựa trên **nhu cầu nhất quán, trải nghiệm người dùng và trách nhiệm nghiệp vụ**.
+Resolution options include redesigning orchestration responsibilities, changing communication flows, or extracting an appropriate shared contract. Do not simply shuffle classes across packages just to turn verification green. Choose synchronous relations or events based on **consistency needs, user experience, and business ownership**.
 
-## 6. ApplicationModules.verify(): biến nguyên tắc thiết kế thành bài test
+## 6. ApplicationModules.verify(): Turning Design Principles into Tests
 
-Một trong những vai trò rõ nhất của Spring Modulith là đưa các quy tắc cấu trúc vào **kiểm tra tự động**, thay vì chỉ để chúng trong tài liệu hoặc dựa vào code review.
+One of Spring Modulith's clearest roles is turning structural rules into **automated checks**, rather than leaving them in documentation or relying purely on code reviews.
 
-Bài JUnit test điển hình:
+A typical JUnit test:
 
 ```java
 package com.example.shop;
@@ -223,41 +223,41 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` xây dựng mô hình ứng dụng từ cấu trúc package/metadata; `verify()` kiểm chứng các quy tắc mà Spring Modulith hỗ trợ, chẳng hạn:
+`ApplicationModules.of(ShopApplication.class)` builds the application model from package structure/metadata; `verify()` checks supported rules, such as:
 
-| Quy tắc | Vi phạm ví dụ | Tác hại |
+| Rule | Example violation | Harm |
 |---|---|---|
-| Không có phụ thuộc vòng giữa module | `orders -> inventory -> orders` | Giảm khả năng thay đổi độc lập |
-| Không dùng type nội bộ của module khác | `orders` tham chiếu `inventory.internal.StockRepository` | Ràng buộc vào implementation |
-| Tuân thủ `allowedDependencies` | `inventory` chỉ được dùng `orders::events` nhưng gọi API `payments` | Kiến trúc thực tế lệch hợp đồng |
+| No cyclic dependencies between modules | `orders -> inventory -> orders` | Reduces ability to evolve independently |
+| No use of internal types of other modules | `orders` references `inventory.internal.StockRepository` | Coupling to implementation details |
+| Respect `allowedDependencies` | `inventory` is only allowed `orders::events` but calls `payments` API | Actual architecture diverges from contract |
 
-Bài architecture test chạy trong JUnit và **không cần gọi nghiệp vụ hay khởi động toàn bộ Spring Boot `ApplicationContext`** để kiểm tra dependency. Tuy nhiên, nó không thể thay thế tất cả kiểm thử:
+The architecture test runs in JUnit and **does not need to invoke business flows or boot a full Spring Boot `ApplicationContext`** to inspect dependencies. However, it cannot replace all testing:
 
-- Không chứng minh số tiền được tính đúng.
-- Không chứng minh listener đã xử lý event thành công.
-- Không kiểm tra database có commit/rollback như ý muốn.
-- Không kết luận mọi liên kết động qua reflection, chuỗi cấu hình hoặc SQL đều hợp lệ.
-- Phụ thuộc vào cách application module được nhận diện và quy tắc thực tế được khai báo.
+- It does not prove totals are calculated accurately.
+- It does not prove listeners processed events successfully.
+- It does not verify databases commit/roll back as intended.
+- It does not confirm dynamic wiring via reflection, string configs, or SQL is valid.
+- Results depend on how application modules are detected and actual declared rules.
 
-Một đơn vị test thuần JUnit cũng có thể kiểm tra tính toán; khác biệt là **assertion đang kiểm tra điều gì**. `ApplicationModules.verify()` là một phép kiểm chứng kiến trúc, còn unit test của `OrderService` thường chỉ kiểm tra kết quả nghiệp vụ.
+A plain JUnit test can also verify calculations; the difference is **what assertions inspect**. `ApplicationModules.verify()` is an architectural check, whereas unit tests for `OrderService` typically check business outputs.
 
-## 7. Vai trò của sự kiện trong giao tiếp giữa module
+## 7. The Role of Events in Inter-Module Communication
 
-Spring Modulith khuyến khích việc xem **sự kiện nghiệp vụ** là một lựa chọn giao tiếp giữa các module khi tính nhất quán và thứ tự xử lý cho phép. Điều này giúp producer không phải gọi trực tiếp các triển khai consumer.
+Spring Modulith encourages treating **domain events** as a communication option between modules when consistency and ordering allow. This lets producers avoid directly calling consumer implementations.
 
-Ví dụ người dùng gửi yêu cầu đặt hàng:
+For example, a user submits an order request:
 
 ```mermaid
 flowchart LR
-    Client["HTTP client"] --> Orders["orders: tiếp nhận yêu cầu"]
+    Client["HTTP client"] --> Orders["orders: accepts request"]
     Orders --> Event["OrderSubmitted event"]
-    Event --> Inventory["inventory: ghi nhận giữ hàng"]
-    Event --> Payments["payments: xử lý theo hợp đồng"]
+    Event --> Inventory["inventory: records stock hold"]
+    Event --> Payments["payments: processes per contract"]
 ```
 
-Sơ đồ là **chiều thông tin khi chạy**. Ở cấp type dependency, listener của `inventory` tham chiếu type `OrderSubmitted` từ `orders::events`; nghĩa là dependency mã nguồn đi từ `inventory` tới hợp đồng của `orders`. Producer không cần biết tên class của consumer.
+The diagram shows **runtime information flow**. At the type-dependency level, `inventory`'s listener references `OrderSubmitted` from `orders::events`; thus source-code dependency points from `inventory` to `orders`'s contract. The producer does not need to know consumer class names.
 
-### 7.1. Định nghĩa hợp đồng event rõ nghĩa
+### 7.1. Defining Meaningful Event Contracts
 
 File `orders/events/OrderSubmitted.java`:
 
@@ -273,20 +273,20 @@ public record OrderSubmitted(
 ) {}
 ```
 
-Tên `OrderSubmitted` cho biết yêu cầu đặt hàng đã được tiếp nhận theo ý nghĩa của ví dụ. Nó **chưa khẳng định đã lưu và commit đơn hàng vào database**. Nếu nghiệp vụ yêu cầu event thể hiện đơn đã đặt thành công bền vững, phải thiết kế bước lưu và ranh giới transaction tương ứng, đồng thời chọn tên event diễn tả đúng trạng thái.
+The name `OrderSubmitted` communicates that an order request was accepted under the example's semantics. It **does not yet confirm that the order was persisted and committed to a database**. If business rules require the event to signify a durably placed order, design matching persistence and transaction boundaries, and pick an event name reflecting the true state.
 
-Đối với event dùng chung, nên thống nhất:
+For shared events, agree explicitly on:
 
-- **Ý nghĩa:** sự kiện công bố điều gì đã xảy ra.
-- **Payload:** ID, số lượng, đơn vị đo và dữ liệu nào consumer được quyền dựa vào.
-- **Thời điểm:** publish trước/sau commit, có xử lý bất đồng bộ hay không.
-- **Khi lỗi:** consumer được retry/bù trừ thế nào.
-- **Khi nhận lặp:** dùng khóa idempotency nào để tránh tác dụng phụ trùng.
-- **Thay đổi schema:** các consumer có thể chịu ảnh hưởng thế nào khi type hoặc ý nghĩa dữ liệu thay đổi.
+- **Semantics:** what domain occurrence the event announces.
+- **Payload:** IDs, quantities, units, and fields consumers may rely on.
+- **Timing:** published pre- or post-commit, and whether handling is asynchronous.
+- **On failure:** how consumers retry or compensate.
+- **On redelivery:** which idempotency key prevents duplicate side effects.
+- **Schema changes:** how consumers are impacted when types or field semantics evolve.
 
-Event không làm coupling biến mất. Nó chuyển một phần coupling từ lời gọi trực tiếp sang **hợp đồng dữ liệu và ngữ nghĩa** cần giữ ổn định.
+Events do not eliminate coupling. They shift part of the coupling from direct method calls to **data and semantic contracts** that must remain stable.
 
-### 7.2. Producer đơn giản trong Spring Boot
+### 7.2. A Simple Producer in Spring Boot
 
 File `orders/OrderService.java`:
 
@@ -321,9 +321,9 @@ public class OrderService {
 }
 ```
 
-Đoạn code cố ý không có repository; mục đích là minh họa cách Spring `ApplicationEventPublisher` công bố một hợp đồng nghiệp vụ. Nó chưa phải use case đặt hàng production hoàn chỉnh. Trong hệ thống thực tế, nếu consumer dựa vào dữ liệu đơn đã commit, producer cần áp dụng transaction và thời điểm phát phù hợp.
+This snippet intentionally omits a repository; its purpose is illustrating how Spring's `ApplicationEventPublisher` announces a business contract. It is not yet a complete production ordering use case. In a real system, if consumers rely on committed order data, the producer must apply appropriate transactions and publication timing.
 
-### 7.3. Consumer trong module khác
+### 7.3. Consumer in Another Module
 
 File `inventory/internal/OnOrderSubmitted.java`:
 
@@ -352,38 +352,38 @@ class OnOrderSubmitted {
 }
 ```
 
-`ReservationService` trong đoạn trên là **collaborator nội bộ giả định**; để chạy ví dụ cần cài đặt service và storage phù hợp. Với `@EventListener` mặc định, dispatch thường đồng bộ trong cùng lời gọi publish, trừ khi cấu hình event multicaster hoặc listener thay đổi.
+`ReservationService` above is an **assumed internal collaborator**; running the example requires implementing an appropriate service and storage. With default `@EventListener`, dispatch is typically synchronous within the publish call unless the event multicaster or listener configuration is changed.
 
-Spring Modulith cung cấp thêm `@ApplicationModuleListener` cho các trường hợp listener xử lý theo mô hình giao dịch và bất đồng bộ/sau commit. Khi sử dụng, phải có producer transaction thích hợp, xác định ranh giới commit, khả năng lỗi/retry và thời điểm xác minh kết quả. Không nên chỉ đổi annotation rồi kỳ vọng mọi hành vi giữ nguyên.
+Spring Modulith also provides `@ApplicationModuleListener` for listeners following transactional and async/post-commit semantics. When using it, ensure an active producer transaction, defined commit boundaries, failure/retry handling, and matching result observation timing. Never simply swap the annotation and expect identical behavior.
 
-### 7.4. Quản lý việc xử lý sự kiện không hoàn tất
+### 7.4. Managing Incomplete Event Processing
 
-Khi producer đã commit mà consumer chưa xử lý xong, ứng dụng cần một chính sách đáng tin cậy. Spring Modulith có các cơ chế quản lý **event publication** nhằm theo dõi publication và hỗ trợ xử lý lại theo phiên bản và cấu hình tương ứng. Nhưng kể cả khi có registry:
+When the producer commits while a consumer fails to complete, the application needs a reliable policy. Spring Modulith includes **event publication** management mechanisms to track publications and support reprocessing according to your version and configuration. Even with a registry:
 
-- Consumer vẫn phải có chính sách idempotency.
-- Retry không thể thay thế quy tắc giao dịch và dữ liệu.
-- Vấn đề thứ tự, timeout, lỗi phụ thuộc ngoài và bù trừ vẫn cần thiết kế.
-- Cần test đúng môi trường lưu publication, transaction và listener được cấu hình.
+- Consumers still need an idempotency policy.
+- Retries cannot substitute for transaction and data integrity rules.
+- Ordering, timeouts, external dependency failures, and compensation still require design.
+- Tests must match the configured publication store, transactions, and listeners.
 
-Dùng event không tự biến in-process Spring Events thành message broker phân tán hay cung cấp bảo đảm “exactly once” cho mọi tác dụng nghiệp vụ.
+Using events does not turn in-process Spring Events into a distributed message broker or provide an automatic "exactly once" guarantee for every business side effect.
 
-## 8. Kiểm thử theo module với @ApplicationModuleTest
+## 8. Module-Scoped Testing with @ApplicationModuleTest
 
-Một ứng dụng Spring Boot thông thường có thể dùng `@SpringBootTest` để khởi động context rộng. Nhưng nếu chỉ muốn kiểm tra một nghiệp vụ, việc nạp toàn bộ ứng dụng có thể làm test phụ thuộc nhiều module và hạ tầng không liên quan.
+A standard Spring Boot application can use `@SpringBootTest` to boot a broad context. Yet if you only want to test one business capability, loading the entire application can tie tests to unrelated modules and infrastructure.
 
-`@ApplicationModuleTest` giúp dựng Spring TestContext theo **phạm vi application module**. Kiểu test này cho phép kiểm tra bean và use case trong module được chọn, đồng thời lựa chọn các module phụ thuộc khi cần.
+`@ApplicationModuleTest` builds a Spring TestContext scoped to **an application module**. This test style lets you verify beans and use cases in the selected module while pulling in dependent modules when required.
 
-| Bootstrap mode | Phạm vi chính | Khi sử dụng |
+| Bootstrap mode | Primary scope | When to use |
 |---|---|---|
-| `STANDALONE` (mặc định) | Module đang kiểm thử | Hành vi nghiệp vụ và sự kiện producer trong module |
-| `DIRECT_DEPENDENCIES` | Module đang kiểm thử cùng module phụ thuộc trực tiếp | Kiểm tra sự phối hợp gần nhất với các module được phép phụ thuộc |
-| `ALL_DEPENDENCIES` | Module đang kiểm thử cùng các phụ thuộc bắc cầu | Luồng cần các tầng phụ thuộc liên quan |
+| `STANDALONE` (default) | Module under test | Business behavior and producer events inside the module |
+| `DIRECT_DEPENDENCIES` | Module under test plus direct dependencies | Testing immediate collaboration with allowed dependency modules |
+| `ALL_DEPENDENCIES` | Module under test plus transitive dependencies | Flows needing deeper related dependency layers |
 
-Cần hiểu rằng mode chọn phạm vi **application module trong context test**. Nó không tự cấu hình một database hay dịch vụ ngoài. Nếu code cần DataSource, broker hoặc transaction manager, test vẫn phải cung cấp cấu hình và hạ tầng phù hợp.
+Understand that the mode selects **application module scope in the test context**. It does not automatically provision a database or external service. If code requires a `DataSource`, broker, or transaction manager, tests must still supply matching configuration and infrastructure.
 
-### 8.1. Kiểm thử sự kiện được phát
+### 8.1. Testing Published Events
 
-Với `OrderService` ở mục 7, đặt bài test trong package `com.example.shop.orders`:
+For `OrderService` in Section 7, place the test in package `com.example.shop.orders`:
 
 ```java
 package com.example.shop.orders;
@@ -429,110 +429,110 @@ class OrdersModuleTests {
 }
 ```
 
-`PublishedEvents` cho phép xác minh sự kiện **đã được publish trong bài test**. Đây là bằng chứng về hợp đồng producer. Nó không chứng minh `inventory` đã xử lý event, vì consumer có thể nằm ngoài context `STANDALONE` hoặc chạy bất đồng bộ.
+`PublishedEvents` verifies events **published during the test**. This is evidence for the producer contract. It does not prove `inventory` handled the event, as the consumer may be outside the `STANDALONE` context or run asynchronously.
 
-### 8.2. Kiểm thử consumer và sự kiện bất đồng bộ
+### 8.2. Testing Consumers and Asynchronous Events
 
-Đối với consumer, cần kiểm tra kết quả nghiệp vụ: reservation nào đã được ghi, lượng hàng thay đổi ra sao, trạng thái cuối thế nào khi event lặp hoặc lỗi.
+For consumers, verify business outcomes: which reservation was persisted, how stock changed, and final state on duplicates or failures.
 
-Nếu listener chạy bất đồng bộ, Spring Modulith Test cung cấp `Scenario` để biểu diễn hành động kích hoạt và chờ một sự kiện/trạng thái có thể quan sát, thay cho `Thread.sleep(...)` đoán thời gian. Phép kiểm thử nên xác nhận **kết quả consumer**, không chỉ việc event đã được gửi.
+If listeners run asynchronously, Spring Modulith Test offers `Scenario` to express a stimulus and wait for an observable event or state instead of guessing delays with `Thread.sleep(...)`. Verification must assert **consumer outcomes**, not merely event dispatch.
 
-Ví dụ một consumer quản lý tồn kho cần bài test phản ứng khi:
+For example, an inventory-managing consumer needs reaction tests when:
 
-- kho có đủ số lượng;
-- kho không đủ số lượng;
-- cùng event được xử lý lại;
-- transaction thất bại giữa chừng;
-- consumer được retry sau lỗi.
+- stock is sufficient;
+- stock is insufficient;
+- the same event is processed again;
+- a transaction fails mid-way;
+- the consumer is retried after failure.
 
-Những yêu cầu liên quan commit hoặc dữ liệu bền vững cần thêm database integration test.
+Requirements involving commits or durable data require database integration tests.
 
-## 9. Kiểm thử dữ liệu và tích hợp: ranh giới module chưa phải ranh giới transaction
+## 9. Testing Data and Integration: Module Boundaries Are Not Transaction Boundaries
 
-Spring Modulith **không mặc định** cung cấp một database riêng cho mỗi module. Trong modular monolith, các module có thể cùng sử dụng một DataSource/transaction manager và thậm chí cùng một schema.
+Spring Modulith does **not by default** provide a separate database per module. In a modular monolith, modules often share a `DataSource`/transaction manager and even a schema.
 
-Điều này không làm mất giá trị của việc tách module, nhưng đặt ra yêu cầu phải kiểm tra thêm **quyền sở hữu dữ liệu và hành vi transaction**.
+That does not diminish the value of modularization, yet requires verifying **data ownership and transaction behavior**.
 
-| Rủi ro | Ví dụ | Phép kiểm tra phù hợp |
+| Risk | Example | Appropriate check |
 |---|---|---|
-| Vi phạm ranh giới mã | `orders` import `inventory.internal.StockRepository` | `ApplicationModules.verify()` |
-| Logic module sai | `orders` chấp nhận quantity bằng 0 | Unit hoặc `@ApplicationModuleTest` |
-| Event sai | `OrderSubmitted` có quantity không đúng | `PublishedEvents` và assertion payload |
-| Consumer sai | Cùng event tạo hai reservation | Consumer/integration test |
-| Transaction sai | Producer commit nhưng dữ liệu consumer bị ghi dở dang | Test transaction với cấu hình thực tế |
-| Concurrency sai | Hai đơn tranh sản phẩm còn một đơn vị | Database integration test, kiểm tra locking/isolation |
-| HTTP/API sai | Request đặt hàng không kích hoạt đúng luồng | `@SpringBootTest`/MockMvc hoặc test qua HTTP thực |
+| Code boundary violation | `orders` imports `inventory.internal.StockRepository` | `ApplicationModules.verify()` |
+| Module logic bug | `orders` accepts quantity 0 | Unit or `@ApplicationModuleTest` |
+| Wrong event | `OrderSubmitted` has wrong quantity | `PublishedEvents` and payload assertions |
+| Consumer bug | Same event creates two reservations | Consumer/integration test |
+| Transaction bug | Producer commits while consumer leaves partial writes | Transaction tests with realistic config |
+| Concurrency bug | Two orders contend for the last unit | Database integration test verifying locking/isolation |
+| HTTP/API bug | Order request fails to trigger expected flow | `@SpringBootTest`/MockMvc or real HTTP test |
 
-Với dữ liệu quan trọng, Testcontainers có thể cung cấp PostgreSQL/MySQL hoặc loại hạ tầng tương ứng để kiểm tra migration, constraint, transaction và concurrency gần với production hơn mock repository.
+For critical data, Testcontainers can provide PostgreSQL/MySQL or matching infrastructure to verify migrations, constraints, transactions, and concurrency far closer to production than mocked repositories.
 
-Một bài test chỉ xác minh `repository.save(...)` đã được gọi trên Mockito **không chứng minh** database thật đã commit đúng hoặc ngăn duplicate được. Ngược lại, một database test xanh cũng không tự chứng minh module graph hợp lệ.
+A test checking only that `repository.save(...)` was called on Mockito **does not prove** a real database committed properly or prevented duplicates. Conversely, a green database test does not prove the module graph is valid.
 
-Khi test transaction, cần phân biệt transaction của test và transaction của nghiệp vụ. `@Transactional` trên phương thức test có thể khiến transaction bị rollback sau khi chạy; listener sau commit hoặc chạy transaction riêng có thể có thời điểm quan sát khác. Hãy thiết kế setup và assertion theo đúng ranh giới commit cần kiểm chứng.
+When testing transactions, separate test transactions from business transactions. `@Transactional` on a test method can roll back the test transaction afterward; post-commit or separate-transaction listeners may observe data at different times. Design setup and assertions around the exact commit boundaries you intend to verify.
 
-## 10. Tài liệu kiến trúc và khả năng hiểu ứng dụng
+## 10. Architectural Documentation and Application Understandability
 
-Spring Modulith không chỉ hữu ích khi chạy test. Vì có mô hình application module, nó còn hỗ trợ **tài liệu hóa cấu trúc** và giao diện giữa các module theo những công cụ mà thư viện cung cấp.
+Spring Modulith is useful beyond test execution. Because it models application modules, it also supports **documenting module structure** and inter-module interfaces using tools provided by the library.
 
-Một sơ đồ module hoặc tài liệu về API được công bố giúp các thành viên mới trả lời:
+A module diagram or published API documentation helps new team members answer:
 
-- Ứng dụng có những module nào?
-- Module nào sở hữu nghiệp vụ đặt hàng, kho, thanh toán?
-- Module nào được phép phụ thuộc module nào?
-- Type nào là API công khai, type nào thuộc phần nội bộ?
-- Module nào phát hoặc tiêu thụ sự kiện nào?
+- Which modules exist in the application?
+- Which module owns ordering, inventory, or billing?
+- Which module may depend on which?
+- Which types are public APIs and which are internal?
+- Which module produces or consumes which events?
 
-Việc tài liệu được **dẫn xuất từ mô hình code** giúp giảm một số sai lệch so với sơ đồ vẽ thủ công, nhưng không có nghĩa mọi quyết định kiến trúc đều được suy ra tự động. Những lý do như “vì sao chọn đồng bộ thay vì event”, “ai sở hữu dữ liệu nào” hoặc “mức nhất quán cần đạt” vẫn cần được giải thích trong tài liệu nghiệp vụ và quyết định thiết kế.
+Deriving documentation **from the code model** reduces drift compared to hand-drawn diagrams, though it does not mean every architectural decision is inferred automatically. Rationales like "why synchronous calls were chosen over events," "who owns which tables," or "what consistency level is required" still belong in domain docs and ADRs.
 
-Có thể dùng kết quả mô hình module làm đầu vào cho code review, thảo luận kiến trúc hoặc tài liệu onboarding. Thông điệp quan trọng là **tài liệu, cấu trúc mã và phép kiểm chứng phải nói cùng một ngôn ngữ**.
+Module model outputs can feed code reviews, architecture discussions, or onboarding guides. The key message is that **documentation, code structure, and verification must speak the same language**.
 
-## 11. Spring Modulith khác microservices ở đâu?
+## 11. How Does Spring Modulith Differ from Microservices?
 
-| Khía cạnh | Spring Modulith trong modular monolith | Microservices |
+| Aspect | Spring Modulith in a modular monolith | Microservices |
 |---|---|---|
-| Triển khai | Thường một ứng dụng Spring Boot | Nhiều service triển khai độc lập |
-| Giao tiếp giữa phần nghiệp vụ | API trong JVM và sự kiện, tùy thiết kế | Network API, broker và các giao thức phân tán |
-| Transaction | Có thể dùng chung transaction manager/database | Thường cần xử lý giao dịch xuyên service rõ ràng |
-| Độ trễ giao tiếp | Lời gọi nội bộ thường thấp | Có độ trễ, timeout và lỗi mạng |
-| Ranh giới mã | Quy tắc module được xác minh trong một codebase | Có thể tách repository và package triển khai |
-| Chi phí vận hành | Thường ít thành phần triển khai hơn | Cần quản lý nhiều service, quan sát và hạ tầng tích hợp |
+| Deployment | Typically one Spring Boot application | Multiple independently deployed services |
+| Inter-domain communication | In-JVM APIs and events, by design | Network APIs, brokers, and distributed protocols |
+| Transactions | Can share a transaction manager/database | Typically require explicit cross-service transaction handling |
+| Communication latency | Internal calls have low overhead | Network latency, timeouts, and network failures apply |
+| Code boundaries | Module rules verified within one codebase | Separate repositories and deployable packages possible |
+| Operational overhead | Usually fewer deployable components | Requires managing many services, observability, and integration infra |
 
-Bảng so sánh mô tả các đặc điểm thường gặp, không phải quy tắc tuyệt đối. Một hệ thống microservices vẫn có thể chia code bên trong từng service bằng Spring Modulith; một modular monolith vẫn có thể giao tiếp với hệ thống ngoài qua HTTP hoặc broker.
+This comparison describes common traits rather than absolute rules. A microservices architecture can still structure code inside each service with Spring Modulith; a modular monolith can still integrate with external systems over HTTP or brokers.
 
-Spring Modulith thường phù hợp khi:
+Spring Modulith fits best when:
 
-- Ứng dụng hiện tại là Spring Boot monolith đang mở rộng nhưng chưa cần deploy từng nghiệp vụ riêng.
-- Nhóm muốn có ranh giới domain rõ và quy tắc phụ thuộc tự động.
-- Một số nghiệp vụ cần phối hợp trong cùng ứng dụng với chi phí vận hành vừa phải.
-- Cần tăng tốc kiểm thử theo module và giảm rủi ro hồi quy kiến trúc.
+- The current application is a growing Spring Boot monolith that does not yet need independent service deployments.
+- The team wants clear domain boundaries and automated dependency rules.
+- Multiple business capabilities collaborate within one app at moderate operational cost.
+- Faster module-level testing and lower architectural regression risk are desired.
 
-Việc lựa chọn monolith hay microservices còn phụ thuộc vào quy mô tổ chức, tính sẵn sàng, yêu cầu mở rộng từng phần, độ độc lập triển khai, đặc điểm dữ liệu và chi phí vận hành. **Spring Modulith là công cụ hỗ trợ kiến trúc module, không phải công thức mặc định để chuyển mọi hệ thống thành microservices.**
+Choosing monolith vs. microservices also depends on organization size, availability goals, per-component scaling needs, deployment independence, data characteristics, and operational budgets. **Spring Modulith is a tool for modular architecture, not a mandatory stepping-stone to turn every system into microservices.**
 
-## 12. Đưa kiểm chứng kiến trúc và kiểm thử vào CI
+## 12. Integrating Architectural Verification and Testing into CI
 
-Nếu quy tắc module chỉ được kiểm tra thỉnh thoảng, một import mới vào package nội bộ có thể lọt vào nhánh chính. Spring Modulith giúp biến một số cam kết kiến trúc thành **bài kiểm tra có thể tự động chạy trong CI**.
+If module rules are checked only occasionally, a new import into an internal package can easily land on the main branch. Spring Modulith helps turn architectural commitments into **automated checks running in CI**.
 
 ```mermaid
 flowchart TD
-    PR["Pull request / thay đổi code"]
+    PR["Pull request / code change"]
     PR --> ARCH["Architecture test<br/>ApplicationModules.verify()"]
     PR --> MOD["Module tests<br/>@ApplicationModuleTest"]
-    MOD --> DATA["Event, DB và integration tests"]
-    ARCH --> GATE{"Các check bắt buộc đều đạt?"}
+    MOD --> DATA["Event, DB, and integration tests"]
+    ARCH --> GATE{"All mandatory checks pass?"}
     DATA --> GATE
-    GATE -->|Có| REVIEW["Đủ điều kiện review / merge"]
-    GATE -->|Không| FIX["Chặn merge và sửa nguyên nhân"]
+    GATE -->|Yes| REVIEW["Eligible for review / merge"]
+    GATE -->|No| FIX["Block merge and fix root cause"]
 ```
 
-Một chuỗi hợp lý gồm:
+A sensible sequence includes:
 
-1. **Compile/unit test:** kiểm tra biên dịch, validation và logic đơn giản.
-2. **Architecture verification:** chạy `ApplicationModules.verify()` trên cấu trúc module hiện tại.
-3. **Module test:** kiểm tra use case, Spring bean trong phạm vi module và event producer/consumer.
-4. **Database/event integration test:** kiểm tra transaction, idempotency, migration, constraint và các listener cần hạ tầng.
-5. **System/API test:** kiểm tra những luồng xuyên module quan trọng từ điểm vào ứng dụng.
-6. **Quality gate:** bảo đảm các test bắt buộc thực sự chạy ở revision được xét, báo đỏ khi vi phạm.
+1. **Compile/unit tests:** verify compilation, validation, and simple logic.
+2. **Architecture verification:** run `ApplicationModules.verify()` on current module structure.
+3. **Module tests:** verify use cases, module-scoped Spring beans, and event producers/consumers.
+4. **Database/event integration tests:** verify transactions, idempotency, migrations, constraints, and infra-dependent listeners.
+5. **System/API tests:** verify critical cross-module flows from application entry points.
+6. **Quality gate:** ensure mandatory tests actually ran on the evaluated revision and fail on violations.
 
-Khi dự án có wrapper tương ứng:
+When the project uses wrappers:
 
 ```bash
 # Maven Wrapper
@@ -542,129 +542,129 @@ Khi dự án có wrapper tương ứng:
 ./gradlew test
 ```
 
-Hai lệnh minh họa chạy những bài test được cấu hình trong task/phase `test`. Nếu các integration test nằm trong pha/task khác, CI phải chạy thêm những phần đó. Cũng cần cung cấp Docker cho Testcontainers hoặc hạ tầng test tương ứng nếu có sử dụng.
+Both commands run tests configured in the `test` task/phase. If integration tests sit in a separate phase/task, CI must execute those too. Also provision Docker for Testcontainers or matching test infrastructure if used.
 
-**Lưu ý về bằng chứng:** một dòng `BUILD SUCCESS` không tự chứng minh `ApplicationModules.verify()` đã chạy. Hãy kiểm tra báo cáo test, số bài bị skip, commit SHA và các job thực tế của CI. Với quality gate, “kiểm tra được định nghĩa” và “kiểm tra đã được thực thi bắt buộc” là hai điều khác nhau.
+**Note on evidence:** a `BUILD SUCCESS` line alone does not prove `ApplicationModules.verify()` ran. Inspect test reports, skipped counts, commit SHA, and actual CI jobs. For a quality gate, "check defined" and "check mandatorily executed" are two different things.
 
-## 13. Những sai lầm khi áp dụng Spring Modulith
+## 13. Common Pitfalls When Adopting Spring Modulith
 
-### 13.1. Chia module bằng package nhưng không xác định quyền sở hữu
+### 13.1. Splitting into Module Packages Without Defining Ownership
 
-Nếu `orders`, `inventory` và `payments` chỉ là tên folder nhưng mọi repository đều được dùng chéo, ranh giới không có nhiều giá trị. Hãy bắt đầu từ **trách nhiệm nghiệp vụ** và nêu API được phép sử dụng.
+If `orders`, `inventory`, and `payments` are merely folder names while every repository is shared everywhere, boundaries bring little value. Start from **business responsibilities** and declare permitted APIs.
 
-### 13.2. Đưa mọi class ra package gốc cho test kiến trúc xanh
+### 13.2. Moving Every Class to the Root Package to Make Architecture Tests Pass
 
-Một vi phạm package nội bộ có thể khiến lập trình viên chuyển type sang package công khai. Nhưng làm vậy có thể biến implementation thành hợp đồng mà module phải duy trì lâu dài. Hãy hỏi **consumer thật sự cần use case nào**, rồi thiết kế API hẹp phù hợp.
+An internal-package violation may tempt developers to move types into public packages. Doing so can turn internal implementations into contracts the module must support long-term. Ask **which use case consumers truly need**, then design an appropriately narrow API.
 
-### 13.3. Dùng event cho mọi tương tác
+### 13.3. Using Events for Every Interaction
 
-Event có ưu điểm về tách producer–consumer, nhưng không phải mọi luồng đều chấp nhận kết quả bất đồng bộ hoặc eventual consistency. Nếu quyết định nghiệp vụ cần trả lời tức thì, một API đồng bộ có thể phù hợp hơn. Điều quan trọng là **chọn hợp đồng theo yêu cầu**, kiểm tra dependency vòng và quy tắc module tổng thể.
+Events excel at decoupling producers and consumers, yet not every flow can accept asynchronous results or eventual consistency. When a business decision needs an immediate answer, a synchronous API may fit better. What matters is **choosing contracts per requirements**, checking cycles, and respecting overall module rules.
 
-### 13.4. Nhầm event đã phát với event đã xử lý
+### 13.4. Confusing Published Events with Processed Events
 
-`PublishedEvents` cho biết event được publish trong bài test. Consumer có thể nằm ngoài `STANDALONE` context hoặc đang xử lý bất đồng bộ. Cần consumer test và kiểm tra trạng thái sau xử lý; không suy diễn từ publisher test.
+`PublishedEvents` shows an event was published during the test. Consumers may reside outside a `STANDALONE` context or execute asynchronously. Write consumer tests and assert post-processing state rather than inferring from producer tests.
 
-### 13.5. Chỉ dùng full-context test
+### 13.5. Relying Only on Full-Context Tests
 
-`@SpringBootTest` có giá trị kiểm thử tích hợp nhưng không tự thay thế ranh giới kiến trúc. Context có thể tạo được bean mặc dù code dùng type nội bộ của module khác. Kiểm chứng `ApplicationModules.verify()` giải quyết một câu hỏi khác.
+`@SpringBootTest` has real value for integration testing, yet does not enforce architectural boundaries. A context can construct beans even while code depends on another module's internal types. `ApplicationModules.verify()` answers a different question.
 
-### 13.6. Cho rằng module có dữ liệu hoàn toàn độc lập
+### 13.6. Assuming Modules Have Fully Isolated Data
 
-Package và module boundary không tự phân tách database. Nếu có quy tắc sở hữu bảng, transaction hoặc schema, hãy bổ sung thiết kế và kiểm thử dữ liệu tương ứng.
+Package and module boundaries do not automatically split databases. If table ownership, transaction, or schema rules exist, reinforce them with matching data design and tests.
 
-## 14. Quy trình đưa Spring Modulith vào ứng dụng có sẵn
+## 14. Step-by-Step Roadmap for Adopting Spring Modulith in an Existing App
 
-Một nhóm đã có ứng dụng Spring Boot có thể bắt đầu theo từng bước:
+A team with an existing Spring Boot application can adopt it incrementally:
 
-**Bước 1 — Vẽ trách nhiệm nghiệp vụ.** Xác định các phần như `orders`, `inventory` và `payments`. Ghi rõ data owner, use case và các tương tác thiết yếu.
+**Step 1 — Map business responsibilities.** Identify domains such as `orders`, `inventory`, and `payments`. Document data owners, use cases, and essential interactions.
 
-**Bước 2 — Tổ chức package.** Đặt những thành phần liên quan vào cùng package module. Giữ repository và implementation trong phần nội bộ. Không chuyển quá nhiều class chỉ vì muốn đạt một sơ đồ lý tưởng.
+**Step 2 — Organize packages.** Place related components inside each module package. Keep repositories and implementations inside `internal`. Avoid relocating excessive classes purely for an idealized diagram.
 
-**Bước 3 — Định nghĩa hợp đồng công khai.** Xác định API hoặc event mà các module thật sự cần tiêu thụ. Dùng named interface nếu cần công bố có chủ đích một package con.
+**Step 3 — Define public contracts.** Identify APIs or events other modules genuinely need to consume. Use named interfaces to intentionally expose a subpackage.
 
-**Bước 4 — Mô tả chiều phụ thuộc.** Khi hữu ích, khai báo `allowedDependencies`. Nhận diện và tháo các vòng phụ thuộc thay vì phơi bày toàn bộ implementation.
+**Step 4 — Express dependency directions.** Where helpful, declare `allowedDependencies`. Detect and break dependency cycles rather than exposing all implementations.
 
-**Bước 5 — Bổ sung kiểm chứng kiến trúc.** Tạo JUnit test với `ApplicationModules.of(ShopApplication.class).verify()`, kiểm tra các module được nhận diện đúng và sửa những vi phạm đã xác định.
+**Step 5 — Add architectural verification.** Create a JUnit test calling `ApplicationModules.of(ShopApplication.class).verify()`, check detected modules, and resolve identified violations.
 
-**Bước 6 — Viết module test.** Đặt test trong package module, dùng `@ApplicationModuleTest` và chọn bootstrap mode phù hợp. Kiểm tra đầu vào hợp lệ/không hợp lệ, event và các trạng thái quan trọng.
+**Step 6 — Write module tests.** Place tests inside module packages, apply `@ApplicationModuleTest`, and pick suitable bootstrap modes. Verify valid/invalid inputs, events, and critical states.
 
-**Bước 7 — Bảo vệ dữ liệu và tích hợp.** Thêm database integration test, xử lý idempotency, transaction và consumer khi nghiệp vụ yêu cầu. Sử dụng Testcontainers nếu cần đặc tính engine thật.
+**Step 7 — Protect data and integration.** Add database integration tests, idempotency handling, transactions, and consumer checks where business rules require them. Use Testcontainers when real database engine semantics matter.
 
-**Bước 8 — Bật quality gate trong CI.** Đảm bảo architecture, module và integration test bắt buộc được chạy khi code thay đổi, lưu báo cáo có thể truy vết về revision.
+**Step 8 — Enable the CI quality gate.** Ensure mandatory architecture, module, and integration tests execute on every code change, preserving reports traceable to each revision.
 
-Những bước này là một lộ trình thực hành, không bắt buộc phải refactor toàn bộ ứng dụng trong một lần. Có thể ưu tiên module có rủi ro phụ thuộc chéo cao hoặc tần suất thay đổi lớn.
+These steps form a practical roadmap rather than requiring a single big-bang refactor. Prioritize modules with high cross-dependency risk or frequent changes.
 
-## 15. Bài tập thực hành: từ Spring Boot đến modular monolith
+## 15. Hands-on Exercise: From Spring Boot to Modular Monolith
 
-**Bối cảnh:** xây một ứng dụng Spring Boot nhỏ có `orders` và `inventory`. Mục tiêu là chứng minh Spring Modulith giúp diễn đạt và duy trì ranh giới kiến trúc, đồng thời kiểm thử được hành vi giao tiếp giữa hai module.
+**Context:** build a small Spring Boot app with `orders` and `inventory`. The goal is demonstrating how Spring Modulith expresses and preserves architectural boundaries while testing communication between the two modules.
 
-### Phần A — Xây cấu trúc
+### Part A — Build the Structure
 
-1. Tạo `ShopApplication` tại `com.example.shop` và hai package module `orders`, `inventory`.
-2. Định nghĩa `OrderSubmitted` trong `orders.events` và công bố `@NamedInterface("events")`.
-3. Trong `inventory/package-info.java`, đặt `allowedDependencies = "orders::events"`.
-4. Để repository của mỗi module trong package `internal`. Mô tả module nào sở hữu dữ liệu nào.
+1. Create `ShopApplication` in `com.example.shop` and two module packages `orders` and `inventory`.
+2. Define `OrderSubmitted` in `orders.events` and expose `@NamedInterface("events")`.
+3. In `inventory/package-info.java`, set `allowedDependencies = "orders::events"`.
+4. Keep each module's repositories inside `internal`. Document which module owns which data.
 
-### Phần B — Kiểm chứng ranh giới
+### Part B — Verify Boundaries
 
-1. Viết `ModuleArchitectureTests` với `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Cố ý tạo một **tham chiếu type thực sự** từ `inventory` tới `orders.internal`, không chỉ thêm import không dùng. Bảo đảm code có thể biên dịch ở mức Java trước khi chạy `verify()`.
-3. Đọc kết quả vi phạm và sửa bằng cách chỉ giữ dependency vào API công khai hoặc named interface phù hợp.
-4. Nếu bổ sung chiều `orders -> inventory`, kiểm tra nguy cơ vòng dependency và giải thích cách giải quyết.
+1. Write `ModuleArchitectureTests` with `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Intentionally add an **actual type reference** from `inventory` to `orders.internal`, not just an unused import. Ensure code compiles in Java before running `verify()`.
+3. Read the violation report and fix it by keeping dependencies strictly on valid public APIs or named interfaces.
+4. If adding `orders -> inventory`, check for dependency-cycle risk and explain how to resolve it.
 
-### Phần C — Kiểm thử hành vi
+### Part C — Test Behavior
 
-1. Viết `OrderService` phát `OrderSubmitted` cho đầu vào hợp lệ.
-2. Dùng `@ApplicationModuleTest` và `PublishedEvents` xác minh type, payload, số lần phát và trường hợp input bị từ chối.
-3. Viết consumer trong `inventory`, kiểm tra nó tạo trạng thái đúng khi nhận sự kiện.
-4. Thử nhận event trùng và thiết kế khóa idempotency theo nghiệp vụ.
-5. Nếu dùng database và transaction, thêm integration test với schema/engine phù hợp; ghi rõ kết luận mà test in-memory chưa chứng minh.
+1. Implement `OrderService` publishing `OrderSubmitted` for valid inputs.
+2. Use `@ApplicationModuleTest` and `PublishedEvents` to verify type, payload, emission count, and rejected inputs.
+3. Implement a consumer in `inventory` and verify it produces the right state on event receipt.
+4. Test duplicate event delivery and design an idempotency key per business rules.
+5. If using a database and transactions, add integration tests against an appropriate schema/engine; document conclusions unproven by in-memory tests.
 
-### Phần D — Tích hợp CI
+### Part D — Integrate with CI
 
-1. Đưa architecture test và các bài module/integration test cần thiết vào job CI bắt buộc.
-2. Tạo vi phạm dependency có chủ đích trên nhánh thử nghiệm, xác nhận job báo đỏ và mô tả thông báo.
-3. Khôi phục dependency hợp lệ và xác nhận job đạt.
-4. Lưu lại tên bài test, số bài chạy, bài bị skip và revision được kiểm tra.
+1. Put architecture tests and required module/integration tests into a mandatory CI job.
+2. Introduce an intentional dependency violation on a test branch, confirm the job turns red, and summarize the error output.
+3. Restore the valid dependency and confirm the job passes.
+4. Record test names, executed count, skipped count, and tested revision.
 
-**Tiêu chí hoàn thành:** bạn có mô hình module rõ ràng, ranh giới dependency được diễn đạt, phép `verify()` phát hiện được ít nhất một vi phạm có chủ đích, test module kiểm tra hành vi producer/consumer và CI thực thi các kiểm tra bắt buộc.
+**Completion criteria:** you have a clear module model, explicit dependency boundaries, `verify()` catching at least one intentional violation, module tests verifying producer/consumer behavior, and CI executing mandatory checks.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-**1. Spring Boot đã quản lý bean, vậy Spring Modulith bổ sung điều gì?**
+**1. Spring Boot already manages beans—what does Spring Modulith add?**
 
-Spring Modulith giúp mô hình hóa và kiểm chứng **ranh giới application module**, kiểm soát quan hệ phụ thuộc theo API và các quy tắc kiến trúc, đồng thời hỗ trợ kiểm thử và tài liệu hóa module. Spring DI tự nó không diễn đạt đầy đủ những ranh giới đó.
+Spring Modulith helps model and verify **application module boundaries**, enforce API-level dependency rules and architecture policies, and support module testing and documentation. Spring DI alone does not express those boundaries.
 
-**2. Một ứng dụng có ba application module có cần ba `ApplicationContext` không?**
+**2. Does an application with three application modules need three `ApplicationContext` instances?**
 
-Không. Modular monolith thông thường chạy các module trong cùng một ứng dụng và context; `@ApplicationModuleTest` chọn phạm vi module khi kiểm thử.
+No. A typical modular monolith runs modules inside a single application and context; `@ApplicationModuleTest` scopes modules specifically during testing.
 
-**3. Vì sao class `public` trong `inventory.internal` vẫn có thể không được module khác dùng?**
+**3. Why might a `public` class in `inventory.internal` still be disallowed for other modules?**
 
-Vì Java visibility khác với API visibility của application module. Spring Modulith có quy tắc nội bộ/công khai theo mô hình module.
+Because Java visibility differs from application module API visibility. Spring Modulith enforces internal/public rules based on the module model.
 
-**4. `ApplicationModules.verify()` có chứng minh nghiệp vụ đặt hàng đúng không?**
+**4. Does `ApplicationModules.verify()` prove order-placement business logic is correct?**
 
-Không. Nó kiểm chứng các quy tắc kiến trúc mà thư viện hỗ trợ. Cần unit/module/integration test cho logic, sự kiện, dữ liệu và transaction.
+No. It verifies structural architectural rules supported by the library. You still need unit/module/integration tests for logic, events, data, and transactions.
 
-**5. Dùng event có làm các module không còn phụ thuộc nhau?**
+**5. Does using events completely remove dependencies between modules?**
 
-Không hoàn toàn. Consumer vẫn phụ thuộc vào hợp đồng type và ý nghĩa của event. Event giúp producer không phải gọi trực tiếp consumer trong những trường hợp phù hợp.
+Not entirely. Consumers still depend on the event's type contract and semantics. Events remove the producer's need to call consumers directly in appropriate scenarios.
 
-**6. Khi nào `@ApplicationModuleTest` hữu ích hơn việc luôn chạy `@SpringBootTest` toàn ứng dụng?**
+**6. When is `@ApplicationModuleTest` more helpful than always running full-app `@SpringBootTest`?**
 
-Khi muốn kiểm tra bean và use case trong phạm vi một module hoặc tập phụ thuộc xác định, giúp khoanh vùng lỗi và giảm các thành phần không liên quan được nạp.
+When testing beans and use cases within a single module or defined dependency slice, isolating failures faster and reducing unrelated loaded components.
 
-**7. Một publisher test đã xác nhận `OrderSubmitted` xuất hiện, vậy consumer có chắc được xử lý không?**
+**7. A producer test confirmed `OrderSubmitted` was emitted—does that mean the consumer definitely processed it?**
 
-Không. Cần kiểm thử consumer hoặc integration test quan sát kết quả xử lý, đặc biệt với listener bất đồng bộ, transaction và retry.
+No. You need consumer or integration tests observing processing results, especially with asynchronous listeners, separate transactions, and retries.
 
-**8. Vì sao cần quality gate trong CI?**
+**8. Why is a CI quality gate needed?**
 
-Vì mỗi lần sửa code đều có thể tạo phụ thuộc không hợp lệ hoặc hồi quy. CI biến các quy tắc kiến trúc và hợp đồng hành vi thành kiểm tra tự động trước khi tích hợp mã.
+Because any code change can introduce invalid dependencies or regressions. CI turns architectural rules and behavioral contracts into automated checks before code integration.
 
-## Kết luận
+## Conclusion
 
-Vai trò trung tâm của **Spring Modulith trong ứng dụng Spring Boot** là giúp một ứng dụng triển khai như một khối vẫn có **cấu trúc nghiệp vụ theo module rõ ràng và có thể kiểm chứng**. Spring Boot cung cấp runtime, dependency injection và hạ tầng ứng dụng; Spring Modulith mô hình hóa ranh giới và dependency của các application module, hỗ trợ giao tiếp bằng sự kiện, kiểm thử theo module và tài liệu hóa kiến trúc.
+The central role of **Spring Modulith in Spring Boot applications** is enabling a single-deployment application to maintain a **clear, verifiable modular business structure**. Spring Boot supplies runtime, dependency injection, and application infrastructure; Spring Modulith models application module boundaries and dependencies, supporting event-driven collaboration, module-scoped testing, and architectural documentation.
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, giá trị đó trở thành quy trình kỹ thuật cụ thể: dùng `ApplicationModules.verify()` để ngăn phụ thuộc sai, `@ApplicationModuleTest` để kiểm tra hành vi module, bổ sung test sự kiện/database/tích hợp cho kết quả runtime và đặt tất cả phép kiểm tra cần thiết vào **CI quality gate**. Nhờ đó, kiến trúc modular monolith được bảo vệ qua từng thay đổi, chứ không chỉ tồn tại trên sơ đồ ban đầu.
+Within **SPRING_MODULITH_VERIFICATION_TESTING**, that role becomes a concrete engineering workflow: use `ApplicationModules.verify()` to block invalid dependencies, `@ApplicationModuleTest` to test module behavior, event/database/integration tests to verify runtime outcomes, and put all essential checks into a **CI quality gate**. That way, modular monolith architecture stays protected across every change rather than existing only on an initial diagram.

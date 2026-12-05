@@ -1,89 +1,89 @@
-# Phân biệt republish từ ứng dụng với dead-letter do broker thực hiện
+# Distinguishing application republish from broker dead-lettering
 
-Trong hệ thống xử lý bất đồng bộ bằng **RabbitMQ và Spring AMQP**, một thông điệp không xử lý được thường cần chuyển sang nơi khác để kiểm tra, xử lý lại hoặc lưu bằng chứng lỗi. Có hai cách dễ bị nhầm lẫn:
+In an asynchronous processing system using **RabbitMQ and Spring AMQP**, an unprocessable message often needs to move elsewhere for inspection, reprocessing, or failure evidence capture. Two approaches are easily confused:
 
-- **Application republish:** ứng dụng chủ động gửi một thông điệp bằng `RabbitTemplate` (hoặc thông qua `RepublishMessageRecoverer`) đến exchange đích, rồi kết thúc lần tiêu thụ thông điệp gốc.
-- **Broker dead-letter:** ứng dụng hoặc cơ chế của RabbitMQ khiến một thông điệp trở thành *dead letter*; RabbitMQ tự chuyển nó từ queue nguồn qua **dead-letter exchange (DLX)** đến queue đích đã định tuyến.
+- **Application republish:** the application actively sends a message via `RabbitTemplate` (or via `RepublishMessageRecoverer`) to a target exchange, then completes the original message consumption.
+- **Broker dead-letter:** the application or a RabbitMQ mechanism causes a message to become a *dead letter*; RabbitMQ automatically transfers it from the source queue through a **dead-letter exchange (DLX)** to a routed destination queue.
 
-Cả hai đều có thể đưa thông điệp lỗi đến một queue lưu trữ, nhưng khác nhau về **ai quyết định gửi, điều kiện kích hoạt, ACK/NACK, metadata, retry và mức độ đảm bảo giao nhận**. Phân biệt đúng hai cơ chế là nền tảng để thiết kế retry có giới hạn, hàng đợi lỗi và quy trình xử lý lại an toàn.
+Both can deliver failed messages into a storage queue, yet they differ in **who initiates the send, trigger conditions, ACK/NACK handling, metadata, retries, and delivery guarantees**. Distinguishing the two accurately is foundational for designing bounded retries, error queues, and safe replay workflows.
 
-## 1. Sự khác nhau cốt lõi
+## 1. The core difference
 
-Giả sử dịch vụ nhận sự kiện tạo đơn hàng từ `orders.work` và cần đưa các đơn không xử lý được vào nơi kiểm tra.
+Suppose a service receives order-creation events from `orders.work` and needs to move unprocessable orders to an inspection queue.
 
 ### Application republish
 
 ```text
-orders.work --giao message--> @RabbitListener
-                                  |
-                                  | xử lý lỗi / hết số lần retry
-                                  v
-                      RabbitTemplate.publish(...)
-                                  |
-                                  v
-                      orders.errors (exchange)
-                                  |
-                                  v
-                        orders.parking (queue)
+orders.work --deliver message--> @RabbitListener
+                                      |
+                                      | error handling / retries exhausted
+                                      v
+                          RabbitTemplate.publish(...)
+                                      |
+                                      v
+                          orders.errors (exchange)
+                                      |
+                                      v
+                            orders.parking (queue)
 
-Consumer hoàn tất/ACK delivery gốc sau khi republish thành công.
+Consumer completes/ACKs the original delivery after republish succeeds.
 ```
 
-Ứng dụng quyết định **có gửi tiếp hay không**, gửi đi đâu và đóng gói nội dung, headers như thế nào. Đích được chọn trong mã ứng dụng hoặc cấu hình ứng dụng. Phát sinh một thao tác publish mới từ phía client; application republish **không tự động sinh header `x-death`**.
+The application decides **whether to forward**, where to send, and how to package the body and headers. The destination is chosen in application code or app config. A brand-new publish operation originates from the client; application republish **does not automatically generate the `x-death` header**.
 
 ### Broker dead-letter
 
 ```text
-orders.work (có cấu hình DLX)
+orders.work (configured with DLX)
           |
-          | basic.reject / basic.nack với requeue=false
-          | hoặc TTL hết hạn, vượt giới hạn queue, ...
+          | basic.reject / basic.nack with requeue=false
+          | or TTL expired, queue limit exceeded, ...
           v
-  RabbitMQ chuyển message qua orders.dlx
+  RabbitMQ moves message through orders.dlx
           |
           v
       orders.dead
 
-Không có RabbitTemplate.publish(...) từ consumer cho bước chuyển này.
+No RabbitTemplate.publish(...) from the consumer for this transfer.
 ```
 
-Consumer có thể thông báo với broker rằng delivery **bị từ chối và không requeue**. RabbitMQ xác định DLX của **queue nguồn**, publish lại nội bộ và cập nhật thông tin dead-letter như `x-death`. Những lý do dead-letter khác, chẳng hạn hết TTL, có thể xảy ra ngay cả khi consumer không hoạt động.
+The consumer may inform the broker that the delivery is **rejected without requeue**. RabbitMQ looks up the **source queue's** DLX, republishes internally, and updates dead-letter metadata such as `x-death`. Other dead-letter reasons, such as TTL expiration, can occur even when no consumer is running.
 
-> **Điểm cần nhớ:** Dead-letter về mặt nội bộ cũng có bước publish đến exchange, nhưng thao tác đó do **broker** thực hiện theo chính sách của queue. Từ “republish” trong bài này chỉ thao tác **ứng dụng chủ động publish** bằng API gửi message.
+> **Key point:** Internally, dead-lettering also involves publishing to an exchange, but that action is executed by the **broker** per queue policy. Throughout this lesson, "republish" refers to the **application actively publishing** via a messaging API.
 
-## 2. Bảng đối chiếu
+## 2. Comparison table
 
-| Tiêu chí | Ứng dụng republish | Broker dead-letter |
+| Criterion | Application republish | Broker dead-letter |
 |---|---|---|
-| Ai chủ động gửi? | Mã ứng dụng: `RabbitTemplate`, recoverer, hoặc service | RabbitMQ, dựa trên kết quả xử lý delivery hay trạng thái queue |
-| Điều kiện kích hoạt | Quy tắc nghiệp vụ, exception, retry đã hết, nút xử lý thủ công... | Reject/NACK với `requeue=false`, message hết TTL, queue vượt độ dài cho phép, quorum queue vượt `delivery-limit` |
-| Exchange đích | Ứng dụng chỉ định khi publish | `x-dead-letter-exchange` hoặc policy DLX của queue nguồn |
-| Routing key đích | Ứng dụng chỉ định | Dùng `x-dead-letter-routing-key` nếu có; nếu không, RabbitMQ dùng routing key ban đầu theo quy tắc dead-letter |
-| Delivery gốc | Ứng dụng cần kết thúc bằng ACK phù hợp; với listener `AUTO`, trả về thành công thường dẫn đến ACK | Reject/NACK `requeue=false` là thao tác kết thúc delivery; broker xử lý dead-letter |
-| Dấu vết mặc định | Có thể thêm thông tin exception, exchange gốc, routing key gốc; tùy implementation | Broker thêm/cập nhật `x-death` và các header dead-letter liên quan |
-| Chuyển đổi payload | Dễ tạo payload mới, chuẩn hóa thông tin lỗi, ẩn dữ liệu nhạy cảm | Giữ nguyên body; chủ yếu cập nhật metadata khi dead-letter |
-| Điều khiển retry | Retry trong listener, retry interceptor, hoặc ứng dụng publish sang queue retry | DLX kết hợp TTL/queue retry; cần giới hạn số vòng và tránh vòng lặp |
-| Rủi ro chính | Publish lỗi hoặc chưa được xác nhận nhưng đã ACK; ACK lỗi sau publish có thể tạo bản sao | DLX/binding lỗi hoặc đích không nhận; dead-letter mặc định không đồng nghĩa giao nhận chắc chắn |
-| Phù hợp | Cần quyết định theo nghiệp vụ hoặc bổ sung thông tin lỗi chuyên biệt | Cần cơ chế thống nhất ở cấp queue cho các trường hợp bị từ chối, hết hạn, quá giới hạn |
+| Who initiates the send? | Application code: `RabbitTemplate`, recoverer, or service | RabbitMQ, based on delivery outcome or queue state |
+| Trigger condition | Business rules, exceptions, exhausted retries, manual trigger... | Reject/NACK with `requeue=false`, message TTL expiry, queue length limit exceeded, quorum queue `delivery-limit` exceeded |
+| Target exchange | Specified by the app at publish time | `x-dead-letter-exchange` or DLX policy on the source queue |
+| Target routing key | Specified by the app | Uses `x-dead-letter-routing-key` if set; otherwise RabbitMQ uses original routing key per dead-letter rules |
+| Original delivery | App must conclude with appropriate ACK; in `AUTO` listener mode, returning normally leads to ACK | Reject/NACK `requeue=false` ends the delivery; broker handles dead-lettering |
+| Default trace | Can attach exception details, original exchange, original routing key; implementation-dependent | Broker adds/updates `x-death` and related dead-letter headers |
+| Payload transformation | Easy to build a new payload, normalize error info, mask sensitive data | Keeps original body; mainly updates metadata during dead-lettering |
+| Retry control | In-listener retry, retry interceptor, or app publishing to a retry queue | DLX combined with TTL/retry queues; must cap cycles and avoid loops |
+| Primary risk | Publish fails or is unconfirmed yet original is ACKed; ACK fails after publish causing duplicates | Broken DLX/binding or destination refuses; default dead-lettering does not guarantee durable delivery |
+| Best suited for | Need business-level decisions or custom failure context enrichment | Need uniform queue-level handling for rejected, expired, or overflowed messages |
 
-**ACK, NACK, reject và republish là những hành động khác nhau.** Gửi một message mới không tự ACK delivery cũ. Ngược lại, ACK delivery gốc không tự tạo message mới ở queue lỗi.
+**ACK, NACK, reject, and republish are distinct actions.** Sending a new message does not automatically ACK the old delivery. Conversely, ACKing the original delivery does not automatically create a new message on an error queue.
 
-## 3. Broker dead-letter: cấu hình và luồng hoạt động
+## 3. Broker dead-letter: configuration and flow
 
-### 3.1. Những lý do RabbitMQ dead-letter
+### 3.1. Reasons RabbitMQ dead-letters
 
-Một message trong queue có thể trở thành dead letter khi:
+A message in a queue can become a dead letter when:
 
-1. Consumer gửi `basic.reject(deliveryTag, false)` hoặc `basic.nack(deliveryTag, false, false)`. Tham số `false` cuối nghĩa là **không requeue**.
-2. Message hết thời gian sống (TTL) trong queue.
-3. Queue vượt giới hạn độ dài và message bị loại theo cấu hình giới hạn.
-4. Đối với **quorum queue**, message vượt giới hạn số lần giao lại (`delivery-limit`).
+1. Consumer sends `basic.reject(deliveryTag, false)` or `basic.nack(deliveryTag, false, false)`. The final `false` parameter means **do not requeue**.
+2. The message's time-to-live (TTL) expires in the queue.
+3. The queue exceeds its length limit and the message is evicted per limit configuration.
+4. On a **quorum queue**, the message exceeds its delivery limit (`delivery-limit`).
 
-Lưu ý: `basic.nack(deliveryTag, false, true)` yêu cầu **requeue**, nên không phải một lệnh chuyển trực tiếp sang DLX. Gọi `basicAck` khi xử lý thất bại cũng không kích hoạt DLX.
+Note: `basic.nack(deliveryTag, false, true)` requests **requeue**, so it is not a direct move to the DLX. Calling `basicAck` on failure likewise never triggers a DLX.
 
-### 3.2. Định nghĩa topology Spring AMQP
+### 3.2. Defining the Spring AMQP topology
 
-Ví dụ sau sử dụng hai direct exchange và hai queue. `orders.work` được khai báo với DLX. Các binding xác định message mang routing key `orders.created` đi vào queue làm việc, còn message dead-letter với routing key `orders.failed` đi vào queue lỗi.
+The example below uses two direct exchanges and two queues. `orders.work` is declared with a DLX. Bindings route messages with key `orders.created` to the work queue, and dead-lettered messages with key `orders.failed` to the dead queue.
 
 ```java
 @Configuration
@@ -108,13 +108,13 @@ public class OrderDlxTopology {
 }
 ```
 
-Các class được sử dụng thuộc Spring AMQP, tiêu biểu như `Declarables`, `QueueBuilder`, `DirectExchange` và `BindingBuilder`. Cần bật khai báo RabbitMQ của ứng dụng và có quyền tạo exchange, queue, binding tương ứng.
+The classes used come from Spring AMQP, notably `Declarables`, `QueueBuilder`, `DirectExchange`, and `BindingBuilder`. Application-level RabbitMQ declaration must be enabled with permissions to create the corresponding exchanges, queues, and bindings.
 
-Đây là ví dụ minh họa bằng **queue arguments**. Trong môi trường vận hành, có thể cấu hình DLX bằng **RabbitMQ policy** để thay đổi quy tắc mà không phải khai báo lại queue hoặc triển khai lại ứng dụng. Nếu một queue đã tồn tại với arguments không tương thích, việc khai báo lại có thể bị broker từ chối; cần quản lý thay đổi topology có kế hoạch.
+This example illustrates **queue arguments**. In operations, you can configure DLX using a **RabbitMQ policy** to change rules without redeclaring queues or redeploying the app. If a queue already exists with incompatible arguments, redeclaration may be rejected by the broker; plan topology changes deliberately.
 
-### 3.3. Consumer báo reject để broker dead-letter
+### 3.3. Consumer rejecting so the broker dead-letters
 
-Với listener mặc định sử dụng chế độ xác nhận `AUTO`, ứng dụng có thể ném `AmqpRejectAndDontRequeueException` cho lỗi không nên xử lý lại:
+With a default listener using `AUTO` acknowledgment mode, the application can throw `AmqpRejectAndDontRequeueException` for errors that should not be retried:
 
 ```java
 @Component
@@ -131,28 +131,28 @@ public class OrderConsumer {
             orderService.process(message.getBody());
         } catch (InvalidOrderException ex) {
             throw new AmqpRejectAndDontRequeueException(
-                    "Đơn hàng không hợp lệ", ex);
+                    "Invalid order", ex);
         }
     }
 }
 ```
 
-`OrderService` và `InvalidOrderException` là các thành phần nghiệp vụ giả định. Khi listener ném exception trên, container từ chối delivery với `requeue=false`; RabbitMQ chuyển message từ `orders.work` sang `orders.dlx`, sau đó đi vào `orders.dead` qua binding đã khai báo. Ví dụ không gọi `RabbitTemplate.convertAndSend`.
+`OrderService` and `InvalidOrderException` are hypothetical business components. When the listener throws that exception, the container rejects the delivery with `requeue=false`; RabbitMQ transfers the message from `orders.work` to `orders.dlx`, then into `orders.dead` via the declared binding. The example never calls `RabbitTemplate.convertAndSend`.
 
-Nếu ứng dụng chọn chế độ `ackMode = MANUAL`, thao tác tương ứng là:
+If the application selects `ackMode = MANUAL`, the equivalent call is:
 
 ```java
-// deliveryTag lấy từ message.getMessageProperties().getDeliveryTag()
-channel.basicReject(deliveryTag, false); // không requeue -> có thể dead-letter
+// deliveryTag obtained from message.getMessageProperties().getDeliveryTag()
+channel.basicReject(deliveryTag, false); // no requeue -> eligible for dead-letter
 ```
 
-**Chỉ reject không đủ:** Queue nguồn phải có DLX phù hợp, exchange đích phải tồn tại và có đường định tuyến tới queue đích. Nếu không có DLX, message bị reject không requeue sẽ bị loại khỏi queue nguồn mà không xuất hiện ở queue lỗi.
+**Reject alone is not enough:** the source queue must have a valid DLX, the target exchange must exist, and a route to the destination queue must exist. Without a DLX, a message rejected without requeue is discarded from the source queue without appearing in an error queue.
 
-### 3.4. Metadata broker bổ sung
+### 3.4. Broker-added metadata
 
-Với message đi qua DLX, RabbitMQ quản lý header `x-death`. Đây là lịch sử dead-letter theo các thông tin như queue, lý do (`rejected`, `expired`, `maxlen`, `delivery_limit`), số lần, exchange và routing key liên quan. Broker có thể gộp các sự kiện giống nhau thành bộ đếm thay vì thêm một mục mới mỗi lần.
+For messages passing through a DLX, RabbitMQ manages the `x-death` header. This is dead-letter history recording fields such as queue, reason (`rejected`, `expired`, `maxlen`, `delivery_limit`), count, exchange, and related routing keys. The broker may aggregate matching events into a counter rather than appending a new entry each time.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ```yaml
 x-death:
@@ -164,15 +164,15 @@ x-first-death-queue: orders.work
 x-first-death-reason: rejected
 ```
 
-Cấu trúc trên chỉ để diễn giải; kiểu dữ liệu AMQP, tập header bổ sung và cách trình bày thực tế có thể khác nhau giữa phiên bản broker/client. `x-death` phản ánh các **lần dead-letter tại broker**, không phải tổng số lần thử xử lý nghiệp vụ trong ứng dụng.
+This structure is illustrative only; AMQP data types, additional headers, and exact representation may vary across broker/client versions. `x-death` reflects **broker dead-letter events**, not total business execution attempts inside the application.
 
-## 4. Application republish: gửi lại chủ động từ Spring AMQP
+## 4. Application republish: active re-sending from Spring AMQP
 
-Application republish thường được dùng khi ứng dụng cần đưa một bản sao message lỗi tới exchange chuyên dụng sau khi thử xử lý một số lần. Nó cũng phù hợp khi muốn tạo một *failure event* mới mang dữ liệu nghiệp vụ, nguyên nhân lỗi hoặc thông tin truy vết do ứng dụng quyết định.
+Application republish is commonly used when an application needs to send a copy of a failed message to a dedicated exchange after exhausting local retries. It also fits when you want to construct a new *failure event* containing business data, error reasons, or tracing context chosen by the application.
 
-### 4.1. Dùng `RepublishMessageRecoverer` sau retry
+### 4.1. Using `RepublishMessageRecoverer` after retries
 
-Spring AMQP có `RepublishMessageRecoverer`. Recoverer nhận message gốc và exception khi retry đã hết, rồi dùng `RabbitTemplate` publish tới exchange/routing key đã chỉ định.
+Spring AMQP provides `RepublishMessageRecoverer`. The recoverer receives the original message and exception once retries are exhausted, then uses `RabbitTemplate` to publish to a configured exchange/routing key.
 
 ```java
 @Configuration
@@ -212,32 +212,32 @@ public class AppRepublishConfig {
 }
 ```
 
-Listener sử dụng factory này:
+Listener using this factory:
 
 ```java
 @RabbitListener(
         queues = "orders.work",
         containerFactory = "republishFactory")
 public void receiveOrder(byte[] body) {
-    orderService.process(body); // Có thể ném exception
+    orderService.process(body); // May throw an exception
 }
 ```
 
-Luồng trong cấu hình này:
+Flow in this configuration:
 
-1. Container nhận delivery từ `orders.work` và gọi listener.
-2. Listener lỗi, retry interceptor thử lại tối đa ba lần theo cấu hình ví dụ. Các lần gọi lại tại đây là **retry phía ứng dụng**, không tự tạo `x-death`.
-3. Nếu hết retry, `RepublishMessageRecoverer` publish message đến exchange `orders.errors` với routing key `orders.failed`.
-4. Nếu recoverer kết thúc bình thường, lần xử lý được coi là đã phục hồi; trong `AUTO` ack mode, container hoàn tất/ACK delivery gốc.
-5. Broker định tuyến message vừa publish tới `orders.parking` bằng binding của exchange lỗi.
+1. Container receives delivery from `orders.work` and invokes the listener.
+2. Listener fails; the retry interceptor retries up to three attempts per config. These invocations are **application-side retries** and do not automatically create `x-death`.
+3. Once retries are exhausted, `RepublishMessageRecoverer` publishes the message to exchange `orders.errors` with routing key `orders.failed`.
+4. If the recoverer finishes normally, the failure is considered recovered; in `AUTO` ack mode, the container completes/ACKs the original delivery.
+5. The broker routes the newly published message to `orders.parking` via the error exchange binding.
 
-`RepublishMessageRecoverer` thường bổ sung header cung cấp thông tin exception và nguồn gốc, chẳng hạn `x-exception-message`, `x-exception-stacktrace`, `x-original-exchange` và `x-original-routingKey`. Đây là metadata do **ứng dụng/recoverer** thêm; nó không có nghĩa message đã đi qua DLX.
+`RepublishMessageRecoverer` typically adds headers carrying exception and origin details, such as `x-exception-message`, `x-exception-stacktrace`, `x-original-exchange`, and `x-original-routingKey`. This metadata is added by the **application/recoverer**; it does not mean the message went through a DLX.
 
-> Hai đoạn cấu hình broker DLX và application republish là **hai phương án minh họa để đối chiếu**. Khi áp dụng vào cùng `orders.work`, cần chọn rõ đường xử lý lỗi. Một recoverer publish thành công và ACK delivery gốc sẽ không kích hoạt DLX cho delivery đó; DLX vẫn có thể được sử dụng cho các lần reject khác hoặc khi TTL hết hạn.
+> The broker DLX and application republish configs above are **two illustrative options for comparison**. When applying to `orders.work`, define the error path clearly. A recoverer that publishes successfully and ACKs the original delivery will not trigger the DLX for that delivery; the DLX may still apply to other rejections or TTL expirations.
 
-### 4.2. Republish thủ công bằng `RabbitTemplate`
+### 4.2. Manual republishing with `RabbitTemplate`
 
-Nếu nghiệp vụ phải biến đổi nội dung message, có thể chủ động gọi:
+If business logic must transform the message content, you can call directly:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -252,22 +252,22 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-`failedOrderEvent` là dữ liệu lỗi do ứng dụng tạo. Với listener ở chế độ `MANUAL`, sau khi xác nhận publish đến đích theo yêu cầu độ tin cậy của hệ thống, ứng dụng mới gửi `basicAck` cho delivery nguồn. Với `AUTO`, việc listener kết thúc thành công thường dẫn đến ACK. Nếu gọi `convertAndSend` rồi ACK ngay mà không kiểm tra publisher confirm và routing result, có nguy cơ mất message khi publish thất bại.
+`failedOrderEvent` is failure data constructed by the app. With a listener in `MANUAL` mode, only after confirming the publish to the destination per your reliability requirements should the app send `basicAck` for the source delivery. In `AUTO` mode, normal listener completion generally leads to ACK. Calling `convertAndSend` and ACKing immediately without checking publisher confirms and routing results risks losing messages if publishing fails.
 
-## 5. Độ tin cậy: publish, ACK và dead-letter không phải một giao dịch mặc định
+## 5. Reliability: publish, ACK, and dead-lettering are not an atomic transaction by default
 
-### 5.1. Application republish có khoảng hở giữa hai thao tác
+### 5.1. Application republish has a gap between two operations
 
-Phương án thường gặp là **publish message lỗi → ACK message nguồn**. Hai thao tác này không tự động trở thành một giao dịch nguyên tử:
+A common sequence is **publish failed message → ACK source message**. These two actions do not automatically form an atomic transaction:
 
-| Thời điểm lỗi | Hệ quả có thể xảy ra | Cách giảm rủi ro |
+| Failure timing | Possible consequence | Risk mitigation |
 |---|---|---|
-| Publish thất bại nhưng delivery gốc đã ACK | Message lỗi có thể mất | Chỉ ACK sau khi xác nhận publish phù hợp |
-| Publish đến broker thành công nhưng ACK nguồn thất bại | Message nguồn có thể được giao lại, gây tạo thêm bản sao | Consumer và xử lý ở đích phải **idempotent** theo message/business ID |
-| Exchange nhận publish nhưng không có binding phù hợp | Publish confirm có thể là ACK ở cấp broker nhưng message vẫn không đến queue đích | Bật và xử lý **publisher returns** với thuộc tính `mandatory` khi cần phát hiện unroutable |
-| Recoverer/consumer bị crash giữa hai bước | Trạng thái hai bản message có thể không đồng bộ | Retry an toàn, deduplicate; dùng outbox khi cần liên kết với trạng thái DB |
+| Publish fails but original delivery is ACKed | Failed message may be lost | Only ACK after appropriate publish confirmation |
+| Publish to broker succeeds but source ACK fails | Source message may be redelivered, producing a duplicate | Destination consumer and handler must be **idempotent** by message/business ID |
+| Exchange accepts publish but has no matching binding | Broker publish confirm may ACK yet the message never reaches a target queue | Enable and handle **publisher returns** with `mandatory` when detecting unroutables |
+| Recoverer/consumer crashes between the two steps | State of the two message copies can diverge | Safe retry, deduplication; use an outbox when coupling to DB state |
 
-Ví dụ cấu hình Spring Boot để hỗ trợ kiểm tra việc gửi:
+Spring Boot config snippet to enable send verification:
 
 ```yaml
 spring:
@@ -278,32 +278,32 @@ spring:
       mandatory: true
 ```
 
-Cấu hình này **chỉ mở khả năng nhận confirm/return**. Ứng dụng hoặc recoverer được chọn vẫn phải thực sự đợi/kiểm tra kết quả trước khi coi thao tác republish thành công. Publisher confirm xác nhận broker xử lý publish theo cơ chế confirm, không thay thế kiểm tra routing hay cam kết hệ thống xử lý xong nghiệp vụ ở consumer đích.
+This config **only enables receiving confirms/returns**. Your application or chosen recoverer must actually wait for and check the outcome before treating republish as successful. Publisher confirm verifies the broker handled the publish per confirm semantics; it does not replace routing checks or guarantee downstream business completion.
 
-Khi nghiệp vụ vừa cập nhật database vừa phát message, một **transactional outbox** có thể giúp bảo đảm sự kiện gửi đi phù hợp với trạng thái đã commit; điều này cũng cần consumer chống xử lý trùng.
+When business logic both updates a database and emits a message, a **transactional outbox** helps keep emitted events consistent with committed state; this still requires duplicate handling at the consumer.
 
-### 5.2. Broker dead-letter cũng có giới hạn
+### 5.2. Broker dead-lettering also has limits
 
-DLX giảm trách nhiệm publish trong consumer, nhưng **không bảo đảm tuyệt đối rằng mọi dead letter đều nằm trong queue đích**. Exchange đích không tồn tại, binding sai, queue đích không sẵn sàng hoặc broker không thể chuyển message đều là các trường hợp phải xem xét.
+A DLX offloads publishing responsibility from the consumer, yet **does not unconditionally guarantee every dead letter lands in the target queue**. A missing target exchange, wrong binding, unavailable target queue, or broker transfer failure are all scenarios to consider.
 
-Với cấu hình dead-letter thông thường, RabbitMQ có thể chuyển theo ngữ nghĩa **at-most-once** và có nguy cơ mất message nếu đích không nhận được. Một số cấu hình **quorum queue** hỗ trợ cơ chế dead-letter **at-least-once** với các điều kiện và đánh đổi tài nguyên riêng; không nên mặc định mọi queue đều có bảo đảm này.
+Under standard dead-letter configurations, RabbitMQ may transfer with **at-most-once** semantics and risk message loss if the destination cannot accept it. Certain **quorum queue** setups support **at-least-once** dead-lettering with their own prerequisites and resource trade-offs; do not assume every queue carries this guarantee.
 
-Do đó, cả hai phương án đều cần quan sát queue lỗi, kiểm tra topology, phát hiện message bị trả về/không định tuyến và thiết kế chống trùng ở phía xử lý cuối.
+Consequently, both approaches require monitoring error queues, verifying topology, catching unrouted/returned messages, and designing deduplication downstream.
 
-## 6. Liên hệ với retry và delayed messages
+## 6. Relation to retries and delayed messages
 
-Một message có thể được thử lại mà **không** cần dead-letter: retry interceptor gọi lại handler, hoặc consumer NACK với `requeue=true` để broker giao lại. Tuy nhiên, requeue liên tục mà không có giới hạn/backoff có thể tạo vòng lặp nóng, gây tải CPU và nghẽn queue.
+A message can be retried **without** dead-lettering: a retry interceptor re-invokes the handler, or a consumer NACKs with `requeue=true` for broker redelivery. However, continuous requeuing without caps/backoff can cause a hot loop, spiking CPU and clogging the queue.
 
-RabbitMQ còn có mô hình **retry queue dùng TTL + DLX**:
+RabbitMQ also supports the **TTL + DLX retry queue** pattern:
 
 ```text
 orders.work --reject/requeue=false--> orders.retry.exchange
                                          |
                                          v
                                   orders.retry.10s
-                                    (TTL 10 giây)
+                                    (TTL 10 seconds)
                                          |
-                                   hết TTL, DLX
+                                   TTL expired, DLX
                                          v
                                     orders.main
                                          |
@@ -311,43 +311,43 @@ orders.work --reject/requeue=false--> orders.retry.exchange
                                     orders.work
 ```
 
-Trong mô hình này, **cả hai lần chuyển qua DLX đều do broker thực hiện**. TTL của queue retry tạo khoảng trì hoãn; message quay về queue làm việc sau khi hết hạn. Cần xác định số lần retry tối đa và đường đi cuối cùng tới parking/dead queue. Nếu cấu hình routing quay vòng không hợp lý, có thể gây retry vô hạn; RabbitMQ cũng có cơ chế phát hiện một số vòng dead-letter để tránh luân chuyển không có lần reject phù hợp.
+In this pattern, **both DLX hops are executed by the broker**. The retry queue's TTL creates the delay; the message returns to the work queue upon expiration. You must define a maximum retry count and a final path to a parking/dead queue. Improper circular routing can cause infinite retries; RabbitMQ also detects certain dead-letter loops to prevent endless cycling lacking consumer rejections.
 
-Nếu ứng dụng muốn chọn thời gian retry tùy loại lỗi hoặc kiểm soát payload, nó có thể **republish sang retry exchange/queue**. Khi đó publish là thao tác của ứng dụng, còn lần hết TTL từ queue retry về queue làm việc vẫn là dead-letter của broker. Một luồng xử lý hoàn toàn có thể **kết hợp cả hai**, miễn là quy ước retry count và ACK được xác định rõ.
+If the application wants to choose delay durations per error type or customize payloads, it can **republish to a retry exchange/queue**. Here the publish is an app action, while the TTL expiration from the retry queue back to the work queue remains a broker dead-letter. A pipeline can **combine both**, provided retry-count conventions and ACK responsibilities are clearly defined.
 
-Không dùng riêng `x-death.count` làm số lần thử nghiệp vụ trong mọi trường hợp: bộ đếm này theo **dead-letter event** và lý do, không bao gồm các lần retry nội bộ trong Java. Nếu ứng dụng tự republish message đã từng dead-letter, hãy cẩn thận với header lịch sử được giữ lại; dùng bộ đếm retry nghiệp vụ riêng nếu cần.
+Do not rely solely on `x-death.count` as business attempt count in every case: this counter tracks **dead-letter events** and reasons, excluding local Java retries. If the app manually republishes a message that was previously dead-lettered, watch out for carried-over history headers; use a dedicated business retry counter if needed.
 
-## 7. Cách chọn cơ chế cho từng tình huống
+## 7. Choosing the right mechanism per scenario
 
-| Tình huống | Phương án ưu tiên | Vì sao |
+| Scenario | Preferred option | Why |
 |---|---|---|
-| Message hết TTL khi đang chờ trong queue | Broker dead-letter | Consumer không cần chạy để phát hiện hết hạn |
-| Consumer xác định payload không hợp lệ và chỉ cần đưa nguyên bản sang queue lỗi | Reject/NACK không requeue + DLX | Quy tắc đơn giản, áp dụng thống nhất ở cấp queue |
-| Muốn bổ sung stack trace, mã lỗi nghiệp vụ hoặc dựng một failure event riêng | Application republish | Ứng dụng có ngữ cảnh nghiệp vụ để xây nội dung và headers |
-| Retry tạm thời ngay trong JVM với backoff ngắn rồi đưa vào parking queue | Retry interceptor + `RepublishMessageRecoverer` | Điều khiển số lần thử và fallback ở Spring AMQP |
-| Trì hoãn bằng queue TTL rồi trả message về queue ban đầu | TTL + DLX | Broker đảm nhiệm việc hết hạn và định tuyến lại |
-| Cần kiểm soát chặt chẽ việc publish lỗi và ACK nguồn | Cân nhắc cả hai, theo cam kết của queue và nghiệp vụ | Phải đánh giá publisher confirms, returns, quorum dead-lettering, idempotency và khả năng phục hồi |
+| Message expires by TTL while waiting in a queue | Broker dead-letter | Consumer does not need to run to detect expiration |
+| Consumer flags invalid payload and just needs raw message moved to error queue | Reject/NACK without requeue + DLX | Simple rule applied uniformly at queue level |
+| Need to attach stack trace, business error code, or build a custom failure event | Application republish | App has business context to craft payload and headers |
+| Short transient retry with backoff in-JVM, then route to parking queue | Retry interceptor + `RepublishMessageRecoverer` | Controls attempt count and fallback inside Spring AMQP |
+| Delay via queue TTL then return message to original queue | TTL + DLX | Broker handles expiration and re-routing |
+| Need tight control over error publish and source ACK | Evaluate both per queue and business guarantees | Must assess publisher confirms, returns, quorum dead-lettering, idempotency, and recovery |
 
-### Những nhầm lẫn thường gặp
+### Common misconceptions
 
-- **“NACK là chắc chắn vào DLQ.”** Sai: `requeue=true` đưa message quay lại luồng tiêu thụ; `requeue=false` chỉ dẫn đến DLQ khi DLX và binding được cấu hình, hoạt động đúng.
-- **“`RabbitTemplate.convertAndSend` tạo `x-death`.”** Sai: header dead-letter do broker quản lý khi có dead-letter event; một ứng dụng có thể mang theo header lịch sử nếu sao chép message.
-- **“`RepublishMessageRecoverer` trả về nghĩa là queue lỗi đã xử lý xong.”** Sai: recoverer chỉ thực hiện bước publish; consumer ở queue lỗi là một quá trình khác.
-- **“Publisher confirm ACK là message đã tới queue mong muốn.”** Chưa đủ: cần quan tâm routing và publisher returns nếu message có thể không có đích.
-- **“Có DLX nghĩa là không mất message.”** Sai: cần kiểm tra giới hạn của kiểu queue và chính sách dead-letter cụ thể.
-- **“Đã retry ba lần ở Spring thì `x-death.count` phải bằng ba.”** Sai: retry trong listener không nhất thiết đưa message qua DLX.
+- **"NACK guarantees it enters the DLQ."** False: `requeue=true` returns the message to consumption; `requeue=false` only leads to the DLQ when DLX and bindings are properly configured and working.
+- **"`RabbitTemplate.convertAndSend` creates `x-death`."** False: the dead-letter header is managed by the broker upon dead-letter events; an app might carry over historical headers if copying messages.
+- **"`RepublishMessageRecoverer` returning means the error queue finished processing."** False: the recoverer only performs the publish; consuming the error queue is a separate process.
+- **"Publisher confirm ACK means the message reached the intended queue."** Incomplete: check routing and publisher returns if a message might have no destination.
+- **"Having a DLX means zero message loss."** False: check the limits of the specific queue type and dead-letter strategy.
+- **"Retried three times in Spring so `x-death.count` must be three."** False: in-listener retries do not necessarily pass the message through a DLX.
 
-## 8. Bài thực hành kiểm chứng
+## 8. Verification lab
 
-Thực hiện hai kịch bản tách biệt trên môi trường RabbitMQ thử nghiệm; mỗi kịch bản dùng một message có ID riêng để dễ theo dõi.
+Run two isolated scenarios in a test RabbitMQ environment; give each scenario a distinct message ID for easy tracking.
 
-1. **Kiểm chứng broker DLX:** Khai báo `orders.main`, `orders.work`, `orders.dlx`, `orders.dead` và các binding như mục 3. Publish một message không hợp lệ vào `orders.main` với routing key `orders.created`. Cho listener ném `AmqpRejectAndDontRequeueException`. Xác nhận message rời queue nguồn và xuất hiện tại `orders.dead`; kiểm tra `x-death` có lý do `rejected`.
-2. **Kiểm chứng app republish:** Cấu hình `orders.errors`, `orders.parking` và factory retry ở mục 4; cho listener ném lỗi để hết ba lần thử. Xác nhận message đến `orders.parking` với thông tin exception do recoverer thêm; delivery gốc được hoàn tất. Không kỳ vọng một `x-death` mới chỉ vì republish.
-3. **Thay đổi một yếu tố:** Ở kịch bản broker, thử `requeue=true` và so sánh; ở kịch bản app, thử routing key không có binding với publisher returns được bật. Quan sát message nằm ở đâu, consumer có được gọi lại không và ứng dụng nhận tín hiệu lỗi publish thế nào.
-4. **Kiểm tra khả năng xử lý trùng:** Dùng cùng một business ID khi mô phỏng publish thành công nhưng ACK nguồn không hoàn tất; xác nhận consumer đích bỏ qua sự kiện đã xử lý.
+1. **Verify broker DLX:** Declare `orders.main`, `orders.work`, `orders.dlx`, `orders.dead`, and bindings as in section 3. Publish an invalid message to `orders.main` with routing key `orders.created`. Have the listener throw `AmqpRejectAndDontRequeueException`. Confirm the message leaves the source queue and appears in `orders.dead`; check that `x-death` shows reason `rejected`.
+2. **Verify app republish:** Configure `orders.errors`, `orders.parking`, and the retry factory from section 4; have the listener fail across all three attempts. Confirm the message lands in `orders.parking` with exception details added by the recoverer; the original delivery completes. Do not expect a new `x-death` merely from republishing.
+3. **Change one variable:** In the broker scenario, try `requeue=true` and compare; in the app scenario, test an unbound routing key with publisher returns enabled. Observe where the message resides, whether the consumer is re-invoked, and how the app receives publish-failure signals.
+4. **Verify duplicate handling:** Reuse the same business ID while simulating a successful publish followed by an incomplete source ACK; confirm the destination consumer ignores the already-processed event.
 
-Khi quan sát, phân biệt rõ **messages ready**, **messages unacknowledged**, số lần giao lại (`redelivered`), message ở queue lỗi, `x-death` và log/publisher confirm của ứng dụng. Những số liệu này chỉ mô tả các giai đoạn khác nhau, không thay thế lẫn nhau.
+When observing, distinguish **messages ready**, **messages unacknowledged**, redeliveries (`redelivered`), error-queue messages, `x-death`, and application logs/publisher confirms. These metrics describe different stages and do not substitute for one another.
 
-## 9. Tổng kết kiến thức
+## 9. Summary
 
-**Application republish** là quyết định gửi message mới của mã Spring AMQP, thuận lợi khi cần retry ở ứng dụng, chọn đích và tạo ngữ cảnh lỗi. **Broker dead-letter** là quyết định chuyển message của RabbitMQ theo trạng thái delivery/queue và cấu hình DLX, thuận lợi cho việc xử lý reject, TTL và giới hạn queue. Với cả hai cơ chế, cần xác nhận đường định tuyến, xác định trách nhiệm ACK/NACK, giới hạn retry, theo dõi message lỗi và thiết kế xử lý trùng để hệ thống bất đồng bộ hoạt động đáng tin cậy.
+**Application republish** is Spring AMQP code actively sending a new message—ideal when you need in-app retries, destination selection, and custom error context. **Broker dead-letter** is RabbitMQ moving a message based on delivery/queue state and DLX configuration—ideal for rejections, TTL expirations, and queue limits. With either approach, verify routing paths, assign clear ACK/NACK ownership, cap retries, monitor failed messages, and design for duplicate handling so asynchronous processing remains reliable.

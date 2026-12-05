@@ -1,41 +1,41 @@
-# CommandContext và thông tin một lần thực thi
+# CommandContext and Per-Execution Information
 
-Khi một command bắt đầu chạy, Spring Shell cung cấp **CommandContext** để method command truy cập thông tin của lần gọi hiện tại. Context gom dữ liệu đã phân tích, registry command, luồng ghi output và bộ đọc input vào cùng một đối tượng. Nhờ đó, command có thể xem lại option/argument, hỏi thêm thông tin, hiển thị kết quả và tương tác với tập command đang được đăng ký.
+When a command starts running, Spring Shell provides **CommandContext** so the command method can access information about the current invocation. The context bundles parsed input data, the command registry, the output writer stream, and the input reader into a single object. As a result, a command can inspect options/arguments, prompt for additional information, display results, and interact with the set of registered commands.
 
-Trong Spring Shell 4.x, **CommandContext** là một record thuộc package **org.springframework.shell.core.command**. Nó có bốn thành phần: **ParsedInput**, **CommandRegistry**, **PrintWriter** và **InputReader**. Các accessor tương ứng là **parsedInput()**, **commandRegistry()**, **outputWriter()** và **inputReader()**.
+In Spring Shell 4.x, **CommandContext** is a record in the **org.springframework.shell.core.command** package. It has four components: **ParsedInput**, **CommandRegistry**, **PrintWriter**, and **InputReader**. The corresponding accessors are **parsedInput()**, **commandRegistry()**, **outputWriter()**, and **inputReader()**.
 
-Context mô tả môi trường của một lần gọi command. Nó không phải nơi lưu trạng thái nghiệp vụ dài hạn. Dữ liệu cần dùng giữa nhiều lần gọi nên được quản lý bởi service hoặc component có vòng đời phù hợp.
+The context describes the environment of a single command invocation. It is not a place to store long-lived business state. Data that needs to persist across multiple invocations should be managed by a service or component with an appropriate lifecycle.
 
-## 1. CommandContext nằm ở đâu trong luồng thực thi?
+## 1. Where Does CommandContext Fit in the Execution Flow?
 
-Runner nhận dòng lệnh, parser phân tích thành cấu trúc **ParsedInput**, registry tìm command cần chạy rồi executor gọi command với một **CommandContext**. Method command nhận các tham số đã được ánh xạ hoặc đọc thêm thông tin qua context.
+The runner receives the command line, the parser parses it into a **ParsedInput** structure, the registry looks up the command to run, and then the executor invokes the command with a **CommandContext**. The command method receives mapped parameters or reads additional information through the context.
 
 ~~~mermaid
 flowchart TD
-    A["Runner nhận dòng lệnh"] --> B["CommandParser"]
+    A["Runner receives command line"] --> B["CommandParser"]
     B --> C["ParsedInput"]
-    C --> D["CommandRegistry tìm command"]
-    D --> E["Executor gọi command"]
+    C --> D["CommandRegistry looks up command"]
+    D --> E["Executor invokes command"]
     E --> F["CommandContext"]
-    F --> G["Method command"]
+    F --> G["Command method"]
     G --> H["Application service"]
-    F --> I["InputReader đọc thêm dữ liệu"]
-    F --> J["PrintWriter ghi output"]
-    F --> K["CommandRegistry tra cứu command"]
+    F --> I["InputReader reads additional data"]
+    F --> J["PrintWriter writes output"]
+    F --> K["CommandRegistry looks up commands"]
 ~~~
 
-**CommandContext** chứa thông tin cần cho lần thực thi, còn **CommandRegistry** là tập command mà ứng dụng shell đang quản lý. Hai thành phần này có phạm vi khác nhau: context được truyền vào lần gọi hiện tại; registry tồn tại trong ứng dụng và có thể được nhiều command truy cập.
+**CommandContext** contains the information needed for the execution, whereas **CommandRegistry** is the set of commands managed by the shell application. These two components have different scopes: the context is passed into the current invocation; the registry lives across the application and can be accessed by many commands.
 
-## 2. Bốn thành phần của CommandContext
+## 2. The Four Components of CommandContext
 
-| Thành phần | Kiểu dữ liệu | Vai trò |
+| Component | Data Type | Role |
 |---|---|---|
-| **parsedInput()** | ParsedInput | Kết quả parser: tên command, subcommand, option và argument |
-| **commandRegistry()** | CommandRegistry | Tra cứu các command đang được đăng ký |
-| **outputWriter()** | PrintWriter | Ghi nội dung vào output do shell quản lý |
-| **inputReader()** | InputReader | Đọc dòng nhập hoặc mật khẩu từ shell |
+| **parsedInput()** | ParsedInput | Parser output: command name, subcommands, options, and arguments |
+| **commandRegistry()** | CommandRegistry | Looks up currently registered commands |
+| **outputWriter()** | PrintWriter | Writes content to the shell-managed output |
+| **inputReader()** | InputReader | Reads input lines or passwords from the shell |
 
-Các accessor là thành phần của record, nên được gọi bằng cú pháp phương thức:
+Because the accessors are record components, they are called using method syntax:
 
 ~~~java
 import java.io.PrintWriter;
@@ -50,26 +50,26 @@ PrintWriter output = context.outputWriter();
 InputReader input = context.inputReader();
 ~~~
 
-Không cần tự tạo context trong một command annotation thông thường. Spring Shell truyền context vào method khi tham số có kiểu **CommandContext**. Với command được xây dựng bằng programmatic API, callback thực thi cũng nhận context tương ứng.
+You do not need to create a context manually in a typical annotated command. Spring Shell passes the context into the method when a parameter has type **CommandContext**. For commands built with the programmatic API, the execution callback also receives the corresponding context.
 
-## 3. Đọc dữ liệu đã được phân tích
+## 3. Reading Parsed Data
 
-### 3.1. ParsedInput mô tả dòng lệnh
+### 3.1. ParsedInput Describes the Command Line
 
-**ParsedInput** là record chứa bốn phần:
+**ParsedInput** is a record containing four parts:
 
-- **commandName()**: tên command đã được nhận diện.
-- **subCommands()**: danh sách subcommand.
-- **options()**: danh sách option đã phân tích.
-- **arguments()**: danh sách positional argument đã phân tích.
+- **commandName()**: the recognized command name.
+- **subCommands()**: the list of subcommands.
+- **options()**: the list of parsed options.
+- **arguments()**: the list of parsed positional arguments.
 
-Ví dụ người dùng nhập:
+For example, suppose the user enters:
 
 ~~~text
 artifact-inspect report.csv --format=json
 ~~~
 
-ParsedInput lưu tên command, các subcommand và những option/argument tương ứng. Đây là dữ liệu ở mức parser, hữu ích khi command cần kiểm tra cấu trúc đầu vào hoặc xử lý metadata động.
+ParsedInput stores the command name, subcommands, and the corresponding options/arguments. This is parser-level data, useful when a command needs to inspect the input structure or handle dynamic metadata.
 
 ~~~java
 import java.util.List;
@@ -85,19 +85,19 @@ List<CommandOption> options = parsed.options();
 List<CommandArgument> arguments = parsed.arguments();
 ~~~
 
-### 3.2. Lấy option theo tên
+### 3.2. Retrieving an Option by Name
 
-**CommandContext** cung cấp ba phương thức truy xuất option:
+**CommandContext** provides three methods to retrieve options:
 
-| Phương thức | Cách dùng |
+| Method | Usage |
 |---|---|
-| **getOptionByLongName(String)** | Tìm theo tên dài, ví dụ format |
-| **getOptionByShortName(char)** | Tìm theo tên ngắn, ví dụ 'f' |
-| **getOptionByName(String)** | Tìm theo tên dài hoặc tên ngắn |
+| **getOptionByLongName(String)** | Look up by long name, for example format |
+| **getOptionByShortName(char)** | Look up by short name, for example 'f' |
+| **getOptionByName(String)** | Look up by either long name or short name |
 
-Tên truyền vào không bao gồm dấu gạch ngang. Ví dụ dùng "format" thay vì "--format".
+The name passed in does not include dashes. For example, use "format" instead of "--format".
 
-Các phương thức này trả về **CommandOption** hoặc null nếu không tìm thấy. **CommandOption** chứa metadata và giá trị runtime như short name, long name, description, required, defaultValue, value và type.
+These methods return a **CommandOption** or null if not found. **CommandOption** contains metadata and runtime values such as short name, long name, description, required, defaultValue, value, and type.
 
 ~~~java
 CommandOption format = context.getOptionByLongName("format");
@@ -105,14 +105,14 @@ CommandOption format = context.getOptionByLongName("format");
 if (format != null) {
     String rawValue = format.value();
     if (rawValue != null) {
-        context.outputWriter().println("Format đã parse: " + rawValue);
+        context.outputWriter().println("Parsed format: " + rawValue);
     }
 }
 ~~~
 
-### 3.3. Lấy positional argument theo index
+### 3.3. Retrieving a Positional Argument by Index
 
-**getArgumentByIndex(int)** truy xuất argument theo index bắt đầu từ 0. Phương thức trả về **CommandArgument** hoặc null nếu không có argument tương ứng.
+**getArgumentByIndex(int)** retrieves an argument by its 0-based index. The method returns a **CommandArgument** or null if no corresponding argument exists.
 
 ~~~java
 CommandArgument source = context.getArgumentByIndex(0);
@@ -120,18 +120,18 @@ CommandArgument source = context.getArgumentByIndex(0);
 if (source != null) {
     String value = source.value();
     if (value != null) {
-        context.outputWriter().println("File đầu vào: " + value);
+        context.outputWriter().println("Input file: " + value);
     }
 }
 ~~~
 
-**CommandArgument** chứa index, description, defaultValue, value, type và thông tin argument có variadic hay không. value() là giá trị dạng chuỗi được lưu trong cấu trúc parse; type() cho biết kiểu được khai báo.
+**CommandArgument** contains index, description, defaultValue, value, type, and whether the argument is variadic. value() is the string value stored in the parse structure; type() indicates the declared type.
 
-Các accessor value() được đánh dấu có thể null trong API. Vì vậy, kiểm tra cả đối tượng metadata lẫn giá trị của nó trước khi sử dụng; việc tìm thấy option hoặc argument không đảm bảo giá trị runtime luôn có mặt.
+The value() accessors are marked nullable in the API. Therefore, check both the metadata object and its value before using it; finding an option or argument does not guarantee that a runtime value is always present.
 
-### 3.4. Khi nào nên đọc ParsedInput trực tiếp?
+### 3.4. When Should You Read ParsedInput Directly?
 
-Nếu method command đã khai báo tham số có kiểu, hãy ưu tiên dùng chính tham số đó:
+If the command method already declares typed parameters, prefer using those parameters directly:
 
 ~~~java
 @Command(name = "artifact-inspect")
@@ -143,16 +143,16 @@ public String inspect(
 }
 ~~~
 
-Tham số method được Spring Shell ánh xạ và chuyển đổi theo khai báo. Không cần truy cập **CommandContext** chỉ để đọc lại cùng một giá trị.
+Method parameters are mapped and converted by Spring Shell according to their declarations. There is no need to access **CommandContext** just to read the same value again.
 
-Truy xuất qua context hữu ích khi:
+Accessing through the context is useful when:
 
-- Một command cần duyệt danh sách option hoặc argument theo cấu trúc động.
-- Logic phụ thuộc vào metadata như tên option, kiểu khai báo hoặc index.
-- Một command programmatic xử lý đầu vào dựa trên metadata của command.
-- Cần kiểm tra thông tin parser phục vụ chẩn đoán hoặc thông báo lỗi.
+- A command needs to iterate over the list of options or arguments dynamically.
+- Logic depends on metadata such as option name, declared type, or index.
+- A programmatic command processes input based on command metadata.
+- You need to inspect parser information for diagnostics or error messages.
 
-Ví dụ sau kết hợp tham số có kiểu với dữ liệu parse để hiển thị thông tin lần gọi:
+The following example combines typed parameters with parsed data to display invocation details:
 
 ~~~java
 import java.io.PrintWriter;
@@ -180,21 +180,21 @@ class ArtifactInspectionCommands {
 
         PrintWriter out = context.outputWriter();
         out.println("Command: " + parsed.commandName());
-        out.println("Format đã bind: " + format);
-        out.println("Format trong parser: "
-                + (parsedFormatValue == null ? "(không có)" : parsedFormatValue));
+        out.println("Bound format: " + format);
+        out.println("Parser format: "
+                + (parsedFormatValue == null ? "(none)" : parsedFormatValue));
         out.println("File: " + file);
-        out.println("Số positional argument: " + parsed.arguments().size());
+        out.println("Positional argument count: " + parsed.arguments().size());
         out.flush();
     }
 }
 ~~~
 
-Trong ứng dụng thực tế, không nên ghi toàn bộ **ParsedInput**, **CommandOption.value()** hoặc **CommandArgument.value()** vào log một cách vô điều kiện. Các giá trị có thể chứa mật khẩu, token hoặc dữ liệu nhạy cảm mà người dùng truyền trên dòng lệnh. Chỉ ghi metadata cần thiết và che các giá trị bí mật.
+In real applications, you should not unconditionally log the entire **ParsedInput**, **CommandOption.value()**, or **CommandArgument.value()**. Those values may contain passwords, tokens, or sensitive data passed by users on the command line. Only log necessary metadata and mask secret values.
 
-## 4. CommandRegistry trong context
+## 4. CommandRegistry in Context
 
-**commandRegistry()** trả về registry mà shell đang dùng. Command có thể tra cứu một lệnh khác theo tên hoặc xem các command hiện có:
+**commandRegistry()** returns the registry currently used by the shell. A command can look up another command by name or inspect available commands:
 
 ~~~java
 import org.springframework.shell.core.command.CommandContext;
@@ -213,30 +213,30 @@ class CommandLookupCommands {
             context.outputWriter().println(statusCommand.getDescription());
         }
         else {
-            context.outputWriter().println("Command status chưa được đăng ký.");
+            context.outputWriter().println("Command status is not registered.");
         }
     }
 }
 ~~~
 
-Registry hữu ích khi command cần khám phá tính năng đã đăng ký, chẳng hạn hiển thị thông tin về command hỗ trợ. Tuy nhiên, registry không phải kho lưu trạng thái nghiệp vụ. Không lưu phiên đăng nhập, tiến trình đang chạy hoặc dữ liệu người dùng trong registry.
+The registry is useful when a command needs to discover registered capabilities, such as displaying information about helper commands. However, the registry is not a store for business state. Do not store login sessions, running workflows, or user data in the registry.
 
-Việc đăng ký và hủy đăng ký command động nên được quản lý bởi thành phần chuyên trách về module hoặc plugin. Một command chỉ nên sửa registry khi đó là hành vi được thiết kế rõ ràng; không dùng registry thay cho dependency injection hoặc service nghiệp vụ.
+Dynamic command registration and unregistration should be managed by a dedicated module or plugin component. A command should only modify the registry when that is explicitly designed behavior; do not use the registry as a substitute for dependency injection or a business service.
 
-## 5. Đọc input bổ sung bằng InputReader
+## 5. Reading Additional Input with InputReader
 
-Một command đôi khi cần hỏi thêm dữ liệu sau khi đã nhận option và argument. **InputReader** cung cấp các phương thức:
+A command sometimes needs to prompt for more data after receiving options and arguments. **InputReader** provides these methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| **readInput()** | Đọc một dòng input và trả về String |
-| **readInput(String prompt)** | Hiển thị prompt rồi đọc một dòng |
-| **readPassword()** | Đọc mật khẩu và trả về char[] |
-| **readPassword(String prompt)** | Hiển thị prompt rồi đọc mật khẩu |
+| **readInput()** | Reads one line of input and returns a String |
+| **readInput(String prompt)** | Displays a prompt and then reads one line |
+| **readPassword()** | Reads a password and returns a char[] |
+| **readPassword(String prompt)** | Displays a prompt and then reads a password |
 
-Các phương thức đọc input có thể ném Exception, vì vậy method command thường khai báo throws Exception hoặc xử lý lỗi phù hợp.
+Input-reading methods can throw Exception, so the command method typically declares throws Exception or handles errors appropriately.
 
-Ví dụ hỏi xác nhận trước khi xóa:
+Example asking for confirmation before deletion:
 
 ~~~java
 import java.io.PrintWriter;
@@ -254,7 +254,7 @@ class ArtifactCommands {
         this.artifactService = artifactService;
     }
 
-    @Command(name = "artifact-delete", description = "Xóa một artifact.")
+    @Command(name = "artifact-delete", description = "Delete an artifact.")
     public void delete(
             @Option(longName = "id", required = true) String id,
             @Option(longName = "yes", defaultValue = "false") boolean yes,
@@ -264,27 +264,27 @@ class ArtifactCommands {
 
         if (!yes) {
             String answer = context.inputReader()
-                    .readInput("Xóa artifact " + id + "? [y/N] ");
+                    .readInput("Delete artifact " + id + "? [y/N] ");
 
             if (!"y".equalsIgnoreCase(answer.strip())) {
-                out.println("Đã hủy thao tác.");
+                out.println("Operation cancelled.");
                 out.flush();
                 return;
             }
         }
 
         artifactService.delete(id);
-        out.println("Đã xóa artifact " + id);
+        out.println("Deleted artifact " + id);
         out.flush();
     }
 }
 ~~~
 
-Prompt nên có lựa chọn mặc định an toàn và giải thích rõ hành động sẽ thực hiện. Ví dụ trên chỉ tiếp tục khi người dùng nhập y; các giá trị khác đều hủy thao tác.
+Prompts should have a safe default option and clearly explain the action to be performed. The example above only proceeds when the user enters y; any other input cancels the operation.
 
-### 5.1. Đọc mật khẩu
+### 5.1. Reading Passwords
 
-Khi cần đọc bí mật, dùng **readPassword()** thay cho **readInput()**. API trả về char[], cho phép xóa nội dung mảng sau khi xác thực:
+When reading secrets, use **readPassword()** instead of **readInput()**. The API returns char[], allowing you to clear the array contents after authentication:
 
 ~~~java
 import java.util.Arrays;
@@ -307,7 +307,7 @@ class LoginCommands {
             @Option(longName = "username", required = true) String username,
             CommandContext context) throws Exception {
 
-        char[] password = context.inputReader().readPassword("Mật khẩu: ");
+        char[] password = context.inputReader().readPassword("Password: ");
         try {
             authenticationService.authenticate(username, password);
         }
@@ -318,23 +318,23 @@ class LoginCommands {
 }
 ~~~
 
-Không in mật khẩu, không đưa nó vào log và tránh chuyển nó thành String nếu không cần thiết. Chuỗi Java là immutable nên không thể chủ động ghi đè nội dung của đối tượng String sau khi tạo.
+Do not print passwords, do not write them to logs, and avoid converting them to String unless necessary. Java strings are immutable, so you cannot actively overwrite the contents of a String object after it is created.
 
-### 5.2. Input tương tác và chạy script
+### 5.2. Interactive Input and Script Execution
 
-**InputReader** là lớp trừu tượng để command đọc từ shell. Trong terminal tương tác, prompt có thể hỏi người dùng ngay trong lúc command chạy. Với script hoặc chế độ non-interactive, không nên giả định luôn có người trả lời prompt.
+**InputReader** is the abstraction for commands to read from the shell. In an interactive terminal, prompts can ask the user while the command is running. In scripts or non-interactive mode, you should not assume a person is available to answer prompts.
 
-Nếu command cần chạy tự động, hãy ưu tiên truyền đầy đủ dữ liệu qua option và argument:
+If a command needs to run automatically, prefer passing all required data via options and arguments:
 
 ~~~text
 artifact-delete --id=artifact-42 --yes
 ~~~
 
-Khi cần xác nhận tương tác, command có thể yêu cầu prompt; khi chạy tự động, cờ xác nhận rõ ràng như --yes giúp script thể hiện ý định. Cần định nghĩa hành vi khi không có input: từ chối thao tác, trả lỗi hoặc yêu cầu người gọi cung cấp option xác nhận. Không để command chờ vô hạn vì một script không có người dùng.
+When interactive confirmation is needed, the command can display a prompt; when running automatically, an explicit confirmation flag such as --yes lets the script express intent. You should define behavior when input is unavailable: reject the operation, return an error, or require the caller to supply a confirmation option. Never leave a command waiting indefinitely because a script has no user.
 
-## 6. Ghi output bằng PrintWriter
+## 6. Writing Output with PrintWriter
 
-**outputWriter()** trả về **PrintWriter** để ghi nội dung vào luồng output do Spring Shell quản lý. Đây là cách được khuyến nghị trong command thay cho ghi trực tiếp bằng **System.out**.
+**outputWriter()** returns a **PrintWriter** to write content to the output stream managed by Spring Shell. This is the recommended way inside commands instead of writing directly with **System.out**.
 
 ~~~java
 import java.io.PrintWriter;
@@ -355,26 +355,26 @@ class StatusCommands {
 }
 ~~~
 
-Gọi **flush()** khi cần đẩy nội dung đã ghi ra ngay, chẳng hạn sau thông báo tiến độ trước khi thực hiện một tác vụ lâu. Nếu chỉ ghi một kết quả cuối cùng, có thể để cơ chế output xử lý theo vòng đời bình thường.
+Call **flush()** when written content must be pushed out immediately, such as after a progress message before starting a long-running task. If you are only writing a single final result, you can let the normal output mechanism handle its lifecycle.
 
-### 6.1. Khi nào dùng giá trị trả về, khi nào dùng outputWriter?
+### 6.1. When to Use Return Values vs. outputWriter?
 
-Với command method trả về một giá trị, Spring Shell xử lý kết quả đó theo cơ chế result handling của shell. Ví dụ method trả về **String** có thể dùng để hiển thị một dòng kết quả.
+When a command method returns a value, Spring Shell processes that result through the shell's result handling mechanism. For example, a method returning **String** can be used to display a single line of output.
 
-Dùng **outputWriter()** khi cần:
+Use **outputWriter()** when you need to:
 
-- In nhiều dòng theo thứ tự do command kiểm soát.
-- Hiển thị tiến độ trong khi công việc đang chạy.
-- Ghi nội dung theo từng phần thay vì đợi method hoàn tất.
-- Tạo output tương tác như prompt hoặc thông báo xác nhận.
+- Print multiple lines in an order controlled by the command.
+- Display progress while work is in progress.
+- Write content incrementally instead of waiting for the method to finish.
+- Produce interactive output such as prompts or confirmation messages.
 
-Hãy chọn một cách trình bày nhất quán cho mỗi command. Nếu vừa ghi toàn bộ kết quả qua writer vừa trả lại cùng nội dung, người dùng có thể thấy kết quả bị lặp.
+Choose one consistent presentation approach for each command. If you both write the full result via the writer and return the same content, the user may see duplicated output.
 
-Không dùng **System.out.println()** cho output thông thường của command. Ghi qua writer của context giúp output đi theo luồng shell đã cấu hình và dễ kiểm thử hơn.
+Do not use **System.out.println()** for regular command output. Writing through the context's writer routes output through the configured shell stream and makes testing easier.
 
-## 7. Ví dụ kết hợp dữ liệu, input và output
+## 7. Combined Example of Data, Input, and Output
 
-Ví dụ sau nhận mã artifact, hỏi xác nhận và ghi tiến độ:
+The following example accepts an archive name, asks for confirmation, and prints progress:
 
 ~~~java
 import java.io.PrintWriter;
@@ -393,85 +393,85 @@ class ArchiveCommands {
         this.archiveService = archiveService;
     }
 
-    @Command(name = "archive-create", description = "Tạo bản lưu trữ.")
+    @Command(name = "archive-create", description = "Create an archive.")
     public void create(
             @Option(longName = "name", required = true) String name,
             CommandContext context) throws Exception {
 
         PrintWriter out = context.outputWriter();
 
-        out.println("Chuẩn bị tạo archive: " + name);
+        out.println("Preparing to create archive: " + name);
         out.flush();
 
         String answer = context.inputReader()
-                .readInput("Tiếp tục? [y/N] ");
+                .readInput("Continue? [y/N] ");
 
         if (!"y".equalsIgnoreCase(answer.strip())) {
-            out.println("Đã hủy.");
+            out.println("Cancelled.");
             out.flush();
             return;
         }
 
-        out.println("Đang tạo archive...");
+        out.println("Creating archive...");
         out.flush();
 
         ArchiveResult result = archiveService.create(name);
 
-        out.println("Đã tạo: " + result.location());
-        out.println("Dung lượng: " + result.sizeInBytes() + " bytes");
+        out.println("Created: " + result.location());
+        out.println("Size: " + result.sizeInBytes() + " bytes");
         out.flush();
     }
 }
 ~~~
 
-Command dùng tham số **name** cho dữ liệu đã khai báo, dùng **InputReader** cho bước xác nhận phát sinh trong lúc chạy và dùng **PrintWriter** để hiển thị tiến độ. **ArchiveService** chịu trách nhiệm tạo archive; context chỉ cung cấp khả năng tương tác với shell.
+The command uses the **name** parameter for declared data, **InputReader** for the confirmation step arising at runtime, and **PrintWriter** to display progress. **ArchiveService** is responsible for creating the archive; the context only provides shell interaction capabilities.
 
-Trong một command không cần prompt, có thể bỏ **InputReader** và chỉ dùng tham số method cùng service. Không cần đưa **CommandContext** vào mọi method chỉ vì framework hỗ trợ nó.
+In a command that does not need prompts, you can omit **InputReader** and use only method parameters and services. There is no need to add **CommandContext** to every method just because the framework supports it.
 
-## 8. Phạm vi và vòng đời của context
+## 8. Scope and Lifecycle of the Context
 
-**CommandContext** được tạo cho một lần thực thi command. Vì vậy:
+**CommandContext** is created for a single command execution. Therefore:
 
-- Không lưu context vào field của một Spring singleton để dùng ở lần gọi sau.
-- Không giữ **InputReader** hoặc **PrintWriter** để sử dụng sau khi command kết thúc.
-- Không chuyển context vào tác vụ nền chạy lâu sau khi method đã trả về, trừ khi ứng dụng tự quản lý rõ vòng đời của các tài nguyên I/O.
-- Không dùng **ParsedInput** làm mô hình nghiệp vụ lâu dài.
-- Chỉ trích xuất những giá trị cần thiết rồi truyền chúng vào application service.
+- Do not store the context in a field of a Spring singleton for reuse in later invocations.
+- Do not retain **InputReader** or **PrintWriter** for use after the command finishes.
+- Do not pass the context into a long-running background task after the method has returned, unless the application explicitly manages the lifecycle of those I/O resources.
+- Do not use **ParsedInput** as a long-lived business model.
+- Extract only the values you need and pass them into application services.
 
-Ví dụ, thay vì truyền cả context cho service:
+For example, instead of passing the entire context to a service:
 
 ~~~java
-// Không nên để service nghiệp vụ phụ thuộc vào shell context.
+// Do not let a business service depend on the shell context.
 archiveService.create(context);
 ~~~
 
-hãy truyền dữ liệu nghiệp vụ:
+pass the business data:
 
 ~~~java
 ArchiveResult result = archiveService.create(name);
 ~~~
 
-Service có thể được tái sử dụng từ REST API, job nền hoặc một giao diện khác mà không cần Spring Shell.
+The service can then be reused from a REST API, background job, or another interface without requiring Spring Shell.
 
-## 9. CommandContext khác với các tham số command như thế nào?
+## 9. How Does CommandContext Differ from Command Parameters?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Nhận một chuỗi, số hoặc enum đã khai báo | Tham số method với **@Option** hoặc **@Argument** |
-| Đọc danh sách option/argument đã parse | **context.parsedInput()** |
-| Tìm một option theo tên | **getOptionByLongName()**, **getOptionByShortName()** hoặc **getOptionByName()** |
-| Tìm positional argument theo index | **getArgumentByIndex()** |
-| Đọc thêm một dòng từ người dùng | **context.inputReader().readInput()** |
-| Đọc mật khẩu | **context.inputReader().readPassword()** |
-| In thông báo hoặc tiến độ | **context.outputWriter()** |
-| Tra cứu command đang đăng ký | **context.commandRegistry()** |
-| Lưu dữ liệu nghiệp vụ giữa các lần gọi | Application service hoặc repository phù hợp |
+| Receive a declared string, number, or enum | Method parameter with **@Option** or **@Argument** |
+| Read the list of parsed options/arguments | **context.parsedInput()** |
+| Look up an option by name | **getOptionByLongName()**, **getOptionByShortName()**, or **getOptionByName()** |
+| Look up a positional argument by index | **getArgumentByIndex()** |
+| Read an additional line from the user | **context.inputReader().readInput()** |
+| Read a password | **context.inputReader().readPassword()** |
+| Print messages or progress | **context.outputWriter()** |
+| Look up registered commands | **context.commandRegistry()** |
+| Persist business data across invocations | Appropriate application service or repository |
 
-Các tham số method thể hiện hợp đồng đầu vào tĩnh của command. Context cung cấp quyền truy cập đến thông tin runtime và tài nguyên tương tác. Khi dùng đúng vai trò, method command vẫn dễ đọc và service không phụ thuộc vào shell.
+Method parameters express the static input contract of a command. The context provides access to runtime information and interactive resources. When each is used for its intended role, command methods remain readable and services stay decoupled from the shell.
 
-## 10. Khác biệt API giữa Spring Shell 3.x và 4.x
+## 10. API Differences Between Spring Shell 3.x and 4.x
 
-Spring Shell 4 thay đổi mô hình command và API context. Trong 4.x, **CommandContext** là record thuộc **org.springframework.shell.core.command**, với các accessor:
+Spring Shell 4 changed the command model and context API. In 4.x, **CommandContext** is a record in **org.springframework.shell.core.command**, with the accessors:
 
 - **parsedInput()**
 - **commandRegistry()**
@@ -482,46 +482,46 @@ Spring Shell 4 thay đổi mô hình command và API context. Trong 4.x, **Comma
 - **getOptionByShortName()**
 - **getArgumentByIndex()**
 
-Một số ví dụ cũ của dòng 3.x sử dụng các tên như **getRawArgs()**, **getOptionValue()**, **getParserResults()** hoặc **getTerminal()**. Không chép nguyên các lời gọi đó vào mã 4.x. Hãy kiểm tra package và API của đúng phiên bản Spring Shell mà dự án đang sử dụng.
+Some older 3.x examples use names like **getRawArgs()**, **getOptionValue()**, **getParserResults()**, or **getTerminal()**. Do not copy those calls verbatim into 4.x code. Verify the packages and API of the exact Spring Shell version your project uses.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| NullPointerException khi đọc option | getOptionByLongName() không tìm thấy và trả về null | Kiểm tra null trước khi đọc value() |
-| Đọc nhầm positional argument | Dùng index sai hoặc giả định index bắt đầu từ 1 | Dùng index bắt đầu từ 0 |
-| Output không xuất hiện ngay | Đã ghi nhưng chưa flush trong lúc cần hiển thị tiến độ | Gọi outputWriter().flush() tại điểm cần đẩy output |
-| Output xuất hiện hai lần | Vừa ghi writer vừa trả về cùng nội dung | Chọn một cơ chế trình bày cho kết quả |
-| Script bị treo ở prompt | Command đợi input tương tác trong môi trường không có người trả lời | Cung cấp option xác nhận và định nghĩa hành vi non-interactive |
-| Mật khẩu xuất hiện trong log | Ghi toàn bộ ParsedInput hoặc option value | Che dữ liệu nhạy cảm và dùng readPassword() |
-| Service phụ thuộc Spring Shell | Truyền cả context vào tầng nghiệp vụ | Trích xuất dữ liệu rồi gọi service bằng kiểu nghiệp vụ |
-| Tác vụ nền ghi vào terminal đã đóng | Giữ writer/context sau khi command kết thúc | Quản lý riêng kênh thông báo và vòng đời tác vụ |
-| Dùng API context cũ không biên dịch | Sao chép ví dụ 3.x vào 4.x | Dùng record accessor và phương thức truy xuất của API 4.x |
+| NullPointerException when reading an option | getOptionByLongName() did not find it and returned null | Check for null before reading value() |
+| Reading the wrong positional argument | Wrong index or assuming 1-based indexing | Use 0-based indexing |
+| Output does not appear immediately | Written but not flushed when progress output is needed | Call outputWriter().flush() where output should be pushed |
+| Output appears twice | Writing to the writer and also returning the same content | Pick one presentation mechanism for the result |
+| Script hangs at a prompt | Command waits for interactive input in an unattended environment | Provide a confirmation option and define non-interactive behavior |
+| Passwords appear in logs | Logging the entire ParsedInput or option value | Mask sensitive data and use readPassword() |
+| Service depends on Spring Shell | Passing the whole context into the business layer | Extract data and call the service with business types |
+| Background task writes to a closed terminal | Retaining writer/context after the command ends | Manage a separate notification channel and task lifecycle |
+| Old context API fails to compile | Copying 3.x examples into 4.x | Use the 4.x record accessors and lookup methods |
 
-## 12. Kiểm thử command sử dụng context
+## 12. Testing Commands That Use Context
 
-Kiểm thử cần xác minh dữ liệu và tương tác của lần gọi command:
+Tests should verify both the data and interactions of a command invocation:
 
-1. **ParsedInput:** command name, subcommand, option và argument được parse đúng.
-2. **Option lookup:** tìm thấy option bằng tên dài/ngắn; trường hợp không tồn tại được xử lý an toàn.
-3. **Argument lookup:** index 0 ánh xạ đúng giá trị đầu tiên; trường hợp thiếu argument không gây lỗi ngoài dự kiến.
-4. **InputReader:** câu trả lời xác nhận đúng thì tiếp tục; câu trả lời khác thì hủy; lỗi đọc input được xử lý rõ ràng.
-5. **Password:** dùng đường đọc mật khẩu, không ghi giá trị ra output/log và xóa mảng sau khi sử dụng.
-6. **OutputWriter:** thông báo xuất hiện đúng thứ tự và được flush tại điểm cần thiết.
-7. **CommandRegistry:** tra cứu command có tồn tại và xử lý trường hợp không tìm thấy.
-8. **Non-interactive:** command chạy trong script không bị chặn bởi prompt ngoài dự kiến.
-9. **Ranh giới service:** service chỉ nhận dữ liệu nghiệp vụ, không phụ thuộc **CommandContext**.
+1. **ParsedInput:** command name, subcommands, options, and arguments are parsed correctly.
+2. **Option lookup:** options are found by long/short name; missing options are handled safely.
+3. **Argument lookup:** index 0 maps to the first value; missing arguments do not cause unexpected errors.
+4. **InputReader:** valid confirmation continues; other answers cancel; input read errors are handled clearly.
+5. **Password:** uses the password-reading path, does not write values to output/logs, and clears the array after use.
+6. **OutputWriter:** messages appear in the right order and are flushed where needed.
+7. **CommandRegistry:** looks up existing commands and handles missing ones.
+8. **Non-interactive:** commands run in scripts are not blocked by unexpected prompts.
+9. **Service boundary:** services only accept business data and do not depend on **CommandContext**.
 
-Có thể kiểm thử service độc lập với shell, sau đó kiểm thử tích hợp command qua bộ công cụ kiểm thử Spring Shell để xác nhận parser, context và output phối hợp đúng. Với các command có prompt, cần cung cấp input giả lập trong test thay vì để test chờ thao tác bàn phím thật.
+You can test the service independently of the shell, then run integration tests for the command using Spring Shell's testing utilities to verify that the parser, context, and output work together properly. For commands with prompts, supply mocked input in tests instead of letting tests wait for real keyboard input.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring Shell 4.0.4 API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html) — record chứa thông tin runtime của lần gọi command.
-- [Spring Shell 4.0.4 API — ParsedInput](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ParsedInput.html) — tên command, subcommand, option và argument đã parse.
-- [Spring Shell 4.0.4 API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html) — metadata và giá trị runtime của option.
-- [Spring Shell 4.0.4 API — CommandArgument](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandArgument.html) — metadata và giá trị runtime của positional argument.
-- [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html) — cách truy cập context trong command.
-- [Spring Shell 4.0.3 — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html) — đọc dòng input và mật khẩu bằng InputReader.
-- [Spring Shell 4.0.3 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html) — ghi output qua PrintWriter của context.
-- [Spring Shell 4.0.4 API — InputReader](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/InputReader.html) — hợp đồng đọc input và password.
-- [Spring Shell 4.0.4 API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html) — tra cứu và quản lý tập command.
+- [Spring Shell 4.0.4 API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html) — record containing runtime information for a command invocation.
+- [Spring Shell 4.0.4 API — ParsedInput](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ParsedInput.html) — parsed command name, subcommands, options, and arguments.
+- [Spring Shell 4.0.4 API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html) — option metadata and runtime value.
+- [Spring Shell 4.0.4 API — CommandArgument](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandArgument.html) — positional argument metadata and runtime value.
+- [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html) — how to access context in commands.
+- [Spring Shell 4.0.3 — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html) — reading input lines and passwords with InputReader.
+- [Spring Shell 4.0.3 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html) — writing output via the context's PrintWriter.
+- [Spring Shell 4.0.4 API — InputReader](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/InputReader.html) — contract for reading input and passwords.
+- [Spring Shell 4.0.4 API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html) — looking up and managing the command set.

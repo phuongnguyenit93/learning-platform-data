@@ -1,60 +1,60 @@
-# Giới hạn auditing khi dữ liệu được ghi ngoài quy trình entity
+# Auditing Limitations When Data Is Written Outside the Entity Pipeline
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích phạm vi hoạt động của auditing trong Spring Data Neo4j (SDN).
-- Nhận biết vì sao @CreatedDate, @CreatedBy, @LastModifiedDate và @LastModifiedBy không tự cập nhật khi ghi bằng Cypher trực tiếp.
-- Phân biệt thao tác lưu entity với custom query, Neo4jClient, Java Driver và công cụ import.
-- Bổ sung metadata audit một cách tường minh trong Cypher.
-- Dùng cùng một transaction cho thay đổi nghiệp vụ và bản ghi audit.
-- Quản lý actor và thời gian nhất quán cho request, batch job và tác vụ hệ thống.
-- Thiết kế audit history cho cập nhật và xóa dữ liệu.
-- Kiểm thử các đường ghi khác nhau để phát hiện bản ghi thiếu metadata.
+- Explain the operational scope of auditing in Spring Data Neo4j (SDN).
+- Recognize why `@CreatedDate`, `@CreatedBy`, `@LastModifiedDate`, and `@LastModifiedBy` do not automatically update when writing via direct Cypher.
+- Distinguish entity save operations from custom queries, `Neo4jClient`, Java Driver, and import tools.
+- Explicitly add audit metadata in Cypher.
+- Use the same transaction for business changes and audit records.
+- Manage actors and timestamps consistently across requests, batch jobs, and system tasks.
+- Design audit history for data updates and deletions.
+- Test different write paths to detect records missing metadata.
 
-## 1. Auditing của SDN hoạt động trong phạm vi nào?
+## 1. Within What Scope Does SDN Auditing Operate?
 
-Spring Data Neo4j tích hợp Spring Data Auditing để ghi nhận ai tạo hoặc sửa entity và thời điểm thay đổi. Entity khai báo metadata bằng các annotation:
+Spring Data Neo4j integrates Spring Data Auditing to record who created or modified an entity and when the change occurred. Entities declare metadata using annotations:
 
-- @CreatedBy: người tạo entity.
-- @CreatedDate: thời điểm tạo entity.
-- @LastModifiedBy: người sửa entity gần nhất.
-- @LastModifiedDate: thời điểm sửa gần nhất.
+- `@CreatedBy`: entity creator.
+- `@CreatedDate`: entity creation timestamp.
+- `@LastModifiedBy`: most recent entity modifier.
+- `@LastModifiedDate`: most recent modification timestamp.
 
-Auditing cần được bật bằng @EnableNeo4jAuditing. Với thao tác lưu entity qua repository hoặc Neo4jTemplate, SDN chạy quy trình mapping và auditing trước khi tạo dữ liệu ghi. Những giá trị audit được gắn vào entity rồi mới được chuyển thành tham số Cypher.
+Auditing must be enabled with `@EnableNeo4jAuditing`. For entity save operations via a repository or `Neo4jTemplate`, SDN runs the mapping and auditing pipeline before generating write data. Audit values are attached to the entity before being converted into Cypher parameters.
 
-Ví dụ, khi gọi:
+For example, when calling:
 
 ~~~java
 documents.save(document);
 ~~~
 
-SDN nhận biết domain type, xác định trạng thái entity, áp dụng auditing metadata, chuyển entity thành dữ liệu ghi và thực thi Cypher.
+SDN recognizes the domain type, determines entity state, applies auditing metadata, converts the entity to write data, and executes Cypher.
 
-Điểm giới hạn quan trọng là auditing của SDN gắn với quy trình entity này. Nếu ứng dụng thay đổi graph bằng một câu Cypher tự viết, SDN không có entity save operation để áp dụng auditing metadata cho node hoặc relationship bị thay đổi.
+The key limitation is that SDN auditing is tied to this entity pipeline. If the application mutates the graph with a hand-written Cypher query, SDN has no entity save operation on which to apply auditing metadata to the affected node or relationship.
 
-## 2. Những đường ghi nào không tự chạy auditing entity?
+## 2. Which Write Paths Do Not Automatically Run Entity Auditing?
 
-Các thao tác sau có thể ghi dữ liệu vào Neo4j mà không đi qua luồng lưu entity của SDN:
+The following operations can write data to Neo4j without passing through SDN's entity persistence pipeline:
 
-| Đường ghi | Tự động áp dụng entity auditing? | Lý do |
+| Write Path | Automatically Applies Entity Auditing? | Reason |
 |---|---|---|
-| repository.save(entity) | Có | Entity đi qua quy trình persistence của SDN |
-| neo4jTemplate.save(entity) | Có | Template lưu domain object qua mapping infrastructure |
-| Neo4jClient.query(...).run() | Không | Client thực thi Cypher trực tiếp, không gọi entity save pipeline |
-| Driver.session().run(...) | Không | Java Driver làm việc trực tiếp với Cypher |
-| Repository method dùng @Query để SET, CREATE, MERGE | Không | Query tự ghi graph, không thực hiện thao tác save entity |
-| Import bằng LOAD CSV hoặc công cụ ETL | Không | Dữ liệu được ghi ở phía Neo4j hoặc công cụ ngoài SDN |
-| Cypher chạy từ Neo4j Browser hoặc script quản trị | Không | Không có Spring ApplicationContext tham gia |
+| `repository.save(entity)` | Yes | Entity passes through SDN's persistence pipeline |
+| `neo4jTemplate.save(entity)` | Yes | Template saves domain object through mapping infrastructure |
+| `Neo4jClient.query(...).run()` | No | Client executes Cypher directly without calling the entity save pipeline |
+| `Driver.session().run(...)` | No | Java Driver works directly with Cypher |
+| Repository method using `@Query` to `SET`, `CREATE`, `MERGE` | No | Query writes to the graph directly without performing an entity save operation |
+| Import via `LOAD CSV` or ETL tools | No | Data is written inside Neo4j or by tools outside SDN |
+| Cypher run from Neo4j Browser or admin scripts | No | No Spring `ApplicationContext` is involved |
 
-Một custom @Query có thể trả về node để SDN ánh xạ thành entity. Việc ánh xạ kết quả đọc không đồng nghĩa với một lần lưu entity; các annotation auditing không tự cập nhật metadata cho thay đổi được thực hiện trong chính câu Cypher đó.
+A custom `@Query` can return nodes for SDN to map into entities. Mapping query results does not equate to saving an entity; auditing annotations do not automatically update metadata for changes made inside that Cypher statement itself.
 
-Tương tự, @Transactional chỉ quản lý transaction boundary. Annotation này không tự chèn createdAt, lastModifiedAt hoặc actor vào câu query.
+Similarly, `@Transactional` only manages the transaction boundary. This annotation does not automatically inject `createdAt`, `lastModifiedAt`, or actor into queries.
 
-## 3. Ví dụ entity có audit metadata
+## 3. Example Entity with Audit Metadata
 
-Giả sử ứng dụng quản lý tài liệu:
+Suppose an application manages documents:
 
 ~~~java
 import java.time.Instant;
@@ -124,7 +124,7 @@ public class Document {
 }
 ~~~
 
-Bật auditing:
+Enabling auditing:
 
 ~~~java
 import java.util.Optional;
@@ -156,17 +156,17 @@ public class Neo4jAuditingConfiguration {
 }
 ~~~
 
-modifyOnCreate = true yêu cầu điền cả metadata sửa đổi khi tạo entity. Nếu chỉ muốn ghi createdBy và createdAt ở lần tạo đầu, cấu hình modifyOnCreate = false.
+`modifyOnCreate = true` specifies that modification metadata is also populated when creating an entity. If you only want `createdBy` and `createdAt` recorded on initial creation, configure `modifyOnCreate = false`.
 
-AuditorAware<String> cung cấp actor cho hai field @CreatedBy và @LastModifiedBy. Nếu ứng dụng chỉ ghi ngày tạo và ngày sửa, không cần triển khai AuditorAware.
+`AuditorAware<String>` supplies the actor for both `@CreatedBy` and `@LastModifiedBy` fields. If the application only records creation and modification dates, there is no need to implement `AuditorAware`.
 
-SDN dùng DateTimeProvider để lấy thời gian. Mặc định là thời điểm hiện tại; có thể cấu hình dateTimeProviderRef nếu ứng dụng cần một clock thống nhất hoặc clock giả trong test.
+SDN uses `DateTimeProvider` to get timestamps. The default is the current time; you can configure `dateTimeProviderRef` if the application needs a consistent clock or a mock clock in tests.
 
-Vì ví dụ dùng business ID được gán sẵn, entity có field @Version. Với business ID, SDN cần version property để phân biệt entity mới với entity đã tồn tại; version null biểu thị entity mới. Field này đồng thời hỗ trợ optimistic locking. Nếu dùng ID do SDN sinh và ID còn null trước lần lưu đầu, SDN có thể nhận biết entity mới qua ID.
+Because the example uses a pre-assigned business ID, the entity includes a `@Version` field. With business IDs, SDN needs a version property to distinguish new entities from existing ones; a `null` version indicates a new entity. This field also supports optimistic locking. If using an SDN-generated ID that is `null` before the first save, SDN can recognize a new entity via its ID.
 
-## 4. Vì sao raw Cypher không tự biết actor và timestamp?
+## 4. Why Doesn't Raw Cypher Automatically Know the Actor and Timestamp?
 
-Xét câu query:
+Consider the query:
 
 ~~~cypher
 MATCH (d:Document {id: $id})
@@ -174,23 +174,23 @@ SET d.title = $title
 RETURN d
 ~~~
 
-Cypher chỉ biết các biến được truyền vào query và các property được chỉ định trong SET. Nó không biết:
+Cypher only knows the variables passed into the query and the properties specified in `SET`. It does not know:
 
-- Request hiện tại được xác thực bởi người dùng nào trong Spring Security.
-- AuditorAware của ứng dụng trả về actor nào.
-- DateTimeProvider được cấu hình ra sao.
-- Quy tắc modifyOnCreate của @EnableNeo4jAuditing.
-- Entity đang được xem là mới hay đã tồn tại theo metadata của Spring Data.
+- Which user in Spring Security authenticated the current request.
+- Which actor the application's `AuditorAware` returns.
+- How `DateTimeProvider` is configured.
+- The `modifyOnCreate` rule of `@EnableNeo4jAuditing`.
+- Whether the entity is considered new or existing under Spring Data metadata.
 
-Đó là thông tin thuộc Spring ApplicationContext và entity auditing infrastructure. Neo4jClient và Java Driver không tự gọi AuditorAware hoặc DateTimeProvider khi thực thi Cypher.
+That information belongs to the Spring `ApplicationContext` and entity auditing infrastructure. `Neo4jClient` and the Java Driver do not automatically invoke `AuditorAware` or `DateTimeProvider` when executing Cypher.
 
-Vì vậy, khi viết query trực tiếp, ứng dụng cần lấy actor và timestamp ở tầng service rồi truyền chúng thành tham số Cypher.
+Therefore, when writing direct queries, the application must obtain the actor and timestamp at the service layer and pass them as Cypher parameters.
 
-## 5. Tự ghi audit metadata trong Cypher
+## 5. Recording Audit Metadata Manually in Cypher
 
-Một query dùng MERGE có thể xử lý cả trường hợp tạo mới và cập nhật. Hãy đặt createdAt và createdBy trong nhánh ON CREATE; chỉ cập nhật lastModifiedAt và lastModifiedBy trong nhánh ON MATCH.
+A query using `MERGE` can handle both creation and update cases. Place `createdAt` and `createdBy` in the `ON CREATE` branch; update `lastModifiedAt` and `lastModifiedBy` only in the `ON MATCH` branch.
 
-Với khóa business ID, hãy bảo đảm tính duy nhất ở database:
+With a business ID key, enforce uniqueness at the database level:
 
 ~~~cypher
 CREATE CONSTRAINT document_id_unique IF NOT EXISTS
@@ -215,14 +215,14 @@ ON MATCH SET
 RETURN d.id AS id
 ~~~
 
-Quy tắc ở đây:
+The rules here:
 
-- Tạo mới: ghi cả thông tin tạo và thông tin sửa.
-- Cập nhật: giữ nguyên createdAt và createdBy.
-- Mỗi lần cập nhật: thay lastModifiedAt và lastModifiedBy.
-- Cùng một query có thể được gọi lại mà không ghi đè metadata tạo ban đầu.
+- Creation: write both creation metadata and modification metadata.
+- Update: preserve `createdAt` and `createdBy`.
+- Every update: replace `lastModifiedAt` and `lastModifiedBy`.
+- The same query can be invoked repeatedly without overwriting initial creation metadata.
 
-Ví dụ service dùng Neo4jClient:
+Example service using `Neo4jClient`:
 
 ~~~java
 import java.time.ZonedDateTime;
@@ -278,7 +278,7 @@ public class DocumentWriter {
 }
 ~~~
 
-Định nghĩa abstraction nhỏ này trong application layer:
+Define this small abstraction in the application layer:
 
 ~~~java
 public interface CurrentActor {
@@ -286,41 +286,41 @@ public interface CurrentActor {
 }
 ~~~
 
-CurrentActor là abstraction của ứng dụng để lấy principal đã được xác thực. Ví dụ có thể triển khai nó dựa trên Spring Security, nhưng không nên nhận actor tùy ý từ request body rồi ghi thẳng vào audit field.
+`CurrentActor` is an application abstraction for retrieving the authenticated principal. For example, it can be implemented on top of Spring Security, but you should never accept an arbitrary actor from a request body and write it straight into audit fields.
 
-Dùng ZonedDateTime theo UTC trong ví dụ để truyền một giá trị thời gian tường minh vào Neo4j. Query khởi tạo version = 0 và tăng version ở nhánh cập nhật để đồng bộ với field @Version trong entity. Query này chưa so sánh version kỳ vọng; nếu cần optimistic locking đầy đủ cho đường ghi trực tiếp, dùng mẫu kiểm tra expectedVersion ở phần 10. Nếu hệ thống chọn dùng datetime() trong Cypher, hãy thống nhất quy tắc đó trên tất cả đường ghi. Không nên để một luồng dùng clock của ứng dụng và luồng khác dùng clock của database mà không xác định rõ ý nghĩa của timestamp.
+The example uses UTC `ZonedDateTime` to pass an explicit timestamp value into Neo4j. The query initializes `version = 0` and increments `version` in the update branch to stay in sync with the entity's `@Version` field. This query does not yet compare an expected version; if full optimistic locking is needed for direct write paths, use the `expectedVersion` check pattern in section 10. If the system chooses to use Cypher's `datetime()`, enforce that rule consistently across all write paths. Avoid having one flow use the application clock and another use the database clock without clearly defining timestamp semantics.
 
-## 6. Tách actor của người dùng và actor hệ thống
+## 6. Separating User Actors and System Actors
 
-Không phải thao tác ghi nào cũng xuất phát từ HTTP request. Dữ liệu có thể được cập nhật bởi:
+Not every write operation comes from an HTTP request. Data can be updated by:
 
-- Scheduler chạy định kỳ.
-- Batch import.
-- Consumer xử lý message.
-- Script bảo trì.
-- Tác vụ đồng bộ từ hệ thống bên ngoài.
+- Scheduled jobs running periodically.
+- Batch imports.
+- Message consumers.
+- Maintenance scripts.
+- Synchronization tasks from external systems.
 
-Trong các luồng này, SecurityContextHolder có thể không có authentication. AuditorAware có thể trả Optional.empty() nếu không tìm được principal.
+In these flows, `SecurityContextHolder` may have no authentication. `AuditorAware` may return `Optional.empty()` if no principal is found.
 
-Hãy quy định actor hệ thống rõ ràng, ví dụ:
+Define clear system actors, for example:
 
-| Tác nhân | Giá trị audit gợi ý |
+| Actor Type | Suggested Audit Value |
 |---|---|
-| Người dùng đăng nhập | ID người dùng ổn định |
-| Batch import | system:catalog-import |
-| Scheduler | system:nightly-sync |
-| Message consumer | service:order-consumer |
-| Script vận hành | Tài khoản vận hành đã xác thực |
+| Logged-in user | Stable user ID |
+| Batch import | `system:catalog-import` |
+| Scheduler | `system:nightly-sync` |
+| Message consumer | `service:order-consumer` |
+| Operations script | Authenticated operator account |
 
-Nên dùng một định dạng actor thống nhất và lưu ID ổn định thay vì tên hiển thị có thể thay đổi.
+Use a consistent actor format and store stable IDs rather than mutable display names.
 
-Với các luồng async, message nên mang correlation ID và thông tin nguồn phát đã được xác thực. Consumer cần xác định actor từ danh tính service hoặc metadata tin cậy, không mặc nhiên tin một chuỗi actor do producer tùy ý gửi.
+For async flows, messages should carry a correlation ID and authenticated source metadata. Consumers should derive the actor from service identity or trusted metadata rather than blindly trusting an arbitrary actor string sent by a producer.
 
-## 7. Bảo đảm dữ liệu nghiệp vụ và audit được ghi cùng transaction
+## 7. Ensuring Business Data and Audits Are Written in the Same Transaction
 
-Khi query vừa cập nhật node vừa tạo audit event, hãy thực hiện cả hai trong cùng transaction. Nếu một phần thất bại, cả thay đổi nghiệp vụ và audit event phải rollback.
+When a query both updates a node and creates an audit event, execute both within the same transaction. If either part fails, both the business change and the audit event must roll back.
 
-Ví dụ cập nhật Document và tạo lịch sử:
+Example updating a `Document` and creating history:
 
 ~~~cypher
 MATCH (d:Document {id: $id})
@@ -338,17 +338,17 @@ CREATE (:DocumentAuditEvent {
 RETURN d.id AS id
 ~~~
 
-Service có thể gọi query này trong một method @Transactional. Nếu dùng Neo4jClient được cấu hình với cùng Driver và transaction infrastructure của SDN, query có thể tham gia transaction Spring đang mở.
+The service can invoke this query inside a `@Transactional` method. If using a `Neo4jClient` configured with the same Driver and transaction infrastructure as SDN, the query can participate in the active Spring transaction.
 
-Một số điểm cần bảo đảm:
+Points to ensure:
 
-- Tạo eventId duy nhất cho audit event.
-- Truyền cùng $now và $actor cho cập nhật node và event.
-- Tạo uniqueness constraint cho DocumentAuditEvent.eventId.
-- Nếu không tìm thấy Document, query không tạo event.
-- Nếu nghiệp vụ yêu cầu event và cập nhật node phải cùng tồn tại, hãy để chúng ở cùng transaction.
+- Generate a unique `eventId` for the audit event.
+- Pass the same `$now` and `$actor` to both the node update and the event.
+- Create a uniqueness constraint on `DocumentAuditEvent.eventId`.
+- If the `Document` is not found, the query does not create an event.
+- If business rules require the event and node update to coexist atomically, keep them in the same transaction.
 
-Ví dụ constraint:
+Constraint example:
 
 ~~~cypher
 CREATE CONSTRAINT document_audit_event_id_unique IF NOT EXISTS
@@ -356,48 +356,48 @@ FOR (e:DocumentAuditEvent)
 REQUIRE e.eventId IS UNIQUE
 ~~~
 
-Nếu audit event được gửi tới message broker hoặc hệ thống log bên ngoài, hãy cân nhắc transactional outbox. Lưu outbox event cùng transaction với Document; worker gửi event sau commit. Việc gửi message trực tiếp trong transaction không làm message rollback theo Neo4j.
+If audit events are forwarded to a message broker or external logging system, consider a transactional outbox. Save the outbox event in the same transaction as the `Document`; a worker publishes the event after commit. Sending a message directly inside the transaction does not roll back the message if Neo4j rolls back.
 
-## 8. Audit metadata và audit history là hai mục đích khác nhau
+## 8. Audit Metadata and Audit History Serve Different Purposes
 
-Bốn annotation audit phổ biến chỉ biểu diễn metadata hiện tại:
+The four common audit annotations only represent current metadata:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| createdBy | Ai tạo entity |
-| createdAt | Khi entity được tạo |
-| lastModifiedBy | Ai sửa entity gần nhất |
-| lastModifiedAt | Khi entity được sửa gần nhất |
+| `createdBy` | Who created the entity |
+| `createdAt` | When the entity was created |
+| `lastModifiedBy` | Who last modified the entity |
+| `lastModifiedAt` | When the entity was last modified |
 
-Chúng không lưu toàn bộ lịch sử thay đổi.
+They do not store a complete history of changes.
 
-Nếu một Document được sửa 20 lần, các field lastModifiedBy và lastModifiedAt chỉ cho biết lần gần nhất. Chúng không cho biết 19 lần trước đã thay đổi title từ gì sang gì.
+If a `Document` is edited 20 times, `lastModifiedBy` and `lastModifiedAt` only show the most recent edit. They do not reveal what the `title` changed from and to across the previous 19 edits.
 
-Nếu cần lịch sử đầy đủ, tạo node event riêng:
+If full history is needed, create dedicated event nodes:
 
 ~~~text
 (:Document)-[:HAS_AUDIT_EVENT]->(:DocumentAuditEvent)
 ~~~
 
-Một event có thể lưu:
+An event can store:
 
-- eventId: định danh duy nhất.
-- documentId: ID tài liệu liên quan.
-- action: CREATED, UPDATED hoặc DELETED.
-- actor: người hoặc service thực hiện.
-- occurredAt: thời điểm xảy ra.
-- changedFields: danh sách field thay đổi.
-- before và after: giá trị cần lưu nếu chính sách dữ liệu cho phép.
+- `eventId`: unique identifier.
+- `documentId`: ID of the related document.
+- `action`: `CREATED`, `UPDATED`, or `DELETED`.
+- `actor`: user or service performing the action.
+- `occurredAt`: timestamp when it occurred.
+- `changedFields`: list of changed fields.
+- `before` and `after`: values to preserve if data policy permits.
 
-Với dữ liệu nhạy cảm, không lưu toàn bộ snapshot nếu không cần thiết. Hãy giới hạn field, thời gian lưu trữ và quyền truy cập audit history theo chính sách bảo mật.
+For sensitive data, avoid storing full snapshots unnecessarily. Restrict fields, retention periods, and read access to audit history according to security policy.
 
-Nếu cần audit cả relationship, hãy áp dụng hợp đồng tương tự cho relationship properties hoặc tạo event riêng chứa ID hai đầu, loại relationship, actor và thời gian. Việc cập nhật relationship bằng Cypher trực tiếp cũng không kích hoạt auditing của entity relationship properties.
+If relationships also need auditing, apply a similar contract to relationship properties or create dedicated events containing both endpoint IDs, relationship type, actor, and timestamp. Updating relationships via direct Cypher likewise does not trigger auditing on relationship entity properties.
 
-## 9. Xử lý thao tác xóa
+## 9. Handling Delete Operations
 
-Khi xóa cứng node, metadata audit lưu trên node đó cũng bị xóa. Vì vậy, nếu cần truy vết thao tác xóa, hãy tạo audit event trước khi xóa node trong cùng transaction.
+When hard-deleting a node, audit metadata stored on that node is deleted too. Therefore, if deletion traceability is needed, create an audit event before deleting the node in the same transaction.
 
-Các annotation Created/LastModified không tự tạo deletedBy, deletedAt hoặc tombstone khi gọi repository.delete(entity). Nếu cần lưu dấu vết xóa, ứng dụng phải ghi event riêng hoặc chuyển sang soft delete trước khi xóa vật lý theo chính sách lưu trữ.
+`Created`/`LastModified` annotations do not automatically create `deletedBy`, `deletedAt`, or a tombstone when calling `repository.delete(entity)`. If a deletion trail must be preserved, the application must write a separate event or switch to soft deletes before physical removal according to retention policy.
 
 ~~~cypher
 MATCH (d:Document {id: $id})
@@ -412,9 +412,9 @@ DETACH DELETE d
 RETURN $eventId AS eventId
 ~~~
 
-Event giữ lại ID tài liệu và thông tin người xóa sau khi node gốc bị xóa.
+The event retains the document ID and deleter details after the original node is deleted.
 
-Nếu nghiệp vụ cần khôi phục hoặc giữ nguyên dấu vết dữ liệu, cân nhắc soft delete:
+If business logic requires recovery or preserving data trails, consider soft deletes:
 
 ~~~cypher
 MATCH (d:Document {id: $id})
@@ -426,32 +426,32 @@ SET d.deleted = true,
 RETURN d.id AS id
 ~~~
 
-Soft delete giữ node và audit metadata để truy vấn hoặc phục hồi theo chính sách. Hãy xác định rõ các truy vấn nghiệp vụ có phải loại bỏ node deleted = true hay không.
+Soft delete retains the node and audit metadata for querying or restoration per policy. Clearly specify whether business queries must filter out nodes with `deleted = true`.
 
-## 10. Dùng chung quy tắc audit giữa nhiều đường ghi
+## 10. Sharing Audit Rules Across Multiple Write Paths
 
-Một ứng dụng có thể có nhiều đường cập nhật cùng một loại node: repository save, custom @Query, Neo4jClient, import và batch job. Nếu mỗi nơi tự đặt tên field hoặc cách tính timestamp, dữ liệu audit sẽ không nhất quán.
+An application may have several paths updating the same node type: repository save, custom `@Query`, `Neo4jClient`, imports, and batch jobs. If each path invents its own field names or timestamp calculation, audit data becomes inconsistent.
 
-Hãy định nghĩa hợp đồng dùng chung:
+Define a shared contract:
 
-| Quy tắc | Giá trị thống nhất |
+| Rule | Standardized Value |
 |---|---|
-| Actor field | createdBy, lastModifiedBy |
-| Time field | createdAt, lastModifiedAt |
+| Actor fields | `createdBy`, `lastModifiedBy` |
+| Time fields | `createdAt`, `lastModifiedAt` |
 | Timezone | UTC |
-| Actor format | User ID hoặc service ID ổn định |
-| Tạo mới | Ghi created và lastModified |
-| Cập nhật | Giữ created, cập nhật lastModified |
-| Xóa | Audit event hoặc soft delete |
-| History | Event append-only nếu cần truy vết đầy đủ |
+| Actor format | Stable user ID or service ID |
+| Creation | Write both `created` and `lastModified` |
+| Update | Preserve `created`, update `lastModified` |
+| Deletion | Audit event or soft delete |
+| History | Append-only events when full traceability is required |
 
-Có thể gom query vào repository fragment hoặc một service chuyên trách để các thành phần không tự viết lại logic audit. Với import ngoài ứng dụng, hãy cung cấp một hợp đồng dữ liệu và Cypher template tương đương.
+You can group queries into a repository fragment or a dedicated service so components do not reimplement audit logic. For external imports, provide an equivalent data contract and Cypher template.
 
-Nếu một thao tác chỉ đi qua repository.save(entity), hãy để auditing của SDN thực hiện công việc. Nếu một thao tác ghi bằng Cypher trực tiếp, hãy truyền actor và thời gian rõ ràng. Tránh vừa để auditing tự cập nhật entity vừa tự gán các field tương tự trong callback mà không có thứ tự và quy tắc sở hữu rõ ràng.
+If an operation only goes through `repository.save(entity)`, let SDN auditing do the work. If an operation writes via direct Cypher, pass the actor and timestamp explicitly. Avoid having auditing update an entity while simultaneously assigning the same fields manually in a callback without clear ordering and ownership rules.
 
-Raw Cypher cũng không tự thực hiện optimistic locking của SDN. Nếu entity dùng @Version, custom query cần tự kiểm tra version mong đợi trong MATCH/WHERE và tăng version khi cập nhật; nếu không, một đường ghi trực tiếp có thể bỏ qua cơ chế phát hiện cập nhật đồng thời mà repository.save cung cấp.
+Raw Cypher also does not automatically enforce SDN's optimistic locking. If the entity uses `@Version`, custom queries must check the expected version in `MATCH`/`WHERE` and increment version on update; otherwise, a direct write path can bypass the concurrent update detection provided by `repository.save`.
 
-Ví dụ cập nhật có kiểm tra version:
+Example update with version check:
 
 ~~~cypher
 MATCH (d:Document {id: $id, version: $expectedVersion})
@@ -463,15 +463,15 @@ RETURN d.id AS id,
        d.version AS version
 ~~~
 
-Nếu query không trả record, document có thể không tồn tại hoặc version đã thay đổi. Service cần phân biệt hai trường hợp theo nhu cầu nghiệp vụ và trả conflict khi phát hiện dữ liệu đã được cập nhật bởi transaction khác.
+If the query returns no record, either the document does not exist or the version has changed. The service should distinguish the two cases based on business needs and return a conflict error when detecting that data was updated by another transaction.
 
-## 11. Kiểm thử giới hạn auditing qua các đường ghi
+## 11. Testing Auditing Boundaries Across Write Paths
 
-Cần kiểm tra riêng từng đường ghi để xác nhận nơi nào có auditing tự động và nơi nào cần gán thủ công.
+Test each write path individually to confirm where auditing is automatic and where manual assignment is required.
 
-### Kiểm thử entity save
+### Testing Entity Save
 
-Với @EnableNeo4jAuditing, lưu Document qua repository và xác nhận bốn field audit được điền theo cấu hình:
+With `@EnableNeo4jAuditing`, save a `Document` via the repository and verify the four audit fields are populated as configured:
 
 ~~~java
 Document saved = documents.save(
@@ -484,11 +484,11 @@ assertThat(saved.getLastModifiedBy()).isEqualTo("alice");
 assertThat(saved.getLastModifiedAt()).isNotNull();
 ~~~
 
-Kết quả phụ thuộc modifyOnCreate. Nếu đặt modifyOnCreate = false, không yêu cầu các field LastModified được điền ở lần tạo đầu.
+The result depends on `modifyOnCreate`. If `modifyOnCreate = false` is set, do not expect `LastModified` fields to be populated on initial creation.
 
-### Kiểm thử raw Cypher không tự kích hoạt auditing
+### Testing That Raw Cypher Does Not Automatically Trigger Auditing
 
-Tạo node bằng Neo4jClient mà không gán audit field:
+Create a node using `Neo4jClient` without assigning audit fields:
 
 ~~~java
 client.query("""
@@ -499,76 +499,76 @@ client.query("""
     .run();
 ~~~
 
-Đọc trực tiếp bằng Cypher và xác nhận các field audit không tự xuất hiện. Test này chứng minh Neo4jClient không gọi entity auditing pipeline.
+Read back directly with Cypher and verify audit fields do not appear automatically. This test demonstrates that `Neo4jClient` does not invoke the entity auditing pipeline.
 
-### Kiểm thử raw Cypher có gán audit rõ ràng
+### Testing Raw Cypher with Explicit Audit Assignment
 
-Chạy query MERGE ở phần 5 với actor và timestamp cố định. Sau đó kiểm tra:
+Run the `MERGE` query from section 5 with a fixed actor and timestamp. Then verify:
 
-- Lần đầu: createdBy và createdAt được ghi.
-- Cập nhật lần sau: createdBy và createdAt giữ nguyên.
-- lastModifiedBy và lastModifiedAt thay đổi theo lần cập nhật.
-- Query lặp lại không tạo thêm node Document nếu ID là khóa duy nhất.
+- First run: `createdBy` and `createdAt` are recorded.
+- Subsequent update: `createdBy` and `createdAt` remain unchanged.
+- `lastModifiedBy` and `lastModifiedAt` change for the update.
+- Repeated queries do not create duplicate `Document` nodes if ID is unique.
 
-### Kiểm thử rollback
+### Testing Rollback
 
-Trong một method @Transactional, cập nhật Document và tạo DocumentAuditEvent, sau đó cố ý ném exception. Kiểm tra cả cập nhật Document lẫn event đều không được commit.
+Inside a `@Transactional` method, update a `Document` and create a `DocumentAuditEvent`, then intentionally throw an exception. Verify that neither the `Document` update nor the event is committed.
 
-Đừng chỉ kiểm tra Java object trả về. Hãy đọc lại property và event trực tiếp từ Neo4j để xác nhận trạng thái lưu trữ.
+Do not inspect only the returned Java object. Re-read properties and events directly from Neo4j to verify persisted state.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| @LastModifiedDate không đổi sau custom query | Custom Cypher không chạy entity auditing | Gán lastModifiedAt trong query |
-| @CreatedBy trống khi import | Import không có Spring Security principal hoặc AuditorAware context | Truyền actor hệ thống đã xác định |
-| Query cập nhật làm mất createdAt | Gán lại field tạo trong mọi nhánh | Chỉ ghi created field trong nhánh tạo mới |
-| Raw Cypher không có audit metadata | Không có entity save lifecycle | Thêm actor/time parameter và SET |
-| @Transactional nhưng audit vẫn trống | Transaction không tự thêm metadata | Viết audit field trong query hoặc dùng entity save |
-| lastModifiedAt không nhất quán | Mỗi đường ghi dùng một clock hoặc timezone khác nhau | Dùng DateTimeProvider hoặc quy tắc UTC chung |
-| Audit event tồn tại nhưng cập nhật node thất bại | Event và node không cùng transaction | Gộp vào một transaction |
-| Xóa node làm mất audit | Audit chỉ nằm trên node bị xóa | Ghi event riêng hoặc dùng soft delete |
-| Batch job ghi actor rỗng | Không có principal người dùng | Dùng actor định danh service/job |
-| Audit history chỉ có lần sửa cuối | Chỉ lưu bốn field metadata hiện tại | Tạo event history riêng |
+| `@LastModifiedDate` unchanged after custom query | Custom Cypher does not run entity auditing | Assign `lastModifiedAt` inside the query |
+| `@CreatedBy` empty during import | Import lacks a Spring Security principal or `AuditorAware` context | Pass an explicit system actor |
+| Update query overwrites `createdAt` | Re-assigning creation fields in every branch | Write creation fields only in the creation branch |
+| Raw Cypher lacks audit metadata | No entity save lifecycle | Add actor/time parameters and `SET` them |
+| `@Transactional` used yet audits remain empty | Transactions do not automatically add metadata | Write audit fields in the query or use entity save |
+| Inconsistent `lastModifiedAt` | Different write paths use different clocks or timezones | Use `DateTimeProvider` or a shared UTC rule |
+| Audit event exists while node update failed | Event and node were not in the same transaction | Combine them into one transaction |
+| Deleting node loses audit | Audit data existed only on the deleted node | Write a separate event or use soft delete |
+| Batch job writes empty actor | No user principal present | Use a service/job identifier actor |
+| Audit history only shows the last edit | Only storing the four current metadata fields | Create a dedicated event history |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Tạo entity Article có các field createdBy, createdAt, lastModifiedBy và lastModifiedAt.
+Create an `Article` entity with `createdBy`, `createdAt`, `lastModifiedBy`, and `lastModifiedAt` fields.
 
-Thực hiện:
+Tasks:
 
-1. Bật @EnableNeo4jAuditing.
-2. Tạo AuditorAware<String> lấy actor từ Spring Security.
-3. Lưu Article bằng repository và xác nhận metadata được điền.
-4. Cập nhật Article bằng repository và xác nhận metadata sửa đổi thay đổi.
-5. Viết custom @Query dùng SET để cập nhật title; kiểm tra auditing không tự chạy cho query đó.
-6. Viết lại query bằng cách truyền actor và now, rồi cập nhật lastModifiedBy và lastModifiedAt.
-7. Tạo một batch job dùng actor system:article-import.
-8. Tạo ArticleAuditEvent cùng transaction với cập nhật Article.
-9. Viết query xóa Article nhưng giữ audit event.
-10. Viết integration test cho rollback, cập nhật lặp và xóa.
+1. Enable `@EnableNeo4jAuditing`.
+2. Create an `AuditorAware<String>` retrieving the actor from Spring Security.
+3. Save an `Article` using a repository and verify metadata is populated.
+4. Update the `Article` using a repository and verify modification metadata changes.
+5. Write a custom `@Query` using `SET` to update `title`; verify auditing does not run automatically for that query.
+6. Rewrite the query by passing `actor` and `now`, then update `lastModifiedBy` and `lastModifiedAt`.
+7. Create a batch job using the actor `system:article-import`.
+8. Create an `ArticleAuditEvent` in the same transaction as the `Article` update.
+9. Write a query that deletes the `Article` while preserving the audit event.
+10. Write integration tests for rollback, repeated updates, and deletion.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Auditing của SDN chạy ở giai đoạn nào trong quy trình lưu entity?
-- Vì sao Neo4jClient không tự gọi AuditorAware?
-- @Transactional có tự cập nhật lastModifiedAt không?
-- Vì sao custom @Query ghi node không tự áp dụng auditing?
-- Khi update bằng MERGE, cần đặt createdAt ở nhánh nào?
-- Làm thế nào để audit một batch job không có người dùng đăng nhập?
-- Vì sao bốn field auditing không thay thế audit history?
-- Khi xóa cứng node, cần làm gì để giữ lại dấu vết thao tác?
+- At what stage in the entity save process does SDN auditing run?
+- Why does `Neo4jClient` not automatically invoke `AuditorAware`?
+- Does `@Transactional` automatically update `lastModifiedAt`?
+- Why does a custom `@Query` writing nodes not automatically apply auditing?
+- When updating with `MERGE`, which branch should set `createdAt`?
+- How do you audit a batch job that has no logged-in user?
+- Why do the four auditing fields not replace an audit history?
+- When hard-deleting a node, what must be done to preserve a record of the operation?
 
-## Kết luận
+## Conclusion
 
-Auditing của Spring Data Neo4j hoạt động cùng quy trình lưu domain entity. Khi ứng dụng ghi graph bằng custom Cypher, Neo4jClient, Java Driver hoặc công cụ import, các annotation auditing không tự cập nhật metadata cho node và relationship bị thay đổi. @Transactional cũng chỉ quản lý commit/rollback, không tự bổ sung actor hay timestamp.
+Spring Data Neo4j auditing works alongside the domain entity persistence pipeline. When an application writes to the graph using custom Cypher, `Neo4jClient`, the Java Driver, or import tools, auditing annotations do not automatically update metadata for the affected nodes and relationships. `@Transactional` likewise only manages commit/rollback and does not automatically supply actor or timestamp values.
 
-Với các đường ghi ngoài entity lifecycle, hãy truyền actor đã được xác thực và timestamp theo một quy tắc thống nhất, rồi cập nhật audit field ngay trong Cypher. Giữ created metadata ở lần tạo, chỉ thay đổi lastModified metadata khi cập nhật. Nếu cần lịch sử đầy đủ hoặc truy vết thao tác xóa, hãy ghi audit event riêng trong cùng transaction với thay đổi nghiệp vụ.
+For write paths outside the entity lifecycle, pass an authenticated actor and timestamp following a consistent policy, and update audit fields directly in Cypher. Preserve `created` metadata on creation, and update only `lastModified` metadata on updates. If a complete history or deletion traceability is needed, record dedicated audit events in the same transaction as the business change.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j 8.1.2 FAQ: Auditing entities và cấu hình](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j 8.1.2 FAQ: Auditing entities and configuration](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j: Auditing](https://docs.spring.io/spring-data/neo4j/reference/auditing.html)
-- [Spring Data Neo4j: Business ID, new entity detection và @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)
+- [Spring Data Neo4j: Business ID, new entity detection and @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)
 - [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html)
 - [Spring Data Neo4j: Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)

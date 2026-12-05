@@ -1,53 +1,53 @@
-# Tạo resource DTO
+# Creating Resource DTOs
 
-Trong dự án REST API có Spring HATEOAS, dữ liệu nghiệp vụ và representation gửi cho client cần được tổ chức rõ ràng. Một JPA entity thường chứa trạng thái persistence, quan hệ nội bộ và dữ liệu phục vụ xử lý nghiệp vụ. Nếu trả trực tiếp entity, API vô tình để lộ cấu trúc lưu trữ và khiến contract HTTP phụ thuộc vào mô hình bên trong ứng dụng.
+In a REST API project with Spring HATEOAS, business data and the representation sent to clients need to be clearly organized. A JPA entity typically contains persistence state, internal relationships, and data used for business processing. Returning an entity directly accidentally exposes storage structure and couples the HTTP contract to the application's internal model.
 
-Trong bài thực hành này, bạn sẽ tạo một DTO đại diện cho resource đơn hàng, chuyển dữ liệu từ domain object sang DTO, rồi bọc DTO bằng **EntityModel** để bổ sung link hypermedia. Bạn sẽ tiếp tục tạo collection representation bằng **CollectionModel**, công bố endpoint qua controller và kiểm tra JSON HAL mà client thực sự nhận được.
+In this hands-on exercise, you will create a DTO representing an order resource, map data from the domain object to the DTO, and wrap the DTO with **EntityModel** to add hypermedia links. You will then build a collection representation using **CollectionModel**, expose endpoints through a controller, and inspect the HAL JSON that clients actually receive.
 
-Kết quả là một resource có dữ liệu công khai được kiểm soát, relation **self** để truy cập chính nó và relation **collection** để quay lại danh sách đơn hàng. Phần tử trong collection được đặt dưới relation **orders**, giúp client nhận biết ngữ nghĩa của embedded resource.
+The result is a resource with controlled public data, a **self** relation to access itself, and a **collection** relation to return to the order list. Elements in the collection are placed under the **orders** relation, helping clients understand the semantics of embedded resources.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt domain entity, request DTO và resource DTO.
-- Tạo resource DTO chỉ chứa dữ liệu cần công bố qua API.
-- Chuyển domain object sang DTO mà không trả entity trực tiếp.
-- Dùng EntityModel để kết hợp DTO với link.
-- Dùng CollectionModel để biểu diễn danh sách resource.
-- Dùng RepresentationModelAssembler để gom logic chuyển đổi và tạo link.
-- Khai báo item relation và collection relation bằng @Relation.
-- Tích hợp assembler vào Spring MVC controller.
-- Kiểm tra response HAL bằng MockMvc.
-- Đánh giá DTO và link theo tiêu chí của một public API contract.
+- Distinguish between domain entities, request DTOs, and resource DTOs.
+- Create resource DTOs containing only the data that should be exposed via the API.
+- Convert domain objects to DTOs without returning entities directly.
+- Use EntityModel to combine a DTO with links.
+- Use CollectionModel to represent a list of resources.
+- Use RepresentationModelAssembler to centralize conversion and link-building logic.
+- Declare item relations and collection relations with @Relation.
+- Integrate the assembler into a Spring MVC controller.
+- Verify HAL responses using MockMvc.
+- Evaluate DTOs and links against the criteria of a public API contract.
 
-## Bài toán
+## Problem Statement
 
-Bạn xây dựng một API quản lý đơn hàng. Domain model có thể chứa nhiều thuộc tính phục vụ nghiệp vụ và persistence, nhưng client chỉ cần một phần dữ liệu:
+You are building an order management API. The domain model may contain many attributes for business logic and persistence, but clients only need a subset of the data:
 
-| Thuộc tính domain | Có công bố? | Lý do |
+| Domain attribute | Expose? | Reason |
 |---|---|---|
-| ID đơn hàng | Có | Định danh đơn hàng |
-| Mã đơn hàng | Có | Hiển thị và tra cứu |
-| Trạng thái | Có | Cho biết tiến trình xử lý |
-| Tổng tiền | Có | Thông tin nghiệp vụ cần thiết |
-| Thời điểm tạo | Có | Hiển thị lịch sử |
-| Ghi chú nội bộ | Không | Chỉ phục vụ vận hành |
-| Cờ persistence hoặc version nội bộ | Không | Chi tiết lưu trữ |
-| Thông tin credential hoặc dữ liệu bí mật | Không | Không thuộc public contract |
+| Order ID | Yes | Identifies the order |
+| Order number | Yes | Display and lookup |
+| Status | Yes | Indicates processing progress |
+| Total amount | Yes | Required business information |
+| Creation timestamp | Yes | Displays history |
+| Internal notes | No | Operations-only |
+| Persistence flags or internal version | No | Storage details |
+| Credentials or confidential data | No | Not part of the public contract |
 
-API cần cung cấp:
+The API needs to provide:
 
 ~~~text
 GET /api/orders
 GET /api/orders/{id}
 ~~~
 
-Endpoint chi tiết trả về một order resource. Endpoint danh sách trả về collection có các order resource được nhúng. Cả hai đều dùng HAL để client có thể điều hướng bằng link.
+The detail endpoint returns a single order resource. The list endpoint returns a collection with embedded order resources. Both use HAL so clients can navigate via links.
 
-## Chuẩn bị dự án
+## Project Setup
 
-Tạo ứng dụng Spring Boot có Spring MVC và Spring HATEOAS. Với stack Spring Framework 7 và Spring HATEOAS 3.x, dùng Spring Boot 4 dependency management; các dependency chính thường là:
+Create a Spring Boot application with Spring MVC and Spring HATEOAS. With the Spring Framework 7 and Spring HATEOAS 3.x stack, use Spring Boot 4 dependency management; the main dependencies are typically:
 
 ~~~xml
 <dependencies>
@@ -69,11 +69,11 @@ Tạo ứng dụng Spring Boot có Spring MVC và Spring HATEOAS. Với stack Sp
 </dependencies>
 ~~~
 
-Để Spring Boot dependency management hoặc parent POM quản lý version của các dependency, không tự nâng riêng Spring HATEOAS vượt khỏi dòng tương thích. Nếu dự án dùng Spring Boot 3 và Spring HATEOAS 2.x, Web MVC starter tương ứng là spring-boot-starter-web. Hãy giữ Spring Boot, Spring Framework và Spring HATEOAS trong cùng một bộ version tương thích.
+Let Spring Boot dependency management or the parent POM manage dependency versions; do not manually upgrade Spring HATEOAS outside the compatible release train. If the project uses Spring Boot 3 and Spring HATEOAS 2.x, the corresponding Web MVC starter is spring-boot-starter-web. Keep Spring Boot, Spring Framework, and Spring HATEOAS within a compatible version set.
 
-Ví dụ dùng Java 17 trở lên để khai báo DTO bằng record. Nếu dự án dùng Java thấp hơn hoặc cần class DTO mutable, có thể thay record bằng class có constructor và getter.
+The examples use Java 17 or higher to declare DTOs as records. If the project uses an older Java version or needs mutable DTO classes, you can replace records with classes having constructors and getters.
 
-Một cấu trúc package gợi ý:
+A suggested package structure:
 
 ~~~text
 com.example.orders
@@ -87,11 +87,11 @@ com.example.orders
     └── OrderModelAssembler.java
 ~~~
 
-DTO thuộc lớp web/API vì nó mô tả dữ liệu công bố cho client. Domain model và application service vẫn chịu trách nhiệm nghiệp vụ.
+DTOs belong to the web/API layer because they describe the data exposed to clients. The domain model and application service remain responsible for business logic.
 
-## Bước 1: Tạo domain model tối giản
+## Step 1: Create a Minimal Domain Model
 
-Trong dự án thật, Order có thể là JPA entity hoặc aggregate root. Để tập trung vào resource DTO, ví dụ dưới đây dùng một record domain đơn giản:
+In a real project, Order could be a JPA entity or an aggregate root. To stay focused on resource DTOs, the example below uses a simple domain record:
 
 ~~~java
 package com.example.orders.domain;
@@ -111,9 +111,9 @@ public record Order(
 }
 ~~~
 
-internalNote là dữ liệu nội bộ, không cần xuất hiện trong API. Khi dùng JPA entity, các thuộc tính persistence như lazy relationship, audit field nội bộ hoặc optimistic lock version cũng không nên tự động trở thành JSON chỉ vì entity có getter.
+internalNote is internal data and should not appear in the API. When using JPA entities, persistence properties such as lazy relationships, internal audit fields, or optimistic lock versions should also not automatically become JSON simply because the entity has getters.
 
-Khai báo application service trả về domain object:
+Declare an application service returning domain objects:
 
 ~~~java
 package com.example.orders.application;
@@ -131,11 +131,11 @@ public interface OrderService {
 }
 ~~~
 
-Phần cài đặt service và repository có thể dùng database, in-memory store hoặc fixture. Trong bài này, giả sử service đã có thể tìm một đơn hàng và trả danh sách đơn hàng.
+The service and repository implementations can use a database, an in-memory store, or fixtures. In this lesson, assume the service can already look up a single order and return a list of orders.
 
-## Bước 2: Tạo resource DTO
+## Step 2: Create the Resource DTO
 
-Tạo OrderResourceDto trong package web:
+Create OrderResourceDto in the web package:
 
 ~~~java
 package com.example.orders.web;
@@ -172,25 +172,25 @@ public record OrderResourceDto(
 }
 ~~~
 
-Đây là DTO dành cho response. Phương thức from() chuyển dữ liệu từ domain model sang cấu trúc công khai. internalNote không được copy nên không thể vô tình bị serialize ra ngoài qua DTO này.
+This is the DTO for responses. The from() method copies data from the domain model into the public structure. internalNote is not copied, so it cannot accidentally be serialized outward through this DTO.
 
-### Vì sao DTO không chứa link dưới dạng field?
+### Why doesn't the DTO contain links as fields?
 
-Không thêm các field như selfUrl, customerUrl hoặc cancelUrl. Những field này trộn dữ liệu nghiệp vụ với metadata điều hướng. Spring HATEOAS đã có EntityModel và RepresentationModel để biểu diễn link riêng. Giữ DTO tập trung vào dữ liệu giúp:
+Do not add fields such as selfUrl, customerUrl, or cancelUrl. Those fields mix business data with navigation metadata. Spring HATEOAS already provides EntityModel and RepresentationModel to represent links separately. Keeping the DTO focused on data helps:
 
-- Tách contract dữ liệu khỏi cách điều hướng.
-- Thay đổi URI mà không phải thay cấu trúc DTO.
-- Tái sử dụng DTO ở nhiều representation hoặc media type.
-- Dễ kiểm tra dữ liệu công khai và mapping.
+- Separate the data contract from navigation mechanics.
+- Change URIs without changing the DTO structure.
+- Reuse the DTO across multiple representations or media types.
+- Easily audit exposed data and mappings.
 
-### Vai trò của @Relation
+### Role of @Relation
 
-@Relation định nghĩa tên relation cho item và collection khi Spring HATEOAS cần serialize resource. Trong ví dụ:
+@Relation defines relation names for items and collections when Spring HATEOAS serializes resources. In the example:
 
-- itemRelation = "order" mô tả một order item.
-- collectionRelation = "orders" mô tả collection các order.
+- itemRelation = "order" describes a single order item.
+- collectionRelation = "orders" describes a collection of orders.
 
-Khi serialize CollectionModel<EntityModel<OrderResourceDto>> thành HAL, relation collection có thể được dùng làm key trong _embedded:
+When serializing CollectionModel<EntityModel<OrderResourceDto>> to HAL, the collection relation can be used as the key under _embedded:
 
 ~~~json
 {
@@ -200,11 +200,11 @@ Khi serialize CollectionModel<EntityModel<OrderResourceDto>> thành HAL, relatio
 }
 ~~~
 
-Tên relation là một phần contract mà client sử dụng. Nếu muốn đổi từ orders sang tên khác, cần xem đó là thay đổi contract và đánh giá tác động tới client.
+Relation names are part of the contract clients rely on. Changing from orders to another name should be treated as a contract change and evaluated for client impact.
 
-## Bước 3: Tạo assembler cho resource
+## Step 3: Create an Assembler for the Resource
 
-Assembler chịu trách nhiệm chuyển domain object thành resource representation. Tạo OrderModelAssembler:
+The assembler is responsible for converting a domain object into a resource representation. Create OrderModelAssembler:
 
 ~~~java
 package com.example.orders.web;
@@ -241,33 +241,33 @@ public class OrderModelAssembler
 }
 ~~~
 
-RepresentationModelAssembler nhận domain object Order và trả về EntityModel<OrderResourceDto>. Việc chuyển đổi và tạo link nằm cùng một nơi, giúp controller không phải tự map từng field hoặc lặp lại cách xây URI.
+RepresentationModelAssembler takes an Order domain object and returns an EntityModel<OrderResourceDto>. Conversion and link creation live in one place, keeping the controller from manually mapping every field or repeating URI construction.
 
-Hai link được công bố:
+Two links are exposed:
 
-| Relation | Target | Ý nghĩa |
+| Relation | Target | Meaning |
 |---|---|---|
-| self | Endpoint chi tiết của order hiện tại | Client truy cập lại resource |
-| collection | Endpoint danh sách orders | Client quay về collection |
+| self | Detail endpoint of the current order | Client accesses the resource again |
+| collection | Orders list endpoint | Client navigates back to the collection |
 
-linkTo(methodOn(...)) tạo link dựa trên mapping controller. Nếu route được đổi nhưng method mapping và semantics vẫn giữ, assembler tự tạo href theo mapping mới.
+linkTo(methodOn(...)) builds links based on controller mappings. If a route changes while method mappings and semantics remain, the assembler automatically produces hrefs matching the new mapping.
 
-Không tự nối chuỗi "/api/orders/" + order.id() trong assembler. Cách làm đó lại đưa route vào logic ứng dụng và làm mất lợi ích của link builder.
+Do not manually concatenate strings like "/api/orders/" + order.id() in the assembler. Doing so reintroduces route coupling into application logic and defeats the benefit of the link builder.
 
 ### toCollectionModel()
 
-RepresentationModelAssembler còn cung cấp toCollectionModel(). Phương thức này gọi toModel() cho từng domain object và trả về CollectionModel:
+RepresentationModelAssembler also provides toCollectionModel(). This method calls toModel() for each domain object and returns a CollectionModel:
 
 ~~~java
 CollectionModel<EntityModel<OrderResourceDto>> collection =
     assembler.toCollectionModel(orders);
 ~~~
 
-Nhờ vậy, mỗi order trong collection có DTO và link riêng. Controller chỉ cần thêm link self cho collection.
+As a result, each order in the collection has its own DTO and links. The controller only needs to add a self link for the collection.
 
-## Bước 4: Tạo controller
+## Step 4: Create the Controller
 
-Tạo OrderController:
+Create OrderController:
 
 ~~~java
 package com.example.orders.web;
@@ -319,23 +319,23 @@ public class OrderController {
 }
 ~~~
 
-Controller trả về model của Spring HATEOAS thay vì trả trực tiếp DTO hoặc entity:
+The controller returns Spring HATEOAS models instead of returning DTOs or entities directly:
 
-- EntityModel<OrderResourceDto> cho một resource.
-- CollectionModel<EntityModel<OrderResourceDto>> cho collection resource.
+- EntityModel<OrderResourceDto> for a single resource.
+- CollectionModel<EntityModel<OrderResourceDto>> for a collection resource.
 
-Spring MVC sử dụng message converter hypermedia để serialize các model theo media type mà client yêu cầu. Khi dùng Spring Boot với HATEOAS starter, auto-configuration thường cung cấp HAL support. Nếu cấu hình ứng dụng tùy chỉnh message converter hoặc không dùng Boot auto-configuration, hãy đăng ký hypermedia support phù hợp.
+Spring MVC uses a hypermedia message converter to serialize models according to the media type requested by the client. When using Spring Boot with the HATEOAS starter, auto-configuration normally provides HAL support. If the application customizes message converters or does not use Boot auto-configuration, register appropriate hypermedia support.
 
-## Bước 5: Xem representation HAL
+## Step 5: Inspect the HAL Representation
 
-Gọi endpoint chi tiết:
+Call the detail endpoint:
 
 ~~~http
 GET /api/orders/6d2d1d4d-ec8d-4ed7-b8f8-8f42f43d9b16
 Accept: application/hal+json
 ~~~
 
-Response có cấu trúc tương tự:
+The response has a structure like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -360,7 +360,7 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Response collection có thể có dạng:
+The collection response may look like:
 
 ~~~json
 {
@@ -391,20 +391,20 @@ Response collection có thể có dạng:
 }
 ~~~
 
-Host trong ví dụ là host local minh họa. Khi chạy sau reverse proxy, scheme, host và prefix có thể khác theo cấu hình forwarded headers. Client nên đọc href từ response thay vì ghép URI từ ví dụ.
+The host in the example is an illustrative local host. When running behind a reverse proxy, the scheme, host, and prefix may differ based on forwarded headers configuration. Clients should read hrefs from responses rather than assembling URIs from examples.
 
-Hãy kiểm tra các điểm sau:
+Verify the following points:
 
-- Field internalNote không xuất hiện.
-- Resource đơn có self và collection.
-- Collection có _embedded.orders.
-- Mỗi embedded order có link self.
-- Collection có link self.
-- Content-Type là application/hal+json.
+- The internalNote field does not appear.
+- A single resource has self and collection links.
+- The collection has _embedded.orders.
+- Each embedded order has a self link.
+- The collection has a self link.
+- Content-Type is application/hal+json.
 
-## Bước 6: Kiểm thử resource DTO và HAL representation
+## Step 6: Test the Resource DTO and HAL Representation
 
-Kiểm thử mapping DTO riêng giúp xác nhận dữ liệu công khai được chọn đúng. Ví dụ:
+Testing DTO mapping separately verifies that public fields are selected correctly. Example:
 
 ~~~java
 package com.example.orders.web;
@@ -441,11 +441,11 @@ class OrderResourceDtoTest {
 }
 ~~~
 
-Unit test này xác nhận mapping từ domain sang DTO. Nó chưa kiểm tra serializer, media type hoặc link, vì vậy cần thêm MVC test.
+This unit test verifies mapping from domain to DTO. It does not check serializers, media types, or links, so MVC tests are also needed.
 
-### MVC test cho endpoint chi tiết
+### MVC Test for the Detail Endpoint
 
-Ví dụ dùng @WebMvcTest và @MockitoBean để mock service trong khi vẫn chạy controller và MVC message converter:
+Example using @WebMvcTest and @MockitoBean to mock the service while running the controller and MVC message converters:
 
 ~~~java
 package com.example.orders.web;
@@ -516,11 +516,11 @@ class OrderControllerRepresentationTest {
 }
 ~~~
 
-@MockitoBean có trong Spring Test hiện đại. Nếu dự án đang dùng dòng Spring Framework cũ hơn, dùng cơ chế mock bean tương ứng của phiên bản Spring Boot đó. @WebMvcTest cần nạp cấu hình HATEOAS phù hợp; nếu test slice của dự án không tự cấu hình HAL converter, hãy import cấu hình hypermedia mà ứng dụng đang dùng.
+@MockitoBean is available in modern Spring Test. If the project uses an older Spring Framework line, use the corresponding mock bean mechanism for that Spring Boot version. @WebMvcTest needs the appropriate HATEOAS configuration loaded; if the project's test slice does not auto-configure HAL converters, import the hypermedia configuration used by the application.
 
-### MVC test cho collection
+### MVC Test for the Collection
 
-Thêm test xác nhận embedded relation:
+Add a test verifying the embedded relation:
 
 ~~~java
 @Test
@@ -547,27 +547,27 @@ void returnsOrdersInsideEmbeddedCollection() throws Exception {
 }
 ~~~
 
-Đây là method bổ sung cho test class OrderControllerRepresentationTest ở trên. Các import, mockMvc, orders và ORDER_ID đã được khai báo trong class đó; List cũng cần được import ở đầu test class. Nếu tách method thành test class khác, khai báo lại các fixture và mock bean cần thiết.
+This is an additional method for the OrderControllerRepresentationTest class above. The imports, mockMvc, orders, and ORDER_ID are already declared in that class; List must also be imported at the top of the test class. If splitting the method into a separate test class, redeclare the required fixtures and mock beans.
 
-## Bước 7: Kiểm tra contract của DTO
+## Step 7: Review the DTO Contract
 
-Trước khi hoàn tất, xem DTO như một phần public contract. Hãy trả lời:
+Before finishing, review the DTO as part of the public contract. Answer:
 
-1. Mỗi field có thực sự cần thiết cho client không?
-2. Có field nội bộ hoặc dữ liệu nhạy cảm nào bị đưa vào DTO không?
-3. Tên field có ổn định và có ý nghĩa với client không?
-4. Kiểu dữ liệu có thể được serialize nhất quán không?
-5. Thời gian có timezone rõ ràng không?
-6. Tiền tệ có được mô tả cùng giá trị hay API cần thêm currency code?
-7. Link được tạo bằng mapping thay vì ghép chuỗi không?
-8. Collection relation có tên rõ ràng không?
-9. Client có thể điều hướng mà không cần đoán URI không?
+1. Is each field truly necessary for clients?
+2. Has any internal field or sensitive data been placed into the DTO?
+3. Are field names stable and meaningful to clients?
+4. Can data types be serialized consistently?
+5. Do timestamps have explicit timezones?
+6. Is currency described alongside monetary values, or does the API need a currency code?
+7. Are links built from mappings rather than string concatenation?
+8. Does the collection relation have a clear name?
+9. Can clients navigate without guessing URIs?
 
-Nếu API hỗ trợ nhiều loại tiền tệ, DTO nên có thêm trường currency thay vì để client đoán từ locale hoặc cấu hình. Nếu trạng thái là enum, cân nhắc serialize bằng mã ổn định dành cho API thay vì phụ thuộc tên enum nội bộ có thể đổi.
+If the API supports multiple currencies, the DTO should include a currency field rather than letting clients guess from locale or configuration. If status is an enum, consider serializing with a stable API code instead of relying on internal enum names that may change.
 
-### Resource DTO và request DTO
+### Resource DTO vs. Request DTO
 
-Không dùng cùng một DTO cho mọi chiều dữ liệu. Ví dụ:
+Do not use the same DTO for all data directions. For example:
 
 ~~~java
 import java.util.List;
@@ -586,18 +586,18 @@ public record CreateOrderLineRequest(
 }
 ~~~
 
-CreateOrderRequest mô tả dữ liệu client gửi để tạo đơn hàng. OrderResourceDto mô tả dữ liệu server công bố sau khi đơn hàng được tạo. Hai contract có thể khác nhau:
+CreateOrderRequest describes the data a client sends to create an order. OrderResourceDto describes the data the server exposes after the order is created. The two contracts can differ:
 
-- Request không cần có id, createdAt hoặc status do server quản lý.
-- Response có thể công bố id, status, total và link điều hướng.
-- Request không nên cho client tự gửi field nội bộ hoặc trạng thái tùy ý.
-- Response không nên để client ghi đè dữ liệu chỉ đọc.
+- The request does not need server-managed id, createdAt, or status.
+- The response can expose id, status, total, and navigation links.
+- The request should not allow clients to submit internal fields or arbitrary statuses.
+- The response should not let clients overwrite read-only data.
 
-Tách request DTO và resource DTO giúp kiểm soát validation, mass assignment và tiến hóa API độc lập.
+Separating request DTOs and resource DTOs helps control validation, mass assignment, and independent API evolution.
 
-## Bước 8: Mở rộng resource theo trạng thái
+## Step 8: Extend the Resource Based on State
 
-Sau khi hoàn thành resource cơ bản, bạn có thể mở rộng assembler để công bố link chỉ khi action khả dụng. Ví dụ, chỉ thêm relation cancel khi đơn hàng đang ở trạng thái cho phép hủy:
+After completing the basic resource, you can extend the assembler to expose links only when an action is available. For example, only add the cancel relation when the order is in a state that allows cancellation:
 
 ~~~java
 @Override
@@ -621,65 +621,65 @@ public EntityModel<OrderResourceDto> toModel(Order order) {
 }
 ~~~
 
-Đây là phần mở rộng tùy chọn. Để dùng được, controller cần có method cancel(UUID id) với mapping phù hợp và service phải thực thi quy tắc nghiệp vụ. Không thêm link action chỉ vì UI muốn hiển thị nút; server phải quyết định khả năng dựa trên trạng thái và policy.
+This is an optional extension. To use it, the controller needs a cancel(UUID id) method with an appropriate mapping and the service must enforce business rules. Do not add an action link simply because the UI wants to display a button; the server must decide capability based on state and policy.
 
-Link không thay thế authorization. Endpoint cancel vẫn phải xác thực quyền và kiểm tra trạng thái tại thời điểm nhận request, vì resource có thể thay đổi sau khi representation được tạo.
+Links do not replace authorization. The cancel endpoint must still authenticate permissions and verify state when receiving a request, because the resource may have changed after the representation was generated.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Khi hoàn thành phần bắt buộc, dự án có:
+Upon completing the mandatory part, the project has:
 
-- Một domain model Order.
-- Một OrderResourceDto chỉ chứa field công khai.
-- Một assembler chuyển Order thành EntityModel<OrderResourceDto>.
-- Một controller trả resource chi tiết và collection.
-- HAL response có relation self, collection và embedded relation orders.
-- Unit test cho DTO mapping.
-- MVC test xác nhận media type, field và link.
+- An Order domain model.
+- An OrderResourceDto containing only public fields.
+- An assembler converting Order into EntityModel<OrderResourceDto>.
+- A controller returning single-resource and collection responses.
+- HAL responses with self, collection, and embedded orders relations.
+- Unit tests for DTO mapping.
+- MVC tests verifying media types, fields, and links.
 
-Có thể tự đánh giá theo bảng:
+You can self-evaluate using the table:
 
-| Tiêu chí | Đạt khi |
+| Criterion | Achieved when |
 |---|---|
-| Tách domain và DTO | Controller không trả trực tiếp entity |
-| Chọn field | Không lộ internalNote hoặc persistence detail |
-| Relation item | Một order có semantics item order |
-| Relation collection | Danh sách được nhúng dưới orders |
-| Link self | Mỗi order trỏ tới URI của chính nó |
-| Link collection | Client có đường điều hướng về collection |
-| Controller | Trả EntityModel/CollectionModel |
-| Serialization | HAL media type và cấu trúc JSON đúng |
-| Test | Kiểm tra cả DTO mapping và HTTP representation |
+| Domain and DTO separation | Controller does not return entities directly |
+| Field selection | Does not expose internalNote or persistence details |
+| Item relation | An order has item semantics order |
+| Collection relation | List is embedded under orders |
+| Self link | Each order points to its own URI |
+| Collection link | Clients have a navigation link back to the collection |
+| Controller | Returns EntityModel/CollectionModel |
+| Serialization | HAL media type and JSON structure are valid |
+| Tests | Verify both DTO mapping and HTTP representation |
 
-## Bài tập mở rộng
+## Extension Exercises
 
-1. Thêm relation customer tới customer resource và kiểm tra href được tạo từ controller mapping.
-2. Thêm currency vào DTO và cập nhật test.
-3. Thay status string bằng enum API riêng, không phụ thuộc enum persistence.
-4. Tạo endpoint POST nhận CreateOrderRequest và trả 201 Created cùng resource DTO và Location header lấy từ self link.
-5. Thêm relation cancel có điều kiện theo trạng thái, sau đó kiểm thử cả trường hợp link xuất hiện và vắng mặt.
-6. Thử đổi mapping từ /api/orders sang /commerce/orders; xác nhận assembler tạo link theo mapping mới và test không khóa cứng route cũ.
+1. Add a customer relation to the customer resource and verify the href is generated from the controller mapping.
+2. Add currency to the DTO and update tests.
+3. Replace the status string with a dedicated API enum, independent of persistence enums.
+4. Create a POST endpoint accepting CreateOrderRequest and returning 201 Created with the resource DTO and a Location header taken from the self link.
+5. Add a conditional cancel relation based on state, then test both when the link appears and when it is absent.
+6. Try changing the mapping from /api/orders to /commerce/orders; verify the assembler generates links using the new mapping and tests do not hardcode the old route.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Trả trực tiếp JPA entity | Lộ persistence detail và quan hệ nội bộ | Map sang resource DTO |
-| Dùng DTO làm nơi chứa selfUrl và cancelUrl | Trộn dữ liệu với metadata hypermedia | Bọc DTO bằng EntityModel |
-| Dùng request DTO làm response DTO | Client có thể ghi vào field server quản lý hoặc thiếu field response | Tách request DTO và resource DTO |
-| Map tất cả field entity sang DTO | Có thể lộ ghi chú nội bộ hoặc dữ liệu nhạy cảm | Chọn field công khai tường minh |
-| Tạo link bằng nối chuỗi | Coupling với route và dễ tạo URI sai | Dùng linkTo(methodOn(...)) |
-| Lặp mapping và link trong controller | Khó tái sử dụng và dễ không nhất quán | Đưa vào RepresentationModelAssembler |
-| Quên @Relation cho collection | Embedded relation có thể mang tên suy ra ngoài ý muốn | Khai báo item và collection relation rõ ràng |
-| Chỉ test DTO | Không phát hiện lỗi HAL serializer hoặc content negotiation | Bổ sung MockMvc test |
-| Chỉ test status 200 | Link và payload có thể sai nhưng test vẫn xanh | Assert media type, field và relation |
-| Xem link là quyền truy cập | Request trực tiếp vẫn có thể vượt policy nếu endpoint không bảo vệ | Enforce authorization tại endpoint |
+| Returning JPA entities directly | Exposes persistence details and internal relationships | Map to a resource DTO |
+| Using DTOs to hold selfUrl and cancelUrl | Mixes business data with hypermedia metadata | Wrap the DTO with EntityModel |
+| Using request DTOs as response DTOs | Clients could write server-managed fields or response fields could be missing | Separate request DTOs and resource DTOs |
+| Mapping all entity fields to the DTO | May expose internal notes or sensitive data | Explicitly select public fields |
+| Building links by string concatenation | Couples to routes and risks malformed URIs | Use linkTo(methodOn(...)) |
+| Repeating mapping and links in controllers | Hard to reuse and prone to inconsistency | Move into RepresentationModelAssembler |
+| Forgetting @Relation for collections | Embedded relations may get unintended inferred names | Declare item and collection relations explicitly |
+| Testing only the DTO | Misses HAL serializer or content negotiation bugs | Add MockMvc tests |
+| Testing only status 200 | Links and payloads can be wrong while tests still pass | Assert media type, fields, and relations |
+| Treating links as access control | Direct requests can bypass policy if endpoint is unprotected | Enforce authorization at the endpoint |
 
-## Ghi nhớ
+## Key Takeaways
 
-Resource DTO là dữ liệu công khai mà API muốn biểu diễn; EntityModel kết hợp dữ liệu đó với link hypermedia. Hãy map domain object sang DTO bằng assembler, chọn field công khai tường minh và giữ metadata điều hướng ở EntityModel thay vì nhúng URL vào DTO. Dùng @Relation để đặt tên item và collection ổn định, dùng link builder để tạo href từ controller mapping, rồi kiểm tra response HAL bằng MockMvc. Khi đó, resource vừa có cấu trúc dữ liệu rõ ràng vừa cho phép client điều hướng theo relation mà không phải đoán route.
+A resource DTO holds the public data the API intends to expose; EntityModel combines that data with hypermedia links. Map domain objects to DTOs in an assembler, explicitly select public fields, and keep navigation metadata on EntityModel instead of embedding URLs in DTOs. Use @Relation to establish stable item and collection names, use link builders to construct hrefs from controller mappings, and verify HAL responses with MockMvc. Doing so gives resources clear data structure while allowing clients to navigate by relations without guessing routes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
 - [Spring HATEOAS – RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)

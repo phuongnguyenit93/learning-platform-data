@@ -1,47 +1,47 @@
-# CommandRegistration và CommandCatalog trong kiến trúc 3.x
+# CommandRegistration and CommandCatalog in the 3.x Architecture
 
-Trong Spring Shell 3.x, một lệnh CLI được mô tả bằng metadata và gắn với phần xử lý lệnh. `CommandRegistration` biểu diễn định nghĩa của một lệnh; `CommandCatalog` quản lý tập hợp các định nghĩa đó để những thành phần của shell có thể tra cứu và sử dụng thống nhất. Hai khái niệm này giúp tách việc khai báo lệnh khỏi luồng phân tích và thực thi câu lệnh.
+In Spring Shell 3.x, a CLI command is described by metadata and bound to a command handler. `CommandRegistration` represents a single command's definition; `CommandCatalog` manages the collection of those definitions so that shell components can look them up and use them consistently. Together, these two concepts decouple command declaration from the command parsing and execution pipeline.
 
-Bài học thuộc chương **Phiên bản và kiến trúc** của Spring Shell. Nội dung tập trung vào cách hai thành phần phối hợp trong kiến trúc 3.x và cách khai báo một lệnh bằng Java.
+This lesson belongs to the **Versions and Architecture** chapter of Spring Shell. It focuses on how the two components collaborate in the 3.x architecture and how to declare a command in Java.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `CommandRegistration` và `CommandCatalog`.
-- Nhận biết metadata nào thuộc về một command registration.
-- Mô tả đường đi từ định nghĩa lệnh đến lúc handler được gọi.
-- Tạo một command registration bằng builder và biết khi nào nên dùng cách khai báo bằng annotation.
+- Explain the roles of `CommandRegistration` and `CommandCatalog`.
+- Identify what metadata belongs to a command registration.
+- Describe the path from a command definition to handler invocation.
+- Create a command registration using the builder and know when to use annotation-based declaration instead.
 
-## Bối cảnh: lệnh là một định nghĩa có cấu trúc
+## Context: A Command as a Structured Definition
 
-Một ứng dụng Spring Shell thường có nhiều lệnh, chẳng hạn `user list`, `user create` hoặc `report export`. Mỗi lệnh có tên, mô tả, nhóm, tham số, tùy chọn và phần xử lý tương ứng. Nếu mỗi thành phần của shell tự tìm hiểu các thông tin này theo một cách riêng, việc phân tích input, hiển thị trợ giúp và gợi ý tự hoàn thành có thể không nhất quán.
+A Spring Shell application typically has many commands, such as `user list`, `user create`, or `report export`. Each command has a name, description, group, parameters, options, and corresponding handler. If each shell component discovered this information independently, input parsing, help rendering, and auto-completion could become inconsistent.
 
-Spring Shell 3.x cung cấp một mô hình đăng ký lệnh rõ ràng:
+Spring Shell 3.x provides an explicit command registration model:
 
-- **Định nghĩa một lệnh:** `CommandRegistration` giữ thông tin cần thiết để nhận diện, phân tích và gọi lệnh.
-- **Quản lý các định nghĩa:** `CommandCatalog` là nơi tập hợp và cung cấp các command registration cho những thành phần cần dùng.
-- **Xử lý input:** parser dựa trên thông tin đã đăng ký để xác định lệnh và diễn giải các đối số, tùy chọn.
-- **Thực thi:** target gắn với registration được gọi sau khi input đã được phân tích thành ngữ cảnh thực thi.
+- **Defining a command:** `CommandRegistration` holds the information required to identify, parse, and invoke a command.
+- **Managing definitions:** `CommandCatalog` collects and supplies command registrations to any component that needs them.
+- **Processing input:** the parser relies on registered metadata to resolve the command and interpret arguments and options.
+- **Executing:** the target attached to the registration is invoked after input has been parsed into an execution context.
 
-Điểm quan trọng là tên lệnh, mô tả và cấu trúc tham số được mô hình hóa thành dữ liệu có cấu trúc. Parser, phần trợ giúp và phần tự hoàn thành có thể dựa vào cùng một định nghĩa thay vì phải duy trì các mô tả riêng.
+The key idea is that command names, descriptions, and parameter structures are modeled as structured data. The parser, help facility, and completion engine can rely on the same definition rather than maintaining separate descriptions.
 
-## CommandRegistration: định nghĩa của một lệnh
+## CommandRegistration: Definition of a Command
 
-`CommandRegistration` đại diện cho một command cụ thể trong ứng dụng. Có thể xem nó như bản mô tả đầy đủ để Spring Shell biết lệnh được gọi bằng tên nào, nhận input ra sao và chuyển quyền xử lý cho thành phần nào.
+`CommandRegistration` represents a specific command in the application. You can think of it as the complete descriptor that tells Spring Shell what name invokes the command, how it receives input, and which component handles execution.
 
-Tùy nhu cầu của lệnh, registration có thể mô tả các nhóm thông tin sau:
+Depending on the command's needs, a registration can describe the following groups of information:
 
-| Nhóm thông tin | Ý nghĩa |
+| Information Group | Meaning |
 | --- | --- |
-| Tên command | Tên người dùng nhập tại shell để gọi lệnh. |
-| Mô tả và nhóm | Nội dung giúp phân loại lệnh và trình bày trong phần trợ giúp. |
-| Argument và option | Tên, kiểu dữ liệu, mô tả, yêu cầu bắt buộc và các thuộc tính liên quan đến cách nhận input. |
-| Target | Hàm hoặc consumer sẽ xử lý lệnh sau khi input được phân tích. |
+| Command name | The name users type in the shell to invoke the command. |
+| Description and group | Content that helps categorize the command and display it in help output. |
+| Arguments and options | Names, data types, descriptions, required flags, and attributes governing how input is accepted. |
+| Target | The function or consumer that handles the command after input is parsed. |
 
-Trong Spring Shell 3.x, cách thường dùng để tạo đối tượng này là builder `CommandRegistration.builder()`. Builder cho phép mô tả command, khai báo từng option hoặc argument, sau đó gắn target xử lý.
+In Spring Shell 3.x, the usual way to create this object is via the `CommandRegistration.builder()` builder. The builder lets you describe the command, declare each option or argument, and then attach the execution target.
 
-### Ví dụ: đăng ký lệnh `greet`
+### Example: Registering the `greet` Command
 
-Ví dụ sau khai báo một lệnh nhận option `--name` và trả về lời chào:
+The following example declares a command that accepts a `--name` option and returns a greeting:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -55,87 +55,87 @@ class GreetingCommands {
     CommandRegistration greetCommand() {
         return CommandRegistration.builder()
             .command("greet")
-            .description("Gửi lời chào đến một người")
+            .description("Send a greeting to someone")
             .withOption()
                 .longNames("name")
                 .shortNames('n')
-                .description("Tên người nhận lời chào")
+                .description("Name of the greeting recipient")
                 .required()
                 .type(String.class)
                 .and()
             .withTarget()
-                .function(ctx -> "Xin chào " + ctx.getOptionValue("name"))
+                .function(ctx -> "Hello " + ctx.getOptionValue("name"))
                 .and()
             .build();
     }
 }
 ```
 
-Khi ứng dụng khởi động và registration được đưa vào catalog, người dùng có thể gọi lệnh với option đã khai báo, ví dụ:
+Once the application starts and the registration is added to the catalog, users can invoke the command with the declared option, for example:
 
 ```text
 shell:> greet --name Lan
-Xin chào Lan
+Hello Lan
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `.command("greet")` đặt tên command.
-2. `.description(...)` cung cấp mô tả cho lệnh.
-3. `.withOption()` bắt đầu khai báo một option. `longNames("name")` và `shortNames('n')` xác định hai cách viết của option.
-4. `.required()` cho biết option phải có mặt khi gọi lệnh; `.type(String.class)` khai báo kiểu dữ liệu mà option nhận.
-5. `.withTarget().function(...)` gắn hàm xử lý. Hàm nhận context đã được Spring Shell chuẩn bị và đọc giá trị option bằng tên đã khai báo.
-6. `.build()` hoàn tất việc tạo `CommandRegistration`.
+1. `.command("greet")` sets the command name.
+2. `.description(...)` provides a description for the command.
+3. `.withOption()` starts declaring an option. `longNames("name")` and `shortNames('n')` specify two ways to write the option.
+4. `.required()` indicates that the option must be present when invoking the command; `.type(String.class)` declares the data type accepted by the option.
+5. `.withTarget().function(...)` attaches the handler function. The function receives the context prepared by Spring Shell and reads the option value using its declared name.
+6. `.build()` finishes building the `CommandRegistration`.
 
-Các lời gọi `and()` kết thúc phần cấu hình option hoặc target hiện tại và quay về builder cấp ngoài để tiếp tục cấu hình registration. Khi thêm nhiều option, mỗi option được khai báo bằng một khối `withOption()` riêng.
+Calls to `and()` close the current option or target configuration section and return to the outer builder to continue configuring the registration. When adding multiple options, each option is declared in its own `withOption()` block.
 
-Ví dụ tập trung vào một option để làm rõ cấu trúc. Với command thực tế, hãy khai báo đầy đủ mô tả, kiểu dữ liệu, tính bắt buộc và quy tắc nhận giá trị phù hợp với hợp đồng CLI mà người dùng cần sử dụng.
+This example focuses on a single option to keep the structure clear. For production commands, declare full descriptions, data types, required flags, and value-parsing rules matching the CLI contract users expect.
 
-## CommandCatalog: tập hợp các lệnh đã đăng ký
+## CommandCatalog: Collection of Registered Commands
 
-`CommandCatalog` quản lý các command registration của ứng dụng. Nếu `CommandRegistration` trả lời câu hỏi “một lệnh được định nghĩa như thế nào?”, thì `CommandCatalog` trả lời câu hỏi “ứng dụng hiện có những lệnh nào và thành phần khác tra cứu định nghĩa đó ở đâu?”.
+`CommandCatalog` manages the application's command registrations. If `CommandRegistration` answers "how is a command defined?", then `CommandCatalog` answers "what commands exist in the application right now, and where do other components look up those definitions?".
 
-Trong ứng dụng Spring Shell, catalog đóng vai trò điểm truy cập tập trung cho các định nghĩa lệnh. Các registration được cung cấp cho catalog thông qua cơ chế cấu hình và đăng ký của Spring Shell. Khi ứng dụng sử dụng command registration dưới dạng Spring bean, framework có thể thu nhận các định nghĩa đó trong quá trình cấu hình ứng dụng.
+In a Spring Shell application, the catalog acts as the central access point for command definitions. Registrations are supplied to the catalog through Spring Shell's configuration and registration mechanism. When the application provides command registrations as Spring beans, the framework collects those definitions during application configuration.
 
-Catalog có ý nghĩa ở các khía cạnh sau:
+The catalog is important in several respects:
 
-- **Tập hợp:** quản lý nhiều command registration trong cùng một ứng dụng.
-- **Tra cứu:** cung cấp thông tin lệnh cho thành phần cần xác định command tương ứng với input.
-- **Nhất quán metadata:** giữ một nguồn định nghĩa để các chức năng như phân tích command, trợ giúp và tự hoàn thành có thể dựa vào cùng thông tin đã đăng ký.
-- **Tách trách nhiệm:** phần xử lý nghiệp vụ của command không cần tự quản lý danh sách toàn bộ lệnh trong ứng dụng.
+- **Aggregation:** manages multiple command registrations within a single application.
+- **Lookup:** provides command information to components that need to match a command against input.
+- **Metadata consistency:** maintains a single source of definitions so features like command parsing, help, and auto-completion rely on the same registered information.
+- **Separation of concerns:** command business logic does not need to maintain the full list of commands in the application.
 
-Catalog không thay thế parser và cũng không trực tiếp chứa toàn bộ logic nghiệp vụ. Catalog quản lý các định nghĩa; parser diễn giải input theo các định nghĩa đó; target thực hiện công việc của lệnh.
+The catalog does not replace the parser and does not directly contain all business logic. The catalog manages definitions; the parser interprets input according to those definitions; the target carries out the command's work.
 
-## Hai thành phần phối hợp trong luồng thực thi
+## How the Two Components Collaborate in the Execution Flow
 
-Luồng tổng quát của một lệnh trong ứng dụng Spring Shell 3.x có thể mô tả như sau:
+The overall flow of a command in a Spring Shell 3.x application can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[CommandRegistration được tạo] --> B[CommandCatalog quản lý registration]
-    C[Người dùng nhập command] --> D[Parser tra cứu định nghĩa trong catalog]
+    A[CommandRegistration is created] --> B[CommandCatalog manages registrations]
+    C[User enters command] --> D[Parser looks up definition in catalog]
     B --> D
-    D --> E[Phân tích argument và option]
-    E --> F[Tạo context cho lần gọi]
-    F --> G[Gọi target của registration]
-    G --> H[Trả kết quả hoặc thực hiện tác vụ]
-    B --> I[Metadata cho trợ giúp và tự hoàn thành]
+    D --> E[Parse arguments and options]
+    E --> F[Create invocation context]
+    F --> G[Invoke registration target]
+    G --> H[Return result or perform action]
+    B --> I[Metadata for help and auto-completion]
 ```
 
-Có thể đọc luồng này theo từng bước:
+You can read this flow step by step:
 
-1. **Định nghĩa:** ứng dụng tạo `CommandRegistration` bằng builder hoặc thông qua cơ chế khai báo lệnh được Spring Shell hỗ trợ.
-2. **Đăng ký:** các định nghĩa được đưa vào `CommandCatalog` trong quá trình cấu hình ứng dụng.
-3. **Nhận input:** người dùng nhập tên command cùng argument và option tại shell.
-4. **Phân tích:** parser sử dụng catalog để tìm registration phù hợp, rồi diễn giải các token theo metadata của lệnh.
-5. **Tạo context:** giá trị input được chuyển thành context để target truy cập theo tên option hoặc argument đã khai báo.
-6. **Thực thi:** target gắn với registration được gọi. Kết quả được xử lý theo kiểu target và cấu hình output của ứng dụng.
+1. **Definition:** the application creates a `CommandRegistration` using the builder or via a command declaration mechanism supported by Spring Shell.
+2. **Registration:** definitions are added to `CommandCatalog` during application configuration.
+3. **Input:** the user enters a command name along with arguments and options at the shell prompt.
+4. **Parsing:** the parser uses the catalog to locate the matching registration, then interprets tokens according to the command's metadata.
+5. **Context creation:** input values are converted into a context so the target can access them by declared option or argument name.
+6. **Execution:** the target attached to the registration is invoked. The result is handled according to the target type and the application's output configuration.
 
-Phần trợ giúp và tự hoàn thành cũng cần metadata của command. Ví dụ, mô tả lệnh giúp người dùng hiểu mục đích của command; tên và mô tả option giúp họ biết những giá trị có thể truyền. Vì vậy, khai báo metadata chính xác trong registration có tác dụng vượt ra ngoài thời điểm gọi handler.
+Help and auto-completion also rely on command metadata. For instance, a command description helps users understand a command's purpose; option names and descriptions tell them which values can be passed. Therefore, declaring accurate metadata in a registration has value beyond the moment the handler is invoked.
 
-## Khai báo bằng annotation và bằng CommandRegistration
+## Annotation-Based Declaration vs. CommandRegistration
 
-Spring Shell hỗ trợ cách khai báo command bằng annotation, chẳng hạn `@ShellComponent` và `@ShellMethod`. Cách này phù hợp khi command gắn trực tiếp với các phương thức Java và muốn giữ phần khai báo ngắn gọn.
+Spring Shell supports declaring commands with annotations, such as `@ShellComponent` and `@ShellMethod`. This approach works well when commands map directly to Java methods and you want concise declarations.
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -145,62 +145,62 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 class GreetingAnnotationCommands {
 
-    @ShellMethod(key = "greet", value = "Gửi lời chào đến một người")
+    @ShellMethod(key = "greet", value = "Send a greeting to someone")
     String greet(@ShellOption("--name") String name) {
-        return "Xin chào " + name;
+        return "Hello " + name;
     }
 }
 ```
 
-Hai cách khai báo giải quyết cùng một nhu cầu ở hai phong cách khác nhau:
+Both declaration approaches solve the same need in two different styles:
 
-| Tiêu chí | Annotation | `CommandRegistration` |
+| Criterion | Annotations | `CommandRegistration` |
 | --- | --- | --- |
-| Cách mô tả | Dùng annotation trên component và method. | Dùng builder để tạo đối tượng registration. |
-| Cách tổ chức | Định nghĩa command gần method xử lý. | Có thể mô tả command tách khỏi lớp xử lý nghiệp vụ. |
-| Mức độ tường minh | Ngắn gọn, dễ đọc với command đơn giản. | Tường minh khi cần cấu hình command và input theo từng bước. |
-| Trường hợp phù hợp | Command gắn tự nhiên với method trong Spring bean. | Command cần được cấu hình bằng Java hoặc được tạo theo một cấu trúc registration rõ ràng. |
+| How it is described | Uses annotations on components and methods. | Uses a builder to construct registration objects. |
+| Organization | Defines the command close to the handler method. | Can describe commands separately from business logic classes. |
+| Explicitness | Concise and readable for simple commands. | Explicit when configuring commands and input step by step. |
+| Best suited for | Commands that map naturally to methods on a Spring bean. | Commands needing Java-based configuration or an explicit registration structure. |
 
-Không cần chuyển tất cả command sang một phong cách duy nhất. Hãy chọn cách khai báo phù hợp với cách tổ chức ứng dụng và kiểm tra phiên bản Spring Shell đang dùng để bảo đảm API tương thích. Nếu hai cách cùng khai báo một tên command, cần tránh đăng ký trùng vì việc phân giải command sẽ trở nên khó dự đoán.
+You do not have to convert every command to a single style. Choose the declaration approach that suits your application's organization and verify your Spring Shell version to ensure API compatibility. If both styles declare the same command name, avoid duplicate registrations because command resolution becomes unpredictable.
 
-## Những điểm cần chú ý khi thiết kế registration
+## Key Points When Designing Registrations
 
-**Tên command phải duy nhất trong phạm vi catalog.** Hãy chọn tên phản ánh hành động hoặc miền chức năng, đồng thời giữ cách đặt tên nhất quán giữa các command liên quan.
+**Command names must be unique within the catalog.** Choose names that reflect actions or functional domains, and keep naming consistent across related commands.
 
-**Metadata phải khớp với hành vi thực tế.** Nếu option được đánh dấu bắt buộc nhưng handler lại xử lý trường hợp thiếu giá trị, hoặc mô tả ghi một kiểu dữ liệu trong khi registration khai báo kiểu khác, trải nghiệm sử dụng sẽ khó hiểu. Hãy coi tên, mô tả, kiểu và tính bắt buộc là một phần của hợp đồng CLI.
+**Metadata must match actual runtime behavior.** If an option is marked required while the handler still handles missing values, or if a description states one data type while the registration declares another, the user experience becomes confusing. Treat names, descriptions, types, and required flags as part of the CLI contract.
 
-**Để parser xử lý input.** Handler nên đọc giá trị đã được phân tích từ context. Không nên tự tách chuỗi command thô trong target để xử lý lại option và argument, vì điều đó làm trùng trách nhiệm với parser.
+**Let the parser process input.** Handlers should read parsed values from the context. Do not manually split raw command strings inside a target to re-parse options and arguments, as that duplicates the parser's responsibility.
 
-**Giữ handler tập trung vào công việc của lệnh.** Có thể chuyển nghiệp vụ sang service Spring thông thường rồi gọi service từ target. Cách này giúp kiểm thử nghiệp vụ độc lập với cơ chế tương tác của shell.
+**Keep handlers focused on command orchestration.** Move business logic into regular Spring services and invoke those services from the target. This lets you test business logic independently of shell interaction mechanics.
 
-**Không tự tạo một catalog song song khi không cần thiết.** Hãy dùng cơ chế cấu hình và đăng ký mà Spring Shell cung cấp. Việc quản lý thêm một danh sách command riêng dễ khiến danh sách đó lệch với các registration mà parser và những chức năng khác đang sử dụng.
+**Avoid creating a parallel catalog unnecessarily.** Use the configuration and registration mechanisms provided by Spring Shell. Maintaining a separate command list makes it easy for that list to drift out of sync with the registrations used by the parser and other shell features.
 
-## Lỗi thường gặp và cách kiểm tra
+## Common Errors and How to Check Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 | --- | --- |
-| Shell không nhận ra command | Registration chưa được tạo hoặc chưa được framework thu nhận; kiểm tra Spring bean cấu hình và tên command. |
-| Option không được nhận diện | Tên option người dùng nhập không khớp `longNames` hoặc `shortNames` đã khai báo. |
-| Báo thiếu giá trị bắt buộc | Option được đánh dấu `required()` nhưng lời gọi không truyền option đó. |
-| Handler nhận giá trị không như mong đợi | Kiểm tra kiểu dữ liệu khai báo, cách người dùng truyền giá trị và cách đọc giá trị trong context. |
-| Trợ giúp hoặc gợi ý không rõ ràng | Bổ sung hoặc chỉnh sửa description của command và option trong registration. |
-| Có hành vi khó đoán khi gọi một tên lệnh | Kiểm tra xem có nhiều định nghĩa dùng cùng tên command hay không. |
+| Shell does not recognize the command | Registration was not created or not picked up by the framework; check the configuration Spring bean and command name. |
+| Option is not recognized | Option name entered by the user does not match declared `longNames` or `shortNames`. |
+| Reports missing required value | Option is marked `required()` but the invocation omitted that option. |
+| Handler receives unexpected values | Check the declared data type, how the user passes the value, and how it is read from the context. |
+| Help or suggestions are unclear | Add or refine command and option descriptions in the registration. |
+| Unpredictable behavior when invoking a command name | Check whether multiple definitions share the same command name. |
 
-Khi kiểm tra một command, nên xác minh cả ba lớp: registration đã xuất hiện trong ứng dụng, parser hiểu đúng input và target thực hiện đúng công việc. Chỉ kiểm thử method xử lý là chưa đủ để phát hiện lỗi ở bước đăng ký hoặc phân tích option.
+When verifying a command, check all three layers: the registration appears in the application, the parser understands the input properly, and the target performs the intended work. Testing only the handler method is not enough to catch registration or option-parsing mistakes.
 
-## Kiểm thử command
+## Testing Commands
 
-Có thể chia kiểm thử thành các mức sau:
+Testing can be divided into the following levels:
 
-1. **Kiểm thử nghiệp vụ:** kiểm thử service mà target gọi bằng unit test thông thường. Các test này không cần khởi động shell.
-2. **Kiểm thử cấu hình Spring:** khởi tạo application context để xác nhận command registration được tạo và được framework thu nhận.
-3. **Kiểm thử tích hợp CLI:** thực thi command với input đại diện, bao gồm trường hợp hợp lệ, thiếu option bắt buộc, option sai và giá trị có khoảng trắng. Kiểm tra cả kết quả và thông báo lỗi.
-4. **Kiểm thử khả năng khám phá:** kiểm tra phần trợ giúp và tự hoàn thành phản ánh đúng tên, mô tả, option đã khai báo.
+1. **Business logic tests:** test the service invoked by the target with standard unit tests. These tests do not need to start the shell.
+2. **Spring configuration tests:** initialize the application context to verify that command registrations are created and picked up by the framework.
+3. **CLI integration tests:** execute commands with representative inputs, including valid cases, missing required options, invalid options, and values containing spaces. Verify both outputs and error messages.
+4. **Discoverability tests:** verify that help and auto-completion accurately reflect declared names, descriptions, and options.
 
-Với ví dụ `greet`, các trường hợp cơ bản gồm `greet --name Lan`, gọi thiếu `--name`, và gọi với tên có khoảng trắng được đặt trong dấu nháy. Các trường hợp này kiểm tra được registration, quá trình phân tích option và cách target đọc context.
+For the `greet` example, basic test cases include `greet --name Lan`, invoking without `--name`, and invoking with a name containing spaces wrapped in quotes. These cases verify registration, option parsing, and how the target reads from the context.
 
-## Lưu ý về phiên bản 3.x
+## Notes on Version 3.x
 
-Spring Shell 3.x có mô hình command registration và catalog riêng, nhưng chữ ký builder và các khả năng cấu hình cụ thể có thể thay đổi theo phiên bản nhỏ mà dự án sử dụng. Khi áp dụng ví dụ vào dự án, hãy đối chiếu dependency Spring Shell thực tế và tài liệu API đúng phiên bản. Tránh ghép một đoạn cấu hình lấy từ phiên bản khác vào ứng dụng mà chưa kiểm tra tương thích.
+Spring Shell 3.x has its own command registration and catalog model, though specific builder signatures and configuration capabilities may vary across the minor versions a project uses. When applying examples to a project, cross-check your actual Spring Shell dependency and the API documentation for that exact version. Avoid pasting a configuration snippet from another version into your application without checking compatibility.
 
-Hãy nhớ mối quan hệ cốt lõi: `CommandRegistration` mô tả một lệnh và target của nó; `CommandCatalog` quản lý tập hợp các mô tả đó để parser cùng những chức năng của shell tra cứu. Khi hai thành phần được cấu hình nhất quán, Spring Shell có thể phân tích input, thực thi command và cung cấp trợ giúp dựa trên cùng một mô hình lệnh.
+Keep the core relationship in mind: `CommandRegistration` describes a command and its target; `CommandCatalog` manages the collection of those descriptions so the parser and other shell features can look them up. When both components are configured consistently, Spring Shell can parse input, execute commands, and provide help based on a single command model.

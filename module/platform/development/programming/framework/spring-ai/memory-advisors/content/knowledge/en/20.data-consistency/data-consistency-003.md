@@ -1,34 +1,34 @@
-# Tuần tự hóa yêu cầu hoặc khóa theo từng cuộc hội thoại
+# Request Serialization or Per-Conversation Locking
 
-## 1. Vấn đề: hai câu trả lời cùng ghi vào một lịch sử
+## 1. Problem: Two Responses Writing to One History
 
-Giả sử trợ lý học Java có một cuộc trò chuyện `conversationId = "study-001"`. Người dùng gửi hai tin gần như đồng thời:
+Suppose a Java learning assistant has a conversation with `conversationId = "study-001"`. The user sends two messages nearly simultaneously:
 
-- **Request A:** “Hãy giải thích `@Transactional`.”
-- **Request B:** “Tạo ví dụ Java cho `@Transactional`.”
+- **Request A:** "Please explain `@Transactional`."
+- **Request B:** "Create a Java example for `@Transactional`."
 
-Cả hai request có thể cùng đọc lịch sử cũ từ `ChatMemory`, gọi mô hình và ghi kết quả. Nếu không điều phối, kết quả B có thể ghi đè các message mà A vừa lưu, dù cả hai HTTP request đều trả thành công.
+Both requests may read the same old history from `ChatMemory`, call the model, and save their results. Without coordination, B's result can overwrite the messages A just saved, even though both HTTP requests returned success.
 
-Bài thuộc chương **Nhất quán dữ liệu** của module **SPRING_AI_MEMORY_ADVISORS**: quản lý ngữ cảnh bằng `ChatMemory`, `ChatMemoryRepository`, Advisor gắn với `ChatClient`; đồng thời cân nhắc bộ nhớ ngữ nghĩa, quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **Data Consistency** chapter of the **SPRING_AI_MEMORY_ADVISORS** module: managing context with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`, while considering semantic memory, privacy, cost, and consistency.
 
-Trọng tâm của bài là **tuần tự hóa yêu cầu hoặc khóa theo từng cuộc hội thoại**, thay vì khóa toàn bộ ứng dụng hay hy vọng repository tự giải quyết mọi cạnh tranh.
+The focus of this lesson is **request serialization or per-conversation locking**, instead of locking the entire application or hoping the repository resolves all contention on its own.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện `lost update`, `out-of-order reply`, `duplicate request` và race giữa chat với thao tác xóa.
-2. Giải thích vì sao `ChatMemoryRepository.saveAll(id, messages)` không phải phép nối message nguyên tử.
-3. Dùng `ReentrantLock` theo `conversationId` để bảo vệ toàn bộ chu kỳ đọc lịch sử → gọi mô hình → ghi bộ nhớ **trong một JVM**.
-4. So sánh khóa cục bộ, hàng đợi theo ID, distributed lock, lease/fencing và optimistic concurrency.
-5. Thiết kế luồng streaming sao cho quyền sở hữu phiên xử lý kéo dài tới lúc `complete/error/cancel`.
-6. Tránh ghi trùng khi client retry, reconnect hoặc cùng một request bị subscribe nhiều lần.
-7. Đặt kiểm tra quyền user/tenant và trạng thái cuộc trò chuyện tại đúng ranh giới.
-8. Hiểu giới hạn đồng bộ của Session Memory và Vector Store, cách kiểm thử và quan sát hiệu năng.
+1. Identify `lost update`, `out-of-order reply`, `duplicate request`, and races between chat and delete operations.
+2. Explain why `ChatMemoryRepository.saveAll(id, messages)` is not an atomic message-append operation.
+3. Use a per-`conversationId` `ReentrantLock` to guard the entire history-read → model-call → memory-write cycle **within a single JVM**.
+4. Compare local locks, per-ID queues, distributed locks, leases/fencing, and optimistic concurrency.
+5. Design streaming flows so processing ownership lasts through `complete/error/cancel`.
+6. Avoid duplicate writes on client retries, reconnects, or multiple subscriptions to the same request.
+7. Place user/tenant authorization and conversation state checks at the right boundaries.
+8. Understand the synchronization limits of Session Memory and Vector Store, along with how to test and observe performance.
 
-> **Phiên bản:** Ví dụ chính dùng `ChatMemory`/`ChatMemoryRepository` và `MessageChatMemoryAdvisor` theo Spring AI 1.x/2.x. Từ Spring AI **2.1.0**, các API Chat Memory truyền thống này được đánh dấu **deprecated** (dự kiến bỏ ở 3.0.0), hướng thay thế là **Session Memory**. Dù sử dụng Session Memory, việc nhiều lượt cùng đọc một ngữ cảnh và hành động dựa trên ngữ cảnh đó vẫn cần chính sách thứ tự/đồng thời.
+> **Version note:** The main examples use `ChatMemory`/`ChatMemoryRepository` and `MessageChatMemoryAdvisor` from Spring AI 1.x/2.x. Starting in Spring AI **2.1.0**, these legacy Chat Memory APIs are marked **deprecated** (slated for removal in 3.0.0), with **Session Memory** as the replacement. Even with Session Memory, multiple turns reading the same context and acting on it still require an ordering/concurrency policy.
 
-## 2. Vì sao cùng một conversationId có thể xảy ra lost update?
+## 2. Why Can a Lost Update Happen on the Same conversationId?
 
-Giao diện `ChatMemoryRepository` truyền thống có các thao tác:
+The legacy `ChatMemoryRepository` interface provides these operations:
 
 ~~~java
 List<String> findConversationIds();
@@ -37,85 +37,85 @@ void saveAll(String conversationId, List<Message> messages);
 void deleteByConversationId(String conversationId);
 ~~~
 
-Theo hợp đồng API Spring AI, **`saveAll` thay thế toàn bộ danh sách message hiện có của một conversation ID bằng danh sách được truyền vào**. Nó không có tham số `expectedVersion`, không phải lệnh `appendOneMessageAtomically(...)` và không tự bảo đảm một chu kỳ đọc–sửa–ghi chống lost update.
+By Spring AI's API contract, **`saveAll` replaces the entire existing message list for a conversation ID with the passed list**. It has no `expectedVersion` parameter, is not an `appendOneMessageAtomically(...)` command, and does not automatically protect a read–modify–write cycle against lost updates.
 
-Ví dụ có lịch sử ban đầu là `H0`:
+Suppose the initial history is `H0`:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant R as ChatMemoryRepository
     participant B as Request B
-    A->>R: Đọc H0
+    A->>R: Read H0
     R-->>A: H0
-    B->>R: Đọc H0
+    B->>R: Read H0
     R-->>B: H0
-    A->>A: Sinh QA từ H0
-    B->>B: Sinh QB từ H0
+    A->>A: Generate QA from H0
+    B->>B: Generate QB from H0
     A->>R: saveAll(H0 + QA)
-    Note over R: Bộ nhớ có H0 + QA
+    Note over R: Memory holds H0 + QA
     B->>R: saveAll(H0 + QB)
-    Note over R: Bộ nhớ còn H0 + QB
-    Note over A,B: QA bị mất khỏi lịch sử
+    Note over R: Memory holds H0 + QB
+    Note over A,B: QA is lost from history
 ~~~
 
-Dù mỗi `saveAll` là một thao tác riêng thành công, **kết quả tổng thể** vẫn sai: lịch sử cuối không chứa A. Một backend có transaction hoặc `ConcurrentHashMap` thread-safe cũng không mặc nhiên làm chuỗi thao tác của **hai request** thành một transaction logic.
+Even though each `saveAll` succeeds as an individual call, **the overall result** is wrong: the final history omits A. Neither a transactional backend nor a thread-safe `ConcurrentHashMap` automatically turns two operations from **two requests** into a single logical transaction.
 
-Có thể gặp thêm những lỗi:
+Additional failures can occur:
 
-| Hiện tượng | Diễn giải | Hậu quả |
+| Phenomenon | Description | Consequence |
 |---|---|---|
-| **Lost update** | Hai writer dựa trên cùng snapshot; writer sau ghi đè writer trước | Mất message đã từng được xác nhận |
-| **Out-of-order turn** | B hoàn tất trước A dù A bắt đầu trước | Người dùng/model thấy thứ tự trái kỳ vọng |
-| **Stale context** | B sinh câu trả lời từ H0 khi A đã cập nhật H1 | Bỏ qua quyết định mới của user |
-| **Duplicate generation** | Retry/subscription tạo hai lần xử lý cùng yêu cầu | Nhân đôi message, tool side effect và chi phí |
-| **Delete–write race** | A đang sinh, B xóa hội thoại, A ghi sau khi xóa | Dữ liệu đã xóa xuất hiện lại |
-| **Split-brain lease** | Hai instance đều nghĩ mình sở hữu cuộc trò chuyện | Ghi chồng ngay cả khi có khóa phân tán yếu |
+| **Lost update** | Two writers rely on the same snapshot; later writer overwrites earlier one | Previously acknowledged messages disappear |
+| **Out-of-order turn** | B finishes before A even though A started first | Users/model see ordering contrary to expectations |
+| **Stale context** | B generates a response from H0 after A already committed H1 | Ignores the user's latest decision |
+| **Duplicate generation** | Retries/subscriptions trigger two executions for the same request | Doubles messages, tool side effects, and cost |
+| **Delete–write race** | A is generating, B deletes conversation, A writes after delete | Deleted data reappears |
+| **Split-brain lease** | Two instances both believe they own the conversation | Overlapping writes even with a weak distributed lock |
 
-**Cần phân biệt hai mục tiêu:** không mất dữ liệu đã ghi (**storage consistency**) và sinh câu trả lời theo đúng lịch sử mà người dùng kỳ vọng (**conversation semantics**). Chỉ thêm optimistic retry ở bước ghi có thể bảo vệ byte dữ liệu mà vẫn không sửa được việc B đã trả lời từ ngữ cảnh cũ.
+**Distinguish two goals:** never losing committed data (**storage consistency**) and generating answers against the exact history the user expects (**conversation semantics**). Adding only optimistic retries at the write step can protect raw bytes while still failing to fix B answering from stale context.
 
-## 3. Xác định đơn vị tuần tự hóa
+## 3. Defining the Unit of Serialization
 
-Một cách cân bằng là dùng **mỗi cuộc trò chuyện như một luồng công việc tuần tự**:
+A balanced approach treats **each conversation as a sequential workflow**:
 
 ~~~text
 Tenant X:
-  conversation A: A1 -> A2 -> A3   (không chạy chồng lên nhau)
-  conversation B: B1 -> B2         (có thể chạy song song với A)
+  conversation A: A1 -> A2 -> A3   (never overlap)
+  conversation B: B1 -> B2         (can run in parallel with A)
 
 Tenant Y:
-  conversation C: C1 -> C2         (độc lập với A và B)
+  conversation C: C1 -> C2         (independent of A and B)
 ~~~
 
-Điều này khác việc đặt một khóa `synchronized` toàn cục cho mọi request: khóa toàn cục làm một cuộc hội thoại đang gọi model lâu chặn luôn các cuộc hội thoại không liên quan.
+This differs from placing a global `synchronized` lock across all requests: a global lock lets one slow model call block unrelated conversations.
 
-### 3.1. Khóa phải bao trùm phần nào?
+### 3.1. What Must the Lock Cover?
 
-Trong thiết kế đơn giản có `MessageChatMemoryAdvisor`, khoảng bảo vệ cần bao gồm:
+In a simple design using `MessageChatMemoryAdvisor`, the guarded span should cover:
 
-1. Xác minh trạng thái hội thoại và quyền thao tác.
-2. Advisor đọc lịch sử theo `conversationId`.
-3. Gọi model/tool, bao gồm các bước cần dựa vào trạng thái hiện tại.
-4. Advisor cập nhật memory hoặc Session events.
-5. Xác nhận kết thúc/commit trước khi trả quyền xử lý cho request kế tiếp.
+1. Verifying conversation state and operation permissions.
+2. Advisor reading history for `conversationId`.
+3. Calling the model/tools, including steps that rely on current state.
+4. Advisor updating memory or Session events.
+5. Confirming completion/commit before yielding control to the next request.
 
-Nếu **chỉ khóa ở lúc gọi `repository.saveAll`**, hai request vẫn có thể đã đọc `H0` và tạo hai câu trả lời từ snapshot cũ. Vì thế khóa phải đặt **bên ngoài đoạn ChatClient chứa Memory Advisor**, không chỉ quanh từng lệnh save.
+If you **only lock around `repository.saveAll`**, two requests can still read `H0` and generate two answers from the old snapshot. Thus the lock must sit **outside the ChatClient invocation containing the Memory Advisor**, not just around each save call.
 
-### 3.2. Khóa theo key nào?
+### 3.2. Which Key Should You Lock On?
 
-Khóa theo **định danh hội thoại canonical** đã được server xác minh. Với hệ multi-tenant, ví dụ key logic là `(tenantId, conversationId)`; nếu mọi ID có tính duy nhất toàn hệ thống thì `conversationId` cũng có thể đủ. Không dùng `userId` làm khóa chung cho mọi chat của người dùng khi không cần, vì như vậy hạn chế song song quá mức.
+Lock on a **canonical conversation identifier** verified by the server. In multi-tenant systems, a logical key might be `(tenantId, conversationId)`; if every ID is globally unique, `conversationId` alone may suffice. Do not use `userId` as a blanket lock across all chats for that user unnecessarily, as that unduly limits concurrency.
 
-Dùng cùng cách chuẩn hóa key ở mọi API: send message, regenerate, cancel/delete, update summary và các công việc background có ghi memory. Hai biến thể `"abc"` và `"ABC"` không được phép tạo hai khóa cho cùng một tài nguyên nếu backend coi chúng là một.
+Use the exact same key normalization across all endpoints: send message, regenerate, cancel/delete, update summary, and background jobs that write memory. Two variants `"abc"` and `"ABC"` must never produce two separate locks for the same resource if the backend treats them as equal.
 
-**Khóa không phải phân quyền.** Actor vẫn phải được xác thực, conversation ID vẫn phải được kiểm tra quyền sở hữu/tenant và trạng thái ACTIVE.
+**Locking is not authorization.** The actor must still be authenticated, and the conversation ID must still be checked for ownership/tenant and `ACTIVE` status.
 
-## 4. Phương án 1: ReentrantLock theo cuộc trò chuyện trong một JVM
+## 4. Option 1: Per-Conversation ReentrantLock in a Single JVM
 
-Với ứng dụng Spring Boot chạy **một instance**, `ReentrantLock` hoặc `Semaphore` theo key là bước đầu thực tế. Không nên tạo `new ReentrantLock()` trong mỗi request: hai request sẽ cầm **hai khóa khác nhau** nên không bảo vệ được gì.
+For a Spring Boot application running **a single instance**, a per-key `ReentrantLock` or `Semaphore` is a practical first step. Never instantiate `new ReentrantLock()` per request: two requests would hold **two distinct locks** and protect nothing.
 
-### 4.1. Khóa cố định theo stripe để tránh tăng bộ nhớ vô hạn
+### 4.1. Fixed Striped Locks to Prevent Unbounded Memory Growth
 
-Thay vì giữ một `ConcurrentHashMap<String, Lock>` lớn dần theo số conversation ID, có thể dùng **mảng khóa cố định**. Những conversation ID khác nhau đôi khi cùng stripe và phải chờ nhau, nhưng không gây rò rỉ map khóa.
+Instead of keeping a `ConcurrentHashMap<String, Lock>` that grows with every conversation ID, you can use a **fixed lock array**. Distinct conversation IDs will occasionally map to the same stripe and wait for each other, but the lock map never leaks memory.
 
 ~~~java
 import java.util.concurrent.locks.ReentrantLock;
@@ -143,13 +143,13 @@ public final class ConversationLocks {
 }
 ~~~
 
-Ở đây, giá trị 256 là lựa chọn minh họa. `ReentrantLock(true)` là khóa có ưu tiên công bằng khi tranh chấp, nhưng **không bảo đảm strict FIFO ở toàn bộ hệ thống**; nó có thêm overhead. Có thể dùng khóa không công bằng nếu ưu tiên throughput và chấp nhận khác biệt lịch xử lý.
+Here, 256 is an illustrative choice. `ReentrantLock(true)` uses fair acquisition ordering under contention, though it **does not guarantee strict system-wide FIFO** and carries extra overhead. You can use a non-fair lock if throughput is prioritized and minor scheduling differences are acceptable.
 
-**Nhược điểm:** hai conversation khác nhau có hash cùng stripe sẽ bị serialize dù không liên quan. Đổi số stripe theo mức concurrency và đo độ chờ lock thực tế.
+**Drawback:** two unrelated conversations hashing to the same stripe are serialized needlessly. Tune the stripe count to match concurrency levels and measure actual lock wait times.
 
-### 4.2. Service đồng bộ hóa trọn lượt gọi ChatClient
+### 4.2. Service Synchronizing the Entire ChatClient Turn
 
-Đây là ví dụ dùng `ChatClient.call()` trên một thread thông thường, không phải Netty event loop. `ConversationAccess` và `Actor` là các kiểu **do ứng dụng tự định nghĩa**, không phải lớp Spring AI.
+This example uses `ChatClient.call()` on a regular thread, not a Netty event loop. `ConversationAccess` and `Actor` are **application-defined types**, not Spring AI classes.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -178,7 +178,7 @@ public final class SerializedChatService {
     }
 
     public String reply(Actor actor, String id, String text) {
-        // Kiểm tra sớm để ID không được phép không chiếm lock vô ích.
+        // Check early so unauthorized IDs do not occupy the lock needlessly.
         access.requireWriteAndActive(actor, id);
 
         String key = actor.tenantId() + ":" + id;
@@ -197,8 +197,8 @@ public final class SerializedChatService {
         }
 
         try {
-            // Kiểm tra lại sau thời gian chờ: quyền/trạng thái
-            // có thể đã thay đổi trong lúc đợi lock.
+            // Re-check after waiting: permissions/status
+            // may have changed while waiting for the lock.
             access.requireWriteAndActive(actor, id);
 
             return chatClient.prompt()
@@ -215,7 +215,7 @@ public final class SerializedChatService {
 }
 ~~~
 
-Giao diện nghiệp vụ tối thiểu (đặt trong các tệp Java riêng nếu khai báo `public`):
+Minimal business interfaces (place in separate Java files if declared `public`):
 
 ~~~java
 public record Actor(String tenantId, String userId) {}
@@ -225,26 +225,26 @@ public interface ConversationAccess {
 }
 ~~~
 
-`access.requireWriteAndActive` cần kiểm tra quyền **trên dữ liệu hiện tại** từ server, không nhận `tenantId` hay `userId` tự khai trong nội dung user prompt. Chính bean `chatClient` được inject phải đã gắn `MessageChatMemoryAdvisor`; nếu không, khóa có thể bảo vệ luồng gọi nhưng vẫn không có memory.
+`access.requireWriteAndActive` must verify permissions **against current server-side data**, never trusting a `tenantId` or `userId` claimed inside the user prompt. The injected `chatClient` bean itself must already have `MessageChatMemoryAdvisor` configured; otherwise the lock protects the call path without actually keeping memory.
 
-### Vì sao phải mở khóa trong finally?
+### Why Must You Unlock in `finally`?
 
-Nếu model lỗi, timeout, tool ném exception hoặc authorization lần hai từ chối, `finally` vẫn gọi `unlock()`. Nếu quên, những request khác trúng stripe đó có thể chờ vô hạn.
+If the model errors, times out, a tool throws an exception, or the second authorization check rejects the request, `finally` still calls `unlock()`. Forgetting this can leave other requests hitting that stripe waiting indefinitely.
 
-`tryLock` cho giới hạn thời gian chờ; nếu quá hạn, ví dụ trả HTTP 409. Trong sản phẩm có thể chọn 429, 409, 202 + queue status hoặc một mã nội bộ nhất quán. Không retry vô hạn ở client.
+`tryLock` enforces a bounded wait time; on timeout, this example returns HTTP 409. Production systems might choose 429, 409, 202 + queue status, or a consistent internal code. Never retry unboundedly on the client.
 
-### Giới hạn của ví dụ
+### Limitations of This Example
 
-- Chỉ có tác dụng **trong cùng một JVM** và cùng bean `ConversationLocks`.
-- Một lời gọi ChatModel đồng bộ có thể giữ lock hàng chục giây; các request sau cùng ID phải chờ.
-- Nếu gọi service này từ reactive event loop, thao tác chờ lock và gọi model đồng bộ có thể **chặn Netty**. Dùng thread pool phù hợp hoặc API reactive và cổng điều phối bất đồng bộ.
-- Nếu một request ném exception sau khi Advisor đã ghi một phần, khóa **không tự rollback** các thay đổi.
-- Nếu tool có side effect, khóa **không thay thế idempotency** của tool.
-- API DELETE, jobs và những luồng ghi khác phải dùng cùng cơ chế điều phối, không được đi đường vòng.
+- Effective only **within the same JVM** and the same `ConversationLocks` bean.
+- A synchronous ChatModel call may hold the lock for tens of seconds; subsequent requests for the same ID must wait.
+- Calling this service from a reactive event loop can **block Netty** on lock acquisition and synchronous model calls. Use an appropriate thread pool or reactive APIs with an async coordination gate.
+- If a request throws an exception after the Advisor partially wrote data, the lock **does not automatically roll back** changes.
+- If tools have side effects, the lock **does not replace tool idempotency**.
+- `DELETE` APIs, jobs, and other write paths must share the same coordination mechanism instead of bypassing it.
 
-## 5. Khóa theo conversation ID và đăng ký Advisor
+## 5. Per-Conversation Locking and Advisor Registration
 
-Bạn có thể xây memory theo cách thông thường:
+You can configure memory in the standard way:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -278,33 +278,33 @@ class ChatConfiguration {
 }
 ~~~
 
-Luồng thực tế khi gọi `SerializedChatService.reply(...)`:
+Actual execution flow when calling `SerializedChatService.reply(...)`:
 
 ~~~mermaid
 flowchart TD
-    REQ["Request: user + conversationId"] --> AUTH{"Kiểm tra quyền sớm"}
-    AUTH -->|Không hợp lệ| DENY["Từ chối"]
-    AUTH -->|Có| WAIT["Chờ khóa theo conversationId"]
-    WAIT --> LOCK["Lấy khóa"]
-    LOCK --> CHECK{"Kiểm tra ACTIVE + WRITE lần nữa"}
-    CHECK -->|Không| RELEASE["finally: unlock"]
-    CHECK -->|Có| CC["ChatClient + MessageChatMemoryAdvisor"]
-    CC --> READ["Đọc lịch sử ChatMemory"]
+    REQ["Request: user + conversationId"] --> AUTH{"Early permission check"}
+    AUTH -->|Invalid| DENY["Reject"]
+    AUTH -->|Valid| WAIT["Wait for lock by conversationId"]
+    WAIT --> LOCK["Acquire lock"]
+    LOCK --> CHECK{"Re-check ACTIVE + WRITE"}
+    CHECK -->|No| RELEASE["finally: unlock"]
+    CHECK -->|Yes| CC["ChatClient + MessageChatMemoryAdvisor"]
+    CC --> READ["Read ChatMemory history"]
     READ --> MODEL["LLM / tool calls"]
-    MODEL --> SAVE["Ghi bộ nhớ sau xử lý"]
+    MODEL --> SAVE["Save memory after processing"]
     SAVE --> RELEASE
-    RELEASE --> RESP["Trả kết quả hoặc lỗi"]
+    RELEASE --> RESP["Return result or error"]
 ~~~
 
-Chỉ xử lý một lượt cùng ID tại một thời điểm giúp request sau nhìn thấy state đã được request trước **xử lý xong**, trong giới hạn hành vi repository và Advisor. Nhưng vẫn phải quyết định **thứ tự vào hàng đợi**. ReentrantLock công bằng không giải quyết hoàn toàn thứ tự user gửi trên nhiều kết nối mạng.
+Processing one turn per ID at a time ensures the subsequent request sees the state **finished** by the previous request, within the behavior of the repository and Advisor. However, you still need to define **queue entry order**. A fair `ReentrantLock` does not completely preserve user send order across separate network connections.
 
-### Thứ tự có thể khác thời điểm user bấm gửi
+### Execution Order May Differ from When the User Clicked Send
 
-Nếu browser gửi A rồi B nhưng mạng làm B đến server trước, khóa có thể cho B chạy trước. Muốn bảo đảm đúng thứ tự UI, dùng `clientSequence` hoặc `expectedTurnNumber` do server quản lý, xác minh mỗi turn tiếp theo và xếp hàng/loại request cũ theo quy tắc cụ thể. Không chỉ dựa vào timestamp của client, vì đồng hồ và mạng có sai lệch.
+If the browser sends A then B, yet network jitter delivers B to the server first, the lock lets B run first. To preserve exact UI order, use a server-managed `clientSequence` or `expectedTurnNumber`, validate each incoming turn, and enqueue or reject out-of-order requests by explicit rules. Never rely solely on client timestamps, as clocks and networks skew.
 
-## 6. Phương án 2: hàng đợi hoặc actor theo conversation ID
+## 6. Option 2: Per-Conversation Queue or Actor
 
-Một cách khác là **mỗi conversation ID có một luồng công việc logic**: tất cả request gửi vào hàng đợi của cùng ID và một worker xử lý theo thứ tự. Các conversation ID khác vẫn có thể chạy song song.
+Another approach gives **each conversation ID a logical work queue**: all requests enter the queue for that ID and a single worker processes them in order. Different conversation IDs still execute in parallel.
 
 ~~~mermaid
 flowchart LR
@@ -313,29 +313,29 @@ flowchart LR
     A3["A: turn 3"] --> QA
     B1["B: turn 1"] --> QB["Queue B"]
     B2["B: turn 2"] --> QB
-    QA --> WA["1 active worker cho A"]
-    QB --> WB["1 active worker cho B"]
+    QA --> WA["1 active worker for A"]
+    QB --> WB["1 active worker for B"]
     WA --> MA["ChatMemory A"]
     WB --> MB["ChatMemory B"]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Có thể áp đặt thứ tự FIFO theo số thứ tự mà server xác nhận.
-- Không cần giữ một Java thread chờ lock trong suốt thời gian LLM sinh câu trả lời, nếu engine điều phối được thiết kế bất đồng bộ.
-- Dễ quản lý `PENDING/RUNNING/COMPLETED/FAILED/CANCELLED` và số lượng request chờ.
-- Có thể giới hạn độ dài queue và trả response rõ ràng khi quá tải.
+- Can enforce strict FIFO order by server-verified sequence numbers.
+- Avoids holding a Java thread blocked on a lock while the LLM generates a response, if the coordination engine is asynchronous.
+- Easy to track `PENDING/RUNNING/COMPLETED/FAILED/CANCELLED` states and queued request counts.
+- Allows bounding queue depth and returning clear responses under overload.
 
-Nhược điểm:
+Disadvantages:
 
-- Cần quản lý lifecycle của worker, queue, retry và dead-letter.
-- Phải dọn các queue không còn hoạt động để tránh tăng RAM vô hạn.
-- Hàng đợi trong RAM mất dữ liệu khi tiến trình chết; cần broker hoặc DB nếu phải khôi phục.
-- Trên nhiều instance, phải bảo đảm **chỉ một consumer sở hữu conversation** tại một thời điểm; chỉ đặt `groupBy(conversationId)` trên từng instance không giải quyết điều phối toàn cụm.
+- Requires managing worker lifecycles, queues, retries, and dead-letter handling.
+- Idle queues must be evicted to prevent unbounded memory growth.
+- In-memory queues lose data on process crash; recovery requires a broker or database.
+- Across multiple instances, you must ensure **only one consumer owns a conversation** at a time; calling `groupBy(conversationId)` independently on each instance does not coordinate cluster-wide.
 
-### 6.1. Pseudocode hàng đợi theo ID
+### 6.1. Per-ID Queue Pseudocode
 
-Đây là **pseudocode**, không phải API Spring AI:
+This is **pseudocode**, not a Spring AI API:
 
 ~~~text
 onIncomingTurn(actor, conversationId, requestId, message):
@@ -365,14 +365,14 @@ workerFor(conversationId):
             releaseOwnership(conversationId)
 ~~~
 
-Một công việc `RUNNING` không nên tự động được phát lại sau restart nếu nó đã gọi tool có side effect mà chưa rõ kết quả. Cần lưu `attemptId`, idempotency key và trạng thái từng bước.
+A `RUNNING` job must not be blindly replayed after a restart if it already called a tool with side effects whose outcome is unknown. Persist `attemptId`, idempotency keys, and per-step state.
 
-## 7. Streaming: khóa phải tồn tại đến tín hiệu kết thúc
+## 7. Streaming: Locks Must Live Until the Terminal Signal
 
-Với `ChatClient.stream().content()`, việc **tạo `Flux` không đồng nghĩa đã chạy xong**. Dòng code sau là sai:
+With `ChatClient.stream().content()`, **creating the `Flux` does not mean execution has finished**. The following code is broken:
 
 ~~~java
-// SAI: unlock xảy ra trước khi framework subscribe và sinh câu trả lời.
+// WRONG: unlock runs before the framework subscribes and generates the answer.
 lock.lock();
 try {
     return chatClient.prompt()
@@ -385,19 +385,19 @@ finally {
 }
 ~~~
 
-Khi trả `Flux`, method có thể kết thúc ngay; `finally` mở khóa trong khi request A vẫn đang sinh token. Request B có thể bắt đầu dùng cùng lịch sử và gây lost update.
+Returning the `Flux` lets the method return immediately; `finally` unlocks while request A is still generating tokens. Request B can start on the same history and cause a lost update.
 
-### 7.1. Dùng quyền sở hữu bất đồng bộ theo subscription
+### 7.1. Use Subscription-Scoped Asynchronous Ownership
 
-Với streaming, nên xây một **cổng điều phối bất đồng bộ** có hợp đồng:
+For streaming, build an **async coordination gate** with this contract:
 
-- `acquireForWrite(actor, conversationId)` trả một `Mono<Permit>` khi có quyền sở hữu và người dùng được phép ghi.
-- Nếu request bị hủy khi đang chờ, cổng phải **không rò permit/lease**.
-- `permit.release()` trả `Mono<Void>`, giải phóng idempotent khi complete, error **hoặc cancel**.
-- Việc lấy/quản lý permit phải hoạt động đúng khi có nhiều subscription, nhiều instance và DELETE.
-- Không sử dụng `ReentrantLock` rồi unlock từ một thread Reactor khác: `ReentrantLock` **gắn quyền sở hữu vào thread**, trong khi subscription và callback có thể chạy trên các thread khác nhau.
+- `acquireForWrite(actor, conversationId)` returns a `Mono<Permit>` once ownership is granted and the user has write permission.
+- If a request cancels while waiting, the gate must **not leak the permit/lease**.
+- `permit.release()` returns `Mono<Void>`, releasing idempotently on complete, error, **or cancel**.
+- Permit acquisition/management must work cleanly with multiple subscriptions, multiple instances, and `DELETE`.
+- Never acquire a `ReentrantLock` and unlock from a different Reactor thread: `ReentrantLock` **binds ownership to a thread**, whereas subscriptions and callbacks may run on different threads.
 
-Mẫu Reactor:
+Reactor pattern:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -412,9 +412,9 @@ public interface ConversationPermitService {
     }
 }
 
-// Ví dụ sử dụng trong service:
-// permitService là implementation của ứng dụng đã kiểm soát
-// authorization, cancellation, timeout và đồng thời.
+// Usage example in service:
+// permitService is an application implementation controlling
+// authorization, cancellation, timeout, and concurrency.
 Flux<String> streamReply(Actor actor, String id, String question) {
 
     return Flux.usingWhen(
@@ -434,42 +434,42 @@ Flux<String> streamReply(Actor actor, String id, String question) {
 }
 ~~~
 
-`ConversationPermitService` là **hợp đồng do ứng dụng tự xây**, không phải bean Spring AI có sẵn. Đoạn `streamReply` được đặt trong service đã inject `chatClient` và `permitService`.
+`ConversationPermitService` is an **application-defined contract**, not a built-in Spring AI bean. `streamReply` lives in a service injected with `chatClient` and `permitService`.
 
-`Flux.usingWhen(...)` gắn thời gian sống của permit với vòng đời **subscription**, thay vì scope của method Java. Từng nhánh cleanup phải được kiểm thử kỹ; việc release lỗi hoặc bị treo có thể tác động tín hiệu downstream. Đừng làm ghi database blocking trực tiếp trên Reactor event loop.
+`Flux.usingWhen(...)` binds the permit's lifetime to the **subscription lifecycle** rather than the Java method scope. Test every cleanup branch thoroughly; a failing or hanging release can interfere with downstream signals. Never perform blocking database writes directly on the Reactor event loop.
 
-### 7.2. Xác định lúc kết thúc của request
+### 7.2. Defining When a Request Ends
 
-| Sự kiện | Quy tắc |
+| Event | Rule |
 |---|---|
-| Stream hoàn tất bình thường | Release permit sau các bước commit mà chính sách yêu cầu |
-| Stream phát lỗi | Ghi attempt `FAILED`, quyết định dữ liệu partial nào được giữ, release permit |
-| Subscriber hủy | Ghi `CANCELLED` theo quy tắc, giải phóng tài nguyên; provider có thể vẫn đang xử lý |
-| Client mất kết nối | Có thể quan sát thành cancel hoặc I/O error; không giả định một loại duy nhất |
-| `onErrorResume` tạo fallback | Completion ở downstream không chứng minh model đã hoàn tất; giữ trạng thái lỗi nguồn riêng |
-| `retry` hoặc subscribe lại | Có thể gọi lại model/tool/memory; phải có idempotency và giới hạn retry |
+| Stream completes normally | Release permit after commit steps required by policy |
+| Stream emits error | Record `FAILED` attempt, decide what partial data is kept, release permit |
+| Subscriber cancels | Record `CANCELLED` per policy, release resources; provider may still be running |
+| Client disconnects | May surface as cancel or I/O error; do not assume only one signal type |
+| `onErrorResume` provides fallback | Downstream completion does not prove the model completed; keep original error status separately |
+| `retry` or re-subscribe | May re-invoke model/tools/memory; requires idempotency and retry limits |
 
-**Đặc biệt:** `usingWhen` bảo đảm chạy cleanup khi luồng Reactor kết thúc theo hợp đồng toán tử, nhưng **không tự đảm bảo mọi tool side effect đã dừng** hoặc mọi bản ghi memory đã commit chính xác. Cần thiết kế commit, cancellation và fencing phù hợp với backend.
+**Important:** `usingWhen` guarantees cleanup runs when the Reactor stream terminates per operator contract, yet **does not automatically ensure all tool side effects stopped** or all memory records committed properly. Design commit, cancellation, and fencing to fit your backend.
 
-## 8. Phương án 3: nhiều instance và distributed lock
+## 8. Option 3: Multiple Instances and Distributed Locks
 
-Khi có hai pod Spring Boot cùng phục vụ một conversation ID, `ReentrantLock` cục bộ trong pod 1 **không nhìn thấy** khóa của pod 2. Nếu traffic dùng load balancer phân phối hai request sang hai pod, lost update vẫn có thể xảy ra.
+When two Spring Boot pods serve the same conversation ID, a local `ReentrantLock` in pod 1 **is invisible** to pod 2. If a load balancer spreads two requests across two pods, lost updates can still happen.
 
-Các lựa chọn:
+Options:
 
-| Phương án | Phạm vi | Điểm mạnh | Giới hạn |
+| Option | Scope | Strengths | Limitations |
 |---|---|---|---|
-| `ReentrantLock` / striped locks | Một JVM | Đơn giản, độ trễ thấp | Không bảo vệ pod khác |
-| Queue/actor được route ổn định | Theo worker/partition | Thứ tự nghiệp vụ dễ xác định | Cần xử lý failover và partition rebalance |
-| `LockRegistry` JDBC/Redis/ZooKeeper | Nhiều JVM dùng chung backend | Có cơ chế lock phân tán | Lease expiry, network partition, unlock và thread ownership |
-| DB optimistic version/CAS | Nơi lưu dữ liệu | Phát hiện writer cũ khi commit | Writer vẫn có thể gọi model trên ngữ cảnh cũ; cần retry/serialize |
-| Lease + fencing token | Nhiều JVM, commit có version | Chặn chủ sở hữu cũ ghi sau khi lease hết hạn | Cần enforce ở **tất cả đường ghi** |
+| `ReentrantLock` / striped locks | Single JVM | Simple, low latency | Does not protect other pods |
+| Consistently routed queue/actor | Per worker/partition | Easy deterministic business order | Requires handling failover and partition rebalancing |
+| JDBC/Redis/ZooKeeper `LockRegistry` | Multiple JVMs sharing backend | Built-in distributed locking | Lease expiry, network partitions, unlock and thread ownership |
+| DB optimistic version/CAS | Data store | Detects stale writers at commit | Writer may still invoke model on old context; needs retry/serialization |
+| Lease + fencing token | Multi-JVM, versioned commit | Blocks stale owners from writing after lease expires | Must be enforced on **every write path** |
 
 ### 8.1. Spring Integration LockRegistry
 
-Spring Integration cung cấp abstraction `LockRegistry` và các implementation như `DefaultLockRegistry` cho RAM, `JdbcLockRegistry` và `RedisLockRegistry` cho điều phối phân tán. Ở phiên bản hỗ trợ, có thể dùng `obtain(key)` để lấy một `Lock`.
+Spring Integration provides the `LockRegistry` abstraction and implementations like `DefaultLockRegistry` (in-memory), `JdbcLockRegistry`, and `RedisLockRegistry` for distributed coordination. In supported versions, `obtain(key)` retrieves a `Lock`.
 
-Ví dụ **khái niệm** cho xử lý đồng bộ, với registry đã được cấu hình trong ứng dụng:
+**Conceptual** example for synchronous execution, with a configured registry in the application:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -484,23 +484,23 @@ if (!lock.tryLock(3, TimeUnit.SECONDS)) {
 }
 
 try {
-    // Trong phạm vi bảo vệ này:
-    // - kiểm tra quyền và trạng thái ACTIVE,
-    // - chạy ChatClient + Memory Advisor,
-    // - commit kết quả theo chính sách.
+    // Within this guarded block:
+    // - check permissions and ACTIVE state,
+    // - run ChatClient + Memory Advisor,
+    // - commit results per policy.
 }
 finally {
     lock.unlock();
 }
 ~~~
 
-`lockRegistry` là biến đã được Spring inject, không phải một thư viện tự được cài khi thêm Spring AI. Với nhiều implementation, thời hạn lease, renewal, transaction và hành vi khi mất kết nối khác nhau. Phải đọc tài liệu của **phiên bản Spring Integration** đang dùng.
+`lockRegistry` is a Spring-injected bean, not a library automatically installed with Spring AI. Across implementations, lease durations, renewals, transaction interactions, and disconnect behaviors differ. Read the documentation for the exact **Spring Integration version** you use.
 
-**Lưu ý streaming:** với API `Lock` dùng thread ownership, không trả `Flux` rồi mở khóa ở thread khác. Cần adapter bất đồng bộ được thiết kế đúng hoặc queue per ID; không bê nguyên mẫu đồng bộ vào WebFlux.
+**Streaming note:** with a thread-owned `Lock` API, never return a `Flux` and unlock from another thread. Use a properly designed async adapter or per-ID queue; never copy synchronous patterns straight into WebFlux.
 
-### 8.2. Distributed lock không đủ nếu lease hết hạn
+### 8.2. Distributed Locks Are Insufficient If Leases Expire
 
-Một chuỗi sự kiện nguy hiểm:
+A dangerous sequence of events:
 
 ~~~mermaid
 sequenceDiagram
@@ -510,27 +510,27 @@ sequenceDiagram
     participant DB as Chat Memory DB
     A->>L: Acquire lease token=41
     L-->>A: OK
-    A->>A: Model xử lý rất lâu
-    Note over L: Lease của A hết hạn
+    A->>A: Model takes very long
+    Note over L: A's lease expires
     B->>L: Acquire lease token=42
     L-->>B: OK
     B->>DB: Commit B (token=42)
-    Note over DB: Lịch sử B hợp lệ
-    A->>DB: Commit A muộn (token=41)
-    Note over DB: Nếu không fencing, A có thể ghi đè B
+    Note over DB: B's history is valid
+    A->>DB: Late commit A (token=41)
+    Note over DB: Without fencing, A can overwrite B
 ~~~
 
-Giải pháp là **fencing token tăng đơn điệu**, kiểm tra tại nơi lưu: khi token 42 đã được chấp nhận, writer token 41 không được quyền commit nữa.
+The fix is a **monotonically increasing fencing token** validated at the storage layer: once token 42 is accepted, a writer with token 41 is no longer allowed to commit.
 
-**Điểm rất quan trọng đối với Spring AI:** giao diện `ChatMemoryRepository.saveAll(id, messages)` truyền thống **không có tham số fencing token**. Vì vậy, việc cài distributed lock ngoài service **chưa tự làm các lệnh ghi của Memory Advisor chống stale writer**. Nếu dùng lease/fencing, cần adapter lưu trữ, cổng commit hoặc kiến trúc ghi có điều kiện mà **mọi đường ghi** đều tuân thủ, hoặc dùng queue/Session Memory với cơ chế phiên bản phù hợp.
+**Critical point for Spring AI:** the legacy `ChatMemoryRepository.saveAll(id, messages)` signature **has no fencing token parameter**. Therefore, placing a distributed lock outside the service **does not automatically protect Memory Advisor writes against stale writers**. With leases/fencing, you need a storage adapter, commit gate, or conditional write architecture obeyed by **every write path**, or a queue/Session Memory with appropriate versioning.
 
-Đừng coi “có Redis lock” là bằng chứng chắc chắn không mất message khi model chạy lâu, pod bị pause hoặc kết nối mạng chập chờn.
+Never treat "having a Redis lock" as proof that messages cannot be lost when models run slowly, pods pause, or networks jitter.
 
-## 9. Phương án 4: optimistic locking và version check
+## 9. Option 4: Optimistic Locking and Version Checks
 
-Nếu ứng dụng tự quản lý một bản ghi trạng thái/hội thoại, có thể lưu `version` và chỉ ghi khi phiên bản vẫn giống phiên bản đã đọc.
+If the application maintains its own state/conversation record, it can store a `version` and write only when the version still matches what was read.
 
-Một cách cập nhật có điều kiện trong SQL:
+Conditional update in SQL:
 
 ~~~sql
 UPDATE conversation_state
@@ -544,27 +544,27 @@ WHERE tenant_id = :tenantId
   AND status = 'ACTIVE';
 ~~~
 
-Nếu **0 dòng** được cập nhật, có khả năng snapshot đã cũ hoặc hội thoại không còn ACTIVE. Service cần đọc lại trạng thái và quyết định **chạy lại logic**, từ chối với conflict hoặc đưa request về queue. **Không nối dữ liệu mù quáng** để “sửa” khi model đã trả lời dựa trên snapshot cũ.
+If **0 rows** are updated, the snapshot is likely stale or the conversation is no longer `ACTIVE`. The service must re-read state and decide whether to **rerun logic**, reject with a conflict, or re-enqueue the request. **Never blindly append data** to "patch over" an answer the model already generated from an old snapshot.
 
-SQL ở đây minh họa **kho trạng thái do ứng dụng sở hữu**, không phải câu lệnh có sẵn trong `JdbcChatMemoryRepository`. Chỉ thêm `version` vào bảng metadata mà các lệnh `saveAll` của repository không sử dụng **không tự chặn lost update**.
+This SQL illustrates an **application-owned state store**, not a built-in `JdbcChatMemoryRepository` query. Adding a `version` column to a metadata table that `saveAll` ignores **does not stop lost updates**.
 
-### 9.1. Optimistic lock có thay thế tuần tự hóa model không?
+### 9.1. Does Optimistic Locking Replace Model Serialization?
 
-Không hoàn toàn. Ví dụ:
+Not completely. For example:
 
-- A và B cùng đọc history version 10.
-- A sinh câu trả lời và commit, version thành 11.
-- B sinh câu trả lời trên history version 10, commit bị từ chối.
-- Nếu muốn trả B sau A, B có thể cần **đọc history mới và gọi lại model**.
+- A and B both read history version 10.
+- A generates an answer and commits version 11.
+- B generates an answer on history version 10; commit is rejected.
+- To answer B after A, B may need to **read the new history and re-invoke the model**.
 
-Lặp model có chi phí, có thể sinh output khác và làm trùng tool side effects. Do đó một queue/lock theo conversation ID thường trực tiếp hơn nếu sản phẩm cần **thứ tự hội thoại nghiêm ngặt**; optimistic version hữu ích như **lớp bảo vệ ở nơi lưu**, đặc biệt cho nhiều instance.
+Re-running the model costs tokens, can produce different text, and risks duplicating tool side effects. Therefore, a per-conversation queue/lock is often more direct when the product demands **strict dialogue ordering**; optimistic versioning works well as a **storage-layer guard**, especially across multiple instances.
 
-## 10. Session Memory trong Spring AI 2.1+: append-only nhưng vẫn cần điều phối
+## 10. Session Memory in Spring AI 2.1+: Append-Only Yet Still Needs Coordination
 
-Spring AI 2.1.0 hướng tới **Session Memory**: lịch sử được biểu diễn bằng **event log append-only**, còn phần ngữ cảnh cho model là một view của log đó. `SessionRepository` có API quản lý version, trong đó:
+Spring AI 2.1.0 moves toward **Session Memory**: history is stored as an **append-only event log**, and model context is a view derived from that log. `SessionRepository` provides version-management APIs including:
 
 ~~~java
-// Minh họa các chữ ký liên quan trong SessionRepository:
+// Illustrating relevant signatures in SessionRepository:
 long getEventVersion(String sessionId);
 
 boolean appendEvents(
@@ -574,14 +574,14 @@ boolean appendEvents(
 );
 ~~~
 
-Theo contract `SessionRepository`:
+By `SessionRepository`'s contract:
 
-- `appendEvents` thêm cả batch **nguyên tử** nếu version hiện tại bằng `expectedVersion`.
-- Nếu version không khớp, phương thức trả **`false`** và không thêm batch.
-- `appendEvent(event)` xử lý idempotent theo **event ID** khi retry cùng event, nhưng không tự giải quyết mọi tranh chấp logic.
-- `SessionRepository` vẫn không xác minh owner/tenant chỉ qua session ID.
+- `appendEvents` appends the entire batch **atomically** if the current version equals `expectedVersion`.
+- If the version does not match, it returns **`false`** and appends nothing.
+- `appendEvent(event)` handles idempotency by **event ID** when retrying the same event, though it does not resolve all logical contention.
+- `SessionRepository` still does not verify owner/tenant from session ID alone.
 
-**Ví dụ luồng lạc quan ở mức khái niệm:**
+**Conceptual optimistic flow:**
 
 ~~~text
 expected = repository.getEventVersion(sessionId)
@@ -593,26 +593,26 @@ events = buildEventsWithStableIds(decision)
 if repository.appendEvents(sessionId, events, expected):
     success
 else:
-    // Phải đọc lại phiên bản và quyết định lại.
-    // Không commit events sinh từ view cũ một cách vô điều kiện.
+    // Must re-read version and re-decide.
+    // Never unconditionally commit events generated from an old view.
     return CONFLICT_OR_RETRY_WITH_FRESH_VIEW
 ~~~
 
-Đây là **pseudocode nghiệp vụ**; `readActiveSessionView` và `buildEventsWithStableIds` không phải method có sẵn của `SessionRepository`.
+This is **business pseudocode**; `readActiveSessionView` and `buildEventsWithStableIds` are not built-in `SessionRepository` methods.
 
-Append-only giảm rủi ro kiểu `saveAll` ghi thay thế toàn bộ danh sách, nhưng **không bảo đảm hai câu trả lời LLM sinh song song dựa trên cùng lịch sử sẽ hợp logic thời gian**. Nếu yêu cầu “B phải nhìn thấy A trước”, vẫn cần serialize **toàn bộ turn** hoặc áp dụng conflict resolution có chủ đích. Ngoài ra, mọi tool side effect, memory compaction và DELETE cần được đưa vào chính sách đồng thời.
+Append-only reduces snapshot-replacement risks like `saveAll`, yet **does not guarantee that two LLM replies generated concurrently from the same history make chronological sense**. If your requirement is "B must see A first," you still need to serialize **the full turn** or apply explicit conflict resolution. Moreover, tool side effects, memory compaction, and `DELETE` must all be folded into the concurrency policy.
 
-## 11. Idempotency và retry: một request không được thành hai lượt
+## 11. Idempotency and Retries: One Request Must Not Become Two Turns
 
-Dù đã khóa theo conversation ID, một lỗi mạng có thể khiến client không biết server đã xử lý xong chưa. Client gửi lại cùng prompt và server có thể xử lý thành **hai lượt khác nhau** nếu không có idempotency key.
+Even with per-conversation locking, a network drop can leave the client unsure whether the server finished. The client resends the same prompt, and the server may execute **two separate turns** without an idempotency key.
 
-Thiết kế tối thiểu:
+Minimal design:
 
 ~~~text
 conversation_attempt
   tenant_id          String
   conversation_id    String
-  request_id         UUID (do client tạo hoặc server cấp)
+  request_id         UUID (client-generated or server-issued)
   status             PENDING | RUNNING | COMPLETED
                      | FAILED | CANCELLED
   result_ref         String nullable
@@ -621,136 +621,136 @@ conversation_attempt
   unique(tenant_id, conversation_id, request_id)
 ~~~
 
-Ví dụ workflow:
+Workflow example:
 
-1. Client gửi `requestId` ổn định cho cùng một hành động nghiệp vụ.
-2. Server xác thực actor và kiểm tra quyền trên conversation.
-3. Trong giao dịch với unique constraint, server **tạo hoặc tìm lại attempt**.
-4. Nếu `COMPLETED`, trả trạng thái/kết quả đã có; **không gọi lại model**.
-5. Nếu `RUNNING`, trả attempt status/HTTP 202; tránh tạo lần xử lý song song mới.
-6. Nếu `FAILED`, chỉ cho retry theo chính sách rõ ràng: một attempt mới hoặc tiếp tục cùng attempt nếu đã chứng minh chưa có side effect.
-7. Xử lý khóa/queue, ghi memory và cập nhật attempt trong thứ tự được bảo vệ.
+1. The client sends a stable `requestId` for the same user action.
+2. The server authenticates the actor and verifies conversation permissions.
+3. Inside a transaction backed by a unique constraint, the server **creates or looks up the attempt**.
+4. If `COMPLETED`, return the existing status/result; **do not call the model again**.
+5. If `RUNNING`, return attempt status/HTTP 202; avoid spawning a parallel execution.
+6. If `FAILED`, allow retries only under an explicit policy: a new attempt or resuming the same attempt if proven free of side effects.
+7. Execute locking/queuing, memory writes, and attempt updates in a protected order.
 
-### Tool side effects cần idempotency riêng
+### Tool Side Effects Require Separate Idempotency
 
-Nếu model gọi tool đặt lịch hoặc gửi email, việc hủy stream không đảo ngược hành động đã xảy ra. Khi retry, phải dùng idempotency key ở **tool/application boundary** và kiểm tra trạng thái nghiệp vụ, không chỉ tránh nhân đôi message. Trong hệ nhiều kho, outbox, transaction log hoặc saga/compensation có thể phù hợp.
+If the model invokes a scheduling or email-sending tool, cancelling the stream does not undo an action already executed. On retry, pass an idempotency key at the **tool/application boundary** and check business state rather than merely avoiding duplicate messages. Across multiple stores, an outbox, transaction log, or saga/compensation may fit.
 
-**Không đặt `retry(1)` lên toàn bộ `ChatClient.stream()` rồi coi đó là cơ chế retry an toàn**: re-subscribe có thể gọi lại model và tool, ghi thêm message và nhân đôi chi phí.
+**Do not slap `retry(1)` onto an entire `ChatClient.stream()` and call it safe retry:** re-subscribing can re-invoke the model and tools, write extra messages, and double cost.
 
-## 12. Hủy stream, lỗi giữa luồng và hoàn tất không giống nhau
+## 12. Stream Cancellation, Mid-Stream Errors, and Completion Are Different
 
-Một cuộc hội thoại có thể đang streaming từ `ChatClient.stream().content()`. Khi client bấm Stop hoặc mạng bị mất, downstream có thể hủy subscription. Khi provider lỗi, stream có thể phát `onError`. Còn hoàn tất bình thường là `onComplete`.
+A conversation may be streaming via `ChatClient.stream().content()`. When the client clicks Stop or loses connectivity, downstream may cancel the subscription. When the provider fails, the stream emits `onError`. Normal completion emits `onComplete`.
 
-| Tín hiệu Reactor | Ý nghĩa | Tác động điều phối |
+| Reactor Signal | Meaning | Coordination Impact |
 |---|---|---|
-| `ON_COMPLETE` | Publisher quan sát đã kết thúc bình thường | Xác minh policy commit rồi release quyền xử lý |
-| `ON_ERROR` | Publisher thất bại | Ghi trạng thái FAILED; kiểm tra memory đã ghi gì trước lỗi |
-| `CANCEL` | Subscriber không muốn tiếp tục | Ghi trạng thái CANCELLED; giải phóng permit/lease theo quy tắc |
-| Timeout downstream | Có thể là lỗi phía downstream nhưng cancel phía upstream | Theo dõi đúng vị trí trong pipeline |
-| `onErrorResume` | Có thể đổi error thành completion | Không đánh dấu COMPLETED chỉ từ completion sau fallback |
+| `ON_COMPLETE` | Observed publisher completed normally | Verify commit policy, then release processing ownership |
+| `ON_ERROR` | Publisher failed | Record FAILED status; inspect what memory was written before the error |
+| `CANCEL` | Subscriber no longer wants to continue | Record CANCELLED per policy; release permit/lease per rules |
+| Downstream timeout | May be an error downstream yet cancel upstream | Track at the right pipeline stage |
+| `onErrorResume` | Can turn an error into completion | Never mark COMPLETED purely from post-fallback completion |
 
-**Không giả định mọi Advisor đều chỉ ghi memory khi stream hoàn tất.** Tùy phiên bản, user message có thể đã được ghi trước khi model sinh, còn assistant cuối chưa được ghi nếu bị cancel. Đọc repository thực tế và thiết kế `generation_attempt` riêng để biết điều gì đã được commit.
+**Do not assume every Advisor writes memory only when the stream finishes.** Depending on version, the user message may already be saved before generation starts while the final assistant message is absent on cancellation. Inspect the actual repository behavior and maintain a dedicated `generation_attempt` record to know what committed.
 
-Một câu trả lời đang phát dở không được coi là câu trả lời hoàn chỉnh chỉ vì UI đã nhận vài chunk. Nếu cần lưu partial output, lưu riêng với trạng thái/TTL và không tự đưa vào memory view như một AssistantMessage cuối cùng.
+A partially streamed reply must not be treated as a complete answer merely because the UI received a few chunks. If partial output must be saved, store it separately with status/TTL and do not inject it into the memory view as a final `AssistantMessage`.
 
-## 13. DELETE conversation phải dùng cùng ranh giới đồng thời
+## 13. DELETE Conversation Must Share the Same Concurrency Boundary
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
 ~~~text
-T1: A đã đọc memory, bắt đầu gọi LLM.
-T2: Người dùng xóa conversation.
-T3: ChatMemory.clear(id) / repository.deleteByConversationId(id) thành công.
-T4: A nhận phản hồi LLM và Advisor ghi memory lại.
-T5: Cuộc trò chuyện đã xóa xuất hiện trở lại.
+T1: A reads memory and starts calling the LLM.
+T2: User deletes the conversation.
+T3: ChatMemory.clear(id) / repository.deleteByConversationId(id) succeeds.
+T4: A receives the LLM response and the Advisor writes memory back.
+T5: The deleted conversation reappears.
 ~~~
 
-Một quy trình an toàn:
+Safe procedure:
 
-1. Kiểm tra quyền `DELETE` theo actor và tenant.
-2. Chuyển trạng thái hội thoại từ `ACTIVE` sang `DELETING` theo thao tác DB có điều kiện.
-3. Ngăn các request mới được bắt đầu hoặc lấy quyền xử lý.
-4. Hủy/chờ các attempt đang chạy theo chính sách đã định, đồng thời chặn commit stale.
-5. Xóa memory, transcript, summary và Vector Store liên quan theo retention.
-6. Chỉ đánh dấu `DELETED` sau khi các bước bắt buộc hoàn thành; xử lý retry nếu dọn nhiều kho thất bại.
+1. Verify `DELETE` permission for actor and tenant.
+2. Transition conversation status from `ACTIVE` to `DELETING` using a conditional DB update.
+3. Prevent new requests from starting or acquiring ownership.
+4. Cancel or wait for in-flight attempts per policy while blocking stale commits.
+5. Delete related memory, transcripts, summaries, and Vector Store entries per retention rules.
+6. Mark `DELETED` only after required cleanup finishes; retry if multi-store cleanup partially fails.
 
-Nếu quyết định **đợi lock** để xóa, API DELETE cũng phải lấy **cùng khóa**. Nhưng chỉ đợi một `ReentrantLock` cục bộ không đủ trên nhiều pod. Với lease/fencing, kho dữ liệu phải từ chối mọi writer cũ sau khi trạng thái đã đổi.
+If you choose to **wait on the lock** to delete, the `DELETE` endpoint must acquire the **same lock**. However, waiting on a local `ReentrantLock` alone is insufficient across pods. With leases/fencing, the data store must reject any stale writer once the state has changed.
 
-Đừng xóa memory trong callback `doFinally` của stream, vì callback đó chạy cả khi stream hoàn tất bình thường. **Cancel generation** và **Delete conversation** là hai hành động nghiệp vụ khác nhau, cần quyền riêng.
+Never delete memory inside a stream's `doFinally` callback, because that callback runs even on normal completion. **Cancel generation** and **Delete conversation** are two distinct business actions with separate permissions.
 
-## 14. Quyền riêng tư và dữ liệu của nhiều tenant
+## 14. Privacy and Multi-Tenant Data
 
-Một `conversationId` do client gửi là **khóa tra cứu**, không phải chứng minh caller có quyền. Trước khi request được xếp hàng hoặc lấy lock, nên xác thực user và kiểm tra quyền ở server; sau thời gian chờ, kiểm tra lại trạng thái và quyền khi bắt đầu xử lý.
+A client-supplied `conversationId` is a **lookup key**, not proof of authorization. Before a request enters a queue or acquires a lock, authenticate the user and verify server-side permissions; after waiting, re-verify status and permissions before processing begins.
 
-Trong mô hình nhiều tenant:
+In multi-tenant systems:
 
-- Không dùng một `conversationId = "default"` chung cho mọi người.
-- Khóa/queue nên dùng tên key canonical phù hợp với cách backend định danh hội thoại.
-- Không để người dùng không có quyền chiếm lock của conversation người khác bằng cách gửi tùy ý một ID.
-- Thực hiện kiểm tra permission trước khi Memory Advisor đọc lịch sử.
-- Không ghi raw prompts/messages vào log chỉ để chẩn đoán race.
-- Khi dùng Vector Store cho bộ nhớ ngữ nghĩa, filter tenant/source/conversation và thao tác xóa phải tuân thủ đúng quyền.
+- Never use a shared `"default"` `conversationId` for everyone.
+- Locks/queues should use canonical key names matching how the backend identifies conversations.
+- Never let an unauthorized user hog the lock of someone else's conversation by passing an arbitrary ID.
+- Run permission checks before the Memory Advisor reads history.
+- Never log raw prompts/messages just to diagnose a race.
+- When using a Vector Store for semantic memory, tenant/source/conversation filters and deletions must enforce the same permissions.
 
-**Đồng bộ không phải phân quyền**: một khóa tốt có thể bảo đảm request của attacker chạy một mình, nhưng nếu không kiểm tra quyền, nó vẫn có thể đọc lịch sử của người khác.
+**Synchronization is not authorization**: a solid lock guarantees an attacker's request runs in isolation, yet without permission checks it can still read someone else's history.
 
-## 15. Tính nhất quán của Vector Store và dữ liệu RAG
+## 15. Consistency of Vector Store and RAG Data
 
-Ứng dụng có thể dùng `VectorStoreChatMemoryAdvisor` hoặc RAG Advisor song song với Message Memory. Khi một turn hoàn thành:
+Applications may run `VectorStoreChatMemoryAdvisor` or RAG Advisors alongside Message Memory. When a turn finishes:
 
-- Bộ nhớ cửa sổ/repository có thể đã cập nhật.
-- Transcript có thể được ghi sau đó.
-- Embedding/Document trong Vector Store có thể được index bất đồng bộ.
-- Bản tóm tắt có thể được cập nhật theo batch.
+- The windowed memory/repository may already be updated.
+- Transcripts may be written afterward.
+- Vector Store embeddings/Documents may be indexed asynchronously.
+- Summaries may be updated in batches.
 
-Vì thế “request A hoàn tất” không nhất thiết có nghĩa **mọi kho phụ đã đồng bộ ngay tức thì**. Phân biệt:
+Thus "request A finished" does not necessarily mean **every secondary store is immediately in sync**. Distinguish:
 
-| Loại nhất quán | Ví dụ | Giải pháp thường gặp |
+| Consistency Type | Example | Common Solution |
 |---|---|---|
-| **Read-your-writes** | Lượt B phải thấy dữ kiện A vừa nói | Serialize ChatMemory/Session view chính và xác nhận commit |
-| **Eventual consistency** | Embedding của A xuất hiện trong vector search sau vài giây | Dùng status index, retry có giới hạn, nguồn chính làm fallback |
-| **Source revision** | A sửa dữ kiện “35 phút” thành “60 phút” | Lưu version/effectiveAt; không truy xuất dữ kiện lỗi thời như hiện hành |
-| **Delete consistency** | Xóa A rồi embedding cũ vẫn còn | Tombstone/DELETING, dọn theo source ID và chặn truy xuất ngay |
-| **Cross-store consistency** | Memory đã ghi, summary chưa cập nhật | Outbox/event processing có idempotency, quan sát lag |
+| **Read-your-writes** | Turn B must see a fact A just stated | Serialize primary ChatMemory/Session view and confirm commit |
+| **Eventual consistency** | A's embedding appears in vector search after a few seconds | Indexing status, bounded retries, primary store as fallback |
+| **Source revision** | A updates a fact from "35 minutes" to "60 minutes" | Store version/effectiveAt; do not retrieve stale facts as current |
+| **Delete consistency** | After deleting A, old embeddings remain | Tombstone/DELETING, cleanup by source ID, immediate retrieval filtering |
+| **Cross-store consistency** | Memory committed, summary still stale | Idempotent outbox/event processing, monitor lag |
 
-Nếu yêu cầu **nhớ ngay dữ kiện từ lượt trước**, dùng memory/session view đã commit làm nguồn đầu tiên, đừng chỉ tin vào embedding mới có thể chưa được index.
+When **immediate recall of a fact from the previous turn** is required, rely on the committed memory/session view as the primary source rather than trusting newly created embeddings that might not be indexed yet.
 
-Đồng thời, không nên đưa toàn bộ tool response hoặc RAG context dài vào memory khi mỗi lượt đều ghi: chúng làm tăng chi phí và có thể khiến `maxMessages` eviction dữ kiện quan trọng sớm hơn.
+Also avoid stuffing entire tool responses or huge RAG contexts into memory on every turn write: they inflate cost and can cause `maxMessages` to evict vital facts prematurely.
 
-## 16. Chi phí và hiệu năng của việc tuần tự hóa
+## 16. Cost and Performance of Serialization
 
-Khóa toàn bộ turn ngăn nhiều race nhưng đánh đổi **độ trễ**:
+Locking an entire turn prevents many races at the cost of **latency**:
 
-- Nếu model mất 15 giây để trả lời A, B cùng conversation có thể đợi ít nhất 15 giây.
-- Một tool call bị treo có thể chiếm quyền xử lý lâu, cần timeout và cancellation rõ ràng.
-- Nếu nhiều cuộc trò chuyện trùng cùng stripe, chúng bị chặn dù không liên quan.
-- Cần giới hạn số request pending và xử lý overload có kiểm soát.
-- Không để thread pool cạn kiệt bởi quá nhiều request chờ lock trong môi trường reactive.
+- If the model takes 15 seconds to answer A, B in the same conversation waits at least 15 seconds.
+- A hung tool call can hold ownership for a long time, requiring explicit timeouts and cancellation.
+- If multiple conversations hash to the same stripe, unrelated conversations block one another.
+- Bound pending queue depth and handle overload gracefully.
+- Do not exhaust thread pools with blocked lock waits in reactive environments.
 
-### Các chỉ số nên đo
+### Metrics Worth Tracking
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `conversation_lock_wait_ms` | Người dùng chờ quyền xử lý bao lâu |
-| `conversation_turn_duration_ms` | Một turn giữ quyền xử lý bao lâu |
-| `conversation_queue_depth` | Số việc đang chờ theo conversation |
-| `lock_timeout_total` | Tần suất bị từ chối vì bận |
-| `duplicate_request_total` | Tần suất client retry cùng request ID |
-| `version_conflict_total` | Mức tranh chấp optimistic writes |
-| `stale_writer_rejected_total` | Fencing đang chặn commit muộn |
-| `stream_cancel_total` | Yêu cầu bị hủy trong lúc xử lý |
-| `memory_write_failed_total` | Các attempt đã gọi model nhưng commit memory lỗi |
-| `vector_index_lag_ms` | Độ trễ của bộ nhớ ngữ nghĩa |
-| `input_tokens/output_tokens` | Chi phí thật của retry và đợi model |
+| `conversation_lock_wait_ms` | How long users wait for processing ownership |
+| `conversation_turn_duration_ms` | How long a turn holds ownership |
+| `conversation_queue_depth` | Pending items per conversation |
+| `lock_timeout_total` | Frequency of busy rejections |
+| `duplicate_request_total` | Frequency of client retries with the same request ID |
+| `version_conflict_total` | Contention level on optimistic writes |
+| `stale_writer_rejected_total` | Fencing blocking late commits |
+| `stream_cancel_total` | Requests cancelled mid-processing |
+| `memory_write_failed_total` | Attempts that called the model yet failed memory commit |
+| `vector_index_lag_ms` | Sync latency of semantic memory |
+| `input_tokens/output_tokens` | True cost of retries and waiting on models |
 
-Đừng đưa raw `conversationId` có thể đoán hoặc metadata bí mật vào metric labels: số lượng nhãn có thể bùng nổ và gây rò rỉ thông tin. Dùng nhóm trạng thái, tenant đã khử định danh hoặc correlation ID có kiểm soát.
+Never put predictable raw `conversationId` values or sensitive metadata into metric labels: label cardinality can explode and leak information. Use status buckets, anonymized tenant identifiers, or controlled correlation IDs.
 
-## 17. Kiểm thử cạnh tranh một cách có chủ đích
+## 17. Deliberate Concurrency Testing
 
-Kiểm thử theo từng lớp sẽ giúp xác định lỗi ở khóa, memory hay model.
+Testing layer by layer pinpoints whether a bug lives in locking, memory, or the model.
 
-### 17.1. Unit test cho striped locks
+### 17.1. Unit Test for Striped Locks
 
-Ví dụ dùng JUnit 5, hai thread cùng khóa một key. Test này **chỉ kiểm tra chính sách khóa cục bộ**, chưa kiểm tra ChatClient:
+JUnit 5 example with two threads locking the same key. This test **only tests the local locking policy**, not `ChatClient`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -801,152 +801,151 @@ class ConversationLocksTest {
 }
 ~~~
 
-**Lưu ý Java:** cú pháp `try (ExecutorService ...)` phù hợp JDK nơi `ExecutorService` hỗ trợ `AutoCloseable` (Java 19+). Nếu dự án dùng JDK cũ hơn, thay bằng `ExecutorService executor = ...` và gọi `shutdown()/awaitTermination()` trong `finally`. Không chạy kiểm thử bằng JDK khác phiên bản của dự án rồi kết luận mọi môi trường đều giống nhau.
+**Java note:** `try (ExecutorService ...)` works on JDKs where `ExecutorService` implements `AutoCloseable` (Java 19+). On older JDKs, declare `ExecutorService executor = ...` and call `shutdown()/awaitTermination()` inside `finally`. Never run tests on a different JDK version than your project and assume all environments behave identically.
 
-### 17.2. Test lost update có kiểm soát
+### 17.2. Controlled Lost-Update Test
 
-Với fake repository thực hiện `saveAll` ghi thay thế danh sách:
+With a fake repository whose `saveAll` replaces the list:
 
-1. Khởi tạo `H0`.
-2. Cho A và B cùng đọc H0 qua barrier.
-3. Cho A ghi `H0+A`, sau đó B ghi `H0+B`.
-4. Xác nhận A bị mất — test chứng minh **vấn đề khi không có điều phối**.
-5. Đưa toàn bộ chu kỳ đọc/sinh/ghi vào `ConversationLocks`.
-6. Chạy lại và xác nhận history cuối có cả A và B theo thứ tự mà gate đã xử lý.
+1. Seed `H0`.
+2. Let A and B both read `H0` across a barrier.
+3. Let A write `H0+A`, then B write `H0+B`.
+4. Assert A was lost—proving **the failure mode without coordination**.
+5. Wrap the full read/generate/write cycle in `ConversationLocks`.
+6. Re-run and assert the final history contains both A and B in the order processed by the gate.
 
-Không cần gọi LLM thật để phát hiện lost update. Nếu dùng fake ChatModel, điều khiển độ trễ bằng latch/barrier thay vì `Thread.sleep` thật lâu để test ổn định.
+You do not need a real LLM to detect lost updates. If using a fake ChatModel, coordinate delays with latches/barriers instead of long `Thread.sleep` calls so tests stay reliable.
 
-### 17.3. Test đa instance
+### 17.3. Multi-Instance Tests
 
-Chạy hai service instance chia sẻ cùng repository nhưng **khác** `ConversationLocks` cục bộ. Kiểm tra lost update có thể tái hiện khi điều phối không phân tán. Sau đó bật cơ chế queue/distributed ownership và kiểm tra:
+Start two service instances sharing the same repository but using **separate** local `ConversationLocks`. Verify lost updates are reproducible without distributed coordination. Then enable queuing/distributed ownership and verify:
 
-- Chỉ một instance có quyền xử lý một conversation ở một thời điểm.
-- Lease hết hạn khi A vẫn chạy, B lấy token mới; commit muộn của A bị từ chối.
-- Pod chết giữa model call không làm queue bị khóa vĩnh viễn.
-- Retry cùng request ID không tạo hai turn hoặc hai tool side effects.
-- Hai conversation khác nhau vẫn có thể chạy song song.
+- Only one instance processes a given conversation at a time.
+- If a lease expires while A is still running and B gets a new token, A's late commit is rejected.
+- A pod crash mid-model-call does not wedge the queue permanently.
+- Retrying the same request ID does not produce two turns or two tool side effects.
+- Two distinct conversations still execute in parallel.
 
-### 17.4. Test streaming và DELETE
+### 17.4. Streaming and DELETE Tests
 
-Dùng fake streaming model phát một chunk rồi chờ:
+Use a fake streaming model that emits one chunk and waits:
 
-- Request A lấy quyền xử lý và đang streaming.
-- Request B cùng ID phải chờ hoặc nhận trạng thái busy.
-- Client cancel A: permit được release đúng một lần và trạng thái attempt phù hợp.
-- Bắt đầu DELETE khi A đang chạy: không có ghi memory sau khi hội thoại đã `DELETED`.
-- Giả lập lỗi sau một số chunk: không gắn assistant partial như câu trả lời cuối nếu chính sách không cho phép.
+- Request A acquires processing rights and is actively streaming.
+- Request B with the same ID must wait or receive a busy status.
+- Client cancels A: the permit is released exactly once and the attempt status matches.
+- Start `DELETE` while A is running: no memory write succeeds after the conversation becomes `DELETED`.
+- Simulate an error after a few chunks: do not store the partial assistant text as a final answer unless policy allows it.
 
-**Kiểm tra repository sau mỗi kịch bản**, không chỉ kiểm tra HTTP status hoặc số chunk. Một stream có thể bị hủy trước khi Memory Advisor ghi assistant cuối; điều đó phụ thuộc phiên bản và thứ tự Advisor.
+**Inspect the repository after every scenario**, not just HTTP status codes or chunk counts. A stream can be cancelled before the Memory Advisor writes the final assistant message; exact behavior depends on version and Advisor order.
 
-## 18. Bảng lựa chọn giải pháp
+## 18. Solution Selection Matrix
 
-| Tình huống | Giải pháp khởi đầu | Khi cần nâng cấp |
+| Scenario | Starting Solution | When to Upgrade |
 |---|---|---|
-| Demo Spring Boot một JVM, `call()` đồng bộ | Striped `ReentrantLock` theo conversation | Khi nhiều pod hoặc throughput tăng |
-| Một JVM, streaming WebFlux | Queue/async permit theo conversation ID | Khi cần failover, lease và persistence |
-| Nhiều pod, cần strict turn order | Durable queue phân vùng theo conversation ID | Khi có multi-region/active-active |
-| Nhiều pod, cần khóa đồng bộ ngắn | `JdbcLockRegistry` hoặc `RedisLockRegistry` đúng cấu hình | Khi lease dài, pause hoặc stale writer: bổ sung fencing |
-| Kho ứng dụng có bản ghi version | Optimistic `UPDATE ... WHERE version=...` | Khi thường xuyên conflict do LLM calls dài |
-| Đang dùng Session Memory 2.1+ | Append-only event log, `appendEvents(expectedVersion)` | Khi cần thứ tự ngữ nghĩa, vẫn dùng queue/gate |
-| Có tool gửi email/đặt lịch | Idempotency key cho tool | Khi cần outbox/saga |
-| Có RAG/Vector Store | Ghi nguồn chính trước, index async có version | Khi cần read-your-writes hoặc xóa tức thì |
+| Single-JVM Spring Boot demo, synchronous `call()` | Striped `ReentrantLock` per conversation | When scaling pods or throughput rises |
+| Single JVM, WebFlux streaming | Per-conversation queue / async permit | When failover, leases, and persistence are needed |
+| Multiple pods, strict turn order required | Durable queue partitioned by conversation ID | For multi-region / active-active setups |
+| Multiple pods, short synchronous lock needed | Properly configured `JdbcLockRegistry` or `RedisLockRegistry` | When leases are long, pods pause, or stale writers appear: add fencing |
+| Application store with version column | Optimistic `UPDATE ... WHERE version=...` | When long LLM calls cause frequent conflicts |
+| Using Session Memory 2.1+ | Append-only event log, `appendEvents(expectedVersion)` | When semantic turn ordering is needed, still add a queue/gate |
+| Tools sending email / booking | Tool-level idempotency keys | When outbox/saga is needed |
+| Using RAG / Vector Store | Write primary source first, async versioned indexing | When immediate read-your-writes or instant deletion is required |
 
-**Không có lựa chọn “một khóa giải quyết tất cả”.** Chọn giải pháp theo mức độ đúng cần bảo đảm, topology triển khai, streaming, cost và độ phức tạp vận hành.
+**There is no "one lock solves everything" option.** Choose based on required correctness guarantees, deployment topology, streaming model, cost, and operational complexity.
 
-## 19. Lỗi thường gặp và cách chẩn đoán
+## 19. Common Pitfalls and Diagnostics
 
-| Dấu hiệu | Nguyên nhân | Cách xử lý |
+| Symptom | Root Cause | Remedy |
 |---|---|---|
-| Hai câu trả lời thành công nhưng thiếu một đoạn history | `saveAll` từ snapshot cũ ghi đè bản mới | Serialize toàn chu kỳ hoặc dùng nơi lưu có version check |
-| Dùng `synchronized` mà vẫn mất message trên hai pod | Khóa chỉ bảo vệ một JVM | Queue/distributed gate có fencing |
-| Đã lấy lock khi save nhưng kết quả vẫn sai | Hai lượt đã đọc history H0 trước lock | Lấy quyền **trước khi Advisor đọc** |
-| UI gửi A rồi B nhưng history B trước A | Thứ tự đến server khác thứ tự click | Server sequence/queue theo turn |
-| Request khác bị chậm dù không chung ID | Striped hash collision hoặc khóa toàn cục | Tăng stripe hoặc gate riêng, đo wait time |
-| Stream trả về Flux xong thì unlock ngay | `finally` quanh return Flux | Dùng resource scope theo subscription |
-| Unlock lỗi do thread khác | Dùng `ReentrantLock` qua reactive callbacks | Async permit không phụ thuộc thread |
-| Distributed lock hết TTL, writer cũ vẫn ghi | Không có fencing ở nơi lưu | Từ chối stale token khi commit |
-| Retry tạo hai lần gọi LLM | Không có attempt ID/idempotency | Deduplicate tại boundary, không retry vô điều kiện |
-| DELETE xong message xuất hiện lại | Stream cũ vẫn được phép ghi | `DELETING` + chặn commit, phối hợp lock/lease |
-| Một lượt làm tool gửi email hai lần | Side effect không idempotent | Idempotency riêng ở tool |
-| Vector Store chưa thấy dữ kiện mới | Index async chậm | Quan sát lag, fallback về nguồn chính |
-| Session append atomically nhưng B vẫn trả lời từ H0 | Model calls chạy song song dù log append an toàn | Serialize full turn nếu cần read-your-writes |
-| Người khác chiếm lock hội thoại của owner | Chưa xác thực/kiểm tra quyền trước gate | Authorize trước queue và recheck khi xử lý |
-| Chi phí tăng dù không thêm user | Retry/conflict gọi lại model | Đo attempt và token theo request ID |
+| Two replies succeeded yet part of history is missing | `saveAll` from old snapshot overwrote newer write | Serialize full cycle or use version-checked storage |
+| Used `synchronized` yet still lost messages across two pods | Lock only guards one JVM | Distributed queue/gate with fencing |
+| Locked around `save` yet output is still wrong | Two turns read `H0` before locking | Acquire ownership **before Advisor reads** |
+| UI sent A then B yet history has B before A | Server arrival order differed from click order | Server sequence / turn queue |
+| Unrelated request slowed down without sharing an ID | Striped hash collision or global lock | Increase stripes or use per-key gate; measure wait time |
+| Stream returned Flux and unlocked immediately | `finally` wrapped Flux creation | Use subscription-scoped resource management |
+| Unlock failed due to wrong thread | Used `ReentrantLock` across reactive callbacks | Thread-agnostic async permits |
+| Distributed lock expired TTL and stale writer still wrote | Missing fencing at storage layer | Reject stale tokens at commit |
+| Retry triggered two LLM calls | Missing attempt ID / idempotency | Deduplicate at boundary; avoid unconditional retries |
+| Messages reappeared after DELETE | Old stream still allowed to write | `DELETING` state + block commits; coordinate with lock/lease |
+| One turn caused tool to send email twice | Non-idempotent side effect | Dedicated idempotency at tool level |
+| Vector Store misses newly added facts | Async indexing lag | Monitor lag; fall back to primary store |
+| Session appended atomically yet B still replied from H0 | Model calls ran in parallel despite safe log appends | Serialize full turn if read-your-writes is required |
+| Someone else grabbed owner's conversation lock | Missing auth/ownership check before gate | Authorize before queuing and re-check on execution |
+| Costs rose without new users | Retries/conflicts re-invoked model | Track attempts and tokens per request ID |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài A — Minh họa lost update
+### Exercise A — Demonstrate Lost Update
 
-Tạo repository thử nghiệm nhận `saveAll`, lịch sử ban đầu H0. Mô phỏng A và B cùng đọc H0, sau đó ghi lần lượt H0+A và H0+B. Giải thích vì sao danh sách cuối thiếu A. Thử đọc lại từ repository để không dựa trên suy luận từ nội dung model trả về.
+Build a test repository implementing `saveAll` with initial history `H0`. Simulate A and B both reading `H0`, then writing `H0+A` and `H0+B` sequentially. Explain why the final list lacks A. Re-read from the repository directly rather than inferring from model output.
 
-**Tiêu chí đạt:** nhận diện đúng `saveAll` là thao tác ghi thay thế, không phải append nguyên tử.
+**Pass criteria:** correctly identifies `saveAll` as a replacement write rather than an atomic append.
 
-### Bài B — Khóa theo conversation ID
+### Exercise B — Per-Conversation Locking
 
-Tạo `ConversationLocks` dạng 256 stripe và `SerializedChatService`. Dùng fake ChatClient/model có delay ngắn, chạy hai request cùng ID và hai request khác ID. Quan sát độ chờ và lịch sử cuối.
+Build a 256-stripe `ConversationLocks` and `SerializedChatService`. Using a fake ChatClient/model with a short delay, run two requests on the same ID and two on different IDs. Observe wait times and final history.
 
-**Tiêu chí đạt:** hai request cùng ID không chạy chồng trong critical section; request khác ID có thể song song nếu không va stripe.
+**Pass criteria:** two requests with the same ID never overlap in the critical section; different IDs run in parallel absent stripe collisions.
 
-### Bài C — Streaming và cancel
+### Exercise C — Streaming and Cancellation
 
-Tạo `ConversationPermitService` giả dùng permit bất đồng bộ, ghép với `Flux.usingWhen`. Mô phỏng nguồn hoàn tất, lỗi và cancel. Theo dõi số lần release và số attempt đang RUNNING.
+Create a mock `ConversationPermitService` with async permits and wire it into `Flux.usingWhen`. Simulate normal completion, errors, and cancellation. Track release counts and active `RUNNING` attempts.
 
-**Tiêu chí đạt:** permit không bị giải phóng trước khi stream kết thúc, không bị release hai lần, không mất permit khi request bị hủy trong hàng chờ.
+**Pass criteria:** permit never releases before stream ends, never releases twice, and never leaks if cancelled while queued.
 
-### Bài D — Hai instance và lease expiry
+### Exercise D — Two Instances and Lease Expiry
 
-Cho Pod A lấy lease token 41, xử lý model rất lâu; lease hết hạn và Pod B lấy token 42. B commit trước, A commit sau.
+Have Pod A acquire lease token 41 and run a very slow model call; lease expires and Pod B acquires token 42. B commits first, A commits later.
 
-**Tiêu chí đạt:** mô tả vì sao lock hết hạn chưa đủ an toàn, đề xuất fencing tại nơi ghi và chỉ ra điểm hạn chế của `ChatMemoryRepository.saveAll`.
+**Pass criteria:** explains why TTL locks alone are unsafe, proposes storage-level fencing, and points out the limitation of `ChatMemoryRepository.saveAll`.
 
-### Bài E — Idempotency và xóa
+### Exercise E — Idempotency and Deletion
 
-Gửi hai lần cùng `requestId` cho một lượt, đồng thời bắt đầu DELETE. Yêu cầu service không gọi model hai lần cho cùng attempt và không ghi trở lại khi conversation đã chuyển `DELETING`.
+Send the same `requestId` twice for one turn while starting `DELETE`. Require the service not to call the model twice for the same attempt and not to write back once the conversation enters `DELETING`.
 
-**Tiêu chí đạt:** trạng thái attempt/DELETE không mâu thuẫn; các công cụ có side effect được bảo vệ riêng.
+**Pass criteria:** attempt and `DELETE` states do not conflict; tools with side effects are independently protected.
 
-### Bài F — Session Memory và optimistic concurrency
+### Exercise F — Session Memory and Optimistic Concurrency
 
-Dùng `SessionRepository` hoặc fake API tương đương. Hai worker cùng đọc version 10 rồi gọi `appendEvents(..., 10)`. Một worker thành công, worker còn lại nhận false.
+Use `SessionRepository` or an equivalent fake API. Have two workers read version 10 and call `appendEvents(..., 10)`. One succeeds; the other gets `false`.
 
-**Tiêu chí đạt:** giải thích sự khác nhau giữa “đã phát hiện version conflict” và “đã làm cho mô hình B nhìn thấy câu trả lời A trước khi sinh”.
+**Pass criteria:** explains the difference between "detecting a version conflict" and "ensuring model B saw A's answer before generating."
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `saveAll` có thể gây lost update trong hai request cùng conversation ID?
-2. Đặt khóa quanh riêng `saveAll` đã đủ chưa? Vì sao?
-3. Khóa theo từng hội thoại khác khóa toàn bộ ứng dụng ở điểm nào?
-4. Vì sao `ReentrantLock` cục bộ không bảo vệ hai instance?
-5. Striped locks có thể khiến hai conversation khác nhau chờ nhau không?
-6. Vì sao không dùng `finally { lock.unlock(); }` quanh method **trả Flux**?
-7. `Flux.usingWhen` hỗ trợ quản lý permit theo những tín hiệu nào?
-8. Distributed lease có thể hết hạn trong khi model vẫn đang xử lý không?
-9. `ChatMemoryRepository.saveAll` có hỗ trợ fencing token hoặc expectedVersion trong chữ ký không?
-10. Vì sao optimistic version check khi commit chưa chắc giải quyết stale LLM response?
-11. `SessionRepository.appendEvents(..., expectedVersion)` cung cấp bảo đảm gì?
-12. Tại sao retry sau lỗi mạng có thể làm tool gọi hai lần?
-13. `DELETE` cần phối hợp với stream đang chạy như thế nào?
-14. Vì sao kiểm tra ownership phải có trước khi queue/Memory Advisor xử lý?
-15. Bộ nhớ ngữ nghĩa từ Vector Store thường có loại nhất quán nào khác nguồn chính?
-16. Những metric nào giúp thấy lock quá rộng hoặc queue quá dài?
+1. Why can `saveAll` cause a lost update between two requests sharing a conversation ID?
+2. Is locking only around `saveAll` sufficient? Why or why not?
+3. How does per-conversation locking differ from locking the entire application?
+4. Why does a local `ReentrantLock` fail to protect two instances?
+5. Can striped locks cause two distinct conversations to wait on each other?
+6. Why must you not wrap a method **returning a `Flux`** in `finally { lock.unlock(); }`?
+7. Which signals does `Flux.usingWhen` hook into for permit management?
+8. Can a distributed lease expire while the model is still processing?
+9. Does `ChatMemoryRepository.saveAll` accept a fencing token or `expectedVersion` in its signature?
+10. Why does an optimistic version check at commit not always prevent stale LLM responses?
+11. What guarantee does `SessionRepository.appendEvents(..., expectedVersion)` provide?
+12. Why can retrying after a network error invoke a tool twice?
+13. How should `DELETE` coordinate with an in-flight stream?
+14. Why must ownership checks happen before queuing or Memory Advisor execution?
+15. What consistency model does semantic memory from a Vector Store typically have relative to the primary store?
+16. Which metrics reveal overly broad locking or excessive queue depth?
 
-## 21. Tổng kết
+## 21. Summary
 
-Để bảo toàn lịch sử hội thoại khi nhiều request tới đồng thời, hãy coi **mỗi conversation ID là một đơn vị điều phối**. Trong API ChatMemory truyền thống, `ChatMemoryRepository.saveAll(...)` **ghi thay thế toàn bộ danh sách**, nên hai request cùng đọc lịch sử cũ có thể ghi đè nhau. Vì vậy, cần bảo vệ **trọn chu kỳ Memory Advisor đọc → model/tool xử lý → memory cập nhật**, không chỉ lệnh lưu cuối.
+To protect conversation history under concurrent requests, treat **each conversation ID as a unit of coordination**. In the legacy ChatMemory API, `ChatMemoryRepository.saveAll(...)` **replaces the entire list**, so two requests reading stale history can overwrite each other. You must guard the **entire Memory Advisor read → model/tool execution → memory update cycle**, not just the final save call.
 
-Với **một JVM**, có thể dùng `ReentrantLock` theo key hoặc striped locks. Với **streaming**, quyền xử lý phải kéo dài theo subscription đến khi complete/error/cancel, không mở khóa ngay sau khi trả `Flux`. Với **nhiều instance**, dùng queue/ownership phân tán, lock registry hoặc optimistic version kết hợp fencing khi cần, đồng thời bảo vệ DELETE và retry bằng attempt ID/idempotency.
+In a **single JVM**, use a per-key `ReentrantLock` or striped locks. For **streaming**, ownership must span the subscription until complete/error/cancel rather than unlocking as soon as the `Flux` is returned. Across **multiple instances**, use distributed queues/ownership, lock registries, or optimistic versioning paired with fencing where needed, while protecting `DELETE` and retries with attempt IDs and idempotency.
 
-Trên **Spring AI 2.1+**, Session Memory mang lại event log append-only và `appendEvents(..., expectedVersion)` để phát hiện xung đột phiên bản, nhưng không tự làm các lượt model sinh song song trở thành một cuộc hội thoại đúng thứ tự. Trong mọi kiến trúc, cần kiểm tra quyền trước khi đọc lịch sử, bảo vệ dữ liệu cá nhân, đo latency/chi phí, và xác định rõ tính nhất quán giữa ChatMemory, transcript, summary và Vector Store.
+On **Spring AI 2.1+**, Session Memory brings an append-only event log and `appendEvents(..., expectedVersion)` to detect version conflicts, though it does not automatically turn parallel model turns into an ordered conversation. In every architecture, enforce authorization before reading history, protect personal data, track latency and cost, and clearly define consistency across ChatMemory, transcripts, summaries, and Vector Stores.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, repository, conversation ID và trạng thái deprecated.
-- [Spring AI Java API — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/2.1.0-SNAPSHOT/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): contract `saveAll` thay thế danh sách theo conversation ID.
-- [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, session view và giới hạn hội thoại.
-- [Spring AI Java API — SessionRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionRepository.html): `getEventVersion`, `appendEvents(expectedVersion)` và event ID idempotency.
-- [Spring AI Reference — Session Memory Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): optimistic concurrency khi ghi state events.
-- [Spring Integration — Distributed Locks](https://docs.spring.io/spring-integration/reference/distributed-locks.html): `LockRegistry`, JDBC/Redis/ZooKeeper và lease.
-- [Spring Integration — Redis Lock Registry](https://docs.spring.io/spring-integration/reference/redis.html): Redis distributed lock, thời hạn và renewal.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): memory advisor, streaming và conversation ID.
-- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `Flux.usingWhen`, lifecycle và cancel.
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, repositories, conversation IDs, and deprecation status.
+- [Spring AI Java API — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/2.1.0-SNAPSHOT/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `saveAll` contract replacing the list per conversation ID.
+- [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event logs, session views, and conversation boundaries.
+- [Spring AI Java API — SessionRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionRepository.html): `getEventVersion`, `appendEvents(expectedVersion)`, and event ID idempotency.
+- [Spring AI Reference — Session Memory Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): optimistic concurrency when writing state events.
+- [Spring Integration — Distributed Locks](https://docs.spring.io/spring-integration/reference/distributed-locks.html): `LockRegistry`, JDBC/Redis/ZooKeeper, and leases.
+- [Spring Integration — Redis Lock Registry](https://docs.spring.io/spring-integration/reference/redis.html): Redis distributed locks, expiration, and renewal.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): memory advisors, streaming, and conversation IDs.
+- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `Flux.usingWhen`, lifecycle, and cancellation.

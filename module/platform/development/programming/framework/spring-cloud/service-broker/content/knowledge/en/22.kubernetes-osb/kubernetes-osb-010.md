@@ -1,170 +1,170 @@
-# Phương án chuyển đổi hệ thống OSB cũ mà vẫn giữ tài nguyên và thông tin kết nối
+# Migrating Legacy OSB Systems While Preserving Resources and Connection Details
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, broker có thể được thay thế hoặc chuyển từ một nền tảng cũ sang một triển khai mới chạy trên Kubernetes. Lý do có thể là nâng cấp Spring Cloud Open Service Broker, thay đổi cơ sở dữ liệu quản lý, chuyển provider adapter, hợp nhất nhiều broker hoặc hiện đại hóa hạ tầng. Dù thay đổi phần mềm và nơi vận hành, các service instance đã được provision vẫn đang tồn tại ở provider và các ứng dụng vẫn cần kết nối bằng thông tin binding hiện tại.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a broker may be replaced or migrated from a legacy platform to a new deployment running on Kubernetes. Reasons can include upgrading Spring Cloud Open Service Broker, changing the management database, switching provider adapters, consolidating multiple brokers, or modernizing infrastructure. Even when software and runtime environments change, already-provisioned service instances still exist at providers and applications still need to connect using existing binding information.
 
-Vì vậy, migration OSB cần bảo toàn cả **quyền sở hữu vòng đời** lẫn **đường kết nối dữ liệu**. Broker mới phải tiếp tục nhận diện đúng service instance và binding mà platform đã tạo; phải tìm được provider resource tương ứng; phải giữ hoặc chuyển giao credentials an toàn; và phải tránh việc một thao tác retry tạo thêm tài nguyên mới. Việc chỉ cài broker mới với cùng catalog không tự động chuyển trạng thái của platform hoặc nhận quyền quản lý tài nguyên cũ.
+Therefore, OSB migration must preserve both **lifecycle ownership** and **data connection paths**. The new broker must continue recognizing the exact service instances and bindings created by the platform; locate the corresponding provider resources; securely retain or transfer credentials; and prevent retries from creating extra new resources. Merely deploying a new broker with the same catalog does not automatically transfer platform state or adopt ownership of existing resources.
 
-Nguyên tắc quan trọng là **adopt tài nguyên hiện hữu thay vì provision lại**. Broker mới tiếp nhận metadata và mapping của tài nguyên cũ, xác minh provider state, sau đó trở thành đầu mối duy nhất xử lý các thao tác vòng đời. Bài học này trình bày cách lập kế hoạch, kiểm kê, chuyển metadata và credentials, cutover sang Kubernetes, kiểm thử, rollback và đóng hệ thống cũ an toàn.
+The guiding principle is **adopt existing resources instead of re-provisioning them**. The new broker ingests metadata and mappings of existing resources, verifies provider state, and then becomes the sole authority handling lifecycle operations. This lesson covers planning, inventorying, migrating metadata and credentials, cutting over to Kubernetes, testing, rolling back, and safely decommissioning the legacy system.
 
-## 1. Xác định chính xác phạm vi migration
+## 1. Defining the Exact Migration Scope
 
-Trước khi di chuyển, cần xác định điều gì đang được thay đổi. Một hệ thống OSB có nhiều lớp độc lập:
+Before migrating, identify what is changing. An OSB system has multiple independent layers:
 
-| Thành phần | Ví dụ | Có cần chuyển? |
+| Component | Examples | Needs migration? |
 |---|---|---|
-| Broker application | Spring Boot broker cũ | Thay bằng broker mới |
-| OSB endpoint/registration | URL broker mà platform gọi | Có thể đổi endpoint hoặc giữ qua gateway |
-| Catalog | Service ID, plan ID, schemas, capabilities | Phải giữ tương thích hoặc có kế hoạch chuyển đổi |
-| Instance registry | Instance ID, service ID, plan ID, lifecycle state | Cần chuyển hoặc tái dựng có xác minh |
-| Binding registry | Binding ID, consumer, principal và credential reference | Cần chuyển để quản lý đúng binding |
-| Provider resources | Database, Redis, queue, bucket, cluster resource | Thường giữ nguyên, không tạo lại |
-| Secrets | Username, password, certificates, tokens | Phải giữ hoặc rotate theo kế hoạch |
-| Operations | Provision/update/deprovision đang chạy | Phải hoàn tất hoặc chuyển giao có kiểm soát |
-| Quota/usage/billing | Reservation, usage, cost attribution | Cần giữ continuity và audit |
-| Audit history | Actor, tenant, thao tác và thời gian | Chuyển hoặc lưu archive có thể tra cứu |
+| Broker application | Legacy Spring Boot broker | Replaced by the new broker |
+| OSB endpoint/registration | Broker URL called by the platform | Can change endpoint or keep behind a gateway |
+| Catalog | Service ID, plan ID, schemas, capabilities | Must remain compatible or have a transition plan |
+| Instance registry | Instance ID, service ID, plan ID, lifecycle state | Must be migrated or rebuilt with verification |
+| Binding registry | Binding ID, consumer, principal, and credential reference | Must be migrated to manage bindings accurately |
+| Provider resources | Databases, Redis, queues, buckets, cluster resources | Usually kept in place, not recreated |
+| Secrets | Usernames, passwords, certificates, tokens | Must be preserved or rotated per plan |
+| Operations | In-flight provision/update/deprovision | Must finish or be handed off under control |
+| Quota/usage/billing | Reservations, usage, cost attribution | Must preserve continuity and auditing |
+| Audit history | Actor, tenant, action, and timestamp | Migrated or archived in queryable storage |
 
-Không phải dữ liệu nào cũng cần nằm trong cùng database mới. Một số thành phần như provider resource có thể tiếp tục tồn tại tại cloud provider; secret có thể nằm trong vault; audit cũ có thể được archive. Nhưng broker mới phải có mapping và quyền truy cập tới các nguồn dữ liệu đó.
+Not all data must reside in the same new database. Some parts such as provider resources can remain at the cloud provider; secrets can live in a vault; historical audits can be archived. However, the new broker must have mappings and access permissions to those data sources.
 
-Cần phân biệt migration **control plane** với migration **data plane**. Control plane gồm broker API, catalog, registry, operation store và policy. Data plane gồm database, queue, bucket, endpoint và credential mà ứng dụng đang dùng. Thay control plane không nhất thiết phải di chuyển data plane.
+Distinguish **control plane** migration from **data plane** migration. The control plane includes the broker API, catalog, registry, operation store, and policies. The data plane includes databases, queues, buckets, endpoints, and credentials actively used by applications. Replacing the control plane does not necessarily require moving the data plane.
 
-## 2. Vì sao không được provision lại các instance cũ?
+## 2. Why Must Existing Instances Not Be Re-Provisioned?
 
-Mỗi service instance do platform tạo có một định danh ổn định trong phạm vi OSB platform. Broker lưu mapping từ instance ID sang provider resource ID. Nếu broker mới nhận một instance ID cũ như một request provision mới, nó có thể tạo thêm database hoặc queue thứ hai.
+Every service instance created by a platform has a stable identifier within the OSB platform scope. The broker stores the mapping from instance ID to provider resource ID. If the new broker treats an existing instance ID as a brand-new provision request, it may create a second database or queue.
 
-Những rủi ro khi provision lại:
+Risks of re-provisioning:
 
-- Dữ liệu ứng dụng đang dùng nằm trong resource cũ, còn broker mới tạo resource rỗng.
-- Endpoint hoặc hostname mới khiến ứng dụng kết nối tới sai database.
-- Credentials mới không khớp với credentials đang được workload sử dụng.
-- Hóa đơn và quota bị tính trùng.
-- Platform giữ một instance ID nhưng broker quản lý hai provider resources.
-- Deprovision từ platform có thể xóa nhầm resource cũ hoặc resource mới.
-- Binding cũ không còn được broker mới nhận diện, dẫn đến không thể unbind hoặc rotate an toàn.
+- Application data sits in the old resource while the new broker creates an empty resource.
+- New endpoints or hostnames cause applications to connect to the wrong database.
+- New credentials do not match credentials currently used by workloads.
+- Billing and quotas are double-counted.
+- The platform tracks one instance ID while the broker manages two provider resources.
+- Deprovision from the platform might delete the wrong resource—either the old one or the new one.
+- Existing bindings are no longer recognized by the new broker, preventing safe unbinding or rotation.
 
-Migration cần dùng quy trình **adoption/import** nội bộ: tìm resource đã tồn tại, xác minh owner, gắn nó với instance ID cũ và lưu mapping mới. Không gọi luồng create provider resource thông thường cho một instance đã có resource.
+Migration must use an internal **adoption/import** workflow: locate the existing resource, verify ownership, link it to the existing instance ID, and persist the new mapping. Never run the normal create-provider-resource flow for an instance that already has a backing resource.
 
-## 3. Bảo toàn các định danh OSB
+## 3. Preserving OSB Identifiers
 
-Platform tiếp tục dùng các định danh đã được tạo trước migration. Broker mới cần giữ nguyên hoặc ánh xạ chính xác các định danh sau:
+The platform continues using identifiers generated prior to migration. The new broker must preserve or accurately map the following identifiers:
 
-| Định danh | Vai trò | Yêu cầu migration |
+| Identifier | Role | Migration requirement |
 |---|---|---|
-| Service ID | Offering được chọn | Giữ ổn định hoặc có mapping tương thích |
-| Plan ID | Cấp dịch vụ được chọn | Giữ semantics và khả năng hỗ trợ resource hiện hữu |
-| Service instance ID | Định danh instance từ platform | Bảo toàn chính xác |
-| Binding ID | Định danh binding từ platform | Bảo toàn chính xác |
-| Operation ID/token | Định danh operation bất đồng bộ | Chuyển các operation còn hoạt động hoặc hoàn tất trước cutover |
-| Tenant/platform context | Phạm vi sở hữu | Giữ mapping đã xác minh |
-| Provider resource ID | Tài nguyên thực tại provider | Không đổi nếu resource được giữ nguyên |
+| Service ID | Selected offering | Keep stable or maintain a compatible mapping |
+| Plan ID | Selected service tier | Preserve semantics and support for existing resources |
+| Service instance ID | Instance identifier from platform | Preserve verbatim |
+| Binding ID | Binding identifier from platform | Preserve verbatim |
+| Operation ID/token | Asynchronous operation identifier | Transfer active operations or complete before cutover |
+| Tenant/platform context | Ownership scope | Preserve verified mappings |
+| Provider resource ID | Actual resource at provider | Unchanged if the resource stays in place |
 
-Nếu platform gửi một instance ID cũ tới broker mới, broker phải tìm đúng instance record. Không tạo ID mới và không yêu cầu người dùng tạo lại service chỉ vì backend broker đã thay đổi.
+If the platform sends an existing instance ID to the new broker, the broker must locate the right instance record. Never generate new IDs or ask users to recreate services just because the broker backend changed.
 
-Một khóa nội bộ nên bao gồm platform namespace nếu broker phục vụ nhiều foundation:
+An internal composite key should include the platform namespace if the broker serves multiple foundations:
 
 ~~~text
 platform_instance_id + service_instance_id
 platform_instance_id + service_instance_id + binding_id
 ~~~
 
-Cách này tránh collision khi nhiều platform có thể tạo cùng một chuỗi instance ID hoặc binding ID.
+This prevents collisions when multiple platforms happen to generate identical instance IDs or binding IDs.
 
-## 4. Lập inventory trước khi chuyển
+## 4. Building an Inventory Before Migrating
 
-Migration chỉ an toàn khi broker biết chính xác những gì đang tồn tại. Inventory nên được tạo từ registry cũ, platform inventory và provider inventory rồi đối chiếu.
+Migration is safe only when the broker knows exactly what exists. The inventory should be compiled from the legacy registry, platform inventory, and provider inventory, and then reconciled.
 
-Một bản ghi instance cần tối thiểu:
+An instance record needs at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| platform_instance_id | Platform/foundation sở hữu instance |
-| instance_id | ID OSB từ platform |
-| tenant_id | Tenant đã xác minh |
-| service_id, plan_id | Offering và plan |
-| provider_type | Loại provider |
-| provider_account/project | Phạm vi tài khoản provider |
-| provider_resource_id | ID resource thực tế |
-| external_resource_key | Tên/label dùng tra cứu |
-| endpoint_reference | Tham chiếu endpoint hoặc DNS |
-| lifecycle_state | Trạng thái đã xác minh |
-| created_at, updated_at | Mốc vòng đời |
-| last_operation_id | Operation gần nhất nếu có |
+| `platform_instance_id` | Platform/foundation owning the instance |
+| `instance_id` | OSB ID from the platform |
+| `tenant_id` | Verified tenant |
+| `service_id`, `plan_id` | Offering and plan |
+| `provider_type` | Provider type |
+| `provider_account`/`project` | Provider account scope |
+| `provider_resource_id` | Actual resource ID |
+| `external_resource_key` | Lookup name/label |
+| `endpoint_reference` | Endpoint or DNS reference |
+| `lifecycle_state` | Verified state |
+| `created_at`, `updated_at` | Lifecycle timestamps |
+| `last_operation_id` | Most recent operation if any |
 
-Binding inventory cần thêm binding ID, consumer identity, provider principal ID, permission profile, credential reference, trạng thái revoke và thời điểm tạo. Không xuất password hoặc private key dạng rõ vào file inventory.
+Binding inventories also need binding ID, consumer identity, provider principal ID, permission profile, credential reference, revocation status, and creation timestamp. Never export plaintext passwords or private keys into inventory files.
 
-### 4.1. Đối chiếu ba nguồn
+### 4.1. Three-way reconciliation
 
-Nên so sánh:
+Compare three sources:
 
-1. **Broker registry cũ:** broker nghĩ instance/binding nào tồn tại.
-2. **Platform inventory:** platform nghĩ service instance/binding nào đã được tạo.
-3. **Provider inventory:** hạ tầng thực tế đang có resource nào.
+1. **Legacy broker registry:** which instances/bindings the broker believes exist.
+2. **Platform inventory:** which service instances/bindings the platform believes were created.
+3. **Provider inventory:** which resources actually exist in infrastructure.
 
-Ví dụ:
+Example:
 
-| Nguồn | Instance | Provider resource |
+| Source | Instance | Provider resource |
 |---|---|---|
-| Broker cũ | instance-7f3a | pg-orders-991 |
-| Platform | instance-7f3a | Không lưu provider ID |
-| Provider | pg-orders-991 | Database orders |
+| Legacy broker | `instance-7f3a` | `pg-orders-991` |
+| Platform | `instance-7f3a` | Does not store provider ID |
+| Provider | `pg-orders-991` | Database `orders` |
 
-Ba nguồn cần được nối bằng mapping đáng tin cậy. Nếu provider có resource không xuất hiện trong broker registry, cần xác minh ownership trước khi import. Không tự nhận mọi resource có tên gần giống instance ID.
+The three sources must be joined by reliable mappings. If the provider holds resources missing from the broker registry, verify ownership before importing. Do not automatically claim any resource whose name merely resembles an instance ID.
 
-### 4.2. Phân loại trước khi migrate
+### 4.2. Categorizing before migration
 
-Chia inventory thành các nhóm:
+Classify the inventory into groups:
 
-- ACTIVE và mapping đầy đủ.
-- ACTIVE nhưng thiếu provider resource ID.
-- PROVISIONING/UPDATING/DEPROVISIONING.
-- FAILED nhưng provider resource vẫn tồn tại.
-- DEPROVISIONED hoặc tombstone.
-- Binding ACTIVE có credentials truy xuất được.
-- Binding ACTIVE nhưng provider không thể đọc lại secret.
-- Resource orphan hoặc ownership chưa rõ.
+- `ACTIVE` with complete mapping.
+- `ACTIVE` but missing provider resource ID.
+- `PROVISIONING`/`UPDATING`/`DEPROVISIONING`.
+- `FAILED` while provider resource still exists.
+- `DEPROVISIONED` or tombstone.
+- `ACTIVE` binding with retrievable credentials.
+- `ACTIVE` binding where provider cannot re-read the secret.
+- Orphaned resources or unclear ownership.
 
-Nhóm có operation đang chạy hoặc ownership không rõ cần được giải quyết riêng. Không nên cutover một instance đang ở trạng thái không xác định.
+Groups with in-flight operations or unclear ownership must be resolved separately. Never cut over an instance in an indeterminate state.
 
-## 5. Chọn chiến lược cutover
+## 5. Choosing a Cutover Strategy
 
-Có ba chiến lược phổ biến. Lựa chọn phụ thuộc quy mô, khả năng đồng bộ dữ liệu và mức downtime chấp nhận được.
+Three common strategies exist. The choice depends on scale, data synchronization capability, and acceptable downtime.
 
-| Chiến lược | Cách làm | Ưu điểm | Rủi ro/chi phí |
+| Strategy | Approach | Advantages | Risks/costs |
 |---|---|---|---|
-| Big-bang | Dừng mutation, chuyển toàn bộ registry, đổi endpoint một lần | Quy trình đơn giản, tránh hai broker cùng ghi | Cần cửa sổ bảo trì, phạm vi lỗi lớn |
-| Phased migration | Chuyển theo tenant, platform hoặc nhóm service | Blast radius nhỏ, có thể canary | Cần routing và ownership theo nhóm |
-| Proxy cutover | Giữ URL cũ, gateway định tuyến request sang broker mới | Platform ít phải đổi registration | Gateway trở thành thành phần quan trọng, cần giữ semantics và authentication |
+| Big-bang | Freeze mutations, migrate entire registry, switch endpoint once | Simple procedure, avoids two brokers writing concurrently | Requires a maintenance window, large blast radius |
+| Phased migration | Migrate by tenant, platform, or service group | Smaller blast radius, enables canarying | Requires per-group routing and ownership |
+| Proxy cutover | Keep old URL, gateway routes requests to new broker | Minimal registration changes on platform | Gateway becomes critical, must preserve semantics and auth |
 
-Không có chiến lược nào tự động bảo đảm zero downtime. Nếu cần tiếp tục nhận request trong lúc migration, phải thiết kế cách giữ một writer duy nhất, đồng bộ mutation và chuyển giao operation đang chạy.
+No strategy guarantees zero downtime automatically. If requests must continue arriving during migration, design a mechanism to enforce a single writer, sync mutations, and hand off active operations.
 
-### 5.1. Chọn theo khả năng kiểm soát
+### 5.1. Choosing by controllability
 
-- Với vài instance và có thể có cửa sổ bảo trì, big-bang thường dễ kiểm soát.
-- Với nhiều tenant hoặc nhiều foundation, phased migration giúp kiểm chứng từng nhóm.
-- Nếu platform khó thay broker URL, proxy cutover có thể giữ endpoint ổn định trong khi backend đổi.
-- Nếu database registry cũ và mới không thể đồng bộ nhất quán, hãy ưu tiên freeze mutation thay vì dual-write tùy tiện.
+- With few instances and an available maintenance window, big-bang is usually easiest to control.
+- With many tenants or foundations, phased migration lets you validate each group.
+- If changing broker URLs on the platform is hard, proxy cutover keeps the endpoint stable while switching backends.
+- If legacy and new registry databases cannot stay consistently synchronized, prefer freezing mutations over ad-hoc dual writes.
 
-## 6. Quy tắc single-writer trong thời gian chuyển đổi
+## 6. Single-Writer Rule During Transition
 
-Hai broker cùng có quyền xử lý provision, update, bind, unbind và deprovision trên cùng một instance có thể tạo race condition. Ví dụ broker cũ nhận DELETE trong khi broker mới nhận PATCH. Cả hai có thể gọi provider trên cùng resource.
+Two brokers simultaneously permitted to process provision, update, bind, unbind, and deprovision on the same instance can create race conditions. For instance, the old broker receives DELETE while the new broker receives PATCH. Both could call the provider for the same resource.
 
-Cần có một thời điểm chuyển quyền sở hữu rõ ràng:
+Establish a crisp ownership handoff point:
 
-1. Đặt broker cũ vào maintenance/read-only hoặc chặn mutation theo nhóm đang migrate.
-2. Chờ request đang xử lý kết thúc hoặc ghi lại trạng thái operation có thể chuyển giao.
-3. Đồng bộ snapshot cuối cùng và các thay đổi phát sinh trước freeze.
-4. Chuyển registry và secret references.
-5. Xác minh broker mới đọc được toàn bộ mapping.
-6. Cấp quyền mutation cho broker mới.
-7. Chuyển platform traffic sang broker mới.
-8. Theo dõi và chỉ cho phép một writer sở hữu từng resource namespace.
+1. Place the old broker into maintenance/read-only mode or block mutations for the migrating group.
+2. Wait for in-flight requests to finish or capture transferable operation state.
+3. Sync the final snapshot and any changes made prior to the freeze.
+4. Migrate registry records and secret references.
+5. Verify the new broker can read all mappings.
+6. Grant mutation permissions to the new broker.
+7. Shift platform traffic to the new broker.
+8. Monitor and ensure only one writer owns each resource namespace.
 
-Nếu dùng gateway, routing rule phải bảo đảm một instance chỉ được xử lý bởi một backend tại một thời điểm. Không dựa vào load balancing round-robin giữa broker cũ và mới.
+If using a gateway, routing rules must ensure each instance is handled by only one backend at a time. Never rely on round-robin load balancing between the old and new brokers.
 
-## 7. Di chuyển metadata và chuẩn hóa schema
+## 7. Migrating Metadata and Normalizing Schemas
 
-Broker mới có thể dùng schema database khác với broker cũ. Cần có migration mapping từ schema cũ sang canonical model mới.
+The new broker may use a different database schema than the old broker. Define a migration mapping from the legacy schema to the new canonical model.
 
-Một canonical instance record có thể gồm:
+A canonical instance record might contain:
 
 ~~~json
 {
@@ -184,23 +184,23 @@ Một canonical instance record có thể gồm:
 }
 ~~~
 
-Đây là record nội bộ minh họa, không phải OSB response. Schema mới cần giữ các field phục vụ lifecycle, ownership, provider mapping và audit. Nếu field cũ không còn được sử dụng, không xóa ngay trước khi xác minh không còn workflow nào cần nó.
+This is an illustrative internal record, not an OSB response. The new schema must retain fields for lifecycle, ownership, provider mapping, and auditing. If legacy fields are no longer used, do not drop them immediately before confirming no workflow still relies on them.
 
-### 7.1. Giữ raw value hay chỉ lưu normalized value?
+### 7.1. Keep raw values or store only normalized values?
 
-Với context, parameters hoặc metadata cũ, có thể cần giữ cả:
+For legacy context, parameters, or metadata, it may be necessary to keep both:
 
-- Giá trị normalized mà broker mới dùng cho policy.
-- Bản snapshot tương thích để audit hoặc khôi phục.
-- Phiên bản schema nguồn và thời điểm chuyển đổi.
+- Normalized values used by the new broker for policies.
+- A compatibility snapshot for auditing or recovery.
+- Source schema version and migration timestamp.
 
-Không nên giữ raw payload vô thời hạn nếu nó chứa PII hoặc secret. Chỉ giữ phần cần thiết, mã hóa và áp dụng retention.
+Do not retain raw payloads indefinitely if they contain PII or secrets. Keep only what is needed, encrypt it, and enforce retention policies.
 
-### 7.2. Migration script phải có thể chạy lại
+### 7.2. Migration scripts must be idempotent/rerunnable
 
-Mỗi record migration nên có source key, target key, migration batch ID và trạng thái. Nếu job chạy lại, nó phải nhận diện record đã được chuyển và không tạo duplicate.
+Each migration record should carry a source key, target key, migration batch ID, and status. If a job reruns, it must recognize already-migrated records and avoid creating duplicates.
 
-Ví dụ trạng thái:
+Example states:
 
 ~~~text
 PENDING -> VALIDATED -> IMPORTED -> ADOPTED
@@ -208,24 +208,24 @@ PENDING -> VALIDATED -> IMPORTED -> ADOPTED
                     \-> FAILED
 ~~~
 
-Chỉ đánh dấu ADOPTED khi provider resource đã được xác minh và broker mới có thể quản lý đúng instance.
+Mark a record `ADOPTED` only after the provider resource is verified and the new broker can manage the instance properly.
 
-## 8. Giữ nguyên provider resource và endpoint kết nối
+## 8. Preserving Provider Resources and Connection Endpoints
 
-Mục tiêu là giữ resource data plane hiện hữu. Với database, Redis hoặc message broker, broker mới cần tiếp tục tham chiếu đúng resource ID và endpoint mà ứng dụng đang sử dụng.
+The goal is keeping existing data plane resources intact. For databases, Redis, or message brokers, the new broker must continue referencing the exact resource IDs and endpoints applications already use.
 
-Có thể bảo toàn kết nối theo một trong các cách:
+Connectivity can be preserved in several ways:
 
-- Giữ nguyên hostname và port của provider resource.
-- Giữ DNS alias hoặc stable endpoint trỏ tới resource cũ.
-- Giữ proxy/gateway endpoint và chỉ đổi backend sau khi xác minh.
-- Giữ certificate chain và trust roots mà workload đang sử dụng.
-- Giữ firewall rules, private network routes và allowlists.
-- Giữ database name, virtual host, bucket hoặc namespace.
+- Keep the provider resource's hostname and port unchanged.
+- Keep DNS aliases or stable endpoints pointing to the existing resource.
+- Keep proxy/gateway endpoints and switch backends only after verification.
+- Keep certificate chains and trust roots currently used by workloads.
+- Keep firewall rules, private network routes, and allowlists.
+- Keep database names, virtual hosts, buckets, or namespaces.
 
-Không đổi hostname hoặc rotate certificate trong cùng một bước cutover nếu không cần thiết. Nếu bắt buộc thay endpoint, cần có giai đoạn tương thích để workload cập nhật cấu hình và xác nhận kết nối trước khi ngừng endpoint cũ.
+Do not change hostnames or rotate certificates in the same step as cutover unless necessary. If endpoint changes are unavoidable, provide an overlap period so workloads update configuration and verify connectivity before retiring the old endpoint.
 
-Ví dụ một binding đang trả:
+Example of what an existing binding returns:
 
 ~~~json
 {
@@ -236,115 +236,115 @@ Ví dụ một binding đang trả:
 }
 ~~~
 
-Broker mới nên giữ nguyên giá trị kết nối nếu provider resource không đổi. Nếu hostname là DNS alias do broker quản lý, cần chuyển quyền quản lý DNS mà không làm mất record hoặc thay đổi TLS identity bất ngờ.
+The new broker should preserve identical connection values if the provider resource has not changed. If the hostname is a broker-managed DNS alias, transfer DNS management authority without dropping records or unexpectedly changing TLS identity.
 
-## 9. Bảo toàn credentials và binding information
+## 9. Preserving Credentials and Binding Information
 
-Binding là nơi rủi ro migration thường cao nhất vì credentials đã được phân phối cho ứng dụng và có thể đang được sử dụng liên tục.
+Bindings typically carry the highest migration risk because credentials have already been distributed to applications and may be in continuous active use.
 
-Cần kiểm kê:
+Inventory:
 
-- Binding ID và instance ID.
+- Binding ID and instance ID.
 - Consumer/app/workload reference.
-- Provider principal hoặc key ID.
-- Username, password, token hoặc certificate reference.
-- Permission profile và ACL.
-- Endpoint, database, virtual host hoặc schema.
-- Credential rotation status và thời hạn.
-- Nơi secret đang được lưu: vault, encrypted database, platform secret hoặc external secret store.
+- Provider principal or key ID.
+- Username, password, token, or certificate reference.
+- Permission profile and ACLs.
+- Endpoint, database, virtual host, or schema.
+- Credential rotation status and expiration.
+- Where secrets are currently stored: vault, encrypted database, platform secrets, or external secret store.
 
-### 9.1. Ưu tiên chuyển secret reference
+### 9.1. Prefer transferring secret references
 
-Nếu broker cũ và mới cùng dùng một secret manager, có thể chuyển quyền truy cập tới cùng secret path/reference. Khi đó không cần xuất secret value khỏi vault. Cần cập nhật policy để broker mới đọc được đúng secret, đồng thời thu hồi quyền của broker cũ sau cutover.
+If the old and new brokers share the same secret manager, transfer access permissions to the same secret path/reference. No secret value needs to be exported from the vault. Update policies so the new broker reads the right secrets, and revoke the old broker's access after cutover.
 
-Nếu dùng hai vault khác nhau, có thể replicate secret bằng kênh mã hóa và identity được cấp quyền tối thiểu. Mỗi secret cần checksum/version metadata hoặc xác minh bằng một phép thử kết nối không ghi log secret.
+If using two different vaults, replicate secrets over an encrypted channel using a least-privilege identity. Each secret needs checksum/version metadata or verification via a connection test that never logs secrets.
 
-### 9.2. Khi buộc phải chuyển secret value
+### 9.2. When secret values must be transferred
 
-Nếu provider không cho đọc lại password và secret chỉ tồn tại trong store cũ, phải chuyển giá trị bằng quy trình secret migration được kiểm soát:
+If the provider does not allow re-reading passwords and secrets reside only in the old store, transfer values via a controlled secret migration procedure:
 
-1. Dùng service identity chuyên dụng có quyền đọc đúng tập secret.
-2. Truyền qua kênh mã hóa và không ghi ra log hoặc file tạm không bảo vệ.
-3. Mã hóa bằng key của secret store đích.
-4. Xác minh broker mới có thể truy xuất và giải mã.
-5. Kiểm tra metadata/version và liên kết đúng binding.
-6. Thu hồi bản sao hoặc quyền truy cập không còn cần thiết theo chính sách.
-7. Audit việc chuyển giao mà không ghi secret value.
+1. Use a dedicated service identity authorized to read only the target secret set.
+2. Transmit over encrypted channels and never write to logs or unprotected temporary files.
+3. Encrypt using the target secret store's keys.
+4. Verify the new broker can retrieve and decrypt them.
+5. Verify metadata/versions and link to the right bindings.
+6. Revoke unneeded copies or access permissions per policy.
+7. Audit the transfer without recording secret values.
 
-Không đưa password vào migration report, shell history, console output hoặc CSV thông thường.
+Never put passwords into migration reports, shell history, console output, or plain CSV files.
 
-### 9.3. Không rotate đồng loạt nếu không cần
+### 9.3. Do not mass-rotate unnecessarily
 
-Nếu chỉ thay broker control plane, giữ nguyên credentials thường giảm rủi ro downtime. Rotation có thể là một dự án riêng sau khi cutover ổn định.
+When replacing only the broker control plane, preserving existing credentials usually lowers downtime risk. Rotation can be a separate project once cutover stabilizes.
 
-Nếu có lý do bảo mật buộc phải rotate, nên thực hiện theo từng binding hoặc từng nhóm consumer, có overlap nếu provider hỗ trợ, kiểm tra kết nối mới rồi mới revoke credential cũ. Không rotate toàn bộ shared credential khi chưa có inventory mọi consumer đang sử dụng.
+If security requires rotation, do it per binding or per consumer group, with overlap if supported by the provider, testing new connections before revoking old credentials. Never rotate shared credentials without an inventory of all active consumers.
 
-## 10. Giữ catalog và semantics OSB tương thích
+## 10. Keeping the Catalog and OSB Semantics Compatible
 
-Platform đã lưu service ID và plan ID từ catalog cũ. Broker mới cần công bố catalog tương thích với các instance hiện hữu.
+The platform has persisted service IDs and plan IDs from the legacy catalog. The new broker must publish a catalog compatible with existing instances.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Service ID và plan ID vẫn được nhận diện.
-- Description, schemas và parameters không thay đổi semantics ngoài kế hoạch.
-- Bindable, plan_updateable và các capability retrieval phản ánh đúng implementation.
-- Plan cũ vẫn được hỗ trợ cho các instance đang tồn tại, kể cả khi plan đó không còn cho phép provision mới.
-- Broker mới hiểu context và parameters cũ đã được lưu.
-- Update và deprovision của instance cũ vẫn được xử lý theo contract.
-- Binding cũ vẫn có thể unbind hoặc retrieve theo capability được công bố.
+- Service IDs and plan IDs are still recognized.
+- Descriptions, schemas, and parameters do not unexpectedly alter semantics.
+- `bindable`, `plan_updateable`, and retrieval capabilities accurately reflect implementation.
+- Legacy plans remain supported for existing instances, even if new provisions on those plans are disabled.
+- The new broker understands persisted legacy contexts and parameters.
+- Updates and deprovisions of existing instances still follow the contract.
+- Existing bindings can still be unbound or retrieved per advertised capabilities.
 
-Không xóa một plan khỏi catalog chỉ vì không muốn nhận provision mới nếu platform hoặc broker cần plan ID đó để update/deprovision instance cũ. Có thể cần policy ngừng provision mới nhưng vẫn hỗ trợ lifecycle cho resource hiện hữu.
+Do not remove a plan from the catalog simply because you want to stop new provisions if the platform or broker needs that plan ID to update/deprovision existing instances. Use a policy rejecting new provisions while continuing lifecycle support for existing resources.
 
-Catalog metadata không chứa instance state hoặc secret. Việc chuyển catalog không thay thế việc chuyển instance/binding registry.
+Catalog metadata does not hold instance state or secrets. Migrating the catalog does not replace migrating the instance/binding registries.
 
-## 11. Xử lý các operation đang chạy
+## 11. Handling In-Flight Operations
 
-Trước cutover, cần liệt kê các operation PROVISIONING, UPDATING, DEPROVISIONING, BINDING hoặc UNBINDING đang hoạt động.
+Before cutover, list all active `PROVISIONING`, `UPDATING`, `DEPROVISIONING`, `BINDING`, or `UNBINDING` operations.
 
-Có hai lựa chọn:
+Two options exist:
 
-- **Drain trước cutover:** chờ operation hoàn tất hoặc chuyển về trạng thái terminal, sau đó migration snapshot.
-- **Chuyển giao operation:** chỉ thực hiện nếu broker mới hiểu được state machine, operation token, request payload, provider request ID, retry count và outbox/queue semantics.
+- **Drain before cutover:** wait for operations to finish or reach terminal states, then take the migration snapshot.
+- **Hand off operations:** only if the new broker understands the state machine, operation tokens, request payloads, provider request IDs, retry counts, and outbox/queue semantics.
 
-Drain thường ít rủi ro hơn. Nếu cần chuyển giao, operation record phải giữ nguyên định danh mà platform sẽ dùng để poll, hoặc có mapping tương thích. Không tạo operation mới làm platform mất token cũ nếu token đó còn được tham chiếu.
+Draining is generally lower risk. If handoff is required, operation records must preserve the exact identifiers the platform uses to poll, or maintain a compatible mapping. Never create a new operation that invalidates old tokens still referenced by the platform.
 
-Một operation record cần mang theo:
+An operation record should carry:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| operation_id/token | Giữ liên kết với last_operation request |
-| instance_id và platform scope | Resource sở hữu |
-| operation_type | Provision, update, deprovision hoặc binding action |
-| request fingerprint | Nhận diện retry |
-| state | Trạng thái đã xác nhận |
-| provider_request_id | Tra cứu tiến trình phía provider |
-| next_retry_at, attempt_count | Tiếp tục retry đúng lịch |
-| outbox/event state | Tránh mất hoặc phát trùng job |
-| created_at, updated_at | Giữ timeline và timeout policy |
+| `operation_id`/token | Preserves linkage to `last_operation` requests |
+| `instance_id` and platform scope | Owning resource |
+| `operation_type` | Provision, update, deprovision, or binding action |
+| `request fingerprint` | Detects retries |
+| `state` | Confirmed state |
+| `provider_request_id` | Queries progress at the provider |
+| `next_retry_at`, `attempt_count` | Resumes retries on schedule |
+| `outbox`/`event state` | Prevents lost or duplicate jobs |
+| `created_at`, `updated_at` | Preserves timeline and timeout policies |
 
-Worker mới phải kiểm tra provider state trước khi tiếp tục side effect. Không chạy lại toàn bộ job chỉ vì queue được tạo lại trong hệ thống mới.
+New workers must check provider state before resuming side effects. Never re-run an entire job simply because queues were recreated in the new system.
 
-## 12. Cutover sang Kubernetes
+## 12. Cutting Over to Kubernetes
 
-Khi broker mới chạy trên Kubernetes, cần chuyển cả application và các dependency control plane:
+When the new broker runs on Kubernetes, migrate both the application and control-plane dependencies:
 
-- Deployment/StatefulSet hoặc workload phù hợp.
-- Service và Ingress/Gateway.
-- TLS certificate và trust configuration.
-- Database registry và migration schema.
+- Deployment/StatefulSet or suitable workload.
+- Service and Ingress/Gateway.
+- TLS certificates and trust configuration.
+- Registry database and schema migrations.
 - Secret manager integration.
-- Queue/event broker nếu dùng async operations.
-- Provider credentials và Kubernetes/cloud RBAC.
-- NetworkPolicy, egress rules và DNS.
-- Monitoring, logging, tracing và alerting.
+- Queue/event broker if using async operations.
+- Provider credentials and Kubernetes/cloud RBAC.
+- NetworkPolicies, egress rules, and DNS.
+- Monitoring, logging, tracing, and alerting.
 
-Không nên nhúng provider credentials vào image hoặc manifest plaintext. Dùng Kubernetes Secret được bảo vệ hoặc external secret manager, RBAC giới hạn namespace và workload identity khi provider hỗ trợ.
+Never embed provider credentials in images or plaintext manifests. Use protected Kubernetes Secrets or an external secret manager, namespace-scoped RBAC, and workload identity when supported by the provider.
 
-### 12.1. Tổ chức namespace và service account
+### 12.1. Organizing namespaces and service accounts
 
-Broker mới nên có service account riêng với quyền tối thiểu. Nếu broker quản lý resource trong nhiều namespace, cân nhắc quyền theo namespace hoặc một controller có phạm vi được giới hạn rõ ràng.
+The new broker should have a dedicated service account with least privilege. If the broker manages resources across multiple namespaces, consider per-namespace permissions or a tightly scoped controller.
 
-Ví dụ RBAC minh họa cho một namespace được quản lý:
+Illustrative RBAC example for a managed namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -378,88 +378,88 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Đây chỉ là ví dụ để minh họa RBAC. Không áp dụng nguyên trạng cho mọi broker. Cần giới hạn resource types, verbs, namespaces và secret access đúng nhu cầu thực tế. Nếu broker không cần đọc Secret trực tiếp, không cấp quyền đó.
+This is only an illustrative RBAC example. Do not apply it verbatim to every broker. Restrict resource types, verbs, namespaces, and secret access to actual requirements. If the broker does not need to read Secrets directly, do not grant that permission.
 
-### 12.2. Kiểm tra readiness trước khi chuyển traffic
+### 12.2. Verifying readiness before shifting traffic
 
-Broker mới chỉ nên nhận mutation khi:
+The new broker should accept mutations only when:
 
-- Database schema đã migrate và repository đọc được.
-- Secret references đã resolve.
-- Provider adapters kết nối được.
-- Catalog và API version policy đã được kiểm tra.
-- Worker/queue có thể tiếp tục operation hoặc đang ở chế độ drain.
-- Authentication và authorization được cấu hình.
-- Readiness probe phản ánh khả năng phục vụ thực tế, không chỉ process đang sống.
+- Database schemas are migrated and repositories are readable.
+- Secret references resolve cleanly.
+- Provider adapters can connect.
+- Catalog and API version policies have been verified.
+- Workers/queues can resume operations or are properly drained.
+- Authentication and authorization are configured.
+- Readiness probes reflect actual serviceability, not merely process liveness.
 
-Liveness probe không nên gọi provider hoặc thực hiện side effect. Readiness có thể kiểm tra dependency tối thiểu và trạng thái migration của broker.
+Liveness probes must not call providers or perform side effects. Readiness can verify minimal dependencies and the broker's migration state.
 
-## 13. Quy trình migration theo từng giai đoạn
+## 13. Phased Migration Workflow
 
-Một quy trình có thể triển khai:
+A practical workflow can proceed in phases:
 
-### Giai đoạn A — Discovery và freeze plan
+### Phase A — Discovery and freeze plan
 
-1. Kiểm kê broker, platform registrations, tenants, instances, bindings và operations.
-2. Đối chiếu broker registry với platform và provider inventory.
-3. Xác định catalog compatibility.
-4. Xác định nguồn secrets và khả năng truy xuất.
-5. Chọn big-bang, phased hoặc proxy cutover.
-6. Đặt tiêu chí go/no-go, thời gian freeze và owner cho từng bước.
+1. Inventory brokers, platform registrations, tenants, instances, bindings, and operations.
+2. Reconcile the broker registry with platform and provider inventories.
+3. Verify catalog compatibility.
+4. Identify secret sources and retrieval capability.
+5. Choose big-bang, phased, or proxy cutover.
+6. Set go/no-go criteria, freeze windows, and owners for every step.
 
-### Giai đoạn B — Chuẩn bị broker mới
+### Phase B — Preparing the new broker
 
-1. Triển khai broker mới trên Kubernetes ở chế độ chưa nhận mutation.
-2. Cấu hình database, vault, queue và provider adapters.
-3. Migrate schema và catalog model.
-4. Chạy import thử trên snapshot.
-5. Kiểm tra mapping instance/binding/provider.
-6. Kiểm tra credentials bằng test connection có kiểm soát.
-7. Chạy contract tests và security tests.
+1. Deploy the new broker on Kubernetes in non-mutating mode.
+2. Configure the database, vault, queues, and provider adapters.
+3. Migrate schemas and catalog models.
+4. Run trial imports on a snapshot.
+5. Verify instance/binding/provider mappings.
+6. Verify credentials via controlled connection tests.
+7. Run contract tests and security tests.
 
-### Giai đoạn C — Final sync và ownership transfer
+### Phase C — Final sync and ownership transfer
 
-1. Bật maintenance/read-only trên broker cũ theo phạm vi.
-2. Drain hoặc ghi lại operations đang chạy.
-3. Đồng bộ thay đổi cuối cùng.
-4. Xác minh không còn writer hoặc worker cũ tác động resource.
-5. Đánh dấu batch/record được adopt.
-6. Cấp quyền truy cập vault và provider cho broker mới.
-7. Chuyển routing hoặc broker registration.
+1. Enable maintenance/read-only mode on the old broker for the target scope.
+2. Drain or record in-flight operations.
+3. Sync final deltas.
+4. Verify no old writers or workers are modifying resources.
+5. Mark adopted batches/records.
+6. Grant vault and provider access to the new broker.
+7. Switch routing or broker registrations.
 
-### Giai đoạn D — Canary và mở rộng
+### Phase D — Canary and expansion
 
-1. Chọn một tenant hoặc nhóm instance ít rủi ro.
-2. Kiểm tra catalog, retrieve, bind, unbind và lifecycle trên broker mới.
-3. Theo dõi error rate, provider calls, latency và connection success.
-4. Mở rộng từng batch.
-5. Giữ broker cũ ở trạng thái không nhận mutation nhưng còn khả năng tra cứu audit trong thời gian rollback.
+1. Select a low-risk tenant or instance group.
+2. Test catalog, retrieve, bind, unbind, and lifecycle operations on the new broker.
+3. Monitor error rates, provider calls, latency, and connection success.
+4. Expand batch by batch.
+5. Keep the old broker in non-mutating mode with audit lookup intact during the rollback window.
 
-### Giai đoạn E — Hoàn tất và đóng hệ thống cũ
+### Phase E — Completion and decommissioning the legacy system
 
-1. Xác minh toàn bộ inventory đã adopt.
-2. Đối soát quota, billing và provider resource mapping.
-3. Kiểm tra không còn request hoặc worker tới broker cũ.
-4. Thu hồi provider credentials của broker cũ.
-5. Archive audit và migration manifest.
-6. Gỡ registration/deployment cũ theo quy trình đã xác nhận.
-7. Chỉ xóa dữ liệu cũ sau retention và sign-off vận hành.
+1. Verify the entire inventory is adopted.
+2. Reconcile quotas, billing, and provider resource mappings.
+3. Confirm no requests or workers still hit the old broker.
+4. Revoke the old broker's provider credentials.
+5. Archive audits and migration manifests.
+6. Remove old registrations/deployments per confirmed procedures.
+7. Delete legacy data only after retention periods and operational sign-off.
 
-## 14. Rollback mà không mất quyền quản lý tài nguyên
+## 14. Rolling Back Without Losing Resource Management
 
-Rollback cần được thiết kế trước khi cutover. Việc chỉ đổi traffic về broker cũ có thể không an toàn nếu broker mới đã tạo binding, update plan hoặc thay đổi provider resource.
+Rollback must be designed before cutover. Merely switching traffic back to the old broker can be unsafe if the new broker already created bindings, updated plans, or altered provider resources.
 
-Một số nguyên tắc:
+Principles:
 
-- Trước khi broker mới nhận mutation, rollback thường đơn giản: quay lại broker cũ vì state chưa phân kỳ.
-- Sau khi broker mới nhận mutation, phải đồng bộ ngược các thay đổi hoặc có một registry chung làm nguồn chuẩn.
-- Không cho broker cũ hoạt động lại với snapshot stale rồi thực hiện DELETE/UPDATE trên resource đã thay đổi.
-- Giữ operation history và provider request IDs để điều tra.
-- Nếu secret đã rotate, broker cũ không được tiếp tục trả secret cũ.
-- Nếu DNS hoặc certificate đã thay đổi, rollback phải giữ endpoint tương thích hoặc có quy trình chuyển ngược.
-- Nếu không thể đồng bộ ngược an toàn, tiếp tục phục vụ bằng broker mới và sửa lỗi forward là lựa chọn ít rủi ro hơn.
+- Before the new broker accepts mutations, rollback is straightforward: revert to the old broker because state has not diverged.
+- After the new broker accepts mutations, changes must be reverse-synced or backed by a shared canonical registry.
+- Never let the old broker resume on a stale snapshot and run DELETE/UPDATE on modified resources.
+- Retain operation history and provider request IDs for investigation.
+- If secrets were rotated, the old broker must not keep returning stale secrets.
+- If DNS or certificates changed, rollback must preserve compatible endpoints or provide a reverse transition procedure.
+- When safe reverse sync is impossible, keeping traffic on the new broker and fixing forward is usually lower risk.
 
-Một state marker có thể phân biệt ownership:
+A state marker can track ownership:
 
 ~~~text
 OLD_BROKER_ACTIVE
@@ -470,108 +470,108 @@ ROLLBACK_PENDING
 ROLLBACK_COMPLETED
 ~~~
 
-Mỗi instance nên có owner epoch hoặc version để broker cũ không thể ghi sau khi quyền sở hữu đã chuyển. Một fencing token tăng đơn điệu giúp database/provider coordinator từ chối mutation từ broker có epoch cũ.
+Each instance should have an owner epoch or version so the old broker cannot write after ownership transfers. A monotonically increasing fencing token lets the database/provider coordinator reject mutations from brokers holding stale epochs.
 
-## 15. Idempotency và adoption an toàn
+## 15. Idempotency and Safe Adoption
 
-Migration script có thể chạy lại sau lỗi. Broker mới cũng có thể nhận lại cùng request từ platform sau khi cutover. Vì vậy adoption phải idempotent.
+Migration scripts may rerun after failures. The new broker may also receive retried requests from the platform right after cutover. Thus adoption must be idempotent.
 
-Khóa adoption có thể gồm:
+An adoption key can include:
 
 ~~~text
 platform_instance_id + instance_id + provider_resource_id
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Tìm instance theo composite platform/resource key.
-2. Nếu đã ADOPTED và mapping giống nhau, trả kết quả hiện có.
-3. Nếu instance chưa tồn tại, tạo import reservation.
-4. Xác minh provider resource ID, tenant owner và external key.
-5. Lưu mapping trong transaction.
-6. Đánh dấu ADOPTED sau khi kiểm tra provider state.
-7. Nếu mapping đã tồn tại nhưng provider resource khác, chuyển NEEDS_REVIEW thay vì ghi đè.
+1. Look up the instance by composite platform/resource key.
+2. If already `ADOPTED` with an identical mapping, return the existing result.
+3. If the instance does not exist yet, create an import reservation.
+4. Verify provider resource ID, tenant owner, and external key.
+5. Persist the mapping inside a transaction.
+6. Mark `ADOPTED` after checking provider state.
+7. If a mapping exists with a different provider resource, transition to `NEEDS_REVIEW` instead of overwriting.
 
-Không dùng tên gần giống làm bằng chứng đủ để adopt. Cần nhiều thuộc tính đối chiếu: account/project, resource ID, tags, region, service type, tenant mapping và metadata đã lưu.
+Never treat a similar name as sufficient proof to adopt. Cross-check multiple attributes: account/project, resource ID, tags, region, service type, tenant mapping, and persisted metadata.
 
-## 16. Kiểm thử trước và sau cutover
+## 16. Pre- and Post-Cutover Testing
 
-Kiểm thử phải chứng minh ứng dụng vẫn kết nối được và broker mới quản lý đúng resource cũ.
+Tests must prove applications stay connected and the new broker manages existing resources properly.
 
-| Nhóm | Test | Kết quả mong đợi |
+| Category | Test | Expected result |
 |---|---|---|
-| Catalog | GET catalog từ broker mới | Service/plan IDs và capability tương thích |
-| Instance adoption | Lookup instance ID cũ | Tìm đúng provider resource cũ |
-| Binding adoption | Lookup binding ID cũ | Tìm đúng principal và secret reference |
-| Connection | Ứng dụng dùng credentials hiện tại | Kết nối thành công tới cùng endpoint |
-| Provision retry | Retry instance đã adopt | Không tạo provider resource thứ hai |
-| Bind retry | Retry binding cũ | Không tạo principal/credential trùng |
-| Unbind | Xóa binding cũ | Revoke đúng principal theo policy |
-| Deprovision | Xóa instance cũ | Chỉ xóa đúng provider resource |
-| Async operation | Poll token đang hoạt động | Trả state đúng hoặc operation đã được drain |
-| Tenant isolation | Tenant khác truy cập ID cũ | Bị từ chối |
-| Secret security | Log/trace trong migration | Không chứa secret plaintext |
-| Provider inventory | So sánh trước/sau | Resource count và IDs không bị nhân đôi |
-| Rollback | Chuyển quyền trước khi mutation | Broker cũ có thể phục vụ theo snapshot nhất quán |
-| Reconciliation | Đối chiếu broker/platform/provider | Không có mismatch chưa phân loại |
+| Catalog | GET catalog from new broker | Compatible service/plan IDs and capabilities |
+| Instance adoption | Look up legacy instance ID | Resolves exact legacy provider resource |
+| Binding adoption | Look up legacy binding ID | Resolves exact principal and secret reference |
+| Connection | Application uses existing credentials | Connects cleanly to the same endpoint |
+| Provision retry | Retry an adopted instance | Does not create a second provider resource |
+| Bind retry | Retry an existing binding | Does not create duplicate principals/credentials |
+| Unbind | Delete an existing binding | Revokes exact principal per policy |
+| Deprovision | Delete an existing instance | Deletes only the matching provider resource |
+| Async operation | Poll active token | Returns accurate state or operation was drained |
+| Tenant isolation | Another tenant accesses legacy ID | Rejected |
+| Secret security | Logs/traces during migration | Contain no plaintext secrets |
+| Provider inventory | Before/after comparison | Resource counts and IDs are not duplicated |
+| Rollback | Transfer ownership before mutations | Old broker serves from a consistent snapshot |
+| Reconciliation | Compare broker/platform/provider | Zero unclassified mismatches |
 
-Một bài kiểm thử quan trọng là lấy một workload đang chạy, không thay đổi cấu hình kết nối, thực hiện cutover broker control plane rồi xác nhận workload vẫn đọc/ghi được dữ liệu. Việc này chứng minh data plane và credentials được giữ nguyên, không chỉ chứng minh API broker trả HTTP 200.
+One critical test takes a live running workload, leaves its connection configuration untouched, cuts over the broker control plane, and confirms the workload still reads/writes data. This verifies the data plane and credentials remained intact—not merely that the broker API returns HTTP 200.
 
-## 17. Quan sát sau migration
+## 17. Post-Migration Observability
 
-Sau cutover, theo dõi các chỉ số:
+After cutover, monitor these metrics:
 
-- Tỷ lệ request OSB thành công theo endpoint.
+- OSB request success rates by endpoint.
 - Provision/update/deprovision errors.
-- Số instance và binding đã adopt.
-- Số resource orphan hoặc mapping mismatch.
-- Connection success rate của ứng dụng.
-- Số lần provider adapter tạo resource mới.
-- Số request bị xử lý bởi broker cũ.
-- Operation bị kẹt hoặc retry bất thường.
+- Count of adopted instances and bindings.
+- Count of orphaned resources or mapping mismatches.
+- Application connection success rates.
+- Count of new resources created by the provider adapter.
+- Count of requests still handled by the old broker.
+- Stuck operations or anomalous retries.
 - Secret retrieval failures.
-- Quota, usage và billing reconciliation differences.
+- Quota, usage, and billing reconciliation discrepancies.
 
-Đặc biệt, số lượng provider resource mới trong thời gian migration phải được giải thích. Nếu chỉ đang adopt resource cũ mà số database hoặc principal tăng đột biến, cần dừng rollout để điều tra duplicate provisioning.
+In particular, any new provider resource creations during migration must be accounted for. If the operation should only be adopting existing resources while database or principal counts spike, halt the rollout and investigate duplicate provisioning.
 
-Giữ correlation ID từ platform request qua broker application, worker, provider adapter và audit event. Không đưa secret hoặc raw credentials vào trace attribute.
+Propagate correlation IDs from platform requests through the broker application, workers, provider adapters, and audit events. Never place secrets or raw credentials in trace attributes.
 
-## 18. Các lỗi migration thường gặp
+## 18. Common Migration Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Cài broker mới rồi để platform provision lại | Tạo resource trùng và mất liên kết dữ liệu cũ | Import/adopt resource hiện hữu |
-| Đổi instance ID hoặc binding ID | Platform không tìm được resource đã tạo | Bảo toàn định danh OSB |
-| Chỉ chuyển instance table, bỏ binding/secret mapping | Ứng dụng mất kết nối hoặc không unbind được | Migrate binding và credentials cùng registry |
-| Chuyển secret qua file plaintext | Lộ credential | Vault-to-vault transfer và encryption |
-| Hai broker cùng nhận mutation | Race condition, xóa/update nhầm | Single-writer và fencing |
-| Bỏ qua operation đang chạy | Mất polling state hoặc lặp provider side effect | Drain hoặc chuyển giao operation |
-| Thay hostname/certificate cùng lúc | Workload mất kết nối | Giữ endpoint hoặc migration riêng có overlap |
-| Xóa plan cũ khỏi catalog | Không update/deprovision được instance hiện hữu | Giữ lifecycle compatibility |
-| Rollback về registry stale | Broker cũ tác động sai resource | Reverse sync hoặc giữ broker mới làm owner |
-| Xóa broker cũ quá sớm | Mất audit và đường phục hồi | Retention, archive và sign-off |
-| Adopt theo tên resource gần giống | Nhận nhầm resource của tenant khác | Verify provider ID, account, tags và ownership |
+| Deploying a new broker and letting the platform re-provision | Creates duplicate resources and loses old data links | Import/adopt existing resources |
+| Changing instance IDs or binding IDs | Platform cannot locate existing resources | Preserve OSB identifiers |
+| Migrating only the instance table, skipping binding/secret mappings | Applications lose connectivity or cannot unbind | Migrate bindings and credentials with the registry |
+| Transferring secrets via plaintext files | Credential exposure | Vault-to-vault transfer and encryption |
+| Letting two brokers accept mutations concurrently | Race conditions, accidental deletes/updates | Single-writer and fencing |
+| Ignoring in-flight operations | Lost polling state or repeated provider side effects | Drain or hand off operations |
+| Changing hostnames/certificates simultaneously | Workload disconnects | Keep endpoints or migrate separately with overlap |
+| Removing legacy plans from catalog | Existing instances cannot be updated/deprovisioned | Preserve lifecycle compatibility |
+| Rolling back to a stale registry | Old broker mutates wrong resources | Reverse sync or keep new broker as owner |
+| Decommissioning the old broker too early | Loss of audits and recovery paths | Retention, archiving, and sign-off |
+| Adopting by similar resource name | Claims another tenant's resource by mistake | Verify provider ID, account, tags, and ownership |
 
-## 19. Checklist chuyển đổi OSB cũ sang Kubernetes
+## 19. Legacy OSB to Kubernetes Migration Checklist
 
-Trước khi cutover, hãy xác nhận:
+Before cutover, confirm:
 
-- [ ] Có inventory đầy đủ instance, binding, operation và provider resource.
-- [ ] Mỗi instance có platform scope, tenant owner và provider mapping đã xác minh.
-- [ ] Service ID và plan ID vẫn tương thích với platform.
-- [ ] Broker mới hiểu schema metadata và parameters cũ.
-- [ ] Instance ID và binding ID được bảo toàn.
-- [ ] Credentials được chuyển qua secret manager an toàn hoặc có rotation plan.
-- [ ] Endpoint, DNS, port, TLS và firewall rules vẫn hoạt động.
-- [ ] Các operation đang chạy đã drain hoặc có kế hoạch handoff.
-- [ ] Chỉ có một broker được phép mutate mỗi resource namespace.
-- [ ] Migration script có thể chạy lại và có manifest trạng thái.
-- [ ] Provider resources được adopt, không provision lại.
-- [ ] Kubernetes service account và RBAC tuân theo least privilege.
-- [ ] Broker mới có readiness checks và dependency configuration.
-- [ ] Có canary, go/no-go criteria và rollback plan.
-- [ ] Có test connection từ workload hiện tại sau cutover.
-- [ ] Có reconciliation cho broker registry, platform inventory và provider inventory.
-- [ ] Broker cũ chỉ bị gỡ sau khi xác nhận không còn request/worker và dữ liệu đã archive.
+- [ ] Complete inventory of instances, bindings, operations, and provider resources exists.
+- [ ] Every instance has a verified platform scope, tenant owner, and provider mapping.
+- [ ] Service IDs and plan IDs remain compatible with the platform.
+- [ ] New broker understands legacy metadata schemas and parameters.
+- [ ] Instance IDs and binding IDs are preserved.
+- [ ] Credentials are transferred via a secure secret manager or covered by a rotation plan.
+- [ ] Endpoints, DNS, ports, TLS, and firewall rules remain functional.
+- [ ] In-flight operations are drained or have a handoff plan.
+- [ ] Only one broker is permitted to mutate each resource namespace.
+- [ ] Migration scripts are rerunnable and have a state manifest.
+- [ ] Provider resources are adopted, never re-provisioned.
+- [ ] Kubernetes service accounts and RBAC follow least privilege.
+- [ ] New broker has readiness checks and dependency configuration.
+- [ ] Canary plan, go/no-go criteria, and rollback plan exist.
+- [ ] Connection tests from active workloads pass after cutover.
+- [ ] Reconciliation covers broker registry, platform inventory, and provider inventory.
+- [ ] Old broker is retired only after confirming zero requests/workers and archived data.
 
-Chuyển đổi OSB cũ sang một broker mới trên Kubernetes là quá trình chuyển giao quyền quản lý control plane trong khi bảo toàn data plane. Việc giữ nguyên instance ID, binding ID, provider resource, endpoint và credentials giúp ứng dụng tiếp tục hoạt động; inventory, adoption, single-writer, idempotency và reconciliation giúp broker mới tiếp nhận tài nguyên một cách có kiểm soát. Khi cutover và rollback được thiết kế theo từng giai đoạn, Spring Cloud Service Broker có thể thay đổi hạ tầng vận hành mà không buộc khách hàng tạo lại dịch vụ hoặc thay đổi kết nối đang chạy.
+Migrating a legacy OSB system to a new broker on Kubernetes is a control-plane ownership handoff while preserving the data plane. Keeping instance IDs, binding IDs, provider resources, endpoints, and credentials intact enables applications to keep running; inventorying, adoption, single-writer enforcement, idempotency, and reconciliation allow the new broker to take over resources in a controlled way. When cutover and rollback are designed in phases, Spring Cloud Service Broker can change its runtime infrastructure without forcing customers to recreate services or alter live connections.
